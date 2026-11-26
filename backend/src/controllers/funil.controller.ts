@@ -48,6 +48,7 @@ import { TELAS_CSS, TELAS_JS } from '../lib/chatwoot-telas-ui.js';
 import { instanteNoFuso, searchTreatments } from '../services/spine.service.js';
 import { arquivoComEtapa, CAIXAS_HISTORICO, CAIXAS_REGUA, CAMPO_PARTIDA, ehArquivo } from '../lib/chatwoot-regua.js';
 import { assistenteJs } from '../lib/chatwoot-assistente-ui.js';
+import { botaoPausarJs } from '../lib/chatwoot-botao-pausar.js';
 import { FUNIL_FRESCO_MS, FUNIL_VELHO_MS, lerPaginasCruas, MemoriaDeLeitura, semArquivo, type Arquivo, type LeituraCrua } from '../lib/funil-leitura.js';
 import { guiaJs, guiaDaEtapaLigado } from '../lib/chatwoot-guia-etapas.js';
 import { contasSemAntecipado } from '../lib/guia-sem-antecipado.js';
@@ -1795,7 +1796,9 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const modelo = modeloPreenchidoJs(agente);
   // a barra lateral por papel (Hoje no topo; a atendente com a barra enxuta e o contador na pasta «A Sofia passou para mim»): só visual, só lê; vazia sem CHATWOOT_BARRA_POR_PAPEL=1
   const barra = barraPorPapelJs();
-  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, barra].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
+  // o botão «Pausar a Sofia» na conversa: pausa/devolve pelos mesmos endpoints do painel da assistente; só visual até o clique; ligado por padrão (CHATWOOT_BOTAO_PAUSAR=0 desliga)
+  const pausar = botaoPausarJs(origem);
+  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, barra, pausar].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
   return `${MENU_JS.split('__AGENTE__').join(origem)}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
 }
 
