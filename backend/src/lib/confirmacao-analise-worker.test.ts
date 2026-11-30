@@ -696,6 +696,25 @@ test('a vencedora some (concluída/apagada): a duplicada completa confirma o hor
   assert.equal(g.envios.length, 1, 'a velha, completa, confirma');
 });
 
+test('sênior 3ª rodada: marca de "duplicada" VELHA não cala a atividade — X 14h enviada, Y 14h duplicada, X vai p/ 17h, X é apagada → Y manda 14h', async () => {
+  const f = falso();
+  const X = ativ({ id: 1, created_at: '2026-11-29T08:00:00.000-03:00', updated_at: '2026-11-30T08:30:00.000-03:00' });
+  const Y = ativ({ id: 2, created_at: '2026-11-30T09:00:00.000-03:00', updated_at: '2026-11-30T09:00:00.000-03:00' });
+  await W.tratarAtividades(ctx(), [X], f.deps); // X 14h enviada
+  await W.tratarAtividades(ctx(), [X, Y], f.deps); // Y entra depois, 14h: o telefone já recebeu 14h → marca persistente de duplicada
+  assert.equal(f.envios.length, 1);
+  assert.ok([...(f.banco.get('tram-2')?.keys() ?? [])].some((k) => k.endsWith(':duplicada')), 'Y marcada como duplicada');
+  const X17 = ativ({ id: 1, created_at: '2026-11-29T08:00:00.000-03:00', start: '2026-12-02T17:00:00.000-03:00', updated_at: '2026-11-30T10:00:00.000-03:00' });
+  await W.tratarAtividades(ctx(), [Y, X17], f.deps);
+  assert.deepEqual(f.envios.map((e) => e.variaveis[1]), ['14h00', '17h00']);
+  // a equipe apaga X (14h é que valia): Y, sozinha, manda 14h — a última mensagem do cliente volta a ser a certa
+  await W.tratarAtividades(ctx(), [Y], f.deps);
+  assert.deepEqual(f.envios.map((e) => e.variaveis[1]), ['14h00', '17h00', '14h00']);
+  // e não repete
+  for (let i = 0; i < 3; i++) await W.tratarAtividades(ctx(), [Y], f.deps);
+  assert.equal(f.envios.length, 3);
+});
+
 test('atividade que JÁ enviou e ainda tem o passo do cartão aberto não é travada por um conflito novo', async () => {
   const f = falso({ falhaMover: true });
   const A = ativ({ id: 1, created_at: '2026-11-29T08:00:00.000-03:00', updated_at: '2026-11-30T09:00:00.000-03:00' });

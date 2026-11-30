@@ -85,6 +85,8 @@ test('telefone: sem número, fixo, curto e dois telefones diferentes = recusa, n
   // rótulo seguido de frase inteira, ou de outro assunto, não é o telefone do cliente
   for (const t of ['Telefone da empresa onde o cliente trabalha 63 99274-2179', 'Contato do advogado anterior 63 99274-2179', 'Fone Filho 63 99274-2179', 'Ligar Filho 63 99274-2179', 'contato do escritório 63 99274-2179']) assert.notEqual(A.lerTelefone(t).telefone, '5563992742179', t);
   for (const t of ['contato Filho 63 99274-2179', 'Filho do Sr. João 63 99274-2179', 'contato do filho 63 99274-2179', 'sobrinha 63 99274-2179']) assert.equal(A.lerTelefone(t).recusa, 'telefone-de-outra-pessoa', t);
+  // possessivo antes de Filho/Neto é parentesco, não sobrenome (sênior 3ª rodada)
+  for (const t of ['Contato Seu Filho 63 99274-2179', 'contato Meu Neto 63 99274-2179', 'contato Sua Filha 63 99274-2179', 'ligar Para Filho 63 99274-2179']) assert.notEqual(A.lerTelefone(t).telefone, '5563992742179', t);
   // mas o telefone dele numa linha e o da esposa em outra: usa o dele
   assert.equal(A.lerTelefone('contato 63 99274-2179\ncontato 63 98888-0000 esposa').telefone, '5563992742179');
   // "contato" no meio de uma frase não é rótulo

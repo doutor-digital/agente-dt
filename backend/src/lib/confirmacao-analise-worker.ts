@@ -412,7 +412,12 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
       await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('conflito-tramitacao')], null, { nota: null, remarcada });
       return;
     }
-    if (marcas.has(kMarca(a.epoch, 'duplicada'))) return; // resolvida (o cliente já recebeu este horário por outra atividade): fica assim até o horário DELA mudar
+    if (marcas.has(kMarca(a.epoch, 'duplicada'))) {
+      // resolvida (o cliente já recebeu este horário por outra atividade) SÓ enquanto o último horário que o telefone recebeu ainda for este:
+      // se depois saiu outro (a outra atividade foi remarcada e depois apagada), a marca está velha e esta atividade volta ao fluxo normal
+      const ultima = a.chave ? ultimaEntrega(await deps.marcas.listar(`tel-${a.chave}`)) : null;
+      if (ultima?.epoch === a.epoch) return;
+    }
     if (papel === 'duplicada') {
       // sem marca: se a vencedora não confirmar (recusa, apagada, concluída), esta volta a valer na rodada seguinte
       logarUmaVez(`${ctx.unit.id}|${a.id}|${a.epoch}|duplicada`, { unit: ctx.unit.slug, atividade: a.id }, 'outra atividade do mesmo cliente e horário é a que confirma — esta espera');
