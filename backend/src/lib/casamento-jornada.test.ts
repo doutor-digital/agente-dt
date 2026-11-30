@@ -148,6 +148,21 @@ test('nota do conflito diz quantos pacientes são quando passam de dois (Salto, 
   assert.match(nota, /idClient 379871 \(TADANORI IWASAKI\), idClient 379875 \(IRENE SANAE FUJIGAKI IWASAKI\) e idClient 379878 \(YAEKO NAGATA\)\./);
 });
 
+test('nota do conflito conta pacientes DISTINTOS: o mesmo idClient com dois nomes conta uma vez (revisão do #537)', () => {
+  // o worker pode mandar o mesmo paciente duas vezes quando o nome da agenda difere do nome do tratamento
+  const nota = notaConflitoDeTelefone([
+    { idClient: 101, nome: 'MARIA SILVA' },
+    { idClient: 101, nome: 'MARIA DA SILVA' },
+    { idClient: 202, nome: 'JOSE' },
+  ]);
+  assert.match(nota, /^⚠ Dois pacientes da franquia usam o telefone deste cartão: idClient 101 \(MARIA SILVA\) e idClient 202 \(JOSE\)\./);
+  // sem idClient, o mesmo nome (acento e caixa à parte) também é uma pessoa só
+  const semId = notaConflitoDeTelefone([{ idClient: null, nome: 'JOÃO PAULO' }, { idClient: null, nome: 'joao paulo' }, { idClient: 303, nome: 'ANA' }]);
+  assert.match(semId, /^⚠ Dois pacientes/);
+  // um só (o worker não chama assim, mas a frase não pode sair errada)
+  assert.match(notaConflitoDeTelefone([{ idClient: 404, nome: 'LIA' }]), /^⚠ 1 paciente da franquia usa o telefone deste cartão: idClient 404 \(LIA\)\./);
+});
+
 // ── decisão 4: falta em retorno ou sessão vira nota + tarefa ──
 
 const AGORA = Date.parse('2026-10-16T15:00:00Z') / 1000;

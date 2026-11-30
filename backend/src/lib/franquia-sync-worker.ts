@@ -1839,7 +1839,7 @@ async function marcarConflitoDeTelefone(ctx: CtxSync, leadId: number, lead: Komm
   resumo.conflitosDeTelefone = (resumo.conflitosDeTelefone ?? 0) + 1;
   const ids = [...new Set(pacientes.map((p) => p.idClient).filter((x): x is number => !!x))];
   if (!jaRegistrou(`conflito-telefone:${unit.slug}:${leadId}:${ids.join(',')}`)) {
-    logger.warn({ unit: unit.slug, leadId, idsClient: ids, pacientes: pacientes.length }, 'franquia-sync: dois pacientes no mesmo telefone — cartão travado até a SDR escolher');
+    logger.warn({ unit: unit.slug, leadId, idsClient: ids, pacientes: pacientes.length }, 'franquia-sync: dois ou mais pacientes no mesmo telefone — cartão travado até a SDR escolher');
   }
   // o widget só oferece quem tem idClient: com menos de dois, a etiqueta nunca sairia (achado 7)
   if (ids.length < 2) return;
