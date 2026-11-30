@@ -94,7 +94,8 @@ export async function calcularResultados(deps: DepsRelatorio, slug: string, mes:
   if (agenda.length && !fisios.categoriasContadas.length) avisos.push('a agenda do mês não tem nenhuma consulta na categoria «AVALIAÇÃO»: a tabela por fisioterapeuta só tem protocolos');
   const semNome = fisios.linhas.find((l) => l.semNome);
   if (semNome) avisos.push('há consultas ou protocolos sem o nome da fisioterapeuta na franquia: aparecem na linha «Sem nome na franquia»');
-  const soProtocolo = fisios.linhas.filter((l) => l.soProtocolo).map((l) => l.nome);
+  if (fisios.linhasComNomeAmbiguo.length) avisos.push(`o nome de mais de uma fisioterapeuta pode ter sido somado numa linha só (mesmo primeiro e último nome): ${fisios.linhasComNomeAmbiguo.join(', ')}. Confira com a franquia`);
+  const soProtocolo =fisios.linhas.filter((l) => l.soProtocolo).map((l) => l.nome);
   if (soProtocolo.length) avisos.push(`protocolo sem avaliação no mês (ou nome que não casou com a agenda): ${soProtocolo.join(', ')}`);
 
   return {

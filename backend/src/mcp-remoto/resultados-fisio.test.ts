@@ -160,6 +160,27 @@ test('situação da consulta: «Não compareceu» nunca vira atendida; remarcada
   assert.deepEqual(r.total.avaliacoes, { total: 4, atendidas: 1, naoCompareceu: 0, desmarcado: 0, outras: 3 });
 });
 
+test('duas fisioterapeutas com o mesmo primeiro e último nome viram uma linha, mas a tela é avisada (e a forma curta do mesmo nome não dispara aviso)', () => {
+  const colide = contarPorFisio({
+    agenda: [...consultas('DRA. ANA PAULA SILVA', 'AVALIAÇÃO', ...ATENDIDO, 3), ...consultas('DRA. ANA CLARA SILVA', 'AVALIAÇÃO', ...ATENDIDO, 2)],
+    tratamentos: protocolos('ANA SILVA', 1),
+    inicio: '2026-11-01',
+    fim: '2026-11-30',
+  });
+  assert.equal(colide.linhas.length, 1, 'a chave é a mesma: somou');
+  assert.equal(colide.linhas[0]?.avaliacoes.total, 5);
+  assert.equal(colide.linhasComNomeAmbiguo.length, 1);
+  assert.deepEqual(contarPorFisio(boituva()).linhasComNomeAmbiguo, [], 'WILIAN LEÃO é a forma curta de DR. WILIAN DIAS LEÃO: sem alarme falso');
+});
+
+test('o título sai do nome mostrado, qualquer que seja (DR., DRA., DOUTORA, FISIO., FISIOTERAPEUTA, PROF.)', () => {
+  assert.equal(nomeParaMostrar('FISIOTERAPEUTA MARIA SILVA'), 'Maria Silva');
+  assert.equal(nomeParaMostrar('DOUTORA MARIA SILVA'), 'Maria Silva');
+  assert.equal(nomeParaMostrar('Fisio. Maria Silva'), 'Maria Silva');
+  assert.equal(nomeParaMostrar('Dr. Prof. João Souza'), 'João Souza');
+  assert.equal(nomeParaMostrar('DRAGO SOUZA'), 'Drago Souza', 'não confunde um nome que começa com as mesmas letras');
+});
+
 test('mês vazio: sem linhas, sem divisão por zero', () => {
   const r = contarPorFisio({ agenda: [], tratamentos: [], inicio: '2026-11-01', fim: '2026-11-30' });
   assert.deepEqual(r.linhas, []);

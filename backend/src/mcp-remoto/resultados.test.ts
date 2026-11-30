@@ -135,7 +135,7 @@ test('unidade sem franquia ligada ou fora do leitor: indisponível, sem inventar
 
 const dadosFalsos = (mes: string): ResultadosDoMes => ({
   slug: 's', unidade: 'S', mes, inicio: `${mes}-01`, fim: `${mes}-30`, geradoEm: '2026-11-30T15:00:00Z',
-  fisios: { linhas: [], total: { nome: 'Total', avaliacoes: { total: 0, atendidas: 0, naoCompareceu: 0, desmarcado: 0, outras: 0 }, protocolos: 0, valorDosProtocolos: 0, fechamentoPct: null }, categoriasContadas: [], categoriasDeFora: {} },
+  fisios: { linhas: [], total: { nome: 'Total', avaliacoes: { total: 0, atendidas: 0, naoCompareceu: 0, desmarcado: 0, outras: 0 }, protocolos: 0, valorDosProtocolos: 0, fechamentoPct: null }, categoriasContadas: [], categoriasDeFora: {}, linhasComNomeAmbiguo: [] },
   funilKommo: { leads: 0, agendaram: 0, compareceram: 0, naoCompareceram: 0, semDesfecho: 0, fecharamTratamento: 0, casadosComPaciente: 0, semCasamento: 0 },
   avisos: [],
 });

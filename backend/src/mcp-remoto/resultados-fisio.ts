@@ -62,6 +62,8 @@ export interface ResultadoPorFisio {
   categoriasContadas: string[];
   /** categorias com «avalia» no nome que NÃO entraram (ex.: «REAVALIAÇÃO»), com a quantidade: para a tela dizer o que ficou de fora */
   categoriasDeFora: Record<string, number>;
+  /** linhas em que o primeiro+último nome juntou nomes que parecem ser de pessoas diferentes («ANA PAULA SILVA» e «ANA CLARA SILVA»): a tela avisa */
+  linhasComNomeAmbiguo: string[];
 }
 
 const TITULOS = new Set(['dr', 'dra', 'dres', 'drs', 'doutor', 'doutora', 'fisio', 'fisioterapeuta', 'prof', 'profa']);
@@ -87,7 +89,9 @@ export function chaveDoNome(nome: string | null | undefined): string {
 /** Como o nome aparece na tela: sem DR./DRA., sem espaço sobrando, com inicial maiúscula («Wilian Dias Leão»). */
 export function nomeParaMostrar(nome: string | null | undefined): string {
   let t = String(nome ?? '').replace(/\s+/g, ' ').trim();
-  t = t.replace(/^(?:dr|dra|drs|dres)\b\.?\s*/i, '').trim();
+  // o mesmo conjunto de títulos que `chaveDoNome` ignora (DR., DRA., DOUTORA, FISIO., FISIOTERAPEUTA, PROF.…), um depois do outro
+  const titulo = new RegExp(`^(?:${[...TITULOS].join('|')})\\b\\.?\\s*`, 'i');
+  while (titulo.test(t) && t.replace(titulo, '').trim()) t = t.replace(titulo, '').trim();
   return t
     .toLocaleLowerCase('pt-BR')
     .split(' ')
@@ -175,6 +179,12 @@ export function contarPorFisio(e: { agenda: AgendaDoMes[]; tratamentos: Tratamen
     g.valor += t.preco ?? 0;
   }
 
+  /** dois nomes que só casaram pela chave e têm palavras que um não tem do outro (nem um é a forma curta do outro) */
+  const parecemDiferentes = (g: Grupo): boolean => {
+    const conjuntos = g.nomes.map((n) => new Set(palavras(n).filter((x) => !PARTICULAS.has(x))));
+    return conjuntos.some((a, i) => conjuntos.slice(i + 1).some((b) => ![...a].every((x) => b.has(x)) && ![...b].every((x) => a.has(x))));
+  };
+
   const linhaDe = (chave: string, g: Grupo): LinhaDoFisio => {
     const semNome = chave === SEM_NOME;
     // o nome mais completo (o da agenda costuma ter o sobrenome inteiro)
@@ -191,6 +201,7 @@ export function contarPorFisio(e: { agenda: AgendaDoMes[]; tratamentos: Tratamen
   };
 
   const linhas = [...grupos].map(([k, g]) => linhaDe(k, g));
+  const linhasComNomeAmbiguo = [...grupos].filter(([k, g]) => k !== SEM_NOME && parecemDiferentes(g)).map(([k, g]) => linhaDe(k, g).nome);
   // o maior movimento primeiro; «sem nome» sempre por último
   linhas.sort((a, b) => Number(!!a.semNome) - Number(!!b.semNome) || b.avaliacoes.atendidas - a.avaliacoes.atendidas || b.protocolos - a.protocolos || a.nome.localeCompare(b.nome, 'pt-BR'));
 
@@ -211,6 +222,7 @@ export function contarPorFisio(e: { agenda: AgendaDoMes[]; tratamentos: Tratamen
     total: { nome: 'Total', avaliacoes: soma, protocolos, valorDosProtocolos: arredondar(valor), fechamentoPct: pct(protocolos, soma.atendidas) },
     categoriasContadas: [...contadas].sort(),
     categoriasDeFora: deFora,
+    linhasComNomeAmbiguo,
   };
 }
 

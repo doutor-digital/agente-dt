@@ -245,7 +245,7 @@ test('a aba Resultados só existe no modo Kommo: nasce escondida, a entrada a mo
   assert.ok(js.includes("$('aba-resultados').hidden = false"), 'a entrada pelo código mostra a aba');
   assert.ok(/id="aba-resultados"[^>]*\bhidden\b/.test(html), 'nasce escondida');
   assert.ok(js.includes("kmRota('resultados'"), 'fala só com a rota /agente-kommo/:slug/resultados');
-  assert.ok(js.includes("if (qual === 'resultados') carregarResultados();"));
+  assert.ok(js.includes("if (qual === 'resultados') { tentativasRes = 0; carregarResultados(); }"), 'voltar à aba zera as tentativas: depois de «demorando» dá para tentar de novo');
   assert.ok(/id="aba-resultados"[^>]*\bhidden\b/.test(paginaDoAgente('https://atendimento.exemplo.test')), 'no CRM a aba segue escondida (ninguém a mostra)');
   assert.ok(!js.includes('innerHTML'));
 });

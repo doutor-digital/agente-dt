@@ -678,7 +678,7 @@ table.res-tab{font-size:15px}
     document.body.classList.toggle('na-res', qual === 'resultados');
     guardar('agente:aba', qual);
     if (qual === 'painel') carregarPainel();
-    if (qual === 'resultados') carregarResultados();
+    if (qual === 'resultados') { tentativasRes = 0; carregarResultados(); }
     if (qual === 'ensinar') carregarRegras();
     if (qual === 'testar') { desenharChat(false); setTimeout(function(){ $('fala').focus(); }, 50); }
     if (qual === 'pausadas') carregarPausadas();
@@ -1609,7 +1609,7 @@ table.res-tab{font-size:15px}
     var av = $('resultadosAvisos'), box = $('resultadosCorpo'); av.textContent = ''; box.textContent = '';
     $('resTitulo').textContent = 'Resultados de ' + mesRotulo(r.mes);
     var lido = new Date(r.geradoEm), hojeLido = lido.toDateString() === new Date().toDateString();
-    $('resLido').textContent = 'Lido ' + (hojeLido ? 'às ' : 'em ' + lido.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' às ') + lido.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + ' · se renova a cada 5 minutos';
+    $('resLido').textContent = 'Lido ' + (hojeLido ? 'às ' : 'em ' + lido.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' às ') + lido.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + ' · o mês em andamento se renova a cada 5 minutos, os meses fechados a cada 30';
     if (r.desatualizado) av.appendChild(el('div', 'aviso', r.atualizando ? 'Mostrando a última leitura: estou atualizando.' : 'Mostrando a última leitura: não consegui atualizar agora.'));
     (r.avisos || []).forEach(function(a){ av.appendChild(el('div', 'aviso', semKommo(a))); });
     box.style.display = 'grid'; box.style.gap = '28px';
