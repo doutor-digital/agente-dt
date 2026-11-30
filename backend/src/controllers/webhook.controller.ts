@@ -8,6 +8,7 @@ import { ferramentasChamadas } from '../lib/cadastro-na-franquia.js';
 import { cadastrarLeadDoTurno, estadoCadastroTodoLead, primeiroContatoRodaSemGrupo, type DecisaoDoLead, type DepsDoCadastro, type SincronizarLead } from '../lib/cadastro-todo-lead.js';
 import { agendarCapturaSilenciosa } from '../lib/captura-silenciosa.js';
 import { aplicarOrigemPorTexto } from '../lib/origem-texto-pronto.js';
+import { aplicarEtiquetaDeInteresse } from '../lib/etiqueta-interesse.js';
 import { deixaMarcaDeCalada, marcarCartaoCalado, type PedidoDeTurno } from '../lib/atendimento-adiado.js';
 import { logger } from '../lib/logger.js';
 import { buildAgentGraph, buildThreadId } from '../agent/graph.js';
@@ -850,6 +851,9 @@ export async function handleKommoWebhook(req: Request, res: Response): Promise<v
       // conseguirem usar o chat com botões, que exige os ids do amojo.
       meta: { chatId: ctx.chatId, talkId: ctx.talkId, contactId: ctx.contactId, authorId: ctx.authorId, accountId: ctx.accountId },
     });
+    // Etiqueta de interesse em outra unidade (chave `etiqueta-interesse`, lib/etiqueta-interesse.ts). Fica AQUI, e não no `processAgent`: só a
+    // mensagem recebida do paciente conta, nunca texto do painel ou da Ponte. Nunca lança e nunca segura a resposta.
+    void aplicarEtiquetaDeInteresse({ unit, leadId, texto: ctx.humanMessage });
     // "esse é o número dele": o celular do paciente vira contato deste cartão (TELEFONE_FAMILIAR_SLUGS); nunca segura a resposta
     void telefoneDeFamiliarNoCartao(unit, { kommo: createKommoClient(unit), leadId, conversationId: conv.id, remetente: ctx.contactName }).catch((err) =>
       logger.warn({ err: String(err), traceId: trace.id, leadId, unit: unit.slug }, 'telefone-de-familiar: falha (ignorada)'),

@@ -814,6 +814,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/origem-texto-pronto.ts',
   },
   {
+    id: 'etiqueta-interesse',
+    chave: 'ETIQUETA_INTERESSE_SLUGS',
+    nome: 'Etiqueta de interesse em outra unidade (Porto → GURUPI)',
+    oQueFaz:
+      'Quando um lead novo de Porto Nacional pede por escrito, com clareza, atendimento em Gurupi, põe a etiqueta GURUPI no cartão. Não muda etapa, campo nem outras etiquetas e não manda mensagem.',
+    pegadinha:
+      'Nasce DESLIGADA e só tem regra para Porto: ligar em outra unidade não faz nada. Citar a cidade não basta: «moro em Gurupi» fica para conferência na lista «Só no papel» (inclusive com a chave ligada) e «não quero Gurupi» é ignorado. A leitura é por palavras, não por IA: pode errar, por isso confira o «Só no papel» antes de ligar. A etiqueta GURUPI precisa JÁ existir no Kommo: o robô nunca cria. Só vale para lead criado depois da última gravação deste estado na tela; passar de «Só no papel» para «Ligado» recomeça desse momento, e quem chegou antes não é etiquetado. Ligada só pela variável de ambiente, sem passar pela tela, não faz nada. Não lê áudio nem imagem. A etiqueta NÃO segura prazos nem réguas: o cartão ainda pode ir para PERDIDO. Se houver um robô do Kommo amarrado a essa etiqueta, ele pode disparar: confira antes de ligar.',
+    risco: 'escreve-campo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/etiqueta-interesse.ts',
+  },
+  {
     id: 'carimbo-etapa',
     chave: 'CARIMBO_ETAPA_SLUGS',
     nome: 'Carimbo de início e fim do tratamento',
