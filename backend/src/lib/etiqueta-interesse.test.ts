@@ -11,6 +11,7 @@ import {
   ID_ETIQUETA_INTERESSE,
   REGRAS_DE_INTERESSE,
   aplicarEtiquetaDeInteresse,
+  ehFalaDoPaciente,
   estadoDaEtiquetaInteresse,
   lerInteresse,
   type DepsDoInteresse,
@@ -34,7 +35,11 @@ const CASOS: Array<[string, Leitura]> = [
   ['gostaria de agendar na unidade de gurupi', 'interesse'],
   ['Tenho interesse na clínica de Gurupi', 'interesse'],
   ['Prefiro em Gurupi', 'interesse'],
-  ['Não, quero em Gurupi', 'interesse'],
+  ['Quero em Gurupi', 'interesse'],
+  ['Quero ir na unidade de Gurupi', 'interesse'],
+  ['Boa tarde, tudo bem? Estou com muita dor na coluna. Quero ser atendido em Gurupi, por favor', 'interesse'],
+  ['Quero consulta em Gurupi por favor 🙏🏽', 'interesse'],
+  ['Oi 😊\nQuero atendimento em Gurupi\nObrigada', 'interesse'],
   ['Vocês atendem em Gurupi?', 'interesse'],
   ['Tem unidade em Gurupi?', 'interesse'],
   ['Quando inaugura a unidade de Gurupi?', 'interesse'],
@@ -46,11 +51,10 @@ const CASOS: Array<[string, Leitura]> = [
   ['vcs atendem em gurupi', 'interesse'],
   ['Vai ter atendimento em Gurupi?', 'interesse'],
   ['Quero saber quando inaugura em Gurupi', 'interesse'],
-  ['Moro longe. Quero atendimento em Gurupi', 'interesse'],
   // recusa
   ['Não quero Gurupi', 'sem-interesse'],
   ['nao quero ser atendido em gurupi', 'sem-interesse'],
-  ['Quero consulta, mas não em Gurupi', 'sem-interesse'],
+  ['Bom dia, não quero Gurupi, obrigado', 'sem-interesse'],
   ['Não tenho interesse em Gurupi', 'sem-interesse'],
   // cita a cidade, sem certeza
   ['Gurupi', 'duvida'],
@@ -81,6 +85,43 @@ const CASOS: Array<[string, Leitura]> = [
   ['Eu queria consulta em Gurupi, agora prefiro Porto', 'duvida'],
   ['Quero atendimento em Gurupi? Não!', 'duvida'],
   ['Não posso ir a outro lugar só em Gurupi', 'duvida'],
+  // revisão do sênior (PR 531): o que vem EM VOLTA do pedido muda o sentido
+  ['Vocês atendem em Gurupi? Não quero ir pra lá, quero aqui', 'duvida'],
+  ['Quero atendimento em Gurupi? Não quero lá', 'duvida'],
+  ['Tem unidade em Gurupi? Não tenho interesse', 'duvida'],
+  ['Quero atendimento em Gurupi, só que não', 'duvida'],
+  ['Tem consulta em Gurupi? Prefiro Palmas', 'duvida'],
+  ['Vocês atendem em Gurupi? Prefiro aí mesmo', 'duvida'],
+  ['Eu não\nquero atendimento em Gurupi', 'duvida'],
+  ['Eu não, quero atendimento em Gurupi', 'duvida'],
+  ['Não, quero em Gurupi', 'duvida'],
+  ['Sou fisioterapeuta e procuro trabalho. Vão ter unidade em Gurupi?', 'duvida'],
+  ['Tem clínica em Gurupi? Tem vaga pra recepcionista?', 'duvida'],
+  ['Vendo equipamentos. Vocês têm clínica em Gurupi?', 'duvida'],
+  ['Moro longe. Quero atendimento em Gurupi', 'duvida'],
+  ['Quero consulta, mas não em Gurupi', 'duvida'],
+  ['Quero atendimento em Gurupi. Não quero Gurupi', 'duvida'],
+  ['Não em Gurupi?', 'duvida'],
+  // revisão do sênior: viagem não é interesse na unidade
+  ['Quero ir para Gurupi', 'duvida'],
+  ['Posso ir para Gurupi', 'duvida'],
+  ['Quero ir pra Gurupi, quando voltar eu marco', 'duvida'],
+  ['Quero ir em Gurupi', 'duvida'],
+  ['Tem em Gurupi?', 'duvida'],
+  // o que a normalização apagaria: emoji, riscado, aspas e citação
+  ['Quero atendimento em Gurupi 👎', 'duvida'],
+  ['~Quero atendimento em Gurupi~', 'duvida'],
+  ['"Quero atendimento em Gurupi"', 'duvida'],
+  ['> Quero atendimento em Gurupi', 'duvida'],
+  ['Quero atendimento em Gurupi (não)', 'duvida'],
+  ['Quero atendimento em Gurupi ✗', 'duvida'],
+  ['≠ Quero atendimento em Gurupi', 'duvida'],
+  ['Quero atendimento em Gurupi :(', 'duvida'],
+  ["'Quero atendimento em Gurupi'", 'duvida'],
+  ['‘Quero atendimento em Gurupi’', 'duvida'],
+  ['`Quero atendimento em Gurupi`', 'duvida'],
+  ['Quero atendimento em Gurupi'.replace(/(.)/g, '$1\u0336'), 'duvida'],
+  ['Quero avaliação em Gurupi/TO'.normalize('NFD'), 'interesse'],
   // não cita
   ['Quero marcar uma consulta', null],
   ['Gurupiense com dor na coluna', null],
@@ -106,6 +147,12 @@ interface Opcoes {
   tags?: string[];
   daConta?: string[];
   falha?: boolean;
+  /** `getLead` falha só na 1ª leitura */
+  falhaUmaVez?: boolean;
+  /** o Kommo responde vazio (204) */
+  vazio?: boolean;
+  falhaNaGravacao?: boolean;
+  demoraMs?: number;
 }
 
 function montar(o: Opcoes = {}) {
@@ -114,7 +161,9 @@ function montar(o: Opcoes = {}) {
   const kommo = {
     async getLead() {
       r.leituras++;
-      if (o.falha) throw new Error('429');
+      if (o.demoraMs) await new Promise((ok) => setTimeout(ok, o.demoraMs));
+      if (o.falha || (o.falhaUmaVez && r.leituras === 1)) throw new Error('429');
+      if (o.vazio) return '';
       return {
         id: 777,
         created_at: o.criadoEm === null ? undefined : (o.criadoEm ?? seg('2026-12-02T12:00:00Z')),
@@ -126,6 +175,7 @@ function montar(o: Opcoes = {}) {
       return (o.daConta ?? ['GURUPI']).map((name, id) => ({ id, name }));
     },
     async addTag(p: unknown) {
+      if (o.falhaNaGravacao) throw new Error('429');
       r.gravou.push(p);
     },
   } as unknown as KommoDoInteresse;
@@ -193,11 +243,13 @@ test('nada retroativo: lead anterior à ativação, sem data de criação ou sem
     const antigo = montar({ criadoEm: seg('2026-12-01T11:59:59Z') });
     assert.equal(await rodar(antigo.deps, texto), 'lead-antigo');
     const semCriacao = montar({ criadoEm: null });
-    assert.equal(await rodar(semCriacao.deps, texto), 'lead-antigo');
+    assert.equal(await rodar(semCriacao.deps, texto), 'lead-ilegivel');
     const semAtivacao = montar({ ativadaEm: null });
     assert.equal(await rodar(semAtivacao.deps, texto), 'sem-data');
     assert.equal(semAtivacao.r.leituras, 0);
-    for (const { r } of [antigo, semCriacao, semAtivacao]) assert.deepEqual([r.gravou.length, r.simulacoes.length], [0, 0]);
+    for (const { r } of [antigo, semAtivacao]) assert.deepEqual([r.gravou.length, r.simulacoes.length], [0, 0]);
+    assert.equal(semCriacao.r.gravou.length, 0);
+    assert.deepEqual(semCriacao.r.simulacoes.map((x) => x.alvo), ['GURUPI (conferir)']);
   }
 });
 
@@ -217,12 +269,12 @@ test('nunca cria a etiqueta: se a conta não tem (nome parecido não vale), não
     const { r, deps } = montar({ estado, daConta: ['GURUPI ANTIGA'] });
     assert.equal(await rodar(deps), 'etiqueta-nao-existe');
     assert.deepEqual(r.gravou, []);
-    assert.equal(r.simulacoes.length, estado === 'seco' ? 1 : 0);
+    assert.deepEqual(r.simulacoes.map((x) => [x.acao, x.alvo]), [['pularia', 'GURUPI']]);
   }
 });
 
 test('desligada enquanto o Kommo respondia: não grava', async () => {
-  const { r, deps } = montar({ estados: ['ligado', 'desligado'] });
+  const { r, deps } = montar({ estados: ['ligado', 'ligado', 'desligado'] });
   assert.equal(await rodar(deps), 'desligada');
   assert.deepEqual(r.gravou, []);
 });
@@ -234,9 +286,80 @@ test('rajada: a segunda mensagem não grava de novo', async () => {
 });
 
 test('erro do Kommo não derruba quem chamou, e a próxima fala tenta de novo', async () => {
-  const { deps } = montar({ falha: true });
+  const { r, deps } = montar({ falha: true });
+  assert.equal(await rodar(deps, `${PEDIDO} segredo-do-paciente`), 'erro');
   assert.equal(await rodar(deps), 'erro');
+  assert.equal(r.gravou.length, 0);
+  // o caso não some: vai para conferência, sem o texto do paciente
+  assert.deepEqual(r.simulacoes.map((x) => [x.acao, x.alvo]), Array(2).fill(['pularia', 'GURUPI (conferir)']));
+  assert.ok(!JSON.stringify(r.simulacoes).includes('segredo-do-paciente'));
   assert.equal(await rodar(montar().deps), 'etiquetou');
+});
+
+test('rajada: a dúvida em andamento não descarta o pedido claro que chega depois (ligado e seco)', async () => {
+  const ligado = montar({ demoraMs: 20 });
+  assert.deepEqual(await Promise.all([rodar(ligado.deps, 'Moro em Gurupi'), rodar(ligado.deps)]), ['etiquetou', 'em-curso']);
+  assert.equal(ligado.r.gravou.length, 1);
+  const seco = montar({ estado: 'seco', demoraMs: 20 });
+  assert.deepEqual(await Promise.all([rodar(seco.deps, 'Moro em Gurupi'), rodar(seco.deps)]), ['seco', 'em-curso']);
+  assert.deepEqual(seco.r.simulacoes.map((x) => x.acao), ['pularia', 'etiquetaria']);
+});
+
+test('rajada: o pedido claro pendente não é trocado por uma dúvida que chega depois', async () => {
+  const { r, deps } = montar({ demoraMs: 20 });
+  await Promise.all([rodar(deps, 'Moro em Gurupi'), rodar(deps), rodar(deps, 'Gurupi')]);
+  assert.equal(r.gravou.length, 1);
+});
+
+test('rajada: se a primeira falha, a pendente ainda é tratada (pedido e dúvida)', async () => {
+  const pedido = montar({ demoraMs: 20, falhaUmaVez: true });
+  assert.deepEqual(await Promise.all([rodar(pedido.deps, 'Moro em Gurupi'), rodar(pedido.deps)]), ['etiquetou', 'em-curso']);
+  assert.equal(pedido.r.gravou.length, 1);
+  const duvida = montar({ demoraMs: 20, falhaUmaVez: true });
+  assert.deepEqual(await Promise.all([rodar(duvida.deps, 'Moro em Gurupi'), rodar(duvida.deps, 'Gurupi')]), ['duvida', 'em-curso']);
+  assert.equal(duvida.r.simulacoes.length, 1);
+});
+
+test('rajada: desligada na espera, a pendente não grava; e dúvidas iguais não releem o Kommo', async () => {
+  const desligou = montar({ demoraMs: 20, estados: ['ligado', 'ligado', 'ligado', 'desligado'] });
+  assert.deepEqual(await Promise.all([rodar(desligou.deps, 'Moro em Gurupi'), rodar(desligou.deps)]), ['desligada', 'em-curso']);
+  assert.equal(desligou.r.gravou.length, 0);
+  const iguais = montar({ demoraMs: 20 });
+  await Promise.all([rodar(iguais.deps, 'Gurupi'), rodar(iguais.deps, 'Gurupi')]);
+  assert.equal(iguais.r.leituras, 1);
+});
+
+test('rajada em cartões diferentes: um não segura o outro', async () => {
+  const { r, deps } = montar({ demoraMs: 20 });
+  assert.deepEqual(await Promise.all([rodar(deps), rodar(deps, PEDIDO, PORTO, 778)]), ['etiquetou', 'etiquetou']);
+  assert.equal(r.gravou.length, 2);
+});
+
+test('falha só na etiqueta (addTag): vai para conferência', async () => {
+  const { r, deps } = montar({ falhaNaGravacao: true });
+  assert.equal(await rodar(deps), 'erro');
+  assert.deepEqual(r.simulacoes.map((x) => x.alvo), ['GURUPI (conferir)']);
+});
+
+test('Kommo respondeu vazio: não grava, vai para conferência e não se confunde com lead antigo', async () => {
+  const { r, deps } = montar({ vazio: true });
+  assert.equal(await rodar(deps), 'lead-ilegivel');
+  assert.equal(r.gravou.length, 0);
+  assert.deepEqual(r.simulacoes.map((x) => x.alvo), ['GURUPI (conferir)']);
+});
+
+test('unidade de apoio porto-resgate fica fora', async () => {
+  const { r, deps } = montar();
+  assert.equal(await rodar(deps, PEDIDO, { id: 'u-res', slug: 'porto-resgate' }), 'sem-regra');
+  assert.equal(r.leituras, 0);
+});
+
+test('ehFalaDoPaciente: exige o tipo escrito e recusa equipe e robô', () => {
+  for (const type of ['external', undefined]) assert.equal(ehFalaDoPaciente({ type: 'incoming', author: { type } }), true);
+  assert.equal(ehFalaDoPaciente({ type: 'incoming' }), true);
+  for (const type of ['user', 'internal', 'bot', 'User']) assert.equal(ehFalaDoPaciente({ type: 'incoming', author: { type } }), false);
+  for (const type of ['outgoing', '', undefined]) assert.equal(ehFalaDoPaciente({ type, author: { type: 'external' } }), false);
+  assert.equal(ehFalaDoPaciente(null), false);
 });
 
 // ── catálogo e webhook ────────────────────────────────────────────────────────────────────────────
@@ -259,7 +382,7 @@ test('só Porto tem regra, com a cidade só em letras (ela entra numa expressão
 
 test('webhook: chamada uma vez, só na mensagem recebida e fora do processAgent', () => {
   const fonte = readFileSync(new URL('../controllers/webhook.controller.ts', import.meta.url), 'utf8');
-  const chamada = 'void aplicarEtiquetaDeInteresse({ unit, leadId, texto: ctx.humanMessage });';
+  const chamada = 'if (ehFalaDoPaciente(incomingMsg)) void comTurnoEmAndamento(() => aplicarEtiquetaDeInteresse({ unit, leadId, texto: ctx.humanMessage }));';
   assert.equal(fonte.split('aplicarEtiquetaDeInteresse(').length - 1, 1);
   const onde = fonte.indexOf(chamada);
   const seDeChat = fonte.lastIndexOf('if (ctx.isChatMessage) {', onde);

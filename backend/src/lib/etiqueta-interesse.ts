@@ -11,8 +11,11 @@
  * Só lead criado DEPOIS da última gravação do estado na tela de Automações (nada retroativo). Trocar de «Só no papel» para «Ligado» (ou
  * gravar o estado de novo) recomeça desse momento. Estado que veio só do `.env` não tem data: não faz nada.
  *
- * Quem chama é o webhook, com a mensagem RECEBIDA (`type: incoming`), e não o `processAgent`: por ele também passam textos do painel e da
- * Ponte. Áudio e imagem não são lidos.
+ * Quem chama é o webhook, e não o `processAgent`: por ele também passam textos do painel e da Ponte. `ehFalaDoPaciente` exige
+ * `type: incoming` ESCRITO no aviso do Kommo (o webhook aceita mensagem sem tipo; aqui não) e recusa autor da equipe ou robô. Cada mensagem é
+ * lida sozinha: uma recusa mandada depois, em outra mensagem, não tira a etiqueta. Áudio e imagem não são lidos.
+ *
+ * FORA, por enquanto: as unidades de apoio (`porto-resgate`). Lead novo que for atendido por elas não é etiquetado.
  */
 import type { Unit } from '@prisma/client';
 import { prisma } from './prisma.js';
@@ -44,52 +47,70 @@ export const estadoDaEtiquetaInteresse = (slug: string, raw: string | undefined 
 /** `null` = a fala não cita a cidade. */
 export type Leitura = 'interesse' | 'sem-interesse' | 'duvida' | null;
 
-/** Pedaços da fala. A pontuação separa ANTES de normalizar: «Não, quero em Gurupi» não é uma recusa. */
-function pedacos(fala: string): string[] {
-  return fala
-    .split(/[.!?;,\n]+|\s(?:mas|por[eé]m)\s/iu)
-    .map(normalizarFrase)
-    .filter(Boolean);
+// Lista FECHADA para a MENSAGEM INTEIRA: um pedido conhecido e, em volta dele, só pedaço comprovadamente neutro. O resto vai para conferência.
+// Não troque por lista de palavras proibidas: foi assim que «Quero atendimento em …? Não quero lá» e «Procuro trabalho. Vão ter unidade em …?»
+// passaram como interesse. Antes de aumentar as listas, ponha no teste o que elas NÃO podem marcar.
+const ABRE = '(?:(?:oi|ola|bom dia|boa tarde|boa noite|eu|sim) )*';
+const DESEJO = '(?:quero|queria|gostaria de|gostaria|prefiro|preferia|posso|consigo|tem como|da para|da pra)';
+const COISA = '(?:(?:uma|um|a|o) )?(?:consulta|atendimento|avaliacao|tratamento|horario)';
+/** A ação ou o serviço: sem uma palavra de atendimento, desejo + cidade é viagem («quero ir para …»). */
+const CUIDADO = `(?:(?:(?:marcar|agendar|fazer|ter) )?${COISA}|ser atendid[oa]|(?:me )?(?:consultar|tratar)|marcar|agendar)`;
+const NEUTRO = new RegExp(
+  '^(?:(?:(?:oi|ola|bom dia|boa tarde|boa noite|tudo bem|por favor|obrigad[oa])(?: |$))+' +
+    '|(?:eu )?(?:(?:estou|to) com|tenho|sinto) (?:muita )?(?:dor|dores|hernia|hernia de disco)(?: (?:na|nas) (?:coluna|costas|lombar))?)$',
+);
+/**
+ * A normalização apaga o que não é letra nem número, e isso pode inverter o sentido (✗, 👎, «:(», aspas, riscado). Também é lista FECHADA:
+ * letra, número, espaço e pontuação comum (mais os emojis de cortesia, com tom de pele). Qualquer outro sinal = conferência.
+ * Vale sobre o texto em NFC: o acento comum vira uma letra só, e o risco combinante (U+0336) sobra e é pego.
+ */
+const SINAL_ESTRANHO = /[^\p{L}\p{N}\s.,!?;/-]/u;
+const EMOJI_DE_CORTESIA = /[🙏😊🙂👋][\u{1F3FB}-\u{1F3FF}]?\uFE0F?/gu;
+
+type Pedaco = 'pedido' | 'recusa' | 'neutro' | 'outro';
+
+function lerPedaco(p: string, cidade: string): Pedaco {
+  if (NEUTRO.test(p)) return 'neutro';
+  const unidade = `(?:(?:em|na|da|a|uma|para a|pra) )?(?:nova )?(?:unidade|clinica) (?:nova )?(?:(?:de|do|da|em) )?${cidade}`;
+  const inteiro = (miolo: string) => new RegExp(`^${ABRE}(?:${miolo})(?: (?:to|tocantins))?(?: por favor)?$`).test(p);
+  const pedido = [
+    `${DESEJO} ${CUIDADO} (?:(?:em|para|pra) ${cidade}|${unidade})`,
+    `${DESEJO} (?:ir )?${unidade}`,
+    // curtas, escritas uma a uma: só com «em» (com «para» pode ser viagem)
+    `(?:quero|queria|prefiro|preferia) em ${cidade}`,
+    `(?:tenho interesse|estou interessad[oa]) (?:em ${cidade}|${unidade})`,
+    `(?:(?:voces|vcs|vc|ja) )*(?:atendem|atende) (?:em ${cidade}|${unidade})`,
+    `(?:(?:voces|vcs|vc|ja) )*(?:tem|tera|vai ter|vao ter) (?:(?:atendimento|consulta) em ${cidade}|${unidade})`,
+    `(?:(?:quero|queria|gostaria de) saber )?(?:quando|que dia|qual dia) (?:(?:vai|vao) )?(?:abre|abrir|inaugura|inaugurar) (?:em ${cidade}|${unidade})`,
+  ];
+  if (pedido.some(inteiro)) return 'pedido';
+  if (inteiro(`nao (?:quero|queria|prefiro|tenho interesse) (?:${CUIDADO} )?(?:(?:em|para|pra) )?${cidade}`) || inteiro(`nao em ${cidade}`)) return 'recusa';
+  return 'outro';
 }
 
-// Lista FECHADA: o pedaço inteiro tem de ser um pedido conhecido. Procurar palavras soltas marcava «quero cancelar a consulta em …» e «jamais
-// quero atendimento em …». Frase fora daqui não marca: vai para conferência. Antes de aumentar a lista, ponha no teste o que ela NÃO pode marcar.
-const ABRE_A_FALA = '(?:(?:oi|ola|bom dia|boa tarde|boa noite|eu|entao|sim|e) )*';
-const DESEJO = '(?:quero|queria|gostaria de|gostaria|prefiro|preferia|posso|consigo|tem como|da para|da pra|tenho interesse|estou interessad[oa])';
-const DO_PEDIDO = '(?:(?:em|no|na|de|ter|ser|ir|uma|um|a|o|me|fazer|marcar|agendar|consultar|tratar|consulta|atendimento|avaliacao|tratamento|horario|atendid[oa]) )*';
-const NEGACAO = /\b(nao|nem|nunca|jamais|sem|n)\b/;
-/** Em QUALQUER pedaço da fala: muda o sentido do pedido (outra unidade, cancelamento, vaga de emprego). */
-const MUDA_O_SENTIDO = /\b(porto|cancel\w*|desmarc\w*|desist\w*|emprego|curriculo)\b/;
-/** Pedaço sozinho que desfaz o que veio ANTES («Quero atendimento em …? Não»). */
-const DESFAZ = /^(?:nao|nem|nunca|jamais)(?: (?:quero|mais|obrigad[oa]))*$/;
-
-function lerPedaco(p: string, cidade: string): Leitura {
-  if (!new RegExp(`\\b${cidade}\\b`).test(p)) return null;
-  const lugar = `(?:(?:em|para|pra) |(?:(?:em|na|da|a|uma|para a|pra) )?(?:nova )?(?:unidade|clinica) (?:nova )?(?:(?:de|do|da|em) )?)${cidade}(?: to| tocantins)?`;
-  const inteiro = (miolo: string) => new RegExp(`^${ABRE_A_FALA}${miolo}$`).test(p);
-  if (NEGACAO.test(p)) {
-    const recusa = inteiro(`nao (?:quero|queria|prefiro|tenho interesse) ${DO_PEDIDO}(?:${lugar}|${cidade})`) || inteiro(`nao (?:(?:em|para|pra) )?${cidade}`);
-    return recusa ? 'sem-interesse' : 'duvida';
-  }
-  const pedido =
-    inteiro(`${DESEJO} ${DO_PEDIDO}${lugar}`) ||
-    inteiro(`(?:(?:voces|vcs|vc|ja) )*(?:atendem|atende|tem|tera|vai ter|vao ter) (?:(?:atendimento|consulta) )?${lugar}`) ||
-    inteiro(`(?:(?:quero|queria|gostaria de) saber )?(?:quando|que dia|qual dia) (?:(?:vai|vao|e|a) )*(?:abre|abrir|inaugura|inaugurar|abertura|inauguracao) ${lugar}`);
-  return pedido ? 'interesse' : 'duvida';
-}
-
-/** A fala inteira. Só é interesse se TODO pedaço que cita a cidade for pedido claro e nada na fala mudar o sentido. */
+/** A fala inteira. Certeza só com UM tipo de resposta (pedido ou recusa) e nada além de pedaços neutros; o resto é dúvida. */
 export function lerInteresse(fala: unknown, cidade: string): Leitura {
-  const partes = pedacos(String(fala ?? ''));
-  const lidas = partes.map((p) => lerPedaco(p, cidade));
-  const citadas = new Set(lidas.filter((l): l is Exclude<Leitura, null> => l !== null));
-  if (citadas.size === 0) return null;
-  if (citadas.size > 1) return 'duvida';
-  const unica = [...citadas][0];
-  if (unica !== 'interesse') return unica;
-  const primeiro = lidas.indexOf('interesse');
-  if (partes.some((p) => MUDA_O_SENTIDO.test(p)) || partes.slice(primeiro + 1).some((p) => DESFAZ.test(p))) return 'duvida';
-  return 'interesse';
+  const texto = String(fala ?? '');
+  if (!new RegExp(`\\b${cidade}\\b`).test(normalizarFrase(texto))) return null;
+  if (SINAL_ESTRANHO.test(texto.normalize('NFC').replace(EMOJI_DE_CORTESIA, ''))) return 'duvida';
+  const tipos = new Set(
+    texto
+      .split(/[.!?;,\n]+/)
+      .map(normalizarFrase)
+      .filter(Boolean)
+      .map((p) => lerPedaco(p, cidade)),
+  );
+  tipos.delete('neutro');
+  if (tipos.size !== 1) return 'duvida';
+  if (tipos.has('pedido')) return 'interesse';
+  // «Não em …?» pode ser uma pergunta
+  return tipos.has('recusa') && !texto.includes('?') ? 'sem-interesse' : 'duvida';
+}
+
+/** A mensagem veio mesmo do paciente? Sem tipo escrito, ou com autor da equipe ou robô, não vale. */
+export function ehFalaDoPaciente(msg: { type?: string | null; author?: { type?: string | null } | null } | null | undefined): boolean {
+  if (msg?.type !== 'incoming') return false;
+  return !['user', 'internal', 'bot'].includes((msg.author?.type ?? '').toLowerCase());
 }
 
 // ── a automação ───────────────────────────────────────────────────────────────────────────────────
@@ -126,6 +147,7 @@ export type ResultadoDoInteresse =
   | 'sem-interesse'
   | 'em-curso'
   | 'sem-data'
+  | 'lead-ilegivel'
   | 'lead-antigo'
   | 'ja-tem'
   | 'duvida'
@@ -134,8 +156,14 @@ export type ResultadoDoInteresse =
   | 'etiquetou'
   | 'erro';
 
-/** `unidade|lead` sendo tratado agora: duas mensagens em rajada não gravam duas vezes. */
-const rodando = new Set<string>();
+type Certeza = 'interesse' | 'duvida';
+/**
+ * `unidade|lead` sendo tratado agora e o que chegou nesse meio-tempo. Uma mensagem por vez (a rajada não grava duas vezes), mas nada se perde:
+ * quem chega fica em `pendente`, e o pedido claro vence a dúvida.
+ */
+const emCurso = new Map<string, { pendente: Certeza | null }>();
+/** Depois destes desfechos ainda vale tratar o que ficou pendente; os outros já resolveram o cartão ou não mudam com outra fala. */
+const AINDA_VALE: readonly ResultadoDoInteresse[] = ['duvida', 'erro', 'lead-ilegivel'];
 
 /** Chamada a cada mensagem recebida. Nunca lança e ninguém espera por ela. Desligada ou sem citar a cidade: nenhuma consulta ao Kommo. */
 export async function aplicarEtiquetaDeInteresse(
@@ -143,34 +171,74 @@ export async function aplicarEtiquetaDeInteresse(
   deps: DepsDoInteresse = depsReais,
 ): Promise<ResultadoDoInteresse> {
   const { unit, leadId, texto } = args;
-  const base = { unit: unit.slug, leadId };
   try {
     const regra = Object.hasOwn(REGRAS_DE_INTERESSE, unit.slug) ? REGRAS_DE_INTERESSE[unit.slug] : undefined;
     if (!regra) return 'sem-regra';
-    const estado = deps.estado(unit.slug);
-    if (estado === 'desligado') return 'desligada';
+    if (deps.estado(unit.slug) === 'desligado') return 'desligada';
     if (!Number.isFinite(leadId) || leadId <= 0) return 'ignorada';
     const leitura = lerInteresse(texto, regra.cidade);
     if (leitura === null) return 'nao-cita';
     if (leitura === 'sem-interesse') return 'sem-interesse';
 
     const dono = `${unit.id}|${leadId}`;
-    if (rodando.has(dono)) return 'em-curso';
-    rodando.add(dono);
+    const aberto = emCurso.get(dono);
+    if (aberto) {
+      if (aberto.pendente !== 'interesse') aberto.pendente = leitura;
+      return 'em-curso';
+    }
+    const vez: { pendente: Certeza | null } = { pendente: null };
+    emCurso.set(dono, vez);
     try {
-      return await processar(estado, leitura, regra, unit, leadId, deps);
+      let atual: Certeza = leitura;
+      for (;;) {
+        const r = await tentar(atual, regra, unit, leadId, deps);
+        const proxima: Certeza | null = vez.pendente;
+        vez.pendente = null;
+        if (proxima === null || !AINDA_VALE.includes(r) || (r === 'duvida' && proxima === 'duvida')) {
+          // o paciente pode não citar a cidade de novo: o que ficou sem resposta do Kommo não pode sumir só no log
+          if (r === 'erro' || r === 'lead-ilegivel') {
+            deps.simular(unit, ID_ETIQUETA_INTERESSE, {
+              leadId,
+              acao: 'pularia',
+              alvo: alvoDaConferencia(regra),
+              motivo: 'não deu para concluir (falha ao ler ou gravar): conferir se o lead é novo, a conversa e se a etiqueta já está no cartão',
+            });
+          }
+          return r;
+        }
+        atual = proxima;
+      }
     } finally {
-      rodando.delete(dono);
+      // sem `await` entre ler o `pendente` e soltar a vez: nenhuma mensagem cai no meio
+      emCurso.delete(dono);
     }
   } catch (err) {
-    logger.warn({ ...base, err: String(err) }, `${ID_ETIQUETA_INTERESSE}: erro, pulei (a próxima fala que citar a cidade tenta de novo)`);
-    return 'erro';
+    return avisarErro(unit, leadId, err);
+  }
+}
+
+/** Outro `alvo`: a tela guarda uma linha por cartão e alvo, e a conferência não pode apagar um «etiquetaria». Vale em seco e ligado. */
+const alvoDaConferencia = (regra: RegraDeInteresse): string => `${regra.etiqueta} (conferir)`;
+
+function avisarErro(unit: UnidadeDoInteresse, leadId: number, err: unknown): 'erro' {
+  logger.warn({ unit: unit.slug, leadId, err: String(err) }, `${ID_ETIQUETA_INTERESSE}: erro, pulei (a próxima fala que citar a cidade tenta de novo)`);
+  return 'erro';
+}
+
+/** Uma tentativa, que nunca lança (a falha de uma não pode descartar a pendente). Relê a chave: ela pode ter mudado na espera. */
+async function tentar(leitura: Certeza, regra: RegraDeInteresse, unit: UnidadeDoInteresse, leadId: number, deps: DepsDoInteresse): Promise<ResultadoDoInteresse> {
+  try {
+    const estado = deps.estado(unit.slug);
+    if (estado === 'desligado') return 'desligada';
+    return await processar(estado, leitura, regra, unit, leadId, deps);
+  } catch (err) {
+    return avisarErro(unit, leadId, err);
   }
 }
 
 async function processar(
   estado: Estado,
-  leitura: 'interesse' | 'duvida',
+  leitura: Certeza,
   regra: RegraDeInteresse,
   unit: UnidadeDoInteresse,
   leadId: number,
@@ -185,17 +253,20 @@ async function processar(
 
   const kommo = deps.kommo(unit);
   const lead = await kommo.getLead(leadId);
-  // `created_at` do Kommo vem em segundos; sem ele não dá para provar que o lead é novo
-  if (!lead.created_at || lead.created_at * 1000 < desde.getTime()) return 'lead-antigo';
+  // o Kommo pode responder vazio (204). Sem `created_at` (em segundos) não dá para provar que o lead é novo: não grava, mas avisa
+  if (!lead?.created_at) {
+    logger.warn(base, `${ID_ETIQUETA_INTERESSE}: não consegui ler o cartão ou a data de criação dele: nada feito`);
+    return 'lead-ilegivel';
+  }
+  if (lead.created_at * 1000 < desde.getTime()) return 'lead-antigo';
   const alvo = normalizarFrase(regra.etiqueta);
   if ((lead._embedded?.tags ?? []).some((t) => normalizarFrase(t.name) === alvo)) return 'ja-tem';
 
   if (leitura === 'duvida') {
-    // outro `alvo`: a tela guarda uma linha por cartão e alvo, e a dúvida não pode apagar um «etiquetaria». Vale também com a chave ligada.
     deps.simular(unit, ID_ETIQUETA_INTERESSE, {
       leadId,
       acao: 'pularia',
-      alvo: `${regra.etiqueta} (conferir)`,
+      alvo: alvoDaConferencia(regra),
       motivo: 'o paciente citou a cidade, mas sem um pedido claro de atendimento lá: conferir a conversa',
     });
     return 'duvida';
@@ -204,9 +275,8 @@ async function processar(
   const daConta = (await kommo.buscarEtiquetas(regra.etiqueta)).find((t) => normalizarFrase(t.name) === alvo);
   if (!daConta) {
     logger.warn(base, `${ID_ETIQUETA_INTERESSE}: a etiqueta não existe na conta: nada feito (o robô não cria etiqueta)`);
-    if (estado === 'seco') {
-      deps.simular(unit, ID_ETIQUETA_INTERESSE, { leadId, acao: 'pularia', alvo: regra.etiqueta, motivo: 'a etiqueta ainda não existe nesta conta do Kommo' });
-    }
+    // também com a chave ligada: a etiqueta pode ter sido renomeada ou apagada, e o pedido claro não pode sumir da tela
+    deps.simular(unit, ID_ETIQUETA_INTERESSE, { leadId, acao: 'pularia', alvo: regra.etiqueta, motivo: 'pedido claro, mas a etiqueta não existe nesta conta do Kommo' });
     return 'etiqueta-nao-existe';
   }
 
