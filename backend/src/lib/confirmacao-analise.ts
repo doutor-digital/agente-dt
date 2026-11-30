@@ -79,24 +79,34 @@ export type MotivoDeRecusa =
   | 'sem-telefone'
   | 'telefone-invalido'
   | 'telefones-diferentes'
+  | 'telefone-de-outra-pessoa'
   | 'sem-modalidade'
   | 'modalidade-incerta'
   | 'modalidade-ambigua';
 
 /** O que a equipe lê: curto, sem jargão. Usado no grupo e na nota do cartão. */
-export const TEXTO_DO_MOTIVO: Readonly<Record<MotivoDeRecusa | 'sem-cartao' | 'cartao-adiante' | 'modelo' | 'meta-recusou' | 'incerto', string>> = {
+export const TEXTO_DO_MOTIVO: Readonly<Record<MotivoDeRecusa | 'sem-cartao' | 'nome-nao-bate' | 'cartao-adiante' | 'modelo' | 'meta-recusou' | 'incerto', string>> = {
   'sem-telefone': 'sem telefone',
   'telefone-invalido': 'telefone inválido (não é celular com DDD)',
   'telefones-diferentes': 'mais de um telefone na descrição',
+  'telefone-de-outra-pessoa': 'telefone de outra pessoa (esposa, filho, recado…)',
   'sem-modalidade': 'sem modalidade (remoto ou presencial)',
   'modalidade-incerta': 'modalidade não clara',
   'modalidade-ambigua': 'remoto e presencial ao mesmo tempo',
   'sem-cartao': 'cartão não achado',
+  'nome-nao-bate': 'nome do Tramitação não bate com o do cartão',
   'cartao-adiante': 'o cartão já passou da análise (Compareceu ou Contrato)',
   modelo: 'modelo não aprovado',
   'meta-recusou': 'a Meta recusou o envio',
   incerto: 'não sei se saiu (a Meta não respondeu)',
 };
+
+/** Um motivo de não envio: o `codigo` identifica (marca, dedupe); o `texto` é o que a equipe lê. */
+export interface Motivo {
+  codigo: keyof typeof TEXTO_DO_MOTIVO;
+  texto: string;
+}
+export const motivo = (codigo: Motivo['codigo']): Motivo => ({ codigo, texto: TEXTO_DO_MOTIVO[codigo] });
 
 export interface AnaliseLida {
   id: number;
@@ -114,21 +124,26 @@ export interface AnaliseLida {
   recusas: MotivoDeRecusa[];
 }
 
-export type Leitura = { tipo: 'ignorar'; porque: string } | { tipo: 'analise'; analise: AnaliseLida };
+export type Leitura = { tipo: 'ignorar'; porque: string; /** vale um registro no log (cancelada/desmarcada) */ registrar?: boolean } | { tipo: 'analise'; analise: AnaliseLida };
 
 const SEM_ACENTO = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 export interface TituloLido {
   nome: string;
   doutor: string | null;
-  /** quando o título já diz: "Atendimento Marcelo - remoto (Dr Victor)" */
+  /** quando o título já diz, e SÓ no fim, sem dúvida: "Atendimento Marcelo - remoto (Dr Victor)" */
   modalidade: Modalidade | null;
+  /** o título fala de modalidade mas sem decidir ("- presencial ou remoto", "- remoto?", "remoto - confirmar"): não vale */
+  modalidadeIncerta: boolean;
 }
+
+const PALAVRA_NO_TITULO = /\b(presencial|remot[oa]|on-?line|virtual)\b/i;
 
 /**
  * `Atendimento - Nome (Dra Amanda)`, `Atendimento Nome - remoto (Dr Victor)` e variações → nome, doutor e (se o título disser) modalidade.
  * Aceita com ou sem hífen depois de "Atendimento", espaços sobrando e "Dr." com ponto. A equipe mudou o jeito de escrever o título
- * no meio de novembro; os dois formatos existem na agenda.
+ * no meio de novembro; os dois formatos existem na agenda. A modalidade do título só vale como "- remoto" / "- presencial" no FIM
+ * (depois de tirar o médico); qualquer outra menção a modalidade no título é dúvida e recusa.
  */
 export function lerTitulo(titulo: string | null | undefined): TituloLido | null {
   const m = /^\s*atendimento\b\s*[-–—:]?\s*(.*)$/i.exec(titulo ?? '');
@@ -144,18 +159,26 @@ export function lerTitulo(titulo: string | null | undefined): TituloLido | null 
     }
   }
   let modalidade: Modalidade | null = null;
-  const t = /\s*[-–—]\s*(presencial|remot[oa]|on-?line)\b/i.exec(resto);
-  if (t) {
-    modalidade = /presencial/i.test(t[1]!) ? 'presencial' : 'online';
-    resto = resto.slice(0, t.index) + resto.slice(t.index + t[0].length);
+  let modalidadeIncerta = false;
+  const fim = /\s*[-–—]\s*(presencial|remot[oa]|on-?line)\s*$/i.exec(resto);
+  if (fim) {
+    modalidade = /presencial/i.test(fim[1]!) ? 'presencial' : 'online';
+    resto = resto.slice(0, fim.index);
   }
-  return { nome: resto.replace(/\s+/g, ' ').replace(/^[\s\-–—:]+|[\s\-–—:]+$/g, ''), doutor, modalidade };
+  if (PALAVRA_NO_TITULO.test(resto)) {
+    // sobrou menção a modalidade fora do formato limpo (ou duas): dúvida
+    modalidade = null;
+    modalidadeIncerta = true;
+  }
+  return { nome: resto.replace(/\s+/g, ' ').replace(/^[\s\-–—:]+|[\s\-–—:]+$/g, ''), doutor, modalidade, modalidadeIncerta };
 }
 
 const ROTULO_DE_TELEFONE = /^\s*(?:conta?to|conato|telefone|tel|cel|celular|whats(?:app)?|zap)\b(.*)$/i;
 const SO_TELEFONE = /^\s*(\+?\(?\d[\d\s().\-]{6,}\d)\s*$/;
 /** Um número de telefone dentro de um texto: dígitos com espaço, parêntese, ponto ou hífen. "/", ";", "," e letras separam. */
 const NUMERO = /\+?\(?\d[\d\s().\-]{6,}\d/g;
+/** Palavra que diz que o número é de OUTRA pessoa ("63 99274-2179 esposa", "contato do filho", "recado"). */
+const DE_TERCEIRO = /\b(esposa|marido|filh[oa]s?|mae|pai|irma[o]?|vizinh[oa]|recado|sogr[oa]|neto|neta|tio|tia|cunhad[oa]|namorad[oa]|conjuge|companheir[oa])\b/;
 const FORMATO_DE_CPF = /\d{3}\.\d{3}\.\d{3}-\d{2}/;
 
 /**
@@ -171,8 +194,14 @@ export function celularDe(texto: string): string | null {
 export function lerTelefone(descricao: string | null | undefined): { telefone: string | null; recusa: MotivoDeRecusa | null } {
   const validos = new Set<string>();
   let invalidos = 0;
+  let deTerceiro = 0;
   for (const linha of (descricao ?? '').split(/\r?\n/)) {
     if (FORMATO_DE_CPF.test(linha)) continue; // CPF solto numa linha não é telefone
+    // número de celular na mesma linha de "esposa", "filho", "recado"…: é de outra pessoa, nunca do cliente
+    if (DE_TERCEIRO.test(SEM_ACENTO(linha).toLowerCase()) && (linha.match(NUMERO) ?? []).some((n) => celularDe(n))) {
+      deTerceiro++;
+      continue;
+    }
     const rotulada = ROTULO_DE_TELEFONE.exec(linha);
     // o rótulo vale só se o número vem logo depois dele ("contato 63 9274-2179", "contato: (63) 9…"), não no fim de uma frase
     const resto = rotulada ? (/^[^\d\n]{0,12}?(?=\+?\(?\d)/.exec(rotulada[1] ?? '') ? (rotulada[1] ?? '') : null) : null;
@@ -187,6 +216,7 @@ export function lerTelefone(descricao: string | null | undefined): { telefone: s
   if (validos.size > 1 && new Set([...validos].map(chaveDaPessoa)).size > 1) return { telefone: null, recusa: 'telefones-diferentes' };
   const unico = [...validos][0];
   if (unico) return { telefone: unico, recusa: null };
+  if (deTerceiro > 0) return { telefone: null, recusa: 'telefone-de-outra-pessoa' };
   return { telefone: null, recusa: invalidos > 0 ? 'telefone-invalido' : 'sem-telefone' };
 }
 
@@ -218,6 +248,9 @@ export function lerModalidade(descricao: string | null | undefined): { modalidad
  */
 export const TIPOS_DA_AGENDA: readonly string[] = ['Event', 'Task'];
 
+const CANCELADA_NO_TITULO = /cancel/;
+const CANCELADA_NA_DESCRICAO = /nao compareceu|(?<!nao )(?<!nunca )(?:cancelou|desmarcou|desistiu)|(?<!nao )cancelad[oa]|(?<!nao )desmarcad[oa]/;
+
 export interface OpcoesDaLeitura {
   /** só olha atividade criada ou alterada nas últimas N horas (padrão 72) */
   janelaHoras?: number;
@@ -228,6 +261,8 @@ export interface OpcoesDaLeitura {
 export function lerAtividade(a: AtividadeBruta, agora: Date, opc: OpcoesDaLeitura = {}): Leitura {
   if (!(opc.tipos ?? TIPOS_DA_AGENDA).includes(a.type ?? '')) return { tipo: 'ignorar', porque: `tipo ${a.type ?? '?'} não é da agenda de análises` };
   const titulo = lerTitulo(a.title);
+  // "CANCELADO - Atendimento - Maria": a palavra vem antes de "Atendimento" e o título não começa por ele; é análise cancelada, não "outra coisa"
+  if (!titulo && /atendimento/i.test(a.title ?? '') && CANCELADA_NO_TITULO.test(SEM_ACENTO(a.title ?? '').toLowerCase())) return { tipo: 'ignorar', porque: 'cancelada, desmarcada ou falta', registrar: true };
   if (!titulo) return { tipo: 'ignorar', porque: 'título não começa com "Atendimento"' };
   if (a.completed) return { tipo: 'ignorar', porque: 'já concluída' };
   if (a.archived_at) return { tipo: 'ignorar', porque: 'arquivada' };
@@ -239,12 +274,23 @@ export function lerAtividade(a: AtividadeBruta, agora: Date, opc: OpcoesDaLeitur
   const corte = agora.getTime() - (opc.janelaHoras ?? 72) * 3600_000;
   if (mexida < corte) return { tipo: 'ignorar', porque: 'criada e alterada antes da janela' };
 
+  // cancelada, desmarcada ou falta: não há o que confirmar (só registra, o grupo não precisa de aviso)
+  if (CANCELADA_NO_TITULO.test(SEM_ACENTO(a.title ?? '').toLowerCase()) || CANCELADA_NA_DESCRICAO.test(SEM_ACENTO(a.description ?? '').toLowerCase())) {
+    return { tipo: 'ignorar', porque: 'cancelada, desmarcada ou falta', registrar: true };
+  }
+
   const tel = lerTelefone(a.description);
   const mod = lerModalidade(a.description);
-  // o título pode dizer a modalidade; título e descrição que dizem coisas diferentes = ambíguo
-  const modalidade = mod.modalidade ?? titulo.modalidade;
-  const conflito = titulo.modalidade !== null && mod.modalidade !== null && titulo.modalidade !== mod.modalidade;
-  const recusaDeModalidade: MotivoDeRecusa | null = conflito ? 'modalidade-ambigua' : modalidade ? null : mod.recusa;
+  // Modalidade: o título só vale quando a descrição não diz nenhuma; dúvida em qualquer dos dois, ou os dois discordando, recusa.
+  let modalidade: Modalidade | null = null;
+  let recusaDeModalidade: MotivoDeRecusa | null = null;
+  if (titulo.modalidadeIncerta) recusaDeModalidade = 'modalidade-incerta';
+  else if (mod.modalidade) {
+    if (titulo.modalidade && titulo.modalidade !== mod.modalidade) recusaDeModalidade = 'modalidade-ambigua';
+    else modalidade = mod.modalidade;
+  } else if (mod.recusa === 'modalidade-incerta' || mod.recusa === 'modalidade-ambigua') recusaDeModalidade = mod.recusa; // a descrição fala e não decide: o título não resolve
+  else if (titulo.modalidade) modalidade = titulo.modalidade;
+  else recusaDeModalidade = 'sem-modalidade';
   const recusas = [tel.recusa, recusaDeModalidade].filter((r): r is MotivoDeRecusa => r !== null);
   return {
     tipo: 'analise',
@@ -256,7 +302,7 @@ export function lerAtividade(a: AtividadeBruta, agora: Date, opc: OpcoesDaLeitur
       doutor: titulo.doutor,
       telefone: tel.telefone,
       chave: tel.telefone ? chaveDaPessoa(tel.telefone) : null,
-      modalidade: conflito ? null : modalidade,
+      modalidade,
       recusas,
     },
   };
@@ -336,13 +382,36 @@ export function notaEnviada(a: AnaliseLida, cfg: ConfigDaUnidade, extra: { remar
   const base = `${extra.remarcada ? '🔁 Análise REMARCADA' : '📅 Análise agendada'} (Tramitação #${a.id}): ${quando(a, cfg)}, ${rotuloModalidade(a.modalidade)}, ${a.doutor ?? 'sem Dr/Dra no título'}. Confirmação enviada pelo WhatsApp.`;
   const partes = [base];
   if (extra.movido) partes.push('Cartão movido para «4 - Análise agendada».');
-  if (extra.cartoes && extra.cartoes > 1) partes.push(`Atenção: este telefone tem ${extra.cartoes} cartões abertos no Comercial; usei o mais recente.`);
+  if (extra.cartoes && extra.cartoes > 1) partes.push(`Atenção: este telefone tem ${extra.cartoes} cartões abertos no Comercial; usei o mais recente com o mesmo nome.`);
   return partes.join(' ');
 }
 
+/** Por que a nota "não enviei" existe: o que a equipe deve fazer muda (completar a descrição, conferir com o cliente, avisar à mão). */
+export type TipoDeNotaNaoEnviada = 'completar' | 'incerto' | 'recusada';
+
 /** A nota do cartão quando a confirmação NÃO saiu e a equipe precisa agir. */
-export function notaNaoEnviada(a: AnaliseLida, cfg: ConfigDaUnidade, motivos: string[]): string {
-  return `⚠️ Análise marcada na agenda (Tramitação #${a.id}): ${quando(a, cfg)}. NÃO enviei a confirmação ao cliente: ${motivos.join('; ')}. Se faltar dado, complete a descrição da atividade no Tramitação (uma linha "remoto" ou "presencial" e uma linha "contato (DDD) número") que eu tento de novo; senão, avise o cliente à mão.`;
+export function notaNaoEnviada(a: AnaliseLida, cfg: ConfigDaUnidade, motivos: string[], tipo: TipoDeNotaNaoEnviada = 'completar'): string {
+  const abre = `⚠️ Análise marcada na agenda (Tramitação #${a.id}): ${quando(a, cfg)}.`;
+  if (tipo === 'incerto') return `${abre} Não sei se a confirmação saiu (a Meta não respondeu). NÃO reenviei, para não mandar em dobro: confira com o cliente.`;
+  if (tipo === 'recusada') return `${abre} A Meta recusou o envio da confirmação. Avise o cliente à mão.`;
+  return `${abre} NÃO enviei a confirmação ao cliente: ${motivos.join('; ')}. Se faltar dado, complete a descrição da atividade no Tramitação (uma linha "remoto" ou "presencial" e uma linha "contato (DDD) número") que eu tento de novo; senão, avise o cliente à mão.`;
+}
+
+// ── nome: o primeiro nome do título tem de bater com o cartão ───────────────────────────────────────────────────────
+
+/** Palavras do nome, sem acento e em minúsculo ("Maria de Jesus" → maria, de, jesus). */
+const palavrasDoNome = (n: string): string[] => SEM_ACENTO(n).toLowerCase().split(/[^a-z]+/).filter((t) => t.length >= 2);
+
+/**
+ * O nome do título (`Maria Silva`) bate com algum dos nomes do cartão/contato? O primeiro nome do título tem de ser IGUAL a alguma palavra de
+ * algum deles (sem acento, sem diferença de maiúscula). Prefixo NÃO vale: "Maria" não bate com "Mariana" (a filha no telefone da mãe é exatamente o
+ * caso que esta conferência existe para barrar); apelido ("Dani") não bate com "Daniela" e cai no aviso do grupo, onde a equipe resolve.
+ * Sem nome no título ou sem nada para comparar = não bate: na dúvida, não envia.
+ */
+export function nomeBate(nomeDoTitulo: string, nomes: ReadonlyArray<string | null | undefined>): boolean {
+  const primeiro = palavrasDoNome(nomeDoTitulo).find((t) => !['dr', 'dra', 'sr', 'sra'].includes(t));
+  if (!primeiro) return false;
+  return nomes.some((n) => palavrasDoNome(n ?? '').includes(primeiro));
 }
 
 /** WhatsApp quebra com *, _ e ~ no meio do nome. */

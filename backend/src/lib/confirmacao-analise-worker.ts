@@ -2,17 +2,21 @@
  * Confirmação da ANÁLISE agendada no Tramitação (Magalhães Advocacia) — o worker. As regras de leitura moram em `confirmacao-analise.ts`.
  *
  * Quando a equipe marca a análise na agenda do Tramitação (atividade Event ou Task, título começando com "Atendimento"), a cada 10 min este worker:
- *  1. acha o cartão aberto do cliente no Kommo, pelo telefone da descrição (sem cartão, NÃO envia: na dúvida de quem é, nada sai);
+ *  1. acha o cartão aberto do cliente no Kommo, pelo telefone da descrição, e confere que o primeiro nome do título bate com o do cartão/contato
+ *     (sem cartão ou com nome que não bate, NÃO envia: na dúvida de quem é, nada sai);
  *  2. confere na Meta que o modelo `confirmacao_analise_agendada` está APROVADO e com o texto que temos;
  *  3. manda o modelo pelo WhatsApp oficial;
  *  4. move o cartão para «4 - Análise agendada» (só quem está ANTES dela) e deixa a nota — o que sai pela API não aparece no Kommo;
  *  5. avisa o GRUPO da equipe, uma mensagem por análise, com a confirmação enviada OU o motivo de não ter saído.
  *
  * Automação `magalhaes-confirmacao-analise` (MAGALHAES_CONFIRMACAO_ANALISE_SLUGS), nasce DESLIGADA. Em «só no papel» decide e registra
- * («mandaria…» na tela e no log): não manda ao cliente, não move, não escreve nota, não manda ao grupo e não grava marca nenhuma.
+ * («mandaria…» na tela e no log): não manda ao cliente, não move, não escreve nota, não manda ao grupo e não grava marca nenhuma — em
+ * NENHUM caminho, nem o de reparo de uma rodada ligada anterior.
  *
- * Envio é irreversível, então a marca "enviando" entra no banco ANTES do POST e só sai se a Meta disser que NÃO recebeu (limite de taxa).
- * Qualquer outra dúvida (timeout, 5xx) deixa a marca: nunca reenvia por conta própria. Remarcou (o `inicio` mudou) = marcação nova = novo envio.
+ * Envio é irreversível, então a marca "enviando" é RESERVADA no banco ANTES do POST e só sai se a Meta disser que NÃO recebeu (limite de
+ * taxa). Qualquer outra dúvida (timeout, 5xx) deixa a marca e conta no teto da rodada: nunca reenvia por conta própria.
+ * As marcas são por (atividade, horário). A que vale é a do ÚLTIMO horário confirmado: remarcou A → B → A, o cliente leu B por último,
+ * então A volta a ser enviado (as marcas velhas de A são limpas antes de reservar de novo).
  *
  * Configuração do aviso ao grupo (nada disso mora no código):
  *  - MAGALHAES_CONFIRMACAO_GRUPO: o id do grupo (…@g.us);
@@ -29,19 +33,20 @@ import { registrarSimulacao, type AcaoSimulada } from './so-no-papel.js';
 import { chaveDaUnidade } from './integracoes/chaves.js';
 import { tramitacaoGet } from './integracoes/tramitacao.js';
 import { credenciaisDaUnidade, enviarTemplate, type ResultadoDoTemplate } from './whatsapp-meta.js';
-import { conferirModeloNaMeta } from './disparo/modelo.js';
+import { conferirModeloNaMeta, type Busca as BuscaDaMeta } from './disparo/modelo.js';
 import { mesmoNumero } from './disparo/conferencia.js';
 import { avisarJoao, enviarPelaEvolutionComResultado, type ResultadoDoEnvio } from './alerta-whatsapp.js';
 import {
   CONFIG_POR_UNIDADE,
   MODELO,
-  TEXTO_DO_MOTIVO,
-  avisoDoGrupo,
   TIPOS_DA_AGENDA,
+  avisoDoGrupo,
   dentroDaJanelaDeEnvio,
   etapaJaPassou,
   etapaPodeAvancar,
   lerAtividade,
+  motivo,
+  nomeBate,
   notaEnviada,
   notaNaoEnviada,
   quando,
@@ -50,12 +55,14 @@ import {
   type AtividadeBruta,
   type ConfigDaUnidade,
   type DesfechoDoAviso,
+  type Motivo,
+  type TipoDeNotaNaoEnviada,
 } from './confirmacao-analise.js';
 
 export const ID = 'magalhaes-confirmacao-analise';
 const SWEEP_MS = 10 * 60_000;
 const PRIMEIRA_VARREDURA_MS = 2 * 60_000;
-/** teto de mensagens ao cliente por rodada: a 1ª passada depois de ligar nunca vira rajada */
+/** teto de mensagens ao cliente por rodada (o envio incerto conta): a 1ª passada depois de ligar nunca vira rajada */
 const TETO_DE_ENVIOS = 10;
 const MAX_PAGINAS = 5;
 const POR_PAGINA = 100;
@@ -67,19 +74,30 @@ const PERDIDO = 143;
 
 // ── o que o ciclo precisa de fora (injetável: o teste usa Kommo, Meta, banco e Evolution falsos) ─────────────────────
 
+/** ruleKey da marca → quando foi gravada (ms). A ordem no tempo decide qual é o último horário confirmado. */
+export type Marcas = ReadonlyMap<string, number>;
+
+export type ResultadoDoModelo = { ok: true } | { ok: false; motivo: string; passageira: boolean };
+
 export interface DepsDoCiclo {
   agora: () => Date;
-  kommo: Pick<KommoClient, 'buscarContatosPorTelefone' | 'listLeadsPorIds' | 'listPipelines' | 'setLeadPipeline' | 'addLeadNote'>;
-  /** a Meta tem o modelo APROVADO e com o texto que temos? */
-  conferirModelo: () => Promise<{ ok: true } | { ok: false; motivo: string }>;
+  kommo: Pick<KommoClient, 'buscarContatosPorTelefone' | 'listLeadsPorIds' | 'listPipelines' | 'setLeadPipeline' | 'addLeadNote' | 'contatosBasicos'>;
+  /**
+   * A Meta tem o modelo APROVADO e com o texto que temos? `passageira: true` = não deu para saber (Meta fora do ar, sem resposta, token
+   * recusado, unidade sem credencial): a rodada espera, NÃO é "modelo não aprovado" e o grupo não é avisado.
+   */
+  conferirModelo: () => Promise<ResultadoDoModelo>;
   enviarModelo: (para: string, variaveis: string[]) => Promise<ResultadoDoTemplate>;
-  /** Marcas persistentes por dono (`tram-<id>` ou `tel-<chave>`). `marcar` e `listar` LANÇAM se o banco falhar: sem marca não se envia. */
+  /** Marcas persistentes por dono (`tram-<id>` ou `tel-<chave>`). `marcar`, `reservar` e `listar` LANÇAM se o banco falhar: sem marca não se envia. */
   marcas: {
-    listar: (dono: string) => Promise<ReadonlySet<string>>;
+    listar: (dono: string) => Promise<Marcas>;
+    /** grava a marca (ou renova a hora dela) */
     marcar: (dono: string, chave: string) => Promise<void>;
     /** cria a marca SÓ se ainda não existe: true = reservei, false = outro processo já reservou (então não envia) */
     reservar: (dono: string, chave: string) => Promise<boolean>;
     desmarcar: (dono: string, chave: string) => Promise<void>;
+    /** apaga todas as marcas do dono que começam por este prefixo (as velhas de um horário que voltou) */
+    limpar: (dono: string, prefixo: string) => Promise<void>;
   };
   /** manda o texto ao grupo da equipe; null = sem grupo/Evolution configurados */
   avisarGrupo: ((texto: string) => Promise<ResultadoDoEnvio>) | null;
@@ -106,17 +124,28 @@ export interface ResumoDoCiclo {
   falhas: number;
 }
 
+/** Um cartão aberto do cliente, com os nomes dele (o do cartão e o dos contatos que têm este telefone). */
+interface Candidato {
+  lead: KommoLead;
+  nomes: string[];
+}
 type Cartao = { lead: KommoLead; abertos: number };
-type Busca = { tipo: 'achado'; cartao: Cartao } | { tipo: 'nenhum' } | { tipo: 'erro'; motivo: string };
+type Busca = { tipo: 'achados'; candidatos: Candidato[] } | { tipo: 'nenhum' } | { tipo: 'erro'; motivo: string };
 
 const TETO_DA_BUSCA_POR_TELEFONE = 50;
 const logados = new Set<string>();
 const tentativasDoAviso = new Map<string, number>();
+const ultimoResumoDaUnidade = new Map<string, string>();
+/** rodadas seguidas em que a Meta não deu para consultar, por unidade: passou de RODADAS_ATE_ALERTAR, o João é avisado (config ou token quebrados nunca podem ficar mudos) */
+const rodadasSemMeta = new Map<string, number>();
+const RODADAS_ATE_ALERTAR = 3;
 
 /** Só para teste. */
 export function _esquecerOEstadoParaTeste(): void {
   logados.clear();
   tentativasDoAviso.clear();
+  ultimoResumoDaUnidade.clear();
+  rodadasSemMeta.clear();
 }
 
 /** Loga uma vez por processo: "não enviei" a cada 10 min por 3 semanas é ruído. */
@@ -128,35 +157,59 @@ function logarUmaVez(chave: string, dados: Record<string, unknown>, msg: string)
 }
 
 const kMarca = (epoch: number, sufixo: string): string => `${PREFIXO}${epoch}:${sufixo}`;
-const slugDoMotivo = (m: string): string => m.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+const normalizar = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
-/** O cartão ABERTO do cliente no Comercial, pelo telefone (o mais recente). Cada contato que a busca difusa devolve é conferido pelo número. */
-async function acharCartao(deps: DepsDoCiclo, cfg: ConfigDaUnidade, chave: string): Promise<Busca> {
+/** O horário da ÚLTIMA tentativa de envio (reserva, envio ou recusa) deste dono, ou null. É o último horário que o cliente recebeu (ou pode ter recebido). */
+const TENTATIVA = new RegExp(`^${PREFIXO}(\\d+):(?:enviando|enviado|falhou)$`);
+export function epochDaUltimaTentativa(marcas: Marcas): number | null {
+  let melhor: { epoch: number; em: number } | null = null;
+  for (const [k, em] of marcas) {
+    const m = TENTATIVA.exec(k);
+    if (m && (!melhor || em >= melhor.em)) melhor = { epoch: Number(m[1]), em };
+  }
+  return melhor?.epoch ?? null;
+}
+
+/** Os cartões ABERTOS do cliente no Comercial, pelo telefone (do mais recente ao mais antigo). Cada contato que a busca difusa devolve é conferido pelo número. */
+async function acharCartoes(deps: DepsDoCiclo, cfg: ConfigDaUnidade, chave: string): Promise<Busca> {
   try {
     const achados = await deps.kommo.buscarContatosPorTelefone(chave.slice(2), TETO_DA_BUSCA_POR_TELEFONE);
     if (achados.length >= TETO_DA_BUSCA_POR_TELEFONE) return { tipo: 'erro', motivo: 'a busca por telefone voltou cheia: não dá para afirmar quem é' };
+    const doNumero = achados.filter((c) => c.telefones.some((t) => mesmoNumero(t, chave)));
     const ids = new Set<number>();
-    for (const c of achados) if (c.telefones.some((t) => mesmoNumero(t, chave))) for (const id of c.leadIds) ids.add(id);
+    for (const c of doNumero) for (const id of c.leadIds) ids.add(id);
     if (ids.size === 0) return { tipo: 'nenhum' };
     const leads = await deps.kommo.listLeadsPorIds([...ids]);
     const abertos = leads.filter((l) => l.pipeline_id === cfg.pipelineId && l.status_id !== GANHO && l.status_id !== PERDIDO);
     if (abertos.length === 0) return { tipo: 'nenhum' };
     abertos.sort((a, b) => (b.created_at ?? 0) - (a.created_at ?? 0) || b.id - a.id);
-    return { tipo: 'achado', cartao: { lead: abertos[0]!, abertos: abertos.length } };
+    const contatos = await deps.kommo.contatosBasicos(doNumero.map((c) => c.id));
+    return {
+      tipo: 'achados',
+      candidatos: abertos.map((lead) => ({
+        lead,
+        nomes: [lead.name, ...doNumero.filter((c) => c.leadIds.includes(lead.id)).map((c) => contatos.get(c.id)?.nome)].filter((n): n is string => typeof n === 'string' && n.trim() !== ''),
+      })),
+    };
   } catch (err) {
     return { tipo: 'erro', motivo: String(err).slice(0, 200) };
   }
 }
 
+/** Dos cartões abertos, o MAIS RECENTE cujo nome (ou o do contato) bate com o primeiro nome do título; nenhum bate = null. */
+function escolherCartao(candidatos: ReadonlyArray<Candidato>, nomeDoTitulo: string): Cartao | null {
+  const c = candidatos.find((x) => nomeBate(nomeDoTitulo, x.nomes));
+  return c ? { lead: c.lead, abertos: candidatos.length } : null;
+}
+
 interface Rodada {
-  modelo?: Promise<{ ok: true } | { ok: false; motivo: string }>;
+  modelo?: Promise<ResultadoDoModelo>;
   etapas?: Promise<{ statuses: KommoPipelineStatus[]; ok: boolean } | null>;
   buscas: Map<string, Promise<Busca>>;
   enviados: number;
   parar: boolean;
+  metaContada?: boolean;
 }
-
-const normalizar = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 /** As etapas do funil, e se a etapa de destino é mesmo a "Análise agendada" (id errado numa config não pode mover ninguém para o lugar errado). */
 function etapasDoFunil(deps: DepsDoCiclo, cfg: ConfigDaUnidade, rodada: Rodada): Promise<{ statuses: KommoPipelineStatus[]; ok: boolean } | null> {
@@ -177,7 +230,7 @@ function etapasDoFunil(deps: DepsDoCiclo, cfg: ConfigDaUnidade, rodada: Rodada):
 
 function buscarUmaVez(deps: DepsDoCiclo, cfg: ConfigDaUnidade, rodada: Rodada, chave: string): Promise<Busca> {
   let p = rodada.buscas.get(chave);
-  if (!p) rodada.buscas.set(chave, (p = acharCartao(deps, cfg, chave)));
+  if (!p) rodada.buscas.set(chave, (p = acharCartoes(deps, cfg, chave)));
   return p;
 }
 
@@ -191,7 +244,7 @@ async function avisarOGrupo(
   rodada: Rodada,
   r: ResumoDoCiclo,
   a: AnaliseLida,
-  marcas: ReadonlySet<string>,
+  marcas: Marcas,
   dono: string,
   desfecho: DesfechoDoAviso,
   sufixo: string,
@@ -225,36 +278,40 @@ async function avisarOGrupo(
   if (res === 'incerto') logger.warn({ unit: ctx.unit.slug, atividade: a.id }, `${ID}: o aviso ao grupo ficou sem resposta (pode ter saído); não repito`);
 }
 
-/** "Não enviei: motivo" — log (uma vez), nota no cartão quando a equipe precisa agir, e aviso no grupo. */
+/**
+ * "Não enviei: motivo" — log (uma vez), nota no cartão quando a equipe precisa agir (`nota` diz o que pedir), e aviso no grupo.
+ * A marca do aviso e da nota usa o CÓDIGO do motivo, nunca o texto cortado: motivos diferentes não se juntam.
+ */
 async function naoEnviei(
   ctx: ContextoDoCiclo,
   deps: DepsDoCiclo,
   rodada: Rodada,
   r: ResumoDoCiclo,
   a: AnaliseLida,
-  marcas: ReadonlySet<string>,
+  marcas: Marcas,
   dono: string,
-  motivos: string[],
+  motivos: Motivo[],
   cartao: Cartao | null,
-  opc: { notaNoCartao: boolean; remarcada: boolean },
+  opc: { nota: TipoDeNotaNaoEnviada | null; remarcada: boolean },
 ): Promise<void> {
-  const sufixo = slugDoMotivo(motivos.join('-'));
+  const sufixo = motivos.map((m) => m.codigo).join('+');
+  const textos = motivos.map((m) => m.texto);
   r.naoEnviadas++;
-  logarUmaVez(`${ctx.unit.id}|${a.id}|${a.epoch}|nao|${sufixo}`, { unit: ctx.unit.slug, atividade: a.id, quando: quando(a, ctx.cfg), motivos }, `não enviei: ${motivos.join('; ')}`);
-  if (cartao && opc.notaNoCartao) {
-    const texto = notaNaoEnviada(a, ctx.cfg, motivos);
-    if (ctx.seco) deps.simular(cartao.lead.id, 'gravaria', 'nota', texto, 'não enviei: a equipe precisa completar');
+  logarUmaVez(`${ctx.unit.id}|${a.id}|${a.epoch}|nao|${sufixo}`, { unit: ctx.unit.slug, atividade: a.id, quando: quando(a, ctx.cfg), motivos: textos }, `não enviei: ${textos.join('; ')}`);
+  if (cartao && opc.nota) {
+    const texto = notaNaoEnviada(a, ctx.cfg, textos, opc.nota);
+    if (ctx.seco) deps.simular(cartao.lead.id, 'gravaria', 'nota', texto, 'não enviei: a equipe precisa agir');
     else if (!marcas.has(kMarca(a.epoch, `nota:${sufixo}`))) {
       await deps.kommo.addLeadNote(cartao.lead.id, texto);
       await deps.marcas.marcar(dono, kMarca(a.epoch, `nota:${sufixo}`));
     }
   }
-  await avisarOGrupo(ctx, deps, rodada, r, a, marcas, dono, { enviada: false, motivos }, `nao:${sufixo}`, opc.remarcada, cartao?.lead.id ?? null);
+  await avisarOGrupo(ctx, deps, rodada, r, a, marcas, dono, { enviada: false, motivos: textos }, `nao:${sufixo}`, opc.remarcada, cartao?.lead.id ?? null);
 }
 
 /**
  * Depois que a confirmação saiu: move o cartão (só quem está antes da etapa), deixa a nota e avisa o grupo. Cada passo tem a sua marca,
- * então uma falha no meio é refeita na rodada seguinte SEM reenviar a mensagem ao cliente.
+ * então uma falha no meio é refeita na rodada seguinte SEM reenviar a mensagem ao cliente. NUNCA em seco (só a rodada ligada chega aqui).
  */
 async function aposOEnvio(
   ctx: ContextoDoCiclo,
@@ -262,11 +319,12 @@ async function aposOEnvio(
   rodada: Rodada,
   r: ResumoDoCiclo,
   a: AnaliseLida,
-  marcas: ReadonlySet<string>,
+  marcas: Marcas,
   dono: string,
   cartao: Cartao | null,
   remarcada: boolean,
 ): Promise<void> {
+  if (ctx.seco) return; // cinto e suspensório: o seco nunca move, nunca anota, nunca avisa, nunca marca
   const etapas = cartao && !marcas.has(kMarca(a.epoch, 'cartao')) ? await etapasDoFunil(deps, ctx.cfg, rodada) : null;
   if (cartao && !marcas.has(kMarca(a.epoch, 'cartao')) && !etapas?.ok) {
     // sem as etapas (ou com a etapa de destino errada) não dá para mover: NÃO encerra o passo, a próxima rodada refaz
@@ -298,27 +356,41 @@ async function aposOEnvio(
   await avisarOGrupo(ctx, deps, rodada, r, a, marcas, dono, { enviada: true }, 'enviada', remarcada, cartao?.lead.id ?? null);
 }
 
+const comMarca = (marcas: Marcas, chave: string, em = 0): Map<string, number> => new Map(marcas).set(chave, em);
+
 async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada, r: ResumoDoCiclo, a: AnaliseLida): Promise<void> {
   const { cfg, seco } = ctx;
   const dono = `tram-${a.id}`;
-  const marcas = await deps.marcas.listar(dono);
-  const remarcada = [...marcas].some((m) => m.startsWith(PREFIXO) && m.endsWith(':enviado') && !m.startsWith(kMarca(a.epoch, '')));
-
+  const todas = await deps.marcas.listar(dono);
+  const meu = kMarca(a.epoch, '');
+  // As marcas deste horário só valem se ele é o ÚLTIMO confirmado desta atividade. Se o cliente já recebeu OUTRO horário depois (A → B → A),
+  // as marcas velhas deste horário são história: tudo se decide como se fosse a primeira vez (e elas são limpas antes de reservar o envio).
+  const ultimo = epochDaUltimaTentativa(todas);
+  // "velhas" = este horário JÁ foi tentado antes e o cliente recebeu outro depois. Marca de nota/aviso sem tentativa de envio não conta
+  // (é a decisão atual deste horário, e o dedupe dela tem de valer).
+  const velhas = ultimo !== null && ultimo !== a.epoch && [...todas.keys()].some((k) => k.startsWith(meu) && TENTATIVA.test(k));
+  // Ligado: limpa as marcas velhas JÁ, para o que for decidido agora (nota, aviso, reserva) ficar gravado e não ser filtrado de novo na rodada seguinte.
+  // Seco: só enxerga como se estivessem limpas; nunca apaga nada.
+  if (velhas && !seco) await deps.marcas.limpar(dono, meu);
+  const marcas: Marcas = velhas ? new Map([...todas].filter(([k]) => !k.startsWith(meu))) : todas;
+  const remarcada = [...todas.keys()].some((k) => k.startsWith(PREFIXO) && k.endsWith(':enviado') && !k.startsWith(meu));
   const resolvida = marcas.has(kMarca(a.epoch, 'enviado')) || marcas.has(kMarca(a.epoch, 'falhou')) || marcas.has(kMarca(a.epoch, 'enviando'));
 
-  // 1. falta dado: não envia. Com telefone legível acha o cartão, só para deixar a nota que pede à equipe completar.
+  // 1. falta dado: não envia. Com telefone legível acha o cartão (o do nome certo), só para deixar a nota que pede à equipe completar.
   // (marcação já resolvida e a equipe mexeu na descrição depois: não vira "não enviei" para uma confirmação que já saiu)
   if (a.recusas.length > 0) {
     if (resolvida) return;
-    const cartao = a.chave ? await buscarUmaVez(deps, cfg, rodada, a.chave) : null;
-    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, a.recusas.map((x) => TEXTO_DO_MOTIVO[x]), cartao?.tipo === 'achado' ? cartao.cartao : null, { notaNoCartao: true, remarcada });
+    const busca = a.chave ? await buscarUmaVez(deps, cfg, rodada, a.chave) : null;
+    const cartao = busca?.tipo === 'achados' ? escolherCartao(busca.candidatos, a.nome) : null;
+    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, a.recusas.map(motivo), cartao, { nota: 'completar', remarcada });
     return;
   }
   const chave = a.chave!;
   const telefone = a.telefone!;
 
-  // 2. já resolvida em rodada anterior (só existe em «ligado»: o seco não grava marca)
+  // 2. já resolvida em rodada anterior (só existe depois de uma rodada LIGADA: o seco nunca grava marca, e aqui só simula e sai)
   if (marcas.has(kMarca(a.epoch, 'enviado'))) {
+    if (seco) return;
     const semCartao = !marcas.has(kMarca(a.epoch, 'cartao'));
     if (!semCartao && marcas.has(kMarca(a.epoch, 'grupo:enviada'))) return;
     const b = semCartao ? await buscarUmaVez(deps, cfg, rodada, chave) : null;
@@ -326,15 +398,15 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
       r.falhas++;
       return; // não deu para procurar o cartão: tenta na próxima rodada
     }
-    // o cartão sumiu depois do envio (contato mesclado ou apagado): encerra o passo em vez de procurar de 10 em 10 min
-    if (b?.tipo === 'nenhum') await deps.marcas.marcar(dono, kMarca(a.epoch, 'cartao'));
-    await aposOEnvio(ctx, deps, rodada, r, a, marcas, dono, b?.tipo === 'achado' ? b.cartao : null, remarcada);
+    const cartao = b?.tipo === 'achados' ? escolherCartao(b.candidatos, a.nome) : null;
+    // o cartão sumiu depois do envio (contato mesclado ou apagado, nome trocado): encerra o passo em vez de procurar de 10 em 10 min
+    if (semCartao && !cartao) await deps.marcas.marcar(dono, kMarca(a.epoch, 'cartao'));
+    await aposOEnvio(ctx, deps, rodada, r, a, marcas, dono, cartao, remarcada);
     return;
   }
   if (marcas.has(kMarca(a.epoch, 'falhou')) || marcas.has(kMarca(a.epoch, 'enviando'))) {
     // a Meta recusou de vez, ou ficou sem resposta (pode ter saído): nunca reenvia por conta própria; o aviso ao grupo ainda é garantido
-    const motivo = marcas.has(kMarca(a.epoch, 'falhou')) ? TEXTO_DO_MOTIVO['meta-recusou'] : TEXTO_DO_MOTIVO.incerto;
-    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo], null, { notaNoCartao: false, remarcada });
+    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo(marcas.has(kMarca(a.epoch, 'falhou')) ? 'meta-recusou' : 'incerto')], null, { nota: null, remarcada });
     return;
   }
 
@@ -346,10 +418,15 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
     return;
   }
   if (busca.tipo === 'nenhum') {
-    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [TEXTO_DO_MOTIVO['sem-cartao']], null, { notaNoCartao: false, remarcada });
+    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('sem-cartao')], null, { nota: null, remarcada });
     return;
   }
-  const cartao = busca.cartao;
+  // o primeiro nome do título tem de bater com o do cartão ou do contato: telefone de família (mãe e filha) já mandou confirmação ao cartão errado
+  const cartao = escolherCartao(busca.candidatos, a.nome);
+  if (!cartao) {
+    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('nome-nao-bate')], null, { nota: null, remarcada });
+    return;
+  }
 
   // 3b. as etapas do funil: sem elas (ou com a etapa de destino errada) não dá para saber se o cliente já passou da análise
   const etapas = await etapasDoFunil(deps, cfg, rodada);
@@ -360,13 +437,28 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
   }
   // quem já foi atendido (Compareceu, Contrato assinado) não recebe «parabéns pelo primeiro passo»: a equipe é avisada no grupo
   if (etapaJaPassou(cartao.lead.status_id, etapas.statuses, cfg.etapaAnaliseId)) {
-    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [TEXTO_DO_MOTIVO['cartao-adiante']], cartao, { notaNoCartao: false, remarcada });
+    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('cartao-adiante')], cartao, { nota: null, remarcada });
     return;
   }
 
-  // 4. o modelo está aprovado na Meta?
+  // 4. o modelo está aprovado na Meta? Meta fora do ar NÃO é "modelo não aprovado": a rodada espera, sem aviso ao grupo.
   rodada.modelo ??= deps.conferirModelo();
   const modelo = await rodada.modelo;
+  if (!rodada.metaContada) {
+    rodada.metaContada = true;
+    if (!modelo.ok && modelo.passageira) {
+      const n = (rodadasSemMeta.get(ctx.unit.id) ?? 0) + 1;
+      rodadasSemMeta.set(ctx.unit.id, n);
+      // 3 rodadas (30 min) seguidas e depois a cada 18 (3 h): token vencido, WABA vazio ou Meta caída não podem calar a automação sem ninguém saber
+      if (n >= RODADAS_ATE_ALERTAR && (n - RODADAS_ATE_ALERTAR) % 18 === 0 && !ctx.seco) {
+        await deps.alertar(`⚠️ Magalhães: há ${n * 10} min não consigo consultar o modelo na Meta (${modelo.motivo.slice(0, 120)}). As confirmações de análise estão paradas.`);
+      }
+    } else rodadasSemMeta.set(ctx.unit.id, 0);
+  }
+  if (!modelo.ok && modelo.passageira) {
+    logarUmaVez(`${ctx.unit.id}|modelo-passageiro|${modelo.motivo}`, { unit: ctx.unit.slug, motivo: modelo.motivo }, `não consegui conferir o modelo na Meta — tento na próxima rodada, sem avisar o grupo: ${modelo.motivo}`);
+    return;
+  }
   const vars = variaveisDoModelo(a, cfg);
 
   if (seco) {
@@ -379,25 +471,25 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
     }
     if (etapaPodeAvancar(cartao.lead.status_id, etapas.statuses, cfg.etapaAnaliseId)) deps.simular(cartao.lead.id, 'moveria', 'etapa', String(cfg.etapaAnaliseId), 'análise agendada');
     deps.simular(cartao.lead.id, 'gravaria', 'nota', notaEnviada(a, cfg, { remarcada, movido: false, cartoes: cartao.abertos }), 'confirmação enviada');
-    await avisarOGrupo(ctx, deps, rodada, r, a, marcas, dono, modelo.ok ? { enviada: true } : { enviada: false, motivos: [TEXTO_DO_MOTIVO.modelo] }, modelo.ok ? 'enviada' : 'nao:modelo', remarcada, cartao.lead.id);
+    await avisarOGrupo(ctx, deps, rodada, r, a, marcas, dono, modelo.ok ? { enviada: true } : { enviada: false, motivos: [motivo('modelo').texto] }, modelo.ok ? 'enviada' : 'nao:modelo', remarcada, cartao.lead.id);
     return;
   }
 
   if (!modelo.ok) {
     logarUmaVez(`${ctx.unit.id}|modelo|${modelo.motivo}`, { unit: ctx.unit.slug, motivo: modelo.motivo }, `modelo não aprovado — não envio nada até a Meta aprovar: ${modelo.motivo}`);
-    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [TEXTO_DO_MOTIVO.modelo], cartao, { notaNoCartao: false, remarcada });
+    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('modelo')], cartao, { nota: null, remarcada });
     return;
   }
   if (rodada.parar || rodada.enviados >= (ctx.tetoDeEnvios ?? TETO_DE_ENVIOS)) return; // a próxima rodada pega
 
-  // 5. o mesmo cliente e o mesmo horário já confirmados por OUTRA atividade (a equipe lançou duas vezes)
+  // 5. o mesmo cliente e o mesmo horário já confirmados por OUTRA atividade (a equipe lançou duas vezes): vale o ÚLTIMO horário que o telefone recebeu
   const doTelefone = await deps.marcas.listar(`tel-${chave}`);
-  if (doTelefone.has(kMarca(a.epoch, 'enviado'))) {
-    logarUmaVez(`${ctx.unit.id}|${a.id}|${a.epoch}|duplicada`, { unit: ctx.unit.slug, atividade: a.id }, 'este cliente já foi confirmado neste horário por outra atividade — não envio de novo');
+  if (epochDaUltimaTentativa(doTelefone) === a.epoch) {
+    logarUmaVez(`${ctx.unit.id}|${a.id}|${a.epoch}|duplicada`, { unit: ctx.unit.slug, atividade: a.id }, 'este cliente já foi confirmado neste horário (última mensagem dele) — não envio de novo');
     return;
   }
 
-  // 6. o envio. A marca entra ANTES do POST: se o banco falhar aqui, a exceção sobe e NADA é enviado.
+  // 6. o envio. A marca é RESERVADA antes do POST: se o banco falhar aqui, a exceção sobe e NADA é enviado.
   if (!(await deps.marcas.reservar(dono, kMarca(a.epoch, 'enviando')))) {
     logarUmaVez(`${ctx.unit.id}|${a.id}|${a.epoch}|reservada`, { unit: ctx.unit.slug, atividade: a.id }, 'outro processo já reservou este envio — não envio');
     return;
@@ -416,18 +508,22 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
     r.enviadas++;
     rodada.enviados++;
     logger.info({ unit: ctx.unit.slug, atividade: a.id, leadId: cartao.lead.id, wamid: res.wamid, remarcada }, `${ID}: confirmação enviada`);
-    const atual = new Set([...marcas, kMarca(a.epoch, 'enviado')]);
-    await aposOEnvio(ctx, deps, rodada, r, a, atual, dono, cartao, remarcada);
+    await aposOEnvio(ctx, deps, rodada, r, a, comMarca(marcas, kMarca(a.epoch, 'enviado'), Date.now()), dono, cartao, remarcada);
     return;
   }
   if (res.incerto) {
-    logger.error({ unit: ctx.unit.slug, atividade: a.id, detalhe: String(JSON.stringify(res.detalhe)).slice(0, 300) }, `${ID}: a Meta ficou sem resposta — NÃO reenvio; a equipe confere com o cliente`);
-    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [TEXTO_DO_MOTIVO.incerto], cartao, { notaNoCartao: true, remarcada });
+    // pode ter saído: conta no teto da rodada e a rodada PARA (uma Meta sem resposta não é hora de mandar a próxima)
+    rodada.enviados++;
+    rodada.parar = true;
+    // o mesmo cliente e horário lançado em outra atividade não pode mandar de novo por cima de um envio que talvez saiu
+    await deps.marcas.marcar(`tel-${chave}`, kMarca(a.epoch, 'enviando')).catch((err) => logger.warn({ err: String(err) }, `${ID}: marca do telefone não gravada`));
+    logger.error({ unit: ctx.unit.slug, atividade: a.id, detalhe: String(JSON.stringify(res.detalhe)).slice(0, 300) }, `${ID}: a Meta ficou sem resposta — NÃO reenvio e paro a rodada; a equipe confere com o cliente`);
+    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('incerto')], cartao, { nota: 'incerto', remarcada });
     return;
   }
   await deps.marcas.marcar(dono, kMarca(a.epoch, 'falhou'));
   logger.error({ unit: ctx.unit.slug, atividade: a.id, detalhe: String(JSON.stringify(res.detalhe)).slice(0, 300) }, `${ID}: a Meta recusou o envio`);
-  await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [TEXTO_DO_MOTIVO['meta-recusou']], cartao, { notaNoCartao: true, remarcada });
+  await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('meta-recusou')], cartao, { nota: 'recusada', remarcada });
 }
 
 /** O coração do ciclo, sem rede nem banco de verdade (testável). */
@@ -440,6 +536,8 @@ export async function tratarAtividades(ctx: ContextoDoCiclo, atividades: Readonl
     const l = lerAtividade(bruta, agora, { janelaHoras: ctx.janelaHoras });
     if (l.tipo === 'ignorar') {
       r.ignoradas++;
+      // cancelada/desmarcada/falta: só registra; o grupo não precisa de "NÃO enviada" para o que nem é mais para acontecer
+      if (l.registrar) logarUmaVez(`${ctx.unit.id}|${bruta.id}|cancelada`, { unit: ctx.unit.slug, atividade: bruta.id }, `não enviei: ${l.porque}`);
       continue;
     }
     // fora de 8h–20h nada sai e nada é escrito: espera a próxima rodada
@@ -462,7 +560,7 @@ export async function tratarAtividades(ctx: ContextoDoCiclo, atividades: Readonl
 
 const hojeNoFuso = (agora: Date, fuso: string): string => new Intl.DateTimeFormat('en-CA', { timeZone: fuso, year: 'numeric', month: '2-digit', day: '2-digit' }).format(agora);
 
-/** Atividades Event ainda abertas que começam de hoje em diante (as futuras). Só leitura (GET). */
+/** Atividades Event/Task ainda abertas que começam de hoje em diante (as futuras). Só leitura (GET). */
 async function lerDoTramitacao(unit: Pick<Unit, 'id'>, chave: string, cfg: ConfigDaUnidade, agora: Date): Promise<AtividadeBruta[]> {
   const todas: AtividadeBruta[] = [];
   for (let pagina = 1; pagina <= MAX_PAGINAS; pagina++) {
@@ -490,35 +588,81 @@ export function avisarGrupoDoAmbiente(env: NodeJS.ProcessEnv = process.env): Dep
   return (texto) => enviarPelaEvolutionComResultado({ url, header, valor, numero: grupo, texto });
 }
 
+const buscaDaMeta: BuscaDaMeta = async (url, token) => {
+  const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
+  return { ok: r.ok, corpo: await r.json().catch(() => null) };
+};
+
+/**
+ * Pergunta à Meta (via `conferirModeloNaMeta`, a mesma do disparo) e separa as duas respostas "não": o modelo ESTÁ lá e não vale (PENDING, REJECTED,
+ * texto diferente: `passageira: false`, o grupo é avisado) e a Meta que não respondeu, recusou o token ou a unidade sem credencial
+ * (`passageira: true`: não é "modelo não aprovado", espera a próxima rodada sem alarme).
+ */
+export async function conferirModeloDaUnidade(
+  unit: Pick<Unit, 'metaWabaId' | 'metaPhoneNumberId' | 'metaAccessToken'>,
+  buscar: BuscaDaMeta = buscaDaMeta,
+): Promise<ResultadoDoModelo> {
+  let consultou = false;
+  let semResposta = false;
+  const res = await conferirModeloNaMeta(
+    unit,
+    { template: MODELO.template, idioma: MODELO.idioma, textoModelo: MODELO.textoModelo, variaveis: [], cabecalho: null },
+    async (url, token) => {
+      consultou = true;
+      try {
+        const r = await buscar(url, token);
+        if (!r.ok || !Array.isArray((r.corpo as { data?: unknown } | null)?.data)) semResposta = true;
+        return r;
+      } catch (err) {
+        semResposta = true;
+        throw err;
+      }
+    },
+  );
+  if (res.ok) return res;
+  return { ok: false, motivo: res.motivo, passageira: !consultou || semResposta };
+}
+
 function depsDeVerdade(unit: Unit): DepsDoCiclo {
   const cred = credenciaisDaUnidade(unit);
   return {
     agora: () => new Date(),
     kommo: createKommoClient(unit),
-    conferirModelo: () => conferirModeloNaMeta(unit, { template: MODELO.template, idioma: MODELO.idioma, textoModelo: MODELO.textoModelo, variaveis: [], cabecalho: null }),
+    conferirModelo: () => conferirModeloDaUnidade(unit),
     enviarModelo: async (para, variaveis) =>
       cred
         ? enviarTemplate(cred, { para, nome: MODELO.template, idioma: MODELO.idioma, corpo: variaveis })
         : { ok: false, wamid: null, detalhe: 'unidade sem credencial da Meta', incerto: false },
     marcas: {
       listar: async (dono) =>
-        new Set((await prisma.cardAlert.findMany({ where: { unitId: unit.id, leadId: dono, ruleKey: { startsWith: PREFIXO } }, select: { ruleKey: true } })).map((m) => m.ruleKey)),
+        new Map((await prisma.cardAlert.findMany({ where: { unitId: unit.id, leadId: dono, ruleKey: { startsWith: PREFIXO } }, select: { ruleKey: true, createdAt: true } })).map((m) => [m.ruleKey, m.createdAt.getTime()] as const)),
       marcar: async (dono, chave) => {
         await prisma.cardAlert.upsert({
           where: { unitId_leadId_ruleKey: { unitId: unit.id, leadId: dono, ruleKey: chave } },
           create: { unitId: unit.id, leadId: dono, ruleKey: chave },
-          update: {},
+          update: { createdAt: new Date() },
         });
       },
       reservar: async (dono, chave) => (await prisma.cardAlert.createMany({ data: [{ unitId: unit.id, leadId: dono, ruleKey: chave }], skipDuplicates: true })).count === 1,
       desmarcar: async (dono, chave) => {
         await prisma.cardAlert.deleteMany({ where: { unitId: unit.id, leadId: dono, ruleKey: chave } });
       },
+      limpar: async (dono, prefixo) => {
+        await prisma.cardAlert.deleteMany({ where: { unitId: unit.id, leadId: dono, ruleKey: { startsWith: prefixo } } });
+      },
     },
     avisarGrupo: avisarGrupoDoAmbiente(),
     simular: (leadId, acao, alvo, valor, motivo) => registrarSimulacao(unit, ID, { leadId, acao, alvo, valor, motivo: motivo ?? null }),
     alertar: async (texto) => void (await avisarJoao(texto, `${ID}-restrito`, 60 * 60_000)),
   };
+}
+
+/** Log da varredura SÓ quando muda: análise travada (sem telefone, sem cartão) não pode encher o log de 10 em 10 min. Envio e aviso ao grupo sempre logam. */
+export function devoLogarAVarredura(unitSlug: string, estado: string, r: ResumoDoCiclo): boolean {
+  const chave = `${estado}|${r.simuladas}|${r.naoEnviadas}|${r.falhas}`;
+  const mudou = ultimoResumoDaUnidade.get(unitSlug) !== chave;
+  ultimoResumoDaUnidade.set(unitSlug, chave);
+  return !!(r.enviadas || r.avisosNoGrupo || (mudou && (r.simuladas || r.naoEnviadas || r.falhas)));
 }
 
 async function varrerUnidade(unit: Unit, cfg: ConfigDaUnidade): Promise<void> {
@@ -533,7 +677,7 @@ async function varrerUnidade(unit: Unit, cfg: ConfigDaUnidade): Promise<void> {
   const atividades = await lerDoTramitacao(unit, chave.chave, cfg, deps.agora());
   const horas = Number(process.env.MAGALHAES_CONFIRMACAO_JANELA_HORAS);
   const r = await tratarAtividades({ unit, cfg, seco: estado !== 'ligado', ...(Number.isFinite(horas) && horas > 0 ? { janelaHoras: horas } : {}) }, atividades, deps);
-  if (r.enviadas || r.simuladas || r.naoEnviadas || r.avisosNoGrupo || r.falhas) logger.info({ unit: unit.slug, estado, ...r }, `${ID}: varredura`);
+  if (devoLogarAVarredura(unit.slug, estado, r)) logger.info({ unit: unit.slug, estado, ...r }, `${ID}: varredura`);
 }
 
 let timer: NodeJS.Timeout | null = null;
