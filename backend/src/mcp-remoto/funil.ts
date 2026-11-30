@@ -60,7 +60,7 @@ interface Etapas {
   viraramPaciente: number;
   agendaram: number;
   compareceram: number;
-  /** agendaram, nenhuma consulta atendida e pelo menos uma marcada «Não compareceu» (quem só desmarcou ou ainda vai vir não entra) */
+  /** agendaram, nenhuma consulta atendida e pelo menos uma marcada «Não compareceu». Quem faltou e REMARCOU entra (a falta já aconteceu); quem só desmarcou ou ainda vai vir não entra; quem faltou mas depois foi atendido conta como compareceu */
   naoCompareceram: number;
   fecharamTratamento: number;
 }

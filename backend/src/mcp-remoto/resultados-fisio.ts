@@ -29,7 +29,6 @@ export interface TratamentoDoMes {
   fisio: string | null;
   /** dia de criação no fuso da unidade, AAAA-MM-DD */
   criado: string;
-  preco: number | null;
 }
 
 export interface Avaliacoes {
@@ -38,7 +37,7 @@ export interface Avaliacoes {
   atendidas: number;
   naoCompareceu: number;
   desmarcado: number;
-  /** o resto: agendada/confirmada para os próximos dias, remarcada */
+  /** o resto, qualquer outra situação: agendada, confirmada, remarcada, cancelada… (nem atendida, nem falta, nem desmarcada) */
   outras: number;
 }
 
@@ -46,7 +45,6 @@ export interface LinhaDoFisio {
   nome: string;
   avaliacoes: Avaliacoes;
   protocolos: number;
-  valorDosProtocolos: number;
   /** protocolos ÷ avaliações atendidas, em %, com uma casa; `null` quando não houve avaliação atendida */
   fechamentoPct: number | null;
   /** linha de quem a franquia não identificou (agenda ou tratamento sem nome) */
@@ -60,7 +58,7 @@ export interface ResultadoPorFisio {
   total: LinhaDoFisio;
   /** nomes de categoria da agenda que contaram como avaliação (normalmente só «AVALIAÇÃO») */
   categoriasContadas: string[];
-  /** categorias com «avalia» no nome que NÃO entraram (ex.: «REAVALIAÇÃO»), com a quantidade: para a tela dizer o que ficou de fora */
+  /** categorias com «avalia» no nome que NÃO entraram (ex.: «REAVALIAÇÃO», «AVALIAÇÃO INICIAL»), com a quantidade; `resultados.ts` põe na tela as que não são REAVALIAÇÃO */
   categoriasDeFora: Record<string, number>;
   /** linhas em que o primeiro+último nome juntou nomes que parecem ser de pessoas diferentes («ANA PAULA SILVA» e «ANA CLARA SILVA»): a tela avisa */
   linhasComNomeAmbiguo: string[];
@@ -86,13 +84,22 @@ export function chaveDoNome(nome: string | null | undefined): string {
   return p.length === 1 ? p[0]! : `${p[0]} ${p[p.length - 1]}`;
 }
 
+/**
+ * Tira os títulos do começo do nome CRU, uma palavra inteira por vez («DR. WILIAN» → «WILIAN»; «DRÁUZIO VARELLA» fica como está: «DRÁUZIO» não é um
+ * título). Nada de regex com `\b` aqui: com letra acentuada ela enxerga «DR» como palavra e cortava o começo de «DRÁUZIO».
+ */
+function semTitulos(cru: string): string {
+  let t = cru.replace(/\s+/g, ' ').trim();
+  for (;;) {
+    const m = /^([^\s.]+)\.?\s*(.*)$/u.exec(t);
+    if (!m || !m[2] || !TITULOS.has(normalizarNome(m[1]))) return t;
+    t = m[2];
+  }
+}
+
 /** Como o nome aparece na tela: sem DR./DRA., sem espaço sobrando, com inicial maiúscula («Wilian Dias Leão»). */
 export function nomeParaMostrar(nome: string | null | undefined): string {
-  let t = String(nome ?? '').replace(/\s+/g, ' ').trim();
-  // o mesmo conjunto de títulos que `chaveDoNome` ignora (DR., DRA., DOUTORA, FISIO., FISIOTERAPEUTA, PROF.…), um depois do outro
-  const titulo = new RegExp(`^(?:${[...TITULOS].join('|')})\\b\\.?\\s*`, 'i');
-  while (titulo.test(t) && t.replace(titulo, '').trim()) t = t.replace(titulo, '').trim();
-  return t
+  return semTitulos(String(nome ?? ''))
     .toLocaleLowerCase('pt-BR')
     .split(' ')
     .map((w, i) => (i > 0 && PARTICULAS.has(w) ? w : w.charAt(0).toLocaleUpperCase('pt-BR') + w.slice(1)))
@@ -119,14 +126,12 @@ export function ehAvaliacao(categoria: string | null | undefined): boolean {
 }
 
 const pct = (a: number, b: number): number | null => (b > 0 ? Math.round((a / b) * 1000) / 10 : null);
-const arredondar = (n: number) => Math.round(n * 100) / 100;
 
 interface Grupo {
   /** os nomes que chegaram para esta pessoa, na ordem em que apareceram */
   nomes: string[];
   avaliacoes: Avaliacoes;
   protocolos: number;
-  valor: number;
 }
 
 export function contarPorFisio(e: { agenda: AgendaDoMes[]; tratamentos: TratamentoDoMes[]; inicio: string; fim: string }): ResultadoPorFisio {
@@ -134,7 +139,7 @@ export function contarPorFisio(e: { agenda: AgendaDoMes[]; tratamentos: Tratamen
   const SEM_NOME = '';
   const grupoDe = (chave: string, nome: string | null | undefined): Grupo => {
     let g = grupos.get(chave);
-    if (!g) grupos.set(chave, (g = { nomes: [], avaliacoes: zerado(), protocolos: 0, valor: 0 }));
+    if (!g) grupos.set(chave, (g = { nomes: [], avaliacoes: zerado(), protocolos: 0 }));
     const n = String(nome ?? '').trim();
     if (n && !g.nomes.includes(n)) g.nomes.push(n);
     return g;
@@ -176,7 +181,6 @@ export function contarPorFisio(e: { agenda: AgendaDoMes[]; tratamentos: Tratamen
     }
     const g = grupoDe(chave, t.fisio);
     g.protocolos++;
-    g.valor += t.preco ?? 0;
   }
 
   /** dois nomes que só casaram pela chave e têm palavras que um não tem do outro (nem um é a forma curta do outro) */
@@ -193,7 +197,6 @@ export function contarPorFisio(e: { agenda: AgendaDoMes[]; tratamentos: Tratamen
       nome: semNome ? 'Sem nome na franquia' : nomeParaMostrar(melhor),
       avaliacoes: g.avaliacoes,
       protocolos: g.protocolos,
-      valorDosProtocolos: arredondar(g.valor),
       fechamentoPct: pct(g.protocolos, g.avaliacoes.atendidas),
       ...(semNome ? { semNome: true } : {}),
       ...(!semNome && g.avaliacoes.total === 0 && g.protocolos > 0 ? { soProtocolo: true } : {}),
@@ -216,10 +219,9 @@ export function contarPorFisio(e: { agenda: AgendaDoMes[]; tratamentos: Tratamen
     zerado(),
   );
   const protocolos = linhas.reduce((s, l) => s + l.protocolos, 0);
-  const valor = linhas.reduce((s, l) => s + l.valorDosProtocolos, 0);
   return {
     linhas,
-    total: { nome: 'Total', avaliacoes: soma, protocolos, valorDosProtocolos: arredondar(valor), fechamentoPct: pct(protocolos, soma.atendidas) },
+    total: { nome: 'Total', avaliacoes: soma, protocolos, fechamentoPct: pct(protocolos, soma.atendidas) },
     categoriasContadas: [...contadas].sort(),
     categoriasDeFora: deFora,
     linhasComNomeAmbiguo,

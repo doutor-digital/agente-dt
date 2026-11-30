@@ -81,9 +81,20 @@ async function umaUnidade(deps: DepsRelatorio, slug: string, inicio: string, fim
   return (await calcularUnidade(deps, slug, inicio, fim, agruparPor)).resposta;
 }
 
-/** A leitura de uma unidade: a resposta do `relatorio_funil` e, quando a franquia respondeu, as listas cruas que a geraram. */
-export async function calcularUnidade(deps: DepsRelatorio, slug: string, inicio: string, fim: string, agruparPor: string): Promise<{ resposta: Res; brutos?: BrutosDaUnidade }> {
-  const ku = deps.kommo.unidades.get(slug);
+/**
+ * A leitura de uma unidade: a resposta do `relatorio_funil` e, quando a franquia respondeu, as listas cruas que a geraram.
+ * `leituraDeTela`: lê o Kommo pelo cliente SEM freio global (`fonteDePainel`): um 403/429 de uma tela nunca pode segurar a Sofia das outras unidades.
+ */
+export async function calcularUnidade(
+  deps: DepsRelatorio,
+  slug: string,
+  inicio: string,
+  fim: string,
+  agruparPor: string,
+  op: { leituraDeTela?: boolean } = {},
+): Promise<{ resposta: Res; brutos?: BrutosDaUnidade }> {
+  const conta = deps.kommo.unidades.get(slug);
+  const ku = conta && op.leituraDeTela && conta.fonteDePainel ? { ...conta, fonte: conta.fonteDePainel } : conta;
   const fu = deps.franquia.unidades.get(slug);
   if (!ku) throw new Error('unidade sem Kommo conectado: não há leads pra cruzar');
   const avisos: string[] = [];

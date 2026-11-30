@@ -13,7 +13,7 @@ const RITHIELLI = 'DRA. RITHIELLI VITORIA SILVA LEITE';
 function consultas(fisio: string | null, categoria: string, status: string, idStatus: number, n: number, dia = '2026-11-10'): AgendaDoMes[] {
   return Array.from({ length: n }, () => ({ fisio, categoria, dia, status, idStatus }));
 }
-const protocolos = (fisio: string | null, n: number, criado = '2026-11-12', preco: number | null = 3500): TratamentoDoMes[] => Array.from({ length: n }, () => ({ fisio, criado, preco }));
+const protocolos = (fisio: string | null, n: number, criado = '2026-11-12'): TratamentoDoMes[] => Array.from({ length: n }, () => ({ fisio, criado }));
 
 const ATENDIDO = ['ATENDIDO', 42] as const;
 const FALTOU = ['NÃO COMPARECEU', 40] as const;
@@ -53,7 +53,6 @@ test('Boituva/nov: Wilian 17 avaliações (10 / 3 / 4) e 3 protocolos = 30%; Rit
   assert.equal(r.total.avaliacoes.atendidas, 25);
   assert.equal(r.total.protocolos, 7);
   assert.equal(r.total.fechamentoPct, 28);
-  assert.equal(r.total.valorDosProtocolos, 24500);
 });
 
 test('só «AVALIAÇÃO» conta: REAVALIAÇÃO fica de fora e é dita; o id da categoria não importa (casa pelo nome)', () => {
@@ -179,6 +178,19 @@ test('o título sai do nome mostrado, qualquer que seja (DR., DRA., DOUTORA, FIS
   assert.equal(nomeParaMostrar('Fisio. Maria Silva'), 'Maria Silva');
   assert.equal(nomeParaMostrar('Dr. Prof. João Souza'), 'João Souza');
   assert.equal(nomeParaMostrar('DRAGO SOUZA'), 'Drago Souza', 'não confunde um nome que começa com as mesmas letras');
+});
+
+test('«DRÁUZIO» não é título: a letra acentuada não pode fazer o «DR» do começo parecer uma palavra (virava «Áuzio»)', () => {
+  assert.equal(nomeParaMostrar('DRÁUZIO VARELLA'), 'Dráuzio Varella');
+  assert.equal(nomeParaMostrar('DR. DRÁUZIO VARELLA'), 'Dráuzio Varella');
+  assert.equal(nomeParaMostrar('DRA.MARIA SILVA'), 'Maria Silva', 'título colado no nome');
+  assert.equal(nomeParaMostrar('Dr Wilian'), 'Wilian');
+  assert.equal(nomeParaMostrar('DR.'), 'Dr.', 'só o título: não apaga o nome inteiro');
+  assert.equal(chaveDoNome('DRÁUZIO VARELLA'), 'drauzio varella');
+  assert.equal(chaveDoNome('DR. DRÁUZIO VARELLA'), chaveDoNome('DRÁUZIO VARELLA'));
+  const r = contarPorFisio({ agenda: consultas('DR. DRÁUZIO VARELLA', 'AVALIAÇÃO', ...ATENDIDO, 2), tratamentos: protocolos('DRÁUZIO VARELLA', 1), inicio: '2026-11-01', fim: '2026-11-30' });
+  assert.equal(r.linhas.length, 1);
+  assert.equal(r.linhas[0]?.nome, 'Dráuzio Varella');
 });
 
 test('mês vazio: sem linhas, sem divisão por zero', () => {

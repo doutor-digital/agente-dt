@@ -269,7 +269,7 @@ test('sem IA a tela abre em Resultados, some com as abas da Sofia e com o nome �
   assert.ok(js.includes('var SEM_IA = !!(KM && KM.semIa);'));
   assert.ok(js.includes("$('titulo').textContent = 'Resultados'"));
   assert.ok(js.includes("['painel', 'ensinar', 'testar', 'pausadas', 'conferir', 'pedir'].forEach(function(a){ $('aba-' + a).hidden = true; });"));
-  assert.ok(js.includes("ir(SEM_IA ? 'resultados' : (lerGuardado('agente:aba') || 'painel'))"), 'abre em Resultados e ignora a aba guardada');
+  assert.ok(js.includes("ir(SEM_IA ? 'resultados' : (lerGuardado(chaveAba()) || 'painel'))"), 'abre em Resultados e ignora a aba guardada');
   assert.ok(js.includes("qual = SEM_IA ? 'resultados' : 'painel'"), 'aba escondida cai em Resultados, não em Painel');
   assert.ok(js.includes('if (!SEM_IA && abaAtual !==') && js.includes('if (KM && (!KM_LIB || SEM_IA)) return;'), 'nem pausa, nem pedidos, nem regras são lidos');
   assert.ok(js.includes('var KM = {"slug":"' + SLUG + '","semIa":true}'));
@@ -317,12 +317,16 @@ test('resultados: leitor ainda desligado = 503 com texto para a recepção; unid
   guardarDepsDoRelatorio(undefined);
   const a = await chamar(agenteKommoResultadosHandler as never, get(SLUG, { cabecalho: '482913' }));
   assert.equal(a.status, 503);
-  assert.match(a.body.error, /ainda não estão disponíveis/);
+  assert.equal(a.body.error, 'A leitura ainda está carregando, tente de novo em 1 minuto.');
   try {
     guardarDepsDoRelatorio({ franquia: criarContexto(new Map(), { intervaloMs: 0 }), kommo: criarContextoKommo(new Map()), telefonesDosLeads: async () => new Map(), vinculosDosLeads: async () => new Map() });
     const b = await chamar(agenteKommoResultadosHandler as never, get(SLUG, { cabecalho: '482913' }));
     assert.equal(b.status, 503);
-    assert.match(b.body.error, /não está ligada/);
+    assert.match(b.body.error, /ainda está carregando/, 'nenhuma conta carregada ainda = o leitor está subindo');
+    guardarDepsDoRelatorio({ franquia: criarContexto(new Map([['outra', { slug: 'outra', nome: 'O', token: 'x', fuso: 'America/Sao_Paulo', baseUrl: 'http://127.0.0.1:1' }]]), { intervaloMs: 0 }), kommo: criarContextoKommo(new Map([['outra', unidadeKommo('outra', fonteFalsa([]))]])), telefonesDosLeads: async () => new Map(), vinculosDosLeads: async () => new Map() });
+    const c = await chamar(agenteKommoResultadosHandler as never, get(SLUG, { cabecalho: '482913' }));
+    assert.equal(c.status, 503);
+    assert.match(c.body.error, /não está ligada à leitura/, 'leitor de pé, unidade fora dele: não passa sozinho');
   } finally {
     guardarDepsDoRelatorio(undefined);
   }
@@ -349,9 +353,21 @@ test('resultados: mês inventado = 400; mês certo = 200 com o mês, a lista de 
     assert.equal(ok.body.meses[0], ok.body.mes, 'o padrão é o mês corrente');
     assert.deepEqual(ok.body.fisios.linhas, []);
     assert.equal(ok.body.funilKommo.leads, 0);
-    assert.equal(ok.body.slug, SLUG, 'respondeu pela unidade do código');
+    assert.deepEqual(Object.keys(ok.body).sort(), ['avisos', 'fisios', 'funilKommo', 'geradoEm', 'mes', 'meses'], 'só o que a tela usa');
   } finally {
     guardarDepsDoRelatorio(undefined);
     await falsa.fechar();
   }
+});
+
+test('a aba guardada é POR UNIDADE, a tela de Resultados se atualiza sozinha e os rótulos dizem o que a conta faz', () => {
+  const js = scriptDe(paginaDoAgenteKommo(SLUG));
+  assert.ok(js.includes("function chaveAba(){ return KM ? 'agente:aba:' + KM.slug : 'agente:aba'; }"));
+  assert.ok(!js.includes("lerGuardado('agente:aba')") && !js.includes("guardar('agente:aba'"), 'ninguém usa a chave única');
+  assert.ok(js.includes('guardar(chaveAba(), qual)'));
+  assert.ok(js.includes('repergunta(300000)'), 'repergunta de 5 em 5 minutos com a aba aberta');
+  assert.ok(js.includes('if (document.hidden) { repergunta(ms); return; }'), 'janela escondida não gasta leitura da franquia');
+  assert.ok(js.includes('if (desenhado) {') && js.includes('são os números da última leitura'), 'falha de passagem não apaga os números da tela e tenta de novo');
+  assert.ok(js.includes("'Outras situações'") && !js.includes('A vir ou remarcadas'), 'o rótulo não finge que só tem consulta por vir');
+  assert.ok(js.includes('mesmo que a pessoa tenha remarcado depois'), 'quem faltou e remarcou conta como falta, e a tela diz');
 });

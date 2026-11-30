@@ -59,6 +59,8 @@ export interface UnidadeKommo {
   /** todos os slugs que usam esta conta (principal + resgate + …): o banco guarda vínculo e conversa por eles */
   slugsDaFranquia: string[];
   fonte: FonteKommo;
+  /** as mesmas leituras por um cliente SEM freio global, para tela (aba Resultados); ausente = só existe a `fonte` (testes antigos) */
+  fonteDePainel?: FonteKommo;
   /** o slug da dona da conta, quando a unidade usa o Kommo de outra (as irmãs leem a mesma janela de leads) */
   conta?: string;
   divisao?: DivisaoDoKommo;

@@ -195,3 +195,17 @@ test('não compareceram: agendou, nenhuma consulta atendida e ao menos uma «Nã
   assert.equal(f.naoCompareceram, 1); // só a que faltou e nunca veio
   assert.equal(f.agendaram - f.compareceram - f.naoCompareceram, 2); // desmarcou + a vir: sem desfecho ainda
 });
+
+test('quem faltou e REMARCOU continua em «não compareceram» (a falta já aconteceu): é a conta do relatorio_funil, e a tela diz isso', () => {
+  const f = cruzarFunil({
+    leads: [lead(1, '41900000001')],
+    pacientes: [{ idClient: 1, nome: 'Faltou e Remarcou', telefone: '41900000001' }],
+    agenda: [
+      { nomePaciente: 'Faltou e Remarcou', dia: '2026-09-05', status: 'NÃO COMPARECEU', idStatus: 40 },
+      { nomePaciente: 'Faltou e Remarcou', dia: '2026-09-28', status: 'AGENDADO', idStatus: 37 },
+    ],
+    tratamentos: [],
+  });
+  assert.equal(f.naoCompareceram, 1);
+  assert.equal(f.compareceram, 0);
+});

@@ -630,6 +630,8 @@ table.res-tab{font-size:15px}
   function erroEm(box, msg){ box.textContent = ''; box.appendChild(el('div', 'aviso erro', msg)); }
   // unidade sem a Sofia (o servidor decide e manda no KM): a tela é só «Resultados», sem o nome «Agente» em lugar nenhum
   var SEM_IA = !!(KM && KM.semIa);
+  // a última aba aberta fica guardada POR UNIDADE (o navegador da recepção pode abrir mais de uma): a de uma não vale para a outra
+  function chaveAba(){ return KM ? 'agente:aba:' + KM.slug : 'agente:aba'; }
   if (SEM_IA) { $('titulo').textContent = 'Resultados'; document.title = 'Resultados'; $('entradaDica').textContent = 'Use o código de 6 dígitos da unidade.'; }
 
   // ── servidor (com o login do Chatwoot de quem está usando) ──
@@ -679,7 +681,7 @@ table.res-tab{font-size:15px}
     $('ladoPainel').hidden = qual !== 'painel';
     $('ladoResultados').hidden = qual !== 'resultados';
     document.body.classList.toggle('na-res', qual === 'resultados');
-    guardar('agente:aba', qual);
+    guardar(chaveAba(), qual);
     if (qual === 'painel') carregarPainel();
     if (qual === 'resultados') { tentativasRes = 0; carregarResultados(); }
     if (qual === 'ensinar') carregarRegras();
@@ -1407,7 +1409,7 @@ table.res-tab{font-size:15px}
       // veio do polegar para baixo do painel da assistente: o texto já vira a regra nova (o teste continua obrigatório antes de salvar)
       var rasc = lerGuardado('testar-ia-rascunho'); guardar('testar-ia-rascunho', null);
       if (rasc) { $('regra').value = rasc.slice(0, 800); ir('ensinar'); contar(); $('regra').focus(); }
-      else ir(lerGuardado('agente:aba') || 'painel');
+      else ir(lerGuardado(chaveAba()) || 'painel');
       // os números das abas aparecem já na entrada, qualquer que seja a aba
       if (abaAtual !== 'pausadas' && abaAtual !== 'painel') contarPausadas();
       if (abaAtual !== 'pedir') carregarPedidos();
@@ -1448,7 +1450,7 @@ table.res-tab{font-size:15px}
         ['painel', 'ensinar', 'testar', 'pausadas', 'conferir', 'pedir'].forEach(function(a){ $('aba-' + a).hidden = true; });
         $('pausaUnidade').hidden = true; document.querySelector('.rodape').hidden = true; document.title = 'Resultados · ' + e.unidade;
       }
-      escolherUnidade(U); $('corpo').hidden = false; ir(SEM_IA ? 'resultados' : (lerGuardado('agente:aba') || 'painel'));
+      escolherUnidade(U); $('corpo').hidden = false; ir(SEM_IA ? 'resultados' : (lerGuardado(chaveAba()) || 'painel'));
       if (!SEM_IA && abaAtual !== 'pausadas' && abaAtual !== 'painel') contarPausadas();
       if (!SEM_IA && abaAtual !== 'pedir') carregarPedidos();
     } catch (er) { if (er.status !== 403) aviso('erroTopo', er.message); }
@@ -1571,12 +1573,14 @@ table.res-tab{font-size:15px}
     box.style.display = 'grid'; box.style.gap = '28px';
   }
   // ── RESULTADOS (modo Kommo): por fisioterapeuta e o funil do mês — a leitura de /api/public/agente-kommo/:slug/resultados ──
-  var MES = null, tResultados = null, tentativasRes = 0, seqRes = 0;
+  var MES = null, tResultados = null, tentativasRes = 0, seqRes = 0, desenhado = false;
   var NOMES_MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
   function mesRotulo(m){ var p = String(m).split('-'); return (NOMES_MES[Number(p[1]) - 1] || p[1]) + ' de ' + p[0]; }
   function pctTxt(n){ return n == null ? '—' : String(n).replace('.', ',') + '%'; }
   function esqueletoRes(){ var c = $('resultadosCorpo'); c.textContent = ''; c.style.display = ''; var k = el('span', 'sk'); k.style.height = '220px'; c.appendChild(k); }
-  $('mesRes').addEventListener('change', function(){ MES = $('mesRes').value; tentativasRes = 0; esqueletoRes(); carregarResultados(); });
+  $('mesRes').addEventListener('change', function(){ MES = $('mesRes').value; tentativasRes = 0; desenhado = false; esqueletoRes(); carregarResultados(); });
+  // volta a perguntar daqui a ms milissegundos, só com a aba Resultados aberta e a janela À VISTA (TV apagada ou aba escondida não gasta leitura da franquia)
+  function repergunta(ms){ clearTimeout(tResultados); tResultados = setTimeout(function(){ if (abaAtual !== 'resultados') return; if (document.hidden) { repergunta(ms); return; } carregarResultados(); }, ms); }
   function preencherMeses(meses, atual){
     var sel = $('mesRes'), chave = meses.join(',');
     if (sel.getAttribute('data-meses') !== chave) {
@@ -1600,12 +1604,21 @@ table.res-tab{font-size:15px}
         return;
       }
       if (r.atualizando && ++tentativasRes < 30) tResultados = setTimeout(function(){ if (abaAtual === 'resultados') carregarResultados(); }, 6000);
-      else tentativasRes = 0;
+      else {
+        tentativasRes = 0;
+        // tela aberta o dia todo (TV da reunião): repergunta de 5 em 5 minutos, que é o prazo do guardado no servidor para o mês em andamento
+        repergunta(300000);
+      }
       MES = r.mes; preencherMeses(r.meses || [r.mes], r.mes);
-      desenharResultados(r);
+      desenharResultados(r); desenhado = true;
     } catch (e) {
       if (eu !== seqRes || !U || U.slug !== slug) return;
+      if (e.status === 403) return; // código recusado: a entrada já tratou
+      var passageiro = e.status === 502 || e.status === 503 || e.status === 429 || e.status == null;
+      // já há números na tela: ficam (uma falha de passagem não apaga a reunião); avisa e tenta de novo em 1 minuto
+      if (desenhado) { $('resLido').textContent = 'Não consegui atualizar agora: são os números da última leitura. Tento de novo em 1 minuto.'; if (++tentativasRes < 30) repergunta(60000); return; }
       $('resultadosAvisos').textContent = ''; corpo.textContent = ''; corpo.style.display = ''; erroEm(corpo, e.message);
+      if (passageiro && ++tentativasRes < 30) repergunta(e.status === 503 ? 15000 : 60000);
     }
   }
   function cartaoRes(rotulo, definicao, valor){
@@ -1627,7 +1640,7 @@ table.res-tab{font-size:15px}
     var s1 = el('section'); s1.appendChild(el('h3', null, 'Por fisioterapeuta'));
     s1.appendChild(el('div', 'meta', 'Avaliações pela data da consulta e protocolos pela data em que foram criados, ambos em ' + mesRotulo(r.mes) + '. Passe o mouse no título da coluna para ver como é contado.'));
     var cols = [['Fisioterapeuta', ''], ['Avaliações', 'Consultas da categoria AVALIAÇÃO na agenda da franquia, pela data da consulta, de qualquer situação. Reavaliação não entra.'], ['Atendidas', 'Avaliações em que a paciente foi atendida.'], ['Não compareceu', 'Avaliações marcadas como Não compareceu.'], ['Desmarcadas', 'Avaliações marcadas como Desmarcado.']];
-    if (outras) cols.push(['A vir ou remarcadas', 'Avaliações ainda por vir, confirmadas ou remarcadas: não são nem atendidas nem faltas.']);
+    if (outras) cols.push(['Outras situações', 'Avaliações em qualquer outra situação: agendadas para os próximos dias, confirmadas, remarcadas, canceladas… Não são atendidas, nem faltas, nem desmarcadas.']);
     cols.push(['Protocolos fechados', 'Tratamentos criados no mês, pelo nome da fisioterapeuta que consta no tratamento.']);
     cols.push(['% de fechamento', 'Protocolos fechados ÷ avaliações atendidas.']);
     var tab = el('table', 'tab empilha res-tab'), hd = el('thead'), htr = el('tr');
@@ -1644,7 +1657,7 @@ table.res-tab{font-size:15px}
       celula(tr, 'Atendidas', String(a.atendidas));
       celula(tr, 'Não compareceu', String(a.naoCompareceu));
       celula(tr, 'Desmarcadas', String(a.desmarcado));
-      if (outras) celula(tr, 'A vir ou remarcadas', String(a.outras));
+      if (outras) celula(tr, 'Outras situações', String(a.outras));
       celula(tr, 'Protocolos fechados', String(l.protocolos));
       var p = el('span', null, pctTxt(l.fechamentoPct));
       if (l.fechamentoPct != null) p.appendChild(el('small', null, l.protocolos + ' de ' + plural(a.atendidas, 'atendida', 'atendidas')));
@@ -1664,10 +1677,10 @@ table.res-tab{font-size:15px}
     g1.appendChild(cartaoRes('Leads que chegaram', 'Cartões criados no CRM neste mês', k.leads));
     g1.appendChild(cartaoRes('Agendaram', 'Leads que viraram paciente na franquia e têm consulta marcada depois que chegaram', k.agendaram));
     g1.appendChild(cartaoRes('Compareceram', 'Dos que agendaram, os que foram atendidos em alguma consulta', k.compareceram));
-    g1.appendChild(cartaoRes('Não compareceram', 'Dos que agendaram: nenhuma consulta atendida e pelo menos uma marcada como Não compareceu', k.naoCompareceram));
+    g1.appendChild(cartaoRes('Não compareceram', 'Dos que agendaram: nenhuma consulta atendida e pelo menos uma falta registrada (mesmo que a pessoa tenha remarcado depois)', k.naoCompareceram));
     g1.appendChild(cartaoRes('Fecharam protocolo', 'Leads com tratamento criado na franquia depois que chegaram', k.fecharamTratamento));
     b1.appendChild(g1);
-    if (k.semDesfecho) b1.appendChild(el('p', 'res-nota', plural(k.semDesfecho, 'pessoa agendou', 'pessoas agendaram') + ' e ainda não ' + (k.semDesfecho === 1 ? 'tem' : 'têm') + ' desfecho: consulta por vir, remarcada ou desmarcada.'));
+    if (k.semDesfecho) b1.appendChild(el('p', 'res-nota', plural(k.semDesfecho, 'pessoa agendou', 'pessoas agendaram') + ' e ainda não ' + (k.semDesfecho === 1 ? 'tem' : 'têm') + ' desfecho: sem consulta atendida e sem falta registrada (consulta por vir, desmarcada ou em outra situação).'));
     if (k.semCasamento) b1.appendChild(el('p', 'res-nota', plural(k.semCasamento, 'lead não foi ligado', 'leads não foram ligados') + ' a nenhum paciente cadastrado na franquia: nunca chegaram a marcar, ou o telefone do cartão não é o do cadastro. Por isso o funil não os conta como agendados.'));
     s2.appendChild(b1);
     var a2 = t.avaliacoes, b2 = el('div', 'res-fonte'); b2.appendChild(el('h4', null, 'Pela agenda da franquia: tudo o que foi registrado em ' + mesRotulo(r.mes)));
@@ -1685,10 +1698,10 @@ table.res-tab{font-size:15px}
     var d = el('details', 'def'); d.open = true; d.appendChild(el('summary', null, 'Como cada número é contado'));
     var ul = el('ul');
     [['Avaliação', 'consulta da agenda da franquia, pela data da consulta, na categoria «AVALIAÇÃO». A «REAVALIAÇÃO» não conta.'],
-     ['Atendida, não compareceu, desmarcada', 'a situação que a recepção deu à consulta na franquia.'],
+     ['Atendida, não compareceu, desmarcada', 'a situação que a recepção deu à consulta na franquia. As demais (agendada, confirmada, remarcada, cancelada…) ficam em «Outras situações».'],
      ['Protocolo fechado', 'tratamento criado na franquia no mês, na conta de quem aparece como responsável pelo tratamento. O nome é casado pelo primeiro e o último nome (DR./DRA. e acento não contam).'],
      ['% de fechamento', 'protocolos fechados ÷ avaliações atendidas. Quem não foi atendida não entra na divisão.'],
-     ['Funil pelo CRM', 'leads criados no CRM no mês e o que aconteceu com eles na franquia (agendou, compareceu, não compareceu, fechou protocolo), casados pelo telefone.'],
+     ['Funil pelo CRM', 'leads criados no CRM no mês e o que aconteceu com eles na franquia (agendou, compareceu, não compareceu, fechou protocolo), casados pelo telefone. «Não compareceu» é quem agendou, não foi atendido em nenhuma consulta e faltou ao menos uma vez, mesmo que tenha remarcado depois.'],
      ['Funil pela agenda', 'tudo o que a franquia registrou no mês, de qualquer origem.']
     ].forEach(function(x){ var li = el('li'); li.appendChild(el('b', null, x[0])); li.appendChild(document.createTextNode(': ' + x[1])); ul.appendChild(li); });
     d.appendChild(ul); box.appendChild(d);

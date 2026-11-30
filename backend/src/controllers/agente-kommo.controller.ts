@@ -24,7 +24,7 @@ import { paginaDoAgenteKommo } from '../lib/agente-pagina.js';
 import { unidadeTemIa } from '../lib/agente-tela-ia.js';
 import { ErroDeEntrada } from '../franquia-mcp/travas.js';
 import { depsDoRelatorio } from '../mcp-remoto/relatorio-ativo.js';
-import { ErroIndisponivel, leitorDeResultados, mesCorrente, unidadeDoConector } from '../mcp-remoto/resultados.js';
+import { ErroIndisponivel, leitorDeResultados, mesCorrente, motivoDeNaoHaUnidade, MSG_CARREGANDO, unidadeDoConector } from '../mcp-remoto/resultados.js';
 import { mesesDisponiveis } from '../mcp-remoto/resultados-fisio.js';
 import { hojeNoFuso } from '../mcp-remoto/tempo.js';
 
@@ -105,12 +105,12 @@ export async function agenteKommoResultadosHandler(req: Request, res: Response):
   if (!unit) return;
   const deps = depsDoRelatorio();
   if (!deps) {
-    res.status(503).json({ error: 'Os resultados ainda não estão disponíveis (o leitor da franquia está ligando). Tente de novo em 1 minuto.' });
+    res.status(503).json({ error: MSG_CARREGANDO });
     return;
   }
   const ku = unidadeDoConector(deps, unit.slug);
   if (!ku) {
-    res.status(503).json({ error: 'Esta unidade ainda não está ligada à leitura da franquia e do CRM. Peça à Doutor Digital.' });
+    res.status(503).json({ error: motivoDeNaoHaUnidade(deps) });
     return;
   }
   const pedido = typeof req.query.mes === 'string' ? req.query.mes.trim() : '';
