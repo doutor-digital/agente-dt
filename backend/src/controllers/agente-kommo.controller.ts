@@ -21,6 +21,7 @@ import { lerPeriodo } from '../lib/agente-painel.js';
 import { leituraDaUnidade, leituraGuardada, painelDoKommo, pausadasDaUnidade } from '../lib/agente-kommo-painel.js';
 import { MAX_PEDIDOS_POR_DIA, avisoDoPedido, criarPedido, lerPedido, marcarAvisado, pedidosDaUnidade, pedidosHoje, TIPOS_DE_PEDIDO } from '../lib/agente-pedidos.js';
 import { paginaDoAgenteKommo } from '../lib/agente-pagina.js';
+import { unidadeTemIa } from '../lib/agente-tela-ia.js';
 import { ErroDeEntrada } from '../franquia-mcp/travas.js';
 import { depsDoRelatorio } from '../mcp-remoto/relatorio-ativo.js';
 import { ErroIndisponivel, leitorDeResultados, mesCorrente, unidadeDoConector } from '../mcp-remoto/resultados.js';
@@ -40,12 +41,13 @@ export async function paginaAgenteKommoHandler(req: Request, res: Response): Pro
   res.setHeader('X-Robots-Tag', 'noindex');
   res.setHeader('Referrer-Policy', 'no-referrer');
   const slug = String(req.params.slug ?? '');
-  const unit = await prisma.unit.findUnique({ where: { slug }, select: { name: true, isActive: true } });
+  const unit = await prisma.unit.findUnique({ where: { slug }, select: { slug: true, name: true, isActive: true, kommoSalesbotId: true, kommoReplyFieldId: true, kommoWidgetReplyEnabled: true } });
   if (!unit || !unit.isActive) {
     res.status(404).type('html').send('<!doctype html><meta charset="utf-8"><title>Agente</title><p style="font-family:sans-serif;padding:24px">Unidade não encontrada.</p>');
     return;
   }
-  res.type('html').set('Cache-Control', 'no-store').send(paginaDoAgenteKommo(slug));
+  // unidade sem a Sofia (sem canal de resposta da IA no Kommo): a tela abre em «Resultados» e esconde as abas da IA; as rotas da IA seguem como estão
+  res.type('html').set('Cache-Control', 'no-store').send(paginaDoAgenteKommo(slug, { semIa: !unidadeTemIa({ ...unit, slug }) }));
 }
 
 /** Confere o código e diz o que a unidade tem liberado (a página escolhe as abas por aqui). */

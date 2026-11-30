@@ -370,13 +370,13 @@ table.res-tab{font-size:15px}
 </style></head>
 <body><main>
 <div class="cab">
-  <div><h1>Agente</h1><div class="meta" id="unidadeNome">Carregando…</div></div>
+  <div><h1 id="titulo">Agente</h1><div class="meta" id="unidadeNome">Carregando…</div></div>
   <div class="eu"><button class="aj" id="ajuda" type="button" hidden title="Ver a aula desta tela" aria-label="Ver a aula em vídeo desta tela">?</button><select class="sel" id="unidadeSel" aria-label="Unidade" hidden></select><span id="euNome"></span><button class="bt leve" id="kmSair" type="button" hidden>Sair</button></div>
 </div>
 <div id="erroTopo" class="aviso erro" hidden></div>
 <section class="entrada" id="entradaKm" hidden>
   <h3>Entrar</h3>
-  <div class="meta">Use o código de 6 dígitos da unidade (o mesmo da página de pausar a Sofia).</div>
+  <div class="meta" id="entradaDica">Use o código de 6 dígitos da unidade (o mesmo da página de pausar a Sofia).</div>
   <label class="rot" for="kmCodigo">Código da unidade</label>
   <input type="text" id="kmCodigo" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6 dígitos">
   <label class="rot" for="kmNome">Seu nome</label>
@@ -628,6 +628,9 @@ table.res-tab{font-size:15px}
   function aviso(id, txt){ var a = $(id); a.textContent = txt; a.hidden = false; }
   function some(id){ $(id).hidden = true; }
   function erroEm(box, msg){ box.textContent = ''; box.appendChild(el('div', 'aviso erro', msg)); }
+  // unidade sem a Sofia (o servidor decide e manda no KM): a tela é só «Resultados», sem o nome «Agente» em lugar nenhum
+  var SEM_IA = !!(KM && KM.semIa);
+  if (SEM_IA) { $('titulo').textContent = 'Resultados'; document.title = 'Resultados'; $('entradaDica').textContent = 'Use o código de 6 dígitos da unidade.'; }
 
   // ── servidor (com o login do Chatwoot de quem está usando) ──
   /*__CONTA_JS__*/
@@ -668,7 +671,7 @@ table.res-tab{font-size:15px}
   // ── abas ──
   var ABAS = ['painel', 'resultados', 'ensinar', 'testar', 'pausadas', 'conferir', 'registro', 'pedir'], abaAtual = 'painel';
   function ir(qual){
-    if (ABAS.indexOf(qual) < 0 || $('aba-' + qual).hidden) qual = 'painel';
+    if (ABAS.indexOf(qual) < 0 || $('aba-' + qual).hidden) qual = SEM_IA ? 'resultados' : 'painel';
     abaAtual = qual;
     // saiu da aba onde o caso foi aberto: desiste do vínculo (uma regra ou pedido qualquer não pode dar o caso por revisado)
     if (revisando && revisando.aba !== qual) desvincular();
@@ -1384,7 +1387,7 @@ table.res-tab{font-size:15px}
     // nada da unidade anterior fica na tela: números, contadores da faixa e pedidos abertos
     painelVazio(); $('nPausadas').textContent = '—'; $('nPedidos').textContent = '—'; $('contaPedidos').textContent = ''; PAUSA = null; desenharFaixa();
     EST = null; previaDe = null; $('cardPrevia').hidden = true; lerChat(); restam = null;
-    if (KM && !KM_LIB) return;
+    if (KM && (!KM_LIB || SEM_IA)) return;
     carregarPedidos(); carregarPausa();
     lerEstado().then(function(){ restam = EST && EST.conversa ? EST.conversa.restantes : null; if (abaAtual === 'testar') desenharChat(false); }).catch(function(e){ aviso('erroTopo', e.message); });
   }
@@ -1440,9 +1443,14 @@ table.res-tab{font-size:15px}
         var v = el('p', 'vazio nao-liberado'); v.appendChild(el('b', null, 'Ainda não liberado para a sua unidade. ')); v.appendChild(document.createTextNode('Para a Sofia aprender com vocês, peça à Doutor Digital pela aba '));
         var b = el('button', 'bt link', 'Pedir à Doutor Digital'); b.type = 'button'; b.onclick = function(){ ir('pedir'); }; v.appendChild(b); p.appendChild(v);
       });
-      escolherUnidade(U); $('corpo').hidden = false; ir(lerGuardado('agente:aba') || 'painel');
-      if (abaAtual !== 'pausadas' && abaAtual !== 'painel') contarPausadas();
-      if (abaAtual !== 'pedir') carregarPedidos();
+      // unidade sem a Sofia: nada da IA aparece (Painel, Ensinar, Testar, Pausar, Conferir e Pedir falam de Sofia) e a tela abre em Resultados
+      if (SEM_IA) {
+        ['painel', 'ensinar', 'testar', 'pausadas', 'conferir', 'pedir'].forEach(function(a){ $('aba-' + a).hidden = true; });
+        $('pausaUnidade').hidden = true; document.querySelector('.rodape').hidden = true; document.title = 'Resultados · ' + e.unidade;
+      }
+      escolherUnidade(U); $('corpo').hidden = false; ir(SEM_IA ? 'resultados' : (lerGuardado('agente:aba') || 'painel'));
+      if (!SEM_IA && abaAtual !== 'pausadas' && abaAtual !== 'painel') contarPausadas();
+      if (!SEM_IA && abaAtual !== 'pedir') carregarPedidos();
     } catch (er) { if (er.status !== 403) aviso('erroTopo', er.message); }
     $('kmEntrar').disabled = false;
   }
@@ -1729,8 +1737,10 @@ table.res-tab{font-size:15px}
  * A página das unidades do Kommo (`/agente/:slug`). `slug` vem de uma unidade que existe e está ativa; entra no JavaScript como JSON com o
  * `<` escapado (nunca fecha o `<script>`). Sem origem do Chatwoot: ninguém fala com esta página por postMessage.
  */
-export function paginaDoAgenteKommo(slug: string): string {
-  const km = JSON.stringify({ slug }).replace(/</g, '\\u003c');
+export function paginaDoAgenteKommo(slug: string, op: { semIa?: boolean } = {}): string {
+  // `semIa`: unidade sem a Sofia (Boituva, Cerquilho, Capivari): a tela abre em «Resultados» e esconde as abas da IA. Nasce no servidor
+  // (a página já sai com o título certo, sem piscar «Agente» antes do código); o dado é só um sim/não e não abre nenhuma rota.
+  const km = JSON.stringify(op.semIa ? { slug, semIa: true } : { slug }).replace(/</g, '\\u003c');
   return comContaNaPagina(PAGINA.split('__ORIGEM_CW__').join("''").split('__KOMMO__').join(km).split('__GUIA_LIGADO__').join('false'));
 }
 

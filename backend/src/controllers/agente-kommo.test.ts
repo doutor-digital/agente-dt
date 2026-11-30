@@ -9,6 +9,7 @@ import { prisma } from '../lib/prisma.js';
 import { paginaDoAgente, paginaDoAgenteKommo } from '../lib/agente-pagina.js';
 import { ehJidDaTelaAgente } from './suporte-painel.controller.js';
 import { agenteKommoEstadoHandler, agenteKommoNovoPedidoHandler, agenteKommoPausadasHandler, agenteKommoResultadosHandler, paginaAgenteKommoHandler } from './agente-kommo.controller.js';
+import { unidadeTemIa } from '../lib/agente-tela-ia.js';
 import { criarContexto } from '../franquia-mcp/contexto.js';
 import { subirFranquiaFalsa } from '../franquia-mcp/franquia-falsa.js';
 import { criarContextoKommo } from '../mcp-remoto/kommo.js';
@@ -235,6 +236,47 @@ test('pedido: o nome com quebra de linha vira uma linha só', async () => {
   assert.equal((await chamar(agenteKommoNovoPedidoHandler as never, req)).status, 200);
   assert.equal(criados[0]!.data.nome, 'Maria [Agente] falso pediu');
   assert.ok(!String(criados[0]!.data.relato).split('\n')[0]!.includes('\r'));
+});
+
+// ── unidade sem a Sofia × com a Sofia ──
+
+test('o sinal de «tem IA»: canal de resposta ligado no Kommo (Salesbot, campo «Resposta IA» ou widget); is_active e spine_enabled não decidem', () => {
+  const base = { slug: 'doutor-hernia-boituva', kommoSalesbotId: null, kommoReplyFieldId: null, kommoWidgetReplyEnabled: false };
+  assert.equal(unidadeTemIa(base, {}), false, 'Boituva/Cerquilho/Capivari: nenhum canal');
+  assert.equal(unidadeTemIa({ ...base, kommoSalesbotId: 123 }, {}), true);
+  assert.equal(unidadeTemIa({ ...base, kommoReplyFieldId: 456 }, {}), true);
+  assert.equal(unidadeTemIa({ ...base, kommoWidgetReplyEnabled: true }, {}), true);
+  assert.equal(unidadeTemIa({ ...base, isActive: true, spineEnabled: true } as never, {}), false, 'unidade ativa e com franquia ligada, sem canal da IA, segue sem IA');
+  // válvula: força «sem IA» por slug, sem tocar no banco
+  assert.equal(unidadeTemIa({ ...base, slug: 'doutor-hernia-salto', kommoSalesbotId: 1 }, { AGENTE_TELA_SEM_IA_SLUGS: 'x, Doutor-Hernia-Salto ' }), false);
+  assert.equal(unidadeTemIa({ ...base, slug: 'doutor-hernia-tatui', kommoSalesbotId: 1 }, { AGENTE_TELA_SEM_IA_SLUGS: 'doutor-hernia-salto' }), true);
+});
+
+test('a página sai no modo certo: sem canal da IA = semIa no KM; com canal = a tela de hoje, sem semIa', async () => {
+  const comoUnidade = (extra: Record<string, unknown>) =>
+    Object.defineProperty(prisma, 'unit', { value: { ...(antesUnit as object), findUnique: async (a: { where: { slug: string } }) => (a.where.slug === SLUG ? { ...unidade, ...extra } : null) }, configurable: true });
+  comoUnidade({ kommoSalesbotId: null, kommoReplyFieldId: null, kommoWidgetReplyEnabled: false });
+  const sem = String((await chamar(paginaAgenteKommoHandler as never, { params: { slug: SLUG } })).body);
+  assert.ok(sem.includes(`var KM = {"slug":"${SLUG}","semIa":true}`));
+  comoUnidade({ kommoSalesbotId: 99, kommoReplyFieldId: 7, kommoWidgetReplyEnabled: false });
+  const com = String((await chamar(paginaAgenteKommoHandler as never, { params: { slug: SLUG } })).body);
+  assert.ok(com.includes(`var KM = {"slug":"${SLUG}"}`) && !com.includes('semIa":true'));
+  assert.doesNotThrow(() => new Function(scriptDe(sem)));
+});
+
+test('sem IA a tela abre em Resultados, some com as abas da Sofia e com o nome «Agente»; as rotas da IA nem são chamadas', () => {
+  const js = scriptDe(paginaDoAgenteKommo(SLUG, { semIa: true }));
+  assert.ok(js.includes('var SEM_IA = !!(KM && KM.semIa);'));
+  assert.ok(js.includes("$('titulo').textContent = 'Resultados'"));
+  assert.ok(js.includes("['painel', 'ensinar', 'testar', 'pausadas', 'conferir', 'pedir'].forEach(function(a){ $('aba-' + a).hidden = true; });"));
+  assert.ok(js.includes("ir(SEM_IA ? 'resultados' : (lerGuardado('agente:aba') || 'painel'))"), 'abre em Resultados e ignora a aba guardada');
+  assert.ok(js.includes("qual = SEM_IA ? 'resultados' : 'painel'"), 'aba escondida cai em Resultados, não em Painel');
+  assert.ok(js.includes('if (!SEM_IA && abaAtual !==') && js.includes('if (KM && (!KM_LIB || SEM_IA)) return;'), 'nem pausa, nem pedidos, nem regras são lidos');
+  assert.ok(js.includes('var KM = {"slug":"' + SLUG + '","semIa":true}'));
+  // com IA a tela é a de hoje: a mesma lógica existe, mas SEM_IA é falso
+  const com = scriptDe(paginaDoAgenteKommo(SLUG));
+  assert.ok(com.includes('var KM = {"slug":"' + SLUG + '"}') && !com.includes('"semIa"'));
+  assert.ok(/id="aba-painel"[^>]*aria-selected="true"/.test(paginaDoAgenteKommo(SLUG)), 'o Painel segue sendo a primeira aba com IA');
 });
 
 // ── aba Resultados ──
