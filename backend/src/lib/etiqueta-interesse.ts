@@ -51,7 +51,9 @@ export type Leitura = 'interesse' | 'sem-interesse' | 'duvida' | null;
 // Não troque por lista de palavras proibidas: foi assim que «Quero atendimento em …? Não quero lá» e «Procuro trabalho. Vão ter unidade em …?»
 // passaram como interesse. Antes de aumentar as listas, ponha no teste o que elas NÃO podem marcar.
 const ABRE = '(?:(?:oi|ola|bom dia|boa tarde|boa noite|eu|sim) )*';
-const DESEJO = '(?:quero|queria|gostaria de|gostaria|prefiro|preferia|posso|consigo|tem como|da para|da pra)';
+const DESEJO = '(?:quero|queria|gostaria de|gostaria|prefiro|preferia)';
+/** Servem para perguntar e para AFIRMAR («Obrigada, consigo atendimento em …» é recusa): só valem com «?» no próprio pedaço. */
+const DESEJO_SE_PERGUNTA = '(?:posso|consigo|tem como|da para|da pra)';
 const COISA = '(?:(?:uma|um|a|o) )?(?:consulta|atendimento|avaliacao|tratamento|horario)';
 /** A ação ou o serviço: sem uma palavra de atendimento, desejo + cidade é viagem («quero ir para …»). */
 const CUIDADO = `(?:(?:(?:marcar|agendar|fazer|ter) )?${COISA}|ser atendid[oa]|(?:me )?(?:consultar|tratar)|marcar|agendar)`;
@@ -61,28 +63,33 @@ const NEUTRO = new RegExp(
 );
 /**
  * A normalização apaga o que não é letra nem número, e isso pode inverter o sentido (✗, 👎, «:(», aspas, riscado). Também é lista FECHADA:
- * letra, número, espaço e pontuação comum (mais os emojis de cortesia, com tom de pele). Qualquer outro sinal = conferência.
+ * letra, número, espaço, quebra de linha e `.,!?` (mais os emojis de cortesia, com tom de pele); hífen e barra só ENTRE letras («…-TO»),
+ * senão «;-;» passaria. Qualquer outro sinal = conferência.
  * Vale sobre o texto em NFC: o acento comum vira uma letra só, e o risco combinante (U+0336) sobra e é pego.
  */
-const SINAL_ESTRANHO = /[^\p{L}\p{N}\s.,!?;/-]/u;
+const SINAL_ESTRANHO = /[^\p{L}\p{N} \u00A0\r\n.,!?/-]|(?<!\p{L})[/-]|[/-](?!\p{L})/u;
 const EMOJI_DE_CORTESIA = /[🙏😊🙂👋][\u{1F3FB}-\u{1F3FF}]?\uFE0F?/gu;
 
 type Pedaco = 'pedido' | 'recusa' | 'neutro' | 'outro';
 
-function lerPedaco(p: string, cidade: string): Pedaco {
+/** `pergunta` = este pedaço termina com «?». Um «?» em outro pedaço («tudo bem?») não conta. */
+function lerPedaco(p: string, pergunta: boolean, cidade: string): Pedaco {
   if (NEUTRO.test(p)) return 'neutro';
   const unidade = `(?:(?:em|na|da|a|uma|para a|pra) )?(?:nova )?(?:unidade|clinica) (?:nova )?(?:(?:de|do|da|em) )?${cidade}`;
   const inteiro = (miolo: string) => new RegExp(`^${ABRE}(?:${miolo})(?: (?:to|tocantins))?(?: por favor)?$`).test(p);
+  const emCuidado = (verbo: string) => `${verbo} ${CUIDADO} (?:(?:em|para|pra) ${cidade}|${unidade})`;
+  const temLa = `(?:(?:atendem|atende) (?:em ${cidade}|${unidade})|(?:tem|tera|vai ter|vao ter) (?:(?:atendimento|consulta) em ${cidade}|${unidade}))`;
   const pedido = [
-    `${DESEJO} ${CUIDADO} (?:(?:em|para|pra) ${cidade}|${unidade})`,
+    emCuidado(DESEJO),
     `${DESEJO} (?:ir )?${unidade}`,
     // curtas, escritas uma a uma: só com «em» (com «para» pode ser viagem)
     `(?:quero|queria|prefiro|preferia) em ${cidade}`,
     `(?:tenho interesse|estou interessad[oa]) (?:em ${cidade}|${unidade})`,
-    `(?:(?:voces|vcs|vc|ja) )*(?:atendem|atende) (?:em ${cidade}|${unidade})`,
-    `(?:(?:voces|vcs|vc|ja) )*(?:tem|tera|vai ter|vao ter) (?:(?:atendimento|consulta) em ${cidade}|${unidade})`,
-    `(?:(?:quero|queria|gostaria de) saber )?(?:quando|que dia|qual dia) (?:(?:vai|vao) )?(?:abre|abrir|inaugura|inaugurar) (?:em ${cidade}|${unidade})`,
+    // sem «vocês», «já tem clínica em …» pode ser quem já se trata lá
+    `(?:ja )?(?:voces|vcs|vc) (?:ja )?${temLa}`,
+    `(?:(?:quero|queria|gostaria de) saber )?(?:quando|que dia|qual dia) (?:abre|inaugura|(?:vai|vao) (?:abrir|inaugurar)) (?:em ${cidade}|${unidade})`,
   ];
+  if (pergunta) pedido.push(emCuidado(DESEJO_SE_PERGUNTA), `${DESEJO_SE_PERGUNTA} (?:ir )?${unidade}`, `(?:ja )?${temLa}`);
   if (pedido.some(inteiro)) return 'pedido';
   if (inteiro(`nao (?:quero|queria|prefiro|tenho interesse) (?:${CUIDADO} )?(?:(?:em|para|pra) )?${cidade}`) || inteiro(`nao em ${cidade}`)) return 'recusa';
   return 'outro';
@@ -94,11 +101,11 @@ export function lerInteresse(fala: unknown, cidade: string): Leitura {
   if (!new RegExp(`\\b${cidade}\\b`).test(normalizarFrase(texto))) return null;
   if (SINAL_ESTRANHO.test(texto.normalize('NFC').replace(EMOJI_DE_CORTESIA, ''))) return 'duvida';
   const tipos = new Set(
-    texto
-      .split(/[.!?;,\n]+/)
-      .map(normalizarFrase)
-      .filter(Boolean)
-      .map((p) => lerPedaco(p, cidade)),
+    // cada pedaço com a pontuação que o fecha: é ela que diz se ELE é pergunta
+    [...texto.matchAll(/([^.!?,\r\n]+)([.!?,\r\n]*)/g)]
+      .map(([, trecho, fim]) => ({ p: normalizarFrase(trecho), pergunta: fim.includes('?') }))
+      .filter(({ p }) => p)
+      .map(({ p, pergunta }) => lerPedaco(p, pergunta, cidade)),
   );
   tipos.delete('neutro');
   if (tipos.size !== 1) return 'duvida';
@@ -159,7 +166,7 @@ export type ResultadoDoInteresse =
 type Certeza = 'interesse' | 'duvida';
 /**
  * `unidade|lead` sendo tratado agora e o que chegou nesse meio-tempo. Uma mensagem por vez (a rajada não grava duas vezes), mas nada se perde:
- * quem chega fica em `pendente`, e o pedido claro vence a dúvida.
+ * quem chega fica em `pendente`, e o pedido claro vence a dúvida, inclusive o que falhou: a nova tentativa continua sendo de pedido.
  */
 const emCurso = new Map<string, { pendente: Certeza | null }>();
 /** Depois destes desfechos ainda vale tratar o que ficou pendente; os outros já resolveram o cartão ou não mudam com outra fala. */
@@ -192,21 +199,23 @@ export async function aplicarEtiquetaDeInteresse(
       let atual: Certeza = leitura;
       for (;;) {
         const r = await tentar(atual, regra, unit, leadId, deps);
+        const falhou = r === 'erro' || r === 'lead-ilegivel';
         const proxima: Certeza | null = vez.pendente;
         vez.pendente = null;
         if (proxima === null || !AINDA_VALE.includes(r) || (r === 'duvida' && proxima === 'duvida')) {
           // o paciente pode não citar a cidade de novo: o que ficou sem resposta do Kommo não pode sumir só no log
-          if (r === 'erro' || r === 'lead-ilegivel') {
+          if (falhou && deps.estado(unit.slug) !== 'desligado') {
             deps.simular(unit, ID_ETIQUETA_INTERESSE, {
               leadId,
               acao: 'pularia',
-              alvo: alvoDaConferencia(regra),
+              alvo: `${regra.etiqueta} (falha)`, // alvo próprio: uma dúvida da última hora, com a mesma chave, esconderia a falha
               motivo: 'não deu para concluir (falha ao ler ou gravar): conferir se o lead é novo, a conversa e se a etiqueta já está no cartão',
             });
           }
           return r;
         }
-        atual = proxima;
+        // só repete com mensagem pendente (sem laço); o pedido que falhou não pode virar dúvida
+        if (!(falhou && atual === 'interesse')) atual = proxima;
       }
     } finally {
       // sem `await` entre ler o `pendente` e soltar a vez: nenhuma mensagem cai no meio
@@ -216,9 +225,6 @@ export async function aplicarEtiquetaDeInteresse(
     return avisarErro(unit, leadId, err);
   }
 }
-
-/** Outro `alvo`: a tela guarda uma linha por cartão e alvo, e a conferência não pode apagar um «etiquetaria». Vale em seco e ligado. */
-const alvoDaConferencia = (regra: RegraDeInteresse): string => `${regra.etiqueta} (conferir)`;
 
 function avisarErro(unit: UnidadeDoInteresse, leadId: number, err: unknown): 'erro' {
   logger.warn({ unit: unit.slug, leadId, err: String(err) }, `${ID_ETIQUETA_INTERESSE}: erro, pulei (a próxima fala que citar a cidade tenta de novo)`);
@@ -263,10 +269,11 @@ async function processar(
   if ((lead._embedded?.tags ?? []).some((t) => normalizarFrase(t.name) === alvo)) return 'ja-tem';
 
   if (leitura === 'duvida') {
+    // outro `alvo`: a tela guarda uma linha por cartão e alvo, e a dúvida não pode apagar um «etiquetaria». Vale em seco e ligado.
     deps.simular(unit, ID_ETIQUETA_INTERESSE, {
       leadId,
       acao: 'pularia',
-      alvo: alvoDaConferencia(regra),
+      alvo: `${regra.etiqueta} (conferir)`,
       motivo: 'o paciente citou a cidade, mas sem um pedido claro de atendimento lá: conferir a conversa',
     });
     return 'duvida';
