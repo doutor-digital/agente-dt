@@ -8,7 +8,14 @@ import assert from 'node:assert/strict';
 import { prisma } from '../lib/prisma.js';
 import { paginaDoAgente, paginaDoAgenteKommo } from '../lib/agente-pagina.js';
 import { ehJidDaTelaAgente } from './suporte-painel.controller.js';
-import { agenteKommoEstadoHandler, agenteKommoNovoPedidoHandler, agenteKommoPausadasHandler, paginaAgenteKommoHandler } from './agente-kommo.controller.js';
+import { agenteKommoEstadoHandler, agenteKommoNovoPedidoHandler, agenteKommoPausadasHandler, agenteKommoResultadosHandler, paginaAgenteKommoHandler } from './agente-kommo.controller.js';
+import { unidadeTemIa } from '../lib/agente-tela-ia.js';
+import { criarContexto } from '../franquia-mcp/contexto.js';
+import { subirFranquiaFalsa } from '../franquia-mcp/franquia-falsa.js';
+import { criarContextoKommo } from '../mcp-remoto/kommo.js';
+import { fonteFalsa, unidadeKommo } from '../mcp-remoto/kommo-falso.js';
+import { guardarDepsDoRelatorio } from '../mcp-remoto/relatorio-ativo.js';
+import type { DepsRelatorio } from '../mcp-remoto/relatorio.js';
 
 const SLUG = 'doutor-hernia-timbo';
 const unidade = { id: 'u1', slug: SLUG, isActive: true, pausaCodigo: '482913', name: 'Timbó', kommoSubdomain: 'timbo', spineTimezone: 'America/Sao_Paulo' };
@@ -28,7 +35,7 @@ test('a página do Kommo compila, abre no modo Kommo e não deixa marcador sem t
   assert.ok(html.includes(`var KM = {"slug":"${SLUG}"}`));
   for (const marca of ['__KOMMO__', '__ORIGEM_CW__', '__GUIA_LIGADO__', '__ORIGENS_CW__', '__CONTA_JS__']) assert.ok(!html.includes(marca), marca);
   assert.ok(html.includes('var CW = \'\''), 'sem origem do Chatwoot: ninguém fala com a página por postMessage');
-  for (const aba of ['painel', 'ensinar', 'testar', 'pausadas', 'conferir', 'pedir']) assert.ok(html.includes(`id="aba-${aba}"`) && html.includes(`id="pane-${aba}"`), aba);
+  for (const aba of ['painel', 'resultados', 'ensinar', 'testar', 'pausadas', 'conferir', 'pedir']) assert.ok(html.includes(`id="aba-${aba}"`) && html.includes(`id="pane-${aba}"`), aba);
   assert.ok(html.includes('noindex'));
 });
 
@@ -229,4 +236,138 @@ test('pedido: o nome com quebra de linha vira uma linha só', async () => {
   assert.equal((await chamar(agenteKommoNovoPedidoHandler as never, req)).status, 200);
   assert.equal(criados[0]!.data.nome, 'Maria [Agente] falso pediu');
   assert.ok(!String(criados[0]!.data.relato).split('\n')[0]!.includes('\r'));
+});
+
+// ── unidade sem a Sofia × com a Sofia ──
+
+test('o sinal de «tem IA»: canal de resposta ligado no Kommo (Salesbot, campo «Resposta IA» ou widget); is_active e spine_enabled não decidem', () => {
+  const base = { slug: 'doutor-hernia-boituva', kommoSalesbotId: null, kommoReplyFieldId: null, kommoWidgetReplyEnabled: false };
+  assert.equal(unidadeTemIa(base, {}), false, 'Boituva/Cerquilho/Capivari: nenhum canal');
+  assert.equal(unidadeTemIa({ ...base, kommoSalesbotId: 123 }, {}), true);
+  assert.equal(unidadeTemIa({ ...base, kommoReplyFieldId: 456 }, {}), true);
+  assert.equal(unidadeTemIa({ ...base, kommoWidgetReplyEnabled: true }, {}), true);
+  assert.equal(unidadeTemIa({ ...base, isActive: true, spineEnabled: true } as never, {}), false, 'unidade ativa e com franquia ligada, sem canal da IA, segue sem IA');
+  // válvula: força «sem IA» por slug, sem tocar no banco
+  assert.equal(unidadeTemIa({ ...base, slug: 'doutor-hernia-salto', kommoSalesbotId: 1 }, { AGENTE_TELA_SEM_IA_SLUGS: 'x, Doutor-Hernia-Salto ' }), false);
+  assert.equal(unidadeTemIa({ ...base, slug: 'doutor-hernia-tatui', kommoSalesbotId: 1 }, { AGENTE_TELA_SEM_IA_SLUGS: 'doutor-hernia-salto' }), true);
+});
+
+test('a página sai no modo certo: sem canal da IA = semIa no KM; com canal = a tela de hoje, sem semIa', async () => {
+  const comoUnidade = (extra: Record<string, unknown>) =>
+    Object.defineProperty(prisma, 'unit', { value: { ...(antesUnit as object), findUnique: async (a: { where: { slug: string } }) => (a.where.slug === SLUG ? { ...unidade, ...extra } : null) }, configurable: true });
+  comoUnidade({ kommoSalesbotId: null, kommoReplyFieldId: null, kommoWidgetReplyEnabled: false });
+  const sem = String((await chamar(paginaAgenteKommoHandler as never, { params: { slug: SLUG } })).body);
+  assert.ok(sem.includes(`var KM = {"slug":"${SLUG}","semIa":true}`));
+  comoUnidade({ kommoSalesbotId: 99, kommoReplyFieldId: 7, kommoWidgetReplyEnabled: false });
+  const com = String((await chamar(paginaAgenteKommoHandler as never, { params: { slug: SLUG } })).body);
+  assert.ok(com.includes(`var KM = {"slug":"${SLUG}"}`) && !com.includes('semIa":true'));
+  assert.doesNotThrow(() => new Function(scriptDe(sem)));
+});
+
+test('sem IA a tela abre em Resultados, some com as abas da Sofia e com o nome «Agente»; as rotas da IA nem são chamadas', () => {
+  const js = scriptDe(paginaDoAgenteKommo(SLUG, { semIa: true }));
+  assert.ok(js.includes('var SEM_IA = !!(KM && KM.semIa);'));
+  assert.ok(js.includes("$('titulo').textContent = 'Resultados'"));
+  assert.ok(js.includes("['painel', 'ensinar', 'testar', 'pausadas', 'conferir', 'pedir'].forEach(function(a){ $('aba-' + a).hidden = true; });"));
+  assert.ok(js.includes("ir(SEM_IA ? 'resultados' : (lerGuardado(chaveAba()) || 'painel'))"), 'abre em Resultados e ignora a aba guardada');
+  assert.ok(js.includes("qual = SEM_IA ? 'resultados' : 'painel'"), 'aba escondida cai em Resultados, não em Painel');
+  assert.ok(js.includes('if (!SEM_IA && abaAtual !==') && js.includes('if (KM && (!KM_LIB || SEM_IA)) return;'), 'nem pausa, nem pedidos, nem regras são lidos');
+  assert.ok(js.includes('var KM = {"slug":"' + SLUG + '","semIa":true}'));
+  // com IA a tela é a de hoje: a mesma lógica existe, mas SEM_IA é falso
+  const com = scriptDe(paginaDoAgenteKommo(SLUG));
+  assert.ok(com.includes('var KM = {"slug":"' + SLUG + '"}') && !com.includes('"semIa"'));
+  assert.ok(/id="aba-painel"[^>]*aria-selected="true"/.test(paginaDoAgenteKommo(SLUG)), 'o Painel segue sendo a primeira aba com IA');
+});
+
+// ── aba Resultados ──
+
+test('a aba Resultados só existe no modo Kommo: nasce escondida, a entrada a mostra, e a tela do CRM não a chama', () => {
+  const html = paginaDoAgenteKommo(SLUG);
+  const js = scriptDe(html);
+  assert.ok(js.includes("$('aba-resultados').hidden = false"), 'a entrada pelo código mostra a aba');
+  assert.ok(/id="aba-resultados"[^>]*\bhidden\b/.test(html), 'nasce escondida');
+  assert.ok(js.includes("kmRota('resultados'"), 'fala só com a rota /agente-kommo/:slug/resultados');
+  assert.ok(js.includes("if (qual === 'resultados') { tentativasRes = 0; carregarResultados(); }"), 'voltar à aba zera as tentativas: depois de «demorando» dá para tentar de novo');
+  assert.ok(/id="aba-resultados"[^>]*\bhidden\b/.test(paginaDoAgente('https://atendimento.exemplo.test')), 'no CRM a aba segue escondida (ninguém a mostra)');
+  assert.ok(!js.includes('innerHTML'));
+});
+
+test('a aba diz a definição de cada número na própria tela (% de fechamento, avaliação, reavaliação) e rotula as duas fontes do funil', () => {
+  const js = scriptDe(paginaDoAgenteKommo(SLUG));
+  assert.ok(js.includes('Protocolos fechados ÷ avaliações atendidas.'));
+  assert.ok(js.includes('A «REAVALIAÇÃO» não conta.'));
+  assert.ok(js.includes("'Pelo CRM: os leads que chegaram em '") && js.includes("'Pela agenda da franquia: tudo o que foi registrado em '"));
+});
+
+test('no papel sai só a aba aberta, no tema claro; na TV a tela se alarga', () => {
+  const html = paginaDoAgenteKommo(SLUG);
+  assert.ok(html.includes('@media print'));
+  assert.ok(html.includes("addEventListener('beforeprint'") && html.includes("aplicarTema('claro')"));
+  assert.ok(html.includes('@media (min-width:1500px){body.na-res'));
+});
+
+test('resultados: código errado = 403 e a leitura da franquia nem é tocada', async () => {
+  guardarDepsDoRelatorio(undefined);
+  assert.equal((await chamar(agenteKommoResultadosHandler as never, get(SLUG, { cabecalho: '000000' }))).status, 403);
+  assert.equal((await chamar(agenteKommoResultadosHandler as never, get(SLUG, {}))).status, 403);
+  assert.equal((await chamar(agenteKommoResultadosHandler as never, get('nao-existe', { cabecalho: '482913' }))).status, 404);
+});
+
+test('resultados: leitor ainda desligado = 503 com texto para a recepção; unidade fora do leitor = 503', async () => {
+  guardarDepsDoRelatorio(undefined);
+  const a = await chamar(agenteKommoResultadosHandler as never, get(SLUG, { cabecalho: '482913' }));
+  assert.equal(a.status, 503);
+  assert.equal(a.body.error, 'A leitura ainda está carregando, tente de novo em 1 minuto.');
+  try {
+    guardarDepsDoRelatorio({ franquia: criarContexto(new Map(), { intervaloMs: 0 }), kommo: criarContextoKommo(new Map()), telefonesDosLeads: async () => new Map(), vinculosDosLeads: async () => new Map() });
+    const b = await chamar(agenteKommoResultadosHandler as never, get(SLUG, { cabecalho: '482913' }));
+    assert.equal(b.status, 503);
+    assert.match(b.body.error, /ainda está carregando/, 'nenhuma conta carregada ainda = o leitor está subindo');
+    guardarDepsDoRelatorio({ franquia: criarContexto(new Map([['outra', { slug: 'outra', nome: 'O', token: 'x', fuso: 'America/Sao_Paulo', baseUrl: 'http://127.0.0.1:1' }]]), { intervaloMs: 0 }), kommo: criarContextoKommo(new Map([['outra', unidadeKommo('outra', fonteFalsa([]))]])), telefonesDosLeads: async () => new Map(), vinculosDosLeads: async () => new Map() });
+    const c = await chamar(agenteKommoResultadosHandler as never, get(SLUG, { cabecalho: '482913' }));
+    assert.equal(c.status, 503);
+    assert.match(c.body.error, /não está ligada à leitura/, 'leitor de pé, unidade fora dele: não passa sozinho');
+  } finally {
+    guardarDepsDoRelatorio(undefined);
+  }
+});
+
+test('resultados: mês inventado = 400; mês certo = 200 com o mês, a lista de meses, as fisioterapeutas e o funil, só da unidade do código', async () => {
+  const TOKEN = 'token-franquia-timbo-0123456789abcdef';
+  const falsa = await subirFranquiaFalsa({ [TOKEN]: { pacientes: [], agendamentos: [], tratamentos: [] } });
+  const deps: DepsRelatorio = {
+    franquia: criarContexto(new Map([[SLUG, { slug: SLUG, nome: 'Timbó', token: TOKEN, fuso: 'America/Sao_Paulo', baseUrl: falsa.url }]]), { intervaloMs: 0, cliente: { log: () => {} } }),
+    kommo: criarContextoKommo(new Map([[SLUG, unidadeKommo(SLUG, fonteFalsa([]))], ['outra-unidade', unidadeKommo('outra-unidade', fonteFalsa([]))]])),
+    telefonesDosLeads: async () => new Map(),
+    vinculosDosLeads: async () => new Map(),
+  };
+  guardarDepsDoRelatorio(deps);
+  try {
+    const mau = await chamar(agenteKommoResultadosHandler as never, { ...get(SLUG, { cabecalho: '482913' }), query: { mes: '1999-01' } });
+    assert.equal(mau.status, 400);
+    assert.equal(falsa.pedidos.length, 0, 'mês fora do alcance nem chega à franquia');
+    const ok = await chamar(agenteKommoResultadosHandler as never, get(SLUG, { cabecalho: '482913' }));
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.match(ok.body.mes, /^\d{4}-\d{2}$/);
+    assert.equal(ok.body.meses.length, 5);
+    assert.equal(ok.body.meses[0], ok.body.mes, 'o padrão é o mês corrente');
+    assert.deepEqual(ok.body.fisios.linhas, []);
+    assert.equal(ok.body.funilKommo.leads, 0);
+    assert.deepEqual(Object.keys(ok.body).sort(), ['avisos', 'fisios', 'funilKommo', 'geradoEm', 'mes', 'meses'], 'só o que a tela usa');
+  } finally {
+    guardarDepsDoRelatorio(undefined);
+    await falsa.fechar();
+  }
+});
+
+test('a aba guardada é POR UNIDADE, a tela de Resultados se atualiza sozinha e os rótulos dizem o que a conta faz', () => {
+  const js = scriptDe(paginaDoAgenteKommo(SLUG));
+  assert.ok(js.includes("function chaveAba(){ return KM ? 'agente:aba:' + KM.slug : 'agente:aba'; }"));
+  assert.ok(!js.includes("lerGuardado('agente:aba')") && !js.includes("guardar('agente:aba'"), 'ninguém usa a chave única');
+  assert.ok(js.includes('guardar(chaveAba(), qual)'));
+  assert.ok(js.includes('repergunta(300000)'), 'repergunta de 5 em 5 minutos com a aba aberta');
+  assert.ok(js.includes('if (document.hidden) { repergunta(ms); return; }'), 'janela escondida não gasta leitura da franquia');
+  assert.ok(js.includes('if (desenhado) {') && js.includes('são os números da última leitura'), 'falha de passagem não apaga os números da tela e tenta de novo');
+  assert.ok(js.includes("'Outras situações'") && !js.includes('A vir ou remarcadas'), 'o rótulo não finge que só tem consulta por vir');
+  assert.ok(js.includes('mesmo que a pessoa tenha remarcado depois'), 'quem faltou e remarcou conta como falta, e a tela diz');
 });

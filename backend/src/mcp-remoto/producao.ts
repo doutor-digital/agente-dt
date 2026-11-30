@@ -16,7 +16,6 @@ import { prisma } from '../lib/prisma.js';
 import { login } from '../services/auth.service.js';
 import { chaveTelefone, normalizarNome, panoramaDaUnidade, parecencaDeNome, type Panorama } from '../services/cerebro.service.js';
 import { createKommoClient, createKommoClientSemFreio } from '../services/kommo.service.js';
-import { historicoOficial } from '../services/kommo-talks.service.js';
 import type { Contexto } from '../franquia-mcp/contexto.js';
 import type { Auditar } from '../franquia-mcp/ferramentas.js';
 import { Cache } from '../franquia-mcp/ritmo.js';
@@ -82,7 +81,9 @@ import { contaEvolutionDoAmbiente, criarContextoEvolution, EVENTO_DE_ENVIO, regi
 import { contaChatwootDoAmbiente, criarContextoChatwoot, registrarFerramentasChatwoot } from './chatwoot.js';
 import { blingGet } from '../lib/bling/cliente.js';
 import type { Usuario } from './provedor.js';
+import { fonteDoKommo } from './kommo-fonte.js';
 import { registrarRelatorio, type DepsRelatorio } from './relatorio.js';
+import { guardarDepsDoRelatorio } from './relatorio-ativo.js';
 import { contextoVideoDoAmbiente, montarRotaDoClipe, registrarVideoSePermitido, type AcessoAoClipe } from './video.js';
 import { criarTranscritor, limparTemporarios, registrarTranscricaoSePermitido } from './transcricao-audio.js';
 import { transcreverComSegmentos } from '../services/transcription.service.js';
@@ -140,18 +141,9 @@ async function contasKommoDoBanco(): Promise<Map<string, UnidadeKommo>> {
       nome: u.name,
       fuso: u.spineTimezone || FUSO,
       slugsDaFranquia: u.slugsDaFranquia,
-      fonte: {
-        leadsNaJanela: (campo, de, ate, maxPaginas) => cliente.listLeadsNaJanela(campo, de, ate, maxPaginas, true),
-        telefonesDosContatos: (ids) => cliente.telefonesDosContatos(ids),
-        funis: () => cliente.listPipelines(),
-        lead: (id) => cliente.getLead(id),
-        leadsPorTelefone: (tel) => cliente.listLeadsPorTelefone(tel, 50),
-        usuarios: () => cliente.listUsers(),
-        conversa: (leadId, limite, periodo) => historicoOficial(cliente, leadId, limite, periodo),
-        notas: (leadId, limite, periodo) => cliente.listarNotasDoLead(leadId, limite, periodo),
-        entrada: (de, ate, maxPaginas) => clienteDaEntrada.lerEntrada(de, ate, maxPaginas),
-        subdominio: cliente.subdomain,
-      },
+      fonte: fonteDoKommo(cliente, clienteDaEntrada),
+      // leitura de TELA (aba Resultados): o mesmo cliente sem freio da /ia — um 403/429 dela não segura a Sofia das outras unidades
+      fonteDePainel: fonteDoKommo(clienteDaEntrada, clienteDaEntrada),
     });
   }
   await dividirContas(contas);
@@ -200,6 +192,7 @@ async function dividirContas(contas: Map<string, UnidadeKommo>): Promise<void> {
         // a dona leva os outros slugs da conta (resgate…); a irmã só o dela
         slugsDaFranquia: g.unit.slug === contaSlug ? [contaSlug, ...base.slugsDaFranquia.filter((s) => !slugsDoGrupo.has(s))] : [g.unit.slug],
         fonte: base.fonte,
+        fonteDePainel: base.fonteDePainel,
         conta: contaSlug,
         divisao: { rotulo: g.rotulo, membros },
       });
@@ -814,5 +807,7 @@ async function montar(app: Express, urlPublica: string): Promise<void> {
     },
   });
   franquia = r.contexto;
+  // a aba «Resultados» da tela /agente/:slug lê pelas mesmas contas e pelo mesmo ritmo por token (um leitor só da franquia)
+  guardarDepsDoRelatorio({ franquia, kommo, telefonesDosLeads, vinculosDosLeads });
   logger.info({ url: r.urlMcp.href }, 'mcp-remoto: conector no ar (unidades e contas do Kommo carregando em segundo plano)');
 }
