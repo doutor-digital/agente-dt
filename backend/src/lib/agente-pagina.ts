@@ -1616,7 +1616,9 @@ table.res-tab{font-size:15px}
       if (e.status === 403) return; // código recusado: a entrada já tratou
       var passageiro = e.status === 502 || e.status === 503 || e.status === 429 || e.status == null;
       // já há números na tela: ficam (uma falha de passagem não apaga a reunião); avisa e tenta de novo em 1 minuto
-      if (desenhado) { $('resLido').textContent = 'Não consegui atualizar agora: são os números da última leitura. Tento de novo em 1 minuto.'; if (++tentativasRes < 30) repergunta(60000); return; }
+      // TV da reunião: nunca para de tentar. As 30 primeiras de 1 em 1 minuto; depois (internet da clínica ou servidor fora
+      // por meia hora) segue de 5 em 5 minutos, e o texto diz o prazo certo. Antes parava de vez e seguia dizendo «1 minuto».
+      if (desenhado) { var depressa = ++tentativasRes < 30; $('resLido').textContent = 'Não consegui atualizar agora: são os números da última leitura. Tento de novo em ' + (depressa ? '1 minuto' : '5 minutos') + '.'; repergunta(depressa ? 60000 : 300000); return; }
       $('resultadosAvisos').textContent = ''; corpo.textContent = ''; corpo.style.display = ''; erroEm(corpo, e.message);
       if (passageiro && ++tentativasRes < 30) repergunta(e.status === 503 ? 15000 : 60000);
     }
@@ -1754,7 +1756,13 @@ export function paginaDoAgenteKommo(slug: string, op: { semIa?: boolean } = {}):
   // `semIa`: unidade sem a Sofia (Boituva, Cerquilho, Capivari): a tela abre em «Resultados» e esconde as abas da IA. Nasce no servidor
   // (a página já sai com o título certo, sem piscar «Agente» antes do código); o dado é só um sim/não e não abre nenhuma rota.
   const km = JSON.stringify(op.semIa ? { slug, semIa: true } : { slug }).replace(/</g, '\\u003c');
-  return comContaNaPagina(PAGINA.split('__ORIGEM_CW__').join("''").split('__KOMMO__').join(km).split('__GUIA_LIGADO__').join('false'));
+  let html = PAGINA.split('__ORIGEM_CW__').join("''").split('__KOMMO__').join(km).split('__GUIA_LIGADO__').join('false');
+  // 30/11: o HTML servido ainda dizia «Agente · Sofia» (o script só trocava depois de abrir), e é esse <title> que a prévia
+  // do link no WhatsApp mostra à dona de uma unidade SEM IA. Sem IA, o título e o cabeçalho já saem «Resultados».
+  if (op.semIa) {
+    html = html.replace('<title>Agente · Sofia</title>', '<title>Resultados</title>').replace('<h1 id="titulo">Agente</h1>', '<h1 id="titulo">Resultados</h1>');
+  }
+  return comContaNaPagina(html);
 }
 
 /** A página. `origemChatwoot` = a origem do Chatwoot (só ela fala com a página por postMessage). */

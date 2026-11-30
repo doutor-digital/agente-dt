@@ -292,6 +292,26 @@ test('a aba Resultados só existe no modo Kommo: nasce escondida, a entrada a mo
   assert.ok(!js.includes('innerHTML'));
 });
 
+test('unidade sem IA: o HTML já sai com título e cabeçalho «Resultados» (é o que a prévia do link no WhatsApp mostra)', () => {
+  const semIa = paginaDoAgenteKommo(SLUG, { semIa: true });
+  assert.ok(semIa.includes('<title>Resultados</title>'), 'o <title> servido é Resultados');
+  assert.ok(semIa.includes('<h1 id="titulo">Resultados</h1>'), 'o cabeçalho servido é Resultados');
+  assert.ok(!semIa.includes('Agente · Sofia'), 'nada de «Sofia» no título de quem não tem IA');
+  // com IA, a página segue a de sempre
+  const comIa = paginaDoAgenteKommo(SLUG);
+  assert.ok(comIa.includes('<title>Agente · Sofia</title>') && comIa.includes('<h1 id="titulo">Agente</h1>'));
+});
+
+test('com números na tela, a aba nunca para de tentar: depois de 30 falhas segue de 5 em 5 minutos e diz o prazo certo (revisão do #535)', () => {
+  const js = scriptDe(paginaDoAgenteKommo(SLUG));
+  const ramo = js.slice(js.indexOf('if (desenhado) {'), js.indexOf('return; }', js.indexOf('if (desenhado) {')));
+  assert.ok(ramo.length > 0, 'achei o ramo de falha com números na tela');
+  // a repergunta não pode depender do teto: antes era `if (++tentativasRes < 30) repergunta(60000)` e a TV parava de vez
+  assert.ok(!/if \(\+\+tentativasRes < 30\) repergunta/.test(ramo), 'a repergunta não fica atrás do teto');
+  assert.ok(ramo.includes('repergunta(depressa ? 60000 : 300000)'), '1 minuto nas 30 primeiras, 5 minutos depois');
+  assert.ok(ramo.includes("'5 minutos'") && ramo.includes("'1 minuto'"), 'o texto acompanha o prazo de verdade');
+});
+
 test('a aba diz a definição de cada número na própria tela (% de fechamento, avaliação, reavaliação) e rotula as duas fontes do funil', () => {
   const js = scriptDe(paginaDoAgenteKommo(SLUG));
   assert.ok(js.includes('Protocolos fechados ÷ avaliações atendidas.'));
