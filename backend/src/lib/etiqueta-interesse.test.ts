@@ -137,13 +137,46 @@ const CASOS: Array<[string, Leitura]> = [
   ['Quando abrir em Gurupi', 'duvida'],
   ['Consigo consulta em Gurupi?', 'interesse'],
   ['Oi, já tem clínica em Gurupi?', 'interesse'],
-  ['Vocês já têm unidade em Gurupi', 'interesse'],
+  ['Vocês têm unidade em Gurupi', 'interesse'],
+  ['Vocês já têm unidade em Gurupi?', 'interesse'],
   ['Quando vai abrir em Gurupi', 'interesse'],
   // sinais soltos e quebras de linha incomuns
   ['Quero atendimento em Gurupi ;-;', 'duvida'],
   ['Quero atendimento em Gurupi -', 'duvida'],
   ['Eu não\rquero consulta em Gurupi', 'duvida'],
   ['Eu não\tquero consulta em Gurupi', 'duvida'],
+  // revisão independente: sem a vírgula, pode ser «não, (prefiro/quero) em …» — recusa ambígua não pode sumir
+  ['Não em Gurupi', 'duvida'],
+  ['Não prefiro em Gurupi', 'duvida'],
+  ['Não quero em Gurupi', 'duvida'],
+  ['Não quero consulta em Gurupi', 'sem-interesse'],
+  // querer (abrir, ter) uma clínica não é pedir atendimento
+  ['Quero uma clínica em Gurupi', 'duvida'],
+  ['Quero clínica em Gurupi', 'duvida'],
+  ['Quero a clínica de Gurupi', 'duvida'],
+  ['Queria uma unidade nova em Gurupi', 'duvida'],
+  ['Gostaria de uma clínica em Gurupi', 'duvida'],
+  ['Tenho interesse em clínica em Gurupi', 'duvida'],
+  ['Tem como uma clínica em Gurupi?', 'duvida'],
+  ['Quero ir para a clínica de Gurupi', 'interesse'],
+  ['Posso ir na unidade de Gurupi?', 'interesse'],
+  // «vocês…» sem «?»: com «já» ou com agradecimento pode ser afirmação
+  ['Vocês já têm unidade em Gurupi', 'duvida'],
+  ['Obrigado, vocês atendem em Gurupi', 'duvida'],
+  ['Vocês atendem em Gurupi. Obrigada', 'duvida'],
+  ['Obrigada, vocês atendem em Gurupi?', 'interesse'],
+  ['Você atende em Gurupi?', 'interesse'],
+  ['Você tem clínica em Gurupi', 'interesse'],
+  // «sim» antes do pedido é neutro; com a recusa, não
+  ['Sim, quero atendimento em Gurupi', 'interesse'],
+  ['Sim! Tenho interesse em Gurupi', 'interesse'],
+  ['Sim? Quero atendimento em Gurupi', 'duvida'],
+  ['Não quero Gurupi, sim', 'duvida'],
+  ['Sim', null],
+  // o «?» da saudação não muda a recusa; o «?» solto depois dela muda
+  ['Bom dia, tudo bem? Não quero Gurupi', 'sem-interesse'],
+  ['Não quero Gurupi. ?', 'duvida'],
+  ['Não quero Gurupi. 🙏?', 'duvida'],
   // não cita
   ['Quero marcar uma consulta', null],
   ['Gurupiense com dor na coluna', null],
@@ -288,13 +321,39 @@ test('não repete: o cartão já tem a etiqueta, em qualquer grafia', async () =
   assert.deepEqual([r.buscas, r.gravou.length], [0, 0]);
 });
 
-test('nunca cria a etiqueta: se a conta não tem (nome parecido não vale), não grava', async () => {
+test('não grava etiqueta que a conta não tem (nome parecido não vale), não grava', async () => {
   for (const estado of ['seco', 'ligado'] as const) {
     const { r, deps } = montar({ estado, daConta: ['GURUPI ANTIGA'] });
     assert.equal(await rodar(deps), 'etiqueta-nao-existe');
     assert.deepEqual(r.gravou, []);
     assert.deepEqual(r.simulacoes.map((x) => [x.acao, x.alvo]), [['pularia', 'GURUPI']]);
   }
+});
+
+test('etiqueta: o nome exato vence; senão, só diferença de maiúscula ou acento; mais de uma opção = conferência, sem gravar', async () => {
+  const exata = montar({ daConta: ['#Gurupi!', 'gurupi', 'GURUPI'] });
+  assert.equal(await rodar(exata.deps), 'etiquetou');
+  assert.deepEqual(exata.r.gravou, [{ leadId: 777, tag: 'GURUPI' }]);
+  const soComSimbolo = montar({ daConta: ['#Gurupi!'] });
+  assert.equal(await rodar(soComSimbolo.deps), 'etiqueta-nao-existe');
+  const duas = montar({ daConta: ['gurupi', 'Gurupí'] });
+  assert.equal(await rodar(duas.deps), 'etiqueta-ambigua');
+  for (const { r } of [soComSimbolo, duas]) {
+    assert.deepEqual(r.gravou, []);
+    assert.deepEqual(r.simulacoes.map((x) => [x.acao, x.alvo]), [['pularia', 'GURUPI']]);
+  }
+});
+
+test('cartão com etiqueta só parecida (símbolo) não conta como já marcado', async () => {
+  const { r, deps } = montar({ tags: ['#Gurupi!'] });
+  assert.equal(await rodar(deps), 'etiquetou');
+  assert.equal(r.gravou.length, 1);
+});
+
+test('mensagem enorme com muitos pedaços é lida rápido (as expressões são montadas uma vez)', () => {
+  const t0 = performance.now();
+  assert.equal(lerInteresse(`${'a,'.repeat(40_000)} gurupi`, 'gurupi'), 'duvida');
+  assert.ok(performance.now() - t0 < 250);
 });
 
 test('desligada enquanto o Kommo respondia: não grava', async () => {
@@ -309,7 +368,7 @@ test('rajada: a segunda mensagem não grava de novo', async () => {
   assert.equal(r.gravou.length, 1);
 });
 
-test('erro do Kommo não derruba quem chamou, e a próxima fala tenta de novo', async () => {
+test('erro do Kommo não derruba quem chamou, vai para conferência, e outro pedido depois funciona', async () => {
   const { r, deps } = montar({ falha: true });
   assert.equal(await rodar(deps, `${PEDIDO} segredo-do-paciente`), 'erro');
   assert.equal(await rodar(deps), 'erro');

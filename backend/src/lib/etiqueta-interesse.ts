@@ -1,12 +1,13 @@
 /**
  * Etiqueta de INTERESSE em outra unidade, pela fala escrita do paciente (30/11/2026, Porto Nacional → GURUPI).
  *
- * Por que existe: Porto encerra e Gurupi inaugura depois; os leads novos que querem ser atendidos em Gurupi precisam ficar separados.
+ * Por que existe: a equipe pediu para separar os leads novos que querem ser atendidos em Gurupi.
  * Citar a cidade não é querer a unidade («moro em Gurupi», «não quero Gurupi»), então só o pedido CLARO ganha a etiqueta. O que cita a
  * cidade sem dar certeza vira «pularia» na tela, para uma pessoa conferir. Na dúvida, NÃO etiqueta.
  *
- * O que ela NUNCA faz: criar a etiqueta na conta (o `tags_to_add` do Kommo criaria: aqui ela precisa JÁ existir), tirar ou trocar outra
- * etiqueta, mexer em etapa ou campo, mandar mensagem, guardar ou registrar no log o texto do paciente.
+ * O que ela NUNCA faz: tirar ou trocar outra etiqueta, mexer em etapa ou campo, mandar mensagem, guardar ou registrar no log o texto do
+ * paciente. Também não cria a etiqueta de propósito: só grava se ela JÁ existir. Mas a gravação é pelo nome (`tags_to_add`): se alguém a apagar
+ * ou renomear entre a conferência e a gravação, o Kommo ainda pode recriá-la. A janela é curta, não zero.
  *
  * Só lead criado DEPOIS da última gravação do estado na tela de Automações (nada retroativo). Trocar de «Só no papel» para «Ligado» (ou
  * gravar o estado de novo) recomeça desse momento. Estado que veio só do `.env` não tem data: não faz nada.
@@ -70,48 +71,82 @@ const NEUTRO = new RegExp(
 const SINAL_ESTRANHO = /[^\p{L}\p{N} \u00A0\r\n.,!?/-]|(?<!\p{L})[/-]|[/-](?!\p{L})/u;
 const EMOJI_DE_CORTESIA = /[🙏😊🙂👋][\u{1F3FB}-\u{1F3FF}]?\uFE0F?/gu;
 
-type Pedaco = 'pedido' | 'recusa' | 'neutro' | 'outro';
+type Pedaco = 'pedido' | 'recusa' | 'neutro' | 'sim' | 'outro';
 
-/** `pergunta` = este pedaço termina com «?». Um «?» em outro pedaço («tudo bem?») não conta. */
-function lerPedaco(p: string, pergunta: boolean, cidade: string): Pedaco {
+interface Expressoes {
+  cita: RegExp;
+  /** vale com ou sem «?» */
+  pedido: RegExp;
+  /** «vocês atendem em …» sem «?»: vale, a menos que a mensagem agradeça (aí pode ser despedida) */
+  comVoces: RegExp;
+  /** só com «?» no próprio pedaço */
+  pedidoSePergunta: RegExp;
+  recusa: RegExp;
+}
+
+/** Montadas uma vez por cidade: uma mensagem com milhares de pedaços não pode prender o processo. */
+const expressoesPorCidade = new Map<string, Expressoes>();
+function expressoes(cidade: string): Expressoes {
+  const guardada = expressoesPorCidade.get(cidade);
+  if (guardada) return guardada;
+  const inteiro = (...opcoes: string[]) => new RegExp(`^${ABRE}(?:${opcoes.join('|')})(?: (?:to|tocantins))?(?: por favor)?$`);
+  const nome = `(?:nova )?(?:unidade|clinica) (?:nova )?(?:(?:de|do|da|em) )?${cidade}`;
+  /** «há uma clínica lá?» */
+  const existe = `(?:em ${cidade}|(?:(?:em|na|a|uma) )?${nome})`;
+  /** «ser atendido NA clínica»: sem «uma» nem falta de artigo, porque «quero uma clínica em …» pode ser quem quer abrir uma */
+  const naUnidade = `(?:na|da|para a|pra) ${nome}`;
+  const emCuidado = (verbo: string) => `${verbo} ${CUIDADO} (?:(?:em|para|pra) ${cidade}|${naUnidade})`;
+  const irNa = (verbo: string) => `${verbo} ir (?:na|a|para a|pra) ${nome}`;
+  const temLa = `(?:(?:atendem|atende) ${existe}|(?:tem|tera|vai ter|vao ter) (?:(?:atendimento|consulta) em ${cidade}|(?:(?:a|uma) )?${nome}))`;
+  const nova: Expressoes = {
+    cita: new RegExp(`\\b${cidade}\\b`),
+    pedido: inteiro(
+      emCuidado(DESEJO),
+      irNa(DESEJO),
+      // curtas, escritas uma a uma: só com «em» (com «para» pode ser viagem)
+      `(?:quero|queria|prefiro|preferia) em ${cidade}`,
+      `(?:tenho interesse|estou interessad[oa]) (?:em ${cidade}|na ${nome})`,
+      `(?:(?:quero|queria|gostaria de) saber )?(?:quando|que dia|qual dia) (?:abre|inaugura|(?:vai|vao) (?:abrir|inaugurar)) ${existe}`,
+    ),
+    // com «já» e sem «?» pode ser afirmação («vocês já têm unidade em …»)
+    comVoces: inteiro(`(?:voces?|vcs?) ${temLa}`),
+    pedidoSePergunta: inteiro(emCuidado(DESEJO_SE_PERGUNTA), irNa(DESEJO_SE_PERGUNTA), `(?:(?:voces?|vcs?|ja) ){0,3}${temLa}`),
+    // só a recusa literal: «não em …», «não prefiro em …» e «não quero em …» podem ser «não, (quero) em …» sem a vírgula
+    recusa: inteiro(`nao (?:quero|queria|prefiro) ${cidade}`, `nao (?:quero|queria) ${CUIDADO} (?:em|para|pra) ${cidade}`, `nao tenho interesse em ${cidade}`),
+  };
+  expressoesPorCidade.set(cidade, nova);
+  return nova;
+}
+
+/** `pergunta` = este pedaço termina com «?». Um «?» em outro pedaço («tudo bem?») não conta. `agradece` = a mensagem agradece. */
+function lerPedaco(p: string, pergunta: boolean, agradece: boolean, e: Expressoes): Pedaco {
   if (NEUTRO.test(p)) return 'neutro';
-  const unidade = `(?:(?:em|na|da|a|uma|para a|pra) )?(?:nova )?(?:unidade|clinica) (?:nova )?(?:(?:de|do|da|em) )?${cidade}`;
-  const inteiro = (miolo: string) => new RegExp(`^${ABRE}(?:${miolo})(?: (?:to|tocantins))?(?: por favor)?$`).test(p);
-  const emCuidado = (verbo: string) => `${verbo} ${CUIDADO} (?:(?:em|para|pra) ${cidade}|${unidade})`;
-  const temLa = `(?:(?:atendem|atende) (?:em ${cidade}|${unidade})|(?:tem|tera|vai ter|vao ter) (?:(?:atendimento|consulta) em ${cidade}|${unidade}))`;
-  const pedido = [
-    emCuidado(DESEJO),
-    `${DESEJO} (?:ir )?${unidade}`,
-    // curtas, escritas uma a uma: só com «em» (com «para» pode ser viagem)
-    `(?:quero|queria|prefiro|preferia) em ${cidade}`,
-    `(?:tenho interesse|estou interessad[oa]) (?:em ${cidade}|${unidade})`,
-    // sem «vocês», «já tem clínica em …» pode ser quem já se trata lá
-    `(?:ja )?(?:voces|vcs|vc) (?:ja )?${temLa}`,
-    `(?:(?:quero|queria|gostaria de) saber )?(?:quando|que dia|qual dia) (?:abre|inaugura|(?:vai|vao) (?:abrir|inaugurar)) (?:em ${cidade}|${unidade})`,
-  ];
-  if (pergunta) pedido.push(emCuidado(DESEJO_SE_PERGUNTA), `${DESEJO_SE_PERGUNTA} (?:ir )?${unidade}`, `(?:ja )?${temLa}`);
-  if (pedido.some(inteiro)) return 'pedido';
-  if (inteiro(`nao (?:quero|queria|prefiro|tenho interesse) (?:${CUIDADO} )?(?:(?:em|para|pra) )?${cidade}`) || inteiro(`nao em ${cidade}`)) return 'recusa';
-  return 'outro';
+  if (p === 'sim' && !pergunta) return 'sim';
+  if (e.pedido.test(p) || (pergunta && e.pedidoSePergunta.test(p)) || (!agradece && e.comVoces.test(p))) return 'pedido';
+  // «Não quero …?» pode ser uma pergunta
+  return !pergunta && e.recusa.test(p) ? 'recusa' : 'outro';
 }
 
 /** A fala inteira. Certeza só com UM tipo de resposta (pedido ou recusa) e nada além de pedaços neutros; o resto é dúvida. */
 export function lerInteresse(fala: unknown, cidade: string): Leitura {
-  const texto = String(fala ?? '');
-  if (!new RegExp(`\\b${cidade}\\b`).test(normalizarFrase(texto))) return null;
-  if (SINAL_ESTRANHO.test(texto.normalize('NFC').replace(EMOJI_DE_CORTESIA, ''))) return 'duvida';
-  const tipos = new Set(
-    // cada pedaço com a pontuação que o fecha: é ela que diz se ELE é pergunta
-    [...texto.matchAll(/([^.!?,\r\n]+)([.!?,\r\n]*)/g)]
-      .map(([, trecho, fim]) => ({ p: normalizarFrase(trecho), pergunta: fim.includes('?') }))
-      .filter(({ p }) => p)
-      .map(({ p, pergunta }) => lerPedaco(p, pergunta, cidade)),
-  );
+  const e = expressoes(cidade);
+  const texto = String(fala ?? '').normalize('NFC').replace(EMOJI_DE_CORTESIA, '');
+  const tudo = normalizarFrase(texto);
+  if (!e.cita.test(tudo)) return null;
+  if (SINAL_ESTRANHO.test(texto)) return 'duvida';
+  const agradece = /\bobrigad[oa]\b/.test(tudo);
+  const tipos = new Set<Pedaco>();
+  // cada pedaço com a pontuação que o fecha (mesmo com espaço no meio): é ela que diz se ELE é pergunta
+  for (const [, trecho, fim] of texto.matchAll(/([^.!?,\r\n]+)([.!?,\r\n][.!?,  \r\n]*)?/g)) {
+    const p = normalizarFrase(trecho);
+    if (p) tipos.add(lerPedaco(p, (fim ?? '').includes('?'), agradece, e));
+    if (tipos.has('outro')) return 'duvida';
+  }
   tipos.delete('neutro');
+  // «Sim, quero …» é resposta comum; junto de uma recusa, confunde
+  if (tipos.has('pedido')) tipos.delete('sim');
   if (tipos.size !== 1) return 'duvida';
-  if (tipos.has('pedido')) return 'interesse';
-  // «Não em …?» pode ser uma pergunta
-  return tipos.has('recusa') && !texto.includes('?') ? 'sem-interesse' : 'duvida';
+  return tipos.has('pedido') ? 'interesse' : tipos.has('recusa') ? 'sem-interesse' : 'duvida';
 }
 
 /** A mensagem veio mesmo do paciente? Sem tipo escrito, ou com autor da equipe ou robô, não vale. */
@@ -146,6 +181,16 @@ export const depsReais: DepsDoInteresse = {
   simular: registrarSimulacao,
 };
 
+const semCaixaNemAcento = (nome: string): string => nome.trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+/** O nome exato vence. Sem ele, só vale diferença de maiúscula ou acento (nunca de símbolo); mais de uma opção = `ambigua`. */
+function acharEtiqueta(nomes: readonly string[], alvo: string): string | 'ambigua' | null {
+  if (nomes.includes(alvo)) return alvo;
+  const parecidas = [...new Set(nomes.filter((n) => semCaixaNemAcento(n) === semCaixaNemAcento(alvo)))];
+  if (parecidas.length > 1) return 'ambigua';
+  return parecidas[0] ?? null;
+}
+
 export type ResultadoDoInteresse =
   | 'desligada'
   | 'sem-regra'
@@ -159,6 +204,7 @@ export type ResultadoDoInteresse =
   | 'ja-tem'
   | 'duvida'
   | 'etiqueta-nao-existe'
+  | 'etiqueta-ambigua'
   | 'seco'
   | 'etiquetou'
   | 'erro';
@@ -227,7 +273,7 @@ export async function aplicarEtiquetaDeInteresse(
 }
 
 function avisarErro(unit: UnidadeDoInteresse, leadId: number, err: unknown): 'erro' {
-  logger.warn({ unit: unit.slug, leadId, err: String(err) }, `${ID_ETIQUETA_INTERESSE}: erro, pulei (a próxima fala que citar a cidade tenta de novo)`);
+  logger.warn({ unit: unit.slug, leadId, err: String(err) }, `${ID_ETIQUETA_INTERESSE}: falhou nesta tentativa (se for a última, vai para conferência; o pedido não é refeito sozinho)`);
   return 'erro';
 }
 
@@ -265,8 +311,8 @@ async function processar(
     return 'lead-ilegivel';
   }
   if (lead.created_at * 1000 < desde.getTime()) return 'lead-antigo';
-  const alvo = normalizarFrase(regra.etiqueta);
-  if ((lead._embedded?.tags ?? []).some((t) => normalizarFrase(t.name) === alvo)) return 'ja-tem';
+  // no cartão, qualquer uma das parecidas (inclusive as duas) já é a marca
+  if (acharEtiqueta((lead._embedded?.tags ?? []).map((t) => t.name), regra.etiqueta)) return 'ja-tem';
 
   if (leitura === 'duvida') {
     // outro `alvo`: a tela guarda uma linha por cartão e alvo, e a dúvida não pode apagar um «etiquetaria». Vale em seco e ligado.
@@ -279,12 +325,13 @@ async function processar(
     return 'duvida';
   }
 
-  const daConta = (await kommo.buscarEtiquetas(regra.etiqueta)).find((t) => normalizarFrase(t.name) === alvo);
-  if (!daConta) {
-    logger.warn(base, `${ID_ETIQUETA_INTERESSE}: a etiqueta não existe na conta: nada feito (o robô não cria etiqueta)`);
+  const daConta = acharEtiqueta((await kommo.buscarEtiquetas(regra.etiqueta)).map((t) => t.name), regra.etiqueta);
+  if (daConta === null || daConta === 'ambigua') {
+    const motivo = daConta === null ? 'a etiqueta não existe nesta conta do Kommo' : 'há mais de uma etiqueta parecida e nenhuma com o nome exato nesta conta do Kommo';
+    logger.warn(base, `${ID_ETIQUETA_INTERESSE}: ${motivo}: nada feito`);
     // também com a chave ligada: a etiqueta pode ter sido renomeada ou apagada, e o pedido claro não pode sumir da tela
-    deps.simular(unit, ID_ETIQUETA_INTERESSE, { leadId, acao: 'pularia', alvo: regra.etiqueta, motivo: 'pedido claro, mas a etiqueta não existe nesta conta do Kommo' });
-    return 'etiqueta-nao-existe';
+    deps.simular(unit, ID_ETIQUETA_INTERESSE, { leadId, acao: 'pularia', alvo: regra.etiqueta, motivo: `pedido claro, mas ${motivo}` });
+    return daConta === null ? 'etiqueta-nao-existe' : 'etiqueta-ambigua';
   }
 
   if (estado === 'seco') {
@@ -294,7 +341,7 @@ async function processar(
 
   // a chave pode ter mudado enquanto o Kommo respondia
   if (deps.estado(unit.slug) !== 'ligado') return 'desligada';
-  await kommo.addTag({ leadId, tag: daConta.name });
+  await kommo.addTag({ leadId, tag: daConta });
   logger.info(base, `${ID_ETIQUETA_INTERESSE}: etiqueta aplicada`);
   return 'etiquetou';
 }
