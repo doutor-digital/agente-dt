@@ -287,9 +287,120 @@ test('a aba Resultados só existe no modo Kommo: nasce escondida, a entrada a mo
   assert.ok(js.includes("$('aba-resultados').hidden = false"), 'a entrada pelo código mostra a aba');
   assert.ok(/id="aba-resultados"[^>]*\bhidden\b/.test(html), 'nasce escondida');
   assert.ok(js.includes("kmRota('resultados'"), 'fala só com a rota /agente-kommo/:slug/resultados');
-  assert.ok(js.includes("if (qual === 'resultados') { tentativasRes = 0; carregarResultados(); }"), 'voltar à aba zera as tentativas: depois de «demorando» dá para tentar de novo');
+  assert.ok(js.includes("if (qual === 'resultados') { tentativasRes = 0; falhasRes = 0; carregarResultados(); }"), 'voltar à aba zera as tentativas: depois de «demorando» dá para tentar de novo');
   assert.ok(/id="aba-resultados"[^>]*\bhidden\b/.test(paginaDoAgente('https://atendimento.exemplo.test')), 'no CRM a aba segue escondida (ninguém a mostra)');
   assert.ok(!js.includes('innerHTML'));
+});
+
+test('unidade sem IA: o HTML já sai com título e cabeçalho «Resultados» (é o que a prévia do link no WhatsApp mostra)', () => {
+  const semIa = paginaDoAgenteKommo(SLUG, { semIa: true });
+  assert.ok(semIa.includes('<title>Resultados</title>'), 'o <title> servido é Resultados');
+  assert.ok(semIa.includes('<h1 id="titulo">Resultados</h1>'), 'o cabeçalho servido é Resultados');
+  assert.ok(!semIa.includes('Agente · Sofia'), 'nada de «Sofia» no título de quem não tem IA');
+  // com IA, a página segue a de sempre
+  const comIa = paginaDoAgenteKommo(SLUG);
+  assert.ok(comIa.includes('<title>Agente · Sofia</title>') && comIa.includes('<h1 id="titulo">Agente</h1>'));
+});
+
+/**
+ * Roda de verdade o trecho da aba Resultados (de `var MES = null` até `function cartaoRes`) com uma tela falsa:
+ * `api` devolve o que o teste mandar, `setTimeout` só anota o prazo. Serve para provar que a TV da reunião nunca para.
+ */
+function telaResultadosFalsa() {
+  const js = scriptDe(paginaDoAgenteKommo(SLUG, { semIa: true }));
+  const ini = js.indexOf('var MES = null');
+  const fim = js.indexOf('function cartaoRes(');
+  assert.ok(ini > 0 && fim > ini, 'achei o trecho da aba Resultados');
+  const nos = new Map<string, { textContent: string; style: Record<string, string>; value: string; appendChild(): void; setAttribute(): void; getAttribute(): null; addEventListener(): void }>();
+  const $ = (id: string) => {
+    if (!nos.has(id)) nos.set(id, { textContent: '', style: {}, value: '', appendChild() {}, setAttribute() {}, getAttribute: () => null, addEventListener() {} });
+    return nos.get(id)!;
+  };
+  const prazos: number[] = [];
+  const erros: string[] = [];
+  let proxima: () => Promise<unknown> = async () => ({});
+  const ambiente = {
+    $, el: () => $('__el'), enc: encodeURIComponent, kmRota: () => '/resultados', U: { slug: SLUG }, abaAtual: 'resultados', document: { hidden: false },
+    api: () => proxima(), erroEm: (_box: unknown, msg: string) => { erros.push(msg); },
+    setTimeout: (_fn: unknown, ms: number) => { prazos.push(ms); return prazos.length; }, clearTimeout: () => undefined,
+    desenharResultados: () => undefined,
+  };
+  const nomes = Object.keys(ambiente);
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval
+  const montar = new Function(...nomes, `${js.slice(ini, fim)}\nreturn { carregar: carregarResultados, desenhado: function(){ return desenhado; } };`);
+  const tela = montar(...nomes.map((n) => (ambiente as Record<string, unknown>)[n])) as { carregar: () => Promise<void>; desenhado: () => boolean };
+  return {
+    tela, prazos, erros, lido: () => $('resLido').textContent,
+    responde: (r: unknown) => { proxima = async () => r; },
+    falha: (status?: number) => { proxima = async () => { throw Object.assign(new Error('falhou'), { status }); }; },
+  };
+}
+const NUMEROS = { mes: '2026-11', meses: ['2026-11'], fisios: { linhas: [], total: null }, funilKommo: null, avisos: [] };
+
+test('TV da reunião: 40 falhas de rede seguidas nunca param a tela — 1 minuto nas 30 primeiras, 5 minutos depois, e o texto acompanha (revisão do #535/#538)', async () => {
+  const t = telaResultadosFalsa();
+  t.responde(NUMEROS); await t.tela.carregar();
+  assert.equal(t.tela.desenhado(), true);
+  t.falha(undefined); // rede fora
+  for (let i = 1; i <= 40; i++) {
+    const antes = t.prazos.length;
+    await t.tela.carregar();
+    assert.equal(t.prazos.length, antes + 1, `a falha ${i} agendou a próxima tentativa`);
+    assert.equal(t.prazos.at(-1), i <= 30 ? 60000 : 300000, `prazo da falha ${i}`);
+    assert.ok(t.lido().endsWith(i <= 30 ? '1 minuto.' : '5 minutos.'), `texto da falha ${i}`);
+  }
+  assert.deepEqual(t.erros, [], 'os números da reunião não foram apagados');
+});
+
+test('TV da reunião: a internet volta e o servidor responde «carregando» (memória vencida) — os números ficam e a tela não para (CONFIRMED do sênior no #538)', async () => {
+  const t = telaResultadosFalsa();
+  t.responde(NUMEROS); await t.tela.carregar();
+  t.falha(undefined);
+  for (let i = 0; i < 35; i++) await t.tela.carregar(); // noite com a internet fora
+  t.responde({ carregando: true, motivo: 'Lendo os números…' });
+  for (let i = 1; i <= 31; i++) {
+    const antes = t.prazos.length;
+    await t.tela.carregar();
+    assert.equal(t.prazos.length, antes + 1, `a sonda ${i} agendou a próxima`);
+    assert.equal(t.prazos.at(-1), i <= 30 ? 6000 : 300000, `prazo da sonda ${i}: espera curta, e depois de 30 volta em 5 minutos`);
+  }
+  assert.deepEqual(t.erros, [], 'com números na tela, a demora não apaga nada');
+  assert.match(t.lido(), /5 minutos\.$/);
+  // a leitura fica pronta: a tela desenha e volta ao ciclo de 5 minutos
+  t.responde(NUMEROS); await t.tela.carregar();
+  assert.equal(t.prazos.at(-1), 300000);
+});
+
+test('sem números na tela, «carregando» demorado avisa e segue tentando; erro que não passa sozinho (404) não fica tentando', async () => {
+  const t = telaResultadosFalsa();
+  t.responde({ carregando: true });
+  for (let i = 0; i < 31; i++) await t.tela.carregar();
+  assert.equal(t.prazos.at(-1), 300000, 'depois de 30 sondas, volta em 5 minutos');
+  assert.match(t.erros.at(-1) ?? '', /demorando/);
+  const u = telaResultadosFalsa();
+  u.responde(NUMEROS); await u.tela.carregar();
+  const antes = u.prazos.length;
+  u.falha(404); await u.tela.carregar();
+  assert.equal(u.prazos.length, antes, '404 não agenda nova tentativa');
+  assert.match(u.lido(), /^Não consegui atualizar \(falhou\)/);
+});
+
+test('TV da reunião: erro 500 do servidor (banco cheio) e 408 passam sozinhos — a tela segue tentando, com ou sem números (revisão do sênior no #538)', async () => {
+  for (const status of [500, 504, 408]) {
+    const t = telaResultadosFalsa();
+    t.responde(NUMEROS); await t.tela.carregar();
+    t.falha(status);
+    for (let i = 1; i <= 35; i++) {
+      const antes = t.prazos.length;
+      await t.tela.carregar();
+      assert.equal(t.prazos.length, antes + 1, `${status}: a falha ${i} agendou a próxima`);
+      assert.equal(t.prazos.at(-1), i <= 30 ? 60000 : 300000);
+    }
+    assert.deepEqual(t.erros, [], `${status}: os números não foram apagados`);
+    const s = telaResultadosFalsa(); // sem números na tela
+    s.falha(status); await s.tela.carregar();
+    assert.equal(s.prazos.length, 1, `${status}: sem números também agenda`);
+  }
 });
 
 test('a aba diz a definição de cada número na própria tela (% de fechamento, avaliação, reavaliação) e rotula as duas fontes do funil', () => {

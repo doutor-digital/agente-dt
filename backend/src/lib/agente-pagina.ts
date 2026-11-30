@@ -683,7 +683,7 @@ table.res-tab{font-size:15px}
     document.body.classList.toggle('na-res', qual === 'resultados');
     guardar(chaveAba(), qual);
     if (qual === 'painel') carregarPainel();
-    if (qual === 'resultados') { tentativasRes = 0; carregarResultados(); }
+    if (qual === 'resultados') { tentativasRes = 0; falhasRes = 0; carregarResultados(); }
     if (qual === 'ensinar') carregarRegras();
     if (qual === 'testar') { desenharChat(false); setTimeout(function(){ $('fala').focus(); }, 50); }
     if (qual === 'pausadas') carregarPausadas();
@@ -1573,12 +1573,14 @@ table.res-tab{font-size:15px}
     box.style.display = 'grid'; box.style.gap = '28px';
   }
   // ── RESULTADOS (modo Kommo): por fisioterapeuta e o funil do mês — a leitura de /api/public/agente-kommo/:slug/resultados ──
-  var MES = null, tResultados = null, tentativasRes = 0, seqRes = 0, desenhado = false;
+  // tentativasRes = sondas da espera da leitura («carregando»/«atualizando», de 6 em 6 s); falhasRes = falhas seguidas de rede
+  // ou servidor. São contas separadas: qualquer resposta que chegue zera as falhas, e nenhuma das duas faz a TV parar de tentar.
+  var MES = null, tResultados = null, tentativasRes = 0, falhasRes = 0, seqRes = 0, desenhado = false;
   var NOMES_MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
   function mesRotulo(m){ var p = String(m).split('-'); return (NOMES_MES[Number(p[1]) - 1] || p[1]) + ' de ' + p[0]; }
   function pctTxt(n){ return n == null ? '—' : String(n).replace('.', ',') + '%'; }
   function esqueletoRes(){ var c = $('resultadosCorpo'); c.textContent = ''; c.style.display = ''; var k = el('span', 'sk'); k.style.height = '220px'; c.appendChild(k); }
-  $('mesRes').addEventListener('change', function(){ MES = $('mesRes').value; tentativasRes = 0; desenhado = false; esqueletoRes(); carregarResultados(); });
+  $('mesRes').addEventListener('change', function(){ MES = $('mesRes').value; tentativasRes = 0; falhasRes = 0; desenhado = false; esqueletoRes(); carregarResultados(); });
   // volta a perguntar daqui a ms milissegundos, só com a aba Resultados aberta e a janela À VISTA (TV apagada ou aba escondida não gasta leitura da franquia)
   function repergunta(ms){ clearTimeout(tResultados); tResultados = setTimeout(function(){ if (abaAtual !== 'resultados') return; if (document.hidden) { repergunta(ms); return; } carregarResultados(); }, ms); }
   function preencherMeses(meses, atual){
@@ -1596,14 +1598,25 @@ table.res-tab{font-size:15px}
     try {
       var r = await api('GET', kmRota('resultados', MES ? 'mes=' + enc(MES) : ''));
       if (eu !== seqRes || !U || U.slug !== slug) return;
+      falhasRes = 0; // chegou resposta: a rede voltou
       if (r.carregando) {
         // a franquia é lenta: a leitura segue por trás e a tela pergunta de novo, sem martelar
-        $('resultadosAvisos').textContent = ''; $('resultadosAvisos').appendChild(el('div', 'aviso', r.motivo || 'Lendo os números…'));
-        if (++tentativasRes < 30) tResultados = setTimeout(function(){ if (abaAtual === 'resultados') carregarResultados(); }, 6000);
-        else { $('resultadosAvisos').textContent = ''; corpo.textContent = ''; corpo.style.display = ''; erroEm(corpo, 'A leitura está demorando mais que o normal. Toque em Resultados de novo daqui a alguns minutos.'); }
+        if (++tentativasRes <= 30) {
+          // recomeço sem números na tela (depois do «demorando»): volta o esqueleto, para os dois avisos não ficarem juntos
+          if (!desenhado && tentativasRes === 1) esqueletoRes();
+          $('resultadosAvisos').textContent = ''; $('resultadosAvisos').appendChild(el('div', 'aviso', r.motivo || 'Lendo os números…'));
+          repergunta(6000); // como as outras, só pergunta com a aba aberta e a janela à vista
+          return;
+        }
+        // demorou demais. A TV da reunião não para: os números que já estão na tela ficam, e a tela volta a perguntar em 5 minutos.
+        tentativasRes = 0;
+        $('resultadosAvisos').textContent = '';
+        if (desenhado) $('resLido').textContent = 'A leitura nova está demorando: são os números da última leitura. Tento de novo em 5 minutos.';
+        else { corpo.textContent = ''; corpo.style.display = ''; erroEm(corpo, 'A leitura está demorando mais que o normal. Tento de novo em 5 minutos, ou toque em Resultados.'); }
+        repergunta(300000);
         return;
       }
-      if (r.atualizando && ++tentativasRes < 30) tResultados = setTimeout(function(){ if (abaAtual === 'resultados') carregarResultados(); }, 6000);
+      if (r.atualizando && ++tentativasRes <= 30) repergunta(6000);
       else {
         tentativasRes = 0;
         // tela aberta o dia todo (TV da reunião): repergunta de 5 em 5 minutos, que é o prazo do guardado no servidor para o mês em andamento
@@ -1614,11 +1627,20 @@ table.res-tab{font-size:15px}
     } catch (e) {
       if (eu !== seqRes || !U || U.slug !== slug) return;
       if (e.status === 403) return; // código recusado: a entrada já tratou
-      var passageiro = e.status === 502 || e.status === 503 || e.status === 429 || e.status == null;
-      // já há números na tela: ficam (uma falha de passagem não apaga a reunião); avisa e tenta de novo em 1 minuto
-      if (desenhado) { $('resLido').textContent = 'Não consegui atualizar agora: são os números da última leitura. Tento de novo em 1 minuto.'; if (++tentativasRes < 30) repergunta(60000); return; }
+      // passageiro = rede, qualquer erro de servidor (5xx: um 500 do banco cheio passa sozinho), 408 e 429. Só os outros 4xx param.
+      var passageiro = e.status == null || e.status >= 500 || e.status === 408 || e.status === 429;
+      // TV da reunião: falha de passagem (rede, 502/503/429) nunca faz a tela parar. As 30 primeiras de 1 em 1 minuto; depois
+      // (internet da clínica ou servidor fora por meia hora) de 5 em 5, e o texto diz o prazo certo. Erro que não passa
+      // sozinho (400/404) não fica tentando.
+      var depressa = ++falhasRes <= 30;
+      if (desenhado) {
+        // já há números na tela: ficam (uma falha não apaga a reunião)
+        if (passageiro) { $('resLido').textContent = 'Não consegui atualizar agora: são os números da última leitura. Tento de novo em ' + (depressa ? '1 minuto' : '5 minutos') + '.'; repergunta(depressa ? 60000 : 300000); }
+        else $('resLido').textContent = 'Não consegui atualizar (' + (e.message || 'erro') + '): são os números da última leitura.';
+        return;
+      }
       $('resultadosAvisos').textContent = ''; corpo.textContent = ''; corpo.style.display = ''; erroEm(corpo, e.message);
-      if (passageiro && ++tentativasRes < 30) repergunta(e.status === 503 ? 15000 : 60000);
+      if (passageiro) repergunta(depressa ? (e.status === 503 ? 15000 : 60000) : 300000);
     }
   }
   function cartaoRes(rotulo, definicao, valor){
@@ -1754,7 +1776,13 @@ export function paginaDoAgenteKommo(slug: string, op: { semIa?: boolean } = {}):
   // `semIa`: unidade sem a Sofia (Boituva, Cerquilho, Capivari): a tela abre em «Resultados» e esconde as abas da IA. Nasce no servidor
   // (a página já sai com o título certo, sem piscar «Agente» antes do código); o dado é só um sim/não e não abre nenhuma rota.
   const km = JSON.stringify(op.semIa ? { slug, semIa: true } : { slug }).replace(/</g, '\\u003c');
-  return comContaNaPagina(PAGINA.split('__ORIGEM_CW__').join("''").split('__KOMMO__').join(km).split('__GUIA_LIGADO__').join('false'));
+  let html = PAGINA.split('__ORIGEM_CW__').join("''").split('__KOMMO__').join(km).split('__GUIA_LIGADO__').join('false');
+  // 30/11: o HTML servido ainda dizia «Agente · Sofia» (o script só trocava depois de abrir), e é esse <title> que a prévia
+  // do link no WhatsApp mostra à dona de uma unidade SEM IA. Sem IA, o título e o cabeçalho já saem «Resultados».
+  if (op.semIa) {
+    html = html.replace('<title>Agente · Sofia</title>', '<title>Resultados</title>').replace('<h1 id="titulo">Agente</h1>', '<h1 id="titulo">Resultados</h1>');
+  }
+  return comContaNaPagina(html);
 }
 
 /** A página. `origemChatwoot` = a origem do Chatwoot (só ela fala com a página por postMessage). */
