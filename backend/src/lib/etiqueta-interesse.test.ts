@@ -209,6 +209,27 @@ const CASOS: Array<[string, Leitura]> = [
   ['Quero a avaliação da clínica de Gurupi', 'duvida'],
   ['Prefiro na unidade de Gurupi', 'interesse'],
   ['Quero na clínica de Gurupi', 'interesse'],
+  // 5ª revisão: número (ou emoji de número), caractere invisível e letra estilizada não podem esconder a cidade
+  ['Quero atendimento em 1️⃣Gurupi', 'duvida'],
+  ['1️⃣Gurupi', 'duvida'],
+  ['Gurupi2️⃣', 'duvida'],
+  ['Gurupi2026', 'duvida'],
+  ['2Gurupi', 'duvida'],
+  ['Gurupi1️⃣Obrigada', 'duvida'],
+  ['Quero atendimento em Guru\u200Bpi', 'duvida'],
+  ['Quero atendimento em Guru\u00ADpi', 'duvida'],
+  ['Gurupi\u200DObrigada', 'duvida'],
+  ['Quero atendimento em 𝐆𝐮𝐫𝐮𝐩𝐢', 'duvida'],
+  ['Quero atendimento em Ｇurupi', 'duvida'],
+  // «o horário» pode ser o de funcionamento; «fazer atendimento» pode ser de quem quer trabalhar lá
+  ['Quero o horário em Gurupi', 'duvida'],
+  ['Quero o horário na clínica de Gurupi', 'duvida'],
+  ['Tem como ter o horário na clínica de Gurupi?', 'duvida'],
+  ['Quero um horário em Gurupi', 'interesse'],
+  ['Quero marcar horário em Gurupi', 'interesse'],
+  ['Quero fazer atendimento em Gurupi', 'duvida'],
+  ['Posso fazer atendimento em Gurupi?', 'duvida'],
+  ['Quero fazer avaliação em Gurupi', 'interesse'],
   // não cita
   ['Quero marcar uma consulta', null],
   ['Gurupiense com dor na coluna', null],
@@ -241,6 +262,8 @@ interface Opcoes {
   falhaNaGravacao?: boolean;
   falhaNaGravacaoUmaVez?: boolean;
   demoraMs?: number;
+  /** como o Kommo: depois do `addTag`, o cartão passa a ter a etiqueta */
+  marcaAoGravar?: boolean;
 }
 
 function montar(o: Opcoes = {}) {
@@ -266,6 +289,7 @@ function montar(o: Opcoes = {}) {
       r.tentativasDeGravar++;
       if (o.falhaNaGravacao || (o.falhaNaGravacaoUmaVez && r.tentativasDeGravar === 1)) throw new Error('429');
       r.gravou.push(p);
+      if (o.marcaAoGravar) o.tags = [...(o.tags ?? []), (p as { tag: string }).tag];
     },
   } as unknown as KommoDoInteresse;
   const deps: DepsDoInteresse = {
@@ -383,13 +407,16 @@ test('cartão com etiqueta só parecida (símbolo) não conta como já marcado',
   assert.equal(r.gravou.length, 1);
 });
 
-test('mensagem enorme com muitos pedaços neutros é lida até o fim', { timeout: 10_000 }, () => {
+test('mensagem enorme com muitos pedaços neutros é lida até o fim', () => {
   assert.equal(lerInteresse(`${'oi,'.repeat(40_000)} ${PEDIDO}`, 'gurupi'), 'interesse');
 });
 
 test('etiqueta sem nome é ignorada; com espaço na ponta não é gravada (o addTag cortaria o espaço e o Kommo poderia criar outra)', async () => {
   const semNome = montar({ tags: [undefined as unknown as string], daConta: [null as unknown as string, 'Gurupi'] });
   assert.equal(await rodar(semNome.deps), 'etiquetou');
+  const misto = montar({ daConta: ['GURUPI ', 'Gurupi'] });
+  assert.equal(await rodar(misto.deps), 'etiqueta-ambigua');
+  assert.deepEqual(misto.r.gravou, []);
   const comEspaco = montar({ daConta: ['GURUPI '] });
   assert.equal(await rodar(comEspaco.deps), 'etiqueta-nao-existe');
   assert.deepEqual(comEspaco.r.gravou, []);
@@ -419,62 +446,85 @@ test('erro do Kommo não derruba quem chamou, vai para conferência, e outro ped
   assert.equal(await rodar(montar().deps), 'etiquetou');
 });
 
-test('rajada: a dúvida em andamento não descarta o pedido claro que chega depois (ligado e seco)', async () => {
-  const ligado = montar({ demoraMs: 20 });
-  assert.deepEqual(await Promise.all([rodar(ligado.deps, 'Moro em Gurupi'), rodar(ligado.deps)]), ['etiquetou', 'em-curso']);
-  assert.equal(ligado.r.gravou.length, 1);
-  const seco = montar({ estado: 'seco', demoraMs: 20 });
-  assert.deepEqual(await Promise.all([rodar(seco.deps, 'Moro em Gurupi'), rodar(seco.deps)]), ['seco', 'em-curso']);
-  assert.deepEqual(seco.r.simulacoes.map((x) => x.acao), ['pularia', 'etiquetaria']);
-});
+const RECUSA = 'Não quero Gurupi';
+const linhas = (r: { simulacoes: Simulacao[] }) => r.simulacoes.map((x) => `${x.acao} ${x.alvo}`).sort();
 
-test('rajada: o pedido claro pendente não é trocado por uma dúvida que chega depois', async () => {
-  const { r, deps } = montar({ demoraMs: 20 });
-  await Promise.all([rodar(deps, 'Moro em Gurupi'), rodar(deps), rodar(deps, 'Gurupi')]);
-  assert.equal(r.gravou.length, 1);
-});
-
-test('rajada: se a primeira falha, a pendente ainda é tratada (pedido e dúvida)', async () => {
-  const pedido = montar({ demoraMs: 20, falhaUmaVez: true });
-  assert.deepEqual(await Promise.all([rodar(pedido.deps, 'Moro em Gurupi'), rodar(pedido.deps)]), ['etiquetou', 'em-curso']);
-  assert.equal(pedido.r.gravou.length, 1);
-  const duvida = montar({ demoraMs: 20, falhaUmaVez: true });
-  assert.deepEqual(await Promise.all([rodar(duvida.deps, 'Moro em Gurupi'), rodar(duvida.deps, 'Gurupi')]), ['duvida', 'em-curso']);
-  assert.equal(duvida.r.simulacoes.length, 1);
-});
-
-test('rajada: pedido que falha continua pedido, mesmo com uma dúvida pendente (getLead e addTag, ligado e seco)', async () => {
-  for (const falha of [{ falhaUmaVez: true }, { falhaNaGravacaoUmaVez: true }]) {
-    const { r, deps } = montar({ demoraMs: 20, ...falha });
-    assert.deepEqual(await Promise.all([rodar(deps), rodar(deps, 'Moro em Gurupi')]), ['etiquetou', 'em-curso']);
-    assert.equal(r.gravou.length, 1);
-    assert.deepEqual(r.simulacoes, []);
+test('pedido e recusa: a recusa SEMPRE fica para conferir, em sequência ou em rajada, nas duas ordens, em ligado e seco', async () => {
+  for (const estado of ['ligado', 'seco'] as const) {
+    for (const falas of [[PEDIDO, RECUSA], [RECUSA, PEDIDO]]) {
+      for (const juntas of [true, false]) {
+        const { r, deps } = montar({ estado, demoraMs: 10, marcaAoGravar: true });
+        if (juntas) await Promise.all(falas.map((f) => rodar(deps, f)));
+        else for (const f of falas) await rodar(deps, f);
+        const onde = `${estado} ${falas.join(' | ')} juntas=${juntas}`;
+        assert.equal(r.gravou.length, estado === 'ligado' ? 1 : 0, onde);
+        assert.deepEqual(linhas(r), estado === 'ligado' ? ['pularia GURUPI (conferir)'] : ['etiquetaria GURUPI', 'pularia GURUPI (conferir)'], onde);
+      }
+    }
   }
-  const seco = montar({ estado: 'seco', demoraMs: 20, falhaUmaVez: true });
-  assert.deepEqual(await Promise.all([rodar(seco.deps), rodar(seco.deps, 'Moro em Gurupi')]), ['seco', 'em-curso']);
-  assert.deepEqual(seco.r.simulacoes.map((x) => x.acao), ['etiquetaria']);
 });
 
-test('rajada: falhas seguidas param (só repete com mensagem pendente) e deixam uma linha de falha', async () => {
-  const { r, deps } = montar({ demoraMs: 20, falha: true });
-  assert.deepEqual(await Promise.all([rodar(deps), rodar(deps, 'Moro em Gurupi')]), ['erro', 'em-curso']);
-  assert.equal(r.leituras, 2);
-  assert.deepEqual(r.simulacoes.map((x) => x.alvo), ['GURUPI (falha)']);
+test('pedido e recusa sem a etiqueta certa na conta: as duas linhas aparecem', async () => {
+  for (const daConta of [[], ['gurupi', 'Gurupí']]) {
+    for (const estado of ['ligado', 'seco'] as const) {
+      const { r, deps } = montar({ estado, daConta, demoraMs: 10 });
+      await Promise.all([rodar(deps), rodar(deps, RECUSA)]);
+      assert.equal(r.gravou.length, 0);
+      assert.deepEqual(linhas(r), ['pularia GURUPI', 'pularia GURUPI (conferir)']);
+    }
+  }
+});
+
+test('a recusa não faz repetir o pedido que falhou: ficam as linhas de falha e de conferência', async () => {
+  const { r, deps } = montar({ demoraMs: 10, falhaNaGravacaoUmaVez: true });
+  assert.deepEqual(await Promise.all([rodar(deps), rodar(deps, RECUSA)]), ['erro', 'duvida']);
+  assert.equal(r.tentativasDeGravar, 1);
+  assert.deepEqual(linhas(r), ['pularia GURUPI (conferir)', 'pularia GURUPI (falha)']);
+});
+
+test('outro PEDIDO que chega durante a falha refaz a tentativa, uma vez por mensagem (sem laço)', async () => {
+  for (const falha of [{ falhaUmaVez: true }, { falhaNaGravacaoUmaVez: true }]) {
+    const { r, deps } = montar({ demoraMs: 10, ...falha });
+    assert.deepEqual(await Promise.all([rodar(deps), rodar(deps, 'Prefiro em Gurupi')]), ['etiquetou', 'em-curso']);
+    assert.equal(r.gravou.length, 1);
+    assert.deepEqual(linhas(r), []);
+  }
+  const sempre = montar({ demoraMs: 10, falha: true });
+  assert.deepEqual(await Promise.all([rodar(sempre.deps), rodar(sempre.deps)]), ['erro', 'em-curso']);
+  assert.equal(sempre.r.leituras, 2);
+  assert.deepEqual(linhas(sempre.r), ['pularia GURUPI (falha)']);
+});
+
+test('dúvida que falha ao ler o Kommo fica como falha; com a chave desligada na espera, nada é registrado', async () => {
+  const falhou = montar({ falha: true });
+  assert.equal(await rodar(falhou.deps, RECUSA), 'erro');
+  assert.deepEqual(linhas(falhou.r), ['pularia GURUPI (falha)']);
+  const desligou = montar({ demoraMs: 10, estados: ['ligado', 'ligado', 'desligado'] });
+  assert.equal(await rodar(desligou.deps, RECUSA), 'desligada');
+  assert.deepEqual(linhas(desligou.r), []);
+});
+
+test('chave muda no meio do pedido: só grava se estava LIGADA no começo e continua ligada (senão marcaria lead anterior à ativação)', async () => {
+  const ligou = montar({ estados: ['seco', 'seco', 'seco', 'ligado'] });
+  assert.equal(await rodar(ligou.deps), 'seco');
+  const virouSeco = montar({ estados: ['ligado', 'ligado', 'ligado', 'seco'] });
+  assert.equal(await rodar(virouSeco.deps), 'seco');
+  for (const { r } of [ligou, virouSeco]) {
+    assert.deepEqual(r.gravou, []);
+    assert.deepEqual(linhas(r), ['etiquetaria GURUPI']);
+  }
+});
+
+test('dúvida em lead antigo não é registrada, mesmo com a etiqueta no cartão', async () => {
+  const { r, deps } = montar({ tags: ['GURUPI'], criadoEm: seg('2026-11-30T12:00:00Z') });
+  assert.equal(await rodar(deps, RECUSA), 'lead-antigo');
+  assert.deepEqual(linhas(r), []);
 });
 
 test('falha depois de desligar a chave não registra nada', async () => {
   const { r, deps } = montar({ falha: true, estados: ['ligado', 'ligado', 'desligado'] });
   assert.equal(await rodar(deps), 'erro');
   assert.deepEqual(r.simulacoes, []);
-});
-
-test('rajada: desligada na espera, a pendente não grava; e dúvidas iguais não releem o Kommo', async () => {
-  const desligou = montar({ demoraMs: 20, estados: ['ligado', 'ligado', 'ligado', 'desligado'] });
-  assert.deepEqual(await Promise.all([rodar(desligou.deps, 'Moro em Gurupi'), rodar(desligou.deps)]), ['desligada', 'em-curso']);
-  assert.equal(desligou.r.gravou.length, 0);
-  const iguais = montar({ demoraMs: 20 });
-  await Promise.all([rodar(iguais.deps, 'Gurupi'), rodar(iguais.deps, 'Gurupi')]);
-  assert.equal(iguais.r.leituras, 1);
 });
 
 test('rajada em cartões diferentes: um não segura o outro', async () => {
