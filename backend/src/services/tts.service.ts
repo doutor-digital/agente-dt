@@ -1,6 +1,7 @@
 import axios from 'axios';
 import type { Unit } from '@prisma/client';
 import { logger } from '../lib/logger.js';
+import { audioProtegido, vozPropriaDaUnidade } from '../lib/audio-protegido-regras.js';
 import { resolveOpenAIApiKey } from './openai.service.js';
 
 /**
@@ -136,8 +137,16 @@ export async function sintetizarComOpenAI(unit: Pick<Unit, 'openaiApiKey'>, text
 /**
  * Voz da Sofia com o provedor configurado. ElevenLabs primeiro; se ele falhar e a
  * unidade tiver chave OpenAI, cai para a OpenAI (melhor voz sintética que silêncio).
+ *
+ * Unidade PROTEGIDA (lib/audio-protegido-regras.ts): só a voz própria dela. Sem essa voz, ou se ela falhar, lança e a resposta
+ * segue em texto. Nunca usa a voz da rede nem a reserva da OpenAI, que se apresenta como atendente de clínica.
  */
-export async function sintetizarFala(unit: Pick<Unit, 'openaiApiKey'>, text: string): Promise<SpeechResult> {
+export async function sintetizarFala(unit: Pick<Unit, 'openaiApiKey' | 'slug'>, text: string): Promise<SpeechResult> {
+  if (audioProtegido(unit.slug)) {
+    const voiceId = vozPropriaDaUnidade(unit.slug);
+    if (!voiceId) throw new Error('unidade protegida sem voz própria — não gera áudio');
+    return sintetizarComElevenLabs(text, { voiceId });
+  }
   if (provedorTts() === 'elevenlabs') {
     try {
       return await sintetizarComElevenLabs(text);

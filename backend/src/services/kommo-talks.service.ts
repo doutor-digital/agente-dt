@@ -16,6 +16,8 @@ import { prisma } from '../lib/prisma.js';
 import { mensagemDaSofiaConversando } from '../lib/mensagem-da-ia.js';
 import { ehFalaAutomaticaDoLite } from '../lib/fala-automatica.js';
 import { createKommoClient, type KommoClient } from './kommo.service.js';
+import { audioProtegido } from '../lib/audio-protegido-regras.js';
+import { semNotasDasTentativas, tentativasDeAudio } from '../lib/audio-tentativa.js';
 import { historicoOficial, separarSessaoDaEquipe, type AutorOficial, type MensagemOficial } from './kommo-talks-normalizar.js';
 
 // A parte pura (quem falou, normalizar, histórico) mora sem dependência de ambiente, para os testes do conector.
@@ -99,8 +101,10 @@ export async function mensagensOficiaisDaUnidade(unit: Unit, kommo: KommoClient,
   const msgs = await mensagensOficiais(kommo, leadId, limit);
   const primeira = msgs.find((m) => m.pelaSessao);
   if (!primeira) return msgs;
-  const envios = await enviosDaSofia(unit, leadId, new Date(primeira.em.getTime() - 10 * 60_000));
-  return separarSessaoDaEquipe(msgs, envios);
+  const desde = new Date(primeira.em.getTime() - 10 * 60_000);
+  const separadas = separarSessaoDaEquipe(msgs, await enviosDaSofia(unit, leadId, desde));
+  // Áudio que a IA tentou mandar e não foi confirmado não é fala da equipe (lib/audio-tentativa.ts). As outras unidades nem consultam.
+  return audioProtegido(unit.slug) ? semNotasDasTentativas(separadas, await tentativasDeAudio(unit, leadId, desde)) : separadas;
 }
 
 /** Tudo que aconteceu depois da última fala da Sofia (equipe e paciente). */

@@ -4,6 +4,7 @@ import { createKommoClient, MIME_VOZ } from '../services/kommo.service.js';
 import { sintetizarFala } from '../services/tts.service.js';
 import { enviarNotaDeVoz, podeVirarAudio, verificarEntregaDaNota } from '../services/kommo-chat.service.js';
 import { avisarJoao } from './alerta-whatsapp.js';
+import { audioProtegido } from './audio-protegido-regras.js';
 import type { TraceRecorder } from '../agent/trace-recorder.js';
 
 /**
@@ -40,6 +41,8 @@ export interface TentativaDeVoz {
 
 export async function tentarNotaDeVoz(a: TentativaDeVoz): Promise<{ via: string; detail: unknown } | null> {
   const { unit, leadId, reply, recorder } = a;
+  // Unidade protegida tem caminho próprio (audio-protegido.ts): filtro, voz e lista de teste dela.
+  if (audioProtegido(unit.slug)) return null;
   if (!unit.voiceReplyEnabled || a.modoWidget || !a.audioUrl) return null;
 
   const faltando = [

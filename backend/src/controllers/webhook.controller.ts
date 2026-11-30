@@ -51,6 +51,7 @@ import { neutralizarMarcasDoSistema, resumoDaLeitura, semAReferencia } from '../
 import { descricaoComReferencia, fonteDaUrl, guardarLeitura } from '../lib/comprovante-lido.js';
 import { ehTranscricaoDeComprovante } from '../lib/pagamento-antecipado.js';
 import { tentarNotaDeVoz } from '../lib/resposta-em-voz.js';
+import { depsDaTravaDepoisDoAudio, enviarVozPreparada, prepararVozProtegida, textoFoiPulado } from '../lib/audio-protegido.js';
 import { findUnitBySlug, ensureDefaultUnit } from '../services/units.service.js';
 import { addMessage, upsertConversation } from '../services/conversations.service.js';
 import { enviarPixDoSinal } from '../lib/pix-do-sinal-envio.js';
@@ -2129,6 +2130,11 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
 
     const podeEnviar = !respostaSemPalavra && !vazamento;
 
+    // Unidade de áudio protegido: gera a voz AQUI, antes de ver se chegou mensagem nova e de conferir a pausa, para as duas conferências
+    // valerem depois da espera. Resposta com botões vai em texto. Nas outras unidades devolve `null` sem fazer nada.
+    const tentativaDeVoz = { unit, leadId, reply, audioUrl, chatId, talkId, contactId, authorId, accountId, modoWidget: !!deliver, recorder };
+    const vozPreparada = isChatMessage && reply && podeEnviar && !botoes.length ? await prepararVozProtegida(tentativaDeVoz) : null;
+
     // O paciente mandou outra mensagem enquanto esta resposta nascia (14% das
     // chamadas em 24/09/2026; 1.824 respostas/semana saíam assim). Entregar mesmo
     // assim é responder a pergunta velha embaixo da nova. Melhor segurar esta e
@@ -2165,30 +2171,58 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     //
     // Consome a marca uma vez só: serve à nota da trava e ao cartão de chegada lá embaixo
     const marcouConsultaNoTurno = vaiEnviar && consultaMarcadaNoTurno(traceId);
-    const travaDoEnvio = vaiEnviar
-      ? await travaAntesDeEnviar({
-          unit,
-          leadId,
-          inicioDoTurno,
-          resposta: reply,
-          marcouConsulta: marcouConsultaNoTurno,
-          mexeuNaAgenda: agendaMexidaNoTurno(traceId),
-          recorder,
-        }).catch((err) => {
-          logger.warn({ err: String(err), leadId, unit: unit.slug }, 'trava antes de enviar falhou (segue enviando)');
-          return null;
-        })
-      : null;
+    const conferirTrava = (deps?: Parameters<typeof travaAntesDeEnviar>[1]) =>
+      travaAntesDeEnviar({
+        unit,
+        leadId,
+        inicioDoTurno,
+        resposta: reply,
+        marcouConsulta: marcouConsultaNoTurno,
+        mexeuNaAgenda: agendaMexidaNoTurno(traceId),
+        recorder,
+      }, deps).catch((err) => {
+        logger.warn({ err: String(err), leadId, unit: unit.slug }, 'trava antes de enviar falhou (segue enviando)');
+        return null;
+      });
+    let travaDoEnvio = vaiEnviar ? await conferirTrava() : null;
     if (travaDoEnvio) await finishWidgetSilently();
 
-    if (vaiEnviar && !travaDoEnvio) {
+    if (vaiEnviar && !travaDoEnvio) envio: {
       const conv = await upsertConversation({
         unitId: unit.id,
         leadId: String(leadId),
         channel: 'kommo_chat',
       });
 
+      const avisarEquipe = async (motivo: string): Promise<void> => {
+        if (
+          !devoAvisar(`entrega:${unit.id}:${leadId}`) ||
+          // janela curta (2 h): uma 2ª falha independente no mesmo dia precisa avisar de novo
+          (await avisoRecente(unit.id, leadId, 'entrega_falhou', 2 * 60 * 60 * 1000))
+        ) {
+          return;
+        }
+        try {
+          const criada = await createKommoClient(unit).createTask({
+            leadId,
+            text:
+              `ALERTA · ${unit.slug} · A resposta da IA NÃO chegou ao paciente ` +
+              `(${motivo}). Responder por aqui e avisar o suporte. ` +
+              `Texto que ficou preso: "${reply.trim().slice(0, 110)}"`,
+            completeAt: Math.floor(Date.now() / 1000) + 30 * 60,
+          });
+          if (criada) await marcarAviso(unit.id, leadId, 'entrega_falhou');
+          logger.warn({ leadId, unit: unit.slug, criada: !!criada }, 'entrega falhou — equipe avisada');
+        } catch (err) {
+          logger.warn(
+            { err: String(err), leadId, unit: unit.slug },
+            'entrega falhou e o aviso à equipe também — segue',
+          );
+        }
+      };
+
       const sendStart = performance.now();
+      let saiu = false;
       try {
         let sendResult: { via: string; detail?: unknown };
         // Pergunta fechada → botões pelo chat. Espelho de áudio → nota de voz.
@@ -2197,12 +2231,17 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
           unit, leadId, reply, botoes, chatId, talkId, contactId, authorId, accountId,
           modoWidget: !!deliver, recorder,
         });
+        const envioDaVozEm = Date.now();
         const voz = comBotoes
           ? null
-          : await tentarNotaDeVoz({
-              unit, leadId, reply, audioUrl, chatId, talkId, contactId, authorId, accountId,
-              modoWidget: !!deliver, recorder,
-            });
+          : vozPreparada
+            ? await enviarVozPreparada(tentativaDeVoz, vozPreparada)
+            : await tentarNotaDeVoz(tentativaDeVoz);
+        // O áudio não saiu ou não foi confirmado, e isso demora: confere a pausa de novo antes do texto.
+        if (vozPreparada && !voz) {
+          travaDoEnvio = await conferirTrava(depsDaTravaDepoisDoAudio(envioDaVozEm, reply));
+          if (travaDoEnvio) break envio;
+        }
         if (comBotoes) {
           sendResult = comBotoes;
         } else if (voz) {
@@ -2221,15 +2260,20 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
             recorder,
           });
         }
+        saiu = true;
         // `lead_note` não é entrega: a resposta virou nota interna no cartão e o
         // paciente não recebeu nada. Chamar isso de "entregue ao paciente"
         // escondeu 963 mensagens perdidas em 14 dias — a conversa seguia e
         // ninguém, nem a equipe nem a IA, desconfiava.
-        const naoChegou = sendResult.via === 'lead_note';
+        // Depois de um áudio sem confirmação, texto pulado por repetição também não é entrega.
+        const pulado = !!vozPreparada && !voz && textoFoiPulado(sendResult);
+        const naoChegou = sendResult.via === 'lead_note' || pulado;
         await recorder.step({
           kind: naoChegou ? 'ERROR' : 'KOMMO_ACTION',
           title: naoChegou
-            ? '🔇 Resposta NÃO chegou ao paciente — virou nota interna no cartão'
+            ? pulado
+              ? '🔇 Resposta sem entrega confirmada — o áudio não foi confirmado e o texto foi pulado por ser repetido'
+              : '🔇 Resposta NÃO chegou ao paciente — virou nota interna no cartão'
             : `Resposta entregue ao paciente via ${sendResult.via}`,
           payload: { reply, via: sendResult.via, detail: sendResult.detail },
           latencyMs: Math.round(performance.now() - sendStart),
@@ -2238,31 +2282,8 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
           // Pro próximo turno ela saber que o paciente não leu nada disso.
           marcarNaoEntregue(unit.id, leadId, reply);
         }
-        if (
-          naoChegou &&
-          devoAvisar(`entrega:${unit.id}:${leadId}`) &&
-          // janela curta (2 h): uma 2ª falha independente no mesmo dia precisa avisar de novo
-          !(await avisoRecente(unit.id, leadId, 'entrega_falhou', 2 * 60 * 60 * 1000))
-        ) {
-          try {
-            const criada = await createKommoClient(unit).createTask({
-              leadId,
-              text:
-                `ALERTA · ${unit.slug} · A resposta da IA NÃO chegou ao paciente ` +
-                '(virou nota interna). Responder por aqui e avisar o suporte. ' +
-                `Texto que ficou preso: "${reply.trim().slice(0, 110)}"`,
-              completeAt: Math.floor(Date.now() / 1000) + 30 * 60,
-            });
-            if (criada) await marcarAviso(unit.id, leadId, 'entrega_falhou');
-            logger.warn({ leadId, unit: unit.slug, criada: !!criada }, 'entrega falhou — equipe avisada');
-          } catch (err) {
-            logger.warn(
-              { err: String(err), leadId, unit: unit.slug },
-              'entrega falhou e o aviso à equipe também — segue',
-            );
-          }
-        }
-        if (sendResult.via === 'salesbot') {
+        if (naoChegou) await avisarEquipe(pulado ? 'o áudio não foi confirmado e o texto foi pulado por ser repetido' : 'virou nota interna');
+        if (sendResult.via === 'salesbot' && !pulado) {
           trackPendingReply({
             unitId: unit.id,
             unitSlug: unit.slug,
@@ -2318,6 +2339,13 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
           latencyMs: Math.round(performance.now() - sendStart),
         });
         logger.error({ err: sendErr, traceId, leadId }, 'falha enviando resposta ao Kommo');
+        // Áudio sem confirmação e o texto também falhou: a IA precisa saber, e alguém da equipe precisa responder.
+        if (vozPreparada && !saiu) {
+          marcarNaoEntregue(unit.id, leadId, reply);
+          await avisarEquipe('o áudio não foi confirmado e o texto falhou').catch((err) =>
+            logger.warn({ err: String(err), leadId, unit: unit.slug }, 'entrega falhou e o aviso à equipe também — segue'),
+          );
+        }
       }
     } else if (isChatMessage && deliver && !delivered) {
       await finishWidgetSilently();
