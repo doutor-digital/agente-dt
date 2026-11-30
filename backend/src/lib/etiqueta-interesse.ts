@@ -2,8 +2,8 @@
  * Etiqueta de INTERESSE em outra unidade, pela fala escrita do paciente (30/11/2026, Porto Nacional → GURUPI).
  *
  * Por que existe: a equipe pediu para separar os leads novos que querem ser atendidos em Gurupi.
- * Citar a cidade não é querer a unidade («moro em Gurupi», «não quero Gurupi»), então só o pedido CLARO ganha a etiqueta. O que cita a
- * cidade sem dar certeza vira «pularia» na tela, para uma pessoa conferir. Na dúvida, NÃO etiqueta.
+ * Citar a cidade não é querer a unidade («moro em Gurupi», «não quero Gurupi»), então só o pedido CLARO ganha a etiqueta. TODO o resto que
+ * cite a cidade, inclusive recusa, vira «pularia» na tela, para uma pessoa conferir: nada some em silêncio e, na dúvida, NÃO etiqueta.
  *
  * O que ela NUNCA faz: tirar ou trocar outra etiqueta, mexer em etapa ou campo, mandar mensagem, guardar ou registrar no log o texto do
  * paciente. Também não cria a etiqueta de propósito: só grava se ela JÁ existir. Mas a gravação é pelo nome (`tags_to_add`): se alguém a apagar
@@ -46,12 +46,12 @@ export const estadoDaEtiquetaInteresse = (slug: string, raw: string | undefined 
 // ── a leitura da fala (puro) ──────────────────────────────────────────────────────────────────────
 
 /** `null` = a fala não cita a cidade. */
-export type Leitura = 'interesse' | 'sem-interesse' | 'duvida' | null;
+export type Leitura = 'interesse' | 'duvida' | null;
 
 // Lista FECHADA para a MENSAGEM INTEIRA: um pedido conhecido e, em volta dele, só pedaço comprovadamente neutro. O resto vai para conferência.
 // Não troque por lista de palavras proibidas: foi assim que «Quero atendimento em …? Não quero lá» e «Procuro trabalho. Vão ter unidade em …?»
 // passaram como interesse. Antes de aumentar as listas, ponha no teste o que elas NÃO podem marcar.
-const ABRE = '(?:(?:oi|ola|bom dia|boa tarde|boa noite|eu|sim) )*';
+const ABRE = '(?:(?:oi|ola|bom dia|boa tarde|boa noite|eu) )*';
 const DESEJO = '(?:quero|queria|gostaria de|gostaria|prefiro|preferia)';
 /** Servem para perguntar e para AFIRMAR («Obrigada, consigo atendimento em …» é recusa): só valem com «?» no próprio pedaço. */
 const DESEJO_SE_PERGUNTA = '(?:posso|consigo|tem como|da para|da pra)';
@@ -71,17 +71,12 @@ const NEUTRO = new RegExp(
 const SINAL_ESTRANHO = /[^\p{L}\p{N} \u00A0\r\n.,!?/-]|(?<!\p{L})[/-]|[/-](?!\p{L})/u;
 const EMOJI_DE_CORTESIA = /[🙏😊🙂👋][\u{1F3FB}-\u{1F3FF}]?\uFE0F?/gu;
 
-type Pedaco = 'pedido' | 'recusa' | 'neutro' | 'sim' | 'outro';
-
 interface Expressoes {
   cita: RegExp;
   /** vale com ou sem «?» */
   pedido: RegExp;
-  /** «vocês atendem em …» sem «?»: vale, a menos que a mensagem agradeça (aí pode ser despedida) */
-  comVoces: RegExp;
-  /** só com «?» no próprio pedaço */
+  /** também serve para AFIRMAR («sim, vocês atendem em …», «já tem clínica em …»): só vale com «?» no próprio pedaço */
   pedidoSePergunta: RegExp;
-  recusa: RegExp;
 }
 
 /** Montadas uma vez por cidade: uma mensagem com milhares de pedaços não pode prender o processo. */
@@ -93,60 +88,52 @@ function expressoes(cidade: string): Expressoes {
   const nome = `(?:nova )?(?:unidade|clinica) (?:nova )?(?:(?:de|do|da|em) )?${cidade}`;
   /** «há uma clínica lá?» */
   const existe = `(?:em ${cidade}|(?:(?:em|na|a|uma) )?${nome})`;
-  /** «ser atendido NA clínica»: sem «uma» nem falta de artigo, porque «quero uma clínica em …» pode ser quem quer abrir uma */
-  const naUnidade = `(?:na|da|para a|pra) ${nome}`;
+  /**
+   * «ser atendido NA clínica»: sem «uma» nem falta de artigo («quero uma clínica em …» pode ser quem quer abrir uma) e sem «da» («o horário da
+   * clínica» pode ser o de funcionamento).
+   */
+  const naUnidade = `(?:na|para a|pra) ${nome}`;
   const emCuidado = (verbo: string) => `${verbo} ${CUIDADO} (?:(?:em|para|pra) ${cidade}|${naUnidade})`;
   const irNa = (verbo: string) => `${verbo} ir (?:na|a|para a|pra) ${nome}`;
-  const temLa = `(?:(?:atendem|atende) ${existe}|(?:tem|tera|vai ter|vao ter) (?:(?:atendimento|consulta) em ${cidade}|(?:(?:a|uma) )?${nome}))`;
   const nova: Expressoes = {
     cita: new RegExp(`\\b${cidade}\\b`),
     pedido: inteiro(
       emCuidado(DESEJO),
       irNa(DESEJO),
-      // curtas, escritas uma a uma: só com «em» (com «para» pode ser viagem)
-      `(?:quero|queria|prefiro|preferia) em ${cidade}`,
+      // curtas, escritas uma a uma: só com «em» ou «na unidade» (com «para» pode ser viagem)
+      `(?:quero|queria|prefiro|preferia) (?:em ${cidade}|na ${nome})`,
       `(?:tenho interesse|estou interessad[oa]) (?:em ${cidade}|na ${nome})`,
       `(?:(?:quero|queria|gostaria de) saber )?(?:quando|que dia|qual dia) (?:abre|inaugura|(?:vai|vao) (?:abrir|inaugurar)) ${existe}`,
     ),
-    // com «já» e sem «?» pode ser afirmação («vocês já têm unidade em …»)
-    comVoces: inteiro(`(?:voces?|vcs?) ${temLa}`),
-    pedidoSePergunta: inteiro(emCuidado(DESEJO_SE_PERGUNTA), irNa(DESEJO_SE_PERGUNTA), `(?:(?:voces?|vcs?|ja) ){0,3}${temLa}`),
-    // só a recusa literal: «não em …», «não prefiro em …» e «não quero em …» podem ser «não, (quero) em …» sem a vírgula
-    recusa: inteiro(`nao (?:quero|queria|prefiro) ${cidade}`, `nao (?:quero|queria) ${CUIDADO} (?:em|para|pra) ${cidade}`, `nao tenho interesse em ${cidade}`),
+    pedidoSePergunta: inteiro(
+      emCuidado(DESEJO_SE_PERGUNTA),
+      irNa(DESEJO_SE_PERGUNTA),
+      `(?:(?:voces?|vcs?|ja) ){0,3}(?:(?:atendem|atende) ${existe}|(?:tem|tera|vai ter|vao ter) (?:(?:atendimento|consulta) em ${cidade}|(?:(?:a|uma) )?${nome}))`,
+    ),
   };
   expressoesPorCidade.set(cidade, nova);
   return nova;
 }
 
-/** `pergunta` = este pedaço termina com «?». Um «?» em outro pedaço («tudo bem?») não conta. `agradece` = a mensagem agradece. */
-function lerPedaco(p: string, pergunta: boolean, agradece: boolean, e: Expressoes): Pedaco {
-  if (NEUTRO.test(p)) return 'neutro';
-  if (p === 'sim' && !pergunta) return 'sim';
-  if (e.pedido.test(p) || (pergunta && e.pedidoSePergunta.test(p)) || (!agradece && e.comVoces.test(p))) return 'pedido';
-  // «Não quero …?» pode ser uma pergunta
-  return !pergunta && e.recusa.test(p) ? 'recusa' : 'outro';
-}
-
-/** A fala inteira. Certeza só com UM tipo de resposta (pedido ou recusa) e nada além de pedaços neutros; o resto é dúvida. */
+/**
+ * A fala inteira: `interesse` só se houver pedido claro e, em volta dele, só pedaços neutros. Qualquer outra coisa que cite a cidade é dúvida.
+ * Não existe «recusa certa» de propósito: sem a vírgula, «não quero em …» pode ser «não, quero em …», e uma recusa descartada não deixaria rastro.
+ */
 export function lerInteresse(fala: unknown, cidade: string): Leitura {
   const e = expressoes(cidade);
-  const texto = String(fala ?? '').normalize('NFC').replace(EMOJI_DE_CORTESIA, '');
-  const tudo = normalizarFrase(texto);
-  if (!e.cita.test(tudo)) return null;
+  // emoji vira ESPAÇO, nunca nada: «Gurupi🙏Obrigada» não pode virar uma palavra só e esconder a cidade
+  const texto = String(fala ?? '').normalize('NFC').replace(EMOJI_DE_CORTESIA, ' ');
+  if (!e.cita.test(normalizarFrase(texto))) return null;
   if (SINAL_ESTRANHO.test(texto)) return 'duvida';
-  const agradece = /\bobrigad[oa]\b/.test(tudo);
-  const tipos = new Set<Pedaco>();
+  let temPedido = false;
   // cada pedaço com a pontuação que o fecha (mesmo com espaço no meio): é ela que diz se ELE é pergunta
   for (const [, trecho, fim] of texto.matchAll(/([^.!?,\r\n]+)([.!?,\r\n][.!?,  \r\n]*)?/g)) {
     const p = normalizarFrase(trecho);
-    if (p) tipos.add(lerPedaco(p, (fim ?? '').includes('?'), agradece, e));
-    if (tipos.has('outro')) return 'duvida';
+    if (!p || NEUTRO.test(p)) continue;
+    if (!e.pedido.test(p) && !((fim ?? '').includes('?') && e.pedidoSePergunta.test(p))) return 'duvida';
+    temPedido = true;
   }
-  tipos.delete('neutro');
-  // «Sim, quero …» é resposta comum; junto de uma recusa, confunde
-  if (tipos.has('pedido')) tipos.delete('sim');
-  if (tipos.size !== 1) return 'duvida';
-  return tipos.has('pedido') ? 'interesse' : tipos.has('recusa') ? 'sem-interesse' : 'duvida';
+  return temPedido ? 'interesse' : 'duvida';
 }
 
 /** A mensagem veio mesmo do paciente? Sem tipo escrito, ou com autor da equipe ou robô, não vale. */
@@ -183,8 +170,9 @@ export const depsReais: DepsDoInteresse = {
 
 const semCaixaNemAcento = (nome: string): string => nome.trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
-/** O nome exato vence. Sem ele, só vale diferença de maiúscula ou acento (nunca de símbolo); mais de uma opção = `ambigua`. */
-function acharEtiqueta(nomes: readonly string[], alvo: string): string | 'ambigua' | null {
+/** O nome exato vence. Sem ele, só vale diferença de maiúscula ou acento (nunca de símbolo); mais de uma opção = `ambigua`. Sem nome = ignorada. */
+function acharEtiqueta(lista: ReadonlyArray<{ name?: unknown }>, alvo: string): string | 'ambigua' | null {
+  const nomes = lista.map((t) => t.name).filter((n): n is string => typeof n === 'string');
   if (nomes.includes(alvo)) return alvo;
   const parecidas = [...new Set(nomes.filter((n) => semCaixaNemAcento(n) === semCaixaNemAcento(alvo)))];
   if (parecidas.length > 1) return 'ambigua';
@@ -196,7 +184,6 @@ export type ResultadoDoInteresse =
   | 'sem-regra'
   | 'ignorada'
   | 'nao-cita'
-  | 'sem-interesse'
   | 'em-curso'
   | 'sem-data'
   | 'lead-ilegivel'
@@ -231,7 +218,6 @@ export async function aplicarEtiquetaDeInteresse(
     if (!Number.isFinite(leadId) || leadId <= 0) return 'ignorada';
     const leitura = lerInteresse(texto, regra.cidade);
     if (leitura === null) return 'nao-cita';
-    if (leitura === 'sem-interesse') return 'sem-interesse';
 
     const dono = `${unit.id}|${leadId}`;
     const aberto = emCurso.get(dono);
@@ -312,7 +298,7 @@ async function processar(
   }
   if (lead.created_at * 1000 < desde.getTime()) return 'lead-antigo';
   // no cartão, qualquer uma das parecidas (inclusive as duas) já é a marca
-  if (acharEtiqueta((lead._embedded?.tags ?? []).map((t) => t.name), regra.etiqueta)) return 'ja-tem';
+  if (acharEtiqueta(lead._embedded?.tags ?? [], regra.etiqueta)) return 'ja-tem';
 
   if (leitura === 'duvida') {
     // outro `alvo`: a tela guarda uma linha por cartão e alvo, e a dúvida não pode apagar um «etiquetaria». Vale em seco e ligado.
@@ -325,9 +311,11 @@ async function processar(
     return 'duvida';
   }
 
-  const daConta = acharEtiqueta((await kommo.buscarEtiquetas(regra.etiqueta)).map((t) => t.name), regra.etiqueta);
+  // `addTag` corta o espaço das pontas: gravar «GURUPI » mandaria «GURUPI», e o Kommo poderia criar outra
+  const gravaveis = (await kommo.buscarEtiquetas(regra.etiqueta)).filter((t) => typeof t.name === 'string' && t.name === t.name.trim());
+  const daConta = acharEtiqueta(gravaveis, regra.etiqueta);
   if (daConta === null || daConta === 'ambigua') {
-    const motivo = daConta === null ? 'a etiqueta não existe nesta conta do Kommo' : 'há mais de uma etiqueta parecida e nenhuma com o nome exato nesta conta do Kommo';
+    const motivo = daConta === null ? 'a etiqueta não existe nesta conta do Kommo (ou tem espaço no começo ou no fim do nome)' : 'há mais de uma etiqueta parecida e nenhuma com o nome exato nesta conta do Kommo';
     logger.warn(base, `${ID_ETIQUETA_INTERESSE}: ${motivo}: nada feito`);
     // também com a chave ligada: a etiqueta pode ter sido renomeada ou apagada, e o pedido claro não pode sumir da tela
     deps.simular(unit, ID_ETIQUETA_INTERESSE, { leadId, acao: 'pularia', alvo: regra.etiqueta, motivo: `pedido claro, mas ${motivo}` });
