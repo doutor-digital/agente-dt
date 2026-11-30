@@ -1,0 +1,508 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+// o worker importa o cliente do Kommo e o prisma, que validam o .env ao carregar: valores falsos de tamanho válido
+for (const [k, v] of Object.entries({
+  DATABASE_URL: 'postgresql://x:y@localhost:1/z',
+  KOMMO_SUBDOMAIN: 'xxxxxxxxxx',
+  KOMMO_ACCESS_TOKEN: 'xxxxxxxxxxxx',
+  OPENAI_API_KEY: 'xxxxxxxxxxxx',
+  SESSION_JWT_SECRET: 'x'.repeat(40),
+})) process.env[k] ??= v;
+
+const W = await import('./confirmacao-analise-worker.js');
+const { CONFIG_POR_UNIDADE } = await import('./confirmacao-analise.js');
+
+type Deps = Parameters<typeof W.tratarAtividades>[2];
+type Ctx = Parameters<typeof W.tratarAtividades>[0];
+type Ativ = Parameters<typeof W.tratarAtividades>[1][number];
+
+const CFG = CONFIG_POR_UNIDADE['magalhaes-advocacia']!;
+const ALVO = CFG.etapaAnaliseId;
+const NOVO = 108260499;
+const QUALIFICADO = 108260507;
+const COMPARECEU = 108260515;
+const TEL_FORMATADO = '+55 63 99274-2179';
+
+const STATUSES = [
+  { id: 108260495, name: 'Etapa de leads de entrada', sort: 10 },
+  { id: 108260499, name: '1 - Lead novo', sort: 20 },
+  { id: 108260503, name: '2 - Em qualificação', sort: 30 },
+  { id: 108260507, name: '3 - Qualificado', sort: 40 },
+  { id: ALVO, name: '4 - Análise agendada', sort: 50 },
+  { id: COMPARECEU, name: '5 - Compareceu', sort: 60 },
+  { id: 108260519, name: '6 - Contrato assinado', sort: 70 },
+  { id: 142, name: 'Fechado - ganho', sort: 10000 },
+  { id: 143, name: 'Fechado - perdido', sort: 11000 },
+];
+
+// 30/11/2026, 11h em Araguaína (dentro da janela de 8h às 20h)
+const AGORA = new Date('2026-11-30T11:00:00-03:00');
+
+function ativ(over: Partial<Ativ> = {}): Ativ {
+  return {
+    id: 1642,
+    type: 'Event',
+    title: 'Atendimento - Luzilene Mendes Silva ( Dra Amanda)',
+    description: 'cliente deseja ver a viabilidade de um benefício devido hérnia de disco\nremoto \ncontato 63 9274-2179',
+    completed: false,
+    all_day: false,
+    start: '2026-12-02T14:00:00.000-03:00',
+    created_at: '2026-11-30T09:00:00.000-03:00',
+    updated_at: '2026-11-30T09:00:00.000-03:00',
+    ...over,
+  };
+}
+
+interface Opcoes {
+  agora?: Date;
+  leads?: Array<{ id: number; status_id: number; pipeline_id?: number; created_at?: number }>;
+  contatos?: Array<{ id: number; telefones: string[]; leadIds: number[] }>;
+  modelo?: { ok: true } | { ok: false; motivo: string };
+  envio?: Partial<Awaited<ReturnType<Deps['enviarModelo']>>>;
+  semGrupo?: boolean;
+  grupo?: 'ok' | 'recusado' | 'incerto';
+  marcasFalham?: boolean;
+  falhaMover?: boolean;
+  outroProcessoReservou?: boolean;
+  semEtapas?: boolean;
+}
+
+function falso(o: Opcoes = {}) {
+  const chamadas: string[] = [];
+  const nenhuma = { agora: 0 };
+  const banco = new Map<string, Set<string>>();
+  const grupo: string[] = [];
+  const notas: Array<{ leadId: number; texto: string }> = [];
+  const envios: Array<{ para: string; variaveis: string[] }> = [];
+  const simulacoes: Array<{ leadId: number; acao: string; alvo: string; valor: string }> = [];
+  const movidos: Array<{ leadId: number; pipeline: number; status?: number }> = [];
+  const leads = (o.leads ?? [{ id: 555, status_id: QUALIFICADO }]).map((l) => ({ pipeline_id: CFG.pipelineId, created_at: 1000, ...l }));
+  const contatos = o.contatos ?? [{ id: 9, telefones: [TEL_FORMATADO], leadIds: leads.map((l) => l.id) }];
+  const deps: Deps = {
+    agora: () => o.agora ?? AGORA,
+    kommo: {
+      buscarContatosPorTelefone: async () => {
+        chamadas.push('busca');
+        return contatos;
+      },
+      listLeadsPorIds: async (ids: number[]) => leads.filter((l) => ids.includes(l.id)) as never,
+      listPipelines: async () => {
+        if (o.semEtapas) throw new Error('timeout');
+        return [{ id: CFG.pipelineId, name: 'Comercial', statuses: STATUSES }] as never;
+      },
+      setLeadPipeline: async (leadId: number, pipeline: number, status?: number) => {
+        if (o.falhaMover) throw new Error('Kommo 500');
+        movidos.push({ leadId, pipeline, status });
+      },
+      addLeadNote: async (leadId: number, texto: string) => {
+        notas.push({ leadId, texto });
+        return { id: 1 };
+      },
+    } as Deps['kommo'],
+    conferirModelo: async () => o.modelo ?? { ok: true },
+    enviarModelo: async (para, variaveis) => {
+      envios.push({ para, variaveis });
+      return { ok: true, wamid: 'wamid.X', detalhe: null, incerto: false, ...(o.envio ?? {}) };
+    },
+    marcas: {
+      listar: async (dono) => {
+        if (o.marcasFalham) throw new Error('banco fora');
+        return new Set(banco.get(dono) ?? []);
+      },
+      marcar: async (dono, chave) => {
+        if (o.marcasFalham) throw new Error('banco fora');
+        banco.set(dono, new Set([...(banco.get(dono) ?? []), chave]));
+      },
+      reservar: async (dono, chave) => {
+        if (o.marcasFalham) throw new Error('banco fora');
+        if (o.outroProcessoReservou || (banco.get(dono) ?? new Set()).has(chave)) return false;
+        banco.set(dono, new Set([...(banco.get(dono) ?? []), chave]));
+        return true;
+      },
+      desmarcar: async (dono, chave) => {
+        const s = new Set(banco.get(dono) ?? []);
+        s.delete(chave);
+        banco.set(dono, s);
+      },
+    },
+    avisarGrupo: o.semGrupo
+      ? null
+      : async (texto) => {
+          grupo.push(texto);
+          return o.grupo ?? 'ok';
+        },
+    simular: (leadId, acao, alvo, valor) => void simulacoes.push({ leadId, acao, alvo, valor }),
+    alertar: async (t) => void chamadas.push(`alerta:${t.slice(0, 20)}`),
+  };
+  void nenhuma;
+  return { deps, chamadas, banco, grupo, notas, envios, simulacoes, movidos };
+}
+
+const ctx = (over: Partial<Ctx> = {}): Ctx => ({ unit: { id: 'u1', slug: 'magalhaes-advocacia' }, cfg: CFG, seco: false, ...over });
+
+test.beforeEach(() => W._esquecerOEstadoParaTeste());
+
+test('ligado: manda o modelo, move o cartão de antes da etapa, deixa a nota e avisa o grupo', async () => {
+  const f = falso();
+  const r = await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(r.enviadas, 1);
+  assert.deepEqual(f.envios, [{ para: '5563992742179', variaveis: ['02/12 (quarta-feira)', '14h00', 'Online — a equipe envia o link por aqui'] }]);
+  assert.deepEqual(f.movidos, [{ leadId: 555, pipeline: CFG.pipelineId, status: ALVO }]);
+  assert.equal(f.notas.length, 1);
+  assert.match(f.notas[0]!.texto, /^📅 Análise agendada \(Tramitação #1642\): 02\/12 \(quarta-feira\) 14h00, remoto, Dra Amanda\. Confirmação enviada pelo WhatsApp\. Cartão movido/);
+  assert.deepEqual(f.grupo, ['📅 *Análise agendada* — Luzilene Mendes Silva · 02/12 (quarta-feira) às 14h00 · Online · Dra Amanda\n✅ Confirmação enviada ao cliente pelo WhatsApp']);
+});
+
+test('presencial manda o endereço', async () => {
+  const f = falso();
+  await W.tratarAtividades(ctx(), [ativ({ description: 'presencial \ncontato 63 9274-2179' })], f.deps);
+  assert.equal(f.envios[0]!.variaveis[2], 'Presencial — Rua Ademar Vicente Ferreira, 540, Setor Noroeste, Araguaína-TO');
+});
+
+test('SECO: decide e registra, mas NÃO envia, NÃO move, NÃO escreve nota, NÃO avisa o grupo e NÃO grava marca', async () => {
+  const f = falso();
+  const r = await W.tratarAtividades(ctx({ seco: true }), [ativ()], f.deps);
+  assert.equal(r.simuladas, 1);
+  assert.equal(f.envios.length, 0);
+  assert.equal(f.movidos.length, 0);
+  assert.equal(f.notas.length, 0);
+  assert.equal(f.grupo.length, 0);
+  assert.equal(f.banco.size, 0);
+  assert.deepEqual(f.simulacoes.map((s) => `${s.acao}:${s.alvo}`).sort(), ['gravaria:nota', 'mandaria:grupo', 'mandaria:mensagem', 'moveria:etapa']);
+});
+
+test('SECO com dado faltando: nem a nota "complete a descrição" nem o grupo saem', async () => {
+  const f = falso();
+  await W.tratarAtividades(ctx({ seco: true }), [ativ({ description: 'cliente deseja benefício\ncontato 63 9274-2179' })], f.deps);
+  assert.equal(f.notas.length, 0);
+  assert.equal(f.grupo.length, 0);
+  assert.equal(f.banco.size, 0);
+  assert.deepEqual(f.simulacoes.map((s) => `${s.acao}:${s.alvo}`).sort(), ['gravaria:nota', 'mandaria:grupo']);
+});
+
+test('SECO com modelo ainda PENDING: "pularia" a mensagem e nada é escrito', async () => {
+  const f = falso({ modelo: { ok: false, motivo: 'o modelo confirmacao_analise_agendada está PENDING na Meta' } });
+  await W.tratarAtividades(ctx({ seco: true }), [ativ()], f.deps);
+  assert.ok(f.simulacoes.some((s) => s.acao === 'pularia' && s.alvo === 'mensagem'));
+  assert.ok(!f.simulacoes.some((s) => s.acao === 'mandaria' && s.alvo === 'mensagem'));
+  assert.equal(f.envios.length + f.notas.length + f.grupo.length + f.movidos.length, 0);
+});
+
+test('modelo NÃO aprovado: não envia, não move, não escreve nota; o grupo é avisado uma vez', async () => {
+  const f = falso({ modelo: { ok: false, motivo: 'o modelo está PENDING na Meta (precisa estar APPROVED)' } });
+  const r1 = await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(r1.enviadas, 0);
+  assert.equal(f.envios.length, 0);
+  assert.equal(f.movidos.length, 0);
+  assert.equal(f.notas.length, 0);
+  assert.equal(f.grupo.length, 1);
+  assert.match(f.grupo[0]!, /⚠️ Confirmação NÃO enviada: modelo não aprovado/);
+  // a rodada seguinte (10 min depois) não repete o aviso
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(f.grupo.length, 1);
+  assert.equal(f.envios.length, 0);
+  // aprovou: a mesma análise sai agora
+  f.deps.conferirModelo = async () => ({ ok: true });
+  const r3 = await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(r3.enviadas, 1);
+  assert.equal(f.grupo.length, 2);
+  assert.match(f.grupo[1]!, /✅ Confirmação enviada/);
+});
+
+test('idempotência: a mesma marcação não é enviada duas vezes, nem com 10 rodadas', async () => {
+  const f = falso();
+  for (let i = 0; i < 10; i++) await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(f.envios.length, 1);
+  assert.equal(f.notas.length, 1);
+  assert.equal(f.movidos.length, 1);
+  assert.equal(f.grupo.length, 1);
+});
+
+test('remarcou (o início mudou): envia de novo com a data nova e o aviso diz "remarcada"', async () => {
+  const f = falso();
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  // o cartão já está em "Análise agendada": não move de novo
+  f.deps.kommo.listLeadsPorIds = async () => [{ id: 555, status_id: ALVO, pipeline_id: CFG.pipelineId, created_at: 1000 }] as never;
+  const r = await W.tratarAtividades(ctx(), [ativ({ start: '2026-12-04T09:30:00.000-03:00', updated_at: '2026-11-30T10:30:00.000-03:00' })], f.deps);
+  assert.equal(r.enviadas, 1);
+  assert.equal(f.envios.length, 2);
+  assert.deepEqual(f.envios[1]!.variaveis.slice(0, 2), ['04/12 (sexta-feira)', '9h30']);
+  assert.equal(f.movidos.length, 1, 'já estava na etapa');
+  assert.match(f.notas[1]!.texto, /^🔁 Análise REMARCADA/);
+  assert.match(f.grupo[1]!, /Análise remarcada/);
+});
+
+test('o mesmo cliente e horário lançados em duas atividades: só uma confirmação', async () => {
+  const f = falso();
+  await W.tratarAtividades(ctx(), [ativ({ id: 1 }), ativ({ id: 2, title: 'Atendimento Luzilene (Dra Amanda)' })], f.deps);
+  assert.equal(f.envios.length, 1);
+});
+
+test('FORA da janela (antes das 8h e depois das 20h): nada sai, nada é escrito; dentro dela, sai', async () => {
+  for (const hora of ['2026-11-30T07:59:00-03:00', '2026-11-30T20:00:00-03:00', '2026-11-30T23:00:00-03:00']) {
+    const f = falso({ agora: new Date(hora) });
+    const r = await W.tratarAtividades(ctx(), [ativ({ created_at: '2026-11-30T07:00:00-03:00', updated_at: '2026-11-30T07:00:00-03:00' })], f.deps);
+    assert.equal(r.foraDaJanela, 1, hora);
+    assert.equal(f.chamadas.length + f.envios.length + f.notas.length + f.grupo.length + f.movidos.length + f.banco.size, 0, hora);
+  }
+  const f = falso({ agora: new Date('2026-11-30T08:00:00-03:00') });
+  assert.equal((await W.tratarAtividades(ctx(), [ativ()], f.deps)).enviadas, 1);
+});
+
+test('evento que já passou ou já concluído: ignorado', async () => {
+  const f = falso();
+  const r = await W.tratarAtividades(ctx(), [ativ({ start: '2026-11-30T10:00:00-03:00' }), ativ({ id: 2, completed: true }), ativ({ id: 3, title: 'MARIA (Dr. Victor )' })], f.deps);
+  assert.equal(r.ignoradas, 3);
+  assert.equal(f.envios.length + f.grupo.length, 0);
+});
+
+test('sem cartão aberto: NÃO envia (decisão conservadora), não move, não escreve nota; o grupo é avisado', async () => {
+  const f = falso({ contatos: [] });
+  const r = await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(r.naoEnviadas, 1);
+  assert.equal(f.envios.length + f.movidos.length + f.notas.length, 0);
+  assert.match(f.grupo[0]!, /⚠️ Confirmação NÃO enviada: cartão não achado/);
+});
+
+test('contato achado com OUTRO número (busca difusa) ou só cartão fechado: conta como sem cartão', async () => {
+  const outro = falso({ contatos: [{ id: 9, telefones: ['+55 63 99999-2179'], leadIds: [555] }] });
+  await W.tratarAtividades(ctx(), [ativ()], outro.deps);
+  assert.equal(outro.envios.length, 0);
+  const fechado = falso({ leads: [{ id: 555, status_id: 143 }] });
+  await W.tratarAtividades(ctx(), [ativ()], fechado.deps);
+  assert.equal(fechado.envios.length, 0);
+  const outroFunil = falso({ leads: [{ id: 555, status_id: NOVO, pipeline_id: 1 }] });
+  await W.tratarAtividades(ctx(), [ativ()], outroFunil.deps);
+  assert.equal(outroFunil.envios.length, 0);
+});
+
+test('busca por telefone que falha: tenta de novo na próxima rodada, sem avisar o grupo', async () => {
+  const f = falso();
+  f.deps.kommo.buscarContatosPorTelefone = async () => {
+    throw new Error('Kommo 429');
+  };
+  const r = await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(r.falhas, 1);
+  assert.equal(f.envios.length + f.grupo.length + f.notas.length, 0);
+});
+
+test('vários cartões abertos no telefone: usa o mais recente e a nota avisa', async () => {
+  const f = falso({
+    leads: [
+      { id: 100, status_id: QUALIFICADO, created_at: 1000 },
+      { id: 300, status_id: NOVO, created_at: 3000 },
+      { id: 200, status_id: QUALIFICADO, created_at: 2000 },
+      { id: 400, status_id: 143, created_at: 4000 },
+    ],
+  });
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(f.movidos[0]!.leadId, 300);
+  assert.equal(f.notas[0]!.leadId, 300);
+  assert.match(f.notas[0]!.texto, /este telefone tem 3 cartões abertos/);
+});
+
+test('etapa: move quem está ANTES; quem já está em "Análise agendada" fica; quem passou dela NÃO recebe e o grupo sabe', async () => {
+  for (const antes of [108260495, NOVO, 108260503, QUALIFICADO]) {
+    const f = falso({ leads: [{ id: 555, status_id: antes }] });
+    await W.tratarAtividades(ctx(), [ativ()], f.deps);
+    assert.equal(f.movidos.length, 1, `antes ${antes}`);
+  }
+  const jaEsta = falso({ leads: [{ id: 555, status_id: ALVO }] });
+  await W.tratarAtividades(ctx(), [ativ()], jaEsta.deps);
+  assert.equal(jaEsta.envios.length, 1, 'remarcação: confirma');
+  assert.equal(jaEsta.movidos.length, 0);
+  for (const depois of [COMPARECEU, 108260519]) {
+    const f = falso({ leads: [{ id: 555, status_id: depois }] });
+    await W.tratarAtividades(ctx(), [ativ()], f.deps);
+    assert.equal(f.envios.length, 0, `depois ${depois}`);
+    assert.equal(f.movidos.length, 0);
+    assert.equal(f.notas.length, 0);
+    assert.match(f.grupo[0]!, /NÃO enviada: o cartão já passou da análise/);
+  }
+});
+
+test('config errada (a etapa de destino não é "Análise agendada"): não envia nem move ninguém', async () => {
+  const f = falso();
+  await W.tratarAtividades(ctx({ cfg: { ...CFG, etapaAnaliseId: 108260515 } }), [ativ()], f.deps);
+  assert.equal(f.envios.length + f.movidos.length + f.notas.length + f.grupo.length, 0);
+});
+
+test('sem modalidade (com telefone e cartão): não envia, deixa a nota pedindo para completar e avisa o grupo; só uma vez', async () => {
+  const f = falso();
+  const a = ativ({ description: 'cliente deseja benefício\ncontato 63 9274-2179' });
+  await W.tratarAtividades(ctx(), [a], f.deps);
+  await W.tratarAtividades(ctx(), [a], f.deps);
+  assert.equal(f.envios.length, 0);
+  assert.equal(f.movidos.length, 0);
+  assert.equal(f.notas.length, 1);
+  assert.match(f.notas[0]!.texto, /NÃO enviei a confirmação ao cliente: sem modalidade \(remoto ou presencial\)/);
+  assert.equal(f.grupo.length, 1);
+  assert.match(f.grupo[0]!, /Modalidade não informada · Dra Amanda\n⚠️ Confirmação NÃO enviada: sem modalidade/);
+  // a equipe completou a descrição: agora sai
+  const r = await W.tratarAtividades(ctx(), [ativ({ updated_at: '2026-11-30T10:30:00.000-03:00' })], f.deps);
+  assert.equal(r.enviadas, 1);
+});
+
+test('sem telefone: não tem como achar o cartão, então só o grupo é avisado', async () => {
+  const f = falso();
+  await W.tratarAtividades(ctx(), [ativ({ description: 'remoto\ncliente quer revisão' })], f.deps);
+  assert.equal(f.chamadas.length, 0, 'nem procurou no Kommo');
+  assert.equal(f.envios.length + f.notas.length + f.movidos.length, 0);
+  assert.match(f.grupo[0]!, /NÃO enviada: sem telefone/);
+});
+
+test('telefone que não é celular válido: recusa e avisa', async () => {
+  const f = falso();
+  await W.tratarAtividades(ctx(), [ativ({ description: 'remoto\ncontato 63 3421-1234' })], f.deps);
+  assert.equal(f.envios.length, 0);
+  assert.match(f.grupo[0]!, /telefone inválido/);
+});
+
+test('limite de taxa da Meta: desfaz a marca, para a rodada e tenta de novo depois', async () => {
+  const f = falso({ envio: { ok: false, wamid: null, detalhe: {}, incerto: false, limiteDeTaxa: true } });
+  const r = await W.tratarAtividades(ctx(), [ativ({ id: 1 }), ativ({ id: 2, description: 'remoto\ncontato 63 9111-2222' })], f.deps);
+  assert.equal(r.enviadas, 0);
+  assert.equal(f.envios.length, 1, 'a segunda nem tenta');
+  assert.equal(f.movidos.length + f.notas.length + f.grupo.length, 0);
+  assert.ok(![...(f.banco.get('tram-1') ?? [])].some((m) => m.endsWith(':enviando')), 'marca desfeita');
+  f.deps.enviarModelo = async (para, v) => {
+    f.envios.push({ para, variaveis: v });
+    return { ok: true, wamid: 'w', detalhe: null, incerto: false };
+  };
+  assert.equal((await W.tratarAtividades(ctx(), [ativ({ id: 1 })], f.deps)).enviadas, 1);
+});
+
+test('número RESTRITO pela Meta: alerta o João e para', async () => {
+  const f = falso({ envio: { ok: false, wamid: null, detalhe: {}, incerto: false, limiteDeTaxa: true, restrito: true } });
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.ok(f.chamadas.some((c) => c.startsWith('alerta:')));
+});
+
+test('envio INCERTO (Meta sem resposta): NUNCA reenvia; a equipe é avisada para conferir', async () => {
+  const f = falso({ envio: { ok: false, wamid: null, detalhe: 'timeout', incerto: true } });
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(f.envios.length, 1);
+  assert.equal(f.movidos.length, 0);
+  assert.equal(f.grupo.length, 1);
+  assert.match(f.grupo[0]!, /não sei se saiu/);
+  assert.equal(f.notas.length, 1);
+  assert.match(f.notas[0]!.texto, /NÃO enviei a confirmação/);
+});
+
+test('recusa definitiva da Meta: não repete a cada rodada, avisa a equipe', async () => {
+  const f = falso({ envio: { ok: false, wamid: null, detalhe: { error: { code: 131026 } }, incerto: false } });
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(f.envios.length, 1);
+  assert.equal(f.movidos.length, 0);
+  assert.equal(f.grupo.length, 1);
+  assert.match(f.grupo[0]!, /a Meta recusou o envio/);
+});
+
+test('banco fora: sem marca NÃO se envia', async () => {
+  const f = falso({ marcasFalham: true });
+  const r = await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(r.falhas, 1);
+  assert.equal(f.envios.length, 0);
+});
+
+test('sem grupo configurado: o cliente é confirmado do mesmo jeito', async () => {
+  const f = falso({ semGrupo: true });
+  const r = await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(r.enviadas, 1);
+  assert.equal(f.notas.length, 1);
+  assert.equal(r.avisosNoGrupo, 0);
+});
+
+test('Evolution recusou o aviso: tenta de novo na rodada seguinte SEM reenviar ao cliente; "sem resposta" nunca repete', async () => {
+  const f = falso({ grupo: 'recusado' });
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(f.envios.length, 1);
+  assert.equal(f.notas.length, 1);
+  assert.equal(f.grupo.length, 2, 'duas tentativas do aviso');
+  const g = falso({ grupo: 'incerto' });
+  await W.tratarAtividades(ctx(), [ativ()], g.deps);
+  await W.tratarAtividades(ctx(), [ativ()], g.deps);
+  assert.equal(g.grupo.length, 1);
+});
+
+test('falhou o move do cartão: a mensagem não é reenviada e o cartão é refeito na rodada seguinte', async () => {
+  const f = falso({ falhaMover: true });
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(f.envios.length, 1);
+  assert.equal(f.notas.length, 0, 'sem mover, sem nota (a nota diz o que foi feito)');
+  f.deps.kommo.setLeadPipeline = async (leadId: number, pipeline: number, status?: number) => void f.movidos.push({ leadId, pipeline, status });
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(f.envios.length, 1);
+  assert.equal(f.movidos.length, 1);
+  assert.equal(f.notas.length, 1);
+});
+
+test('teto por rodada: nunca vira rajada, e o resto sai na rodada seguinte', async () => {
+  const numeros = ['9274-2179', '9236-9493', '9205-5295', '9273-8744', '9111-2222'];
+  const f = falso({
+    leads: numeros.map((_, i) => ({ id: 600 + i, status_id: QUALIFICADO })),
+    contatos: numeros.map((n, i) => ({ id: 70 + i, telefones: [`+55 63 9${n}`], leadIds: [600 + i] })),
+  });
+  const atividades = numeros.map((n, i) => ativ({ id: 10 + i, description: `remoto\ncontato 63 ${n}` }));
+  const r1 = await W.tratarAtividades(ctx({ tetoDeEnvios: 2 }), atividades, f.deps);
+  assert.equal(r1.enviadas, 2);
+  assert.equal(f.envios.length, 2);
+  const r2 = await W.tratarAtividades(ctx({ tetoDeEnvios: 2 }), atividades, f.deps);
+  assert.equal(r2.enviadas, 2);
+  assert.equal(new Set(f.envios.map((e) => e.para)).size, 4, 'ninguém recebeu duas vezes');
+});
+
+test('dois processos varrendo juntos: quem não consegue reservar a marca NÃO envia', async () => {
+  const f = falso({ outroProcessoReservou: true });
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(f.envios.length, 0);
+  assert.equal(f.notas.length + f.movidos.length + f.grupo.length, 0);
+});
+
+test('confirmação já enviada e a equipe apaga o telefone depois: nada de "não enviei" para o que já saiu', async () => {
+  const f = falso();
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  const antes = { notas: f.notas.length, grupo: f.grupo.length };
+  await W.tratarAtividades(ctx(), [ativ({ description: 'remoto', updated_at: '2026-11-30T10:30:00.000-03:00' })], f.deps);
+  assert.deepEqual({ notas: f.notas.length, grupo: f.grupo.length }, antes);
+  assert.equal(f.envios.length, 1);
+});
+
+test('depois do envio as etapas do funil não leem: NÃO encerra o passo do cartão; a rodada seguinte move e anota', async () => {
+  const f = falso({ semEtapas: true });
+  // sem as etapas nem chega a enviar (não dá para saber se o cliente já passou da análise)
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(f.envios.length, 0);
+  // saiu com as etapas legíveis, mas a nota falhou; na rodada seguinte as etapas não leem: o passo continua aberto
+  const g = falso();
+  g.deps.kommo.addLeadNote = async () => {
+    throw new Error('Kommo 500');
+  };
+  await W.tratarAtividades(ctx(), [ativ()], g.deps);
+  assert.equal(g.envios.length, 1);
+  assert.equal(g.movidos.length, 1);
+  g.deps.kommo.listPipelines = async () => {
+    throw new Error('timeout');
+  };
+  g.deps.kommo.listLeadsPorIds = async () => [{ id: 555, status_id: QUALIFICADO, pipeline_id: CFG.pipelineId, created_at: 1000 }] as never;
+  await W.tratarAtividades(ctx(), [ativ()], g.deps);
+  assert.ok(![...(g.banco.get('tram-1642') ?? [])].some((m) => m.endsWith(':cartao')), 'passo do cartão segue aberto');
+  g.deps.kommo.addLeadNote = async (leadId: number, texto: string) => {
+    g.notas.push({ leadId, texto });
+    return { id: 1 };
+  };
+  g.deps.kommo.listPipelines = async () => [{ id: CFG.pipelineId, name: 'Comercial', statuses: STATUSES }] as never;
+  await W.tratarAtividades(ctx(), [ativ()], g.deps);
+  assert.equal(g.envios.length, 1, 'nunca reenvia');
+  assert.equal(g.notas.length, 1);
+  assert.ok([...(g.banco.get('tram-1642') ?? [])].some((m) => m.endsWith(':cartao')));
+});
+
+test('a unidade fora da lista nunca é varrida (só a Magalhães tem config)', () => {
+  assert.deepEqual(Object.keys(CONFIG_POR_UNIDADE), ['magalhaes-advocacia']);
+});

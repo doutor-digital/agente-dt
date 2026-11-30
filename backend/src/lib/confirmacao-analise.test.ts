@@ -1,0 +1,294 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+// confirmacao-analise.ts importa regras do disparo (que carregam o .env): valores falsos de tamanho válido
+for (const [k, v] of Object.entries({
+  DATABASE_URL: 'postgresql://x:y@localhost:1/z',
+  KOMMO_SUBDOMAIN: 'xxxxxxxxxx',
+  KOMMO_ACCESS_TOKEN: 'xxxxxxxxxxxx',
+  OPENAI_API_KEY: 'xxxxxxxxxxxx',
+  SESSION_JWT_SECRET: 'x'.repeat(40),
+})) process.env[k] ??= v;
+
+const A = await import('./confirmacao-analise.js');
+const { compararComAMeta } = await import('./disparo/modelo.js');
+
+const CFG = A.CONFIG_POR_UNIDADE['magalhaes-advocacia']!;
+const AGORA = new Date('2026-11-30T12:00:00-03:00');
+
+// ── título ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('título: os formatos reais da agenda', () => {
+  assert.deepEqual(A.lerTitulo('Atendimento - Cícero de Souza (Dra Amanda)'), { nome: 'Cícero de Souza', doutor: 'Dra Amanda', modalidade: null });
+  assert.deepEqual(A.lerTitulo('Atendimento - Luzilene Mendes Silva ( Dra Amanda)'), { nome: 'Luzilene Mendes Silva', doutor: 'Dra Amanda', modalidade: null });
+  assert.deepEqual(A.lerTitulo('Atendimento - Alcides Vieira ( Dr Victor)'), { nome: 'Alcides Vieira', doutor: 'Dr Victor', modalidade: null });
+  // "Dr." com ponto e espaço antes do parêntese de fechamento
+  assert.deepEqual(A.lerTitulo('Atendimento Nayane Batista dos Santos (Dr. Victor )'), { nome: 'Nayane Batista dos Santos', doutor: 'Dr Victor', modalidade: null });
+  // modalidade no título, com e sem espaço depois do hífen
+  assert.deepEqual(A.lerTitulo('Atendimento Marcelo - remoto (Dr Victor)'), { nome: 'Marcelo', doutor: 'Dr Victor', modalidade: 'online' });
+  assert.deepEqual(A.lerTitulo('Atendimento Luiz Carlos -remoto (Dra Amanda)'), { nome: 'Luiz Carlos', doutor: 'Dra Amanda', modalidade: 'online' });
+  assert.deepEqual(A.lerTitulo('Atendimento André Duarte - presencial (Dra Amanda)'), { nome: 'André Duarte', doutor: 'Dra Amanda', modalidade: 'presencial' });
+  // sem Dr/Dra: nome e nada mais
+  assert.equal(A.lerTitulo('Atendimento - Edinaldo')?.doutor, null);
+});
+
+test('título que não começa com "Atendimento" não é análise', () => {
+  assert.equal(A.lerTitulo('MARIA CARMÉM CÉLIA VIEIRA BARBOSA (Dr. Victor )'), null);
+  assert.equal(A.lerTitulo('Agenda Dra Amanda fechada - Congresso Jurídico'), null);
+  assert.equal(A.lerTitulo('Laercio Martins ( Dr. Victor)'), null);
+  assert.equal(A.lerTitulo('Parabéns!'), null);
+  assert.equal(A.lerTitulo(null), null);
+});
+
+// ── telefone ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('telefone: o que a equipe digita (DDD + 8 dígitos, sem o nono) vira celular de 13 dígitos', () => {
+  assert.deepEqual(A.lerTelefone('remoto \ncontato 63 9274-2179'), { telefone: '5563992742179', recusa: null });
+  assert.deepEqual(A.lerTelefone('cliente deseja ver a viabilidade\nremoto \ncontato 63 9236-9493'), { telefone: '5563992369493', recusa: null });
+  assert.deepEqual(A.lerTelefone('contato 94 8102-7487\nComo servidor 19/01/1982 até os dias atuais.'), { telefone: '5594981027487', recusa: null });
+});
+
+test('telefone: com e sem espaço, parêntese, nono dígito, 55 e linha só com o número', () => {
+  for (const t of ['contato (63) 99274-2179', 'contato: 63992742179', 'Contato 63 99274 2179', 'telefone +55 63 99274-2179', 'WhatsApp 5563992742179', '63 9274-2179', '(63) 9274-2179', 'conato 63 9274-2179']) {
+    assert.equal(A.lerTelefone(`remoto\n${t}\nnotas`).telefone, '5563992742179', t);
+  }
+});
+
+test('telefone: sem número, fixo, curto e dois telefones diferentes = recusa, nunca palpite', () => {
+  assert.equal(A.lerTelefone('remoto').recusa, 'sem-telefone');
+  assert.equal(A.lerTelefone(null).recusa, 'sem-telefone');
+  assert.equal(A.lerTelefone('contato 63 3421-1234').recusa, 'telefone-invalido'); // fixo
+  assert.equal(A.lerTelefone('contato 63 99274').recusa, 'telefone-invalido'); // curto demais para ser telefone
+  assert.equal(A.lerTelefone('contato 99 9274-217').recusa, 'telefone-invalido');
+  assert.equal(A.lerTelefone('contato 63 9274-2179\ncontato 63 9111-2222').recusa, 'telefones-diferentes');
+  // o mesmo número escrito duas vezes (com e sem nono dígito) é um só
+  assert.equal(A.lerTelefone('contato 63 9274-2179\nwhatsapp 63 99274-2179').telefone, '5563992742179');
+  // dois números na MESMA linha não passam em silêncio com o primeiro
+  assert.equal(A.lerTelefone('Contato: 63 9274-2179 / 63 98888-0000').recusa, 'telefones-diferentes');
+  // CPF solto numa linha não vira telefone
+  assert.equal(A.lerTelefone('639.123.456-78').recusa, 'sem-telefone');
+  assert.equal(A.lerTelefone('contato 639.123.456-78').recusa, 'sem-telefone');
+  // telefone da esposa, escrito depois do número: não é "o contato" reconhecível, não arrisca
+  assert.equal(A.lerTelefone('63 99274-2179 - contato da esposa').recusa, 'sem-telefone');
+  // "contato" no meio de uma frase não é rótulo
+  assert.equal(A.lerTelefone('Manter contato com o cliente sobre o laudo').recusa, 'sem-telefone');
+});
+
+// ── modalidade ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('modalidade: linhas soltas "remoto " e "presencial " com espaço e quebra de linha', () => {
+  assert.deepEqual(A.lerModalidade('remoto \ncontato 63 9274-2179'), { modalidade: 'online', recusa: null });
+  assert.deepEqual(A.lerModalidade('presencial \ncliente com doença\ncontato 63 9205-5295'), { modalidade: 'presencial', recusa: null });
+  assert.deepEqual(A.lerModalidade('cliente busca auxílio\r\nRemoto\r\ncontato 63 9273-8744'), { modalidade: 'online', recusa: null });
+  assert.equal(A.lerModalidade('Modalidade: presencial').modalidade, 'presencial');
+  assert.equal(A.lerModalidade('online').modalidade, 'online');
+});
+
+test('modalidade: no meio de frase, pergunta ou alternativa NÃO vale', () => {
+  const real = 'filha cadeirante recebia bpc\ncontato 63 9267-4666\nconfirmar com o DR se ele terá disponibilidade de ser remoto\n';
+  assert.equal(A.lerModalidade(real).recusa, 'modalidade-incerta');
+  assert.equal(A.lerModalidade('presencial ou remoto').recusa, 'modalidade-incerta');
+  assert.equal(A.lerModalidade('remoto?').recusa, 'modalidade-incerta');
+  assert.equal(A.lerModalidade('remoto - confirmar com o Dr').recusa, 'modalidade-incerta');
+  assert.equal(A.lerModalidade('cliente prefere presencial').recusa, 'modalidade-incerta');
+  // a linha começa por uma modalidade mas a ressalva ou a outra modalidade vem depois
+  assert.equal(A.lerModalidade('remoto, mas pode ser presencial').recusa, 'modalidade-incerta');
+  assert.equal(A.lerModalidade('presencial. cliente pediu online').recusa, 'modalidade-incerta');
+  assert.equal(A.lerModalidade('remoto - cliente remarcou').recusa, 'modalidade-incerta');
+});
+
+test('modalidade: nenhuma = sem-modalidade; as duas em linhas diferentes = ambígua', () => {
+  assert.equal(A.lerModalidade('cliente deseja benefício\ncontato 63 9274-2179').recusa, 'sem-modalidade');
+  assert.equal(A.lerModalidade('').recusa, 'sem-modalidade');
+  assert.equal(A.lerModalidade('remoto\npresencial').recusa, 'modalidade-ambigua');
+});
+
+// ── a atividade inteira ────────────────────────────────────────────────────────────────────────────────────────────
+
+function atividade(over: Partial<import('./confirmacao-analise.js').AtividadeBruta> = {}) {
+  return {
+    id: 1642,
+    type: 'Event',
+    title: 'Atendimento - Luzilene Mendes Silva ( Dra Amanda)',
+    description: 'cliente deseja ver a viabilidade de um benefício devido hérnia de disco\nremoto \ncontato 63 9236-9493',
+    completed: false,
+    all_day: false,
+    start: '2026-12-02T14:00:00.000-03:00',
+    created_at: '2026-11-30T10:00:00.000-03:00',
+    updated_at: '2026-11-30T10:00:00.000-03:00',
+    ...over,
+  };
+}
+
+test('atividade real: Event marcado pela equipe vira análise pronta para confirmar', () => {
+  const l = A.lerAtividade(atividade(), AGORA);
+  assert.equal(l.tipo, 'analise');
+  if (l.tipo !== 'analise') return;
+  assert.deepEqual(l.analise.recusas, []);
+  assert.equal(l.analise.telefone, '5563992369493');
+  assert.equal(l.analise.chave, '6392369493');
+  assert.equal(l.analise.modalidade, 'online');
+  assert.equal(l.analise.doutor, 'Dra Amanda');
+  assert.equal(l.analise.epoch, Date.parse('2026-12-02T14:00:00-03:00') / 1000);
+});
+
+test('atividade: Task também vale (a equipe passou a marcar assim); modalidade vinda do título', () => {
+  const l = A.lerAtividade(atividade({ type: 'Task', title: 'Atendimento Marcelo - remoto (Dr Victor)', description: 'NÃO COMPARECEU\n\n63 9274-2179\nCliente de Nova Olinda.' }), AGORA);
+  assert.equal(l.tipo === 'analise' && l.analise.recusas.length, 0);
+  assert.equal(l.tipo === 'analise' && l.analise.modalidade, 'online');
+  // título e descrição que se contradizem: não envia
+  const c = A.lerAtividade(atividade({ title: 'Atendimento Ana - presencial (Dr Victor)', description: 'remoto\ncontato 63 9274-2179' }), AGORA);
+  assert.deepEqual(c.tipo === 'analise' && c.analise.recusas, ['modalidade-ambigua']);
+  assert.equal(c.tipo === 'analise' && c.analise.modalidade, null);
+});
+
+test('atividade: o que NÃO é análise ou não vale mais é ignorado em silêncio', () => {
+  const ignorada = (over: Parameters<typeof atividade>[0], opc?: Parameters<typeof A.lerAtividade>[2]) => A.lerAtividade(atividade(over), AGORA, opc).tipo === 'ignorar';
+  assert.ok(ignorada({ type: 'Meeting' }));
+  assert.ok(ignorada({ title: 'MARIA CARMÉM CÉLIA VIEIRA BARBOSA (Dr. Victor )' }));
+  assert.ok(ignorada({ completed: true }));
+  assert.ok(ignorada({ archived_at: '2026-11-30T10:00:00.000-03:00' }));
+  assert.ok(ignorada({ all_day: true }));
+  assert.ok(ignorada({ start: null }));
+  assert.ok(ignorada({ start: 'lixo' }));
+  assert.ok(ignorada({ start: '2026-11-30T11:59:59.000-03:00' }), 'já passou');
+  assert.ok(ignorada({ start: '2026-11-30T12:00:00.000-03:00' }), 'começa agora = já passou');
+  assert.ok(!ignorada({ start: '2026-11-30T12:00:01.000-03:00' }));
+  // criada e mexida antes da janela de 72 h: não vira rajada quando a automação liga
+  assert.ok(ignorada({ created_at: '2026-11-20T10:00:00.000-03:00', updated_at: '2026-11-26T10:00:00.000-03:00' }));
+  assert.ok(!ignorada({ created_at: '2026-11-20T10:00:00.000-03:00', updated_at: '2026-11-29T10:00:00.000-03:00' }), 'alterada há menos de 72 h');
+  assert.ok(!ignorada({ created_at: '2026-11-20T10:00:00.000-03:00', updated_at: '2026-11-26T10:00:00.000-03:00' }, { janelaHoras: 200 }));
+});
+
+test('atividade: sem telefone ou sem modalidade volta com o motivo, não é ignorada', () => {
+  const l = A.lerAtividade(atividade({ description: 'cliente deseja benefício' }), AGORA);
+  assert.equal(l.tipo, 'analise');
+  assert.deepEqual(l.tipo === 'analise' && l.analise.recusas, ['sem-telefone', 'sem-modalidade']);
+  assert.equal(l.tipo === 'analise' && l.analise.telefone, null);
+});
+
+// ── data, hora, janela ─────────────────────────────────────────────────────────────────────────────────────────────
+
+test('data e hora no formato do modelo', () => {
+  assert.deepEqual(A.dataEHora(new Date('2026-12-05T10:00:00-03:00'), CFG.fuso), { data: '05/12 (sábado)', hora: '10h00' });
+  assert.deepEqual(A.dataEHora(new Date('2026-12-04T09:30:00-03:00'), CFG.fuso), { data: '04/12 (sexta-feira)', hora: '9h30' });
+  // o mesmo instante dito em UTC cai no dia certo do fuso da unidade
+  assert.deepEqual(A.dataEHora(new Date('2026-12-02T01:30:00Z'), CFG.fuso), { data: '01/12 (terça-feira)', hora: '22h30' });
+});
+
+test('variáveis do modelo: online e presencial com endereço', () => {
+  const on = A.lerAtividade(atividade(), AGORA);
+  const pres = A.lerAtividade(atividade({ description: 'presencial\ncontato 63 9205-5295' }), AGORA);
+  assert.ok(on.tipo === 'analise' && pres.tipo === 'analise');
+  if (on.tipo !== 'analise' || pres.tipo !== 'analise') return;
+  assert.deepEqual(A.variaveisDoModelo(on.analise, CFG), ['02/12 (quarta-feira)', '14h00', 'Online — a equipe envia o link por aqui']);
+  assert.deepEqual(A.variaveisDoModelo(pres.analise, CFG), ['02/12 (quarta-feira)', '14h00', 'Presencial — Rua Ademar Vicente Ferreira, 540, Setor Noroeste, Araguaína-TO']);
+  assert.throws(() => A.variaveisDoModelo({ inicio: new Date(), modalidade: null }, CFG));
+});
+
+test('janela de envio: 8h às 20h no fuso da unidade (20h em ponto já é fora)', () => {
+  const em = (iso: string) => A.dentroDaJanelaDeEnvio(new Date(iso), CFG.fuso);
+  assert.equal(em('2026-11-30T07:59:00-03:00'), false);
+  assert.equal(em('2026-11-30T08:00:00-03:00'), true);
+  assert.equal(em('2026-11-30T19:59:00-03:00'), true);
+  assert.equal(em('2026-11-30T20:00:00-03:00'), false);
+  assert.equal(em('2026-11-30T23:30:00-03:00'), false);
+  assert.equal(em('2026-11-30T11:00:00Z'), true, '11h UTC = 8h em Araguaína');
+  assert.equal(em('2026-11-30T10:59:00Z'), false);
+});
+
+// ── etapa do cartão ────────────────────────────────────────────────────────────────────────────────────────────────
+
+const STATUSES = [
+  { id: 108260495, sort: 10 }, // leads de entrada
+  { id: 108260499, sort: 20 },
+  { id: 108260503, sort: 30 },
+  { id: 108260507, sort: 40 },
+  { id: 108260511, sort: 50 },
+  { id: 108260515, sort: 60 },
+  { id: 108260519, sort: 70 },
+  { id: 142, sort: 10000 },
+  { id: 143, sort: 11000 },
+];
+
+test('etapa: só avança quem está ANTES de "4 - Análise agendada"; nunca regride', () => {
+  const alvo = CFG.etapaAnaliseId;
+  for (const antes of [108260495, 108260499, 108260503, 108260507]) assert.equal(A.etapaPodeAvancar(antes, STATUSES, alvo), true, String(antes));
+  assert.equal(A.etapaPodeAvancar(108260511, STATUSES, alvo), false, 'já está nela');
+  for (const depois of [108260515, 108260519, 142, 143]) assert.equal(A.etapaPodeAvancar(depois, STATUSES, alvo), false, String(depois));
+  assert.equal(A.etapaPodeAvancar(999, STATUSES, alvo), false, 'etapa desconhecida: não mexe');
+  assert.equal(A.etapaPodeAvancar(108260499, STATUSES.slice(0, 3), alvo), false, 'destino fora do funil: não mexe');
+  // a ordem vem do `sort`, não da posição na lista
+  assert.equal(A.etapaPodeAvancar(108260507, [...STATUSES].reverse(), alvo), true);
+});
+
+test('etapa: "já passou da análise" = Compareceu e Contrato assinado (e só)', () => {
+  const alvo = CFG.etapaAnaliseId;
+  assert.equal(A.etapaJaPassou(108260515, STATUSES, alvo), true);
+  assert.equal(A.etapaJaPassou(108260519, STATUSES, alvo), true);
+  assert.equal(A.etapaJaPassou(108260511, STATUSES, alvo), false, 'remarcação: segue na etapa');
+  assert.equal(A.etapaJaPassou(108260503, STATUSES, alvo), false);
+  assert.equal(A.etapaJaPassou(142, STATUSES, alvo), false, 'ganho/perdido nem entram: cartão fechado não é "aberto"');
+});
+
+// ── textos ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+function analise(over: Partial<import('./confirmacao-analise.js').AnaliseLida> = {}): import('./confirmacao-analise.js').AnaliseLida {
+  return {
+    id: 1642,
+    inicio: new Date('2026-12-02T14:00:00-03:00'),
+    epoch: 0,
+    nome: 'Luzilene Mendes Silva',
+    doutor: 'Dra Amanda',
+    telefone: '5563992369493',
+    chave: '6392369493',
+    modalidade: 'online',
+    recusas: [],
+    ...over,
+  };
+}
+
+test('nota do cartão: o texto combinado', () => {
+  assert.equal(
+    A.notaEnviada(analise(), CFG),
+    '📅 Análise agendada (Tramitação #1642): 02/12 (quarta-feira) 14h00, remoto, Dra Amanda. Confirmação enviada pelo WhatsApp.',
+  );
+  assert.match(A.notaEnviada(analise({ modalidade: 'presencial' }), CFG, { movido: true, cartoes: 2 }), /presencial, Dra Amanda\. Confirmação enviada pelo WhatsApp\. Cartão movido para «4 - Análise agendada»\. Atenção: este telefone tem 2 cartões abertos/);
+  assert.match(A.notaEnviada(analise({ doutor: null }), CFG, { remarcada: true }), /^🔁 Análise REMARCADA .*sem Dr\/Dra no título/);
+  assert.match(A.notaNaoEnviada(analise(), CFG, ['sem telefone']), /NÃO enviei a confirmação ao cliente: sem telefone\./);
+});
+
+test('aviso do grupo: confirmação enviada', () => {
+  assert.equal(
+    A.avisoDoGrupo(analise(), CFG, { enviada: true }),
+    '📅 *Análise agendada* — Luzilene Mendes Silva · 02/12 (quarta-feira) às 14h00 · Online · Dra Amanda\n✅ Confirmação enviada ao cliente pelo WhatsApp',
+  );
+});
+
+test('aviso do grupo: confirmação NÃO enviada diz o motivo; remarcada diz "remarcada"', () => {
+  assert.equal(
+    A.avisoDoGrupo(analise({ modalidade: null, telefone: null, chave: null, doutor: 'Dr Victor' }), CFG, { enviada: false, motivos: ['sem telefone', 'sem modalidade (remoto ou presencial)'] }),
+    '📅 *Análise agendada* — Luzilene Mendes Silva · 02/12 (quarta-feira) às 14h00 · Modalidade não informada · Dr Victor\n⚠️ Confirmação NÃO enviada: sem telefone; sem modalidade (remoto ou presencial)',
+  );
+  assert.equal(
+    A.avisoDoGrupo(analise({ modalidade: 'presencial' }), CFG, { enviada: true }, true).split('\n')[0],
+    '📅 *Análise remarcada* — Luzilene Mendes Silva · 02/12 (quarta-feira) às 14h00 · Presencial · Dra Amanda',
+  );
+  // sem telefone, sem CPF, sem nada que a agenda não mostre; markup do WhatsApp no nome não quebra o negrito
+  const txt = A.avisoDoGrupo(analise({ nome: 'Ana *Maria* _Souza_' }), CFG, { enviada: true });
+  assert.ok(!txt.includes('5563') && !txt.includes('9236'));
+  assert.ok(txt.includes('Ana Maria Souza'));
+});
+
+test('o texto do modelo que temos bate com o que a Meta aprovou (e recusa se mudar)', () => {
+  const def = { template: A.MODELO.template, idioma: A.MODELO.idioma, textoModelo: A.MODELO.textoModelo, variaveis: [], cabecalho: null };
+  const daMeta = (status: string, text: string) => [{ name: A.MODELO.template, language: 'pt_BR', status, components: [{ type: 'BODY', text }, { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY' }] }] }];
+  // o corpo exatamente como a Graph API devolveu em 30/11/2026 (escapes unicode da resposta)
+  const corpoDaMeta =
+    'Parabéns pelo primeiro passo. 👏\nSua consulta com a Magalhães Advocacia foi confirmada com sucesso.\n\nMuitas pessoas passam anos sofrendo com problemas de saúde ou dificuldades com o INSS sem saber que podem ter direitos.\nHoje você já deu um passo importante para entender a sua situação.\n\n📅 Data: {{1}}\n⏰ Horário: {{2}}\n📍 Atendimento: {{3}}\n\nNossa equipe irá analisar seu caso com atenção para verificar quais caminhos podem ser seguidos.\n\nPara garantir seu horário na agenda, responda aqui:\n\n✅ CONFIRMADO\n\nEstamos à disposição para qualquer dúvida.';
+  assert.deepEqual(compararComAMeta(def, daMeta('APPROVED', corpoDaMeta)), { ok: true });
+  const pendente = compararComAMeta(def, daMeta('PENDING', corpoDaMeta));
+  assert.equal(pendente.ok, false);
+  assert.match(pendente.ok ? '' : pendente.motivo, /PENDING/);
+  assert.equal(compararComAMeta(def, daMeta('APPROVED', corpoDaMeta.replace('Parabéns', 'Olá'))).ok, false, 'texto mudou na Meta');
+});

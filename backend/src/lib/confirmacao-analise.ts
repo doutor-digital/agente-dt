@@ -1,0 +1,363 @@
+/**
+ * Confirmação da ANÁLISE agendada na agenda do Tramitação (Magalhães Advocacia) — as regras, sem rede e sem banco.
+ *
+ * A equipe marca a análise no Tramitação como atividade `Event`, título `Atendimento - <Nome> (Dr/Dra X)`, e escreve na
+ * descrição, em linhas soltas, `remoto` ou `presencial` e `contato (63) 9xxxx-xxxx`. Este arquivo lê isso e decide; o worker
+ * (`confirmacao-analise-worker.ts`) é quem fala com o Tramitação, o Kommo, a Meta e o grupo da equipe.
+ *
+ * Regra de ouro: na dúvida NÃO manda. Modalidade que só aparece no meio de uma frase ("confirmar se ele pode ser remoto"),
+ * dois telefones diferentes, número que não é celular: tudo isso vira "não enviei: motivo", nunca palpite — a mensagem diz ao
+ * cliente onde ir (ou que vem um link) e errar isso custa um cliente no endereço errado.
+ */
+import { telefoneWhatsapp, chaveDaPessoa } from './disparo/regras.js';
+
+/** Config da unidade. Só as unidades listadas aqui rodam a automação (o worker recusa qualquer outro slug). */
+export interface ConfigDaUnidade {
+  /** funil Comercial no Kommo */
+  pipelineId: number;
+  /** etapa "4 - Análise agendada" */
+  etapaAnaliseId: number;
+  enderecoPresencial: string;
+  fuso: string;
+}
+
+export const CONFIG_POR_UNIDADE: Readonly<Record<string, ConfigDaUnidade>> = {
+  'magalhaes-advocacia': {
+    pipelineId: 13964971,
+    etapaAnaliseId: 108260511,
+    enderecoPresencial: 'Rua Ademar Vicente Ferreira, 540, Setor Noroeste, Araguaína-TO',
+    fuso: 'America/Sao_Paulo',
+  },
+};
+
+/** O modelo aprovado na Meta (WABA da Magalhães). O texto é cópia: `conferirModeloNaMeta` recusa o envio se a Meta tem outro. */
+export const MODELO = {
+  template: 'confirmacao_analise_agendada',
+  idioma: 'pt_BR',
+  textoModelo: [
+    'Parabéns pelo primeiro passo. 👏',
+    'Sua consulta com a Magalhães Advocacia foi confirmada com sucesso.',
+    '',
+    'Muitas pessoas passam anos sofrendo com problemas de saúde ou dificuldades com o INSS sem saber que podem ter direitos.',
+    'Hoje você já deu um passo importante para entender a sua situação.',
+    '',
+    '📅 Data: {{1}}',
+    '⏰ Horário: {{2}}',
+    '📍 Atendimento: {{3}}',
+    '',
+    'Nossa equipe irá analisar seu caso com atenção para verificar quais caminhos podem ser seguidos.',
+    '',
+    'Para garantir seu horário na agenda, responda aqui:',
+    '',
+    '✅ CONFIRMADO',
+    '',
+    'Estamos à disposição para qualquer dúvida.',
+  ].join('\n'),
+} as const;
+
+export const TEXTO_ONLINE = 'Online — a equipe envia o link por aqui';
+
+// ── a atividade do Tramitação ────────────────────────────────────────────────────────────────────────────────────────
+
+/** O que a API devolve em `/v1/atividades` (só o que esta automação lê). */
+export interface AtividadeBruta {
+  id: number;
+  title?: string | null;
+  description?: string | null;
+  type?: string | null;
+  completed?: boolean;
+  archived_at?: string | null;
+  all_day?: boolean;
+  start?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export type Modalidade = 'presencial' | 'online';
+
+export type MotivoDeRecusa =
+  | 'sem-telefone'
+  | 'telefone-invalido'
+  | 'telefones-diferentes'
+  | 'sem-modalidade'
+  | 'modalidade-incerta'
+  | 'modalidade-ambigua';
+
+/** O que a equipe lê: curto, sem jargão. Usado no grupo e na nota do cartão. */
+export const TEXTO_DO_MOTIVO: Readonly<Record<MotivoDeRecusa | 'sem-cartao' | 'cartao-adiante' | 'modelo' | 'meta-recusou' | 'incerto', string>> = {
+  'sem-telefone': 'sem telefone',
+  'telefone-invalido': 'telefone inválido (não é celular com DDD)',
+  'telefones-diferentes': 'mais de um telefone na descrição',
+  'sem-modalidade': 'sem modalidade (remoto ou presencial)',
+  'modalidade-incerta': 'modalidade não clara',
+  'modalidade-ambigua': 'remoto e presencial ao mesmo tempo',
+  'sem-cartao': 'cartão não achado',
+  'cartao-adiante': 'o cartão já passou da análise (Compareceu ou Contrato)',
+  modelo: 'modelo não aprovado',
+  'meta-recusou': 'a Meta recusou o envio',
+  incerto: 'não sei se saiu (a Meta não respondeu)',
+};
+
+export interface AnaliseLida {
+  id: number;
+  inicio: Date;
+  /** segundos desde 1970: identifica a marcação (remarcar muda) */
+  epoch: number;
+  nome: string;
+  doutor: string | null;
+  /** celular de 13 dígitos (55 + DDD + 9 + 8) */
+  telefone: string | null;
+  /** DDD + 8 últimos dígitos */
+  chave: string | null;
+  modalidade: Modalidade | null;
+  /** o que falta para poder enviar; vazio = pode */
+  recusas: MotivoDeRecusa[];
+}
+
+export type Leitura = { tipo: 'ignorar'; porque: string } | { tipo: 'analise'; analise: AnaliseLida };
+
+const SEM_ACENTO = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+export interface TituloLido {
+  nome: string;
+  doutor: string | null;
+  /** quando o título já diz: "Atendimento Marcelo - remoto (Dr Victor)" */
+  modalidade: Modalidade | null;
+}
+
+/**
+ * `Atendimento - Nome (Dra Amanda)`, `Atendimento Nome - remoto (Dr Victor)` e variações → nome, doutor e (se o título disser) modalidade.
+ * Aceita com ou sem hífen depois de "Atendimento", espaços sobrando e "Dr." com ponto. A equipe mudou o jeito de escrever o título
+ * no meio de novembro; os dois formatos existem na agenda.
+ */
+export function lerTitulo(titulo: string | null | undefined): TituloLido | null {
+  const m = /^\s*atendimento\b\s*[-–—:]?\s*(.*)$/i.exec(titulo ?? '');
+  if (!m) return null;
+  let resto = m[1] ?? '';
+  let doutor: string | null = null;
+  const p = /\(\s*(dra?\b\.?\s*[^()]*?)\s*\)/i.exec(resto);
+  if (p) {
+    const d = /^(dra?)\b\.?\s*(\S.*)?$/i.exec(p[1]!.replace(/\s+/g, ' ').trim());
+    if (d) {
+      doutor = `${d[1]![0]!.toUpperCase()}${d[1]!.slice(1).toLowerCase()}${d[2] ? ` ${d[2]}` : ''}`; // "Dr. Victor" → "Dr Victor"
+      resto = `${resto.slice(0, p.index)} ${resto.slice(p.index + p[0].length)}`;
+    }
+  }
+  let modalidade: Modalidade | null = null;
+  const t = /\s*[-–—]\s*(presencial|remot[oa]|on-?line)\b/i.exec(resto);
+  if (t) {
+    modalidade = /presencial/i.test(t[1]!) ? 'presencial' : 'online';
+    resto = resto.slice(0, t.index) + resto.slice(t.index + t[0].length);
+  }
+  return { nome: resto.replace(/\s+/g, ' ').replace(/^[\s\-–—:]+|[\s\-–—:]+$/g, ''), doutor, modalidade };
+}
+
+const ROTULO_DE_TELEFONE = /^\s*(?:conta?to|conato|telefone|tel|cel|celular|whats(?:app)?|zap)\b(.*)$/i;
+const SO_TELEFONE = /^\s*(\+?\(?\d[\d\s().\-]{6,}\d)\s*$/;
+/** Um número de telefone dentro de um texto: dígitos com espaço, parêntese, ponto ou hífen. "/", ";", "," e letras separam. */
+const NUMERO = /\+?\(?\d[\d\s().\-]{6,}\d/g;
+const FORMATO_DE_CPF = /\d{3}\.\d{3}\.\d{3}-\d{2}/;
+
+/**
+ * Celular brasileiro de um texto qualquer → 13 dígitos, ou null. Aceita DDD + 9 + 8 (11), DDD + 8 sem o nono dígito (10: o
+ * jeito que a equipe digita, `63 9274-2179`) e com 55 na frente. Fixo (o 1º dígito depois do DDD é 2 a 5) continua recusado.
+ */
+export function celularDe(texto: string): string | null {
+  const d = texto.replace(/\D/g, '');
+  if (d.length === 10) return telefoneWhatsapp(`55${d}`); // DDD + 8: o nono dígito entra só se a faixa era de celular
+  return telefoneWhatsapp(d);
+}
+
+export function lerTelefone(descricao: string | null | undefined): { telefone: string | null; recusa: MotivoDeRecusa | null } {
+  const validos = new Set<string>();
+  let invalidos = 0;
+  for (const linha of (descricao ?? '').split(/\r?\n/)) {
+    if (FORMATO_DE_CPF.test(linha)) continue; // CPF solto numa linha não é telefone
+    const rotulada = ROTULO_DE_TELEFONE.exec(linha);
+    // o rótulo vale só se o número vem logo depois dele ("contato 63 9274-2179", "contato: (63) 9…"), não no fim de uma frase
+    const resto = rotulada ? (/^[^\d\n]{0,12}?(?=\+?\(?\d)/.exec(rotulada[1] ?? '') ? (rotulada[1] ?? '') : null) : null;
+    const so = resto === null ? SO_TELEFONE.exec(linha) : null;
+    const numeros = resto !== null ? (resto.match(NUMERO) ?? []) : so ? [so[1]!] : [];
+    for (const n of numeros) {
+      const t = celularDe(n);
+      if (t) validos.add(t);
+      else invalidos++;
+    }
+  }
+  if (validos.size > 1 && new Set([...validos].map(chaveDaPessoa)).size > 1) return { telefone: null, recusa: 'telefones-diferentes' };
+  const unico = [...validos][0];
+  if (unico) return { telefone: unico, recusa: null };
+  return { telefone: null, recusa: invalidos > 0 ? 'telefone-invalido' : 'sem-telefone' };
+}
+
+const PALAVRA_DE_MODALIDADE = /\b(presencial|remot[oa]|on-?line|virtual)\b/;
+/** A linha É a modalidade: começa por ela (ou por "modalidade:", "atendimento"…), sem pergunta, dúvida ou alternativa depois. */
+const LINHA_DE_MODALIDADE = /^(?:(?:modalidade|tipo|atendimento|consulta|analise)\s*[:\-–]?\s*)?(presencial|remot[oa]|on-?line|virtual)\b(.*)$/;
+const DUVIDA = /\?|\b(confirmar|verificar|ver se|talvez|ou|se|caso|ainda|nao sei|a definir|sera|mas|pode ser|podera|prefere|preferiu|pediu|quer|avisou|trocou|mudou|remarc\w*)\b|\b(presencial|remot[oa]|on-?line|virtual)\b/;
+
+export function lerModalidade(descricao: string | null | undefined): { modalidade: Modalidade | null; recusa: MotivoDeRecusa | null } {
+  const achadas = new Set<Modalidade>();
+  let mencionou = false;
+  for (const bruta of (descricao ?? '').split(/\r?\n/)) {
+    const linha = SEM_ACENTO(bruta).toLowerCase().trim();
+    if (!linha) continue;
+    if (PALAVRA_DE_MODALIDADE.test(linha)) mencionou = true;
+    const m = LINHA_DE_MODALIDADE.exec(linha);
+    if (!m || DUVIDA.test(m[2] ?? '')) continue;
+    achadas.add(m[1] === 'presencial' ? 'presencial' : 'online');
+  }
+  if (achadas.size > 1) return { modalidade: null, recusa: 'modalidade-ambigua' };
+  const unica = [...achadas][0];
+  if (unica) return { modalidade: unica, recusa: null };
+  return { modalidade: null, recusa: mencionou ? 'modalidade-incerta' : 'sem-modalidade' };
+}
+
+/**
+ * Os tipos de atividade que valem. A equipe marcava como Event (6 a 18/11) e depois passou a marcar como Task (de 18/11 em diante: 29 das 36
+ * atividades «Atendimento» de outubro e novembro são Task). Só o título começando com "Atendimento" decide se é análise.
+ */
+export const TIPOS_DA_AGENDA: readonly string[] = ['Event', 'Task'];
+
+export interface OpcoesDaLeitura {
+  /** só olha atividade criada ou alterada nas últimas N horas (padrão 72) */
+  janelaHoras?: number;
+  tipos?: readonly string[];
+}
+
+/** A atividade é uma análise a confirmar? `ignorar` = não é da automação (silencioso); `analise` = é, com o que falta (se faltar). */
+export function lerAtividade(a: AtividadeBruta, agora: Date, opc: OpcoesDaLeitura = {}): Leitura {
+  if (!(opc.tipos ?? TIPOS_DA_AGENDA).includes(a.type ?? '')) return { tipo: 'ignorar', porque: `tipo ${a.type ?? '?'} não é da agenda de análises` };
+  const titulo = lerTitulo(a.title);
+  if (!titulo) return { tipo: 'ignorar', porque: 'título não começa com "Atendimento"' };
+  if (a.completed) return { tipo: 'ignorar', porque: 'já concluída' };
+  if (a.archived_at) return { tipo: 'ignorar', porque: 'arquivada' };
+  if (a.all_day) return { tipo: 'ignorar', porque: 'dia inteiro' };
+  const inicio = a.start ? new Date(a.start) : null;
+  if (!inicio || Number.isNaN(inicio.getTime())) return { tipo: 'ignorar', porque: 'sem data de início' };
+  if (inicio.getTime() <= agora.getTime()) return { tipo: 'ignorar', porque: 'já passou' };
+  const mexida = Math.max(Date.parse(a.updated_at ?? '') || 0, Date.parse(a.created_at ?? '') || 0);
+  const corte = agora.getTime() - (opc.janelaHoras ?? 72) * 3600_000;
+  if (mexida < corte) return { tipo: 'ignorar', porque: 'criada e alterada antes da janela' };
+
+  const tel = lerTelefone(a.description);
+  const mod = lerModalidade(a.description);
+  // o título pode dizer a modalidade; título e descrição que dizem coisas diferentes = ambíguo
+  const modalidade = mod.modalidade ?? titulo.modalidade;
+  const conflito = titulo.modalidade !== null && mod.modalidade !== null && titulo.modalidade !== mod.modalidade;
+  const recusaDeModalidade: MotivoDeRecusa | null = conflito ? 'modalidade-ambigua' : modalidade ? null : mod.recusa;
+  const recusas = [tel.recusa, recusaDeModalidade].filter((r): r is MotivoDeRecusa => r !== null);
+  return {
+    tipo: 'analise',
+    analise: {
+      id: a.id,
+      inicio,
+      epoch: Math.floor(inicio.getTime() / 1000),
+      nome: titulo.nome,
+      doutor: titulo.doutor,
+      telefone: tel.telefone,
+      chave: tel.telefone ? chaveDaPessoa(tel.telefone) : null,
+      modalidade: conflito ? null : modalidade,
+      recusas,
+    },
+  };
+}
+
+// ── data, hora e janela ──────────────────────────────────────────────────────────────────────────────────────────────
+
+function partes(d: Date, fuso: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const p of new Intl.DateTimeFormat('pt-BR', { timeZone: fuso, day: '2-digit', month: '2-digit', weekday: 'long', hour: 'numeric', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d)) {
+    if (p.type !== 'literal') out[p.type] = p.value;
+  }
+  return out;
+}
+
+/** `{{1}}` "05/12 (sexta-feira)" e `{{2}}` "10h00", no fuso da unidade. */
+export function dataEHora(d: Date, fuso: string): { data: string; hora: string } {
+  const p = partes(d, fuso);
+  return { data: `${p.day}/${p.month} (${p.weekday})`, hora: `${Number(p.hour)}h${p.minute}` };
+}
+
+/** Só 8h às 20h (exclusive) no fuso da unidade: fora disso espera a próxima rodada. */
+export function dentroDaJanelaDeEnvio(agora: Date, fuso: string, de = 8, ate = 20): boolean {
+  const h = Number(partes(agora, fuso).hour);
+  return h >= de && h < ate;
+}
+
+/** `{{3}}` */
+export function textoDoAtendimento(m: Modalidade, cfg: Pick<ConfigDaUnidade, 'enderecoPresencial'>): string {
+  return m === 'presencial' ? `Presencial — ${cfg.enderecoPresencial}` : TEXTO_ONLINE;
+}
+
+/** As 3 variáveis do modelo, na ordem. */
+export function variaveisDoModelo(a: Pick<AnaliseLida, 'inicio' | 'modalidade'>, cfg: ConfigDaUnidade): string[] {
+  if (!a.modalidade) throw new Error('variaveisDoModelo: sem modalidade');
+  const { data, hora } = dataEHora(a.inicio, cfg.fuso);
+  return [data, hora, textoDoAtendimento(a.modalidade, cfg)];
+}
+
+// ── etapa do cartão ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+const GANHO = 142;
+const PERDIDO = 143;
+
+/**
+ * O cartão está ANTES da etapa de análise agendada? Só então move. Nunca volta quem já está na etapa ou depois dela
+ * (Compareceu, Contrato assinado), nem quem está em ganho/perdido. Etapa que não consta no funil = não move.
+ */
+export function etapaPodeAvancar(statusDoCartao: number, statuses: ReadonlyArray<{ id: number; sort?: number }>, alvo: number): boolean {
+  if (statusDoCartao === GANHO || statusDoCartao === PERDIDO || statusDoCartao === alvo) return false;
+  const ordem = statuses.filter((s) => s.id !== GANHO && s.id !== PERDIDO).sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
+  const i = ordem.findIndex((s) => s.id === statusDoCartao);
+  const j = ordem.findIndex((s) => s.id === alvo);
+  return i >= 0 && j >= 0 && i < j;
+}
+
+/** O cartão já está DEPOIS da etapa de análise (Compareceu, Contrato assinado…)? Quem já foi atendido não recebe «parabéns pelo primeiro passo». */
+export function etapaJaPassou(statusDoCartao: number, statuses: ReadonlyArray<{ id: number; sort?: number }>, alvo: number): boolean {
+  const ordem = statuses.filter((s) => s.id !== GANHO && s.id !== PERDIDO).sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
+  const i = ordem.findIndex((s) => s.id === statusDoCartao);
+  const j = ordem.findIndex((s) => s.id === alvo);
+  return i >= 0 && j >= 0 && i > j;
+}
+
+// ── textos ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const rotuloModalidade = (m: Modalidade | null): string => (m === 'presencial' ? 'presencial' : m === 'online' ? 'remoto' : 'modalidade não informada');
+
+/** "24/11 (terça-feira) 14h00" */
+export const quando = (a: Pick<AnaliseLida, 'inicio'>, cfg: Pick<ConfigDaUnidade, 'fuso'>): string => {
+  const { data, hora } = dataEHora(a.inicio, cfg.fuso);
+  return `${data} ${hora}`;
+};
+
+/** A nota do cartão quando a confirmação saiu. É o "sinalizar": o que sai pela API não aparece no chat do Kommo. */
+export function notaEnviada(a: AnaliseLida, cfg: ConfigDaUnidade, extra: { remarcada?: boolean; movido?: boolean; cartoes?: number } = {}): string {
+  const base = `${extra.remarcada ? '🔁 Análise REMARCADA' : '📅 Análise agendada'} (Tramitação #${a.id}): ${quando(a, cfg)}, ${rotuloModalidade(a.modalidade)}, ${a.doutor ?? 'sem Dr/Dra no título'}. Confirmação enviada pelo WhatsApp.`;
+  const partes = [base];
+  if (extra.movido) partes.push('Cartão movido para «4 - Análise agendada».');
+  if (extra.cartoes && extra.cartoes > 1) partes.push(`Atenção: este telefone tem ${extra.cartoes} cartões abertos no Comercial; usei o mais recente.`);
+  return partes.join(' ');
+}
+
+/** A nota do cartão quando a confirmação NÃO saiu e a equipe precisa agir. */
+export function notaNaoEnviada(a: AnaliseLida, cfg: ConfigDaUnidade, motivos: string[]): string {
+  return `⚠️ Análise marcada na agenda (Tramitação #${a.id}): ${quando(a, cfg)}. NÃO enviei a confirmação ao cliente: ${motivos.join('; ')}. Se faltar dado, complete a descrição da atividade no Tramitação (uma linha "remoto" ou "presencial" e uma linha "contato (DDD) número") que eu tento de novo; senão, avise o cliente à mão.`;
+}
+
+/** WhatsApp quebra com *, _ e ~ no meio do nome. */
+const limpoParaZap = (s: string): string => s.replace(/[*_~`]/g, '').replace(/\s+/g, ' ').trim();
+
+export type DesfechoDoAviso = { enviada: true } | { enviada: false; motivos: string[] };
+
+/**
+ * O aviso do GRUPO da equipe, uma mensagem por análise. Sai também quando a confirmação NÃO saiu: é aí que a equipe precisa agir.
+ * Sem telefone do cliente, sem CPF, sem nada clínico: só o que a agenda já mostra.
+ */
+export function avisoDoGrupo(a: AnaliseLida, cfg: Pick<ConfigDaUnidade, 'fuso'>, d: DesfechoDoAviso, remarcada = false): string {
+  const { data, hora } = dataEHora(a.inicio, cfg.fuso);
+  const modo = a.modalidade === 'presencial' ? 'Presencial' : a.modalidade === 'online' ? 'Online' : 'Modalidade não informada';
+  const linha1 = [`📅 *${remarcada ? 'Análise remarcada' : 'Análise agendada'}* — ${limpoParaZap(a.nome) || 'sem nome'}`, `${data} às ${hora}`, modo, ...(a.doutor ? [a.doutor] : [])].join(' · ');
+  const linha2 = d.enviada ? '✅ Confirmação enviada ao cliente pelo WhatsApp' : `⚠️ Confirmação NÃO enviada: ${d.motivos.join('; ')}`;
+  return `${linha1}\n${linha2}`;
+}
