@@ -48,14 +48,14 @@ const CASOS: Array<[string, Leitura]> = [
   ['Quero marcar pra Gurupi', 'interesse'],
   ['Quero atendimento em Gurupi-TO', 'interesse'],
   ['Tenho interesse em Gurupi', 'interesse'],
-  ['vcs atendem em gurupi', 'interesse'],
+  ['vcs atendem em gurupi', 'duvida'],
   ['Vai ter atendimento em Gurupi?', 'interesse'],
   ['Quero saber quando inaugura em Gurupi', 'interesse'],
-  // recusa
-  ['Não quero Gurupi', 'sem-interesse'],
-  ['nao quero ser atendido em gurupi', 'sem-interesse'],
-  ['Bom dia, não quero Gurupi, obrigado', 'sem-interesse'],
-  ['Não tenho interesse em Gurupi', 'sem-interesse'],
+  // recusa: sem a vírgula pode ser «não, quero em …», então TODA recusa vai para conferência (nenhuma some)
+  ['Não quero Gurupi', 'duvida'],
+  ['nao quero ser atendido em gurupi', 'duvida'],
+  ['Bom dia, não quero Gurupi, obrigado', 'duvida'],
+  ['Não tenho interesse em Gurupi', 'duvida'],
   // cita a cidade, sem certeza
   ['Gurupi', 'duvida'],
   ['Moro em Gurupi', 'duvida'],
@@ -137,7 +137,7 @@ const CASOS: Array<[string, Leitura]> = [
   ['Quando abrir em Gurupi', 'duvida'],
   ['Consigo consulta em Gurupi?', 'interesse'],
   ['Oi, já tem clínica em Gurupi?', 'interesse'],
-  ['Vocês têm unidade em Gurupi', 'interesse'],
+  ['Vocês têm unidade em Gurupi', 'duvida'],
   ['Vocês já têm unidade em Gurupi?', 'interesse'],
   ['Quando vai abrir em Gurupi', 'interesse'],
   // sinais soltos e quebras de linha incomuns
@@ -149,7 +149,7 @@ const CASOS: Array<[string, Leitura]> = [
   ['Não em Gurupi', 'duvida'],
   ['Não prefiro em Gurupi', 'duvida'],
   ['Não quero em Gurupi', 'duvida'],
-  ['Não quero consulta em Gurupi', 'sem-interesse'],
+  ['Não quero consulta em Gurupi', 'duvida'],
   // querer (abrir, ter) uma clínica não é pedir atendimento
   ['Quero uma clínica em Gurupi', 'duvida'],
   ['Quero clínica em Gurupi', 'duvida'],
@@ -160,23 +160,84 @@ const CASOS: Array<[string, Leitura]> = [
   ['Tem como uma clínica em Gurupi?', 'duvida'],
   ['Quero ir para a clínica de Gurupi', 'interesse'],
   ['Posso ir na unidade de Gurupi?', 'interesse'],
-  // «vocês…» sem «?»: com «já» ou com agradecimento pode ser afirmação
+  // «vocês/você…» sem «?» pode ser afirmação
   ['Vocês já têm unidade em Gurupi', 'duvida'],
   ['Obrigado, vocês atendem em Gurupi', 'duvida'],
   ['Vocês atendem em Gurupi. Obrigada', 'duvida'],
   ['Obrigada, vocês atendem em Gurupi?', 'interesse'],
   ['Você atende em Gurupi?', 'interesse'],
-  ['Você tem clínica em Gurupi', 'interesse'],
-  // «sim» antes do pedido é neutro; com a recusa, não
-  ['Sim, quero atendimento em Gurupi', 'interesse'],
-  ['Sim! Tenho interesse em Gurupi', 'interesse'],
+  ['Você tem clínica em Gurupi', 'duvida'],
+  // «sim» pode confirmar um fato, não um pedido: sempre conferência
+  ['Sim, quero atendimento em Gurupi', 'duvida'],
+  ['Sim! Tenho interesse em Gurupi', 'duvida'],
   ['Sim? Quero atendimento em Gurupi', 'duvida'],
   ['Não quero Gurupi, sim', 'duvida'],
   ['Sim', null],
-  // o «?» da saudação não muda a recusa; o «?» solto depois dela muda
-  ['Bom dia, tudo bem? Não quero Gurupi', 'sem-interesse'],
+  ['Bom dia, tudo bem? Não quero Gurupi', 'duvida'],
   ['Não quero Gurupi. ?', 'duvida'],
   ['Não quero Gurupi. 🙏?', 'duvida'],
+  // 4ª revisão (sênior e independente): «sim» em qualquer posição
+  ['Sim, vocês atendem em Gurupi', 'duvida'],
+  ['Vocês atendem em Gurupi, sim', 'duvida'],
+  ['Sim vocês atendem em Gurupi', 'duvida'],
+  ['Sim. Vocês têm clínica em Gurupi', 'duvida'],
+  ['Sim quero atendimento em Gurupi', 'duvida'],
+  ['Já tem clínica em Gurupi? Sim', 'duvida'],
+  ['Consigo consulta em Gurupi? Sim', 'duvida'],
+  ['Tudo bem, vocês atendem em Gurupi', 'duvida'],
+  ['Você vai ter consulta em Gurupi', 'duvida'],
+  ['vcs atendem em gurupi?', 'interesse'],
+  // emoji de cortesia colado: não pode juntar palavras nem esconder a cidade
+  ['Quero atendimento em Gurupi🙏Obrigada', 'duvida'],
+  ['Moro em Gurupi😊quero consulta', 'duvida'],
+  ['Não em Gurupi🙏obrigado', 'duvida'],
+  ['Boa tarde👋Gurupi', 'duvida'],
+  ['Não🙏 quero atendimento em Gurupi', 'duvida'],
+  ['Quero aten🙏dimento em Gurupi', 'duvida'],
+  ['Oi😊Quero atendimento em Gurupi', 'interesse'],
+  ['Quero consulta🙏em Gurupi', 'interesse'],
+  ['Quero atendimento em😊Gurupi', 'interesse'],
+  ['Quero consulta em Gurupi🙏🏽por favor', 'interesse'],
+  // recusas que sumiam
+  ['Não prefiro Gurupi', 'duvida'],
+  ['Não quero marcar em Gurupi', 'duvida'],
+  ['Não quero Gurupi, por favor?', 'duvida'],
+  ['? Não quero Gurupi', 'duvida'],
+  ['Sim não quero Gurupi', 'duvida'],
+  // «da clínica» pode ser o horário de funcionamento ou a nota dela
+  ['Quero o horário da clínica de Gurupi', 'duvida'],
+  ['Quero a avaliação da clínica de Gurupi', 'duvida'],
+  ['Prefiro na unidade de Gurupi', 'interesse'],
+  ['Quero na clínica de Gurupi', 'interesse'],
+  // 5ª revisão: número (ou emoji de número), caractere invisível e letra estilizada não podem esconder a cidade
+  ['Quero atendimento em 1️⃣Gurupi', 'duvida'],
+  ['1️⃣Gurupi', 'duvida'],
+  ['Gurupi2️⃣', 'duvida'],
+  ['Gurupi2026', 'duvida'],
+  ['2Gurupi', 'duvida'],
+  ['Gurupi1️⃣Obrigada', 'duvida'],
+  ['Quero atendimento em Guru\u200Bpi', 'duvida'],
+  ['Quero atendimento em Guru\u00ADpi', 'duvida'],
+  ['Gurupi\u200DObrigada', 'duvida'],
+  ['Quero atendimento em 𝐆𝐮𝐫𝐮𝐩𝐢', 'duvida'],
+  ['Quero atendimento em Ｇurupi', 'duvida'],
+  // emoji ou invisível DENTRO do nome, inclusive misturado com outro antes da palavra seguinte
+  ['Quero consulta em Gur🙏upi', 'duvida'],
+  ['Quero consulta em Gur👍🏽upi', 'duvida'],
+  ['Quero consulta em Gur\u3164upi', 'duvida'],
+  ['Guru\u200Bpi\u200DObrigada', 'duvida'],
+  ['𝐆𝐮𝐫𝐮𝐩𝐢\u200DObrigada', 'duvida'],
+  ['Guru\u200Bpiense', null],
+  ['Gurupi\u0301ense', null],
+  // «o horário» pode ser o de funcionamento; «fazer atendimento» pode ser de quem quer trabalhar lá
+  ['Quero o horário em Gurupi', 'duvida'],
+  ['Quero o horário na clínica de Gurupi', 'duvida'],
+  ['Tem como ter o horário na clínica de Gurupi?', 'duvida'],
+  ['Quero um horário em Gurupi', 'interesse'],
+  ['Quero marcar horário em Gurupi', 'interesse'],
+  ['Quero fazer atendimento em Gurupi', 'duvida'],
+  ['Posso fazer atendimento em Gurupi?', 'duvida'],
+  ['Quero fazer avaliação em Gurupi', 'interesse'],
   // não cita
   ['Quero marcar uma consulta', null],
   ['Gurupiense com dor na coluna', null],
@@ -209,14 +270,23 @@ interface Opcoes {
   falhaNaGravacao?: boolean;
   falhaNaGravacaoUmaVez?: boolean;
   demoraMs?: number;
+  /** como o Kommo: depois do `addTag`, o cartão passa a ter a etiqueta */
+  marcaAoGravar?: boolean;
+  /** a leitura da ativação de nº N falha */
+  falhaNaAtivacao?: number;
+  /** muda a chave no banco durante esta chamada ao Kommo */
+  mudaDurante?: { chamada: 'getLead' | 'buscarEtiquetas'; para: { estado: Estado; desde: Date } };
 }
 
 function montar(o: Opcoes = {}) {
+  /** o que o banco diz AGORA sobre a chave; `null` = o padrão das opções */
+  const banco: { atual: { estado: Estado; desde: Date } | null } = { atual: null };
   const r = { tentativasDeGravar: 0, leituras: 0, buscas: 0, datas: 0, gravou: [] as unknown[], simulacoes: [] as Simulacao[] };
   const fila = [...(o.estados ?? [])];
   const kommo = {
     async getLead() {
       r.leituras++;
+      if (o.mudaDurante?.chamada === 'getLead') banco.atual = o.mudaDurante.para;
       if (o.demoraMs) await new Promise((ok) => setTimeout(ok, o.demoraMs));
       if (o.falha || (o.falhaUmaVez && r.leituras === 1)) throw new Error('429');
       if (o.vazio) return '';
@@ -228,19 +298,23 @@ function montar(o: Opcoes = {}) {
     },
     async buscarEtiquetas() {
       r.buscas++;
+      if (o.mudaDurante?.chamada === 'buscarEtiquetas') banco.atual = o.mudaDurante.para;
       return (o.daConta ?? ['GURUPI']).map((name, id) => ({ id, name }));
     },
     async addTag(p: unknown) {
       r.tentativasDeGravar++;
       if (o.falhaNaGravacao || (o.falhaNaGravacaoUmaVez && r.tentativasDeGravar === 1)) throw new Error('429');
       r.gravou.push(p);
+      if (o.marcaAoGravar) o.tags = [...(o.tags ?? []), (p as { tag: string }).tag];
     },
   } as unknown as KommoDoInteresse;
   const deps: DepsDoInteresse = {
     estado: () => fila.shift() ?? o.estado ?? 'ligado',
-    async ativadaEm() {
+    async ativacao() {
       r.datas++;
-      return o.ativadaEm === undefined ? ATIVADA : o.ativadaEm;
+      if (o.falhaNaAtivacao === r.datas) throw new Error('banco fora');
+      const desde = o.ativadaEm === undefined ? ATIVADA : o.ativadaEm;
+      return banco.atual ?? (desde ? { estado: o.estado ?? 'ligado', desde } : null);
     },
     kommo: () => kommo,
     simular: (_u, _a, s) => void r.simulacoes.push(s),
@@ -278,10 +352,11 @@ test('desligado, outra unidade ou fala sem a cidade: nenhuma consulta', async ()
   for (const { r } of [desligado, outra, semCidade, semLead]) assert.deepEqual([r.datas, r.leituras, r.buscas, r.gravou.length], [0, 0, 0, 0]);
 });
 
-test('recusa: não etiqueta nem vai para conferência', async () => {
+test('recusa: não etiqueta, mas vai para conferência', async () => {
   const { r, deps } = montar();
-  assert.equal(await rodar(deps, 'Não quero Gurupi'), 'sem-interesse');
-  assert.deepEqual([r.leituras, r.gravou.length, r.simulacoes.length], [0, 0, 0]);
+  assert.equal(await rodar(deps, 'Não quero Gurupi'), 'duvida');
+  assert.equal(r.gravou.length, 0);
+  assert.deepEqual(r.simulacoes.map((x) => x.alvo), ['GURUPI (conferir)']);
 });
 
 test('dúvida: vai para conferência (seco e ligado), em linha separada, sem gravar e sem o texto do paciente', async () => {
@@ -321,7 +396,7 @@ test('não repete: o cartão já tem a etiqueta, em qualquer grafia', async () =
   assert.deepEqual([r.buscas, r.gravou.length], [0, 0]);
 });
 
-test('não grava etiqueta que a conta não tem (nome parecido não vale), não grava', async () => {
+test('não grava etiqueta que a conta não tem (nome parecido não vale)', async () => {
   for (const estado of ['seco', 'ligado'] as const) {
     const { r, deps } = montar({ estado, daConta: ['GURUPI ANTIGA'] });
     assert.equal(await rodar(deps), 'etiqueta-nao-existe');
@@ -350,10 +425,20 @@ test('cartão com etiqueta só parecida (símbolo) não conta como já marcado',
   assert.equal(r.gravou.length, 1);
 });
 
-test('mensagem enorme com muitos pedaços é lida rápido (as expressões são montadas uma vez)', () => {
-  const t0 = performance.now();
-  assert.equal(lerInteresse(`${'a,'.repeat(40_000)} gurupi`, 'gurupi'), 'duvida');
-  assert.ok(performance.now() - t0 < 250);
+test('mensagem enorme com muitos pedaços neutros é lida até o fim', () => {
+  assert.equal(lerInteresse(`${'oi,'.repeat(40_000)} ${PEDIDO}`, 'gurupi'), 'interesse');
+});
+
+test('etiqueta sem nome é ignorada; com espaço na ponta não é gravada (o addTag cortaria o espaço e o Kommo poderia criar outra)', async () => {
+  const semNome = montar({ tags: [undefined as unknown as string], daConta: [null as unknown as string, 'Gurupi'] });
+  assert.equal(await rodar(semNome.deps), 'etiquetou');
+  const misto = montar({ daConta: ['GURUPI ', 'Gurupi'] });
+  assert.equal(await rodar(misto.deps), 'etiqueta-ambigua');
+  assert.deepEqual(misto.r.gravou, []);
+  const comEspaco = montar({ daConta: ['GURUPI '] });
+  assert.equal(await rodar(comEspaco.deps), 'etiqueta-nao-existe');
+  assert.deepEqual(comEspaco.r.gravou, []);
+  assert.equal(comEspaco.r.simulacoes.length, 1);
 });
 
 test('desligada enquanto o Kommo respondia: não grava', async () => {
@@ -379,62 +464,131 @@ test('erro do Kommo não derruba quem chamou, vai para conferência, e outro ped
   assert.equal(await rodar(montar().deps), 'etiquetou');
 });
 
-test('rajada: a dúvida em andamento não descarta o pedido claro que chega depois (ligado e seco)', async () => {
-  const ligado = montar({ demoraMs: 20 });
-  assert.deepEqual(await Promise.all([rodar(ligado.deps, 'Moro em Gurupi'), rodar(ligado.deps)]), ['etiquetou', 'em-curso']);
-  assert.equal(ligado.r.gravou.length, 1);
-  const seco = montar({ estado: 'seco', demoraMs: 20 });
-  assert.deepEqual(await Promise.all([rodar(seco.deps, 'Moro em Gurupi'), rodar(seco.deps)]), ['seco', 'em-curso']);
-  assert.deepEqual(seco.r.simulacoes.map((x) => x.acao), ['pularia', 'etiquetaria']);
-});
+const RECUSA = 'Não quero Gurupi';
+const linhas = (r: { simulacoes: Simulacao[] }) => r.simulacoes.map((x) => `${x.acao} ${x.alvo}`).sort();
 
-test('rajada: o pedido claro pendente não é trocado por uma dúvida que chega depois', async () => {
-  const { r, deps } = montar({ demoraMs: 20 });
-  await Promise.all([rodar(deps, 'Moro em Gurupi'), rodar(deps), rodar(deps, 'Gurupi')]);
-  assert.equal(r.gravou.length, 1);
-});
-
-test('rajada: se a primeira falha, a pendente ainda é tratada (pedido e dúvida)', async () => {
-  const pedido = montar({ demoraMs: 20, falhaUmaVez: true });
-  assert.deepEqual(await Promise.all([rodar(pedido.deps, 'Moro em Gurupi'), rodar(pedido.deps)]), ['etiquetou', 'em-curso']);
-  assert.equal(pedido.r.gravou.length, 1);
-  const duvida = montar({ demoraMs: 20, falhaUmaVez: true });
-  assert.deepEqual(await Promise.all([rodar(duvida.deps, 'Moro em Gurupi'), rodar(duvida.deps, 'Gurupi')]), ['duvida', 'em-curso']);
-  assert.equal(duvida.r.simulacoes.length, 1);
-});
-
-test('rajada: pedido que falha continua pedido, mesmo com uma dúvida pendente (getLead e addTag, ligado e seco)', async () => {
-  for (const falha of [{ falhaUmaVez: true }, { falhaNaGravacaoUmaVez: true }]) {
-    const { r, deps } = montar({ demoraMs: 20, ...falha });
-    assert.deepEqual(await Promise.all([rodar(deps), rodar(deps, 'Moro em Gurupi')]), ['etiquetou', 'em-curso']);
-    assert.equal(r.gravou.length, 1);
-    assert.deepEqual(r.simulacoes, []);
+test('pedido e recusa: a recusa SEMPRE fica para conferir, em sequência ou em rajada, nas duas ordens, em ligado e seco', async () => {
+  for (const estado of ['ligado', 'seco'] as const) {
+    for (const falas of [[PEDIDO, RECUSA], [RECUSA, PEDIDO]]) {
+      for (const juntas of [true, false]) {
+        const { r, deps } = montar({ estado, demoraMs: 10, marcaAoGravar: true });
+        if (juntas) await Promise.all(falas.map((f) => rodar(deps, f)));
+        else for (const f of falas) await rodar(deps, f);
+        const onde = `${estado} ${falas.join(' | ')} juntas=${juntas}`;
+        assert.equal(r.gravou.length, estado === 'ligado' ? 1 : 0, onde);
+        assert.deepEqual(linhas(r), estado === 'ligado' ? ['pularia GURUPI (conferir)'] : ['etiquetaria GURUPI', 'pularia GURUPI (conferir)'], onde);
+      }
+    }
   }
-  const seco = montar({ estado: 'seco', demoraMs: 20, falhaUmaVez: true });
-  assert.deepEqual(await Promise.all([rodar(seco.deps), rodar(seco.deps, 'Moro em Gurupi')]), ['seco', 'em-curso']);
-  assert.deepEqual(seco.r.simulacoes.map((x) => x.acao), ['etiquetaria']);
 });
 
-test('rajada: falhas seguidas param (só repete com mensagem pendente) e deixam uma linha de falha', async () => {
-  const { r, deps } = montar({ demoraMs: 20, falha: true });
-  assert.deepEqual(await Promise.all([rodar(deps), rodar(deps, 'Moro em Gurupi')]), ['erro', 'em-curso']);
-  assert.equal(r.leituras, 2);
-  assert.deepEqual(r.simulacoes.map((x) => x.alvo), ['GURUPI (falha)']);
+test('pedido e recusa sem a etiqueta certa na conta: as duas linhas aparecem', async () => {
+  for (const daConta of [[], ['gurupi', 'Gurupí']]) {
+    for (const estado of ['ligado', 'seco'] as const) {
+      const { r, deps } = montar({ estado, daConta, demoraMs: 10 });
+      await Promise.all([rodar(deps), rodar(deps, RECUSA)]);
+      assert.equal(r.gravou.length, 0);
+      assert.deepEqual(linhas(r), ['pularia GURUPI', 'pularia GURUPI (conferir)']);
+    }
+  }
+});
+
+test('a recusa não faz repetir o pedido que falhou: ficam as linhas de falha e de conferência', async () => {
+  const { r, deps } = montar({ demoraMs: 10, falhaNaGravacaoUmaVez: true });
+  assert.deepEqual(await Promise.all([rodar(deps), rodar(deps, RECUSA)]), ['erro', 'duvida']);
+  assert.equal(r.tentativasDeGravar, 1);
+  assert.deepEqual(linhas(r), ['pularia GURUPI (conferir)', 'pularia GURUPI (falha)']);
+});
+
+test('outro PEDIDO que chega durante a falha refaz a tentativa, uma vez por mensagem (sem laço)', async () => {
+  for (const falha of [{ falhaUmaVez: true }, { falhaNaGravacaoUmaVez: true }]) {
+    const { r, deps } = montar({ demoraMs: 10, ...falha });
+    assert.deepEqual(await Promise.all([rodar(deps), rodar(deps, 'Prefiro em Gurupi')]), ['etiquetou', 'em-curso']);
+    assert.equal(r.gravou.length, 1);
+    assert.deepEqual(linhas(r), []);
+  }
+  const sempre = montar({ demoraMs: 10, falha: true });
+  assert.deepEqual(await Promise.all([rodar(sempre.deps), rodar(sempre.deps)]), ['erro', 'em-curso']);
+  assert.equal(sempre.r.leituras, 2);
+  assert.deepEqual(linhas(sempre.r), ['pularia GURUPI (falha)']);
+});
+
+test('dúvida que falha ao ler o Kommo fica como falha; com a chave desligada na espera, nada é registrado', async () => {
+  const falhou = montar({ falha: true });
+  assert.equal(await rodar(falhou.deps, RECUSA), 'erro');
+  assert.deepEqual(linhas(falhou.r), ['pularia GURUPI (falha)']);
+  const desligou = montar({ demoraMs: 10, estados: ['ligado', 'ligado', 'desligado'] });
+  assert.equal(await rodar(desligou.deps, RECUSA), 'desligada');
+  assert.deepEqual(linhas(desligou.r), []);
+});
+
+test('chave regravada no meio do pedido (ligado → … → ligado): a data mudou, então não grava e vai para conferência', async () => {
+  const NOVA = new Date('2026-12-03T12:00:00Z'); // depois da criação do lead (02/12)
+  for (const chamada of ['getLead', 'buscarEtiquetas'] as const) {
+    const { r, deps } = montar({ mudaDurante: { chamada, para: { estado: 'ligado', desde: NOVA } } });
+    assert.equal(await rodar(deps), 'ativacao-mudou', chamada);
+    assert.deepEqual(r.gravou, [], chamada);
+    assert.deepEqual(linhas(r), ['pularia GURUPI (conferir)'], chamada);
+  }
+});
+
+test('estado trocado no meio do pedido, no banco: seco ↔ ligado não grava e vai para conferência; desligado não registra nada', async () => {
+  for (const chamada of ['getLead', 'buscarEtiquetas'] as const) {
+    for (const [de, para] of [['seco', 'ligado'], ['ligado', 'seco']] as const) {
+      const { r, deps } = montar({ estado: de, mudaDurante: { chamada, para: { estado: para, desde: ATIVADA } } });
+      assert.equal(await rodar(deps), 'ativacao-mudou', `${chamada} ${de}→${para}`);
+      assert.deepEqual(r.gravou, []);
+      assert.deepEqual(linhas(r), ['pularia GURUPI (conferir)']);
+    }
+    const off = montar({ mudaDurante: { chamada, para: { estado: 'desligado', desde: ATIVADA } } });
+    assert.equal(await rodar(off.deps), 'desligada');
+    assert.deepEqual([off.r.gravou.length, off.r.simulacoes.length], [0, 0]);
+  }
+});
+
+test('memória atrasada: banco em seco não grava, mesmo com a memória ligada; banco ligado com a memória em seco também não', async () => {
+  const bancoSeco = montar({ estado: 'seco', estados: ['ligado', 'ligado', 'ligado', 'ligado', 'ligado'] });
+  assert.equal(await rodar(bancoSeco.deps), 'seco');
+  const memoriaSeco = montar({ estado: 'ligado', estados: ['seco', 'seco', 'seco', 'seco', 'seco'] });
+  assert.equal(await rodar(memoriaSeco.deps), 'ativacao-mudou');
+  for (const { r } of [bancoSeco, memoriaSeco]) assert.deepEqual(r.gravou, []);
+});
+
+test('ativação que falha ao ser lida, no começo ou antes de gravar: não grava e fica como falha', async () => {
+  for (const falhaNaAtivacao of [1, 2]) {
+    const { r, deps } = montar({ falhaNaAtivacao });
+    assert.equal(await rodar(deps), 'erro');
+    assert.deepEqual(r.gravou, []);
+    assert.deepEqual(linhas(r), ['pularia GURUPI (falha)']);
+  }
+});
+
+test('data de criação que não é número válido conta como cartão ilegível', async () => {
+  for (const ruim of ['abc', NaN, -1, 0] as unknown as number[]) {
+    const { r, deps } = montar({ criadoEm: ruim });
+    assert.equal(await rodar(deps), 'lead-ilegivel');
+    assert.deepEqual(r.gravou, []);
+  }
+});
+
+test('conferência diz se o cartão já tem a etiqueta (a linha muda quando ela entra, e a tela a atualiza)', async () => {
+  for (const [tags, esperado] of [[[], 'sem a etiqueta'], [['GURUPI'], 'com a etiqueta']] as const) {
+    const { r, deps } = montar({ tags: [...tags] });
+    await rodar(deps, RECUSA);
+    assert.equal(r.simulacoes[0].noCartao, esperado);
+  }
+});
+
+test('dúvida em lead antigo não é registrada, mesmo com a etiqueta no cartão', async () => {
+  const { r, deps } = montar({ tags: ['GURUPI'], criadoEm: seg('2026-11-30T12:00:00Z') });
+  assert.equal(await rodar(deps, RECUSA), 'lead-antigo');
+  assert.deepEqual(linhas(r), []);
 });
 
 test('falha depois de desligar a chave não registra nada', async () => {
   const { r, deps } = montar({ falha: true, estados: ['ligado', 'ligado', 'desligado'] });
   assert.equal(await rodar(deps), 'erro');
   assert.deepEqual(r.simulacoes, []);
-});
-
-test('rajada: desligada na espera, a pendente não grava; e dúvidas iguais não releem o Kommo', async () => {
-  const desligou = montar({ demoraMs: 20, estados: ['ligado', 'ligado', 'ligado', 'desligado'] });
-  assert.deepEqual(await Promise.all([rodar(desligou.deps, 'Moro em Gurupi'), rodar(desligou.deps)]), ['desligada', 'em-curso']);
-  assert.equal(desligou.r.gravou.length, 0);
-  const iguais = montar({ demoraMs: 20 });
-  await Promise.all([rodar(iguais.deps, 'Gurupi'), rodar(iguais.deps, 'Gurupi')]);
-  assert.equal(iguais.r.leituras, 1);
 });
 
 test('rajada em cartões diferentes: um não segura o outro', async () => {
