@@ -715,6 +715,43 @@ test('sênior 3ª rodada: marca de "duplicada" VELHA não cala a atividade — X
   assert.equal(f.envios.length, 3);
 });
 
+test('sênior 4ª rodada: o conflito NÃO expira com a janela de 72 h — X mandou 14h e 17h, X sai da janela, a equipe edita Y às 14h → Y não manda', async () => {
+  const f = falso();
+  const X = ativ({ id: 1, created_at: '2026-11-30T08:00:00.000-03:00', updated_at: '2026-11-30T09:00:00.000-03:00' });
+  await W.tratarAtividades(ctx(), [X], f.deps); // 14h
+  const X17 = ativ({ id: 1, created_at: '2026-11-30T08:00:00.000-03:00', start: '2026-12-02T17:00:00.000-03:00', updated_at: '2026-11-30T10:00:00.000-03:00' });
+  await W.tratarAtividades(ctx(), [X17], f.deps); // remarcada: 17h
+  assert.deepEqual(f.envios.map((e) => e.variaveis[1]), ['14h00', '17h00']);
+  // X passa a ser "velha" (alterada antes da janela), mas continua aberta e futura no Tramitação; Y (14h) é editada agora
+  const X17velha = { ...X17, created_at: '2026-11-20T08:00:00.000-03:00', updated_at: '2026-11-25T10:00:00.000-03:00' };
+  const Y = ativ({ id: 2, created_at: '2026-11-30T10:30:00.000-03:00', updated_at: '2026-11-30T10:30:00.000-03:00' });
+  for (let i = 0; i < 3; i++) await W.tratarAtividades(ctx(), [X17velha, Y], f.deps);
+  assert.deepEqual(f.envios.map((e) => e.variaveis[1]), ['14h00', '17h00'], 'o cliente que recebeu 17h não recebe 14h');
+  assert.equal(f.grupo.filter((g) => /duas análises para o mesmo cliente no Tramitação: confira/.test(g)).length, 1);
+  // e com o mesmo horário (Y também às 17h) não há conflito: Y fica como duplicada, sem envio e sem aviso
+  const g = falso();
+  await W.tratarAtividades(ctx(), [X], g.deps);
+  await W.tratarAtividades(ctx(), [X17], g.deps);
+  const Y17 = ativ({ id: 2, created_at: '2026-11-30T10:30:00.000-03:00', updated_at: '2026-11-30T10:30:00.000-03:00', start: '2026-12-02T17:00:00.000-03:00' });
+  const avisosAntes = g.grupo.length;
+  for (let i = 0; i < 3; i++) await W.tratarAtividades(ctx(), [X17velha, Y17], g.deps);
+  assert.equal(g.envios.length, 2);
+  assert.equal(g.grupo.length, avisosAntes);
+});
+
+test('duplicada que perdeu o telefone (a equipe apagou) sai calada: nada de "NÃO enviada: sem telefone" no grupo', async () => {
+  const f = falso();
+  const X = ativ({ id: 1, created_at: '2026-11-29T08:00:00.000-03:00', updated_at: '2026-11-30T08:30:00.000-03:00' });
+  const Y = ativ({ id: 2, created_at: '2026-11-30T09:00:00.000-03:00', updated_at: '2026-11-30T09:00:00.000-03:00' });
+  await W.tratarAtividades(ctx(), [X], f.deps);
+  await W.tratarAtividades(ctx(), [X, Y], f.deps); // Y duplicada (marca persistente)
+  const avisos = f.grupo.length;
+  const Ysem = { ...Y, description: 'cliente deseja ver a viabilidade de um benefício devido hérnia de disco\nremoto', updated_at: '2026-11-30T10:00:00.000-03:00' };
+  for (let i = 0; i < 2; i++) await W.tratarAtividades(ctx(), [X, Ysem], f.deps);
+  assert.equal(f.grupo.length, avisos);
+  assert.equal(f.envios.length, 1);
+});
+
 test('atividade que JÁ enviou e ainda tem o passo do cartão aberto não é travada por um conflito novo', async () => {
   const f = falso({ falhaMover: true });
   const A = ativ({ id: 1, created_at: '2026-11-29T08:00:00.000-03:00', updated_at: '2026-11-30T09:00:00.000-03:00' });

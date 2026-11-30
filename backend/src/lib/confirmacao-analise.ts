@@ -185,7 +185,7 @@ const NUMERO = /\+?\(?\d[\d\s().\-]{6,}\d/g;
 /** Palavra que diz que o número é de OUTRA pessoa ("63 99274-2179 esposa", "contato do filho", "recado"). */
 const DE_TERCEIRO = /\b(esposa|marido|filh[oa]s?|mae|pai|irma[o]?|sobrinh[oa]|vizinh[oa]|recado|sogr[oa]|neto|neta|tio|tia|cunhad[oa]|namorad[oa]|conjuge|companheir[oa]|empresa|advogad[oa]|patrao|patroa|chefe|trabalho|clinica|escritorio|hospital|inss|posto)\b/;
 /** Palavras antes de "Filho"/"Neto"… que mostram parentesco e não nome próprio ("contato Filho", "do Filho", "recado Neto"). */
-const NAO_E_NOME = new Set(['contato', 'telefone', 'tel', 'cel', 'celular', 'whatsapp', 'zap', 'recado', 'fone', 'ligar', 'ligacao', 'numero', 'obs', 'observacao', 'outro', 'outra', 'falar', 'chamar', 'ver', 'do', 'da', 'de', 'dos', 'das', 'o', 'a', 'e', 'com', 'pelo', 'pela', 'meu', 'minha', 'seu', 'sua', 'para', 'pra', 'nosso', 'nossa']);
+const NAO_E_NOME = new Set(['contato', 'telefone', 'tel', 'cel', 'celular', 'whatsapp', 'zap', 'recado', 'fone', 'ligar', 'ligacao', 'numero', 'obs', 'observacao', 'outro', 'outra', 'falar', 'chamar', 'ver', 'do', 'da', 'de', 'dos', 'das', 'o', 'a', 'e', 'com', 'pelo', 'pela', 'meu', 'minha', 'seu', 'sua', 'para', 'pra', 'nosso', 'nossa', 'pro', 'ao', 'no', 'na', 'teu', 'tua', 'dele', 'dela']);
 /** "João Pereira Filho", "Carlos Neto", "Pedro Sobrinho", "José Júnior": depois de um nome próprio (maiúscula) é SOBRENOME, não parente. */
 function semSobrenomeDeParentesco(linha: string): string {
   return linha.replace(/(\p{Lu}[\p{L}'-]+)(\s+)(Filho|Neto|Sobrinho|Júnior|Junior)\b/gu, (inteiro, antes: string) => (NAO_E_NOME.has(SEM_ACENTO(antes).toLowerCase()) ? inteiro : antes));

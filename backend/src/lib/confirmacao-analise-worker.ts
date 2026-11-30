@@ -415,7 +415,8 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
     if (marcas.has(kMarca(a.epoch, 'duplicada'))) {
       // resolvida (o cliente já recebeu este horário por outra atividade) SÓ enquanto o último horário que o telefone recebeu ainda for este:
       // se depois saiu outro (a outra atividade foi remarcada e depois apagada), a marca está velha e esta atividade volta ao fluxo normal
-      const ultima = a.chave ? ultimaEntrega(await deps.marcas.listar(`tel-${a.chave}`)) : null;
+      if (!a.chave) return; // a equipe tirou o telefone da duplicada: o cliente já tinha recebido este horário por outra atividade — sai calado
+      const ultima = ultimaEntrega(await deps.marcas.listar(`tel-${a.chave}`));
       if (ultima?.epoch === a.epoch) return;
     }
     if (papel === 'duplicada') {
@@ -584,9 +585,14 @@ export async function tratarAtividades(ctx: ContextoDoCiclo, atividades: Readonl
   const rodada: Rodada = { buscas: new Map(), enviados: 0, parar: false };
   const leituras = atividades.map((bruta) => ({ bruta, l: lerAtividade(bruta, agora, { janelaHoras: ctx.janelaHoras }) }));
   // Duas atividades do MESMO telefone: nunca mandar dois horários ao mesmo cliente na mesma rodada. Vale a de `updated_at` mais recente.
+  // O agrupamento olha TODAS as atividades abertas e futuras (sem a janela de 72 h): uma atividade velha que já entregou outro horário ao
+  // cliente continua sendo a dona do horário dele; a janela só decide quem pode ENVIAR (o laço de baixo usa `leituras`, com a janela).
   const papeis = new Map<number, Papel>();
   const porTelefone = new Map<string, AnaliseLida[]>();
-  for (const { l } of leituras) if (l.tipo === 'analise' && l.analise.chave) porTelefone.set(l.analise.chave, [...(porTelefone.get(l.analise.chave) ?? []), l.analise]);
+  for (const bruta of atividades) {
+    const l = lerAtividade(bruta, agora, { janelaHoras: Number.POSITIVE_INFINITY });
+    if (l.tipo === 'analise' && l.analise.chave) porTelefone.set(l.analise.chave, [...(porTelefone.get(l.analise.chave) ?? []), l.analise]);
+  }
   for (const grupo of porTelefone.values()) {
     if (grupo.length < 2) continue;
     grupo.sort((x, y) => y.atualizadaEm - x.atualizadaEm || y.id - x.id);
