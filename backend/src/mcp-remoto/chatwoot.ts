@@ -18,6 +18,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Auditar } from '../franquia-mcp/ferramentas.js';
 import { ErroDeEntrada } from '../franquia-mcp/travas.js';
+import { ocultarSegredos, temValorOculto } from './chatwoot-segredos.js';
 import { executar } from './ferramenta.js';
 import { limitadorDoChatwoot } from '../lib/chatwoot-limite.js';
 
@@ -270,7 +271,7 @@ export async function chamar(
   if (!r.ok) {
     const d = dados as { message?: unknown; error?: unknown; errors?: unknown } | null;
     const msg = d && typeof d === 'object' ? (d.message ?? d.error ?? d.errors ?? d) : d;
-    let txt = JSON.stringify(msg).slice(0, 400).split(conta.token).join('***');
+    let txt = JSON.stringify(ocultarSegredos(msg)).slice(0, 400).split(conta.token).join('***');
     if (o.sessao) txt = txt.split(o.sessao.token).join('***');
     const erro = new Error(`Chatwoot ${r.status} em ${metodo} ${caminho || '(conta)'}: ${txt}`) as Error & { status?: number };
     erro.status = r.status;
@@ -279,17 +280,24 @@ export async function chamar(
   return dados ?? { ok: true };
 }
 
+/** Recusa gravar de volta um valor que a leitura escondeu (apagaria a chave de verdade). */
+function recusarValorOculto(corpo: unknown): void {
+  if (temValorOculto(corpo)) throw new ErroDeEntrada('o pedido tem um valor escondido na leitura: gravá-lo apagaria o valor verdadeiro. Mande só os campos que vão mudar; se o campo fica num grupo com uma credencial (ex.: provider_config), peça ao João');
+}
+
 /** Chamada direta: recusa o que precisa de dois passos, apontando o caminho certo. */
 export function chamarDireto(ctx: ContextoChatwoot, metodo: Metodo, caminho: string, corpo?: Record<string, unknown>, query?: Record<string, string>) {
   const c = caminhoSeguro(caminho);
   const motivo = precisaConfirmar(metodo, c, corpo);
   if (motivo) throw new ErroDeEntrada(`isto ${motivo}: use chatwoot_preparar e, com o ok da pessoa, chatwoot_confirmar`);
+  recusarValorOculto(corpo);
   return chamar(ctx, metodo, c, { corpo, query });
 }
 
 export function preparar(ctx: ContextoChatwoot, usuario: string, a: { metodo: Metodo; caminho: string; corpo?: Record<string, unknown>; query?: Record<string, string> }) {
   const caminho = caminhoSeguro(a.caminho);
   const motivo = precisaConfirmar(a.metodo, caminho, a.corpo) ?? 'confirmação pedida';
+  recusarValorOculto(a.corpo);
   for (const [k, v] of ctx.pendentes) if (ctx.agora() - v.criadoEm > VALIDADE_MS) ctx.pendentes.delete(k);
   let codigo: string;
   do codigo = randomBytes(6).toString('hex').toUpperCase();
@@ -403,10 +411,12 @@ export function registrarFerramentasChatwoot(server: McpServer, ctx: ContextoCha
       // quem perdeu a permissão (ou chegou antes de a lista carregar) e ainda manda `conta: 2` recebe um erro claro — não uma chamada que cai em Parauapebas.
       { title: titulo, description: descricao, inputSchema: z.object(comConta ? { ...schema, conta: contaArg } : schema).strict(), annotations: anot },
       ((a: any) =>
-        executar(id, a, auditar, () => {
+        executar(id, a, auditar, async () => {
           // a permissão é conferida AGORA, não quando a sessão abriu
           const c = contextoDaChamada(ctx, a?.conta, pode());
-          return fn(a, c);
+          // toda resposta passa pela limpeza; os dados de `chamar` ficam como estão, porque o servidor usa os dados inteiros.
+          // O resumo do preparar repete só o que a pessoa mandou: esconde os campos, mas mostra o texto exato que ela vai aprovar
+          return ocultarSegredos(await fn(a, c), id !== 'chatwoot_preparar');
         })) as any,
     );
   const outraConta = (texto: string): string => (comConta ? texto : '');

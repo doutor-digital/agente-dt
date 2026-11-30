@@ -66,7 +66,12 @@ export interface Automacao {
   quandoVazio: 'desligado' | 'todas' | 'seco';
   /** Onde a regra mora, pra quem for ler o código depois. */
   arquivo: string;
+  /** Unidades que o CÓDIGO recusa, mesmo com `*` ou linha gravada: a tela mostra «fora» e o estado vale «desligado». */
+  foraDasUnidades?: readonly string[];
 }
+
+/** Caxias e Petrópolis ficam fora das chaves de faltas (pedido do João, 27/11/2026). */
+export const UNIDADES_FORA_DAS_FALTAS: readonly string[] = ['doutor-hernia-caxias', 'doutor-hernia-petropolis'];
 
 export const AUTOMACOES: readonly Automacao[] = [
   // ── movem cartão ────────────────────────────────────────────────────────────────────────────
@@ -272,6 +277,36 @@ export const AUTOMACOES: readonly Automacao[] = [
     temSeco: true,
     quandoVazio: 'desligado',
     arquivo: 'src/lib/resposta-ao-lembrete.ts',
+  },
+  {
+    id: 'confirmacao-manha',
+    chave: 'CONFIRMACAO_MANHA_SLUGS',
+    nome: 'Confirmação na manhã da consulta',
+    oQueFaz:
+      'No próprio dia da consulta, de 5 h a 1 h 30 antes do horário (e só com a clínica atendendo, 8h–20h), manda UMA mensagem curta ("sua consulta é hoje, às 14:30. Você consegue vir?") com os botões Confirmo / Preciso remarcar. Confirmou: o mesmo tratador da véspera marca CONFIRMADO na franquia e no cartão. Pediu para remarcar: segue a chave «Oferecer 2 horários a quem não vai conseguir ir».',
+    pegadinha:
+      'NASCE DESLIGADA e exige «Só no papel» antes: a tela mostra a mensagem que mandaria e para quem. NUNCA liga em Caxias e Petrópolis (recusado em código, mesmo com `*`). Não pergunta a quem já confirmou (CONFIRMADO na franquia, «confirmo» à véspera ou ao reforço desta consulta, «Agendamento confirmado» da Sofia há menos de 12 h), a quem pediu para remarcar, a quem escreveu que não vem, nem a cartão em etapa de cancelado/perdido/em espera. Não sai onde a véspera é do robô do Kommo (chave «Véspera pelo robô do Kommo» fora de «Desligado»): lá o lembrete do dia já é do robô. ALCANCE: só chega a unidades com a véspera do SERVIDOR (em 30 dias foram 40 perguntas do servidor contra 465 lembretes do robô do Kommo): na maior parte do volume esta chave não muda nada. A varredura é a cada 15 min. Consulta antes das 9h30 não tem margem (a clínica abre às 8h e a pergunta precisa de 1 h 30 de folga) e fica só com a véspera; entre 9h30 e 10h30 a janela é curta (só depois que a clínica abre). Canal: com a janela de 24 h aberta vai texto pelo chat; FECHADA, só sai se a unidade tiver o modelo aprovado da manhã (`pipeline_intents.manha_salesbot_id` — o da véspera diz "amanhã" e NÃO serve); sem modelo, não manda nada e não abre tarefa (tenta de novo na varredura seguinte, enquanto a janela existir). Se o Kommo falhar ao ler o cartão, as etapas ou a conversa, o paciente é pulado nessa varredura (nunca pergunta sem ter conferido). Conversa que não deu para ler conta como janela fechada. No WhatsApp Lite: no máximo 10 mensagens novas por unidade POR HORA (a varredura é de 15 em 15 min, o teto vale para a hora inteira). Marca própria (`confirmacao_d0:<horário>`): uma pergunta por consulta, horário novo é pergunta nova.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/confirmacao-manha.ts',
+    foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
+  },
+  {
+    id: 'remarcar-oferta',
+    chave: 'REMARCAR_OFERTA_SLUGS',
+    nome: 'Oferecer 2 horários a quem não vai conseguir ir',
+    oQueFaz:
+      'Quando o paciente que JÁ tem consulta diz que não vai conseguir, pede para desmarcar ou toca em «Preciso remarcar» (ou responde "2") na pergunta de confirmação, a Sofia responde na hora com 2 horários reais de consultar_horarios, os mais próximos que cabem, em vez de cancelar ou só abrir tarefa. Só remarca se ele escolher; a consulta atual segue de pé até lá. "Não quero mais", "desisti" e afins são respeitados: sem oferta e sem insistência.',
+    pegadinha:
+      'NASCE DESLIGADA e exige «Só no papel» antes. NUNCA liga em Caxias e Petrópolis (recusado em código, mesmo com `*`). São dois efeitos: (1) o prompt da Sofia ganha a regra de oferecer 2 horários antes de qualquer cancelamento — só com a chave LIGADA; (2) o toque em «Preciso remarcar» da pergunta que o SERVIDOR mandou (véspera, reforço, manhã) deixa de ter a resposta pronta e a conversa segue com a Sofia; a tarefa para a equipe continua, com prazo de 1 h, como rede de segurança (se a Sofia estiver calada naquela etapa ou o paciente não escolher, é a tarefa que segura). Em «Só no papel» só o efeito (2) aparece na tela ("responderia com 2 horários") e NADA muda para o paciente; o prompt só muda ligado. NÃO cobre o toque no botão do lembrete do ROBÔ DO KOMMO (Salto, Tatuí, Açailândia: chave «Véspera pelo robô do Kommo»): lá segue a resposta pronta e a tarefa. A oferta depende de consultar_horarios, que confere cada horário com a franquia; agenda indisponível = a Sofia não oferece e diz que a equipe confirma.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/remarcar-oferta.ts',
+    foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
   },
   {
     id: 'confirmar-sessao',
@@ -779,6 +814,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/origem-texto-pronto.ts',
   },
   {
+    id: 'etiqueta-interesse',
+    chave: 'ETIQUETA_INTERESSE_SLUGS',
+    nome: 'Etiqueta de interesse em outra unidade (Porto → GURUPI)',
+    oQueFaz:
+      'Quando um lead novo de Porto Nacional pede por escrito, com clareza, atendimento em Gurupi, põe a etiqueta GURUPI no cartão. Não muda etapa, campo nem outras etiquetas e não manda mensagem.',
+    pegadinha:
+      'Nasce DESLIGADA e só tem regra para a unidade principal de Porto (doutor-hernia-porto): ligar em outra unidade não faz nada, e o lead atendido pela unidade de apoio porto-resgate fica FORA. Não roda se o webhook da unidade estiver no modo widget ou Meta primário. Só o pedido claro ganha a etiqueta: a mensagem inteira precisa ser um pedido conhecido («Quero consulta em Gurupi»), só com saudação, cortesia ou dor em volta. TODO o resto que cite Gurupi vai para conferência na lista «Só no papel» (inclusive com a chave ligada): «moro em Gurupi», recusa («não quero Gurupi»), mensagem com «sim», querer uma clínica lá ou qualquer outra coisa junto. Pergunta que também serve para afirmar («vocês atendem em Gurupi», «já tem clínica em Gurupi», «consigo consulta em Gurupi») só vale com «?» no próprio trecho. A recusa vai para conferência mesmo se o cartão já tiver a etiqueta, mas NÃO tira a etiqueta: leia a conversa toda. Cidade escrita errada, emendada em outra palavra ou com letras decorativas raras («Guripi», «GurupiTO», «ɢᴜʀᴜᴘɪ») não é reconhecida e nem aparece na lista. Cada mensagem é lida sozinha. A leitura é por frases prontas, não por IA: pode errar, por isso confira o «Só no papel» antes de ligar. Se a última tentativa falhar ao ler ou gravar no Kommo, aparece «GURUPI (falha)» (menos se a chave já tiver sido desligada): confira também. A lista apaga o que fica 30 dias sem atualização: confira antes disso; e veja primeiro se o cartão já tem a etiqueta (a dúvida ou falha antiga não sai da lista quando a etiqueta entra depois). A etiqueta GURUPI precisa JÁ existir no Kommo: se não existir, ou se houver mais de uma parecida e nenhuma igual, nada é gravado e o caso aparece na lista. Se alguém apagar ou renomear a etiqueta bem na hora da gravação, o Kommo ainda pode recriá-la: não mexa nela com a chave ligada. Só vale para lead criado depois da última gravação deste estado na tela; passar de «Só no papel» para «Ligado» recomeça desse momento, e quem chegou antes não é etiquetado. Se a chave mudar durante a análise de um pedido e continuar ativa, ele vai para conferência, sem etiqueta; trocar a chave durante a gravação (que pode esperar cerca de 1 minuto, ou mais, pelo Kommo) ainda pode marcar esse pedido. Por isso, não regrave nem alterne a chave com mensagens chegando ou durante um deploy. Para parar por segurança, desligue na hora e só religue depois que as análises em andamento terminarem. Ligada só pela variável de ambiente, sem passar pela tela, não faz nada. Não lê áudio nem imagem. A etiqueta NÃO segura prazos nem réguas: o cartão ainda pode ir para PERDIDO. Se houver um robô do Kommo amarrado a essa etiqueta, ele pode disparar: confira antes de ligar.',
+    risco: 'escreve-campo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/etiqueta-interesse.ts',
+  },
+  {
     id: 'carimbo-etapa',
     chave: 'CARIMBO_ETAPA_SLUGS',
     nome: 'Carimbo de início e fim do tratamento',
@@ -929,6 +978,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     temSeco: true,
     quandoVazio: 'desligado',
     arquivo: 'src/lib/perdido-reabre.ts',
+  },
+  {
+    id: 'audio-protegido',
+    chave: 'AUDIO_PROTEGIDO_SLUGS',
+    nome: 'Resposta em áudio no escritório de advocacia',
+    oQueFaz:
+      'Só na Magalhães: quando o cliente manda áudio, a IA pode responder em áudio com a voz própria do escritório. Só vira áudio o acolhimento e a pergunta simples de uma lista liberada; todo o resto vai em texto. Nas outras unidades esta chave não faz nada.',
+    pegadinha:
+      'Para sair áudio de verdade também é preciso: a caixinha "Responder em áudio" da unidade marcada, a voz em AUDIO_VOZ_POR_UNIDADE e o telefone em AUDIO_NUMEROS_DE_TESTE (slug=telefone,telefone; sem entrada ou com * = ninguém). As listas ficam no servidor, e mudar exige reiniciar. Em "só no papel" registra se a resposta viraria áudio, manda texto e não gera voz. Se a entrega do áudio não for confirmada, o texto também é enviado, e o cliente pode receber os dois.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/audio-protegido.ts',
   },
   {
     id: 'ia-so-numeros-de-teste',
@@ -1100,6 +1163,32 @@ export const AUTOMACOES: readonly Automacao[] = [
     temSeco: false,
     quandoVazio: 'desligado',
     arquivo: 'src/agent/conversa-direta.ts',
+  },
+  {
+    id: 'pergunta-ja-respondida',
+    chave: 'PERGUNTA_JA_RESPONDIDA_SLUGS',
+    nome: 'Sofia não pergunta de novo o que o paciente já respondeu',
+    oQueFaz:
+      'Se o paciente já disse há quanto tempo dói, em que cidade mora ou como a dor atrapalha a rotina (na conversa ou no cartão), a Sofia não pergunta isso de novo: o prompt ganha um aviso com o que ele disse, a lista «o que falta para agendar» tira o item, e, se a resposta do modelo repetir a pergunta mesmo assim, ela é refeita UMA vez sem ela. Antes só o pedido de nome tinha essa trava (relatório de 27/11/2026: 2 a 3 repetições na mesma conversa).',
+    pegadinha:
+      'NASCE DESLIGADA: ligue uma unidade por vez (piloto sugerido: Araguaína e Imperatriz) e confira nas execuções os passos «🔁 Perguntou de novo o que ele já respondeu». Só conta resposta com evidência (frase do paciente ou fato do cartão); na dúvida a Sofia ainda pergunta. Cidade dita como «moro em casa», «no centro» ou «não moro aqui» não conta. (A regra da lista «o que falta para agendar» de que «localização» do cartão é onde dói, e não a cidade, NÃO depende desta chave: vale na rede toda.) A refeita custa uma chamada a mais do modelo, só no turno em que a repetição aconteceu. Não mexe em preço, sinal, confirmação de consulta nem na régua. Não tem «só no papel».',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/pergunta-respondida.ts',
+  },
+  {
+    id: 'midia-nao-lida-pede-escrever',
+    chave: 'MIDIA_NAO_LIDA_PEDE_ESCREVER_SLUGS',
+    nome: 'Áudio, foto ou arquivo que a Sofia não leu: ela pede para escrever',
+    oQueFaz:
+      'Quando o paciente manda só um áudio, foto ou arquivo e o servidor não conseguiu lê-lo, a Sofia responde na hora, com gentileza, que não conseguiu abrir e pede para ele escrever («Não consegui abrir seu áudio aqui 🙏 Pode me escrever o que você queria falar?»); se já havia horários na mesa, repete 2 deles na mesma mensagem. Só troca a resposta do modelo quando ela não diz isso (silêncio, despedida ou resposta como se tivesse ouvido). Antes a conversa podia morrer ali (relatório de 27/11/2026).',
+    pegadinha:
+      'NASCE DESLIGADA: ligue uma unidade por vez (piloto sugerido: Araguaína e Imperatriz) e confira nas execuções o passo «📎 Mídia que ninguém leu». Não age quando o turno já passou a conversa para a equipe (áudio não ouvido 2x, unidade que não ouve áudio) nem quando o paciente escreveu algo junto da mídia. No WhatsApp Lite só vale para ÁUDIO que a rota oficial já lista e ninguém transcreveu (foto, figurinha e reação seguem como antes); lá, falha nossa (saldo/chave), unidade que não ouve áudio ou a 2ª falha seguida (cada áudio conta uma vez, pelo id) NÃO pedem para escrever: o recado ao modelo manda passar para a equipe (pausar_ia) e abre a tarefa «ouvir o áudio»; só a 1ª falha passageira pede para escrever. Um áudio do turno transcrito zera a contagem (só com a chave ligada). Não repete a mesma frase duas vezes seguidas; se o paciente mandar outra foto/arquivo logo depois, a resposta do modelo sai sem conferência (só o áudio tem a passagem para a equipe). Se a mídia for lida depois (o Lite carrega o arquivo tarde), o turno seguinte já a recebe transcrita e a Sofia responde ao conteúdo, sem pedir de novo. Não tem «só no papel».',
+    risco: 'manda-mensagem',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/midia-nao-lida.ts',
   },
   {
     id: 'cache-agenda',
