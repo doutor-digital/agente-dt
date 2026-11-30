@@ -980,6 +980,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/perdido-reabre.ts',
   },
   {
+    id: 'audio-protegido',
+    chave: 'AUDIO_PROTEGIDO_SLUGS',
+    nome: 'Resposta em áudio no escritório de advocacia',
+    oQueFaz:
+      'Só na Magalhães: quando o cliente manda áudio, a IA pode responder em áudio com a voz própria do escritório. Só vira áudio o acolhimento e a pergunta simples de uma lista liberada; todo o resto vai em texto. Nas outras unidades esta chave não faz nada.',
+    pegadinha:
+      'Para sair áudio de verdade também é preciso: a caixinha "Responder em áudio" da unidade marcada, a voz em AUDIO_VOZ_POR_UNIDADE e o telefone em AUDIO_NUMEROS_DE_TESTE (slug=telefone,telefone; sem entrada ou com * = ninguém). As listas ficam no servidor, e mudar exige reiniciar. Em "só no papel" registra se a resposta viraria áudio, manda texto e não gera voz. Se a entrega do áudio não for confirmada, o texto também é enviado, e o cliente pode receber os dois.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/audio-protegido.ts',
+  },
+  {
     id: 'ia-so-numeros-de-teste',
     chave: 'IA_SO_NUMEROS_DE_TESTE_SLUGS',
     nome: 'IA em piloto: só responde os números de teste',

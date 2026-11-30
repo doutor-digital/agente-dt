@@ -2,6 +2,7 @@ import { logger } from './logger.js';
 import { renovarTokensDeChat, provarSessaoWeb } from '../services/kommo-chat.service.js';
 import { avisarJoao } from './alerta-whatsapp.js';
 import { avisoDeSessaoCaida } from './prova-de-sessao.js';
+import { audioProtegido } from './audio-protegido-regras.js';
 
 /**
  * Guardião da voz: renova os tokens de chat do Kommo antes de vencerem.
@@ -28,6 +29,11 @@ let timer: NodeJS.Timeout | null = null;
 let primeira: NodeJS.Timeout | null = null;
 let rodando = false;
 
+/** A falha da unidade protegida não entra no aviso da rede: nem o erro dela, nem o silêncio de 6 h que ele abre. */
+export function separarFalhas<T extends { slug: string }>(falhas: readonly T[]): { protegidas: T[]; rede: T[] } {
+  return { protegidas: falhas.filter((f) => audioProtegido(f.slug)), rede: falhas.filter((f) => !audioProtegido(f.slug)) };
+}
+
 export async function varrerSessaoDeVoz(): Promise<void> {
   if (rodando) return;
   rodando = true;
@@ -44,10 +50,21 @@ export async function varrerSessaoDeVoz(): Promise<void> {
       void avisarJoao(avisoDeSessaoCaida(prova.erro ?? 'sem detalhe', prova.margemDias), 'voz-sessao', 6 * 60 * 60_000);
     }
 
-    if (r.falhas.length) {
-      const lista = r.falhas.slice(0, 6).map((f) => `• ${f.slug}: ${f.erro.slice(0, 90)}`).join('\n');
+    // Unidade protegida tem aviso próprio: o da rede corta a lista em 6 e fica 6 h calado depois do primeiro.
+    const { protegidas, rede } = separarFalhas(r.falhas);
+    for (const f of protegidas) {
       void avisarJoao(
-        `🔊 Guardião da voz: não consegui renovar o token de chat em ${r.falhas.length} unidade(s). ` +
+        `🔊 Guardião da voz: não consegui renovar o token de chat de ${f.slug}. Quando o atual vencer, as respostas saem em texto.\n` +
+          'A sessão web do Kommo caiu, ou o usuário dela não tem acesso a esta conta.',
+        `voz-sessao-renovacao:${f.slug}`,
+        6 * 60 * 60_000,
+      );
+    }
+
+    if (rede.length) {
+      const lista = rede.slice(0, 6).map((f) => `• ${f.slug}: ${f.erro.slice(0, 90)}`).join('\n');
+      void avisarJoao(
+        `🔊 Guardião da voz: não consegui renovar o token de chat em ${rede.length} unidade(s). ` +
           `Quando o token atual vencer, as respostas em áudio dessas unidades vão sair em texto.\n${lista}\n\n` +
           'Provável causa: a sessão web do Kommo caiu — precisa logar de novo.',
         'voz-sessao',

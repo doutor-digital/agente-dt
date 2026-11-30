@@ -6,6 +6,7 @@ import { preservandoSorrisoColorido, semCarinha, semCarinhaLigado } from '../lib
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { decidirProva } from '../lib/prova-de-sessao.js';
+import { UNIDADES_COM_AUDIO_PROTEGIDO } from '../lib/audio-protegido-regras.js';
 
 /**
  * Serviço de chat interno do Kommo ("amojo") — o que o SITE usa para mandar nota de voz.
@@ -257,7 +258,11 @@ export async function provarSessaoWeb(
   if (!d.provar) return { testou: false, ok: true, margemDias, idadeDias: d.idadeDias };
 
   const unit = await prisma.unit.findFirst({
-    where: { voiceReplyEnabled: true, isActive: true, kommoAccessToken: { not: null }, kommoSubdomain: { not: null } },
+    // O aviso desta prova é o da rede: unidade protegida não entra (ela tem aviso próprio na renovação).
+    where: {
+      voiceReplyEnabled: true, isActive: true, kommoAccessToken: { not: null }, kommoSubdomain: { not: null },
+      slug: { notIn: [...UNIDADES_COM_AUDIO_PROTEGIDO] },
+    },
     select: { id: true, slug: true, kommoSubdomain: true, kommoAccessToken: true },
     orderBy: { slug: 'asc' },
   });
@@ -443,11 +448,14 @@ export async function verificarEntregaDaNota(
   unit: Pick<Unit, 'id' | 'slug' | 'kommoSubdomain' | 'kommoAccessToken'>,
   chatId: string,
   messageId: string,
+  /** Sem o id da conta guardado, pergunta de novo ao Kommo em vez de desistir. */
+  opts: { buscarConta?: boolean } = {},
 ): Promise<EntregaVerificada> {
-  const { token, amojoAccountId } = await obterTokenDeChat(unit);
-  if (!amojoAccountId) return { encontrada: false, deliveryStatus: null, erro: null };
+  const { token, amojoAccountId: guardado } = await obterTokenDeChat(unit);
+  const contaId = guardado ?? (opts.buscarConta ? await amojoAccountId(unit) : null);
+  if (!contaId) return { encontrada: false, deliveryStatus: null, erro: null };
   const { data } = await axios.get<Array<{ id?: string; delivery_status?: number; error_code?: number; error?: { code?: number; description?: string } }>>(
-    `${AMOJO}/chats/${amojoAccountId}/${chatId}/messages`,
+    `${AMOJO}/chats/${contaId}/${chatId}/messages`,
     { params: { stand: STAND, limit: 10 }, headers: { 'X-Auth-Token': token, Accept: 'application/json' }, timeout: 20_000 },
   );
   const m = (Array.isArray(data) ? data : []).find((x) => x.id === messageId);

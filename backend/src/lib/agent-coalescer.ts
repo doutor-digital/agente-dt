@@ -32,6 +32,11 @@ const buffers = new Map<string, BufferEntry>();
  */
 let desligando = false;
 
+/** O serviço já recebeu o sinal de saída e está drenando a fila? */
+export function estaDesligando(): boolean {
+  return desligando;
+}
+
 function janelaAtual(): number {
   return desligando ? 0 : COALESCE_WINDOW_MS;
 }
