@@ -133,6 +133,19 @@ test('decisão 1: os candidatos do conflito vão e voltam da marca guardada; a n
   assert.match(nota, /202/);
   assert.match(nota, /widget/);
   assert.ok(nota.includes(TAG_CONFLITO));
+  assert.match(nota, /^⚠ Dois pacientes/);
+  assert.match(nota, /idClient 101 \(MARIA\) e idClient 202 \(JOSE\)\./);
+});
+
+test('nota do conflito diz quantos pacientes são quando passam de dois (Salto, 30/11)', () => {
+  const nota = notaConflitoDeTelefone([
+    { idClient: 379871, nome: 'TADANORI IWASAKI' },
+    { idClient: 379875, nome: 'IRENE SANAE FUJIGAKI IWASAKI' },
+    { idClient: 379878, nome: 'YAEKO NAGATA' },
+  ]);
+  assert.match(nota, /^⚠ 3 pacientes da franquia usam o telefone deste cartão:/);
+  assert.ok(!nota.includes('Dois'));
+  assert.match(nota, /idClient 379871 \(TADANORI IWASAKI\), idClient 379875 \(IRENE SANAE FUJIGAKI IWASAKI\) e idClient 379878 \(YAEKO NAGATA\)\./);
 });
 
 // ── decisão 4: falta em retorno ou sessão vira nota + tarefa ──

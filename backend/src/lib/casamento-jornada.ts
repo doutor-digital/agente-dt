@@ -204,8 +204,11 @@ export function identidadeDoPaciente(idClient: number | null | undefined, idsCli
 }
 
 export function notaConflitoDeTelefone(pacientes: Array<{ idClient: number | null; nome?: string | null }>): string {
-  const lista = pacientes.map((p) => (p.idClient ? `idClient ${p.idClient}${p.nome ? ` (${p.nome})` : ''}` : (p.nome ?? 'sem id'))).join(' e ');
-  return `⚠ Dois pacientes da franquia usam o telefone deste cartão: ${lista}. O robô não grava nada aqui até alguém escolher qual deles é o dono do cartão. Escolha no widget do cartão (bloco da franquia → "Qual é o paciente deste cartão?"). Escolhido, o ⚙ idClient fica gravado e o robô não pergunta de novo. Etiqueta ${TAG_CONFLITO}.`;
+  const itens = pacientes.map((p) => (p.idClient ? `idClient ${p.idClient}${p.nome ? ` (${p.nome})` : ''}` : (p.nome ?? 'sem id')));
+  const lista = itens.length > 1 ? `${itens.slice(0, -1).join(', ')} e ${itens[itens.length - 1]}` : itens.join('');
+  // 30/11 (Salto, cartão 2844470): eram 3 pacientes e a nota dizia "Dois". A quantidade sai da lista.
+  const quantos = pacientes.length === 2 ? 'Dois' : `${pacientes.length}`;
+  return `⚠ ${quantos} pacientes da franquia usam o telefone deste cartão: ${lista}. O robô não grava nada aqui até alguém escolher qual deles é o dono do cartão. Escolha no widget do cartão (bloco da franquia → "Qual é o paciente deste cartão?"). Escolhido, o ⚙ idClient fica gravado e o robô não pergunta de novo. Etiqueta ${TAG_CONFLITO}.`;
 }
 
 /** ruleKey (tabela `card_alert`) que guarda os candidatos do conflito: o widget lê daqui quem oferecer. */
