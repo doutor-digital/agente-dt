@@ -82,10 +82,11 @@ export type MotivoDeRecusa =
   | 'telefone-de-outra-pessoa'
   | 'sem-modalidade'
   | 'modalidade-incerta'
-  | 'modalidade-ambigua';
+  | 'modalidade-ambigua'
+  | 'cancelamento-na-descricao';
 
 /** O que a equipe lê: curto, sem jargão. Usado no grupo e na nota do cartão. */
-export const TEXTO_DO_MOTIVO: Readonly<Record<MotivoDeRecusa | 'sem-cartao' | 'nome-nao-bate' | 'cartao-adiante' | 'modelo' | 'meta-recusou' | 'incerto', string>> = {
+export const TEXTO_DO_MOTIVO: Readonly<Record<MotivoDeRecusa | 'sem-cartao' | 'nome-nao-bate' | 'cartao-adiante' | 'conflito-tramitacao' | 'modelo' | 'meta-recusou' | 'incerto', string>> = {
   'sem-telefone': 'sem telefone',
   'telefone-invalido': 'telefone inválido (não é celular com DDD)',
   'telefones-diferentes': 'mais de um telefone na descrição',
@@ -95,6 +96,8 @@ export const TEXTO_DO_MOTIVO: Readonly<Record<MotivoDeRecusa | 'sem-cartao' | 'n
   'modalidade-ambigua': 'remoto e presencial ao mesmo tempo',
   'sem-cartao': 'cartão não achado',
   'nome-nao-bate': 'nome do Tramitação não bate com o do cartão',
+  'conflito-tramitacao': 'duas análises para o mesmo cliente no Tramitação: confira',
+  'cancelamento-na-descricao': 'a descrição fala em cancelamento/falta — confira',
   'cartao-adiante': 'o cartão já passou da análise (Compareceu ou Contrato)',
   modelo: 'modelo não aprovado',
   'meta-recusou': 'a Meta recusou o envio',
@@ -122,6 +125,8 @@ export interface AnaliseLida {
   modalidade: Modalidade | null;
   /** o que falta para poder enviar; vazio = pode */
   recusas: MotivoDeRecusa[];
+  /** quando a atividade foi criada/alterada pela última vez (ms): decide quem vale quando duas atividades são do mesmo telefone */
+  atualizadaEm: number;
 }
 
 export type Leitura = { tipo: 'ignorar'; porque: string; /** vale um registro no log (cancelada/desmarcada) */ registrar?: boolean } | { tipo: 'analise'; analise: AnaliseLida };
@@ -160,7 +165,7 @@ export function lerTitulo(titulo: string | null | undefined): TituloLido | null 
   }
   let modalidade: Modalidade | null = null;
   let modalidadeIncerta = false;
-  const fim = /\s*[-–—]\s*(presencial|remot[oa]|on-?line)\s*$/i.exec(resto);
+  const fim = /\s*[-–—]\s*(presencial|remot[oa]|on-?line|virtual)\s*$/i.exec(resto);
   if (fim) {
     modalidade = /presencial/i.test(fim[1]!) ? 'presencial' : 'online';
     resto = resto.slice(0, fim.index);
@@ -178,7 +183,13 @@ const SO_TELEFONE = /^\s*(\+?\(?\d[\d\s().\-]{6,}\d)\s*$/;
 /** Um número de telefone dentro de um texto: dígitos com espaço, parêntese, ponto ou hífen. "/", ";", "," e letras separam. */
 const NUMERO = /\+?\(?\d[\d\s().\-]{6,}\d/g;
 /** Palavra que diz que o número é de OUTRA pessoa ("63 99274-2179 esposa", "contato do filho", "recado"). */
-const DE_TERCEIRO = /\b(esposa|marido|filh[oa]s?|mae|pai|irma[o]?|vizinh[oa]|recado|sogr[oa]|neto|neta|tio|tia|cunhad[oa]|namorad[oa]|conjuge|companheir[oa])\b/;
+const DE_TERCEIRO = /\b(esposa|marido|filh[oa]s?|mae|pai|irma[o]?|sobrinh[oa]|vizinh[oa]|recado|sogr[oa]|neto|neta|tio|tia|cunhad[oa]|namorad[oa]|conjuge|companheir[oa]|empresa|advogad[oa]|patrao|patroa|chefe|trabalho|clinica|escritorio|hospital|inss|posto)\b/;
+/** Palavras antes de "Filho"/"Neto"… que mostram parentesco e não nome próprio ("contato Filho", "do Filho", "recado Neto"). */
+const NAO_E_NOME = new Set(['contato', 'telefone', 'tel', 'cel', 'celular', 'whatsapp', 'zap', 'recado', 'fone', 'ligar', 'ligacao', 'numero', 'obs', 'observacao', 'outro', 'outra', 'falar', 'chamar', 'ver', 'do', 'da', 'de', 'dos', 'das', 'o', 'a', 'e', 'com', 'pelo', 'pela']);
+/** "João Pereira Filho", "Carlos Neto", "Pedro Sobrinho", "José Júnior": depois de um nome próprio (maiúscula) é SOBRENOME, não parente. */
+function semSobrenomeDeParentesco(linha: string): string {
+  return linha.replace(/(\p{Lu}[\p{L}'-]+)(\s+)(Filho|Neto|Sobrinho|Júnior|Junior)\b/gu, (inteiro, antes: string) => (NAO_E_NOME.has(SEM_ACENTO(antes).toLowerCase()) ? inteiro : antes));
+}
 const FORMATO_DE_CPF = /\d{3}\.\d{3}\.\d{3}-\d{2}/;
 
 /**
@@ -198,13 +209,15 @@ export function lerTelefone(descricao: string | null | undefined): { telefone: s
   for (const linha of (descricao ?? '').split(/\r?\n/)) {
     if (FORMATO_DE_CPF.test(linha)) continue; // CPF solto numa linha não é telefone
     // número de celular na mesma linha de "esposa", "filho", "recado"…: é de outra pessoa, nunca do cliente
-    if (DE_TERCEIRO.test(SEM_ACENTO(linha).toLowerCase()) && (linha.match(NUMERO) ?? []).some((n) => celularDe(n))) {
+    if (DE_TERCEIRO.test(SEM_ACENTO(semSobrenomeDeParentesco(linha)).toLowerCase()) && (linha.match(NUMERO) ?? []).some((n) => celularDe(n))) {
       deTerceiro++;
       continue;
     }
     const rotulada = ROTULO_DE_TELEFONE.exec(linha);
     // o rótulo vale só se o número vem logo depois dele ("contato 63 9274-2179", "contato: (63) 9…"), não no fim de uma frase
-    const resto = rotulada ? (/^[^\d\n]{0,12}?(?=\+?\(?\d)/.exec(rotulada[1] ?? '') ? (rotulada[1] ?? '') : null) : null;
+    // entre o rótulo e o número cabem até 4 palavras / 40 letras ("contato João Pereira Filho 63…"); uma frase inteira não é rótulo de telefone
+    const entre = rotulada ? /^([^\d\n]*?)(?=\+?\(?\d)/.exec(rotulada[1] ?? '')?.[1] : undefined;
+    const resto = rotulada && entre !== undefined && entre.length <= 40 && entre.split(/\s+/).filter((w) => /[\p{L}]/u.test(w)).length <= 4 ? (rotulada[1] ?? '') : null;
     const so = resto === null ? SO_TELEFONE.exec(linha) : null;
     const numeros = resto !== null ? (resto.match(NUMERO) ?? []) : so ? [so[1]!] : [];
     for (const n of numeros) {
@@ -274,9 +287,15 @@ export function lerAtividade(a: AtividadeBruta, agora: Date, opc: OpcoesDaLeitur
   const corte = agora.getTime() - (opc.janelaHoras ?? 72) * 3600_000;
   if (mexida < corte) return { tipo: 'ignorar', porque: 'criada e alterada antes da janela' };
 
-  // cancelada, desmarcada ou falta: não há o que confirmar (só registra, o grupo não precisa de aviso)
-  if (CANCELADA_NO_TITULO.test(SEM_ACENTO(a.title ?? '').toLowerCase()) || CANCELADA_NA_DESCRICAO.test(SEM_ACENTO(a.description ?? '').toLowerCase())) {
-    return { tipo: 'ignorar', porque: 'cancelada, desmarcada ou falta', registrar: true };
+  // título cancelado: não há o que confirmar, só registra (o grupo não precisa de aviso)
+  if (CANCELADA_NO_TITULO.test(SEM_ACENTO(a.title ?? '').toLowerCase())) return { tipo: 'ignorar', porque: 'cancelada, desmarcada ou falta', registrar: true };
+  // a DESCRIÇÃO fala em cancelamento/falta: pode ser a análise ("cliente cancelou") ou outro assunto ("teve o BPC cancelado pelo INSS"). Em silêncio
+  // ninguém descobre o engano, então não envia e a equipe é avisada no grupo para conferir.
+  if (CANCELADA_NA_DESCRICAO.test(SEM_ACENTO(a.description ?? '').toLowerCase())) {
+    return {
+      tipo: 'analise',
+      analise: { id: a.id, inicio, epoch: Math.floor(inicio.getTime() / 1000), nome: titulo.nome, doutor: titulo.doutor, telefone: null, chave: null, modalidade: null, recusas: ['cancelamento-na-descricao'], atualizadaEm: mexida },
+    };
   }
 
   const tel = lerTelefone(a.description);
@@ -304,6 +323,7 @@ export function lerAtividade(a: AtividadeBruta, agora: Date, opc: OpcoesDaLeitur
       chave: tel.telefone ? chaveDaPessoa(tel.telefone) : null,
       modalidade,
       recusas,
+      atualizadaEm: mexida,
     },
   };
 }
@@ -402,16 +422,18 @@ export function notaNaoEnviada(a: AnaliseLida, cfg: ConfigDaUnidade, motivos: st
 /** Palavras do nome, sem acento e em minúsculo ("Maria de Jesus" → maria, de, jesus). */
 const palavrasDoNome = (n: string): string[] => SEM_ACENTO(n).toLowerCase().split(/[^a-z]+/).filter((t) => t.length >= 2);
 
+const TITULOS = ['dr', 'dra', 'sr', 'sra'];
+const primeiroNome = (n: string | null | undefined): string | null => palavrasDoNome(n ?? '').find((t) => !TITULOS.includes(t)) ?? null;
+
 /**
- * O nome do título (`Maria Silva`) bate com algum dos nomes do cartão/contato? O primeiro nome do título tem de ser IGUAL a alguma palavra de
- * algum deles (sem acento, sem diferença de maiúscula). Prefixo NÃO vale: "Maria" não bate com "Mariana" (a filha no telefone da mãe é exatamente o
- * caso que esta conferência existe para barrar); apelido ("Dani") não bate com "Daniela" e cai no aviso do grupo, onde a equipe resolve.
+ * O nome do título (`Maria Silva`) bate com o do cartão ou o do contato? O PRIMEIRO nome do título tem de ser IGUAL ao PRIMEIRO nome de algum deles
+ * (sem acento, sem diferença de maiúscula; nome do meio não conta). Prefixo NÃO vale: "Maria" não bate com "Mariana" (a filha no telefone da mãe é
+ * exatamente o caso que esta conferência existe para barrar); apelido ("Dani") não bate com "Daniela" e cai no aviso do grupo, onde a equipe resolve.
  * Sem nome no título ou sem nada para comparar = não bate: na dúvida, não envia.
  */
 export function nomeBate(nomeDoTitulo: string, nomes: ReadonlyArray<string | null | undefined>): boolean {
-  const primeiro = palavrasDoNome(nomeDoTitulo).find((t) => !['dr', 'dra', 'sr', 'sra'].includes(t));
-  if (!primeiro) return false;
-  return nomes.some((n) => palavrasDoNome(n ?? '').includes(primeiro));
+  const primeiro = primeiroNome(nomeDoTitulo);
+  return primeiro !== null && nomes.some((n) => primeiroNome(n) === primeiro);
 }
 
 /** WhatsApp quebra com *, _ e ~ no meio do nome. */

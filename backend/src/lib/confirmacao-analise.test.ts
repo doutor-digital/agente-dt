@@ -28,6 +28,8 @@ test('título: os formatos reais da agenda', () => {
   assert.deepEqual(A.lerTitulo('Atendimento Marcelo - remoto (Dr Victor)'), { nome: 'Marcelo', doutor: 'Dr Victor', modalidade: 'online', modalidadeIncerta: false });
   assert.deepEqual(A.lerTitulo('Atendimento Luiz Carlos -remoto (Dra Amanda)'), { nome: 'Luiz Carlos', doutor: 'Dra Amanda', modalidade: 'online', modalidadeIncerta: false });
   assert.deepEqual(A.lerTitulo('Atendimento André Duarte - presencial (Dra Amanda)'), { nome: 'André Duarte', doutor: 'Dra Amanda', modalidade: 'presencial', modalidadeIncerta: false });
+  assert.equal(A.lerTitulo('Atendimento Ana - virtual (Dr Victor)')?.modalidade, 'online');
+  assert.equal(A.lerTitulo('Atendimento Ana - online (Dr Victor)')?.modalidade, 'online');
   // dúvida NO TÍTULO: não vale como modalidade
   for (const t of ['Atendimento Maria - presencial ou remoto (Dra Amanda)', 'Atendimento Maria - remoto? (Dra Amanda)', 'Atendimento Maria remoto (Dra Amanda)', 'Atendimento Maria - remoto - confirmar (Dra Amanda)', 'Atendimento Maria - remoto - presencial (Dra Amanda)']) {
     const l = A.lerTitulo(t)!;
@@ -78,6 +80,11 @@ test('telefone: sem número, fixo, curto e dois telefones diferentes = recusa, n
   assert.equal(A.lerTelefone('63 99274-2179 - contato da esposa').recusa, 'telefone-de-outra-pessoa');
   assert.equal(A.lerTelefone('contato 63 99274-2179 esposa').recusa, 'telefone-de-outra-pessoa');
   for (const t of ['contato 63 9274-2179 (mãe)', 'recado 63 9274-2179', 'contato do filho 63 99274-2179', 'tel do marido: (63) 99274-2179', 'contato 63 99274-2179 vizinha']) assert.equal(A.lerTelefone(t).recusa, 'telefone-de-outra-pessoa', t);
+  // "Filho", "Neto", "Júnior", "Sobrinho" logo depois de um nome próprio é SOBRENOME, não parente
+  for (const t of ['contato João Pereira Filho 63 99274-2179', 'contato Carlos Neto 63 99274-2179', 'contato Pedro Sobrinho 63 99274-2179', 'telefone José Júnior 63 9274-2179']) assert.equal(A.lerTelefone(t).telefone, '5563992742179', t);
+  // rótulo seguido de frase inteira, ou de outro assunto, não é o telefone do cliente
+  for (const t of ['Telefone da empresa onde o cliente trabalha 63 99274-2179', 'Contato do advogado anterior 63 99274-2179', 'Fone Filho 63 99274-2179', 'Ligar Filho 63 99274-2179', 'contato do escritório 63 99274-2179']) assert.notEqual(A.lerTelefone(t).telefone, '5563992742179', t);
+  for (const t of ['contato Filho 63 99274-2179', 'Filho do Sr. João 63 99274-2179', 'contato do filho 63 99274-2179', 'sobrinha 63 99274-2179']) assert.equal(A.lerTelefone(t).recusa, 'telefone-de-outra-pessoa', t);
   // mas o telefone dele numa linha e o da esposa em outra: usa o dele
   assert.equal(A.lerTelefone('contato 63 99274-2179\ncontato 63 98888-0000 esposa').telefone, '5563992742179');
   // "contato" no meio de uma frase não é rótulo
@@ -173,30 +180,37 @@ test('modalidade: título e descrição — a dúvida vale nos dois e o título 
   assert.deepEqual(rec('Atendimento Maria - presencial (Dra Amanda)', `remoto\n${tel}`), { recusas: ['modalidade-ambigua'], modalidade: null });
 });
 
-test('atividade cancelada, desmarcada ou falta: ignorada com registro (sem aviso de "não enviada")', () => {
-  const casos: Array<Parameters<typeof atividade>[0]> = [
-    { title: 'CANCELADO - Atendimento - Maria (Dra Amanda)' },
-    { title: 'Atendimento Maria (Dra Amanda) cancelada' },
-    { description: 'NÃO COMPARECEU\nremoto\ncontato 63 9274-2179' },
-    { description: 'cliente cancelou\nremoto\ncontato 63 9274-2179' },
-    { description: 'cliente desmarcou\nremoto\ncontato 63 9274-2179' },
-    { description: 'remoto\ncontato 63 9274-2179\nDesmarcado a pedido' },
-  ];
-  for (const c of casos) {
+test('título cancelado: ignorado em silêncio (só log)', () => {
+  for (const c of [{ title: 'CANCELADO - Atendimento - Maria (Dra Amanda)' }, { title: 'Atendimento Maria (Dra Amanda) cancelada' }]) {
     const l = A.lerAtividade(atividade(c), AGORA);
     assert.equal(l.tipo, 'ignorar', JSON.stringify(c));
     assert.equal(l.tipo === 'ignorar' && l.registrar, true);
   }
+});
+
+test('descrição que fala em cancelamento/falta: NÃO envia e vira aviso (nada de silêncio)', () => {
+  for (const d of [
+    'NÃO COMPARECEU\nremoto\ncontato 63 9274-2179',
+    'cliente cancelou\nremoto\ncontato 63 9274-2179',
+    'cliente desmarcou\nremoto\ncontato 63 9274-2179',
+    'teve o BPC cancelado pelo INSS\nremoto\ncontato 63 9274-2179',
+    'remoto\ncontato 63 9274-2179\nDesmarcado a pedido',
+  ]) {
+    const l = A.lerAtividade(atividade({ description: d }), AGORA);
+    assert.equal(l.tipo, 'analise', d);
+    assert.deepEqual(l.tipo === 'analise' && l.analise.recusas, ['cancelamento-na-descricao'], d);
+    assert.equal(l.tipo === 'analise' && l.analise.telefone, null);
+  }
   // negado não é cancelamento
-  for (const d of ['cliente confirmou, não cancelou\nremoto\ncontato 63 9274-2179', 'nao desmarcou\nremoto\ncontato 63 9274-2179']) assert.equal(A.lerAtividade(atividade({ description: d }), AGORA).tipo, 'analise', d);
-  // dado pela metade não é cancelamento
-  assert.equal(A.lerAtividade(atividade(), AGORA).tipo, 'analise');
+  for (const d of ['cliente confirmou, não cancelou\nremoto\ncontato 63 9274-2179', 'nao desmarcou\nremoto\ncontato 63 9274-2179']) assert.deepEqual(A.lerAtividade(atividade({ description: d }), AGORA).tipo === 'analise' && (A.lerAtividade(atividade({ description: d }), AGORA) as { analise: { recusas: string[] } }).analise.recusas, [], d);
 });
 
 test('nome: o primeiro nome do título tem de bater com o do cartão ou do contato', () => {
   assert.equal(A.nomeBate('Luzilene Mendes Silva', ['Luzilene Mendes']), true);
-  assert.equal(A.nomeBate('Luzilene Mendes Silva', ['Lead #123', 'luzilene']), true);
-  assert.equal(A.nomeBate('Maria de Jesus', ['Ana Maria Souza']), true, 'o primeiro nome do título vale contra qualquer palavra');
+  assert.equal(A.nomeBate('Luzilene Mendes Silva', ['Lead #123', 'luzilene']), true, 'basta o contato bater');
+  assert.equal(A.nomeBate('Maria de Jesus', ['Ana Maria Souza']), false, 'só o PRIMEIRO nome de cada lado: nome do meio não conta');
+  assert.equal(A.nomeBate('Ana Souza', ['Ana Maria Souza']), true);
+  assert.equal(A.nomeBate('Luzilene Silva', ['Lead #1', 'Maria Luzilene']), false);
   assert.equal(A.nomeBate('Maria Souza', ['Mariana Souza']), false, 'a filha no telefone da mãe: prefixo NÃO vale');
   assert.equal(A.nomeBate('Daniel', ['Daniela']), false);
   assert.equal(A.nomeBate('Dani Costa', ['Daniela Costa']), false, 'apelido cai no aviso do grupo, onde a equipe resolve');
@@ -310,6 +324,7 @@ function analise(over: Partial<import('./confirmacao-analise.js').AnaliseLida> =
     chave: '6392369493',
     modalidade: 'online',
     recusas: [],
+    atualizadaEm: 0,
     ...over,
   };
 }

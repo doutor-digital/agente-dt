@@ -140,7 +140,7 @@ function falso(o: Opcoes = {}) {
           return o.grupo ?? 'ok';
         },
     simular: (leadId, acao, alvo, valor) => void simulacoes.push({ leadId, acao, alvo, valor }),
-    alertar: async (t) => void chamadas.push(`alerta:${t.slice(0, 20)}`),
+    alertar: async (_t, chave) => void chamadas.push(`alerta:${chave}`),
   };
   void nenhuma;
   return { deps, chamadas, banco, grupo, notas, envios, simulacoes, movidos };
@@ -383,7 +383,7 @@ test('limite de taxa da Meta: desfaz a marca, para a rodada e tenta de novo depo
 test('número RESTRITO pela Meta: alerta o João e para', async () => {
   const f = falso({ envio: { ok: false, wamid: null, detalhe: {}, incerto: false, limiteDeTaxa: true, restrito: true } });
   await W.tratarAtividades(ctx(), [ativ()], f.deps);
-  assert.ok(f.chamadas.some((c) => c.startsWith('alerta:')));
+  assert.deepEqual(f.chamadas.filter((c) => c.startsWith('alerta:')), ['alerta:restrito']);
 });
 
 test('envio INCERTO (Meta sem resposta): NUNCA reenvia; a equipe é avisada para conferir', async () => {
@@ -631,16 +631,165 @@ test('envio INCERTO conta no teto e PARA a rodada (nada de mandar a próxima por
   assert.equal(g.envios.length, 1);
 });
 
-test('atividade cancelada/desmarcada/falta: não envia, não escreve e o grupo NÃO recebe "não enviada"', async () => {
+test('título cancelado: não envia, não escreve e o grupo NÃO recebe nada', async () => {
   const f = falso();
-  const r = await W.tratarAtividades(
-    ctx(),
-    [ativ({ id: 1, description: 'NÃO COMPARECEU\nremoto\ncontato 63 9274-2179' }), ativ({ id: 2, title: 'CANCELADO - Atendimento - Maria (Dra Amanda)' }), ativ({ id: 3, description: 'cliente desmarcou\nremoto\ncontato 63 9274-2179' })],
-    f.deps,
-  );
-  assert.equal(r.ignoradas, 3);
+  const r = await W.tratarAtividades(ctx(), [ativ({ id: 2, title: 'CANCELADO - Atendimento - Maria (Dra Amanda)' })], f.deps);
+  assert.equal(r.ignoradas, 1);
   assert.equal(f.envios.length + f.grupo.length + f.notas.length + f.movidos.length + f.chamadas.length, 0);
   assert.equal(f.banco.size, 0);
+});
+
+test('descrição fala em cancelamento/falta: não envia e o grupo é avisado UMA vez ("BPC cancelado pelo INSS" não some em silêncio)', async () => {
+  const f = falso();
+  const a = ativ({ description: 'teve o BPC cancelado pelo INSS\nremoto\ncontato 63 9274-2179' });
+  for (let i = 0; i < 3; i++) await W.tratarAtividades(ctx(), [a], f.deps);
+  assert.equal(f.envios.length + f.notas.length + f.movidos.length, 0);
+  assert.equal(f.grupo.length, 1);
+  assert.match(f.grupo[0]!, /⚠️ Confirmação NÃO enviada: a descrição fala em cancelamento\/falta — confira/);
+  // em seco: nada vai ao grupo
+  const s = falso();
+  await W.tratarAtividades(ctx({ seco: true }), [a], s.deps);
+  assert.equal(s.grupo.length + s.banco.size, 0);
+});
+
+test('DUAS atividades do mesmo cliente e horário: uma confirma, a outra fica "duplicada" até o horário DELA mudar', async () => {
+  const f = falso();
+  const X = ativ({ id: 1, created_at: '2026-11-29T08:00:00.000-03:00', updated_at: '2026-11-30T09:00:00.000-03:00' });
+  const Y = ativ({ id: 2, created_at: '2026-11-29T08:00:00.000-03:00', updated_at: '2026-11-30T08:30:00.000-03:00' });
+  await W.tratarAtividades(ctx(), [X, Y], f.deps);
+  assert.equal(f.envios.length, 1);
+  assert.ok(![...(f.banco.get('tram-2')?.keys() ?? [])].some((k) => k.endsWith(':duplicada')), 'no ciclo da vencedora a outra só espera: sem marca');
+  // 17h: o X muda; no MESMO ciclo nunca saem dois horários, só o de updated_at mais recente (X, 17h); a Y vira aviso "confira"
+  const X17 = ativ({ id: 1, created_at: '2026-11-29T08:00:00.000-03:00', start: '2026-12-02T17:00:00.000-03:00', updated_at: '2026-11-30T10:00:00.000-03:00' });
+  const r = await W.tratarAtividades(ctx(), [Y, X17], f.deps);
+  assert.equal(r.enviadas, 1);
+  assert.equal(f.envios.length, 2);
+  assert.deepEqual(f.envios[1]!.variaveis.slice(0, 2), ['02/12 (quarta-feira)', '17h00']);
+  const avisosY = f.grupo.filter((g) => /duas análises para o mesmo cliente no Tramitação: confira/.test(g));
+  assert.equal(avisosY.length, 1);
+  assert.match(avisosY[0]!, /14h00/);
+  // dali em diante nada se repete
+  for (let i = 0; i < 3; i++) await W.tratarAtividades(ctx(), [Y, X17], f.deps);
+  assert.equal(f.envios.length, 2);
+  assert.equal(f.grupo.filter((g) => /duas análises/.test(g)).length, 1);
+  // o conflito sai de ordem na lista também: a mais recente ganha de qualquer jeito
+  const g = falso();
+  await W.tratarAtividades(ctx(), [X17, ativ({ id: 7, created_at: '2026-11-29T08:00:00.000-03:00', updated_at: '2026-11-30T08:00:00.000-03:00' })], g.deps);
+  assert.deepEqual(g.envios.map((e) => e.variaveis[1]), ['17h00']);
+});
+
+test('a vencedora some (concluída/apagada): a duplicada completa confirma o horário? NÃO — o cliente já o recebeu; fica resolvida e marcada', async () => {
+  const f = falso();
+  const X = ativ({ id: 1, created_at: '2026-11-29T08:00:00.000-03:00', updated_at: '2026-11-30T09:00:00.000-03:00' });
+  const Y = ativ({ id: 2, created_at: '2026-11-29T08:00:00.000-03:00', updated_at: '2026-11-30T08:30:00.000-03:00' });
+  await W.tratarAtividades(ctx(), [X, Y], f.deps);
+  await W.tratarAtividades(ctx(), [Y], f.deps); // X saiu da lista
+  assert.equal(f.envios.length, 1);
+  assert.ok([...(f.banco.get('tram-2')?.keys() ?? [])].some((k) => k.endsWith(':duplicada')));
+  // e a vencedora que NÃO consegue confirmar (modalidade ambígua) não esconde a outra para sempre
+  const g = falso();
+  const nova = ativ({ id: 1, created_at: '2026-11-29T08:00:00.000-03:00', updated_at: '2026-11-30T10:00:00.000-03:00', description: 'presencial\nremoto\ncontato 63 9274-2179' });
+  const velha = ativ({ id: 2, created_at: '2026-11-29T08:00:00.000-03:00', updated_at: '2026-11-30T08:00:00.000-03:00' });
+  await W.tratarAtividades(ctx(), [nova, velha], g.deps);
+  assert.equal(g.envios.length, 0);
+  await W.tratarAtividades(ctx(), [velha], g.deps); // a nova foi apagada
+  assert.equal(g.envios.length, 1, 'a velha, completa, confirma');
+});
+
+test('atividade que JÁ enviou e ainda tem o passo do cartão aberto não é travada por um conflito novo', async () => {
+  const f = falso({ falhaMover: true });
+  const A = ativ({ id: 1, created_at: '2026-11-29T08:00:00.000-03:00', updated_at: '2026-11-30T09:00:00.000-03:00' });
+  await W.tratarAtividades(ctx(), [A], f.deps); // enviou; o move falhou
+  f.deps.kommo.setLeadPipeline = async (leadId: number, pipeline: number, status?: number) => void f.movidos.push({ leadId, pipeline, status });
+  const B = ativ({ id: 2, created_at: '2026-11-29T08:00:00.000-03:00', start: '2026-12-03T10:00:00.000-03:00', updated_at: '2026-11-30T10:30:00.000-03:00' });
+  await W.tratarAtividades(ctx(), [A, B], f.deps);
+  assert.equal(f.movidos.length, 1, 'o reparo da A rodou');
+  assert.equal(f.notas.length, 1);
+});
+
+test('edição boba na atividade MAIS VELHA não faz o cliente receber 15h e depois 10h: quem entregou é a dona do horário', async () => {
+  const f = falso();
+  const velha = (up: string) => ativ({ id: 1, created_at: '2026-11-29T08:00:00.000-03:00', start: '2026-12-02T10:00:00.000-03:00', updated_at: up });
+  const nova = (up: string) => ativ({ id: 2, created_at: '2026-11-29T08:00:00.000-03:00', start: '2026-12-02T15:00:00.000-03:00', updated_at: up });
+  await W.tratarAtividades(ctx(), [nova('2026-11-30T09:00:00.000-03:00')], f.deps); // só a nova existe: envia 15h
+  assert.equal(f.envios.length, 1);
+  // agora a velha (10h) é criada/mexida DEPOIS: ela passa na frente por updated_at, mas não é a dona da entrega → ninguém envia, a equipe confere
+  await W.tratarAtividades(ctx(), [velha('2026-11-30T10:00:00.000-03:00'), nova('2026-11-30T09:00:00.000-03:00')], f.deps);
+  assert.equal(f.envios.length, 1);
+  const avisos = f.grupo.filter((g) => /duas análises/.test(g));
+  assert.equal(avisos.length, 1, 'a que não pode enviar avisa "confira" (a outra já confirmou)');
+  assert.match(avisos[0]!, /10h00/);
+});
+
+test('conflito de telefone em SECO: nada vai ao grupo nem é gravado', async () => {
+  const f = falso();
+  await W.tratarAtividades(ctx({ seco: true }), [ativ({ id: 1 }), ativ({ id: 2, created_at: '2026-11-29T08:00:00.000-03:00', start: '2026-12-03T10:00:00.000-03:00', updated_at: '2026-11-30T08:00:00.000-03:00' })], f.deps);
+  assert.equal(f.grupo.length + f.banco.size + f.envios.length, 0);
+});
+
+test('A → B (recusado pela Meta) → A: o cliente já tem A; não reenvia e não relê o Kommo a cada rodada', async () => {
+  const f = falso();
+  const A = { start: '2026-12-02T14:00:00.000-03:00' };
+  const B = { start: '2026-12-04T09:30:00.000-03:00' };
+  await W.tratarAtividades(ctx(), [ativ(A)], f.deps);
+  let tentativas = 1;
+  f.deps.enviarModelo = async () => {
+    tentativas++;
+    return { ok: false, wamid: null, detalhe: { error: { code: 131026 } }, incerto: false };
+  };
+  await W.tratarAtividades(ctx(), [ativ(B)], f.deps);
+  const kommoAntes = f.chamadas.filter((c) => c === 'busca').length;
+  for (let i = 0; i < 4; i++) await W.tratarAtividades(ctx(), [ativ(A)], f.deps);
+  assert.equal(tentativas, 2, 'A (1) e B (recusado): A não é reenviado');
+  assert.equal(f.chamadas.filter((c) => c === 'busca').length, kommoAntes, 'nem relê o Kommo');
+  // e B segue resolvido (recusado), sem laço de tentativas
+  for (let i = 0; i < 4; i++) await W.tratarAtividades(ctx(), [ativ(B)], f.deps);
+  assert.equal(tentativas, 2);
+});
+
+test('ultimaEntrega: recusa definitiva não conta; envio incerto conta', () => {
+  const m = (o: Record<string, number>) => new Map(Object.entries(o).map(([k, v]) => [`confirmacao_analise:${k}`, v] as const));
+  assert.deepEqual(W.ultimaEntrega(m({ '100:enviando': 1, '100:enviado': 2, '200:enviando': 3, '200:falhou': 4 })), { epoch: 100, em: 2 });
+  assert.deepEqual(W.ultimaEntrega(m({ '100:enviando': 1, '100:enviado': 2, '200:enviando': 3 })), { epoch: 200, em: 3 });
+  assert.equal(W.ultimaEntrega(m({ '200:enviando': 3, '200:falhou': 4 })), null);
+  assert.equal(W.ultimaEntrega(m({})), null);
+});
+
+test('alertador: aviso que NÃO saiu (Telegram fora/sem token) não ativa a trava', async () => {
+  let agora = 1_000_000;
+  let sai = false;
+  const tentativas: string[] = [];
+  const alertar = W.criarAlertador(async (t) => {
+    tentativas.push(t);
+    return sai;
+  }, () => agora);
+  await alertar('restrito', 'restrito', 3600_000);
+  agora += 60_000;
+  await alertar('restrito de novo', 'restrito', 3600_000);
+  assert.equal(tentativas.length, 2, 'tentou de novo, a trava não foi ativada');
+  sai = true;
+  agora += 60_000;
+  await alertar('restrito 3', 'restrito', 3600_000);
+  agora += 60_000;
+  await alertar('restrito 4', 'restrito', 3600_000);
+  assert.equal(tentativas.length, 3, 'agora saiu e a trava vale');
+});
+
+test('alertador: cada assunto tem a sua trava (Meta fora não cala número restrito)', async () => {
+  let agora = 1_000_000;
+  const saiu: string[] = [];
+  const alertar = W.criarAlertador(async (t) => void saiu.push(t), () => agora);
+  await alertar('meta fora', 'meta-fora', 3 * 3600_000);
+  await alertar('restrito', 'restrito', 3600_000);
+  await alertar('meta fora de novo', 'meta-fora', 3 * 3600_000);
+  assert.deepEqual(saiu, ['meta fora', 'restrito']);
+  agora += 3600_001;
+  await alertar('restrito 2', 'restrito', 3600_000);
+  await alertar('meta ainda', 'meta-fora', 3 * 3600_000);
+  assert.deepEqual(saiu, ['meta fora', 'restrito', 'restrito 2']);
+  agora += 3 * 3600_000;
+  await alertar('meta de novo', 'meta-fora', 3 * 3600_000);
+  assert.equal(saiu.length, 4);
 });
 
 test('motivos diferentes viram marcas diferentes (o código do motivo, não o texto cortado): cada um avisa o grupo', async () => {
@@ -701,7 +850,7 @@ test('Meta que não dá para consultar por 3 rodadas seguidas: o João é avisad
   for (let i = 0; i < 2; i++) await W.tratarAtividades(ctx(), [ativ()], f.deps);
   assert.equal(f.chamadas.filter((c) => c.startsWith('alerta:')).length, 0);
   await W.tratarAtividades(ctx(), [ativ()], f.deps);
-  assert.equal(f.chamadas.filter((c) => c.startsWith('alerta:')).length, 1);
+  assert.deepEqual(f.chamadas.filter((c) => c.startsWith('alerta:')), ['alerta:meta-fora']);
   await W.tratarAtividades(ctx(), [ativ()], f.deps);
   assert.equal(f.chamadas.filter((c) => c.startsWith('alerta:')).length, 1, 'não repete a cada rodada');
   assert.equal(f.grupo.length, 0);
@@ -711,6 +860,15 @@ test('Meta que não dá para consultar por 3 rodadas seguidas: o João é avisad
   f.deps.conferirModelo = async () => ({ ok: false, motivo: 'x', passageira: true });
   await W.tratarAtividades(ctx(), [ativ({ id: 98 })], f.deps);
   assert.equal(f.chamadas.filter((c) => c.startsWith('alerta:')).length, 1);
+});
+
+test('o contador de "Meta fora" não conta em seco (seco nunca alerta nem prepara alerta)', async () => {
+  const f = falso({ modelo: { ok: false, motivo: 'timeout', passageira: true } });
+  for (let i = 0; i < 5; i++) await W.tratarAtividades(ctx({ seco: true }), [ativ()], f.deps);
+  assert.equal(f.chamadas.filter((c) => c.startsWith('alerta:')).length, 0);
+  // ligado: começa do zero (as 5 rodadas de seco não contam)
+  for (let i = 0; i < 2; i++) await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(f.chamadas.filter((c) => c.startsWith('alerta:')).length, 0);
 });
 
 test('envio incerto também marca o telefone: a atividade duplicada do mesmo horário não manda por cima', async () => {
