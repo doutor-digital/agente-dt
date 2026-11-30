@@ -83,6 +83,7 @@ import { contaChatwootDoAmbiente, criarContextoChatwoot, registrarFerramentasCha
 import { blingGet } from '../lib/bling/cliente.js';
 import type { Usuario } from './provedor.js';
 import { registrarRelatorio, type DepsRelatorio } from './relatorio.js';
+import { guardarDepsDoRelatorio } from './relatorio-ativo.js';
 import { contextoVideoDoAmbiente, montarRotaDoClipe, registrarVideoSePermitido, type AcessoAoClipe } from './video.js';
 import { criarTranscritor, limparTemporarios, registrarTranscricaoSePermitido } from './transcricao-audio.js';
 import { transcreverComSegmentos } from '../services/transcription.service.js';
@@ -814,5 +815,7 @@ async function montar(app: Express, urlPublica: string): Promise<void> {
     },
   });
   franquia = r.contexto;
+  // a aba «Resultados» da tela /agente/:slug lê pelas mesmas contas e pelo mesmo ritmo por token (um leitor só da franquia)
+  guardarDepsDoRelatorio({ franquia, kommo, telefonesDosLeads, vinculosDosLeads });
   logger.info({ url: r.urlMcp.href }, 'mcp-remoto: conector no ar (unidades e contas do Kommo carregando em segundo plano)');
 }

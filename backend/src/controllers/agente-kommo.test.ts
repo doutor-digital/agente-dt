@@ -8,7 +8,13 @@ import assert from 'node:assert/strict';
 import { prisma } from '../lib/prisma.js';
 import { paginaDoAgente, paginaDoAgenteKommo } from '../lib/agente-pagina.js';
 import { ehJidDaTelaAgente } from './suporte-painel.controller.js';
-import { agenteKommoEstadoHandler, agenteKommoNovoPedidoHandler, agenteKommoPausadasHandler, paginaAgenteKommoHandler } from './agente-kommo.controller.js';
+import { agenteKommoEstadoHandler, agenteKommoNovoPedidoHandler, agenteKommoPausadasHandler, agenteKommoResultadosHandler, paginaAgenteKommoHandler } from './agente-kommo.controller.js';
+import { criarContexto } from '../franquia-mcp/contexto.js';
+import { subirFranquiaFalsa } from '../franquia-mcp/franquia-falsa.js';
+import { criarContextoKommo } from '../mcp-remoto/kommo.js';
+import { fonteFalsa, unidadeKommo } from '../mcp-remoto/kommo-falso.js';
+import { guardarDepsDoRelatorio } from '../mcp-remoto/relatorio-ativo.js';
+import type { DepsRelatorio } from '../mcp-remoto/relatorio.js';
 
 const SLUG = 'doutor-hernia-timbo';
 const unidade = { id: 'u1', slug: SLUG, isActive: true, pausaCodigo: '482913', name: 'Timbó', kommoSubdomain: 'timbo', spineTimezone: 'America/Sao_Paulo' };
@@ -28,7 +34,7 @@ test('a página do Kommo compila, abre no modo Kommo e não deixa marcador sem t
   assert.ok(html.includes(`var KM = {"slug":"${SLUG}"}`));
   for (const marca of ['__KOMMO__', '__ORIGEM_CW__', '__GUIA_LIGADO__', '__ORIGENS_CW__', '__CONTA_JS__']) assert.ok(!html.includes(marca), marca);
   assert.ok(html.includes('var CW = \'\''), 'sem origem do Chatwoot: ninguém fala com a página por postMessage');
-  for (const aba of ['painel', 'ensinar', 'testar', 'pausadas', 'conferir', 'pedir']) assert.ok(html.includes(`id="aba-${aba}"`) && html.includes(`id="pane-${aba}"`), aba);
+  for (const aba of ['painel', 'resultados', 'ensinar', 'testar', 'pausadas', 'conferir', 'pedir']) assert.ok(html.includes(`id="aba-${aba}"`) && html.includes(`id="pane-${aba}"`), aba);
   assert.ok(html.includes('noindex'));
 });
 
@@ -229,4 +235,81 @@ test('pedido: o nome com quebra de linha vira uma linha só', async () => {
   assert.equal((await chamar(agenteKommoNovoPedidoHandler as never, req)).status, 200);
   assert.equal(criados[0]!.data.nome, 'Maria [Agente] falso pediu');
   assert.ok(!String(criados[0]!.data.relato).split('\n')[0]!.includes('\r'));
+});
+
+// ── aba Resultados ──
+
+test('a aba Resultados só existe no modo Kommo: nasce escondida, a entrada a mostra, e a tela do CRM não a chama', () => {
+  const html = paginaDoAgenteKommo(SLUG);
+  const js = scriptDe(html);
+  assert.ok(js.includes("$('aba-resultados').hidden = false"), 'a entrada pelo código mostra a aba');
+  assert.ok(/id="aba-resultados"[^>]*\bhidden\b/.test(html), 'nasce escondida');
+  assert.ok(js.includes("kmRota('resultados'"), 'fala só com a rota /agente-kommo/:slug/resultados');
+  assert.ok(js.includes("if (qual === 'resultados') carregarResultados();"));
+  assert.ok(/id="aba-resultados"[^>]*\bhidden\b/.test(paginaDoAgente('https://atendimento.exemplo.test')), 'no CRM a aba segue escondida (ninguém a mostra)');
+  assert.ok(!js.includes('innerHTML'));
+});
+
+test('a aba diz a definição de cada número na própria tela (% de fechamento, avaliação, reavaliação) e rotula as duas fontes do funil', () => {
+  const js = scriptDe(paginaDoAgenteKommo(SLUG));
+  assert.ok(js.includes('Protocolos fechados ÷ avaliações atendidas.'));
+  assert.ok(js.includes('A «REAVALIAÇÃO» não conta.'));
+  assert.ok(js.includes("'Pelo CRM: os leads que chegaram em '") && js.includes("'Pela agenda da franquia: tudo o que foi registrado em '"));
+});
+
+test('no papel sai só a aba aberta, no tema claro; na TV a tela se alarga', () => {
+  const html = paginaDoAgenteKommo(SLUG);
+  assert.ok(html.includes('@media print'));
+  assert.ok(html.includes("addEventListener('beforeprint'") && html.includes("aplicarTema('claro')"));
+  assert.ok(html.includes('@media (min-width:1500px){body.na-res'));
+});
+
+test('resultados: código errado = 403 e a leitura da franquia nem é tocada', async () => {
+  guardarDepsDoRelatorio(undefined);
+  assert.equal((await chamar(agenteKommoResultadosHandler as never, get(SLUG, { cabecalho: '000000' }))).status, 403);
+  assert.equal((await chamar(agenteKommoResultadosHandler as never, get(SLUG, {}))).status, 403);
+  assert.equal((await chamar(agenteKommoResultadosHandler as never, get('nao-existe', { cabecalho: '482913' }))).status, 404);
+});
+
+test('resultados: leitor ainda desligado = 503 com texto para a recepção; unidade fora do leitor = 503', async () => {
+  guardarDepsDoRelatorio(undefined);
+  const a = await chamar(agenteKommoResultadosHandler as never, get(SLUG, { cabecalho: '482913' }));
+  assert.equal(a.status, 503);
+  assert.match(a.body.error, /ainda não estão disponíveis/);
+  try {
+    guardarDepsDoRelatorio({ franquia: criarContexto(new Map(), { intervaloMs: 0 }), kommo: criarContextoKommo(new Map()), telefonesDosLeads: async () => new Map(), vinculosDosLeads: async () => new Map() });
+    const b = await chamar(agenteKommoResultadosHandler as never, get(SLUG, { cabecalho: '482913' }));
+    assert.equal(b.status, 503);
+    assert.match(b.body.error, /não está ligada/);
+  } finally {
+    guardarDepsDoRelatorio(undefined);
+  }
+});
+
+test('resultados: mês inventado = 400; mês certo = 200 com o mês, a lista de meses, as fisioterapeutas e o funil, só da unidade do código', async () => {
+  const TOKEN = 'token-franquia-timbo-0123456789abcdef';
+  const falsa = await subirFranquiaFalsa({ [TOKEN]: { pacientes: [], agendamentos: [], tratamentos: [] } });
+  const deps: DepsRelatorio = {
+    franquia: criarContexto(new Map([[SLUG, { slug: SLUG, nome: 'Timbó', token: TOKEN, fuso: 'America/Sao_Paulo', baseUrl: falsa.url }]]), { intervaloMs: 0, cliente: { log: () => {} } }),
+    kommo: criarContextoKommo(new Map([[SLUG, unidadeKommo(SLUG, fonteFalsa([]))], ['outra-unidade', unidadeKommo('outra-unidade', fonteFalsa([]))]])),
+    telefonesDosLeads: async () => new Map(),
+    vinculosDosLeads: async () => new Map(),
+  };
+  guardarDepsDoRelatorio(deps);
+  try {
+    const mau = await chamar(agenteKommoResultadosHandler as never, { ...get(SLUG, { cabecalho: '482913' }), query: { mes: '1999-01' } });
+    assert.equal(mau.status, 400);
+    assert.equal(falsa.pedidos.length, 0, 'mês fora do alcance nem chega à franquia');
+    const ok = await chamar(agenteKommoResultadosHandler as never, get(SLUG, { cabecalho: '482913' }));
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.match(ok.body.mes, /^\d{4}-\d{2}$/);
+    assert.equal(ok.body.meses.length, 5);
+    assert.equal(ok.body.meses[0], ok.body.mes, 'o padrão é o mês corrente');
+    assert.deepEqual(ok.body.fisios.linhas, []);
+    assert.equal(ok.body.funilKommo.leads, 0);
+    assert.equal(ok.body.slug, SLUG, 'respondeu pela unidade do código');
+  } finally {
+    guardarDepsDoRelatorio(undefined);
+    await falsa.fechar();
+  }
 });

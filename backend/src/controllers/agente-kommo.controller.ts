@@ -21,6 +21,11 @@ import { lerPeriodo } from '../lib/agente-painel.js';
 import { leituraDaUnidade, leituraGuardada, painelDoKommo, pausadasDaUnidade } from '../lib/agente-kommo-painel.js';
 import { MAX_PEDIDOS_POR_DIA, avisoDoPedido, criarPedido, lerPedido, marcarAvisado, pedidosDaUnidade, pedidosHoje, TIPOS_DE_PEDIDO } from '../lib/agente-pedidos.js';
 import { paginaDoAgenteKommo } from '../lib/agente-pagina.js';
+import { ErroDeEntrada } from '../franquia-mcp/travas.js';
+import { depsDoRelatorio } from '../mcp-remoto/relatorio-ativo.js';
+import { ErroIndisponivel, leitorDeResultados, mesCorrente, unidadeDoConector } from '../mcp-remoto/resultados.js';
+import { mesesDisponiveis } from '../mcp-remoto/resultados-fisio.js';
+import { hojeNoFuso } from '../mcp-remoto/tempo.js';
 
 /** Quanto o pedido espera a leitura do banco antes de dizer «lendo…» (a leitura segue por trás e enche o cache). */
 const ESPERA_DO_PAINEL_MS = 20_000;
@@ -82,6 +87,50 @@ export async function agenteKommoPainelHandler(req: Request, res: Response): Pro
   } catch (e) {
     logger.warn({ err: String(e), unit: unit.slug }, 'agente-kommo: painel quebrou');
     res.status(502).json({ error: 'não consegui montar o painel agora' });
+  }
+}
+
+/** Quanto a aba Resultados espera a franquia (lenta) antes de dizer «lendo…»; a leitura segue por trás e enche o cache. */
+const ESPERA_DOS_RESULTADOS_MS = 25_000;
+
+/**
+ * Aba Resultados: por fisioterapeuta (avaliações, protocolos, % de fechamento) e o funil do mês. `?mes=AAAA-MM` (padrão: o mês corrente).
+ * A unidade só vê a própria franquia: o slug vem da rota e o código confere com ele.
+ */
+export async function agenteKommoResultadosHandler(req: Request, res: Response): Promise<void> {
+  semCache(res);
+  const unit = await unidadePublica(req, res);
+  if (!unit) return;
+  const deps = depsDoRelatorio();
+  if (!deps) {
+    res.status(503).json({ error: 'Os resultados ainda não estão disponíveis (o leitor da franquia está ligando). Tente de novo em 1 minuto.' });
+    return;
+  }
+  const ku = unidadeDoConector(deps, unit.slug);
+  if (!ku) {
+    res.status(503).json({ error: 'Esta unidade ainda não está ligada à leitura da franquia e do CRM. Peça à Doutor Digital.' });
+    return;
+  }
+  const pedido = typeof req.query.mes === 'string' ? req.query.mes.trim() : '';
+  const mes = pedido || mesCorrente(ku);
+  try {
+    const r = await leitorDeResultados.obter(deps, unit.slug, mes, ESPERA_DOS_RESULTADOS_MS);
+    if (r.estado === 'carregando') {
+      res.status(202).json({ carregando: true, motivo: 'Lendo a agenda e os protocolos da franquia… na primeira vez pode levar até 1 minuto.' });
+      return;
+    }
+    res.json({ ...r.dados, meses: mesesDisponiveis(hojeNoFuso(ku.fuso)), ...(r.desatualizado ? { desatualizado: true } : {}), ...(r.atualizando ? { atualizando: true } : {}) });
+  } catch (e) {
+    if (e instanceof ErroDeEntrada) {
+      res.status(400).json({ error: e.message });
+      return;
+    }
+    if (e instanceof ErroIndisponivel) {
+      res.status(503).json({ error: e.message });
+      return;
+    }
+    logger.warn({ err: String(e), unit: unit.slug, mes }, 'agente-kommo: resultados falhou');
+    res.status(502).json({ error: 'não consegui ler a franquia agora. Tente de novo em instantes.' });
   }
 }
 

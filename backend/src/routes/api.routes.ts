@@ -166,7 +166,7 @@ import { tarefasBuscarHandler, tarefasCancelarHandler, tarefasConfirmarHandler, 
 import { disparosAjusteHandler, disparosAprovarHandler, disparosCancelarHandler, disparosContarHandler, disparosHandler, disparosMontarHandler, disparosOndaHandler, disparosOpcoesHandler, disparosRelatorioHandler } from '../controllers/disparos.controller.js';
 import { agentePausarHandler, agentePausaVerHandler, agenteReligarHandler } from '../controllers/agente-pausa.controller.js';
 import { agenteDetalheHandler, agenteNovoPedidoHandler, agentePainelHandler, agentePedidosHandler, agenteRegistroHandler, agenteRevisarHandler } from '../controllers/agente-chatwoot.controller.js';
-import { agenteKommoEstadoHandler, agenteKommoNovoPedidoHandler, agenteKommoPainelHandler, agenteKommoPausadasHandler, agenteKommoPedidosHandler } from '../controllers/agente-kommo.controller.js';
+import { agenteKommoEstadoHandler, agenteKommoNovoPedidoHandler, agenteKommoPainelHandler, agenteKommoPausadasHandler, agenteKommoPedidosHandler, agenteKommoResultadosHandler } from '../controllers/agente-kommo.controller.js';
 import { centralChamadoFeitoHandler, centralChamadosHandler, centralEstadoHandler, centralGeralHandler, centralPessoaHandler } from '../controllers/central.controller.js';
 import { lidaEvolutionHandler } from '../lib/chatwoot-lida.js';
 import { eventoChatwootHandler } from '../lib/chatwoot-ia.js';
@@ -418,6 +418,7 @@ apiRouter.get('/public/agente/registro', agenteRegistroHandler);
 apiRouter.get('/public/agente-kommo/:slug/estado', agenteKommoEstadoHandler);
 apiRouter.get('/public/agente-kommo/:slug/painel', agenteKommoPainelHandler);
 apiRouter.get('/public/agente-kommo/:slug/pausadas', agenteKommoPausadasHandler);
+apiRouter.get('/public/agente-kommo/:slug/resultados', agenteKommoResultadosHandler);
 apiRouter.get('/public/agente-kommo/:slug/pedidos', agenteKommoPedidosHandler);
 apiRouter.post('/public/agente-kommo/:slug/pedidos', agenteKommoNovoPedidoHandler);
 // tela Robôs do Chatwoot (14/11): lista, enviados e configuração por robô — login do Chatwoot; só administrador altera
