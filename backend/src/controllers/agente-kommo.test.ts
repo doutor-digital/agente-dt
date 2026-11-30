@@ -385,6 +385,24 @@ test('sem números na tela, «carregando» demorado avisa e segue tentando; erro
   assert.match(u.lido(), /^Não consegui atualizar \(falhou\)/);
 });
 
+test('TV da reunião: erro 500 do servidor (banco cheio) e 408 passam sozinhos — a tela segue tentando, com ou sem números (revisão do sênior no #538)', async () => {
+  for (const status of [500, 504, 408]) {
+    const t = telaResultadosFalsa();
+    t.responde(NUMEROS); await t.tela.carregar();
+    t.falha(status);
+    for (let i = 1; i <= 35; i++) {
+      const antes = t.prazos.length;
+      await t.tela.carregar();
+      assert.equal(t.prazos.length, antes + 1, `${status}: a falha ${i} agendou a próxima`);
+      assert.equal(t.prazos.at(-1), i <= 30 ? 60000 : 300000);
+    }
+    assert.deepEqual(t.erros, [], `${status}: os números não foram apagados`);
+    const s = telaResultadosFalsa(); // sem números na tela
+    s.falha(status); await s.tela.carregar();
+    assert.equal(s.prazos.length, 1, `${status}: sem números também agenda`);
+  }
+});
+
 test('a aba diz a definição de cada número na própria tela (% de fechamento, avaliação, reavaliação) e rotula as duas fontes do funil', () => {
   const js = scriptDe(paginaDoAgenteKommo(SLUG));
   assert.ok(js.includes('Protocolos fechados ÷ avaliações atendidas.'));

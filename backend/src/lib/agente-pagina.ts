@@ -1602,8 +1602,10 @@ table.res-tab{font-size:15px}
       if (r.carregando) {
         // a franquia é lenta: a leitura segue por trás e a tela pergunta de novo, sem martelar
         if (++tentativasRes <= 30) {
+          // recomeço sem números na tela (depois do «demorando»): volta o esqueleto, para os dois avisos não ficarem juntos
+          if (!desenhado && tentativasRes === 1) esqueletoRes();
           $('resultadosAvisos').textContent = ''; $('resultadosAvisos').appendChild(el('div', 'aviso', r.motivo || 'Lendo os números…'));
-          tResultados = setTimeout(function(){ if (abaAtual === 'resultados') carregarResultados(); }, 6000);
+          repergunta(6000); // como as outras, só pergunta com a aba aberta e a janela à vista
           return;
         }
         // demorou demais. A TV da reunião não para: os números que já estão na tela ficam, e a tela volta a perguntar em 5 minutos.
@@ -1614,7 +1616,7 @@ table.res-tab{font-size:15px}
         repergunta(300000);
         return;
       }
-      if (r.atualizando && ++tentativasRes <= 30) tResultados = setTimeout(function(){ if (abaAtual === 'resultados') carregarResultados(); }, 6000);
+      if (r.atualizando && ++tentativasRes <= 30) repergunta(6000);
       else {
         tentativasRes = 0;
         // tela aberta o dia todo (TV da reunião): repergunta de 5 em 5 minutos, que é o prazo do guardado no servidor para o mês em andamento
@@ -1625,7 +1627,8 @@ table.res-tab{font-size:15px}
     } catch (e) {
       if (eu !== seqRes || !U || U.slug !== slug) return;
       if (e.status === 403) return; // código recusado: a entrada já tratou
-      var passageiro = e.status === 502 || e.status === 503 || e.status === 429 || e.status == null;
+      // passageiro = rede, qualquer erro de servidor (5xx: um 500 do banco cheio passa sozinho), 408 e 429. Só os outros 4xx param.
+      var passageiro = e.status == null || e.status >= 500 || e.status === 408 || e.status === 429;
       // TV da reunião: falha de passagem (rede, 502/503/429) nunca faz a tela parar. As 30 primeiras de 1 em 1 minuto; depois
       // (internet da clínica ou servidor fora por meia hora) de 5 em 5, e o texto diz o prazo certo. Erro que não passa
       // sozinho (400/404) não fica tentando.
