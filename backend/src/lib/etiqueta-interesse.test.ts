@@ -221,6 +221,14 @@ const CASOS: Array<[string, Leitura]> = [
   ['Gurupi\u200DObrigada', 'duvida'],
   ['Quero atendimento em 𝐆𝐮𝐫𝐮𝐩𝐢', 'duvida'],
   ['Quero atendimento em Ｇurupi', 'duvida'],
+  // emoji ou invisível DENTRO do nome, inclusive misturado com outro antes da palavra seguinte
+  ['Quero consulta em Gur🙏upi', 'duvida'],
+  ['Quero consulta em Gur👍🏽upi', 'duvida'],
+  ['Quero consulta em Gur\u3164upi', 'duvida'],
+  ['Guru\u200Bpi\u200DObrigada', 'duvida'],
+  ['𝐆𝐮𝐫𝐮𝐩𝐢\u200DObrigada', 'duvida'],
+  ['Guru\u200Bpiense', null],
+  ['Gurupi\u0301ense', null],
   // «o horário» pode ser o de funcionamento; «fazer atendimento» pode ser de quem quer trabalhar lá
   ['Quero o horário em Gurupi', 'duvida'],
   ['Quero o horário na clínica de Gurupi', 'duvida'],
@@ -264,14 +272,21 @@ interface Opcoes {
   demoraMs?: number;
   /** como o Kommo: depois do `addTag`, o cartão passa a ter a etiqueta */
   marcaAoGravar?: boolean;
+  /** a leitura da ativação de nº N falha */
+  falhaNaAtivacao?: number;
+  /** muda a chave no banco durante esta chamada ao Kommo */
+  mudaDurante?: { chamada: 'getLead' | 'buscarEtiquetas'; para: { estado: Estado; desde: Date } };
 }
 
 function montar(o: Opcoes = {}) {
+  /** o que o banco diz AGORA sobre a chave; `null` = o padrão das opções */
+  const banco: { atual: { estado: Estado; desde: Date } | null } = { atual: null };
   const r = { tentativasDeGravar: 0, leituras: 0, buscas: 0, datas: 0, gravou: [] as unknown[], simulacoes: [] as Simulacao[] };
   const fila = [...(o.estados ?? [])];
   const kommo = {
     async getLead() {
       r.leituras++;
+      if (o.mudaDurante?.chamada === 'getLead') banco.atual = o.mudaDurante.para;
       if (o.demoraMs) await new Promise((ok) => setTimeout(ok, o.demoraMs));
       if (o.falha || (o.falhaUmaVez && r.leituras === 1)) throw new Error('429');
       if (o.vazio) return '';
@@ -283,6 +298,7 @@ function montar(o: Opcoes = {}) {
     },
     async buscarEtiquetas() {
       r.buscas++;
+      if (o.mudaDurante?.chamada === 'buscarEtiquetas') banco.atual = o.mudaDurante.para;
       return (o.daConta ?? ['GURUPI']).map((name, id) => ({ id, name }));
     },
     async addTag(p: unknown) {
@@ -294,9 +310,11 @@ function montar(o: Opcoes = {}) {
   } as unknown as KommoDoInteresse;
   const deps: DepsDoInteresse = {
     estado: () => fila.shift() ?? o.estado ?? 'ligado',
-    async ativadaEm() {
+    async ativacao() {
       r.datas++;
-      return o.ativadaEm === undefined ? ATIVADA : o.ativadaEm;
+      if (o.falhaNaAtivacao === r.datas) throw new Error('banco fora');
+      const desde = o.ativadaEm === undefined ? ATIVADA : o.ativadaEm;
+      return banco.atual ?? (desde ? { estado: o.estado ?? 'ligado', desde } : null);
     },
     kommo: () => kommo,
     simular: (_u, _a, s) => void r.simulacoes.push(s),
@@ -504,14 +522,60 @@ test('dúvida que falha ao ler o Kommo fica como falha; com a chave desligada na
   assert.deepEqual(linhas(desligou.r), []);
 });
 
-test('chave muda no meio do pedido: só grava se estava LIGADA no começo e continua ligada (senão marcaria lead anterior à ativação)', async () => {
-  const ligou = montar({ estados: ['seco', 'seco', 'seco', 'ligado'] });
-  assert.equal(await rodar(ligou.deps), 'seco');
-  const virouSeco = montar({ estados: ['ligado', 'ligado', 'ligado', 'seco'] });
-  assert.equal(await rodar(virouSeco.deps), 'seco');
-  for (const { r } of [ligou, virouSeco]) {
+test('chave regravada no meio do pedido (ligado → … → ligado): a data mudou, então não grava e vai para conferência', async () => {
+  const NOVA = new Date('2026-12-03T12:00:00Z'); // depois da criação do lead (02/12)
+  for (const chamada of ['getLead', 'buscarEtiquetas'] as const) {
+    const { r, deps } = montar({ mudaDurante: { chamada, para: { estado: 'ligado', desde: NOVA } } });
+    assert.equal(await rodar(deps), 'ativacao-mudou', chamada);
+    assert.deepEqual(r.gravou, [], chamada);
+    assert.deepEqual(linhas(r), ['pularia GURUPI (conferir)'], chamada);
+  }
+});
+
+test('estado trocado no meio do pedido, no banco: seco ↔ ligado não grava e vai para conferência; desligado não registra nada', async () => {
+  for (const chamada of ['getLead', 'buscarEtiquetas'] as const) {
+    for (const [de, para] of [['seco', 'ligado'], ['ligado', 'seco']] as const) {
+      const { r, deps } = montar({ estado: de, mudaDurante: { chamada, para: { estado: para, desde: ATIVADA } } });
+      assert.equal(await rodar(deps), 'ativacao-mudou', `${chamada} ${de}→${para}`);
+      assert.deepEqual(r.gravou, []);
+      assert.deepEqual(linhas(r), ['pularia GURUPI (conferir)']);
+    }
+    const off = montar({ mudaDurante: { chamada, para: { estado: 'desligado', desde: ATIVADA } } });
+    assert.equal(await rodar(off.deps), 'desligada');
+    assert.deepEqual([off.r.gravou.length, off.r.simulacoes.length], [0, 0]);
+  }
+});
+
+test('memória atrasada: banco em seco não grava, mesmo com a memória ligada; banco ligado com a memória em seco também não', async () => {
+  const bancoSeco = montar({ estado: 'seco', estados: ['ligado', 'ligado', 'ligado', 'ligado', 'ligado'] });
+  assert.equal(await rodar(bancoSeco.deps), 'seco');
+  const memoriaSeco = montar({ estado: 'ligado', estados: ['seco', 'seco', 'seco', 'seco', 'seco'] });
+  assert.equal(await rodar(memoriaSeco.deps), 'ativacao-mudou');
+  for (const { r } of [bancoSeco, memoriaSeco]) assert.deepEqual(r.gravou, []);
+});
+
+test('ativação que falha ao ser lida, no começo ou antes de gravar: não grava e fica como falha', async () => {
+  for (const falhaNaAtivacao of [1, 2]) {
+    const { r, deps } = montar({ falhaNaAtivacao });
+    assert.equal(await rodar(deps), 'erro');
     assert.deepEqual(r.gravou, []);
-    assert.deepEqual(linhas(r), ['etiquetaria GURUPI']);
+    assert.deepEqual(linhas(r), ['pularia GURUPI (falha)']);
+  }
+});
+
+test('data de criação que não é número válido conta como cartão ilegível', async () => {
+  for (const ruim of ['abc', NaN, -1, 0] as unknown as number[]) {
+    const { r, deps } = montar({ criadoEm: ruim });
+    assert.equal(await rodar(deps), 'lead-ilegivel');
+    assert.deepEqual(r.gravou, []);
+  }
+});
+
+test('conferência diz se o cartão já tem a etiqueta (a linha muda quando ela entra, e a tela a atualiza)', async () => {
+  for (const [tags, esperado] of [[[], 'sem a etiqueta'], [['GURUPI'], 'com a etiqueta']] as const) {
+    const { r, deps } = montar({ tags: [...tags] });
+    await rodar(deps, RECUSA);
+    assert.equal(r.simulacoes[0].noCartao, esperado);
   }
 });
 

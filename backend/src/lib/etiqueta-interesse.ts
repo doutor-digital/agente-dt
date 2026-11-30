@@ -11,6 +11,8 @@
  *
  * Só lead criado DEPOIS da última gravação do estado na tela de Automações (nada retroativo). Trocar de «Só no papel» para «Ligado» (ou
  * gravar o estado de novo) recomeça desse momento. Estado que veio só do `.env` não tem data: não faz nada.
+ * Estado e data são lidos JUNTOS do banco no começo e de novo logo antes de gravar; se algo mudou, não grava e vai para conferência. Sobra uma
+ * janela: trocar a chave entre essa última leitura e o fim do `addTag`, que pode esperar o freio do Kommo (até 60 s, ou mais se repetir). Não troque nem regrave a chave com mensagens chegando ou em deploy.
  *
  * Quem chama é o webhook, e não o `processAgent`: por ele também passam textos do painel e da Ponte. `ehFalaDoPaciente` exige
  * `type: incoming` ESCRITO no aviso do Kommo (o webhook aceita mensagem sem tipo; aqui não) e recusa autor da equipe ou robô. Cada mensagem é
@@ -23,7 +25,7 @@
 import type { Unit } from '@prisma/client';
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
-import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
+import { ehEstado, estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { registrarSimulacao } from './so-no-papel.js';
 import { normalizarFrase } from './origem-texto-pronto.js';
 import { createKommoClient, type KommoClient, type KommoLead } from '../services/kommo.service.js';
@@ -75,8 +77,13 @@ const NEUTRO = new RegExp(
 const SINAL_ESTRANHO = /[^\p{L}\p{N} \u00A0\r\n.,!?/-]|(?<!\p{L})[/-]|[/-](?!\p{L})/u;
 const EMOJI_DE_CORTESIA = /[🙏😊🙂👋][\u{1F3FB}-\u{1F3FF}]?\uFE0F?/gu;
 
+/** Invisíveis (também os que o Unicode chama de letra, como U+3164), emojis e tons de pele. */
+const INVISIVEIS = '[\\p{Cf}\\u115F\\u1160\\u3164\\uFFA0\\p{Extended_Pictographic}\\u{1F3FB}-\\u{1F3FF}]*';
+
 interface Expressoes {
   cita: RegExp;
+  /** o nome com invisível ou emoji ENTRE as letras; só serve para mandar para conferência */
+  citaEscondida: RegExp;
   /** vale com ou sem «?» */
   pedido: RegExp;
   /** também serve para AFIRMAR («sim, vocês atendem em …», «já tem clínica em …»): só vale com «?» no próprio pedaço */
@@ -102,6 +109,7 @@ function expressoes(cidade: string): Expressoes {
   const nova: Expressoes = {
     // só LETRA emenda a palavra: com `\b`, um número colado («Gurupi2026», «1️⃣Gurupi») escondia a cidade
     cita: new RegExp(`(?<![a-z])${cidade}(?![a-z])`),
+    citaEscondida: new RegExp(`(?<![a-z])${[...cidade].join(INVISIVEIS)}(?![a-z])`, 'u'),
     pedido: inteiro(
       emCuidado(DESEJO),
       irNa(DESEJO),
@@ -129,9 +137,9 @@ export function lerInteresse(fala: unknown, cidade: string): Leitura {
   // emoji vira ESPAÇO, nunca nada: «Gurupi🙏Obrigada» não pode virar uma palavra só e esconder a cidade
   const texto = String(fala ?? '').normalize('NFC').replace(EMOJI_DE_CORTESIA, ' ');
   if (!e.cita.test(normalizarFrase(texto))) {
-    // cidade só aparece sem caractere invisível ou letra estilizada: confere, mas nunca lê pedido nessa cópia
-    const limpo = String(fala ?? '').normalize('NFKC').replace(/\p{Cf}/gu, '');
-    return e.cita.test(normalizarFrase(limpo)) ? 'duvida' : null;
+    // a cidade só aparece sem o que foi posto entre as letras ou com letra estilizada: confere, mas nunca lê pedido nessa cópia
+    const limpo = String(fala ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+    return e.citaEscondida.test(limpo) ? 'duvida' : null;
   }
   if (SINAL_ESTRANHO.test(texto)) return 'duvida';
   let temPedido = false;
@@ -156,22 +164,27 @@ export function ehFalaDoPaciente(msg: { type?: string | null; author?: { type?: 
 export type UnidadeDoInteresse = Pick<Unit, 'id' | 'slug'>;
 export type KommoDoInteresse = Pick<KommoClient, 'getLead' | 'buscarEtiquetas' | 'addTag'>;
 
+export interface Ativacao {
+  estado: Estado;
+  desde: Date;
+}
+
 export interface DepsDoInteresse {
   estado(slug: string): Estado;
-  /** quando o estado foi gravado na tela; `null` = nunca foi */
-  ativadaEm(unitId: string): Promise<Date | null>;
+  /** estado e data da última gravação na tela, lidos JUNTOS do banco (a memória pode estar atrasada); `null` = nunca foi gravado */
+  ativacao(unitId: string): Promise<Ativacao | null>;
   kommo(unit: UnidadeDoInteresse): KommoDoInteresse;
   simular: typeof registrarSimulacao;
 }
 
 export const depsReais: DepsDoInteresse = {
   estado: (slug) => estadoDaEtiquetaInteresse(slug),
-  async ativadaEm(unitId) {
+  async ativacao(unitId) {
     const linha = await prisma.unitAutomacao.findUnique({
       where: { unitId_automacao: { unitId, automacao: ID_ETIQUETA_INTERESSE } },
-      select: { atualizadoEm: true },
+      select: { estado: true, atualizadoEm: true },
     });
-    return linha?.atualizadoEm ?? null;
+    return linha && ehEstado(linha.estado) ? { estado: linha.estado, desde: linha.atualizadoEm } : null;
   },
   kommo: (unit) => createKommoClient(unit as Unit),
   simular: registrarSimulacao,
@@ -195,6 +208,7 @@ export type ResultadoDoInteresse =
   | 'nao-cita'
   | 'em-curso'
   | 'sem-data'
+  | 'ativacao-mudou'
   | 'lead-ilegivel'
   | 'lead-antigo'
   | 'ja-tem'
@@ -250,8 +264,8 @@ interface Contexto {
 }
 
 /** Uma linha «pularia» na tela. Vale em seco e ligado, e nunca leva o texto do paciente. */
-function anotar({ unit, leadId, deps }: Contexto, alvo: string, motivo: string): void {
-  deps.simular(unit, ID_ETIQUETA_INTERESSE, { leadId, acao: 'pularia', alvo, motivo });
+function anotar({ unit, leadId, deps }: Contexto, alvo: string, motivo: string, noCartao?: string): void {
+  deps.simular(unit, ID_ETIQUETA_INTERESSE, { leadId, acao: 'pularia', alvo, motivo, ...(noCartao ? { noCartao } : {}) });
 }
 
 function avisarErro(unit: UnidadeDoInteresse, leadId: number, err: unknown): 'erro' {
@@ -280,44 +294,50 @@ async function tratarPedido(c: Contexto): Promise<ResultadoDoInteresse> {
   }
 }
 
-/** Uma tentativa, que nunca lança. Relê a chave (pode ter mudado na espera) e só segue com cartão novo. */
-async function tentar(
-  c: Contexto,
-  seguir: (c: Contexto, lead: KommoLead, kommo: KommoDoInteresse, estadoNoComeco: Estado) => Promise<ResultadoDoInteresse>,
-): Promise<ResultadoDoInteresse> {
+type Passo = (c: Contexto, lead: KommoLead, kommo: KommoDoInteresse, noComeco: Ativacao) => Promise<ResultadoDoInteresse>;
+
+/** Uma tentativa, que nunca lança. Lê a ativação no banco e só segue com cartão novo. */
+async function tentar(c: Contexto, seguir: Passo): Promise<ResultadoDoInteresse> {
   const { unit, leadId, deps } = c;
   const base = { unit: unit.slug, leadId };
   try {
-    const estadoNoComeco = deps.estado(unit.slug);
-    if (estadoNoComeco === 'desligado') return 'desligada';
-    const desde = await deps.ativadaEm(unit.id);
-    if (!desde) {
+    if (deps.estado(unit.slug) === 'desligado') return 'desligada';
+    const noComeco = await deps.ativacao(unit.id);
+    if (!noComeco) {
       logger.warn(base, `${ID_ETIQUETA_INTERESSE}: sem data de ativação (ligue pela tela de Automações): nada feito`);
       return 'sem-data';
     }
+    if (noComeco.estado === 'desligado') return 'desligada';
     const kommo = deps.kommo(unit);
     const lead = await kommo.getLead(leadId);
-    // o Kommo pode responder vazio (204). Sem `created_at` (em segundos) não dá para provar que o lead é novo: não grava, mas avisa
-    if (!lead?.created_at) {
+    // o Kommo pode responder vazio (204). Sem `created_at` válido (em segundos) não dá para provar que o lead é novo: não grava, mas avisa
+    const criado = lead?.created_at;
+    if (typeof criado !== 'number' || !Number.isFinite(criado) || criado <= 0) {
       logger.warn(base, `${ID_ETIQUETA_INTERESSE}: não consegui ler o cartão ou a data de criação dele: nada feito`);
       return 'lead-ilegivel';
     }
-    if (lead.created_at * 1000 < desde.getTime()) return 'lead-antigo';
+    if (criado * 1000 < noComeco.desde.getTime()) return 'lead-antigo';
     // a chave pode ter mudado enquanto o Kommo respondia
     if (deps.estado(unit.slug) === 'desligado') return 'desligada';
-    return await seguir(c, lead, kommo, estadoNoComeco);
+    return await seguir(c, lead, kommo, noComeco);
   } catch (err) {
     return avisarErro(unit, leadId, err);
   }
 }
 
-async function registrarDuvida(c: Contexto): Promise<ResultadoDoInteresse> {
-  // outro `alvo`: a tela guarda uma linha por cartão e alvo, e a dúvida não pode apagar um «etiquetaria»
-  anotar(c, `${c.regra.etiqueta} (conferir)`, 'o paciente citou a cidade sem um pedido claro, ou recusou: ler a conversa toda e ver se o cartão já tem a etiqueta (ela não sai sozinha)');
+async function registrarDuvida(c: Contexto, lead: KommoLead): Promise<ResultadoDoInteresse> {
+  anotarConferencia(c, lead, 'o paciente citou a cidade sem um pedido claro, ou recusou: ler a conversa toda e ver se o cartão já tem a etiqueta (ela não sai sozinha)');
   return 'duvida';
 }
 
-async function aplicarPedido(c: Contexto, lead: KommoLead, kommo: KommoDoInteresse, estadoNoComeco: Estado): Promise<ResultadoDoInteresse> {
+/** Alvo próprio: a tela guarda uma linha por cartão e alvo, e a conferência não pode apagar um «etiquetaria». */
+function anotarConferencia(c: Contexto, lead: KommoLead, motivo: string): void {
+  // `noCartao` muda quando a etiqueta entra: uma recusa depois dela atualiza a linha, mesmo dentro da hora em que a tela ignora repetição
+  const noCartao = acharEtiqueta(lead._embedded?.tags ?? [], c.regra.etiqueta) ? 'com a etiqueta' : 'sem a etiqueta';
+  anotar(c, `${c.regra.etiqueta} (conferir)`, motivo, noCartao);
+}
+
+async function aplicarPedido(c: Contexto, lead: KommoLead, kommo: KommoDoInteresse, noComeco: Ativacao): Promise<ResultadoDoInteresse> {
   const { regra, unit, leadId, deps } = c;
   const base = { unit: unit.slug, leadId, etiqueta: regra.etiqueta };
   // no cartão, qualquer uma das parecidas (inclusive as duas) já é a marca
@@ -337,14 +357,20 @@ async function aplicarPedido(c: Contexto, lead: KommoLead, kommo: KommoDoInteres
     return daConta === null ? 'etiqueta-nao-existe' : 'etiqueta-ambigua';
   }
 
-  // Só grava se estava LIGADA no começo E continua ligada. Ligou no meio = só registra: a data de corte lida no começo é a do seco, e gravar
-  // marcaria um lead anterior à ativação.
-  const estado = deps.estado(unit.slug);
-  if (estado === 'desligado') return 'desligada';
-  if (estado !== 'ligado' || estadoNoComeco !== 'ligado') {
+  // ÚLTIMA espera antes de gravar: estado e data de agora, juntos, têm de ser os do começo. Só comparar o estado deixava passar
+  // ligado → … → ligado, que recomeça a data e marcaria um lead anterior à ativação.
+  const agora = await deps.ativacao(unit.id);
+  const memoria = deps.estado(unit.slug);
+  if (!agora || agora.estado === 'desligado' || memoria === 'desligado') return 'desligada';
+  if (agora.estado !== noComeco.estado || agora.desde.getTime() !== noComeco.desde.getTime() || (agora.estado === 'ligado' && memoria !== 'ligado')) {
+    anotarConferencia(c, lead, 'pedido claro, mas a chave mudou durante a análise: conferir se o lead é novo para a ativação atual');
+    return 'ativacao-mudou';
+  }
+  if (agora.estado === 'seco') {
     deps.simular(unit, ID_ETIQUETA_INTERESSE, { leadId, acao: 'etiquetaria', alvo: regra.etiqueta, motivo: 'pedido claro de atendimento na cidade' });
     return 'seco';
   }
+  // daqui até o `addTag` não pode entrar nenhum `await`
   await kommo.addTag({ leadId, tag: daConta });
   logger.info(base, `${ID_ETIQUETA_INTERESSE}: etiqueta aplicada`);
   return 'etiquetou';
