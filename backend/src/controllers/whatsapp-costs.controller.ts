@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { syncUnitWhatsappCosts } from '../services/whatsapp-cost-sync.service.js';
+import { USD_BRL } from '../lib/cambio.js';
+import { moedaDe, totalEmUsd } from '../lib/whatsapp-moeda.js';
 
 const rangeSchema = z.object({
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -33,9 +35,23 @@ function isoDayUTC(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** Moeda da WABA da unidade = a da linha mais recente (a Meta cobra uma moeda só por WABA). */
+async function moedaDaUnidade(unitId: string): Promise<string> {
+  const ultima = await prisma.whatsappCostDaily.findFirst({
+    where: { unitId },
+    orderBy: [{ date: 'desc' }, { syncedAt: 'desc' }],
+    select: { currency: true },
+  });
+  return moedaDe(ultima?.currency);
+}
+
 export interface WhatsappCostsResponse {
   unit: { id: string; slug: string; name: string; wabaId: string | null };
   range: { from: string; to: string };
+  /**
+   * ATENÇÃO: `costUsd` (aqui e em byCategory/byType/byCountry/timeline) está na moeda de `totals.currency` (a da WABA da
+   * unidade: BRL em Taubaté, Rio Verde, Boituva, Bebedouro; USD nas demais). O nome é legado (contrato do front).
+   */
   totals: {
     volume: number;
     costUsd: number;
@@ -46,7 +62,10 @@ export interface WhatsappCostsResponse {
   byType: Array<{ pricingType: string; volume: number; costUsd: number }>;
   byCountry: Array<{ country: string; volume: number; costUsd: number }>;
   timeline: Array<{ date: string; volume: number; costUsd: number }>;
+  /** o orçamento é SEMPRE em US$ (`metaMonthlyBudgetUsd`): gasto em BRL entra convertido por `cambioUsado` */
   budget: {
+    /** só quando o gasto está em BRL: o câmbio (R$ por US$) usado para convertê-lo */
+    cambioUsado: number | null;
     monthlyUsd: number;
     spentUsd: number;
     pctUsed: number;
@@ -81,11 +100,14 @@ export async function getWhatsappCostsHandler(req: Request, res: Response): Prom
       country: true,
       volume: true,
       costUsd: true,
-      currency: true,
       syncedAt: true,
     },
     orderBy: { date: 'desc' },
   });
+
+  // Uma WABA cobra numa moeda só: vale a da linha mais recente, também para linhas antigas ainda marcadas USD pelo
+  // erro de antes (o número delas já é o da moeda da WABA; só o rótulo estava errado).
+  const currency = await moedaDaUnidade(unitId);
 
   const byCategoryMap = new Map<string, { volume: number; costUsd: number }>();
   const byTypeMap = new Map<string, { volume: number; costUsd: number }>();
@@ -93,14 +115,12 @@ export async function getWhatsappCostsHandler(req: Request, res: Response): Prom
   const timelineMap = new Map<string, { volume: number; costUsd: number }>();
   let totalVolume = 0;
   let totalCost = 0;
-  let currency = 'USD';
   let lastSync: Date | null = null;
 
   for (const r of rows) {
     const cost = Number(r.costUsd);
     totalVolume += r.volume;
     totalCost += cost;
-    currency = r.currency;
     if (!lastSync || r.syncedAt > lastSync) lastSync = r.syncedAt;
 
     const cat = byCategoryMap.get(r.pricingCategory) ?? { volume: 0, costUsd: 0 };
@@ -135,7 +155,9 @@ export async function getWhatsappCostsHandler(req: Request, res: Response): Prom
     where: { unitId, date: { gte: monthStart } },
     _sum: { costUsd: true },
   });
-  const spentUsd = Number(monthRows._sum.costUsd ?? 0);
+  const gastoNativo = Number(monthRows._sum.costUsd ?? 0);
+  const cambioUsado = currency === 'USD' ? null : USD_BRL;
+  const spentUsd = totalEmUsd({ [currency]: gastoNativo }, USD_BRL).usd;
   const monthlyUsd = Number(unit.metaMonthlyBudgetUsd ?? 0);
   const pctUsed = monthlyUsd > 0 ? (spentUsd / monthlyUsd) * 100 : 0;
   const remainingUsd = Math.max(0, monthlyUsd - spentUsd);
@@ -163,6 +185,7 @@ export async function getWhatsappCostsHandler(req: Request, res: Response): Prom
       .map(([date, v]) => ({ date, ...v }))
       .sort((a, b) => a.date.localeCompare(b.date)),
     budget: {
+      cambioUsado,
       monthlyUsd,
       spentUsd,
       pctUsed,
@@ -179,6 +202,8 @@ export async function getWhatsappCostsHandler(req: Request, res: Response): Prom
 export interface WhatsappTemplatesResponse {
   unit: { id: string; slug: string; name: string };
   range: { from: string; to: string };
+  /** `costUsd` na moeda da WABA (`currency`); o nome é legado */
+  currency: string;
   totals: { sent: number; delivered: number; read: number; clicked: number; costUsd: number };
   templates: Array<{
     templateId: string;
@@ -270,6 +295,7 @@ export async function getWhatsappTemplatesHandler(req: Request, res: Response): 
 
   const payload: WhatsappTemplatesResponse = {
     unit,
+    currency: await moedaDaUnidade(unitId),
     range: { from: isoDayUTC(range.from), to: isoDayUTC(new Date(range.to.getTime() - 1)) },
     totals,
     templates,

@@ -5,6 +5,8 @@ import { OpenAIPlatform } from '../services/openai-platform.service.js';
 import { createKommoClient } from '../services/kommo.service.js';
 import { getStaleReplies, getDeliveryStatus } from '../lib/stale-reply-monitor.js';
 import axios from 'axios';
+import { USD_BRL } from '../lib/cambio.js';
+import { moedaMaisRecente, totalEmUsd } from '../lib/whatsapp-moeda.js';
 
 export type CardStatus = 'ok' | 'warning' | 'danger' | 'idle';
 
@@ -69,7 +71,9 @@ export interface MetaCard {
   wabaId: string | null;
   hasAccessToken: boolean;
   webhookUrl: string;
+  /** valores `...Usd` de `cost` estão na moeda `cost.currency` (a da WABA); o nome é legado. O `budget` é sempre em US$. */
   cost: null | {
+    currency: string;
     monthSpentUsd: number;
     monthVolume: number;
     todayCostUsd: number;
@@ -405,9 +409,11 @@ async function buildMetaCard(unit: Unit, host: string): Promise<MetaCard> {
         pricingCategory: true,
         volume: true,
         costUsd: true,
+        currency: true,
         syncedAt: true,
       },
     });
+    const costCurrency = moedaMaisRecente(monthRows);
     let monthSpentUsd = 0;
     let monthVolume = 0;
     let todayCostUsd = 0;
@@ -436,6 +442,7 @@ async function buildMetaCard(unit: Unit, host: string): Promise<MetaCard> {
       byCategoryMap.set(r.pricingCategory, cur);
     }
     cost = {
+      currency: costCurrency,
       monthSpentUsd,
       monthVolume,
       todayCostUsd,
@@ -450,7 +457,8 @@ async function buildMetaCard(unit: Unit, host: string): Promise<MetaCard> {
   }
 
   const monthlyUsd = Number(unit.metaMonthlyBudgetUsd ?? 0);
-  const spentUsd = cost?.monthSpentUsd ?? 0;
+  // o orçamento é em US$: gasto em BRL entra convertido (câmbio fixo do painel, `USD_BRL`)
+  const spentUsd = cost ? totalEmUsd({ [cost.currency]: cost.monthSpentUsd }, USD_BRL).usd : 0;
   const pctUsed = monthlyUsd > 0 ? (spentUsd / monthlyUsd) * 100 : 0;
   const remainingUsd = Math.max(0, monthlyUsd - spentUsd);
   const projectedMonthUsd = daysIntoMonth > 0 ? (spentUsd / daysIntoMonth) * 30 : 0;

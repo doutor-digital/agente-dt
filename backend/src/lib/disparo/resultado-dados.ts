@@ -11,6 +11,8 @@ import { logger } from '../logger.js';
 import { createKommoClient } from '../../services/kommo.service.js';
 import { searchSchedules, somarDias } from '../../services/spine.service.js';
 import { cotacaoDoDolar } from '../campanha/coleta.js';
+import { USD_BRL } from '../cambio.js';
+import { emUsd, moedaMaisRecente } from '../whatsapp-moeda.js';
 import { dataLocalISO } from '../feriados.js';
 import { fusoDaUnidade } from '../fuso.js';
 import { credenciaisDaUnidade, urlDaGraph } from '../whatsapp-meta.js';
@@ -248,7 +250,7 @@ export async function lerResultado(ondaId: string, l: Leituras = LEITURAS_DE_VER
       }),
       prisma.whatsappCostDaily.findMany({
         where: { unitId: unit.id, date: { gte: de, lte: ate }, pricingCategory: { startsWith: 'MARKETING', mode: 'insensitive' } },
-        select: { pricingCategory: true, volume: true, costUsd: true, syncedAt: true },
+        select: { pricingCategory: true, volume: true, costUsd: true, syncedAt: true, date: true, currency: true },
       }),
     ]);
     // Tabela vazia para o modelo: a unidade nunca gravou nada (sync parado, token sem escopo) ou só falta o modelo/dia?
@@ -256,10 +258,18 @@ export async function lerResultado(ondaId: string, l: Leituras = LEITURAS_DE_VER
       template: linhasDoModelo.length === 0 ? (await prisma.whatsappTemplateDaily.count({ where: { unitId: unit.id } })) === 0 : false,
       custo: linhasDeCusto.length === 0 ? (await prisma.whatsappCostDaily.count({ where: { unitId: unit.id } })) === 0 : false,
     };
+    // `cost_usd` está na moeda da WABA (BRL em 4 unidades): volta para US$ aqui, porque `custoDaOnda` multiplica pelo câmbio.
+    // Moeda que não é USD nem BRL (ou BRL sem câmbio) não entra: custo ausente é melhor que custo inventado.
+    const moedaDoCusto = moedaMaisRecente(linhasDeCusto);
+    const brlPorUsd = externos.cambio ?? USD_BRL;
+    const custoEmUsd = linhasDeCusto.flatMap((c) => {
+      const v = emUsd(Number(c.costUsd), moedaDoCusto, brlPorUsd);
+      return v === null ? [] : [{ ...c, costUsd: v }];
+    });
     meta = atribuirMeta(
       { confirmados: recebidos._count, incertos, deOutrasOndas, deOutrasOndasDoModelo: doMesmoModelo },
       umaLinhaPorDia(linhasDoModelo, onda.idioma),
-      linhasDeCusto.map((c) => ({ ...c, costUsd: Number(c.costUsd) })),
+      custoEmUsd,
       { ...semNada, categoriaDoModelo: externos.categoriaDoModelo },
     );
   }

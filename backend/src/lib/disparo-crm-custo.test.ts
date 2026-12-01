@@ -66,6 +66,22 @@ test('preço por mensagem: o MAIOR custo diário por mensagem da própria tabela
   assert.equal(precoDaCategoria([], 'MARKETING'), null);
 });
 
+test('preço: WABA cobrada em BRL já vem em reais (sem câmbio) e não é tratada como dólar', () => {
+  const linhas: LinhaDeCusto[] = [{ pricingCategory: 'MARKETING', pricingType: 'REGULAR', country: 'BR', volume: 100, costUsd: 32.17 }];
+  const p = precoDaCategoria(linhas, 'MARKETING', 'BRL')!;
+  assert.equal(Math.round(p.brl! * 1e6) / 1e6, 0.3217);
+  // o erro antigo: 0,3217 "dólares" × 5,6 = R$ 1,80 por mensagem (5,6× demais)
+  const e = estimarCusto({ pessoas: 100, categoria: 'MARKETING', preco: p, cambio: 5.6, env: {} });
+  assert.equal(e.conhecido, true);
+  assert.equal(e.porMensagemBrl, 0.3217);
+  assert.equal(e.brl, 32.17);
+  // sem câmbio a unidade em reais continua com preço conhecido
+  const semCambio = estimarCusto({ pessoas: 100, categoria: 'MARKETING', preco: p, cambio: null, env: {} });
+  assert.equal(semCambio.conhecido, true);
+  assert.equal(semCambio.brl, 32.17);
+  assert.equal(precoDaCategoria(linhas, 'MARKETING', 'EUR'), null, 'outra moeda não se converte no palpite');
+});
+
 test('estimativa: conhecido (arredonda o total PARA CIMA ao centavo); sem categoria, sem preço ou sem câmbio = DESCONHECIDO com o motivo', () => {
   const e = estimarCusto({ pessoas: 50, categoria: 'MARKETING', preco: { usd: 0.0625, dias: 30 }, cambio: 5.6 });
   assert.equal(e.conhecido, true);

@@ -17,9 +17,18 @@ export interface SyncUnitResult {
   ok: boolean;
   pricingRowsUpserted: number;
   templateRowsUpserted: number;
+  /** soma na moeda da WABA (`currency`); o nome é legado */
   totalCostUsd: number;
+  /** moeda da WABA, ou null se não deu para descobrir */
+  currency: string | null;
   totalVolume: number;
   errors: string[];
+  /** `true` = modo seco: nada foi gravado */
+  dryRun: boolean;
+  /** só no modo seco: linhas que já existem com moeda ≠ da WABA (seriam corrigidas) */
+  rowsCurrencyWouldChange: number;
+  /** só no modo seco: linhas que ainda não existem (seriam criadas) */
+  rowsWouldCreate: number;
 }
 
 function toUtcMidnight(d: Date): Date {
@@ -45,8 +54,9 @@ export async function syncUnitWhatsappCosts(
     metaWabaId: string | null;
     metaAccessToken: string | null;
   },
-  options: { lookbackDays?: number } = {},
+  options: { lookbackDays?: number; dryRun?: boolean } = {},
 ): Promise<SyncUnitResult> {
+  const dryRun = options.dryRun === true;
   const result: SyncUnitResult = {
     unitId: unit.id,
     unitSlug: unit.slug,
@@ -54,8 +64,12 @@ export async function syncUnitWhatsappCosts(
     pricingRowsUpserted: 0,
     templateRowsUpserted: 0,
     totalCostUsd: 0,
+    currency: null,
     totalVolume: 0,
     errors: [],
+    dryRun,
+    rowsCurrencyWouldChange: 0,
+    rowsWouldCreate: 0,
   };
 
   if (!unit.metaWabaId || !unit.metaAccessToken) {
@@ -85,6 +99,13 @@ export async function syncUnitWhatsappCosts(
             tier: row.tier,
           },
         } satisfies Prisma.WhatsappCostDailyWhereUniqueInput;
+        if (dryRun) {
+          const atual = await prisma.whatsappCostDaily.findUnique({ where: key, select: { currency: true } });
+          if (!atual) result.rowsWouldCreate += 1;
+          else if (atual.currency !== row.currency) result.rowsCurrencyWouldChange += 1;
+          result.pricingRowsUpserted += 1;
+          continue;
+        }
         await prisma.whatsappCostDaily.upsert({
           where: key,
           create: {
@@ -115,6 +136,7 @@ export async function syncUnitWhatsappCosts(
       }
     }
     result.totalCostUsd = pricing.data.totalCostUsd;
+    result.currency = pricing.data.currency;
     result.totalVolume = pricing.data.totalVolume;
   }
 
@@ -151,6 +173,13 @@ export async function syncUnitWhatsappCosts(
               language: row.language,
             },
           } satisfies Prisma.WhatsappTemplateDailyWhereUniqueInput;
+          if (dryRun) {
+            const atual = await prisma.whatsappTemplateDaily.findUnique({ where: key, select: { currency: true } });
+            if (!atual) result.rowsWouldCreate += 1;
+            else if (atual.currency !== row.currency) result.rowsCurrencyWouldChange += 1;
+            result.templateRowsUpserted += 1;
+            continue;
+          }
           await prisma.whatsappTemplateDaily.upsert({
             where: key,
             create: {
@@ -217,7 +246,7 @@ export async function syncUnitWhatsappCosts(
 }
 
 export async function syncAllUnitsWhatsappCosts(
-  options: { lookbackDays?: number } = {},
+  options: { lookbackDays?: number; dryRun?: boolean } = {},
 ): Promise<SyncUnitResult[]> {
   const units = await prisma.unit.findMany({
     where: {
@@ -244,6 +273,8 @@ export async function syncAllUnitsWhatsappCosts(
         pricingRows: r.pricingRowsUpserted,
         templateRows: r.templateRowsUpserted,
         totalCostUsd: r.totalCostUsd.toFixed(4),
+        currency: r.currency,
+        dryRun: r.dryRun,
         errors: r.errors,
       },
       'whatsapp-cost-sync: unit processada',

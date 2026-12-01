@@ -10,6 +10,8 @@
 import { prisma } from '../../prisma.js';
 import { cotacaoDoDolar } from '../../campanha/coleta.js';
 import type { Freios } from '../freios.js';
+import { USD_BRL } from '../../cambio.js';
+import { moedaMaisRecente } from '../../whatsapp-moeda.js';
 
 // ── teto de gasto por dia ───────────────────────────────────────────────────────────────────────────────────────
 
@@ -75,11 +77,14 @@ export interface LinhaDeCusto {
   pricingType: string;
   country: string;
   volume: number;
+  /** valor NA MOEDA da WABA (o nome da coluna é legado) */
   costUsd: number;
 }
 export interface PrecoPorMensagem {
-  /** dólares por mensagem */
+  /** dólares por mensagem. Em WABA cobrada em BRL é só informativo (reais ÷ `USD_BRL`): o preço de verdade é `brl`. */
   usd: number;
+  /** reais por mensagem, SÓ quando a WABA é cobrada em BRL (Taubaté, Rio Verde, Boituva, Bebedouro): não passa por câmbio */
+  brl?: number;
   /** quantos dias de tabela sustentam o número */
   dias: number;
 }
@@ -88,14 +93,17 @@ export interface PrecoPorMensagem {
 const familia = (c: string): string => c.trim().toUpperCase();
 
 /** Puro. `null` = a tabela não tem a categoria (custo desconhecido). */
-export function precoDaCategoria(linhas: readonly LinhaDeCusto[], categoria: string | null | undefined): PrecoPorMensagem | null {
+export function precoDaCategoria(linhas: readonly LinhaDeCusto[], categoria: string | null | undefined, moeda: string = 'USD'): PrecoPorMensagem | null {
+  if (moeda !== 'USD' && moeda !== 'BRL') return null; // outra moeda: não se converte no palpite (cai no preço de reserva)
   const alvo = familia(categoria ?? '');
   if (!alvo) return null;
   const boas = linhas.filter(
     (l) => familia(l.pricingCategory).startsWith(alvo) && l.pricingType.toUpperCase() === 'REGULAR' && (l.country === '' || l.country.toUpperCase() === 'BR') && l.volume >= 5 && l.costUsd > 0,
   );
   if (!boas.length) return null;
-  return { usd: Math.max(...boas.map((l) => l.costUsd / l.volume)), dias: boas.length };
+  const maior = Math.max(...boas.map((l) => l.costUsd / l.volume));
+  if (moeda === 'BRL') return { usd: maior / USD_BRL, brl: maior, dias: boas.length };
+  return { usd: maior, dias: boas.length };
 }
 
 export async function lerPrecoDaUnidade(unitId: string, categoria: string | null | undefined, agora: Date = new Date()): Promise<PrecoPorMensagem | null> {
@@ -111,11 +119,11 @@ export async function lerPrecoDaUnidade(unitId: string, categoria: string | null
       volume: { gte: 5 },
       costUsd: { gt: 0 },
     },
-    select: { pricingCategory: true, pricingType: true, country: true, volume: true, costUsd: true },
+    select: { pricingCategory: true, pricingType: true, country: true, volume: true, costUsd: true, date: true, currency: true },
     orderBy: { date: 'desc' },
     take: 5_000,
   });
-  return precoDaCategoria(linhas.map((l) => ({ ...l, costUsd: Number(l.costUsd) })), categoria);
+  return precoDaCategoria(linhas.map((l) => ({ ...l, costUsd: Number(l.costUsd) })), categoria, moedaMaisRecente(linhas));
 }
 
 let cambioGuardado: { valor: number | null; ate: number } | null = null;
@@ -161,8 +169,9 @@ export function estimarCusto(a: { pessoas: number; categoria: string | null | un
   };
   if (!a.categoria) return comReserva('não sei a categoria do modelo (marketing, utilidade…); usei a mais cara', null);
   if (!a.preco) return comReserva(`a tabela de custo da Meta desta unidade não tem a categoria ${a.categoria} (nenhuma cobrança regular no Brasil nos últimos ${DIAS_DA_TABELA_DE_CUSTO} dias)`, null);
-  if (a.cambio === null || !(a.cambio > 0)) return comReserva('não consegui o câmbio do dólar agora', a.preco.usd);
-  const porMensagemBrl = a.preco.usd * a.cambio;
+  if (a.preco.brl === undefined && (a.cambio === null || !(a.cambio > 0))) return comReserva('não consegui o câmbio do dólar agora', a.preco.usd);
+  // WABA em BRL: o preço já é em reais (sem câmbio); em USD: × dólar de hoje
+  const porMensagemBrl = a.preco.brl ?? a.preco.usd * (a.cambio as number);
   return {
     ...base,
     conhecido: true,
@@ -170,7 +179,7 @@ export function estimarCusto(a: { pessoas: number; categoria: string | null | un
     brl: centavoParaCima(porMensagemBrl * a.pessoas),
     porMensagemBrl: centavoParaCima(porMensagemBrl * 1000) / 1000,
     porMensagemUsd: a.preco.usd,
-    nota: `${a.categoria}: maior custo por mensagem da tabela da Meta desta unidade (${a.preco.dias} dia(s) nos últimos ${DIAS_DA_TABELA_DE_CUSTO}) × dólar de hoje`,
+    nota: `${a.categoria}: maior custo por mensagem da tabela da Meta desta unidade (${a.preco.dias} dia(s) nos últimos ${DIAS_DA_TABELA_DE_CUSTO})${a.preco.brl === undefined ? ' × dólar de hoje' : ', já em reais'}`,
   };
 }
 

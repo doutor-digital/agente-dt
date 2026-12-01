@@ -2,6 +2,7 @@ import { interpretarExpediente } from '../lib/expediente.js';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { USD_BRL } from '../lib/cambio.js';
+import { somarPorMoeda, totalEmBrl } from '../lib/whatsapp-moeda.js';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { semListaDeTeste } from '../lib/etiquetas-auto.js';
@@ -795,10 +796,15 @@ export async function dashboardHandler(req: Request, res: Response): Promise<voi
   const aiScheduledRate = uniqueLeads > 0 ? aiScheduledPeriod / uniqueLeads : 0;
 
   const [whatsappCostRow, hotQueueRows] = await Promise.all([
-    prisma.$queryRaw<Array<{ cost_usd: Prisma.Decimal; volume: bigint }>>`
+    // `cost_usd` guarda o valor NA MOEDA da WABA (BRL em Taubaté, Rio Verde, Boituva, Bebedouro): tratar como dólar e
+    // multiplicar pelo câmbio inflava essas unidades ~5,6×. A moeda da WABA é a da linha mais recente (linhas antigas
+    // ainda marcadas USD pelo erro de antes têm o mesmo número, só o rótulo estava errado).
+    prisma.$queryRaw<Array<{ cost_usd: Prisma.Decimal; volume: bigint; currency: string | null }>>`
       SELECT
         COALESCE(SUM(cost_usd), 0)::numeric(14, 6) AS cost_usd,
-        COALESCE(SUM(volume),   0)::bigint         AS volume
+        COALESCE(SUM(volume),   0)::bigint         AS volume,
+        (SELECT currency FROM whatsapp_cost_daily
+          WHERE unit_id = ${id} ORDER BY date DESC, synced_at DESC LIMIT 1) AS currency
       FROM whatsapp_cost_daily
       WHERE unit_id = ${id}
         AND date >= ${periodStart}::date
@@ -828,12 +834,14 @@ export async function dashboardHandler(req: Request, res: Response): Promise<voi
     `,
   ]);
 
-  const whatsappCostUsd = Number(whatsappCostRow[0]?.cost_usd ?? 0);
   const whatsappMsgVolume = Number(whatsappCostRow[0]?.volume ?? 0);
 
   const usdToBrl = USD_BRL;
   const llmCostBrl = totalCost * usdToBrl;
-  const whatsappCostBrl = whatsappCostUsd * usdToBrl;
+  const whatsappCostBrl = totalEmBrl(
+    somarPorMoeda(whatsappCostRow, (r) => r.cost_usd, (r) => r.currency),
+    usdToBrl,
+  ).brl;
   const totalCostBrl = llmCostBrl + whatsappCostBrl;
 
   const avgTicketBrl = unit.avgTicketBrl != null ? Number(unit.avgTicketBrl) : null;
