@@ -1,8 +1,8 @@
 /** `/api/v1` — o que é puro: período (em Belém), balde da série, taxa/variação (divisor zero = null) e o estado das fontes. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { baldeDoDia, envelope, FONTE_PARADA_MS, fontesDaUnidade, ehErro, paramTexto, resolverGranularidade, resolverPeriodoV1, resumirFonte, taxa, variacaoPct } from './metricas-v1.js';
-import { agregarModelos, completoAteDaUnidade, montarCustosDaUnidade, totaisPorMoeda } from './metricas-v1-whatsapp.js';
+import { baldeDoDia, envelope, FONTE_PARADA_MS, fontesDaUnidade, ehErro, paramTexto, resolverGranularidade, resolverPeriodoV1, resumirFonte, taxa, variacaoPct, type PeriodoV1 } from './metricas-v1.js';
+import { agregarModelos, janelaConhecida, montarCustosDaUnidade, totaisPorMoeda } from './metricas-v1-whatsapp.js';
 
 // quarta 18/11/2026, 11:00 em Belém
 const AGORA = Date.parse('2026-11-18T14:00:00Z');
@@ -104,59 +104,109 @@ test('envelope: o formato do contrato (conta, unidades, periodo com fuso (UTC: o
 });
 
 const L = (dia: string, volume: number, custo: number) => ({ dia, categoria: 'X', tipo: 'REGULAR', volume, custo });
+const K = (desde: string, ate: string) => ({ desde, ate });
+const U = { slug: 'p', nome: 'P' };
 
 test('custos: unidade sem moeda não vira «zero dólares»; totais por moeda não misturam; custo/mensagem sem volume é null', () => {
   const periodo = ok({ de: '2026-11-01', ate: '2026-11-14' });
   const sem = montarCustosDaUnidade({ slug: 'a', nome: 'A' }, null, [], periodo, 'total', true, null);
   assert.deepEqual([sem.custo, sem.volume, sem.comparacao, sem.completo], [null, null, null, false]);
   // dia que CHEGOU sem nenhuma linha = zero de verdade (a Meta não manda linha de dia sem envio)
-  const vazia = montarCustosDaUnidade({ slug: 'b', nome: 'B' }, 'BRL', [], periodo, 'total', false, '2026-11-14');
+  const vazia = montarCustosDaUnidade({ slug: 'b', nome: 'B' }, 'BRL', [], periodo, 'total', false, K('2026-10-01', '2026-11-14'));
   assert.deepEqual([vazia.custo, vazia.custoPorMensagem, vazia.completo], [{ valor: 0, moeda: 'BRL' }, null, true]);
-  const brl = montarCustosDaUnidade({ slug: 'c', nome: 'C' }, 'BRL', [L('2026-11-02', 2, 10)], periodo, 'total', false, '2026-11-14');
-  const usd = montarCustosDaUnidade({ slug: 'd', nome: 'D' }, 'USD', [L('2026-11-02', 3, 4)], periodo, 'total', false, '2026-11-14');
+  const brl = montarCustosDaUnidade({ slug: 'c', nome: 'C' }, 'BRL', [L('2026-11-02', 2, 10)], periodo, 'total', false, K('2026-10-01', '2026-11-14'));
+  const usd = montarCustosDaUnidade({ slug: 'd', nome: 'D' }, 'USD', [L('2026-11-02', 3, 4)], periodo, 'total', false, K('2026-10-01', '2026-11-14'));
   assert.deepEqual(totaisPorMoeda([sem, vazia, brl, usd]), [
     { moeda: 'BRL', unidades: 2, volume: 2, custo: { valor: 10, moeda: 'BRL' }, completo: true },
     { moeda: 'USD', unidades: 1, volume: 3, custo: { valor: 4, moeda: 'USD' }, completo: true },
   ]);
 });
 
-test('custos: dia que ainda não chegou da Meta NÃO é zero — hoje = null; 7d só soma o que chegou; variação null enquanto o período passa do último dia', () => {
+test('totais por moeda: unidade COM moeda e SEM custo no período deixa o total da moeda completo:false (e sem valor nenhum, a linha vai null, não 0)', () => {
+  const periodo = ok({ periodo: 'hoje' }); // 18/11
+  const chegou = montarCustosDaUnidade(U, 'USD', [L('2026-11-18', 1, 2)], periodo, 'total', false, K('2026-10-01', '2026-11-18'));
+  const naoChegou = montarCustosDaUnidade({ slug: 'q', nome: 'Q' }, 'USD', [], periodo, 'total', false, K('2026-11-20', '2026-11-30')); // 1ª linha só em 20/11
+  assert.equal(naoChegou.custo, null);
+  assert.deepEqual(totaisPorMoeda([chegou, naoChegou]), [{ moeda: 'USD', unidades: 1, volume: 1, custo: { valor: 2, moeda: 'USD' }, completo: false }]);
+  assert.deepEqual(totaisPorMoeda([naoChegou]), [{ moeda: 'USD', unidades: 0, volume: null, custo: null, completo: false }]);
+});
+
+test('custos: dia que ainda não chegou da Meta NÃO é zero — hoje = null; 7d só soma o que chegou', () => {
   // hoje = 18/11 (AGORA); a Meta entregou até 17/11
   const hoje = ok({ periodo: 'hoje' });
-  const h = montarCustosDaUnidade({ slug: 'p', nome: 'P' }, 'USD', [L('2026-11-17', 10, 5)], hoje, 'total', true, '2026-11-17');
+  const h = montarCustosDaUnidade(U, 'USD', [L('2026-11-17', 10, 5)], hoje, 'total', true, K('2026-10-01', '2026-11-17'));
   assert.deepEqual([h.volume, h.custo, h.custoPorMensagem, h.completo], [null, null, null, false]);
-  assert.deepEqual(h.comparacao, { periodo: { de: '2026-11-17', ate: '2026-11-17' }, completo: true, volume: 10, custo: { valor: 5, moeda: 'USD' }, variacaoVolumePct: null, variacaoCustoPct: null });
   assert.deepEqual([h.porCategoria, h.porTipo], [[], []]);
 
   const sete = ok({ periodo: '7d' }); // 12/11 a 18/11
-  const s = montarCustosDaUnidade({ slug: 'p', nome: 'P' }, 'USD', [L('2026-11-16', 10, 5), L('2026-11-17', 10, 3), L('2026-11-18', 99, 99)], sete, 'dia', true, '2026-11-17');
-  assert.deepEqual([s.volume, s.custo, s.completo, s.completoAte], [20, { valor: 8, moeda: 'USD' }, false, '2026-11-17']); // o dado do 18 (incompleto) não entra
+  const s = montarCustosDaUnidade(U, 'USD', [L('2026-11-16', 10, 5), L('2026-11-17', 10, 3), L('2026-11-18', 99, 99)], sete, 'dia', false, K('2026-10-01', '2026-11-17'));
+  assert.deepEqual([s.volume, s.custo, s.completo, s.completoAte, s.completoDesde], [20, { valor: 8, moeda: 'USD' }, false, '2026-11-17', '2026-10-01']); // o dado do 18 (incompleto) não entra
   assert.equal(s.serie.length, 7);
   assert.deepEqual(s.serie.map((x) => x.custo?.valor ?? null), [0, 0, 0, 0, 5, 3, null]); // dias que chegaram sem linha = 0; o 18 = null
   assert.equal(s.serie[6]!.volume, null);
   assert.equal(s.serie[6]!.completo, false);
   assert.equal(s.serie[5]!.completo, true);
-  assert.deepEqual([s.comparacao!.variacaoCustoPct, s.comparacao!.variacaoVolumePct], [null, null]);
-
-  // período inteiro chegou: a variação existe
-  const ok7 = montarCustosDaUnidade({ slug: 'p', nome: 'P' }, 'USD', [L('2026-11-16', 10, 6), L('2026-11-10', 10, 3)], sete, 'total', true, '2026-11-18');
-  assert.equal(ok7.completo, true);
-  assert.equal(ok7.comparacao!.variacaoCustoPct, 100);
-  // o período anterior não chegou inteiro (a Meta só começou depois dele): sem variação
-  const ant = montarCustosDaUnidade({ slug: 'p', nome: 'P' }, 'USD', [L('2026-11-16', 10, 6)], ok({ de: '2026-11-10', ate: '2026-11-12' }), 'total', true, '2026-11-08');
-  assert.equal(ant.custo, null);
 });
 
-test('completo até: o último dia com linha, ou o dia anterior se o último sync foi no próprio dia (ele ainda corria); sem linha = null', () => {
+test('custos: dia ANTES da 1ª linha sincronizada não é zero (a sonda: 1 USD/dia desde 20/10; mês anterior em 01/12 NÃO cresce +150%)', () => {
+  const dec1 = Date.parse('2026-12-01T15:00:00Z');
+  const periodo = resolverPeriodoV1({ periodo: 'mes_anterior' }, dec1) as PeriodoV1; // nov inteiro; anterior = out inteiro
+  const linhas = [];
+  for (let d = new Date('2026-10-20T00:00:00Z'); d <= new Date('2026-11-30T00:00:00Z'); d = new Date(d.getTime() + 86_400_000)) linhas.push(L(d.toISOString().slice(0, 10), 1, 1));
+  const conhecida = janelaConhecida(new Date('2026-10-20T00:00:00Z'), new Date('2026-12-01T03:00:30Z'));
+  assert.deepEqual(conhecida, { desde: '2026-10-20', ate: '2026-11-30' });
+  const r = montarCustosDaUnidade(U, 'USD', linhas, periodo, 'total', true, conhecida);
+  assert.deepEqual([r.custo, r.completo], [{ valor: 30, moeda: 'USD' }, true]);
+  const c = r.comparacao!;
+  assert.equal(c.completo, false); // outubro não chegou inteiro
+  // só as posições em que os dois lados chegaram (dia 20 a 30 do mês): 11 dias de cada lado
+  assert.deepEqual([c.atual!.de, c.atual!.ate, c.atual!.custo.valor], ['2026-11-20', '2026-11-30', 11]);
+  assert.deepEqual([c.anterior!.de, c.anterior!.ate, c.anterior!.custo.valor], ['2026-10-20', '2026-10-30', 11]);
+  assert.equal(c.cortadoEm, '2026-11-30');
+  assert.equal(c.variacaoCustoPct, 0);
+  // um período inteiro ANTES da 1ª linha não tem valor nenhum
+  const antes = montarCustosDaUnidade(U, 'USD', linhas, ok({ de: '2026-10-01', ate: '2026-10-10' }), 'dia', true, conhecida);
+  assert.deepEqual([antes.custo, antes.volume, antes.completo], [null, null, false]);
+  assert.ok(antes.serie.every((x) => x.custo === null && !x.completo));
+  assert.deepEqual([antes.comparacao!.atual, antes.comparacao!.variacaoCustoPct], [null, null]);
+});
+
+test('comparação: o período padrão (7d, hoje, 15d, mes) COMPARA o trecho que chegou, não fica sempre null; os dois períodos inteiros comparam inteiros', () => {
+  // 7d = 12 a 18/11, a Meta entregou até 17/11: 6 dias contra os 6 primeiros dias da semana anterior (5 a 10/11)
+  const sete = ok({ periodo: '7d' });
+  const linhas = [L('2026-11-05', 1, 10), L('2026-11-10', 1, 10), L('2026-11-11', 1, 99) /* 7º dia da anterior: fora do trecho */, L('2026-11-12', 1, 30), L('2026-11-17', 1, 30)];
+  const r = montarCustosDaUnidade(U, 'USD', linhas, sete, 'total', true, K('2026-10-01', '2026-11-17'));
+  const c = r.comparacao!;
+  assert.equal(c.completo, false);
+  assert.equal(c.cortadoEm, '2026-11-17');
+  assert.deepEqual([c.atual!.de, c.atual!.ate, c.atual!.custo.valor], ['2026-11-12', '2026-11-17', 60]);
+  assert.deepEqual([c.anterior!.de, c.anterior!.ate, c.anterior!.custo.valor], ['2026-11-05', '2026-11-10', 20]);
+  assert.equal(c.variacaoCustoPct, 200);
+  // hoje: nenhum dia de hoje chegou → sem trecho, variação null (e não «−100% vs ontem»)
+  const h = montarCustosDaUnidade(U, 'USD', [L('2026-11-17', 1, 5)], ok({ periodo: 'hoje' }), 'total', true, K('2026-10-01', '2026-11-17'));
+  assert.deepEqual([h.comparacao!.atual, h.comparacao!.anterior, h.comparacao!.variacaoCustoPct, h.comparacao!.cortadoEm], [null, null, null, null]);
+  // mes: 1 a 18/11 cortado em 17/11 contra 1 a 17/10
+  const m = montarCustosDaUnidade(U, 'USD', [L('2026-10-01', 1, 5), L('2026-10-17', 1, 5), L('2026-10-18', 1, 50), L('2026-11-01', 1, 10), L('2026-11-17', 1, 10)], ok({ periodo: 'mes' }), 'total', true, K('2026-10-01', '2026-11-17'));
+  assert.deepEqual([m.comparacao!.atual!.ate, m.comparacao!.anterior!.ate, m.comparacao!.variacaoCustoPct], ['2026-11-17', '2026-10-17', 100]);
+  // tudo chegou: períodos inteiros (mes_anterior: nov 30 dias × out 31 dias, o 31/10 entra)
+  const dec1 = resolverPeriodoV1({ periodo: 'mes_anterior' }, Date.parse('2026-12-01T15:00:00Z')) as PeriodoV1;
+  const inteira = montarCustosDaUnidade(U, 'USD', [L('2026-10-31', 1, 5), L('2026-11-30', 1, 10)], dec1, 'total', true, K('2026-10-01', '2026-11-30'));
+  assert.deepEqual([inteira.comparacao!.completo, inteira.comparacao!.cortadoEm, inteira.comparacao!.anterior!.ate, inteira.comparacao!.variacaoCustoPct], [true, null, '2026-10-31', 100]);
+});
+
+test('janela conhecida: do 1º dia com linha até o dia ANTERIOR ao último sync (sem linha em dia quieto não vira «incompleto»); sem linha ou sem sync = null', () => {
   const d = (s: string) => new Date(s);
-  assert.equal(completoAteDaUnidade(d('2026-11-30T00:00:00Z'), d('2026-12-01T03:00:30Z')), '2026-11-30'); // sync de 03h UTC do dia seguinte: 30/11 completo
-  assert.equal(completoAteDaUnidade(d('2026-12-01T00:00:00Z'), d('2026-12-01T03:00:30Z')), '2026-11-30'); // o 01/12 só tinha 3 h
-  assert.equal(completoAteDaUnidade(null, null), null);
-  assert.equal(completoAteDaUnidade(d('2026-12-01T00:00:00Z'), null), '2026-11-30');
+  assert.deepEqual(janelaConhecida(d('2026-10-20T00:00:00Z'), d('2026-12-01T03:00:30Z')), { desde: '2026-10-20', ate: '2026-11-30' });
+  // última linha na sexta, sync no domingo 03h: sábado e domingo-1 chegaram (zero de verdade), não ficam «incompletos»
+  assert.deepEqual(janelaConhecida(d('2026-10-01T00:00:00Z'), d('2026-11-29T03:00:00Z')), { desde: '2026-10-01', ate: '2026-11-28' });
+  assert.equal(janelaConhecida(null, null), null);
+  assert.equal(janelaConhecida(d('2026-12-01T00:00:00Z'), null), null);
+  // 1ª linha é do dia do sync (ainda correndo): nada completo ainda
+  assert.equal(janelaConhecida(d('2026-12-01T00:00:00Z'), d('2026-12-01T03:00:30Z')), null);
 });
 
 test('serie semanal/mensal: balde com dia que não chegou fica completo:false (valor só dos dias que chegaram)', () => {
-  const r = montarCustosDaUnidade({ slug: 'p', nome: 'P' }, 'USD', [L('2026-11-10', 1, 2)], ok({ de: '2026-11-09', ate: '2026-11-15' }), 'semana', false, '2026-11-10');
+  const r = montarCustosDaUnidade(U, 'USD', [L('2026-11-10', 1, 2)], ok({ de: '2026-11-09', ate: '2026-11-15' }), 'semana', false, K('2026-10-01', '2026-11-10'));
   assert.deepEqual(r.serie, [{ data: '2026-11-09', volume: 1, custo: { valor: 2, moeda: 'USD' }, completo: false }]);
 });
 

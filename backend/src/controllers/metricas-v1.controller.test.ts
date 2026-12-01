@@ -58,7 +58,7 @@ const unidades = [
   { id: 'u-dois', slug: OUTRA, name: 'Conta dois', metaWabaId: '888', metaAccessToken: TOKEN_SECRETO, igUserId: null, igAccessToken: null },
   { id: 'u-inativa', slug: INATIVA, name: 'Inativa', metaWabaId: '555', metaAccessToken: TOKEN_SECRETO, igUserId: null, igAccessToken: null, isActive: false },
 ];
-const SYNC = new Date(Date.now() - 3600_000);
+let SYNC = new Date(Date.now() - 3600_000);
 const d = (dia: string) => new Date(`${dia}T00:00:00Z`);
 const custo = (unitId: string, dia: string, categoria: string, volume: number, costUsd: number, currency: string, pricingType = 'REGULAR') => ({ unitId, date: d(dia), pricingCategory: categoria, pricingType, volume, costUsd, currency, syncedAt: SYNC });
 let linhasCusto: ReturnType<typeof custo>[] = [];
@@ -80,7 +80,7 @@ function faltaSemear() {
         const dele = linhasCusto.filter((l) => l.unitId === a.where.unitId).sort((p, q) => q.date.getTime() - p.date.getTime());
         return dele[0] ? { currency: dele[0].currency } : null;
       },
-      groupBy: async (a: any) => [...new Set(linhasCusto.filter((l) => a.where.unitId.in.includes(l.unitId)).map((l) => l.unitId))].map((unitId) => ({ unitId, _max: { syncedAt: SYNC, date: new Date(Math.max(...linhasCusto.filter((l) => l.unitId === unitId).map((l) => l.date.getTime()))) } })),
+      groupBy: async (a: any) => [...new Set(linhasCusto.filter((l) => a.where.unitId.in.includes(l.unitId)).map((l) => l.unitId))].map((unitId) => ({ unitId, _min: { date: new Date(Math.min(...linhasCusto.filter((l) => l.unitId === unitId).map((l) => l.date.getTime()))) }, _max: { syncedAt: SYNC } })),
     },
     whatsappTemplateDaily: {
       findMany: async (a: any) => linhasModelo.filter((l) => a.where.unitId.in.includes(l.unitId) && noIntervalo(l.date, a.where.date)),
@@ -284,7 +284,7 @@ test('fontes: modelo sincronizado há 90 dias NÃO é ok (a regra de 48 h vale p
 test('fontes: custo sincronizado há mais de 48 h = parcial (a fonte parou), não ok', async () => {
   const velho = { ...custo('u-parau', '2026-11-03', 'MARKETING', 10, 5, 'USD'), syncedAt: new Date(Date.now() - 72 * 3600_000) };
   linhasCusto = [velho];
-  (prisma.whatsappCostDaily as any).groupBy = async () => [{ unitId: 'u-parau', _max: { syncedAt: velho.syncedAt, date: velho.date } }];
+  (prisma.whatsappCostDaily as any).groupBy = async () => [{ unitId: 'u-parau', _min: { date: velho.date }, _max: { syncedAt: velho.syncedAt } }];
   const r = resp();
   await fontesV1Handler(pedido('admin', { unidade: PARAU }), asRes(r));
   const f = r.corpo.dados.unidades[0].fontes.find((x: any) => x.fonte === 'whatsapp_custo');
@@ -316,8 +316,8 @@ test('custos: cada unidade na moeda da WABA ({valor, moeda}); BRL e USD NUNCA so
   assert.equal(por[SEM_WABA].moeda, null);
   assert.equal(por[SEM_WABA].custo, null);
   assert.deepEqual(r.corpo.dados.totaisPorMoeda, [
-    { moeda: 'BRL', unidades: 1, volume: 10, custo: { valor: 20, moeda: 'BRL' }, completo: false }, // a Meta só entregou até 03/11: o período vai até 14/11
-    { moeda: 'USD', unidades: 1, volume: 170, custo: { valor: 38, moeda: 'USD' }, completo: false },
+    { moeda: 'BRL', unidades: 1, volume: 10, custo: { valor: 20, moeda: 'BRL' }, completo: true }, // Rio Verde: a 1ª linha é de 30/10, o período 01 a 14/11 inteiro chegou
+    { moeda: 'USD', unidades: 1, volume: 170, custo: { valor: 38, moeda: 'USD' }, completo: false }, // Parauapebas: a 1ª linha é de 03/11, 01 e 02/11 não chegaram
   ]);
   assert.deepEqual(r.corpo.periodo, { de: '2026-11-01', ate: '2026-11-14', fuso: 'UTC', granularidade: 'total' });
   assert.equal(r.corpo.fontes[0].fonte, 'whatsapp_custo');
@@ -331,6 +331,7 @@ test('custos: série por dia/semana/mês e comparação com o período anterior 
     custo('u-parau', '2026-11-04', 'MARKETING', 10, 20, 'USD'),
     custo('u-parau', '2026-11-09', 'MARKETING', 5, 5, 'USD'), // segunda seguinte: o último dia que a Meta entregou
     custo('u-parau', '2026-10-25', 'MARKETING', 10, 17.5, 'USD'), // período anterior (23/10 a 31/10)
+    custo('u-parau', '2026-10-23', 'MARKETING', 0, 0, 'USD'), // a 1ª linha da unidade: o período anterior inteiro chegou
   ];
   const q = { de: '2026-11-01', ate: '2026-11-09', unidade: PARAU };
   const dia = resp();
@@ -345,40 +346,60 @@ test('custos: série por dia/semana/mês e comparação com o período anterior 
   assert.deepEqual(mes.corpo.dados.unidades[0].serie.map((s: any) => [s.data, s.custo.valor]), [['2026-11', 35]]);
   const comp = resp();
   await whatsappCustosV1Handler(pedido('admin', { ...q, comparar: 'anterior' }), asRes(comp));
-  assert.deepEqual(comp.corpo.dados.unidades[0].comparacao, { periodo: { de: '2026-10-23', ate: '2026-10-31' }, completo: true, volume: 10, custo: { valor: 17.5, moeda: 'USD' }, variacaoVolumePct: 150, variacaoCustoPct: 100 });
+  assert.deepEqual(comp.corpo.dados.unidades[0].comparacao, {
+    completo: true, cortadoEm: null,
+    atual: { de: '2026-11-01', ate: '2026-11-09', volume: 25, custo: { valor: 35, moeda: 'USD' } },
+    anterior: { de: '2026-10-23', ate: '2026-10-31', volume: 10, custo: { valor: 17.5, moeda: 'USD' } },
+    variacaoVolumePct: 150, variacaoCustoPct: 100,
+  });
+  // a unidade só começou a ser sincronizada em 25/10: o trecho comparável é o que chegou nos DOIS lados (com a data do corte)
+  linhasCusto = linhasCusto.filter((l) => l.volume > 0);
+  const parcial = resp();
+  await whatsappCustosV1Handler(pedido('admin', { ...q, comparar: 'anterior' }), asRes(parcial));
+  const cp = parcial.corpo.dados.unidades[0].comparacao;
+  assert.deepEqual([cp.completo, cp.cortadoEm, cp.atual.de, cp.anterior.de, cp.variacaoCustoPct], [false, '2026-11-09', '2026-11-03', '2026-10-25', 42.86]);
   // sem base no período anterior: variação null, nunca Infinity/NaN
-  linhasCusto = [custo('u-parau', '2026-11-02', 'MARKETING', 10, 10, 'USD'), custo('u-parau', '2026-11-09', 'MARKETING', 1, 1, 'USD')];
+  linhasCusto = [custo('u-parau', '2026-10-23', 'MARKETING', 0, 0, 'USD'), custo('u-parau', '2026-11-02', 'MARKETING', 10, 10, 'USD')];
   const semBase = resp();
   await whatsappCustosV1Handler(pedido('admin', { ...q, comparar: 'anterior' }), asRes(semBase));
   assert.equal(semBase.corpo.dados.unidades[0].comparacao.variacaoCustoPct, null);
+  assert.equal(semBase.corpo.dados.unidades[0].comparacao.anterior.custo.valor, 0);
 });
 
-test('custos: dia ainda não sincronizado NÃO é custo zero — completoAte no envelope e na unidade, hoje = null, 7d só soma o que chegou, variação null', async () => {
-  const diaDeBelem = (offset: number) => new Date(Date.now() - 3 * 3600_000 + offset * 86_400_000).toISOString().slice(0, 10);
-  const ontem = diaDeBelem(-1);
-  const anteontem = diaDeBelem(-2);
-  linhasCusto = [custo('u-parau', anteontem, 'MARKETING', 10, 5, 'USD'), custo('u-parau', ontem, 'MARKETING', 10, 3, 'USD')];
-  const hoje = resp();
-  await whatsappCustosV1Handler(pedido('admin', { periodo: 'hoje', unidade: PARAU, comparar: 'anterior' }), asRes(hoje));
-  const u = hoje.corpo.dados.unidades[0];
-  assert.equal(hoje.corpo.completoAte, ontem);
-  assert.equal(u.completoAte, ontem);
-  assert.deepEqual([u.custo, u.volume, u.custoPorMensagem, u.completo], [null, null, null, false]);
-  assert.equal(u.comparacao.variacaoCustoPct, null); // nada de «−100% vs ontem»
-  assert.deepEqual(hoje.corpo.dados.totaisPorMoeda, []);
-  assert.ok(hoje.corpo.avisos.some((a: string) => a.includes('completoAte')));
+test('custos: dia ainda não sincronizado NÃO é custo zero — completoAte/completoDesde, hoje = null, 7d só soma o que chegou, comparação só do trecho que chegou', async () => {
+  // 01/12 12h em Belém; o sync das 03h UTC já leu até 30/11 (completo) e o 01/12 está correndo
+  mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-01T15:00:00Z') });
+  SYNC = new Date('2026-12-01T03:00:30Z');
+  try {
+    linhasCusto = [custo('u-parau', '2026-11-20', 'MARKETING', 10, 1, 'USD'), custo('u-parau', '2026-11-29', 'MARKETING', 10, 5, 'USD'), custo('u-parau', '2026-11-30', 'MARKETING', 10, 3, 'USD'), custo('u-parau', '2026-12-01', 'MARKETING', 99, 99, 'USD')];
+    const hoje = resp();
+    await whatsappCustosV1Handler(pedido('admin', { periodo: 'hoje', unidade: PARAU, comparar: 'anterior' }), asRes(hoje));
+    const u = hoje.corpo.dados.unidades[0];
+    assert.equal(hoje.corpo.completoAte, '2026-11-30');
+    assert.deepEqual([u.completoDesde, u.completoAte], ['2026-11-20', '2026-11-30']);
+    assert.deepEqual([u.custo, u.volume, u.custoPorMensagem, u.completo], [null, null, null, false]); // o 01/12 (99) é parcial e não entra
+    assert.deepEqual([u.comparacao.atual, u.comparacao.variacaoCustoPct], [null, null]); // nada de «−100% vs ontem»
+    assert.deepEqual(hoje.corpo.dados.totaisPorMoeda, [{ moeda: 'USD', unidades: 0, volume: null, custo: null, completo: false }]);
+    assert.ok(hoje.corpo.avisos.some((a: string) => a.includes('completoAte')));
 
-  const sete = resp();
-  await whatsappCustosV1Handler(pedido('admin', { periodo: '7d', unidade: PARAU, granularidade: 'dia', comparar: 'anterior' }), asRes(sete));
-  const s = sete.corpo.dados.unidades[0];
-  assert.equal(s.completo, false);
-  assert.deepEqual(s.custo, { valor: 8, moeda: 'USD' });
-  assert.equal(s.serie.length, 7);
-  assert.equal(s.serie[6].custo, null); // hoje
-  assert.equal(s.serie[6].completo, false);
-  assert.equal(s.serie[5].custo.valor, 3); // ontem
-  assert.equal(s.comparacao.variacaoCustoPct, null);
-  assert.equal(sete.corpo.dados.totaisPorMoeda[0].completo, false);
+    const sete = resp(); // 25/11 a 01/12
+    await whatsappCustosV1Handler(pedido('admin', { periodo: '7d', unidade: PARAU, granularidade: 'dia', comparar: 'anterior' }), asRes(sete));
+    const s = sete.corpo.dados.unidades[0];
+    assert.equal(s.completo, false);
+    assert.deepEqual(s.custo, { valor: 8, moeda: 'USD' });
+    assert.equal(s.serie.length, 7);
+    assert.equal(s.serie[6].custo, null); // 01/12
+    assert.equal(s.serie[6].completo, false);
+    assert.equal(s.serie[5].custo.valor, 3); // 30/11
+    // o período PADRÃO compara o trecho que chegou nos dois lados: 27 a 30/11 contra 20 a 23/11 (a unidade só tem dado desde 20/11)
+    assert.equal(s.comparacao.cortadoEm, '2026-11-30');
+    assert.deepEqual([s.comparacao.atual.de, s.comparacao.atual.ate, s.comparacao.anterior.de, s.comparacao.anterior.ate], ['2026-11-27', '2026-11-30', '2026-11-20', '2026-11-23']);
+    assert.deepEqual([s.comparacao.atual.custo.valor, s.comparacao.variacaoCustoPct], [8, 700]);
+    assert.equal(sete.corpo.dados.totaisPorMoeda[0].completo, false);
+  } finally {
+    SYNC = new Date(Date.now() - 3600_000);
+    mock.timers.reset();
+  }
 });
 
 test('custos: parâmetro inválido = 400 com o campo (nunca 500, nunca dado)', async () => {

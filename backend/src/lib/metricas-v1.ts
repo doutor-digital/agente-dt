@@ -59,7 +59,7 @@ function janelaAnterior(j: Janela, dias: number, chave: PeriodoV1['chave']): Jan
   return { de, ate: ate < fimDoMesAnterior ? ate : fimDoMesAnterior };
 }
 
-/** `periodo` (nome) ou `de`/`ate` (AAAA-MM-DD, em Belém). Padrão: `7d`. */
+/** `periodo` (nome: hoje, 7d… contam o dia de Belém) ou `de`/`ate` (AAAA-MM-DD, os dias da Meta, UTC). Padrão: `7d`. */
 export function resolverPeriodoV1(q: { periodo?: unknown; de?: unknown; ate?: unknown }, agora: number): PeriodoV1 | ErroDeParametro {
   const periodo = paramTexto(q.periodo);
   const de = paramTexto(q.de);
@@ -223,7 +223,7 @@ export interface Envelope<D> {
   conta: number;
   unidades: string[];
   periodo: (Janela & { fuso: string; granularidade: Granularidade }) | null;
-  /** só nas respostas sincronizadas: o último dia COMPLETO que a Meta já entregou (o mais antigo entre as unidades); dias depois dele vão `null`, nunca zero */
+  /** só nas respostas sincronizadas: o último dia COMPLETO que a Meta já entregou (o mais antigo entre as unidades); dias fora de `completoDesde`..`completoAte` de cada unidade vão `null`, nunca zero */
   completoAte?: string | null;
   dados: D;
   fontes: Fonte[];

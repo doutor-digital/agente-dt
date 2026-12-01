@@ -25,7 +25,7 @@ import {
   ehErro, envelope, fontesDaUnidade, paramTexto, resolverComparar, resolverGranularidade, resolverPeriodoV1, resumirFonte,
   type Fonte, type FonteDeUnidade,
 } from '../lib/metricas-v1.js';
-import { agregarModelos, completoAteDaUnidade, montarCustosDaUnidade, somarTotais, totaisPorMoeda, type LinhaDeCusto } from '../lib/metricas-v1-whatsapp.js';
+import { agregarModelos, janelaConhecida, montarCustosDaUnidade, somarTotais, totaisPorMoeda, type LinhaDeCusto } from '../lib/metricas-v1-whatsapp.js';
 
 interface Aberto {
   ctx: ContextoChatwoot;
@@ -114,10 +114,10 @@ async function moedasDeQuemTemCusto(idsComCusto: string[]): Promise<Map<string, 
   return new Map(await Promise.all(idsComCusto.map(async (id): Promise<[string, string]> => [id, await moedaDaUnidade(id)])));
 }
 
-/** Por unidade com custo sincronizado: o dia mais recente com linha e o último sync (as sem custo ficam fora do mapa). */
-async function ultimoCustoDas(ids: string[]): Promise<Map<string, { dia: Date | null; sync: Date | null }>> {
-  const l = await prisma.whatsappCostDaily.groupBy({ by: ['unitId'], where: { unitId: { in: ids } }, _max: { date: true, syncedAt: true } });
-  return new Map(l.map((c) => [c.unitId, { dia: c._max.date, sync: c._max.syncedAt }]));
+/** Por unidade com custo sincronizado: o 1º dia com linha e o último sync (as sem custo ficam fora do mapa). */
+async function ultimoCustoDas(ids: string[]): Promise<Map<string, { primeiro: Date | null; sync: Date | null }>> {
+  const l = await prisma.whatsappCostDaily.groupBy({ by: ['unitId'], where: { unitId: { in: ids } }, _min: { date: true }, _max: { syncedAt: true } });
+  return new Map(l.map((c) => [c.unitId, { primeiro: c._min.date, sync: c._max.syncedAt }]));
 }
 
 /** O estado de cada fonte por unidade, só pela configuração e pelo que já foi sincronizado (sem falar com a Meta). */
@@ -209,7 +209,7 @@ export async function whatsappCustosV1Handler(req: Request, res: Response): Prom
     }
     const dados = unidades.map((u) => {
       const ult = ultimos.get(u.id);
-      return montarCustosDaUnidade({ slug: u.slug, nome: u.name }, moedas.get(u.id) ?? null, doUnit.get(u.id) ?? [], periodo, granularidade, comparar, completoAteDaUnidade(ult?.dia ?? null, ult?.sync ?? null));
+      return montarCustosDaUnidade({ slug: u.slug, nome: u.name }, moedas.get(u.id) ?? null, doUnit.get(u.id) ?? [], periodo, granularidade, comparar, janelaConhecida(ult?.primeiro ?? null, ult?.sync ?? null));
     });
     // o mais antigo entre as unidades: o que a conta inteira já tem (cada unidade traz o dela em dados)
     const completos = dados.map((d) => d.completoAte).filter((x): x is string => !!x).sort();
@@ -225,7 +225,7 @@ export async function whatsappCustosV1Handler(req: Request, res: Response): Prom
         avisos: [
           'Cada unidade vem na moeda em que a Meta cobra a WABA dela; moedas diferentes nunca são somadas (sem câmbio na v1): veja totaisPorMoeda.',
           'Os dias do custo são os baldes diários da Meta (UTC); períodos como hoje e 7d contam o dia de Belém.',
-          'Dia depois de completoAte (por unidade) ainda não chegou da Meta: o valor vai null, nunca zero, e a variação vai null enquanto o período passar dele.',
+          'Dia fora de completoDesde..completoAte (por unidade: antes da 1ª linha sincronizada, ou depois do último dia completo) ainda não chegou da Meta: o valor vai null, nunca zero. Na comparação, só o trecho que chegou nos dois lados entra (veja comparacao.cortadoEm).',
           ...dados.filter((d) => d.moeda === null).map((d) => `${d.unidade}: sem custo sincronizado da Meta (veja fontes).`),
         ],
       }),
@@ -282,7 +282,7 @@ export async function whatsappModelosV1Handler(req: Request, res: Response): Pro
     // a fonte de cada unidade diz a verdade sobre os insights (o resumo da conta sai dela)
     for (const d of dados) {
       const f = porUnidade.get(d.unidade)?.find((x) => x.fonte === 'whatsapp_modelos');
-      if (f && d.insights.estado !== 'ok' && f.estado !== 'conectar') Object.assign(f, { estado: d.insights.estado === 'indisponivel' ? 'erro' : 'parcial', motivo: d.insights.motivo });
+      if (f && (d.insights.estado === 'desligados' || d.insights.estado === 'indisponivel') && f.estado !== 'conectar') Object.assign(f, { estado: d.insights.estado === 'indisponivel' ? 'erro' : 'parcial', motivo: d.insights.motivo });
     }
     const somados = somarTotais(dados.flatMap((d) => (d.totais ? [d.totais] : [])));
     res.json(
