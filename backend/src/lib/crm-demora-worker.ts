@@ -19,7 +19,7 @@ import { configDaUnidade } from './chatwoot-unidades.js';
 import { ID_IA } from './chatwoot-ia.js';
 import { portaDoRobo, tokenDoRobo } from './chatwoot-sofia-bot.js';
 import { ultimoPedidoDeSaidaDoContato } from './disparo/chatwoot/mensagens.js';
-import { modoDaDemora } from './crm-demora/gerente.js';
+import { grupoDaDemora, modoDaDemora } from './crm-demora/gerente.js';
 import { ID_CICLO, novaMemoriaDaDemora, rodarCicloDaDemora, type Armazem, type MundoDaDemora, type UnidadeDaDemora } from './crm-demora/ciclo.js';
 
 const CICLO_MS = Number(process.env.CRM_DEMORA_CICLO_MS) || 60_000;
@@ -117,6 +117,8 @@ export function mundoReal(): MundoDaDemora {
           // o Chatwoot da CONTA da caixa (cada clínica tem a sua); as caixas de uma unidade moram na mesma conta
           ctx: base && caixas[0] !== undefined ? contextoDaCaixa(base, caixas[0]) : null,
           caixas: caixas.map((id) => ({ id, oficial: CAIXAS_CLOUD.has(id), gerente: GERENTE_DA_CAIXA[id] ?? null })),
+          // CRM_DEMORA_GRUPOS: o grupo de WhatsApp da unidade que recebe os avisos de 10 e 30 min (sem entrada = os números de crm_tarefa_zap)
+          grupo: grupoDaDemora(slug),
         });
       }
       return saida;

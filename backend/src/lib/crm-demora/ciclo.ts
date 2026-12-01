@@ -53,6 +53,11 @@ export interface UnidadeDaDemora {
   /** o Chatwoot da CONTA da unidade (null = sem conta/token válidos) */
   ctx: ContextoChatwoot | null;
   caixas: Array<{ id: number; oficial: boolean; gerente: number | null }>;
+  /**
+   * O grupo de WhatsApp (`…@g.us`) que recebe os avisos de 10 e 30 min no lugar do WhatsApp da atendente e da gerente. Com grupo, o aviso diz só o PRIMEIRO nome do
+   * paciente (nunca telefone nem sobrenome) e a nota com @menção no CRM continua. null/ausente = o caminho de sempre.
+   */
+  grupo?: string | null;
 }
 
 export interface Armazem {
@@ -330,6 +335,9 @@ async function destinoDaGerente(c: Ctx, a: Alvo): Promise<Destino> {
   return { numero: z?.telefone ?? null, agente: { id, nome: z?.nome ?? 'gerente' } };
 }
 
+/** O nome que vai no WhatsApp do aviso: com grupo, só o primeiro nome (sem sobrenome e nunca o telefone); sem grupo, como sempre. */
+const nomeNoAviso = (a: Alvo, e: Estado1): string => (a.u.grupo ? (primeiroNomeSeguro(e.lida.nome) ?? 'Um paciente') : nomeCurto(e.lida.nome || e.lida.telefone || ''));
+
 const textoDoAviso = (a: Alvo, nome: string, minutos: number, id: number, extra = ''): string => {
   const link = linkDaConversa(a, id);
   return `Doutor Digital · ${a.u.nome}\n⏰ ${nome} está esperando resposta há ${duracaoCurta(minutos)}${extra}${link ? `\n${link}` : ''}`;
@@ -347,15 +355,19 @@ async function passoAviso10(c: Ctx, a: Alvo, e: Estado1, minutos: number, numero
   const id = e.lida.id;
   const chave = chaveDoEpisodio(e.espera!.desde);
   const dono = responsavelDe(e.raw, a.robos);
-  const donoZap = dono ? await armazem.numeroDoAgente(a.conta, dono.id) : null;
-  const gerente = !dono || !donoZap ? await gerenteDaConversa() : null;
-  const numero = donoZap?.telefone ?? gerente?.numero ?? null;
+  // com grupo, o WhatsApp vai para o grupo e os números de crm_tarefa_zap não são consultados (só a gerente, quando não há dono, para a menção da nota)
+  const grupo = u.grupo ?? null;
+  const donoZap = dono && !grupo ? await armazem.numeroDoAgente(a.conta, dono.id) : null;
+  const gerente = !dono || (!grupo && !donoZap) ? await gerenteDaConversa() : null;
+  const numero = grupo ?? donoZap?.telefone ?? gerente?.numero ?? null;
+  const paraQuem = grupo ? 'o grupo' : donoZap ? 'o responsável' : 'a gerente';
   // a nota com @menção (o sininho): quem está com a conversa; sem dono, a gerente
   const mencionado = dono ?? gerente?.agente ?? null;
   const nome = nomeCurto(e.lida.nome || e.lida.telefone || '');
+  const nomeZap = nomeNoAviso(a, e);
   const pularZap = numero !== null && numero === numeroDo30;
   if (u.modo === 'seco') {
-    const descricao = `${mencionado ? `nota com @${mencionado.nome.split(/\s+/)[0]}` : 'sem a quem mencionar'} · WhatsApp ${numero ? `para ${donoZap ? 'o responsável' : 'a gerente'}${pularZap ? ' (junto com o de 30 min)' : ''}` : 'NÃO (sem número cadastrado)'}`;
+    const descricao = `${mencionado ? `nota com @${mencionado.nome.split(/\s+/)[0]}` : 'sem a quem mencionar'} · WhatsApp ${numero ? `para ${paraQuem}${pularZap ? ' (junto com o de 30 min)' : ''}` : 'NÃO (sem número cadastrado)'}`;
     if (!(await registrar(c, a, id, 'demora-aviso-10', chave, `mandaria (há ${duracaoCurta(minutos)}): ${descricao}`))) return;
     c.resumo.devidos['aviso-10']++;
     c.resumo.simulados['aviso-10']++;
@@ -391,12 +403,12 @@ async function passoAviso10(c: Ctx, a: Alvo, e: Estado1, minutos: number, numero
   }
   if (numero && !jaTratado(c, a, id, 'demora-aviso-10', chave)) {
     if (!cabe(c, 1)) c.resumo.noTeto++;
-    else if (await registrar(c, a, id, 'demora-aviso-10', chave, pularZap ? 'WhatsApp junto com o aviso de 30 min' : `WhatsApp para ${donoZap ? 'o responsável' : 'a gerente'}`)) {
+    else if (await registrar(c, a, id, 'demora-aviso-10', chave, pularZap ? 'WhatsApp junto com o aviso de 30 min' : `WhatsApp para ${paraQuem}`)) {
       if (pularZap) {
         // o WhatsApp deste número sai no aviso de 30 min (mesmo destino): aqui só fica a linha dizendo isso, sem contar como enviado
       } else {
         c.resumo.saidas++;
-        if (await aposOZap(c, a, id, 'demora-aviso-10', chave, await mundo.zap(numero, textoDoAviso(a, nome, minutos, id)))) saiu = true;
+        if (await aposOZap(c, a, id, 'demora-aviso-10', chave, await mundo.zap(numero, textoDoAviso(a, nomeZap, minutos, id)))) saiu = true;
       }
     }
   }
@@ -412,11 +424,11 @@ async function passoAviso30(c: Ctx, a: Alvo, e: Estado1, minutos: number, gerent
   const id = e.lida.id;
   const chave = chaveDoEpisodio(e.espera!.desde);
   if (jaTratado(c, a, id, 'demora-aviso-30', chave)) return;
-  const gerente = await gerenteDaConversa();
+  // com grupo, o aviso de 30 min vai para o mesmo grupo do de 10 min (a gerente não é consultada)
+  const destino = u.grupo ?? (await gerenteDaConversa()).numero;
   const dono = responsavelDe(e.raw, a.robos);
-  const nome = nomeCurto(e.lida.nome || e.lida.telefone || '');
-  const texto = textoDoAviso(a, nome, minutos, id, ` — ${dono ? `com ${dono.nome.split(/\s+/)[0]}` : 'sem responsável'}`);
-  if (!gerente.numero && u.modo !== 'seco') {
+  const texto = textoDoAviso(a, nomeNoAviso(a, e), minutos, id, ` — ${dono ? `com ${dono.nome.split(/\s+/)[0]}` : 'sem responsável'}`);
+  if (!destino && u.modo !== 'seco') {
     // sem o número da gerente não há o que mandar: NÃO registra (quando o número for cadastrado, ainda dentro do prazo, sai)
     contar(c.resumo.barrados, 'aviso-30: a gerente não tem WhatsApp cadastrado');
     adiar(c, a, id, 'demora-aviso-30', chave);
@@ -426,15 +438,15 @@ async function passoAviso30(c: Ctx, a: Alvo, e: Estado1, minutos: number, gerent
     c.resumo.noTeto++;
     return;
   }
-  if (!(await registrar(c, a, id, 'demora-aviso-30', chave, u.modo === 'seco' ? `mandaria à gerente (há ${duracaoCurta(minutos)})${gerente.numero ? '' : ' — SEM número cadastrado'}` : texto))) return;
+  if (!(await registrar(c, a, id, 'demora-aviso-30', chave, u.modo === 'seco' ? `mandaria ${u.grupo ? 'ao grupo' : 'à gerente'} (há ${duracaoCurta(minutos)})${destino ? '' : ' — SEM número cadastrado'}` : texto))) return;
   c.resumo.devidos['aviso-30']++;
   if (u.modo === 'seco') {
     c.resumo.simulados['aviso-30']++;
-    logger.info({ unit: u.slug, conversa: id, minutos, semNumero: !gerente.numero }, `${ID_CICLO}: SECO — mandaria o aviso de 30 min à gerente (nada foi enviado)`);
+    logger.info({ unit: u.slug, conversa: id, minutos, semNumero: !destino, grupo: !!u.grupo }, `${ID_CICLO}: SECO — mandaria o aviso de 30 min à gerente (nada foi enviado)`);
     return;
   }
   c.resumo.saidas++;
-  if (await aposOZap(c, a, id, 'demora-aviso-30', chave, await mundo.zap(gerente.numero!, texto))) c.resumo.feitos['aviso-30']++;
+  if (await aposOZap(c, a, id, 'demora-aviso-30', chave, await mundo.zap(destino!, texto))) c.resumo.feitos['aviso-30']++;
 }
 
 // ── uma conversa ─────────────────────────────────────────────────────────────────────────────────
@@ -466,7 +478,7 @@ async function tratarConversa(c: Ctx, a: Alvo, atual: Estado1, devidos: Passo[],
   // a gerente é consultada UMA vez por conversa neste ciclo
   let gerenteLida: Promise<Destino> | null = null;
   const gerenteDaConversa = () => (gerenteLida ??= destinoDaGerente(c, a));
-  const numeroDo30 = agir.includes('aviso-30') ? (await gerenteDaConversa()).numero : null;
+  const numeroDo30 = agir.includes('aviso-30') ? (a.u.grupo ?? (await gerenteDaConversa()).numero) : null;
   if (agir.includes('aviso-10')) await passoAviso10(c, a, fresco, minutos, numeroDo30, gerenteDaConversa);
   if (agir.includes('aviso-30')) await passoAviso30(c, a, fresco, minutos, gerenteDaConversa);
 }

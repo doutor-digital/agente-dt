@@ -90,7 +90,7 @@ let relidas = 0;
 let conector = 2;
 /** o que a conta diz ser o conector (null = não deu para saber) */
 let conectorDaConta: number | null = null;
-function mundo(modo: Estado, o: { iaLigada?: boolean; semRoboDoCrm?: boolean; gerente?: number | null; aoRelerDepoisDaListagem?: () => void } = {}) {
+function mundo(modo: Estado, o: { iaLigada?: boolean; semRoboDoCrm?: boolean; gerente?: number | null; grupo?: string | null; aoRelerDepoisDaListagem?: () => void } = {}) {
   const u: UnidadeDaDemora = {
     slug: 'doutor-hernia-parauapebas',
     nome: 'Doutor Hérnia Parauapebas',
@@ -100,6 +100,7 @@ function mundo(modo: Estado, o: { iaLigada?: boolean; semRoboDoCrm?: boolean; ge
     conectorEhSofia: (o.iaLigada ?? false) && (o.semRoboDoCrm ?? false),
     ctx: CTX,
     caixas: [{ id: 3, oficial: true, gerente: o.gerente === undefined ? 4 : o.gerente }],
+    grupo: o.grupo ?? null,
   };
   return {
     async unidades() {
@@ -672,4 +673,80 @@ test('a gerente é consultada UMA vez por conversa por ciclo (10 e 30 min vencid
   a.numeroDoAgente = async (conta: number, id: number) => (id === 4 ? (consultas++, original(conta, id)) : original(conta, id));
   await C.rodarCicloDaDemora({ armazem: a, mundo: mundo('ligado'), memoria });
   assert.equal(consultas, 1);
+});
+
+// ── AVISO NO GRUPO (CRM_DEMORA_GRUPOS) ───────────────────────────────────────────────────────────
+
+const GRUPO = 'grupo-de-teste@g.us';
+
+test('GRUPO: os avisos de 10 e 30 min vão para o grupo (não para a atendente nem para a gerente), só com o primeiro nome do paciente; a nota com menção continua', async () => {
+  conv({ mensagens: [P(-12)], nome: 'Maria Silva Santos' });
+  await ciclo('ligado', { grupo: GRUPO });
+  assert.deepEqual(saidas.zaps, [{ numero: GRUPO, texto: 'Doutor Digital · Doutor Hérnia Parauapebas\n⏰ Maria está esperando resposta há 12 min\nhttps://crm.exemplo.test/app/accounts/1/conversations/40' }]);
+  assert.equal(saidas.notas.length, 1);
+  assert.match(saidas.notas[0]!.texto, /mention:\/\/user\/5\/Maria/, 'a menção a quem está com a conversa segue no CRM');
+  avanca(20); // 32 min
+  await ciclo('ligado', { grupo: GRUPO });
+  assert.equal(saidas.zaps.length, 2);
+  assert.equal(saidas.zaps[1]!.numero, GRUPO, 'o de 30 min vai para o MESMO grupo');
+  assert.match(saidas.zaps[1]!.texto, /⏰ Maria está esperando resposta há 32 min — com Maria\n/);
+  for (const z of saidas.zaps) assert.doesNotMatch(z.texto, /Silva|Santos|\d{8,}/, 'nada de sobrenome nem telefone no grupo');
+  // nada se repete
+  for (let i = 0; i < 3; i++) await ciclo('ligado', { grupo: GRUPO });
+  assert.deepEqual([saidas.zaps.length, saidas.notas.length], [2, 1]);
+});
+
+test('GRUPO: não depende do cadastro de WhatsApp de ninguém (crm_tarefa_zap vazio) e dono sem número também avisa o grupo', async () => {
+  zaps = {};
+  conv({ mensagens: [P(-12)] });
+  await ciclo('ligado', { grupo: GRUPO });
+  assert.deepEqual(saidas.zaps.map((z) => z.numero), [GRUPO]);
+});
+
+test('GRUPO: contato sem nome (só o telefone) vira «Um paciente» — o telefone nunca vai ao grupo; sem grupo o aviso é o de sempre', async () => {
+  conv({ id: 41, nome: '+5594999990000', mensagens: [P(-12)] });
+  conv({ id: 42, nome: '', mensagens: [P(-12)] });
+  await ciclo('ligado', { grupo: GRUPO });
+  assert.equal(saidas.zaps.length, 2);
+  for (const z of saidas.zaps) {
+    assert.match(z.texto, /⏰ Um paciente está esperando resposta há 12 min/);
+    assert.doesNotMatch(z.texto, /\d{8,}/);
+  }
+  saidas = { espera: [], notas: [], zaps: [] };
+  banco = [];
+  memoria = C.novaMemoriaDaDemora();
+  await ciclo('ligado'); // sem grupo: caminho de sempre (WhatsApp da atendente, nome como o CRM tem)
+  assert.deepEqual(saidas.zaps.map((z) => z.numero), ['5594999990002', '5594999990002']);
+});
+
+test('GRUPO: 10 e 30 min vencidos juntos mandam UM aviso só ao grupo (o de 30 min)', async () => {
+  conv({ mensagens: [P(-32)] });
+  await ciclo('ligado', { grupo: GRUPO });
+  assert.equal(saidas.zaps.length, 1);
+  assert.match(saidas.zaps[0]!.texto, /há 32 min — com Maria/);
+  assert.deepEqual(regras().filter((r) => r.startsWith('demora-aviso')), ['demora-aviso-10', 'demora-aviso-10-nota', 'demora-aviso-30']);
+});
+
+test('GRUPO em SECO: só anota «mandaria ao grupo» — nada sai, nem para o grupo', async () => {
+  conv({ mensagens: [P(-12)] });
+  await ciclo('seco', { grupo: GRUPO });
+  avanca(20);
+  await ciclo('seco', { grupo: GRUPO });
+  nada();
+  assert.deepEqual(regras(), ['demora-aviso-10~seco', 'demora-aviso-30~seco', 'demora-espera~seco']);
+  assert.match(banco.find((l) => l.regra === 'demora-aviso-10~seco')!.texto, /WhatsApp para o grupo/);
+  assert.match(banco.find((l) => l.regra === 'demora-aviso-30~seco')!.texto, /mandaria ao grupo/);
+});
+
+test('GRUPO: recusa da Evolution tenta mais uma vez e o grupo não recebe em dobro quando o envio saiu', async () => {
+  conv({ mensagens: [P(-12)] });
+  zapFunciona = false;
+  await ciclo('ligado', { grupo: GRUPO });
+  zapFunciona = true;
+  avanca(6);
+  await ciclo('ligado', { grupo: GRUPO });
+  assert.equal(saidas.zaps.filter((z) => z.numero === GRUPO).length, 2, 'a 1ª recusada, a 2ª saiu');
+  avanca(1);
+  await ciclo('ligado', { grupo: GRUPO });
+  assert.equal(saidas.zaps.length, 2, 'depois que saiu, não repete');
 });

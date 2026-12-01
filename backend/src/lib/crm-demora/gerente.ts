@@ -13,6 +13,21 @@ export const UNIDADES_SEM_DEMORA: ReadonlySet<string> = new Set(['clinica-demons
 
 export const modoDaDemora = (slug: string, env: NodeJS.ProcessEnv = process.env): Estado => (UNIDADES_SEM_DEMORA.has(slug) ? 'desligado' : estadoDaAutomacao(slug, AUTOMACAO_DEMORA, env.CHATWOOT_DEMORA_SLUGS));
 
+/**
+ * O GRUPO de WhatsApp que recebe os avisos de 10 e 30 min de uma unidade (em vez do WhatsApp de cada atendente e da gerente). Vem do ambiente, nunca do
+ * código: `CRM_DEMORA_GRUPOS=<slug>=<id>@g.us` (várias unidades separadas por `;` ou `,`). Sem entrada para a unidade, ou com id que não termina em
+ * `@g.us`, vale o caminho de sempre (números de `crm_tarefa_zap`).
+ */
+export function grupoDaDemora(slug: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  for (const par of (env.CRM_DEMORA_GRUPOS ?? '').split(/[;,\n]/)) {
+    const i = par.indexOf('=');
+    if (i < 0 || par.slice(0, i).trim() !== slug) continue;
+    const id = par.slice(i + 1).trim();
+    return /^[0-9A-Za-z-]+@g\.us$/.test(id) ? id : null;
+  }
+  return null;
+}
+
 /** O WhatsApp da gerente da caixa em `crm_tarefa_zap`; null = sem gerente na caixa ou sem número cadastrado. */
 export async function numeroDaGerenteNoBanco(conta: number, caixa: number): Promise<string | null> {
   const gerente = GERENTE_DA_CAIXA[caixa];
