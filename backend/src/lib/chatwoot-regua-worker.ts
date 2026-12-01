@@ -59,6 +59,8 @@ import {
   notaDoSeco,
   AUTOMACAO_DA_REGRA,
   AUTOMACOES_COM_TETO,
+  REGRAS_DA_REATIVACAO,
+  REGRAS_SO_COM_MODELO_APROVADO,
   diaEmBelem,
   tetoDaRotinaPorDia,
   type FatosDaConversa,
@@ -70,6 +72,7 @@ import {
   type Visto,
 } from './chatwoot-regua.js';
 import { configDaUnidade, nomeDoModeloNaMeta } from './chatwoot-unidades.js';
+import { ultimoPedidoDeSaidaDoContato } from './disparo/chatwoot/mensagens.js';
 import { atributosParaGravar, etapasDaCaixa, etapasDoContexto } from './chatwoot-etapas.js';
 import { textosDoSlug } from './chatwoot-modelos.js';
 import { modoDaDemora, numeroDaGerenteNoBanco } from './crm-demora/gerente.js';
@@ -100,11 +103,13 @@ export interface LinhaVista {
 export interface Armazem {
   vistos(caixa: number): Promise<LinhaVista[]>;
   salvar(caixa: number, mudancas: Array<Mudanca & { conversationId: number }>): Promise<void>;
-  feitos(caixa: number, desde: Date): Promise<Array<{ conversationId: number; regra: string; chave: string }>>;
+  feitos(caixa: number, desde: Date): Promise<Array<{ conversationId: number; regra: string; chave: string; modo?: string }>>;
   /** false = já existia (outra cópia do servidor ou ciclo anterior) */
   registrar(l: { caixa: number; conversationId: number; regra: string; chave: string; modo: string; texto: string }): Promise<boolean>;
   /** `caixa` (a última): o id da conversa é por conta; sem a caixa o delete pegaria a conversa de outra conta */
   desfazer(conversationId: number, regra: string, chave: string, caixa: number): Promise<void>;
+  /** quantas reativações da rotina (modo ligado) cada conversa já recebeu NA VIDA (o `feitos` só olha 130 dias) */
+  reativacoesDasConversas?(caixas: number[], regras: string[]): Promise<Map<number, number>>;
   /** quantas mensagens a pacientes (modo ligado, sem as notas «segurada no Kommo») essas regras registraram nessas caixas desde `desde`; sem ela, o teto do dia só conta o ciclo */
   enviadasDesde?(caixas: number[], regras: string[], desde: Date): Promise<number>;
 }
@@ -167,6 +172,11 @@ export interface DepsDoCiclo {
   fatos?: (slug: string, conversas: number[], agora: Date) => Promise<Map<number, FatosDaConversa>>;
   /** conversa → AAAA-MM-DD do aniversário (de hoje ou dos 3 dias anteriores) CONFIRMADO pela franquia; só consultado com a rotina de aniversário ligada/no papel */
   aniversariantes?: (slug: string, conversas: ConversaRegua[], agora: Date) => Promise<Map<number, string>>;
+  /**
+   * Quando o contato pediu SAIR (em qualquer conversa dele); null = nunca. LANÇA se não deu para ler: quem chama NÃO pode tratar falha como «não pediu».
+   * Conferido antes de mandar as rotinas (esquecidos, ex-lead, aniversário): quem pediu SAIR nunca mais recebe.
+   */
+  pediuSair?: (c: ConversaRegua) => Promise<Date | null>;
   /** aviso da equipe no Telegram (os alertas «sem resposta», «prometeu» e «agendamento perdido»); sem ela, só a nota e a prioridade */
   avisarTelegram?: (texto: string, chave: string) => Promise<unknown>;
   /**
@@ -283,16 +293,28 @@ export function armazemDoBanco(): Armazem {
       }
     },
     async feitos(caixa, desde) {
-      return prisma.chatwootReguaDisparo.findMany({ where: { caixa, criadoEm: { gte: desde } }, select: { conversationId: true, regra: true, chave: true } });
+      return prisma.chatwootReguaDisparo.findMany({ where: { caixa, criadoEm: { gte: desde } }, select: { conversationId: true, regra: true, chave: true, modo: true } });
     },
     async registrar(l) {
       try {
         await prisma.chatwootReguaDisparo.create({ data: l });
         return true;
       } catch (err) {
-        if ((err as { code?: string })?.code === 'P2002') return false;
-        throw err;
+        if ((err as { code?: string })?.code !== 'P2002') throw err;
+        // a rotina que estava em SECO (só o registro, sem nota) e agora vai ao ar: a linha do seco vira a do envio (senão a medição do seco bloquearia o envio)
+        if (l.modo === 'ligado' && AUTOMACAO_DA_REGRA[l.regra]) {
+          const r = await prisma.chatwootReguaDisparo.updateMany({
+            where: { caixa: l.caixa, conversationId: l.conversationId, regra: l.regra, chave: l.chave, modo: 'seco' },
+            data: { modo: 'ligado', texto: l.texto, criadoEm: new Date() },
+          });
+          return r.count > 0;
+        }
+        return false;
       }
+    },
+    async reativacoesDasConversas(caixas, regras) {
+      const linhas = await prisma.chatwootReguaDisparo.groupBy({ by: ['conversationId'], where: { caixa: { in: caixas }, regra: { in: regras }, modo: 'ligado' }, _count: { _all: true } });
+      return new Map(linhas.map((x) => [x.conversationId, x._count._all]));
     },
     async desfazer(conversationId, regra, chave, caixa) {
       await prisma.chatwootReguaDisparo.deleteMany({ where: { caixa, conversationId, regra, chave } });
@@ -396,7 +418,7 @@ export function chatDoChatwoot(ctx: ContextoChatwoot): Chat {
     },
     async mensagem(conversationId, texto, privada, template) {
       await chamar(ctx, 'POST', `conversations/${conversationId}/messages`, {
-        corpo: { content: texto, message_type: 'outgoing', private: privada, ...(template ? { template_params: paramsDoTemplate(template) } : {}) },
+        corpo: { content: texto, message_type: 'outgoing', private: privada, ...(privada ? {} : { content_attributes: { regua: true } }), ...(template ? { template_params: paramsDoTemplate(template) } : {}) },
       });
     },
     ultimaDoPaciente: (conversationId, atividade) => porAtividade(ctx, 'paciente', conversationId, atividade, () => lerUltimaDoPaciente(ctx, conversationId, atividade !== undefined)),
@@ -518,7 +540,11 @@ export async function executarInterna(
 ): Promise<void> {
   // alertas para a equipe (nada vai ao paciente): a nota privada já foi deixada pelo ciclo; aqui a prioridade e o aviso no Telegram
   if (acao === 'alerta-sem-resposta' || acao === 'prometeu-sem-marcar' || acao === 'agendamento-perdido') {
-    if (acao === 'alerta-sem-resposta') await chat.prioridade(c.id, 'high');
+    // nunca rebaixa a urgente do lead quente parado
+    if (acao === 'alerta-sem-resposta' && c.prioridade !== 'urgent') {
+      await chat.prioridade(c.id, 'high');
+      c.prioridade = 'high';
+    }
     if (extra.avisarTelegram) {
       const quem = c.nome || c.telefone || `conversa ${c.id}`;
       await extra.avisarTelegram(`${extra.unidade ? `${extra.unidade} · ` : ''}${quem} (conversa ${c.id})\n${extra.texto ?? DESCRICAO_INTERNA[acao]}`, `${acao}-${c.id}-${extra.chave ?? ''}`);
@@ -527,6 +553,7 @@ export async function executarInterna(
   }
   if (acao === 'quente-parado') {
     await chat.prioridade(c.id, 'urgent');
+    c.prioridade = 'urgent';
     // decisão 26: vai para a gerente (o app avisa) e, se configurado, aviso no WhatsApp dela
     if (extra.gerente) await chat.atribuir(c.id, extra.gerente);
     if (extra.avisarGerente) {
@@ -571,14 +598,29 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
     m.set(l.campo, { valor: l.valor, desde: l.desde, inicial: l.inicial });
     porConversa.set(l.conversationId, m);
   }
+  // o estado de cada rotina/alerta novo (sem a função das deps, valem como a caixa)
+  const estadoDaRotina = (id: string): Estado => (deps.estadoDaRotina ? deps.estadoDaRotina(slug, id) : modoDaCaixa);
+  const precisa = (...ids: string[]) => ids.some((id) => estadoDaRotina(id) !== 'desligado');
+  const caixasDaUnidade = Object.entries(CAIXAS_REGUA).filter(([, s]) => s === slug).map(([c]) => Number(c));
   const feitosLinhas = await armazem.feitos(caixa, new Date(agora.getTime() - DIAS_DE_FEITOS * 86_400_000));
   const feitosPorConversa = new Map<number, Set<string>>();
   for (const f of feitosLinhas) {
+    // a linha de SECO (só o registro da medição) de uma rotina que já está LIGADA não segura o envio
+    const auto = AUTOMACAO_DA_REGRA[f.regra];
+    if (f.modo === 'seco' && auto && estadoDaRotina(auto) === 'ligado') continue;
     const s = feitosPorConversa.get(f.conversationId) ?? new Set<string>();
     s.add(`${f.regra}|${f.chave}`);
     feitosPorConversa.set(f.conversationId, s);
   }
 
+  // quantas reativações do ex-lead cada conversa já recebeu na vida (null = não deu para ler: a reativação espera o próximo ciclo)
+  let reativacoesDaVida: Map<number, number> | null = new Map();
+  if (armazem.reativacoesDasConversas && precisa('chatwoot-rotina-exlead')) {
+    reativacoesDaVida = await armazem.reativacoesDasConversas(caixasDaUnidade.length ? caixasDaUnidade : [caixa], [...REGRAS_DA_REATIVACAO]).catch((err) => {
+      logger.warn({ err: String(err), caixa }, `${ID_REGUA}: não consegui contar as reativações do contato — as reativações esperam o próximo ciclo`);
+      return null;
+    });
+  }
   const resumo: ResumoDoCiclo = { conversas: conversas.length, truncada, disparos: 0, faltando: 0, perdidas: {}, etiquetas: 0, falhas: 0, primeiraVez, noKommo: 0, comTemplate: 0, semTemplate: 0, desligados: 0, noTeto: 0 };
   const mudancas: Array<Mudanca & { conversationId: number }> = [];
   if (primeiraVez) mudancas.push({ conversationId: 0, tipo: 'criar', campo: CAMPO_PARTIDA, valor: '1', desde: agora, inicial: true });
@@ -620,14 +662,12 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
     return p;
   };
   // as rotinas e alertas novos: estado próprio de cada uma e os fatos que só o banco tem (lidos uma vez por ciclo, só se alguma está ligada ou no papel)
-  const estadoDaRotina = (id: string): Estado => (deps.estadoDaRotina ? deps.estadoDaRotina(slug, id) : modoDaCaixa);
-  const precisa = (...ids: string[]) => ids.some((id) => estadoDaRotina(id) !== 'desligado');
   // teto de mensagens a pacientes por dia, por automação e por unidade: o que o banco já registrou hoje (lido uma vez por automação) + o que este ciclo manda
   const tetoDaRotina = tetoDaRotinaPorDia();
   const inicioDoDia = new Date(`${diaEmBelem(agora)}T03:00:00.000Z`); // Belém = UTC−3, sem horário de verão
-  const caixasDaUnidade = Object.entries(CAIXAS_REGUA).filter(([, s]) => s === slug).map(([c]) => Number(c));
   const enviadasHoje = new Map<string, number>();
   const avisouTeto = new Set<string>();
+  const pedidosDeSair = new Map<number, Promise<Date | null>>();
   const jaEnviadasHoje = async (automacao: string): Promise<number> => {
     if (!enviadasHoje.has(automacao)) {
       const regras = Object.entries(AUTOMACAO_DA_REGRA).filter(([, id]) => id === automacao).map(([r]) => r);
@@ -656,10 +696,23 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       // atribuição — qualquer escrita conta como atividade no Chatwoot e faria a irmã velha virar «a que fala»
       if (!fala) continue;
       if (precisaUltimaPublica(c)) c.ultima = await chat.ultimaPublica(c.id, atividades.get(c.id));
+      // quando o PACIENTE escreveu por último (âncora do ex-lead; «ele respondeu» encerra as escadas): só para quem pode cair numa rotina que fala com ele.
+      // Se a leitura falhar, as rotinas desta conversa esperam o próximo ciclo (nunca contar a partir de um chute).
+      let sabeOPaciente = true;
+      const podeCairEmRotina = precisa('chatwoot-rotina-esquecidos', 'chatwoot-rotina-exlead') && (['Perdido', 'Pós-consulta'].includes(String(c.attrs.etapa ?? '')) || c.attrs.situacao_consulta === 'Não compareceu' || !!c.attrs.retomar_em);
+      if (podeCairEmRotina) {
+        try {
+          c.pacienteEscreveuEm = await ultimaDoPaciente(c);
+        } catch (err) {
+          sabeOPaciente = false;
+          logger.warn({ err: String(err), caixa, conversa: c.id }, `${ID_REGUA}: não consegui ler quando o paciente escreveu por último — as rotinas desta conversa esperam o próximo ciclo`);
+        }
+      }
       // a que fala junta o que TODAS as conversas do mesmo telefone já mandaram (mesma regra|chave): conversa nova não repete a véspera
       const feitosDaConversa = new Set<string>(feitosPorConversa.get(c.id) ?? []);
       for (const id of irmas) for (const f of feitosPorConversa.get(id) ?? []) feitosDaConversa.add(f);
-      const { disparos, perdidas, seguradas } = decidirRegua(c, { vistos, feitos: feitosDaConversa }, agora, unidade, ajustes.regua);
+      const vida = [c.id, ...irmas].reduce((n, id) => n + (reativacoesDaVida?.get(id) ?? 0), 0);
+      const { disparos, perdidas, seguradas } = decidirRegua(c, { vistos, feitos: feitosDaConversa, reativacoes: vida }, agora, unidade, ajustes.regua);
       for (const r of perdidas) resumo.perdidas[r] = (resumo.perdidas[r] ?? 0) + 1;
       // retomada de lead que não saiu porque a conversa tem consulta de pé ou avaliou há pouco: fica no log (quem pôs a etiqueta pergunta por que não saiu)
       if (seguradas) logger.debug({ caixa, conversa: c.id, regras: seguradas }, `${ID_REGUA}: retomada de lead segurada — a conversa tem consulta de pé ou avaliou há pouco`);
@@ -674,6 +727,28 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
         const estadoDaRegra = idAutomacao ? estadoDaRotina(idAutomacao) : modoDaCaixa;
         if (estadoDaRegra === 'desligado') continue;
         const modo: 'seco' | 'ligado' = estadoDaRegra === 'seco' ? 'seco' : modoDaCaixa;
+        // rotina que FALA com o paciente (esquecidos, ex-lead, aniversário), no ligado: só sai se souber o que precisa saber, e nunca para quem pediu SAIR
+        const falaComOPaciente = !!idAutomacao && AUTOMACOES_COM_TETO.has(idAutomacao) && !d.interna && d.texto !== null;
+        if (falaComOPaciente && modo === 'ligado') {
+          if (!sabeOPaciente) continue;
+          if (REGRAS_DA_REATIVACAO.has(d.regra) && armazem.reativacoesDasConversas && reativacoesDaVida === null) continue;
+          if (deps.pediuSair) {
+            let sair = pedidosDeSair.get(c.id);
+            if (!sair) {
+              sair = deps.pediuSair(c);
+              pedidosDeSair.set(c.id, sair);
+            }
+            let quando: Date | null;
+            try {
+              quando = await sair;
+            } catch (err) {
+              logger.warn({ err: String(err), caixa, conversa: c.id, regra: d.regra }, `${ID_REGUA}: não consegui conferir o pedido de SAIR do contato — não mando agora`);
+              continue;
+            }
+            // quem pediu SAIR (em qualquer conversa, de qualquer data) nunca mais recebe rotina
+            if (quando) continue;
+          }
+        }
         // teto por dia: só a rotina que fala com o paciente, só no ligado (a nota do seco não incomoda ninguém); passou do teto, fica para amanhã (não registra)
         const comTeto = modo === 'ligado' && !!idAutomacao && AUTOMACOES_COM_TETO.has(idAutomacao) && !d.interna && d.texto !== null;
         if (comTeto && (await jaEnviadasHoje(idAutomacao!)) >= tetoDaRotina) {
@@ -717,12 +792,21 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
             seguradaNoKommo = true;
           }
         }
+        // o aniversário só sai com o modelo APROVADO na Meta (a regra diz «só nota» até lá): nunca como texto livre, nem com a janela de 24 h aberta, nem em caixa sem Cloud
+        const exigeAprovado = REGRAS_SO_COM_MODELO_APROVADO.has(d.regra) && modo === 'ligado';
+        if (exigeAprovado && !cloud && !faltou && !seguradaNoKommo) {
+          regra = `${d.regra}${SUFIXO_SEM_TEMPLATE}`;
+          if (feitosDaConversa.has(`${regra}|${d.chave}`)) continue;
+          semTemplate = true;
+          privada = true;
+          texto = `🤖 Régua «${d.regra}»: esta caixa não é WhatsApp Cloud e o modelo ${d.modelo} só sai aprovado na Meta — não enviei`;
+        }
         // caixa de WhatsApp Cloud: janela de 24 h aberta → texto; fechada → template aprovado (a Meta recusa texto livre)
         if (cloud && !faltou && !d.interna && !seguradaNoKommo && d.variaveis) {
           let via: ViaDoEnvio | undefined;
           let usouReserva = false;
           try {
-            if (janelaDe24hAberta(await ultimaDoPaciente(c), agora)) {
+            if (!exigeAprovado && janelaDe24hAberta(await ultimaDoPaciente(c), agora)) {
               via = { tipo: 'texto' };
             } else {
               const nomeNaMeta = nomeDoModeloNaMeta(d.modelo, unidade.prefixoModelos);
@@ -785,7 +869,9 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
         }
         mensagens++;
         try {
-          await deps.chat.mensagem(c.id, texto, privada, template);
+          // as rotinas e alertas novos em SECO só REGISTRAM (a medição fica em `chatwoot_regua_disparo`): nenhuma nota privada em conversa real
+          const soRegistro = modo === 'seco' && !!idAutomacao;
+          if (!soRegistro) await deps.chat.mensagem(c.id, texto, privada, template);
           if (faltou) resumo.faltando++;
           else if (seguradaNoKommo) resumo.noKommo++;
           else if (semTemplate) resumo.semTemplate++;
@@ -793,7 +879,7 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
             resumo.disparos++;
             if (template) resumo.comTemplate++;
           }
-          await deps.pausa(PAUSA_ENTRE_ESCRITAS_MS);
+          if (!soRegistro) await deps.pausa(PAUSA_ENTRE_ESCRITAS_MS);
         } catch (err) {
           resumo.falhas++;
           const status = statusDoErro(err);
@@ -917,7 +1003,9 @@ async function varrer(ctx: ContextoChatwoot): Promise<void> {
         }
         const conta = contextoDaCaixa(ctx, Number(caixaTxt))?.conta?.conta;
         const aniversariantes = unit.spineEnabled && unit.spineToken ? (s: string, conversas: ConversaRegua[], agora: Date) => aniversariantesDaFranquia(depsDaFranquia(unit), s, conversas, agora) : undefined;
-        await cicloDaCaixa({ ...deps, chat, kommo, aniversariantes, avisarGerente: avisoDaGerente(slug) ?? avisoDaGerenteDoBanco(slug, Number(caixaTxt), conta) }, Number(caixaTxt), slug, modo, unidade, new Date());
+        const ctxDaCaixa = contextoDaCaixa(ctx, Number(caixaTxt));
+        const pediuSair = ctxDaCaixa ? (cv: ConversaRegua) => ultimoPedidoDeSaidaDoContato(ctxDaCaixa, cv.id, cv.contatoId ?? null, 3) : undefined;
+        await cicloDaCaixa({ ...deps, chat, kommo, aniversariantes, pediuSair, avisarGerente: avisoDaGerente(slug) ?? avisoDaGerenteDoBanco(slug, Number(caixaTxt), conta) }, Number(caixaTxt), slug, modo, unidade, new Date());
       } catch (err) {
         logger.warn({ err: String(err), slug }, `${ID_REGUA}: ciclo falhou — tento no próximo`);
       }

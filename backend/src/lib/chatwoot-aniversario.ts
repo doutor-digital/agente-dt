@@ -16,9 +16,13 @@ import type { ConversaRegua } from './chatwoot-regua.js';
 export const ATRASO_MAX_DO_ANIVERSARIO_DIAS = 3;
 /** a franquia só é consultada de manhã (8–13 h de Belém): a mensagem sai das 9 às 12 */
 export const HORAS_DE_CONSULTA = [8, 13] as const;
-const MAX_BUSCAS_NOVAS_POR_CICLO = 120;
-const VALIDADE_DA_BUSCA_MS = 6 * 3600_000;
-const VALIDADE_DA_FICHA_MS = 24 * 3600_000;
+/** Teto de consultas à franquia POR CICLO (10 min) e por caixa: o cache vive na memória e some no deploy, então o que protege a franquia é este teto, não a validade. */
+export const MAX_BUSCAS_NOVAS_POR_CICLO = 25;
+export const MAX_FICHAS_NOVAS_POR_CICLO = 25;
+/** Quem casou (nome completo + WhatsApp) fica 30 dias; quem NÃO casou, 3 dias. O aniversário da ficha não muda: ele é calculado a cada ciclo do que está guardado. */
+const VALIDADE_DO_CASAMENTO_MS = 30 * 24 * 3600_000;
+const VALIDADE_DO_NAO_CASOU_MS = 3 * 24 * 3600_000;
+const VALIDADE_DA_FICHA_MS = 30 * 24 * 3600_000;
 
 const semAcento = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
@@ -81,15 +85,16 @@ export interface DepsDoAniversario {
 }
 
 const buscasFeitas = new Map<string, { ate: number; id: number | null }>();
-const fichasLidas = new Map<number, { ate: number; birthdate: string | null; status: string | null }>();
+const fichasLidas = new Map<string, { ate: number; birthdate: string | null; status: string | null }>();
 export function _esquecerAniversariantes(): void {
   buscasFeitas.clear();
   fichasLidas.clear();
 }
 
 /**
- * conversa → aniversário confirmado (AAAA-MM-DD). Fora de 8–13 h de Belém não consulta nada. Cada nome é buscado uma vez a cada 6 h (inclusive
- * o «não casou») e cada ficha uma vez por dia; no máximo 120 buscas novas por ciclo — o universo vai sendo coberto ciclo a ciclo.
+ * conversa → aniversário confirmado (AAAA-MM-DD). Fora de 8–13 h de Belém não consulta nada. No máximo `MAX_BUSCAS_NOVAS_POR_CICLO` buscas e
+ * `MAX_FICHAS_NOVAS_POR_CICLO` fichas NOVAS por ciclo (o universo vai sendo coberto ciclo a ciclo, e o que já foi lido não volta a ser consultado por semanas).
+ * O cache é por unidade (a chave leva o slug) e vive só na memória: depois de um deploy ele recomeça, mas o teto por ciclo continua valendo.
  */
 export async function aniversariantesDaFranquia(deps: DepsDoAniversario, slug: string, conversas: readonly ConversaRegua[], agora: Date): Promise<Map<number, string>> {
   const saida = new Map<number, string>();
@@ -97,6 +102,7 @@ export async function aniversariantesDaFranquia(deps: DepsDoAniversario, slug: s
   if (hora < HORAS_DE_CONSULTA[0] || hora >= HORAS_DE_CONSULTA[1]) return saida;
   const hoje = diaEmBelem(agora);
   let novas = 0;
+  let fichasNovas = 0;
   for (const c of conversas) {
     if (!c.telefone || !c.nome.trim() || c.etiquetas.includes('interno')) continue;
     if (semAcento(c.nome).split(' ').length < 2) continue; // só o primeiro nome: nem gasta a busca
@@ -107,17 +113,21 @@ export async function aniversariantesDaFranquia(deps: DepsDoAniversario, slug: s
       novas++;
       const lista = await deps.buscar(c.nome.trim()).catch(() => null);
       if (lista === null) continue; // a franquia não respondeu: tenta no próximo ciclo (não guarda o «não»)
-      achado = { ate: agora.getTime() + VALIDADE_DA_BUSCA_MS, id: casamentoSeguro(lista, c.nome, c.telefone) };
+      const id = casamentoSeguro(lista, c.nome, c.telefone);
+      achado = { ate: agora.getTime() + (id === null ? VALIDADE_DO_NAO_CASOU_MS : VALIDADE_DO_CASAMENTO_MS), id };
       buscasFeitas.set(k, achado);
       await deps.dormir(250);
     }
     if (achado.id === null) continue;
-    let ficha = fichasLidas.get(achado.id);
+    const chaveDaFicha = `${slug}|${achado.id}`;
+    let ficha = fichasLidas.get(chaveDaFicha);
     if (!ficha || ficha.ate < agora.getTime()) {
+      if (fichasNovas >= MAX_FICHAS_NOVAS_POR_CICLO) continue;
+      fichasNovas++;
       const f = await deps.ficha(achado.id).catch(() => null);
       if (!f) continue;
       ficha = { ate: agora.getTime() + VALIDADE_DA_FICHA_MS, birthdate: f.birthdate, status: f.status };
-      fichasLidas.set(achado.id, ficha);
+      fichasLidas.set(chaveDaFicha, ficha);
       await deps.dormir(250);
     }
     if (statusDeFalecido(ficha.status)) continue;

@@ -48,3 +48,9 @@ export const TEXTOS_PARAU: Readonly<Record<string, string>> = {
   parau_pendencia_documento: "Olá, {{contact.name}}. Gostaria de saber se realizou o exame? Se precisa de ajuda?\nVamos agendar seu retorno?",
   parau_sessao_falta: "Olá, {{contact.name}}. Você não compareceu à sessão de hoje.\nA constância é o que sustenta o seu resultado. Quer que eu verifique um horário de reposição?",
 };
+
+/**
+ * Modelos de texto PROPOSTO que ainda não estão aprovados na Meta (aniversário): o kit de unidade nova NÃO os manda à Meta, e a régua só os usa com o
+ * modelo APROVADO na caixa (nunca como texto livre). Quando a Meta aprovar, tire o nome daqui.
+ */
+export const MODELOS_AINDA_NAO_APROVADOS: ReadonlySet<string> = new Set(['parau_rotina_aniversario', 'parau_rotina_aniversario_tratamento']);

@@ -122,3 +122,31 @@ test('aniversariantes: a franquia fora do ar não vira «não casou» (tenta no 
   const sab = deps({ clientes: { 'Maria da Silva': [cl(10, 'Maria da Silva', '94999745062')] }, fichas: { 10: { birthdate: '1980-11-14', status: 'ATIVO' } } });
   assert.deepEqual([...(await A.aniversariantesDaFranquia(sab.d, 'u', c, new Date('2026-11-16T12:30:00Z'))).entries()], [[1, '2026-11-14']]);
 });
+
+test('consulta à franquia limitada por ciclo (buscas e fichas novas), cache por unidade e o que já foi lido não volta por semanas', async () => {
+  A._esquecerAniversariantes();
+  const n = A.MAX_BUSCAS_NOVAS_POR_CICLO + 10;
+  const conversas = Array.from({ length: n }, (_, i) => conv(i + 1, `Paciente Numero${i}`, `+55949${String(70000000 + i)}`));
+  const clientes: Record<string, ReturnType<typeof cl>[]> = {};
+  const fichas: Record<number, { birthdate: string | null; status: string | null }> = {};
+  conversas.forEach((c, i) => {
+    clientes[c.nome] = [cl(1000 + i, c.nome, c.telefone!.replace('+55', ''))];
+    fichas[1000 + i] = { birthdate: '1980-01-01', status: 'ATIVO' };
+  });
+  const { d, buscas, fichas: lidas } = deps({ clientes, fichas });
+  await A.aniversariantesDaFranquia(d, 'u', conversas, MANHA);
+  assert.equal(buscas.length, A.MAX_BUSCAS_NOVAS_POR_CICLO, 'no máximo o teto de buscas por ciclo');
+  assert.ok(lidas.length <= A.MAX_FICHAS_NOVAS_POR_CICLO);
+  // os próximos ciclos cobrem o resto, sem repetir quem já foi lido (nem 3 dias depois)
+  await A.aniversariantesDaFranquia(d, 'u', conversas, new Date(MANHA.getTime() + 600_000));
+  await A.aniversariantesDaFranquia(d, 'u', conversas, new Date(MANHA.getTime() + 1_200_000));
+  assert.equal(new Set(buscas).size, n, 'todos foram buscados');
+  assert.equal(buscas.length, n, 'nenhum repetido');
+  const antes = buscas.length;
+  await A.aniversariantesDaFranquia(d, 'u', conversas, new Date(MANHA.getTime() + 2 * 86_400_000));
+  assert.equal(buscas.length, antes, 'quem casou fica 30 dias no cache');
+  // o cache é POR UNIDADE: a mesma ficha (id) em outra unidade é lida de novo
+  const outra = deps({ clientes, fichas });
+  await A.aniversariantesDaFranquia(outra.d, 'outra', conversas.slice(0, 3), new Date(MANHA.getTime() + 2 * 86_400_000));
+  assert.equal(outra.fichas.length, 3);
+});
