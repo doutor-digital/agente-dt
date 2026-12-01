@@ -27,7 +27,7 @@ import { chamar, contaChatwootDoAmbiente, contasDoChatwoot, contextoDoAmbiente, 
 import { configDaUnidade, contaDaCaixa, contaDaUnidade, unidadeDaCaixa } from './chatwoot-unidades.js';
 import { CAIXAS_REGUA } from './chatwoot-regua.js';
 import { aplicarEtiqueta, eventoDeEtiqueta, portasDaPonte, type PortasDaPonte } from './chatwoot-etiquetas.js';
-import { eventoDePausa, eventoDeReativacao, pausar, portaDaPausaDoChatwoot, reativar, type PortaDaPausa } from './chatwoot-pausa.js';
+import { ETIQUETA_PAUSA, eventoDePausa, eventoDeReativacao, pausar, portaDaPausaDoChatwoot, reativar, type PortaDaPausa } from './chatwoot-pausa.js';
 import { aplicarResolucao, eventoDeResolucao, portasDoResolver, type PortasDoResolver } from './chatwoot-resolver.js';
 import { aplicarReferralDoKapso, mensagemParaConsultar, type ReferralDoKapso } from './kapso-referral.js';
 import { etiquetarAnuncio, falaParaFormulario, portasDaOrigem, portasDoFormulario, preencherFormulario, preencherOrigem, type PortasDaOrigem, type PortasDoFormulario } from './chatwoot-origem.js';
@@ -264,7 +264,8 @@ export async function cartaoNoKommoDaIa(
 }
 
 /**
- * Unidade que saiu da Kommo: pergunta à franquia se o telefone é de paciente EM TRATAMENTO (motivo = a Sofia cala; null = segue).
+ * Pergunta à franquia se o telefone é de paciente EM TRATAMENTO (motivo = a Sofia cala; null = segue). Unidade que saiu da Kommo: regra estrita
+ * (inclui avaliação recente e franquia que não conferiu). Unidade que ainda tem Kommo: só tratamento ativo ou sessão futura (`tratamentoNaFranquia`, `estrito`).
  * Pede antes a carga do índice de telefones (idempotente, 1 por dia): na unidade cortada este é o único caminho que pede — os outros
  * que pedem (paciente-em-tratamento-porta, perdido-reabre, cutucada) são do Kommo, que não recebe mais a unidade. Nunca lança.
  * `deps` só o teste troca.
@@ -282,8 +283,9 @@ export async function perguntarTratamentoNaFranquia(
   const sinal = await (deps.consultar ?? consultarFranquia)(unit, telefone);
   const cortada = kommoCortado(unit.slug);
   const motivo = tratamentoNaFranquia(sinal, cortada);
+  // só a unidade cortada avisa em warn (lá a franquia é a única barreira); onde o Kommo ainda segura, «sem franquia/índice não carregado» é rotina
   if (!motivo && sinal.tipo === 'indisponivel') {
-    logger.warn({ unit: unit.slug, motivo: sinal.motivo }, `${ID_IA}: ${cortada ? 'unidade sem Kommo — ' : ''}a franquia não achou o telefone (${sinal.motivo}); a Sofia segue`);
+    (cortada ? logger.warn : logger.info).call(logger, { unit: unit.slug, motivo: sinal.motivo }, `${ID_IA}: ${cortada ? 'unidade sem Kommo — ' : ''}a franquia não respondeu sobre o telefone (${sinal.motivo}); a Sofia segue`);
   }
   return motivo;
 }
@@ -1116,7 +1118,11 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
   // inteira): rodam UMA DEPOIS DA OUTRA, não em paralelo — em paralelo cada uma leria a lista velha e a última a gravar desfaria as outras.
   // O resolver vai primeiro porque grava a lista que veio no AVISO (+ falta-etapa); as seguintes releem a lista e não a desfazem.
   const resol = eventoDeResolucao(req.body); // resolvida sem os campos obrigatórios → etiqueta falta-etapa; completou depois → tira
-  const reativa = eventoDeReativacao(req.body); // resolvida e pausada → reativa a IA
+  const reativa = eventoDeReativacao(req.body); // resolvida AGORA e pausada → reativa a IA
+  // resolvida+pausada que NÃO reativou (a pausa é de agora, ou o aviso veio sem changed_attributes): fica no log para provar o formato real do aviso
+  if (!reativa && req.body?.status === 'resolved' && Array.isArray(req.body?.labels) && req.body.labels.includes(ETIQUETA_PAUSA)) {
+    logger.info({ conversa: req.body?.id, evento: req.body?.event, changed_attributes: req.body?.changed_attributes ?? null }, 'chatwoot-pausa: aviso de conversa resolvida e pausada que não é a resolução — a pausa fica');
+  }
   const atend = eventoDeAtendimento(req.body, undefined, { recolherSempre: estadoDoReceptor(conta)?.portas.atendimentoAtivo === false }); // etiqueta `sofia-atendendo` numa conversa em que a Sofia já saiu → tira
   const etq = eventoDeEtiqueta(req.body); // botão "Perdido: <motivo>" → etiqueta → etapa + motivo no cartão
   if (resol?.acao || reativa || atend || etq) {

@@ -45,7 +45,7 @@ export function confereCartaoNoKommo(
 const SEGUE_SEM_FRANQUIA = /^(unidade sem franquia conectada|telefone ilegível|índice de telefones)/;
 
 /**
- * Puro: o sinal da franquia cala a Sofia na unidade cortada? Devolve o motivo (vai para a nota e o Registro) ou null (a Sofia segue).
+ * Puro: o sinal da franquia cala a Sofia? `estrito` (padrão) = unidade cortada; `false` = unidade que ainda tem Kommo (só sinal forte). Devolve o motivo (vai para a nota e o Registro) ou null (a Sofia segue).
  *  - paciente com tratamento ativo, sessão futura ou AVALIAÇÃO/RETORNO recente (atendido em 60 dias; sem baixa em 7) → cala: na Kommo o cartão dele estaria em COMPARECEU/
  *    NEGOCIAÇÃO e a Sofia não falava (corte de Timbó, 25/11: a Sofia tratou como lead quem avaliou no mesmo dia);
  *  - lead, não achado, paciente sem tratamento e sem sessão → segue;
