@@ -72,6 +72,18 @@ for (const singlePromptMode of [false, true]) {
   });
 }
 
+test('o que a unidade configura (modelos de resposta, aprendizados) fica no prefixo estável, antes do corte', () => {
+  const modelos = [{ name: 'Preço', triggerKeywords: ['quanto'], response: 'A consulta custa R$ 350.' }] as unknown as ComposeInput['templates'];
+  const { estavel, resto } = composeSystemPromptEmPartes({
+    unit: unidade(), agentConfigPrompt: BASE, templates: modelos, knowledge: conhecimento('onde fica?', 'Rua das Flores, 10'),
+  });
+  assert.match(estavel, /respostas_prontas/);
+  assert.match(estavel, /A consulta custa R\$ 350/);
+  assert.match(estavel, /<rede_doutor_hernia>/);
+  assert.match(resto, /onde fica/);
+  assert.doesNotMatch(resto, /respostas_prontas/);
+});
+
 test('sem nada volátil, o prompt inteiro é estável e o resto fica vazio', () => {
   const { estavel, resto } = composeSystemPromptEmPartes({ unit: unidade(), agentConfigPrompt: BASE });
   assert.equal(resto, '');

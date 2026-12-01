@@ -422,7 +422,8 @@ como uma conversa real e use as tools normalmente quando fizer sentido — elas
 não vão alterar o CRM, mas suas chamadas serão mostradas como decisões pro
 operador revisar.`;
   // O texto é o de sempre (`prompt\n\npreâmbulo`); só ganhou a marca do cache da Anthropic no fim da parte que não muda entre
-  // conversas. O que muda por conversa (base de conhecimento da fala, o preâmbulo com o telefone) vem depois dela.
+  // conversas. O que muda por conversa (base de conhecimento da fala, o preâmbulo com o telefone) vem depois dela. Prompt de teste
+  // (digitado na hora, ninguém o reaproveita) fica no cache curto: a gravação de 1 h custa o dobro.
   const restoDoSistema = `\n\n${[partesDoPrompt.resto, opts.preambulo ?? sandboxPreamble].filter(Boolean).join('\n\n')}`;
   const fullSystem = `${partesDoPrompt.estavel}${restoDoSistema}`;
 
@@ -464,7 +465,7 @@ operador revisar.`;
     baseModel as unknown as { bindTools: (t: unknown[]) => unknown }
   ).bindTools(tools) as unknown as Parameters<typeof invokeChatModel>[0]['model'];
 
-  const history: BaseMessage[] = [sistemaComCache(unit, { estavel: partesDoPrompt.estavel, resto: restoDoSistema }, { ttl: '1h' })];
+  const history: BaseMessage[] = [sistemaComCache(unit, { estavel: partesDoPrompt.estavel, resto: restoDoSistema }, { ttl: promptDeTeste ? '5m' : '1h' })];
   for (const m of messages) {
     if (m.role === 'user') history.push(new HumanMessage(m.content));
     else history.push(new AIMessage(m.content));
