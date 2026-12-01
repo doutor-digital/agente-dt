@@ -20,7 +20,7 @@ function espioes(telegramOk = true, zapOk = true) {
       },
       enviarZap: async (a: DestinoZap & { texto: string }) => {
         zap.push(a);
-        return zapOk;
+        return zapOk ? ('ok' as const) : ('recusado' as const);
       },
     }),
   };
@@ -41,8 +41,42 @@ test('JOAOOF_WHATSAPP_NUMERO tem prioridade sobre o ALERTA_WHATSAPP_NUMERO', asy
   assert.equal(s.zap[0].numero, '5500000000002');
 });
 
-test('nunca grupo: número com @ não vira destino', () => {
-  assert.equal(destinoZapDoJoao(env({ ...BASE, JOAOOF_WHATSAPP_NUMERO: '120363000000000000@g.us' })), null);
+test('nunca grupo: JID, id de grupo só com dígitos (18) e id antigo com hífen não viram destino; o zap não é chamado e há warn', async () => {
+  for (const n of ['120363000000000000@g.us', '5500000000001@s.whatsapp.net', '120363000000000000', '5511999999999-1600000000', '1203630000000000']) {
+    assert.equal(destinoZapDoJoao(env({ ...BASE, JOAOOF_WHATSAPP_NUMERO: n })), null, n);
+    const s = espioes();
+    assert.equal(await enviarPelosCanais('aviso', s.deps({ ...BASE, JOAOOF_WHATSAPP_NUMERO: n })), true, 'o Telegram segue');
+    assert.equal(s.zap.length, 0, `zap chamado com ${n}`);
+  }
+});
+
+test('telefone com DDI de 12 e 13 dígitos (e 10, 15) passa', () => {
+  for (const n of ['550000000001', '5500000000001', '5500000001', '550000000000001']) {
+    assert.equal(destinoZapDoJoao(env({ ...BASE, JOAOOF_WHATSAPP_NUMERO: n }))?.numero, n, n);
+  }
+  assert.equal(destinoZapDoJoao(env({ ...BASE, JOAOOF_WHATSAPP_NUMERO: '5500000000000001' })), null, '16 dígitos');
+});
+
+test('zap `incerto` (conectou e ficou sem resposta) conta como entregue e não reenvia', async () => {
+  const chamadas: string[] = [];
+  const ok = await enviarPelosCanais('aviso', {
+    env: env(BASE),
+    telegram: async () => false,
+    enviarZap: async (a) => (chamadas.push(a.texto), 'incerto' as const),
+  });
+  assert.equal(ok, true);
+  assert.deepEqual(chamadas, ['aviso']);
+});
+
+test('texto que pede resposta ganha «(responda no Telegram)» SÓ na cópia do zap', async () => {
+  const s = espioes();
+  const t = 'Pendências\nResponda do seu jeito: "feito", "passa pra Lia"…';
+  await enviarPelosCanais(t, s.deps(BASE));
+  assert.equal(s.tg[0], t);
+  assert.equal(s.zap.at(-1)?.texto.endsWith('(responda no Telegram)'), true);
+  const s2 = espioes();
+  await enviarPelosCanais('Sem pergunta', s2.deps(BASE));
+  assert.equal(s2.zap[0].texto, 'Sem pergunta');
 });
 
 test('texto > 1500 vira partes <= 1500 (UTF-16, como a Evolution conta), em ordem, sem partir emoji', async () => {
@@ -85,8 +119,8 @@ test('texto curto, vazio e só espaço', () => {
   assert.deepEqual(dividirParaZap('   \n '), []);
 });
 
-test('o número do João é normalizado (+, espaço, hífen saem) e lixo não vira destino', () => {
-  assert.equal(destinoZapDoJoao(env({ ...BASE, JOAOOF_WHATSAPP_NUMERO: '+55 (00) 90000-0001' }))?.numero, '5500900000001');
+test('o número do João é normalizado (+, espaço e parênteses saem) e lixo não vira destino', () => {
+  assert.equal(destinoZapDoJoao(env({ ...BASE, JOAOOF_WHATSAPP_NUMERO: '+55 (00) 900000001' }))?.numero, '5500900000001');
   assert.equal(destinoZapDoJoao(env({ ...BASE, JOAOOF_WHATSAPP_NUMERO: '123' })), null);
 });
 
@@ -95,7 +129,7 @@ test('zap entrega só parte do texto longo e o Telegram falha: conta como entreg
   const ok = await enviarPelosCanais('linha longa\n'.repeat(300), {
     env: env(BASE),
     telegram: async () => false,
-    enviarZap: async () => ++n === 1,
+    enviarZap: async () => (++n === 1 ? 'ok' : 'recusado'),
   });
   assert.ok(n > 1);
   assert.equal(ok, true);
