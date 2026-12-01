@@ -151,7 +151,7 @@ const PALAVRA_NO_TITULO = /\b(presencial|remot[oa]|on-?line|virtual)\b/i;
  * (depois de tirar o médico); qualquer outra menção a modalidade no título é dúvida e recusa.
  */
 export function lerTitulo(titulo: string | null | undefined): TituloLido | null {
-  const m = /^\s*atendimento\b\s*[-–—:]?\s*(.*)$/i.exec(titulo ?? '');
+  const m = /^\s*atendimento\b\s*[-–—:]?\s*(.*)$/i.exec(limparTextoColado(titulo ?? ''));
   if (!m) return null;
   let resto = m[1] ?? '';
   let doutor: string | null = null;
@@ -202,11 +202,22 @@ export function celularDe(texto: string): string | null {
   return telefoneWhatsapp(d);
 }
 
+/**
+ * Texto colado do WhatsApp/celular traz marcas invisíveis de direção (U+202A…U+202E, U+2066…U+2069, U+200E/U+200F), espaço
+ * sem quebra e hífen "não separável" (U+2011) — "‪+55 63 99118‑0930‬" (Tramitação 1667, 01/12). Vira texto comum antes de ler.
+ */
+export function limparTextoColado(s: string): string {
+  return s
+    .replace(/[​-‏‪-‮⁠-⁩﻿]/g, '')
+    .replace(/[‐-―−﹘﹣－]/g, '-')
+    .replace(/[  -   　]/g, ' ');
+}
+
 export function lerTelefone(descricao: string | null | undefined): { telefone: string | null; recusa: MotivoDeRecusa | null } {
   const validos = new Set<string>();
   let invalidos = 0;
   let deTerceiro = 0;
-  for (const linha of (descricao ?? '').split(/\r?\n/)) {
+  for (const linha of limparTextoColado(descricao ?? '').split(/\r?\n/)) {
     if (FORMATO_DE_CPF.test(linha)) continue; // CPF solto numa linha não é telefone
     // número de celular na mesma linha de "esposa", "filho", "recado"…: é de outra pessoa, nunca do cliente
     if (DE_TERCEIRO.test(SEM_ACENTO(semSobrenomeDeParentesco(linha)).toLowerCase()) && (linha.match(NUMERO) ?? []).some((n) => celularDe(n))) {
@@ -241,7 +252,7 @@ const DUVIDA = /\?|\b(confirmar|verificar|ver se|talvez|ou|se|caso|ainda|nao sei
 export function lerModalidade(descricao: string | null | undefined): { modalidade: Modalidade | null; recusa: MotivoDeRecusa | null } {
   const achadas = new Set<Modalidade>();
   let mencionou = false;
-  for (const bruta of (descricao ?? '').split(/\r?\n/)) {
+  for (const bruta of limparTextoColado(descricao ?? '').split(/\r?\n/)) {
     const linha = SEM_ACENTO(bruta).toLowerCase().trim();
     if (!linha) continue;
     if (PALAVRA_DE_MODALIDADE.test(linha)) mencionou = true;
