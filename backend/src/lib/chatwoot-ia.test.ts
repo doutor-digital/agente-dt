@@ -811,6 +811,8 @@ test('aviso de agendamento em SECO: só o banco (uma linha em chatwoot_regua_dis
   assert.ok(String(r?.texto).startsWith('🧪 [SECO]'));
   assert.equal(await registrarAvisoEmSeco({ slug: 'unidade-sem-caixa', conversa: 1, data: '2026-11-17', hora: '09:00' }, 'x', async (d) => void linhas.push(d)), null);
   assert.equal(linhas.length, 1);
-  // já registrado (P2002): não explode
-  await registrarAvisoEmSeco({ slug: 'doutor-hernia-parauapebas', conversa: 12, data: '2026-11-17', hora: '09:00' }, 'x', async () => { throw Object.assign(new Error('dup'), { code: 'P2002' }); });
+  // já registrado (P2002): não explode e a linha existe
+  assert.ok(await registrarAvisoEmSeco({ slug: 'doutor-hernia-parauapebas', conversa: 12, data: '2026-11-17', hora: '09:00' }, 'x', async () => { throw Object.assign(new Error('dup'), { code: 'P2002' }); }));
+  // a gravação FALHOU de verdade: não devolve a linha como se tivesse gravado
+  assert.equal(await registrarAvisoEmSeco({ slug: 'doutor-hernia-parauapebas', conversa: 12, data: '2026-11-18', hora: '09:00' }, 'x', async () => { throw new Error('banco fora'); }), null);
 });

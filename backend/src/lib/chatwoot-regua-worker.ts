@@ -73,6 +73,7 @@ import {
 } from './chatwoot-regua.js';
 import { configDaUnidade, nomeDoModeloNaMeta } from './chatwoot-unidades.js';
 import { ultimoPedidoDeSaidaDoContato } from './disparo/chatwoot/mensagens.js';
+import { classificarMensagem } from './crm-demora/regras.js';
 import { atributosParaGravar, etapasDaCaixa, etapasDoContexto } from './chatwoot-etapas.js';
 import { textosDoSlug } from './chatwoot-modelos.js';
 import { modoDaDemora, numeroDaGerenteNoBanco } from './crm-demora/gerente.js';
@@ -169,7 +170,7 @@ export interface DepsDoCiclo {
   avisarGerente?: (texto: string, chave: string) => Promise<unknown>;
   /**
    * O estado de uma automação NOVA (rotinas e alertas da Kommo trazidos para o CRM, `AUTOMACAO_DA_REGRA`): desligada = a regra não roda; no papel =
-   * só a nota «faria»; ligada = faz (a régua também precisa estar ligada). Sem ela, valem como a régua (o comportamento de antes dos robôs novos).
+   * só o REGISTRO da medição em `chatwoot_regua_disparo` (nenhuma nota na conversa); ligada = faz (a régua também precisa estar ligada). Sem ela, valem como a régua (o comportamento de antes dos robôs novos).
    */
   estadoDaRotina?: (slug: string, automacao: string) => Estado;
   /** o que o banco sabe das conversas (falas da Sofia, o que ela fez): só consultado se um alerta que precisa disso não está desligado */
@@ -371,16 +372,42 @@ async function lerUltimaDoPaciente(ctx: ContextoChatwoot, conversationId: number
   return null;
 }
 
-/** A EQUIPE HUMANA falou por último quando? Mensagem pública de saída de uma pessoa (usuário), sem a marca da régua nem a de espera; as mesmas páginas do paciente. */
+/** O usuário do conector (régua, tarefas, disparo, Sofia sem robô) desta conta: o dono do token. Cache por conta; falha NÃO fica guardada. */
+const conectoresPorConta = new Map<string, number>();
+async function idDoConector(ctx: ContextoChatwoot): Promise<number> {
+  const conta = ctx.conta;
+  if (!conta) throw new Error('sem conta do Chatwoot');
+  const k = `${conta.url}|${conta.conta}`;
+  const guardado = conectoresPorConta.get(k);
+  if (guardado) return guardado;
+  const r = await ctx.fetch(`${conta.url}/api/v1/profile`, { headers: { api_access_token: conta.token, Accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
+  const id = r.ok ? Number(((await r.json().catch(() => null)) as { id?: unknown } | null)?.id) : NaN;
+  if (!Number.isInteger(id) || id <= 0) throw new Error('não li o usuário do conector');
+  conectoresPorConta.set(k, id);
+  return id;
+}
+
+/**
+ * Esta mensagem é fala HUMANA da equipe? A MESMA classificação do CRM-demora (`classificarMensagem`): usuário do CRM e o eco do celular da unidade (sem remetente,
+ * `external_echo`) são gente; os robôs do usuário conector (`dd_sofia`, modelo de tarefa/disparo/régua, a mensagem de espera) e o robô da Sofia NÃO são. A marca
+ * `content_attributes.regua` (a régua do próprio #342) também é robô, mesmo que o conector não esteja na lista.
+ */
+export function ehFalaHumanaDaEquipe(m: unknown, robos: ReadonlySet<number>): boolean {
+  const cru = m as { content_attributes?: { regua?: unknown } } | null;
+  if (cru?.content_attributes?.regua === true) return false;
+  return classificarMensagem(m, robos)?.papel === 'humano';
+}
+
+/** A EQUIPE HUMANA falou por último quando? Ver `ehFalaHumanaDaEquipe`; as mesmas páginas do paciente. Lança se não deu para ler. */
 async function lerUltimaDaEquipe(ctx: ContextoChatwoot, conversationId: number, baixa: boolean): Promise<Date | null> {
+  const robos = new Set<number>([await idDoConector(ctx)]);
   let antes: number | undefined;
   for (let i = 0; i < PAGINAS_PARA_ACHAR_O_PACIENTE; i++) {
     const r = (await chamar(ctx, 'GET', `conversations/${conversationId}/messages`, { query: antes ? { before: String(antes) } : {}, baixa, origem: baixa ? 'regua-mensagens' : 'tarefas-mensagens' })) as { payload?: unknown[] } | null;
     const lista = Array.isArray(r?.payload) ? (r.payload as Array<{ id?: number }>) : [];
     if (lista.length === 0) return null;
     for (let j = lista.length - 1; j >= 0; j--) {
-      const m = resumoDaMensagem(lista[j]);
-      if (m && m.saida && !m.privada && m.autorTipo === 'user' && !m.daRegua) return m.criadaEm;
+      if (ehFalaHumanaDaEquipe(lista[j], robos)) return new Date(Number((lista[j] as { created_at?: number }).created_at) * 1000);
     }
     const primeiro = Number(lista[0]?.id);
     if (!Number.isInteger(primeiro) || primeiro <= 0) return null;
@@ -756,11 +783,14 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       // quando o PACIENTE escreveu por último (âncora do ex-lead; «ele respondeu» encerra as escadas): só para quem pode cair numa rotina que fala com ele.
       // Se a leitura falhar, as rotinas desta conversa esperam o próximo ciclo (nunca contar a partir de um chute).
       let sabeOPaciente = true;
-      const podeCairEmRotina = precisa('chatwoot-rotina-esquecidos', 'chatwoot-rotina-exlead') && (['Perdido', 'Pós-consulta'].includes(String(c.attrs.etapa ?? '')) || c.attrs.situacao_consulta === 'Não compareceu' || !!c.attrs.retomar_em);
-      if (podeCairEmRotina) {
+      // o histórico só é lido de quem pode cair numa escada: ex-lead (Perdido/«Retomar em») precisa do paciente; esquecidos (Pós-consulta/Não compareceu) do paciente e da equipe
+      const etapaDela = String(c.attrs.etapa ?? '');
+      const paraEsquecidos = precisa('chatwoot-rotina-esquecidos') && (etapaDela === 'Pós-consulta' || c.attrs.situacao_consulta === 'Não compareceu');
+      const paraExLead = precisa('chatwoot-rotina-exlead') && (etapaDela === 'Perdido' || !!c.attrs.retomar_em);
+      if (paraEsquecidos || paraExLead) {
         try {
           c.pacienteEscreveuEm = await ultimaDoPaciente(c);
-          if (chat.ultimaDaEquipe) c.equipeFalouEm = await chat.ultimaDaEquipe(c.id, atividades.get(c.id));
+          if (paraEsquecidos && chat.ultimaDaEquipe) c.equipeFalouEm = await chat.ultimaDaEquipe(c.id, atividades.get(c.id));
         } catch (err) {
           sabeOPaciente = false;
           logger.warn({ err: String(err), caixa, conversa: c.id }, `${ID_REGUA}: não consegui ler quando o paciente escreveu por último — as rotinas desta conversa esperam o próximo ciclo`);

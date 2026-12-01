@@ -1362,3 +1362,16 @@ test('a linha de SECO da rotina de reativação (só registro) não segura a SDR
   assert.ok(regras(decidirRegua(c, { vistos: vistos(v), feitos, mandados: new Set() }, quando, U)).includes('sdr-reativacao'), 'só registro: a SDR sai');
   assert.ok(!regras(decidirRegua(c, { vistos: vistos(v), feitos, mandados: feitos }, quando, U)).includes('sdr-reativacao'), 'a rotina mandou de verdade: a SDR espera');
 });
+
+test('o eco do celular da unidade (sem remetente, external_echo) é fala da EQUIPE: encerra a escada de esquecidos mesmo sem a leitura do histórico', () => {
+  const eco = resumoDaMensagem({ message_type: 1, private: false, created_at: 1_790_000_000, content: 'Oi, tudo bem?', content_attributes: { external_echo: true } });
+  assert.equal(eco?.eco, true);
+  assert.equal(eco?.autorTipo, null);
+  assert.equal(resumoDaMensagem({ message_type: 1, private: false, created_at: 1_790_000_000, content: 'oi', sender: { id: 7, type: 'User' } })?.eco, undefined);
+  // a recepção respondeu pelo celular depois da entrada na etapa: o neg-2 não sai
+  const entrou = { etapa: visto('Pós-consulta', '2026-11-02T12:00:00Z') };
+  const comEco = conv({ attrs: { etapa: 'Pós-consulta' }, ultima: { ...pub('2026-11-04T15:00:00Z', true), autorId: null, autorTipo: null, eco: true } });
+  assert.deepEqual(varrerRotina(comEco, '2026-11-02T12:10:00Z', '2026-11-12T12:00:00Z', entrou).filter((x) => x.regra.startsWith('esquecido')), []);
+  // com a leitura do histórico: eco humano antes de a régua falar depois
+  assert.deepEqual(varrerRotina({ ...conv({ attrs: { etapa: 'Pós-consulta' } }), equipeFalouEm: Z('2026-11-04T15:00:00Z') }, '2026-11-02T12:10:00Z', '2026-11-12T12:00:00Z', entrou).filter((x) => x.regra.startsWith('esquecido')), []);
+});

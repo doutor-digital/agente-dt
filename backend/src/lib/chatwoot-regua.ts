@@ -176,6 +176,8 @@ export interface MensagemResumo {
   criadaEm: Date;
   /** mensagem MANDADA PELA RÉGUA (marca `content_attributes.regua`): não conta como «a equipe respondeu» */
   daRegua?: boolean;
+  /** o eco do celular da unidade (a equipe respondeu pelo aparelho): o Chatwoot o entrega SEM remetente e com `content_attributes.external_echo` — é gente da equipe */
+  eco?: boolean;
   /** o texto (até 300 caracteres), quando a listagem o traz: o alerta de «sem resposta» não chama agradecimento de pergunta */
   texto?: string;
 }
@@ -683,7 +685,7 @@ export interface Candidato {
 
 /**
  * Qual automação do catálogo (`automacoes.ts`) governa cada regra nova. A régua toda roda sob «chatwoot-regua»; estas regras têm o estado
- * PRÓPRIO (nascem «só no papel»): desligada = não faz nada, no papel = só a nota «faria», ligada = faz (se a régua também estiver ligada).
+ * PRÓPRIO (nascem «só no papel»): desligada = não faz nada, no papel = só o REGISTRO da medição (nenhuma nota na conversa), ligada = faz (se a régua também estiver ligada).
  */
 export const AUTOMACAO_DA_REGRA: Readonly<Record<string, string>> = {
   'esquecido-nc-1': 'chatwoot-rotina-esquecidos',
@@ -1003,7 +1005,7 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
   // quando o paciente escreveu por último: o histórico lido pelo worker (a régua não conta); sem ele, a última pública da listagem se for dele
   const pacienteEm: Date | null = c.pacienteEscreveuEm !== undefined ? c.pacienteEscreveuEm : (doPaciente?.criadaEm ?? null);
   // a EQUIPE humana (não a própria régua) falou por último: o histórico lido pelo worker; sem ele, a última pública da listagem se for de uma pessoa
-  const equipeUlt = publicaUlt?.saida && publicaUlt.autorTipo === 'user' && !publicaUlt.daRegua ? publicaUlt : null;
+  const equipeUlt = publicaUlt?.saida && ((publicaUlt.autorTipo === 'user' && !publicaUlt.daRegua) || publicaUlt.eco) ? publicaUlt : null;
   const equipeEm: Date | null = c.equipeFalouEm !== undefined ? c.equipeFalouEm : (equipeUlt?.criadaEm ?? null);
   // o paciente pediu SAIR na última mensagem; o histórico inteiro (todas as conversas do contato) é conferido pelo worker antes de mandar
   const pediuSair = !!doPaciente && pediuParaSair(doPaciente.texto);
@@ -1372,6 +1374,7 @@ export function resumoDaMensagem(m: any): MensagemResumo | null {
     autorTipo: typeof m?.sender?.type === 'string' ? m.sender.type.toLowerCase() : null,
     criadaEm: new Date(Number(m.created_at) * 1000 || 0),
     ...(m?.content_attributes?.regua === true ? { daRegua: true } : {}),
+    ...(!m?.sender && (m?.content_attributes?.external_echo === true || m?.content_attributes?.external_echo === 'true') ? { eco: true } : {}),
     ...(typeof m.content === 'string' && m.content.trim() ? { texto: m.content.trim().slice(0, 300) } : {}),
   };
 }

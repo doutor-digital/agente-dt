@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { automacaoPorId, verificarCatalogo } from './automacoes.js';
 import { AUTOMACAO_DA_REGRA, CAIXAS_REGUA } from './chatwoot-regua.js';
 import { chaveDoTelefone, mesmoTelefone } from './chatwoot-lida.js';
-import { cicloDaCaixa, finalDoTelefone, paramsDoTemplate, SUFIXO_SEM_TEMPLATE, type EnvioTemplate, numeroDaGerente, avisoDaGerenteDoBanco, MAX_ETIQUETAS_POR_CICLO, MAX_MENSAGENS_POR_CICLO, quemFalaPorTelefone, type Armazem, type Chat, type DepsDoCiclo, type LinhaVista } from './chatwoot-regua-worker.js';
+import { ehFalaHumanaDaEquipe, cicloDaCaixa, finalDoTelefone, paramsDoTemplate, SUFIXO_SEM_TEMPLATE, type EnvioTemplate, numeroDaGerente, avisoDaGerenteDoBanco, MAX_ETIQUETAS_POR_CICLO, MAX_MENSAGENS_POR_CICLO, quemFalaPorTelefone, type Armazem, type Chat, type DepsDoCiclo, type LinhaVista } from './chatwoot-regua-worker.js';
 import type { DadosDaUnidade, MensagemResumo, Mudanca } from './chatwoot-regua.js';
 
 const U: DadosDaUnidade = { nome: 'Doutor Hérnia Parauapebas', pixKey: 'pix@parau.com', valorAntecipado: 250 };
@@ -1061,6 +1061,27 @@ test('SAIR: quem pediu (em qualquer conversa, qualquer data) não recebe rotina;
   // leu e ninguém pediu: sai
   await cicloDeAniversario(f, c, 3, 'ligado', { pediuSair: async () => null });
   assert.equal(c.mensagens.filter((m) => !m.privada).length, 1);
+});
+
+test('fala HUMANA da equipe: o eco do celular da unidade e o usuário do CRM contam; os robôs do usuário conector (Sofia, modelo, espera, régua) e o robô da Sofia NÃO', () => {
+  const CONECTOR = 2;
+  const robos = new Set([CONECTOR]);
+  const base = { message_type: 1, private: false, created_at: 1_790_000_000, content: 'oi' };
+  // gente
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, content_attributes: { external_echo: true } }, robos), true, 'eco do celular: sem remetente, só external_echo');
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, content_attributes: { external_echo: 'true' } }, robos), true);
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, sender: { id: 7, type: 'User' } }, robos), true, 'atendente do CRM');
+  // robôs: não encerram a escada
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, sender: { id: CONECTOR, type: 'User' }, content_attributes: { dd_sofia: true } }, robos), false, 'Sofia pelo conector');
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, sender: { id: CONECTOR, type: 'User' }, additional_attributes: { template_params: { name: 'parau_x' } } }, robos), false, 'modelo de tarefa/disparo');
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, sender: { id: CONECTOR, type: 'User' } }, robos), false, 'o conector sem marca é robô');
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, sender: { id: CONECTOR, type: 'User' }, content_attributes: { regua: true } }, new Set()), false, 'a marca da régua vale mesmo sem o conector na lista');
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, sender: { id: CONECTOR, type: 'User' }, content_attributes: { demora_espera: true } }, robos), false, 'a mensagem de espera');
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, sender: { id: 99, type: 'AgentBot' } }, robos), false, 'robô da Sofia');
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, message_type: 3 }, robos), false, 'template');
+  // nota privada e mensagem do paciente não são fala da equipe
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, private: true, sender: { id: 7, type: 'User' } }, robos), false);
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, message_type: 0, sender: { id: 5, type: 'Contact' } }, robos), false);
 });
 
 test('SAIR é conferido DEPOIS do teto: o que o teto segura não gasta leitura do Chatwoot', async () => {
