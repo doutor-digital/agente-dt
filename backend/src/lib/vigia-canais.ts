@@ -254,7 +254,7 @@ export function avaliarSilencio(s: Pick<SerieDoCanal, 'porHora' | 'primeira' | '
 // ---------------------------------------------------------------------------------------------------------------
 // Problemas (os 3 vigias falam a mesma língua)
 // ---------------------------------------------------------------------------------------------------------------
-export type TipoDeProblemaDeCanal = 'silencio' | 'evolution' | 'meta-token' | 'meta-status' | 'meta-qualidade' | 'meta-teto';
+export type TipoDeProblemaDeCanal = 'silencio' | 'evolution' | 'meta-token' | 'meta-permissao' | 'meta-status' | 'meta-qualidade' | 'meta-teto';
 
 export interface ProblemaDeCanal {
   chave: string;
@@ -322,22 +322,31 @@ export interface InstanciaEvolution {
 }
 
 /**
- * `foraDesde` = a 1ª leitura do vigia em que a instância apareceu fora do "open" (e não voltou desde então). O tempo fora vem DAÍ, não do
- * `updatedAt` da Evolution (um laço de reconexão atualiza o registro a cada tentativa e zeraria a contagem) nem do `disconnectionAt`
- * (que fica velho depois que a instância volta, e um reinício da Evolution deixa tudo em "connecting" por alguns minutos).
+ * `foraDesde` = a 1ª leitura do vigia em que a instância apareceu fora do "open" (e não voltou desde então); `viuOpenEm` = a última vez que
+ * o vigia a viu "open". O tempo fora vem DAÍ, não do `updatedAt` da Evolution (um laço de reconexão atualiza o registro a cada tentativa e
+ * zeraria a contagem). O `disconnectionAt` da Evolution só vale se for DEPOIS da última vez que o vigia a viu bem: ele só é gravado em queda
+ * 401 e fica velho (alertas2: 13/10, com `updatedAt` em 12/11) — uma instância que cai de rede hoje não pode virar "fora há 49 dias".
  */
-export function problemaDeEvolution(i: InstanciaEvolution, agora: Date, instanciaDoAviso: string | null, foraDesde: Date | null = null): ProblemaDeCanal {
+export function problemaDeEvolution(
+  i: InstanciaEvolution,
+  agora: Date,
+  instanciaDoAviso: string | null,
+  foraDesde: Date | null = null,
+  viuOpenEm: Date | null = null,
+): ProblemaDeCanal {
   const fora = i.estado !== 'open';
   // 1 min de folga: o vigia passa de 10 em 10 min e a 2ª leitura cai com alguns segundos a menos que os 10 min cheios
   const passou = fora && foraDesde !== null && agora.getTime() - foraDesde.getTime() >= LIMIARES_CANAIS.evolutionForaMs - 60_000;
+  const quedaRegistrada =
+    i.caiuEm && viuOpenEm && foraDesde && i.caiuEm.getTime() > viuOpenEm.getTime() && i.caiuEm.getTime() <= foraDesde.getTime() ? i.caiuEm : null;
   return {
     chave: `evolution:${i.nome}`,
     tipo: 'evolution',
     ativo: passou,
-    // o texto conta o tempo desde a queda que a Evolution informa (quando é posterior à última vez que estava bem) ou desde que o vigia viu
-    inicioEm: i.caiuEm && foraDesde && i.caiuEm.getTime() <= foraDesde.getTime() ? i.caiuEm : (foraDesde ?? i.caiuEm ?? i.atualizadoEm ?? agora),
+    inicioEm: quedaRegistrada ?? foraDesde ?? agora,
     vistoEm: agora,
-    dados: { instancia: i.nome, estado: i.estado, codigo: i.codigo ?? '' },
+    // o código (401…) é da queda que a Evolution registrou: só vale junto com ela, senão é de uma queda antiga
+    dados: { instancia: i.nome, estado: i.estado, codigo: quedaRegistrada ? (i.codigo ?? '') : '' },
     // voltou = estar "open" numa leitura posterior (é a própria leitura de agora)
     podeFechar: () => !fora,
     daInstanciaDoAviso: instanciaDoAviso !== null && i.nome === instanciaDoAviso,
@@ -376,6 +385,9 @@ export type TetosVistos = Map<string, { teto: string; desde: Date }>;
 
 /** Token que a Meta recusou de verdade (não é falha de rede nem 5xx). */
 const tokenRecusado = (l: LeituraDaMeta) => l.http === 401 || l.codigoDoErro === 190;
+/** Token válido, mas sem permissão para ler este número (403, código 10 ou a faixa 200–299 de permissões da Graph API). */
+const permissaoRecusada = (l: LeituraDaMeta) =>
+  !tokenRecusado(l) && (l.http === 403 || l.codigoDoErro === 10 || (l.codigoDoErro !== null && l.codigoDoErro >= 200 && l.codigoDoErro <= 299));
 
 export function problemasDaMeta(l: LeituraDaMeta, agora: Date, tetos: TetosVistos): ProblemaDeCanal[] {
   const base = { vistoEm: agora, dados: { unidade: l.nome } as Record<string, string | number> };
@@ -392,7 +404,16 @@ export function problemasDaMeta(l: LeituraDaMeta, agora: Date, tetos: TetosVisto
     // voltou = a Meta aceitou o token numa leitura boa
     podeFechar: () => l.ok,
   });
-  // Falha de rede ou 5xx da Meta não diz nada sobre o número: sem leitura boa, só o alerta do token (se for o caso) é decidido.
+  saida.push({
+    ...base,
+    chave: `meta:${l.unidade}:permissao`,
+    tipo: 'meta-permissao',
+    ativo: permissaoRecusada(l),
+    inicioEm: agora,
+    dados: { unidade: l.nome, http: l.http, codigo: l.codigoDoErro ?? '' },
+    podeFechar: () => l.ok,
+  });
+  // Falha de rede ou 5xx da Meta não diz nada sobre o número: sem leitura boa, só os alertas de token e permissão são decididos.
   if (!l.ok) return saida;
 
   const status = String(l.status ?? '').toUpperCase();
@@ -523,6 +544,11 @@ export function montarTextoDeCanal(p: ProblemaDeCanal, tipo: 'novo' | 'lembrete'
     if (tipo === 'voltou') return `✅ ${unidade} (API oficial): a Meta aceitou o token de novo (ficou ${dur} recusado).`;
     if (tipo === 'lembrete') return `🔴 ${unidade} (API oficial): token ainda recusado pela Meta há ${dur}.`;
     return `🔴 ${unidade} (API oficial): a Meta recusou o token de acesso (HTTP ${dado(p, 'http')}, código ${dado(p, 'codigo') || '—'}). Sem ele a unidade não envia nem lê o número. Gerar outro token (usuário do sistema) e gravar na unidade.`;
+  }
+  if (p.tipo === 'meta-permissao') {
+    if (tipo === 'voltou') return `✅ ${unidade} (API oficial): a Meta voltou a dar a permissão de leitura do número (ficou ${dur} recusada).`;
+    if (tipo === 'lembrete') return `🔴 ${unidade} (API oficial): a Meta ainda recusa a permissão há ${dur}.`;
+    return `🔴 ${unidade} (API oficial): a Meta recusou a permissão (HTTP ${dado(p, 'http')}, código ${dado(p, 'codigo') || '—'}). O token existe, mas não pode ler este número: conferir as permissões do usuário do sistema no Gerenciador de Negócios.`;
   }
   if (p.tipo === 'meta-status') {
     if (tipo === 'voltou') return `✅ ${unidade} (API oficial): o número voltou a CONNECTED (ficou ${dur} fora).`;

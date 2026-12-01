@@ -54,6 +54,15 @@ export function partesLigadas(env: NodeJS.ProcessEnv = process.env): Set<Parte> 
   return new Set(lista.length ? todas.filter((p) => lista.includes(p)) : todas);
 }
 
+/** Nomes em VIGIA_CANAIS_PARTES que não existem (para o log dizer qual é, em vez de parecer que o vigia foi desligado). */
+export function partesInvalidas(env: NodeJS.ProcessEnv = process.env): string[] {
+  const validas = ['silencio', 'evolution', 'meta'];
+  return String(env.VIGIA_CANAIS_PARTES ?? '')
+    .split(',')
+    .map((x) => x.trim().toLowerCase())
+    .filter((x) => x && !validas.includes(x));
+}
+
 /** O aviso de qualidade diário antigo (`qualidade-numero-worker`) cala quando esta parte lê o mesmo número: um problema, um aviso. */
 export const vigiaDaMetaLigado = (env: NodeJS.ProcessEnv = process.env): boolean => partesLigadas(env).has('meta');
 
@@ -68,6 +77,8 @@ export interface ConfigEvolution {
   instancia: string;
   /** JID do grupo (…@g.us); vazio = sem grupo, só Telegram */
   grupo: string | null;
+  /** nome esperado do grupo (VIGIA_CANAIS_GRUPO_NOME); sem ele nada vai ao grupo */
+  grupoNome: string | null;
   ignorar: Set<string>;
 }
 
@@ -81,6 +92,7 @@ export function configEvolution(env: NodeJS.ProcessEnv = process.env): ConfigEvo
     apikey,
     instancia: String(env.VIGIA_CANAIS_INSTANCIA ?? '').trim() || 'Suzanne - Relatorios',
     grupo: /@g\.us$/.test(grupo) ? grupo : null,
+    grupoNome: String(env.VIGIA_CANAIS_GRUPO_NOME ?? '').trim() || null,
     ignorar: new Set(
       String(env.VIGIA_CANAIS_EVOLUTION_IGNORAR ?? '')
         .split(',')
@@ -116,7 +128,10 @@ export function instanciasDaResposta(corpo: unknown): InstanciaEvolution[] {
 
 export async function lerInstancias(cfg: ConfigEvolution): Promise<InstanciaEvolution[]> {
   const r = await axios.get(`${cfg.url}/instance/fetchInstances`, { headers: { apikey: cfg.apikey }, timeout: 20_000 });
-  return instanciasDaResposta(r.data).filter((i) => !cfg.ignorar.has(i.nome));
+  const todas = instanciasDaResposta(r.data);
+  // Uma Evolution de verdade sempre lista alguma instância: lista vazia é leitura que falhou, não "tudo voltou" (não fecha nenhum alerta)
+  if (!todas.length) throw new Error('fetchInstances devolveu lista vazia');
+  return todas.filter((i) => !cfg.ignorar.has(i.nome));
 }
 
 export function enviarAoGrupo(
@@ -136,6 +151,54 @@ export function enviarAoGrupo(
   );
 }
 
+// ---- conferência do NOME do grupo: a Suzanne está em grupos de clínica, e um JID errado não pode vazar o aviso ----
+const CACHE_NOME_OK_MS = 6 * 60 * 60_000;
+const CACHE_NOME_DIVERGE_MS = 60 * 60_000;
+let nomeDoGrupo: { jid: string; confere: boolean; ate: number } | null = null;
+
+export const normalizarNome = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** Lê o assunto (nome) do grupo pela Evolution. `null` = não leu. */
+export async function lerNomeDoGrupo(cfg: ConfigEvolution & { grupo: string }): Promise<string | null> {
+  try {
+    const r = await axios.get(`${cfg.url}/group/findGroupInfos/${encodeURIComponent(cfg.instancia)}`, {
+      params: { groupJid: cfg.grupo },
+      headers: { apikey: cfg.apikey },
+      timeout: 15_000,
+    });
+    const d = r.data as { id?: string; subject?: string } | null;
+    return d && d.id === cfg.grupo && typeof d.subject === 'string' ? d.subject : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * O grupo só recebe se o NOME dele for o esperado (`VIGIA_CANAIS_GRUPO_NOME`). Sem o nome configurado, não leu ou não bate: não manda ao grupo
+ * (vai só ao Telegram) e loga. Cache de 6 h quando bate; 1 h quando diverge; quando não leu, tenta de novo no próximo aviso.
+ */
+export async function grupoConfere(cfg: ConfigEvolution & { grupo: string }, leitor: typeof lerNomeDoGrupo = lerNomeDoGrupo, agora = Date.now()): Promise<boolean> {
+  if (!cfg.grupoNome) {
+    logger.warn('vigia-canais: VIGIA_CANAIS_GRUPO_NOME não configurado — nada vai ao grupo (só Telegram)');
+    return false;
+  }
+  if (nomeDoGrupo && nomeDoGrupo.jid === cfg.grupo && nomeDoGrupo.ate > agora) return nomeDoGrupo.confere;
+  const lido = await leitor(cfg);
+  if (lido === null) {
+    logger.warn('vigia-canais: não consegui ler o nome do grupo — este aviso vai só pelo Telegram');
+    return false;
+  }
+  const confere = normalizarNome(lido) === normalizarNome(cfg.grupoNome);
+  if (!confere) logger.warn({ esperado: cfg.grupoNome, lido }, 'vigia-canais: o nome do grupo NÃO bate com o esperado — nada vai ao grupo (só Telegram)');
+  nomeDoGrupo = { jid: cfg.grupo, confere, ate: agora + (confere ? CACHE_NOME_OK_MS : CACHE_NOME_DIVERGE_MS) };
+  return confere;
+}
+
+/** Só para teste. */
+export function esquecerNomeDoGrupo(): void {
+  nomeDoGrupo = null;
+}
+
 /**
  * Grupo primeiro; Telegram do João se o grupo não estiver configurado, se o envio falhar, ou se o problema é da própria instância que
  * entrega o aviso (ela não avisa que caiu). `null` = nenhum dos dois aceitou (nada é marcado; a próxima rodada tenta de novo).
@@ -143,16 +206,29 @@ export function enviarAoGrupo(
 export async function enviarAvisoDeCanal(
   texto: string,
   opcoes: { daInstanciaDoAviso: boolean },
-  deps: { cfg?: ConfigEvolution | null; grupo?: typeof enviarAoGrupo; telegram?: (t: string) => Promise<boolean> } = {},
+  deps: {
+    cfg?: ConfigEvolution | null;
+    grupo?: typeof enviarAoGrupo;
+    telegram?: (t: string) => Promise<boolean>;
+    nomeConfere?: (cfg: ConfigEvolution & { grupo: string }) => Promise<boolean>;
+  } = {},
 ): Promise<ViaDoAviso | null> {
   const cfg = deps.cfg === undefined ? configEvolution() : deps.cfg;
   const telegram = deps.telegram ?? ((t: string) => enviarAvisoDoVigia(t));
+  let grupoIncerto = false;
   if (cfg?.grupo && !opcoes.daInstanciaDoAviso) {
-    const r = await (deps.grupo ?? enviarAoGrupo)(texto, { ...cfg, grupo: cfg.grupo });
-    if (r === 'ok') return 'grupo';
-    logger.warn({ resultado: r }, 'vigia-canais: o grupo não aceitou o aviso — vai pelo Telegram do João');
+    const confere = await (deps.nomeConfere ?? grupoConfere)({ ...cfg, grupo: cfg.grupo });
+    if (confere) {
+      const r = await (deps.grupo ?? enviarAoGrupo)(texto, { ...cfg, grupo: cfg.grupo });
+      if (r === 'ok') return 'grupo';
+      grupoIncerto = r === 'incerto';
+      logger.warn({ resultado: r }, 'vigia-canais: o grupo não aceitou o aviso — vai pelo Telegram do João');
+    }
   }
-  return (await telegram(texto)) ? 'telegram' : null;
+  if (await telegram(texto)) return 'telegram';
+  // Grupo "incerto" (conectou e não confirmou) pode ter entregue: com o Telegram também fora, marcar como saído pelo grupo — senão o
+  // próximo tique reenvia ao grupo a cada 10 min enquanto o Telegram estiver fora.
+  return grupoIncerto ? 'grupo' : null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -164,28 +240,37 @@ export async function lerSeries(agora: Date): Promise<SerieDoCanal[]> {
   const iso = agora.toISOString();
   const dias = LIMIARES_CANAIS.historicoDias;
   const origins = [...ORIGINS_VIGIADAS];
-  const [horas, pontas] = await Promise.all([
-    prisma.$queryRaw<Array<{ unit_id: string; origin: string; hora: Date; n: number }>>`
-      WITH t AS (SELECT (${iso}::timestamptz AT TIME ZONE 'UTC') AS agora)
-      SELECT e.unit_id, e.input->'message'->'add'->0->>'origin' AS origin,
-             date_trunc('hour', e.created_at) AS hora, count(DISTINCT e.lead_id)::int AS n
-        FROM execution_traces e CROSS JOIN t
-       WHERE e.channel = 'kommo_chat' AND e.unit_id IS NOT NULL
-         AND e.input->'message'->'add'->0->>'type' = 'incoming'
-         AND e.input->'message'->'add'->0->>'origin' = ANY(${origins}::text[])
-         AND e.created_at >= t.agora - (${dias}::int * interval '1 day') AND e.created_at <= t.agora
-       GROUP BY 1, 2, 3`,
-    prisma.$queryRaw<Array<{ unit_id: string; origin: string; primeira: Date; ultima: Date; slug: string; nome: string; fuso: string | null }>>`
-      WITH t AS (SELECT (${iso}::timestamptz AT TIME ZONE 'UTC') AS agora)
-      SELECT e.unit_id, e.input->'message'->'add'->0->>'origin' AS origin,
-             min(e.created_at) AS primeira, max(e.created_at) AS ultima, u.slug, u.name AS nome, u.business_hours_timezone AS fuso
-        FROM execution_traces e CROSS JOIN t JOIN units u ON u.id = e.unit_id
-       WHERE e.channel = 'kommo_chat'
-         AND e.input->'message'->'add'->0->>'type' = 'incoming'
-         AND e.input->'message'->'add'->0->>'origin' = ANY(${origins}::text[])
-         AND e.created_at >= t.agora - (${dias}::int * interval '1 day') AND e.created_at <= t.agora
-       GROUP BY 1, 2, u.slug, u.name, u.business_hours_timezone`,
-  ]);
+  // As duas leituras numa transação só, com teto de 20 s no banco (uma consulta presa não pode segurar a conexão do resto do backend).
+  // SEM filtro de `is_active`: Mossoró está inativo no cadastro e tem tráfego real.
+  const [horas, pontas] = await prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SET LOCAL statement_timeout = 20000`;
+      const h = await tx.$queryRaw<Array<{ unit_id: string; origin: string; hora: Date; n: number }>>`
+        WITH t AS (SELECT (${iso}::timestamptz AT TIME ZONE 'UTC') AS agora)
+        SELECT e.unit_id, e.input->'message'->'add'->0->>'origin' AS origin,
+               date_trunc('hour', e.created_at) AS hora, count(DISTINCT e.lead_id)::int AS n
+          FROM execution_traces e CROSS JOIN t
+         WHERE e.channel = 'kommo_chat' AND e.unit_id IS NOT NULL
+           AND e.input->'message'->'add'->0->>'type' = 'incoming'
+           AND e.input->'message'->'add'->0->>'origin' = ANY(${origins}::text[])
+           AND e.created_at >= t.agora - (${dias}::int * interval '1 day') AND e.created_at <= t.agora
+         GROUP BY 1, 2, 3`;
+      // Unidades "-resgate" (campanha de reativação) ficam de fora: o tráfego delas vem em onda e dava aviso falso (Resgate Marabá, 27/11)
+      const p = await tx.$queryRaw<Array<{ unit_id: string; origin: string; primeira: Date; ultima: Date; slug: string; nome: string; fuso: string | null }>>`
+        WITH t AS (SELECT (${iso}::timestamptz AT TIME ZONE 'UTC') AS agora)
+        SELECT e.unit_id, e.input->'message'->'add'->0->>'origin' AS origin,
+               min(e.created_at) AS primeira, max(e.created_at) AS ultima, u.slug, u.name AS nome, u.business_hours_timezone AS fuso
+          FROM execution_traces e CROSS JOIN t JOIN units u ON u.id = e.unit_id
+         WHERE e.channel = 'kommo_chat'
+           AND u.slug NOT LIKE '%-resgate'
+           AND e.input->'message'->'add'->0->>'type' = 'incoming'
+           AND e.input->'message'->'add'->0->>'origin' = ANY(${origins}::text[])
+           AND e.created_at >= t.agora - (${dias}::int * interval '1 day') AND e.created_at <= t.agora
+         GROUP BY 1, 2, u.slug, u.name, u.business_hours_timezone`;
+      return [h, p] as const;
+    },
+    { timeout: 45_000, maxWait: 10_000 },
+  );
   const porGrupo = new Map<string, Map<number, number>>();
   for (const h of horas) {
     const k = `${h.unit_id}|${h.origin}`;
@@ -262,6 +347,8 @@ export function criarStoreDosCanais(): EstadoStore & { avisouVia: (chave: string
 const tetos: TetosVistos = new Map();
 /** instância da Evolution → 1ª leitura em que o vigia a viu fora do "open" (some quando ela volta) */
 const foraDesde = new Map<string, Date>();
+/** instância → última leitura do vigia em que ela estava "open" (só vale o `disconnectionAt` da Evolution se for DEPOIS disto) */
+const viuOpenEm = new Map<string, Date>();
 let ultimaLeituraMeta = 0;
 let rodando = false;
 
@@ -297,9 +384,11 @@ export async function varrerOsCanais(agora: Date = new Date()): Promise<void> {
           const nomes = new Set(lidas.map((i) => i.nome));
           for (const n of [...foraDesde.keys()]) if (!nomes.has(n)) foraDesde.delete(n);
           for (const i of lidas) {
-            if (i.estado === 'open') foraDesde.delete(i.nome);
-            else if (!foraDesde.has(i.nome)) foraDesde.set(i.nome, agora);
-            problemas.push(problemaDeEvolution(i, agora, cfg.instancia, foraDesde.get(i.nome) ?? null));
+            if (i.estado === 'open') {
+              foraDesde.delete(i.nome);
+              viuOpenEm.set(i.nome, agora);
+            } else if (!foraDesde.has(i.nome)) foraDesde.set(i.nome, agora);
+            problemas.push(problemaDeEvolution(i, agora, cfg.instancia, foraDesde.get(i.nome) ?? null, viuOpenEm.get(i.nome) ?? null));
           }
           prefixos.push(PREFIXOS.evolution);
           ausentes.push(PREFIXOS.evolution);
@@ -341,8 +430,11 @@ let primeira: NodeJS.Timeout | null = null;
 
 export function startVigiaCanaisWorker(): void {
   const partes = partesLigadas();
+  const invalidas = partesInvalidas();
+  if (invalidas.length) logger.warn({ invalidas, validas: ['silencio', 'evolution', 'meta'] }, 'vigia-canais: VIGIA_CANAIS_PARTES tem nome que não existe — ignorado');
   if (!partes.size) {
-    logger.info('vigia-canais: DESLIGADO por VIGIA_CANAIS_DESLIGADO=1');
+    if (process.env.VIGIA_CANAIS_DESLIGADO === '1') logger.info('vigia-canais: DESLIGADO por VIGIA_CANAIS_DESLIGADO=1');
+    else logger.warn({ invalidas }, 'vigia-canais: NENHUMA parte ligada — VIGIA_CANAIS_PARTES só tem nomes que não existem (use silencio, evolution, meta)');
     return;
   }
   if (timer) return;
@@ -351,7 +443,7 @@ export function startVigiaCanaisWorker(): void {
   primeira.unref?.();
   timer = setInterval(() => void varrerOsCanais(), VIGIA_CANAIS_TICK_MS);
   timer.unref?.();
-  logger.info({ tickMs: VIGIA_CANAIS_TICK_MS, partes: [...partes], grupo: Boolean(configEvolution()?.grupo) }, 'vigia-canais: ligado (aviso no Telegram do João; grupo só com VIGIA_CANAIS_GRUPO)');
+  logger.info({ tickMs: VIGIA_CANAIS_TICK_MS, partes: [...partes], grupo: Boolean(configEvolution()?.grupo && configEvolution()?.grupoNome) }, 'vigia-canais: ligado (aviso no Telegram do João; grupo só com VIGIA_CANAIS_GRUPO)');
 }
 
 export function stopVigiaCanaisWorker(): void {

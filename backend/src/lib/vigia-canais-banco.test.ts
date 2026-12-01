@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import axios from 'axios';
-import { configEvolution, enviarAoGrupo, enviarAvisoDeCanal, instanciasDaResposta, partesLigadas, vigiaDaMetaLigado, type ConfigEvolution } from './vigia-canais-banco.js';
+import { configEvolution, enviarAoGrupo, enviarAvisoDeCanal, esquecerNomeDoGrupo, grupoConfere, instanciasDaResposta, normalizarNome, partesInvalidas, partesLigadas, vigiaDaMetaLigado, type ConfigEvolution } from './vigia-canais-banco.js';
 
 const ENV_OK = {
   VIGIA_CANAIS_EVOLUTION_URL: 'https://evolution.exemplo.com/',
   VIGIA_CANAIS_EVOLUTION_APIKEY: 'chave-falsa-de-teste',
   VIGIA_CANAIS_GRUPO: '120363338386986419@g.us',
+  VIGIA_CANAIS_GRUPO_NOME: 'Doutor Digital equipe',
 } as NodeJS.ProcessEnv;
 
 test('config da Evolution: nada fixo no código; sem URL https ou sem chave = sem Evolution; grupo só com JID @g.us', () => {
@@ -50,6 +51,7 @@ function dep(grupo: 'ok' | 'recusado' | 'incerto', telegramOk = true) {
       cfg: configEvolution(ENV_OK) as ConfigEvolution,
       grupo: (async () => (chamadas.grupo++, grupo)) as typeof enviarAoGrupo,
       telegram: async () => (chamadas.telegram++, telegramOk),
+      nomeConfere: async () => true,
     },
   };
 }
@@ -122,4 +124,52 @@ test('toda leitura do execution_traces pelo vigia dos canais filtra mensagem REC
   assert.equal(consultas.length, 2);
   assert.equal((fonte.match(/'type' = 'incoming'/g) ?? []).length, consultas.length);
   assert.equal((fonte.match(/'origin' = ANY\(/g) ?? []).length, consultas.length);
+});
+
+test('grupo "incerto" + Telegram fora = conta como saído pelo grupo (senão reenvia a cada tique)', async () => {
+  const { chamadas, deps } = dep('incerto', false);
+  assert.equal(await enviarAvisoDeCanal('x', { daInstanciaDoAviso: false }, deps), 'grupo');
+  assert.deepEqual(chamadas, { grupo: 1, telegram: 1 });
+  const r = dep('recusado', false);
+  assert.equal(await enviarAvisoDeCanal('x', { daInstanciaDoAviso: false }, r.deps), null, 'recusado + Telegram fora: nada saiu, tenta de novo');
+});
+
+test('só manda ao grupo se o NOME dele bate (VIGIA_CANAIS_GRUPO_NOME); senão vai só ao Telegram', async () => {
+  esquecerNomeDoGrupo();
+  const cfg = configEvolution(ENV_OK) as ConfigEvolution & { grupo: string };
+  let leituras = 0;
+  const bate = async () => (leituras++, 'Doutor Digital  EQUIPE');
+  assert.equal(normalizarNome(' Doutor  Digital Equipe '), 'doutor digital equipe');
+  assert.equal(await grupoConfere(cfg, bate, 1_000), true, 'ignora caixa, espaço e acento');
+  assert.equal(await grupoConfere(cfg, bate, 2_000), true);
+  assert.equal(leituras, 1, 'cache de horas');
+  esquecerNomeDoGrupo();
+  assert.equal(await grupoConfere(cfg, async () => 'Clínica Caxias - recepção', 1_000), false, 'JID de outro grupo: não manda');
+  assert.equal(await grupoConfere(cfg, async () => 'Doutor Digital equipe', 2_000), false, 'divergência fica em cache por 1 h');
+  assert.equal(await grupoConfere(cfg, async () => 'Doutor Digital equipe', 1_000 + 61 * 60_000), true, 'e é relida depois');
+  esquecerNomeDoGrupo();
+  assert.equal(await grupoConfere(cfg, async () => null, 1_000), false, 'não leu o nome: não manda');
+  assert.equal(await grupoConfere({ ...cfg, grupoNome: null }, async () => 'Doutor Digital equipe', 1_000), false, 'sem nome esperado configurado: não manda');
+  esquecerNomeDoGrupo();
+});
+
+test('envio: nome do grupo não bate = o grupo nem é chamado e o aviso vai pelo Telegram', async () => {
+  const { chamadas, deps } = dep('ok');
+  assert.equal(await enviarAvisoDeCanal('x', { daInstanciaDoAviso: false }, { ...deps, nomeConfere: async () => false }), 'telegram');
+  assert.deepEqual(chamadas, { grupo: 0, telegram: 1 });
+});
+
+test('VIGIA_CANAIS_PARTES com nome inválido: diz qual é', () => {
+  assert.deepEqual(partesInvalidas({ VIGIA_CANAIS_PARTES: 'silencio, evolucao ,meta,xpto' } as NodeJS.ProcessEnv), ['evolucao', 'xpto']);
+  assert.deepEqual(partesInvalidas({} as NodeJS.ProcessEnv), []);
+  assert.equal(partesLigadas({ VIGIA_CANAIS_PARTES: 'xpto' } as NodeJS.ProcessEnv).size, 0);
+});
+
+test('o silêncio: sem filtro de is_active, sem unidades "-resgate", com teto de tempo no banco; lista vazia da Evolution não fecha alerta', () => {
+  const fonte = readFileSync(new URL('./vigia-canais-banco.ts', import.meta.url), 'utf8');
+  const sql = fonte.slice(fonte.indexOf('export async function lerSeries'), fonte.indexOf('const porGrupo')).replace(/^\s*\/\/.*$/gm, '');
+  assert.doesNotMatch(sql, /is_active/i, 'Mossoró está inativo e tem tráfego real');
+  assert.match(sql, /u\.slug NOT LIKE '%-resgate'/);
+  assert.match(sql, /SET LOCAL statement_timeout = 20000/);
+  assert.match(fonte, /fetchInstances devolveu lista vazia/);
 });

@@ -234,18 +234,29 @@ test('Evolution: fora do "open" há menos de 10 min = ainda não; há mais = avi
   assert.equal(semVerAinda.ativo, false, '1ª vez que o vigia vê fora: espera a próxima leitura (reinício da Evolution deixa tudo em "connecting" por minutos)');
   const atualizando = problemaDeEvolution({ ...base, estado: 'connecting', caiuEm: min(60), atualizadoEm: min(1) }, agora, null, min(40));
   assert.equal(atualizando.ativo, true, 'laço de reconexão que atualiza updatedAt não zera a contagem');
-  const outra = problemaDeEvolution({ nome: 'alertas2', estado: 'connecting', caiuEm: sp('2026-10-13T18:41:00Z'), codigo: 401, atualizadoEm: sp('2026-11-12T12:33:00Z') }, agora, 'Suzanne - Relatorios', min(20));
+  const outra = problemaDeEvolution({ nome: 'alertas2', estado: 'connecting', caiuEm: sp('2026-10-13T18:41:00Z'), codigo: 401, atualizadoEm: sp('2026-11-12T12:33:00Z') }, agora, 'Suzanne - Relatorios', min(20), null);
   assert.equal(outra.ativo, true);
   assert.equal(outra.daInstanciaDoAviso, false);
+  assert.equal(outra.inicioEm.getTime(), min(20).getTime(), 'sem ter visto a instância "open", o "fora desde" é a 1ª leitura do vigia (não o disconnectionAt de outubro)');
+
+  // instância vista "open" há 2 dias que cai de REDE hoje: o disconnectionAt velho (13/10) não vira "fora há 49 dias"
+  const redeHoje = problemaDeEvolution({ nome: 'x', estado: 'connecting', caiuEm: sp('2026-10-13T18:41:00Z'), codigo: 401, atualizadoEm: min(1) }, agora, null, min(20), new Date(agora.getTime() - 2 * D));
+  assert.equal(redeHoje.inicioEm.getTime(), min(20).getTime());
+  assert.equal(redeHoje.dados.codigo, '', 'o 401 também é da queda antiga');
+  // queda 401 de verdade: o disconnectionAt é posterior à última vez que estava "open" e anterior à 1ª leitura fora
+  const quedaReal = problemaDeEvolution({ nome: 'x', estado: 'close', caiuEm: min(25), codigo: 401, atualizadoEm: min(25) }, agora, null, min(20), min(30));
+  assert.equal(quedaReal.inicioEm.getTime(), min(25).getTime());
+  assert.equal(quedaReal.dados.codigo, 401);
 
   const store = storeEmMemoria();
   const e = envio('grupo');
   const r1 = await rodarVigiaDeCanais({ problemas: [outra], prefixos: ['evolution:'], store, enviar: e.enviar, agora });
-  assert.match(r1[0].texto!, /^🔴 WhatsApp "alertas2" \(Evolution\) fora do ar há 48 dias e 17h \(estado: connecting\)\. O WhatsApp desconectou o aparelho \(401\): precisa ler o QR de novo\.$/);
-  const aberta = problemaDeEvolution({ nome: 'alertas2', estado: 'open', caiuEm: null, codigo: null, atualizadoEm: agora }, new Date(agora.getTime() + 600_000), 'Suzanne - Relatorios', null);
+  assert.match(r1[0].texto!, /^🔴 WhatsApp "alertas2" \(Evolution\) fora do ar há 20 min \(estado: connecting\)\.$/);
+  assert.equal(lembreteDe(store.linhas.get('evolution:alertas2'), new Date(agora.getTime() + 3 * H)), LIMIARES_CANAIS.lembreteMs, 'o lembrete não nasce diário');
+  const aberta = problemaDeEvolution({ nome: 'alertas2', estado: 'open', caiuEm: null, codigo: null, atualizadoEm: agora }, new Date(agora.getTime() + 600_000), 'Suzanne - Relatorios', null, null);
   const r2 = await rodarVigiaDeCanais({ problemas: [aberta], prefixos: ['evolution:'], store, enviar: e.enviar, agora: new Date(agora.getTime() + 600_000) });
   assert.equal(r2[0].acao, 'voltou');
-  assert.match(r2[0].texto!, /^✅ WhatsApp "alertas2" \(Evolution\) voltou: está conectado de novo \(ficou 48 dias e 17h fora\)\.$/);
+  assert.match(r2[0].texto!, /^✅ WhatsApp "alertas2" \(Evolution\) voltou: está conectado de novo \(ficou 30 min fora\)\.$/);
 });
 
 test('Evolution: instância apagada some da leitura e o alerta aberto é fechado em silêncio (sem "voltou" de algo que não existe mais)', async () => {
@@ -324,7 +335,7 @@ test('Meta: token recusado (401 ou código 190) avisa e a leitura sem rede NÃO 
   assert.deepEqual(ativos(problemasDaMeta(leitura({ ok: false, http: 400, codigoDoErro: 190, status: null, qualidade: null, teto: null }), agora, new Map())), ['meta-token']);
   const rede = problemasDaMeta(leitura({ ok: false, http: 0, status: null, qualidade: null, teto: null }), agora, new Map());
   assert.deepEqual(ativos(rede), []);
-  assert.equal(rede.length, 1, 'sem leitura boa só o problema do token entra, e sem prova de volta');
+  assert.deepEqual(rede.map((p) => p.tipo), ['meta-token', 'meta-permissao'], 'sem leitura boa só token e permissão entram, e sem prova de volta');
   assert.equal(rede[0].podeFechar({ chave: 'x', abertoEm: agora, ultimoVistoEm: agora, ultimoAvisoEm: agora, lembretes: 0, resolvidoEm: null }), false);
   const e5xx = problemasDaMeta(leitura({ ok: false, http: 503, status: null, qualidade: null, teto: null }), agora, new Map());
   assert.deepEqual(ativos(e5xx), [], 'erro 5xx da Meta não é token ruim');
@@ -373,4 +384,20 @@ test('textos de erro da Meta nunca carregam token', () => {
   const t = montarTextoDeCanal(p, 'novo', { agora: new Date(), desde: new Date() });
   assert.doesNotMatch(t, /EAA|Bearer|token=|access_token/i);
   assert.match(t, /HTTP 401, código 190/);
+});
+
+test('Meta: erro de PERMISSÃO (403, código 10 ou 200–299) avisa com texto próprio, separado do token', async () => {
+  const agora = sp('2026-12-01T12:00:00Z');
+  for (const [http, codigo] of [[403, null], [400, 10], [403, 200], [400, 299]] as const) {
+    assert.deepEqual(ativos(problemasDaMeta(leitura({ ok: false, http, codigoDoErro: codigo, status: null, qualidade: null, teto: null }), agora, new Map())), ['meta-permissao'], `${http}/${codigo}`);
+  }
+  assert.deepEqual(ativos(problemasDaMeta(leitura({ ok: false, http: 400, codigoDoErro: 190, status: null, qualidade: null, teto: null }), agora, new Map())), ['meta-token'], '190 continua sendo token');
+  assert.deepEqual(ativos(problemasDaMeta(leitura({ ok: false, http: 400, codigoDoErro: 100, status: null, qualidade: null, teto: null }), agora, new Map())), [], 'outro erro 400 não é permissão');
+  const store = storeEmMemoria();
+  const e = envio('grupo');
+  const r = await rodarVigiaDeCanais({ problemas: problemasDaMeta(leitura({ ok: false, http: 403, codigoDoErro: 10, status: null, qualidade: null, teto: null }), agora, new Map()), prefixos: ['meta:'], store, enviar: e.enviar, agora });
+  assert.match(r[0].texto!, /^🔴 Magalhães Advocacia \(API oficial\): a Meta recusou a permissão \(HTTP 403, código 10\)\./);
+  const depois = new Date(agora.getTime() + 40 * 60_000);
+  const v = await rodarVigiaDeCanais({ problemas: problemasDaMeta(leitura(), depois, new Map()), prefixos: ['meta:'], store, enviar: e.enviar, agora: depois });
+  assert.match(v.find((x) => x.acao === 'voltou')!.texto!, /a Meta voltou a dar a permissão/);
 });
