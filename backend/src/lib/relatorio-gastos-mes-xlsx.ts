@@ -18,6 +18,8 @@ const IOF = "'Parâmetros'!$B$5";
 
 type Celula = string | number | Date | null | { formula: string; result?: number };
 const F = (formula: string, result?: number): Celula => ({ formula, result });
+/** percentual que não vira #DIV/0! quando o total é zero */
+const pct = (num: string, den: string): string => `IF(${den}=0,0,${num}/${den})`;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const soma = (o: Record<string, number>) => Object.values(o).reduce((s, n) => s + n, 0);
 
@@ -56,6 +58,12 @@ function dias(de: string, ate: string): string[] {
   const out: string[] = [];
   for (let d = new Date(`${de}T00:00:00Z`); d <= new Date(`${ate}T00:00:00Z`); d = new Date(d.getTime() + 86_400_000)) out.push(d.toISOString().slice(0, 10));
   return out;
+}
+/** Em R$: BRL fica como está, USD pelo câmbio da aba Parâmetros, outra moeda NÃO se converte (fica escrito). */
+function emReais(moeda: string, celula: string, valor: number, cambio: number): Celula {
+  if (moeda === 'BRL') return F(celula, valor);
+  if (moeda === 'USD') return F(`${celula}*${CAMBIO}`, valor * cambio);
+  return `sem conversão (${moeda})`;
 }
 const dataCelula = (iso: string): Date => new Date(`${iso}T00:00:00Z`);
 const SEMANA = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
@@ -129,11 +137,11 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
       F(cur === 'USD' ? `E${r}` : `E${r}/${CAMBIO}`, linhasRes[i].usd),
       F(cur === 'USD' ? `E${r}*${CAMBIO}` : `E${r}`, linhasRes[i].brl),
       F(cur === 'USD' ? `E${r}*${CAMBIO}*(1+${IOF})` : `E${r}`, linhasRes[i].cartao),
-      F(`G${r}/$G$${rt}`, totais.brl ? linhasRes[i].brl / totais.brl : 0)],
+      F(pct(`G${r}`, `$G$${rt}`), totais.brl ? linhasRes[i].brl / totais.brl : 0)],
     ['', '', '', '', cur === 'USD' ? USD : BRL, USD, BRL, BRL, PCT]);
     for (const col of [1, 2, 3]) wsR.getCell(r, col).alignment = { wrapText: true, vertical: 'top' };
   });
-  linha(wsR, rt, ['TOTAL', '', '', '', '', F(`SUM(F${r0}:F${rt - 1})`, totais.usd), F(`SUM(G${r0}:G${rt - 1})`, totais.brl), F(`SUM(H${r0}:H${rt - 1})`, totais.cartao), F(`G${rt}/$G$${rt}`, 1)], ['', '', '', '', '', USD, BRL, BRL, PCT], true);
+  linha(wsR, rt, ['TOTAL', '', '', '', '', F(`SUM(F${r0}:F${rt - 1})`, totais.usd), F(`SUM(G${r0}:G${rt - 1})`, totais.brl), F(`SUM(H${r0}:H${rt - 1})`, totais.cartao), F(pct(`G${rt}`, `$G$${rt}`), 1)], ['', '', '', '', '', USD, BRL, BRL, PCT], true);
   wsR.getCell(rt + 2, 1).value = 'Somente IA (Anthropic + OpenAI)';
   wsR.getCell(rt + 2, 7).value = F(`G${r0}+G${r0 + 1}`, linhasRes[0].brl + linhasRes[1].brl);
   wsR.getCell(rt + 2, 8).value = F(`H${r0}+H${r0 + 1}`, linhasRes[0].cartao + linhasRes[1].cartao);
@@ -179,7 +187,7 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
   for (const l of d.meta) {
     const e = (metaC[l.clinica] ??= { usd: 0, brl: 0, vol: 0 });
     if (l.moeda === 'BRL') e.brl += l.valor;
-    else e.usd += l.valor;
+    else if (l.moeda === 'USD') e.usd += l.valor;
     if (l.tipo.toUpperCase() === 'REGULAR') e.vol += l.volume;
   }
   const clinicas = new Set([...Object.keys(d.anthropic.porClinica), ...Object.keys(d.openai.porClinica), ...Object.keys(metaC), ...d.metaSemDados.map((x) => x.clinica)]);
@@ -197,11 +205,11 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
     const usd = (d.anthropic.porClinica[c] ?? 0) + (d.openai.porClinica[c] ?? 0) + (metaC[c]?.usd ?? 0);
     linha(wsC, r, [c, grupoDaClinica(c), r2(d.anthropic.porClinica[c] ?? 0), r2(d.openai.porClinica[c] ?? 0), r2(metaC[c]?.usd ?? 0), r2(metaC[c]?.brl ?? 0),
       F(`(C${r}+D${r}+E${r})*${CAMBIO}+F${r}`, totalDe(c)), F(`(C${r}+D${r}+E${r})*${CAMBIO}*(1+${IOF})+F${r}`, usd * d.cambio * (1 + d.iof) + (metaC[c]?.brl ?? 0)),
-      F(`G${r}/$G$${rtC}`, totC ? totalDe(c) / totC : 0), metaC[c]?.vol ?? 0, obs.join('; ')],
+      F(pct(`G${r}`, `$G$${rtC}`), totC ? totalDe(c) / totC : 0), metaC[c]?.vol ?? 0, obs.join('; ')],
     ['', '', USD, USD, USD, BRL, BRL, BRL, PCT, INT, '']);
   });
   const col = (k: string) => ordem.reduce((s, c) => s + (k === 'a' ? d.anthropic.porClinica[c] ?? 0 : k === 'o' ? d.openai.porClinica[c] ?? 0 : k === 'mu' ? metaC[c]?.usd ?? 0 : metaC[c]?.brl ?? 0), 0);
-  linha(wsC, rtC, ['TOTAL', '', F(`SUM(C5:C${rtC - 1})`, col('a')), F(`SUM(D5:D${rtC - 1})`, col('o')), F(`SUM(E5:E${rtC - 1})`, col('mu')), F(`SUM(F5:F${rtC - 1})`, col('mb')), F(`SUM(G5:G${rtC - 1})`, totC), F(`SUM(H5:H${rtC - 1})`, ordem.reduce((s, c) => s + (((d.anthropic.porClinica[c] ?? 0) + (d.openai.porClinica[c] ?? 0) + (metaC[c]?.usd ?? 0)) * d.cambio * (1 + d.iof) + (metaC[c]?.brl ?? 0)), 0)), F(`G${rtC}/G${rtC}`, 1), F(`SUM(J5:J${rtC - 1})`, ordem.reduce((s, c) => s + (metaC[c]?.vol ?? 0), 0)), ''], ['', '', USD, USD, USD, BRL, BRL, BRL, PCT, INT, ''], true);
+  linha(wsC, rtC, ['TOTAL', '', F(`SUM(C5:C${rtC - 1})`, col('a')), F(`SUM(D5:D${rtC - 1})`, col('o')), F(`SUM(E5:E${rtC - 1})`, col('mu')), F(`SUM(F5:F${rtC - 1})`, col('mb')), F(`SUM(G5:G${rtC - 1})`, totC), F(`SUM(H5:H${rtC - 1})`, ordem.reduce((s, c) => s + (((d.anthropic.porClinica[c] ?? 0) + (d.openai.porClinica[c] ?? 0) + (metaC[c]?.usd ?? 0)) * d.cambio * (1 + d.iof) + (metaC[c]?.brl ?? 0)), 0)), F(pct(`G${rtC}`, `G${rtC}`), 1), F(`SUM(J5:J${rtC - 1})`, ordem.reduce((s, c) => s + (metaC[c]?.vol ?? 0), 0)), ''], ['', '', USD, USD, USD, BRL, BRL, BRL, PCT, INT, ''], true);
   wsC.views = [{ state: 'frozen', xSplit: 1, ySplit: 4, showGridLines: false }];
   if (ordem.length) wsC.autoFilter = `A4:K${rtC - 1}`;
 
@@ -212,7 +220,7 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
   for (const l of d.meta) {
     const e = (metaDia[l.dia] ??= { usd: 0, brl: 0 });
     if (l.moeda === 'BRL') e.brl += l.valor;
-    else e.usd += l.valor;
+    else if (l.moeda === 'USD') e.usd += l.valor;
   }
   const rtD = 5 + todosDias.length;
   todosDias.forEach((dia, i) => {
@@ -230,13 +238,13 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
   if (d.anthropic.oficial) {
     titulo(wsA, `Anthropic (Claude) — fatura oficial de ${nomeMes} por chave e modelo`, `Fonte: API de custo da Anthropic (/v1/organizations/analytics/cost), ${d.de} a ${d.ate} (UTC). Dados completos até ${d.anthropic.atualizadoEm ?? 'data não informada'}.`);
     cabecalho(wsA, 4, ['Chave de API', 'Clínica(s) que usam a chave', 'Modelo', 'Requisições', 'Custo (US$)', 'Custo (R$)', 'Custo médio por requisição (US$)', '% do total'], [40, 32, 22, 13, 14, 14, 16, 10]);
-    const linhasA = d.anthropic.porChave.filter((x) => x.usd !== 0 || x.requisicoes >= 5);
+    const linhasA = d.anthropic.porChave;
     const rtA = 5 + linhasA.length;
     linhasA.forEach((x, i) => {
       const r = 5 + i;
-      linha(wsA, r, [x.chave, (d.anthropic.clinicasDaChave[x.chave] ?? ['?']).join(' + '), x.modelo, x.requisicoes, r2(x.usd), F(`E${r}*${CAMBIO}`, x.usd * d.cambio), F(`IF(D${r}>0,E${r}/D${r},0)`, x.requisicoes ? x.usd / x.requisicoes : 0), F(`E${r}/$E$${rtA}`)], ['', '', '', INT, USD, BRL, '"US$" 0.0000', PCT]);
+      linha(wsA, r, [x.chave, (d.anthropic.clinicasDaChave[x.chave] ?? ['?']).join(' + '), x.modelo, x.requisicoes, r2(x.usd), F(`E${r}*${CAMBIO}`, x.usd * d.cambio), F(`IF(D${r}>0,E${r}/D${r},0)`, x.requisicoes ? x.usd / x.requisicoes : 0), F(pct(`E${r}`, `$E$${rtA}`))], ['', '', '', INT, USD, BRL, '"US$" 0.0000', PCT]);
     });
-    linha(wsA, rtA, ['TOTAL', '', '', F(`SUM(D5:D${rtA - 1})`), F(`SUM(E5:E${rtA - 1})`), F(`SUM(F5:F${rtA - 1})`), F(`E${rtA}/D${rtA}`), F(`E${rtA}/E${rtA}`)], ['', '', '', INT, USD, BRL, '"US$" 0.0000', PCT], true);
+    linha(wsA, rtA, ['TOTAL', '', '', F(`SUM(D5:D${rtA - 1})`), F(`SUM(E5:E${rtA - 1})`), F(`SUM(F5:F${rtA - 1})`), F(pct(`E${rtA}`, `D${rtA}`)), F(pct(`E${rtA}`, `E${rtA}`))], ['', '', '', INT, USD, BRL, '"US$" 0.0000', PCT], true);
     wsA.views = [{ state: 'frozen', ySplit: 4, showGridLines: false }];
     if (linhasA.length) wsA.autoFilter = `A4:H${rtA - 1}`;
     let r = rtA + 3;
@@ -265,9 +273,9 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
   const rtO = 5 + oa.length;
   oa.forEach((u, i) => {
     const r = 5 + i;
-    linha(wsO, r, [u.clinica, u.modelo, u.ok, u.erro, u.promptTokens, u.completionTokens, r2(u.recalculado), F(`G${r}*${CAMBIO}`, u.recalculado * d.cambio), F(`G${r}/$G$${rtO}`)], ['', '', INT, INT, INT, INT, USD, BRL, PCT]);
+    linha(wsO, r, [u.clinica, u.modelo, u.ok, u.erro, u.promptTokens, u.completionTokens, r2(u.recalculado), F(`G${r}*${CAMBIO}`, u.recalculado * d.cambio), F(pct(`G${r}`, `$G$${rtO}`))], ['', '', INT, INT, INT, INT, USD, BRL, PCT]);
   });
-  linha(wsO, rtO, ['TOTAL', '', F(`SUM(C5:C${rtO - 1})`), F(`SUM(D5:D${rtO - 1})`), F(`SUM(E5:E${rtO - 1})`), F(`SUM(F5:F${rtO - 1})`), F(`SUM(G5:G${rtO - 1})`), F(`SUM(H5:H${rtO - 1})`), F(`G${rtO}/G${rtO}`)], ['', '', INT, INT, INT, INT, USD, BRL, PCT], true);
+  linha(wsO, rtO, ['TOTAL', '', F(`SUM(C5:C${rtO - 1})`), F(`SUM(D5:D${rtO - 1})`), F(`SUM(E5:E${rtO - 1})`), F(`SUM(F5:F${rtO - 1})`), F(`SUM(G5:G${rtO - 1})`), F(`SUM(H5:H${rtO - 1})`), F(pct(`G${rtO}`, `G${rtO}`))], ['', '', INT, INT, INT, INT, USD, BRL, PCT], true);
   wsO.views = [{ state: 'frozen', ySplit: 4, showGridLines: false }];
   wsO.mergeCells(rtO + 2, 1, rtO + 2, 9);
   wsO.getCell(rtO + 2, 1).value = 'Atenção: a OpenAI só mostra a fatura com uma chave de administrador (sk-admin-...). Para ter o valor faturado de verdade: platform.openai.com → Organization → Admin keys, criar uma chave só de leitura e guardar fora do repositório.';
@@ -290,7 +298,7 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
   const grupos = [...mc.values()].sort((a, b) => a.l.clinica.localeCompare(b.l.clinica) || b.val - a.val);
   grupos.forEach((g, i) => {
     const r = 5 + i;
-    linha(wsM, r, [g.l.clinica, g.l.waba, g.l.moeda, CAT[g.l.categoria] ?? g.l.categoria, TIPO[g.l.tipo] ?? g.l.tipo, g.vol, r2(g.val * 1e4) / 1e4, F(g.l.moeda === 'USD' ? `G${r}*${CAMBIO}` : `G${r}`, g.l.moeda === 'USD' ? g.val * d.cambio : g.val), F(`IF(F${r}>0,G${r}/F${r},0)`)], ['', '@', '', '', '', INT, g.l.moeda === 'BRL' ? BRL : USD, BRL, '0.0000']);
+    linha(wsM, r, [g.l.clinica, g.l.waba, g.l.moeda, CAT[g.l.categoria] ?? g.l.categoria, TIPO[g.l.tipo] ?? g.l.tipo, g.vol, r2(g.val * 1e4) / 1e4, emReais(g.l.moeda, `G${r}`, g.val, d.cambio), F(`IF(F${r}>0,G${r}/F${r},0)`)], ['', '@', '', '', '', INT, g.l.moeda === 'BRL' ? BRL : USD, BRL, '0.0000']);
   });
   const rtM = 5 + grupos.length;
   linha(wsM, rtM, ['TOTAL', '', '', '', '', F(`SUM(F5:F${rtM - 1})`), '', F(`SUM(H5:H${rtM - 1})`), ''], ['', '', '', '', '', INT, '', BRL, ''], true);
@@ -303,7 +311,7 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
   const ordemMd = [...d.meta].sort((a, b) => a.dia.localeCompare(b.dia) || a.clinica.localeCompare(b.clinica) || a.categoria.localeCompare(b.categoria));
   ordemMd.forEach((x, i) => {
     const r = 5 + i;
-    linha(wsMD, r, [dataCelula(x.dia), x.clinica, x.waba, x.moeda, CAT[x.categoria] ?? x.categoria, TIPO[x.tipo] ?? x.tipo, x.volume, r2(x.valor * 1e4) / 1e4, F(x.moeda === 'USD' ? `H${r}*${CAMBIO}` : `H${r}`)], [DATA, '', '@', '', '', '', INT, x.moeda === 'BRL' ? BRL : USD, BRL]);
+    linha(wsMD, r, [dataCelula(x.dia), x.clinica, x.waba, x.moeda, CAT[x.categoria] ?? x.categoria, TIPO[x.tipo] ?? x.tipo, x.volume, r2(x.valor * 1e4) / 1e4, emReais(x.moeda, `H${r}`, x.valor, d.cambio)], [DATA, '', '@', '', '', '', INT, x.moeda === 'BRL' ? BRL : USD, BRL]);
   });
   const rtMd = 5 + ordemMd.length;
   linha(wsMD, rtMd, ['TOTAL', '', '', '', '', '', F(`SUBTOTAL(9,G5:G${rtMd - 1})`), '', F(`SUBTOTAL(9,I5:I${rtMd - 1})`)], ['', '', '', '', '', '', INT, '', BRL], true);
@@ -339,13 +347,13 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
   // ── Falhas ──
   titulo(wsE, `Chamadas de IA que falharam em ${nomeMes} (não custam, mas o paciente ficou sem resposta boa)`, 'Fonte: llm_calls com status de erro (15 mensagens mais frequentes).');
   cabecalho(wsE, 4, ['Modelo', 'Mensagem de erro (início)', 'Quantidade', 'O que significa'], [18, 90, 12, 60]);
-  const SIG: Array<[string, string]> = [
-    ['credit balance', 'Crédito pré-pago da Anthropic acabou'], ['no credits remaining', 'Crédito da OpenAI acabou'],
-    ['not scoped to a workspace', 'Chave da Anthropic sem workspace: modelo bloqueado para essa chave'],
-    ['request body', 'Pedido mal formado (bug pontual)'], ['Invalid body', 'Pedido mal formado (bug pontual)'],
-    ['overloaded', 'Anthropic sobrecarregada (instabilidade do fornecedor)'], ['503', 'Fornecedor fora do ar momentaneamente'],
+  const SIG: Array<[RegExp, string]> = [
+    [/credit balance/i, 'Crédito pré-pago da Anthropic acabou'], [/no credits remaining/i, 'Crédito da OpenAI acabou'],
+    [/not scoped to a workspace/i, 'Chave da Anthropic sem workspace: modelo bloqueado para essa chave'],
+    [/request body/i, 'Pedido mal formado (bug pontual)'], [/invalid body/i, 'Pedido mal formado (bug pontual)'],
+    [/overloaded/i, 'Anthropic sobrecarregada (instabilidade do fornecedor)'], [/\b503\b/, 'Fornecedor fora do ar momentaneamente'],
   ];
-  d.erros.forEach((e, i) => linha(wsE, 5 + i, [e.modelo, e.erro, e.quantidade, SIG.find(([k]) => e.erro.includes(k))?.[1] ?? ''], ['', '', INT, '']));
+  d.erros.forEach((e, i) => linha(wsE, 5 + i, [e.modelo, e.erro, e.quantidade, SIG.find(([k]) => k.test(e.erro))?.[1] ?? ''], ['', '', INT, '']));
   linha(wsE, 5 + d.erros.length, ['TOTAL', '', F(`SUM(C5:C${4 + d.erros.length})`), ''], ['', '', INT, ''], true);
 
   // ── Fontes ──

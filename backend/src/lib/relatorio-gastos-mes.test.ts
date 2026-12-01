@@ -22,6 +22,7 @@ import {
   modeloNormalizado,
   montarDados,
   provedorDoModelo,
+  semUnidadeDoMes,
   wabasComMoedaSuspeita,
   type EntradasDoRelatorio,
   type LinhaLlm,
@@ -76,9 +77,11 @@ test('clínica: slug de resgate/financeiro vira a clínica; unit_id nulo = Timb�
   assert.equal(clinicaDoSlug('doutor-hernia-salto'), 'Salto');
   assert.equal(clinicaDoSlug('imperatriz-resgate'), 'Imperatriz');
   assert.equal(clinicaDoSlug('doutor-hernia-rioverde'), 'Rio Verde');
-  assert.equal(clinicaDoSlug('(sem unidade)'), 'Timbó');
   assert.equal(clinicaDoSlug('slug-novo'), 'slug-novo');
-  const uso = agruparLlmPorClinica([llm({ slug: 'imperatriz-resgate', chamadas: 2 }), llm({ slug: 'imperatriz-financeiro', chamadas: 3 }), llm({ slug: '(sem unidade)', status: 'error', chamadas: 4 })]);
+  // unit_id nulo: em 2026-11 é Timbó; em outro mês continua «(sem unidade)» (nada de atribuir ao Timbó para sempre)
+  assert.equal(semUnidadeDoMes('2026-11'), 'Timbó');
+  assert.equal(semUnidadeDoMes('2026-12'), '(sem unidade)');
+  const uso = agruparLlmPorClinica([llm({ slug: 'imperatriz-resgate', chamadas: 2 }), llm({ slug: 'imperatriz-financeiro', chamadas: 3 }), llm({ slug: '(sem unidade)', status: 'error', chamadas: 4 })], semUnidadeDoMes('2026-11'));
   const imp = uso.find((u) => u.clinica === 'Imperatriz')!;
   assert.equal(imp.ok, 5);
   assert.equal(uso.find((u) => u.clinica === 'Timbó')!.erro, 4);
@@ -125,6 +128,15 @@ test('Meta: a moeda da WABA é a da linha mais recente (linhas velhas marcadas U
 test('Meta: unidades irmãs na mesma WABA não somam o custo duas vezes', () => {
   const r = metaComMoeda([meta({ slug: 'imperatriz-resgate', waba: 'W9', currency: 'USD' }), meta({ slug: 'doutor-hernia-imperatriz', waba: 'W9', currency: 'USD' })]);
   assert.equal(r.length, 1);
+});
+
+test('Meta: unidade irmã com um dia que a primeira não tem: esse dia entra (sem duplicar os que as duas têm)', () => {
+  const r = metaComMoeda([
+    meta({ slug: 'a-resgate', waba: 'W9', currency: 'USD', dia: '2026-11-20' }),
+    meta({ slug: 'b-resgate', waba: 'W9', currency: 'USD', dia: '2026-11-20' }),
+    meta({ slug: 'b-resgate', waba: 'W9', currency: 'USD', dia: '2026-11-05' }),
+  ]);
+  assert.deepEqual(r.map((x) => [x.slug, x.dia]).sort(), [['a-resgate', '2026-11-20'], ['b-resgate', '2026-11-05']]);
 });
 
 test('Meta: marketing a mais de US$ 0,20 por mensagem gravado como USD é suspeito de ser BRL', () => {

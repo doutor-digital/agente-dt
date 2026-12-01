@@ -23,10 +23,11 @@ function arg(nome: string): string | undefined {
   return a[i].includes('=') ? a[i].slice(a[i].indexOf('=') + 1) : a[i + 1];
 }
 
-const numero = (v: string | undefined): number | null => {
+/** Número decimal (aceita vírgula). `minimo` = menor valor aceito; fora disso, `null`. */
+const numero = (v: string | undefined, minimo = Number.MIN_VALUE): number | null => {
   if (v === undefined) return null;
   const n = Number(v.replace(',', '.'));
-  return Number.isFinite(n) && n > 0 ? n : null;
+  return Number.isFinite(n) && n >= minimo ? n : null;
 };
 
 async function main(): Promise<void> {
@@ -37,7 +38,7 @@ async function main(): Promise<void> {
   }
   const { de, ate } = intervaloDoMes(mes);
   const saida = resolve(arg('saida') ?? `Gastos-IA-OpenAI-Meta-${mes}.xlsx`);
-  const iof = arg('iof') === undefined ? 0.035 : numero(arg('iof'));
+  const iof = arg('iof') === undefined ? 0.035 : numero(arg('iof'), 0); // IOF zero é válido (ver o total sem imposto)
   if (iof === null) {
     console.error('--iof inválido (ex.: 0.035)');
     process.exit(2);

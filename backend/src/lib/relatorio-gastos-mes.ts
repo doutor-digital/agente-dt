@@ -179,9 +179,11 @@ const OUTRAS_EMPRESAS: Record<string, string> = {
   'magalhaes-advocacia': 'Magalhães Advocacia', 'hm-tecnologia': 'HM Tecnologia', default: 'Instituto Trauma',
   'doutor-digital': 'Doutor Digital (interno)', 'clinica-demonstracao': 'Demonstração (interno)',
   'laboratorio-kommo': 'Laboratório (interno)',
-  // `llm_calls` com unit_id nulo em novembro/2026 = Timbó (a unidade foi apagada ao cancelar, 25/11)
-  '(sem unidade)': 'Timbó',
 };
+
+/** `llm_calls` com unit_id nulo: em 2026-11 é Timbó (a unidade foi apagada ao cancelar, 25/11); em outro mês não se sabe. */
+export const SEM_UNIDADE = '(sem unidade)';
+export const semUnidadeDoMes = (mes: string): string => (mes === '2026-11' ? 'Timbó' : SEM_UNIDADE);
 
 /** `doutor-hernia-salto-resgate` → `Salto`. Slug desconhecido volta como veio. */
 export function clinicaDoSlug(slug: string): string {
@@ -221,10 +223,10 @@ export interface UsoClinicaModelo {
   cacheGravado: number;
 }
 
-export function agruparLlmPorClinica(linhas: readonly LinhaLlm[]): UsoClinicaModelo[] {
+export function agruparLlmPorClinica(linhas: readonly LinhaLlm[], semUnidade: string = SEM_UNIDADE): UsoClinicaModelo[] {
   const acc = new Map<string, UsoClinicaModelo>();
   for (const l of linhas) {
-    const clinica = clinicaDoSlug(l.slug);
+    const clinica = l.slug === SEM_UNIDADE ? semUnidade : clinicaDoSlug(l.slug);
     const modelo = modeloNormalizado(l.modelo);
     const k = `${clinica}|${modelo}`;
     const e = acc.get(k) ?? {
@@ -279,8 +281,8 @@ export interface LinhaMetaMoeda extends LinhaMeta {
 
 /**
  * Uma WABA é cobrada numa moeda só. Vale a da linha gravada mais recentemente (linhas antigas que o sync marcou USD por
- * engano têm o número certo da moeda da WABA). Várias unidades podem dividir a mesma WABA: só a primeira (ordem do slug)
- * entra, senão o custo dobra.
+ * engano têm o número certo da moeda da WABA). Várias unidades podem dividir a mesma WABA: cada (WABA, dia, categoria,
+ * tipo) entra uma vez só, senão o custo dobra.
  */
 export function metaComMoeda(linhas: readonly LinhaMeta[]): LinhaMetaMoeda[] {
   const recente = new Map<string, LinhaMeta>();
@@ -288,13 +290,15 @@ export function metaComMoeda(linhas: readonly LinhaMeta[]): LinhaMetaMoeda[] {
     const r = recente.get(l.waba);
     if (!r || l.syncedAt > r.syncedAt) recente.set(l.waba, l);
   }
-  const donaDaWaba = new Map<string, string>();
+  const donoDaLinha = new Map<string, string>();
   const out: LinhaMetaMoeda[] = [];
   for (const l of [...linhas].sort((a, b) => a.slug.localeCompare(b.slug))) {
-    // a primeira unidade (ordem alfabética) é a "dona" da WABA; as irmãs não somam de novo
-    const dona = donaDaWaba.get(l.waba) ?? l.slug;
-    donaDaWaba.set(l.waba, dona);
-    if (l.slug !== dona) continue;
+    // cada (WABA, dia, categoria, tipo) é contado UMA vez: fica com a primeira unidade (ordem do slug) que o tem. Se uma
+    // unidade irmã tem um dia que a primeira não tem, esse dia entra mesmo assim.
+    const chave = [l.waba, l.dia, l.categoria, l.tipo].join('|');
+    const dono = donoDaLinha.get(chave) ?? l.slug;
+    donoDaLinha.set(chave, dono);
+    if (l.slug !== dono) continue;
     out.push({ ...l, clinica: clinicaDoSlug(l.slug), moeda: (recente.get(l.waba)?.currency ?? 'USD').trim().toUpperCase() || 'USD' });
   }
   return out.sort((a, b) => a.clinica.localeCompare(b.clinica) || a.dia.localeCompare(b.dia) || a.categoria.localeCompare(b.categoria));
@@ -413,7 +417,7 @@ const paraObjeto = (m: ReadonlyMap<string, number>): Record<string, number> => O
 
 /** Junta as fontes já lidas nos números do relatório. Puro: todo o julgamento (qual fonte vale) está aqui. */
 export function montarDados(e: EntradasDoRelatorio): DadosRelatorio {
-  const uso = agruparLlmPorClinica(e.llmPorClinica);
+  const uso = agruparLlmPorClinica(e.llmPorClinica, semUnidadeDoMes(e.mes));
   const medidoAnthropic = recalculadoPorClinica(uso, 'Anthropic');
   const openaiPorClinica = recalculadoPorClinica(uso, 'OpenAI');
 
