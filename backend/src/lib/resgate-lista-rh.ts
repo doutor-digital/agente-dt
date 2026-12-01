@@ -9,7 +9,8 @@
  *   1. confere se já existe (`select`) e, se existe, devolve «já gravado» sem escrever;
  *   2. uma gravação por vez neste processo (a mesma unidade e dia nunca entra duas vezes ao mesmo tempo);
  *   3. quem chama reivindica o dia no banco do agente antes (`resgate_lista_dia`, único por unidade+dia+modo) — vale entre processos;
- *   4. depois de QUALQUER erro na gravação confere de novo: se a linha apareceu (inclusive pelo índice único recusando a duplicata), é «já gravado».
+ *   4. depois de QUALQUER erro na gravação confere de novo: se a linha apareceu (inclusive pelo índice único recusando a duplicata: 409 / 23505), é «já gravado»;
+ *      se NÃO apareceu, o erro não é duplicata do dia (outro índice, prévia vencida…) e sobe como falha.
  * Resposta incerta (rede caiu depois do pedido) NUNCA é tratada como falha limpa: vira `incerto`, e a próxima rodada confere antes de tentar.
  */
 import { contasComChave } from './integracoes/chaves.js';
@@ -37,12 +38,6 @@ function sqlJaGravada(unidade: string, ref: string): string {
   if (!SLUG_DO_CAIXA.test(unidade) || !REF.test(ref)) throw new Error('unidade ou ref fora do formato');
   return `select 1 as ok from pac_contato where unidade = '${unidade}' and tipo = '${TIPO_NO_RH}' and ref = '${ref}' limit 1`;
 }
-
-/** O erro diz, com todas as letras, que a duplicata foi recusada pelo índice único (23505 / «duplicate key» do Postgres). */
-export function ehConflitoDeUnicidade(err: unknown): boolean {
-  return err instanceof ErroSistemas && /23505|duplicate key|unique constraint|viola.*unic/i.test(err.message);
-}
-
 
 const emAndamento = new Set<string>();
 
@@ -77,11 +72,10 @@ export function rhDoServidor(cfg: ConfigSistemas, fetcher?: Fetcher): RhDaLista 
           await chamar('/admin/v1/confirmar', { id: prev.id, quem: linha.autor }, 60_000);
           return 'gravado';
         } catch (err) {
-          // O índice único parcial do RH (`pac_contato_resgate_carga_uq`: (unidade, ref) where tipo='resgate_lista' and ref is not null) recusa a 2ª linha do
-          // mesmo dia com 23505 (409 por REST): isso é «já carregada», não falha. (Por SQL o ON CONFLICT teria de repetir o predicado do índice; por aqui a conferência
-          // acima e a conferência depois do erro valem com ou sem o índice.) Um 409 SEM o texto da duplicata só vale se a conferência achar a linha.
-          if (ehConflitoDeUnicidade(err)) return 'ja-gravado';
-          // erro DEPOIS de o pedido sair: confere antes de chamar de falha
+          // O índice único parcial do RH (`pac_contato_resgate_carga_uq`: (unidade, ref) where tipo='resgate_lista' and ref is not null) recusa a 2ª linha do mesmo
+          // dia (23505 / 409 por REST): isso é «já carregada», não falha. Mas quem decide é a CONFERÊNCIA, não o texto do erro: outro índice único qualquer de
+          // `pac_contato`, uma prévia vencida ou uma confirmação repetida dão o mesmo 409/«duplicate key» e NÃO são «já carregada». (Por SQL, o ON CONFLICT teria de
+          // repetir o predicado do índice; por aqui a conferência vale com ou sem o índice.)
           let existe: boolean | null = null;
           try {
             existe = await jaGravada(linha.unidade, linha.ref);

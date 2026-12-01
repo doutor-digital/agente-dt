@@ -228,6 +228,60 @@ test('a franquia fora do ar derruba a rodada nas 2 primeiras tentativas do dia e
   assert.deepEqual((l.contagens as { avisos: string[] }).avisos, ['tratamentos-indisponiveis']); // quem confere o seco VÊ que veio sem o grupo da franquia
 });
 
+test('falha que NÃO é da franquia (Kommo, RH) não faz a rodada aceitar a lista sem o grupo dela', async () => {
+  const tolerou: boolean[] = [];
+  const { d } = deps({ estado: 'seco' });
+  d.coletar = (async (e: { tolerarIncompleta?: boolean }) => {
+    tolerou.push(e.tolerarIncompleta === true);
+    throw new Error('Kommo 500');
+  }) as unknown as DepsDaCarga['coletar'];
+  for (let i = 0; i < 3; i++) await rodarCarga(unit, { ...d, agora: new Date(AGORA.getTime() + i * 600_000) });
+  assert.deepEqual(tolerou, [false, false, false]);
+});
+
+test('CARGA INTERROMPIDA: a gravação que não chegou ao RH (resposta incerta, nada gravado) é completada na rodada seguinte — uma vez só, sem duplicar', async () => {
+  const falho = rhFalso({ falha: 'incerto' }); // não grava nada
+  const { d, armazem } = deps({ estado: 'ligado', rh: falho });
+  assert.equal((await rodarCarga(unit, d)).situacao, 'incerto');
+  assert.equal(falho.escritas.length, 0);
+  const bom = rhFalso(); // o RH voltou: a linha NÃO existe, então grava
+  const r2 = await rodarCarga(unit, { ...d, rh: bom, agora: new Date('2026-12-02T10:10:00Z') });
+  assert.equal(r2.situacao, 'gravado');
+  assert.equal(bom.escritas.length, 1);
+  const r3 = await rodarCarga(unit, { ...d, rh: bom, agora: new Date('2026-12-02T10:20:00Z') });
+  assert.equal(r3.motivo, 'ja-fez-hoje');
+  assert.equal(bom.escritas.length, 1);
+  assert.equal(armazem.linhas.filter((l) => l.modo === 'ligado').length, 1);
+});
+
+test('o motivo guardado não repete nome nem telefone (mensagem de banco com a linha que falhou)', async () => {
+  const rh = rhFalso({ falha: 'recusa' });
+  rh.gravar = async () => { throw new Error('null value in column "x"\nDETAIL: Failing row contains ({"n":"Ana Teste","t":"5563999990001"})'); };
+  const { d, armazem } = deps({ estado: 'ligado', rh });
+  await rodarCarga(unit, d);
+  const motivo = String(armazem.linhas.find((l) => l.modo === 'ligado')!.motivo);
+  assert.equal(motivo, 'null value in column "x"');
+});
+
+test('o banco do agente falhando DEPOIS de o RH gravar não vira «o RH recusou»: a linha local fica gravando e a retomada confere o RH', async () => {
+  const rh = rhFalso();
+  const { d, armazem } = deps({ estado: 'ligado', rh });
+  const concluir = armazem.concluir.bind(armazem);
+  let quebrou = false;
+  armazem.concluir = async (id, x) => {
+    if (!quebrou && x.situacao === 'gravado') { quebrou = true; throw new Error('timeout do banco do agente'); }
+    return concluir(id, x);
+  };
+  const r1 = await rodarCarga(unit, d);
+  assert.equal(r1.motivo, 'falhou');
+  assert.equal(rh.escritas.length, 1);
+  assert.equal(armazem.linhas.find((l) => l.modo === 'ligado')!.situacao, 'gravando');
+  // 20 min depois a linha local está velha: retomada, o RH já tem a linha, nada é escrito de novo
+  const r2 = await rodarCarga(unit, { ...d, agora: new Date('2026-12-02T10:20:00Z') });
+  assert.equal(r2.situacao, 'ja_gravado');
+  assert.equal(rh.escritas.length, 1);
+});
+
 test('resposta incerta do RH vira «incerto»; a rodada seguinte CONFERE antes e, se a linha apareceu, não grava de novo', async () => {
   const falho = rhFalso({ falha: 'incerto' });
   const { d, armazem } = deps({ estado: 'ligado', rh: falho });

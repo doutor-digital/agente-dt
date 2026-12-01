@@ -26,7 +26,7 @@ import { contaDoKommo, grupoDaUnidade } from './crm-compartilhado.js';
 import { carregarFunis } from './franquia-sync-worker.js';
 import {
   ID_RESGATE_LISTA, MAXIMO_PADRAO, META_DIA_PADRAO, diaEHoraDeBrasilia, horaDaCarga, linhaDoRh, mapaDeUnidades, montarLista, FUSO_DA_CARGA,
-  type ContagensDaLista, type CorpoDaLista,
+  motivoSeguro, type ContagensDaLista, type CorpoDaLista,
 } from './resgate-lista.js';
 import { coletar, type Coleta, type FranquiaDaLista, type KommoDaLista } from './resgate-lista-fontes.js';
 import { GravacaoIncerta, rhDoPainel, type RhDaLista } from './resgate-lista-rh.js';
@@ -143,11 +143,14 @@ export interface DepsDaCarga {
   pausaMs?: number;
 }
 
-/** `unidade|dia|modo` → falhas de hoje neste processo (o teto de tentativas por dia). */
+/** `unidade|dia|modo` → falhas de hoje neste processo (o teto de tentativas por dia). Reiniciar o servidor zera: no pior caso são mais 3 tentativas. */
 const falhasDoDia = new Map<string, number>();
+/** o mesmo, só das falhas que vieram da FRANQUIA: a lista sem o grupo dela só vale depois de a franquia ter falhado, não porque o RH recusou duas vezes. */
+const falhasDaFranquia = new Map<string, number>();
 
 export function _limparMemoriaDaCarga(): void {
   falhasDoDia.clear();
+  falhasDaFranquia.clear();
 }
 
 function franquiaDaUnidade(unit: Unit, dias: number): FranquiaDaLista | null {
@@ -174,7 +177,7 @@ export async function rodarCarga(unit: Unit, deps: DepsDaCarga = {}): Promise<Re
   try {
     return await rodada(unit, deps, { agora, env, dia, modo }, r);
   } catch (err) {
-    logger.warn({ err: err instanceof Error ? err.message : String(err), unit: unit.slug }, `${ID_RESGATE_LISTA}: a lista de hoje falhou — tento de novo na próxima rodada`);
+    logger.warn({ err: motivoSeguro(err), unit: unit.slug }, `${ID_RESGATE_LISTA}: a lista de hoje falhou — tento de novo na próxima rodada`);
     return { ...r, motivo: 'falhou' };
   }
 }
@@ -222,13 +225,14 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
       agora, tz: FUSO_DA_CARGA, dias: limites.dias, maximo: limites.maximo, funis, kommo,
       franquia: deps.franquia !== undefined ? deps.franquia : franquiaDaUnidade(unit, limites.dias),
       // na última tentativa do dia aceita a lista sem o grupo da franquia (avisando nas contagens): melhor lista sem ele do que dia sem lista
-      tolerarIncompleta: (falhasDoDia.get(chaveDeFalhas) ?? 0) >= TENTATIVAS_POR_DIA - 1,
+      tolerarIncompleta: (falhasDaFranquia.get(chaveDeFalhas) ?? 0) >= TENTATIVAS_POR_DIA - 1,
       pausaMs: deps.pausaMs,
     });
     lista = montarLista({ nomeDaUnidade: caixa.nome, hoje: dia, candidatos: coleta.candidatos, metaDia: limites.metaDia, maximo: limites.maximo });
   } catch (err) {
     falhasDoDia.set(chaveDeFalhas, (falhasDoDia.get(chaveDeFalhas) ?? 0) + 1);
-    await armazem.concluir(linhaId, { situacao: 'falhou', motivo: `não consegui montar a lista: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300) });
+    if (err instanceof Error && err.message.startsWith('franquia:')) falhasDaFranquia.set(chaveDeFalhas, (falhasDaFranquia.get(chaveDeFalhas) ?? 0) + 1);
+    await armazem.concluir(linhaId, { situacao: 'falhou', motivo: `não consegui montar a lista: ${motivoSeguro(err)}` });
     throw err;
   }
   const contagens = { ...lista.contagens, fora: coleta.fora, foraSemIdExato: coleta.foraSemIdExato, avisos: coleta.avisos };
@@ -246,19 +250,22 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
   // 4. ligado: 1 linha no RH, conferindo antes e depois
   const rh = deps.rh!;
   const linha = linhaDoRh(caixa.slug, dia, lista.corpo);
+  let desfecho: Awaited<ReturnType<RhDaLista['gravar']>>;
   try {
-    const desfecho = await rh.gravar(linha);
-    const situacao: Situacao = desfecho === 'gravado' ? 'gravado' : 'ja_gravado';
-    await armazem.concluir(linhaId, { situacao, json: lista.corpo, contagens });
-    logger.info({ unit: unit.slug, dia, desfecho, ...lista.contagens }, `${ID_RESGATE_LISTA}: lista ${desfecho === 'gravado' ? 'gravada no RH' : 'já estava no RH'}`);
-    return { ...r, situacao };
+    desfecho = await rh.gravar(linha);
   } catch (err) {
     falhasDoDia.set(chaveDeFalhas, (falhasDoDia.get(chaveDeFalhas) ?? 0) + 1);
     const incerto = err instanceof GravacaoIncerta;
-    await armazem.concluir(linhaId, { situacao: incerto ? 'incerto' : 'falhou', json: lista.corpo, contagens, motivo: (err instanceof Error ? err.message : 'falhou').slice(0, 300) });
+    await armazem.concluir(linhaId, { situacao: incerto ? 'incerto' : 'falhou', json: lista.corpo, contagens, motivo: motivoSeguro(err) });
     logger.warn({ unit: unit.slug, dia, incerto }, `${ID_RESGATE_LISTA}: ${incerto ? 'não sei se a lista foi gravada no RH (a próxima rodada confere antes)' : 'o RH recusou a lista'}`);
     return { ...r, situacao: incerto ? 'incerto' : 'falhou', motivo: incerto ? 'incerto' : 'falhou' };
   }
+  // O RH respondeu: daqui em diante, erro do banco do agente NÃO é recusa do RH (a linha pode já estar lá): a linha local fica «gravando», fica velha e a
+  // rodada seguinte a retoma, conferindo o RH antes de qualquer coisa.
+  const situacao: Situacao = desfecho === 'gravado' ? 'gravado' : 'ja_gravado';
+  await armazem.concluir(linhaId, { situacao, json: lista.corpo, contagens });
+  logger.info({ unit: unit.slug, dia, desfecho, ...lista.contagens }, `${ID_RESGATE_LISTA}: lista ${desfecho === 'gravado' ? 'gravada no RH' : 'já estava no RH'}`);
+  return { ...r, situacao };
 }
 
 // ── o relógio ──────────────────────────────────────────────────────────────────────────────────

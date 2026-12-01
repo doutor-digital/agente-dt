@@ -8,6 +8,9 @@
  * `{"titulo","meta_dia","leads":[{k,g,n,q,dt,t,a}]}` — k = chave, g = grupo (prioridade), n = nome, q = motivo, dt = data do fato,
  * t = telefone, a = o que fazer. Nenhum campo novo.
  *
+ * UMA LINHA POR UNIDADE E DIA, `ref` = `carga:AAAA-MM-DD`, sem fatiar: o corpo é CORTADO no fim (menor prioridade) quando passa do tamanho, nunca dividido em partes (partes com o
+ * mesmo ref colidem no índice único do RH, e carga fatiada que para no meio fica incompleta para sempre).
+ *
  * IDENTIDADE: `k` é SEMPRE o id da origem — o id do cartão do Kommo (só dígitos) ou `crm:<idClient da franquia>`. Nunca casa por nome:
  * quem não tem id exato de origem não entra (o worker conta quantos ficaram de fora, para quem confere o seco decidir).
  */
@@ -98,7 +101,8 @@ const dmy = (iso: string): string => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${i
  * têm de começar em 55. Qualquer outra coisa (estrangeiro, lixo) não é telefone da lista: null.
  */
 export function telefoneDaLista(bruto: string | null | undefined): string | null {
-  const d = String(bruto ?? '').replace(/\D+/g, '');
+  // zero de tronco («011 99999-9999», «+55 011…») é comum em cadastro manual: sai antes de contar os dígitos
+  const d = String(bruto ?? '').replace(/\D+/g, '').replace(/^0+/, '').replace(/^550+/, '55');
   let local: string;
   if (d.length === 10 || d.length === 11) local = d;
   else if ((d.length === 12 || d.length === 13) && d.startsWith('55')) local = d.slice(2);
@@ -199,6 +203,16 @@ export function montarLista(e: EntradaDaMontagem): { corpo: CorpoDaLista; contag
   const corpo = corpoDe();
   const comTelefone = corpo.leads.filter((l) => l.t).length;
   return { corpo, contagens: { porOrigem, total: corpo.leads.length, comTelefone, semTelefone: corpo.leads.length - comTelefone, repetidos, cortados, telefoneCompartilhado } };
+}
+
+/**
+ * O motivo de uma falha, que vai para o banco do agente (texto livre que quem confere o seco lê em SQL) e para o log. Mensagem de banco repete a LINHA
+ * que falhou («Failing row contains (…)»), e a linha da lista tem nome e telefone de paciente: corta daí em diante e apaga qualquer sequência longa de dígitos.
+ */
+export function motivoSeguro(err: unknown, limite = 200): string {
+  const bruto = err instanceof Error ? err.message : String(err ?? 'falhou');
+  const sem = bruto.split(/Failing row|DETAIL:|Detail:/)[0]!.replace(/\d{8,}/g, '…').replace(/\s+/g, ' ').trim();
+  return (sem || 'falhou').slice(0, limite);
 }
 
 // ── a linha do RH ─────────────────────────────────────────────────────────────────────────────

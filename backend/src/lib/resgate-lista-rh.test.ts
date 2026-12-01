@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GravacaoIncerta, ehConflitoDeUnicidade, rhDoServidor } from './resgate-lista-rh.js';
+import { GravacaoIncerta, rhDoServidor } from './resgate-lista-rh.js';
 import { ErroSistemas, type ConfigSistemas } from './integracoes/sistemas.js';
 import { linhaDoRh, montarLista } from './resgate-lista.js';
 
@@ -80,28 +80,27 @@ test('duas gravações seguidas da mesma lista: a 2ª só confere e não escreve
   assert.equal(s.escritas().length, 2); // preparar + confirmar, uma vez só
 });
 
-test('o índice único do RH recusa a duplicata (23505 / duplicate key): é «já carregada», não falha — mesmo que a conferência não tenha visto a linha antes', async () => {
-  for (const confirmar of [{ status: 400, corpo: { erro: 'duplicate key value violates unique constraint "pac_contato_resgate_carga_uq" (23505)' } }, { status: 409, corpo: { erro: 'ERROR: 23505 duplicate key' } }]) {
-    const s = servidor({ existe: [false], confirmar });
+test('o índice único do RH recusa a duplicata (23505 / 409): vira «já carregada» porque a CONFERÊNCIA depois do erro acha a linha', async () => {
+  for (const confirmar of [{ status: 400, corpo: { erro: 'duplicate key value violates unique constraint "pac_contato_resgate_carga_uq" (23505)' } }, { status: 409, corpo: { erro: 'conflito' } }]) {
+    const s = servidor({ existe: [false, true], confirmar });
     assert.equal(await rhDoServidor(CFG, s.fetcher).gravar(linha()), 'ja-gravado', JSON.stringify(confirmar));
   }
+  const s = servidor({ existe: [false, true], preparar: { status: 409, corpo: { erro: 'conflito' } } });
+  assert.equal(await rhDoServidor(CFG, s.fetcher).gravar(linha()), 'ja-gravado');
 });
 
-test('409 SEM o texto da duplicata: só vale como «já carregada» se a conferência achar a linha; senão é falha (prévia vencida, confirmação repetida…)', async () => {
-  const achou = servidor({ existe: [false, true], preparar: { status: 409, corpo: { erro: 'conflito' } } });
-  assert.equal(await rhDoServidor(CFG, achou.fetcher).gravar(linha()), 'ja-gravado');
-  const naoAchou = servidor({ existe: [false, false], confirmar: { status: 409, corpo: { erro: 'a prévia já foi usada' } } });
-  await assert.rejects(
-    () => rhDoServidor(CFG, naoAchou.fetcher).gravar(linha()),
-    (e: unknown) => e instanceof ErroSistemas && e.status === 409 && !(e instanceof GravacaoIncerta),
-  );
-});
-
-test('ehConflitoDeUnicidade só reconhece o conflito (outros 4xx e erros comuns não)', () => {
-  assert.equal(ehConflitoDeUnicidade(new ErroSistemas('ERROR: duplicate key value (23505)', 400)), true);
-  assert.equal(ehConflitoDeUnicidade(new ErroSistemas('x', 409)), false); // o 409 sozinho não prova duplicata
-  assert.equal(ehConflitoDeUnicidade(new ErroSistemas('permission denied for table pac_contato', 403)), false);
-  assert.equal(ehConflitoDeUnicidade(new Error('23505')), false);
+test('«duplicate key» / 409 SEM a linha no RH NÃO é «já carregada» (outro índice único, prévia vencida, confirmação repetida): sobe como falha, nunca como já gravado', async () => {
+  for (const confirmar of [
+    { status: 400, corpo: { erro: 'duplicate key value violates unique constraint "pac_contato_unidade_paciente_tipo_key" (23505)' } },
+    { status: 409, corpo: { erro: 'a prévia já foi usada' } },
+  ]) {
+    const s = servidor({ existe: [false, false], confirmar });
+    await assert.rejects(
+      () => rhDoServidor(CFG, s.fetcher).gravar(linha()),
+      (e: unknown) => e instanceof ErroSistemas && !(e instanceof GravacaoIncerta),
+      JSON.stringify(confirmar),
+    );
+  }
 });
 
 test('a confirmação sem resposta é INCERTA (nunca falha limpa) — e se a conferência depois acha a linha, é já gravado', async () => {

@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  HORA_DA_CARGA, MAXIMO_PADRAO, META_DIA_PADRAO, ORIGENS, TAMANHO_MAXIMO_DO_CORPO, diaEHoraDeBrasilia, horaDaCarga, linhaDoRh, mapaDeUnidades, montarLista, refDaCarga, telefoneDaLista,
+  HORA_DA_CARGA, MAXIMO_PADRAO, META_DIA_PADRAO, ORIGENS, TAMANHO_MAXIMO_DO_CORPO, diaEHoraDeBrasilia, horaDaCarga, linhaDoRh, mapaDeUnidades, montarLista, motivoSeguro, refDaCarga, telefoneDaLista,
   type Candidato, type Origem,
 } from './resgate-lista.js';
 
@@ -37,6 +37,9 @@ test('telefoneDaLista: 10/11 dígitos ganham 55; 12/13 com 55 ficam; o resto nã
   assert.equal(telefoneDaLista('+55 63 3333-4444'), '556333334444');
   assert.equal(telefoneDaLista('+1 415 555 0100'), null);
   assert.equal(telefoneDaLista(null), null);
+  assert.equal(telefoneDaLista('(011) 99999-0001'), '5511999990001'); // zero de tronco
+  assert.equal(telefoneDaLista('+55 (063) 99999-0001'), '5563999990001');
+  assert.equal(telefoneDaLista('sem'), null);
 });
 
 test('ordem: fechou-nao-iniciou, perdido, faltou, avaliou, semana; dentro da origem o fato mais recente primeiro', () => {
@@ -194,4 +197,13 @@ test('o relógio é o de Brasília: 07:00 BRT = 10:00 UTC; antes das 07h e depoi
   // a virada do dia: 02:30 UTC de 03/12 ainda é 23:30 de 02/12 em Brasília
   assert.deepEqual(diaEHoraDeBrasilia(new Date('2026-12-03T02:30:00Z')), { dia: '2026-12-02', hora: 23 });
   assert.deepEqual(diaEHoraDeBrasilia(new Date('2026-12-02T10:00:00Z')), { dia: '2026-12-02', hora: 7 });
+});
+
+test('motivoSeguro: a mensagem de banco que repete a LINHA (nome e telefone do paciente) não vai para o banco do agente nem para o log', () => {
+  const m = motivoSeguro(new Error('null value in column "paciente" violates not-null constraint\nDETAIL: Failing row contains (a1b2, 2026-12-02, porto, LISTA, {"leads":[{"n":"Fulano","t":"5563999990001"}]})'));
+  assert.equal(m, 'null value in column "paciente" violates not-null constraint');
+  assert.equal(/Fulano|5563999990001/.test(m), false);
+  assert.equal(motivoSeguro(new Error('falhou para 5563999990001 agora')), 'falhou para … agora');
+  assert.equal(motivoSeguro(new Error('x'.repeat(500))).length, 200);
+  assert.equal(motivoSeguro(undefined), 'falhou');
 });

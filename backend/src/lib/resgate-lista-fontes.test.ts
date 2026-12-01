@@ -199,13 +199,13 @@ test('fechou e não iniciou (franquia): identidade pelo idClient (crm:<id>), tel
       trat(9004, 'Gil Teste', 'Não iniciado', '2026-04-01'), // fora da janela
       trat(9005, 'Hugo Teste', 'Não iniciado', '2026-11-22'),
     ],
-    clientes: { 9001: { whatsapp: '+5563999990901' }, 9005: { whatsapp: null } },
+    clientes: { 9001: { whatsapp: '+5563999990901' }, 9005: { whatsapp: '1234567' } }, // 9005: telefone inválido
   });
-  assert.deepEqual(coleta.candidatos.filter((c) => c.origem === 'fechou-nao-iniciou').map((c) => [c.k, c.telefone, c.nome]), [['crm:9001', '+5563999990901', 'Dora Teste']]);
-  assert.equal(coleta.fora['sem-whatsapp-na-franquia'], 1); // sem telefone não dá para conferir o cartão: fora
+  assert.deepEqual(coleta.candidatos.filter((c) => c.origem === 'fechou-nao-iniciou').map((c) => [c.k, c.telefone, c.nome]), [['crm:9001', '5563999990901', 'Dora Teste']]);
+  assert.equal(coleta.fora['sem-whatsapp-valido-na-franquia'], 1); // sem telefone não dá para conferir o cartão: fora
   // o cadastro foi pedido pelo ID (número), nunca por nome; e o Kommo só pelo telefone do cadastro
   assert.deepEqual(chamadas.cliente.sort(), [9001, 9005]);
-  assert.deepEqual(chamadas.porTelefone, ['+5563999990901']);
+  assert.deepEqual(chamadas.porTelefone, ['5563999990901']);
 });
 
 test('fechou e não iniciou: se o telefone do cadastro acha um cartão que não quer contato, a pessoa fica FORA', async () => {
@@ -213,17 +213,21 @@ test('fechou e não iniciou: se o telefone do cadastro acha um cartão que não 
   const { coleta } = await rodar({
     tratamentos: [trat(9101, 'Iara Teste', 'Não iniciado', '2026-11-20'), trat(9102, 'Joca Teste', 'Não iniciado', '2026-11-21')],
     clientes: { 9101: { whatsapp: '+5563999990911' }, 9102: { whatsapp: '+5563999990912' } },
-    porTelefone: { '+5563999990911': [optOut], '+5563999990912': [lead(8802, ST.GANHO)] },
+    porTelefone: { '5563999990911': [optOut], '5563999990912': [lead(8802, ST.GANHO)] },
   });
   assert.deepEqual(coleta.candidatos.map((c) => c.k), ['crm:9102']);
   assert.equal(coleta.fora['cartao-nao-quer'], 1);
 });
 
-test('fechou e não iniciou: o cadastro da franquia falhando deixa a pessoa de fora (na dúvida não entra) e não derruba a coleta', async () => {
-  const m = montar({ tratamentos: [trat(9201, 'Kiko Teste', 'Não iniciado', '2026-11-20')] });
-  m.franquia!.cliente = async () => { throw new Error('franquia fora'); };
+test('fechou e não iniciou: um cadastro que falha (menos da metade) deixa SÓ aquela pessoa de fora (na dúvida não entra) e não derruba a coleta', async () => {
+  const m = montar({
+    tratamentos: [trat(9201, 'Kiko Teste', 'Não iniciado', '2026-11-20'), trat(9202, 'Lara Teste', 'Não iniciado', '2026-11-21'), trat(9203, 'Meri Teste', 'Não iniciado', '2026-11-22')],
+    clientes: { 9202: { whatsapp: '63 99999-0922' }, 9203: { whatsapp: '63 99999-0923' } },
+  });
+  const ok = m.franquia!.cliente;
+  m.franquia!.cliente = async (id) => { if (id === 9201) throw new Error('franquia fora'); return ok(id); };
   const coleta = await coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0 });
-  assert.deepEqual(coleta.candidatos, []);
+  assert.deepEqual(coleta.candidatos.map((c) => c.k).sort(), ['crm:9202', 'crm:9203']);
   assert.equal(coleta.fora['nao-consegui-conferir'], 1);
 });
 
@@ -242,7 +246,7 @@ test('fechou e não iniciou: consulta futura (ou ◷ Retomar em) no cartão que 
   const { coleta } = await rodar({
     tratamentos: [trat(9501, 'Mara Teste', 'Não iniciado', '2026-11-20'), trat(9502, 'Nuno Teste', 'Não iniciado', '2026-11-21')],
     clientes: { 9501: { whatsapp: '+5563999990951' }, 9502: { whatsapp: '+5563999990952' } },
-    porTelefone: { '+5563999990951': [comConsultaFutura], '+5563999990952': [emEspera] },
+    porTelefone: { '5563999990951': [comConsultaFutura], '5563999990952': [emEspera] },
   });
   assert.deepEqual(coleta.candidatos, []);
   assert.equal(coleta.fora['cartao-nao-quer'], 2);
@@ -269,11 +273,37 @@ test('unidade sem franquia: só o Kommo, e não quebra', async () => {
   assert.equal(coleta.foraSemIdExato, null);
 });
 
-test('conta sem funil COMERCIAL: nada entra e o aviso diz por quê', async () => {
+test('conta sem funil COMERCIAL: a coleta FALHA (o Kommo inteiro sumiria da lista); tolerando, nada do Kommo entra e o aviso diz por quê', async () => {
   const m = montar({ semana: [lead(801, ST.QUALIF)] });
-  const coleta = await coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, funis: null, kommo: m.kommo, franquia: null, pausaMs: 0 });
+  const base = { agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, funis: null, kommo: m.kommo, franquia: null, pausaMs: 0 };
+  await assert.rejects(() => coletar(base), /sem o funil COMERCIAL/);
+  const coleta = await coletar({ ...base, tolerarIncompleta: true });
   assert.deepEqual(coleta.candidatos, []);
   assert.ok(coleta.avisos.includes('sem-funil'));
+});
+
+test('franquia respondeu a lista mas não os cadastros (metade ou mais sem conferir): FALHA a rodada; tolerando, segue com o aviso', async () => {
+  const c: Cenario = { tratamentos: [trat(9601, 'Ada Teste', 'Não iniciado', '2026-11-20'), trat(9602, 'Bela Teste', 'Não iniciado', '2026-11-21')], clientes: {} };
+  const m = montar(c);
+  m.franquia!.cliente = async () => { throw new Error('franquia 503'); };
+  const base = { agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0 };
+  await assert.rejects(() => coletar(base), /franquia: não consegui conferir 2 de 2/);
+  const coleta = await coletar({ ...base, tolerarIncompleta: true });
+  assert.deepEqual(coleta.candidatos, []);
+  assert.ok(coleta.avisos.includes('franquia-conferencia-falhou'));
+});
+
+test('tratamento com data de criação ilegível não derruba a unidade; a mesma pessoa com dois «não iniciado» gasta uma vaga só', async () => {
+  const { coleta, chamadas } = await rodar({
+    tratamentos: [
+      trat(9701, 'Cris Teste', 'Não iniciado', '2026-11-20'),
+      { ...trat(9701, 'Cris Teste', 'Não iniciado', '2026-11-10'), idTreatment: 97010 },
+      { ...trat(9702, 'Davi Teste', 'Não iniciado', '2026-11-21'), created: '0000-00-00' },
+    ],
+    clientes: { 9701: { whatsapp: '(63) 99999-0971' } },
+  });
+  assert.deepEqual(coleta.candidatos.map((x) => x.k), ['crm:9701']);
+  assert.deepEqual(chamadas.cliente, [9701]);
 });
 
 test('o Kommo falhando derruba a coleta (lista pela metade parece lista completa)', async () => {

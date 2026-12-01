@@ -13,7 +13,7 @@
  *
  *  FICA FORA (a decisão é do cartão do Kommo, a mesma da lista de recuperação): etiqueta de não contatar/currículo/fora do escopo, «✓ Opt-out WhatsApp»,
  *  motivo de perda encerrado (os dois campos ⊘ e o motivo nativo), ◷ Retomar em (hoje ou futuro) e consulta futura no cartão. Quem vem da franquia
- *  só entra se o telefone do cadastro achar o(s) cartão(ões) do Kommo e NENHUM deles tirar a pessoa (as MESMAS regras) — na dúvida (telefone ausente, Kommo fora) fica de fora.
+ *  só entra com telefone válido no cadastro e se NENHUM cartão do Kommo que esse telefone achar a tirar (as MESMAS regras); quem não tem cartão nenhum não tem marca de «não quer contato» em lugar nenhum e entra. Na dúvida (telefone ausente ou inválido, Kommo fora) fica de fora.
  *
  *  NÃO ENTRA, e é contado à parte: avaliação/exame desmarcado ou faltoso que só existe na AGENDA da franquia. A agenda traz o nome do paciente e não o
  *  `idClient`; casar por nome com um cadastro (ou com um cartão) é palpite que vira dado permanente. Quem confere o seco vê o tamanho do que ficou de fora.
@@ -27,7 +27,7 @@ import { ETAPA, type Funil } from './franquia-move.js';
 import type { Funis } from './franquia-sync-worker.js';
 import { epochDoValor, valorDoCampo } from './ponte-fila.js';
 import { contatoPrincipal, cartaoMostraConsulta, pessoaDoCartao, porQueNaoTocar, type MotivosNativos } from './rotina-nucleo.js';
-import { ORIGENS, type Candidato, type Origem } from './resgate-lista.js';
+import { ORIGENS, telefoneDaLista, type Candidato, type Origem } from './resgate-lista.js';
 
 const DIA_S = 86_400;
 const ID_PERDIDO = 143;
@@ -110,6 +110,8 @@ async function cartoesDoKommo(e: EntradaDaColeta, motivosNativos: MotivosNativos
   const lidos: DoCartao[] = [];
   const etapa = (nome: string): number | null => funis?.idDe('COMERCIAL' as Funil, nome)?.statusId ?? null;
   if (!funis) {
+    // sem o funil COMERCIAL (a leitura das etapas falhou ou a conta mudou) o Kommo inteiro some da lista: não é uma lista, é um dia perdido
+    if (!e.tolerarIncompleta) throw new Error('kommo: sem o funil COMERCIAL — a lista sairia sem os grupos do Kommo');
     coleta.avisos.push('sem-funil');
     return lidos;
   }
@@ -249,20 +251,27 @@ async function doFranquia(e: EntradaDaColeta, franquia: FranquiaDaLista, motivos
   }
   const desde = somarDias(hoje, -e.dias);
   const ate = somarDias(hoje, -3);
-  const pendentes = tr.tratamentos
-    .filter((t) => t.idClient !== null && ehNaoIniciado(t.statusName) && t.created)
+  const candidatos = tr.tratamentos
+    .filter((t) => t.idClient !== null && ehNaoIniciado(t.statusName) && t.created && !Number.isNaN(Date.parse(t.created)))
     .map((t) => ({ t, dia: dataLocalISO(new Date(t.created as string), e.tz) }))
     .filter((x) => x.dia >= desde && x.dia <= ate)
-    .sort((a, b) => (a.dia < b.dia ? 1 : -1))
-    .slice(0, TRATAMENTOS_CONFERIDOS);
+    .sort((a, b) => (a.dia < b.dia ? 1 : a.dia > b.dia ? -1 : 0) || (a.t.idClient as number) - (b.t.idClient as number));
+  // uma pessoa com dois tratamentos «não iniciado» gasta UMA vaga (o mais recente)
+  const vistos = new Set<number>();
+  const unicos = candidatos.filter((x) => (vistos.has(x.t.idClient as number) ? false : (vistos.add(x.t.idClient as number), true)));
+  const pendentes = unicos.slice(0, TRATAMENTOS_CONFERIDOS);
+  if (unicos.length > pendentes.length) coleta.fora['alem-do-teto-franquia'] = unicos.length - pendentes.length;
   const pausa = e.pausaMs ?? PAUSA_MS;
+  let tentados = 0;
+  let falhas = 0;
   for (const { t, dia } of pendentes) {
     const k = `crm:${t.idClient}`;
+    tentados++;
     try {
       const c = await franquia.cliente(t.idClient as number);
-      const tel = c?.whatsapp?.trim() || null;
+      const tel = telefoneDaLista(c?.whatsapp);
       if (!tel) {
-        conta(coleta.fora, 'sem-whatsapp-na-franquia'); // sem telefone não há como conferir o cartão («não quero mais»): na dúvida, fora
+        conta(coleta.fora, 'sem-whatsapp-valido-na-franquia'); // sem telefone não há como conferir o cartão («não quero mais»): na dúvida, fora
         continue;
       }
       const cartoes = await e.kommo.listLeadsPorTelefone(tel);
@@ -273,8 +282,14 @@ async function doFranquia(e: EntradaDaColeta, franquia: FranquiaDaLista, motivos
       }
       coleta.candidatos.push({ k, origem: 'fechou-nao-iniciou', nome: t.clientName, telefone: tel, dt: dia });
     } catch {
+      falhas++;
       conta(coleta.fora, 'nao-consegui-conferir');
     }
     if (pausa) await dormir(pausa);
+  }
+  // a franquia respondeu a lista mas não os cadastros (ou o Kommo caiu no meio): metade ou mais sem conferir é lista sem o grupo, não lista completa
+  if (falhas > 0 && falhas * 2 >= tentados) {
+    if (!e.tolerarIncompleta) throw new Error(`franquia: não consegui conferir ${falhas} de ${tentados} cadastros — a lista ficaria sem o grupo «fechou e não iniciou»`);
+    coleta.avisos.push('franquia-conferencia-falhou');
   }
 }
