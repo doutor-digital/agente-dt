@@ -442,7 +442,7 @@ async function passoAviso30(c: Ctx, a: Alvo, e: Estado1, minutos: number, gerent
   c.resumo.devidos['aviso-30']++;
   if (u.modo === 'seco') {
     c.resumo.simulados['aviso-30']++;
-    logger.info({ unit: u.slug, conversa: id, minutos, semNumero: !destino, grupo: !!u.grupo }, `${ID_CICLO}: SECO — mandaria o aviso de 30 min à gerente (nada foi enviado)`);
+    logger.info({ unit: u.slug, conversa: id, minutos, semNumero: !destino, grupo: !!u.grupo }, `${ID_CICLO}: SECO — mandaria o aviso de 30 min ${u.grupo ? 'ao grupo' : 'à gerente'} (nada foi enviado)`);
     return;
   }
   c.resumo.saidas++;

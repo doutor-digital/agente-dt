@@ -9,18 +9,23 @@ import assert from 'node:assert/strict';
 
 const { grupoDaDemora } = await import('./gerente.js');
 
-test('grupoDaDemora: lê o grupo da unidade de CRM_DEMORA_GRUPOS (várias unidades, separadas por ; ou ,)', () => {
-  const env = { CRM_DEMORA_GRUPOS: 'uni-a=111-222@g.us; uni-b = 333@g.us,uni-c=444@g.us' };
+test('grupoDaDemora: lê o grupo da unidade de CRM_DEMORA_GRUPOS (JSON {"<slug>":"<id>@g.us"}, como as outras automações por unidade)', () => {
+  const env = { CRM_DEMORA_GRUPOS: '{"uni-a":"111-222@g.us","uni-c":" 444@g.us "}' };
   assert.equal(grupoDaDemora('uni-a', env), '111-222@g.us');
-  assert.equal(grupoDaDemora('uni-b', env), '333@g.us');
-  assert.equal(grupoDaDemora('uni-c', env), '444@g.us');
+  assert.equal(grupoDaDemora('uni-c', env), '444@g.us', 'espaços ao redor do id não atrapalham');
+  assert.equal(grupoDaDemora('uni-a', { CRM_DEMORA_GRUPOS: '\'{"uni-a":"111@g.us"}\'' }), '111@g.us', 'aspas simples em volta (como vem do .env) também');
 });
 
-test('grupoDaDemora: sem entrada, variável vazia ou id que não é de grupo = null (vale o caminho de sempre)', () => {
+test('grupoDaDemora: sem entrada ou variável vazia = null, sem alarde (vale o caminho de sempre)', () => {
   assert.equal(grupoDaDemora('uni-a', {}), null);
   assert.equal(grupoDaDemora('uni-a', { CRM_DEMORA_GRUPOS: '' }), null);
-  assert.equal(grupoDaDemora('uni-x', { CRM_DEMORA_GRUPOS: 'uni-a=111@g.us' }), null);
-  assert.equal(grupoDaDemora('uni-a', { CRM_DEMORA_GRUPOS: 'uni-a=5594999990000' }), null, 'telefone não vale como grupo');
-  assert.equal(grupoDaDemora('uni-a', { CRM_DEMORA_GRUPOS: 'uni-a=111@s.whatsapp.net' }), null);
-  assert.equal(grupoDaDemora('uni-a', { CRM_DEMORA_GRUPOS: 'uni-a' }), null);
+  assert.equal(grupoDaDemora('uni-x', { CRM_DEMORA_GRUPOS: '{"uni-a":"111@g.us"}' }), null);
+});
+
+test('grupoDaDemora: entrada que existe mas não vale (telefone, JSON quebrado, formato antigo) = null — o log avisa, o caminho de sempre segue', () => {
+  assert.equal(grupoDaDemora('uni-a', { CRM_DEMORA_GRUPOS: '{"uni-a":"5594999990000"}' }), null, 'telefone não vale como grupo');
+  assert.equal(grupoDaDemora('uni-a', { CRM_DEMORA_GRUPOS: '{"uni-a":"111@s.whatsapp.net"}' }), null);
+  assert.equal(grupoDaDemora('uni-a', { CRM_DEMORA_GRUPOS: '{"uni-a":123}' }), null);
+  assert.equal(grupoDaDemora('uni-a', { CRM_DEMORA_GRUPOS: 'uni-a=111@g.us' }), null, 'não é JSON');
+  assert.equal(grupoDaDemora('uni-a', { CRM_DEMORA_GRUPOS: '["uni-a"]' }), null);
 });

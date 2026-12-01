@@ -3,6 +3,7 @@
  * e os avisos de demora. O número mora em `crm_tarefa_zap` (tela Tarefas), o mesmo das atendentes. Arquivo à parte, com poucos imports, para a régua
  * poder usá-lo sem puxar o worker da demora (que importa a Sofia, que importa a régua).
  */
+import { logger } from '../logger.js';
 import { prisma } from '../prisma.js';
 import { estadoDaAutomacao, type Estado } from '../automacoes-estado.js';
 import { GERENTE_DA_CAIXA } from '../chatwoot-unidades.js';
@@ -15,16 +16,33 @@ export const modoDaDemora = (slug: string, env: NodeJS.ProcessEnv = process.env)
 
 /**
  * O GRUPO de WhatsApp que recebe os avisos de 10 e 30 min de uma unidade (em vez do WhatsApp de cada atendente e da gerente). Vem do ambiente, nunca do
- * código: `CRM_DEMORA_GRUPOS=<slug>=<id>@g.us` (várias unidades separadas por `;` ou `,`). Sem entrada para a unidade, ou com id que não termina em
- * `@g.us`, vale o caminho de sempre (números de `crm_tarefa_zap`).
+ * código, no mesmo formato das outras automações por unidade: `CRM_DEMORA_GRUPOS={"<slug>":"<id>@g.us"}`. Sem entrada para a unidade, o caminho de sempre
+ * (números de `crm_tarefa_zap`). Entrada que existe mas não vale (JSON quebrado, id que não termina em `@g.us`) também cai no caminho de sempre, MAS avisa no
+ * log (uma vez por valor): quem configurou o grupo acredita que ele está valendo.
  */
+const jaAvisei = new Set<string>();
+const avisarUmaVez = (chave: string, msg: string): void => {
+  if (jaAvisei.has(chave)) return;
+  jaAvisei.add(chave);
+  logger.warn(msg);
+};
 export function grupoDaDemora(slug: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  for (const par of (env.CRM_DEMORA_GRUPOS ?? '').split(/[;,\n]/)) {
-    const i = par.indexOf('=');
-    if (i < 0 || par.slice(0, i).trim() !== slug) continue;
-    const id = par.slice(i + 1).trim();
-    return /^[0-9A-Za-z-]+@g\.us$/.test(id) ? id : null;
+  const bruto = env.CRM_DEMORA_GRUPOS?.trim();
+  if (!bruto) return null;
+  let mapa: Record<string, unknown> | null = null;
+  try {
+    mapa = JSON.parse(bruto.replace(/^'|'$/g, '')) as Record<string, unknown>;
+  } catch {
+    mapa = null;
   }
+  if (!mapa || typeof mapa !== 'object' || Array.isArray(mapa)) {
+    avisarUmaVez(`json|${bruto}`, 'crm-demora: CRM_DEMORA_GRUPOS não é um JSON {"<slug>":"<id>@g.us"} — os avisos seguem para os WhatsApp individuais');
+    return null;
+  }
+  if (!Object.hasOwn(mapa, slug)) return null;
+  const id = typeof mapa[slug] === 'string' ? (mapa[slug] as string).trim() : '';
+  if (/^[0-9A-Za-z-]+@g\.us$/.test(id)) return id;
+  avisarUmaVez(`id|${slug}|${id}`, `crm-demora: o grupo de ${slug} em CRM_DEMORA_GRUPOS não termina em @g.us — ignorado, os avisos seguem para os WhatsApp individuais`);
   return null;
 }
 
