@@ -3,7 +3,6 @@ import { z } from 'zod';
 import {
   AIMessage,
   HumanMessage,
-  SystemMessage,
   ToolMessage,
   type BaseMessage,
 } from '@langchain/core/messages';
@@ -11,7 +10,8 @@ import { DynamicStructuredTool } from '@langchain/core/tools';
 import { z as zod } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { getActiveConfig } from '../agent/config.js';
-import { composeSystemPromptForUnit, sinalDaUnidade } from '../agent/prompt-composer.js';
+import { composeSystemPromptEmPartesForUnit, sinalDaUnidade } from '../agent/prompt-composer.js';
+import { sistemaComCache } from '../lib/system-com-cache.js';
 import { leadFieldRuleDescription, leadFieldRuleSchema } from '../agent/tools.js';
 import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.js';
 import type { LeadFieldRule, Unit } from '@prisma/client';
@@ -406,7 +406,7 @@ export async function rodarTesteDaSofia(
   const userCount = messages.filter((m) => m.role === 'user').length;
   const assistantCount = messages.filter((m) => m.role === 'assistant').length;
   const isFirstTurn = userCount === 1 && assistantCount === 0;
-  const systemPrompt = await composeSystemPromptForUnit({
+  const partesDoPrompt = await composeSystemPromptEmPartesForUnit({
     unit,
     // com prompt de teste, o do AgentConfig sai: assim o teste é a base em qualquer unidade (dentro ou fora do piloto)
     agentConfigPrompt: promptDeTeste ? undefined : config.systemPrompt,
@@ -421,7 +421,10 @@ Você está rodando em MODO SANDBOX. O leadId atual é ${SANDBOX_LEAD_ID}. Trate
 como uma conversa real e use as tools normalmente quando fizer sentido — elas
 não vão alterar o CRM, mas suas chamadas serão mostradas como decisões pro
 operador revisar.`;
-  const fullSystem = `${systemPrompt}\n\n${opts.preambulo ?? sandboxPreamble}`;
+  // O texto é o de sempre (`prompt\n\npreâmbulo`); só ganhou a marca do cache da Anthropic no fim da parte que não muda entre
+  // conversas. O que muda por conversa (base de conhecimento da fala, o preâmbulo com o telefone) vem depois dela.
+  const restoDoSistema = `\n\n${[partesDoPrompt.resto, opts.preambulo ?? sandboxPreamble].filter(Boolean).join('\n\n')}`;
+  const fullSystem = `${partesDoPrompt.estavel}${restoDoSistema}`;
 
   const actions: SandboxAction[] = [];
   const timeline: TimelineEvent[] = [];
@@ -461,7 +464,7 @@ operador revisar.`;
     baseModel as unknown as { bindTools: (t: unknown[]) => unknown }
   ).bindTools(tools) as unknown as Parameters<typeof invokeChatModel>[0]['model'];
 
-  const history: BaseMessage[] = [new SystemMessage(fullSystem)];
+  const history: BaseMessage[] = [sistemaComCache(unit, { estavel: partesDoPrompt.estavel, resto: restoDoSistema }, { ttl: '1h' })];
   for (const m of messages) {
     if (m.role === 'user') history.push(new HumanMessage(m.content));
     else history.push(new AIMessage(m.content));
