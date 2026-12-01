@@ -2628,6 +2628,29 @@ export function composeFlattenedPrompt(input: ComposeInput): string {
 }
 
 export function composeSystemPrompt(input: ComposeInput): string {
+  return montarBlocosDoPrompt(input).blocks.join('\n\n');
+}
+
+/**
+ * O MESMO texto de `composeSystemPrompt`, cortado em dois onde começa o que muda por conversa ou por mensagem (memória do lead,
+ * contexto, base de conhecimento buscada pela fala, consulta, etapa, anúncio, oferta, hora, histórico). `estavel + '\n\n' + resto`
+ * é, byte a byte, o que `composeSystemPrompt` devolve (com `resto` vazio, só o `estavel`); o que muda é só ONDE o cache da Anthropic
+ * pode ser marcado: no fim do `estavel`. Sem isto, quem monta o prompt inteiro numa string só (o Chatwoot, o playground) manda ~40 mil tokens cheios a cada
+ * chamada (Parauapebas, nov/2026: 372 chamadas de ~43 mil tokens, todas fora do cache).
+ */
+export function composeSystemPromptEmPartes(input: ComposeInput): { estavel: string; resto: string } {
+  // A garantia byte a byte e a posição fixa do corte só valem para quem NÃO tem lead (Chatwoot, playground, prévia): com leadId há
+  // blocos de lead que podem vir vazios (telefone nulo) ou mover o corte (memória sem base de conhecimento deixa o estável vazio).
+  // Falha alto em vez de cachear um prefixo errado; o atendimento com lead usa `composeSystemPromptParts`.
+  if (input.leadId != null || input.leadMemory) {
+    throw new Error('composeSystemPromptEmPartes não serve a prompt com lead (leadId/leadMemory): use composeSystemPromptParts');
+  }
+  const { blocks, corte } = montarBlocosDoPrompt(input);
+  const c = corte < 0 ? blocks.length : corte;
+  return { estavel: blocks.slice(0, c).join('\n\n'), resto: blocks.slice(c).join('\n\n') };
+}
+
+function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: number } {
   const {
     unit,
     agentConfigPrompt,
@@ -2652,14 +2675,22 @@ export function composeSystemPrompt(input: ComposeInput): string {
 
   if (unit.singlePromptMode) {
     const single: string[] = [];
+    let corteSingle = -1;
+    const marcarSingle = () => {
+      if (corteSingle < 0) corteSingle = single.length;
+    };
+    const pushVS = (bloco: string) => {
+      marcarSingle();
+      single.push(bloco);
+    };
     if (customBase) single.push(customBase);
     // O prompt único é escrito à mão: as chaves de conversa curta entram logo depois dele, para valer mais (conversa-direta.ts).
     const conversaDiretaSingle = renderConversaDiretaDaUnidade(unit);
     if (conversaDiretaSingle) single.push(conversaDiretaSingle);
     const memBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit), input.agora));
-    if (memBlock) single.push(memBlock);
+    if (memBlock) pushVS(memBlock);
     const outraBlockSingle = renderConversaComOutraSofia(outraSofia, unit.spineEnabled, relogioDaUnidade(unit, input.agora));
-    if (outraBlockSingle) single.push(outraBlockSingle);
+    if (outraBlockSingle) pushVS(outraBlockSingle);
     const semAgendaSingle = renderSemAgenda(unit);
     if (semAgendaSingle) single.push(semAgendaSingle);
     // Fato da rede e quem atende — valem também para quem escreveu o prompt inteiro à mão.
@@ -2667,28 +2698,40 @@ export function composeSystemPrompt(input: ComposeInput): string {
     if (redeSingle) single.push(redeSingle);
     single.push(renderNaoPaciente());
     if (leadId && Number.isFinite(leadId) && leadId > 0) {
-      single.push(renderConversationContext(leadId, telefone));
+      pushVS(renderConversationContext(leadId, telefone));
     }
+    // O corte cai AQUI mesmo sem base de conhecimento neste turno: ela entra ou não conforme a fala, e um corte que anda de turno
+    // para turno é um prefixo diferente a cada vez (o cache só reaproveita prefixo idêntico).
+    marcarSingle();
     const knBlock = renderKnowledge(knowledge);
-    if (knBlock) single.push(knBlock);
+    if (knBlock) pushVS(knBlock);
     const consultaBlockSingle = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia);
-    if (consultaBlockSingle) single.push(consultaBlockSingle);
+    if (consultaBlockSingle) pushVS(consultaBlockSingle);
     const etapaBlockSingle = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora));
     const cartaoBlockSingle = consultaBlockSingle ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit), input.agora));
-    if (cartaoBlockSingle) single.push(cartaoBlockSingle);
+    if (cartaoBlockSingle) pushVS(cartaoBlockSingle);
     const anuncioBlockSingle = renderAnuncioDeOrigem(estadoEtapa?.anuncio);
-    if (etapaBlockSingle) single.push(etapaBlockSingle);
-    if (anuncioBlockSingle) single.push(anuncioBlockSingle);
+    if (etapaBlockSingle) pushVS(etapaBlockSingle);
+    if (anuncioBlockSingle) pushVS(anuncioBlockSingle);
     const ofertaBlockSingle = renderOfertaDaCampanha(input.ofertaDaCampanha);
-    if (ofertaBlockSingle) single.push(ofertaBlockSingle);
+    if (ofertaBlockSingle) pushVS(ofertaBlockSingle);
     // No fim, como no caminho montado: a hora muda por minuto e não pode ficar antes de texto estável (cache por prefixo)
     const agoraSingle = renderAgoraNoTurno(input);
-    if (agoraSingle) single.push(agoraSingle);
-    single.push(...doHistorico.blocos);
-    return single.join('\n\n');
+    if (agoraSingle) pushVS(agoraSingle);
+    for (const b of doHistorico.blocos) pushVS(b);
+    return { blocks: single, corte: corteSingle };
   }
 
   const blocks: string[] = [];
+  // Onde começa o que muda por conversa/mensagem (-1: nada disso entrou). Tudo antes dele é igual entre turnos da mesma unidade.
+  let corte = -1;
+  const marcar = () => {
+    if (corte < 0) corte = blocks.length;
+  };
+  const pushV = (bloco: string) => {
+    marcar();
+    blocks.push(bloco);
+  };
 
   blocks.push(renderPersona(unit, input.redeDeUnidades));
 
@@ -2739,20 +2782,20 @@ export function composeSystemPrompt(input: ComposeInput): string {
   );
   if (lessonsBlock) blocks.push(lessonsBlock);
   const memoryBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit), input.agora));
-  if (memoryBlock) blocks.push(memoryBlock);
+  if (memoryBlock) pushV(memoryBlock);
   const outraSofiaBlock = renderConversaComOutraSofia(outraSofia, unit.spineEnabled, relogioDaUnidade(unit, input.agora));
-  if (outraSofiaBlock) blocks.push(outraSofiaBlock);
-  if (faltaBlock) blocks.push(faltaBlock);
+  if (outraSofiaBlock) pushV(outraSofiaBlock);
+  if (faltaBlock) pushV(faltaBlock);
   // Se a resposta anterior não chegou, ela precisa saber ANTES de responder:
   // senão continua como se tivesse falado, e o paciente não viu nada.
   if (leadId && Number.isFinite(leadId) && leadId > 0) {
     const presa = consumirNaoEntregueDetalhe(unit.id, leadId);
     const entregaBlock = renderEntregaFalha(presa?.texto ?? null, presa?.motivo);
-    if (entregaBlock) blocks.push(entregaBlock);
+    if (entregaBlock) pushV(entregaBlock);
   }
 
   if (leadId && Number.isFinite(leadId) && leadId > 0) {
-    blocks.push(renderConversationContext(leadId, telefone));
+    pushV(renderConversationContext(leadId, telefone));
   }
 
   const globalActionsBlock = renderGlobalActions(globalActions);
@@ -2771,37 +2814,41 @@ export function composeSystemPrompt(input: ComposeInput): string {
   const redeBlock = renderDoutorHernia(unit, input.redeDeUnidades);
   if (redeBlock) blocks.push(redeBlock);
 
+  // O corte cai AQUI mesmo sem base de conhecimento neste turno: ela entra ou não conforme a fala, e um corte que anda de turno
+  // para turno é um prefixo diferente a cada vez (o cache só reaproveita prefixo idêntico). Quem não tem memória nem contexto de
+  // lead (o Chatwoot, o playground) corta sempre neste ponto; o que vem antes é da unidade, não da conversa.
+  marcar();
   const knowledgeBlock = renderKnowledge(knowledge);
-  if (knowledgeBlock) blocks.push(knowledgeBlock);
+  if (knowledgeBlock) pushV(knowledgeBlock);
 
   const flaggedBlock = renderFlaggedExamples(flaggedExamples);
   if (flaggedBlock) blocks.push(flaggedBlock);
 
   const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia);
-  if (consultaBlock) blocks.push(consultaBlock);
+  if (consultaBlock) pushV(consultaBlock);
   const cartaoBlock = consultaBlock ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit), input.agora));
-  if (cartaoBlock) blocks.push(cartaoBlock);
+  if (cartaoBlock) pushV(cartaoBlock);
   const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora));
-  if (etapaBlock) blocks.push(etapaBlock);
+  if (etapaBlock) pushV(etapaBlock);
 
   // DEPOIS de <coleta_origem> de propósito: quando o rastreio já sabe o anúncio,
   // este bloco proíbe a pergunta "como você nos conheceu". O bloco de coleta vive
   // no prefixo cacheado e não pode variar por lead sem derrubar o cache.
   const anuncioBlock = renderAnuncioDeOrigem(estadoEtapa?.anuncio);
-  if (anuncioBlock) blocks.push(anuncioBlock);
+  if (anuncioBlock) pushV(anuncioBlock);
   const ofertaBlock = renderOfertaDaCampanha(input.ofertaDaCampanha);
-  if (ofertaBlock) blocks.push(ofertaBlock);
+  if (ofertaBlock) pushV(ofertaBlock);
   // A hora vai NO FIM, junto do que é do turno: o cache por prefixo (OpenAI) vale até o primeiro byte que muda, e a hora muda a
   // cada minuto — no meio do texto ela jogaria fora as ações, regras, modelos, rede e base de conhecimento que vêm depois.
   const agoraBlock = renderAgoraNoTurno(input);
-  if (agoraBlock) blocks.push(agoraBlock);
+  if (agoraBlock) pushV(agoraBlock);
   // Por último entre os blocos do turno: é a ordem mais específica e precisa ser a mais recente.
-  blocks.push(...doHistorico.blocos);
+  for (const b of doHistorico.blocos) pushV(b);
 
   const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory));
-  if (firstTurnBlock) blocks.push(firstTurnBlock);
+  if (firstTurnBlock) pushV(firstTurnBlock);
 
-  return blocks.join('\n\n');
+  return { blocks, corte };
 }
 
 export function composeSystemPromptParts(input: ComposeInput): {
@@ -2997,6 +3044,13 @@ export async function composeSystemPromptForUnit(input: {
   agora?: Date;
 }): Promise<string> {
   return composeSystemPrompt(await loadComposeInput(input));
+}
+
+/** `composeSystemPromptForUnit` cortado em `{ estavel, resto }` (ver `composeSystemPromptEmPartes`): o mesmo texto, com o lugar onde o cache pode ser marcado. */
+export async function composeSystemPromptEmPartesForUnit(
+  input: Omit<Parameters<typeof composeSystemPromptForUnit>[0], 'leadId'>,
+): Promise<{ estavel: string; resto: string }> {
+  return composeSystemPromptEmPartes(await loadComposeInput(input));
 }
 
 export async function composeSystemPromptPartsForUnit(input: {

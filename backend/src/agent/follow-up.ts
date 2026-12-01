@@ -1,4 +1,5 @@
-import { HumanMessage, SystemMessage } from '@langchain/core/messages';
+import { HumanMessage } from '@langchain/core/messages';
+import { sistemaComCache } from '../lib/system-com-cache.js';
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { createChatModel, invokeChatModel, resolveModelName } from '../services/openai.service.js';
@@ -281,7 +282,9 @@ ${conversa}`.trim();
     const model = createChatModel(unit, { maxTokens: 300 });
     const saida = await invokeChatModel({
       model: model as unknown as Parameters<typeof invokeChatModel>[0]['model'],
-      messages: [new SystemMessage(base || 'Você é uma atendente de clínica.'), new HumanMessage(instrucao)],
+      // O sistema da régua é o mesmo para todo paciente da unidade no dia (persona, fatos, regras, a data de hoje): com a marca do cache a
+      // Anthropic cobra o preço cheio só na primeira e ~10% nas seguintes dentro de 5 min (77% das chamadas de Boa Vista em nov/2026).
+      messages: [sistemaComCache(unit, { estavel: base || 'Você é uma atendente de clínica.' }), new HumanMessage(instrucao)],
       unitId: unit.id,
       traceId: null,
       modelName: resolveModelName(unit),

@@ -237,9 +237,11 @@ test('sandbox: o núcleo que a conversa usa não importa Kommo, franquia, Asaas,
   const simuladas = corpos.match(/\[SANDBOX\]/g)?.length ?? 0;
   assert.ok(funcs >= 12 && simuladas >= funcs, `${simuladas} resultados [SANDBOX] para ${funcs} ferramentas`);
   // a conversa nunca passa leadId ao montar o prompt: sem cartão, sem franquia, sem memória de paciente real
-  assert.ok(!/leadId:\s*[^,}\n]*\bcomposeSystemPromptForUnit\b/.test(fonte));
-  const compose = fonte.slice(fonte.indexOf('composeSystemPromptForUnit({'), fonte.indexOf('const sandboxPreamble'));
-  assert.ok(!/leadId/.test(compose), 'composeSystemPromptForUnit no sandbox não pode receber leadId');
+  assert.ok(!/leadId:\s*[^,}\n]*\bcomposeSystemPromptEmPartesForUnit\b/.test(fonte));
+  const inicioDoCompose = fonte.indexOf('composeSystemPromptEmPartesForUnit({');
+  assert.ok(inicioDoCompose >= 0, 'o sandbox monta o prompt por composeSystemPromptEmPartesForUnit (se mudou, mude este guarda junto)');
+  const compose = fonte.slice(inicioDoCompose, fonte.indexOf('const sandboxPreamble'));
+  assert.ok(!/leadId/.test(compose), 'composeSystemPromptEmPartesForUnit no sandbox não pode receber leadId');
   assert.ok(/traceId: null/.test(fonte), 'a chamada ao modelo do sandbox não pertence a nenhum trace');
 });
 

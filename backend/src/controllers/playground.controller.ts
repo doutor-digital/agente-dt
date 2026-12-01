@@ -3,7 +3,6 @@ import { z } from 'zod';
 import {
   AIMessage,
   HumanMessage,
-  SystemMessage,
   ToolMessage,
   type BaseMessage,
 } from '@langchain/core/messages';
@@ -11,7 +10,8 @@ import { DynamicStructuredTool } from '@langchain/core/tools';
 import { z as zod } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { getActiveConfig } from '../agent/config.js';
-import { composeSystemPromptForUnit, sinalDaUnidade } from '../agent/prompt-composer.js';
+import { composeSystemPromptEmPartesForUnit, sinalDaUnidade } from '../agent/prompt-composer.js';
+import { sistemaComCache, ttlDoPromptDeTeste } from '../lib/system-com-cache.js';
 import { leadFieldRuleDescription, leadFieldRuleSchema } from '../agent/tools.js';
 import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.js';
 import type { LeadFieldRule, Unit } from '@prisma/client';
@@ -72,7 +72,12 @@ type TimelineEvent =
 interface AIMessageLike {
   content: unknown;
   tool_calls?: Array<{ id?: string; name: string; args?: Record<string, unknown> }>;
-  usage_metadata?: { input_tokens?: number; output_tokens?: number; total_tokens?: number };
+  usage_metadata?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    total_tokens?: number;
+    input_token_details?: { cache_read?: number; cache_creation?: number };
+  };
   response_metadata?: { tokenUsage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number } };
 }
 
@@ -406,7 +411,7 @@ export async function rodarTesteDaSofia(
   const userCount = messages.filter((m) => m.role === 'user').length;
   const assistantCount = messages.filter((m) => m.role === 'assistant').length;
   const isFirstTurn = userCount === 1 && assistantCount === 0;
-  const systemPrompt = await composeSystemPromptForUnit({
+  const partesDoPrompt = await composeSystemPromptEmPartesForUnit({
     unit,
     // com prompt de teste, o do AgentConfig sai: assim o teste é a base em qualquer unidade (dentro ou fora do piloto)
     agentConfigPrompt: promptDeTeste ? undefined : config.systemPrompt,
@@ -421,7 +426,11 @@ Você está rodando em MODO SANDBOX. O leadId atual é ${SANDBOX_LEAD_ID}. Trate
 como uma conversa real e use as tools normalmente quando fizer sentido — elas
 não vão alterar o CRM, mas suas chamadas serão mostradas como decisões pro
 operador revisar.`;
-  const fullSystem = `${systemPrompt}\n\n${opts.preambulo ?? sandboxPreamble}`;
+  // O texto é o de sempre (`prompt\n\npreâmbulo`); só ganhou a marca do cache da Anthropic no fim da parte que não muda entre
+  // conversas. O que muda por conversa (base de conhecimento da fala, o preâmbulo com o telefone) vem depois dela. Prompt de teste
+  // (digitado na hora, ninguém o reaproveita) fica no cache curto: a gravação de 1 h custa o dobro.
+  const restoDoSistema = `\n\n${[partesDoPrompt.resto, opts.preambulo ?? sandboxPreamble].filter(Boolean).join('\n\n')}`;
+  const fullSystem = `${partesDoPrompt.estavel}${restoDoSistema}`;
 
   const actions: SandboxAction[] = [];
   const timeline: TimelineEvent[] = [];
@@ -461,7 +470,10 @@ operador revisar.`;
     baseModel as unknown as { bindTools: (t: unknown[]) => unknown }
   ).bindTools(tools) as unknown as Parameters<typeof invokeChatModel>[0]['model'];
 
-  const history: BaseMessage[] = [new SystemMessage(fullSystem)];
+  // Cache de 1 h só para o prompt que se repete (o do Chatwoot). Prompt de teste e prévia com regras extras (`aprendizadosExtras` entram
+  // nos aprendizados, dentro do estável) são um prefixo novo a cada chamada: a gravação de 1 h custa o dobro e ninguém a lê.
+  const ttlDoSistema = ttlDoPromptDeTeste({ promptDeTeste, aprendizadosExtras: opts.aprendizadosExtras });
+  const history: BaseMessage[] = [sistemaComCache(unit, { estavel: partesDoPrompt.estavel, resto: restoDoSistema }, { ttl: ttlDoSistema })];
   for (const m of messages) {
     if (m.role === 'user') history.push(new HumanMessage(m.content));
     else history.push(new AIMessage(m.content));
@@ -492,7 +504,19 @@ operador revisar.`;
       iterations++;
 
       const usage = extractUsage(ai);
-      const costUsd = usage ? calculateCost(modelName, usage.prompt, usage.completion) : undefined;
+      // O custo conta o cache: leitura a 10% e gravação a 1,25x (5 min) ou 2x (1 h), como o registro em llm_calls.
+      const detalheDoCache = ai.usage_metadata?.input_token_details;
+      const gravado = detalheDoCache?.cache_creation ?? 0;
+      const costUsd = usage
+        ? calculateCost(
+            modelName,
+            usage.prompt,
+            usage.completion,
+            detalheDoCache?.cache_read ?? 0,
+            ttlDoSistema === '5m' ? gravado : 0,
+            ttlDoSistema === '1h' ? gravado : 0,
+          )
+        : undefined;
       if (usage) {
         totalPromptTokens += usage.prompt;
         totalCompletionTokens += usage.completion;
