@@ -51,6 +51,8 @@ import type { CartaoNoKommo } from './chatwoot-cartao-kommo.js';
 import { portaDoChatwoot, type ConversaLida, type PortaDoChatwoot } from './chatwoot-porta.js';
 import { combinadoPelaEquipe, consultaDosAtributos, consultasReaisDoPaciente, diaEHoraNoFuso, divergenciaDoCombinado, idsDaIntegracao, type ConsultaReal } from './chatwoot-horario-combinado.js';
 import { SpineService } from '../services/spine.service.js';
+import { avisarJoao } from './alerta-whatsapp.js';
+import { chaveDoAviso, textoDoAviso } from './aviso-de-agendamento.js';
 import { fusoDaUnidade } from './fuso.js';
 import { hojeDaUnidade, resumoDaPassagem } from './chatwoot-resumo-passagem.js';
 import { ETAPAS_PROTEGIDAS, gravarEtapaDoResgate, motivoDeNaoResponder, passarParaEquipeNoChatwoot, rodarSofiaDoChatwoot, type Fala, type ModoDaSofia, type ResultadoDaSofia } from './chatwoot-sofia.js';
@@ -220,6 +222,8 @@ export interface PortasDaIa {
   agendar(fn: () => void, ms: number): unknown;
   cancelar(t: unknown): void;
   hoje(): string;
+  /** a Sofia marcou uma consulta (só no ligado): o aviso no WhatsApp do João, se a automação «chatwoot-aviso-agendamento» está ligada (no papel, só uma linha de registro no banco: nenhuma nota na conversa) */
+  avisarAgendamento?(a: { slug: string; unidade: string; conversa: number; paciente: string | null; data: string; hora: string }): Promise<void>;
   /** o instante de agora (horário da clínica, feriado); opcional: o teste fixa, o real usa o relógio */
   agora?(): Date;
   /** grava a etapa da conversa (o resgate de «Perdido» → «Resgate», depois de a resposta sair); opcional: os testes que não tratam disso não precisam */
@@ -291,6 +295,25 @@ export async function perguntarTratamentoNaFranquia(
 }
 
 /** `tokenRobo`: o token do robô DESTA conta (undefined = o de Parauapebas, `CHATWOOT_SOFIA_BOT_TOKEN`; null = sem robô; texto = o da clínica de conta própria). */
+/** O aviso de agendamento em SECO: só grava a linha da medição em `chatwoot_regua_disparo` (a caixa é a da unidade); nenhuma nota na conversa. Devolve a linha gravada (ou null). */
+export async function registrarAvisoEmSeco(
+  a: { slug: string; conversa: number; data: string; hora: string },
+  texto: string,
+  gravar: (dados: { caixa: number; conversationId: number; regra: string; chave: string; modo: string; texto: string }) => Promise<unknown> = (data) => prisma.chatwootReguaDisparo.create({ data }),
+): Promise<{ caixa: number; conversationId: number; regra: string; chave: string; modo: string; texto: string } | null> {
+  const caixa = Number(Object.entries(CAIXAS_REGUA).find(([, slug]) => slug === a.slug)?.[0]);
+  if (!Number.isInteger(caixa) || caixa <= 0) return null;
+  const linha = { caixa, conversationId: a.conversa, regra: 'aviso-agendamento', chave: `${a.data}T${a.hora}`, modo: 'seco', texto: `🧪 [SECO] Aviso que iria para o WhatsApp do João: ${texto}`.slice(0, 1000) };
+  try {
+    await gravar(linha);
+  } catch (err) {
+    if ((err as { code?: string })?.code === 'P2002') return linha; // já estava gravada (a mesma linha): devolve-a
+    logger.warn({ err: String(err), conversa: a.conversa }, `${ID_IA}: não registrei o aviso de agendamento do seco`);
+    return null;
+  }
+  return linha;
+}
+
 export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string | null } = {}): PortasDaIa {
   const chat: PortaDoChatwoot = portaDoChatwoot(ctx);
   // Sofia como ROBÔ do Chatwoot (chatwoot-sofia-bot.ts): só com CHATWOOT_SOFIA_COMO_BOT=1 + CHATWOOT_SOFIA_BOT_TOKEN; senão, null
@@ -305,6 +328,17 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
   return {
     estado: (slug) => estadoDaAutomacao(slug, ID_IA, process.env.CHATWOOT_IA_SLUGS),
     unidade: (slug) => prisma.unit.findUnique({ where: { slug } }),
+    async avisarAgendamento(a) {
+      const e = estadoDaAutomacao(a.slug, 'chatwoot-aviso-agendamento', process.env.CHATWOOT_AVISO_AGENDAMENTO_SLUGS);
+      if (e === 'desligado') return;
+      const texto = textoDoAviso({ unidade: a.unidade, paciente: a.paciente, dia: dataPorExtenso(a.data), hora: a.hora });
+      if (e === 'seco') {
+        // SECO: só o banco (a medição fica em `chatwoot_regua_disparo`); nenhuma nota na conversa real
+        await registrarAvisoEmSeco(a, texto);
+        return;
+      }
+      await avisarJoao(texto, chaveDoAviso(a.slug, a.conversa, a.data, a.hora), 6 * 60 * 60_000);
+    },
     async mensagens(conversa) {
       const r = (await chamar(ctx, 'GET', `conversations/${conversa}/messages`)) as { payload?: unknown[] } | null;
       return Array.isArray(r?.payload) ? r.payload : [];
@@ -765,7 +799,13 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     return 'nota';
   }
   // o que ela FEZ conta agora (a resposta pode ser descartada logo abaixo): consulta marcada na franquia, passagem para a equipe
-  if (r.agendou) await evento('marcou', { nome: lida.nome || null, detalhe: `${r.agendou.data}T${r.agendou.hora}` });
+  if (r.agendou) {
+    await evento('marcou', { nome: lida.nome || null, detalhe: `${r.agendou.data}T${r.agendou.hora}` });
+    await p.avisarAgendamento?.({ slug: m.slug, unidade: unit.name, conversa: m.conversa, paciente: lida.nome || null, data: r.agendou.data, hora: r.agendou.hora }).catch((err) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: o aviso do agendamento não saiu`));
+  } else if (!r.passouParaEquipe && r.acoes.some((a) => a.tool === 'consultar_horarios')) {
+    // ofereceu horários e não marcou: é o que o alerta de «agendamento perdido» vigia (só o ligado grava)
+    await evento('ofereceu');
+  }
   if (r.passouParaEquipe) {
     if (!r.motivoDaPassagem) logger.info({ conversa: m.conversa }, `${ID_IA}: passou para a equipe sem categoria de motivo (a tela mostra «sem motivo registrado»)`);
     await evento('equipe', { detalhe: r.motivoDaPassagem ?? null });
@@ -987,7 +1027,7 @@ export async function retomarVigiasDoRegistro(
     eventos:
       d.eventos ??
       (async (desde) => {
-        const r = await prisma.sofiaEvento.findMany({ where: { criadoEm: { gte: desde } }, orderBy: { criadoEm: 'desc' }, take: TETO, select: { unitSlug: true, conversa: true, tipo: true, nome: true, criadoEm: true } });
+        const r = await prisma.sofiaEvento.findMany({ where: { criadoEm: { gte: desde }, tipo: { not: 'ofereceu' } }, orderBy: { criadoEm: 'desc' }, take: TETO, select: { unitSlug: true, conversa: true, tipo: true, nome: true, criadoEm: true } });
         if (r.length >= TETO) logger.warn({ teto: TETO }, `${ID_IA}: a retomada da vigia «Sofia parou» bateu o teto de eventos do Registro — os mais antigos ficaram de fora`);
         return r;
       }),

@@ -13,7 +13,7 @@
  *
  * Aqui não tem rede: quem manda à Meta (via Kapso) é o script `nova-unidade`.
  */
-import { TEXTOS_PARAU } from './chatwoot-regua-textos.js';
+import { MODELOS_AINDA_NAO_APROVADOS, TEXTOS_PARAU } from './chatwoot-regua-textos.js';
 import { SEMENTE_PARAUAPEBAS, configDaUnidade, nomeDoModeloNaMeta, type DadosDosModelos } from './chatwoot-unidades.js';
 
 export type CategoriaDoModelo = 'UTILITY' | 'MARKETING';
@@ -249,5 +249,6 @@ export function modeloParaMeta(nomeBase: string, texto: string, prefixo: string)
 /** Todos os modelos da régua para a unidade (dados + prefixo). */
 export function modelosDaUnidade(d: DadosDosModelos, prefixo: string): { modelos: ModeloGerado[]; faltando: Record<string, string[]> } {
   const { textos, faltando } = textosDaUnidade(d);
-  return { modelos: Object.entries(textos).map(([nome, t]) => modeloParaMeta(nome, t, prefixo)), faltando };
+  // os de texto só proposto (aniversário) não vão à Meta pelo kit: o dono cria e aprova à parte
+  return { modelos: Object.entries(textos).filter(([nome]) => !MODELOS_AINDA_NAO_APROVADOS.has(nome)).map(([nome, t]) => modeloParaMeta(nome, t, prefixo)), faltando };
 }

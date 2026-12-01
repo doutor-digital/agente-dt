@@ -14,7 +14,9 @@ import {
   camposDoModelo,
   janelaDe24hAberta,
   paraParametro,
+  candidatos,
   conversaDoChatwoot,
+  resumoDaMensagem,
   decidirEtiquetaCelular,
   decidirRegua,
   janelaAberta,
@@ -29,6 +31,9 @@ import {
   type Disparo,
   type MensagemResumo,
   type Visto,
+  AUTOMACOES_COM_TETO,
+  TETO_ROTINA_POR_DIA,
+  tetoDaRotinaPorDia,
 } from './chatwoot-regua.js';
 import { TEXTOS_PARAU } from './chatwoot-regua-textos.js';
 
@@ -993,6 +998,270 @@ test('falta de sessão: agenda e «compareceu_ultima_sessao» são o MESMO envio
   }
 });
 
+// ── ROTINAS E ALERTAS TRAZIDOS DA KOMMO (14/11/2026) ──────────────────────────────────────────────────
+
+const pub = (quando: string, saida = false, privada = false, texto?: string): MensagemResumo => ({ saida, privada, autorId: saida ? 7 : null, autorTipo: saida ? 'user' : 'contact', criadaEm: Z(quando), ...(texto ? { texto } : {}) });
+/** varre de 10 em 10 min acumulando o «feitos» (como o worker): regra → quando saiu */
+function varrerRotina(c: ConversaRegua, de: string, ate: string, v: Record<string, Visto> = {}, feitos: string[] = []) {
+  const f = new Set(feitos);
+  const feitosEm = new Map<string, Date>(); // quando cada um saiu (os de `feitos` iniciais não têm hora)
+  const saiu: Array<{ regra: string; modelo: string; quando: string; texto: string | null }> = [];
+  for (let t = Z(de).getTime(); t <= Z(ate).getTime(); t += 10 * 60_000) {
+    for (const x of decidirRegua(c, { vistos: vistos(v), feitos: f, feitosEm }, new Date(t), U).disparos) {
+      f.add(`${x.regra}|${x.chave}`);
+      feitosEm.set(`${x.regra}|${x.chave}`, new Date(t));
+      saiu.push({ regra: x.regra, modelo: x.modelo, quando: new Date(t).toISOString(), texto: x.texto });
+    }
+  }
+  return saiu;
+}
+
+const soEsquecidos = (x: { regra: string }) => x.regra.startsWith('esquecido');
+const NEG = { etapa: 'Pós-consulta' };
+const NEG_V = { etapa: visto('Pós-consulta', '2026-11-02T12:00:00Z') };
+
+test('esquecidos — NÃO COMPARECEU: a falta (no dia / 48 h) é a sequência da conversa, então os esquecidos NÃO rodam (uma sequência exclui a outra)', () => {
+  const attrs = { etapa: 'Agendado', situacao_consulta: 'Não compareceu', data_consulta: '2026-11-03', hora_consulta: '09:00' };
+  const v = { situacao_consulta: visto('Não compareceu', '2026-11-03T14:00:00Z') };
+  const r = varrerRotina(conv({ attrs }), '2026-11-03T14:10:00Z', '2026-11-20T12:00:00Z', v);
+  assert.deepEqual(r.filter(soEsquecidos), [], 'nada dos esquecidos');
+  assert.ok(r.some((x) => x.regra === 'falta-48h'), 'a falta 48 h segue valendo');
+  // a escada continua descrita em candidatos() (a tela Robôs a lista), mas a decisão da régua a segura
+  assert.deepEqual(candidatos(conv({ attrs }), vistos(v)).map((k) => k.regra).filter((x) => x.startsWith('esquecido')).sort(), ['esquecido-nc-1', 'esquecido-nc-2', 'esquecido-nc-3']);
+});
+
+test('esquecidos — EM NEGOCIAÇÃO (Pós-consulta): 2, 5 e 9 dias depois de entrar na etapa, um degrau por vez, 24 h entre eles; só Pós-consulta', () => {
+  const r = varrerRotina(conv({ attrs: NEG }), '2026-11-02T12:10:00Z', '2026-11-20T12:00:00Z', NEG_V).filter(soEsquecidos);
+  assert.deepEqual(r.map((x) => x.regra), ['esquecido-neg-1', 'esquecido-neg-2', 'esquecido-neg-3']);
+  assert.deepEqual(r.map((x) => x.modelo), ['parau_lead_reengajamento_48h', 'parau_lead_metodo_convite_96h', 'parau_lead_encerramento_120h']);
+  assert.deepEqual(r.map((x) => x.quando.slice(0, 10)), ['2026-11-04', '2026-11-07', '2026-11-11']);
+  assert.deepEqual(varrerRotina(conv({ attrs: { etapa: 'Compareceu' } }), '2026-11-02T12:10:00Z', '2026-11-20T12:00:00Z', { etapa: visto('Compareceu', '2026-11-02T12:00:00Z') }).filter(soEsquecidos), []);
+  assert.deepEqual(varrerRotina(conv({ attrs: NEG }), '2026-11-02T12:10:00Z', '2026-11-20T12:00:00Z', { etapa: visto('Pós-consulta', '2026-11-02T12:00:00Z', true) }).filter(soEsquecidos), [], 'já estava assim: não é entrada');
+  // um degrau por vez, sem pular: o 2º nunca sai antes do 1º (o 1º ainda vale por 3 dias, então sai primeiro) — e NUNCA junto: 24 h entre os dois
+  const juntos = varrerRotina(conv({ attrs: NEG }), '2026-11-07T12:00:00Z', '2026-11-07T15:00:00Z', NEG_V).filter(soEsquecidos);
+  assert.deepEqual(juntos.map((x) => x.regra), ['esquecido-neg-1'], 'o 1º atrasado sai sozinho; o 2º espera 24 h');
+  const dia = varrerRotina(conv({ attrs: NEG }), '2026-11-07T12:00:00Z', '2026-11-09T15:00:00Z', NEG_V).filter(soEsquecidos);
+  // (08/11 é domingo: 24 h depois do 1º cai na régua fechada, então o 2º sai na segunda 09/11 às 08:00 de Belém)
+  assert.deepEqual(dia.map((x) => [x.regra, x.quando.slice(0, 16)]), [['esquecido-neg-1', '2026-11-07T12:00'], ['esquecido-neg-2', '2026-11-09T11:00']]);
+  // passou de 3 dias do degrau 1 sem sair: ele é dado como perdido e o 2º, que depende dele, também não sai
+  assert.deepEqual(varrerRotina(conv({ attrs: NEG }), '2026-11-08T13:00:00Z', '2026-11-08T15:00:00Z', NEG_V).filter(soEsquecidos), []);
+  // o 1º com hora registrada: o 2º só 24 h depois dela
+  const chave = 'esquecido-neg@2026-11-02T12:00:00.000Z';
+  const ruim = decidirRegua(conv({ attrs: NEG }), { vistos: vistos(NEG_V), feitos: new Set([`esquecido-neg-1|${chave}`]), feitosEm: new Map([[`esquecido-neg-1|${chave}`, Z('2026-11-06T18:00:00Z')]]) }, Z('2026-11-07T12:00:00Z'), U);
+  assert.deepEqual(ruim.disparos.filter(soEsquecidos), []);
+  const bom = decidirRegua(conv({ attrs: NEG }), { vistos: vistos(NEG_V), feitos: new Set([`esquecido-neg-1|${chave}`]), feitosEm: new Map([[`esquecido-neg-1|${chave}`, Z('2026-11-06T11:00:00Z')]]) }, Z('2026-11-07T12:00:00Z'), U);
+  assert.deepEqual(bom.disparos.filter(soEsquecidos).map((x) => x.regra), ['esquecido-neg-2']);
+});
+
+test('esquecidos: NÃO mandam com sem-follow-up, IA pausada, «Retomar em», motivo encerrado, currículo, tratamento, resposta, equipe falando (mesmo se a régua falar depois) ou entrada inicial', () => {
+  const nenhum = (c: ConversaRegua, vv = NEG_V) => assert.deepEqual(varrerRotina(c, '2026-11-02T12:10:00Z', '2026-11-12T12:00:00Z', vv).filter(soEsquecidos), []);
+  nenhum(conv({ attrs: NEG, etiquetas: ['sem-follow-up'] }));
+  nenhum(conv({ attrs: NEG, etiquetas: ['ia-pausada'] }));
+  nenhum(conv({ attrs: NEG, etiquetas: ['curriculo'] }));
+  nenhum(conv({ attrs: { ...NEG, retomar_em: '2026-12-01' } }));
+  nenhum(conv({ attrs: { ...NEG, motivo_nao_agendamento: 'Plano de saúde' } }));
+  nenhum(conv({ attrs: { ...NEG, funil: 'Tratamento' } }));
+  nenhum(conv({ attrs: { ...NEG, categoria_consulta: 'Sessão' } }));
+  // a equipe falou há menos de 24 h do degrau, ou antes dele: espera/encerra
+  nenhum(conv({ attrs: NEG, ultima: pub('2026-11-03T11:00:00Z', true) }));
+  // paciente respondeu (qualquer coisa, inclusive «sair»): a escada ACABOU e não reabre — nem de novo contada da resposta
+  nenhum(conv({ attrs: NEG, ultima: pub('2026-11-03T15:00:00Z') }));
+  nenhum(conv({ attrs: NEG, ultima: pub('2026-11-03T15:00:00Z', false, false, 'sair') }));
+  nenhum({ ...conv({ attrs: NEG, ultima: pub('2026-11-03T16:00:00Z', true) }), pacienteEscreveuEm: Z('2026-11-03T15:00:00Z') });
+  // a equipe HUMANA falou depois do início e DEPOIS a própria régua falou (decisão-4d…): a escada continua encerrada (o worker lê a fala humana no histórico)
+  const daRegua = { ...pub('2026-11-05T14:00:00Z', true), daRegua: true };
+  nenhum({ ...conv({ attrs: NEG, ultima: daRegua }), equipeFalouEm: Z('2026-11-03T11:00:00Z') });
+  // sem a leitura do histórico, a última pública da própria régua NÃO conta como equipe: o neg-2 sai depois do neg-1 já mandado
+  const chave1 = 'esquecido-neg@2026-11-02T12:00:00.000Z';
+  assert.deepEqual(
+    varrerRotina(conv({ attrs: NEG, ultima: { ...pub('2026-11-04T12:00:00Z', true), daRegua: true } }), '2026-11-07T12:00:00Z', '2026-11-07T13:00:00Z', NEG_V, [`esquecido-neg-1|${chave1}`]).map((x) => x.regra),
+    ['esquecido-neg-2'],
+  );
+  // pediu SAIR na última mensagem: nada
+  nenhum(conv({ attrs: NEG, ultima: pub('2026-11-03T13:00:00Z', false, false, 'Não quero mais receber mensagens') }));
+  // entrada inicial (já era «Pós-consulta» quando o worker passou a olhar): sem disparo em massa
+  const velha = conv({ attrs: NEG });
+  const k = atualizarVistos(velha, new Map(), Z('2026-11-10T12:00:00Z'), { primeiraVez: true, desde: null });
+  assert.deepEqual(decidirRegua(velha, { vistos: k.vistos, feitos: new Set() }, Z('2026-11-12T12:00:00Z'), U).disparos.filter(soEsquecidos), []);
+});
+
+test('esquecidos: conversa numa sequência de FALTA ou de DECISÃO pós-consulta (aberta ou concluída nos últimos 30 dias) não recebe esquecidos', () => {
+  // decisão pós-consulta aberta: consulta atendida em Pós-consulta → decisao-4d/7d/30d existem
+  const atendida = { ...NEG, situacao_consulta: 'Atendido', data_consulta: '2026-10-19', hora_consulta: '12:00' };
+  const r = varrerRotina(conv({ attrs: atendida }), '2026-10-19T18:10:00Z', '2026-11-20T12:00:00Z', { etapa: visto('Pós-consulta', '2026-10-19T18:00:00Z') });
+  assert.deepEqual(r.filter(soEsquecidos), []);
+  assert.ok(r.some((x) => x.regra === 'decisao-4d'));
+  // decisão CONCLUÍDA (a condição já não vale, mas a decisão saiu há menos de 30 dias): continua excluindo; há mais de 30 dias, libera
+  const concluida = (diasAtras: number) =>
+    decidirRegua(
+      conv({ attrs: NEG }),
+      { vistos: vistos(NEG_V), feitos: new Set(['decisao-4d|x']), feitosEm: new Map([['decisao-4d|x', new Date(Z('2026-11-04T12:00:00Z').getTime() - diasAtras * 86_400_000)]]) },
+      Z('2026-11-04T12:00:00Z'),
+      U,
+    ).disparos.filter(soEsquecidos).map((x) => x.regra);
+  assert.deepEqual(concluida(10), []);
+  assert.deepEqual(concluida(40), ['esquecido-neg-1']);
+});
+
+test('ex-lead 30/60/90: quem nunca agendou, PERDIDO (entrada vista) ou EM ESPERA, três degraus em ordem; o 1º é a MESMA regra e chave da reativação da SDR', () => {
+  const v = { etapa: visto('Perdido', '2026-10-01T12:00:00Z') };
+  const r = varrerRotina(conv({ attrs: { etapa: 'Perdido' }, atendente: 'Ana Souza' }), '2026-10-01T12:10:00Z', '2027-01-20T12:00:00Z', v).filter((x) => x.modelo !== 'parau_lead_reengajamento_48h' || true).filter((x) => ['rotina-reativacao', 'exlead-60', 'exlead-90'].includes(x.regra));
+  assert.deepEqual(r.map((x) => x.regra), ['rotina-reativacao', 'exlead-60', 'exlead-90']);
+  assert.deepEqual(r.map((x) => x.modelo), ['parau_sdr_reativacao_lead_frio', 'parau_lead_metodo_convite_96h', 'parau_lead_encerramento_120h']);
+  assert.deepEqual(r.map((x) => x.quando.slice(0, 10)), ['2026-10-31', '2026-11-30', '2026-12-30']);
+  assert.match(r[0]!.texto!, /^Oi, Maria! Aqui é Ana, da Doutor Hérnia\./);
+  const sem = varrerRotina(conv({ attrs: { etapa: 'Perdido' }, atendente: null }), '2026-10-31T11:00:00Z', '2026-10-31T13:00:00Z', v);
+  assert.match(sem.find((x) => x.regra === 'rotina-reativacao')!.texto!, /Aqui é a equipe,/);
+  // chave igual à da SDR automática: reativacao@perdido@<desde>
+  const d = decidirRegua(conv({ attrs: { etapa: 'Perdido' }, atendente: 'Ana' }), { vistos: vistos(v), feitos: new Set() }, Z('2026-10-31T12:00:00Z'), U).disparos.find((x) => x.regra === 'rotina-reativacao')!;
+  assert.equal(d.chave, 'reativacao@perdido@2026-10-01T12:00:00.000Z');
+  // sem o 1º, o 2º não sai; EM ESPERA conta do dia de «Retomar em»
+  assert.deepEqual(varrerRotina(conv({ attrs: { etapa: 'Perdido' } }), '2026-11-30T12:00:00Z', '2026-11-30T13:00:00Z', v).filter((x) => x.regra === 'exlead-60'), []);
+  const espera = varrerRotina(conv({ attrs: { etapa: 'Sofia qualifica', retomar_em: '2026-10-17' }, atendente: 'Ana' }), '2026-10-17T12:10:00Z', '2027-01-20T12:00:00Z').filter((x) => ['rotina-reativacao', 'exlead-60', 'exlead-90'].includes(x.regra));
+  assert.deepEqual(espera.map((x) => x.quando.slice(0, 10)), ['2026-11-16', '2026-12-16', '2027-01-15']);
+});
+
+test('ex-lead: NÃO manda para quem já teve consulta, sem-follow-up, IA pausada, motivo de perda encerrado, currículo, resposta ou o estoque sem entrada além do 1º degrau', () => {
+  const v = { etapa: visto('Perdido', '2026-10-01T12:00:00Z') };
+  const todos = (c: ConversaRegua, vv = v) => varrerRotina(c, '2026-10-01T12:10:00Z', '2027-01-20T12:00:00Z', vv).filter((x) => ['rotina-reativacao', 'exlead-60', 'exlead-90'].includes(x.regra));
+  assert.deepEqual(todos(conv({ attrs: { etapa: 'Perdido', data_consulta: '2026-10-05', situacao_consulta: 'Atendido' } })), []);
+  assert.deepEqual(todos(conv({ attrs: { etapa: 'Perdido', situacao_consulta: 'Agendado' } })), []);
+  assert.deepEqual(todos(conv({ attrs: { etapa: 'Perdido' }, etiquetas: ['sem-follow-up'] })), []);
+  assert.deepEqual(todos(conv({ attrs: { etapa: 'Perdido' }, etiquetas: ['ia-pausada'] })), []);
+  assert.deepEqual(todos(conv({ attrs: { etapa: 'Perdido' }, etiquetas: ['curriculo'] })), []);
+  for (const motivo_nao_agendamento of ['Outra cidade', 'Clicou por engano', 'Sem interesse', 'Plano de saúde', 'Bandeira vermelha']) assert.deepEqual(todos(conv({ attrs: { etapa: 'Perdido', motivo_nao_agendamento } })), [], motivo_nao_agendamento);
+  assert.equal(todos(conv({ attrs: { etapa: 'Perdido', motivo_nao_agendamento: 'Não deu continuidade' } })).length, 3, 'motivo que não encerra o contato segue valendo');
+  // o paciente respondeu em 05/10: a escada recomeça dele (30 d depois = 04/11)
+  assert.equal(todos(conv({ attrs: { etapa: 'Perdido' }, ultima: pub('2026-10-05T12:00:00Z') }))[0]!.quando.slice(0, 10), '2026-11-04');
+  // estoque antigo (já era Perdido): só o 1º degrau, contado da última mensagem
+  const estoque = varrerRotina(conv({ attrs: { etapa: 'Perdido' }, ultima: pub('2026-10-01T12:00:00Z') }), '2026-10-01T12:10:00Z', '2027-01-20T12:00:00Z', { etapa: visto('Perdido', '2026-09-01T12:00:00Z', true) }).filter((x) => ['rotina-reativacao', 'exlead-60', 'exlead-90'].includes(x.regra));
+  assert.deepEqual(estoque.map((x) => x.regra), ['rotina-reativacao']);
+  // Em espera com o paciente andando (Agendado/Fechou) não recebe
+  assert.deepEqual(varrerRotina(conv({ attrs: { etapa: 'Agendado', retomar_em: '2026-10-17' } }), '2026-10-17T12:10:00Z', '2027-01-20T12:00:00Z').filter((x) => x.regra === 'rotina-reativacao'), []);
+});
+
+test('aniversário: confirmado pela franquia → parabéns 9–12 h, até 3 dias de atraso, uma vez por ano; em tratamento a versão sem convite', () => {
+  const comAniversario = (attrs: Record<string, unknown> = {}, dia = '2026-11-17') => ({ ...conv({ attrs }), aniversarioEm: dia });
+  const hoje = decidirRegua(comAniversario(), { vistos: new Map(), feitos: new Set() }, Z('2026-11-17T12:30:00Z'), U); // terça 09:30
+  assert.deepEqual(regras(hoje), ['aniversario']);
+  assert.equal(hoje.disparos[0]!.modelo, 'parau_rotina_aniversario');
+  assert.equal(hoje.disparos[0]!.chave, 'aniversario@2026');
+  assert.match(hoje.disparos[0]!.texto!, /^Oi, Maria! Aqui é da Doutor Hérnia Parauapebas\.\nHoje é o seu dia/);
+  const trat = decidirRegua(comAniversario({ funil: 'Tratamento', etapa_tratamento: 'Em tratamento' }), { vistos: new Map(), feitos: new Set() }, Z('2026-11-17T12:30:00Z'), U);
+  assert.deepEqual(regras(trat), ['aniversario-tratamento']);
+  assert.equal(trat.disparos[0]!.modelo, 'parau_rotina_aniversario_tratamento');
+  // fora de 9–12 h não sai (nem às 08:30 nem à tarde), mesmo com a janela da régua aberta
+  for (const hora of ['11:30:00Z', '15:00:00Z', '16:30:00Z']) assert.deepEqual(regras(decidirRegua(comAniversario(), { vistos: new Map(), feitos: new Set() }, Z(`2026-11-17T${hora}`), U)), [], hora);
+  // fim de semana: faz anos no sábado 14/11, a régua cumprimenta na segunda 16/11 (dentro de 3 dias), e não depois
+  assert.deepEqual(regras(decidirRegua(comAniversario({}, '2026-11-14'), { vistos: new Map(), feitos: new Set() }, Z('2026-11-16T12:30:00Z'), U)), ['aniversario']);
+  assert.deepEqual(regras(decidirRegua(comAniversario({}, '2026-11-14'), { vistos: new Map(), feitos: new Set() }, Z('2026-11-18T12:30:00Z'), U)), [], 'passou de 3 dias');
+  // uma vez por ano; sem a confirmação da franquia não há aniversário
+  assert.deepEqual(regras(decidirRegua(comAniversario(), { vistos: new Map(), feitos: new Set(['aniversario|aniversario@2026']) }, Z('2026-11-17T12:30:00Z'), U)), []);
+  assert.deepEqual(regras(rodar(conv({}), '2026-11-17T12:30:00Z')), []);
+  // sem-follow-up, motivo encerrado e currículo seguram; a pausa da equipe (ia-pausada) e o SAIR também (em tratamento continua valendo: é só parabéns)
+  for (const c of [{ ...conv({ etiquetas: ['sem-follow-up'] }), aniversarioEm: '2026-11-17' }, comAniversario({ motivo_nao_agendamento: 'Sem interesse' }), { ...conv({ etiquetas: ['curriculo'] }), aniversarioEm: '2026-11-17' }]) {
+    assert.deepEqual(regras(decidirRegua(c, { vistos: new Map(), feitos: new Set() }, Z('2026-11-17T12:30:00Z'), U)), []);
+  }
+  assert.deepEqual(regras(decidirRegua({ ...conv({ etiquetas: ['ia-pausada'] }), aniversarioEm: '2026-11-17' }, { vistos: new Map(), feitos: new Set() }, Z('2026-11-17T12:30:00Z'), U)), [], 'a pausa da equipe segura');
+  assert.deepEqual(regras(decidirRegua({ ...conv({ ultima: pub('2026-11-17T11:00:00Z', false, false, 'sair') }), aniversarioEm: '2026-11-17' }, { vistos: new Map(), feitos: new Set() }, Z('2026-11-17T12:30:00Z'), U)), [], 'SAIR segura');
+  assert.deepEqual(regras(decidirRegua({ ...conv({ attrs: { funil: 'Tratamento', etapa_tratamento: 'Em tratamento' }, etiquetas: ['ia-pausada'] }), aniversarioEm: '2026-11-17' }, { vistos: new Map(), feitos: new Set() }, Z('2026-11-17T12:30:00Z'), U)), [], 'em tratamento também respeita a pausa');
+  // quem faz anos cede o dia: o degrau da escada que cairia nele espera
+  const entrou = { etapa: visto('Pós-consulta', '2026-11-15T12:00:00Z') };
+  const neg = { etapa: 'Pós-consulta' };
+  const agora = Z('2026-11-17T14:30:00Z'); // o degrau 1 (entrada + 2 dias) é de hoje
+  assert.deepEqual(decidirRegua({ ...conv({ attrs: neg }), aniversarioEm: '2026-11-17' }, { vistos: vistos(entrou), feitos: new Set() }, agora, U).disparos.filter((x) => x.regra.startsWith('esquecido')), []);
+  assert.deepEqual(decidirRegua(conv({ attrs: neg }), { vistos: vistos(entrou), feitos: new Set() }, agora, U).disparos.filter((x) => x.regra.startsWith('esquecido')).map((x) => x.regra), ['esquecido-neg-1']);
+});
+
+test('alerta sem resposta: 5 min da última mensagem do paciente, só dentro de 1 h e do horário; agradecimento e contato interno não alertam; uma vez por espera', () => {
+  const ultima = pub('2026-11-16T12:00:00Z', false, false, 'Boa tarde, quero marcar uma consulta');
+  const r = rodar(conv({ attrs: { etapa: 'Novo lead' }, ultima }), '2026-11-16T12:05:00Z');
+  const a = r.disparos.find((x) => x.regra === 'alerta-sem-resposta')!;
+  assert.ok(a);
+  assert.equal(a.interna, 'alerta-sem-resposta');
+  assert.equal(a.chave, 'semresp5@2026-11-16T12:00:00.000Z');
+  assert.match(a.texto!, /Paciente sem resposta: a última mensagem dele \(«Boa tarde, quero marcar uma consulta»\) está há mais de 5 minutos sem resposta/);
+  const em = (min: number, c = conv({ attrs: {}, ultima })) => rodar(c, new Date(Z('2026-11-16T12:00:00Z').getTime() + min * 60_000).toISOString()).disparos.some((x) => x.regra === 'alerta-sem-resposta');
+  assert.equal(em(4), false);
+  assert.equal(em(5), true);
+  assert.equal(em(59), true);
+  assert.equal(em(66), false, 'passou de 1 h: a volta de uma queda não vira rajada');
+  assert.equal(em(10, conv({ attrs: {}, ultima: pub('2026-11-16T12:00:00Z', true) })), false, 'a última é da equipe/Sofia: respondida');
+  assert.equal(em(10, conv({ attrs: {}, ultima: pub('2026-11-16T12:00:00Z', false, true) })), false, 'nota privada não é mensagem do paciente');
+  assert.equal(em(10, conv({ attrs: {}, etiquetas: ['interno'], ultima })), false, 'contato interno');
+  assert.equal(em(10, conv({ attrs: {}, ultima: pub('2026-11-16T12:00:00Z', false, false, 'ok, obrigada 🙏') })), false, 'só agradecimento');
+  assert.equal(em(10, conv({ attrs: {}, ultima: pub('2026-11-16T12:00:00Z', false, false, 'obrigada, mas qual o valor?') })), true, 'agradecimento com pergunta pede resposta');
+  assert.equal(em(10, conv({ attrs: {}, ultima: pub('2026-11-16T12:00:00Z') })), true, 'áudio/imagem (sem texto) pede resposta');
+  // uma vez por espera e fora do horário não alerta (sábado à noite → só se ainda valer na manhã, o que já passou de 1 h)
+  assert.equal(rodar(conv({ attrs: {}, ultima }), '2026-11-16T12:10:00Z', {}, ['alerta-sem-resposta|semresp5@2026-11-16T12:00:00.000Z']).disparos.some((x) => x.regra === 'alerta-sem-resposta'), false);
+  assert.equal(rodar(conv({ attrs: {}, ultima: pub('2026-11-16T22:55:00Z', false, false, 'oi') }), '2026-11-16T23:05:00Z').disparos.some((x) => x.regra === 'alerta-sem-resposta'), false, '20:05 em Belém: fora do horário');
+});
+
+const SOFIA_FALOU = (texto: string, em: string) => ({ texto, em: Z(em) });
+const comFatos = (attrs: Record<string, unknown>, fatos: { falas?: Array<{ texto: string; em: Date }>; eventos?: Array<{ tipo: string; detalhe: string | null; em: Date }> }, o: { ultima?: MensagemResumo | null; etiquetas?: string[] } = {}): ConversaRegua => ({
+  ...conv({ attrs, etiquetas: o.etiquetas ?? [], ultima: o.ultima ?? null }),
+  fatos: { falasDaSofia: fatos.falas ?? [], eventos: fatos.eventos ?? [] },
+});
+
+test('alerta «a Sofia disse que marcou e não marcou»: 10 min depois da fala, sem consulta nem evento «marcou»; oferta/pergunta não conta; uma por conversa por dia', () => {
+  const falou = SOFIA_FALOU('Pronto, Maria! Sua consulta está marcada para quinta às 14h.', '2026-11-16T12:00:00Z');
+  const a = rodar(comFatos({ etapa: 'Sofia qualifica' }, { falas: [falou] }), '2026-11-16T12:10:00Z').disparos.find((x) => x.regra === 'alerta-prometeu-sem-marcar')!;
+  assert.ok(a);
+  assert.equal(a.interna, 'prometeu-sem-marcar');
+  assert.equal(a.chave, 'prometeu@2026-11-16');
+  assert.match(a.texto!, /A Sofia disse ao paciente «Sua consulta está marcada para quinta às 14h\.».*mas não há consulta marcada/);
+  const sai = (c: ConversaRegua, q = '2026-11-16T12:10:00Z', feitos: string[] = []) => rodar(c, q, {}, feitos).disparos.some((x) => x.regra === 'alerta-prometeu-sem-marcar');
+  assert.equal(sai(comFatos({}, { falas: [falou] }), '2026-11-16T12:09:00Z'), false, 'espera 10 min: o paciente pode responder e a Sofia marcar');
+  assert.equal(sai(comFatos({}, { falas: [SOFIA_FALOU('Quer que eu deixe reservado para quinta às 14h?', '2026-11-16T12:00:00Z')] })), false, 'pergunta não é promessa');
+  assert.equal(sai(comFatos({}, { falas: [SOFIA_FALOU('Tenho quinta às 9h ou às 10h, qual prefere?', '2026-11-16T12:00:00Z')] })), false, 'oferta não é promessa');
+  assert.equal(sai(comFatos({}, { falas: [falou], eventos: [{ tipo: 'marcou', detalhe: '2026-11-19T14:00', em: Z('2026-11-16T11:59:00Z') }] })), false, 'ela marcou de verdade');
+  assert.equal(sai(comFatos({ etapa: 'Agendado', situacao_consulta: 'Agendado', data_consulta: '2026-11-19', hora_consulta: '14:00' }, { falas: [falou] })), false, 'a agenda da franquia já gravou a consulta no cartão');
+  assert.equal(sai(comFatos({ data_consulta: '2026-11-01', situacao_consulta: 'Atendido' }, { falas: [falou] })), true, 'consulta antiga não vale');
+  assert.equal(sai(comFatos({ funil: 'Tratamento', etapa_tratamento: 'Em tratamento' }, { falas: [falou] })), false, 'paciente em tratamento');
+  assert.equal(sai({ ...conv({}) }), false, 'sem os fatos do banco nada é alertado');
+  assert.equal(sai(comFatos({}, { falas: [falou] }), '2026-11-16T12:10:00Z', ['alerta-prometeu-sem-marcar|prometeu@2026-11-16']), false, 'um por dia');
+  assert.equal(sai(comFatos({}, { falas: [falou] }), '2026-11-16T19:10:00Z'), false, 'depois de 6 h, perdeu');
+});
+
+test('alerta «agendamento perdido» sem alarme falso: 90 min depois da oferta, só se o paciente respondeu, não adiou e não marcou; de madrugada espera a manhã', () => {
+  const ofereceu = { tipo: 'ofereceu', detalhe: null, em: Z('2026-11-16T12:00:00Z') };
+  const respondeu = SOFIA_FALOU('Perfeito, vou ver com meu marido e te aviso.', '2026-11-16T12:20:00Z');
+  const sai = (c: ConversaRegua, q = '2026-11-16T13:35:00Z', feitos: string[] = []) => rodar(c, q, {}, feitos).disparos.find((x) => x.regra === 'alerta-agendamento-perdido');
+  const a = sai(comFatos({}, { eventos: [ofereceu], falas: [respondeu] }))!;
+  assert.ok(a);
+  assert.equal(a.interna, 'agendamento-perdido');
+  assert.equal(a.chave, 'perdido@2026-11-16');
+  assert.match(a.texto!, /Agendamento perdido: a Sofia ofereceu horários \(09:00\) e a consulta não foi marcada, mas o paciente respondeu/);
+  assert.equal(sai(comFatos({}, { eventos: [ofereceu], falas: [respondeu] }), '2026-11-16T13:29:00Z'), undefined, 'antes de 90 min');
+  assert.equal(sai(comFatos({}, { eventos: [ofereceu], falas: [] })), undefined, 'nunca respondeu: a régua de follow-up cuida');
+  assert.equal(sai(comFatos({}, { eventos: [ofereceu], falas: [], }, { ultima: pub('2026-11-16T12:30:00Z') })) !== undefined, true, 'a última mensagem dele depois da oferta também prova que respondeu');
+  assert.equal(sai(comFatos({ retomar_em: '2026-12-10', motivo_espera: 'Vai decidir' }, { eventos: [ofereceu], falas: [respondeu] })), undefined, 'adiou: a retomada cuida');
+  assert.equal(sai(comFatos({}, { eventos: [ofereceu, { tipo: 'marcou', detalhe: null, em: Z('2026-11-16T12:30:00Z') }], falas: [respondeu] })), undefined, 'marcou depois');
+  assert.equal(sai(comFatos({ data_consulta: '2026-11-19', hora_consulta: '14:00', situacao_consulta: 'Agendado' }, { eventos: [ofereceu], falas: [respondeu] })), undefined, 'a recepção marcou (a agenda gravou no cartão)');
+  assert.equal(sai(comFatos({ funil: 'Tratamento' }, { eventos: [ofereceu], falas: [respondeu] })), undefined);
+  assert.equal(sai(comFatos({}, { eventos: [ofereceu], falas: [respondeu] }), '2026-11-16T13:35:00Z', ['alerta-agendamento-perdido|perdido@2026-11-16']), undefined, 'uma por dia');
+  // oferta às 18:30 (21:30Z): os 90 min caem às 20:00 (fechado); sai de manhã (08:00 = 11:00Z do dia seguinte), dentro das 14 h de tolerância
+  const tarde = { tipo: 'ofereceu', detalhe: null, em: Z('2026-11-16T21:30:00Z') };
+  const fala = SOFIA_FALOU('Tudo bem, me avise.', '2026-11-16T21:40:00Z');
+  assert.equal(sai(comFatos({}, { eventos: [tarde], falas: [fala] }), '2026-11-16T23:05:00Z'), undefined, 'madrugada/fora do horário não avisa');
+  assert.ok(sai(comFatos({}, { eventos: [tarde], falas: [fala] }), '2026-11-17T11:10:00Z'), 'na manhã seguinte avisa, se ainda valer');
+});
+
+test('todas as regras novas têm automação própria no catálogo, que nasce «só no papel»', async () => {
+  const { automacaoPorId, verificarCatalogo } = await import('./automacoes.js');
+  const { AUTOMACAO_DA_REGRA, AUTOMACOES_DAS_ROTINAS } = await import('./chatwoot-regua.js');
+  assert.deepEqual(verificarCatalogo(), []);
+  assert.equal(AUTOMACOES_DAS_ROTINAS.length, 6, 'as 7ª (aviso de agendamento) não é uma regra da régua');
+  for (const id of [...AUTOMACOES_DAS_ROTINAS, 'chatwoot-aviso-agendamento']) {
+    const a = automacaoPorId(id)!;
+    assert.ok(a, id);
+    assert.equal(a.quandoVazio, 'seco', `${id} nasce em seco`);
+    assert.equal(a.temSeco, true, id);
+    assert.ok(id.startsWith('chatwoot-'));
+  }
+  for (const [regra, id] of Object.entries(AUTOMACAO_DA_REGRA)) assert.ok(automacaoPorId(id), `${regra} → ${id}`);
+});
+
 test('trocar o modelo na tela Robôs não faz o texto perder a data do envio (vale para QUALQUER modelo do robô, não só os de sessão pelo nome)', () => {
   // consulta de 18/11 14:30, com uma «próxima sessão» velha no cartão; a véspera sai 24 h antes (17/11 14:30 Belém = 17:30Z)
   const attrs = { etapa: 'Agendado', situacao_consulta: 'Agendado', data_consulta: '2026-11-18', hora_consulta: '14:30', proxima_sessao: '2026-10-01', hora_sessao: '08:00' };
@@ -1023,4 +1292,93 @@ test('resumoDaMensagem: a mensagem de espera da demora vale como NOTA para a ré
   assert.equal(resumoDaMensagem(nossa)?.privada, true);
   assert.equal(resumoDaMensagem({ ...nossa, content: 'Oi, Maria! Sua consulta é amanhã.' })?.privada, false, 'mensagem nossa de verdade segue como pública');
   assert.equal(resumoDaMensagem({ ...nossa, message_type: 0 })?.privada, false, 'o paciente repetindo a frase não vira nota');
+});
+
+test('teto das rotinas por dia: padrão 50; CHATWOOT_ROTINA_TETO_DIA troca; inválido volta a 50; só as 3 que falam com o paciente têm teto', () => {
+  assert.equal(TETO_ROTINA_POR_DIA, 50);
+  assert.equal(tetoDaRotinaPorDia({}), 50);
+  assert.equal(tetoDaRotinaPorDia({ CHATWOOT_ROTINA_TETO_DIA: '30' }), 30);
+  for (const ruim of ['0', '-5', 'abc', '', '2.5']) assert.equal(tetoDaRotinaPorDia({ CHATWOOT_ROTINA_TETO_DIA: ruim }), 50, ruim);
+  assert.deepEqual([...AUTOMACOES_COM_TETO].sort(), ['chatwoot-rotina-aniversario', 'chatwoot-rotina-esquecidos', 'chatwoot-rotina-exlead']);
+});
+
+// ── correções do sênior no #342 (01/12/2026) ───────────────────────────────────────────────────────
+
+const REATIVACAO = ['rotina-reativacao', 'exlead-60', 'exlead-90'];
+
+test('ex-lead do ESTOQUE: a âncora é a última mensagem do PACIENTE; a reativação da própria régua não vira a nova base (não repete a cada 30 dias)', () => {
+  const daRegua = { ...pub('2026-10-01T12:00:00Z', true), daRegua: true };
+  const c = { ...conv({ attrs: { etapa: 'Perdido' }, ultima: daRegua }), pacienteEscreveuEm: Z('2026-09-01T12:00:00Z') };
+  const r = varrerRotina(c, '2026-09-30T12:00:00Z', '2027-03-01T12:00:00Z').filter((x) => REATIVACAO.includes(x.regra));
+  assert.deepEqual(r.map((x) => x.regra), ['rotina-reativacao'], 'uma vez só: o estoque só tem o 1º degrau');
+  assert.equal(r[0]!.quando.slice(0, 10), '2026-10-01');
+  // a chave é a data da mensagem do paciente: estável, o worker não manda de novo
+  const d = decidirRegua(c, { vistos: new Map(), feitos: new Set() }, Z('2026-10-01T12:00:00Z'), U).disparos.find((x) => x.regra === 'rotina-reativacao')!;
+  assert.equal(d.chave, 'reativacao@estoque@2026-09-01T12:00:00.000Z');
+  // quem nunca escreveu conta da criação da conversa (01/10/2026 → 31/10)
+  const nunca = { ...conv({ attrs: { etapa: 'Perdido' } }), pacienteEscreveuEm: null };
+  assert.equal(varrerRotina(nunca, '2026-10-30T12:00:00Z', '2026-11-05T12:00:00Z').find((x) => x.regra === 'rotina-reativacao')!.quando.slice(0, 10), '2026-10-31');
+});
+
+test('ex-lead: no máximo 3 reativações por contato NA VIDA, e o mesmo modelo não sai duas vezes (rotina × SDR por etiqueta)', () => {
+  const v = { etapa: visto('Perdido', '2026-10-01T12:00:00Z') };
+  const quando = Z('2026-10-31T12:00:00Z');
+  const base = (reativacoes: number, feitos: string[] = []) => regras(decidirRegua(conv({ attrs: { etapa: 'Perdido' } }), { vistos: vistos(v), feitos: new Set(feitos), reativacoes }, quando, U));
+  assert.deepEqual(base(0), ['rotina-reativacao']);
+  assert.deepEqual(base(2), ['rotina-reativacao']);
+  assert.deepEqual(base(3), [], 'chegou ao limite de vida: para');
+  assert.deepEqual(base(0, ['sdr-reativacao|reativacao@perdido@x']), [], 'a SDR já mandou este modelo');
+  // e a SDR por etiqueta espera se a rotina já mandou
+  const etiqueta = conv({ attrs: { etapa: 'Perdido' }, etiquetas: ['reativacao'] });
+  const ve = { etapa: visto('Perdido', '2026-10-01T12:00:00Z'), 'etiqueta:reativacao': visto('sim', '2026-10-31T11:00:00Z') };
+  assert.ok(regras(decidirRegua(etiqueta, { vistos: vistos(ve), feitos: new Set() }, quando, U)).includes('sdr-reativacao'));
+  assert.ok(!regras(decidirRegua(etiqueta, { vistos: vistos(ve), feitos: new Set(['rotina-reativacao|reativacao@perdido@x']) }, quando, U)).includes('sdr-reativacao'));
+});
+
+test('degrau que cai no DOMINGO (ou passou do teto) sai no próximo dia útil: cada degrau vale por 3 dias; passou disso, é perdido e os seguintes não saem', () => {
+  const attrs = { etapa: 'Pós-consulta' };
+  // entrou na sexta 13/11: o degrau 1 (+2 d) cai no domingo 15/11 e sai na segunda 16/11 às 08:00 de Belém
+  const v = { etapa: visto('Pós-consulta', '2026-11-13T12:00:00Z') };
+  const r = varrerRotina(conv({ attrs }), '2026-11-15T12:00:00Z', '2026-11-17T12:00:00Z', v).filter((x) => x.regra.startsWith('esquecido'));
+  assert.deepEqual(r.map((x) => [x.regra, x.quando.slice(0, 13)]), [['esquecido-neg-1', '2026-11-16T11']]);
+  // ficou parado por mais de 3 dias: perdido, e o 2º (que depende dele) não sai
+  assert.deepEqual(varrerRotina(conv({ attrs }), '2026-11-19T12:00:00Z', '2026-11-19T15:00:00Z', v).filter((x) => x.regra.startsWith('esquecido')), []);
+});
+
+test('a mensagem MANDADA PELA RÉGUA leva a marca content_attributes.regua e não conta como «a equipe respondeu»', () => {
+  const m = resumoDaMensagem({ message_type: 1, private: false, created_at: 1_790_000_000, sender: { id: 7, type: 'User' }, content: 'oi', content_attributes: { regua: true } });
+  assert.equal(m?.daRegua, true);
+  assert.equal(resumoDaMensagem({ message_type: 1, private: false, created_at: 1_790_000_000, sender: { id: 7, type: 'User' }, content: 'oi' })?.daRegua, undefined);
+  const c = conversaDoChatwoot({ id: 9, created_at: 1_790_000_000, labels: [], custom_attributes: {}, priority: 'urgent', meta: { sender: { id: 55, name: 'Maria da Silva', phone_number: '+5594999990000' } } });
+  assert.equal(c?.contatoId, 55);
+  assert.equal(c?.prioridade, 'urgent');
+});
+
+test('a linha de SECO da rotina de reativação (só registro) não segura a SDR por etiqueta; só o que realmente saiu conta', () => {
+  const v = { etapa: visto('Perdido', '2026-10-01T12:00:00Z'), 'etiqueta:reativacao': visto('sim', '2026-10-31T11:00:00Z') };
+  const c = conv({ attrs: { etapa: 'Perdido' }, etiquetas: ['reativacao'] });
+  const quando = Z('2026-10-31T12:00:00Z');
+  const feitos = new Set(['rotina-reativacao|reativacao@perdido@x']);
+  assert.ok(regras(decidirRegua(c, { vistos: vistos(v), feitos, mandados: new Set() }, quando, U)).includes('sdr-reativacao'), 'só registro: a SDR sai');
+  assert.ok(!regras(decidirRegua(c, { vistos: vistos(v), feitos, mandados: feitos }, quando, U)).includes('sdr-reativacao'), 'a rotina mandou de verdade: a SDR espera');
+});
+
+test('o eco do celular da unidade (sem remetente, external_echo) é fala da EQUIPE: encerra a escada de esquecidos mesmo sem a leitura do histórico', () => {
+  const eco = resumoDaMensagem({ message_type: 1, private: false, created_at: 1_790_000_000, content: 'Oi, tudo bem?', content_attributes: { external_echo: true } });
+  assert.equal(eco?.eco, true);
+  assert.equal(eco?.autorTipo, null);
+  assert.equal(resumoDaMensagem({ message_type: 1, private: false, created_at: 1_790_000_000, content: 'oi', sender: { id: 7, type: 'User' } })?.eco, undefined);
+  // a recepção respondeu pelo celular depois da entrada na etapa: o neg-2 não sai
+  const entrou = { etapa: visto('Pós-consulta', '2026-11-02T12:00:00Z') };
+  const comEco = conv({ attrs: { etapa: 'Pós-consulta' }, ultima: { ...pub('2026-11-04T15:00:00Z', true), autorId: null, autorTipo: null, eco: true } });
+  assert.deepEqual(varrerRotina(comEco, '2026-11-02T12:10:00Z', '2026-11-12T12:00:00Z', entrou).filter((x) => x.regra.startsWith('esquecido')), []);
+  // com a leitura do histórico: eco humano antes de a régua falar depois
+  assert.deepEqual(varrerRotina({ ...conv({ attrs: { etapa: 'Pós-consulta' } }), equipeFalouEm: Z('2026-11-04T15:00:00Z') }, '2026-11-02T12:10:00Z', '2026-11-12T12:00:00Z', entrou).filter((x) => x.regra.startsWith('esquecido')), []);
+});
+
+test('o eco do celular só vale em mensagem de saída tipo 1 (nunca template/tipo 3, como no classificador do CRM-demora)', () => {
+  const base = { private: false, created_at: 1_790_000_000, content: 'oi', content_attributes: { external_echo: true } };
+  assert.equal(resumoDaMensagem({ ...base, message_type: 1 })?.eco, true);
+  assert.equal(resumoDaMensagem({ ...base, message_type: 3 })?.eco, undefined);
+  assert.equal(resumoDaMensagem({ ...base, message_type: 0 })?.eco, undefined);
 });
