@@ -1,10 +1,62 @@
-/** `/api/v1` — o que é puro: o estado das fontes, o resumo por conta e o envelope. */
+/** `/api/v1` — o que é puro: período (em Belém), balde da série, taxa/variação (divisor zero = null) e o estado das fontes. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { envelope, FONTE_PARADA_MS, fontesDaUnidade, paramTexto, resumirFonte } from './metricas-v1.js';
+import { baldeDoDia, envelope, FONTE_PARADA_MS, fontesDaUnidade, ehErro, resolverGranularidade, resolverPeriodoV1, resumirFonte, taxa, variacaoPct } from './metricas-v1.js';
+import { agregarModelos, montarCustosDaUnidade, totaisPorMoeda } from './metricas-v1-whatsapp.js';
 
 // quarta 18/11/2026, 11:00 em Belém
 const AGORA = Date.parse('2026-11-18T14:00:00Z');
+const ok = (q: Record<string, unknown>) => {
+  const r = resolverPeriodoV1(q, AGORA);
+  assert.ok(!ehErro(r), JSON.stringify(r));
+  return r as Exclude<typeof r, { erro: unknown }>;
+};
+
+test('períodos nomeados, em Belém: o padrão é 7d; hoje, 15d, mês, mês anterior; a janela anterior tem o mesmo tamanho', () => {
+  assert.deepEqual([ok({}).de, ok({}).ate], ['2026-11-12', '2026-11-18']);
+  assert.deepEqual([ok({ periodo: 'hoje' }).de, ok({ periodo: 'hoje' }).ate], ['2026-11-18', '2026-11-18']);
+  assert.deepEqual([ok({ periodo: '15d' }).de, ok({ periodo: '15d' }).dias], ['2026-11-04', 15]);
+  assert.deepEqual([ok({ periodo: 'mes' }).de, ok({ periodo: 'mes' }).ate], ['2026-11-01', '2026-11-18']);
+  const ant = ok({ periodo: 'mes_anterior' });
+  assert.deepEqual([ant.de, ant.ate, ant.dias], ['2026-10-01', '2026-10-31', 31]);
+  assert.deepEqual(ok({ periodo: '7d' }).anterior, { de: '2026-11-05', ate: '2026-11-11' });
+  // 01h30 UTC de 19/11 ainda é 18/11 em Belém
+  assert.equal((resolverPeriodoV1({ periodo: 'hoje' }, Date.parse('2026-11-19T01:30:00Z')) as { de: string }).de, '2026-11-18');
+});
+
+test('mês anterior em janeiro cruza o ano; de/ate personalizados valem até 93 dias', () => {
+  const r = resolverPeriodoV1({ periodo: 'mes_anterior' }, Date.parse('2027-01-10T15:00:00Z')) as { de: string; ate: string };
+  assert.deepEqual([r.de, r.ate], ['2026-12-01', '2026-12-31']);
+});
+
+test('de/ate: 93 dias passam, 94 não; data impossível, ordem trocada e mistura com periodo são recusadas', () => {
+  assert.equal(ok({ de: '2026-08-18', ate: '2026-11-18' }).dias, 93);
+  for (const q of [{ de: '2026-08-17', ate: '2026-11-18' }, { de: '2026-02-30', ate: '2026-03-01' }, { de: '2026-11-10', ate: '2026-11-01' }, { periodo: 'mes', de: '2026-11-01', ate: '2026-11-02' }, { periodo: '' }, { de: '2026-11-01' }]) {
+    assert.ok(ehErro(resolverPeriodoV1(q, AGORA)), JSON.stringify(q));
+  }
+});
+
+test('granularidade: padrão total; valor fora da lista é recusado', () => {
+  assert.equal(resolverGranularidade(undefined), 'total');
+  assert.equal(resolverGranularidade('semana'), 'semana');
+  assert.ok(ehErro(resolverGranularidade('hora')));
+});
+
+test('balde da série: dia, segunda-feira da semana (inclusive domingo) e mês', () => {
+  assert.equal(baldeDoDia('2026-11-18', 'dia'), '2026-11-18');
+  assert.equal(baldeDoDia('2026-11-18', 'semana'), '2026-11-16'); // quarta → segunda
+  assert.equal(baldeDoDia('2026-11-22', 'semana'), '2026-11-16'); // domingo ainda é da semana que começou na segunda
+  assert.equal(baldeDoDia('2026-11-23', 'semana'), '2026-11-23');
+  assert.equal(baldeDoDia('2026-11-18', 'mes'), '2026-11');
+});
+
+test('taxa e variação: divisor zero é null (nunca 0, NaN ou Infinity)', () => {
+  assert.equal(taxa(1, 0), null);
+  assert.equal(taxa(1, 3), 33.33);
+  assert.equal(variacaoPct(5, 0), null);
+  assert.equal(variacaoPct(15, 10), 50);
+  assert.equal(variacaoPct(5, 10), -50);
+});
 
 test('fontes da unidade: sem credencial = conectar; sincronizado agora = ok; parado há >48 h = parcial; nunca vazam credencial', () => {
   const base = { agora: AGORA, anuncios: { falta: [] as string[] }, instagram: { credencial: false } };
@@ -41,9 +93,28 @@ test('envelope: o formato do contrato (conta, unidades, periodo com fuso (UTC: o
   assert.equal(envelope({ conta: 7, unidades: [], dados: {}, fontes: [] }).periodo, null);
 });
 
+test('custos: unidade sem moeda não vira «zero dólares»; totais por moeda não misturam; custo/mensagem sem volume é null', () => {
+  const periodo = ok({ de: '2026-11-01', ate: '2026-11-14' });
+  const sem = montarCustosDaUnidade({ slug: 'a', nome: 'A' }, null, [], periodo, 'total', true);
+  assert.deepEqual([sem.custo, sem.volume, sem.comparacao], [null, null, null]);
+  const vazia = montarCustosDaUnidade({ slug: 'b', nome: 'B' }, 'BRL', [], periodo, 'dia', false);
+  assert.deepEqual([vazia.custo, vazia.custoPorMensagem, vazia.serie], [{ valor: 0, moeda: 'BRL' }, null, []]);
+  const brl = montarCustosDaUnidade({ slug: 'c', nome: 'C' }, 'BRL', [{ dia: '2026-11-02', categoria: 'X', tipo: 'REGULAR', volume: 2, custo: 10 }], periodo, 'total', false);
+  const usd = montarCustosDaUnidade({ slug: 'd', nome: 'D' }, 'USD', [{ dia: '2026-11-02', categoria: 'X', tipo: 'REGULAR', volume: 3, custo: 4 }], periodo, 'total', false);
+  assert.deepEqual(totaisPorMoeda([sem, vazia, brl, usd]), [
+    { moeda: 'BRL', unidades: 2, volume: 2, custo: { valor: 10, moeda: 'BRL' } },
+    { moeda: 'USD', unidades: 1, volume: 3, custo: { valor: 4, moeda: 'USD' } },
+  ]);
+});
 
-test('parâmetro de query: só texto simples (ausente = undefined; vazio, repetido e objeto = null, recusados)', () => {
-  assert.equal(paramTexto(undefined), undefined);
-  assert.equal(paramTexto(' abc '), 'abc');
-  for (const v of ['', '   ', ['a', 'b'], { a: 1 }, 5]) assert.equal(paramTexto(v), null);
+test('modelos: soma por (nome, idioma); taxas saem dos contadores somados, não da média das taxas', () => {
+  const r = agregarModelos([
+    { nome: 'm', idioma: 'pt_BR', enviadas: 10, entregues: 10, lidas: 10, cliques: 0 },
+    { nome: 'm', idioma: 'pt_BR', enviadas: 90, entregues: 45, lidas: 0, cliques: 0 },
+    { nome: null, idioma: '', enviadas: 0, entregues: 0, lidas: 0, cliques: 0 },
+  ]);
+  assert.equal(r.modelos[0]!.enviadas, 100);
+  assert.equal(r.modelos[0]!.taxaEntrega, 55); // (10+45)/100, não a média de 100% e 50%
+  assert.equal(r.modelos[1]!.nome, '(sem nome)');
+  assert.equal(r.modelos[1]!.taxaLeitura, null);
 });

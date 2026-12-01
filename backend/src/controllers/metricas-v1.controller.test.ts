@@ -1,11 +1,14 @@
 /**
- * `/api/v1` (métricas da Meta, só GET) — a PORTA e `/v1/fontes`, com portas falsas (Chatwoot, banco):
+ * `/api/v1` (métricas da Meta, só GET) — a PORTA e os dois primeiros endpoints, com portas falsas (Chatwoot, banco, Meta):
  *  - quem não pode (sem login, login inválido, link avulso, agente comum, conta alheia) é recusado NO SERVIDOR e não vê nenhum dado;
  *  - a unidade vem da conta que o servidor derivou, nunca do pedido;
- *  - nenhum token nem id de WABA sai nas respostas.
+ *  - dinheiro sempre `{valor, moeda}` na moeda da WABA, moedas nunca somadas;
+ *  - insights de modelo desligados na Meta viram um estado explícito (200), não erro 500;
+ *  - nenhum token, id de WABA ou telefone sai nas respostas.
  */
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
+import axios from 'axios';
 import type { Request, Response } from 'express';
 
 process.env.CHATWOOT_API_TOKEN = 'token-da-conta';
@@ -33,8 +36,9 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
 
 const U = await import('../lib/chatwoot-unidades.js');
 const { prisma } = await import('../lib/prisma.js');
+const { _esquecerSondas } = await import('../lib/whatsapp-modelos-insights.js');
 const { _esquecerSessoesConferidas } = await import('../lib/chatwoot-sessao.js');
-const { fontesV1Handler, rotaV1NaoExiste } = await import('./metricas-v1.controller.js');
+const { fontesV1Handler, whatsappCustosV1Handler, whatsappModelosV1Handler, rotaV1NaoExiste } = await import('./metricas-v1.controller.js');
 
 const PARAU = 'doutor-hernia-parauapebas';
 const RIO = 'doutor-hernia-rioverde';
@@ -94,6 +98,7 @@ beforeEach(() => {
     cfg(OUTRA, 2, 'CONTADOIS', 31),
     cfg(INATIVA, null, 'INATIVA', 23),
   ]);
+  _esquecerSondas();
   _esquecerSessoesConferidas();
   linhasCusto = [];
   linhasModelo = [];
@@ -114,22 +119,36 @@ const pedido = (login: string | null, query: Record<string, string> = {}, extra:
   return { query, method, ip: '1.1.1.1', get: (n: string) => h[n.toLowerCase()] } as unknown as Request;
 };
 const asRes = (r: ReturnType<typeof resp>) => r as unknown as Response;
-const TODOS = [fontesV1Handler];
+const TODOS = [fontesV1Handler, whatsappCustosV1Handler, whatsappModelosV1Handler];
+const PERIODO = { de: '2026-11-01', ate: '2026-11-14' };
+
+/** A Meta falsa: `modelos` = o que a lista de modelos devolve; `insights` = o que o template_analytics responde. */
+function metaFalsa(o: { insights: 'desligados' | 'ligados' | 'cai' }) {
+  const chamadas: string[] = [];
+  mock.method(axios, 'get', async (url: string) => {
+    chamadas.push(url);
+    if (url.endsWith('/message_templates')) return { status: 200, data: { data: [{ id: '1', name: 'parau_x', language: 'pt_BR', category: 'UTILITY', status: 'APPROVED' }] } };
+    if (o.insights === 'cai') throw new Error('timeout');
+    if (o.insights === 'desligados') return { status: 400, data: { error: { message: 'x', code: 1, error_subcode: 4182004 } } };
+    return { status: 200, data: { data: [] } };
+  });
+  return chamadas;
+}
 
 // ── a porta: 403 ─────────────────────────────────────────────────────────────────────────────────
 
 test('sem sessão, com login inválido ou só com a chave avulsa do funil: 403 e nenhum dado, nos três endpoints', async () => {
   for (const h of TODOS) {
     const sem = resp();
-    await h(pedido(null), asRes(sem));
+    await h(pedido(null, PERIODO), asRes(sem));
     assert.equal(sem.codigo, 403);
     assert.equal(sem.corpo.dados, undefined);
     const chave = resp();
-    await h(pedido(null, {}, { 'x-funil-chave': 'x'.repeat(32) }), asRes(chave));
+    await h(pedido(null, PERIODO, { 'x-funil-chave': 'x'.repeat(32) }), asRes(chave));
     assert.equal(chave.codigo, 403);
     assert.equal(chave.corpo.dados, undefined);
     const inv = resp();
-    await h(pedido('qualquer-coisa'), asRes(inv));
+    await h(pedido('qualquer-coisa', PERIODO), asRes(inv));
     assert.equal(inv.codigo, 403);
     assert.equal(inv.corpo.sessao, 'invalida');
     assert.equal(inv.corpo.dados, undefined);
@@ -140,7 +159,7 @@ test('agente comum (não é administrador nem gestor): 403 «só para a gestão�
   linhasCusto = [custo('u-parau', '2026-11-03', 'MARKETING', 10, 5, 'USD')];
   for (const h of TODOS) {
     const r = resp();
-    await h(pedido('agente'), asRes(r));
+    await h(pedido('agente', PERIODO), asRes(r));
     assert.equal(r.codigo, 403);
     assert.equal(r.corpo.semPermissao, true);
     assert.equal(r.corpo.dados, undefined);
@@ -151,9 +170,9 @@ test('agente comum (não é administrador nem gestor): 403 «só para a gestão�
 test('outra conta: quem é da conta 2 pedindo a conta 1 (e conta que não existe) recebe a MESMA recusa, sem dado', async () => {
   for (const h of TODOS) {
     const alheia = resp();
-    await h(pedido('admin2', { conta: '1' }), asRes(alheia));
+    await h(pedido('admin2', { ...PERIODO, conta: '1' }), asRes(alheia));
     const inexistente = resp();
-    await h(pedido('admin2', { conta: '99' }), asRes(inexistente));
+    await h(pedido('admin2', { ...PERIODO, conta: '99' }), asRes(inexistente));
     assert.equal(alheia.codigo, 403);
     assert.equal(alheia.corpo.sessao, 'sem-conta');
     assert.deepEqual(alheia.corpo, inexistente.corpo);
@@ -172,10 +191,10 @@ test('outra conta: quem é da conta 2 pedindo a conta 1 (e conta que não existe
 
 test('unidade de OUTRA conta no pedido: 404 (a mesma resposta de «não existe»); a conta 2 só enxerga a unidade dela', async () => {
   const alheia = resp();
-  await fontesV1Handler(pedido('admin', { unidade: OUTRA }), asRes(alheia));
+  await whatsappCustosV1Handler(pedido('admin', { ...PERIODO, unidade: OUTRA }), asRes(alheia));
   assert.equal(alheia.codigo, 404);
   const naoExiste = resp();
-  await fontesV1Handler(pedido('admin', { unidade: 'doutor-hernia-fantasma' }), asRes(naoExiste));
+  await whatsappCustosV1Handler(pedido('admin', { ...PERIODO, unidade: 'doutor-hernia-fantasma' }), asRes(naoExiste));
   assert.deepEqual(naoExiste.corpo, alheia.corpo);
   const dois = resp();
   await fontesV1Handler(pedido('admin2', { conta: '2' }), asRes(dois));
@@ -271,4 +290,145 @@ test('fontes: custo sincronizado há mais de 48 h = parcial (a fonte parou), nã
   const f = r.corpo.dados.unidades[0].fontes.find((x: any) => x.fonte === 'whatsapp_custo');
   assert.equal(f.estado, 'parcial');
   assert.match(f.motivo, /48 h/);
+});
+
+// ── /v1/whatsapp/custos ──────────────────────────────────────────────────────────────────────────
+
+test('custos: cada unidade na moeda da WABA ({valor, moeda}); BRL e USD NUNCA somados (totaisPorMoeda)', async () => {
+  linhasCusto = [
+    custo('u-parau', '2026-11-03', 'MARKETING', 100, 32.5, 'USD'),
+    custo('u-parau', '2026-11-03', 'UTILITY', 50, 4, 'USD'),
+    custo('u-parau', '2026-11-04', 'UTILITY', 20, 1.5, 'USD', 'FREE_CUSTOMER_SERVICE'),
+    custo('u-rio', '2026-11-03', 'MARKETING', 10, 20, 'BRL'),
+    custo('u-rio', '2026-10-30', 'MARKETING', 999, 999, 'BRL'), // fora do período
+  ];
+  const r = resp();
+  await whatsappCustosV1Handler(pedido('admin', PERIODO), asRes(r));
+  assert.equal(r.codigo, 200);
+  const por = Object.fromEntries(r.corpo.dados.unidades.map((u: any) => [u.unidade, u]));
+  assert.deepEqual(por[PARAU].custo, { valor: 38, moeda: 'USD' });
+  assert.equal(por[PARAU].volume, 170);
+  assert.deepEqual(por[PARAU].custoPorMensagem, { valor: 0.2235, moeda: 'USD' });
+  assert.deepEqual(por[PARAU].porCategoria[0], { categoria: 'MARKETING', volume: 100, custo: { valor: 32.5, moeda: 'USD' } });
+  assert.deepEqual(por[RIO].custo, { valor: 20, moeda: 'BRL' });
+  assert.equal(por[RIO].volume, 10);
+  // a unidade sem WABA vem com tudo null (e não «0 dólares»)
+  assert.equal(por[SEM_WABA].moeda, null);
+  assert.equal(por[SEM_WABA].custo, null);
+  assert.deepEqual(r.corpo.dados.totaisPorMoeda, [
+    { moeda: 'BRL', unidades: 1, volume: 10, custo: { valor: 20, moeda: 'BRL' } },
+    { moeda: 'USD', unidades: 1, volume: 170, custo: { valor: 38, moeda: 'USD' } },
+  ]);
+  assert.deepEqual(r.corpo.periodo, { de: '2026-11-01', ate: '2026-11-14', fuso: 'America/Belem', granularidade: 'total' });
+  assert.equal(r.corpo.fontes[0].fonte, 'whatsapp_custo');
+  const texto = JSON.stringify(r.corpo);
+  for (const segredo of [TOKEN_SECRETO, WABA_SECRETA, 'phone', 'telefone']) assert.equal(texto.includes(segredo), false, segredo);
+});
+
+test('custos: série por dia/semana/mês e comparação com o período anterior (divisor zero = null)', async () => {
+  linhasCusto = [
+    custo('u-parau', '2026-11-02', 'MARKETING', 10, 10, 'USD'), // segunda
+    custo('u-parau', '2026-11-04', 'MARKETING', 10, 20, 'USD'),
+    custo('u-parau', '2026-11-09', 'MARKETING', 5, 5, 'USD'), // segunda seguinte
+    custo('u-parau', '2026-10-20', 'MARKETING', 10, 17.5, 'USD'), // período anterior (18/10 a 31/10)
+  ];
+  const q = { de: '2026-11-01', ate: '2026-11-14', unidade: PARAU };
+  const dia = resp();
+  await whatsappCustosV1Handler(pedido('admin', { ...q, granularidade: 'dia' }), asRes(dia));
+  assert.deepEqual(dia.corpo.dados.unidades[0].serie.map((s: any) => s.data), ['2026-11-02', '2026-11-04', '2026-11-09']);
+  const semana = resp();
+  await whatsappCustosV1Handler(pedido('admin', { ...q, granularidade: 'semana' }), asRes(semana));
+  assert.deepEqual(semana.corpo.dados.unidades[0].serie.map((s: any) => [s.data, s.custo.valor]), [['2026-11-02', 30], ['2026-11-09', 5]]);
+  const mes = resp();
+  await whatsappCustosV1Handler(pedido('admin', { ...q, granularidade: 'mes' }), asRes(mes));
+  assert.deepEqual(mes.corpo.dados.unidades[0].serie.map((s: any) => [s.data, s.custo.valor]), [['2026-11', 35]]);
+  const comp = resp();
+  await whatsappCustosV1Handler(pedido('admin', { ...q, comparar: 'anterior' }), asRes(comp));
+  assert.deepEqual(comp.corpo.dados.unidades[0].comparacao, { periodo: { de: '2026-10-18', ate: '2026-10-31' }, volume: 10, custo: { valor: 17.5, moeda: 'USD' }, variacaoVolumePct: 150, variacaoCustoPct: 100 });
+  // sem base no período anterior: variação null, nunca Infinity/NaN
+  linhasCusto = [custo('u-parau', '2026-11-02', 'MARKETING', 10, 10, 'USD')];
+  const semBase = resp();
+  await whatsappCustosV1Handler(pedido('admin', { ...q, comparar: 'anterior' }), asRes(semBase));
+  assert.equal(semBase.corpo.dados.unidades[0].comparacao.variacaoCustoPct, null);
+});
+
+test('custos: parâmetro inválido = 400 com o campo (nunca 500, nunca dado)', async () => {
+  const casos: Array<[Record<string, string>, string]> = [
+    [{ periodo: 'ano' }, 'periodo'],
+    [{ de: '2026-11-01' }, 'ate'],
+    [{ de: '2026-13-40', ate: '2026-11-02' }, 'de'],
+    [{ de: '2026-11-10', ate: '2026-11-01' }, 'de'],
+    [{ periodo: '7d', de: '2026-11-01', ate: '2026-11-02' }, 'periodo'],
+    [{ de: '2026-01-01', ate: '2026-11-01' }, 'periodo'], // > 93 dias
+    [{ ...PERIODO, granularidade: 'hora' }, 'granularidade'],
+    [{ ...PERIODO, comparar: 'ano' }, 'campo-comparar'],
+  ];
+  for (const [q, campo] of casos) {
+    const r = resp();
+    await whatsappCustosV1Handler(pedido('admin', q), asRes(r));
+    assert.equal(r.codigo, 400, JSON.stringify(q));
+    assert.equal(r.corpo.error, 'parametro_invalido');
+    assert.equal(r.corpo.campo, campo === 'campo-comparar' ? 'comparar' : campo);
+    assert.equal(r.corpo.dados, undefined);
+  }
+  // query repetida (?periodo=7d&periodo=15d vira array): recusada
+  const rep = resp();
+  await whatsappCustosV1Handler({ ...pedido('admin'), query: { periodo: ['7d', '15d'] } } as unknown as Request, asRes(rep));
+  assert.equal(rep.codigo, 400);
+});
+
+// ── /v1/whatsapp/modelos ─────────────────────────────────────────────────────────────────────────
+
+test('modelos: insights desligados na Meta viram estado explícito (200), com o motivo — não 500; a Meta é consultada 1× por WABA (cache)', async () => {
+  const chamadas = metaFalsa({ insights: 'desligados' });
+  const r = resp();
+  await whatsappModelosV1Handler(pedido('admin', { ...PERIODO, unidade: PARAU }), asRes(r));
+  assert.equal(r.codigo, 200);
+  const u = r.corpo.dados.unidades[0];
+  assert.deepEqual(u.insights, { estado: 'desligados', motivo: 'insights de modelo desligados na Meta' });
+  assert.deepEqual(u.modelos, []);
+  assert.equal(u.totais, null);
+  assert.equal(r.corpo.dados.totais, null);
+  assert.ok(r.corpo.avisos.some((a: string) => a.includes('insights de modelo desligados na Meta')));
+  assert.equal(r.corpo.fontes[0].estado, 'parcial');
+  const texto = JSON.stringify(r.corpo);
+  for (const segredo of [TOKEN_SECRETO, WABA_SECRETA]) assert.equal(texto.includes(segredo), false);
+  // de novo (e por outra pessoa): a Meta não é consultada outra vez
+  const antes = chamadas.length;
+  const r2 = resp();
+  await whatsappModelosV1Handler(pedido('ana', { ...PERIODO, unidade: PARAU }), asRes(r2));
+  assert.equal(r2.corpo.dados.unidades[0].insights.estado, 'desligados');
+  assert.equal(chamadas.length, antes);
+});
+
+test('modelos: com dado sincronizado = ok, contagens somadas e taxas sobre os contadores; sem consultar a Meta', async () => {
+  const chamadas = metaFalsa({ insights: 'desligados' });
+  const m = (dia: string, nome: string, sent: number, delivered: number, read: number, clicked: number) => ({ unitId: 'u-parau', date: d(dia), templateName: nome, language: 'pt_BR', sent, delivered, read, clicked });
+  linhasModelo = [m('2026-11-03', 'parau_lembrete', 10, 8, 4, 2), m('2026-11-04', 'parau_lembrete', 10, 10, 6, 0), m('2026-11-04', 'parau_confirma', 0, 0, 0, 0)];
+  const r = resp();
+  await whatsappModelosV1Handler(pedido('admin', { ...PERIODO, unidade: PARAU }), asRes(r));
+  const u = r.corpo.dados.unidades[0];
+  assert.equal(u.insights.estado, 'ok');
+  assert.deepEqual(u.modelos[0], { nome: 'parau_lembrete', idioma: 'pt_BR', enviadas: 20, entregues: 18, lidas: 10, cliques: 2, taxaEntrega: 90, taxaLeitura: 55.56, taxaClique: 11.11 });
+  // modelo sem envio: taxas null (divisor zero), nunca 0 nem NaN
+  assert.equal(u.modelos[1].taxaEntrega, null);
+  assert.equal(chamadas.length, 0);
+});
+
+test('modelos: unidade sem WABA = conectar; Meta fora do ar = indisponível (200, com o motivo), nunca 500', async () => {
+  metaFalsa({ insights: 'cai' });
+  const r = resp();
+  await whatsappModelosV1Handler(pedido('admin', PERIODO), asRes(r));
+  assert.equal(r.codigo, 200);
+  const por = Object.fromEntries(r.corpo.dados.unidades.map((u: any) => [u.unidade, u.insights]));
+  assert.equal(por[SEM_WABA].estado, 'conectar');
+  assert.equal(por[PARAU].estado, 'indisponivel');
+  assert.equal(por[PARAU].motivo, 'não consegui consultar a Meta agora');
+});
+
+test('modelos: insights ligados e nenhum envio = sem_dados (não é «desligado»)', async () => {
+  metaFalsa({ insights: 'ligados' });
+  const r = resp();
+  await whatsappModelosV1Handler(pedido('admin', { ...PERIODO, unidade: PARAU }), asRes(r));
+  assert.equal(r.corpo.dados.unidades[0].insights.estado, 'sem_dados');
 });

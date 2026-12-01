@@ -1,7 +1,9 @@
 /**
- * API Doutor Digital de Métricas da Meta — `GET /api/v1/...` (só leitura; P1 do desenho).
+ * API Doutor Digital de Métricas da Meta — `GET /api/v1/...` (só leitura; P1 e P2 do desenho).
  *
  *   GET /api/v1/fontes                  por unidade da conta: quais fontes estão ok / faltam (sem token nem id)
+ *   GET /api/v1/whatsapp/custos         custo e volume do WhatsApp por unidade, SEMPRE na moeda da WABA
+ *   GET /api/v1/whatsapp/modelos        funil de entrega por modelo (ou o motivo de não haver número)
  *
  * QUEM PODE: só a gestão da conta, com o login do Chatwoot (`X-CW-Token/Client/Uid`) — a mesma regra das telas «Marketing» e «Gestor»
  * (`podeVerGestaoNaConta`). A `conta` da URL é só um PEDIDO: o servidor confere a sessão, confere que a pessoa é membro DELA e deriva daí as
@@ -18,7 +20,12 @@ import { unidadesConfiguradas } from '../lib/chatwoot-unidades.js';
 import { credenciaisDeAnuncio } from '../lib/chatwoot-gestor.js';
 import type { ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { moedaDaUnidade } from '../lib/whatsapp-moeda-db.js';
-import { envelope, fontesDaUnidade, paramTexto, resumirFonte, type Fonte, type FonteDeUnidade } from '../lib/metricas-v1.js';
+import { sondarInsightsDeModelo } from '../lib/whatsapp-modelos-insights.js';
+import {
+  ehErro, envelope, fontesDaUnidade, paramTexto, resolverComparar, resolverGranularidade, resolverPeriodoV1, resumirFonte,
+  type Fonte, type FonteDeUnidade,
+} from '../lib/metricas-v1.js';
+import { agregarModelos, montarCustosDaUnidade, somarTotais, totaisPorMoeda, type LinhaDeCusto } from '../lib/metricas-v1-whatsapp.js';
 
 interface Aberto {
   ctx: ContextoChatwoot;
@@ -93,6 +100,9 @@ const falhou = (res: Response, e: unknown, oQue: string): void => {
   logger.warn({ err: String(e) }, `metricas v1: ${oQue} falhou`);
   res.status(500).json({ error: 'não consegui montar as métricas agora — tente de novo em instantes' });
 };
+const parametroInvalido = (res: Response, e: { erro: { campo: string; motivo: string } }): void => {
+  res.status(400).json({ error: 'parametro_invalido', ...e.erro });
+};
 
 const temWaba = (u: UnidadeCarregada): boolean => !!u.metaWabaId && !!u.metaAccessToken;
 
@@ -102,6 +112,12 @@ const temWaba = (u: UnidadeCarregada): boolean => !!u.metaWabaId && !!u.metaAcce
  */
 async function moedasDeQuemTemCusto(idsComCusto: string[]): Promise<Map<string, string>> {
   return new Map(await Promise.all(idsComCusto.map(async (id): Promise<[string, string]> => [id, await moedaDaUnidade(id)])));
+}
+
+/** A moeda de cada unidade que já teve custo sincronizado (as outras ficam fora do mapa). */
+async function moedasDas(ids: string[]): Promise<Map<string, string>> {
+  const comCusto = await prisma.whatsappCostDaily.groupBy({ by: ['unitId'], where: { unitId: { in: ids } }, _max: { syncedAt: true } });
+  return moedasDeQuemTemCusto(comCusto.map((c) => c.unitId));
 }
 
 /** O estado de cada fonte por unidade, só pela configuração e pelo que já foi sincronizado (sem falar com a Meta). */
@@ -156,6 +172,126 @@ export async function fontesV1Handler(req: Request, res: Response): Promise<void
     );
   } catch (e) {
     falhou(res, e, 'fontes');
+  }
+}
+
+// ── GET /v1/whatsapp/custos ──────────────────────────────────────────────────────────────────────
+
+export async function whatsappCustosV1Handler(req: Request, res: Response): Promise<void> {
+  const a = await abrir(req, res);
+  if (!a) return;
+  const periodo = resolverPeriodoV1(req.query, Date.now());
+  if (ehErro(periodo)) return parametroInvalido(res, periodo);
+  const granularidade = resolverGranularidade(req.query.granularidade);
+  if (ehErro(granularidade)) return parametroInvalido(res, granularidade);
+  const comparar = resolverComparar(req.query.comparar);
+  if (ehErro(comparar)) return parametroInvalido(res, comparar);
+  try {
+    const unidades = await unidadesDaConta(req, res, a);
+    if (!unidades) return;
+    const ids = unidades.map((u) => u.id);
+    const desde = comparar ? periodo.anterior.de : periodo.de;
+    const [linhas, moedas, porUnidade] = await Promise.all([
+      prisma.whatsappCostDaily.findMany({
+        where: { unitId: { in: ids }, date: { gte: new Date(`${desde}T00:00:00Z`), lte: new Date(`${periodo.ate}T00:00:00Z`) } },
+        select: { unitId: true, date: true, pricingCategory: true, pricingType: true, volume: true, costUsd: true },
+      }),
+      moedasDas(ids),
+      fontesPorUnidade(unidades, Date.now()),
+    ]);
+    const doUnit = new Map<string, LinhaDeCusto[]>();
+    for (const l of linhas) {
+      const l2: LinhaDeCusto = { dia: l.date.toISOString().slice(0, 10), categoria: l.pricingCategory, tipo: l.pricingType, volume: l.volume, custo: Number(l.costUsd) };
+      const dele = doUnit.get(l.unitId) ?? [];
+      dele.push(l2);
+      doUnit.set(l.unitId, dele);
+    }
+    const dados = unidades.map((u) => montarCustosDaUnidade({ slug: u.slug, nome: u.name }, moedas.get(u.id) ?? null, doUnit.get(u.id) ?? [], periodo, granularidade, comparar));
+    res.json(
+      envelope({
+        conta: a.conta,
+        unidades: unidades.map((u) => u.slug),
+        periodo,
+        granularidade,
+        dados: { unidades: dados, totaisPorMoeda: totaisPorMoeda(dados) },
+        fontes: resumoDasFontes(porUnidade, ['whatsapp_custo']),
+        avisos: [
+          'Cada unidade vem na moeda em que a Meta cobra a WABA dela; moedas diferentes nunca são somadas (sem câmbio na v1): veja totaisPorMoeda.',
+          'Os dias do custo são os baldes diários da Meta (UTC), não o dia de Belém.',
+          ...dados.filter((d) => d.moeda === null).map((d) => `${d.unidade}: sem custo sincronizado da Meta (veja fontes).`),
+        ],
+      }),
+    );
+  } catch (e) {
+    falhou(res, e, 'whatsapp/custos');
+  }
+}
+
+// ── GET /v1/whatsapp/modelos ─────────────────────────────────────────────────────────────────────
+
+type EstadoDosInsights = 'ok' | 'desligados' | 'sem_dados' | 'conectar' | 'indisponivel';
+const MOTIVO_DOS_INSIGHTS: Record<Exclude<EstadoDosInsights, 'ok'>, string> = {
+  desligados: 'insights de modelo desligados na Meta',
+  sem_dados: 'nenhum envio de modelo sincronizado neste período',
+  conectar: 'falta a WABA ou o token do WhatsApp',
+  indisponivel: 'não consegui consultar a Meta agora',
+};
+
+export async function whatsappModelosV1Handler(req: Request, res: Response): Promise<void> {
+  const a = await abrir(req, res);
+  if (!a) return;
+  const periodo = resolverPeriodoV1(req.query, Date.now());
+  if (ehErro(periodo)) return parametroInvalido(res, periodo);
+  try {
+    const unidades = await unidadesDaConta(req, res, a);
+    if (!unidades) return;
+    const linhas = await prisma.whatsappTemplateDaily.findMany({
+      where: { unitId: { in: unidades.map((u) => u.id) }, date: { gte: new Date(`${periodo.de}T00:00:00Z`), lte: new Date(`${periodo.ate}T00:00:00Z`) } },
+      select: { unitId: true, templateName: true, language: true, sent: true, delivered: true, read: true, clicked: true },
+    });
+    const porUnidade = await fontesPorUnidade(unidades, Date.now());
+    const dados = await Promise.all(
+      unidades.map(async (u) => {
+        const dela = linhas.filter((l) => l.unitId === u.id).map((l) => ({ nome: l.templateName, idioma: l.language, enviadas: l.sent, entregues: l.delivered, lidas: l.read, cliques: l.clicked }));
+        let estado: EstadoDosInsights;
+        if (!temWaba(u)) estado = 'conectar';
+        else if (dela.length > 0) estado = 'ok';
+        else {
+          // tabela vazia = «desligado» OU «ninguém enviou»: a sonda (1 consulta por WABA por hora) separa os dois
+          const s = await sondarInsightsDeModelo(u);
+          estado = s === 'desligados' ? 'desligados' : s === 'indisponivel' ? 'indisponivel' : 'sem_dados';
+        }
+        const { modelos, totais } = agregarModelos(dela);
+        return {
+          unidade: u.slug,
+          nome: u.name,
+          insights: { estado, motivo: estado === 'ok' ? null : MOTIVO_DOS_INSIGHTS[estado] },
+          modelos,
+          totais: estado === 'ok' ? totais : null,
+        };
+      }),
+    );
+    // a fonte de cada unidade diz a verdade sobre os insights (o resumo da conta sai dela)
+    for (const d of dados) {
+      const f = porUnidade.get(d.unidade)?.find((x) => x.fonte === 'whatsapp_modelos');
+      if (f && d.insights.estado !== 'ok' && f.estado !== 'conectar') Object.assign(f, { estado: d.insights.estado === 'indisponivel' ? 'erro' : 'parcial', motivo: d.insights.motivo });
+    }
+    const somados = somarTotais(dados.flatMap((d) => (d.totais ? [d.totais] : [])));
+    res.json(
+      envelope({
+        conta: a.conta,
+        unidades: unidades.map((u) => u.slug),
+        periodo,
+        dados: { unidades: dados, totais: somados },
+        fontes: resumoDasFontes(porUnidade, ['whatsapp_modelos']),
+        avisos: [
+          'Só contagens por modelo (enviadas, entregues, lidas, cliques); a Meta não mede custo por modelo — veja o custo por categoria em /v1/whatsapp/custos.',
+          ...dados.filter((d) => d.insights.estado === 'desligados').map((d) => `${d.unidade}: insights de modelo desligados na Meta (ligue no WhatsApp Manager para ter número).`),
+        ],
+      }),
+    );
+  } catch (e) {
+    falhou(res, e, 'whatsapp/modelos');
   }
 }
 
