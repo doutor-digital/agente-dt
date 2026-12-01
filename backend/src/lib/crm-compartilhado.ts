@@ -168,6 +168,21 @@ export async function grupoDaUnidade(unitId: string): Promise<GrupoDoCrm | null>
   return grupoDe(unitId, await membrosAtuais());
 }
 
+/**
+ * A divisão desta unidade foi DESFEITA de propósito (linha em `unit_crm_compartilhado` com `ativo=false`)? Quer dizer que o
+ * Kommo dela deixou de ser dividido (Petrópolis × Caxias, 12/11/2026: Caxias ganhou o Kommo próprio) e que cartão sem
+ * unidade de atendimento é dela, não de ninguém. Sem a linha, ou com ela ativa, é false. Falha de leitura é false: o lado seguro.
+ */
+export async function divisaoDesfeita(unitId: string): Promise<boolean> {
+  try {
+    const linha = await prisma.unitCrmCompartilhado.findFirst({ where: { unitId, ativo: false }, select: { unitId: true } });
+    return linha !== null;
+  } catch (err) {
+    logger.warn({ unitId, err: String(err) }, 'crm-compartilhado: falhei ao ler se a divisão foi desfeita — vale a trava de sempre');
+    return false;
+  }
+}
+
 /** De quem é este cartão, do ponto de vista desta unidade. */
 export async function cartaoDaUnidade(unitId: string, lead: Pick<KommoLead, 'custom_fields_values'>): Promise<Veredicto> {
   const grupo = await grupoDaUnidade(unitId);

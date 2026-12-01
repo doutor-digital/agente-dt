@@ -18,6 +18,10 @@
  *  - cartão que não deu para ler (sem lead, Kommo fora) → recusa. Trava que falha aberta não é trava.
  * Nas outras unidades nada muda: a função devolve null na hora, sem nem ler o Kommo.
  *
+ * DIVISÃO DESFEITA (01/12/2026): com a linha de `unit_crm_compartilhado` em `ativo=false` (o João separou o Kommo de
+ * Petrópolis do de Caxias em 12/11), o campo VAZIO deixa de recusar — o Kommo é só desta cidade, então cartão sem unidade
+ * é da franquia. Cartão marcado com OUTRA cidade segue recusado. Sem a linha desativada, tudo como antes.
+ *
  * RESERVA (14/10/2026, PR #58): quando a conta tem a divisão gravada em `unit_crm_compartilhado` — Petrópolis e
  * Caxias como duas unidades, cada uma com o seu token —, quem decide é o roteamento (`crm-compartilhado.ts`:
  * Caxias escreve com o token de Caxias, vazio recusa) com a trava de escrita (`trava-escrita-franquia.ts`) por
@@ -29,7 +33,7 @@ import { createKommoClient, type KommoClient, type KommoLead } from '../services
 import { logger } from './logger.js';
 import { normalizarNome } from './kommo-schema.js';
 import { CAMPO_UNIDADE, REGRAS_POR_UNIDADE, type RegrasDaUnidade } from './unidade-por-canal.js';
-import { grupoDaUnidade } from './crm-compartilhado.js';
+import { divisaoDesfeita, grupoDaUnidade } from './crm-compartilhado.js';
 
 export type CodigoTrava = 'unidade_de_outra_cidade' | 'unidade_vazia' | 'unidade_ilegivel';
 
@@ -82,10 +86,19 @@ const ILEGIVEL: TravaDaFranquia = {
   resumo: 'não consegui ler a unidade de atendimento do cartão',
 };
 
-/** Puro. `noCartao` = valor do campo (null se vazio). null = pode escrever na franquia. */
-export function travaPeloCampo(regras: RegrasDaUnidade | null, noCartao: string | null): TravaDaFranquia | null {
+/**
+ * Puro. `noCartao` = valor do campo (null se vazio). null = pode escrever na franquia.
+ * `vazioEDaFranquia`: a divisão da conta foi desfeita (Kommo só desta cidade) — campo vazio é da franquia; só o cartão
+ * marcado com OUTRA cidade continua recusado.
+ */
+export function travaPeloCampo(
+  regras: RegrasDaUnidade | null,
+  noCartao: string | null,
+  opcoes: { vazioEDaFranquia?: boolean } = {},
+): TravaDaFranquia | null {
   if (!regras) return null;
   const valor = noCartao?.trim() || null;
+  if (!valor && opcoes.vazioEDaFranquia) return null;
   if (!valor) {
     const opcoes = cidadesDa(regras).join(' ou ');
     return {
@@ -116,6 +129,7 @@ export async function travaDaUnidadeDeAtendimento(
   unit: Unit,
   leadId: number | null | undefined,
   kommo?: Pick<KommoClient, 'getLead'> | null,
+  deps: { divisaoDesfeita?: (unitId: string) => Promise<boolean> } = {},
 ): Promise<TravaDaFranquia | null> {
   const regras = regrasDaUnidade(unit.slug);
   if (!regras) return null;
@@ -126,7 +140,14 @@ export async function travaDaUnidadeDeAtendimento(
   if (leadId && Number.isInteger(leadId) && leadId > 0) {
     const cliente = kommo ?? (unit.kommoAccessToken ? createKommoClient(unit) : null);
     const lead = cliente ? await cliente.getLead(leadId).catch(() => null) : null;
-    if (lead) trava = travaPeloCampo(regras, unidadeNoCartao(lead));
+    if (lead) {
+      const valor = unidadeNoCartao(lead);
+      // Petrópolis, 01/12/2026: desde 12/11 o Kommo é só de Petrópolis (divisão desfeita) e 136 de 312 cartões novos têm o
+      // campo vazio — a trava de campo vazio travava a marcação da Sofia justo na hora de oferecer o horário. Só lê a
+      // divisão quando o campo vem vazio (o único caso em que ela muda a resposta).
+      const vazioEDaFranquia = !valor && (await (deps.divisaoDesfeita ?? divisaoDesfeita)(unit.id));
+      trava = travaPeloCampo(regras, valor, { vazioEDaFranquia });
+    }
   }
   if (trava) logger.warn({ unit: unit.slug, leadId, codigo: trava.codigo }, 'trava da unidade de atendimento: não escrevi na franquia');
   return trava;

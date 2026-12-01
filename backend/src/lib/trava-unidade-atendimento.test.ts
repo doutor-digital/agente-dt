@@ -103,3 +103,40 @@ test('trava no cartão: sem cartão ou Kommo fora, recusa (trava que falha abert
   assert.equal((await travaDaUnidadeDeAtendimento(unidade(PETRO), undefined, semLead.kommo))?.codigo, 'unidade_ilegivel');
   assert.deepEqual(semLead.lidos, [], 'sem lead não há o que ler');
 });
+
+// Petrópolis, 01/12/2026: divisão desfeita (Kommo só de Petrópolis desde 12/11) — o campo vazio deixa de travar a Sofia.
+test('trava pelo campo: vazio da franquia passa; cartão de outra cidade continua recusado', () => {
+  for (const vazio of [null, '', '   ']) assert.equal(travaPeloCampo(REGRAS, vazio, { vazioEDaFranquia: true }), null);
+  assert.equal(travaPeloCampo(REGRAS, 'Caxias', { vazioEDaFranquia: true })?.codigo, 'unidade_de_outra_cidade');
+  assert.equal(travaPeloCampo(REGRAS, null, { vazioEDaFranquia: false })?.codigo, 'unidade_vazia', 'sem o aval da divisão, vazio recusa como antes');
+});
+
+test('trava no cartão: divisão desfeita deixa o cartão vazio marcar; Caxias e Kommo fora seguem recusando', async () => {
+  const desfeita = { divisaoDesfeita: async () => true };
+  const naoDesfeita = { divisaoDesfeita: async () => false };
+
+  const vazio = kommoFalso(cartao(null));
+  assert.equal(await travaDaUnidadeDeAtendimento(unidade(PETRO), 11, vazio.kommo, desfeita), null);
+  assert.equal((await travaDaUnidadeDeAtendimento(unidade(PETRO), 11, vazio.kommo, naoDesfeita))?.codigo, 'unidade_vazia');
+
+  const caxias = kommoFalso(cartao('Caxias'));
+  assert.equal((await travaDaUnidadeDeAtendimento(unidade(PETRO), 10, caxias.kommo, desfeita))?.codigo, 'unidade_de_outra_cidade');
+
+  const fora = kommoFalso(new Error('Kommo 503'));
+  assert.equal((await travaDaUnidadeDeAtendimento(unidade(PETRO), 10, fora.kommo, desfeita))?.codigo, 'unidade_ilegivel', 'cartão ilegível não passa por ter a divisão desfeita');
+});
+
+test('trava no cartão: só consulta a divisão quando o campo vem vazio', async () => {
+  let consultas = 0;
+  const deps = {
+    divisaoDesfeita: async () => {
+      consultas++;
+      return true;
+    },
+  };
+  await travaDaUnidadeDeAtendimento(unidade(PETRO), 12, kommoFalso(cartao('Petrópolis')).kommo, deps);
+  await travaDaUnidadeDeAtendimento(unidade(PETRO), 10, kommoFalso(cartao('Caxias')).kommo, deps);
+  assert.equal(consultas, 0);
+  await travaDaUnidadeDeAtendimento(unidade(PETRO), 11, kommoFalso(cartao(null)).kommo, deps);
+  assert.equal(consultas, 1);
+});
