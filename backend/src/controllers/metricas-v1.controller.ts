@@ -25,7 +25,7 @@ import {
   ehErro, envelope, fontesDaUnidade, paramTexto, resolverComparar, resolverGranularidade, resolverPeriodoV1, resumirFonte,
   type Fonte, type FonteDeUnidade,
 } from '../lib/metricas-v1.js';
-import { agregarModelos, montarCustosDaUnidade, somarTotais, totaisPorMoeda, type LinhaDeCusto } from '../lib/metricas-v1-whatsapp.js';
+import { agregarModelos, completoAteDaUnidade, montarCustosDaUnidade, somarTotais, totaisPorMoeda, type LinhaDeCusto } from '../lib/metricas-v1-whatsapp.js';
 
 interface Aberto {
   ctx: ContextoChatwoot;
@@ -114,21 +114,21 @@ async function moedasDeQuemTemCusto(idsComCusto: string[]): Promise<Map<string, 
   return new Map(await Promise.all(idsComCusto.map(async (id): Promise<[string, string]> => [id, await moedaDaUnidade(id)])));
 }
 
-/** A moeda de cada unidade que já teve custo sincronizado (as outras ficam fora do mapa). */
-async function moedasDas(ids: string[]): Promise<Map<string, string>> {
-  const comCusto = await prisma.whatsappCostDaily.groupBy({ by: ['unitId'], where: { unitId: { in: ids } }, _max: { syncedAt: true } });
-  return moedasDeQuemTemCusto(comCusto.map((c) => c.unitId));
+/** Por unidade com custo sincronizado: o dia mais recente com linha e o último sync (as sem custo ficam fora do mapa). */
+async function ultimoCustoDas(ids: string[]): Promise<Map<string, { dia: Date | null; sync: Date | null }>> {
+  const l = await prisma.whatsappCostDaily.groupBy({ by: ['unitId'], where: { unitId: { in: ids } }, _max: { date: true, syncedAt: true } });
+  return new Map(l.map((c) => [c.unitId, { dia: c._max.date, sync: c._max.syncedAt }]));
 }
 
 /** O estado de cada fonte por unidade, só pela configuração e pelo que já foi sincronizado (sem falar com a Meta). */
 async function fontesPorUnidade(unidades: UnidadeCarregada[], agora: number): Promise<Map<string, FonteDeUnidade[]>> {
   const ids = unidades.map((u) => u.id);
   const [custo, modelos] = await Promise.all([
-    prisma.whatsappCostDaily.groupBy({ by: ['unitId'], where: { unitId: { in: ids } }, _max: { syncedAt: true } }),
+    ultimoCustoDas(ids),
     prisma.whatsappTemplateDaily.groupBy({ by: ['unitId'], where: { unitId: { in: ids } }, _max: { syncedAt: true } }),
   ]);
-  const moedas = await moedasDeQuemTemCusto(custo.map((c) => c.unitId));
-  const ultimoCusto = new Map(custo.map((c) => [c.unitId, c._max.syncedAt]));
+  const moedas = await moedasDeQuemTemCusto([...custo.keys()]);
+  const ultimoCusto = new Map([...custo].map(([id, c]) => [id, c.sync]));
   const ultimoModelo = new Map(modelos.map((c) => [c.unitId, c._max.syncedAt]));
   return new Map(
     unidades.map((u) => {
@@ -191,14 +191,15 @@ export async function whatsappCustosV1Handler(req: Request, res: Response): Prom
     if (!unidades) return;
     const ids = unidades.map((u) => u.id);
     const desde = comparar ? periodo.anterior.de : periodo.de;
-    const [linhas, moedas, porUnidade] = await Promise.all([
+    const [linhas, ultimos, porUnidade] = await Promise.all([
       prisma.whatsappCostDaily.findMany({
         where: { unitId: { in: ids }, date: { gte: new Date(`${desde}T00:00:00Z`), lte: new Date(`${periodo.ate}T00:00:00Z`) } },
         select: { unitId: true, date: true, pricingCategory: true, pricingType: true, volume: true, costUsd: true },
       }),
-      moedasDas(ids),
+      ultimoCustoDas(ids),
       fontesPorUnidade(unidades, Date.now()),
     ]);
+    const moedas = await moedasDeQuemTemCusto([...ultimos.keys()]);
     const doUnit = new Map<string, LinhaDeCusto[]>();
     for (const l of linhas) {
       const l2: LinhaDeCusto = { dia: l.date.toISOString().slice(0, 10), categoria: l.pricingCategory, tipo: l.pricingType, volume: l.volume, custo: Number(l.costUsd) };
@@ -206,18 +207,25 @@ export async function whatsappCustosV1Handler(req: Request, res: Response): Prom
       dele.push(l2);
       doUnit.set(l.unitId, dele);
     }
-    const dados = unidades.map((u) => montarCustosDaUnidade({ slug: u.slug, nome: u.name }, moedas.get(u.id) ?? null, doUnit.get(u.id) ?? [], periodo, granularidade, comparar));
+    const dados = unidades.map((u) => {
+      const ult = ultimos.get(u.id);
+      return montarCustosDaUnidade({ slug: u.slug, nome: u.name }, moedas.get(u.id) ?? null, doUnit.get(u.id) ?? [], periodo, granularidade, comparar, completoAteDaUnidade(ult?.dia ?? null, ult?.sync ?? null));
+    });
+    // o mais antigo entre as unidades: o que a conta inteira já tem (cada unidade traz o dela em dados)
+    const completos = dados.map((d) => d.completoAte).filter((x): x is string => !!x).sort();
     res.json(
       envelope({
         conta: a.conta,
         unidades: unidades.map((u) => u.slug),
         periodo,
         granularidade,
+        completoAte: completos[0] ?? null,
         dados: { unidades: dados, totaisPorMoeda: totaisPorMoeda(dados) },
         fontes: resumoDasFontes(porUnidade, ['whatsapp_custo']),
         avisos: [
           'Cada unidade vem na moeda em que a Meta cobra a WABA dela; moedas diferentes nunca são somadas (sem câmbio na v1): veja totaisPorMoeda.',
-          'Os dias do custo são os baldes diários da Meta (UTC), não o dia de Belém.',
+          'Os dias do custo são os baldes diários da Meta (UTC); períodos como hoje e 7d contam o dia de Belém.',
+          'Dia depois de completoAte (por unidade) ainda não chegou da Meta: o valor vai null, nunca zero, e a variação vai null enquanto o período passar dele.',
           ...dados.filter((d) => d.moeda === null).map((d) => `${d.unidade}: sem custo sincronizado da Meta (veja fontes).`),
         ],
       }),

@@ -80,7 +80,7 @@ function faltaSemear() {
         const dele = linhasCusto.filter((l) => l.unitId === a.where.unitId).sort((p, q) => q.date.getTime() - p.date.getTime());
         return dele[0] ? { currency: dele[0].currency } : null;
       },
-      groupBy: async (a: any) => [...new Set(linhasCusto.filter((l) => a.where.unitId.in.includes(l.unitId)).map((l) => l.unitId))].map((unitId) => ({ unitId, _max: { syncedAt: SYNC } })),
+      groupBy: async (a: any) => [...new Set(linhasCusto.filter((l) => a.where.unitId.in.includes(l.unitId)).map((l) => l.unitId))].map((unitId) => ({ unitId, _max: { syncedAt: SYNC, date: new Date(Math.max(...linhasCusto.filter((l) => l.unitId === unitId).map((l) => l.date.getTime()))) } })),
     },
     whatsappTemplateDaily: {
       findMany: async (a: any) => linhasModelo.filter((l) => a.where.unitId.in.includes(l.unitId) && noIntervalo(l.date, a.where.date)),
@@ -284,7 +284,7 @@ test('fontes: modelo sincronizado há 90 dias NÃO é ok (a regra de 48 h vale p
 test('fontes: custo sincronizado há mais de 48 h = parcial (a fonte parou), não ok', async () => {
   const velho = { ...custo('u-parau', '2026-11-03', 'MARKETING', 10, 5, 'USD'), syncedAt: new Date(Date.now() - 72 * 3600_000) };
   linhasCusto = [velho];
-  (prisma.whatsappCostDaily as any).groupBy = async () => [{ unitId: 'u-parau', _max: { syncedAt: velho.syncedAt } }];
+  (prisma.whatsappCostDaily as any).groupBy = async () => [{ unitId: 'u-parau', _max: { syncedAt: velho.syncedAt, date: velho.date } }];
   const r = resp();
   await fontesV1Handler(pedido('admin', { unidade: PARAU }), asRes(r));
   const f = r.corpo.dados.unidades[0].fontes.find((x: any) => x.fonte === 'whatsapp_custo');
@@ -316,10 +316,10 @@ test('custos: cada unidade na moeda da WABA ({valor, moeda}); BRL e USD NUNCA so
   assert.equal(por[SEM_WABA].moeda, null);
   assert.equal(por[SEM_WABA].custo, null);
   assert.deepEqual(r.corpo.dados.totaisPorMoeda, [
-    { moeda: 'BRL', unidades: 1, volume: 10, custo: { valor: 20, moeda: 'BRL' } },
-    { moeda: 'USD', unidades: 1, volume: 170, custo: { valor: 38, moeda: 'USD' } },
+    { moeda: 'BRL', unidades: 1, volume: 10, custo: { valor: 20, moeda: 'BRL' }, completo: false }, // a Meta só entregou até 03/11: o período vai até 14/11
+    { moeda: 'USD', unidades: 1, volume: 170, custo: { valor: 38, moeda: 'USD' }, completo: false },
   ]);
-  assert.deepEqual(r.corpo.periodo, { de: '2026-11-01', ate: '2026-11-14', fuso: 'America/Belem', granularidade: 'total' });
+  assert.deepEqual(r.corpo.periodo, { de: '2026-11-01', ate: '2026-11-14', fuso: 'UTC', granularidade: 'total' });
   assert.equal(r.corpo.fontes[0].fonte, 'whatsapp_custo');
   const texto = JSON.stringify(r.corpo);
   for (const segredo of [TOKEN_SECRETO, WABA_SECRETA, 'phone', 'telefone']) assert.equal(texto.includes(segredo), false, segredo);
@@ -329,27 +329,56 @@ test('custos: série por dia/semana/mês e comparação com o período anterior 
   linhasCusto = [
     custo('u-parau', '2026-11-02', 'MARKETING', 10, 10, 'USD'), // segunda
     custo('u-parau', '2026-11-04', 'MARKETING', 10, 20, 'USD'),
-    custo('u-parau', '2026-11-09', 'MARKETING', 5, 5, 'USD'), // segunda seguinte
-    custo('u-parau', '2026-10-20', 'MARKETING', 10, 17.5, 'USD'), // período anterior (18/10 a 31/10)
+    custo('u-parau', '2026-11-09', 'MARKETING', 5, 5, 'USD'), // segunda seguinte: o último dia que a Meta entregou
+    custo('u-parau', '2026-10-25', 'MARKETING', 10, 17.5, 'USD'), // período anterior (23/10 a 31/10)
   ];
-  const q = { de: '2026-11-01', ate: '2026-11-14', unidade: PARAU };
+  const q = { de: '2026-11-01', ate: '2026-11-09', unidade: PARAU };
   const dia = resp();
   await whatsappCustosV1Handler(pedido('admin', { ...q, granularidade: 'dia' }), asRes(dia));
-  assert.deepEqual(dia.corpo.dados.unidades[0].serie.map((s: any) => s.data), ['2026-11-02', '2026-11-04', '2026-11-09']);
+  assert.equal(dia.corpo.dados.unidades[0].serie.length, 9); // série densa: dia sem envio que já chegou = 0
+  assert.deepEqual(dia.corpo.dados.unidades[0].serie.map((s: any) => s.custo.valor), [0, 10, 0, 20, 0, 0, 0, 0, 5]);
   const semana = resp();
   await whatsappCustosV1Handler(pedido('admin', { ...q, granularidade: 'semana' }), asRes(semana));
-  assert.deepEqual(semana.corpo.dados.unidades[0].serie.map((s: any) => [s.data, s.custo.valor]), [['2026-11-02', 30], ['2026-11-09', 5]]);
+  assert.deepEqual(semana.corpo.dados.unidades[0].serie.map((s: any) => [s.data, s.custo.valor]), [['2026-10-26', 0], ['2026-11-02', 30], ['2026-11-09', 5]]);
   const mes = resp();
   await whatsappCustosV1Handler(pedido('admin', { ...q, granularidade: 'mes' }), asRes(mes));
   assert.deepEqual(mes.corpo.dados.unidades[0].serie.map((s: any) => [s.data, s.custo.valor]), [['2026-11', 35]]);
   const comp = resp();
   await whatsappCustosV1Handler(pedido('admin', { ...q, comparar: 'anterior' }), asRes(comp));
-  assert.deepEqual(comp.corpo.dados.unidades[0].comparacao, { periodo: { de: '2026-10-18', ate: '2026-10-31' }, volume: 10, custo: { valor: 17.5, moeda: 'USD' }, variacaoVolumePct: 150, variacaoCustoPct: 100 });
+  assert.deepEqual(comp.corpo.dados.unidades[0].comparacao, { periodo: { de: '2026-10-23', ate: '2026-10-31' }, completo: true, volume: 10, custo: { valor: 17.5, moeda: 'USD' }, variacaoVolumePct: 150, variacaoCustoPct: 100 });
   // sem base no período anterior: variação null, nunca Infinity/NaN
-  linhasCusto = [custo('u-parau', '2026-11-02', 'MARKETING', 10, 10, 'USD')];
+  linhasCusto = [custo('u-parau', '2026-11-02', 'MARKETING', 10, 10, 'USD'), custo('u-parau', '2026-11-09', 'MARKETING', 1, 1, 'USD')];
   const semBase = resp();
   await whatsappCustosV1Handler(pedido('admin', { ...q, comparar: 'anterior' }), asRes(semBase));
   assert.equal(semBase.corpo.dados.unidades[0].comparacao.variacaoCustoPct, null);
+});
+
+test('custos: dia ainda não sincronizado NÃO é custo zero — completoAte no envelope e na unidade, hoje = null, 7d só soma o que chegou, variação null', async () => {
+  const diaDeBelem = (offset: number) => new Date(Date.now() - 3 * 3600_000 + offset * 86_400_000).toISOString().slice(0, 10);
+  const ontem = diaDeBelem(-1);
+  const anteontem = diaDeBelem(-2);
+  linhasCusto = [custo('u-parau', anteontem, 'MARKETING', 10, 5, 'USD'), custo('u-parau', ontem, 'MARKETING', 10, 3, 'USD')];
+  const hoje = resp();
+  await whatsappCustosV1Handler(pedido('admin', { periodo: 'hoje', unidade: PARAU, comparar: 'anterior' }), asRes(hoje));
+  const u = hoje.corpo.dados.unidades[0];
+  assert.equal(hoje.corpo.completoAte, ontem);
+  assert.equal(u.completoAte, ontem);
+  assert.deepEqual([u.custo, u.volume, u.custoPorMensagem, u.completo], [null, null, null, false]);
+  assert.equal(u.comparacao.variacaoCustoPct, null); // nada de «−100% vs ontem»
+  assert.deepEqual(hoje.corpo.dados.totaisPorMoeda, []);
+  assert.ok(hoje.corpo.avisos.some((a: string) => a.includes('completoAte')));
+
+  const sete = resp();
+  await whatsappCustosV1Handler(pedido('admin', { periodo: '7d', unidade: PARAU, granularidade: 'dia', comparar: 'anterior' }), asRes(sete));
+  const s = sete.corpo.dados.unidades[0];
+  assert.equal(s.completo, false);
+  assert.deepEqual(s.custo, { valor: 8, moeda: 'USD' });
+  assert.equal(s.serie.length, 7);
+  assert.equal(s.serie[6].custo, null); // hoje
+  assert.equal(s.serie[6].completo, false);
+  assert.equal(s.serie[5].custo.valor, 3); // ontem
+  assert.equal(s.comparacao.variacaoCustoPct, null);
+  assert.equal(sete.corpo.dados.totaisPorMoeda[0].completo, false);
 });
 
 test('custos: parâmetro inválido = 400 com o campo (nunca 500, nunca dado)', async () => {
@@ -359,7 +388,7 @@ test('custos: parâmetro inválido = 400 com o campo (nunca 500, nunca dado)', a
     [{ de: '2026-13-40', ate: '2026-11-02' }, 'de'],
     [{ de: '2026-11-10', ate: '2026-11-01' }, 'de'],
     [{ periodo: '7d', de: '2026-11-01', ate: '2026-11-02' }, 'periodo'],
-    [{ de: '2026-01-01', ate: '2026-11-01' }, 'periodo'], // > 93 dias
+    [{ de: '2026-01-01', ate: '2026-11-01' }, 'de'], // > 93 dias
     [{ ...PERIODO, granularidade: 'hora' }, 'granularidade'],
     [{ ...PERIODO, comparar: 'ano' }, 'campo-comparar'],
   ];

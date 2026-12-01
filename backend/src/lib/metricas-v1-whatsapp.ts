@@ -3,7 +3,7 @@
  * Pura (sem banco nem rede): quem lê as linhas é `controllers/metricas-v1.controller.ts`. Só agregados: nada de telefone, nome ou texto de paciente
  * (a coluna `phone_number` do custo é o id do NÚMERO DA CLÍNICA na Meta e nem é lida).
  */
-import { baldeDoDia, dinheiro, taxa, variacaoPct, type Dinheiro, type Granularidade, type PeriodoV1 } from './metricas-v1.js';
+import { baldeDoDia, diasDaJanela, dinheiro, taxa, variacaoPct, type Dinheiro, type Granularidade, type PeriodoV1 } from './metricas-v1.js';
 
 export interface LinhaDeCusto {
   /** AAAA-MM-DD (o dia do balde da Meta, em UTC — é como a Meta fecha o dia no `pricing_analytics`) */
@@ -24,23 +24,51 @@ function agrupar(linhas: readonly LinhaDeCusto[], chave: (l: LinhaDeCusto) => st
   return m;
 }
 
+/**
+ * O último dia COMPLETO que a Meta já entregou para a unidade (AAAA-MM-DD, UTC), a partir do dia mais recente com linha e de quando foi o último sync.
+ * Se o último sync aconteceu no próprio dia (UTC) do dado mais recente, esse dia ainda estava correndo e está incompleto: vale o dia anterior.
+ * Sem nenhuma linha = `null`. Dias DEPOIS dele não são «zero»: não chegaram.
+ */
+export function completoAteDaUnidade(ultimoDia: Date | null, ultimoSync: Date | null): string | null {
+  if (!ultimoDia) return null;
+  const dia = ultimoDia.toISOString().slice(0, 10);
+  const fimDoDia = Date.parse(`${somarDia(dia, 1)}T00:00:00Z`);
+  return ultimoSync && ultimoSync.getTime() >= fimDoDia ? dia : somarDia(dia, -1);
+}
+const somarDia = (dia: string, n: number): string => new Date(Date.parse(`${dia}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+
+export interface PontoDaSerie {
+  data: string;
+  /** `null` = nenhum dia deste balde chegou da Meta ainda (não é zero) */
+  volume: number | null;
+  custo: Dinheiro | null;
+  /** todos os dias do balde (dentro do período) já chegaram */
+  completo: boolean;
+}
+
 export interface CustosDaUnidade {
   unidade: string;
   nome: string;
   /** a moeda em que a WABA cobra; `null` = a unidade nunca teve custo sincronizado (nada de «USD» por palpite) */
   moeda: string | null;
+  /** o último dia completo que a Meta entregou; dias depois dele vão `null`, não zero */
+  completoAte: string | null;
+  /** o período inteiro já chegou (`ate` <= `completoAte`); se não, o total cobre só até `completoAte` e as variações vão `null` */
+  completo: boolean;
   volume: number | null;
   custo: Dinheiro | null;
   custoPorMensagem: Dinheiro | null;
   porCategoria: Array<{ categoria: string; volume: number; custo: Dinheiro }>;
   porTipo: Array<{ tipo: string; volume: number; custo: Dinheiro }>;
-  serie: Array<{ data: string; volume: number; custo: Dinheiro }>;
-  comparacao: { periodo: { de: string; ate: string }; volume: number; custo: Dinheiro; variacaoVolumePct: number | null; variacaoCustoPct: number | null } | null;
+  serie: PontoDaSerie[];
+  comparacao: { periodo: { de: string; ate: string }; completo: boolean; volume: number | null; custo: Dinheiro | null; variacaoVolumePct: number | null; variacaoCustoPct: number | null } | null;
 }
 
 /**
  * Custos de UMA unidade. `linhas` pode cobrir o período E o anterior (uma consulta só); cada janela é recortada aqui.
  * Sem moeda (nunca sincronizou) o dinheiro vai `null`: não existe «zero» de uma moeda que ninguém sabe qual é.
+ * Dia depois de `completoAte` (ainda não sincronizado) NÃO entra como zero: o total cobre só os dias que chegaram (ou `null` se nenhum chegou), a série
+ * marca o balde `completo: false` (ou valor `null`) e a variação contra o período anterior vai `null` enquanto o período passar de `completoAte`.
  */
 export function montarCustosDaUnidade(
   u: { slug: string; nome: string },
@@ -49,37 +77,67 @@ export function montarCustosDaUnidade(
   periodo: PeriodoV1,
   granularidade: Granularidade,
   comparar: boolean,
+  completoAte: string | null,
 ): CustosDaUnidade {
-  const base = { unidade: u.slug, nome: u.nome, moeda };
-  if (!moeda) return { ...base, volume: null, custo: null, custoPorMensagem: null, porCategoria: [], porTipo: [], serie: [], comparacao: null };
-  const atuais = linhas.filter((l) => dentro(l.dia, periodo));
-  const total = atuais.reduce(somar, { volume: 0, custo: 0 });
+  const base = { unidade: u.slug, nome: u.nome, moeda, completoAte };
+  if (!moeda || !completoAte) return { ...base, completo: false, volume: null, custo: null, custoPorMensagem: null, porCategoria: [], porTipo: [], serie: [], comparacao: null };
   const dinheiroDe = (n: number) => dinheiro(n, moeda);
   const ordenado = <T extends { custo: Dinheiro }>(l: T[]) => l.sort((a, b) => b.custo.valor - a.custo.valor);
-  const serie =
-    granularidade === 'total'
-      ? []
-      : [...agrupar(atuais, (l) => baldeDoDia(l.dia, granularidade)).entries()]
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([data, s]) => ({ data, volume: s.volume, custo: dinheiroDe(s.custo) }));
+  // só o que já chegou: o que está depois de `completoAte` é descartado (nunca vira «0»)
+  const conhecidas = linhas.filter((l) => l.dia <= completoAte);
+  const atuais = conhecidas.filter((l) => dentro(l.dia, periodo));
+  const chegou = periodo.de <= completoAte; // pelo menos o 1º dia do período chegou
+  const completo = periodo.ate <= completoAte;
+  const total = atuais.reduce(somar, { volume: 0, custo: 0 });
+  const porDia = agrupar(atuais, (l) => l.dia);
+
+  let serie: PontoDaSerie[] = [];
+  if (granularidade !== 'total') {
+    const baldes = new Map<string, { volume: number; custo: number; chegaram: number; dias: number }>();
+    for (const dia of diasDaJanela(periodo)) {
+      const k = baldeDoDia(dia, granularidade);
+      const b = baldes.get(k) ?? { volume: 0, custo: 0, chegaram: 0, dias: 0 };
+      b.dias += 1;
+      if (dia <= completoAte) {
+        const d = porDia.get(dia);
+        b.chegaram += 1;
+        b.volume += d?.volume ?? 0;
+        b.custo += d?.custo ?? 0;
+      }
+      baldes.set(k, b);
+    }
+    serie = [...baldes.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([data, b]) => ({
+      data,
+      volume: b.chegaram > 0 ? b.volume : null,
+      custo: b.chegaram > 0 ? dinheiroDe(b.custo) : null,
+      completo: b.chegaram === b.dias,
+    }));
+  }
+
   let comparacao: CustosDaUnidade['comparacao'] = null;
   if (comparar) {
-    const ant = linhas.filter((l) => dentro(l.dia, periodo.anterior)).reduce(somar, { volume: 0, custo: 0 });
+    const ant = conhecidas.filter((l) => dentro(l.dia, periodo.anterior)).reduce(somar, { volume: 0, custo: 0 });
+    const antChegou = periodo.anterior.de <= completoAte;
+    const antCompleto = periodo.anterior.ate <= completoAte;
+    // variação só entre dois períodos que chegaram inteiros: senão a «queda» seria só o dado que falta
+    const comparavel = completo && antCompleto;
     comparacao = {
       periodo: { de: periodo.anterior.de, ate: periodo.anterior.ate },
-      volume: ant.volume,
-      custo: dinheiroDe(ant.custo),
-      variacaoVolumePct: variacaoPct(total.volume, ant.volume),
-      variacaoCustoPct: variacaoPct(total.custo, ant.custo),
+      completo: antCompleto,
+      volume: antChegou ? ant.volume : null,
+      custo: antChegou ? dinheiroDe(ant.custo) : null,
+      variacaoVolumePct: comparavel ? variacaoPct(total.volume, ant.volume) : null,
+      variacaoCustoPct: comparavel ? variacaoPct(total.custo, ant.custo) : null,
     };
   }
   return {
     ...base,
-    volume: total.volume,
-    custo: dinheiroDe(total.custo),
-    custoPorMensagem: total.volume > 0 ? dinheiroDe(total.custo / total.volume) : null,
-    porCategoria: ordenado([...agrupar(atuais, (l) => l.categoria).entries()].map(([categoria, s]) => ({ categoria, volume: s.volume, custo: dinheiroDe(s.custo) }))),
-    porTipo: ordenado([...agrupar(atuais, (l) => l.tipo).entries()].map(([tipo, s]) => ({ tipo, volume: s.volume, custo: dinheiroDe(s.custo) }))),
+    completo,
+    volume: chegou ? total.volume : null,
+    custo: chegou ? dinheiroDe(total.custo) : null,
+    custoPorMensagem: chegou && total.volume > 0 ? dinheiroDe(total.custo / total.volume) : null,
+    porCategoria: chegou ? ordenado([...agrupar(atuais, (l) => l.categoria).entries()].map(([categoria, s]) => ({ categoria, volume: s.volume, custo: dinheiroDe(s.custo) }))) : [],
+    porTipo: chegou ? ordenado([...agrupar(atuais, (l) => l.tipo).entries()].map(([tipo, s]) => ({ tipo, volume: s.volume, custo: dinheiroDe(s.custo) }))) : [],
     serie,
     comparacao,
   };
@@ -88,14 +146,14 @@ export function montarCustosDaUnidade(
 /**
  * O total da conta, uma linha POR MOEDA: BRL e USD nunca viram um número só (sem câmbio na v1). O `volume` (mensagens) é contagem, não dinheiro.
  */
-export function totaisPorMoeda(unidades: readonly CustosDaUnidade[]): Array<{ moeda: string; unidades: number; volume: number; custo: Dinheiro }> {
-  const m = new Map<string, { unidades: number; volume: number; custo: number }>();
+export function totaisPorMoeda(unidades: readonly CustosDaUnidade[]): Array<{ moeda: string; unidades: number; volume: number; custo: Dinheiro; completo: boolean }> {
+  const m = new Map<string, { unidades: number; volume: number; custo: number; completo: boolean }>();
   for (const u of unidades) {
     if (!u.moeda || !u.custo) continue;
-    const a = m.get(u.moeda) ?? { unidades: 0, volume: 0, custo: 0 };
-    m.set(u.moeda, { unidades: a.unidades + 1, volume: a.volume + (u.volume ?? 0), custo: a.custo + u.custo.valor });
+    const a = m.get(u.moeda) ?? { unidades: 0, volume: 0, custo: 0, completo: true };
+    m.set(u.moeda, { unidades: a.unidades + 1, volume: a.volume + (u.volume ?? 0), custo: a.custo + u.custo.valor, completo: a.completo && u.completo });
   }
-  return [...m.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([moeda, a]) => ({ moeda, unidades: a.unidades, volume: a.volume, custo: dinheiro(a.custo, moeda) }));
+  return [...m.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([moeda, a]) => ({ moeda, unidades: a.unidades, volume: a.volume, custo: dinheiro(a.custo, moeda), completo: a.completo }));
 }
 
 // ── modelos ──────────────────────────────────────────────────────────────────────────────────────

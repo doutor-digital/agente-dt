@@ -23,7 +23,7 @@ export interface Janela {
   ate: string;
 }
 export interface PeriodoV1 extends Janela {
-  /** a janela de comparação (`comparar=anterior`): o mês anterior para `mes`/`mes_anterior`, senão a de mesmo tamanho logo antes */
+  /** a janela de comparação (`comparar=anterior`): o mês anterior (inteiro para `mes_anterior`) para `mes`/`mes_anterior`, senão a de mesmo tamanho logo antes */
   anterior: Janela;
   dias: number;
   chave: (typeof PERIODOS)[number] | 'personalizado';
@@ -47,13 +47,14 @@ export function paramTexto(v: unknown): string | undefined | null {
 export type ErroDeParametro = { erro: { campo: string; motivo: string } };
 
 /**
- * A janela de comparação (`comparar=anterior`). `mes` e `mes_anterior` comparam com o MÊS de calendário anterior (para `mes`, o mesmo trecho: do dia 1
- * até o mesmo dia, nunca passando do fim daquele mês — a conta que a tela Gestor já faz); os demais, a janela de mesmo tamanho logo antes.
+ * A janela de comparação (`comparar=anterior`). `mes_anterior` compara com o mês de calendário anterior a ele, INTEIRO (nov×out inteiro, mar: fev×jan inteiro);
+ * `mes` (do dia 1 até hoje) compara com o mesmo trecho do mês passado, sem passar do fim dele; os demais, a janela de mesmo tamanho logo antes.
  */
 function janelaAnterior(j: Janela, dias: number, chave: PeriodoV1['chave']): Janela {
   if (chave !== 'mes' && chave !== 'mes_anterior') return { de: somar(j.de, -dias), ate: somar(j.de, -1) };
   const fimDoMesAnterior = somar(j.de, -1);
   const de = `${fimDoMesAnterior.slice(0, 8)}01`;
+  if (chave === 'mes_anterior') return { de, ate: fimDoMesAnterior };
   const ate = somar(de, dias - 1);
   return { de, ate: ate < fimDoMesAnterior ? ate : fimDoMesAnterior };
 }
@@ -88,8 +89,15 @@ export function resolverPeriodoV1(q: { periodo?: unknown; de?: unknown; ate?: un
     } else janela = { de: somar(hoje, -6), ate: hoje };
   }
   const dias = diasEntre(janela.de, janela.ate);
-  if (dias > MAX_DIAS) return { erro: { campo: 'periodo', motivo: `no máximo ${MAX_DIAS} dias por pedido` } };
+  if (dias > MAX_DIAS) return { erro: { campo: chave === 'personalizado' ? 'de' : 'periodo', motivo: `de/ate no máximo ${MAX_DIAS} dias por pedido` } };
   return { ...janela, dias, chave, anterior: janelaAnterior(janela, dias, chave) };
+}
+
+/** Todos os dias (AAAA-MM-DD) da janela, em ordem. */
+export function diasDaJanela(j: Janela): string[] {
+  const l: string[] = [];
+  for (let d = j.de; d <= j.ate; d = somar(d, 1)) l.push(d);
+  return l;
 }
 
 export function resolverGranularidade(v: unknown): Granularidade | ErroDeParametro {
@@ -215,17 +223,20 @@ export interface Envelope<D> {
   conta: number;
   unidades: string[];
   periodo: (Janela & { fuso: string; granularidade: Granularidade }) | null;
+  /** só nas respostas sincronizadas: o último dia COMPLETO que a Meta já entregou (o mais antigo entre as unidades); dias depois dele vão `null`, nunca zero */
+  completoAte?: string | null;
   dados: D;
   fontes: Fonte[];
   avisos: string[];
   pagina: { proximo: null; limite: number };
 }
 
-export function envelope<D>(o: { conta: number; unidades: string[]; periodo?: Janela; granularidade?: Granularidade; dados: D; fontes: Fonte[]; avisos?: string[] }): Envelope<D> {
+export function envelope<D>(o: { conta: number; unidades: string[]; periodo?: Janela; granularidade?: Granularidade; completoAte?: string | null; dados: D; fontes: Fonte[]; avisos?: string[] }): Envelope<D> {
   return {
     conta: o.conta,
     unidades: o.unidades,
     periodo: o.periodo ? { de: o.periodo.de, ate: o.periodo.ate, fuso: FUSO, granularidade: o.granularidade ?? 'total' } : null,
+    ...(o.completoAte !== undefined ? { completoAte: o.completoAte } : {}),
     dados: o.dados,
     fontes: o.fontes,
     avisos: o.avisos ?? [],
