@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { emUsd, moedaDe, somarPorMoeda, totalEmBrl, totalEmUsd } from './whatsapp-moeda.js';
+import { comMoedaDaWaba, emUsd, moedaDe, moedaMaisRecente, somarPorMoeda, totalEmBrl, totalEmUsd } from './whatsapp-moeda.js';
 
 test('moedaDe: vazio vira USD, minúscula sobe', () => {
   assert.equal(moedaDe(null), 'USD');
@@ -39,4 +39,14 @@ test('totalEmBrl: BRL entra como está, USD pelo câmbio', () => {
 test('totalEmUsd: BRL dividido pelo câmbio', () => {
   assert.deepEqual(totalEmUsd({ USD: 1, BRL: 10 }, 5), { usd: 3, naoConvertido: {} });
   assert.deepEqual(totalEmUsd({ BRL: 10 }, null), { usd: 0, naoConvertido: { BRL: 10 } });
+});
+
+test('moedaMaisRecente / comMoedaDaWaba: vale a moeda da linha mais recente, mesmo com linhas antigas marcadas USD', () => {
+  const l = (dia: string, currency: string, sync = 0) => ({ date: new Date(`${dia}T00:00:00Z`), currency, syncedAt: new Date(sync) });
+  const linhas = [l('2026-11-01', 'USD'), l('2026-11-29', 'BRL'), l('2026-11-10', 'USD')];
+  assert.equal(moedaMaisRecente(linhas), 'BRL');
+  assert.deepEqual(comMoedaDaWaba(linhas).map((x) => x.currency), ['BRL', 'BRL', 'BRL']);
+  // mesmo dia: a gravada por último (syncedAt) decide
+  assert.equal(moedaMaisRecente([l('2026-11-29', 'USD', 1), l('2026-11-29', 'BRL', 2)]), 'BRL');
+  assert.equal(moedaMaisRecente([]), 'USD');
 });

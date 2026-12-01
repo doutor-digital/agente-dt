@@ -35,6 +35,7 @@ import {
   somarDias,
 } from '../lib/relatorio-mensal-rede.js';
 import { usoDaIaPorConta } from '../services/custo-ia.service.js';
+import { comMoedaDaWaba } from '../lib/whatsapp-moeda.js';
 
 const TZ_PADRAO = 'America/Sao_Paulo';
 /** Para medir "sumindo" precisamos de sessões de antes do mês: a escada de faltas olha para trás. */
@@ -172,8 +173,9 @@ export async function relatorioMensalRedeHandler(req: Request, res: Response): P
     ]);
     const whatsapp: Array<Record<string, unknown>> = [];
     for (const u of elegiveis) {
-      const c = custos.filter((x) => x.unitId === u.id);
-      const t = templates.filter((x) => x.unitId === u.id);
+      // uma WABA é cobrada numa moeda só: vale a da linha mais recente (linhas antigas ainda marcadas USD por engano)
+      const c = comMoedaDaWaba(custos.filter((x) => x.unitId === u.id));
+      const t = comMoedaDaWaba(templates.filter((x) => x.unitId === u.id));
       if (!c.length && !t.length) continue;
       whatsapp.push({
         slug: u.slug,

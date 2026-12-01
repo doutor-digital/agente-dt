@@ -119,7 +119,7 @@ export async function lerPrecoDaUnidade(unitId: string, categoria: string | null
       volume: { gte: 5 },
       costUsd: { gt: 0 },
     },
-    select: { pricingCategory: true, pricingType: true, country: true, volume: true, costUsd: true, date: true, currency: true },
+    select: { pricingCategory: true, pricingType: true, country: true, volume: true, costUsd: true, date: true, currency: true, syncedAt: true },
     orderBy: { date: 'desc' },
     take: 5_000,
   });

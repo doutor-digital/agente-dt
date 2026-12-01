@@ -80,8 +80,16 @@ export function totalEmUsd(
  * Uma WABA é cobrada numa moeda só: vale a da linha MAIS RECENTE. Linhas antigas ainda marcadas USD pelo erro de antes
  * (o sync assumia dólar) têm o número certo da moeda da WABA, só o rótulo estava errado, até o histórico ser regravado.
  */
-export function moedaMaisRecente(linhas: ReadonlyArray<{ date: Date; currency?: string | null }>): string {
-  let melhor: { date: Date; currency?: string | null } | null = null;
-  for (const l of linhas) if (!melhor || l.date.getTime() > melhor.date.getTime()) melhor = l;
+export function moedaMaisRecente(linhas: ReadonlyArray<{ date: Date; currency?: string | null; syncedAt?: Date | null }>): string {
+  type L = { date: Date; currency?: string | null; syncedAt?: Date | null };
+  const depois = (a: L, b: L) => a.date.getTime() > b.date.getTime() || (a.date.getTime() === b.date.getTime() && (a.syncedAt?.getTime() ?? 0) > (b.syncedAt?.getTime() ?? 0));
+  let melhor: L | null = null;
+  for (const l of linhas) if (!melhor || depois(l, melhor)) melhor = l;
   return moedaDe(melhor?.currency);
+}
+
+/** Troca a moeda de cada linha pela da WABA (a da linha mais recente). Para quem agrega linhas de UMA unidade. */
+export function comMoedaDaWaba<T extends { date: Date; currency?: string | null; syncedAt?: Date | null }>(linhas: readonly T[]): Array<T & { currency: string }> {
+  const moeda = moedaMaisRecente(linhas);
+  return linhas.map((l) => ({ ...l, currency: moeda }));
 }

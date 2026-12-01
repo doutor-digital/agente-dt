@@ -10,6 +10,8 @@ import {
 } from './meta-analytics.service.js';
 
 const DEFAULT_LOOKBACK_DAYS = 7;
+/** a Meta limita o template_analytics a 90 dias; o custo da Meta (pricing_analytics) aceita janela maior */
+const TEMPLATE_MAX_DAYS = 90;
 
 export interface SyncUnitResult {
   unitId: string;
@@ -25,6 +27,8 @@ export interface SyncUnitResult {
   errors: string[];
   /** `true` = modo seco: nada foi gravado */
   dryRun: boolean;
+  /** só no modo seco: linhas que a Meta devolveu e foram conferidas contra o banco (nada gravado) */
+  rowsChecked: number;
   /** só no modo seco: linhas que já existem com moeda ≠ da WABA (seriam corrigidas) */
   rowsCurrencyWouldChange: number;
   /** só no modo seco: linhas que ainda não existem (seriam criadas) */
@@ -68,6 +72,7 @@ export async function syncUnitWhatsappCosts(
     totalVolume: 0,
     errors: [],
     dryRun,
+    rowsChecked: 0,
     rowsCurrencyWouldChange: 0,
     rowsWouldCreate: 0,
   };
@@ -103,7 +108,7 @@ export async function syncUnitWhatsappCosts(
           const atual = await prisma.whatsappCostDaily.findUnique({ where: key, select: { currency: true } });
           if (!atual) result.rowsWouldCreate += 1;
           else if (atual.currency !== row.currency) result.rowsCurrencyWouldChange += 1;
-          result.pricingRowsUpserted += 1;
+          result.rowsChecked += 1;
           continue;
         }
         await prisma.whatsappCostDaily.upsert({
@@ -156,7 +161,7 @@ export async function syncUnitWhatsappCosts(
     const runBatch = async (ids: string[]): Promise<{ ok: boolean; errorMsg?: string }> => {
       const r = await fetchTemplateAnalytics(
         unit,
-        { start: startSec, end: endSec, templateIds: ids },
+        { start: Math.max(startSec, endSec - TEMPLATE_MAX_DAYS * 86_400), end: endSec, templateIds: ids },
         templateMeta,
       );
       if (!r.ok || !r.data) {
@@ -177,7 +182,7 @@ export async function syncUnitWhatsappCosts(
             const atual = await prisma.whatsappTemplateDaily.findUnique({ where: key, select: { currency: true } });
             if (!atual) result.rowsWouldCreate += 1;
             else if (atual.currency !== row.currency) result.rowsCurrencyWouldChange += 1;
-            result.templateRowsUpserted += 1;
+            result.rowsChecked += 1;
             continue;
           }
           await prisma.whatsappTemplateDaily.upsert({

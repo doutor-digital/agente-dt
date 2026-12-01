@@ -11,7 +11,6 @@ import { logger } from '../logger.js';
 import { createKommoClient } from '../../services/kommo.service.js';
 import { searchSchedules, somarDias } from '../../services/spine.service.js';
 import { cotacaoDoDolar } from '../campanha/coleta.js';
-import { USD_BRL } from '../cambio.js';
 import { emUsd, moedaMaisRecente } from '../whatsapp-moeda.js';
 import { dataLocalISO } from '../feriados.js';
 import { fusoDaUnidade } from '../fuso.js';
@@ -259,11 +258,11 @@ export async function lerResultado(ondaId: string, l: Leituras = LEITURAS_DE_VER
       custo: linhasDeCusto.length === 0 ? (await prisma.whatsappCostDaily.count({ where: { unitId: unit.id } })) === 0 : false,
     };
     // `cost_usd` está na moeda da WABA (BRL em 4 unidades): volta para US$ aqui, porque `custoDaOnda` multiplica pelo câmbio.
-    // Moeda que não é USD nem BRL (ou BRL sem câmbio) não entra: custo ausente é melhor que custo inventado.
+    // A conversão usa o MESMO câmbio de `custoDaOnda` (ida e volta exata: R$ 100 voltam R$ 100). Moeda que não é USD nem
+    // BRL, ou BRL sem câmbio, não entra: custo «indisponível» é melhor que custo inventado.
     const moedaDoCusto = moedaMaisRecente(linhasDeCusto);
-    const brlPorUsd = externos.cambio ?? USD_BRL;
     const custoEmUsd = linhasDeCusto.flatMap((c) => {
-      const v = emUsd(Number(c.costUsd), moedaDoCusto, brlPorUsd);
+      const v = emUsd(Number(c.costUsd), moedaDoCusto, externos.cambio);
       return v === null ? [] : [{ ...c, costUsd: v }];
     });
     meta = atribuirMeta(

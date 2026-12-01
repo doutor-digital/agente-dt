@@ -59,6 +59,7 @@ async function main(): Promise<void> {
     okCount: results.filter((r) => r.ok).length,
     pricingRowsTotal: results.reduce((s, r) => s + r.pricingRowsUpserted, 0),
     templateRowsTotal: results.reduce((s, r) => s + r.templateRowsUpserted, 0),
+    rowsChecked: results.reduce((s, r) => s + r.rowsChecked, 0),
     rowsCurrencyWouldChange: results.reduce((s, r) => s + r.rowsCurrencyWouldChange, 0),
     rowsWouldCreate: results.reduce((s, r) => s + r.rowsWouldCreate, 0),
     // total por moeda: somar BRL com USD não faz sentido
@@ -69,6 +70,7 @@ async function main(): Promise<void> {
     porUnidade: results.map((r) => ({
       unit: r.unitSlug,
       currency: r.currency,
+      rowsChecked: r.rowsChecked,
       rowsCurrencyWouldChange: r.rowsCurrencyWouldChange,
       rowsWouldCreate: r.rowsWouldCreate,
       ok: r.ok,

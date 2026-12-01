@@ -21,11 +21,14 @@ import type {
 const fmtMoney = (n: unknown, currency = 'USD'): string => {
   const v = typeof n === 'number' ? n : Number(n);
   const brl = currency === 'BRL';
-  const sym = brl ? 'R$ ' : '$';
-  if (!Number.isFinite(v) || v === 0) return `${sym}0,00`;
-  if (v < 0.01) return `${sym}${v.toFixed(4)}`;
-  if (v < 1) return `${sym}${v.toFixed(3)}`;
-  return v.toLocaleString(brl ? 'pt-BR' : 'en-US', { style: 'currency', currency });
+  if (!Number.isFinite(v) || v === 0) return brl ? 'R$ 0,00' : '$0,00';
+  const casas = Math.abs(v) < 0.01 ? 4 : Math.abs(v) < 1 ? 3 : 2;
+  return v.toLocaleString(brl ? 'pt-BR' : 'en-US', {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: casas,
+    maximumFractionDigits: casas,
+  });
 };
 const fmtUsd = (n: unknown): string => fmtMoney(n, 'USD');
 const fmtN = (n: unknown): string => Number(n ?? 0).toLocaleString('pt-BR');

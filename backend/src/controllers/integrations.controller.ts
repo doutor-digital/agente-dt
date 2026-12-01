@@ -458,7 +458,11 @@ async function buildMetaCard(unit: Unit, host: string): Promise<MetaCard> {
 
   const monthlyUsd = Number(unit.metaMonthlyBudgetUsd ?? 0);
   // o orçamento é em US$: gasto em BRL entra convertido (câmbio fixo do painel, `USD_BRL`)
-  const spentUsd = cost ? totalEmUsd({ [cost.currency]: cost.monthSpentUsd }, USD_BRL).usd : 0;
+  const gasto = cost ? totalEmUsd({ [cost.currency]: cost.monthSpentUsd }, USD_BRL) : { usd: 0, naoConvertido: {} as Record<string, number> };
+  const spentUsd = gasto.usd;
+  for (const [moeda, v] of Object.entries(gasto.naoConvertido)) {
+    alerts.push(`Meta cobra esta WABA em ${moeda} (${v.toFixed(2)} no mês): sem conversão para US$, o orçamento não é conferido`);
+  }
   const pctUsed = monthlyUsd > 0 ? (spentUsd / monthlyUsd) * 100 : 0;
   const remainingUsd = Math.max(0, monthlyUsd - spentUsd);
   const projectedMonthUsd = daysIntoMonth > 0 ? (spentUsd / daysIntoMonth) * 30 : 0;

@@ -404,20 +404,37 @@ export async function reportWhatsappCostHandler(req: Request, res: Response): Pr
     : [];
   const unitSlug = new Map(units.map((u) => [u.id, u.slug]));
 
-  const rows: ReportRow[] = aggregates.map((a) => ({
-    unit: unitSlug.get(a.unitId) ?? a.unitId,
-    categoria: a.pricingCategory,
-    tipo: a.pricingType,
-    pais: a.country || '(agregado)',
-    volume: a._sum.volume ?? 0,
-    moeda: moedaDe(a.currency),
-    custo: (a._sum.costUsd?.toNumber() ?? 0).toFixed(6),
-  }));
+  // Uma WABA é cobrada numa moeda só: vale a da linha mais recente da unidade. Linhas antigas ainda marcadas USD pelo erro do
+  // sync (que assumia dólar) têm o número certo da moeda da WABA; sem isto a mesma unidade sairia em duas moedas.
+  const moedaDaUnidade = new Map<string, string>(
+    await Promise.all(
+      unitIds.map(async (unitId): Promise<[string, string]> => {
+        const ultima = await prisma.whatsappCostDaily.findFirst({
+          where: { unitId },
+          orderBy: [{ date: 'desc' }, { syncedAt: 'desc' }],
+          select: { currency: true },
+        });
+        return [unitId, moedaDe(ultima?.currency)];
+      }),
+    ),
+  );
+  const juntas = new Map<string, { unit: string; categoria: string; tipo: string; pais: string; volume: number; moeda: string; custo: number }>();
+  for (const a of aggregates) {
+    const unit = unitSlug.get(a.unitId) ?? a.unitId;
+    const moeda = moedaDaUnidade.get(a.unitId) ?? moedaDe(a.currency);
+    const pais = a.country || '(agregado)';
+    const k = [unit, a.pricingCategory, a.pricingType, pais, moeda].join('|');
+    const e = juntas.get(k) ?? { unit, categoria: a.pricingCategory, tipo: a.pricingType, pais, volume: 0, moeda, custo: 0 };
+    e.volume += a._sum.volume ?? 0;
+    e.custo += a._sum.costUsd?.toNumber() ?? 0;
+    juntas.set(k, e);
+  }
+  const rows: ReportRow[] = [...juntas.values()].map((e) => ({ ...e, custo: e.custo.toFixed(6) }));
   // a coluna `cost_usd` guarda o valor NA MOEDA da WABA: não se ordena nem se soma BRL com USD
   rows.sort((a, b) => String(a.moeda).localeCompare(String(b.moeda)) || Number(b.custo) - Number(a.custo));
 
   const totalVolume = aggregates.reduce((sum, a) => sum + (a._sum.volume ?? 0), 0);
-  const totaisPorMoeda = somarPorMoeda(aggregates, (a) => a._sum.costUsd?.toNumber() ?? 0, (a) => a.currency);
+  const totaisPorMoeda = somarPorMoeda(aggregates, (a) => a._sum.costUsd?.toNumber() ?? 0, (a) => moedaDaUnidade.get(a.unitId) ?? a.currency);
   const totalTexto = Object.entries(totaisPorMoeda)
     .map(([m, v]) => `${m === 'USD' ? 'US$' : m === 'BRL' ? 'R$' : m} ${v.toFixed(4)}`)
     .join(' + ');
