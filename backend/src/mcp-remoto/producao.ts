@@ -11,11 +11,11 @@ import type { User } from '@prisma/client';
 import { z } from 'zod';
 import { env } from '../lib/env.js';
 import { logger } from '../lib/logger.js';
+import { esperaDaPrimeiraCarga, manterAtualizado as manterAtualizadoBase } from './manter-atualizado.js';
 import { prisma } from '../lib/prisma.js';
 import { login } from '../services/auth.service.js';
 import { chaveTelefone, normalizarNome, panoramaDaUnidade, parecencaDeNome, type Panorama } from '../services/cerebro.service.js';
 import { createKommoClient, createKommoClientSemFreio } from '../services/kommo.service.js';
-import { historicoOficial } from '../services/kommo-talks.service.js';
 import type { Contexto } from '../franquia-mcp/contexto.js';
 import type { Auditar } from '../franquia-mcp/ferramentas.js';
 import { Cache } from '../franquia-mcp/ritmo.js';
@@ -29,6 +29,7 @@ import { registrarIntegracoes } from './integracoes.js';
 import { registrarMetaEventos, type FonteRastreio } from './meta-eventos.js';
 import { Pendentes, registrarEscritaKommo, type FonteEscrita } from './kommo-escrita.js';
 import { registrarDisparo } from './disparo.js';
+import { registrarRecuperacaoAgenda } from './recuperacao-agenda.js';
 import { registrarArquivosSePermitido } from './arquivos.js';
 import { dominiosPermitidos } from './baixar-url.js';
 import { registrarAnexosSistemas } from './sistemas-anexo.js';
@@ -43,6 +44,7 @@ import { asaasEscrever } from '../lib/integracoes/asaas-escrita.js';
 import { finalDaChave, impressaoDaChave } from '../lib/integracoes/cofre.js';
 import { criarEscritaAsaas } from './asaas-escrita.js';
 import { registrarEscritaAsaasSePermitido } from './asaas-ferramentas.js';
+import { registrarLeituraNotasAsaas } from './asaas-notas.js';
 import { porteiroPrisma } from './auditoria.js';
 import { enviarTelegram } from '../lib/telegram.js';
 import { criarContextoConvenia, registrarFerramentasConvenia, type ContaConvenia } from './convenia.js';
@@ -51,6 +53,24 @@ import { criarContextoTiquetaque, registrarFerramentasTiquetaque, type ContaTiqu
 import { tiquetaqueGet } from '../lib/integracoes/tiquetaque.js';
 import { criarContextoZenfisio, registrarFerramentasZenfisio, type ContaZenfisio } from './zenfisio.js';
 import { entityIdDaConta, lerConfigZenfisio, zenfisioGet } from '../lib/integracoes/zenfisio.js';
+import { lerContasDoAmbiente as lerContasInfinitepay } from '../lib/integracoes/infinitepay.js';
+import { contaInfinitepayDaConfig, criarContextoInfinitepay, registrarFerramentasInfinitepay, type ContaInfinitepay } from './infinitepay.js';
+import { armazemDeEscritaPrisma } from './infinitepay-armazem.js';
+import { aoLinkPago, emitirLinkPago } from '../lib/link-pago.js';
+import { configAvisoRhDoAmbiente, ouvinteDoCaixa } from '../lib/caixa-aviso-rh.js';
+import { montarRotasDoCaixa, tokenDoServicoDoAmbiente } from './caixa-interno.js';
+import { JanelaDeContagem } from './limites.js';
+import { registrarInfinitepayDoServidor } from '../lib/infinitepay-servidor.js';
+import { criarEscritaInfinitepay, registrarEscritaInfinitepaySePermitido } from './infinitepay-escrita.js';
+import { montarRotaDoWebhookInfinitepay, segredoDoAvisoDoAmbiente, urlDoAviso } from './infinitepay-webhook.js';
+import { ligarFocus } from './focus-nfe-ligacao.js';
+import { clienteCompartilhado, lerItensDoAmbiente, resolverEmpresas, type ItemConfigurado } from '../lib/integracoes/pluggy.js';
+import { criarContextoPluggy, empresasDoPluggy, registrarPluggySePermitido } from './pluggy.js';
+import { registrarRendimentoSePermitido } from './pluggy-rendimento.js';
+import { fontesDoRendimentoReais } from '../lib/rendimento-sofia-fontes.js';
+import { armazemDeRelatoriosPrisma } from './infinitepay-relatorio-armazem.js';
+import { segredoDaContaDoAmbiente } from './infinitepay-relatorio.js';
+import { registrarImportacaoRelatoriosSePermitido, registrarLeituraRelatorios } from './infinitepay-relatorio-ferramentas.js';
 import { contaTramitacaoDaChave, criarContextoTramitacao, registrarFerramentasTramitacao, type ContaTramitacao } from './tramitacao.js';
 import { contasComChave } from '../lib/integracoes/chaves.js';
 import { registrarAdminSistemas } from './sistemas-admin.js';
@@ -61,7 +81,9 @@ import { contaEvolutionDoAmbiente, criarContextoEvolution, EVENTO_DE_ENVIO, regi
 import { contaChatwootDoAmbiente, criarContextoChatwoot, registrarFerramentasChatwoot } from './chatwoot.js';
 import { blingGet } from '../lib/bling/cliente.js';
 import type { Usuario } from './provedor.js';
+import { fonteDoKommo } from './kommo-fonte.js';
 import { registrarRelatorio, type DepsRelatorio } from './relatorio.js';
+import { guardarDepsDoRelatorio } from './relatorio-ativo.js';
 import { contextoVideoDoAmbiente, montarRotaDoClipe, registrarVideoSePermitido, type AcessoAoClipe } from './video.js';
 import { criarTranscritor, limparTemporarios, registrarTranscricaoSePermitido } from './transcricao-audio.js';
 import { transcreverComSegmentos } from '../services/transcription.service.js';
@@ -119,18 +141,9 @@ async function contasKommoDoBanco(): Promise<Map<string, UnidadeKommo>> {
       nome: u.name,
       fuso: u.spineTimezone || FUSO,
       slugsDaFranquia: u.slugsDaFranquia,
-      fonte: {
-        leadsNaJanela: (campo, de, ate, maxPaginas) => cliente.listLeadsNaJanela(campo, de, ate, maxPaginas, true),
-        telefonesDosContatos: (ids) => cliente.telefonesDosContatos(ids),
-        funis: () => cliente.listPipelines(),
-        lead: (id) => cliente.getLead(id),
-        leadsPorTelefone: (tel) => cliente.listLeadsPorTelefone(tel, 50),
-        usuarios: () => cliente.listUsers(),
-        conversa: (leadId, limite, periodo) => historicoOficial(cliente, leadId, limite, periodo),
-        notas: (leadId, limite, periodo) => cliente.listarNotasDoLead(leadId, limite, periodo),
-        entrada: (de, ate, maxPaginas) => clienteDaEntrada.lerEntrada(de, ate, maxPaginas),
-        subdominio: cliente.subdomain,
-      },
+      fonte: fonteDoKommo(cliente, clienteDaEntrada),
+      // leitura de TELA (aba Resultados): o mesmo cliente sem freio da /ia — um 403/429 dela não segura a Sofia das outras unidades
+      fonteDePainel: fonteDoKommo(clienteDaEntrada, clienteDaEntrada),
     });
   }
   await dividirContas(contas);
@@ -179,6 +192,7 @@ async function dividirContas(contas: Map<string, UnidadeKommo>): Promise<void> {
         // a dona leva os outros slugs da conta (resgate…); a irmã só o dela
         slugsDaFranquia: g.unit.slug === contaSlug ? [contaSlug, ...base.slugsDaFranquia.filter((s) => !slugsDoGrupo.has(s))] : [g.unit.slug],
         fonte: base.fonte,
+        fonteDePainel: base.fonteDePainel,
         conta: contaSlug,
         divisao: { rotulo: g.rotulo, membros },
       });
@@ -254,6 +268,53 @@ async function contasZenfisioDoBanco(): Promise<Map<string, ContaZenfisio>> {
   }
   logger.info({ contas: contas.size }, 'mcp-remoto: contas do ZenFisio carregadas');
   return contas;
+}
+
+/**
+ * Unidades com a chave da InfinitePay no AMBIENTE do servidor (INFINITEPAY_CHAVE_<UNIDADE>). A chave fica só em memória; variável que não acha unidade
+ * (ou acha mais de uma) é pulada com aviso no log, sem o valor.
+ */
+const infinitepayAvisadas = new Set<string>();
+async function contasInfinitepayDoAmbiente(): Promise<Map<string, ContaInfinitepay>> {
+  // TODAS as unidades, ativas e inativas: a chave de uma unidade desativada não pode cair em outra que termine com o mesmo nome (ver lerContasDoAmbiente)
+  const unidades = await prisma.unit.findMany({ select: { slug: true, name: true, isActive: true } });
+  const lido = lerContasInfinitepay(unidades.map((u) => ({ slug: u.slug, nome: u.name, ativa: u.isActive })));
+  // o ambiente não muda com o processo no ar: cada variável ignorada é avisada UMA vez, não a cada renovação da lista
+  for (const i of lido.ignoradas) {
+    if (infinitepayAvisadas.has(i.variavel)) continue;
+    infinitepayAvisadas.add(i.variavel);
+    logger.warn({ variavel: i.variavel, motivo: i.motivo }, 'mcp-remoto: variável da InfinitePay ignorada');
+  }
+  const contas = new Map<string, ContaInfinitepay>();
+  for (const c of lido.contas.values()) contas.set(c.slug, contaInfinitepayDaConfig(c));
+  logger.debug({ contas: contas.size }, 'mcp-remoto: contas da InfinitePay carregadas');
+  return contas;
+}
+
+/**
+ * Itens da Pluggy (leitura bancária) no AMBIENTE do servidor: PLUGGY_ITENS="<empresa>:<itemId>[:<apelido>],...". A empresa tem de ser o slug EXATO de uma
+ * unidade ativa; entrada malformada, empresa desconhecida e item repetido são puladas com aviso no log (só o final do id), nunca adivinhadas.
+ * Sem a variável não consulta o banco nem registra nada.
+ */
+const pluggyAvisadas = new Set<string>();
+async function itensPluggyDoAmbiente(): Promise<ItemConfigurado[]> {
+  const lido = lerItensDoAmbiente(process.env.PLUGGY_ITENS);
+  const avisar = (chave: string, o: object) => {
+    if (pluggyAvisadas.has(chave)) return;
+    pluggyAvisadas.add(chave);
+    logger.warn(o, 'mcp-remoto: entrada da Pluggy ignorada');
+  };
+  for (const i of lido.ignoradas) avisar(`${i.posicao}:${i.motivo}`, i);
+  if (!lido.entradas.length) return [];
+  if (!clienteCompartilhado()) {
+    avisar('sem-credenciais', { motivo: 'PLUGGY_ITENS está preenchida mas faltam PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET: a leitura bancária fica desligada' });
+    return [];
+  }
+  const unidades = await prisma.unit.findMany({ select: { slug: true, name: true, isActive: true } });
+  const r = resolverEmpresas(lido.entradas, unidades.map((u) => ({ slug: u.slug, nome: u.name, ativa: u.isActive })));
+  for (const i of r.ignoradas) avisar(`${i.item}:${i.motivo}`, i);
+  logger.debug({ itens: r.itens.length }, 'mcp-remoto: itens da Pluggy carregados');
+  return r.itens;
 }
 
 /** Contas com o token do Tiquetaque (ponto) no painel de integrações. O token fica só em memória, decifrado aqui. */
@@ -332,6 +393,15 @@ async function leitoresDoWhatsapp(): Promise<Set<string>> {
  */
 async function operadoresDoChatwoot(): Promise<Set<string>> {
   return idsDeUsuariosAtivos('MCP_ESCRITA_EMAILS', 'MCP_CHATWOOT_EMAILS');
+}
+
+/**
+ * Quem pode ESCOLHER a conta do Chatwoot (parâmetro `conta` das chatwoot_*): SÓ os e-mails de MCP_CHATWOOT_CONTAS_EMAILS (usuário ativo do console).
+ * É à parte da lista de quem opera o Chatwoot (que inclui toda a escrita do Kommo): quem não está aqui fica na conta padrão (Parauapebas).
+ * Sem a variável, ninguém escolhe — o conector se comporta como sempre.
+ */
+async function escolhedoresDeContaDoChatwoot(): Promise<Set<string>> {
+  return idsDeUsuariosAtivos('MCP_CHATWOOT_CONTAS_EMAILS');
 }
 
 /**
@@ -439,21 +509,8 @@ function auditarClipe(a: AcessoAoClipe): void {
     .catch((err) => logger.warn({ err }, 'mcp-remoto: auditoria do clipe não gravou'));
 }
 
-/** Recarrega em segundo plano: na subida e a cada 10 min; se falhar, tenta de novo em 30 s. */
-function manterAtualizado<T>(carregar: () => Promise<T>, aplicar: (v: T) => void, nome: string): void {
-  const rodar = () => {
-    carregar()
-      .then((v) => {
-        aplicar(v);
-        setTimeout(rodar, 10 * 60_000).unref();
-      })
-      .catch((err) => {
-        logger.warn({ err }, `mcp-remoto: não consegui ler ${nome}; tento de novo`);
-        setTimeout(rodar, 30_000).unref();
-      });
-  };
-  rodar();
-}
+/** Recarrega em segundo plano: na subida e a cada 10 min; se falhar (ou passar de 20 s), tenta de novo em 30 s. Devolve a promessa da 1ª carga. */
+const manterAtualizado = <T>(carregar: () => Promise<T>, aplicar: (v: T) => void, nome: string): Promise<void> => manterAtualizadoBase(carregar, aplicar, nome, { log: logger });
 
 /**
  * O cérebro: franquia × Kommo conferidos por unidade (quem está sem cartão, ambíguo, sumindo).
@@ -587,6 +644,42 @@ async function montar(app: Express, urlPublica: string): Promise<void> {
   manterAtualizado(contasTiquetaqueDoBanco, (contas) => (tiquetaque.contas = contas), 'as contas do Tiquetaque');
   const zenfisio = criarContextoZenfisio(new Map());
   manterAtualizado(contasZenfisioDoBanco, (contas) => (zenfisio.contas = contas), 'as contas do ZenFisio');
+  // InfinitePay: criar link DIRETO (portão INFINITEPAY_ESCRITA_UNIDADES, vazio = desligado; tetos e aviso no Telegram) e o webhook que confirma o pagamento.
+  // O segredo do endereço do webhook vem SÓ de INFINITEPAY_WEBHOOK_SEGREDO (32+ caracteres), sem derivar do segredo do console: o endereço de cada link vale por até 90 dias e girar
+  // SESSION_JWT_SECRET faria os avisos dos links vivos darem 404. Sem o segredo: nenhum link é criado e a rota nem é montada (ver ligar-infinitepay-acailandia.sh, que o gera uma vez).
+  const segredoDoAviso = segredoDoAvisoDoAmbiente();
+  if (!segredoDoAviso) logger.warn('mcp-remoto: INFINITEPAY_WEBHOOK_SEGREDO ausente ou com menos de 32 caracteres — criar link da InfinitePay fica desligado e o webhook responde 503');
+  const escritaInfinitepay = criarEscritaInfinitepay({
+    armazem: armazemDeEscritaPrisma(prisma as never),
+    alertar: (texto) => enviarTelegram(texto),
+    urlDoWebhook: (unidade, orderNsu) => {
+      if (!segredoDoAviso) throw new ErroDeEntrada('INFINITEPAY_WEBHOOK_SEGREDO não está configurado (32+ caracteres): sem ele o aviso de pagamento não pode ser assinado e o conector não cria o link. Nada foi criado.');
+      return urlDoAviso(new URL(urlPublica).origin, segredoDoAviso, unidade, orderNsu);
+    },
+  });
+  const infinitepay = criarContextoInfinitepay(new Map(), escritaInfinitepay.armazem);
+  // a rota é montada SEMPRE: sem o segredo ela responde 503 e avisa o João (um 404 faria a InfinitePay desistir de avisar o pagamento de links vivos)
+  montarRotaDoWebhookInfinitepay(app, { ctx: infinitepay, armazem: escritaInfinitepay.armazem, segredo: segredoDoAviso, alertar: (texto) => enviarTelegram(texto), aoPagar: emitirLinkPago, log: logger });
+  // a Sofia cobra o sinal por este MESMO contexto e estado (mesma trava por unidade, mesmo armazém), mas com a origem `sofia`: livro, tetos e limite por hora PRÓPRIOS (ver infinitepay-escrita.ts e lib/sinal-infinitepay.ts)
+  registrarInfinitepayDoServidor({ ctx: infinitepay, esc: escritaInfinitepay });
+  // O Caixa (a função do RH em sistemas-dd) pede link por aqui (a nota fiscal, em outro PR). Tudo desligado por padrão: sem CAIXA_SERVICO_TOKEN as rotas não existem; sem CAIXA_LINK_UNIDADES nenhuma unidade cria link (o status e o aviso de links já enviados seguem valendo); sem CAIXA_RH_WEBHOOK_URL + CAIXA_RH_WEBHOOK_SEGREDO o pagamento não é avisado ao RH (ele puxa o status ao abrir o lançamento). Ver mcp-remoto/caixa-interno.ts.
+  // UM contador de erros de assinatura por IP para todas as portas do Caixa (link e, em outro PR, nota)
+  const falhasDoCaixa = new JanelaDeContagem(30, 10 * 60_000);
+  const rotasDoCaixa = montarRotasDoCaixa(app, { token: tokenDoServicoDoAmbiente(), alertar: (texto) => enviarTelegram(texto), log: logger }, { falhasPorIp: falhasDoCaixa });
+  const avisoRh = configAvisoRhDoAmbiente();
+  if (rotasDoCaixa && avisoRh) {
+    aoLinkPago(ouvinteDoCaixa({ config: avisoRh, armazem: escritaInfinitepay.armazem, alertar: (texto) => enviarTelegram(texto), log: logger }));
+  }
+  // relatórios exportados do app da InfinitePay (o que a API dela não lê): leitura para todos, pedir e importar só para quem escreve
+  const relatoriosInfinitepay = armazemDeRelatoriosPrisma(prisma as never);
+  // o hash da conta do extrato é um HMAC com este segredo (INFINITEPAY_CONTA_SEGREDO, 32+ caracteres, SÓ do ambiente: sem ele a importação recusa)
+  const segredoDaContaInfinitepay = segredoDaContaDoAmbiente();
+  if (!segredoDaContaInfinitepay) logger.warn('mcp-remoto: INFINITEPAY_CONTA_SEGREDO ausente ou com menos de 32 caracteres — a importação de relatórios da InfinitePay fica desligada');
+  manterAtualizado(contasInfinitepayDoAmbiente, (contas) => (infinitepay.contas = contas), 'as contas da InfinitePay');
+  // Focus NFe (NFS-e Nacional para o que não passa pelo Asaas): nasce DESLIGADA; sem FOCUS_NFE_UNIDADES não há ferramenta, rota, leitura do banco nem aviso (ver focus-nfe-ligacao.ts)
+  const focus = ligarFocus({ app, prisma: prisma as never, alertar: (texto) => enviarTelegram(texto), log: logger });
+  // Pluggy (leitura bancária): o cliente HTTP é um só no processo (a chave de 2 h e o cache ficam nele; o webhook invalida o mesmo cache). Sem variáveis, nada disto existe.
+  const pluggy = criarContextoPluggy([], clienteCompartilhado());
   const tramitacao = criarContextoTramitacao(new Map());
   manterAtualizado(contasTramitacaoDoBanco, (contas) => (tramitacao.contas = contas), 'as contas da Tramitação');
   // o teto anti-ban conta o que saiu nas últimas 24 h, inclusive antes desta subida do servidor (lido no 1º envio)
@@ -601,7 +694,12 @@ async function montar(app: Express, urlPublica: string): Promise<void> {
   // Chatwoot (atendimento novo): criar/alterar direto; apagar e mandar mensagem a cliente em dois passos; apagar avisa o João no Telegram
   const chatwoot = criarContextoChatwoot(contaChatwootDoAmbiente(), { avisar: (texto) => enviarTelegram(texto, { canal: 'avisos' }) });
   let operadoresChatwoot = new Set<string>();
-  if (chatwoot.conta) manterAtualizado(operadoresDoChatwoot, (s) => (operadoresChatwoot = s), 'quem mexe no Chatwoot');
+  const primeirasCargas: Array<Promise<void>> = [];
+  if (chatwoot.conta) primeirasCargas.push(manterAtualizado(operadoresDoChatwoot, (s) => (operadoresChatwoot = s), 'quem mexe no Chatwoot'));
+  // a lista de itens da Pluggy entra na 1ª carga: quem conecta logo após um reinício já vê as ferramentas (se tiver permissão)
+  primeirasCargas.push(manterAtualizado(itensPluggyDoAmbiente, (itens) => (pluggy.itens = itens), 'os itens da Pluggy'));
+  let escolhedoresDeConta = new Set<string>();
+  if (chatwoot.conta) primeirasCargas.push(manterAtualizado(escolhedoresDeContaDoChatwoot, (s) => (escolhedoresDeConta = s), 'quem escolhe a conta do Chatwoot'));
   const sistemas = criarContextoSistemas();
   manterAtualizado(contasSistemasDoBanco, (contas) => (sistemas.contas = contas), 'as contas do sistema novo');
   const pendentesSistemas = new PendentesSistemas();
@@ -642,13 +740,25 @@ async function montar(app: Express, urlPublica: string): Promise<void> {
     carregarUnidades: unidadesDoBanco,
     franquia: { cliente: { log: (linha) => logger.info({ franquia: linha }, 'mcp-remoto: franquia') } },
     log: logger,
+    // quem conecta logo após um reinício espera (no máximo 3 s) a 1ª carga das listas do Chatwoot: sem isto a sessão sairia sem as ferramentas/o parâmetro `conta`
+    aguardar: esperaDaPrimeiraCarga(primeirasCargas, 3000),
     extras: (server, auditar, quem) => {
       registrarFerramentasKommo(server, kommo, auditar);
       registrarFerramentasBling(server, bling, kommo, auditar);
       registrarFerramentasAsaas(server, asaas, auditar);
+      // nota fiscal (NFS-e): só a leitura (asaas_notas, asaas_nota, asaas_dados_fiscais); emitir e cancelar, em dois passos, vêm junto da escrita do Asaas, mais abaixo
+      registrarLeituraNotasAsaas(server, asaas, auditar);
       registrarFerramentasConvenia(server, convenia, auditar);
       registrarFerramentasTiquetaque(server, tiquetaque, auditar);
       registrarFerramentasZenfisio(server, zenfisio, auditar);
+      registrarFerramentasInfinitepay(server, infinitepay, auditar);
+      // criar link da InfinitePay: só quem está na lista de escrita E só se alguma unidade está em INFINITEPAY_ESCRITA_UNIDADES (vazio = a ferramenta nem existe)
+      registrarEscritaInfinitepaySePermitido(server, infinitepay, escritaInfinitepay, quem.userId, escritores, auditar, { email: quem.email, clientId: quem.clientId });
+      // a descrição do lançamento pode ter o nome de quem pagou: só quem escreve no conector a vê (os números saem para todos)
+      registrarLeituraRelatorios(server, infinitepay, relatoriosInfinitepay, auditar, { descricoes: escritores.has(quem.userId) });
+      registrarImportacaoRelatoriosSePermitido(server, infinitepay, { cofre, baseUrl: () => new URL(urlPublica).origin, armazem: relatoriosInfinitepay, segredoDaConta: segredoDaContaInfinitepay }, quem.userId, escritores, auditar, { email: quem.email });
+      // nota fiscal pela Focus NFe: só quem altera cartões e só se a unidade está em FOCUS_NFE_UNIDADES (vazio = as ferramentas nem existem)
+      focus?.registrar(server, quem.userId, escritores, auditar, { email: quem.email, clientId: quem.clientId });
       registrarFerramentasTramitacao(server, tramitacao, auditar);
       registrarMetaEventos(server, () => rastreio, auditar);
       // Arquivos: o portão testado confere a lista; cada envio é só de quem o pediu.
@@ -656,12 +766,18 @@ async function montar(app: Express, urlPublica: string): Promise<void> {
       // Asaas: cliente, cobrança (boleto/Pix/cartão/parcelado), editar, cancelar, estornar e transferir, DIRETO, só para quem está na lista de
       // escrita E só nas unidades de ASAAS_ESCRITA_UNIDADES, com tetos, lista de destinos e aviso no Telegram. O portão fica numa função testada.
       registrarEscritaAsaasSePermitido(server, asaas, escritaAsaas, quem.userId, escritores, auditar, { email: quem.email, clientId: quem.clientId });
+      // Pluggy (leitura bancária, SENSÍVEL): só para quem está na lista de quem altera cartões e só com a Pluggy ligada; leitor comum nem vê as ferramentas
+      registrarPluggySePermitido(server, pluggy, quem.userId, escritores, auditar);
+      // ... e «quanto a Sofia rendeu» (Pix do banco × pacientes da agenda): a mesma lista, a mesma trava; sem a Pluggy ligada não existe
+      registrarRendimentoSePermitido(server, pluggy, fontesDoRendimentoReais(), quem.userId, escritores, auditar);
       const quemSistemas = { usuario: quem.userId, nome: quem.email || `usuario:${quem.userId}` };
       registrarLeituraSistemas(server, sistemas, quemSistemas, auditar);
       if (escritores.has(quem.userId)) {
         registrarEscritaKommo(server, kommo, fonteDeEscrita, pendentes, quem.userId, auditar);
         // Disparo de campanha: preparar e mostrar. Aprovar e retomar NÃO existem aqui (são do João, no painel do console).
         registrarDisparo(server, fonteDeDisparo, `conector:${quem.userId}`, auditar);
+        // Retorno da lista de recuperação de avaliações (quantos voltaram a marcar e a comparecer): só leitura, só para quem escreve. Só contagem.
+        registrarRecuperacaoAgenda(server, undefined, auditar);
         // Sistema novo (RH/Caixa): alterar dados em dois passos, mudar usuário, criar convite — a mesma lista de quem altera cartões.
         registrarEscritaSistemas(server, sistemas, pendentesSistemas, quemSistemas, auditar);
         // ... e criar/alterar ESTRUTURA do banco (tabela, coluna, índice, view, política), também em dois passos. DROP não existe.
@@ -679,10 +795,10 @@ async function montar(app: Express, urlPublica: string): Promise<void> {
         );
       }
       if (leitoresWhatsapp.has(quem.userId)) registrarFerramentasEvolution(server, whatsapp, quem.userId, auditar);
-      if (operadoresChatwoot.has(quem.userId)) registrarFerramentasChatwoot(server, chatwoot, quem.email || `usuario:${quem.userId}`, auditar);
+      if (operadoresChatwoot.has(quem.userId)) registrarFerramentasChatwoot(server, chatwoot, quem.email || `usuario:${quem.userId}`, auditar, () => escolhedoresDeConta.has(quem.userId));
       registrarVideoSePermitido(server, video, quem.userId, leitoresVideo, auditar);
       registrarTranscricaoSePermitido(server, transcritor, quem.userId, leitoresVideo, auditar);
-      registrarIntegracoes(server, () => ({ franquia: franquia?.unidades ?? new Map(), kommo: kommo.unidades, bling: bling.contas, asaas: asaas.contas, convenia: convenia.contas, tiquetaque: tiquetaque.contas, tramitacao: tramitacao.contas, sistemas: contasDoRh(sistemas.contas), zenfisio: zenfisio.contas, gerais: chatwoot.conta && operadoresChatwoot.has(quem.userId) ? ['chatwoot_* (Chatwoot, o atendimento novo em atendimento.doutordigitalconsultoria.com: conversas, contatos, caixas, etiquetas, agentes, equipes, automações; criar e alterar direto, apagar e mandar mensagem a cliente em dois passos)'] : [] }), auditar);
+      registrarIntegracoes(server, () => ({ franquia: franquia?.unidades ?? new Map(), kommo: kommo.unidades, bling: bling.contas, asaas: asaas.contas, convenia: convenia.contas, tiquetaque: tiquetaque.contas, tramitacao: tramitacao.contas, sistemas: contasDoRh(sistemas.contas), zenfisio: zenfisio.contas, infinitepay: infinitepay.contas, ...(focus && escritores.has(quem.userId) ? { focus: focus.contas() } : {}), ...(escritores.has(quem.userId) && pluggy.fonte ? { pluggy: empresasDoPluggy(pluggy) } : {}), gerais: chatwoot.conta && operadoresChatwoot.has(quem.userId) ? ['chatwoot_* (Chatwoot, o atendimento novo em atendimento.doutordigitalconsultoria.com: conversas, contatos, caixas, etiquetas, agentes, equipes, automações; criar e alterar direto, apagar e mandar mensagem a cliente em dois passos)'] : [] }), auditar);
       registrarCerebro(server, slugs, cacheCerebro, auditar);
       if (franquia) {
         const deps: DepsRelatorio = { franquia, kommo, telefonesDosLeads, vinculosDosLeads };
@@ -691,5 +807,7 @@ async function montar(app: Express, urlPublica: string): Promise<void> {
     },
   });
   franquia = r.contexto;
+  // a aba «Resultados» da tela /agente/:slug lê pelas mesmas contas e pelo mesmo ritmo por token (um leitor só da franquia)
+  guardarDepsDoRelatorio({ franquia, kommo, telefonesDosLeads, vinculosDosLeads });
   logger.info({ url: r.urlMcp.href }, 'mcp-remoto: conector no ar (unidades e contas do Kommo carregando em segundo plano)');
 }

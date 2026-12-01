@@ -307,11 +307,11 @@ export const RECUSA_AGUARDANDO_EQUIPE =
 
 /** Unidade com taxa de reserva (Boa Vista) e nenhum comprovante da taxa lido nesta negociação. */
 export const RECUSA_SEM_COMPROVANTE_DA_TAXA =
-  'RECUSADO: nesta unidade a vaga só é reservada DEPOIS da taxa de reserva, e ainda não há comprovante dela (foto ou PDF) ' +
+  'RECUSADO: nesta unidade a vaga só é reservada DEPOIS da taxa de agendamento, e ainda não há comprovante dela (foto ou PDF) ' +
   'nesta conversa. A consulta NÃO foi marcada. NÃO diga que está agendada e NÃO chame agendar_consulta de novo neste ' +
   'turno. Se o paciente disse que JÁ PAGOU ("já paguei", "fiz o pix") mas não mandou o comprovante, peça o comprovante ' +
   '(foto ou PDF) UMA vez, nesta mensagem: o que ele escreve NÃO vale como pagamento e o horário só é lançado depois do comprovante. ' +
-  'Diga ao paciente que o horário fica separado por enquanto e explique como garantir: PIX da taxa de reserva ' +
+  'NÃO diga que o horário está separado, reservado ou garantido (ele só passa a existir quando a consulta for marcada) e explique como garantir: PIX da taxa de agendamento ' +
   'desta unidade (mande a chave e peça o COMPROVANTE aqui na conversa). NUNCA ofereça pagar na clínica nem dê a escolha ' +
   '"Pix ou na clínica": a taxa é obrigatória e já faz parte do valor. Quando o comprovante chegar (foto ou PDF), aí sim ' +
   'chame agendar_consulta — e nunca diga "pagamento confirmado": quem confere o dinheiro é a equipe. Se ele insistir em ' +
@@ -521,7 +521,7 @@ export async function abrirTarefaParaEquipe(args: {
   leadId: number;
   kommo: Pick<KommoClient, 'createTask' | 'getLead'>;
   recorder: Pick<TraceRecorder, 'step'>;
-  motivo: 'comprovante' | 'desmarcada' | 'insistiu_na_clinica' | 'cadastro_duplicado' | 'agenda_sem_conferir' | 'conferir_extrato' | 'comprovante_recusado' | 'anexo_nao_lido' | 'sinal_pix_falhou' | 'sinal_pix_sem_registro';
+  motivo: 'comprovante' | 'desmarcada' | 'insistiu_na_clinica' | 'cadastro_duplicado' | 'agenda_sem_conferir' | 'conferir_extrato' | 'comprovante_recusado' | 'anexo_nao_lido' | 'sinal_pix_falhou' | 'sinal_pix_sem_registro' | 'sinal_incerto' | 'sinal_em_andamento';
   dedupe?: Dedupe;
   agora?: () => number;
   /** Avisa o João quando a tarefa não saiu: o paciente já ouviu "a equipe confirma em 1 hora". */
@@ -533,13 +533,20 @@ export async function abrirTarefaParaEquipe(args: {
    * ao paciente uma resposta sobre UM horário usa o horário aqui — a tarefa de outro horário não cobre a promessa.
    */
   chaveExtra?: string;
+  /**
+   * Só `comprovante`, unidade com taxa de reserva: o comprovante foi aceito e a Sofia marca a consulta sozinha quando o paciente responder
+   * (falta o nome, por exemplo). O texto de sempre manda a equipe «confirmá-la em até 1 h», o que lançaria a consulta em dobro.
+   */
+  semLancar?: boolean;
+  /** Janela da deduplicação, no lugar da padrão do motivo (comprovante: 15 min). Quem avisa de um fato que não muda (o mesmo comprovante parado) usa uma longa. */
+  janelaMs?: number;
 }): Promise<'criada' | 'repetida' | 'falhou'> {
   const { slug, unitId, leadId, kommo, recorder, motivo } = args;
   const dedupe = args.dedupe ?? { avisoRecente, marcarAviso };
-  const chaveBase = { comprovante: 'comprovante_so_equipe', desmarcada: 'consulta_desmarcada_afirmada', insistiu_na_clinica: 'taxa_insistiu_na_clinica', cadastro_duplicado: 'cadastro_possivel_duplicado', agenda_sem_conferir: 'agenda_horario_sem_conferir', conferir_extrato: 'conferir_extrato', comprovante_recusado: 'comprovante_nao_aceito', anexo_nao_lido: 'anexo_nao_lido', sinal_pix_falhou: 'sinal_pix_falhou', sinal_pix_sem_registro: 'sinal_pix_sem_registro' }[motivo];
+  const chaveBase = { comprovante: 'comprovante_so_equipe', desmarcada: 'consulta_desmarcada_afirmada', insistiu_na_clinica: 'taxa_insistiu_na_clinica', cadastro_duplicado: 'cadastro_possivel_duplicado', agenda_sem_conferir: 'agenda_horario_sem_conferir', conferir_extrato: 'conferir_extrato', comprovante_recusado: 'comprovante_nao_aceito', anexo_nao_lido: 'anexo_nao_lido', sinal_pix_falhou: 'sinal_pix_falhou', sinal_pix_sem_registro: 'sinal_pix_sem_registro', sinal_incerto: 'sinal_incerto', sinal_em_andamento: 'sinal_em_andamento' }[motivo];
   const chave = args.chaveExtra ? `${chaveBase}:${args.chaveExtra}` : chaveBase;
   try {
-    if (await dedupe.avisoRecente(unitId, leadId, chave, motivo === 'comprovante' || motivo === 'comprovante_recusado' || motivo === 'anexo_nao_lido' ? JANELA_COMPROVANTE_MS : undefined)) return 'repetida';
+    if (await dedupe.avisoRecente(unitId, leadId, chave, args.janelaMs ?? (motivo === 'comprovante' || motivo === 'comprovante_recusado' || motivo === 'anexo_nao_lido' ? JANELA_COMPROVANTE_MS : undefined))) return 'repetida';
     let nome: string | null = null;
     let responsavel: number | undefined;
     try {
@@ -551,7 +558,9 @@ export async function abrirTarefaParaEquipe(args: {
     }
     const quem = nome ? ` · ${nome}` : '';
     const texto = {
-      comprovante: `CONFERIR COMPROVANTE · ${slug}${quem} · o paciente mandou o comprovante: conferir se o pagamento caiu e, se a consulta ainda não estiver na franquia, confirmá-la em até 1 h. A IA não confirmou o pagamento.`,
+      comprovante: args.semLancar
+        ? `CONFERIR COMPROVANTE · ${slug}${quem} · o paciente mandou o comprovante da taxa: conferir no extrato se o Pix caiu. A IA não confirmou o pagamento. NÃO lance a consulta agora: a Sofia marca sozinha, e lançar por ela deixaria a consulta em dobro.`
+        : `CONFERIR COMPROVANTE · ${slug}${quem} · o paciente mandou o comprovante: conferir se o pagamento caiu e, se a consulta ainda não estiver na franquia, confirmá-la em até 1 h. A IA não confirmou o pagamento.`,
       desmarcada: `CONFERIR CONSULTA · ${slug}${quem} · a consulta está DESMARCADA no CRM e o paciente respondeu como se estivesse marcada. A IA não confirmou: falar com ele e remarcar em até 1 h.`,
       insistiu_na_clinica: `FALAR COM O PACIENTE · ${slug}${quem} · reserva com taxa: ele já recebeu a chave Pix e INSISTE em pagar só na clínica. Sem o comprovante da taxa o horário NÃO está garantido: falar com ele em até 1 h.`,
       cadastro_duplicado: `CONFERIR CADASTRO · ${slug}${quem} · há outro cadastro na franquia com o MESMO telefone e nome parecido (talvez a mesma pessoa em dobro, talvez parente) que já tem consulta marcada. A IA NÃO juntou os cadastros nem usou o do outro: confirmar quem é e, se for a mesma pessoa, manter uma só consulta.`,
@@ -561,6 +570,8 @@ export async function abrirTarefaParaEquipe(args: {
       anexo_nao_lido: `VER ANEXO · ${slug}${quem} · o paciente mandou uma imagem/PDF e o servidor NÃO conseguiu ler (download, visão ou tipo de arquivo que não lê). Pode ser o comprovante da taxa: abrir o anexo no Kommo; a IA não marca consulta sem ler o comprovante.`,
       sinal_pix_falhou: `ENVIAR O PIX DO SINAL · ${slug}${quem} · o paciente escolheu garantir a vaga com o sinal e a IA NÃO conseguiu gerar o Pix (link do Asaas). Disse a ele que a equipe envia o Pix em instantes: gerar a cobrança PIX do sinal no Asaas da unidade e mandar por aqui em até 1 h. NÃO é a chave fixa da clínica.`,
       sinal_pix_sem_registro: `CONFERIR O PIX DO SINAL · ${slug}${quem} · a IA gerou o link do sinal no Asaas e mandou ao paciente, mas o link NÃO ficou registrado no agente: a baixa automática não vai enxergar o pagamento. Conferir no Asaas da unidade se ele pagou (referência sofia-sinal:${slug}:<cartão>) e marcar «✓ Consulta pg antecipado» à mão.`,
+      sinal_em_andamento: `SINAL EM ANDAMENTO · ${slug}${quem} · já existe um sinal em andamento para este cartão (outra geração, do comercial ou do Resgate, ainda está entregando o link ao paciente). NÃO envie outro Pix nem outro link. A IA disse que o sinal chega por aqui em instantes: só confira se ele não chegar.`,
+      sinal_incerto: `CONFIRMAR O LINK DO SINAL · ${slug}${quem} · a InfinitePay não respondeu com clareza ao criar o link do sinal: ele PODE existir. A IA NÃO mandou link nem Pix e disse ao paciente que a equipe confirma em instantes. Confirmar o link no app da InfinitePay ANTES de cobrar de novo (o paciente nunca pode ficar com dois meios de pagar): se existir, mandar o mesmo link; se não existir, mandar o Pix do sinal.`,
       comprovante_recusado: `VER COMPROVANTE · ${slug}${quem} · a IA NÃO aceitou o comprovante que o paciente mandou e pediu outro; a consulta NÃO foi marcada. Se ele disser que já pagou, conferir no extrato e lançar a consulta.`,
     }[motivo];
     const agora = args.agora ?? Date.now;
@@ -589,6 +600,8 @@ export async function abrirTarefaParaEquipe(args: {
       anexo_nao_lido: `a tarefa «ver anexo» (imagem/PDF que o servidor não conseguiu ler) não saiu (lead ${leadId}): ${erro}. O paciente pode ter mandado o comprovante e ninguém da equipe sabe: avisar à mão.`,
       comprovante_recusado: `a tarefa «ver comprovante» (comprovante NÃO aceito pela IA) não saiu (lead ${leadId}): ${erro}. O paciente foi convidado a mandar outro comprovante e a equipe não sabe do motivo: avisar à mão se ele insistir.`,
       sinal_pix_sem_registro: `a IA mandou o link do sinal (lead ${leadId}) que NÃO ficou registrado E a tarefa «conferir o Pix do sinal» NÃO saiu: ${erro}. Conferir no Asaas da unidade se o paciente pagou.`,
+      sinal_em_andamento: `há um sinal em andamento (lead ${leadId}) e a tarefa «sinal em andamento» NÃO saiu: ${erro}. NÃO mande outro Pix; conferir se o paciente recebeu o link.`,
+      sinal_incerto: `a IA NÃO mandou o link do sinal (lead ${leadId}) porque a InfinitePay não respondeu com clareza (o link PODE existir) E a tarefa «confirmar o link do sinal» NÃO saiu: ${erro}. Confirmar no app da InfinitePay antes de cobrar de novo.`,
       sinal_pix_falhou: `a IA NÃO gerou o Pix do sinal (lead ${leadId}) E a tarefa «enviar o Pix do sinal» NÃO saiu: ${erro}. O paciente escolheu o sinal e ninguém da equipe sabe: mandar o Pix à mão.`,
       conferir_extrato: `a IA MARCOU uma consulta pelo comprovante de Pix (lead ${leadId}) e a tarefa «conferir no extrato» NÃO saiu: ${erro}. Ninguém foi avisado de conferir o pagamento: conferir à mão.`,
     };

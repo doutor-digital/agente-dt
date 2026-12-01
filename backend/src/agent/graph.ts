@@ -12,16 +12,18 @@ import { buildTools } from './tools.js';
 import { zodToJsonSchema } from 'zod-to-json-schema';
 import { TraceRecorder } from './trace-recorder.js';
 import { getActiveConfig } from './config.js';
-import { composeSystemPromptForUnit, composeSystemPromptPartsForUnit, precosDaConsulta } from './prompt-composer.js';
+import { composeSystemPromptForUnit, composeSystemPromptPartsForUnit, precosDaConsulta, sinalDaUnidade } from './prompt-composer.js';
 import { createKommoClient } from '../services/kommo.service.js';
 import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.js';
 import { createChatModel, invokeChatModel, LlmRecusaError } from '../services/openai.service.js';
-import { askedForName, detectNameDisclosure, looksLikeName, titleCaseName } from './name-capture.js';
+import { askedForName, capturaRigidaLigada, detectNameDisclosure, looksLikeName, titleCaseName, tituloJaTrazONome } from './name-capture.js';
 import { aplicarGuardrail } from './guardrail.js';
 import type { OfertaVigente } from './oferta-da-campanha.js';
-import { falasDoTurno, fraseDoPasse } from './sinal-de-alerta.js';
+import { falasDoTurno, fraseDoPasse, soFalaDoPaciente } from './sinal-de-alerta.js';
+import { evidenciaDoNome as juntarEvidenciaDoNome, falasDoPacienteNoPrompt } from './titulo-ancorado.js';
 import { confirmouConsultaNoTurno } from './venda-em-alerta.js';
 import { pacienteFalouDePs } from './sem-pronto-socorro.js';
+import { SLUG_MAGALHAES } from '../lib/magalhaes.js';
 import { passarPorSinalNoTurno } from './passe-por-sinal.js';
 import { retornoDaEquipe } from '../lib/retorno-da-equipe.js';
 import { semDiminutivo } from '../lib/sem-diminutivo.js';
@@ -35,10 +37,20 @@ import {
   falasDoHistorico,
   ferramentasDoTurno,
   INSTRUCAO_REFAZER_SEM_NOME,
+  pararDePedirNome,
   marcouCandidatoNoTurno,
   pedeNome,
   travaDaResposta,
 } from './repeticao.js';
+import { midiaNaoLidaLigada, respostaDeMidiaNaoLida } from './midia-nao-lida.js';
+import {
+  instrucaoRefazerSemPerguntaRepetida,
+  jaRespondidas,
+  perguntaJaRespondidaLigada,
+  refeitaTrazHorarioNovo,
+  temasRepetidosNaResposta,
+  type JaRespondida,
+} from './pergunta-respondida.js';
 import { cortarAberturaMetanarrativa, detectarVazamento, explicarVazamento, pedidoAoReescritor, SISTEMA_REESCRITOR_BASTIDOR } from '../services/vazamento.js';
 import { agoraLocalISO } from './consulta-que-passou.js';
 import {
@@ -57,6 +69,7 @@ import {
 } from './horario-oferecido.js';
 import { empurraHorario, pacienteEncerrou, semEmpurrarHorario } from './paciente-encerrou.js';
 import { falaDoPacienteNoTurno, instrucaoSemObjecao, objecaoInventada, semASonda } from './objecao-inventada.js';
+import { adiouConfirmacao, confirmacaoAdiadaEstado, travarAgendamentoAdiado, type TurnoDaConfirmacao } from './confirmacao-adiada.js';
 
 const FALLBACK_LOOP_GUARDRAIL =
   'Deixa eu confirmar essa informação com a equipe pra não te passar nada errado 🙏 ' +
@@ -74,11 +87,26 @@ import { respostasSeguradas } from './entrega-falha.js';
 import {
   circuitoAberto,
   registrarSucesso,
-  registrarFalha,
-  ehFalhaDeInfra,
+  abrirCircuito,
+  CircuitoDeSaldoAbertoError,
   type Provedor,
 } from './circuito.js';
 import { comChaveReserva, PROVEDOR_RESERVA } from './chave-reserva.js';
+import { ehErroDeSaldoOuCota } from './erro-de-saldo.js';
+import {
+  montarCadeia,
+  percorrerCadeia,
+  reservasGlobais,
+  cadeiaCompletaLigada,
+  rotuloDoProvedor,
+  chaveDeSaldo,
+  origemDoPrincipal,
+  tratarFalhaDoPrincipal,
+  CHAVE_SALDO_RESERVA_ANTHROPIC,
+  CADEIA_PRAZO_TOTAL_MS,
+  resumoDasTentativas,
+  CadeiaEsgotadaError,
+} from './cadeia-reserva.js';
 import { conferirTeto, marcarAvisado, logarEstouro, type Veredito } from './teto-conversa.js';
 import { conferirTetoMensal, acaoAoEstourar, pausarContaAteProximoMes, type VereditoMensal } from './teto-mensal.js';
 import { avisoRecente, marcarAviso } from '../lib/aviso-dedupe.js';
@@ -105,17 +133,18 @@ import { dadosDaTaxa, insistenciaJaTratada, pacienteJaMandouComprovante, promptD
 import { aplicarTaxaDeReservaNaSaida, decidirATaxa } from './taxa-de-reserva-saida.js';
 import { pagouOAntecipado } from '../lib/follow-up-worker.js';
 import { unidadeSemAntecipado } from './pagamento-da-unidade.js';
+import { carimbarAceiteDoPix } from './aceite-do-pix.js';
+import { aceitouOPix, gravarAceiteDoPix, gravarRecusaDoSinal, pixDepoisDeMarcar, recusouOSinal, aceitePelaResposta } from './pix-depois-de-marcar.js';
 import { enviarTelegramSofia } from '../lib/telegram.js';
 import {
   withTimeout,
   AGENT_NODE_TIMEOUT_MS,
   FALLBACK_INDISPONIVEL,
-  escolherPlanoB,
-  PLANO_B_TIMEOUT_MS,
   LlmTimeoutError,
   textoDoTeto,
 } from './llm-policy.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
+import { guardarStatusDoPrompt } from '../lib/revisora-de-saida-contexto.js';
 import {
   agendamentoDoVinculo,
   blocoDaConsulta,
@@ -149,6 +178,18 @@ export function buildThreadId(unitSlug: string, leadId: string | number): string
 function semAReferenciaDoComprovante(m: BaseMessage): BaseMessage {
   if (m.getType() !== 'human' || typeof m.content !== 'string' || !m.content.includes('[comprovante-lido:')) return m;
   return new HumanMessage({ content: semAReferencia(m.content), additional_kwargs: m.additional_kwargs, id: m.id });
+}
+
+/** A evidência de nome deste turno: falas do paciente (sem as linhas da equipe do bloco oficial) e o que o cadastro devolveu. */
+function evidenciaDoNomeDoTurno(mensagens: BaseMessage[]): string[] {
+  return juntarEvidenciaDoNome(
+    mensagens.map((m) => ({
+      tipo: m.getType(),
+      texto: aiTextFromContent(m.content),
+      ferramenta: m.getType() === 'tool' ? (m as { name?: string }).name : undefined,
+    })),
+    soFalaDoPaciente,
+  );
 }
 
 function aiTextFromContent(content: unknown): string {
@@ -190,7 +231,7 @@ function stripGeminiUnsupported(node: unknown): void {
     }
   }
 }
-function toolsParaGemini(tools: ReturnType<typeof buildTools>): unknown[] {
+export function toolsParaGemini(tools: ReturnType<typeof buildTools>): unknown[] {
   return tools.map((t) => {
     let js: Record<string, unknown>;
     try {
@@ -554,6 +595,12 @@ export async function buildAgentGraph(
 
   const leadFieldRules = await listEnabledLeadFieldRules(unit.id, unit.slug);
 
+  // O que a IA viu e prova um nome de paciente (falas dele + cadastro). O agentNode renova a cada volta; atualizar_titulo_lead lê.
+  let mensagensDoTurnoParaNome: BaseMessage[] = [];
+  let promptDoTurnoParaNome = '';
+  const evidenciaDoNome = {
+    obter: () => [...evidenciaDoNomeDoTurno(mensagensDoTurnoParaNome), ...falasDoPacienteNoPrompt(promptDoTurnoParaNome)],
+  };
   const allTools = kommoClient
     ? buildTools({
         recorder,
@@ -562,6 +609,7 @@ export async function buildAgentGraph(
         pausedFieldId: unit.kommoPausedFieldId,
         leadFieldRules,
         unit,
+        evidenciaDoNome,
       })
     : [];
 
@@ -595,6 +643,10 @@ export async function buildAgentGraph(
     pixHolder: unit.pixHolder,
     ganchos: ganchosDaTaxa,
   });
+  // O paciente ADIOU a confirmação ("te confirmo na parte da tarde", Salto 25/11): com a chave `confirmacao-adiada` ligada a ferramenta não marca;
+  // em seco só registra que teria recusado. Nasce DESLIGADA. O agentNode preenche `confirmacao` a cada volta.
+  const confirmacao: TurnoDaConfirmacao = { adiou: null };
+  travarAgendamentoAdiado(tools, confirmacao, recorder, () => confirmacaoAdiadaEstado(unit.slug));
 
   const useAnthropic = unit.llmProvider === 'anthropic' && !!unit.anthropicApiKey;
   const useGoogle = unit.llmProvider === 'google' && !!unit.googleApiKey;
@@ -643,6 +695,9 @@ export async function buildAgentGraph(
   // tarde?": no máximo UMA vez por turno cada — a volta da ferramenta passa por aqui de novo.
   let agendaJaReconsultada = false;
   let turnoJaRefeito = false;
+  // A hora do turno, fixada aqui: o nó roda de novo a cada volta de ferramenta, e a hora por minuto mudaria o bloco do turno
+  // (e o cache da conversa que vem depois dele) no meio da resposta. Só entra no prompt de quem ligou `hora-no-turno`.
+  const agoraDoTurno = new Date();
 
   const agentNode = async (state: AgentStateType) => {
     await recorder.step({
@@ -652,6 +707,7 @@ export async function buildAgentGraph(
     });
 
     const nonSystemMessages = state.messages.filter((m) => m.getType() !== 'system');
+    mensagensDoTurnoParaNome = nonSystemMessages;
     // O que o PACIENTE disse neste turno (sem as linhas da equipe do <conversa_oficial>): de onde saem a rede de
     // segurança do sinal de alerta e a exceção do pronto-socorro.
     const mensagensDoPaciente = falasDoTurno(nonSystemMessages.map((m) => ({ tipo: m.getType(), texto: aiTextFromContent(m.content) })));
@@ -659,6 +715,7 @@ export async function buildAgentGraph(
     // O HumanMessage carrega o bloco <conversa_oficial> pregado na frente (webhook e salesbot).
     // Tudo que decide sobre O QUE O PACIENTE ESCREVEU — só um cumprimento, busca no RAG, nome —
     // precisa da mensagem crua, senão lê o bloco como se fosse fala dele.
+    const textoEfetivoDoTurno = lastHuman ? (typeof lastHuman.content === 'string' ? lastHuman.content : JSON.stringify(lastHuman.content)) : '';
     const userMessage = semBlocoOficial(
       lastHuman
         ? typeof lastHuman.content === 'string'
@@ -671,6 +728,38 @@ export async function buildAgentGraph(
     // Sem as respostas seguradas (o paciente mandou outra mensagem enquanto elas nasciam): contam as que ele leu.
     const falas = falasDoHistorico(nonSystemMessages, leadIdDaConversa ? respostasSeguradas(unit.id, leadIdDaConversa) : []);
     const repeticao = analisarRepeticao(falas);
+    confirmacao.adiou = confirmacaoAdiadaEstado(unit.slug) === 'desligado' ? null : adiouConfirmacao(falaDoPacienteNoTurno(falas));
+    // Unidade com chave Pix FIXA (sem sinal, com chave cadastrada e os dois preços): é onde o aceite do Pix grava `pix_antecipado` e carimba o cartão.
+    const aceiteDeChaveFixa = !sinalDaUnidade(unit) && !!unit.pixKey?.trim() && !!precosDaConsulta(unit);
+    const registrarAceiteDoPix = (origem: 'botao' | 'resposta') => {
+      if (!state.leadId) return;
+      const leadNum = Number(state.leadId);
+      void gravarAceiteDoPix(unit, state.leadId, {
+        carimbar: kommoClient ? (q) => carimbarAceiteDoPix({ unit, kommo: kommoClient as never, leadId: leadNum, data: q.data, hora: q.hora }) : undefined,
+        // pela RESPOSTA (a chave saiu) nunca troca um "na clínica" escolhido — só o "Quero o Pix" explícito troca (sênior, 8ª rodada do #520)
+        deNaClinica: origem === 'botao',
+      })
+        .then((gravou) => {
+          // passo no rastro para medir o piloto: aceites pelo botão × pela resposta
+          if (gravou) {
+            return recorder.step({
+              kind: 'KOMMO_ACTION',
+              title: `💳 Aceite do Pix antecipado (${origem === 'botao' ? 'pelo botão/fala "Quero o Pix"' : 'pela resposta: a chave Pix saiu'})`,
+              payload: { leadId: leadNum, origem },
+            });
+          }
+          return undefined;
+        })
+        .catch(() => undefined);
+    };
+    // Chave `pix-depois-de-marcar`: a resposta à oferta do antecipado/sinal ("Pago no dia", "Quero o Pix") vira escolha gravada — ANTES de chamar o modelo, para
+    // não se perder se ele estiver fora. Só vale com o marcador da oferta na conversa e a consulta ainda de pé (lib em pix-depois-de-marcar.ts).
+    if (state.leadId && pixDepoisDeMarcar(unit, { semAntecipado: unidadeSemAntecipado(unit), taxaObrigatoria: !!unit.spineBookingRequiresPayment })) {
+      const falaDele = falaDoPacienteNoTurno(falas);
+      if (recusouOSinal(falaDele)) void gravarRecusaDoSinal(unit, state.leadId);
+      // com sinal, "Quero o Pix" é o link (gerar_sinal_pix troca o marcador); com chave Pix fixa, o aceite grava `pix_antecipado`
+      else if (aceiteDeChaveFixa && aceitouOPix(falaDele)) registrarAceiteDoPix('botao');
+    }
     const humanCount = nonSystemMessages.filter((m) => m.getType() === 'human').length;
     const aiCount = nonSystemMessages.filter((m) => m.getType() === 'ai').length;
     const isFirstTurn = humanCount === 1 && aiCount === 0;
@@ -708,6 +797,8 @@ export async function buildAgentGraph(
     // A oferta do disparo de campanha que este paciente recebeu: o prompt a ensina à Sofia e o guardrail de preço a aceita.
     // O prompt a carrega (junto com o resto, em paralelo) e a deixa aqui, para o guardrail ler a MESMA coisa sem consultar de novo.
     const ofertaDoTurno: { valor?: OfertaVigente | null } = {};
+    // Os fatos do cartão, deixados pelo prompt pela mesma razão: a trava de pergunta repetida (pergunta-respondida.ts) lê o mesmo cartão.
+    const fatosDoTurno: { valor?: Record<string, unknown> | null } = {};
 
     let systemMessage: SystemMessage;
     // O prompt deste turno em texto: a guarda do nome do profissional (lá embaixo) só deixa sair
@@ -722,6 +813,8 @@ export async function buildAgentGraph(
         leadId: state.leadId,
         historico: falas,
         ofertaSaida: ofertaDoTurno,
+        fatosSaida: fatosDoTurno,
+        agora: agoraDoTurno,
       });
       promptDoTurno = `${cacheable}\n${dynamic ?? ''}`;
       systemMessage = new SystemMessage({
@@ -739,10 +832,15 @@ export async function buildAgentGraph(
         leadId: state.leadId,
         historico: falas,
         ofertaSaida: ofertaDoTurno,
+        fatosSaida: fatosDoTurno,
+        agora: agoraDoTurno,
       });
       promptDoTurno = dynamicPrompt;
       systemMessage = new SystemMessage(dynamicPrompt);
     }
+    promptDoTurnoParaNome = promptDoTurno;
+    // O que o paciente JÁ respondeu (tempo da dor, cidade, rotina): a resposta que pergunta de novo é refeita uma vez, mais abaixo.
+    const respondidas: JaRespondida[] = perguntaJaRespondidaLigada(unit.slug) ? jaRespondidas(falas, fatosDoTurno.valor) : [];
     const extrasDoGuardrail = { ofertaDaCampanha: ofertaDoTurno.valor?.oferta ?? null };
     // Comprovante (foto/PDF) neste turno, ou nas últimas falas do paciente: a ferramenta de agendar recusa e a resposta que
     // afirma confirmação vira o recado (confirmacao-so-com-crm.ts). Com a consulta já no CRM (a equipe criou) a espera acabou.
@@ -860,16 +958,30 @@ export async function buildAgentGraph(
     let respondeuPlanoB = false;
     // Qual plano B respondeu (se algum): as chamadas de pós-processamento saem por ele, não pelo principal que caiu.
     let planoBEmUso: PlanoBEmUso | null = null;
+    // Chave reserva GLOBAL no ambiente liga a cadeia completa (saldo abre o circuito, reservas passam por ele). Sem ela, é o plano B de hoje.
+    const cadeiaViva = cadeiaCompletaLigada(reservasGlobais());
+    // Saldo é da chave: o circuito de saldo do principal é desta unidade (ou do ambiente), não do provedor inteiro.
+    const saldoDoPrincipal = chaveDeSaldo(provider as Provedor, origemDoPrincipal(provider as Provedor, unit), unit.id);
+    // A chave reserva da Anthropic foi tentada e falhou por OUTRO motivo que saldo (timeout, 5xx): não se sabe se ela está boa,
+    // então o saldo da chave da unidade não abre o circuito (abrir pularia a reserva por 2 min).
+    let reservaFalhouPorOutroMotivo = false;
+    const inicioDoTurnoMs = Date.now();
     try {
       // Provedor comprovadamente fora não ganha mais 35 segundos de espera por
       // mensagem: pula direto pro plano B, e volta sozinho quando se recuperar.
       if (circuitoAberto(provider as Provedor)) {
         throw new LlmTimeoutError(0);
       }
+      // Circuito de SALDO da chave: erro à parte, que nunca conta como falha de infra do provedor.
+      if (cadeiaViva && circuitoAberto(saldoDoPrincipal)) {
+        throw new CircuitoDeSaldoAbertoError(saldoDoPrincipal);
+      }
       let modeloReserva: typeof model | null = null;
       response = (await comChaveReserva({
         unidade: unit,
         provedor: provider,
+        // A reserva global da Anthropic sem saldo (circuito aberto) não é tentada de novo a cada mensagem.
+        chaveReserva: cadeiaViva && circuitoAberto(CHAVE_SALDO_RESERVA_ANTHROPIC) ? null : undefined,
         chamar: (chaveReserva) => {
           const modeloDaVez = chaveReserva ? montarModelo({ ...unit, anthropicApiKey: chaveReserva }) : model;
           if (chaveReserva) modeloReserva = modeloDaVez;
@@ -888,6 +1000,7 @@ export async function buildAgentGraph(
           );
         },
         aoUsarReserva: async (falha) => {
+          registrarSucesso(CHAVE_SALDO_RESERVA_ANTHROPIC);
           if (modeloReserva) {
             modeloAtivo = modeloReserva;
             provedorAtivo = PROVEDOR_RESERVA;
@@ -900,6 +1013,8 @@ export async function buildAgentGraph(
           });
         },
         aoFalharReserva: async (falha, erroReserva) => {
+          if (!ehErroDeSaldoOuCota(erroReserva)) reservaFalhouPorOutroMotivo = true;
+          else if (cadeiaViva) abrirCircuito(CHAVE_SALDO_RESERVA_ANTHROPIC);
           await recorder.step({
             kind: 'ERROR',
             title: `🔑 Chave da unidade recusada (${falha.status ?? '?'}/${falha.tipo}) e a chave reserva também falhou — seguindo pro plano B`,
@@ -920,7 +1035,18 @@ export async function buildAgentGraph(
           latencyMs: Math.round(performance.now() - t0),
         });
       }
-      if (ehFalhaDeInfra(err) && registrarFalha(provider as Provedor)) {
+      const aprendeu = tratarFalhaDoPrincipal({ err, provider: provider as Provedor, saldoKey: saldoDoPrincipal, cadeiaViva, reservaFalhouPorOutroMotivo });
+      if (aprendeu === 'saldo-abriu') {
+        // Saldo/cota não passa com o tempo (26/11: 15 h sem resposta): corta a CHAVE já e deixa as próximas mensagens irem
+        // direto pro reserva, sem pagar uma chamada morta cada uma. Só com a cadeia completa ligada (chave reserva global).
+        logger.error({ provider, unit: unit.slug, erro: erroPrincipal.slice(0, 300) }, 'provedor de IA sem saldo/cota — circuito aberto, indo pro reserva');
+        await recorder.step({
+          kind: 'ERROR',
+          title: `💳 ${provider} sem saldo/cota — circuito aberto, a cadeia de reserva assume até ele voltar`,
+          payload: { provider, erro: erroPrincipal.slice(0, 300) },
+          latencyMs: Math.round(performance.now() - t0),
+        });
+      } else if (aprendeu === 'infra-abriu') {
         logger.error(
           { provider, unit: unit.slug, erro: erroPrincipal },
           'provedor de IA cortado após falhas seguidas — indo direto pro plano B',
@@ -931,56 +1057,79 @@ export async function buildAgentGraph(
           payload: { provider, erro: erroPrincipal },
         });
       }
-      const planoB = escolherPlanoB(unit, !!env.OPENAI_API_KEY);
-      if (planoB) {
+      // Cadeia de reserva (cadeia-reserva.ts): sem chave reserva global é só o plano B de hoje; com ela, todos os outros provedores.
+      const passosDeReserva = montarCadeia({
+        unit,
+        principal: provider as Provedor,
+        temChaveOpenAiNoAmbiente: !!env.OPENAI_API_KEY,
+      });
+      if (passosDeReserva.length > 0) {
         try {
-          const modeloB = createChatModel(
-            { ...unit, llmProvider: planoB.provider },
-            { model: planoB.modelName, temperature: config.temperature, maxTokens: config.maxTokens },
-          );
-          const modeloBComTools = (
-            tools.length > 0
-              ? (modeloB as unknown as { bindTools: (t: unknown[]) => unknown }).bindTools(
-                  planoB.provider === 'google'
-                    ? toolsParaGemini(tools)
-                    : planoB.provider === 'openai'
-                      ? toolsParaOpenAI(tools)
-                      : tools,
-                )
-              : modeloB
-          ) as unknown as Parameters<typeof invokeChatModel>[0]['model'];
+          const vencedora = await percorrerCadeia({
+            passos: passosDeReserva,
+            comCircuito: cadeiaViva,
+            unitId: unit.id,
+            // principal + reservas dentro do prazo do deploy (60 s); sem a cadeia ligada, o plano B de hoje não tem prazo
+            prazoAte: cadeiaViva ? inicioDoTurnoMs + CADEIA_PRAZO_TOTAL_MS : undefined,
+            chamar: async (passo) => {
+              const modeloB = createChatModel(
+                { ...unit, ...passo.credenciais, llmProvider: passo.provider },
+                { model: passo.modelName, temperature: config.temperature, maxTokens: config.maxTokens },
+              );
+              const modeloBComTools = (
+                tools.length > 0
+                  ? (modeloB as unknown as { bindTools: (t: unknown[]) => unknown }).bindTools(
+                      passo.provider === 'google'
+                        ? toolsParaGemini(tools)
+                        : passo.provider === 'openai'
+                          ? toolsParaOpenAI(tools)
+                          : tools,
+                    )
+                  : modeloB
+              ) as unknown as Parameters<typeof invokeChatModel>[0]['model'];
 
-          response = (await withTimeout(
-            invokeChatModel({
-              model: modeloBComTools,
-              // Os blocos de raciocínio da Anthropic só valem no modelo que os gerou: o plano B de outro provedor não os recebe.
-              messages: mensagensParaPlanoB(planoB.provider, finalMessages),
-              unitId: unit.id,
-              traceId: recorder.traceId,
-              modelName: planoB.modelName,
-              provider: planoB.provider,
-              tools,
-              conversaId: idDaConversa,
-            }),
-            PLANO_B_TIMEOUT_MS,
-          )) as AIMessage;
+              return invokeChatModel({
+                model: modeloBComTools,
+                // Os blocos de raciocínio da Anthropic só valem no modelo que os gerou: o plano B de outro provedor não os recebe.
+                messages: mensagensParaPlanoB(passo.provider, finalMessages),
+                unitId: unit.id,
+                traceId: recorder.traceId,
+                modelName: passo.modelName,
+                // A chave reserva global aparece separada em llm_calls ("google-reserva"): dá pra ver quanto ela gastou.
+                provider: rotuloDoProvedor(passo),
+                tools,
+                conversaId: idDaConversa,
+              });
+            },
+          });
+          response = vencedora.resposta as AIMessage;
+          const planoB = { provider: vencedora.passo.provider, modelName: vencedora.passo.modelName };
 
           respondeuPlanoB = true;
-          planoBEmUso = { provider: planoB.provider, modelName: planoB.modelName };
+          planoBEmUso = { ...planoB, credenciais: vencedora.passo.credenciais, rotulo: rotuloDoProvedor(vencedora.passo) };
           await recorder.step({
             kind: 'THINKING',
-            title: `🔁 Plano B: ${planoB.provider} (${planoB.modelName}) respondeu no lugar do modelo principal`,
-            payload: { erroPrincipal, planoB },
+            title:
+              `🔁 Plano B: ${planoB.provider} (${planoB.modelName}${vencedora.passo.origemChave === 'reserva-global' ? ', chave reserva' : ''}) respondeu no lugar do modelo principal` +
+              (vencedora.tentativas.length > 1 ? ` — ${resumoDasTentativas(vencedora.tentativas)}` : ''),
+            payload: { erroPrincipal, planoB, chaveReserva: vencedora.passo.origemChave === 'reserva-global', tentativas: vencedora.tentativas },
             latencyMs: Math.round(performance.now() - t0),
           });
         } catch (err2) {
+          const tentativas = err2 instanceof CadeiaEsgotadaError ? err2.tentativas : undefined;
+          const ultimo = err2 instanceof CadeiaEsgotadaError ? err2.ultimoErro : err2;
           await recorder.step({
             kind: 'ERROR',
-            title: '⏱️ IA indisponível — principal e plano B falharam',
+            title:
+              passosDeReserva.length > 1
+                ? `⏱️ IA indisponível — principal e ${passosDeReserva.length} reservas falharam${tentativas ? ` (${resumoDasTentativas(tentativas)})` : ''}`
+                : '⏱️ IA indisponível — principal e plano B falharam',
             payload: {
               erroPrincipal,
-              erroPlanoB: err2 instanceof Error ? err2.message : String(err2),
-              planoB,
+              erroPlanoB: ultimo instanceof Error ? ultimo.message : String(ultimo ?? err2),
+              // só provedor e modelo: o passo carrega a chave reserva, que nunca vai pro rastro
+              planoB: { provider: passosDeReserva[0].provider, modelName: passosDeReserva[0].modelName },
+              tentativas,
             },
             latencyMs: Math.round(performance.now() - t0),
           });
@@ -1016,15 +1165,16 @@ export async function buildAgentGraph(
       // com a correção de preço/lacuna. Se a segunda tentativa vier com tool call ou vazia, fica a original.
       let textoFinal = text;
 
-      // Antes do detector: a abertura que pensa alto sobre a transcrição do áudio ("a transcrição veio genérica… vou pedir pra
-      // ele") sai SEM chamada de modelo quando o resto da resposta já fala com o paciente (Caxias, 13/11/2026).
+      // Antes do detector: o parágrafo de abertura que pensa alto ("a transcrição veio genérica… vou pedir pra ele"; "a equipe já
+      // confirmou… não preciso agir, só responder o cumprimento") sai SEM chamada de modelo quando o resto da resposta já fala com
+      // o paciente (Caxias, 13/11/2026; 16/11 e 03/11/2026). Se não der para cortar com segurança, o detector abaixo manda reescrever.
       const semAbertura = cortarAberturaMetanarrativa(text);
       if (semAbertura !== text) {
         textoFinal = semAbertura;
         response.content = semAbertura;
         await recorder.step({
           kind: 'THINKING',
-          title: '🙈 Abertura sobre a transcrição do áudio cortada — ficou só a fala para o paciente',
+          title: '🙈 Abertura de bastidor cortada (raciocínio antes da fala) — ficou só a fala para o paciente',
           payload: { original: text, final: semAbertura },
         });
       }
@@ -1315,6 +1465,7 @@ export async function buildAgentGraph(
               recorder,
               motivo: 'comprovante',
               detalhe: ficou.detalhe,
+              semLancar: ficou.marcaSozinha,
             });
           }
         }
@@ -1331,6 +1482,8 @@ export async function buildAgentGraph(
       // Consulta desmarcada no CRM e a resposta a trata como de pé (Balsas #28858838, 22/10): entra na mesma trava, com
       // uma instrução própria (a IA só marca se o paciente pediu horário NOVO) e, sem saída limpa, o recado fixo.
       const blocoDesmarcada = blocoDizDesmarcada(blocoConsulta);
+      // Chave `pix-depois-de-marcar`: a instrução da refeita não manda checar "como vai pagar" (a forma vem depois de marcar).
+      const pixDepois = pixDepoisDeMarcar(unit, { semAntecipado: unidadeSemAntecipado(unit), taxaObrigatoria: !unidadeSemAntecipado(unit) && !!unit.spineBookingRequiresPayment });
       if (!promessa) promessa = afirmouComConsultaDesmarcada(textoFinal, { marcouAgora, bloco: blocoConsulta, promessa });
       const desmarcada = blocoDesmarcada && !marcouAgora && !!promessa;
       if (promessa) {
@@ -1344,7 +1497,7 @@ export async function buildAgentGraph(
             refeita = (await withTimeout(
               invokeChatModel({
                 model: modeloAtivo,
-                messages: [...finalMessages, response, new HumanMessage(desmarcada ? instrucaoDesmarcada(unidadeSemAntecipado(unit)) : instrucaoReservaSemMarcar(unidadeSemAntecipado(unit)))],
+                messages: [...finalMessages, response, new HumanMessage(desmarcada ? instrucaoDesmarcada(unidadeSemAntecipado(unit) || pixDepois) : instrucaoReservaSemMarcar(unidadeSemAntecipado(unit), pixDepois))],
                 unitId: unit.id,
                 traceId: recorder.traceId,
                 modelName,
@@ -1514,6 +1667,8 @@ export async function buildAgentGraph(
       // fica a original — um 3º pedido é ruim, mas mensagem quebrada é pior).
       // Já passou por sinal de alerta neste turno: a trava da repetição não pausa de novo nem troca a frase do passe.
       const trava = passouPorSinal || candidatoNoTurno ? null : travaDaResposta(repeticao, textoFinal, ferramentasDoTurno(nonSystemMessages));
+      // Pergunta de novo o que ele já respondeu (pergunta-respondida.ts): só quando nenhuma outra trava acima agiu e a resposta é do modelo.
+      const repetidas = trava || passouPorSinal || candidatoNoTurno || respostaFixa ? [] : temasRepetidosNaResposta(textoFinal, respondidas);
       if (trava?.acao === 'passar_para_equipe') {
         const pausar = tools.find((t) => t.name === 'pausar_ia');
         let resultadoPausa: string | null = null;
@@ -1538,14 +1693,15 @@ export async function buildAgentGraph(
           textoFinal = trava.frase;
           response.content = textoFinal;
         }
-      } else if (trava?.acao === 'refazer_sem_nome' && !respondeuPlanoB) {
+      } else if ((trava?.acao === 'refazer_sem_nome' || repetidas.length > 0) && !respondeuPlanoB) {
+        const porNome = trava?.acao === 'refazer_sem_nome';
         const t1 = performance.now();
         let textoRefeito = '';
         try {
           const refeita = (await withTimeout(
             invokeChatModel({
               model: modeloAtivo,
-              messages: [...finalMessages, response, new HumanMessage(INSTRUCAO_REFAZER_SEM_NOME)],
+              messages: [...finalMessages, response, new HumanMessage(porNome ? INSTRUCAO_REFAZER_SEM_NOME : instrucaoRefazerSemPerguntaRepetida(repetidas, respondidas))],
               unitId: unit.id,
               traceId: recorder.traceId,
               modelName,
@@ -1557,26 +1713,66 @@ export async function buildAgentGraph(
           )) as AIMessage;
           textoRefeito = (refeita.tool_calls ?? []).length === 0 ? aiTextFromContent(refeita.content).trim() : '';
         } catch (err) {
-          logger.warn({ err: String(err), unit: unit.slug }, 'repetição: refeita sem o nome falhou — fica a original');
+          logger.warn({ err: String(err), unit: unit.slug }, 'repetição: a resposta refeita (sem o nome ou sem a pergunta repetida) falhou — fica a original');
         }
-        const serve = !!textoRefeito && !pedeNome(textoRefeito) && !detectarVazamento(textoRefeito) && !(await reabreAfirmacao(textoRefeito));
+        const semOPedido = porNome ? !pedeNome(textoRefeito) : temasRepetidosNaResposta(textoRefeito, respondidas).length === 0;
+        // A refeita da PERGUNTA REPETIDA (atrás da chave) roda DEPOIS das travas do turno e não pode desfazê-las: sem horário novo ou vencido,
+        // sem "manhã ou tarde?", sem sondagem de objeção que ele não levantou, sem o 3º pedido de nome. Falhou: fica o rascunho.
+        // A refeita do NOME segue exatamente como era (sem chave): só `semOPedido`, vazamento e reabertura de afirmação.
+        const passaAsTravasDoTurno =
+          porNome ||
+          (!refeitaTrazHorarioNovo(textoFinal, textoRefeito, agoraDaUnidade) &&
+            !perguntaTurnoSemHorario(textoRefeito, agoraDaUnidade) &&
+            !objecaoInventada(falas, textoRefeito) &&
+            !(pararDePedirNome(repeticao) && pedeNome(textoRefeito)));
+        const serve = !!textoRefeito && semOPedido && passaAsTravasDoTurno && !detectarVazamento(textoRefeito) && !(await reabreAfirmacao(textoRefeito));
         if (serve) {
           textoFinal = textoRefeito;
           response.content = textoRefeito;
         }
         await recorder.step({
           kind: 'THINKING',
-          title: serve
-            ? `🔁 Pediu o nome pela ${repeticao.pedidosDeNome + 1}ª vez — refeita sem o pedido`
-            : `🔁 Pediu o nome pela ${repeticao.pedidosDeNome + 1}ª vez; a refeita não serviu — saiu a original`,
-          payload: { refeita: textoRefeito || null, final: textoFinal },
+          title: porNome
+            ? serve
+              ? `🔁 Pediu o nome pela ${repeticao.pedidosDeNome + 1}ª vez — refeita sem o pedido`
+              : `🔁 Pediu o nome pela ${repeticao.pedidosDeNome + 1}ª vez; a refeita não serviu — saiu a original`
+            : serve
+              ? `🔁 Perguntou de novo o que ele já respondeu (${repetidas.join(', ')}) — refeita sem a pergunta`
+              : `🔁 Perguntou de novo o que ele já respondeu (${repetidas.join(', ')}); a refeita não serviu — saiu a original`,
+          payload: { refeita: textoRefeito || null, final: textoFinal, ...(porNome ? {} : { repetidas, respondidas }) },
           latencyMs: Math.round(performance.now() - t1),
         });
       }
 
+      // Mandou só um áudio, foto ou arquivo que ninguém leu e a resposta não diz isso (silêncio, despedida, "ótimo!" como se tivesse
+      // ouvido): sai a frase fixa que pede para escrever, com os horários da mesa (midia-nao-lida.ts). Nunca depois de uma passagem
+      // para a equipe, e nunca duas vezes seguidas.
+      let midiaFixa = false;
+      if (!trava && !passouPorSinal && !candidatoNoTurno && !respostaFixa && midiaNaoLidaLigada(unit.slug)) {
+        const fixa = respostaDeMidiaNaoLida({
+          // o texto EFETIVO do turno, com o <conversa_oficial> (equipe, áudio recuperado): `userMessage` o tira
+          entrada: textoEfetivoDoTurno,
+          resposta: textoFinal,
+          ferramentas: ferramentasDoTurno(nonSystemMessages),
+          falas,
+          agoraLocal: agoraDaUnidade,
+        });
+        if (fixa) {
+          respostaFixa = true;
+          midiaFixa = true;
+          await recorder.step({
+            kind: 'THINKING',
+            title: `📎 Mídia que ninguém leu (${fixa.tipo}) e a resposta não dizia isso — saiu o pedido para escrever`,
+            payload: { original: textoFinal, final: fixa.texto, tipo: fixa.tipo },
+          });
+          textoFinal = fixa.texto;
+          response.content = fixa.texto;
+        }
+      }
+
       // Ele agradeceu, se despediu ou disse que vai se organizar (paciente-encerrou.ts): a resposta não empurra horário.
       // Quem retoma é a régua. Corte em código, sem modelo — sobra a parte calorosa, ou a despedida curta.
-      if (encerrou && empurraHorario(textoFinal, agoraDaUnidade)) {
+      if (encerrou && !midiaFixa && empurraHorario(textoFinal, agoraDaUnidade)) {
         const semEmpurrao = semEmpurrarHorario(textoFinal, agoraDaUnidade, encerrou);
         await recorder.step({
           kind: 'THINKING',
@@ -1585,6 +1781,22 @@ export async function buildAgentGraph(
         });
         textoFinal = semEmpurrao;
         response.content = semEmpurrao;
+      }
+
+      // Chave `pix-depois-de-marcar` (chave Pix fixa): o aceite pelo que a Sofia ENVIA — a resposta final traz a chave Pix da unidade. Vale para o botão e
+      // para quem DIGITA ("pode ser no pix", "manda a chave", "pix"…; os botões estão mortos na rede). Não vale no turno que acabou de marcar (a confirmação
+      // pode citar a chave sem ele ter escolhido) nem sem o marcador da oferta (gravarAceiteDoPix confere). O link/código do sinal já é tratado por gerar_sinal_pix.
+      if (
+        state.leadId &&
+        aceitePelaResposta({
+          chaveLigada: pixDepoisDeMarcar(unit, { semAntecipado: unidadeSemAntecipado(unit), taxaObrigatoria: !!unit.spineBookingRequiresPayment }),
+          chaveFixaComPrecos: aceiteDeChaveFixa,
+          ferramentasDoTurno: ferramentasDoTurno(nonSystemMessages),
+          resposta: textoFinal,
+          chavePix: unit.pixKey,
+        })
+      ) {
+        registrarAceiteDoPix('resposta');
       }
 
       // Diminutivo sai aqui, no ÚNICO ponto onde a resposta ao paciente é finalizada — antes de
@@ -1634,6 +1846,9 @@ export async function buildAgentGraph(
       });
       // O que o guardrail devolve (correção ou texto de reserva) passa pela mesma trava do nome.
       const guard = { ...guardBruto, text: semDraSofiaNaDH(guardBruto.text, unit, rede) };
+      // Revisora de saída (modo seco): o status do paciente só o prompt DESTE turno sabe. Fica guardado por traceId para o `processAgent`
+      // entregá-lo à revisora depois do envio — aqui nada é decidido nem alterado (ver lib/revisora-de-saida-contexto.ts).
+      guardarStatusDoPrompt(unit.slug, recorder.traceId, promptDoTurno);
       if (guard.rewritten) {
         const ultimaIA = [...nonSystemMessages].reverse().find((m) => m.getType() === 'ai');
         const textoUltima = ultimaIA ? aiTextFromContent(ultimaIA.content) : '';
@@ -1663,9 +1878,7 @@ export async function buildAgentGraph(
             ? lastAssistant.content
             : JSON.stringify(lastAssistant.content)
           : null;
-        const detected = detectNameDisclosure(userMessage, {
-          nameWasAsked: askedForName(lastAssistantText),
-        });
+        const detected = detectNameDisclosure(userMessage, { nameWasAsked: askedForName(lastAssistantText) });
         if (detected) {
           await maybeAutoUpdateLeadTitle({
             recorder,
@@ -1723,7 +1936,7 @@ async function maybeAutoUpdateLeadTitle({
   tz: string;
 }): Promise<void> {
   const t0 = performance.now();
-  if (!looksLikeName(name)) {
+  if (!looksLikeName(name, capturaRigidaLigada())) {
     await recorder.step({
       kind: 'THINKING',
       title: `[safety-net] "${name}" não parece nome — captura descartada`,
@@ -1737,10 +1950,21 @@ async function maybeAutoUpdateLeadTitle({
     const lead = await kommo.getLead(leadId);
     const current = (lead.name ?? '').trim();
     // "Lead #123" do Kommo e o nosso provisório "Lead 23/09/2026" são placeholders: o nome capturado vence
-    const looksGeneric =
-      ehSemNome(current) ||
-      ehTituloPadrao(current) ||
-      current.toLowerCase().includes(display.toLowerCase());
+    // Rígido: título que já traz o nome NÃO é reescrito. Antes `includes` contava como "genérico", e a rede regravava por cima o título
+    // que a IA acabara de pôr: 225 de 317 trocas (05–21/11/2026) foram regravação idêntica no Kommo, 13 trocaram "da/de/do" por
+    // "Da/De/Do", 2 CORTARAM sobrenome que a IA tinha posto ("Antônio Souza" → "Antônio") e 1 trocou a data. Dois escritores do mesmo campo.
+    const rigido = capturaRigidaLigada();
+    const placeholder = ehSemNome(current) || ehTituloPadrao(current);
+    if (rigido && !placeholder && tituloJaTrazONome(current, display)) {
+      await recorder.step({
+        kind: 'KOMMO_ACTION',
+        title: `[safety-net] título do lead já traz o nome "${display}" ("${current}") — não regravo`,
+        payload: { leadId, current, detected: display },
+        latencyMs: Math.round(performance.now() - t0),
+      });
+      return;
+    }
+    const looksGeneric = placeholder || (!rigido && current.toLowerCase().includes(display.toLowerCase()));
     if (!looksGeneric) {
       await recorder.step({
         kind: 'KOMMO_ACTION',
@@ -1776,7 +2000,7 @@ async function maybeAutoUpdateLeadTitle({
   }
 }
 
-const ENTRY_DATE_TAG_SLUGS = new Set(['advocacia-magalhaes']);
+const ENTRY_DATE_TAG_SLUGS = new Set([SLUG_MAGALHAES]);
 
 async function maybeAddEntryDateTag({
   recorder,

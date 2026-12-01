@@ -20,12 +20,13 @@
  *
  * Número INTERNO (`NUMEROS_INTERNOS`) também cala: hoje a lista só barra o cadastro na franquia.
  */
-import { SpineService, type SpineClientDetail } from '../services/spine.service.js';
+import { SpineService, SPINE_STATUS, type SpineClientDetail } from '../services/spine.service.js';
 import { resumoDaAgenda } from './widget-agenda.js';
 import { chaveDoTelefone, consultarIndice, type Entrada } from './franquia-indice-telefones.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { normalizarNome } from './kommo-schema.js';
 import { logger } from './logger.js';
+import { comTimeout } from './com-timeout.js';
 
 export const ID_CALAR_PACIENTE = 'calar-paciente-em-tratamento';
 /** Também é a `rule_key` do dedupe de 1 nota por dia por lead (`card_alert`). */
@@ -37,13 +38,28 @@ export const TIMEOUT_FRANQUIA_MS = 3000;
 const TRATAMENTO_ATIVO = new Set([44, 45]);
 /** Decisão de 14/09: sem sessão futura, só é "em tratamento agora" quem fez sessão nos últimos 30 dias; o resto "parou no meio". */
 export const DIAS_SEM_SESSAO = 30;
+/** Janela da «avaliação recente» (corte de Timbó, 25/11): quem avaliou (ATENDIDO) há até 60 dias e escreve está na negociação, não é lead novo. */
+export const DIAS_AVALIACAO_RECENTE = 60;
+/** Avaliação que já passou e ainda está «de pé» (a recepção dá baixa dias depois): só conta por 7 dias — um lead que faltou e ninguém deu
+ *  baixa não pode calar a Sofia por 2 meses. Falta e desmarcado nunca contam. */
+export const DIAS_AVALIACAO_SEM_BAIXA = 7;
+const AVALIACAO_SEM_BAIXA: ReadonlySet<number> = new Set([SPINE_STATUS.AGENDADO, SPINE_STATUS.CONFIRMADO, SPINE_STATUS.REMARCADO]);
 
 export function calarPacienteEstado(slug: string, raw: string | undefined = process.env.CALAR_PACIENTE_EM_TRATAMENTO_SLUGS): Estado {
   return estadoDaAutomacao(slug, ID_CALAR_PACIENTE, raw);
 }
 
 export type SinalDaFranquia =
-  | { tipo: 'paciente'; idClient: number; tratamentoAtivo: boolean; sessaoFutura: boolean }
+  | {
+      tipo: 'paciente';
+      idClient: number;
+      tratamentoAtivo: boolean;
+      sessaoFutura: boolean;
+      /** avaliação/retorno ATENDIDO nos últimos `DIAS_AVALIACAO_RECENTE` dias, ou passado e ainda sem baixa nos últimos `DIAS_AVALIACAO_SEM_BAIXA`
+       *  (falta e desmarcado não contam; olha TODAS as consultas passadas, não só a última). Só a unidade que
+       *  saiu da Kommo usa (kommo-cortado.ts): lá não há o cartão em COMPARECEU/NEGOCIAÇÃO que segurava a Sofia. */
+      avaliacaoRecente?: boolean;
+    }
   /** o telefone só existe como LEAD na franquia */
   | { tipo: 'lead' }
   | { tipo: 'nao_achou' }
@@ -52,7 +68,7 @@ export type SinalDaFranquia =
 
 export type Decisao =
   | { calar: false; motivo: 'segue' | 'ja_tem_idclient' | 'fora_do_comercial' | 'franquia_sem_resposta' }
-  | { calar: true; motivo: 'numero_interno' | 'paciente_em_tratamento'; detalhe: string };
+  | { calar: true; motivo: 'numero_interno' | 'paciente_em_tratamento' | 'nao_paciente'; detalhe: string };
 
 export interface EntradaDaDecisao {
   interno: boolean;
@@ -104,7 +120,17 @@ export function sinalDaFicha(idClient: number, ficha: Pick<SpineClientDetail, 's
   const recente = Number.isFinite(ultima) && agora.getTime() - ultima <= DIAS_SEM_SESSAO * 86_400_000;
   const tratamentoAtivo = recente && ficha.treatments.some((t) => t.idStatus !== null && TRATAMENTO_ATIVO.has(t.idStatus));
   const sessaoFutura = !!agenda.proximaSessao;
-  return { tipo: 'paciente', idClient, tratamentoAtivo, sessaoFutura };
+  // TODAS as avaliações/retornos passados (não só a última): avaliou há 20 dias e faltou ao retorno há 3 continua sendo quem avaliou
+  const dia = 86_400_000;
+  const avaliacaoRecente = agenda.consultas.some((c) => {
+    const quando = c.quando ? Date.parse(c.quando) : NaN;
+    if (c.futura || !Number.isFinite(quando) || c.idStatus === null) return false;
+    const idade = agora.getTime() - quando;
+    if (idade < 0) return false;
+    if (c.idStatus === SPINE_STATUS.ATENDIDO) return idade <= DIAS_AVALIACAO_RECENTE * dia;
+    return AVALIACAO_SEM_BAIXA.has(c.idStatus) && idade <= DIAS_AVALIACAO_SEM_BAIXA * dia;
+  });
+  return { tipo: 'paciente', idClient, tratamentoAtivo, sessaoFutura, avaliacaoRecente };
 }
 
 /** Puro: o que o índice diz do telefone. Paciente vence lead; sem entrada com id utilizável não se afirma nada. */
@@ -121,16 +147,6 @@ export interface DepsDaConsulta {
   indice?: typeof consultarIndice;
   ficha?: (idClient: number) => Promise<Pick<SpineClientDetail, 'schedules' | 'treatments'> | null>;
   agora?: () => Date;
-}
-
-function comTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(`timeout de ${ms} ms`)), ms);
-    p.then(
-      (v) => { clearTimeout(t); resolve(v); },
-      (e) => { clearTimeout(t); reject(e); },
-    );
-  });
 }
 
 /**
@@ -152,8 +168,14 @@ export async function consultarFranquia(
   });
   try {
     return await comTimeout((async (): Promise<SinalDaFranquia> => {
-      const ind = entradaDoIndice((await lerIndice(unit.id, chave)).entradas);
-      if (ind.tipo !== 'paciente') return ind;
+      const resposta = await lerIndice(unit.id, chave);
+      const ind = entradaDoIndice(resposta.entradas);
+      if (ind.tipo !== 'paciente') {
+        // «não achei» / «só lead» só vale com o índice FRESCO: vazio (nunca carregado) ou vencido (> 36 h) não prova que o telefone não é de paciente.
+        // Quem chama decide o que fazer com «indisponivel» (a Sofia responde como sempre; a reabertura de PERDIDO deixa o cartão onde está).
+        if (!resposta.fresco) return { tipo: 'indisponivel', motivo: resposta.idadeHoras == null ? 'índice de telefones da franquia ainda não carregado' : `índice de telefones vencido (${resposta.idadeHoras} h)` };
+        return ind;
+      }
       const ficha = await lerFicha(ind.idClient);
       if (!ficha) return { tipo: 'indisponivel', motivo: 'ficha do paciente não veio' };
       return sinalDaFicha(ind.idClient, ficha, (deps.agora ?? (() => new Date()))());
@@ -168,6 +190,16 @@ export async function consultarFranquia(
 export function notaPacienteEmTratamento(mensagem: string): string {
   const t = mensagem.replace(/\s+/g, ' ').trim();
   return `🤫 Paciente em tratamento na franquia — a equipe responde.${t ? ` Disse: "${t.slice(0, 140)}${t.length > 140 ? '…' : ''}"` : ''}`;
+}
+
+/** Telefone marcado como NÃO-PACIENTE pela equipe (automação nao-paciente-manual): motivo e caminho de desfazer próprios. */
+export const REGRA_NOTA_NAO_PACIENTE = 'nao-paciente-telefone';
+export function notaNaoPaciente(mensagem: string): string {
+  const t = mensagem.replace(/\s+/g, ' ').trim();
+  return (
+    `🤫 Este telefone foi marcado como NÃO-PACIENTE (funcionário/currículo) num cartão desta unidade — a Sofia não responde.` +
+    `${t ? ` Disse: "${t.slice(0, 140)}${t.length > 140 ? '…' : ''}"` : ''} Se for paciente, avise a Doutor Digital para desmarcar.`
+  );
 }
 
 export function notaNumeroInterno(mensagem: string): string {

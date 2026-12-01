@@ -21,7 +21,12 @@ import { prisma } from '../lib/prisma.js';
 import { chamar, contaChatwootDoAmbiente, criarContextoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import type { SessaoChatwoot } from '../lib/funil-chatwoot.js';
 import { conversaLidaDoChatwoot, type ConversaLida } from '../lib/chatwoot-porta.js';
+import { etapasDoContexto } from '../lib/chatwoot-etapas.js';
 import { CAIXAS_REGUA } from '../lib/chatwoot-regua.js';
+import { dadosDaUnidadeDaRegua } from '../lib/chatwoot-regua-worker.js';
+import { preencherModelo, type Preenchimento } from '../lib/modelo-preenchido.js';
+import { modeloPreenchidoLigado } from '../lib/chatwoot-modelo-preenchido-ui.js';
+import { unidadesDaConta } from '../lib/chatwoot-unidades.js';
 import { diaEmBelem } from '../lib/chatwoot-hoje.js';
 import { gradeDoDia, hojeLocal } from '../agent/agenda-tools.js';
 import { travaDaAgendaDaIa } from '../lib/crm-compartilhado.js';
@@ -59,7 +64,8 @@ export function leituraComLogin(c: ContextoChatwoot, sessao: SessaoChatwoot): Po
   return {
     async conversa(id) {
       const raw = (await chamar(c, 'GET', `conversations/${id}`, { sessao })) as { inbox_id?: unknown } | null;
-      const lida = conversaLidaDoChatwoot(raw);
+      // a etapa chega em PAPEL (o copiloto conhece o nome do molde; a conta pode chamá-la de outro jeito)
+      const lida = conversaLidaDoChatwoot(raw, etapasDoContexto(c));
       if (!lida) throw Object.assign(new Error('conversa não encontrada'), { status: 404 });
       const caixa = Number(raw?.inbox_id);
       return { lida, caixa: Number.isInteger(caixa) && caixa > 0 ? caixa : null };
@@ -219,8 +225,8 @@ export function criarHandlersDoAssistente(d: DepsDosHandlers) {
   const falhaGeral = (res: Response, e: unknown, acao: string, extra: Record<string, unknown>) => {
     // nunca o conteúdo do paciente: só o erro e onde
     logger.warn({ err: String(e).slice(0, 300), acao, ...extra }, 'assistente: falhou');
-    if (statusDoErro(e) === 401) res.status(401).json({ error: 'entre no Chatwoot de novo (sessão expirada)', sessao: 'invalida' });
-    else res.status(502).json({ error: 'não consegui falar com o Chatwoot agora' });
+    if (statusDoErro(e) === 401) res.status(401).json({ error: 'entre no CRM de novo (sessão expirada)', sessao: 'invalida' });
+    else res.status(502).json({ error: 'não consegui falar com o CRM agora' });
   };
 
   return {
@@ -392,22 +398,30 @@ export function paginaAssistenteHandler(_req: Request, res: Response): void {
  *  - GET  /api/public/funil/gestao         — o menu mostra «Marketing» e «Gestor»?
  *  - GET  /api/public/assistente/respostas — quais balões da conversa são da Sofia (👍/👎 no balão, 13/11)
  *  - POST /api/public/assistente/avaliar   — o 👍/👎 do balão
+ *  - POST /api/public/assistente/modelo-preenchido — os parâmetros sugeridos do modelo do WhatsApp mandado à mão
  */
 const ROTAS_DO_BOTAO: Readonly<Record<string, readonly string[]>> = {
   '/api/public/assistente/estado': ['GET'],
   '/api/public/funil/gestao': ['GET'],
   '/api/public/assistente/respostas': ['GET'],
   '/api/public/assistente/avaliar': ['POST'],
+  '/api/public/assistente/modelo-preenchido': ['POST'],
 };
 
-export function corsDoAssistente(path: string, origem: string, urlChatwoot: string | undefined): { origin: true; credentials: false; allowedHeaders: string[]; methods: string[] } | null {
+/**
+ * `chatwoot`: a URL do Chatwoot OU a lista de origens aceitas (a principal + o subdomínio de cada clínica cadastrada: `origensDoChatwoot()`). Sem a lista, o botão
+ * e a consulta de gestão do menu param de funcionar na página do subdomínio da clínica.
+ */
+export function corsDoAssistente(path: string, origem: string, chatwoot: string | string[] | undefined): { origin: true; credentials: false; allowedHeaders: string[]; methods: string[] } | null {
   const metodos = ROTAS_DO_BOTAO[path];
-  if (!metodos || !urlChatwoot) return null;
-  try {
-    if (new URL(urlChatwoot).origin !== origem) return null;
-  } catch {
-    return null;
-  }
+  const aceitas = (Array.isArray(chatwoot) ? chatwoot : chatwoot ? [chatwoot] : []).flatMap((u) => {
+    try {
+      return [new URL(u).origin];
+    } catch {
+      return [];
+    }
+  });
+  if (!metodos || !aceitas.includes(origem)) return null;
   const comCorpo = metodos.includes('POST');
   return {
     origin: true,
@@ -466,7 +480,7 @@ export async function assistentePausaAcaoHandler(req: Request, res: Response): P
   if (!r) return;
   const eu = r.a.id;
   if (acao === 'pausar' && !eu) {
-    res.status(403).json({ error: 'não consegui saber quem é você no Chatwoot: entre de novo' });
+    res.status(403).json({ error: 'não consegui saber quem é você no CRM: entre de novo' });
     return;
   }
   try {
@@ -508,11 +522,11 @@ export async function assistenteAvaliarHandler(req: Request, res: Response): Pro
   try {
     let mensagem = idPedido;
     if (mensagem !== null) {
-      if (!(await bancoDeAvaliacoes.respostaDaSofia(mensagem, r.conversa))) {
+      if (!(await bancoDeAvaliacoes.respostaDaSofia(mensagem, r.conversa, r.slug))) {
         res.status(404).json({ error: 'esta mensagem não é uma resposta da Sofia nesta conversa' });
         return;
       }
-    } else mensagem = await bancoDeAvaliacoes.ultimaRespostaDaSofia(r.conversa);
+    } else mensagem = await bancoDeAvaliacoes.ultimaRespostaDaSofia(r.slug, r.conversa);
     const quemId = r.a.id ?? null;
     if (mensagem === null && nota === 'boa') {
       // 👍 do painel sem resposta da Sofia gravada (conversa de antes do registro): não há o que juntar, só o log
@@ -524,7 +538,7 @@ export async function assistenteAvaliarHandler(req: Request, res: Response): Pro
       ? null
       : mensagem !== null
         ? await bancoDeAvaliacoes.minhaAvaliacao(mensagem, quemId)
-        : await bancoDeAvaliacoes.minhaRuimSemMensagem(r.conversa, quemId); // 👎 do painel sem resposta gravada: junta com a aberta
+        : await bancoDeAvaliacoes.minhaRuimSemMensagem(r.slug, r.conversa, quemId); // 👎 do painel sem resposta gravada: junta com a aberta
     const muda = avaliacaoMuda(ja, nota, texto);
     if (nota === 'ruim' && muda) await r.porta.nota(r.conversa, `👎 Resposta da Sofia avaliada como ruim por ${r.a.nome}: ${texto}`);
     if (muda) await bancoDeAvaliacoes.gravarAvaliacao({ slug: r.slug, conversa: r.conversa, mensagem, nota, texto, quemId, quemNome: r.a.nome || 'atendente' }, ja);
@@ -541,9 +555,59 @@ export async function assistenteRespostasHandler(req: Request, res: Response): P
   const r = await conversaDaAtendente(req, res, req.query.conversa);
   if (!r) return;
   try {
-    res.set('Cache-Control', 'no-store').json({ respostas: await bancoDeAvaliacoes.respostasDaSofiaNaConversa(r.conversa, r.a.id ?? null) });
+    res.set('Cache-Control', 'no-store').json({ respostas: await bancoDeAvaliacoes.respostasDaSofiaNaConversa(r.slug, r.conversa, r.a.id ?? null) });
   } catch (e) {
     logger.warn({ err: String(e), conversa: r.conversa }, 'assistente: não consegui ler as respostas da Sofia');
     res.status(502).json({ error: 'não consegui ler agora' });
   }
+}
+
+/**
+ * Os parâmetros sugeridos de um MODELO do WhatsApp que a atendente vai mandar à mão (o seletor de modelos do Chatwoot). Só LÊ: nada é enviado nem gravado. Com o login da PRÓPRIA pessoa
+ * (a conversa é lida com ele: só alcança o que já vê). A unidade vem da caixa da conversa (`CAIXAS_REGUA`) ou, na conta de uma clínica sem caixa mapeada (Timbó, conta 3), da
+ * única unidade da conta; nunca do pedido. A regra dos valores está em `lib/modelo-preenchido.ts` (modelo do CRM = a mesma da régua; modelo de fora = lido pelo texto).
+ * Sem dado ou sem unidade: resposta vazia (`valores: {}`), nunca erro para a tela.
+ */
+export async function assistenteModeloPreenchidoHandler(req: Request, res: Response): Promise<void> {
+  const a = await sessaoDaAtendente(req, res);
+  if (!a) return;
+  const vazio: Preenchimento = { origem: 'nenhuma', valores: {} };
+  if (!modeloPreenchidoLigado()) {
+    res.set('Cache-Control', 'no-store').json(vazio);
+    return;
+  }
+  const corpo = (req.body ?? {}) as { conversa?: unknown; modelo?: unknown; corpo?: unknown };
+  const conversa = Number(corpo.conversa);
+  if (!Number.isInteger(conversa) || conversa <= 0 || typeof corpo.modelo !== 'string' || corpo.modelo.length > 200) {
+    res.status(400).json({ error: 'pedido inválido' });
+    return;
+  }
+  try {
+    const { lida, caixa } = await leituraComLogin(a.c, a.sessao).conversa(conversa);
+    const r = await preenchimentoDaConversa({ modelo: corpo.modelo, corpo: typeof corpo.corpo === 'string' ? corpo.corpo : undefined, lida, caixa, conta: a.c.conta?.conta, atendente: a.nome }, { unidade: (slug) => prisma.unit.findUnique({ where: { slug } }) });
+    res.set('Cache-Control', 'no-store').json(r);
+    return;
+  } catch (e) {
+    const status = (e as { status?: number })?.status;
+    if (status === 401 || status === 403 || status === 404) {
+      res.status(404).json({ error: 'não consegui abrir esta conversa' });
+      return;
+    }
+    logger.warn({ err: String(e), conversa }, 'assistente: modelo preenchido falhou');
+    res.status(502).json({ error: 'não consegui ler agora' });
+  }
+}
+
+/** A unidade da conversa (a da caixa; na conta de clínica sem caixa mapeada, a única da conta) + a regra dos valores. Separado do handler para testar sem Chatwoot nem banco. */
+export async function preenchimentoDaConversa(
+  p: { modelo: string; corpo?: string; lida: ConversaLida; caixa: number | null; conta: number | undefined; /** o nome de quem está logada: «Aqui é {{atendente}}» dos modelos da SDR */ atendente?: string | null; agora?: Date },
+  deps: { unidade: (slug: string) => Promise<(Parameters<typeof dadosDaUnidadeDaRegua>[0]) | null> },
+): Promise<Preenchimento> {
+  // a unidade é a da CAIXA; sem caixa mapeada, só vale quando a conta tem UMA unidade (com duas, qualquer escolha seria palpite)
+  const daConta = p.conta !== undefined ? unidadesDaConta(p.conta) : [];
+  const slug = (p.caixa ? CAIXAS_REGUA[p.caixa] : undefined) ?? (daConta.length === 1 ? daConta[0] : undefined);
+  const unit = slug ? await deps.unidade(slug) : null;
+  if (!slug || !unit) return { origem: 'nenhuma', valores: {} };
+  const c = { id: p.lida.id, nome: p.lida.nome, etiquetas: p.lida.etiquetas, attrs: p.lida.attrs, criadaEm: new Date(0), atendente: p.atendente?.trim() || null, ultima: null };
+  return preencherModelo({ modelo: p.modelo, corpo: p.corpo }, c, dadosDaUnidadeDaRegua(unit, slug), p.agora);
 }

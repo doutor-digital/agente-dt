@@ -10,13 +10,14 @@
  */
 import { logger } from './logger.js';
 import { chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
-import { CAIXAS_REGUA, ETIQUETA_HISTORICO } from './chatwoot-regua.js';
+import { CAIXAS_REGUA, historicoSilencia } from './chatwoot-regua.js';
+import { etapasDaCaixa, papeisDosAtributos, type MapaDeEtapas } from './chatwoot-etapas.js';
 
 export const ETIQUETA_FALTA = 'falta-etapa';
 
 /** Etapa sempre; Perdido → motivo do não agendamento; Fechou → valor fechado (> 0). */
-export function camposFaltandoAoResolver(a: Record<string, unknown> | null | undefined): string[] {
-  const at = a ?? {};
+export function camposFaltandoAoResolver(a: Record<string, unknown> | null | undefined, mapa?: MapaDeEtapas | null): string[] {
+  const at = papeisDosAtributos(mapa, a ?? {});
   const f: string[] = [];
   const etapa = String(at.etapa ?? '').trim();
   if (!etapa) f.push('etapa');
@@ -41,9 +42,10 @@ export function eventoDeResolucao(corpo: any, caixas: Readonly<Record<number, st
   // sem a lista de etiquetas no aviso não mexe: regravar a lista a partir de nada apagaria as outras etiquetas
   if (!Array.isArray(corpo?.labels)) return null;
   const etiquetas: string[] = corpo.labels.map(String);
-  if (etiquetas.includes(ETIQUETA_HISTORICO)) return null;
+  // histórico em silêncio: conversa antiga que ninguém mexeu. A da Kommo em que o paciente voltou já não é (ver `historicoSilencia`)
+  if (historicoSilencia(corpo)) return null;
   const tem = etiquetas.includes(ETIQUETA_FALTA);
-  const falta = camposFaltandoAoResolver(corpo?.custom_attributes);
+  const falta = camposFaltandoAoResolver(corpo?.custom_attributes, etapasDaCaixa(Number(corpo?.inbox_id)));
   const resolvida = String(corpo?.status ?? '') === 'resolved';
   let acao: EventoDeResolucao['acao'] = null;
   if (resolvida && falta.length && !tem) acao = 'por';
@@ -64,7 +66,7 @@ export function portasDoResolver(ctx: ContextoChatwoot): PortasDoResolver {
   };
 }
 
-/** Desliga com CHATWOOT_RESOLVER_OBRIGATORIO=0 (o mesmo interruptor da janela). Não lança. */
+/** Desliga com CHATWOOT_RESOLVER_OBRIGATORIO=0 (o mesmo interruptor da janela). Com =lembrete a etiqueta segue (é o lembrete) e a janela deixa resolver sem preencher. Não lança. */
 export async function aplicarResolucao(e: EventoDeResolucao, p: PortasDoResolver, env: NodeJS.ProcessEnv = process.env): Promise<'nada' | 'pos' | 'tirou'> {
   if (env.CHATWOOT_RESOLVER_OBRIGATORIO === '0' || !e.acao) return 'nada';
   const lista = e.acao === 'por' ? [...e.etiquetas, ETIQUETA_FALTA] : e.etiquetas.filter((x) => x !== ETIQUETA_FALTA);

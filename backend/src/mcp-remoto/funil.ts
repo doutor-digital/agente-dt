@@ -60,6 +60,8 @@ interface Etapas {
   viraramPaciente: number;
   agendaram: number;
   compareceram: number;
+  /** agendaram, nenhuma consulta atendida e pelo menos uma marcada «Não compareceu». Quem faltou e REMARCOU entra (a falta já aconteceu); quem só desmarcou ou ainda vai vir não entra; quem faltou mas depois foi atendido conta como compareceu */
+  naoCompareceram: number;
   fecharamTratamento: number;
 }
 
@@ -104,8 +106,13 @@ export function compareceu(a: AgendamentoDaFranquia): boolean {
   return /\batendid/.test(s) || (/\bcompareceu\b/.test(s) && !/\bnao compareceu\b/.test(s));
 }
 
+/** «Não compareceu» (id 40 da franquia, ou o texto). */
+export function naoCompareceu(a: AgendamentoDaFranquia): boolean {
+  return a.idStatus === 40 || /\bnao compareceu\b/.test(normalizarNome(a.status));
+}
+
 const taxa = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 1000) / 10 : null);
-const zerado = (): Etapas => ({ leads: 0, viraramPaciente: 0, agendaram: 0, compareceram: 0, fecharamTratamento: 0 });
+const zerado = (): Etapas => ({ leads: 0, viraramPaciente: 0, agendaram: 0, compareceram: 0, naoCompareceram: 0, fecharamTratamento: 0 });
 
 export function cruzarFunil(e: {
   leads: LeadDoFunil[];
@@ -214,6 +221,10 @@ export function cruzarFunil(e: {
     if (agenda.some(compareceu)) {
       total.compareceram++;
       o.compareceram++;
+    }
+    if (agenda.length && !agenda.some(compareceu) && agenda.some(naoCompareceu)) {
+      total.naoCompareceram++;
+      o.naoCompareceram++;
     }
     const trats = (idsDaPessoa.get(paciente.idClient) ?? [paciente.idClient])
       .flatMap((id) => tratamentosPorId.get(id) ?? [])

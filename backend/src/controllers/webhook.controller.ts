@@ -1,10 +1,14 @@
+import { semTravessao } from '../lib/sem-travessao.js';
 import type { Request, Response } from 'express';
 import { HumanMessage } from '@langchain/core/messages';
 import type { BaseMessage } from '@langchain/core/messages';
 import type { Conversation, Unit } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { ferramentasChamadas } from '../lib/cadastro-na-franquia.js';
-import { cadastrarLeadDoTurno, estadoCadastroTodoLead, type DecisaoDoLead, type DepsDoCadastro, type SincronizarLead } from '../lib/cadastro-todo-lead.js';
+import { cadastrarLeadDoTurno, estadoCadastroTodoLead, primeiroContatoRodaSemGrupo, type DecisaoDoLead, type DepsDoCadastro, type SincronizarLead } from '../lib/cadastro-todo-lead.js';
+import { agendarCapturaSilenciosa } from '../lib/captura-silenciosa.js';
+import { aplicarOrigemPorTexto } from '../lib/origem-texto-pronto.js';
+import { aplicarEtiquetaDeInteresse, ehFalaDoPaciente } from '../lib/etiqueta-interesse.js';
 import { deixaMarcaDeCalada, marcarCartaoCalado, type PedidoDeTurno } from '../lib/atendimento-adiado.js';
 import { logger } from '../lib/logger.js';
 import { buildAgentGraph, buildThreadId } from '../agent/graph.js';
@@ -13,7 +17,7 @@ import { rodarTurnoDoBurst } from '../lib/turno-do-burst.js';
 import { TraceRecorder, syncRecorderSequence } from '../agent/trace-recorder.js';
 import { createKommoClient, isLeadPaused, temPalavra } from '../services/kommo.service.js';
 import { leadPausadoPorJanela } from '../lib/pausa-lead.js';
-import { portaDaEquipe, travaAntesDeEnviar } from '../lib/pausa-equipe.js';
+import { MOTIVO_HANDOFF_CALADO, portaDaEquipe, travaAntesDeEnviar } from '../lib/pausa-equipe.js';
 import { segurarRespostaAtropelada } from '../lib/pausa-propria.js';
 import { devoAvisar, esquecerAviso } from '../lib/paciente-insiste.js';
 import { avisoRecente, marcarAviso } from '../lib/aviso-dedupe.js';
@@ -47,6 +51,7 @@ import { neutralizarMarcasDoSistema, resumoDaLeitura, semAReferencia } from '../
 import { descricaoComReferencia, fonteDaUrl, guardarLeitura } from '../lib/comprovante-lido.js';
 import { ehTranscricaoDeComprovante } from '../lib/pagamento-antecipado.js';
 import { tentarNotaDeVoz } from '../lib/resposta-em-voz.js';
+import { depsDaTravaDepoisDoAudio, enviarVozPreparada, prepararVozProtegida, textoFoiPulado } from '../lib/audio-protegido.js';
 import { findUnitBySlug, ensureDefaultUnit } from '../services/units.service.js';
 import { addMessage, upsertConversation } from '../services/conversations.service.js';
 import { enviarPixDoSinal } from '../lib/pix-do-sinal-envio.js';
@@ -57,14 +62,21 @@ import { enforceReplyGap } from '../lib/reply-gate.js';
 import { trackPendingReply, confirmDelivery } from '../lib/stale-reply-monitor.js';
 import { comTurnoAvulso, scheduleAgentRun, temPendentes } from '../lib/agent-coalescer.js';
 import { ehEncerramentoRepetido } from '../lib/encerramento.js';
-import { podeSerRespostaD1, tratarRespostaD1 } from '../lib/confirmacao-d1.js';
+import { janelaDaResposta, podeSerRespostaD1, tratarRespostaD1 } from '../lib/confirmacao-d1.js';
+import { faltasLigadas } from '../lib/confirmacao-manha.js';
 import { podeSerBotaoDoLembrete, tratarBotaoDoLembrete } from '../lib/resposta-ao-lembrete.js';
+import { podeSerDuvidaDoLembrete, tratarDuvidaDoLembrete } from '../lib/duvida-no-lembrete.js';
 import { listaDoKommo } from '../lib/kommo-webhook-lista.js';
 import { eventoDeConversao } from '../lib/conversao-por-etapa.js';
 import { blocoDaConversaOficial } from '../lib/conversa-oficial.js';
+import { temMidiaSemArquivo } from '../lib/conversa-oficial.js';
+import { audioDoTurnoFoiTranscrito, contarFalhaDoLite, esquecerFalhasDoLite, idsDeAudioNaoLido, liteAudioSemLeitura, midiaNaoLidaLigada } from '../agent/midia-nao-lida.js';
+import { avisarComprovanteComIaPausada, avisarComprovanteDoLiteComIaPausada, entregarAnexosDoTurno, lerAnexosDoTurno, type ComprovanteComIaPausada } from '../lib/anexos-do-turno.js';
+import type { MensagemOficial } from '../services/kommo-talks-normalizar.js';
 import { extrairBotoes } from '../lib/botoes.js';
 import { tentarBotoes } from '../lib/resposta-com-botoes.js';
-import { consultaMarcadaNoTurno, enviarCartaoDeChegada } from '../lib/cartao-de-chegada.js';
+import { agendaMexidaNoTurno, consultaMarcadaNoTurno, enviarCartaoDeChegada } from '../lib/cartao-de-chegada.js';
+import { agendarRevisaoDeSaida } from '../services/revisora-de-saida.service.js';
 import { descreverPausa, emPausa } from '../lib/pausa-unidade.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { voltarDaEsperaSeRespondeu } from '../lib/parados-worker.js';
@@ -75,11 +87,17 @@ import { scheduleLeadMemoryUpdate, carimbarContato } from '../services/lead-memo
 import { carimbarHumanoAssumiu, scheduleLeadMetrics } from '../services/lead-metrics.service.js';
 import { aplicarCarimbosDeEtapa } from '../lib/carimbo-etapa.js';
 import { contaDoKommo, grupoDaUnidade, sofiaPodeAtenderOCartao, unidadeDonaPeloCartaoId } from '../lib/crm-compartilhado.js';
+import { automacaoLigada } from '../lib/automacoes-estado.js';
 import { esquemaDaUnidade as esquemaKommoDaUnidade } from '../lib/kommo-schema.js';
 import { etapaPermitida, precisaDoFunil, type FunisDaConta } from '../lib/etapa-permitida.js';
 import { etapaCalada, notaSofiaCalada, REGRA_NOTA_CALADA, sofiaCaladaLiberada } from '../lib/sofia-calada.js';
 import { portaPacienteEmTratamento } from '../lib/paciente-em-tratamento-porta.js';
+import { portaPerdidoReabre } from '../lib/perdido-reabre.js';
 import { portaRodaNoTurno } from '../lib/paciente-em-tratamento.js';
+import { portaClienteDoEscritorio } from '../lib/cliente-do-escritorio.js';
+import { portaPilotoDeNumeros } from '../lib/ia-so-numeros-de-teste.js';
+import { origemDeRedeSocial, portaDoCanal, sofiaCaladaPeloConvite, sofiaSoWhatsappEstado } from '../lib/sofia-so-whatsapp.js';
+import { convidarParaWhatsapp } from '../lib/convite-whatsapp.js';
 import { garantirTituloPadrao } from '../lib/titulo-padrao.js';
 import { telefoneDeFamiliarNoCartao } from '../lib/telefone-de-familiar.js';
 import { SpineSyncService } from '../services/spine-sync.service.js';
@@ -108,6 +126,8 @@ const messageAddSchema = z.object({
   entity_type: z.string().optional(),
   type: z.string().optional(),
   origin: z.string().optional(),
+  /** `text`, `voice`, `picture`… (o Kommo manda; o robô «convite ao WhatsApp» só descarta o que se diz comentário) */
+  message_type: z.string().optional(),
   attachment: attachmentSchema.optional(),
   attachments: z.array(attachmentSchema).optional(),
   author: z
@@ -328,6 +348,10 @@ interface ExtractedContext {
   authorId: string | null;
   /** Id numérico da conta Kommo que mandou o webhook. */
   accountId: number | null;
+  /** De que canal veio a mensagem (`waba`, `com.amocrm.amocrmwa`, `instagram_business`, `facebook`…), como o Kommo informa; null = não veio. */
+  origem: string | null;
+  /** `message_type` da mensagem no Kommo (`text`, `voice`, `picture`…); null = não veio. */
+  tipoDaMensagem: string | null;
   isChatMessage: boolean;
 }
 
@@ -345,6 +369,8 @@ function extractContext(parsed: ParsedWebhook, leadId: number): ExtractedContext
       contactName: msg.author?.name ?? null,
       authorId: msg.author?.id ?? null,
       accountId,
+      origem: msg.origin?.trim() || null,
+      tipoDaMensagem: msg.message_type?.trim() || null,
       isChatMessage: true,
     };
   }
@@ -358,6 +384,8 @@ function extractContext(parsed: ParsedWebhook, leadId: number): ExtractedContext
     contactName: null,
     authorId: null,
     accountId,
+    origem: null,
+    tipoDaMensagem: null,
     isChatMessage: false,
   };
 }
@@ -824,6 +852,10 @@ export async function handleKommoWebhook(req: Request, res: Response): Promise<v
       // conseguirem usar o chat com botões, que exige os ids do amojo.
       meta: { chatId: ctx.chatId, talkId: ctx.talkId, contactId: ctx.contactId, authorId: ctx.authorId, accountId: ctx.accountId },
     });
+    // Etiqueta de interesse em outra unidade (chave `etiqueta-interesse`, lib/etiqueta-interesse.ts). Fica AQUI, e não no `processAgent`: só a
+    // mensagem recebida do paciente conta, nunca texto do painel ou da Ponte. Nunca lança e nunca segura a resposta; `comTurnoEmAndamento` faz o
+    // desligamento do deploy esperar (o id da mensagem já foi reservado: ninguém refaria).
+    if (ehFalaDoPaciente(incomingMsg)) void comTurnoEmAndamento(() => aplicarEtiquetaDeInteresse({ unit, leadId, texto: ctx.humanMessage }));
     // "esse é o número dele": o celular do paciente vira contato deste cartão (TELEFONE_FAMILIAR_SLUGS); nunca segura a resposta
     void telefoneDeFamiliarNoCartao(unit, { kommo: createKommoClient(unit), leadId, conversationId: conv.id, remetente: ctx.contactName }).catch((err) =>
       logger.warn({ err: String(err), traceId: trace.id, leadId, unit: unit.slug }, 'telefone-de-familiar: falha (ignorada)'),
@@ -838,7 +870,7 @@ export async function handleKommoWebhook(req: Request, res: Response): Promise<v
     // então o 200 sai ANTES dele — o mesmo padrão do caminho da IA, que responde e segue
     // processando. Foi a reentrega do "1" que fez a Sofia mandar "Não entendi…" 23 min depois
     // (Açailândia, 06/10/2026).
-    if (podeSerRespostaD1(conv, ctx.humanMessage) || podeSerBotaoDoLembrete(unit.slug, ctx.humanMessage)) {
+    if (podeSerRespostaD1(conv, ctx.humanMessage, undefined, janelaDaResposta(unit.slug), faltasLigadas(unit.slug)) || podeSerBotaoDoLembrete(unit.slug, ctx.humanMessage) || podeSerDuvidaDoLembrete(unit.slug, ctx.humanMessage)) {
       res.status(200).json({ ok: true, traceId: trace.id, unit: unit.slug });
     }
     const respostaD1 = await tratarRespostaD1({
@@ -890,7 +922,8 @@ export async function handleKommoWebhook(req: Request, res: Response): Promise<v
       if (!res.headersSent) res.status(200).json({ ok: true, traceId: trace.id, unit: unit.slug, skipped: 'lembrete_kommo' });
       return;
     }
-    if (respostaD1) {
+    // `remarcar_sofia` (chave remarcar-oferta ligada): o pedido de remarcar segue para a Sofia, que oferece 2 horários reais.
+    if (respostaD1 && respostaD1 !== 'remarcar_sofia') {
       await recorder.step({
         kind: 'COMPLETED',
         title:
@@ -908,6 +941,34 @@ export async function handleKommoWebhook(req: Request, res: Response): Promise<v
       });
       logger.info({ unit: unit.slug, leadId, traceId: trace.id, respostaD1 }, 'agente pulado (confirmação D-1)');
       if (!res.headersSent) res.status(200).json({ ok: true, traceId: trace.id, unit: unit.slug, skipped: 'confirmacao_d1' });
+      return;
+    }
+
+    // Toque em "Tenho uma dúvida" no lembrete do ROBÔ DO KOMMO: a conversa vai para a secretária na hora, calado — a Sofia não gera
+    // resposta (chave duvida-no-lembrete; em "só no papel" decide e registra, e a mensagem segue para ela). null = segue para a Sofia.
+    const duvida = await tratarDuvidaDoLembrete({
+      unit,
+      leadId,
+      texto: ctx.humanMessage,
+      conv,
+      kommo: createKommoClient(unit),
+    }).catch((err) => {
+      logger.warn({ err: String(err), unit: unit.slug, leadId }, 'dúvida no lembrete: falha ao tratar o toque (segue para a Sofia)');
+      return null;
+    });
+    if (duvida) {
+      await recorder.step({
+        kind: 'COMPLETED',
+        title: `Paciente tocou "Tenho uma dúvida" no lembrete — a Sofia não respondeu: "Pausar IA" marcado${duvida.tarefa ? ' e tarefa para a equipe' : ' (a tarefa falhou)'}, o paciente não foi avisado`,
+        payload: { mensagem: ctx.humanMessage.slice(0, 80), pausa: duvida.pausa, tarefa: duvida.tarefa },
+      });
+      await recorder.finalize({
+        status: 'SUCCESS',
+        latencyMs: Date.now() - trace.createdAt.getTime(),
+        iaDecision: '__duvida_lembrete_equipe__',
+      });
+      logger.info({ unit: unit.slug, leadId, traceId: trace.id, duvida }, 'agente pulado (dúvida no lembrete do Kommo → equipe)');
+      if (!res.headersSent) res.status(200).json({ ok: true, traceId: trace.id, unit: unit.slug, skipped: 'duvida_lembrete_kommo' });
       return;
     }
 
@@ -939,6 +1000,21 @@ export async function handleKommoWebhook(req: Request, res: Response): Promise<v
   // Pode já ter saído acima (resposta à véspera que, no fim, não era — segue para a IA).
   if (!res.headersSent) res.status(200).json({ ok: true, traceId: trace.id, unit: unit.slug });
 
+  // ROBÔ «CONVITE AO WHATSAPP» (chave `convite-whatsapp`, lib/convite-whatsapp.ts): lead que escreve no Instagram/Facebook recebe UM convite para o
+  // WhatsApp da clínica (não é a Sofia). Por mensagem, fora do coalescer e sem ninguém esperar: nunca lança. Chave desligada: nada é lido.
+  if (ctx.isChatMessage) {
+    void convidarParaWhatsapp({
+      unit,
+      leadId,
+      origem: ctx.origem,
+      tipoDaMensagem: ctx.tipoDaMensagem,
+      isChatMessage: ctx.isChatMessage,
+      chatId: ctx.chatId,
+      talkId: ctx.talkId,
+      contactId: ctx.contactId,
+    }).catch((err) => logger.warn({ err: String(err), unit: unit.slug, leadId }, 'convite-whatsapp: falha inesperada (ignorada)'));
+  }
+
   const status = scheduleAgentRun({
     unitSlug: unit.slug,
     leadId,
@@ -968,6 +1044,7 @@ export async function handleKommoWebhook(req: Request, res: Response): Promise<v
       contactId: ctx.contactId,
       authorId: ctx.authorId,
       accountId: ctx.accountId,
+      origem: ctx.origem,
       isChatMessage: ctx.isChatMessage,
       requestStart,
     })).catch((err) => {
@@ -1001,6 +1078,7 @@ function execucaoDoTurno(
         contactId: ctx.contactId,
         authorId: ctx.authorId,
         accountId: ctx.accountId,
+        origem: ctx.origem,
         isChatMessage: ctx.isChatMessage,
         requestStart,
         burstSize: traceIds.length,
@@ -1062,7 +1140,7 @@ export async function retomarTurnoPerdido(t: TurnoPerdido, unit: Unit, deps: Dep
   const conv = await deps.conversa(unit.id, String(leadId));
   // Resposta à confirmação de véspera e toque no botão do lembrete têm tratador em código no webhook (idempotente). Aqui
   // não os rodo de novo: "sim"/"1" pode ser resposta a um lembrete OU conversa solta, e quem decide é a recepção.
-  if (conv && (podeSerRespostaD1(conv, ctx.humanMessage, t.criadoEm) || podeSerBotaoDoLembrete(unit.slug, ctx.humanMessage))) {
+  if (conv && (podeSerRespostaD1(conv, ctx.humanMessage, t.criadoEm, janelaDaResposta(unit.slug), faltasLigadas(unit.slug)) || podeSerBotaoDoLembrete(unit.slug, ctx.humanMessage))) {
     return 'tarefa:pode_ser_resposta_a_lembrete';
   }
   if (conv) {
@@ -1183,6 +1261,8 @@ export async function iniciarTurnoAdiado(pedido: PedidoDeTurno): Promise<void> {
     contactName: null,
     authorId: null,
     accountId: null,
+    origem: null, // cartão que ganhou a unidade depois: sem origem, segue como WhatsApp (fora da chave sofia-so-whatsapp)
+    tipoDaMensagem: null,
     isChatMessage: true,
   };
   const status = scheduleAgentRun({
@@ -1221,6 +1301,8 @@ export interface ArgsDoTurno {
   contactId: string | null;
   authorId?: string | null;
   accountId?: number | null;
+  /** O canal DESTA mensagem (origem do Kommo). Alimenta a chave `sofia-so-whatsapp`; ausente (widget, adiado, webhook sem `origin`) = segue como WhatsApp, nunca herda a origem de mensagem anterior. */
+  origem?: string | null;
   isChatMessage: boolean;
   requestStart: number;
   burstSize?: number;
@@ -1238,11 +1320,18 @@ const TURNO_PULADO = 'pulado' as const;
  * ao cadastro. Com a IA pulada o paciente continua sendo lead, e o cadastro roda aqui com as mesmas travas (ver `cadastrarLeadDoTurno`).
  */
 export async function processAgent(args: ArgsDoTurno): Promise<void> {
+  // ⚑ Origem pelo texto pronto da 1ª mensagem (chave `origem-texto-pronto`, lib/origem-texto-pronto.ts): o WhatsApp Lite não traz o anúncio.
+  // Começa JUNTO com o turno e roda tanto quando a Sofia fala quanto quando a IA é pulada. Nunca lança e ninguém espera por ela aqui: o cadastro
+  // na franquia (`cadastrarLeadDoTurno`, nos dois caminhos) é quem espera, até 8 s, se a origem deste lead ainda estiver sendo gravada.
+  void aplicarOrigemPorTexto({ unit: args.unit, leadId: args.leadId, isChatMessage: args.isChatMessage });
   try {
     const r = await processarTurno(args);
     // Sem `await`: a decisão pode chamar a IA de triagem e a franquia, e o turno (coalescer, desligamento gracioso) não espera por isso.
     // `cadastrarQuandoIaPulada` nunca lança.
     if (r === TURNO_PULADO) void cadastrarQuandoIaPulada(args);
+    // Captura silenciosa (chave `captura-silenciosa`): no mesmo ponto, espera a conversa esfriar e preenche os campos vazios da etapa
+    // lendo o Kommo. Só agenda (um timer); não lê, não espera e não lança. Chave desligada: nem agenda.
+    if (r === TURNO_PULADO) agendarCapturaSilenciosa(args);
   } finally {
     // Exame de imagem (lib/exame-de-imagem.ts): a pausa não fica na mão do modelo — vale também para o turno pulado (fora do
     // horário, etapa calada) e para o que falhou no meio.
@@ -1268,11 +1357,13 @@ export async function cadastrarQuandoIaPulada(
   const { unit, leadId } = args;
   // Só mensagem de chat de verdade (o paciente escreveu): webhook de campo/etapa traz texto sintético e não é "entrou em contato".
   if (!args.isChatMessage || !unit.spineSyncLeads || leadId <= 0) return null;
-  // Escopo deste PR: só a conta dividida (Petrópolis × Caxias), onde o cartão nasce sem unidade e o lead vira cadastro depois. O
-  // cadastro geral com a IA pulada, para as demais unidades, é outro PR. Chave desligada: sai antes de qualquer leitura ou log.
+  // Conta dividida (Caxias): sempre. Kommo próprio: só com a chave `cadastro-ia-pulada` ligada na unidade (Petrópolis saiu da conta
+  // dividida em 12/11 e o cadastro do dia parou junto). Chave do cadastro desligada: sai antes de qualquer leitura ou log.
   if (estadoCadastroTodoLead(unit.slug) === 'desligado') return null;
   try {
-    if (!(await grupoDaUnidade(unit.id))) return null;
+    // Chave de 27/11 (cadastrar TODO lead no 1º contato): o primeiro contato é lead com a IA falando ou não — vale sem a chave do "IA pulada".
+    const ligadaSemGrupo = automacaoLigada(unit.slug, 'cadastro-ia-pulada', process.env.CADASTRO_IA_PULADA_SLUGS) || primeiroContatoRodaSemGrupo(unit.slug);
+    if (!ligadaSemGrupo && !(await grupoDaUnidade(unit.id))) return null;
     // `ferramentas: []`: a IA não rodou, então não há "agendou" — é só o caminho do lead que entrou em contato (decidirCadastroDoLead).
     const r = await cadastrarLeadDoTurno({ unit, leadId, ferramentas: [] }, sincronizar, deps);
     if (!r.decisao.criar && !r.decisao.silenciosa) {
@@ -1323,6 +1414,67 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     return TURNO_PULADO;
   }
 
+  // PILOTO POR NÚMERO (IA nova): com a chave `ia-so-numeros-de-teste` ligada, a IA só fala com os telefones de IA_NUMEROS_DE_TESTE da
+  // unidade (lista PRÓPRIA; `*` não abre — só a chave abre) — o webhook pode estar ligado sem a IA ir ao ar para todo mundo. Em "só no papel" só registra. Desligada, não lê nem o cartão.
+  // Turno aberto pela Ponte: a equipe mandou a IA falar, o piloto não vale neste turno.
+  // FICA LOGO DEPOIS DA PAUSA DA UNIDADE, antes de Whisper, visão, "paciente insistiu" e mensagem de fora do horário: quem está fora da
+  // lista não pode gerar custo nem mensagem nenhuma.
+  if (isChatMessage && !passadoPelaPonteAgora(unit.id, leadId)) {
+    const piloto = await portaPilotoDeNumeros({ unit, leadId, contactId });
+    if (piloto && !piloto.naLista) {
+      if (piloto.estado === 'seco') {
+        await recorder.step({
+          kind: 'THINKING',
+          title: '🧪 (só no papel) a IA não responderia — número fora da lista de teste',
+          payload: { leadId, semTelefone: piloto.semTelefone, reason: 'ia_so_numeros_de_teste_seco' },
+        });
+      } else {
+        await finishWidgetSilently();
+        const totalLatency = Math.round(performance.now() - requestStart);
+        await recorder.step({
+          kind: 'COMPLETED',
+          title: `IA em piloto — número fora da lista de teste, não respondeu${piloto.semTelefone ? ' (telefone não lido)' : ''}`,
+          payload: { leadId, semTelefone: piloto.semTelefone, reason: 'ia_so_numeros_de_teste' },
+          latencyMs: totalLatency,
+        });
+        await recorder.finalize({ status: 'SUCCESS', latencyMs: totalLatency, iaDecision: '__piloto_fora_da_lista__' });
+        logger.info({ traceId, leadId, unit: unit.slug, semTelefone: piloto.semTelefone }, 'agente pulado (piloto: número fora da lista de teste)');
+        return;
+      }
+    }
+  }
+
+  // CLIENTE DO ESCRITÓRIO (advocacia): quem já é cliente não é lead — a IA não responde. A MESMA regra do disparo (DISPARO_REGRA_CLIENTE),
+  // perguntada pela PESSOA (todos os cartões dos contatos). Chave `calar-cliente-do-escritorio`; em "só no papel" só registra.
+  // Desligada, não lê nem o cartão. Nunca derruba o atendimento. Turno aberto pela Ponte: a equipe mandou a IA falar, a porta não vale.
+  // Sem exigir texto: quem é cliente continua sendo cliente quando manda áudio ou imagem. Antes do Whisper e da visão (pagos).
+  // FALHA FECHADA: só segue quem a conferência prova `livre`; erro, 429, regra ausente e telefone ilegível calam (sem nota).
+  if (isChatMessage && !passadoPelaPonteAgora(unit.id, leadId)) {
+    const cliente = await portaClienteDoEscritorio({ unit, leadId, contactId, humanMessage: semAReferencia(humanMessage) });
+    if (cliente?.calar) {
+      if (cliente.estado === 'seco') {
+        await recorder.step({
+          kind: 'THINKING',
+          title: `🧪 (só no papel) a IA ficaria calada — cliente do escritório ou não provado livre (${cliente.situacao})`,
+          payload: { leadId, situacao: cliente.situacao, reason: 'calar_cliente_do_escritorio_seco' },
+        });
+        logger.info({ traceId, leadId, unit: unit.slug }, 'calar-cliente-do-escritorio (seco): calaria — segue respondendo');
+      } else {
+        await finishWidgetSilently();
+        const totalLatency = Math.round(performance.now() - requestStart);
+        await recorder.step({
+          kind: 'COMPLETED',
+          title: `IA calada — ${cliente.situacao === 'ja-cliente' ? 'quem escreveu já é cliente do escritório' : `não consegui provar que não é cliente (${cliente.situacao})`}${cliente.anotou ? ' (nota deixada no cartão)' : ''}`,
+          payload: { leadId, situacao: cliente.situacao, anotou: cliente.anotou, reason: 'calar_cliente_do_escritorio' },
+          latencyMs: totalLatency,
+        });
+        await recorder.finalize({ status: 'SUCCESS', latencyMs: totalLatency, iaDecision: '__cliente_do_escritorio__' });
+        logger.info({ traceId, leadId, unit: unit.slug, anotou: cliente.anotou }, 'agente pulado (cliente do escritório)');
+        return;
+      }
+    }
+  }
+
   // Decisão do João (18/09/2026): paciente em EM ESPERA que escreve DE VERDADE (não "ok, obrigado")
   // volta pra EM QUALIFICAÇÃO na hora — ANTES das travas de horário/etapa, porque o cartão tem de
   // andar mesmo quando a Sofia não vai responder (21h, IA fora da etapa). Esperado, pra este turno
@@ -1335,6 +1487,35 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
       title: `Burst coalescido: ${burstSize} mensagens do paciente combinadas em 1 turno`,
       payload: { burstSize, combined: humanMessage.slice(0, 400) },
     });
+  }
+
+  // A SOFIA SÓ FALA NO WHATSAPP (chave `sofia-so-whatsapp`, por unidade — Salto e Tatuí, 24/11/2026): mensagem de Instagram/Facebook/Messenger fica
+  // com a equipe. Antes de Whisper, visão e modelo (nada disso é pago à toa) e depois do mesmo bookkeeping do fora-do-horário (voltar da espera). Só
+  // mensagem de chat, e o turno aberto pela Ponte passa (a equipe mandou a Sofia falar). Origem ausente/desconhecida e WhatsApp seguem como hoje.
+  // Sem nota, sem tarefa: quem atende já está olhando o canal. Em "só no papel" registra que calaria e responde.
+  if (isChatMessage && !passadoPelaPonteAgora(unit.id, leadId)) {
+    const porta = await portaDoCanal(
+      {
+        slug: unit.slug,
+        leadId,
+        origem: args.origem,
+        // a chave própria OU o robô «convite ao WhatsApp» ter CONVIDADO ESTE lead (marca de «recebeu», depois de esperar o robô que decide agora): só neste lead a Sofia
+        // não fala. Robô que falhou, não quis convidar ou está em seco = a Sofia responde.
+        estado: origemDeRedeSocial(args.origem) && (await sofiaCaladaPeloConvite(unit, leadId)) ? 'ligado' : sofiaSoWhatsappEstado(unit.slug),
+        latenciaMs: () => Math.round(performance.now() - requestStart),
+      },
+      {
+        step: (st) => recorder.step(st),
+        finalizar: async (iaDecision, latencyMs) => {
+          await finishWidgetSilently();
+          await recorder.finalize({ status: 'SUCCESS', latencyMs, iaDecision });
+        },
+      },
+    );
+    if (porta === 'calou') {
+      logger.info({ traceId, leadId, unit: unit.slug, origem: args.origem }, 'agente pulado (canal sem a Sofia: Instagram/Facebook)');
+      return TURNO_PULADO;
+    }
   }
 
   // TODOS os áudios da rajada, não só o primeiro: em 7 dias 52 áudios ficaram sem
@@ -1391,6 +1572,9 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
   // repetido em seguida (Bebedouro, 22/10/2026: cinco PDFs em um minuto).
   const anexos = (args.imageUrls?.length ? args.imageUrls : imageUrl ? [imageUrl] : []).slice(0, 3);
   let algumAnexoLido = false;
+  // Unidade com taxa de reserva: comprovante que chegou neste turno (para avisar a equipe se a IA estiver pausada e ninguém o vir)
+  const comprovantesDoTurno: ComprovanteComIaPausada[] = [];
+  let anexosLidosPeloWebhook = 0;
   // Chave `exame-de-imagem-pausa-alerta` (Timbó, 11/11/2026): as leituras de exame de imagem deste turno.
   const comExame = exameDeImagemLigado(unit);
   const exames: string[] = [];
@@ -1419,6 +1603,7 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
             modelo: d.comprovante?.modelo ?? null,
           });
           naConversa = descricaoComReferencia(desc, g.id, g.criadoEm);
+          comprovantesDoTurno.push({ id: g.id, resumo: d.comprovante?.dados ? resumoDaLeitura(d.comprovante.dados) : 'a leitura em campos falhou' });
         } catch (err) {
           logger.error({ err: String(err), leadId, unit: unit.slug }, 'comprovante: não consegui guardar a leitura — este comprovante vai para a equipe');
         }
@@ -1437,6 +1622,7 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
         ? `${humanMessage}\n\n[${d.tipo} do cliente]: ${naConversa}`
         : `[${d.tipo} do cliente]: ${naConversa}`;
       algumAnexoLido = true;
+      anexosLidosPeloWebhook++;
       await recorder.step({
         kind: 'THINKING',
         title: `${d.tipo === 'arquivo' ? 'Arquivo' : 'Imagem'} ${anexos.length > 1 ? `${i + 1}/${anexos.length} ` : ''}lido (${d.durationMs}ms): "${desc.slice(0, 80)}"`,
@@ -1550,6 +1736,14 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
       }
     }
 
+    // Comprovante da taxa que chega com a IA pausada: a nota acima é de 1 por dia e só cita o texto; a equipe precisa de uma TAREFA, senão o
+    // pagamento fica parado até alguém abrir a conversa (Boa Vista, 23/11/2026: o comprovante certo chegou 3 min depois da pausa e ninguém soube).
+    if (unit.spineBookingRequiresPayment) {
+      for (const c of comprovantesDoTurno) await avisarComprovanteComIaPausada(unit, leadId, recorder, c);
+      // WhatsApp Lite: a foto chega só como aviso de mídia — o webhook não a trouxe, está na rota oficial
+      if (comprovantesDoTurno.length === 0 && isChatMessage && temMidiaSemArquivo(humanMessage)) await avisarComprovanteDoLiteComIaPausada(unit, leadId, recorder, humanMessage);
+    }
+
     const totalLatency = Math.round(performance.now() - requestStart);
     await recorder.step({
       kind: 'COMPLETED',
@@ -1573,7 +1767,7 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     if (allowedStatusIds.length > 0 || pausedStages.size > 0 || caladaAtiva) {
       const kommo = createKommoClient(unit);
       const lead = await kommo.getLead(leadId);
-      const sid = lead.status_id;
+      let sid = lead.status_id;
       const pid = lead.pipeline_id;
 
       // GANHO / ALTA / TRATAMENTO CANCELADO, pelo NOME da etapa (142/143 se repetem nos dois funis):
@@ -1626,7 +1820,45 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
           logger.warn({ err: String(err), traceId, leadId, unit: unit.slug }, 'allowlist: não li os funis da conta (142/143 seguem pelo id)');
         }
       }
-      if (allowedStatusIds.length > 0 && !etapaPermitida(allowedStatusIds, sid, pid, funis)) {
+      let foraDaAllowlist = allowedStatusIds.length > 0 && !etapaPermitida(allowedStatusIds, sid, pid, funis);
+      // O paciente respondeu num cartão em PERDIDO (chave `perdido-responde-reabre`, lib/perdido-reabre.ts): o cartão volta para
+      // EM QUALIFICAÇÃO e o turno SEGUE, a Sofia responde a esta mesma mensagem. Desligada: não lê nem escreve nada. Em "só no papel" decide
+      // e registra, o turno é pulado como sempre. Nunca lança.
+      if (foraDaAllowlist) {
+        const reabertura = await portaPerdidoReabre({
+          unit,
+          leadId,
+          lead,
+          humanMessage: semAReferencia(humanMessage),
+          contactId,
+          isChatMessage,
+          retomada: !!args.retomada,
+          allowedStatusIds,
+          funis,
+          pausedStages,
+          kommo,
+        });
+        if (reabertura) {
+          const destino = reabertura.para?.nome ?? 'EM QUALIFICAÇÃO';
+          await recorder.step({
+            kind: reabertura.reabriu ? 'KOMMO_ACTION' : 'THINKING',
+            title: reabertura.reabriu
+              ? `↩ Cartão reaberto: o paciente respondeu em PERDIDO — movido para ${destino}, a Sofia segue`
+              : reabertura.decisao === 'reabrir'
+                ? reabertura.motivo === 'falha_ao_mover'
+                  ? `⚠️ Respondeu em PERDIDO e o cartão devia reabrir, mas o Kommo recusou mover para ${destino} (${reabertura.detalhe ?? 'sem detalhe'})`
+                  : `🧪 (só no papel) o cartão reabriria: o paciente respondeu em PERDIDO → ${destino}`
+                : `PERDIDO: o paciente respondeu, mas o cartão não reabre — ${reabertura.motivo}${reabertura.detalhe ? ` (${reabertura.detalhe})` : ''}`,
+            payload: { leadId, reason: reabertura.reabriu ? 'perdido_reaberto' : 'perdido_nao_reaberto', estado: reabertura.estado, decisao: reabertura.decisao, motivo: reabertura.motivo, detalhe: reabertura.detalhe ?? null, para: reabertura.para ?? null },
+          });
+          if (reabertura.reabriu && reabertura.para) {
+            sid = reabertura.para.statusId;
+            lead.status_id = reabertura.para.statusId; // o cartão lido antes do movimento não pode seguir dizendo PERDIDO
+            foraDaAllowlist = false;
+          }
+        }
+      }
+      if (foraDaAllowlist) {
         await finishWidgetSilently();
         const totalLatency = Math.round(performance.now() - requestStart);
         await recorder.step({
@@ -1693,7 +1925,7 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     const calar = await portaPacienteEmTratamento({ unit, leadId, contactId, humanMessage: semAReferencia(humanMessage) });
     if (calar?.decisao.calar) {
       const d = calar.decisao;
-      const rotulo = d.motivo === 'numero_interno' ? 'número interno' : 'paciente em tratamento na franquia';
+      const rotulo = d.motivo === 'numero_interno' ? 'número interno' : d.motivo === 'nao_paciente' ? 'não-paciente marcado pela equipe' : 'paciente em tratamento na franquia';
       if (calar.estado === 'seco') {
         await recorder.step({
           kind: 'THINKING',
@@ -1780,13 +2012,68 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     // A conversa como o WhatsApp a vê (rota oficial): resposta da equipe e mensagem
     // do paciente que o webhook não trouxe. Só entra quando existe algo novo desde
     // a última fala da Sofia, e uma falha aqui nunca segura o atendimento.
+    const conversaLida: { msgs: MensagemOficial[] | null; transcritos?: Set<string>; falhaEstrutural?: boolean } = { msgs: porta.msgs };
     const blocoOficial = isChatMessage
-      ? await blocoDaConversaOficial({ unit, leadId, humanMessage, recorder, msgs: porta.msgs, nenhumAudioNoWebhook: audios.length === 0 }).catch((err) => {
+      ? await blocoDaConversaOficial({
+          unit,
+          leadId,
+          humanMessage,
+          recorder,
+          msgs: porta.msgs,
+          nenhumAudioNoWebhook: audios.length === 0,
+          // Boa Vista (taxa de reserva): o aviso de mídia do Lite pode ser a FOTO do comprovante, não só áudio
+          esperarImagem: Boolean(unit.spineBookingRequiresPayment),
+          midiaJaLidaNoWebhook: anexosLidosPeloWebhook,
+          saida: conversaLida,
+        }).catch((err) => {
           logger.warn({ err: String(err), leadId, unit: unit.slug }, 'conversa oficial: falha ao ler (segue sem)');
           return '';
         })
       : '';
-    const entradaDoModelo = blocoOficial ? `${blocoOficial}\n\n${mensagemParaIa}` : mensagemParaIa;
+    // Unidade com taxa de reserva: a foto/PDF que o Lite deixou só na rota oficial (o webhook trouxe apenas o aviso de mídia) é lida pelo
+    // servidor e guardada no banco, como no salesbot — sem isto o comprovante do Lite nunca chegava à trava (lib/anexos-do-turno.ts).
+    // Turno sem aviso de mídia: só ENTREGA o comprovante que ficou lido e sem entregar (lido com a IA pausada) — a Sofia o vê quando volta.
+    const anexosDaRotaOficial = isChatMessage
+      ? await lerAnexosDoTurno(unit, leadId, conversaLida.msgs, recorder, temMidiaSemArquivo(humanMessage) ? {} : { soEntregar: true })
+      : { texto: '', paraEntregar: [] as string[], msgs: conversaLida.msgs };
+    // WhatsApp Lite: o aviso de ÁUDIO chegou, o arquivo não carregou a tempo (ou não deu para transcrever) e nada o leu. Sem isto o modelo só
+    // vê «Você recebeu uma mensagem de mídia (ID…)» e responde como se nada tivesse chegado; com o MESMO recado do áudio que falha aqui
+    // (e a frase fixa do grafo, agent/midia-nao-lida.ts) o paciente recebe o pedido para escrever, e o 2º áudio seguido sem ouvir segue
+    // para a equipe. O áudio que carregar depois entra no turno seguinte, já transcrito (conversa-oficial.ts).
+    // A MESMA regra do áudio que falha no webhook (acima): falha NOSSA (saldo/chave), unidade que não ouve áudio ou a 2ª falha seguida vão
+    // para a EQUIPE (instrução de passar, tarefa para ouvir) e nunca pedem para o paciente escrever; só a 1ª falha passageira pede.
+    let marcaDeAudioLite = '';
+    if (
+      midiaNaoLidaLigada(unit.slug) &&
+      liteAudioSemLeitura({
+        humanMessage,
+        transcritos: conversaLida.transcritos ?? new Set<string>(),
+        leituraNoWebhook: audios.length > 0,
+        msgs: conversaLida.msgs,
+      })
+    ) {
+      // cada áudio não lido conta UMA vez, pelo id (o mesmo áudio em 2 turnos seguidos não é a "2ª falha")
+      const falhasSeguidas = contarFalhaDoLite(chaveDoAudio, idsDeAudioNaoLido(conversaLida.msgs, conversaLida.transcritos ?? new Set<string>()), registrarFalhaDeAudio);
+      const estrutural = conversaLida.falhaEstrutural === true;
+      const paraEquipe = deveIrParaEquipe({ flagDaUnidade: unit.audioHandoffEnabled, estrutural, falhasSeguidas });
+      const motivo = unit.audioHandoffEnabled ? 'a unidade não ouve áudio' : estrutural ? 'falha nossa (saldo/chave)' : `${falhasSeguidas}ª falha seguida (WhatsApp Lite)`;
+      marcaDeAudioLite = `${AUDIO_NAO_OUVIDO}\n\n${instrucaoAudioNaoTranscrito(paraEquipe)}`;
+      if (paraEquipe) void avisarEquipeDoAudio(unit, leadId, motivo);
+      await recorder.step({
+        kind: 'THINKING',
+        title: paraEquipe ? `Áudio do Lite não ouvido → equipe (${motivo})` : 'Áudio do Lite não ouvido → pedir pra escrever',
+        payload: { estrutural, falhasSeguidas, paraEquipe },
+      });
+    } else if (
+      // dentro da chave: com ela desligada nada muda na contagem do webhook. Zera só quando o áudio DESTE turno (e não um antigo) foi transcrito.
+      midiaNaoLidaLigada(unit.slug) &&
+      audios.length === 0 &&
+      audioDoTurnoFoiTranscrito(conversaLida.msgs, conversaLida.transcritos ?? new Set<string>())
+    ) {
+      limparFalhasDeAudio(chaveDoAudio);
+      esquecerFalhasDoLite(chaveDoAudio);
+    }
+    const entradaDoModelo = [blocoOficial, anexosDaRotaOficial.texto, mensagemParaIa, marcaDeAudioLite].filter(Boolean).join('\n\n');
 
     const result = await comTurnoEmAndamento(() => graph.invoke(
       {
@@ -1800,9 +2087,14 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
       },
     ));
 
+    // O turno deu certo: os comprovantes lidos da rota oficial já estão na conversa e não precisam ser entregues de novo.
+    await entregarAnexosDoTurno(anexosDaRotaOficial.paraEntregar, leadId);
+
     // A linha [[botoes: A | B]] sai do texto e vira botões na entrega (ou nada, se o
     // canal não permitir). Daqui em diante `reply` é o texto limpo que o paciente vê.
-    const replyBruto = (result.decision ?? '').toString().trim();
+    // Sem travessão NA ORIGEM (#397): trava, envio, botões, widget e a conferência de entrega usam o MESMO texto —
+    // senão a fala da Sofia não bate com o que chegou ao paciente e é lida como fala da equipe.
+    const replyBruto = semTravessao((result.decision ?? '').toString().trim());
     const { texto: reply, botoes } = extrairBotoes(replyBruto);
 
     const respostaSemPalavra = reply.length > 0 && !temPalavra(reply);
@@ -1837,6 +2129,11 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     }
 
     const podeEnviar = !respostaSemPalavra && !vazamento;
+
+    // Unidade de áudio protegido: gera a voz AQUI, antes de ver se chegou mensagem nova e de conferir a pausa, para as duas conferências
+    // valerem depois da espera. Resposta com botões vai em texto. Nas outras unidades devolve `null` sem fazer nada.
+    const tentativaDeVoz = { unit, leadId, reply, audioUrl, chatId, talkId, contactId, authorId, accountId, modoWidget: !!deliver, recorder };
+    const vozPreparada = isChatMessage && reply && podeEnviar && !botoes.length ? await prepararVozProtegida(tentativaDeVoz) : null;
 
     // O paciente mandou outra mensagem enquanto esta resposta nascia (14% das
     // chamadas em 24/09/2026; 1.824 respostas/semana saíam assim). Entregar mesmo
@@ -1874,29 +2171,58 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     //
     // Consome a marca uma vez só: serve à nota da trava e ao cartão de chegada lá embaixo
     const marcouConsultaNoTurno = vaiEnviar && consultaMarcadaNoTurno(traceId);
-    const travaDoEnvio = vaiEnviar
-      ? await travaAntesDeEnviar({
-          unit,
-          leadId,
-          inicioDoTurno,
-          resposta: reply,
-          marcouConsulta: marcouConsultaNoTurno,
-          recorder,
-        }).catch((err) => {
-          logger.warn({ err: String(err), leadId, unit: unit.slug }, 'trava antes de enviar falhou (segue enviando)');
-          return null;
-        })
-      : null;
+    const conferirTrava = (deps?: Parameters<typeof travaAntesDeEnviar>[1]) =>
+      travaAntesDeEnviar({
+        unit,
+        leadId,
+        inicioDoTurno,
+        resposta: reply,
+        marcouConsulta: marcouConsultaNoTurno,
+        mexeuNaAgenda: agendaMexidaNoTurno(traceId),
+        recorder,
+      }, deps).catch((err) => {
+        logger.warn({ err: String(err), leadId, unit: unit.slug }, 'trava antes de enviar falhou (segue enviando)');
+        return null;
+      });
+    let travaDoEnvio = vaiEnviar ? await conferirTrava() : null;
     if (travaDoEnvio) await finishWidgetSilently();
 
-    if (vaiEnviar && !travaDoEnvio) {
+    if (vaiEnviar && !travaDoEnvio) envio: {
       const conv = await upsertConversation({
         unitId: unit.id,
         leadId: String(leadId),
         channel: 'kommo_chat',
       });
 
+      const avisarEquipe = async (motivo: string): Promise<void> => {
+        if (
+          !devoAvisar(`entrega:${unit.id}:${leadId}`) ||
+          // janela curta (2 h): uma 2ª falha independente no mesmo dia precisa avisar de novo
+          (await avisoRecente(unit.id, leadId, 'entrega_falhou', 2 * 60 * 60 * 1000))
+        ) {
+          return;
+        }
+        try {
+          const criada = await createKommoClient(unit).createTask({
+            leadId,
+            text:
+              `ALERTA · ${unit.slug} · A resposta da IA NÃO chegou ao paciente ` +
+              `(${motivo}). Responder por aqui e avisar o suporte. ` +
+              `Texto que ficou preso: "${reply.trim().slice(0, 110)}"`,
+            completeAt: Math.floor(Date.now() / 1000) + 30 * 60,
+          });
+          if (criada) await marcarAviso(unit.id, leadId, 'entrega_falhou');
+          logger.warn({ leadId, unit: unit.slug, criada: !!criada }, 'entrega falhou — equipe avisada');
+        } catch (err) {
+          logger.warn(
+            { err: String(err), leadId, unit: unit.slug },
+            'entrega falhou e o aviso à equipe também — segue',
+          );
+        }
+      };
+
       const sendStart = performance.now();
+      let saiu = false;
       try {
         let sendResult: { via: string; detail?: unknown };
         // Pergunta fechada → botões pelo chat. Espelho de áudio → nota de voz.
@@ -1905,12 +2231,17 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
           unit, leadId, reply, botoes, chatId, talkId, contactId, authorId, accountId,
           modoWidget: !!deliver, recorder,
         });
+        const envioDaVozEm = Date.now();
         const voz = comBotoes
           ? null
-          : await tentarNotaDeVoz({
-              unit, leadId, reply, audioUrl, chatId, talkId, contactId, authorId, accountId,
-              modoWidget: !!deliver, recorder,
-            });
+          : vozPreparada
+            ? await enviarVozPreparada(tentativaDeVoz, vozPreparada)
+            : await tentarNotaDeVoz(tentativaDeVoz);
+        // O áudio não saiu ou não foi confirmado, e isso demora: confere a pausa de novo antes do texto.
+        if (vozPreparada && !voz) {
+          travaDoEnvio = await conferirTrava(depsDaTravaDepoisDoAudio(envioDaVozEm, reply));
+          if (travaDoEnvio) break envio;
+        }
         if (comBotoes) {
           sendResult = comBotoes;
         } else if (voz) {
@@ -1929,15 +2260,20 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
             recorder,
           });
         }
+        saiu = true;
         // `lead_note` não é entrega: a resposta virou nota interna no cartão e o
         // paciente não recebeu nada. Chamar isso de "entregue ao paciente"
         // escondeu 963 mensagens perdidas em 14 dias — a conversa seguia e
         // ninguém, nem a equipe nem a IA, desconfiava.
-        const naoChegou = sendResult.via === 'lead_note';
+        // Depois de um áudio sem confirmação, texto pulado por repetição também não é entrega.
+        const pulado = !!vozPreparada && !voz && textoFoiPulado(sendResult);
+        const naoChegou = sendResult.via === 'lead_note' || pulado;
         await recorder.step({
           kind: naoChegou ? 'ERROR' : 'KOMMO_ACTION',
           title: naoChegou
-            ? '🔇 Resposta NÃO chegou ao paciente — virou nota interna no cartão'
+            ? pulado
+              ? '🔇 Resposta sem entrega confirmada — o áudio não foi confirmado e o texto foi pulado por ser repetido'
+              : '🔇 Resposta NÃO chegou ao paciente — virou nota interna no cartão'
             : `Resposta entregue ao paciente via ${sendResult.via}`,
           payload: { reply, via: sendResult.via, detail: sendResult.detail },
           latencyMs: Math.round(performance.now() - sendStart),
@@ -1946,31 +2282,8 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
           // Pro próximo turno ela saber que o paciente não leu nada disso.
           marcarNaoEntregue(unit.id, leadId, reply);
         }
-        if (
-          naoChegou &&
-          devoAvisar(`entrega:${unit.id}:${leadId}`) &&
-          // janela curta (2 h): uma 2ª falha independente no mesmo dia precisa avisar de novo
-          !(await avisoRecente(unit.id, leadId, 'entrega_falhou', 2 * 60 * 60 * 1000))
-        ) {
-          try {
-            const criada = await createKommoClient(unit).createTask({
-              leadId,
-              text:
-                `ALERTA · ${unit.slug} · A resposta da IA NÃO chegou ao paciente ` +
-                '(virou nota interna). Responder por aqui e avisar o suporte. ' +
-                `Texto que ficou preso: "${reply.trim().slice(0, 110)}"`,
-              completeAt: Math.floor(Date.now() / 1000) + 30 * 60,
-            });
-            if (criada) await marcarAviso(unit.id, leadId, 'entrega_falhou');
-            logger.warn({ leadId, unit: unit.slug, criada: !!criada }, 'entrega falhou — equipe avisada');
-          } catch (err) {
-            logger.warn(
-              { err: String(err), leadId, unit: unit.slug },
-              'entrega falhou e o aviso à equipe também — segue',
-            );
-          }
-        }
-        if (sendResult.via === 'salesbot') {
+        if (naoChegou) await avisarEquipe(pulado ? 'o áudio não foi confirmado e o texto foi pulado por ser repetido' : 'virou nota interna');
+        if (sendResult.via === 'salesbot' && !pulado) {
           trackPendingReply({
             unitId: unit.id,
             unitSlug: unit.slug,
@@ -1986,6 +2299,18 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
           content: reply,
           meta: { via: sendResult.via, ...(botoes.length ? { botoes } : {}) },
         });
+        // Revisora de saída (modo seco): confere a resposta que o paciente JÁ recebeu. Sem await e sem retorno — não segura nada, não troca
+        // nada, e qualquer falha morre lá dentro (services/revisora-de-saida.service.ts). Só o que chegou de verdade (nada de nota interna).
+        if (!naoChegou) {
+          agendarRevisaoDeSaida({
+            unit,
+            leadId,
+            traceId,
+            conversationId: conv.id,
+            textoEnviado: reply,
+            mensagensDoGrafo: (result as { messages?: unknown[] }).messages ?? [],
+          });
+        }
         // Sinal da Sofia 2.0: o Pix copia-e-cola sai numa mensagem só com o código, depois da explicação (lib/pix-do-sinal-envio.ts).
         if (!naoChegou) {
           await enviarPixDoSinal({
@@ -2014,6 +2339,13 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
           latencyMs: Math.round(performance.now() - sendStart),
         });
         logger.error({ err: sendErr, traceId, leadId }, 'falha enviando resposta ao Kommo');
+        // Áudio sem confirmação e o texto também falhou: a IA precisa saber, e alguém da equipe precisa responder.
+        if (vozPreparada && !saiu) {
+          marcarNaoEntregue(unit.id, leadId, reply);
+          await avisarEquipe('o áudio não foi confirmado e o texto falhou').catch((err) =>
+            logger.warn({ err: String(err), leadId, unit: unit.slug }, 'entrega falhou e o aviso à equipe também — segue'),
+          );
+        }
       }
     } else if (isChatMessage && deliver && !delivered) {
       await finishWidgetSilently();
@@ -2021,7 +2353,9 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
 
     const intents = unit.pipelineIntents as Record<string, number> | null;
     const handoffStage = intents?.handoff_scheduling;
-    if (handoffStage && leadId > 0 && !travaDoEnvio && detectedSchedulingIntent(result.messages ?? [])) {
+    // Handoff calado (chave da unidade): o aviso não saiu de propósito, mas a etapa do handoff move igual.
+    const avisoCalado = travaDoEnvio === MOTIVO_HANDOFF_CALADO;
+    if (handoffStage && leadId > 0 && (!travaDoEnvio || avisoCalado) && detectedSchedulingIntent(result.messages ?? [])) {
       try {
         const kommo = createKommoClient(unit);
         // 16/10: a Sofia não tira o cartão do funil TRATAMENTO — nem pelo handoff automático (chave casamento-jornada)

@@ -8,7 +8,7 @@ import type { Unit } from '@prisma/client';
 import { unidadeComSinal, intencaoDoDegrauParaAUnidade } from './pagamento-da-unidade.js';
 import { fraseDePrecoComSinal, renderFatosDaUnidade, renderRulesGlobal, sinalDaUnidade } from './prompt-composer.js';
 import { orientacaoDePagamento, porQueNaoReservar, buildAgendarConsulta, buildAgendaTools } from './agenda-tools.js';
-import { aplicarGuardrail } from './guardrail.js';
+import { aplicarGuardrail, sinalDeclaradoNaFicha } from './guardrail.js';
 import { corrigirValorAntecipado } from './valor-antecipado.js';
 import { decidirPagamentoAntecipado } from './carimbos-do-agendamento.js';
 import { regraDePagamento } from './follow-up.js';
@@ -176,6 +176,65 @@ test('guardrail: "sinal antecipado de R$ 50" NÃO vira R$ 250 com a flag; sem a 
   assert.deepEqual(corrigirValorAntecipado('R$ 50 antecipado', { antecipado: 250 }).corrigiu, [50]);
 });
 
+// ── flag vazia, mas a FICHA vende o sinal (Sofia 2.0 em produção, 18/11/2026) ─────────────────────────────────────────────────
+
+/** A ficha real das unidades da Sofia 2.0 (Araguaína, Imperatriz, Marabá, Balsas…): sinal no texto, `sinalPixCentavos` vazio. */
+const FONTES_SOFIA_2 = `${FONTES} A consulta é R$ 350, ou R$ 250 com sinal de R$ 50. Com sinal para garantir a vaga: R$ 250 (R$ 50 de sinal agora + R$ 200 no dia).`;
+const fichaComSinal = (over: Record<string, unknown> = {}) => unidade({ sourceProdutos: FONTES_SOFIA_2, ...over });
+
+test('sinalDeclaradoNaFicha: só o valor exato que a ficha declara, menor que o antecipado; dois sinais diferentes = nenhum', () => {
+  assert.deepEqual(sinalDeclaradoNaFicha({ sourceProdutos: FONTES_SOFIA_2 }, 250), { sinal: 50, restoNoDia: 200 });
+  // Petrópolis/Caxias escrevem com centavos e "antecipados (sinal"
+  assert.deepEqual(
+    sinalDeclaradoNaFicha({ systemPrompt: 'em duas partes — R$ 50,00 antecipados (sinal, por Pix) e R$ 150,00 no dia' }, 200),
+    { sinal: 50, restoNoDia: 150 },
+  );
+  assert.equal(sinalDeclaradoNaFicha({ sourceProdutos: FONTES }, 250), null); // ficha sem sinal
+  assert.equal(sinalDeclaradoNaFicha({ sourceProdutos: 'Se relatar QUALQUER sinal: perda de força' }, 250), null); // "sinal" clínico
+  assert.equal(sinalDeclaradoNaFicha({ sourceProdutos: 'sinal de R$ 50 … ou sinal de R$ 100' }, 250), null); // ambíguo
+  assert.equal(sinalDeclaradoNaFicha({ sourceProdutos: 'sinal de R$ 300' }, 250), null); // não é menor que o antecipado
+  assert.equal(sinalDeclaradoNaFicha({ sourceProdutos: FONTES_SOFIA_2 }, null), null); // sem antecipado legível
+});
+
+test('guardrail, flag VAZIA e ficha com sinal: "sinal de R$ 50 antecipado" passa inteiro (as frases que foram ao paciente com R$ 250)', () => {
+  const u = fichaComSinal();
+  for (const frase of [
+    'A consulta com o nosso especialista é R$ 350 no dia, ou R$ 250 garantindo com sinal de R$ 50 antecipado (R$ 50 agora + R$ 200 no dia) 😊',
+    'A consulta com o nosso especialista é R$ 350 no dia, ou R$ 250 garantindo com sinal de R$ 50 antecipado no Pix 😊',
+    'A consulta com o nosso especialista é R$ 350, pago no dia, ou R$ 250 garantindo com sinal de R$ 50 antecipado no Pix (R$ 200 no dia).',
+    'Para garantir o horário é só o sinal de R$ 50 antecipado pelo Pix.',
+    'Fica R$ 250 com R$ 50 de sinal antecipado no Pix e R$ 200 no dia.',
+    'O sinal é de R$ 50 antecipado pelo Pix, e o restante, R$ 200, no dia.',
+  ]) {
+    const r = aplicarGuardrail(frase, u);
+    assert.equal(r.text, frase, frase);
+    assert.ok(!r.triggered.some((t) => t.startsWith('antecipado_corrigido')), `${frase} → ${r.triggered.join(',')}`);
+  }
+});
+
+test('guardrail, flag VAZIA e ficha com sinal: valor que NÃO é o sinal declarado continua corrigido no slot do antecipado', () => {
+  const u = fichaComSinal();
+  for (const v of [350, 200, 100]) {
+    const frase = `Para garantir o horário é só o sinal de R$ ${v} antecipado pelo Pix.`;
+    const r = aplicarGuardrail(frase, u);
+    assert.equal(r.rewritten, true, frase);
+    assert.doesNotMatch(r.text, new RegExp(`sinal de R\\$ ${v} antecipado`), frase);
+  }
+});
+
+test('guardrail, ficha SEM sinal (Serra, antecipado R$ 280): "sinal de R$ 250 antecipado" continua virando R$ 280', () => {
+  const serra = unidade({ sourceProdutos: 'Consulta: R$ 350 no dia, ou R$ 280 com pagamento antecipado.' });
+  const r = aplicarGuardrail('Ou você garante com um sinal de R$ 250 antecipado no Pix.', serra);
+  assert.match(r.text, /sinal de R\$ 280 antecipado/);
+  assert.doesNotMatch(r.text, /R\$ 250/);
+});
+
+test('guardrail com a flag: "sinal de R$ 200 antecipado" agora é corrigido (o resto se paga no dia, não é antecipado)', () => {
+  const r = aplicarGuardrail('Para garantir o horário é só o sinal de R$ 200 antecipado pelo Pix.', comSinal());
+  assert.equal(r.rewritten, true);
+  assert.doesNotMatch(r.text, /sinal de R\$ 200 antecipado/);
+});
+
 test('guardrail: R$ 50/200 valem como EXATOS — sem a tolerância de parcela do catálogo (R$ 100 e R$ 67 de "metade/terço de R$ 200" continuam inventados)', () => {
   for (const [texto, certo] of [
     ['A consulta sai por R$ 100 na clínica, pode ser?', /R\$ 100/],
@@ -283,4 +342,43 @@ test('textoDoSinal: link novo, link repetido, já pago e falha — nunca chave P
   assert.match(falha, /NÃO invente link nem chave Pix/);
   assert.match(textoDoSinal({ tipo: 'falhou', motivo: 'asaas', detalhe: 'x' }, s, false), /O aviso à equipe NÃO saiu: NÃO prometa/);
   for (const t of [novo, falha]) assert.doesNotMatch(t, /12\.345/);
+});
+
+// ── o texto que a Sofia recebe quando o sinal sai por link da InfinitePay ─────────────────────────────────────────────────────────
+
+test('textoDoSinal: link da InfinitePay manda o link, na frase «por este link», sem chave Pix e sem dar o pagamento como confirmado; o do Asaas segue igual', () => {
+  const s = sinalDaUnidade(comSinal())!;
+  const url = 'https://checkout.infinitepay.io/dhacailandia?lenc=abc';
+  const ip = textoDoSinal({ tipo: 'link', url, novo: true, valor: 50, venceEm: '2026-11-29', via: 'infinitepay' }, s, false);
+  assert.ok(ip.includes(url));
+  assert.match(ip, /Para garantir a vaga, o sinal de R\$ 50 é pago por este link: <o link acima>/);
+  assert.match(ip, /vale até 29\/11/);
+  assert.match(ip, /R\$ 250 \(R\$ 50 agora \+ R\$ 200 no dia\)/);
+  assert.match(ip, /NUNCA envie chave Pix/);
+  assert.match(ip, /NÃO diga que o pagamento foi confirmado/);
+  assert.doesNotMatch(ip, /copia e cola|SEPARADA/i, 'não é o Pix copia-e-cola: nada de «código na próxima mensagem»');
+  assert.match(textoDoSinal({ tipo: 'link', url, novo: false, valor: 50, venceEm: '2026-11-29', via: 'infinitepay' }, s, false), /MESMO link já gerado/);
+  // o do Asaas (sem `via`) é o de sempre
+  const asaas = textoDoSinal({ tipo: 'link', url: 'https://www.asaas.com/c/1', novo: true, valor: 50, venceEm: '2026-11-13' }, s, false);
+  assert.match(asaas, /Pix do sinal de R\$ 50 gerado\. Envie ao paciente ESTE link/);
+  assert.doesNotMatch(asaas, /InfinitePay/);
+});
+
+test('textoDoSinal: link INCERTO (a InfinitePay não respondeu com clareza): a Sofia não inventa link nem Pix e diz que a equipe confirma; sem a tarefa, só «vou verificar»', () => {
+  const s = sinalDaUnidade(comSinal())!;
+  const incerto = { tipo: 'falhou', motivo: 'incerto', detalhe: 'link x pode existir' } as const;
+  const com = textoDoSinal(incerto, s, true);
+  assert.match(com, /NÃO invente link nem chave Pix/);
+  assert.match(com, /a equipe confirma o pagamento do sinal por aqui em instantes/);
+  assert.doesNotMatch(com, /enviar o Pix|envia o Pix/);
+  const sem = textoDoSinal(incerto, s, false);
+  assert.match(sem, /NÃO prometa que a equipe envia/);
+});
+
+test('textoDoSinal: já existe um sinal em andamento — a Sofia não gera outro nem inventa link, e diz que ele chega em instantes', () => {
+  const s = sinalDaUnidade(comSinal())!;
+  const t = textoDoSinal({ tipo: 'falhou', motivo: 'em-andamento', detalhe: 'já existe um sinal em andamento' }, s, true);
+  assert.match(t, /Já existe um sinal em andamento/);
+  assert.match(t, /NÃO gere outro, NÃO invente link nem chave Pix/);
+  assert.doesNotMatch(t, /equipe envia/);
 });

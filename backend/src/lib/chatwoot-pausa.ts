@@ -15,9 +15,13 @@
  */
 import { logger } from './logger.js';
 import { chamar, type ContextoChatwoot, type SessaoDoChatwoot } from '../mcp-remoto/chatwoot.js';
-import { CAIXAS_REGUA, USUARIO_CELULAR } from './chatwoot-regua.js';
+import { CAIXAS_REGUA } from './chatwoot-regua.js';
+import { ehUsuarioCelular } from './chatwoot-unidades.js';
+import { ehMensagemDeEspera } from './crm-demora/marca.js';
 
 export const ETIQUETA_PAUSA = 'ia-pausada';
+/** Atributo da conversa que a pausa grava (quem pausou): enquanto existir, a conversa ESTÁ pausada, mesmo que a etiqueta tenha sido desfeita por outra gravação. */
+export const ATRIBUTO_PAUSADA_POR = 'ia_pausada_por';
 /** O usuário "Conector Claude": por ele saem a Sofia e a régua. Mensagem dele NÃO pausa. */
 export const USUARIO_ROBO = 2;
 export const NOTA_PAUSA = '⏸ IA pausada nesta conversa';
@@ -42,6 +46,9 @@ export function eventoDePausa(corpo: any, caixas: Readonly<Record<number, string
   const tipo = corpo?.message_type;
   if (!(tipo === 'outgoing' || tipo === 1)) return null;
   if (corpo?.private === true) return null;
+  // a nossa mensagem de «recebemos sua mensagem» (crm-demora) não é a equipe respondendo: nunca pausa a Sofia nem tira o «sofia-atendendo»,
+  // venha de qual usuário vier (o conector de outra conta pode não ser o usuário 2)
+  if (ehMensagemDeEspera(corpo)) return null;
   const conversa = numero(corpo?.conversation?.id);
   const caixa = numero(corpo?.conversation?.inbox_id ?? corpo?.inbox?.id);
   const slug = caixa ? caixas[caixa] : undefined;
@@ -52,7 +59,7 @@ export function eventoDePausa(corpo: any, caixas: Readonly<Record<number, string
   const id = numero(sender.id);
   const ehUsuario = String(sender.type ?? '').toLowerCase() === 'user';
   if (!ehUsuario || !id || id === USUARIO_ROBO) return null;
-  if (id === USUARIO_CELULAR) return { conversa, slug, autor: { tipo: 'celular' } };
+  if (ehUsuarioCelular(id, slug)) return { conversa, slug, autor: { tipo: 'celular' } };
   return { conversa, slug, autor: { tipo: 'pessoa', id, nome: String(sender.name ?? '').trim() || `usuário ${id}` } };
 }
 
@@ -124,7 +131,7 @@ export async function pausar(conversa: number, autor: AutorDaPausa, p: PortaDaPa
   if (!jaPausada) {
     await p.etiquetas(conversa, [...c.etiquetas, ETIQUETA_PAUSA]);
     const por = autor.tipo === 'pessoa' ? autor.nome : 'celular';
-    await p.atributos(conversa, { ...c.attrs, ia_pausada_por: por, ia_pausada_em: p.agora().toISOString() }).catch((err) =>
+    await p.atributos(conversa, { ...c.attrs, [ATRIBUTO_PAUSADA_POR]: por, ia_pausada_em: p.agora().toISOString() }).catch((err) =>
       logger.warn({ err: String(err), conversa }, 'chatwoot-pausa: não consegui gravar quem pausou'),
     );
   }

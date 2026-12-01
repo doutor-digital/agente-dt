@@ -3,6 +3,7 @@
  * só se a equipe não respondeu, com teto por dia. SECO deixa nota (resposta + ações) e não escreve nada; LIGADO manda a mensagem
  * pública. Não responde paciente com cartão ativo no Kommo, conversa já passada à equipe nem sem telefone. Desligado não faz nada.
  */
+import { textoDaEspera } from './crm-demora/marca.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
@@ -113,6 +114,8 @@ function portas(
     sofia?: Partial<ResultadoDaSofia>;
     /** as consultas de pé na franquia (null = não deu para conferir) */
     reais?: ConsultaReal[] | null;
+    /** campos da unidade (a pausa da recepção/painel: `pausaAte`, `pausaDesde`, `pausaPor`…) */
+    unidade?: Partial<Unit>;
   } = {},
 ) {
   const notas: Array<{ conversa: number; texto: string }> = [];
@@ -121,11 +124,14 @@ function portas(
   const sofias: Array<{ falas: Fala[]; modo: string }> = [];
   const kommo: string[] = [];
   const equipe: Array<{ conversa: number; motivo: string }> = [];
+  /** conversas de que a etiqueta «Sofia atendendo» foi tirada / em que foi posta */
+  const encerradas: number[] = [];
+  const comecadas: number[] = [];
   let leituras = 0;
   let lidas = 0;
   const p: PortasDaIa = {
     estado: () => o.estado ?? 'seco',
-    unidade: async () => ({ slug: 'doutor-hernia-parauapebas' }) as Unit,
+    unidade: async () => ({ slug: 'doutor-hernia-parauapebas', ...o.unidade }) as Unit,
     mensagens: async () => (leituras++ > 0 && o.depois ? o.depois : (o.mensagens ?? [msg(0, 'oi, quanto custa?')])),
     nota: async (conversa, texto) => {
       notas.push({ conversa, texto });
@@ -161,8 +167,12 @@ function portas(
       (t as { cancelado: boolean }).cancelado = true;
     },
     hoje: () => '2026-11-12',
+    comecarAtendimento: async (conversa, criterio) => {
+      if (!criterio || (await criterio(lidaPadrao(o.lida ?? {})))) comecadas.push(conversa);
+    },
+    encerrarAtendimento: async (conversa) => void encerradas.push(conversa),
   };
-  return { p, notas, publicas, agendados, sofias, kommo, equipe };
+  return { p, notas, publicas, agendados, sofias, kommo, equipe, encerradas, comecadas };
 }
 
 const M = { conversa: 12, caixa: 2, slug: 'doutor-hernia-parauapebas', audios: [] as string[] };
@@ -236,6 +246,39 @@ test('LIGADO: se o paciente escreveu de novo enquanto a Sofia pensava, a respost
   const b = portas({ estado: 'ligado', depois: [msg(0, 'oi, quanto custa?'), msg(1, 'Oi! Já te respondo')] });
   assert.equal(await rodarSofia(M, b.p, novaMemoriaDaIa()), 'mudou');
   assert.equal(b.publicas.length, 0);
+});
+
+test('unidade que SAIU da Kommo: paciente EM TRATAMENTO na franquia cala a Sofia (uma nota só); fora de tratamento ela segue; unidade não cortada nem pergunta à franquia', async () => {
+  const antes = process.env.CHATWOOT_KOMMO_CORTADO_SLUGS;
+  process.env.CHATWOOT_KOMMO_CORTADO_SLUGS = 'doutor-hernia-timbo';
+  try {
+    for (const estado of ['seco', 'ligado'] as const) {
+      const perguntas: string[] = [];
+      const a = portas({ estado, unidade: { slug: 'doutor-hernia-timbo' } });
+      const p: PortasDaIa = { ...a.p, tratamentoNaFranquia: async (_u, tel) => (perguntas.push(tel), 'paciente da franquia (idClient 42) com tratamento ativo') };
+      const mem = novaMemoriaDaIa();
+      assert.equal(await rodarSofia(M, p, mem), 'calada');
+      assert.equal(await rodarSofia(M, p, mem), 'calada');
+      assert.equal(a.sofias.length, 0);
+      assert.equal(a.publicas.length, 0);
+      assert.equal(a.notas.length, 1);
+      assert.match(a.notas[0]!.texto, /Sofia NÃO responde aqui: paciente da franquia \(idClient 42\) com tratamento ativo/);
+      assert.equal(perguntas.length, 2);
+    }
+    // franquia diz que não está em tratamento (ou não respondeu): a Sofia roda
+    const b = portas({ estado: 'seco', unidade: { slug: 'doutor-hernia-timbo' } });
+    assert.equal(await rodarSofia(M, { ...b.p, tratamentoNaFranquia: async () => null }, novaMemoriaDaIa()), 'nota');
+    assert.equal(b.sofias.length, 1);
+    // unidade NÃO cortada: a franquia não é perguntada aqui (quem segura é o cartão do Kommo, como antes)
+    let perguntou = 0;
+    const c = portas({ estado: 'seco' });
+    assert.equal(await rodarSofia(M, { ...c.p, tratamentoNaFranquia: async () => (perguntou++, 'paciente da franquia (idClient 1) com tratamento ativo') }, novaMemoriaDaIa()), 'nota');
+    assert.equal(perguntou, 0);
+    assert.equal(c.sofias.length, 1);
+  } finally {
+    if (antes === undefined) delete process.env.CHATWOOT_KOMMO_CORTADO_SLUGS;
+    else process.env.CHATWOOT_KOMMO_CORTADO_SLUGS = antes;
+  }
 });
 
 test('cartão ATIVO no Kommo: a Sofia não responde (nem roda), só deixa UMA nota por cartão; nunca mensagem pública', async () => {
@@ -463,15 +506,67 @@ test('LIGADO: grava marcou (nome e dia) e Pix que saiu; a resposta com id vira r
   assert.deepEqual(respostas.map((r) => r.mensagem), [500], 'só a resposta da Sofia, não o Pix');
 });
 
+test('PAUSA DA UNIDADE: com pausa ativa a Sofia do CRM NÃO responde (nem chama o modelo), registra o desfecho e tira o selo; sem pausa responde igual', async () => {
+  const em2h = new Date(Date.now() + 2 * 3_600_000);
+  const pausada = portas({ estado: 'ligado', unidade: { pausaAte: em2h, pausaDesde: null, pausaPor: 'Cleia Gerente', pausaMotivo: 'reunião sobre a Ana' } });
+  const registros: Array<{ tipo: string; nome?: string | null; detalhe?: string | null }> = [];
+  pausada.p.registrarEvento = async (e) => void registros.push({ tipo: e.tipo, nome: e.nome, detalhe: e.detalhe });
+  assert.equal(await rodarSofia(M, pausada.p, novaMemoriaDaIa()), 'pausada-pela-unidade');
+  assert.equal(pausada.sofias.length, 0, 'o modelo nem é chamado');
+  assert.equal(pausada.publicas.length, 0, 'nada vai ao paciente');
+  assert.equal(pausada.equipe.length, 0, 'e a conversa não é passada à equipe por isso');
+  assert.deepEqual(pausada.encerradas, [12], 'o selo «Sofia atendendo» sai');
+  assert.deepEqual(registros.filter((r) => r.tipo === 'decisao').map((r) => r.nome), ['pausada-pela-unidade'], 'o Registro mostra por que não respondeu');
+  assert.ok(!JSON.stringify(registros).includes('Cleia') && !JSON.stringify(registros).includes('Ana'), 'o motivo digitado e quem pausou não vão para o Registro');
+  // o selo também não nasce na 1ª mensagem
+  const nova = portas({ estado: 'ligado', unidade: { pausaAte: em2h, pausaDesde: null } });
+  await aoChegar(M, nova.p, novaMemoriaDaIa());
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(nova.comecadas, [], 'unidade pausada não ganha «Sofia atendendo»');
+
+  // pausa que JÁ acabou, pausa marcada para depois e sem pausa: a Sofia responde exatamente como sempre
+  for (const unidade of [{}, { pausaAte: new Date(Date.now() - 60_000), pausaDesde: null }, { pausaAte: new Date(Date.now() + 5 * 3_600_000), pausaDesde: new Date(Date.now() + 3_600_000) }]) {
+    const livre = portas({ estado: 'ligado', unidade });
+    assert.equal(await rodarSofia(M, livre.p, novaMemoriaDaIa()), 'enviada', JSON.stringify(unidade));
+    assert.equal(livre.sofias.length, 1);
+    assert.equal(livre.publicas.length, 1);
+    const comecar = portas({ estado: 'ligado', unidade });
+    await aoChegar(M, comecar.p, novaMemoriaDaIa());
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(comecar.comecadas, [12], 'sem pausa o selo nasce como antes');
+  }
+});
+
+test('LIGADO: o evento do painel que EXPLODE (síncrono ou recusado) não atrapalha a resposta ao paciente', async () => {
+  for (const modo of ['sincrono', 'recusado'] as const) {
+    const a = portas({ estado: 'ligado', sofia: { passouParaEquipe: true, motivoDaPassagem: 'convenio' } });
+    a.p.registrarEvento = modo === 'sincrono' ? () => { throw new Error('prisma fora'); } : async () => { throw new Error('prisma fora'); };
+    await assert.doesNotReject(() => rodarSofia(M, a.p, novaMemoriaDaIa()), modo);
+  }
+});
+
+test('LIGADO: a categoria do motivo da passagem vai no evento «equipe» (detalhe)', async () => {
+  const a = portas({ estado: 'ligado', sofia: { passouParaEquipe: true, motivoDaPassagem: 'convenio' } });
+  const vistos: Array<{ tipo: string; detalhe?: string | null }> = [];
+  a.p.registrarEvento = async (e) => {
+    vistos.push({ tipo: e.tipo, detalhe: e.detalhe });
+  };
+  await rodarSofia(M, a.p, novaMemoriaDaIa());
+  assert.deepEqual(vistos.filter((v) => v.tipo === 'equipe'), [{ tipo: 'equipe', detalhe: 'convenio' }]);
+});
+
 test('LIGADO: passou para a equipe conta mesmo com a resposta descartada; Pix recusado pelo Chatwoot não conta', async () => {
   const eventos: string[] = [];
   const a = portas({ estado: 'ligado', sofia: { passouParaEquipe: true }, lidaDepois: { etiquetas: ['esperando-humano'] } });
+  const motivos: Array<string | null | undefined> = [];
   a.p.registrarEvento = async (e) => {
     eventos.push(e.tipo);
+    if (e.tipo === 'equipe') motivos.push(e.detalhe);
   };
   assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'mudou');
   // o painel só conta marcou/equipe/pix; «decisao» é linha da aba Registro (a resposta foi descartada)
   assert.deepEqual(eventos.filter((t) => t !== 'decisao'), ['equipe']);
+  assert.deepEqual(motivos, [null], 'sem categoria no resultado: o evento vai sem motivo (a tela mostra «sem motivo registrado»)');
   assert.deepEqual(eventos.filter((t) => t === 'decisao'), ['decisao']);
 
   const b = portas({ estado: 'ligado', sofia: { pix: 'PIX' } });
@@ -612,4 +707,95 @@ test('LIGADO: ofereceu horários e não marcou grava o evento «ofereceu» (o al
   assert.deepEqual(await tipos({ acoes: consultou, agendou: { data: '2026-11-17', hora: '09:00' } }), ['marcou']);
   assert.deepEqual(await tipos({ acoes: consultou, passouParaEquipe: true }), ['equipe']);
   assert.deepEqual(await tipos({ acoes: [] }), []);
+});
+
+// ── «Sofia atendendo» (chatwoot-sofia-atendendo.ts): quando a etiqueta sai e quando entra ──────────────────────
+
+test('etiqueta sofia-atendendo: LIGADO põe na 1ª mensagem (antes dos 60 s); SECO e DESLIGADO não põem', async () => {
+  for (const [estado, esperado] of [['ligado', [12]], ['seco', []], ['desligado', []]] as const) {
+    const a = portas({ estado });
+    await aoChegar(M, a.p, novaMemoriaDaIa());
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(a.comecadas, esperado, estado);
+  }
+});
+
+test('etiqueta sofia-atendendo: sai quando a Sofia NÃO responde e não vai tentar de novo (Kommo, calada, falhou, sem telefone, teto, horário divergente)', async () => {
+  const casos: Array<[string, Parameters<typeof portas>[0], string]> = [
+    ['cartão no Kommo', { estado: 'ligado', cartao: { leadId: 1 } }, 'cartao-no-kommo'],
+    ['Kommo fora do ar', { estado: 'ligado', cartao: 'lanca' }, 'kommo-indisponivel'],
+    ['pausada pela equipe', { estado: 'ligado', lida: { etiquetas: ['ia-pausada'] } }, 'calada'],
+    ['sem telefone', { estado: 'ligado', lida: { telefone: null } }, 'sem-telefone'],
+    ['modelo sem texto', { estado: 'ligado', sofia: { resposta: '' } }, 'sem-texto'],
+    ['a equipe já respondeu (a pausa pode ter falhado)', { estado: 'ligado', mensagens: [msg(0, 'oi'), msg(1, 'Oi! Já te respondo')] }, 'equipe-respondeu'],
+  ];
+  for (const [rotulo, o, desfecho] of casos) {
+    const a = portas(o);
+    assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), desfecho, rotulo);
+    assert.deepEqual(a.encerradas, [12], rotulo);
+  }
+});
+
+test('etiqueta sofia-atendendo: FICA quando a Sofia respondeu, quando o paciente escreveu de novo (nova rodada) e quando a rodada está ocupada', async () => {
+  const enviada = portas({ estado: 'ligado' });
+  assert.equal(await rodarSofia(M, enviada.p, novaMemoriaDaIa()), 'enviada');
+  assert.deepEqual(enviada.encerradas, []);
+  const mudou = portas({ estado: 'ligado', depois: [msg(0, 'oi, quanto custa?'), msg(0, 'e tem desconto?')] });
+  assert.equal(await rodarSofia(M, mudou.p, novaMemoriaDaIa()), 'mudou');
+  assert.deepEqual(mudou.encerradas, [], 'a próxima rodada responde: a Sofia continua atendendo');
+  const mem = novaMemoriaDaIa();
+  mem.emAndamento.add(12);
+  const ocupada = portas({ estado: 'ligado' });
+  assert.equal(await rodarSofia(M, ocupada.p, mem), 'ocupada');
+  assert.deepEqual(ocupada.encerradas, []);
+});
+
+test('etiqueta sofia-atendendo: a Sofia que passa a conversa para a equipe tira a etiqueta na hora', async () => {
+  const a = portas({ estado: 'ligado', sofia: { passouParaEquipe: true, resposta: 'Vou chamar uma colega.' } });
+  await rodarSofia(M, a.p, novaMemoriaDaIa());
+  assert.deepEqual(a.encerradas, [12]);
+});
+
+test('etiqueta sofia-atendendo: o critério da ENTRADA é o da rodada (cartão no Kommo, Kommo fora, sem telefone, teto) — não pisca', async () => {
+  const casos: Array<[string, Parameters<typeof portas>[0], boolean]> = [
+    ['livre', { estado: 'ligado' }, true],
+    ['cartão ativo no Kommo', { estado: 'ligado', cartao: { leadId: 1 } }, false],
+    ['Kommo fora do ar', { estado: 'ligado', cartao: 'lanca' }, false],
+    ['sem telefone', { estado: 'ligado', lida: { telefone: null } }, false],
+  ];
+  for (const [rotulo, o, entra] of casos) {
+    const a = portas(o);
+    await aoChegar(M, a.p, novaMemoriaDaIa());
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(a.comecadas, entra ? [12] : [], rotulo);
+  }
+  // teto do dia
+  const a = portas({ estado: 'ligado' });
+  const mem = novaMemoriaDaIa();
+  mem.rodadas.set(`${M.slug}|2026-11-12`, TETO_SOFIA_POR_DIA);
+  await aoChegar(M, a.p, mem);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(a.comecadas, [], 'teto do dia: a rodada desiste, a etiqueta nem entra');
+});
+
+test('etiqueta sofia-atendendo: unidade DESLIGADA e rodada em SECO tiram a etiqueta que ficou', async () => {
+  const d = portas({ estado: 'desligado' });
+  await aoChegar(M, d.p, novaMemoriaDaIa());
+  assert.deepEqual(d.encerradas, [12]);
+  const r = portas({ estado: 'desligado' });
+  assert.equal(await rodarSofia(M, r.p, novaMemoriaDaIa()), 'desligado');
+  assert.deepEqual(r.encerradas, [12]);
+  const seco = portas({ estado: 'seco' });
+  assert.equal(await rodarSofia(M, seco.p, novaMemoriaDaIa()), 'nota');
+  assert.deepEqual(seco.encerradas, [12]);
+});
+
+test('falas e assinatura: a mensagem de espera da demora é invisível para a Sofia (não é «a equipe respondeu»)', () => {
+  const espera = msg(1, textoDaEspera('Maria'), { sender: { id: 2, type: 'user' } });
+  const m = [msg(0, 'quanto custa a consulta?'), espera];
+  // sem isto a última fala pública seria «nossa» e a rodada da Sofia terminaria em 'equipe-respondeu', calada
+  assert.deepEqual(falasDaConversa(m), [{ role: 'user', content: 'quanto custa a consulta?' }]);
+  assert.equal(assinaturaDaConversa(m), assinaturaDaConversa([m[0]!]), 'a assinatura não muda com a mensagem de espera (a rodada não é descartada por «mudou»)');
+  // resposta de gente continua valendo
+  assert.equal(falasDaConversa([...m, msg(1, 'Oi Maria, posso ajudar?')]), null);
 });

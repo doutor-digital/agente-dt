@@ -7,6 +7,8 @@ import { fusoDaUnidade } from './fuso.js';
 import { enviarTelegramSofia } from './telegram.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { registrarSimulacao } from './so-no-papel.js';
+import { avisoClinicaAtivo, avisarClinicaNaoFechou, avisoSemTrecho, reenviarMarcouPendentes, silencioDepoisDe } from './aviso-clinica-agendamento.js';
+import { AGORA_UTC } from './sql-tempo.js';
 
 /**
  * Avisa quando a IA chegou a oferecer horário e não fechou.
@@ -32,6 +34,14 @@ import { registrarSimulacao } from './so-no-papel.js';
  * paciente pediu humano) não é venda perdida — é o sistema funcionando. Como o
  * handoff tem motivo registrado, dá pra separar: só entra na conta quem foi
  * embora sem desfecho.
+ *
+ * 28/11/2026 (dois alarmes falsos no Telegram do João, medidos em 7 dias: 180 avisos):
+ *  - só OFERTA de verdade conta: uma resposta da IA que traz horário (`respostaOfereceHorario`), em QUALQUER turno do lead depois de ele
+ *    ter consultado a agenda (a Sofia costuma consultar num turno e oferecer no seguinte). Consultar a agenda e perguntar da dor (Porto,
+ *    lead 30288526) não é oferecer;
+ *  - handoff certo não é venda perdida: depois da oferta a IA transferiu por SINAL DE ALERTA (Canaã, lead 31395380, fraqueza na perna)
+ *    ou a EQUIPE assumiu (falou à mão, ou pausou o cartão). A passagem comum da PRÓPRIA Sofia (`pausar_ia`, handoff calado) continua
+ *    avisando — a venda pode ter ficado parada. Sem chave: é erro do aviso, não preferência de unidade.
  *
  * Até 20/10/2026 isso estava só neste comentário: o SQL não separava nada. Com a
  * chave "agendamento-perdido-filtro" (`motivoParaNaoAvisar`) o vigia deixa de
@@ -108,6 +118,23 @@ export function cartaoTemConsulta(
   return segundos * 1000 >= oferta - folgaMs;
 }
 
+/**
+ * A resposta da IA TRAZ um horário? ("às 08:30", "9h", "às 10 horas"). É o que separa OFERECER horário de só CONSULTAR a agenda.
+ *
+ * 28/11/2026, Porto, lead 30288526: o paciente disse "Quero agendar uma consulta!", a IA chamou `consultar_horarios` (o passo gravado) e
+ * respondeu "onde é a dor e há quanto tempo?" — não ofereceu nada. O aviso do Telegram disse "a IA ofereceu horário (01:35)". Em 7 dias,
+ * 180 avisos; só o texto da resposta diz se houve oferta.
+ *
+ * A MESMA fonte vai para o SQL (`~*` com este texto) e para o teste (`RegExp`, flag `i`): só usa o que o POSIX ARE do Postgres e o JS
+ * entendem igual — sem `\b` (no Postgres é backspace) nem `\m`/`\M` (só no Postgres).
+ */
+export const HORARIO_NA_RESPOSTA_FONTE =
+  '(^|[^0-9:])(([01]?[0-9]|2[0-3]):[0-5][0-9]|([01]?[0-9]|2[0-3]) ?h(rs?|s)?([^a-zà-ú]|$)|[0-9]{1,2} ?(da|de) ?(manh|tarde|noite)|às ?([01]?[0-9]|2[0-3])([^0-9/:a-zà-ú]|$))|meio[- ]?dia';
+
+export function respostaOfereceHorario(texto: string | null | undefined): boolean {
+  return !!texto && new RegExp(HORARIO_NA_RESPOSTA_FONTE, 'i').test(texto);
+}
+
 /** A mensagem do Telegram: quem, de qual unidade, quando a IA ofereceu, e o link pra abrir o cartão. */
 export function textoTelegramPerdido(args: {
   unidade: string;
@@ -174,11 +201,42 @@ export function motivoParaNaoAvisar(
   return null;
 }
 
+/**
+ * Para quem cada candidato vira aviso nesta varredura.
+ *  - `paraVigia`: o alerta de sempre (nota no cartão + Telegram do João), uma vez por lead, com o filtro da chave
+ *    «agendamento-perdido-filtro» exatamente como era: ligado pula quem tem motivo (sem marcar como avisado), seco só anota
+ *    o «pularia», desligado avisa tudo.
+ *  - `paraClinica`: o aviso à recepção (chave «aviso-clinica-agendamento»). Segue o seu próprio caminho: o «já avisado» do
+ *    vigia não o cala (o vigia avisa 1 vez por lead para sempre; a recepção, 1 por lead a cada 24 h), e a MESMA decisão do
+ *    filtro (adiou / não respondeu / madrugada) vale SEMPRE, até na unidade em que o filtro do vigia está desligado.
+ *  - `pularia`: o motivo a anotar na tela «só no papel» (filtro em seco).
+ */
+export function quemAvisar(a: {
+  jaAvisado: boolean;
+  filtro: Estado;
+  /** a chave do aviso à recepção está ligada ou em seco nesta unidade E esta oferta ainda não foi avisada */
+  avisaClinica: boolean;
+  c: { pacienteRespondeu: boolean; adiou: boolean };
+  minutosLocais: number;
+}): { paraVigia: boolean; paraClinica: boolean; pularia: string | null } {
+  const motivo = motivoParaNaoAvisar(a.c, a.minutosLocais);
+  let paraVigia = !a.jaAvisado;
+  let pularia: string | null = null;
+  if (paraVigia && a.filtro !== 'desligado' && motivo) {
+    if (a.filtro === 'ligado') paraVigia = false; // não marca como avisado: se o paciente voltar a falar, vale de novo
+    else pularia = motivo;
+  }
+  return { paraVigia, paraClinica: a.avisaClinica && motivo === null, pularia };
+}
+
 let timer: NodeJS.Timeout | null = null;
 let rodando = false;
 
 /** Leads cujo cartão já mostrou consulta → até quando não precisa reler (ms). */
 const comConsulta = new Map<string, number>();
+
+/** Ofertas cujo aviso à recepção já saiu (ou já tinha saído) → até quando não precisa reler o cartão (ms). */
+const comAvisoDaClinica = new Map<string, number>();
 
 interface Candidato {
   unitId: string;
@@ -200,6 +258,9 @@ async function candidatos(): Promise<Candidato[]> {
   const linhas = await prisma.$queryRawUnsafe<Candidato[]>(
     `
     with ofertas as (
+      -- A OFERTA é a resposta da IA que traz horário (passo "IA respondeu"), em QUALQUER turno do lead depois de ele ter consultado a agenda
+      -- dentro da janela: a Sofia costuma consultar num turno e oferecer no seguinte ("30/11 às 09:00 ou 16:30" sem nova consulta).
+      -- Consultar a agenda não é oferecer: Porto 28/11 consultou, perguntou da dor e o aviso disse "ofereceu horário".
       select distinct on (t.lead_id)
              t.unit_id  as "unitId",
              u.slug     as "slug",
@@ -209,10 +270,22 @@ async function candidatos(): Promise<Candidato[]> {
         from execution_steps s
         join execution_traces t on t.id = s.trace_id
         join units u            on u.id = t.unit_id
-       where s.created_at > now() - ($1 || ' hours')::interval
-         and s.title ilike '%consultar_horarios%'
-         -- "consultar_horarios bloqueado — IA pausada pela recepção" não é oferta: quem conversa é humano.
-         and s.title not ilike '%bloqueado%'
+       where s.created_at > ${AGORA_UTC} - ($1 || ' hours')::interval
+         and s.kind = 'THINKING'
+         and s.title like 'IA respondeu%'
+         and (s.payload->>'text') ~* $3
+         -- "consultar_horarios bloqueado — IA pausada pela recepção" não é consulta: quem conversa é humano.
+         and exists (
+               select 1
+                 from execution_steps c
+                 join execution_traces tc on tc.id = c.trace_id
+                where tc.unit_id = t.unit_id
+                  and tc.lead_id = t.lead_id
+                  and c.title ilike '%consultar_horarios%'
+                  and c.title not ilike '%bloqueado%'
+                  and c.created_at <= s.created_at
+                  and c.created_at > ${AGORA_UTC} - ($1 || ' hours')::interval
+             )
          and not exists (
                select 1
                  from execution_steps s2
@@ -221,10 +294,10 @@ async function candidatos(): Promise<Candidato[]> {
                   -- O sucesso é gravado como "Consulta marcada: …", sem o nome da tool:
                   -- sem esta linha, marcar de primeira virava alerta de perdido.
                   and (s2.title ilike '%agendar_consulta%' or s2.title like 'Consulta marcada:%')
-                  and s2.created_at > now() - ($1 || ' hours')::interval
+                  and s2.created_at > ${AGORA_UTC} - ($1 || ' hours')::interval
              )
        group by t.unit_id, u.slug, u.kommo_subdomain, t.lead_id
-      having max(s.created_at) < now() - ($2 || ' minutes')::interval
+      having max(s.created_at) < ${AGORA_UTC} - ($2 || ' minutes')::interval
        limit 200
     )
     select o."unitId", o."slug", o."leadId", o."ofereceuEm",
@@ -251,12 +324,75 @@ async function candidatos(): Promise<Candidato[]> {
                 and s3.created_at > o."ofereceuEm"
            ) as "adiou"
       from ofertas o
+     -- O handoff CERTO não é venda perdida. O aviso NÃO sai quando, depois da oferta:
+     --  (a) a Sofia transferiu por SINAL DE ALERTA (Canaã 28/11, lead 31395380: fraqueza na perna; o passo do pausar_ia pode ter sido gravado
+     --      segundos ANTES da resposta do mesmo turno, por isso a folga de 2 min);
+     --  (b) a EQUIPE assumiu: «⏸ A equipe falou com o paciente», resposta descartada porque alguém pausou, ou «IA pausada por humano» SEM
+     --      que a própria Sofia tenha passado o cartão antes — pausar_ia marca «Pausar IA» e a PRÓXIMA mensagem do paciente grava esse mesmo
+     --      «IA pausada por humano» (medido: 8 leads em 7 dias). A passagem comum da Sofia (pausar_ia, handoff calado) CONTINUA avisando:
+     --      a venda pode ter ficado parada.
+     -- Vale com ou sem a chave do filtro: é erro do aviso, não preferência de unidade.
+     where not exists (
+             select 1
+               from execution_steps s4
+               join execution_traces t4 on t4.id = s4.trace_id
+               join units u4            on u4.id = t4.unit_id
+              where t4.lead_id = o."leadId"
+                and (u4.kommo_subdomain = o."sub" or u4.id = o."unitId")
+                and (
+                     (s4.created_at > o."ofereceuEm" - interval '2 minutes'
+                       and (   (s4.title like 'Decisão: pausar IA%' and s4.title like '%SINAL DE ALERTA')
+                            or s4.title like 'Sinal de alerta avisado%'))
+                  or (s4.created_at > o."ofereceuEm"
+                       and (   s4.title like '⏸ A equipe falou com o paciente%'
+                            or (s4.title like '⏸ Resposta descartada antes de enviar%' and s4.title not like '%a Sofia passou o atendimento%')
+                            or (s4.title like 'IA pausada por humano%'
+                                and not exists (
+                                      select 1
+                                        from execution_steps s5
+                                        join execution_traces t5 on t5.id = s5.trace_id
+                                        join units u5            on u5.id = t5.unit_id
+                                       where t5.lead_id = o."leadId"
+                                         and (u5.kommo_subdomain = o."sub" or u5.id = o."unitId")
+                                         and s5.title like 'Decisão: pausar IA%'
+                                         and s5.created_at > o."ofereceuEm" - interval '2 minutes'
+                                         and s5.created_at <= s4.created_at))))
+                )
+           )
     `,
     String(JANELA_HORAS),
     String(CARENCIA_MIN),
+    HORARIO_NA_RESPOSTA_FONTE,
   );
   // O driver devolve timestamp; normaliza aqui pra quem consome não ter de adivinhar.
   return linhas.map((l) => ({ ...l, ofereceuEm: new Date(l.ofereceuEm), pacienteRespondeu: Boolean(l.pacienteRespondeu), adiou: Boolean(l.adiou) }));
+}
+
+/**
+ * A última fala do paciente neste cartão (em qualquer unidade da mesma conta Kommo, como `pacienteRespondeu`). Só o aviso à
+ * recepção usa. Sem ela o aviso sai sem o trecho; nunca lança.
+ */
+async function ultimaFalaDoPaciente(unitId: string, sub: string | null | undefined, leadId: string): Promise<string | null> {
+  try {
+    const linhas = await prisma.$queryRawUnsafe<Array<{ content: string | null }>>(
+      `select m.content as content
+         from messages m
+         join conversations c on c.id = m.conversation_id
+         join units cu        on cu.id = c.unit_id
+        where c.lead_id = $1
+          and (cu.id = $2 or ($3::text is not null and cu.kommo_subdomain = $3))
+          and m.role = 'user'
+        order by m.created_at desc
+        limit 1`,
+      leadId,
+      unitId,
+      sub ?? null,
+    );
+    return linhas[0]?.content ?? null;
+  } catch (err) {
+    logger.warn({ err: String(err), unitId, leadId }, 'agendamento perdido: não li a última fala do paciente (o aviso à recepção sai sem ela)');
+    return null;
+  }
 }
 
 /** Já avisamos deste lead? Um alerta por lead, sempre. */
@@ -276,6 +412,10 @@ async function varrer(): Promise<void> {
   try {
     const agora = Date.now();
     for (const [chave, ate] of comConsulta) if (ate <= agora) comConsulta.delete(chave);
+    for (const [chave, ate] of comAvisoDaClinica) if (ate <= agora) comAvisoDaClinica.delete(chave);
+
+    // «A Sofia marcou» que ficou guardado da madrugada ou que a Evolution recusou (chave aviso-clinica-agendamento). Nunca lança.
+    await reenviarMarcouPendentes();
 
     const lista = await candidatos();
     if (lista.length === 0) return;
@@ -298,22 +438,29 @@ async function varrer(): Promise<void> {
 
       const filtro = estadoDoFiltro(unit.slug);
       const minutosLocais = minutosNoFuso(fusoDaUnidade(unit));
+      // Aviso à recepção no WhatsApp (chave aviso-clinica-agendamento): segue o seu próprio caminho — o «já avisado» do vigia
+      // (nota + Telegram, uma vez por lead) não o cala, e o estado do filtro acima não o liga nem o desliga.
+      const avisaClinica = avisoClinicaAtivo(unit.slug);
 
       // Um lote por unidade (50 cartões por chamada) em vez de um GET por candidato.
-      const aChecar: Array<{ c: Candidato; leadId: number; chave: string }> = [];
+      const aChecar: Array<{ c: Candidato; leadId: number; chave: string; paraVigia: boolean; paraClinica: boolean }> = [];
       for (const c of itens) {
         const leadId = Number(c.leadId);
         if (!Number.isFinite(leadId) || leadId <= 0) continue;
         // A chave leva a hora da oferta: oferta nova no mesmo lead é relida.
         const chave = `${unitId}:${c.leadId}:${c.ofereceuEm.getTime()}`;
         if (comConsulta.has(chave)) continue;
-        if (await jaAvisado(unitId, c.leadId)) continue;
-        if (filtro !== 'desligado') {
-          const motivo = motivoParaNaoAvisar(c, minutosLocais);
-          if (motivo && filtro === 'ligado') continue; // não marca como avisado: se o paciente voltar a falar, vale de novo
-          if (motivo) registrarSimulacao(unit, ID_FILTRO, { leadId, acao: 'pularia', alvo: 'alerta de agendamento perdido', motivo });
-        }
-        aChecar.push({ c, leadId, chave });
+        const d = quemAvisar({
+          jaAvisado: await jaAvisado(unitId, c.leadId),
+          filtro,
+          avisaClinica: avisaClinica && !comAvisoDaClinica.has(chave),
+          c,
+          minutosLocais,
+        });
+        if (d.pularia) registrarSimulacao(unit, ID_FILTRO, { leadId, acao: 'pularia', alvo: 'alerta de agendamento perdido', motivo: d.pularia });
+        const { paraVigia, paraClinica } = d;
+        if (!paraVigia && !paraClinica) continue;
+        aChecar.push({ c, leadId, chave, paraVigia, paraClinica });
       }
       if (aChecar.length === 0) continue;
 
@@ -327,7 +474,7 @@ async function varrer(): Promise<void> {
       }
       const porId = new Map(cartoes.map((l) => [l.id, l]));
 
-      for (const { c, leadId, chave } of aChecar) {
+      for (const { c, leadId, chave, paraVigia, paraClinica } of aChecar) {
         const lead = porId.get(leadId);
         if (!lead) continue; // cartão apagado ou de outra conta: não há a quem avisar
         if (cartaoTemConsulta(lead, c.ofereceuEm)) {
@@ -335,6 +482,18 @@ async function varrer(): Promise<void> {
           comConsulta.set(chave, Date.now() + JANELA_HORAS * 60 * 60_000);
           continue;
         }
+
+        if (paraClinica) {
+          // Sem esperar: WhatsApp lento não segura a varredura. Nunca lança (falha vira log).
+          void (async () => {
+            const ultimaFala = avisoSemTrecho() ? null : await ultimaFalaDoPaciente(unitId, unit.kommoSubdomain, c.leadId);
+            const desfecho = await avisarClinicaNaoFechou({ unit, leadId, nome: lead.name, ultimaFala, ofereceuEm: c.ofereceuEm });
+            // Saiu (ou já tinha saído): esta oferta não volta a ser lida. Seco, recusado, sem destino: espera 1 h para tentar de novo.
+            const silencio = silencioDepoisDe(desfecho, JANELA_HORAS * 60 * 60_000);
+            if (silencio !== null) comAvisoDaClinica.set(chave, Date.now() + silencio);
+          })().catch(() => undefined);
+        }
+        if (!paraVigia) continue;
 
         const texto =
           `${MARCA} · ${unit.slug} · lead ${leadId} — a IA ofereceu horário e ` +
@@ -358,6 +517,11 @@ async function varrer(): Promise<void> {
                       threadId: idRastro,
                       input: { origem: 'vigia-agendamento-perdido' },
                       channel: 'manual',
+                      // O rastro é só a marca de "já avisei", não um turno da IA. Sem status explícito o
+                      // banco grava RUNNING (o padrão) e ele nunca fecha: em 17/11/2026 eram 69 dos 71
+                      // "turnos presos há mais de 15 min" da rede em 72 h, e o painel lia isso como
+                      // paciente sem resposta. As outras marcas (etiqueta, rotina, cutucada) já nascem SUCCESS.
+                      status: 'SUCCESS',
                     },
                   },
                 },

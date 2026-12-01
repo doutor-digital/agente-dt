@@ -160,13 +160,19 @@ import {
   funilTarefaFeitaHandler,
   funilTarefaHandler,
 } from '../controllers/funil.controller.js';
-import { assistenteAvaliarHandler, assistenteRespostasHandler, assistenteEstadoHandler, assistentePausaAcaoHandler, assistentePausaEstadoHandler, assistentePerguntarHandler, assistenteSugerirHandler } from '../controllers/assistente.controller.js';
-import { agenteNovoPedidoHandler, agentePainelHandler, agentePedidosHandler, agenteRegistroHandler, agenteRevisarHandler } from '../controllers/agente-chatwoot.controller.js';
+import { assistenteModeloPreenchidoHandler, assistenteAvaliarHandler, assistenteRespostasHandler, assistenteEstadoHandler, assistentePausaAcaoHandler, assistentePausaEstadoHandler, assistentePerguntarHandler, assistenteSugerirHandler } from '../controllers/assistente.controller.js';
+import { robosAutomacaoMudarHandler, robosAutomacoesHandler, robosEnviadosHandler, robosHandler, robosMudarHandler } from '../controllers/robos.controller.js';
+import { tarefasBuscarHandler, tarefasCancelarHandler, tarefasConfirmarHandler, tarefasContextoHandler, tarefasCriarHandler, tarefasEditarHandler, tarefasFeitaHandler, tarefasHandler, tarefasModelosHandler, tarefasRecentesHandler, tarefasResultadoHandler, tarefasZapHandler } from '../controllers/tarefas.controller.js';
+import { disparosAjusteHandler, disparosAprovarHandler, disparosCancelarHandler, disparosContarHandler, disparosHandler, disparosMontarHandler, disparosOndaHandler, disparosOpcoesHandler, disparosRelatorioHandler } from '../controllers/disparos.controller.js';
+import { agentePausarHandler, agentePausaVerHandler, agenteReligarHandler } from '../controllers/agente-pausa.controller.js';
+import { agenteDetalheHandler, agenteNovoPedidoHandler, agentePainelHandler, agentePedidosHandler, agenteRegistroHandler, agenteRevisarHandler } from '../controllers/agente-chatwoot.controller.js';
+import { agenteKommoEstadoHandler, agenteKommoNovoPedidoHandler, agenteKommoPainelHandler, agenteKommoPausadasHandler, agenteKommoPedidosHandler, agenteKommoResultadosHandler } from '../controllers/agente-kommo.controller.js';
 import { centralChamadoFeitoHandler, centralChamadosHandler, centralEstadoHandler, centralGeralHandler, centralPessoaHandler } from '../controllers/central.controller.js';
 import { lidaEvolutionHandler } from '../lib/chatwoot-lida.js';
 import { eventoChatwootHandler } from '../lib/chatwoot-ia.js';
 import { kapsoProxyHandler } from '../controllers/kapso-proxy.controller.js';
 import { saudeIaHandler } from '../controllers/saude-ia.controller.js';
+import { saudeIaExternaHandler } from '../controllers/saude-externa.controller.js';
 import { listChangeLogHandler } from '../controllers/change-log.controller.js';
 import {
   listLessonsHandler,
@@ -257,6 +263,7 @@ import {
 import { digitandoHandler } from '../controllers/whatsapp-meta.controller.js';
 import { suporteMenuWebhookHandler } from '../controllers/suporte-menu.controller.js';
 import { telegramChamadosWebhookHandler } from '../controllers/suporte-bot-chamados.controller.js';
+import { joaoofTelegramWebhookHandler } from '../controllers/joaoof-telegram.controller.js';
 import {
   apagarConhecimentoHandler,
   criarConhecimentoHandler,
@@ -305,6 +312,8 @@ apiRouter.post('/webhooks/suporte-menu', suporteMenuWebhookHandler);
 apiRouter.post('/webhooks/suporte-menu/:evento', suporteMenuWebhookHandler);
 // Comandos /pausar /voltar /status do @ddchamados_bot (Telegram). O segredo vem no cabeçalho X-Telegram-Bot-Api-Secret-Token, nunca na URL.
 apiRouter.post('/webhooks/telegram-chamados', telegramChamadosWebhookHandler);
+// Joaoof (27/11/2026): a volta do João pelo Telegram. Segredo no cabeçalho; sem JOAOOF_TELEGRAM_SEGREDO recusa tudo.
+apiRouter.post('/webhooks/telegram-joaoof', joaoofTelegramWebhookHandler);
 // Painel do suporte (suporte.doutordigitalconsultoria.com): só administrador geral.
 apiRouter.get('/suporte/demandas', requireAuth, requireSuperAdmin, listarDemandasHandler);
 apiRouter.post('/suporte/demandas/:protocolo/resolver', requireAuth, requireSuperAdmin, resolverHandler);
@@ -372,6 +381,9 @@ apiRouter.get('/health/ready', async (_req, res) => {
   }
 });
 
+/** Saúde da IA para o vigia externo (GitHub Actions): ok/degradado/fora. Fechada sem HEALTH_IA_TOKEN; ver o controller. */
+apiRouter.get('/health/ia', saudeIaExternaHandler);
+
 apiRouter.post('/auth/login', loginHandler);
 
 // Recepção pausa a Sofia pela página /pausa/:slug com o código da unidade (sem sessão).
@@ -394,10 +406,50 @@ apiRouter.get('/public/testar-ia/unidades', testarIaUnidadesHandler);
 apiRouter.get('/public/testar-ia/pausadas', testarIaPausadasHandler);
 // tela Agente do Chatwoot (13/11): resumo dos 👍/👎, revisar 👎 e pedidos à Doutor Digital — login do Chatwoot da atendente
 apiRouter.get('/public/agente/painel', agentePainelHandler);
+apiRouter.get('/public/agente/detalhe', agenteDetalheHandler);
+apiRouter.get('/public/agente/pausa', agentePausaVerHandler);
+apiRouter.post('/public/agente/pausa', agentePausarHandler);
+apiRouter.post('/public/agente/pausa/retomar', agenteReligarHandler);
 apiRouter.post('/public/agente/avaliacoes/:id/revisar', agenteRevisarHandler);
 apiRouter.get('/public/agente/pedidos', agentePedidosHandler);
 apiRouter.post('/public/agente/pedidos', agenteNovoPedidoHandler);
 apiRouter.get('/public/agente/registro', agenteRegistroHandler);
+// tela Agente das unidades do Kommo (24/11): página /agente/:slug com o código da unidade (sem sessão). Ensinar/Testar/Pausar/Conferir usam as rotas acima de /pausa, /aprendizados e /ia.
+apiRouter.get('/public/agente-kommo/:slug/estado', agenteKommoEstadoHandler);
+apiRouter.get('/public/agente-kommo/:slug/painel', agenteKommoPainelHandler);
+apiRouter.get('/public/agente-kommo/:slug/pausadas', agenteKommoPausadasHandler);
+apiRouter.get('/public/agente-kommo/:slug/resultados', agenteKommoResultadosHandler);
+apiRouter.get('/public/agente-kommo/:slug/pedidos', agenteKommoPedidosHandler);
+apiRouter.post('/public/agente-kommo/:slug/pedidos', agenteKommoNovoPedidoHandler);
+// tela Robôs do Chatwoot (14/11): lista, enviados e configuração por robô — login do Chatwoot; só administrador altera
+apiRouter.get('/public/robos', robosHandler);
+apiRouter.get('/public/robos/enviados', robosEnviadosHandler);
+apiRouter.get('/public/robos/automacoes', robosAutomacoesHandler);
+apiRouter.post('/public/robos/automacoes/:id', robosAutomacaoMudarHandler);
+apiRouter.post('/public/robos/:regra', robosMudarHandler);
+// tela Disparos do Chatwoot (16/11): filtrar, escolher o modelo aprovado, prévia, aprovar e acompanhar — login do Chatwoot; aprovar só quem a unidade ou a administração autoriza
+apiRouter.get('/public/disparos', disparosHandler);
+apiRouter.get('/public/disparos/opcoes', disparosOpcoesHandler);
+apiRouter.get('/public/disparos/relatorio', disparosRelatorioHandler);
+apiRouter.post('/public/disparos/contar', disparosContarHandler);
+apiRouter.post('/public/disparos/ondas', disparosMontarHandler);
+apiRouter.get('/public/disparos/ondas/:id', disparosOndaHandler);
+apiRouter.post('/public/disparos/ondas/:id/aprovar', disparosAprovarHandler);
+apiRouter.post('/public/disparos/ondas/:id/cancelar', disparosCancelarHandler);
+apiRouter.post('/public/disparos/ajuste', disparosAjusteHandler);
+// tela Tarefas do Chatwoot (18/11): mensagem agendada, ligação e lembrete. Login do Chatwoot; o WhatsApp das meninas só a administração da Doutor Digital cadastra
+apiRouter.get('/public/tarefas', tarefasHandler);
+apiRouter.get('/public/tarefas/buscar', tarefasBuscarHandler);
+apiRouter.get('/public/tarefas/contexto', tarefasContextoHandler);
+apiRouter.get('/public/tarefas/recentes', tarefasRecentesHandler);
+apiRouter.get('/public/tarefas/modelos', tarefasModelosHandler);
+apiRouter.post('/public/tarefas', tarefasCriarHandler);
+apiRouter.post('/public/tarefas/zap', tarefasZapHandler);
+apiRouter.post('/public/tarefas/:id/editar', tarefasEditarHandler);
+apiRouter.post('/public/tarefas/:id/cancelar', tarefasCancelarHandler);
+apiRouter.post('/public/tarefas/:id/confirmar', tarefasConfirmarHandler);
+apiRouter.post('/public/tarefas/:id/feita', tarefasFeitaHandler);
+apiRouter.post('/public/tarefas/:id/resultado', tarefasResultadoHandler);
 // Funil de etapas do Chatwoot (Dashboard App): chave X-Funil-Chave derivada do token do Chatwoot (sem sessão).
 apiRouter.post('/public/central/estado', centralEstadoHandler);
 apiRouter.post('/public/central/geral', centralGeralHandler);
@@ -434,6 +486,7 @@ apiRouter.get('/public/assistente/pausa', assistentePausaEstadoHandler);
 apiRouter.post('/public/assistente/pausa', assistentePausaAcaoHandler);
 apiRouter.post('/public/assistente/avaliar', assistenteAvaliarHandler);
 apiRouter.get('/public/assistente/respostas', assistenteRespostasHandler);
+apiRouter.post('/public/assistente/modelo-preenchido', assistenteModeloPreenchidoHandler);
 
 // Widgets privados do Kommo (coluna do cartão) leem a agenda da franquia com chave por unidade (sem sessão).
 apiRouter.get('/public/widget/:slug/ping', widgetPingHandler);

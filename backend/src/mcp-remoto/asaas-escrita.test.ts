@@ -494,7 +494,7 @@ async function conectar(m: ReturnType<typeof montar>, usuario: string, registros
 }
 const texto = (r: any) => String(r.content?.[0]?.text ?? '');
 
-const FERRAMENTAS = ['asaas_cancelar_cobranca', 'asaas_cobranca', 'asaas_criar_cliente', 'asaas_criar_cobranca', 'asaas_editar_cliente', 'asaas_editar_cobranca', 'asaas_estornar_cobranca', 'asaas_limites', 'asaas_transferir'];
+const FERRAMENTAS = ['asaas_assinaturas', 'asaas_cancelar_assinatura', 'asaas_cancelar_cobranca', 'asaas_cobranca', 'asaas_criar_assinatura', 'asaas_criar_cliente', 'asaas_criar_cobranca', 'asaas_editar_assinatura', 'asaas_editar_cliente', 'asaas_editar_cobranca', 'asaas_estornar_cobranca', 'asaas_limites', 'asaas_transferir'];
 
 test('protocolo: as ferramentas são diretas (nada de preparar/confirmar) e NÃO existe nada de banco da clínica, chaves, webhooks, usuários, antecipação, empréstimo ou pagar conta', async () => {
   const m = montar({ clientes: [EXISTENTE] });
@@ -572,7 +572,8 @@ test('o portão de quem escreve: fora da lista de escrita as ferramentas nem exi
   assert.deepEqual(vazia.nomes, []);
   const dentro = await listar('u-joao', new Set(['u-joao']));
   assert.equal(dentro.registrou, true);
-  assert.deepEqual(dentro.nomes, FERRAMENTAS);
+  // a escrita direta + a nota fiscal (dois passos e as duas leituras com link de PDF/XML, pelo mesmo portão)
+  assert.deepEqual(dentro.nomes, [...FERRAMENTAS, 'asaas_confirmar_nota', 'asaas_nota', 'asaas_notas', 'asaas_preparar_nota'].sort());
   assert.equal(m.f.chamadas.length, 0);
 });
 

@@ -10,6 +10,8 @@
  * Os dois textos usam `String.raw`: o que está aqui é o JavaScript que o navegador recebe, sem crase nem interpolação.
  */
 
+import { comContaNaPagina } from './conta-no-navegador.js';
+
 const BOTAO_JS = String.raw`(function(){
   if (window.top !== window || window.__assistenteDD) return; window.__assistenteDD = 1;
   var AGENTE = __AGENTE__, LEMBRAR = 'assistente:aberto';
@@ -19,6 +21,9 @@ const BOTAO_JS = String.raw`(function(){
     try { var j = JSON.parse(decodeURIComponent(m[1])); return j['access-token'] && j.client && j.uid ? { token: j['access-token'], client: j.client, uid: j.uid } : null; } catch (e) { return null; }
   }
   function emConta(){ return /\/app\/accounts\//.test(location.pathname); }
+  // a conta em que a pessoa está (…/app/accounts/<N>/…): o servidor trata como PEDIDO e confere se ela é membro dela
+  function pConta(sep){ var m = location.pathname.match(/\/accounts\/(\d+)/); return m ? sep + 'conta=' + m[1] : ''; }
+  function contaAtual(){ var m = location.pathname.match(/\/accounts\/(\d+)/); return m ? m[1] : null; }
   function conversaDaUrl(){ var m = location.pathname.match(/\/conversations\/(\d+)/); return m ? Number(m[1]) : null; }
 
   // O campo de resposta do Chatwoot: o editor (ProseMirror) ou, no modo simples, uma caixa de texto.
@@ -86,7 +91,7 @@ const BOTAO_JS = String.raw`(function(){
       painel.setAttribute('data-assistente-painel', '1');
       painel.style.cssText = 'position:fixed;right:16px;width:380px;max-width:calc(100vw - 32px);z-index:2147482000;background:#fff;border:1px solid #e3e8ef;border-radius:14px;box-shadow:0 8px 32px rgba(16,24,40,.22);overflow:hidden;display:none';
       fr = document.createElement('iframe');
-      fr.src = AGENTE + '/assistente'; fr.title = 'Assistente'; fr.setAttribute('allow', 'clipboard-write');
+      fr.src = AGENTE + '/assistente' + pConta('?'); fr.title = 'Assistente'; fr.setAttribute('allow', 'clipboard-write');
       fr.style.cssText = 'border:0;width:100%;height:100%;display:block';
       painel.appendChild(fr); document.body.appendChild(painel);
     }
@@ -110,7 +115,7 @@ const BOTAO_JS = String.raw`(function(){
   // Só aparece se a assistente estiver ligada para a unidade desta pessoa (o servidor responde por ela). Só uma resposta DEFINITIVA
   // vale como "desligada" (5 min até perguntar de novo); erro de rede, 429 ou 502 tenta de novo em 1 min. Com o botão na tela,
   // continua perguntando a cada 5 min: desligada no servidor, ou outra pessoa na mesma aba, tira o botão.
-  var uidVisto = null;
+  var uidVisto = null, contaVista = null;
   function tirar(){
     if (botao) botao.remove(); if (painel) painel.remove();
     botao = painel = fr = null;
@@ -119,17 +124,22 @@ const BOTAO_JS = String.raw`(function(){
     var s = sessao();
     if (!s || !emConta()) return;
     if (uidVisto !== null && uidVisto !== s.uid) { tirar(); proxima = 0; }
+    // trocou de clínica (outra conta) na mesma aba: o painel é refeito com a conta nova (a conversa 5 de uma conta não é a da outra)
+    if (contaVista !== null && contaVista !== contaAtual()) { tirar(); proxima = 0; ligada = false; consultando = false; AV.conversa = null; AV.mapa = {}; AV.qtd = -1; AV.proxima = 0; AV.buscando = false; }
+    contaVista = contaAtual();
     uidVisto = s.uid;
     if (consultando || Date.now() < proxima) return;
     consultando = true;
-    fetch(AGENTE + '/api/public/assistente/estado', { headers: { 'X-CW-Token': s.token, 'X-CW-Client': s.client, 'X-CW-Uid': s.uid } })
+    var contaDaConsulta = contaAtual();
+    fetch(AGENTE + '/api/public/assistente/estado' + pConta('?'), { headers: { 'X-CW-Token': s.token, 'X-CW-Client': s.client, 'X-CW-Uid': s.uid } })
       .then(function(r){ if (!r.ok) throw new Error('estado ' + r.status); return r.json(); })
       .then(function(j){
+        if (contaDaConsulta !== contaAtual()) return; // a resposta é da conta de antes da troca: não vale para esta
         ligada = !!(j && j.ligada); proxima = Date.now() + 5 * 60000;
         if (ligada && !botao) criarBotao(); else if (!ligada && botao) tirar();
       })
-      .catch(function(){ proxima = Date.now() + 60000; })
-      .then(function(){ consultando = false; });
+      .catch(function(){ if (contaDaConsulta === contaAtual()) proxima = Date.now() + 60000; })
+      .then(function(){ if (contaDaConsulta === contaAtual()) consultando = false; });
   }
 
   // ── 👍/👎 no balão das respostas da Sofia (13/11) ─────────────────────────────────────────────────────────────
@@ -166,10 +176,11 @@ const BOTAO_JS = String.raw`(function(){
   function lerAvaliacoes(c){
     var s = sessao(); if (!s || AV.buscando) return;
     AV.buscando = true;
-    fetch(AGENTE + '/api/public/assistente/respostas?conversa=' + c, { headers: { 'X-CW-Token': s.token, 'X-CW-Client': s.client, 'X-CW-Uid': s.uid } })
+    var contaDaBusca = contaAtual();
+    fetch(AGENTE + '/api/public/assistente/respostas?conversa=' + c + pConta('&'), { headers: { 'X-CW-Token': s.token, 'X-CW-Client': s.client, 'X-CW-Uid': s.uid } })
       .then(function(r){ if (!r.ok) throw new Error('respostas ' + r.status); return r.json(); })
       .then(function(j){
-        if (AV.conversa !== c) return;
+        if (AV.conversa !== c || contaDaBusca !== contaAtual()) return;
         var m = {}; (j.respostas || []).forEach(function(x){ m[String(x.id)] = x; }); AV.mapa = m;
         Array.prototype.forEach.call(document.querySelectorAll('[data-dd-aval]'), function(b){ var x = m[b.getAttribute('data-dd-aval')]; if (x) pintarAval(b, x); });
       })
@@ -188,8 +199,8 @@ const BOTAO_JS = String.raw`(function(){
     ruim.title = x.ruimPor && !x.minha ? ('Marcada como ruim por ' + x.ruimPor + '. Clique para dar a sua opinião.') : 'Resposta ruim: conte o que estava errado';
   }
   function enviarAval(id, nota, texto){
-    var s = sessao(); if (!s) return Promise.reject(new Error('Entre de novo no Chatwoot.'));
-    return fetch(AGENTE + '/api/public/assistente/avaliar', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CW-Token': s.token, 'X-CW-Client': s.client, 'X-CW-Uid': s.uid }, body: JSON.stringify({ conversa: AV.conversa, mensagem: Number(id), nota: nota, texto: texto || '' }) })
+    var s = sessao(); if (!s) return Promise.reject(new Error('Entre de novo no CRM.'));
+    return fetch(AGENTE + '/api/public/assistente/avaliar' + pConta('?'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CW-Token': s.token, 'X-CW-Client': s.client, 'X-CW-Uid': s.uid }, body: JSON.stringify({ conversa: AV.conversa, mensagem: Number(id), nota: nota, texto: texto || '' }) })
       .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(j){ if (!r.ok) throw new Error(j.error || 'não consegui registrar agora'); return j; }); })
       .then(function(){ var x = AV.mapa[id] || { id: Number(id), minha: null, ruimPor: null }; x.minha = nota; AV.mapa[id] = x; var b = document.querySelector('[data-dd-aval="' + id + '"]'); if (b) pintarAval(b, x); });
   }
@@ -418,12 +429,12 @@ const BOTAO_JS = String.raw`(function(){
     var erro = document.createElement('div'); erro.setAttribute('role', 'alert'); erro.style.cssText = 'color:#c53030;font-size:12.5px;min-height:16px;margin-bottom:6px'; cx.appendChild(erro);
     function mostrar(){ lMotivo.style.display = etapa.value === 'Perdido' ? 'block' : 'none'; lValor.style.display = etapa.value === 'Fechou' ? 'block' : 'none'; }
     etapa.onchange = mostrar; mostrar();
-    var bs = document.createElement('div'); bs.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;margin-top:4px';
+    var bs = document.createElement('div'); bs.style.cssText = 'display:flex;__LEMBRETE_WRAP__justify-content:flex-end;gap:8px;margin-top:4px';
     var cancelar = document.createElement('button'); cancelar.type = 'button'; cancelar.textContent = 'Cancelar';
     var ok = document.createElement('button'); ok.type = 'button'; ok.textContent = 'Salvar e resolver';
     cancelar.style.cssText = 'height:32px;padding:0 12px;border-radius:8px;border:1px solid #d9d9e0;background:#fff;color:#1c2024;font:inherit;cursor:pointer';
     ok.style.cssText = 'height:32px;padding:0 12px;border-radius:8px;border:0;background:#2781f6;color:#fff;font:inherit;font-weight:600;cursor:pointer';
-    bs.appendChild(cancelar); bs.appendChild(ok); cx.appendChild(bs);
+    __LEMBRETE_BLOCO__bs.appendChild(cancelar); bs.appendChild(ok); cx.appendChild(bs);
     cancelar.onclick = fecharJanelaResolver;
     fundo.addEventListener('mousedown', function(ev){ if (ev.target === fundo) fecharJanelaResolver(); });
     cx.addEventListener('keydown', function(ev){ if (ev.key === 'Escape') fecharJanelaResolver(); });
@@ -433,13 +444,13 @@ const BOTAO_JS = String.raw`(function(){
       if (etapa.value === 'Fechou') novos.valor_fechado = Number(valor.value);
       var falta = faltandoAoResolver(Object.assign({}, atual, novos));
       if (falta.length) { erro.textContent = falta[0] === 'etapa' ? 'Escolha a etapa.' : falta[0] === 'valor_fechado' ? 'Informe o valor fechado.' : 'Escolha o motivo.'; return; }
-      ok.disabled = true; ok.textContent = 'Salvando…'; erro.textContent = '';
+      ok.disabled = true;__LEMBRETE_SALVANDO__ ok.textContent = 'Salvando…'; erro.textContent = '';
       // o Chatwoot TROCA o conjunto inteiro de atributos: relê a conversa agora e manda tudo junto
       cwApi('GET', 'conversations/' + conversa).then(function(j){
         var base = (j && j.custom_attributes) || {};
         return cwApi('POST', 'conversations/' + conversa + '/custom_attributes', { custom_attributes: Object.assign({}, base, novos) });
       }).then(function(){ fecharJanelaResolver(); liberarResolver(); })
-        .catch(function(){ ok.disabled = false; ok.textContent = 'Salvar e resolver'; erro.textContent = 'Não consegui salvar agora. Tente de novo.'; });
+        .catch(function(){ ok.disabled = false;__LEMBRETE_LIVRE__ ok.textContent = 'Salvar e resolver'; erro.textContent = 'Não consegui salvar agora. Tente de novo.'; });
     };
     fundo.appendChild(cx); document.body.appendChild(fundo); RS.aberto = fundo;
     setTimeout(function(){ try { etapa.focus(); } catch (e) {} }, 0);
@@ -488,16 +499,37 @@ const BOTAO_JS = String.raw`(function(){
 })();`;
 
 /** O JavaScript do botão. Tem `__AGENTE__` no lugar do endereço do servidor (quem monta troca por um texto JSON). */
+/** O que o modo «lembrete» acrescenta à janela «Antes de resolver» (só entra com CHATWOOT_RESOLVER_OBRIGATORIO=lembrete; sem isso nada disto existe no menu.js). */
+const LEMBRETE = {
+  wrap: 'flex-wrap:wrap;',
+  bloco: `{
+      var pular = document.createElement('button'); pular.type = 'button'; pular.textContent = 'Resolver sem preencher'; pular.setAttribute('data-dd-resolver-pular', '1');
+      pular.style.cssText = 'white-space:nowrap;height:32px;padding:0 12px;border-radius:8px;border:1px solid #d9d9e0;background:#fff;color:#1c2024;font:inherit;cursor:pointer';
+      pular.onclick = function(){ fecharJanelaResolver(); liberarResolver(); };
+      bs.appendChild(pular);
+    }
+    `,
+  salvando: ' pular.disabled = true;',
+  livre: ' pular.disabled = false;',
+};
+
 export function assistenteJs(env: NodeJS.ProcessEnv = process.env): string {
+  const lembrete = String(env.CHATWOOT_RESOLVER_OBRIGATORIO ?? '').trim().toLowerCase() === 'lembrete';
   // CHATWOOT_ATALHOS=0 desliga os atalhos «⚡ Mensagens prontas» / «📋 Modelos do WhatsApp» sem novo deploy de código
   return BOTAO_JS.split('__ATALHOS__').join(String(env.CHATWOOT_ATALHOS !== '0'))
     // CHATWOOT_RESOLVER_OBRIGATORIO=0 desliga a janela de campos obrigatórios ao «Resolver»
-    .split('__OBRIGATORIOS__').join(String(env.CHATWOOT_RESOLVER_OBRIGATORIO !== '0'));
+    .split('__OBRIGATORIOS__').join(String(env.CHATWOOT_RESOLVER_OBRIGATORIO !== '0'))
+    // =lembrete (maiúsculas e espaço tolerados): a janela continua pedindo, mas ganha «Resolver sem preencher». Fora desse valor os marcadores somem e o
+    // menu.js sai BYTE A BYTE igual ao de antes (o teste compara com o de main).
+    .split('__LEMBRETE_WRAP__').join(lembrete ? LEMBRETE.wrap : '')
+    .split('__LEMBRETE_BLOCO__').join(lembrete ? LEMBRETE.bloco : '')
+    .split('__LEMBRETE_SALVANDO__').join(lembrete ? LEMBRETE.salvando : '')
+    .split('__LEMBRETE_LIVRE__').join(lembrete ? LEMBRETE.livre : '');
 }
 
 /** A página do painel (iframe). `__ORIGEM_CW__` = a origem do Chatwoot (JSON). */
 export function paginaDaAssistente(origemChatwoot: string): string {
-  return PAGINA.split('__ORIGEM_CW__').join(JSON.stringify(origemChatwoot));
+  return comContaNaPagina(PAGINA.split('__ORIGEM_CW__').join(`origemDoPai(${JSON.stringify(origemChatwoot)})`));
 }
 
 const PAGINA = String.raw`<!doctype html>
@@ -568,8 +600,9 @@ textarea{flex:1;resize:none;height:40px;max-height:96px;padding:8px 10px;border:
     dica.textContent = !S ? 'Entrando…' : conversa ? 'Leio a conversa aberta e escrevo uma proposta para você revisar.' : 'Abra uma conversa para eu sugerir uma resposta.';
   }
   function cab(){ return { 'Content-Type': 'application/json', 'X-CW-Token': S.token, 'X-CW-Client': S.client, 'X-CW-Uid': S.uid }; }
+  /*__CONTA_JS__*/
   function chamar(caminho, corpo){
-    return fetch(caminho, { method: 'POST', headers: cab(), body: JSON.stringify(corpo) }).then(function(r){
+    return fetch(comConta(caminho), { method: 'POST', headers: cab(), body: JSON.stringify(corpo) }).then(function(r){
       return r.json().catch(function(){ return {}; }).then(function(j){
         if (r.status === 401) { S = null; atualizar(); pedirSessao(); }
         return { ok: r.ok, status: r.status, j: j };
@@ -612,7 +645,7 @@ textarea{flex:1;resize:none;height:40px;max-height:96px;padding:8px 10px;border:
   function lerPausa(){
     if (!S || !conversa) { pausaEl.hidden = true; return; }
     var meu = ++lendoPausa, c = conversa;
-    fetch('/api/public/assistente/pausa?conversa=' + encodeURIComponent(c), { headers: cab() }).then(function(r){ return r.ok ? r.json() : null; })
+    fetch(comConta('/api/public/assistente/pausa?conversa=' + encodeURIComponent(c)), { headers: cab() }).then(function(r){ return r.ok ? r.json() : null; })
       .then(function(j){ if (meu === lendoPausa && c === conversa) mostrarPausa(j); }).catch(function(){ if (meu === lendoPausa) pausaEl.hidden = true; });
   }
   // ── avaliar a última resposta da Sofia (👍/👎); 👎 vira nota para a equipe e pode virar lição (com prévia, na tela Agente) ──
@@ -675,7 +708,7 @@ textarea{flex:1;resize:none;height:40px;max-height:96px;padding:8px 10px;border:
   sug.addEventListener('click', sugerir);
   $('min').addEventListener('click', function(){ pai({ event: 'assistente:minimizar' }); });
   window.addEventListener('message', function(ev){
-    if (ev.origin !== ORIGEM_CW || ev.source !== window.parent) return;
+    if (!origemDoCrm(ev.origin) || ev.source !== window.parent) return;
     var d = ev.data; if (!d || typeof d.event !== 'string') return;
     if (d.event === 'assistente-sessao') {
       S = d.sessao && d.sessao.token ? d.sessao : null; if (typeof d.conversa === 'number' || d.conversa === null) conversa = d.conversa;

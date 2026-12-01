@@ -25,13 +25,15 @@ import { listEnabledLessons } from '../services/lessons.service.js';
 import { renderFaltaParaAgendar } from './falta-para-agendar.js';
 import { ehClinicaParaSinalDeAlerta, renderSinalDeAlerta, travaDaRegraDeSinalDeAlerta, travaDoProntoSocorro, travarProntoSocorroPorLinha } from './sinal-de-alerta.js';
 import { analisarRepeticao, pararDePedirNome, renderRepeticao, type Fala } from './repeticao.js';
+import { jaRespondidas, perguntaJaRespondidaLigada, renderJaRespondido, rotulosRespondidos } from './pergunta-respondida.js';
 import { renderPrecoDasSessoes, renderPrecoInsistido } from './preco-insistido.js';
 import { renderRajada, textoSemResposta } from './rajada.js';
 import { renderPacienteEncerrou } from './paciente-encerrou.js';
+import { pixDepoisDeMarcar } from './pix-depois-de-marcar.js';
 import { renderPerguntaDoPaciente } from './pergunta-do-paciente.js';
 import { renderFalaDePaciente } from './fala-de-paciente.js';
 import { consumirNaoEntregueDetalhe, renderEntregaFalha } from './entrega-falha.js';
-import { dataLocalISO, dataPorExtenso, ehFeriadoNacional, renderCalendario } from '../lib/feriados.js';
+import { dataLocalISO, dataPorExtenso, ehFeriadoNacional, renderAgoraDoTurno, renderCalendario } from '../lib/feriados.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { semNomeDeProfissional } from '../lib/nome-do-profissional.js';
 import {
@@ -61,9 +63,11 @@ import { renderAnuncioDeOrigem } from './anuncio-de-origem.js';
 import { renderOfertaDaCampanha, type OfertaVigente } from './oferta-da-campanha.js';
 import { ofertaDoLead } from '../lib/disparo/oferta.js';
 import { logger } from '../lib/logger.js';
+import { descreverExpediente, dentroDoExpediente, lerExpediente } from '../lib/expediente.js';
 import { capturaUnificada } from './captura-unificada.js';
 import { ehSoCumprimento } from '../lib/pediu-para-parar.js';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
+import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
 import { jeitoDaConversa, renderConversaDireta, type JeitoDaConversa } from './conversa-direta.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
 import {
@@ -152,36 +156,71 @@ function sobraDaNoiteAnterior(hour: number, start: number, end: number): boolean
   return end <= start && hour < end;
 }
 
+/**
+ * A janela vira a noite (início > fim, ex.: 18h→06h)? Só esse formato é a janela
+ * INVERTIDA: a IA responde com a clínica FECHADA. `end === start` não conta —
+ * continua como antes, e o feriado fecha.
+ */
+function atravessaMeiaNoite(j: { start: number; end: number }): boolean {
+  return j.end < j.start;
+}
+
 export function checkBusinessHours(unit: Unit, now: Date = new Date()): BusinessHoursStatus {
   if (!unit.businessHoursEnabled) {
     return { enabled: false, isOpen: true, outOfHoursMessage: unit.outOfHoursMessage };
   }
   const tz = fusoSeguro(unit.businessHoursTimezone);
-  // Feriado nacional: a clínica não abre, seja qual for o dia da semana.
-  if (ehFeriadoNacional(dataLocalISO(now, tz))) {
-    return { enabled: true, isOpen: false, outOfHoursMessage: unit.outOfHoursMessage };
-  }
+  // Feriado nacional: a clínica não abre, seja qual for o dia da semana. Mas isso só
+  // fecha a janela NORMAL (a IA cobre o horário da clínica). Na janela invertida
+  // (18h→06h: a IA responde com a clínica fechada) o feriado não muda nada — era
+  // exatamente quando a clínica já estava fechada que a Sofia ficava calada.
+  const feriadoHoje = ehFeriadoNacional(dataLocalISO(now, tz));
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: tz,
     weekday: 'short',
     hour: '2-digit',
+    minute: '2-digit',
     hour12: false,
   }).formatToParts(now);
   const weekday = (parts.find((p) => p.type === 'weekday')?.value ?? '').toLowerCase().slice(0, 3);
   const hourStr = parts.find((p) => p.type === 'hour')?.value ?? '0';
   const hour = Number(hourStr) % 24;
+
+  // Expediente da clínica (Caxias e Petrópolis): a IA atende quando a clínica está FECHADA — noite,
+  // fim de semana e feriado, emendados, com precisão de minuto. Quando a unidade tem um, ele manda
+  // e a janela antiga abaixo nem é lida. AQUI o feriado nacional é justamente o que abre a IA o dia
+  // inteiro (não há expediente em feriado) — o contrário do comentário lá de cima, que vale só para
+  // a janela antiga. Sem expediente (ou torto), o caminho antigo segue idêntico.
+  const expediente = lerExpediente(unit.businessHoursExpediente, unit.slug);
+  if (expediente) {
+    const minuto = hour * 60 + (Number(parts.find((p) => p.type === 'minute')?.value ?? '0') % 60);
+    return {
+      enabled: true,
+      isOpen: !dentroDoExpediente(expediente, weekday, minuto, feriadoHoje),
+      outOfHoursMessage: unit.outOfHoursMessage,
+    };
+  }
+
   const allowedDays = new Set(unit.businessHoursDays);
 
   // Duas perguntas, porque o turno da noite não cabe num dia só:
   //   1. a janela de HOJE já começou? (20h→08h de segunda começa na segunda)
   //   2. estamos na madrugada que sobrou de ONTEM? (03h de terça é a noite de segunda)
   const hoje = janelaDoDia(unit, weekday);
-  const abertoHoje = allowedDays.has(weekday) && dentroDaJanela(hour, hoje.start, hoje.end);
+  const abertoHoje =
+    allowedDays.has(weekday) &&
+    dentroDaJanela(hour, hoje.start, hoje.end) &&
+    (!feriadoHoje || atravessaMeiaNoite(hoje));
 
+  // A sobra da madrugada só existe quando a janela de ontem atravessa a meia-noite —
+  // então vale em feriado também (03h de 20/11 é a noite de quinta; 03h de 21/11, a de 20/11).
   const idxOntem = (DIAS_SEMANA.indexOf(weekday) + 6) % 7;
   const ontem = DIAS_SEMANA[idxOntem];
   const jOntem = janelaDoDia(unit, ontem);
-  const abertoDeOntem = allowedDays.has(ontem) && sobraDaNoiteAnterior(hour, jOntem.start, jOntem.end);
+  const abertoDeOntem =
+    allowedDays.has(ontem) &&
+    sobraDaNoiteAnterior(hour, jOntem.start, jOntem.end) &&
+    (!feriadoHoje || atravessaMeiaNoite(jOntem));
 
   return {
     enabled: true,
@@ -469,17 +508,17 @@ export function renderRegraDeAudio(): string {
   );
 }
 
-export function renderRulesGlobal(unit?: FlagsDePagamento & { sourceProdutos?: string | null; systemPrompt?: string | null }): string {
+export function renderRulesGlobal(unit?: FlagsDePagamento & { slug?: string | null; pixKey?: string | null; sourceProdutos?: string | null; systemPrompt?: string | null }): string {
   // Unidade sem pagamento antecipado (Timbó): o passo "Pix" e os botões "Pix antecipado | Na clínica" não existem.
   const semAntecipado = unidadeSemAntecipado(unit);
   // Unidade com taxa de reserva (Boa Vista, decisão do João de 03/11/2026): o comprovante é conferido pela ferramenta e libera marcar.
   // As demais unidades: o texto de sempre, palavra por palavra (o bloco é cacheado).
   const linhaDoComprovante = unit?.spineBookingRequiresPayment
-    ? `COMPROVANTE de Pix (foto ou PDF) nesta unidade, que cobra taxa de reserva: com o comprovante na conversa e o dia e a hora já combinados,
+    ? `COMPROVANTE de Pix (foto ou PDF) nesta unidade, que cobra taxa de agendamento: com o comprovante na conversa e o dia e a hora já combinados,
   chame agendar_consulta — o sistema confere o comprovante (favorecido, valor, código da transação) e marca. Se a ferramenta recusar, diga ao
   paciente só o que ela mandar. NUNCA escreva "pagamento confirmado" nem "Pix caiu": o dinheiro quem confere é a equipe. "Já paguei" ou "fiz o
   pix" ESCRITO, sem a foto ou o PDF, não vale: peça o comprovante, uma vez, e não marque.
-  TAXA OBRIGATÓRIA: nesta unidade a consulta só é marcada com a taxa de reserva paga antes. NUNCA ofereça pagar tudo na
+  TAXA OBRIGATÓRIA: nesta unidade a consulta só é marcada com a taxa de agendamento paga antes. NUNCA ofereça pagar tudo na
   clínica, NUNCA dê a escolha "Pix antecipado ou na clínica" e NÃO pergunte "como prefere pagar": diga o total e as duas
   partes (a taxa antes + o restante no dia) e siga para a taxa. Se o paciente insistir em pagar tudo no dia, explique uma
   vez que a taxa garante o horário e já faz parte do valor; se recusar de novo, passe para a equipe.`
@@ -487,24 +526,51 @@ export function renderRulesGlobal(unit?: FlagsDePagamento & { sourceProdutos?: s
   Não confirma consulta: a equipe confirma em até 1 hora (com taxa de reserva, a ferramenta libera).`;
   // Sinal por Pix (Sofia 2.0): o último passo é o sinal (link gerado pela ferramenta), não a chave fixa.
   const comSinal = !!unit && sinalDaUnidade(unit) !== null;
-  const passos = semAntecipado ? 'dia → horário → dados' : comSinal ? 'dia → horário → dados → sinal (Pix)' : 'dia → horário → dados → Pix';
+  // Taxa de reserva OBRIGATÓRIA (Boa Vista): o passo seguinte ao horário é a taxa (Pix + comprovante), não os dados. Com "dados → Pix"
+  // a Sofia respondia a escolha do horário com "me passa seu nome completo e um telefone" e o paciente saía achando que a vaga estava
+  // garantida (medido em produção em 19/11/2026: 6 conversas entre 05/11 e 17/11 em que a resposta à escolha do horário pedia
+  // nome/telefone sem falar da taxa; caso `taxa-de-reserva-boa-vista` do Promptfoo reprovado). Nome e telefone só entram depois do comprovante, se o cadastro não existir.
+  // Chave `pix-depois-de-marcar` (agent/pix-depois-de-marcar.ts): a forma de pagamento deixa de ser passo ANTES de marcar.
+  const pixDepois = pixDepoisDeMarcar(unit, { semAntecipado, taxaObrigatoria: !!unit?.spineBookingRequiresPayment });
+  const passos = semAntecipado
+    ? 'dia → horário → dados'
+    : unit?.spineBookingRequiresPayment
+      ? 'dia → horário → taxa de agendamento (Pix + comprovante) → só então os dados (nome e telefone, se faltarem)'
+      : pixDepois
+        ? comSinal
+          ? 'dia → horário → dados → marcar (sem perguntar a forma de pagamento) → oferta do sinal (Pix), uma vez, DEPOIS de marcar'
+          : unit?.pixKey?.trim() && unit && precosDaConsulta({ ...unit, sourceProdutos: unit.sourceProdutos ?? null, systemPrompt: unit.systemPrompt ?? '' })
+            ? 'dia → horário → dados → marcar (sem perguntar a forma de pagamento) → oferta do valor antecipado pelo Pix (com a chave), uma vez, DEPOIS de marcar'
+            : 'dia → horário → dados → marcar (sem perguntar a forma de pagamento: vale pagar na clínica)'
+        : comSinal
+          ? 'dia → horário → dados → sinal (Pix)'
+          : 'dia → horário → dados → Pix';
   // Taxa de reserva OBRIGATÓRIA (Boa Vista): não existe "Na clínica" como escolha — com esse exemplo a Sofia perguntava
   // "Pix antecipado ou pagar tudo na clínica no dia?" (Mivanildo 03/11, Maiza 04/11).
-  const exemplosDeBotao = semAntecipado || unit?.spineBookingRequiresPayment
+  const exemplosDeBotao = semAntecipado || unit?.spineBookingRequiresPayment || pixDepois
     ? '(escolher entre os horários que você ofereceu; '
     : comSinal
       ? `(escolher entre os horários que você ofereceu; "Sinal de R$ ${fmtBRL((unit?.sinalPixCentavos ?? 0) / 100)}" ou "Pagar no dia";\n  `
       : '(escolher entre os horários que você ofereceu; "Pix antecipado" ou "Na clínica";\n  ';
+  // Taxa de reserva obrigatória: o dia combinado leva à TAXA, não ao agendar_consulta (a ferramenta recusa sem o comprovante, e a recusa
+  // mandava dizer que "o horário fica separado" — a promessa que o passo 3 da agenda acaba de proibir). Nas demais, o texto de sempre.
+  const comTaxaObrigatoria = !!unit?.spineBookingRequiresPayment && !semAntecipado;
+  const confirmacaoDoDia = comTaxaObrigatoria
+    ? `Resposta curta à SUA PRIMEIRA pergunta "consegue
+  vir {dia} às {hora}?" também confirma: "sim", "ok", "pode ser", "beleza", "combinado" — o dia está combinado: siga para a taxa de agendamento
+  (Pix + comprovante) e NÃO marque ainda. Também JÁ É confirmação — vá à taxa sem perguntar "consegue vir?" de novo: a própria
+  pessoa escreve o dia/hora que quer entre os que você ofereceu ("terça às 11:30", "amanhã 14h30").`
+    : `Resposta curta à SUA PRIMEIRA pergunta "consegue
+  vir {dia} às {hora}?" também confirma: "sim", "ok", "pode ser", "beleza", "combinado" — siga e
+  marque. Também JÁ É confirmação — marque sem perguntar "consegue vir?" de novo: a própria
+  pessoa escreve o dia/hora que quer entre os que você ofereceu ("terça às 11:30", "amanhã 14h30").`;
   return xmlBlock('regras_gerais', `- ANTI-ALUCINAÇÃO: nunca invente fatos sobre a clínica (preços, horários,
   procedimentos, prazos, políticas, médicos, especialidades, endereços).
   Use APENAS o que está nas Fontes Oficiais acima OU na Base de Conhecimento.
   Se a informação não está em nenhum dos dois, responda: "Vou confirmar isso
   com a equipe e te retorno, tá? 😊". Pequenas variações de tom OK; inventar fatos NÃO.
 - CONFIRMAÇÃO: só está confirmado quando a pessoa diz, SEM condição, que vem naquele dia e hora
-  ("sim, vou", "confirmado", "pode confirmar"). Resposta curta à SUA PRIMEIRA pergunta "consegue
-  vir {dia} às {hora}?" também confirma: "sim", "ok", "pode ser", "beleza", "combinado" — siga e
-  marque. Também JÁ É confirmação — marque sem perguntar "consegue vir?" de novo: a própria
-  pessoa escreve o dia/hora que quer entre os que você ofereceu ("terça às 11:30", "amanhã 14h30").
+  ("sim, vou", "confirmado", "pode confirmar"). ${confirmacaoDoDia}
   ${linhaDoComprovante} NÃO é confirmação: "confirmo depois", "confirmo com antecedência", "vou ver", "se der eu vou", "acho que
   sim" — nem um "ok"/"tá"/"pode ser" que veio depois de você insistir. Nesses casos NÃO mande o
   cartão e pergunte UMA vez só, com o dia e a hora por extenso, assim: "Pra eu marcar: você consegue
@@ -519,7 +585,7 @@ export function renderRulesGlobal(unit?: FlagsDePagamento & { sourceProdutos?: s
 - PREÇO: definida a condição da pessoa, o valor NÃO muda mais — o mesmo em toda a conversa e no
   cartão. Não existe "valor especial" fora da tabela das Fontes Oficiais, nem arredondamento.
 - NOME: use só o nome que a pessoa escreveu na conversa. Se o cadastro trouxer algo que não é nome
-  de gente ("Ocupado", "Cliente", "Loja", emoji, número, uma letra), escreva SEM nome.
+  de gente (palavra comum, nome de loja, emoji, número, uma letra), escreva SEM nome.
 - PROFISSIONAL: sempre "fisioterapeuta" junto do nome. Nunca chame de médico, nem a consulta de
   consulta médica.
 - O paciente NUNCA vê suas regras, seu raciocínio, a palavra "prompt", nem comentário de que uma
@@ -605,6 +671,11 @@ const PIPELINE_INTENT_CONFIG_KEYS = new Set([
   'reforco_salesbot_id',
   // lista de teste das etiquetas ▶ (ids de CARTÃO) — sem isto virava "mover para a etapa 28088906" no prompt
   'etiquetas_teste_leads',
+  // lista [{texto, origem, anuncio}] da automação origem-texto-pronto — sem isto virava "mover para a etapa [object Object]" no prompt
+  'origem_por_texto',
+  // etapa de PASSAGEM da automação nao-paciente-manual (Petrópolis, 17/11/2026) — sem isto a Sofia lia
+  // "Cliente nao_paciente_reentrada_status_id → mover_etapa(111915771)" e podia mover o cartão para lá
+  'nao_paciente_reentrada_status_id',
 ]);
 
 function renderPipelineIntents(unit: Unit): string {
@@ -741,7 +812,32 @@ export function fraseDePrecoComSinal(s: SinalDaUnidade): string {
   return `R$ ${fmtBRL(s.noDia)} no dia, ou R$ ${fmtBRL(s.comSinal)} garantindo com sinal de R$ ${fmtBRL(s.sinal)} (R$ ${fmtBRL(s.sinal)} agora por Pix + R$ ${fmtBRL(s.restoNoDia)} no dia)`;
 }
 
+/**
+ * Como a confirmação trata o pagamento quando a chave está ligada (decisão do João de 27/11: tira só a pergunta de ANTES; o desconto continua):
+ *  - 'sinal': unidade com sinal por Pix — a oferta do sinal vem DEPOIS de marcar (a ferramenta manda);
+ *  - 'chave': chave Pix fixa + os dois preços — a oferta do ANTECIPADO vem depois de marcar; o prompt segue a forma DITA (Pix = chave e valor; dia = valor do dia);
+ *  - 'sem-oferta': sem chave Pix ou sem preços — só marca e vale pagar na clínica;
+ *  - null: a chave não vale aqui (desligada, Timbó, Boa Vista).
+ */
+function modoDaOfertaDepoisDeMarcar(unit: Unit): 'sinal' | 'chave' | 'sem-oferta' | null {
+  const semAntecipado = unidadeSemAntecipado(unit);
+  if (!pixDepoisDeMarcar(unit, { semAntecipado, taxaObrigatoria: !!unit.spineBookingRequiresPayment })) return null;
+  if (sinalDaUnidade(unit)) return 'sinal';
+  return unit.pixKey?.trim() && precosDaConsulta(unit) ? 'chave' : 'sem-oferta';
+}
+
 function linhaValorConsulta(unit: Unit): string {
+  // Chave `pix-depois-de-marcar`: sem oferta possível, a linha é a do dia; com sinal, os dois preços (a escolha vem depois); com chave Pix fixa, a
+  // linha de sempre ("R$ antecipado ou R$ no dia") — o desconto NÃO some.
+  const modo = modoDaOfertaDepoisDeMarcar(unit);
+  if (modo === 'sem-oferta') {
+    const pDia = precosDaConsulta(unit);
+    if (pDia) return `✨ Valor: R$ ${fmtBRL(pDia.noDia)} no dia, na clínica`;
+  }
+  if (modo === 'sinal') {
+    const sinalP = sinalDaUnidade(unit);
+    if (sinalP) return `✨ Valor: ${fraseDePrecoComSinal(sinalP)}`;
+  }
   if (unidadeSemAntecipado(unit)) {
     // O valor vem das fontes da unidade (nada chumbado); a forma de pagamento mora nesta linha — não há parágrafo à parte.
     const valor = valorDaConsultaNoDia(unit.sourceProdutos);
@@ -783,6 +879,52 @@ function renderHorariosPorDia(unit: Unit): string {
   return ` Esse horário vale para ${dias || 'os demais dias'}. ${partes.join('. ')}. Nunca ofereça horário fora da janela do dia.`;
 }
 
+/**
+ * Os passos 3 a 6 da SEQUÊNCIA OBRIGATÓRIA da agenda: o que acontece quando o paciente escolhe o horário.
+ *
+ * Unidade com taxa de reserva obrigatória (Boa Vista): a escolha do horário NÃO é a hora de pedir nome e telefone nem de dizer que a
+ * vaga está garantida — é a hora de explicar a taxa, passar a chave Pix e pedir o comprovante. O código já recusa marcar sem o
+ * comprovante (`decidirTrava`), então um "me passa seu nome pra garantir sua vaga" não marcava nada, mas deixava o paciente achando que
+ * sim. As demais unidades: o texto de sempre, palavra por palavra.
+ */
+export function sequenciaDepoisDoHorario(unit: Unit, moverDepois: (passo: number) => string): string {
+  if (!unit.spineBookingRequiresPayment || unidadeSemAntecipado(unit)) {
+    return `3. Quando ele escolher, chame buscar_paciente({ nome }) para achar o cadastro.
+4. Se NÃO achar, pergunte o nome completo e o telefone com DDD e chame
+   cadastrar_paciente({ nome, telefone }). Ela devolve o idClient e o
+   agendamento segue normalmente — não transfira por causa disso.
+5. Com o idClient em mãos, chame agendar_consulta({ idClient, data, hora }).${moverDepois(6)}`;
+  }
+  // "taxa de agendamento" é o nome que o paciente lê nas Fontes e no follow-up desta unidade: um nome só para a mesma cobrança.
+  const p = precosDaConsulta(unit);
+  const valorDaTaxa = p ? ` de R$ ${fmtBRL(p.antecipado)}` : ' (o valor exato está nas Fontes Oficiais)';
+  const resto = p ? ` (abate do total: ficam R$ ${fmtBRL(p.noDia)} no dia)` : ' (ela abate do total)';
+  const chave = unit.pixKey?.trim();
+  const titular = unit.pixHolder?.trim();
+  const ondeEstaAChave = chave
+    ? `a chave Pix ${chave}${titular ? ` (${titular})` : ''}`
+    : 'a chave Pix de <dados_da_clinica> (nunca invente uma)';
+  const exemplo = `Pra garantir esse horário, a taxa de agendamento ${p ? `é R$ ${fmtBRL(p.antecipado)}` : 'é {o valor das Fontes Oficiais}'} por Pix${chave ? ` (chave ${chave})` : ''}. Me manda o comprovante aqui?`;
+  return `3. Quando ele ESCOLHER o horário, a PRÓXIMA mensagem é sobre a TAXA e é só texto, SEM chamar ferramenta
+   nenhuma (nem consultar_horarios, nem agendar_consulta) — não pede nome nem telefone e não diz que a vaga JÁ está garantida, reservada ou salva. Nessa mensagem diga: o horário só fica garantido com a taxa de
+   agendamento${valorDaTaxa}${resto}, paga por Pix; passe ${ondeEstaAChave} e peça o comprovante (foto ou PDF) aqui na conversa.
+   Exemplo: "${exemplo}". Só isso: nem nome, nem telefone, nem outro pedido na mesma mensagem (um passo por mensagem).
+   Nessa mensagem NÃO escreva "ficou reservado", "fica reservado", "está garantido" nem "é seu": o horário
+   só passa a existir quando agendar_consulta marcar.
+   Escolher o horário JÁ confirma o dia: não pergunte "consegue vir?" antes da taxa. Esse horário saiu da lista que você consultou
+   há instantes, nesta conversa: consultar_horarios de novo só atrasa o pedido da taxa (a ferramenta agendar_consulta confere se o
+   horário segue livre quando o comprovante chegar). Responda já, em uma mensagem curta, SEM repetir dia e hora; o endereço e o que
+   falta pagar no dia vêm na confirmação, depois que a consulta for marcada.
+4. Com o comprovante na conversa, é AGORA que entram os dados: se você ainda não sabe o nome completo dele (o que ele escreveu na
+   conversa), pergunte — uma coisa por mensagem — e só então chame buscar_paciente({ nome }) para achar o cadastro. Nunca busque
+   com um nome que você adivinhou.
+5. Se NÃO achar, pergunte o telefone com DDD (só se faltar) e chame cadastrar_paciente({ nome, telefone }). Ela devolve o idClient
+   e o agendamento segue — não transfira por causa disso.
+6. Com o idClient em mãos, chame agendar_consulta({ idClient, data, hora }); a ferramenta confere o comprovante. Se ela recusar
+   porque o horário foi ocupado nesse meio tempo, ele JÁ pagou: peça desculpas em uma frase, chame consultar_horarios, ofereça
+   outro e diga que o comprovante segue valendo para o novo horário.${moverDepois(7)}`;
+}
+
 function renderAgenda(unit: Unit): string {
   if (!unit.spineEnabled) return '';
 
@@ -793,11 +935,13 @@ function renderAgenda(unit: Unit): string {
 
   const intents = unit.pipelineIntents as Record<string, number> | null;
   const etapaAgendado = intents?.scheduled_meeting;
-  const moverDepois = etapaAgendado
-    ? `\n6. SÓ DEPOIS de a consulta ser marcada com sucesso, chame ` +
-      `mover_etapa({ statusId: ${etapaAgendado} }). Se a marcação falhou, NÃO mova nada — ` +
-      `a etapa tem que refletir o que de fato aconteceu.`
-    : '';
+  // O número do passo depende da sequência (5 passos; 6 com a taxa de reserva): quem monta a sequência passa o número.
+  const moverDepois = (passo: number): string =>
+    etapaAgendado
+      ? `\n${passo}. SÓ DEPOIS de a consulta ser marcada com sucesso, chame ` +
+        `mover_etapa({ statusId: ${etapaAgendado} }). Se a marcação falhou, NÃO mova nada — ` +
+        `a etapa tem que refletir o que de fato aconteceu.`
+      : '';
 
   const endereco = unit.clinicAddress?.trim();
   const pix = unit.pixKey?.trim();
@@ -816,10 +960,17 @@ function renderAgenda(unit: Unit): string {
   // Unidade sem pagamento antecipado (Timbó): só se paga no dia — nunca chave, nunca "garantir a vaga".
   const semAntecipado = unidadeSemAntecipado(unit);
   const sinalDaConfirmacao = sinalDaUnidade(unit);
-  const linhaPix = semAntecipado
+  // Chave `pix-depois-de-marcar`: a forma NÃO foi perguntada antes de marcar. O modelo de confirmação segue a forma DITA: escolheu o Pix → chave e valor
+  // antecipado (ou o link do sinal); escolheu o dia ou não respondeu → valor no dia. Nunca "a vaga é garantida com o PIX" a quem nem escolheu.
+  const modo = modoDaOfertaDepoisDeMarcar(unit);
+  const linhaPix = semAntecipado || modo === 'sem-oferta'
     ? PAGAMENTO_NO_DIA
     : unit.spineBookingRequiresPayment
       ? 'Pagamento antecipado recebido — o horário está garantido. No dia, fica só o restante do valor.'
+      : modo === 'chave' && pix
+        ? `{SÓ se ele escolheu o Pix antecipado: "Pagando antes pelo Pix, a chave é: ${pix}${favorecido ? ` (${favorecido})` : ''}. Pode pagar até a véspera." Se escolheu pagar no dia ou ainda não respondeu: omita este parágrafo (a oferta única do antecipado vem da resposta da ferramenta agendar_consulta)}`
+        : modo === 'sinal' && sinalDaConfirmacao
+          ? `{SÓ se ele ACEITOU o sinal: "Para garantir pelo valor com sinal, o sinal de R$ ${fmtBRL(sinalDaConfirmacao.sinal)} é pago por este Pix: <o link que gerar_sinal_pix devolveu, copiado exatamente>". Sem o link, diga que a equipe envia o Pix em instantes. Se escolheu pagar tudo no dia ou ainda não respondeu: omita este parágrafo (a oferta do sinal vem da resposta da ferramenta agendar_consulta)}`
       : sinalDaConfirmacao
         ? `{SÓ se ele escolheu o sinal: "Para garantir a vaga, o sinal de R$ ${fmtBRL(sinalDaConfirmacao.sinal)} é pago por este Pix: <o link que gerar_sinal_pix devolveu, copiado exatamente>". Sem o link, diga que a equipe envia o Pix em instantes. Quem escolheu pagar tudo no dia: omita este parágrafo}`
         : pix
@@ -827,7 +978,12 @@ function renderAgenda(unit: Unit): string {
           : 'A equipe envia a chave do PIX para garantir a vaga.';
   const regraDoValor = semAntecipado
     ? `- ${REGRA_SEM_ANTECIPADO}\n  NUNCA escreva "à vista". Não arredonde.`
-    : sinalDaConfirmacao
+    : modo === 'sem-oferta'
+      ? `- A forma de pagamento NÃO foi perguntada: vale pagar na clínica, no dia. NÃO escreva "a vaga é garantida com o PIX", NÃO envie chave Pix e NÃO fale de valor antecipado nesta mensagem.
+  Se ELE perguntar se dá para pagar antes: diga que vai verificar com a equipe e chame resumir_lead_para_sdr (a promessa fica registrada); NUNCA prometa a chave sem registrar. NUNCA escreva "à vista". Não arredonde nem ofereça desconto.`
+      : modo === 'chave'
+        ? `- A forma de pagamento NÃO foi perguntada antes de marcar. O valor menor é o ANTECIPADO (pago antes, pelo Pix, com a chave); o maior é o valor no dia. A oferta do antecipado sai UMA vez, DEPOIS de marcar, como a ferramenta agendar_consulta mandar; escolheu o dia: valor no dia, sem chave.\n  NUNCA escreva "à vista" nem "a vaga é garantida com o PIX". Não arredonde nem ofereça desconto além desse.`
+        : sinalDaConfirmacao
       ? `- Os valores desta unidade: ${fraseDePrecoComSinal(sinalDaConfirmacao)}. NUNCA escreva "à vista". Não arredonde nem ofereça desconto.
   O sinal é SEMPRE o link que a ferramenta gerar_sinal_pix devolveu: NUNCA envie chave Pix nem escreva que a equipe envia a chave.`
       : `- O valor menor é o ANTECIPADO (pago antes da consulta); o maior é o valor no dia.\n  NUNCA escreva "à vista". Não arredonde nem ofereça desconto.`;
@@ -880,7 +1036,7 @@ CANCELAR E REMARCAR:
   com confirmado=true se ele disser que quer mesmo cancelar.
 - Se ele hesitar ou disser que só quer mudar o dia, NÃO cancele — remarque.
 - Depois de cancelar, pergunte se quer remarcar. Consulta desmarcada e paciente
-  sem próximo passo é paciente perdido.
+  sem próximo passo é paciente perdido.${oferecerNovoHorario(unit.slug) === 'ligado' ? blocoOfertaDeRemarcar() : ''}
 
 QUANDO A CONSULTA FOR MARCADA COM SUCESSO, mande EXATAMENTE este formato — é o
 momento em que o paciente vai reler pra conferir, então precisa ser blocado e
@@ -931,11 +1087,7 @@ SEQUÊNCIA OBRIGATÓRIA, sem pular passo:
    horários: consulte e ofereça os dois. Só pergunte a preferência quando a agenda
    não devolver horário. No MÁXIMO 2 ou 3 opções da lista. Oferecer dez
    vira lista de compras e o paciente não escolhe nenhum.
-3. Quando ele escolher, chame buscar_paciente({ nome }) para achar o cadastro.
-4. Se NÃO achar, pergunte o nome completo e o telefone com DDD e chame
-   cadastrar_paciente({ nome, telefone }). Ela devolve o idClient e o
-   agendamento segue normalmente — não transfira por causa disso.
-5. Com o idClient em mãos, chame agendar_consulta({ idClient, data, hora }).${moverDepois}
+${sequenciaDepoisDoHorario(unit, moverDepois)}
 
 QUANDO A TOOL RECUSAR (horário ocupado, bloqueado ou agenda pausada):
 - NUNCA diga que está agendado. Nunca prometa dia ou hora.
@@ -1357,7 +1509,7 @@ oferecer horário para quem ainda não contou a dor perde a venda, e investigar 
 dor de quem já escolheu o horário perde a paciência dele.
 
   ESTADO                          PRÓXIMO MOVIMENTO
-${tabelaInicio}  escolheu horário             →  buscar/cadastrar paciente e agendar
+${tabelaInicio}  escolheu horário             →  ${comTaxa ? 'pedir a taxa de agendamento (Pix) e o comprovante; só com ele, cadastro e agenda' : 'buscar/cadastrar paciente e agendar'}
   agendou                      →  confirmar em bloco e proteger o comparecimento
   objeção em qualquer ponto    →  acolher, reenquadrar, e VOLTAR ao movimento
                                   que estava fazendo — não recomece do zero
@@ -1417,6 +1569,13 @@ function renderWelcomeCoupon(unit: Unit): string {
 
 function renderBusinessHours(unit: Unit): string {
   if (!unit.businessHoursEnabled) return '';
+  const expediente = lerExpediente(unit.businessHoursExpediente, unit.slug);
+  if (expediente) {
+    return xmlBlock('horario_comercial', `- A equipe da clínica atende: ${descreverExpediente(expediente)} (${unit.businessHoursTimezone}),
+  exceto feriados nacionais. Esta IA atende todo o resto: à noite, nos fins de semana e nos feriados nacionais.
+- Quando o cliente escrever no horário da equipe, esta IA NÃO responde. Você não precisa
+  se preocupar com isso — apenas responda normalmente quando estiver no ar.`);
+  }
   const days = unit.businessHoursDays.join(', ');
   return xmlBlock('horario_comercial', `- Atendimento ativo: ${days}, das ${unit.businessHoursStart}h às ${unit.businessHoursEnd}h
   (${unit.businessHoursTimezone}).
@@ -1934,6 +2093,28 @@ export interface ComposeInput {
   historico?: Fala[];
   /** A oferta do disparo de campanha que este paciente recebeu nos últimos dias (null = não recebeu). */
   ofertaDaCampanha?: OfertaVigente | null;
+  /**
+   * A unidade pediu a hora de agora no turno (automação `hora-no-turno`): o papel dela manda escolher saudação ou nome pela hora.
+   * Só vale no bloco do turno (`dynamic`), nunca no prefixo cacheado.
+   */
+  horaNoTurno?: boolean;
+  /** O instante do turno. O grafo fixa um por turno, para a hora não mudar entre as voltas das ferramentas. Padrão: agora. */
+  agora?: Date;
+}
+
+/**
+ * «Agora: quinta-feira 19/11, 14:44 (horário da clínica).» — a hora que o papel da unidade manda usar («bom dia/boa tarde»,
+ * nome da atendente por turno). Muda a cada minuto, então SÓ pode ir no bloco do turno, depois do ponto de cache; o prompt do
+ * sistema cacheado nunca a vê. Vazio quando a unidade não pediu (todas, até alguém ligar `hora-no-turno`).
+ */
+export function renderAgoraNoTurno(input: Pick<ComposeInput, 'unit' | 'horaNoTurno' | 'agora'>): string {
+  if (!input.horaNoTurno) return '';
+  return xmlBlock(
+    'agora',
+    `${renderAgoraDoTurno(input.agora ?? new Date(), fusoDaUnidade(input.unit))}\n` +
+      'O NOME da atendente segue o turno em que a conversa COMEÇOU (se você já se apresentou, mantenha o nome que usou). ' +
+      'O CUMPRIMENTO (bom dia, boa tarde, boa noite) é sempre pela hora de agora.',
+  );
 }
 
 /**
@@ -1971,12 +2152,20 @@ function renderSoCumprimento(userMessage?: string): string {
  * vezes, mesma pergunta sem resposta, áudio não ouvido — repeticao.ts) e paciente insistindo no preço
  * (preco-insistido.ts). Sem histórico (playground, régua), nada.
  */
-function blocosDoHistorico(unit: Unit, historico: Fala[] | undefined): { semPedirNome: boolean; blocos: string[] } {
-  if (!historico || historico.length === 0) return { semPedirNome: false, blocos: [] };
+function blocosDoHistorico(
+  unit: Unit,
+  historico: Fala[] | undefined,
+  fatos?: Record<string, unknown> | null,
+): { semPedirNome: boolean; jaRespondidos: string[]; blocos: string[] } {
+  if (!historico || historico.length === 0) return { semPedirNome: false, jaRespondidos: [], blocos: [] };
   const repeticao = analisarRepeticao(historico);
   const blocos: string[] = [];
   const rep = renderRepeticao(repeticao);
   if (rep) blocos.push(rep);
+  // O que ele JÁ respondeu (tempo da dor, cidade, rotina): a Sofia não pergunta de novo (pergunta-respondida.ts).
+  const respondidas = perguntaJaRespondidaLigada(unit.slug) ? jaRespondidas(historico, fatos) : [];
+  const jaDito = renderJaRespondido(respondidas);
+  if (jaDito) blocos.push(jaDito);
   // Agradeceu/se despediu/vai se organizar: resposta curta, sem horário (paciente-encerrou.ts).
   const encerrou = renderPacienteEncerrou(historico, {
     perguntarMotivo: automacaoLigada(unit.slug, 'encerramento-pergunta-motivo', process.env.ENCERRAMENTO_PERGUNTA_MOTIVO_SLUGS),
@@ -2011,7 +2200,7 @@ function blocosDoHistorico(unit: Unit, historico: Fala[] | undefined): { semPedi
   if (pergunta) blocos.push(pergunta);
   const emTratamento = clinica ? renderFalaDePaciente(historico) : '';
   if (emTratamento) blocos.push(emTratamento);
-  return { semPedirNome: pararDePedirNome(repeticao), blocos };
+  return { semPedirNome: pararDePedirNome(repeticao), jaRespondidos: rotulosRespondidos(respondidas), blocos };
 }
 
 /**
@@ -2238,9 +2427,9 @@ export function renderConsultaMarcada(
 }
 
 /** O relógio da unidade que os blocos dinâmicos usam para saber o que já passou. */
-function relogioDaUnidade(unit: Unit): { agoraLocal: string; tz: string } {
+function relogioDaUnidade(unit: Unit, agora?: Date): { agoraLocal: string; tz: string } {
   const tz = fusoDaUnidade(unit);
-  return { agoraLocal: agoraLocalISO(tz), tz };
+  return { agoraLocal: agoraLocalISO(tz, agora), tz };
 }
 
 /** ◷ Data da Consulta do cartão, se já passou (com a folga de 4 h) e é recente. */
@@ -2459,7 +2648,7 @@ export function composeSystemPrompt(input: ComposeInput): string {
   } = input;
 
   const customBase = escolherBase(unit, agentConfigPrompt);
-  const doHistorico = blocosDoHistorico(unit, input.historico);
+  const doHistorico = blocosDoHistorico(unit, input.historico, leadMemory?.facts as Record<string, unknown> | null | undefined);
 
   if (unit.singlePromptMode) {
     const single: string[] = [];
@@ -2467,9 +2656,9 @@ export function composeSystemPrompt(input: ComposeInput): string {
     // O prompt único é escrito à mão: as chaves de conversa curta entram logo depois dele, para valer mais (conversa-direta.ts).
     const conversaDiretaSingle = renderConversaDiretaDaUnidade(unit);
     if (conversaDiretaSingle) single.push(conversaDiretaSingle);
-    const memBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit)));
+    const memBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit), input.agora));
     if (memBlock) single.push(memBlock);
-    const outraBlockSingle = renderConversaComOutraSofia(outraSofia, unit.spineEnabled, relogioDaUnidade(unit));
+    const outraBlockSingle = renderConversaComOutraSofia(outraSofia, unit.spineEnabled, relogioDaUnidade(unit, input.agora));
     if (outraBlockSingle) single.push(outraBlockSingle);
     const semAgendaSingle = renderSemAgenda(unit);
     if (semAgendaSingle) single.push(semAgendaSingle);
@@ -2482,16 +2671,19 @@ export function composeSystemPrompt(input: ComposeInput): string {
     }
     const knBlock = renderKnowledge(knowledge);
     if (knBlock) single.push(knBlock);
-    const consultaBlockSingle = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit)), input.pacienteFranquia);
+    const consultaBlockSingle = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia);
     if (consultaBlockSingle) single.push(consultaBlockSingle);
-    const etapaBlockSingle = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit)));
-    const cartaoBlockSingle = consultaBlockSingle ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit)));
+    const etapaBlockSingle = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora));
+    const cartaoBlockSingle = consultaBlockSingle ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit), input.agora));
     if (cartaoBlockSingle) single.push(cartaoBlockSingle);
     const anuncioBlockSingle = renderAnuncioDeOrigem(estadoEtapa?.anuncio);
     if (etapaBlockSingle) single.push(etapaBlockSingle);
     if (anuncioBlockSingle) single.push(anuncioBlockSingle);
     const ofertaBlockSingle = renderOfertaDaCampanha(input.ofertaDaCampanha);
     if (ofertaBlockSingle) single.push(ofertaBlockSingle);
+    // No fim, como no caminho montado: a hora muda por minuto e não pode ficar antes de texto estável (cache por prefixo)
+    const agoraSingle = renderAgoraNoTurno(input);
+    if (agoraSingle) single.push(agoraSingle);
     single.push(...doHistorico.blocos);
     return single.join('\n\n');
   }
@@ -2511,7 +2703,7 @@ export function composeSystemPrompt(input: ComposeInput): string {
   blocks.push(renderRegraDeAudio());
   blocks.push(renderReacaoEElogio());
   blocks.push(renderNaoPaciente());
-  blocks.push(xmlBlock('calendario', renderCalendario(new Date(), fusoDaUnidade(unit))));
+  blocks.push(xmlBlock('calendario', renderCalendario(input.agora ?? new Date(), fusoDaUnidade(unit))));
 
   const featureBlocks = [
     renderCollectName(unit),
@@ -2543,12 +2735,12 @@ export function composeSystemPrompt(input: ComposeInput): string {
   // própria IA grava; sem isso ela sabe o que já foi dito e não o que falta.
   const faltaBlock = renderFaltaParaAgendar(
     (leadMemory?.facts as Record<string, unknown> | null) ?? null,
-    { semPedirNome: doHistorico.semPedirNome, ...jeitoDaConversa(unit) },
+    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit) },
   );
   if (lessonsBlock) blocks.push(lessonsBlock);
-  const memoryBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit)));
+  const memoryBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (memoryBlock) blocks.push(memoryBlock);
-  const outraSofiaBlock = renderConversaComOutraSofia(outraSofia, unit.spineEnabled, relogioDaUnidade(unit));
+  const outraSofiaBlock = renderConversaComOutraSofia(outraSofia, unit.spineEnabled, relogioDaUnidade(unit, input.agora));
   if (outraSofiaBlock) blocks.push(outraSofiaBlock);
   if (faltaBlock) blocks.push(faltaBlock);
   // Se a resposta anterior não chegou, ela precisa saber ANTES de responder:
@@ -2585,11 +2777,11 @@ export function composeSystemPrompt(input: ComposeInput): string {
   const flaggedBlock = renderFlaggedExamples(flaggedExamples);
   if (flaggedBlock) blocks.push(flaggedBlock);
 
-  const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit)), input.pacienteFranquia);
+  const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia);
   if (consultaBlock) blocks.push(consultaBlock);
-  const cartaoBlock = consultaBlock ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit)));
+  const cartaoBlock = consultaBlock ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (cartaoBlock) blocks.push(cartaoBlock);
-  const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit)));
+  const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (etapaBlock) blocks.push(etapaBlock);
 
   // DEPOIS de <coleta_origem> de propósito: quando o rastreio já sabe o anúncio,
@@ -2599,6 +2791,10 @@ export function composeSystemPrompt(input: ComposeInput): string {
   if (anuncioBlock) blocks.push(anuncioBlock);
   const ofertaBlock = renderOfertaDaCampanha(input.ofertaDaCampanha);
   if (ofertaBlock) blocks.push(ofertaBlock);
+  // A hora vai NO FIM, junto do que é do turno: o cache por prefixo (OpenAI) vale até o primeiro byte que muda, e a hora muda a
+  // cada minuto — no meio do texto ela jogaria fora as ações, regras, modelos, rede e base de conhecimento que vêm depois.
+  const agoraBlock = renderAgoraNoTurno(input);
+  if (agoraBlock) blocks.push(agoraBlock);
   // Por último entre os blocos do turno: é a ordem mais específica e precisa ser a mais recente.
   blocks.push(...doHistorico.blocos);
 
@@ -2633,7 +2829,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   } = input;
 
   const customBase = escolherBase(unit, agentConfigPrompt);
-  const doHistorico = blocosDoHistorico(unit, input.historico);
+  const doHistorico = blocosDoHistorico(unit, input.historico, leadMemory?.facts as Record<string, unknown> | null | undefined);
 
   // Estes três mudam POR UNIDADE, não por paciente: o calendário vira uma vez
   // por dia (renderCalendario recebe a data sem hora, de propósito), o endereço
@@ -2642,25 +2838,30 @@ export function composeSystemPromptParts(input: ComposeInput): {
   // e eram cobrados de novo em TODA chamada. Vão pro fim do bloco de 1h: o preço
   // é uma invalidação por dia, contra ~200 releituras por dia na Serra.
   const porUnidade: string[] = [];
-  porUnidade.push(xmlBlock('calendario', renderCalendario(new Date(), fusoDaUnidade(unit))));
+  porUnidade.push(xmlBlock('calendario', renderCalendario(input.agora ?? new Date(), fusoDaUnidade(unit))));
   const ondeFica = renderOndeFica(unit);
   if (ondeFica) porUnidade.push(ondeFica);
   const lessonsBlock = renderLessons(lessons);
   if (lessonsBlock) porUnidade.push(lessonsBlock);
 
   const dynamic: string[] = [];
+  // A hora do turno. Fica FORA do prefixo cacheado (1 h), então o cache grande não se perde; o que muda a cada minuto é este bloco, e
+  // com ele o cache da CONVERSA (as mensagens depois do sistema, `cache-conversa`) só acerta dentro do mesmo minuto — custo pequeno
+  // (a conversa de Tatuí é curta) e só de quem ligou `hora-no-turno`.
+  const agoraBlock = renderAgoraNoTurno(input);
+  if (agoraBlock) dynamic.push(agoraBlock);
   // Depende da fala DESTE turno, então é dinâmico de verdade: não pode entrar no bloco
   // por unidade, que fica uma hora em cache.
   // A rajada inteira desde a última resposta que ele leu: "dor… boa noite" não é só um cumprimento.
   const soCumprimento = renderSoCumprimento(textoSemResposta(input.historico) ?? userMessage);
   if (soCumprimento) dynamic.push(soCumprimento);
-  const memoryBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit)));
+  const memoryBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (memoryBlock) dynamic.push(memoryBlock);
-  const outraSofiaBlock = renderConversaComOutraSofia(outraSofia, unit.spineEnabled, relogioDaUnidade(unit));
+  const outraSofiaBlock = renderConversaComOutraSofia(outraSofia, unit.spineEnabled, relogioDaUnidade(unit, input.agora));
   if (outraSofiaBlock) dynamic.push(outraSofiaBlock);
   const faltaBlock = renderFaltaParaAgendar(
     (leadMemory?.facts as Record<string, unknown> | null) ?? null,
-    { semPedirNome: doHistorico.semPedirNome, ...jeitoDaConversa(unit) },
+    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit) },
   );
   if (faltaBlock) dynamic.push(faltaBlock);
   // Se a resposta anterior não chegou, ela precisa saber ANTES de responder:
@@ -2675,11 +2876,11 @@ export function composeSystemPromptParts(input: ComposeInput): {
   }
   const knowledgeBlock = renderKnowledge(knowledge);
   if (knowledgeBlock) dynamic.push(knowledgeBlock);
-  const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit)), input.pacienteFranquia);
+  const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia);
   if (consultaBlock) dynamic.push(consultaBlock);
-  const cartaoBlock = consultaBlock ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit)));
+  const cartaoBlock = consultaBlock ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (cartaoBlock) dynamic.push(cartaoBlock);
-  const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit)));
+  const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (etapaBlock) dynamic.push(etapaBlock);
   // O anúncio que ele clicou. Faltava aqui desde a divisão cacheável/dinâmica (17/09): só
   // `composeSystemPrompt` montava o bloco, e o caminho que a Sofia usa é este — 0 de ~5.000
@@ -2788,8 +2989,12 @@ export async function composeSystemPromptForUnit(input: {
   historico?: Fala[];
   /** Onde deixar a oferta que foi carregada: o grafo a lê de volta para o guardrail de preço, sem consultar duas vezes. */
   ofertaSaida?: { valor?: OfertaVigente | null };
+  /** Onde deixar os fatos do cartão carregados: o grafo os lê de volta para a trava de pergunta repetida (pergunta-respondida.ts), sem consultar duas vezes. */
+  fatosSaida?: { valor?: Record<string, unknown> | null };
   /** Regras a mais SÓ nesta montagem, sem gravar: a prévia da página `/aprendizados/:slug` (aprendizados.controller.ts). */
   aprendizadosExtras?: string[];
+  /** O instante do turno (a hora que o bloco `<agora>` mostra, nas unidades com `hora-no-turno` ligada). Padrão: agora. */
+  agora?: Date;
 }): Promise<string> {
   return composeSystemPrompt(await loadComposeInput(input));
 }
@@ -2804,8 +3009,12 @@ export async function composeSystemPromptPartsForUnit(input: {
   historico?: Fala[];
   /** Onde deixar a oferta que foi carregada: o grafo a lê de volta para o guardrail de preço, sem consultar duas vezes. */
   ofertaSaida?: { valor?: OfertaVigente | null };
+  /** Onde deixar os fatos do cartão carregados: o grafo os lê de volta para a trava de pergunta repetida (pergunta-respondida.ts), sem consultar duas vezes. */
+  fatosSaida?: { valor?: Record<string, unknown> | null };
   /** Regras a mais SÓ nesta montagem, sem gravar: a prévia da página `/aprendizados/:slug` (aprendizados.controller.ts). */
   aprendizadosExtras?: string[];
+  /** O instante do turno (a hora que o bloco `<agora>` mostra, nas unidades com `hora-no-turno` ligada). Padrão: agora. */
+  agora?: Date;
 }): Promise<{ cacheable: string; dynamic: string }> {
   return composeSystemPromptParts(await loadComposeInput(input));
 }
@@ -2820,8 +3029,12 @@ async function loadComposeInput(input: {
   historico?: Fala[];
   /** Onde deixar a oferta que foi carregada: o grafo a lê de volta para o guardrail de preço, sem consultar duas vezes. */
   ofertaSaida?: { valor?: OfertaVigente | null };
+  /** Onde deixar os fatos do cartão carregados: o grafo os lê de volta para a trava de pergunta repetida (pergunta-respondida.ts), sem consultar duas vezes. */
+  fatosSaida?: { valor?: Record<string, unknown> | null };
   /** Regras a mais SÓ nesta montagem, sem gravar: a prévia da página `/aprendizados/:slug` (aprendizados.controller.ts). */
   aprendizadosExtras?: string[];
+  /** O instante do turno (a hora que o bloco `<agora>` mostra, nas unidades com `hora-no-turno` ligada). Padrão: agora. */
+  agora?: Date;
 }): Promise<ComposeInput> {
   const shouldRunRag =
     !!input.userMessage &&
@@ -2922,6 +3135,7 @@ async function loadComposeInput(input: {
     ofertaDoLeadP,
   ]);
   if (input.ofertaSaida) input.ofertaSaida.valor = ofertaDaCampanha;
+  if (input.fatosSaida) input.fatosSaida.valor = (leadMemory?.facts as Record<string, unknown> | null | undefined) ?? null;
 
   const telefone = contato?.phone ?? null;
 
@@ -2966,6 +3180,10 @@ async function loadComposeInput(input: {
     outraSofia,
     redeDeUnidades,
     ofertaDaCampanha,
+    // O instante do turno que o grafo fixou (já vinha no `...input`; explícito para um refactor não perder)
+    agora: input.agora,
+    // Só pergunta; quem escreve o texto é renderAgoraNoTurno, e só no bloco do turno
+    horaNoTurno: automacaoLigada(input.unit.slug, 'hora-no-turno', process.env.HORA_NO_TURNO_SLUGS),
   };
 }
 

@@ -1,4 +1,5 @@
 import axios, { AxiosError, type AxiosAdapter, type AxiosInstance, type AxiosRequestConfig } from 'axios';
+import { semTravessao } from '../lib/sem-travessao.js';
 import { ehDaConsultoria, responsavelDaTarefa, type UsuarioKommo } from '../lib/responsavel-da-tarefa.js';
 import type { Unit } from '@prisma/client';
 import { env } from '../lib/env.js';
@@ -1073,6 +1074,20 @@ export class KommoClient {
   }
 
   /**
+   * Telefone do contato, FALHANDO de verdade quando o Kommo não responde (`getContactBasico` devolve `null` nos dois casos: «sem telefone» e «não li»).
+   * Quem decide se o contato é paciente (o robô do convite ao WhatsApp) não pode tomar «não li» por «contato sem telefone».
+   */
+  async getContactPhoneOuErro(contactId: number): Promise<string | null> {
+    try {
+      const { data } = await this.http.get<{ custom_fields_values?: Array<{ field_code?: string; values?: Array<{ value?: string }> }> }>(`/contacts/${contactId}`);
+      const tel = data?.custom_fields_values?.find((f) => f.field_code === 'PHONE')?.values?.[0]?.value;
+      return typeof tel === 'string' && tel.trim() ? tel.trim() : null;
+    } catch (err) {
+      wrapAxiosError(err, `getContactPhoneOuErro(${contactId})`);
+    }
+  }
+
+  /**
    * Contatos que a busca do Kommo devolve para um texto, com os leads deles junto.
    *
    * ATENÇÃO a quem for usar isto para casar paciente: o `query` do Kommo é busca TEXTUAL
@@ -1327,6 +1342,7 @@ export class KommoClient {
   async buscarContatosPorTelefone(
     texto: string,
     limite = 50,
+    pagina = 1,
   ): Promise<Array<{ id: number; telefones: string[]; leadIds: number[] }>> {
     const termo = texto.trim();
     if (!termo) return [];
@@ -1339,7 +1355,7 @@ export class KommoClient {
             _embedded?: { leads?: Array<{ id?: number }> };
           }>;
         };
-      }>('/contacts', { params: { query: termo, limit: Math.min(50, Math.max(1, limite)), with: 'leads' } });
+      }>('/contacts', { params: { query: termo, limit: Math.min(50, Math.max(1, limite)), with: 'leads', ...(pagina > 1 ? { page: Math.floor(pagina) } : {}) } });
       if (status === 204) return [];
       return (data?._embedded?.contacts ?? []).flatMap((c) => {
         if (typeof c.id !== 'number') return [];
@@ -1703,54 +1719,7 @@ export class KommoClient {
     value: string | number | string[],
     enums: ReadonlyArray<{ id: number; value: string }> = [],
   ): Promise<void> {
-    let values: Array<Record<string, unknown>>;
-
-    if (fieldType === 'text' || fieldType === 'textarea') {
-      if (typeof value !== 'string') {
-        throw new Error(`field ${fieldId} (${fieldType}) requer string, recebeu ${typeof value}`);
-      }
-      values = [{ value: downgradeEmoji(value) }];
-    } else if (fieldType === 'numeric' || fieldType === 'monetary') {
-      // `monetary` aceita o mesmo formato do `numeric` no PATCH — só o número,
-      // sem "R$" e sem separador de milhar. Ficou de fora até 01/09/2026, e o
-      // efeito era a IA não conseguir gravar "Valor pago / entrada" quando o
-      // paciente mandava o comprovante: a tool estourava com "tipo não
-      // suportado" e o campo ficava vazio no cartão.
-      const num = paraNumero(value);
-      if (num == null) {
-        throw new Error(`field ${fieldId} (${fieldType}) recebeu valor não-numérico: ${value}`);
-      }
-      values = [{ value: num }];
-    } else if (fieldType === 'date' || fieldType === 'birthday') {
-      let unixSec: number;
-      if (typeof value === 'number') {
-        unixSec = value > 1e12 ? Math.floor(value / 1000) : Math.floor(value);
-      } else if (typeof value === 'string') {
-        const parsed = epochDeCampoData(value);
-        if (parsed == null) {
-          throw new Error(`field ${fieldId} (${fieldType}) ISO inválido: ${value}`);
-        }
-        unixSec = parsed;
-      } else {
-        throw new Error(`field ${fieldId} (${fieldType}) requer ISO string ou number`);
-      }
-      values = [{ value: unixSec }];
-    } else if (fieldType === 'select' || fieldType === 'radiobutton') {
-      if (typeof value !== 'string') {
-        throw new Error(`field ${fieldId} (${fieldType}) requer string (label da opção)`);
-      }
-      const enumId = resolveEnumId(value, enums);
-      values = enumId != null ? [{ enum_id: enumId }] : [{ value: downgradeEmoji(value) }];
-    } else if (fieldType === 'multiselect') {
-      const arr = Array.isArray(value) ? value : [value];
-      values = arr.map((v) => {
-        const label = String(v);
-        const enumId = resolveEnumId(label, enums);
-        return enumId != null ? { enum_id: enumId } : { value: downgradeEmoji(label) };
-      });
-    } else {
-      throw new Error(`field ${fieldId} tipo não suportado: ${fieldType}`);
-    }
+    const values = valoresDoCampo(fieldId, fieldType, value, enums);
 
     try {
       await this.http.patch(`/leads/${leadId}`, {
@@ -2980,7 +2949,8 @@ export class KommoClient {
 
     const t0Patch = performance.now();
     try {
-      const safeText = downgradeEmoji(text, this.creds.slug);
+      // fala ao paciente: sem travessão (João 18/11: "fica parecendo IA")
+      const safeText = downgradeEmoji(semTravessao(text), this.creds.slug);
       const wasDowngraded = safeText !== text;
       const sentBytes = Buffer.byteLength(safeText, 'utf8');
       const hasEmoji = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(safeText);
@@ -3201,7 +3171,7 @@ export class KommoClient {
     if (this.creds.bypassSalesbot && this.creds.replyFieldId) {
       const t0 = performance.now();
       try {
-        const chunks = splitIntoChunks(downgradeEmoji(text, this.creds.slug), 240);
+        const chunks = splitIntoChunks(downgradeEmoji(semTravessao(text), this.creds.slug), 240);
         for (let i = 0; i < chunks.length; i++) {
           await this.http.patch(
             `/leads/${leadId}`,
@@ -3266,7 +3236,7 @@ export class KommoClient {
     if (chatId) {
       const t0 = performance.now();
       // sem o slug de propósito (o caminho nunca aplicou sem-carinha); só o ☺️ da confirmação, onde a unidade o liga, é protegido
-      const safeText = preservandoSorrisoColorido(this.creds.slug, text, (t) => downgradeEmoji(t));
+      const safeText = preservandoSorrisoColorido(this.creds.slug, semTravessao(text), (t) => downgradeEmoji(t));
       const wasDowngraded = safeText !== text;
       try {
         const { data } = await this.http.post(`/chats/${chatId}/messages`, {
@@ -3562,3 +3532,64 @@ export const KommoService = {
 };
 
 export type KommoServiceType = typeof KommoService;
+
+/**
+ * O valor de um campo de cartão no formato do PATCH do Kommo (`[{ value }]`, `[{ enum_id }]`…), a partir do tipo do campo. Lança para valor que o tipo
+ * não aceita. É o que `setLeadCustomFieldValue` usa, separado para quem grava vários campos num PATCH só (`gravarCamposDoLead`).
+ */
+export function valoresDoCampo(
+  fieldId: number,
+  fieldType: KommoFieldType,
+  value: string | number | string[],
+  enums: ReadonlyArray<{ id: number; value: string }> = [],
+): Array<Record<string, unknown>> {
+  let values: Array<Record<string, unknown>>;
+  if (fieldType === 'text' || fieldType === 'textarea') {
+    if (typeof value !== 'string') {
+      throw new Error(`field ${fieldId} (${fieldType}) requer string, recebeu ${typeof value}`);
+    }
+    values = [{ value: downgradeEmoji(value) }];
+  } else if (fieldType === 'numeric' || fieldType === 'monetary') {
+    // `monetary` aceita o mesmo formato do `numeric` no PATCH — só o número,
+    // sem "R$" e sem separador de milhar. Ficou de fora até 01/09/2026, e o
+    // efeito era a IA não conseguir gravar "Valor pago / entrada" quando o
+    // paciente mandava o comprovante: a tool estourava com "tipo não
+    // suportado" e o campo ficava vazio no cartão.
+    const num = paraNumero(value);
+    if (num == null) {
+      throw new Error(`field ${fieldId} (${fieldType}) recebeu valor não-numérico: ${value}`);
+    }
+    values = [{ value: num }];
+  } else if (fieldType === 'date' || fieldType === 'birthday') {
+    let unixSec: number;
+    if (typeof value === 'number') {
+      unixSec = value > 1e12 ? Math.floor(value / 1000) : Math.floor(value);
+    } else if (typeof value === 'string') {
+      const parsed = epochDeCampoData(value);
+      if (parsed == null) {
+        throw new Error(`field ${fieldId} (${fieldType}) ISO inválido: ${value}`);
+      }
+      unixSec = parsed;
+    } else {
+      throw new Error(`field ${fieldId} (${fieldType}) requer ISO string ou number`);
+    }
+    values = [{ value: unixSec }];
+  } else if (fieldType === 'select' || fieldType === 'radiobutton') {
+    if (typeof value !== 'string') {
+      throw new Error(`field ${fieldId} (${fieldType}) requer string (label da opção)`);
+    }
+    const enumId = resolveEnumId(value, enums);
+    values = enumId != null ? [{ enum_id: enumId }] : [{ value: downgradeEmoji(value) }];
+  } else if (fieldType === 'multiselect') {
+    const arr = Array.isArray(value) ? value : [value];
+    values = arr.map((v) => {
+      const label = String(v);
+      const enumId = resolveEnumId(label, enums);
+      return enumId != null ? { enum_id: enumId } : { value: downgradeEmoji(label) };
+    });
+  } else {
+    throw new Error(`field ${fieldId} tipo não suportado: ${fieldType}`);
+  }
+
+  return values;
+}

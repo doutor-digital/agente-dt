@@ -99,6 +99,8 @@ export interface Automacao {
   estado: EstadoAutomacao;
   /** `true` = ninguém mexeu na tela e o valor ainda vem da variável de ambiente. */
   vemDoAmbiente: boolean;
+  /** `true` = esta unidade está FORA desta automação por regra do código: nunca liga, mesmo com `*`. */
+  fora?: boolean;
   /** O csv cru da variável, pra conferir sem abrir o Docker. */
   ambiente: string;
 }
@@ -109,7 +111,7 @@ export interface PanoramaAutomacoes {
 }
 
 /** O que uma automação em "Só no papel" faria — uma linha por cartão e decisão. Ver `backend/src/lib/so-no-papel.ts`. */
-export type AcaoSimulada = 'moveria' | 'gravaria' | 'confere' | 'diverge' | 'etiquetaria' | 'pularia' | 'alertaria';
+export type AcaoSimulada = 'moveria' | 'gravaria' | 'confere' | 'diverge' | 'etiquetaria' | 'pularia' | 'alertaria' | 'mandaria';
 
 export interface SimulacaoItem {
   leadId: number;
@@ -128,7 +130,7 @@ export interface Simulacoes {
   automacao: string;
   dias: number;
   kommoSubdomain: string | null;
-  resumo: { moveria: number; gravaria: number; confere: number; diverge: number; etiquetaria: number; pularia: number; alertaria: number; cartoes: number };
+  resumo: { moveria: number; gravaria: number; confere: number; diverge: number; etiquetaria: number; pularia: number; alertaria: number; mandaria: number; cartoes: number };
   total: number;
   itens: SimulacaoItem[];
 }

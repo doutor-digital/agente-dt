@@ -12,13 +12,17 @@
  *  - A Lia separou: consultaram e não fecharam; alta há 60 dias ou mais (retorno); `retomar_em` vencido; faltaram (7 dias).
  *  - Meta do dia: agendamentos por dia de cada caixa (`META_AGENDAMENTOS_POR_CAIXA`), somada nas caixas que a pessoa enxerga.
  */
+import { META_AGENDAMENTOS_POR_CAIXA } from './chatwoot-unidades.js';
+import { ehMensagemDeEspera } from './crm-demora/marca.js';
+import { nomeParaGravar, type MapaDeEtapas } from './chatwoot-etapas.js';
+
 const DIA = 86_400_000;
 export const DIA_MS = DIA;
 const UTC_MENOS_3 = 3 * 3600_000;
 const ETAPAS_QUALIFICACAO = new Set(['Novo lead', 'Sofia qualifica', 'Esperando humano']);
 export const MAX_FACA_AGORA = 8;
 /** caixa do Chatwoot → meta de agendamentos por dia (decisão 30 do João, 12/11/2026: Parauapebas = 5). */
-export const META_AGENDAMENTOS_POR_CAIXA: Readonly<Record<number, number>> = { 2: 5, 3: 5 };
+export { META_AGENDAMENTOS_POR_CAIXA };
 
 export interface ItemDoDia {
   id: number;
@@ -80,12 +84,15 @@ export function semInteracao(c: any, agora: number): boolean {
   const etiquetas: string[] = Array.isArray(c?.labels) ? c.labels.map(String) : [];
   const etapa = str(c?.custom_attributes?.etapa);
   const ultima = c?.last_non_activity_message;
-  const ultimaNossa = ultima && Number(ultima.message_type) === 1 && ultima.private !== true;
+  // a nossa mensagem de espera (crm-demora) não é «a equipe respondeu»
+  const ultimaNossa = ultima && Number(ultima.message_type) === 1 && ultima.private !== true && !ehMensagemDeEspera(ultima);
   const ultimaEm = Number(ultima?.created_at) * 1000;
   return etiquetas.includes('sem-resposta') || (ETAPAS_QUALIFICACAO.has(etapa) && !!ultimaNossa && agora - ultimaEm > DIA);
 }
 
-export function montarHoje(conversas: any[], agora: number, agendadasHoje: ReadonlySet<number>): Hoje {
+export function montarHoje(conversas: any[], agora: number, agendadasHoje: ReadonlySet<number>, mapa?: MapaDeEtapas | null): Hoje {
+  // `conversas` chegam com a etapa em PAPEL; na tela vai o nome que a conta usa
+  const nomeDaEtapa = (papel: string): string => nomeParaGravar(mapa, papel) ?? papel;
   const dia = diaEmBelem(agora);
   const amanha = somar(dia, 1);
   const n = { chegaram: 0, esperando: 0, naoInteragiram: 0, agendaram: 0, naAgenda: 0, faltaConfirmar: 0 };
@@ -101,9 +108,12 @@ export function montarHoje(conversas: any[], agora: number, agendadasHoje: Reado
     const id = Number(c.id);
     const nome = nomeDe(c);
     const criada = Number(c?.created_at) * 1000;
-    const esperandoDesde = Number(c?.waiting_since) * 1000;
+    // o Chatwoot zera o `waiting_since` com a nossa mensagem de espera (crm-demora), que só sai com o paciente sem resposta há 5 min ou mais:
+    // se ela é a última mensagem, a espera segue e conta daquele instante (menos os 5 min, o mínimo para ela sair)
+    const ultimaEEspera = ehMensagemDeEspera(c?.last_non_activity_message);
+    const esperandoDesde = Number(c?.waiting_since) > 0 ? Number(c?.waiting_since) * 1000 : ultimaEEspera ? Number(c?.last_non_activity_message?.created_at) * 1000 - 5 * 60_000 : NaN;
     const ultima = c?.last_non_activity_message;
-    const ultimaNossa = ultima && Number(ultima.message_type) === 1 && ultima.private !== true;
+    const ultimaNossa = ultima && Number(ultima.message_type) === 1 && ultima.private !== true && !ehMensagemDeEspera(ultima);
     const ultimaEm = Number(ultima?.created_at) * 1000;
     const quente = str(a.qualificacao) === 'Quente' || etiquetas.includes('quente');
     const responsavel = str(c?.meta?.assignee?.name) || 'Sem responsável';
@@ -124,7 +134,7 @@ export function montarHoje(conversas: any[], agora: number, agendadasHoje: Reado
     if (consulta === dia) n.naAgenda++;
     if ((consulta === dia || consulta === amanha) && (situ === '' || situ === 'Agendado')) n.faltaConfirmar++;
 
-    if ((etapa === 'Compareceu' || etapa === 'Pós-consulta') && !sim(a.fechou_tratamento)) separou.naoFecharam.push({ id, nome, detalhe: etapa });
+    if ((etapa === 'Compareceu' || etapa === 'Pós-consulta') && !sim(a.fechou_tratamento)) separou.naoFecharam.push({ id, nome, detalhe: nomeDaEtapa(etapa) });
     const alta = data10(a.data_alta);
     if (alta && somar(alta, 60) <= dia) separou.retorno60.push({ id, nome, detalhe: `alta em ${alta.split('-').reverse().join('/')}` });
     const retomar = data10(a.retomar_em);

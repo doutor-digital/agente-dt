@@ -9,7 +9,7 @@ import type { Unidade } from '../franquia-mcp/unidade.js';
 import { ErroDeEntrada } from '../franquia-mcp/travas.js';
 import { criarContextoKommo } from './kommo.js';
 import { fonteFalsa, leadFalso, unidadeKommo } from './kommo-falso.js';
-import { relatorioFunil, type DepsRelatorio } from './relatorio.js';
+import { precoDe, relatorioFunil, type DepsRelatorio } from './relatorio.js';
 
 const TOKEN = 'token-franquia-serra-0123456789abcdef';
 let falsa: FranquiaFalsa;
@@ -29,7 +29,7 @@ before(async () => {
         // Carla veio pela recepção: não tem lead no Kommo, mas é da franquia no período
         { idSchedule: 3, clientName: 'Carla Dias', dateAttendance: '2026-09-07T13:00:00Z', statusName: 'Atendido', idStatus: 42 },
       ],
-      tratamentos: [{ idTreatment: 1, idClient: 10, clientName: 'Ana Souza', created: '2026-09-05T15:00:00Z', price: 1800, category: 'Fisioterapia' }],
+      tratamentos: [{ idTreatment: 1, idClient: 10, clientName: 'Ana Souza', created: '2026-09-05T15:00:00Z', price: '1800.00', category: 'Fisioterapia' }], // a franquia manda o preço como TEXTO
     },
   });
   const franquia = criarContexto(
@@ -127,4 +127,24 @@ test('funil por CAMPANHA (campos do rastreio de anúncios no cartão)', async ()
   assert.equal(g['LEADS | WPP'].compareceram, 1); // Ana
   assert.equal(g['TRÁFEGO | WPP'].compareceram, 0); // Bruno faltou
   assert.equal(g['(sem campanha)'].leads, 3);
+});
+
+test('o preço do tratamento vem da franquia como texto («3500.00»): conta no valor do funil e no do período (antes dava 0)', async () => {
+  const r = (await relatorioFunil(deps, { unidade: 'serra', inicio: '2026-09-01', fim: '2026-09-30' })) as R;
+  const u = r.porUnidade['doutor-hernia-serra'];
+  assert.equal(u.funil.valorDosTratamentos, 1800);
+  assert.equal(u.naFranquiaNoPeriodo.valorDosTratamentosNovos, 1800);
+  assert.equal(precoDe('3500.00'), 3500);
+  assert.equal(precoDe(' 120 '), 120);
+  assert.equal(precoDe(1800), 1800);
+  assert.equal(precoDe('3.500,00'), null, 'formato brasileiro não se adivinha');
+  assert.equal(precoDe('grátis'), null);
+  assert.equal(precoDe(null), null);
+  assert.equal(precoDe(Number.NaN), null);
+});
+
+test('o funil traz «não compareceram»: a Bruno agendou e faltou', async () => {
+  const r = (await relatorioFunil(deps, { unidade: 'serra', inicio: '2026-09-01', fim: '2026-09-30' })) as R;
+  assert.equal(r.porUnidade['doutor-hernia-serra'].funil.naoCompareceram, 1);
+  assert.equal(r.rede, undefined);
 });

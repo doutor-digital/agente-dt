@@ -24,7 +24,9 @@ import { logger } from './logger.js';
 import { prisma } from './prisma.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { automacaoPorId } from './automacoes.js';
+import { ajustesDaUnidade, bancoDosRobos, SEM_AJUSTES, type AjustesDaUnidade } from './robos-estado.js';
 import { precosDaConsulta } from '../agent/prompt-composer.js';
+import { unidadeSemAntecipado, type FlagsDePagamento } from '../agent/pagamento-da-unidade.js';
 import { chaveDoTelefone } from './chatwoot-lida.js';
 import { enviarPelaEvolution } from './alerta-whatsapp.js';
 import { enviarTelegram } from './telegram.js';
@@ -32,7 +34,8 @@ import { fatosDoBanco } from './chatwoot-rotinas-dados.js';
 import { aniversariantesDaFranquia, type DepsDoAniversario } from './chatwoot-aniversario.js';
 import { fichaDoPaciente, searchClients } from '../services/spine.service.js';
 import { createKommoClientSemFreio } from '../services/kommo.service.js';
-import { chamar, contaChatwootDoAmbiente, criarContextoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
+import { chamar, contaChatwootDoAmbiente, contextoDaCaixa, criarContextoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
+import { paginasDaCaixa } from './chatwoot-caixa-lista.js';
 import {
   atualizarVistos,
   CAIXAS_CLOUD,
@@ -55,13 +58,22 @@ import {
   DESCRICAO_INTERNA,
   notaDoSeco,
   AUTOMACAO_DA_REGRA,
+  AUTOMACOES_COM_TETO,
+  diaEmBelem,
+  tetoDaRotinaPorDia,
   type FatosDaConversa,
   SUFIXO_FALTA,
   type ConversaRegua,
   type DadosDaUnidade,
+  type Disparo,
   type Mudanca,
   type Visto,
 } from './chatwoot-regua.js';
+import { configDaUnidade, nomeDoModeloNaMeta } from './chatwoot-unidades.js';
+import { atributosParaGravar, etapasDaCaixa, etapasDoContexto } from './chatwoot-etapas.js';
+import { textosDoSlug } from './chatwoot-modelos.js';
+import { modoDaDemora, numeroDaGerenteNoBanco } from './crm-demora/gerente.js';
+import { confereCartaoNoKommo } from './kommo-cortado.js';
 
 const SWEEP_MS = Number(process.env.CHATWOOT_REGUA_SWEEP_MS) || 10 * 60_000;
 const PRIMEIRA_VARREDURA_MS = 150_000;
@@ -91,7 +103,10 @@ export interface Armazem {
   feitos(caixa: number, desde: Date): Promise<Array<{ conversationId: number; regra: string; chave: string }>>;
   /** false = já existia (outra cópia do servidor ou ciclo anterior) */
   registrar(l: { caixa: number; conversationId: number; regra: string; chave: string; modo: string; texto: string }): Promise<boolean>;
-  desfazer(conversationId: number, regra: string, chave: string): Promise<void>;
+  /** `caixa` (a última): o id da conversa é por conta; sem a caixa o delete pegaria a conversa de outra conta */
+  desfazer(conversationId: number, regra: string, chave: string, caixa: number): Promise<void>;
+  /** quantas mensagens a pacientes (modo ligado, sem as notas «segurada no Kommo») essas regras registraram nessas caixas desde `desde`; sem ela, o teto do dia só conta o ciclo */
+  enviadasDesde?(caixas: number[], regras: string[], desde: Date): Promise<number>;
 }
 
 /** Template da Meta a mandar no lugar do texto livre (caixa de WhatsApp Cloud com a janela de 24 h fechada). */
@@ -105,10 +120,15 @@ export interface EnvioTemplate {
 export interface Chat {
   /** uma página (25) da listagem da caixa; vazia = acabou */
   pagina(caixa: number, pagina: number): Promise<unknown[]>;
+  /**
+   * A caixa inteira de uma vez (as páginas não vazias até `max`), dividindo a leitura com o CAPI e a agenda (`chatwoot-caixa-lista`). Opcional: quem não
+   * tem (o teste) lê página a página com `pagina`, que dá o mesmo resultado.
+   */
+  paginas?(caixa: number, max: number): Promise<{ paginas: unknown[][]; truncada: boolean }>;
   /** Com `template`, vai o template (o `texto` é o que aparece na conversa); sem ele, texto livre. */
   mensagem(conversationId: number, texto: string, privada: boolean, template?: EnvioTemplate): Promise<void>;
   /** Quando o PACIENTE escreveu por último nesta conversa (mensagem recebida); null = nunca. Conta a janela de 24 h. */
-  ultimaDoPaciente(conversationId: number): Promise<Date | null>;
+  ultimaDoPaciente(conversationId: number, atividade?: number): Promise<Date | null>;
   /**
    * Os templates APROVADOS (no idioma da régua) que o Chatwoot guarda na caixa: nome → quantos {{n}} o corpo tem (null = não deu para
    * contar). Lança se não deu para ler.
@@ -120,8 +140,11 @@ export interface Chat {
   prioridade(conversationId: number, prioridade: 'urgent' | 'high' | 'medium' | 'low'): Promise<void>;
   /** atribui a conversa a um agente (o app do Chatwoot avisa a pessoa) */
   atribuir(conversationId: number, agente: number): Promise<void>;
-  /** a última mensagem pública (não nota) da conversa; null = nenhuma */
-  ultimaPublica(conversationId: number): Promise<MensagemResumo | null>;
+  /**
+   * a última mensagem pública (não nota) da conversa; null = nenhuma. `atividade` = o `last_activity_at` que a listagem trouxe: se for o mesmo da
+   * última vez, nenhuma mensagem nasceu desde então e a resposta guardada vale (não pede de novo ao Chatwoot).
+   */
+  ultimaPublica(conversationId: number, atividade?: number): Promise<MensagemResumo | null>;
 }
 
 /** Cartão ativo no Kommo da unidade para este telefone (null = nenhum). Lança se não deu para consultar. */
@@ -133,7 +156,7 @@ export interface DepsDoCiclo {
   pausa: (ms: number) => Promise<void>;
   /** sem ela, a régua não confere o Kommo (unidade sem Kommo) */
   kommo?: CartaoNoKommo;
-  /** aviso no WhatsApp da gerente (lead quente parado); sem ela, só a atribuição no Chatwoot */
+  /** aviso no WhatsApp da gerente (lead quente parado); sem ela, só a atribuição no Chatwoot. Devolve false quando não saiu (sem número, demora não ligada). */
   avisarGerente?: (texto: string, chave: string) => Promise<unknown>;
   /**
    * O estado de uma automação NOVA (rotinas e alertas da Kommo trazidos para o CRM, `AUTOMACAO_DA_REGRA`): desligada = a regra não roda; no papel =
@@ -146,6 +169,11 @@ export interface DepsDoCiclo {
   aniversariantes?: (slug: string, conversas: ConversaRegua[], agora: Date) => Promise<Map<number, string>>;
   /** aviso da equipe no Telegram (os alertas «sem resposta», «prometeu» e «agendamento perdido»); sem ela, só a nota e a prioridade */
   avisarTelegram?: (texto: string, chave: string) => Promise<unknown>;
+  /**
+   * O que a Gestora configurou na tela «Robôs» para esta unidade: robôs desligados (sem envio, sem nota, sem registro), tempo e modelo.
+   * Sem ela, tudo de fábrica. Se LANÇAR, o ciclo da caixa não roda (nunca mandar achando que está ligado o que foi desligado).
+   */
+  ajustes?: (slug: string) => Promise<AjustesDaUnidade>;
 }
 
 /**
@@ -167,6 +195,30 @@ export function avisoDaGerente(slug: string): DepsDoCiclo['avisarGerente'] {
   return (texto) => enviarPelaEvolution({ url, header, valor, numero, texto });
 }
 
+/**
+ * Sem `CHATWOOT_GERENTE_WHATSAPP` (nunca esteve no .env: o «lead quente parado» nunca chegou à gerente), o número dela vem de `crm_tarefa_zap` (tela
+ * Tarefas) — SÓ onde a automação `chatwoot-demora` está LIGADA para a unidade (em seco, nada novo sai). O número é lido na hora do aviso, não no boot.
+ */
+export function avisoDaGerenteDoBanco(
+  slug: string,
+  caixa: number,
+  conta: number | undefined,
+  d: { modo?: (slug: string) => string; numero?: (conta: number, caixa: number) => Promise<string | null>; env?: NodeJS.ProcessEnv; enviar?: typeof enviarPelaEvolution } = {},
+): DepsDoCiclo['avisarGerente'] {
+  const env = d.env ?? process.env;
+  const { EVOLUTION_ALERT_URL: url, EVOLUTION_ALERT_HEADER: header, EVOLUTION_ALERT_VALUE: valor } = env;
+  if (!conta || !url || !header || !valor) return undefined;
+  return async (texto) => {
+    if ((d.modo ?? modoDaDemora)(slug) !== 'ligado') return false;
+    const numero = await (d.numero ?? numeroDaGerenteNoBanco)(conta, caixa);
+    if (!numero) {
+      logger.warn({ slug, caixa }, `${ID_REGUA}: lead quente parado, mas a gerente da caixa não tem WhatsApp em crm_tarefa_zap — o aviso não saiu`);
+      return false;
+    }
+    return (d.enviar ?? enviarPelaEvolution)({ url, header, valor, numero, texto });
+  };
+}
+
 /** status do Kommo que fecham o cartão: 142 = ganho, 143 = perdido */
 const FECHADOS_NO_KOMMO = new Set([142, 143]);
 
@@ -174,6 +226,18 @@ const FECHADOS_NO_KOMMO = new Set([142, 143]);
 export function finalDoTelefone(telefone: string | undefined): string | null {
   const d = String(telefone ?? '').replace(/\D/g, '');
   return d.length >= 8 ? d.slice(-8) : null;
+}
+
+/**
+ * O conferidor de «cartão ativo no Kommo» que a régua usa nesta unidade: nenhum para unidade sem Kommo ou que SAIU da Kommo
+ * (kommo-cortado.ts). ATENÇÃO: na unidade cortada a régua fica sem essa trava; antes de ligá-la lá, a conversa importada precisa da
+ * etiqueta `historico` (importador do Kommo) e o paciente em tratamento precisa estar no funil Tratamento. `fabricar` só o teste troca.
+ */
+export function kommoDaRegua(
+  unit: Parameters<typeof createKommoClientSemFreio>[0] & { slug: string },
+  fabricar: (u: Parameters<typeof createKommoClientSemFreio>[0]) => CartaoNoKommo = cartaoNoKommoDaUnidade,
+): CartaoNoKommo | undefined {
+  return confereCartaoNoKommo(unit) ? fabricar(unit) : undefined;
 }
 
 export function cartaoNoKommoDaUnidade(unit: Parameters<typeof createKommoClientSemFreio>[0]): CartaoNoKommo {
@@ -230,8 +294,11 @@ export function armazemDoBanco(): Armazem {
         throw err;
       }
     },
-    async desfazer(conversationId, regra, chave) {
-      await prisma.chatwootReguaDisparo.deleteMany({ where: { conversationId, regra, chave } });
+    async desfazer(conversationId, regra, chave, caixa) {
+      await prisma.chatwootReguaDisparo.deleteMany({ where: { caixa, conversationId, regra, chave } });
+    },
+    async enviadasDesde(caixas, regras, desde) {
+      return prisma.chatwootReguaDisparo.count({ where: { caixa: { in: caixas }, regra: { in: regras }, modo: 'ligado', criadoEm: { gte: desde }, NOT: { texto: { startsWith: '🛑' } } } });
     },
   };
 }
@@ -249,37 +316,91 @@ export function paramsDoTemplate(t: EnvioTemplate): Record<string, unknown> {
   return { name: t.nome, language: t.idioma, content_mode: 'rendered', ...(t.variaveis.length ? { processed_params: { body } } : {}) };
 }
 
+/**
+ * `baixa` = quem pede é a varredura da régua (ela passa o `last_activity_at` da listagem). Sem ele quem pede é a TELA (o painel de tarefas, o worker de tarefas): não pode
+ * esperar na fila do freio atrás da varredura.
+ */
+/** O PACIENTE escreveu por último quando? (as 20 mais novas; `before=<id>` traz as 20 anteriores, até `PAGINAS_PARA_ACHAR_O_PACIENTE`). */
+async function lerUltimaDoPaciente(ctx: ContextoChatwoot, conversationId: number, baixa: boolean): Promise<Date | null> {
+  let antes: number | undefined;
+  for (let i = 0; i < PAGINAS_PARA_ACHAR_O_PACIENTE; i++) {
+    const r = (await chamar(ctx, 'GET', `conversations/${conversationId}/messages`, { query: antes ? { before: String(antes) } : {}, baixa, origem: baixa ? 'regua-mensagens' : 'tarefas-mensagens' })) as { payload?: unknown[] } | null;
+    const lista = Array.isArray(r?.payload) ? (r.payload as Array<{ id?: number; message_type?: number; created_at?: number }>) : [];
+    if (lista.length === 0) return null;
+    for (let j = lista.length - 1; j >= 0; j--) {
+      const m = lista[j]!;
+      if (Number(m.message_type) === 0 && Number(m.created_at) > 0) return new Date(Number(m.created_at) * 1000);
+    }
+    const primeiro = Number(lista[0]?.id);
+    if (!Number.isInteger(primeiro) || primeiro <= 0) return null;
+    antes = primeiro;
+  }
+  return null;
+}
+
+async function lerUltimaPublica(ctx: ContextoChatwoot, conversationId: number, baixa: boolean): Promise<MensagemResumo | null> {
+  const r = (await chamar(ctx, 'GET', `conversations/${conversationId}/messages`, { baixa, origem: baixa ? 'regua-mensagens' : 'tarefas-mensagens' })) as { payload?: unknown[] } | null;
+  const lista = Array.isArray(r?.payload) ? r.payload : [];
+  for (let i = lista.length - 1; i >= 0; i--) {
+    const m = resumoDaMensagem(lista[i]);
+    if (m && !m.privada) return m;
+  }
+  return null;
+}
+
+/** O que o histórico de mensagens de uma conversa já respondeu, por `last_activity_at` (só nasce mensagem nova se ele andar). */
+const respostasPorAtividade = new Map<string, { atividade: number; valor: unknown }>();
+const LIMITE_DAS_RESPOSTAS = 20_000;
+const ESPERA_PARA_GUARDAR_MS = 3_000;
+async function porAtividade<T>(ctx: ContextoChatwoot, tipo: string, id: number, atividade: number | undefined, ler: () => Promise<T>): Promise<T> {
+  // `last_activity_at` tem resolução de segundo: se a última atividade é de agora, outra mensagem pode chegar no MESMO segundo depois da leitura e o guardado ficaria errado
+  if (!(Number(atividade) > 0) || Number(atividade) * 1000 > Date.now() - ESPERA_PARA_GUARDAR_MS) return ler();
+  const k = `${ctx.conta?.url ?? ''}|${ctx.conta?.conta ?? ''}|${tipo}|${id}`;
+  const g = respostasPorAtividade.get(k);
+  if (g && g.atividade === atividade) return g.valor as T;
+  const valor = await ler();
+  if (respostasPorAtividade.size >= LIMITE_DAS_RESPOSTAS) {
+    // despeja só as mais antigas (a ordem do Map é a de inserção): zerar tudo refaria milhares de pedidos de uma vez no ciclo seguinte
+    let sobra = Math.ceil(LIMITE_DAS_RESPOSTAS / 10);
+    for (const chave of respostasPorAtividade.keys()) {
+      if (sobra-- <= 0) break;
+      respostasPorAtividade.delete(chave);
+    }
+  }
+  respostasPorAtividade.set(k, { atividade: Number(atividade), valor });
+  return valor;
+}
+/** Só para teste. */
+export const _esquecerRespostasPorAtividade = (): void => respostasPorAtividade.clear();
+
+/**
+ * A régua é quem mais ESCREVE nas conversas (grava a lista de atributos inteira) a partir desta leitura: ela só aceita a listagem que ELA mesma lê agora (validade 0, só
+ * junta com leitura que está começando neste instante). Quem aproveita a leitura dela são o CAPI (4 min) e a agenda (7 min, que confere a conversa viva antes de gravar).
+ */
+export const VALIDADE_DA_LISTA_DA_REGUA_MS = 0;
+
 export function chatDoChatwoot(ctx: ContextoChatwoot): Chat {
   return {
     async pagina(caixa, pagina) {
       const r = (await chamar(ctx, 'GET', 'conversations', {
         query: { inbox_id: String(caixa), status: 'all', assignee_type: 'all', page: String(pagina) },
+        baixa: true,
+        origem: 'regua',
       })) as { data?: { payload?: unknown[] }; payload?: unknown[] } | null;
       const lista = r?.data?.payload ?? r?.payload ?? [];
       return Array.isArray(lista) ? lista : [];
+    },
+    async paginas(caixa, max) {
+      const r = await paginasDaCaixa(ctx, caixa, { maxPaginas: max, validadeMs: VALIDADE_DA_LISTA_DA_REGUA_MS, origem: 'regua' });
+      return { paginas: r.paginas, truncada: r.truncada };
     },
     async mensagem(conversationId, texto, privada, template) {
       await chamar(ctx, 'POST', `conversations/${conversationId}/messages`, {
         corpo: { content: texto, message_type: 'outgoing', private: privada, ...(template ? { template_params: paramsDoTemplate(template) } : {}) },
       });
     },
-    async ultimaDoPaciente(conversationId) {
-      // o Chatwoot devolve as 20 mais novas em ordem crescente; `before=<id>` traz as 20 anteriores
-      let antes: number | undefined;
-      for (let i = 0; i < PAGINAS_PARA_ACHAR_O_PACIENTE; i++) {
-        const r = (await chamar(ctx, 'GET', `conversations/${conversationId}/messages`, { query: antes ? { before: String(antes) } : {} })) as { payload?: unknown[] } | null;
-        const lista = Array.isArray(r?.payload) ? (r.payload as Array<{ id?: number; message_type?: number; created_at?: number }>) : [];
-        if (lista.length === 0) return null;
-        for (let j = lista.length - 1; j >= 0; j--) {
-          const m = lista[j]!;
-          if (Number(m.message_type) === 0 && Number(m.created_at) > 0) return new Date(Number(m.created_at) * 1000);
-        }
-        const primeiro = Number(lista[0]?.id);
-        if (!Number.isInteger(primeiro) || primeiro <= 0) return null;
-        antes = primeiro;
-      }
-      return null;
-    },
+    ultimaDoPaciente: (conversationId, atividade) => porAtividade(ctx, 'paciente', conversationId, atividade, () => lerUltimaDoPaciente(ctx, conversationId, atividade !== undefined)),
+    ultimaPublica: (conversationId, atividade) => porAtividade(ctx, 'publica', conversationId, atividade, () => lerUltimaPublica(ctx, conversationId, atividade !== undefined)),
     async templatesAprovados(caixa) {
       const r = (await chamar(ctx, 'GET', `inboxes/${caixa}/message_templates`)) as { payload?: unknown[] } | null;
       const lista = Array.isArray(r?.payload) ? (r.payload as Array<{ name?: string; language?: string; status?: string; components?: Array<{ type?: string; text?: string }> }>) : [];
@@ -296,22 +417,14 @@ export function chatDoChatwoot(ctx: ContextoChatwoot): Chat {
       await chamar(ctx, 'POST', `conversations/${conversationId}/labels`, { corpo: { labels: etiquetas } });
     },
     async atributos(conversationId, attrs) {
-      await chamar(ctx, 'POST', `conversations/${conversationId}/custom_attributes`, { corpo: { custom_attributes: attrs } });
+      // `attrs` é a conversa INTEIRA com `etapa` em papel (conversaDoChatwoot): volta para o nome da conta, e o que a conta não conhece fica como veio
+      await chamar(ctx, 'POST', `conversations/${conversationId}/custom_attributes`, { corpo: { custom_attributes: atributosParaGravar(etapasDoContexto(ctx), attrs, true) } });
     },
     async atribuir(conversationId, agente) {
       await chamar(ctx, 'POST', `conversations/${conversationId}/assignments`, { corpo: { assignee_id: agente } });
     },
     async prioridade(conversationId, prioridade) {
       await chamar(ctx, 'POST', `conversations/${conversationId}/toggle_priority`, { corpo: { priority: prioridade } });
-    },
-    async ultimaPublica(conversationId) {
-      const r = (await chamar(ctx, 'GET', `conversations/${conversationId}/messages`)) as { payload?: unknown[] } | null;
-      const lista = Array.isArray(r?.payload) ? r.payload : [];
-      for (let i = lista.length - 1; i >= 0; i--) {
-        const m = resumoDaMensagem(lista[i]);
-        if (m && !m.privada) return m;
-      }
-      return null;
     },
   };
 }
@@ -333,6 +446,10 @@ export interface ResumoDoCiclo {
   comTemplate: number;
   /** seguradas porque o template ainda não está aprovado na Meta (vira nota) */
   semTemplate: number;
+  /** disparos pulados porque o robô está desligado na tela «Robôs» (sem envio e sem nota) */
+  desligados: number;
+  /** mensagens a pacientes que ficaram para amanhã porque a rotina já chegou no teto do dia (`tetoDaRotinaPorDia`) */
+  noTeto: number;
 }
 
 /**
@@ -359,19 +476,26 @@ export function quemFalaPorTelefone(lista: ReadonlyArray<{ c: ConversaRegua; ati
   return saida;
 }
 
-async function lerConversas(chat: Chat, caixa: number, agora: Date): Promise<{ conversas: ConversaRegua[]; atividades: Map<number, number>; truncada: boolean }> {
+async function lerPaginasUmaAUma(chat: Pick<Chat, 'pagina'>, caixa: number): Promise<{ paginas: unknown[][]; truncada: boolean }> {
+  const paginas: unknown[][] = [];
+  for (let p = 1; p <= MAX_PAGINAS; p++) {
+    const pagina = await chat.pagina(caixa, p);
+    if (pagina.length === 0) return { paginas, truncada: false };
+    paginas.push(pagina);
+  }
+  return { paginas, truncada: true };
+}
+
+export async function lerConversas(chat: Pick<Chat, 'pagina' | 'paginas'>, caixa: number, agora: Date): Promise<{ conversas: ConversaRegua[]; atividades: Map<number, number>; truncada: boolean }> {
   const vistas = new Set<number>();
   const conversas: ConversaRegua[] = [];
   const atividades = new Map<number, number>();
-  let truncada = true;
-  for (let p = 1; p <= MAX_PAGINAS; p++) {
-    const pagina = await chat.pagina(caixa, p);
-    if (pagina.length === 0) {
-      truncada = false;
-      break;
-    }
+  const mapa = etapasDaCaixa(caixa);
+  // a caixa inteira: dividida com o CAPI e a agenda quando o `Chat` sabe (produção); senão página a página, parando na vazia (o mesmo resultado)
+  const { paginas, truncada } = chat.paginas ? await chat.paginas(caixa, MAX_PAGINAS) : await lerPaginasUmaAUma(chat, caixa);
+  for (const pagina of paginas) {
     for (const raw of pagina) {
-      const c = conversaDoChatwoot(raw);
+      const c = conversaDoChatwoot(raw, mapa);
       // conversa de arquivo (histórico unificado, ninguém mexeu depois, sem consulta marcada): a régua não toca
       if (!c || vistas.has(c.id) || ehArquivo(raw, agora)) continue;
       vistas.add(c.id);
@@ -430,6 +554,8 @@ const statusDoErro = (e: unknown): number | undefined => (e as { status?: number
  */
 export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: string, modoDaCaixa: 'seco' | 'ligado', unidade: DadosDaUnidade, agora: Date): Promise<ResumoDoCiclo> {
   const { armazem, chat } = deps;
+  // a configuração da tela «Robôs» (lida ANTES de qualquer escrita: se falhar, o ciclo não roda)
+  const ajustes = deps.ajustes ? await deps.ajustes(slug) : SEM_AJUSTES;
   const { conversas, atividades, truncada } = await lerConversas(chat, caixa, agora);
   const quemFala = quemFalaPorTelefone(conversas.map((c) => ({ c, atividade: atividades.get(c.id) ?? 0 })));
 
@@ -453,7 +579,7 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
     feitosPorConversa.set(f.conversationId, s);
   }
 
-  const resumo: ResumoDoCiclo = { conversas: conversas.length, truncada, disparos: 0, faltando: 0, perdidas: {}, etiquetas: 0, falhas: 0, primeiraVez, noKommo: 0, comTemplate: 0, semTemplate: 0 };
+  const resumo: ResumoDoCiclo = { conversas: conversas.length, truncada, disparos: 0, faltando: 0, perdidas: {}, etiquetas: 0, falhas: 0, primeiraVez, noKommo: 0, comTemplate: 0, semTemplate: 0, desligados: 0, noTeto: 0 };
   const mudancas: Array<Mudanca & { conversationId: number }> = [];
   if (primeiraVez) mudancas.push({ conversationId: 0, tipo: 'criar', campo: CAMPO_PARTIDA, valor: '1', desde: agora, inicial: true });
   const pendentes: Array<{ c: ConversaRegua; vistos: ReadonlyMap<string, Visto> }> = [];
@@ -488,7 +614,7 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
     if (c.ultima && !c.ultima.saida && !c.ultima.privada) return c.ultima.criadaEm;
     let p = historicoDoPaciente.get(c.id);
     if (!p) {
-      p = deps.chat.ultimaDoPaciente(c.id);
+      p = deps.chat.ultimaDoPaciente(c.id, atividades.get(c.id));
       historicoDoPaciente.set(c.id, p);
     }
     return p;
@@ -496,6 +622,19 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
   // as rotinas e alertas novos: estado próprio de cada uma e os fatos que só o banco tem (lidos uma vez por ciclo, só se alguma está ligada ou no papel)
   const estadoDaRotina = (id: string): Estado => (deps.estadoDaRotina ? deps.estadoDaRotina(slug, id) : modoDaCaixa);
   const precisa = (...ids: string[]) => ids.some((id) => estadoDaRotina(id) !== 'desligado');
+  // teto de mensagens a pacientes por dia, por automação e por unidade: o que o banco já registrou hoje (lido uma vez por automação) + o que este ciclo manda
+  const tetoDaRotina = tetoDaRotinaPorDia();
+  const inicioDoDia = new Date(`${diaEmBelem(agora)}T03:00:00.000Z`); // Belém = UTC−3, sem horário de verão
+  const caixasDaUnidade = Object.entries(CAIXAS_REGUA).filter(([, s]) => s === slug).map(([c]) => Number(c));
+  const enviadasHoje = new Map<string, number>();
+  const avisouTeto = new Set<string>();
+  const jaEnviadasHoje = async (automacao: string): Promise<number> => {
+    if (!enviadasHoje.has(automacao)) {
+      const regras = Object.entries(AUTOMACAO_DA_REGRA).filter(([, id]) => id === automacao).map(([r]) => r);
+      enviadasHoje.set(automacao, (await armazem.enviadasDesde?.(caixasDaUnidade.length ? caixasDaUnidade : [caixa], regras, inicioDoDia)) ?? 0);
+    }
+    return enviadasHoje.get(automacao)!;
+  };
   if (deps.fatos && precisa('chatwoot-prometeu-sem-marcar', 'chatwoot-agendamento-perdido')) {
     const fatos = await deps.fatos(slug, pendentes.map((p) => p.c.id), agora).catch((err) => {
       logger.warn({ err: String(err), caixa }, `${ID_REGUA}: não li os fatos da Sofia — os alertas dela esperam o próximo ciclo`);
@@ -516,18 +655,35 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       // as outras conversas do mesmo telefone SÓ têm a memória atualizada (acima): nada de mensagem, nota, etiqueta, prioridade nem
       // atribuição — qualquer escrita conta como atividade no Chatwoot e faria a irmã velha virar «a que fala»
       if (!fala) continue;
-      if (precisaUltimaPublica(c)) c.ultima = await chat.ultimaPublica(c.id);
+      if (precisaUltimaPublica(c)) c.ultima = await chat.ultimaPublica(c.id, atividades.get(c.id));
       // a que fala junta o que TODAS as conversas do mesmo telefone já mandaram (mesma regra|chave): conversa nova não repete a véspera
       const feitosDaConversa = new Set<string>(feitosPorConversa.get(c.id) ?? []);
       for (const id of irmas) for (const f of feitosPorConversa.get(id) ?? []) feitosDaConversa.add(f);
-      const { disparos, perdidas } = decidirRegua(c, { vistos, feitos: feitosDaConversa }, agora, unidade);
+      const { disparos, perdidas, seguradas } = decidirRegua(c, { vistos, feitos: feitosDaConversa }, agora, unidade, ajustes.regua);
       for (const r of perdidas) resumo.perdidas[r] = (resumo.perdidas[r] ?? 0) + 1;
+      // retomada de lead que não saiu porque a conversa tem consulta de pé ou avaliou há pouco: fica no log (quem pôs a etiqueta pergunta por que não saiu)
+      if (seguradas) logger.debug({ caixa, conversa: c.id, regras: seguradas }, `${ID_REGUA}: retomada de lead segurada — a conversa tem consulta de pé ou avaliou há pouco`);
       for (const d of disparos) {
+        // robô desligado na tela «Robôs»: nem envia, nem deixa nota, nem registra (se religarem, ainda dentro do prazo, sai)
+        if (ajustes.desligados.has(d.regra)) {
+          resumo.desligados++;
+          continue;
+        }
         // regra de uma automação nova: ela tem o estado dela (nasce «só no papel»); desligada não faz nada, no papel só deixa a nota
         const idAutomacao = AUTOMACAO_DA_REGRA[d.regra];
         const estadoDaRegra = idAutomacao ? estadoDaRotina(idAutomacao) : modoDaCaixa;
         if (estadoDaRegra === 'desligado') continue;
         const modo: 'seco' | 'ligado' = estadoDaRegra === 'seco' ? 'seco' : modoDaCaixa;
+        // teto por dia: só a rotina que fala com o paciente, só no ligado (a nota do seco não incomoda ninguém); passou do teto, fica para amanhã (não registra)
+        const comTeto = modo === 'ligado' && !!idAutomacao && AUTOMACOES_COM_TETO.has(idAutomacao) && !d.interna && d.texto !== null;
+        if (comTeto && (await jaEnviadasHoje(idAutomacao!)) >= tetoDaRotina) {
+          resumo.noTeto++;
+          if (!avisouTeto.has(idAutomacao!)) {
+            avisouTeto.add(idAutomacao!);
+            logger.warn({ caixa, slug, automacao: idAutomacao, teto: tetoDaRotina }, `${ID_REGUA}: «${idAutomacao}» chegou no teto de ${tetoDaRotina} mensagens a pacientes por dia — o resto fica para amanhã`);
+          }
+          continue;
+        }
         if (mensagens >= MAX_MENSAGENS_POR_CICLO) break;
         const faltou = d.texto === null;
         let regra = faltou ? `${d.regra}${SUFIXO_FALTA}` : d.regra;
@@ -564,17 +720,28 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
         // caixa de WhatsApp Cloud: janela de 24 h aberta → texto; fechada → template aprovado (a Meta recusa texto livre)
         if (cloud && !faltou && !d.interna && !seguradaNoKommo && d.variaveis) {
           let via: ViaDoEnvio | undefined;
+          let usouReserva = false;
           try {
             if (janelaDe24hAberta(await ultimaDoPaciente(c), agora)) {
               via = { tipo: 'texto' };
             } else {
-              const naMeta = (await aprovados()).get(d.modelo);
+              const nomeNaMeta = nomeDoModeloNaMeta(d.modelo, unidade.prefixoModelos);
+              const naMeta = (await aprovados()).get(nomeNaMeta);
               // o corpo aprovado na Meta tem de pedir exatamente as variáveis que a régua tem (senão a Meta recusa ou troca um valor por outro)
               const problema =
                 naMeta !== undefined && naMeta !== null && naMeta !== d.variaveis.length
                   ? `na Meta pede ${naMeta} variável(is) e a régua tem ${d.variaveis.length}`
                   : undefined;
-              via = { tipo: 'template', nome: d.modelo, variaveis: d.variaveis, aprovado: naMeta !== undefined && !problema, problema };
+              via = { tipo: 'template', nome: nomeNaMeta, variaveis: d.variaveis, aprovado: naMeta !== undefined && !problema, problema };
+              // o lembrete «sem pedido» (quem já confirmou) ainda não está aprovado na Meta: vai o ORIGINAL (com a pergunta, mas com data, endereço e mapa) — melhor que nenhum
+              if (!via.aprovado && d.reserva) {
+                const nomeReserva = nomeDoModeloNaMeta(d.reserva.modelo, unidade.prefixoModelos);
+                const naMetaReserva = (await aprovados()).get(nomeReserva);
+                if (naMetaReserva !== undefined && (naMetaReserva === null || naMetaReserva === d.reserva.variaveis.length)) {
+                  via = { tipo: 'template', nome: nomeReserva, variaveis: d.reserva.variaveis, aprovado: true, motivo: `o «sem pedido» (${nomeNaMeta}) ainda não está aprovado: vai o lembrete original` };
+                  usouReserva = true;
+                }
+              }
             }
           } catch (err) {
             logger.warn({ err: String(err), caixa, conversa: c.id, regra: d.regra }, `${ID_REGUA}: não consegui conferir a janela de 24 h/os templates — não mando agora`);
@@ -583,11 +750,13 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
             nota = notaDoSeco(d) + avisos;
             texto = nota;
           }
+          const dEnvio: Disparo = usouReserva && d.reserva ? { ...d, modelo: d.reserva.modelo, texto: d.reserva.texto, variaveis: d.reserva.variaveis } : d;
           if (via && modo === 'seco') {
-            nota = notaDoSeco(d, via) + avisos;
+            nota = notaDoSeco(dEnvio, via) + avisos;
             texto = nota;
           } else if (via?.tipo === 'template') {
             if (via.aprovado) {
+              if (usouReserva) texto = dEnvio.texto as string;
               template = { nome: via.nome, idioma: IDIOMA_TEMPLATE, variaveis: via.variaveis };
             } else {
               // sem template aprovado não há o que mandar: uma nota por chave (o envio segue possível nos próximos ciclos, quando aprovar)
@@ -595,12 +764,25 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
               if (feitosDaConversa.has(`${regra}|${d.chave}`)) continue;
               semTemplate = true;
               privada = true;
-              texto = `🤖 Régua «${d.regra}»: template ${d.modelo} ${via.problema ?? 'ainda não aprovado na Meta'} — não enviei`;
+              texto = `🤖 Régua «${d.regra}»: template ${nomeDoModeloNaMeta(d.modelo, unidade.prefixoModelos)} ${via.problema ?? 'ainda não aprovado na Meta'} — não enviei`;
             }
           }
         }
         const novo = await armazem.registrar({ caixa, conversationId: c.id, regra, chave: d.chave, modo, texto: template ? `[template ${template.nome}] ${texto}` : texto });
         if (!novo) continue;
+        if (comTeto && !seguradaNoKommo && !semTemplate) enviadasHoje.set(idAutomacao!, (enviadasHoje.get(idAutomacao!) ?? 0) + 1);
+        // a mensagem cita os outros horários do mesmo dia: o lembrete deles seria a MESMA mensagem outra vez, então a regra também é dada como feita para eles
+        // (só quando a mensagem é a de verdade: a nota de «falta campo»/«sem template»/«no Kommo» não avisou ninguém de nada)
+        const cobertas: string[] = []; // só as que ESTA chamada registrou (as que já existiam são de outra mensagem e ficam)
+        if (d.cobre && !faltou && !semTemplate && !seguradaNoKommo && !d.interna) {
+          for (const ch of d.cobre) {
+            try {
+              if (await armazem.registrar({ caixa, conversationId: c.id, regra, chave: ch, modo: 'coberto', texto: `coberto pela mensagem de ${d.chave}` })) cobertas.push(ch);
+            } catch (err) {
+              logger.warn({ err: String(err), caixa, conversa: c.id, regra: d.regra, chave: ch }, `${ID_REGUA}: não consegui registrar o horário coberto — o lembrete dele pode sair também`);
+            }
+          }
+        }
         mensagens++;
         try {
           await deps.chat.mensagem(c.id, texto, privada, template);
@@ -616,7 +798,10 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
           resumo.falhas++;
           const status = statusDoErro(err);
           // seco e nota: tenta de novo no próximo ciclo. Ligado: só desfaz se o Chatwoot RECUSOU (4xx); sem resposta pode ter ido.
-          if (modo === 'seco' || semTemplate || (status !== undefined && status >= 400 && status < 500)) await armazem.desfazer(c.id, regra, d.chave).catch(() => undefined);
+          if (modo === 'seco' || semTemplate || (status !== undefined && status >= 400 && status < 500)) {
+            await armazem.desfazer(c.id, regra, d.chave, caixa).catch(() => undefined);
+            for (const ch of cobertas) await armazem.desfazer(c.id, regra, ch, caixa).catch(() => undefined);
+          }
           logger.warn({ err: String(err), caixa, conversa: c.id, regra: d.regra, modo, template: template?.nome }, `${ID_REGUA}: não consegui ${privada ? 'deixar a nota' : 'mandar a mensagem'}`);
           continue;
         }
@@ -630,7 +815,7 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
         }
       }
       // sinal interno: não é mensagem ao paciente
-      const et = etiquetas < MAX_ETIQUETAS_POR_CICLO ? decidirEtiquetaCelular(c) : null;
+      const et = etiquetas < MAX_ETIQUETAS_POR_CICLO ? decidirEtiquetaCelular(c, slug) : null;
       if (et) {
         const lista = et === 'por' ? [...c.etiquetas, ETIQUETA_CELULAR] : c.etiquetas.filter((x) => x !== ETIQUETA_CELULAR);
         etiquetas++;
@@ -675,14 +860,41 @@ let timer: NodeJS.Timeout | null = null;
 let primeira: NodeJS.Timeout | null = null;
 let rodando = false;
 
+/**
+ * O Chatwoot da CAIXA: cada clínica tem a sua conta, e a caixa sabe de que conta é. Caixa sem conta própria (Parauapebas, e toda caixa que mora
+ * na conta de sempre) usa o contexto que veio — o mesmo objeto, as mesmas chamadas, na mesma ordem.
+ */
+export function chatDaCaixa(ctx: ContextoChatwoot, caixa: number): Chat | null {
+  const c = contextoDaCaixa(ctx, caixa);
+  return c ? chatDoChatwoot(c) : null; // null = caixa de nenhuma unidade configurada ou unidade sem conta válida: RECUSA, não chama o Chatwoot
+}
+
+/**
+ * O que a régua precisa saber da unidade (nome, Pix, valor antecipado, textos e prefixo dos modelos DESTA unidade). Uma função só: o ciclo da régua e o
+ * preenchimento do modelo mandado à mão pela atendente usam a MESMA montagem, para nunca divergirem.
+ */
+export function dadosDaUnidadeDaRegua(unit: Parameters<typeof precosDaConsulta>[0] & { name: string; pixKey: string | null } & FlagsDePagamento, slug: string): DadosDaUnidade {
+  return {
+    nome: unit.name,
+    pixKey: unit.pixKey,
+    valorAntecipado: precosDaConsulta(unit)?.antecipado ?? null,
+    // textos e prefixo dos modelos DESTA unidade (configuração por unidade); Parauapebas: idênticos aos de sempre
+    textos: textosDoSlug(slug),
+    prefixoModelos: configDaUnidade(slug)?.prefixoModelos,
+    // unidade que só recebe no dia: a régua não cobra Pix (nenhuma outra unidade muda: o campo só aparece quando é verdade)
+    ...(unidadeSemAntecipado(unit) ? { semAntecipado: true } : {}),
+  };
+}
+
 async function varrer(ctx: ContextoChatwoot): Promise<void> {
   if (rodando) return;
   rodando = true;
   try {
-    const deps: DepsDoCiclo = {
+    const banco = bancoDosRobos();
+    const deps: Omit<DepsDoCiclo, 'chat'> = {
       armazem: armazemDoBanco(),
-      chat: chatDoChatwoot(ctx),
       pausa: (ms) => new Promise((r) => setTimeout(r, ms)),
+      ajustes: (slug) => ajustesDaUnidade(banco, slug),
       estadoDaRotina: (slug, id) => estadoDaAutomacao(slug, id, process.env[automacaoPorId(id)?.chave ?? '']),
       fatos: (slug, ids, agora) => fatosDoBanco(slug, ids, agora),
       avisarTelegram: (texto) => enviarTelegram(texto),
@@ -696,10 +908,16 @@ async function varrer(ctx: ContextoChatwoot): Promise<void> {
           logger.warn({ slug }, `${ID_REGUA}: unidade não encontrada`);
           continue;
         }
-        const unidade: DadosDaUnidade = { nome: unit.name, pixKey: unit.pixKey, valorAntecipado: precosDaConsulta(unit)?.antecipado ?? null };
-        const kommo = unit.kommoSubdomain && unit.kommoAccessToken ? cartaoNoKommoDaUnidade(unit) : undefined;
+        const unidade = dadosDaUnidadeDaRegua(unit, slug);
+        const kommo = kommoDaRegua(unit);
+        const chat = chatDaCaixa(ctx, Number(caixaTxt));
+        if (!chat) {
+          logger.warn({ slug, caixa: caixaTxt }, `${ID_REGUA}: a caixa ${caixaTxt} não tem conta do Chatwoot válida (unidade desconhecida ou token ausente) — pulo, sem chamar o Chatwoot`);
+          continue;
+        }
+        const conta = contextoDaCaixa(ctx, Number(caixaTxt))?.conta?.conta;
         const aniversariantes = unit.spineEnabled && unit.spineToken ? (s: string, conversas: ConversaRegua[], agora: Date) => aniversariantesDaFranquia(depsDaFranquia(unit), s, conversas, agora) : undefined;
-        await cicloDaCaixa({ ...deps, kommo, avisarGerente: avisoDaGerente(slug), aniversariantes }, Number(caixaTxt), slug, modo, unidade, new Date());
+        await cicloDaCaixa({ ...deps, chat, kommo, aniversariantes, avisarGerente: avisoDaGerente(slug) ?? avisoDaGerenteDoBanco(slug, Number(caixaTxt), conta) }, Number(caixaTxt), slug, modo, unidade, new Date());
       } catch (err) {
         logger.warn({ err: String(err), slug }, `${ID_REGUA}: ciclo falhou — tento no próximo`);
       }

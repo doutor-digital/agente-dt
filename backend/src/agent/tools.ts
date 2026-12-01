@@ -5,12 +5,14 @@ import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { z } from 'zod';
 import type { LeadFieldRule, Unit } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
+import { depsDeProducao, recusaDeAgendadoSemConsulta } from '../lib/agendado-so-depois-de-marcar.js';
 import type { KommoClient, KommoFieldType } from '../services/kommo.service.js';
 import type { TraceRecorder } from './trace-recorder.js';
 import { getRecentMessagesByLead } from '../services/conversations.service.js';
 import { createChatOpenAI, invokeChatModel } from '../services/openai.service.js';
 import { logger } from '../lib/logger.js';
 import { looksLikeName } from './name-capture.js';
+import { ancoraDoNomeLigada, nomeAncoradoNaConversa } from './titulo-ancorado.js';
 import { esquemaDaUnidade } from '../lib/kommo-schema.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { capturaUnificada, coergirValor, descricaoRegistrarCampo } from './captura-unificada.js';
@@ -31,6 +33,7 @@ import { enviarTelegramSofia } from '../lib/telegram.js';
 import {
   CHAVE_DO_AVISO,
   comLigarAgora,
+  CONDICAO_SINAL_DE_ALERTA,
   ehHandoffPorSinalDeAlerta,
   ETIQUETA_PRIORIDADE,
   ETIQUETA_PRIORIDADE_SEM_EMOJI,
@@ -43,6 +46,9 @@ import { avisoRecente, marcarAviso } from '../lib/aviso-dedupe.js';
 import { TIPOS_NAO_PACIENTE, marcarNaoPaciente, textoParaOModelo } from '../lib/nao-paciente.js';
 
 /** No Kommo, 142 e 143 existem em TODO funil: ganho e perdido. */
+/** Motivo de pausa com cara de sinal de alerta, além de CONDICAO_SINAL_DE_ALERTA — só para a origem da pausa (#393). */
+const MOTIVO_COM_CARA_DE_ALERTA = /\bperna\b[^.]{0,30}\b(?:falh\w*|frac\w*|bamb\w*)|\bfor[cç]a\b|pronto[\s-]?socorro|\bupa\b|\bhospital\b|\bsamu\b|\bavc\b|\bderrame\b/i;
+
 const STATUS_GANHO = 142;
 const STATUS_PERDIDO = 143;
 
@@ -125,6 +131,11 @@ export interface BuildToolsArgs {
   pausedFieldId?: number | null;
   leadFieldRules?: LeadFieldRule[];
   unit?: Unit;
+  /**
+   * O que a IA viu neste turno e prova um nome (falas do paciente + cadastro), preenchido pelo grafo a cada volta. Sem ele
+   * (eval, aquecimento de cache) `atualizar_titulo_lead` não confere de onde o nome veio.
+   */
+  evidenciaDoNome?: { obter: () => string[] };
 }
 
 /**
@@ -159,6 +170,7 @@ export function buildTools({
   pausedFieldId = null,
   leadFieldRules = [],
   unit,
+  evidenciaDoNome,
 }: BuildToolsArgs) {
   const desc = (name: string) => descriptionOverrides[name] || DEFAULT_TOOL_DESCRIPTIONS[name];
 
@@ -522,6 +534,18 @@ export function buildTools({
       const recusa = await recusarSaidaDoTratamento(leadId, { tipo: 'etapa', statusId, pipelineId });
       if (recusa) return recusa;
 
+      // AGENDADO só com consulta marcada: sem ela a franquia desmente o cartão em minutos (→ CONFERIR NA FRANQUIA) e a Sofia fica calada
+      // no meio da negociação (Salto 27/11, lead 5478545). Ver `agendado-so-depois-de-marcar.ts`.
+      const semConsulta = await recusaDeAgendadoSemConsulta({ unit, leadId, statusId }, depsDeProducao(kommo, recorder.traceId));
+      if (semConsulta) {
+        await recorder.step({
+          kind: 'TOOL_RESULT',
+          title: `Recusado: mover para AGENDADO antes de marcar — ${semConsulta.motivo}`,
+          payload: { leadId, statusId },
+        });
+        return semConsulta.texto;
+      }
+
       try {
         await kommo.moveStage({ leadId, statusId, pipelineId });
         const latency = Math.round(performance.now() - t0);
@@ -653,7 +677,11 @@ export function buildTools({
 
       try {
         // A trava de antes de enviar não pode jogar fora o aviso deste handoff ("Responda em UMA frase").
-        registrarPausaPropria(unit, leadId);
+        // A origem decide se a chave `handoff-calado` pode calar o aviso: sinal de alerta nunca é calado. Do lado
+        // seguro, motivo com CARA de sinal conta como alerta mesmo sem a flag (o modelo esquece): "a perna falha",
+        // pronto-socorro, UPA, hospital, SAMU — só a origem; tarefa e etiqueta seguem a regra de sempre.
+        const pareceAlerta = urgente || CONDICAO_SINAL_DE_ALERTA.test(motivo) || MOTIVO_COM_CARA_DE_ALERTA.test(motivo);
+        registrarPausaPropria(unit, leadId, Date.now(), pareceAlerta ? 'alerta' : 'handoff');
         await kommo.setLeadFieldFlag(leadId, pausedFieldId, true);
         const latency = Math.round(performance.now() - t0);
         await recorder.step({
@@ -832,6 +860,47 @@ export function buildTools({
           latencyMs: Math.round(performance.now() - t0),
         });
         return `NÃO gravei: "${nome}" não parece um nome de pessoa. Pergunte o nome ao paciente com clareza (ex.: "Como posso te chamar?") e só chame esta tool quando ele responder o nome de fato.`;
+      }
+
+      // Nome de onde? Tatuí 19/11/2026: o paciente disse "Olá" e a IA gravou "Ocupado" no cartão e no contato. Só grava o que
+      // o paciente escreveu, o cadastro devolveu ou o perfil do WhatsApp (contato do cartão) já tinha. Ver titulo-ancorado.ts.
+      if (evidenciaDoNome && ancoraDoNomeLigada()) {
+        const textosDaConversa = evidenciaDoNome.obter();
+        let ancora = nomeAncoradoNaConversa(nome, textosDaConversa);
+        let contatoLido = '';
+        if (!ancora.ancorado) {
+          try {
+            const lead = await kommo.getLead(leadId);
+            const contatos = lead._embedded?.contacts ?? [];
+            const contatoId = (contatos.find((c) => c.is_main) ?? contatos[0])?.id ?? null;
+            if (contatoId) contatoLido = await kommo.getContactNome(contatoId);
+            ancora = nomeAncoradoNaConversa(nome, [...textosDaConversa, contatoLido]);
+          } catch (err) {
+            // Sem ler o contato não dá para provar de onde veio o nome. Fica sem gravar (Codex, review do PR): nome errado no contato
+            // estraga o "Olá, {{contact.name}}" dos modelos de WhatsApp; título atrasado um turno não custa nada.
+            logger.warn({ err: String(err), leadId }, 'atualizar_titulo_lead: não consegui ler o contato para conferir o nome');
+            await recorder.step({
+              kind: 'THINKING',
+              title: `"${nome}" não está nas falas do paciente e não consegui ler o contato para conferir — não gravei no card`,
+              payload: { leadId, rejeitado: nome, erro: err instanceof Error ? err.message : String(err) },
+              latencyMs: Math.round(performance.now() - t0),
+            });
+            return `NÃO gravei: não consegui conferir o nome "${nome}" agora. Siga a conversa normalmente, sem mencionar isto ao paciente, e chame esta tool de novo no próximo turno.`;
+          }
+        }
+        if (!ancora.ancorado) {
+          await recorder.step({
+            kind: 'THINKING',
+            title: `"${nome}" não aparece em nada que o paciente disse nem no contato do WhatsApp — não gravei no card`,
+            payload: { leadId, rejeitado: nome, faltando: ancora.faltando, contato: contatoLido || null },
+            latencyMs: Math.round(performance.now() - t0),
+          });
+          return (
+            `RECUSADO: "${nome}" não é um nome que o paciente tenha escrito nesta conversa — não gravei no card. ` +
+            `Não invente nome nem use palavra de exemplo do prompt. Se ainda não sabe como ele se chama, pergunte ("Como posso te chamar?") ` +
+            `e só chame esta tool depois que ele responder. NÃO mencione isto ao paciente: siga a conversa normalmente.`
+          );
+        }
       }
 
       try {
