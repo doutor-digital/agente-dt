@@ -162,7 +162,7 @@ test('Caxias: 1 aviso quando começa, lembrete a cada 2 h, 1 "voltou" com a dura
   const volta = sp('2026-11-28T13:42:00Z');
   const r4 = await rodar('2026-11-28T13:50:00Z', volta);
   assert.equal(r4[0].acao, 'voltou');
-  assert.match(r4[0].texto!, /^✅ Caxias voltou \(WhatsApp Lite \(celular\)\): mensagem às 10:42 \(ficou 1 dia e 1h sem chegar nada\)\.$/);
+  assert.match(r4[0].texto!, /^✅ Caxias voltou · WhatsApp Lite \(celular\): mensagem às 10:42 \(ficou 1 dia e 1h sem chegar nada\)\.$/);
   assert.equal(store.linhas.get('canal:doutor-hernia-caxias:com.amocrm.amocrmwa')?.resolvidoEm instanceof Date, true);
   assert.equal(e.mandados.every((m) => !/\d{8,}|@|paciente/i.test(m.texto)), true, 'nada de telefone, nome ou dado de paciente');
 });
@@ -223,13 +223,18 @@ test('o lembrete espaça: 2 h no 1º dia, 12 h até o 3º, 1 por dia depois', ()
 // -----------------------------------------------------------------------------------------------------------------
 test('Evolution: fora do "open" há menos de 10 min = ainda não; há mais = avisa; abriu = voltou', async () => {
   const agora = sp('2026-12-01T12:00:00Z');
+  const min = (n: number) => new Date(agora.getTime() - n * 60_000);
   const base = { nome: 'Suzanne - Relatorios', codigo: 401 };
-  const recente = problemaDeEvolution({ ...base, estado: 'close', caiuEm: new Date(agora.getTime() - 5 * 60_000), atualizadoEm: new Date(agora.getTime() - 5 * 60_000) }, agora, 'Suzanne - Relatorios');
+  const recente = problemaDeEvolution({ ...base, estado: 'close', caiuEm: min(5), atualizadoEm: min(5) }, agora, 'Suzanne - Relatorios', min(5));
   assert.equal(recente.ativo, false);
-  const velho = problemaDeEvolution({ ...base, estado: 'close', caiuEm: new Date(agora.getTime() - 30 * 60_000), atualizadoEm: new Date(agora.getTime() - 30 * 60_000) }, agora, 'Suzanne - Relatorios');
-  assert.equal(velho.ativo, true);
+  const velho = problemaDeEvolution({ ...base, estado: 'close', caiuEm: min(30), atualizadoEm: min(30) }, agora, 'Suzanne - Relatorios', min(10));
+  assert.equal(velho.ativo, true, '2ª leitura seguida fora (10 min depois da 1ª, com a folga de 1 min)');
   assert.equal(velho.daInstanciaDoAviso, true, 'a instância que entrega o aviso não avisa que caiu: vai pelo Telegram');
-  const outra = problemaDeEvolution({ nome: 'alertas2', estado: 'connecting', caiuEm: sp('2026-10-13T18:41:00Z'), codigo: 401, atualizadoEm: sp('2026-11-12T12:33:00Z') }, agora, 'Suzanne - Relatorios');
+  const semVerAinda = problemaDeEvolution({ ...base, estado: 'close', caiuEm: min(30), atualizadoEm: min(30) }, agora, null, null);
+  assert.equal(semVerAinda.ativo, false, '1ª vez que o vigia vê fora: espera a próxima leitura (reinício da Evolution deixa tudo em "connecting" por minutos)');
+  const atualizando = problemaDeEvolution({ ...base, estado: 'connecting', caiuEm: min(60), atualizadoEm: min(1) }, agora, null, min(40));
+  assert.equal(atualizando.ativo, true, 'laço de reconexão que atualiza updatedAt não zera a contagem');
+  const outra = problemaDeEvolution({ nome: 'alertas2', estado: 'connecting', caiuEm: sp('2026-10-13T18:41:00Z'), codigo: 401, atualizadoEm: sp('2026-11-12T12:33:00Z') }, agora, 'Suzanne - Relatorios', min(20));
   assert.equal(outra.ativo, true);
   assert.equal(outra.daInstanciaDoAviso, false);
 
@@ -237,15 +242,65 @@ test('Evolution: fora do "open" há menos de 10 min = ainda não; há mais = avi
   const e = envio('grupo');
   const r1 = await rodarVigiaDeCanais({ problemas: [outra], prefixos: ['evolution:'], store, enviar: e.enviar, agora });
   assert.match(r1[0].texto!, /^🔴 WhatsApp "alertas2" \(Evolution\) fora do ar há 48 dias e 17h \(estado: connecting\)\. O WhatsApp desconectou o aparelho \(401\): precisa ler o QR de novo\.$/);
-  const aberta = problemaDeEvolution({ nome: 'alertas2', estado: 'open', caiuEm: null, codigo: null, atualizadoEm: agora }, new Date(agora.getTime() + 600_000), 'Suzanne - Relatorios');
+  const aberta = problemaDeEvolution({ nome: 'alertas2', estado: 'open', caiuEm: null, codigo: null, atualizadoEm: agora }, new Date(agora.getTime() + 600_000), 'Suzanne - Relatorios', null);
   const r2 = await rodarVigiaDeCanais({ problemas: [aberta], prefixos: ['evolution:'], store, enviar: e.enviar, agora: new Date(agora.getTime() + 600_000) });
   assert.equal(r2[0].acao, 'voltou');
   assert.match(r2[0].texto!, /^✅ WhatsApp "alertas2" \(Evolution\) voltou: está conectado de novo \(ficou 48 dias e 17h fora\)\.$/);
 });
 
+test('Evolution: instância apagada some da leitura e o alerta aberto é fechado em silêncio (sem "voltou" de algo que não existe mais)', async () => {
+  const agora = sp('2026-12-01T12:00:00Z');
+  const store = storeEmMemoria();
+  const e = envio('grupo');
+  const p = problemaDeEvolution({ nome: 'teste', estado: 'close', caiuEm: null, codigo: null, atualizadoEm: null }, agora, null, new Date(agora.getTime() - 20 * 60_000));
+  await rodarVigiaDeCanais({ problemas: [p], prefixos: ['evolution:'], fecharAusentes: ['evolution:'], store, enviar: e.enviar, agora });
+  assert.equal(e.mandados.length, 1);
+  const depois = new Date(agora.getTime() + 600_000);
+  const r = await rodarVigiaDeCanais({ problemas: [], prefixos: ['evolution:'], fecharAusentes: ['evolution:'], store, enviar: e.enviar, agora: depois });
+  assert.equal(e.mandados.length, 1, 'nada novo foi mandado');
+  assert.equal(r[0].acao, 'absorver');
+  assert.ok(store.linhas.get('evolution:teste')?.resolvidoEm);
+  // sem o prefixo em fecharAusentes (silêncio, Meta) o estado de assunto ausente NÃO é tocado
+  await store.abrir('meta:x:status', agora, agora);
+  await rodarVigiaDeCanais({ problemas: [], prefixos: ['meta:'], fecharAusentes: [], store, enviar: e.enviar, agora: depois });
+  assert.equal(store.linhas.get('meta:x:status')?.resolvidoEm, null);
+});
+
+test('teto da Meta que caiu é evento único: 1 aviso, sem lembrete', async () => {
+  const store = storeEmMemoria();
+  const e = envio('grupo');
+  const tetos: TetosVistos = new Map();
+  const t0 = sp('2026-12-01T10:00:00Z');
+  await rodarVigiaDeCanais({ problemas: problemasDaMeta(leitura({ teto: 'TIER_10K' }), t0, tetos), prefixos: ['meta:'], store, enviar: e.enviar, agora: t0 });
+  let n = e.mandados.length;
+  for (let m = 10; m <= 24 * 60; m += 10) {
+    const t = new Date(t0.getTime() + m * 60_000);
+    await rodarVigiaDeCanais({ problemas: problemasDaMeta(leitura({ teto: 'TIER_1K' }), t, tetos), prefixos: ['meta:'], store, enviar: e.enviar, agora: t });
+  }
+  assert.equal(e.mandados.length - n, 1, 'um dia inteiro com o teto baixo = 1 aviso só');
+  assert.match(e.mandados[e.mandados.length - 1].texto, /caiu de TIER_10K para TIER_1K/);
+});
+
+test('canal morto (>7 dias): continua na lista, inativo, e o "voltou" sai no dia em que ele voltar', async () => {
+  const agora = sp('2026-11-20T15:00:00Z');
+  const s = serie(plano(30), agora);
+  const morto = { ...s, ultima: new Date(agora.getTime() - 8 * D) };
+  const p = problemaDeSilencio(morto, agora)!;
+  assert.ok(p, 'não some da lista');
+  assert.equal(p.ativo, false);
+  const store = storeEmMemoria();
+  await store.abrir(p.chave, morto.ultima, morto.ultima);
+  await store.avisou(p.chave, morto.ultima, false);
+  const e = envio('grupo');
+  assert.equal((await rodarVigiaDeCanais({ problemas: [p], prefixos: ['canal:'], store, enviar: e.enviar, agora })).length, 0, 'sem lembrete');
+  const volta = new Date(agora.getTime() + 3600_000);
+  const r = await rodarVigiaDeCanais({ problemas: [problemaDeSilencio({ ...s, ultima: volta }, new Date(volta.getTime() + 600_000))!], prefixos: ['canal:'], store, enviar: e.enviar, agora: new Date(volta.getTime() + 600_000) });
+  assert.equal(r[0].acao, 'voltou');
+});
+
 test('Evolution: quando o aviso é da própria instância que entrega, o envio recebe daInstanciaDoAviso=true', async () => {
   const agora = sp('2026-12-01T12:00:00Z');
-  const p = problemaDeEvolution({ nome: 'Suzanne - Relatorios', estado: 'close', caiuEm: new Date(agora.getTime() - 3_600_000), codigo: null, atualizadoEm: new Date(agora.getTime() - 3_600_000) }, agora, 'Suzanne - Relatorios');
+  const p = problemaDeEvolution({ nome: 'Suzanne - Relatorios', estado: 'close', caiuEm: new Date(agora.getTime() - 3_600_000), codigo: null, atualizadoEm: new Date(agora.getTime() - 3_600_000) }, agora, 'Suzanne - Relatorios', new Date(agora.getTime() - 3_600_000));
   const e = envio('telegram');
   await rodarVigiaDeCanais({ problemas: [p], prefixos: ['evolution:'], store: storeEmMemoria(), enviar: e.enviar, agora });
   assert.equal(e.mandados[0].daInstanciaDoAviso, true);

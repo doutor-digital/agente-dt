@@ -260,6 +260,8 @@ export function criarStoreDosCanais(): EstadoStore & { avisouVia: (chave: string
 }
 
 const tetos: TetosVistos = new Map();
+/** instância da Evolution → 1ª leitura em que o vigia a viu fora do "open" (some quando ela volta) */
+const foraDesde = new Map<string, Date>();
 let ultimaLeituraMeta = 0;
 let rodando = false;
 
@@ -271,6 +273,7 @@ export async function varrerOsCanais(agora: Date = new Date()): Promise<void> {
     if (!partes.size) return;
     const cfg = configEvolution();
     const problemas: ProblemaDeCanal[] = [];
+    const ausentes: string[] = [];
     const prefixos: string[] = []; // só as partes que leram com sucesso: leitura que falhou não mexe no estado
 
     if (partes.has('silencio')) {
@@ -290,8 +293,16 @@ export async function varrerOsCanais(agora: Date = new Date()): Promise<void> {
         logger.debug('vigia-canais: Evolution sem VIGIA_CANAIS_EVOLUTION_URL/APIKEY — estado das instâncias não é vigiado');
       } else {
         try {
-          for (const i of await lerInstancias(cfg)) problemas.push(problemaDeEvolution(i, agora, cfg.instancia));
+          const lidas = await lerInstancias(cfg);
+          const nomes = new Set(lidas.map((i) => i.nome));
+          for (const n of [...foraDesde.keys()]) if (!nomes.has(n)) foraDesde.delete(n);
+          for (const i of lidas) {
+            if (i.estado === 'open') foraDesde.delete(i.nome);
+            else if (!foraDesde.has(i.nome)) foraDesde.set(i.nome, agora);
+            problemas.push(problemaDeEvolution(i, agora, cfg.instancia, foraDesde.get(i.nome) ?? null));
+          }
           prefixos.push(PREFIXOS.evolution);
+          ausentes.push(PREFIXOS.evolution);
         } catch (err) {
           logger.warn({ err: String((err as { message?: string })?.message ?? err) }, 'vigia-canais: leitura da Evolution falhou');
         }
@@ -312,6 +323,7 @@ export async function varrerOsCanais(agora: Date = new Date()): Promise<void> {
     const avisos = await rodarVigiaDeCanais({
       problemas,
       prefixos,
+      fecharAusentes: ausentes,
       store: criarStoreDosCanais(),
       enviar: (texto, op) => enviarAvisoDeCanal(texto, op, { cfg }),
       agora,

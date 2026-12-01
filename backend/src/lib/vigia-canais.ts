@@ -270,6 +270,8 @@ export interface ProblemaDeCanal {
   suprimidoPor?: string;
   /** o alerta é da própria instância que entrega os avisos no grupo: não dá para avisar por ela mesma (vai pelo Telegram) */
   daInstanciaDoAviso?: boolean;
+  /** evento único (o teto da Meta caiu e ficou): 1 aviso, sem lembrete — não há o que o João faça para "consertar" e repetir é ruído */
+  semLembrete?: boolean;
 }
 
 export const CANAL_LITE = 'com.amocrm.amocrmwa';
@@ -292,14 +294,15 @@ export function nomeDoCanal(origin: string): string {
 /** Série do banco → problema de silêncio (ativo ou não). `semBaseline` = canal novo: nem entra na lista. */
 export function problemaDeSilencio(s: SerieDoCanal, agora: Date, o: OpcoesDoSilencio = {}): ProblemaDeCanal | null {
   const a = avaliarSilencio(s, agora, o);
-  if (a.esperado === null) return null;
+  // canal morto (>7 dias) continua na lista, inativo: sem lembrete, mas o "voltou" sai no dia em que ele voltar
+  if (a.esperado === null && !a.morto) return null;
   return {
     chave: `canal:${s.unidade}:${s.origin}`,
     tipo: 'silencio',
     ativo: a.ativo,
     inicioEm: s.ultima,
     vistoEm: agora,
-    dados: { unidade: s.nome, canal: nomeDoCanal(s.origin), origin: s.origin, esperado: Math.round(a.esperado), fuso: s.fuso, ultima: s.ultima.toISOString() },
+    dados: { unidade: s.nome, canal: nomeDoCanal(s.origin), origin: s.origin, esperado: Math.round(a.esperado ?? 0), fuso: s.fuso, ultima: s.ultima.toISOString() },
     // voltou = chegou mensagem DEPOIS da que abriu o silêncio (a hora de abertura do alerta é a da última mensagem de antes)
     podeFechar: (e) => s.ultima.getTime() > e.abertoEm.getTime(),
   };
@@ -318,16 +321,21 @@ export interface InstanciaEvolution {
   atualizadoEm: Date | null;
 }
 
-export function problemaDeEvolution(i: InstanciaEvolution, agora: Date, instanciaDoAviso: string | null): ProblemaDeCanal {
+/**
+ * `foraDesde` = a 1ª leitura do vigia em que a instância apareceu fora do "open" (e não voltou desde então). O tempo fora vem DAÍ, não do
+ * `updatedAt` da Evolution (um laço de reconexão atualiza o registro a cada tentativa e zeraria a contagem) nem do `disconnectionAt`
+ * (que fica velho depois que a instância volta, e um reinício da Evolution deixa tudo em "connecting" por alguns minutos).
+ */
+export function problemaDeEvolution(i: InstanciaEvolution, agora: Date, instanciaDoAviso: string | null, foraDesde: Date | null = null): ProblemaDeCanal {
   const fora = i.estado !== 'open';
-  // "há mais de 10 min": a Evolution reconecta sozinha em segundos; só conta quando o último movimento da instância já passou disso
-  const parouEm = i.atualizadoEm ?? i.caiuEm ?? agora;
-  const passou = agora.getTime() - parouEm.getTime() >= LIMIARES_CANAIS.evolutionForaMs;
+  // 1 min de folga: o vigia passa de 10 em 10 min e a 2ª leitura cai com alguns segundos a menos que os 10 min cheios
+  const passou = fora && foraDesde !== null && agora.getTime() - foraDesde.getTime() >= LIMIARES_CANAIS.evolutionForaMs - 60_000;
   return {
     chave: `evolution:${i.nome}`,
     tipo: 'evolution',
-    ativo: fora && passou,
-    inicioEm: i.caiuEm ?? i.atualizadoEm ?? agora,
+    ativo: passou,
+    // o texto conta o tempo desde a queda que a Evolution informa (quando é posterior à última vez que estava bem) ou desde que o vigia viu
+    inicioEm: i.caiuEm && foraDesde && i.caiuEm.getTime() <= foraDesde.getTime() ? i.caiuEm : (foraDesde ?? i.caiuEm ?? i.atualizadoEm ?? agora),
     vistoEm: agora,
     dados: { instancia: i.nome, estado: i.estado, codigo: i.codigo ?? '' },
     // voltou = estar "open" numa leitura posterior (é a própria leitura de agora)
@@ -424,6 +432,7 @@ export function problemasDaMeta(l: LeituraDaMeta, agora: Date, tetos: TetosVisto
       chave: `meta:${l.unidade}:teto`,
       tipo: 'meta-teto',
       ativo: menor,
+      semLembrete: true,
       inicioEm: agora,
       dados: { unidade: l.nome, teto: l.teto, antes: antes?.teto ?? '' },
       // só é "voltou" se o teto de antes já era conhecido ANTES do alerta abrir; depois de um reinício do servidor o vigia não sabe
@@ -485,7 +494,7 @@ export function montarTextoDeCanal(p: ProblemaDeCanal, tipo: 'novo' | 'lembrete'
     const quem = `${dado(p, 'unidade')} · ${dado(p, 'canal')}`;
     const ate = ctx.prova ?? agora;
     if (tipo === 'voltou') {
-      return `✅ ${dado(p, 'unidade')} voltou (${dado(p, 'canal')}): mensagem às ${horaDaUnidade(ate, agora, fuso)} (ficou ${duracaoCurta(ate.getTime() - desde.getTime())} sem chegar nada).`;
+      return `✅ ${dado(p, 'unidade')} voltou · ${dado(p, 'canal')}: mensagem às ${horaDaUnidade(ate, agora, fuso)} (ficou ${duracaoCurta(ate.getTime() - desde.getTime())} sem chegar nada).`;
     }
     const sem = duracaoCurta(agora.getTime() - desde.getTime());
     const normal = `o normal nesse horário seria ~${dado(p, 'esperado')}`;
@@ -543,6 +552,11 @@ export interface DepsDaRodadaDeCanais {
   enviar: (texto: string, opcoes: { daInstanciaDoAviso: boolean }) => Promise<ViaDoAviso | null>;
   /** só estas chaves entram (o prefixo da parte que rodou: o resto dos estados salvos não é tocado) */
   prefixos: readonly string[];
+  /**
+   * Prefixos em que TODO assunto aparece em toda leitura boa (uma instância da Evolution é sempre listada): alerta aberto de um assunto que
+   * sumiu da leitura (instância apagada) é fechado em silêncio — ninguém vai "voltar" e o estado ficaria aberto para sempre.
+   */
+  fecharAusentes?: readonly string[];
   agora?: Date;
 }
 
@@ -572,10 +586,30 @@ export async function rodarVigiaDeCanais(deps: DepsDaRodadaDeCanais): Promise<Re
   const emAberto: ProblemaDeCanal[] = [];
   let lembreteDevido = false;
 
+  // `ultimo_aviso_via` é informação, não controle: se a gravação dela falhar, a mensagem que JÁ saiu não pode virar um reenvio no próximo tick
+  const gravarVia = async (chave: string, via: ViaDoAviso) => {
+    try {
+      await deps.store.avisouVia?.(chave, via);
+    } catch {
+      /* só informação */
+    }
+  };
   const marcar = async (chave: string, via: ViaDoAviso, lembrete: boolean) => {
     await deps.store.avisou(chave, agora, lembrete);
-    await deps.store.avisouVia?.(chave, via);
+    await gravarVia(chave, via);
   };
+
+  const presentes = new Set(deps.problemas.map((p) => p.chave));
+  for (const e of lista) {
+    if (e.resolvidoEm === null && !presentes.has(e.chave) && deps.fecharAusentes?.some((x) => e.chave.startsWith(x))) {
+      try {
+        await deps.store.fechar(e.chave, agora);
+        saida.push({ chave: e.chave, acao: 'absorver' });
+      } catch (err) {
+        saida.push({ chave: e.chave, acao: 'absorver', erro: String(err) });
+      }
+    }
+  }
 
   for (const p of deps.problemas) {
     const estado = estados.get(p.chave) ?? null;
@@ -585,6 +619,7 @@ export async function rodarVigiaDeCanais(deps: DepsDaRodadaDeCanais): Promise<Re
     try {
       if (acao === 'atualizar' || acao === 'lembrete') {
         await deps.store.visto(p.chave, p.vistoEm);
+        if (p.semLembrete) continue;
         emAberto.push(p);
         if (acao === 'lembrete') lembreteDevido = true;
         continue;
@@ -607,7 +642,7 @@ export async function rodarVigiaDeCanais(deps: DepsDaRodadaDeCanais): Promise<Re
       if (!via) continue; // não marca: a próxima rodada tenta de novo
       if (acao === 'voltou') {
         await deps.store.fechar(p.chave, agora);
-        await deps.store.avisouVia?.(p.chave, via);
+        await gravarVia(p.chave, via);
       } else await marcar(p.chave, via, false);
     } catch (err) {
       saida.push({ chave: p.chave, acao, erro: String(err) });
