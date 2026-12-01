@@ -13,6 +13,11 @@
  *   JOAOOF_ANTHROPIC_API_KEY chave do modelo; se ausente usa a ANTHROPIC_API_KEY do servidor (a mesma da rede) — nunca a de uma clínica.
  *   JOAOOF_TELEGRAM_TOKEN/_CHAT   bot próprio do Joaoof (opcional); sem eles usa o DD-Avisos.
  *   JOAOOF_TELEGRAM_SEGREDO       segredo do webhook (cabeçalho do Telegram).
+ *   JOAOOF_WHATSAPP          desligado (padrão) | ligado (também 1/true/sim). Ligado: resumos e avisos saem TAMBÉM no WhatsApp pessoal do João (pela Evolution dos
+ *                            alertas: EVOLUTION_ALERT_URL/_HEADER/_VALUE). A resposta à conversa do Telegram fica só no Telegram. Só vale com
+ *                            JOAOOF_LIGADO=ligado (seco não manda em canal nenhum). Valor desconhecido = desligado.
+ *   JOAOOF_WHATSAPP_NUMERO   número do João com DDI, 10–15 dígitos (ex. 55…); se ausente usa o ALERTA_WHATSAPP_NUMERO.
+ *                            Nunca grupo (id com 16+ dígitos ou hífen é recusado), nunca outro número.
  */
 import { CHAT_JOAO_PADRAO, type CanalTelegram } from '../lib/telegram.js';
 

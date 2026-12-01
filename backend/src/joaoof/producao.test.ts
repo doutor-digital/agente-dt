@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chaveDoModelo, criarModelo } from './producao.js';
+import { chaveDoModelo, criarModelo, depsDeEntregaReais, depsTelegramReais, enviarAoJoao, enviarAvisoAoJoao } from './producao.js';
 import { classificarErroDeConta } from './erros.js';
 
 const env = (o: Record<string, string>) => o as NodeJS.ProcessEnv;
@@ -19,4 +19,10 @@ test('criarModelo: com a chave do servidor monta o modelo; sem nenhuma, falha co
     assert.equal(classificarErroDeConta(e.message), 'chave');
     return true;
   });
+});
+
+test('fiação: resumos e avisos vão pelo envio duplo; a resposta à conversa do Telegram fica SÓ no Telegram', () => {
+  assert.equal(depsDeEntregaReais().enviar, enviarAvisoAoJoao);
+  assert.equal(depsTelegramReais().responder, enviarAoJoao);
+  assert.notEqual(enviarAvisoAoJoao, enviarAoJoao);
 });
