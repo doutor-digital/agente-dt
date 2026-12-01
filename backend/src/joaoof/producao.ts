@@ -23,12 +23,19 @@ import type { DepsPasso } from './passo.js';
 import { entradaPrisma } from './entrada.js';
 import { configEvolution, lerGrupoNoEvolution, normalizarRegistro } from './evolution.js';
 import { rodarLote, type DepsTriagem } from './triagem.js';
+import { enviarPelosCanais } from './whatsapp-joao.js';
 import { registrarEvento, type DepsVigia, type EventoDaVigia } from './vigia.js';
 
 const agora = () => new Date();
 
+/** SÓ o Telegram: a resposta à conversa do João com o bot (senão cada resposta duplicaria no zap). */
 export function enviarAoJoao(texto: string): Promise<boolean> {
   return enviarTelegram(texto, { canal: canalDoJoaoof(), chat: chatDoJoao() });
+}
+
+/** Resumos e avisos (8h/18h, urgentes, de sistema): Telegram e, com JOAOOF_WHATSAPP=ligado, também o WhatsApp do João. */
+export function enviarAvisoAoJoao(texto: string): Promise<boolean> {
+  return enviarPelosCanais(texto, { telegram: enviarAoJoao });
 }
 
 export function depsDeCusto(repo: JoaoofRepo = repoPrisma): DepsCusto {
@@ -71,7 +78,7 @@ export function depsDeCusto(repo: JoaoofRepo = repoPrisma): DepsCusto {
     prefixoDaChave: () => (modoDoJoaoof(process.env.JOAOOF_LIGADO) === 'seco' ? 'seco:' : ''),
     async avisar(texto, chave) {
       const modo = modoDoJoaoof(process.env.JOAOOF_LIGADO);
-      if (modo === 'ligado') return enviarAoJoao(texto);
+      if (modo === 'ligado') return enviarAvisoAoJoao(texto);
       if (modo === 'seco') {
         // seco: registra o texto (o ver-joaoof.sh mostra) em vez de mandar
         await repo.registrarAviso({ tipo: 'sistema', chave, texto, enviado: false, seco: true });
@@ -151,7 +158,7 @@ export async function alertasDoJoaoof(): Promise<string[]> {
 }
 
 export function depsDeEntregaReais(): DepsEntrega {
-  return { repo: repoPrisma, modo: () => modoDoJoaoof(process.env.JOAOOF_LIGADO), enviar: enviarAoJoao, agora };
+  return { repo: repoPrisma, modo: () => modoDoJoaoof(process.env.JOAOOF_LIGADO), enviar: enviarAvisoAoJoao, agora };
 }
 
 export function depsTelegramReais(): DepsTelegramJoao {
