@@ -16,7 +16,7 @@ import {
   custoPorDiaEModelo,
   custoRecalculado,
   dataParaBcb,
-  dicaDaChave,
+  chaveCasaComDica,
   mediaPtax,
   metaComMoeda,
   modeloNormalizado,
@@ -152,8 +152,14 @@ test('PTAX: média simples de cotacaoVenda com 4 casas; sem cotação não inven
   assert.equal(dataParaBcb('2026-11-01'), '11-01-2026');
 });
 
-test('dica da chave: 15 primeiros + ... + 4 últimos (como a Anthropic mostra)', () => {
-  assert.equal(dicaDaChave('sk-ant-api03-ABCDEFGHIJKLMNOP-xyz9'), 'sk-ant-api03-AB...xyz9');
+test('dica da chave: casa começo e fim, qualquer que seja o tamanho do começo; dica curta demais não casa', () => {
+  const chave = 'sk-ant-api03-ABCDEFGHIJKLMNOP-xyz9';
+  assert.equal(chaveCasaComDica(chave, 'sk-ant-api03-ABC...xyz9'), true);
+  assert.equal(chaveCasaComDica(chave, 'sk-ant-api03-AB...xyz9'), true);
+  assert.equal(chaveCasaComDica(chave, 'sk-ant-api03-ABC...xyz8'), false);
+  assert.equal(chaveCasaComDica(chave, 'sk-ant-...xyz9'), false);
+  assert.equal(chaveCasaComDica(chave, null), false);
+  assert.equal(chaveCasaComDica(chave, 'sem-reticencias'), false);
 });
 
 function entradas(o: Partial<EntradasDoRelatorio> = {}): EntradasDoRelatorio {
@@ -164,9 +170,9 @@ function entradas(o: Partial<EntradasDoRelatorio> = {}): EntradasDoRelatorio {
     llmPorDia: [{ ...llm({ promptTokens: 1e6 }), dia: '2026-11-02' }, { ...llm({ status: 'error', chamadas: 3 }), dia: '2026-11-02' }],
     erros: [], meta: [meta({}), meta({ slug: 'doutor-hernia-serra', waba: 'W2', currency: 'USD', valor: 6.25 })],
     unidades: [
-      { slug: 'doutor-hernia-salto', wabaId: null, ativa: true, dicaChave: null },
-      { slug: 'doutor-hernia-serra', wabaId: 'W2', ativa: true, dicaChave: null },
-      { slug: 'doutor-hernia-taubate', wabaId: 'W1', ativa: true, dicaChave: null },
+      { slug: 'doutor-hernia-salto', wabaId: null, ativa: true, nomeDaChave: null },
+      { slug: 'doutor-hernia-serra', wabaId: 'W2', ativa: true, nomeDaChave: null },
+      { slug: 'doutor-hernia-taubate', wabaId: 'W1', ativa: true, nomeDaChave: null },
     ],
     ...o,
   };
@@ -191,7 +197,7 @@ test('com a fatura oficial: total em dólares, rateio por chave e dia', () => {
       porDiaModelo: [{ starting_at: '2026-11-02T00:00:00Z', group: { model: 'claude-sonnet-5' }, cost: { amount: '200000' } }],
       chaves: [{ id: 'k1', name: 'ChaveSalto', hint: 'sk-ant-api03-AB...xyz9' }], atualizadoEm: '2026-12-01T00:00:00Z',
     },
-    unidades: [{ slug: 'doutor-hernia-salto', wabaId: null, ativa: true, dicaChave: 'sk-ant-api03-AB...xyz9' }],
+    unidades: [{ slug: 'doutor-hernia-salto', wabaId: null, ativa: true, nomeDaChave: 'ChaveSalto' }],
   }));
   assert.equal(d.anthropic.oficial, true);
   assert.equal(d.anthropic.total, 2000);

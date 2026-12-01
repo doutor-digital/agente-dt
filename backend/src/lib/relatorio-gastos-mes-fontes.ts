@@ -11,8 +11,8 @@ import {
   type LinhaLlm,
   type LinhaMeta,
   type UnidadeParaRelatorio,
+  chaveCasaComDica,
   dataParaBcb,
-  dicaDaChave,
 } from './relatorio-gastos-mes.js';
 
 type Buscar = typeof fetch;
@@ -182,7 +182,14 @@ export async function lerMetaDoMes(de: string, ate: string): Promise<LinhaMeta[]
   }));
 }
 
-export async function lerUnidades(): Promise<UnidadeParaRelatorio[]> {
+/**
+ * Unidades e a chave Anthropic de cada uma. A chave do cadastro só serve para achar o NOME dela entre as chaves da API de
+ * administração (`chaves`); sai daqui só o nome, nunca o segredo.
+ */
+export async function lerUnidades(chaves: readonly ChaveAnthropic[]): Promise<UnidadeParaRelatorio[]> {
   const us = await prisma.unit.findMany({ select: { slug: true, metaWabaId: true, isActive: true, anthropicApiKey: true } });
-  return us.map((u) => ({ slug: u.slug, wabaId: u.metaWabaId, ativa: u.isActive, dicaChave: u.anthropicApiKey ? dicaDaChave(u.anthropicApiKey) : null }));
+  return us.map((u) => {
+    const achada = u.anthropicApiKey ? chaves.find((k) => chaveCasaComDica(u.anthropicApiKey as string, k.hint)) : undefined;
+    return { slug: u.slug, wabaId: u.metaWabaId, ativa: u.isActive, nomeDaChave: achada ? achada.name || achada.id : null };
+  });
 }

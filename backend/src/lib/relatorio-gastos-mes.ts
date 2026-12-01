@@ -133,9 +133,18 @@ export function custoPorDiaEModelo(linhas: readonly LinhaCustoAnthropic[]): Reco
   return out;
 }
 
-/** Dica da chave como a Anthropic mostra (`partial_key_hint`): 15 primeiros + `...` + 4 últimos. */
-export function dicaDaChave(chave: string): string {
-  return `${chave.slice(0, 15)}...${chave.slice(-4)}`;
+/**
+ * A chave (do cadastro da unidade) é a mesma da API de administração? A API só mostra uma dica (`partial_key_hint`, ex.
+ * `sk-ant-api03-IGs...eAAA`: começo + `...` + 4 últimos). Casa quando a chave começa pelo começo e termina pelo fim da dica;
+ * assim não depende de quantos caracteres a Anthropic resolve mostrar. Dica curta demais não casa com nada.
+ */
+export function chaveCasaComDica(chave: string, dica: string | null | undefined): boolean {
+  if (!dica) return false;
+  const i = dica.indexOf('...');
+  if (i < 0) return false;
+  const inicio = dica.slice(0, i);
+  const fim = dica.slice(i + 3);
+  return inicio.length >= 8 && fim.length >= 3 && chave.startsWith(inicio) && chave.endsWith(fim);
 }
 
 /**
@@ -389,8 +398,8 @@ export interface UnidadeParaRelatorio {
   slug: string;
   wabaId: string | null;
   ativa: boolean;
-  /** dica (15 primeiros + 4 últimos) da chave Anthropic própria da unidade, nunca a chave */
-  dicaChave: string | null;
+  /** NOME (na API de administração) da chave Anthropic própria da unidade; nunca a chave */
+  nomeDaChave: string | null;
 }
 
 export interface EntradasDoRelatorio {
@@ -445,12 +454,10 @@ export function montarDados(e: EntradasDoRelatorio): DadosRelatorio {
   const clinicasDaChave: Record<string, string[]> = {};
   const porChave = e.oficial ? custoPorChaveEModelo(e.oficial.porChaveModelo, e.oficial.chaves) : [];
   if (e.oficial) {
-    const nomePorDica = new Map(e.oficial.chaves.filter((k) => k.hint).map((k) => [k.hint as string, k.name || k.id]));
     for (const u of e.unidades) {
-      const nome = u.dicaChave ? nomePorDica.get(u.dicaChave) : undefined;
-      if (!nome) continue;
+      if (!u.nomeDaChave) continue;
       const c = clinicaDoSlug(u.slug);
-      const lista = (clinicasDaChave[nome] ??= []);
+      const lista = (clinicasDaChave[u.nomeDaChave] ??= []);
       if (!lista.includes(c)) lista.push(c);
     }
   }

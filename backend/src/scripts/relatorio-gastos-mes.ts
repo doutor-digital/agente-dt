@@ -78,7 +78,7 @@ async function main(): Promise<void> {
     console.error(avisoOficial);
   }
 
-  const [llm, meta, unidades] = await Promise.all([lerLlmDoMes(de, ate), lerMetaDoMes(de, ate), lerUnidades()]);
+  const [llm, meta, unidades] = await Promise.all([lerLlmDoMes(de, ate), lerMetaDoMes(de, ate), lerUnidades(oficial?.chaves ?? [])]);
   const dados = montarDados({
     mes, de, ate, geradoEm: new Date(), cambio, cambioFonte, iof, ptax, oficial, avisoOficial,
     llmPorClinica: llm.porClinica, llmPorDia: llm.porDia, erros: llm.erros, meta, unidades,
