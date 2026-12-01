@@ -4,7 +4,8 @@ import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { syncUnitWhatsappCosts } from '../services/whatsapp-cost-sync.service.js';
 import { USD_BRL } from '../lib/cambio.js';
-import { moedaDe, totalEmUsd } from '../lib/whatsapp-moeda.js';
+import { totalEmUsd } from '../lib/whatsapp-moeda.js';
+import { moedaDaUnidade } from '../lib/whatsapp-moeda-db.js';
 
 const rangeSchema = z.object({
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -33,16 +34,6 @@ function resolveRange(fromStr?: string, toStr?: string): ResolvedRange {
 
 function isoDayUTC(d: Date): string {
   return d.toISOString().slice(0, 10);
-}
-
-/** Moeda da WABA da unidade = a da linha mais recente (a Meta cobra uma moeda só por WABA). */
-async function moedaDaUnidade(unitId: string): Promise<string> {
-  const ultima = await prisma.whatsappCostDaily.findFirst({
-    where: { unitId },
-    orderBy: [{ date: 'desc' }, { syncedAt: 'desc' }],
-    select: { currency: true },
-  });
-  return moedaDe(ultima?.currency);
 }
 
 export interface WhatsappCostsResponse {
@@ -156,7 +147,7 @@ export async function getWhatsappCostsHandler(req: Request, res: Response): Prom
     _sum: { costUsd: true },
   });
   const gastoNativo = Number(monthRows._sum.costUsd ?? 0);
-  const cambioUsado = currency === 'USD' ? null : USD_BRL;
+  const cambioUsado = currency === 'BRL' ? USD_BRL : null;
   const spentUsd = totalEmUsd({ [currency]: gastoNativo }, USD_BRL).usd;
   const monthlyUsd = Number(unit.metaMonthlyBudgetUsd ?? 0);
   const pctUsed = monthlyUsd > 0 ? (spentUsd / monthlyUsd) * 100 : 0;

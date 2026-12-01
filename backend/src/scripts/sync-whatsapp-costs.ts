@@ -70,6 +70,7 @@ async function main(): Promise<void> {
     porUnidade: results.map((r) => ({
       unit: r.unitSlug,
       currency: r.currency,
+      currencyError: r.currencyError,
       rowsChecked: r.rowsChecked,
       rowsCurrencyWouldChange: r.rowsCurrencyWouldChange,
       rowsWouldCreate: r.rowsWouldCreate,

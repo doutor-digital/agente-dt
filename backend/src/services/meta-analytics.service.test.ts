@@ -56,34 +56,40 @@ test('normalizarMoeda: só ISO 4217 de 3 letras', () => {
   assert.equal(normalizarMoeda(undefined), null);
 });
 
-test('WABA em BRL: as linhas saem com currency BRL (antes saíam USD)', async () => {
-  falarComAMeta({ currency: 'BRL', pricing: PRECOS });
-  const r = await fetchPricingAnalytics(unit('waba-brl'), { start: 1, end: 2 });
+test('com a moeda da WABA em BRL as linhas saem BRL (antes saíam USD); valor não muda', async () => {
+  falarComAMeta({ pricing: PRECOS });
+  const r = await fetchPricingAnalytics(unit('waba-brl'), { start: 1, end: 2, currency: 'BRL' });
   assert.equal(r.ok, true);
   assert.equal(r.data?.currency, 'BRL');
   assert.equal(r.data?.rows[0].currency, 'BRL');
-  assert.equal(r.data?.rows[0].costUsd, 32.17); // o valor não muda: só o rótulo
+  assert.equal(r.data?.rows[0].costUsd, 32.17);
 });
 
-test('WABA em USD: segue USD', async () => {
-  falarComAMeta({ currency: 'USD', pricing: PRECOS });
-  const r = await fetchPricingAnalytics(unit('waba-usd'), { start: 1, end: 2 });
+test('com a moeda USD segue USD; o fetch NÃO pergunta a moeda de novo (quem chama resolve uma vez)', async () => {
+  const chamadas = falarComAMeta({ pricing: PRECOS });
+  const r = await fetchPricingAnalytics(unit('waba-usd'), { start: 1, end: 2, currency: 'USD' });
   assert.equal(r.data?.rows[0].currency, 'USD');
+  assert.equal(chamadas.filter((u) => !u.endsWith('/pricing_analytics')).length, 0);
 });
 
-test('sem saber a moeda da WABA não grava custo (nada de palpite em USD)', async () => {
-  falarComAMeta({ currencyStatus: 403, pricing: PRECOS });
-  const r = await fetchPricingAnalytics(unit('waba-sem-permissao'), { start: 1, end: 2 });
+test('sem moeda informada não grava custo (nada de palpite em USD)', async () => {
+  falarComAMeta({ pricing: PRECOS });
+  const r = await fetchPricingAnalytics(unit('waba-sem-moeda'), { start: 1, end: 2, currency: '' });
   assert.equal(r.ok, false);
-  assert.match(r.error ?? '', /moeda da WABA/);
   assert.equal(r.data, undefined);
+});
+
+test('fetchWabaCurrency: sem permissão é erro (não USD)', async () => {
+  falarComAMeta({ currencyStatus: 403 });
+  const r = await fetchWabaCurrency(unit('waba-sem-permissao'));
+  assert.equal(r.ok, false);
 });
 
 test('a moeda da WABA é pedida uma vez por WABA (cache)', async () => {
   const chamadas = falarComAMeta({ currency: 'BRL', pricing: PRECOS });
   await fetchWabaCurrency(unit('waba-cache'));
   await fetchWabaCurrency(unit('waba-cache'));
-  await fetchPricingAnalytics(unit('waba-cache'), { start: 1, end: 2 });
+  await fetchWabaCurrency(unit('waba-cache'));
   assert.equal(chamadas.filter((u) => !u.endsWith('/pricing_analytics')).length, 1);
 });
 

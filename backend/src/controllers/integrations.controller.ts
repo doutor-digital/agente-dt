@@ -6,7 +6,8 @@ import { createKommoClient } from '../services/kommo.service.js';
 import { getStaleReplies, getDeliveryStatus } from '../lib/stale-reply-monitor.js';
 import axios from 'axios';
 import { USD_BRL } from '../lib/cambio.js';
-import { moedaMaisRecente, totalEmUsd } from '../lib/whatsapp-moeda.js';
+import { totalEmUsd } from '../lib/whatsapp-moeda.js';
+import { moedaDaUnidade } from '../lib/whatsapp-moeda-db.js';
 
 export type CardStatus = 'ok' | 'warning' | 'danger' | 'idle';
 
@@ -413,7 +414,7 @@ async function buildMetaCard(unit: Unit, host: string): Promise<MetaCard> {
         syncedAt: true,
       },
     });
-    const costCurrency = moedaMaisRecente(monthRows);
+    const costCurrency = await moedaDaUnidade(unit.id);
     let monthSpentUsd = 0;
     let monthVolume = 0;
     let todayCostUsd = 0;

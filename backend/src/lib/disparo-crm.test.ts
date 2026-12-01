@@ -30,7 +30,8 @@ import type { EstimativaDeCusto } from './disparo/chatwoot/custo.js';
 const originais = new Map<string, PropertyDescriptor | undefined>();
 function falso(modelo: string, metodos: Record<string, unknown>): void {
   if (!originais.has(modelo)) originais.set(modelo, Object.getOwnPropertyDescriptor(prisma, modelo));
-  Object.defineProperty(prisma, modelo, { value: metodos, configurable: true, writable: true });
+  // a moeda da WABA (última linha da unidade) é lida por `findFirst`: nos testes a unidade cobra em USD, salvo teste que diga outra
+  Object.defineProperty(prisma, modelo, { value: modelo === 'whatsappCostDaily' ? { findFirst: async () => ({ currency: 'USD' }), ...metodos } : metodos, configurable: true, writable: true });
 }
 afterEach(() => {
   mock.restoreAll();

@@ -11,7 +11,7 @@ import { prisma } from '../../prisma.js';
 import { cotacaoDoDolar } from '../../campanha/coleta.js';
 import type { Freios } from '../freios.js';
 import { USD_BRL } from '../../cambio.js';
-import { moedaMaisRecente } from '../../whatsapp-moeda.js';
+import { moedaDaUnidade } from '../../whatsapp-moeda-db.js';
 
 // ── teto de gasto por dia ───────────────────────────────────────────────────────────────────────────────────────
 
@@ -123,7 +123,7 @@ export async function lerPrecoDaUnidade(unitId: string, categoria: string | null
     orderBy: { date: 'desc' },
     take: 5_000,
   });
-  return precoDaCategoria(linhas.map((l) => ({ ...l, costUsd: Number(l.costUsd) })), categoria, moedaMaisRecente(linhas));
+  return precoDaCategoria(linhas.map((l) => ({ ...l, costUsd: Number(l.costUsd) })), categoria, await moedaDaUnidade(unitId));
 }
 
 let cambioGuardado: { valor: number | null; ate: number } | null = null;

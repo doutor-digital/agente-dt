@@ -11,7 +11,8 @@ import { logger } from '../logger.js';
 import { createKommoClient } from '../../services/kommo.service.js';
 import { searchSchedules, somarDias } from '../../services/spine.service.js';
 import { cotacaoDoDolar } from '../campanha/coleta.js';
-import { emUsd, moedaMaisRecente } from '../whatsapp-moeda.js';
+import { emUsd } from '../whatsapp-moeda.js';
+import { moedaDaUnidade } from '../whatsapp-moeda-db.js';
 import { dataLocalISO } from '../feriados.js';
 import { fusoDaUnidade } from '../fuso.js';
 import { credenciaisDaUnidade, urlDaGraph } from '../whatsapp-meta.js';
@@ -260,7 +261,7 @@ export async function lerResultado(ondaId: string, l: Leituras = LEITURAS_DE_VER
     // `cost_usd` está na moeda da WABA (BRL em 4 unidades): volta para US$ aqui, porque `custoDaOnda` multiplica pelo câmbio.
     // A conversão usa o MESMO câmbio de `custoDaOnda` (ida e volta exata: R$ 100 voltam R$ 100). Moeda que não é USD nem
     // BRL, ou BRL sem câmbio, não entra: custo «indisponível» é melhor que custo inventado.
-    const moedaDoCusto = moedaMaisRecente(linhasDeCusto);
+    const moedaDoCusto = await moedaDaUnidade(unit.id);
     const custoEmUsd = linhasDeCusto.flatMap((c) => {
       const v = emUsd(Number(c.costUsd), moedaDoCusto, externos.cambio);
       return v === null ? [] : [{ ...c, costUsd: v }];

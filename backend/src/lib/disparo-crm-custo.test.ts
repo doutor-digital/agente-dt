@@ -17,7 +17,8 @@ import { avisoDoTetoDeGasto, estimarCusto, mensagensQueCabem, freiosComTetoDeGas
 const originais = new Map<string, PropertyDescriptor | undefined>();
 function falso(modelo: string, metodos: Record<string, unknown>): void {
   if (!originais.has(modelo)) originais.set(modelo, Object.getOwnPropertyDescriptor(prisma, modelo));
-  Object.defineProperty(prisma, modelo, { value: metodos, configurable: true, writable: true });
+  // a moeda da WABA (última linha da unidade) é lida por `findFirst`: nos testes a unidade cobra em USD, salvo teste que diga outra
+  Object.defineProperty(prisma, modelo, { value: modelo === 'whatsappCostDaily' ? { findFirst: async () => ({ currency: 'USD' }), ...metodos } : metodos, configurable: true, writable: true });
 }
 // por padrão a unidade tem o número só para ela (o preço do número LÊ as unidades do número; sem leitura vale a reserva de marketing)
 beforeEach(() => falso('unitChatwoot', { findUnique: async () => null, findMany: async () => [] }));
@@ -80,6 +81,13 @@ test('preço: WABA cobrada em BRL já vem em reais (sem câmbio) e não é trata
   assert.equal(semCambio.conhecido, true);
   assert.equal(semCambio.brl, 32.17);
   assert.equal(precoDaCategoria(linhas, 'MARKETING', 'EUR'), null, 'outra moeda não se converte no palpite');
+});
+
+test('preço da unidade: a moeda é a da última linha da UNIDADE (linhas da janela ainda marcadas USD não decidem)', async () => {
+  const linhas = [{ pricingCategory: 'MARKETING', pricingType: 'REGULAR', country: 'BR', volume: 100, costUsd: '32.17', date: new Date('2026-09-01'), currency: 'USD', syncedAt: new Date() }];
+  falso('whatsappCostDaily', { findMany: async () => linhas, findFirst: async () => ({ currency: 'BRL' }) });
+  const p = await custoMod.lerPrecoDaUnidade('u-brl', 'MARKETING');
+  assert.equal(Math.round((p?.brl ?? 0) * 1e6) / 1e6, 0.3217);
 });
 
 test('estimativa: conhecido (arredonda o total PARA CIMA ao centavo); sem categoria, sem preço ou sem câmbio = DESCONHECIDO com o motivo', () => {

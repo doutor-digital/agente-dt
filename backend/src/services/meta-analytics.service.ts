@@ -67,7 +67,8 @@ export interface TemplateAnalyticsRow {
   read: number;
   clicked: number;
   costUsd: number;
-  currency: string;
+  /** `null` = a moeda da WABA não foi resolvida; o custo do template é sempre 0 (a consulta não pede COST), então não importa */
+  currency: string | null;
 }
 
 export interface TemplateAnalyticsResult {
@@ -111,6 +112,8 @@ function toStr(v: unknown): string {
 export interface FetchPricingArgs {
   start: number;
   end: number;
+  /** moeda da WABA (de `fetchWabaCurrency`, resolvida UMA vez por unidade pelo chamador): sem ela o custo não se grava */
+  currency: string;
   granularity?: 'HALF_HOUR' | 'DAILY' | 'MONTHLY';
 }
 
@@ -233,11 +236,8 @@ export async function fetchPricingAnalytics(
   if (!unitHasAnalyticsCreds(unit)) {
     return { ok: false, error: 'sem metaWabaId ou metaAccessToken' };
   }
-  const moeda = await fetchWabaCurrency(unit);
-  if (!moeda.ok || !moeda.data) {
-    return { ok: false, status: moeda.status, error: `moeda da WABA: ${moeda.error ?? 'indisponível'}`, meta: moeda.meta };
-  }
-  const wabaCurrency = moeda.data;
+  const wabaCurrency = normalizarMoeda(args.currency);
+  if (!wabaCurrency) return { ok: false, error: 'moeda da WABA não informada' };
   const granularity = args.granularity ?? 'DAILY';
   const params = {
     start: args.start,
@@ -319,6 +319,8 @@ interface TemplateRoot {
 export interface FetchTemplateAnalyticsArgs {
   start: number;
   end: number;
+  /** moeda da WABA, se já resolvida; opcional: contagens (sent/delivered/read) não dependem de moeda */
+  currency?: string | null;
   granularity?: 'DAILY';
   templateIds: string[];
 }
@@ -328,7 +330,7 @@ function normalizeTemplatePoint(
   parentEnd: number,
   pt: TemplateDataPoint,
   templateMeta: Map<string, MessageTemplate>,
-  wabaCurrency: string,
+  wabaCurrency: string | null,
 ): TemplateAnalyticsRow {
   const templateId = toStr(pt.template_id);
   const { amount, currency } = extractCost(pt.cost);
@@ -359,11 +361,7 @@ export async function fetchTemplateAnalytics(
   if (args.templateIds.length === 0) {
     return { ok: true, data: { rows: [] } };
   }
-  const moeda = await fetchWabaCurrency(unit);
-  if (!moeda.ok || !moeda.data) {
-    return { ok: false, status: moeda.status, error: `moeda da WABA: ${moeda.error ?? 'indisponível'}`, meta: moeda.meta };
-  }
-  const wabaCurrency = moeda.data;
+  const wabaCurrency = normalizarMoeda(args.currency);
   const granularity = args.granularity ?? 'DAILY';
   const params: Record<string, unknown> = {
     start: args.start,
