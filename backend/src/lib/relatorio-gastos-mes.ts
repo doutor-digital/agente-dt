@@ -2,7 +2,8 @@
  * Relatório de gastos do mês (IA Anthropic, OpenAI e Meta/WhatsApp) — parte PURA: sem rede, sem banco, sem Excel.
  *
  * Especificação viva: o gerador Python que gerou o Excel de novembro/2026. As regras que importam:
- *  - Anthropic: o número OFICIAL é o da API de custo da Anthropic (`amount` em CENTAVOS, string). Sem a chave de admin, cai
+ *  - Anthropic: o custo OFICIAL é o da API de custo da Anthropic (`amount` em CENTAVOS, string; depois de descontos e antes de
+ *    créditos: pode diferir da fatura, que é a que vale). Sem a chave de admin, cai
  *    para o `llm_calls` recalculado a preço de lista — e o relatório DIZ que isso não é a fatura.
  *  - OpenAI: `llm_calls` recalculado a preço de lista (a OpenAI não deixa ler a fatura sem chave de administrador).
  *  - `llm_calls.provider` NÃO é confiável (há linha provider=openai com modelo claude e o inverso): classifica-se pelo MODELO
@@ -160,7 +161,7 @@ export function custoAnthropicPorClinica(
   const observacoes = new Map<string, string>();
   const soma = (c: string, v: number) => porClinica.set(c, (porClinica.get(c) ?? 0) + v);
   for (const r of porChave) {
-    const clinicas = clinicasDaChave.get(r.chave) ?? [r.chave];
+    const clinicas = clinicasDaChave.get(r.chave) ?? [`${SEM_CLINICA}${r.chave}`];
     if (clinicas.length === 1) {
       soma(clinicas[0], r.usd);
       continue;
@@ -202,7 +203,11 @@ export function clinicaDoSlug(slug: string): string {
   return NOME_CLINICA[s] ?? s;
 }
 
+/** Prefixo de uma chave Anthropic que nenhuma unidade usa (onboarding, testes, chave exposta/antiga): não é clínica. */
+export const SEM_CLINICA = '(sem clínica / uso interno) ';
+
 export function grupoDaClinica(c: string): 'Doutor Hérnia' | 'Outras empresas' | 'Interno' {
+  if (c.startsWith(SEM_CLINICA)) return 'Interno';
   if (['Magalhães Advocacia', 'HM Tecnologia', 'Instituto Trauma'].includes(c)) return 'Outras empresas';
   return c.includes('(interno)') ? 'Interno' : 'Doutor Hérnia';
 }
@@ -367,7 +372,7 @@ export interface DadosRelatorio {
   iof: number;
   ptax: CotacaoPtax[];
   anthropic: {
-    /** `true` = API oficial de custo da Anthropic (a fatura). `false` = `llm_calls` recalculado (NÃO é a fatura). */
+    /** `true` = API oficial de custo da Anthropic (pode diferir da fatura: `amount` é depois de descontos e antes de créditos). `false` = `llm_calls` recalculado (NÃO é a fatura). */
     oficial: boolean;
     total: number;
     porChave: CustoAnthropicChave[];
@@ -471,12 +476,14 @@ export function montarDados(e: EntradasDoRelatorio): DadosRelatorio {
   // Meta
   const meta = metaComMoeda(e.meta);
   const comDado = new Set(meta.map((m) => m.clinica));
+  // unidade que divide a WABA de outra: o custo está na «dona» (cada WABA conta uma vez), então ela não é lacuna
+  const wabasComDado = new Set(meta.map((m) => m.waba));
   const metaSemDados: DadosRelatorio['metaSemDados'] = [];
   const vistas = new Set<string>();
   for (const u of e.unidades) {
     if (!u.ativa) continue;
     const c = clinicaDoSlug(u.slug);
-    if (comDado.has(c) || vistas.has(c) || grupoDaClinica(c) === 'Interno') continue;
+    if (comDado.has(c) || vistas.has(c) || grupoDaClinica(c) === 'Interno' || (u.wabaId && wabasComDado.has(u.wabaId))) continue;
     // só entra quem usa IA no mês ou tem WABA: unidade sem nada disso não é lacuna
     if (!u.wabaId && !(medidoAnthropic.get(c) || openaiPorClinica.get(c))) continue;
     vistas.add(c);

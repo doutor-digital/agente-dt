@@ -21,7 +21,9 @@ import {
   metaComMoeda,
   modeloNormalizado,
   montarDados,
+  grupoDaClinica,
   provedorDoModelo,
+  SEM_CLINICA,
   semUnidadeDoMes,
   wabasComMoedaSuspeita,
   type EntradasDoRelatorio,
@@ -110,7 +112,10 @@ test('chave compartilhada: rateio pelo uso medido; chave de uma clínica vai int
   const iguais = custoAnthropicPorClinica([porChave[0]], new Map([['Dividida', ['A', 'B']]]), new Map());
   assert.equal(iguais.porClinica.get('A'), 50);
   // chave sem clínica conhecida aparece com o nome da chave
-  assert.equal(custoAnthropicPorClinica([porChave[1]], new Map(), new Map()).porClinica.get('Sozinha'), 40);
+  // chave sem clínica conhecida: «uso interno», nunca uma clínica do grupo Doutor Hérnia
+  const semClinica = custoAnthropicPorClinica([porChave[1]], new Map(), new Map()).porClinica;
+  assert.equal(semClinica.get(`${SEM_CLINICA}Sozinha`), 40);
+  assert.equal(grupoDaClinica(`${SEM_CLINICA}Sozinha`), 'Interno');
 });
 
 const meta = (o: Partial<LinhaMeta>): LinhaMeta => ({ slug: 'doutor-hernia-taubate', waba: 'W1', dia: '2026-11-02', categoria: 'MARKETING', tipo: 'REGULAR', volume: 100, valor: 32.17, currency: 'BRL', syncedAt: new Date('2026-12-01T10:00:00Z'), ...o });
@@ -178,6 +183,14 @@ function entradas(o: Partial<EntradasDoRelatorio> = {}): EntradasDoRelatorio {
   };
 }
 
+test('unidade que divide a WABA de outra (o custo está na «dona») não vira «sync parado»', () => {
+  const d = montarDados(entradas({
+    meta: [meta({ slug: 'a-resgate', waba: 'W9', currency: 'USD', valor: 1 })],
+    unidades: [{ slug: 'a-resgate', wabaId: 'W9', ativa: true, nomeDaChave: null }, { slug: 'doutor-hernia-b', wabaId: 'W9', ativa: true, nomeDaChave: null }],
+  }));
+  assert.deepEqual(d.metaSemDados, []);
+});
+
 test('sem a chave de admin: Anthropic vem do llm_calls recalculado e o relatório diz que NÃO é a fatura', () => {
   const d = montarDados(entradas({ avisoOficial: 'ANTHROPIC_ADMIN_KEY ausente' }));
   assert.equal(d.anthropic.oficial, false);
@@ -190,7 +203,7 @@ test('sem a chave de admin: Anthropic vem do llm_calls recalculado e o relatóri
   assert.match(String(nota.getCell('C5').value), /NÃO é a fatura/);
 });
 
-test('com a fatura oficial: total em dólares, rateio por chave e dia', () => {
+test('com o custo oficial da API: total em dólares, rateio por chave e dia', () => {
   const d = montarDados(entradas({
     oficial: {
       porChaveModelo: [{ group: { model: 'claude-sonnet-5', api_key_id: 'k1' }, cost: { amount: '200000', list_amount: '200000', requests: 7 } }],
@@ -208,7 +221,7 @@ test('com a fatura oficial: total em dólares, rateio por chave e dia', () => {
 
 test('planilha: abas, câmbio na célula de parâmetros e fórmulas que o usam; BRL não passa pelo câmbio', async () => {
   const wb = montarPlanilha(montarDados(entradas()));
-  assert.deepEqual(wb.worksheets.map((w) => w.name), ['Resumo', 'Por clínica', 'Por dia', 'Parâmetros', 'IA Anthropic (fatura)', 'OpenAI (detalhe)', 'Meta WhatsApp (categorias)', 'Meta WhatsApp (dia a dia)', 'IA tokens (sistema)', 'Falhas de IA', 'Fontes e lacunas']);
+  assert.deepEqual(wb.worksheets.map((w) => w.name), ['Resumo', 'Por clínica', 'Por dia', 'Parâmetros', 'IA Anthropic (API de custo)', 'OpenAI (detalhe)', 'Meta WhatsApp (categorias)', 'Meta WhatsApp (dia a dia)', 'IA tokens (sistema)', 'Falhas de IA', 'Fontes e lacunas']);
   assert.equal(wb.getWorksheet('Parâmetros')!.getCell('B4').value, 5);
   const resumo = wb.getWorksheet('Resumo')!;
   // linha 7 = Meta em USD (Serra 6,25 USD); linha 8 = Meta em BRL (Taubaté 32,17 BRL)

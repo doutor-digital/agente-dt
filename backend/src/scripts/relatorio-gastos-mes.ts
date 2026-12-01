@@ -11,8 +11,10 @@ import { lerCustoAnthropic, lerLlmDoMes, lerMetaDoMes, lerPtax, lerUnidades } fr
  *
  *   node dist/scripts/relatorio-gastos-mes.js --mes 2026-11 [--saida arquivo.xlsx] [--cambio 5.6645] [--iof 0.035]
  *
- *   ANTHROPIC_ADMIN_KEY (env, opcional): com ela, o custo da Anthropic é o da fatura (API oficial de custo). Sem ela, cai
- *   para o llm_calls recalculado a preço de lista, e a planilha diz que NÃO é a fatura.
+ *   ANTHROPIC_ADMIN_KEY (opcional): chave de ADMINISTRADOR (poder total na organização da Anthropic). NÃO a ponha no .env do
+ *   serviço; passe só na hora: docker exec -e ANTHROPIC_ADMIN_KEY=... <container> node dist/scripts/relatorio-gastos-mes.js ...
+ *   Com ela, o custo da Anthropic é o oficial da API (pode diferir da fatura). Sem ela, cai para o llm_calls recalculado a
+ *   preço de lista, e a planilha diz que NÃO é o custo oficial.
  *   --cambio: usa este câmbio (R$ por US$) em vez da média da PTAX de venda do Banco Central no mês.
  */
 
@@ -91,7 +93,7 @@ async function main(): Promise<void> {
   const metaPorMoeda = dados.meta.reduce<Record<string, number>>((a, l) => ((a[l.moeda] = (a[l.moeda] ?? 0) + l.valor), a), {});
   console.log(JSON.stringify({
     arquivo: saida, mes, cambio,
-    anthropicUsd: Math.round(dados.anthropic.total * 100) / 100, anthropicFatura: dados.anthropic.oficial,
+    anthropicUsd: Math.round(dados.anthropic.total * 100) / 100, anthropicCustoOficialPelaApi: dados.anthropic.oficial,
     openaiUsd: Math.round(dados.openai.total * 100) / 100,
     meta: Object.fromEntries(Object.entries(metaPorMoeda).map(([m, v]) => [m, Math.round(v * 100) / 100])),
     metaSemDados: dados.metaSemDados.map((x) => x.clinica), moedaSuspeita: dados.moedaSuspeita,

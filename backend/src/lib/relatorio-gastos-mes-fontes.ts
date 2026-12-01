@@ -187,9 +187,12 @@ export async function lerMetaDoMes(de: string, ate: string): Promise<LinhaMeta[]
  * administração (`chaves`); sai daqui só o nome, nunca o segredo.
  */
 export async function lerUnidades(chaves: readonly ChaveAnthropic[]): Promise<UnidadeParaRelatorio[]> {
-  const us = await prisma.unit.findMany({ select: { slug: true, metaWabaId: true, isActive: true, anthropicApiKey: true } });
+  // sem chave de administrador não há o que casar: nem lê o segredo do banco
+  const querChave = chaves.length > 0;
+  const us = await prisma.unit.findMany({ select: { slug: true, metaWabaId: true, isActive: true, anthropicApiKey: querChave } });
   return us.map((u) => {
-    const achada = u.anthropicApiKey ? chaves.find((k) => chaveCasaComDica(u.anthropicApiKey as string, k.hint)) : undefined;
+    const propria = (u as { anthropicApiKey?: string | null }).anthropicApiKey;
+    const achada = propria ? chaves.find((k) => chaveCasaComDica(propria, k.hint)) : undefined;
     return { slug: u.slug, wabaId: u.metaWabaId, ativa: u.isActive, nomeDaChave: achada ? achada.name || achada.id : null };
   });
 }

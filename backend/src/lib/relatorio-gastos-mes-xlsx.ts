@@ -85,7 +85,7 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
   const wsC = wb.addWorksheet('Por clínica');
   const wsD = wb.addWorksheet('Por dia');
   const wsP = wb.addWorksheet('Parâmetros');
-  const wsA = wb.addWorksheet('IA Anthropic (fatura)');
+  const wsA = wb.addWorksheet('IA Anthropic (API de custo)');
   const wsO = wb.addWorksheet('OpenAI (detalhe)');
   const wsM = wb.addWorksheet('Meta WhatsApp (categorias)');
   const wsMD = wb.addWorksheet('Meta WhatsApp (dia a dia)');
@@ -113,7 +113,7 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
   titulo(wsR, `Gastos com IA, OpenAI e Meta (WhatsApp) — ${nomeMes} (${periodo})`, `Gerado em ${d.geradoEm.toISOString().slice(0, 10).split('-').reverse().join('/')}. Valores em dólar convertidos pelo câmbio da aba Parâmetros.`);
   cabecalho(wsR, 4, ['Fornecedor', 'O que é', 'Fonte do número', 'Moeda original', 'Valor na moeda original', 'Em US$', 'Em R$ (câmbio)', 'Em R$ no cartão (c/ IOF)', '% do total'], [26, 44, 46, 10, 16, 14, 18, 20, 10]);
   const itens: Array<[string, string, string, 'USD' | 'BRL', number]> = [
-    ['IA — Anthropic (Claude)', 'Sofia e demais robôs de IA (Claude)', d.anthropic.oficial ? 'Fatura da Anthropic (API de custo oficial, chave admin)' : 'ATENÇÃO: NÃO é a fatura. Registro do sistema (llm_calls) recalculado a preço de lista', 'USD', d.anthropic.total],
+    ['IA — Anthropic (Claude)', 'Sofia e demais robôs de IA (Claude)', d.anthropic.oficial ? 'Custo oficial pela API da Anthropic (chave admin); pode diferir da fatura' : 'ATENÇÃO: NÃO é a fatura. Registro do sistema (llm_calls) recalculado a preço de lista', 'USD', d.anthropic.total],
     ['IA — OpenAI (GPT)', 'Plano B da Sofia, classificadores e resumos (gpt-4o, gpt-4o-mini)', 'Registro de cada chamada no sistema (llm_calls), preço de lista', 'USD', d.openai.total],
     ['Meta — WhatsApp (contas em US$)', 'Mensagens pagas (marketing, utilidade, serviço) das WABAs cobradas em dólar', 'whatsapp_cost_daily (sync da Meta pricing_analytics), por WABA', 'USD', metaUsd],
     ['Meta — WhatsApp (contas em R$)', 'Mensagens pagas das WABAs cobradas em real', 'whatsapp_cost_daily (sync da Meta pricing_analytics), por WABA', 'BRL', metaBrl],
@@ -155,7 +155,7 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
   }
   const notas = [
     d.anthropic.oficial
-      ? 'Anthropic é o número OFICIAL da fatura (dias em UTC). OpenAI é o que o sistema registrou a preço de lista: a OpenAI não deixa ler a fatura sem uma chave de administrador.'
+      ? 'Anthropic é o custo oficial pela API da Anthropic (dias em UTC; `amount` depois de descontos e antes de créditos): PODE DIFERIR DA FATURA, e é a fatura que vale. OpenAI é o que o sistema registrou a preço de lista: a OpenAI não deixa ler a fatura sem uma chave de administrador.'
       : 'ATENÇÃO: a chave de administrador da Anthropic (ANTHROPIC_ADMIN_KEY) não estava disponível. O valor da Anthropic aqui é o registro do sistema recalculado a preço de lista e NÃO é a fatura.',
     'Ficou de fora da OpenAI o que não passa pelo registro do sistema: transcrição de áudio, voz e chaves usadas fora do agente. A fatura real da OpenAI pode ser maior.',
     d.metaSemDados.length
@@ -180,7 +180,7 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
 
   // ── Por clínica ──
   titulo(wsC, `Gasto por clínica / empresa — ${nomeMes}`, d.anthropic.oficial
-    ? 'Anthropic: fatura oficial por chave (chaves compartilhadas rateadas pelo uso medido). OpenAI: registro do sistema. Meta: whatsapp_cost_daily.'
+    ? 'Anthropic: custo oficial pela API por chave (pode diferir da fatura; chaves compartilhadas rateadas pelo uso medido). OpenAI: registro do sistema. Meta: whatsapp_cost_daily.'
     : 'Anthropic: registro do sistema recalculado (NÃO é a fatura). OpenAI: registro do sistema. Meta: whatsapp_cost_daily.');
   cabecalho(wsC, 4, ['Clínica / empresa', 'Grupo', 'IA Anthropic (US$)', 'OpenAI (US$)', 'Meta WhatsApp (US$)', 'Meta WhatsApp (R$)', 'Total em R$ (câmbio)', 'Total em R$ no cartão (c/ IOF)', '% do total', 'Mensagens pagas no WhatsApp', 'Observação'], [24, 16, 16, 14, 16, 16, 18, 20, 9, 14, 70]);
   const metaC: Record<string, { usd: number; brl: number; vol: number }> = {};
@@ -214,7 +214,7 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
   if (ordem.length) wsC.autoFilter = `A4:K${rtC - 1}`;
 
   // ── Por dia ──
-  titulo(wsD, `Gasto dia a dia — ${nomeMes}`, `Anthropic: ${d.anthropic.oficial ? 'fatura oficial (dia em UTC)' : 'registro do sistema (dia em Brasília; NÃO é a fatura)'}. OpenAI: registro do sistema (dia em Brasília). Meta: whatsapp_cost_daily (dia em UTC).`);
+  titulo(wsD, `Gasto dia a dia — ${nomeMes}`, `Anthropic: ${d.anthropic.oficial ? 'custo oficial pela API (dia em UTC; pode diferir da fatura)' : 'registro do sistema (dia em Brasília; NÃO é a fatura)'}. OpenAI: registro do sistema (dia em Brasília). Meta: whatsapp_cost_daily (dia em UTC).`);
   cabecalho(wsD, 4, ['Dia', 'Dia da semana', 'Anthropic (US$)', 'OpenAI (US$)', 'Meta (US$)', 'Meta (R$)', 'Total em R$ (câmbio)', 'Chamadas de IA que FALHARAM', 'Observação'], [12, 14, 16, 14, 13, 13, 18, 16, 60]);
   const metaDia: Record<string, { usd: number; brl: number }> = {};
   for (const l of d.meta) {
@@ -234,9 +234,9 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
   linha(wsD, rtD + 1, ['MÉDIA/DIA', '', F(`AVERAGE(C5:C${rtD - 1})`), F(`AVERAGE(D5:D${rtD - 1})`), F(`AVERAGE(E5:E${rtD - 1})`), F(`AVERAGE(F5:F${rtD - 1})`), F(`AVERAGE(G5:G${rtD - 1})`), '', ''], ['', '', USD, USD, USD, BRL, BRL, '', '']);
   wsD.views = [{ state: 'frozen', ySplit: 4, showGridLines: false }];
 
-  // ── IA Anthropic (fatura) ──
+  // ── IA Anthropic (API de custo) ──
   if (d.anthropic.oficial) {
-    titulo(wsA, `Anthropic (Claude) — fatura oficial de ${nomeMes} por chave e modelo`, `Fonte: API de custo da Anthropic (/v1/organizations/analytics/cost), ${d.de} a ${d.ate} (UTC). Dados completos até ${d.anthropic.atualizadoEm ?? 'data não informada'}.`);
+    titulo(wsA, `Anthropic (Claude) — custo oficial pela API em ${nomeMes}, por chave e modelo (pode diferir da fatura)`, `Fonte: API de custo da Anthropic (/v1/organizations/analytics/cost), ${d.de} a ${d.ate} (UTC). Dados completos até ${d.anthropic.atualizadoEm ?? 'data não informada'}.`);
     cabecalho(wsA, 4, ['Chave de API', 'Clínica(s) que usam a chave', 'Modelo', 'Requisições', 'Custo (US$)', 'Custo (R$)', 'Custo médio por requisição (US$)', '% do total'], [40, 32, 22, 13, 14, 14, 16, 10]);
     const linhasA = d.anthropic.porChave;
     const rtA = 5 + linhasA.length;
@@ -263,7 +263,7 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
       linha(wsA, r, [m, e.q, r2(e.v), F(`C${r}*${CAMBIO}`, e.v * d.cambio)], ['', INT, USD, BRL]);
     }
   } else {
-    titulo(wsA, 'Anthropic — fatura oficial NÃO disponível', 'Sem a chave de administrador (ANTHROPIC_ADMIN_KEY) o relatório usa o registro do sistema; veja as abas "Por clínica" e "IA tokens (sistema)".');
+    titulo(wsA, 'Anthropic — custo oficial pela API NÃO disponível', 'Sem a chave de administrador (ANTHROPIC_ADMIN_KEY) o relatório usa o registro do sistema; veja as abas "Por clínica" e "IA tokens (sistema)".');
   }
 
   // ── OpenAI ──
@@ -278,7 +278,7 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
   linha(wsO, rtO, ['TOTAL', '', F(`SUM(C5:C${rtO - 1})`), F(`SUM(D5:D${rtO - 1})`), F(`SUM(E5:E${rtO - 1})`), F(`SUM(F5:F${rtO - 1})`), F(`SUM(G5:G${rtO - 1})`), F(`SUM(H5:H${rtO - 1})`), F(pct(`G${rtO}`, `G${rtO}`))], ['', '', INT, INT, INT, INT, USD, BRL, PCT], true);
   wsO.views = [{ state: 'frozen', ySplit: 4, showGridLines: false }];
   wsO.mergeCells(rtO + 2, 1, rtO + 2, 9);
-  wsO.getCell(rtO + 2, 1).value = 'Atenção: a OpenAI só mostra a fatura com uma chave de administrador (sk-admin-...). Para ter o valor faturado de verdade: platform.openai.com → Organization → Admin keys, criar uma chave só de leitura e guardar fora do repositório.';
+  wsO.getCell(rtO + 2, 1).value = 'Atenção: a OpenAI só mostra a fatura com uma chave de administrador (sk-admin-...). Para ter o valor faturado de verdade: platform.openai.com → Organization → Admin keys, criar a chave de administrador (poder total sobre a organização: guardar fora do repositório e passar só na hora do comando).';
   wsO.getCell(rtO + 2, 1).alignment = { wrapText: true };
   wsO.getRow(rtO + 2).height = 32;
 
@@ -335,10 +335,10 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
   wsT.getCell(rtT + 2, 1).font = { bold: true };
   wsT.getCell(rtT + 3, 1).value = 'Medido pelo sistema (recalculado)';
   wsT.getCell(rtT + 3, 10).value = r2(d.anthropic.medidoNoSistema);
-  wsT.getCell(rtT + 4, 1).value = d.anthropic.oficial ? 'Fatura oficial da Anthropic' : 'Fatura oficial da Anthropic (indisponível: sem ANTHROPIC_ADMIN_KEY)';
+  wsT.getCell(rtT + 4, 1).value = d.anthropic.oficial ? 'Custo oficial pela API da Anthropic (pode diferir da fatura)' : 'Custo oficial pela API da Anthropic (indisponível: sem ANTHROPIC_ADMIN_KEY)';
   wsT.getCell(rtT + 4, 10).value = d.anthropic.oficial ? r2(d.anthropic.total) : null;
   if (d.anthropic.oficial) {
-    wsT.getCell(rtT + 5, 1).value = 'Diferença (fatura − sistema)';
+    wsT.getCell(rtT + 5, 1).value = 'Diferença (API oficial − sistema)';
     wsT.getCell(rtT + 5, 10).value = F(`J${rtT + 4}-J${rtT + 3}`, d.anthropic.total - d.anthropic.medidoNoSistema);
     wsT.getCell(rtT + 6, 1).value = 'A diferença vem do fuso (UTC × Brasília), de scripts que usam a mesma chave sem passar pelo registro e de chamadas sem o bloco de uso.';
   }
@@ -362,7 +362,7 @@ export function montarPlanilha(d: DadosRelatorio): ExcelJS.Workbook {
   const fontes: Array<[string, string]> = [
     ['Período', `${d.de} a ${d.ate}. Anthropic e Meta contam o dia em UTC (3 h à frente de Brasília); o registro do sistema conta em horário de Brasília.`],
     ['Anthropic (Claude)', d.anthropic.oficial
-      ? `API oficial de custo da Anthropic com a chave de administrador. Total US$ ${d.anthropic.total.toFixed(2)}. É o valor da fatura (sem desconto). Valores da API vêm em centavos de dólar.`
+      ? `API oficial de custo da Anthropic com a chave de administrador. Total US$ ${d.anthropic.total.toFixed(2)}. O valor da API vem depois de descontos e antes de créditos, em centavos de dólar: PODE DIFERIR DA FATURA, e é a fatura que vale.`
       : `ATENÇÃO: sem ANTHROPIC_ADMIN_KEY. Total US$ ${d.anthropic.total.toFixed(2)} é o registro do sistema (llm_calls) recalculado a preço de lista: NÃO é a fatura.`],
     ['OpenAI (GPT)', `Registro do sistema (llm_calls), preço de lista. Total US$ ${d.openai.total.toFixed(2)}. Sem chave de administrador não dá para ler a fatura da OpenAI.`],
     ['Meta (WhatsApp)', `whatsapp_cost_daily: US$ ${metaUsd.toFixed(2)} + R$ ${metaBrl.toFixed(2)}${metaOutras.length ? ` + outras moedas NÃO convertidas: ${metaOutras.map(([m, v]) => `${m} ${v.toFixed(2)}`).join(', ')}` : ''}. Cada WABA na moeda em que a Meta a cobra.`],
