@@ -1374,7 +1374,7 @@ export function resumoDaMensagem(m: any): MensagemResumo | null {
     autorTipo: typeof m?.sender?.type === 'string' ? m.sender.type.toLowerCase() : null,
     criadaEm: new Date(Number(m.created_at) * 1000 || 0),
     ...(m?.content_attributes?.regua === true ? { daRegua: true } : {}),
-    ...(!m?.sender && (m?.content_attributes?.external_echo === true || m?.content_attributes?.external_echo === 'true') ? { eco: true } : {}),
+    ...(tipo === 1 && !m?.sender && (m?.content_attributes?.external_echo === true || m?.content_attributes?.external_echo === 'true') ? { eco: true } : {}),
     ...(typeof m.content === 'string' && m.content.trim() ? { texto: m.content.trim().slice(0, 300) } : {}),
   };
 }

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { automacaoPorId, verificarCatalogo } from './automacoes.js';
 import { AUTOMACAO_DA_REGRA, CAIXAS_REGUA } from './chatwoot-regua.js';
 import { chaveDoTelefone, mesmoTelefone } from './chatwoot-lida.js';
-import { ehFalaHumanaDaEquipe, cicloDaCaixa, finalDoTelefone, paramsDoTemplate, SUFIXO_SEM_TEMPLATE, type EnvioTemplate, numeroDaGerente, avisoDaGerenteDoBanco, MAX_ETIQUETAS_POR_CICLO, MAX_MENSAGENS_POR_CICLO, quemFalaPorTelefone, type Armazem, type Chat, type DepsDoCiclo, type LinhaVista } from './chatwoot-regua-worker.js';
+import { _esquecerConectores, ehFalaHumanaDaEquipe, robosDaContaDaRegua, cicloDaCaixa, finalDoTelefone, paramsDoTemplate, SUFIXO_SEM_TEMPLATE, type EnvioTemplate, numeroDaGerente, avisoDaGerenteDoBanco, MAX_ETIQUETAS_POR_CICLO, MAX_MENSAGENS_POR_CICLO, quemFalaPorTelefone, type Armazem, type Chat, type DepsDoCiclo, type LinhaVista } from './chatwoot-regua-worker.js';
 import type { DadosDaUnidade, MensagemResumo, Mudanca } from './chatwoot-regua.js';
 
 const U: DadosDaUnidade = { nome: 'Doutor Hérnia Parauapebas', pixKey: 'pix@parau.com', valorAntecipado: 250 };
@@ -1061,6 +1061,32 @@ test('SAIR: quem pediu (em qualquer conversa, qualquer data) não recebe rotina;
   // leu e ninguém pediu: sai
   await cicloDeAniversario(f, c, 3, 'ligado', { pediuSair: async () => null });
   assert.equal(c.mensagens.filter((m) => !m.privada).length, 1);
+});
+
+test('usuário do conector: o profile falhando = UMA chamada por ciclo (não uma por conversa), seguindo com o conjunto padrão; sucesso fica guardado; a chave leva o token', async () => {
+  _esquecerConectores();
+  let chamadas = 0;
+  let responde: 'falha' | 'ok' = 'falha';
+  const ctx = {
+    conta: { url: 'https://crm.exemplo', conta: 1, token: 'token-a' },
+    fetch: async () => {
+      chamadas++;
+      if (responde === 'falha') throw new Error('Chatwoot fora');
+      return { ok: true, json: async () => ({ id: 41 }) };
+    },
+  } as never;
+  const t0 = 1_800_000_000_000;
+  for (let i = 0; i < 25; i++) assert.deepEqual([...(await robosDaContaDaRegua(ctx, t0 + i))], [2], 'falhou: só o usuário 2 de sempre');
+  assert.equal(chamadas, 1, '25 conversas, 1 chamada');
+  // no ciclo seguinte (10 min depois) tenta de novo; agora responde e fica guardado
+  responde = 'ok';
+  assert.deepEqual([...(await robosDaContaDaRegua(ctx, t0 + 600_000))].sort(), [2, 41]);
+  for (let i = 0; i < 25; i++) await robosDaContaDaRegua(ctx, t0 + 600_000 + i);
+  assert.equal(chamadas, 2);
+  // outra conta/token = outra entrada
+  const outra = { conta: { url: 'https://crm.exemplo', conta: 1, token: 'token-b' }, fetch: async () => { chamadas++; return { ok: true, json: async () => ({ id: 77 }) }; } } as never;
+  assert.deepEqual([...(await robosDaContaDaRegua(outra, t0 + 600_000))].sort(), [2, 77]);
+  assert.equal(chamadas, 3);
 });
 
 test('fala HUMANA da equipe: o eco do celular da unidade e o usuário do CRM contam; os robôs do usuário conector (Sofia, modelo, espera, régua) e o robô da Sofia NÃO', () => {

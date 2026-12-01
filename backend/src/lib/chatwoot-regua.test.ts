@@ -1375,3 +1375,10 @@ test('o eco do celular da unidade (sem remetente, external_echo) é fala da EQUI
   // com a leitura do histórico: eco humano antes de a régua falar depois
   assert.deepEqual(varrerRotina({ ...conv({ attrs: { etapa: 'Pós-consulta' } }), equipeFalouEm: Z('2026-11-04T15:00:00Z') }, '2026-11-02T12:10:00Z', '2026-11-12T12:00:00Z', entrou).filter((x) => x.regra.startsWith('esquecido')), []);
 });
+
+test('o eco do celular só vale em mensagem de saída tipo 1 (nunca template/tipo 3, como no classificador do CRM-demora)', () => {
+  const base = { private: false, created_at: 1_790_000_000, content: 'oi', content_attributes: { external_echo: true } };
+  assert.equal(resumoDaMensagem({ ...base, message_type: 1 })?.eco, true);
+  assert.equal(resumoDaMensagem({ ...base, message_type: 3 })?.eco, undefined);
+  assert.equal(resumoDaMensagem({ ...base, message_type: 0 })?.eco, undefined);
+});

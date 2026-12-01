@@ -74,6 +74,7 @@ import {
 import { configDaUnidade, nomeDoModeloNaMeta } from './chatwoot-unidades.js';
 import { ultimoPedidoDeSaidaDoContato } from './disparo/chatwoot/mensagens.js';
 import { classificarMensagem } from './crm-demora/regras.js';
+import { USUARIO_ROBO } from './chatwoot-pausa.js';
 import { atributosParaGravar, etapasDaCaixa, etapasDoContexto } from './chatwoot-etapas.js';
 import { textosDoSlug } from './chatwoot-modelos.js';
 import { modoDaDemora, numeroDaGerenteNoBanco } from './crm-demora/gerente.js';
@@ -372,19 +373,35 @@ async function lerUltimaDoPaciente(ctx: ContextoChatwoot, conversationId: number
   return null;
 }
 
-/** O usuário do conector (régua, tarefas, disparo, Sofia sem robô) desta conta: o dono do token. Cache por conta; falha NÃO fica guardada. */
-const conectoresPorConta = new Map<string, number>();
-async function idDoConector(ctx: ContextoChatwoot): Promise<number> {
+/**
+ * Os usuários que são ROBÔ nesta conta: o 2 de sempre (`classificarMensagem` já o trata como robô) e o conector que o Chatwoot disser (uma clínica de conta própria tem
+ * outro id) — o mesmo padrão de `crm-demora/ciclo.ts` (`robosDaConta`). A leitura do `/api/v1/profile` (fora do caminho da conta, 5 s no máximo) é guardada UMA vez por
+ * conta: o sucesso por 1 h; a FALHA por 5 min (um ciclo), seguindo com o conjunto padrão — nunca uma chamada por conversa. A chave leva a conta e o token (conta própria por clínica).
+ */
+const conectoresPorConta = new Map<string, { id: number | null; ate: number }>();
+const DURACAO_DO_CONECTOR_MS = 3600_000;
+const DURACAO_DA_FALHA_DO_CONECTOR_MS = 5 * 60_000;
+export const _esquecerConectores = (): void => conectoresPorConta.clear();
+export async function robosDaContaDaRegua(ctx: ContextoChatwoot, agora: number = Date.now()): Promise<ReadonlySet<number>> {
+  const robos = new Set<number>([USUARIO_ROBO]);
   const conta = ctx.conta;
-  if (!conta) throw new Error('sem conta do Chatwoot');
-  const k = `${conta.url}|${conta.conta}`;
-  const guardado = conectoresPorConta.get(k);
-  if (guardado) return guardado;
-  const r = await ctx.fetch(`${conta.url}/api/v1/profile`, { headers: { api_access_token: conta.token, Accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
-  const id = r.ok ? Number(((await r.json().catch(() => null)) as { id?: unknown } | null)?.id) : NaN;
-  if (!Number.isInteger(id) || id <= 0) throw new Error('não li o usuário do conector');
-  conectoresPorConta.set(k, id);
-  return id;
+  if (!conta) return robos;
+  const k = `${conta.url}|${conta.conta}|${conta.token}`;
+  let g = conectoresPorConta.get(k);
+  if (!g || g.ate < agora) {
+    let id: number | null = null;
+    try {
+      const r = await ctx.fetch(`${conta.url}/api/v1/profile`, { headers: { api_access_token: conta.token, Accept: 'application/json' }, signal: AbortSignal.timeout(5_000) });
+      const n = r.ok ? Number(((await r.json().catch(() => null)) as { id?: unknown } | null)?.id) : NaN;
+      id = Number.isInteger(n) && n > 0 ? n : null;
+    } catch {
+      id = null;
+    }
+    g = { id, ate: agora + (id === null ? DURACAO_DA_FALHA_DO_CONECTOR_MS : DURACAO_DO_CONECTOR_MS) };
+    conectoresPorConta.set(k, g);
+  }
+  if (g.id !== null) robos.add(g.id);
+  return robos;
 }
 
 /**
@@ -400,7 +417,7 @@ export function ehFalaHumanaDaEquipe(m: unknown, robos: ReadonlySet<number>): bo
 
 /** A EQUIPE HUMANA falou por último quando? Ver `ehFalaHumanaDaEquipe`; as mesmas páginas do paciente. Lança se não deu para ler. */
 async function lerUltimaDaEquipe(ctx: ContextoChatwoot, conversationId: number, baixa: boolean): Promise<Date | null> {
-  const robos = new Set<number>([await idDoConector(ctx)]);
+  const robos = await robosDaContaDaRegua(ctx);
   let antes: number | undefined;
   for (let i = 0; i < PAGINAS_PARA_ACHAR_O_PACIENTE; i++) {
     const r = (await chamar(ctx, 'GET', `conversations/${conversationId}/messages`, { query: antes ? { before: String(antes) } : {}, baixa, origem: baixa ? 'regua-mensagens' : 'tarefas-mensagens' })) as { payload?: unknown[] } | null;

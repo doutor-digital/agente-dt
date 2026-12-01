@@ -304,7 +304,7 @@ export async function registrarAvisoEmSeco(
   try {
     await gravar(linha);
   } catch (err) {
-    if ((err as { code?: string })?.code === 'P2002') return linha; // já estava registrado
+    if ((err as { code?: string })?.code === 'P2002') return linha; // já estava gravada (a mesma linha): devolve-a
     logger.warn({ err: String(err), conversa: a.conversa }, `${ID_IA}: não registrei o aviso de agendamento do seco`);
     return null;
   }
