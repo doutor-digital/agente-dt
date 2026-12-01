@@ -70,6 +70,8 @@ export interface ArmazemDoDia {
   achar(unitId: string, dia: string, modo: Modo): Promise<LinhaDoDia | null>;
   /** cria a linha `gravando`; false = já existe (outro processo ou rodada reivindicou) */
   reivindicar(a: { unitId: string; unidade: string; dia: string; modo: Modo }): Promise<boolean>;
+  /** a unidade já teve alguma lista montada em seco (de qualquer dia)? É o que a chave «ligado» exige antes de escrever no RH */
+  temSecoPronto(unitId: string): Promise<boolean>;
   /** pega de volta uma linha que ficou `falhou`, `incerto` ou `gravando` velha; true = esta rodada é a dona */
   retomar(id: string, situacaoAtual: string, atualizadoEm: Date): Promise<boolean>;
   concluir(id: string, d: { situacao: Situacao; json?: CorpoDaLista; contagens?: unknown; motivo?: string | null }): Promise<void>;
@@ -87,6 +89,9 @@ export const armazemDoDia: ArmazemDoDia = {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') return false;
       throw err;
     }
+  },
+  async temSecoPronto(unitId) {
+    return (await prisma.resgateListaDia.count({ where: { unitId, modo: 'seco', situacao: 'pronta' } })) > 0;
   },
   async retomar(id, situacaoAtual, atualizadoEm) {
     // só vale se NINGUÉM mexeu na linha desde que ela foi lida (situação e hora iguais): duas rodadas não retomam a mesma linha
@@ -129,7 +134,7 @@ export interface DepsDaCarga {
   armazem?: ArmazemDoDia;
   rh?: RhDaLista | null;
   /** slug do CRM → slug e nome no Caixa (de `caixa_unidades`); sem isto a unidade não roda */
-  caixa?: ReadonlyMap<string, { slug: string; nome: string }>;
+  unidadesDoCaixa?: ReadonlyMap<string, { slug: string; nome: string }>;
   kommo?: KommoDaLista;
   franquia?: FranquiaDaLista | null;
   grupo?: unknown;
@@ -145,10 +150,10 @@ export function _limparMemoriaDaCarga(): void {
   falhasDoDia.clear();
 }
 
-function franquiaDaUnidade(unit: Unit): FranquiaDaLista | null {
+function franquiaDaUnidade(unit: Unit, dias: number): FranquiaDaLista | null {
   if (!unit.spineEnabled || !unit.spineToken) return null;
   return {
-    tratamentos: () => SpineService.searchTreatments(unit, { meses: 4 }).then((x) => ({ ok: x.ok, erro: x.error, tratamentos: x.data?.treatments ?? [], truncada: x.data?.truncada })),
+    tratamentos: () => SpineService.searchTreatments(unit, { meses: Math.ceil(dias / 30) + 1 }).then((x) => ({ ok: x.ok, erro: x.error, tratamentos: x.data?.treatments ?? [], truncada: x.data?.truncada })),
     async cliente(idClient) {
       const r = await SpineService.getClient(unit, idClient);
       if (!r.ok) throw new Error('franquia: cadastro indisponível');
@@ -178,13 +183,15 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
   const { agora, env, dia, modo } = ctx;
   if (modo === 'desligado') return { ...r, motivo: 'desligado' };
   if (!deps.ignorarHorario && !horaDaCarga(agora)) return { ...r, motivo: 'fora-do-horario' };
-  const caixa = deps.caixa?.get(unit.slug);
+  const caixa = deps.unidadesDoCaixa?.get(unit.slug);
   if (!caixa) return { ...r, motivo: 'sem-caixa' }; // a unidade não está em caixa_unidades (ou o RH não respondeu): nunca se adivinha o slug do Caixa
   const grupo = deps.grupo !== undefined ? deps.grupo : await grupoDaUnidade(unit.id);
   if (grupo) return { ...r, motivo: 'kommo-dividido' }; // o cartão achado pode ser da outra unidade: fora desta versão
   const modoDaLinha: Modo = modo === 'ligado' ? 'ligado' : 'seco';
   if (modoDaLinha === 'ligado' && !deps.rh) return { ...r, motivo: 'sem-rh' };
   const armazem = deps.armazem ?? armazemDoDia;
+  // «ligado» só depois de o seco ter rodado ao menos uma vez nesta unidade (a tela já exige; o `.env` não): a primeira lista de uma unidade nunca vai direto ao RH
+  if (modoDaLinha === 'ligado' && !(await armazem.temSecoPronto(unit.id))) return { ...r, motivo: 'sem-seco-antes' };
 
   const chaveDeFalhas = `${unit.id}|${dia}|${modoDaLinha}`;
   if ((falhasDoDia.get(chaveDeFalhas) ?? 0) >= TENTATIVAS_POR_DIA) return { ...r, motivo: 'desistiu-por-hoje' };
@@ -213,7 +220,9 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
     const funis = deps.funis !== undefined ? deps.funis : await carregarFunis(kommo as Parameters<typeof carregarFunis>[0]);
     coleta = await (deps.coletar ?? coletar)({
       agora, tz: FUSO_DA_CARGA, dias: limites.dias, maximo: limites.maximo, funis, kommo,
-      franquia: deps.franquia !== undefined ? deps.franquia : franquiaDaUnidade(unit),
+      franquia: deps.franquia !== undefined ? deps.franquia : franquiaDaUnidade(unit, limites.dias),
+      // na última tentativa do dia aceita a lista sem o grupo da franquia (avisando nas contagens): melhor lista sem ele do que dia sem lista
+      tolerarIncompleta: (falhasDoDia.get(chaveDeFalhas) ?? 0) >= TENTATIVAS_POR_DIA - 1,
       pausaMs: deps.pausaMs,
     });
     lista = montarLista({ nomeDaUnidade: caixa.nome, hoje: dia, candidatos: coleta.candidatos, metaDia: limites.metaDia, maximo: limites.maximo });
@@ -282,7 +291,7 @@ export async function varrerTodas(agora: Date = new Date(), deps: Pick<DepsDaCar
       logger.warn(`${ID_RESGATE_LISTA}: sem conta do RH no painel de integrações — sem lista nesta rodada`);
     }
     for (const u of units) {
-      const res = await rodarCarga(u, { agora, rh, caixa, ...deps });
+      const res = await rodarCarga(u, { agora, rh, unidadesDoCaixa: caixa, ...deps });
       feitos.push(res);
       if (res.motivo !== 'ja-fez-hoje' && res.motivo !== 'sem-caixa' && res.motivo !== 'desistiu-por-hoje') await dormir(deps.pausaMs ?? PAUSA_ENTRE_UNIDADES_MS);
     }

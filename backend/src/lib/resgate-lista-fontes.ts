@@ -13,7 +13,7 @@
  *
  *  FICA FORA (a decisão é do cartão do Kommo, a mesma da lista de recuperação): etiqueta de não contatar/currículo/fora do escopo, «✓ Opt-out WhatsApp»,
  *  motivo de perda encerrado (os dois campos ⊘ e o motivo nativo), ◷ Retomar em (hoje ou futuro) e consulta futura no cartão. Quem vem da franquia
- *  só entra se o telefone dela achar o(s) cartão(ões) do Kommo e NENHUM deles tirar a pessoa — na dúvida (telefone ausente, Kommo fora) fica de fora.
+ *  só entra se o telefone do cadastro achar o(s) cartão(ões) do Kommo e NENHUM deles tirar a pessoa (as MESMAS regras) — na dúvida (telefone ausente, Kommo fora) fica de fora.
  *
  *  NÃO ENTRA, e é contado à parte: avaliação/exame desmarcado ou faltoso que só existe na AGENDA da franquia. A agenda traz o nome do paciente e não o
  *  `idClient`; casar por nome com um cadastro (ou com um cartão) é palpite que vira dado permanente. Quem confere o seco vê o tamanho do que ficou de fora.
@@ -59,6 +59,11 @@ export interface EntradaDaColeta {
   /** sem franquia na unidade = só o Kommo */
   franquia: FranquiaDaLista | null;
   pausaMs?: number;
+  /**
+   * Aceita a lista SEM o grupo da franquia quando a franquia está fora do ar (ou devolveu a lista de tratamentos incompleta). Falso (o padrão): isso derruba a
+   * rodada, que tenta de novo daqui a pouco — o grupo de maior prioridade não pode sumir do dia sem ninguém ver. O worker liga na última tentativa do dia.
+   */
+  tolerarIncompleta?: boolean;
 }
 
 export interface Coleta {
@@ -172,7 +177,7 @@ async function cartoesDoKommo(e: EntradaDaColeta, motivosNativos: MotivosNativos
 
 /** A mesma pessoa em dois cartões (mesmo contato) fica uma vez, na origem de maior prioridade. */
 function umaVezPorPessoa(itens: DoCartao[], coleta: Coleta): DoCartao[] {
-  const ordenados = [...itens].sort((a, b) => ORIGENS[a.origem].ordem - ORIGENS[b.origem].ordem || (a.dt < b.dt ? 1 : -1) || a.lead.id - b.lead.id);
+  const ordenados = [...itens].sort((a, b) => ORIGENS[a.origem].ordem - ORIGENS[b.origem].ordem || (a.dt < b.dt ? 1 : a.dt > b.dt ? -1 : 0) || a.lead.id - b.lead.id);
   const vistas = new Set<string>();
   const out: DoCartao[] = [];
   for (const i of ordenados) {
@@ -237,12 +242,13 @@ async function doFranquia(e: EntradaDaColeta, franquia: FranquiaDaLista, motivos
 
   const tr = await franquia.tratamentos();
   if (!tr.ok || tr.truncada) {
-    coleta.avisos.push(tr.truncada ? 'tratamentos-incompletos' : 'tratamentos-indisponiveis');
-    return; // sem a lista inteira não se decide quem «não iniciou»: o grupo fica de fora desta rodada
+    const aviso = tr.truncada ? 'tratamentos-incompletos' : 'tratamentos-indisponiveis';
+    if (!e.tolerarIncompleta) throw new Error(`franquia: ${aviso} — a lista ficaria sem o grupo «fechou e não iniciou»`);
+    coleta.avisos.push(aviso);
+    return; // sem a lista inteira não se decide quem «não iniciou»: o grupo fica de fora desta lista (e o aviso vai nas contagens)
   }
   const desde = somarDias(hoje, -e.dias);
   const ate = somarDias(hoje, -3);
-  const ja = new Set(coleta.candidatos.map((c) => c.k));
   const pendentes = tr.tratamentos
     .filter((t) => t.idClient !== null && ehNaoIniciado(t.statusName) && t.created)
     .map((t) => ({ t, dia: dataLocalISO(new Date(t.created as string), e.tz) }))
@@ -252,7 +258,6 @@ async function doFranquia(e: EntradaDaColeta, franquia: FranquiaDaLista, motivos
   const pausa = e.pausaMs ?? PAUSA_MS;
   for (const { t, dia } of pendentes) {
     const k = `crm:${t.idClient}`;
-    if (ja.has(k)) continue;
     try {
       const c = await franquia.cliente(t.idClient as number);
       const tel = c?.whatsapp?.trim() || null;
@@ -261,12 +266,11 @@ async function doFranquia(e: EntradaDaColeta, franquia: FranquiaDaLista, motivos
         continue;
       }
       const cartoes = await e.kommo.listLeadsPorTelefone(tel);
-      const tiraAlgum = cartoes.some((l) => porQueNaoTocar(l, { agora: agoraEpoch, tz: e.tz, pausarIaFieldId: null, conferirMotivoMorto: true, motivosNativos, soNaoContatar: true }));
+      const tiraAlgum = cartoes.some((l) => porQueNaoTocar(l, { agora: agoraEpoch, tz: e.tz, pausarIaFieldId: null, conferirMotivoMorto: true, motivosNativos }));
       if (tiraAlgum) {
         conta(coleta.fora, 'cartao-nao-quer');
         continue;
       }
-      ja.add(k);
       coleta.candidatos.push({ k, origem: 'fechou-nao-iniciou', nome: t.clientName, telefone: tel, dt: dia });
     } catch {
       conta(coleta.fora, 'nao-consegui-conferir');

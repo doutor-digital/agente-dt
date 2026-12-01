@@ -75,6 +75,8 @@ export interface ContagensDaLista {
   repetidos: number;
   /** passaram do teto da lista */
   cortados: number;
+  /** entraram dois ou mais com o MESMO telefone e nomes diferentes (família no mesmo número): ficam todos, só se conta */
+  telefoneCompartilhado: number;
 }
 
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
@@ -108,8 +110,14 @@ export function telefoneDaLista(bruto: string | null | undefined): string | null
   return `55${local}`;
 }
 
-/** Chave de comparação de telefone: os 8 últimos dígitos (cobre celular com e sem o 9). */
-const chaveDoTelefone = (t: string): string => t.slice(-8);
+/** Chave de comparação de telefone: DDD + os 8 últimos dígitos (cobre celular com e sem o 9; DDD diferente é outro telefone). */
+const chaveDoTelefone = (t: string): string => `${t.slice(2, 4)}${t.slice(-8)}`;
+
+/** O primeiro nome, sem acento nem caixa e sem o «IA-» / «N-» que a franquia põe em quem nasceu pela IA; vazio = sem nome. */
+export function primeiroNomeNormalizado(nome: string | null | undefined): string {
+  const limpo = String(nome ?? '').replace(/^\s*(IA|N)\s*-\s*/i, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  return limpo.split(/[^a-z0-9]+/).find((x) => x.length > 0) ?? '';
+}
 
 export function motivoDaOrigem(o: Origem, dt: string): string {
   switch (o) {
@@ -133,7 +141,7 @@ export interface EntradaDaMontagem {
 const kValido = (k: string): boolean => K_KOMMO.test(k) || K_CRM.test(k);
 
 /**
- * Monta a lista: tira repetidos (mesmo id, ou mesmo telefone — quem tem duas origens fica com a de maior prioridade), ordena
+ * Monta a lista: tira repetidos (mesmo id, ou mesmo telefone E mesmo primeiro nome — quem tem duas origens fica com a de maior prioridade), ordena
  * (prioridade da origem, depois o fato mais recente), corta no teto e escreve o corpo do painel. Candidato com `k` fora do formato
  * (nome, id interno…) é recusado: LANÇA, porque isso é bug de quem coletou, e uma lista com chave errada não se corrige depois.
  */
@@ -147,18 +155,30 @@ export function montarLista(e: EntradaDaMontagem): { corpo: CorpoDaLista; contag
   const ordenados = [...e.candidatos].sort((a, b) => ORIGENS[a.origem].ordem - ORIGENS[b.origem].ordem || (a.dt < b.dt ? 1 : a.dt > b.dt ? -1 : 0) || (a.k < b.k ? -1 : 1));
 
   const ks = new Set<string>();
-  const telefones = new Set<string>();
+  /** telefone → primeiros nomes de quem já entrou com ele */
+  const telefones = new Map<string, Set<string>>();
   const itens: Array<{ lead: LeadDaLista; origem: Origem }> = [];
   let repetidos = 0;
   let cortados = 0;
+  let telefoneCompartilhado = 0;
   for (const c of ordenados) {
     const t = telefoneDaLista(c.telefone);
-    if (ks.has(c.k) || (t && telefones.has(chaveDoTelefone(t)))) {
+    const nome1 = primeiroNomeNormalizado(c.nome);
+    const chave = t ? chaveDoTelefone(t) : null;
+    const jaComEsteTelefone = chave ? telefones.get(chave) : undefined;
+    // A MESMA pessoa: o mesmo id de origem, ou o mesmo telefone COM o mesmo primeiro nome (o cartão do Kommo e o cadastro da franquia de quem é a mesma pessoa).
+    // Mesmo telefone e nome diferente é outra pessoa (mãe e filho no mesmo número): as duas ficam, e a lista só conta o compartilhamento.
+    if (ks.has(c.k) || (jaComEsteTelefone && nome1 !== '' && jaComEsteTelefone.has(nome1))) {
       repetidos++;
       continue;
     }
     ks.add(c.k);
-    if (t) telefones.add(chaveDoTelefone(t));
+    if (chave) {
+      if (jaComEsteTelefone) telefoneCompartilhado++;
+      const nomes = jaComEsteTelefone ?? new Set<string>();
+      if (nome1) nomes.add(nome1);
+      telefones.set(chave, nomes);
+    }
     if (itens.length >= maximo) {
       cortados++;
       continue;
@@ -178,7 +198,7 @@ export function montarLista(e: EntradaDaMontagem): { corpo: CorpoDaLista; contag
   for (const i of itens) porOrigem[i.origem]++;
   const corpo = corpoDe();
   const comTelefone = corpo.leads.filter((l) => l.t).length;
-  return { corpo, contagens: { porOrigem, total: corpo.leads.length, comTelefone, semTelefone: corpo.leads.length - comTelefone, repetidos, cortados } };
+  return { corpo, contagens: { porOrigem, total: corpo.leads.length, comTelefone, semTelefone: corpo.leads.length - comTelefone, repetidos, cortados, telefoneCompartilhado } };
 }
 
 // ── a linha do RH ─────────────────────────────────────────────────────────────────────────────
@@ -221,12 +241,15 @@ export interface UnidadeDoCaixa {
  */
 export function mapaDeUnidades(linhas: ReadonlyArray<UnidadeDoCaixa>): Map<string, { slug: string; nome: string }> {
   const m = new Map<string, { slug: string; nome: string }>();
+  const ambiguos = new Set<string>();
   for (const l of linhas) {
     const crm = String(l.crm_slug ?? '').trim();
     const slug = String(l.slug ?? '').trim();
     if (l.ativo === false || !crm || !SLUG_DO_CAIXA.test(slug) || !SLUG_DO_CAIXA.test(crm)) continue;
-    if (m.has(crm)) {
-      m.delete(crm); // dois Caixas para o mesmo CRM: ambíguo, ninguém recebe (melhor sem lista do que na unidade errada)
+    // dois (ou mais) Caixas para o mesmo CRM: ambíguo PARA SEMPRE, ninguém recebe (melhor sem lista do que na unidade errada)
+    if (ambiguos.has(crm) || m.has(crm)) {
+      ambiguos.add(crm);
+      m.delete(crm);
       continue;
     }
     m.set(crm, { slug, nome: String(l.nome ?? '').trim() || slug });

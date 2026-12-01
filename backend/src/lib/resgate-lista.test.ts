@@ -65,6 +65,28 @@ test('a mesma pessoa (mesmo id, ou mesmo telefone) entra uma vez, na origem de m
   assert.equal(contagens.repetidos, 2);
 });
 
+test('mesmo telefone com NOME DIFERENTE é outra pessoa (mãe e filho no mesmo número): as duas ficam, e a lista conta o compartilhamento', () => {
+  const { corpo, contagens } = montarLista({
+    nomeDaUnidade: 'X', hoje: HOJE,
+    candidatos: [
+      cand('21', 'lead-perdido', { nome: 'Marta Teste', telefone: '63 99999-0021' }),
+      cand('22', 'nao-compareceu', { nome: 'Pedro Teste', telefone: '(63) 99999-0021' }),
+      cand('crm:23', 'fechou-nao-iniciou', { nome: 'IA-Marta Teste', telefone: '+5563999990021' }), // a Marta de novo, vinda da franquia (prefixo IA-)
+    ],
+  });
+  assert.deepEqual(corpo.leads.map((l) => l.k), ['crm:23', '22']); // a Marta uma vez (a da franquia, de maior prioridade) e o Pedro
+  assert.equal(contagens.repetidos, 1);
+  assert.equal(contagens.telefoneCompartilhado, 1);
+});
+
+test('telefones parecidos só nos 8 últimos dígitos mas com DDD diferente são pessoas diferentes', () => {
+  const { corpo } = montarLista({
+    nomeDaUnidade: 'X', hoje: HOJE,
+    candidatos: [cand('31', 'lead-semana', { nome: 'Ana Teste', telefone: '63 99999-0031' }), cand('32', 'lead-semana', { nome: 'Ana Teste', telefone: '94 99999-0031' })],
+  });
+  assert.equal(corpo.leads.length, 2);
+});
+
 test('o teto corta o fim (menor prioridade) e conta quantos ficaram de fora', () => {
   const candidatos = Array.from({ length: 12 }, (_, i) => cand(String(2000 + i), i < 3 ? 'lead-perdido' : 'lead-semana'));
   const { corpo, contagens } = montarLista({ nomeDaUnidade: 'X', hoje: HOJE, candidatos, maximo: 5 });
@@ -116,6 +138,14 @@ test('mapaDeUnidades: o slug gravado é o do CAIXA (porto), pela chave do CRM (d
   assert.equal(m.get('doutor-hernia-araguaina')!.slug, 'araguaina');
   assert.equal(m.get('porto'), undefined); // o slug do Caixa não é chave do CRM
   assert.equal([...m.values()].some((v) => v.slug === 'portonacional'), false); // o slug que a lista de 26/11 usou e o login de Porto não via
+});
+
+test('mapaDeUnidades: três linhas do Caixa para o mesmo CRM continuam ambíguas (a 3ª não ressuscita a unidade)', () => {
+  const m = mapaDeUnidades([
+    { slug: 'x1', crm_slug: 'doutor-hernia-x', ativo: true }, { slug: 'x2', crm_slug: 'doutor-hernia-x', ativo: true }, { slug: 'x3', crm_slug: 'doutor-hernia-x', ativo: true },
+    { slug: 'porto', crm_slug: 'doutor-hernia-porto', ativo: true },
+  ]);
+  assert.deepEqual([...m.keys()], ['doutor-hernia-porto']);
 });
 
 test('mapaDeUnidades: inativa, sem crm_slug e slug fora do formato não entram; dois Caixas para o mesmo CRM não entram (ambíguo)', () => {

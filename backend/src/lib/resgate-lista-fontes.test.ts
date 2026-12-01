@@ -227,10 +227,25 @@ test('fechou e não iniciou: o cadastro da franquia falhando deixa a pessoa de f
   assert.equal(coleta.fora['nao-consegui-conferir'], 1);
 });
 
-test('tratamentos da franquia incompletos ou fora do ar: o grupo fica de fora desta rodada (aviso), o Kommo segue', async () => {
-  const { coleta } = await rodar({ semana: [lead(601, ST.QUALIF)], tratamentos: [trat(9301, 'Lia Teste', 'Não iniciado', '2026-11-20')], tratamentosOk: false });
-  assert.deepEqual(coleta.candidatos.map((c) => c.k), ['601']);
+test('franquia fora do ar (ou tratamentos incompletos): a coleta FALHA, para a rodada tentar de novo — só tolerando ela segue sem o grupo, com o aviso', async () => {
+  const c = { semana: [lead(601, ST.QUALIF)], tratamentos: [trat(9301, 'Lia Teste', 'Não iniciado', '2026-11-20')], tratamentosOk: false };
+  await assert.rejects(() => rodar(c), /tratamentos-indisponiveis/);
+  const m = montar(c);
+  const coleta = await coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, tolerarIncompleta: true });
+  assert.deepEqual(coleta.candidatos.map((x) => x.k), ['601']);
   assert.ok(coleta.avisos.includes('tratamentos-indisponiveis'));
+});
+
+test('fechou e não iniciou: consulta futura (ou ◷ Retomar em) no cartão que o telefone achou tira a pessoa — as mesmas regras dos outros grupos', async () => {
+  const comConsultaFutura = lead(8901, ST.AGENDADO, { custom_fields_values: [campo('◷ Data da Consulta', String(ep('2026-12-10'))), campo('✓ Situação da consulta', 'Agendado')] });
+  const emEspera = lead(8902, ST.ESPERA, { custom_fields_values: [campo('◷ Retomar em', String(ep('2026-12-20')))] });
+  const { coleta } = await rodar({
+    tratamentos: [trat(9501, 'Mara Teste', 'Não iniciado', '2026-11-20'), trat(9502, 'Nuno Teste', 'Não iniciado', '2026-11-21')],
+    clientes: { 9501: { whatsapp: '+5563999990951' }, 9502: { whatsapp: '+5563999990952' } },
+    porTelefone: { '+5563999990951': [comConsultaFutura], '+5563999990952': [emEspera] },
+  });
+  assert.deepEqual(coleta.candidatos, []);
+  assert.equal(coleta.fora['cartao-nao-quer'], 2);
 });
 
 test('SEM CASAR POR NOME: avaliação e exame desmarcados/faltosos que só existem na AGENDA não entram — são só contados', async () => {

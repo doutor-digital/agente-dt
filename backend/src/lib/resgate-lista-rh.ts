@@ -38,11 +38,11 @@ function sqlJaGravada(unidade: string, ref: string): string {
   return `select 1 as ok from pac_contato where unidade = '${unidade}' and tipo = '${TIPO_NO_RH}' and ref = '${ref}' limit 1`;
 }
 
-/** A duplicata recusada pelo índice único: HTTP 409 ou o código 23505 / «duplicate key» do Postgres na mensagem. */
+/** O erro diz, com todas as letras, que a duplicata foi recusada pelo índice único (23505 / «duplicate key» do Postgres). */
 export function ehConflitoDeUnicidade(err: unknown): boolean {
-  if (!(err instanceof ErroSistemas)) return false;
-  return err.status === 409 || /23505|duplicate key|unique constraint|viola.*unic/i.test(err.message);
+  return err instanceof ErroSistemas && /23505|duplicate key|unique constraint|viola.*unic/i.test(err.message);
 }
+
 
 const emAndamento = new Set<string>();
 
@@ -78,8 +78,8 @@ export function rhDoServidor(cfg: ConfigSistemas, fetcher?: Fetcher): RhDaLista 
           return 'gravado';
         } catch (err) {
           // O índice único parcial do RH (`pac_contato_resgate_carga_uq`: (unidade, ref) where tipo='resgate_lista' and ref is not null) recusa a 2ª linha do
-          // mesmo dia com 409 / 23505: isso é «já carregada», não falha. (Por SQL o ON CONFLICT teria de repetir o predicado do índice; por aqui a conferência acima
-          // e esta tradução do erro valem com ou sem o índice.)
+          // mesmo dia com 23505 (409 por REST): isso é «já carregada», não falha. (Por SQL o ON CONFLICT teria de repetir o predicado do índice; por aqui a conferência
+          // acima e a conferência depois do erro valem com ou sem o índice.) Um 409 SEM o texto da duplicata só vale se a conferência achar a linha.
           if (ehConflitoDeUnicidade(err)) return 'ja-gravado';
           // erro DEPOIS de o pedido sair: confere antes de chamar de falha
           let existe: boolean | null = null;
