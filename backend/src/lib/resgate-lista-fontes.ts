@@ -38,7 +38,7 @@ const PAGINAS_DA_SEMANA = 4;
 const TRATAMENTOS_CONFERIDOS = 60;
 const PAUSA_MS = 250;
 
-export type KommoDaLista = Pick<KommoClient, 'listLeadsNaJanela' | 'listLeadsPorEtapa' | 'listLossReasons' | 'contatosBasicos' | 'listLeadsPorTelefone'>;
+export type KommoDaLista = Pick<KommoClient, 'listLeadsNaJanela' | 'listLeadsPorEtapa' | 'listLossReasons' | 'contatosBasicos' | 'listLeadsPorTelefone' | 'leadsDoContato' | 'listLeadsPorIds'>;
 
 export interface FranquiaDaLista {
   tratamentos(): Promise<{ ok: boolean; erro?: string; truncada?: boolean; tratamentos: SpineTreatment[] }>;
@@ -194,20 +194,82 @@ function umaVezPorPessoa(itens: DoCartao[], coleta: Coleta): DoCartao[] {
   return out;
 }
 
+
+/**
+ * Os OUTROS cartões da mesma pessoa (mesmo contato) dos que vão entrar. Quem já tem outro cartão ABERTO (a Sofia ou a equipe está com ele), em GANHO (já é
+ * paciente) ou com marca de «não quer contato» (etiqueta, opt-out, motivo encerrado, retomar em, consulta futura) sai: ligar para quem já agendou noutro cartão
+ * é o pior erro desta lista. Os cartões que são candidatos desta mesma coleta não contam como «outros». Não conseguir perguntar = a pessoa fica de fora (na dúvida).
+ */
+async function tirarQuemTemOutroCartao(e: EntradaDaColeta, motivosNativos: MotivosNativos | null, itens: DoCartao[], idsLidos: ReadonlySet<number>, coleta: Coleta): Promise<DoCartao[]> {
+  const agoraEpoch = Math.floor(e.agora.getTime() / 1000);
+  const candidatos = idsLidos; // todo cartão que esta coleta leu (inclusive o que perdeu na junção por pessoa) já passou pelas próprias travas: não é «outro»
+  const outrosDe = new Map<number, number[]>();
+  let tentados = 0;
+  let falhas = 0;
+  for (const i of itens) {
+    const contato = contatoPrincipal(i.lead);
+    if (contato === null) continue;
+    tentados++;
+    const todos = await e.kommo.leadsDoContato(contato);
+    if (todos === null) {
+      falhas++;
+      outrosDe.set(i.lead.id, [-1]); // marca «não consegui»
+      continue;
+    }
+    const outros = todos.filter((id) => id !== i.lead.id && !candidatos.has(id));
+    if (outros.length > 0) outrosDe.set(i.lead.id, outros);
+  }
+  if (falhas > 0 && falhas * 2 >= tentados) {
+    if (!e.tolerarIncompleta) throw new Error(`kommo: não consegui ver os outros cartões de ${falhas} de ${tentados} pessoas`);
+    coleta.avisos.push('outros-cartoes-nao-conferidos');
+  }
+  const ids = [...new Set([...outrosDe.values()].flat().filter((id) => id > 0))];
+  const cartoes = new Map((ids.length ? await e.kommo.listLeadsPorIds(ids) : []).map((l) => [l.id, l] as const));
+  const fica: DoCartao[] = [];
+  for (const i of itens) {
+    const outros = outrosDe.get(i.lead.id);
+    if (!outros) {
+      fica.push(i);
+      continue;
+    }
+    if (outros[0] === -1) {
+      conta(coleta.fora, 'nao-consegui-ver-outros-cartoes');
+      continue;
+    }
+    const lidos = outros.map((id) => cartoes.get(id));
+    const faltou = lidos.some((l) => !l); // um id que o contato lista e o Kommo não devolve: na dúvida, fora
+    const motivo = faltou
+      ? 'nao-consegui-ver-outros-cartoes'
+      : lidos.some((l) => l!.status_id !== ID_PERDIDO)
+        ? 'outro-cartao-aberto-ou-ganho'
+        : lidos.some((l) => porQueNaoTocar(l!, { agora: agoraEpoch, tz: e.tz, pausarIaFieldId: null, conferirMotivoMorto: true, motivosNativos }))
+          ? 'outro-cartao-nao-quer'
+          : null;
+    if (motivo) conta(coleta.fora, motivo);
+    else fica.push(i);
+  }
+  return fica;
+}
+
 export async function coletar(e: EntradaDaColeta): Promise<Coleta> {
   const coleta: Coleta = { candidatos: [], fora: {}, foraSemIdExato: null, avisos: [] };
   let motivosNativos: MotivosNativos | null = null;
   try {
     motivosNativos = new Map((await e.kommo.listLossReasons()).map((m) => [m.id, m.name] as const));
   } catch {
-    motivosNativos = null; // `porQueNaoTocar`: com `loss_reason_id` no cartão e a lista ilegível, na dúvida sai
+    // sem a lista dos motivos, `porQueNaoTocar` tira TODO cartão com `loss_reason_id` (quase todo PERDIDO): o grupo «perdido» sumiria calado do dia
+    if (!e.tolerarIncompleta) throw new Error('kommo: não li os motivos de perda — o grupo «perdido» sairia quase vazio');
+    coleta.avisos.push('motivos-de-perda-ilegiveis');
   }
 
   // O Kommo é a fonte principal: se falhar, a rodada falha inteira (lança) — lista pela metade parece lista completa.
-  const cartoes = umaVezPorPessoa(await cartoesDoKommo(e, motivosNativos, coleta), coleta);
-  // nome e telefone só dos que cabem (os de maior prioridade primeiro): não gasta chamada com quem o teto vai cortar
-  const finalistas = cartoes.slice(0, Math.ceil(e.maximo * 1.3) + 10);
-  if (cartoes.length > finalistas.length) coleta.fora['alem-do-teto'] = cartoes.length - finalistas.length;
+  const lidos = await cartoesDoKommo(e, motivosNativos, coleta);
+  const idsLidos = new Set(lidos.map((i) => i.lead.id));
+  const cartoes = umaVezPorPessoa(lidos, coleta);
+  // os outros cartões da pessoa, e depois nome e telefone, só dos que cabem (os de maior prioridade primeiro): não gasta chamada com quem o teto vai cortar
+  const dosQueCabem = cartoes.slice(0, Math.ceil(e.maximo * 1.3) + 10);
+  if (cartoes.length > dosQueCabem.length) coleta.fora['alem-do-teto'] = cartoes.length - dosQueCabem.length;
+  const finalistas = await tirarQuemTemOutroCartao(e, motivosNativos, dosQueCabem, idsLidos, coleta);
   const contatos = await e.kommo.contatosBasicos(finalistas.map((c) => contatoPrincipal(c.lead)).filter((x): x is number => x !== null));
   for (const c of finalistas) {
     const idContato = contatoPrincipal(c.lead);

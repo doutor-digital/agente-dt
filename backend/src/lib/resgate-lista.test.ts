@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  HORA_DA_CARGA, MAXIMO_PADRAO, META_DIA_PADRAO, ORIGENS, TAMANHO_MAXIMO_DO_CORPO, diaEHoraDeBrasilia, horaDaCarga, linhaDoRh, mapaDeUnidades, montarLista, motivoSeguro, refDaCarga, telefoneDaLista,
+  HORA_DA_CARGA, MAXIMO_PADRAO, META_DIA_PADRAO, ORIGENS, TAMANHO_MAXIMO_DO_CORPO, diaEHoraDeBrasilia, horaDaCarga, linhaDoRh, mapaDeUnidades, montarLista, motivoSeguro, nomeParaExibir, refDaCarga, telefoneDaLista,
   type Candidato, type Origem,
 } from './resgate-lista.js';
 
@@ -206,4 +206,14 @@ test('motivoSeguro: a mensagem de banco que repete a LINHA (nome e telefone do p
   assert.equal(motivoSeguro(new Error('falhou para 5563999990001 agora')), 'falhou para … agora');
   assert.equal(motivoSeguro(new Error('x'.repeat(500))).length, 200);
   assert.equal(motivoSeguro(undefined), 'falhou');
+});
+
+test('o nome na lista é o que a recepção chama: sem o «IA-» / «N-» da franquia; sem nome vira «Paciente (sem nome)»', () => {
+  assert.equal(nomeParaExibir('IA-Maria Teste'), 'Maria Teste');
+  assert.equal(nomeParaExibir('N - João Teste'), 'João Teste');
+  assert.equal(nomeParaExibir('Ivone Teste'), 'Ivone Teste'); // «Iv…» não é o prefixo
+  assert.equal(nomeParaExibir('  '), 'Paciente (sem nome)');
+  assert.equal(nomeParaExibir(null), 'Paciente (sem nome)');
+  const { corpo } = montarLista({ nomeDaUnidade: 'X', hoje: HOJE, candidatos: [cand('1', 'lead-semana', { nome: 'IA-Maria Teste' })] });
+  assert.equal(corpo.leads[0]!.n, 'Maria Teste');
 });

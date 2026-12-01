@@ -56,7 +56,7 @@ export function rhDoServidor(cfg: ConfigSistemas, fetcher?: Fetcher): RhDaLista 
         slug: String(l.slug ?? ''),
         crm_slug: l.crm_slug == null ? null : String(l.crm_slug),
         nome: l.nome == null ? null : String(l.nome),
-        ativo: l.ativo === false || l.ativo === 'f' ? false : true,
+        ativo: !(l.ativo === false || l.ativo === 0 || ['f', 'false', '0', 'n', 'nao', 'não'].includes(String(l.ativo ?? '').trim().toLowerCase())),
       }));
     },
     jaGravada,

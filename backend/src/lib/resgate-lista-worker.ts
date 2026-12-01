@@ -35,7 +35,11 @@ const INTERVALO_MS = 10 * 60_000;
 const PRIMEIRA_MS = 5 * 60_000;
 /** «Gravando» há mais que isto: o processo caiu no meio (deploy, queda). */
 const PRESO_GRAVANDO_MS = 15 * 60_000;
-const TENTATIVAS_POR_DIA = 3;
+/** Falhas por unidade e dia (cada uma espera `ESPERA_ENTRE_TENTATIVAS_MS` antes da próxima, para a janela das 07h às 12h valer de verdade). */
+const TENTATIVAS_POR_DIA = 4;
+const ESPERA_ENTRE_TENTATIVAS_MS = 30 * 60_000;
+/** Depois de tantas falhas DA FRANQUIA, a lista sai sem o grupo dela (com o aviso nas contagens). */
+const FALHAS_DA_FRANQUIA_ATE_TOLERAR = 2;
 const PAUSA_ENTRE_UNIDADES_MS = 1_000;
 
 export const estadoDaLista = (slug: string, raw: string | undefined = process.env.RESGATE_LISTA_SLUGS): Estado => estadoDaAutomacao(slug, ID_RESGATE_LISTA, raw);
@@ -70,10 +74,12 @@ export interface ArmazemDoDia {
   achar(unitId: string, dia: string, modo: Modo): Promise<LinhaDoDia | null>;
   /** cria a linha `gravando`; false = já existe (outro processo ou rodada reivindicou) */
   reivindicar(a: { unitId: string; unidade: string; dia: string; modo: Modo }): Promise<boolean>;
-  /** a unidade já teve alguma lista montada em seco (de qualquer dia)? É o que a chave «ligado» exige antes de escrever no RH */
-  temSecoPronto(unitId: string): Promise<boolean>;
+  /** a unidade já teve uma lista montada em seco em algum dia ANTERIOR a este? É o que «ligado» exige antes de escrever no RH (o seco de hoje, montado agora há pouco, ainda não foi conferido por ninguém) */
+  temSecoPronto(unitId: string, antesDoDia: string): Promise<boolean>;
   /** pega de volta uma linha que ficou `falhou`, `incerto` ou `gravando` velha; true = esta rodada é a dona */
   retomar(id: string, situacaoAtual: string, atualizadoEm: Date): Promise<boolean>;
+  /** zera o `json` das linhas de dias anteriores a `dia` (AAAA-MM-DD); devolve quantas */
+  limparCorposAntes(dia: string): Promise<number>;
   concluir(id: string, d: { situacao: Situacao; json?: CorpoDaLista; contagens?: unknown; motivo?: string | null }): Promise<void>;
 }
 
@@ -90,13 +96,16 @@ export const armazemDoDia: ArmazemDoDia = {
       throw err;
     }
   },
-  async temSecoPronto(unitId) {
-    return (await prisma.resgateListaDia.count({ where: { unitId, modo: 'seco', situacao: 'pronta' } })) > 0;
+  async temSecoPronto(unitId, antesDoDia) {
+    return (await prisma.resgateListaDia.count({ where: { unitId, modo: 'seco', situacao: 'pronta', dia: { lt: antesDoDia } } })) > 0;
   },
   async retomar(id, situacaoAtual, atualizadoEm) {
     // só vale se NINGUÉM mexeu na linha desde que ela foi lida (situação e hora iguais): duas rodadas não retomam a mesma linha
     const r = await prisma.resgateListaDia.updateMany({ where: { id, situacao: situacaoAtual, atualizadoEm }, data: { situacao: 'gravando', motivo: null } });
     return r.count === 1;
+  },
+  async limparCorposAntes(dia) {
+    return (await prisma.resgateListaDia.updateMany({ where: { dia: { lt: dia }, json: { not: Prisma.DbNull } }, data: { json: Prisma.DbNull } })).count;
   },
   async concluir(id, d) {
     await prisma.resgateListaDia.update({
@@ -110,6 +119,19 @@ export const armazemDoDia: ArmazemDoDia = {
     });
   },
 };
+
+/** Quanto tempo o corpo da lista (nome e telefone de paciente) fica no banco do agente; depois só ficam as contagens. */
+export const DIAS_COM_O_CORPO = 45;
+
+/** Limpa o `json` (nome e telefone) das linhas com mais de `DIAS_COM_O_CORPO` dias. NÃO apaga a linha: as contagens e a situação ficam. Melhor-esforço. */
+export async function podarCorposAntigos(agora: Date, alvo: Pick<ArmazemDoDia, 'limparCorposAntes'> = armazemDoDia): Promise<number> {
+  try {
+    return await alvo.limparCorposAntes(diaEHoraDeBrasilia(new Date(agora.getTime() - DIAS_COM_O_CORPO * 86_400_000)).dia);
+  } catch (err) {
+    logger.warn({ err: motivoSeguro(err) }, `${ID_RESGATE_LISTA}: não consegui limpar os corpos antigos`);
+    return 0;
+  }
+}
 
 // ── a rodada de uma unidade ───────────────────────────────────────────────────────────────────
 
@@ -147,10 +169,13 @@ export interface DepsDaCarga {
 const falhasDoDia = new Map<string, number>();
 /** o mesmo, só das falhas que vieram da FRANQUIA: a lista sem o grupo dela só vale depois de a franquia ter falhado, não porque o RH recusou duas vezes. */
 const falhasDaFranquia = new Map<string, number>();
+/** `unidade|dia|modo` → quando foi a última falha (a próxima tentativa espera). */
+const ultimaFalha = new Map<string, number>();
 
 export function _limparMemoriaDaCarga(): void {
   falhasDoDia.clear();
   falhasDaFranquia.clear();
+  ultimaFalha.clear();
 }
 
 function franquiaDaUnidade(unit: Unit, dias: number): FranquiaDaLista | null {
@@ -165,6 +190,11 @@ function franquiaDaUnidade(unit: Unit, dias: number): FranquiaDaLista | null {
     },
     agenda: (de, ate) => SpineService.searchSchedules(unit, { initialDate: de, endDate: ate, rowsPerPage: 100 }).then((x) => ({ ok: x.ok, truncada: x.data?.truncada, agendamentos: x.data?.schedules ?? [] })),
   };
+}
+
+function registrarFalha(chave: string, agora: Date): void {
+  falhasDoDia.set(chave, (falhasDoDia.get(chave) ?? 0) + 1);
+  ultimaFalha.set(chave, agora.getTime());
 }
 
 /** Uma unidade, um dia. Nunca lança. Devolve só contagens (nunca nome nem telefone). */
@@ -190,14 +220,20 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
   if (!caixa) return { ...r, motivo: 'sem-caixa' }; // a unidade não está em caixa_unidades (ou o RH não respondeu): nunca se adivinha o slug do Caixa
   const grupo = deps.grupo !== undefined ? deps.grupo : await grupoDaUnidade(unit.id);
   if (grupo) return { ...r, motivo: 'kommo-dividido' }; // o cartão achado pode ser da outra unidade: fora desta versão
-  const modoDaLinha: Modo = modo === 'ligado' ? 'ligado' : 'seco';
+  let modoDaLinha: Modo = modo === 'ligado' ? 'ligado' : 'seco';
   if (modoDaLinha === 'ligado' && !deps.rh) return { ...r, motivo: 'sem-rh' };
   const armazem = deps.armazem ?? armazemDoDia;
-  // «ligado» só depois de o seco ter rodado ao menos uma vez nesta unidade (a tela já exige; o `.env` não): a primeira lista de uma unidade nunca vai direto ao RH
-  if (modoDaLinha === 'ligado' && !(await armazem.temSecoPronto(unit.id))) return { ...r, motivo: 'sem-seco-antes' };
+  // «ligado» só depois de o seco ter rodado ao menos uma vez nesta unidade (a tela já exige; o `.env` não): a PRIMEIRA lista de uma unidade nunca vai direto ao RH —
+  // sai como seco, para conferir, e o RH só recebe a partir do dia seguinte ao primeiro seco
+  if (modoDaLinha === 'ligado' && !(await armazem.temSecoPronto(unit.id, dia))) {
+    logger.warn({ unit: unit.slug, dia }, `${ID_RESGATE_LISTA}: unidade «ligada» sem nenhuma lista em seco antes — esta primeira sai em seco (nada vai ao RH)`);
+    modoDaLinha = 'seco';
+    r.motivo = 'primeira-lista-em-seco';
+  }
 
   const chaveDeFalhas = `${unit.id}|${dia}|${modoDaLinha}`;
   if ((falhasDoDia.get(chaveDeFalhas) ?? 0) >= TENTATIVAS_POR_DIA) return { ...r, motivo: 'desistiu-por-hoje' };
+  if (agora.getTime() - (ultimaFalha.get(chaveDeFalhas) ?? 0) < ESPERA_ENTRE_TENTATIVAS_MS) return { ...r, motivo: 'esperando-para-tentar-de-novo' };
 
   // 1. reivindicar o dia (único por unidade+dia+modo): só uma rodada, de um processo, segue
   const existente = await armazem.achar(unit.id, dia, modoDaLinha);
@@ -225,12 +261,12 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
       agora, tz: FUSO_DA_CARGA, dias: limites.dias, maximo: limites.maximo, funis, kommo,
       franquia: deps.franquia !== undefined ? deps.franquia : franquiaDaUnidade(unit, limites.dias),
       // na última tentativa do dia aceita a lista sem o grupo da franquia (avisando nas contagens): melhor lista sem ele do que dia sem lista
-      tolerarIncompleta: (falhasDaFranquia.get(chaveDeFalhas) ?? 0) >= TENTATIVAS_POR_DIA - 1,
+      tolerarIncompleta: (falhasDaFranquia.get(chaveDeFalhas) ?? 0) >= FALHAS_DA_FRANQUIA_ATE_TOLERAR,
       pausaMs: deps.pausaMs,
     });
     lista = montarLista({ nomeDaUnidade: caixa.nome, hoje: dia, candidatos: coleta.candidatos, metaDia: limites.metaDia, maximo: limites.maximo });
   } catch (err) {
-    falhasDoDia.set(chaveDeFalhas, (falhasDoDia.get(chaveDeFalhas) ?? 0) + 1);
+    registrarFalha(chaveDeFalhas, agora);
     if (err instanceof Error && err.message.startsWith('franquia:')) falhasDaFranquia.set(chaveDeFalhas, (falhasDaFranquia.get(chaveDeFalhas) ?? 0) + 1);
     await armazem.concluir(linhaId, { situacao: 'falhou', motivo: `não consegui montar a lista: ${motivoSeguro(err)}` });
     throw err;
@@ -254,7 +290,7 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
   try {
     desfecho = await rh.gravar(linha);
   } catch (err) {
-    falhasDoDia.set(chaveDeFalhas, (falhasDoDia.get(chaveDeFalhas) ?? 0) + 1);
+    registrarFalha(chaveDeFalhas, agora);
     const incerto = err instanceof GravacaoIncerta;
     await armazem.concluir(linhaId, { situacao: incerto ? 'incerto' : 'falhou', json: lista.corpo, contagens, motivo: motivoSeguro(err) });
     logger.warn({ unit: unit.slug, dia, incerto }, `${ID_RESGATE_LISTA}: ${incerto ? 'não sei se a lista foi gravada no RH (a próxima rodada confere antes)' : 'o RH recusou a lista'}`);
@@ -285,6 +321,7 @@ export async function varrerTodas(agora: Date = new Date(), deps: Pick<DepsDaCar
     // as unidades que podem entrar (têm Kommo) e estão ligadas ou «só no papel»
     const units = (await prisma.unit.findMany({ where: { isActive: true, kommoAccessToken: { not: null } } })).filter((u) => estadoDaLista(u.slug) !== 'desligado');
     if (units.length === 0) return feitos;
+    await podarCorposAntigos(agora); // uma vez por rodada (a janela é de 5 h): barato, e o corpo só fica 45 dias
     // o mapa do Caixa e a conta do RH: lidos uma vez por rodada; RH fora do ar = ninguém roda hoje (tenta de novo em 10 min)
     const rh = await rhDoPainel();
     let caixa: ReadonlyMap<string, { slug: string; nome: string }> | undefined;

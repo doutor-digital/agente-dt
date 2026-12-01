@@ -33,6 +33,10 @@ interface Cenario {
   contatos?: Record<number, { nome: string | null; telefone: string | null }>;
   motivos?: Array<{ id: number; name: string }>;
   porTelefone?: Record<string, KommoLead[]>;
+  /** contato → ids dos cartões dele (null = o Kommo não respondeu); sem entrada, o contato não tem outros cartões */
+  cartoesDoContato?: Record<number, number[] | null>;
+  /** os outros cartões, por id */
+  outros?: KommoLead[];
   tratamentos?: SpineTreatment[];
   tratamentosOk?: boolean;
   clientes?: Record<number, { whatsapp: string | null } | null>;
@@ -59,6 +63,12 @@ function montar(c: Cenario) {
     async listLeadsPorTelefone(tel) {
       chamadas.porTelefone.push(tel);
       return c.porTelefone?.[tel] ?? [];
+    },
+    async leadsDoContato(contato) {
+      return c.cartoesDoContato && contato in c.cartoesDoContato ? c.cartoesDoContato[contato]! : [];
+    },
+    async listLeadsPorIds(ids) {
+      return (c.outros ?? []).filter((l) => ids.includes(l.id));
     },
   };
   const franquia: FranquiaDaLista | null = c.semFranquia ? null : {
@@ -126,12 +136,47 @@ test('NÃO QUER CONTATO: etiqueta, opt-out, motivo de perda encerrado (campo e n
   assert.equal(coleta.fora['retomar-em'], 1);
 });
 
-test('a lista de motivos do Kommo ilegível: cartão com motivo nativo fica fora (na dúvida, não entra)', async () => {
+test('a lista de motivos do Kommo ilegível: a coleta FALHA (o grupo «perdido» sumiria); tolerando, cartão com motivo nativo fica fora e o aviso vai nas contagens', async () => {
   const m = montar({ semana: [lead(251, ST.PERDIDO, { loss_reason_id: 901 }), lead(252, ST.QUALIF)] });
   m.kommo.listLossReasons = async () => { throw new Error('Kommo fora'); };
-  const coleta = await coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, funis, kommo: m.kommo, franquia: null, pausaMs: 0 });
+  const base = { agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, funis, kommo: m.kommo, franquia: null, pausaMs: 0 };
+  await assert.rejects(() => coletar(base), /não li os motivos de perda/);
+  const coleta = await coletar({ ...base, tolerarIncompleta: true });
   assert.deepEqual(Object.keys(porK(coleta)), ['252']);
   assert.equal(coleta.fora['motivo-nativo-desconhecido'], 1);
+  assert.ok(coleta.avisos.includes('motivos-de-perda-ilegiveis'));
+});
+
+test('OUTROS CARTÕES DA MESMA PESSOA: quem já tem outro cartão aberto (agendado, em conversa) ou ganho fica fora; outro PERDIDO simples não impede', async () => {
+  const { coleta } = await rodar({
+    semana: [lead(1101, ST.PERDIDO), lead(1102, ST.PERDIDO), lead(1103, ST.PERDIDO), lead(1104, ST.PERDIDO)],
+    cartoesDoContato: { 6101: [1101, 7001], 6102: [1102, 7002], 6103: [1103, 7003], 6104: [1104] },
+    outros: [lead(7001, ST.AGENDADO), lead(7002, ST.PERDIDO), lead(7003, ST.GANHO)],
+  });
+  assert.deepEqual(Object.keys(porK(coleta)).sort(), ['1102', '1104']);
+  assert.equal(coleta.fora['outro-cartao-aberto-ou-ganho'], 2);
+});
+
+test('outro cartão da pessoa com «não quer contato» (opt-out, motivo encerrado) tira a pessoa também', async () => {
+  const { coleta } = await rodar({
+    semana: [lead(1201, ST.PERDIDO), lead(1202, ST.PERDIDO)],
+    cartoesDoContato: { 6201: [1201, 7101], 6202: [1202, 7102] },
+    outros: [lead(7101, ST.PERDIDO, { custom_fields_values: [campo('✓ Opt-out WhatsApp', 'Sim')] }), lead(7102, ST.PERDIDO, { custom_fields_values: [campo('⊘ Motivo do não agendamento', 'Sem interesse')] })],
+  });
+  assert.deepEqual(coleta.candidatos, []);
+  assert.equal(coleta.fora['outro-cartao-nao-quer'], 2);
+});
+
+test('outros cartões: um cartão do mesmo contato que é CANDIDATO nesta coleta não conta como «outro»; e não conseguir perguntar tira só aquela pessoa (ou falha a rodada se for metade)', async () => {
+  const mesmo = { _embedded: { tags: [], contacts: [{ id: 6301, is_main: true }] } };
+  const ok = await rodar({ semana: [lead(1301, ST.QUALIF, mesmo), lead(1302, ST.PERDIDO, mesmo)], cartoesDoContato: { 6301: [1301, 1302] } });
+  assert.deepEqual(Object.keys(porK(ok.coleta)), ['1302']); // a mesma pessoa uma vez; o outro cartão dela era candidato, não impede
+
+  const um = await rodar({ semana: [lead(1311, ST.QUALIF), lead(1312, ST.QUALIF), lead(1313, ST.QUALIF)], cartoesDoContato: { 6311: null } });
+  assert.deepEqual(Object.keys(porK(um.coleta)).sort(), ['1312', '1313']);
+  assert.equal(um.coleta.fora['nao-consegui-ver-outros-cartoes'], 1);
+
+  await assert.rejects(() => rodar({ semana: [lead(1321, ST.QUALIF), lead(1322, ST.QUALIF)], cartoesDoContato: { 6321: null } }), /outros cartões de 1 de 2/);
 });
 
 test('faltou: cartão em NÃO COMPARECEU com a consulta dentro da janela; sem data ou fora da janela não entra', async () => {

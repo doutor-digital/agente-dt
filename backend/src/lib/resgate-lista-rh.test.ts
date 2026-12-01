@@ -45,6 +45,15 @@ test('lê caixa_unidades do RH', async () => {
   assert.deepEqual(u, [{ slug: 'porto', crm_slug: 'doutor-hernia-porto', nome: 'Porto Nacional', ativo: true }]);
 });
 
+test('caixa_unidades: «ativo» falso em qualquer formato (false, f, \"false\", 0) desativa a unidade', async () => {
+  const fetcher = (async () => new Response(JSON.stringify({ linhas: [
+    { slug: 'a', crm_slug: 'crm-a', nome: 'A', ativo: false }, { slug: 'b', crm_slug: 'crm-b', nome: 'B', ativo: 'f' }, { slug: 'c', crm_slug: 'crm-c', nome: 'C', ativo: 'false' },
+    { slug: 'd', crm_slug: 'crm-d', nome: 'D', ativo: 0 }, { slug: 'e', crm_slug: 'crm-e', nome: 'E', ativo: true }, { slug: 'f', crm_slug: 'crm-f', nome: 'F', ativo: 't' },
+  ] }), { status: 200 })) as typeof fetch;
+  const u = await rhDoServidor(CFG, fetcher).unidadesDoCaixa();
+  assert.deepEqual(u.map((x) => [x.slug, x.ativo]), [['a', false], ['b', false], ['c', false], ['d', false], ['e', true], ['f', true]]);
+});
+
 test('grava 1 linha: confere, prepara a inserção em pac_contato e confirma — com os campos do painel e sem telefone', async () => {
   const s = servidor();
   const r = await rhDoServidor(CFG, s.fetcher).gravar(linha());

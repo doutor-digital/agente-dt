@@ -117,6 +117,11 @@ export function telefoneDaLista(bruto: string | null | undefined): string | null
 /** Chave de comparação de telefone: DDD + os 8 últimos dígitos (cobre celular com e sem o 9; DDD diferente é outro telefone). */
 const chaveDoTelefone = (t: string): string => `${t.slice(2, 4)}${t.slice(-8)}`;
 
+/** O nome como a recepção lê: sem o «IA-» / «N-» que a franquia põe em quem nasceu pela IA; vazio = «Paciente (sem nome)». */
+export function nomeParaExibir(nome: string | null | undefined): string {
+  return String(nome ?? '').replace(/^\s*(IA|N)\s*-\s*/i, '').trim() || 'Paciente (sem nome)';
+}
+
 /** O primeiro nome, sem acento nem caixa e sem o «IA-» / «N-» que a franquia põe em quem nasceu pela IA; vazio = sem nome. */
 export function primeiroNomeNormalizado(nome: string | null | undefined): string {
   const limpo = String(nome ?? '').replace(/^\s*(IA|N)\s*-\s*/i, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
@@ -188,7 +193,7 @@ export function montarLista(e: EntradaDaMontagem): { corpo: CorpoDaLista; contag
       continue;
     }
     const o = ORIGENS[c.origem];
-    itens.push({ origem: c.origem, lead: { k: c.k, g: o.g, n: (c.nome ?? '').trim() || 'Paciente (sem nome)', q: motivoDaOrigem(c.origem, c.dt), dt: c.dt, ...(t ? { t } : {}), a: o.acao } });
+    itens.push({ origem: c.origem, lead: { k: c.k, g: o.g, n: nomeParaExibir(c.nome), q: motivoDaOrigem(c.origem, c.dt), dt: c.dt, ...(t ? { t } : {}), a: o.acao } });
   }
 
   const titulo = `Resgate ${e.nomeDaUnidade.trim() || 'unidade'} – ${dm(e.hoje)}`;

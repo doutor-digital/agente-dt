@@ -5,7 +5,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
-import { _limparMemoriaDaCarga, limitesDaLista, rodarCarga, type ArmazemDoDia, type DepsDaCarga, type LinhaDoDia, type Modo, type Situacao } from './resgate-lista-worker.js';
+import { _limparMemoriaDaCarga, DIAS_COM_O_CORPO, limitesDaLista, podarCorposAntigos, rodarCarga, type ArmazemDoDia, type DepsDaCarga, type LinhaDoDia, type Modo, type Situacao } from './resgate-lista-worker.js';
 import { GravacaoIncerta, type RhDaLista } from './resgate-lista-rh.js';
 import { mapaDeUnidades, type Candidato, type LinhaDoRh } from './resgate-lista.js';
 import type { Coleta } from './resgate-lista-fontes.js';
@@ -32,8 +32,13 @@ function armazemFalso() {
       linhas.push({ id: `l${++n}`, situacao: 'gravando', atualizadoEm: new Date(AGORA), ...x });
       return true;
     },
-    async temSecoPronto(unitId) {
-      return linhas.some((l) => l.unitId === unitId && l.modo === 'seco' && l.situacao === 'pronta');
+    async temSecoPronto(unitId, antesDoDia) {
+      return linhas.some((l) => l.unitId === unitId && l.modo === 'seco' && l.situacao === 'pronta' && l.dia < antesDoDia);
+    },
+    async limparCorposAntes(dia) {
+      let n = 0;
+      for (const l of linhas) if (l.dia < dia && l.json) { l.json = undefined; n++; }
+      return n;
     },
     async retomar(id, situacaoAtual, atualizadoEm) {
       const l = linhas.find((x) => x.id === id);
@@ -73,6 +78,9 @@ function rhFalso(o: { jaTem?: string[]; falha?: 'incerto' | 'recusa' } = {}) {
   return rh;
 }
 
+/** o intervalo entre tentativas: a rodada espera 30 min depois de uma falha */
+const PASSO = 31 * 60_000;
+
 const CANDIDATOS: Candidato[] = [
   { k: '1001', origem: 'lead-perdido', nome: 'Ana Teste', telefone: '63 99999-0001', dt: '2026-11-28' },
   { k: '1002', origem: 'lead-semana', nome: 'Bia Teste', telefone: null, dt: '2026-11-29' },
@@ -91,7 +99,7 @@ function coletaFalsa(candidatos: Candidato[] = CANDIDATOS) {
 /** `semSeco`: a unidade nunca teve lista em seco (por padrão, quem testa «ligado» já passou pelo seco ontem). */
 function deps(o: Partial<DepsDaCarga> & { estado: NonNullable<DepsDaCarga['estado']>; semSeco?: boolean }) {
   const armazem = (o.armazem as ReturnType<typeof armazemFalso> | undefined) ?? armazemFalso();
-  if (o.estado === 'ligado' && !o.semSeco && !armazem.linhas.some((l) => l.modo === 'seco')) {
+  if (o.estado === 'ligado' && !o.semSeco && !armazem.linhas.some((l) => l.modo === 'seco' && l.dia < '2026-12-02')) {
     armazem.linhas.push({ id: 'seco-ontem', unitId: unit.id, unidade: 'porto', dia: '2026-12-01', modo: 'seco', situacao: 'pronta', atualizadoEm: new Date('2026-12-01T10:00:00Z') });
   }
   const c = coletaFalsa();
@@ -180,15 +188,19 @@ test('LIGADO com armazém novo (banco do agente zerado) mas a linha JÁ no RH: c
   assert.equal(armazem.linhas.find((l) => l.modo === 'ligado')!.situacao, 'ja_gravado');
 });
 
-test('seco e ligado são linhas diferentes do mesmo dia: virar a unidade para ligado depois do seco ainda grava hoje', async () => {
+test('seco e ligado são linhas diferentes: o seco de HOJE não libera o RH hoje (ninguém o viu); no dia seguinte a unidade ligada grava', async () => {
   const rh = rhFalso();
   const armazem = armazemFalso();
   await rodarCarga(unit, deps({ estado: 'seco', rh, armazem }).d);
   assert.equal(rh.escritas.length, 0);
-  const r = await rodarCarga(unit, deps({ estado: 'ligado', rh, armazem }).d);
-  assert.equal(r.situacao, 'gravado');
+  // virou «ligado» no mesmo dia, depois do seco: sem seco de dia anterior, não escreve
+  const hoje = await rodarCarga(unit, { ...deps({ estado: 'ligado', rh, armazem, semSeco: true }).d, agora: new Date(AGORA.getTime() + 31 * 60_000) });
+  assert.equal(hoje.motivo, 'ja-fez-hoje');
+  assert.equal(rh.escritas.length, 0);
+  const amanha = await rodarCarga(unit, { ...deps({ estado: 'ligado', rh, armazem, semSeco: true }).d, agora: new Date('2026-12-03T10:00:00Z') });
+  assert.equal(amanha.situacao, 'gravado');
   assert.equal(rh.escritas.length, 1);
-  assert.deepEqual(armazem.linhas.map((l) => l.modo).sort(), ['ligado', 'seco']);
+  assert.deepEqual(armazem.linhas.map((l) => `${l.dia}:${l.modo}`).sort(), ['2026-12-02:seco', '2026-12-03:ligado']);
 });
 
 test('LIGADO sem conta do RH: não faz nada e não reivindica o dia', async () => {
@@ -198,14 +210,45 @@ test('LIGADO sem conta do RH: não faz nada e não reivindica o dia', async () =
   assert.equal(armazem.linhas.filter((l) => l.dia === '2026-12-02').length, 0);
 });
 
-test('LIGADO sem NENHUM seco antes na unidade (ex.: posto no .env no dia em que a rotina nasce): não grava no RH nem reivindica o dia', async () => {
+test('LIGADO sem NENHUM seco de dias anteriores (ex.: posto no .env no dia em que a rotina nasce): a 1ª lista sai em SECO, nada vai ao RH, e o RH só recebe a partir do dia seguinte', async () => {
   const rh = rhFalso();
-  const { d, armazem, c } = deps({ estado: 'ligado', rh, semSeco: true });
+  const { d, armazem } = deps({ estado: 'ligado', rh, semSeco: true });
   const r = await rodarCarga(unit, d);
-  assert.equal(r.motivo, 'sem-seco-antes');
+  assert.equal(r.situacao, 'pronta');
+  assert.equal(r.motivo, 'primeira-lista-em-seco');
   assert.equal(rh.escritas.length, 0);
-  assert.equal(armazem.linhas.length, 0);
-  assert.equal(c.chamadas.n, 0);
+  assert.deepEqual(armazem.linhas.map((l) => [l.modo, l.situacao]), [['seco', 'pronta']]);
+  // na rodada seguinte do MESMO dia o seco de hoje ainda não conta (ninguém o viu): continua sem escrever
+  const r2 = await rodarCarga(unit, { ...d, agora: new Date(AGORA.getTime() + PASSO) });
+  assert.equal(r2.motivo, 'ja-fez-hoje');
+  assert.equal(rh.escritas.length, 0);
+  // no dia seguinte, com o seco de ontem, grava
+  const r3 = await rodarCarga(unit, { ...d, agora: new Date('2026-12-03T10:00:00Z') });
+  assert.equal(r3.situacao, 'gravado');
+  assert.equal(rh.escritas.length, 1);
+  assert.equal(rh.escritas[0]!.ref, 'carga:2026-12-03');
+});
+
+test('depois de uma falha a unidade ESPERA 30 min para tentar de novo (a janela até as 12h vale de verdade)', async () => {
+  const { d, c } = deps({ estado: 'seco' });
+  let vez = 0;
+  d.coletar = (async () => { c.chamadas.n++; if (++vez === 1) throw new Error('Kommo 500'); return { candidatos: CANDIDATOS, fora: {}, foraSemIdExato: null, avisos: [] } satisfies Coleta; }) as DepsDaCarga['coletar'];
+  assert.equal((await rodarCarga(unit, d)).motivo, 'falhou');
+  const cedo = await rodarCarga(unit, { ...d, agora: new Date(AGORA.getTime() + 10 * 60_000) });
+  assert.equal(cedo.motivo, 'esperando-para-tentar-de-novo');
+  assert.equal(c.chamadas.n, 1);
+  assert.equal((await rodarCarga(unit, { ...d, agora: new Date(AGORA.getTime() + PASSO) })).situacao, 'pronta');
+});
+
+test('o corpo (nome e telefone) das listas com mais de 45 dias é zerado; a linha e as contagens ficam', async () => {
+  const armazem = armazemFalso();
+  armazem.linhas.push({ id: 'a', unitId: unit.id, unidade: 'porto', dia: '2026-10-01', modo: 'seco', situacao: 'pronta', atualizadoEm: AGORA, json: { leads: [{ n: 'Fulano' }] }, contagens: { total: 1 } });
+  armazem.linhas.push({ id: 'b', unitId: unit.id, unidade: 'porto', dia: '2026-11-30', modo: 'seco', situacao: 'pronta', atualizadoEm: AGORA, json: { leads: [{ n: 'Beltrano' }] }, contagens: { total: 1 } });
+  assert.equal(DIAS_COM_O_CORPO, 45);
+  assert.equal(await podarCorposAntigos(AGORA, armazem), 1);
+  assert.equal(armazem.linhas[0]!.json, undefined);
+  assert.deepEqual(armazem.linhas[0]!.contagens, { total: 1 });
+  assert.notEqual(armazem.linhas[1]!.json, undefined);
 });
 
 test('a franquia fora do ar derruba a rodada nas 2 primeiras tentativas do dia e só na 3ª aceita a lista sem o grupo dela', async () => {
@@ -218,7 +261,7 @@ test('a franquia fora do ar derruba a rodada nas 2 primeiras tentativas do dia e
   }) as unknown as DepsDaCarga['coletar'];
   const rs: Array<[string | undefined, string | undefined]> = [];
   for (let i = 0; i < 3; i++) {
-    const r = await rodarCarga(unit, { ...d, agora: new Date(AGORA.getTime() + i * 600_000) });
+    const r = await rodarCarga(unit, { ...d, agora: new Date(AGORA.getTime() + i * PASSO) });
     rs.push([r.motivo, r.situacao]);
   }
   assert.deepEqual(tolerou, [false, false, true]);
@@ -235,8 +278,8 @@ test('falha que NÃO é da franquia (Kommo, RH) não faz a rodada aceitar a list
     tolerou.push(e.tolerarIncompleta === true);
     throw new Error('Kommo 500');
   }) as unknown as DepsDaCarga['coletar'];
-  for (let i = 0; i < 3; i++) await rodarCarga(unit, { ...d, agora: new Date(AGORA.getTime() + i * 600_000) });
-  assert.deepEqual(tolerou, [false, false, false]);
+  for (let i = 0; i < 4; i++) await rodarCarga(unit, { ...d, agora: new Date(AGORA.getTime() + i * PASSO) });
+  assert.deepEqual(tolerou, [false, false, false, false]);
 });
 
 test('CARGA INTERROMPIDA: a gravação que não chegou ao RH (resposta incerta, nada gravado) é completada na rodada seguinte — uma vez só, sem duplicar', async () => {
@@ -245,10 +288,10 @@ test('CARGA INTERROMPIDA: a gravação que não chegou ao RH (resposta incerta, 
   assert.equal((await rodarCarga(unit, d)).situacao, 'incerto');
   assert.equal(falho.escritas.length, 0);
   const bom = rhFalso(); // o RH voltou: a linha NÃO existe, então grava
-  const r2 = await rodarCarga(unit, { ...d, rh: bom, agora: new Date('2026-12-02T10:10:00Z') });
+  const r2 = await rodarCarga(unit, { ...d, rh: bom, agora: new Date(AGORA.getTime() + PASSO) });
   assert.equal(r2.situacao, 'gravado');
   assert.equal(bom.escritas.length, 1);
-  const r3 = await rodarCarga(unit, { ...d, rh: bom, agora: new Date('2026-12-02T10:20:00Z') });
+  const r3 = await rodarCarga(unit, { ...d, rh: bom, agora: new Date(AGORA.getTime() + 2 * PASSO) });
   assert.equal(r3.motivo, 'ja-fez-hoje');
   assert.equal(bom.escritas.length, 1);
   assert.equal(armazem.linhas.filter((l) => l.modo === 'ligado').length, 1);
@@ -290,18 +333,18 @@ test('resposta incerta do RH vira «incerto»; a rodada seguinte CONFERE antes e
   assert.equal(armazem.linhas.find((l) => l.modo === 'ligado')!.situacao, 'incerto');
   // na verdade a gravação tinha passado: a linha existe no RH
   const bom = rhFalso({ jaTem: ['porto|carga:2026-12-02'] });
-  const r2 = await rodarCarga(unit, { ...d, rh: bom, agora: new Date('2026-12-02T10:10:00Z') });
+  const r2 = await rodarCarga(unit, { ...d, rh: bom, agora: new Date(AGORA.getTime() + PASSO) });
   assert.equal(r2.situacao, 'ja_gravado');
   assert.equal(bom.escritas.length, 0);
   assert.equal(armazem.linhas.filter((l) => l.modo === 'ligado').length, 1);
 });
 
-test('falha do RH (recusa) marca falhou, tenta de novo na rodada seguinte e desiste depois de 3 no dia', async () => {
+test('falha do RH (recusa) marca falhou, espera 30 min, tenta de novo e desiste depois de 4 no dia', async () => {
   const rh = rhFalso({ falha: 'recusa' });
   const { d, armazem } = deps({ estado: 'ligado', rh });
   const rs: Array<string | undefined> = [];
-  for (let i = 0; i < 5; i++) rs.push((await rodarCarga(unit, { ...d, agora: new Date(AGORA.getTime() + i * 600_000) })).motivo);
-  assert.deepEqual(rs, ['falhou', 'falhou', 'falhou', 'desistiu-por-hoje', 'desistiu-por-hoje']);
+  for (let i = 0; i < 6; i++) rs.push((await rodarCarga(unit, { ...d, agora: new Date(AGORA.getTime() + i * PASSO) })).motivo);
+  assert.deepEqual(rs, ['falhou', 'falhou', 'falhou', 'falhou', 'desistiu-por-hoje', 'desistiu-por-hoje']);
   const ligadas = armazem.linhas.filter((l) => l.modo === 'ligado');
   assert.equal(ligadas.length, 1);
   assert.equal(ligadas[0]!.situacao, 'falhou');
@@ -318,7 +361,7 @@ test('coleta que falha no seco: nada é guardado como pronta; a rodada seguinte 
   const r1 = await rodarCarga(unit, d);
   assert.equal(r1.motivo, 'falhou');
   assert.equal(armazem.linhas[0]!.situacao, 'falhou');
-  const r2 = await rodarCarga(unit, { ...d, agora: new Date('2026-12-02T10:10:00Z') });
+  const r2 = await rodarCarga(unit, { ...d, agora: new Date(AGORA.getTime() + PASSO) });
   assert.equal(r2.situacao, 'pronta');
   assert.equal(armazem.linhas.length, 1);
 });
