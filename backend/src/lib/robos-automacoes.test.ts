@@ -328,8 +328,8 @@ test('os comportamentos da Sofia listados valem no caminho do Chatwoot; os «só
   const guardrail = fonte('../agent/guardrail.ts');
   const convenio = fonte('../agent/preco-convenio.ts');
   const sofiaChatwoot = fonte('./chatwoot-sofia.ts');
-  // o Chatwoot monta o prompt pelo compositor e limpa a saída pelo guardrail
-  assert.ok(fonte('../controllers/playground.controller.ts').includes('composeSystemPromptForUnit'));
+  // o Chatwoot monta o prompt pelo compositor (o mesmo texto de composeSystemPrompt, cortado em duas partes para o cache) e limpa a saída pelo guardrail
+  assert.ok(fonte('../controllers/playground.controller.ts').includes('composeSystemPromptEmPartesForUnit'));
   assert.ok(sofiaChatwoot.includes("aplicarGuardrail"));
   assert.ok(composer.includes("'encerramento-pergunta-motivo'") && composer.includes("'prompt-da-unidade'") && composer.includes('sorrisoColoridoLigado') && composer.includes('renderConversaDiretaDaUnidade'));
   for (const id of ['conduzir-direto', 'nome-na-hora-de-marcar', 'sem-pergunta-de-alerta']) assert.ok(direta.includes(`'${id}'`), id);
