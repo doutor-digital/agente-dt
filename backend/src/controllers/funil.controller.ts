@@ -18,22 +18,19 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { logger } from '../lib/logger.js';
 import { env } from '../lib/env.js';
-import { contaChatwootDoAmbiente, chamar, contextoDoAmbiente, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
+import { contaChatwootDoAmbiente, chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { comContaNaPagina } from '../lib/conta-no-navegador.js';
-import { MENSAGEM_SEM_CONTA, contaPedida, contextoDaRequisicao, ctxEhDoAmbiente, filtroDeCaixas } from '../lib/conta-da-requisicao.js';
-import { createHash } from 'node:crypto';
+import { conferirSessao, podeVerGestaoNaConta } from '../lib/chatwoot-sessao.js';
+import { contaPedida, contextoDaRequisicao, filtroDeCaixas } from '../lib/conta-da-requisicao.js';
 import { prisma } from '../lib/prisma.js';
 import { conversasDasPaginas, diaEmBelem, montarHoje } from '../lib/chatwoot-hoje.js';
 import { conversaCrua, ehMolde, etapasDoContexto } from '../lib/chatwoot-etapas.js';
 import {
   credenciaisDeAnuncio,
-  emailDoPerfil,
   montarAnunciosMeta,
   montarGestor,
   montarMarketing,
   montarOportunidades,
-  papelNaConta,
-  podeVerGestao,
   referralDasMensagens,
   resolverPeriodo,
   somarFaturado,
@@ -79,7 +76,6 @@ import {
   idsDasPaginas,
   montarQuadro,
   colunaDaEtapa,
-  nomeSeTemConta,
   notaDaMudanca,
   sessaoDosCabecalhos,
   situacaoDaTarefa,
@@ -112,77 +108,6 @@ function errou(ip: string): void {
   const t = erros.get(ip);
   if (!t || Date.now() - t.desde > 10 * 60_000) erros.set(ip, { n: 1, desde: Date.now() });
   else t.n += 1;
-}
-
-// Login do Chatwoot já conferido: hash da sessão → nome (5 min). Consequência aceita: quem sai do Chatwoot (ou é tirado da
-// conta) ainda vê o funil por até 5 min nesta aba.
-type PerfilDoChatwoot = { id?: unknown; name?: unknown; email?: unknown; accounts?: unknown };
-// O PERFIL da sessão (não «é membro da conta X»): o /profile é da pessoa, vale para todas as contas dela. A conta entra DEPOIS (`naConta`),
-// a cada pedido, sobre o perfil guardado — assim «é da conta 1» nunca vale para a conta 2.
-const sessoes = new Map<string, { perfil: PerfilDoChatwoot; ate: number }>();
-const SESSAO_VALE_MS = 5 * 60_000;
-// Teto GLOBAL de consultas ao /profile do Chatwoot (sessão ainda não conferida). Não é por ip: sem `trust proxy`, atrás do
-// Traefik, o ip é o mesmo para todo mundo. Sessão já conferida (no cache) nunca esbarra nele.
-const MAX_CONFERENCIAS_POR_MIN = 120;
-let conferencias = { n: 0, desde: 0 };
-
-type QuemEsta = { nome: string; id: number | null; papel: string | null; email: string | null };
-type Conferencia = QuemEsta | 'invalida' | 'sem-conta' | 'indisponivel' | 'excesso';
-
-/** O perfil do login no Chatwoot (independe da conta pedida), ou o motivo de não valer. */
-async function perfilDaSessao(c: ContextoChatwoot, s: SessaoChatwoot): Promise<PerfilDoChatwoot | Exclude<Conferencia, QuemEsta | 'sem-conta'>> {
-  const k = createHash('sha256').update(`${s.token}|${s.client}|${s.uid}`).digest('hex');
-  const t = sessoes.get(k);
-  if (t && t.ate > Date.now()) return t.perfil;
-  if (Date.now() - conferencias.desde > 60_000) conferencias = { n: 0, desde: Date.now() };
-  if (++conferencias.n > MAX_CONFERENCIAS_POR_MIN) return 'excesso';
-  let r: globalThis.Response;
-  try {
-    r = await c.fetch(`${c.conta!.url}/api/v1/profile`, {
-      headers: { 'access-token': s.token, client: s.client, uid: s.uid, 'token-type': 'Bearer', Accept: 'application/json' },
-      signal: AbortSignal.timeout(15_000),
-    });
-  } catch {
-    return 'indisponivel';
-  }
-  // só "o Chatwoot recusou o login" é sessão inválida; queda, timeout e 5xx não são culpa de quem está usando
-  if (r.status === 401 || r.status === 403) return 'invalida';
-  if (!r.ok) return 'indisponivel';
-  const perfil = (await r.json().catch(() => null)) as PerfilDoChatwoot | null;
-  if (!perfil || typeof perfil !== 'object') return 'indisponivel';
-  if (sessoes.size > 500) sessoes.clear();
-  sessoes.set(k, { perfil, ate: Date.now() + SESSAO_VALE_MS });
-  return perfil;
-}
-
-/** O perfil visto desta conta: quem é, o papel DELA nesta conta; 'sem-conta' se a pessoa não é membro dela. */
-function naConta(perfil: PerfilDoChatwoot, conta: number): QuemEsta | 'sem-conta' {
-  const nome = nomeSeTemConta(perfil, conta);
-  // login válido, mas de quem não é desta conta: não é sessão vencida ("entre de novo" nunca resolveria)
-  if (!nome) return 'sem-conta';
-  const id = Number(perfil.id);
-  return { nome, id: Number.isInteger(id) && id > 0 ? id : null, papel: papelNaConta(perfil, conta), email: emailDoPerfil(perfil) };
-}
-
-/**
- * Confere a sessão (login do Chatwoot) E a conta pedida, NESTA ordem: primeiro a credencial, que não depende da conta; só depois a conta.
- * Conta que não existe e conta de que a pessoa não é membro dão a MESMA resposta (e sessão sem credencial válida dá a mesma resposta para
- * qualquer `conta`): ninguém descobre quais contas são clínicas sem uma credencial válida.
- */
-async function conferirSessao(req: Request, res: Response, sessao: SessaoChatwoot, statusInvalida: 401 | 403): Promise<{ ctx: ContextoChatwoot; quem: QuemEsta } | null> {
-  const base = contextoDoAmbiente();
-  const perfil = base ? await perfilDaSessao(base, sessao) : 'indisponivel';
-  if (typeof perfil === 'string') {
-    recusarSessao(res, perfil, statusInvalida);
-    return null;
-  }
-  const alvo = contextoDaRequisicao(req);
-  const quem = 'ctx' in alvo && alvo.ctx.conta ? naConta(perfil, alvo.ctx.conta.conta) : 'sem-conta';
-  if (typeof quem === 'string' || !('ctx' in alvo)) {
-    recusarSessao(res, 'sem-conta', statusInvalida);
-    return null;
-  }
-  return { ctx: alvo.ctx, quem };
 }
 
 /**
@@ -237,14 +162,6 @@ async function autorizado(req: Request, res: Response): Promise<Acesso | null> {
   const r = await conferirSessao(req, res, sessao, 403);
   if (!r) return null;
   return { c: r.ctx, logado: r.quem.nome, logadoId: r.quem.id, sessao, papel: r.quem.papel, email: r.quem.email };
-}
-
-/** A resposta para uma sessão que não passou. O funil recusa login inválido com 403; a assistente, com 401. */
-function recusarSessao(res: Response, r: Exclude<Conferencia, object>, statusInvalida: 401 | 403): void {
-  if (r === 'invalida') res.status(statusInvalida).json({ error: 'entre no CRM de novo (sessão expirada)', sessao: 'invalida' });
-  else if (r === 'sem-conta') res.status(403).json({ error: MENSAGEM_SEM_CONTA, sessao: 'sem-conta' });
-  else if (r === 'excesso') res.status(429).json({ error: 'muitos acessos agora — tente em 1 minuto' });
-  else res.status(502).json({ error: 'não consegui falar com o CRM agora' });
 }
 
 /**
@@ -480,7 +397,7 @@ async function autorizadoGestao(req: Request, res: Response): Promise<Acesso | n
   const a = await autorizadoComLogin(req, res);
   if (!a) return null;
   // a lista de gestores por e-mail é a de Parauapebas: noutra conta só vale o papel de administrador DELA
-  if (!podeVerGestao(a.papel, a.email, ctxEhDoAmbiente(a.c) ? process.env.CHATWOOT_GESTORES : undefined)) {
+  if (!podeVerGestaoNaConta(a.c, a)) {
     res.status(403).json({ error: 'esta tela é só para a gestão. Peça acesso à Suzanne.', semPermissao: true });
     return null;
   }
@@ -832,7 +749,7 @@ export async function funilGestorHandler(req: Request, res: Response): Promise<v
 export async function funilGestaoHandler(req: Request, res: Response): Promise<void> {
   const a = await autorizadoComLogin(req, res);
   if (!a) return;
-  res.set('Cache-Control', 'no-store').json({ gestao: podeVerGestao(a.papel, a.email, ctxEhDoAmbiente(a.c) ? process.env.CHATWOOT_GESTORES : undefined) });
+  res.set('Cache-Control', 'no-store').json({ gestao: podeVerGestaoNaConta(a.c, a) });
 }
 
 export async function funilCaixasHandler(req: Request, res: Response): Promise<void> {

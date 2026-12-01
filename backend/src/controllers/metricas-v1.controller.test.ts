@@ -1,0 +1,274 @@
+/**
+ * `/api/v1` (métricas da Meta, só GET) — a PORTA e `/v1/fontes`, com portas falsas (Chatwoot, banco):
+ *  - quem não pode (sem login, login inválido, link avulso, agente comum, conta alheia) é recusado NO SERVIDOR e não vê nenhum dado;
+ *  - a unidade vem da conta que o servidor derivou, nunca do pedido;
+ *  - nenhum token nem id de WABA sai nas respostas.
+ */
+import { afterEach, beforeEach, mock, test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Request, Response } from 'express';
+
+process.env.CHATWOOT_API_TOKEN = 'token-da-conta';
+process.env.CHATWOOT_CONTA_ID = '1';
+process.env.CHATWOOT_URL = 'https://chatwoot.exemplo.test';
+process.env.CHATWOOT_GESTORES = 'ana@dd.com';
+process.env.DATABASE_URL ??= 'postgresql://x:y@127.0.0.1:1/z';
+process.env.KOMMO_SUBDOMAIN ??= 'teste';
+process.env.KOMMO_ACCESS_TOKEN ??= 'token-de-teste-123';
+process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
+process.env.SESSION_JWT_SECRET ??= 'segredo-de-teste-com-mais-de-32-caracteres-ok';
+
+const PERFIS: Record<string, unknown> = {
+  admin: { id: 1, name: 'Suzanne', email: 's@dd.com', accounts: [{ id: 1, role: 'administrator' }] },
+  agente: { id: 2, name: 'Bia', email: 'bia@dd.com', accounts: [{ id: 1, role: 'agent' }] },
+  ana: { id: 3, name: 'Ana', email: 'ana@dd.com', accounts: [{ id: 1, role: 'agent' }] },
+  admin2: { id: 4, name: 'Dona da conta 2', email: 'd2@dd.com', accounts: [{ id: 2, role: 'administrator' }] },
+};
+globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+  const u = String(url);
+  const headers = (init?.headers ?? {}) as Record<string, string>;
+  if (u.endsWith('/api/v1/profile')) return PERFIS[headers['access-token'] ?? ''] ? new Response(JSON.stringify(PERFIS[headers['access-token']!]), { status: 200 }) : new Response('{}', { status: 401 });
+  return new Response('{"payload":[]}', { status: 200 });
+}) as typeof fetch;
+
+const U = await import('../lib/chatwoot-unidades.js');
+const { prisma } = await import('../lib/prisma.js');
+const { _esquecerSessoesConferidas } = await import('../lib/chatwoot-sessao.js');
+const { fontesV1Handler, rotaV1NaoExiste } = await import('./metricas-v1.controller.js');
+
+const PARAU = 'doutor-hernia-parauapebas';
+const RIO = 'doutor-hernia-rioverde';
+const SEM_WABA = 'doutor-hernia-semwaba';
+const OUTRA = 'doutor-hernia-contadois';
+const INATIVA = 'doutor-hernia-inativa';
+const cfg = (slug: string, contaId: number | null, sufixo: string, caixa: number) => ({
+  ...U.SEMENTE_PARAUAPEBAS, slug, contaId, subdominio: null, prefixoModelos: `${sufixo.toLowerCase()}_`, envSufixo: sufixo, usuarioCelularId: null, gerenteId: null,
+  metaAgendamentosDia: null, kapsoPhoneNumberId: null, wabaId: null, caixas: [{ id: caixa, tipo: 'cloud' as const }],
+});
+const WABA_SECRETA = '999000111222333';
+const TOKEN_SECRETO = 'EAAG-token-secreto-nao-pode-vazar';
+const unidades = [
+  { id: 'u-parau', slug: PARAU, name: 'Parauapebas', metaWabaId: WABA_SECRETA, metaAccessToken: TOKEN_SECRETO, igUserId: null, igAccessToken: null },
+  { id: 'u-rio', slug: RIO, name: 'Rio Verde', metaWabaId: '777', metaAccessToken: TOKEN_SECRETO, igUserId: null, igAccessToken: null },
+  { id: 'u-sem', slug: SEM_WABA, name: 'Sem WABA', metaWabaId: null, metaAccessToken: null, igUserId: null, igAccessToken: null },
+  { id: 'u-dois', slug: OUTRA, name: 'Conta dois', metaWabaId: '888', metaAccessToken: TOKEN_SECRETO, igUserId: null, igAccessToken: null },
+  { id: 'u-inativa', slug: INATIVA, name: 'Inativa', metaWabaId: '555', metaAccessToken: TOKEN_SECRETO, igUserId: null, igAccessToken: null, isActive: false },
+];
+const SYNC = new Date(Date.now() - 3600_000);
+const d = (dia: string) => new Date(`${dia}T00:00:00Z`);
+const custo = (unitId: string, dia: string, categoria: string, volume: number, costUsd: number, currency: string, pricingType = 'REGULAR') => ({ unitId, date: d(dia), pricingCategory: categoria, pricingType, volume, costUsd, currency, syncedAt: SYNC });
+let linhasCusto: ReturnType<typeof custo>[] = [];
+let linhasModelo: Array<Record<string, any>> = [];
+
+function faltaSemear() {
+  const noIntervalo = (dt: Date, w: any) => dt >= w.gte && dt <= w.lte;
+  const falso = {
+    unit: {
+      findMany: async (a: any) => unidades.filter((x) => a.where.slug.in.includes(x.slug) && (!a.where.isActive || x.isActive !== false)).sort((p, q) => p.slug.localeCompare(q.slug)),
+    },
+    whatsappCostDaily: {
+      findMany: async (a: any) => {
+        const dele = linhasCusto.filter((l) => a.where.unitId.in.includes(l.unitId));
+        return dele.filter((l) => noIntervalo(l.date, a.where.date));
+      },
+      // `moedaDaUnidade`: a linha mais recente da unidade
+      findFirst: async (a: any) => {
+        const dele = linhasCusto.filter((l) => l.unitId === a.where.unitId).sort((p, q) => q.date.getTime() - p.date.getTime());
+        return dele[0] ? { currency: dele[0].currency } : null;
+      },
+      groupBy: async (a: any) => [...new Set(linhasCusto.filter((l) => a.where.unitId.in.includes(l.unitId)).map((l) => l.unitId))].map((unitId) => ({ unitId, _max: { syncedAt: SYNC } })),
+    },
+    whatsappTemplateDaily: {
+      findMany: async (a: any) => linhasModelo.filter((l) => a.where.unitId.in.includes(l.unitId) && noIntervalo(l.date, a.where.date)),
+      groupBy: async (a: any) => [...new Set(linhasModelo.filter((l) => a.where.unitId.in.includes(l.unitId)).map((l) => l.unitId))].map((unitId) => ({ unitId, _max: { syncedAt: SYNC } })),
+    },
+  };
+  for (const [k, v] of Object.entries(falso)) Object.defineProperty(prisma, k, { value: v, configurable: true });
+}
+
+beforeEach(() => {
+  U.aplicarConfigs([
+    U.SEMENTE_PARAUAPEBAS,
+    cfg(RIO, null, 'RIOVERDE', 21),
+    cfg(SEM_WABA, null, 'SEMWABA', 22),
+    cfg(OUTRA, 2, 'CONTADOIS', 31),
+    cfg(INATIVA, null, 'INATIVA', 23),
+  ]);
+  _esquecerSessoesConferidas();
+  linhasCusto = [];
+  linhasModelo = [];
+  faltaSemear();
+});
+afterEach(() => {
+  mock.restoreAll();
+  U.aplicarConfigs([U.SEMENTE_PARAUAPEBAS]);
+});
+
+function resp() {
+  const r = { codigo: 200, corpo: undefined as any, cab: {} as Record<string, string>, status(n: number) { r.codigo = n; return r; }, json(c: unknown) { r.corpo = c; return r; }, set(k: string, v: string) { r.cab[k] = v; return r; } };
+  return r;
+}
+const pedido = (login: string | null, query: Record<string, string> = {}, extra: Record<string, string> = {}, method = 'GET') => {
+  const h: Record<string, string> = { ...extra };
+  if (login) Object.assign(h, { 'x-cw-token': login, 'x-cw-client': 'c', 'x-cw-uid': 'u@dd.com' });
+  return { query, method, ip: '1.1.1.1', get: (n: string) => h[n.toLowerCase()] } as unknown as Request;
+};
+const asRes = (r: ReturnType<typeof resp>) => r as unknown as Response;
+const TODOS = [fontesV1Handler];
+
+// ── a porta: 403 ─────────────────────────────────────────────────────────────────────────────────
+
+test('sem sessão, com login inválido ou só com a chave avulsa do funil: 403 e nenhum dado, nos três endpoints', async () => {
+  for (const h of TODOS) {
+    const sem = resp();
+    await h(pedido(null), asRes(sem));
+    assert.equal(sem.codigo, 403);
+    assert.equal(sem.corpo.dados, undefined);
+    const chave = resp();
+    await h(pedido(null, {}, { 'x-funil-chave': 'x'.repeat(32) }), asRes(chave));
+    assert.equal(chave.codigo, 403);
+    assert.equal(chave.corpo.dados, undefined);
+    const inv = resp();
+    await h(pedido('qualquer-coisa'), asRes(inv));
+    assert.equal(inv.codigo, 403);
+    assert.equal(inv.corpo.sessao, 'invalida');
+    assert.equal(inv.corpo.dados, undefined);
+  }
+});
+
+test('agente comum (não é administrador nem gestor): 403 «só para a gestão», mesmo chamando a URL direto', async () => {
+  linhasCusto = [custo('u-parau', '2026-11-03', 'MARKETING', 10, 5, 'USD')];
+  for (const h of TODOS) {
+    const r = resp();
+    await h(pedido('agente'), asRes(r));
+    assert.equal(r.codigo, 403);
+    assert.equal(r.corpo.semPermissao, true);
+    assert.equal(r.corpo.dados, undefined);
+    assert.equal(JSON.stringify(r.corpo).includes('Parauapebas'), false);
+  }
+});
+
+test('outra conta: quem é da conta 2 pedindo a conta 1 (e conta que não existe) recebe a MESMA recusa, sem dado', async () => {
+  for (const h of TODOS) {
+    const alheia = resp();
+    await h(pedido('admin2', { conta: '1' }), asRes(alheia));
+    const inexistente = resp();
+    await h(pedido('admin2', { conta: '99' }), asRes(inexistente));
+    assert.equal(alheia.codigo, 403);
+    assert.equal(alheia.corpo.sessao, 'sem-conta');
+    assert.deepEqual(alheia.corpo, inexistente.corpo);
+    assert.equal(alheia.corpo.dados, undefined);
+  }
+  // e o contrário: a administradora da conta 1 não abre a conta 2
+  const r = resp();
+  await fontesV1Handler(pedido('admin', { conta: '2' }), asRes(r));
+  assert.equal(r.codigo, 403);
+  assert.equal(r.corpo.dados, undefined);
+  // conta que não é número: 400, não consulta nada
+  const lixo = resp();
+  await fontesV1Handler(pedido('admin', { conta: '1e3' }), asRes(lixo));
+  assert.equal(lixo.codigo, 400);
+});
+
+test('unidade de OUTRA conta no pedido: 404 (a mesma resposta de «não existe»); a conta 2 só enxerga a unidade dela', async () => {
+  const alheia = resp();
+  await fontesV1Handler(pedido('admin', { unidade: OUTRA }), asRes(alheia));
+  assert.equal(alheia.codigo, 404);
+  const naoExiste = resp();
+  await fontesV1Handler(pedido('admin', { unidade: 'doutor-hernia-fantasma' }), asRes(naoExiste));
+  assert.deepEqual(naoExiste.corpo, alheia.corpo);
+  const dois = resp();
+  await fontesV1Handler(pedido('admin2', { conta: '2' }), asRes(dois));
+  assert.equal(dois.codigo, 200);
+  assert.deepEqual(dois.corpo.unidades, [OUTRA]);
+  assert.equal(dois.corpo.conta, 2);
+});
+
+test('unidade INATIVA no pedido: 404 (a mesma resposta de «não existe»), e ela não entra na lista da conta', async () => {
+  const inativa = resp();
+  await fontesV1Handler(pedido('admin', { unidade: INATIVA }), asRes(inativa));
+  assert.equal(inativa.codigo, 404);
+  const naoExiste = resp();
+  await fontesV1Handler(pedido('admin', { unidade: 'doutor-hernia-fantasma' }), asRes(naoExiste));
+  assert.deepEqual(inativa.corpo, naoExiste.corpo);
+  const todas = resp();
+  await fontesV1Handler(pedido('admin'), asRes(todas));
+  assert.equal(todas.corpo.unidades.includes(INATIVA), false);
+});
+
+test('a gestão passa: administrador da conta e e-mail na lista de gestores; resposta nunca fica em cache', async () => {
+  for (const quem of ['admin', 'ana']) {
+    const r = resp();
+    await fontesV1Handler(pedido(quem), asRes(r));
+    assert.equal(r.codigo, 200);
+    assert.equal(r.corpo.conta, 1);
+    assert.equal(r.cab['Cache-Control'], 'no-store');
+  }
+});
+
+test('o gestor da lista de e-mails de Parauapebas NÃO vale numa conta de clínica (só o administrador dela)', async () => {
+  PERFIS.anaNaDois = { id: 5, name: 'Ana 2', email: 'ana@dd.com', accounts: [{ id: 2, role: 'agent' }] };
+  const r = resp();
+  await fontesV1Handler(pedido('anaNaDois', { conta: '2' }), asRes(r));
+  assert.equal(r.codigo, 403);
+  assert.equal(r.corpo.semPermissao, true);
+});
+
+test('a API é só leitura: POST/PUT/DELETE = 405 com Allow, caminho que não existe = 404 (nunca cai no login do console)', () => {
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+    const r = resp();
+    rotaV1NaoExiste(pedido('admin', {}, {}, method), asRes(r));
+    assert.equal(r.codigo, 405);
+    assert.equal(r.cab.Allow, 'GET, HEAD');
+  }
+  const nao = resp();
+  rotaV1NaoExiste(pedido('admin'), asRes(nao));
+  assert.equal(nao.codigo, 404);
+});
+
+// ── /v1/fontes ───────────────────────────────────────────────────────────────────────────────────
+
+test('fontes: por unidade ok / conectar, a moeda da WABA, e NENHUM token ou id sai na resposta', async () => {
+  linhasCusto = [custo('u-parau', '2026-11-03', 'MARKETING', 10, 5, 'USD'), custo('u-rio', '2026-11-03', 'UTILITY', 4, 2, 'BRL')];
+  const r = resp();
+  await fontesV1Handler(pedido('admin'), asRes(r));
+  assert.equal(r.codigo, 200);
+  const por = Object.fromEntries(r.corpo.dados.unidades.map((u: any) => [u.unidade, Object.fromEntries(u.fontes.map((f: any) => [f.fonte, f]))]));
+  assert.equal(por[PARAU].whatsapp_custo.estado, 'ok');
+  assert.equal(por[PARAU].whatsapp_custo.moeda, 'USD');
+  assert.equal(por[RIO].whatsapp_custo.moeda, 'BRL');
+  assert.equal(por[SEM_WABA].whatsapp_custo.estado, 'conectar');
+  assert.equal(por[SEM_WABA].whatsapp_custo.moeda, null);
+  // modelos nunca sincronizaram: parcial, com o porquê (não finge que está ok)
+  assert.equal(por[PARAU].whatsapp_modelos.estado, 'parcial');
+  assert.equal(por[PARAU].meta_ads.naApi, false);
+  assert.equal(por[PARAU].instagram.estado, 'conectar');
+  const texto = JSON.stringify(r.corpo);
+  for (const segredo of [TOKEN_SECRETO, WABA_SECRETA, 'token-da-conta']) assert.equal(texto.includes(segredo), false, segredo);
+  assert.deepEqual(r.corpo.fontes.map((f: any) => f.fonte), ['whatsapp_custo', 'whatsapp_modelos', 'meta_ads', 'instagram']);
+  assert.equal(r.corpo.fontes[0].estado, 'parcial'); // 2 de 3 unidades prontas
+});
+
+test('fontes: modelo sincronizado há 90 dias NÃO é ok (a regra de 48 h vale para os modelos também)', async () => {
+  linhasCusto = [custo('u-parau', '2026-11-03', 'MARKETING', 10, 5, 'USD')];
+  linhasModelo = [{ unitId: 'u-parau', date: d('2026-09-01'), templateName: 'x', language: 'pt_BR', sent: 1, delivered: 1, read: 1, clicked: 0 }];
+  const velho = new Date(Date.now() - 90 * 86_400_000);
+  (prisma.whatsappTemplateDaily as any).groupBy = async () => [{ unitId: 'u-parau', _max: { syncedAt: velho } }];
+  const r = resp();
+  await fontesV1Handler(pedido('admin', { unidade: PARAU }), asRes(r));
+  const f = r.corpo.dados.unidades[0].fontes.find((x: any) => x.fonte === 'whatsapp_modelos');
+  assert.equal(f.estado, 'parcial');
+  assert.match(f.motivo, /48 h/);
+  assert.equal(r.corpo.fontes.find((x: any) => x.fonte === 'whatsapp_modelos').estado, 'parcial');
+});
+
+test('fontes: custo sincronizado há mais de 48 h = parcial (a fonte parou), não ok', async () => {
+  const velho = { ...custo('u-parau', '2026-11-03', 'MARKETING', 10, 5, 'USD'), syncedAt: new Date(Date.now() - 72 * 3600_000) };
+  linhasCusto = [velho];
+  (prisma.whatsappCostDaily as any).groupBy = async () => [{ unitId: 'u-parau', _max: { syncedAt: velho.syncedAt } }];
+  const r = resp();
+  await fontesV1Handler(pedido('admin', { unidade: PARAU }), asRes(r));
+  const f = r.corpo.dados.unidades[0].fontes.find((x: any) => x.fonte === 'whatsapp_custo');
+  assert.equal(f.estado, 'parcial');
+  assert.match(f.motivo, /48 h/);
+});
