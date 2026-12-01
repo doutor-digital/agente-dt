@@ -73,6 +73,8 @@ export interface TemplateAnalyticsRow {
 
 export interface TemplateAnalyticsResult {
   rows: TemplateAnalyticsRow[];
+  /** `true` = a Meta recusou porque os insights de modelo estão desligados na WABA (código 1/4182004): `rows` vazio NÃO quer dizer «ninguém enviou» */
+  insightsDesligados?: boolean;
 }
 
 export interface MessageTemplate {
@@ -384,7 +386,7 @@ export async function fetchTemplateAnalytics(
       const subcode = body?.error?.error_subcode;
 
       if (code === 1 && subcode === 4182004) {
-        return { ok: true, status: res.status, data: { rows: [] } };
+        return { ok: true, status: res.status, data: { rows: [], insightsDesligados: true } };
       }
 
       const errMsg = body?.error?.message ?? `HTTP ${res.status}`;

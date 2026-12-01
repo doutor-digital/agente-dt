@@ -1,5 +1,5 @@
 /**
- * API de métricas da Meta (`/api/v1`, só GET) — o que é PURO: envelope da resposta e o estado de cada fonte.
+ * API de métricas da Meta (`/api/v1`, só GET) — o que é PURO: período, dinheiro, envelope da resposta e o estado de cada fonte.
  * Desenho: «API Doutor Digital de Métricas da Meta» (contrato §2). Sem rede e sem banco aqui.
  *
  * Regras que valem para toda resposta:
@@ -8,20 +8,134 @@
  *  - Fonte que falta: o campo vai `null` e o motivo aparece em `fontes`. Nada é inventado.
  *  - Só números agregados (LGPD): nenhum telefone, nome ou texto de paciente sai daqui.
  */
+import { diaEmBelem, somar } from './chatwoot-hoje.js';
+
 /** O fuso dos DIAS que a API devolve: os baldes diários da Meta (custo, modelos) são em UTC, não em Belém. Períodos nomeados (`hoje`, `7d`…) contam o dia de Belém. */
 export const FUSO = 'UTC';
+export const PERIODOS = ['hoje', '7d', '15d', 'mes', 'mes_anterior'] as const;
 export const GRANULARIDADES = ['total', 'dia', 'semana', 'mes'] as const;
 export type Granularidade = (typeof GRANULARIDADES)[number];
+/** O teto de dias das consultas (as fontes ao vivo da Meta não aguentam mais que isso por pedido). */
+export const MAX_DIAS = 93;
 
 export interface Janela {
   de: string;
   ate: string;
 }
+export interface PeriodoV1 extends Janela {
+  /** a janela de comparação (`comparar=anterior`): o mês anterior (inteiro para `mes_anterior`) para `mes`/`mes_anterior`, senão a de mesmo tamanho logo antes */
+  anterior: Janela;
+  dias: number;
+  chave: (typeof PERIODOS)[number] | 'personalizado';
+}
+
+const DIA_RE = /^\d{4}-\d{2}-\d{2}$/;
+const diaValido = (s: string): boolean => {
+  if (!DIA_RE.test(s)) return false;
+  const [a, m, d] = s.split('-').map(Number) as [number, number, number];
+  const t = new Date(Date.UTC(a, m - 1, d));
+  return t.getUTCFullYear() === a && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+};
+const diasEntre = (de: string, ate: string): number => Math.round((Date.parse(`${ate}T00:00:00Z`) - Date.parse(`${de}T00:00:00Z`)) / 86_400_000) + 1;
+
 /** Um parâmetro de query: só texto simples (repetido, objeto e vazio são recusados). */
 export function paramTexto(v: unknown): string | undefined | null {
   if (v === undefined) return undefined;
   return typeof v === 'string' && v.trim() ? v.trim() : null;
 }
+
+export type ErroDeParametro = { erro: { campo: string; motivo: string } };
+
+/**
+ * A janela de comparação (`comparar=anterior`). `mes_anterior` compara com o mês de calendário anterior a ele, INTEIRO (nov×out inteiro, mar: fev×jan inteiro);
+ * `mes` (do dia 1 até hoje) compara com o mesmo trecho do mês passado, sem passar do fim dele; os demais, a janela de mesmo tamanho logo antes.
+ */
+function janelaAnterior(j: Janela, dias: number, chave: PeriodoV1['chave']): Janela {
+  if (chave !== 'mes' && chave !== 'mes_anterior') return { de: somar(j.de, -dias), ate: somar(j.de, -1) };
+  const fimDoMesAnterior = somar(j.de, -1);
+  const de = `${fimDoMesAnterior.slice(0, 8)}01`;
+  if (chave === 'mes_anterior') return { de, ate: fimDoMesAnterior };
+  const ate = somar(de, dias - 1);
+  return { de, ate: ate < fimDoMesAnterior ? ate : fimDoMesAnterior };
+}
+
+/** `periodo` (nome: hoje, 7d… contam o dia de Belém) ou `de`/`ate` (AAAA-MM-DD, os dias da Meta, UTC). Padrão: `7d`. */
+export function resolverPeriodoV1(q: { periodo?: unknown; de?: unknown; ate?: unknown }, agora: number): PeriodoV1 | ErroDeParametro {
+  const periodo = paramTexto(q.periodo);
+  const de = paramTexto(q.de);
+  const ate = paramTexto(q.ate);
+  if (periodo === null) return { erro: { campo: 'periodo', motivo: `use ${PERIODOS.join(', ')}` } };
+  if (de === null || ate === null) return { erro: { campo: de === null ? 'de' : 'ate', motivo: 'use AAAA-MM-DD' } };
+  const hoje = diaEmBelem(agora);
+  let janela: Janela;
+  let chave: PeriodoV1['chave'];
+  if (de !== undefined || ate !== undefined) {
+    if (periodo !== undefined) return { erro: { campo: 'periodo', motivo: 'use periodo OU de/ate, não os dois' } };
+    if (de === undefined || ate === undefined) return { erro: { campo: de === undefined ? 'de' : 'ate', motivo: 'informe de e ate juntos' } };
+    if (!diaValido(de) || !diaValido(ate)) return { erro: { campo: diaValido(de) ? 'ate' : 'de', motivo: 'use AAAA-MM-DD' } };
+    if (de > ate) return { erro: { campo: 'de', motivo: 'de é depois de ate' } };
+    janela = { de, ate };
+    chave = 'personalizado';
+  } else {
+    chave = ((PERIODOS as readonly string[]).includes(periodo ?? '7d') ? (periodo ?? '7d') : null) as PeriodoV1['chave'];
+    if (!chave) return { erro: { campo: 'periodo', motivo: `use ${PERIODOS.join(', ')}` } };
+    const primeiroDoMes = `${hoje.slice(0, 8)}01`;
+    if (chave === 'hoje') janela = { de: hoje, ate: hoje };
+    else if (chave === '15d') janela = { de: somar(hoje, -14), ate: hoje };
+    else if (chave === 'mes') janela = { de: primeiroDoMes, ate: hoje };
+    else if (chave === 'mes_anterior') {
+      const fim = somar(primeiroDoMes, -1);
+      janela = { de: `${fim.slice(0, 8)}01`, ate: fim };
+    } else janela = { de: somar(hoje, -6), ate: hoje };
+  }
+  const dias = diasEntre(janela.de, janela.ate);
+  if (dias > MAX_DIAS) return { erro: { campo: chave === 'personalizado' ? 'de' : 'periodo', motivo: `de/ate no máximo ${MAX_DIAS} dias por pedido` } };
+  return { ...janela, dias, chave, anterior: janelaAnterior(janela, dias, chave) };
+}
+
+/** Todos os dias (AAAA-MM-DD) da janela, em ordem. */
+export function diasDaJanela(j: Janela): string[] {
+  const l: string[] = [];
+  for (let d = j.de; d <= j.ate; d = somar(d, 1)) l.push(d);
+  return l;
+}
+
+export function resolverGranularidade(v: unknown): Granularidade | ErroDeParametro {
+  const g = paramTexto(v);
+  if (g === undefined) return 'total';
+  if (g === null || !(GRANULARIDADES as readonly string[]).includes(g)) return { erro: { campo: 'granularidade', motivo: `use ${GRANULARIDADES.join(', ')}` } };
+  return g as Granularidade;
+}
+
+export function resolverComparar(v: unknown): boolean | ErroDeParametro {
+  const c = paramTexto(v);
+  if (c === undefined) return false;
+  if (c !== 'anterior') return { erro: { campo: 'comparar', motivo: 'use anterior' } };
+  return true;
+}
+
+export const ehErro = (x: unknown): x is ErroDeParametro => typeof x === 'object' && x !== null && 'erro' in x;
+
+/** O dia (AAAA-MM-DD) → o balde da série: o próprio dia, a segunda-feira da semana, ou AAAA-MM. */
+export function baldeDoDia(dia: string, g: Exclude<Granularidade, 'total'>): string {
+  if (g === 'dia') return dia;
+  if (g === 'mes') return dia.slice(0, 7);
+  const dow = new Date(`${dia}T00:00:00Z`).getUTCDay(); // 0 = domingo
+  return somar(dia, -((dow + 6) % 7));
+}
+
+// ── dinheiro e taxa ──────────────────────────────────────────────────────────────────────────────
+
+export interface Dinheiro {
+  valor: number;
+  moeda: string;
+}
+const arred4 = (n: number): number => Math.round(n * 10_000) / 10_000;
+export const dinheiro = (valor: number, moeda: string): Dinheiro => ({ valor: arred4(valor), moeda });
+/** `a / b` em porcentagem (2 casas), ou `null` se o divisor é zero. */
+export const taxa = (a: number, b: number): number | null => (b > 0 ? Math.round((a / b) * 10_000) / 100 : null);
+/** Variação percentual de `agora` sobre `antes`; `null` se não há base. */
+export const variacaoPct = (agora: number, antes: number): number | null => (antes > 0 ? Math.round(((agora - antes) / antes) * 10_000) / 100 : null);
 
 // ── fontes ───────────────────────────────────────────────────────────────────────────────────────
 
@@ -109,17 +223,20 @@ export interface Envelope<D> {
   conta: number;
   unidades: string[];
   periodo: (Janela & { fuso: string; granularidade: Granularidade }) | null;
+  /** só nas respostas sincronizadas: o último dia COMPLETO que a Meta já entregou (o mais antigo entre as unidades); dias fora de `completoDesde`..`completoAte` de cada unidade vão `null`, nunca zero */
+  completoAte?: string | null;
   dados: D;
   fontes: Fonte[];
   avisos: string[];
   pagina: { proximo: null; limite: number };
 }
 
-export function envelope<D>(o: { conta: number; unidades: string[]; periodo?: Janela; granularidade?: Granularidade; dados: D; fontes: Fonte[]; avisos?: string[] }): Envelope<D> {
+export function envelope<D>(o: { conta: number; unidades: string[]; periodo?: Janela; granularidade?: Granularidade; completoAte?: string | null; dados: D; fontes: Fonte[]; avisos?: string[] }): Envelope<D> {
   return {
     conta: o.conta,
     unidades: o.unidades,
     periodo: o.periodo ? { de: o.periodo.de, ate: o.periodo.ate, fuso: FUSO, granularidade: o.granularidade ?? 'total' } : null,
+    ...(o.completoAte !== undefined ? { completoAte: o.completoAte } : {}),
     dados: o.dados,
     fontes: o.fontes,
     avisos: o.avisos ?? [],

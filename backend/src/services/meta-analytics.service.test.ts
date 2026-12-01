@@ -11,6 +11,7 @@ import {
   _limparCacheMoedaWaba,
   extractCost,
   fetchPricingAnalytics,
+  fetchTemplateAnalytics,
   fetchWabaCurrency,
   normalizarMoeda,
 } from './meta-analytics.service.js';
@@ -97,4 +98,15 @@ test('moeda inválida da Meta vira erro, não USD', async () => {
   falarComAMeta({ currency: 'dólar' });
   const r = await fetchWabaCurrency(unit('waba-estranha'));
   assert.equal(r.ok, false);
+});
+
+test('template_analytics com os insights de modelo desligados (1/4182004): sem erro, e AVISA que desligou (rows vazio não é «ninguém enviou»)', async () => {
+  mock.method(axios, 'get', async () => ({ status: 400, data: { error: { message: 'x', code: 1, error_subcode: 4182004 } } }));
+  const r = await fetchTemplateAnalytics(unit('waba-sem-insights'), { start: 1, end: 2, templateIds: ['1'] });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.data, { rows: [], insightsDesligados: true });
+  // outro erro da Meta segue sendo erro
+  mock.method(axios, 'get', async () => ({ status: 400, data: { error: { message: 'y', code: 100 } } }));
+  const e = await fetchTemplateAnalytics(unit('waba-sem-insights'), { start: 1, end: 2, templateIds: ['1'] });
+  assert.equal(e.ok, false);
 });
