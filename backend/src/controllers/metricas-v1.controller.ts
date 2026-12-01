@@ -17,7 +17,7 @@ import { sessaoDosCabecalhos } from '../lib/funil-chatwoot.js';
 import { unidadesConfiguradas } from '../lib/chatwoot-unidades.js';
 import { credenciaisDeAnuncio } from '../lib/chatwoot-gestor.js';
 import type { ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
-import { moedaDe } from '../lib/whatsapp-moeda.js';
+import { moedaDaUnidade } from '../lib/whatsapp-moeda-db.js';
 import { envelope, fontesDaUnidade, paramTexto, resumirFonte, type Fonte, type FonteDeUnidade } from '../lib/metricas-v1.js';
 
 interface Aberto {
@@ -63,7 +63,7 @@ type UnidadeCarregada = {
 
 /**
  * As unidades ATIVAS da conta (derivadas da configuração do servidor, nunca do que a página mandou), ou só a pedida em `?unidade=`.
- * Unidade que não é desta conta = 404 (a mesma resposta de «não existe»).
+ * Unidade que não é desta conta, ou que está inativa = 404 (a mesma resposta de «não existe»).
  */
 async function unidadesDaConta(req: Request, res: Response, a: Aberto): Promise<UnidadeCarregada[] | null> {
   const doSlug = paramTexto(req.query.unidade);
@@ -81,6 +81,11 @@ async function unidadesDaConta(req: Request, res: Response, a: Aberto): Promise<
     select: { id: true, slug: true, name: true, metaWabaId: true, metaAccessToken: true, igUserId: true, igAccessToken: true },
     orderBy: { slug: 'asc' },
   });
+  // unidade da conta, mas inativa (ou ausente no banco): para quem pede é «não existe», a mesma resposta
+  if (doSlug !== undefined && lista.length === 0) {
+    res.status(404).json({ error: 'unidade não encontrada nesta conta' });
+    return null;
+  }
   return lista;
 }
 
@@ -91,25 +96,22 @@ const falhou = (res: Response, e: unknown, oQue: string): void => {
 
 const temWaba = (u: UnidadeCarregada): boolean => !!u.metaWabaId && !!u.metaAccessToken;
 
-/** A moeda da WABA por unidade = a da linha MAIS RECENTE do custo; sem nenhuma linha = `null` (nunca «USD» por palpite). */
-async function moedasDas(ids: string[]): Promise<Map<string, string>> {
-  const linhas = await prisma.whatsappCostDaily.findMany({
-    where: { unitId: { in: ids } },
-    distinct: ['unitId'],
-    orderBy: [{ unitId: 'asc' }, { date: 'desc' }, { syncedAt: 'desc' }],
-    select: { unitId: true, currency: true },
-  });
-  return new Map(linhas.map((l) => [l.unitId, moedaDe(l.currency)]));
+/**
+ * A moeda da WABA de quem TEM custo sincronizado, pela MESMA função das outras telas (`moedaDaUnidade`: a da linha mais recente). Quem nunca teve
+ * custo fica de fora do mapa (= `null` na resposta): `moedaDaUnidade` devolve «USD» sem linha nenhuma, e isso aqui seria palpite.
+ */
+async function moedasDeQuemTemCusto(idsComCusto: string[]): Promise<Map<string, string>> {
+  return new Map(await Promise.all(idsComCusto.map(async (id): Promise<[string, string]> => [id, await moedaDaUnidade(id)])));
 }
 
 /** O estado de cada fonte por unidade, só pela configuração e pelo que já foi sincronizado (sem falar com a Meta). */
 async function fontesPorUnidade(unidades: UnidadeCarregada[], agora: number): Promise<Map<string, FonteDeUnidade[]>> {
   const ids = unidades.map((u) => u.id);
-  const [custo, modelos, moedas] = await Promise.all([
+  const [custo, modelos] = await Promise.all([
     prisma.whatsappCostDaily.groupBy({ by: ['unitId'], where: { unitId: { in: ids } }, _max: { syncedAt: true } }),
     prisma.whatsappTemplateDaily.groupBy({ by: ['unitId'], where: { unitId: { in: ids } }, _max: { syncedAt: true } }),
-    moedasDas(ids),
   ]);
+  const moedas = await moedasDeQuemTemCusto(custo.map((c) => c.unitId));
   const ultimoCusto = new Map(custo.map((c) => [c.unitId, c._max.syncedAt]));
   const ultimoModelo = new Map(modelos.map((c) => [c.unitId, c._max.syncedAt]));
   return new Map(

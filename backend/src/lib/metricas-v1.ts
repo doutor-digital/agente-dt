@@ -8,7 +8,8 @@
  *  - Fonte que falta: o campo vai `null` e o motivo aparece em `fontes`. Nada é inventado.
  *  - Só números agregados (LGPD): nenhum telefone, nome ou texto de paciente sai daqui.
  */
-export const FUSO = 'America/Belem';
+/** O fuso dos DIAS que a API devolve: os baldes diários da Meta (custo, modelos) são em UTC, não em Belém. Períodos nomeados (`hoje`, `7d`…) contam o dia de Belém. */
+export const FUSO = 'UTC';
 export const GRANULARIDADES = ['total', 'dia', 'semana', 'mes'] as const;
 export type Granularidade = (typeof GRANULARIDADES)[number];
 
@@ -71,9 +72,12 @@ export function fontesDaUnidade(e: EntradaDeFontes): FonteDeUnidade[] {
   const modelos: FonteDeUnidade = e.modelos.credencial
     ? {
         fonte: 'whatsapp_modelos', modo: 'sincronizado', naApi: true, atualizadoEm: iso(e.modelos.ultimaSync),
-        ...(e.modelos.ultimaSync
-          ? { estado: 'ok' as const, motivo: null }
-          : { estado: 'parcial' as const, motivo: 'nenhum dado de modelo sincronizado (insights de modelo desligados na Meta, ou nenhum envio)' }),
+        ...(parada(e.modelos.ultimaSync)
+          ? {
+              estado: 'parcial' as const,
+              motivo: e.modelos.ultimaSync ? 'sem dado novo de modelo há mais de 48 h' : 'nenhum dado de modelo sincronizado (insights de modelo desligados na Meta, ou nenhum envio)',
+            }
+          : { estado: 'ok' as const, motivo: null }),
       }
     : { fonte: 'whatsapp_modelos', modo: 'sincronizado', naApi: true, atualizadoEm: null, estado: 'conectar', motivo: 'falta a WABA ou o token do WhatsApp' };
   const anuncios: FonteDeUnidade = e.anuncios.falta.length
@@ -85,7 +89,7 @@ export function fontesDaUnidade(e: EntradaDeFontes): FonteDeUnidade[] {
   return [custo, modelos, anuncios, instagram];
 }
 
-/** O resumo da fonte entre várias unidades: tudo ok = ok; nenhuma ok = o pior estado; o resto = parcial. */
+/** O resumo da fonte entre várias unidades: todas ok = ok; todas conectar = conectar; todas erro = erro; qualquer outra mistura = parcial. */
 export function resumirFonte(nome: string, fontes: readonly Fonte[]): Fonte {
   const dela = fontes.filter((f) => f.fonte === nome);
   const modo = dela[0]?.modo ?? 'sincronizado';

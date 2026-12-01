@@ -40,6 +40,7 @@ const PARAU = 'doutor-hernia-parauapebas';
 const RIO = 'doutor-hernia-rioverde';
 const SEM_WABA = 'doutor-hernia-semwaba';
 const OUTRA = 'doutor-hernia-contadois';
+const INATIVA = 'doutor-hernia-inativa';
 const cfg = (slug: string, contaId: number | null, sufixo: string, caixa: number) => ({
   ...U.SEMENTE_PARAUAPEBAS, slug, contaId, subdominio: null, prefixoModelos: `${sufixo.toLowerCase()}_`, envSufixo: sufixo, usuarioCelularId: null, gerenteId: null,
   metaAgendamentosDia: null, kapsoPhoneNumberId: null, wabaId: null, caixas: [{ id: caixa, tipo: 'cloud' as const }],
@@ -51,6 +52,7 @@ const unidades = [
   { id: 'u-rio', slug: RIO, name: 'Rio Verde', metaWabaId: '777', metaAccessToken: TOKEN_SECRETO, igUserId: null, igAccessToken: null },
   { id: 'u-sem', slug: SEM_WABA, name: 'Sem WABA', metaWabaId: null, metaAccessToken: null, igUserId: null, igAccessToken: null },
   { id: 'u-dois', slug: OUTRA, name: 'Conta dois', metaWabaId: '888', metaAccessToken: TOKEN_SECRETO, igUserId: null, igAccessToken: null },
+  { id: 'u-inativa', slug: INATIVA, name: 'Inativa', metaWabaId: '555', metaAccessToken: TOKEN_SECRETO, igUserId: null, igAccessToken: null, isActive: false },
 ];
 const SYNC = new Date(Date.now() - 3600_000);
 const d = (dia: string) => new Date(`${dia}T00:00:00Z`);
@@ -62,17 +64,17 @@ function faltaSemear() {
   const noIntervalo = (dt: Date, w: any) => dt >= w.gte && dt <= w.lte;
   const falso = {
     unit: {
-      findMany: async (a: any) => unidades.filter((x) => a.where.slug.in.includes(x.slug)).sort((p, q) => p.slug.localeCompare(q.slug)),
+      findMany: async (a: any) => unidades.filter((x) => a.where.slug.in.includes(x.slug) && (!a.where.isActive || x.isActive !== false)).sort((p, q) => p.slug.localeCompare(q.slug)),
     },
     whatsappCostDaily: {
       findMany: async (a: any) => {
         const dele = linhasCusto.filter((l) => a.where.unitId.in.includes(l.unitId));
-        if (a.distinct) {
-          const ultimo = new Map<string, any>();
-          for (const l of dele) if (!ultimo.has(l.unitId) || l.date > ultimo.get(l.unitId).date) ultimo.set(l.unitId, l);
-          return [...ultimo.values()].map((l) => ({ unitId: l.unitId, currency: l.currency }));
-        }
         return dele.filter((l) => noIntervalo(l.date, a.where.date));
+      },
+      // `moedaDaUnidade`: a linha mais recente da unidade
+      findFirst: async (a: any) => {
+        const dele = linhasCusto.filter((l) => l.unitId === a.where.unitId).sort((p, q) => q.date.getTime() - p.date.getTime());
+        return dele[0] ? { currency: dele[0].currency } : null;
       },
       groupBy: async (a: any) => [...new Set(linhasCusto.filter((l) => a.where.unitId.in.includes(l.unitId)).map((l) => l.unitId))].map((unitId) => ({ unitId, _max: { syncedAt: SYNC } })),
     },
@@ -90,6 +92,7 @@ beforeEach(() => {
     cfg(RIO, null, 'RIOVERDE', 21),
     cfg(SEM_WABA, null, 'SEMWABA', 22),
     cfg(OUTRA, 2, 'CONTADOIS', 31),
+    cfg(INATIVA, null, 'INATIVA', 23),
   ]);
   _esquecerSessoesConferidas();
   linhasCusto = [];
@@ -181,6 +184,18 @@ test('unidade de OUTRA conta no pedido: 404 (a mesma resposta de «não existe»
   assert.equal(dois.corpo.conta, 2);
 });
 
+test('unidade INATIVA no pedido: 404 (a mesma resposta de «não existe»), e ela não entra na lista da conta', async () => {
+  const inativa = resp();
+  await fontesV1Handler(pedido('admin', { unidade: INATIVA }), asRes(inativa));
+  assert.equal(inativa.codigo, 404);
+  const naoExiste = resp();
+  await fontesV1Handler(pedido('admin', { unidade: 'doutor-hernia-fantasma' }), asRes(naoExiste));
+  assert.deepEqual(inativa.corpo, naoExiste.corpo);
+  const todas = resp();
+  await fontesV1Handler(pedido('admin'), asRes(todas));
+  assert.equal(todas.corpo.unidades.includes(INATIVA), false);
+});
+
 test('a gestão passa: administrador da conta e e-mail na lista de gestores; resposta nunca fica em cache', async () => {
   for (const quem of ['admin', 'ana']) {
     const r = resp();
@@ -232,6 +247,19 @@ test('fontes: por unidade ok / conectar, a moeda da WABA, e NENHUM token ou id s
   for (const segredo of [TOKEN_SECRETO, WABA_SECRETA, 'token-da-conta']) assert.equal(texto.includes(segredo), false, segredo);
   assert.deepEqual(r.corpo.fontes.map((f: any) => f.fonte), ['whatsapp_custo', 'whatsapp_modelos', 'meta_ads', 'instagram']);
   assert.equal(r.corpo.fontes[0].estado, 'parcial'); // 2 de 3 unidades prontas
+});
+
+test('fontes: modelo sincronizado há 90 dias NÃO é ok (a regra de 48 h vale para os modelos também)', async () => {
+  linhasCusto = [custo('u-parau', '2026-11-03', 'MARKETING', 10, 5, 'USD')];
+  linhasModelo = [{ unitId: 'u-parau', date: d('2026-09-01'), templateName: 'x', language: 'pt_BR', sent: 1, delivered: 1, read: 1, clicked: 0 }];
+  const velho = new Date(Date.now() - 90 * 86_400_000);
+  (prisma.whatsappTemplateDaily as any).groupBy = async () => [{ unitId: 'u-parau', _max: { syncedAt: velho } }];
+  const r = resp();
+  await fontesV1Handler(pedido('admin', { unidade: PARAU }), asRes(r));
+  const f = r.corpo.dados.unidades[0].fontes.find((x: any) => x.fonte === 'whatsapp_modelos');
+  assert.equal(f.estado, 'parcial');
+  assert.match(f.motivo, /48 h/);
+  assert.equal(r.corpo.fontes.find((x: any) => x.fonte === 'whatsapp_modelos').estado, 'parcial');
 });
 
 test('fontes: custo sincronizado há mais de 48 h = parcial (a fonte parou), não ok', async () => {

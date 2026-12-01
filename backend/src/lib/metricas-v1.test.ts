@@ -17,6 +17,11 @@ test('fontes da unidade: sem credencial = conectar; sincronizado agora = ok; par
   assert.equal(parado.whatsapp_custo!.estado, 'parcial');
   assert.equal(parado.whatsapp_modelos!.estado, 'parcial');
   assert.match(parado.whatsapp_modelos!.motivo!, /insights de modelo desligados na Meta/);
+  // sync de modelo velho (90 dias) NÃO é ok: a mesma regra de 48 h do custo
+  const modeloVelho = por({ ...base, whatsapp: { credencial: true, moeda: 'USD', ultimaSync: recente }, modelos: { credencial: true, ultimaSync: new Date(AGORA - 90 * 86_400_000) } });
+  assert.equal(modeloVelho.whatsapp_modelos!.estado, 'parcial');
+  assert.match(modeloVelho.whatsapp_modelos!.motivo!, /48 h/);
+  assert.equal(modeloVelho.whatsapp_modelos!.atualizadoEm, new Date(AGORA - 90 * 86_400_000).toISOString());
   const sem = por({ ...base, anuncios: { falta: ['x'] }, whatsapp: { credencial: false, moeda: null, ultimaSync: null }, modelos: { credencial: false, ultimaSync: null } });
   assert.deepEqual([sem.whatsapp_custo!.estado, sem.meta_ads!.estado, sem.instagram!.estado], ['conectar', 'conectar', 'conectar']);
 });
@@ -29,10 +34,10 @@ test('resumo da fonte na conta: tudo ok = ok; nenhuma = conectar; mistura = parc
   assert.equal(resumirFonte('a', []).estado, 'conectar');
 });
 
-test('envelope: o formato do contrato (conta, unidades, periodo com fuso, dados, fontes, avisos, pagina)', () => {
+test('envelope: o formato do contrato (conta, unidades, periodo com fuso (UTC: os dias da Meta), dados, fontes, avisos, pagina)', () => {
   const e = envelope({ conta: 7, unidades: ['x'], periodo: { de: '2026-11-01', ate: '2026-11-02' }, granularidade: 'dia', dados: {}, fontes: [] });
   assert.deepEqual(Object.keys(e), ['conta', 'unidades', 'periodo', 'dados', 'fontes', 'avisos', 'pagina']);
-  assert.deepEqual(e.periodo, { de: '2026-11-01', ate: '2026-11-02', fuso: 'America/Belem', granularidade: 'dia' });
+  assert.deepEqual(e.periodo, { de: '2026-11-01', ate: '2026-11-02', fuso: 'UTC', granularidade: 'dia' });
   assert.equal(envelope({ conta: 7, unidades: [], dados: {}, fontes: [] }).periodo, null);
 });
 
