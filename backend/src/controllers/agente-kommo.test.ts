@@ -292,6 +292,29 @@ test('a aba Resultados só existe no modo Kommo: nasce escondida, a entrada a mo
   assert.ok(!js.includes('innerHTML'));
 });
 
+test('funil com % e a «conversão da secretária» (agendaram ÷ leads): conta certa com os números de Boituva/nov e sem % quando não há base (pedido de 01/12)', () => {
+  const js = scriptDe(paginaDoAgenteKommo(SLUG, { semIa: true }));
+  const linhaPct = js.slice(js.indexOf('function pctTxt('), js.indexOf('\n', js.indexOf('function pctTxt(')));
+  const ini = js.indexOf('function cartaoRes(');
+  const fim = js.indexOf('function desenharResultados(');
+  assert.ok(linhaPct.length > 0 && ini > 0 && fim > ini, 'achei as funções de %');
+  const f = new Function('el', `${linhaPct}\n${js.slice(ini, fim)}\nreturn { pctDe: pctDe, subPct: subPct };`)(() => ({})) as {
+    pctDe: (p: number | null, t: number | null) => number | null; subPct: (p: number | null, t: number | null, base: string) => string | null;
+  };
+  // Boituva, novembro: 131 leads, 17 agendaram, 16 compareceram, 1 não compareceu, 3 fecharam
+  assert.equal(f.subPct(17, 131, 'dos leads · conversão da secretária'), '13% dos leads · conversão da secretária');
+  assert.equal(f.subPct(16, 17, 'dos que agendaram'), '94,1% dos que agendaram');
+  assert.equal(f.subPct(1, 17, 'dos que agendaram'), '5,9% dos que agendaram');
+  assert.equal(f.subPct(3, 16, 'dos que compareceram'), '18,8% dos que compareceram');
+  // sem base não inventa porcentagem
+  assert.equal(f.subPct(0, 0, 'dos leads'), null);
+  assert.equal(f.subPct(null, 10, 'dos leads'), null);
+  assert.equal(f.pctDe(0, 5), 0);
+  // a tela usa a conta no cartão Agendaram e escreve a definição
+  assert.ok(js.includes("subPct(k.agendaram, k.leads, 'dos leads · conversão da secretária')"));
+  assert.ok(js.includes("['Conversão da secretária', 'leads que agendaram ÷ leads que chegaram no mês"));
+});
+
 test('unidade sem IA: o HTML já sai com título e cabeçalho «Resultados» (é o que a prévia do link no WhatsApp mostra)', () => {
   const semIa = paginaDoAgenteKommo(SLUG, { semIa: true });
   assert.ok(semIa.includes('<title>Resultados</title>'), 'o <title> servido é Resultados');
