@@ -1,0 +1,278 @@
+/**
+ * A rodada diária da lista de resgate: SECO não grava nada no RH, repetir o dia não duplica, slug do Caixa, janela das 07:00, reinício e falhas.
+ * Armazém, RH e fontes de mentira; nomes e telefones FICTÍCIOS.
+ */
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Unit } from '@prisma/client';
+import { _limparMemoriaDaCarga, limitesDaLista, rodarCarga, type ArmazemDoDia, type DepsDaCarga, type LinhaDoDia, type Modo, type Situacao } from './resgate-lista-worker.js';
+import { GravacaoIncerta, type RhDaLista } from './resgate-lista-rh.js';
+import { mapaDeUnidades, type Candidato, type LinhaDoRh } from './resgate-lista.js';
+import type { Coleta } from './resgate-lista-fontes.js';
+
+// 02/12/2026 07:00 em Brasília
+const AGORA = new Date('2026-12-02T10:00:00.000Z');
+const unit = { id: 'u-porto', slug: 'doutor-hernia-porto', kommoSubdomain: 'teste', spineEnabled: false, spineToken: null } as unknown as Unit;
+const CAIXA = mapaDeUnidades([{ slug: 'porto', crm_slug: 'doutor-hernia-porto', nome: 'Porto Nacional', ativo: true }]);
+
+beforeEach(() => _limparMemoriaDaCarga());
+
+interface LinhaGuardada extends LinhaDoDia { unitId: string; unidade: string; dia: string; modo: Modo; json?: unknown; contagens?: unknown; motivo?: string | null }
+
+function armazemFalso() {
+  const linhas: LinhaGuardada[] = [];
+  let n = 0;
+  const a: ArmazemDoDia & { linhas: LinhaGuardada[] } = {
+    linhas,
+    async achar(unitId, dia, modo) {
+      return linhas.find((l) => l.unitId === unitId && l.dia === dia && l.modo === modo) ?? null;
+    },
+    async reivindicar(x) {
+      if (linhas.some((l) => l.unitId === x.unitId && l.dia === x.dia && l.modo === x.modo)) return false;
+      linhas.push({ id: `l${++n}`, situacao: 'gravando', atualizadoEm: new Date(AGORA), ...x });
+      return true;
+    },
+    async retomar(id, situacaoAtual, atualizadoEm) {
+      const l = linhas.find((x) => x.id === id);
+      if (!l || l.situacao !== situacaoAtual || l.atualizadoEm.getTime() !== atualizadoEm.getTime()) return false;
+      l.situacao = 'gravando';
+      l.atualizadoEm = new Date(l.atualizadoEm.getTime() + 1);
+      return true;
+    },
+    async concluir(id, d) {
+      const l = linhas.find((x) => x.id === id)!;
+      l.situacao = d.situacao;
+      if (d.json) l.json = d.json;
+      if (d.contagens) l.contagens = d.contagens;
+      l.motivo = d.motivo ?? null;
+    },
+  };
+  return a;
+}
+
+/** Um RH de mentira: o que existe em `pac_contato` (chave unidade|ref) e todas as escritas pedidas. */
+function rhFalso(o: { jaTem?: string[]; falha?: 'incerto' | 'recusa' } = {}) {
+  const tabela = new Set<string>(o.jaTem ?? []);
+  const escritas: LinhaDoRh[] = [];
+  const rh: RhDaLista & { tabela: Set<string>; escritas: LinhaDoRh[]; conferencias: number } = {
+    tabela, escritas, conferencias: 0,
+    async unidadesDoCaixa() { return []; },
+    async jaGravada(unidade, ref) { rh.conferencias++; return tabela.has(`${unidade}|${ref}`); },
+    async gravar(linha) {
+      if (tabela.has(`${linha.unidade}|${linha.ref}`)) return 'ja-gravado';
+      if (o.falha === 'incerto') throw new GravacaoIncerta('sem resposta');
+      if (o.falha === 'recusa') throw new Error('permission denied for table pac_contato');
+      escritas.push(linha);
+      tabela.add(`${linha.unidade}|${linha.ref}`);
+      return 'gravado';
+    },
+  };
+  return rh;
+}
+
+const CANDIDATOS: Candidato[] = [
+  { k: '1001', origem: 'lead-perdido', nome: 'Ana Teste', telefone: '63 99999-0001', dt: '2026-11-28' },
+  { k: '1002', origem: 'lead-semana', nome: 'Bia Teste', telefone: null, dt: '2026-11-29' },
+  { k: 'crm:9001', origem: 'fechou-nao-iniciou', nome: 'Cida Teste', telefone: '+5563999990003', dt: '2026-11-20' },
+];
+
+function coletaFalsa(candidatos: Candidato[] = CANDIDATOS) {
+  const chamadas = { n: 0 };
+  const coletar = async (): Promise<Coleta> => {
+    chamadas.n++;
+    return { candidatos, fora: { 'opt-out': 1 }, foraSemIdExato: { avaliacao: 3, exame: 1 }, avisos: [] };
+  };
+  return { coletar, chamadas };
+}
+
+function deps(o: Partial<DepsDaCarga> & { estado: NonNullable<DepsDaCarga['estado']> }) {
+  const armazem = (o.armazem as ReturnType<typeof armazemFalso> | undefined) ?? armazemFalso();
+  const c = coletaFalsa();
+  const d: DepsDaCarga = { agora: AGORA, caixa: CAIXA, armazem, rh: null, kommo: {} as DepsDaCarga['kommo'], funis: null, franquia: null, grupo: null, coletar: c.coletar as DepsDaCarga['coletar'], pausaMs: 0, ...o };
+  return { d, armazem, c };
+}
+
+test('SECO: monta a lista, guarda em resgate_lista_dia e NÃO escreve nada no RH (nem confere)', async () => {
+  const rh = rhFalso();
+  const { d, armazem } = deps({ estado: 'seco', rh });
+  const r = await rodarCarga(unit, d);
+  assert.equal(r.situacao, 'pronta');
+  assert.equal(rh.escritas.length, 0);
+  assert.equal(rh.conferencias, 0);
+  assert.equal(armazem.linhas.length, 1);
+  const l = armazem.linhas[0]!;
+  assert.deepEqual([l.modo, l.situacao, l.unidade, l.dia], ['seco', 'pronta', 'porto', '2026-12-02']); // a unidade guardada é a do CAIXA
+  const json = l.json as { titulo: string; meta_dia: number; leads: Array<{ k: string }> };
+  assert.equal(json.titulo, 'Resgate Porto Nacional – 02/12');
+  assert.deepEqual(json.leads.map((x) => x.k), ['crm:9001', '1001', '1002']);
+  const cont = l.contagens as { total: number; semTelefone: number; fora: Record<string, number>; foraSemIdExato: { avaliacao: number } };
+  assert.equal(cont.total, 3);
+  assert.equal(cont.semTelefone, 1);
+  assert.equal(cont.fora['opt-out'], 1);
+  assert.equal(cont.foraSemIdExato.avaliacao, 3);
+});
+
+test('SECO funciona até sem conta do RH (não precisa dela para guardar), mas nunca chama o RH', async () => {
+  const { d, armazem } = deps({ estado: 'seco', rh: null });
+  assert.equal((await rodarCarga(unit, d)).situacao, 'pronta');
+  assert.equal(armazem.linhas.length, 1);
+});
+
+test('SECO repetido no mesmo dia não monta de novo nem duplica (uma linha por unidade e dia)', async () => {
+  const { d, armazem, c } = deps({ estado: 'seco' });
+  await rodarCarga(unit, d);
+  const r2 = await rodarCarga(unit, d);
+  const r3 = await rodarCarga(unit, { ...d, agora: new Date('2026-12-02T14:30:00Z') });
+  assert.equal(r2.motivo, 'ja-fez-hoje');
+  assert.equal(r3.motivo, 'ja-fez-hoje');
+  assert.equal(armazem.linhas.length, 1);
+  assert.equal(c.chamadas.n, 1); // nem leu as origens de novo
+});
+
+test('um dia novo é uma linha nova', async () => {
+  const { d, armazem } = deps({ estado: 'seco' });
+  await rodarCarga(unit, d);
+  await rodarCarga(unit, { ...d, agora: new Date('2026-12-03T10:00:00Z') });
+  assert.deepEqual(armazem.linhas.map((l) => l.dia).sort(), ['2026-12-02', '2026-12-03']);
+});
+
+test('LIGADO: grava UMA linha no RH com o slug do Caixa, ref carga:AAAA-MM-DD e o JSON do painel', async () => {
+  const rh = rhFalso();
+  const { d, armazem } = deps({ estado: 'ligado', rh });
+  const r = await rodarCarga(unit, d);
+  assert.equal(r.situacao, 'gravado');
+  assert.equal(rh.escritas.length, 1);
+  const e = rh.escritas[0]!;
+  assert.deepEqual([e.unidade, e.tipo, e.ref], ['porto', 'resgate_lista', 'carga:2026-12-02']); // «porto», nunca «portonacional» nem «doutor-hernia-porto»
+  const corpo = JSON.parse(e.observacao) as { titulo: string; meta_dia: number; leads: Array<{ k: string; t?: string }> };
+  assert.equal(corpo.leads.length, 3);
+  assert.equal(corpo.leads.find((l) => l.k === '1001')!.t, '5563999990001');
+  assert.deepEqual(armazem.linhas.map((l) => [l.modo, l.situacao]), [['ligado', 'gravado']]);
+});
+
+test('LIGADO repetido no mesmo dia (rodada seguinte, reinício) não duplica no RH', async () => {
+  const rh = rhFalso();
+  const { d } = deps({ estado: 'ligado', rh });
+  await rodarCarga(unit, d);
+  const r2 = await rodarCarga(unit, d);
+  _limparMemoriaDaCarga(); // o servidor reiniciou: a memória some, o banco não
+  const r3 = await rodarCarga(unit, { ...d, agora: new Date('2026-12-02T13:00:00Z') });
+  assert.equal(r2.motivo, 'ja-fez-hoje');
+  assert.equal(r3.motivo, 'ja-fez-hoje');
+  assert.equal(rh.escritas.length, 1);
+});
+
+test('LIGADO com armazém novo (banco do agente zerado) mas a linha JÁ no RH: confere e marca ja_gravado, sem escrever', async () => {
+  const rh = rhFalso({ jaTem: ['porto|carga:2026-12-02'] });
+  const { d, armazem } = deps({ estado: 'ligado', rh });
+  const r = await rodarCarga(unit, d);
+  assert.equal(r.situacao, 'ja_gravado');
+  assert.equal(rh.escritas.length, 0);
+  assert.equal(armazem.linhas[0]!.situacao, 'ja_gravado');
+});
+
+test('seco e ligado são linhas diferentes do mesmo dia: virar a unidade para ligado depois do seco ainda grava hoje', async () => {
+  const rh = rhFalso();
+  const armazem = armazemFalso();
+  await rodarCarga(unit, deps({ estado: 'seco', rh, armazem }).d);
+  assert.equal(rh.escritas.length, 0);
+  const r = await rodarCarga(unit, deps({ estado: 'ligado', rh, armazem }).d);
+  assert.equal(r.situacao, 'gravado');
+  assert.equal(rh.escritas.length, 1);
+  assert.deepEqual(armazem.linhas.map((l) => l.modo).sort(), ['ligado', 'seco']);
+});
+
+test('LIGADO sem conta do RH: não faz nada e não reivindica o dia', async () => {
+  const { d, armazem } = deps({ estado: 'ligado', rh: null });
+  const r = await rodarCarga(unit, d);
+  assert.equal(r.motivo, 'sem-rh');
+  assert.equal(armazem.linhas.length, 0);
+});
+
+test('resposta incerta do RH vira «incerto»; a rodada seguinte CONFERE antes e, se a linha apareceu, não grava de novo', async () => {
+  const falho = rhFalso({ falha: 'incerto' });
+  const { d, armazem } = deps({ estado: 'ligado', rh: falho });
+  const r1 = await rodarCarga(unit, d);
+  assert.equal(r1.situacao, 'incerto');
+  assert.equal(armazem.linhas[0]!.situacao, 'incerto');
+  // na verdade a gravação tinha passado: a linha existe no RH
+  const bom = rhFalso({ jaTem: ['porto|carga:2026-12-02'] });
+  const r2 = await rodarCarga(unit, { ...d, rh: bom, agora: new Date('2026-12-02T10:10:00Z') });
+  assert.equal(r2.situacao, 'ja_gravado');
+  assert.equal(bom.escritas.length, 0);
+  assert.equal(armazem.linhas.length, 1);
+});
+
+test('falha do RH (recusa) marca falhou, tenta de novo na rodada seguinte e desiste depois de 3 no dia', async () => {
+  const rh = rhFalso({ falha: 'recusa' });
+  const { d, armazem } = deps({ estado: 'ligado', rh });
+  const rs: Array<string | undefined> = [];
+  for (let i = 0; i < 5; i++) rs.push((await rodarCarga(unit, { ...d, agora: new Date(AGORA.getTime() + i * 600_000) })).motivo);
+  assert.deepEqual(rs, ['falhou', 'falhou', 'falhou', 'desistiu-por-hoje', 'desistiu-por-hoje']);
+  assert.equal(armazem.linhas.length, 1);
+  assert.equal(armazem.linhas[0]!.situacao, 'falhou');
+  assert.match(String(armazem.linhas[0]!.motivo), /permission denied/);
+});
+
+test('coleta que falha no seco: nada é guardado como pronta; a rodada seguinte tenta de novo e funciona', async () => {
+  let vez = 0;
+  const { d, armazem } = deps({ estado: 'seco' });
+  d.coletar = (async () => {
+    if (++vez === 1) throw new Error('Kommo 500');
+    return { candidatos: CANDIDATOS, fora: {}, foraSemIdExato: null, avisos: [] } satisfies Coleta;
+  }) as DepsDaCarga['coletar'];
+  const r1 = await rodarCarga(unit, d);
+  assert.equal(r1.motivo, 'falhou');
+  assert.equal(armazem.linhas[0]!.situacao, 'falhou');
+  const r2 = await rodarCarga(unit, { ...d, agora: new Date('2026-12-02T10:10:00Z') });
+  assert.equal(r2.situacao, 'pronta');
+  assert.equal(armazem.linhas.length, 1);
+});
+
+test('duas rodadas ao mesmo tempo (dois processos): só uma segue — a outra vê «em-andamento»', async () => {
+  const { d, c } = deps({ estado: 'seco' });
+  const [a, b] = await Promise.all([rodarCarga(unit, d), rodarCarga(unit, d)]);
+  assert.deepEqual([a.motivo, b.motivo].sort(), [undefined, 'em-andamento'].sort());
+  assert.equal(c.chamadas.n, 1);
+});
+
+test('linha «gravando» velha (o processo caiu no meio) é retomada; a recente não', async () => {
+  const armazem = armazemFalso();
+  armazem.linhas.push({ id: 'velha', unitId: unit.id, unidade: 'porto', dia: '2026-12-02', modo: 'seco', situacao: 'gravando', atualizadoEm: new Date(AGORA.getTime() - 30 * 60_000) });
+  const r1 = await rodarCarga(unit, deps({ estado: 'seco', armazem }).d);
+  assert.equal(r1.situacao, 'pronta');
+  const armazem2 = armazemFalso();
+  armazem2.linhas.push({ id: 'fresca', unitId: unit.id, unidade: 'porto', dia: '2026-12-02', modo: 'seco', situacao: 'gravando', atualizadoEm: new Date(AGORA.getTime() - 60_000) });
+  const r2 = await rodarCarga(unit, deps({ estado: 'seco', armazem: armazem2 }).d);
+  assert.equal(r2.motivo, 'em-andamento');
+});
+
+test('quando NÃO roda: desligado, fora das 07h–12h, unidade fora do Caixa, Kommo dividido', async () => {
+  const base = deps({ estado: 'seco' });
+  assert.equal((await rodarCarga(unit, { ...base.d, estado: 'desligado' })).motivo, 'desligado');
+  assert.equal((await rodarCarga(unit, { ...base.d, agora: new Date('2026-12-02T09:59:00Z') })).motivo, 'fora-do-horario'); // 06:59 em Brasília
+  assert.equal((await rodarCarga(unit, { ...base.d, agora: new Date('2026-12-02T15:00:00Z') })).motivo, 'fora-do-horario'); // 12:00
+  assert.equal((await rodarCarga(unit, { ...base.d, caixa: mapaDeUnidades([{ slug: 'araguaina', crm_slug: 'doutor-hernia-araguaina', ativo: true }]) })).motivo, 'sem-caixa');
+  assert.equal((await rodarCarga(unit, { ...base.d, caixa: undefined })).motivo, 'sem-caixa'); // RH não respondeu: nunca se adivinha o slug
+  assert.equal((await rodarCarga(unit, { ...base.d, grupo: { contaUnitId: 'outra' } })).motivo, 'kommo-dividido');
+  assert.equal(base.armazem.linhas.length, 0);
+  assert.equal(base.c.chamadas.n, 0);
+});
+
+test('o teto e a meta vêm do ambiente, com limites', async () => {
+  assert.deepEqual(limitesDaLista({}), { maximo: 150, metaDia: 4, dias: 90 });
+  assert.deepEqual(limitesDaLista({ RESGATE_LISTA_MAX: '80', RESGATE_LISTA_META_DIA: '6', RESGATE_LISTA_DIAS: '30' }), { maximo: 80, metaDia: 6, dias: 30 });
+  assert.deepEqual(limitesDaLista({ RESGATE_LISTA_MAX: '9999', RESGATE_LISTA_META_DIA: '0', RESGATE_LISTA_DIAS: 'x' }), { maximo: 150, metaDia: 4, dias: 90 });
+  const { d, armazem } = deps({ estado: 'seco', env: { RESGATE_LISTA_MAX: '10', RESGATE_LISTA_META_DIA: '7' } });
+  d.coletar = (async () => ({ candidatos: Array.from({ length: 30 }, (_, i) => ({ k: String(100 + i), origem: 'lead-semana', nome: 'Z', telefone: null, dt: '2026-11-30' })), fora: {}, foraSemIdExato: null, avisos: [] })) as DepsDaCarga['coletar'];
+  await rodarCarga(unit, d);
+  const json = armazem.linhas[0]!.json as { meta_dia: number; leads: unknown[] };
+  assert.equal(json.leads.length, 10);
+  assert.equal(json.meta_dia, 7);
+  assert.equal((armazem.linhas[0]!.contagens as { cortados: number }).cortados, 20);
+});
+
+test('tipos: as situações guardadas são as do contrato', () => {
+  const todas: Situacao[] = ['pronta', 'gravando', 'gravado', 'ja_gravado', 'falhou', 'incerto'];
+  assert.equal(new Set(todas).size, 6);
+});

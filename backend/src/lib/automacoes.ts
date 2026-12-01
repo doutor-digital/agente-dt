@@ -1542,6 +1542,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     quandoVazio: 'desligado',
     arquivo: 'src/lib/recuperacao-agenda-worker.ts',
   },
+  {
+    id: 'resgate-lista',
+    chave: 'RESGATE_LISTA_SLUGS',
+    nome: 'Lista de resgate diária (07h) gravada no RH',
+    oQueFaz:
+      'Todo dia às 07:00 (Brasília; tenta de novo até as 12:00 se falhar) monta a LISTA DE RESGATE de cada unidade do Caixa e a grava, em UMA linha por unidade e dia, em `pac_contato` do banco RH (`tipo=resgate_lista`, `ref=carga:AAAA-MM-DD`, o JSON {titulo, meta_dia, leads:[{k,g,n,q,dt,t,a}]} que o painel já lê). Sai do Kommo: leads criados na semana que foram para PERDIDO ou seguem sem consulta; NÃO COMPARECEU; avaliou e não fechou (COMPARECEU / EM NEGOCIAÇÃO sem tratamento fechado). Sai da franquia: tratamento «não iniciado» (identidade pelo idClient, telefone do cadastro). Até 150 por unidade, por prioridade.',
+    pegadinha:
+      'NASCE EM «SÓ NO PAPEL» em toda unidade com Kommo que esteja em `caixa_unidades` (vazio = seco; desligar, só pela tela): monta a lista e guarda em `resgate_lista_dia` (banco do agente, modo seco) para o João Vitor conferir por SQL — NÃO escreve nada em `pac_contato`. Ligado (por unidade, depois do seco conferido) grava no RH com o slug do CAIXA (não o do CRM), confere antes de gravar e não duplica ao repetir. A identidade é sempre o id da origem (cartão do Kommo, ou crm:<idClient>) e o telefone vem da origem: NUNCA casa por nome. Fica fora quem o cartão tira: etiqueta de não contatar, opt-out, motivo de perda encerrado, ◷ Retomar em, consulta futura. Avaliação/exame desmarcado ou faltoso que só existe na agenda da franquia NÃO entra (a agenda não traz o idClient): o seco conta quantos ficaram de fora. Kommo dividido (Caxias/Petrópolis) fica fora desta versão.',
+    risco: 'escreve-campo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'seco',
+    arquivo: 'src/lib/resgate-lista-worker.ts',
+  },
   // ── rotinas e alertas da Kommo, trazidos para o CRM (Chatwoot) em 14/11/2026 — todos nascem «só no papel» ──
   {
     id: 'chatwoot-rotina-esquecidos',
