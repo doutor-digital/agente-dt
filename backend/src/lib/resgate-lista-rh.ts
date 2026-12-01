@@ -22,6 +22,9 @@ export type Fetcher = typeof fetch;
 
 export type ResultadoDaGravacao = 'gravado' | 'ja-gravado';
 
+/** A prévia não trouxe código: NADA foi preparado nem gravado (falha limpa, não incerteza). */
+export class PreviaSemCodigo extends Error {}
+
 /** Não sei se gravou (rede, tempo esgotado, 5xx). Quem chama marca `incerto` e confere antes de repetir. */
 export class GravacaoIncerta extends Error {}
 
@@ -68,10 +71,11 @@ export function rhDoServidor(cfg: ConfigSistemas, fetcher?: Fetcher): RhDaLista 
         if (await jaGravada(linha.unidade, linha.ref)) return 'ja-gravado';
         try {
           const prev = (await chamar('/admin/v1/preparar', { op: 'inserir', tabela: 'pac_contato', dados: { ...linha }, quem: linha.autor })) as { id?: unknown };
-          if (typeof prev.id !== 'string' || !prev.id) throw new ErroSistemas('o servidor não devolveu o código da prévia: nada foi gravado', null);
+          if (typeof prev.id !== 'string' || !prev.id) throw new PreviaSemCodigo('o servidor não devolveu o código da prévia: nada foi gravado');
           await chamar('/admin/v1/confirmar', { id: prev.id, quem: linha.autor }, 60_000);
           return 'gravado';
         } catch (err) {
+          if (err instanceof PreviaSemCodigo) throw err; // nada saiu do lado de cá da confirmação: não há o que conferir nem incerteza
           // O índice único parcial do RH (`pac_contato_resgate_carga_uq`: (unidade, ref) where tipo='resgate_lista' and ref is not null) recusa a 2ª linha do mesmo
           // dia (23505 / 409 por REST): isso é «já carregada», não falha. Mas quem decide é a CONFERÊNCIA, não o texto do erro: outro índice único qualquer de
           // `pac_contato`, uma prévia vencida ou uma confirmação repetida dão o mesmo 409/«duplicate key» e NÃO são «já carregada». (Por SQL, o ON CONFLICT teria de

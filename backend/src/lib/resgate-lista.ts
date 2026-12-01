@@ -114,6 +114,19 @@ export function telefoneDaLista(bruto: string | null | undefined): string | null
   return `55${local}`;
 }
 
+/**
+ * As formas em que o MESMO celular pode estar escrito em outro cadastro: com e sem o nono dígito (87% dos contatos do Kommo destas unidades têm 12 dígitos, SEM o 9; a franquia
+ * grava com ele). Entra o telefone da lista (55 + DDD + número) e saem as formas dele, a dele primeiro, sempre com o 55. Fixo (começa em 2 a 5) só tem uma forma.
+ */
+export function variantesDoTelefone(t: string): string[] {
+  const ddd = t.slice(2, 4);
+  const resto = t.slice(4);
+  const formas = [t];
+  if (resto.length === 9 && resto[0] === '9') formas.push(`55${ddd}${resto.slice(1)}`);
+  else if (resto.length === 8 && /[6-9]/.test(resto[0]!)) formas.push(`55${ddd}9${resto}`);
+  return formas;
+}
+
 /** Chave de comparação de telefone: DDD + os 8 últimos dígitos (cobre celular com e sem o 9; DDD diferente é outro telefone). */
 const chaveDoTelefone = (t: string): string => `${t.slice(2, 4)}${t.slice(-8)}`;
 

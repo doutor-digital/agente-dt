@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GravacaoIncerta, rhDoServidor } from './resgate-lista-rh.js';
+import { GravacaoIncerta, PreviaSemCodigo, rhDoServidor } from './resgate-lista-rh.js';
 import { ErroSistemas, type ConfigSistemas } from './integracoes/sistemas.js';
 import { linhaDoRh, montarLista } from './resgate-lista.js';
 
@@ -133,4 +133,10 @@ test('slug e ref são validados antes de entrar no SQL da conferência', async (
   await assert.rejects(() => rh.jaGravada("porto' or '1'='1", 'carga:2026-12-02'), /fora do formato/);
   await assert.rejects(() => rh.jaGravada('porto', "carga:2026-12-02' --"), /fora do formato/);
   assert.equal(s.pedidos.length, 0);
+});
+
+test('prévia sem código: nada foi preparado nem gravado — falha LIMPA (não incerta), sem confirmar', async () => {
+  const s = servidor({ existe: [false], preparar: { status: 200, corpo: { resumo: 'sem id' } } });
+  await assert.rejects(() => rhDoServidor(CFG, s.fetcher).gravar(linha()), (e: unknown) => e instanceof PreviaSemCodigo && !(e instanceof GravacaoIncerta));
+  assert.deepEqual(s.escritas().map((p) => p.caminho), ['/admin/v1/preparar']);
 });

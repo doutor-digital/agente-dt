@@ -5,8 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { carregarFunis } from './franquia-sync-worker.js';
-import { coletar, cartaoFechouTratamento, diaDaConsultaNoCartao, type FranquiaDaLista, type KommoDaLista } from './resgate-lista-fontes.js';
-import { montarLista } from './resgate-lista.js';
+import { coletar, cartaoFechouTratamento, diaDaConsultaNoCartao, RITMO_KOMMO_MS, _zerarRitmo, type ClienteDaFranquia, type FranquiaDaLista, type KommoDaLista } from './resgate-lista-fontes.js';
+import { montarLista, variantesDoTelefone } from './resgate-lista.js';
 import { SPINE_STATUS, type SpineSchedule, type SpineTreatment } from '../services/spine.service.js';
 import type { KommoLead } from '../services/kommo.service.js';
 
@@ -39,7 +39,7 @@ interface Cenario {
   outros?: KommoLead[];
   tratamentos?: SpineTreatment[];
   tratamentosOk?: boolean;
-  clientes?: Record<number, { whatsapp: string | null } | null>;
+  clientes?: Record<number, ClienteDaFranquia | null>;
   agenda?: SpineSchedule[];
   semFranquia?: boolean;
 }
@@ -141,7 +141,7 @@ test('a lista de motivos do Kommo ilegível: a coleta FALHA (o grupo «perdido»
   m.kommo.listLossReasons = async () => { throw new Error('Kommo fora'); };
   const base = { agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, funis, kommo: m.kommo, franquia: null, pausaMs: 0 };
   await assert.rejects(() => coletar(base), /não li os motivos de perda/);
-  const coleta = await coletar({ ...base, tolerarIncompleta: true });
+  const coleta = await coletar({ ...base, toleraKommo: true });
   assert.deepEqual(Object.keys(porK(coleta)), ['252']);
   assert.equal(coleta.fora['motivo-nativo-desconhecido'], 1);
   assert.ok(coleta.avisos.includes('motivos-de-perda-ilegiveis'));
@@ -250,7 +250,7 @@ test('fechou e não iniciou (franquia): identidade pelo idClient (crm:<id>), tel
   assert.equal(coleta.fora['sem-whatsapp-valido-na-franquia'], 1); // sem telefone não dá para conferir o cartão: fora
   // o cadastro foi pedido pelo ID (número), nunca por nome; e o Kommo só pelo telefone do cadastro
   assert.deepEqual(chamadas.cliente.sort(), [9001, 9005]);
-  assert.deepEqual(chamadas.porTelefone, ['5563999990901']);
+  assert.deepEqual(chamadas.porTelefone.sort(), ['556399990901', '5563999990901']); // as duas formas (com e sem o 9)
 });
 
 test('fechou e não iniciou: se o telefone do cadastro acha um cartão que não quer contato, a pessoa fica FORA', async () => {
@@ -280,7 +280,7 @@ test('franquia fora do ar (ou tratamentos incompletos): a coleta FALHA, para a r
   const c = { semana: [lead(601, ST.QUALIF)], tratamentos: [trat(9301, 'Lia Teste', 'Não iniciado', '2026-11-20')], tratamentosOk: false };
   await assert.rejects(() => rodar(c), /tratamentos-indisponiveis/);
   const m = montar(c);
-  const coleta = await coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, tolerarIncompleta: true });
+  const coleta = await coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, toleraFranquia: true });
   assert.deepEqual(coleta.candidatos.map((x) => x.k), ['601']);
   assert.ok(coleta.avisos.includes('tratamentos-indisponiveis'));
 });
@@ -322,7 +322,7 @@ test('conta sem funil COMERCIAL: a coleta FALHA (o Kommo inteiro sumiria da list
   const m = montar({ semana: [lead(801, ST.QUALIF)] });
   const base = { agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, funis: null, kommo: m.kommo, franquia: null, pausaMs: 0 };
   await assert.rejects(() => coletar(base), /sem o funil COMERCIAL/);
-  const coleta = await coletar({ ...base, tolerarIncompleta: true });
+  const coleta = await coletar({ ...base, toleraKommo: true });
   assert.deepEqual(coleta.candidatos, []);
   assert.ok(coleta.avisos.includes('sem-funil'));
 });
@@ -333,7 +333,7 @@ test('franquia respondeu a lista mas não os cadastros (metade ou mais sem confe
   m.franquia!.cliente = async () => { throw new Error('franquia 503'); };
   const base = { agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0 };
   await assert.rejects(() => coletar(base), /franquia: não consegui conferir 2 de 2/);
-  const coleta = await coletar({ ...base, tolerarIncompleta: true });
+  const coleta = await coletar({ ...base, toleraFranquia: true });
   assert.deepEqual(coleta.candidatos, []);
   assert.ok(coleta.avisos.includes('franquia-conferencia-falhou'));
 });
@@ -369,4 +369,94 @@ test('tudo o que a coleta entrega passa na montagem: toda chave é id de origem 
   assert.equal(corpo.leads.length, 2); // a Quita aparece uma vez (fechou-nao-iniciou tem prioridade sobre o lead da semana)
   assert.equal(contagens.repetidos, 1);
   assert.deepEqual(corpo.leads.map((l) => l.k).sort(), ['902', 'crm:9401']);
+});
+
+test('TELEFONE COM E SEM O 9: o Kommo guarda o celular sem o 9 (87%) e a franquia com ele — a busca vai pelas DUAS formas, e o opt-out do cartão sem 9 tira a pessoa', async () => {
+  assert.deepEqual(variantesDoTelefone('5563999990001'), ['5563999990001', '556399990001']);
+  assert.deepEqual(variantesDoTelefone('556399990001'), ['556399990001', '5563999990001']);
+  assert.deepEqual(variantesDoTelefone('556333334444'), ['556333334444']); // fixo: uma forma só
+  const optOutSem9 = lead(8801, ST.PERDIDO, { custom_fields_values: [campo('✓ Opt-out WhatsApp', 'Sim')] });
+  const { coleta, chamadas } = await rodar({
+    tratamentos: [trat(9801, 'Nina Teste', 'Não iniciado', '2026-11-20'), trat(9802, 'Otto Teste', 'Não iniciado', '2026-11-21')],
+    clientes: { 9801: { whatsapp: '+5563999990981' }, 9802: { whatsapp: '+5563999990982' } },
+    // o cartão da Nina está cadastrado SEM o 9; o do Otto, com
+    porTelefone: { '556399990981': [optOutSem9], '5563999990982': [lead(8802, ST.GANHO)] },
+  });
+  assert.deepEqual(coleta.candidatos.map((c) => c.k), ['crm:9802']);
+  assert.equal(coleta.fora['cartao-nao-quer'], 1);
+  assert.deepEqual(chamadas.porTelefone.sort(), ['556399990981', '556399990982', '5563999990981', '5563999990982'].sort());
+});
+
+test('franquia sem cartão achado no Kommo (nem com 9 nem sem) entra, e a contagem diz quantos', async () => {
+  const { coleta } = await rodar({
+    tratamentos: [trat(9811, 'Paulo Teste', 'Não iniciado', '2026-11-20'), trat(9812, 'Quiti Teste', 'Não iniciado', '2026-11-21')],
+    clientes: { 9811: { whatsapp: '63 99999-0811' }, 9812: { whatsapp: '63 99999-0812' } },
+    porTelefone: { '556399990812': [lead(8812, ST.GANHO)] },
+  });
+  assert.deepEqual(coleta.candidatos.map((c) => c.k).sort(), ['crm:9811', 'crm:9812']);
+  assert.equal(coleta.franquiaSemCartao, 1);
+});
+
+test('fechou e não iniciou: quem já tem sessão/consulta FUTURA marcada ou outro tratamento EM ANDAMENTO fica fora (e é contado); sessão passada ou desmarcada não segura', async () => {
+  const futuro = new Date(AGORA.getTime() + 3 * 86_400_000).toISOString();
+  const passado = new Date(AGORA.getTime() - 3 * 86_400_000).toISOString();
+  const { coleta, chamadas } = await rodar({
+    tratamentos: [9821, 9822, 9823, 9824, 9825].map((id, i) => trat(id, `Pessoa ${id}`, 'Não iniciado', `2026-11-${20 + i}`)),
+    clientes: {
+      9821: { whatsapp: '63 99999-0821', agendamentos: [{ idStatus: SPINE_STATUS.AGENDADO, dateAttendanceUtc: futuro }] }, // sessão futura
+      9822: { whatsapp: '63 99999-0822', tratamentos: [{ idTreatment: 5, statusName: 'Em andamento' }] }, // outro tratamento em andamento
+      9823: { whatsapp: '63 99999-0823', agendamentos: [{ idStatus: SPINE_STATUS.DESMARCADO, dateAttendanceUtc: futuro }, { idStatus: SPINE_STATUS.ATENDIDO, dateAttendanceUtc: passado }] }, // nada de pé
+      9824: { whatsapp: '63 99999-0824', tratamentos: [{ idTreatment: 98240, statusName: 'Não iniciado' }, { idTreatment: 1, statusName: 'Finalizado' }] }, // o próprio e um antigo
+      9825: { whatsapp: '63 99999-0825', agendamentos: [{ idStatus: SPINE_STATUS.CONFIRMADO, dateAttendanceUtc: futuro }] }, // consulta confirmada
+    },
+  });
+  assert.deepEqual(coleta.candidatos.map((c) => c.k).sort(), ['crm:9823', 'crm:9824']);
+  assert.equal(coleta.fora['franquia-sessao-futura'], 2);
+  assert.equal(coleta.fora['franquia-outro-tratamento-em-andamento'], 1);
+  // quem saiu pela franquia nem gasta busca no Kommo
+  assert.equal(chamadas.porTelefone.length, 2 * 2);
+});
+
+test('falha do KOMMO dentro do grupo da franquia conta como falha do Kommo (não da franquia): mensagem «kommo:», e só toleraKommo deixa seguir', async () => {
+  const m = montar({ tratamentos: [trat(9831, 'Rita Teste', 'Não iniciado', '2026-11-20'), trat(9832, 'Sara Teste', 'Não iniciado', '2026-11-21')], clientes: { 9831: { whatsapp: '63 99999-0831' }, 9832: { whatsapp: '63 99999-0832' } } });
+  m.kommo.listLeadsPorTelefone = async () => { throw new Error('Kommo 429'); };
+  const base = { agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0 };
+  await assert.rejects(() => coletar(base), /^Error: kommo: a busca por telefone falhou em 2 de 2/);
+  await assert.rejects(() => coletar({ ...base, toleraFranquia: true }), /^Error: kommo:/); // a franquia tolerada NÃO tolera o Kommo
+  const coleta = await coletar({ ...base, toleraKommo: true });
+  assert.deepEqual(coleta.candidatos, []);
+  assert.ok(coleta.avisos.includes('kommo-busca-por-telefone-falhou'));
+});
+
+test('a tolerância é por fonte: toleraFranquia não perdoa o Kommo (sem funil) e toleraKommo não perdoa a franquia (tratamentos fora)', async () => {
+  const m = montar({ semana: [lead(1401, ST.QUALIF)], tratamentos: [], tratamentosOk: false });
+  const base = { agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, kommo: m.kommo, franquia: m.franquia, pausaMs: 0 };
+  await assert.rejects(() => coletar({ ...base, funis: null, toleraFranquia: true }), /kommo: sem o funil/);
+  await assert.rejects(() => coletar({ ...base, funis, toleraKommo: true }), /franquia: tratamentos-indisponiveis/);
+});
+
+test('O CORTE DO TETO VEM DEPOIS DAS EXCLUSÕES: quem cai pelo outro cartão não ocupa vaga; a conferência para em lotes quando já há vagas e o resto vira alem-do-teto', async () => {
+  // 100 pessoas; as 10 primeiras (maior prioridade) têm outro cartão aberto. maximo 20 → 27 vagas, conferência em lotes de 20
+  const semana = Array.from({ length: 100 }, (_, i) => lead(2000 + i, i < 10 ? ST.PERDIDO : ST.QUALIF));
+  const cartoesDoContato: Record<number, number[]> = {};
+  for (let i = 0; i < 10; i++) cartoesDoContato[7000 + i] = [2000 + i, 9000 + i];
+  const { coleta } = await rodar({ semana, cartoesDoContato, outros: Array.from({ length: 10 }, (_, i) => lead(9000 + i, ST.AGENDADO)) }, { maximo: 20 });
+  assert.equal(coleta.fora['outro-cartao-aberto-ou-ganho'], 10);
+  assert.equal(coleta.candidatos.length, 30); // 2 lotes de 20 conferidos = 40 pessoas, 10 excluídas: as excluídas NÃO gastaram vaga
+  assert.equal(coleta.fora['alem-do-teto'], 60); // as 60 que nem precisaram ser conferidas
+});
+
+test('o ritmo próprio da rotina no Kommo: sem ritmo (teste) nada espera; com ritmo, cada chamada espera o intervalo', async () => {
+  assert.equal(RITMO_KOMMO_MS, 500);
+  _zerarRitmo();
+  const m = montar({ semana: [lead(1501, ST.QUALIF)] });
+  const marcas: number[] = [];
+  const original = m.kommo.listLossReasons;
+  m.kommo.listLossReasons = async () => { marcas.push(Date.now()); return original(); };
+  const orig2 = m.kommo.listLeadsNaJanela;
+  m.kommo.listLeadsNaJanela = async (...a) => { marcas.push(Date.now()); return orig2(...a); };
+  await coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, funis, kommo: m.kommo, franquia: null, ritmoMs: 120 });
+  assert.ok(marcas.length >= 2);
+  assert.ok(marcas[1]! - marcas[0]! >= 100, `intervalo ${marcas[1]! - marcas[0]!} ms`);
+  _zerarRitmo();
 });

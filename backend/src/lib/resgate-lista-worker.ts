@@ -10,8 +10,8 @@
  * Quem conferir o seco lê, no banco do agente:  select unidade, dia, situacao, contagens, json from resgate_lista_dia where modo = 'seco' order by dia desc, unidade;
  *
  * Uma lista por unidade, dia e modo: o dia é reivindicado no banco (único por unidade+dia+modo) ANTES de ler as origens, então repetir a rodada, reiniciar o
- * servidor ou ter dois processos não monta nem grava duas vezes. Falha leva a nova tentativa na rodada seguinte (a cada 10 min, até 3 vezes por dia e por
- * unidade); resposta incerta do RH vira `incerto` e a próxima tentativa CONFERE o RH antes de gravar.
+ * servidor ou ter dois processos não monta nem grava duas vezes. Falha leva a nova tentativa depois de 30 min (até 4 vezes por dia e por
+ * unidade, dentro da janela das 07h às 12h); resposta incerta do RH vira `incerto` e a próxima tentativa CONFERE o RH antes de gravar.
  *
  * Privacidade: a lista tem nome e telefone (é o conteúdo da linha do RH) e fica só no banco do agente e no RH; o log leva SÓ contagens.
  */
@@ -19,7 +19,7 @@ import type { Unit } from '@prisma/client';
 import { Prisma } from '@prisma/client';
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
-import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
+import { estadoDaAutomacao, estadoGravado, type Estado } from './automacoes-estado.js';
 import { createKommoClient } from '../services/kommo.service.js';
 import { SpineService } from '../services/spine.service.js';
 import { contaDoKommo, grupoDaUnidade } from './crm-compartilhado.js';
@@ -38,11 +38,18 @@ const PRESO_GRAVANDO_MS = 15 * 60_000;
 /** Falhas por unidade e dia (cada uma espera `ESPERA_ENTRE_TENTATIVAS_MS` antes da próxima, para a janela das 07h às 12h valer de verdade). */
 const TENTATIVAS_POR_DIA = 4;
 const ESPERA_ENTRE_TENTATIVAS_MS = 30 * 60_000;
-/** Depois de tantas falhas DA FRANQUIA, a lista sai sem o grupo dela (com o aviso nas contagens). */
-const FALHAS_DA_FRANQUIA_ATE_TOLERAR = 2;
+/** Depois de tantas falhas da MESMA fonte (franquia ou Kommo), a lista sai sem o que ela daria (com o aviso nas contagens). */
+const FALHAS_ATE_TOLERAR = 2;
 const PAUSA_ENTRE_UNIDADES_MS = 1_000;
 
-export const estadoDaLista = (slug: string, raw: string | undefined = process.env.RESGATE_LISTA_SLUGS): Estado => estadoDaAutomacao(slug, ID_RESGATE_LISTA, raw);
+/** O seco PADRÃO vale só para as unidades Doutor Hérnia (os campos e etapas do Kommo são os delas). Outro crm_slug (ex.: `default`, o Instituto Trauma, Kommo de outro cliente) só roda se alguém a ligou à mão (tela ou `.env`). */
+export const ehDoutorHernia = (slug: string): boolean => slug.startsWith('doutor-hernia-');
+
+export function estadoDaLista(slug: string, raw: string | undefined = process.env.RESGATE_LISTA_SLUGS): Estado {
+  const estado = estadoDaAutomacao(slug, ID_RESGATE_LISTA, raw);
+  if (estado === 'seco' && !ehDoutorHernia(slug) && estadoGravado(slug, ID_RESGATE_LISTA) === null) return 'desligado';
+  return estado;
+}
 
 export interface Limites {
   maximo: number;
@@ -163,18 +170,22 @@ export interface DepsDaCarga {
   funis?: Awaited<ReturnType<typeof carregarFunis>>;
   coletar?: typeof coletar;
   pausaMs?: number;
+  /** intervalo mínimo entre chamadas da rotina ao Kommo (padrão 500 ms = ~2/s) */
+  ritmoMs?: number;
 }
 
 /** `unidade|dia|modo` → falhas de hoje neste processo (o teto de tentativas por dia). Reiniciar o servidor zera: no pior caso são mais 3 tentativas. */
 const falhasDoDia = new Map<string, number>();
-/** o mesmo, só das falhas que vieram da FRANQUIA: a lista sem o grupo dela só vale depois de a franquia ter falhado, não porque o RH recusou duas vezes. */
+/** o mesmo, só das falhas que vieram da FRANQUIA e só das do KOMMO: a tolerância é por fonte (a franquia cair não faz o Kommo passar a ser tolerado, nem o contrário) e não vale porque o RH recusou. */
 const falhasDaFranquia = new Map<string, number>();
+const falhasDoKommo = new Map<string, number>();
 /** `unidade|dia|modo` → quando foi a última falha (a próxima tentativa espera). */
 const ultimaFalha = new Map<string, number>();
 
 export function _limparMemoriaDaCarga(): void {
   falhasDoDia.clear();
   falhasDaFranquia.clear();
+  falhasDoKommo.clear();
   ultimaFalha.clear();
 }
 
@@ -186,7 +197,7 @@ function franquiaDaUnidade(unit: Unit, dias: number): FranquiaDaLista | null {
       const r = await SpineService.getClient(unit, idClient);
       if (!r.ok) throw new Error('franquia: cadastro indisponível');
       const c = r.data?.client;
-      return c ? { whatsapp: c.whatsapp } : null;
+      return c ? { whatsapp: c.whatsapp, agendamentos: c.schedules, tratamentos: c.treatments } : null;
     },
     agenda: (de, ate) => SpineService.searchSchedules(unit, { initialDate: de, endDate: ate, rowsPerPage: 100 }).then((x) => ({ ok: x.ok, truncada: x.data?.truncada, agendamentos: x.data?.schedules ?? [] })),
   };
@@ -260,18 +271,21 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
     coleta = await (deps.coletar ?? coletar)({
       agora, tz: FUSO_DA_CARGA, dias: limites.dias, maximo: limites.maximo, funis, kommo,
       franquia: deps.franquia !== undefined ? deps.franquia : franquiaDaUnidade(unit, limites.dias),
-      // depois de 2 falhas DA FRANQUIA no dia aceita a lista sem o grupo dela (avisando nas contagens): melhor lista sem ele do que dia sem lista
-      tolerarIncompleta: (falhasDaFranquia.get(chaveDeFalhas) ?? 0) >= FALHAS_DA_FRANQUIA_ATE_TOLERAR,
+      // depois de 2 falhas da MESMA fonte no dia aceita a lista sem o que ela daria (avisando nas contagens): melhor lista sem ele do que dia sem lista
+      toleraFranquia: (falhasDaFranquia.get(chaveDeFalhas) ?? 0) >= FALHAS_ATE_TOLERAR,
+      toleraKommo: (falhasDoKommo.get(chaveDeFalhas) ?? 0) >= FALHAS_ATE_TOLERAR,
       pausaMs: deps.pausaMs,
+      ritmoMs: deps.ritmoMs,
     });
     lista = montarLista({ nomeDaUnidade: caixa.nome, hoje: dia, candidatos: coleta.candidatos, metaDia: limites.metaDia, maximo: limites.maximo });
   } catch (err) {
     registrarFalha(chaveDeFalhas, agora);
-    if (err instanceof Error && err.message.startsWith('franquia:')) falhasDaFranquia.set(chaveDeFalhas, (falhasDaFranquia.get(chaveDeFalhas) ?? 0) + 1);
+    const fonte = err instanceof Error && err.message.startsWith('franquia:') ? falhasDaFranquia : falhasDoKommo;
+    fonte.set(chaveDeFalhas, (fonte.get(chaveDeFalhas) ?? 0) + 1);
     await armazem.concluir(linhaId, { situacao: 'falhou', motivo: `não consegui montar a lista: ${motivoSeguro(err)}` });
     throw err;
   }
-  const contagens = { ...lista.contagens, fora: coleta.fora, foraSemIdExato: coleta.foraSemIdExato, avisos: coleta.avisos };
+  const contagens = { ...lista.contagens, fora: coleta.fora, foraSemIdExato: coleta.foraSemIdExato, franquiaSemCartao: coleta.franquiaSemCartao ?? 0, avisos: coleta.avisos };
   r.contagens = lista.contagens;
   r.fora = coleta.fora;
   r.foraSemIdExato = coleta.foraSemIdExato;
@@ -312,16 +326,17 @@ let rodando = false;
 
 const dormir = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
-export async function varrerTodas(agora: Date = new Date(), deps: Pick<DepsDaCarga, 'ignorarHorario' | 'pausaMs'> = {}): Promise<ResumoDaCarga[]> {
+/** `agora` só o teste passa; em produção cada unidade lê o relógio na hora dela (a varredura leva dezenas de minutos: a hora e a espera entre tentativas não podem ser as do começo). */
+export async function varrerTodas(agora?: Date, deps: Pick<DepsDaCarga, 'ignorarHorario' | 'pausaMs' | 'ritmoMs'> = {}): Promise<ResumoDaCarga[]> {
   if (rodando) return [];
   rodando = true;
   const feitos: ResumoDaCarga[] = [];
   try {
-    if (!deps.ignorarHorario && !horaDaCarga(agora)) return feitos;
+    if (!deps.ignorarHorario && !horaDaCarga(agora ?? new Date())) return feitos;
     // as unidades que podem entrar (têm Kommo) e estão ligadas ou «só no papel»
     const units = (await prisma.unit.findMany({ where: { isActive: true, kommoAccessToken: { not: null } } })).filter((u) => estadoDaLista(u.slug) !== 'desligado');
     if (units.length === 0) return feitos;
-    await podarCorposAntigos(agora); // uma vez por rodada (a janela é de 5 h): barato, e o corpo só fica 45 dias
+    await podarCorposAntigos(agora ?? new Date()); // uma vez por rodada (a janela é de 5 h): barato, e o corpo só fica 45 dias
     // o mapa do Caixa e a conta do RH: lidos uma vez por rodada; RH fora do ar = ninguém roda hoje (tenta de novo em 10 min)
     const rh = await rhDoPainel();
     let caixa: ReadonlyMap<string, { slug: string; nome: string }> | undefined;
@@ -335,7 +350,7 @@ export async function varrerTodas(agora: Date = new Date(), deps: Pick<DepsDaCar
       logger.warn(`${ID_RESGATE_LISTA}: sem conta do RH no painel de integrações — sem lista nesta rodada`);
     }
     for (const u of units) {
-      const res = await rodarCarga(u, { agora, rh, unidadesDoCaixa: caixa, ...deps });
+      const res = await rodarCarga(u, { agora: agora ?? new Date(), rh, unidadesDoCaixa: caixa, ...deps });
       feitos.push(res);
       if (res.motivo !== 'ja-fez-hoje' && res.motivo !== 'sem-caixa' && res.motivo !== 'desistiu-por-hoje') await dormir(deps.pausaMs ?? PAUSA_ENTRE_UNIDADES_MS);
     }

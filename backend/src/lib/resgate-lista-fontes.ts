@@ -27,7 +27,7 @@ import { ETAPA, type Funil } from './franquia-move.js';
 import type { Funis } from './franquia-sync-worker.js';
 import { epochDoValor, valorDoCampo } from './ponte-fila.js';
 import { contatoPrincipal, cartaoMostraConsulta, pessoaDoCartao, porQueNaoTocar, type MotivosNativos } from './rotina-nucleo.js';
-import { ORIGENS, telefoneDaLista, type Candidato, type Origem } from './resgate-lista.js';
+import { ORIGENS, telefoneDaLista, variantesDoTelefone, type Candidato, type Origem } from './resgate-lista.js';
 
 const DIA_S = 86_400;
 const ID_PERDIDO = 143;
@@ -37,13 +37,24 @@ const PAGINAS_DA_SEMANA = 4;
 /** Tratamentos «não iniciado» conferidos por unidade (uma chamada de cadastro e uma de telefone cada). */
 const TRATAMENTOS_CONFERIDOS = 60;
 const PAUSA_MS = 250;
+/** O ritmo próprio da rotina no Kommo: no máximo ~2 chamadas por segundo (o limitador do processo, compartilhado com a Sofia, deixa 5,5/s: a rotina não pode ocupar tudo). */
+export const RITMO_KOMMO_MS = 500;
+/** Pessoas conferidas (outros cartões) por vez, e quantas conferências no máximo por lista, como múltiplo do teto: o corte do teto vem DEPOIS das exclusões, com este freio. */
+const LOTE_DE_CONFERENCIA = 20;
+const CONFERENCIAS_POR_VAGA = 2;
 
 export type KommoDaLista = Pick<KommoClient, 'listLeadsNaJanela' | 'listLeadsPorEtapa' | 'listLossReasons' | 'contatosBasicos' | 'listLeadsPorTelefone' | 'leadsDoContato' | 'listLeadsPorIds'>;
 
+export interface ClienteDaFranquia {
+  whatsapp: string | null;
+  agendamentos?: ReadonlyArray<{ idStatus: number | null; dateAttendanceUtc: string | null }>;
+  tratamentos?: ReadonlyArray<{ idTreatment: number | null; statusName: string | null }>;
+}
+
 export interface FranquiaDaLista {
   tratamentos(): Promise<{ ok: boolean; erro?: string; truncada?: boolean; tratamentos: SpineTreatment[] }>;
-  /** o cadastro do `idClient` (só o WhatsApp interessa); `null` = a franquia não conhece esse id; erro da API lança */
-  cliente(idClient: number): Promise<{ whatsapp: string | null } | null>;
+  /** o cadastro do `idClient`: WhatsApp, agenda e tratamentos dele (a mesma resposta traz tudo); `null` = a franquia não conhece esse id; erro da API lança */
+  cliente(idClient: number): Promise<ClienteDaFranquia | null>;
   agenda(de: string, ate: string): Promise<{ ok: boolean; truncada?: boolean; agendamentos: SpineSchedule[] }>;
 }
 
@@ -59,11 +70,18 @@ export interface EntradaDaColeta {
   /** sem franquia na unidade = só o Kommo */
   franquia: FranquiaDaLista | null;
   pausaMs?: number;
+  /** intervalo mínimo entre duas chamadas da rotina ao Kommo; sem ele vale `pausaMs` (0 no teste desliga) e, sem os dois, `RITMO_KOMMO_MS` */
+  ritmoMs?: number;
   /**
-   * Aceita a lista SEM o grupo da franquia quando a franquia está fora do ar (ou devolveu a lista de tratamentos incompleta). Falso (o padrão): isso derruba a
-   * rodada, que tenta de novo daqui a pouco — o grupo de maior prioridade não pode sumir do dia sem ninguém ver. O worker liga na última tentativa do dia.
+   * Aceita a lista SEM o grupo da franquia quando a FRANQUIA está fora do ar (lista de tratamentos incompleta, cadastros sem conferir). Falso (o padrão): isso derruba a
+   * rodada, que tenta de novo daqui a pouco — o grupo de maior prioridade não pode sumir do dia sem ninguém ver. O worker liga depois de 2 falhas DA FRANQUIA.
    */
-  tolerarIncompleta?: boolean;
+  toleraFranquia?: boolean;
+  /**
+   * O mesmo para o KOMMO (sem funil, motivos de perda ilegíveis, outros cartões sem conferir, busca por telefone falhando). Separado de propósito: a franquia cair não
+   * pode fazer o Kommo passar a ser tolerado. O worker liga depois de 2 falhas DO KOMMO.
+   */
+  toleraKommo?: boolean;
 }
 
 export interface Coleta {
@@ -73,6 +91,8 @@ export interface Coleta {
   /** a agenda da franquia que não entra por falta de id exato (avaliação e exame desmarcados/faltosos nos últimos 14 dias) */
   foraSemIdExato: { avaliacao: number; exame: number } | null;
   avisos: string[];
+  /** do grupo da franquia: quantos NÃO tinham cartão no Kommo nem pelo telefone com 9 nem sem (entram: não há marca de «não quer contato» em lugar nenhum) */
+  franquiaSemCartao?: number;
 }
 
 const conta = (m: Record<string, number>, k: string, n = 1) => void (m[k] = (m[k] ?? 0) + n);
@@ -111,7 +131,7 @@ async function cartoesDoKommo(e: EntradaDaColeta, motivosNativos: MotivosNativos
   const etapa = (nome: string): number | null => funis?.idDe('COMERCIAL' as Funil, nome)?.statusId ?? null;
   if (!funis) {
     // sem o funil COMERCIAL (a leitura das etapas falhou ou a conta mudou) o Kommo inteiro some da lista: não é uma lista, é um dia perdido
-    if (!e.tolerarIncompleta) throw new Error('kommo: sem o funil COMERCIAL — a lista sairia sem os grupos do Kommo');
+    if (!e.toleraKommo) throw new Error('kommo: sem o funil COMERCIAL — a lista sairia sem os grupos do Kommo');
     coleta.avisos.push('sem-funil');
     return lidos;
   }
@@ -199,66 +219,103 @@ function umaVezPorPessoa(itens: DoCartao[], coleta: Coleta): DoCartao[] {
  * Os OUTROS cartões da mesma pessoa (mesmo contato) dos que vão entrar. Quem já tem outro cartão ABERTO (a Sofia ou a equipe está com ele), em GANHO (já é
  * paciente) ou com marca de «não quer contato» (etiqueta, opt-out, motivo encerrado, retomar em, consulta futura) sai: ligar para quem já agendou noutro cartão
  * é o pior erro desta lista. Os cartões que são candidatos desta mesma coleta não contam como «outros». Não conseguir perguntar = a pessoa fica de fora (na dúvida).
+ *
+ * O CORTE DO TETO VEM DEPOIS DAS EXCLUSÕES: confere em lotes, na ordem de prioridade, e para quando já tem `vagas` pessoas que ficam (ou quando gastou
+ * `CONFERENCIAS_POR_VAGA` conferências por vaga — o freio de chamadas). Quem sobra sem conferir vira `alem-do-teto`.
  */
-async function tirarQuemTemOutroCartao(e: EntradaDaColeta, motivosNativos: MotivosNativos | null, itens: DoCartao[], idsLidos: ReadonlySet<number>, coleta: Coleta): Promise<DoCartao[]> {
+async function tirarQuemTemOutroCartao(e: EntradaDaColeta, motivosNativos: MotivosNativos | null, ordenados: DoCartao[], idsLidos: ReadonlySet<number>, vagas: number, coleta: Coleta): Promise<DoCartao[]> {
   const agoraEpoch = Math.floor(e.agora.getTime() / 1000);
-  const candidatos = idsLidos; // todo cartão que esta coleta leu (inclusive o que perdeu na junção por pessoa) já passou pelas próprias travas: não é «outro»
-  const outrosDe = new Map<number, number[]>();
+  const fica: DoCartao[] = [];
+  const freio = Math.max(vagas * CONFERENCIAS_POR_VAGA, LOTE_DE_CONFERENCIA);
   let tentados = 0;
   let falhas = 0;
-  for (const i of itens) {
-    const contato = contatoPrincipal(i.lead);
-    if (contato === null) continue;
-    tentados++;
-    const todos = await e.kommo.leadsDoContato(contato);
-    if (todos === null) {
-      falhas++;
-      outrosDe.set(i.lead.id, [-1]); // marca «não consegui»
-      continue;
+  let proximo = 0;
+  while (proximo < ordenados.length && fica.length < vagas && tentados < freio) {
+    const lote = ordenados.slice(proximo, proximo + Math.min(LOTE_DE_CONFERENCIA, freio - tentados));
+    proximo += lote.length;
+    const outrosDe = new Map<number, number[]>();
+    for (const i of lote) {
+      const contato = contatoPrincipal(i.lead);
+      if (contato === null) continue;
+      tentados++;
+      const todos = await e.kommo.leadsDoContato(contato);
+      if (todos === null) {
+        falhas++;
+        outrosDe.set(i.lead.id, [-1]); // marca «não consegui»
+        continue;
+      }
+      // todo cartão que esta coleta leu (inclusive o que perdeu na junção por pessoa) já passou pelas próprias travas: não é «outro»
+      const outros = todos.filter((id) => id !== i.lead.id && !idsLidos.has(id));
+      if (outros.length > 0) outrosDe.set(i.lead.id, outros);
     }
-    const outros = todos.filter((id) => id !== i.lead.id && !candidatos.has(id));
-    if (outros.length > 0) outrosDe.set(i.lead.id, outros);
+    const ids = [...new Set([...outrosDe.values()].flat().filter((id) => id > 0))];
+    const cartoes = new Map((ids.length ? await e.kommo.listLeadsPorIds(ids) : []).map((l) => [l.id, l] as const));
+    for (const i of lote) {
+      const outros = outrosDe.get(i.lead.id);
+      if (!outros) {
+        fica.push(i);
+        continue;
+      }
+      if (outros[0] === -1) {
+        conta(coleta.fora, 'nao-consegui-ver-outros-cartoes');
+        continue;
+      }
+      const lidos = outros.map((id) => cartoes.get(id));
+      const faltou = lidos.some((l) => !l); // um id que o contato lista e o Kommo não devolve: na dúvida, fora
+      const motivo = faltou
+        ? 'nao-consegui-ver-outros-cartoes'
+        : lidos.some((l) => l!.status_id !== ID_PERDIDO)
+          ? 'outro-cartao-aberto-ou-ganho'
+          : lidos.some((l) => porQueNaoTocar(l!, { agora: agoraEpoch, tz: e.tz, pausarIaFieldId: null, conferirMotivoMorto: true, motivosNativos }))
+            ? 'outro-cartao-nao-quer'
+            : null;
+      if (motivo) conta(coleta.fora, motivo);
+      else fica.push(i);
+    }
   }
   if (falhas > 0 && falhas * 2 >= tentados) {
-    if (!e.tolerarIncompleta) throw new Error(`kommo: não consegui ver os outros cartões de ${falhas} de ${tentados} pessoas`);
+    if (!e.toleraKommo) throw new Error(`kommo: não consegui ver os outros cartões de ${falhas} de ${tentados} pessoas`);
     coleta.avisos.push('outros-cartoes-nao-conferidos');
   }
-  const ids = [...new Set([...outrosDe.values()].flat().filter((id) => id > 0))];
-  const cartoes = new Map((ids.length ? await e.kommo.listLeadsPorIds(ids) : []).map((l) => [l.id, l] as const));
-  const fica: DoCartao[] = [];
-  for (const i of itens) {
-    const outros = outrosDe.get(i.lead.id);
-    if (!outros) {
-      fica.push(i);
-      continue;
-    }
-    if (outros[0] === -1) {
-      conta(coleta.fora, 'nao-consegui-ver-outros-cartoes');
-      continue;
-    }
-    const lidos = outros.map((id) => cartoes.get(id));
-    const faltou = lidos.some((l) => !l); // um id que o contato lista e o Kommo não devolve: na dúvida, fora
-    const motivo = faltou
-      ? 'nao-consegui-ver-outros-cartoes'
-      : lidos.some((l) => l!.status_id !== ID_PERDIDO)
-        ? 'outro-cartao-aberto-ou-ganho'
-        : lidos.some((l) => porQueNaoTocar(l!, { agora: agoraEpoch, tz: e.tz, pausarIaFieldId: null, conferirMotivoMorto: true, motivosNativos }))
-          ? 'outro-cartao-nao-quer'
-          : null;
-    if (motivo) conta(coleta.fora, motivo);
-    else fica.push(i);
-  }
+  if (proximo < ordenados.length) coleta.fora['alem-do-teto'] = ordenados.length - proximo;
   return fica;
 }
 
-export async function coletar(e: EntradaDaColeta): Promise<Coleta> {
-  const coleta: Coleta = { candidatos: [], fora: {}, foraSemIdExato: null, avisos: [] };
+/** O Kommo da rotina com ritmo PRÓPRIO: uma chamada a cada `ritmoMs` (módulo inteiro, as unidades rodam em fila), por cima do limitador do processo que a Sofia também usa. */
+let proximaVez = 0;
+async function esperarAVez(ritmoMs: number): Promise<void> {
+  if (ritmoMs <= 0) return;
+  const agora = Date.now();
+  const vez = Math.max(agora, proximaVez);
+  proximaVez = vez + ritmoMs;
+  if (vez > agora) await dormir(vez - agora);
+}
+export function _zerarRitmo(): void {
+  proximaVez = 0;
+}
+function comRitmo(kommo: KommoDaLista, ritmoMs: number): KommoDaLista {
+  if (ritmoMs <= 0) return kommo;
+  const nomes: Array<keyof KommoDaLista> = ['listLeadsNaJanela', 'listLeadsPorEtapa', 'listLossReasons', 'contatosBasicos', 'listLeadsPorTelefone', 'leadsDoContato', 'listLeadsPorIds'];
+  const out = { ...kommo } as Record<string, unknown>;
+  for (const n of nomes) {
+    const original = kommo[n] as (...a: unknown[]) => Promise<unknown>;
+    out[n] = async (...a: unknown[]) => {
+      await esperarAVez(ritmoMs);
+      return original.apply(kommo, a);
+    };
+  }
+  return out as unknown as KommoDaLista;
+}
+
+export async function coletar(entrada: EntradaDaColeta): Promise<Coleta> {
+  const e: EntradaDaColeta = { ...entrada, kommo: comRitmo(entrada.kommo, entrada.ritmoMs ?? entrada.pausaMs ?? RITMO_KOMMO_MS) };
+  const coleta: Coleta = { candidatos: [], fora: {}, foraSemIdExato: null, avisos: [], franquiaSemCartao: 0 };
   let motivosNativos: MotivosNativos | null = null;
   try {
     motivosNativos = new Map((await e.kommo.listLossReasons()).map((m) => [m.id, m.name] as const));
   } catch {
     // sem a lista dos motivos, `porQueNaoTocar` tira TODO cartão com `loss_reason_id` (quase todo PERDIDO): o grupo «perdido» sumiria calado do dia
-    if (!e.tolerarIncompleta) throw new Error('kommo: não li os motivos de perda — o grupo «perdido» sairia quase vazio');
+    if (!e.toleraKommo) throw new Error('kommo: não li os motivos de perda — o grupo «perdido» sairia quase vazio');
     coleta.avisos.push('motivos-de-perda-ilegiveis');
   }
 
@@ -266,10 +323,8 @@ export async function coletar(e: EntradaDaColeta): Promise<Coleta> {
   const lidos = await cartoesDoKommo(e, motivosNativos, coleta);
   const idsLidos = new Set(lidos.map((i) => i.lead.id));
   const cartoes = umaVezPorPessoa(lidos, coleta);
-  // os outros cartões da pessoa, e depois nome e telefone, só dos que cabem (os de maior prioridade primeiro): não gasta chamada com quem o teto vai cortar
-  const dosQueCabem = cartoes.slice(0, Math.ceil(e.maximo * 1.3) + 10);
-  if (cartoes.length > dosQueCabem.length) coleta.fora['alem-do-teto'] = cartoes.length - dosQueCabem.length;
-  const finalistas = await tirarQuemTemOutroCartao(e, motivosNativos, dosQueCabem, idsLidos, coleta);
+  // os outros cartões da pessoa, em ordem de prioridade, até ter vagas de quem FICA (o teto corta depois das exclusões); só então nome e telefone
+  const finalistas = await tirarQuemTemOutroCartao(e, motivosNativos, cartoes, idsLidos, Math.ceil(e.maximo * 1.1) + 5, coleta);
   const contatos = await e.kommo.contatosBasicos(finalistas.map((c) => contatoPrincipal(c.lead)).filter((x): x is number => x !== null));
   for (const c of finalistas) {
     const idContato = contatoPrincipal(c.lead);
@@ -307,7 +362,7 @@ async function doFranquia(e: EntradaDaColeta, franquia: FranquiaDaLista, motivos
   const tr = await franquia.tratamentos();
   if (!tr.ok || tr.truncada) {
     const aviso = tr.truncada ? 'tratamentos-incompletos' : 'tratamentos-indisponiveis';
-    if (!e.tolerarIncompleta) throw new Error(`franquia: ${aviso} — a lista ficaria sem o grupo «fechou e não iniciou»`);
+    if (!e.toleraFranquia) throw new Error(`franquia: ${aviso} — a lista ficaria sem o grupo «fechou e não iniciou»`);
     coleta.avisos.push(aviso);
     return; // sem a lista inteira não se decide quem «não iniciou»: o grupo fica de fora desta lista (e o aviso vai nas contagens)
   }
@@ -325,33 +380,50 @@ async function doFranquia(e: EntradaDaColeta, franquia: FranquiaDaLista, motivos
   if (unicos.length > pendentes.length) coleta.fora['alem-do-teto-franquia'] = unicos.length - pendentes.length;
   const pausa = e.pausaMs ?? PAUSA_MS;
   let tentados = 0;
-  let falhas = 0;
+  let falhasFranquia = 0;
+  let falhasKommo = 0;
   for (const { t, dia } of pendentes) {
     const k = `crm:${t.idClient}`;
     tentados++;
+    let c: ClienteDaFranquia | null;
     try {
-      const c = await franquia.cliente(t.idClient as number);
-      const tel = telefoneDaLista(c?.whatsapp);
-      if (!tel) {
-        conta(coleta.fora, 'sem-whatsapp-valido-na-franquia'); // sem telefone não há como conferir o cartão («não quero mais»): na dúvida, fora
-        continue;
-      }
-      const cartoes = await e.kommo.listLeadsPorTelefone(tel);
-      const tiraAlgum = cartoes.some((l) => porQueNaoTocar(l, { agora: agoraEpoch, tz: e.tz, pausarIaFieldId: null, conferirMotivoMorto: true, motivosNativos }));
-      if (tiraAlgum) {
-        conta(coleta.fora, 'cartao-nao-quer');
-        continue;
-      }
-      coleta.candidatos.push({ k, origem: 'fechou-nao-iniciou', nome: t.clientName, telefone: tel, dt: dia });
+      c = await franquia.cliente(t.idClient as number);
     } catch {
-      falhas++;
+      falhasFranquia++;
       conta(coleta.fora, 'nao-consegui-conferir');
+      if (pausa) await dormir(pausa);
+      continue;
+    }
+    const tel = telefoneDaLista(c?.whatsapp);
+    if (!tel) {
+      conta(coleta.fora, 'sem-whatsapp-valido-na-franquia'); // sem telefone não há como conferir o cartão («não quero mais»): na dúvida, fora
+    } else if (c?.agendamentos?.some((s) => (s.idStatus === SPINE_STATUS.AGENDADO || s.idStatus === SPINE_STATUS.CONFIRMADO || s.idStatus === SPINE_STATUS.REMARCADO) && s.dateAttendanceUtc && Date.parse(s.dateAttendanceUtc) > e.agora.getTime())) {
+      conta(coleta.fora, 'franquia-sessao-futura'); // já tem horário marcado (sessão ou consulta): não precisa de resgate
+    } else if (c?.tratamentos?.some((x) => x.idTreatment !== t.idTreatment && normalizar(x.statusName).includes('andamento'))) {
+      conta(coleta.fora, 'franquia-outro-tratamento-em-andamento'); // fechou outro e está em tratamento: o «não iniciado» é lixo antigo ou segunda via
+    } else {
+      // O Kommo guarda o celular com e sem o nono dígito (87% sem): procura pelas DUAS formas, senão quase ninguém é achado e o opt-out passa em branco
+      try {
+        const achados = new Map<number, KommoLead>();
+        for (const forma of variantesDoTelefone(tel)) for (const l of await e.kommo.listLeadsPorTelefone(forma)) achados.set(l.id, l);
+        if (achados.size === 0) coleta.franquiaSemCartao = (coleta.franquiaSemCartao ?? 0) + 1;
+        const tiraAlgum = [...achados.values()].some((l) => porQueNaoTocar(l, { agora: agoraEpoch, tz: e.tz, pausarIaFieldId: null, conferirMotivoMorto: true, motivosNativos }));
+        if (tiraAlgum) conta(coleta.fora, 'cartao-nao-quer');
+        else coleta.candidatos.push({ k, origem: 'fechou-nao-iniciou', nome: t.clientName, telefone: tel, dt: dia });
+      } catch {
+        falhasKommo++; // o Kommo caiu no meio: é falha DO KOMMO (não vira tolerância da franquia)
+        conta(coleta.fora, 'nao-consegui-conferir');
+      }
     }
     if (pausa) await dormir(pausa);
   }
-  // a franquia respondeu a lista mas não os cadastros (ou o Kommo caiu no meio): metade ou mais sem conferir é lista sem o grupo, não lista completa
-  if (falhas > 0 && falhas * 2 >= tentados) {
-    if (!e.tolerarIncompleta) throw new Error(`franquia: não consegui conferir ${falhas} de ${tentados} cadastros — a lista ficaria sem o grupo «fechou e não iniciou»`);
+  // a franquia respondeu a lista mas não os cadastros (ou o Kommo não respondeu a busca): metade ou mais sem conferir é lista sem o grupo, não lista completa
+  if (falhasFranquia > 0 && falhasFranquia * 2 >= tentados) {
+    if (!e.toleraFranquia) throw new Error(`franquia: não consegui conferir ${falhasFranquia} de ${tentados} cadastros — a lista ficaria sem o grupo «fechou e não iniciou»`);
     coleta.avisos.push('franquia-conferencia-falhou');
+  }
+  if (falhasKommo > 0 && falhasKommo * 2 >= tentados) {
+    if (!e.toleraKommo) throw new Error(`kommo: a busca por telefone falhou em ${falhasKommo} de ${tentados} pessoas do grupo «fechou e não iniciou»`);
+    coleta.avisos.push('kommo-busca-por-telefone-falhou');
   }
 }

@@ -5,7 +5,8 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
-import { _limparMemoriaDaCarga, DIAS_COM_O_CORPO, limitesDaLista, podarCorposAntigos, rodarCarga, type ArmazemDoDia, type DepsDaCarga, type LinhaDoDia, type Modo, type Situacao } from './resgate-lista-worker.js';
+import { _esquecerOBancoParaTeste, _semearParaTeste } from './automacoes-estado.js';
+import { _limparMemoriaDaCarga, DIAS_COM_O_CORPO, ehDoutorHernia, estadoDaLista, limitesDaLista, podarCorposAntigos, rodarCarga, type ArmazemDoDia, type DepsDaCarga, type LinhaDoDia, type Modo, type Situacao } from './resgate-lista-worker.js';
 import { GravacaoIncerta, type RhDaLista } from './resgate-lista-rh.js';
 import { mapaDeUnidades, type Candidato, type LinhaDoRh } from './resgate-lista.js';
 import type { Coleta } from './resgate-lista-fontes.js';
@@ -251,12 +252,12 @@ test('o corpo (nome e telefone) das listas com mais de 45 dias é zerado; a linh
   assert.notEqual(armazem.linhas[1]!.json, undefined);
 });
 
-test('a franquia fora do ar derruba a rodada nas 2 primeiras tentativas do dia e só na 3ª aceita a lista sem o grupo dela', async () => {
-  const tolerou: boolean[] = [];
+test('a franquia fora do ar derruba a rodada nas 2 primeiras tentativas do dia e só na 3ª aceita a lista sem o grupo dela — e o Kommo NÃO passa a ser tolerado', async () => {
+  const tolerou: Array<[boolean, boolean]> = [];
   const { d, armazem } = deps({ estado: 'seco' });
-  d.coletar = (async (e: { tolerarIncompleta?: boolean }) => {
-    tolerou.push(e.tolerarIncompleta === true);
-    if (!e.tolerarIncompleta) throw new Error('franquia: tratamentos-indisponiveis');
+  d.coletar = (async (e: { toleraFranquia?: boolean; toleraKommo?: boolean }) => {
+    tolerou.push([e.toleraFranquia === true, e.toleraKommo === true]);
+    if (!e.toleraFranquia) throw new Error('franquia: tratamentos-indisponiveis');
     return { candidatos: CANDIDATOS, fora: {}, foraSemIdExato: null, avisos: ['tratamentos-indisponiveis'] } satisfies Coleta;
   }) as unknown as DepsDaCarga['coletar'];
   const rs: Array<[string | undefined, string | undefined]> = [];
@@ -264,22 +265,42 @@ test('a franquia fora do ar derruba a rodada nas 2 primeiras tentativas do dia e
     const r = await rodarCarga(unit, { ...d, agora: new Date(AGORA.getTime() + i * PASSO) });
     rs.push([r.motivo, r.situacao]);
   }
-  assert.deepEqual(tolerou, [false, false, true]);
+  assert.deepEqual(tolerou, [[false, false], [false, false], [true, false]]);
   assert.deepEqual(rs, [['falhou', undefined], ['falhou', undefined], [undefined, 'pronta']]);
   const l = armazem.linhas[0]!;
   assert.equal(l.situacao, 'pronta');
   assert.deepEqual((l.contagens as { avisos: string[] }).avisos, ['tratamentos-indisponiveis']); // quem confere o seco VÊ que veio sem o grupo da franquia
 });
 
-test('falha que NÃO é da franquia (Kommo, RH) não faz a rodada aceitar a lista sem o grupo dela', async () => {
-  const tolerou: boolean[] = [];
+test('falha do KOMMO só tolera o Kommo (depois de 2), nunca a franquia', async () => {
+  const tolerou: Array<[boolean, boolean]> = [];
   const { d } = deps({ estado: 'seco' });
-  d.coletar = (async (e: { tolerarIncompleta?: boolean }) => {
-    tolerou.push(e.tolerarIncompleta === true);
-    throw new Error('Kommo 500');
+  d.coletar = (async (e: { toleraFranquia?: boolean; toleraKommo?: boolean }) => {
+    tolerou.push([e.toleraFranquia === true, e.toleraKommo === true]);
+    throw new Error('kommo: sem o funil COMERCIAL');
   }) as unknown as DepsDaCarga['coletar'];
   for (let i = 0; i < 4; i++) await rodarCarga(unit, { ...d, agora: new Date(AGORA.getTime() + i * PASSO) });
-  assert.deepEqual(tolerou, [false, false, false, false]);
+  assert.deepEqual(tolerou, [[false, false], [false, false], [false, true], [false, true]]);
+});
+
+test('seco padrão só nas unidades Doutor Hérnia: crm_slug `default` (Instituto Trauma) fica desligado, a menos que alguém o ligue à mão (tela ou .env)', () => {
+  _limparMemoriaDaCarga();
+  _esquecerOBancoParaTeste();
+  _semearParaTeste([]);
+  assert.equal(estadoDaLista('doutor-hernia-porto', ''), 'seco');
+  assert.equal(ehDoutorHernia('doutor-hernia-porto'), true);
+  assert.equal(estadoDaLista('default', ''), 'desligado');
+  assert.equal(estadoDaLista('laboratorio-kommo', ''), 'desligado');
+  // ligado à mão pela tela: seco ou ligado valem
+  _semearParaTeste([{ slug: 'default', automacao: 'resgate-lista', estado: 'seco' }]);
+  assert.equal(estadoDaLista('default', ''), 'seco');
+  _semearParaTeste([]);
+  // ligado à mão pelo .env
+  assert.equal(estadoDaLista('default', 'default'), 'ligado');
+  // a tela pode desligar uma Doutor Hérnia
+  _semearParaTeste([{ slug: 'doutor-hernia-porto', automacao: 'resgate-lista', estado: 'desligado' }]);
+  assert.equal(estadoDaLista('doutor-hernia-porto', ''), 'desligado');
+  _semearParaTeste([]);
 });
 
 test('CARGA INTERROMPIDA: a gravação que não chegou ao RH (resposta incerta, nada gravado) é completada na rodada seguinte — uma vez só, sem duplicar', async () => {
