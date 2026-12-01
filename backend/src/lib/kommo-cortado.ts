@@ -53,12 +53,22 @@ const SEGUE_SEM_FRANQUIA = /^(unidade sem franquia conectada|telefone ilegível|
  *    responder paciente em tratamento — melhor calar que errar, como fazia a trava do Kommo («kommo-indisponivel»);
  *  - índice vencido/não carregado com o telefone NÃO achado, telefone ilegível, unidade sem franquia: segue (quem chama loga).
  */
-export function tratamentoNaFranquia(s: SinalDaFranquia): string | null {
+export function tratamentoNaFranquia(s: SinalDaFranquia, estrito = true): string | null {
+  // unidade que AINDA tem Kommo (`estrito = false`): o cartão ativo do Kommo já segura quase todo paciente; a franquia só cobre o que ele deixa passar (cartão
+  // fechado em «Perdido», cartão que nunca existiu). Aqui só o sinal FORTE cala — tratamento ativo ou sessão futura (a regra do #335): franquia que não
+  // respondeu, avaliação recente e o resto seguem como sempre, para não calar a Sofia com lead de verdade por dúvida.
+  if (!estrito) {
+    return s.tipo === 'paciente' && (s.tratamentoAtivo || s.sessaoFutura) ? motivoDoPaciente(s) : null;
+  }
   if (s.tipo === 'indisponivel') {
     if (SEGUE_SEM_FRANQUIA.test(s.motivo)) return null;
     return `não consegui conferir na franquia se é paciente em tratamento (${s.motivo.slice(0, 120)})`;
   }
   if (s.tipo !== 'paciente' || (!s.tratamentoAtivo && !s.sessaoFutura && !s.avaliacaoRecente)) return null;
+  return motivoDoPaciente(s);
+}
+
+function motivoDoPaciente(s: Extract<SinalDaFranquia, { tipo: 'paciente' }>): string {
   const por = [s.tratamentoAtivo ? 'tratamento ativo' : '', s.sessaoFutura ? 'sessão futura' : '', s.avaliacaoRecente ? `avaliação/retorno nos últimos ${DIAS_AVALIACAO_RECENTE} dias` : '']
     .filter(Boolean)
     .join(' + ');

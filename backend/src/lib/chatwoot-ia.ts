@@ -280,9 +280,10 @@ export async function perguntarTratamentoNaFranquia(
     logger.warn({ err: String(err), unit: unit.slug }, `${ID_IA}: não consegui pedir a carga do índice de telefones da franquia`);
   }
   const sinal = await (deps.consultar ?? consultarFranquia)(unit, telefone);
-  const motivo = tratamentoNaFranquia(sinal);
+  const cortada = kommoCortado(unit.slug);
+  const motivo = tratamentoNaFranquia(sinal, cortada);
   if (!motivo && sinal.tipo === 'indisponivel') {
-    logger.warn({ unit: unit.slug, motivo: sinal.motivo }, `${ID_IA}: unidade sem Kommo — a franquia não achou o telefone (${sinal.motivo}); a Sofia segue`);
+    logger.warn({ unit: unit.slug, motivo: sinal.motivo }, `${ID_IA}: ${cortada ? 'unidade sem Kommo — ' : ''}a franquia não achou o telefone (${sinal.motivo}); a Sofia segue`);
   }
   return motivo;
 }
@@ -440,8 +441,8 @@ async function vaiAtender(m: MensagemDoPaciente, lida: ConversaLida, p: PortasDa
     if (emPausa(unit)) return false; // unidade pausada: não ganha o selo «Sofia atendendo»
     if (foraDoHorarioDaIa(unit, p.agora?.())) return false; // fora do horário da IA (expediente, feriado): a equipe atende, sem selo
     if ((await p.cartaoNoKommo(unit, lida.telefone)) !== null) return false;
-    // unidade que saiu da Kommo: paciente em tratamento na franquia também não ganha o selo (a rodada vai calar)
-    if (kommoCortado(unit.slug) && p.tratamentoNaFranquia && (await p.tratamentoNaFranquia(unit, lida.telefone))) return false;
+    // paciente em tratamento na franquia também não ganha o selo (a rodada vai calar)
+    if (p.tratamentoNaFranquia && (await p.tratamentoNaFranquia(unit, lida.telefone))) return false;
     return true;
   };
   // a PROMESSA fica guardada: mensagens que chegam enquanto a primeira ainda consulta o Kommo esperam a mesma resposta
@@ -700,9 +701,11 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     return 'cartao-no-kommo';
   }
 
-  // unidade que SAIU da Kommo (kommo-cortado.ts): a trava do cartão não vale mais, e ela era quem segurava o paciente EM TRATAMENTO
-  // (cartão ativo no funil TRATAMENTO). Aqui quem responde é a franquia: tratamento ativo ou sessão futura = a Sofia não responde.
-  if (kommoCortado(unit.slug) && p.tratamentoNaFranquia) {
+  // paciente EM TRATAMENTO: pergunta à franquia. Unidade que SAIU da Kommo (kommo-cortado.ts): a trava do cartão não vale mais e é a franquia quem segura
+  // (tratamento ativo, sessão futura ou avaliação recente; franquia que não conferiu também cala). Unidade que ainda tem Kommo: o cartão ativo segurou acima;
+  // sobra o paciente cujo cartão está fechado em «Perdido» ou nunca existiu — aí só o sinal forte (tratamento ativo ou sessão futura) cala.
+  // Incidente de 30/11 (conversa 104, Parauapebas): paciente com sessão marcada para o dia seguinte, cartão em Perdido, a Sofia atendeu como lead.
+  if (p.tratamentoNaFranquia) {
     const tratamento = await p.tratamentoNaFranquia(unit, lida.telefone);
     if (tratamento) {
       info.motivo = tratamento;
