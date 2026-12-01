@@ -233,6 +233,8 @@ export interface Memoria {
   feitos: ReadonlySet<string>;
   /** quantas reativações da rotina (30/60/90) este contato já recebeu NA VIDA (o histórico de `feitos` é de 130 dias): ao chegar no limite, para */
   reativacoes?: number;
+  /** `regra|chave` que REALMENTE foram mandados (modo ligado; o seco só registra): é o que vale para «o mesmo modelo não sai duas vezes»; sem ele, vale `feitos` */
+  mandados?: ReadonlySet<string>;
 }
 
 export interface DadosDaUnidade {
@@ -1254,8 +1256,10 @@ export function decidirRegua(c: ConversaRegua, memoria: Memoria, agora: Date, un
     // a vida do contato: no máximo `MAX_REATIVACOES_POR_CONTATO` reativações da rotina (depois disso ele não é mais ex-lead, é caso perdido)
     if (REGRAS_DA_REATIVACAO.has(k.regra) && (memoria.reativacoes ?? 0) >= MAX_REATIVACOES_POR_CONTATO) continue;
     // o MESMO modelo de reativação não sai duas vezes para o mesmo contato: se a SDR (`sdr-reativacao`, por etiqueta) já mandou, a rotina espera, e vice-versa
-    if (k.regra === 'rotina-reativacao' && [...memoria.feitos].some((f) => f.startsWith('sdr-reativacao|'))) continue;
-    if (k.regra === 'sdr-reativacao' && [...memoria.feitos].some((f) => f.startsWith('rotina-reativacao|'))) continue;
+    // (só o que REALMENTE saiu conta: a linha de seco da rotina, que só registra, nunca segura a SDR)
+    const mandados = memoria.mandados ?? memoria.feitos;
+    if (k.regra === 'rotina-reativacao' && [...mandados].some((f) => f.startsWith('sdr-reativacao|'))) continue;
+    if (k.regra === 'sdr-reativacao' && [...mandados].some((f) => f.startsWith('rotina-reativacao|'))) continue;
     // «um degrau por vez, sem pular»: o degrau anterior (mesma chave) precisa ter saído (no papel também conta)
     if (k.requer && !memoria.feitos.has(`${k.requer}|${k.chave}`)) continue;
     // unidade sem antecipado: ninguém cobra Pix (a marca «Pagamento antecipado» na conversa não vale ali)

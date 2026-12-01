@@ -99,7 +99,8 @@ export function _esquecerAniversariantes(): void {
 export async function aniversariantesDaFranquia(deps: DepsDoAniversario, slug: string, conversas: readonly ConversaRegua[], agora: Date): Promise<Map<number, string>> {
   const saida = new Map<number, string>();
   const hora = new Date(agora.getTime() - 3 * 3600_000).getUTCHours();
-  if (hora < HORAS_DE_CONSULTA[0] || hora >= HORAS_DE_CONSULTA[1]) return saida;
+  // a franquia só é CONSULTADA de manhã (8–13 h); o que já está no cache vale o expediente inteiro (a trava «quem faz anos cede o dia» não pode sumir às 13 h)
+  const podeConsultar = hora >= HORAS_DE_CONSULTA[0] && hora < HORAS_DE_CONSULTA[1];
   const hoje = diaEmBelem(agora);
   let novas = 0;
   let fichasNovas = 0;
@@ -109,7 +110,7 @@ export async function aniversariantesDaFranquia(deps: DepsDoAniversario, slug: s
     const k = `${slug}|${semAcento(c.nome)}|${c.telefone.replace(/\D/g, '')}`;
     let achado = buscasFeitas.get(k);
     if (!achado || achado.ate < agora.getTime()) {
-      if (novas >= MAX_BUSCAS_NOVAS_POR_CICLO) continue;
+      if (!podeConsultar || novas >= MAX_BUSCAS_NOVAS_POR_CICLO) continue;
       novas++;
       const lista = await deps.buscar(c.nome.trim()).catch(() => null);
       if (lista === null) continue; // a franquia não respondeu: tenta no próximo ciclo (não guarda o «não»)
@@ -122,7 +123,7 @@ export async function aniversariantesDaFranquia(deps: DepsDoAniversario, slug: s
     const chaveDaFicha = `${slug}|${achado.id}`;
     let ficha = fichasLidas.get(chaveDaFicha);
     if (!ficha || ficha.ate < agora.getTime()) {
-      if (fichasNovas >= MAX_FICHAS_NOVAS_POR_CICLO) continue;
+      if (!podeConsultar || fichasNovas >= MAX_FICHAS_NOVAS_POR_CICLO) continue;
       fichasNovas++;
       const f = await deps.ficha(achado.id).catch(() => null);
       if (!f) continue;

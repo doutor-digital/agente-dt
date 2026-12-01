@@ -150,3 +150,17 @@ test('consulta à franquia limitada por ciclo (buscas e fichas novas), cache por
   await A.aniversariantesDaFranquia(outra.d, 'outra', conversas.slice(0, 3), new Date(MANHA.getTime() + 2 * 86_400_000));
   assert.equal(outra.fichas.length, 3);
 });
+
+test('fora de 8–13 h não consulta a franquia, mas o que já está no cache continua valendo o expediente inteiro (a trava do dia do aniversário não some às 13 h)', async () => {
+  A._esquecerAniversariantes();
+  const c = [conv(1, 'Maria da Silva', '+5594999745062')];
+  const { d, buscas } = deps({ clientes: { 'Maria da Silva': [cl(10, 'Maria da Silva', '94999745062')] }, fichas: { 10: { birthdate: '1980-11-17', status: 'ATIVO' } } });
+  assert.equal((await A.aniversariantesDaFranquia(d, 'u', c, MANHA)).size, 1);
+  const tarde = await A.aniversariantesDaFranquia(d, 'u', c, new Date('2026-11-17T18:00:00Z')); // 15:00 em Belém
+  assert.deepEqual([...tarde.entries()], [[1, '2026-11-17']]);
+  assert.equal(buscas.length, 1, 'não consultou de novo');
+  // sem cache, à tarde não consulta nada
+  A._esquecerAniversariantes();
+  assert.equal((await A.aniversariantesDaFranquia(d, 'u', c, new Date('2026-11-17T18:00:00Z'))).size, 0);
+  assert.equal(buscas.length, 1);
+});

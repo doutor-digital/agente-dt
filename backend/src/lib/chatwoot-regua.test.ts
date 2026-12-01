@@ -1328,3 +1328,12 @@ test('a mensagem MANDADA PELA RÉGUA leva a marca content_attributes.regua e nã
   assert.equal(c?.contatoId, 55);
   assert.equal(c?.prioridade, 'urgent');
 });
+
+test('a linha de SECO da rotina de reativação (só registro) não segura a SDR por etiqueta; só o que realmente saiu conta', () => {
+  const v = { etapa: visto('Perdido', '2026-10-01T12:00:00Z'), 'etiqueta:reativacao': visto('sim', '2026-10-31T11:00:00Z') };
+  const c = conv({ attrs: { etapa: 'Perdido' }, etiquetas: ['reativacao'] });
+  const quando = Z('2026-10-31T12:00:00Z');
+  const feitos = new Set(['rotina-reativacao|reativacao@perdido@x']);
+  assert.ok(regras(decidirRegua(c, { vistos: vistos(v), feitos, mandados: new Set() }, quando, U)).includes('sdr-reativacao'), 'só registro: a SDR sai');
+  assert.ok(!regras(decidirRegua(c, { vistos: vistos(v), feitos, mandados: feitos }, quando, U)).includes('sdr-reativacao'), 'a rotina mandou de verdade: a SDR espera');
+});

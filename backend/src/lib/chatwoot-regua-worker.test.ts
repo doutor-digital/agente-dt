@@ -1107,6 +1107,16 @@ test('alerta «sem resposta» não rebaixa a prioridade URGENTE do lead quente; 
   }
 });
 
+test('seco só registra: as linhas de rotina em seco não gastam o teto de escritas do ciclo (os lembretes de consulta não esperam por elas)', async () => {
+  const f = armazemFalso();
+  const n = MAX_MENSAGENS_POR_CICLO + 5;
+  const c = chatFalso(() => Array.from({ length: n }, (_, i) => bruta(100 + i, { attrs: {}, ultima: MSG_5MIN })));
+  const d = comRotinas(f.armazem, c.chat, { 'chatwoot-alerta-sem-resposta': 'seco' });
+  await rodarAlerta(d, 'ligado');
+  assert.equal(f.disparos.filter((x) => x.regra === 'alerta-sem-resposta' && x.modo === 'seco').length, n, 'todas registradas, sem parar no teto do ciclo');
+  assert.equal(c.mensagens.length, 0);
+});
+
 // ── tela «Robôs»: robô desligado, tempo e modelo configurados ──
 
 const ajustesDe = (o: { desligados?: string[]; tempoMin?: Record<string, number>; modelos?: Record<string, string> }): DepsDoCiclo['ajustes'] => async () => ({

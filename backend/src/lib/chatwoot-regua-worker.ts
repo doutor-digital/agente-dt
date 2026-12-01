@@ -542,8 +542,13 @@ export async function executarInterna(
   if (acao === 'alerta-sem-resposta' || acao === 'prometeu-sem-marcar' || acao === 'agendamento-perdido') {
     // nunca rebaixa a urgente do lead quente parado
     if (acao === 'alerta-sem-resposta' && c.prioridade !== 'urgent') {
-      await chat.prioridade(c.id, 'high');
-      c.prioridade = 'high';
+      try {
+        await chat.prioridade(c.id, 'high');
+        c.prioridade = 'high';
+      } catch (err) {
+        // a falha na prioridade não pode engolir o aviso à equipe (a chave já foi registrada: não haveria nova tentativa)
+        logger.warn({ err: String(err), conversa: c.id }, `${ID_REGUA}: não consegui pôr a prioridade alta — o aviso à equipe segue`);
+      }
     }
     if (extra.avisarTelegram) {
       const quem = c.nome || c.telefone || `conversa ${c.id}`;
@@ -604,7 +609,13 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
   const caixasDaUnidade = Object.entries(CAIXAS_REGUA).filter(([, s]) => s === slug).map(([c]) => Number(c));
   const feitosLinhas = await armazem.feitos(caixa, new Date(agora.getTime() - DIAS_DE_FEITOS * 86_400_000));
   const feitosPorConversa = new Map<number, Set<string>>();
+  const mandadosPorConversa = new Map<number, Set<string>>(); // só o que saiu de verdade (modo ligado)
   for (const f of feitosLinhas) {
+    if (f.modo !== 'seco') {
+      const m = mandadosPorConversa.get(f.conversationId) ?? new Set<string>();
+      m.add(`${f.regra}|${f.chave}`);
+      mandadosPorConversa.set(f.conversationId, m);
+    }
     // a linha de SECO (só o registro da medição) de uma rotina que já está LIGADA não segura o envio
     const auto = AUTOMACAO_DA_REGRA[f.regra];
     if (f.modo === 'seco' && auto && estadoDaRotina(auto) === 'ligado') continue;
@@ -711,8 +722,10 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       // a que fala junta o que TODAS as conversas do mesmo telefone já mandaram (mesma regra|chave): conversa nova não repete a véspera
       const feitosDaConversa = new Set<string>(feitosPorConversa.get(c.id) ?? []);
       for (const id of irmas) for (const f of feitosPorConversa.get(id) ?? []) feitosDaConversa.add(f);
+      const mandados = new Set<string>(mandadosPorConversa.get(c.id) ?? []);
+      for (const id of irmas) for (const f of mandadosPorConversa.get(id) ?? []) mandados.add(f);
       const vida = [c.id, ...irmas].reduce((n, id) => n + (reativacoesDaVida?.get(id) ?? 0), 0);
-      const { disparos, perdidas, seguradas } = decidirRegua(c, { vistos, feitos: feitosDaConversa, reativacoes: vida }, agora, unidade, ajustes.regua);
+      const { disparos, perdidas, seguradas } = decidirRegua(c, { vistos, feitos: feitosDaConversa, reativacoes: vida, mandados }, agora, unidade, ajustes.regua);
       for (const r of perdidas) resumo.perdidas[r] = (resumo.perdidas[r] ?? 0) + 1;
       // retomada de lead que não saiu porque a conversa tem consulta de pé ou avaliou há pouco: fica no log (quem pôs a etiqueta pergunta por que não saiu)
       if (seguradas) logger.debug({ caixa, conversa: c.id, regras: seguradas }, `${ID_REGUA}: retomada de lead segurada — a conversa tem consulta de pé ou avaliou há pouco`);
@@ -867,10 +880,11 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
             }
           }
         }
-        mensagens++;
+        // as rotinas e alertas novos em SECO só REGISTRAM (a medição fica em `chatwoot_regua_disparo`): nenhuma nota privada em conversa real,
+        // e por isso também não gastam o teto de escritas do ciclo (os lembretes de consulta, de prazo curto, não esperam por elas)
+        const soRegistro = modo === 'seco' && !!idAutomacao;
+        if (!soRegistro) mensagens++;
         try {
-          // as rotinas e alertas novos em SECO só REGISTRAM (a medição fica em `chatwoot_regua_disparo`): nenhuma nota privada em conversa real
-          const soRegistro = modo === 'seco' && !!idAutomacao;
           if (!soRegistro) await deps.chat.mensagem(c.id, texto, privada, template);
           if (faltou) resumo.faltando++;
           else if (seguradaNoKommo) resumo.noKommo++;
