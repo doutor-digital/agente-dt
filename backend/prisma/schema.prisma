@@ -3376,6 +3376,8 @@ model VigiaAlerta {
   ultimoAvisoEm DateTime? @map("ultimo_aviso_em")
   lembretes     Int       @default(0)
   resolvidoEm   DateTime? @map("resolvido_em")
+  /// vigia dos canais: por onde saiu o último aviso ('grupo' = WhatsApp, 'telegram' = Telegram do João); nulo nos alertas da IA
+  ultimoAvisoVia String?  @map("ultimo_aviso_via")
 
   @@map("vigia_alertas")
 }

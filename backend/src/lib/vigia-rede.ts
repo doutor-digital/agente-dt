@@ -340,7 +340,7 @@ export type Acao = 'novo' | 'lembrete' | 'voltou' | 'atualizar' | 'absorver' | '
  * - `absorver`  : aberto mas agora é consequência de outro aviso: fecha sem falar;
  * - `nada`      : nada a fazer.
  */
-export function decidir(p: Problema, estado: EstadoAlerta | null, agora: Date, lembreteMs: number = LIMIARES.lembreteMs): Acao {
+export function decidir(p: Pick<Problema, 'ativo' | 'suprimidoPor' | 'podeFechar' | 'reabreSoComProva'>, estado: EstadoAlerta | null, agora: Date, lembreteMs: number = LIMIARES.lembreteMs): Acao {
   const aberto = estado !== null && estado.resolvidoEm === null;
   if (!aberto) return p.ativo && !p.suprimidoPor ? 'novo' : 'nada';
 
