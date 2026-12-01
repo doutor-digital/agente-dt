@@ -382,3 +382,25 @@ test('o texto do modelo que temos bate com o que a Meta aprovou (e recusa se mud
   assert.match(pendente.ok ? '' : pendente.motivo, /PENDING/);
   assert.equal(compararComAMeta(def, daMeta('APPROVED', corpoDaMeta.replace('Parabéns', 'Olá'))).ok, false, 'texto mudou na Meta');
 });
+
+test('01/12 Tramitação 1667: telefone colado do WhatsApp (marcas invisíveis de direção + hífen U+2011) é lido', () => {
+  const desc = '‪+55 63 99118‑0930‬\nCaptação Dra Amanda. Bpc do filho indeferido.';
+  assert.equal(A.lerTelefone(desc).telefone, '5563991180930');
+  assert.equal(A.lerTelefone('contato: (63) 99118–0930').telefone, '5563991180930');
+  assert.equal(A.lerTelefone('⁦(63) 99118−0930⁩').telefone, '5563991180930');
+  // título com marca invisível na frente continua sendo "Atendimento"
+  const t = A.lerTitulo('‪Atendimento- Sheyla Cavalcante Miranda - presencial (Dra Amanda)‬');
+  assert.ok(t);
+  assert.equal(t!.modalidade, 'presencial');
+  // a atividade real de 01/12 inteira: telefone, modalidade e nome
+  const l = A.lerAtividade(
+    { id: 1667, type: 'Task', title: 'Atendimento- Sheyla Cavalcante Miranda - presencial (Dra Amanda)', description: desc, completed: false, all_day: false, start: '2026-12-01T14:30:00.000-03:00', created_at: '2026-11-30T15:00:00.000-03:00', updated_at: '2026-12-01T08:40:00.000-03:00' },
+    new Date('2026-12-01T09:00:00-03:00'),
+  );
+  assert.equal(l.tipo, 'analise');
+  if (l.tipo === 'analise') {
+    assert.equal(l.analise.telefone, '5563991180930');
+    assert.equal(l.analise.modalidade, 'presencial');
+    assert.deepEqual(l.analise.recusas, []);
+  }
+});
