@@ -89,7 +89,7 @@ test('trava no cartão: Petrópolis lê o cartão — Caxias e vazio recusam, Pe
   assert.deepEqual(caxias.lidos, [10]);
 
   const vazio = kommoFalso(cartao(null));
-  assert.equal((await travaDaUnidadeDeAtendimento(unidade(PETRO), 11, vazio.kommo))?.motivo, MSG_VAZIO);
+  assert.equal((await travaDaUnidadeDeAtendimento(unidade(PETRO), 11, vazio.kommo, { divisaoDesfeita: async () => false }))?.motivo, MSG_VAZIO);
 
   const petro = kommoFalso(cartao('Petrópolis'));
   assert.equal(await travaDaUnidadeDeAtendimento(unidade(PETRO), 12, petro.kommo), null);

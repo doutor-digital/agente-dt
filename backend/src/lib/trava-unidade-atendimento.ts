@@ -14,13 +14,14 @@
  * Na conta com unidade de atendimento (as de `REGRAS_POR_UNIDADE`, hoje só Petrópolis):
  *  - cartão da cidade da franquia (`cidadeDaFranquia`) → segue normal;
  *  - cartão de OUTRA cidade → recusa, sem chamar a franquia;
- *  - campo VAZIO → recusa: a SDR escolhe a unidade antes de marcar ou cadastrar;
+ *  - campo VAZIO → recusa: a SDR escolhe a unidade antes de marcar ou cadastrar (exceto com a divisão desfeita, abaixo);
  *  - cartão que não deu para ler (sem lead, Kommo fora) → recusa. Trava que falha aberta não é trava.
  * Nas outras unidades nada muda: a função devolve null na hora, sem nem ler o Kommo.
  *
- * DIVISÃO DESFEITA (01/12/2026): com a linha de `unit_crm_compartilhado` em `ativo=false` (o João separou o Kommo de
- * Petrópolis do de Caxias em 12/11), o campo VAZIO deixa de recusar — o Kommo é só desta cidade, então cartão sem unidade
- * é da franquia. Cartão marcado com OUTRA cidade segue recusado. Sem a linha desativada, tudo como antes.
+ * DIVISÃO DESFEITA (01/12/2026): quando TODAS as linhas da conta em `unit_crm_compartilhado` estão em `ativo=false` e as
+ * irmãs têm Kommo PRÓPRIO (Petrópolis × Caxias, 12/11: o João separou os dois Kommos), o campo VAZIO deixa de recusar — o
+ * Kommo é só desta cidade, então cartão sem unidade é da franquia (`contaSemDivisao`, lida com cache de 30 s). Cartão marcado
+ * com OUTRA cidade segue recusado. `ativo=false` com o Kommo ainda compartilhado NÃO conta: tudo como antes.
  *
  * RESERVA (14/10/2026, PR #58): quando a conta tem a divisão gravada em `unit_crm_compartilhado` — Petrópolis e
  * Caxias como duas unidades, cada uma com o seu token —, quem decide é o roteamento (`crm-compartilhado.ts`:
@@ -94,18 +95,18 @@ const ILEGIVEL: TravaDaFranquia = {
 export function travaPeloCampo(
   regras: RegrasDaUnidade | null,
   noCartao: string | null,
-  opcoes: { vazioEDaFranquia?: boolean } = {},
+  ajustes: { vazioEDaFranquia?: boolean } = {},
 ): TravaDaFranquia | null {
   if (!regras) return null;
   const valor = noCartao?.trim() || null;
-  if (!valor && opcoes.vazioEDaFranquia) return null;
+  if (!valor && ajustes.vazioEDaFranquia) return null;
   if (!valor) {
-    const opcoes = cidadesDa(regras).join(' ou ');
+    const cidades = cidadesDa(regras).join(' ou ');
     return {
       codigo: 'unidade_vazia',
-      motivo: `Escolha a unidade de atendimento do cartão (${opcoes}) antes de marcar ou cadastrar.`,
+      motivo: `Escolha a unidade de atendimento do cartão (${cidades}) antes de marcar ou cadastrar.`,
       paraIa:
-        `RECUSADO: o cartão ainda não diz a unidade de atendimento (${opcoes}) e por aqui só dá para mexer na agenda de ` +
+        `RECUSADO: o cartão ainda não diz a unidade de atendimento (${cidades}) e por aqui só dá para mexer na agenda de ` +
         `${regras.cidadeDaFranquia}. Não cadastre nem mexa na agenda: transfira para a equipe escolher a unidade.`,
       resumo: 'cartão sem unidade de atendimento',
     };
@@ -129,7 +130,7 @@ export async function travaDaUnidadeDeAtendimento(
   unit: Unit,
   leadId: number | null | undefined,
   kommo?: Pick<KommoClient, 'getLead'> | null,
-  deps: { divisaoDesfeita?: (unitId: string) => Promise<boolean> } = {},
+  deps: { divisaoDesfeita?: (unit: Pick<Unit, 'id' | 'kommoSubdomain'>) => Promise<boolean> } = {},
 ): Promise<TravaDaFranquia | null> {
   const regras = regrasDaUnidade(unit.slug);
   if (!regras) return null;
@@ -145,7 +146,7 @@ export async function travaDaUnidadeDeAtendimento(
       // Petrópolis, 01/12/2026: desde 12/11 o Kommo é só de Petrópolis (divisão desfeita) e 136 de 312 cartões novos têm o
       // campo vazio — a trava de campo vazio travava a marcação da Sofia justo na hora de oferecer o horário. Só lê a
       // divisão quando o campo vem vazio (o único caso em que ela muda a resposta).
-      const vazioEDaFranquia = !valor && (await (deps.divisaoDesfeita ?? divisaoDesfeita)(unit.id));
+      const vazioEDaFranquia = !valor && (await (deps.divisaoDesfeita ?? divisaoDesfeita)(unit));
       trava = travaPeloCampo(regras, valor, { vazioEDaFranquia });
     }
   }
