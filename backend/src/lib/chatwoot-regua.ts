@@ -211,6 +211,11 @@ export interface ConversaRegua {
    */
   pacienteEscreveuEm?: Date | null;
   /**
+   * Quando a EQUIPE HUMANA falou por último (mensagem pública de uma pessoa, nunca a da régua nem a de espera), lido do histórico pelo worker. `null` = nunca;
+   * ausente = o worker não leu (vale a última pública da listagem, se for de uma pessoa). Encerra as escadas de esquecidos mesmo que a régua fale depois.
+   */
+  equipeFalouEm?: Date | null;
+  /**
    * Conversa criada pela importação da Kommo: os eventos do CAPI que o estado VINDO DA KOMMO já alcança (gravados pelo importador no momento de importar:
    * `additional_attributes.kommo_capi_inicial`). O CAPI os trata como «inicial» para sempre — determinístico, sem depender de marca, de ciclo nem de cópia do servidor.
    * Ausente = conversa que não é da Kommo (ou importada sem a lista): vale a regra de sempre (etiqueta `historico`).
@@ -235,6 +240,8 @@ export interface Memoria {
   reativacoes?: number;
   /** `regra|chave` que REALMENTE foram mandados (modo ligado; o seco só registra): é o que vale para «o mesmo modelo não sai duas vezes»; sem ele, vale `feitos` */
   mandados?: ReadonlySet<string>;
+  /** quando cada `regra|chave` foi registrado (o worker lê do banco): exige 24 h entre um degrau e o anterior e conta os 30 dias das sequências */
+  feitosEm?: ReadonlyMap<string, Date>;
 }
 
 export interface DadosDaUnidade {
@@ -707,6 +714,8 @@ export const LIMITE_DA_ROTINA_MS = 3 * 24 * 3600_000;
 /** As regras da reativação do ex-lead (a vida do contato tem no máximo `MAX_REATIVACOES_POR_CONTATO` delas) e o limite. */
 export const REGRAS_DA_REATIVACAO: ReadonlySet<string> = new Set(['rotina-reativacao', 'exlead-60', 'exlead-90']);
 export const MAX_REATIVACOES_POR_CONTATO = 3;
+/** As sequências que excluem os esquecidos (a falta e a decisão pós-consulta já falam com o paciente nesse momento). */
+export const REGRAS_DAS_SEQUENCIAS: ReadonlySet<string> = new Set(['falta-mesmo-dia', 'falta-48h', 'decisao-4d', 'decisao-7d', 'decisao-30d']);
 /** Regras que só falam com o modelo APROVADO na Meta (nunca texto livre): enquanto não aprova, fica só a nota «modelo não aprovado». */
 export const REGRAS_SO_COM_MODELO_APROVADO: ReadonlySet<string> = new Set(['aniversario', 'aniversario-tratamento']);
 /**
@@ -993,8 +1002,9 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
   const doPaciente = publicaUlt && !publicaUlt.saida ? publicaUlt : null;
   // quando o paciente escreveu por último: o histórico lido pelo worker (a régua não conta); sem ele, a última pública da listagem se for dele
   const pacienteEm: Date | null = c.pacienteEscreveuEm !== undefined ? c.pacienteEscreveuEm : (doPaciente?.criadaEm ?? null);
-  // a última pública é de uma pessoa da EQUIPE (não da própria régua): ela assumiu a conversa
+  // a EQUIPE humana (não a própria régua) falou por último: o histórico lido pelo worker; sem ele, a última pública da listagem se for de uma pessoa
   const equipeUlt = publicaUlt?.saida && publicaUlt.autorTipo === 'user' && !publicaUlt.daRegua ? publicaUlt : null;
+  const equipeEm: Date | null = c.equipeFalouEm !== undefined ? c.equipeFalouEm : (equipeUlt?.criadaEm ?? null);
   // o paciente pediu SAIR na última mensagem; o histórico inteiro (todas as conversas do contato) é conferido pelo worker antes de mandar
   const pediuSair = !!doPaciente && pediuParaSair(doPaciente.texto);
   const pausadaPelaEquipe = c.etiquetas.includes('ia-pausada');
@@ -1013,7 +1023,8 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
    */
   const escada = (o: { chavePrefixo: string; base: Date; dias: readonly number[]; regras: readonly string[]; modelos: readonly string[] }) => {
     if (pacienteEm && pacienteEm.getTime() > o.base.getTime()) return;
-    if (equipeUlt && equipeUlt.criadaEm.getTime() > o.base.getTime()) return;
+    // «houve fala humana da equipe depois do início da escada»: vale mesmo que outra regra da régua (decisão-4d…) tenha falado depois
+    if (equipeEm && equipeEm.getTime() > o.base.getTime()) return;
     const inicio = o.base;
     const chave = `${o.chavePrefixo}@${inicio.toISOString()}`;
     o.dias.forEach((d, i) => {
@@ -1250,9 +1261,23 @@ export function decidirRegua(c: ConversaRegua, memoria: Memoria, agora: Date, un
   const perdidas: string[] = [];
   const aberta = janelaAberta(agora);
   const seguradas: string[] = [];
-  for (const k of candidatos(c, memoria.vistos, ajustes)) {
+  const todos = candidatos(c, memoria.vistos, ajustes);
+  const recente = (f: string): boolean => {
+    const quando = memoria.feitosEm?.get(f);
+    return !quando || agora.getTime() - quando.getTime() < 30 * DIA;
+  };
+  const emSequencia = todos.some((k) => REGRAS_DAS_SEQUENCIAS.has(k.regra)) || [...memoria.feitos].some((f) => REGRAS_DAS_SEQUENCIAS.has(f.split('|')[0]!) && recente(f));
+  for (const k of todos) {
     if (agora.getTime() < k.alvo.getTime()) continue;
     if (memoria.feitos.has(`${k.regra}|${k.chave}`)) continue;
+    // os esquecidos NÃO rodam em conversa que está numa sequência de FALTA ou de DECISÃO pós-consulta, aberta ou concluída nos últimos 30 dias: uma sequência exclui a outra
+    if (k.regra.startsWith('esquecido-') && emSequencia) continue;
+    // 24 h desde o degrau anterior: o atrasado pelo teto/domingo não sai junto com o seguinte
+    if (k.requer) {
+      if (disparos.some((x) => x.regra === k.requer && x.chave === k.chave)) continue;
+      const antes = memoria.feitosEm?.get(`${k.requer}|${k.chave}`);
+      if (antes && agora.getTime() - antes.getTime() < DIA) continue;
+    }
     // a vida do contato: no máximo `MAX_REATIVACOES_POR_CONTATO` reativações da rotina (depois disso ele não é mais ex-lead, é caso perdido)
     if (REGRAS_DA_REATIVACAO.has(k.regra) && (memoria.reativacoes ?? 0) >= MAX_REATIVACOES_POR_CONTATO) continue;
     // o MESMO modelo de reativação não sai duas vezes para o mesmo contato: se a SDR (`sdr-reativacao`, por etiqueta) já mandou, a rotina espera, e vice-versa

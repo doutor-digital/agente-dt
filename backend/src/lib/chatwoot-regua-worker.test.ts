@@ -1063,6 +1063,22 @@ test('SAIR: quem pediu (em qualquer conversa, qualquer data) não recebe rotina;
   assert.equal(c.mensagens.filter((m) => !m.privada).length, 1);
 });
 
+test('SAIR é conferido DEPOIS do teto: o que o teto segura não gasta leitura do Chatwoot', async () => {
+  const salvo = process.env.CHATWOOT_ROTINA_TETO_DIA;
+  process.env.CHATWOOT_ROTINA_TETO_DIA = '1';
+  try {
+    const f = armazemFalso();
+    const c = chatFalso(() => [9, 10, 11].map((id) => bruta(id, { attrs: { etapa: 'Esperando humano' } })), { aprovados: ['parau_rotina_aniversario'] });
+    const consultas: number[] = [];
+    await cicloDeAniversario(f, c, 3, 'ligado', { pediuSair: async (cv) => { consultas.push(cv.id); return null; } });
+    assert.equal(c.mensagens.filter((m) => !m.privada).length, 1, 'só a primeira, pelo teto');
+    assert.equal(consultas.length, 1, 'as duas que o teto segurou nem foram conferidas');
+  } finally {
+    if (salvo === undefined) delete process.env.CHATWOOT_ROTINA_TETO_DIA;
+    else process.env.CHATWOOT_ROTINA_TETO_DIA = salvo;
+  }
+});
+
 test('aniversário só sai com o modelo APROVADO na caixa Cloud: nunca como texto livre (caixa sem Cloud, janela de 24 h aberta, modelo não aprovado)', async () => {
   // caixa 2 (sem WhatsApp Cloud): só a nota, nunca o texto do parabéns
   const a = armazemFalso();

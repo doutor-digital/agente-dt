@@ -25,6 +25,7 @@ import {
   novaMemoriaDaIa,
   REPETE_SE_OCUPADA_MS,
   rodarSofia,
+  registrarAvisoEmSeco,
   TETO_SOFIA_POR_DIA,
   type Fala,
   type PortasDaIa,
@@ -798,4 +799,18 @@ test('falas e assinatura: a mensagem de espera da demora é invisível para a So
   assert.equal(assinaturaDaConversa(m), assinaturaDaConversa([m[0]!]), 'a assinatura não muda com a mensagem de espera (a rodada não é descartada por «mudou»)');
   // resposta de gente continua valendo
   assert.equal(falasDaConversa([...m, msg(1, 'Oi Maria, posso ajudar?')]), null);
+});
+
+test('aviso de agendamento em SECO: só o banco (uma linha em chatwoot_regua_disparo), nenhuma nota na conversa; unidade sem caixa não grava', async () => {
+  const linhas: Array<Record<string, unknown>> = [];
+  const r = await registrarAvisoEmSeco({ slug: 'doutor-hernia-parauapebas', conversa: 12, data: '2026-11-17', hora: '09:00' }, 'Maria marcou para terça às 9h', async (d) => void linhas.push(d));
+  assert.equal(linhas.length, 1);
+  assert.equal(r?.modo, 'seco');
+  assert.equal(r?.regra, 'aviso-agendamento');
+  assert.equal(r?.chave, '2026-11-17T09:00');
+  assert.ok(String(r?.texto).startsWith('🧪 [SECO]'));
+  assert.equal(await registrarAvisoEmSeco({ slug: 'unidade-sem-caixa', conversa: 1, data: '2026-11-17', hora: '09:00' }, 'x', async (d) => void linhas.push(d)), null);
+  assert.equal(linhas.length, 1);
+  // já registrado (P2002): não explode
+  await registrarAvisoEmSeco({ slug: 'doutor-hernia-parauapebas', conversa: 12, data: '2026-11-17', hora: '09:00' }, 'x', async () => { throw Object.assign(new Error('dup'), { code: 'P2002' }); });
 });

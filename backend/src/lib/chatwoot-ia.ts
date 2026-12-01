@@ -292,6 +292,21 @@ export async function perguntarTratamentoNaFranquia(
 }
 
 /** `tokenRobo`: o token do robô DESTA conta (undefined = o de Parauapebas, `CHATWOOT_SOFIA_BOT_TOKEN`; null = sem robô; texto = o da clínica de conta própria). */
+/** O aviso de agendamento em SECO: só grava a linha da medição em `chatwoot_regua_disparo` (a caixa é a da unidade); nenhuma nota na conversa. Devolve a linha gravada (ou null). */
+export async function registrarAvisoEmSeco(
+  a: { slug: string; conversa: number; data: string; hora: string },
+  texto: string,
+  gravar: (dados: { caixa: number; conversationId: number; regra: string; chave: string; modo: string; texto: string }) => Promise<unknown> = (data) => prisma.chatwootReguaDisparo.create({ data }),
+): Promise<{ caixa: number; conversationId: number; regra: string; chave: string; modo: string; texto: string } | null> {
+  const caixa = Number(Object.entries(CAIXAS_REGUA).find(([, slug]) => slug === a.slug)?.[0]);
+  if (!Number.isInteger(caixa) || caixa <= 0) return null;
+  const linha = { caixa, conversationId: a.conversa, regra: 'aviso-agendamento', chave: `${a.data}T${a.hora}`, modo: 'seco', texto: `🧪 [SECO] Aviso que iria para o WhatsApp do João: ${texto}`.slice(0, 1000) };
+  await Promise.resolve(gravar(linha)).catch((err: { code?: string }) => {
+    if (err?.code !== 'P2002') logger.warn({ err: String(err), conversa: a.conversa }, `${ID_IA}: não registrei o aviso de agendamento do seco`);
+  });
+  return linha;
+}
+
 export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string | null } = {}): PortasDaIa {
   const chat: PortaDoChatwoot = portaDoChatwoot(ctx);
   // Sofia como ROBÔ do Chatwoot (chatwoot-sofia-bot.ts): só com CHATWOOT_SOFIA_COMO_BOT=1 + CHATWOOT_SOFIA_BOT_TOKEN; senão, null
@@ -311,7 +326,8 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       if (e === 'desligado') return;
       const texto = textoDoAviso({ unidade: a.unidade, paciente: a.paciente, dia: dataPorExtenso(a.data), hora: a.hora });
       if (e === 'seco') {
-        await chat.nota(a.conversa, `🧪 [SECO] Aviso que iria para o WhatsApp do João:\n\n${texto}`);
+        // SECO: só o banco (a medição fica em `chatwoot_regua_disparo`); nenhuma nota na conversa real
+        await registrarAvisoEmSeco(a, texto);
         return;
       }
       await avisarJoao(texto, chaveDoAviso(a.slug, a.conversa, a.data, a.hora), 6 * 60 * 60_000);

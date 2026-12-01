@@ -14,6 +14,7 @@ import {
   camposDoModelo,
   janelaDe24hAberta,
   paraParametro,
+  candidatos,
   conversaDoChatwoot,
   resumoDaMensagem,
   decidirEtiquetaCelular,
@@ -259,17 +260,14 @@ test('falta-mesmo-dia: ao ver «Não compareceu» no dia da consulta', () => {
   assert.deepEqual(regras(rodar(conv({ attrs }), '2026-11-18T13:00:00Z', { situacao_consulta: visto('Não compareceu', '2026-11-18T13:00:00Z') })), []);
 });
 
-/** a falta também acende a escada dos «esquecidos» (teste próprio mais abaixo): nos testes da falta só interessa o resto */
-const semEsquecidos = (d: { disparos: Disparo[] }) => regras(d).filter((r) => !r.startsWith('esquecido'));
-
 test('falta-48h: 48 h depois da consulta, só nas etapas da consulta; sem-follow-up segura', () => {
   const attrs = { etapa: 'Agendado', situacao_consulta: 'Não compareceu', data_consulta: '2026-11-17', hora_consulta: '14:30' };
-  assert.deepEqual(semEsquecidos(rodar(conv({ attrs }), '2026-11-19T17:29:00Z')), []);
-  assert.deepEqual(semEsquecidos(rodar(conv({ attrs }), '2026-11-19T17:30:00Z')), ['falta-48h']);
-  assert.deepEqual(semEsquecidos(rodar(conv({ attrs: { ...attrs, etapa: 'Fechou' } }), '2026-11-19T17:30:00Z')), ['falta-48h']);
-  assert.deepEqual(semEsquecidos(rodar(conv({ attrs: { ...attrs, etapa: 'Perdido' } }), '2026-11-19T17:30:00Z')), []);
-  assert.deepEqual(semEsquecidos(rodar(conv({ attrs, etiquetas: ['sem-follow-up'] }), '2026-11-19T17:30:00Z')), []);
-  assert.deepEqual(semEsquecidos(rodar(conv({ attrs }), '2026-11-19T17:30:00Z', {}, ['falta-48h|2026-11-17T14:30'])), []);
+  assert.deepEqual(regras(rodar(conv({ attrs }), '2026-11-19T17:29:00Z')), []);
+  assert.deepEqual(regras(rodar(conv({ attrs }), '2026-11-19T17:30:00Z')), ['falta-48h']);
+  assert.deepEqual(regras(rodar(conv({ attrs: { ...attrs, etapa: 'Fechou' } }), '2026-11-19T17:30:00Z')), ['falta-48h']);
+  assert.deepEqual(regras(rodar(conv({ attrs: { ...attrs, etapa: 'Perdido' } }), '2026-11-19T17:30:00Z')), []);
+  assert.deepEqual(regras(rodar(conv({ attrs, etiquetas: ['sem-follow-up'] }), '2026-11-19T17:30:00Z')), []);
+  assert.deepEqual(regras(rodar(conv({ attrs }), '2026-11-19T17:30:00Z', {}, ['falta-48h|2026-11-17T14:30'])), []);
 });
 
 test('véspera em «Fechou» usa o texto de véspera da SESSÃO (igual ao Kommo em GANHO)', () => {
@@ -1006,78 +1004,103 @@ const pub = (quando: string, saida = false, privada = false, texto?: string): Me
 /** varre de 10 em 10 min acumulando o «feitos» (como o worker): regra → quando saiu */
 function varrerRotina(c: ConversaRegua, de: string, ate: string, v: Record<string, Visto> = {}, feitos: string[] = []) {
   const f = new Set(feitos);
+  const feitosEm = new Map<string, Date>(); // quando cada um saiu (os de `feitos` iniciais não têm hora)
   const saiu: Array<{ regra: string; modelo: string; quando: string; texto: string | null }> = [];
   for (let t = Z(de).getTime(); t <= Z(ate).getTime(); t += 10 * 60_000) {
-    for (const x of decidirRegua(c, { vistos: vistos(v), feitos: f }, new Date(t), U).disparos) {
+    for (const x of decidirRegua(c, { vistos: vistos(v), feitos: f, feitosEm }, new Date(t), U).disparos) {
       f.add(`${x.regra}|${x.chave}`);
+      feitosEm.set(`${x.regra}|${x.chave}`, new Date(t));
       saiu.push({ regra: x.regra, modelo: x.modelo, quando: new Date(t).toISOString(), texto: x.texto });
     }
   }
   return saiu;
 }
 
-test('esquecidos — NÃO COMPARECEU: 1, 3 e 6 dias depois da falta, um degrau por vez, com os modelos aprovados', () => {
-  const attrs = { etapa: 'Agendado', situacao_consulta: 'Não compareceu', data_consulta: '2026-11-03', hora_consulta: '09:00' }; // falta ter 03/11 09:00 Belém
-  const v = { situacao_consulta: visto('Não compareceu', '2026-11-03T14:00:00Z') };
-  const r = varrerRotina(conv({ attrs }), '2026-11-03T14:10:00Z', '2026-11-20T12:00:00Z', v).filter((x) => x.regra.startsWith('esquecido'));
-  assert.deepEqual(r.map((x) => x.regra), ['esquecido-nc-1', 'esquecido-nc-2', 'esquecido-nc-3']);
-  assert.deepEqual(r.map((x) => x.modelo), ['parau_lead_reengajamento_48h', 'parau_lead_metodo_convite_96h', 'parau_lead_encerramento_120h']);
-  // falta marcada 03/11 14:00Z: + 1 d = 04/11, + 3 d = 06/11, + 6 d = 09/11 (segunda)
-  assert.deepEqual(r.map((x) => x.quando.slice(0, 10)), ['2026-11-04', '2026-11-06', '2026-11-09']);
-  // um degrau por vez, sem pular: o 2º nunca sai antes do 1º (o 1º ainda vale por 3 dias, então sai primeiro, na mesma varredura)
-  assert.deepEqual(varrerRotina(conv({ attrs }), '2026-11-06T14:00:00Z', '2026-11-06T15:00:00Z', v).map((x) => x.regra).filter((x) => x.startsWith('esquecido')), ['esquecido-nc-1', 'esquecido-nc-2']);
-  // passou de 3 dias do degrau 1 sem sair: ele é dado como perdido e o 2º, que depende dele, também não sai
-  assert.deepEqual(varrerRotina(conv({ attrs }), '2026-11-08T14:00:00Z', '2026-11-08T15:00:00Z', v).map((x) => x.regra).filter((x) => x.startsWith('esquecido')), []);
-  const chave = `esquecido-nc@2026-11-03T14:00:00.000Z`;
-  assert.deepEqual(varrerRotina(conv({ attrs }), '2026-11-06T14:00:00Z', '2026-11-06T15:00:00Z', v, [`esquecido-nc-1|${chave}`]).map((x) => x.regra), ['esquecido-nc-2']);
-});
+const soEsquecidos = (x: { regra: string }) => x.regra.startsWith('esquecido');
+const NEG = { etapa: 'Pós-consulta' };
+const NEG_V = { etapa: visto('Pós-consulta', '2026-11-02T12:00:00Z') };
 
-test('esquecidos — NÃO COMPARECEU: NÃO manda com sem-follow-up, IA pausada, «Retomar em», motivo encerrado, currículo, tratamento, resposta, equipe falando ou entrada inicial', () => {
+test('esquecidos — NÃO COMPARECEU: a falta (no dia / 48 h) é a sequência da conversa, então os esquecidos NÃO rodam (uma sequência exclui a outra)', () => {
   const attrs = { etapa: 'Agendado', situacao_consulta: 'Não compareceu', data_consulta: '2026-11-03', hora_consulta: '09:00' };
   const v = { situacao_consulta: visto('Não compareceu', '2026-11-03T14:00:00Z') };
-  const nenhum = (c: ConversaRegua, vv = v) => assert.deepEqual(varrerRotina(c, '2026-11-03T14:10:00Z', '2026-11-12T12:00:00Z', vv).filter((x) => x.regra.startsWith('esquecido')), []);
-  nenhum(conv({ attrs, etiquetas: ['sem-follow-up'] }));
-  nenhum(conv({ attrs, etiquetas: ['ia-pausada'] }));
-  nenhum(conv({ attrs, etiquetas: ['curriculo'] }));
-  nenhum(conv({ attrs: { ...attrs, retomar_em: '2026-12-01' } }));
-  nenhum(conv({ attrs: { ...attrs, motivo_nao_agendamento: 'Plano de saúde' } }));
-  nenhum(conv({ attrs: { ...attrs, funil: 'Tratamento' } }));
-  nenhum(conv({ attrs: { ...attrs, categoria_consulta: 'Sessão' } }));
-  nenhum(conv({ attrs: { ...attrs, etapa: 'Perdido' } }));
-  // a equipe falou há menos de 24 h do degrau: espera (a última mensagem é nossa, de ontem)
-  nenhum(conv({ attrs, ultima: pub('2026-11-04T11:00:00Z', true) }));
-  // paciente respondeu (qualquer coisa, inclusive «sair»): a escada ACABOU e não reabre — nem de novo contada da resposta
-  nenhum(conv({ attrs, ultima: pub('2026-11-04T15:00:00Z') }));
-  nenhum(conv({ attrs, ultima: pub('2026-11-04T15:00:00Z', false, false, 'sair') }));
-  // o worker leu o histórico: o paciente respondeu, a equipe respondeu depois e a última é nossa — continua acabada
-  nenhum({ ...conv({ attrs, ultima: pub('2026-11-04T16:00:00Z', true) }), pacienteEscreveuEm: Z('2026-11-04T15:00:00Z') });
-  // a equipe HUMANA respondeu depois da falta (mesmo há mais de 24 h do degrau): o nc-2 não sai
-  nenhum(conv({ attrs, ultima: pub('2026-11-04T16:00:00Z', true) }));
-  // a mensagem da própria régua não conta como equipe: o nc-1 já mandado não impede o nc-2
-  const daRegua = { ...pub('2026-11-04T14:00:00Z', true), daRegua: true };
-  assert.deepEqual(varrerRotina(conv({ attrs, ultima: daRegua }), '2026-11-06T14:00:00Z', '2026-11-06T15:00:00Z', v, ['esquecido-nc-1|esquecido-nc@2026-11-03T14:00:00.000Z']).map((x) => x.regra), ['esquecido-nc-2']);
-  // pediu SAIR na última mensagem: nada
-  nenhum(conv({ attrs, ultima: pub('2026-11-03T13:00:00Z', false, false, 'Não quero mais receber mensagens') }));
-  // entrada inicial (já era «Não compareceu» quando o worker passou a olhar) com consulta de antes da 1ª vista: sem disparo em massa
-  const velha = conv({ attrs });
-  const k = atualizarVistos(velha, new Map(), Z('2026-11-10T12:00:00Z'), { primeiraVez: true, desde: null });
-  assert.deepEqual(decidirRegua(velha, { vistos: k.vistos, feitos: new Set() }, Z('2026-11-12T12:00:00Z'), U).disparos.filter((x) => x.regra.startsWith('esquecido')), []);
+  const r = varrerRotina(conv({ attrs }), '2026-11-03T14:10:00Z', '2026-11-20T12:00:00Z', v);
+  assert.deepEqual(r.filter(soEsquecidos), [], 'nada dos esquecidos');
+  assert.ok(r.some((x) => x.regra === 'falta-48h'), 'a falta 48 h segue valendo');
+  // a escada continua descrita em candidatos() (a tela Robôs a lista), mas a decisão da régua a segura
+  assert.deepEqual(candidatos(conv({ attrs }), vistos(v)).map((k) => k.regra).filter((x) => x.startsWith('esquecido')).sort(), ['esquecido-nc-1', 'esquecido-nc-2', 'esquecido-nc-3']);
 });
 
-test('esquecidos — EM NEGOCIAÇÃO (Pós-consulta): 2, 5 e 9 dias depois de entrar na etapa; só Pós-consulta; uma resposta ENCERRA a escada', () => {
-  const attrs = { etapa: 'Pós-consulta' };
-  const v = { etapa: visto('Pós-consulta', '2026-11-02T12:00:00Z') };
-  const r = varrerRotina(conv({ attrs }), '2026-11-02T12:10:00Z', '2026-11-20T12:00:00Z', v).filter((x) => x.regra.startsWith('esquecido'));
+test('esquecidos — EM NEGOCIAÇÃO (Pós-consulta): 2, 5 e 9 dias depois de entrar na etapa, um degrau por vez, 24 h entre eles; só Pós-consulta', () => {
+  const r = varrerRotina(conv({ attrs: NEG }), '2026-11-02T12:10:00Z', '2026-11-20T12:00:00Z', NEG_V).filter(soEsquecidos);
   assert.deepEqual(r.map((x) => x.regra), ['esquecido-neg-1', 'esquecido-neg-2', 'esquecido-neg-3']);
+  assert.deepEqual(r.map((x) => x.modelo), ['parau_lead_reengajamento_48h', 'parau_lead_metodo_convite_96h', 'parau_lead_encerramento_120h']);
   assert.deepEqual(r.map((x) => x.quando.slice(0, 10)), ['2026-11-04', '2026-11-07', '2026-11-11']);
-  assert.deepEqual(varrerRotina(conv({ attrs: { etapa: 'Compareceu' } }), '2026-11-02T12:10:00Z', '2026-11-20T12:00:00Z', { etapa: visto('Compareceu', '2026-11-02T12:00:00Z') }).filter((x) => x.regra.startsWith('esquecido')), []);
-  assert.deepEqual(varrerRotina(conv({ attrs }), '2026-11-02T12:10:00Z', '2026-11-20T12:00:00Z', { etapa: visto('Pós-consulta', '2026-11-02T12:00:00Z', true) }).filter((x) => x.regra.startsWith('esquecido')), [], 'já estava assim: não é entrada');
-  // sem memória da entrada, vale a data da consulta atendida (19/10 + 2, 5 e 9 dias)
-  const atendida = varrerRotina(conv({ attrs: { ...attrs, situacao_consulta: 'Atendido', data_consulta: '2026-10-19', hora_consulta: '12:00' } }), '2026-10-19T18:10:00Z', '2026-11-03T12:00:00Z').filter((x) => x.regra.startsWith('esquecido'));
-  assert.deepEqual(atendida.map((x) => x.quando.slice(0, 10)), ['2026-10-21', '2026-10-24', '2026-10-28']);
-  // o paciente respondeu: a escada acabou e não recomeça da resposta
-  const respondeu = varrerRotina(conv({ attrs, ultima: pub('2026-11-05T15:00:00Z') }), '2026-11-05T15:10:00Z', '2026-11-20T12:00:00Z', v).filter((x) => x.regra.startsWith('esquecido'));
-  assert.deepEqual(respondeu, []);
+  assert.deepEqual(varrerRotina(conv({ attrs: { etapa: 'Compareceu' } }), '2026-11-02T12:10:00Z', '2026-11-20T12:00:00Z', { etapa: visto('Compareceu', '2026-11-02T12:00:00Z') }).filter(soEsquecidos), []);
+  assert.deepEqual(varrerRotina(conv({ attrs: NEG }), '2026-11-02T12:10:00Z', '2026-11-20T12:00:00Z', { etapa: visto('Pós-consulta', '2026-11-02T12:00:00Z', true) }).filter(soEsquecidos), [], 'já estava assim: não é entrada');
+  // um degrau por vez, sem pular: o 2º nunca sai antes do 1º (o 1º ainda vale por 3 dias, então sai primeiro) — e NUNCA junto: 24 h entre os dois
+  const juntos = varrerRotina(conv({ attrs: NEG }), '2026-11-07T12:00:00Z', '2026-11-07T15:00:00Z', NEG_V).filter(soEsquecidos);
+  assert.deepEqual(juntos.map((x) => x.regra), ['esquecido-neg-1'], 'o 1º atrasado sai sozinho; o 2º espera 24 h');
+  const dia = varrerRotina(conv({ attrs: NEG }), '2026-11-07T12:00:00Z', '2026-11-09T15:00:00Z', NEG_V).filter(soEsquecidos);
+  // (08/11 é domingo: 24 h depois do 1º cai na régua fechada, então o 2º sai na segunda 09/11 às 08:00 de Belém)
+  assert.deepEqual(dia.map((x) => [x.regra, x.quando.slice(0, 16)]), [['esquecido-neg-1', '2026-11-07T12:00'], ['esquecido-neg-2', '2026-11-09T11:00']]);
+  // passou de 3 dias do degrau 1 sem sair: ele é dado como perdido e o 2º, que depende dele, também não sai
+  assert.deepEqual(varrerRotina(conv({ attrs: NEG }), '2026-11-08T13:00:00Z', '2026-11-08T15:00:00Z', NEG_V).filter(soEsquecidos), []);
+  // o 1º com hora registrada: o 2º só 24 h depois dela
+  const chave = 'esquecido-neg@2026-11-02T12:00:00.000Z';
+  const ruim = decidirRegua(conv({ attrs: NEG }), { vistos: vistos(NEG_V), feitos: new Set([`esquecido-neg-1|${chave}`]), feitosEm: new Map([[`esquecido-neg-1|${chave}`, Z('2026-11-06T18:00:00Z')]]) }, Z('2026-11-07T12:00:00Z'), U);
+  assert.deepEqual(ruim.disparos.filter(soEsquecidos), []);
+  const bom = decidirRegua(conv({ attrs: NEG }), { vistos: vistos(NEG_V), feitos: new Set([`esquecido-neg-1|${chave}`]), feitosEm: new Map([[`esquecido-neg-1|${chave}`, Z('2026-11-06T11:00:00Z')]]) }, Z('2026-11-07T12:00:00Z'), U);
+  assert.deepEqual(bom.disparos.filter(soEsquecidos).map((x) => x.regra), ['esquecido-neg-2']);
+});
+
+test('esquecidos: NÃO mandam com sem-follow-up, IA pausada, «Retomar em», motivo encerrado, currículo, tratamento, resposta, equipe falando (mesmo se a régua falar depois) ou entrada inicial', () => {
+  const nenhum = (c: ConversaRegua, vv = NEG_V) => assert.deepEqual(varrerRotina(c, '2026-11-02T12:10:00Z', '2026-11-12T12:00:00Z', vv).filter(soEsquecidos), []);
+  nenhum(conv({ attrs: NEG, etiquetas: ['sem-follow-up'] }));
+  nenhum(conv({ attrs: NEG, etiquetas: ['ia-pausada'] }));
+  nenhum(conv({ attrs: NEG, etiquetas: ['curriculo'] }));
+  nenhum(conv({ attrs: { ...NEG, retomar_em: '2026-12-01' } }));
+  nenhum(conv({ attrs: { ...NEG, motivo_nao_agendamento: 'Plano de saúde' } }));
+  nenhum(conv({ attrs: { ...NEG, funil: 'Tratamento' } }));
+  nenhum(conv({ attrs: { ...NEG, categoria_consulta: 'Sessão' } }));
+  // a equipe falou há menos de 24 h do degrau, ou antes dele: espera/encerra
+  nenhum(conv({ attrs: NEG, ultima: pub('2026-11-03T11:00:00Z', true) }));
+  // paciente respondeu (qualquer coisa, inclusive «sair»): a escada ACABOU e não reabre — nem de novo contada da resposta
+  nenhum(conv({ attrs: NEG, ultima: pub('2026-11-03T15:00:00Z') }));
+  nenhum(conv({ attrs: NEG, ultima: pub('2026-11-03T15:00:00Z', false, false, 'sair') }));
+  nenhum({ ...conv({ attrs: NEG, ultima: pub('2026-11-03T16:00:00Z', true) }), pacienteEscreveuEm: Z('2026-11-03T15:00:00Z') });
+  // a equipe HUMANA falou depois do início e DEPOIS a própria régua falou (decisão-4d…): a escada continua encerrada (o worker lê a fala humana no histórico)
+  const daRegua = { ...pub('2026-11-05T14:00:00Z', true), daRegua: true };
+  nenhum({ ...conv({ attrs: NEG, ultima: daRegua }), equipeFalouEm: Z('2026-11-03T11:00:00Z') });
+  // sem a leitura do histórico, a última pública da própria régua NÃO conta como equipe: o neg-2 sai depois do neg-1 já mandado
+  const chave1 = 'esquecido-neg@2026-11-02T12:00:00.000Z';
+  assert.deepEqual(
+    varrerRotina(conv({ attrs: NEG, ultima: { ...pub('2026-11-04T12:00:00Z', true), daRegua: true } }), '2026-11-07T12:00:00Z', '2026-11-07T13:00:00Z', NEG_V, [`esquecido-neg-1|${chave1}`]).map((x) => x.regra),
+    ['esquecido-neg-2'],
+  );
+  // pediu SAIR na última mensagem: nada
+  nenhum(conv({ attrs: NEG, ultima: pub('2026-11-03T13:00:00Z', false, false, 'Não quero mais receber mensagens') }));
+  // entrada inicial (já era «Pós-consulta» quando o worker passou a olhar): sem disparo em massa
+  const velha = conv({ attrs: NEG });
+  const k = atualizarVistos(velha, new Map(), Z('2026-11-10T12:00:00Z'), { primeiraVez: true, desde: null });
+  assert.deepEqual(decidirRegua(velha, { vistos: k.vistos, feitos: new Set() }, Z('2026-11-12T12:00:00Z'), U).disparos.filter(soEsquecidos), []);
+});
+
+test('esquecidos: conversa numa sequência de FALTA ou de DECISÃO pós-consulta (aberta ou concluída nos últimos 30 dias) não recebe esquecidos', () => {
+  // decisão pós-consulta aberta: consulta atendida em Pós-consulta → decisao-4d/7d/30d existem
+  const atendida = { ...NEG, situacao_consulta: 'Atendido', data_consulta: '2026-10-19', hora_consulta: '12:00' };
+  const r = varrerRotina(conv({ attrs: atendida }), '2026-10-19T18:10:00Z', '2026-11-20T12:00:00Z', { etapa: visto('Pós-consulta', '2026-10-19T18:00:00Z') });
+  assert.deepEqual(r.filter(soEsquecidos), []);
+  assert.ok(r.some((x) => x.regra === 'decisao-4d'));
+  // decisão CONCLUÍDA (a condição já não vale, mas a decisão saiu há menos de 30 dias): continua excluindo; há mais de 30 dias, libera
+  const concluida = (diasAtras: number) =>
+    decidirRegua(
+      conv({ attrs: NEG }),
+      { vistos: vistos(NEG_V), feitos: new Set(['decisao-4d|x']), feitosEm: new Map([['decisao-4d|x', new Date(Z('2026-11-04T12:00:00Z').getTime() - diasAtras * 86_400_000)]]) },
+      Z('2026-11-04T12:00:00Z'),
+      U,
+    ).disparos.filter(soEsquecidos).map((x) => x.regra);
+  assert.deepEqual(concluida(10), []);
+  assert.deepEqual(concluida(40), ['esquecido-neg-1']);
 });
 
 test('ex-lead 30/60/90: quem nunca agendou, PERDIDO (entrada vista) ou EM ESPERA, três degraus em ordem; o 1º é a MESMA regra e chave da reativação da SDR', () => {
@@ -1143,9 +1166,11 @@ test('aniversário: confirmado pela franquia → parabéns 9–12 h, até 3 dias
   assert.deepEqual(regras(decidirRegua({ ...conv({ ultima: pub('2026-11-17T11:00:00Z', false, false, 'sair') }), aniversarioEm: '2026-11-17' }, { vistos: new Map(), feitos: new Set() }, Z('2026-11-17T12:30:00Z'), U)), [], 'SAIR segura');
   assert.deepEqual(regras(decidirRegua({ ...conv({ attrs: { funil: 'Tratamento', etapa_tratamento: 'Em tratamento' }, etiquetas: ['ia-pausada'] }), aniversarioEm: '2026-11-17' }, { vistos: new Map(), feitos: new Set() }, Z('2026-11-17T12:30:00Z'), U)), [], 'em tratamento também respeita a pausa');
   // quem faz anos cede o dia: o degrau da escada que cairia nele espera
-  const v = { situacao_consulta: visto('Não compareceu', '2026-11-16T14:00:00Z') };
-  const nc = { etapa: 'Agendado', situacao_consulta: 'Não compareceu', data_consulta: '2026-11-16', hora_consulta: '09:00' };
-  assert.deepEqual(decidirRegua({ ...conv({ attrs: nc }), aniversarioEm: '2026-11-17' }, { vistos: vistos(v), feitos: new Set(['esquecido-nc-1|x']) }, Z('2026-11-17T14:30:00Z'), U).disparos.filter((x) => x.regra.startsWith('esquecido')), []);
+  const entrou = { etapa: visto('Pós-consulta', '2026-11-15T12:00:00Z') };
+  const neg = { etapa: 'Pós-consulta' };
+  const agora = Z('2026-11-17T14:30:00Z'); // o degrau 1 (entrada + 2 dias) é de hoje
+  assert.deepEqual(decidirRegua({ ...conv({ attrs: neg }), aniversarioEm: '2026-11-17' }, { vistos: vistos(entrou), feitos: new Set() }, agora, U).disparos.filter((x) => x.regra.startsWith('esquecido')), []);
+  assert.deepEqual(decidirRegua(conv({ attrs: neg }), { vistos: vistos(entrou), feitos: new Set() }, agora, U).disparos.filter((x) => x.regra.startsWith('esquecido')).map((x) => x.regra), ['esquecido-neg-1']);
 });
 
 test('alerta sem resposta: 5 min da última mensagem do paciente, só dentro de 1 h e do horário; agradecimento e contato interno não alertam; uma vez por espera', () => {
