@@ -286,6 +286,7 @@ export async function whatsappModelosV1Handler(req: Request, res: Response): Pro
         fontes: resumoDasFontes(porUnidade, ['whatsapp_modelos']),
         avisos: [
           'Só contagens por modelo (enviadas, entregues, lidas, cliques); a Meta não mede custo por modelo — veja o custo por categoria em /v1/whatsapp/custos.',
+          'Os dias das contagens são os baldes diários da Meta (UTC), não o dia de Belém: o fim da noite de Belém cai no dia seguinte.',
           ...dados.filter((d) => d.insights.estado === 'desligados').map((d) => `${d.unidade}: insights de modelo desligados na Meta (ligue no WhatsApp Manager para ter número).`),
         ],
       }),

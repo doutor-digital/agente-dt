@@ -1,7 +1,7 @@
 /** `/api/v1` — o que é puro: período (em Belém), balde da série, taxa/variação (divisor zero = null) e o estado das fontes. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { baldeDoDia, envelope, FONTE_PARADA_MS, fontesDaUnidade, ehErro, resolverGranularidade, resolverPeriodoV1, resumirFonte, taxa, variacaoPct } from './metricas-v1.js';
+import { baldeDoDia, envelope, FONTE_PARADA_MS, fontesDaUnidade, ehErro, paramTexto, resolverGranularidade, resolverPeriodoV1, resumirFonte, taxa, variacaoPct } from './metricas-v1.js';
 import { agregarModelos, montarCustosDaUnidade, totaisPorMoeda } from './metricas-v1-whatsapp.js';
 
 // quarta 18/11/2026, 11:00 em Belém
@@ -22,6 +22,16 @@ test('períodos nomeados, em Belém: o padrão é 7d; hoje, 15d, mês, mês ante
   assert.deepEqual(ok({ periodo: '7d' }).anterior, { de: '2026-11-05', ate: '2026-11-11' });
   // 01h30 UTC de 19/11 ainda é 18/11 em Belém
   assert.equal((resolverPeriodoV1({ periodo: 'hoje' }, Date.parse('2026-11-19T01:30:00Z')) as { de: string }).de, '2026-11-18');
+});
+
+test('comparar=anterior: mês e mês anterior comparam com o MÊS de calendário anterior (o mesmo trecho); o resto, a janela de mesmo tamanho', () => {
+  assert.deepEqual(ok({ periodo: 'mes' }).anterior, { de: '2026-10-01', ate: '2026-10-18' });
+  assert.deepEqual(ok({ periodo: 'mes_anterior' }).anterior, { de: '2026-09-01', ate: '2026-09-30' }); // outubro (31 dias) contra setembro inteiro, não 31/08 a 30/09
+  // dia 31 do mês corrente contra um mês mais curto: não passa do fim dele
+  const fim = resolverPeriodoV1({ periodo: 'mes' }, Date.parse('2026-12-31T15:00:00Z')) as { anterior: { de: string; ate: string } };
+  assert.deepEqual(fim.anterior, { de: '2026-11-01', ate: '2026-11-30' });
+  assert.deepEqual(ok({ periodo: '15d' }).anterior, { de: '2026-10-20', ate: '2026-11-03' });
+  assert.deepEqual(ok({ de: '2026-11-03', ate: '2026-11-05' }).anterior, { de: '2026-10-31', ate: '2026-11-02' });
 });
 
 test('mês anterior em janeiro cruza o ano; de/ate personalizados valem até 93 dias', () => {
@@ -117,4 +127,10 @@ test('modelos: soma por (nome, idioma); taxas saem dos contadores somados, não 
   assert.equal(r.modelos[0]!.taxaEntrega, 55); // (10+45)/100, não a média de 100% e 50%
   assert.equal(r.modelos[1]!.nome, '(sem nome)');
   assert.equal(r.modelos[1]!.taxaLeitura, null);
+});
+
+test('parâmetro de query: só texto simples (ausente = undefined; vazio, repetido, objeto e número = null, recusados)', () => {
+  assert.equal(paramTexto(undefined), undefined);
+  assert.equal(paramTexto(' abc '), 'abc');
+  for (const v of ['', '   ', ['a', 'b'], { a: 1 }, 5]) assert.equal(paramTexto(v), null);
 });

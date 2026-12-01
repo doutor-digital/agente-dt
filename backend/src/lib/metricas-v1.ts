@@ -23,7 +23,7 @@ export interface Janela {
   ate: string;
 }
 export interface PeriodoV1 extends Janela {
-  /** a janela de mesmo tamanho, logo antes (`comparar=anterior`) */
+  /** a janela de comparação (`comparar=anterior`): o mês anterior para `mes`/`mes_anterior`, senão a de mesmo tamanho logo antes */
   anterior: Janela;
   dias: number;
   chave: (typeof PERIODOS)[number] | 'personalizado';
@@ -45,6 +45,18 @@ export function paramTexto(v: unknown): string | undefined | null {
 }
 
 export type ErroDeParametro = { erro: { campo: string; motivo: string } };
+
+/**
+ * A janela de comparação (`comparar=anterior`). `mes` e `mes_anterior` comparam com o MÊS de calendário anterior (para `mes`, o mesmo trecho: do dia 1
+ * até o mesmo dia, nunca passando do fim daquele mês — a conta que a tela Gestor já faz); os demais, a janela de mesmo tamanho logo antes.
+ */
+function janelaAnterior(j: Janela, dias: number, chave: PeriodoV1['chave']): Janela {
+  if (chave !== 'mes' && chave !== 'mes_anterior') return { de: somar(j.de, -dias), ate: somar(j.de, -1) };
+  const fimDoMesAnterior = somar(j.de, -1);
+  const de = `${fimDoMesAnterior.slice(0, 8)}01`;
+  const ate = somar(de, dias - 1);
+  return { de, ate: ate < fimDoMesAnterior ? ate : fimDoMesAnterior };
+}
 
 /** `periodo` (nome) ou `de`/`ate` (AAAA-MM-DD, em Belém). Padrão: `7d`. */
 export function resolverPeriodoV1(q: { periodo?: unknown; de?: unknown; ate?: unknown }, agora: number): PeriodoV1 | ErroDeParametro {
@@ -77,7 +89,7 @@ export function resolverPeriodoV1(q: { periodo?: unknown; de?: unknown; ate?: un
   }
   const dias = diasEntre(janela.de, janela.ate);
   if (dias > MAX_DIAS) return { erro: { campo: 'periodo', motivo: `no máximo ${MAX_DIAS} dias por pedido` } };
-  return { ...janela, dias, chave, anterior: { de: somar(janela.de, -dias), ate: somar(janela.de, -1) } };
+  return { ...janela, dias, chave, anterior: janelaAnterior(janela, dias, chave) };
 }
 
 export function resolverGranularidade(v: unknown): Granularidade | ErroDeParametro {
