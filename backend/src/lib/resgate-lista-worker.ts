@@ -260,7 +260,7 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
     coleta = await (deps.coletar ?? coletar)({
       agora, tz: FUSO_DA_CARGA, dias: limites.dias, maximo: limites.maximo, funis, kommo,
       franquia: deps.franquia !== undefined ? deps.franquia : franquiaDaUnidade(unit, limites.dias),
-      // na última tentativa do dia aceita a lista sem o grupo da franquia (avisando nas contagens): melhor lista sem ele do que dia sem lista
+      // depois de 2 falhas DA FRANQUIA no dia aceita a lista sem o grupo dela (avisando nas contagens): melhor lista sem ele do que dia sem lista
       tolerarIncompleta: (falhasDaFranquia.get(chaveDeFalhas) ?? 0) >= FALHAS_DA_FRANQUIA_ATE_TOLERAR,
       pausaMs: deps.pausaMs,
     });
