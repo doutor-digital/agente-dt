@@ -292,6 +292,73 @@ test('a aba Resultados só existe no modo Kommo: nasce escondida, a entrada a mo
   assert.ok(!js.includes('innerHTML'));
 });
 
+test('funil com % e a «conversão da secretária» (agendaram ÷ leads): conta certa com os números de Boituva/nov e sem % quando não há base (pedido de 01/12)', () => {
+  const js = scriptDe(paginaDoAgenteKommo(SLUG, { semIa: true }));
+  const linhaPct = js.slice(js.indexOf('function pctTxt('), js.indexOf('\n', js.indexOf('function pctTxt(')));
+  const ini = js.indexOf('function cartaoRes(');
+  const fim = js.indexOf('function desenharResultados(');
+  assert.ok(linhaPct.length > 0 && ini > 0 && fim > ini, 'achei as funções de %');
+  const f = new Function('el', `${linhaPct}\n${js.slice(ini, fim)}\nreturn { pctDe: pctDe, subPct: subPct };`)(() => ({})) as {
+    pctDe: (p: number | null, t: number | null) => number | null; subPct: (p: number | null, t: number | null, base: string) => string | null;
+  };
+  // Boituva, novembro: 131 leads, 17 agendaram, 16 compareceram, 1 não compareceu, 3 fecharam
+  assert.equal(f.subPct(17, 131, 'dos leads · conversão da secretária'), '13% dos leads · conversão da secretária');
+  assert.equal(f.subPct(16, 17, 'dos que agendaram'), '94,1% dos que agendaram');
+  assert.equal(f.subPct(1, 17, 'dos que agendaram'), '5,9% dos que agendaram');
+  assert.equal(f.subPct(3, 16, 'dos que compareceram'), '18,8% dos que compareceram');
+  // sem base não inventa porcentagem
+  assert.equal(f.subPct(0, 0, 'dos leads'), null);
+  assert.equal(f.subPct(null, 10, 'dos leads'), null);
+  assert.equal(f.pctDe(0, 5), 0);
+});
+
+/** Desenha a aba Resultados DE VERDADE (de `function cartaoRes` ao fim de `desenharResultados`) num DOM falso e devolve o texto. */
+function textoDaAbaDesenhada(semIa: boolean): string {
+  const js = scriptDe(paginaDoAgenteKommo(SLUG, { semIa }));
+  const linha = (inicio: string) => js.slice(js.indexOf(inicio), js.indexOf('\n', js.indexOf(inicio)));
+  const ini = js.indexOf('function cartaoRes(');
+  const fim = js.indexOf('// no papel sempre no tema claro');
+  assert.ok(ini > 0 && fim > ini, 'achei o desenho da aba');
+  class No {
+    children: No[] = []; style: Record<string, string> = {}; title = ''; className = ''; open = false; private t = '';
+    constructor(t = '', cls = '') { this.t = t; this.className = cls; }
+    get textContent() { return this.t; }
+    set textContent(v: string) { this.t = v; this.children = []; }
+    appendChild(c: No) { this.children.push(c); return c; }
+    texto(): string { return [this.t, this.title ? `[${this.title}]` : '', ...this.children.map((c) => c.texto())].filter(Boolean).join(' '); }
+  }
+  const nos = new Map<string, No>();
+  const $ = (id: string) => { if (!nos.has(id)) nos.set(id, new No()); return nos.get(id)!; };
+  const el = (_tag: string, cls?: string | null, t?: string) => new No(t ?? '', cls ?? '');
+  const celula = (tr: No, _r: string, v: No | string) => { tr.appendChild(typeof v === 'string' ? new No(v) : v); };
+  const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
+  const r = {
+    mes: '2026-11', meses: ['2026-11'], geradoEm: new Date().toISOString(), avisos: [],
+    fisios: { linhas: [], total: { nome: 'Total', avaliacoes: { total: 33, atendidas: 25, naoCompareceu: 4, desmarcado: 4, outras: 0 }, protocolos: 7, fechamentoPct: 28 } },
+    funilKommo: { leads: 133, agendaram: 17, compareceram: 16, naoCompareceram: 1, semDesfecho: 0, fecharamTratamento: 3, semCasamento: 116 },
+  };
+  const desenhar = new Function('$', 'el', 'celula', 'plural', 'semKommo', 'document', 'SEM_IA',
+    `${linha('var NOMES_MES')}\n${linha('function mesRotulo(')}\n${linha('function pctTxt(')}\n${js.slice(ini, fim)}\nreturn desenharResultados;`,
+  )($, el, celula, plural, (a: string) => a, { createTextNode: (t: string) => new No(t) }, semIa) as (r: unknown) => void;
+  desenhar(r);
+  return $('resultadosCorpo').texto();
+}
+
+test('a tela desenhada: sem IA mostra «conversão da secretária»; com IA (Sofia no mesmo número) não mostra; «Fecharam» é % dos leads (revisão do #539)', () => {
+  const semIa = textoDaAbaDesenhada(true);
+  assert.match(semIa, /12,8% dos leads · conversão da secretária/);
+  assert.match(semIa, /94,1% dos que agendaram/);
+  assert.match(semIa, /5,9% dos que agendaram/);
+  assert.match(semIa, /2,3% dos leads/, 'fecharam 3 ÷ 133 leads');
+  assert.ok(!semIa.includes('dos que compareceram'), '«Fecharam» não afirma ser parte de quem compareceu');
+  assert.match(semIa, /Conversão da secretária/);
+  assert.match(semIa, /É um piso/);
+  const comIa = textoDaAbaDesenhada(false);
+  assert.match(comIa, /12,8% dos leads/);
+  assert.ok(!/secretária/i.test(comIa), 'com a Sofia, nada fala em secretária');
+  assert.match(comIa, /% do funil/);
+});
+
 test('unidade sem IA: o HTML já sai com título e cabeçalho «Resultados» (é o que a prévia do link no WhatsApp mostra)', () => {
   const semIa = paginaDoAgenteKommo(SLUG, { semIa: true });
   assert.ok(semIa.includes('<title>Resultados</title>'), 'o <title> servido é Resultados');

@@ -1643,11 +1643,15 @@ table.res-tab{font-size:15px}
       if (passageiro) repergunta(depressa ? (e.status === 503 ? 15000 : 60000) : 300000);
     }
   }
-  function cartaoRes(rotulo, definicao, valor){
+  function cartaoRes(rotulo, definicao, valor, sub){
     var k = el('div', 'b-card'), r = el('span', 'r', rotulo); r.title = definicao; k.appendChild(r);
     k.appendChild(el('span', 'v' + (valor == null ? ' nulo' : ''), valor == null ? '—' : String(valor)));
+    if (sub) k.appendChild(el('span', 'dt', sub));
     return k;
   }
+  // parte ÷ todo em %, com até uma casa (12,8%; 13% quando a casa é zero, como na tabela por fisio); sem base (todo 0 ou vazio) não há %
+  function pctDe(parte, todo){ return todo > 0 && parte != null ? Math.round(parte / todo * 1000) / 10 : null; }
+  function subPct(parte, todo, base){ var p = pctDe(parte, todo); return p == null ? null : pctTxt(p) + ' ' + base; }
   function desenharResultados(r){
     var av = $('resultadosAvisos'), box = $('resultadosCorpo'); av.textContent = ''; box.textContent = '';
     $('resTitulo').textContent = 'Resultados de ' + mesRotulo(r.mes);
@@ -1697,10 +1701,14 @@ table.res-tab{font-size:15px}
     b1.appendChild(el('div', 'meta', 'Cada pessoa conta uma vez. O CRM é cruzado com a franquia pelo telefone: só vale o que aconteceu DEPOIS que o lead chegou.'));
     var g1 = el('div', 'res-funil');
     g1.appendChild(cartaoRes('Leads que chegaram', 'Cartões criados no CRM neste mês', k.leads));
-    g1.appendChild(cartaoRes('Agendaram', 'Leads que viraram paciente na franquia e têm consulta marcada depois que chegaram', k.agendaram));
-    g1.appendChild(cartaoRes('Compareceram', 'Dos que agendaram, os que foram atendidos em alguma consulta', k.compareceram));
-    g1.appendChild(cartaoRes('Não compareceram', 'Dos que agendaram: nenhuma consulta atendida e pelo menos uma falta registrada (mesmo que a pessoa tenha remarcado depois)', k.naoCompareceram));
-    g1.appendChild(cartaoRes('Fecharam protocolo', 'Leads com tratamento criado na franquia depois que chegaram', k.fecharamTratamento));
+    // 01/12 (pedido da dona): a «conversão da secretária» em %. Só nas unidades SEM IA: lá há uma secretária só (João, 01/12), então
+    // a conversão dela é a da unidade (agendaram ÷ leads). Com a Sofia, o mesmo número inclui o trabalho da IA: fica só «dos leads».
+    // «Fecharam» é sobre os LEADS, não sobre quem compareceu: o funil conta protocolo criado depois do lead mesmo sem consulta
+    // atendida (ex.: homônimo), e «dos que compareceram» poderia passar de 100%.
+    g1.appendChild(cartaoRes('Agendaram', 'Leads que viraram paciente na franquia e têm consulta marcada depois que chegaram' + (SEM_IA ? '. A % é a conversão da secretária: agendaram ÷ leads que chegaram' : ''), k.agendaram, subPct(k.agendaram, k.leads, SEM_IA ? 'dos leads · conversão da secretária' : 'dos leads')));
+    g1.appendChild(cartaoRes('Compareceram', 'Dos que agendaram, os que foram atendidos em alguma consulta', k.compareceram, subPct(k.compareceram, k.agendaram, 'dos que agendaram')));
+    g1.appendChild(cartaoRes('Não compareceram', 'Dos que agendaram: nenhuma consulta atendida e pelo menos uma falta registrada (mesmo que a pessoa tenha remarcado depois)', k.naoCompareceram, subPct(k.naoCompareceram, k.agendaram, 'dos que agendaram')));
+    g1.appendChild(cartaoRes('Fecharam protocolo', 'Leads com tratamento criado na franquia depois que chegaram', k.fecharamTratamento, subPct(k.fecharamTratamento, k.leads, 'dos leads')));
     b1.appendChild(g1);
     if (k.semDesfecho) b1.appendChild(el('p', 'res-nota', plural(k.semDesfecho, 'pessoa agendou', 'pessoas agendaram') + ' e ainda não ' + (k.semDesfecho === 1 ? 'tem' : 'têm') + ' desfecho: sem consulta atendida e sem falta registrada (consulta por vir, desmarcada ou em outra situação).'));
     if (k.semCasamento) b1.appendChild(el('p', 'res-nota', plural(k.semCasamento, 'lead não foi ligado', 'leads não foram ligados') + ' a nenhum paciente cadastrado na franquia: nunca chegaram a marcar, ou o telefone do cartão não é o do cadastro. Por isso o funil não os conta como agendados.'));
@@ -1724,6 +1732,7 @@ table.res-tab{font-size:15px}
      ['Protocolo fechado', 'tratamento criado na franquia no mês, na conta de quem aparece como responsável pelo tratamento. O nome é casado pelo primeiro e o último nome (DR./DRA. e acento não contam).'],
      ['% de fechamento', 'protocolos fechados ÷ avaliações atendidas. Quem não foi atendida não entra na divisão.'],
      ['Funil pelo CRM', 'leads criados no CRM no mês e o que aconteceu com eles na franquia (agendou, compareceu, não compareceu, fechou protocolo), casados pelo telefone. «Não compareceu» é quem agendou, não foi atendido em nenhuma consulta e faltou ao menos uma vez, mesmo que tenha remarcado depois.'],
+     [SEM_IA ? 'Conversão da secretária' : '% do funil', (SEM_IA ? 'leads que agendaram ÷ leads que chegaram no mês, pelo CRM. É um piso: lead repetido e lead que não foi ligado a um paciente da franquia (sem cadastro, ou com outro telefone) contam como não agendados. ' : 'agendaram ÷ leads que chegaram no mês, pelo CRM. ') + 'Compareceram e não compareceram ÷ agendaram; fecharam protocolo ÷ leads que chegaram.'],
      ['Funil pela agenda', 'tudo o que a franquia registrou no mês, de qualquer origem.']
     ].forEach(function(x){ var li = el('li'); li.appendChild(el('b', null, x[0])); li.appendChild(document.createTextNode(': ' + x[1])); ul.appendChild(li); });
     d.appendChild(ul); box.appendChild(d);
