@@ -128,6 +128,7 @@ import {
   getWhatsappTemplatesHandler,
   syncWhatsappCostsHandler,
 } from '../controllers/whatsapp-costs.controller.js';
+import { fontesV1Handler, rotaV1NaoExiste } from '../controllers/metricas-v1.controller.js';
 import {
   getPromptPerformanceHandler,
   getConversationEvaluationHandler,
@@ -627,6 +628,11 @@ apiRouter.post('/disparo/ondas/:id/cancelar', chaveDeServicoOuSessao(requireAuth
 apiRouter.get('/integracoes', chaveDeServicoOuSessao(requireAuth, requireSuperAdmin), listarChavesHandler);
 apiRouter.get('/integracoes/painel', requireAuth, requireSuperAdmin, painelIntegracoesHandler);
 apiRouter.put('/integracoes/:slug/:provedor', requireAuth, requireSuperAdmin, salvarChaveHandler);
+
+// API de métricas da Meta (`/api/v1`, SÓ leitura): a autenticação é a sessão do Chatwoot + gestão da conta, conferida DENTRO de cada handler
+// (não é o requireAuth do console). Acima dele de propósito: sem isto o requireAuth responderia 401 de «console» a uma sessão do Chatwoot.
+apiRouter.get('/v1/fontes', fontesV1Handler);
+apiRouter.use('/v1', rotaV1NaoExiste);
 
 apiRouter.use(requireAuth);
 
