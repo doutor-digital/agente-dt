@@ -19,6 +19,15 @@ export function usaAnthropic(unit: Pick<Unit, 'llmProvider' | 'anthropicApiKey'>
   return unit.llmProvider === 'anthropic' && !!unit.anthropicApiKey;
 }
 
+/**
+ * Quanto tempo vale o cache do prompt do Playground/Chatwoot. 1 h (gravação a 2x) só para o prompt que se repete entre chamadas; o
+ * prompt de teste digitado na hora e a prévia com regras extras (`aprendizadosExtras` entram nos aprendizados, dentro do prefixo
+ * estável) são um prefixo novo a cada chamada: ficam em 5 min (1,25x), porque ninguém lê a gravação cara.
+ */
+export function ttlDoPromptDeTeste(opts: { promptDeTeste?: string; aprendizadosExtras?: readonly string[] }): '5m' | '1h' {
+  return opts.promptDeTeste || opts.aprendizadosExtras?.length ? '5m' : '1h';
+}
+
 export function sistemaComCache(
   unit: Pick<Unit, 'llmProvider' | 'anthropicApiKey'>,
   partes: { estavel: string; resto?: string },

@@ -11,7 +11,7 @@ import { z as zod } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { getActiveConfig } from '../agent/config.js';
 import { composeSystemPromptEmPartesForUnit, sinalDaUnidade } from '../agent/prompt-composer.js';
-import { sistemaComCache } from '../lib/system-com-cache.js';
+import { sistemaComCache, ttlDoPromptDeTeste } from '../lib/system-com-cache.js';
 import { leadFieldRuleDescription, leadFieldRuleSchema } from '../agent/tools.js';
 import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.js';
 import type { LeadFieldRule, Unit } from '@prisma/client';
@@ -72,7 +72,12 @@ type TimelineEvent =
 interface AIMessageLike {
   content: unknown;
   tool_calls?: Array<{ id?: string; name: string; args?: Record<string, unknown> }>;
-  usage_metadata?: { input_tokens?: number; output_tokens?: number; total_tokens?: number };
+  usage_metadata?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    total_tokens?: number;
+    input_token_details?: { cache_read?: number; cache_creation?: number };
+  };
   response_metadata?: { tokenUsage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number } };
 }
 
@@ -465,7 +470,10 @@ operador revisar.`;
     baseModel as unknown as { bindTools: (t: unknown[]) => unknown }
   ).bindTools(tools) as unknown as Parameters<typeof invokeChatModel>[0]['model'];
 
-  const history: BaseMessage[] = [sistemaComCache(unit, { estavel: partesDoPrompt.estavel, resto: restoDoSistema }, { ttl: promptDeTeste ? '5m' : '1h' })];
+  // Cache de 1 h só para o prompt que se repete (o do Chatwoot). Prompt de teste e prévia com regras extras (`aprendizadosExtras` entram
+  // nos aprendizados, dentro do estável) são um prefixo novo a cada chamada: a gravação de 1 h custa o dobro e ninguém a lê.
+  const ttlDoSistema = ttlDoPromptDeTeste({ promptDeTeste, aprendizadosExtras: opts.aprendizadosExtras });
+  const history: BaseMessage[] = [sistemaComCache(unit, { estavel: partesDoPrompt.estavel, resto: restoDoSistema }, { ttl: ttlDoSistema })];
   for (const m of messages) {
     if (m.role === 'user') history.push(new HumanMessage(m.content));
     else history.push(new AIMessage(m.content));
@@ -496,7 +504,19 @@ operador revisar.`;
       iterations++;
 
       const usage = extractUsage(ai);
-      const costUsd = usage ? calculateCost(modelName, usage.prompt, usage.completion) : undefined;
+      // O custo conta o cache: leitura a 10% e gravação a 1,25x (5 min) ou 2x (1 h), como o registro em llm_calls.
+      const detalheDoCache = ai.usage_metadata?.input_token_details;
+      const gravado = detalheDoCache?.cache_creation ?? 0;
+      const costUsd = usage
+        ? calculateCost(
+            modelName,
+            usage.prompt,
+            usage.completion,
+            detalheDoCache?.cache_read ?? 0,
+            ttlDoSistema === '5m' ? gravado : 0,
+            ttlDoSistema === '1h' ? gravado : 0,
+          )
+        : undefined;
       if (usage) {
         totalPromptTokens += usage.prompt;
         totalCompletionTokens += usage.completion;

@@ -2639,6 +2639,12 @@ export function composeSystemPrompt(input: ComposeInput): string {
  * chamada (Parauapebas, nov/2026: 372 chamadas de ~43 mil tokens, todas fora do cache).
  */
 export function composeSystemPromptEmPartes(input: ComposeInput): { estavel: string; resto: string } {
+  // A garantia byte a byte e a posição fixa do corte só valem para quem NÃO tem lead (Chatwoot, playground, prévia): com leadId há
+  // blocos de lead que podem vir vazios (telefone nulo) ou mover o corte (memória sem base de conhecimento deixa o estável vazio).
+  // Falha alto em vez de cachear um prefixo errado; o atendimento com lead usa `composeSystemPromptParts`.
+  if (input.leadId != null || input.leadMemory) {
+    throw new Error('composeSystemPromptEmPartes não serve a prompt com lead (leadId/leadMemory): use composeSystemPromptParts');
+  }
   const { blocks, corte } = montarBlocosDoPrompt(input);
   const c = corte < 0 ? blocks.length : corte;
   return { estavel: blocks.slice(0, c).join('\n\n'), resto: blocks.slice(c).join('\n\n') };
@@ -3042,7 +3048,7 @@ export async function composeSystemPromptForUnit(input: {
 
 /** `composeSystemPromptForUnit` cortado em `{ estavel, resto }` (ver `composeSystemPromptEmPartes`): o mesmo texto, com o lugar onde o cache pode ser marcado. */
 export async function composeSystemPromptEmPartesForUnit(
-  input: Parameters<typeof composeSystemPromptForUnit>[0],
+  input: Omit<Parameters<typeof composeSystemPromptForUnit>[0], 'leadId'>,
 ): Promise<{ estavel: string; resto: string }> {
   return composeSystemPromptEmPartes(await loadComposeInput(input));
 }

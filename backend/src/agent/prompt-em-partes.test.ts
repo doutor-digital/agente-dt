@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 
 import { composeSystemPrompt, composeSystemPromptEmPartes, type ComposeInput } from './prompt-composer.js';
-import { sistemaComCache } from '../lib/system-com-cache.js';
+import { sistemaComCache, ttlDoPromptDeTeste } from '../lib/system-com-cache.js';
 
 function unidade(over: Partial<Unit> = {}): Unit {
   return {
@@ -41,7 +41,7 @@ for (const singlePromptMode of [false, true]) {
     const entradas: ComposeInput[] = [
       { unit: u(), agentConfigPrompt: BASE },
       { unit: u(), agentConfigPrompt: BASE, knowledge: conhecimento('quanto custa?', 'R$ 350') },
-      { unit: u(), agentConfigPrompt: BASE, leadMemory: memoria('Paciente com dor lombar'), isFirstTurn: true, leadId: 123, telefone: '5594999990000' },
+      { unit: u(), agentConfigPrompt: BASE, isFirstTurn: true, telefone: '5594999990000' },
       { unit: u(), agentConfigPrompt: BASE, horaNoTurno: true, agora: new Date('2026-12-01T15:00:00Z'), flaggedExamples: [{ content: 'exemplo ruim' }] },
     ];
     for (const e of entradas) {
@@ -109,4 +109,16 @@ test('sistemaComCache: fora da Anthropic (ou sem chave) volta a string simples, 
   for (const u of [unidade({ llmProvider: 'openai' } as Partial<Unit>), unidade({ anthropicApiKey: null } as Partial<Unit>)]) {
     assert.equal(sistemaComCache(u, { estavel: 'A', resto: '\n\nB' }).content, 'A\n\nB');
   }
+});
+
+test('ttlDoPromptDeTeste: 1 h só para o prompt que se repete; prompt de teste e prévia com regras extras ficam em 5 min', () => {
+  assert.equal(ttlDoPromptDeTeste({}), '1h');
+  assert.equal(ttlDoPromptDeTeste({ aprendizadosExtras: [] }), '1h');
+  assert.equal(ttlDoPromptDeTeste({ promptDeTeste: 'texto digitado agora' }), '5m');
+  assert.equal(ttlDoPromptDeTeste({ aprendizadosExtras: ['regra nova'] }), '5m');
+});
+
+test('composeSystemPromptEmPartes recusa prompt com lead: a garantia byte a byte e o corte fixo só valem sem leadId', () => {
+  assert.throws(() => composeSystemPromptEmPartes({ unit: unidade(), leadId: 123, telefone: null }), /com lead/);
+  assert.throws(() => composeSystemPromptEmPartes({ unit: unidade(), leadMemory: memoria('Paciente com dor lombar') }), /com lead/);
 });
