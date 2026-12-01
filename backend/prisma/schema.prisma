@@ -3365,6 +3365,34 @@ model AgendaRecuperacaoItem {
   @@map("agenda_recuperacao_itens")
 }
 
+/// A LISTA DE RESGATE de cada unidade e dia (lib/resgate-lista-worker). Uma linha por unidade, dia e modo. No «seco» é a lista que SERIA gravada
+/// em `pac_contato` do RH (nada vai para lá): é onde quem confere lê, por SQL. No «ligado» é o registro do que foi gravado e a trava entre processos
+/// (único por unidade+dia+modo). Tem nome e telefone de paciente (é o mesmo conteúdo da linha do RH): só leitura por quem já vê a unidade.
+model ResgateListaDia {
+  id           String   @id @default(cuid())
+  unitId       String   @map("unit_id")
+  /// o slug do CAIXA (`caixa_unidades.slug`, ex. porto), o que vai em `pac_contato.unidade` — não o do CRM
+  unidade      String
+  /// AAAA-MM-DD em Brasília (o `ref` no RH é `carga:<dia>`)
+  dia          String
+  /// seco | ligado
+  modo         String
+  /// pronta (seco) | gravando | gravado | ja_gravado | falhou | incerto
+  situacao     String
+  /// o corpo do painel: {titulo, meta_dia, leads:[{k,g,n,q,dt,t,a}]}
+  json         Json?
+  /// quantos por origem, com/sem telefone, repetidos, cortados e o que ficou de fora (só números)
+  contagens    Json?
+  /// porque falhou ou não rodou
+  motivo       String?
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  @@unique([unitId, dia, modo])
+  @@index([dia, modo])
+  @@map("resgate_lista_dia")
+}
+
 /// Estado do vigia da rede (lib/vigia-rede): um problema por chave (`credito:anthropic`, `falha:openai`, `parada`, `frase`).
 /// Fica no banco, e não em memória, para sobreviver a deploy e a troca de líder sem repetir o aviso nem perder o "voltou".
 /// `resolvido_em` nulo = problema aberto. Só guarda contagens e horários: nunca dado de paciente.
