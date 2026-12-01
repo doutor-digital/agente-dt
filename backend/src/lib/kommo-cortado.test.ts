@@ -117,6 +117,16 @@ test('confereCartaoNoKommo: confere só com Kommo configurado e unidade NÃO cor
   assert.equal(confereCartaoNoKommo({ ...com, kommoSubdomain: '' }, ''), false);
 });
 
+test('tratamentoNaFranquia em unidade que ainda tem Kommo (estrito = false): só tratamento ativo ou sessão futura calam', () => {
+  assert.match(String(tratamentoNaFranquia({ tipo: 'paciente', idClient: 42, tratamentoAtivo: false, sessaoFutura: true }, false)), /idClient 42\) com sessão futura$/);
+  assert.match(String(tratamentoNaFranquia({ tipo: 'paciente', idClient: 42, tratamentoAtivo: true, sessaoFutura: false }, false)), /com tratamento ativo$/);
+  // avaliação recente, franquia que não conferiu, lead, não achado: seguem (a regra estrita é só da unidade cortada)
+  assert.equal(tratamentoNaFranquia({ tipo: 'paciente', idClient: 42, tratamentoAtivo: false, sessaoFutura: false, avaliacaoRecente: true }, false), null);
+  assert.equal(tratamentoNaFranquia({ tipo: 'indisponivel', motivo: 'ficha do paciente não veio' }, false), null);
+  assert.equal(tratamentoNaFranquia({ tipo: 'lead' }, false), null);
+  assert.equal(tratamentoNaFranquia({ tipo: 'nao_achou' }, false), null);
+});
+
 test('perguntarTratamentoNaFranquia: pede a carga do índice ANTES de perguntar (na unidade cortada ninguém mais pede) e devolve o motivo', async () => {
   const ordem: string[] = [];
   const unidade = { id: 'u1', slug: TIMBO } as never;

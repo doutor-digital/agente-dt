@@ -442,7 +442,7 @@ test('UM evento, VÁRIOS escritores de etiqueta (resolvida + pausada + sem etapa
   const w = chatwootVivo({ status: 'resolved', labels: [ETIQUETA_PAUSA, ETQ, 'quente'], attrs: {} });
   const f = mock.method(globalThis, 'fetch', w.f as never);
   try {
-    await dispararEvento({ event: 'conversation_updated', id: 5, inbox_id: 3, status: 'resolved', labels: [ETIQUETA_PAUSA, ETQ, 'quente'], custom_attributes: {}, meta: { sender: {} } });
+    await dispararEvento({ event: 'conversation_updated', id: 5, inbox_id: 3, status: 'resolved', changed_attributes: [{ status: { previous_value: 'open', current_value: 'resolved' } }], labels: [ETIQUETA_PAUSA, ETQ, 'quente'], custom_attributes: {}, meta: { sender: {} } });
     assert.deepEqual([...w.conv.labels].sort(), ['falta-etapa', 'quente'], w.log.join('\n'));
   } finally {
     f.mock.restore();

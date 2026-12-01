@@ -248,7 +248,7 @@ test('LIGADO: se o paciente escreveu de novo enquanto a Sofia pensava, a respost
   assert.equal(b.publicas.length, 0);
 });
 
-test('unidade que SAIU da Kommo: paciente EM TRATAMENTO na franquia cala a Sofia (uma nota só); fora de tratamento ela segue; unidade não cortada nem pergunta à franquia', async () => {
+test('unidade que SAIU da Kommo: paciente EM TRATAMENTO na franquia cala a Sofia (uma nota só); fora de tratamento ela segue; unidade não cortada também pergunta (só sinal forte cala)', async () => {
   const antes = process.env.CHATWOOT_KOMMO_CORTADO_SLUGS;
   process.env.CHATWOOT_KOMMO_CORTADO_SLUGS = 'doutor-hernia-timbo';
   try {
@@ -269,12 +269,18 @@ test('unidade que SAIU da Kommo: paciente EM TRATAMENTO na franquia cala a Sofia
     const b = portas({ estado: 'seco', unidade: { slug: 'doutor-hernia-timbo' } });
     assert.equal(await rodarSofia(M, { ...b.p, tratamentoNaFranquia: async () => null }, novaMemoriaDaIa()), 'nota');
     assert.equal(b.sofias.length, 1);
-    // unidade NÃO cortada: a franquia não é perguntada aqui (quem segura é o cartão do Kommo, como antes)
+    // unidade NÃO cortada (ainda tem Kommo): sem cartão ativo lá, a franquia também é perguntada — paciente com cartão fechado em «Perdido» não é lead (conversa 104, 30/11)
     let perguntou = 0;
     const c = portas({ estado: 'seco' });
-    assert.equal(await rodarSofia(M, { ...c.p, tratamentoNaFranquia: async () => (perguntou++, 'paciente da franquia (idClient 1) com tratamento ativo') }, novaMemoriaDaIa()), 'nota');
-    assert.equal(perguntou, 0);
-    assert.equal(c.sofias.length, 1);
+    assert.equal(await rodarSofia(M, { ...c.p, tratamentoNaFranquia: async () => (perguntou++, 'paciente da franquia (idClient 1) com sessão futura') }, novaMemoriaDaIa()), 'calada');
+    assert.equal(perguntou, 1);
+    assert.equal(c.sofias.length, 0);
+    assert.equal(c.publicas.length, 0);
+    // e o cartão ATIVO no Kommo segue na frente: nem pergunta à franquia
+    let perguntouComCartao = 0;
+    const d = portas({ estado: 'seco', cartao: { leadId: 7 } });
+    assert.equal(await rodarSofia(M, { ...d.p, tratamentoNaFranquia: async () => (perguntouComCartao++, 'x') }, novaMemoriaDaIa()), 'cartao-no-kommo');
+    assert.equal(perguntouComCartao, 0);
   } finally {
     if (antes === undefined) delete process.env.CHATWOOT_KOMMO_CORTADO_SLUGS;
     else process.env.CHATWOOT_KOMMO_CORTADO_SLUGS = antes;

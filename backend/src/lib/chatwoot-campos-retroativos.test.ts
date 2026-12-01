@@ -380,7 +380,14 @@ test('(c) conversation_updated depois do preenchimento: só tira falta-etapa (de
 test('(c) conversa RESOLVIDA com a IA pausada: gravar reativaria a Sofia (nota + tira a pausa) → o plano não grava e manda para a equipe', () => {
   const c = conv({ etiquetas: [ETIQUETA_PAUSA] });
   const aviso = { event: 'conversation_updated', id: 10, inbox_id: 3, status: 'resolved', labels: [ETIQUETA_PAUSA] };
-  assert.deepEqual(eventoDeReativacao(aviso, { 3: 'doutor-hernia-parauapebas' }), { conversa: 10 }, 'este é o efeito que se evita');
+  // desde 30/11 o aviso de uma gravação (etiqueta/atributo) em conversa já resolvida NÃO reativa: só o status virando «resolvida» reativa (chatwoot-pausa.ts);
+  // o bloqueio abaixo continua por cautela (não mexe em conversa resolvida e pausada) e a reativação de verdade vem do aviso com changed_attributes
+  assert.equal(eventoDeReativacao(aviso, { 3: 'doutor-hernia-parauapebas' }), null);
+  assert.deepEqual(
+    eventoDeReativacao({ ...aviso, changed_attributes: [{ status: { previous_value: 'open', current_value: 'resolved' } }] }, { 3: 'doutor-hernia-parauapebas' }),
+    { conversa: 10 },
+    'quando a conversa É resolvida, reativa',
+  );
   const resolvida = decidirCampos(entrada(c, [lead('AGENDADO')], { status: 'resolved' }), AGORA);
   assert.deepEqual(resolvida.alteracoes, []);
   assert.equal(resolvida.bloqueios[0]?.codigo, 'ia-pausada-resolvida');
