@@ -1,5 +1,6 @@
 import { Annotation, messagesStateReducer } from '@langchain/langgraph';
 import type { BaseMessage } from '@langchain/core/messages';
+import { mesclarFatos, type FatosDoTurno } from './fatos-do-turno.js';
 
 export const AgentState = Annotation.Root({
   messages: Annotation<BaseMessage[]>({
@@ -25,6 +26,19 @@ export const AgentState = Annotation.Root({
   traceId: Annotation<string>({
     reducer: (_prev, next) => next,
     default: () => '',
+  }),
+
+  // ── PR 2 (arq-langgraph): campos OPCIONAIS — thread gravado antes deles segue igual (default aplicado na leitura) ──
+  /** O que as ferramentas provaram NESTE turno (fatos-do-turno.ts). Vale só para o `traceId` em que foi escrito. */
+  fatosDoTurno: Annotation<FatosDoTurno | null>({
+    reducer: (prev, next) => mesclarFatos(prev, next),
+    default: () => null,
+  }),
+
+  /** Marca o thread que já passou pelo fluxo novo (ferramentas com `Command`, nó `validar`). 0/ausente = thread antigo. */
+  flowVersion: Annotation<number>({
+    reducer: (_prev, next) => next,
+    default: () => 0,
   }),
 });
 

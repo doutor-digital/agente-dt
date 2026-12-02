@@ -1,4 +1,4 @@
-import { AIMessage, type BaseMessage, HumanMessage, SystemMessage } from '@langchain/core/messages';
+import { AIMessage, type BaseMessage, HumanMessage, RemoveMessage, SystemMessage } from '@langchain/core/messages';
 import { semBlocoOficial } from '../lib/conversa-oficial.js';
 import { END, START, StateGraph, type NodeError } from '@langchain/langgraph';
 import type { DynamicStructuredTool } from '@langchain/core/tools';
@@ -28,6 +28,9 @@ import { passarPorSinalNoTurno } from './passe-por-sinal.js';
 import { retornoDaEquipe } from '../lib/retorno-da-equipe.js';
 import { decidirPorFalhaDoModelo, erroPassaAEquipeEstado, textoQuandoAIANaoRespondeu, type DecisaoPorFalha } from './passa-a-equipe-por-falha.js';
 import { deveTentarDeNovo } from './politica-de-falha.js';
+import { FLOW_VERSION_ATUAL, fatosDoTurnoAtual, gravarFatosDasFerramentas } from './fatos-do-turno.js';
+import { comInstrucaoNoFim, decidirDaValidacao, validarAntesDeEnviarEstado } from './validar-antes-de-enviar.js';
+import { instrucaoDeCorrecao, validarResposta } from './validar-resposta.js';
 import { semDiminutivo } from '../lib/sem-diminutivo.js';
 import { semIntimidade } from '../lib/sem-intimidade.js';
 import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor-hernia.js';
@@ -695,6 +698,10 @@ export async function buildAgentGraph(
   // em seco só registra que teria recusado. Nasce DESLIGADA. O agentNode preenche `confirmacao` a cada volta.
   const confirmacao: TurnoDaConfirmacao = { adiou: null };
   travarAgendamentoAdiado(tools, confirmacao, recorder, () => confirmacaoAdiadaEstado(unit.slug));
+  // Chave `validar-antes-de-enviar`: com ela em seco/ligado as ferramentas de agenda e sinal gravam no ESTADO o que provaram neste turno
+  // (Command com update). Desligada, as ferramentas ficam exatamente como eram. Embrulho por último: o que vale é o resultado final que o modelo lê.
+  const validarEstado = validarAntesDeEnviarEstado(unit.slug);
+  if (validarEstado !== 'desligado') gravarFatosDasFerramentas(tools, recorder);
 
   const useAnthropic = unit.llmProvider === 'anthropic' && !!unit.anthropicApiKey;
   const useGoogle = unit.llmProvider === 'google' && !!unit.googleApiKey;
@@ -766,11 +773,22 @@ export async function buildAgentGraph(
   // tarde?": no máximo UMA vez por turno cada — a volta da ferramenta passa por aqui de novo.
   let agendaJaReconsultada = false;
   let turnoJaRefeito = false;
+  // O que o nó `validar` precisa e só o nó do agente sabe (o estado do grafo não carrega o prompt do turno). Por turno: o grafo nasce a cada turno.
+  const paraValidar = {
+    prompt: '',
+    pacienteEncerrou: false,
+    /** true = a resposta não é do modelo (teto, queda, texto fixo do código, passe de alerta): não há o que conferir. */
+    pular: true,
+    instrucaoPendente: null as string | null,
+    voltou: false,
+    voltasDoTurno: 0,
+  };
   // A hora do turno, fixada aqui: o nó roda de novo a cada volta de ferramenta, e a hora por minuto mudaria o bloco do turno
   // (e o cache da conversa que vem depois dele) no meio da resposta. Só entra no prompt de quem ligou `hora-no-turno`.
   const agoraDoTurno = new Date();
 
   const agentNode = async (state: AgentStateType) => {
+    paraValidar.pular = true; // só o caminho de uma resposta do modelo (mais abaixo) libera a conferência
     await recorder.step({
       kind: 'THINKING',
       title: 'IA analisando intenção',
@@ -910,6 +928,8 @@ export async function buildAgentGraph(
       systemMessage = new SystemMessage(dynamicPrompt);
     }
     promptDoTurnoParaNome = promptDoTurno;
+    paraValidar.prompt = promptDoTurno;
+    paraValidar.pular = true;
     // O que o paciente JÁ respondeu (tempo da dor, cidade, rotina): a resposta que pergunta de novo é refeita uma vez, mais abaixo.
     const respondidas: JaRespondida[] = perguntaJaRespondidaLigada(unit.slug) ? jaRespondidas(falas, fatosDoTurno.valor) : [];
     const extrasDoGuardrail = { ofertaDaCampanha: ofertaDoTurno.valor?.oferta ?? null };
@@ -971,7 +991,10 @@ export async function buildAgentGraph(
       });
     }
     // A referência à leitura do comprovante (`[comprovante-lido:…]`) é para o CÓDIGO: o modelo lê só a transcrição.
-    const finalMessages: BaseMessage[] = [systemMessage, ...(unit.spineBookingRequiresPayment ? janela.map(semAReferenciaDoComprovante) : janela)];
+    // Volta do `validar`: a instrução de correção entra no FIM do prompt (o começo, as ferramentas e o cache não mudam).
+    const sistemaDoTurno = paraValidar.instrucaoPendente ? comInstrucaoNoFim(systemMessage, paraValidar.instrucaoPendente) : systemMessage;
+    // A instrução NÃO é apagada aqui: se a correção pede uma ferramenta (agendar_consulta), a volta seguinte do agente também a lê. Quem apaga é o `validar`.
+    const finalMessages: BaseMessage[] = [sistemaDoTurno, ...(unit.spineBookingRequiresPayment ? janela.map(semAReferenciaDoComprovante) : janela)];
 
     // Conferido ANTES de gastar de novo, e FORA do try: se caísse no catch, o
     // plano B chamaria o modelo assim mesmo e o teto não seguraria nada.
@@ -1677,6 +1700,7 @@ export async function buildAgentGraph(
       }
 
       const cta = avaliarChamadaFinal(textoFinal, { pacienteEncerrou: !!encerrou });
+      paraValidar.pacienteEncerrou = !!encerrou;
       // Candidato a vaga marcado neste turno: a resposta é UMA frase de agradecimento SEM pergunta (regra do bloco <nao_paciente>).
       const candidatoNoTurno = marcouCandidatoNoTurno(nonSystemMessages);
       if (cta.precisaRefazer && !passouPorSinal && !respostaFixa && podeRefazerNoPrincipal(respondeuPlanoB) && !candidatoNoTurno && !detectarVazamento(textoFinal) && aplicarGuardrail(textoFinal, unit, { mensagensDoPaciente, ...extrasDoGuardrail }).triggered.length === 0) {
@@ -1947,6 +1971,8 @@ export async function buildAgentGraph(
         }
       }
 
+      // resposta do modelo (não do passe de alerta nem texto fixo do código): o `validar` pode conferir
+      paraValidar.pular = respostaFixa || passouPorSinal;
       return { messages: [response], decision: guard.text } satisfies Partial<AgentStateType>;
     }
 
@@ -1955,12 +1981,49 @@ export async function buildAgentGraph(
 
   const toolNode = new ToolNode(tools);
 
-  const shouldContinue = (state: AgentStateType): 'tools' | typeof END => {
+  const shouldContinue = (state: AgentStateType): 'tools' | 'validar' | typeof END => {
     const last = state.messages[state.messages.length - 1] as AIMessage | undefined;
     if (last && Array.isArray(last.tool_calls) && last.tool_calls.length > 0) {
       return 'tools';
     }
-    return END;
+    // `validar-antes-de-enviar` desligada: direto ao fim, sem superstep (nem escrita de checkpoint) a mais.
+    return validarEstado === 'desligado' ? END : 'validar';
+  };
+
+  /**
+   * Confere a resposta final contra o ESTADO do turno (fatos que as ferramentas gravaram) e a configuração da unidade — validar-resposta.ts.
+   * Seco: registra «🧪 validar teria barrado: <motivo>» e deixa as travas por regex agirem. Ligado: volta UMA vez ao agente com a instrução.
+   * A volta tira do estado a resposta reprovada (RemoveMessage): o histórico guarda só a corrigida.
+   */
+  const validarNode = async (state: AgentStateType): Promise<Partial<AgentStateType>> => {
+    paraValidar.voltou = false;
+    paraValidar.instrucaoPendente = null;
+    const texto = (state.decision ?? '').toString().trim();
+    if (paraValidar.pular || !texto) return {};
+    const tratar = (m: BaseMessage) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content));
+    const achados = validarResposta({
+      texto,
+      fatos: fatosDoTurnoAtual(state.fatosDoTurno, state.traceId || recorder.traceId),
+      resultadosDeFerramentas: state.messages.filter((m) => m.getType() === 'tool').map(tratar),
+      falasDeFora: state.messages.filter((m) => m.getType() === 'human').map(tratar),
+      prompt: paraValidar.prompt,
+      unidade: { clinicAddress: unit.clinicAddress, clinicMapUrl: unit.clinicMapUrl, sinal: sinalDaUnidade(unit), conveniosAceitos: null },
+      pacienteEncerrou: paraValidar.pacienteEncerrou,
+      pausouNoTurno: pausaDoTurno(chamadasDoTurno(state.messages.filter((m) => m.getType() !== 'system'))).pausou,
+    });
+    if (achados.length === 0) return {};
+    const { voltar, passos } = decidirDaValidacao(validarEstado, achados, paraValidar.voltasDoTurno);
+    for (const p of passos) await recorder.step({ kind: 'THINKING', title: p.title, payload: { ...p.payload, resposta: texto.slice(0, 600) } });
+    const ultima = state.messages[state.messages.length - 1];
+    // sem id não há como tirar a resposta reprovada do histórico: voltar deixaria o modelo diante da própria resposta como última mensagem
+    if (!voltar || !ultima?.id) return {};
+    paraValidar.voltasDoTurno += 1;
+    paraValidar.voltou = true;
+    paraValidar.instrucaoPendente = instrucaoDeCorrecao(achados);
+    return {
+      messages: [new RemoveMessage({ id: ultima.id })],
+      flowVersion: FLOW_VERSION_ATUAL,
+    };
   };
 
   const passaPelaEquipeLigada = erroPassaAEquipeEstado(unit.slug) === 'ligado';
@@ -1988,9 +2051,15 @@ export async function buildAgentGraph(
         : {}),
     })
     .addNode('tools', toolNode)
+    .addNode('validar', validarNode)
     .addEdge(START, 'agent')
     .addConditionalEdges('agent', shouldContinue, {
       tools: 'tools',
+      validar: 'validar',
+      [END]: END,
+    })
+    .addConditionalEdges('validar', () => (paraValidar.voltou ? 'agent' : END), {
+      agent: 'agent',
       [END]: END,
     })
     .addEdge('tools', 'agent');
