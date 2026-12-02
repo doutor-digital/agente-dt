@@ -166,6 +166,20 @@ test('AVISO DE AGENDAMENTO não é lembrete: «agendada para amanhã às 14:30»
   assert.equal(f('Olá! Sua consulta foi marcada para 03/12 às 14:30. Qualquer dúvida estamos à disposição.', 20), null);
   assert.deepEqual(f('Olá! Lembrando da sua consulta amanhã às 14:30.', 4), { haHoras: 4 }, 'com palavra de lembrete conta');
   assert.deepEqual(f('Lembrete: a sua consulta é dia 03/12, 14:30. Está tudo certo para o seu comparecimento?', 20), { haHoras: 20 });
+  // sênior #562, 2ª rodada: aviso com «compareça» / «está confirmada» não é lembrete
+  assert.equal(f('Pronto! Sua avaliação ficou agendada para 03/12 às 14:30. Por favor, compareça 15 minutos antes.', 10), null);
+  assert.equal(f('Sua consulta está confirmada para 03/12 às 14:30.', 10), null);
+  // pedido/pergunta de confirmação continua contando
+  assert.deepEqual(f('Sua consulta é amanhã, 03/12 às 14:30. Confirma sua presença?', 4), { haHoras: 4 });
+  assert.deepEqual(f('Consulta amanhã 03/12 14:30 — por favor, confirme.', 4), { haHoras: 4 });
+});
+
+test('o que sai até 2 h depois de gravar o horário é aviso de agendamento, qualquer que seja o texto', () => {
+  const f = (t: string, h: number, desdeH: number) =>
+    m.lembreteDeOutroNaConversa({ oficiais: [saida(t, h)] as never, quando: QUANDO, nossasFalas: [], agora: AGORA, desde: horasAtras(desdeH) });
+  const lembrete = 'Lembrete: a sua consulta é dia 03/12, 14:30. Está tudo certo para o seu comparecimento?';
+  assert.equal(f(lembrete, 20, 21), null, '1 h depois de gravar: é o aviso');
+  assert.deepEqual(f(lembrete, 4, 21), { haHoras: 4 }, '17 h depois de gravar: é lembrete');
 });
 
 test('«Agendamento confirmado» de OUTRA consulta (outra data, ou anterior à gravação do horário) não vira «já confirmou»', () => {

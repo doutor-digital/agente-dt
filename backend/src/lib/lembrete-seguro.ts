@@ -82,7 +82,11 @@ export function mensagemFalaDoDia(texto: string, saiuEm: Date, diaDaConsulta: st
 }
 
 /** Palavra de LEMBRETE: «sua consulta foi agendada para amanhã às 14:30» é aviso de agendamento, não lembrete. */
-const PALAVRA_DE_LEMBRETE = /\b(lembr\w*|presenca|comparec\w*|confirm\w*)\b/;
+// «compareça 15 min antes» e «sua consulta está confirmada» são AVISO de agendamento (sênior #562, 2ª rodada): só conta a palavra que
+// PEDE ou PERGUNTA pela presença/confirmação («Está tudo certo para o seu comparecimento?», «confirma?», «confirme», «confirmar presença»)
+const PALAVRA_DE_LEMBRETE = /\b(lembr\w*|presenca|comparecimento|(?:vai|podera|consegue|pode) comparecer|confirm(?:a|e|ar)\b)/;
+/** O que sai até 2 h depois de o horário ser gravado é o AVISO de agendamento (qualquer texto), nunca o lembrete da véspera. */
+export const JANELA_DO_AVISO_DE_AGENDAMENTO_MS = 2 * 3600_000;
 
 /**
  * Já saiu, para ESTA consulta, um lembrete que NÃO foi nosso? Robô do Kommo ("A sua consulta é amanhã. Data e horário: 03/12
@@ -113,6 +117,8 @@ export function lembreteDeOutroNaConversa(args: {
     const idade = agora - m.em.getTime();
     if (m.direcao !== 'saida' || idade < 0 || idade > JANELA_LEMBRETE_DE_OUTRO_MS) continue;
     if (m.em.getTime() < piso) continue;
+    // logo depois de gravar o horário é o aviso de agendamento: não cala a véspera (se for um lembrete de verdade, o pior é repetir, como hoje)
+    if (args.desde && m.em.getTime() <= args.desde.getTime() + JANELA_DO_AVISO_DE_AGENDAMENTO_MS) continue;
     if (ehFalaDaSofia(m.texto, args.nossasFalas)) continue;
     if ((args.nossosEnviosEm ?? []).some((e) => {
       const d = m.em.getTime() - e.getTime();
