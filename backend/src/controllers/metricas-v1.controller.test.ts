@@ -560,6 +560,10 @@ test('tela: cada estado de fonte e de modelo da API vira frase de gente, sem jar
   assert.equal(T.situacaoDaFonte!(por[PARAU].whatsapp_custo).rotulo, 'Funcionando');
   // anúncios com token e sem conta escolhida: «Escolher a conta», nunca «funcionando»
   assert.equal(T.situacaoDaFonte!(por[PARAU].meta_ads).rotulo, 'Escolher a conta');
+  // com token e conta a fonte é «configurada»: a tela diz «Conectado», nunca «Funcionando» (ninguém leu a Meta aqui; token vencido também cairia nisto)
+  const configurada = T.situacaoDaFonte!({ fonte: 'meta_ads', estado: 'ok', naApi: true, codigo: 'configurada', motivo: 'x' });
+  assert.equal(configurada.rotulo, 'Conectado');
+  assert.notEqual(configurada.rotulo, 'Funcionando');
   // modelos sem sync nenhum: a API diz «insights desligados OU nenhum envio» (código modelos_sem_dado) — a tela NÃO afirma «desligado» nem manda pedir para ligar
   assert.equal(por[PARAU].whatsapp_modelos.codigo, 'modelos_sem_dado');
   const semDado = T.situacaoDaFonte!(por[PARAU].whatsapp_modelos);

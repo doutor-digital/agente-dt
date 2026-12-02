@@ -104,6 +104,7 @@ export const METRICAS_NA_PAGINA_JS = String.raw`var SIMBOLO_DA_MOEDA = { BRL: 'R
     if (!f) return { rotulo: 'Sem informação', classe: 'off', texto: 'Não consegui saber a situação desta fonte.' };
     var nome = f.fonte, cod = f.codigo || '', quando = f.atualizadoEm ? quandoTxt(f.atualizadoEm) : '';
     if (f.estado === 'ok') {
+      if (cod === 'configurada') return { rotulo: 'Conectado', classe: 'vivo', texto: 'Já está ligado. Os números ao vivo aparecem na aba «Anúncios».' };
       if (f.naApi === false || cod === 'sem_endpoint') return { rotulo: 'Conectado', classe: 'vivo', texto: 'Já está ligado. Os números ainda não aparecem nesta tela (em breve).' };
       return { rotulo: 'Funcionando', classe: 'vivo', texto: quando ? 'Último número recebido da Meta: ' + quando + '.' : 'Funcionando.' };
     }

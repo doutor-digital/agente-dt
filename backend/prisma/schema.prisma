@@ -3582,7 +3582,8 @@ model JoaoofEntrada {
 model UnitMetaAdsConta {
   unitId String @id @map("unit_id")
   /// Só dígitos, sem o prefixo `act_`.
-  adAccountId String @map("ad_account_id")
+  /// Única: uma conta de anúncios pertence a UMA clínica (a escolha recusa conta já ligada a outra).
+  adAccountId String @unique @map("ad_account_id")
   /// Nome e moeda da conta no momento da escolha (só para a tela e a auditoria: a moeda que vale é a que a Meta devolve a cada leitura).
   nome        String?
   moeda       String?

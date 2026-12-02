@@ -107,6 +107,7 @@ function semear() {
     whatsappTemplateDaily: { groupBy: async () => [] },
     unitMetaAdsConta: {
       findMany: async (a: any) => vinculos.filter((v) => a.where.unitId.in.includes(v.unitId)),
+      findFirst: async (a: any) => vinculos.find((v) => v.adAccountId === a.where.adAccountId && v.unitId !== a.where.unitId.not) ?? null,
       upsert: async (a: any) => {
         gravacoes.push(a);
         const novo = { unitId: a.where.unitId, ...a.create, escolhidoEm: new Date('2026-12-02T15:00:00Z') };
@@ -478,6 +479,60 @@ test('ESCOLHER recusa id arbitrário: de outra clínica, inventado, malformado �
   await anunciosEscolherContaV1Handler(pedido('admin', {}, { unidade: PARAU, conta: CONTA_NOVA }, 'POST'), asRes(fora));
   assert.equal(fora.codigo, 502, 'se a Meta não confirma a lista, não grava no escuro');
   assert.equal(gravacoes.length, 0, 'nada gravado em nenhum dos casos');
+});
+
+test('conta de anúncios JÁ ligada a outra clínica é recusada (409): na tabela, no ambiente de outra unidade, e na corrida (índice único); a própria clínica pode repetir a sua', async () => {
+  const p = resp();
+  await anunciosEscolherContaV1Handler(pedido('admin', {}, { unidade: PARAU, conta: CONTA_NOVA }, 'POST'), asRes(p));
+  assert.equal(p.codigo, 200);
+  const outra = resp();
+  await anunciosEscolherContaV1Handler(pedido('admin', {}, { unidade: RIO, conta: CONTA_NOVA }, 'POST'), asRes(outra));
+  assert.equal(outra.codigo, 409);
+  assert.match(outra.corpo.error, /outra clínica/);
+  assert.equal(gravacoes.length, 1, 'a segunda não gravou');
+  // a própria clínica repetindo a sua conta não é conflito
+  const igual = resp();
+  await anunciosEscolherContaV1Handler(pedido('admin', {}, { unidade: PARAU, conta: CONTA_NOVA }, 'POST'), asRes(igual));
+  assert.equal(igual.codigo, 200);
+  // a conta que o AMBIENTE já deu a outra unidade também vale como «ligada»
+  process.env.META_ADS_CONTA_PARAUAPEBAS = CONTA_ENV;
+  vinculos = [];
+  const doEnv = resp();
+  await anunciosEscolherContaV1Handler(pedido('admin', {}, { unidade: RIO, conta: CONTA_ENV }, 'POST'), asRes(doEnv));
+  assert.equal(doEnv.codigo, 409);
+  // corrida: o índice único do banco segura a segunda escolha
+  delete process.env.META_ADS_CONTA_PARAUAPEBAS;
+  const original = (prisma as any).unitMetaAdsConta.upsert;
+  (prisma as any).unitMetaAdsConta.upsert = async () => { throw Object.assign(new Error('unique'), { code: 'P2002' }); };
+  try {
+    const corrida = resp();
+    await anunciosEscolherContaV1Handler(pedido('admin', {}, { unidade: RIO, conta: CONTA_ENV }, 'POST'), asRes(corrida));
+    assert.equal(corrida.codigo, 409);
+  } finally {
+    (prisma as any).unitMetaAdsConta.upsert = original;
+  }
+});
+
+test('lista sem leitura: fonte com falha ou sem credencial devolve total null (não zero campanhas)', async () => {
+  const sem = resp();
+  await anunciosCampanhasV1Handler(pedido('admin', { unidade: PARAU }), asRes(sem));
+  assert.equal(sem.corpo.dados.unidades[0].total, null);
+  process.env.META_ADS_CONTA_PARAUAPEBAS = CONTA_ENV;
+  tokenRecusado = true;
+  const erro = resp();
+  await anunciosCampanhasV1Handler(pedido('admin', { unidade: PARAU }), asRes(erro));
+  assert.equal(erro.corpo.dados.unidades[0].total, null);
+  assert.deepEqual(erro.corpo.dados.unidades[0].campanhas, []);
+});
+
+test('fontes: com token e conta, a fonte de anúncios é «configurada» (ninguém falou com a Meta), não «ok/funcionando»', async () => {
+  process.env.META_ADS_CONTA_PARAUAPEBAS = CONTA_ENV;
+  const f = resp();
+  await fontesV1Handler(pedido('admin', { unidade: PARAU }), asRes(f));
+  const meta = f.corpo.dados.unidades[0].fontes.find((x: any) => x.fonte === 'meta_ads');
+  assert.equal(meta.codigo, 'configurada');
+  assert.equal(meta.naApi, true);
+  assert.equal(graph.length, 0, 'não foi à Meta');
 });
 
 test('trocar de novo: a segunda escolha substitui a primeira (uma conta por clínica) e diz que veio da tabela', async () => {

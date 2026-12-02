@@ -11,4 +11,6 @@ CREATE TABLE "unit_meta_ads_conta" (
     CONSTRAINT "unit_meta_ads_conta_pkey" PRIMARY KEY ("unit_id")
 );
 
+CREATE UNIQUE INDEX "unit_meta_ads_conta_ad_account_id_key" ON "unit_meta_ads_conta"("ad_account_id");
+
 ALTER TABLE "unit_meta_ads_conta" ADD CONSTRAINT "unit_meta_ads_conta_unit_id_fkey" FOREIGN KEY ("unit_id") REFERENCES "units"("id") ON DELETE CASCADE ON UPDATE CASCADE;

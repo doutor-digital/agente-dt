@@ -13,6 +13,7 @@
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 import { credenciaisDeAnuncio, sufixoDaUnidade } from './chatwoot-gestor.js';
+import { unidadesConfiguradas } from './chatwoot-unidades.js';
 
 const GRAPH = `${process.env.META_GRAPH_URL || 'https://graph.facebook.com'}/${process.env.META_GRAPH_VERSION || 'v23.0'}`;
 const MAX_PAGINAS = 5;
@@ -40,6 +41,16 @@ export function resolverCredencialDeAnuncio(
   if ('token' in r) return { token: r.token, conta: r.conta, origem: vinculo ? 'tabela' : 'ambiente' };
   const semToken = r.falta.includes(`META_ADS_TOKEN_${suf}`);
   return { falta: r.falta, estado: semToken ? 'sem_token' : 'escolher' };
+}
+
+/**
+ * Esta conta de anúncios já está ligada a OUTRA unidade? (a escolhida pela tela, na tabela, ou a do ambiente `META_ADS_CONTA_<SUF>` de outra unidade configurada.)
+ * Uma conta de anúncios é de uma clínica só: ligar a mesma a duas faria uma ver o gasto da outra e dobraria o total.
+ */
+export async function contaJaLigadaAOutra(unitId: string, slug: string, conta: string, env: Record<string, string | undefined> = process.env): Promise<boolean> {
+  const outroDaTabela = await prisma.unitMetaAdsConta.findFirst({ where: { adAccountId: conta, unitId: { not: unitId } }, select: { unitId: true } });
+  if (outroDaTabela) return true;
+  return unidadesConfiguradas().some((c) => c.slug !== slug && semPrefixo(env[`META_ADS_CONTA_${sufixoDaUnidade(c.slug)}`] ?? '') === conta);
 }
 
 /** O token de anúncios da unidade: o do ambiente (`META_ADS_TOKEN_<SUF>`) ou o do banco (`units.meta_access_token`); `null` = não há. */

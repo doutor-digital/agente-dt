@@ -17,7 +17,7 @@ import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { diaEmBelem } from '../lib/chatwoot-hoje.js';
 import {
-  MOTIVO_ACESSO_AMPLO, acessoAmplo, contasDoToken, nomeDeQuemEscolheu, resolverCredencialDeAnuncio, statusDaConta, tokenDeAnuncioDaUnidadeEnv, validarEscolha, vinculosDasUnidades,
+  MOTIVO_ACESSO_AMPLO, acessoAmplo, contaJaLigadaAOutra, contasDoToken, nomeDeQuemEscolheu, resolverCredencialDeAnuncio, statusDaConta, tokenDeAnuncioDaUnidadeEnv, validarEscolha, vinculosDasUnidades,
   type CredencialDeAnuncio,
 } from '../lib/meta-ads-conta.js';
 import { infoDaConta, lerInsights, miniaturasDosAnuncios, type CodigoDeFalha, type LeituraDeInsights, type Nivel } from '../lib/meta-insights.js';
@@ -218,11 +218,11 @@ async function listaDeItens(req: Request, res: Response, nivel: 'campaign' | 'ad
       preparadas.map(async (p) => {
         const sem = motivoSemCredencial(p);
         if (sem || !comCredencial(p)) {
-          return { unidade: p.u.slug, nome: p.u.name, fonte: sem!.fonte, contaDeAnuncio: contaSemLeitura(p, sem!.estado), moeda: null as string | null, total: 0, itens: [], motivo: sem!.fonte.motivo };
+          return { unidade: p.u.slug, nome: p.u.name, fonte: sem!.fonte, contaDeAnuncio: contaSemLeitura(p, sem!.estado), moeda: null as string | null, total: null as number | null, itens: [], motivo: sem!.fonte.motivo };
         }
         const l = await lerDaConta(p, nivel, periodo);
         const fonte = fonteDasLeituras(l);
-        if (!l.ok) return { unidade: p.u.slug, nome: p.u.name, fonte, contaDeAnuncio: { ...(await descreverConta(p, null)), estado: 'erro' as const }, moeda: null, total: 0, itens: [], motivo: l.motivo };
+        if (!l.ok) return { unidade: p.u.slug, nome: p.u.name, fonte, contaDeAnuncio: { ...(await descreverConta(p, null)), estado: 'erro' as const }, moeda: null, total: null as number | null, itens: [], motivo: l.motivo };
         const moeda = moedaDasLinhas(l.linhas, null, p.vinculo?.moeda ?? null);
         const conta = await descreverConta(p, moeda);
         const m = conta.moeda ?? moeda;
@@ -380,13 +380,28 @@ export async function anunciosEscolherContaV1Handler(req: Request, res: Response
       res.status(v.status).json({ error: v.motivo });
       return;
     }
+    const JA_LIGADA = 'esta conta de anúncios já está ligada a outra clínica: cada conta é de uma clínica só';
+    if (await contaJaLigadaAOutra(u.id, u.slug, v.conta.id)) {
+      res.status(409).json({ error: JA_LIGADA });
+      return;
+    }
     const [anterior] = await preparar([u]);
     const por = a.quem.email ? `${a.quem.nome} <${a.quem.email}>` : a.quem.nome;
-    const gravado = await prisma.unitMetaAdsConta.upsert({
-      where: { unitId: u.id },
-      create: { unitId: u.id, adAccountId: v.conta.id, nome: v.conta.nome, moeda: v.conta.moeda, escolhidoPor: por },
-      update: { adAccountId: v.conta.id, nome: v.conta.nome, moeda: v.conta.moeda, escolhidoPor: por, escolhidoEm: new Date() },
-    });
+    let gravado;
+    try {
+      gravado = await prisma.unitMetaAdsConta.upsert({
+        where: { unitId: u.id },
+        create: { unitId: u.id, adAccountId: v.conta.id, nome: v.conta.nome, moeda: v.conta.moeda, escolhidoPor: por },
+        update: { adAccountId: v.conta.id, nome: v.conta.nome, moeda: v.conta.moeda, escolhidoPor: por, escolhidoEm: new Date() },
+      });
+    } catch (e) {
+      // duas escolhas da mesma conta ao mesmo tempo: o índice único segura a segunda
+      if ((e as { code?: string })?.code === 'P2002') {
+        res.status(409).json({ error: JA_LIGADA });
+        return;
+      }
+      throw e;
+    }
     logger.info({ unidade: u.slug, quem: a.quem.nome, trocou: !!anterior && 'conta' in anterior.cred, origemAnterior: anterior && 'conta' in anterior.cred ? anterior.cred.origem : null }, 'metricas v1: conta de anúncios escolhida pela gestão');
     res.json(
       envelope({

@@ -149,7 +149,7 @@ export interface Fonte {
   /**
    * O porquê em CÓDIGO FIXO (quem consome decide por ele, não pelo texto livre de `motivo`): `falta_credencial`, `parada` (sem dado novo há mais de 48 h),
    * `nunca_sincronizou`, `modelos_sem_dado` (a tabela de modelos está vazia: insights desligados na Meta OU nenhum envio — a API NÃO sabe qual; quem sabe é
-   * `/v1/whatsapp/modelos`, que consulta a Meta), `insights_desligados` (confirmado pela Meta), `meta_indisponivel`, `sem_endpoint` (configurada, mas a API ainda não lê).
+   * `/v1/whatsapp/modelos`, que consulta a Meta), `insights_desligados` (confirmado pela Meta), `meta_indisponivel`, `sem_endpoint` (configurada, mas a API ainda não lê), `configurada` (anúncios: token e conta existem, mas a leitura é ao vivo e ninguém falou com a Meta aqui).
    * `null`/ausente = ok.
    */
   codigo?: string | null;
@@ -209,7 +209,8 @@ export function fontesDaUnidade(e: EntradaDeFontes): FonteDeUnidade[] {
     ? e.anuncios.escolherConta
       ? { fonte: 'meta_ads', modo: 'ao_vivo', naApi: true, atualizadoEm: null, estado: 'conectar', motivo: 'falta escolher a conta de anúncios da clínica (a gestão escolhe pela tela Métricas)', codigo: 'escolher_conta' }
       : { fonte: 'meta_ads', modo: 'ao_vivo', naApi: true, atualizadoEm: null, estado: 'conectar', motivo: 'falta o token da Meta desta clínica', codigo: 'falta_credencial' }
-    : { fonte: 'meta_ads', modo: 'ao_vivo', naApi: true, atualizadoEm: null, estado: 'ok', motivo: null, codigo: null };
+    // «configurada» NÃO é «funcionando»: aqui ninguém falou com a Meta (token vencido também cai aqui). Quem lê de verdade é a aba Anúncios, que mostra o estado real.
+    : { fonte: 'meta_ads', modo: 'ao_vivo', naApi: true, atualizadoEm: null, estado: 'ok', motivo: 'configurada; a leitura é ao vivo e acontece na aba Anúncios', codigo: 'configurada' };
   const instagram: FonteDeUnidade = e.instagram.credencial
     ? { fonte: 'instagram', modo: 'sincronizado', naApi: false, atualizadoEm: null, estado: 'ok', motivo: 'configurada; ainda sem endpoint na API', codigo: 'sem_endpoint' }
     : { fonte: 'instagram', modo: 'sincronizado', naApi: false, atualizadoEm: null, estado: 'conectar', motivo: 'falta o Instagram da clínica e o token', codigo: 'falta_credencial' };
