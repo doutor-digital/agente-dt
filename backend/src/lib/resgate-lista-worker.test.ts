@@ -6,7 +6,7 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 import { _esquecerOBancoParaTeste, _semearParaTeste } from './automacoes-estado.js';
-import { _limparMemoriaDaCarga, DIAS_COM_O_CORPO, ehDoutorHernia, estadoDaLista, limitesDaLista, podarCorposAntigos, rodarCarga, type ArmazemDoDia, type DepsDaCarga, type LinhaDoDia, type Modo, type Situacao } from './resgate-lista-worker.js';
+import { _limparMemoriaDaCarga, DIAS_COM_O_CORPO, ehDoutorHernia, estadoDaLista, limitesDaLista, podarCorposAntigos, rodarCarga, secoNoFormatoNovo, type ArmazemDoDia, type DepsDaCarga, type LinhaDoDia, type Modo, type Situacao } from './resgate-lista-worker.js';
 import { GravacaoIncerta, type RhDaLista } from './resgate-lista-rh.js';
 import { mapaDeUnidades, type Candidato, type LinhaDoRh } from './resgate-lista.js';
 import type { Coleta } from './resgate-lista-fontes.js';
@@ -462,4 +462,11 @@ test('o teto e a janela do CONF vêm do ambiente, com limites', async () => {
 test('tipos: as situações guardadas são as do contrato', () => {
   const todas: Situacao[] = ['pronta', 'gravando', 'gravado', 'ja_gravado', 'falhou', 'incerto'];
   assert.equal(new Set(todas).size, 6);
+});
+
+test('«ligado» só conta o seco do FORMATO NOVO (o seco antigo, sem auditoria, não liberou CONF/FALTOU para o RH)', () => {
+  assert.equal(secoNoFormatoNovo({ total: 3, porOrigem: {}, fora: {} }), false); // 01/12: formato antigo
+  assert.equal(secoNoFormatoNovo(null), false);
+  assert.equal(secoNoFormatoNovo([]), false);
+  assert.equal(secoNoFormatoNovo({ total: 3, auditoria: { semAgDfDataValida: 0 } }), true);
 });

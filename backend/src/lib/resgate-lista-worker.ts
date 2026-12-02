@@ -27,7 +27,7 @@ import { SpineService } from '../services/spine.service.js';
 import { contaDoKommo, grupoDaUnidade } from './crm-compartilhado.js';
 import { camposDaConta, carregarFunis, idClientDoCartao } from './franquia-sync-worker.js';
 import {
-  CONF_DIAS_PADRAO, ID_RESGATE_LISTA, MAXIMO_PADRAO, diaEHoraDeBrasilia, horaDaCarga, linhaDoRh, mapaDeUnidades, montarLista, FUSO_DA_CARGA,
+  AG_LIMITE_DIAS, CONF_DIAS_PADRAO, ID_RESGATE_LISTA, MAXIMO_PADRAO, diaEHoraDeBrasilia, horaDaCarga, linhaDoRh, mapaDeUnidades, montarLista, FUSO_DA_CARGA,
   motivoSeguro, totaisDoSeco, type ContagensDaLista, type CorpoDaLista,
 } from './resgate-lista.js';
 import { coletar, type Coleta, type FranquiaDaLista, type KommoDaLista } from './resgate-lista-fontes.js';
@@ -59,13 +59,13 @@ export interface Limites {
   dias: number;
 }
 
-/** `RESGATE_LISTA_MAX` (padrão 150, de 10 a 300; vale para o resgate e, à parte, para o CONF), `RESGATE_LISTA_CONF_DIAS` (padrão 2, de 1 a 30) e `RESGATE_LISTA_DIAS` (padrão 90, de 7 a 180). */
+/** `RESGATE_LISTA_MAX` (padrão 150, de 10 a 300; vale para o resgate e, à parte, para o CONF), `RESGATE_LISTA_CONF_DIAS` (padrão 2, de 1 a 30) e `RESGATE_LISTA_DIAS` (padrão 90, de 7 a 120: a lista não leva `ag` a mais de 120 dias). */
 export function limitesDaLista(env: Partial<NodeJS.ProcessEnv> = process.env): Limites {
   const num = (v: string | undefined, padrao: number, min: number, max: number): number => {
     const n = Number(String(v ?? '').replace(/^['"]|['"]$/g, '').trim());
     return Number.isInteger(n) && n >= min && n <= max ? n : padrao;
   };
-  return { maximo: num(env.RESGATE_LISTA_MAX, MAXIMO_PADRAO, 10, 300), confDias: num(env.RESGATE_LISTA_CONF_DIAS, CONF_DIAS_PADRAO, 1, 30), dias: num(env.RESGATE_LISTA_DIAS, 90, 7, 180) };
+  return { maximo: num(env.RESGATE_LISTA_MAX, MAXIMO_PADRAO, 10, 300), confDias: num(env.RESGATE_LISTA_CONF_DIAS, CONF_DIAS_PADRAO, 1, 30), dias: num(env.RESGATE_LISTA_DIAS, 90, 7, AG_LIMITE_DIAS) };
 }
 
 // ── o armazém (banco do agente) ───────────────────────────────────────────────────────────────
@@ -92,6 +92,11 @@ export interface ArmazemDoDia {
   concluir(id: string, d: { situacao: Situacao; json?: CorpoDaLista; contagens?: unknown; motivo?: string | null }): Promise<void>;
 }
 
+/** As contagens de um seco do FORMATO NOVO trazem a `auditoria` das regras da Suzanne; as do formato antigo (01/12) não. */
+export function secoNoFormatoNovo(contagens: unknown): boolean {
+  return !!contagens && typeof contagens === 'object' && !Array.isArray(contagens) && 'auditoria' in contagens;
+}
+
 export const armazemDoDia: ArmazemDoDia = {
   async achar(unitId, dia, modo) {
     return prisma.resgateListaDia.findUnique({ where: { unitId_dia_modo: { unitId, dia, modo } }, select: { id: true, situacao: true, atualizadoEm: true } });
@@ -106,7 +111,9 @@ export const armazemDoDia: ArmazemDoDia = {
     }
   },
   async temSecoPronto(unitId, antesDoDia) {
-    return (await prisma.resgateListaDia.count({ where: { unitId, modo: 'seco', situacao: 'pronta', dia: { lt: antesDoDia } } })) > 0;
+    // só vale o seco NO FORMATO NOVO (as contagens dele trazem a `auditoria`): o seco do formato antigo, de 01/12, não passou pelas regras de CONF/FALTOU
+    const secos = await prisma.resgateListaDia.findMany({ where: { unitId, modo: 'seco', situacao: 'pronta', dia: { lt: antesDoDia } }, select: { contagens: true }, orderBy: { dia: 'desc' }, take: 30 });
+    return secos.some((x) => secoNoFormatoNovo(x.contagens));
   },
   async retomar(id, situacaoAtual, atualizadoEm) {
     // só vale se NINGUÉM mexeu na linha desde que ela foi lida (situação e hora iguais): duas rodadas não retomam a mesma linha
@@ -215,7 +222,11 @@ function idClientDoCartaoDaUnidade(unit: Unit, kommo: KommoDaLista): (lead: Komm
   let campos: Promise<ReturnType<typeof camposDaConta>> | null = null;
   return async (lead) => {
     const lista = kommo as unknown as { listLeadCustomFields?: () => Promise<{ _embedded?: { custom_fields?: Parameters<typeof camposDaConta>[0] } } | undefined> };
-    campos ??= (async () => camposDaConta((await lista.listLeadCustomFields?.())?._embedded?.custom_fields ?? []))();
+    if (!campos) {
+      const lendo = (async () => camposDaConta((await lista.listLeadCustomFields?.())?._embedded?.custom_fields ?? []))();
+      campos = lendo;
+      lendo.catch(() => { if (campos === lendo) campos = null; }); // uma leitura que falhou não vale para o resto da rodada: a próxima tenta de novo
+    }
     const doCartao = idClientDoCartao(lead, await campos);
     const vinculo = await prisma.spineLeadLink.findUnique({ where: { unitId_kommoLeadId: { unitId: unit.id, kommoLeadId: lead.id } }, select: { spineIdClient: true } });
     const doVinculo = vinculo?.spineIdClient ?? null;

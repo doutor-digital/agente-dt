@@ -262,10 +262,11 @@ function umaVezPorPessoa(itens: DoCartao[], coleta: Coleta): DoCartao[] {
  * paciente) ou com marca de «não quer contato» (etiqueta, opt-out, motivo encerrado, retomar em, consulta futura) sai: ligar para quem já agendou noutro cartão
  * é o pior erro desta lista. Os cartões que são candidatos desta mesma coleta não contam como «outros». Não conseguir perguntar = a pessoa fica de fora (na dúvida).
  *
+ * `admitir` é a PRIMEIRA porta (CONF e FALTOU precisam da agenda da franquia): quem não passa não gasta vaga nem conferência, senão CONF e FALTOU sem agenda tomavam o lugar de A e B.
  * O CORTE DO TETO VEM DEPOIS DAS EXCLUSÕES: confere em lotes, na ordem de prioridade, e para quando já tem `vagas` pessoas que ficam (ou quando gastou
  * `CONFERENCIAS_POR_VAGA` conferências por vaga — o freio de chamadas). Quem sobra sem conferir vira `alem-do-teto`.
  */
-async function tirarQuemTemOutroCartao(e: EntradaDaColeta, motivosNativos: MotivosNativos | null, ordenados: DoCartao[], idsLidos: ReadonlySet<number>, vagas: number, coleta: Coleta): Promise<DoCartao[]> {
+async function tirarQuemTemOutroCartao(e: EntradaDaColeta, motivosNativos: MotivosNativos | null, ordenados: DoCartao[], idsLidos: ReadonlySet<number>, vagas: number, coleta: Coleta, admitir: (i: DoCartao) => Promise<boolean>): Promise<DoCartao[]> {
   const agoraEpoch = Math.floor(e.agora.getTime() / 1000);
   const fica: DoCartao[] = [];
   const freio = Math.max(vagas * CONFERENCIAS_POR_VAGA, LOTE_DE_CONFERENCIA);
@@ -276,7 +277,13 @@ async function tirarQuemTemOutroCartao(e: EntradaDaColeta, motivosNativos: Motiv
     const lote = ordenados.slice(proximo, proximo + Math.min(LOTE_DE_CONFERENCIA, freio - tentados));
     proximo += lote.length;
     const outrosDe = new Map<number, number[]>();
+    const recusados = new Set<number>();
     for (const i of lote) {
+      // primeiro a porta barata: quem não tem agenda na franquia nem gasta conferência de outros cartões (o freio) nem vaga
+      if (!(await admitir(i))) {
+        recusados.add(i.lead.id);
+        continue;
+      }
       const contato = contatoPrincipal(i.lead);
       if (contato === null) continue;
       tentados++;
@@ -293,6 +300,7 @@ async function tirarQuemTemOutroCartao(e: EntradaDaColeta, motivosNativos: Motiv
     const ids = [...new Set([...outrosDe.values()].flat().filter((id) => id > 0))];
     const cartoes = new Map((ids.length ? await e.kommo.listLeadsPorIds(ids) : []).map((l) => [l.id, l] as const));
     for (const i of lote) {
+      if (recusados.has(i.lead.id)) continue;
       const outros = outrosDe.get(i.lead.id);
       if (!outros) {
         fica.push(i);
@@ -366,17 +374,33 @@ export async function coletar(entrada: EntradaDaColeta): Promise<Coleta> {
   const idsLidos = new Set(lidos.map((i) => i.lead.id));
   const cartoes = umaVezPorPessoa(lidos, coleta);
   // os outros cartões da pessoa, em ordem de prioridade, até ter vagas de quem FICA (o teto corta depois das exclusões); só então nome e telefone
-  const finalistas = await tirarQuemTemOutroCartao(e, motivosNativos, cartoes, idsLidos, Math.ceil(e.maximo * 1.1) + 5, coleta);
-  const contatos = await e.kommo.contatosBasicos(finalistas.map((c) => contatoPrincipal(c.lead)).filter((x): x is number => x !== null));
+  // CONF e FALTOU: a agenda da franquia da PESSOA DESTE CARTÃO, lida aqui (e não depois do corte) para quem não a tem não gastar vaga de A e B
   const agendas = { tentados: 0, falhas: 0 };
+  const daFranquia = new Map<number, { agenda: AgendamentoDaPessoa[]; whatsapp: string | null }>();
+  const admitir = async (i: DoCartao): Promise<boolean> => {
+    const g = ORIGENS[i.origem].g;
+    if (g !== 'CONF' && g !== 'FALTOU') return true;
+    const r = await agendaDoCartao(e, i.lead, coleta, agendas);
+    if (r) daFranquia.set(i.lead.id, r);
+    return r !== null;
+  };
+  const finalistas = await tirarQuemTemOutroCartao(e, motivosNativos, cartoes, idsLidos, Math.ceil(e.maximo * 1.1) + 5, coleta, admitir);
+  const contatos = await e.kommo.contatosBasicos(finalistas.map((c) => contatoPrincipal(c.lead)).filter((x): x is number => x !== null));
   for (const c of finalistas) {
     const idContato = contatoPrincipal(c.lead);
     const dados = idContato !== null ? contatos.get(idContato) : undefined;
     const telefone = dados?.telefone ?? null;
-    // CONF e FALTOU: a agenda da franquia da PESSOA DESTE CARTÃO (idClient exato). Sem ela a pessoa não vai (montarLista a conta como «sem ag»).
-    const agenda = ORIGENS[c.origem].g === 'CONF' || ORIGENS[c.origem].g === 'FALTOU' ? await agendaDoCartao(e, c.lead, telefone, coleta, agendas) : undefined;
-    if (agenda === null) continue;
-    coleta.candidatos.push({ k: String(c.lead.id), origem: c.origem, nome: dados?.nome ?? c.lead.name ?? null, telefone, dt: c.dt, ...(agenda ? { agenda } : {}) });
+    const franq = daFranquia.get(c.lead.id);
+    if (franq) {
+      // o cadastro tem de ser da MESMA linha telefônica do contato do cartão (quando os dois têm telefone): `⚙ idClient` gravado errado não vira a agenda de outra pessoa
+      const doCartao = telefoneDaLista(telefone);
+      const doCadastro = telefoneDaLista(franq.whatsapp);
+      if (doCartao && doCadastro && chaveDoTelefone(doCartao) !== chaveDoTelefone(doCadastro)) {
+        conta(coleta.fora, 'idclient-de-outro-telefone');
+        continue;
+      }
+    }
+    coleta.candidatos.push({ k: String(c.lead.id), origem: c.origem, nome: dados?.nome ?? c.lead.name ?? null, telefone, dt: c.dt, ...(franq ? { agenda: franq.agenda } : {}) });
   }
   // metade ou mais das agendas sem conferir é lista sem CONF/FALTOU, não lista completa (a mesma regra do grupo «fechou e não iniciou»)
   if (agendas.falhas > 0 && agendas.falhas * 2 >= agendas.tentados) {
@@ -389,27 +413,28 @@ export async function coletar(entrada: EntradaDaColeta): Promise<Coleta> {
 }
 
 /**
- * A agenda da pessoa deste cartão na franquia, pelo `idClient` EXATO que o cartão já sabe. `null` = a pessoa não entra (o motivo vai em `fora`); lista = tudo o que a franquia tem dela.
- * O cadastro tem de ser da MESMA linha telefônica do contato do cartão (quando os dois têm telefone): `⚙ idClient` gravado errado não vira a agenda de outra pessoa.
- * Erro da franquia não é «a pessoa não tem agenda»: conta como falha e a coleta decide (derruba a rodada ou tolera).
+ * A agenda da pessoa deste cartão na franquia, pelo `idClient` EXATO que o cartão já sabe (e o telefone do cadastro, para quem confere depois). `null` = a pessoa não entra
+ * (o motivo vai em `fora`). Erro ao ler o `idClient` ou a franquia não é «a pessoa não tem agenda»: conta como falha, e a coleta decide (derruba a rodada ou tolera).
  */
-async function agendaDoCartao(e: EntradaDaColeta, lead: KommoLead, telefoneDoCartao: string | null, coleta: Coleta, agendas: { tentados: number; falhas: number }): Promise<AgendamentoDaPessoa[] | null> {
+async function agendaDoCartao(e: EntradaDaColeta, lead: KommoLead, coleta: Coleta, agendas: { tentados: number; falhas: number }): Promise<{ agenda: AgendamentoDaPessoa[]; whatsapp: string | null } | null> {
   if (!e.franquia || !e.idClientDoCartao) {
     conta(coleta.fora, 'sem-franquia-para-agenda');
     return null;
   }
+  agendas.tentados++;
   let idClient: number | null;
   try {
     idClient = await e.idClientDoCartao(lead);
   } catch {
+    agendas.falhas++;
     conta(coleta.fora, 'nao-consegui-conferir');
     return null;
   }
   if (!idClient) {
+    agendas.tentados--; // não ler o idClient do cartão não é falha da franquia: é cartão que não sabe quem é
     conta(coleta.fora, 'cartao-sem-idclient');
     return null;
   }
-  agendas.tentados++;
   let cliente: ClienteDaFranquia | null;
   try {
     cliente = await e.franquia.cliente(idClient);
@@ -417,23 +442,23 @@ async function agendaDoCartao(e: EntradaDaColeta, lead: KommoLead, telefoneDoCar
     agendas.falhas++;
     conta(coleta.fora, 'nao-consegui-conferir');
     return null;
+  } finally {
+    const pausa = e.pausaMs ?? PAUSA_MS;
+    if (pausa) await dormir(pausa);
   }
   if (!cliente) {
     conta(coleta.fora, 'franquia-nao-conhece-o-idclient');
     return null;
   }
-  const doCartao = telefoneDaLista(telefoneDoCartao);
-  const daFranquia = telefoneDaLista(cliente.whatsapp);
-  if (doCartao && daFranquia && chaveDoTelefone(doCartao) !== chaveDoTelefone(daFranquia)) {
-    conta(coleta.fora, 'idclient-de-outro-telefone');
-    return null;
-  }
-  return (cliente.agendamentos ?? []).map((s) => ({
-    idSchedule: s.idSchedule ?? null,
-    idStatus: s.idStatus,
-    categoria: s.categoryName ?? null,
-    ag: s.dayLocal && s.timeLocal ? `${s.dayLocal}T${s.timeLocal}` : null,
-  }));
+  return {
+    whatsapp: cliente.whatsapp,
+    agenda: (cliente.agendamentos ?? []).map((s) => ({
+      idSchedule: s.idSchedule ?? null,
+      idStatus: s.idStatus,
+      categoria: s.categoryName ?? null,
+      ag: s.dayLocal && s.timeLocal ? `${s.dayLocal}T${s.timeLocal}` : null,
+    })),
+  };
 }
 
 const ehNaoIniciado = (statusName: string | null | undefined): boolean => normalizar(statusName).includes('nao iniciado');

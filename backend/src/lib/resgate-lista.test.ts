@@ -185,13 +185,19 @@ test('REGRA 3 — remarcação NUNCA gera FALTOU da consulta antiga (para depois
 
 test('REGRA 3 — remarcação PARA ANTES também não: outra consulta atendida ou marcada pouco antes da falta tira a pessoa do FALTOU', () => {
   // a de 20/11 ficou como «não compareceu», mas a pessoa remarcou para 18/11 e foi atendida
-  const { corpo, contagens } = montar([faltou('1', {}, [ag(2, S.ATENDIDO, '2026-11-18', '10:00', 'Retorno')])]);
+  const { corpo, contagens } = montar([faltou('1', {}, [ag(2, S.ATENDIDO, '2026-11-18', '10:00')])]); // mesma categoria (avaliação)
   assert.equal(corpo.leads.length, 0);
   assert.equal(contagens.descartes.voltou, 1);
+  // avaliação atendida e RETORNO que faltou é o fluxo normal, não remarcação: a falta do retorno fica
+  const retorno = cand('9', 'nao-compareceu', { agenda: [ag(5, S.ATENDIDO, '2026-11-10', '10:00', 'Avaliação'), ag(6, S.NAO_COMPARECEU, '2026-11-20', '10:00', 'Retorno')] });
+  assert.deepEqual(montar([retorno]).corpo.leads.map((l) => [l.k, l.df]), [['9', '2026-11-20']]);
   // uma consulta atendida MUITO antes (3 meses) não apaga a falta
   assert.equal(montar([faltou('2', {}, [ag(3, S.ATENDIDO, '2026-08-01', '10:00')])]).corpo.leads.length, 1);
   // sessão antes da falta também não é remarcação (só consulta é)
   assert.equal(montar([faltou('3', {}, [ag(4, S.ATENDIDO, '2026-11-18', '10:00', 'Sessão')])]).corpo.leads.length, 1);
+  // duas famílias SEM nome no mesmo número não são repetição (a montagem as mantém e a auditoria concorda)
+  const semNome = montar([cand('41', 'lead-semana', { nome: null, telefone: '63 99999-0041' }), cand('42', 'lead-semana', { nome: null, telefone: '63 99999-0041' })]);
+  assert.deepEqual([semNome.corpo.leads.length, semNome.contagens.auditoria.repetidos], [2, 0]);
 });
 
 test('REGRA 4 — quem COMPARECEU depois da falta não recebe FALTOU (consulta ou sessão)', () => {

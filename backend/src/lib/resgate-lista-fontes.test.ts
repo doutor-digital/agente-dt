@@ -46,6 +46,8 @@ interface Cenario {
   idClients?: Record<number, number | null>;
   /** a franquia que erra ao ler o cadastro de um idClient */
   clienteFalha?: number[];
+  /** o resolvedor do idClient do cartão que erra (Kommo/banco fora) */
+  idClientFalha?: boolean;
 }
 
 function montar(c: Cenario) {
@@ -93,7 +95,7 @@ function montar(c: Cenario) {
 
 const rodar = (c: Cenario, o: { maximo?: number; confDias?: number; toleraFranquia?: boolean } = {}) => {
   const m = montar(c);
-  return coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: o.maximo ?? 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, confDias: o.confDias, toleraFranquia: o.toleraFranquia, idClientDoCartao: async (l) => c.idClients?.[l.id] ?? null }).then((coleta) => ({ coleta, ...m }));
+  return coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: o.maximo ?? 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, confDias: o.confDias, toleraFranquia: o.toleraFranquia, idClientDoCartao: async (l) => { if (c.idClientFalha) throw new Error('banco fora'); return c.idClients?.[l.id] ?? null; } }).then((coleta) => ({ coleta, ...m }));
 };
 const porK = (coleta: Awaited<ReturnType<typeof rodar>>['coleta']) => Object.fromEntries(coleta.candidatos.map((x) => [x.k, x]));
 
@@ -547,4 +549,19 @@ test('o ritmo próprio da rotina no Kommo: sem ritmo (teste) nada espera; com ri
   assert.ok(marcas.length >= 2);
   assert.ok(marcas[1]! - marcas[0]! >= 100, `intervalo ${marcas[1]! - marcas[0]!} ms`);
   _zerarRitmo();
+});
+
+test('cartão sem idClient NÃO gasta vaga: 30 NÃO COMPARECEU sem agenda não empurram o «avaliou e não fechou» para fora do teto', async () => {
+  const faltosos = Array.from({ length: 30 }, (_, i) => cartaoQueFaltou(600 + i));
+  const avaliaram = Array.from({ length: 5 }, (_, i) => lead(700 + i, ST.COMP, { custom_fields_values: [campo('◷ Data da Consulta', String(ep('2026-11-25')))] }));
+  const { coleta } = await rodar({ etapas: { [ST.NAO_COMP]: faltosos, [ST.COMP]: avaliaram } }, { maximo: 10 });
+  assert.deepEqual(Object.keys(porK(coleta)).sort(), ['700', '701', '702', '703', '704']);
+  assert.equal(coleta.fora['cartao-sem-idclient'], 30);
+});
+
+test('o resolvedor do idClient que cai (Kommo ou banco fora) conta como falha da franquia: a rodada não sai «pronta» sem CONF e FALTOU em silêncio', async () => {
+  const cenario = { etapas: { [ST.NAO_COMP]: [cartaoQueFaltou(801), cartaoQueFaltou(802)] }, idClientFalha: true };
+  await assert.rejects(rodar(cenario), /^Error: franquia: não consegui ler a agenda de 2 de 2/);
+  const { coleta } = await rodar(cenario, { toleraFranquia: true });
+  assert.ok(coleta.avisos.includes('franquia-agenda-falhou'));
 });

@@ -20,7 +20,7 @@
  * quem não tem id exato de origem não entra (o worker conta quantos ficaram de fora, para quem confere o seco decidir).
  */
 import { SPINE_STATUS, somarDias } from '../services/spine.service.js';
-import { ehConsulta } from './franquia-sync.js';
+import { ehConsulta, normalizar } from './franquia-sync.js';
 
 export const ID_RESGATE_LISTA = 'resgate-lista';
 export const TIPO_NO_RH = 'resgate_lista';
@@ -240,6 +240,8 @@ export function proximaConsultaFutura(agenda: ReadonlyArray<AgendamentoDaPessoa>
 
 export interface Falta {
   idSchedule: number | null;
+  /** a categoria da consulta que faltou (a «mesma» categoria é o que distingue remarcação de avaliação → retorno) */
+  categoria: string | null;
   ag: string;
   /** o dia da falta */
   df: string;
@@ -251,20 +253,21 @@ export function ultimaFalta(agenda: ReadonlyArray<AgendamentoDaPessoa>, agoraLoc
   const passadas = faltas.filter((s) => (s.ag as string) <= agoraLocal).sort((a, b) => (b.ag as string).localeCompare(a.ag as string));
   const s = passadas[0];
   if (!s) return { falta: null, futura: faltas.length > 0 };
-  return { falta: { idSchedule: s.idSchedule, ag: s.ag as string, df: (s.ag as string).slice(0, 10) }, futura: false };
+  return { falta: { idSchedule: s.idSchedule, categoria: s.categoria, ag: s.ag as string, df: (s.ag as string).slice(0, 10) }, futura: false };
 }
 
 /**
  * A pessoa compareceu depois da falta, ou remarcou (inclusive PARA ANTES)? Então a falta antiga não é falta.
  *  - compareceu / tem horário depois: qualquer outro agendamento (consulta ou sessão) de pé ou atendido, a partir do horário da falta;
- *  - remarcou para antes: outra CONSULTA de pé ou atendida, mesmo que anterior à falta, até `DIAS_DE_REMARCACAO_PARA_ANTES` dias antes dela.
+ *  - remarcou para antes: outra consulta DA MESMA CATEGORIA de pé ou atendida, mesmo que anterior à falta, até `DIAS_DE_REMARCACAO_PARA_ANTES` dias antes dela.
+ *    (a mesma categoria é o que separa a remarcação do fluxo normal: avaliação atendida dias antes de um RETORNO que faltou NÃO apaga a falta do retorno.)
  */
 export function voltouDepoisDaFalta(agenda: ReadonlyArray<AgendamentoDaPessoa>, falta: Falta): 'compareceu' | 'remarcou' | null {
   const limiteAntes = `${somarDias(falta.df, -DIAS_DE_REMARCACAO_PARA_ANTES)}T00:00`;
   for (const o of agenda) {
     if ((o.idSchedule !== null && o.idSchedule === falta.idSchedule) || o.idStatus === null || !COM_CONSULTA.has(o.idStatus) || !agValido(o.ag)) continue;
     if (o.ag >= falta.ag) return 'compareceu';
-    if (ehConsulta({ categoryName: o.categoria }) && o.ag >= limiteAntes) return 'remarcou';
+    if (ehConsulta({ categoryName: o.categoria }) && normalizar(o.categoria) === normalizar(falta.categoria) && o.ag >= limiteAntes) return 'remarcou';
   }
   return null;
 }
@@ -435,8 +438,10 @@ function auditar(itens: ReadonlyArray<{ lead: LeadDaLista; p: Preparado }>, agor
     if (agValido(l.ag) && Math.abs(diasEntre(hojeLocal, l.ag.slice(0, 10))) > AG_LIMITE_DIAS) a.agMaisDe120Dias++;
     if (l.g === 'CONF' && (!agValido(l.ag) || l.ag <= agoraLocal)) a.confPassada++;
     if (p.c.naoChamar) a.bloqueados++;
-    if (l.g === 'FALTOU' && l.ag && l.df && p.c.agenda && voltouDepoisDaFalta(p.c.agenda, { idSchedule: ultimaFalta(p.c.agenda, agoraLocal).falta?.idSchedule ?? null, ag: l.ag, df: l.df })) a.faltouDeQuemVoltou++;
-    const pessoa = l.t ? `${chaveDoTelefone(l.t)}|${primeiroNomeNormalizado(l.n)}` : null;
+    if (l.g === 'FALTOU' && l.ag && l.df && p.c.agenda && voltouDepoisDaFalta(p.c.agenda, { ...(ultimaFalta(p.c.agenda, agoraLocal).falta ?? { idSchedule: null, categoria: null }), ag: l.ag, df: l.df })) a.faltouDeQuemVoltou++;
+    // a mesma régua da montagem: sem primeiro nome não há como dizer «mesma pessoa» (duas famílias sem nome no mesmo número não são repetição)
+    const nome1 = primeiroNomeNormalizado(p.c.nome);
+    const pessoa = l.t && nome1 ? `${chaveDoTelefone(l.t)}|${nome1}` : null;
     if (ks.has(l.k) || (pessoa && pessoas.has(pessoa))) a.repetidos++;
     ks.add(l.k);
     if (pessoa) pessoas.add(pessoa);
