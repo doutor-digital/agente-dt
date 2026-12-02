@@ -95,6 +95,9 @@ test('mesma conta de anúncios em duas unidades entra UMA vez no total (senão o
 test('linha sem gasto (null, vazio, ausente) é descartada, não vira «investiu zero»; sem moeda a ordem por gasto continua valendo', () => {
   for (const spend of [null, '', undefined, 'lixo']) assert.equal(contadoresDaLinha({ spend, impressions: '10' }), null, String(spend));
   assert.ok(contadoresDaLinha({ spend: '0' }), 'zero de verdade vale');
+  // alcance nulo ou vazio = sem o número («—»), não «0 pessoas»; zero de verdade continua zero
+  for (const reach of [null, '', undefined]) assert.equal(contadoresDaLinha({ spend: '1', impressions: '1200', reach })!.alcance, null, String(reach));
+  assert.equal(contadoresDaLinha({ spend: '1', reach: '0' })!.alcance, 0);
   const itens = itensDe([linha({ campaign_id: '11111', campaign_name: 'A', spend: '10' }), linha({ campaign_id: '22222', campaign_name: 'B', spend: '90' })], 'campaign', null);
   assert.equal(itens[0]!.investido, null);
   assert.deepEqual(ordenarItens(itens, 'gasto').map((x) => x.nome), ['B', 'A']);

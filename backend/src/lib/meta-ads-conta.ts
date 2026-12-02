@@ -104,6 +104,7 @@ type Buscar = (url: string, init: { headers: Record<string, string>; signal: Abo
 /** As contas de anúncios que o TOKEN da unidade enxerga (nome, moeda, situação). É a lista de onde a gestão escolhe e a única que vale para gravar. */
 export async function contasDoToken(token: string, buscar: Buscar = fetch as unknown as Buscar): Promise<ListaDeContas> {
   const contas: ContaOferecida[] = [];
+  let cortada = false;
   let url: string | null = `${GRAPH}/me/adaccounts?${new URLSearchParams({ fields: 'account_id,name,currency,account_status', limit: '100' })}`;
   try {
     for (let p = 0; p < MAX_PAGINAS && url; p++) {
@@ -121,6 +122,8 @@ export async function contasDoToken(token: string, buscar: Buscar = fetch as unk
       }
       const prox = typeof j?.paging?.next === 'string' ? j.paging.next : null;
       url = prox && prox.startsWith(`${new URL(GRAPH).origin}/`) ? prox : null;
+      // a Meta disse que há mais e não dá para seguir (link de outro host): a lista está cortada, e quem decide pela lista precisa saber
+      if (prox && !url) cortada = true;
     }
   } catch (err) {
     logger.warn({ err: String(err).replace(token, '***') }, 'meta-ads-conta: falha ao listar as contas do token');
@@ -128,7 +131,7 @@ export async function contasDoToken(token: string, buscar: Buscar = fetch as unk
   }
   // ativas primeiro, depois por nome
   contas.sort((a, b) => Number(b.ativa) - Number(a.ativa) || a.nome.localeCompare(b.nome, 'pt-BR'));
-  return { ok: true, contas, parcial: !!url };
+  return { ok: true, contas, parcial: !!url || cortada };
 }
 
 /**

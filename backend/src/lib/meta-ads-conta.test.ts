@@ -94,6 +94,13 @@ test('lista de contas do token: nome, moeda, situação em palavras; ativas prim
   assert.ok(!JSON.stringify(r).includes(TOKEN));
 });
 
+test('a Meta diz que há mais contas mas o link da próxima página é de outro host: a lista conta como CORTADA (parcial), não como completa', async () => {
+  const buscar = async () => ({ ok: true, status: 200, json: async () => ({ data: [{ account_id: '1111111111', name: 'A', currency: 'BRL', account_status: 1 }], paging: { next: 'https://outro-host.exemplo/proxima' } }) });
+  const r = await contasDoToken(TOKEN, buscar as never);
+  assert.ok(r.ok && r.parcial && r.contas.length === 1);
+  assert.equal(acessoAmplo(r as never), true);
+});
+
 test('lista de contas: token recusado e rede viram motivo, sem o token', async () => {
   const recusa = await contasDoToken(TOKEN, (async () => ({ ok: false, status: 401, json: async () => ({ error: { message: `token ${TOKEN}` } }) })) as never);
   assert.ok(!recusa.ok && recusa.codigo === 'token');

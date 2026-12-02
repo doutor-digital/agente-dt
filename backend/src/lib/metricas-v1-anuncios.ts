@@ -40,7 +40,7 @@ export function contadoresDaLinha(x: LinhaBruta): Contadores | null {
   return {
     gasto: num(x.spend),
     impressoes: inteiro(x.impressions),
-    alcance: x.reach === undefined ? null : inteiro(x.reach),
+    alcance: x.reach === undefined || x.reach === null || x.reach === '' ? null : inteiro(x.reach),
     cliques: inteiro(x.clicks),
     cliquesLink: inteiro(x.inline_link_clicks),
     conversas: acoes[ACAO_CONVERSA] ?? 0,
@@ -276,7 +276,7 @@ const chaveDaOrdem = (o: Ordem, x: ItemDeAnuncio): number | null => {
   return x.custoPorConversa?.valor ?? null;
 };
 
-/** Ordena (gasto, conversas, leads, cliques e impressões do maior para o menor; `cpl` = custo por conversa, do menor para o maior, sem conversa por último). Empate: mais gasto. */
+/** Ordena (gasto, conversas, leads, cliques e impressões do maior para o menor; `cpl` = custo por LEAD da Meta e `custo_contato` = custo por conversa iniciada, do menor para o maior, sem a base por último). Empate: mais gasto. */
 export function ordenarItens(itens: readonly ItemDeAnuncio[], o: Ordem): ItemDeAnuncio[] {
   return [...itens].sort((a, b) => {
     const x = chaveDaOrdem(o, a);
