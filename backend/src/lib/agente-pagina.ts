@@ -1708,19 +1708,24 @@ table.res-tab{font-size:15px}
     g1.appendChild(cartaoRes('Agendaram', 'Leads que viraram paciente na franquia e têm consulta marcada depois que chegaram' + (SEM_IA ? '. A % é a conversão da secretária: agendaram ÷ leads que chegaram' : ''), k.agendaram, subPct(k.agendaram, k.leads, SEM_IA ? 'dos leads · conversão da secretária' : 'dos leads')));
     g1.appendChild(cartaoRes('Compareceram', 'Dos que agendaram, os que foram atendidos em alguma consulta', k.compareceram, subPct(k.compareceram, k.agendaram, 'dos que agendaram')));
     g1.appendChild(cartaoRes('Não compareceram', 'Dos que agendaram: nenhuma consulta atendida e pelo menos uma falta registrada (mesmo que a pessoa tenha remarcado depois)', k.naoCompareceram, subPct(k.naoCompareceram, k.agendaram, 'dos que agendaram')));
-    g1.appendChild(cartaoRes('Fecharam protocolo', 'Leads com tratamento criado na franquia depois que chegaram', k.fecharamTratamento, subPct(k.fecharamTratamento, k.leads, 'dos leads')));
+    // 02/12 (Capivari): a dona leu o «10» deste cartão como o total de protocolos do mês (eram 14 no painel da franquia). Aqui contam
+    // só os LEADS do mês que fecharam; o total do mês, de qualquer origem, está na tabela por fisio e no cartão da agenda da franquia.
+    g1.appendChild(cartaoRes('Leads que fecharam protocolo', 'Leads que chegaram neste mês e têm tratamento criado na franquia depois que chegaram. Não é o total de protocolos do mês: esse está em «Protocolos fechados», no bloco da agenda da franquia', k.fecharamTratamento, subPct(k.fecharamTratamento, k.leads, 'dos leads')));
     b1.appendChild(g1);
     if (k.semDesfecho) b1.appendChild(el('p', 'res-nota', plural(k.semDesfecho, 'pessoa agendou', 'pessoas agendaram') + ' e ainda não ' + (k.semDesfecho === 1 ? 'tem' : 'têm') + ' desfecho: sem consulta atendida e sem falta registrada (consulta por vir, desmarcada ou em outra situação).'));
     if (k.semCasamento) b1.appendChild(el('p', 'res-nota', plural(k.semCasamento, 'lead não foi ligado', 'leads não foram ligados') + ' a nenhum paciente cadastrado na franquia: nunca chegaram a marcar, ou o telefone do cartão não é o do cadastro. Por isso o funil não os conta como agendados.'));
     s2.appendChild(b1);
     var a2 = t.avaliacoes, b2 = el('div', 'res-fonte'); b2.appendChild(el('h4', null, 'Pela agenda da franquia: tudo o que foi registrado em ' + mesRotulo(r.mes)));
-    b2.appendChild(el('div', 'meta', 'Aqui contam as AVALIAÇÕES (consultas) de qualquer origem, inclusive de quem não veio pelo CRM. Por isso os números diferem dos de cima.'));
-    var g2 = el('div', 'res-funil quatro');
+    b2.appendChild(el('div', 'meta', 'Aqui contam as AVALIAÇÕES (consultas) e os PROTOCOLOS de qualquer origem, inclusive de quem não veio pelo CRM. Por isso os números diferem dos de cima.'));
+    var g2 = el('div', 'res-funil');
     g2.appendChild(cartaoRes('Avaliações na agenda', 'Todas as consultas da categoria AVALIAÇÃO no mês, de qualquer situação', a2.total));
     g2.appendChild(cartaoRes('Atendidas', 'Avaliações em que a paciente foi atendida', a2.atendidas));
     g2.appendChild(cartaoRes('Não compareceu', 'Avaliações marcadas como Não compareceu', a2.naoCompareceu));
     g2.appendChild(cartaoRes('Desmarcadas', 'Avaliações marcadas como Desmarcado', a2.desmarcado));
+    // o mesmo total da tabela por fisio: é o número do painel da franquia (tratamentos criados no mês, de qualquer origem)
+    g2.appendChild(cartaoRes('Protocolos fechados', 'Todos os tratamentos criados na franquia no mês, de qualquer origem (lead do CRM, indicação, paciente antigo). É o mesmo total da tabela por fisioterapeuta', t.protocolos, subPct(t.protocolos, a2.atendidas, 'de fechamento')));
     b2.appendChild(g2);
+    b2.appendChild(el('p', 'res-nota', 'Protocolo lançado na franquia com data de um mês já fechado só entra na próxima leitura (até 30 minutos).'));
     s2.appendChild(b2);
     box.appendChild(s2);
 
@@ -1733,7 +1738,7 @@ table.res-tab{font-size:15px}
      ['% de fechamento', 'protocolos fechados ÷ avaliações atendidas. Quem não foi atendida não entra na divisão.'],
      ['Funil pelo CRM', 'leads criados no CRM no mês e o que aconteceu com eles na franquia (agendou, compareceu, não compareceu, fechou protocolo), casados pelo telefone. «Não compareceu» é quem agendou, não foi atendido em nenhuma consulta e faltou ao menos uma vez, mesmo que tenha remarcado depois.'],
      [SEM_IA ? 'Conversão da secretária' : '% do funil', (SEM_IA ? 'leads que agendaram ÷ leads que chegaram no mês, pelo CRM. É um piso: lead repetido e lead que não foi ligado a um paciente da franquia (sem cadastro, ou com outro telefone) contam como não agendados. ' : 'agendaram ÷ leads que chegaram no mês, pelo CRM. ') + 'Compareceram e não compareceram ÷ agendaram; fecharam protocolo ÷ leads que chegaram.'],
-     ['Funil pela agenda', 'tudo o que a franquia registrou no mês, de qualquer origem.']
+     ['Funil pela agenda', 'tudo o que a franquia registrou no mês, de qualquer origem. «Protocolos fechados» é o total do mês, o mesmo do painel da franquia e da tabela por fisioterapeuta; «Leads que fecharam protocolo», no funil pelo CRM, conta só os leads que chegaram no mês.']
     ].forEach(function(x){ var li = el('li'); li.appendChild(el('b', null, x[0])); li.appendChild(document.createTextNode(': ' + x[1])); ul.appendChild(li); });
     d.appendChild(ul); box.appendChild(d);
   }
