@@ -26,6 +26,11 @@ export const INSTAGRAM_NA_PAGINA_JS = String.raw`var NOME_DO_TIPO_IG = { imagem:
     meta_limite: 'O Instagram pediu para esperar um pouco (limite de uso). Toque em «Atualizar» em alguns minutos.'
   };
   var TEXTO_IG_SEM_ALCANCE = 'A Meta ainda não liberou alcance e visualizações para o app do CRM. Seguidores, posts e curtidas já aparecem aqui.';
+  var TEXTO_IG_SEM_ALCANCE_ADMIN = TEXTO_IG_SEM_ALCANCE + ' Para liberar, toque em «Ligar alcance e visualizações» e entre com o Instagram da clínica.';
+  var TEXTO_IG_SEM_ALCANCE_OUTROS = TEXTO_IG_SEM_ALCANCE + ' Peça à administradora da conta do CRM para ligar o alcance nesta tela.';
+  var TEXTO_IG_RECONECTAR_ALCANCE = 'A conexão do alcance venceu ou foi recusada pelo Instagram. A administradora da conta do CRM precisa ligar de novo, tocando em «Ligar alcance e visualizações».';
+  var TEXTO_IG_LIGAR_FALHOU = 'Não consegui abrir a conexão com o Instagram agora. Toque de novo em alguns instantes; se continuar, avise a Doutor Digital.';
+  var TEXTO_IG_LIGAR_ABRIU = 'Termine a conexão na janela que abriu e entre com o Instagram da clínica. Depois volte aqui e toque em «Atualizar».';
 
   // O estado da fonte Instagram de UMA unidade (fontes[] de /v1/fontes ou o 'estado'+'codigo' da unidade) em frase de gente: { rotulo, classe (vivo|seco|off|ruim), texto }.
   // Decide pelo CÓDIGO fixo da API, nunca pelo texto livre de 'motivo'. Código desconhecido = frase neutra.
@@ -182,13 +187,40 @@ export const INSTAGRAM_NA_PAGINA_JS = String.raw`var NOME_DO_TIPO_IG = { imagem:
     GRAFICOS.push(function(){ graficoSeguidores(box, serie); });
     card.appendChild(chaveDoGraficoIg(g)); card.appendChild(tabelaDosSeguidores(serie));
   }
-  function desenharAlcance(card, ins){
+  // O botão «Ligar alcance e visualizações»: pede o endereço de autorização à API (só GET, com o login do CRM de quem clicou) e abre o login do Instagram numa janela NOVA
+  // (ele não roda dentro do iframe do CRM). Só a administradora da conta vê o botão; quem manda é o servidor (os outros levam 403).
+  function botaoLigarAlcance(slug, rotulo){
+    var caixa = el('div'), b = el('button', 'bt', rotulo), msg = el('p', 'info aten');
+    b.type = 'button'; b.style.marginLeft = '0'; b.style.marginTop = '10px'; msg.hidden = true;
+    function falhar(w){ b.disabled = false; if (w) { try { w.close(); } catch (e) {} } limpar(msg); msg.appendChild(el('span', null, TEXTO_IG_LIGAR_FALHOU)); msg.hidden = false; }
+    b.onclick = function(){
+      b.disabled = true; msg.hidden = true;
+      var w = null; try { w = window.open('about:blank', '_blank'); if (w) w.opener = null; } catch (e) { w = null; }
+      fetch(comConta('/api/v1/instagram/conectar?unidade=' + encodeURIComponent(slug)), { method: 'GET', headers: cab() }).then(function(r){
+        return r.json().then(function(j){ return { ok: r.ok, j: j }; }, function(){ return { ok: false, j: null }; });
+      }).then(function(x){
+        // só o endereço de autorização do Instagram é aberto (nada que o servidor mande de outro lugar)
+        if (!(x.ok && x.j && typeof x.j.url === 'string' && x.j.url.indexOf('https://www.instagram.com/oauth/authorize?') === 0)) return falhar(w);
+        b.disabled = false;
+        if (w) { w.location.href = x.j.url; } else { window.open(x.j.url, '_blank', 'noopener'); }
+        limpar(msg); msg.appendChild(el('span', null, TEXTO_IG_LIGAR_ABRIU)); msg.hidden = false;
+      }, function(){ falhar(w); });
+    };
+    caixa.appendChild(b); caixa.appendChild(msg);
+    return caixa;
+  }
+  function desenharAlcance(card, ins, cx, slug){
     card.appendChild(el('h3', 'sec-t', 'Alcance e visualizações'));
+    var pode = !!(cx && cx.disponivel && cx.podeConectar);
     if (!ins || ins.estado !== 'ok') {
-      var sem = ins && ins.estado === 'sem_permissao';
-      card.appendChild(vazioComIcone(sem ? 'alerta' : 'relogio', sem ? TEXTO_IG_SEM_ALCANCE : ins && ins.estado === 'periodo_vazio' ? 'Ainda não há alcance para este período: ele acabou de começar.' : TEXTO_IG.meta_indisponivel, 'seco'));
+      var sem = ins && ins.estado === 'sem_permissao', recon = !!(cx && cx.estado === 'reconectar');
+      var txt = sem ? (recon ? TEXTO_IG_RECONECTAR_ALCANCE : pode ? TEXTO_IG_SEM_ALCANCE_ADMIN : cx && cx.disponivel ? TEXTO_IG_SEM_ALCANCE_OUTROS : TEXTO_IG_SEM_ALCANCE) : ins && ins.estado === 'periodo_vazio' ? 'Ainda não há alcance para este período: ele acabou de começar.' : TEXTO_IG.meta_indisponivel;
+      card.appendChild(vazioComIcone(sem ? 'alerta' : 'relogio', txt, 'seco'));
+      if (sem && pode) card.appendChild(botaoLigarAlcance(slug, recon ? 'Ligar o alcance de novo' : 'Ligar alcance e visualizações'));
       return;
     }
+    if (cx && cx.origemDoToken === 'proprio' && cx.expiraEm) card.appendChild(info('Alcance ligado pela administradora da conta. A conexão vale até ' + diaCurto(String(cx.expiraEm).slice(0, 10)) + ' e é renovada sozinha.', 'leve'));
+    if (cx && cx.origemDoToken === 'proprio' && cx.verificada === false) card.appendChild(info('Esta conexão não pôde ser conferida com o Instagram do CRM: confirme que é o Instagram da clínica.', 'aten'));
     var m = ins.metricas || {}, v = ins.variacaoPct || {}, g = el('div', 'ig-grade');
     g.appendChild(igNumero('Alcance (pessoas diferentes)', numeroTxt(m.alcance), igDelta(v.alcance)));
     g.appendChild(igNumero('Visualizações', numeroTxt(m.visualizacoes), igDelta(v.visualizacoes)));
@@ -233,13 +265,22 @@ export const INSTAGRAM_NA_PAGINA_JS = String.raw`var NOME_DO_TIPO_IG = { imagem:
     un.forEach(function(u){
       var card = el('div', 'painel'), top = el('div', 'clinica-topo'), s = situacaoDoInstagram({ estado: u.estado, codigo: u.codigo });
       top.appendChild(el('h2', null, u.nome)); top.appendChild(selo(u.perfil ? (u.codigo === 'instagram_sem_permissao_insights' ? 'Sem alcance' : 'Conectado') : s.rotulo, u.perfil ? (u.codigo ? 'seco' : 'vivo') : s.classe)); card.appendChild(top);
-      if (!u.perfil) { card.appendChild(vazioComIcone(s.classe === 'ruim' ? 'alerta' : 'ligar', s.texto, s.classe === 'ruim' ? 'ruim' : s.classe === 'seco' ? 'seco' : '')); box.appendChild(card); return; }
+      if (!u.perfil) {
+        card.appendChild(vazioComIcone(s.classe === 'ruim' ? 'alerta' : 'ligar', s.texto, s.classe === 'ruim' ? 'ruim' : s.classe === 'seco' ? 'seco' : ''));
+        // a conexão própria resolve também estes casos (sem Instagram no CRM, conexão vencida, conta com várias unidades): a administradora pode ligar direto daqui (menos quando é falha passageira da Meta)
+        var cx0 = u.conexaoDoAlcance, passageira = u.codigo === 'meta_indisponivel' || u.codigo === 'meta_limite';
+        if (cx0 && cx0.disponivel && cx0.podeConectar && !passageira) {
+          card.appendChild(info('A administradora da conta também pode ligar o Instagram desta clínica direto por aqui, já com alcance e visualizações.', 'leve'));
+          card.appendChild(botaoLigarAlcance(u.unidade, cx0.estado === 'reconectar' ? 'Ligar o Instagram de novo' : 'Ligar o Instagram desta clínica'));
+        }
+        box.appendChild(card); return;
+      }
       var g = el('div', 'ig-grade'), vz = u.seguidores && u.seguidores.variacao;
       g.appendChild(igNumero('Seguidores', numeroTxt(u.perfil.seguidores), null, false, igVariacaoTxt(vz)));
       g.appendChild(igNumero('Seguindo', numeroTxt(u.perfil.seguindo)));
       g.appendChild(igNumero('Posts publicados', numeroTxt(u.perfil.posts)));
       card.appendChild(g);
-      desenharAlcance(card, u.insights);
+      desenharAlcance(card, u.insights, u.conexaoDoAlcance, u.unidade);
       desenharSerieDoInstagram(card, serieDe[u.unidade]);
       desenharPostsDoInstagram(card, postsDe[u.unidade] || null);
       box.appendChild(card);

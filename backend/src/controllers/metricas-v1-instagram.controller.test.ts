@@ -545,7 +545,7 @@ function portasFalsas(over: Partial<import('../lib/instagram-foto-worker.js').Po
   const portas: import('../lib/instagram-foto-worker.js').PortasDaFoto = {
     unidades: async () => [{ id: 'u-parau', slug: PARAU }, { id: 'u-dois', slug: OUTRA }],
     jaTemFoto: async (unitId, d) => gravadas.some((g) => g.unitId === unitId && g.dia === d),
-    situacao: async (slug) => (slug === PARAU ? { conta: 1, credencial: { ok: true, token: TOKEN_IG, instagramId: '1', expiraEm: null, origem: 'crm' }, chaveDoCache: 'x' } : { conta: 2, credencial: { ok: false, codigo: 'falta_credencial' }, chaveDoCache: '' }),
+    situacao: async (u) => (u.slug === PARAU ? { conta: 1, credencial: { ok: true, token: TOKEN_IG, instagramId: '1', expiraEm: null, origem: 'crm' }, chaveDoCache: 'x' } : { conta: 2, credencial: { ok: false, codigo: 'falta_credencial' }, chaveDoCache: '' }),
     perfil: async (token) => { logs.push(token === TOKEN_IG ? 'chamou com token' : 'token errado'); return { ok: true, dados: { seguidores: 1250, seguindo: 310, posts: 87, tipoDaConta: 'BUSINESS' } }; },
     gravar: async (unitId, d, p) => { gravadas.push({ unitId, dia: d, seguidores: p.seguidores }); },
     agora: () => Date.parse('2026-12-02T15:00:00Z'),
@@ -671,6 +671,6 @@ test('tela: a página inclui a aba Instagram, só LÊ /api/v1/instagram, parseia
   const { INSTAGRAM_NA_PAGINA_JS } = await import('../lib/metricas-tela-instagram.js');
   assert.ok(!/method: '(POST|PUT|PATCH|DELETE)'/.test(INSTAGRAM_NA_PAGINA_JS));
   const caminhos = [...js.matchAll(/'(\/api\/v1\/instagram\/[^']*)'/g)].map((m) => m[1]!.split('?')[0]);
-  assert.deepEqual([...new Set(caminhos)].sort(), ['/api/v1/instagram/posts', '/api/v1/instagram/resumo', '/api/v1/instagram/serie']);
+  assert.deepEqual([...new Set(caminhos)].sort(), ['/api/v1/instagram/conectar', '/api/v1/instagram/posts', '/api/v1/instagram/resumo', '/api/v1/instagram/serie']);
   assert.ok(js.includes('noopener noreferrer') && js.includes('no-referrer'), 'link externo sem vazar a origem');
 });

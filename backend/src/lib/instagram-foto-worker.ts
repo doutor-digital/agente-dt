@@ -23,7 +23,7 @@ export interface UnidadeDaFoto {
 export interface PortasDaFoto {
   unidades(): Promise<UnidadeDaFoto[]>;
   jaTemFoto(unitId: string, dia: string): Promise<boolean>;
-  situacao(slug: string): Promise<SituacaoDoInstagram>;
+  situacao(u: UnidadeDaFoto): Promise<SituacaoDoInstagram>;
   perfil(token: string): Promise<ResultadoIg<PerfilIg>>;
   gravar(unitId: string, dia: string, p: PerfilIg): Promise<void>;
   agora(): number;
@@ -38,7 +38,7 @@ export const portasReaisDaFoto: PortasDaFoto = {
   async jaTemFoto(unitId, dia) {
     return !!(await prisma.instagramFotoDiaria.findUnique({ where: { unitId_date: { unitId, date: new Date(`${dia}T00:00:00Z`) } }, select: { id: true } }));
   },
-  situacao: (slug) => situacaoDoInstagram(slug),
+  situacao: (u) => situacaoDoInstagram(u.slug, process.env, u.id),
   perfil: (token) => lerPerfil(token),
   async gravar(unitId, dia, p) {
     const date = new Date(`${dia}T00:00:00Z`);
@@ -72,7 +72,7 @@ export async function tirarFotosDeHoje(portas: PortasDaFoto = portasReaisDaFoto)
         r.jaTinham += 1;
         continue;
       }
-      const s = await portas.situacao(u.slug);
+      const s = await portas.situacao(u);
       if (!s.credencial.ok) {
         pular(s.credencial.codigo);
         continue;

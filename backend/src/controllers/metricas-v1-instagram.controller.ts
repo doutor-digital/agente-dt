@@ -12,7 +12,9 @@
 import type { Request, Response } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { diaEmBelem } from '../lib/chatwoot-hoje.js';
-import { abrir, falhou, parametroInvalido, unidadesDaConta, type UnidadeCarregada } from './metricas-v1.controller.js';
+import { abrir, falhou, parametroInvalido, unidadesDaConta, type Aberto, type UnidadeCarregada } from './metricas-v1.controller.js';
+import { appDoInstagram } from '../lib/instagram-oauth.js';
+import { situacaoDaConexao } from '../lib/instagram-conexao.js';
 import { ehErro, envelope, paramTexto, resolverComparar, resolverGranularidade, resolverPeriodoV1, resumirFonte, variacaoPct, type Fonte, type Janela } from '../lib/metricas-v1.js';
 import { insightsCacheados, midiasCacheadas, perfilCacheado, type InsightsIg, type PerfilIg } from '../lib/instagram-graph.js';
 import { situacaoDoInstagram, type SituacaoDoInstagram } from '../lib/metricas-v1-instagram-fonte.js';
@@ -34,7 +36,7 @@ function fonteDaResposta(codigo: CodigoDoInstagram | null): Fonte {
 }
 
 async function paraCadaUnidade<T>(unidades: UnidadeCarregada[], f: (u: UnidadeCarregada, s: SituacaoDoInstagram) => Promise<T>): Promise<T[]> {
-  return Promise.all(unidades.map(async (u) => f(u, await situacaoDoInstagram(u.slug))));
+  return Promise.all(unidades.map(async (u) => f(u, await situacaoDoInstagram(u.slug, process.env, u.id))));
 }
 
 // ── GET /v1/instagram/resumo ─────────────────────────────────────────────────────────────────────
@@ -47,6 +49,14 @@ const MOTIVO_ALCANCE: Record<Exclude<EstadoDoAlcance, 'ok'>, string> = {
   nao_consultado: 'o Instagram não está conectado',
 };
 const METRICAS: ReadonlyArray<keyof InsightsIg> = ['alcance', 'visualizacoes', 'contasEngajadas', 'interacoes', 'cliquesNoPerfil'];
+/**
+ * O que a tela precisa para o botão «Ligar alcance e visualizações»: se a conexão está disponível neste servidor (as duas variáveis do app da Meta), se QUEM pede é a
+ * administradora da conta (só ela vê o botão), de onde vem o token em uso e a situação da conexão própria. Nunca o token nem o id do Instagram.
+ */
+async function conexaoDoAlcance(u: UnidadeCarregada, s: SituacaoDoInstagram, a: Aberto) {
+  const c = await situacaoDaConexao(u.id);
+  return { disponivel: appDoInstagram() !== null, podeConectar: a.quem.papel === 'administrator' && a.quem.id !== null, origemDoToken: s.credencial.ok ? s.credencial.origem : null, estado: c.estado, expiraEm: c.expiraEm, verificada: c.verificada };
+}
 const SEM_ALCANCE = (estado: EstadoDoAlcance) => ({ estado, motivo: estado === 'ok' ? null : MOTIVO_ALCANCE[estado], periodo: null, metricas: null, anterior: null, variacaoPct: null });
 
 export async function instagramResumoV1Handler(req: Request, res: Response): Promise<void> {
@@ -63,7 +73,7 @@ export async function instagramResumoV1Handler(req: Request, res: Response): Pro
     const janela = janelaDosInsights(periodo, Date.now());
     const janelaAnterior = comparar ? janelaDosInsights(periodo.anterior, Date.now()) : null;
     const linhas = await paraCadaUnidade(unidades, async (u, s) => {
-      const base = { unidade: u.slug, nome: u.name };
+      const base = { unidade: u.slug, nome: u.name, conexaoDoAlcance: await conexaoDoAlcance(u, s, a) };
       const naoConectado = (codigo: CodigoDoInstagram) => ({ codigo, dado: { ...base, estado: fonteDaResposta(codigo).estado, codigo, perfil: null, seguidores: null, insights: SEM_ALCANCE('nao_consultado') } });
       if (!s.credencial.ok) return naoConectado(s.credencial.codigo);
       const token = s.credencial.token;

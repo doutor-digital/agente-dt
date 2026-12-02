@@ -27,6 +27,7 @@ import { getCheckpointer } from './agent/graph.js';
 import { ensureDefaultUnit } from './services/units.service.js';
 import { startWhatsappCostScheduler, stopWhatsappCostScheduler } from './lib/whatsapp-cost-scheduler.js';
 import { startInstagramFotoWorker, stopInstagramFotoWorker } from './lib/instagram-foto-worker.js';
+import { startInstagramRenovacaoWorker, stopInstagramRenovacaoWorker } from './lib/instagram-conexao.js';
 import { startDashboardMvRefresher, stopDashboardMvRefresher } from './lib/dashboard-mv-refresher.js';
 import { startFollowUpWorker, stopFollowUpWorker } from './lib/follow-up-worker.js';
 import { startReminderWorker, stopReminderWorker } from './lib/reminder-worker.js';
@@ -297,6 +298,7 @@ async function main(): Promise<void> {
     iniciar: () => {
       startWhatsappCostScheduler();
       startInstagramFotoWorker();
+      startInstagramRenovacaoWorker();
       startDashboardMvRefresher();
       startJudgeWorker();
       startFollowUpWorker();
@@ -405,6 +407,7 @@ async function main(): Promise<void> {
       stopCacheKeepaliveWorker();
       stopWhatsappCostScheduler();
       stopInstagramFotoWorker();
+      stopInstagramRenovacaoWorker();
       stopDashboardMvRefresher();
       stopJudgeWorker();
       stopFollowUpWorker();

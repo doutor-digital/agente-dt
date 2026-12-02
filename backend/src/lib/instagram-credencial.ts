@@ -37,7 +37,7 @@ export interface LeitorDoCrm {
 }
 
 export type CredencialInstagram =
-  | { ok: true; token: string; instagramId: string; expiraEm: Date | null; origem: 'crm' }
+  | { ok: true; token: string; instagramId: string; expiraEm: Date | null; origem: 'crm' | 'proprio' }
   | { ok: false; codigo: 'leitura_do_crm_desligada' | 'falta_credencial' | 'conta_com_varias_unidades' | 'token_vencido' | 'crm_indisponivel' };
 
 let leitorDoAmbiente: LeitorDoCrm | null | undefined;

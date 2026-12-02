@@ -7,6 +7,7 @@ import { prisma } from './prisma.js';
 import { contaDaUnidade, unidadesConfiguradas } from './chatwoot-unidades.js';
 import { contaChatwootDoAmbiente } from '../mcp-remoto/chatwoot.js';
 import { credencialDoInstagram, type CredencialInstagram } from './instagram-credencial.js';
+import { lerConexaoPropria } from './instagram-conexao.js';
 import { ultimoDesfechoDosInsights } from './instagram-graph.js';
 import { fonteDoInstagram, type CodigoDoInstagram } from './metricas-v1-instagram.js';
 import type { FonteDeUnidade } from './metricas-v1.js';
@@ -36,8 +37,17 @@ export interface SituacaoDoInstagram {
   chaveDoCache: string;
 }
 
-export async function situacaoDoInstagram(slug: string, e: NodeJS.ProcessEnv = process.env): Promise<SituacaoDoInstagram> {
+/**
+ * A credencial do Instagram da unidade. A conexão PRÓPRIA (feita na tela Métricas, com a permissão de alcance: `instagram_conexao`) vem primeiro: é por unidade, então
+ * a regra de «conta com várias unidades» não a alcança. Sem ela (ou vencida), vale a da caixa do CRM.
+ */
+export async function situacaoDoInstagram(slug: string, e: NodeJS.ProcessEnv = process.env, unitId?: string): Promise<SituacaoDoInstagram> {
   const conta = contaDoCrmDaUnidade(slug, e);
+  const propria = unitId ? await lerConexaoPropria(unitId) : null;
+  if (propria?.ok) {
+    const digital = createHash('sha256').update(propria.token).digest('hex').slice(0, 8);
+    return { conta, credencial: { ok: true, token: propria.token, instagramId: propria.instagramId, expiraEm: propria.expiraEm, origem: 'proprio' }, chaveDoCache: `ig:${unitId}:proprio:${digital}` };
+  }
   if (conta === null) return { conta, credencial: { ok: false, codigo: 'falta_credencial' }, chaveDoCache: '' };
   if (await contaTemVariasUnidadesAtivas(conta, e)) return { conta, credencial: { ok: false, codigo: 'conta_com_varias_unidades' }, chaveDoCache: '' };
   const credencial = await credencialDoInstagram(conta);
@@ -58,7 +68,7 @@ export function codigoSemConsultar(s: SituacaoDoInstagram): CodigoDoInstagram | 
 
 export async function fonteInstagramDaUnidade(u: { id: string; slug: string }): Promise<FonteDeUnidade> {
   try {
-    const s = await situacaoDoInstagram(u.slug);
+    const s = await situacaoDoInstagram(u.slug, process.env, u.id);
     const ultima = s.credencial.ok ? await prisma.instagramFotoDiaria.findFirst({ where: { unitId: u.id }, orderBy: { date: 'desc' }, select: { coletadoEm: true } }) : null;
     return { ...fonteDoInstagram(codigoSemConsultar(s), ultima?.coletadoEm ?? null), naApi: true };
   } catch {
