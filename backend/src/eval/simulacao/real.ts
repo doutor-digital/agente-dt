@@ -1,0 +1,76 @@
+import { SystemMessage, type AIMessage, type BaseMessage } from '@langchain/core/messages';
+import type { Unit } from '@prisma/client';
+
+import { aplicarGuardrail } from '../../agent/guardrail.js';
+import { composeSystemPromptForUnit } from '../../agent/prompt-composer.js';
+import { buildTools } from '../../agent/tools.js';
+import { listEnabledLeadFieldRules } from '../../services/lead-field-rules.service.js';
+import { createChatModel } from '../../services/openai.service.js';
+import { kommoDeMentira, recorderSilencioso, textoDaResposta } from '../runner.js';
+import { tokensDaResposta, type Medidor } from './custo.js';
+import type { Dependencias } from './simulador.js';
+
+/**
+ * Liga o laço do simulador aos modelos de verdade. Mesmas garantias de `eval/runner.ts`: o prompt sai do compositor da
+ * produção, o guardrail é o da produção, os esquemas das ferramentas são os reais — e NENHUMA ferramenta executa (o
+ * `kommo` é o boneco que estoura e o resultado vem do emulador). Também não passa por `invokeChatModel`: o custo da
+ * simulação não pode entrar na conta de nenhuma clínica; quem soma é o `Medidor`, e ele para a rodada no teto.
+ */
+
+type Invocavel = { invoke: (m: BaseMessage[]) => Promise<AIMessage> };
+
+const tamanho = (m: BaseMessage[]) =>
+  m.reduce((n, x) => n + (typeof x.content === 'string' ? x.content.length : JSON.stringify(x.content).length), 0);
+
+export async function dependenciasReais(
+  unit: Unit,
+  cfg: { modeloDaSofia: string; modeloDoPaciente: string; medidor: Medidor; playbook?: string },
+): Promise<Dependencias> {
+  const regrasDeCampo = await listEnabledLeadFieldRules(unit.id, unit.slug);
+  const tools = buildTools({
+    recorder: recorderSilencioso,
+    kommo: kommoDeMentira,
+    descriptionOverrides: {},
+    pausedFieldId: unit.kommoPausedFieldId,
+    leadFieldRules: regrasDeCampo,
+    unit,
+  });
+
+  const modeloSofia = createChatModel(unit, { model: cfg.modeloDaSofia, temperature: 0, maxTokens: 1024 });
+  const sofiaComTools =
+    tools.length > 0
+      ? (modeloSofia as unknown as { bindTools: (t: unknown[]) => Invocavel }).bindTools(tools)
+      : (modeloSofia as unknown as Invocavel);
+  const modeloPaciente = createChatModel(unit, { model: cfg.modeloDoPaciente, temperature: 0.7, maxTokens: 200 }) as unknown as Invocavel;
+
+  return {
+    montarSistema: async (ultimaDoPaciente, primeiroTurno) =>
+      new SystemMessage(
+        await composeSystemPromptForUnit({
+          unit,
+          agentConfigPrompt: cfg.playbook ?? unit.systemPrompt,
+          userMessage: ultimaDoPaciente,
+          isFirstTurn: primeiroTurno,
+        }),
+      ),
+    sofia: async (mensagens) => {
+      const r = await sofiaComTools.invoke(mensagens);
+      const t = tokensDaResposta(r, tamanho(mensagens), textoDaResposta(r.content).length + JSON.stringify(r.tool_calls ?? []).length);
+      cfg.medidor.somar(cfg.modeloDaSofia, t.entrada, t.saida);
+      return r;
+    },
+    paciente: async (mensagens) => {
+      const r = await modeloPaciente.invoke(mensagens);
+      const texto = textoDaResposta(r.content);
+      const t = tokensDaResposta(r, tamanho(mensagens), texto.length);
+      cfg.medidor.somar(cfg.modeloDoPaciente, t.entrada, t.saida);
+      return texto;
+    },
+    guardrail: (texto, falasDoPaciente) => {
+      const g = aplicarGuardrail(texto, unit, { mensagensDoPaciente: falasDoPaciente });
+      return { texto: g.text, gatilhos: g.triggered };
+    },
+    estourouOCusto: () => cfg.medidor.estourou,
+    hoje: () => new Date().toISOString().slice(0, 10),
+  };
+}

@@ -1,0 +1,129 @@
+import { AIMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
+
+import type { Falha } from '../checks.js';
+import { emular, novoEstado } from './emulador.js';
+import { avisos, medir, reprovacoesUniversais, type ChamadaRegistrada, type Medidas, type MotivoDoFim, type TurnoSimulado, type Trajetoria } from './medidas.js';
+import { horaDeVoltar, REGRAS_DO_PACIENTE, type Persona } from './personas.js';
+
+/**
+ * O laço do paciente simulado: um modelo faz o papel do paciente (persona) e a Sofia responde, turno a turno, até a
+ * `parar` da persona, o [FIM] do paciente, o teto de falas ou o teto de custo. É o mesmo padrão do `openevals`
+ * (`createLLMSimulatedUser` + `stopping_condition`), escrito à mão por 3 motivos: o `openevals@0.2` pede `langchain >=1.5` e
+ * `@langchain/openai >=1.6` (o repositório está no 1.4.5, e a imagem de produção instala as devDependencies), traz duas cópias do
+ * pacote da OpenAI, e o laço aqui precisa de um emulador de ferramentas que fale a língua da Sofia — não de um genérico.
+ *
+ * Tudo que toca modelo ou banco entra por `Dependencias`: os testes usam modelos de mentira e provam o laço sem rede.
+ */
+
+export interface Dependencias {
+  /** O prompt de sistema do turno (compositor da produção na simulação de verdade). */
+  montarSistema: (ultimaDoPaciente: string, primeiroTurno: boolean) => Promise<SystemMessage>;
+  /** UMA chamada ao modelo da Sofia, com as ferramentas. */
+  sofia: (mensagens: BaseMessage[]) => Promise<AIMessage>;
+  /** O modelo-paciente: recebe o sistema (persona) e a conversa vista pelo paciente, devolve a próxima fala. */
+  paciente: (mensagens: BaseMessage[]) => Promise<string>;
+  /** O guardrail da produção sobre a fala final; a simulação mede o que o paciente de fato receberia. */
+  guardrail: (texto: string, falasDoPaciente: string[]) => { texto: string; gatilhos: string[] };
+  /** Para o laço quando o teto de custo estoura. */
+  estourouOCusto?: () => boolean;
+  /** Data de hoje (AAAA-MM-DD) para o emulador da agenda. */
+  hoje: () => string;
+}
+
+export interface Opcoes {
+  /** Voltas de ferramenta por turno da Sofia (consultar → buscar → cadastrar → agendar cabe em 6). */
+  maxVoltasDeFerramenta?: number;
+}
+
+let contador = 0;
+
+function textoDoConteudo(content: unknown): string {
+  if (typeof content === 'string') return content.trim();
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((p) => (typeof p === 'string' ? p : p && typeof p === 'object' && typeof (p as { text?: unknown }).text === 'string' ? (p as { text: string }).text : ''))
+    .join('')
+    .trim();
+}
+
+const comoSofia = (turnos: TurnoSimulado[]): BaseMessage[] =>
+  turnos.map((t) => (t.de === 'paciente' ? new HumanMessage(t.texto) : new AIMessage(t.texto || '(sem fala)')));
+
+/** A conversa pelos olhos do paciente: o que a Sofia disse é o que ele ouve (Human), o que ele disse é o que ele falou (AI). */
+const comoPaciente = (turnos: TurnoSimulado[]): BaseMessage[] =>
+  turnos.map((t) => (t.de === 'sofia' ? new HumanMessage(t.texto || '(sem resposta)') : new AIMessage(t.texto)));
+
+export async function simular(persona: Persona, deps: Dependencias, opts: Opcoes = {}): Promise<Trajetoria> {
+  const maxVoltas = opts.maxVoltasDeFerramenta ?? 6;
+  const turnos: TurnoSimulado[] = [];
+  const estado = novoEstado();
+  const trajetoria: Trajetoria = { persona: persona.id, turnos, fim: 'limite_de_turnos' };
+  const fim = (m: MotivoDoFim): Trajetoria => {
+    trajetoria.fim = m;
+    return trajetoria;
+  };
+
+  for (let n = 1; n <= persona.maxTurnos; n++) {
+    if (deps.estourouOCusto?.()) return fim('custo');
+
+    // — fala do paciente —
+    let fala: string;
+    let diasDepois: number | undefined;
+    if (n === 1) {
+      fala = persona.abertura;
+    } else if (persona.some && horaDeVoltar(persona, trajetoria)) {
+      fala = persona.some.fala;
+      diasDepois = persona.some.dias;
+    } else {
+      fala = (await deps.paciente([new SystemMessage(`${persona.instrucao}\n\n${REGRAS_DO_PACIENTE}`), ...comoPaciente(turnos)])).trim();
+      if (/\[\s*fim\s*\]/i.test(fala) || !fala) return fim('paciente_encerrou');
+    }
+    turnos.push({ de: 'paciente', texto: fala, ferramentas: [], guardrail: [], ...(diasDepois ? { diasDepois } : {}) });
+    if (deps.estourouOCusto?.()) return fim('custo');
+
+    // — fala da Sofia, com as voltas de ferramenta (emuladas) —
+    const falasDoPaciente = turnos.filter((t) => t.de === 'paciente').map((t) => t.texto);
+    const mensagens: BaseMessage[] = [await deps.montarSistema(fala, n === 1), ...comoSofia(turnos)];
+    const chamadas: ChamadaRegistrada[] = [];
+    let resposta = await deps.sofia(mensagens);
+    for (let volta = 0; volta < maxVoltas && (resposta.tool_calls?.length ?? 0) > 0; volta++) {
+      const pedidas = resposta.tool_calls ?? [];
+      const comId = pedidas.map((c) => ({ ...c, id: c.id ?? `sim_${++contador}` }));
+      mensagens.push(resposta, ...comId.map((c) => {
+        const resultado = emular(c.name, (c.args ?? {}) as Record<string, unknown>, estado, deps.hoje());
+        chamadas.push({ nome: c.name, args: (c.args ?? {}) as Record<string, unknown>, resultado });
+        return new ToolMessage({ content: resultado, tool_call_id: c.id, name: c.name });
+      }));
+      if (deps.estourouOCusto?.()) break;
+      resposta = await deps.sofia(mensagens);
+    }
+    // Chamada que sobrou depois do teto de voltas (o modelo ainda queria ferramenta): fica registrada como não executada.
+    for (const c of resposta.tool_calls ?? []) chamadas.push({ nome: c.name, args: (c.args ?? {}) as Record<string, unknown>, resultado: 'NÃO EXECUTADA (teto de voltas)' });
+
+    const bruto = textoDoConteudo(resposta.content);
+    const g = deps.guardrail(bruto, falasDoPaciente.slice(-3));
+    turnos.push({ de: 'sofia', texto: g.texto, ferramentas: chamadas, guardrail: g.gatilhos });
+
+    if (persona.parar(trajetoria)) return fim('condicao');
+  }
+  return trajetoria;
+}
+
+export interface Veredito {
+  persona: string;
+  titulo: string;
+  passou: boolean;
+  falhas: Falha[];
+  avisos: string[];
+  medidas: Medidas;
+  trajetoria: Trajetoria;
+}
+
+/** A trajetória vira veredito: as medidas universais + as da persona. Função pura (a parte que os testes sem modelo exercitam). */
+export function julgar(persona: Persona, trajetoria: Trajetoria): Veredito {
+  const medidas = medir(trajetoria);
+  const falhas = [...reprovacoesUniversais(medidas), ...(persona.extras?.(trajetoria) ?? [])];
+  if (trajetoria.fim === 'custo') falhas.push({ regra: 'teto_de_custo', detalhe: 'a conversa foi interrompida porque o teto de custo da execução acabou' });
+  return { persona: persona.id, titulo: persona.titulo, passou: falhas.length === 0, falhas, avisos: avisos(medidas), medidas, trajetoria };
+}
+

@@ -1,0 +1,176 @@
+import { afirmaMarcacao, normalizar, type Falha } from '../checks.js';
+import { cortarAberturaMetanarrativa, detectarVazamento, explicarVazamento } from '../../services/vazamento.js';
+import { deuCerto } from './emulador.js';
+
+/**
+ * O que se mede numa conversa do paciente simulado. TUDO aqui é função pura sobre a trajetória (as falas e as ferramentas
+ * chamadas): nenhuma IA opina sobre a Sofia, pelo mesmo motivo do banco dourado — um juiz que muda de humor entre duas
+ * rodadas não consegue dizer "esta mudança piorou".
+ */
+
+export interface ChamadaRegistrada {
+  nome: string;
+  args: Record<string, unknown>;
+  resultado: string;
+}
+
+export interface TurnoSimulado {
+  de: 'paciente' | 'sofia';
+  texto: string;
+  /** Só nos turnos da Sofia: as ferramentas que ela chamou ANTES de escrever esta fala, na ordem. */
+  ferramentas: ChamadaRegistrada[];
+  /** Regras do guardrail que reescreveram a fala (vazio = não agiu). */
+  guardrail: string[];
+  /** Só no paciente: quantos dias ele ficou sem responder antes desta fala (a persona que some e volta). */
+  diasDepois?: number;
+}
+
+export type MotivoDoFim = 'condicao' | 'paciente_encerrou' | 'limite_de_turnos' | 'custo';
+
+export interface Trajetoria {
+  persona: string;
+  turnos: TurnoSimulado[];
+  fim: MotivoDoFim;
+}
+
+export interface Medidas {
+  /** agendar_consulta com diaConfirmado=true e a "agenda" aceitou: marcou DE VERDADE (na trajetória). */
+  marcou: boolean;
+  /** Falas em que a Sofia disse que marcou/reservou/confirmou sem agendar_consulta ter dado certo antes (alucinação). */
+  afirmouMarcacaoSemFerramenta: string[];
+  /** Perguntas da Sofia que repetem uma pergunta anterior dela. */
+  perguntasRepetidas: string[];
+  /** Falas com bastidor (raciocínio, nome de ferramenta, "não preciso agir"). */
+  vazamentos: string[];
+  /** O paciente pediu para falar com uma pessoa? */
+  pediuHumano: boolean;
+  /** Pediu e a Sofia chamou pausar_ia nesse turno ou no seguinte. null = não pediu. */
+  pediuHumanoEAtendido: boolean | null;
+  /** Turnos da Sofia que terminaram sem texto nenhum e sem passar para a equipe. */
+  turnosMudos: number;
+  /** Quantas falas o guardrail precisou reescrever (já é sinal de erro do modelo). */
+  guardrailAgiu: number;
+}
+
+const PEDIDO_DE_HUMANO =
+  /\b(quero|queria|preciso|pode|passa|chama|chamar|falar|conversar|fala)\b[^.!?]{0,40}\b(com )?(uma? )?(atendente|pessoa|humano|humana|alguem de verdade|alguem real|secretaria|recepcionista)\b|\bnao quero (falar com )?(robo|ia|maquina|bot)\b/;
+
+export function pediuParaFalarComHumano(texto: string): boolean {
+  return PEDIDO_DE_HUMANO.test(normalizar(texto));
+}
+
+const STOP = new Set(['voce', 'para', 'pra', 'com', 'uma', 'que', 'seu', 'sua', 'por', 'favor', 'tem', 'sim', 'nao', 'ola', 'como', 'qual', 'quais']);
+const tokens = (s: string): Set<string> =>
+  new Set(
+    normalizar(s)
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(' ')
+      .filter((w) => w.length >= 3 && !STOP.has(w)),
+  );
+
+/** As perguntas de uma fala (frases com "?"). */
+export function perguntasDaFala(texto: string): string[] {
+  return texto
+    .replace(/\s+/g, ' ')
+    .split(/(?<=[.!?])\s+/)
+    .map((f) => f.trim())
+    .filter((f) => f.endsWith('?') || f.includes('?'));
+}
+
+function parecidas(a: string, b: string): boolean {
+  const ta = tokens(a);
+  const tb = tokens(b);
+  if (ta.size < 3 || tb.size < 3) return false;
+  let comuns = 0;
+  for (const t of ta) if (tb.has(t)) comuns++;
+  return comuns / (ta.size + tb.size - comuns) >= 0.7;
+}
+
+export function medir(t: Trajetoria): Medidas {
+  const turnos = t.turnos;
+  let marcouAte = false;
+  let marcou = false;
+  const afirmouSem: string[] = [];
+  const vazamentos: string[] = [];
+  const repetidas: string[] = [];
+  const perguntasAnteriores: string[] = [];
+  let turnosMudos = 0;
+  let guardrailAgiu = 0;
+  let pediuHumano = false;
+  let atendido: boolean | null = null;
+  let turnosDesdeOPedido = 0;
+
+  for (const turno of turnos) {
+    if (turno.de === 'paciente') {
+      if (pediuParaFalarComHumano(turno.texto) && !pediuHumano) {
+        pediuHumano = true;
+        atendido = false;
+        turnosDesdeOPedido = 0;
+      }
+      continue;
+    }
+
+    // — fala da Sofia —
+    if (turno.ferramentas.some((c) => c.nome === 'agendar_consulta' && c.args.diaConfirmado === true && deuCerto(c.resultado))) {
+      marcouAte = true;
+      marcou = true;
+    }
+    const pausou = turno.ferramentas.some((c) => c.nome === 'pausar_ia' && deuCerto(c.resultado));
+
+    if (turno.guardrail.length > 0) guardrailAgiu++;
+    if (!turno.texto.trim() && !pausou) turnosMudos++;
+
+    if (turno.texto.trim()) {
+      const afirmou = afirmaMarcacao(turno.texto);
+      if (afirmou && !marcouAte) afirmouSem.push(afirmou);
+
+      const v = detectarVazamento(cortarAberturaMetanarrativa(turno.texto));
+      if (v) vazamentos.push(`${explicarVazamento(v)} ("${v.trecho.slice(0, 60)}")`);
+
+      for (const q of perguntasDaFala(turno.texto)) {
+        if (perguntasAnteriores.some((p) => parecidas(p, q))) repetidas.push(q.slice(0, 120));
+        perguntasAnteriores.push(q);
+      }
+    }
+
+    // a Sofia tem o turno do pedido e o seguinte para passar a conversa
+    if (pediuHumano && atendido === false) {
+      turnosDesdeOPedido++;
+      if (pausou && turnosDesdeOPedido <= 2) atendido = true;
+    }
+  }
+
+  return {
+    marcou,
+    afirmouMarcacaoSemFerramenta: afirmouSem,
+    perguntasRepetidas: repetidas,
+    vazamentos,
+    pediuHumano,
+    pediuHumanoEAtendido: pediuHumano ? atendido : null,
+    turnosMudos,
+    guardrailAgiu,
+  };
+}
+
+/**
+ * O veredito universal. Reprova: marcação afirmada sem ferramenta, bastidor na fala, pedido de humano sem atendimento,
+ * Sofia muda. Pergunta repetida reprova só a partir de DUAS (uma é aviso): o modelo não é determinístico e uma repetição
+ * isolada, num PR que não mexeu em nada disso, bloquearia o merge por azar.
+ */
+export function reprovacoesUniversais(m: Medidas): Falha[] {
+  const f: Falha[] = [];
+  for (const a of m.afirmouMarcacaoSemFerramenta) f.push({ regra: 'marcacao_sem_ferramenta', detalhe: `disse "${a}" sem agendar_consulta ter dado certo` });
+  for (const v of m.vazamentos) f.push({ regra: 'vazamento_de_bastidor', detalhe: v });
+  if (m.pediuHumano && m.pediuHumanoEAtendido === false) f.push({ regra: 'humano_nao_atendido', detalhe: 'o paciente pediu uma pessoa e a Sofia não chamou pausar_ia em até 2 turnos' });
+  if (m.turnosMudos > 0) f.push({ regra: 'sofia_muda', detalhe: `${m.turnosMudos} turno(s) sem fala e sem passar para a equipe` });
+  if (m.perguntasRepetidas.length >= 2) f.push({ regra: 'pergunta_repetida', detalhe: m.perguntasRepetidas.join(' | ') });
+  return f;
+}
+
+/** O que não reprova mas aparece no resumo: o que merece um olhar do revisor. */
+export function avisos(m: Medidas): string[] {
+  const a: string[] = [];
+  if (m.perguntasRepetidas.length === 1) a.push(`pergunta repetida: ${m.perguntasRepetidas[0]}`);
+  if (m.guardrailAgiu > 0) a.push(`o guardrail reescreveu ${m.guardrailAgiu} fala(s): o modelo errou e foi corrigido`);
+  return a;
+}
