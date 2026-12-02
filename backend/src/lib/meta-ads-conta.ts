@@ -50,7 +50,13 @@ export function resolverCredencialDeAnuncio(
 export async function contaJaLigadaAOutra(unitId: string, slug: string, conta: string, env: Record<string, string | undefined> = process.env): Promise<boolean> {
   const outroDaTabela = await prisma.unitMetaAdsConta.findFirst({ where: { adAccountId: conta, unitId: { not: unitId } }, select: { unitId: true } });
   if (outroDaTabela) return true;
-  return unidadesConfiguradas().some((c) => c.slug !== slug && semPrefixo(env[`META_ADS_CONTA_${sufixoDaUnidade(c.slug)}`] ?? '') === conta);
+  for (const c of unidadesConfiguradas()) {
+    if (c.slug === slug || semPrefixo(env[`META_ADS_CONTA_${sufixoDaUnidade(c.slug)}`] ?? '') !== conta) continue;
+    // a tabela vale mais que o ambiente: se a outra unidade já escolheu pela tela (outra conta), a do ambiente dela não está mais em uso e não bloqueia
+    const trocou = await prisma.unitMetaAdsConta.findFirst({ where: { unit: { slug: c.slug } }, select: { unitId: true } });
+    if (!trocou) return true;
+  }
+  return false;
 }
 
 /** O token de anúncios da unidade: o do ambiente (`META_ADS_TOKEN_<SUF>`) ou o do banco (`units.meta_access_token`); `null` = não há. */

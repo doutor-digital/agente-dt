@@ -107,7 +107,7 @@ function semear() {
     whatsappTemplateDaily: { groupBy: async () => [] },
     unitMetaAdsConta: {
       findMany: async (a: any) => vinculos.filter((v) => a.where.unitId.in.includes(v.unitId)),
-      findFirst: async (a: any) => vinculos.find((v) => v.adAccountId === a.where.adAccountId && v.unitId !== a.where.unitId.not) ?? null,
+      findFirst: async (a: any) => (a.where.unit ? vinculos.find((v) => unidades.find((x) => x.id === v.unitId)?.slug === a.where.unit.slug) ?? null : vinculos.find((v) => v.adAccountId === a.where.adAccountId && v.unitId !== a.where.unitId.not) ?? null),
       upsert: async (a: any) => {
         gravacoes.push(a);
         const novo = { unitId: a.where.unitId, ...a.create, escolhidoEm: new Date('2026-12-02T15:00:00Z') };
@@ -383,7 +383,7 @@ test('série: um ponto por dia até hoje; dia sem veiculação = zero; alcance s
   const u = r.corpo.dados.unidades[0];
   assert.deepEqual(u.serie.map((p: any) => p.investido.valor), [0, 10, 0, 30, 0]);
   assert.equal(u.serie[1].alcance, 400);
-  assert.equal(u.serie[0].alcance, null);
+  assert.equal(u.serie[0].alcance, 0);
   assert.ok(Array.isArray(u.anterior));
   assert.equal(r.corpo.periodo.granularidade, 'dia');
   const semana = resp();
@@ -511,6 +511,46 @@ test('conta de anúncios JÁ ligada a outra clínica é recusada (409): na tabel
   } finally {
     (prisma as any).unitMetaAdsConta.upsert = original;
   }
+});
+
+test('a conta antiga do AMBIENTE de outra unidade deixa de bloquear depois que ela escolheu outra pela tela (a tabela vale mais que o ambiente)', async () => {
+  process.env.META_ADS_CONTA_PARAUAPEBAS = CONTA_ENV;
+  const antes = resp();
+  await anunciosEscolherContaV1Handler(pedido('admin', {}, { unidade: RIO, conta: CONTA_ENV }, 'POST'), asRes(antes));
+  assert.equal(antes.codigo, 409, 'enquanto a Parauapebas usa essa conta (ambiente), ela está ligada');
+  const troca = resp();
+  await anunciosEscolherContaV1Handler(pedido('admin', {}, { unidade: PARAU, conta: CONTA_NOVA }, 'POST'), asRes(troca));
+  assert.equal(troca.codigo, 200);
+  const depois = resp();
+  await anunciosEscolherContaV1Handler(pedido('admin', {}, { unidade: RIO, conta: CONTA_ENV }, 'POST'), asRes(depois));
+  assert.equal(depois.codigo, 200, 'a Parauapebas escolheu outra: a conta do ambiente dela ficou livre');
+});
+
+test('P2002: a chave da unidade (duas escolhas da MESMA clínica ao mesmo tempo) não diz «ligada a outra clínica»', async () => {
+  const original = (prisma as any).unitMetaAdsConta.upsert;
+  (prisma as any).unitMetaAdsConta.upsert = async () => { throw Object.assign(new Error('unique'), { code: 'P2002', meta: { target: ['unit_id'] } }); };
+  try {
+    const r = resp();
+    await anunciosEscolherContaV1Handler(pedido('admin', {}, { unidade: PARAU, conta: CONTA_NOVA }, 'POST'), asRes(r));
+    assert.equal(r.codigo, 409);
+    assert.ok(!/outra clínica/.test(r.corpo.error));
+    assert.match(r.corpo.error, /tente de novo/);
+    (prisma as any).unitMetaAdsConta.upsert = async () => { throw Object.assign(new Error('unique'), { code: 'P2002', meta: { target: ['ad_account_id'] } }); };
+    const s = resp();
+    await anunciosEscolherContaV1Handler(pedido('admin', {}, { unidade: PARAU, conta: CONTA_NOVA }, 'POST'), asRes(s));
+    assert.match(s.corpo.error, /outra clínica/);
+  } finally {
+    (prisma as any).unitMetaAdsConta.upsert = original;
+  }
+});
+
+test('/contas sem token: o estado atual é «sem_token» (não «escolher»)', async () => {
+  const r = resp();
+  await anunciosContasV1Handler(pedido('admin', { unidade: SEM_TOKEN }), asRes(r));
+  assert.equal(r.corpo.dados.atual.estado, 'sem_token');
+  const com = resp();
+  await anunciosContasV1Handler(pedido('admin', { unidade: PARAU }), asRes(com));
+  assert.equal(com.corpo.dados.atual.estado, 'escolher');
 });
 
 test('lista sem leitura: fonte com falha ou sem credencial devolve total null (não zero campanhas)', async () => {

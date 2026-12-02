@@ -206,7 +206,8 @@ export function montarSerie(linhasPorDia: readonly LinhaBruta[], janela: Janela,
   for (const d of dias) {
     const chave = g === 'total' ? `${janela.de}..${janela.ate}` : baldeDoDia(d, g);
     const b = baldes.get(chave) ?? { c: [], dia: null };
-    b.c.push(porDia.get(d) ?? contadoresVazios());
+    // dia sem linha da Meta = sem veiculação: ninguém viu, alcance 0 (zero de verdade, não «sem dado»)
+    b.c.push(porDia.get(d) ?? { ...contadoresVazios(), alcance: 0 });
     b.dia = d;
     baldes.set(chave, b);
   }

@@ -120,7 +120,7 @@ test('série por dia: dia sem linha da Meta = zero (sem veiculação), dia do fu
   assert.deepEqual(s.map((p) => p.data), ['2026-11-01', '2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05'], 'o dia 06 ainda não existe');
   assert.deepEqual(s.map((p) => p.investido!.valor), [0, 10, 0, 30, 0]);
   assert.equal(s[1]!.alcance, 500);
-  assert.equal(s[0]!.alcance, null, 'dia sem veiculação não tem alcance (não é zero pessoas inventado)');
+  assert.equal(s[0]!.alcance, 0, 'dia sem veiculação: ninguém viu, alcance 0 de verdade (sem linha da Meta); semana/mês/total seguem null');
   assert.equal(s[0]!.custoPorConversa, null);
 });
 

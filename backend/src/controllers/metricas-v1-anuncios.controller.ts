@@ -326,7 +326,7 @@ export async function anunciosContasV1Handler(req: Request, res: Response): Prom
     if (!u) return;
     const [p] = await preparar([u]);
     const token = tokenDeAnuncioDaUnidadeEnv(u.slug, process.env, u.metaAccessToken);
-    const atual = contaSemLeitura(p!, 'conta' in p!.cred ? 'ok' : 'escolher');
+    const atual = contaSemLeitura(p!, 'conta' in p!.cred ? 'ok' : p!.cred.estado === 'sem_token' ? 'sem_token' : 'escolher');
     if (!token) {
       res.json(envelope({ conta: a.conta, unidades: [u.slug], dados: { unidade: u.slug, nome: u.name, atual, opcoes: null, motivo: 'falta o token da Meta desta clínica: a Doutor Digital precisa conectar' }, fontes: [{ fonte: 'meta_ads', estado: 'conectar', modo: 'ao_vivo', atualizadoEm: null, motivo: 'falta o token da Meta desta clínica', codigo: 'falta_credencial' }] }));
       return;
@@ -395,9 +395,10 @@ export async function anunciosEscolherContaV1Handler(req: Request, res: Response
         update: { adAccountId: v.conta.id, nome: v.conta.nome, moeda: v.conta.moeda, escolhidoPor: por, escolhidoEm: new Date() },
       });
     } catch (e) {
-      // duas escolhas da mesma conta ao mesmo tempo: o índice único segura a segunda
+      // duas escolhas ao mesmo tempo: o índice único da conta segura a segunda (conta já ligada); a chave da unidade, uma escolha simultânea da MESMA clínica
       if ((e as { code?: string })?.code === 'P2002') {
-        res.status(409).json({ error: JA_LIGADA });
+        const alvo = JSON.stringify((e as { meta?: { target?: unknown } })?.meta?.target ?? '');
+        res.status(409).json({ error: /ad_account_id/.test(alvo) ? JA_LIGADA : 'a escolha desta clínica mudou ao mesmo tempo: tente de novo' });
         return;
       }
       throw e;

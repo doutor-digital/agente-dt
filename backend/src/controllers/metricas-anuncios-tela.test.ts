@@ -193,6 +193,14 @@ test('a escolha recusada pelo servidor (conta que o acesso da clínica não enxe
   assert.equal(semToken.ids.conteudo!.achar((n) => n.textContent === 'Usar esta conta').length, 0, 'sem token não há o que escolher');
 });
 
+test('conta ok mas sem moeda: o selo diz «Moeda não informada», não «Com problema»', async () => {
+  const semMoeda = (url: string): Resposta => (url.includes('/anuncios/resumo') ? { status: 200, corpo: env({ unidades: [unidadeOk({ moeda: null, contaDeAnuncio: { estado: 'ok', origem: 'tabela', nome: 'Conta X', moeda: null, situacao: 'ativa' } })], totaisPorMoeda: [], definicoes: [] }) } : { status: 200, corpo: env({ unidades: [] }) });
+  const a = await rodar(semMoeda);
+  await a.abrirAnuncios();
+  assert.match(a.ids.conteudo!.texto(), /Moeda não informada/);
+  assert.ok(!/Com problema/.test(a.ids.conteudo!.texto()));
+});
+
 test('conta com problema na Meta: a tela mostra o motivo e deixa trocar a conta; agente comum (403) não vê nada', async () => {
   const erro = (url: string): Resposta => (url.includes('/anuncios/resumo')
     ? { status: 200, corpo: env({ unidades: [unidadeOk({ metricas: null, comparacao: null, motivo: 'a Meta recusou o acesso desta clínica (token vencido ou sem permissão)', contaDeAnuncio: { estado: 'erro', origem: 'tabela', nome: 'Conta X', moeda: 'BRL', situacao: null } })], totaisPorMoeda: [], definicoes: [] }) }
