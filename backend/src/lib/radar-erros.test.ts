@@ -118,7 +118,7 @@ describe('marcadores de decisão', () => {
 
 describe('o que o paciente escreve', () => {
   it('pega o pedido de humano', () => {
-    for (const t of ['Quero falar com uma pessoa', 'tem alguém aí?', 'pode me ligar?', 'preciso de um atendente', 'Quero falar com alguém da clínica', 'isso é um humano?']) {
+    for (const t of ['Quero falar com uma pessoa', 'tem alguém aí?', 'pode me ligar?', 'quero falar com um atendente', 'Quero falar com alguém da clínica', 'isso é um humano?', 'tem como conversar com atendente humano']) {
       assert.ok(sinaisDoPaciente(t).includes('pediu_humano'), t);
     }
   });
@@ -141,11 +141,8 @@ describe('o que o paciente escreve', () => {
     assert.ok(sinaisDoPaciente('ISSO É UMA FALTA DE RESPEITO COM O PACIENTE!').includes('irritacao'));
   });
   it('não pega conversa normal', () => {
-    for (const t of ['Bom dia, quero marcar uma consulta', 'Obrigada!!!', 'eu ia ver isso amanhã', 'já fiz o pix', 'BOM DIA TUDO BEM COM VOCES', 'minha mãe é atendente de padaria', 'qual o valor?']) {
-      const s = sinaisDoPaciente(t);
-      // "atendente" sozinho SIGNIFICA pedir atendente; este é o único caso conhecido de falso positivo e fica documentado
-      if (t.includes('atendente')) continue;
-      assert.deepEqual(s, [], t);
+    for (const t of ['Bom dia, quero marcar uma consulta', 'Obrigada!!!', 'eu ia ver isso amanhã', 'já fiz o pix', 'BOM DIA TUDO BEM COM VOCES', 'minha mãe é atendente de padaria', 'a atendente me disse que ia ligar', 'qual o valor?', 'a dor está horrível', 'nunca mais senti dor', 'a dor está péssima de manhã', 'mãe e ia buscar']) {
+      assert.deepEqual(sinaisDoPaciente(t), [], t);
     }
   });
   it('detecta resposta em inglês só quando é inglês', () => {
@@ -455,6 +452,14 @@ describe('textos', () => {
     assert.ok(t.length < 1500);
   });
 
+  it('leitura parcial: o resumo avisa em vez de parecer um dia calmo, e não lista pico de parte que falhou', () => {
+    const d = dadosDoResumo();
+    const sem = new Set(CATEGORIAS.map((c) => c.id));
+    sem.delete('pediu_humano');
+    const t = montarTextoDoResumo(resumirODia(d, AGORA, undefined, { cobertas: sem, falhas: ['paciente'] }));
+    assert.match(t, /⚠️ Leitura parcial hoje: sem dado de paciente/);
+  });
+
   it('dia sem erro: diz que não houve', () => {
     const r = resumirODia({ casos: [], dens: [] }, AGORA);
     assert.match(montarTextoDoResumo(r), /Nenhum erro marcado ontem\./);
@@ -661,16 +666,17 @@ describe('teto de mensagens por dia e agrupamento', () => {
     assert.equal(enviados.length, 3, 'a absorvida (sessao_web da unidade) não consome as vagas das outras duas categorias');
   });
 
-  it('sem vaga, a chave não é mexida: a decisão se repete na rodada seguinte, e o instante antigo continua contando', async () => {
+  it('sem vaga, a chave não é mexida: a decisão se repete na rodada seguinte', async () => {
     const { store, m } = mem();
     const enviados: string[] = [];
     const cobertas = new Set(CATEGORIAS.map((c) => c.id));
     const enviar = async (t: string) => (enviados.push(t), true);
     const sinais = avaliarRadar(indexar(dadosDe(cats)), AGORA);
     await rodarRadar({ sinais, cobertas, store, enviar, agora: new Date(AGORA) });
-    const adiadas = [...m.values()].filter((e) => e.ultimoAvisoEm === null);
+    const adiadas = [...m.values()].filter((e) => e.chave.startsWith('radar:') && e.ultimoAvisoEm === null);
     assert.equal(adiadas.length, 0, 'o que ficou sem vaga nem foi aberto');
-    assert.equal(m.size, enviados.length * 2, 'cada mensagem grava a rede e a unidade absorvida; as sem vaga não gravam nada');
+    assert.equal([...m.keys()].filter((k) => k.startsWith('radar:')).length, enviados.length * 2, 'cada mensagem grava a rede e a unidade absorvida; as sem vaga não gravam nada');
+    assert.equal([...m.keys()].filter((k) => k.startsWith('radar-msg:')).length, enviados.length, 'e uma linha de vaga por mensagem');
   });
 
   it('a unidade absorvida pela rede volta a ser nova se a rede fecha e ela segue em pico', async () => {
@@ -687,6 +693,33 @@ describe('teto de mensagens por dia e agrupamento', () => {
     assert.equal(enviados.length, 2);
     assert.match(enviados[1], /Unidade 1: Botões, áudio ou cartão de chegada não saíram em pico/);
     assert.notEqual(m.get(chaveDoRadar(REDE, 'sessao_web'))?.resolvidoEm, null);
+  });
+
+  it('a vaga do dia não depende do estado das chaves: reabrir uma chave não devolve a vaga', async () => {
+    const { store, m } = mem();
+    const enviados: string[] = [];
+    const cobertas = new Set(CATEGORIAS.map((c) => c.id));
+    const enviar = async (t: string) => (enviados.push(t), true);
+    const sinais = avaliarRadar(indexar(dadosDe(cats)), AGORA);
+    await rodarRadar({ sinais, cobertas, store, enviar, agora: new Date(AGORA) });
+    assert.equal(enviados.length, 3);
+    // as chaves fecham (12 h sem o problema) e voltam: o estado delas zerou, a vaga continua gasta
+    await rodarRadar({ sinais: [], cobertas, store, enviar, agora: new Date(AGORA + 13 * H) });
+    for (const e of m.values()) if (e.chave.startsWith('radar:')) e.ultimoAvisoEm = null;
+    await rodarRadar({ sinais, cobertas, store, enviar, agora: new Date(AGORA + 14 * H) });
+    assert.equal(enviados.length, 3, 'ainda dentro das 24 h do 1º aviso');
+  });
+
+  it('se a gravação da marca falhar depois do envio, a vaga é gasta e as outras chaves ainda são marcadas', async () => {
+    const { store, m } = mem();
+    const enviados: string[] = [];
+    let n = 0;
+    const quebra: EstadoStore = { ...store, async avisou(chave, q, l) { if (++n === 1) throw new Error('banco'); return store.avisou(chave, q, l); } };
+    const cobertas = new Set(CATEGORIAS.map((c) => c.id));
+    const sinais = avaliarRadar(indexar(dadosDe(['sessao_web'])), AGORA);
+    await rodarRadar({ sinais, cobertas, store: quebra, enviar: async (t) => (enviados.push(t), true), agora: new Date(AGORA) });
+    assert.equal(enviados.length, 1);
+    assert.equal([...m.keys()].filter((k) => k.startsWith('radar-msg:')).length, 1);
   });
 
   it('zero tolerância passa por cima do teto', async () => {

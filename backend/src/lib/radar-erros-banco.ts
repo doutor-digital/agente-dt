@@ -247,7 +247,7 @@ export async function lerSumiu(agora: Date, horas: number): Promise<{ casos: Cas
       )
       SELECT u.slug, u.name AS nome, date_trunc('hour', ult.created_at) AS hora,
              (count(*) FILTER (WHERE ult.role = 'assistant' AND ult.pergunta))::int AS n,
-             count(*)::int AS total,
+             (count(*) FILTER (WHERE ult.role = 'assistant'))::int AS total,
              (array_agg(ult.conversation_id ORDER BY ult.created_at DESC) FILTER (WHERE ult.role = 'assistant' AND ult.pergunta))[1] AS exemplo
         FROM ult JOIN units u ON u.id = ult.unit_id CROSS JOIN t
        WHERE ult.created_at >= t.agora - ((${horas}::int + 48) * interval '1 hour') AND ult.created_at <= t.agora - interval '48 hours'
@@ -443,7 +443,7 @@ export type DesfechoDoResumo = 'enviado' | 'nao-e-hora' | 'ja-enviado' | 'falhou
  */
 export async function enviarOResumo(
   ix: ReturnType<typeof indexar>,
-  leitura: Pick<Leitura, 'falhas'>,
+  leitura: Pick<Leitura, 'falhas'> & Partial<Pick<Leitura, 'cobertas'>>,
   agora: Date,
   store: ReturnType<typeof criarStoreDoBanco>,
   enviar: (t: string) => Promise<boolean>,
@@ -455,7 +455,7 @@ export async function enviarOResumo(
   const completa = leituraCompleta(leitura);
   if (!completa && horaDeBrasilia(agora) < LIMIARES_RADAR.resumoAteHora - 1) return 'leitura-incompleta';
   const texto = completa
-    ? montarTextoDoResumo(resumirODia(ix, agora.getTime(), inicioDoDiaBrasilia(agora.getTime()) - 24 * 3_600_000))
+    ? montarTextoDoResumo(resumirODia(ix, agora.getTime(), inicioDoDiaBrasilia(agora.getTime()) - 24 * 3_600_000, { cobertas: leitura.cobertas, falhas: leitura.falhas }))
     : '📡 Radar da Sofia: hoje não consegui ler o banco (a leitura falhou nas últimas horas), então não há resumo de ontem. Os avisos de pico continuam valendo quando a leitura volta.';
   await store.abrir(chave, agora, agora);
   await store.avisou(chave, agora, false);
@@ -469,6 +469,8 @@ export async function enviarOResumo(
 }
 
 let rodando = false;
+/** `stopRadarErrosWorker` marca: uma rodada que já estava lendo (a carga cheia leva ~2 min) não avisa depois de perder a liderança */
+let parado = false;
 let rodadasCegas = 0;
 const RODADAS_CEGAS_PARA_AVISAR = 6; // 3 h
 let avisouCegueira = false;
@@ -480,6 +482,7 @@ export async function varrerORadar(agora: Date = new Date()): Promise<{ avisos: 
   rodando = true;
   try {
     const leitura = await lerRadar(agora, cfg.ignorar);
+    if (parado) return vazio;
     const dados: DadosDoRadar = { casos: leitura.casos, dens: leitura.dens };
     const ix = indexar(dados);
     const store = criarStoreDoBanco();
@@ -526,6 +529,7 @@ export function startRadarErrosWorker(): void {
     return;
   }
   if (timer) return;
+  parado = false;
   // Primeira passada em 90 s (depois dos vigias da rede e dos canais): o deploy acabou de subir. Ela faz a carga cheia (~2 min de leituras).
   primeira = setTimeout(() => void varrerORadar(), 90_000);
   primeira.unref?.();
@@ -538,6 +542,7 @@ export function startRadarErrosWorker(): void {
 }
 
 export function stopRadarErrosWorker(): void {
+  parado = true;
   if (primeira) clearTimeout(primeira);
   if (timer) clearInterval(timer);
   primeira = null;

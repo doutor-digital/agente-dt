@@ -493,12 +493,12 @@ export function categoriaDaDecisao(iaDecision: string | null | undefined): strin
  */
 export const PADROES_DO_PACIENTE: Readonly<Record<string, string>> = {
   pediu_humano:
-    '\\y(atendente|atendentes|humano|pessoa de verdade|pessoa real|gente de verdade|(quero|preciso|queria|gostaria de|posso|pode) falar com (uma |um |a |o )?(pessoa|alguem|atendente|humano|gente|alguem da clinica)|tem alguem (ai|ae)|me liga|me ligue|pode me ligar|ligar pra mim)\\y',
+    '\\y(atendente humano|atendimento humano|pessoa de verdade|pessoa real|gente de verdade|um humano|(quero|preciso|queria|gostaria de|posso|pode|tem como) (falar|conversar) com (uma |um |a |o )?(pessoa|alguem|atendente|humano|gente|alguem da clinica|a clinica)|tem alguem (ai|ae)|me liga|me ligue|pode me ligar|ligar pra mim)\\y',
   repetiu_info: '\\yja (te |lhe |)(falei|disse|respondi|passei|mandei|informei|enviei)\\y',
   nao_entendeu: '\\y(nao entendi|nao compreendi|como assim|nao foi isso|nao e isso|nao era isso|nao respondeu|isso nao responde)\\y',
-  e_robo: '\\y(robo|robozinho|bot|maquina|inteligencia artificial|(e|eh) (uma )?ia|resposta automatica|mensagem automatica|e automatico)\\y',
+  e_robo: '\\y(robo|robozinho|bot|maquina|inteligencia artificial|(voce|vc|isso) (e|eh) (uma? )?ia|resposta automatica|mensagem automatica|e automatico)\\y',
   irritacao:
-    '\\y(porra|merda|caralho|puta|pqp|desgraca|idiota|imbecil|palhacada|absurdo|falta de respeito|vou procurar outr[ao]|nunca mais|pessimo|horrivel)\\y',
+    '\\y(porra|merda|caralho|puta|pqp|desgraca|idiota|imbecil|palhacada|absurdo|falta de respeito|vou procurar outr[ao])\\y',
 };
 /** CAIXA ALTA com 5 palavras ou mais E exclamação (sobre o texto ORIGINAL, não o sem acento): irritação sem palavrão. */
 export const PADRAO_CAIXA_ALTA = '[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{3,}( +[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{2,}){4,}';
@@ -1011,7 +1011,8 @@ const ABSORVIDO_MS = 1;
 
 export async function rodarRadar(deps: DepsDoRadar): Promise<RegistroDoRadar[]> {
   const agora = deps.agora ?? new Date();
-  const lidos = (await deps.store.listar()).filter((e) => e.chave.startsWith('radar:') && !e.chave.startsWith('radar-resumo:'));
+  const todas = await deps.store.listar();
+  const lidos = todas.filter((e) => e.chave.startsWith('radar:'));
   const sinais = new Map(deps.sinais.map((s) => [chaveDoRadar(s.unidade, s.cat), s]));
   // a rede "segura" uma categoria enquanto está aberta, avisada e NÃO vai fechar nesta rodada
   const redeAvisada = (cat: string) => {
@@ -1028,11 +1029,10 @@ export async function rodarRadar(deps: DepsDoRadar): Promise<RegistroDoRadar[]> 
       return [e.chave, absorvida ? { ...e, ultimoAvisoEm: null } : e] as const;
     }),
   );
-  // vaga do dia: cada mensagem marca as chaves dela com um instante PRÓPRIO (agora + n ms), então os instantes distintos das últimas 24 h
-  // são as mensagens. Zero tolerância e o que foi só absorvido não gastam vaga. Contado ANTES de reabrir qualquer chave (reabrir zera o instante).
-  const noDia = (e: EstadoAlerta) => e.ultimoAvisoEm !== null && agora.getTime() - e.ultimoAvisoEm.getTime() < DIA_MS && CATEGORIA_POR_ID.get(e.chave.split(':')[2] ?? '')?.aviso !== 'zero';
-  const jaEnviadas = new Set(lidos.filter(noDia).map((e) => e.ultimoAvisoEm?.getTime()));
-  let vagas = Math.max(0, LIMIARES_RADAR.maxMensagensPorDia - jaEnviadas.size);
+  // vaga do dia: cada mensagem de pico entregue grava uma linha própria `radar-msg:<instante>` (não depende do estado das chaves, que reabrir
+  // zera). Zero tolerância e o que foi só absorvido não gastam vaga.
+  const jaEnviadas = todas.filter((e) => e.chave.startsWith('radar-msg:') && e.abertoEm.getTime() > agora.getTime() - DIA_MS).length;
+  let vagas = Math.max(0, LIMIARES_RADAR.maxMensagensPorDia - jaEnviadas);
   let seq = 0;
 
   const saida: RegistroDoRadar[] = [];
@@ -1089,8 +1089,10 @@ export async function rodarRadar(deps: DepsDoRadar): Promise<RegistroDoRadar[]> 
       // sem entrega nada é marcado: a chave fica aberta sem aviso e a próxima rodada tenta de novo
       if (entregue) {
         const instante = new Date(agora.getTime() + seq++);
-        for (const i of itens) await deps.store.avisou(i.chave, instante, false);
+        // a mensagem JÁ saiu: gasta a vaga antes de qualquer escrita, e cada marca é independente (uma que falha não deixa as outras sem marca)
         if (!zero) vagas -= 1;
+        if (!zero) await deps.store.abrir(`radar-msg:${instante.toISOString()}`, instante, instante).catch(() => undefined);
+        for (const i of itens) await deps.store.avisou(i.chave, instante, false).catch(() => undefined);
       }
     } catch (err) {
       for (const i of itens) saida.push({ chave: i.chave, acao: 'novo', erro: String(err) });
@@ -1220,6 +1222,8 @@ export interface ResumoDoDia {
   paciente: LinhaDoResumo[];
   /** conversas que sumiram depois de pergunta da Sofia, no dia de 48 h atrás (null = sem dado) */
   sumiu: { n: number; den: number; taxa: number; base: number; tendencia: Tendencia } | null;
+  /** partes da leitura que falharam (o resumo avisa em vez de parecer um dia calmo) */
+  falhas: string[];
   /** quem está em pico agora: [unidade, categoria, razão] */
   picos: Array<{ unidade: string; cat: string; razao: number; janela: '24h' | '7d' | '28d' }>;
 }
@@ -1254,7 +1258,7 @@ function denDaRede(ix: Indice, base: BaseDaTaxa, de: number, ate: number): numbe
 }
 
 /** O resumo do dia `dia` (início do dia de Brasília): o que aconteceu na rede, contra a média dos 28 dias anteriores. */
-export function resumirODia(dados: DadosDoRadar | Indice, agora: number, dia: number = inicioDoDiaBrasilia(agora) - DIA_MS): ResumoDoDia {
+export function resumirODia(dados: DadosDoRadar | Indice, agora: number, dia: number = inicioDoDiaBrasilia(agora) - DIA_MS, opcoes: { cobertas?: ReadonlySet<string>; falhas?: string[] } = {}): ResumoDoDia {
   const ix = 'casos' in dados && dados.casos instanceof Map ? (dados as Indice) : indexar(dados as DadosDoRadar);
   const de = dia;
   const ate = dia + DIA_MS;
@@ -1312,13 +1316,13 @@ export function resumirODia(dados: DadosDoRadar | Indice, agora: number, dia: nu
     }
   }
 
-  const picos = sinaisParaAvisar(avaliarRadar(ix, agora)).map((s) => ({
+  const picos = sinaisParaAvisar(avaliarRadar(ix, agora).filter((s) => !opcoes.cobertas || opcoes.cobertas.has(s.cat))).map((s) => ({
     unidade: s.nome,
     cat: s.cat,
     razao: s.queda ? s.queda.esperado / (s.queda.n + 1) : (s.pico === '7d' ? s.j7 : s.j24).razao,
     janela: (s.pico ?? '24h') as '24h' | '7d' | '28d',
   }));
-  return { dia, respondidos: denDaRede(ix, 'respondidos', de, ate), errosMarcados, top: linhas.filter((l) => CATEGORIA_POR_ID.get(l.cat)?.base !== 'recebidos').slice(0, 5), paciente, sumiu, picos };
+  return { dia, falhas: opcoes.falhas ?? [], respondidos: denDaRede(ix, 'respondidos', de, ate), errosMarcados, top: linhas.filter((l) => CATEGORIA_POR_ID.get(l.cat)?.base !== 'recebidos').slice(0, 5), paciente, sumiu, picos };
 }
 
 const nomeCurtoDaCategoria: Record<string, string> = {
@@ -1350,6 +1354,7 @@ export function montarTextoDoResumo(r: ResumoDoDia): string {
   for (const l of r.paciente) sinais.push(`${nomeCurtoDaCategoria[l.cat] ?? l.cat} ${l.n}${l.tendencia}`);
   if (r.sumiu) sinais.push(`sumiu após pergunta (anteontem) ${fmt1(r.sumiu.taxa)}% ${r.sumiu.tendencia}`);
   if (sinais.length) linhas.push(`Sinais do paciente (conversas): ${sinais.join(' · ')}.`);
+  if (r.falhas.length) linhas.push(`⚠️ Leitura parcial hoje: sem dado de ${r.falhas.join(', ')} (essas categorias podem estar em pico sem aparecer aqui).`);
   if (r.picos.length) {
     const v = r.picos.slice(0, 5).map((p) => `${p.unidade} · ${CATEGORIA_POR_ID.get(p.cat)?.nome ?? p.cat} (${fmtRazao(p.razao)}×, ${p.janela})`);
     linhas.push(`Em pico agora: ${v.join('; ')}${r.picos.length > 5 ? ` e mais ${r.picos.length - 5}` : ''}.`);
