@@ -1530,8 +1530,8 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
       humanMessage = humanMessage ? `${humanMessage}\n\n[áudio do cliente]: ${transcript}` : transcript;
       await recorder.step({
         kind: 'THINKING',
-        title: `Áudio ${audios.length > 1 ? `${i + 1}/${audios.length} ` : ''}transcrito (${t.durationMs}ms): "${transcript.slice(0, 80)}"`,
-        payload: { audioUrl: url, transcript, ms: t.durationMs },
+        title: `Áudio ${audios.length > 1 ? `${i + 1}/${audios.length} ` : ''}transcrito (${t.durationMs}ms${t.recuperado ? `, ${t.recuperado}` : ''}): "${transcript.slice(0, 80)}"`,
+        payload: { audioUrl: url, transcript, ms: t.durationMs, modelo: t.modelo, ...(t.recuperado ? { recuperado: t.recuperado } : {}) },
         latencyMs: t.durationMs,
       });
     } catch (err) {

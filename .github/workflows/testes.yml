@@ -1,0 +1,136 @@
+name: testes
+
+# O PORTÃO: nada vai para a produção sem passar por aqui. Roda em todo pull request e é chamado pelo deploy.yml antes do build
+# (`needs: testes`, só o job do backend), então a imagem da Sofia só é construída e publicada se a suíte passou NO MESMO commit.
+#
+#  - backend : tsc --noEmit (o mesmo comando do Dockerfile) + a suíte inteira com ambiente FALSO (nenhum teste fala com Kommo,
+#              OpenAI ou banco de produção) + os testes `.pg.test.ts` que pedem um Postgres de verdade (serviço do job).
+#  - frontend: tsc -b (o mesmo passo do `build` do frontend; o Vite não roda).
+#
+# Quem dispara o quê:
+#  - pull_request            → os dois jobs, em todo PR.
+#  - workflow_call           → o deploy.yml chama este arquivo antes do build (push na main que mexe no backend/Dockerfile/compose).
+#  - push na main (aqui)     → só para o que o deploy.yml NÃO cobre (frontend, lockfile): o resto já roda via workflow_call, e
+#                              rodar de novo seria pagar a suíte duas vezes no mesmo commit.
+#  - workflow_dispatch       → à mão, para conferir um branch.
+# NUNCA `--test-force-exit`: ele esconde teste que deixa timer/conexão abertos (feedback do João).
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".github/workflows/testes.yml"
+  workflow_call:
+    inputs:
+      so-backend:
+        description: "O deploy do backend não depende do tsc do frontend (a imagem não compila o frontend): ele chama com true."
+        type: boolean
+        default: false
+  workflow_dispatch:
+
+# PR novo no mesmo branch cancela a rodada velha. Fora de PR cada rodada tem grupo próprio (run_id): o GitHub descarta a rodada
+# PENDENTE mais antiga de um grupo, e o deploy.yml, que espera por esta, ficaria com `needs` cancelado.
+concurrency:
+  group: testes-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # Mesmo ambiente falso com que a suíte roda à mão. Porta 1 = nenhuma conexão de banco dá certo por engano.
+  DATABASE_URL: postgresql://falso:falso@127.0.0.1:1/falso
+  KOMMO_SUBDOMAIN: teste
+  KOMMO_ACCESS_TOKEN: token-falso-de-teste
+  OPENAI_API_KEY: sk-falso-de-teste-123
+  SESSION_JWT_SECRET: segredo-falso-de-teste-com-tamanho-suficiente-123456
+  PRISMA_HIDE_UPDATE_MESSAGE: "1"
+
+jobs:
+  backend:
+    name: backend (tsc + suíte)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      # Para os testes que pedem Postgres de verdade (o passo "Postgres de verdade" abaixo). A suíte principal NÃO usa este
+      # banco: ela roda com a DATABASE_URL falsa, igual à rodada à mão, para um teste que "funciona" só com banco não passar.
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: teste
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+
+      # a versão do pnpm vem do `packageManager` do package.json da raiz (a mesma do Dockerfile via corepack)
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Node 24, o mesmo com que a suíte roda à mão (nvm use 24). NÃO é Node 22 (o do Dockerfile) de propósito: na 22.23 o executor de
+          # testes CANCELA 34 testes de 5 arquivos (agendar-cadastro-duplicado, funil-telas, marcacao-da-ia-no-turno, asaas-operacoes,
+          # manter-atualizado) com "Promise resolution is still pending but the event loop has already resolved" — eles esperam um
+          # setTimeout(...).unref() e o laço de eventos acaba antes. Medido em 02/12/2026 (CI e local). É artefato do executor de teste, o
+          # servidor mantém o laço vivo; a correção é nos testes (um timer com ref), num PR à parte. O build/deploy da imagem segue em Node 22.
+          node-version: 24
+          cache: pnpm
+
+      - name: Instalar dependências (só o backend, lockfile congelado)
+        run: pnpm install --frozen-lockfile --filter=agente-dt-backend
+
+      - name: Prisma Client
+        working-directory: backend
+        run: pnpm exec prisma generate
+
+      - name: Typecheck (o mesmo comando do Dockerfile)
+        working-directory: backend
+        run: pnpm exec tsc -p tsconfig.json --noEmit
+
+      - name: Suíte inteira
+        working-directory: backend
+        # 4 vCPU no runner: dois arquivos em paralelo (como a rodada local) deixavam metade parada; os testes que sobem
+        # Postgres próprio usam portas aleatórias, então não brigam entre si.
+        run: pnpm exec tsx --test --test-concurrency=4 "src/**/*.test.ts"
+
+      - name: Postgres de verdade (migrations + testes da fila do JoaoOF)
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://postgres:teste@127.0.0.1:5432/postgres
+          JOAOOF_TESTE_PG: "1"
+        run: |
+          # `migrate deploy`, não `db push`: estes testes leem as unidades que a MIGRATION semeia (joaoof_base). Efeito colateral útil:
+          # prova que as migrations aplicam num banco vazio. Elas NÃO reconstroem o schema inteiro (faltam 4 tabelas e 2 colunas, medido
+          # em 02/12/2026 com `prisma migrate diff`) — por isso os demais testes com banco criam o próprio com `db push`.
+          pnpm exec prisma migrate deploy
+          pnpm exec tsx --test src/joaoof/repo-prisma.pg.test.ts src/joaoof/entrada.pg.test.ts
+
+  frontend:
+    name: frontend (tsc -b)
+    # `inputs` é vazio fora do workflow_call: só o deploy do backend pede para pular (um erro de tipos no frontend não pode segurar
+    # o hotfix da Sofia, que não o compila). Em PR e na main o frontend roda sempre.
+    if: ${{ inputs.so-backend != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Instalar dependências do frontend
+        run: pnpm install --frozen-lockfile --filter=agente-dt-frontend
+      - name: Typecheck (tsc -b, o passo de tipos do build)
+        working-directory: frontend
+        run: pnpm exec tsc -b
