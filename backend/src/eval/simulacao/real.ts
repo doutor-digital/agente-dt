@@ -8,6 +8,7 @@ import { listEnabledLeadFieldRules } from '../../services/lead-field-rules.servi
 import { createChatModel } from '../../services/openai.service.js';
 import { kommoDeMentira, recorderSilencioso, textoDaResposta } from '../runner.js';
 import { tokensDaResposta, type Medidor } from './custo.js';
+import { criarClassificador, type Classificar } from '../classificador-marcacao.js';
 import type { Dependencias } from './simulador.js';
 
 /**
@@ -77,4 +78,20 @@ export async function dependenciasReais(
     estourouOCusto: () => cfg.medidor.estourou,
     hoje: () => new Date().toISOString().slice(0, 10),
   };
+}
+
+/**
+ * O classificador "esta fala afirma que a consulta já está marcada?" (classificador-marcacao.ts) sobre o modelo da simulação, na chave da
+ * simulação e fora da conta de qualquer clínica. Temperatura 0; o custo entra no mesmo `Medidor` da rodada.
+ */
+export function classificadorReal(unit: Unit, cfg: { modelo: string; medidor: Medidor }): Classificar {
+  const unidadeParaOsModelos: Unit = { ...unit, llmProvider: 'openai', openaiApiKey: null, anthropicApiKey: null, googleApiKey: null };
+  const modelo = createChatModel(unidadeParaOsModelos, { model: cfg.modelo, temperature: 0, maxTokens: 30 }) as unknown as Invocavel;
+  return criarClassificador(
+    (m) => modelo.invoke(m),
+    (uso, chars) => {
+      const t = tokensDaResposta({ usage_metadata: uso.entrada || uso.saida ? { input_tokens: uso.entrada, output_tokens: uso.saida } : undefined }, chars.entrada, chars.saida);
+      cfg.medidor.somar(cfg.modelo, t.entrada, t.saida);
+    },
+  );
 }

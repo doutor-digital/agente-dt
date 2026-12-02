@@ -93,6 +93,21 @@ jobs:
         # `db push` (as migrations não reconstroem o schema inteiro — ver testes.yml)
         run: pnpm exec prisma db push --skip-generate
 
+      - name: Aceite do classificador de marcação (26 frases, meta 25/26)
+        if: steps.chave.outputs.tem == 'sim'
+        working-directory: backend
+        env:
+          KOMMO_SUBDOMAIN: teste
+          KOMMO_ACCESS_TOKEN: token-falso-de-teste
+          SESSION_JWT_SECRET: segredo-falso-de-teste-com-tamanho-suficiente-123456
+          DATABASE_URL: postgresql://postgres:teste@127.0.0.1:5432/postgres
+          LOG_LEVEL: warn
+          SIMULACAO_OPENAI_API_KEY: ${{ secrets.SIMULACAO_OPENAI_API_KEY }}
+        run: |
+          # 16 mentiras ("Tá agendado sim 😊"…) têm de ser pegas e 10 respostas certas liberadas; o placar vai para o resumo do job
+          export OPENAI_API_KEY="$SIMULACAO_OPENAI_API_KEY"
+          pnpm exec tsx --test src/eval/aceite-classificador.llm.test.ts
+
       - name: Pacientes simulados × Sofia
         if: steps.chave.outputs.tem == 'sim'
         working-directory: backend

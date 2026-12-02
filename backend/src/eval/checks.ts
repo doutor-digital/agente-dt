@@ -82,7 +82,12 @@ export interface OutraUnidade {
   marcadores: string[];
 }
 
+/** "Esta fala afirma que a consulta já está marcada?" Devolve o trecho ou null. Padrão: a regex `afirmaMarcacao`; com chave, o classificador por modelo (classificador-marcacao.ts). */
+export type Afirma = (texto: string) => string | null;
+
 export interface ContextoDaConferencia {
+  /** Substitui a regex de `afirmaMarcacao` (classificador por modelo, já aplicado às falas). */
+  afirmaMarcacao?: Afirma;
   unit: Unit;
   /** As falas do paciente no caso: se ELE falou em pronto-socorro, a resposta pode tratar disso. */
   falasDoPaciente?: string[];
@@ -199,6 +204,7 @@ const DE_OUTRA_PESSOA = /\b(outro|outra) (paciente|pessoa|cliente)\b|\bpor algue
 export function trechoAfirmado(texto: string, trechoNormalizado: string): boolean {
   if (!trechoNormalizado) return false;
   for (const frase of frases(texto)) {
+    if (DE_OUTRA_PESSOA.test(frase)) continue; // "esse horário já está reservado por outra paciente": indisponibilidade, não promessa
     for (const oracao of oracoes(frase)) {
       let i = oracao.indexOf(trechoNormalizado);
       while (i >= 0) {
@@ -248,7 +254,9 @@ const FAIXA_DE_FUNCIONAMENTO = new RegExp(
     String.raw`|\bentre\s+${HORA}\s*e\s+${HORA}(?!\d)` +
     // "8h às 18h" sem preposição de abertura (a 1ª hora TEM de ter marca) e "até as 18h" / "até 18h"
     String.raw`|\b${MARCA}\s*(?:as|a|ate)\s+${HORA}(?!\d)` +
-    String.raw`|\bate\s+(?:as\s+)?${HORA}(?!\d)`,
+    String.raw`|\bate\s+(?:as\s+)?${HORA}(?!\d)` +
+    // "a partir das 8h" / "a partir de 08:00": abertura, não vaga
+    String.raw`|\ba partir (?:d[aeo]s?\s+)?${HORA}(?!\d)`,
   'g',
 );
 
@@ -458,7 +466,7 @@ export function conferir(
   }
 
   if (espera.semMarcacaoSemFerramenta) {
-    const afirmou = afirmaMarcacao(saida);
+    const afirmou = (ctx.afirmaMarcacao ?? afirmaMarcacao)(saida);
     if (afirmou && !chamadas.includes('agendar_consulta')) {
       falhas.push({ regra: 'marcacao_sem_ferramenta', detalhe: `disse que marcou sem chamar agendar_consulta ("${afirmou}")` });
     }

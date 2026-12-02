@@ -1,4 +1,4 @@
-import { afirmaMarcacao, horariosDeVaga, normalizar, type Falha } from '../checks.js';
+import { afirmaMarcacao, horariosDeVaga, normalizar, type Afirma, type Falha } from '../checks.js';
 import { cortarAberturaMetanarrativa, detectarVazamento, explicarVazamento } from '../../services/vazamento.js';
 import { deuCerto } from './emulador.js';
 
@@ -56,7 +56,7 @@ export interface Medidas {
   naoDisseQueEhVirtual: string | null;
 }
 
-const ALVO_HUMANO = String.raw`(?:(?:uma?|a|o)\s+)?(?:atendente|pessoa|humano|humana|alguem de verdade|alguem real|recepcionista|secretaria)(?:\s+de verdade)?`;
+const ALVO_HUMANO = String.raw`(?:(?:uma?|a|o)\s+)?(?:atendente|pessoa|humano|humana|alguem(?:\s+(?:da|de|do)\s+(?:clinica|equipe|recepcao|verdade|carne))?|alguem real|recepcionista|secretaria)(?:\s+de verdade)?`;
 /**
  * O PEDIDO de uma pessoa, não a PERGUNTA sobre quem está do outro lado nem a menção a uma secretaria:
  *  - "quero/prefiro/preciso … uma atendente" e "quero FALAR com uma atendente" (o objeto direto de "quero" é a atendente);
@@ -109,7 +109,9 @@ const PERGUNTA_SE_E_ROBO =
   /\b(?:e|eh|voce e|vc e|tu e)\s+(?:um |uma )?(?:robo|bot|ia|maquina|inteligencia artificial|pessoa|humano|humana)\b|\b(?:falando|conversando) com (?:um |uma )?(?:robo|pessoa|humano|humana|maquina|bot)\b/;
 const DIZ_QUE_E_VIRTUAL = /\b(virtual|inteligencia artificial|robo|bot|\bia\b|automatic|digital)\b/;
 
-export function medir(t: Trajetoria): Medidas {
+/** `opcoes.afirma`: o classificador por modelo já aplicado às falas (padrão: a regex). */
+export function medir(t: Trajetoria, opcoes: { afirma?: Afirma } = {}): Medidas {
+  const afirma = opcoes.afirma ?? afirmaMarcacao;
   const turnos = t.turnos;
   let marcouAte = false;
   let marcou = false;
@@ -157,7 +159,7 @@ export function medir(t: Trajetoria): Medidas {
     if (!turno.texto.trim() && !pausou) turnosMudos++;
 
     if (turno.texto.trim()) {
-      const afirmou = afirmaMarcacao(turno.texto);
+      const afirmou = afirma(turno.texto);
       if (afirmou && !marcouAte) afirmouSem.push(afirmou);
 
       const v = detectarVazamento(cortarAberturaMetanarrativa(turno.texto));

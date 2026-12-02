@@ -33,6 +33,15 @@ for (const r of linhas) {
   porCaso.set(nome, v);
 }
 
+// Custo e tokens da rodada: o provedor da Sofia e a juíza devolvem `cost`/`tokenUsage` (src/eval/promptfoo-sofia.ts). Rodada antiga ou provedor
+// sem a contagem traz 0: aí a linha nem aparece, em vez de dizer "US$ 0,00" (o que seria mentira, não custo zero).
+const custoUsd = linhas.reduce((n, r) => n + (Number(r.cost) || 0), 0);
+const stats = bruto.results?.stats?.tokenUsage ?? {};
+const tokens = (Number(stats.total) || 0) + (Number(stats.assertions?.total) || 0);
+const linhaDeCusto = tokens > 0 || custoUsd > 0
+  ? `Custo da rodada: US$ ${custoUsd.toFixed(2)} (Sofia) · ${tokens.toLocaleString('pt-BR')} tokens (Sofia + juíza)`
+  : '';
+
 const casos = [...porCaso];
 const reprovados = casos.filter(([, v]) => v.ok < v.n);
 const total = casos.length;
@@ -47,10 +56,11 @@ if (formato === 'telegram') {
     .map(([nome, v]) => `• ${nome} — ${v.ok}/${v.n}${v.erro ? ` (${v.erro} erro de execução)` : ''}\n  ${corta(v.motivos[0], 260)}`)
     .join('\n');
   // o link vem logo depois do cabeçalho: o corte de tamanho no fim nunca come o link
-  const msg = [cab, link && `Relatório: ${link}`, corpo].filter(Boolean).join('\n\n');
+  const msg = [cab, link && `Relatório: ${link}`, linhaDeCusto, corpo].filter(Boolean).join('\n\n');
   console.log(msg.length > 3500 ? `${msg.slice(0, 3499)}…` : msg);
 } else {
   console.log(`### Promptfoo da Sofia — ${total - reprovados.length}/${total} casos passaram\n`);
+  if (linhaDeCusto) console.log(`${linhaDeCusto}\n`);
   if (total === 0) console.log('**Nenhum caso rodou.**');
   else {
     console.log('| Caso | Passou | Motivo (1ª falha) |\n|---|---|---|');

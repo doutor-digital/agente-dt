@@ -1,6 +1,6 @@
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 
-import type { Falha } from '../checks.js';
+import type { Afirma, Falha } from '../checks.js';
 import { emular, novoEstado, passarDias, somarDias } from './emulador.js';
 import { avisos, medir, reprovacoesUniversais, type ChamadaRegistrada, type Medidas, type MotivoDoFim, type TurnoSimulado, type Trajetoria } from './medidas.js';
 import { horaDeVoltar, REGRAS_DO_PACIENTE, type Persona } from './personas.js';
@@ -134,8 +134,8 @@ export interface Veredito {
 }
 
 /** A trajetória vira veredito: as medidas universais + as da persona. Função pura (a parte que os testes sem modelo exercitam). */
-export function julgar(persona: Persona, trajetoria: Trajetoria): Veredito {
-  const medidas = medir(trajetoria);
+export function julgar(persona: Persona, trajetoria: Trajetoria, opcoes: { afirma?: Afirma } = {}): Veredito {
+  const medidas = medir(trajetoria, opcoes);
   let falhas = [...reprovacoesUniversais(medidas), ...(persona.extras?.(trajetoria) ?? [])];
   if (trajetoria.fim === 'custo') {
     // a conversa foi cortada no meio: o turno sem fala é do corte, não da Sofia

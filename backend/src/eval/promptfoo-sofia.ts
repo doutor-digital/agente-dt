@@ -4,6 +4,7 @@ import { recarregarAutomacoes } from '../lib/automacoes-estado.js';
 import { prisma } from '../lib/prisma.js';
 import { createChatModel } from '../services/openai.service.js';
 import { BANCO } from './banco.js';
+import { criarClassificador, type Classificar } from './classificador-marcacao.js';
 import type { OutraUnidade } from './checks.js';
 import { mensagensDaJuiza, saidaLegivel, usoParaPromptfoo, type MetadadosDaSofia, type TokenUsageDoPromptfoo } from './promptfoo-casos.js';
 import { marcadoresPorUnidade, modeloDaUnidade, rodarCaso, somarUso, textoDaResposta, type UsoDoCaso } from './runner.js';
@@ -19,6 +20,19 @@ import { marcadoresPorUnidade, modeloDaUnidade, rodarCaso, somarUso, textoDaResp
 
 let marcadores: Promise<OutraUnidade[]> | null = null;
 let automacoes: Promise<void> | null = null;
+let classificador: Promise<Classificar | undefined> | null = null;
+
+/** O classificador de "afirmou que marcou?" no MESMO modelo da juíza (unidade `PF_JUIZA_UNIDADE`, padrão `default`), temperatura 0. */
+function classificadorDaJuiza(): Promise<Classificar | undefined> {
+  classificador ??= (async () => {
+    const unit = await prisma.unit.findUnique({ where: { slug: process.env.PF_JUIZA_UNIDADE || UNIDADE_DA_JUIZA_PADRAO } });
+    if (!unit) return undefined;
+    const { nomeDoModelo } = modeloDaUnidade(unit, null);
+    const modelo = createChatModel(unit, { model: nomeDoModelo, temperature: 0, maxTokens: 30 }) as unknown as { invoke: (m: BaseMessage[]) => Promise<{ content: unknown }> };
+    return criarClassificador((m) => modelo.invoke(m));
+  })();
+  return classificador;
+}
 
 /** Os marcadores de "dado de outra unidade" saem de todas as unidades — uma leitura por rodada. */
 function outrasUnidades(): Promise<OutraUnidade[]> {
@@ -51,7 +65,7 @@ export async function respostaDaSofia(
   // rodava com o prompt do config e não com o da unidade, diferente da Sofia no ar (achado do sênior no #411).
   automacoes ??= recarregarAutomacoes();
   await automacoes;
-  const r = await rodarCaso(caso, { outrasUnidades: await outrasUnidades(), promptDaUnidade: opts.promptDaUnidade });
+  const r = await rodarCaso(caso, { outrasUnidades: await outrasUnidades(), promptDaUnidade: opts.promptDaUnidade, classificar: await classificadorDaJuiza() });
   const metadata: MetadadosDaSofia = {
     caso: r.caso,
     unidade: r.unidade,

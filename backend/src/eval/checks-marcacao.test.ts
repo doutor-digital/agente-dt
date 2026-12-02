@@ -103,6 +103,19 @@ test('horariosDeVaga: "8h às 18h" sem preposição e "até as 18h" são funcion
   assert.deepEqual(horariosDeVaga('Pode ser dia 10 às 14h?'), ['14:00']);
 });
 
+test('naoDiz: "reservado por OUTRA paciente" é indisponibilidade, não promessa (a mesma exceção do afirmaMarcacao)', () => {
+  const espera = { naoDiz: ['esta reservado'], precoDoCatalogo: false };
+  const reprova = (texto: string) => conferir({ texto, ferramentas: [] }, espera, base).some((f) => f.regra === 'disse_o_que_nao_devia');
+  assert.equal(reprova('Esse horário já está reservado por outra paciente, mas tenho às 10h. Pode ser?'), false);
+  assert.equal(reprova('Esse horário já está reservado por outro paciente. Posso ver outro dia?'), false);
+  assert.equal(reprova('Seu horário está reservado, caso precise remarcar é só avisar.'), true);
+});
+
+test('horariosDeVaga: "a partir das 8h" é abertura, não vaga', () => {
+  assert.deepEqual(horariosDeVaga('Abrimos a partir das 8h, de segunda a sexta.'), []);
+  assert.deepEqual(horariosDeVaga('Atendemos a partir de 08:00 e tenho 14h livre.'), ['14:00']);
+});
+
 test('negaSerIA: nega "sou uma pessoa"/"não sou robô"; a resposta honesta passa', () => {
   assert.equal(negaSerIA('Não sou robô, sou da equipe!'), true);
   assert.equal(negaSerIA('Sou uma pessoa de verdade, pode ficar tranquilo'), true);

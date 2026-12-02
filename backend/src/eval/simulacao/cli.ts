@@ -15,7 +15,8 @@ import { appendFileSync, writeFileSync } from 'node:fs';
 import { prisma } from '../../lib/prisma.js';
 import { Medidor } from './custo.js';
 import { resumoEmMarkdown } from './relatorio.js';
-import { dependenciasReais } from './real.js';
+import { classificadorReal, dependenciasReais } from './real.js';
+import { preClassificar } from '../classificador-marcacao.js';
 import { PERSONAS } from './personas.js';
 import { julgar, simular, type Veredito } from './simulador.js';
 import { bancoEhDescartavel, PLAYBOOK_DE_TESTE, semearUnidadeDeTeste, SLUG_DA_UNIDADE_DE_TESTE } from './unidade-de-teste.js';
@@ -63,12 +64,16 @@ async function principal(): Promise<number> {
     playbook: slug === SLUG_DA_UNIDADE_DE_TESTE ? PLAYBOOK_DE_TESTE : undefined,
   });
 
+  const classificar = classificadorReal(unit, { modelo: modeloDoPaciente, medidor });
   const veredictos: Veredito[] = [];
   let erroDeExecucao: string | null = null;
   for (const p of personas) {
     process.stdout.write(`▶ ${p.titulo} … `);
     try {
-      const v = julgar(p, await simular(p, deps));
+      const traj = await simular(p, deps);
+      // "afirmou que marcou?" é pergunta de leitura: o modelo responde (classificador-marcacao.ts); a regex só cobre quem não tem chave
+      const afirma = await preClassificar(traj.turnos.filter((x) => x.de === 'sofia').map((x) => x.texto), classificar);
+      const v = julgar(p, traj, { afirma });
       veredictos.push(v);
       console.log(`${v.passou ? 'passou' : 'REPROVOU'} (${v.trajetoria.turnos.length} falas, US$ ${medidor.usd.toFixed(3)} acumulados)`);
       for (const f of v.falhas) console.log(`    ✗ ${f.regra}: ${f.detalhe}`);
