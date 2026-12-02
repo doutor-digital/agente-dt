@@ -43,7 +43,9 @@ interface Cenario {
   agenda?: SpineSchedule[];
   semFranquia?: boolean;
   /** cartão → o `idClient` da franquia que ele já sabe (sem entrada = não sabe) */
-  idClients?: Record<number, number | null>;
+  idClients?: Record<number, number | null | 'discordam'>;
+  /** a franquia que NUNCA responde ao cadastro destes idClients (trava) */
+  clienteLento?: number[];
   /** a franquia que erra ao ler o cadastro de um idClient */
   clienteFalha?: number[];
   /** o resolvedor do idClient do cartão que erra (Kommo/banco fora) */
@@ -84,6 +86,7 @@ function montar(c: Cenario) {
     async cliente(id) {
       chamadas.cliente.push(id);
       if (c.clienteFalha?.includes(id)) throw new Error('franquia fora');
+      if (c.clienteLento?.includes(id)) return new Promise<never>(() => undefined);
       return c.clientes?.[id] ?? null;
     },
     async agenda() {
@@ -93,9 +96,9 @@ function montar(c: Cenario) {
   return { kommo, franquia, chamadas };
 }
 
-const rodar = (c: Cenario, o: { maximo?: number; confDias?: number; toleraFranquia?: boolean } = {}) => {
+const rodar = (c: Cenario, o: { maximo?: number; confDias?: number; toleraFranquia?: boolean; timeoutFranquiaMs?: number; orcamentoFranquiaMs?: number } = {}) => {
   const m = montar(c);
-  return coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: o.maximo ?? 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, confDias: o.confDias, toleraFranquia: o.toleraFranquia, idClientDoCartao: async (l) => { if (c.idClientFalha) throw new Error('banco fora'); return c.idClients?.[l.id] ?? null; } }).then((coleta) => ({ coleta, ...m }));
+  return coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: o.maximo ?? 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, confDias: o.confDias, toleraFranquia: o.toleraFranquia, timeoutFranquiaMs: o.timeoutFranquiaMs, orcamentoFranquiaMs: o.orcamentoFranquiaMs, idClientDoCartao: async (l) => { if (c.idClientFalha) throw new Error('banco fora'); return c.idClients?.[l.id] ?? null; } }).then((coleta) => ({ coleta, ...m }));
 };
 const porK = (coleta: Awaited<ReturnType<typeof rodar>>['coleta']) => Object.fromEntries(coleta.candidatos.map((x) => [x.k, x]));
 
@@ -532,8 +535,8 @@ test('O CORTE DO TETO VEM DEPOIS DAS EXCLUSÕES: quem cai pelo outro cartão nã
   for (let i = 0; i < 10; i++) cartoesDoContato[7000 + i] = [2000 + i, 9000 + i];
   const { coleta } = await rodar({ semana, cartoesDoContato, outros: Array.from({ length: 10 }, (_, i) => lead(9000 + i, ST.AGENDADO)) }, { maximo: 20 });
   assert.equal(coleta.fora['outro-cartao-aberto-ou-ganho'], 10);
-  assert.equal(coleta.candidatos.length, 30); // 2 lotes de 20 conferidos = 40 pessoas, 10 excluídas: as excluídas NÃO gastaram vaga
-  assert.equal(coleta.fora['alem-do-teto'], 60); // as 60 que nem precisaram ser conferidas
+  assert.equal(coleta.candidatos.length, 27); // as 10 excluídas NÃO gastaram vaga; as 27 vagas do resgate se enchem e nenhuma a mais fica
+  assert.equal(coleta.fora['alem-do-teto'], 63); // as 63 que passaram das vagas (nem precisaram de conferência)
 });
 
 test('o ritmo próprio da rotina no Kommo: sem ritmo (teste) nada espera; com ritmo, cada chamada espera o intervalo', async () => {
@@ -564,4 +567,127 @@ test('o resolvedor do idClient que cai (Kommo ou banco fora) conta como falha da
   await assert.rejects(rodar(cenario), /^Error: franquia: não consegui ler a agenda de 2 de 2/);
   const { coleta } = await rodar(cenario, { toleraFranquia: true });
   assert.ok(coleta.avisos.includes('franquia-agenda-falhou'));
+});
+
+// ── a revisão do #553: a COLETA (vagas, junção por pessoa, disjuntor) ───────────────────────────
+
+const sem = (id: number, status: number, dia: string, contato?: number) => lead(id, status, { custom_fields_values: [campo('◷ Data da Consulta', String(ep(dia)))], ...(contato ? { _embedded: { tags: [], contacts: [{ id: contato, is_main: true }] } } : {}) });
+const faltouEVoltou: ClienteDaFranquia = {
+  whatsapp: null,
+  agendamentos: [
+    { idStatus: SPINE_STATUS.NAO_COMPARECEU, dateAttendanceUtc: null, idSchedule: 1, categoryName: 'Avaliação', dayLocal: '2026-11-20', timeLocal: '09:00' },
+    { idStatus: SPINE_STATUS.ATENDIDO, dateAttendanceUtc: null, idSchedule: 2, categoryName: 'Avaliação', dayLocal: '2026-11-25', timeLocal: '09:00' },
+  ],
+};
+const lista = (coleta: Awaited<ReturnType<typeof rodar>>['coleta'], maximo: number) => montarLista({ hoje: '2026-12-02', agora: AGORA, candidatos: coleta.candidatos, maximo, maximoConf: maximo });
+
+test('VAGAS SEPARADAS: 16 CONF + 10 «avaliou e não fechou», teto 10 — o CONF não come a vaga do resgate (B sai 10, não 4)', async () => {
+  const ids = Array.from({ length: 16 }, (_, i) => 100 + i);
+  const { coleta } = await rodar({
+    etapas: { [ST.AGENDADO]: ids.map((id) => sem(id, ST.AGENDADO, '2026-12-03')), [ST.COMP]: Array.from({ length: 10 }, (_, i) => sem(300 + i, ST.COMP, '2026-11-25')) },
+    idClients: Object.fromEntries(ids.map((id) => [id, id])),
+    clientes: Object.fromEntries(ids.map((id) => [id, clienteAgendado('', '2026-12-03', '10:00')])),
+  }, { maximo: 10 });
+  const l = lista(coleta, 10);
+  assert.deepEqual([l.contagens.porGrupo.B, l.contagens.porGrupo.CONF], [10, 10]);
+});
+
+test('A REGRA ANTES DA VAGA: 20 NÃO COMPARECEU que já voltaram + 10 B, teto 10 — quem a regra descarta não ocupa vaga (a lista não sai com 0)', async () => {
+  const ids = Array.from({ length: 20 }, (_, i) => 100 + i);
+  const { coleta } = await rodar({
+    etapas: { [ST.NAO_COMP]: ids.map((id) => sem(id, ST.NAO_COMP, '2026-11-20')), [ST.COMP]: Array.from({ length: 10 }, (_, i) => sem(300 + i, ST.COMP, '2026-11-25')) },
+    idClients: Object.fromEntries(ids.map((id) => [id, id])),
+    clientes: Object.fromEntries(ids.map((id) => [id, faltouEVoltou])),
+  }, { maximo: 10 });
+  assert.equal(coleta.fora['franquia-voltou'], 20);
+  assert.equal(lista(coleta, 10).contagens.porGrupo.B, 10);
+});
+
+for (const comIdClient of [true, false]) {
+  test(`JUNÇÃO POR PESSOA DEPOIS DA ELEGIBILIDADE (${comIdClient ? 'com' : 'sem'} idClient): cartão NÃO COMPARECEU que a regra descarta + cartão COMPARECEU do MESMO contato — a pessoa vai como B`, async () => {
+    const { coleta } = await rodar({
+      etapas: { [ST.NAO_COMP]: [sem(100, ST.NAO_COMP, '2026-11-20', 9000)], [ST.COMP]: [sem(200, ST.COMP, '2026-11-25', 9000)] },
+      cartoesDoContato: { 9000: [100, 200] },
+      idClients: comIdClient ? { 100: 555 } : {},
+      clientes: { 555: faltouEVoltou },
+    });
+    assert.deepEqual(lista(coleta, 150).corpo.leads.map((l) => [l.k, l.g]), [['200', 'B']]);
+  });
+}
+
+test('a pessoa com FALTOU que vale NÃO vira também B pelo outro cartão (uma pessoa, a maior prioridade)', async () => {
+  const { coleta } = await rodar({
+    contatos: { 9000: { nome: 'Ana Teste', telefone: '63 99999-0900' } },
+    etapas: { [ST.NAO_COMP]: [sem(100, ST.NAO_COMP, '2026-11-20', 9000)], [ST.COMP]: [sem(200, ST.COMP, '2026-11-25', 9000)] },
+    cartoesDoContato: { 9000: [100, 200] }, idClients: { 100: 555 }, clientes: { 555: clienteQueFaltou('63 99999-0900') },
+  });
+  assert.deepEqual(lista(coleta, 150).corpo.leads.map((l) => [l.k, l.g]), [['100', 'FALTOU']]);
+  assert.equal(coleta.fora['mesma-pessoa'], 1);
+});
+
+test('TELEFONE DO CADASTRO ≠ CARTÃO é conferido ANTES de gastar vaga: 30 cadastros de outro telefone não empurram os 5 «avaliou» para fora', async () => {
+  const ids = Array.from({ length: 30 }, (_, i) => 100 + i);
+  const { coleta } = await rodar({
+    contatos: Object.fromEntries(ids.map((id) => [id + 5000, { nome: 'X Teste', telefone: '63 99999-0001' }])),
+    etapas: { [ST.NAO_COMP]: ids.map((id) => cartaoQueFaltou(id)), [ST.COMP]: Array.from({ length: 5 }, (_, i) => sem(300 + i, ST.COMP, '2026-11-25')) },
+    idClients: Object.fromEntries(ids.map((id) => [id, id])),
+    clientes: Object.fromEntries(ids.map((id) => [id, clienteQueFaltou('94 98888-7777')])),
+  }, { maximo: 10 });
+  assert.equal(coleta.fora['idclient-de-outro-telefone'], 30);
+  assert.equal(lista(coleta, 10).contagens.porGrupo.B, 5);
+});
+
+test('DISJUNTOR: depois de 5 falhas SEGUIDAS a unidade para de ler agendas (não são 750 leituras) e a rodada falha com o motivo; tolerada, segue sem CONF/FALTOU e avisa', async () => {
+  const ids = Array.from({ length: 40 }, (_, i) => 100 + i);
+  const cenario = { etapas: { [ST.NAO_COMP]: ids.map((id) => cartaoQueFaltou(id)) }, idClients: Object.fromEntries(ids.map((id) => [id, id])), clienteFalha: ids };
+  await assert.rejects(rodar(cenario), /^Error: franquia: parei de ler as agendas \(franquia-falhas-seguidas: 5 falhas em 5 leituras\)/);
+  const { coleta, chamadas } = await rodar(cenario, { toleraFranquia: true });
+  assert.equal(chamadas.cliente.length, 5);
+  assert.ok(coleta.avisos.includes('franquia-falhas-seguidas'));
+  assert.equal(coleta.fora['franquia-parou-de-ler'], 35);
+  assert.deepEqual(coleta.agendas, { tentados: 5, falhas: 5 });
+});
+
+test('DISJUNTOR: franquia que não responde (timeout) conta como falha e não trava a unidade; uma leitura boa zera a contagem de seguidas', async () => {
+  const lentos = [100, 101, 102, 103, 104];
+  const ids = [...lentos, 105];
+  const { coleta } = await rodar({
+    contatos: { 5105: { nome: 'A Teste', telefone: '63 99999-0105' } },
+    etapas: { [ST.NAO_COMP]: ids.map((id) => cartaoQueFaltou(id)) }, idClients: Object.fromEntries(ids.map((id) => [id, id])),
+    clientes: { 105: clienteQueFaltou('63 99999-0105') }, clienteLento: lentos,
+  }, { timeoutFranquiaMs: 20, toleraFranquia: true });
+  assert.equal(coleta.fora['nao-consegui-conferir'], 5);
+  assert.ok(coleta.avisos.includes('franquia-falhas-seguidas'));
+  assert.deepEqual(coleta.candidatos.map((x) => x.k), []); // parou antes da 6ª
+  // com a boa no meio, a conta de seguidas recomeça e a unidade termina de ler
+  const ok = await rodar({
+    contatos: { 5104: { nome: 'A Teste', telefone: '63 99999-0104' } },
+    etapas: { [ST.NAO_COMP]: [100, 101, 102, 103, 104, 105].map((id) => cartaoQueFaltou(id)) }, idClients: Object.fromEntries([100, 101, 102, 103, 104, 105].map((id) => [id, id])),
+    clientes: { 104: clienteQueFaltou('63 99999-0104') }, clienteFalha: [100, 101, 102, 103, 105],
+  }, { toleraFranquia: true });
+  assert.ok(!ok.coleta.avisos.includes('franquia-falhas-seguidas'));
+  assert.deepEqual(ok.coleta.candidatos.map((x) => x.k), ['104']);
+});
+
+test('DISJUNTOR: o orçamento de tempo da unidade estourado para a leitura e registra o motivo', async () => {
+  const { coleta, chamadas } = await rodar({
+    etapas: { [ST.NAO_COMP]: [cartaoQueFaltou(100), cartaoQueFaltou(101)] }, idClients: { 100: 100, 101: 101 }, clientes: { 100: clienteQueFaltou(), 101: clienteQueFaltou() },
+  }, { orcamentoFranquiaMs: -1, toleraFranquia: true });
+  assert.equal(chamadas.cliente.length, 0);
+  assert.ok(coleta.avisos.includes('franquia-orcamento-de-tempo'));
+});
+
+test('⚙ idClient do cartão e vínculo da Sofia que DISCORDAM têm código próprio (não é «cartão sem idClient»)', async () => {
+  const { coleta } = await rodar({ etapas: { [ST.NAO_COMP]: [cartaoQueFaltou(100)] }, idClients: { 100: 'discordam' } });
+  assert.equal(coleta.fora['idclient-do-cartao-e-do-vinculo-discordam'], 1);
+  assert.equal(coleta.fora['cartao-sem-idclient'], undefined);
+});
+
+test('a coleta devolve quantas agendas leu e quantas falharam (vão para o seco)', async () => {
+  const { coleta } = await rodar({
+    contatos: { 5100: { nome: 'A Teste', telefone: '63 99999-0100' } },
+    etapas: { [ST.NAO_COMP]: [cartaoQueFaltou(100), cartaoQueFaltou(101), cartaoQueFaltou(102)] }, idClients: { 100: 100, 101: 101 },
+    clientes: { 100: clienteQueFaltou('63 99999-0100') }, clienteFalha: [101],
+  }, { toleraFranquia: true });
+  assert.deepEqual(coleta.agendas, { tentados: 2, falhas: 1 });
 });

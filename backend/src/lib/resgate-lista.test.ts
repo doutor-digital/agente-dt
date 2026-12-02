@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SPINE_STATUS } from '../services/spine.service.js';
 import {
-  HORA_DA_CARGA, MAXIMO_PADRAO, ORIGENS, TAMANHO_MAXIMO_DO_CORPO, agValido, agoraNoFuso, diaEHoraDeBrasilia, horaDaCarga, linhaDoRh, mapaDeUnidades, montarLista, motivoSeguro, nomeParaExibir, refDaCarga, telefoneDaLista, totaisDoSeco,
+  HORA_DA_CARGA, MAXIMO_PADRAO, ORIGENS, TAMANHO_MAXIMO_DO_CORPO, agValido, agoraNoFuso, bloqueiosRetirados, decidirDaFranquia, diaEHoraDeBrasilia, horaDaCarga, linhaDoRh, mapaDeUnidades, montarLista, motivoSeguro, nomeParaExibir, refDaCarga, telefoneDaLista, totaisDoSeco,
   type AgendamentoDaPessoa, type Candidato, type Origem,
 } from './resgate-lista.js';
 
@@ -250,7 +250,7 @@ test('REGRA 7 — quem pediu para não ser chamado não vai (e é contado, nunca
   const { corpo, contagens } = montar([conf('1', { naoChamar: true }), faltou('2', { naoChamar: true }), cand('3', 'lead-perdido', { naoChamar: true }), cand('4', 'lead-semana')]);
   assert.deepEqual(corpo.leads.map((l) => l.k), ['4']);
   assert.equal(contagens.descartes.bloqueado, 3);
-  assert.equal(contagens.auditoria.bloqueados, 0);
+  assert.equal(contagens.auditoria.bloqueadosNaLista, 0);
 });
 
 test('o fuso da unidade decide o «já passou»: 07:00 em Brasília ainda é 06:00 em Cuiabá', () => {
@@ -272,7 +272,7 @@ test('SECO: os totais por unidade e dia (linhas, com telefone, CONF, FALTOU e os
   const t = totaisDoSeco(contagens);
   assert.deepEqual({ ...t, bytes: 0 }, {
     linhas: 5, comTelefone: 3, conf: 2, faltou: 1,
-    semAgDfDataValida: 0, agMaisDe120Dias: 0, confPassada: 0, repetidos: 0, bloqueados: 0, faltouDeQuemVoltou: 0, bytes: 0,
+    semAgDfDataValida: 0, agMaisDe120Dias: 0, confPassada: 0, repetidos: 0, bloqueadosNaLista: 0, bloqueadosRetirados: 0, faltouDeQuemVoltou: 0, agendasLidas: 0, agendasComFalha: 0, bytes: 0,
   });
   assert.ok(t.bytes > 100);
   assert.equal(/Fulano|5563/.test(JSON.stringify(t)), false); // só números
@@ -365,4 +365,19 @@ test('o nome na lista é o que a recepção chama: sem o «IA-» / «N-» da fra
   assert.equal(nomeParaExibir(null), 'Paciente (sem nome)');
   const { corpo } = montar([cand('1', 'lead-semana', { nome: 'IA-Maria Teste' })]);
   assert.equal(corpo.leads[0]!.n, 'Maria Teste');
+});
+
+test('SECO: o bloqueio REAL (etiqueta, opt-out, motivo encerrado, no cartão e nos outros cartões) vem dos códigos de `fora`, não do zero estrutural da lista', () => {
+  const { contagens } = montar([cand('1', 'lead-semana')]);
+  const fora = { 'nao-contatar': 3, 'opt-out': 2, 'motivo-morto': 1, 'outro-cartao-nao-quer': 4, 'cartao-nao-quer': 1, 'retomar-em': 9, 'mesma-pessoa': 7 }; // retomar-em e mesma-pessoa não são «pediu para não ser chamado»
+  assert.equal(bloqueiosRetirados(fora), 11);
+  const t = totaisDoSeco(contagens, { fora, agendas: { tentados: 12, falhas: 1 } });
+  assert.deepEqual([t.bloqueadosNaLista, t.bloqueadosRetirados, t.agendasLidas, t.agendasComFalha], [0, 11, 12, 1]);
+});
+
+test('decidirDaFranquia é a MESMA decisão da montagem (a coleta a usa antes de gastar vaga)', () => {
+  const ctx = { agoraLocal: '2026-12-02T07:00', hojeLocal: '2026-12-02', confDias: 2 };
+  assert.deepEqual(decidirDaFranquia('confirmar', [ag(1, S.AGENDADO, '2026-12-03', '10:00')], ctx), { ok: true, ag: '2026-12-03T10:00' });
+  assert.deepEqual(decidirDaFranquia('nao-compareceu', [ag(1, S.NAO_COMPARECEU, '2026-11-20', '09:00'), ag(2, S.ATENDIDO, '2026-11-25', '09:00')], ctx), { ok: false, descarte: 'voltou' });
+  assert.deepEqual(decidirDaFranquia('nao-compareceu', undefined, ctx), { ok: false, descarte: 'sem-ag' });
 });

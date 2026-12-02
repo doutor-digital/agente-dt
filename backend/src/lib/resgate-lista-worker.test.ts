@@ -6,7 +6,7 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 import { _esquecerOBancoParaTeste, _semearParaTeste } from './automacoes-estado.js';
-import { _limparMemoriaDaCarga, DIAS_COM_O_CORPO, ehDoutorHernia, estadoDaLista, limitesDaLista, podarCorposAntigos, rodarCarga, secoNoFormatoNovo, type ArmazemDoDia, type DepsDaCarga, type LinhaDoDia, type Modo, type Situacao } from './resgate-lista-worker.js';
+import { _limparMemoriaDaCarga, confFaltouNoRh, DIAS_COM_O_CORPO, ehDoutorHernia, estadoDaLista, limitesDaLista, podarCorposAntigos, rodarCarga, secoNoFormatoNovo, type ArmazemDoDia, type DepsDaCarga, type LinhaDoDia, type Modo, type Situacao } from './resgate-lista-worker.js';
 import { GravacaoIncerta, type RhDaLista } from './resgate-lista-rh.js';
 import { mapaDeUnidades, type Candidato, type LinhaDoRh } from './resgate-lista.js';
 import type { Coleta } from './resgate-lista-fontes.js';
@@ -469,4 +469,49 @@ test('«ligado» só conta o seco do FORMATO NOVO (o seco antigo, sem auditoria,
   assert.equal(secoNoFormatoNovo(null), false);
   assert.equal(secoNoFormatoNovo([]), false);
   assert.equal(secoNoFormatoNovo({ total: 3, auditoria: { semAgDfDataValida: 0 } }), true);
+});
+
+const ag = (idSchedule: number, idStatus: number, dia: string, hora: string) => ({ idSchedule, idStatus, categoria: 'Avaliação', ag: `${dia}T${hora}` });
+const COM_CONF_E_FALTOU: Candidato[] = [
+  { k: '2001', origem: 'confirmar', nome: 'Ana Teste', telefone: '63 99999-0001', dt: '2026-12-03', agenda: [ag(1, 37, '2026-12-03', '14:30')] },
+  { k: '2002', origem: 'nao-compareceu', nome: 'Bia Teste', telefone: '63 99999-0002', dt: '2026-11-20', agenda: [ag(2, 40, '2026-11-20', '09:00')] },
+  { k: '2004', origem: 'lead-semana', nome: 'Duda Teste', telefone: '63 99999-0004', dt: '2026-11-30' },
+];
+
+test('TRAVA DA SUZANNE: unidade «ligada» SEM a chave RESGATE_LISTA_CONF_FALTOU grava no RH só o resto — CONF e FALTOU nunca vão; o seco guarda tudo', async () => {
+  const rh = rhFalso();
+  const { d, armazem } = deps({ estado: 'ligado', rh });
+  d.coletar = (async () => ({ candidatos: COM_CONF_E_FALTOU, fora: {}, foraSemIdExato: null, avisos: [] })) as DepsDaCarga['coletar'];
+  const r = await rodarCarga(unit, d);
+  assert.equal(r.situacao, 'gravado');
+  const corpo = JSON.parse(rh.escritas[0]!.observacao) as { leads: Array<{ k: string; g: string }> };
+  assert.deepEqual(corpo.leads.map((l) => [l.k, l.g]), [['2004', 'B']]);
+  assert.equal((armazem.linhas.find((l) => l.modo === 'ligado')!.contagens as { confFaltouRetidos: number }).confFaltouRetidos, 2);
+});
+
+test('TRAVA DA SUZANNE: com a chave da unidade ligada, CONF e FALTOU vão ao RH; chave de outra unidade não vale', async () => {
+  for (const [chave, vai] of [['doutor-hernia-porto', true], [" 'doutor-hernia-araguaina , DOUTOR-HERNIA-PORTO' ", true], ['doutor-hernia-araguaina', false], ['', false], ['todas', false], ['*', false]] as const) {
+    const rh = rhFalso();
+    const { d } = deps({ estado: 'ligado', rh, env: { RESGATE_LISTA_CONF_FALTOU: chave } });
+    d.coletar = (async () => ({ candidatos: COM_CONF_E_FALTOU, fora: {}, foraSemIdExato: null, avisos: [] })) as DepsDaCarga['coletar'];
+    await rodarCarga(unit, d);
+    const gs = (JSON.parse(rh.escritas[0]!.observacao) as { leads: Array<{ g: string }> }).leads.map((l) => l.g);
+    assert.deepEqual(gs, vai ? ['CONF', 'FALTOU', 'B'] : ['B'], chave);
+  }
+  assert.equal(confFaltouNoRh('doutor-hernia-porto', undefined), false); // desligada por padrão
+});
+
+test('SECO: as contagens levam as agendas lidas/falhas e o bloqueio REAL (códigos de fora), não só o zero da lista', async () => {
+  const { d, armazem } = deps({ estado: 'seco' });
+  d.coletar = (async () => ({ candidatos: COM_CONF_E_FALTOU, fora: { 'opt-out': 2, 'nao-contatar': 1 }, foraSemIdExato: null, avisos: [], agendas: { tentados: 7, falhas: 1 } })) as DepsDaCarga['coletar'];
+  await rodarCarga(unit, d);
+  const c = armazem.linhas[0]!.contagens as { agendas: { tentados: number; falhas: number }; bloqueadosRetirados: number };
+  assert.deepEqual([c.agendas, c.bloqueadosRetirados], [{ tentados: 7, falhas: 1 }, 3]);
+});
+
+test('RESGATE_LISTA_DIAS acima de 120 vale 120 (com aviso no log), não volta calado ao padrão; lixo volta ao padrão', () => {
+  assert.equal(limitesDaLista({ RESGATE_LISTA_DIAS: '180' }).dias, 120);
+  assert.equal(limitesDaLista({ RESGATE_LISTA_DIAS: '120' }).dias, 120);
+  assert.equal(limitesDaLista({ RESGATE_LISTA_DIAS: '45' }).dias, 45);
+  assert.equal(limitesDaLista({ RESGATE_LISTA_DIAS: 'x' }).dias, 90);
 });

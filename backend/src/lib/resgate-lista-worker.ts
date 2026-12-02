@@ -28,9 +28,9 @@ import { contaDoKommo, grupoDaUnidade } from './crm-compartilhado.js';
 import { camposDaConta, carregarFunis, idClientDoCartao } from './franquia-sync-worker.js';
 import {
   AG_LIMITE_DIAS, CONF_DIAS_PADRAO, ID_RESGATE_LISTA, MAXIMO_PADRAO, diaEHoraDeBrasilia, horaDaCarga, linhaDoRh, mapaDeUnidades, montarLista, FUSO_DA_CARGA,
-  motivoSeguro, totaisDoSeco, type ContagensDaLista, type CorpoDaLista,
+  bloqueiosRetirados, motivoSeguro, totaisDoSeco, type ContagensDaLista, type CorpoDaLista,
 } from './resgate-lista.js';
-import { coletar, type Coleta, type FranquiaDaLista, type KommoDaLista } from './resgate-lista-fontes.js';
+import { coletar, type Coleta, type FranquiaDaLista, type IdClientDoCartao, type KommoDaLista } from './resgate-lista-fontes.js';
 import { GravacaoIncerta, rhDoPainel, type RhDaLista } from './resgate-lista-rh.js';
 
 const INTERVALO_MS = 10 * 60_000;
@@ -65,7 +65,19 @@ export function limitesDaLista(env: Partial<NodeJS.ProcessEnv> = process.env): L
     const n = Number(String(v ?? '').replace(/^['"]|['"]$/g, '').trim());
     return Number.isInteger(n) && n >= min && n <= max ? n : padrao;
   };
-  return { maximo: num(env.RESGATE_LISTA_MAX, MAXIMO_PADRAO, 10, 300), confDias: num(env.RESGATE_LISTA_CONF_DIAS, CONF_DIAS_PADRAO, 1, 30), dias: num(env.RESGATE_LISTA_DIAS, 90, 7, AG_LIMITE_DIAS) };
+  // acima de 120 dias a lista não leva `ag` (erro de cadastro): vale 120 e o log AVISA (voltar a 90 calado esconderia que o ajuste não pegou)
+  const dias = num(env.RESGATE_LISTA_DIAS, 90, 7, 365);
+  if (dias > AG_LIMITE_DIAS) logger.warn({ pedido: dias, vale: AG_LIMITE_DIAS }, `${ID_RESGATE_LISTA}: RESGATE_LISTA_DIAS acima de ${AG_LIMITE_DIAS} — vale ${AG_LIMITE_DIAS} (a lista não leva consulta a mais de ${AG_LIMITE_DIAS} dias)`);
+  return { maximo: num(env.RESGATE_LISTA_MAX, MAXIMO_PADRAO, 10, 300), confDias: num(env.RESGATE_LISTA_CONF_DIAS, CONF_DIAS_PADRAO, 1, 30), dias: Math.min(dias, AG_LIMITE_DIAS) };
+}
+
+/**
+ * A TRAVA DA ORDEM DA SUZANNE («não carregue listas FALTOU/CONF em produção ainda»): chave PRÓPRIA, `RESGATE_LISTA_CONF_FALTOU` = slugs do CRM separados por vírgula, DESLIGADA por padrão.
+ * Enquanto a unidade não está nela, CONF e FALTOU NUNCA vão ao RH, mesmo com a unidade em «ligado» (o seco guarda tudo, como sempre). Só slug explícito vale (nada de «todas»).
+ */
+export function confFaltouNoRh(slug: string, raw: string | undefined = process.env.RESGATE_LISTA_CONF_FALTOU): boolean {
+  const lista = String(raw ?? '').trim().replace(/^['"]|['"]$/g, '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+  return lista.includes(slug.toLowerCase());
 }
 
 // ── o armazém (banco do agente) ───────────────────────────────────────────────────────────────
@@ -176,7 +188,7 @@ export interface DepsDaCarga {
   kommo?: KommoDaLista;
   franquia?: FranquiaDaLista | null;
   /** o `idClient` da franquia que o cartão já sabe; sem isto o worker monta o dele (campo «⚙ idClient» + vínculo da Sofia) */
-  idClientDoCartao?: (lead: KommoLead) => Promise<number | null>;
+  idClientDoCartao?: (lead: KommoLead) => Promise<IdClientDoCartao>;
   grupo?: unknown;
   funis?: Awaited<ReturnType<typeof carregarFunis>>;
   coletar?: typeof coletar;
@@ -218,7 +230,7 @@ function franquiaDaUnidade(unit: Unit, dias: number): FranquiaDaLista | null {
  * O `idClient` da franquia que o CARTÃO já sabe, lido de dois lugares que valem como identidade exata: o campo «⚙ idClient (franquia)» do cartão e o vínculo que a Sofia
  * gravou ao marcar (`spine_lead_links`). Se os dois existem e discordam, é dúvida: null (a pessoa fica de fora). Só LÊ.
  */
-function idClientDoCartaoDaUnidade(unit: Unit, kommo: KommoDaLista): (lead: KommoLead) => Promise<number | null> {
+function idClientDoCartaoDaUnidade(unit: Unit, kommo: KommoDaLista): (lead: KommoLead) => Promise<IdClientDoCartao> {
   let campos: Promise<ReturnType<typeof camposDaConta>> | null = null;
   return async (lead) => {
     const lista = kommo as unknown as { listLeadCustomFields?: () => Promise<{ _embedded?: { custom_fields?: Parameters<typeof camposDaConta>[0] } } | undefined> };
@@ -230,7 +242,7 @@ function idClientDoCartaoDaUnidade(unit: Unit, kommo: KommoDaLista): (lead: Komm
     const doCartao = idClientDoCartao(lead, await campos);
     const vinculo = await prisma.spineLeadLink.findUnique({ where: { unitId_kommoLeadId: { unitId: unit.id, kommoLeadId: lead.id } }, select: { spineIdClient: true } });
     const doVinculo = vinculo?.spineIdClient ?? null;
-    if (doCartao && doVinculo && doCartao !== doVinculo) return null;
+    if (doCartao && doVinculo && doCartao !== doVinculo) return 'discordam';
     return doCartao ?? doVinculo;
   };
 }
@@ -304,6 +316,8 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
       agora, tz: FUSO_DA_CARGA, dias: limites.dias, maximo: limites.maximo, funis, kommo,
       franquia: deps.franquia !== undefined ? deps.franquia : franquiaDaUnidade(unit, limites.dias),
       confDias: limites.confDias,
+      maximoConf: limites.maximo,
+      tzDaUnidade: unit.spineTimezone || FUSO_DA_CARGA,
       idClientDoCartao: deps.idClientDoCartao ?? idClientDoCartaoDaUnidade(unit, kommo),
       // depois de 2 falhas da MESMA fonte no dia aceita a lista sem o que ela daria (avisando nas contagens): melhor lista sem ele do que dia sem lista
       toleraFranquia: (falhasDaFranquia.get(chaveDeFalhas) ?? 0) >= FALHAS_ATE_TOLERAR,
@@ -319,7 +333,7 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
     await armazem.concluir(linhaId, { situacao: 'falhou', motivo: `não consegui montar a lista: ${motivoSeguro(err)}` });
     throw err;
   }
-  const contagens = { ...lista.contagens, fora: coleta.fora, foraSemIdExato: coleta.foraSemIdExato, franquiaSemCartao: coleta.franquiaSemCartao ?? 0, avisos: coleta.avisos };
+  const contagens: Record<string, unknown> = { ...lista.contagens, fora: coleta.fora, foraSemIdExato: coleta.foraSemIdExato, franquiaSemCartao: coleta.franquiaSemCartao ?? 0, avisos: coleta.avisos, agendas: coleta.agendas ?? null, bloqueadosRetirados: bloqueiosRetirados(coleta.fora) };
   r.contagens = lista.contagens;
   r.fora = coleta.fora;
   r.foraSemIdExato = coleta.foraSemIdExato;
@@ -328,28 +342,36 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
   if (modoDaLinha === 'seco') {
     await armazem.concluir(linhaId, { situacao: 'pronta', json: lista.corpo, contagens });
     // SÓ TOTAIS: nunca nome nem telefone. Os zeros da auditoria (sem ag/df/data, ag > 120 dias, CONF que já passou, repetido, bloqueado, FALTOU de quem voltou) são conferidos sobre o corpo pronto.
-    logger.info({ unit: unit.slug, dia, ...totaisDoSeco(lista.contagens), descartes: lista.contagens.descartes, fora: coleta.fora }, `${ID_RESGATE_LISTA}: lista montada em seco — nada foi gravado no RH`);
+    logger.info({ unit: unit.slug, dia, ...totaisDoSeco(lista.contagens, { fora: coleta.fora, agendas: coleta.agendas }), descartes: lista.contagens.descartes, fora: coleta.fora, avisos: coleta.avisos }, `${ID_RESGATE_LISTA}: lista montada em seco — nada foi gravado no RH`);
     return { ...r, situacao: 'pronta' };
   }
 
   // 4. ligado: 1 linha no RH, conferindo antes e depois
   const rh = deps.rh!;
-  const linha = linhaDoRh(caixa.slug, dia, lista.corpo);
+  // a trava da Suzanne: sem a chave da unidade, CONF e FALTOU ficam só no seco (guardado acima no `contagens`); o RH recebe o resto
+  const comConfFaltou = confFaltouNoRh(unit.slug, env.RESGATE_LISTA_CONF_FALTOU);
+  const corpoNoRh: CorpoDaLista = comConfFaltou ? lista.corpo : { leads: lista.corpo.leads.filter((l) => l.g !== 'CONF' && l.g !== 'FALTOU') };
+  const retidos = lista.corpo.leads.length - corpoNoRh.leads.length;
+  if (retidos > 0) {
+    contagens.confFaltouRetidos = retidos;
+    logger.info({ unit: unit.slug, dia, retidos }, `${ID_RESGATE_LISTA}: CONF e FALTOU ficaram de fora do RH (RESGATE_LISTA_CONF_FALTOU não liga esta unidade)`);
+  }
+  const linha = linhaDoRh(caixa.slug, dia, corpoNoRh);
   let desfecho: Awaited<ReturnType<RhDaLista['gravar']>>;
   try {
     desfecho = await rh.gravar(linha);
   } catch (err) {
     registrarFalha(chaveDeFalhas, agora);
     const incerto = err instanceof GravacaoIncerta;
-    await armazem.concluir(linhaId, { situacao: incerto ? 'incerto' : 'falhou', json: lista.corpo, contagens, motivo: motivoSeguro(err) });
+    await armazem.concluir(linhaId, { situacao: incerto ? 'incerto' : 'falhou', json: corpoNoRh, contagens, motivo: motivoSeguro(err) });
     logger.warn({ unit: unit.slug, dia, incerto }, `${ID_RESGATE_LISTA}: ${incerto ? 'não sei se a lista foi gravada no RH (a próxima rodada confere antes)' : 'o RH recusou a lista'}`);
     return { ...r, situacao: incerto ? 'incerto' : 'falhou', motivo: incerto ? 'incerto' : 'falhou' };
   }
   // O RH respondeu: daqui em diante, erro do banco do agente NÃO é recusa do RH (a linha pode já estar lá): a linha local fica «gravando», fica velha e a
   // rodada seguinte a retoma, conferindo o RH antes de qualquer coisa.
   const situacao: Situacao = desfecho === 'gravado' ? 'gravado' : 'ja_gravado';
-  await armazem.concluir(linhaId, { situacao, json: lista.corpo, contagens });
-  logger.info({ unit: unit.slug, dia, desfecho, ...totaisDoSeco(lista.contagens) }, `${ID_RESGATE_LISTA}: lista ${desfecho === 'gravado' ? 'gravada no RH' : 'já estava no RH'}`);
+  await armazem.concluir(linhaId, { situacao, json: corpoNoRh, contagens });
+  logger.info({ unit: unit.slug, dia, desfecho, ...totaisDoSeco(lista.contagens, { fora: coleta.fora, agendas: coleta.agendas }) }, `${ID_RESGATE_LISTA}: lista ${desfecho === 'gravado' ? 'gravada no RH' : 'já estava no RH'}`);
   return { ...r, situacao };
 }
 

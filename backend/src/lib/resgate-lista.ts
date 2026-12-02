@@ -108,8 +108,8 @@ export interface AuditoriaDaLista {
   confPassada: number;
   /** a mesma pessoa duas vezes (mesmo `k`, ou mesmo telefone E mesmo primeiro nome) */
   repetidos: number;
-  /** quem pediu para não ser chamado */
-  bloqueados: number;
+  /** quem pediu para não ser chamado e MESMO ASSIM está na lista (trava final; os bloqueios reais, retirados na coleta, vão em `bloqueadosRetirados` dos totais) */
+  bloqueadosNaLista: number;
   /** FALTOU de quem compareceu depois, ou remarcou (inclusive para antes) */
   faltouDeQuemVoltou: number;
 }
@@ -272,6 +272,38 @@ export function voltouDepoisDaFalta(agenda: ReadonlyArray<AgendamentoDaPessoa>, 
   return null;
 }
 
+/** O «agora» da unidade: a hora (`AAAA-MM-DDTHH:MM`) e o dia. Quem coleta e quem monta usam a MESMA régua. */
+export function relogioDaUnidade(agora: Date, tz: string): { agoraLocal: string; hojeLocal: string } {
+  const agoraLocal = agoraNoFuso(agora, tz);
+  return { agoraLocal, hojeLocal: agoraLocal.slice(0, 10) };
+}
+
+export type DecisaoDaFranquia = { ok: true; ag: string; df?: string } | { ok: false; descarte: Descarte };
+
+/**
+ * A decisão de CONF e FALTOU a partir da agenda da pessoa (regras 2, 3, 4 e 6 da Suzanne). É a MESMA que `montarLista` aplica; a coleta a usa ANTES de gastar vaga,
+ * para quem a regra ia descartar (voltou, fora da janela, sem falta) não ocupar o lugar de quem vai entrar.
+ */
+export function decidirDaFranquia(
+  origem: Origem, agenda: ReadonlyArray<AgendamentoDaPessoa> | null | undefined, ctx: { agoraLocal: string; hojeLocal: string; confDias: number },
+): DecisaoDaFranquia {
+  if (!agenda || agenda.length === 0) return { ok: false, descarte: 'sem-ag' };
+  if (ORIGENS[origem].g === 'CONF') {
+    const ag = proximaConsultaFutura(agenda, ctx.agoraLocal);
+    if (!ag) return { ok: false, descarte: 'sem-ag' };
+    const dias = diasEntre(ctx.hojeLocal, ag.slice(0, 10));
+    if (Math.abs(dias) > AG_LIMITE_DIAS) return { ok: false, descarte: 'ag-longe' };
+    if (dias > ctx.confDias) return { ok: false, descarte: 'conf-fora-da-janela' };
+    return { ok: true, ag };
+  }
+  const { falta, futura } = ultimaFalta(agenda, ctx.agoraLocal);
+  if (!falta) return { ok: false, descarte: futura ? 'faltou-futuro' : 'sem-ag' };
+  if (!dataReal(falta.df)) return { ok: false, descarte: 'data-invalida' };
+  if (Math.abs(diasEntre(ctx.hojeLocal, falta.df)) > AG_LIMITE_DIAS) return { ok: false, descarte: 'ag-longe' };
+  if (voltouDepoisDaFalta(agenda, falta)) return { ok: false, descarte: 'voltou' };
+  return { ok: true, ag: falta.ag, df: falta.df };
+}
+
 // ── a montagem ────────────────────────────────────────────────────────────────────────────────
 
 export interface EntradaDaMontagem {
@@ -310,8 +342,7 @@ export function montarLista(e: EntradaDaMontagem): { corpo: CorpoDaLista; contag
   const maximoConf = Math.max(1, e.maximoConf ?? MAXIMO_PADRAO);
   const confDias = Math.min(AG_LIMITE_DIAS, Math.max(0, e.confDias ?? CONF_DIAS_PADRAO));
   if (!dataReal(e.hoje)) throw new Error(`dia inválido: ${e.hoje}`);
-  const agoraLocal = agoraNoFuso(e.agora, e.tz ?? FUSO_DA_CARGA);
-  const hojeLocal = agoraLocal.slice(0, 10);
+  const { agoraLocal, hojeLocal } = relogioDaUnidade(e.agora, e.tz ?? FUSO_DA_CARGA);
   for (const c of e.candidatos) {
     if (!kValido(c.k)) throw new Error(`chave de origem inválida na lista (${c.origem}): só id do Kommo ou crm:<id>`);
     if (!DATA.test(c.dt)) throw new Error(`data inválida na lista (${c.origem}): ${c.dt}`);
@@ -330,27 +361,9 @@ export function montarLista(e: EntradaDaMontagem): { corpo: CorpoDaLista; contag
       preparados.push({ c });
       continue;
     }
-    if (!c.agenda || c.agenda.length === 0) {
-      descartes['sem-ag']++;
-      continue;
-    }
-    if (g === 'CONF') {
-      const ag = proximaConsultaFutura(c.agenda, agoraLocal);
-      if (!ag) descartes['sem-ag']++;
-      else if (Math.abs(diasEntre(hojeLocal, ag.slice(0, 10))) > AG_LIMITE_DIAS) descartes['ag-longe']++;
-      else if (diasEntre(hojeLocal, ag.slice(0, 10)) > confDias) descartes['conf-fora-da-janela']++;
-      else preparados.push({ c, ag });
-      continue;
-    }
-    const { falta, futura } = ultimaFalta(c.agenda, agoraLocal);
-    if (!falta) {
-      descartes[futura ? 'faltou-futuro' : 'sem-ag']++;
-      continue;
-    }
-    if (!dataReal(falta.df)) descartes['data-invalida']++;
-    else if (Math.abs(diasEntre(hojeLocal, falta.df)) > AG_LIMITE_DIAS) descartes['ag-longe']++;
-    else if (voltouDepoisDaFalta(c.agenda, falta)) descartes.voltou++;
-    else preparados.push({ c, ag: falta.ag, df: falta.df });
+    const d = decidirDaFranquia(c.origem, c.agenda, { agoraLocal, hojeLocal, confDias });
+    if (d.ok) preparados.push({ c, ag: d.ag, ...(d.df ? { df: d.df } : {}) });
+    else descartes[d.descarte]++;
   }
 
   const ordenados = [...preparados].sort((a, b) => {
@@ -429,7 +442,7 @@ export function montarLista(e: EntradaDaMontagem): { corpo: CorpoDaLista; contag
  * que só tem totais, mostra sem que ninguém precise abrir nome nem telefone.
  */
 function auditar(itens: ReadonlyArray<{ lead: LeadDaLista; p: Preparado }>, agoraLocal: string, hojeLocal: string): AuditoriaDaLista {
-  const a: AuditoriaDaLista = { semAgDfDataValida: 0, agMaisDe120Dias: 0, confPassada: 0, repetidos: 0, bloqueados: 0, faltouDeQuemVoltou: 0 };
+  const a: AuditoriaDaLista = { semAgDfDataValida: 0, agMaisDe120Dias: 0, confPassada: 0, repetidos: 0, bloqueadosNaLista: 0, faltouDeQuemVoltou: 0 };
   const ks = new Set<string>();
   const pessoas = new Set<string>();
   for (const { lead: l, p } of itens) {
@@ -437,7 +450,7 @@ function auditar(itens: ReadonlyArray<{ lead: LeadDaLista; p: Preparado }>, agor
     if (!dataReal(l.dt) || (exigeAg && !agValido(l.ag)) || (l.g === 'FALTOU' && (!l.df || !dataReal(l.df))) || (l.ag && !agValido(l.ag))) a.semAgDfDataValida++;
     if (agValido(l.ag) && Math.abs(diasEntre(hojeLocal, l.ag.slice(0, 10))) > AG_LIMITE_DIAS) a.agMaisDe120Dias++;
     if (l.g === 'CONF' && (!agValido(l.ag) || l.ag <= agoraLocal)) a.confPassada++;
-    if (p.c.naoChamar) a.bloqueados++;
+    if (p.c.naoChamar) a.bloqueadosNaLista++;
     if (l.g === 'FALTOU' && l.ag && l.df && p.c.agenda && voltouDepoisDaFalta(p.c.agenda, { ...(ultimaFalta(p.c.agenda, agoraLocal).falta ?? { idSchedule: null, categoria: null }), ag: l.ag, df: l.df })) a.faltouDeQuemVoltou++;
     // a mesma régua da montagem: sem primeiro nome não há como dizer «mesma pessoa» (duas famílias sem nome no mesmo número não são repetição)
     const nome1 = primeiroNomeNormalizado(p.c.nome);
@@ -449,12 +462,21 @@ function auditar(itens: ReadonlyArray<{ lead: LeadDaLista; p: Preparado }>, agor
   return a;
 }
 
+/** Os códigos de `fora` que são «pediu para não ser chamado» (etiqueta, opt-out, motivo de perda encerrado — no cartão e nos outros cartões da pessoa). */
+export const CODIGOS_DE_BLOQUEIO = ['nao-contatar', 'opt-out', 'motivo-morto', 'motivo-nativo-desconhecido', 'outro-cartao-nao-quer', 'cartao-nao-quer'] as const;
+
+/** Quantas pessoas a coleta retirou por pedido de não contato: o bloqueio REAL (a auditoria da lista só prova que nenhum ficou). */
+export function bloqueiosRetirados(fora: Readonly<Record<string, number>> | null | undefined): number {
+  return CODIGOS_DE_BLOQUEIO.reduce((n, c) => n + (fora?.[c] ?? 0), 0);
+}
+
 /** Os totais que o seco escreve no log e no banco do agente: números, nunca nome nem telefone. */
-export function totaisDoSeco(c: ContagensDaLista): Record<string, number> {
+export function totaisDoSeco(c: ContagensDaLista, extras: { fora?: Readonly<Record<string, number>>; agendas?: { tentados: number; falhas: number } | null } = {}): Record<string, number> {
   return {
     linhas: c.total, comTelefone: c.comTelefone, conf: c.porGrupo.CONF, faltou: c.porGrupo.FALTOU,
     semAgDfDataValida: c.auditoria.semAgDfDataValida, agMaisDe120Dias: c.auditoria.agMaisDe120Dias, confPassada: c.auditoria.confPassada,
-    repetidos: c.auditoria.repetidos, bloqueados: c.auditoria.bloqueados, faltouDeQuemVoltou: c.auditoria.faltouDeQuemVoltou, bytes: c.bytes,
+    repetidos: c.auditoria.repetidos, bloqueadosNaLista: c.auditoria.bloqueadosNaLista, bloqueadosRetirados: bloqueiosRetirados(extras.fora),
+    faltouDeQuemVoltou: c.auditoria.faltouDeQuemVoltou, agendasLidas: extras.agendas?.tentados ?? 0, agendasComFalha: extras.agendas?.falhas ?? 0, bytes: c.bytes,
   };
 }
 
