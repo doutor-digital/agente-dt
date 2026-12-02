@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { syncUnitWhatsappCosts } from '../services/whatsapp-cost-sync.service.js';
+import { comCredencialResolvida, titularesDeWaba } from '../lib/whatsapp-credencial.js';
 import { USD_BRL } from '../lib/cambio.js';
 import { totalEmUsd } from '../lib/whatsapp-moeda.js';
 import { moedaDaUnidade } from '../lib/whatsapp-moeda-db.js';
@@ -301,19 +302,27 @@ export async function syncWhatsappCostsHandler(req: Request, res: Response): Pro
     res.status(400).json({ error: body.error.flatten() });
     return;
   }
-  const unit = await prisma.unit.findUnique({
+  const achada = await prisma.unit.findUnique({
     where: { id: unitId },
     select: { id: true, slug: true, metaWabaId: true, metaAccessToken: true },
   });
-  if (!unit) {
+  if (!achada) {
     res.status(404).json({ error: 'unit_not_found' });
     return;
   }
-  if (!unit.metaWabaId || !unit.metaAccessToken) {
+  // a mesma regra do sync diário: units, WABA do CRM e tokens do ambiente (`lib/whatsapp-credencial.ts`)
+  const { credencialDoWhatsapp: cred, ...unit } = comCredencialResolvida(achada);
+  if (!cred.ok) {
     res.status(400).json({
       error: 'unit_missing_credentials',
-      message: 'Configure metaWabaId e metaAccessToken antes de sincronizar.',
+      message: 'Falta a WABA ou o token: configure metaWabaId/metaAccessToken da unidade, conecte o WhatsApp no CRM ou ponha META_WA_TOKEN_<UNIDADE> no ambiente.',
     });
+    return;
+  }
+  const titulares = titularesDeWaba(await prisma.unit.findMany({ where: { isActive: true }, select: { slug: true, metaWabaId: true, metaAccessToken: true } }));
+  const titular = titulares.get(cred.wabaId);
+  if (titular && titular !== unit.slug) {
+    res.status(409).json({ error: 'waba_compartilhada', message: 'Esta WABA é dividida com outra unidade: o custo é sincronizado só na titular, para não ser somado duas vezes.' });
     return;
   }
   try {

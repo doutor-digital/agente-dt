@@ -22,8 +22,12 @@ import { contaChatwootDoAmbiente, type ContextoChatwoot } from '../mcp-remoto/ch
 import { paginaDasMetricas } from '../lib/metricas-pagina.js';
 import { moedaDaUnidade } from '../lib/whatsapp-moeda-db.js';
 import { sondarInsightsDeModelo } from '../lib/whatsapp-modelos-insights.js';
+import { credencialDoWhatsapp, ehCompartilhada, titularesDeWaba } from '../lib/whatsapp-credencial.js';
+import { tipoDaContaSemDemora, tipoDaContaWhatsapp, type TipoDaContaWhatsapp } from '../lib/whatsapp-conta-app.js';
+import { agregarModelosDoCrm, diferencaCrmMeta, modelosDoCrm } from '../lib/whatsapp-modelos-crm.js';
+import { contaDoCrmDaUnidade, contaTemVariasUnidadesAtivas } from '../lib/metricas-v1-instagram-fonte.js';
 import {
-  ehErro, envelope, fontesDaUnidade, paramTexto, resolverComparar, resolverGranularidade, resolverPeriodoV1, resumirFonte,
+  ehErro, envelope, fontesDaUnidade, paramTexto, resolverComparar, resolverGranularidade, resolverPeriodoV1, resumirFonte, taxa,
   type Fonte, type FonteDeUnidade,
 } from '../lib/metricas-v1.js';
 import { fonteInstagramDaUnidade } from '../lib/metricas-v1-instagram-fonte.js';
@@ -72,6 +76,8 @@ export type UnidadeCarregada = {
   metaAccessToken: string | null;
   igUserId: string | null;
   igAccessToken: string | null;
+  /** a WABA e o token do WhatsApp JÁ resolvidos (units › WABA do CRM › ambiente: `whatsapp-credencial.ts`); `metaAccessToken` acima continua sendo o cru do banco (o de anúncios cai nele) */
+  whatsapp: { waba: string | null; token: string | null; origemDaWaba: 'unidade' | 'crm' | null; compartilhada: boolean };
 };
 
 /**
@@ -89,11 +95,20 @@ export async function unidadesDaConta(req: Request, res: Response, a: Aberto): P
     res.status(404).json({ error: 'unidade não encontrada nesta conta' });
     return null;
   }
-  const lista = await prisma.unit.findMany({
-    where: { slug: { in: doSlug ? [doSlug] : daConta }, isActive: true },
+  // TODAS as ativas numa leitura só (são poucas): a divisão de uma WABA entre clínicas (Petrópolis + Caxias) vale para a instalação inteira, não só para esta conta
+  const ativas = await prisma.unit.findMany({
+    where: { isActive: true },
     select: { id: true, slug: true, name: true, metaWabaId: true, metaAccessToken: true, igUserId: true, igAccessToken: true },
     orderBy: { slug: 'asc' },
   });
+  const titulares = titularesDeWaba(ativas);
+  const pedidas = new Set(doSlug ? [doSlug] : daConta);
+  const lista: UnidadeCarregada[] = ativas
+    .filter((u) => pedidas.has(u.slug))
+    .map((u) => {
+      const c = credencialDoWhatsapp(u);
+      return { ...u, whatsapp: { waba: c.ok ? c.wabaId : null, token: c.ok ? c.token : null, origemDaWaba: c.ok ? c.origemWaba : null, compartilhada: ehCompartilhada(u, titulares) } };
+    });
   // unidade da conta, mas inativa (ou ausente no banco): para quem pede é «não existe», a mesma resposta
   if (doSlug !== undefined && lista.length === 0) {
     res.status(404).json({ error: 'unidade não encontrada nesta conta' });
@@ -110,7 +125,9 @@ export const parametroInvalido = (res: Response, e: { erro: { campo: string; mot
   res.status(400).json({ error: 'parametro_invalido', ...e.erro });
 };
 
-const temWaba = (u: UnidadeCarregada): boolean => !!u.metaWabaId && !!u.metaAccessToken;
+const temWaba = (u: UnidadeCarregada): boolean => !!u.whatsapp.waba && !!u.whatsapp.token;
+/** a WABA e o token resolvidos no formato que o sync e a sonda leem */
+const credDoWhatsapp = (u: UnidadeCarregada) => ({ metaWabaId: u.whatsapp.waba, metaAccessToken: u.whatsapp.token });
 
 /**
  * A moeda da WABA de quem TEM custo sincronizado, pela MESMA função das outras telas (`moedaDaUnidade`: a da linha mais recente). Quem nunca teve
@@ -126,8 +143,14 @@ async function ultimoCustoDas(ids: string[]): Promise<Map<string, { primeiro: Da
   return new Map(l.map((c) => [c.unitId, { primeiro: c._min.date, sync: c._max.syncedAt }]));
 }
 
-/** O estado de cada fonte por unidade, só pela configuração e pelo que já foi sincronizado (sem falar com a Meta). */
-async function fontesPorUnidade(unidades: UnidadeCarregada[], agora: number): Promise<Map<string, FonteDeUnidade[]>> {
+export const MOTIVO_WABA_COMPARTILHADA = 'esta clínica divide o número de WhatsApp com outra: o custo e os modelos aparecem uma vez só, na clínica titular, para não serem somados duas vezes';
+export const MOTIVO_CONTA_APP_BUSINESS = 'a Meta não fornece números de modelo para contas do aplicativo WhatsApp Business; os números mostrados são os envios registrados pelo CRM';
+
+/**
+ * O estado de cada fonte por unidade, pela configuração e pelo que já foi sincronizado. Só o tipo da conta do WhatsApp (aplicativo × API) pode ir à Meta, UMA
+ * consulta por WABA a cada 6 h (`whatsapp-conta-app.ts`), e só para quem ainda não tem número de modelo.
+ */
+async function fontesPorUnidade(unidades: UnidadeCarregada[], agora: number, comTipoDaConta = false): Promise<Map<string, FonteDeUnidade[]>> {
   const ids = unidades.map((u) => u.id);
   const [custo, modelos, vinculos] = await Promise.all([
     ultimoCustoDas(ids),
@@ -139,6 +162,9 @@ async function fontesPorUnidade(unidades: UnidadeCarregada[], agora: number): Pr
   const ultimoModelo = new Map(modelos.map((c) => [c.unitId, c._max.syncedAt]));
   // o Instagram vem do CRM (a caixa que a clínica conectou): a fonte dele é montada à parte (`metricas-v1-instagram-fonte.ts`)
   const instagram = new Map(await Promise.all(unidades.map(async (u): Promise<[string, FonteDeUnidade]> => [u.slug, await fonteInstagramDaUnidade(u)])));
+  // só `/v1/fontes` pergunta o tipo da conta (e espera no máximo 2,5 s, a consulta segue e aprende no cache); custos e modelos nunca esperam a Meta por causa disto
+  const semModelos = comTipoDaConta ? unidades.filter((u) => temWaba(u) && !u.whatsapp.compartilhada && !ultimoModelo.get(u.id)) : [];
+  const tipos = new Map(await Promise.all(semModelos.map(async (u): Promise<[string, TipoDaContaWhatsapp]> => [u.slug, await tipoDaContaSemDemora(credDoWhatsapp(u))])));
   return new Map(
     unidades.map((u) => {
       const anuncio = resolverCredencialDeAnuncio(u.slug, process.env, u.metaAccessToken, vinculos.get(u.id)?.adAccountId ?? null);
@@ -150,7 +176,12 @@ async function fontesPorUnidade(unidades: UnidadeCarregada[], agora: number): Pr
           modelos: { credencial: temWaba(u), ultimaSync: ultimoModelo.get(u.id) ?? null },
           anuncios: 'falta' in anuncio ? { falta: anuncio.falta, escolherConta: anuncio.estado === 'escolher' } : { falta: [] },
           instagram: { credencial: false },
-        }).map((f) => (f.fonte === 'instagram' ? instagram.get(u.slug) ?? f : f)),
+        }).map((f): FonteDeUnidade => {
+          if (f.fonte === 'instagram') return instagram.get(u.slug) ?? f;
+          if (u.whatsapp.compartilhada && (f.fonte === 'whatsapp_custo' || f.fonte === 'whatsapp_modelos')) return { ...f, estado: 'parcial', moeda: null, atualizadoEm: null, motivo: MOTIVO_WABA_COMPARTILHADA, codigo: 'waba_compartilhada' };
+          if (f.fonte === 'whatsapp_modelos' && f.estado !== 'ok' && f.estado !== 'conectar' && tipos.get(u.slug) === 'app_business') return { ...f, estado: 'parcial', modo: 'registrado_pelo_crm', motivo: MOTIVO_CONTA_APP_BUSINESS, codigo: 'modelos_conta_app_business' };
+          return f;
+        }),
       ] as const;
     }),
   );
@@ -169,14 +200,14 @@ export async function fontesV1Handler(req: Request, res: Response): Promise<void
   try {
     const unidades = await unidadesDaConta(req, res, a);
     if (!unidades) return;
-    const porUnidade = await fontesPorUnidade(unidades, Date.now());
+    const porUnidade = await fontesPorUnidade(unidades, Date.now(), true);
     res.json(
       envelope({
         conta: a.conta,
         unidades: unidades.map((u) => u.slug),
         dados: { unidades: unidades.map((u) => ({ unidade: u.slug, nome: u.name, fontes: porUnidade.get(u.slug) ?? [] })) },
         fontes: resumoDasFontes(porUnidade, ['whatsapp_custo', 'whatsapp_modelos', 'meta_ads', 'instagram']),
-        avisos: ['«ok» aqui quer dizer configurado e com dado recente; não prova que o número bate com a Meta. Só a leitura de WhatsApp (custos e modelos) e do Instagram existe na API por enquanto.'],
+        avisos: ['«ok» aqui quer dizer configurado e com dado recente; não prova que o número bate com a Meta. Só a leitura de WhatsApp (custos e modelos) e do Instagram existe na API por enquanto. O tipo da conta do WhatsApp (aplicativo × API) é conferido na Meta no máximo 1 vez a cada 6 h por WABA.'],
       }),
     );
   } catch (e) {
@@ -198,7 +229,8 @@ export async function whatsappCustosV1Handler(req: Request, res: Response): Prom
   try {
     const unidades = await unidadesDaConta(req, res, a);
     if (!unidades) return;
-    const ids = unidades.map((u) => u.id);
+    // clínica que divide a WABA com outra NÃO soma o custo (ele é da titular): mesmo que o sync antigo tenha gravado linhas para as duas, só a titular conta
+    const ids = unidades.filter((u) => !u.whatsapp.compartilhada).map((u) => u.id);
     const desde = comparar ? periodo.anterior.de : periodo.de;
     const [linhas, ultimos, porUnidade] = await Promise.all([
       prisma.whatsappCostDaily.findMany({
@@ -246,13 +278,28 @@ export async function whatsappCustosV1Handler(req: Request, res: Response): Prom
 
 // ── GET /v1/whatsapp/modelos ─────────────────────────────────────────────────────────────────────
 
-type EstadoDosInsights = 'ok' | 'desligados' | 'sem_dados' | 'conectar' | 'indisponivel';
+type EstadoDosInsights = 'ok' | 'desligados' | 'sem_dados' | 'conectar' | 'indisponivel' | 'conta_app_business' | 'waba_compartilhada';
 const MOTIVO_DOS_INSIGHTS: Record<Exclude<EstadoDosInsights, 'ok'>, string> = {
   desligados: 'insights de modelo desligados na Meta',
   sem_dados: 'nenhum envio de modelo sincronizado neste período',
   conectar: 'falta a WABA ou o token do WhatsApp',
   indisponivel: 'não consegui consultar a Meta agora',
+  conta_app_business: MOTIVO_CONTA_APP_BUSINESS,
+  waba_compartilhada: MOTIVO_WABA_COMPARTILHADA,
 };
+
+/** Os modelos que o CRM da unidade enviou no período (ou `null` se a leitura do CRM não está ligada ou falhou: a API segue só com a Meta). */
+async function modelosRegistradosPeloCrm(u: UnidadeCarregada, periodo: { de: string; ate: string }) {
+  try {
+    const conta = contaDoCrmDaUnidade(u.slug);
+    // o CRM é uma conta por clínica: conta que atende mais de uma unidade ativa não diz de qual é cada envio (o mesmo número iria para as duas)
+    if (conta === null || (await contaTemVariasUnidadesAtivas(conta))) return null;
+    const r = await modelosDoCrm(conta, periodo.de, periodo.ate);
+    return r.ok ? agregarModelosDoCrm(r.linhas) : null;
+  } catch {
+    return null; // o CRM é complemento: falhou, a API segue só com a Meta
+  }
+}
 
 export async function whatsappModelosV1Handler(req: Request, res: Response): Promise<void> {
   const a = await abrir(req, res);
@@ -270,41 +317,72 @@ export async function whatsappModelosV1Handler(req: Request, res: Response): Pro
     const dados = await Promise.all(
       unidades.map(async (u) => {
         const dela = linhas.filter((l) => l.unitId === u.id).map((l) => ({ nome: l.templateName, idioma: l.language, enviadas: l.sent, entregues: l.delivered, lidas: l.read, cliques: l.clicked }));
+        const crm = await modelosRegistradosPeloCrm(u, periodo);
+        const crmTemNumero = !!crm && crm.totais.enviadas > 0;
         let estado: EstadoDosInsights;
         if (!temWaba(u)) estado = 'conectar';
+        else if (u.whatsapp.compartilhada) estado = 'waba_compartilhada';
         else if (dela.length > 0) estado = 'ok';
+        else if ((await tipoDaContaWhatsapp(credDoWhatsapp(u))) === 'app_business') estado = 'conta_app_business'; // a Meta NUNCA fornece: nem se pergunta
         else {
           // tabela vazia = «desligado» OU «ninguém enviou»: a sonda (1 consulta por WABA por hora) separa os dois
-          const s = await sondarInsightsDeModelo(u);
+          const s = await sondarInsightsDeModelo(credDoWhatsapp(u));
           estado = s === 'desligados' ? 'desligados' : s === 'indisponivel' ? 'indisponivel' : 'sem_dados';
         }
-        const { modelos, totais } = agregarModelos(dela);
+        const meta = agregarModelos(dela);
+        // de onde saem os números: a Meta quando ela entrega; senão o que o CRM registrou (a clínica sem número da Meta continua com o dela)
+        // (a clínica que divide a WABA e a sem WABA também ficam com o que o CRM delas registrou: o CRM é uma conta por clínica, nada se soma duas vezes)
+        const fonteDosNumeros: 'meta' | 'crm' | null = estado === 'ok' ? 'meta' : crmTemNumero ? 'crm' : null;
+        const escolhido = fonteDosNumeros === 'meta' ? meta : fonteDosNumeros === 'crm' ? crm : null;
         return {
           unidade: u.slug,
           nome: u.name,
           insights: { estado, motivo: estado === 'ok' ? null : MOTIVO_DOS_INSIGHTS[estado] },
-          modelos,
-          totais: estado === 'ok' ? totais : null,
+          fonteDosNumeros,
+          modelos: escolhido ? escolhido.modelos : [],
+          totais: escolhido ? escolhido.totais : null,
+          // as duas fontes lado a lado quando as duas têm número (a Meta é a que vale; o CRM só enxerga o que ele mesmo mandou)
+          crm: fonteDosNumeros === 'meta' && crmTemNumero && crm ? { totais: crm.totais, diferenca: diferencaCrmMeta(meta.totais, crm.totais) } : null,
         };
       }),
     );
-    // a fonte de cada unidade diz a verdade sobre os insights (o resumo da conta sai dela)
+    // a fonte de cada unidade diz a verdade sobre os modelos (o resumo da conta sai dela)
     for (const d of dados) {
       const f = porUnidade.get(d.unidade)?.find((x) => x.fonte === 'whatsapp_modelos');
-      if (f && (d.insights.estado === 'desligados' || d.insights.estado === 'indisponivel') && f.estado !== 'conectar') Object.assign(f, { estado: d.insights.estado === 'indisponivel' ? 'erro' : 'parcial', motivo: d.insights.motivo, codigo: d.insights.estado === 'indisponivel' ? 'meta_indisponivel' : 'insights_desligados' });
+      if (!f || f.estado === 'conectar') continue;
+      const e = d.insights.estado;
+      if (e === 'desligados' || e === 'indisponivel') Object.assign(f, { estado: e === 'indisponivel' ? 'erro' : 'parcial', motivo: d.insights.motivo, codigo: e === 'indisponivel' ? 'meta_indisponivel' : 'insights_desligados' });
+      else if (e === 'conta_app_business') Object.assign(f, { estado: 'parcial', modo: 'registrado_pelo_crm', motivo: d.insights.motivo, codigo: 'modelos_conta_app_business' });
+      if (d.fonteDosNumeros === 'crm') Object.assign(f, { modo: 'registrado_pelo_crm' });
     }
-    const somados = somarTotais(dados.flatMap((d) => (d.totais ? [d.totais] : [])));
+    // O total da conta NÃO mistura as fontes: `totais` é só o que a Meta contou (como sempre foi); o que o CRM registrou (outro critério: inclui as que falharam, sem cliques) vai em `totaisCrm`.
+    const somados = somarTotais(dados.flatMap((d) => (d.fonteDosNumeros === 'meta' && d.totais ? [{ enviadas: d.totais.enviadas, entregues: d.totais.entregues, lidas: d.totais.lidas, cliques: d.totais.cliques ?? 0 }] : [])));
+    const doCrm = dados.flatMap((d) => (d.fonteDosNumeros === 'crm' && d.totais ? [d.totais] : []));
+    const somadosCrm = doCrm.length
+      ? (() => {
+          const t = { enviadas: 0, entregues: 0, lidas: 0, falhas: 0 };
+          for (const x of doCrm) {
+            t.enviadas += x.enviadas;
+            t.entregues += x.entregues;
+            t.lidas += x.lidas;
+            t.falhas += 'falhas' in x && typeof x.falhas === 'number' ? x.falhas : 0;
+          }
+          return { ...t, cliques: null, taxaEntrega: taxa(t.entregues, t.enviadas), taxaLeitura: taxa(t.lidas, t.entregues), taxaClique: null };
+        })()
+      : null;
     res.json(
       envelope({
         conta: a.conta,
         unidades: unidades.map((u) => u.slug),
         periodo,
-        dados: { unidades: dados, totais: somados },
+        dados: { unidades: dados, totais: somados, totaisCrm: somadosCrm },
         fontes: resumoDasFontes(porUnidade, ['whatsapp_modelos']),
         avisos: [
           'Só contagens por modelo (enviadas, entregues, lidas, cliques); a Meta não mede custo por modelo — veja o custo por categoria em /v1/whatsapp/custos.',
           'Os dias das contagens são os baldes diários da Meta (UTC), não o dia de Belém: o fim da noite de Belém cai no dia seguinte.',
+          'Cada clínica traz os números da fonte dela (fonteDosNumeros): «meta» = o que a Meta conta; «crm» = os envios de modelo que o CRM registrou, com o status de entrega que o WhatsApp devolveu (o status é o estado atual da mensagem: o número de um dia pode crescer; cliques o CRM não tem). `dados.totais` soma só as clínicas com número da Meta; as clínicas pelo CRM somam em `dados.totaisCrm` (outro critério), nunca misturadas.',
           ...dados.filter((d) => d.insights.estado === 'desligados').map((d) => `${d.unidade}: insights de modelo desligados na Meta (ligue no WhatsApp Manager para ter número).`),
+          ...dados.filter((d) => d.insights.estado === 'conta_app_business').map((d) => `${d.unidade}: conta do aplicativo WhatsApp Business — a Meta não fornece números de modelo; ${d.fonteDosNumeros === 'crm' ? 'os números são os envios registrados pelo CRM' : 'ainda não há envio de modelo registrado pelo CRM neste período'}.`),
         ],
       }),
     );

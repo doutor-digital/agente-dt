@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
+import { comCredencialResolvida, titularesDeWaba } from '../lib/whatsapp-credencial.js';
 import {
   fetchPricingAnalytics,
   fetchTemplateAnalytics,
@@ -275,17 +276,21 @@ export async function syncUnitWhatsappCosts(
 export async function syncAllUnitsWhatsappCosts(
   options: { lookbackDays?: number; dryRun?: boolean } = {},
 ): Promise<SyncUnitResult[]> {
-  const units = await prisma.unit.findMany({
-    where: {
-      isActive: true,
-      metaWabaId: { not: null },
-      metaAccessToken: { not: null },
-    },
+  // A WABA e o token vêm da regra única (`whatsapp-credencial.ts`): o que está em `units`, a WABA que a clínica conectou no CRM e os tokens do
+  // ambiente. WABA dividida entre clínicas (Petrópolis + Caxias) é sincronizada UMA vez, na titular: sem isso o custo seria gravado e somado duas vezes.
+  const ativas = await prisma.unit.findMany({
+    where: { isActive: true },
     select: { id: true, slug: true, metaWabaId: true, metaAccessToken: true },
+    orderBy: { slug: 'asc' },
   });
+  const titulares = titularesDeWaba(ativas);
+  const resolvidas = ativas.map((u) => comCredencialResolvida(u)).filter((u) => u.credencialDoWhatsapp.ok);
+  const compartilhadas = resolvidas.filter((u) => titulares.get(u.metaWabaId ?? '') !== u.slug).map((u) => u.slug);
+  if (compartilhadas.length) logger.info({ unidades: compartilhadas }, 'whatsapp-cost-sync: WABA dividida com outra unidade; sincroniza só a titular');
+  const units = resolvidas.filter((u) => titulares.get(u.metaWabaId ?? '') === u.slug).map(({ id, slug, metaWabaId, metaAccessToken }) => ({ id, slug, metaWabaId, metaAccessToken }));
 
   if (units.length === 0) {
-    logger.info('whatsapp-cost-sync: nenhuma Unit com metaWabaId+metaAccessToken');
+    logger.info('whatsapp-cost-sync: nenhuma Unit com WABA e token (units, CRM ou ambiente)');
     return [];
   }
 

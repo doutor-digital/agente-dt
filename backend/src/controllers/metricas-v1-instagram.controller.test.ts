@@ -69,7 +69,7 @@ const foto = (unitId: string, d: string, followers: number | null, follows = 10,
 function semear() {
   const falso = {
     unit: {
-      findMany: async (a: any) => unidades.filter((x) => a.where.slug.in.includes(x.slug)),
+      findMany: async (a: any) => unidades.filter((x) => !a.where.slug || a.where.slug.in.includes(x.slug)),
       count: async (a: any) => unidades.filter((x) => a.where.slug.in.includes(x.slug) && (!a.where.isActive || (x as any).isActive !== false)).length,
     },
     whatsappCostDaily: { findMany: async () => [], findFirst: async () => null, groupBy: async () => [] },
