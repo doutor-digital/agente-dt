@@ -19,6 +19,8 @@ export interface ConsultaReconciliada {
    * quando ela devolveu a consulta. Opcional: quem não achou a consulta não sabe o status.
    */
   idStatus?: number | null;
+  /** Nome do paciente NA FRANQUIA (dono do agendamento) — o cartão do Kommo pode ter o nome de quem tem o celular. */
+  paciente?: string | null;
 }
 
 const JANELA_DIAS = 90;
@@ -64,6 +66,7 @@ interface Achado {
   hora: string | null;
   idStatus: number | null;
   especialista: string | null;
+  paciente: string | null;
 }
 
 async function pelosAgendamentosDoPaciente(
@@ -82,6 +85,7 @@ async function pelosAgendamentosDoPaciente(
     // A franquia manda "DR. FULANO"; quem atende é fisioterapeuta. Normalizo aqui,
     // na fonte, porque daqui esse nome vai pro lembrete de véspera do paciente.
     especialista: comQuemVaiSerAtendido(s.physicalTherapist),
+    paciente: s.clientName,
   };
 }
 
@@ -104,6 +108,7 @@ async function procurar(
     hora: achado.timeLocal,
     idStatus: achado.idStatus,
     especialista: comQuemVaiSerAtendido(achado.physicalTherapist),
+    paciente: achado.clientName,
   };
 }
 
@@ -203,6 +208,7 @@ async function reconciliar(unit: Unit, kommoLeadId: number): Promise<ConsultaRec
       mudou,
       especialista: achado.especialista,
       idStatus: achado.idStatus,
+      paciente: achado.paciente,
     };
   } catch (err) {
     logger.warn(
