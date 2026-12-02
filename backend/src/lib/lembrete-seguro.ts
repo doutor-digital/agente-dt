@@ -38,6 +38,9 @@ export function estadoDoLembreteSeguro(slug: string, env: NodeJS.ProcessEnv = pr
 /** Quanto tempo antes um lembrete de outro ainda conta como "este paciente já foi lembrado": cobre a véspera de robô (24 h) com folga. */
 export const JANELA_LEMBRETE_DE_OUTRO_MS = 30 * 3600_000;
 
+/** Uma saída até 20 min de uma marca de envio do servidor é o envio do servidor (a marca sai logo depois de o canal aceitar). */
+export const JUNTO_DO_NOSSO_ENVIO_MS = 20 * 60_000;
+
 /** Quem ainda é nosso: o que o servidor/a Sofia já disse (gravado no nosso banco). O Kommo pode partir a fala longa, por isso o prefixo. */
 function ehNossaFala(texto: string, nossasFalas: readonly string[]): boolean {
   const alvo = normalizar(texto).slice(0, 60);
@@ -55,6 +58,8 @@ export function lembreteDeOutroNaConversa(args: {
   /** "AAAA-MM-DDTHH:mm" local da consulta */
   quando: string;
   nossasFalas: readonly string[];
+  /** Quando o SERVIDOR mandou lembrete desta consulta (marcas do D-2/D-1): o que saiu junto é nosso — vale também para modelo/Salesbot, que não grava o texto. */
+  nossosEnviosEm?: readonly Date[];
   agora?: Date;
 }): { haHoras: number } | null {
   const hora = args.quando.slice(11, 16);
@@ -64,6 +69,7 @@ export function lembreteDeOutroNaConversa(args: {
     const idade = agora - m.em.getTime();
     if (m.direcao !== 'saida' || idade < 0 || idade > JANELA_LEMBRETE_DE_OUTRO_MS) continue;
     if (ehNossaFala(m.texto, args.nossasFalas)) continue;
+    if ((args.nossosEnviosEm ?? []).some((e) => Math.abs(e.getTime() - m.em.getTime()) <= JUNTO_DO_NOSSO_ENVIO_MS)) continue;
     if (/agendamento confirmado/i.test(m.texto)) continue; // a confirmação do agendamento não é lembrete
     if (lembreteDaMensagem(m.texto) !== 'consulta') continue;
     if (horaDaMensagem(m.texto) !== hora) continue;
@@ -74,17 +80,19 @@ export function lembreteDeOutroNaConversa(args: {
 
 /**
  * O nome do cumprimento. A franquia sabe de quem é a consulta; o título do cartão é o que a Sofia gravou e o perfil do WhatsApp é de quem
- * tem o celular (a mãe, a filha). `divergente` = os dois primeiros nomes existem e não batem — vai para o «seco», sem nome nenhum no registro.
+ * tem o celular (a mãe, a filha). Só um deles serve: usa-o. Os dois servem e BATEM: usa. Os dois servem e NÃO batem (`divergente`, ex.: o
+ * telefone da família): cumprimento sem nome, e a divergência vai para o «seco» (sem nome nenhum no registro).
  */
 export function nomeDoLembrete(args: { tituloDoCartao: string | null | undefined; pacienteNaFranquia: string | null | undefined }): {
-  /** o texto cru que `primeiroNomeDoPaciente` reduz ao primeiro nome (franquia, quando serve; senão o título) */
+  /** o texto cru que `primeiroNomeDoPaciente` reduz ao primeiro nome; null = cumprimento SEM nome ("Oi!") */
   titulo: string | null;
   divergente: boolean;
 } {
   const daFranquia = nomeApresentavel(args.pacienteNaFranquia, null);
   const doCartao = nomeApresentavel(args.tituloDoCartao, null);
-  const semAcento = (s: string) => normalizar(s);
-  const divergente = !!daFranquia && !!doCartao && semAcento(daFranquia) !== semAcento(doCartao);
+  const divergente = !!daFranquia && !!doCartao && normalizar(daFranquia) !== normalizar(doCartao);
+  // Divergiu: o cartão é de quem conversa (a mãe) e a consulta é de outra pessoa (a filha) — qualquer um dos dois nomes erraria o cumprimento. Sem nome.
+  if (divergente) return { titulo: null, divergente };
   return { titulo: daFranquia ? (args.pacienteNaFranquia ?? null) : (args.tituloDoCartao ?? null), divergente };
 }
 
@@ -134,6 +142,7 @@ export function montarFatos(a: {
   /** a marca do reforço D-2 DESTA consulta existe (só ela amarra a resposta guardada a este horário) */
   reforcoDestaConsultaEnviado: boolean;
   nossasFalas: readonly string[];
+  nossosEnviosEm?: readonly Date[];
   agora?: Date;
 }): FatosDoLembrete {
   const quando = a.consulta?.estado === 'confirmada' ? (a.consulta.quando ?? null) : null;
@@ -145,7 +154,7 @@ export function montarFatos(a: {
     desistiu: !!a.oficiais && !!desistenciaEscrita(a.oficiais, a.marcadaEm),
     confirmadaNaFranquia: jaConfirmou({ idStatus: a.consulta?.idStatus ?? null, oficiais: a.oficiais, agora: a.agora }),
     confirmouNoWhatsapp: a.toque === 'd1' && a.respostaGuardadaConfirmou && a.reforcoDestaConsultaEnviado,
-    lembreteDeOutro: quando ? lembreteDeOutroNaConversa({ oficiais: a.oficiais, quando, nossasFalas: a.nossasFalas, agora: a.agora }) : null,
+    lembreteDeOutro: quando ? lembreteDeOutroNaConversa({ oficiais: a.oficiais, quando, nossasFalas: a.nossasFalas, nossosEnviosEm: a.nossosEnviosEm, agora: a.agora }) : null,
   };
 }
 

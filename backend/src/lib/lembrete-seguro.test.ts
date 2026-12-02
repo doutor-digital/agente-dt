@@ -127,12 +127,25 @@ test('o lembrete que o PRÓPRIO servidor mandou (reforço D-2, gravado no nosso 
   assert.deepEqual(m.lembreteDeOutroNaConversa({ oficiais: [saida(nosso, 24)] as never, quando: QUANDO, nossasFalas: [], agora: AGORA }), { haHoras: 24 });
 });
 
-test('«nome trocado»: o cumprimento vem do paciente da FRANQUIA; sem franquia, do cartão; e a divergência é avisada', () => {
-  assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: 'MARIA SOUZA 03/12/2026', pacienteNaFranquia: 'ANA CLARA SOUZA' }), { titulo: 'ANA CLARA SOUZA', divergente: true });
-  assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: 'Ana Souza', pacienteNaFranquia: 'ANA CLARA SOUZA' }), { titulo: 'ANA CLARA SOUZA', divergente: false });
-  assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: 'MARIA SOUZA', pacienteNaFranquia: null }), { titulo: 'MARIA SOUZA', divergente: false }, 'franquia sem nome: cartão');
+test('«nome trocado»: o cumprimento vem do paciente da FRANQUIA; sem franquia, do cartão; se discordam, sem nome', () => {
+  assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: 'Ana Souza', pacienteNaFranquia: 'ANA CLARA SOUZA' }), { titulo: 'ANA CLARA SOUZA', divergente: false }, 'batem: franquia');
+  assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: 'Ana Souza', pacienteNaFranquia: null }), { titulo: 'Ana Souza', divergente: false }, 'franquia sem nome: cartão');
   assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: 'MARIA SOUZA', pacienteNaFranquia: '123' }), { titulo: 'MARIA SOUZA', divergente: false }, 'nome da franquia que não parece nome: cartão');
+  assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: null, pacienteNaFranquia: 'PEDRO LIMA' }), { titulo: 'PEDRO LIMA', divergente: false }, 'cartão sem nome: franquia');
   assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: null, pacienteNaFranquia: null }), { titulo: null, divergente: false });
+  // telefone da família: o cartão é da Maria (quem conversa) e a consulta é do Pedro — qualquer um dos dois nomes erraria. Sem nome.
+  assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: 'MARIA SOUZA 03/12/2026', pacienteNaFranquia: 'PEDRO SOUZA' }), { titulo: null, divergente: true });
+});
+
+test('o que saiu junto de um envio do PRÓPRIO servidor (modelo/Salesbot não gravam o texto) não vale como lembrete de outro', () => {
+  const texto = 'Olá, Maria. A sua consulta é depois de amanhã.\nData e horário: 03/12/2026 14:30\nEstá tudo certo?';
+  const d2 = horasAtras(24);
+  const sem = m.lembreteDeOutroNaConversa({ oficiais: [saida(texto, 24)] as never, quando: QUANDO, nossasFalas: [], agora: AGORA });
+  assert.deepEqual(sem, { haHoras: 24 }, 'sem a marca do servidor pareceria de outro');
+  const com = m.lembreteDeOutroNaConversa({ oficiais: [saida(texto, 24)] as never, quando: QUANDO, nossasFalas: [], nossosEnviosEm: [new Date(d2.getTime() + 2 * 60_000)], agora: AGORA });
+  assert.equal(com, null, 'a marca do D-2 foi gravada 2 min depois da saída: é nossa');
+  const longe = m.lembreteDeOutroNaConversa({ oficiais: [saida(texto, 24)] as never, quando: QUANDO, nossasFalas: [], nossosEnviosEm: [new Date(d2.getTime() + 60 * 60_000)], agora: AGORA });
+  assert.deepEqual(longe, { haHoras: 24 }, 'marca de uma hora depois: a saída é de outro');
 });
 
 test('o motivo da tela não carrega nome de paciente e diz de onde veio', () => {

@@ -45,7 +45,7 @@ import {
 // de qual consulta ele está falando). Reexportada aqui para quem já importava deste módulo.
 export { chaveDaConfirmacao, prefixoDoToque, type Toque };
 import { emPausa } from './pausa-unidade.js';
-import { avisoRecente, marcarAviso } from './aviso-dedupe.js';
+import { avisoRecente, marcadoEm, marcarAviso } from './aviso-dedupe.js';
 import { PAUSA_POR } from '../agent/teto-mensal.js';
 import type { Unit } from '@prisma/client';
 import { automacaoLigada } from './automacoes-estado.js';
@@ -92,6 +92,9 @@ const LEGADO_ATE = Date.parse('2026-09-26T00:00:00Z');
  * perguntado aquele horário, não se pergunta de novo, e horário novo é chave nova.
  */
 const POR_CONSULTA_MS = 30 * 24 * 3600_000;
+
+/** Unidades com a véspera no robô do Kommo: quantas consultas o «só no papel» anota por varredura (cada uma lê cartão e conversa no Kommo). */
+const MAX_ANOTACOES_POR_VARREDURA = 80;
 
 const SWEEP_MS = 60 * 60_000;
 let timer: NodeJS.Timeout | null = null;
@@ -383,6 +386,10 @@ async function avaliarSeguro(a: {
         select: { content: true },
       })
     : [];
+  // Quando o SERVIDOR lembrou esta consulta (D-2 e D-1): a saída do canal junto dessas marcas é nossa, mesmo quando foi modelo/Salesbot (não grava o texto).
+  const nossosEnviosEm = (
+    await Promise.all([marcadoEm(unit.id, leadId, chaveDaConfirmacao('d2', quando)), marcadoEm(unit.id, leadId, chaveDaConfirmacao('d1', quando))])
+  ).filter((d): d is Date => !!d);
   const fatos = montarFatos({
     estado: a.estado,
     consulta,
@@ -395,6 +402,7 @@ async function avaliarSeguro(a: {
     respostaGuardadaConfirmou: conv?.confirmacaoD1Resposta === 'confirmou',
     reforcoDestaConsultaEnviado: a.toque === 'd1' && (await avisoRecente(unit.id, leadId, chaveDaConfirmacao('d2', quando), POR_CONSULTA_MS)),
     nossasFalas: nossas.map((m) => m.content),
+    nossosEnviosEm,
   });
   return { fatos, decisao: decidirLembrete(fatos), nome: nomeDoLembrete({ tituloDoCartao: a.tituloDoCartao, pacienteNaFranquia: consulta.paciente }) };
 }
@@ -419,7 +427,7 @@ function anotar(
       av.decisao.acao === 'pular'
         ? motivoPorExtenso(av.decisao.motivo, av.fatos)
         : av.nome.divergente
-          ? 'passa em todas as checagens; o nome do cartão não é o do paciente na franquia (ligada, o cumprimento usa o da franquia)'
+          ? 'passa em todas as checagens; o nome do cartão não é o do paciente na franquia (ligada, o cumprimento sai sem nome)'
           : 'passa em todas as checagens',
   });
 }
@@ -430,17 +438,17 @@ async function anotarDoRobo(
   kommo: KommoClient,
   link: { kommoLeadId: number; updatedAt: Date },
   consulta: ConsultaReconciliada & { quando: string },
-  estado: 'ligado' | 'seco',
   nomeDaEtapa: (pipelineId: number | undefined, statusId: number) => Promise<string | null>,
-): Promise<void> {
+): Promise<boolean> {
   const lead = await kommo.getLead(link.kommoLeadId).catch(() => null);
   const etapa = lead?.status_id ? await nomeDaEtapa(lead.pipeline_id, lead.status_id) : null;
   const oficiais = await mensagensOficiais(kommo, link.kommoLeadId, 40).catch(() => null);
   const av = await avaliarSeguro({
-    unit, leadId: link.kommoLeadId, toque: 'd1', consulta, chave: chaveDaConfirmacao('d1', consulta.quando), estado,
+    unit, leadId: link.kommoLeadId, toque: 'd1', consulta, chave: chaveDaConfirmacao('d1', consulta.quando), estado: 'seco',
     statusId: lead?.status_id ?? null, etapa, oficiais, marcadaEm: consulta.mudou ? new Date() : link.updatedAt, tituloDoCartao: lead?.name ?? null,
   });
   anotar(unit, link.kommoLeadId, 'd1', consulta.quando, 'robo-kommo', av, etapa);
+  return true;
 }
 
 async function lembrarUnidade(unit: Unit): Promise<void> {
@@ -511,12 +519,14 @@ async function lembrarUnidade(unit: Unit): Promise<void> {
     if (toque === 'd2' && !quais.d2) continue;
     if (toque === 'd1' && vesperaDoKommo) {
       conta.robo_kommo++;
-      // O robô do Kommo manda a véspera aqui; o servidor não. Em «só no papel» (ou ligada) anota o que FARIA, para comparar com o que o robô mandou.
-      if (seguro !== 'desligado') {
-        await anotarDoRobo(unit, kommo, link, consulta as ConsultaReconciliada & { quando: string }, seguro, nomeDaEtapa).catch((err) =>
-          logger.warn({ unit: unit.slug, kommoLeadId: link.kommoLeadId, err: String(err) }, 'lembrete-seguro: falha ao anotar a véspera do robô (ignorada)'),
-        );
-        conta.seguro_anotou++;
+      // O robô do Kommo manda a véspera aqui; o servidor não. Em «só no papel» anota o que FARIA, para comparar com o que o robô mandou
+      // (ligada não muda nada nestas unidades). Teto por varredura: cada anotação lê o cartão e a conversa no Kommo.
+      if (seguro === 'seco' && conta.seguro_anotou < MAX_ANOTACOES_POR_VARREDURA) {
+        const gravou = await anotarDoRobo(unit, kommo, link, consulta as ConsultaReconciliada & { quando: string }, nomeDaEtapa).catch((err) => {
+          logger.warn({ unit: unit.slug, kommoLeadId: link.kommoLeadId, err: String(err) }, 'lembrete-seguro: falha ao anotar a véspera do robô (ignorada)');
+          return false;
+        });
+        if (gravou) conta.seguro_anotou++;
       }
       continue;
     }
@@ -583,25 +593,28 @@ async function lembrarUnidade(unit: Unit): Promise<void> {
       }
 
       // Chave `lembrete-seguro`: as checagens que faltavam (já confirmou, outro já lembrou, nome da franquia). Etapa e desistência já saíram acima.
+      // Falha daqui (banco, leitura) NUNCA segura nem muda o envio: a véspera sai como sempre. Sem marca de «avisado» nos pulos: a próxima varredura reavalia.
       let tituloDoEnvio = lead?.name ?? null;
       if (seguro !== 'desligado') {
-        const av = await avaliarSeguro({
-          unit, leadId: link.kommoLeadId, toque: toque as 'd1' | 'd2', consulta, chave, estado: seguro,
-          statusId: lead?.status_id ?? null, etapa, oficiais, marcadaEm, tituloDoCartao: lead?.name ?? null,
-        });
-        if (seguro === 'ligado') {
-          // «Já confirmou no WhatsApp» com Salesbot de lembrete na unidade (Imperatriz) NÃO é para calar: o caminho abaixo manda o «já está garantida».
-          if (av.decisao.acao === 'pular' && !(botLembrete && av.decisao.motivo === 'confirmou_no_whatsapp')) {
+        try {
+          const av = await avaliarSeguro({
+            unit, leadId: link.kommoLeadId, toque: toque as 'd1' | 'd2', consulta, chave, estado: seguro,
+            statusId: lead?.status_id ?? null, etapa, oficiais, marcadaEm, tituloDoCartao: lead?.name ?? null,
+          });
+          if (seguro === 'seco') {
+            // «só no papel»: o envio segue como hoje; a tela mostra o que a chave faria
+            anotar(unit, link.kommoLeadId, toque, consulta.quando, 'servidor', av, etapa);
+            conta.seguro_anotou++;
+          } else if (av.decisao.acao === 'pular' && !(botLembrete && av.fatos.confirmouNoWhatsapp)) {
+            // (Imperatriz: quem confirmou no WhatsApp e a unidade tem Salesbot de lembrete NÃO se cala: o caminho abaixo manda o «já está garantida».)
             conta.seguro_pulou++;
-            await marcarAviso(unit.id, link.kommoLeadId, chave);
             logger.info({ unit: unit.slug, kommoLeadId: link.kommoLeadId, toque, quando: consulta.quando, motivo: av.decisao.motivo }, 'lembrete-seguro: não sai');
             continue;
+          } else {
+            tituloDoEnvio = av.nome.titulo;
           }
-          tituloDoEnvio = av.nome.titulo;
-        } else {
-          // «só no papel»: o envio segue como hoje; a tela mostra o que a chave faria
-          anotar(unit, link.kommoLeadId, toque, consulta.quando, 'servidor', av, etapa);
-          conta.seguro_anotou++;
+        } catch (err) {
+          logger.warn({ unit: unit.slug, kommoLeadId: link.kommoLeadId, toque, err: String(err) }, 'lembrete-seguro: falha nas checagens — o lembrete segue como antes');
         }
       }
 
