@@ -15,6 +15,7 @@ import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 import { enviarTelegram, type OpcoesTelegram } from './telegram.js';
 import { FALLBACK_INDISPONIVEL } from '../agent/llm-policy.js';
+import { TITULO_DA_PASSAGEM_POR_FALHA } from '../agent/passa-a-equipe-por-falha.js';
 import {
   rodarVigia,
   type EstadoAlerta,
@@ -123,19 +124,35 @@ export function criarLeituraDoBanco(): Leitura {
     },
 
     async frases(agora: Date, janelaMin: number): Promise<Frases> {
+      // Duas fontes do mesmo sinal «o paciente foi atendido por uma IA caída»: a frase de queda (mensagem da IA) e, nas unidades com a chave
+      // `erro-passa-a-equipe` LIGADA, a passagem à equipe (o paciente lê outro texto; o passo no rastro é o que marca).
       const rows = await prisma.$queryRaw<Array<{ mensagens: number; conversas: number; unidades: string[] }>>`
-        WITH t AS (SELECT (${utc(agora)}::timestamptz AT TIME ZONE 'UTC') AS agora)
+        WITH t AS (SELECT (${utc(agora)}::timestamptz AT TIME ZONE 'UTC') AS agora),
+        queda AS (
+          SELECT m.conversation_id::text AS conversa, u.name AS unidade
+            FROM messages m
+            CROSS JOIN t
+            JOIN conversations c ON c.id = m.conversation_id
+            LEFT JOIN units u ON u.id = c.unit_id
+           WHERE m.role = 'assistant'
+             AND m.created_at >= t.agora - (${janelaMin}::int * interval '1 minute')
+             AND m.created_at <= t.agora
+             AND left(m.content, ${PREFIXO_DA_FRASE.length}::int) = ${PREFIXO_DA_FRASE}
+        ),
+        passagem AS (
+          SELECT tr.thread_id AS conversa, u.name AS unidade
+            FROM execution_steps s
+            CROSS JOIN t
+            JOIN execution_traces tr ON tr.id = s.trace_id
+            LEFT JOIN units u ON u.id = tr.unit_id
+           WHERE s.created_at >= t.agora - (${janelaMin}::int * interval '1 minute')
+             AND s.created_at <= t.agora
+             AND starts_with(s.title, ${TITULO_DA_PASSAGEM_POR_FALHA})
+        )
         SELECT count(*)::int AS mensagens,
-               count(DISTINCT m.conversation_id)::int AS conversas,
-               coalesce(array_agg(DISTINCT u.name) FILTER (WHERE u.name IS NOT NULL), '{}') AS unidades
-          FROM messages m
-          CROSS JOIN t
-          JOIN conversations c ON c.id = m.conversation_id
-          LEFT JOIN units u ON u.id = c.unit_id
-         WHERE m.role = 'assistant'
-           AND m.created_at >= t.agora - (${janelaMin}::int * interval '1 minute')
-           AND m.created_at <= t.agora
-           AND left(m.content, ${PREFIXO_DA_FRASE.length}::int) = ${PREFIXO_DA_FRASE}`;
+               count(DISTINCT x.conversa)::int AS conversas,
+               coalesce(array_agg(DISTINCT x.unidade) FILTER (WHERE x.unidade IS NOT NULL), '{}') AS unidades
+          FROM (SELECT * FROM queda UNION ALL SELECT * FROM passagem) x`;
       const r = rows[0];
       return { mensagens: r?.mensagens ?? 0, conversas: r?.conversas ?? 0, unidades: r?.unidades ?? [] };
     },

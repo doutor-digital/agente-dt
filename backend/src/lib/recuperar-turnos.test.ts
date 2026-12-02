@@ -444,6 +444,7 @@ test('turnoJaAvancou: webhook, leitura de áudio/imagem, burst e a retomada NÃO
       p('THINKING', 'Áudio 1/2 transcrito (900ms): "oi"'),
       p('THINKING', 'Imagem lido (300ms): "foto"'),
       p('THINKING', '♻ Retomado após reinício do serviço'),
+      p('THINKING', '⏱ Preparo do turno: 6.4 s'),
     ]),
     false,
   );

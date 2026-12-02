@@ -1034,6 +1034,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/agent/confirmacao-adiada.ts',
   },
   {
+    id: 'erro-passa-a-equipe',
+    chave: 'ERRO_PASSA_A_EQUIPE_SLUGS',
+    nome: 'Se a IA cair, a conversa vai para a equipe (em vez de pedir ao paciente que repita)',
+    oQueFaz:
+      'Quando o modelo de IA não responde (o principal e as reservas falharam), hoje o paciente recebe «tive uma instabilidade rapidinha… pode mandar de novo?» e a Sofia segue ligada no cartão, sem ninguém avisado. Com a chave ligada a IA é pausada no cartão pelo mesmo caminho do handoff (campo de pausa, tarefa/nota, carimbo de handoff) e o paciente recebe a frase de passagem («vou te passar agora pra uma pessoa da equipe…»). Medido em produção (25/11 a 02/12/2026): 120 turnos em 19.461 (0,6 %).',
+    pegadinha:
+      'NASCE DESLIGADA; comece em «Só no papel»: o histórico da execução mostra «🧪 erro-passa-a-equipe (só no papel): … teria passado à equipe» e o paciente recebe o texto de sempre, sem pausar nada. Só troca o texto SE a pausa pegou (unidade sem campo de pausa ou com pausar_ia desligada segue com o texto de sempre). Sinal de alerta continua passando pelo caminho próprio (a frase do passe vale; não pausa duas vezes). A IA pausada volta pela reativação do handoff, como em qualquer passagem. A saída por EXCEÇÃO no nó (rara: 0 em 7 dias) só vale com a chave LIGADA; em «só no papel» só a queda do modelo é observada.',
+    risco: 'comportamento',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/passa-a-equipe-por-falha.ts',
+  },
+  {
     id: 'convite-whatsapp',
     chave: 'CONVITE_WHATSAPP_SLUGS',
     nome: 'Convite ao WhatsApp: quem escreve no Instagram/Facebook recebe UM convite com o link da clínica',

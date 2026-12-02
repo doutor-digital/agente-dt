@@ -1,0 +1,107 @@
+/**
+ * Quando o modelo está fora do ar (principal e reservas falharam), o paciente recebia "tive uma instabilidade… pode mandar de
+ * novo?" e a Sofia ficava ligada nesse cartão. Medido em produção (25/11 a 02/12/2026): 120 turnos em 19.461 (0,6 %), todos com
+ * esse texto e nenhuma pessoa avisada.
+ *
+ * CHAVE `erro-passa-a-equipe` (por unidade; env `ERRO_PASSA_A_EQUIPE_SLUGS`, padrão DESLIGADA):
+ *  - `seco`      → registra «teria passado à equipe» no histórico da execução; o paciente recebe o texto de sempre e NADA é pausado;
+ *  - `ligado`    → pausa a IA no cartão pelo MESMO caminho do handoff (`pausar_ia`: campo de pausa, tarefa/nota, carimbo, reativação) e
+ *                  o paciente recebe a frase de passagem; se a pausa não pegar, fica o texto de sempre (nunca prometer o que não aconteceu);
+ *  - `desligado` → como sempre.
+ *
+ * É o mesmo molde da trava de repetição (graph.ts: `trava.acao === 'passar_para_equipe'`) e do teto de gasto: pausa primeiro,
+ * texto depois, e só troca o texto se a pausa pegou.
+ */
+import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
+
+export const ID_ERRO_PASSA_A_EQUIPE = 'erro-passa-a-equipe';
+
+export function erroPassaAEquipeEstado(slug: string, raw: string | undefined = process.env.ERRO_PASSA_A_EQUIPE_SLUGS): Estado {
+  return estadoDaAutomacao(slug, ID_ERRO_PASSA_A_EQUIPE, raw);
+}
+
+/** O começo do passo que o vigia da rede conta (vigia-rede-banco.ts): o paciente recebe o texto da passagem, não a frase de queda. */
+export const TITULO_DA_PASSAGEM_POR_FALHA = '🔁 A IA não conseguiu responder — IA pausada e conversa passada à equipe pelo código';
+
+export function motivoDaFalha(causa: string): string {
+  return `IA fora do ar neste momento (${causa.slice(0, 120)}): a equipe assume esta conversa`;
+}
+
+export interface PassoDoRastro {
+  kind: 'THINKING' | 'ERROR';
+  title: string;
+  payload?: unknown;
+}
+
+export interface DecisaoPorFalha {
+  texto: string;
+  /** A IA foi mesmo pausada e o texto é o da passagem. */
+  passouAEquipe: boolean;
+  passo: PassoDoRastro | null;
+}
+
+/**
+ * Decide o que o paciente lê quando o modelo não respondeu — e, com a chave ligada, pausa a IA antes.
+ * `pausar` é a ferramenta `pausar_ia` do turno (já presa ao cartão da conversa); sem ela não há como passar.
+ * Nunca lança: erro na pausa vira o texto de sempre.
+ */
+export async function decidirPorFalhaDoModelo(args: {
+  estado: Estado;
+  origem: 'modelo-fora' | 'excecao-no-no';
+  /** O que de fato falhou (nome/mensagem curta do erro, ou «o modelo não respondeu»): vai ao motivo da pausa e ao rastro. */
+  causa: string;
+  textoDeSempre: string;
+  textoDaPassagem: string;
+  pausar: ((motivo: string) => Promise<string>) | null;
+}): Promise<DecisaoPorFalha> {
+  const { estado, origem, causa, textoDeSempre, textoDaPassagem, pausar } = args;
+  if (estado === 'desligado') return { texto: textoDeSempre, passouAEquipe: false, passo: null };
+
+  if (estado === 'seco') {
+    return {
+      texto: textoDeSempre,
+      passouAEquipe: false,
+      passo: {
+        kind: 'THINKING',
+        title: '🧪 erro-passa-a-equipe (só no papel): a IA não respondeu e teria passado à equipe — o paciente recebeu o texto de sempre',
+        payload: { origem, causa },
+      },
+    };
+  }
+
+  if (!pausar) {
+    return {
+      texto: textoDeSempre,
+      passouAEquipe: false,
+      passo: { kind: 'ERROR', title: '🔁 erro-passa-a-equipe: sem a ferramenta pausar_ia nesta unidade — saiu o texto de sempre', payload: { origem } },
+    };
+  }
+
+  let resultado: string;
+  try {
+    resultado = String(await pausar(motivoDaFalha(causa)));
+  } catch (err) {
+    resultado = `falhou: ${err instanceof Error ? err.message : String(err)}`;
+  }
+  const pausou = resultado.startsWith('OK');
+  if (!pausou) {
+    return {
+      texto: textoDeSempre,
+      passouAEquipe: false,
+      passo: {
+        kind: 'ERROR',
+        title: '🔁 erro-passa-a-equipe: a IA não respondeu e a pausa pelo código não pegou — saiu o texto de sempre',
+        payload: { origem, causa, pausa: resultado.slice(0, 300) },
+      },
+    };
+  }
+  return {
+    texto: textoDaPassagem,
+    passouAEquipe: true,
+    passo: {
+      kind: 'THINKING',
+      title: TITULO_DA_PASSAGEM_POR_FALHA,
+      payload: { origem, causa, pausa: resultado.slice(0, 300) },
+    },
+  };
+}
