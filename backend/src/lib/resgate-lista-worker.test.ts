@@ -120,14 +120,43 @@ test('SECO: monta a lista, guarda em resgate_lista_dia e NÃO escreve nada no RH
   assert.equal(armazem.linhas.length, 1);
   const l = armazem.linhas[0]!;
   assert.deepEqual([l.modo, l.situacao, l.unidade, l.dia], ['seco', 'pronta', 'porto', '2026-12-02']); // a unidade guardada é a do CAIXA
-  const json = l.json as { titulo: string; meta_dia: number; leads: Array<{ k: string }> };
-  assert.equal(json.titulo, 'Resgate Porto Nacional – 02/12');
+  const json = l.json as { leads: Array<{ k: string; dt: string }> };
+  assert.deepEqual(Object.keys(json), ['leads']); // formato novo: só `leads` (sem titulo nem meta_dia)
+  assert.ok(json.leads.every((x) => x.dt === '2026-12-02')); // `dt` é o dia da lista
   assert.deepEqual(json.leads.map((x) => x.k), ['crm:9001', '1001', '1002']);
   const cont = l.contagens as { total: number; semTelefone: number; fora: Record<string, number>; foraSemIdExato: { avaliacao: number } };
   assert.equal(cont.total, 3);
   assert.equal(cont.semTelefone, 1);
   assert.equal(cont.fora['opt-out'], 1);
   assert.equal(cont.foraSemIdExato.avaliacao, 3);
+});
+
+test('SECO no formato novo: CONF e FALTOU saem com ag/df da franquia, só TOTAIS no armazém (zeros da auditoria) e NADA vai ao RH', async () => {
+  const rh = rhFalso();
+  const { d, armazem } = deps({ estado: 'seco', rh });
+  const ag = (idSchedule: number, idStatus: number, dia: string, hora: string) => ({ idSchedule, idStatus, categoria: 'Avaliação', ag: `${dia}T${hora}` });
+  const candidatos: Candidato[] = [
+    { k: '2001', origem: 'confirmar', nome: 'Ana Teste', telefone: '63 99999-0001', dt: '2026-12-03', agenda: [ag(1, 37, '2026-12-03', '14:30')] },
+    { k: '2002', origem: 'nao-compareceu', nome: 'Bia Teste', telefone: '63 99999-0002', dt: '2026-11-20', agenda: [ag(2, 40, '2026-11-20', '09:00')] },
+    { k: '2003', origem: 'nao-compareceu', nome: 'Cida Teste', telefone: null, dt: '2026-11-20', agenda: [ag(3, 40, '2026-11-20', '09:00'), ag(4, 42, '2026-11-25', '10:00')] }, // compareceu depois: fora
+    { k: '2004', origem: 'lead-semana', nome: 'Duda Teste', telefone: null, dt: '2026-11-30' },
+  ];
+  d.coletar = (async () => ({ candidatos, fora: {}, foraSemIdExato: null, avisos: [] })) as DepsDaCarga['coletar'];
+  const r = await rodarCarga(unit, d);
+  assert.equal(r.situacao, 'pronta');
+  assert.equal(rh.escritas.length, 0);
+  assert.equal(rh.conferencias, 0);
+  const l = armazem.linhas[0]!;
+  const json = l.json as { leads: Array<{ k: string; g: string; ag?: string; df?: string; dt: string }> };
+  assert.deepEqual(json.leads.map((x) => [x.k, x.g, x.ag, x.df, x.dt]), [
+    ['2001', 'CONF', '2026-12-03T14:30', undefined, '2026-12-02'],
+    ['2002', 'FALTOU', '2026-11-20T09:00', '2026-11-20', '2026-12-02'],
+    ['2004', 'B', undefined, undefined, '2026-12-02'],
+  ]);
+  const cont = l.contagens as { total: number; bytes: number; descartes: { voltou: number }; auditoria: Record<string, number>; porGrupo: Record<string, number> };
+  assert.deepEqual([cont.total, cont.porGrupo.CONF, cont.porGrupo.FALTOU, cont.descartes.voltou], [3, 1, 1, 1]);
+  assert.deepEqual(Object.values(cont.auditoria), [0, 0, 0, 0, 0, 0]);
+  assert.ok(cont.bytes > 0);
 });
 
 test('SECO funciona até sem conta do RH (não precisa dela para guardar), mas nunca chama o RH', async () => {
@@ -162,7 +191,8 @@ test('LIGADO: grava UMA linha no RH com o slug do Caixa, ref carga:AAAA-MM-DD e 
   assert.equal(rh.escritas.length, 1);
   const e = rh.escritas[0]!;
   assert.deepEqual([e.unidade, e.tipo, e.ref], ['porto', 'resgate_lista', 'carga:2026-12-02']); // «porto», nunca «portonacional» nem «doutor-hernia-porto»
-  const corpo = JSON.parse(e.observacao) as { titulo: string; meta_dia: number; leads: Array<{ k: string; t?: string }> };
+  const corpo = JSON.parse(e.observacao) as { leads: Array<{ k: string; t?: string }> };
+  assert.equal(e.paciente, 'Lista do dia');
   assert.equal(corpo.leads.length, 3);
   assert.equal(corpo.leads.find((l) => l.k === '1001')!.t, '5563999990001');
   assert.deepEqual(armazem.linhas.filter((l) => l.modo === 'ligado').map((l) => [l.modo, l.situacao]), [['ligado', 'gravado']]);
@@ -417,16 +447,15 @@ test('quando NÃO roda: desligado, fora das 07h–12h, unidade fora do Caixa, Ko
   assert.equal(base.c.chamadas.n, 0);
 });
 
-test('o teto e a meta vêm do ambiente, com limites', async () => {
-  assert.deepEqual(limitesDaLista({}), { maximo: 150, metaDia: 4, dias: 90 });
-  assert.deepEqual(limitesDaLista({ RESGATE_LISTA_MAX: '80', RESGATE_LISTA_META_DIA: '6', RESGATE_LISTA_DIAS: '30' }), { maximo: 80, metaDia: 6, dias: 30 });
-  assert.deepEqual(limitesDaLista({ RESGATE_LISTA_MAX: '9999', RESGATE_LISTA_META_DIA: '0', RESGATE_LISTA_DIAS: 'x' }), { maximo: 150, metaDia: 4, dias: 90 });
-  const { d, armazem } = deps({ estado: 'seco', env: { RESGATE_LISTA_MAX: '10', RESGATE_LISTA_META_DIA: '7' } });
+test('o teto e a janela do CONF vêm do ambiente, com limites', async () => {
+  assert.deepEqual(limitesDaLista({}), { maximo: 150, confDias: 2, dias: 90 });
+  assert.deepEqual(limitesDaLista({ RESGATE_LISTA_MAX: '80', RESGATE_LISTA_CONF_DIAS: '6', RESGATE_LISTA_DIAS: '30' }), { maximo: 80, confDias: 6, dias: 30 });
+  assert.deepEqual(limitesDaLista({ RESGATE_LISTA_MAX: '9999', RESGATE_LISTA_CONF_DIAS: '0', RESGATE_LISTA_DIAS: 'x' }), { maximo: 150, confDias: 2, dias: 90 });
+  const { d, armazem } = deps({ estado: 'seco', env: { RESGATE_LISTA_MAX: '10' } });
   d.coletar = (async () => ({ candidatos: Array.from({ length: 30 }, (_, i) => ({ k: String(100 + i), origem: 'lead-semana', nome: 'Z', telefone: null, dt: '2026-11-30' })), fora: {}, foraSemIdExato: null, avisos: [] })) as DepsDaCarga['coletar'];
   await rodarCarga(unit, d);
-  const json = armazem.linhas[0]!.json as { meta_dia: number; leads: unknown[] };
+  const json = armazem.linhas[0]!.json as { leads: unknown[] };
   assert.equal(json.leads.length, 10);
-  assert.equal(json.meta_dia, 7);
   assert.equal((armazem.linhas[0]!.contagens as { cortados: number }).cortados, 20);
 });
 

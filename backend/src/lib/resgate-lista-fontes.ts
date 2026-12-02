@@ -7,7 +7,11 @@
  *   - nao-compareceu     cartão em NÃO COMPARECEU com «◷ Data da Consulta» nos últimos N dias (padrão 90)
  *   - avaliou-nao-fechou cartão em COMPARECEU ou EM NEGOCIAÇÃO com consulta nos últimos N dias, sem «✓ Fechou tratamento» nem «⚕ Tratamento fechado»
  *     (a mesma regra que o João já usou nas listas da 3C: «agendou e não fechou»)
+ *   - confirmar          cartão em AGENDADO com «◷ Data da Consulta» de hoje até hoje + `confDias` (só a PRÉ-seleção: quem decide a data e a hora é a franquia)
  *  Franquia:
+ *   - CONF e FALTOU (a decisão é da AGENDA da franquia, lida pelo `idClient` EXATO do cartão — o «⚙ idClient (franquia)» do cartão ou o vínculo que a Sofia gravou ao marcar; nunca por nome):
+ *     a pessoa do cartão vai com a agenda dela e quem decide `ag`, `df`, «a próxima consulta futura», «remarcou» e «compareceu» é `montarLista`. Sem `idClient`, sem franquia ou
+ *     com o cadastro de OUTRO telefone, a pessoa fica de fora (regra 6: sem `ag` válido não é CONF nem FALTOU).
  *   - fechou-nao-iniciou tratamento com status «não iniciado», criado entre 3 e N dias atrás. Identidade: o `idClient` da franquia (`crm:<id>`); o telefone
  *     vem do cadastro desse id (`GET /clients/{id}`), nunca de busca por nome.
  *
@@ -27,7 +31,7 @@ import { ETAPA, type Funil } from './franquia-move.js';
 import type { Funis } from './franquia-sync-worker.js';
 import { epochDoValor, valorDoCampo } from './ponte-fila.js';
 import { contatoPrincipal, cartaoMostraConsulta, pessoaDoCartao, porQueNaoTocar, type MotivosNativos } from './rotina-nucleo.js';
-import { ORIGENS, telefoneDaLista, variantesDoTelefone, type Candidato, type Origem } from './resgate-lista.js';
+import { CONF_DIAS_PADRAO, ORIGENS, chaveDoTelefone, telefoneDaLista, variantesDoTelefone, type AgendamentoDaPessoa, type Candidato, type Origem } from './resgate-lista.js';
 
 const DIA_S = 86_400;
 const ID_PERDIDO = 143;
@@ -47,7 +51,15 @@ export type KommoDaLista = Pick<KommoClient, 'listLeadsNaJanela' | 'listLeadsPor
 
 export interface ClienteDaFranquia {
   whatsapp: string | null;
-  agendamentos?: ReadonlyArray<{ idStatus: number | null; dateAttendanceUtc: string | null }>;
+  agendamentos?: ReadonlyArray<{
+    idStatus: number | null;
+    dateAttendanceUtc: string | null;
+    idSchedule?: number | null;
+    categoryName?: string | null;
+    /** dia e hora NO FUSO DA UNIDADE (a franquia já devolve assim): viram o `ag` */
+    dayLocal?: string | null;
+    timeLocal?: string | null;
+  }>;
   tratamentos?: ReadonlyArray<{ idTreatment: number | null; statusName: string | null }>;
 }
 
@@ -69,6 +81,10 @@ export interface EntradaDaColeta {
   kommo: KommoDaLista;
   /** sem franquia na unidade = só o Kommo */
   franquia: FranquiaDaLista | null;
+  /** o CONF olha de hoje até hoje + isto (dias); sem ele, `CONF_DIAS_PADRAO` */
+  confDias?: number;
+  /** o `idClient` da franquia que o cartão JÁ SABE (campo «⚙ idClient» ou vínculo da Sofia); null = não sabe. Sem este resolvedor, CONF e FALTOU não saem. */
+  idClientDoCartao?: (lead: KommoLead) => Promise<number | null>;
   pausaMs?: number;
   /** intervalo mínimo entre duas chamadas da rotina ao Kommo; sem ele vale `pausaMs` (0 no teste desliga) e, sem os dois, `RITMO_KOMMO_MS` */
   ritmoMs?: number;
@@ -135,8 +151,8 @@ async function cartoesDoKommo(e: EntradaDaColeta, motivosNativos: MotivosNativos
     coleta.avisos.push('sem-funil');
     return lidos;
   }
-  const tira = (lead: KommoLead): string | null => {
-    const r = porQueNaoTocar(lead, { agora: agoraEpoch, tz, pausarIaFieldId: null, conferirMotivoMorto: true, motivosNativos });
+  const tira = (lead: KommoLead, soNaoContatar = false): string | null => {
+    const r = porQueNaoTocar(lead, { agora: agoraEpoch, tz, pausarIaFieldId: null, conferirMotivoMorto: true, motivosNativos, soNaoContatar });
     return r ? r.codigo : null;
   };
 
@@ -192,6 +208,32 @@ async function cartoesDoKommo(e: EntradaDaColeta, motivosNativos: MotivosNativos
       }
       if (lote.length < 250) break;
       if (page === PAGINAS_POR_ETAPA) coleta.avisos.push(`etapa-truncada:${nome}`);
+    }
+  }
+
+  // 3. os cartões AGENDADOS dos próximos dias (CONF): a consulta futura é o MOTIVO de estarem aqui, então só valem as travas de «não chamar» (etiqueta, opt-out, motivo encerrado)
+  const idAgendado = etapa(ETAPA.AGENDADO);
+  if (idAgendado === null) coleta.avisos.push(`sem-etapa:${ETAPA.AGENDADO}`);
+  else {
+    const ateConf = somarDias(hoje, e.confDias ?? CONF_DIAS_PADRAO);
+    for (let page = 1; page <= PAGINAS_POR_ETAPA; page++) {
+      const lote = await kommo.listLeadsPorEtapa(funis.comercialId, idAgendado, 250, page, true, 'desc');
+      for (const lead of lote) {
+        const dia = diaDaConsultaNoCartao(lead, tz);
+        if (!dia) {
+          conta(coleta.fora, 'sem-data-da-consulta');
+          continue;
+        }
+        if (dia < hoje || dia > ateConf) {
+          conta(coleta.fora, 'consulta-fora-da-janela');
+          continue;
+        }
+        const porque = tira(lead, true);
+        if (porque) conta(coleta.fora, porque);
+        else lidos.push({ lead, origem: 'confirmar', dt: dia });
+      }
+      if (lote.length < 250) break;
+      if (page === PAGINAS_POR_ETAPA) coleta.avisos.push(`etapa-truncada:${ETAPA.AGENDADO}`);
     }
   }
   return lidos;
@@ -326,14 +368,72 @@ export async function coletar(entrada: EntradaDaColeta): Promise<Coleta> {
   // os outros cartões da pessoa, em ordem de prioridade, até ter vagas de quem FICA (o teto corta depois das exclusões); só então nome e telefone
   const finalistas = await tirarQuemTemOutroCartao(e, motivosNativos, cartoes, idsLidos, Math.ceil(e.maximo * 1.1) + 5, coleta);
   const contatos = await e.kommo.contatosBasicos(finalistas.map((c) => contatoPrincipal(c.lead)).filter((x): x is number => x !== null));
+  const agendas = { tentados: 0, falhas: 0 };
   for (const c of finalistas) {
     const idContato = contatoPrincipal(c.lead);
     const dados = idContato !== null ? contatos.get(idContato) : undefined;
-    coleta.candidatos.push({ k: String(c.lead.id), origem: c.origem, nome: dados?.nome ?? c.lead.name ?? null, telefone: dados?.telefone ?? null, dt: c.dt });
+    const telefone = dados?.telefone ?? null;
+    // CONF e FALTOU: a agenda da franquia da PESSOA DESTE CARTÃO (idClient exato). Sem ela a pessoa não vai (montarLista a conta como «sem ag»).
+    const agenda = ORIGENS[c.origem].g === 'CONF' || ORIGENS[c.origem].g === 'FALTOU' ? await agendaDoCartao(e, c.lead, telefone, coleta, agendas) : undefined;
+    if (agenda === null) continue;
+    coleta.candidatos.push({ k: String(c.lead.id), origem: c.origem, nome: dados?.nome ?? c.lead.name ?? null, telefone, dt: c.dt, ...(agenda ? { agenda } : {}) });
+  }
+  // metade ou mais das agendas sem conferir é lista sem CONF/FALTOU, não lista completa (a mesma regra do grupo «fechou e não iniciou»)
+  if (agendas.falhas > 0 && agendas.falhas * 2 >= agendas.tentados) {
+    if (!e.toleraFranquia) throw new Error(`franquia: não consegui ler a agenda de ${agendas.falhas} de ${agendas.tentados} pessoas — a lista ficaria sem CONF e FALTOU`);
+    coleta.avisos.push('franquia-agenda-falhou');
   }
 
   if (e.franquia) await doFranquia(e, e.franquia, motivosNativos, coleta);
   return coleta;
+}
+
+/**
+ * A agenda da pessoa deste cartão na franquia, pelo `idClient` EXATO que o cartão já sabe. `null` = a pessoa não entra (o motivo vai em `fora`); lista = tudo o que a franquia tem dela.
+ * O cadastro tem de ser da MESMA linha telefônica do contato do cartão (quando os dois têm telefone): `⚙ idClient` gravado errado não vira a agenda de outra pessoa.
+ * Erro da franquia não é «a pessoa não tem agenda»: conta como falha e a coleta decide (derruba a rodada ou tolera).
+ */
+async function agendaDoCartao(e: EntradaDaColeta, lead: KommoLead, telefoneDoCartao: string | null, coleta: Coleta, agendas: { tentados: number; falhas: number }): Promise<AgendamentoDaPessoa[] | null> {
+  if (!e.franquia || !e.idClientDoCartao) {
+    conta(coleta.fora, 'sem-franquia-para-agenda');
+    return null;
+  }
+  let idClient: number | null;
+  try {
+    idClient = await e.idClientDoCartao(lead);
+  } catch {
+    conta(coleta.fora, 'nao-consegui-conferir');
+    return null;
+  }
+  if (!idClient) {
+    conta(coleta.fora, 'cartao-sem-idclient');
+    return null;
+  }
+  agendas.tentados++;
+  let cliente: ClienteDaFranquia | null;
+  try {
+    cliente = await e.franquia.cliente(idClient);
+  } catch {
+    agendas.falhas++;
+    conta(coleta.fora, 'nao-consegui-conferir');
+    return null;
+  }
+  if (!cliente) {
+    conta(coleta.fora, 'franquia-nao-conhece-o-idclient');
+    return null;
+  }
+  const doCartao = telefoneDaLista(telefoneDoCartao);
+  const daFranquia = telefoneDaLista(cliente.whatsapp);
+  if (doCartao && daFranquia && chaveDoTelefone(doCartao) !== chaveDoTelefone(daFranquia)) {
+    conta(coleta.fora, 'idclient-de-outro-telefone');
+    return null;
+  }
+  return (cliente.agendamentos ?? []).map((s) => ({
+    idSchedule: s.idSchedule ?? null,
+    idStatus: s.idStatus,
+    categoria: s.categoryName ?? null,
+    ag: s.dayLocal && s.timeLocal ? `${s.dayLocal}T${s.timeLocal}` : null,
+  }));
 }
 
 const ehNaoIniciado = (statusName: string | null | undefined): boolean => normalizar(statusName).includes('nao iniciado');

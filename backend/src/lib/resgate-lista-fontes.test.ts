@@ -42,6 +42,10 @@ interface Cenario {
   clientes?: Record<number, ClienteDaFranquia | null>;
   agenda?: SpineSchedule[];
   semFranquia?: boolean;
+  /** cartão → o `idClient` da franquia que ele já sabe (sem entrada = não sabe) */
+  idClients?: Record<number, number | null>;
+  /** a franquia que erra ao ler o cadastro de um idClient */
+  clienteFalha?: number[];
 }
 
 function montar(c: Cenario) {
@@ -77,6 +81,7 @@ function montar(c: Cenario) {
     },
     async cliente(id) {
       chamadas.cliente.push(id);
+      if (c.clienteFalha?.includes(id)) throw new Error('franquia fora');
       return c.clientes?.[id] ?? null;
     },
     async agenda() {
@@ -86,9 +91,9 @@ function montar(c: Cenario) {
   return { kommo, franquia, chamadas };
 }
 
-const rodar = (c: Cenario, o: { maximo?: number } = {}) => {
+const rodar = (c: Cenario, o: { maximo?: number; confDias?: number; toleraFranquia?: boolean } = {}) => {
   const m = montar(c);
-  return coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: o.maximo ?? 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0 }).then((coleta) => ({ coleta, ...m }));
+  return coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: o.maximo ?? 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, confDias: o.confDias, toleraFranquia: o.toleraFranquia, idClientDoCartao: async (l) => c.idClients?.[l.id] ?? null }).then((coleta) => ({ coleta, ...m }));
 };
 const porK = (coleta: Awaited<ReturnType<typeof rodar>>['coleta']) => Object.fromEntries(coleta.candidatos.map((x) => [x.k, x]));
 
@@ -179,8 +184,17 @@ test('outros cartões: um cartão do mesmo contato que é CANDIDATO nesta coleta
   await assert.rejects(() => rodar({ semana: [lead(1321, ST.QUALIF), lead(1322, ST.QUALIF)], cartoesDoContato: { 6321: null } }), /outros cartões de 1 de 2/);
 });
 
+/** o cadastro da franquia de quem faltou em 20/11 às 09:00 (hora local da unidade) */
+const clienteQueFaltou = (whatsapp: string | null = '63 99999-0301'): ClienteDaFranquia => ({
+  whatsapp,
+  agendamentos: [{ idStatus: SPINE_STATUS.NAO_COMPARECEU, dateAttendanceUtc: '2026-11-20T12:00:00Z', idSchedule: 1, categoryName: 'Avaliação', dayLocal: '2026-11-20', timeLocal: '09:00' }],
+});
+
 test('faltou: cartão em NÃO COMPARECEU com a consulta dentro da janela; sem data ou fora da janela não entra', async () => {
   const { coleta } = await rodar({
+    contatos: { 5301: { nome: 'Fulana Teste', telefone: '63 99999-0301' } },
+    idClients: { 301: 7301 },
+    clientes: { 7301: clienteQueFaltou() },
     etapas: {
       [ST.NAO_COMP]: [
         lead(301, ST.NAO_COMP, { custom_fields_values: [campo('◷ Data da Consulta', String(ep('2026-11-20')))] }),
@@ -193,8 +207,82 @@ test('faltou: cartão em NÃO COMPARECEU com a consulta dentro da janela; sem da
   assert.deepEqual(Object.keys(porK(coleta)), ['301']);
   assert.equal(porK(coleta)['301']!.origem, 'nao-compareceu');
   assert.equal(porK(coleta)['301']!.dt, '2026-11-20');
+  assert.deepEqual(porK(coleta)['301']!.agenda, [{ idSchedule: 1, idStatus: SPINE_STATUS.NAO_COMPARECEU, categoria: 'Avaliação', ag: '2026-11-20T09:00' }]); // a hora vem da FRANQUIA
   assert.equal(coleta.fora['consulta-fora-da-janela'], 2);
   assert.equal(coleta.fora['sem-data-da-consulta'], 1);
+});
+
+const cartaoQueFaltou = (id: number) => lead(id, ST.NAO_COMP, { custom_fields_values: [campo('◷ Data da Consulta', String(ep('2026-11-20')))] });
+
+test('FALTOU só com a agenda da franquia pelo idClient EXATO: cartão sem idClient, franquia desligada ou cadastro de OUTRO telefone ficam de fora (com o porquê)', async () => {
+  const cenario = {
+    contatos: { 5311: { nome: 'A Teste', telefone: '63 99999-0311' }, 5312: { nome: 'B Teste', telefone: '63 99999-0312' }, 5313: { nome: 'C Teste', telefone: '63 99999-0313' } },
+    etapas: { [ST.NAO_COMP]: [cartaoQueFaltou(311), cartaoQueFaltou(312), cartaoQueFaltou(313)] },
+    idClients: { 311: 7311, 313: 7313 } as Record<number, number | null>, // o 312 não tem idClient: NÃO se busca por nome
+    clientes: { 7311: clienteQueFaltou('63 99999-0311'), 7313: clienteQueFaltou('63 98888-7777') }, // o do 313 tem OUTRO telefone: ⚙ idClient gravado errado
+  };
+  const { coleta, chamadas } = await rodar(cenario);
+  assert.deepEqual(Object.keys(porK(coleta)), ['311']);
+  assert.equal(coleta.fora['cartao-sem-idclient'], 1);
+  assert.equal(coleta.fora['idclient-de-outro-telefone'], 1);
+  assert.deepEqual(chamadas.cliente.sort(), [7311, 7313]); // nenhuma busca por nome
+  const sem = await rodar({ ...cenario, semFranquia: true });
+  assert.equal(Object.keys(porK(sem.coleta)).length, 0);
+  assert.equal(sem.coleta.fora['sem-franquia-para-agenda'], 3);
+});
+
+test('FALTOU: a franquia que cai ao ler as agendas derruba a rodada (franquia:), e só passa com a tolerância ligada', async () => {
+  const cenario = {
+    contatos: { 5321: { nome: 'A Teste', telefone: '63 99999-0321' }, 5322: { nome: 'B Teste', telefone: '63 99999-0322' } },
+    etapas: { [ST.NAO_COMP]: [cartaoQueFaltou(321), cartaoQueFaltou(322)] },
+    idClients: { 321: 7321, 322: 7322 }, clienteFalha: [7321, 7322],
+  };
+  await assert.rejects(rodar(cenario), /^Error: franquia: não consegui ler a agenda de 2 de 2/);
+  const { coleta } = await rodar(cenario, { toleraFranquia: true });
+  assert.ok(coleta.avisos.includes('franquia-agenda-falhou'));
+  assert.equal(coleta.candidatos.length, 0);
+});
+
+const agendado = (id: number, dia: string, o: Partial<KommoLead> = {}) => lead(id, ST.AGENDADO, { custom_fields_values: [campo('◷ Data da Consulta', String(ep(dia)))], ...o });
+const clienteAgendado = (whatsapp: string, dia: string, hora: string): ClienteDaFranquia => ({
+  whatsapp, agendamentos: [{ idStatus: SPINE_STATUS.AGENDADO, dateAttendanceUtc: `${dia}T15:00:00Z`, idSchedule: 5, categoryName: 'Avaliação', dayLocal: dia, timeLocal: hora }],
+});
+
+test('CONF: cartão AGENDADO com consulta de hoje até hoje + janela entra (a consulta futura é o motivo, não a exclusão); fora da janela e quem não quer contato não', async () => {
+  const { coleta } = await rodar({
+    contatos: { 5401: { nome: 'A Teste', telefone: '63 99999-0401' }, 5402: { nome: 'B Teste', telefone: '63 99999-0402' } },
+    idClients: { 401: 7401, 402: 7402 },
+    clientes: { 7401: clienteAgendado('63 99999-0401', '2026-12-03', '14:30'), 7402: clienteAgendado('63 99999-0402', '2026-12-03', '09:00') },
+    etapas: {
+      [ST.AGENDADO]: [
+        agendado(401, '2026-12-03'), // amanhã: entra
+        agendado(402, '2026-12-03', { _embedded: { tags: [{ id: 1, name: 'NO_FOLLOW_UP' }], contacts: [{ id: 5402, is_main: true }] } }), // pediu para não ser chamado
+        agendado(403, '2026-12-20'), // longe
+        agendado(404, '2026-12-01'), // ontem
+        lead(405, ST.AGENDADO), // sem data
+      ],
+    },
+  });
+  assert.deepEqual(Object.keys(porK(coleta)), ['401']);
+  assert.equal(porK(coleta)['401']!.origem, 'confirmar');
+  assert.equal(porK(coleta)['401']!.agenda![0]!.ag, '2026-12-03T14:30');
+  assert.equal(coleta.fora['nao-contatar'], 1);
+  assert.equal(coleta.fora['consulta-fora-da-janela'], 2);
+  assert.equal(coleta.fora['sem-data-da-consulta'], 1);
+  // com a janela maior, a de 20/12 entra na pré-seleção (a franquia ainda decide)
+  const larga = await rodar({ contatos: { 5403: { nome: 'C Teste', telefone: '63 99999-0403' } }, idClients: { 403: 7403 }, clientes: { 7403: clienteAgendado('63 99999-0403', '2026-12-20', '10:00') }, etapas: { [ST.AGENDADO]: [agendado(403, '2026-12-20')] } }, { confDias: 30 });
+  assert.deepEqual(Object.keys(porK(larga.coleta)), ['403']);
+});
+
+test('ponta a ponta: o que a coleta entrega vira CONF e FALTOU na lista, com ag e df da franquia', async () => {
+  const { coleta } = await rodar({
+    contatos: { 5501: { nome: 'A Teste', telefone: '63 99999-0501' }, 5502: { nome: 'B Teste', telefone: '63 99999-0502' } },
+    idClients: { 501: 7501, 502: 7502 },
+    clientes: { 7501: clienteAgendado('63 99999-0501', '2026-12-03', '14:30'), 7502: clienteQueFaltou('63 99999-0502') },
+    etapas: { [ST.AGENDADO]: [agendado(501, '2026-12-03')], [ST.NAO_COMP]: [cartaoQueFaltou(502)] },
+  });
+  const { corpo } = montarLista({ hoje: '2026-12-02', agora: AGORA, candidatos: coleta.candidatos });
+  assert.deepEqual(corpo.leads.map((l) => [l.k, l.g, l.ag, l.df]), [['501', 'CONF', '2026-12-03T14:30', undefined], ['502', 'FALTOU', '2026-11-20T09:00', '2026-11-20']]);
 });
 
 test('avaliou e não fechou: COMPARECEU e EM NEGOCIAÇÃO sem «Fechou tratamento» nem «Tratamento fechado»; quem fechou fica fora; consulta futura no cartão fica fora', async () => {
@@ -364,7 +452,7 @@ test('tudo o que a coleta entrega passa na montagem: toda chave é id de origem 
     tratamentos: [trat(9401, 'Quita Teste', 'Não iniciado', '2026-11-20')], // o MESMO telefone do cartão 901, mas outro id de origem
     clientes: { 9401: { whatsapp: '+5563999990001' } },
   });
-  const { corpo, contagens } = montarLista({ nomeDaUnidade: 'X', hoje: '2026-12-02', candidatos: coleta.candidatos });
+  const { corpo, contagens } = montarLista({ hoje: '2026-12-02', agora: new Date('2026-12-02T10:00:00Z'), candidatos: coleta.candidatos });
   assert.ok(corpo.leads.every((l) => /^(\d+|crm:\d+)$/.test(l.k)));
   assert.equal(corpo.leads.length, 2); // a Quita aparece uma vez (fechou-nao-iniciou tem prioridade sobre o lead da semana)
   assert.equal(contagens.repetidos, 1);
