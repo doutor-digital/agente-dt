@@ -63,6 +63,7 @@ for (const [k, v] of Object.entries(falsoPrisma)) Object.defineProperty(prisma, 
 
 const { _esquecerSessoesConferidas } = await import('../lib/chatwoot-sessao.js');
 const { limparCacheDeAnuncios } = await import('../lib/meta-anuncios.js');
+const { limparCacheDeInsights } = await import('../lib/meta-insights.js');
 const { _esquecerLeituraDoFunil, funilGestorHandler } = await import('./funil.controller.js');
 const { funilV1Handler } = await import('./metricas-v1-funil.controller.js');
 
@@ -97,6 +98,7 @@ function desligarMeta() {
 function reiniciar() {
   _esquecerLeituraDoFunil();
   limparCacheDeAnuncios();
+  limparCacheDeInsights();
   _esquecerSessoesConferidas();
   chamadas.length = 0;
   CONVERSAS = [
@@ -313,6 +315,48 @@ test('a Meta recusando o token: fonte «erro» (token_recusado ou meta_indisponi
   assert.equal(r.corpo.dados.funil.etapas.find((e: any) => e.etapa === 'investimento').valor, null);
   assert.equal(qtd(r.corpo.dados.funil.etapas, 'contato'), 4);
   assert.ok(!JSON.stringify(r.corpo).includes(TOKEN_ADS));
+  desligarMeta();
+});
+
+test('Meta LIDA mas SEM gasto no período (data: []): a moeda vem da conta de anúncios, o investimento é R$ 0 «sem gasto no período» e bate com o Gestor (investido 0); nunca «Meta não lida»', async () => {
+  reiniciar();
+  process.env.META_ADS_TOKEN_PARAUAPEBAS = TOKEN_ADS;
+  process.env.META_ADS_CONTA_PARAUAPEBAS = 'act_55512345';
+  graph = (url) => (url.includes('/insights') ? { data: [] } : { name: 'Conta', currency: 'BRL', account_status: 1 });
+  const g = resp();
+  await funilGestorHandler(pedido('admin', { periodo: 'semana' }), asRes(g));
+  assert.equal(g.corpo.investido.estado, 'ok');
+  assert.equal(g.corpo.investido.valor, 0, 'o Gestor mostra investido 0');
+  const r = resp();
+  await funilV1Handler(pedido('admin', { periodo: '7d', por: 'campanha' }), asRes(r));
+  assert.equal(r.codigo, 200);
+  const d = r.corpo.dados;
+  assert.equal(d.moeda, 'BRL');
+  assert.equal(d.metaLida, true);
+  assert.equal(d.semGastoNoPeriodo, true);
+  const e = Object.fromEntries(d.funil.etapas.map((x: any) => [x.etapa, x]));
+  assert.deepEqual(e.investimento.valor, { valor: 0, moeda: 'BRL' });
+  assert.equal(e.investimento.valor.valor, g.corpo.investido.valor, 'igual ao Gestor');
+  assert.equal(e.contato.custoPorUnidade, null, 'sem gasto não há custo por etapa (como no Gestor)');
+  assert.equal(e.venda.custoPorUnidade, null);
+  assert.equal(qtd(d.funil.etapas, 'contato'), g.corpo.leads);
+  assert.equal(d.funil.indicadores.custoPorConsulta, null);
+  const meta = r.corpo.fontes.find((f: any) => f.fonte === 'meta_ads');
+  assert.equal(meta.estado, 'ok');
+  assert.equal(meta.codigo, null);
+  desligarMeta();
+});
+
+test('Meta lida, sem gasto E a conta não diz a moeda: metaLida true com moeda null (a tela explica, sem dizer «não lida»); o faturado em real continua', async () => {
+  reiniciar();
+  process.env.META_ADS_TOKEN_PARAUAPEBAS = TOKEN_ADS;
+  process.env.META_ADS_CONTA_PARAUAPEBAS = 'act_55512345';
+  graph = (url) => (url.includes('/insights') ? { data: [] } : {});
+  const r = resp();
+  await funilV1Handler(pedido('admin', { periodo: '7d' }), asRes(r));
+  assert.equal(r.corpo.dados.moeda, null);
+  assert.equal(r.corpo.dados.metaLida, true);
+  assert.deepEqual(r.corpo.dados.funil.faturado, { valor: 2620, moeda: 'BRL' });
   desligarMeta();
 });
 

@@ -137,6 +137,25 @@ test('um CAC só na tela: «por venda (CAC)» na linha das etapas; sem o segundo
   assert.match(t, /Custo por venda/);
 });
 
+test('Meta lida SEM gasto no período: R$ 0 «sem gasto no período» e o aviso de zero de verdade; nunca «a Meta não está lida»', async () => {
+  const semGasto = { ...dadosCoorte, semGastoNoPeriodo: true, metaLida: true, funil: { ...dadosCoorte.funil, etapas: etapas.map((e) => (e.etapa === 'investimento' ? { ...e, valor: din(0) } : { ...e, custoPorUnidade: null })) } };
+  const { ids, abrir } = await rodar((u) => (u.includes('/api/v1/funil') ? { status: 200, corpo: resposta(semGasto) } : { status: 200, corpo: resposta({ unidades: [] }) }));
+  await abrir();
+  const t = ids.conteudo!.texto();
+  assert.match(t, /Investido nos anúncios \(Meta\) R\$ 0,00/);
+  assert.match(t, /sem gasto no período/);
+  assert.match(t, /zero de verdade/);
+  assert.ok(!/A Meta não está lida/.test(t));
+});
+
+test('Meta lida mas sem moeda: a tela diz que a Meta respondeu e não disse a moeda (não «não está lida»)', async () => {
+  const semMoeda = { ...dadosCoorte, moeda: null, metaLida: true, campanhas: null, funil: { ...dadosCoorte.funil, meta: null, etapas: etapas.map((e) => ({ ...e, valor: null, custoPorUnidade: null })) } };
+  const { ids, abrir } = await rodar((u) => (u.includes('/api/v1/funil') ? { status: 200, corpo: resposta(semMoeda) } : { status: 200, corpo: resposta({ unidades: [] }) }));
+  await abrir();
+  assert.match(ids.conteudo!.texto(), /A Meta respondeu, mas não disse a moeda/);
+  assert.ok(!/A Meta não está lida/.test(ids.conteudo!.texto()));
+});
+
 test('sem a Meta lida: investimento e custos viram «—» (nunca zero), com o aviso; as contagens do CRM ficam', async () => {
   const semMeta = {
     ...dadosCoorte, moeda: null, campanhas: null,

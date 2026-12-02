@@ -101,7 +101,8 @@ const ROTULO: Record<NomeDaEtapa, string> = {
 /** As cinco etapas com as taxas entre elas. `investido` null = a Meta não está lida (o custo por etapa vai null, as contagens do CRM seguem). */
 export function montarEtapas(o: { investido: number | null; moeda: string | null; contatos: number; agendamentos: number; comparecimentos: number | null; vendas: number }): EtapaDoFunil[] {
   const inv = o.investido !== null && o.moeda ? o.investido : null;
-  const custo = (n: number | null): Dinheiro | null => (inv !== null && o.moeda && n !== null && n > 0 ? dinheiro(inv / n, o.moeda) : null);
+  // sem gasto (investido 0) não há custo por etapa: o mesmo critério do Gestor (indicadores com base zero = null)
+  const custo = (n: number | null): Dinheiro | null => (inv !== null && inv > 0 && o.moeda && n !== null && n > 0 ? dinheiro(inv / n, o.moeda) : null);
   const etapa = (nome: Exclude<NomeDaEtapa, 'investimento'>, n: number | null, anterior: number | null): EtapaDoFunil => ({
     etapa: nome, rotulo: ROTULO[nome], valor: null, quantidade: n,
     taxaDaAnterior: n === null || anterior === null ? null : taxa(n, anterior),

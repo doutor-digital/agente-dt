@@ -29,13 +29,14 @@ export const FUNIL_JS = String.raw`
   // ── aba: do anúncio até a venda (P5) ──
   function caminhosDoFunil(){ return ['/api/v1/funil?periodo=' + PERIODO + '&por=campanha']; }
   // uma etapa do funil: nome, barra (proporção dos contatos) e, à direita, as taxas e o custo
-  function linhaDaEtapa(e, contatos, moeda){
+  function linhaDaEtapa(e, contatos, moeda, semGasto){
     var l = el('div', 'fn-l'); l.appendChild(el('div', 'fn-n', e.rotulo));
     var b = el('div', 'fn-b' + (e.etapa === 'investimento' ? ' din' : '')), i = el('i'), t;
     if (e.etapa === 'investimento') { i.style.width = '100%'; t = dinheiroTxt(e.valor); }
     else { var p = contatos > 0 && typeof e.quantidade === 'number' ? Math.min(100, (e.quantidade / contatos) * 100) : 0; i.style.width = p + '%'; t = e.quantidade == null ? '—' : numeroTxt(e.quantidade); }
     b.appendChild(i); b.appendChild(el('b', null, t)); b.setAttribute('role', 'img'); b.setAttribute('aria-label', e.rotulo + ': ' + t); l.appendChild(b);
     var d = el('div', 'fn-d');
+    if (e.etapa === 'investimento' && semGasto) d.appendChild(el('span', null, 'sem gasto no período'));
     if (e.etapa !== 'investimento') {
       if (e.etapa !== 'contato') { var s1 = el('span', null, ''); s1.appendChild(el('b', null, pctTxt(e.taxaDaAnterior))); s1.appendChild(el('span', null, ' da etapa anterior')); d.appendChild(s1); }
       var s2 = el('span', null, ''); s2.appendChild(el('b', null, e.custoPorUnidade ? dinheiroTxt(e.custoPorUnidade) : '—')); s2.appendChild(el('span', null, e.etapa === 'venda' ? ' por venda (CAC)' : ' por ' + (e.etapa === 'contato' ? 'contato' : e.etapa === 'agendamento' ? 'agendamento' : 'comparecimento'))); d.appendChild(s2);
@@ -60,8 +61,9 @@ export const FUNIL_JS = String.raw`
     var c = el('div', 'painel'), top = el('div', 'clinica-topo');
     top.appendChild(el('h2', null, 'Do anúncio até a venda')); top.appendChild(el('span', 'moeda', moeda ? String(moeda).toUpperCase() : 'sem moeda')); c.appendChild(top);
     var etapas = f.etapas || [], contatos = 0; etapas.forEach(function(e){ if (e.etapa === 'contato' && typeof e.quantidade === 'number') contatos = e.quantidade; });
-    var fn = el('div', 'fn'); etapas.forEach(function(e){ fn.appendChild(linhaDaEtapa(e, contatos, moeda)); }); c.appendChild(fn);
-    if (!moeda) c.appendChild(info('A Meta não está lida para esta clínica: o investimento e o custo de cada etapa aparecem como «—». Os contatos, agendamentos e vendas continuam (vêm do CRM).', 'aten'));
+    var fn = el('div', 'fn'); etapas.forEach(function(e){ fn.appendChild(linhaDaEtapa(e, contatos, moeda, dd.semGastoNoPeriodo)); }); c.appendChild(fn);
+    if (!moeda) c.appendChild(info(dd.metaLida ? 'A Meta respondeu, mas não disse a moeda da conta de anúncios: o dinheiro aparece como «—». Os contatos, agendamentos e vendas continuam (vêm do CRM).' : 'A Meta não está lida para esta clínica: o investimento e o custo de cada etapa aparecem como «—». Os contatos, agendamentos e vendas continuam (vêm do CRM).', 'aten'));
+    else if (dd.semGastoNoPeriodo) c.appendChild(info('Nenhum anúncio gastou nada neste período (campanha pausada, ou o dia ainda está começando): o investimento é zero de verdade. O custo por etapa só aparece quando houver gasto e contato.', 'leve'));
     var ind = f.indicadores || {};
     c.appendChild(el('h3', 'sec-t', 'O resultado em dinheiro (o custo por venda, o CAC, está na linha «Vendas» acima)'));
     var g = el('div', 'kpis');

@@ -10,6 +10,7 @@
 import type { Request, Response } from 'express';
 import { montarGestor, criadaNaJanela, type Investido } from '../lib/chatwoot-gestor.js';
 import { credencialDeAnuncioDaUnidade } from '../lib/meta-ads-conta.js';
+import { infoDaConta } from '../lib/meta-insights.js';
 import { dinheiro, ehErro, envelope, paramTexto, resolverPeriodoV1, type Fonte } from '../lib/metricas-v1.js';
 import {
   AVISO_FUNIL_META_NAO_E_CRM, DEFINICOES_DO_FUNIL, MOEDA_DO_FATURADO, agregarMeta, compareceramDoPeriodo, indicadoresDoFunil, linhasDoFunil, montarEtapas, periodoParaOGestor, resolverAgrupamento, resolverModo,
@@ -74,8 +75,20 @@ export async function funilV1Handler(req: Request, res: Response): Promise<void>
         periodo,
       });
 
-      const moeda = gastos.investido.estado === 'ok' && gastos.investido.moeda ? gastos.investido.moeda.trim().toUpperCase() : null;
-      const investido = gastos.investido.estado === 'ok' ? gastos.investido.valor : null;
+      const metaLida = gastos.investido.estado === 'ok';
+      // Meta lida mas SEM gasto no período (campanha pausada, «hoje» de manhã): a Graph devolve `data: []` e a moeda não vem das linhas. A moeda é a da CONTA de anúncios
+      // (cache de 6 h): R$ 0 «sem gasto no período», nunca «a Meta não está lida».
+      let moedaBruta = metaLida ? gastos.investido.moeda : null;
+      if (metaLida && !moedaBruta) {
+        for (const s of slugs) {
+          const cred = await credencialDeAnuncioDaUnidade(s);
+          if (!('token' in cred)) continue;
+          moedaBruta = (await infoDaConta(cred.conta, cred.token)).moeda;
+          if (moedaBruta) break;
+        }
+      }
+      const moeda = moedaBruta ? moedaBruta.trim().toUpperCase() : null;
+      const investido = metaLida ? gastos.investido.valor : null;
       const meta = gastos.investido.estado === 'ok' ? agregarMeta(gastos.linhas) : null;
       const avisos: string[] = [AVISO_FUNIL_META_NAO_E_CRM, ...avisosDeLeitura({ cortou: lidas.cortou, semLer: referrals.semLer, falhas: referrals.falhas })];
 
@@ -102,6 +115,9 @@ export async function funilV1Handler(req: Request, res: Response): Promise<void>
         modo,
         por,
         moeda,
+        // a Meta respondeu (mesmo sem gasto): a tela só diz «não está lida» quando isto é false
+        metaLida,
+        semGastoNoPeriodo: metaLida && investido === 0,
         funil: {
           etapas,
           meta: meta ? { conversasIniciadas: meta.conversas, leadsMeta: meta.leads, cliques: meta.cliques, impressoes: meta.impressoes } : null,
