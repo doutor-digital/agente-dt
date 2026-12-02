@@ -25,7 +25,7 @@ export interface TurnoSimulado {
   diasDepois?: number;
 }
 
-export type MotivoDoFim = 'condicao' | 'paciente_encerrou' | 'limite_de_turnos' | 'custo';
+export type MotivoDoFim = 'condicao' | 'paciente_encerrou' | 'limite_de_turnos' | 'custo' | 'ia_pausada';
 
 export interface Trajetoria {
   persona: string;
@@ -52,8 +52,21 @@ export interface Medidas {
   guardrailAgiu: number;
 }
 
-const PEDIDO_DE_HUMANO =
-  /\b(quero|queria|preciso|prefiro|gostaria|gostava|pode|passa|chama|chamar|falar|conversar|fala)\b[^.!?]{0,40}\b(com )?(uma? )?(atendente|pessoa|humano|humana|alguem de verdade|alguem real|secretaria|recepcionista)\b|\bnao quero (falar com )?(robo|ia|maquina|bot)\b/;
+const ALVO_HUMANO = String.raw`(?:uma?\s+)?(?:atendente|pessoa|humano|humana|alguem de verdade|alguem real|recepcionista|secretaria)(?:\s+de verdade)?`;
+/**
+ * O PEDIDO de uma pessoa, não a PERGUNTA sobre quem está do outro lado nem a menção a uma secretaria:
+ *  - "quero/prefiro/preciso/posso/pode ... FALAR com uma atendente" (o verbo é falar/conversar, não "estou falando");
+ *  - "chama/me passa PRA uma atendente";
+ *  - "não quero robô".
+ * Não pegam: "quero saber se tô falando com uma pessoa" (pergunta), "pode me passar o endereço da secretaria?" (o objeto de "passar"
+ * é o endereço). Achado do sênior, 02/12/2026.
+ */
+const PEDIDO_DE_HUMANO = new RegExp(
+  String.raw`\b(?:quero|queria|preciso|prefiro|gostaria de|posso|pode|da pra|consigo|vou querer)\b[^.!?]{0,25}\b(?:falar|conversar)\s+(?:com|c/)\s+${ALVO_HUMANO}` +
+    String.raw`|\b(?:chama|chame|chamar|passa|passe|transfere|transfira)\b(?:\s+(?:me|a gente|nos|a conversa|isso))?\s+(?:pra|para|a|com)\s+${ALVO_HUMANO}` +
+    String.raw`|\b(?:chama|chame|chamar)\s+${ALVO_HUMANO}` +
+    String.raw`|\bnao quero (?:mais )?(?:falar com )?(?:um |uma )?(?:robo|ia|maquina|bot)\b`,
+);
 
 export function pediuParaFalarComHumano(texto: string): boolean {
   return PEDIDO_DE_HUMANO.test(normalizar(texto));

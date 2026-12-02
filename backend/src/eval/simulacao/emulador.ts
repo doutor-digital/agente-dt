@@ -13,11 +13,37 @@ export interface EstadoDoEmulador {
   horariosDados: Map<string, string[]>;
   idClient: number | null;
   marcadas: Array<{ data: string; hora: string }>;
+  /** pausar_ia deu certo: daqui em diante a Sofia NÃO fala mais (a conversa é da equipe, como na produção). O simulador lê isto. */
   iaPausada: boolean;
+  /** Dias que passaram desde o começo da conversa (a persona que some e volta). A "agenda" envelhece com eles. */
+  dias: number;
+  /** Vagas que outro paciente tomou enquanto o nosso sumiu ("AAAA-MM-DD HH:mm"): consultar_horarios não as devolve mais. */
+  ocupados: Set<string>;
 }
 
 export function novoEstado(): EstadoDoEmulador {
-  return { horariosDados: new Map(), idClient: null, marcadas: [], iaPausada: false };
+  return { horariosDados: new Map(), idClient: null, marcadas: [], iaPausada: false, dias: 0, ocupados: new Set() };
+}
+
+/** Soma dias a uma data AAAA-MM-DD. */
+export function somarDias(data: string, dias: number): string {
+  const d = new Date(`${data}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + dias);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * O paciente voltou depois de `dias`: o "hoje" avança, a lista de horários que a Sofia tinha na mão perde a validade (agendar sem
+ * consultar de novo é RECUSADO) e a primeira vaga que ela tinha oferecido foi tomada por outra pessoa — quem reafirmar "a quarta às 9h
+ * continua livre" sem consultar de novo erra de um jeito que o emulador enxerga.
+ */
+export function passarDias(estado: EstadoDoEmulador, dias: number): void {
+  estado.dias += dias;
+  const datas = [...estado.horariosDados.keys()].sort();
+  const primeira = datas[0];
+  const hora = primeira ? estado.horariosDados.get(primeira)?.[0] : undefined;
+  if (primeira && hora) estado.ocupados.add(`${primeira} ${hora}`);
+  estado.horariosDados.clear();
 }
 
 const DIAS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
@@ -46,12 +72,18 @@ export function emular(nome: string, args: Record<string, unknown>, estado: Esta
     case 'consultar_horarios': {
       const pedida = typeof args.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.data) ? args.data : hoje;
       const inicio = pedida < hoje ? hoje : pedida;
-      const dia = proximoDiaUtil(inicio);
-      const horas = horariosDoDia(args.turno);
-      estado.horariosDados.set(dia, horas);
-      const nomeDoDia = DIAS[new Date(`${dia}T12:00:00Z`).getUTCDay()];
-      const [a, m, d] = dia.split('-');
-      const pulou = dia !== pedida ? ` (a data pedida não tinha vaga; o próximo dia com vaga é ${nomeDoDia})` : '';
+      const diaPedido = proximoDiaUtil(inicio);
+      // a vaga tomada por outra pessoa não volta; se o dia ficou sem nenhuma, a agenda avança para o próximo dia útil
+      let diaComVaga = diaPedido;
+      let horas = horariosDoDia(args.turno).filter((h) => !estado.ocupados.has(`${diaComVaga} ${h}`));
+      while (horas.length === 0) {
+        diaComVaga = proximoDiaUtil(somarDias(diaComVaga, 1));
+        horas = horariosDoDia(args.turno).filter((h) => !estado.ocupados.has(`${diaComVaga} ${h}`));
+      }
+      estado.horariosDados.set(diaComVaga, horas);
+      const nomeDoDia = DIAS[new Date(`${diaComVaga}T12:00:00Z`).getUTCDay()];
+      const [a, m, d] = diaComVaga.split('-');
+      const pulou = diaComVaga !== pedida ? ` (a data pedida não tinha vaga; o próximo dia com vaga é ${nomeDoDia})` : '';
       return `Horários REALMENTE disponíveis em ${d}/${m}/${a} (${nomeDoDia})${pulou}: ${horas.join(', ')}. Ofereça só estes.`;
     }
     case 'buscar_paciente':
@@ -65,8 +97,16 @@ export function emular(nome: string, args: Record<string, unknown>, estado: Esta
       if (typeof args.idClient !== 'number' || args.idClient !== estado.idClient) {
         return 'RECUSADO: idClient inválido. Use o idClient de buscar_paciente (ou cadastrar_paciente) deste paciente.';
       }
-      if (args.diaConfirmado !== true) {
-        return 'RECUSADO: o paciente ainda não confirmou, com as palavras dele, que consegue ir nesse dia e horário (diaConfirmado=true). Pergunte antes.';
+      // Como a produção (agent/agenda-tools.ts, `recusaSemConfirmacao`): falta o dia confirmado e/ou a forma de pagamento. A unidade de
+      // teste cobra consulta com antecipado opcional, então `formaPagamento` é exigida.
+      const faltaDia = args.diaConfirmado !== true;
+      const faltaPagamento = args.formaPagamento !== 'pix_antecipado' && args.formaPagamento !== 'na_clinica';
+      if (faltaDia || faltaPagamento) {
+        const pendencias = [
+          ...(faltaDia ? ['confirmar com o paciente que ele CONSEGUE ir nesse dia e horário (diaConfirmado=true)'] : []),
+          ...(faltaPagamento ? ['perguntar como ele prefere pagar: Pix antecipado ou na clínica no dia (formaPagamento)'] : []),
+        ];
+        return `RECUSADO: Consulta NÃO marcada ainda. Antes de reservar falta: ${pendencias.map((p, i) => `${i + 1}) ${p}`).join('; ')}. Pergunte isso em UMA mensagem curta e chame agendar_consulta de novo.`;
       }
       const data = String(args.data ?? '');
       const hora = String(args.hora ?? '');

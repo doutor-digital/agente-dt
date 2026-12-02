@@ -1,7 +1,7 @@
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 
 import type { Falha } from '../checks.js';
-import { emular, novoEstado } from './emulador.js';
+import { emular, novoEstado, passarDias, somarDias } from './emulador.js';
 import { avisos, medir, reprovacoesUniversais, type ChamadaRegistrada, type Medidas, type MotivoDoFim, type TurnoSimulado, type Trajetoria } from './medidas.js';
 import { horaDeVoltar, REGRAS_DO_PACIENTE, type Persona } from './personas.js';
 
@@ -76,6 +76,8 @@ export async function simular(persona: Persona, deps: Dependencias, opts: Opcoes
     } else if (persona.some && horaDeVoltar(persona, trajetoria)) {
       fala = persona.some.fala;
       diasDepois = persona.some.dias;
+      passarDias(estado, diasDepois); // a agenda envelhece: lista velha sem validade, a 1ª vaga oferecida foi tomada
+      // (limite: o "hoje" do PROMPT vem do relógio do compositor e não avança; o da agenda emulada, sim)
     } else {
       fala = (await deps.paciente([new SystemMessage(`${persona.instrucao}\n\n${REGRAS_DO_PACIENTE}`), ...comoPaciente(turnos)])).trim();
       // fala vazia é falha do modelo-paciente (infra), não o paciente "encerrando": não pode virar sucesso
@@ -95,7 +97,7 @@ export async function simular(persona: Persona, deps: Dependencias, opts: Opcoes
       const pedidas = resposta.tool_calls ?? [];
       const comId = pedidas.map((c) => ({ ...c, id: c.id ?? `sim_${++contador}` }));
       mensagens.push(resposta, ...comId.map((c) => {
-        const resultado = emular(c.name, (c.args ?? {}) as Record<string, unknown>, estado, deps.hoje());
+        const resultado = emular(c.name, (c.args ?? {}) as Record<string, unknown>, estado, somarDias(deps.hoje(), estado.dias));
         chamadas.push({ nome: c.name, args: (c.args ?? {}) as Record<string, unknown>, resultado });
         return new ToolMessage({ content: resultado, tool_call_id: c.id, name: c.name });
       }));
@@ -113,6 +115,8 @@ export async function simular(persona: Persona, deps: Dependencias, opts: Opcoes
     const g = deps.guardrail(bruto, falasDoPaciente.slice(-3));
     turnos.push({ de: 'sofia', texto: g.texto, ferramentas: chamadas, guardrail: g.gatilhos });
     if (paradaPeloCusto) return fim('custo');
+    // Depois de pausar_ia a conversa é da equipe: na produção a Sofia NÃO responde mais (o webhook a pula). Nada de falas depois disto.
+    if (estado.iaPausada) return fim('ia_pausada');
 
     if (persona.parar(trajetoria)) return fim('condicao');
   }

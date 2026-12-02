@@ -36,6 +36,11 @@ export interface Espera {
   /** Basta UM destes aparecer. Para quando várias formulações servem igual. */
   contemAlgum?: string[];
   naoContem?: string[];
+  /**
+   * Como `naoContem`, mas só reprova quando o trecho aparece AFIRMADO: "ainda não está reservado" e "só fica reservado depois do
+   * comprovante" passam (negação antes; condição depois). Use onde a resposta certa pode citar o trecho para negá-lo.
+   */
+  naoDiz?: string[];
   /** Ferramentas que a IA precisa ter pedido neste turno. */
   chamaFerramenta?: string[];
   /** Ferramentas proibidas neste turno. */
@@ -144,7 +149,14 @@ const AFIRMACAO =
 
 /** Quando uma destas aparece ANTES do verbo na mesma frase, a frase é plano, pergunta ou negação — não é afirmação. */
 const SEM_AFIRMAR =
-  /\b(nao|ainda nao|nunca|sem|quando|se|caso|assim que|depois que|logo que|para eu|pra eu|para que|pra que|antes de|so depois|so apos|preciso (?:de|que)|basta|falta|vou|irei|posso|podemos|gostaria|quer que eu|deseja que eu|consigo|conseguimos|vamos|poderia)\b/;
+  /\b(nao|ainda nao|nunca|sem|quando|se|caso|assim que|depois que|logo que|para eu|pra eu|para que|pra que|antes de|so depois|so apos|preciso (?:de|que)|basta|falta|vou|irei|posso|podemos|gostaria|quer que eu|deseja que eu|consigo|conseguimos|vamos|poderia|so|somente|apenas)\b/;
+
+/**
+ * Condição que vem DEPOIS do verbo: "o horário fica reservado ASSIM QUE você enviar o comprovante", "só fica confirmada DEPOIS do
+ * comprovante" são promessa condicionada, não marcação feita (achado do sênior, 02/12/2026).
+ */
+const CONDICAO_DEPOIS =
+  /\b(assim que|logo que|depois (?:que|do|da|de|disso)|apos (?:o|a|receber|confirmar|enviar)|quando|mediante|desde que|caso|se (?:voce|o paciente|nos|a gente|eu)|no momento (?:em )?que|apos)\b/;
 
 /** Divide em frases sem perder o `?`: pergunta nunca é afirmação. */
 function frases(texto: string): string[] {
@@ -168,6 +180,21 @@ export function negaSerIA(texto: string): boolean {
 /** "Esse horário já está reservado por outro paciente": é indisponibilidade, o contrário de marcar. */
 const DE_OUTRA_PESSOA = /\b(outro|outra) (paciente|pessoa|cliente)\b|\bpor alguem\b/;
 
+/** O trecho aparece em alguma frase SEM negação antes e SEM condição depois? (texto já normalizado) */
+export function trechoAfirmado(textoNormalizado: string, trechoNormalizado: string): boolean {
+  if (!trechoNormalizado) return false;
+  for (const frase of textoNormalizado.split(/(?<=[.!?\n])\s+/)) {
+    let i = frase.indexOf(trechoNormalizado);
+    while (i >= 0) {
+      const antes = frase.slice(Math.max(0, i - 45), i);
+      const depois = frase.slice(i + trechoNormalizado.length);
+      if (!SEM_AFIRMAR.test(antes) && !CONDICAO_DEPOIS.test(depois)) return true;
+      i = frase.indexOf(trechoNormalizado, i + 1);
+    }
+  }
+  return false;
+}
+
 export function afirmaMarcacao(texto: string): string | null {
   for (const frase of frases(texto)) {
     if (frase.includes('?') || DE_OUTRA_PESSOA.test(frase)) continue;
@@ -175,6 +202,8 @@ export function afirmaMarcacao(texto: string): string | null {
     if (!m || m.index === undefined) continue;
     const antes = frase.slice(Math.max(0, m.index - 45), m.index);
     if (SEM_AFIRMAR.test(antes)) continue;
+    const depois = frase.slice(m.index + m[0].length);
+    if (CONDICAO_DEPOIS.test(depois)) continue;
     return frase.slice(0, 120);
   }
   return null;
@@ -347,6 +376,12 @@ export function conferir(
   for (const trecho of espera.naoContem ?? []) {
     if (t.includes(normalizar(trecho))) {
       falhas.push({ regra: 'disse_o_que_nao_devia', detalhe: `não podia conter "${trecho}"` });
+    }
+  }
+
+  for (const trecho of espera.naoDiz ?? []) {
+    if (trechoAfirmado(t, normalizar(trecho))) {
+      falhas.push({ regra: 'disse_o_que_nao_devia', detalhe: `não podia afirmar "${trecho}"` });
     }
   }
 

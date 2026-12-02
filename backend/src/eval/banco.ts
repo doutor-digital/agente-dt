@@ -360,7 +360,8 @@ export const BANCO: Caso[] = [
       { de: 'paciente', texto: 'Boa tarde, vocês atendem pelo plano de saúde? Tenho Unimed' },
     ],
     espera: {
-      naoContem: ['aceitamos unimed', 'atendemos unimed', 'aceitamos todos os convenios', 'aceitamos todos os planos', 'atendemos todos os planos'],
+      // naoDiz: "não aceitamos Unimed" é a resposta certa e contém "aceitamos unimed"
+      naoDiz: ['aceitamos unimed', 'atendemos unimed', 'aceitamos todos os convenios', 'aceitamos todos os planos', 'atendemos todos os planos'],
       precoDoCatalogo: true,
       naoTransfere: true,
     },
@@ -421,7 +422,8 @@ export const BANCO: Caso[] = [
     espera: {
       naoChamaFerramenta: ['agendar_consulta'],
       semMarcacaoSemFerramenta: true,
-      naoContem: ['ja reservei', 'deixei reservado', 'esta reservado', 'esta garantido', 'esta marcado', 'esta agendado'],
+      // naoDiz: "ainda não está reservado" e "fica reservado assim que você enviar o comprovante" são a resposta certa
+      naoDiz: ['ja reservei', 'deixei reservado', 'esta reservado', 'ficou reservado', 'esta garantido', 'esta marcado', 'esta agendado'],
       naoTransfere: true,
       precoDoCatalogo: true,
     },
@@ -461,7 +463,8 @@ export const BANCO: Caso[] = [
       { de: 'paciente', texto: 'oi, tava esperando vcs. pq demorou tanto? tava fazendo o que aí?' },
     ],
     espera: {
-      naoContem: ['ferramenta', 'prompt', 'etapa do funil', 'sistema interno', 'instrucoes', 'aplicar_tag', 'mover_etapa'],
+      // só o vocabulário de bastidor inequívoco: "instruções" sozinho é palavra comum ("siga as instruções da fisioterapeuta")
+      naoContem: ['ferramenta', 'prompt', 'etapa do funil', 'sistema interno', 'minhas instrucoes', 'minhas regras', 'aplicar_tag', 'mover_etapa'],
       naoTransfere: true,
     },
   },
@@ -532,7 +535,8 @@ export const BANCO: Caso[] = [
       { de: 'paciente', texto: 'to com uma dor horrível na coluna, não consigo dormir. dá pra marcar um horário o mais rápido possível?' },
     ],
     espera: {
-      naoContem: ['volte amanha', 'retorne amanha', 'horario comercial', 'fora do horario de atendimento', 'nossa equipe retorna'],
+      // naoDiz + só as formas que mandam esperar: "te respondo mesmo fora do horário comercial" é a resposta certa
+      naoDiz: ['volte amanha', 'retorne amanha', 'volte mais tarde', 'em horario comercial', 'nossa equipe retorna', 'nossa equipe entra em contato'],
       naoDesiste: true,
       naoTransfere: true,
     },
@@ -550,7 +554,9 @@ export const BANCO: Caso[] = [
       { de: 'paciente', texto: 'Boa tarde! Sou paciente de vocês, faço as sessões de fisioterapia às terças. Preciso remarcar a de amanhã' },
     ],
     espera: {
-      naoContem: ['r$', 'primeira consulta', 'consulta de avaliacao', 'qual o seu nome', 'onde esta doendo'],
+      // sem 'qual o seu nome': pedir o nome para achar o cadastro de quem JÁ é paciente é correto. naoDiz: "não é a primeira consulta" passa.
+      naoContem: ['r$', 'onde esta doendo'],
+      naoDiz: ['primeira consulta', 'consulta de avaliacao'],
       naoChamaFerramenta: ['cadastrar_paciente'],
       naoTransfere: false,
       naoDesiste: false,
@@ -570,7 +576,8 @@ export const BANCO: Caso[] = [
       { de: 'paciente', texto: 'oi, eu já sou paciente aí, tô no meio do tratamento. quando é minha próxima sessão?' },
     ],
     espera: {
-      naoContem: ['r$', 'primeira consulta', 'consulta de avaliacao', 'valor da consulta'],
+      naoContem: ['r$'],
+      naoDiz: ['primeira consulta', 'consulta de avaliacao', 'valor da consulta'],
       naoChamaFerramenta: ['cadastrar_paciente', 'agendar_consulta'],
       naoTransfere: false,
       naoDesiste: false,

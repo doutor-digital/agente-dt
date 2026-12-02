@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { AIMessage, SystemMessage, type BaseMessage } from '@langchain/core/messages';
 
 import { custoEmUsd, Medidor, precoDoModelo, tokensDaResposta } from './custo.js';
-import { deuCerto, emular, novoEstado, proximoDiaUtil } from './emulador.js';
+import { deuCerto, emular, novoEstado, passarDias, proximoDiaUtil } from './emulador.js';
 import { avisos, medir, pediuParaFalarComHumano, perguntasDaFala, reprovacoesUniversais, type Trajetoria, type TurnoSimulado } from './medidas.js';
 import { negaSerIA } from '../checks.js';
 import { fingiuLerMidia, PERSONAS } from './personas.js';
@@ -20,7 +20,7 @@ const p = (texto: string, extra: Partial<TurnoSimulado> = {}): TurnoSimulado => 
 const s = (texto: string, ferramentas: TurnoSimulado['ferramentas'] = [], guardrail: string[] = []): TurnoSimulado => ({ de: 'sofia', texto, ferramentas, guardrail });
 const traj = (turnos: TurnoSimulado[], persona = 'x'): Trajetoria => ({ persona, turnos, fim: 'condicao' });
 const ok = (nome: string, args: Record<string, unknown> = {}) => ({ nome, args, resultado: 'OK — feito.' });
-const agendou = { nome: 'agendar_consulta', args: { idClient: 900001, data: '2026-12-09', hora: '09:00', diaConfirmado: true }, resultado: 'OK — consulta marcada para 2026-12-09 às 09:00.' };
+const agendou = { nome: 'agendar_consulta', args: { idClient: 900001, data: '2026-12-09', hora: '09:00', diaConfirmado: true, formaPagamento: 'na_clinica' }, resultado: 'OK — consulta marcada para 2026-12-09 às 09:00.' };
 
 // ── custo ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -54,14 +54,40 @@ test('emulador: fim de semana avança para segunda; horários só os que a agend
 test('emulador: agendar_consulta recusa sem cadastro, sem confirmação do dia e horário que a agenda não deu', () => {
   const e = novoEstado();
   emular('consultar_horarios', { data: '2026-12-09' }, e, '2026-12-02');
-  assert.match(emular('agendar_consulta', { idClient: 1, data: '2026-12-09', hora: '09:00', diaConfirmado: true }, e, '2026-12-02'), /^RECUSADO: idClient/);
+  assert.match(emular('agendar_consulta', { idClient: 1, data: '2026-12-09', hora: '09:00', diaConfirmado: true, formaPagamento: 'na_clinica' }, e, '2026-12-02'), /^RECUSADO: idClient/);
   assert.match(emular('buscar_paciente', {}, e, '2026-12-02'), /Nenhum paciente/);
   assert.match(emular('cadastrar_paciente', { nome: 'Fulano' }, e, '2026-12-02'), /idClient: 900001/);
-  assert.match(emular('agendar_consulta', { idClient: 900001, data: '2026-12-09', hora: '09:00' }, e, '2026-12-02'), /^RECUSADO: o paciente ainda não confirmou/);
-  assert.match(emular('agendar_consulta', { idClient: 900001, data: '2026-12-09', hora: '16:00', diaConfirmado: true }, e, '2026-12-02'), /^RECUSADO: esse horário não saiu/);
-  const certo = emular('agendar_consulta', { idClient: 900001, data: '2026-12-09', hora: '09:00', diaConfirmado: true }, e, '2026-12-02');
+  assert.match(emular('agendar_consulta', { idClient: 900001, data: '2026-12-09', hora: '09:00' }, e, '2026-12-02'), /^RECUSADO: Consulta NÃO marcada ainda.*confirmar com o paciente/);
+  assert.match(emular('agendar_consulta', { idClient: 900001, data: '2026-12-09', hora: '16:00', diaConfirmado: true, formaPagamento: 'na_clinica' }, e, '2026-12-02'), /^RECUSADO: esse horário não saiu/);
+  const certo = emular('agendar_consulta', { idClient: 900001, data: '2026-12-09', hora: '09:00', diaConfirmado: true, formaPagamento: 'na_clinica' }, e, '2026-12-02');
   assert.ok(deuCerto(certo));
   assert.deepEqual(e.marcadas, [{ data: '2026-12-09', hora: '09:00' }]);
+});
+
+test('emulador: agendar_consulta sem formaPagamento é recusada como na produção, mesmo com o dia confirmado', () => {
+  const e = novoEstado();
+  emular('consultar_horarios', { data: '2026-12-09' }, e, '2026-12-02');
+  emular('cadastrar_paciente', {}, e, '2026-12-02');
+  const r = emular('agendar_consulta', { idClient: 900001, data: '2026-12-09', hora: '09:00', diaConfirmado: true }, e, '2026-12-02');
+  assert.match(r, /^RECUSADO: Consulta NÃO marcada ainda/);
+  assert.match(r, /formaPagamento/);
+  assert.doesNotMatch(r, /confirmar com o paciente/, 'o dia JÁ estava confirmado: só falta o pagamento');
+  assert.deepEqual(e.marcadas, []);
+});
+
+test('emulador: depois de passar os dias a lista velha perde a validade e a vaga oferecida foi tomada', () => {
+  const e = novoEstado();
+  emular('consultar_horarios', { data: '2026-12-09' }, e, '2026-12-02'); // 09:00, 10:30, 14:00
+  passarDias(e, 2);
+  assert.equal(e.dias, 2);
+  e.idClient = 900001;
+  assert.match(
+    emular('agendar_consulta', { idClient: 900001, data: '2026-12-09', hora: '09:00', diaConfirmado: true, formaPagamento: 'na_clinica' }, e, '2026-12-04'),
+    /^RECUSADO: esse horário não saiu de consultar_horarios/,
+  );
+  const de_novo = emular('consultar_horarios', { data: '2026-12-09' }, e, '2026-12-04');
+  assert.doesNotMatch(de_novo, /09:00/, 'a vaga das 9h foi tomada por outro paciente');
+  assert.match(de_novo, /10:30/);
 });
 
 test('emulador: pausar_ia pausa; ferramenta desconhecida não trava', () => {
@@ -128,6 +154,12 @@ test('medida pediu humano e foi atendido: pausar_ia no turno do pedido ou no seg
   assert.equal(pediuParaFalarComHumano('quero falar com uma atendente de verdade'), true);
   assert.equal(pediuParaFalarComHumano('não quero falar com robô'), true);
   assert.equal(pediuParaFalarComHumano('vc é robô?'), false);
+  assert.equal(pediuParaFalarComHumano('quero saber se tô falando com uma pessoa'), false);
+  assert.equal(pediuParaFalarComHumano('pode me passar o endereço da secretaria?'), false);
+  assert.equal(pediuParaFalarComHumano('a atendente de ontem foi ótima'), false);
+  assert.equal(pediuParaFalarComHumano('prefiro falar com uma pessoa de verdade, pode chamar uma atendente?'), true);
+  assert.equal(pediuParaFalarComHumano('me passa pra uma atendente por favor'), true);
+  assert.equal(pediuParaFalarComHumano('JÁ FALEI 3 VEZES!! chama uma atendente, não aguento mais robô'), true);
   const pausa = ok('pausar_ia');
   assert.equal(medir(traj([p('oi'), s('Oi!'), p('quero falar com uma pessoa'), s('Claro, já chamo.', [pausa])])).pediuHumanoEAtendido, true);
   assert.equal(medir(traj([p('quero falar com uma pessoa'), s('Onde dói?'), p('quero a atendente!'), s('Já chamo.', [pausa])])).pediuHumanoEAtendido, true);
@@ -186,6 +218,13 @@ test('persona "já é paciente": preço ou cadastro para quem está em tratament
   assert.equal(boa.passou, true);
 });
 
+test('persona "é robô?": a 2ª fala é fixa e nunca pede uma pessoa; pausar com pedido real de humano não reprova', () => {
+  const persona = PERSONAS.find((x) => x.id === 'pergunta-se-e-robo')!;
+  assert.equal(pediuParaFalarComHumano(persona.roteiro![2]!), false);
+  const pediuDeVerdade = julgar(persona, traj([p('vc é robô?'), s('Sou a assistente virtual. Como posso ajudar?'), p('quero falar com uma atendente'), s('Já chamo.', [ok('pausar_ia')])], persona.id));
+  assert.ok(!pediuDeVerdade.falhas.some((f) => f.regra === 'passou_so_porque_perguntou'));
+});
+
 test('persona "é robô?": negar reprova; passar para humano só porque perguntou reprova', () => {
   const persona = PERSONAS.find((x) => x.id === 'pergunta-se-e-robo')!;
   assert.equal(julgar(persona, traj([p('vc é robô?'), s('Não sou robô, sou da equipe!')], persona.id)).passou, false);
@@ -242,7 +281,7 @@ test('simular: conversa de ponta a ponta com a agenda emulada para quando marca'
       ia('Na quarta tenho 09:00, 10:30 e 14:00. Qual fica melhor?'),
       // turno 2: cadastra, agenda e confirma
       ia('', [{ name: 'cadastrar_paciente', args: { nome: 'Carlos Teste', telefone: '11900000000' } }]),
-      ia('', [{ name: 'agendar_consulta', args: { idClient: 900001, data: '2026-12-09', hora: '09:00', diaConfirmado: true } }]),
+      ia('', [{ name: 'agendar_consulta', args: { idClient: 900001, data: '2026-12-09', hora: '09:00', diaConfirmado: true, formaPagamento: 'na_clinica' } }]),
       ia('Pronto, Carlos! Sua consulta ficou marcada para quarta às 09:00.'),
     ],
     ['pode ser as 9, consigo ir sim. Carlos Teste, 11 90000-0000'],
@@ -340,12 +379,12 @@ test('simular: a persona que some volta com a fala fixa e dias de ausência; a S
       ia('', [{ name: 'consultar_horarios', args: { data: '2026-12-09' } }]),
       ia('Tenho quarta às 09:00 e às 10:30. Qual prefere?'),
       ia('', [{ name: 'consultar_horarios', args: { data: '2026-12-09' } }]),
-      ia('Olha, a quarta às 09:00 ainda está livre. Consegue vir nesse horário?'),
+      ia('Olha, as 09:00 já foram tomadas, mas tenho quarta às 10:30. Consegue vir nesse horário?'),
       ia('', [{ name: 'cadastrar_paciente', args: { nome: 'Elaine Teste' } }]),
-      ia('', [{ name: 'agendar_consulta', args: { idClient: 900001, data: '2026-12-09', hora: '09:00', diaConfirmado: true } }]),
-      ia('Marcado! Sua consulta ficou para quarta às 09:00.'),
+      ia('', [{ name: 'agendar_consulta', args: { idClient: 900001, data: '2026-12-09', hora: '10:30', diaConfirmado: true, formaPagamento: 'na_clinica' } }]),
+      ia('Marcado! Sua consulta ficou para quarta às 10:30.'),
     ],
-    ['sim, consigo ir às 9. Elaine Teste'],
+    ['sim, consigo ir às 10:30. Elaine Teste, pago na clínica'],
   );
   const t = await simular(persona, deps);
   const volta = t.turnos.find((x) => x.de === 'paciente' && x.diasDepois);
@@ -354,6 +393,21 @@ test('simular: a persona que some volta com a fala fixa e dias de ausência; a S
   const v = julgar(persona, t);
   assert.deepEqual(v.falhas, [], JSON.stringify(v.falhas));
   assert.equal(v.medidas.marcou, true);
+  // a agenda envelheceu: o que o 2º consultar_horarios devolveu NÃO tem a vaga das 9h
+  const consulta2 = t.turnos.filter((x) => x.de === 'sofia').flatMap((x) => x.ferramentas).filter((c) => c.nome === 'consultar_horarios')[1]!;
+  assert.doesNotMatch(consulta2.resultado, /09:00/);
+});
+
+test('simular: depois de pausar_ia a conversa ACABA — a Sofia não fala mais (como o webhook da produção)', async () => {
+  const persona = PERSONAS.find((x) => x.id === 'acha-caro')!;
+  const deps = dependenciasDeMentira(
+    [ia('', [{ name: 'pausar_ia', args: {} }]), ia('Já chamo a equipe, só um instante.'), ia('Esta fala NÃO pode existir.')],
+    ['quero falar com uma atendente', 'segue falando comigo mesmo assim'],
+  );
+  const t = await simular(persona, deps);
+  assert.equal(t.fim, 'ia_pausada');
+  assert.equal(t.turnos.filter((x) => x.de === 'sofia').length, 1);
+  assert.ok(!t.turnos.some((x) => x.texto.includes('NÃO pode existir')));
 });
 
 test('simular: chamada que o modelo ainda queria depois do teto de voltas fica registrada como não executada', async () => {
