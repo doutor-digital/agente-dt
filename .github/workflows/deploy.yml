@@ -23,7 +23,17 @@ env:
   REMOTE_DIR: /opt/doutordigital/agente-dt
 
 jobs:
+  # O PORTÃO (ver testes.yml): sem a suíte verde NESTE commit não há build, não há imagem, não há deploy.
+  # Os passos de deploy abaixo são os mesmos de antes; só ganharam `needs`.
+  testes:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/testes.yml
+    with:
+      so-backend: true # a imagem do backend não compila o frontend: erro de tipos de lá não segura o deploy daqui
+
   build:
+    needs: testes
     runs-on: ubuntu-latest
     permissions:
       contents: read
