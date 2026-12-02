@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import axios from 'axios';
 import { transcribeAudio } from './transcription.service.js';
 import { FalhaDeTranscricao } from '../lib/falha-de-audio.js';
-import { modelosDeReserva, motivoDeRejeicao, MOTIVO_ALFABETO, MOTIVO_ECO, ORCAMENTO_PARA_RETENTAR_MS, valeTentarOutroModelo } from '../lib/transcricao-recuperacao.js';
+import { modelosDeReserva, motivoDaReserva, motivoDeRejeicao, MOTIVO_ALFABETO, MOTIVO_ECO, ORCAMENTO_PARA_RETENTAR_MS, valeTentarOutroModelo } from '../lib/transcricao-recuperacao.js';
 import { INSTRUCAO_ANTIGA_DE_TRANSCRICAO } from '../lib/transcricao-modelo.js';
 
 /** Rede e OpenAI de mentira: nenhum áudio, nenhuma chave e nenhum custo de verdade. */
@@ -60,10 +60,23 @@ test('alfabeto não-latino no mini → tenta gpt-4o-transcribe, que acerta; o ra
 
 test('eco da instrução no mini → o forte acerta; o motivo do eco vai para o rastro', async () => {
   respostas['gpt-4o-mini-transcribe'] = { text: INSTRUCAO_ANTIGA_DE_TRANSCRICAO };
-  respostas['gpt-4o-transcribe'] = { text: 'bom dia' };
+  respostas['gpt-4o-transcribe'] = { text: 'bom dia, quero marcar consulta' };
   const r = await transcribeAudio(UNIT, 'https://exemplo.invalid/a.ogg');
   assert.equal(r.modelo, 'gpt-4o-transcribe');
   assert.equal(r.recuperado, 'recuperado por gpt-4o-transcribe (gpt-4o-mini-transcribe: eco do texto de instrução)');
+});
+
+test('a reserva devolve frase curta e latina («Obrigado.» = alucinação clássica): NÃO vale, o áudio segue «inaudível» como antes', async () => {
+  respostas['gpt-4o-mini-transcribe'] = { text: CIRILICO };
+  respostas['gpt-4o-transcribe'] = { text: 'Obrigado.' };
+  await assert.rejects(
+    () => transcribeAudio(UNIT, 'https://exemplo.invalid/a.ogg'),
+    (e: Error) => /^Transcrição ininteligível \(alfabeto não-latino\) \(tentei também: gpt-4o-transcribe: texto curto demais/.test(e.message),
+  );
+  // o principal NÃO ganha essa trava: fala curta legítima («sim») continua passando como sempre passou
+  modelosChamados = [];
+  respostas = { 'gpt-4o-mini-transcribe': { text: 'sim' } };
+  assert.equal((await transcribeAudio(UNIT, 'https://exemplo.invalid/a.ogg')).text, 'sim');
 });
 
 test('os dois falham: erro igual ao de antes (mesma mensagem) + o que o forte respondeu; whisper-1 NUNCA é chamado (alucina em latim)', async () => {
@@ -93,10 +106,10 @@ test('chave recusada (401) também não é retentada', async () => {
   assert.deepEqual(modelosChamados, ['gpt-4o-mini-transcribe']);
 });
 
-test('timeout / 5xx / limite por minuto no mini → o modelo forte tenta e salva', async () => {
-  for (const falha of ['timeout', { status: 503 }, { status: 429, body: { error: { message: 'Rate limit reached for requests' } } }] as Resposta[]) {
+test('5xx / limite por minuto no mini (falha RÁPIDA) → o modelo forte tenta e salva', async () => {
+  for (const falha of [{ status: 503 }, { status: 429, body: { error: { message: 'Rate limit reached for requests' } } }] as Resposta[]) {
     modelosChamados = [];
-    respostas = { 'gpt-4o-mini-transcribe': falha, 'gpt-4o-transcribe': { text: 'oi, tudo bem' } };
+    respostas = { 'gpt-4o-mini-transcribe': falha, 'gpt-4o-transcribe': { text: 'oi, tudo bem com você' } };
     const r = await transcribeAudio(UNIT, 'https://exemplo.invalid/a.ogg');
     assert.equal(r.modelo, 'gpt-4o-transcribe', JSON.stringify(falha));
     assert.equal(modelosChamados.length, 2);
@@ -115,7 +128,7 @@ test('saldo que aparece NA RETENTATIVA é o erro que sobe: falha nossa, o áudio
 
 test('a retentativa pede temperatura 0; a chamada principal segue como sempre foi (sem temperatura)', async () => {
   respostas['gpt-4o-mini-transcribe'] = { text: CIRILICO };
-  respostas['gpt-4o-transcribe'] = { text: 'oi' };
+  respostas['gpt-4o-transcribe'] = { text: 'oi, tudo bem com você' };
   await transcribeAudio(UNIT, 'https://exemplo.invalid/a.ogg');
   assert.equal(corpos.length, 2);
   assert.doesNotMatch(corpos[0], /name="temperature"/);
@@ -143,6 +156,9 @@ test('reservas nunca repetem o primário; julgamento do texto', () => {
   assert.deepEqual(modelosDeReserva('whisper-1'), ['gpt-4o-transcribe']);
   assert.equal(motivoDeRejeicao('dor na lombar'), null);
   assert.equal(motivoDeRejeicao(''), null);
+  assert.equal(motivoDaReserva('dor na lombar'), null);
+  assert.match(motivoDaReserva('Obrigado.') ?? '', /curto demais/);
+  assert.equal(motivoDaReserva(''), null, 'sem fala continua sendo «sem fala», não rejeição');
   assert.equal(motivoDeRejeicao(CIRILICO), MOTIVO_ALFABETO);
   assert.equal(motivoDeRejeicao(INSTRUCAO_ANTIGA_DE_TRANSCRICAO), MOTIVO_ECO);
 });

@@ -7,7 +7,7 @@ import { resolveOpenAIApiKey } from './openai.service.js';
 import { classificarErroDaOpenAI, FalhaDeTranscricao } from '../lib/falha-de-audio.js';
 import { opsAlert } from '../lib/ops-alert.js';
 import { mediaLogprob, modeloDeTranscricao } from '../lib/transcricao-modelo.js';
-import { modelosDeReserva, motivoDeRejeicao, resumoDaRecuperacao, TIMEOUT_DA_RESERVA_MS, valeTentarOutroModelo, type TentativaDeTranscricao } from '../lib/transcricao-recuperacao.js';
+import { modelosDeReserva, motivoDaReserva, motivoDeRejeicao, resumoDaRecuperacao, TIMEOUT_DA_RESERVA_MS, valeTentarOutroModelo, type TentativaDeTranscricao } from '../lib/transcricao-recuperacao.js';
 
 const TRANSCRIBE_URL = 'https://api.openai.com/v1/audio/transcriptions';
 
@@ -36,7 +36,7 @@ async function tentarModelo(audio: Buffer, ext: string, apiKey: string, modelo: 
     const erro = err instanceof Error ? err : new Error(String(err));
     return { ok: false, erro, falha: erro.message.slice(0, 120), retentavel: valeTentarOutroModelo(err, performance.now() - t0) };
   }
-  const motivo = motivoDeRejeicao(text);
+  const motivo = reserva ? motivoDaReserva(text) : motivoDeRejeicao(text);
   if (motivo) return { ok: false, erro: new Error(`Transcrição ininteligível (${motivo})`), falha: motivo, retentavel: true };
   return { ok: true, text };
 }

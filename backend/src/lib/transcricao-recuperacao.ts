@@ -22,10 +22,30 @@ export function modelosDeReserva(primario: string): string[] {
   return [MODELO_FORTE].filter((m) => m !== primario);
 }
 
-/** Se a primeira tentativa já gastou isto, a OpenAI está lenta: tentar de novo só seguraria a resposta ao paciente. */
-export const ORCAMENTO_PARA_RETENTAR_MS = 30_000;
-/** Teto de cada tentativa de reserva (o primário tem 60 s). */
-export const TIMEOUT_DA_RESERVA_MS = 45_000;
+/**
+ * Se a primeira tentativa já gastou isto, a OpenAI está lenta: tentar de novo só seguraria a resposta ao paciente. Por isso o TIMEOUT de 60 s do
+ * primário NÃO é retentado (a decisão é de propósito): a retentativa é para falha rápida (5xx, 429 por minuto) e para texto ruim.
+ */
+export const ORCAMENTO_PARA_RETENTAR_MS = 20_000;
+/** Teto da tentativa de reserva (o primário tem 60 s): no pior caso a transcrição passa de 60 s para 80 s, nunca mais. */
+export const TIMEOUT_DA_RESERVA_MS = 30_000;
+
+/** Quantas palavras o texto da reserva precisa ter para valer (o motivo está em `motivoDaReserva`). */
+export const PALAVRAS_MINIMAS_DA_RESERVA = 3;
+
+const contarPalavras = (t: string): number => t.split(/[^\p{L}\p{N}]+/u).filter(Boolean).length;
+
+/**
+ * Texto que veio da RESERVA: além das travas de sempre, tem que ter corpo. O áudio que chega aqui já fez o modelo principal alucinar (mudo, curto
+ * ou ruidoso), e um modelo mais forte ainda pode devolver uma frase latina inventada de uma palavra («Obrigado.»), que passaria pelas travas e
+ * viraria fala do paciente. Texto curto demais continua como estava antes deste PR: «inaudível». Conservador de propósito: sem dado para calibrar.
+ */
+export function motivoDaReserva(text: string): string | null {
+  const m = motivoDeRejeicao(text);
+  if (m) return m;
+  if (text && contarPalavras(text) < PALAVRAS_MINIMAS_DA_RESERVA) return `texto curto demais para confiar (menos de ${PALAVRAS_MINIMAS_DA_RESERVA} palavras)`;
+  return null;
+}
 
 /** O texto parece português do Brasil? Alucinação costuma sair em outro alfabeto; paciente brasileiro escreve em alfabeto latino. */
 export function pareceUmTextoEmPortugues(text: string): boolean {
