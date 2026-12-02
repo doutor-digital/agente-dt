@@ -350,6 +350,10 @@ test('a tela desenhada: sem IA mostra «conversão da secretária»; com IA (Sof
   assert.match(semIa, /94,1% dos que agendaram/);
   assert.match(semIa, /5,9% dos que agendaram/);
   assert.match(semIa, /2,3% dos leads/, 'fecharam 3 ÷ 133 leads');
+  // 02/12 (Capivari): o «Fecharam» do funil é só de LEADS do mês; o total de protocolos do mês (o número do painel da franquia) tem cartão próprio
+  assert.match(semIa, /Leads que fecharam protocolo/);
+  assert.ok(!/(^| )Fecharam protocolo/.test(semIa), 'o cartão do funil não se chama mais só «Fecharam protocolo»');
+  assert.match(semIa, /Protocolos fechados \[Todos os tratamentos criados na franquia no mês[^\]]*\] 7 28% de fechamento/, 'total do mês (7) com a mesma % da tabela (7 ÷ 25)');
   assert.ok(!semIa.includes('dos que compareceram'), '«Fecharam» não afirma ser parte de quem compareceu');
   assert.match(semIa, /Conversão da secretária/);
   assert.match(semIa, /É um piso/);
