@@ -21,7 +21,7 @@
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { UNIDADES_FORA_DAS_FALTAS } from './automacoes.js';
 import { normalizar } from './franquia-sync.js';
-import { horaDaMensagem, lembreteDaMensagem } from './resposta-ao-lembrete.js';
+import { ehFalaDaSofia, horaDaMensagem, lembreteDaMensagem } from './resposta-ao-lembrete.js';
 import { nomeApresentavel } from './nome-apresentavel.js';
 import { desistenciaEscrita, etapaSemVespera } from './vespera-segura.js';
 import { jaConfirmou } from './confirmacao-unidade.js';
@@ -38,15 +38,12 @@ export function estadoDoLembreteSeguro(slug: string, env: NodeJS.ProcessEnv = pr
 /** Quanto tempo antes um lembrete de outro ainda conta como "este paciente já foi lembrado": cobre a véspera de robô (24 h) com folga. */
 export const JANELA_LEMBRETE_DE_OUTRO_MS = 30 * 3600_000;
 
-/** Uma saída até 20 min de uma marca de envio do servidor é o envio do servidor (a marca sai logo depois de o canal aceitar). */
-export const JUNTO_DO_NOSSO_ENVIO_MS = 20 * 60_000;
-
-/** Quem ainda é nosso: o que o servidor/a Sofia já disse (gravado no nosso banco). O Kommo pode partir a fala longa, por isso o prefixo. */
-function ehNossaFala(texto: string, nossasFalas: readonly string[]): boolean {
-  const alvo = normalizar(texto).slice(0, 60);
-  if (alvo.length < 8) return false;
-  return nossasFalas.some((f) => normalizar(f).includes(alvo));
-}
+/**
+ * Uma saída de 20 min ANTES até 3 h DEPOIS de uma marca de envio do servidor é o envio do servidor: a marca sai logo que o canal aceita, mas o
+ * Kommo pode registrar a saída do modelo (Salesbot) com atraso.
+ */
+export const ANTES_DO_NOSSO_ENVIO_MS = 20 * 60_000;
+export const DEPOIS_DO_NOSSO_ENVIO_MS = 3 * 3600_000;
 
 /**
  * Já saiu, para ESTA consulta, um lembrete que NÃO foi nosso? Robô do Kommo ("A sua consulta é amanhã. Data e horário: 03/12
@@ -68,8 +65,11 @@ export function lembreteDeOutroNaConversa(args: {
   for (const m of args.oficiais ?? []) {
     const idade = agora - m.em.getTime();
     if (m.direcao !== 'saida' || idade < 0 || idade > JANELA_LEMBRETE_DE_OUTRO_MS) continue;
-    if (ehNossaFala(m.texto, args.nossasFalas)) continue;
-    if ((args.nossosEnviosEm ?? []).some((e) => Math.abs(e.getTime() - m.em.getTime()) <= JUNTO_DO_NOSSO_ENVIO_MS)) continue;
+    if (ehFalaDaSofia(m.texto, args.nossasFalas)) continue;
+    if ((args.nossosEnviosEm ?? []).some((e) => {
+      const d = m.em.getTime() - e.getTime();
+      return d >= -ANTES_DO_NOSSO_ENVIO_MS && d <= DEPOIS_DO_NOSSO_ENVIO_MS;
+    })) continue;
     if (/agendamento confirmado/i.test(m.texto)) continue; // a confirmação do agendamento não é lembrete
     if (lembreteDaMensagem(m.texto) !== 'consulta') continue;
     if (horaDaMensagem(m.texto) !== hora) continue;

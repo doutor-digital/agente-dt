@@ -191,7 +191,7 @@ export interface ProvaDoLembrete {
 }
 
 /** A fala da Sofia no nosso banco contém este texto? (o Kommo pode partir a fala longa em pedaços) */
-function ehFalaDaSofia(texto: string, falasDaSofia: readonly string[]): boolean {
+export function ehFalaDaSofia(texto: string, falasDaSofia: readonly string[]): boolean {
   const alvo = normalizar(texto).slice(0, 60);
   if (alvo.length < 8) return false;
   return falasDaSofia.some((f) => normalizar(f).includes(alvo));

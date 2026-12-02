@@ -370,6 +370,8 @@ async function avaliarSeguro(a: {
   oficiais: MensagemOficial[] | null;
   marcadaEm: Date;
   tituloDoCartao: string | null;
+  /** quem já sabe que a marca desta consulta não existe (o laço do servidor já olhou) passa `false` e poupa uma leitura */
+  jaAvisado?: boolean;
 }): Promise<{ fatos: FatosDoLembrete; decisao: DecisaoDoLembrete; nome: ReturnType<typeof nomeDoLembrete> }> {
   const { unit, leadId, consulta } = a;
   const quando = consulta.quando as string;
@@ -382,7 +384,7 @@ async function avaliarSeguro(a: {
     ? await prisma.message.findMany({
         where: { conversationId: conv.id, role: 'assistant', createdAt: { gte: new Date(Date.now() - 72 * 3600_000) } },
         orderBy: { createdAt: 'desc' },
-        take: 40,
+        take: 100,
         select: { content: true },
       })
     : [];
@@ -398,7 +400,7 @@ async function avaliarSeguro(a: {
     etapa: a.etapa,
     oficiais: a.oficiais,
     marcadaEm: a.marcadaEm,
-    jaAvisado: await avisoRecente(unit.id, leadId, a.chave, POR_CONSULTA_MS),
+    jaAvisado: a.jaAvisado ?? (await avisoRecente(unit.id, leadId, a.chave, POR_CONSULTA_MS)),
     respostaGuardadaConfirmou: conv?.confirmacaoD1Resposta === 'confirmou',
     reforcoDestaConsultaEnviado: a.toque === 'd1' && (await avisoRecente(unit.id, leadId, chaveDaConfirmacao('d2', quando), POR_CONSULTA_MS)),
     nossasFalas: nossas.map((m) => m.content),
@@ -443,6 +445,8 @@ async function anotarDoRobo(
   const lead = await kommo.getLead(link.kommoLeadId).catch(() => null);
   const etapa = lead?.status_id ? await nomeDaEtapa(lead.pipeline_id, lead.status_id) : null;
   const oficiais = await mensagensOficiais(kommo, link.kommoLeadId, 40).catch(() => null);
+  // Leitura que falhou não vira «mandaria»: a tela ficaria dizendo «passa em tudo» sobre um cartão que ninguém leu.
+  if (!lead || !oficiais) return false;
   const av = await avaliarSeguro({
     unit, leadId: link.kommoLeadId, toque: 'd1', consulta, chave: chaveDaConfirmacao('d1', consulta.quando), estado: 'seco',
     statusId: lead?.status_id ?? null, etapa, oficiais, marcadaEm: consulta.mudou ? new Date() : link.updatedAt, tituloDoCartao: lead?.name ?? null,
@@ -503,6 +507,7 @@ async function lembrarUnidade(unit: Unit): Promise<void> {
   const vesperaDoKommo = quais.vespera === 'robo-kommo';
   // Chave `lembrete-seguro` (lembrete-seguro.ts): desligada = nada muda; «só no papel» anota «mandaria/pularia» sem mudar o envio; ligada = vale.
   const seguro = estadoDoLembreteSeguro(unit.slug);
+  const paraAnotar: Array<{ link: { kommoLeadId: number; updatedAt: Date }; consulta: ConsultaReconciliada & { quando: string } }> = [];
 
   for (const link of links) {
     const consulta = await AgendaReconcileService.consultaDoLead(unit, link.kommoLeadId);
@@ -520,14 +525,8 @@ async function lembrarUnidade(unit: Unit): Promise<void> {
     if (toque === 'd1' && vesperaDoKommo) {
       conta.robo_kommo++;
       // O robô do Kommo manda a véspera aqui; o servidor não. Em «só no papel» anota o que FARIA, para comparar com o que o robô mandou
-      // (ligada não muda nada nestas unidades). Teto por varredura: cada anotação lê o cartão e a conversa no Kommo.
-      if (seguro === 'seco' && conta.seguro_anotou < MAX_ANOTACOES_POR_VARREDURA) {
-        const gravou = await anotarDoRobo(unit, kommo, link, consulta as ConsultaReconciliada & { quando: string }, nomeDaEtapa).catch((err) => {
-          logger.warn({ unit: unit.slug, kommoLeadId: link.kommoLeadId, err: String(err) }, 'lembrete-seguro: falha ao anotar a véspera do robô (ignorada)');
-          return false;
-        });
-        if (gravou) conta.seguro_anotou++;
-      }
+      // (ligada não muda nada nestas unidades). A anotação lê cartão e conversa no Kommo: fica para DEPOIS do laço, para não atrasar quem recebe lembrete do servidor.
+      if (seguro === 'seco') paraAnotar.push({ link, consulta: consulta as ConsultaReconciliada & { quando: string } });
       continue;
     }
 
@@ -599,7 +598,7 @@ async function lembrarUnidade(unit: Unit): Promise<void> {
         try {
           const av = await avaliarSeguro({
             unit, leadId: link.kommoLeadId, toque: toque as 'd1' | 'd2', consulta, chave, estado: seguro,
-            statusId: lead?.status_id ?? null, etapa, oficiais, marcadaEm, tituloDoCartao: lead?.name ?? null,
+            statusId: lead?.status_id ?? null, etapa, oficiais, marcadaEm, tituloDoCartao: lead?.name ?? null, jaAvisado: false,
           });
           if (seguro === 'seco') {
             // «só no papel»: o envio segue como hoje; a tela mostra o que a chave faria
@@ -700,8 +699,20 @@ async function lembrarUnidade(unit: Unit): Promise<void> {
     }
   }
 
+  // «Só no papel» nas unidades de robô: o que o servidor FARIA na véspera, consulta a consulta (teto por varredura; o que passar do teto fica de fora e é dito no log).
+  let anotadasDoRobo = 0;
+  for (const { link, consulta } of paraAnotar.slice(0, MAX_ANOTACOES_POR_VARREDURA)) {
+    const gravou = await anotarDoRobo(unit, kommo, link, consulta, nomeDaEtapa).catch((err) => {
+      logger.warn({ unit: unit.slug, kommoLeadId: link.kommoLeadId, err: String(err) }, 'lembrete-seguro: falha ao anotar a véspera do robô (ignorada)');
+      return false;
+    });
+    if (gravou) anotadasDoRobo++;
+  }
   ultimoEnvioPorUnidade.set(unit.id, dia);
-  logger.info({ unit: unit.slug, dia, ...conta, vesperaDoKommo, candidatos: links.length }, 'confirmação de presença: varredura concluída');
+  logger.info(
+    { unit: unit.slug, dia, ...conta, vesperaDoKommo, candidatos: links.length, ...(paraAnotar.length ? { robo_anotadas: anotadasDoRobo, robo_candidatas: paraAnotar.length } : {}) },
+    'confirmação de presença: varredura concluída',
+  );
 }
 
 /**

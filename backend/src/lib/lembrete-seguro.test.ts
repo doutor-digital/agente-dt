@@ -144,8 +144,10 @@ test('o que saiu junto de um envio do PRÓPRIO servidor (modelo/Salesbot não gr
   assert.deepEqual(sem, { haHoras: 24 }, 'sem a marca do servidor pareceria de outro');
   const com = m.lembreteDeOutroNaConversa({ oficiais: [saida(texto, 24)] as never, quando: QUANDO, nossasFalas: [], nossosEnviosEm: [new Date(d2.getTime() + 2 * 60_000)], agora: AGORA });
   assert.equal(com, null, 'a marca do D-2 foi gravada 2 min depois da saída: é nossa');
-  const longe = m.lembreteDeOutroNaConversa({ oficiais: [saida(texto, 24)] as never, quando: QUANDO, nossasFalas: [], nossosEnviosEm: [new Date(d2.getTime() + 60 * 60_000)], agora: AGORA });
-  assert.deepEqual(longe, { haHoras: 24 }, 'marca de uma hora depois: a saída é de outro');
+  const atrasada = m.lembreteDeOutroNaConversa({ oficiais: [saida(texto, 23.4)] as never, quando: QUANDO, nossasFalas: [], nossosEnviosEm: [d2], agora: AGORA });
+  assert.equal(atrasada, null, 'o Kommo registrou a saída do modelo 36 min depois da marca: ainda é nossa');
+  const longe = m.lembreteDeOutroNaConversa({ oficiais: [saida(texto, 20)] as never, quando: QUANDO, nossasFalas: [], nossosEnviosEm: [d2], agora: AGORA });
+  assert.deepEqual(longe, { haHoras: 20 }, 'quatro horas depois da marca: a saída é de outro');
 });
 
 test('o motivo da tela não carrega nome de paciente e diz de onde veio', () => {
