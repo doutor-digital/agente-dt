@@ -120,25 +120,72 @@ test('«repete o lembrete»: o que o ROBÔ DO KOMMO (ou a equipe) já mandou par
 });
 
 test('o lembrete que o PRÓPRIO servidor mandou (reforço D-2, gravado no nosso banco) não bloqueia a véspera', () => {
-  const nosso = 'Oi, Maria! 😊 Confirma sua consulta de amanhã, às 14:30, na Doutor Hérnia? Responda 1 para confirmar ou 2 se precisar remarcar.';
+  const nosso = 'Oi, Maria! 😊 Confirma sua consulta de 03/12, às 14:30, na Doutor Hérnia? Responda 1 para confirmar ou 2 se precisar remarcar.';
   const r = m.lembreteDeOutroNaConversa({ oficiais: [saida(nosso, 24)] as never, quando: QUANDO, nossasFalas: [nosso], agora: AGORA });
   assert.equal(r, null);
   // sem o histórico nosso, o mesmo texto pareceria de outro: é por isso que o worker passa as falas do banco
   assert.deepEqual(m.lembreteDeOutroNaConversa({ oficiais: [saida(nosso, 24)] as never, quando: QUANDO, nossasFalas: [], agora: AGORA }), { haHoras: 24 });
 });
 
-test('«nome trocado»: o cumprimento vem do paciente da FRANQUIA; sem franquia, do cartão; se discordam, sem nome', () => {
-  assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: 'Ana Souza', pacienteNaFranquia: 'ANA CLARA SOUZA' }), { titulo: 'ANA CLARA SOUZA', divergente: false }, 'batem: franquia');
-  assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: 'Ana Souza', pacienteNaFranquia: null }), { titulo: 'Ana Souza', divergente: false }, 'franquia sem nome: cartão');
-  assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: 'MARIA SOUZA', pacienteNaFranquia: '123' }), { titulo: 'MARIA SOUZA', divergente: false }, 'nome da franquia que não parece nome: cartão');
-  assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: null, pacienteNaFranquia: 'PEDRO LIMA' }), { titulo: 'PEDRO LIMA', divergente: false }, 'cartão sem nome: franquia');
-  assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: null, pacienteNaFranquia: null }), { titulo: null, divergente: false });
-  // telefone da família: o cartão é da Maria (quem conversa) e a consulta é do Pedro — qualquer um dos dois nomes erraria. Sem nome.
-  assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: 'MARIA SOUZA 03/12/2026', pacienteNaFranquia: 'PEDRO SOUZA' }), { titulo: null, divergente: true });
+test('«nome trocado»: o cumprimento NÃO muda (segue o do cartão, como no main); a franquia só mede a divergência', () => {
+  assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: 'Antônia Lima', pacienteNaFranquia: 'ANTONIA LIMA PEREIRA' }), { titulo: 'Antônia Lima', divergente: false }, 'bate: grafia do cartão');
+  assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: 'Lead #12345', pacienteNaFranquia: 'ANA' }), { titulo: 'Lead #12345', divergente: false }, 'cartão sem nome: «Oi!» como no main, nada de nome da franquia');
+  assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: null, pacienteNaFranquia: 'PEDRO LIMA' }), { titulo: null, divergente: false });
+  // telefone da família: a mãe conversa, a consulta é da filha. A mãe NÃO recebe o nome da filha; a divergência só vai para o seco.
+  assert.deepEqual(m.nomeDoLembrete({ tituloDoCartao: 'MARIA SOUZA 03/12/2026', pacienteNaFranquia: 'PEDRO SOUZA' }), { titulo: 'MARIA SOUZA 03/12/2026', divergente: true });
+});
+
+test('consulta REMARCADA: o lembrete da data ANTIGA (mesma hora) não vale para a nova', () => {
+  const antigo = 'Passando para lembrar da sua consulta hoje às 14:30. Confirma presença?';
+  // o robô lembrou «hoje às 14:30» há 22 h (ontem), o paciente faltou e o vínculo foi regravado há 10 h para amanhã 14:30
+  const f = (desde?: Date) => m.lembreteDeOutroNaConversa({ oficiais: [saida(antigo, 22)] as never, quando: QUANDO, nossasFalas: [], desde, agora: AGORA });
+  assert.equal(f(horasAtras(10)), null, 'saída anterior à gravação do horário atual é da consulta velha');
+  // e mesmo sem o «desde», «hoje» contado do dia em que a mensagem saiu (01/12) não é o dia da consulta (03/12)
+  assert.equal(f(), null, 'dia da mensagem ≠ dia da consulta');
+  // controle: o mesmo texto, mas saído hoje e falando de amanhã, vale
+  assert.deepEqual(m.lembreteDeOutroNaConversa({ oficiais: [saida(antigo.replace('hoje', 'amanhã'), 4)] as never, quando: QUANDO, nossasFalas: [], desde: horasAtras(10), agora: AGORA }), { haHoras: 4 });
+});
+
+test('dia da mensagem: data escrita decide; «hoje/amanhã/depois de amanhã» contam do dia em que a mensagem saiu', () => {
+  const fuso = 'America/Sao_Paulo';
+  const saiu = new Date('2026-12-02T15:00:00Z'); // 02/12 12:00 local
+  assert.equal(m.mensagemFalaDoDia('consulta 03/12/2026 14:30', saiu, '2026-12-03', fuso), true);
+  assert.equal(m.mensagemFalaDoDia('consulta 10/12 14:30', saiu, '2026-12-03', fuso), false, 'outra data escrita');
+  assert.equal(m.mensagemFalaDoDia('sua consulta é amanhã', saiu, '2026-12-03', fuso), true);
+  assert.equal(m.mensagemFalaDoDia('sua consulta é amanhã', saiu, '2026-12-04', fuso), false);
+  assert.equal(m.mensagemFalaDoDia('depois de amanhã', saiu, '2026-12-04', fuso), true);
+  assert.equal(m.mensagemFalaDoDia('sua consulta é hoje', saiu, '2026-12-02', fuso), true);
+  assert.equal(m.mensagemFalaDoDia('sua consulta', saiu, '2026-12-03', fuso), false, 'sem data nenhuma: não se sabe');
+  // 23h30 local de 02/12 = 03/12 02:30Z: «amanhã» é 03/12, não 04/12
+  assert.equal(m.mensagemFalaDoDia('amanhã', new Date('2026-12-03T02:30:00Z'), '2026-12-03', fuso), true);
+});
+
+test('AVISO DE AGENDAMENTO não é lembrete: «agendada para amanhã às 14:30» (equipe) e «marcada para 03/12» (robô de etapa) não calam a véspera', () => {
+  const f = (t: string, h: number) => m.lembreteDeOutroNaConversa({ oficiais: [saida(t, h)] as never, quando: QUANDO, nossasFalas: [], agora: AGORA });
+  assert.equal(f('Sua avaliação foi agendada para amanhã às 14:30. Endereço: Rua X, 375', 10), null);
+  assert.equal(f('Olá! Sua consulta foi marcada para 03/12 às 14:30. Qualquer dúvida estamos à disposição.', 20), null);
+  assert.deepEqual(f('Olá! Lembrando da sua consulta amanhã às 14:30.', 4), { haHoras: 4 }, 'com palavra de lembrete conta');
+  assert.deepEqual(f('Lembrete: a sua consulta é dia 03/12, 14:30. Está tudo certo para o seu comparecimento?', 20), { haHoras: 20 });
+});
+
+test('«Agendamento confirmado» de OUTRA consulta (outra data, ou anterior à gravação do horário) não vira «já confirmou»', () => {
+  const f = (oficiais: unknown[]) =>
+    m.montarFatos({
+      estado: 'ligado', consulta: { estado: 'confirmada', quando: QUANDO, idStatus: 37 }, toque: 'd1', statusId: 100, etapa: 'AGENDADO', oficiais: oficiais as never,
+      marcadaEm: horasAtras(48), jaAvisado: false, respostaGuardadaConfirmou: false, reforcoDestaConsultaEnviado: false, nossasFalas: [], agora: AGORA,
+    }).confirmadaNaFranquia;
+  assert.equal(f([saida('✅ Agendamento confirmado, Ana! Quarta, 10/12 às 09:00', 3)]), null, 'outra data');
+  assert.ok(f([saida('✅ Agendamento confirmado, Ana! Quinta, 03/12 às 14:30', 3)]), 'desta consulta');
+  assert.ok(f([saida('✅ Agendamento confirmado, Ana! Quinta às 14:30', 3)]), 'sem data escrita: vale');
+  const velha = m.montarFatos({
+    estado: 'ligado', consulta: { estado: 'confirmada', quando: QUANDO, idStatus: 37 }, toque: 'd1', statusId: 100, etapa: 'AGENDADO', oficiais: [saida('✅ Agendamento confirmado, Ana!', 3)] as never,
+    marcadaEm: horasAtras(1), jaAvisado: false, respostaGuardadaConfirmou: false, reforcoDestaConsultaEnviado: false, nossasFalas: [], agora: AGORA,
+  });
+  assert.equal(velha.confirmadaNaFranquia, null, 'a confirmação saiu ANTES de o horário atual ter sido gravado: era de outro');
 });
 
 test('o que saiu junto de um envio do PRÓPRIO servidor (modelo/Salesbot não gravam o texto) não vale como lembrete de outro', () => {
-  const texto = 'Olá, Maria. A sua consulta é depois de amanhã.\nData e horário: 03/12/2026 14:30\nEstá tudo certo?';
+  const texto = 'Olá, Maria. A sua consulta é depois de amanhã.\nData e horário: 03/12/2026 14:30\nEstá tudo certo para o seu comparecimento?';
   const d2 = horasAtras(24);
   const sem = m.lembreteDeOutroNaConversa({ oficiais: [saida(texto, 24)] as never, quando: QUANDO, nossasFalas: [], agora: AGORA });
   assert.deepEqual(sem, { haHoras: 24 }, 'sem a marca do servidor pareceria de outro');

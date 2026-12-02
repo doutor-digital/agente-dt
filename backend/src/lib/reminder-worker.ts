@@ -45,7 +45,7 @@ import {
 // de qual consulta ele está falando). Reexportada aqui para quem já importava deste módulo.
 export { chaveDaConfirmacao, prefixoDoToque, type Toque };
 import { emPausa } from './pausa-unidade.js';
-import { avisoRecente, marcadoEm, marcarAviso } from './aviso-dedupe.js';
+import { avisoRecente, marcarAviso } from './aviso-dedupe.js';
 import { PAUSA_POR } from '../agent/teto-mensal.js';
 import type { Unit } from '@prisma/client';
 import { automacaoLigada } from './automacoes-estado.js';
@@ -389,9 +389,13 @@ async function avaliarSeguro(a: {
       })
     : [];
   // Quando o SERVIDOR lembrou esta consulta (D-2 e D-1): a saída do canal junto dessas marcas é nossa, mesmo quando foi modelo/Salesbot (não grava o texto).
+  // Erro de banco AQUI sobe para o `try` do chamador (o lembrete sai como antes): nunca engolir e deixar o nosso D-2 passar por «de outro».
   const nossosEnviosEm = (
-    await Promise.all([marcadoEm(unit.id, leadId, chaveDaConfirmacao('d2', quando)), marcadoEm(unit.id, leadId, chaveDaConfirmacao('d1', quando))])
-  ).filter((d): d is Date => !!d);
+    await prisma.cardAlert.findMany({
+      where: { unitId: unit.id, leadId: String(leadId), ruleKey: { in: [chaveDaConfirmacao('d2', quando), chaveDaConfirmacao('d1', quando)] } },
+      select: { createdAt: true },
+    })
+  ).map((r) => r.createdAt);
   const fatos = montarFatos({
     estado: a.estado,
     consulta,
@@ -405,6 +409,7 @@ async function avaliarSeguro(a: {
     reforcoDestaConsultaEnviado: a.toque === 'd1' && (await avisoRecente(unit.id, leadId, chaveDaConfirmacao('d2', quando), POR_CONSULTA_MS)),
     nossasFalas: nossas.map((m) => m.content),
     nossosEnviosEm,
+    fuso: unit.spineTimezone || 'America/Sao_Paulo',
   });
   return { fatos, decisao: decidirLembrete(fatos), nome: nomeDoLembrete({ tituloDoCartao: a.tituloDoCartao, pacienteNaFranquia: consulta.paciente }) };
 }
@@ -427,10 +432,8 @@ function anotar(
     deEtapa: etapa,
     motivo:
       av.decisao.acao === 'pular'
-        ? motivoPorExtenso(av.decisao.motivo, av.fatos)
-        : av.nome.divergente
-          ? 'passa em todas as checagens; o nome do cartão não é o do paciente na franquia (ligada, o cumprimento sai sem nome)'
-          : 'passa em todas as checagens',
+        ? motivoPorExtenso(av.decisao.motivo, av.fatos) + (av.nome.divergente ? ' · nome do cartão ≠ paciente na franquia' : '')
+        : `passa em todas as checagens${av.nome.divergente ? ' · nome do cartão ≠ paciente na franquia (só medida: o cumprimento segue o do cartão)' : ''}`,
   });
 }
 
@@ -455,15 +458,15 @@ async function anotarDoRobo(
   return true;
 }
 
-async function lembrarUnidade(unit: Unit): Promise<void> {
+async function lembrarUnidade(unit: Unit): Promise<(() => Promise<void>) | null> {
   const tz = unit.spineTimezone || 'America/Sao_Paulo';
   const { dia, hora } = agoraLocal(tz);
 
-  if (hora < unit.reminderHourLocal) return;
-  if (ultimoEnvioPorUnidade.get(unit.id) === dia) return;
+  if (hora < unit.reminderHourLocal) return null;
+  if (ultimoEnvioPorUnidade.get(unit.id) === dia) return null;
   if (!unit.spineEnabled || !unit.spineToken) {
     ultimoEnvioPorUnidade.set(unit.id, dia);
-    return;
+    return null;
   }
 
   // Unidade com Salesbot de lembrete próprio: ele só serve para consulta JÁ confirmada ("está
@@ -481,7 +484,7 @@ async function lembrarUnidade(unit: Unit): Promise<void> {
   const diasAlvo = diaUtil ? diasQueConfirmamHoje(dia) : quais.d2 ? [amanha, depois] : [amanha];
   if (!diasAlvo.length) {
     ultimoEnvioPorUnidade.set(unit.id, dia);
-    return;
+    return null;
   }
   const links = await prisma.spineLeadLink.findMany({
     where: {
@@ -592,8 +595,8 @@ async function lembrarUnidade(unit: Unit): Promise<void> {
       }
 
       // Chave `lembrete-seguro`: as checagens que faltavam (já confirmou, outro já lembrou, nome da franquia). Etapa e desistência já saíram acima.
-      // Falha daqui (banco, leitura) NUNCA segura nem muda o envio: a véspera sai como sempre. Sem marca de «avisado» nos pulos: a próxima varredura reavalia.
-      let tituloDoEnvio = lead?.name ?? null;
+      // Falha daqui (banco, leitura) NUNCA segura nem muda o envio: a véspera sai como sempre.
+      // O pulo NÃO grava marca de «avisado» (de propósito): se o processo reiniciar no meio do dia, a unidade é varrida de novo e a decisão é tomada outra vez com os fatos de então.
       if (seguro !== 'desligado') {
         try {
           const av = await avaliarSeguro({
@@ -610,8 +613,7 @@ async function lembrarUnidade(unit: Unit): Promise<void> {
             logger.info({ unit: unit.slug, kommoLeadId: link.kommoLeadId, toque, quando: consulta.quando, motivo: av.decisao.motivo }, 'lembrete-seguro: não sai');
             continue;
           } else {
-            tituloDoEnvio = av.nome.titulo;
-          }
+            }
         } catch (err) {
           logger.warn({ unit: unit.slug, kommoLeadId: link.kommoLeadId, toque, err: String(err) }, 'lembrete-seguro: falha nas checagens — o lembrete segue como antes');
         }
@@ -687,7 +689,7 @@ async function lembrarUnidade(unit: Unit): Promise<void> {
         consulta: consulta as ConsultaReconciliada & { quando: string },
         toque,
         chave,
-        titulo: tituloDoEnvio,
+        titulo: lead?.name ?? null,
         oficiais,
         daUnidade,
         horaLocal: hora,
@@ -699,20 +701,25 @@ async function lembrarUnidade(unit: Unit): Promise<void> {
     }
   }
 
-  // «Só no papel» nas unidades de robô: o que o servidor FARIA na véspera, consulta a consulta (teto por varredura; o que passar do teto fica de fora e é dito no log).
-  let anotadasDoRobo = 0;
-  for (const { link, consulta } of paraAnotar.slice(0, MAX_ANOTACOES_POR_VARREDURA)) {
-    const gravou = await anotarDoRobo(unit, kommo, link, consulta, nomeDaEtapa).catch((err) => {
-      logger.warn({ unit: unit.slug, kommoLeadId: link.kommoLeadId, err: String(err) }, 'lembrete-seguro: falha ao anotar a véspera do robô (ignorada)');
-      return false;
-    });
-    if (gravou) anotadasDoRobo++;
-  }
   ultimoEnvioPorUnidade.set(unit.id, dia);
   logger.info(
-    { unit: unit.slug, dia, ...conta, vesperaDoKommo, candidatos: links.length, ...(paraAnotar.length ? { robo_anotadas: anotadasDoRobo, robo_candidatas: paraAnotar.length } : {}) },
+    { unit: unit.slug, dia, ...conta, vesperaDoKommo, candidatos: links.length, ...(paraAnotar.length ? { robo_candidatas: paraAnotar.length } : {}) },
     'confirmação de presença: varredura concluída',
   );
+  if (!paraAnotar.length) return null;
+  // «Só no papel» nas unidades de robô: o que o servidor FARIA na véspera, consulta a consulta. Cada uma lê cartão e conversa no Kommo, então
+  // NÃO roda aqui: `varrer` roda todas as anotações depois de TODAS as unidades terem mandado o que tinham a mandar (teto por unidade e varredura).
+  return async () => {
+    let anotadas = 0;
+    for (const { link, consulta } of paraAnotar.slice(0, MAX_ANOTACOES_POR_VARREDURA)) {
+      const gravou = await anotarDoRobo(unit, kommo, link, consulta, nomeDaEtapa).catch((err) => {
+        logger.warn({ unit: unit.slug, kommoLeadId: link.kommoLeadId, err: String(err) }, 'lembrete-seguro: falha ao anotar a véspera do robô (ignorada)');
+        return false;
+      });
+      if (gravou) anotadas++;
+    }
+    logger.info({ unit: unit.slug, anotadas, candidatas: paraAnotar.length }, 'confirmação: anotações do robô concluídas');
+  };
 }
 
 /**
@@ -916,11 +923,15 @@ async function varrer(): Promise<void> {
     const unidades = (await prisma.unit.findMany({ where: { spineEnabled: true } })).filter(
       (u) => !emPausa(u) || u.pausaPor === PAUSA_POR,
     );
+    const anotacoes: Array<() => Promise<void>> = [];
     for (const unit of unidades) {
-      await lembrarUnidade(unit).catch((err) => {
+      const depois = await lembrarUnidade(unit).catch((err) => {
         logger.warn({ err: String(err), unit: unit.slug }, 'confirmação: erro na unidade (ignorado)');
+        return null;
       });
+      if (depois) anotacoes.push(depois);
     }
+    for (const anotar of anotacoes) await anotar().catch((err) => logger.warn({ err: String(err) }, 'lembrete-seguro: anotações do robô falharam (ignoradas)'));
   } catch (err) {
     logger.warn({ err: String(err) }, 'confirmação: varredura falhou');
   } finally {
