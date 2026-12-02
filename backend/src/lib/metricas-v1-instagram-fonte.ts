@@ -4,7 +4,7 @@
  */
 import { createHash } from 'node:crypto';
 import { prisma } from './prisma.js';
-import { contaDaUnidade } from './chatwoot-unidades.js';
+import { contaDaUnidade, unidadesConfiguradas } from './chatwoot-unidades.js';
 import { contaChatwootDoAmbiente } from '../mcp-remoto/chatwoot.js';
 import { credencialDoInstagram, type CredencialInstagram } from './instagram-credencial.js';
 import { ultimoDesfechoDosInsights } from './instagram-graph.js';
@@ -19,6 +19,16 @@ export function contaDoCrmDaUnidade(slug: string, e: NodeJS.ProcessEnv = process
   return contaChatwootDoAmbiente(e)?.conta ?? null;
 }
 
+/**
+ * O Instagram do CRM é da CONTA, não da unidade: se a conta atende mais de uma unidade ATIVA, não há como saber de quem é (cada uma veria os números da
+ * outra, e o worker gravaria a mesma foto nas duas). Nesse caso nenhuma recebe a credencial. Conta com uma unidade só nem consulta o banco.
+ */
+async function contaTemVariasUnidadesAtivas(conta: number, e: NodeJS.ProcessEnv): Promise<boolean> {
+  const slugs = unidadesConfiguradas().map((c) => c.slug).filter((s) => contaDoCrmDaUnidade(s, e) === conta);
+  if (slugs.length < 2) return false;
+  return (await prisma.unit.count({ where: { slug: { in: slugs }, isActive: true } })) > 1;
+}
+
 export interface SituacaoDoInstagram {
   conta: number | null;
   credencial: CredencialInstagram;
@@ -29,6 +39,7 @@ export interface SituacaoDoInstagram {
 export async function situacaoDoInstagram(slug: string, e: NodeJS.ProcessEnv = process.env): Promise<SituacaoDoInstagram> {
   const conta = contaDoCrmDaUnidade(slug, e);
   if (conta === null) return { conta, credencial: { ok: false, codigo: 'falta_credencial' }, chaveDoCache: '' };
+  if (await contaTemVariasUnidadesAtivas(conta, e)) return { conta, credencial: { ok: false, codigo: 'conta_com_varias_unidades' }, chaveDoCache: '' };
   const credencial = await credencialDoInstagram(conta);
   // a impressão curta do token (nunca o token) entra na chave: reconectar o Instagram (outro token, ou o mesmo com a permissão nova) começa o cache do zero
   const digital = credencial.ok ? createHash('sha256').update(credencial.token).digest('hex').slice(0, 8) : 'sem';

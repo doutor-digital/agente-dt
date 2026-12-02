@@ -23,7 +23,7 @@ export interface LeitorDoCrm {
 
 export type CredencialInstagram =
   | { ok: true; token: string; instagramId: string; expiraEm: Date | null; origem: 'crm' }
-  | { ok: false; codigo: 'leitura_do_crm_desligada' | 'falta_credencial' | 'token_vencido' | 'crm_indisponivel' };
+  | { ok: false; codigo: 'leitura_do_crm_desligada' | 'falta_credencial' | 'conta_com_varias_unidades' | 'token_vencido' | 'crm_indisponivel' };
 
 let leitorDoAmbiente: LeitorDoCrm | null | undefined;
 let leitorForcado: LeitorDoCrm | null | undefined;
@@ -71,19 +71,28 @@ const guardado = new Map<number, { ate: number; v: CredencialInstagram }>();
  * A credencial do Instagram da conta `conta` do CRM: a primeira caixa que ainda não venceu (uma conta é uma clínica; se houver mais de uma caixa
  * de Instagram, vale a mais antiga). Vencida = `token_vencido` (a clínica reconecta no CRM). Erro do banco = `crm_indisponivel`, sem o texto do erro.
  */
-export async function credencialDoInstagram(conta: number, leitor: LeitorDoCrm | null = leitorDoCrmDoAmbiente(), agora: () => number = Date.now): Promise<CredencialInstagram> {
-  if (!leitor) return { ok: false, codigo: 'leitura_do_crm_desligada' };
+export async function credencialDoInstagram(conta: number, leitor?: LeitorDoCrm | null, agora: () => number = Date.now): Promise<CredencialInstagram> {
+  let l: LeitorDoCrm | null;
+  try {
+    // montar o leitor também pode falhar (variável malformada): vira «CRM indisponível», nunca uma exceção que derrube a API ou o worker
+    l = leitor === undefined ? leitorDoCrmDoAmbiente() : leitor;
+  } catch {
+    return { ok: false, codigo: 'crm_indisponivel' };
+  }
+  if (!l) return { ok: false, codigo: 'leitura_do_crm_desligada' };
   const g = guardado.get(conta);
   if (g && g.ate > agora()) return g.v;
   let v: CredencialInstagram;
   try {
-    const canais = await leitor.canaisDaConta(conta);
+    const canais = await l.canaisDaConta(conta);
     const valido = canais.find((c) => !c.expiraEm || c.expiraEm.getTime() > agora());
     if (valido) v = { ok: true, token: valido.token, instagramId: valido.instagramId, expiraEm: valido.expiraEm, origem: 'crm' };
     else v = { ok: false, codigo: canais.length ? 'token_vencido' : 'falta_credencial' };
   } catch {
     v = { ok: false, codigo: 'crm_indisponivel' };
   }
-  guardado.set(conta, { ate: agora() + (v.ok ? VALE_MS : VALE_FALHA_MS), v });
+  // o cache nunca passa do vencimento do token: perto de vencer, a credencial é lida de novo (o Chatwoot renova o token no banco) em vez de esperar os 10 min
+  const vale = v.ok ? Math.min(VALE_MS, v.expiraEm ? v.expiraEm.getTime() - agora() : VALE_MS) : VALE_FALHA_MS;
+  guardado.set(conta, { ate: agora() + Math.max(0, vale), v });
   return v;
 }

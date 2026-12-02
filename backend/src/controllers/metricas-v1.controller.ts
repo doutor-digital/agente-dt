@@ -176,7 +176,7 @@ export async function fontesV1Handler(req: Request, res: Response): Promise<void
         unidades: unidades.map((u) => u.slug),
         dados: { unidades: unidades.map((u) => ({ unidade: u.slug, nome: u.name, fontes: porUnidade.get(u.slug) ?? [] })) },
         fontes: resumoDasFontes(porUnidade, ['whatsapp_custo', 'whatsapp_modelos', 'meta_ads', 'instagram']),
-        avisos: ['«ok» aqui quer dizer configurado e com dado recente; não prova que o número bate com a Meta. Só a leitura de WhatsApp (custos e modelos) existe na API por enquanto.'],
+        avisos: ['«ok» aqui quer dizer configurado e com dado recente; não prova que o número bate com a Meta. Só a leitura de WhatsApp (custos e modelos) e do Instagram existe na API por enquanto.'],
       }),
     );
   } catch (e) {

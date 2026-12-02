@@ -69,6 +69,7 @@ function faltaSemear() {
   const falso = {
     unit: {
       findMany: async (a: any) => unidades.filter((x) => a.where.slug.in.includes(x.slug) && (!a.where.isActive || x.isActive !== false)).sort((p, q) => p.slug.localeCompare(q.slug)),
+      count: async (a: any) => unidades.filter((x) => a.where.slug.in.includes(x.slug) && (!a.where.isActive || x.isActive !== false)).length,
     },
     whatsappCostDaily: {
       findMany: async (a: any) => {
@@ -671,7 +672,7 @@ test('API: cada fonte de /v1/fontes traz um CÓDIGO fixo do porquê (a tela deci
   assert.equal(por[SEM_WABA].meta_ads.codigo, 'falta_credencial');
   assert.equal(por[SEM_WABA].whatsapp_custo.codigo, 'falta_credencial');
   assert.equal(por[SEM_WABA].whatsapp_modelos.codigo, 'falta_credencial');
-  assert.equal(por[PARAU].instagram.codigo, 'leitura_do_crm_desligada', 'sem a leitura do CRM ligada no servidor: conectar, com o código que diz o porquê');
+  assert.equal(por[PARAU].instagram.codigo, 'conta_com_varias_unidades', 'esta conta de teste tem 3 unidades ativas: o Instagram dela não é de uma só');
   // custo parado há mais de 48 h = parada
   const velho = { ...custo('u-parau', '2026-11-03', 'MARKETING', 10, 5, 'USD'), syncedAt: new Date(Date.now() - 72 * 3600_000) };
   linhasCusto = [velho];

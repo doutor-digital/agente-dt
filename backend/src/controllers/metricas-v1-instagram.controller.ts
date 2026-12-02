@@ -15,7 +15,7 @@ import { diaEmBelem } from '../lib/chatwoot-hoje.js';
 import { abrir, falhou, parametroInvalido, unidadesDaConta, type UnidadeCarregada } from './metricas-v1.controller.js';
 import { ehErro, envelope, paramTexto, resolverComparar, resolverGranularidade, resolverPeriodoV1, resumirFonte, variacaoPct, type Fonte, type Janela } from '../lib/metricas-v1.js';
 import { insightsCacheados, midiasCacheadas, perfilCacheado, type InsightsIg, type PerfilIg } from '../lib/instagram-graph.js';
-import { codigoSemConsultar, situacaoDoInstagram, type SituacaoDoInstagram } from '../lib/metricas-v1-instagram-fonte.js';
+import { situacaoDoInstagram, type SituacaoDoInstagram } from '../lib/metricas-v1-instagram-fonte.js';
 import {
   codigoDoErroIg, fonteDoInstagram, janelaDosInsights, montarPosts, montarSerie, ORDENS_DOS_POSTS, variacaoDeSeguidores,
   type CodigoDoInstagram, type FotoDoDia, type OrdemDosPosts,
@@ -156,7 +156,8 @@ export async function instagramPostsV1Handler(req: Request, res: Response): Prom
     if (!unidades) return;
     const linhas = await paraCadaUnidade(unidades, async (u, s) => {
       const base = { unidade: u.slug, nome: u.name };
-      const vazio = (codigo: CodigoDoInstagram) => ({ codigo, dado: { ...base, estado: fonteDaResposta(codigo).estado, codigo, posts: [], totalNoPeriodo: 0, completo: true } });
+      // não conectado ou a Meta falhou: NÃO se sabe quantos posts há (null, nunca 0 nem «lista completa»); o motivo vai junto
+      const vazio = (codigo: CodigoDoInstagram) => ({ codigo, dado: { ...base, estado: fonteDaResposta(codigo).estado, codigo, motivo: fonteDaResposta(codigo).motivo, posts: null, totalNoPeriodo: null, completo: null } });
       if (!s.credencial.ok) return vazio(s.credencial.codigo);
       const m = await midiasCacheadas(s.chaveDoCache, s.credencial.token);
       if (!m.ok) return vazio(codigoDoErroIg(m.codigo));
@@ -173,7 +174,7 @@ export async function instagramPostsV1Handler(req: Request, res: Response): Prom
         avisos: [
           'Engajamento = curtidas + comentários. Quando a clínica esconde as curtidas de um post, só os comentários contam (curtidasOcultas).',
           'O endereço da miniatura é assinado pela Meta e vence (veja miniatura.expiraEm): não guarde, peça de novo.',
-          ...linhas.filter((l) => !l.dado.completo).map((l) => `${l.dado.unidade}: a lista cobre só os ${POSTS_PEDIDOS} posts mais recentes; pode haver posts mais antigos dentro do período.`),
+          ...linhas.filter((l) => l.dado.completo === false).map((l) => `${l.dado.unidade}: a lista cobre só os ${POSTS_PEDIDOS} posts mais recentes; pode haver posts mais antigos dentro do período.`),
         ],
       }),
     );
@@ -200,7 +201,8 @@ export async function instagramSerieV1Handler(req: Request, res: Response): Prom
         prisma.instagramFotoDiaria.findFirst({ where: { unitId: u.id }, orderBy: { date: 'asc' }, select: { date: true } }),
       ]);
       const primeiraFoto = primeira ? dia(primeira.date) : null;
-      const codigo = codigoSemConsultar(s);
+      // a série é só leitura do banco: o «sem alcance» dos insights não tem a ver com ela, só a conexão conta
+      const codigo = s.credencial.ok ? null : s.credencial.codigo;
       return { codigo, dado: { unidade: u.slug, nome: u.name, estado: fonteDaResposta(codigo).estado, codigo, primeiraFoto, serie: montarSerie(fotos.map(daFoto), periodo, granularidade, primeiraFoto) } };
     });
     res.json(

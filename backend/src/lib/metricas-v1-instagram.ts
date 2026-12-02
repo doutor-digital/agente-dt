@@ -16,15 +16,18 @@ export const INSTAGRAM_ONDE_CONECTAR = 'Configurações → Caixas de entrada �
 
 /** Os códigos fixos da fonte `instagram` (quem consome decide por eles, não pelo texto livre de `motivo`). */
 export const CODIGOS_DO_INSTAGRAM = [
-  'falta_credencial', 'leitura_do_crm_desligada', 'token_vencido', 'token_invalido', 'instagram_sem_permissao_insights', 'crm_indisponivel', 'meta_indisponivel', 'meta_limite',
+  'falta_credencial', 'leitura_do_crm_desligada', 'conta_com_varias_unidades', 'token_vencido', 'token_invalido', 'instagram_sem_permissao_basica', 'instagram_sem_permissao_insights',
+  'crm_indisponivel', 'meta_indisponivel', 'meta_limite',
 ] as const;
 export type CodigoDoInstagram = (typeof CODIGOS_DO_INSTAGRAM)[number];
 
 const SITUACAO: Record<CodigoDoInstagram, { estado: EstadoDaFonte; motivo: string }> = {
   falta_credencial: { estado: 'conectar', motivo: `o Instagram da clínica não está conectado ao CRM: conecte em ${INSTAGRAM_ONDE_CONECTAR}` },
   leitura_do_crm_desligada: { estado: 'conectar', motivo: 'a leitura do Instagram do CRM ainda não foi ligada neste servidor (Doutor Digital)' },
+  conta_com_varias_unidades: { estado: 'conectar', motivo: 'esta conta do CRM atende mais de uma clínica: o Instagram dela não pode ser atribuído a uma só' },
   token_vencido: { estado: 'conectar', motivo: `a conexão do Instagram com o CRM venceu: reconecte em ${INSTAGRAM_ONDE_CONECTAR}` },
   token_invalido: { estado: 'conectar', motivo: `a Meta recusou a conexão do Instagram com o CRM: reconecte em ${INSTAGRAM_ONDE_CONECTAR}` },
+  instagram_sem_permissao_basica: { estado: 'conectar', motivo: `a conexão do Instagram com o CRM não tem a permissão básica (perfil e posts): reconecte em ${INSTAGRAM_ONDE_CONECTAR}` },
   instagram_sem_permissao_insights: { estado: 'parcial', motivo: 'a Meta ainda não liberou alcance e visualizações para o app do CRM (seguidores e posts já aparecem)' },
   crm_indisponivel: { estado: 'erro', motivo: 'não consegui ler a conexão do Instagram no CRM agora' },
   meta_indisponivel: { estado: 'erro', motivo: 'não consegui consultar o Instagram agora' },
@@ -39,8 +42,10 @@ export function fonteDoInstagram(codigo: CodigoDoInstagram | null, atualizadoEm:
 }
 
 /** O erro da Graph (`instagram-graph.ts`) → o código fixo da fonte. */
-export function codigoDoErroIg(c: 'token_invalido' | 'sem_permissao' | 'limite' | 'indisponivel'): CodigoDoInstagram {
-  return c === 'token_invalido' ? 'token_invalido' : c === 'sem_permissao' ? 'instagram_sem_permissao_insights' : c === 'limite' ? 'meta_limite' : 'meta_indisponivel';
+export function codigoDoErroIg(c: 'token_invalido' | 'sem_permissao' | 'limite' | 'indisponivel', daChamada: 'basica' | 'insights' = 'basica'): CodigoDoInstagram {
+  // sem permissão nos INSIGHTS é «sem alcance»; sem permissão no perfil ou nos posts tem código próprio (a conexão não serve: reconectar), nunca «seguidores e posts já aparecem»
+  if (c === 'sem_permissao') return daChamada === 'insights' ? 'instagram_sem_permissao_insights' : 'instagram_sem_permissao_basica';
+  return c === 'token_invalido' ? 'token_invalido' : c === 'limite' ? 'meta_limite' : 'meta_indisponivel';
 }
 
 // ── posts ────────────────────────────────────────────────────────────────────────────────────────
@@ -146,15 +151,18 @@ export function montarSerie(fotos: FotoDoDia[], periodo: Janela, g: Granularidad
     });
   }
   const baldes = new Map<string, FotoDoDia | null>();
+  const ultimoDiaDoBalde = new Map<string, string>();
   for (const d of dias) {
     const b = baldeDoDia(d, g);
     const f = porDia.get(d) ?? null;
     baldes.set(b, f ?? baldes.get(b) ?? null);
+    ultimoDiaDoBalde.set(b, d);
   }
+  // balde sem foto: `antes` só quando o balde INTEIRO é anterior à 1ª foto (o último dia dele ainda é antes); se algum dia dele já tinha foto a ser tirada, é `sem_foto`
   return [...baldes].map(([b, f]) =>
     f
       ? { ...f, data: b, estado: 'ok' as const, motivo: null }
-      : { data: b, seguidores: null, seguindo: null, posts: null, estado: 'pendente' as const, motivo: primeiraFoto && b >= primeiraFoto ? ('sem_foto' as const) : ('antes' as const) },
+      : { data: b, seguidores: null, seguindo: null, posts: null, estado: 'pendente' as const, motivo: primeiraFoto && (ultimoDiaDoBalde.get(b) ?? b) >= primeiraFoto ? ('sem_foto' as const) : ('antes' as const) },
   );
 }
 
@@ -187,16 +195,20 @@ export function variacaoDeSeguidores(o: { fotos: FotoDoDia[]; antes: FotoDoDia |
 /** O máximo de dias que a Meta aceita numa consulta de insights. */
 export const MAX_DIAS_INSIGHTS = 30;
 
-/** A janela em segundos para a Meta: do início do dia `de` ao fim do dia `ate` (UTC), no máximo 30 dias (contados do fim da janela), sem passar de agora. `recortado` = o período era maior que 30 dias. */
+/**
+ * A janela em segundos para a Meta: do início do dia `de` ao fim do dia `ate` no dia de BELÉM (meia-noite de Belém = 03:00 UTC, a mesma conta dos posts), no
+ * máximo 30 dias (contados do fim da janela), sem passar de agora. `recortado` = o período era maior que 30 dias.
+ */
 export function janelaDosInsights(j: Janela, agoraMs: number): { desdeSeg: number; ateSeg: number; de: string; ate: string; recortado: boolean; vazia: boolean } {
-  const fimDia = Date.parse(`${j.ate}T00:00:00Z`) + 86_400_000;
+  const BELEM = 3 * 3_600_000;
+  const fimDia = Date.parse(`${j.ate}T03:00:00Z`) + 86_400_000;
   const ateMs = Math.min(fimDia, agoraMs);
-  const iniMs = Date.parse(`${j.de}T00:00:00Z`);
-  // alinhado ao dia e à hora: o cache da consulta não pode mudar a cada segundo
-  const minimo = Math.ceil((ateMs - MAX_DIAS_INSIGHTS * 86_400_000) / 86_400_000) * 86_400_000;
+  const iniMs = Date.parse(`${j.de}T03:00:00Z`);
+  // alinhado ao dia de Belém e à hora: o cache da consulta não pode mudar a cada segundo
+  const minimo = Math.ceil((ateMs - MAX_DIAS_INSIGHTS * 86_400_000 - BELEM) / 86_400_000) * 86_400_000 + BELEM;
   const recortado = iniMs < minimo;
   const ini = Math.max(iniMs, minimo);
   const ateAlinhado = Math.floor(ateMs / 3_600_000) * 3_600_000;
   // `vazia`: o período acabou de começar (menos de 1 hora de dado, ex.: «hoje» logo depois da meia-noite): a janela ficaria com since = until e não há o que pedir à Meta
-  return { desdeSeg: Math.floor(ini / 1000), ateSeg: Math.floor(ateAlinhado / 1000), de: new Date(ini).toISOString().slice(0, 10), ate: j.ate, recortado, vazia: ini >= ateAlinhado };
+  return { desdeSeg: Math.floor(ini / 1000), ateSeg: Math.floor(ateAlinhado / 1000), de: new Date(ini - BELEM).toISOString().slice(0, 10), ate: j.ate, recortado, vazia: ini >= ateAlinhado };
 }

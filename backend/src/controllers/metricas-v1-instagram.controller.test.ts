@@ -68,7 +68,10 @@ const foto = (unitId: string, d: string, followers: number | null, follows = 10,
 
 function semear() {
   const falso = {
-    unit: { findMany: async (a: any) => unidades.filter((x) => a.where.slug.in.includes(x.slug)) },
+    unit: {
+      findMany: async (a: any) => unidades.filter((x) => a.where.slug.in.includes(x.slug)),
+      count: async (a: any) => unidades.filter((x) => a.where.slug.in.includes(x.slug) && (!a.where.isActive || (x as any).isActive !== false)).length,
+    },
     whatsappCostDaily: { findMany: async () => [], findFirst: async () => null, groupBy: async () => [] },
     whatsappTemplateDaily: { findMany: async () => [], groupBy: async () => [] },
     instagramFotoDiaria: {
@@ -185,7 +188,8 @@ test('a clínica não conectou o Instagram no CRM: «conectar» com o código fa
   assert.equal(u.estado, 'conectar');
   const p = resp();
   await H.instagramPostsV1Handler(pedido('admin'), asRes(p));
-  assert.deepEqual(p.corpo.dados.unidades[0].posts, []);
+  assert.deepEqual([p.corpo.dados.unidades[0].posts, p.corpo.dados.unidades[0].totalNoPeriodo, p.corpo.dados.unidades[0].completo], [null, null, null], 'não conectado: NÃO se sabe quantos posts há (nada de 0 nem «lista completa»)');
+  assert.ok(p.corpo.dados.unidades[0].motivo.includes('Configurações → Caixas de entrada → Instagram'));
   const f = M.fonteDoInstagram('falta_credencial', null);
   assert.ok(f.motivo!.includes('Configurações → Caixas de entrada → Instagram'));
   assert.equal(chamadas.length, 0);
@@ -204,6 +208,64 @@ test('conexão vencida no CRM (expires_at passou): «conectar» token_vencido, s
   assert.equal(q.corpo.dados.unidades[0].codigo, 'crm_indisponivel');
   assert.equal(q.corpo.dados.unidades[0].estado, 'erro');
   assert.equal(JSON.stringify(q.corpo).includes('senha'), false);
+});
+
+test('variável do banco do CRM malformada: «CRM indisponível» (200), nunca 500 nem exceção; o worker só pula', async () => {
+  _usarLeitorDoCrm(undefined);
+  const antes = process.env.CHATWOOT_DB_LEITURA_URL;
+  process.env.CHATWOOT_DB_LEITURA_URL = 'isto não é uma url';
+  try {
+    const r = resp();
+    await H.instagramResumoV1Handler(pedido('admin'), asRes(r));
+    assert.equal(r.codigo, 200);
+    assert.equal(r.corpo.dados.unidades[0].codigo, 'crm_indisponivel');
+    const s = resp();
+    await H.instagramPostsV1Handler(pedido('admin'), asRes(s));
+    assert.equal(s.codigo, 200);
+  } finally {
+    if (antes === undefined) delete process.env.CHATWOOT_DB_LEITURA_URL;
+    else process.env.CHATWOOT_DB_LEITURA_URL = antes;
+  }
+});
+
+test('conta do CRM com mais de 1 unidade ATIVA: nenhuma recebe o Instagram (cada uma veria os números da outra); inativa não conta; conta com uma só segue normal', async () => {
+  const { situacaoDoInstagram } = await import('../lib/metricas-v1-instagram-fonte.js');
+  assert.equal((await situacaoDoInstagram(PARAU)).credencial.ok, true);
+  U.aplicarConfigs([U.SEMENTE_PARAUAPEBAS, cfg(OUTRA, 2, 'CONTADOIS', 31), cfg('doutor-hernia-segunda-na-conta-1', null, 'SEGUNDA', 32)]);
+  unidades.push({ id: 'u-seg', slug: 'doutor-hernia-segunda-na-conta-1', name: 'Segunda', metaWabaId: null, metaAccessToken: null, igUserId: null, igAccessToken: null });
+  try {
+    const s = await situacaoDoInstagram(PARAU);
+    assert.deepEqual([s.credencial.ok, !s.credencial.ok && s.credencial.codigo], [false, 'conta_com_varias_unidades']);
+    const r = resp();
+    await H.instagramResumoV1Handler(pedido('admin'), asRes(r));
+    assert.equal(r.corpo.dados.unidades[0].codigo, 'conta_com_varias_unidades');
+    assert.equal(r.corpo.dados.unidades[0].perfil, null);
+    assert.equal(chamadas.length, 0, 'nem a Meta nem o token são tocados');
+    assert.ok(r.corpo.fontes[0].motivo !== null);
+    // a segunda unidade inativa deixa de contar: volta ao normal
+    (unidades[unidades.length - 1] as any).isActive = false;
+    assert.equal((await situacaoDoInstagram(PARAU)).credencial.ok, true);
+  } finally {
+    unidades.pop();
+  }
+  const { contaDoCrmDaUnidade } = await import('../lib/metricas-v1-instagram-fonte.js');
+  assert.equal(contaDoCrmDaUnidade(OUTRA), 2, 'quem tem conta própria resolve a dela');
+});
+
+test('credencial do CRM: perto de vencer o cache acompanha o vencimento (lê de novo, não espera 10 min); o cache do Graph tem teto', async () => {
+  const { credencialDoInstagram } = await import('../lib/instagram-credencial.js');
+  let lidas = 0;
+  const agora0 = Date.parse('2026-12-02T12:00:00Z');
+  const leitor = { canaisDaConta: async () => { lidas += 1; return [{ instagramId: '1', token: TOKEN_IG, expiraEm: new Date(agora0 + 60_000) }]; } };
+  assert.equal((await credencialDoInstagram(1, leitor, () => agora0)).ok, true);
+  await credencialDoInstagram(1, leitor, () => agora0 + 30_000);
+  assert.equal(lidas, 1, 'dentro da vida do token, o cache vale');
+  const depois = await credencialDoInstagram(1, leitor, () => agora0 + 61_000);
+  assert.equal(lidas, 2, 'passou do vencimento: lê o banco de novo (o Chatwoot pode ter renovado)');
+  assert.equal(depois.ok, false);
+  const G = await import('../lib/instagram-graph.js');
+  for (let i = 0; i < 700; i++) await G.perfilCacheado(`chave-${i}`, 'x', () => agora0);
+  assert.ok(G._tamanhoDoCache() <= 501, `cache com teto (${G._tamanhoDoCache()})`);
 });
 
 test('a Meta recusa o token (190): «conectar» token_invalido; limite de uso: erro meta_limite; rede caída: meta_indisponivel', async () => {
@@ -337,6 +399,21 @@ test('série: um ponto por dia; dia sem foto vai null «pendente» (antes da 1ª
   semSegredo(r.corpo);
 });
 
+test('série por semana/mês: balde sem foto compara o ÚLTIMO dia dele com a 1ª foto — um balde que já tinha dia fotografado é «sem_foto», não «antes»', () => {
+  const f = (data: string, seguidores: number) => ({ data, seguidores, seguindo: 1, posts: 1 });
+  const periodo = { de: '2026-11-23', ate: '2026-12-13' };
+  const serie = M.montarSerie([f('2026-12-04', 1200)], periodo, 'semana', '2026-12-02');
+  const por = Object.fromEntries(serie.map((p) => [p.data, [p.estado, p.motivo]]));
+  assert.deepEqual(por['2026-11-23'], ['pendente', 'antes'], 'semana inteira antes da 1ª foto');
+  assert.deepEqual(por['2026-11-30'], ['ok', null]);
+  assert.deepEqual(por['2026-12-07'], ['pendente', 'sem_foto']);
+  // semana que começa ANTES da 1ª foto mas termina depois dela, sem nenhuma foto: «sem_foto» (a de 02/12 devia existir), não «antes»
+  const meio = M.montarSerie([], { de: '2026-11-30', ate: '2026-12-06' }, 'semana', '2026-12-02');
+  assert.deepEqual([meio[0]!.estado, meio[0]!.motivo], ['pendente', 'sem_foto']);
+  const mes = M.montarSerie([], { de: '2026-11-15', ate: '2026-12-10' }, 'mes', '2026-12-02');
+  assert.deepEqual(mes.map((p) => [p.data, p.motivo]), [['2026-11', 'antes'], ['2026-12', 'sem_foto']]);
+});
+
 test('variação de seguidores: só com 2 dias distintos; parte do dia anterior ao período, ou da 1ª foto dentro dele; nunca um zero inventado', () => {
   const f = (data: string, seguidores: number) => ({ data, seguidores, seguindo: 1, posts: 1 });
   assert.equal(M.variacaoDeSeguidores({ fotos: [], antes: null, agora: null, periodoDe: '2026-12-01' }), null);
@@ -356,7 +433,7 @@ test('insights: a janela nunca passa de 30 dias nem de agora, e fica alinhada (o
   const j = M.janelaDosInsights({ de: '2026-10-01', ate: '2026-12-02' }, agora);
   assert.equal(j.recortado, true);
   assert.ok((j.ateSeg - j.desdeSeg) <= 30 * 86_400);
-  assert.equal(j.desdeSeg % 86_400, 0);
+  assert.equal((j.desdeSeg - 10_800) % 86_400, 0, 'a janela começa à meia-noite de BELÉM (03:00 UTC), como os posts');
   assert.equal(j.ateSeg % 3_600, 0);
   assert.ok(j.ateSeg * 1000 <= agora);
   const curta = M.janelaDosInsights({ de: '2026-11-26', ate: '2026-12-02' }, agora);
@@ -371,6 +448,27 @@ test('insights: a janela nunca passa de 30 dias nem de agora, e fica alinhada (o
   // o dia que acabou de começar (menos de 1 hora): janela vazia, não se pergunta nada à Meta
   const recem = M.janelaDosInsights({ de: '2026-12-02', ate: '2026-12-02' }, Date.parse('2026-12-02T00:30:00Z'));
   assert.equal(recem.vazia, true);
+});
+
+test('sem permissão no PERFIL (não nos insights) tem código próprio (instagram_sem_permissao_basica), nunca «sem alcance — seguidores e posts já aparecem»; e a série não herda o «sem alcance»', async () => {
+  grafo.perfil = SEM_PERMISSAO;
+  const r = resp();
+  await H.instagramResumoV1Handler(pedido('admin'), asRes(r));
+  assert.equal(r.corpo.dados.unidades[0].codigo, 'instagram_sem_permissao_basica');
+  _esquecerCacheInstagram();
+  grafo.perfil = PERFIL_OK;
+  grafo.midias = SEM_PERMISSAO;
+  const p = resp();
+  await H.instagramPostsV1Handler(pedido('admin'), asRes(p));
+  assert.equal(p.corpo.dados.unidades[0].codigo, 'instagram_sem_permissao_basica');
+  // com o alcance recusado (cache dos insights), a SÉRIE continua ok: ela é só o banco
+  _esquecerCacheInstagram();
+  grafo.midias = { status: 200, corpo: { data: [] } };
+  await H.instagramResumoV1Handler(pedido('admin'), asRes(resp()));
+  const s = resp();
+  await H.instagramSerieV1Handler(pedido('admin'), asRes(s));
+  assert.equal(s.corpo.dados.unidades[0].codigo, null);
+  assert.equal(s.corpo.fontes[0].estado, 'ok');
 });
 
 test('resumo: a Meta falhou agora (limite) mas a foto diária continua valendo — a variação sai do que está guardado e o motivo é o da falha, não «não conectado»', async () => {
@@ -536,12 +634,29 @@ test('tela: contas do gráfico de seguidores (dia sem foto nunca vira ponto), es
   const esc = j(T.igEscala!(1200, 1250));
   assert.ok(esc.piso > 0 && esc.piso <= 1200 && esc.topo >= 1250, 'a escala acompanha o número, não parte do zero');
   assert.equal(esc.marcas.length, 4);
+  // o menor valor nunca fica abaixo do piso nem o maior acima do topo (antes, 98..112 empurrava o piso para 100 e o ponto de 98 saía do gráfico)
+  for (const [min, max] of [[98, 112], [1200, 1250], [0, 3], [5, 5], [999, 1001], [1, 100000], [47, 48]]) {
+    const e = j(T.igEscala!(min, max));
+    assert.ok(e.piso <= min && e.topo >= max, `${min}..${max} → ${e.marcas}`);
+    assert.deepEqual(e.marcas.map((m: number, i: number, a: number[]) => i === 0 || m > a[i - 1]), [true, true, true, true]);
+  }
   assert.equal(T.igVariacaoTxt!(null), 'A variação aparece depois de 2 dias de fotos diárias.');
   assert.equal(T.igVariacaoTxt!({ valor: 12, de: '2026-11-30', base: 'dia_anterior' }), '+12 seguidores desde 30/11');
   assert.equal(T.igVariacaoTxt!({ valor: -3, de: '2026-11-30', base: 'dia_anterior' }), '−3 seguidores desde 30/11');
   assert.equal(T.igMiniaturaViva!({ url: 'https://x', expiraEm: '2026-12-01T00:00:00Z' }, Date.parse('2026-12-02T00:00:00Z')), false);
   assert.equal(T.igMiniaturaViva!({ url: 'https://x', expiraEm: '2026-12-03T00:00:00Z' }, Date.parse('2026-12-02T00:00:00Z')), true);
   assert.equal(T.igMiniaturaViva!(null, 0), false);
+});
+
+test('tela: o dia do post é o de Belém (UTC-3) e post sem lista não vira «nenhum post» — diz o motivo', async () => {
+  const T = await tela();
+  assert.equal(T.igDiaDoPost!('2026-12-01T01:30:00+0000'), '30/11', '22h30 de 30/11 em Belém não pode virar 01/12');
+  assert.equal(T.igDiaDoPost!('2026-12-01T15:00:00.000Z'), '01/12');
+  assert.equal(T.igDiaDoPost!('lixo'), '');
+  assert.match(j(T.situacaoDoInstagram!({ estado: 'conectar', codigo: 'conta_com_varias_unidades' })).texto, /mais de uma clínica/);
+  assert.equal(j(T.situacaoDoInstagram!({ estado: 'conectar', codigo: 'instagram_sem_permissao_basica' })).rotulo, 'Reconectar');
+  const { INSTAGRAM_NA_PAGINA_JS } = await import('../lib/metricas-tela-instagram.js');
+  assert.ok(INSTAGRAM_NA_PAGINA_JS.indexOf('!postsDaUnidade.posts') > 0 && INSTAGRAM_NA_PAGINA_JS.indexOf('!postsDaUnidade.posts') < INSTAGRAM_NA_PAGINA_JS.indexOf('Nenhum post neste período'), 'a lista nula é tratada antes do «Nenhum post neste período»');
 });
 
 test('tela: a página inclui a aba Instagram, só LÊ /api/v1/instagram, parseia e não usa sintaxe nova demais nem innerHTML', async () => {

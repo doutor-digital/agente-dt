@@ -123,6 +123,8 @@ const guardado = new Map<string, { ate: number; v: ResultadoIg<unknown> }>();
 const emAndamento = new Map<string, Promise<ResultadoIg<unknown>>>();
 
 /** Só para teste. */
+export const _tamanhoDoCache = (): number => guardado.size;
+/** Só para teste. */
 export function _esquecerCacheInstagram(): void {
   guardado.clear();
   emAndamento.clear();
@@ -133,6 +135,14 @@ async function cacheado<T>(chave: string, valeMs: number, buscar: () => Promise<
   if (g && g.ate > agora()) return g.v as ResultadoIg<T>;
   const andando = emAndamento.get(chave);
   if (andando) return andando as Promise<ResultadoIg<T>>;
+  if (guardado.size > 200) {
+    // as janelas de insights mudam a cada hora: sem poda o mapa só cresceria. Poda o vencido e, se ainda passar do teto, o mais antigo.
+    for (const [k, x] of guardado) if (x.ate <= agora()) guardado.delete(k);
+    for (const k of guardado.keys()) {
+      if (guardado.size <= 500) break;
+      guardado.delete(k);
+    }
+  }
   const p = buscar()
     .then((v) => {
       // «sem permissão» não passa sozinho em 1 min: guarda pelo tempo inteiro (a permissão nova vem com outro token, e a chave do cache muda com ele)

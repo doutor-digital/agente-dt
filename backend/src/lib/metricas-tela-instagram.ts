@@ -17,7 +17,9 @@ export const INSTAGRAM_NA_PAGINA_JS = String.raw`var NOME_DO_TIPO_IG = { imagem:
   var TEXTO_IG = {
     falta_credencial: 'O Instagram desta clínica ainda não está conectado ao CRM. Conecte em ' + ONDE_CONECTAR_IG + '.',
     leitura_do_crm_desligada: 'A Doutor Digital ainda está ligando a leitura do Instagram deste CRM. Por enquanto não há nada a fazer pela clínica.',
+    conta_com_varias_unidades: 'Esta conta do CRM atende mais de uma clínica, então o Instagram dela não pode ser mostrado em uma só. Fale com a Doutor Digital.',
     token_vencido: 'A conexão do Instagram com o CRM venceu. Reconecte em ' + ONDE_CONECTAR_IG + '.',
+    instagram_sem_permissao_basica: 'A conexão do Instagram com o CRM não tem a permissão para ler o perfil e os posts. Reconecte em ' + ONDE_CONECTAR_IG + '.',
     token_invalido: 'A Meta recusou a conexão do Instagram com o CRM. Reconecte em ' + ONDE_CONECTAR_IG + '.',
     crm_indisponivel: 'Não consegui ler a conexão do Instagram no CRM agora. Toque em «Atualizar» em alguns minutos.',
     meta_indisponivel: 'Não consegui consultar o Instagram agora. Toque em «Atualizar» em alguns minutos.',
@@ -32,7 +34,7 @@ export const INSTAGRAM_NA_PAGINA_JS = String.raw`var NOME_DO_TIPO_IG = { imagem:
     var cod = f.codigo || '';
     if (cod === 'instagram_sem_permissao_insights') return { rotulo: 'Sem alcance', classe: 'seco', texto: TEXTO_IG_SEM_ALCANCE };
     if (f.estado === 'ok') return { rotulo: 'Funcionando', classe: 'vivo', texto: f.atualizadoEm ? 'Última foto diária de seguidores: ' + quandoTxt(f.atualizadoEm) + '.' : 'Funcionando.' };
-    if (f.estado === 'conectar') return { rotulo: cod === 'token_vencido' || cod === 'token_invalido' ? 'Reconectar' : 'Falta ligar', classe: 'off', texto: TEXTO_IG[cod] || TEXTO_IG.falta_credencial };
+    if (f.estado === 'conectar') return { rotulo: cod === 'token_vencido' || cod === 'token_invalido' || cod === 'instagram_sem_permissao_basica' ? 'Reconectar' : 'Falta ligar', classe: 'off', texto: TEXTO_IG[cod] || TEXTO_IG.falta_credencial };
     return { rotulo: 'Sem resposta', classe: 'ruim', texto: TEXTO_IG[cod] || 'Não consegui ler o Instagram agora. Toque em «Atualizar» em alguns minutos.' };
   }
 
@@ -50,6 +52,11 @@ export const INSTAGRAM_NA_PAGINA_JS = String.raw`var NOME_DO_TIPO_IG = { imagem:
     d.appendChild(el('span', null, p === 0 ? 'igual ao anterior' : (p > 0 ? 'subiu ' : 'caiu ') + numeroTxt(Math.abs(p), 1) + '%'));
     d.title = 'em relação ao período anterior';
     return d;
+  }
+  // O dia de um post no relógio de Belém (UTC-3, sem horário de verão): um post das 22h30 não pode aparecer no dia seguinte
+  function igDiaDoPost(iso){
+    var t = Date.parse(iso);
+    return isNaN(t) ? '' : diaCurto(new Date(t - 3 * 3600000).toISOString().slice(0, 10));
   }
   function igFormatoTxt(p){
     var t = NOME_DO_TIPO_IG[p && p.tipo] || 'Post';
@@ -75,12 +82,15 @@ export const INSTAGRAM_NA_PAGINA_JS = String.raw`var NOME_DO_TIPO_IG = { imagem:
   // Escala do eixo dos seguidores: NÃO começa do zero (seguidor mexe pouco; do zero a linha ficaria reta). 4 marcas redondas entre o piso e o teto.
   function igEscala(min, max){
     var m0 = typeof min === 'number' ? min : 0, m1 = typeof max === 'number' ? max : m0, amp = Math.max(4, m1 - m0);
-    var passo = 1, base = [1, 2, 5], pot = Math.pow(10, Math.floor(Math.log(amp / 3) / Math.LN10)), k;
-    for (k = 0; k < base.length; k++) { passo = base[k] * pot; if (passo * 3 >= amp) break; }
-    if (passo * 3 < amp) passo = 10 * pot;
-    var piso = Math.floor(m0 / passo) * passo, marcas = [], j;
+    // o MENOR passo «redondo» (1, 2, 5 × 10^k) para o qual o piso (múltiplo do passo, não acima do menor valor) + 3 passos ainda cobre o maior valor
+    var pot = Math.pow(10, Math.floor(Math.log(amp / 3) / Math.LN10)), base = [1, 2, 5, 10], passo = 10 * pot, piso = 0, k;
+    for (k = 0; k < base.length; k++) {
+      var p = base[k] * pot, pi = Math.floor(m0 / p) * p;
+      if (pi + p * 3 >= m1) { passo = p; piso = pi; break; }
+    }
+    if (piso + passo * 3 < m1) piso = Math.floor(m0 / passo) * passo;
+    var marcas = [], j;
     for (j = 0; j <= 3; j++) marcas.push(piso + passo * j);
-    if (marcas[3] < m1) { marcas = []; for (j = 0; j <= 3; j++) marcas.push(piso + passo * (j + 1)); }
     return { piso: marcas[0], topo: marcas[3], marcas: marcas };
   }
 
@@ -190,8 +200,13 @@ export const INSTAGRAM_NA_PAGINA_JS = String.raw`var NOME_DO_TIPO_IG = { imagem:
   }
   function desenharPostsDoInstagram(card, postsDaUnidade){
     card.appendChild(el('h3', 'sec-t', 'Posts que mais funcionaram'));
-    var lista = postsDaUnidade && postsDaUnidade.posts ? postsDaUnidade.posts : [];
-    if (!postsDaUnidade) { card.appendChild(vazioComIcone('relogio', TEXTO_IG.meta_indisponivel, 'seco')); return; }
+    // sem a lista (não conectado, ou a Meta falhou): diz o PORQUÊ, nunca «nenhum post neste período» (isso seria afirmar um zero que ninguém contou)
+    if (!postsDaUnidade || !postsDaUnidade.posts) {
+      var sp = postsDaUnidade ? situacaoDoInstagram({ estado: postsDaUnidade.estado, codigo: postsDaUnidade.codigo }) : null;
+      card.appendChild(vazioComIcone(sp && sp.classe === 'ruim' ? 'alerta' : 'relogio', sp ? sp.texto : TEXTO_IG.meta_indisponivel, 'seco'));
+      return;
+    }
+    var lista = postsDaUnidade.posts;
     if (!lista.length) { card.appendChild(vazioComIcone('camera', 'Nenhum post neste período.')); return; }
     var maior = 0, agora = Date.now(); lista.forEach(function(p){ if (p.engajamento > maior) maior = p.engajamento; });
     lista.forEach(function(p){
@@ -202,7 +217,7 @@ export const INSTAGRAM_NA_PAGINA_JS = String.raw`var NOME_DO_TIPO_IG = { imagem:
       var meio = el('div'), tit = el('div', 'ig-tit'); tit.appendChild(el('span', null, igFormatoTxt(p)));
       if (p.link) { var a = document.createElement('a'); a.href = p.link; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = 'Ver no Instagram'; tit.appendChild(a); }
       meio.appendChild(tit);
-      meio.appendChild(el('div', 'ig-sub', (p.data ? diaCurto(p.data.slice(0, 10)) + ' · ' : '') + (p.curtidasOcultas ? 'curtidas escondidas · ' : numeroTxt(p.curtidas) + ' curtidas · ') + numeroTxt(p.comentarios) + ' comentários'));
+      meio.appendChild(el('div', 'ig-sub', (p.data ? igDiaDoPost(p.data) + ' · ' : '') + (p.curtidasOcultas ? 'curtidas escondidas · ' : numeroTxt(p.curtidas) + ' curtidas · ') + numeroTxt(p.comentarios) + ' comentários'));
       var bar = el('div', 'ig-barra'), fill = document.createElement('i'); fill.style.width = (maior > 0 ? Math.max(2, Math.round((p.engajamento / maior) * 100)) : 0) + '%'; bar.appendChild(fill); meio.appendChild(bar);
       r.appendChild(meio);
       var eng = el('div', 'ig-eng'); eng.appendChild(el('b', null, numeroTxt(p.engajamento))); eng.appendChild(el('small', null, 'curtidas + comentários')); r.appendChild(eng);
