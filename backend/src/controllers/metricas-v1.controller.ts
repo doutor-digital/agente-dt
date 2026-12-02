@@ -18,7 +18,8 @@ import { conferirSessao, podeVerGestaoNaConta } from '../lib/chatwoot-sessao.js'
 import { sessaoDosCabecalhos } from '../lib/funil-chatwoot.js';
 import { unidadesConfiguradas } from '../lib/chatwoot-unidades.js';
 import { credenciaisDeAnuncio } from '../lib/chatwoot-gestor.js';
-import type { ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
+import { contaChatwootDoAmbiente, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
+import { paginaDasMetricas } from '../lib/metricas-pagina.js';
 import { moedaDaUnidade } from '../lib/whatsapp-moeda-db.js';
 import { sondarInsightsDeModelo } from '../lib/whatsapp-modelos-insights.js';
 import {
@@ -282,7 +283,7 @@ export async function whatsappModelosV1Handler(req: Request, res: Response): Pro
     // a fonte de cada unidade diz a verdade sobre os insights (o resumo da conta sai dela)
     for (const d of dados) {
       const f = porUnidade.get(d.unidade)?.find((x) => x.fonte === 'whatsapp_modelos');
-      if (f && (d.insights.estado === 'desligados' || d.insights.estado === 'indisponivel') && f.estado !== 'conectar') Object.assign(f, { estado: d.insights.estado === 'indisponivel' ? 'erro' : 'parcial', motivo: d.insights.motivo });
+      if (f && (d.insights.estado === 'desligados' || d.insights.estado === 'indisponivel') && f.estado !== 'conectar') Object.assign(f, { estado: d.insights.estado === 'indisponivel' ? 'erro' : 'parcial', motivo: d.insights.motivo, codigo: d.insights.estado === 'indisponivel' ? 'meta_indisponivel' : 'insights_desligados' });
     }
     const somados = somarTotais(dados.flatMap((d) => (d.totais ? [d.totais] : [])));
     res.json(
@@ -302,6 +303,21 @@ export async function whatsappModelosV1Handler(req: Request, res: Response): Pro
   } catch (e) {
     falhou(res, e, 'whatsapp/modelos');
   }
+}
+
+// ── GET /funil/metricas (a TELA) ─────────────────────────────────────────────────────────────────
+
+/**
+ * A moldura da tela «Métricas» (iframe do menu do CRM). NÃO traz dado nenhum: quem manda é a API acima, que só entrega à gestão da conta (403 para os demais).
+ * Aberta fora do CRM (sem sessão do Chatwoot) ela fica no aviso «abra pelo menu». Mesma regra da `/funil/tarefas`.
+ */
+export function paginaMetricasHandler(_req: Request, res: Response): void {
+  const conta = contaChatwootDoAmbiente();
+  if (!conta) {
+    res.status(404).type('html').send('<!doctype html><meta charset="utf-8"><p style="font-family:sans-serif;padding:24px">CRM não configurado.</p>');
+    return;
+  }
+  res.type('html').set('Cache-Control', 'no-store').send(paginaDasMetricas(new URL(conta.url).origin));
 }
 
 /** O que sobra sob `/v1`: a API é só de leitura (POST/PUT/PATCH/DELETE = 405) e o resto não existe (404). Sem isto o `requireAuth` do console responderia 401. */

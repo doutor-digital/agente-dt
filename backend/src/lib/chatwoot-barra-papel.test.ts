@@ -26,9 +26,10 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // no menu.js, estes números mudam junto (o teste diz qual): para renovar, imprima length e sha256 de montarMenuJs('https://agente.exemplo.test', [], { 'x.exemplo.test': 5 }) e de [3, 7] em main.
 // Renovado de propósito (perf/menu-js): o freio das passadas do menu, do selo da Sofia e da barra agora deixa passar JÁ a primeira mudança depois de uma pausa
 // (antes esperava 300–400 ms); só o texto desses três freios mudou, o conteúdo do resto do arquivo é o mesmo.
+// Renovado de propósito (feat/crm-tela-metricas, 02/12): entrou o item «Métricas» (só gestão, dentro de «Hoje») na lista de telas do menu; o resto do arquivo é o mesmo.
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 119410, '985d61576d74d2484ec5d05bc2f4455bfc7d3c3f51f1464bc7bad02642d295bb'],
-  [[3, 7], 119416, '24a7137d25be3b32ce0b9968d63f6f4790d94350b6d822811ffff77563a8c25a'],
+  [[], 119913, '7da5b7ef11359e1a7fc3c6082dcd87ae13f5ec1e7e752ee1174ab6ede0bb5b6a'],
+  [[3, 7], 119919, '85b074753942f334a34b6cea31e952e7cfb29102930c5c0d1297032c4f22b751'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 

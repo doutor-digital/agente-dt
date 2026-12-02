@@ -146,6 +146,13 @@ export interface Fonte {
   modo: 'ao_vivo' | 'sincronizado';
   atualizadoEm: string | null;
   motivo: string | null;
+  /**
+   * O porquê em CÓDIGO FIXO (quem consome decide por ele, não pelo texto livre de `motivo`): `falta_credencial`, `parada` (sem dado novo há mais de 48 h),
+   * `nunca_sincronizou`, `modelos_sem_dado` (a tabela de modelos está vazia: insights desligados na Meta OU nenhum envio — a API NÃO sabe qual; quem sabe é
+   * `/v1/whatsapp/modelos`, que consulta a Meta), `insights_desligados` (confirmado pela Meta), `meta_indisponivel`, `sem_endpoint` (configurada, mas a API ainda não lê).
+   * `null`/ausente = ok.
+   */
+  codigo?: string | null;
 }
 
 /** Fonte da qual a API ainda NÃO tem endpoint (anúncios e Instagram entram nas fases seguintes): diz se a credencial existe, não se há dado. */
@@ -179,10 +186,10 @@ export function fontesDaUnidade(e: EntradaDeFontes): FonteDeUnidade[] {
     ? {
         fonte: 'whatsapp_custo', modo: 'sincronizado', naApi: true, moeda: e.whatsapp.moeda, atualizadoEm: iso(e.whatsapp.ultimaSync),
         ...(parada(e.whatsapp.ultimaSync)
-          ? { estado: 'parcial' as const, motivo: e.whatsapp.ultimaSync ? 'sem dado novo da Meta há mais de 48 h' : 'ainda não sincronizou nenhum custo' }
-          : { estado: 'ok' as const, motivo: null }),
+          ? { estado: 'parcial' as const, motivo: e.whatsapp.ultimaSync ? 'sem dado novo da Meta há mais de 48 h' : 'ainda não sincronizou nenhum custo', codigo: e.whatsapp.ultimaSync ? 'parada' : 'nunca_sincronizou' }
+          : { estado: 'ok' as const, motivo: null, codigo: null }),
       }
-    : { fonte: 'whatsapp_custo', modo: 'sincronizado', naApi: true, moeda: null, atualizadoEm: null, estado: 'conectar', motivo: 'falta a WABA ou o token do WhatsApp' };
+    : { fonte: 'whatsapp_custo', modo: 'sincronizado', naApi: true, moeda: null, atualizadoEm: null, estado: 'conectar', motivo: 'falta a WABA ou o token do WhatsApp', codigo: 'falta_credencial' };
   const modelos: FonteDeUnidade = e.modelos.credencial
     ? {
         fonte: 'whatsapp_modelos', modo: 'sincronizado', naApi: true, atualizadoEm: iso(e.modelos.ultimaSync),
@@ -190,16 +197,17 @@ export function fontesDaUnidade(e: EntradaDeFontes): FonteDeUnidade[] {
           ? {
               estado: 'parcial' as const,
               motivo: e.modelos.ultimaSync ? 'sem dado novo de modelo há mais de 48 h' : 'nenhum dado de modelo sincronizado (insights de modelo desligados na Meta, ou nenhum envio)',
+              codigo: e.modelos.ultimaSync ? 'parada' : 'modelos_sem_dado',
             }
-          : { estado: 'ok' as const, motivo: null }),
+          : { estado: 'ok' as const, motivo: null, codigo: null }),
       }
-    : { fonte: 'whatsapp_modelos', modo: 'sincronizado', naApi: true, atualizadoEm: null, estado: 'conectar', motivo: 'falta a WABA ou o token do WhatsApp' };
+    : { fonte: 'whatsapp_modelos', modo: 'sincronizado', naApi: true, atualizadoEm: null, estado: 'conectar', motivo: 'falta a WABA ou o token do WhatsApp', codigo: 'falta_credencial' };
   const anuncios: FonteDeUnidade = e.anuncios.falta.length
-    ? { fonte: 'meta_ads', modo: 'ao_vivo', naApi: false, atualizadoEm: null, estado: 'conectar', motivo: 'falta a conta de anúncios ou o token' }
-    : { fonte: 'meta_ads', modo: 'ao_vivo', naApi: false, atualizadoEm: null, estado: 'ok', motivo: 'configurada; ainda sem endpoint na API' };
+    ? { fonte: 'meta_ads', modo: 'ao_vivo', naApi: false, atualizadoEm: null, estado: 'conectar', motivo: 'falta a conta de anúncios ou o token', codigo: 'falta_credencial' }
+    : { fonte: 'meta_ads', modo: 'ao_vivo', naApi: false, atualizadoEm: null, estado: 'ok', motivo: 'configurada; ainda sem endpoint na API', codigo: 'sem_endpoint' };
   const instagram: FonteDeUnidade = e.instagram.credencial
-    ? { fonte: 'instagram', modo: 'sincronizado', naApi: false, atualizadoEm: null, estado: 'ok', motivo: 'configurada; ainda sem endpoint na API' }
-    : { fonte: 'instagram', modo: 'sincronizado', naApi: false, atualizadoEm: null, estado: 'conectar', motivo: 'falta o Instagram da clínica e o token' };
+    ? { fonte: 'instagram', modo: 'sincronizado', naApi: false, atualizadoEm: null, estado: 'ok', motivo: 'configurada; ainda sem endpoint na API', codigo: 'sem_endpoint' }
+    : { fonte: 'instagram', modo: 'sincronizado', naApi: false, atualizadoEm: null, estado: 'conectar', motivo: 'falta o Instagram da clínica e o token', codigo: 'falta_credencial' };
   return [custo, modelos, anuncios, instagram];
 }
 
