@@ -115,7 +115,7 @@ export async function lerPassos(agora: Date, horas: number): Promise<Casos[]> {
           SELECT p.id FROM unnest(${ids}::text[], ${pats}::text[]) WITH ORDINALITY AS p(id, pat, ord)
            WHERE s.title ~* p.pat ORDER BY p.ord LIMIT 1
         ) c
-       WHERE e.channel IN ('kommo_chat', 'manual')
+       WHERE (e.channel = 'kommo_chat' OR (e.channel = 'manual' AND s.title ~ '^ALERTA'))
          AND e.created_at >= t.agora - (${horas}::int * interval '1 hour') - interval '1 day'
          AND s.created_at >= t.agora - (${horas}::int * interval '1 hour') AND s.created_at <= t.agora
          AND s.title ~* ${combinado}
@@ -376,8 +376,8 @@ export async function lerParte(parte: Parte, agora: Date): Promise<{ casos: Caso
     const fimDaHora = noInicioDaHora(t) + 3_600_000 - 1;
     for (let desde = 0; desde < horasTotais; desde += PEDACO_H) {
       const r = await parte.ler(new Date(fimDaHora - desde * 3_600_000), Math.min(PEDACO_H, horasTotais - desde));
-      casos.push(...r.casos);
-      if (r.dens) dens.push(...r.dens);
+      for (const c of r.casos) casos.push(c);
+      if (r.dens) for (const d of r.dens) dens.push(d);
     }
     cache.set(parte.nome, { casos, dens, cheiaEm: t, lidoAte: t });
     return { casos, dens };
@@ -400,8 +400,9 @@ export async function lerRadar(agora: Date, ignorar: ReadonlySet<string> = new S
   for (const parte of PARTES) {
     try {
       const r = await lerParte(parte, agora);
-      casos.push(...r.casos);
-      dens.push(...r.dens);
+      // laço, não `push(...tudo)`: o cache de 36 dias passa de 100 mil linhas e o espalhamento estoura os argumentos do V8
+      for (const c of r.casos) casos.push(c);
+      for (const d of r.dens) dens.push(d);
       for (const c of parte.categorias) cobertas.add(c);
     } catch (err) {
       falhas.push(parte.nome);
@@ -461,7 +462,8 @@ export async function enviarOResumo(
   await store.avisou(chave, agora, false);
   const ok = await enviar(texto).catch(() => false);
   if (!ok) {
-    await store.abrir(chave, agora, agora).catch(() => undefined); // desfaz a marca: a próxima rodada tenta de novo
+    // desfaz a marca: a próxima rodada tenta de novo (se nem isso der, o log diz: o dia fica como enviado)
+    await store.abrir(chave, agora, agora).catch((err) => logger.warn({ err: String(err).slice(0, 200) }, 'radar-erros: não consegui desfazer a marca do resumo — hoje fica como enviado'));
     return 'falhou';
   }
   await store.fechar(chave, agora).catch(() => undefined);

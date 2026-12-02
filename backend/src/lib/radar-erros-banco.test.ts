@@ -128,10 +128,10 @@ describe('radar-erros-banco: leituras', () => {
     assert.ok(fake.chamadas[0].valores.includes(INCREMENTO_H + 1));
   });
 
-  it('os passos só contam traces do chat (kommo_chat) e do alerta sintético (manual), como os denominadores', async () => {
+  it('os passos só contam traces do chat (kommo_chat); o trace sintético (manual) só vale para os passos ALERTA', async () => {
     fake = falsoBanco(() => []);
     await lerPassos(new Date('2026-12-02T12:00:00Z'), 144);
-    assert.match(fake.chamadas[0].sql, /e\.channel IN \('kommo_chat', 'manual'\)/);
+    assert.match(fake.chamadas[0].sql, /e\.channel = 'kommo_chat' OR \(e\.channel = 'manual' AND s\.title ~ '\^ALERTA'\)/);
   });
 
   it('cache velho (24 h) ou lacuna maior que o incremento volta à carga cheia', async () => {

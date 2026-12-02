@@ -110,9 +110,9 @@ export const CATEGORIAS: readonly Categoria[] = [
     base: 'respondidos',
     aviso: 'pico',
     limiares: { minCasos24: 3, minCasos7: 6 },
-    padraoDoPasso: 'Guardrail reescreveu a resposta \\((preco|antecipado|convenio|sinal)',
+    padraoDoPasso: 'Guardrail reescreveu a resposta \\(([^)]*, )?(preco|antecipado|sem_antecipado|convenio|sinal)',
     provavel: 'a Sofia escreveu valor/condição errada e a trava trocou. Se o preço da unidade mudou, conferir o cadastro; se não, o prompt.',
-    exemplos: ['🛡️ Guardrail reescreveu a resposta (preco_corrigido)', '🛡️ Guardrail reescreveu a resposta (antecipado_cobranca)'],
+    exemplos: ['🛡️ Guardrail reescreveu a resposta (preco_corrigido)', '🛡️ Guardrail reescreveu a resposta (antecipado_cobranca)', '🛡️ Guardrail reescreveu a resposta (tom:ja_explicou, preco_corrigido:valor)', '🛡️ Guardrail reescreveu a resposta (sem_antecipado:botoes)'],
   },
   // ---- 14 link / mapa ----
   {
@@ -121,9 +121,9 @@ export const CATEGORIAS: readonly Categoria[] = [
     origem: 'passo',
     base: 'respondidos',
     aviso: 'pico',
-    padraoDoPasso: 'Guardrail reescreveu a resposta \\((mapa|link)',
+    padraoDoPasso: 'Guardrail reescreveu a resposta \\(([^)]*, )?(mapa|link)',
     provavel: 'a Sofia escreveu um link que não é o cadastrado da unidade; conferir o link/mapa no cadastro.',
-    exemplos: ['🛡️ Guardrail reescreveu a resposta (mapa:link_inventado)'],
+    exemplos: ['🛡️ Guardrail reescreveu a resposta (mapa:link_inventado)', '🛡️ Guardrail reescreveu a resposta (clinico:x, mapa:link_inventado)'],
   },
   {
     id: 'guardrail',
@@ -238,7 +238,7 @@ export const CATEGORIAS: readonly Categoria[] = [
     base: 'respondidos',
     aviso: 'pico',
     padraoDoPasso: 'Botões não saíram|Áudio falhou|Cartão de chegada não saiu',
-    provavel: 'a sessão web do Kommo foi recusada (cookie/sessão da unidade expirou). A resposta saiu em texto, mas sem botão/áudio/cartão.',
+    provavel: 'quase sempre a sessão web do Kommo recusada (cookie/sessão da unidade expirou); falha do áudio por TTS ou timeout cai aqui também. A resposta saiu em texto, sem botão/áudio/cartão.',
     exemplos: ['🔘 Botões não saíram (sessão web recusada em doutorhernia)', '🔊 Áudio falhou — respondendo em texto: sessão web recusada', '🏥 Cartão de chegada não saiu (sessão web recusada)'],
   },
   // ---- 9 foto / comprovante não lido ----
@@ -1221,7 +1221,7 @@ export interface ResumoDoDia {
   top: LinhaDoResumo[];
   paciente: LinhaDoResumo[];
   /** conversas que sumiram depois de pergunta da Sofia, no dia de 48 h atrás (null = sem dado) */
-  sumiu: { n: number; den: number; taxa: number; base: number; tendencia: Tendencia } | null;
+  sumiu: { dia: number; n: number; den: number; taxa: number; base: number; tendencia: Tendencia } | null;
   /** partes da leitura que falharam (o resumo avisa em vez de parecer um dia calmo) */
   falhas: string[];
   /** quem está em pico agora: [unidade, categoria, razão] */
@@ -1312,7 +1312,7 @@ export function resumirODia(dados: DadosDoRadar | Indice, agora: number, dia: nu
       const denAnt = denDaRede(ix, 'encerradas', d2 - 28 * DIA_MS, d2);
       const taxa = (x.n / den) * 100;
       const base = denAnt > 0 ? (ant.n / denAnt) * 100 : 0;
-      sumiu = { n: x.n, den, taxa, base, tendencia: tendencia(taxa, base) };
+      sumiu = { dia: d2, n: x.n, den, taxa, base, tendencia: tendencia(taxa, base) };
     }
   }
 
@@ -1352,7 +1352,7 @@ export function montarTextoDoResumo(r: ResumoDoDia): string {
   }
   const sinais: string[] = [];
   for (const l of r.paciente) sinais.push(`${nomeCurtoDaCategoria[l.cat] ?? l.cat} ${l.n}${l.tendencia}`);
-  if (r.sumiu) sinais.push(`sumiu após pergunta (anteontem) ${fmt1(r.sumiu.taxa)}% ${r.sumiu.tendencia}`);
+  if (r.sumiu) sinais.push(`sumiu após pergunta (${ddmm(r.sumiu.dia)}) ${fmt1(r.sumiu.taxa)}% ${r.sumiu.tendencia}`);
   if (sinais.length) linhas.push(`Sinais do paciente (conversas): ${sinais.join(' · ')}.`);
   if (r.falhas.length) linhas.push(`⚠️ Leitura parcial hoje: sem dado de ${r.falhas.join(', ')} (essas categorias podem estar em pico sem aparecer aqui).`);
   if (r.picos.length) {

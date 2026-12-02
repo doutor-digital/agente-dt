@@ -78,6 +78,10 @@ describe('padrões do passo (fonte única JS/SQL)', () => {
     assert.equal(categoriaDoPasso('🛡️ Guardrail reescreveu a resposta (mapa:link_inventado)'), 'link_mapa');
     assert.equal(categoriaDoPasso('🛡️ Guardrail reescreveu a resposta (preco_corrigido)'), 'preco');
     assert.equal(categoriaDoPasso('🛡️ Guardrail reescreveu a resposta (pronto_socorro)'), 'guardrail');
+    // vários gatilhos no mesmo título: o preço/link vale em qualquer posição
+    assert.equal(categoriaDoPasso('🛡️ Guardrail reescreveu a resposta (tom:ja_explicou, preco_corrigido:x)'), 'preco');
+    assert.equal(categoriaDoPasso('🛡️ Guardrail reescreveu a resposta (clinico:a, tom:b, mapa:link_inventado)'), 'link_mapa');
+    assert.equal(categoriaDoPasso('🛡️ Guardrail reescreveu a resposta (clinico:a, tom:b)'), 'guardrail');
   });
 
   it('o que não é erro não entra', () => {
@@ -458,6 +462,15 @@ describe('textos', () => {
     sem.delete('pediu_humano');
     const t = montarTextoDoResumo(resumirODia(d, AGORA, undefined, { cobertas: sem, falhas: ['paciente'] }));
     assert.match(t, /⚠️ Leitura parcial hoje: sem dado de paciente/);
+  });
+
+  it('"sumiu após pergunta" diz o DIA a que se refere (3 dias antes do resumo, porque precisa das 48 h)', () => {
+    const d = dadosDoResumo();
+    const alvo = dia - 2 * D; // 29/11 para um resumo do dia 01/12
+    for (let h = 0; h < 24; h++) d.dens.push({ unidade: 'salto', base: 'encerradas', hora: alvo + h * H, n: 2 });
+    d.casos.push({ unidade: 'salto', nome: 'Salto', cat: 'sumiu_apos_ia', hora: alvo + 5 * H, n: 12, exemplo: 'c1' });
+    const t = montarTextoDoResumo(resumirODia(d, AGORA));
+    assert.match(t, /sumiu após pergunta \(29\/11\) 25,0% /);
   });
 
   it('dia sem erro: diz que não houve', () => {
