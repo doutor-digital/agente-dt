@@ -1,5 +1,10 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   contaComSessaoMorta,
   contasMortas,
@@ -163,7 +168,7 @@ test('vigia: 23 contas caindo juntas = UM aviso (com a contagem e os nomes), lem
   assert.equal(r1.length, 1, '23 contas, um aviso só');
   assert.equal(r1[0].acao, 'novo');
   assert.match(r1[0].texto!, /^🔌 SESSÃO WEB DO KOMMO MORTA — 23 conta\(s\): conta-01, conta-02, conta-03, conta-04, conta-05, conta-06 e mais 17\./);
-  assert.match(r1[0].texto!, /kommo-renovar-sessao-web\.sh/);
+  assert.match(r1[0].texto!, /kommo-renovar-sessao-web-joao\.sh/);
   assert.equal(mandados[0].soTelegram, true, 'cookie do Kommo é assunto do João: não vai para o grupo da equipe');
 
   assert.equal((await rodar('2026-12-02T13:10:00Z', slugs, null)).length, 0, '1 h depois: quieto');
@@ -238,4 +243,62 @@ test('vigia: o lembrete do João (soTelegram) não leva junto o da equipe — ca
   assert.equal(daEquipe.soTelegram, false, 'o lembrete do canal continua podendo ir ao grupo');
   assert.doesNotMatch(doJoao.texto, /Caxias/);
   assert.doesNotMatch(daEquipe.texto, /Sessão web/);
+});
+
+// ── fuso: o script que o João roda grava `ultimo_ok`, o Prisma lê ─────────────────────────────────────────────
+
+/** Executa o `gravar` de verdade (bash) com curl e ssh de mentira e devolve o SQL que ele mandaria ao banco. Só cookies falsos. */
+const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '../../../ops/kommo-renovar-sessao-web-joao.sh');
+const pastas: string[] = [];
+after(() => { for (const d of pastas) rmSync(d, { recursive: true, force: true }); });
+function sqlQueOScriptManda(): string {
+  const d = mkdtempSync(join(tmpdir(), 'renovar-sh-'));
+  pastas.push(d);
+  mkdirSync(join(d, 'bin'));
+  mkdirSync(join(d, 'home/Kommo-Integracao/_replicacao'), { recursive: true });
+  writeFileSync(join(d, 'home/Kommo-Integracao/_replicacao/kommo_web_cookies.txt'), 'session_id=sid-falso\nrefresh_token=rt-falso\n');
+  writeFileSync(join(d, 'bin/curl'), '#!/usr/bin/env bash\nprintf \'{"access_token":"x"}\\n200\'\n');
+  writeFileSync(join(d, 'bin/ssh'), `#!/usr/bin/env bash\ncat >> "${d}/sql"\n`);
+  chmodSync(join(d, 'bin/curl'), 0o755);
+  chmodSync(join(d, 'bin/ssh'), 0o755);
+  const r = spawnSync('bash', [SCRIPT, 'gravar'], { env: { ...process.env, HOME: join(d, 'home'), PATH: `${join(d, 'bin')}:${process.env.PATH}` }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return readFileSync(join(d, 'sql'), 'utf8');
+}
+
+/**
+ * O que o Prisma enxerga depois de o banco (America/Sao_Paulo, colunas `timestamp` SEM fuso) guardar a expressão: `now()` guarda a HORA LOCAL
+ * (UTC−3), que o Prisma lê como se fosse UTC; `now() AT TIME ZONE 'UTC'` guarda a hora UTC.
+ */
+function comoOPrismaLe(expressao: string, agoraReal: Date): Date {
+  return /AT TIME ZONE 'UTC'/i.test(expressao) ? agoraReal : new Date(agoraReal.getTime() - 3 * H);
+}
+
+test('o `gravar` do script grava ultimo_ok e updated_at em UTC (o banco roda em America/Sao_Paulo e o Prisma lê como UTC)', () => {
+  const sql = sqlQueOScriptManda();
+  assert.match(sql, /ultimo_ok = \(now\(\) AT TIME ZONE 'UTC'\)/);
+  assert.match(sql, /updated_at = \(now\(\) AT TIME ZONE 'UTC'\)/);
+  assert.doesNotMatch(sql, /(ultimo_ok|updated_at) = now\(\)/, 'nada de now() puro');
+  assert.doesNotMatch(sql, /sid-falso.*sid-falso/s, 'o cookie aparece uma vez só (no UPDATE), nunca em eco');
+});
+
+test('reabre NA HORA depois do `gravar` mesmo com o fuso: renovação gravada pelo script × leitura do Prisma', () => {
+  const agora = t('2026-12-02T18:00:00Z');
+  const testeEm = t('2026-12-02T17:50:00Z'); // último teste da conta, 10 min antes
+  const gravouAs = t('2026-12-02T17:55:00Z'); // o João rodou o `gravar` aqui
+  const linha = { mortaDesde: t('2026-09-16T00:00:00Z'), ultimoTesteEm: testeEm };
+  const sql = sqlQueOScriptManda();
+  const expr = /ultimo_ok = (\([^)]*\)[^,]*|now\(\))/.exec(sql)![0];
+  assert.equal(decidirFreio(linha, agora, comoOPrismaLe(expr, gravouAs)), 'reprovar', 'com o script corrigido a renovação aparece');
+  // o erro de antes: `now()` puro vira 14:55 «UTC», anterior ao teste das 17:50 → o freio continuava bloqueando por 3 h
+  assert.equal(decidirFreio(linha, agora, comoOPrismaLe('now()', gravouAs)), 'bloquear', 'a versão antiga NÃO reabria');
+});
+
+test('aviso fecha mesmo quando a única conta morta saiu do escopo (desativada, sem token histórico)', () => {
+  const abertoEm = t('2026-12-02T12:00:00Z');
+  const estado = { chave: 'sessaoweb:rede', abertoEm, ultimoVistoEm: abertoEm, ultimoAvisoEm: abertoEm, lembretes: 0, resolvidoEm: null };
+  const agora = t('2026-12-03T12:00:00Z');
+  assert.equal(problemaDeSessaoWeb([], null, agora, false).podeFechar(estado), false, 'sem prova e sem mudança de escopo: não fecha');
+  assert.equal(problemaDeSessaoWeb([], null, agora, true).podeFechar(estado), true, 'escopo esvaziado: fecha');
+  assert.equal(problemaDeSessaoWeb([{ slug: 'a', mortaDesde: abertoEm }], null, agora, true).podeFechar(estado), false, 'ainda há conta morta: não fecha');
 });

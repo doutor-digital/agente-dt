@@ -26,8 +26,9 @@ import { estaDesligando } from './agent-coalescer.js';
 import { DEPS_ANTES_DE_ENVIAR_PADRAO, type DepsAntesDeEnviar } from './pausa-equipe.js';
 import { createKommoClient, MIME_VOZ } from '../services/kommo.service.js';
 import { sintetizarFala } from '../services/tts.service.js';
-import { chatSemSessao, enviarNotaDeVoz, SessaoWebMorta, verificarEntregaDaNota } from '../services/kommo-chat.service.js';
+import { chatSemSessao, enviarNotaDeVoz, obterTokenDeChat, SessaoWebMorta, verificarEntregaDaNota } from '../services/kommo-chat.service.js';
 import { PASSO_SESSAO_MORTA } from './sessao-web-freio.js';
+import { vigiaDaSessaoLigado } from './vigia-canais-banco.js';
 import { registrarTentativaDeAudio } from './audio-tentativa.js';
 import type { TentativaDeVoz } from './resposta-em-voz.js';
 
@@ -66,6 +67,8 @@ export interface DepsAudioProtegido {
   verificar: typeof verificarEntregaDaNota;
   /** A conta está com a sessão web morta e sem token de chat válido? Aí nem gera voz. */
   semSessao: typeof chatSemSessao;
+  /** Garante o token de chat ANTES de gerar a voz e subir no Drive (a recusa aparece antes do gasto). */
+  garantirToken: (unit: Unit) => Promise<unknown>;
   avisar: typeof avisarJoao;
   esperar: (ms: number) => Promise<void>;
   /** O serviço está saindo? Aí não começa áudio nem espera confirmação: vai o texto. */
@@ -83,6 +86,7 @@ export const DEPS_AUDIO_PROTEGIDO: DepsAudioProtegido = {
   enviar: enviarNotaDeVoz,
   verificar: (unit, chatId, messageId) => verificarEntregaDaNota(unit, chatId, messageId, { buscarConta: true }),
   semSessao: chatSemSessao,
+  garantirToken: (unit) => obterTokenDeChat(unit),
   avisar: avisarJoao,
   esperar: (ms) => new Promise((r) => setTimeout(r, ms)),
   desligando: estaDesligando,
@@ -105,7 +109,8 @@ async function falhou(a: Tentativa, err: unknown, deps: DepsAudioProtegido): Pro
     payload: { erro: msg },
   });
   // Trava de repetição POR UNIDADE: o alerta de outra unidade não pode esconder o desta. E sem o erro cru, que pode repetir dado do cliente.
-  void deps.avisar(
+  // sessão web caída: com a parte `sessao` do vigia ligada o João já recebe esse aviso (Telegram); não duplica
+  if (!(sessao && vigiaDaSessaoLigado())) void deps.avisar(
     `🔊 O áudio da IA falhou em ${a.unit.slug} (lead ${a.leadId}) e vai seguir em texto, se a conversa não tiver sido pausada.` +
       (sessao ? '\n\n⚠️ A sessão web do Kommo não vale nesta conta: caiu, ou o usuário dela não tem acesso aqui.' : '\nO motivo está no histórico da execução.'),
     `${sessao ? 'voz-sessao' : 'voz-falha'}:${a.unit.slug}`,
@@ -149,6 +154,7 @@ export async function prepararVozProtegida(a: Tentativa, deps: DepsAudioProtegid
       return null;
     }
 
+    await deps.garantirToken(unit);
     const fala = await deps.sintetizar(unit, textoParaFala(reply));
     const defeito = defeitoDaNotaDeVoz(fala.audio);
     if (defeito) throw new Error(defeito);

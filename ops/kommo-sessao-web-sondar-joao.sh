@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SONDA se a sessão web do Kommo dá para renovar SEM o navegador (02/12/2026). NÃO grava nada em lugar nenhum e NÃO imprime cookie:
-# só códigos HTTP e «sim/não». Roda no computador do João, com os mesmos cookies do kommo-renovar-sessao-web.sh
+# só códigos HTTP e «sim/não». Roda no computador do João, com os mesmos cookies do ops/kommo-renovar-sessao-web-joao.sh
 # (~/Kommo-Integracao/_replicacao/kommo_web_cookies.txt, linhas `session_id=...` e `refresh_token=...`).
 #
 # Por que existe: o servidor já manda os dois cookies para /ajax/v1/chats/session e recebe 401 desde 15/09. Não está provado se a Kommo
@@ -12,14 +12,14 @@
 #
 # ATENÇÃO: a Kommo rotaciona os cookies quando ACEITA (qualquer das chamadas A, B ou C). Se alguma aceitar, o refresh_token do arquivo foi
 # gasto e as chamadas seguintes já usam um cookie velho (podem dar 401 só por isso). Copie cookies novos do Chrome antes de rodar
-# `kommo-renovar-sessao-web.sh gravar`. Esta sonda não guarda o cookie novo em lugar nenhum: nada é gravado, nem em arquivo.
+# `ops/kommo-renovar-sessao-web-joao.sh gravar`. Esta sonda não guarda o cookie novo em lugar nenhum: nada é gravado, nem em arquivo.
 #
 #   bash ops/kommo-sessao-web-sondar-joao.sh [subdominio]     (padrão: doutorherniasalto)
 set -euo pipefail
 SUB="${1:-doutorherniasalto}"
 [[ "$SUB" =~ ^[a-z0-9-]+$ ]] || { echo "subdomínio inválido: $SUB"; exit 2; }
 ARQ=~/Kommo-Integracao/_replicacao/kommo_web_cookies.txt
-[ -f "$ARQ" ] || { echo "falta o arquivo $ARQ (veja o topo de kommo-renovar-sessao-web.sh)"; exit 1; }
+[ -f "$ARQ" ] || { echo "falta o arquivo $ARQ (veja o topo de ops/kommo-renovar-sessao-web-joao.sh)"; exit 1; }
 SID=$(grep -m1 '^session_id=' "$ARQ" | cut -d= -f2- | tr -d '[:space:]' || true)
 RT=$(grep -m1 '^refresh_token=' "$ARQ" | cut -d= -f2- | tr -d '[:space:]' || true)
 VALOR_OK='^[^[:space:];]+$'
@@ -57,5 +57,5 @@ if [ -n "$NOVO_SID" ]; then
     echo "=> a página devolveu session_id, mas a rota do chat o recusou: não é o caminho."
   fi
 else
-  echo "=> sem renovação pela página: precisa dos cookies do navegador (kommo-renovar-sessao-web.sh)."
+  echo "=> sem renovação pela página: precisa dos cookies do navegador (ops/kommo-renovar-sessao-web-joao.sh)."
 fi

@@ -220,3 +220,15 @@ test('guardião/prova passam POR CIMA do disjuntor e re-testam também as contas
     p.unit = antes;
   }
 });
+
+test('áudio, conta VIVA sem token e o Kommo recusa (turno de re-teste): a recusa vem ANTES da voz — nenhuma chamada à OpenAI, nenhum Drive', async () => {
+  const chamadasDeRede: string[] = [];
+  mock.method(globalThis, 'fetch', async (u: unknown) => (chamadasDeRede.push(String(u)), new Response('{}', { status: 500 })));
+  const { lista, recorder } = passos();
+  const r = await tentarNotaDeVoz({ unit: UNIT, leadId: 1, reply: 'Entendi, vou te ajudar com isso.', audioUrl: 'https://exemplo.invalid/a.ogg', chatId: 'c', talkId: '1', contactId: '2', authorId: 'p', accountId: 3, modoWidget: false, recorder: recorder as never });
+  assert.equal(r, null);
+  assert.deepEqual(chamadasDeRede, [], 'sem TTS');
+  assert.deepEqual(posts.map((u) => u.includes('/ajax/v1/chats/session')), [true], 'só o pedido do token de chat');
+  assert.ok(lista.some((s) => s.kind === 'ERROR' && /^🔊 Áudio falhou/.test(s.title)));
+  assert.ok(freio?.mortaDesde instanceof Date, 'e a conta fica morta');
+});

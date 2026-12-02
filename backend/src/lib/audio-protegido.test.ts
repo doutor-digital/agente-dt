@@ -69,6 +69,7 @@ function deps(extra: Partial<DepsAudioProtegido> = {}): { d: DepsAudioProtegido;
     enviar: async () => (chamou.push('enviar'), { messageId: 'm', deliveryStatus: 1 }),
     verificar: async () => (chamou.push('verificar'), { encontrada: true, deliveryStatus: 2, erro: null }),
     semSessao: async () => false,
+    garantirToken: async () => (chamou.push('token'), undefined),
     avisar: async (texto, chave) => (avisos.push({ texto, chave }), true),
     esperar: async () => undefined,
     desligando: () => false,
@@ -194,7 +195,7 @@ test('ligado e tudo certo: prepara, sem enviar; a fala vai sem emoji', async () 
   const { a } = tentativa({ reply: 'Entendi 😊' });
   const { d, chamou } = deps();
   assert.deepEqual((await prepararVozProtegida(a, d))?.arquivo.versionUuid, 'v');
-  assert.deepEqual(chamou, ['telefone', 'voz:Entendi', 'subir']);
+  assert.deepEqual(chamou, ['telefone', 'token', 'voz:Entendi', 'subir'], 'o token de chat vem ANTES da voz e do Drive');
 });
 
 test('ligado mas falta alguma condição: texto, sem gerar voz', async () => {
@@ -236,10 +237,32 @@ test('voz, arquivo ou upload com defeito: texto, e o alerta não leva o erro cru
 // ── enviar e conferir ───────────────────────────────────────────────────────
 
 test('sessão recusada no envio: devolve null (texto) e o alerta é só desta unidade', async () => {
+  const antes = process.env.VIGIA_CANAIS_PARTES;
+  process.env.VIGIA_CANAIS_PARTES = 'silencio'; // a parte `sessao` do vigia desligada: o aviso por unidade continua valendo
+  try {
+    const { a } = tentativa();
+    const { d, avisos } = deps({ enviar: async () => Promise.reject(new Error('sessão web recusada em teste (HTTP 401)')) });
+    assert.equal(await enviarVozPreparada(a, PRONTA, d), null);
+    assert.equal(avisos[0].chave, `voz-sessao:${SLUG}`);
+  } finally {
+    if (antes === undefined) delete process.env.VIGIA_CANAIS_PARTES;
+    else process.env.VIGIA_CANAIS_PARTES = antes;
+  }
+});
+
+test('com a parte `sessao` do vigia ligada, a sessão recusada NÃO gera o aviso antigo por unidade (o João receberia 2 avisos da mesma causa)', async () => {
   const { a } = tentativa();
   const { d, avisos } = deps({ enviar: async () => Promise.reject(new Error('sessão web recusada em teste (HTTP 401)')) });
   assert.equal(await enviarVozPreparada(a, PRONTA, d), null);
-  assert.equal(avisos[0].chave, `voz-sessao:${SLUG}`);
+  assert.deepEqual(avisos, []);
+});
+
+test('token de chat recusado ANTES da voz: texto, e nenhuma voz gerada nem arquivo subido (a recusa não custa mais TTS + Drive)', async () => {
+  const { a, passos } = tentativa();
+  const { d, chamou } = deps({ garantirToken: async () => Promise.reject(new Error('sessão web recusada em teste (HTTP 401)')) });
+  assert.equal(await prepararVozProtegida(a, d), null);
+  assert.deepEqual(chamou, ['telefone'], 'sem voz e sem subir');
+  assert.ok(passos.some((p) => /^🔊 Áudio falhou/.test(p)));
 });
 
 test('chave desligada, ou serviço saindo, enquanto a voz era gerada: não envia o áudio', async () => {

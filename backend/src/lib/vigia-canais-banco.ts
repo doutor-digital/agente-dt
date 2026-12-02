@@ -68,6 +68,9 @@ export function partesInvalidas(env: NodeJS.ProcessEnv = process.env): string[] 
 /** O aviso de qualidade diário antigo (`qualidade-numero-worker`) cala quando esta parte lê o mesmo número: um problema, um aviso. */
 export const vigiaDaMetaLigado = (env: NodeJS.ProcessEnv = process.env): boolean => partesLigadas(env).has('meta');
 
+/** A parte `sessao` avisa a sessão web do Kommo no Telegram: os avisos antigos («Áudio falhou», guardião da voz) calam para o João não receber a mesma causa duas vezes. */
+export const vigiaDaSessaoLigado = (env: NodeJS.ProcessEnv = process.env): boolean => partesLigadas(env).has('sessao');
+
 // ---------------------------------------------------------------------------------------------------------------
 // Evolution (estado das instâncias e envio ao grupo)
 // ---------------------------------------------------------------------------------------------------------------
@@ -402,14 +405,21 @@ export async function varrerOsCanais(agora: Date = new Date()): Promise<void> {
 
     if (partes.has('sessao')) {
       try {
-        // Só conta que o guardião ainda re-testa (ativa, com token e subdomínio): linha de unidade desativada (Timbó) nunca se reabriria e o aviso não fecharia.
+        // Só entra conta que o guardião ainda re-testa (ativa, com token do Kommo) E que JÁ TEVE token de chat: conta que nunca teve (Salto, Olímpia,
+        // Caxias, Tatuí, Petrópolis, hm-tecnologia: sem token desde 01/08, voz desligada) é «sem sessão», não «morta», e o lembrete nunca pararia.
         const todas = (await DEPS_DO_FREIO.listarMortas()).filter((m): m is typeof m & { mortaDesde: Date } => m.mortaDesde !== null);
-        const vivas = new Set(
-          (await prisma.unit.findMany({ where: { id: { in: todas.map((m) => m.unitId) }, isActive: true, kommoAccessToken: { not: null }, kommoSubdomain: { not: null } }, select: { id: true } })).map((u) => u.id),
-        );
-        const mortas = todas.filter((m) => vivas.has(m.unitId)).map((m) => ({ slug: m.slug, mortaDesde: m.mortaDesde, erro: m.ultimoErro }));
+        const ids = todas.map((m) => m.unitId);
+        const [ativas, comToken] = await Promise.all([
+          prisma.unit.findMany({ where: { id: { in: ids }, isActive: true, kommoAccessToken: { not: null } }, select: { id: true } }),
+          prisma.kommoChatSession.findMany({ where: { unitId: { in: ids } }, select: { unitId: true } }),
+        ]);
+        const ativasIds = new Set(ativas.map((u) => u.id));
+        const comTokenIds = new Set(comToken.map((u) => u.unitId));
+        const mortas = todas.filter((m) => ativasIds.has(m.unitId) && comTokenIds.has(m.unitId)).map((m) => ({ slug: m.slug, mortaDesde: m.mortaDesde, erro: m.ultimoErro }));
         const voltas = await prisma.kommoSessaoWebConta.aggregate({ _max: { voltouEm: true } });
-        problemas.push(problemaDeSessaoWeb(mortas, voltas._max.voltouEm, agora));
+        // contas que saíram do escopo (desativada, sem token histórico) não seguram o aviso aberto: sem isso ele não fecharia se a única morta fosse desativada
+        const escopoEsvaziado = todas.length > mortas.length;
+        problemas.push(problemaDeSessaoWeb(mortas, voltas._max.voltouEm, agora, escopoEsvaziado));
         prefixos.push(PREFIXOS.sessao);
       } catch (err) {
         logger.warn({ err: String(err) }, 'vigia-canais: leitura da sessão web do Kommo falhou');

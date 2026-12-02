@@ -3,6 +3,10 @@ import { renovarTokensDeChat, provarSessaoWeb } from '../services/kommo-chat.ser
 import { avisarJoao } from './alerta-whatsapp.js';
 import { avisoDeSessaoCaida } from './prova-de-sessao.js';
 import { audioProtegido } from './audio-protegido-regras.js';
+import { vigiaDaSessaoLigado } from './vigia-canais-banco.js';
+
+/** Falha que é a sessão web caída. Com a parte `sessao` do vigia ligada ela já tem o aviso dela (Telegram): este, do guardião, calaria só para duplicar. */
+const ehDeSessao = (erro: string) => /sess[aã]o web/i.test(erro);
 
 /**
  * Guardião da voz: renova os tokens de chat do Kommo antes de vencerem.
@@ -46,12 +50,13 @@ export async function varrerSessaoDeVoz(): Promise<void> {
     // aparece nas últimas 48 h — quando já não sobra margem pra alguém logar.
     const prova = await provarSessaoWeb({ renovouAgora: r.renovadas > 0 });
     if (prova.testou) logger.info({ ok: prova.ok, idadeDias: prova.idadeDias }, 'voz-sessao: prova da sessão web');
-    if (prova.testou && !prova.ok) {
+    const calarSessao = vigiaDaSessaoLigado();
+    if (prova.testou && !prova.ok && !(calarSessao && ehDeSessao(prova.erro ?? ''))) {
       void avisarJoao(avisoDeSessaoCaida(prova.erro ?? 'sem detalhe', prova.margemDias), 'voz-sessao', 6 * 60 * 60_000);
     }
 
     // Unidade protegida tem aviso próprio: o da rede corta a lista em 6 e fica 6 h calado depois do primeiro.
-    const { protegidas, rede } = separarFalhas(r.falhas);
+    const { protegidas, rede } = separarFalhas(calarSessao ? r.falhas.filter((f) => !ehDeSessao(f.erro)) : r.falhas);
     for (const f of protegidas) {
       void avisarJoao(
         `🔊 Guardião da voz: não consegui renovar o token de chat de ${f.slug}. Quando o atual vencer, as respostas saem em texto.\n` +

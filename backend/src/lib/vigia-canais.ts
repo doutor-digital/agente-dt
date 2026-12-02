@@ -373,7 +373,7 @@ const CONTAS_NO_AVISO = 6;
  * juntas — 23 toques no celular para uma causa só é o barulho que este vigia existe para evitar. O aviso diz quantas e quais; o «voltou»
  * sai quando NENHUMA conta está morta e houve prova (um token criado depois que o problema abriu).
  */
-export function problemaDeSessaoWeb(mortas: readonly ContaDeSessaoMorta[], ultimaVolta: Date | null, agora: Date): ProblemaDeCanal {
+export function problemaDeSessaoWeb(mortas: readonly ContaDeSessaoMorta[], ultimaVolta: Date | null, agora: Date, escopoEsvaziado = false): ProblemaDeCanal {
   const desde = mortas.length ? mortas.map((m) => m.mortaDesde).reduce((a, b) => (a.getTime() <= b.getTime() ? a : b)) : agora;
   const slugs = mortas.map((m) => m.slug).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   return {
@@ -390,7 +390,7 @@ export function problemaDeSessaoWeb(mortas: readonly ContaDeSessaoMorta[], ultim
     },
     // voltou = nenhuma conta morta E um token de chat criado depois de o alerta abrir (sem tráfego, «ninguém morta» não prova nada: a linha só
     // sai de «morta» quando o Kommo aceita a sessão)
-    podeFechar: (e) => mortas.length === 0 && ultimaVolta !== null && ultimaVolta.getTime() >= e.abertoEm.getTime(),
+    podeFechar: (e) => mortas.length === 0 && (escopoEsvaziado || (ultimaVolta !== null && ultimaVolta.getTime() >= e.abertoEm.getTime())),
   };
 }
 
@@ -585,7 +585,7 @@ export function montarTextoDeCanal(p: ProblemaDeCanal, tipo: 'novo' | 'lembrete'
     return [
       `🔌 SESSÃO WEB DO KOMMO MORTA — ${dado(p, 'contas')} conta(s): ${dado(p, 'lista')}.`,
       `Desde ${horaDaUnidade(desde, agora, 'America/Sao_Paulo')}: o Kommo recusou (${dado(p, 'erro')}) o login que a Sofia usa para áudio, botões e cartão de chegada. Sem token novo, ela manda texto direto, sem esperar (a conta que ainda tem um token de chat válido segue até ele vencer, no máximo 3 dias). O login é um só (de um usuário), então em geral cai a rede toda; a lista cresce conforme cada conta é testada.`,
-      'O que fazer: entrar no Kommo com o usuário "Doutor Digital", copiar session_id e refresh_token e rodar kommo-renovar-sessao-web.sh (testar, depois gravar).',
+      'O que fazer: entrar no Kommo com o usuário "Doutor Digital", copiar session_id e refresh_token e rodar ops/kommo-renovar-sessao-web-joao.sh (testar, depois gravar).',
     ].join('\n');
   }
 

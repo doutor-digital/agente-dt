@@ -2,8 +2,9 @@ import type { Unit } from '@prisma/client';
 import { logger } from './logger.js';
 import { createKommoClient, MIME_VOZ } from '../services/kommo.service.js';
 import { sintetizarFala } from '../services/tts.service.js';
-import { chatSemSessao, enviarNotaDeVoz, podeVirarAudio, SessaoWebMorta, verificarEntregaDaNota } from '../services/kommo-chat.service.js';
+import { chatSemSessao, enviarNotaDeVoz, obterTokenDeChat, podeVirarAudio, SessaoWebMorta, verificarEntregaDaNota } from '../services/kommo-chat.service.js';
 import { PASSO_SESSAO_MORTA } from './sessao-web-freio.js';
+import { vigiaDaSessaoLigado } from './vigia-canais-banco.js';
 import { avisarJoao } from './alerta-whatsapp.js';
 import { audioProtegido } from './audio-protegido-regras.js';
 import type { TraceRecorder } from '../agent/trace-recorder.js';
@@ -78,6 +79,8 @@ export async function tentarNotaDeVoz(a: TentativaDeVoz): Promise<{ via: string;
 
   const t0 = performance.now();
   try {
+    // O token de chat ANTES da voz e do Drive: no turno de re-teste (e quando o token venceu) a recusa aparece agora, sem TTS pago nem upload jogados fora.
+    await obterTokenDeChat(unit);
     const fala = await sintetizarFala(unit, reply);
     const kommo = createKommoClient(unit);
     const nome = `sofia-${Date.now()}.ogg`;
@@ -162,7 +165,8 @@ export async function tentarNotaDeVoz(a: TentativaDeVoz): Promise<{ via: string;
     // Aviso ao João (uma vez a cada 30 min por unidade). Sessão web recusada é a causa
     // que precisa de gente: alguém tem que logar de novo no Kommo.
     const sessao = /sess[aã]o web|KOMMO_WEB_SESSION_ID/i.test(msg);
-    void avisarJoao(
+    // sessão web caída: com a parte `sessao` do vigia ligada o João já recebe esse aviso (Telegram); não duplica
+    if (!(sessao && vigiaDaSessaoLigado())) void avisarJoao(
       `🔊 Áudio da Sofia falhou em ${unit.slug} (lead ${leadId}) e a resposta saiu em texto.\nMotivo: ${msg.slice(0, 300)}` +
         (sessao ? '\n\n⚠️ A sessão web do Kommo não está valendo — toda resposta em áudio vai cair em texto até renovar a sessão.' : ''),
       sessao ? 'voz-sessao' : `voz-falha:${unit.slug}`,

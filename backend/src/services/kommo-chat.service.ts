@@ -259,7 +259,6 @@ export async function renovarTokensDeChat(margemHoras = 48): Promise<RenovacaoDe
     where: {
       isActive: true,
       kommoAccessToken: { not: null },
-      kommoSubdomain: { not: null },
       OR: [{ voiceReplyEnabled: true }, ...(mortas.length ? [{ id: { in: mortas } }] : [])],
     },
     select: { id: true, slug: true, kommoSubdomain: true, kommoAccessToken: true },
