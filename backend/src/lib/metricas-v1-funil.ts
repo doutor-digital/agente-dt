@@ -6,26 +6,27 @@
  * Definições (também escritas na tela):
  *  - Contato (lead): conversa NOVA no Chatwoot, criada no período, numa caixa de unidade, com a campanha pelo `referral` do anúncio ou pelo `campanha_codigo`. As «conversas iniciadas»
  *    da Meta ficam AO LADO (`meta`), nunca chamadas de lead: a Meta conta quem tocou no anúncio, o CRM conta quem entrou na caixa.
- *  - Agendamento: etapa «Agendado» em diante (ou data de consulta). Comparecimento: agendou e a etapa chegou a «Compareceu» / «Pós-consulta» / «Fechou» (a régua move a etapa
- *    pelo status da agenda da franquia). Venda: fechou o tratamento (etapa «Fechou» ou `fechou_tratamento`).
- *  - modo=coorte (padrão): dos contatos que CHEGARAM no período, quantos já chegaram em cada etapa HOJE. modo=evento: quantas conversas ENTRARAM em cada etapa dentro do período
- *    (memória da régua), venham de quando vierem — por isso não existe «por campanha» no modo evento.
+ *  - Agendamento: etapa «Agendado», «Confirmado», «Compareceu», «Pós-consulta» ou «Fechou» (ou data de consulta) — a mesma conta do Gestor. Comparecimento: agendou e a etapa
+ *    de HOJE é «Compareceu», «Pós-consulta» ou «Fechou» (ou fechou o tratamento); quem compareceu e depois foi movido para outra etapa (ex.: «Perdido») NÃO conta, porque o CRM
+ *    guarda só a etapa atual. Venda: fechou o tratamento (etapa «Fechou» ou `fechou_tratamento`).
+ *  - Só coorte: dos contatos que CHEGARAM no período, quantos já chegaram em cada etapa HOJE. O modo «evento» (quantas conversas ENTRARAM em cada etapa no período) fica para quando
+ *    existir um histórico só de acréscimo das mudanças de etapa: a memória da régua guarda só o ÚLTIMO estado de cada conversa e não serve para contar entradas.
  *  - Onde o dado não existe o campo vai `null` (nunca zero inventado) e o motivo está em `fontes`. O Asaas fica de fora (não tem atribuição a anúncio).
  */
 import { agendouDe, chaveDaCampanhaDoLead, fechouDe, leadDaConversa, type Indicadores, type JanelaDoPeriodo, type LinhaAnuncio, type LinhaCampanha, type Periodo, type Referral } from './chatwoot-gestor.js';
 import { somar } from './chatwoot-hoje.js';
 import { dinheiro, taxa, type Dinheiro, type PeriodoV1 } from './metricas-v1.js';
 
-export const MODOS = ['coorte', 'evento'] as const;
-export type Modo = (typeof MODOS)[number];
+export type Modo = 'coorte';
 export const AGRUPAMENTOS = ['total', 'campanha'] as const;
 export type Agrupamento = (typeof AGRUPAMENTOS)[number];
 
 export type ErroDeParametro = { erro: { campo: string; motivo: string } };
 
+/** Só existe `coorte`. `evento` volta quando houver um histórico só de acréscimo das mudanças de etapa (hoje o CRM guarda só a etapa atual de cada conversa). */
 export function resolverModo(v: unknown): Modo | ErroDeParametro {
-  if (v === undefined) return 'coorte';
-  return typeof v === 'string' && (MODOS as readonly string[]).includes(v) ? (v as Modo) : { erro: { campo: 'modo', motivo: `use ${MODOS.join(' ou ')}` } };
+  if (v === undefined || v === 'coorte') return 'coorte';
+  return { erro: { campo: 'modo', motivo: v === 'evento' ? 'o modo evento ainda não existe: falta um histórico das mudanças de etapa (hoje o CRM guarda só a etapa atual). Use coorte' : 'use coorte' } };
 }
 export function resolverAgrupamento(v: unknown): Agrupamento | ErroDeParametro {
   if (v === undefined) return 'total';
@@ -47,9 +48,8 @@ export function periodoParaOGestor(p: Pick<PeriodoV1, 'de' | 'ate' | 'anterior' 
 export const MOEDA_DO_FATURADO = 'BRL';
 
 /** As etapas que provam que o paciente foi à consulta (a régua move a etapa pelo status da agenda da franquia). */
-export const ETAPAS_DE_COMPARECIMENTO_LISTA = ['Compareceu', 'Pós-consulta', 'Fechou'] as const;
-const ETAPAS_DE_COMPARECIMENTO = new Set<string>(ETAPAS_DE_COMPARECIMENTO_LISTA);
-/** `true` se a conversa já chegou ao comparecimento: agendou e a etapa ATUAL é Compareceu / Pós-consulta / Fechou (ou fechou o tratamento). */
+const ETAPAS_DE_COMPARECIMENTO = new Set<string>(['Compareceu', 'Pós-consulta', 'Fechou']);
+/** `true` se a conversa está AGORA no comparecimento: agendou e a etapa de hoje é Compareceu / Pós-consulta / Fechou (ou fechou o tratamento). Só a etapa atual: não há histórico. */
 export function compareceuDe(c: any): boolean {
   if (!agendouDe(c)) return false;
   const etapa = String(c?.custom_attributes?.etapa ?? '').trim();
@@ -59,15 +59,13 @@ export function compareceuDe(c: any): boolean {
 /**
  * Quantos dos contatos do período compareceram, no total e POR LINHA da tela «Gestor» (a mesma atribuição de campanha: `chaveDaCampanhaDoLead`, a que `linhasPorCampanha` usa).
  * `gastos` tem de ser o MESMO que foi dado a `montarGestor` (nulo quando a Meta não está lida): a chave da linha depende dele.
- * `jaChegaramLa` (opcional) = as conversas que a memória da régua viu entrar em Compareceu / Pós-consulta / Fechou alguma vez: quem compareceu e DEPOIS foi movido para «Perdido»
- * (ou outra etapa final) não perde o comparecimento — desde que tenha consulta marcada (`agendouDe`).
  */
-export function compareceramDoPeriodo(conversasDaJanela: readonly any[], referrals: ReadonlyMap<number, Referral | null>, gastos: readonly LinhaAnuncio[] | null, jaChegaramLa: ReadonlySet<number> = new Set()): { total: number; porLinha: Map<string, number> } {
+export function compareceramDoPeriodo(conversasDaJanela: readonly any[], referrals: ReadonlyMap<number, Referral | null>, gastos: readonly LinhaAnuncio[] | null): { total: number; porLinha: Map<string, number> } {
   const porAnuncio = new Map((gastos ?? []).map((g) => [g.anuncioId, g] as const));
   const porLinha = new Map<string, number>();
   let total = 0;
   for (const c of conversasDaJanela) {
-    if (!compareceuDe(c) && !(agendouDe(c) && jaChegaramLa.has(Number(c.id)))) continue;
+    if (!compareceuDe(c)) continue;
     total++;
     const k = chaveDaCampanhaDoLead(leadDaConversa(c, referrals.get(Number(c.id)) ?? null), porAnuncio) ?? 'sem';
     porLinha.set(k, (porLinha.get(k) ?? 0) + 1);
@@ -129,8 +127,6 @@ export interface LinhaDoFunil {
   /** o que a Meta conta para esta campanha (ao lado, sem chamar de lead); `null` = não há como ligar a linha a uma campanha da Meta */
   meta: { conversasIniciadas: number; leadsMeta: number } | null;
   faturado: Dinheiro | null;
-  /** investido ÷ pacientes que fecharam; `null` sem venda ou sem investimento */
-  cac: Dinheiro | null;
 }
 
 /** A tabela «por campanha»: as linhas da tela «Gestor» (mesmas contas) com comparecimento e custo por etapa. */
@@ -147,7 +143,6 @@ export function linhasDoFunil(linhas: readonly LinhaCampanha[], semCampanha: Lin
       etapas: montarEtapas({ investido: inv, moeda: o.moeda, contatos: l.leads, agendamentos: l.agendou, comparecimentos: o.compareceramPorLinha.get(l.chave) ?? 0, vendas: l.fechou }),
       meta: m ? { conversasIniciadas: m.conversas, leadsMeta: m.leads } : null,
       faturado: dinheiro(l.faturado, MOEDA_DO_FATURADO),
-      cac: l.cac !== null && o.moeda ? dinheiro(l.cac, o.moeda) : null,
     };
   };
   const lista = linhas.map(una);
@@ -179,24 +174,22 @@ export function agregarMeta(linhas: readonly LinhaAnuncio[]): { conversas: numbe
 export interface IndicadoresDoFunil {
   /** faturado ÷ investido (vezes) */
   retorno: number | null;
-  cac: Dinheiro | null;
   custoPorConsulta: Dinheiro | null;
 }
 export function indicadoresDoFunil(i: Indicadores, moeda: string | null): IndicadoresDoFunil {
   // o retorno divide o faturado (real) pelo investido (moeda da Meta): só faz sentido quando a conta de anúncios também é em real
-  return { retorno: moeda === MOEDA_DO_FATURADO ? i.retorno : null, cac: i.cac !== null && moeda ? dinheiro(i.cac, moeda) : null, custoPorConsulta: i.custoPorConsulta !== null && moeda ? dinheiro(i.custoPorConsulta, moeda) : null };
+  return { retorno: moeda === MOEDA_DO_FATURADO ? i.retorno : null, custoPorConsulta: i.custoPorConsulta !== null && moeda ? dinheiro(i.custoPorConsulta, moeda) : null };
 }
 
 export const DEFINICOES_DO_FUNIL: ReadonlyArray<{ campo: string; texto: string }> = [
   { campo: 'investimento', texto: 'O que a Meta cobrou da conta de anúncios no período (o mesmo «Investido» da tela Gestor).' },
   { campo: 'contato', texto: 'Conversas NOVAS no CRM, criadas no período, numa caixa de unidade, com a campanha pelo anúncio (referral) ou pelo código da campanha. É o lead do CRM — não é a «conversa iniciada» da Meta.' },
   { campo: 'conversasIniciadas', texto: 'Quem tocou no anúncio e abriu o WhatsApp, pela contagem da Meta. Fica AO LADO do funil: pode ser maior que os contatos do CRM (o anúncio pode levar a um número que não está numa caixa do CRM).' },
-  { campo: 'agendamento', texto: 'Contatos que já têm consulta marcada (etapa «Agendado» em diante, ou data de consulta).' },
-  { campo: 'comparecimento', texto: 'Dos agendados, os que já compareceram: a etapa chegou a «Compareceu», «Pós-consulta» ou «Fechou» (a régua move a etapa pelo status da agenda da franquia), ou a memória da régua viu a conversa passar por elas — quem compareceu e depois foi para «Perdido» continua contando.' },
+  { campo: 'agendamento', texto: 'Contatos que já têm consulta marcada: etapa «Agendado», «Confirmado», «Compareceu», «Pós-consulta» ou «Fechou», ou data de consulta (a mesma conta da tela Gestor).' },
+  { campo: 'comparecimento', texto: 'Dos agendados, os que estão HOJE numa etapa de comparecimento — «Compareceu», «Pós-consulta» ou «Fechou» (a régua move a etapa pelo status da agenda da franquia) — ou que já fecharam o tratamento. É a etapa de hoje: quem compareceu e depois foi movido para outra etapa (por exemplo «Perdido») não conta, porque o CRM guarda só a etapa atual.' },
   { campo: 'venda', texto: 'Contatos que fecharam o tratamento. O valor faturado vem da franquia (tratamentos criados no período) ou, sem franquia, do valor fechado nas conversas.' },
-  { campo: 'coorte', texto: 'Modo coorte (padrão): dos contatos que chegaram no período, quantos já chegaram em cada etapa HOJE. Um contato de ontem que agenda amanhã entra no agendamento de ontem.' },
-  { campo: 'evento', texto: 'Modo evento: quantas conversas ENTRARAM em cada etapa dentro do período, venham de quando vierem (pela memória da régua). Não existe por campanha neste modo.' },
-  { campo: 'custoPorUnidade', texto: 'Investido ÷ quantidade da etapa: custo por contato, por agendamento, por comparecimento e por venda (o CAC).' },
+  { campo: 'coorte', texto: 'Dos contatos que chegaram no período, quantos já chegaram em cada etapa HOJE. Um contato de ontem que agenda amanhã entra no agendamento de ontem. (O modo «o que aconteceu no período» ainda não existe: falta o histórico das mudanças de etapa.)' },
+  { campo: 'custoPorUnidade', texto: 'Investido ÷ quantidade da etapa: custo por contato, por agendamento, por comparecimento e, na venda, o custo por venda (o CAC — um só, o da etapa «venda»).' },
 ];
 
 export const AVISO_FUNIL_META_NAO_E_CRM = 'O funil junta duas fontes que contam de jeito diferente: o investimento e as conversas iniciadas são da Meta; contatos, agendamentos, comparecimentos e vendas são do CRM e da franquia.';

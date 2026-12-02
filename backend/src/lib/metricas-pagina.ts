@@ -383,7 +383,6 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
       s.appendChild(b);
     });
     f.appendChild(s);
-    if (ABA === 'funil') modoDoFunilNoFiltro(f);
   }
   var ABAS = [['custos', 'Custo do WhatsApp'], ['modelos', 'Modelos de mensagem'], ['anuncios', 'Anúncios'], ['funil', 'Do anúncio até a venda'], ['fontes', 'Situação das fontes'], ['breve', 'Em breve']];
   function desenharAbas(){

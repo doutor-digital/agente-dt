@@ -53,13 +53,8 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
   return json({ payload: [] });
 }) as typeof fetch;
 
-let transicoes: Array<{ conversationId: number; valor: string }> = [];
 const { prisma } = await import('../lib/prisma.js');
 const falsoPrisma = {
-  chatwootReguaVisto: {
-    findMany: async (a: any) => transicoes.filter((t) => (typeof a.where.valor === 'string' ? t.valor === a.where.valor : a.where.valor.in.includes(t.valor)) && a.where.conversationId.in.includes(t.conversationId)).map((t) => ({ conversationId: t.conversationId })),
-    findFirst: async () => ({ desde: new Date('2026-11-01T00:00:00Z') }),
-  },
   unit: { findUnique: async () => null, findMany: async () => [{ id: 'u-parau', slug: 'doutor-hernia-parauapebas', name: 'Parauapebas', metaWabaId: null, metaAccessToken: null, igUserId: null, igAccessToken: null }] },
   unitMetaAdsConta: { findMany: async () => [] },
   funilTarefa: { findMany: async () => [] },
@@ -103,7 +98,6 @@ function reiniciar() {
   _esquecerLeituraDoFunil();
   limparCacheDeAnuncios();
   _esquecerSessoesConferidas();
-  transicoes = [];
   chamadas.length = 0;
   CONVERSAS = [
     conversa(11, { custom_attributes: { qualificacao: 'Quente', etapa: 'Compareceu', data_consulta: '2026-11-17' } }), // campanha 9001; chegou, agendou, compareceu
@@ -111,6 +105,8 @@ function reiniciar() {
     conversa(13, { custom_attributes: { etapa: 'Agendado' } }, { campanha_codigo: 'CODX' }), // só o código; agendou
     conversa(14, {}), // sem campanha, não passou do contato
     conversa(15, { created_at: AGORA_S - 40 * 86_400, custom_attributes: { etapa: 'Fechou', fechou_tratamento: 'sim' } }), // antiga: fora de todos os períodos curtos
+    conversa(17, { created_at: Math.floor(Date.parse('2026-10-15T15:00:00Z') / 1000), custom_attributes: { etapa: 'Agendado' } }), // só no mês anterior (outubro)
+    conversa(18, { created_at: Math.floor(Date.parse('2026-11-11T15:00:00Z') / 1000), custom_attributes: { etapa: 'Compareceu', data_consulta: '2026-11-12' } }), // 11/11: fora do 7d (12/11 a 18/11), dentro de um de/ate próprio
   ];
 }
 const IGUAL: Array<[string, string]> = [['hoje', 'fimdia'], ['7d', 'semana'], ['15d', 'quinzena'], ['mes', 'mes']];
@@ -132,14 +128,21 @@ test('quem não é da gestão (sem login, login inválido, agente comum, conta a
   desligarMeta();
 });
 
-test('parâmetros: período, modo, por e unidade ruins = 400 com o campo; por=campanha só existe na coorte', async () => {
+test('parâmetros: período, modo, por e unidade ruins = 400 com o campo; o modo «evento» NÃO existe (falta histórico das mudanças de etapa) e a resposta explica', async () => {
   reiniciar();
-  for (const [q, campo] of [[{ modo: 'x' }, 'modo'], [{ por: 'x' }, 'por'], [{ periodo: 'ontem' }, 'periodo'], [{ modo: 'evento', por: 'campanha' }, 'por']] as const) {
+  for (const [q, campo] of [[{ modo: 'x' }, 'modo'], [{ modo: 'evento' }, 'modo'], [{ modo: 'evento', por: 'campanha' }, 'modo'], [{ por: 'x' }, 'por'], [{ periodo: 'ontem' }, 'periodo']] as const) {
     const r = resp();
     await funilV1Handler(pedido('admin', q), asRes(r));
     assert.equal(r.codigo, 400, JSON.stringify(q));
     assert.equal(r.corpo.campo, campo);
   }
+  const ev = resp();
+  await funilV1Handler(pedido('admin', { modo: 'evento' }), asRes(ev));
+  assert.match(ev.corpo.motivo, /histórico das mudanças de etapa/);
+  const coorte = resp();
+  await funilV1Handler(pedido('admin', { modo: 'coorte', periodo: '7d' }), asRes(coorte));
+  assert.equal(coorte.codigo, 200, 'coorte (o único) pode ser pedido por extenso');
+  assert.equal(coorte.corpo.dados.modo, 'coorte');
   const alheia = resp();
   await funilV1Handler(pedido('admin', { unidade: 'doutor-hernia-outra' }), asRes(alheia));
   assert.equal(alheia.codigo, 404);
@@ -147,7 +150,35 @@ test('parâmetros: período, modo, por e unidade ruins = 400 com o campo; por=ca
 
 // ── a IGUALDADE com a tela Gestor ────────────────────────────────────────────────────────────────
 
-test('IGUALDADE com a tela «Gestor» no mesmo período: contatos, agendamentos, vendas, investido, faturado, retorno, CAC, custo por consulta e cada linha por campanha', async () => {
+/** Compara a resposta do funil com o que a tela «Gestor» (montarGestor) mostra para a MESMA janela. */
+function igualAoGestor(a: any, painel: any, rotulo: string) {
+  const f = a.corpo.dados.funil;
+  assert.equal(qtd(f.etapas, 'contato'), painel.leads, `${rotulo}: contatos = leads do Gestor`);
+  assert.equal(qtd(f.etapas, 'agendamento'), painel.agendaram, `${rotulo}: agendamentos`);
+  assert.equal(qtd(f.etapas, 'venda'), painel.fecharam, `${rotulo}: vendas`);
+  assert.deepEqual(f.etapas.find((e: any) => e.etapa === 'investimento').valor, { valor: painel.investido.valor, moeda: painel.investido.moeda }, `${rotulo}: investido`);
+  assert.deepEqual(f.faturado, { valor: painel.faturado.valor, moeda: 'BRL' }, `${rotulo}: faturado`);
+  assert.equal(f.faturadoFonte, painel.faturado.fonte);
+  assert.equal(f.indicadores.retorno, painel.indicadores.retorno);
+  // um CAC só: o custo por unidade da etapa «venda» (o campo `cac` não existe mais)
+  assert.equal(f.etapas.find((e: any) => e.etapa === 'venda').custoPorUnidade?.valor ?? null, painel.indicadores.cac, `${rotulo}: CAC`);
+  assert.ok(!('cac' in f.indicadores), 'sem o segundo CAC');
+  assert.equal(f.indicadores.custoPorConsulta?.valor ?? null, painel.indicadores.custoPorConsulta);
+  const linhasTela = [...painel.campanhas, ...(painel.semCampanha.leads > 0 ? [painel.semCampanha] : [])];
+  assert.deepEqual(a.corpo.dados.campanhas.map((l: any) => l.chave), linhasTela.map((l: any) => l.chave), `${rotulo}: as mesmas linhas, na mesma ordem`);
+  a.corpo.dados.campanhas.forEach((l: any, i: number) => {
+    const t = linhasTela[i];
+    assert.equal(qtd(l.etapas, 'contato'), t.leads, `${rotulo} ${l.chave}: contatos`);
+    assert.equal(qtd(l.etapas, 'agendamento'), t.agendou, `${rotulo} ${l.chave}: agendamentos`);
+    assert.equal(qtd(l.etapas, 'venda'), t.fechou, `${rotulo} ${l.chave}: vendas`);
+    assert.equal(l.investido?.valor ?? null, t.investido, `${rotulo} ${l.chave}: investido`);
+    assert.equal(l.etapas.find((e: any) => e.etapa === 'venda').custoPorUnidade?.valor ?? null, t.cac, `${rotulo} ${l.chave}: CAC`);
+    assert.ok(!('cac' in l), 'sem o segundo CAC na linha');
+    assert.equal(l.faturado.valor, t.faturado, `${rotulo} ${l.chave}: faturado`);
+  });
+}
+
+test('IGUALDADE com a tela «Gestor» no mesmo período (hoje, 7d, 15d, mês): contatos, agendamentos, vendas, investido, faturado, retorno, CAC, custo por consulta e cada linha por campanha', async () => {
   for (const [v1, gestor] of IGUAL) {
     reiniciar();
     ligarMeta();
@@ -157,29 +188,38 @@ test('IGUALDADE com a tela «Gestor» no mesmo período: contatos, agendamentos,
     const a = resp();
     await funilV1Handler(pedido('admin', { periodo: v1, por: 'campanha' }), asRes(a));
     assert.equal(a.codigo, 200, JSON.stringify(a.corpo));
-    const f = a.corpo.dados.funil;
-    const painel = g.corpo;
-    assert.equal(qtd(f.etapas, 'contato'), painel.leads, `${v1}: contatos = leads do Gestor`);
-    assert.equal(qtd(f.etapas, 'agendamento'), painel.agendaram, `${v1}: agendamentos`);
-    assert.equal(qtd(f.etapas, 'venda'), painel.fecharam, `${v1}: vendas`);
-    assert.deepEqual(f.etapas.find((e: any) => e.etapa === 'investimento').valor, { valor: painel.investido.valor, moeda: painel.investido.moeda }, `${v1}: investido`);
-    assert.deepEqual(f.faturado, { valor: painel.faturado.valor, moeda: 'BRL' }, `${v1}: faturado`);
-    assert.equal(f.faturadoFonte, painel.faturado.fonte);
-    assert.equal(f.indicadores.retorno, painel.indicadores.retorno);
-    assert.equal(f.indicadores.cac?.valor ?? null, painel.indicadores.cac);
-    assert.equal(f.indicadores.custoPorConsulta?.valor ?? null, painel.indicadores.custoPorConsulta);
-    // cada linha por campanha: as mesmas contas da tela, na mesma ordem
-    const linhasTela = [...painel.campanhas, ...(painel.semCampanha.leads > 0 ? [painel.semCampanha] : [])];
-    assert.deepEqual(a.corpo.dados.campanhas.map((l: any) => l.chave), linhasTela.map((l: any) => l.chave), `${v1}: as mesmas linhas, na mesma ordem`);
-    a.corpo.dados.campanhas.forEach((l: any, i: number) => {
-      const t = linhasTela[i];
-      assert.equal(qtd(l.etapas, 'contato'), t.leads, `${v1} ${l.chave}: contatos`);
-      assert.equal(qtd(l.etapas, 'agendamento'), t.agendou, `${v1} ${l.chave}: agendamentos`);
-      assert.equal(qtd(l.etapas, 'venda'), t.fechou, `${v1} ${l.chave}: vendas`);
-      assert.equal(l.investido?.valor ?? null, t.investido, `${v1} ${l.chave}: investido`);
-      assert.equal(l.cac?.valor ?? null, t.cac, `${v1} ${l.chave}: CAC`);
-      assert.equal(l.faturado.valor, t.faturado, `${v1} ${l.chave}: faturado`);
-    });
+    igualAoGestor(a, g.corpo, v1);
+    desligarMeta();
+  }
+});
+
+test('IGUALDADE também em mes_anterior e de/ate (a tela Gestor não tem esses períodos): a referência é o próprio montarGestor, montado como o handler da tela monta, sobre a MESMA janela escrita à mão', async () => {
+  const { conversasDasUnidades, referralsDe, doPeriodoDe, gastosDasUnidades, faturadoDasUnidades } = await import('./funil.controller.js');
+  const { montarGestor } = await import('../lib/chatwoot-gestor.js');
+  const { contextoDoAmbiente } = await import('../mcp-remoto/chatwoot.js');
+  const { somar } = await import('../lib/chatwoot-hoje.js');
+  for (const [q, de, ate, esperados] of [[{ periodo: 'mes_anterior' }, '2026-10-01', '2026-10-31', 2], [{ de: '2026-11-11', ate: '2026-11-12' }, '2026-11-11', '2026-11-12', 1]] as const) {
+    reiniciar();
+    ligarMeta();
+    // a janela à mão: 0h de Belém do 1º dia até o último instante do último dia
+    const janela = { inicioMs: Date.parse(`${de}T03:00:00Z`), fimMs: Date.parse(`${somar(ate, 1)}T03:00:00Z`) - 1, de, ate };
+    const periodo = { ...janela, chave: 'semana' as const, rotulo: 'x', descricao: 'x', anterior: janela, rotuloAnterior: 'x' };
+    const acesso = { c: contextoDoAmbiente()!, logado: 'Suzanne', logadoId: 1, sessao: { token: 'admin', client: 'c', uid: 'u@dd.com' } };
+    const lidas = await conversasDasUnidades(acesso as never, 0);
+    const [lidos, gastos, faturado] = await Promise.all([
+      referralsDe(acesso as never, doPeriodoDe(lidas.conversas, periodo).map((c: any) => ({ id: Number(c.id), caixa: Number(c.inbox_id) }))),
+      gastosDasUnidades(lidas.slugs, de, ate),
+      faturadoDasUnidades(lidas.slugs, de, ate),
+    ]);
+    const painel = montarGestor({ anterior: null, conversas: lidas.conversas, referrals: lidos.mapa, gastos: gastos.investido.estado === 'ok' ? gastos.linhas : null, investido: gastos.investido, faturadoFranquia: faturado, periodo });
+    _esquecerLeituraDoFunil();
+    const a = resp();
+    await funilV1Handler(pedido('admin', { ...q, por: 'campanha' }), asRes(a));
+    assert.equal(a.codigo, 200, JSON.stringify(a.corpo));
+    assert.deepEqual([a.corpo.periodo.de, a.corpo.periodo.ate], [de, ate]);
+    igualAoGestor(a, painel, JSON.stringify(q));
+    // e a janela de fato pegou as conversas certas (não é igualdade de zeros)
+    assert.equal(painel.leads, esperados, `${JSON.stringify(q)}: as conversas certas na janela (outubro: a de 9/10 e a de 15/10; 11–12/11: a de 11/11)`);
     desligarMeta();
   }
 });
@@ -203,7 +243,7 @@ test('o funil do período: comparecimento pela etapa do CRM, taxas entre etapas,
   assert.equal(e.venda.taxaDaAnterior, 50);
   assert.equal(e.venda.taxaDosContatos, 25);
   assert.deepEqual(e.contato.custoPorUnidade, { valor: 150, moeda: 'BRL' });
-  assert.deepEqual(e.venda.custoPorUnidade, { valor: 600, moeda: 'BRL' });
+  assert.deepEqual(e.venda.custoPorUnidade, { valor: 600, moeda: 'BRL' }, 'o CAC é este, um só');
   // a Meta ao lado, com o nome certo: «conversas iniciadas» e «leads (Meta)», nunca somados aos contatos
   assert.deepEqual(funil.meta, { conversasIniciadas: 10, leadsMeta: 1, cliques: 240, impressoes: 12000 });
   assert.equal(funil.faturado.valor, 2620);
@@ -252,7 +292,6 @@ test('sem a conta de anúncios: o funil mostra os números do CRM, investimento 
   assert.equal(e.contato.quantidade, 4);
   assert.equal(e.venda.quantidade, 1);
   assert.equal(funil.meta, null);
-  assert.equal(funil.indicadores.cac, null);
   const meta = r.corpo.fontes.find((f: any) => f.fonte === 'meta_ads');
   assert.equal(meta.estado, 'conectar');
   assert.equal(meta.codigo, 'escolher_conta');
@@ -277,42 +316,6 @@ test('a Meta recusando o token: fonte «erro» (token_recusado ou meta_indisponi
   desligarMeta();
 });
 
-// ── modo evento ──────────────────────────────────────────────────────────────────────────────────
-
-test('modo EVENTO: contatos = os que chegaram no período; agendamentos, comparecimentos e vendas = conversas que ENTRARAM na etapa no período (memória da régua), de qualquer data de chegada', async () => {
-  reiniciar();
-  ligarMeta();
-  // a conversa 15 (de 40 dias atrás) fechou HOJE: entra na venda do período no modo evento, e não no modo coorte
-  transicoes = [
-    { conversationId: 11, valor: 'Agendado' }, { conversationId: 13, valor: 'Agendado' }, { conversationId: 15, valor: 'Agendado' },
-    { conversationId: 11, valor: 'Compareceu' },
-    { conversationId: 15, valor: 'Fechou' }, { conversationId: 12, valor: 'Fechou' },
-  ];
-  const ev = resp();
-  await funilV1Handler(pedido('admin', { periodo: '7d', modo: 'evento' }), asRes(ev));
-  assert.equal(ev.codigo, 200, JSON.stringify(ev.corpo));
-  assert.equal(ev.corpo.dados.modo, 'evento');
-  assert.deepEqual(['contato', 'agendamento', 'comparecimento', 'venda'].map((n) => qtd(ev.corpo.dados.funil.etapas, n)), [4, 4, 3, 2], 'agendamento = Agendado ou etapa posterior (11, 13, 15, 12); comparecimento = Compareceu, Pós-consulta ou Fechou (11, 15, 12); venda = Fechou (15, 12)');
-  assert.equal(ev.corpo.dados.campanhas, null, 'sem tabela por campanha no modo evento');
-  assert.match(ev.corpo.avisos.join(' '), /ENTRARAM na etapa/);
-  // a coorte, para o mesmo período, NÃO conta a conversa de 40 dias
-  const co = resp();
-  await funilV1Handler(pedido('admin', { periodo: '7d' }), asRes(co));
-  assert.equal(qtd(co.corpo.dados.funil.etapas, 'venda'), 1);
-  desligarMeta();
-});
-
-test('modo evento: se o período começa antes da memória da régua, avisa que o número fica abaixo do real', async () => {
-  reiniciar();
-  ligarMeta();
-  const r = resp();
-  await funilV1Handler(pedido('admin', { periodo: 'mes_anterior', modo: 'evento' }), asRes(r));
-  assert.equal(r.codigo, 200);
-  assert.equal(r.corpo.dados.registroDesde, '2026-11-01');
-  assert.match(r.corpo.avisos.join(' '), /memória da régua começa em 2026-11-01/);
-  desligarMeta();
-});
-
 test('moeda: o faturado é SEMPRE em real, mesmo com a conta de anúncios em dólar; o retorno não divide real por dólar (null + aviso); custo por etapa e CAC seguem em dólar', async () => {
   reiniciar();
   process.env.META_ADS_TOKEN_PARAUAPEBAS = TOKEN_ADS;
@@ -325,7 +328,7 @@ test('moeda: o faturado é SEMPRE em real, mesmo com a conta de anúncios em dó
   assert.equal(moeda, 'USD');
   assert.deepEqual(funil.faturado, { valor: 2620, moeda: 'BRL' }, 'o valor fechado é em real');
   assert.equal(funil.indicadores.retorno, null, 'nada de dividir real por dólar');
-  assert.deepEqual(funil.indicadores.cac, { valor: 100, moeda: 'USD' });
+  assert.deepEqual(funil.etapas.find((e: any) => e.etapa === 'venda').custoPorUnidade, { valor: 100, moeda: 'USD' });
   assert.deepEqual(funil.etapas.find((e: any) => e.etapa === 'contato').custoPorUnidade, { valor: 25, moeda: 'USD' });
   assert.ok(campanhas.every((l: any) => l.faturado.moeda === 'BRL'));
   assert.match(r.corpo.avisos.join(' '), /cobra em USD e o faturado é em real/);
@@ -342,55 +345,37 @@ test('sem a Meta lida o faturado em real continua aparecendo (vem do CRM, não d
   assert.ok(r.corpo.dados.campanhas.some((l: any) => l.faturado && l.faturado.moeda === 'BRL'));
 });
 
-test('comparecimento: quem compareceu e DEPOIS foi movido para «Perdido» continua contando (memória da régua); sem a memória e sem a etapa, não', async () => {
+test('comparecimento = a etapa de HOJE (Compareceu, Pós-consulta ou Fechou) de quem agendou; quem compareceu e depois foi para «Perdido» NÃO conta, e a definição escrita diz exatamente isso', async () => {
   reiniciar();
   ligarMeta();
-  CONVERSAS.push(conversa(16, { custom_attributes: { etapa: 'Perdido', data_consulta: '2026-11-16' } })); // tinha consulta, hoje está Perdido
-  const sem = resp();
-  await funilV1Handler(pedido('admin', { periodo: '7d' }), asRes(sem));
-  assert.equal(qtd(sem.corpo.dados.funil.etapas, 'comparecimento'), 2, 'sem a memória: só as etapas de hoje');
-  reiniciar();
-  CONVERSAS.push(conversa(16, { custom_attributes: { etapa: 'Perdido', data_consulta: '2026-11-16' } }));
-  transicoes = [{ conversationId: 16, valor: 'Compareceu' }, { conversationId: 14, valor: 'Compareceu' }];
-  const com = resp();
-  await funilV1Handler(pedido('admin', { periodo: '7d' }), asRes(com));
-  // 16 entra (agendou e a memória viu Compareceu); 14 NÃO (a memória viu, mas nunca agendou: não inventa consulta)
-  assert.equal(qtd(com.corpo.dados.funil.etapas, 'comparecimento'), 3);
-  assert.equal(qtd(com.corpo.dados.funil.etapas, 'agendamento'), 4);
-  assert.match(com.corpo.dados.definicoes.find((d: any) => d.campo === 'comparecimento').texto, /Perdido/);
-  desligarMeta();
-});
-
-test('modo evento: a conversa que pula de Agendado direto para Fechou conta como comparecimento (união, sem contar duas vezes) — não há mais vendas que comparecimentos', async () => {
-  reiniciar();
-  ligarMeta();
-  transicoes = [{ conversationId: 12, valor: 'Pós-consulta' }, { conversationId: 12, valor: 'Fechou' }, { conversationId: 13, valor: 'Fechou' }];
+  CONVERSAS.push(conversa(16, { custom_attributes: { etapa: 'Perdido', data_consulta: '2026-11-16' } })); // tinha consulta marcada, hoje está Perdido
+  CONVERSAS.push(conversa(19, { custom_attributes: { etapa: 'Pós-consulta', data_consulta: '2026-11-16' } })); // compareceu e está em negociação
   const r = resp();
-  await funilV1Handler(pedido('admin', { periodo: '7d', modo: 'evento' }), asRes(r));
-  assert.equal(r.codigo, 200);
-  assert.equal(qtd(r.corpo.dados.funil.etapas, 'agendamento'), 2, 'quem pulou Agendado também foi agendado (12 e 13), sem contar a conversa duas vezes');
-  assert.equal(qtd(r.corpo.dados.funil.etapas, 'comparecimento'), 2, '12 (duas entradas, uma conversa) e 13 (pulou direto)');
-  assert.equal(qtd(r.corpo.dados.funil.etapas, 'venda'), 2);
-  assert.ok(!/mais vendas que comparecimentos/.test(r.corpo.avisos.join(' ')));
-  assert.equal(r.corpo.dados.funil.etapas.find((e: any) => e.etapa === 'comparecimento').taxaDaAnterior, 100, 'nunca passa de 100%');
+  await funilV1Handler(pedido('admin', { periodo: '7d' }), asRes(r));
+  const e = r.corpo.dados.funil.etapas;
+  assert.equal(qtd(e, 'contato'), 6);
+  assert.equal(qtd(e, 'agendamento'), 5, '11, 12, 13, 16 (data de consulta) e 19');
+  assert.equal(qtd(e, 'comparecimento'), 3, '11 (Compareceu), 12 (Fechou) e 19 (Pós-consulta); a 16 (Perdido) fica de fora');
+  const texto = r.corpo.dados.definicoes.find((d: any) => d.campo === 'comparecimento').texto;
+  assert.match(texto, /etapa de hoje/);
+  assert.match(texto, /Perdido.*não conta/);
+  assert.ok(!/memória da régua/.test(texto), 'a definição não promete o que não faz');
+  assert.ok(!r.corpo.dados.definicoes.some((d: any) => d.campo === 'evento'));
   desligarMeta();
 });
 
-test('a memória da régua falhando não derruba o funil da coorte: o comparecimento vem só da etapa de hoje, com aviso', async () => {
+test('«Confirmado» conta como agendamento, igual à tela Gestor (e não como comparecimento)', async () => {
   reiniciar();
   ligarMeta();
-  const original = (prisma as any).chatwootReguaVisto.findMany;
-  (prisma as any).chatwootReguaVisto.findMany = async () => { throw new Error('banco fora'); };
-  try {
-    const r = resp();
-    await funilV1Handler(pedido('admin', { periodo: '7d' }), asRes(r));
-    assert.equal(r.codigo, 200);
-    assert.equal(qtd(r.corpo.dados.funil.etapas, 'comparecimento'), 2);
-    assert.match(r.corpo.avisos.join(' '), /memória da régua/);
-  } finally {
-    (prisma as any).chatwootReguaVisto.findMany = original;
-    desligarMeta();
-  }
+  CONVERSAS.push(conversa(20, { custom_attributes: { etapa: 'Confirmado' } }));
+  const g = resp();
+  await funilGestorHandler(pedido('admin', { periodo: 'semana' }), asRes(g));
+  const r = resp();
+  await funilV1Handler(pedido('admin', { periodo: '7d' }), asRes(r));
+  assert.equal(qtd(r.corpo.dados.funil.etapas, 'agendamento'), 4, '11, 12, 13 e a 20 (Confirmado)');
+  assert.equal(qtd(r.corpo.dados.funil.etapas, 'agendamento'), g.corpo.agendaram);
+  assert.equal(qtd(r.corpo.dados.funil.etapas, 'comparecimento'), 2);
+  desligarMeta();
 });
 
 test('o gasto da Meta de uma unidade SEM conversa na janela lida não some do funil (anúncio que gastou e não trouxe contato é o que o gestor precisa ver)', async () => {

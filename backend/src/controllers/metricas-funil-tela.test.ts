@@ -1,6 +1,6 @@
 /**
  * A aba «Do anúncio até a venda» da tela «Métricas» RODANDO (DOM de mentira): as cinco etapas com as taxas e o custo, a Meta ao lado, a tabela por campanha (só na coorte),
- * o modo «O que aconteceu no período» (sem tabela) e o que aparece sem a Meta ou sem permissão.
+ * (só coorte) e o que aparece sem a Meta ou sem permissão.
  */
 process.env.CHATWOOT_API_TOKEN ??= 'token-da-conta';
 process.env.CHATWOOT_CONTA_ID ??= '1';
@@ -85,11 +85,11 @@ const etapas = [
 const periodo = { de: '2026-11-12', ate: '2026-11-18', fuso: 'America/Belem', granularidade: 'total' };
 const resposta = (dados: Record<string, unknown>, avisos: string[] = ['aviso-fixo-meta-crm']) => ({ conta: 7, unidades: [], periodo, dados, fontes: [], avisos, pagina: { proximo: null, limite: 200 } });
 const dadosCoorte = {
-  modo: 'coorte', por: 'campanha', moeda: 'BRL', registroDesde: null,
-  funil: { etapas, meta: { conversasIniciadas: 10, leadsMeta: 1, cliques: 240, impressoes: 12000 }, faturado: din(2620), faturadoFonte: 'conversas', indicadores: { retorno: 4.4, cac: din(600), custoPorConsulta: din(200) } },
+  modo: 'coorte', por: 'campanha', moeda: 'BRL',
+  funil: { etapas, meta: { conversasIniciadas: 10, leadsMeta: 1, cliques: 240, impressoes: 12000 }, faturado: din(2620), faturadoFonte: 'conversas', indicadores: { retorno: 4.4, custoPorConsulta: din(200) } },
   campanhas: [
-    { chave: 'camp:9001', nome: 'Campanha X', codigo: '…9001', investido: din(500), etapas: etapas.slice(1).map((e) => ({ ...e, quantidade: 1 })), meta: { conversasIniciadas: 10, leadsMeta: 0 }, faturado: din(0), cac: null },
-    { chave: 'sem', nome: 'Sem campanha gravada', codigo: null, investido: null, etapas: etapas.slice(1), meta: null, faturado: din(2620), cac: null },
+    { chave: 'camp:9001', nome: 'Campanha X', codigo: '…9001', investido: din(500), etapas: etapas.slice(1).map((e) => ({ ...e, quantidade: 1 })), meta: { conversasIniciadas: 10, leadsMeta: 0 }, faturado: din(0) },
+    { chave: 'sem', nome: 'Sem campanha gravada', codigo: null, investido: null, etapas: etapas.slice(1), meta: null, faturado: din(2620) },
   ],
   campanhasOmitidas: 0,
   definicoes: [{ campo: 'contato', texto: 'Conversas NOVAS no CRM.' }],
@@ -100,7 +100,7 @@ test('a aba do funil: cinco etapas com taxa e custo, resultado em dinheiro, a Me
   await abrir();
   const f = chamadas.filter((c) => c.url.includes('/api/v1/funil'));
   assert.equal(f.length, 1, 'uma leitura só');
-  assert.match(f[0]!.url, /periodo=7d&modo=coorte&por=campanha/);
+  assert.match(f[0]!.url, /periodo=7d&por=campanha/);
   assert.equal(f[0]!.metodo, 'GET');
   assert.equal(f[0]!.cab['X-CW-Token'], 'gestao');
   const t = ids.conteudo!.texto();
@@ -120,37 +120,27 @@ test('a aba do funil: cinco etapas com taxa e custo, resultado em dinheiro, a Me
   assert.ok(!/EAAG|token/i.test(t));
 });
 
-test('modo «O que aconteceu no período»: pede o funil em evento (sem por=campanha), não desenha tabela e explica por quê', async () => {
-  const evento = { ...dadosCoorte, modo: 'evento', por: 'total', campanhas: null, campanhasOmitidas: null };
-  const { ids, chamadas, abrir, esperar } = await rodar((u) => (u.includes('/api/v1/funil') ? { status: 200, corpo: resposta(u.includes('modo=evento') ? evento : dadosCoorte) } : { status: 200, corpo: resposta({ unidades: [] }) }));
+test('só coorte: não há seletor de modo na tela e o pedido não manda modo nem evento', async () => {
+  const { ids, chamadas, abrir } = await rodar((u) => (u.includes('/api/v1/funil') ? { status: 200, corpo: resposta(dadosCoorte) } : { status: 200, corpo: resposta({ unidades: [] }) }));
   await abrir();
-  ids.filtro!.achar((n) => n.textContent === 'O que aconteceu no período')[0]!.onclick!();
-  await esperar();
-  const f = chamadas.filter((c) => c.url.includes('/api/v1/funil'));
-  assert.equal(f.length, 2);
-  assert.match(f[1]!.url, /modo=evento&por=total/);
-  const t = ids.conteudo!.texto();
-  assert.ok(!/Campanha X/.test(t), 'sem tabela por campanha no modo evento');
-  assert.match(t, /não há tabela por campanha/);
+  assert.equal(ids.filtro!.achar((n) => /Como contar|O que aconteceu no período/.test(n.textContent)).length, 0);
+  assert.ok(!chamadas.some((c) => /modo=/.test(c.url)));
+  assert.ok(!/O que aconteceu no período/.test(ids.conteudo!.texto()));
 });
 
-test('o seletor «Como contar» fica na barra de filtros: se a leitura do modo evento falha, ele continua lá para voltar à coorte', async () => {
-  const { ids, abrir, esperar } = await rodar((u) => (u.includes('/api/v1/funil') ? (u.includes('modo=evento') ? { status: 500, corpo: { error: 'x' } } : { status: 200, corpo: resposta(dadosCoorte) }) : { status: 200, corpo: resposta({ unidades: [] }) }));
+test('um CAC só na tela: «por venda (CAC)» na linha das etapas; sem o segundo cartão «Custo por venda (CAC)»; a tabela mostra o custo por venda de cada campanha', async () => {
+  const { ids, abrir } = await rodar((u) => (u.includes('/api/v1/funil') ? { status: 200, corpo: resposta(dadosCoorte) } : { status: 200, corpo: resposta({ unidades: [] }) }));
   await abrir();
-  ids.filtro!.achar((n) => n.textContent === 'O que aconteceu no período')[0]!.onclick!();
-  await esperar();
-  assert.match(ids.conteudo!.texto(), /Não consegui buscar os números agora|Sem resposta/);
-  const volta = ids.filtro!.achar((n) => n.textContent === 'Quem chegou no período');
-  assert.equal(volta.length, 1, 'o botão para voltar continua na tela');
-  volta[0]!.onclick!();
-  await esperar();
-  assert.match(ids.conteudo!.texto(), /Campanha X/);
+  const t = ids.conteudo!.texto();
+  assert.equal((t.match(/\(CAC\)/g) ?? []).length, 1, 'só o «por venda (CAC)» da linha das etapas; nenhum cartão a mais');
+  assert.ok(!/Custo por venda \(CAC\)/.test(t));
+  assert.match(t, /Custo por venda/);
 });
 
 test('sem a Meta lida: investimento e custos viram «—» (nunca zero), com o aviso; as contagens do CRM ficam', async () => {
   const semMeta = {
     ...dadosCoorte, moeda: null, campanhas: null,
-    funil: { ...dadosCoorte.funil, meta: null, faturado: null, indicadores: { retorno: null, cac: null, custoPorConsulta: null },
+    funil: { ...dadosCoorte.funil, meta: null, faturado: null, indicadores: { retorno: null, custoPorConsulta: null },
       etapas: etapas.map((e) => ({ ...e, valor: null, custoPorUnidade: null })) },
   };
   const { ids, abrir } = await rodar((u) => (u.includes('/api/v1/funil') ? { status: 200, corpo: resposta(semMeta) } : { status: 200, corpo: resposta({ unidades: [] }) }));

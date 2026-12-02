@@ -222,7 +222,7 @@ function invalidarConta(conta: number): void {
   leituraDoFunil.invalidar(conta);
   definicoesGuardadas.delete(conta);
   geracaoDasDefinicoes.set(conta, (geracaoDasDefinicoes.get(conta) ?? 0) + 1);
-  for (const k of [...prontas.keys()]) if (/^(op|mk|gs)\|/.test(k) && k.split('|')[1] === String(conta)) prontas.delete(k);
+  for (const k of [...prontas.keys()]) if (/^(op|mk|gs|fv1)\|/.test(k) && k.split('|')[1] === String(conta)) prontas.delete(k);
 }
 
 /** Chama o Chatwoot com o login da pessoa (menu/aba) ou, só no link avulso do João, com o token da conta. Escrever invalida a leitura guardada da conta. */

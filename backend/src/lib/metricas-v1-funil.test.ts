@@ -124,7 +124,8 @@ test('linhas do funil: as contas da linha da tela (leads, agendou, fechou, inves
   assert.deepEqual(x.investido, { valor: 300, moeda: 'BRL' });
   const q = Object.fromEntries(x.etapas.map((e) => [e.etapa, e.quantidade]));
   assert.deepEqual([q.contato, q.agendamento, q.comparecimento, q.venda], [2, 2, 2, 1]);
-  assert.deepEqual(x.cac, { valor: 300, moeda: 'BRL' });
+  assert.deepEqual(x.etapas.find((e) => e.etapa === 'venda')!.custoPorUnidade, { valor: 300, moeda: 'BRL' }, 'o CAC é o custo por unidade da etapa venda (um só)');
+  assert.ok(!('cac' in x));
   assert.deepEqual(x.faturado, { valor: 1000, moeda: 'BRL' });
   assert.deepEqual(x.meta, { conversasIniciadas: 12, leadsMeta: 2 }, 'a Meta fica ao lado, sem virar contato');
   const sem = linhas.find((l) => l.chave === 'sem')!;
@@ -138,10 +139,13 @@ test('linhas do funil: as contas da linha da tela (leads, agendou, fechou, inves
   assert.equal(semMeta[0]!.etapas.find((e) => e.etapa === 'contato')!.quantidade, linhas[0]!.etapas.find((e) => e.etapa === 'contato')!.quantidade);
 });
 
-test('parâmetros: modo (coorte|evento) e por (total|campanha); valor ruim é recusado com o campo', () => {
+test('parâmetros: só o modo coorte existe (evento = erro que explica) e por é total|campanha; valor ruim é recusado com o campo', () => {
   assert.equal(F.resolverModo(undefined), 'coorte');
-  assert.equal(F.resolverModo('evento'), 'evento');
-  assert.deepEqual(F.resolverModo('x'), { erro: { campo: 'modo', motivo: 'use coorte ou evento' } });
+  assert.equal(F.resolverModo('coorte'), 'coorte');
+  const ev = F.resolverModo('evento') as { erro: { campo: string; motivo: string } };
+  assert.equal(ev.erro.campo, 'modo');
+  assert.match(ev.erro.motivo, /histórico das mudanças de etapa/);
+  assert.deepEqual(F.resolverModo('x'), { erro: { campo: 'modo', motivo: 'use coorte' } });
   assert.equal(F.resolverAgrupamento(undefined), 'total');
   assert.equal(F.resolverAgrupamento('campanha'), 'campanha');
   assert.deepEqual(F.resolverAgrupamento(['total']), { erro: { campo: 'por', motivo: 'use total ou campanha' } });

@@ -2,6 +2,7 @@
  * A aba «Do anúncio até a venda» da tela «Métricas» do CRM (P5): o funil do dinheiro (investido → contatos → agendamentos → comparecimentos → vendas) com as taxas entre as
  * etapas, o custo de cada etapa, o lado da Meta ao lado (sem chamar de lead) e a tabela por campanha. Lê só `GET /api/v1/funil`.
  *
+ * Só coorte (dos contatos que chegaram no período, quantos estão HOJE em cada etapa); o modo «o que aconteceu no período» volta com um histórico das mudanças de etapa.
  * Mesmas regras das outras abas: dinheiro sempre com a moeda; o que não existe vira «—» (nunca zero inventado); todo texto do servidor entra por textContent;
  * JS sem crase, `${`, `?.`, `??`.
  */
@@ -20,27 +21,13 @@ export const FUNIL_CSS = String.raw`
 .fn-d{text-align:right;font-size:12px;color:var(--fraco);font-variant-numeric:tabular-nums;line-height:1.35}
 .fn-d span{display:block}
 .fn-d b{color:var(--txt);font-weight:600}
-.modo{display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap}
 .lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:10px}
 @media (max-width:640px){.fn-l{grid-template-columns:minmax(0,1fr)}.fn-d{text-align:left;display:flex;gap:2px 12px;flex-wrap:wrap}.fn-d span{display:inline}}
 `;
 
 export const FUNIL_JS = String.raw`
   // ── aba: do anúncio até a venda (P5) ──
-  var MODO_DO_FUNIL = 'coorte';
-  var NOME_DO_MODO = [['coorte', 'Quem chegou no período'], ['evento', 'O que aconteceu no período']];
-  function caminhosDoFunil(){ return ['/api/v1/funil?periodo=' + PERIODO + '&modo=' + MODO_DO_FUNIL + '&por=' + (MODO_DO_FUNIL === 'coorte' ? 'campanha' : 'total')]; }
-  // o seletor mora na barra de filtros (junto do período): se a leitura de um modo falhar, ele continua lá para voltar ao outro
-  function modoDoFunilNoFiltro(box){
-    var m = el('div', 'modo'); m.appendChild(el('span', 'rot', 'Como contar'));
-    var s = el('div', 'seg'); s.setAttribute('role', 'group'); s.setAttribute('aria-label', 'Como contar');
-    NOME_DO_MODO.forEach(function(x){
-      var b = el('button', 'seg-bt', x[1]); b.type = 'button'; b.setAttribute('aria-pressed', MODO_DO_FUNIL === x[0] ? 'true' : 'false');
-      b.onclick = function(){ if (MODO_DO_FUNIL === x[0]) return; MODO_DO_FUNIL = x[0]; mostrar(false); };
-      s.appendChild(b);
-    });
-    m.appendChild(s); box.appendChild(m);
-  }
+  function caminhosDoFunil(){ return ['/api/v1/funil?periodo=' + PERIODO + '&por=campanha']; }
   // uma etapa do funil: nome, barra (proporção dos contatos) e, à direita, as taxas e o custo
   function linhaDaEtapa(e, contatos, moeda){
     var l = el('div', 'fn-l'); l.appendChild(el('div', 'fn-n', e.rotulo));
@@ -57,12 +44,12 @@ export const FUNIL_JS = String.raw`
   }
   function tabelaDoFunil(camps){
     var rolar = el('div', 'rolar'), t = el('table', 'tab-anu'), th = el('thead'), tr = el('tr');
-    ['Campanha', 'Investido', 'Contatos', 'Agendamentos', 'Compareceram', 'Vendas', 'Faturado', 'CAC'].forEach(function(x){ tr.appendChild(el('th', null, x)); }); th.appendChild(tr); t.appendChild(th);
+    ['Campanha', 'Investido', 'Contatos', 'Agendamentos', 'Compareceram', 'Vendas', 'Faturado', 'Custo por venda'].forEach(function(x){ tr.appendChild(el('th', null, x)); }); th.appendChild(tr); t.appendChild(th);
     var tb = el('tbody');
     camps.forEach(function(x){
       var r = el('tr'), nm = el('td', 'nm'); nm.appendChild(el('b', null, x.nome)); r.appendChild(nm);
-      var q = {}; (x.etapas || []).forEach(function(e){ q[e.etapa] = e.quantidade; });
-      [dinheiroTxt(x.investido), numeroTxt(q.contato), numeroTxt(q.agendamento), numeroTxt(q.comparecimento), numeroTxt(q.venda), dinheiroTxt(x.faturado), dinheiroTxt(x.cac)].forEach(function(v){ r.appendChild(el('td', null, v)); });
+      var q = {}, custoVenda = null; (x.etapas || []).forEach(function(e){ q[e.etapa] = e.quantidade; if (e.etapa === 'venda') custoVenda = e.custoPorUnidade; });
+      [dinheiroTxt(x.investido), numeroTxt(q.contato), numeroTxt(q.agendamento), numeroTxt(q.comparecimento), numeroTxt(q.venda), dinheiroTxt(x.faturado), dinheiroTxt(custoVenda)].forEach(function(v){ r.appendChild(el('td', null, v)); });
       tb.appendChild(r);
     });
     t.appendChild(tb); rolar.appendChild(t); return rolar;
@@ -76,11 +63,10 @@ export const FUNIL_JS = String.raw`
     var fn = el('div', 'fn'); etapas.forEach(function(e){ fn.appendChild(linhaDaEtapa(e, contatos, moeda)); }); c.appendChild(fn);
     if (!moeda) c.appendChild(info('A Meta não está lida para esta clínica: o investimento e o custo de cada etapa aparecem como «—». Os contatos, agendamentos e vendas continuam (vêm do CRM).', 'aten'));
     var ind = f.indicadores || {};
-    c.appendChild(el('h3', 'sec-t', 'O resultado em dinheiro'));
+    c.appendChild(el('h3', 'sec-t', 'O resultado em dinheiro (o custo por venda, o CAC, está na linha «Vendas» acima)'));
     var g = el('div', 'kpis');
     g.appendChild(tileDe('Faturado', dinheiroTxt(f.faturado), f.faturadoFonte === 'franquia' ? 'tratamentos da franquia' : (f.faturadoFonte === 'conversas' ? 'valor fechado nas conversas' : 'sem fonte'), null, true));
     g.appendChild(tileDe('Retorno', ind.retorno == null ? '—' : numeroTxt(ind.retorno, 1) + '×', 'faturado ÷ investido', null));
-    g.appendChild(tileDe('Custo por venda (CAC)', dinheiroTxt(ind.cac), 'investido ÷ vendas', null));
     g.appendChild(tileDe('Custo por consulta', dinheiroTxt(ind.custoPorConsulta), 'investido ÷ agendamentos', null));
     c.appendChild(g);
     if (f.meta) {
@@ -94,7 +80,6 @@ export const FUNIL_JS = String.raw`
     }
     box.appendChild(c);
     if (dd.campanhas && dd.campanhas.length) { var p2 = el('div', 'painel'); p2.appendChild(el('h3', 'sec-t', 'Por campanha')); p2.appendChild(tabelaDoFunil(dd.campanhas)); if (dd.campanhasOmitidas > 0) p2.appendChild(info(dd.campanhasOmitidas + ' campanhas menores ficaram de fora da tabela.', 'leve')); box.appendChild(p2); }
-    if (MODO_DO_FUNIL === 'evento') box.appendChild(vazioComIcone('info', 'No modo «O que aconteceu no período» não há tabela por campanha: a conversa entra na etapa de hoje, não no dia em que chegou.'));
     (r.avisos || []).slice(1).forEach(function(a){ box.appendChild(info(a, 'leve')); });
     var def = el('details', 'def painel'); def.appendChild(el('summary', null, 'O que cada número quer dizer')); var dl = el('dl');
     (dd.definicoes || []).forEach(function(x){ dl.appendChild(el('dt', null, x.campo)); dl.appendChild(el('dd', null, x.texto)); });
