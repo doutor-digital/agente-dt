@@ -42,6 +42,7 @@ import { startRotinaExLeadWorker, stopRotinaExLeadWorker } from './lib/rotina-ex
 import { startTaxaErroWorker, stopTaxaErroWorker } from './lib/taxa-erro-worker.js';
 import { startVigiaRedeWorker, stopVigiaRedeWorker } from './lib/vigia-rede-banco.js';
 import { startVigiaCanaisWorker, stopVigiaCanaisWorker } from './lib/vigia-canais-banco.js';
+import { startRadarErrosWorker, stopRadarErrosWorker } from './lib/radar-erros-banco.js';
 import { startCardValidationWorker, stopCardValidationWorker } from './lib/card-validation-worker.js';
 import { startStaleReplyMonitor } from './lib/stale-reply-monitor.js';
 import { startJudgeWorker, stopJudgeWorker } from './lib/judge-worker.js';
@@ -309,6 +310,7 @@ async function main(): Promise<void> {
       startTaxaErroWorker();
       startVigiaRedeWorker();
       startVigiaCanaisWorker();
+      startRadarErrosWorker();
       startCardValidationWorker();
       startResultadosWorker();
       startVozSessaoWorker();
@@ -413,6 +415,7 @@ async function main(): Promise<void> {
       stopTaxaErroWorker();
       stopVigiaRedeWorker();
       stopVigiaCanaisWorker();
+      stopRadarErrosWorker();
       stopCardValidationWorker();
       stopResultadosWorker();
       stopVozSessaoWorker();
