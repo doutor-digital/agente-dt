@@ -129,6 +129,7 @@ import {
   syncWhatsappCostsHandler,
 } from '../controllers/whatsapp-costs.controller.js';
 import { fontesV1Handler, rotaV1NaoExiste, whatsappCustosV1Handler, whatsappModelosV1Handler } from '../controllers/metricas-v1.controller.js';
+import { funilV1Handler } from '../controllers/metricas-v1-funil.controller.js';
 import {
   anunciosAnunciosV1Handler, anunciosCampanhasV1Handler, anunciosContasV1Handler, anunciosEscolherContaV1Handler, anunciosResumoV1Handler, anunciosSerieV1Handler,
 } from '../controllers/metricas-v1-anuncios.controller.js';
@@ -642,6 +643,7 @@ apiRouter.get('/v1/anuncios/campanhas', anunciosCampanhasV1Handler);
 apiRouter.get('/v1/anuncios/anuncios', anunciosAnunciosV1Handler);
 apiRouter.get('/v1/anuncios/serie', anunciosSerieV1Handler);
 apiRouter.get('/v1/anuncios/contas', anunciosContasV1Handler);
+apiRouter.get('/v1/funil', funilV1Handler);
 // a ÚNICA escrita de `/v1`: a gestão escolhe a conta de anúncios da clínica (só vale id que o token da clínica enxerga)
 apiRouter.post('/v1/anuncios/conta', anunciosEscolherContaV1Handler);
 apiRouter.use('/v1', rotaV1NaoExiste);

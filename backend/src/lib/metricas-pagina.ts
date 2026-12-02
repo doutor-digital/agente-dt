@@ -22,6 +22,7 @@ import { LOGO_DD_PNG } from './marca-dd.js';
 import { comContaNaPagina } from './conta-no-navegador.js';
 import { comMetricasNaPagina } from './metricas-tela-js.js';
 import { comAnunciosNaPagina } from './metricas-anuncios-tela.js';
+import { comFunilNaPagina } from './metricas-funil-tela.js';
 
 const PAGINA = String.raw`<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -188,6 +189,7 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
   .leg .l{grid-template-columns:minmax(0,1fr) auto}.leg .v.m{display:none}.leg .cab .v.m{display:none}
 }
 /*__ANUNCIOS_CSS__*/
+/*__FUNIL_CSS__*/
 </style></head><body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs><pattern id="hach" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hl" x1="0" y1="0" x2="0" y2="6"/></pattern></defs></svg>
 <div class="app">
@@ -219,6 +221,7 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
   /*__CONTA_JS__*/
   /*__METRICAS_JS__*/
   /*__ANUNCIOS_JS__*/
+  /*__FUNIL_JS__*/
 
   // ── ícones (traço, no estilo do menu do CRM) e SVG à mão ──
   var NS = 'http://www.w3.org/2000/svg';
@@ -371,7 +374,7 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
 
   var PERIODOS = [['7d', 'Últimos 7 dias'], ['15d', 'Últimos 15 dias'], ['mes', 'Este mês'], ['mes_anterior', 'Mês passado']];
   function desenharFiltro(){
-    var f = limpar($('filtro')); f.hidden = !(ABA === 'custos' || ABA === 'modelos' || ABA === 'anuncios'); if (f.hidden) return;
+    var f = limpar($('filtro')); f.hidden = !(ABA === 'custos' || ABA === 'modelos' || ABA === 'anuncios' || ABA === 'funil'); if (f.hidden) return;
     f.appendChild(el('span', 'rot', 'Período'));
     var s = el('div', 'seg'); s.setAttribute('role', 'group'); s.setAttribute('aria-label', 'Período');
     PERIODOS.forEach(function(p){
@@ -380,8 +383,9 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
       s.appendChild(b);
     });
     f.appendChild(s);
+    if (ABA === 'funil') modoDoFunilNoFiltro(f);
   }
-  var ABAS = [['custos', 'Custo do WhatsApp'], ['modelos', 'Modelos de mensagem'], ['anuncios', 'Anúncios'], ['fontes', 'Situação das fontes'], ['breve', 'Em breve']];
+  var ABAS = [['custos', 'Custo do WhatsApp'], ['modelos', 'Modelos de mensagem'], ['anuncios', 'Anúncios'], ['funil', 'Do anúncio até a venda'], ['fontes', 'Situação das fontes'], ['breve', 'Em breve']];
   function desenharAbas(){
     var a = limpar($('abas'));
     ABAS.forEach(function(x){
@@ -535,8 +539,7 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
   }
   function desenharBreve(){
     var box = limpar($('conteudo')), grade = el('div', 'breve'); cabecalho(null, null);
-    [['instagram', 'Instagram', 'Seguidores, alcance, interações e os posts que mais funcionaram.'],
-     ['funil', 'Do anúncio até a venda', 'Contatos, agendamentos, comparecimentos e vendas que vieram de cada campanha.']].forEach(function(x){
+    [['instagram', 'Instagram', 'Seguidores, alcance, interações e os posts que mais funcionaram.']].forEach(function(x){
       var c = el('div', 'painel'), t = el('div', 'clinica-topo'); c.appendChild(ilustracao(x[0])); t.appendChild(el('h3', null, x[1])); t.appendChild(selo('Em breve', 'off')); c.appendChild(t); c.appendChild(el('p', null, x[2])); grade.appendChild(c);
     });
     box.appendChild(grade);
@@ -548,12 +551,14 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
     if (ABA === 'custos') return ['/api/v1/whatsapp/custos?periodo=' + PERIODO + '&comparar=anterior&granularidade=dia', '/api/v1/fontes'];
     if (ABA === 'modelos') return ['/api/v1/whatsapp/modelos?periodo=' + PERIODO];
     if (ABA === 'anuncios') return caminhosDeAnuncios();
+    if (ABA === 'funil') return caminhosDoFunil();
     return ['/api/v1/fontes'];
   }
   function desenharDaAba(d){
     if (ABA === 'custos') { desenharCustos(d[0], d[1]); desenharGraficos(); }
     else if (ABA === 'modelos') desenharModelos(d[0]);
     else if (ABA === 'anuncios') { desenharAnuncios(d); desenharGraficos(); }
+    else if (ABA === 'funil') desenharFunil(d);
     else desenharFontes(d[0]);
   }
   // o que ficou guardado na aba do navegador (só serve para pintar na hora, enquanto a API é consultada de novo); sem o principal = nada
@@ -624,5 +629,5 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
 
 /** A página. `origemChatwoot` = a origem do Chatwoot (só ela fala com a página por postMessage). */
 export function paginaDasMetricas(origemChatwoot: string): string {
-  return comAnunciosNaPagina(comMetricasNaPagina(comContaNaPagina(PAGINA.split('__ORIGEM_CW__').join(`origemDoPai(${JSON.stringify(origemChatwoot)})`).split('__LOGO_DD__').join(LOGO_DD_PNG))));
+  return comFunilNaPagina(comAnunciosNaPagina(comMetricasNaPagina(comContaNaPagina(PAGINA.split('__ORIGEM_CW__').join(`origemDoPai(${JSON.stringify(origemChatwoot)})`).split('__LOGO_DD__').join(LOGO_DD_PNG)))));
 }
