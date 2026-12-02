@@ -404,3 +404,16 @@ test('01/12 Tramitação 1667: telefone colado do WhatsApp (marcas invisíveis d
     assert.deepEqual(l.analise.recusas, []);
   }
 });
+
+test('aviso do grupo: enviada sem cartão diz que o cliente está sem cartão no Kommo', () => {
+  assert.equal(
+    A.avisoDoGrupo(analise(), CFG, { enviada: true, semCartao: true }).split('\n')[1],
+    '✅ Confirmação enviada ao cliente pelo WhatsApp (cliente sem cartão no Kommo)',
+  );
+});
+
+test('nome claro (confirmar sem cartão): primeiro nome legível, sem número nem "?"', () => {
+  assert.equal(A.nomeClaro('Luzilene Mendes Silva'), true);
+  assert.equal(A.nomeClaro('Dra Maria'), true);
+  for (const duvidoso of ['', '   ', '2ª análise', 'Maria ???', 'Maria 2', null, undefined]) assert.equal(A.nomeClaro(duvidoso), false, String(duvidoso));
+});

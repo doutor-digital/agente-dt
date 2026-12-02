@@ -264,24 +264,83 @@ test('evento que já passou ou já concluído: ignorado', async () => {
   assert.equal(f.envios.length + f.grupo.length, 0);
 });
 
-test('sem cartão aberto: NÃO envia (decisão conservadora), não move, não escreve nota; o grupo é avisado', async () => {
+const AVISO_SEM_CARTAO = '📅 *Análise agendada* — Luzilene Mendes Silva · 02/12 (quarta-feira) às 14h00 · Online · Dra Amanda\n✅ Confirmação enviada ao cliente pelo WhatsApp (cliente sem cartão no Kommo)';
+
+test('sem cartão aberto + telefone e nome claros: ENVIA 1x, sem mover, sem nota; o grupo diz que o cliente está sem cartão', async () => {
   const f = falso({ contatos: [] });
   const r = await W.tratarAtividades(ctx(), [ativ()], f.deps);
-  assert.equal(r.naoEnviadas, 1);
-  assert.equal(f.envios.length + f.movidos.length + f.notas.length, 0);
-  assert.match(f.grupo[0]!, /⚠️ Confirmação NÃO enviada: cartão não achado/);
+  assert.equal(r.enviadas, 1);
+  assert.equal(r.naoEnviadas, 0);
+  assert.deepEqual(f.envios, [{ para: '5563992742179', variaveis: ['02/12 (quarta-feira)', '14h00', 'Online — a equipe envia o link por aqui'] }]);
+  assert.equal(f.movidos.length + f.notas.length, 0);
+  assert.deepEqual(f.grupo, [AVISO_SEM_CARTAO]);
 });
 
-test('contato achado com OUTRO número (busca difusa) ou só cartão fechado: conta como sem cartão', async () => {
+test('sem cartão: idempotente (10 rodadas = 1 envio, 1 aviso, nada no Kommo)', async () => {
+  const f = falso({ contatos: [] });
+  for (let i = 0; i < 10; i++) await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(f.envios.length, 1);
+  assert.equal(f.grupo.length, 1);
+  assert.equal(f.movidos.length + f.notas.length, 0);
+});
+
+test('sem cartão: as outras travas valem — modelo não aprovado não envia; fora da janela não envia', async () => {
+  const sem = falso({ contatos: [], modelo: { ok: false, motivo: 'o modelo está PENDING na Meta (precisa estar APPROVED)' } });
+  const r = await W.tratarAtividades(ctx(), [ativ()], sem.deps);
+  assert.equal(r.enviadas, 0);
+  assert.equal(sem.envios.length + sem.notas.length + sem.movidos.length, 0);
+  assert.match(sem.grupo[0]!, /⚠️ Confirmação NÃO enviada: modelo não aprovado/);
+  const fora = falso({ contatos: [], agora: new Date('2026-11-30T20:30:00-03:00') });
+  const rf = await W.tratarAtividades(ctx(), [ativ({ created_at: '2026-11-30T07:00:00-03:00', updated_at: '2026-11-30T07:00:00-03:00' })], fora.deps);
+  assert.equal(rf.foraDaJanela, 1);
+  assert.equal(fora.envios.length + fora.grupo.length + fora.banco.size, 0);
+});
+
+test('sem cartão: o teto de envios da rodada vale', async () => {
+  const f = falso({ contatos: [] });
+  const r = await W.tratarAtividades(ctx({ tetoDeEnvios: 1 }), [ativ({ id: 1 }), ativ({ id: 2, title: 'Atendimento - Rosa Lima ( Dra Amanda)', description: 'remoto\ncontato 63 98888-7777' })], f.deps);
+  assert.equal(r.enviadas, 1);
+  assert.equal(f.envios.length, 1);
+});
+
+test('sem cartão: telefone duvidoso continua NÃO enviando (recusa de dado, não de cartão)', async () => {
+  const f = falso({ contatos: [] });
+  const r = await W.tratarAtividades(ctx(), [ativ({ description: 'remoto\ncontato da filha 63 9274-2179' })], f.deps);
+  assert.equal(r.enviadas, 0);
+  assert.equal(f.envios.length, 0);
+  assert.match(f.grupo[0]!, /⚠️ Confirmação NÃO enviada/);
+});
+
+test('sem cartão: nome do título duvidoso (sem primeiro nome legível) NÃO envia', async () => {
+  for (const title of ['Atendimento - 2ª análise ( Dra Amanda)', 'Atendimento - Maria ??? ( Dra Amanda)']) {
+    const f = falso({ contatos: [] });
+    const r = await W.tratarAtividades(ctx(), [ativ({ title })], f.deps);
+    assert.equal(r.enviadas, 0, title);
+    assert.equal(f.envios.length + f.movidos.length + f.notas.length, 0, title);
+    assert.match(f.grupo[0]!, /⚠️ Confirmação NÃO enviada: sem cartão no Kommo e o nome do título não está claro/, title);
+  }
+});
+
+test('SECO sem cartão: só "mandaria" a mensagem; não envia, não move, não anota, não avisa o grupo, não grava marca', async () => {
+  const f = falso({ contatos: [] });
+  const r = await W.tratarAtividades(ctx({ seco: true }), [ativ()], f.deps);
+  assert.equal(r.simuladas, 1);
+  assert.deepEqual(f.simulacoes.map((s) => `${s.acao}:${s.alvo}`), ['mandaria:mensagem']);
+  assert.equal(f.envios.length + f.movidos.length + f.notas.length + f.grupo.length + f.banco.size, 0);
+});
+
+test('contato achado com OUTRO número (busca difusa) ou só cartão fechado ou de outro funil: conta como sem cartão e confirma sem tocar no Kommo', async () => {
   const outro = falso({ contatos: [{ id: 9, telefones: ['+55 63 99999-2179'], leadIds: [555] }] });
   await W.tratarAtividades(ctx(), [ativ()], outro.deps);
-  assert.equal(outro.envios.length, 0);
   const fechado = falso({ leads: [{ id: 555, status_id: 143 }] });
   await W.tratarAtividades(ctx(), [ativ()], fechado.deps);
-  assert.equal(fechado.envios.length, 0);
   const outroFunil = falso({ leads: [{ id: 555, status_id: NOVO, pipeline_id: 1 }] });
   await W.tratarAtividades(ctx(), [ativ()], outroFunil.deps);
-  assert.equal(outroFunil.envios.length, 0);
+  for (const f of [outro, fechado, outroFunil]) {
+    assert.equal(f.envios.length, 1);
+    assert.equal(f.movidos.length + f.notas.length, 0);
+    assert.deepEqual(f.grupo, [AVISO_SEM_CARTAO]);
+  }
 });
 
 test('busca por telefone que falha: tenta de novo na próxima rodada, sem avisar o grupo', async () => {

@@ -48,6 +48,7 @@ import {
   lerAtividade,
   motivo,
   nomeBate,
+  nomeClaro,
   notaEnviada,
   notaNaoEnviada,
   quando,
@@ -375,7 +376,7 @@ async function aposOEnvio(
       }
     }
   }
-  await avisarOGrupo(ctx, deps, rodada, r, a, marcas, dono, { enviada: true }, 'enviada', remarcada, cartao?.lead.id ?? null);
+  await avisarOGrupo(ctx, deps, rodada, r, a, marcas, dono, { enviada: true, semCartao: !cartao }, 'enviada', remarcada, cartao?.lead.id ?? null);
 }
 
 /** Duas atividades do MESMO telefone na mesma rodada: só a de `updated_at` mais recente pode confirmar; a outra é `duplicada` (mesmo horário) ou `conflito` (horário diferente). */
@@ -467,28 +468,37 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
     logger.warn({ unit: ctx.unit.slug, atividade: a.id, motivo: busca.motivo }, `${ID}: não consegui procurar o cartão no Kommo — tento na próxima rodada`);
     return;
   }
+  // Sem cartão ABERTO para o telefone (decisão do João, 02/12): confirma mesmo assim, desde que o telefone esteja claro (sem recusas, já garantido acima)
+  // e o nome do título também. Sem cartão não há o que mover nem onde anotar; o aviso do grupo diz que o cliente está sem cartão.
+  let cartao: Cartao | null = null;
   if (busca.tipo === 'nenhum') {
-    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('sem-cartao')], null, { nota: null, remarcada });
-    return;
-  }
-  // o primeiro nome do título tem de bater com o do cartão ou do contato: telefone de família (mãe e filha) já mandou confirmação ao cartão errado
-  const cartao = escolherCartao(busca.candidatos, a.nome);
-  if (!cartao) {
-    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('nome-nao-bate')], null, { nota: null, remarcada });
-    return;
+    if (!nomeClaro(a.nome)) {
+      await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('nome-duvidoso')], null, { nota: null, remarcada });
+      return;
+    }
+  } else {
+    // o primeiro nome do título tem de bater com o do cartão ou do contato: telefone de família (mãe e filha) já mandou confirmação ao cartão errado
+    cartao = escolherCartao(busca.candidatos, a.nome);
+    if (!cartao) {
+      await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('nome-nao-bate')], null, { nota: null, remarcada });
+      return;
+    }
   }
 
-  // 3b. as etapas do funil: sem elas (ou com a etapa de destino errada) não dá para saber se o cliente já passou da análise
-  const etapas = await etapasDoFunil(deps, cfg, rodada);
-  if (!etapas || !etapas.ok) {
-    r.falhas++;
-    logarUmaVez(`${ctx.unit.id}|etapas|${etapas ? 'errada' : 'ilegivel'}`, { unit: ctx.unit.slug, etapa: cfg.etapaAnaliseId }, etapas ? 'a etapa de destino não é «Análise agendada» neste funil — não envio nem movo nada até conferir a configuração' : 'não consegui ler as etapas do funil — tento na próxima rodada');
-    return;
-  }
-  // quem já foi atendido (Compareceu, Contrato assinado) não recebe «parabéns pelo primeiro passo»: a equipe é avisada no grupo
-  if (etapaJaPassou(cartao.lead.status_id, etapas.statuses, cfg.etapaAnaliseId)) {
-    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('cartao-adiante')], cartao, { nota: null, remarcada });
-    return;
+  // 3b. as etapas do funil: sem elas (ou com a etapa de destino errada) não dá para saber se o cliente já passou da análise (só há o que conferir com cartão)
+  let etapas: { statuses: KommoPipelineStatus[]; ok: boolean } | null = null;
+  if (cartao) {
+    etapas = await etapasDoFunil(deps, cfg, rodada);
+    if (!etapas || !etapas.ok) {
+      r.falhas++;
+      logarUmaVez(`${ctx.unit.id}|etapas|${etapas ? 'errada' : 'ilegivel'}`, { unit: ctx.unit.slug, etapa: cfg.etapaAnaliseId }, etapas ? 'a etapa de destino não é «Análise agendada» neste funil — não envio nem movo nada até conferir a configuração' : 'não consegui ler as etapas do funil — tento na próxima rodada');
+      return;
+    }
+    // quem já foi atendido (Compareceu, Contrato assinado) não recebe «parabéns pelo primeiro passo»: a equipe é avisada no grupo
+    if (etapaJaPassou(cartao.lead.status_id, etapas.statuses, cfg.etapaAnaliseId)) {
+      await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('cartao-adiante')], cartao, { nota: null, remarcada });
+      return;
+    }
   }
 
   // 4. o modelo está aprovado na Meta? Meta fora do ar NÃO é "modelo não aprovado": a rodada espera, sem aviso ao grupo.
@@ -513,15 +523,20 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
 
   if (seco) {
     r.simuladas++;
+    // sem cartão não há id para a tabela de simulação (ela ignora leadId 0): quem lê o seco vê o recado no log
+    const leadSim = cartao?.lead.id ?? 0;
     if (!modelo.ok) {
-      deps.simular(cartao.lead.id, 'pularia', 'mensagem', vars.join(' | '), modelo.motivo);
+      deps.simular(leadSim, 'pularia', 'mensagem', vars.join(' | '), modelo.motivo);
       logarUmaVez(`${ctx.unit.id}|${a.id}|${a.epoch}|seco-modelo`, { unit: ctx.unit.slug, atividade: a.id, motivo: modelo.motivo }, `seco: não enviaria — ${modelo.motivo}`);
     } else {
-      deps.simular(cartao.lead.id, 'mandaria', 'mensagem', vars.join(' | '), `${MODELO.template} para o cliente do cartão ${cartao.lead.id}`);
+      deps.simular(leadSim, 'mandaria', 'mensagem', vars.join(' | '), cartao ? `${MODELO.template} para o cliente do cartão ${cartao.lead.id}` : `${MODELO.template} para o cliente SEM cartão aberto no Kommo`);
+      if (!cartao) logarUmaVez(`${ctx.unit.id}|${a.id}|${a.epoch}|seco-sem-cartao`, { unit: ctx.unit.slug, atividade: a.id, quando: quando(a, cfg), variaveis: vars }, 'seco: mandaria o modelo mesmo sem cartão aberto no Kommo (sem mover etapa, sem nota)');
     }
-    if (etapaPodeAvancar(cartao.lead.status_id, etapas.statuses, cfg.etapaAnaliseId)) deps.simular(cartao.lead.id, 'moveria', 'etapa', String(cfg.etapaAnaliseId), 'análise agendada');
-    deps.simular(cartao.lead.id, 'gravaria', 'nota', notaEnviada(a, cfg, { remarcada, movido: false, cartoes: cartao.abertos }), 'confirmação enviada');
-    await avisarOGrupo(ctx, deps, rodada, r, a, marcas, dono, modelo.ok ? { enviada: true } : { enviada: false, motivos: [motivo('modelo').texto] }, modelo.ok ? 'enviada' : 'nao:modelo', remarcada, cartao.lead.id);
+    if (cartao && etapas) {
+      if (etapaPodeAvancar(cartao.lead.status_id, etapas.statuses, cfg.etapaAnaliseId)) deps.simular(cartao.lead.id, 'moveria', 'etapa', String(cfg.etapaAnaliseId), 'análise agendada');
+      deps.simular(cartao.lead.id, 'gravaria', 'nota', notaEnviada(a, cfg, { remarcada, movido: false, cartoes: cartao.abertos }), 'confirmação enviada');
+    }
+    await avisarOGrupo(ctx, deps, rodada, r, a, marcas, dono, modelo.ok ? { enviada: true, semCartao: !cartao } : { enviada: false, motivos: [motivo('modelo').texto] }, modelo.ok ? 'enviada' : 'nao:modelo', remarcada, cartao?.lead.id ?? null);
     return;
   }
 
@@ -558,7 +573,7 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
     await deps.marcas.marcar(`tel-${chave}`, kMarca(a.epoch, 'enviado')).catch((err) => logger.warn({ err: String(err) }, `${ID}: marca do telefone não gravada`));
     r.enviadas++;
     rodada.enviados++;
-    logger.info({ unit: ctx.unit.slug, atividade: a.id, leadId: cartao.lead.id, wamid: res.wamid, remarcada }, `${ID}: confirmação enviada`);
+    logger.info({ unit: ctx.unit.slug, atividade: a.id, leadId: cartao?.lead.id ?? null, wamid: res.wamid, remarcada }, `${ID}: confirmação enviada`);
     await aposOEnvio(ctx, deps, rodada, r, a, comMarca(marcas, kMarca(a.epoch, 'enviado'), Date.now()), dono, cartao, remarcada);
     return;
   }

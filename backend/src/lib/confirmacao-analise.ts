@@ -86,7 +86,7 @@ export type MotivoDeRecusa =
   | 'cancelamento-na-descricao';
 
 /** O que a equipe lê: curto, sem jargão. Usado no grupo e na nota do cartão. */
-export const TEXTO_DO_MOTIVO: Readonly<Record<MotivoDeRecusa | 'sem-cartao' | 'nome-nao-bate' | 'cartao-adiante' | 'conflito-tramitacao' | 'modelo' | 'meta-recusou' | 'incerto', string>> = {
+export const TEXTO_DO_MOTIVO: Readonly<Record<MotivoDeRecusa | 'nome-duvidoso' | 'nome-nao-bate' | 'cartao-adiante' | 'conflito-tramitacao' | 'modelo' | 'meta-recusou' | 'incerto', string>> = {
   'sem-telefone': 'sem telefone',
   'telefone-invalido': 'telefone inválido (não é celular com DDD)',
   'telefones-diferentes': 'mais de um telefone na descrição',
@@ -94,7 +94,7 @@ export const TEXTO_DO_MOTIVO: Readonly<Record<MotivoDeRecusa | 'sem-cartao' | 'n
   'sem-modalidade': 'sem modalidade (remoto ou presencial)',
   'modalidade-incerta': 'modalidade não clara',
   'modalidade-ambigua': 'remoto e presencial ao mesmo tempo',
-  'sem-cartao': 'cartão não achado',
+  'nome-duvidoso': 'sem cartão no Kommo e o nome do título não está claro',
   'nome-nao-bate': 'nome do Tramitação não bate com o do cartão',
   'conflito-tramitacao': 'duas análises para o mesmo cliente no Tramitação: confira',
   'cancelamento-na-descricao': 'a descrição fala em cancelamento/falta — confira',
@@ -447,10 +447,18 @@ export function nomeBate(nomeDoTitulo: string, nomes: ReadonlyArray<string | nul
   return primeiro !== null && nomes.some((n) => primeiroNome(n) === primeiro);
 }
 
+/**
+ * O nome do título é claro o bastante para confirmar SEM cartão? Sem cartão não há contra o que conferir o nome (o filtro mãe/filha do telefone de
+ * família), então o título tem de trazer um primeiro nome legível (letras, sem número nem "?" no meio) — na dúvida, não envia.
+ */
+export function nomeClaro(nomeDoTitulo: string | null | undefined): boolean {
+  return primeiroNome(nomeDoTitulo) !== null && !/[\d?]/.test(nomeDoTitulo ?? '');
+}
+
 /** WhatsApp quebra com *, _ e ~ no meio do nome. */
 const limpoParaZap = (s: string): string => s.replace(/[*_~`]/g, '').replace(/\s+/g, ' ').trim();
 
-export type DesfechoDoAviso = { enviada: true } | { enviada: false; motivos: string[] };
+export type DesfechoDoAviso = { enviada: true; semCartao?: boolean } | { enviada: false; motivos: string[] };
 
 /**
  * O aviso do GRUPO da equipe, uma mensagem por análise. Sai também quando a confirmação NÃO saiu: é aí que a equipe precisa agir.
@@ -460,6 +468,6 @@ export function avisoDoGrupo(a: AnaliseLida, cfg: Pick<ConfigDaUnidade, 'fuso'>,
   const { data, hora } = dataEHora(a.inicio, cfg.fuso);
   const modo = a.modalidade === 'presencial' ? 'Presencial' : a.modalidade === 'online' ? 'Online' : 'Modalidade não informada';
   const linha1 = [`📅 *${remarcada ? 'Análise remarcada' : 'Análise agendada'}* — ${limpoParaZap(a.nome) || 'sem nome'}`, `${data} às ${hora}`, modo, ...(a.doutor ? [a.doutor] : [])].join(' · ');
-  const linha2 = d.enviada ? '✅ Confirmação enviada ao cliente pelo WhatsApp' : `⚠️ Confirmação NÃO enviada: ${d.motivos.join('; ')}`;
+  const linha2 = d.enviada ? `✅ Confirmação enviada ao cliente pelo WhatsApp${d.semCartao ? ' (cliente sem cartão no Kommo)' : ''}` : `⚠️ Confirmação NÃO enviada: ${d.motivos.join('; ')}`;
   return `${linha1}\n${linha2}`;
 }
