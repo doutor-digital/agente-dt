@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import axios from 'axios';
 import type { Unit } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
-import { chatSemSessao, enviarMensagemDeChat, KommoChatIndisponivel, obterTokenDeChat, SessaoWebMorta, SessaoWebRecusada } from './kommo-chat.service.js';
+import { chatSemSessao, enviarMensagemDeChat, KommoChatIndisponivel, obterTokenDeChat, renovarTokensDeChat, SessaoWebMorta, SessaoWebRecusada } from './kommo-chat.service.js';
 import { tentarBotoes } from '../lib/resposta-com-botoes.js';
 import { tentarNotaDeVoz } from '../lib/resposta-em-voz.js';
 import { enviarCartaoDeChegada } from '../lib/cartao-de-chegada.js';
@@ -26,7 +26,7 @@ let gravouMorta: number;
 let respostaDoPost: (url: string) => unknown;
 
 const originais = new Map<string, PropertyDescriptor | undefined>();
-function falso(modelo: string, metodos: Record<string, unknown>): void {
+function falso(modelo: string, metodos: unknown): void {
   if (!originais.has(modelo)) originais.set(modelo, Object.getOwnPropertyDescriptor(prisma, modelo));
   Object.defineProperty(prisma, modelo, { value: metodos, configurable: true, writable: true });
 }
@@ -40,6 +40,7 @@ beforeEach(() => {
   respostaDoPost = () => Promise.reject(Object.assign(new Error('x'), { isAxiosError: true, response: { status: 401, data: '<html>Authorization</html>' } }));
   falso('kommoSessaoWebConta', {
     findUnique: async () => (freio ? { ...freio } : null),
+    findMany: async () => (freio?.mortaDesde ? [{ ...freio }] : []),
     updateMany: async (a: { where: Record<string, unknown>; data: Partial<Linha> }) => {
       if (!freio) return { count: 0 };
       if ('mortaDesde' in a.where && a.where.mortaDesde === null && freio.mortaDesde) return { count: 0 };
@@ -57,6 +58,7 @@ beforeEach(() => {
       return freio;
     },
   });
+  falso('$transaction', async (cb: (tx: unknown) => Promise<unknown>) => cb(prisma) as never);
   falso('kommoWebSession', {
     findUnique: async () => ({ sessionId: 'sid-falso', refreshToken: 'rt-falso', ultimoOk: ultimoOkDaSessao }),
     upsert: async () => ({}),
@@ -172,4 +174,49 @@ test('cartão de chegada: conta morta → não tenta, deixa o passo e não lanç
   assert.equal(lista.length, 1);
   assert.match(lista[0].title, /^🔌 Sessão web do Kommo morta nesta conta — mandei texto direto/);
   assert.deepEqual(posts, []);
+});
+
+test('conta morta com token de chat de 6 h (abaixo da margem de 12 h): usa o token que ainda serve, sem tentar criar outro', async () => {
+  freio = morta(new Date(Date.now() - 30 * 60_000));
+  chat = { accessToken: 'tk-6h', expiresAt: new Date(Date.now() + 6 * 3_600_000), amojoAccountId: 'a' };
+  assert.equal(await chatSemSessao(UNIT), false);
+  const r = await obterTokenDeChat(UNIT);
+  assert.equal(r.token, 'tk-6h');
+  assert.deepEqual(posts, []);
+});
+
+test('re-teste que leva 401 com token ainda válido em cache: o envio segue com o token do cache e a conta continua morta', async () => {
+  freio = morta(new Date(Date.now() - 4 * 3_600_000));
+  chat = { accessToken: 'tk-6h', expiresAt: new Date(Date.now() + 6 * 3_600_000), amojoAccountId: 'a' };
+  const r = await obterTokenDeChat(UNIT);
+  assert.equal(r.token, 'tk-6h');
+  assert.equal(posts.length, 1, 'o re-teste chamou o Kommo uma vez');
+  assert.ok(freio!.mortaDesde instanceof Date);
+});
+
+test('re-teste que não chega ao Kommo (5xx) devolve a vez: o próximo turno testa, não espera 3 h', async () => {
+  freio = morta(new Date(Date.now() - 4 * 3_600_000));
+  respostaDoPost = () => Promise.reject(Object.assign(new Error('x'), { isAxiosError: true, response: { status: 503, data: 'x' } }));
+  await assert.rejects(() => obterTokenDeChat(UNIT), (e: unknown) => e instanceof KommoChatIndisponivel && !(e instanceof SessaoWebRecusada));
+  assert.equal(freio!.ultimoTesteEm, null);
+  assert.ok(freio!.mortaDesde instanceof Date, '5xx não reabre a conta');
+});
+
+test('guardião/prova passam POR CIMA do disjuntor e re-testam também as contas mortas sem voz ligada (senão o vigia nunca fecha)', async () => {
+  freio = morta(new Date(Date.now() - 30 * 60_000)); // testada há 30 min: o disjuntor bloquearia
+  const p = prisma as unknown as { unit: unknown };
+  const antes = p.unit;
+  p.unit = { findMany: async (a: { where: { OR: Array<Record<string, unknown>> } }) => {
+    assert.ok(a.where.OR.some((c) => JSON.stringify(c) === JSON.stringify({ id: { in: ['u1'] } })), 'a conta morta entra na lista, tenha voz ou não');
+    return [{ id: 'u1', slug: UNIT.slug, kommoSubdomain: 'teste', kommoAccessToken: 'x' }];
+  } };
+  respostaDoPost = async () => ({ data: { response: { chats: { session: { access_token: 'tk-novo', refresh_token: 'r', expired_at: Math.floor(Date.now() / 1000) + 3 * 86_400, user: { name: 'Doutor Digital' } } } } }, headers: {} });
+  try {
+    const r = await renovarTokensDeChat(48);
+    assert.equal(r.renovadas, 1);
+    assert.deepEqual(r.falhas, []);
+    assert.equal(freio!.mortaDesde, null, 'sessão renovada: a conta volta a viva');
+  } finally {
+    p.unit = antes;
+  }
 });

@@ -402,7 +402,12 @@ export async function varrerOsCanais(agora: Date = new Date()): Promise<void> {
 
     if (partes.has('sessao')) {
       try {
-        const mortas = (await DEPS_DO_FREIO.listarMortas()).filter((m): m is typeof m & { mortaDesde: Date } => m.mortaDesde !== null);
+        // Só conta que o guardião ainda re-testa (ativa, com token e subdomínio): linha de unidade desativada (Timbó) nunca se reabriria e o aviso não fecharia.
+        const todas = (await DEPS_DO_FREIO.listarMortas()).filter((m): m is typeof m & { mortaDesde: Date } => m.mortaDesde !== null);
+        const vivas = new Set(
+          (await prisma.unit.findMany({ where: { id: { in: todas.map((m) => m.unitId) }, isActive: true, kommoAccessToken: { not: null }, kommoSubdomain: { not: null } }, select: { id: true } })).map((u) => u.id),
+        );
+        const mortas = todas.filter((m) => vivas.has(m.unitId)).map((m) => ({ slug: m.slug, mortaDesde: m.mortaDesde, erro: m.ultimoErro }));
         const voltas = await prisma.kommoSessaoWebConta.aggregate({ _max: { voltouEm: true } });
         problemas.push(problemaDeSessaoWeb(mortas, voltas._max.voltouEm, agora));
         prefixos.push(PREFIXOS.sessao);

@@ -7,7 +7,7 @@ import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { decidirProva } from '../lib/prova-de-sessao.js';
 import { UNIDADES_COM_AUDIO_PROTEGIDO } from '../lib/audio-protegido-regras.js';
-import { contaComSessaoMorta, ehRecusaDeSessao, liberarCriacaoDeToken, registrarSessaoMorta, registrarSessaoViva } from '../lib/sessao-web-freio.js';
+import { contaComSessaoMorta, devolverVezDoTeste, ehRecusaDeSessao, liberarCriacaoDeToken, registrarSessaoMorta, registrarSessaoViva, contasMortas } from '../lib/sessao-web-freio.js';
 
 /**
  * Serviço de chat interno do Kommo ("amojo") — o que o SITE usa para mandar nota de voz.
@@ -65,17 +65,6 @@ export async function chatSemSessao(unit: Pick<Unit, 'id'>): Promise<boolean> {
   if (!(await contaComSessaoMorta(unit))) return false;
   const atual = await prisma.kommoChatSession.findUnique({ where: { unitId: unit.id }, select: { expiresAt: true } }).catch(() => null);
   return !(atual && atual.expiresAt.getTime() - Date.now() > 5 * 60_000);
-}
-
-/**
- * Uma criação de token por vez neste processo. Todas usam o MESMO par de cookies, e a Kommo rotaciona o `session_id`/`refresh_token` a cada
- * uso: duas criações em paralelo mandam o mesmo cookie velho e a segunda pode ser recusada por isso. (Hardening — a causa de 15/09 não está provada.)
- */
-let filaDeCriacao: Promise<unknown> = Promise.resolve();
-function umPorVez<T>(fn: () => Promise<T>): Promise<T> {
-  const r = filaDeCriacao.then(fn, fn);
-  filaDeCriacao = r.catch(() => undefined);
-  return r;
 }
 
 /**
@@ -169,7 +158,7 @@ async function criarTokenDeChat(subdomain: string): Promise<SessaoCriada> {
     const status = axios.isAxiosError(err) ? err.response?.status : undefined;
     const corpo = axios.isAxiosError(err) ? JSON.stringify(err.response?.data ?? '').slice(0, 200) : String(err);
     const motivo = `sessão web recusada em ${subdomain} (HTTP ${status ?? '?'}): ${corpo}`;
-    // 401/403/400 "código 103" = sessão web caiu ou não vale nesta conta.
+    // 401/403 = sessão web caiu ou não vale nesta conta (é o que a Kommo devolve hoje: HTTP 401 com a página de login). Só estes abrem o disjuntor.
     await registrarFalhaDeSessao(motivo);
     throw ehRecusaDeSessao(status) ? new SessaoWebRecusada(motivo, status) : new KommoChatIndisponivel(motivo);
   }
@@ -192,23 +181,35 @@ export interface TokenDeChat {
   amojoAccountId: string | null;
 }
 
-/** Token válido para a unidade — do banco se ainda vale, senão recriado da sessão web. */
+/**
+ * Token válido para a unidade — do banco se ainda vale, senão recriado da sessão web.
+ * `ignorarFreio`: os caminhos que existem para TESTAR a sessão (guardião, prova semanal) passam por cima do disjuntor da conta.
+ */
 export async function obterTokenDeChat(
   unit: Pick<Unit, 'id' | 'slug' | 'kommoSubdomain' | 'kommoAccessToken'>,
-  opts: { forcarNovo?: boolean } = {},
+  opts: { forcarNovo?: boolean; ignorarFreio?: boolean } = {},
 ): Promise<TokenDeChat> {
   if (!unit.kommoSubdomain) throw new KommoChatIndisponivel('unidade sem subdomínio do Kommo');
   const atual = await prisma.kommoChatSession.findUnique({ where: { unitId: unit.id } });
   if (!opts.forcarNovo && atual && atual.expiresAt.getTime() - Date.now() > MARGEM_MS) {
     return { token: atual.accessToken, amojoAccountId: atual.amojoAccountId };
   }
+  // O token que já temos ainda serve (menos de 12 h de vida, mas não venceu): é o que segura o envio quando a sessão está morta.
+  const aindaServe = !opts.forcarNovo && atual && atual.expiresAt.getTime() - Date.now() > 5 * 60_000 ? atual : null;
+  const doCache = (): TokenDeChat => ({ token: aindaServe!.accessToken, amojoAccountId: aindaServe!.amojoAccountId });
   // Disjuntor: conta com a sessão recusada há pouco não é testada de novo (a cada 3 h um turno re-testa; sessão renovada reabre na hora).
-  if (!(await liberarCriacaoDeToken(unit))) throw new SessaoWebMorta(unit.slug);
+  if (!opts.ignorarFreio && !(await liberarCriacaoDeToken(unit))) {
+    if (aindaServe) return doCache();
+    throw new SessaoWebMorta(unit.slug);
+  }
   let s: SessaoCriada;
   try {
-    s = await umPorVez(() => criarTokenDeChat(unit.kommoSubdomain!));
+    s = await criarTokenDeChat(unit.kommoSubdomain);
   } catch (err) {
+    // 401/403 = a sessão morreu nesta conta. Qualquer outra falha (timeout, 5xx, rede) NÃO gasta a vez de re-testar.
     if (err instanceof SessaoWebRecusada) await registrarSessaoMorta(unit, err.status);
+    else if (!opts.ignorarFreio) await devolverVezDoTeste(unit);
+    if (aindaServe) return doCache();
     throw err;
   }
   await registrarSessaoViva(unit);
@@ -252,8 +253,15 @@ export interface RenovacaoDeTokens {
  * usa (e rotaciona) o refresh_token da sessão web guardada no banco.
  */
 export async function renovarTokensDeChat(margemHoras = 48): Promise<RenovacaoDeTokens> {
+  // Além das unidades com voz, as contas marcadas «mortas»: sem tráfego elas nunca se re-testariam, e o aviso do vigia só fecha quando nenhuma está morta.
+  const mortas = await contasMortas();
   const units = await prisma.unit.findMany({
-    where: { voiceReplyEnabled: true, isActive: true, kommoAccessToken: { not: null } },
+    where: {
+      isActive: true,
+      kommoAccessToken: { not: null },
+      kommoSubdomain: { not: null },
+      OR: [{ voiceReplyEnabled: true }, ...(mortas.length ? [{ id: { in: mortas } }] : [])],
+    },
     select: { id: true, slug: true, kommoSubdomain: true, kommoAccessToken: true },
     orderBy: { slug: 'asc' },
   });
@@ -263,7 +271,7 @@ export async function renovarTokensDeChat(margemHoras = 48): Promise<RenovacaoDe
     const atual = await prisma.kommoChatSession.findUnique({ where: { unitId: u.id } });
     if (atual && atual.expiresAt.getTime() > limite) continue;
     try {
-      await obterTokenDeChat(u, { forcarNovo: true });
+      await obterTokenDeChat(u, { forcarNovo: true, ignorarFreio: true });
       out.renovadas += 1;
     } catch (err) {
       out.falhas.push({ slug: u.slug, erro: err instanceof Error ? err.message : String(err) });
@@ -318,7 +326,7 @@ export async function provarSessaoWeb(
   if (!unit) return { testou: false, ok: true, margemDias, idadeDias: d.idadeDias };
 
   try {
-    await obterTokenDeChat(unit, { forcarNovo: true });
+    await obterTokenDeChat(unit, { forcarNovo: true, ignorarFreio: true });
     logger.info({ unidade: unit.slug, motivo: d.motivo }, 'voz-sessao: sessão web provada');
     return { testou: true, ok: true, margemDias, idadeDias: d.idadeDias };
   } catch (err) {

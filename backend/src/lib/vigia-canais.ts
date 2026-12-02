@@ -361,6 +361,8 @@ export function problemaDeEvolution(
 export interface ContaDeSessaoMorta {
   slug: string;
   mortaDesde: Date;
+  /** o que o Kommo respondeu («HTTP 401»), sem corpo nem cookie */
+  erro?: string | null;
 }
 
 /** Quantas contas aparecem por nome no aviso (o resto vira «e mais N»). */
@@ -383,6 +385,7 @@ export function problemaDeSessaoWeb(mortas: readonly ContaDeSessaoMorta[], ultim
     soTelegram: true,
     dados: {
       contas: mortas.length,
+      erro: [...new Set(mortas.map((m) => m.erro).filter((e): e is string => !!e))].join(', ') || 'recusada',
       lista: slugs.slice(0, CONTAS_NO_AVISO).join(', ') + (slugs.length > CONTAS_NO_AVISO ? ` e mais ${slugs.length - CONTAS_NO_AVISO}` : ''),
     },
     // voltou = nenhuma conta morta E um token de chat criado depois de o alerta abrir (sem tráfego, «ninguém morta» não prova nada: a linha só
@@ -578,10 +581,10 @@ export function montarTextoDeCanal(p: ProblemaDeCanal, tipo: 'novo' | 'lembrete'
   if (p.tipo === 'sessao-web') {
     const dur = duracaoCurta(agora.getTime() - desde.getTime());
     if (tipo === 'voltou') return `✅ Sessão web do Kommo voltou: áudio, botões e cartão de chegada funcionam de novo (ficou ${dur} fora).`;
-    if (tipo === 'lembrete') return `🔌 Sessão web do Kommo ainda morta há ${dur}: ${dado(p, 'contas')} conta(s) sem áudio, botões e cartão de chegada (a Sofia manda texto).`;
+    if (tipo === 'lembrete') return `🔌 Sessão web do Kommo ainda morta há ${dur}: ${dado(p, 'contas')} conta(s) sem token novo para áudio, botões e cartão de chegada (a Sofia manda texto).`;
     return [
       `🔌 SESSÃO WEB DO KOMMO MORTA — ${dado(p, 'contas')} conta(s): ${dado(p, 'lista')}.`,
-      `Desde ${horaDaUnidade(desde, agora, 'America/Sao_Paulo')}: o Kommo recusa (401) o login que a Sofia usa para áudio, botões e cartão de chegada. Ela já manda texto direto, sem esperar. O login é um só (de um usuário), então em geral cai a rede toda; a lista cresce conforme cada conta é testada.`,
+      `Desde ${horaDaUnidade(desde, agora, 'America/Sao_Paulo')}: o Kommo recusou (${dado(p, 'erro')}) o login que a Sofia usa para áudio, botões e cartão de chegada. Sem token novo, ela manda texto direto, sem esperar (a conta que ainda tem um token de chat válido segue até ele vencer, no máximo 3 dias). O login é um só (de um usuário), então em geral cai a rede toda; a lista cresce conforme cada conta é testada.`,
       'O que fazer: entrar no Kommo com o usuário "Doutor Digital", copiar session_id e refresh_token e rodar kommo-renovar-sessao-web.sh (testar, depois gravar).',
     ].join('\n');
   }
@@ -725,15 +728,19 @@ export async function rodarVigiaDeCanais(deps: DepsDaRodadaDeCanais): Promise<Re
   }
 
   if (lembreteDevido && !emSilencioNoturno(agora)) {
-    const linhas = emAberto.map((p) => montarTextoDeCanal(p, 'lembrete', { agora, desde: estados.get(p.chave)?.abertoEm ?? p.inicioEm }));
-    const texto = emAberto.length > 1 ? `🔔 Continuam abertos (${linhas.length}):\n${linhas.map((l) => `• ${l}`).join('\n')}` : linhas[0];
-    const chave = emAberto.map((p) => p.chave).join('+');
-    try {
-      const via = await deps.enviar(texto, { daInstanciaDoAviso: emAberto.some((p) => p.daInstanciaDoAviso === true || p.soTelegram === true) });
-      saida.push({ chave, acao: 'lembrete', texto, via });
-      if (via) for (const p of emAberto) await marcar(p.chave, via, true);
-    } catch (err) {
-      saida.push({ chave, acao: 'lembrete', texto, erro: String(err) });
+    // O aviso do João (soTelegram) não leva junto o que é da equipe, e vice-versa: cada rota tem o seu lembrete.
+    const rotas = [emAberto.filter((p) => p.soTelegram === true), emAberto.filter((p) => p.soTelegram !== true)].filter((r) => r.length);
+    for (const rota of rotas) {
+      const linhas = rota.map((p) => montarTextoDeCanal(p, 'lembrete', { agora, desde: estados.get(p.chave)?.abertoEm ?? p.inicioEm }));
+      const texto = rota.length > 1 ? `🔔 Continuam abertos (${linhas.length}):\n${linhas.map((l) => `• ${l}`).join('\n')}` : linhas[0];
+      const chave = rota.map((p) => p.chave).join('+');
+      try {
+        const via = await deps.enviar(texto, { daInstanciaDoAviso: rota.some((p) => p.daInstanciaDoAviso === true || p.soTelegram === true) });
+        saida.push({ chave, acao: 'lembrete', texto, via });
+        if (via) for (const p of rota) await marcar(p.chave, via, true);
+      } catch (err) {
+        saida.push({ chave, acao: 'lembrete', texto, erro: String(err) });
+      }
     }
   }
   return saida;

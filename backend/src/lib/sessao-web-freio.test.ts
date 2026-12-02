@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   contaComSessaoMorta,
+  contasMortas,
   decidirFreio,
+  devolverVezDoTeste,
   ehRecusaDeSessao,
   liberarCriacaoDeToken,
   registrarSessaoMorta,
@@ -45,6 +47,10 @@ function bancoFalso(inicial: LinhaDoFreio[] = [], ultimoOkDaSessao: Date | null 
         l.ultimoTesteEm = agora;
         l.ultimoErro = erro;
       }
+    },
+    async devolverVez(id) {
+      const l = linhas.get(id);
+      if (l?.mortaDesde) l.ultimoTesteEm = null;
     },
     async gravarViva(id, agora) {
       const l = linhas.get(id);
@@ -129,7 +135,11 @@ test('o disjuntor nunca derruba a resposta: erro de banco ao registrar é engoli
     gravarViva: async () => { throw new Error('x'); },
     ler: async () => { throw new Error('x'); },
     reservarTeste: async () => { throw new Error('x'); },
+    devolverVez: async () => { throw new Error('x'); },
+    listarMortas: async () => { throw new Error('x'); },
   };
+  await devolverVezDoTeste({ id: 'a' }, quebrado);
+  assert.deepEqual(await contasMortas(quebrado), [], 'banco fora = nenhuma conta para re-testar');
   await registrarSessaoMorta({ id: 'a', slug: 'a' }, 401, new Date(), quebrado);
   await registrarSessaoViva({ id: 'a' }, new Date(), quebrado);
   assert.equal(await liberarCriacaoDeToken({ id: 'a' }, new Date(), quebrado), true, 'sem banco: comportamento de antes (tenta)');
@@ -182,8 +192,50 @@ test('vigia: sem NENHUMA conta morta e sem aviso aberto não diz nada; «ningué
   assert.equal(r.length, 0, 'sem token criado depois do aviso, silêncio não prova que voltou');
 });
 
+test('o aviso diz o que o Kommo respondeu de verdade (401, 403…) e que token de chat válido segue valendo', () => {
+  const agora = t('2026-12-02T12:05:00Z');
+  const p = problemaDeSessaoWeb([{ slug: 'a', mortaDesde: t('2026-12-02T12:00:00Z'), erro: 'HTTP 403' }, { slug: 'b', mortaDesde: t('2026-12-02T12:01:00Z'), erro: 'HTTP 401' }], null, agora);
+  const texto = montarTextoDeCanal(p, 'novo', { agora, desde: t('2026-12-02T12:00:00Z') });
+  assert.match(texto, /recusou \(HTTP 403, HTTP 401\)/);
+  assert.match(texto, /token de chat válido segue até ele vencer/);
+});
+
 test('o texto do aviso não leva cookie nem dado de paciente', () => {
   const p = problemaDeSessaoWeb([{ slug: 'doutor-hernia-salto', mortaDesde: t('2026-12-02T12:00:00Z') }], null, t('2026-12-02T12:05:00Z'));
   const texto = montarTextoDeCanal(p, 'novo', { agora: t('2026-12-02T12:05:00Z'), desde: t('2026-12-02T12:00:00Z') });
   assert.doesNotMatch(texto, /session_id=|refresh_token=|\d{8,}|@/);
+});
+
+test('re-teste sem resposta do Kommo (timeout/5xx) devolve a vez: a conta não fica 3 h sem tentar à toa', async () => {
+  const b = bancoFalso([morta('a', '2026-09-16T00:00:00Z', '2026-12-02T14:00:00Z')]);
+  assert.equal(await liberarCriacaoDeToken({ id: 'a' }, t('2026-12-02T18:00:00Z'), b.deps), true);
+  assert.equal(await liberarCriacaoDeToken({ id: 'a' }, t('2026-12-02T18:01:00Z'), b.deps), false, 'enquanto o teste corre, os outros esperam');
+  await devolverVezDoTeste({ id: 'a' }, b.deps);
+  assert.equal(await liberarCriacaoDeToken({ id: 'a' }, t('2026-12-02T18:02:00Z'), b.deps), true, 'com a vez devolvida, o próximo turno testa');
+  assert.deepEqual(await contasMortas(b.deps), ['a']);
+});
+
+test('vigia: o lembrete do João (soTelegram) não leva junto o da equipe — cada rota tem o seu', async () => {
+  const store = Object.assign(storeEmMemoria(), { avisouVia: async () => {} });
+  const mandados: Array<{ texto: string; soTelegram: boolean }> = [];
+  const enviar = async (texto: string, o: { daInstanciaDoAviso: boolean }): Promise<ViaDoAviso | null> => (mandados.push({ texto, soTelegram: o.daInstanciaDoAviso }), 'telegram');
+  const desde = t('2026-12-02T12:00:00Z');
+  const sessao = (agora: Date) => problemaDeSessaoWeb([{ slug: 'a', mortaDesde: desde }], null, agora);
+  const silencio = (agora: Date) => ({
+    chave: 'canal:u:waba', tipo: 'silencio' as const, ativo: true, inicioEm: desde, vistoEm: agora,
+    dados: { unidade: 'Caxias', canal: 'API oficial', origin: 'waba', esperado: 30, fuso: 'America/Sao_Paulo', ultima: desde.toISOString() },
+    podeFechar: () => false,
+  });
+  const rodar = (iso: string) => rodarVigiaDeCanais({ problemas: [sessao(t(iso)), silencio(t(iso))], prefixos: ['sessaoweb:', 'canal:'], store, enviar, agora: t(iso) });
+  await rodar('2026-12-02T12:10:00Z');
+  assert.equal(mandados.length, 2, 'dois avisos novos, um por problema');
+  mandados.length = 0;
+  await rodar('2026-12-02T14:30:00Z'); // 2 h depois: lembrete devido (fora do silêncio noturno)
+  assert.equal(mandados.length, 2, 'dois lembretes, um por rota');
+  const doJoao = mandados.find((m) => /Sessão web do Kommo/.test(m.texto))!;
+  const daEquipe = mandados.find((m) => /Caxias/.test(m.texto))!;
+  assert.equal(doJoao.soTelegram, true);
+  assert.equal(daEquipe.soTelegram, false, 'o lembrete do canal continua podendo ir ao grupo');
+  assert.doesNotMatch(doJoao.texto, /Caxias/);
+  assert.doesNotMatch(daEquipe.texto, /Sessão web/);
 });

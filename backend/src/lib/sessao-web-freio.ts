@@ -69,6 +69,8 @@ export interface DepsDoFreio {
   reservarTeste(unitId: string, testeAnterior: Date | null, agora: Date): Promise<boolean>;
   gravarMorta(unit: { id: string; slug: string }, erro: string, agora: Date): Promise<void>;
   gravarViva(unitId: string, agora: Date): Promise<void>;
+  /** o re-teste não chegou a uma resposta do Kommo (timeout, 5xx): devolve a vez, para a conta não ficar 3 h sem tentar à toa */
+  devolverVez(unitId: string): Promise<void>;
   listarMortas(): Promise<LinhaDoFreio[]>;
 }
 
@@ -89,16 +91,22 @@ export const DEPS_DO_FREIO: DepsDoFreio = {
     return r.count === 1;
   },
   async gravarMorta(unit, erro, agora) {
-    await prisma.kommoSessaoWebConta.upsert({
-      where: { unitId: unit.id },
-      create: { unitId: unit.id, slug: unit.slug, mortaDesde: agora, ultimoErro: erro.slice(0, 200), ultimoTesteEm: agora },
-      // `morta_desde` só é escrito se a conta estava viva: um re-teste que falha de novo não zera o «desde»
-      update: { slug: unit.slug, ultimoErro: erro.slice(0, 200), ultimoTesteEm: agora },
+    // Numa transação só (a linha fica travada até o fim): `morta_desde` não é zerado por um re-teste que falha de novo
+    // e o `gravarViva` de outro turno não se intercala entre os dois comandos. (Sem SQL cru: o banco roda em America/Sao_Paulo e as datas do Prisma são UTC.)
+    await prisma.$transaction(async (tx) => {
+      await tx.kommoSessaoWebConta.upsert({
+        where: { unitId: unit.id },
+        create: { unitId: unit.id, slug: unit.slug, mortaDesde: agora, ultimoErro: erro.slice(0, 200), ultimoTesteEm: agora },
+        update: { slug: unit.slug, ultimoErro: erro.slice(0, 200), ultimoTesteEm: agora },
+      });
+      await tx.kommoSessaoWebConta.updateMany({ where: { unitId: unit.id, mortaDesde: null }, data: { mortaDesde: agora } });
     });
-    await prisma.kommoSessaoWebConta.updateMany({ where: { unitId: unit.id, mortaDesde: null }, data: { mortaDesde: agora } });
   },
   async gravarViva(unitId, agora) {
     await prisma.kommoSessaoWebConta.updateMany({ where: { unitId, mortaDesde: { not: null } }, data: { mortaDesde: null, voltouEm: agora, ultimoErro: null } });
+  },
+  async devolverVez(unitId) {
+    await prisma.kommoSessaoWebConta.updateMany({ where: { unitId, mortaDesde: { not: null } }, data: { ultimoTesteEm: null } });
   },
   async listarMortas() {
     const rs = await prisma.kommoSessaoWebConta.findMany({ where: { mortaDesde: { not: null } }, orderBy: { slug: 'asc' } });
@@ -156,5 +164,23 @@ export async function registrarSessaoViva(unit: { id: string }, agora: Date = ne
     await deps.gravarViva(unit.id, agora);
   } catch {
     /* idem */
+  }
+}
+
+/** O re-teste não teve resposta do Kommo (timeout, 5xx): devolve a vez. Nunca lança. */
+export async function devolverVezDoTeste(unit: { id: string }, deps: DepsDoFreio = DEPS_DO_FREIO): Promise<void> {
+  try {
+    await deps.devolverVez(unit.id);
+  } catch {
+    /* idem */
+  }
+}
+
+/** Ids das contas hoje marcadas «mortas» (para o guardião re-testar todas, tenham tráfego ou não). Banco fora = lista vazia. */
+export async function contasMortas(deps: DepsDoFreio = DEPS_DO_FREIO): Promise<string[]> {
+  try {
+    return (await deps.listarMortas()).map((l) => l.unitId);
+  } catch {
+    return [];
   }
 }
