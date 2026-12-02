@@ -519,7 +519,7 @@ test('tela: dinheiro SEMPRE com a moeda (USD e BRL separados), «dados até/a pa
   assert.equal(T.dadosParcialTxt!(false, null, null, PERIODO), 'ainda sem dados da Meta');
   assert.equal(T.diaCurto!('2026-11-09'), '09/11');
   // só falta o último dia (o de hoje): aviso leve; começo cortado ou vários dias fora: atenção
-  assert.deepEqual(JSON.parse(JSON.stringify(T.avisoDeDados!(false, '2026-11-01', '2026-11-13', PERIODO))), { txt: 'dados até 13/11', leve: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(T.avisoDeDados!(false, '2026-11-01', '2026-11-13', PERIODO))), { txt: 'dados até 13/11', leve: true, frase: 'Dados até 13/11: o último dia ainda não chegou da Meta.' });
   assert.equal(T.avisoDeDados!(false, '2026-11-03', '2026-11-13', PERIODO).leve, false);
   assert.equal(T.avisoDeDados!(false, '2026-11-01', '2026-11-10', PERIODO).leve, false);
   assert.equal(T.avisoDeDados!(true, '2026-11-01', '2026-11-14', PERIODO), null);
@@ -558,8 +558,20 @@ test('tela: cada estado de fonte e de modelo da API vira frase de gente, sem jar
   assert.equal(T.situacaoDaFonte!(por[PARAU].whatsapp_custo).rotulo, 'Funcionando');
   // anúncios configurados mas sem número na API: «conectado, em breve», nunca «funcionando»
   assert.equal(T.situacaoDaFonte!(por[PARAU].meta_ads).rotulo === 'Funcionando', false);
-  // modelos de uma unidade sem sync nenhum (a API diz «insights de modelo desligados … ou nenhum envio»)
-  assert.equal(T.situacaoDaFonte!(por[PARAU].whatsapp_modelos).rotulo, 'Desligado na Meta');
+  // modelos sem sync nenhum: a API diz «insights desligados OU nenhum envio» (código modelos_sem_dado) — a tela NÃO afirma «desligado» nem manda pedir para ligar
+  assert.equal(por[PARAU].whatsapp_modelos.codigo, 'modelos_sem_dado');
+  const semDado = T.situacaoDaFonte!(por[PARAU].whatsapp_modelos);
+  assert.equal(semDado.rotulo, 'Esperando a Meta');
+  assert.doesNotMatch(semDado.texto, /Desligado|peça à Doutor Digital|Para liberar/);
+  // só o código CONFIRMADO pela Meta (insights_desligados) diz «Desligado na Meta» — e decide pelo código, não pelo texto
+  const confirmado = T.situacaoDaFonte!({ fonte: 'whatsapp_modelos', estado: 'parcial', naApi: true, codigo: 'insights_desligados', motivo: 'qualquer coisa' });
+  assert.equal(confirmado.rotulo, 'Desligado na Meta');
+  assert.match(confirmado.texto, /WhatsApp Manager/);
+  assert.equal(T.situacaoDaFonte!({ fonte: 'whatsapp_modelos', estado: 'parcial', naApi: true, codigo: 'modelos_sem_dado', motivo: 'insights de modelo desligados na Meta' }).rotulo, 'Esperando a Meta', 'o texto livre do motivo não decide');
+  assert.equal(T.situacaoDaFonte!({ fonte: 'whatsapp_custo', estado: 'parcial', naApi: true, codigo: 'parada', motivo: 'x' }).rotulo, 'Atrasado');
+  assert.equal(T.situacaoDaFonte!({ fonte: 'whatsapp_custo', estado: 'parcial', naApi: true, codigo: 'nunca_sincronizou', motivo: 'x' }).rotulo, 'Esperando a Meta');
+  assert.equal(T.situacaoDaFonte!({ fonte: 'whatsapp_modelos', estado: 'erro', naApi: true, codigo: 'meta_indisponivel', motivo: 'x' }).rotulo, 'Sem resposta da Meta');
+  assert.equal(T.situacaoDaFonte!({ fonte: 'whatsapp_modelos', estado: 'parcial', naApi: true, codigo: 'codigo-novo-que-a-tela-nao-conhece', motivo: 'x' }).rotulo, 'Atenção');
 
   // a aba de modelos: desligado explica em português simples; sem WABA = falta ligar; Meta fora = tente depois
   metaFalsa({ insights: 'desligados' });
@@ -598,4 +610,96 @@ test('tela: o que a API recusa vira o aviso certo — agente comum e conta alhei
   assert.equal(T.mensagemDoErro!(502, {}).tipo, 'tente');
   assert.equal(T.mensagemDoErro!(500, { error: 'x' }).tipo, 'tente');
   assert.equal(T.mensagemDoErro!(404, {}).tipo, 'outro');
+});
+
+test('tela: as contas do gráfico — série diária por moeda (dia que não chegou = pendente, nunca zero), escala redonda, fatias que fecham em 100, variação com seta', async () => {
+  const T = await textosDaTela();
+  const j = (x: unknown) => JSON.parse(JSON.stringify(x));
+  // dia a dia por moeda: só as clínicas da MESMA moeda; ninguém chegou = pendente (valor null); só parte chegou = parcial
+  const pt = (data: string, v: number | null, vol = 1) => ({ data, volume: v == null ? null : vol, custo: v == null ? null : { valor: v, moeda: 'USD' }, completo: v != null });
+  const unidades = [
+    { moeda: 'USD', serie: [pt('2026-11-01', 2), pt('2026-11-02', 3), pt('2026-11-03', null)] },
+    { moeda: 'USD', serie: [pt('2026-11-01', null), pt('2026-11-02', 1), pt('2026-11-03', null)] },
+    { moeda: 'BRL', serie: [pt('2026-11-01', 999)] },
+  ];
+  const s = j(T.serieDaMoeda!(unidades, 'USD'));
+  assert.deepEqual(s.map((p: any) => [p.data, p.valor, p.estado]), [['2026-11-01', 2, 'parcial'], ['2026-11-02', 4, 'ok'], ['2026-11-03', null, 'pendente']]);
+  assert.deepEqual(j(T.serieDaMoeda!(unidades, 'EUR')), []);
+  // escala: topo redondo, 4 marcas iguais, nunca divide por zero
+  for (const [max, esperado] of [[29.2, [0, 10, 20, 30]], [3, [0, 1, 2, 3]], [0.108, [0, 0.05, 0.1, 0.15]], [0, [0, 0.4, 0.8, 1.2]], [4, [0, 2, 4, 6]], [100, [0, 40, 80, 120]]] as Array<[number, number[]]>) {
+    const e = j(T.escalaDoGrafico!(max));
+    assert.equal(e.marcas.length, 4);
+    assert.ok(e.topo >= max, `topo ${e.topo} cobre ${max}`);
+    if (max === 29.2 || max === 3) assert.deepEqual(e.marcas, esperado);
+  }
+  assert.equal(T.escalaDoGrafico!(NaN).topo > 0, true);
+  // o eixo com a moeda; sem casas quando o passo é inteiro
+  assert.equal(T.marcaTxt!(10, 'USD', 30), 'US$ 10');
+  assert.equal(T.marcaTxt!(0.5, 'BRL', 1.5), 'R$ 0,5');
+  // fatias: a cor segue o TIPO; as partes fecham em 100; total zero = sem fatia
+  const f = j(T.fatiasDeCategoria!([{ categoria: 'UTILITY', volume: 4, custo: { valor: 1.5, moeda: 'USD' } }, { categoria: 'MARKETING', volume: 6, custo: { valor: 3.5, moeda: 'USD' } }]));
+  assert.deepEqual(f.map((x: any) => [x.categoria, x.pct, x.slot]), [['UTILITY', 30, 2], ['MARKETING', 70, 1]]);
+  assert.deepEqual(j(T.fatiasDeCategoria!([{ categoria: 'MARKETING', volume: 0, custo: { valor: 0, moeda: 'USD' } }])), []);
+  assert.deepEqual(j(T.fatiasDeCategoria!([])), []);
+  assert.deepEqual([T.slotDaCategoria!('SERVICE'), T.slotDaCategoria!('AUTHENTICATION'), T.slotDaCategoria!('QUALQUER')], [3, 4, 5]);
+  // variação: seta e classe (sobe = vermelho, cai = verde) com o texto junto
+  assert.deepEqual(j(T.variacaoCurta!(9)), { seta: '▲', classe: 'sobe', txt: 'subiu 9,0%' });
+  assert.deepEqual(j(T.variacaoCurta!(-12.5)), { seta: '▼', classe: 'cai', txt: 'caiu 12,5%' });
+  assert.equal(T.variacaoCurta!(0).classe, 'igual');
+  assert.equal(T.variacaoCurta!(null).classe, 'sem');
+  // o período em destaque
+  assert.equal(T.periodoTxt!({ de: '2026-11-26', ate: '2026-12-02' }), '26 nov a 2 dez');
+  assert.equal(T.periodoTxt!({ de: '2026-12-02', ate: '2026-12-02' }), '2 dez');
+  assert.equal(T.diaSemana!('2026-11-26'), 'qui');
+});
+
+test('API: cada fonte de /v1/fontes traz um CÓDIGO fixo do porquê (a tela decide por ele, não pelo texto); sem token nem id; e o motivo continua existindo', async () => {
+  linhasCusto = [custo('u-parau', '2026-11-03', 'MARKETING', 10, 5, 'USD')];
+  const r = resp();
+  await fontesV1Handler(pedido('admin'), asRes(r));
+  const por = Object.fromEntries(r.corpo.dados.unidades.map((u: any) => [u.unidade, Object.fromEntries(u.fontes.map((f: any) => [f.fonte, f]))]));
+  assert.equal(por[PARAU].whatsapp_custo.codigo, null);
+  assert.equal(por[PARAU].whatsapp_modelos.codigo, 'modelos_sem_dado');
+  assert.equal(por[PARAU].meta_ads.codigo, 'falta_credencial');
+  assert.equal(por[SEM_WABA].whatsapp_custo.codigo, 'falta_credencial');
+  assert.equal(por[SEM_WABA].whatsapp_modelos.codigo, 'falta_credencial');
+  assert.equal(por[PARAU].instagram.codigo, 'falta_credencial');
+  // custo parado há mais de 48 h = parada
+  const velho = { ...custo('u-parau', '2026-11-03', 'MARKETING', 10, 5, 'USD'), syncedAt: new Date(Date.now() - 72 * 3600_000) };
+  linhasCusto = [velho];
+  (prisma.whatsappCostDaily as any).groupBy = async () => [{ unitId: 'u-parau', _min: { date: velho.date }, _max: { syncedAt: velho.syncedAt } }];
+  const p = resp();
+  await fontesV1Handler(pedido('admin', { unidade: PARAU }), asRes(p));
+  assert.equal(p.corpo.dados.unidades[0].fontes.find((x: any) => x.fonte === 'whatsapp_custo').codigo, 'parada');
+  for (const segredo of [TOKEN_SECRETO, WABA_SECRETA]) assert.equal(JSON.stringify(r.corpo).includes(segredo), false);
+});
+
+test('tela: o aviso do total de CADA moeda sai só das clínicas dela (a conta inteira mistura moedas); clínica que começou tarde não é «ainda não chegou»', async () => {
+  const T = await textosDaTela();
+  const j = (x: unknown) => JSON.parse(JSON.stringify(x));
+  const per = { de: '2026-11-26', ate: '2026-12-02' };
+  const u = (moeda: string, desde: string, ate: string, completo = false) => ({ moeda, completoDesde: desde, completoAte: ate, completo });
+  // caso A: dólar em dia (falta só o último dia) e real parado há 5 dias — o dólar NÃO herda o 27/11
+  const A = [u('USD', '2026-01-01', '2026-12-01'), u('BRL', '2026-01-01', '2026-11-27')];
+  assert.deepEqual(j(T.avisoDaMoeda!(A, 'USD', per)), { leve: true, ate: '2026-12-01', frase: 'Dados até 01/12: o último dia ainda não chegou da Meta.' });
+  const brl = j(T.avisoDaMoeda!(A, 'BRL', per));
+  assert.equal(brl.leve, false);
+  assert.equal(brl.frase, 'Dados só até 27/11 (os dias seguintes ainda não chegaram da Meta).');
+  // caso B: mesma moeda, uma clínica só tem dado desde 30/11 — não é aviso leve
+  const B = [u('USD', '2026-01-01', '2026-12-01'), u('USD', '2026-11-30', '2026-12-01')];
+  const b = j(T.avisoDaMoeda!(B, 'USD', per));
+  assert.equal(b.leve, false);
+  assert.equal(b.frase, 'Há clínica sem dados antes de 30/11; o último dia ainda não chegou da Meta (veja cada clínica abaixo).');
+  // tudo completo = sem aviso; moeda que ninguém tem = sem aviso
+  assert.equal(T.avisoDaMoeda!([u('USD', '2026-01-01', '2026-12-02', true)], 'USD', per), null);
+  assert.equal(T.avisoDaMoeda!(A, 'EUR', per), null);
+  // a clínica sozinha: «sem dados antes de» (nunca houve) e «o último dia» (ainda não chegou) são coisas diferentes
+  const so = j(T.avisoDeDados!(false, '2026-11-28', '2026-12-01', per));
+  assert.equal(so.frase, 'Sem dados antes de 28/11 (a clínica começou a ser lida nessa data); o último dia ainda não chegou da Meta.');
+  // série: antes de a clínica ser lida x ainda não chegou
+  const pt = (data: string, v: number | null) => ({ data, volume: v == null ? null : 1, custo: v == null ? null : { valor: v, moeda: 'USD' }, completo: v != null });
+  const s = j(T.serieDaMoeda!([{ moeda: 'USD', completoDesde: '2026-11-28', serie: [pt('2026-11-27', null), pt('2026-11-28', 1), pt('2026-12-02', null)] }], 'USD'));
+  assert.deepEqual(s.map((p: any) => [p.estado, p.motivo, p.antesDe]), [['pendente', 'antes', '2026-11-28'], ['ok', null, null], ['pendente', 'depois', null]]);
+  assert.equal(T.idiomaTxt!('pt_BR'), 'português (Brasil)');
+  assert.equal(T.idiomaTxt!('xx_YY'), 'xx_YY');
 });

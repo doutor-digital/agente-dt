@@ -283,7 +283,7 @@ export async function whatsappModelosV1Handler(req: Request, res: Response): Pro
     // a fonte de cada unidade diz a verdade sobre os insights (o resumo da conta sai dela)
     for (const d of dados) {
       const f = porUnidade.get(d.unidade)?.find((x) => x.fonte === 'whatsapp_modelos');
-      if (f && (d.insights.estado === 'desligados' || d.insights.estado === 'indisponivel') && f.estado !== 'conectar') Object.assign(f, { estado: d.insights.estado === 'indisponivel' ? 'erro' : 'parcial', motivo: d.insights.motivo });
+      if (f && (d.insights.estado === 'desligados' || d.insights.estado === 'indisponivel') && f.estado !== 'conectar') Object.assign(f, { estado: d.insights.estado === 'indisponivel' ? 'erro' : 'parcial', motivo: d.insights.motivo, codigo: d.insights.estado === 'indisponivel' ? 'meta_indisponivel' : 'insights_desligados' });
     }
     const somados = somarTotais(dados.flatMap((d) => (d.totais ? [d.totais] : [])));
     res.json(

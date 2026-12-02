@@ -23,11 +23,11 @@ export const METRICAS_NA_PAGINA_JS = String.raw`var SIMBOLO_DA_MOEDA = { BRL: 'R
     var c = casas || 0;
     try { return new Intl.NumberFormat('pt-BR', { minimumFractionDigits: c, maximumFractionDigits: c }).format(n); } catch (e) { return String(n); }
   }
-  // dinheiro SEMPRE com a moeda; sem valor ou sem moeda vira traço (nunca «0»). casas: 2 (padrão) ou 4 (preço de uma mensagem)
+  // dinheiro SEMPRE com a moeda; sem valor ou sem moeda vira traço (nunca «0»). casas: 2 (padrão), 4 (preço de uma mensagem) ou 0 (marca de eixo com passo inteiro)
   function dinheiroTxt(d, casas){
     if (!d || typeof d.valor !== 'number' || !isFinite(d.valor) || !d.moeda) return '—';
     var m = String(d.moeda).toUpperCase();
-    return (SIMBOLO_DA_MOEDA[m] || m) + ' ' + numeroTxt(d.valor, casas || 2);
+    return (SIMBOLO_DA_MOEDA[m] || m) + ' ' + numeroTxt(d.valor, casas == null ? 2 : casas);
   }
   function moedaNome(m){ var k = String(m || '').toUpperCase(); return NOME_DA_MOEDA[k] || k || 'moeda desconhecida'; }
   // «2026-11-14» → «14/11»
@@ -57,12 +57,37 @@ export const METRICAS_NA_PAGINA_JS = String.raw`var SIMBOLO_DA_MOEDA = { BRL: 'R
     return desde || ate ? 'dados de só parte do período' : 'ainda sem dados da Meta';
   }
 
-  // O mesmo aviso com a gravidade: leve = só falta o ÚLTIMO dia do período (o dia de hoje, que a Meta ainda não fechou) — o normal de toda manhã; não é alarme.
+  function umDiaAntes(ate, periodo){ return !!(ate && periodo && periodo.ate && Date.parse(periodo.ate + 'T00:00:00Z') - Date.parse(ate + 'T00:00:00Z') === 86400000); }
+  function maiuscula(t){ return t ? t.charAt(0).toUpperCase() + t.slice(1) : t; }
+  // O mesmo aviso, em frase pronta e com a gravidade, para UMA clínica. leve = só falta o ÚLTIMO dia (o que a Meta ainda não fechou) — o normal de toda manhã.
+  // Clínica que começou a ser lida depois do início do período: «sem dados antes de DD/MM» (não é «ainda não chegou»: nunca houve dado). Dia que falta no fim: «ainda não chegou».
   function avisoDeDados(completo, desde, ate, periodo){
     var t = dadosParcialTxt(completo, desde, ate, periodo); if (!t) return null;
-    var semInicio = !(desde && periodo && periodo.de && desde > periodo.de);
-    var umDia = !!(ate && periodo && periodo.ate && Date.parse(periodo.ate + 'T00:00:00Z') - Date.parse(ate + 'T00:00:00Z') === 86400000);
-    return { txt: t, leve: semInicio && umDia };
+    var inicio = !!(desde && periodo && periodo.de && desde > periodo.de), fim = !!(ate && periodo && periodo.ate && ate < periodo.ate), um = umDiaAntes(ate, periodo);
+    if (!inicio && um) return { txt: t, leve: true, frase: 'Dados até ' + diaCurto(ate) + ': o último dia ainda não chegou da Meta.' };
+    var p = [];
+    if (inicio) p.push('sem dados antes de ' + diaCurto(desde) + ' (a clínica começou a ser lida nessa data)');
+    if (fim) p.push(um ? 'o último dia ainda não chegou da Meta' : 'dados só até ' + diaCurto(ate) + ' (os dias seguintes ainda não chegaram da Meta)');
+    return { txt: t, leve: false, frase: p.length ? maiuscula(p.join('; ')) + '.' : maiuscula(t) + '.' };
+  }
+  // O aviso do cartão de total de UMA moeda: calculado SÓ com as clínicas desta moeda (a data da conta inteira mistura moedas: o dólar em dia
+  // apareceria como atrasado por causa do real parado). Nunca devolve null se alguma clínica da moeda está incompleta.
+  function avisoDaMoeda(unidades, moeda, periodo){
+    var n = 0, incompleta = 0, tardias = 0, desde = null, ate = null;
+    for (var i = 0; i < unidades.length; i++) {
+      var u = unidades[i]; if (u.moeda !== moeda) continue;
+      n++; if (u.completo === false) incompleta++;
+      if (u.completoDesde && periodo && periodo.de && u.completoDesde > periodo.de) { tardias++; if (!desde || u.completoDesde > desde) desde = u.completoDesde; }
+      if (u.completoAte && (!ate || u.completoAte < ate)) ate = u.completoAte;
+    }
+    if (!incompleta) return null;
+    var fim = !!(ate && periodo && periodo.ate && ate < periodo.ate), um = umDiaAntes(ate, periodo);
+    if (!tardias && fim && um) return { leve: true, ate: ate, frase: 'Dados até ' + diaCurto(ate) + ': o último dia ainda não chegou da Meta.' };
+    var p = [], so = n === 1;
+    if (tardias) p.push(so ? 'sem dados antes de ' + diaCurto(desde) + ' (a clínica começou a ser lida nessa data)' : 'há clínica sem dados antes de ' + diaCurto(desde));
+    if (fim) p.push(um ? 'o último dia ainda não chegou da Meta' : (so ? 'dados só até ' + diaCurto(ate) : 'há clínica com dados só até ' + diaCurto(ate)) + ' (os dias seguintes ainda não chegaram da Meta)');
+    if (!p.length) p.push('alguma clínica ainda não tem dados neste período');
+    return { leve: false, ate: ate, frase: maiuscula(p.join('; ')) + (so ? '.' : ' (veja cada clínica abaixo).') };
   }
 
   var TEXTO_INSIGHTS_DESLIGADOS = 'A Meta ainda não está liberando os números dos modelos de mensagem desta clínica. Para liberar, é preciso ligar os «insights de modelos» no WhatsApp Manager da clínica (peça à Doutor Digital). Até lá não há número de modelo para mostrar — isso não quer dizer que nenhuma mensagem foi enviada.';
@@ -73,21 +98,25 @@ export const METRICAS_NA_PAGINA_JS = String.raw`var SIMBOLO_DA_MOEDA = { BRL: 'R
     instagram: 'O Instagram desta clínica ainda não foi ligado. A Doutor Digital precisa conectar.'
   };
 
-  // O estado de UMA fonte de UMA unidade ('fontes[]' de /v1/fontes) em frase de gente: { rotulo, classe (vivo|seco|off|ruim), texto }
+  // O estado de UMA fonte de UMA unidade ('fontes[]' de /v1/fontes) em frase de gente: { rotulo, classe (vivo|seco|off|ruim), texto }.
+  // Decide pelo CÓDIGO fixo que a API manda ('codigo'), nunca pelo texto livre de 'motivo' (que a API pode reescrever). Código desconhecido = frase neutra.
   function situacaoDaFonte(f){
-    var motivo = String((f && f.motivo) || ''), nome = f && f.fonte, quando = f && f.atualizadoEm ? quandoTxt(f.atualizadoEm) : '';
     if (!f) return { rotulo: 'Sem informação', classe: 'off', texto: 'Não consegui saber a situação desta fonte.' };
+    var nome = f.fonte, cod = f.codigo || '', quando = f.atualizadoEm ? quandoTxt(f.atualizadoEm) : '';
     if (f.estado === 'ok') {
-      if (f.naApi === false) return { rotulo: 'Conectado', classe: 'vivo', texto: 'Já está ligado. Os números ainda não aparecem nesta tela (em breve).' };
+      if (f.naApi === false || cod === 'sem_endpoint') return { rotulo: 'Conectado', classe: 'vivo', texto: 'Já está ligado. Os números ainda não aparecem nesta tela (em breve).' };
       return { rotulo: 'Funcionando', classe: 'vivo', texto: quando ? 'Último número recebido da Meta: ' + quando + '.' : 'Funcionando.' };
     }
     if (f.estado === 'conectar') return { rotulo: 'Falta ligar', classe: 'off', texto: TEXTO_SEM_CONEXAO[nome] || 'Esta fonte ainda não foi ligada. A Doutor Digital precisa conectar.' };
     if (f.estado === 'parcial') {
-      if (motivo.indexOf('desligados') >= 0) return { rotulo: 'Desligado na Meta', classe: 'seco', texto: TEXTO_INSIGHTS_DESLIGADOS };
-      if (motivo.indexOf('48 h') >= 0) return { rotulo: 'Atrasado', classe: 'seco', texto: (nome === 'whatsapp_modelos' ? 'A Meta não manda número de modelos' : 'A Meta não manda custo novo') + ' há mais de 2 dias.' + (quando ? ' Último recebido: ' + quando + '.' : '') };
-      if (motivo.indexOf('ainda não') >= 0) return { rotulo: 'Esperando a Meta', classe: 'seco', texto: 'Está ligado, mas ainda não chegou nenhum número da Meta.' };
+      if (cod === 'insights_desligados') return { rotulo: 'Desligado na Meta', classe: 'seco', texto: TEXTO_INSIGHTS_DESLIGADOS };
+      // a tabela de modelos está vazia: a API desta tela NÃO sabe se é «desligado» ou «ninguém enviou»; quem confere na Meta é a aba «Modelos de mensagem»
+      if (cod === 'modelos_sem_dado') return { rotulo: 'Esperando a Meta', classe: 'seco', texto: 'Ainda não chegou nenhum número de modelos da Meta. Pode ser que nenhum modelo tenha sido enviado, ou que os «insights de modelos» estejam desligados no WhatsApp Manager: a aba «Modelos de mensagem» confere.' };
+      if (cod === 'parada') return { rotulo: 'Atrasado', classe: 'seco', texto: (nome === 'whatsapp_modelos' ? 'A Meta não manda número de modelos' : 'A Meta não manda custo novo') + ' há mais de 2 dias.' + (quando ? ' Último recebido: ' + quando + '.' : '') };
+      if (cod === 'nunca_sincronizou') return { rotulo: 'Esperando a Meta', classe: 'seco', texto: 'Está ligado, mas ainda não chegou nenhum número da Meta.' };
       return { rotulo: 'Atenção', classe: 'seco', texto: 'Está ligado, mas há algo a conferir nesta fonte.' };
     }
+    if (cod === 'meta_indisponivel') return { rotulo: 'Sem resposta da Meta', classe: 'ruim', texto: 'Não consegui consultar a Meta agora. Toque em «Atualizar» em alguns minutos.' };
     return { rotulo: 'Com problema', classe: 'ruim', texto: 'Não consegui ler esta fonte agora. Tente de novo em instantes; se continuar, avise a Doutor Digital.' };
   }
 
@@ -110,6 +139,7 @@ export const METRICAS_NA_PAGINA_JS = String.raw`var SIMBOLO_DA_MOEDA = { BRL: 'R
     if (status === 401 || status === 403) return { tipo: 'sessao', texto: 'Sua sessão do CRM expirou. Entre no CRM de novo.' };
     if (status === 429) return { tipo: 'tente', texto: 'Muitos acessos agora. Espere 1 minuto e toque em «Atualizar».' };
     if (status === 404) return { tipo: 'outro', texto: 'Esta clínica não foi encontrada nas métricas.' };
+    if (c.formato) return { tipo: 'tente', texto: 'O servidor respondeu de um jeito que a tela não entendeu (pode ser uma manutenção). Toque em «Atualizar» em instantes.' };
     return { tipo: 'tente', texto: 'Não consegui buscar os números agora. Toque em «Atualizar» em instantes.' };
   }
 
@@ -127,6 +157,72 @@ export const METRICAS_NA_PAGINA_JS = String.raw`var SIMBOLO_DA_MOEDA = { BRL: 'R
     }
     if (!n || faltou) return { pct: null, inteira: inteira };
     return { pct: anterior > 0 ? Math.round(((atual - anterior) / anterior) * 10000) / 100 : null, inteira: inteira };
+  }
+
+  // a variação em curto, para o selo ao lado do número: seta + frase. Custo que SOBE é vermelho, que CAI é verde (a classe diz; o texto também)
+  function variacaoCurta(p){
+    if (typeof p !== 'number' || !isFinite(p)) return { seta: '–', classe: 'sem', txt: 'sem base para comparar' };
+    if (p === 0) return { seta: '=', classe: 'igual', txt: 'igual ao anterior' };
+    return p > 0 ? { seta: '▲', classe: 'sobe', txt: 'subiu ' + numeroTxt(p, 1) + '%' } : { seta: '▼', classe: 'cai', txt: 'caiu ' + numeroTxt(-p, 1) + '%' };
+  }
+
+  // ── pedaços do visual (contas puras: o desenho em si mora na página) ──
+  var MESES_CURTOS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  var DIAS_SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+  // «2026-11-26» → «26 nov»
+  function diaMes(s){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || '')); return m ? Number(m[3]) + ' ' + MESES_CURTOS[Number(m[2]) - 1] : ''; }
+  // «2026-11-26» → «qui» (o dia da semana do próprio dia da Meta, sem fuso)
+  function diaSemana(s){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || '')); return m ? DIAS_SEMANA[new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay()] : ''; }
+  // o período em destaque: «26 nov a 2 dez» (um dia só: «2 dez»)
+  function periodoTxt(p){ if (!p || !p.de) return ''; return p.de === p.ate ? diaMes(p.de) : diaMes(p.de) + ' a ' + diaMes(p.ate); }
+
+  // A série diária de UMA moeda: soma, dia a dia, só as clínicas desta moeda. estado: ok (todas chegaram) | parcial (só parte das clínicas) | pendente (nenhuma chegou: NÃO é zero).
+  // motivo do pendente: 'antes' (todas as clínicas só começaram a ser lidas depois deste dia: não existe dado, 'antesDe' diz desde quando) | 'depois' (a Meta ainda não entregou).
+  function serieDaMoeda(unidades, moeda){
+    var dias = {}, ordem = [];
+    for (var i = 0; i < unidades.length; i++) {
+      var u = unidades[i];
+      if (u.moeda !== moeda || !u.serie) continue;
+      for (var j = 0; j < u.serie.length; j++) {
+        var p = u.serie[j], d = dias[p.data];
+        if (!d) { d = dias[p.data] = { data: p.data, valor: 0, volume: 0, chegaram: 0, total: 0, antes: 0, antesDe: null }; ordem.push(p.data); }
+        d.total++;
+        if (p.custo && typeof p.custo.valor === 'number') { d.chegaram++; d.valor += p.custo.valor; d.volume += p.volume || 0; }
+        else if (u.completoDesde && p.data < u.completoDesde) { d.antes++; if (!d.antesDe || u.completoDesde < d.antesDe) d.antesDe = u.completoDesde; }
+      }
+    }
+    ordem.sort();
+    return ordem.map(function(k){
+      var d = dias[k], pendente = d.chegaram === 0;
+      return { data: d.data, valor: d.chegaram ? d.valor : null, volume: d.chegaram ? d.volume : null, chegaram: d.chegaram, total: d.total, estado: pendente ? 'pendente' : d.chegaram < d.total ? 'parcial' : 'ok',
+        motivo: pendente ? (d.antes === d.total ? 'antes' : 'depois') : null, antesDe: pendente && d.antes === d.total ? d.antesDe : null };
+    });
+  }
+
+  // Escala do eixo: topo «redondo» (1, 2, 2,5, 5 × 10^k) e 3 divisões iguais (4 marcas, de 0 ao topo). Sem dado (máximo 0) vale 1.
+  function escalaDoGrafico(max){
+    var m = typeof max === 'number' && isFinite(max) && max > 0 ? max : 1, pot = Math.pow(10, Math.floor(Math.log(m) / Math.LN10)), base = [1, 2, 2.5, 3, 4, 5, 6, 8, 10], passo = pot * 10;
+    for (var i = 0; i < base.length; i++) { if (base[i] * pot * 3 >= m) { passo = base[i] * pot; break; } }
+    var marcas = []; for (var k = 0; k <= 3; k++) marcas.push(Math.round(passo * k * 1e6) / 1e6);
+    return { topo: marcas[3], marcas: marcas };
+  }
+  // o idioma do modelo em palavras (para separar o mesmo modelo em dois idiomas)
+  var NOME_DO_IDIOMA = { pt_BR: 'português (Brasil)', pt_PT: 'português (Portugal)', en_US: 'inglês (EUA)', en: 'inglês', es: 'espanhol', es_ES: 'espanhol (Espanha)', es_MX: 'espanhol (México)' };
+  function idiomaTxt(i){ return NOME_DO_IDIOMA[i] || String(i || ''); }
+  // marca do eixo com a moeda; sem casas quando o passo é inteiro
+  function marcaTxt(v, moeda, topo){
+    var passo = topo / 3, casas = Math.abs(passo - Math.round(passo)) < 1e-9 ? 0 : Math.abs(passo * 10 - Math.round(passo * 10)) < 1e-9 ? 1 : 2;
+    return dinheiroTxt({ valor: v, moeda: moeda }, casas);
+  }
+
+  // A cor de cada tipo de mensagem segue o TIPO (nunca a posição): Marketing 1, Utilidade 2, Atendimento 3, Autenticação 4, o resto 5.
+  var SLOT_DA_CATEGORIA = { MARKETING: 1, UTILITY: 2, SERVICE: 3, AUTHENTICATION: 4 };
+  function slotDaCategoria(c){ return SLOT_DA_CATEGORIA[String(c || '').toUpperCase()] || 5; }
+  // as fatias de uma barra empilhada: cada uma com a sua parte (%) do total; total zero = sem fatias (nunca divide por zero)
+  function fatiasDeCategoria(lista){
+    var total = 0, i; for (i = 0; i < lista.length; i++) total += lista[i].custo && typeof lista[i].custo.valor === 'number' ? lista[i].custo.valor : 0;
+    if (!(total > 0)) return [];
+    return lista.map(function(x){ var v = x.custo.valor; return { categoria: x.categoria, volume: x.volume, custo: x.custo, pct: Math.round((v / total) * 1000) / 10, slot: slotDaCategoria(x.categoria) }; });
   }`;
 
 /** Troca o marcador pela cópia única. */
