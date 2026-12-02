@@ -6,6 +6,9 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 import { _esquecerOBancoParaTeste, _semearParaTeste } from './automacoes-estado.js';
+import { carregarFunis } from './franquia-sync-worker.js';
+import type { FranquiaDaLista, KommoDaLista } from './resgate-lista-fontes.js';
+import type { KommoLead } from '../services/kommo.service.js';
 import { _limparMemoriaDaCarga, confFaltouNoRh, DIAS_COM_O_CORPO, ehDoutorHernia, estadoDaLista, limitesDaLista, podarCorposAntigos, rodarCarga, secoNoFormatoNovo, type ArmazemDoDia, type DepsDaCarga, type LinhaDoDia, type Modo, type Situacao } from './resgate-lista-worker.js';
 import { GravacaoIncerta, type RhDaLista } from './resgate-lista-rh.js';
 import { mapaDeUnidades, type Candidato, type LinhaDoRh } from './resgate-lista.js';
@@ -532,4 +535,57 @@ test('TRAVA SEM COMER VAGA: unidade «ligada» sem a chave, 4 FALTOU + 10 B com 
   c.d.coletar = d.coletar;
   await rodarCarga(unit, c.d);
   assert.equal((JSON.parse(rh2.escritas[0]!.observacao) as { leads: unknown[] }).leads.length, 10);
+});
+
+// ── a 3ª revisão do #553: «ligado» sem a trava, com a COLETA REAL ───────────────────────────────
+
+const ST = { INC: 10, QUALIF: 11, ESPERA: 12, AGENDADO: 13, NAO_COMP: 14, COMP: 15, NEGOC: 16, GANHO: 142, PERDIDO: 143 };
+const PIPES = [{ id: 1, name: 'COMERCIAL', is_main: true, statuses: [
+  { id: ST.INC, name: 'Etapa de leads de entrada' }, { id: ST.QUALIF, name: 'EM QUALIFICAÇÃO' }, { id: ST.ESPERA, name: 'EM ESPERA' }, { id: ST.AGENDADO, name: 'AGENDADO' },
+  { id: ST.NAO_COMP, name: 'NÃO COMPARECEU' }, { id: ST.COMP, name: 'COMPARECEU' }, { id: ST.NEGOC, name: 'EM NEGOCIAÇÃO' }, { id: ST.GANHO, name: 'GANHO / CONCLUÍDO' }, { id: ST.PERDIDO, name: 'PERDIDO' } ] }];
+const epDia = (iso: string) => Math.floor(Date.parse(`${iso}T15:00:00Z`) / 1000);
+const cartao = (id: number, status: number, dia: string): KommoLead =>
+  ({ id, name: `Lead ${id}`, status_id: status, pipeline_id: 1, created_at: epDia('2026-11-01'), custom_fields_values: [{ field_id: 7, field_name: '◷ Data da Consulta', values: [{ value: String(epDia(dia)) }] }], _embedded: { tags: [], contacts: [{ id: id + 5000, is_main: true }] } }) as KommoLead;
+
+async function comColetaReal(candidatosNaEtapa: { faltosos: number; bs: number }, env: Partial<NodeJS.ProcessEnv>) {
+  const funis = await carregarFunis({ listPipelines: async () => PIPES } as unknown as Parameters<typeof carregarFunis>[0]);
+  const faltosos = Array.from({ length: candidatosNaEtapa.faltosos }, (_, i) => cartao(100 + i, ST.NAO_COMP, '2026-11-20'));
+  const bs = Array.from({ length: candidatosNaEtapa.bs }, (_, i) => cartao(300 + i, ST.COMP, '2026-11-25'));
+  const kommo = {
+    async listLeadsNaJanela() { return { leads: [], truncado: false }; },
+    async listLeadsPorEtapa(_p: number, statusId: number, _l: number, page: number) { return page !== 1 ? [] : statusId === ST.NAO_COMP ? faltosos : statusId === ST.COMP ? bs : []; },
+    async listLossReasons() { return []; },
+    async contatosBasicos(ids: number[]) { return new Map(ids.map((i) => [i, { nome: `P${i} Teste`, telefone: null }] as const)); },
+    async listLeadsPorTelefone() { return []; },
+    async leadsDoContato() { return []; },
+    async listLeadsPorIds() { return []; },
+  } as unknown as KommoDaLista;
+  const franquia: FranquiaDaLista = {
+    async tratamentos() { return { ok: true, tratamentos: [] }; },
+    async cliente() { return { whatsapp: null, agendamentos: [{ idSchedule: 1, idStatus: 40, dateAttendanceUtc: null, categoryName: 'Avaliação', dayLocal: '2026-11-20', timeLocal: '09:00' }] }; },
+    async agenda() { return { ok: true, agendamentos: [] }; },
+  };
+  const rh = rhFalso();
+  const { d, armazem } = deps({ estado: 'ligado', rh, env });
+  d.coletar = undefined; // a coleta REAL, não a falsa
+  Object.assign(d, { kommo, funis, franquia, idClientDoCartao: async (l: KommoLead) => l.id });
+  const r = await rodarCarga(unit, d);
+  return { r, rh, armazem };
+}
+
+test('R9: «ligado» SEM a trava, coleta REAL: 16 FALTOU de verdade + 10 B, teto 10 — o RH recebe os 10 B e as contagens da linha são as do que foi gravado', async () => {
+  const { r, rh, armazem } = await comColetaReal({ faltosos: 16, bs: 10 }, { RESGATE_LISTA_MAX: '10' });
+  assert.equal(r.situacao, 'gravado');
+  const corpo = JSON.parse(rh.escritas[0]!.observacao) as { leads: Array<{ g: string }> };
+  assert.deepEqual([corpo.leads.length, corpo.leads.every((l) => l.g === 'B')], [10, true]);
+  const c = armazem.linhas.find((l) => l.modo === 'ligado')!.contagens as { total: number; porGrupo: { FALTOU: number; B: number }; confFaltouRetidos?: number };
+  assert.deepEqual([c.total, c.porGrupo.FALTOU, c.porGrupo.B], [10, 0, 10]);
+});
+
+test('LISTA VAZIA NUNCA VAI AO RH (a linha única do dia seria perdida): fica «falhou» com o motivo e tenta de novo', async () => {
+  const { r, rh, armazem } = await comColetaReal({ faltosos: 5, bs: 0 }, { RESGATE_LISTA_MAX: '10' });
+  assert.deepEqual([r.situacao, r.motivo, rh.escritas.length], ['falhou', 'lista-vazia', 0]);
+  const l = armazem.linhas.find((x) => x.modo === 'ligado')!;
+  assert.equal(l.situacao, 'falhou');
+  assert.equal(l.motivo, 'lista-vazia-nao-gravada-no-rh');
 });

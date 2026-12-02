@@ -238,6 +238,11 @@ export function proximaConsultaFutura(agenda: ReadonlyArray<AgendamentoDaPessoa>
   return futuras[0] ?? null;
 }
 
+/** A pessoa tem QUALQUER horário futuro de pé (consulta OU sessão, de qualquer categoria)? Quem tem não é resgate: já está marcada. */
+export function temHorarioFuturoMarcado(agenda: ReadonlyArray<AgendamentoDaPessoa>, agoraLocal: string): boolean {
+  return agenda.some((s) => s.idStatus !== null && DE_PE.has(s.idStatus) && agValido(s.ag) && s.ag > agoraLocal);
+}
+
 export interface Falta {
   idSchedule: number | null;
   /** a categoria da consulta que faltou (a «mesma» categoria é o que distingue remarcação de avaliação → retorno) */

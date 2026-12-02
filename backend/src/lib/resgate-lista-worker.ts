@@ -323,6 +323,8 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
       franquia: deps.franquia !== undefined ? deps.franquia : franquiaDaUnidade(unit, limites.dias),
       confDias: limites.confDias,
       maximoConf: limites.maximo,
+      // «ligado» sem a trava da Suzanne: CONF e FALTOU não vão ao RH, então não gastam as vagas de quem vai (o seco mostra a lista completa, como ficará com a trava ligada)
+      confFaltouContaVaga: modoDaLinha === 'seco' || confFaltouNoRh(unit.slug, env.RESGATE_LISTA_CONF_FALTOU),
       tzDaUnidade: unit.spineTimezone || FUSO_DA_CARGA,
       idClientDoCartao: deps.idClientDoCartao ?? idClientDoCartaoDaUnidade(unit, kommo),
       // depois de 2 falhas da MESMA fonte no dia aceita a lista sem o que ela daria (avisando nas contagens): melhor lista sem ele do que dia sem lista
@@ -361,9 +363,15 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
   const listaRh = comConfFaltou ? lista : montarLista({ ...montagem, candidatos: coleta.candidatos.filter((c) => ORIGENS[c.origem].g !== 'CONF' && ORIGENS[c.origem].g !== 'FALTOU') });
   const corpoNoRh: CorpoDaLista = listaRh.corpo;
   const retidos = comConfFaltou ? 0 : lista.corpo.leads.filter((l) => l.g === 'CONF' || l.g === 'FALTOU').length;
-  if (retidos > 0) {
-    contagens.confFaltouRetidos = retidos;
-    logger.info({ unit: unit.slug, dia, retidos }, `${ID_RESGATE_LISTA}: CONF e FALTOU ficaram de fora do RH (RESGATE_LISTA_CONF_FALTOU não liga esta unidade)`);
+  // as contagens da linha «ligado» são as do que VAI ao RH (a lista inteira, com CONF/FALTOU, é a do seco)
+  const contagensRh: Record<string, unknown> = { ...contagens, ...listaRh.contagens, ...(retidos > 0 ? { confFaltouRetidos: retidos } : {}) };
+  if (retidos > 0) logger.info({ unit: unit.slug, dia, retidos }, `${ID_RESGATE_LISTA}: CONF e FALTOU ficaram de fora do RH (RESGATE_LISTA_CONF_FALTOU não liga esta unidade)`);
+  // lista VAZIA nunca vai ao RH: o índice único (unidade+ref) queimaria o dia com uma linha sem ninguém. Fica «falhou» (tenta de novo na janela) com o motivo.
+  if (corpoNoRh.leads.length === 0) {
+    registrarFalha(chaveDeFalhas, agora);
+    await armazem.concluir(linhaId, { situacao: 'falhou', json: corpoNoRh, contagens: contagensRh, motivo: 'lista-vazia-nao-gravada-no-rh' });
+    logger.warn({ unit: unit.slug, dia, retidos }, `${ID_RESGATE_LISTA}: lista sem ninguém para o RH — não gravo (a linha do dia seria perdida); tento de novo na próxima rodada`);
+    return { ...r, situacao: 'falhou', motivo: 'lista-vazia' };
   }
   const linha = linhaDoRh(caixa.slug, dia, corpoNoRh);
   let desfecho: Awaited<ReturnType<RhDaLista['gravar']>>;
@@ -372,14 +380,14 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
   } catch (err) {
     registrarFalha(chaveDeFalhas, agora);
     const incerto = err instanceof GravacaoIncerta;
-    await armazem.concluir(linhaId, { situacao: incerto ? 'incerto' : 'falhou', json: corpoNoRh, contagens, motivo: motivoSeguro(err) });
+    await armazem.concluir(linhaId, { situacao: incerto ? 'incerto' : 'falhou', json: corpoNoRh, contagens: contagensRh, motivo: motivoSeguro(err) });
     logger.warn({ unit: unit.slug, dia, incerto }, `${ID_RESGATE_LISTA}: ${incerto ? 'não sei se a lista foi gravada no RH (a próxima rodada confere antes)' : 'o RH recusou a lista'}`);
     return { ...r, situacao: incerto ? 'incerto' : 'falhou', motivo: incerto ? 'incerto' : 'falhou' };
   }
   // O RH respondeu: daqui em diante, erro do banco do agente NÃO é recusa do RH (a linha pode já estar lá): a linha local fica «gravando», fica velha e a
   // rodada seguinte a retoma, conferindo o RH antes de qualquer coisa.
   const situacao: Situacao = desfecho === 'gravado' ? 'gravado' : 'ja_gravado';
-  await armazem.concluir(linhaId, { situacao, json: corpoNoRh, contagens });
+  await armazem.concluir(linhaId, { situacao, json: corpoNoRh, contagens: contagensRh });
   logger.info({ unit: unit.slug, dia, desfecho, ...totaisDoSeco(listaRh.contagens, { fora: coleta.fora, agendas: coleta.agendas }) }, `${ID_RESGATE_LISTA}: lista ${desfecho === 'gravado' ? 'gravada no RH' : 'já estava no RH'}`);
   return { ...r, situacao };
 }

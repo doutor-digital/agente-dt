@@ -96,9 +96,9 @@ function montar(c: Cenario) {
   return { kommo, franquia, chamadas };
 }
 
-const rodar = (c: Cenario, o: { maximo?: number; confDias?: number; toleraFranquia?: boolean; timeoutFranquiaMs?: number; orcamentoFranquiaMs?: number; ritmoMs?: number } = {}) => {
+const rodar = (c: Cenario, o: { maximo?: number; confDias?: number; toleraFranquia?: boolean; toleraKommo?: boolean; timeoutFranquiaMs?: number; orcamentoFranquiaMs?: number; ritmoMs?: number } = {}) => {
   const m = montar(c);
-  return coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: o.maximo ?? 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, confDias: o.confDias, toleraFranquia: o.toleraFranquia, timeoutFranquiaMs: o.timeoutFranquiaMs, ritmoMs: o.ritmoMs, orcamentoFranquiaMs: o.orcamentoFranquiaMs, idClientDoCartao: async (l) => { if (c.idClientFalha) throw new Error('banco fora'); return c.idClients?.[l.id] ?? null; } }).then((coleta) => ({ coleta, ...m }));
+  return coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: o.maximo ?? 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, confDias: o.confDias, toleraFranquia: o.toleraFranquia, toleraKommo: o.toleraKommo, timeoutFranquiaMs: o.timeoutFranquiaMs, ritmoMs: o.ritmoMs, orcamentoFranquiaMs: o.orcamentoFranquiaMs, idClientDoCartao: async (l) => { if (c.idClientFalha) throw new Error('banco fora'); return c.idClients?.[l.id] ?? null; } }).then((coleta) => ({ coleta, ...m }));
 };
 const porK = (coleta: Awaited<ReturnType<typeof rodar>>['coleta']) => Object.fromEntries(coleta.candidatos.map((x) => [x.k, x]));
 
@@ -562,11 +562,12 @@ test('cartão sem idClient NÃO gasta vaga: 30 NÃO COMPARECEU sem agenda não e
   assert.equal(coleta.fora['cartao-sem-idclient'], 30);
 });
 
-test('o resolvedor do idClient que cai (Kommo ou banco fora) conta como falha da franquia: a rodada não sai «pronta» sem CONF e FALTOU em silêncio', async () => {
+test('o resolvedor do idClient que cai (Kommo ou banco fora) NÃO alimenta o disjuntor da franquia, mas a rodada não sai «pronta» sem CONF e FALTOU em silêncio (falha DO KOMMO)', async () => {
   const cenario = { etapas: { [ST.NAO_COMP]: [cartaoQueFaltou(801), cartaoQueFaltou(802)] }, idClientFalha: true };
-  await assert.rejects(rodar(cenario), /^Error: franquia: não consegui ler a agenda de 2 de 2/);
-  const { coleta } = await rodar(cenario, { toleraFranquia: true });
-  assert.ok(coleta.avisos.includes('franquia-agenda-falhou'));
+  await assert.rejects(rodar(cenario), /^Error: kommo: não consegui ler o idClient de 2 de 2 cartões/);
+  const { coleta } = await rodar(cenario, { toleraKommo: true });
+  assert.ok(coleta.avisos.includes('idclient-ilegivel'));
+  assert.deepEqual(coleta.agendas, { tentados: 0, falhas: 0 }); // nenhuma leitura da franquia falhou
 });
 
 // ── a revisão do #553: a COLETA (vagas, junção por pessoa, disjuntor) ───────────────────────────
@@ -762,4 +763,56 @@ test('a mesma pessoa no MESMO lote não lê a franquia duas vezes', async () => 
     idClients: { 100: 555, 101: 555 }, clientes: { 555: clienteQueFaltou('63 99999-0900') },
   });
   assert.deepEqual(chamadas.cliente, [555]);
+});
+
+// ── a 3ª revisão do #553 ────────────────────────────────────────────────────────────────────────
+
+test('R8: CONF admitido e CORTADO pelo teto continua sendo consulta marcada — o PERDIDO da mesma pessoa não entra como A (20 AGENDADO amanhã + 20 PERDIDO, teto 10)', async () => {
+  const n = 20;
+  const ag = Array.from({ length: n }, (_, i) => 100 + i);
+  const { coleta } = await rodar({
+    semana: Array.from({ length: n }, (_, i) => doContato(300 + i, 9000 + i)),
+    etapas: { [ST.AGENDADO]: ag.map((id, i) => sem(id, ST.AGENDADO, '2026-12-03', 9000 + i)) },
+    cartoesDoContato: Object.fromEntries(ag.map((id, i) => [9000 + i, [id, 300 + i]])),
+    idClients: Object.fromEntries(ag.map((id) => [id, id])), clientes: Object.fromEntries(ag.map((id) => [id, clienteAgendado('', '2026-12-03', '10:00')])),
+  }, { maximo: 10 });
+  assert.deepEqual(coleta.candidatos.filter((c) => c.origem === 'lead-perdido').map((c) => c.k), []);
+  assert.equal(coleta.candidatos.filter((c) => c.origem === 'confirmar').length, 16); // as vagas do CONF
+  assert.deepEqual([coleta.fora['consulta-marcada-em-outro-cartao'], coleta.fora['mesma-pessoa']], [4, 16]); // as 4 que o teto cortou bloqueiam o PERDIDO; as 16 que ficaram, a junção por pessoa
+});
+
+test('R7: FALTOU recusado com SESSÃO marcada (paciente em tratamento) bloqueia a pessoa — qualquer horário futuro de pé, de qualquer categoria', async () => {
+  const emTratamento: ClienteDaFranquia = { whatsapp: null, agendamentos: [...faltouEVoltou.agendamentos!, { idStatus: SPINE_STATUS.AGENDADO, dateAttendanceUtc: null, idSchedule: 3, categoryName: 'Sessão', dayLocal: '2026-12-05', timeLocal: '10:00' }] };
+  const { coleta } = await rodar({
+    etapas: { [ST.NAO_COMP]: [sem(100, ST.NAO_COMP, '2026-11-20', 9000)], [ST.COMP]: [sem(200, ST.COMP, '2026-11-25', 9000)] },
+    cartoesDoContato: { 9000: [100, 200] }, idClients: { 100: 555 }, clientes: { 555: emTratamento },
+  });
+  assert.deepEqual(lista(coleta, 150).corpo.leads, []);
+  assert.equal(coleta.fora['consulta-marcada-em-outro-cartao'], 1);
+});
+
+test('FALTOU recusado SEM agenda lida (sem idClient) não bloqueia: o cartão COMPARECEU da pessoa segue como B (o que o código garante)', async () => {
+  const { coleta } = await rodar({
+    etapas: { [ST.NAO_COMP]: [sem(100, ST.NAO_COMP, '2026-11-20', 9000)], [ST.COMP]: [sem(200, ST.COMP, '2026-11-25', 9000)] }, cartoesDoContato: { 9000: [100, 200] },
+  });
+  assert.deepEqual(lista(coleta, 150).corpo.leads.map((l) => [l.k, l.g]), [['200', 'B']]);
+});
+
+test('um cartão não é contado duas vezes em `fora` (motivo da porta + além do teto)', async () => {
+  const ids = Array.from({ length: 30 }, (_, i) => 100 + i);
+  const { coleta } = await rodar({ etapas: { [ST.NAO_COMP]: ids.map((id) => cartaoQueFaltou(id)) } }, { maximo: 10 });
+  const total = Object.values(coleta.fora).reduce((a, b) => a + b, 0);
+  assert.equal(total, 30); // 30 cartões, 30 motivos (todos «cartao-sem-idclient»)
+});
+
+test('«confFaltouContaVaga: false» (ligado sem a trava): FALTOU lido não gasta o teto e o B continua sendo buscado', async () => {
+  const faltosos = Array.from({ length: 16 }, (_, i) => 100 + i);
+  const cenario = {
+    contatos: Object.fromEntries(faltosos.map((id) => [id + 5000, { nome: `F${id} Teste`, telefone: null }])),
+    etapas: { [ST.NAO_COMP]: faltosos.map((id) => cartaoQueFaltou(id)), [ST.COMP]: Array.from({ length: 10 }, (_, i) => sem(300 + i, ST.COMP, '2026-11-25')) },
+    idClients: Object.fromEntries(faltosos.map((id) => [id, id])), clientes: Object.fromEntries(faltosos.map((id) => [id, clienteQueFaltou(null)])),
+  };
+  const m = montar(cenario);
+  const coleta = await coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 10, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, confFaltouContaVaga: false, idClientDoCartao: async (l) => cenario.idClients[l.id] ?? null });
+  assert.equal(coleta.candidatos.filter((c) => c.origem === 'avaliou-nao-fechou').length, 10);
 });

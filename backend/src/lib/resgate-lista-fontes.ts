@@ -31,7 +31,7 @@ import { ETAPA, type Funil } from './franquia-move.js';
 import type { Funis } from './franquia-sync-worker.js';
 import { epochDoValor, valorDoCampo } from './ponte-fila.js';
 import { contatoPrincipal, cartaoMostraConsulta, pessoaDoCartao, porQueNaoTocar, type MotivosNativos } from './rotina-nucleo.js';
-import { CONF_DIAS_PADRAO, ORIGENS, chaveDoTelefone, decidirDaFranquia, proximaConsultaFutura, relogioDaUnidade, telefoneDaLista, variantesDoTelefone, type AgendamentoDaPessoa, type Candidato, type Origem } from './resgate-lista.js';
+import { CONF_DIAS_PADRAO, ORIGENS, chaveDoTelefone, decidirDaFranquia, relogioDaUnidade, temHorarioFuturoMarcado, telefoneDaLista, variantesDoTelefone, type AgendamentoDaPessoa, type Candidato, type Origem } from './resgate-lista.js';
 
 const DIA_S = 86_400;
 const ID_PERDIDO = 143;
@@ -85,6 +85,8 @@ export interface EntradaDaColeta {
   confDias?: number;
   /** o `idClient` da franquia que o cartão JÁ SABE (campo «⚙ idClient» ou vínculo da Sofia); null = não sabe. Sem este resolvedor, CONF e FALTOU não saem. */
   idClientDoCartao?: (lead: KommoLead) => Promise<IdClientDoCartao>;
+  /** CONF e FALTOU gastam vaga? (padrão sim) Falso quando não vão ao RH (unidade ligada sem a trava): lidos só para os bloqueios, sem tomar o lugar de quem vai gravado */
+  confFaltouContaVaga?: boolean;
   /** o teto do CONF (vagas à parte do resgate); sem ele, o mesmo de `maximo` */
   maximoConf?: number;
   /** o fuso da unidade (o do `ag` e do «já passou»); sem ele, `tz` */
@@ -294,8 +296,9 @@ function comTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
  * orçamento de TEMPO da franquia (só o que se esperou por ela) ou do limite de leituras, a leitura PARA com aviso e a rodada segue. Uma franquia lenta não pode comer a janela das 07h às 12h
  * das outras unidades.
  *
- * QUEM TEM CONSULTA MARCADA NÃO É RESGATE: o cartão de CONF que a porta recusa (sem idClient, fora da janela, vaga cheia, disjuntor…) e o de FALTOU recusado cuja agenda mostra consulta de pé
- * BLOQUEIAM a pessoa para os outros cartões dela (`consulta-marcada-em-outro-cartao`). Só vai como B quem foi atendido e NÃO tem nada marcado.
+ * QUEM TEM CONSULTA MARCADA NÃO É RESGATE: o cartão de CONF que a porta recusa (sem idClient, fora da janela, vaga cheia, disjuntor…) e o de FALTOU recusado cuja agenda mostra horário futuro
+ * BLOQUEIAM a pessoa para os outros cartões dela (`consulta-marcada-em-outro-cartao`). O FALTOU recusado bloqueia com QUALQUER horário futuro de pé na agenda lida (consulta ou sessão); sem agenda lida
+ * (sem idClient, franquia fora) não bloqueia: ali a pessoa pode ir como B se foi atendida. Um CONF que não ficou (teto, outro cartão, o que for) também bloqueia.
  */
 async function escolherQuemFica(
   e: EntradaDaColeta, motivosNativos: MotivosNativos | null, lidos: DoCartao[], coleta: Coleta, leitura: LeituraDaFranquia,
@@ -323,21 +326,31 @@ async function escolherQuemFica(
   const agendaLida = new Map<number, AgendamentoDaPessoa[]>();
   let nConf = 0;
   let nResgate = 0;
-  const cheio = (i: DoCartao) => (ehConf(i) ? nConf >= vagasConf : nResgate >= vagasResgate);
+  const cheio = (i: DoCartao) => (ehConfOuFaltou(i) && !contaVaga ? false : ehConf(i) ? nConf >= vagasConf : nResgate >= vagasResgate);
   const freio = Math.max((vagasConf + vagasResgate) * 2, LOTE_DE_CONFERENCIA);
   let tentados = 0;
   let falhas = 0;
   let proximo = 0;
-  let alemDoTeto = 0;
+  /** cartões que já foram contados em `fora` (um cartão, um motivo: a coleta não conta o mesmo cartão duas vezes) */
+  const contados = new Set<number>();
+  const marca = (i: DoCartao, codigo: string) => {
+    if (contados.has(i.lead.id)) return;
+    contados.add(i.lead.id);
+    conta(coleta.fora, codigo);
+  };
+  let idClientTentados = 0;
+  let idClientFalhas = 0;
+  /** CONF e FALTOU contam vaga? Não quando não vão ao RH (unidade ligada sem a trava da Suzanne): senão tomariam o lugar do que vai gravado */
+  const contaVaga = e.confFaltouContaVaga !== false;
 
   /** A porta da franquia para CONF e FALTOU. true = a pessoa tem `ag` (e `df`) válidos pelas regras e pode gastar vaga. */
   const admitirPelaFranquia = async (i: DoCartao): Promise<boolean> => {
     if (!e.franquia || !e.idClientDoCartao) {
-      conta(coleta.fora, 'sem-franquia-para-agenda');
+      marca(i, 'sem-franquia-para-agenda');
       return false;
     }
     if (leitura.parou) {
-      conta(coleta.fora, 'franquia-parou-de-ler');
+      marca(i, 'franquia-parou-de-ler');
       return false;
     }
     if (leitura.gastoMs > orcamentoMs) {
@@ -345,7 +358,7 @@ async function escolherQuemFica(
         leitura.limite = 'franquia-orcamento-de-tempo';
         coleta.avisos.push(leitura.limite);
       }
-      conta(coleta.fora, 'franquia-parou-de-ler');
+      marca(i, 'franquia-parou-de-ler');
       return false;
     }
     if (leitura.leituras >= maxLeituras) {
@@ -353,14 +366,14 @@ async function escolherQuemFica(
         leitura.limite = 'franquia-limite-de-leituras';
         coleta.avisos.push(leitura.limite);
       }
-      conta(coleta.fora, 'agenda-alem-do-limite-de-leituras');
+      marca(i, 'agenda-alem-do-limite-de-leituras');
       return false;
     }
     const falhou = (): false => {
       leitura.tentados++;
       leitura.falhas++;
       leitura.seguidas++;
-      conta(coleta.fora, 'nao-consegui-conferir');
+      marca(i, 'nao-consegui-conferir');
       if (leitura.seguidas >= FALHAS_SEGUIDAS_ATE_PARAR) {
         leitura.parou = 'franquia-falhas-seguidas';
         coleta.avisos.push(leitura.parou);
@@ -370,17 +383,21 @@ async function escolherQuemFica(
       return false;
     };
     let idClient: IdClientDoCartao;
+    idClientTentados++;
     try {
       idClient = await e.idClientDoCartao(i.lead);
     } catch {
-      return falhou();
+      // ler o idClient (campos do Kommo, vínculo no banco) NÃO é falha da franquia: não alimenta o disjuntor; a coleta confere no fim se foi tudo (falha DO KOMMO)
+      idClientFalhas++;
+      marca(i, 'nao-consegui-ler-idclient');
+      return false;
     }
     if (idClient === 'discordam') {
-      conta(coleta.fora, 'idclient-do-cartao-e-do-vinculo-discordam');
+      marca(i, 'idclient-do-cartao-e-do-vinculo-discordam');
       return false;
     }
     if (!idClient) {
-      conta(coleta.fora, 'cartao-sem-idclient');
+      marca(i, 'cartao-sem-idclient');
       return false;
     }
     leitura.leituras++;
@@ -398,7 +415,7 @@ async function escolherQuemFica(
     leitura.tentados++;
     leitura.seguidas = 0;
     if (!cliente) {
-      conta(coleta.fora, 'franquia-nao-conhece-o-idclient');
+      marca(i, 'franquia-nao-conhece-o-idclient');
       return false;
     }
     // o cadastro tem de ser da MESMA linha telefônica do contato do cartão (quando os dois têm telefone): `⚙ idClient` gravado errado não vira a agenda de outra pessoa
@@ -406,7 +423,7 @@ async function escolherQuemFica(
     const doCartao = telefoneDaLista(contato !== null ? (await contatosDe([contato])).get(contato)?.telefone : null);
     const doCadastro = telefoneDaLista(cliente.whatsapp);
     if (doCartao && doCadastro && chaveDoTelefone(doCartao) !== chaveDoTelefone(doCadastro)) {
-      conta(coleta.fora, 'idclient-de-outro-telefone');
+      marca(i, 'idclient-de-outro-telefone');
       return false;
     }
     const agenda: AgendamentoDaPessoa[] = (cliente.agendamentos ?? []).map((s) => ({
@@ -418,7 +435,7 @@ async function escolherQuemFica(
     agendaLida.set(i.lead.id, agenda);
     const d = decidirDaFranquia(i.origem, agenda, { ...relogio, confDias });
     if (!d.ok) {
-      conta(coleta.fora, `franquia-${d.descarte}`);
+      marca(i, `franquia-${d.descarte}`);
       return false;
     }
     daFranquia.set(i.lead.id, { agenda, whatsapp: cliente.whatsapp });
@@ -433,7 +450,7 @@ async function escolherQuemFica(
     if (ehConf(i) && cheio(i)) v = 'bloqueia'; // CONF sem vaga: a pessoa TEM consulta marcada, só não coube na lista de confirmação
     else if (await admitirPelaFranquia(i)) v = 'admitido';
     else if (ehConf(i)) v = 'bloqueia'; // CONF recusado (sem idClient, fora da janela, disjuntor…): o cartão AGENDADO continua sendo uma consulta marcada
-    else v = proximaConsultaFutura(agendaLida.get(i.lead.id) ?? [], relogio.agoraLocal) ? 'bloqueia' : 'solto'; // FALTOU recusado: só prende se a agenda mostra consulta de pé
+    else v = temHorarioFuturoMarcado(agendaLida.get(i.lead.id) ?? [], relogio.agoraLocal) ? 'bloqueia' : 'solto'; // FALTOU recusado: prende se a agenda LIDA mostra qualquer horário futuro (consulta OU sessão); sem agenda lida (sem idClient, franquia fora) não prende
     vereditos.set(i.lead.id, v);
     return v;
   };
@@ -455,17 +472,17 @@ async function escolherQuemFica(
     noLote.clear();
     for (const i of lote) {
       if (cheio(i)) {
-        alemDoTeto++;
+        marca(i, 'alem-do-teto');
         recusados.add(i.lead.id);
         continue;
       }
       if (pessoas.has(pessoaDoCartao(i.lead)) || noLote.has(pessoaDoCartao(i.lead))) {
-        conta(coleta.fora, 'mesma-pessoa'); // a mesma pessoa no mesmo lote não lê a franquia duas vezes
+        marca(i, 'mesma-pessoa'); // a mesma pessoa no mesmo lote não lê a franquia duas vezes
         recusados.add(i.lead.id);
         continue;
       }
       if (await outroCartaoBloqueia(i)) {
-        conta(coleta.fora, 'consulta-marcada-em-outro-cartao');
+        marca(i, 'consulta-marcada-em-outro-cartao');
         recusados.add(i.lead.id);
         continue;
       }
@@ -504,18 +521,20 @@ async function escolherQuemFica(
               ? 'outro-cartao-nao-quer'
               : null;
       }
-      if (motivo) {
-        conta(coleta.fora, motivo);
-        continue;
-      }
       const pessoa = pessoaDoCartao(i.lead);
-      if (pessoas.has(pessoa) || cheio(i)) {
-        conta(coleta.fora, pessoas.has(pessoa) ? 'mesma-pessoa' : 'alem-do-teto');
+      // quem tem consulta marcada em outro cartão CONF/FALTOU desta pessoa (que acabou de ser cortado nesta mesma passada, por exemplo) não entra
+      const bloqueada = !motivo && (await outroCartaoBloqueia(i));
+      const porque = motivo ?? (bloqueada ? 'consulta-marcada-em-outro-cartao' : pessoas.has(pessoa) ? 'mesma-pessoa' : cheio(i) ? 'alem-do-teto' : null);
+      if (porque) {
+        marca(i, porque);
+        // um CONF que NÃO ficou (teto, outro cartão, o que for) continua sendo uma consulta marcada: bloqueia a pessoa para os outros cartões dela
+        if (ehConf(i)) vereditos.set(i.lead.id, 'bloqueia');
         continue;
       }
       pessoas.add(pessoa);
-      if (ehConf(i)) nConf++;
-      else nResgate++;
+      if (ehConf(i)) {
+        if (contaVaga) nConf++;
+      } else if (contaVaga || !ehConfOuFaltou(i)) nResgate++;
       fica.push(i);
     }
   }
@@ -523,8 +542,14 @@ async function escolherQuemFica(
     if (!e.toleraKommo) throw new Error(`kommo: não consegui ver os outros cartões de ${falhas} de ${tentados} pessoas`);
     coleta.avisos.push('outros-cartoes-nao-conferidos');
   }
-  alemDoTeto += ordenados.length - proximo;
+  // quem nem chegou a ser conferido (e que ainda não foi contado por outro motivo) é «além do teto»
+  const alemDoTeto = ordenados.slice(proximo).filter((c) => !contados.has(c.lead.id)).length;
   if (alemDoTeto > 0) coleta.fora['alem-do-teto'] = (coleta.fora['alem-do-teto'] ?? 0) + alemDoTeto;
+  // o idClient dos cartões CONF/FALTOU que não deu para ler (campos do Kommo, vínculo no banco) é falha DO KOMMO, não da franquia: metade ou mais derruba a rodada (ou segue avisando, se tolerada)
+  if (idClientFalhas > 0 && idClientFalhas * 2 >= idClientTentados) {
+    if (!e.toleraKommo) throw new Error(`kommo: não consegui ler o idClient de ${idClientFalhas} de ${idClientTentados} cartões — a lista ficaria sem CONF e FALTOU`);
+    coleta.avisos.push('idclient-ilegivel');
+  }
   return fica;
 }
 
