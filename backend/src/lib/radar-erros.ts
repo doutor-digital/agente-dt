@@ -540,7 +540,7 @@ export const QUEIXAS: readonly Queixa[] = [
   { n: 3, nome: 'Horário inventado / reservou sem marcar / "te confirmo à tarde"', sinais: ['reservou_sem_marcar', 'prometeu_nao_marcou', 'horario_inventado', 'manha_ou_tarde'] },
   { n: 4, nome: 'Preço / convênio / sinal errado', sinais: ['preco'], lacuna: 'só o que a trava pegou; preço errado que passou sem a trava não deixa rastro' },
   { n: 5, nome: 'Vazamento de bastidor', sinais: ['bastidor_bloqueado', 'bastidor'], lacuna: 'o vazamento que PASSOU não tem sinal independente (a trava e qualquer detector nosso usam a mesma regra)' },
-  { n: 6, nome: 'Objeção inventada', sinais: ['objecao_inventada', 'nao_entendeu', 'irritacao'], lacuna: 'só existe desde a trava do #469 (26/11): antes dela a objeção inventada não deixava passo; a sonda de 113/90 d foi medida à parte' },
+  { n: 6, nome: 'Objeção inventada', sinais: ['objecao_inventada', 'nao_entendeu', 'irritacao'], lacuna: 'o passo só existe desde 23/10 (primeiro registro em produção): antes dele a objeção inventada não deixava rastro; a sonda de 113 em 90 d foi medida à parte' },
   { n: 7, nome: 'Pergunta repetida', sinais: ['pergunta_repetida', 'repetiu_info'] },
   { n: 8, nome: 'Botões / áudio / cartão de chegada não saem', sinais: ['sessao_web'] },
   { n: 9, nome: 'Foto / comprovante não lido', sinais: ['foto_nao_lida'] },
