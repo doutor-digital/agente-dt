@@ -187,6 +187,7 @@ export const ANUNCIOS_JS = String.raw`
     if (e === 'ok' && ca.moeda) top.appendChild(el('span', 'moeda', String(ca.moeda).toUpperCase() + ' · em ' + moedaNome(ca.moeda)));
     else if (e === 'escolher') top.appendChild(selo('Falta escolher a conta', 'seco'));
     else if (e === 'sem_token') top.appendChild(selo('Falta ligar', 'off'));
+    else if (e === 'ok') top.appendChild(selo('Moeda não informada', 'seco'));
     else top.appendChild(selo('Com problema', 'ruim'));
     c.appendChild(top);
     if (e === 'sem_token') { c.appendChild(vazioComIcone('ligar', 'A Meta desta clínica ainda não foi ligada. A Doutor Digital precisa conectar o acesso aos anúncios.')); box.appendChild(c); return; }

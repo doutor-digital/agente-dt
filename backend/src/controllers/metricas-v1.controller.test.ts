@@ -234,12 +234,13 @@ test('o gestor da lista de e-mails de Parauapebas NÃO vale numa conta de clíni
   assert.equal(r.corpo.semPermissao, true);
 });
 
-test('a API é só leitura: POST/PUT/DELETE = 405 com Allow, caminho que não existe = 404 (nunca cai no login do console)', () => {
+test('a API é de leitura: POST/PUT/DELETE em rota que não aceita = 405 com Allow e a mensagem cita a única escrita; caminho que não existe = 404 (nunca cai no login do console)', () => {
   for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
     const r = resp();
     rotaV1NaoExiste(pedido('admin', {}, {}, method), asRes(r));
     assert.equal(r.codigo, 405);
     assert.equal(r.cab.Allow, 'GET, HEAD');
+    assert.match(r.corpo.error, /POST \/api\/v1\/anuncios\/conta/, 'não diz «só leitura»: existe uma escrita');
   }
   const nao = resp();
   rotaV1NaoExiste(pedido('admin'), asRes(nao));

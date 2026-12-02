@@ -325,6 +325,6 @@ export function paginaMetricasHandler(_req: Request, res: Response): void {
 
 /** O que sobra sob `/v1`: a API é só de leitura (POST/PUT/PATCH/DELETE = 405) e o resto não existe (404). Sem isto o `requireAuth` do console responderia 401. */
 export function rotaV1NaoExiste(req: Request, res: Response): void {
-  if (req.method !== 'GET' && req.method !== 'HEAD') res.set('Allow', 'GET, HEAD').status(405).json({ error: 'a API de métricas é só de leitura (GET)' });
+  if (req.method !== 'GET' && req.method !== 'HEAD') res.set('Allow', 'GET, HEAD').status(405).json({ error: 'método não permitido: a API de métricas é de leitura (GET); a única escrita é POST /api/v1/anuncios/conta' });
   else res.status(404).json({ error: 'endpoint não encontrado' });
 }
