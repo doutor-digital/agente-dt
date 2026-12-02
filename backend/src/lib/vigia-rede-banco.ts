@@ -140,14 +140,14 @@ export function criarLeituraDoBanco(): Leitura {
              AND left(m.content, ${PREFIXO_DA_FRASE.length}::int) = ${PREFIXO_DA_FRASE}
         ),
         -- Parte do TRACE (índice em execution_traces.created_at) e só então liga aos passos pelo índice de trace_id: partir de execution_steps
-        -- (1,26 mi de linhas) lia ~86 mil páginas a cada 5 min (650–726 ms); assim são ~5 ms. O trace nasce antes do passo, daí a folga de 15 min.
+        -- (1,26 mi de linhas) lia ~86 mil páginas a cada 5 min (650–726 ms); assim são ~5 ms. O trace nasce antes do passo (turno retomado depois de deploy cria o passo bem depois), daí a folga de 2 h.
         passagem AS (
           SELECT tr.unit_id AS unidade_id, tr.lead_id AS lead, u.name AS unidade
             FROM execution_traces tr
             CROSS JOIN t
             JOIN execution_steps s ON s.trace_id = tr.id
             LEFT JOIN units u ON u.id = tr.unit_id
-           WHERE tr.created_at >= t.agora - ((${janelaMin}::int + 15) * interval '1 minute')
+           WHERE tr.created_at >= t.agora - ((${janelaMin}::int + 120) * interval '1 minute')
              AND tr.created_at <= t.agora
              AND s.created_at >= t.agora - (${janelaMin}::int * interval '1 minute')
              AND s.created_at <= t.agora

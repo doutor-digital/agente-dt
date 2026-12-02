@@ -134,7 +134,7 @@ export async function decidirPorFalhaDoModelo(args: {
  *  1. o aviso do SINAL DE ALERTA pelo código (`passe`): a frase do passe vale — inclusive quando a pausa do alerta falha (avisou:false) e a frase
  *     fica mesmo assim (§ achado 1 do #559: antes a frase de instabilidade a trocava);
  *  2. só se ninguém pausou neste turno (nem o passe, nem o modelo antes de cair), a chave `erro-passa-a-equipe` decide — e só TROCA o texto
- *     quando a conversa de fato passou à equipe (`passouAEquipe`).
+ *     quando a conversa de fato passou à equipe (`passouAEquipe`) E o texto ainda é o de sempre (a frase do alerta nunca é trocada).
  */
 export async function textoQuandoAIANaoRespondeu(args: {
   textoDeSempre: string;
@@ -155,5 +155,7 @@ export async function textoQuandoAIANaoRespondeu(args: {
   }
   if (jaPausado) return texto;
   const decisao = await args.decidir();
-  return decisao.passouAEquipe ? decisao.texto : texto;
+  // Só troca quando a conversa passou à equipe E o texto ainda é o de sempre: se o passe de alerta falhou 2x e deixou a frase DELE (que pode trazer
+  // orientação de pronto-socorro), uma pausa comum que pegou depois não a substitui pela frase de passagem.
+  return decisao.passouAEquipe && texto === args.textoDeSempre ? decisao.texto : texto;
 }
