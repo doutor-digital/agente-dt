@@ -330,6 +330,15 @@ export function linhasPorAnuncio(leads: LeadAnalisado[], anuncios: ReadonlyMap<s
 }
 
 /**
+ * A linha em que o lead cai na tabela «por campanha»: a campanha da Meta (quando o anúncio dele está na lista do gasto), senão o próprio anúncio, senão o código da campanha; `null` = «sem campanha gravada».
+ * É a regra de `linhasPorCampanha`, exportada para quem precisa contar OUTRA coisa (ex.: comparecimento, em `/api/v1/funil`) nas mesmas linhas.
+ */
+export function chaveDaCampanhaDoLead(lead: Pick<LeadAnalisado, 'anuncioId' | 'codigo'>, porAnuncio: ReadonlyMap<string, LinhaAnuncio>): string | null {
+  const g = lead.anuncioId ? porAnuncio.get(lead.anuncioId) : undefined;
+  return g ? `camp:${g.campanhaId}` : lead.anuncioId ? `ad:${lead.anuncioId}` : lead.codigo ? `cod:${lead.codigo}` : null;
+}
+
+/**
  * «Por campanha» do gestor: a campanha da Meta (quando o anúncio do lead está na lista do gasto), senão o próprio anúncio / código.
  * Campanha que gastou e não trouxe lead aparece (dinheiro gasto sem retorno é o que o gestor mais precisa ver).
  */
@@ -345,8 +354,7 @@ export function linhasPorCampanha(leads: LeadAnalisado[], gastos: readonly Linha
   }
   const sem = linhaVazia('sem', 'Sem campanha gravada', null, null);
   for (const lead of leads) {
-    const g = lead.anuncioId ? porAnuncio.get(lead.anuncioId) : undefined;
-    const chave = g ? `camp:${g.campanhaId}` : lead.anuncioId ? `ad:${lead.anuncioId}` : lead.codigo ? `cod:${lead.codigo}` : null;
+    const chave = chaveDaCampanhaDoLead(lead, porAnuncio);
     if (!chave) {
       somarLead(sem, lead);
       continue;

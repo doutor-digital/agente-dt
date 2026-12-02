@@ -15,7 +15,7 @@ import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { contaPedida, contextoDaRequisicao, unidadeEDaConta } from '../lib/conta-da-requisicao.js';
 import { conferirSessao, podeVerGestaoNaConta } from '../lib/chatwoot-sessao.js';
-import { sessaoDosCabecalhos } from '../lib/funil-chatwoot.js';
+import { sessaoDosCabecalhos, type SessaoChatwoot } from '../lib/funil-chatwoot.js';
 import { unidadesConfiguradas } from '../lib/chatwoot-unidades.js';
 import { resolverCredencialDeAnuncio, vinculosDasUnidades } from '../lib/meta-ads-conta.js';
 import { contaChatwootDoAmbiente, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
@@ -31,8 +31,10 @@ import { agregarModelos, janelaConhecida, montarCustosDaUnidade, somarTotais, to
 export interface Aberto {
   ctx: ContextoChatwoot;
   conta: number;
-  /** quem está logado (para a auditoria de quem escolheu a conta de anúncios) */
-  quem: { nome: string; email: string | null };
+  /** quem está logado (para a auditoria de quem escolheu a conta de anúncios); `id` e `papel` montam o `Acesso` das telas Gestor/Marketing (`/v1/funil`) */
+  quem: { nome: string; email: string | null; id: number | null; papel: string | null };
+  /** o login do Chatwoot da pessoa (as leituras do CRM vão com ele: ela só vê o que o Chatwoot deixa) */
+  sessao: SessaoChatwoot;
 }
 
 /** A porta de entrada: sessão do Chatwoot válida + membro da conta pedida + gestão. Qualquer falha já respondeu. */
@@ -58,7 +60,7 @@ export async function abrir(req: Request, res: Response): Promise<Aberto | null>
     res.status(403).json({ error: 'as métricas são só para a gestão da conta. Peça acesso à administradora.', semPermissao: true });
     return null;
   }
-  return { ctx: r.ctx, conta: r.ctx.conta!.conta, quem: { nome: r.quem.nome, email: r.quem.email } };
+  return { ctx: r.ctx, conta: r.ctx.conta!.conta, quem: { nome: r.quem.nome, email: r.quem.email, id: r.quem.id, papel: r.quem.papel }, sessao };
 }
 
 export type UnidadeCarregada = {

@@ -222,7 +222,7 @@ function invalidarConta(conta: number): void {
   leituraDoFunil.invalidar(conta);
   definicoesGuardadas.delete(conta);
   geracaoDasDefinicoes.set(conta, (geracaoDasDefinicoes.get(conta) ?? 0) + 1);
-  for (const k of [...prontas.keys()]) if (/^(op|mk|gs)\|/.test(k) && k.split('|')[1] === String(conta)) prontas.delete(k);
+  for (const k of [...prontas.keys()]) if (/^(op|mk|gs|fv1)\|/.test(k) && k.split('|')[1] === String(conta)) prontas.delete(k);
 }
 
 /** Chama o Chatwoot com o login da pessoa (menu/aba) ou, só no link avulso do João, com o token da conta. Escrever invalida a leitura guardada da conta. */
@@ -365,7 +365,7 @@ export async function funilHojeHandler(req: Request, res: Response): Promise<voi
 /** Resposta pronta por pessoa+tela por 45 s, e pedido igual em andamento vira um só: o botão de atualizar não vira rajada no Chatwoot. */
 const prontas = new Map<string, { ate: number; v: unknown }>();
 const emAndamento = new Map<string, Promise<unknown>>();
-async function memo<T>(chave: string, vale: number, fn: () => Promise<T>): Promise<T> {
+export async function memo<T>(chave: string, vale: number, fn: () => Promise<T>): Promise<T> {
   const hit = prontas.get(chave);
   if (hit && hit.ate > Date.now()) return hit.v as T;
   const andando = emAndamento.get(chave);
@@ -492,10 +492,10 @@ export async function referralsDe(a: Acesso, conversas: Array<{ id: number; caix
   return { mapa, semLer: Math.max(0, faltam.length - alvo.length), falhas };
 }
 
-const slugDaCaixa = (c: any): string | null => CAIXAS_REGUA[Number(c?.inbox_id)] ?? null;
+export const slugDaCaixa = (c: any): string | null => CAIXAS_REGUA[Number(c?.inbox_id)] ?? null;
 
 /** As conversas das caixas de unidade que a pessoa enxerga (com o login dela), e os slugs dessas unidades. */
-async function conversasDasUnidades(a: Acesso, caixa: number): Promise<{ conversas: any[]; slugs: string[]; cortou: boolean }> {
+export async function conversasDasUnidades(a: Acesso, caixa: number): Promise<{ conversas: any[]; slugs: string[]; cortou: boolean }> {
   const { paginas, cortou } = await lerCaixas(a, caixa, 24, true, 4);
   const mapa = etapasDoContexto(a.c);
   const conversas = conversasDasPaginas(paginas).filter((c) => slugDaCaixa(c)).map((c) => conversaCrua(mapa, c));
@@ -503,7 +503,7 @@ async function conversasDasUnidades(a: Acesso, caixa: number): Promise<{ convers
 }
 
 /** As conversas criadas na janela, as mais novas primeiro (é a ordem em que a campanha é lida). */
-const doPeriodoDe = (conversas: any[], j: JanelaDoPeriodo) =>
+export const doPeriodoDe = (conversas: any[], j: JanelaDoPeriodo) =>
   conversas.filter((c) => criadaNaJanela(c, j)).sort((x, y) => Number(y.created_at) - Number(x.created_at));
 
 /** O Gestor lida com dinheiro por dia: «Manhã» (18h de ontem até agora) não cabe nele, vira «Fim do dia». */
@@ -513,7 +513,7 @@ const periodoDe = (req: Request, soDias = false) => {
 };
 const caixaDe = (req: Request) => (Number.isInteger(Number(req.query.caixa)) ? Number(req.query.caixa) : 0);
 
-function avisosDeLeitura(o: { cortou: boolean; semLer: number; falhas: number }): string[] {
+export function avisosDeLeitura(o: { cortou: boolean; semLer: number; falhas: number }): string[] {
   const l: string[] = [];
   if (o.cortou) l.push('A caixa tem mais conversas do que a tela lê de uma vez: os números podem estar abaixo do real.');
   if (o.semLer > 0) l.push(`${o.semLer} conversa(s) do período ficaram sem leitura da campanha (limite por pedido) e entraram em «Sem campanha gravada». Atualize para ler mais.`);
@@ -522,7 +522,7 @@ function avisosDeLeitura(o: { cortou: boolean; semLer: number; falhas: number })
 }
 
 // Investido (Meta) e Faturado (franquia), por unidade. Cada fonte falha sozinha: a tela diz qual e por quê, e calcula o resto.
-async function gastosDasUnidades(slugs: string[], de: string, ate: string): Promise<{ investido: Investido; linhas: LinhaAnuncio[] }> {
+export async function gastosDasUnidades(slugs: string[], de: string, ate: string): Promise<{ investido: Investido; linhas: LinhaAnuncio[] }> {
   if (!slugs.length) return { investido: { estado: 'conectar', valor: null, moeda: null, motivo: 'Nenhuma caixa com unidade ligada.' }, linhas: [] };
   const linhas: LinhaAnuncio[] = [];
   const faltam: string[] = [];
@@ -603,7 +603,7 @@ async function gastoDiarioDasUnidades(slugs: string[], de: string, ate: string):
 }
 
 const faturadoPronto = new Map<string, { ate: number; v: Faturado }>();
-async function faturadoDasUnidades(slugs: string[], de: string, ate: string): Promise<Faturado> {
+export async function faturadoDasUnidades(slugs: string[], de: string, ate: string): Promise<Faturado> {
   if (!slugs.length) return { valor: null, fonte: null, motivo: 'Nenhuma caixa com unidade ligada.' };
   const chave = `${[...slugs].sort().join(',')}|${de}|${ate}`;
   const hit = faturadoPronto.get(chave);
