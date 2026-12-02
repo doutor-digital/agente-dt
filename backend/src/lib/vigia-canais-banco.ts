@@ -11,7 +11,7 @@
  *   NADA vai para cliente: só o grupo da equipe e o João. O grupo NASCE DESLIGADO (sem env = só Telegram).
  *
  * Quem roda: só o líder (`worker-lease`), de 10 em 10 min (a Graph API, de 30 em 30). Desligar tudo: `VIGIA_CANAIS_DESLIGADO=1`;
- * ligar só algumas partes: `VIGIA_CANAIS_PARTES=silencio,evolution,meta` (padrão: as três).
+ * ligar só algumas partes: `VIGIA_CANAIS_PARTES=silencio,evolution,sessao,meta` (padrão: as quatro).
  *
  * Datas: `execution_traces.created_at` é `timestamp` SEM fuso, gravado em UTC (Prisma), com o banco em America/Sao_Paulo — por isso as
  * janelas partem de um instante ISO com `Z` e as leituras convertem para UTC sem fuso, como em `vigia-rede-banco.ts`.
@@ -22,11 +22,13 @@ import { logger } from './logger.js';
 import { enviarPelaEvolutionComResultado } from './alerta-whatsapp.js';
 import { credenciaisDaUnidade } from './whatsapp-meta.js';
 import { criarStoreDoBanco, enviarAvisoDoVigia } from './vigia-rede-banco.js';
+import { DEPS_DO_FREIO } from './sessao-web-freio.js';
 import type { EstadoStore } from './vigia-rede.js';
 import {
   LIMIARES_CANAIS,
   ORIGINS_VIGIADAS,
   problemaDeEvolution,
+  problemaDeSessaoWeb,
   problemaDeSilencio,
   problemasDaMeta,
   rodarVigiaDeCanais,
@@ -39,14 +41,14 @@ import {
 } from './vigia-canais.js';
 
 export const VIGIA_CANAIS_TICK_MS = Number(process.env.VIGIA_CANAIS_TICK_MS) || 10 * 60_000;
-const PREFIXOS: Record<Parte, string> = { silencio: 'canal:', evolution: 'evolution:', meta: 'meta:' };
+const PREFIXOS: Record<Parte, string> = { silencio: 'canal:', evolution: 'evolution:', sessao: 'sessaoweb:', meta: 'meta:' };
 
-export type Parte = 'silencio' | 'evolution' | 'meta';
+export type Parte = 'silencio' | 'evolution' | 'sessao' | 'meta';
 
 /** Quais partes estão ligadas (padrão: as três). `VIGIA_CANAIS_DESLIGADO=1` desliga tudo. */
 export function partesLigadas(env: NodeJS.ProcessEnv = process.env): Set<Parte> {
   if (env.VIGIA_CANAIS_DESLIGADO === '1') return new Set();
-  const todas: Parte[] = ['silencio', 'evolution', 'meta'];
+  const todas: Parte[] = ['silencio', 'evolution', 'sessao', 'meta'];
   const lista = String(env.VIGIA_CANAIS_PARTES ?? '')
     .split(',')
     .map((x) => x.trim().toLowerCase())
@@ -56,7 +58,7 @@ export function partesLigadas(env: NodeJS.ProcessEnv = process.env): Set<Parte> 
 
 /** Nomes em VIGIA_CANAIS_PARTES que não existem (para o log dizer qual é, em vez de parecer que o vigia foi desligado). */
 export function partesInvalidas(env: NodeJS.ProcessEnv = process.env): string[] {
-  const validas = ['silencio', 'evolution', 'meta'];
+  const validas = ['silencio', 'evolution', 'sessao', 'meta'];
   return String(env.VIGIA_CANAIS_PARTES ?? '')
     .split(',')
     .map((x) => x.trim().toLowerCase())
@@ -65,6 +67,9 @@ export function partesInvalidas(env: NodeJS.ProcessEnv = process.env): string[] 
 
 /** O aviso de qualidade diário antigo (`qualidade-numero-worker`) cala quando esta parte lê o mesmo número: um problema, um aviso. */
 export const vigiaDaMetaLigado = (env: NodeJS.ProcessEnv = process.env): boolean => partesLigadas(env).has('meta');
+
+/** A parte `sessao` avisa a sessão web do Kommo no Telegram: os avisos antigos («Áudio falhou», guardião da voz) calam para o João não receber a mesma causa duas vezes. */
+export const vigiaDaSessaoLigado = (env: NodeJS.ProcessEnv = process.env): boolean => partesLigadas(env).has('sessao');
 
 // ---------------------------------------------------------------------------------------------------------------
 // Evolution (estado das instâncias e envio ao grupo)
@@ -398,6 +403,29 @@ export async function varrerOsCanais(agora: Date = new Date()): Promise<void> {
       }
     }
 
+    if (partes.has('sessao')) {
+      try {
+        // Só entra conta que o guardião ainda re-testa (ativa, com token do Kommo) E que JÁ TEVE token de chat: conta que nunca teve (Salto, Olímpia,
+        // Caxias, Tatuí, Petrópolis, hm-tecnologia: sem token desde 01/08, voz desligada) é «sem sessão», não «morta», e o lembrete nunca pararia.
+        const todas = (await DEPS_DO_FREIO.listarMortas()).filter((m): m is typeof m & { mortaDesde: Date } => m.mortaDesde !== null);
+        const ids = todas.map((m) => m.unitId);
+        const [ativas, comToken] = await Promise.all([
+          prisma.unit.findMany({ where: { id: { in: ids }, isActive: true, kommoAccessToken: { not: null } }, select: { id: true } }),
+          prisma.kommoChatSession.findMany({ where: { unitId: { in: ids } }, select: { unitId: true } }),
+        ]);
+        const ativasIds = new Set(ativas.map((u) => u.id));
+        const comTokenIds = new Set(comToken.map((u) => u.unitId));
+        const mortas = todas.filter((m) => ativasIds.has(m.unitId) && comTokenIds.has(m.unitId)).map((m) => ({ slug: m.slug, mortaDesde: m.mortaDesde, erro: m.ultimoErro }));
+        const voltas = await prisma.kommoSessaoWebConta.aggregate({ _max: { voltouEm: true } });
+        // contas que saíram do escopo (desativada, sem token histórico) não seguram o aviso aberto: sem isso ele não fecharia se a única morta fosse desativada
+        const escopoEsvaziado = todas.length > mortas.length;
+        problemas.push(problemaDeSessaoWeb(mortas, voltas._max.voltouEm, agora, escopoEsvaziado));
+        prefixos.push(PREFIXOS.sessao);
+      } catch (err) {
+        logger.warn({ err: String(err) }, 'vigia-canais: leitura da sessão web do Kommo falhou');
+      }
+    }
+
     if (partes.has('meta') && agora.getTime() - ultimaLeituraMeta >= LIMIARES_CANAIS.metaLeituraMs - 30_000) {
       try {
         for (const l of await lerMeta()) problemas.push(...problemasDaMeta(l, agora, tetos));
@@ -431,10 +459,10 @@ let primeira: NodeJS.Timeout | null = null;
 export function startVigiaCanaisWorker(): void {
   const partes = partesLigadas();
   const invalidas = partesInvalidas();
-  if (invalidas.length) logger.warn({ invalidas, validas: ['silencio', 'evolution', 'meta'] }, 'vigia-canais: VIGIA_CANAIS_PARTES tem nome que não existe — ignorado');
+  if (invalidas.length) logger.warn({ invalidas, validas: ['silencio', 'evolution', 'sessao', 'meta'] }, 'vigia-canais: VIGIA_CANAIS_PARTES tem nome que não existe — ignorado');
   if (!partes.size) {
     if (process.env.VIGIA_CANAIS_DESLIGADO === '1') logger.info('vigia-canais: DESLIGADO por VIGIA_CANAIS_DESLIGADO=1');
-    else logger.warn({ invalidas }, 'vigia-canais: NENHUMA parte ligada — VIGIA_CANAIS_PARTES só tem nomes que não existem (use silencio, evolution, meta)');
+    else logger.warn({ invalidas }, 'vigia-canais: NENHUMA parte ligada — VIGIA_CANAIS_PARTES só tem nomes que não existem (use silencio, evolution, sessao, meta)');
     return;
   }
   if (timer) return;

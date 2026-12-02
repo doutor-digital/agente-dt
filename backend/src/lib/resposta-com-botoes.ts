@@ -1,7 +1,8 @@
 import type { Unit } from '@prisma/client';
 import { logger } from './logger.js';
 import { createKommoClient } from '../services/kommo.service.js';
-import { enviarMensagemDeChat, verificarEntregaDaNota } from '../services/kommo-chat.service.js';
+import { chatSemSessao, enviarMensagemDeChat, SessaoWebMorta, verificarEntregaDaNota } from '../services/kommo-chat.service.js';
+import { PASSO_SESSAO_MORTA } from './sessao-web-freio.js';
 import { avisarJoao } from './alerta-whatsapp.js';
 import type { TraceRecorder } from '../agent/trace-recorder.js';
 import { automacaoLigada } from './automacoes-estado.js';
@@ -47,6 +48,12 @@ export async function tentarBotoes(a: TentativaDeBotoes): Promise<{ via: string;
       title: `🔘 Sem dados para botões (${faltando.join(', ')}) — respondendo em texto`,
       payload: { faltando, botoes },
     });
+    return null;
+  }
+
+  // Disjuntor da sessão web: conta com a sessão recusada nem tenta os botões. O texto já traz as opções escritas.
+  if (await chatSemSessao(unit)) {
+    await recorder.step({ kind: 'THINKING', title: PASSO_SESSAO_MORTA, payload: { canal: 'botoes' } });
     return null;
   }
 
@@ -108,6 +115,10 @@ export async function tentarBotoes(a: TentativaDeBotoes): Promise<{ via: string;
     return { via: 'chat_botoes', detail: { messageId: enviada.messageId, botoes } };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    if (err instanceof SessaoWebMorta) {
+      await recorder.step({ kind: 'THINKING', title: PASSO_SESSAO_MORTA, payload: { canal: 'botoes' }, latencyMs: Math.round(performance.now() - t0) });
+      return null;
+    }
     await recorder.step({
       kind: 'THINKING',
       title: `🔘 Botões não saíram (${msg.slice(0, 90)}) — respondendo em texto`,
