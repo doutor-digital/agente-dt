@@ -88,7 +88,8 @@ test('mesma conta de anúncios em duas unidades entra UMA vez no total (senão o
   const c = contadoresDaLinha(linha({ spend: '1000' }))!;
   const t = totaisPorMoedaDeAnuncios([{ moeda: 'BRL', contadores: c, conta: '1' }, { moeda: 'BRL', contadores: c, conta: '1' }, { moeda: 'BRL', contadores: contadoresDaLinha(linha({ spend: '5' }))!, conta: '2' }]);
   assert.equal(t[0]!.investido!.valor, 1005);
-  assert.equal(t[0]!.unidades, 2);
+  assert.equal(t[0]!.unidades, 3, 'três unidades com leitura');
+  assert.equal(t[0]!.contas, 2, 'em duas contas de anúncio distintas');
 });
 
 test('linha sem gasto (null, vazio, ausente) é descartada, não vira «investiu zero»; sem moeda a ordem por gasto continua valendo', () => {
@@ -150,19 +151,31 @@ test('campanhas/anúncios: nome, parte do gasto, id inválido descartado; anúnc
   assert.equal(a[1]!.nome, 'Anúncio …44444', 'sem nome: o fim do id, nunca texto em branco');
 });
 
-test('ordenar: gasto/conversas/leads/cliques do maior; cpl (custo por contato) do menor, sem conversa por último; empate = mais gasto', () => {
+test('ordenar: gasto/conversas/leads/cliques do maior; custo_contato e cpl do menor, sem base por último; empate = mais gasto', () => {
   const row = (id: string, gasto: string, conv: string) => linha({ campaign_id: id, campaign_name: id, spend: gasto, actions: conv === '0' ? [] : [{ action_type: ACAO_CONVERSA, value: conv }] });
   // numa chamada só: a «parte do gasto» de cada linha depende de todas
   const itens = itensDe([row('11111', '100', '10'), row('22222', '300', '10'), row('33333', '50', '0'), row('44444', '100', '40')], 'campaign', 'BRL');
   assert.deepEqual(ordenarItens(itens, 'gasto').map((x) => x.id), ['22222', '11111', '44444', '33333']);
   assert.deepEqual(ordenarItens(itens, 'conversas').map((x) => x.id), ['44444', '22222', '11111', '33333'], '40 · 10 e 10 (empate: o que gastou mais primeiro) · 0');
-  assert.deepEqual(ordenarItens(itens, 'cpl').map((x) => x.id), ['44444', '11111', '22222', '33333'], 'R$ 2,50 · R$ 10 · R$ 30 · sem conversa por último');
+  assert.deepEqual(ordenarItens(itens, 'custo_contato').map((x) => x.id), ['44444', '11111', '22222', '33333'], 'R$ 2,50 · R$ 10 · R$ 30 · sem conversa por último');
+  // `cpl` é o custo por LEAD da Meta (não por conversa): outra ordem, com a base própria
+  const comLeads = itensDe([
+    linha({ campaign_id: '11111', campaign_name: 'A', spend: '100', actions: [{ action_type: ACAO_LEAD, value: '2' }, { action_type: ACAO_CONVERSA, value: '50' }] }),
+    linha({ campaign_id: '22222', campaign_name: 'B', spend: '100', actions: [{ action_type: ACAO_LEAD, value: '10' }, { action_type: ACAO_CONVERSA, value: '1' }] }),
+    linha({ campaign_id: '33333', campaign_name: 'C', spend: '100', actions: [{ action_type: ACAO_CONVERSA, value: '9' }] }),
+  ], 'campaign', 'BRL');
+  assert.deepEqual(ordenarItens(comLeads, 'cpl').map((x) => x.nome), ['B', 'A', 'C'], 'custo por lead: B R$10 · A R$50 · C sem lead por último');
+  assert.deepEqual(ordenarItens(comLeads, 'custo_contato').map((x) => x.nome), ['A', 'C', 'B'], 'custo por contato: A R$2 · C R$11,11 · B R$100');
+  // ordenar por gasto vale mesmo com gastos minúsculos perto do total (a «parte do gasto» arredondada empataria em 0)
+  const cauda = itensDe([linha({ campaign_id: '11111', campaign_name: 'Grande', spend: '1000000' }), linha({ campaign_id: '22222', campaign_name: 'Zeta', spend: '0.02' }), linha({ campaign_id: '33333', campaign_name: 'Alfa', spend: '0.01' })], 'campaign', 'BRL');
+  assert.deepEqual(ordenarItens(cauda, 'gasto').map((x) => x.nome), ['Grande', 'Zeta', 'Alfa']);
+  assert.ok(!('gastoBruto' in cauda[0]!), 'o gasto bruto não sai no objeto');
 });
 
 test('parâmetros: ordenar, limite e cursor — valor ruim é recusado com o campo; página devolve o próximo cursor', () => {
   assert.equal(resolverOrdem(undefined), 'gasto');
   assert.equal(resolverOrdem('cpl'), 'cpl');
-  assert.deepEqual(resolverOrdem('abc'), { erro: { campo: 'ordenar', motivo: 'use gasto, conversas, leads, cliques, impressoes, cpl' } });
+  assert.deepEqual(resolverOrdem('abc'), { erro: { campo: 'ordenar', motivo: 'use gasto, conversas, leads, cliques, impressoes, cpl, custo_contato' } });
   assert.equal(resolverLimite(undefined), 50);
   assert.equal(resolverLimite('200'), 200);
   for (const ruim of ['0', '201', '-1', '1.5', 'abc', ['1']]) assert.ok(typeof resolverLimite(ruim as never) === 'object', String(ruim));

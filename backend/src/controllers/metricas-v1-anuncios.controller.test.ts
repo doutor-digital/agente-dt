@@ -263,6 +263,7 @@ test('moedas: real e dólar nunca se somam; o alcance de duas contas na mesma mo
   await anunciosResumoV1Handler(pedido('admin', { periodo: 'mes_anterior' }), asRes(r2));
   const brl = r2.corpo.dados.totaisPorMoeda.find((x: any) => x.moeda === 'BRL');
   assert.equal(brl.unidades, 2);
+  assert.equal(brl.contas, 2);
   assert.equal(brl.investido.valor, 200);
   assert.equal(brl.alcance, null);
   assert.match(brl.alcanceMotivo, /não se soma/);
@@ -272,7 +273,8 @@ test('moedas: real e dólar nunca se somam; o alcance de duas contas na mesma mo
   const r3 = resp();
   await anunciosResumoV1Handler(pedido('admin', { periodo: 'mes_anterior' }), asRes(r3));
   const unico = r3.corpo.dados.totaisPorMoeda.find((x: any) => x.moeda === 'BRL');
-  assert.equal(unico.unidades, 1);
+  assert.equal(unico.unidades, 2, 'as duas unidades entram na contagem de clínicas');
+  assert.equal(unico.contas, 1, 'mas a conta de anúncios conta uma vez só');
   assert.equal(unico.investido.valor, 100);
   assert.match(r3.corpo.avisos.join(' '), /MESMA conta de anúncios/);
   assert.ok(!JSON.stringify(r3.corpo).includes(CONTA_ENV), 'o id da conta não sai nem no aviso');
@@ -319,6 +321,40 @@ test('campanhas: ordenar, limite e cursor; alcance de cada linha é o dela; par�
     assert.equal(e.codigo, 400, JSON.stringify(q));
     assert.equal(e.corpo.campo, campo);
   }
+});
+
+test('várias clínicas: o cursor vale por clínica (com cursor informe a unidade) e a próxima página não é prometida para uma só delas', async () => {
+  process.env.META_ADS_CONTA_PARAUAPEBAS = CONTA_ENV;
+  process.env.META_ADS_CONTA_RIOVERDE = '4444444444';
+  const muitas = (n: number) => ({ corpo: { data: Array.from({ length: n }, (_, i) => dia('2026-11-01', { campaign_id: String(10000 + i), campaign_name: `C${i}`, spend: String(10 + i) })) } });
+  insights[`${CONTA_ENV}|campaign|total`] = () => muitas(5);
+  insights['4444444444|campaign|total'] = () => muitas(1);
+  const r = resp();
+  await anunciosCampanhasV1Handler(pedido('admin', { periodo: 'mes_anterior', limite: '2' }), asRes(r));
+  assert.equal(r.codigo, 200);
+  assert.equal(r.corpo.pagina.proximo, null, 'com mais de uma clínica não há cursor único');
+  assert.match(r.corpo.avisos.join(' '), /uma clínica de cada vez/);
+  const c = resp();
+  await anunciosCampanhasV1Handler(pedido('admin', { periodo: 'mes_anterior', limite: '2', cursor: '2' }), asRes(c));
+  assert.equal(c.codigo, 400);
+  assert.equal(c.corpo.campo, 'unidade');
+  const so = resp();
+  await anunciosCampanhasV1Handler(pedido('admin', { unidade: PARAU, periodo: 'mes_anterior', limite: '2' }), asRes(so));
+  assert.equal(so.corpo.pagina.proximo, '2', 'com uma clínica só o cursor volta');
+});
+
+test('acesso amplo demais (token de agência): a lista não é oferecida (código acesso_amplo) e a escolha é recusada com 409, sem gravar', async () => {
+  contasDoToken = Array.from({ length: 11 }, (_, i) => ({ account_id: String(5000000000 + i), name: `Conta ${i}`, currency: 'BRL', account_status: 1 }));
+  const r = resp();
+  await anunciosContasV1Handler(pedido('admin', { unidade: PARAU }), asRes(r));
+  assert.equal(r.codigo, 200);
+  assert.equal(r.corpo.dados.opcoes, null);
+  assert.equal(r.corpo.fontes[0].codigo, 'acesso_amplo');
+  assert.ok(!JSON.stringify(r.corpo).includes('Conta 3'), 'o nome das outras contas não sai');
+  const p = resp();
+  await anunciosEscolherContaV1Handler(pedido('admin', {}, { unidade: PARAU, conta: '5000000003' }, 'POST'), asRes(p));
+  assert.equal(p.codigo, 409);
+  assert.equal(gravacoes.length, 0);
 });
 
 test('anúncios: nome, campanha e miniatura com expiraEm (só host da Meta); unidade de outra conta = 404', async () => {

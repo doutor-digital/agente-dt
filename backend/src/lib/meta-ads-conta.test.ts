@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ListaDeContas } from './meta-ads-conta.js';
 
-const { contasDoToken, ehIdDeConta, nomeDeQuemEscolheu, resolverCredencialDeAnuncio, tokenDeAnuncioDaUnidadeEnv, validarEscolha } = await import('./meta-ads-conta.js');
+const { acessoAmplo, contasDoToken, ehIdDeConta, nomeDeQuemEscolheu, resolverCredencialDeAnuncio, tokenDeAnuncioDaUnidadeEnv, validarEscolha } = await import('./meta-ads-conta.js');
 
 const SLUG = 'doutor-hernia-parauapebas';
 const TOKEN = 'EAAG-segredo-do-token-1234567890';
@@ -54,6 +54,17 @@ test('escolha: só vale id que o token DA CLÍNICA enxerga; id arbitrário (de o
   }
   const semMeta = await validarEscolha('1111111111', TOKEN, async () => ({ ok: false, motivo: 'a Meta recusou o token', codigo: 'token' }));
   assert.ok(!semMeta.ok && semMeta.status === 502, 'se a Meta não responde, não grava no escuro');
+});
+
+test('token que enxerga contas DEMAIS (agência ou token dividido entre clínicas) não serve para escolher: a lista não é oferecida e a escolha é recusada (409)', async () => {
+  const muitas = Array.from({ length: 11 }, (_, i) => ({ id: String(1000000000 + i), nome: `Conta ${i}` }));
+  assert.equal(acessoAmplo({ contas: muitas, parcial: false }), true);
+  assert.equal(acessoAmplo({ contas: muitas.slice(0, 10), parcial: false }), false, 'até 10 contas ainda é normal (o medido em produção vai de 0 a 3)');
+  assert.equal(acessoAmplo({ contas: [], parcial: true }), true, 'lista cortada = acesso amplo');
+  const r = await validarEscolha('1000000003', TOKEN, lista(muitas));
+  assert.ok(!r.ok && r.status === 409);
+  const cortada = await validarEscolha('1000000003', TOKEN, async () => ({ ok: true, parcial: true, contas: [] }));
+  assert.ok(!cortada.ok && cortada.status === 409, 'sem o falso «não está na lista» quando a lista foi cortada');
 });
 
 test('lista de contas do token: nome, moeda, situação em palavras; ativas primeiro; token só no cabeçalho; lixo descartado', async () => {

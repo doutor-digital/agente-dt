@@ -188,6 +188,38 @@ test('miniaturas: uma chamada para vários anúncios, token no cabeçalho, anún
   assert.equal(f.chamadas.length, 1, 'guardada');
 });
 
+test('Meta fora do ar (5xx ou rede): fica guardada alguns segundos (as 4 leituras da tela não esperam 25 s cada a cada abertura) e depois tenta de novo', async () => {
+  const f = falsa([{ status: 503, corpo: {} }, { corpo: { data: [linha()] } }]);
+  const t0 = Date.now();
+  const a = await lerInsights(pedido('2026-01-31'), f.buscar, () => t0);
+  assert.ok(!a.ok && a.codigo === 'meta');
+  await lerInsights(pedido('2026-01-31'), f.buscar, () => t0 + 10_000);
+  assert.equal(f.chamadas.length, 1, '10 s depois ainda vale a falha');
+  const c = await lerInsights(pedido('2026-01-31'), f.buscar, () => t0 + 16_000);
+  assert.ok(c.ok);
+  assert.equal(f.chamadas.length, 2);
+  limparCacheDeInsights();
+  let n = 0;
+  const cai: Buscar = async () => { n++; throw new Error('timeout'); };
+  await lerInsights(pedido('2026-01-31'), cai, () => t0);
+  await lerInsights(pedido('2026-01-31'), cai, () => t0 + 5_000);
+  assert.equal(n, 1, 'a falha de rede também fica guardada');
+});
+
+test('miniaturas: o uso alto de UMA conta não tira as miniaturas das outras', async () => {
+  const alto = falsa([{ corpo: { data: [linha()] }, cab: { 'x-ad-account-usage': '{"acc_id_util_pct":90}' } }]);
+  await lerInsights({ ...pedido('2026-01-31'), conta: '111111' }, alto.buscar);
+  const mini = falsa([{ corpo: { '11111': { creative: { thumbnail_url: 'https://scontent.xx.fbcdn.net/a.jpg' } } } }]);
+  const daOutra = await miniaturasDosAnuncios(['11111'], TOKEN, mini.buscar, Date.now, '222222');
+  assert.equal(daOutra.get('11111')!.url, 'https://scontent.xx.fbcdn.net/a.jpg', 'a conta 222222 está a 0%');
+  limparCacheDeInsights();
+  await lerInsights({ ...pedido('2026-01-31'), conta: '111111' }, alto.buscar);
+  const mini2 = falsa([{ corpo: {} }]);
+  const daAlta = await miniaturasDosAnuncios(['11111'], TOKEN, mini2.buscar, Date.now, '111111');
+  assert.equal(daAlta.size, 0);
+  assert.equal(mini2.chamadas.length, 0, 'a conta a 90% fica sem miniatura (enfeite) para poupar a cota');
+});
+
 test('recusa de token/pedido fica 1 min guardada (a tela não vira rajada); depois de 1 min tenta de novo', async () => {
   const f = falsa([{ status: 401, corpo: { error: { code: 190 } } }, { corpo: { data: [linha()] } }]);
   const t0 = Date.now();

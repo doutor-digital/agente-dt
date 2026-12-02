@@ -131,7 +131,16 @@ export async function contasDoToken(token: string, buscar: Buscar = fetch as unk
   return { ok: true, contas, parcial: !!url };
 }
 
-export type ResultadoDaEscolha = { ok: true; conta: ContaOferecida } | { ok: false; status: 400 | 404 | 502; motivo: string };
+/**
+ * Um token que enxerga MUITAS contas de anúncios (token de agência, ou um só token dividido entre clínicas) não serve para a gestão escolher sozinha: a lista traria
+ * as contas de OUTRAS clínicas e a escolha mostraria o gasto delas. Medido em produção (02/12/2026): 17 unidades, 17 tokens, cada um enxerga de 0 a 3 contas.
+ * Acima disto a lista não é oferecida nem a escolha é aceita — a Doutor Digital liga a conta da clínica.
+ */
+export const MAX_CONTAS_PARA_ESCOLHER = 10;
+export const acessoAmplo = (l: { contas: readonly unknown[]; parcial: boolean }): boolean => l.parcial || l.contas.length > MAX_CONTAS_PARA_ESCOLHER;
+export const MOTIVO_ACESSO_AMPLO = 'o acesso desta clínica enxerga contas de anúncio demais (parece um acesso compartilhado): a Doutor Digital liga a conta certa da clínica';
+
+export type ResultadoDaEscolha = { ok: true; conta: ContaOferecida } | { ok: false; status: 400 | 404 | 409 | 502; motivo: string };
 
 /**
  * Valida a escolha: o id tem de estar na lista que o token da unidade enxerga (recusa id arbitrário). Não grava; quem chama grava depois.
@@ -142,6 +151,7 @@ export async function validarEscolha(idPedido: unknown, token: string, lista: (t
   if (!ehIdDeConta(id)) return { ok: false, status: 400, motivo: 'conta de anúncios inválida' };
   const l = await lista(token);
   if (!l.ok) return { ok: false, status: 502, motivo: l.motivo };
+  if (acessoAmplo(l)) return { ok: false, status: 409, motivo: MOTIVO_ACESSO_AMPLO };
   const achou = l.contas.find((c) => c.id === id);
   if (!achou) return { ok: false, status: 404, motivo: 'esta conta de anúncios não está entre as que o acesso desta clínica enxerga' };
   return { ok: true, conta: achou };

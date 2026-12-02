@@ -100,6 +100,8 @@ const cache = new Map<string, { vaiAte: number; guardaAte: number; v: Extract<Le
 /** Recusa da Meta que não é limite (token vencido, conta errada): fica 1 min guardada, para a tela não virar rajada de pedido que já se sabe que falha. */
 const falhas = new Map<string, { ate: number; v: Extract<LeituraDeInsights, { ok: false }> }>();
 const VALE_FALHA_MS = 60_000;
+/** Meta fora do ar ou lenta (5xx, rede): guarda poucos segundos, para as 4 leituras da tela não esperarem 25 s cada uma a cada abertura. */
+const VALE_FALHA_DA_META_MS = 15_000;
 /** O mesmo pedido já em andamento: quem chega junto espera a mesma resposta (a tela dispara 4 endpoints de uma vez). */
 const emAndamento = new Map<string, Promise<unknown>>();
 function umSoPedido<T>(chave: string, fazer: () => Promise<T>): Promise<T> {
@@ -169,7 +171,7 @@ async function lerInsightsAgora(p: PedidoDeInsights, buscar: Buscar, agora: () =
         if (e.codigo === 'limite') usoPorConta.set(p.conta, { pct: 100, ate: agora() + VALE_USO_MS });
         if (e.codigo === 'limite' && velha) return velha;
         const falha = { ok: false as const, ...e };
-        if (e.codigo === 'token' || e.codigo === 'pedido') falhas.set(k, { ate: agora() + VALE_FALHA_MS, v: falha });
+        if (e.codigo !== 'limite') falhas.set(k, { ate: agora() + (e.codigo === 'meta' ? VALE_FALHA_DA_META_MS : VALE_FALHA_MS), v: falha });
         return falha;
       }
       for (const x of Array.isArray(j?.data) ? (j!.data as LinhaBruta[]) : []) linhas.push(x);
@@ -179,7 +181,10 @@ async function lerInsightsAgora(p: PedidoDeInsights, buscar: Buscar, agora: () =
     }
   } catch (err) {
     logger.warn({ conta: p.conta, nivel: p.nivel, err: String(err).replace(p.token, '***') }, 'meta-insights: falha ao ler');
-    return velha ?? { ok: false, motivo: 'não consegui falar com a Meta agora', codigo: 'rede' };
+    if (velha) return velha;
+    const falha = { ok: false as const, motivo: 'não consegui falar com a Meta agora', codigo: 'rede' as const };
+    falhas.set(k, { ate: agora() + VALE_FALHA_DA_META_MS, v: falha });
+    return falha;
   }
   const v = { ok: true as const, linhas, parcial: !!url, lidoEm: agora(), desatualizada: false };
   const fim = agora();
@@ -258,7 +263,7 @@ export function miniaturaDaUrl(bruta: unknown): Miniatura | null {
  * A miniatura (`creative.thumbnail_url`) dos anúncios pedidos, em UMA chamada (`?ids=a,b,c`). Guarda 1 h ou até o link vencer. Se a Meta não der, o anúncio
  * sai sem miniatura (a tela mostra o nome): nunca derruba a lista.
  */
-export async function miniaturasDosAnuncios(ids: string[], token: string, buscar: Buscar = fetch as unknown as Buscar, agora: () => number = Date.now): Promise<Map<string, Miniatura | null>> {
+export async function miniaturasDosAnuncios(ids: string[], token: string, buscar: Buscar = fetch as unknown as Buscar, agora: () => number = Date.now, conta?: string): Promise<Map<string, Miniatura | null>> {
   const saida = new Map<string, Miniatura | null>();
   const faltam: string[] = [];
   for (const id of [...new Set(ids)].filter((x) => /^\d{5,30}$/.test(x))) {
@@ -267,7 +272,7 @@ export async function miniaturasDosAnuncios(ids: string[], token: string, buscar
     else faltam.push(id);
   }
   // a Meta pediu para recuar: as miniaturas são enfeite, a lista sai sem elas
-  if (!faltam.length || usoMaximoGlobal(agora()) > LIMITE_PARA_RECUAR) return saida;
+  if (!faltam.length || (conta ? usoDaConta(conta, agora()) : usoMaximoGlobal(agora())) > LIMITE_PARA_RECUAR) return saida;
   // 50 por chamada (o teto do `?ids=` da Meta); a lista de anúncios pode ter até 200 por página
   for (let i = 0; i < faltam.length; i += 50) {
     const lote = faltam.slice(i, i + 50);

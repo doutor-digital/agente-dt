@@ -17,7 +17,7 @@ import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { diaEmBelem } from '../lib/chatwoot-hoje.js';
 import {
-  contasDoToken, nomeDeQuemEscolheu, resolverCredencialDeAnuncio, statusDaConta, tokenDeAnuncioDaUnidadeEnv, validarEscolha, vinculosDasUnidades,
+  MOTIVO_ACESSO_AMPLO, acessoAmplo, contasDoToken, nomeDeQuemEscolheu, resolverCredencialDeAnuncio, statusDaConta, tokenDeAnuncioDaUnidadeEnv, validarEscolha, vinculosDasUnidades,
   type CredencialDeAnuncio,
 } from '../lib/meta-ads-conta.js';
 import { infoDaConta, lerInsights, miniaturasDosAnuncios, type CodigoDeFalha, type LeituraDeInsights, type Nivel } from '../lib/meta-insights.js';
@@ -207,9 +207,12 @@ async function listaDeItens(req: Request, res: Response, nivel: 'campaign' | 'ad
   try {
     const unidades = await unidadesDaConta(req, res, a);
     if (!unidades) return;
+    // o cursor é um deslocamento que vale PARA UMA clínica: com várias, quem pagina informa `unidade`
+    if (cursor > 0 && unidades.length > 1) return parametroInvalido(res, { erro: { campo: 'unidade', motivo: 'com cursor informe a unidade: o cursor vale por clínica' } });
     const preparadas = await preparar(unidades);
     const avisos: string[] = [AVISO_META_NAO_E_CRM, AVISO_DIAS, 'O alcance de cada linha é o da própria linha no período inteiro, e não se soma: a soma das linhas é maior que o alcance da conta.'];
     let proximo: string | null = null;
+    let haMaisEmAlguma = false;
     if (req.query.comparar !== undefined) avisos.push('comparar vale só em /v1/anuncios/resumo e /v1/anuncios/serie; aqui foi ignorado.');
     const dados = await Promise.all(
       preparadas.map(async (p) => {
@@ -225,15 +228,23 @@ async function listaDeItens(req: Request, res: Response, nivel: 'campaign' | 'ad
         const m = conta.moeda ?? moeda;
         const todos = ordenarItens(itensDe(l.linhas, nivel, m), ordem);
         const pg = paginar(todos, cursor, limite);
-        if (pg.proximo) proximo = pg.proximo;
+        if (pg.proximo) {
+          proximo = pg.proximo;
+          haMaisEmAlguma = true;
+        }
         let itens = pg.itens;
         if (nivel === 'ad') {
-          const mini = await miniaturasDosAnuncios(itens.map((x) => x.id), p.cred.token);
+          const mini = await miniaturasDosAnuncios(itens.map((x) => x.id), p.cred.token, undefined, undefined, p.cred.conta);
           itens = itens.map((x) => ({ ...x, miniatura: mini.get(x.id) ?? null }));
         }
         return { unidade: p.u.slug, nome: p.u.name, fonte, contaDeAnuncio: conta, moeda: m, total: todos.length, itens, motivo: null };
       }),
     );
+    // com várias clínicas só vem a 1ª página de cada uma; para paginar, `?unidade=`
+    if (unidades.length > 1 && haMaisEmAlguma) {
+      proximo = null;
+      avisos.push('Há mais itens em alguma clínica do que o limite desta página: para ver o resto, peça uma clínica de cada vez (?unidade=) e use o cursor.');
+    }
     res.json(
       envelope({
         conta: a.conta,
@@ -321,6 +332,10 @@ export async function anunciosContasV1Handler(req: Request, res: Response): Prom
       return;
     }
     const l = await contasDoToken(token);
+    if (l.ok && acessoAmplo(l)) {
+      res.json(envelope({ conta: a.conta, unidades: [u.slug], dados: { unidade: u.slug, nome: u.name, atual, opcoes: null, motivo: MOTIVO_ACESSO_AMPLO }, fontes: [{ fonte: 'meta_ads', estado: 'conectar', modo: 'ao_vivo', atualizadoEm: null, motivo: MOTIVO_ACESSO_AMPLO, codigo: 'acesso_amplo' }] }));
+      return;
+    }
     if (!l.ok) {
       res.json(envelope({ conta: a.conta, unidades: [u.slug], dados: { unidade: u.slug, nome: u.name, atual, opcoes: null, motivo: l.motivo }, fontes: [{ fonte: 'meta_ads', estado: 'erro', modo: 'ao_vivo', atualizadoEm: null, motivo: l.motivo, codigo: l.codigo === 'token' ? 'token_recusado' : 'meta_indisponivel' }] }));
       return;

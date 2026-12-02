@@ -138,7 +138,10 @@ export function compararMetricas(agora: MetricasDeAnuncio, antes: MetricasDeAnun
 
 export interface TotalDeMoeda extends MetricasDeAnuncio {
   moeda: string;
+  /** quantas unidades (com leitura) entraram nesta moeda */
   unidades: number;
+  /** quantas contas de anúncios DISTINTAS: duas unidades na mesma conta contam o investimento uma vez só */
+  contas: number;
   /** só há alcance quando a moeda tem UMA unidade: entre contas a Meta não tira as pessoas repetidas, então não dá para somar */
   alcanceMotivo: string | null;
 }
@@ -148,21 +151,24 @@ export interface TotalDeMoeda extends MetricasDeAnuncio {
  * Duas unidades que apontam para a MESMA conta de anúncios (`conta`) entram UMA vez só: a mesma conta somada duas vezes dobraria o investimento.
  */
 export function totaisPorMoedaDeAnuncios(unidades: ReadonlyArray<{ moeda: string | null; contadores: Contadores | null; conta?: string }>): TotalDeMoeda[] {
-  const porMoeda = new Map<string, Contadores[]>();
+  const porMoeda = new Map<string, { contadores: Contadores[]; unidades: number }>();
   const jaSomadas = new Set<string>();
   for (const u of unidades) {
     if (!u.moeda || !u.contadores) continue;
+    const m = porMoeda.get(u.moeda) ?? { contadores: [], unidades: 0 };
+    m.unidades++;
+    porMoeda.set(u.moeda, m);
     if (u.conta) {
       if (jaSomadas.has(u.conta)) continue;
       jaSomadas.add(u.conta);
     }
-    porMoeda.set(u.moeda, [...(porMoeda.get(u.moeda) ?? []), u.contadores]);
+    m.contadores.push(u.contadores);
   }
-  return [...porMoeda].map(([moeda, lista]) => {
-    const soma = somarContadores(lista);
-    const unico = lista.length === 1;
-    if (unico) soma.alcance = lista[0]!.alcance;
-    return { moeda, unidades: lista.length, ...metricasDe(soma, moeda), alcanceMotivo: unico ? null : 'o alcance não se soma entre contas de anúncios (a mesma pessoa pode ter visto as duas): veja o de cada clínica' };
+  return [...porMoeda].map(([moeda, { contadores, unidades: n }]) => {
+    const soma = somarContadores(contadores);
+    const unico = contadores.length === 1;
+    if (unico) soma.alcance = contadores[0]!.alcance;
+    return { moeda, unidades: n, contas: contadores.length, ...metricasDe(soma, moeda), alcanceMotivo: unico ? null : 'o alcance não se soma entre contas de anúncios (a mesma pessoa pode ter visto as duas): veja o de cada clínica' };
   });
 }
 
@@ -214,7 +220,8 @@ export function montarSerie(linhasPorDia: readonly LinhaBruta[], janela: Janela,
 
 // ── campanhas e anúncios ─────────────────────────────────────────────────────────────────────────
 
-export const ORDENS = ['gasto', 'conversas', 'leads', 'cliques', 'impressoes', 'cpl'] as const;
+/** `cpl` = custo por LEAD (da Meta); `custo_contato` = custo por contato (conversa iniciada). Os dois do menor para o maior, sem a base por último. */
+export const ORDENS = ['gasto', 'conversas', 'leads', 'cliques', 'impressoes', 'cpl', 'custo_contato'] as const;
 export type Ordem = (typeof ORDENS)[number];
 
 export interface ItemDeAnuncio extends MetricasDeAnuncio {
@@ -228,6 +235,9 @@ export interface ItemDeAnuncio extends MetricasDeAnuncio {
   parteDoGasto: number | null;
   miniatura?: { url: string; expiraEm: string | null } | null;
 }
+
+/** O gasto bruto de cada item (para ordenar sem depender de a moeda ser conhecida nem do arredondamento da «parte do gasto»); fora do objeto, para não sair na resposta. */
+const gastoBruto = new WeakMap<object, number>();
 
 const texto = (v: unknown, n: number): string => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
@@ -248,17 +258,21 @@ export function itensDe(linhas: readonly LinhaBruta[], nivel: 'campaign' | 'ad',
     });
   }
   const total = itens.reduce((t, x) => t + x.c.gasto, 0);
-  return itens.map((x) => ({ ...x.base, ...metricasDe(x.c, moeda), parteDoGasto: total > 0 ? Math.round((x.c.gasto / total) * 10_000) / 100 : null }));
+  return itens.map((x) => {
+    const item: ItemDeAnuncio = { ...x.base, ...metricasDe(x.c, moeda), parteDoGasto: total > 0 ? Math.round((x.c.gasto / total) * 10_000) / 100 : null };
+    gastoBruto.set(item, x.c.gasto);
+    return item;
+  });
 }
 
-// o gasto, para ordenar, vem da parte do gasto (calculada do contador bruto): não depende de a moeda ser conhecida
-const gastoRelativo = (x: ItemDeAnuncio): number => x.parteDoGasto ?? 0;
+const gastoRelativo = (x: ItemDeAnuncio): number => gastoBruto.get(x) ?? x.parteDoGasto ?? 0;
 const chaveDaOrdem = (o: Ordem, x: ItemDeAnuncio): number | null => {
   if (o === 'gasto') return gastoRelativo(x);
   if (o === 'conversas') return x.conversasIniciadas;
   if (o === 'leads') return x.leadsMeta;
   if (o === 'cliques') return x.cliques;
   if (o === 'impressoes') return x.impressoes;
+  if (o === 'cpl') return x.custoPorLead?.valor ?? null;
   return x.custoPorConversa?.valor ?? null;
 };
 
@@ -267,7 +281,7 @@ export function ordenarItens(itens: readonly ItemDeAnuncio[], o: Ordem): ItemDeA
   return [...itens].sort((a, b) => {
     const x = chaveDaOrdem(o, a);
     const y = chaveDaOrdem(o, b);
-    if (o === 'cpl') {
+    if (o === 'cpl' || o === 'custo_contato') {
       if (x === null && y === null) return gastoRelativo(b) - gastoRelativo(a);
       if (x === null) return 1;
       if (y === null) return -1;

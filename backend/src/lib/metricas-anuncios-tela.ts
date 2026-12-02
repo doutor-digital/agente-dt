@@ -173,6 +173,7 @@ export const ANUNCIOS_JS = String.raw`
     return l;
   }
   function graficoDeInvestimento(c, serie, moeda){
+    if (!moeda) return; // sem moeda não há dinheiro para desenhar (nunca barras de zero inventadas)
     var pts = (serie.serie || []).map(function(p){ return { data: p.data, valor: p.investido ? p.investido.valor : 0, estado: 'ok', extra: numeroTxt(p.conversasIniciadas) + ' conversas' }; });
     if (!pts.length) return;
     var g = el('div', 'graf'); c.appendChild(el('h3', 'sec-t', 'Investido por dia')); c.appendChild(g);
