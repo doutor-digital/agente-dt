@@ -13,6 +13,7 @@ import {
   REDE,
   montarTextoAgrupado,
   caudaPoisson,
+  caudaInferiorPoisson,
   categoriaDaDecisao,
   categoriaDoPasso,
   chaveDoRadar,
@@ -163,6 +164,16 @@ describe('estatística', () => {
     assert.ok(caudaPoisson(300, 100) < 1e-30);
   });
 
+  it('cauda de Poisson com esperado grande (a soma truncada e o underflow da 1ª versão)', () => {
+    assert.ok(caudaInferiorPoisson(20, 450) < 1e-100);
+    assert.ok(caudaInferiorPoisson(0, 800) < 1e-300 || caudaInferiorPoisson(0, 800) === 0);
+    assert.ok(caudaPoisson(20, 450) > 0.999999);
+    assert.ok(Math.abs(caudaInferiorPoisson(450, 450) - 0.5) < 0.03);
+    assert.ok(Math.abs(caudaPoisson(450, 450) - 0.5) < 0.03);
+    assert.ok(caudaPoisson(600, 450) < 1e-9);
+    assert.ok(Math.abs(caudaInferiorPoisson(2, 3) - (Math.exp(-3) * (1 + 3 + 4.5))) < 1e-12);
+  });
+
   it('janelas: fim na hora corrente, base de 4 semanas antes da de 7 d, e o atraso recua o fim', () => {
     const j = janelasDe(AGORA);
     const fim = Math.floor(AGORA / H) * H + H;
@@ -213,6 +224,13 @@ describe('estatística', () => {
     assert.equal(s.pico, null);
     assert.equal(s.zero, false);
     assert.deepEqual(sinaisParaAvisar([s]), []);
+  });
+
+  it('zero tolerância é sempre `zero`, nunca `pico`, mesmo com a taxa nas alturas', () => {
+    const d = cenario({ cat: 'bastidor_bloqueado', taxaBase: 0.01, casos24: 40 });
+    const s = avaliarSerie(indexar(d), 'u1', CATEGORIA_POR_ID.get('bastidor_bloqueado') as never, AGORA) as Sinal;
+    assert.equal(s.pico, null);
+    assert.equal(s.zero, true);
   });
 
   it('zero tolerância avisa no 1º caso, sem base', () => {
@@ -606,6 +624,33 @@ describe('teto de mensagens por dia e agrupamento', () => {
     await rodarRadar({ sinais: sinais2, cobertas, store, enviar: async (t) => (enviados.push(t), true), agora: new Date(AGORA + 25 * H) });
     assert.ok(enviados.length > LIMIARES_RADAR.maxMensagensPorDia);
     assert.ok([...m.values()].every((e) => e.ultimoAvisoEm !== null || e.chave.includes(REDE) === false));
+  });
+
+  it('o teto conta MENSAGENS, não rodadas: 3 mensagens na mesma rodada gastam as 3 vagas', async () => {
+    const { store } = mem();
+    const enviados: string[] = [];
+    const cobertas = new Set(CATEGORIAS.map((c) => c.id));
+    const enviar = async (t: string) => (enviados.push(t), true);
+    const sinais = avaliarRadar(indexar(dadosDe(cats)), AGORA);
+    await rodarRadar({ sinais, cobertas, store, enviar, agora: new Date(AGORA) });
+    assert.equal(enviados.length, 3);
+    await rodarRadar({ sinais, cobertas, store, enviar, agora: new Date(AGORA + 30 * 60_000) });
+    await rodarRadar({ sinais, cobertas, store, enviar, agora: new Date(AGORA + 60 * 60_000) });
+    assert.equal(enviados.length, 3, 'a rodada seguinte não tem vaga');
+  });
+
+  it('unidade absorvida pela rede não gasta vaga do dia', async () => {
+    const { store } = mem();
+    const enviados: string[] = [];
+    const cobertas = new Set(CATEGORIAS.map((c) => c.id));
+    const enviar = async (t: string) => (enviados.push(t), true);
+    // rodada 1: a rede toda em pico (2 unidades somando); rodada 2: 3 horas depois, mais categorias em pico
+    const d1 = dadosDe(['sessao_web']);
+    await rodarRadar({ sinais: avaliarRadar(indexar(d1), AGORA), cobertas, store, enviar, agora: new Date(AGORA) });
+    assert.equal(enviados.length, 1);
+    const d2 = dadosDe(['sessao_web', 'foto_nao_lida', 'audio_nao_ouvido']);
+    await rodarRadar({ sinais: avaliarRadar(indexar(d2), AGORA), cobertas, store, enviar, agora: new Date(AGORA + 3 * H) });
+    assert.equal(enviados.length, 3, 'a absorvida (sessao_web da unidade) não consome as vagas das outras duas categorias');
   });
 
   it('zero tolerância passa por cima do teto', async () => {

@@ -22,7 +22,7 @@
 // ---------------------------------------------------------------------------------------------------------------
 // Categorias
 // ---------------------------------------------------------------------------------------------------------------
-import type { EstadoStore } from './vigia-rede.js';
+import type { EstadoAlerta, EstadoStore } from './vigia-rede.js';
 
 /** Contra o que a taxa é medida. */
 export type BaseDaTaxa =
@@ -64,6 +64,8 @@ export interface Categoria {
    * de madrugada nem aos domingos): a janela de 24 h compara um domingo com a média da semana e dá aviso falso; a de 7 d não.
    */
   janelas?: ReadonlyArray<'24h' | '7d'>;
+  /** não soma a rede: a sazonalidade (fim de semana, feriado, campanha) mexe nela inteira e só a unidade diz algo */
+  semRede?: boolean;
   /**
    * O contrário do pico: a categoria conta uma coisa BOA (consulta marcada) e o problema é ela SUMIR. Avalia 28 dias contra o ritmo do
    * resto da rede (não contra o passado da própria unidade: Boa Vista nunca tinha "normal" para comparar).
@@ -323,6 +325,7 @@ export const CATEGORIAS: readonly Categoria[] = [
     base: 'recebidos',
     aviso: 'pico',
     limiares: { razaoMinima: 6, minCasos24: 15, minCasos7: 30 },
+    semRede: true,
     provavel: 'o cartão está numa etapa em que a Sofia não responde; se subiu, alguém mexeu na lista de etapas ou o funil mudou.',
   },
   {
@@ -332,6 +335,7 @@ export const CATEGORIAS: readonly Categoria[] = [
     base: 'recebidos',
     aviso: 'pico',
     limiares: { razaoMinima: 6, minCasos24: 15, minCasos7: 30 },
+    semRede: true,
     provavel: 'a IA está pausada (pela unidade ou no cartão) em mais turnos que o normal — pausa indevida ou esquecida.',
   },
   {
@@ -341,6 +345,7 @@ export const CATEGORIAS: readonly Categoria[] = [
     base: 'recebidos',
     aviso: 'pico',
     limiares: { razaoMinima: 6, minCasos24: 15, minCasos7: 30 },
+    semRede: true,
     janelas: ['7d'],
     provavel: 'a Sofia deixou de responder por "fora de hora" em mais turnos que o normal — horário da unidade mal configurado.',
   },
@@ -389,7 +394,7 @@ export const CATEGORIAS: readonly Categoria[] = [
     origem: 'paciente',
     base: 'conversas',
     aviso: 'pico',
-    limiares: { minCasos24: 3, minCasos7: 6, minDen24: 15, minDen7: 60, minDenBase: 150 },
+    limiares: { minCasos24: 4, minCasos7: 8, minDen24: 15, minDen7: 60, minDenBase: 150 },
     provavel: 'mais pacientes pedindo atendente que o normal: a Sofia não está resolvendo.',
   },
   {
@@ -398,7 +403,7 @@ export const CATEGORIAS: readonly Categoria[] = [
     origem: 'paciente',
     base: 'conversas',
     aviso: 'pico',
-    limiares: { minCasos24: 3, minCasos7: 6, minDen24: 15, minDen7: 60, minDenBase: 150 },
+    limiares: { minCasos24: 4, minCasos7: 8, minDen24: 15, minDen7: 60, minDenBase: 150 },
     provavel: 'a Sofia está perguntando o que o paciente já disse.',
   },
   {
@@ -407,7 +412,7 @@ export const CATEGORIAS: readonly Categoria[] = [
     origem: 'paciente',
     base: 'conversas',
     aviso: 'pico',
-    limiares: { minCasos24: 3, minCasos7: 6, minDen24: 15, minDen7: 60, minDenBase: 150 },
+    limiares: { minCasos24: 4, minCasos7: 8, minDen24: 15, minDen7: 60, minDenBase: 150 },
     provavel: 'a resposta da Sofia não serviu ("não entendi", "não foi isso").',
   },
   {
@@ -424,7 +429,7 @@ export const CATEGORIAS: readonly Categoria[] = [
     origem: 'paciente',
     base: 'conversas',
     aviso: 'pico',
-    limiares: { minCasos24: 3, minCasos7: 6, minDen24: 15, minDen7: 60, minDenBase: 150 },
+    limiares: { minCasos24: 4, minCasos7: 8, minDen24: 15, minDen7: 60, minDenBase: 150 },
     provavel: 'palavrão, "absurdo", "vou procurar outra clínica" ou CAIXA ALTA com exclamação.',
   },
   {
@@ -634,20 +639,42 @@ export const inicioDaHora = (ms: number) => Math.floor(ms / HORA_MS) * HORA_MS;
  */
 export const REDE = '*rede*';
 
-/** Probabilidade de ver `x` ou mais casos quando o normal é `lambda` (cauda de Poisson, em log para não estourar). */
+/** ln(k!) — soma exata até 30 e Stirling com correção depois (erro < 1e-10). */
+function lnFatorial(k: number): number {
+  if (k < 2) return 0;
+  if (k <= 30) {
+    let t = 0;
+    for (let i = 2; i <= k; i++) t += Math.log(i);
+    return t;
+  }
+  return k * Math.log(k) - k + 0.5 * Math.log(2 * Math.PI * k) + 1 / (12 * k) - 1 / (360 * k ** 3);
+}
+const pmfPoisson = (k: number, lambda: number) => Math.exp(-lambda + k * Math.log(lambda) - lnFatorial(k));
+
+/**
+ * Probabilidade de ver `x` ou mais casos quando o normal é `lambda` (cauda superior de Poisson). Soma direto dos termos (sem `1 − …`), para a
+ * cauda minúscula não se perder no arredondamento; escolhe o lado mais curto: de `x` para cima quando x passa do esperado, e `1 − P(X ≤ x−1)`
+ * quando está abaixo (então a soma é de 0 até x−1).
+ */
 export function caudaPoisson(x: number, lambda: number): number {
   if (x <= 0) return 1;
   if (lambda <= 0) return 0;
-  // ln(x!) por soma; x aqui é pequeno (casos por janela)
-  let lnFat = 0;
-  for (let i = 2; i <= x; i++) lnFat += Math.log(i);
-  let termo = Math.exp(-lambda + x * Math.log(lambda) - lnFat);
-  let soma = termo;
-  for (let k = x + 1; k < x + 400; k++) {
-    termo *= lambda / k;
-    soma += termo;
-    if (termo < 1e-14 * soma) break;
+  if (x <= lambda) return Math.max(0, 1 - caudaInferiorPoisson(x - 1, lambda));
+  let soma = 0;
+  for (let k = x; k < x + 5000; k++) {
+    const t = pmfPoisson(k, lambda);
+    soma += t;
+    if (t < 1e-17 * soma && k > lambda) break;
   }
+  return Math.min(1, soma);
+}
+
+/** P(X ≤ n) — a cauda inferior (para a queda: "marcou bem menos que o esperado"). */
+export function caudaInferiorPoisson(n: number, lambda: number): number {
+  if (n < 0) return 0;
+  if (lambda <= 0) return 1;
+  let soma = 0;
+  for (let k = 0; k <= n; k++) soma += pmfPoisson(k, lambda);
   return Math.min(1, soma);
 }
 
@@ -788,7 +815,7 @@ function medir(n: number, den: number, nBase: number, denBase: number, minCasos:
 export function avaliarSerie(ix: Indice, unidade: string, cat: Categoria, agora: number): Sinal | null {
   if (cat.queda) return avaliarQueda(ix, unidade, cat, agora);
   // zero tolerância é caso a caso, por unidade: a soma da rede não acrescenta nada e só duplicaria o aviso
-  if (unidade === REDE && cat.aviso === 'zero') return null;
+  if (unidade === REDE && (cat.aviso === 'zero' || cat.semRede)) return null;
   const L = LIMIARES_RADAR;
   const serie = ix.casos.get(chaveSerie(unidade, cat.id));
   if (!serie) return null;
@@ -827,9 +854,10 @@ export function avaliarSerie(ix: Indice, unidade: string, cat: Categoria, agora:
     cat: cat.id,
     j24: m24,
     j7: m7,
+    // zero tolerância avisa por `zero`, nunca por pico (senão o teto do dia e o agrupamento da rede a calariam).
     // unidade de campanha de reativação (-resgate): o tráfego vem em onda e dava aviso falso; os erros dela continuam na soma da rede e no resumo
     pico:
-      cat.aviso === 'resumo' || (ehResgate(unidade) && unidade !== REDE)
+      cat.aviso === 'resumo' || cat.aviso === 'zero' || (ehResgate(unidade) && unidade !== REDE)
         ? null
         : m24.pico && (cat.janelas ?? ['24h', '7d']).includes('24h')
           ? '24h'
@@ -872,7 +900,7 @@ export function avaliarQueda(ix: Indice, unidade: string, cat: Categoria, agora:
   }
   if (denRef <= 0) return null;
   const esperado = (nRef / denRef) * den;
-  const p = n >= esperado ? 1 : 1 - caudaPoisson(n + 1, esperado);
+  const p = n >= esperado ? 1 : caudaInferiorPoisson(n, esperado);
   const queda = esperado >= L.quedaEsperadoMinimo && n <= L.quedaFracao * esperado && p <= L.pMaximo;
   const vazio: Medida = { n, den, taxa: den > 0 ? (n / den) * 100 : 0, base: denRef > 0 ? (nRef / denRef) * 100 : 0, razao: 0, p, pico: false };
   let exemplo: string | null = null;
@@ -1007,8 +1035,6 @@ export async function rodarRadar(deps: DepsDoRadar): Promise<RegistroDoRadar[]> 
     }
   }
 
-  // Uma mensagem por categoria e por rodada: o mesmo erro em várias unidades ao mesmo tempo é UM assunto (cai junto quando o
-  // problema é da rede toda: sessão web, provedor, deploy), não N toques no celular. Zero tolerância sai sempre à parte.
   // Se a REDE TODA já está em pico nessa categoria (aviso dado antes, ou saindo agora), as unidades que cruzam depois entram no mesmo
   // assunto: ficam abertas e marcadas, sem mensagem própria (o resumo das 8 h lista quem está em pico).
   const redeEmPico = (cat: string) => {
@@ -1016,25 +1042,32 @@ export async function rodarRadar(deps: DepsDoRadar): Promise<RegistroDoRadar[]> 
     return (e && e.resolvidoEm === null && e.ultimoAvisoEm !== null) || novos.some((n) => n.sinal.unidade === REDE && n.sinal.cat === cat);
   };
   const absorvidas = new Map<string, string[]>();
+  // marca de "absorvido, sem mensagem": instante antigo demais para contar na vaga do dia e diferente de nulo (nulo = nunca foi avisado)
+  const ABSORVIDO = new Date(1);
   const fora = novos.filter((n) => n.sinal.unidade !== REDE && n.sinal.pico !== null && redeEmPico(n.sinal.cat));
   for (const n of fora) {
     absorvidas.set(n.sinal.cat, [...(absorvidas.get(n.sinal.cat) ?? []), n.sinal.nome]);
     try {
-      await deps.store.avisou(n.chave, agora, false);
+      await deps.store.avisou(n.chave, ABSORVIDO, false);
       saida.push({ chave: n.chave, acao: 'absorver' });
     } catch (err) {
       saida.push({ chave: n.chave, acao: 'absorver', erro: String(err) });
     }
   }
   const aEnviar = novos.filter((n) => !fora.includes(n));
+  // Uma mensagem por categoria e por rodada: o mesmo erro em várias unidades ao mesmo tempo é UM assunto (cai junto quando o
+  // problema é da rede toda: sessão web, provedor, deploy), não N toques no celular. Zero tolerância sai sempre à parte.
   const grupos = new Map<string, Array<{ chave: string; sinal: Sinal }>>();
   for (const n of aEnviar) {
     const k = n.sinal.pico === null ? `zero:${n.chave}` : n.sinal.cat;
     grupos.set(k, [...(grupos.get(k) ?? []), n]);
   }
-  // vaga do dia: cada mensagem marca todas as chaves dela com o MESMO instante, então os instantes distintos das últimas 24 h = mensagens
-  const jaEnviadas = new Set([...estados.values()].filter((e) => e.ultimoAvisoEm && agora.getTime() - e.ultimoAvisoEm.getTime() < DIA_MS).map((e) => e.ultimoAvisoEm?.getTime()));
+  // vaga do dia: cada mensagem marca as chaves dela com um instante PRÓPRIO (agora + n ms), então os instantes distintos das últimas 24 h
+  // são as mensagens. Zero tolerância e o que foi só absorvido não gastam vaga.
+  const noDia = (e: EstadoAlerta) => e.ultimoAvisoEm !== null && agora.getTime() - e.ultimoAvisoEm.getTime() < DIA_MS && CATEGORIA_POR_ID.get(e.chave.split(':')[2] ?? '')?.aviso !== 'zero';
+  const jaEnviadas = new Set([...estados.values()].filter(noDia).map((e) => e.ultimoAvisoEm?.getTime()));
   let vagas = Math.max(0, LIMIARES_RADAR.maxMensagensPorDia - jaEnviadas.size);
+  let seq = 0;
   const prioridade = (itens: Array<{ sinal: Sinal }>) => (itens.some((i) => i.sinal.pico === null) ? 1e9 : Math.max(...sinaisParaAvisar(itens.map((i) => i.sinal)).map((s) => (s.queda ? s.queda.esperado / (s.queda.n + 1) : (s.pico === '7d' ? s.j7 : s.j24).razao))));
   for (const itens of [...grupos.values()].sort((a, b) => prioridade(b) - prioridade(a))) {
     const zero = itens.some((i) => i.sinal.pico === null);
@@ -1048,7 +1081,8 @@ export async function rodarRadar(deps: DepsDoRadar): Promise<RegistroDoRadar[]> 
       for (const i of itens) saida.push({ chave: i.chave, acao: 'novo', texto, entregue });
       // sem entrega nada é marcado: a próxima rodada tenta de novo
       if (entregue) {
-        for (const i of itens) await deps.store.avisou(i.chave, agora, false);
+        const instante = new Date(agora.getTime() + seq++);
+        for (const i of itens) await deps.store.avisou(i.chave, instante, false);
         if (!zero) vagas -= 1;
       }
     } catch (err) {
