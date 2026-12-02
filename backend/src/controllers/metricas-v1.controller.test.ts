@@ -482,3 +482,120 @@ test('modelos: insights ligados e nenhum envio = sem_dados (não é «desligado�
   await whatsappModelosV1Handler(pedido('admin', { ...PERIODO, unidade: PARAU }), asRes(r));
   assert.equal(r.corpo.dados.unidades[0].insights.estado, 'sem_dados');
 });
+
+// ── a TELA «Métricas» lendo a resposta REAL dos handlers ─────────────────────────────────────────
+
+/** Roda as contas e os textos da tela (o mesmo JavaScript que vai para o navegador) num contexto isolado. */
+async function textosDaTela(): Promise<Record<string, (...a: any[]) => any>> {
+  const { METRICAS_NA_PAGINA_JS } = await import('../lib/metricas-tela-js.js');
+  const vm = await import('node:vm');
+  const ctx = vm.createContext({ Intl, Date, Math, String, isFinite, isNaN });
+  vm.runInContext(METRICAS_NA_PAGINA_JS, ctx);
+  return ctx as unknown as Record<string, (...a: any[]) => any>;
+}
+
+test('tela: dinheiro SEMPRE com a moeda (USD e BRL separados), «dados até/a partir de» no lugar de zero, a moeda desconhecida aparece pelo código', async () => {
+  const T = await textosDaTela();
+  linhasCusto = [custo('u-parau', '2026-11-03', 'MARKETING', 100, 32.5, 'USD'), custo('u-parau', '2026-11-03', 'UTILITY', 50, 4, 'USD'), custo('u-rio', '2026-10-30', 'MARKETING', 1, 1, 'BRL'), custo('u-rio', '2026-11-03', 'MARKETING', 10, 20, 'BRL')];
+  const r = resp();
+  await whatsappCustosV1Handler(pedido('admin', PERIODO), asRes(r));
+  const por = Object.fromEntries(r.corpo.dados.unidades.map((u: any) => [u.unidade, u]));
+  assert.equal(T.dinheiroTxt!(por[PARAU].custo), 'US$ 36,50');
+  assert.equal(T.dinheiroTxt!(por[RIO].custo), 'R$ 20,00');
+  assert.equal(T.dinheiroTxt!(por[PARAU].custoPorMensagem, 4), 'US$ 0,2433');
+  assert.equal(T.dinheiroTxt!({ valor: 1234.5, moeda: 'BRL' }), 'R$ 1.234,50');
+  assert.equal(T.dinheiroTxt!({ valor: 3, moeda: 'xyz' }), 'XYZ 3,00');
+  // sem valor ou sem moeda: traço, nunca «0» nem «NaN»
+  for (const ruim of [null, undefined, { valor: null, moeda: 'USD' }, { valor: 5, moeda: null }, { valor: NaN, moeda: 'BRL' }]) assert.equal(T.dinheiroTxt!(ruim), '—');
+  assert.equal(T.moedaNome!('USD'), 'dólar (USD)');
+  assert.equal(T.moedaNome!('BRL'), 'real (BRL)');
+  // Parauapebas só tem dado desde 03/11: o aviso diz «a partir de», não finge que foi zero antes
+  assert.equal(por[PARAU].completo, false);
+  const parau = T.dadosParcialTxt!(por[PARAU].completo, por[PARAU].completoDesde, por[PARAU].completoAte, r.corpo.periodo);
+  assert.match(parau, /^dados a partir de 03\/11/);
+  assert.equal(T.dadosParcialTxt!(true, '2026-11-01', '2026-11-14', r.corpo.periodo), '');
+  assert.equal(T.dadosParcialTxt!(false, '2026-11-01', '2026-11-10', PERIODO), 'dados até 10/11');
+  assert.equal(T.dadosParcialTxt!(false, '2026-11-03', '2026-11-10', PERIODO), 'dados a partir de 03/11 e até 10/11');
+  assert.equal(T.dadosParcialTxt!(false, null, null, PERIODO), 'ainda sem dados da Meta');
+  assert.equal(T.diaCurto!('2026-11-09'), '09/11');
+  // só falta o último dia (o de hoje): aviso leve; começo cortado ou vários dias fora: atenção
+  assert.deepEqual(JSON.parse(JSON.stringify(T.avisoDeDados!(false, '2026-11-01', '2026-11-13', PERIODO))), { txt: 'dados até 13/11', leve: true });
+  assert.equal(T.avisoDeDados!(false, '2026-11-03', '2026-11-13', PERIODO).leve, false);
+  assert.equal(T.avisoDeDados!(false, '2026-11-01', '2026-11-10', PERIODO).leve, false);
+  assert.equal(T.avisoDeDados!(true, '2026-11-01', '2026-11-14', PERIODO), null);
+});
+
+test('tela: a variação por moeda soma só unidades da MESMA moeda, e sem comparação em alguma delas não inventa número', async () => {
+  const T = await textosDaTela();
+  const unid = (moeda: string, atual: number, anterior: number, completo = true) => ({ moeda, comparacao: { completo, atual: { custo: { valor: atual, moeda } }, anterior: { custo: { valor: anterior, moeda } } } });
+  assert.deepEqual(JSON.parse(JSON.stringify(T.variacaoDaMoeda!([unid('USD', 150, 100), unid('USD', 50, 100), unid('BRL', 1, 1000)], 'USD'))), { pct: 0, inteira: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(T.variacaoDaMoeda!([unid('USD', 30, 10, false)], 'USD'))), { pct: 200, inteira: false });
+  assert.equal(T.variacaoDaMoeda!([unid('USD', 30, 10), { moeda: 'USD', comparacao: null }], 'USD').pct, null);
+  assert.equal(T.variacaoDaMoeda!([unid('USD', 30, 0)], 'USD').pct, null); // sem base: nada de «subiu infinito»
+  assert.equal(T.variacaoTxt!(12.5), 'subiu 12,5% em relação ao período anterior');
+  assert.equal(T.variacaoTxt!(-3), 'caiu 3,0% em relação ao período anterior');
+  assert.equal(T.variacaoTxt!(0), 'ficou igual ao do período anterior');
+  assert.equal(T.variacaoTxt!(null), 'não tem base para comparar');
+});
+
+test('tela: cada estado de fonte e de modelo da API vira frase de gente, sem jargão (WABA, token, endpoint) e sem número inventado', async () => {
+  const T = await textosDaTela();
+  linhasCusto = [custo('u-parau', '2026-11-03', 'MARKETING', 10, 5, 'USD')];
+  const f = resp();
+  await fontesV1Handler(pedido('admin'), asRes(f));
+  const todas: any[] = f.corpo.dados.unidades.flatMap((u: any) => u.fontes);
+  assert.ok(todas.length > 0);
+  const jargao = /\b(waba|token|endpoint|api|insights?\b(?! de modelos)|webhook|sync|null|undefined)\b/i;
+  for (const fonte of todas) {
+    const s = T.situacaoDaFonte!(fonte);
+    assert.ok(s.rotulo && s.texto, JSON.stringify(fonte));
+    assert.doesNotMatch(`${s.rotulo} ${s.texto}`, jargao, JSON.stringify(fonte));
+    assert.ok(['vivo', 'seco', 'off', 'ruim'].includes(s.classe));
+  }
+  const por = Object.fromEntries(f.corpo.dados.unidades.map((u: any) => [u.unidade, Object.fromEntries(u.fontes.map((x: any) => [x.fonte, x]))]));
+  assert.equal(T.situacaoDaFonte!(por[SEM_WABA].whatsapp_custo).rotulo, 'Falta ligar');
+  assert.match(T.situacaoDaFonte!(por[SEM_WABA].whatsapp_custo).texto, /Doutor Digital precisa conectar/);
+  assert.equal(T.situacaoDaFonte!(por[PARAU].whatsapp_custo).rotulo, 'Funcionando');
+  // anúncios configurados mas sem número na API: «conectado, em breve», nunca «funcionando»
+  assert.equal(T.situacaoDaFonte!(por[PARAU].meta_ads).rotulo === 'Funcionando', false);
+  // modelos de uma unidade sem sync nenhum (a API diz «insights de modelo desligados … ou nenhum envio»)
+  assert.equal(T.situacaoDaFonte!(por[PARAU].whatsapp_modelos).rotulo, 'Desligado na Meta');
+
+  // a aba de modelos: desligado explica em português simples; sem WABA = falta ligar; Meta fora = tente depois
+  metaFalsa({ insights: 'desligados' });
+  const m = resp();
+  await whatsappModelosV1Handler(pedido('admin', PERIODO), asRes(m));
+  const ins = Object.fromEntries(m.corpo.dados.unidades.map((u: any) => [u.unidade, u.insights]));
+  const desligado = T.situacaoDosModelos!(ins[PARAU]);
+  assert.deepEqual([desligado.ok, desligado.rotulo], [false, 'Desligado na Meta']);
+  assert.match(desligado.texto, /WhatsApp Manager/);
+  assert.match(desligado.texto, /não quer dizer que nenhuma mensagem foi enviada/);
+  assert.equal(T.situacaoDosModelos!(ins[SEM_WABA]).rotulo, 'Falta ligar');
+  assert.equal(T.situacaoDosModelos!({ estado: 'ok', motivo: null }).ok, true);
+  assert.equal(T.situacaoDosModelos!({ estado: 'indisponivel', motivo: 'x' }).classe, 'ruim');
+  assert.equal(T.situacaoDosModelos!({ estado: 'sem_dados', motivo: 'x' }).rotulo, 'Sem envio');
+  assert.equal(T.situacaoDosModelos!(undefined).ok, false);
+});
+
+test('tela: o que a API recusa vira o aviso certo — agente comum e conta alheia somem a tela, sessão vencida pede login, queda é «tente de novo»', async () => {
+  const T = await textosDaTela();
+  // as recusas REAIS dos handlers, não montadas à mão
+  const comum = resp();
+  await whatsappCustosV1Handler(pedido('agente', PERIODO), asRes(comum));
+  const a = T.mensagemDoErro!(comum.codigo, comum.corpo);
+  assert.equal(a.tipo, 'sem-permissao');
+  assert.match(a.texto, /só para a gestão da clínica/);
+  const alheia = resp();
+  await fontesV1Handler(pedido('admin2', { conta: '1' }), asRes(alheia));
+  assert.equal(T.mensagemDoErro!(alheia.codigo, alheia.corpo).tipo, 'sem-permissao');
+  const vencida = resp();
+  await fontesV1Handler(pedido('qualquer-coisa'), asRes(vencida));
+  assert.equal(T.mensagemDoErro!(vencida.codigo, vencida.corpo).tipo, 'sessao');
+  const semLogin = resp();
+  await fontesV1Handler(pedido(null), asRes(semLogin));
+  assert.equal(T.mensagemDoErro!(semLogin.codigo, semLogin.corpo).tipo, 'sessao');
+  assert.equal(T.mensagemDoErro!(429, {}).tipo, 'tente');
+  assert.equal(T.mensagemDoErro!(502, {}).tipo, 'tente');
+  assert.equal(T.mensagemDoErro!(500, { error: 'x' }).tipo, 'tente');
+  assert.equal(T.mensagemDoErro!(404, {}).tipo, 'outro');
+});

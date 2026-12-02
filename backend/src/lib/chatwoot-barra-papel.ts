@@ -36,7 +36,7 @@ const BARRA_JS = String.raw`(function(){
   var ICONES_FORA = ['i-woot-captain', 'i-lucide-building-2', 'i-lucide-chart-spline', 'i-lucide-megaphone', 'i-lucide-library-big', 'i-lucide-bolt'];
   // telas de gestão do menu.js que não estão na barra da atendente
   var TELAS_FORA = ['data-oport-menu', 'data-funil-menu', 'data-robos-menu', 'data-disparos-menu'];
-  var HOJE_FILA = ['data-hoje-menu', 'data-oport-menu', 'data-mkt-menu', 'data-gestor-menu'];
+  var HOJE_FILA = ['data-hoje-menu', 'data-oport-menu', 'data-mkt-menu', 'data-gestor-menu', 'data-metricas-menu'];
   var ABAS = [
     { id: 'me', nome: 'Minhas', re: /^(minhas|mine)/ },
     { id: 'sem', nome: 'Sem dono', re: /^(nao atribu|unassigned)/ },

@@ -1828,6 +1828,8 @@ const MENU_JS = String.raw`(function(){
     { id: 'oport', marca: 'data-oport-menu', nome: 'Oportunidades', hash: '#oportunidades', param: 'oport', pai: 'hoje' },
     { id: 'mkt', marca: 'data-mkt-menu', nome: 'Marketing', hash: '#marketing', param: 'mkt', gestao: true, pai: 'hoje' },
     { id: 'gestor', marca: 'data-gestor-menu', nome: 'Gestor', hash: '#gestor', param: 'gestor', gestao: true, pai: 'hoje' },
+    // «Métricas» (02/12): custo do WhatsApp, modelos e situação das fontes da Meta. SÓ gestão (some do menu para agente comum; a API recusa com 403 de qualquer jeito)
+    { id: 'metricas', marca: 'data-metricas-menu', nome: 'Métricas', hash: '#metricas', param: '', url: '/funil/metricas', gestao: true, pai: 'hoje' },
     { id: 'funil', marca: 'data-funil-menu', nome: 'Funil', hash: '#funil', param: '' },
     // «Tarefas» (18/11): mensagem agendada, ligação com lembrete e lembrete simples para as meninas (a mesma tela abre como aba dentro da conversa)
     { id: 'tarefas', marca: 'data-tarefas-menu', nome: 'Tarefas', hash: '#tarefas', param: '', url: '/funil/tarefas' },
@@ -1967,7 +1969,8 @@ const MENU_JS = String.raw`(function(){
     funil: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 7v7"/><path d="M12 7v4"/><path d="M16 7v9"/>',
     oport: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>',
     mkt: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
-    gestor: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>'
+    gestor: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
+    metricas: '<path d="M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1z"/><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/>'
   };
   // Robôs: o desenho de fluxo (dois blocos ligados), não a cabeça de robô (João, 15/11: «cara de IA»)
   ICONES.robos = '<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/>';
@@ -2009,7 +2012,7 @@ const MENU_JS = String.raw`(function(){
       if (link) link.style.fontSize = '13px';
     }
     if (t.id === 'hoje' && link && !novo.querySelector('[data-hoje-seta]')) {
-      var seta = document.createElement('button'); seta.type = 'button'; seta.setAttribute('data-hoje-seta', '1'); seta.setAttribute('aria-label', 'Abrir ou fechar Oportunidades, Marketing e Gestor');
+      var seta = document.createElement('button'); seta.type = 'button'; seta.setAttribute('data-hoje-seta', '1'); seta.setAttribute('aria-label', 'Abrir ou fechar Oportunidades, Marketing, Gestor e Métricas');
       seta.style.cssText = 'margin-left:auto;border:0;background:transparent;color:inherit;cursor:pointer;padding:0 4px;line-height:1;opacity:.7;transition:transform .15s';
       seta.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
       seta.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); try { localStorage.setItem(GRUPO_HOJE, grupoFechado() ? '0' : '1'); } catch (x) {} aplicarGrupo(); }, true);

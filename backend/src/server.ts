@@ -95,6 +95,7 @@ import { contaChatwootDoAmbiente, criarContextoChatwoot } from './mcp-remoto/cha
 import { startCrmTarefasWorker, stopCrmTarefasWorker } from './lib/crm-tarefas-worker.js';
 import { startCrmDemoraWorker, stopCrmDemoraWorker } from './lib/crm-demora-worker.js';
 import { paginaTarefasHandler } from './controllers/tarefas.controller.js';
+import { paginaMetricasHandler } from './controllers/metricas-v1.controller.js';
 import { startChatwootAgendaWorker } from './lib/chatwoot-agenda.js';
 import { retomarVigiasDoRegistro } from './lib/chatwoot-ia.js';
 import { startChatwootDuplicadosWorker, stopChatwootDuplicadosWorker } from './lib/chatwoot-duplicados.js';
@@ -218,6 +219,8 @@ async function main(): Promise<void> {
   app.get('/funil/disparos', paginaDisparosHandler);
   // «Tarefas» (18/11): mensagem agendada, ligação e lembrete para as meninas. Menu do CRM e aba dentro da conversa (Dashboard App); a página é a mesma.
   app.get('/funil/tarefas', paginaTarefasHandler);
+  // «Métricas» (02/12): custo do WhatsApp, modelos e situação das fontes da Meta, SÓ para a gestão da conta (a API `/api/v1` é quem recusa os demais). Mesmo caminho das outras telas.
+  app.get('/funil/metricas', paginaMetricasHandler);
   // Assistente da atendente: a página do painel (iframe do botão que entra pelo menu.js).
   app.get('/assistente', paginaAssistenteHandler);
 
