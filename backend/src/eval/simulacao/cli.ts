@@ -64,6 +64,7 @@ async function principal(): Promise<number> {
   });
 
   const veredictos: Veredito[] = [];
+  let erroDeExecucao: string | null = null;
   for (const p of personas) {
     process.stdout.write(`▶ ${p.titulo} … `);
     try {
@@ -74,8 +75,9 @@ async function principal(): Promise<number> {
     } catch (err) {
       // Erro de execução (chave inválida, 429, rede) não é a Sofia reprovando: sai com 2 e diz o que foi.
       console.log('NÃO RODOU');
-      console.error(`    ${err instanceof Error ? err.message : String(err)}`);
-      return 2;
+      erroDeExecucao = `${p.id}: ${err instanceof Error ? err.message : String(err)}`;
+      console.error(`    ${erroDeExecucao}`);
+      break; // o resumo e o artefato das conversas que JÁ rodaram (e custaram) são gravados mesmo assim
     }
     if (medidor.estourou) {
       console.log(`⚠ teto de US$ ${teto.toFixed(2)} atingido: as personas restantes não rodaram.`);
@@ -88,6 +90,10 @@ async function principal(): Promise<number> {
   if (process.env.SIM_SAIDA) writeFileSync(process.env.SIM_SAIDA, JSON.stringify({ gasto: { usd: medidor.usd, chamadas: medidor.chamadas }, veredictos }, null, 2));
   console.log(`\nCusto estimado desta execução: US$ ${medidor.usd.toFixed(3)} (teto US$ ${teto.toFixed(2)}).`);
 
+  if (erroDeExecucao) {
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n**A simulação NÃO terminou** (erro de execução, não é reprovação da Sofia): ${erroDeExecucao}\n`);
+    return 2;
+  }
   const naoRodou = veredictos.length < personas.length;
   return veredictos.every((v) => v.passou) && !naoRodou ? 0 : 1;
 }

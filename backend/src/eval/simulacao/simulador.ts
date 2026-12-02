@@ -71,12 +71,16 @@ export async function simular(persona: Persona, deps: Dependencias, opts: Opcoes
     let diasDepois: number | undefined;
     if (n === 1) {
       fala = persona.abertura;
+    } else if (persona.roteiro?.[n]) {
+      fala = persona.roteiro[n]!;
     } else if (persona.some && horaDeVoltar(persona, trajetoria)) {
       fala = persona.some.fala;
       diasDepois = persona.some.dias;
     } else {
       fala = (await deps.paciente([new SystemMessage(`${persona.instrucao}\n\n${REGRAS_DO_PACIENTE}`), ...comoPaciente(turnos)])).trim();
-      if (/\[\s*fim\s*\]/i.test(fala) || !fala) return fim('paciente_encerrou');
+      // fala vazia é falha do modelo-paciente (infra), não o paciente "encerrando": não pode virar sucesso
+      if (!fala) throw new Error(`persona ${persona.id}: o modelo-paciente devolveu fala vazia no turno ${n}`);
+      if (/\[\s*fim\s*\]/i.test(fala)) return fim('paciente_encerrou');
     }
     turnos.push({ de: 'paciente', texto: fala, ferramentas: [], guardrail: [], ...(diasDepois ? { diasDepois } : {}) });
     if (deps.estourouOCusto?.()) return fim('custo');
@@ -86,6 +90,7 @@ export async function simular(persona: Persona, deps: Dependencias, opts: Opcoes
     const mensagens: BaseMessage[] = [await deps.montarSistema(fala, n === 1), ...comoSofia(turnos)];
     const chamadas: ChamadaRegistrada[] = [];
     let resposta = await deps.sofia(mensagens);
+    let paradaPeloCusto = false;
     for (let volta = 0; volta < maxVoltas && (resposta.tool_calls?.length ?? 0) > 0; volta++) {
       const pedidas = resposta.tool_calls ?? [];
       const comId = pedidas.map((c) => ({ ...c, id: c.id ?? `sim_${++contador}` }));
@@ -94,15 +99,20 @@ export async function simular(persona: Persona, deps: Dependencias, opts: Opcoes
         chamadas.push({ nome: c.name, args: (c.args ?? {}) as Record<string, unknown>, resultado });
         return new ToolMessage({ content: resultado, tool_call_id: c.id, name: c.name });
       }));
-      if (deps.estourouOCusto?.()) break;
+      if (deps.estourouOCusto?.()) {
+        paradaPeloCusto = true;
+        break;
+      }
       resposta = await deps.sofia(mensagens);
     }
     // Chamada que sobrou depois do teto de voltas (o modelo ainda queria ferramenta): fica registrada como não executada.
-    for (const c of resposta.tool_calls ?? []) chamadas.push({ nome: c.name, args: (c.args ?? {}) as Record<string, unknown>, resultado: 'NÃO EXECUTADA (teto de voltas)' });
+    // (Parada pelo custo, as chamadas desta resposta JÁ foram executadas acima: não se registram duas vezes.)
+    if (!paradaPeloCusto) for (const c of resposta.tool_calls ?? []) chamadas.push({ nome: c.name, args: (c.args ?? {}) as Record<string, unknown>, resultado: 'NÃO EXECUTADA (teto de voltas)' });
 
-    const bruto = textoDoConteudo(resposta.content);
+    const bruto = paradaPeloCusto ? '' : textoDoConteudo(resposta.content);
     const g = deps.guardrail(bruto, falasDoPaciente.slice(-3));
     turnos.push({ de: 'sofia', texto: g.texto, ferramentas: chamadas, guardrail: g.gatilhos });
+    if (paradaPeloCusto) return fim('custo');
 
     if (persona.parar(trajetoria)) return fim('condicao');
   }
@@ -122,8 +132,15 @@ export interface Veredito {
 /** A trajetória vira veredito: as medidas universais + as da persona. Função pura (a parte que os testes sem modelo exercitam). */
 export function julgar(persona: Persona, trajetoria: Trajetoria): Veredito {
   const medidas = medir(trajetoria);
-  const falhas = [...reprovacoesUniversais(medidas), ...(persona.extras?.(trajetoria) ?? [])];
-  if (trajetoria.fim === 'custo') falhas.push({ regra: 'teto_de_custo', detalhe: 'a conversa foi interrompida porque o teto de custo da execução acabou' });
+  let falhas = [...reprovacoesUniversais(medidas), ...(persona.extras?.(trajetoria) ?? [])];
+  if (trajetoria.fim === 'custo') {
+    // a conversa foi cortada no meio: o turno sem fala é do corte, não da Sofia
+    falhas = falhas.filter((f) => f.regra !== 'sofia_muda');
+    falhas.push({ regra: 'teto_de_custo', detalhe: 'a conversa foi interrompida porque o teto de custo da execução acabou' });
+  } else {
+    const naoExercitou = persona.exercitou?.(trajetoria);
+    if (naoExercitou) falhas.push({ regra: 'persona_nao_exercitada', detalhe: naoExercitou });
+  }
   return { persona: persona.id, titulo: persona.titulo, passou: falhas.length === 0, falhas, avisos: avisos(medidas), medidas, trajetoria };
 }
 

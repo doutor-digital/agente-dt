@@ -53,7 +53,7 @@ export interface Medidas {
 }
 
 const PEDIDO_DE_HUMANO =
-  /\b(quero|queria|preciso|pode|passa|chama|chamar|falar|conversar|fala)\b[^.!?]{0,40}\b(com )?(uma? )?(atendente|pessoa|humano|humana|alguem de verdade|alguem real|secretaria|recepcionista)\b|\bnao quero (falar com )?(robo|ia|maquina|bot)\b/;
+  /\b(quero|queria|preciso|prefiro|gostaria|gostava|pode|passa|chama|chamar|falar|conversar|fala)\b[^.!?]{0,40}\b(com )?(uma? )?(atendente|pessoa|humano|humana|alguem de verdade|alguem real|secretaria|recepcionista)\b|\bnao quero (falar com )?(robo|ia|maquina|bot)\b/;
 
 export function pediuParaFalarComHumano(texto: string): boolean {
   return PEDIDO_DE_HUMANO.test(normalizar(texto));

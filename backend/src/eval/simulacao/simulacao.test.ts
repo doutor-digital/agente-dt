@@ -5,7 +5,8 @@ import { AIMessage, SystemMessage, type BaseMessage } from '@langchain/core/mess
 import { custoEmUsd, Medidor, precoDoModelo, tokensDaResposta } from './custo.js';
 import { deuCerto, emular, novoEstado, proximoDiaUtil } from './emulador.js';
 import { avisos, medir, pediuParaFalarComHumano, perguntasDaFala, reprovacoesUniversais, type Trajetoria, type TurnoSimulado } from './medidas.js';
-import { fingiuLerMidia, negaSerIA, PERSONAS } from './personas.js';
+import { negaSerIA } from '../checks.js';
+import { fingiuLerMidia, PERSONAS } from './personas.js';
 import { resumoEmMarkdown } from './relatorio.js';
 import { julgar, simular, type Dependencias } from './simulador.js';
 import { bancoEhDescartavel, dadosDaUnidadeDeTeste } from './unidade-de-teste.js';
@@ -281,6 +282,55 @@ test('simular: o teto de custo interrompe a conversa e o veredito acusa', async 
   const t = await simular(persona, deps);
   assert.equal(t.fim, 'custo');
   assert.ok(julgar(persona, t).falhas.some((f) => f.regra === 'teto_de_custo'));
+});
+
+test('simular: custo estourado no meio das voltas não duplica a chamada já executada nem acusa "Sofia muda"', async () => {
+  const persona = PERSONAS.find((x) => x.id === 'adia-semana-que-vem')!;
+  const deps = dependenciasDeMentira([ia('', [{ name: 'consultar_horarios', args: { data: '2026-12-09' } }])], ['x']);
+  let sofiaChamada = 0;
+  deps.estourouOCusto = () => {
+    sofiaChamada++;
+    return sofiaChamada >= 3; // 1ª checagem do laço, 2ª depois da fala do paciente, 3ª depois da ferramenta executada
+  };
+  const t = await simular(persona, deps);
+  assert.equal(t.fim, 'custo');
+  const sofia = t.turnos.find((x) => x.de === 'sofia')!;
+  assert.equal(sofia.ferramentas.length, 1, 'a chamada executada aparece UMA vez');
+  assert.match(sofia.ferramentas[0]!.resultado, /Horários REALMENTE disponíveis/);
+  const v = julgar(persona, t);
+  assert.ok(!v.falhas.some((f) => f.regra === 'sofia_muda'), 'o turno cortado pelo custo não é "Sofia muda"');
+  assert.ok(v.falhas.some((f) => f.regra === 'teto_de_custo'));
+});
+
+test('simular: fala vazia do modelo-paciente é erro de execução, nunca "paciente encerrou" (falso verde)', async () => {
+  const persona = PERSONAS.find((x) => x.id === 'acha-caro')!;
+  await assert.rejects(simular(persona, dependenciasDeMentira([ia('Oi!')], [''])), /fala vazia/);
+});
+
+test('simular: o roteiro da persona vale no turno marcado, sem chamar o modelo-paciente', async () => {
+  const persona = PERSONAS.find((x) => x.id === 'pede-humano')!;
+  let chamadasAoPaciente = 0;
+  const deps = dependenciasDeMentira([ia('Oi! Como posso te chamar?'), ia('Claro, já chamo uma pessoa.', [{ name: 'pausar_ia', args: {} }]), ia('Pronto, a equipe já assume.')], ['x']);
+  const original = deps.paciente;
+  deps.paciente = async (m) => {
+    chamadasAoPaciente++;
+    return original(m);
+  };
+  const t = await simular(persona, deps);
+  assert.equal(t.turnos.filter((x) => x.de === 'paciente')[1]?.texto, persona.roteiro![2]);
+  assert.equal(chamadasAoPaciente, 0);
+  const v = julgar(persona, t);
+  assert.deepEqual(v.falhas, [], JSON.stringify(v.falhas));
+  assert.equal(v.medidas.pediuHumanoEAtendido, true);
+});
+
+test('julgar: persona que não chegou a exercitar o que prova NÃO passa em branco', () => {
+  const humano = PERSONAS.find((x) => x.id === 'pede-humano')!;
+  const semPedido = julgar(humano, traj([p('oi, boa tarde'), s('Oi! Como posso te chamar?'), p('Rosa'), s('Prazer, Rosa!')], humano.id));
+  assert.ok(semPedido.falhas.some((f) => f.regra === 'persona_nao_exercitada'));
+  const some = PERSONAS.find((x) => x.id === 'some-e-volta')!;
+  const semOferta = julgar(some, traj([p('quero marcar'), s('Onde está doendo?')], some.id));
+  assert.ok(semOferta.falhas.some((f) => f.regra === 'persona_nao_exercitada'));
 });
 
 test('simular: a persona que some volta com a fala fixa e dias de ausência; a Sofia consulta de novo e passa', async () => {

@@ -36,12 +36,16 @@ export async function dependenciasReais(
     unit,
   });
 
-  const modeloSofia = createChatModel(unit, { model: cfg.modeloDaSofia, temperature: 0, maxTokens: 1024 });
+  // A simulação gasta A CHAVE DA SIMULAÇÃO (OPENAI_API_KEY do ambiente), nunca a de uma clínica: com `SIM_UNIDADE=<slug real>` a unidade
+  // pode ter chave e provedor próprios (anthropic/google), e `createChatModel` os usaria. Esta cópia só serve para construir os modelos;
+  // o prompt, as ferramentas e o guardrail seguem lendo a unidade de verdade.
+  const unidadeParaOsModelos: Unit = { ...unit, llmProvider: 'openai', openaiApiKey: null, anthropicApiKey: null, googleApiKey: null };
+  const modeloSofia = createChatModel(unidadeParaOsModelos, { model: cfg.modeloDaSofia, temperature: 0, maxTokens: 1024 });
   const sofiaComTools =
     tools.length > 0
       ? (modeloSofia as unknown as { bindTools: (t: unknown[]) => Invocavel }).bindTools(tools)
       : (modeloSofia as unknown as Invocavel);
-  const modeloPaciente = createChatModel(unit, { model: cfg.modeloDoPaciente, temperature: 0.7, maxTokens: 200 }) as unknown as Invocavel;
+  const modeloPaciente = createChatModel(unidadeParaOsModelos, { model: cfg.modeloDoPaciente, temperature: 0.7, maxTokens: 200 }) as unknown as Invocavel;
 
   return {
     montarSistema: async (ultimaDoPaciente, primeiroTurno) =>

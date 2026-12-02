@@ -29,6 +29,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/testes.yml
+    with:
+      so-backend: true # a imagem do backend não compila o frontend: erro de tipos de lá não segura o deploy daqui
 
   build:
     needs: testes

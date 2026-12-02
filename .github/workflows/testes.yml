@@ -1,7 +1,7 @@
 name: testes
 
 # O PORTÃO: nada vai para a produção sem passar por aqui. Roda em todo pull request e é chamado pelo deploy.yml antes do build
-# (`needs: testes`), então a imagem da Sofia só é construída e publicada se a suíte passou NO MESMO commit.
+# (`needs: testes`, só o job do backend), então a imagem da Sofia só é construída e publicada se a suíte passou NO MESMO commit.
 #
 #  - backend : tsc --noEmit (o mesmo comando do Dockerfile) + a suíte inteira com ambiente FALSO (nenhum teste fala com Kommo,
 #              OpenAI ou banco de produção) + os testes `.pg.test.ts` que pedem um Postgres de verdade (serviço do job).
@@ -26,6 +26,11 @@ on:
       - "pnpm-workspace.yaml"
       - ".github/workflows/testes.yml"
   workflow_call:
+    inputs:
+      so-backend:
+        description: "O deploy do backend não depende do tsc do frontend (a imagem não compila o frontend): ele chama com true."
+        type: boolean
+        default: false
   workflow_dispatch:
 
 # PR novo no mesmo branch cancela a rodada velha. Fora de PR cada rodada tem grupo próprio (run_id): o GitHub descarta a rodada
@@ -106,6 +111,9 @@ jobs:
 
   frontend:
     name: frontend (tsc -b)
+    # `inputs` é vazio fora do workflow_call: só o deploy do backend pede para pular (um erro de tipos no frontend não pode segurar
+    # o hotfix da Sofia, que não o compila). Em PR e na main o frontend roda sempre.
+    if: ${{ inputs.so-backend != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

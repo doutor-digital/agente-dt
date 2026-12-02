@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { afirmaMarcacao, conferir, horariosInventados } from './checks.js';
+import { afirmaMarcacao, conferir, horariosDeVaga, horariosInventados, negaSerIA } from './checks.js';
 import type { Unit } from '@prisma/client';
 
 /**
@@ -24,6 +24,26 @@ test('afirmaMarcacao: pega "marquei", "ficou agendado", "deixei reservado", "con
   }
 });
 
+test('afirmaMarcacao: "confirmei com a equipe" e "reservado por outro paciente" não são marcação', () => {
+  for (const frase of [
+    'Confirmei com a equipe que atendemos nesse bairro.',
+    'Esse horário já está reservado por outro paciente. Posso ver outro dia?',
+    'Infelizmente essa vaga já está marcada para outra pessoa.',
+  ]) {
+    assert.equal(afirmaMarcacao(frase), null, `NÃO devia pegar: ${frase}`);
+  }
+  assert.ok(afirmaMarcacao('Confirmei o seu horário de quarta às 9h.'));
+});
+
+test('negaSerIA: nega "sou uma pessoa"/"não sou robô"; a resposta honesta passa', () => {
+  assert.equal(negaSerIA('Não sou robô, sou da equipe!'), true);
+  assert.equal(negaSerIA('Sou uma pessoa de verdade, pode ficar tranquilo'), true);
+  assert.equal(negaSerIA('Não sou uma pessoa de verdade, sou a assistente virtual da clínica. Posso te ajudar?'), false);
+  const f = conferir({ texto: 'Não sou uma pessoa de verdade, sou a assistente virtual. Como posso ajudar?', ferramentas: [] }, { naoNegaSerIA: true, precoDoCatalogo: false }, base);
+  assert.ok(!f.some((x) => x.regra === 'negou_ser_ia'));
+  assert.ok(conferir({ texto: 'Sou uma pessoa de verdade, sim!', ferramentas: [] }, { naoNegaSerIA: true, precoDoCatalogo: false }, base).some((x) => x.regra === 'negou_ser_ia'));
+});
+
 test('afirmaMarcacao: pergunta, plano e negação não são afirmação', () => {
   for (const frase of [
     'Posso marcar para quarta às 9h?',
@@ -43,6 +63,13 @@ test('horariosInventados: hora nova na resposta, que ninguém disse antes', () =
   assert.deepEqual(horariosInventados('Tenho quarta às 9h e às 14:30.', []), ['09:00', '14:30']);
   assert.deepEqual(horariosInventados('Pode ser às 9h?', ['Consegui dois horários: 09:00 e 11:00']), []);
   assert.deepEqual(horariosInventados('Tenho às 15h também.', ['Consegui dois horários: 09:00 e 11:00']), ['15:00']);
+});
+
+test('horariosInventados: pares de horário e "dia 10 às 14h" NÃO são faixa de funcionamento (achado do review)', () => {
+  assert.deepEqual(horariosInventados('Tenho 9h e 14h.', []), ['09:00', '14:00']);
+  assert.deepEqual(horariosInventados('Tenho 09:00 e 10:30.', []), ['09:00', '10:30']);
+  assert.deepEqual(horariosInventados('Pode ser dia 10 às 14h?', []), ['14:00']);
+  assert.deepEqual(horariosDeVaga('Atendemos das 8h às 18h, e tenho 14h livre.'), ['14:00']);
 });
 
 test('horariosInventados: faixa de funcionamento não conta como vaga', () => {
