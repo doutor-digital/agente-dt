@@ -667,7 +667,9 @@ test('tela: a página inclui a aba Instagram, só LÊ /api/v1/instagram, parseia
   assert.ok(!html.includes('__METRICAS_INSTAGRAM_JS__'), 'marcador substituído');
   assert.ok(js.includes("['instagram', 'Instagram']"));
   assert.ok(!js.includes('`') && !js.includes('${') && !/\?\.|\?\?/.test(js) && !/\.\.\.[A-Za-z_]/.test(js) && !/innerHTML|outerHTML|insertAdjacentHTML/.test(js));
-  assert.ok(!/method: '(POST|PUT|PATCH|DELETE)'/.test(js));
+  // a ÚNICA escrita da tela inteira é a escolha da conta de anúncios (outra aba); o Instagram só LÊ
+  const { INSTAGRAM_NA_PAGINA_JS } = await import('../lib/metricas-tela-instagram.js');
+  assert.ok(!/method: '(POST|PUT|PATCH|DELETE)'/.test(INSTAGRAM_NA_PAGINA_JS));
   const caminhos = [...js.matchAll(/'(\/api\/v1\/instagram\/[^']*)'/g)].map((m) => m[1]!.split('?')[0]);
   assert.deepEqual([...new Set(caminhos)].sort(), ['/api/v1/instagram/posts', '/api/v1/instagram/resumo', '/api/v1/instagram/serie']);
   assert.ok(js.includes('noopener noreferrer') && js.includes('no-referrer'), 'link externo sem vazar a origem');
