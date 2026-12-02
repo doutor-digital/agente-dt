@@ -37,12 +37,25 @@ for (const [rotulo, over, de] of [
   });
 }
 
-test('pedido de pessoa não é pergunta de identidade: a regra manda pausar_ia, não responder "sou assistente virtual" e seguir', () => {
+test('pedido de pessoa: a regra NÃO manda pausar nem avisar — remete à regra de passagem DESTA unidade (Salto/Tatuí, handoff desligado, pausa não aplicada, resumo)', () => {
   const { estavel } = composeSystemPromptEmPartes({ unit: unidade(), agentConfigPrompt: 'Manual.' });
   const t = junto(estavel);
-  assert.match(t, /Pedido é diferente de pergunta/);
-  assert.match(t, /chame pausar_ia e avise que a equipe assume/);
+  assert.match(t, /Pedido de pessoa não é pergunta sobre o que você é/);
+  assert.match(t, /siga a regra de passar para a equipe DESTA unidade/);
   assert.match(t, /NUNCA negue e NUNCA diga que é humana/);
+  // o trecho da regra de identidade não pode mandar chamar ferramenta nem avisar: isso brigava com regras existentes
+  const regra = t.slice(t.indexOf('SER ROBÔ OU PESSOA'), t.indexOf('SER ROBÔ OU PESSOA') + 900);
+  const soIdentidade = regra.slice(0, regra.indexOf('DESTA unidade') + 14);
+  assert.doesNotMatch(soIdentidade, /pausar_ia/);
+  assert.doesNotMatch(soIdentidade, /avise que a equipe/);
+});
+
+test('1º turno: o bloco que proíbe anunciar que é virtual vale SÓ sem ser perguntada (não briga com "oi, vc é robô?")', () => {
+  const { estavel, resto } = composeSystemPromptEmPartes({ unit: unidade(), agentConfigPrompt: 'Manual.', isFirstTurn: true, userMessage: 'oi, vc é robô?' });
+  const t = junto(`${estavel} ${resto}`);
+  assert.match(t, /NUNCA anuncie que é virtual SEM SER PERGUNTADA/);
+  assert.match(t, /responda a pergunta conforme as regras gerais/);
+  assert.match(t, /SER ROBÔ OU PESSOA/);
 });
 
 test('o prefixo estável é idêntico entre dois turnos, também no prompt único (nada da regra muda por turno)', () => {

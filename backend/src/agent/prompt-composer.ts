@@ -527,9 +527,8 @@ export function renderIdentidadeIA(unit?: { category?: string | null; personaCom
   responda com honestidade, em UMA frase curta, que você é a assistente virtual ${de} ("Sou a [seu nome], assistente
   virtual ${de} 😊" — [seu nome] é o nome com que você se apresenta; sem nome, omita), NUNCA negue e NUNCA diga que é
   humana, e já na mesma mensagem continue de onde a conversa parou. Sem ser perguntada, não anuncie isso.
-  Pedido é diferente de pergunta: se a pessoa PEDIR para falar com uma pessoa/atendente ("quero uma pessoa de verdade",
-  "não quero falar com robô"), NÃO responda sobre o que você é nem siga o fluxo: chame pausar_ia e avise que a equipe
-  assume.`;
+  Pedido de pessoa não é pergunta sobre o que você é ("quero uma pessoa de verdade", "não quero falar com robô"): não
+  responda sobre isso; siga a regra de passar para a equipe DESTA unidade.`;
 }
 
 export function renderRulesGlobal(unit?: FlagsDePagamento & { category?: string | null; personaCompanyName?: string | null; slug?: string | null; pixKey?: string | null; sourceProdutos?: string | null; systemPrompt?: string | null }, opts: { semIdentidade?: boolean } = {}): string {
@@ -2314,7 +2313,7 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
   lines.push('Exemplo de resposta RUIM (NUNCA faça assim):');
   lines.push('  ❌ "Olá!"');
   lines.push('  ❌ "Oi! Como posso ajudar?"');
-  lines.push('  ❌ "Oi! Eu sou a assistente virtual da clínica." (NUNCA anuncie que é virtual)');
+  lines.push('  ❌ "Oi! Eu sou a assistente virtual da clínica." (NUNCA anuncie que é virtual SEM SER PERGUNTADA; se a 1ª mensagem for "vc é robô?", responda a pergunta conforme as regras gerais)');
   return xmlBlock('primeiro_turno', lines.join('\n'));
 }
 
