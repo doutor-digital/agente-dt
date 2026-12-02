@@ -115,7 +115,8 @@ export async function lerPassos(agora: Date, horas: number): Promise<Casos[]> {
           SELECT p.id FROM unnest(${ids}::text[], ${pats}::text[]) WITH ORDINALITY AS p(id, pat, ord)
            WHERE s.title ~* p.pat ORDER BY p.ord LIMIT 1
         ) c
-       WHERE e.created_at >= t.agora - (${horas}::int * interval '1 hour') - interval '1 day'
+       WHERE e.channel IN ('kommo_chat', 'manual')
+         AND e.created_at >= t.agora - (${horas}::int * interval '1 hour') - interval '1 day'
          AND s.created_at >= t.agora - (${horas}::int * interval '1 hour') AND s.created_at <= t.agora
          AND s.title ~* ${combinado}
        GROUP BY 1, 2, 3, 4`,
@@ -226,14 +227,17 @@ export async function lerIdioma(agora: Date, horas: number): Promise<Casos[]> {
   return rows.map(comoCaso);
 }
 
-/** Conversas em que a última fala foi uma pergunta da Sofia e o paciente não respondeu em 48 h (só entram as que já têm 48 h). */
+/**
+ * Conversas em que a última fala foi uma pergunta da Sofia e o paciente não respondeu em 48 h (só entram as que já têm 48 h).
+ * A janela de `horas` termina 48 h antes de `agora` (pedaços seguidos de `horas` fecham sem buraco).
+ */
 export async function lerSumiu(agora: Date, horas: number): Promise<{ casos: Casos[]; dens: Denominador[] }> {
   const rows = await lerComTeto((tx) =>
     tx.$queryRaw<Array<{ slug: string; nome: string; hora: Date; n: number; total: number; exemplo: string | null }>>`
       WITH t AS (SELECT (${utc(agora)}::timestamptz AT TIME ZONE 'UTC') AS agora),
       conv AS (
         SELECT c.id, c.unit_id FROM conversations c CROSS JOIN t
-         WHERE c.last_message_at >= t.agora - (${horas}::int * interval '1 hour')
+         WHERE c.last_message_at >= t.agora - ((${horas}::int + 48) * interval '1 hour')
            AND c.last_message_at <= t.agora - interval '48 hours'
       ),
       ult AS (
@@ -246,7 +250,7 @@ export async function lerSumiu(agora: Date, horas: number): Promise<{ casos: Cas
              count(*)::int AS total,
              (array_agg(ult.conversation_id ORDER BY ult.created_at DESC) FILTER (WHERE ult.role = 'assistant' AND ult.pergunta))[1] AS exemplo
         FROM ult JOIN units u ON u.id = ult.unit_id CROSS JOIN t
-       WHERE ult.created_at >= t.agora - (${horas}::int * interval '1 hour') AND ult.created_at <= t.agora - interval '48 hours'
+       WHERE ult.created_at >= t.agora - ((${horas}::int + 48) * interval '1 hour') AND ult.created_at <= t.agora - interval '48 hours'
        GROUP BY 1, 2, 3`,
   );
   const casos: Casos[] = [];
@@ -300,7 +304,8 @@ export async function lerRepasse(agora: Date, horas: number): Promise<{ casos: C
       WITH t AS (SELECT (${utc(agora)}::timestamptz AT TIME ZONE 'UTC') AS agora)
       SELECT u.slug, u.name AS nome, date_trunc('hour', s.created_at) AS hora, count(DISTINCT e.id)::int AS n
         FROM execution_steps s JOIN execution_traces e ON e.id = s.trace_id JOIN units u ON u.id = e.unit_id CROSS JOIN t
-       WHERE e.created_at >= t.agora - (${horas}::int * interval '1 hour') - interval '1 day'
+       WHERE e.channel = 'kommo_chat'
+         AND e.created_at >= t.agora - (${horas}::int * interval '1 hour') - interval '1 day'
          AND s.created_at >= t.agora - (${horas}::int * interval '1 hour') AND s.created_at <= t.agora
          AND s.title ~* '^Handoff carimbado'
        GROUP BY 1, 2, 3`;
@@ -324,7 +329,7 @@ export interface Parte {
   nome: string;
   categorias: string[];
   ler: Leitor;
-  /** a janela de leitura recua tantas horas (o "sumiu em 48 h" só existe para conversa que já tem 48 h) */
+  /** o que a parte lê só existe depois de tantas horas (o "sumiu em 48 h"): quem lê já recua a janela; aqui só ajusta o corte do cache */
   atrasoH?: number;
 }
 
@@ -378,7 +383,7 @@ export async function lerParte(parte: Parte, agora: Date): Promise<{ casos: Caso
     return { casos, dens };
   }
   const corte = noInicioDaHora(t) - (INCREMENTO_H + atraso) * 3_600_000;
-  const r = await parte.ler(new Date(noInicioDaHora(t) + 3_600_000 - 1), INCREMENTO_H + atraso + 1);
+  const r = await parte.ler(new Date(noInicioDaHora(t) + 3_600_000 - 1), INCREMENTO_H + 1);
   const limite = noInicioDaHora(t) - LIMIARES_RADAR.historicoDias * 24 * 3_600_000;
   const casos = [...antes.casos.filter((c) => c.hora < corte && c.hora >= limite), ...r.casos.filter((c) => c.hora >= corte)];
   const dens = [...antes.dens.filter((d) => d.hora < corte && d.hora >= limite), ...(r.dens ?? []).filter((d) => d.hora >= corte)];

@@ -1006,10 +1006,35 @@ export interface RegistroDoRadar {
   erro?: string;
 }
 
+/** Marca de "absorvido pela rede, sem mensagem": instante antigo demais para gastar vaga do dia e diferente de nulo (nulo = nunca foi avisado). */
+const ABSORVIDO_MS = 1;
+
 export async function rodarRadar(deps: DepsDoRadar): Promise<RegistroDoRadar[]> {
   const agora = deps.agora ?? new Date();
-  const estados = new Map((await deps.store.listar()).filter((e) => e.chave.startsWith('radar:') && !e.chave.startsWith('radar-resumo:')).map((e) => [e.chave, e]));
+  const lidos = (await deps.store.listar()).filter((e) => e.chave.startsWith('radar:') && !e.chave.startsWith('radar-resumo:'));
   const sinais = new Map(deps.sinais.map((s) => [chaveDoRadar(s.unidade, s.cat), s]));
+  // a rede "segura" uma categoria enquanto está aberta, avisada e NÃO vai fechar nesta rodada
+  const redeAvisada = (cat: string) => {
+    const chave = chaveDoRadar(REDE, cat);
+    const e = lidos.find((x) => x.chave === chave);
+    const c = CATEGORIA_POR_ID.get(cat);
+    if (!e || !c || e.resolvidoEm !== null || e.ultimoAvisoEm === null || e.ultimoAvisoEm.getTime() === ABSORVIDO_MS) return false;
+    return decidirRadar(sinais.get(chave) ?? null, e, agora, c) !== 'fechar';
+  };
+  // Uma unidade absorvida só vale enquanto a rede continua em pico e avisada: se a rede fechou e a unidade segue em pico, ela volta a ser "nova".
+  const estados = new Map(
+    lidos.map((e) => {
+      const absorvida = e.ultimoAvisoEm?.getTime() === ABSORVIDO_MS && e.resolvidoEm === null && !redeAvisada(e.chave.split(':')[2] ?? '');
+      return [e.chave, absorvida ? { ...e, ultimoAvisoEm: null } : e] as const;
+    }),
+  );
+  // vaga do dia: cada mensagem marca as chaves dela com um instante PRÓPRIO (agora + n ms), então os instantes distintos das últimas 24 h
+  // são as mensagens. Zero tolerância e o que foi só absorvido não gastam vaga. Contado ANTES de reabrir qualquer chave (reabrir zera o instante).
+  const noDia = (e: EstadoAlerta) => e.ultimoAvisoEm !== null && agora.getTime() - e.ultimoAvisoEm.getTime() < DIA_MS && CATEGORIA_POR_ID.get(e.chave.split(':')[2] ?? '')?.aviso !== 'zero';
+  const jaEnviadas = new Set(lidos.filter(noDia).map((e) => e.ultimoAvisoEm?.getTime()));
+  let vagas = Math.max(0, LIMIARES_RADAR.maxMensagensPorDia - jaEnviadas.size);
+  let seq = 0;
+
   const saida: RegistroDoRadar[] = [];
   const novos: Array<{ chave: string; sinal: Sinal }> = [];
   for (const chave of new Set([...sinais.keys(), ...estados.keys()])) {
@@ -1027,7 +1052,6 @@ export async function rodarRadar(deps: DepsDoRadar): Promise<RegistroDoRadar[]> 
       } else if (acao === 'renovar') {
         await deps.store.visto(chave, agora);
       } else if (sinal) {
-        await deps.store.abrir(chave, agora, agora);
         novos.push({ chave, sinal });
       }
     } catch (err) {
@@ -1037,23 +1061,10 @@ export async function rodarRadar(deps: DepsDoRadar): Promise<RegistroDoRadar[]> 
 
   // Se a REDE TODA já está em pico nessa categoria (aviso dado antes, ou saindo agora), as unidades que cruzam depois entram no mesmo
   // assunto: ficam abertas e marcadas, sem mensagem própria (o resumo das 8 h lista quem está em pico).
-  const redeEmPico = (cat: string) => {
-    const e = estados.get(chaveDoRadar(REDE, cat));
-    return (e && e.resolvidoEm === null && e.ultimoAvisoEm !== null) || novos.some((n) => n.sinal.unidade === REDE && n.sinal.cat === cat);
-  };
+  const redeEmPico = (cat: string) => redeAvisada(cat) || novos.some((n) => n.sinal.unidade === REDE && n.sinal.cat === cat);
   const absorvidas = new Map<string, string[]>();
-  // marca de "absorvido, sem mensagem": instante antigo demais para contar na vaga do dia e diferente de nulo (nulo = nunca foi avisado)
-  const ABSORVIDO = new Date(1);
   const fora = novos.filter((n) => n.sinal.unidade !== REDE && n.sinal.pico !== null && redeEmPico(n.sinal.cat));
-  for (const n of fora) {
-    absorvidas.set(n.sinal.cat, [...(absorvidas.get(n.sinal.cat) ?? []), n.sinal.nome]);
-    try {
-      await deps.store.avisou(n.chave, ABSORVIDO, false);
-      saida.push({ chave: n.chave, acao: 'absorver' });
-    } catch (err) {
-      saida.push({ chave: n.chave, acao: 'absorver', erro: String(err) });
-    }
-  }
+  for (const n of fora) absorvidas.set(n.sinal.cat, [...(absorvidas.get(n.sinal.cat) ?? []), n.sinal.nome]);
   const aEnviar = novos.filter((n) => !fora.includes(n));
   // Uma mensagem por categoria e por rodada: o mesmo erro em várias unidades ao mesmo tempo é UM assunto (cai junto quando o
   // problema é da rede toda: sessão web, provedor, deploy), não N toques no celular. Zero tolerância sai sempre à parte.
@@ -1062,24 +1073,20 @@ export async function rodarRadar(deps: DepsDoRadar): Promise<RegistroDoRadar[]> 
     const k = n.sinal.pico === null ? `zero:${n.chave}` : n.sinal.cat;
     grupos.set(k, [...(grupos.get(k) ?? []), n]);
   }
-  // vaga do dia: cada mensagem marca as chaves dela com um instante PRÓPRIO (agora + n ms), então os instantes distintos das últimas 24 h
-  // são as mensagens. Zero tolerância e o que foi só absorvido não gastam vaga.
-  const noDia = (e: EstadoAlerta) => e.ultimoAvisoEm !== null && agora.getTime() - e.ultimoAvisoEm.getTime() < DIA_MS && CATEGORIA_POR_ID.get(e.chave.split(':')[2] ?? '')?.aviso !== 'zero';
-  const jaEnviadas = new Set([...estados.values()].filter(noDia).map((e) => e.ultimoAvisoEm?.getTime()));
-  let vagas = Math.max(0, LIMIARES_RADAR.maxMensagensPorDia - jaEnviadas.size);
-  let seq = 0;
   const prioridade = (itens: Array<{ sinal: Sinal }>) => (itens.some((i) => i.sinal.pico === null) ? 1e9 : Math.max(...sinaisParaAvisar(itens.map((i) => i.sinal)).map((s) => (s.queda ? s.queda.esperado / (s.queda.n + 1) : (s.pico === '7d' ? s.j7 : s.j24).razao))));
   for (const itens of [...grupos.values()].sort((a, b) => prioridade(b) - prioridade(a))) {
     const zero = itens.some((i) => i.sinal.pico === null);
+    // sem vaga: nada é gravado (a chave segue como estava) e a rodada seguinte decide de novo
     if (!zero && vagas <= 0) {
       for (const i of itens) saida.push({ chave: i.chave, acao: 'novo', adiado: true });
       continue;
     }
     const texto = itens.length === 1 ? montarTextoDoAviso(itens[0].sinal, absorvidas.get(itens[0].sinal.cat)) : montarTextoAgrupado(itens.map((i) => i.sinal));
     try {
+      for (const i of itens) await deps.store.abrir(i.chave, agora, agora);
       const entregue = await deps.enviar(texto);
       for (const i of itens) saida.push({ chave: i.chave, acao: 'novo', texto, entregue });
-      // sem entrega nada é marcado: a próxima rodada tenta de novo
+      // sem entrega nada é marcado: a chave fica aberta sem aviso e a próxima rodada tenta de novo
       if (entregue) {
         const instante = new Date(agora.getTime() + seq++);
         for (const i of itens) await deps.store.avisou(i.chave, instante, false);
@@ -1087,6 +1094,19 @@ export async function rodarRadar(deps: DepsDoRadar): Promise<RegistroDoRadar[]> 
       }
     } catch (err) {
       for (const i of itens) saida.push({ chave: i.chave, acao: 'novo', erro: String(err) });
+    }
+  }
+
+  // As absorvidas só são gravadas depois: se a mensagem da rede ficou sem vaga ou não foi entregue, a unidade espera junto com ela.
+  const redeEntregue = (cat: string) => redeAvisada(cat) || saida.some((x) => x.acao === 'novo' && x.entregue === true && x.chave === chaveDoRadar(REDE, cat));
+  for (const n of fora) {
+    if (!redeEntregue(n.sinal.cat)) continue;
+    try {
+      await deps.store.abrir(n.chave, agora, agora);
+      await deps.store.avisou(n.chave, new Date(ABSORVIDO_MS), false);
+      saida.push({ chave: n.chave, acao: 'absorver' });
+    } catch (err) {
+      saida.push({ chave: n.chave, acao: 'absorver', erro: String(err) });
     }
   }
   return saida;
@@ -1266,7 +1286,7 @@ export function resumirODia(dados: DadosDoRadar | Indice, agora: number, dia: nu
     if (cat.origem === 'paciente') {
       const l = linha(cat, de, ate);
       if (l) paciente.push(l);
-    } else if (cat.id !== 'sumiu_apos_ia' && cat.id !== 'juiz_nota_baixa') {
+    } else if (cat.id !== 'sumiu_apos_ia' && cat.id !== 'juiz_nota_baixa' && !cat.queda) {
       const l = linha(cat, de, ate);
       if (l) {
         linhas.push(l);

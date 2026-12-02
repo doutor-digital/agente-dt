@@ -437,6 +437,14 @@ describe('textos', () => {
     assert.equal(r.paciente[0].cat, 'pediu_humano');
   });
 
+  it('o resumo não conta "consulta marcada" como erro (é a queda que importa, e só no "em pico")', () => {
+    const d = dadosDoResumo();
+    d.casos.push({ unidade: 'salto', nome: 'Salto', cat: 'sem_consulta_marcada', hora: dia + 10 * H, n: 300, exemplo: 'tr-ok' });
+    const r = resumirODia(d, AGORA);
+    assert.ok(!r.top.some((l) => l.cat === 'sem_consulta_marcada'));
+    assert.equal(r.errosMarcados, 52 + 20);
+  });
+
   it('o texto do resumo cabe numa mensagem, traz o top, a linha do paciente e só ids', () => {
     const t = montarTextoDoResumo(resumirODia(dadosDoResumo(), AGORA));
     assert.match(t, /^📡 Radar da Sofia · 01\/12\n/);
@@ -651,6 +659,34 @@ describe('teto de mensagens por dia e agrupamento', () => {
     const d2 = dadosDe(['sessao_web', 'foto_nao_lida', 'audio_nao_ouvido']);
     await rodarRadar({ sinais: avaliarRadar(indexar(d2), AGORA), cobertas, store, enviar, agora: new Date(AGORA + 3 * H) });
     assert.equal(enviados.length, 3, 'a absorvida (sessao_web da unidade) não consome as vagas das outras duas categorias');
+  });
+
+  it('sem vaga, a chave não é mexida: a decisão se repete na rodada seguinte, e o instante antigo continua contando', async () => {
+    const { store, m } = mem();
+    const enviados: string[] = [];
+    const cobertas = new Set(CATEGORIAS.map((c) => c.id));
+    const enviar = async (t: string) => (enviados.push(t), true);
+    const sinais = avaliarRadar(indexar(dadosDe(cats)), AGORA);
+    await rodarRadar({ sinais, cobertas, store, enviar, agora: new Date(AGORA) });
+    const adiadas = [...m.values()].filter((e) => e.ultimoAvisoEm === null);
+    assert.equal(adiadas.length, 0, 'o que ficou sem vaga nem foi aberto');
+    assert.equal(m.size, enviados.length * 2, 'cada mensagem grava a rede e a unidade absorvida; as sem vaga não gravam nada');
+  });
+
+  it('a unidade absorvida pela rede volta a ser nova se a rede fecha e ela segue em pico', async () => {
+    const { store, m } = mem();
+    const enviados: string[] = [];
+    const cobertas = new Set(CATEGORIAS.map((c) => c.id));
+    const enviar = async (t: string) => (enviados.push(t), true);
+    const todos = avaliarRadar(indexar(dadosDe(['sessao_web'])), AGORA);
+    await rodarRadar({ sinais: todos, cobertas, store, enviar, agora: new Date(AGORA) });
+    assert.equal(enviados.length, 1);
+    // 13 h depois a rede saiu do pico (fechou), a unidade continua
+    const soUnidade = todos.filter((x) => x.unidade === 'u1');
+    await rodarRadar({ sinais: soUnidade, cobertas, store, enviar, agora: new Date(AGORA + 13 * H) });
+    assert.equal(enviados.length, 2);
+    assert.match(enviados[1], /Unidade 1: Botões, áudio ou cartão de chegada não saíram em pico/);
+    assert.notEqual(m.get(chaveDoRadar(REDE, 'sessao_web'))?.resolvidoEm, null);
   });
 
   it('zero tolerância passa por cima do teto', async () => {

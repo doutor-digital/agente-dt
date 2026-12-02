@@ -6,7 +6,7 @@ import { CATEGORIA_POR_ID, avaliarSerie, indexar, type Casos, type Denominador }
 const dir = (process.env.RADAR_DADOS ?? `${dirname(fileURLToPath(import.meta.url))}/dados`) + '/';
 const [unidade, catId, de, ate] = process.argv.slice(2);
 let casos: Casos[] = [], dens: Denominador[] = [];
-for (const f of readdirSync(dir).filter((f) => /^dados-[a-z]+\.json$/.test(f))) {
+for (const f of readdirSync(dir).filter((f) => /^dados-[a-z+]+\.json$/.test(f))) {
   const j = JSON.parse(readFileSync(dir + f, 'utf8'));
   for (const p of Object.values(j.saida) as any[]) { casos.push(...p.casos); dens.push(...p.dens); }
 }

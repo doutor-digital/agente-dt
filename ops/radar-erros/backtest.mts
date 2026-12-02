@@ -12,7 +12,7 @@ import type { EstadoAlerta, EstadoStore } from '../../backend/src/lib/vigia-rede
 
 const dir = (process.env.RADAR_DADOS ?? `${dirname(fileURLToPath(import.meta.url))}/dados`) + '/';
 const IGN = new Set(['hm-tecnologia', 'magalhaes-advocacia']);
-const arquivos = readdirSync(dir).filter((f) => /^dados-[a-z]+\.json$/.test(f));
+const arquivos = readdirSync(dir).filter((f) => /^dados-[a-z+]+\.json$/.test(f));
 let casos: Casos[] = [];
 let dens: Denominador[] = [];
 let fimDados = 0;

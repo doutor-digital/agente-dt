@@ -113,13 +113,25 @@ describe('radar-erros-banco: leituras', () => {
     assert.deepEqual(depois.casos.map((c) => c.n), [9]);
   });
 
-  it('o incremento do "sumiu em 48 h" relê a janela deslocada', async () => {
+  it('"sumiu em 48 h": a janela de cada pedaço termina 48 h antes e os pedaços fecham sem buraco', async () => {
     fake = falsoBanco(() => []);
     const sumiu = PARTES.find((p) => p.nome === 'sumiu') as (typeof PARTES)[number];
     await lerParte(sumiu, new Date('2026-12-02T12:10:00Z'));
+    assert.equal(fake.chamadas.length, 6);
+    for (const c of fake.chamadas) {
+      assert.match(c.sql, /\(\?::int \+ 48\) \* interval '1 hour'/, 'o limite de baixo recua mais 48 h junto com o de cima');
+      assert.match(c.sql, /interval '48 hours'/);
+    }
+    // o incremento relê só as últimas 7 h (a deslocada de 48 h já está dentro da consulta)
     fake.chamadas.length = 0;
     await lerParte(sumiu, new Date('2026-12-02T12:40:00Z'));
-    assert.ok(fake.chamadas[0].valores.includes(INCREMENTO_H + 48 + 1));
+    assert.ok(fake.chamadas[0].valores.includes(INCREMENTO_H + 1));
+  });
+
+  it('os passos só contam traces do chat (kommo_chat) e do alerta sintético (manual), como os denominadores', async () => {
+    fake = falsoBanco(() => []);
+    await lerPassos(new Date('2026-12-02T12:00:00Z'), 144);
+    assert.match(fake.chamadas[0].sql, /e\.channel IN \('kommo_chat', 'manual'\)/);
   });
 
   it('cache velho (24 h) ou lacuna maior que o incremento volta à carga cheia', async () => {
