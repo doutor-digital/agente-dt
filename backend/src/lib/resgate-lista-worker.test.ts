@@ -582,10 +582,56 @@ test('R9: «ligado» SEM a trava, coleta REAL: 16 FALTOU de verdade + 10 B, teto
   assert.deepEqual([c.total, c.porGrupo.FALTOU, c.porGrupo.B], [10, 0, 10]);
 });
 
-test('LISTA VAZIA NUNCA VAI AO RH (a linha única do dia seria perdida): fica «falhou» com o motivo e tenta de novo', async () => {
+test('LISTA VAZIA NUNCA VAI AO RH (a linha única do dia seria perdida): estado «vazia» — sem aviso, não é falha, não gasta tentativa e não repete no dia', async () => {
   const { r, rh, armazem } = await comColetaReal({ faltosos: 5, bs: 0 }, { RESGATE_LISTA_MAX: '10' });
-  assert.deepEqual([r.situacao, r.motivo, rh.escritas.length], ['falhou', 'lista-vazia', 0]);
+  assert.deepEqual([r.situacao, r.motivo, rh.escritas.length], ['vazia', 'vazia', 0]);
   const l = armazem.linhas.find((x) => x.modo === 'ligado')!;
-  assert.equal(l.situacao, 'falhou');
-  assert.equal(l.motivo, 'lista-vazia-nao-gravada-no-rh');
+  assert.deepEqual([l.situacao, l.motivo], ['vazia', 'sem-ninguem-para-o-rh']);
+  assert.equal((l.contagens as { confFaltouRetidos: number }).confFaltouRetidos, 5); // contados ANTES do teto
+});
+
+test('«vazia» com a linha INCERTA retomada: confere o RH ANTES de dar o dia por vazio (a gravação incerta pode ter entrado)', async () => {
+  const rh = rhFalso({ jaTem: ['porto|carga:2026-12-02'] });
+  const { d, armazem } = deps({ estado: 'ligado', rh });
+  armazem.linhas.push({ id: 'incerta', unitId: unit.id, unidade: 'porto', dia: '2026-12-02', modo: 'ligado', situacao: 'incerto', atualizadoEm: AGORA });
+  d.coletar = (async () => ({ candidatos: [], fora: {}, foraSemIdExato: null, avisos: [] })) as DepsDaCarga['coletar'];
+  const r = await rodarCarga(unit, d);
+  assert.deepEqual([r.situacao, rh.escritas.length], ['ja_gravado', 0]);
+  assert.equal(rh.conferencias, 1);
+  // e sem a linha no RH, aí sim «vazia»
+  const rh2 = rhFalso();
+  const c = deps({ estado: 'ligado', rh: rh2 });
+  c.armazem.linhas.push({ id: 'incerta', unitId: unit.id, unidade: 'porto', dia: '2026-12-02', modo: 'ligado', situacao: 'incerto', atualizadoEm: AGORA });
+  c.d.coletar = d.coletar;
+  assert.equal((await rodarCarga(unit, c.d)).situacao, 'vazia');
+});
+
+test('R12: «ligado» sem a trava, coleta REAL: 70 FALTOU + 10 B, teto 10 — o RH recebe os 10 B (o freio da coleta não vai embora com o FALTOU)', async () => {
+  const { r, rh } = await comColetaReal({ faltosos: 70, bs: 10 }, { RESGATE_LISTA_MAX: '10' });
+  assert.equal(r.situacao, 'gravado');
+  assert.equal((JSON.parse(rh.escritas[0]!.observacao) as { leads: unknown[] }).leads.length, 10);
+});
+
+test('R11: campo do idClient fora do ar — o resolvedor REAL do worker chama /leads/custom_fields UMA vez por rodada (não uma por cartão) e a rodada falha como falha do Kommo', async () => {
+  const funis = await carregarFunis({ listPipelines: async () => PIPES } as unknown as Parameters<typeof carregarFunis>[0]);
+  const faltosos = Array.from({ length: 300 }, (_, i) => cartao(100 + i, ST.NAO_COMP, '2026-11-20'));
+  let camposChamados = 0;
+  const kommo = {
+    async listLeadsNaJanela() { return { leads: [], truncado: false }; },
+    async listLeadsPorEtapa(_p: number, statusId: number, _l: number, page: number) { return page !== 1 ? [] : statusId === ST.NAO_COMP ? faltosos : []; },
+    async listLossReasons() { return []; },
+    async contatosBasicos(ids: number[]) { return new Map(ids.map((i) => [i, { nome: `P${i} Teste`, telefone: null }] as const)); },
+    async listLeadsPorTelefone() { return []; },
+    async leadsDoContato() { return []; },
+    async listLeadsPorIds() { return []; },
+    async listLeadCustomFields() { camposChamados++; throw new Error('Kommo 502'); },
+  } as unknown as KommoDaLista;
+  const franquia: FranquiaDaLista = { async tratamentos() { return { ok: true, tratamentos: [] }; }, async cliente() { return null; }, async agenda() { return { ok: true, agendamentos: [] }; } };
+  const { d, armazem } = deps({ estado: 'seco' });
+  d.coletar = undefined;
+  Object.assign(d, { kommo, funis, franquia }); // sem idClientDoCartao: o resolvedor REAL do worker
+  const r = await rodarCarga(unit, d);
+  assert.equal(camposChamados, 1);
+  assert.equal(r.motivo, 'falhou');
+  assert.match(String(armazem.linhas[0]!.motivo), /kommo: não consegui ler o idClient de 5 de 5 cartões/);
 });

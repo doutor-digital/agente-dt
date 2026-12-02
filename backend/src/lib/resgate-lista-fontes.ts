@@ -340,6 +340,8 @@ async function escolherQuemFica(
   };
   let idClientTentados = 0;
   let idClientFalhas = 0;
+  let idClientSeguidas = 0;
+  let idClientParou = false;
   /** CONF e FALTOU contam vaga? Não quando não vão ao RH (unidade ligada sem a trava da Suzanne): senão tomariam o lugar do que vai gravado */
   const contaVaga = e.confFaltouContaVaga !== false;
 
@@ -382,13 +384,24 @@ async function escolherQuemFica(
       }
       return false;
     };
+    // DISJUNTOR PRÓPRIO do idClient (campos do Kommo, vínculo no banco): 5 falhas seguidas e a coleta PARA de tentar lê-lo (CONF bloqueia a pessoa, FALTOU fica solto);
+    // no fim lança o erro do Kommo se não tolerado. Não alimenta o disjuntor da franquia e não martela o Kommo.
+    if (idClientParou) {
+      marca(i, 'idclient-parou-de-ler');
+      return false;
+    }
     let idClient: IdClientDoCartao;
     idClientTentados++;
     try {
       idClient = await e.idClientDoCartao(i.lead);
+      idClientSeguidas = 0;
     } catch {
-      // ler o idClient (campos do Kommo, vínculo no banco) NÃO é falha da franquia: não alimenta o disjuntor; a coleta confere no fim se foi tudo (falha DO KOMMO)
       idClientFalhas++;
+      idClientSeguidas++;
+      if (idClientSeguidas >= FALHAS_SEGUIDAS_ATE_PARAR) {
+        idClientParou = true;
+        coleta.avisos.push('idclient-falhas-seguidas');
+      }
       marca(i, 'nao-consegui-ler-idclient');
       return false;
     }
@@ -462,7 +475,8 @@ async function escolherQuemFica(
   };
   const noLote = new Set<string>();
 
-  while (proximo < ordenados.length && (nConf < vagasConf || nResgate < vagasResgate) && tentados < freio) {
+  // sem a trava (CONF/FALTOU não vão ao RH) só o resgate pede vaga: o laço não segue por causa do CONF
+  while (proximo < ordenados.length && ((contaVaga && nConf < vagasConf) || nResgate < vagasResgate) && tentados < freio) {
     const lote = ordenados.slice(proximo, proximo + Math.min(LOTE_DE_CONFERENCIA, freio - tentados));
     proximo += lote.length;
     // os telefones do lote de uma vez (a porta da franquia confere o telefone antes de gastar vaga)
@@ -488,6 +502,11 @@ async function escolherQuemFica(
       }
       if (ehConfOuFaltou(i) && (await veredito(i)) !== 'admitido') {
         recusados.add(i.lead.id);
+        continue;
+      }
+      if (!contaVaga && ehConfOuFaltou(i)) {
+        // CONF/FALTOU que não vão ao RH: lidos só para os bloqueios — não gastam o freio de conferências do Kommo, e o FALTOU não segura a pessoa para o B
+        if (ehConf(i)) noLote.add(pessoaDoCartao(i.lead));
         continue;
       }
       noLote.add(pessoaDoCartao(i.lead));
@@ -531,7 +550,7 @@ async function escolherQuemFica(
         if (ehConf(i)) vereditos.set(i.lead.id, 'bloqueia');
         continue;
       }
-      pessoas.add(pessoa);
+      if (contaVaga || ehConf(i)) pessoas.add(pessoa);
       if (ehConf(i)) {
         if (contaVaga) nConf++;
       } else if (contaVaga || !ehConfOuFaltou(i)) nResgate++;
@@ -546,7 +565,7 @@ async function escolherQuemFica(
   const alemDoTeto = ordenados.slice(proximo).filter((c) => !contados.has(c.lead.id)).length;
   if (alemDoTeto > 0) coleta.fora['alem-do-teto'] = (coleta.fora['alem-do-teto'] ?? 0) + alemDoTeto;
   // o idClient dos cartões CONF/FALTOU que não deu para ler (campos do Kommo, vínculo no banco) é falha DO KOMMO, não da franquia: metade ou mais derruba a rodada (ou segue avisando, se tolerada)
-  if (idClientFalhas > 0 && idClientFalhas * 2 >= idClientTentados) {
+  if (idClientParou || (idClientFalhas > 0 && idClientFalhas * 2 >= idClientTentados)) {
     if (!e.toleraKommo) throw new Error(`kommo: não consegui ler o idClient de ${idClientFalhas} de ${idClientTentados} cartões — a lista ficaria sem CONF e FALTOU`);
     coleta.avisos.push('idclient-ilegivel');
   }

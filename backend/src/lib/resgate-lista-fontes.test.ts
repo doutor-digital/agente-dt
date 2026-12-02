@@ -98,7 +98,8 @@ function montar(c: Cenario) {
 
 const rodar = (c: Cenario, o: { maximo?: number; confDias?: number; toleraFranquia?: boolean; toleraKommo?: boolean; timeoutFranquiaMs?: number; orcamentoFranquiaMs?: number; ritmoMs?: number } = {}) => {
   const m = montar(c);
-  return coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: o.maximo ?? 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, confDias: o.confDias, toleraFranquia: o.toleraFranquia, toleraKommo: o.toleraKommo, timeoutFranquiaMs: o.timeoutFranquiaMs, ritmoMs: o.ritmoMs, orcamentoFranquiaMs: o.orcamentoFranquiaMs, idClientDoCartao: async (l) => { if (c.idClientFalha) throw new Error('banco fora'); return c.idClients?.[l.id] ?? null; } }).then((coleta) => ({ coleta, ...m }));
+  const idClientChamadas = { n: 0 };
+  return coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: o.maximo ?? 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, confDias: o.confDias, toleraFranquia: o.toleraFranquia, toleraKommo: o.toleraKommo, timeoutFranquiaMs: o.timeoutFranquiaMs, ritmoMs: o.ritmoMs, orcamentoFranquiaMs: o.orcamentoFranquiaMs, idClientDoCartao: async (l) => { idClientChamadas.n++; if (c.idClientFalha) throw new Error('banco fora'); return c.idClients?.[l.id] ?? null; } }).then((coleta) => ({ coleta, idClientChamadas, ...m }));
 };
 const porK = (coleta: Awaited<ReturnType<typeof rodar>>['coleta']) => Object.fromEntries(coleta.candidatos.map((x) => [x.k, x]));
 
@@ -815,4 +816,34 @@ test('«confFaltouContaVaga: false» (ligado sem a trava): FALTOU lido não gast
   const m = montar(cenario);
   const coleta = await coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 10, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, confFaltouContaVaga: false, idClientDoCartao: async (l) => cenario.idClients[l.id] ?? null });
   assert.equal(coleta.candidatos.filter((c) => c.origem === 'avaliou-nao-fechou').length, 10);
+});
+
+// ── a 4ª revisão do #553 ────────────────────────────────────────────────────────────────────────
+
+test('DISJUNTOR PRÓPRIO DO idClient: 5 falhas seguidas e a coleta para de lê-lo (CONF bloqueia, FALTOU fica solto); no fim lança o erro DO KOMMO se não tolerado', async () => {
+  const ids = Array.from({ length: 12 }, (_, i) => 100 + i);
+  const cenario = {
+    contatos: {}, idClientFalha: true,
+    etapas: { [ST.NAO_COMP]: ids.map((id) => cartaoQueFaltou(id)), [ST.COMP]: [sem(300, ST.COMP, '2026-11-25', 9000)] },
+  };
+  await assert.rejects(rodar(cenario), /^Error: kommo: não consegui ler o idClient de 5 de 5 cartões/);
+  const { coleta, idClientChamadas } = await rodar(cenario, { toleraKommo: true });
+  assert.equal(idClientChamadas.n, 5); // não são 12 (nem 300)
+  assert.ok(coleta.avisos.includes('idclient-falhas-seguidas'));
+  assert.equal(coleta.fora['idclient-parou-de-ler'], 7);
+  assert.deepEqual(coleta.candidatos.map((c) => c.k), ['300']); // o B segue: o FALTOU recusado sem agenda lida não prende a pessoa
+});
+
+test('R12: «ligado» sem a trava — CONF/FALTOU que não ocupam vaga não gastam o FREIO do Kommo (70 FALTOU + 10 B, teto 10 → os 10 B saem)', async () => {
+  const faltosos = Array.from({ length: 70 }, (_, i) => 100 + i);
+  const cenario = {
+    etapas: { [ST.NAO_COMP]: faltosos.map((id) => cartaoQueFaltou(id)), [ST.COMP]: Array.from({ length: 10 }, (_, i) => sem(900 + i, ST.COMP, '2026-11-25')) },
+    idClients: Object.fromEntries(faltosos.map((id) => [id, id])), clientes: Object.fromEntries(faltosos.map((id) => [id, clienteQueFaltou(null)])),
+  };
+  const m = montar(cenario);
+  let conferencias = 0;
+  const kommo = { ...m.kommo, async leadsDoContato() { conferencias++; return []; } } as KommoDaLista;
+  const coleta = await coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 10, funis, kommo, franquia: m.franquia, pausaMs: 0, confFaltouContaVaga: false, idClientDoCartao: async (l) => cenario.idClients[l.id] ?? null });
+  assert.equal(coleta.candidatos.filter((c) => c.origem === 'avaliou-nao-fechou').length, 10);
+  assert.equal(conferencias, 10); // só os B conferiram os outros cartões
 });
