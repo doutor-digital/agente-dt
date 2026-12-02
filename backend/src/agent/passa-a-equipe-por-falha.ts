@@ -23,8 +23,15 @@ export function erroPassaAEquipeEstado(slug: string, raw: string | undefined = p
 /** O começo do passo que o vigia da rede conta (vigia-rede-banco.ts): o paciente recebe o texto da passagem, não a frase de queda. */
 export const TITULO_DA_PASSAGEM_POR_FALHA = '🔁 A IA não conseguiu responder — IA pausada e conversa passada à equipe pelo código';
 
-export function motivoDaFalha(causa: string): string {
-  return `IA fora do ar neste momento (${causa.slice(0, 120)}): a equipe assume esta conversa`;
+/**
+ * O motivo que `pausar_ia` grava no campo «⬢ Motivo do handoff» (lib/motivo-handoff.ts: as regras são em ordem — fora do horário, escalonamento,
+ * fechamento, pedido do lead, IA não soube). Este texto cai em «IA não soube» (`não conseguiu`) e NÃO leva palavra das regras de antes
+ * («equipe», «humano», «pessoa», «pagamento», «cartão»…): por isso a causa (texto livre do erro) fica só no rastro.
+ */
+export const MOTIVO_DA_PASSAGEM_POR_FALHA = 'A IA não conseguiu responder agora: o modelo de IA ficou fora do ar';
+
+export function motivoDaFalha(_causa?: string): string {
+  return MOTIVO_DA_PASSAGEM_POR_FALHA;
 }
 
 export interface PassoDoRastro {
@@ -53,8 +60,10 @@ export async function decidirPorFalhaDoModelo(args: {
   textoDeSempre: string;
   textoDaPassagem: string;
   pausar: ((motivo: string) => Promise<string>) | null;
+  /** A caixinha de pausa do cartão está marcada (a equipe já atende)? Lida ANTES de pausar; erro na leitura = segue (pausar é idempotente). */
+  equipeJaAtende?: (() => Promise<boolean>) | null;
 }): Promise<DecisaoPorFalha> {
-  const { estado, origem, causa, textoDeSempre, textoDaPassagem, pausar } = args;
+  const { estado, origem, causa, textoDeSempre, textoDaPassagem, pausar, equipeJaAtende } = args;
   if (estado === 'desligado') return { texto: textoDeSempre, passouAEquipe: false, passo: null };
 
   if (estado === 'seco') {
@@ -74,6 +83,20 @@ export async function decidirPorFalhaDoModelo(args: {
       texto: textoDeSempre,
       passouAEquipe: false,
       passo: { kind: 'ERROR', title: '🔁 erro-passa-a-equipe: sem a ferramenta pausar_ia nesta unidade — saiu o texto de sempre', payload: { origem } },
+    };
+  }
+
+  let atendida = false;
+  try {
+    atendida = equipeJaAtende ? await equipeJaAtende() : false;
+  } catch {
+    atendida = false;
+  }
+  if (atendida) {
+    return {
+      texto: textoDeSempre,
+      passouAEquipe: false,
+      passo: { kind: 'THINKING', title: '🔁 erro-passa-a-equipe: a equipe já está atendendo (cartão pausado) — não pausa de novo nem manda a frase de passagem', payload: { origem, causa } },
     };
   }
 
@@ -104,4 +127,33 @@ export async function decidirPorFalhaDoModelo(args: {
       payload: { origem, causa, pausa: resultado.slice(0, 300) },
     },
   };
+}
+
+/**
+ * O texto do paciente quando a IA não respondeu. Ordem que NÃO muda com a chave desligada:
+ *  1. o aviso do SINAL DE ALERTA pelo código (`passe`): a frase do passe vale — inclusive quando a pausa do alerta falha (avisou:false) e a frase
+ *     fica mesmo assim (§ achado 1 do #559: antes a frase de instabilidade a trocava);
+ *  2. só se ninguém pausou neste turno (nem o passe, nem o modelo antes de cair), a chave `erro-passa-a-equipe` decide — e só TROCA o texto
+ *     quando a conversa de fato passou à equipe (`passouAEquipe`).
+ */
+export async function textoQuandoAIANaoRespondeu(args: {
+  textoDeSempre: string;
+  /** O modelo chamou `pausar_ia` antes de cair? */
+  modeloJaPausou: boolean;
+  passe: () => Promise<{ texto: string; avisou: boolean }>;
+  decidir: () => Promise<DecisaoPorFalha>;
+  aoFalharOPasse?: (err: unknown) => void;
+}): Promise<string> {
+  let texto = args.textoDeSempre;
+  let jaPausado = args.modeloJaPausou;
+  try {
+    const passe = await args.passe();
+    texto = passe.texto;
+    jaPausado = jaPausado || passe.avisou;
+  } catch (err) {
+    args.aoFalharOPasse?.(err);
+  }
+  if (jaPausado) return texto;
+  const decisao = await args.decidir();
+  return decisao.passouAEquipe ? decisao.texto : texto;
 }

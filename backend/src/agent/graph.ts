@@ -26,8 +26,8 @@ import { pacienteFalouDePs } from './sem-pronto-socorro.js';
 import { SLUG_MAGALHAES } from '../lib/magalhaes.js';
 import { passarPorSinalNoTurno } from './passe-por-sinal.js';
 import { retornoDaEquipe } from '../lib/retorno-da-equipe.js';
-import { decidirPorFalhaDoModelo, erroPassaAEquipeEstado, type DecisaoPorFalha } from './passa-a-equipe-por-falha.js';
-import { deveTentarDeNovo, prazoDoNoAgente } from './politica-de-falha.js';
+import { decidirPorFalhaDoModelo, erroPassaAEquipeEstado, textoQuandoAIANaoRespondeu, type DecisaoPorFalha } from './passa-a-equipe-por-falha.js';
+import { deveTentarDeNovo } from './politica-de-falha.js';
 import { semDiminutivo } from '../lib/sem-diminutivo.js';
 import { semIntimidade } from '../lib/sem-intimidade.js';
 import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor-hernia.js';
@@ -476,12 +476,13 @@ async function passarEmFalhaDoModelo(args: {
   unit: Unit;
   leadId: number | undefined;
   tools: DynamicStructuredTool[];
+  kommo: ReturnType<typeof createKommoClient> | null;
   recorder: TraceRecorder;
   origem: 'modelo-fora' | 'excecao-no-no';
-  /** O que falhou, em poucas palavras (vai ao motivo da pausa e ao rastro). */
+  /** O que falhou, em poucas palavras (vai ao rastro; NUNCA ao motivo da pausa: ele decide a opção do campo «Motivo do handoff»). */
   causa: string;
 }): Promise<DecisaoPorFalha> {
-  const { unit, leadId, tools, recorder, origem, causa } = args;
+  const { unit, leadId, tools, kommo, recorder, origem, causa } = args;
   try {
     const ferramenta = tools.find((t) => t.name === 'pausar_ia');
     const decisao = await decidirPorFalhaDoModelo({
@@ -491,6 +492,11 @@ async function passarEmFalhaDoModelo(args: {
       textoDeSempre: FALLBACK_INDISPONIVEL,
       textoDaPassagem: textoDoTeto(retornoDaEquipe(unit)),
       pausar: ferramenta && leadId ? async (motivo) => String(await ferramenta.invoke({ leadId: Number(leadId), motivo })) : null,
+      // A caixinha de pausa do cartão: se a equipe pausou durante o turno ela já atende, e a frase de passagem não vai por cima.
+      equipeJaAtende:
+        kommo && leadId && unit.kommoPausedFieldId
+          ? () => kommo.isLeadFieldChecked(Number(leadId), unit.kommoPausedFieldId as number)
+          : null,
     });
     if (decisao.passo) await recorder.step(decisao.passo);
     return decisao;
@@ -741,6 +747,29 @@ export async function buildAgentGraph(
   // (e o cache da conversa que vem depois dele) no meio da resposta. Só entra no prompt de quem ligou `hora-no-turno`.
   const agoraDoTurno = new Date();
 
+  /**
+   * O texto do paciente quando a IA não respondeu (modelo fora do ar, ou exceção no nó): o aviso do SINAL DE ALERTA pelo código vem primeiro
+   * (a frase do passe vale; se a pausa do alerta falhar, a frase do passe fica mesmo assim), e só depois a chave `erro-passa-a-equipe`. Só troca a
+   * frase quando a conversa REALMENTE passou à equipe; em qualquer outro caso (chave desligada, seco, pausa que não pegou) sai o que saía antes.
+   */
+  const resolverQueda = async (args: {
+    mensagens: BaseMessage[];
+    leadId: number | undefined;
+    origem: 'modelo-fora' | 'excecao-no-no';
+    causa: string;
+  }): Promise<string> => {
+    const mensagens = args.mensagens.filter((m) => m.getType() !== 'system');
+    const falas = falasDoTurno(mensagens.map((m) => ({ tipo: m.getType(), texto: aiTextFromContent(m.content) })));
+    return textoQuandoAIANaoRespondeu({
+      textoDeSempre: FALLBACK_INDISPONIVEL,
+      modeloJaPausou: pausaDoTurno(chamadasDoTurno(mensagens)).pausou,
+      passe: () =>
+        passarPorSinalNoTurno({ unit, leadId: args.leadId, mensagens, falasDoPaciente: falas, tools, recorder, textoFinal: FALLBACK_INDISPONIVEL }),
+      decidir: () => passarEmFalhaDoModelo({ unit, leadId: args.leadId, tools, kommo: kommoClient, recorder, origem: args.origem, causa: args.causa }),
+      aoFalharOPasse: (err) => logger.warn({ err: String(err), unit: unit.slug }, 'sinal de alerta: a rede de segurança falhou com o modelo fora do ar'),
+    });
+  };
+
   const agentNode = async (state: AgentStateType) => {
     await recorder.step({
       kind: 'THINKING',
@@ -976,31 +1005,7 @@ export async function buildAgentGraph(
     // O modelo caiu (principal e plano B): o paciente recebe o texto de "IA indisponível", MAS se ele disse um sinal de
     // alerta a equipe é avisada do mesmo jeito (pausar_ia com a flag) e a frase do passe sai no lugar.
     const respostaIndisponivel = async (): Promise<Partial<AgentStateType>> => {
-      let texto = FALLBACK_INDISPONIVEL;
-      // Alguém já pausou a IA neste turno (o passe de alerta pelo código, ou o próprio modelo chamando pausar_ia antes de cair):
-      // a chave `erro-passa-a-equipe` não pausa de novo (uma 2ª tarefa/nota/carimbo no mesmo cartão é ruído) nem troca a frase.
-      let jaPausado = false;
-      try {
-        jaPausado = pausaDoTurno(chamadasDoTurno(nonSystemMessages)).pausou;
-        const passe = await passarPorSinalNoTurno({
-          unit,
-          leadId: state.leadId,
-          mensagens: nonSystemMessages,
-          falasDoPaciente: mensagensDoPaciente,
-          tools,
-          recorder,
-          textoFinal: FALLBACK_INDISPONIVEL,
-        });
-        texto = passe.texto;
-        jaPausado = jaPausado || passe.avisou;
-      } catch (err) {
-        logger.warn({ err: String(err), unit: unit.slug }, 'sinal de alerta: a rede de segurança falhou com o modelo fora do ar');
-      }
-      // Com a chave `erro-passa-a-equipe` a conversa vai para a pessoa em vez de pedir ao paciente que repita. Em seco só registra.
-      if (!jaPausado) {
-        const decisao = await passarEmFalhaDoModelo({ unit, leadId: state.leadId, tools, recorder, origem: 'modelo-fora', causa: 'o modelo não respondeu' });
-        texto = decisao.texto;
-      }
+      const texto = await resolverQueda({ mensagens: nonSystemMessages, leadId: state.leadId, origem: 'modelo-fora', causa: 'o modelo não respondeu' });
       return { messages: [new AIMessage(texto)], decision: texto };
     };
     // Quem respondeu este turno. Muda só quando a chave reserva assume — aí a reescrita da
@@ -1959,31 +1964,25 @@ export async function buildAgentGraph(
   };
 
   const passaPelaEquipeLigada = erroPassaAEquipeEstado(unit.slug) === 'ligado';
-  const prazoDoNo = prazoDoNoAgente(passaPelaEquipeLigada);
   const workflow = new StateGraph(AgentState)
     .addNode('agent', agentNode, {
-      // Não repete o que não adianta repetir (saldo/cota, 4xx, recusa do modelo, estouro do prazo do nó). O resto segue como o LangGraph já fazia.
+      // O padrão do LangGraph E NÃO o que repetir não adianta (saldo/cota, recusa do modelo, circuito de saldo, estouro do prazo do nó).
       retryPolicy: { maxAttempts: 2, retryOn: deveTentarDeNovo },
-      // Rede de segurança de UMA tentativa do nó (nó pendurado), só com `erro-passa-a-equipe` LIGADA (ou com o prazo pedido no ambiente): é a chave
-      // que traz o errorHandler, e sem handler o estouro viraria um turno que falha depois de já ter gravado no Kommo. NÃO substitui o prazo por
-      // chamada ao modelo (AGENT_NODE_TIMEOUT_MS), que é o que faz o turno cair para o plano B dentro do nó.
-      ...(prazoDoNo ? { timeout: { runTimeout: prazoDoNo } } : {}),
-      // Retentativas esgotadas: com `erro-passa-a-equipe` LIGADA a conversa vai à equipe (ou, se a pausa não pegar, sai o texto de «instabilidade»
-      // em vez de silêncio). Só se registra com a chave ligada: um errorHandler que relança NÃO propaga o erro — o LangGraph 1.4.21 devolve o
-      // estado de entrada como se o turno tivesse dado certo (provado em politica-de-falha.test.ts), e o trace deixaria de ser FAILED.
+      // Retentativas esgotadas: com `erro-passa-a-equipe` LIGADA o turno acaba com o texto de `resolverQueda` (sinal de alerta primeiro, depois a
+      // passagem à equipe, que não pausa de novo quem já foi pausado nem fala por cima de quem a equipe já atende). Só se registra com a chave
+      // ligada: um errorHandler que relança NÃO propaga o erro — o LangGraph 1.4.21 devolve o estado de entrada como se o turno tivesse dado
+      // certo (provado em politica-de-falha.test.ts), e o trace deixaria de ser FAILED.
       ...(passaPelaEquipeLigada
         ? {
             errorHandler: async (estado: AgentStateType, falha: NodeError) => {
               logger.error({ err: String(falha.error), unit: unit.slug, leadId: estado.leadId || leadIdDaConversa }, 'nó agent falhou após as retentativas');
-              const decisao = await passarEmFalhaDoModelo({
-                unit,
+              const texto = await resolverQueda({
+                mensagens: estado.messages,
                 leadId: estado.leadId || leadIdDaConversa,
-                tools,
-                recorder,
                 origem: 'excecao-no-no',
                 causa: descreverFalha(falha.error),
               });
-              return { messages: [new AIMessage(decisao.texto)], decision: decisao.texto } satisfies Partial<AgentStateType>;
+              return { messages: [new AIMessage(texto)], decision: texto } satisfies Partial<AgentStateType>;
             },
           }
         : {}),

@@ -4,60 +4,139 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Annotation, END, MemorySaver, START, StateGraph, messagesStateReducer, type NodeError } from '@langchain/langgraph';
+import { createRequire } from 'node:module';
+import { AxiosError } from 'axios';
+import { Annotation, END, MemorySaver, NodeTimeoutError, START, StateGraph, messagesStateReducer, type NodeError } from '@langchain/langgraph';
 import { AIMessage, HumanMessage, type BaseMessage } from '@langchain/core/messages';
 
-import { PRAZO_DO_NO_PADRAO_MS, deveTentarDeNovo, prazoDoNoAgente } from './politica-de-falha.js';
+import { deveTentarDeNovo } from './politica-de-falha.js';
 import { LlmTimeoutError } from './llm-policy.js';
 import { LlmRecusaError } from '../services/openai.service.js';
 import { CircuitoDeSaldoAbertoError } from './circuito.js';
-import { TITULO_DA_PASSAGEM_POR_FALHA, decidirPorFalhaDoModelo } from './passa-a-equipe-por-falha.js';
+import { KommoApiError } from '../services/kommo.service.js';
+import { MOTIVO_DA_PASSAGEM_POR_FALHA, TITULO_DA_PASSAGEM_POR_FALHA, decidirPorFalhaDoModelo, textoQuandoAIANaoRespondeu } from './passa-a-equipe-por-falha.js';
+import { passarPorSinalNoTurno } from './passe-por-sinal.js';
+import { chamadasDoTurno, pausaDoTurno } from './sinal-de-alerta.js';
+import { FALLBACK_INDISPONIVEL } from './llm-policy.js';
+import { classificarMotivoHandoff } from '../lib/motivo-handoff.js';
+import { CONDICAO_SINAL_DE_ALERTA, ehHandoffPorSinalDeAlerta } from './sinal-de-alerta.js';
+import { MOTIVO_ALEGA_FALTA_DE_VAGA } from './tools.js';
 
 const comStatus = (status: number, msg = 'falhou'): Error => Object.assign(new Error(msg), { status });
 
-test('repete o que passa: 5xx, timeout, rede, 429 de limite por minuto, banco instável', () => {
-  assert.equal(deveTentarDeNovo(comStatus(500)), true);
-  assert.equal(deveTentarDeNovo(comStatus(503)), true);
-  assert.equal(deveTentarDeNovo(comStatus(529, 'overloaded_error')), true);
-  assert.equal(deveTentarDeNovo(new LlmTimeoutError(35000)), true);
-  assert.equal(deveTentarDeNovo(new Error('connect ECONNRESET 10.0.0.1:443')), true);
-  assert.equal(deveTentarDeNovo(new Error('request timed out')), true);
-  assert.equal(deveTentarDeNovo(comStatus(408)), true);
-  assert.equal(deveTentarDeNovo(comStatus(429, '429 Rate limit reached: 50 requests per minute. Please retry in 12s')), true);
-  assert.equal(deveTentarDeNovo(comStatus(429, '429 Too Many Requests')), true);
-  assert.equal(deveTentarDeNovo(Object.assign(new Error('pool'), { code: 'P2024' })), true);
-  assert.equal(deveTentarDeNovo(Object.assign(new Error('fetch failed'), { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } })), true);
-  assert.equal(deveTentarDeNovo(new Error('fetch failed')), true);
+// Os SDKs reais (não são dependências diretas: resolvidos a partir do pacote do LangChain que os traz).
+const req = createRequire(import.meta.url);
+function sdk(pacote: string, de: string): any {
+  try {
+    return createRequire(req.resolve(de))(pacote);
+  } catch {
+    return null;
+  }
+}
+const Anthropic = sdk('@anthropic-ai/sdk', '@langchain/anthropic');
+const OpenAI = sdk('openai', '@langchain/openai');
+const h = new Headers();
+
+/** Quantas vezes o nó roda com a política dada (maxAttempts 2): 1 = não repetiu, 2 = repetiu. É o LangGraph de verdade que responde. */
+async function tentativas(erro: unknown, comRetryOn: boolean): Promise<number> {
+  let n = 0;
+  const E = Annotation.Root({ messages: Annotation<BaseMessage[]>({ reducer: messagesStateReducer, default: () => [] }) });
+  const g = new StateGraph(E)
+    .addNode(
+      'agent',
+      async () => {
+        n++;
+        throw erro;
+      },
+      { retryPolicy: { maxAttempts: 2, initialInterval: 1, logWarning: false, ...(comRetryOn ? { retryOn: deveTentarDeNovo } : {}) } },
+    )
+    .addEdge(START, 'agent')
+    .addEdge('agent', END)
+    .compile();
+  await g.invoke({ messages: [] }).catch(() => undefined);
+  return n;
+}
+
+function casosReais(): Array<[string, unknown, 'igual' | 'deixa-de-repetir']> {
+  const c: Array<[string, unknown, 'igual' | 'deixa-de-repetir']> = [
+    ['undici terminated', new TypeError('terminated', { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) }), 'igual'],
+    ['undici fetch failed', new TypeError('fetch failed', { cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }) }), 'igual'],
+    ['TypeError bug nosso (como era: repete)', new TypeError("Cannot read properties of undefined (reading 'x')"), 'igual'],
+    ['DOMException AbortError', new DOMException('This operation was aborted', 'AbortError'), 'igual'],
+    ['DOMException TimeoutError', new DOMException('The operation was aborted due to timeout', 'TimeoutError'), 'igual'],
+    ['axios timeout ECONNABORTED', new AxiosError('timeout of 15000ms exceeded', 'ECONNABORTED'), 'igual'],
+    ['axios ECONNRESET', new AxiosError('socket hang up', 'ECONNRESET'), 'igual'],
+    ['Kommo 503', new KommoApiError('kommo 503', 503, null), 'igual'],
+    ['Kommo 429', new KommoApiError('kommo 429', 429, null), 'igual'],
+    ['Kommo 404', new KommoApiError('kommo 404', 404, null), 'igual'],
+    ['Kommo sem status (rede)', new KommoApiError('kommo rede', undefined, null), 'igual'],
+    ['Prisma P1001', Object.assign(new Error("Can't reach database server"), { name: 'PrismaClientKnownRequestError', code: 'P1001' }), 'igual'],
+    ['GraphValueError', Object.assign(new Error('Invalid update'), { name: 'GraphValueError' }), 'igual'],
+    ['410 Gone', comStatus(410), 'igual'],
+    ['413 grande demais', comStatus(413), 'igual'],
+    ['422', comStatus(422), 'igual'],
+    ['400', comStatus(400), 'igual'],
+    ['401', comStatus(401), 'igual'],
+    ['500', comStatus(500), 'igual'],
+    ['LlmTimeoutError', new LlmTimeoutError(35000), 'igual'],
+    // as exclusões NOVAS
+    ['recusa do modelo', new LlmRecusaError('cyber'), 'deixa-de-repetir'],
+    ['circuito de saldo aberto', new CircuitoDeSaldoAbertoError('anthropic:x'), 'deixa-de-repetir'],
+    ['estouro do prazo do nó', new NodeTimeoutError({ node: 'agent', elapsed: 1, kind: 'run', runTimeout: 1 }), 'deixa-de-repetir'],
+    ['429 sem crédito (texto de saldo, sem o campo do OpenAI)', comStatus(429, '429 You have no credits remaining'), 'deixa-de-repetir'],
+    ['saldo da Anthropic em 429', comStatus(429, '429 Your credit balance is too low to access the Anthropic API'), 'deixa-de-repetir'],
+  ];
+  if (Anthropic) {
+    const A = Anthropic.default ?? Anthropic;
+    const b = (status: number, type: string, message: string) => A.APIError.generate(status, { type: 'error', error: { type, message } }, undefined, h);
+    c.push(
+      ['anthropic 429 concorrência', b(429, 'rate_limit_error', 'Number of concurrent connections has exceeded your rate limit.'), 'igual'],
+      ['anthropic 429 tokens/min', b(429, 'rate_limit_error', 'This request would exceed the rate limit for your organization of 400,000 input tokens per minute.'), 'igual'],
+      ['anthropic 529 overloaded', b(529, 'overloaded_error', 'Overloaded'), 'igual'],
+      ['anthropic 500', b(500, 'api_error', 'Internal server error'), 'igual'],
+      ['anthropic conexão', new A.APIConnectionError({ message: 'Connection error.', cause: new TypeError('fetch failed') }), 'igual'],
+      ['anthropic timeout', new A.APIConnectionTimeoutError(), 'igual'],
+      ['anthropic 400 saldo (400 já não repetia)', b(400, 'invalid_request_error', 'Your credit balance is too low to access the Anthropic API.'), 'igual'],
+      ['anthropic 413', b(413, 'request_too_large', 'Request exceeds the maximum allowed number of bytes.'), 'igual'],
+    );
+  }
+  if (OpenAI) {
+    const O = OpenAI.default ?? OpenAI;
+    c.push(
+      ['openai 429 tpm', O.APIError.generate(429, { message: 'Rate limit reached for gpt-4o-mini on tokens per min (TPM). Please try again in 1.2s.', type: 'tokens', code: 'rate_limit_exceeded' }, undefined, h), 'igual'],
+      ['openai 429 quota (já não repetia)', O.APIError.generate(429, { message: 'You exceeded your current quota.', type: 'insufficient_quota', code: 'insufficient_quota' }, undefined, h), 'igual'],
+      ['openai conexão', new O.APIConnectionError({ message: 'Connection error.' }), 'igual'],
+      ['openai 503', O.APIError.generate(503, { message: 'The server is overloaded or not ready yet.' }, undefined, h), 'igual'],
+    );
+  }
+  return c;
+}
+
+test('retryOn novo = padrão REAL do LangGraph E NÃO as exclusões novas (erros reais dos SDKs, medido no próprio LangGraph)', async () => {
+  assert.ok(Anthropic && OpenAI, 'os SDKs reais precisam ter sido resolvidos (senão o teste não prova nada)');
+  const casos = casosReais();
+  assert.ok(casos.length >= 37);
+  const divergencias: string[] = [];
+  for (const [nome, erro, esperado] of casos) {
+    const antes = await tentativas(erro, false);
+    const depois = await tentativas(erro, true);
+    const ok = esperado === 'igual' ? antes === depois : depois === 1 && antes === 2;
+    if (!ok) divergencias.push(`${nome}: antes=${antes} depois=${depois} esperado=${esperado}`);
+  }
+  assert.deepEqual(divergencias, []);
 });
 
-test('não repete saldo, cota, 4xx, recusa, circuito de saldo, estouro do nó nem bug nosso; o que não conhecemos segue repetindo como antes', () => {
-  assert.equal(deveTentarDeNovo(comStatus(400, '400 Your credit balance is too low to access the Anthropic API')), false);
-  assert.equal(deveTentarDeNovo(comStatus(429, '429 You have no credits remaining')), false);
+test('o 429 de saldo/cota nunca repete; o de limite por minuto repete como antes', () => {
   assert.equal(deveTentarDeNovo(comStatus(429, '429 insufficient_quota')), false);
-  assert.equal(deveTentarDeNovo(comStatus(402)), false);
-  assert.equal(deveTentarDeNovo(comStatus(400)), false);
-  assert.equal(deveTentarDeNovo(comStatus(401)), false);
-  assert.equal(deveTentarDeNovo(comStatus(404)), false);
-  assert.equal(deveTentarDeNovo(comStatus(422)), false);
-  assert.equal(deveTentarDeNovo(new LlmRecusaError('cyber')), false);
-  assert.equal(deveTentarDeNovo(new CircuitoDeSaldoAbertoError('anthropic:x')), false);
-  assert.equal(deveTentarDeNovo(new TypeError('x is not a function')), false);
-  assert.equal(deveTentarDeNovo(new Error('coisa estranha')), true, 'desconhecido: comportamento de antes (o LangGraph repetia)');
+  assert.equal(deveTentarDeNovo(comStatus(429, '429 Rate limit reached: 50 requests per minute. Please retry in 12s')), true);
   assert.equal(deveTentarDeNovo(null), false);
-  assert.equal(deveTentarDeNovo(undefined), false);
 });
 
-test('prazo do nó: sem a chave ligada NÃO existe; com ela, 240 s; o ambiente muda ou desliga (0)', () => {
-  assert.equal(prazoDoNoAgente(false, undefined), undefined, 'chave desligada/seco: nada muda');
-  assert.equal(prazoDoNoAgente(false, ''), undefined);
-  assert.equal(prazoDoNoAgente(true, undefined), PRAZO_DO_NO_PADRAO_MS);
-  assert.equal(prazoDoNoAgente(true, ''), PRAZO_DO_NO_PADRAO_MS);
-  assert.equal(prazoDoNoAgente(true, '90000'), 90000);
-  assert.equal(prazoDoNoAgente(false, '90000'), 90000, 'pedido explícito no ambiente vale mesmo sem a chave');
-  assert.equal(prazoDoNoAgente(true, '0'), undefined);
-  assert.equal(prazoDoNoAgente(true, 'abc'), PRAZO_DO_NO_PADRAO_MS);
-  assert.equal(prazoDoNoAgente(true, '-5'), PRAZO_DO_NO_PADRAO_MS);
-  assert.equal(prazoDoNoAgente(false, 'abc'), undefined);
+test('o motivo da pausa por falha cai em «IA não soube», não é alerta e não alega falta de vaga', () => {
+  assert.equal(classificarMotivoHandoff(MOTIVO_DA_PASSAGEM_POR_FALHA), 'IA não soube');
+  assert.equal(ehHandoffPorSinalDeAlerta(MOTIVO_DA_PASSAGEM_POR_FALHA, undefined), false);
+  assert.equal(CONDICAO_SINAL_DE_ALERTA.test(MOTIVO_DA_PASSAGEM_POR_FALHA), false);
+  assert.equal(MOTIVO_ALEGA_FALTA_DE_VAGA.test(MOTIVO_DA_PASSAGEM_POR_FALHA), false);
 });
 
 // ── o grafo de teste: mesmo formato de estado do AgentState (messages, leadId, decision), mesmas opções do nó ─────────────────
@@ -69,14 +148,12 @@ const Estado = Annotation.Root({
 
 function montar(args: {
   agente: () => Promise<Partial<typeof Estado.State>>;
-  runTimeout?: number;
   aoFalhar?: (e: NodeError) => Promise<Partial<typeof Estado.State>>;
   retryOn?: (e: unknown) => boolean;
 }) {
   return new StateGraph(Estado)
     .addNode('agent', args.agente, {
       retryPolicy: { maxAttempts: 2, initialInterval: 1, retryOn: args.retryOn ?? deveTentarDeNovo, logWarning: false },
-      ...(args.runTimeout ? { timeout: { runTimeout: args.runTimeout } } : {}),
       // como no graph.ts: o handler só existe com a chave ligada
       ...(args.aoFalhar ? { errorHandler: async (_s: typeof Estado.State, falha: NodeError) => args.aoFalhar!(falha) } : {}),
     })
@@ -157,33 +234,6 @@ test('ARMADILHA do LangGraph 1.4.21: errorHandler que relança ENGOLE o erro (o 
   assert.equal(r.decision, null, 'por isso o graph.ts só registra o handler com a chave ligada, e o handler SEMPRE devolve um texto');
 });
 
-test('timeout do nó: nó pendurado estoura, NÃO repete (esperar de novo o prazo inteiro) e cai no handler', async () => {
-  let chamadas = 0;
-  const g = montar({
-    runTimeout: 50,
-    agente: async () => {
-      chamadas++;
-      await new Promise((r) => setTimeout(r, 400));
-      return { decision: 'tarde demais', messages: [new AIMessage('tarde demais')] };
-    },
-    aoFalhar: async (f) => ({ decision: `handler:${f.error.name}`, messages: [new AIMessage('x')] }),
-  });
-  const r = await g.invoke(entrada, cfg('t5'));
-  assert.equal(chamadas, 1);
-  assert.match(String(r.decision), /^handler:NodeTimeoutError/);
-});
-
-test('turno dentro do prazo do nó não é cortado', async () => {
-  const g = montar({
-    runTimeout: 2000,
-    agente: async () => {
-      await new Promise((r) => setTimeout(r, 30));
-      return { decision: 'ok', messages: [new AIMessage('ok')] };
-    },
-  });
-  assert.equal((await g.invoke(entrada, cfg('t6'))).decision, 'ok');
-});
-
 test('compatibilidade: thread gravado ANTES (sem as opções novas) continua no grafo novo', async () => {
   const saver = new MemorySaver();
   const antigo = new StateGraph(Estado)
@@ -196,7 +246,6 @@ test('compatibilidade: thread gravado ANTES (sem as opções novas) continua no 
   const novo = new StateGraph(Estado)
     .addNode('agent', async () => ({ decision: 'segunda', messages: [new AIMessage('segunda')] }), {
       retryPolicy: { maxAttempts: 2, retryOn: deveTentarDeNovo },
-      timeout: { runTimeout: 5000 },
       errorHandler: async (_s: typeof Estado.State, f: NodeError) => {
         throw f.error;
       },
@@ -237,7 +286,7 @@ test('erro-passa-a-equipe ligada: pausa pelo pausar_ia e troca o texto só se a 
   assert.equal(ok.texto, PASSAGEM);
   assert.equal(ok.passouAEquipe, true);
   assert.equal(motivos.length, 1);
-  assert.match(motivos[0], /o modelo não respondeu/, 'o motivo da pausa diz o que falhou de verdade');
+  assert.equal(motivos[0], MOTIVO_DA_PASSAGEM_POR_FALHA, 'a causa (texto livre) fica no rastro; o motivo é fixo para cair em «IA não soube»');
   assert.equal(ok.passo!.title, TITULO_DA_PASSAGEM_POR_FALHA, 'o vigia da rede conta por este título');
 
   const recusou = await decidirPorFalhaDoModelo({ ...base, estado: 'ligado', pausar: async () => 'ERRO: Unit não tem kommoPausedFieldId' });
@@ -255,4 +304,84 @@ test('erro-passa-a-equipe ligada: pausa pelo pausar_ia e troca o texto só se a 
 
   const semFerramenta = await decidirPorFalhaDoModelo({ ...base, estado: 'ligado', pausar: null });
   assert.equal(semFerramenta.texto, SEMPRE);
+});
+
+test('a equipe já atende (cartão pausado durante o turno): não pausa e não manda a frase de passagem', async () => {
+  let pausou = 0;
+  const d = await decidirPorFalhaDoModelo({ ...base, estado: 'ligado', pausar: async () => (pausou++, 'OK'), equipeJaAtende: async () => true });
+  assert.equal(d.texto, SEMPRE);
+  assert.equal(d.passouAEquipe, false);
+  assert.equal(pausou, 0);
+  assert.match(d.passo!.title, /a equipe já está atendendo/);
+  // leitura da caixinha que falha: segue e pausa (pausar_ia é idempotente)
+  const falhou = await decidirPorFalhaDoModelo({
+    ...base,
+    estado: 'ligado',
+    pausar: async () => (pausou++, 'OK — pausada'),
+    equipeJaAtende: async () => {
+      throw new Error('kommo fora');
+    },
+  });
+  assert.equal(falhou.passouAEquipe, true);
+  assert.equal(pausou, 1);
+});
+
+// ── a ordem do texto quando a IA cai: sinal de alerta primeiro (achado 1 do #559) ───────────────────────────────────────────
+const FRASE_DO_PASSE = 'Sinto muito que você esteja passando por isso. A situação segue com a nossa equipe.';
+const decidirPassando = (passouAEquipe: boolean, chamadas: { n: number }) => async () => {
+  chamadas.n++;
+  return { texto: PASSAGEM, passouAEquipe, passo: null };
+};
+
+test('chave DESLIGADA + sinal de alerta cuja pausa falhou 2x (avisou:false): a frase do passe FICA, não vira a de instabilidade', async () => {
+  const c = { n: 0 };
+  const texto = await textoQuandoAIANaoRespondeu({
+    textoDeSempre: SEMPRE,
+    modeloJaPausou: false,
+    passe: async () => ({ texto: FRASE_DO_PASSE, avisou: false }),
+    decidir: async () => {
+      c.n++;
+      return decidirPorFalhaDoModelo({ ...base, estado: 'desligado', pausar: null });
+    },
+  });
+  assert.equal(texto, FRASE_DO_PASSE);
+});
+
+test('só troca o texto quando a conversa de fato passou à equipe; se o passe/modelo já pausou, nem pergunta', async () => {
+  const c = { n: 0 };
+  const so = (over: Partial<Parameters<typeof textoQuandoAIANaoRespondeu>[0]>) =>
+    textoQuandoAIANaoRespondeu({ textoDeSempre: SEMPRE, modeloJaPausou: false, passe: async () => ({ texto: SEMPRE, avisou: false }), decidir: decidirPassando(true, c), ...over });
+  assert.equal(await so({}), PASSAGEM);
+  assert.equal(await so({ decidir: decidirPassando(false, c) }), SEMPRE, 'pausa que não pegou: texto de sempre');
+  const antes = c.n;
+  assert.equal(await so({ modeloJaPausou: true }), SEMPRE, 'o modelo já pausou antes de cair');
+  assert.equal(await so({ passe: async () => ({ texto: FRASE_DO_PASSE, avisou: true }) }), FRASE_DO_PASSE, 'o alerta já pausou e vale a frase do passe');
+  assert.equal(c.n, antes, 'nenhuma segunda pausa');
+  let erro = 0;
+  assert.equal(
+    await so({
+      passe: async () => {
+        throw new Error('x');
+      },
+      aoFalharOPasse: () => erro++,
+    }),
+    PASSAGEM,
+  );
+  assert.equal(erro, 1);
+});
+
+test('o caso do sênior com o passe REAL: sinal de alerta, pausar_ia que falha 2x, chave desligada → a frase do passe, não a de instabilidade', async () => {
+  const unit: any = { id: 'u', slug: 'teste', name: 'Teste', category: 'saude', spineEnabled: false };
+  const msgs = [new HumanMessage('estou perdendo o controle do xixi desde ontem')];
+  const tools: any[] = [{ name: 'pausar_ia', invoke: async () => 'ERRO: Unit não tem kommoPausedFieldId configurado — pausa não pode ser persistida.' }];
+  const recorder = { step: async () => undefined };
+  const texto = await textoQuandoAIANaoRespondeu({
+    textoDeSempre: FALLBACK_INDISPONIVEL,
+    modeloJaPausou: pausaDoTurno(chamadasDoTurno(msgs)).pausou,
+    passe: () =>
+      passarPorSinalNoTurno({ unit, leadId: 123, mensagens: msgs, falasDoPaciente: ['estou perdendo o controle do xixi desde ontem'], tools, recorder, textoFinal: FALLBACK_INDISPONIVEL } as any),
+    decidir: () => decidirPorFalhaDoModelo({ estado: 'desligado', origem: 'modelo-fora', causa: 'x', textoDeSempre: FALLBACK_INDISPONIVEL, textoDaPassagem: 'PASSAGEM', pausar: null }),
+  });
+  assert.notEqual(texto, FALLBACK_INDISPONIVEL);
+  assert.match(texto, /equipe/i);
 });

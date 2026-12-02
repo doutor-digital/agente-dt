@@ -129,7 +129,7 @@ export function criarLeituraDoBanco(): Leitura {
       const rows = await prisma.$queryRaw<Array<{ mensagens: number; conversas: number; unidades: string[] }>>`
         WITH t AS (SELECT (${utc(agora)}::timestamptz AT TIME ZONE 'UTC') AS agora),
         queda AS (
-          SELECT m.conversation_id::text AS conversa, u.name AS unidade
+          SELECT c.unit_id AS unidade_id, c.lead_id AS lead, u.name AS unidade
             FROM messages m
             CROSS JOIN t
             JOIN conversations c ON c.id = m.conversation_id
@@ -139,18 +139,23 @@ export function criarLeituraDoBanco(): Leitura {
              AND m.created_at <= t.agora
              AND left(m.content, ${PREFIXO_DA_FRASE.length}::int) = ${PREFIXO_DA_FRASE}
         ),
+        -- Parte do TRACE (índice em execution_traces.created_at) e só então liga aos passos pelo índice de trace_id: partir de execution_steps
+        -- (1,26 mi de linhas) lia ~86 mil páginas a cada 5 min (650–726 ms); assim são ~5 ms. O trace nasce antes do passo, daí a folga de 15 min.
         passagem AS (
-          SELECT tr.thread_id AS conversa, u.name AS unidade
-            FROM execution_steps s
+          SELECT tr.unit_id AS unidade_id, tr.lead_id AS lead, u.name AS unidade
+            FROM execution_traces tr
             CROSS JOIN t
-            JOIN execution_traces tr ON tr.id = s.trace_id
+            JOIN execution_steps s ON s.trace_id = tr.id
             LEFT JOIN units u ON u.id = tr.unit_id
-           WHERE s.created_at >= t.agora - (${janelaMin}::int * interval '1 minute')
+           WHERE tr.created_at >= t.agora - ((${janelaMin}::int + 15) * interval '1 minute')
+             AND tr.created_at <= t.agora
+             AND s.created_at >= t.agora - (${janelaMin}::int * interval '1 minute')
              AND s.created_at <= t.agora
              AND starts_with(s.title, ${TITULO_DA_PASSAGEM_POR_FALHA})
         )
+        -- a mesma conversa = (unidade, lead) nas duas fontes (antes misturava conversation_id com thread_id)
         SELECT count(*)::int AS mensagens,
-               count(DISTINCT x.conversa)::int AS conversas,
+               count(DISTINCT (x.unidade_id, x.lead))::int AS conversas,
                coalesce(array_agg(DISTINCT x.unidade) FILTER (WHERE x.unidade IS NOT NULL), '{}') AS unidades
           FROM (SELECT * FROM queda UNION ALL SELECT * FROM passagem) x`;
       const r = rows[0];
