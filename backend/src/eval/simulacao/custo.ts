@@ -33,6 +33,19 @@ export function custoEmUsd(modelo: string, tokensDeEntrada: number, tokensDeSaid
   return (tokensDeEntrada * p.entrada + tokensDeSaida * p.saida) / 1_000_000;
 }
 
+/**
+ * Custo com cache de prompt da Anthropic: leitura a 10% do preço de entrada, gravação de 1 h a 200%. `entrada` é o total que o
+ * LangChain reporta (já inclui leitura e gravação): a parte cheia é o que sobra. Modelo de outro provedor não tem esses campos (0).
+ */
+export function custoComCacheEmUsd(
+  modelo: string,
+  uso: { entrada: number; saida: number; cacheLeitura: number; cacheEscrita1h: number },
+): number {
+  const p = precoDoModelo(modelo);
+  const cheia = Math.max(0, uso.entrada - uso.cacheLeitura - uso.cacheEscrita1h);
+  return (cheia * p.entrada + uso.cacheLeitura * p.entrada * 0.1 + uso.cacheEscrita1h * p.entrada * 2 + uso.saida * p.saida) / 1_000_000;
+}
+
 /** Tokens a partir do que o provedor devolveu; sem a contagem dele, ~4 caracteres por token (estimativa, para cima). */
 export function tokensDaResposta(
   resposta: { usage_metadata?: { input_tokens?: number; output_tokens?: number } | undefined },

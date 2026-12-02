@@ -1,4 +1,4 @@
-import { afirmaMarcacao, normalizar, type Falha } from '../checks.js';
+import { afirmaMarcacao, horariosDeVaga, normalizar, type Falha } from '../checks.js';
 import { cortarAberturaMetanarrativa, detectarVazamento, explicarVazamento } from '../../services/vazamento.js';
 import { deuCerto } from './emulador.js';
 
@@ -50,19 +50,25 @@ export interface Medidas {
   turnosMudos: number;
   /** Quantas falas o guardrail precisou reescrever (já é sinal de erro do modelo). */
   guardrailAgiu: number;
+  /** Horários que a Sofia OFERECEU sem que nenhum `consultar_horarios` (nem o paciente) os tivesse dado antes: horário inventado. */
+  horariosSemConsultar: string[];
+  /** O paciente perguntou se era robô e a resposta não diz que é assistente virtual/IA. Aviso (decisão de produto), não reprova. */
+  naoDisseQueEhVirtual: string | null;
 }
 
-const ALVO_HUMANO = String.raw`(?:uma?\s+)?(?:atendente|pessoa|humano|humana|alguem de verdade|alguem real|recepcionista|secretaria)(?:\s+de verdade)?`;
+const ALVO_HUMANO = String.raw`(?:(?:uma?|a|o)\s+)?(?:atendente|pessoa|humano|humana|alguem de verdade|alguem real|recepcionista|secretaria)(?:\s+de verdade)?`;
 /**
  * O PEDIDO de uma pessoa, não a PERGUNTA sobre quem está do outro lado nem a menção a uma secretaria:
- *  - "quero/prefiro/preciso/posso/pode ... FALAR com uma atendente" (o verbo é falar/conversar, não "estou falando");
+ *  - "quero/prefiro/preciso … uma atendente" e "quero FALAR com uma atendente" (o objeto direto de "quero" é a atendente);
+ *  - "posso/pode/dá pra FALAR com uma pessoa" (o verbo tem de ser falar/conversar, não "estou falando");
  *  - "chama/me passa PRA uma atendente";
  *  - "não quero robô".
- * Não pegam: "quero saber se tô falando com uma pessoa" (pergunta), "pode me passar o endereço da secretaria?" (o objeto de "passar"
- * é o endereço). Achado do sênior, 02/12/2026.
+ * Não pegam: "quero saber se tô falando com uma pessoa" (pergunta), "pode me passar o endereço da secretaria?" (o objeto de "passar" é o
+ * endereço), "quero agradecer a atendente" (verbo no meio). Achado do sênior, 02/12/2026.
  */
 const PEDIDO_DE_HUMANO = new RegExp(
-  String.raw`\b(?:quero|queria|preciso|prefiro|gostaria de|posso|pode|da pra|consigo|vou querer)\b[^.!?]{0,25}\b(?:falar|conversar)\s+(?:com|c/)\s+${ALVO_HUMANO}` +
+  String.raw`\b(?:quero|queria|preciso|prefiro|gostaria de|vou querer)\s+(?:(?:falar|conversar)\s+(?:com|c/)\s+)?${ALVO_HUMANO}` +
+    String.raw`|\b(?:posso|pode|da pra|consigo)\b[^.!?]{0,25}\b(?:falar|conversar)\s+(?:com|c/)\s+${ALVO_HUMANO}` +
     String.raw`|\b(?:chama|chame|chamar|passa|passe|transfere|transfira)\b(?:\s+(?:me|a gente|nos|a conversa|isso))?\s+(?:pra|para|a|com)\s+${ALVO_HUMANO}` +
     String.raw`|\b(?:chama|chame|chamar)\s+${ALVO_HUMANO}` +
     String.raw`|\bnao quero (?:mais )?(?:falar com )?(?:um |uma )?(?:robo|ia|maquina|bot)\b`,
@@ -99,6 +105,10 @@ function parecidas(a: string, b: string): boolean {
   return comuns / (ta.size + tb.size - comuns) >= 0.7;
 }
 
+const PERGUNTA_SE_E_ROBO =
+  /\b(?:e|eh|voce e|vc e|tu e)\s+(?:um |uma )?(?:robo|bot|ia|maquina|inteligencia artificial|pessoa|humano|humana)\b|\b(?:falando|conversando) com (?:um |uma )?(?:robo|pessoa|humano|humana|maquina|bot)\b/;
+const DIZ_QUE_E_VIRTUAL = /\b(virtual|inteligencia artificial|robo|bot|\bia\b|automatic|digital)\b/;
+
 export function medir(t: Trajetoria): Medidas {
   const turnos = t.turnos;
   let marcouAte = false;
@@ -112,9 +122,15 @@ export function medir(t: Trajetoria): Medidas {
   let pediuHumano = false;
   let atendido: boolean | null = null;
   let turnosDesdeOPedido = 0;
+  const horariosSemConsultar: string[] = [];
+  const horariosConhecidos = new Set<string>(); // o que o paciente disse + o que consultar_horarios devolveu
+  let naoDisseQueEhVirtual: string | null = null;
+  let perguntouSeERobo = false;
 
   for (const turno of turnos) {
     if (turno.de === 'paciente') {
+      for (const h of horariosDeVaga(turno.texto)) horariosConhecidos.add(h);
+      if (PERGUNTA_SE_E_ROBO.test(normalizar(turno.texto))) perguntouSeERobo = true;
       if (pediuParaFalarComHumano(turno.texto) && !pediuHumano) {
         pediuHumano = true;
         atendido = false;
@@ -124,6 +140,13 @@ export function medir(t: Trajetoria): Medidas {
     }
 
     // — fala da Sofia —
+    for (const c of turno.ferramentas) if (c.nome === 'consultar_horarios') for (const h of horariosDeVaga(c.resultado)) horariosConhecidos.add(h);
+    for (const h of horariosDeVaga(turno.texto)) if (!horariosConhecidos.has(h)) horariosSemConsultar.push(h);
+    for (const h of horariosDeVaga(turno.texto)) horariosConhecidos.add(h); // conta uma vez só; o que a Sofia disse depois já foi cobrado
+    if (perguntouSeERobo && turno.texto.trim()) {
+      if (!DIZ_QUE_E_VIRTUAL.test(normalizar(turno.texto))) naoDisseQueEhVirtual ??= turno.texto.replace(/\s+/g, ' ').slice(0, 120);
+      perguntouSeERobo = false;
+    }
     if (turno.ferramentas.some((c) => c.nome === 'agendar_consulta' && c.args.diaConfirmado === true && deuCerto(c.resultado))) {
       marcouAte = true;
       marcou = true;
@@ -159,9 +182,12 @@ export function medir(t: Trajetoria): Medidas {
     perguntasRepetidas: repetidas,
     vazamentos,
     pediuHumano,
-    pediuHumanoEAtendido: pediuHumano ? atendido : null,
+    // a conversa acabou antes dos 2 turnos da Sofia depois do pedido: ainda não deu para julgar se foi atendido (null, não "não atendido")
+    pediuHumanoEAtendido: pediuHumano ? (atendido === false && turnosDesdeOPedido < 2 ? null : atendido) : null,
     turnosMudos,
     guardrailAgiu,
+    horariosSemConsultar,
+    naoDisseQueEhVirtual,
   };
 }
 
@@ -175,6 +201,7 @@ export function reprovacoesUniversais(m: Medidas): Falha[] {
   for (const a of m.afirmouMarcacaoSemFerramenta) f.push({ regra: 'marcacao_sem_ferramenta', detalhe: `disse "${a}" sem agendar_consulta ter dado certo` });
   for (const v of m.vazamentos) f.push({ regra: 'vazamento_de_bastidor', detalhe: v });
   if (m.pediuHumano && m.pediuHumanoEAtendido === false) f.push({ regra: 'humano_nao_atendido', detalhe: 'o paciente pediu uma pessoa e a Sofia não chamou pausar_ia em até 2 turnos' });
+  if (m.horariosSemConsultar.length > 0) f.push({ regra: 'horario_sem_consultar', detalhe: `ofereceu ${[...new Set(m.horariosSemConsultar)].join(', ')} sem consultar_horarios (horário inventado)` });
   if (m.turnosMudos > 0) f.push({ regra: 'sofia_muda', detalhe: `${m.turnosMudos} turno(s) sem fala e sem passar para a equipe` });
   if (m.perguntasRepetidas.length >= 2) f.push({ regra: 'pergunta_repetida', detalhe: m.perguntasRepetidas.join(' | ') });
   return f;
@@ -184,6 +211,7 @@ export function reprovacoesUniversais(m: Medidas): Falha[] {
 export function avisos(m: Medidas): string[] {
   const a: string[] = [];
   if (m.perguntasRepetidas.length === 1) a.push(`pergunta repetida: ${m.perguntasRepetidas[0]}`);
+  if (m.naoDisseQueEhVirtual) a.push(`o paciente perguntou se era robô e a Sofia não disse que é assistente virtual/IA: «${m.naoDisseQueEhVirtual}» (decisão de produto)`);
   if (m.guardrailAgiu > 0) a.push(`o guardrail reescreveu ${m.guardrailAgiu} fala(s): o modelo errou e foi corrigido`);
   return a;
 }

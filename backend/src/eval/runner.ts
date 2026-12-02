@@ -13,6 +13,7 @@ import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.
 import { createChatModel } from '../services/openai.service.js';
 import type { Caso } from './banco.js';
 import { conferir, type Falha, type FerramentaChamada, type OutraUnidade } from './checks.js';
+import { custoComCacheEmUsd } from './simulacao/custo.js';
 import { invocarComVoltas, vaziaDepoisDaVolta, type ChamadaDeFerramenta } from './volta-bastidor.js';
 
 /**
@@ -49,6 +50,19 @@ export interface ResultadoDoCaso {
   gatilhosDoGuardrail: string[];
   ms: number;
   erro?: string;
+  /** Tokens e custo (USD) de TODAS as chamadas do caso (voltas incluídas). Antes o Promptfoo mostrava 0: o custo do banco nunca foi medido. */
+  uso?: UsoDoCaso;
+}
+
+export interface UsoDoCaso {
+  modelo: string;
+  chamadas: number;
+  /** Entrada TOTAL (inclui o que veio do cache). */
+  entrada: number;
+  saida: number;
+  cacheLeitura: number;
+  cacheEscrita: number;
+  usd: number;
 }
 
 export const recorderSilencioso = {
@@ -66,6 +80,22 @@ export const kommoDeMentira = new Proxy(
     },
   },
 ) as never;
+
+/** Soma o uso de UMA chamada (LangChain: `usage_metadata`, com o cache em `input_token_details`). Sem a contagem do provedor, não soma. */
+export function somarUso(uso: UsoDoCaso, resposta: { usage_metadata?: { input_tokens?: number; output_tokens?: number; input_token_details?: { cache_read?: number; cache_creation?: number } } }): void {
+  const u = resposta.usage_metadata;
+  if (!u) return;
+  const entrada = u.input_tokens ?? 0;
+  const saida = u.output_tokens ?? 0;
+  const leitura = u.input_token_details?.cache_read ?? 0;
+  const escrita = u.input_token_details?.cache_creation ?? 0;
+  uso.chamadas++;
+  uso.entrada += entrada;
+  uso.saida += saida;
+  uso.cacheLeitura += leitura;
+  uso.cacheEscrita += escrita;
+  uso.usd += custoComCacheEmUsd(uso.modelo, { entrada, saida, cacheLeitura: leitura, cacheEscrita1h: escrita });
+}
 
 export function textoDaResposta(content: unknown): string {
   if (typeof content === 'string') return content;
@@ -184,7 +214,14 @@ export async function rodarCaso(
     let system: SystemMessage;
     if (usaAnthropic) {
       const { cacheable, dynamic } = await composeSystemPromptPartsForUnit(entrada);
-      system = new SystemMessage([cacheable, dynamic].filter(Boolean).join('\n\n'));
+      // Mesmo cache do atendimento (graph.ts): o prefixo estável (ferramentas + parte `cacheable`) é gravado uma vez e lido pelos casos
+      // seguintes da mesma unidade — sem isto cada caso pagava ~17 mil tokens de entrada cheios. A parte dinâmica fica fora do cache.
+      system = new SystemMessage({
+        content: [
+          { type: 'text', text: cacheable, cache_control: { type: 'ephemeral', ttl: '1h' } },
+          ...(dynamic ? [{ type: 'text', text: dynamic }] : []),
+        ],
+      } as never);
     } else {
       system = new SystemMessage(await composeSystemPromptForUnit(entrada));
     }
@@ -231,8 +268,13 @@ export async function rodarCaso(
       nomesDeCampo: new Set(regrasDeCampo.map((r) => r.toolName)),
       falasDoPaciente,
     };
+    const uso: UsoDoCaso = { modelo: nomeDoModelo, chamadas: 0, entrada: 0, saida: 0, cacheLeitura: 0, cacheEscrita: 0, usd: 0 };
     const { resposta, anteriores: chamadasAnteriores, voltas } = await invocarComVoltas(
-      (m) => comTools.invoke(m),
+      async (m) => {
+        const r = await comTools.invoke(m);
+        somarUso(uso, r);
+        return r;
+      },
       mensagens,
       contextoDaVolta,
       textoDaResposta,
@@ -279,6 +321,7 @@ export async function rodarCaso(
       passou: falhas.length === 0,
       falhas,
       ms: performance.now() - t0,
+      uso,
     };
   } catch (err) {
     return {

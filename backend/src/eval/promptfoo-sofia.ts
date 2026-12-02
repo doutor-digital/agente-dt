@@ -5,8 +5,8 @@ import { prisma } from '../lib/prisma.js';
 import { createChatModel } from '../services/openai.service.js';
 import { BANCO } from './banco.js';
 import type { OutraUnidade } from './checks.js';
-import { mensagensDaJuiza, saidaLegivel, type MetadadosDaSofia } from './promptfoo-casos.js';
-import { marcadoresPorUnidade, modeloDaUnidade, rodarCaso, textoDaResposta } from './runner.js';
+import { mensagensDaJuiza, saidaLegivel, usoParaPromptfoo, type MetadadosDaSofia, type TokenUsageDoPromptfoo } from './promptfoo-casos.js';
+import { marcadoresPorUnidade, modeloDaUnidade, rodarCaso, somarUso, textoDaResposta, type UsoDoCaso } from './runner.js';
 
 /**
  * Lado "de verdade" da ponte com o Promptfoo: lê o banco de produção e chama o modelo.
@@ -31,8 +31,8 @@ function outrasUnidades(): Promise<OutraUnidade[]> {
 }
 
 export type RespostaDoProvedor =
-  | { output: string; metadata: MetadadosDaSofia }
-  | { error: string; metadata?: MetadadosDaSofia };
+  | { output: string; metadata: MetadadosDaSofia; tokenUsage?: TokenUsageDoPromptfoo; cost?: number }
+  | { error: string; metadata?: MetadadosDaSofia; tokenUsage?: TokenUsageDoPromptfoo; cost?: number };
 
 /**
  * Roda um caso do banco e devolve no formato do Promptfoo. Erro de execução (chave, rede, 429) volta
@@ -61,8 +61,9 @@ export async function respostaDaSofia(
     textoAntesDoGuardrail: r.guardrailAgiu ? r.textoAntesDoGuardrail : undefined,
     gatilhosDoGuardrail: r.gatilhosDoGuardrail,
   };
-  if (r.erro) return { error: `erro ao rodar ${r.caso} (${r.unidade}): ${r.erro}`, metadata };
-  return { output: saidaLegivel(r.texto, r.ferramentas), metadata };
+  const uso = usoParaPromptfoo(r.uso);
+  if (r.erro) return { error: `erro ao rodar ${r.caso} (${r.unidade}): ${r.erro}`, metadata, ...uso };
+  return { output: saidaLegivel(r.texto, r.ferramentas), metadata, ...uso };
 }
 
 /** Unidade cuja chave e modelo a juíza usa. Padrão: a `default` (da própria Doutor Digital, não de clínica). */
@@ -74,16 +75,21 @@ export const UNIDADE_DA_JUIZA_PADRAO = 'default';
  * um pouco entre rodadas — por isso caso duvidoso se mede com `--repeat 3`. Se a juíza falhar (429, chave), o Promptfoo
  * conta o caso como REPROVADO, com o erro na razão.
  */
-export async function julgar(prompt: string, slug = UNIDADE_DA_JUIZA_PADRAO): Promise<{ output: string } | { error: string }> {
+export async function julgar(
+  prompt: string,
+  slug = UNIDADE_DA_JUIZA_PADRAO,
+): Promise<{ output: string; tokenUsage?: TokenUsageDoPromptfoo; cost?: number } | { error: string }> {
   const unit = await prisma.unit.findUnique({ where: { slug } });
   if (!unit) return { error: `juíza: unidade "${slug}" não existe` };
   const { nomeDoModelo } = modeloDaUnidade(unit, null);
   try {
     const modelo = createChatModel(unit, { model: nomeDoModelo, temperature: 0, maxTokens: 1024 });
-    const resposta = await (modelo as unknown as { invoke: (m: BaseMessage[]) => Promise<{ content: unknown }> }).invoke(
+    const resposta = await (modelo as unknown as { invoke: (m: BaseMessage[]) => Promise<{ content: unknown; usage_metadata?: Parameters<typeof somarUso>[1]['usage_metadata'] }> }).invoke(
       mensagensDaJuiza(prompt),
     );
-    return { output: textoDaResposta(resposta.content) };
+    const uso: UsoDoCaso = { modelo: nomeDoModelo, chamadas: 0, entrada: 0, saida: 0, cacheLeitura: 0, cacheEscrita: 0, usd: 0 };
+    somarUso(uso, resposta);
+    return { output: textoDaResposta(resposta.content), ...usoParaPromptfoo(uso) };
   } catch (err) {
     return { error: `juíza (${slug}, ${nomeDoModelo}): ${err instanceof Error ? err.message : String(err)}` };
   }
