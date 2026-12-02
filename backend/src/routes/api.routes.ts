@@ -1,3 +1,4 @@
+import { cartoesParaJuntarHandler } from '../controllers/cartoes-para-juntar.controller.js';
 import { prisma } from '../lib/prisma.js';
 import { Router } from 'express';
 import { handleKommoWebhook } from '../controllers/webhook.controller.js';
@@ -734,6 +735,7 @@ apiRouter.get('/reports/errors', reportErrorsHandler);
 apiRouter.get('/reports/whatsapp-cost', reportWhatsappCostHandler);
 
 apiRouter.get('/units/:id/lead-field-rules', requireUnitAccess, listLeadFieldRulesHandler);
+apiRouter.get('/units/:id/cartoes-para-juntar', requireUnitAccess, cartoesParaJuntarHandler);
 apiRouter.get(
   '/units/:id/lead-field-rules/coverage',
   requireUnitAccess,

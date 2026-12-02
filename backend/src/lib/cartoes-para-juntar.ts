@@ -1,0 +1,180 @@
+import type { KommoLead } from '../services/kommo.service.js';
+import { ehTituloGenerico } from './renomear-lead.js';
+import { valorDoCampo } from './kommo-lead-util.js';
+
+/**
+ * «Cartões para juntar» (02/12/2026): a lista, para a EQUIPE, dos cartões ABERTOS do mesmo telefone no mesmo funil.
+ *
+ * Medido em 02/12/2026 (Kommo, só leitura, cartões abertos criados nos últimos 30 dias, mais o estoque aberto do mesmo telefone):
+ * o duplicado raramente é entre dois cartões NOVOS — é o cartão novo contra um cartão ABERTO MAIS VELHO, quase sempre em outro
+ * contato (o WhatsApp entrega o número sem o 9, o contato antigo tem com o 9) e em OUTRA etapa. A `entrada-automatica` resolve
+ * o chat que cai na caixa de entrada; o cartão que o Kommo cria direto no funil ninguém olhava.
+ *
+ * O QUE ISTO NUNCA FAZ: juntar, mover etapa, apagar, mandar mensagem. Juntar cartão no Kommo é decisão de uma pessoa (qual cartão
+ * guarda o histórico, qual está em AGENDADO ou EM TRATAMENTO) — aqui só se aponta, com o link. «Seco» registra o que faria na tela
+ * «Só no papel»; «ligado» põe a etiqueta `⚠ Juntar cartão` nos cartões que NÃO são o sugerido, para a SDR filtrar. Sem dado de
+ * paciente: só ids, etapas e datas (nome e telefone não saem daqui).
+ *
+ * CAXIAS E PETRÓPOLIS: nada de robô novo (decisão do João). O worker nunca roda nelas, em estado nenhum; a leitura (relatório sob
+ * demanda) continua permitida.
+ */
+
+export const ID_JUNTAR = 'cartoes-para-juntar';
+export const TAG_JUNTAR = '⚠ Juntar cartão';
+export const ALVO_JUNTAR = 'Juntar cartão';
+
+/** Unidades onde NENHUM robô novo pode rodar (a leitura sob demanda é permitida). */
+export const SEM_ROBO_NOVO: readonly string[] = ['doutor-hernia-caxias', 'doutor-hernia-petropolis'];
+export const roboPodeRodar = (slug: string): boolean => !SEM_ROBO_NOVO.includes(slug);
+
+export interface CartaoParaAgrupar {
+  leadId: number;
+  pipelineId: number;
+  statusId: number;
+  /** epoch em segundos */
+  criadoEm: number;
+  contatoIds: number[];
+  /** `chaveDoTelefone` de cada telefone dos contatos (vazio = sem telefone) */
+  chaves: string[];
+}
+
+export interface GrupoParaJuntar {
+  chave: string;
+  pipelineId: number;
+  /** mais antigo primeiro */
+  cartoes: CartaoParaAgrupar[];
+  /** o cartão que guarda o histórico: o mais ANTIGO. É sugestão — a pessoa decide. */
+  sugerido: number;
+  /** os cartões estão em etapas diferentes (um pode ser AGENDADO / EM TRATAMENTO): juntar pede cuidado */
+  etapasDiferentes: boolean;
+  /** os cartões estão em contatos diferentes (o caso do 9º dígito) */
+  contatosDiferentes: boolean;
+}
+
+/**
+ * A chave que diz «é a mesma linha»: DDD + últimos 8 dígitos (imune ao +55 e ao nono dígito, mas NÃO a cidades diferentes — 8 dígitos
+ * iguais existem em DDDs diferentes, e juntar o paciente errado não tem volta). Sem DDD reconhecível (nem 10 nem 11 dígitos nacionais)
+ * só casa o número IDÊNTICO, e só se tiver 10+ dígitos. Mesma regra do `mesmoTelefone` da `entrada-automatica`. `null` = não dá para comparar.
+ */
+export function chaveDoTelefone(bruto: string | null | undefined): string | null {
+  let d = String(bruto ?? '').replace(/\D+/g, '');
+  if (d.length >= 12 && d.startsWith('55')) d = d.slice(2);
+  d = d.replace(/^0+/, '');
+  if (d.length === 10 || d.length === 11) return `${d.slice(0, 2)}${d.slice(-8)}`;
+  return d.length >= 10 ? `exato:${d}` : null;
+}
+
+/** Cartões abertos do mesmo telefone (`chaveDoTelefone`) no mesmo funil. 2+ = grupo. Um cartão com 2 telefones entra nos 2 grupos. */
+export function agruparParaJuntar(cartoes: readonly CartaoParaAgrupar[]): GrupoParaJuntar[] {
+  const porChave = new Map<string, CartaoParaAgrupar[]>();
+  const vistos = new Set<string>();
+  for (const c of cartoes) {
+    for (const chave of new Set(c.chaves.filter(Boolean))) {
+      const g = `${c.pipelineId}|${chave}`;
+      const unico = `${g}|${c.leadId}`;
+      if (vistos.has(unico)) continue;
+      vistos.add(unico);
+      (porChave.get(g) ?? porChave.set(g, []).get(g)!).push(c);
+    }
+  }
+  const grupos: GrupoParaJuntar[] = [];
+  const jaListado = new Set<string>();
+  for (const [g, lista] of porChave) {
+    if (lista.length < 2) continue;
+    const ordenado = [...lista].sort((a, b) => a.criadoEm - b.criadoEm || a.leadId - b.leadId);
+    // o mesmo conjunto de cartões por 2 telefones diferentes é UM grupo só
+    const assinatura = ordenado.map((c) => c.leadId).join(',');
+    if (jaListado.has(assinatura)) continue;
+    jaListado.add(assinatura);
+    const [pipeline, chave] = g.split('|');
+    grupos.push({
+      chave: chave!,
+      pipelineId: Number(pipeline),
+      cartoes: ordenado,
+      sugerido: ordenado[0]!.leadId,
+      etapasDiferentes: new Set(ordenado.map((c) => c.statusId)).size > 1,
+      contatosDiferentes: new Set(ordenado.flatMap((c) => c.contatoIds)).size > 1,
+    });
+  }
+  return grupos.sort((a, b) => b.cartoes.length - a.cartoes.length || a.sugerido - b.sugerido);
+}
+
+/** Os cartões que ganhariam a etiqueta: todos menos o sugerido. */
+export const cartoesParaMarcar = (g: GrupoParaJuntar): CartaoParaAgrupar[] => g.cartoes.filter((c) => c.leadId !== g.sugerido);
+
+export const motivoDoGrupo = (g: GrupoParaJuntar): string =>
+  `mesmo telefone do cartão #${g.sugerido}${g.etapasDiferentes ? ' (etapas diferentes: juntar com cuidado)' : ''}${g.contatosDiferentes ? ' (contatos diferentes)' : ''}`;
+
+/** Relatório SEM dado de paciente: só contagens, ids, etapas e datas (nada de nome nem telefone). */
+export interface RelatorioParaJuntar {
+  unidade: string;
+  dias: number;
+  /** cartões abertos lidos (criados na janela) */
+  lidos: number;
+  /** a leitura bateu no teto de páginas: o número é piso */
+  truncado: boolean;
+  gruposParaJuntar: number;
+  cartoesEmGrupo: number;
+  gruposComEtapasDiferentes: number;
+  gruposComContatosDiferentes: number;
+  /** grupos em que o cartão mais antigo é de ANTES da janela (o duplicado é novo × velho, o caso comum) */
+  gruposComCartaoVelho: number;
+  grupos: Array<{
+    sugerido: number;
+    etapasDiferentes: boolean;
+    contatosDiferentes: boolean;
+    cartoes: Array<{ leadId: number; statusId: number; criadoEm: number; link: string }>;
+  }>;
+}
+
+export function linkDoCartao(subdominio: string, leadId: number): string {
+  return `https://${subdominio}.kommo.com/leads/detail/${leadId}`;
+}
+
+export function montarRelatorio(
+  grupos: readonly GrupoParaJuntar[],
+  base: { unidade: string; dias: number; lidos: number; truncado: boolean; subdominio: string; desdeEpoch: number; maxGrupos?: number },
+): RelatorioParaJuntar {
+  const maxGrupos = base.maxGrupos ?? 100;
+  return {
+    unidade: base.unidade,
+    dias: base.dias,
+    lidos: base.lidos,
+    truncado: base.truncado,
+    gruposParaJuntar: grupos.length,
+    cartoesEmGrupo: grupos.reduce((n, g) => n + g.cartoes.length, 0),
+    gruposComEtapasDiferentes: grupos.filter((g) => g.etapasDiferentes).length,
+    gruposComContatosDiferentes: grupos.filter((g) => g.contatosDiferentes).length,
+    gruposComCartaoVelho: grupos.filter((g) => g.cartoes[0]!.criadoEm < base.desdeEpoch).length,
+    grupos: grupos.slice(0, maxGrupos).map((g) => ({
+      sugerido: g.sugerido,
+      etapasDiferentes: g.etapasDiferentes,
+      contatosDiferentes: g.contatosDiferentes,
+      cartoes: g.cartoes.map((c) => ({ leadId: c.leadId, statusId: c.statusId, criadoEm: c.criadoEm, link: linkDoCartao(base.subdominio, c.leadId) })),
+    })),
+  };
+}
+
+// ── a qualidade do cartão (a outra metade da queixa: «sem nome» e «sem origem») ───────────────────────────────────────────────────
+
+export interface QualidadeDosCartoes {
+  /** cartões abertos da janela */
+  abertos: number;
+  /** título ainda genérico («Lead #123», «Lead 02/12/2026», «Lead 02/12/26») há MAIS de `diasSemNome` dias */
+  semNomeRealHaMaisDe3Dias: { total: number; ids: number[] };
+  /** o campo «⚑ Origem» existe na conta e o cartão não tem valor. `null` = a conta não tem o campo */
+  semOrigem: { total: number; ids: number[] } | null;
+}
+
+/** Só ids e contagens. `idOrigem` = id do campo «⚑ Origem» na conta (pelo nome), ou null. */
+export function qualidadeDosCartoes(abertos: readonly KommoLead[], op: { idOrigem: number | null; agora: number; maxIds?: number; diasSemNome?: number }): QualidadeDosCartoes {
+  const maxIds = op.maxIds ?? 100;
+  const limite = op.agora - (op.diasSemNome ?? 3) * 86400;
+  const semNome = abertos.filter((l) => ehTituloGenerico(l.name, true) && (l.created_at ?? 0) < limite);
+  const semOrigem = op.idOrigem === null ? null : abertos.filter((l) => valorDoCampo(l, op.idOrigem as number) === null);
+  return {
+    abertos: abertos.length,
+    semNomeRealHaMaisDe3Dias: { total: semNome.length, ids: semNome.slice(0, maxIds).map((l) => l.id) },
+    semOrigem: semOrigem ? { total: semOrigem.length, ids: semOrigem.slice(0, maxIds).map((l) => l.id) } : null,
+  };
+}
