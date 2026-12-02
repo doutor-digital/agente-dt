@@ -49,7 +49,11 @@ export async function situacaoDoInstagram(slug: string, e: NodeJS.ProcessEnv = p
 /** O código da fonte só pelo que já se sabe, sem consultar a Meta. `null` = tudo certo. */
 export function codigoSemConsultar(s: SituacaoDoInstagram): CodigoDoInstagram | null {
   if (!s.credencial.ok) return s.credencial.codigo;
-  return ultimoDesfechoDosInsights(s.chaveDoCache) === 'sem_permissao' ? 'instagram_sem_permissao_insights' : null;
+  const conhecido = ultimoDesfechoDosInsights(s.chaveDoCache);
+  // o token da caixa do CRM NUNCA tem a permissão de alcance: sem resultado conhecido (cache vazio, a cada deploy e a cada 10 min) vale o que se sabe, não «ok».
+  // Só um resultado de insights que deu certo desmente isso.
+  if (s.credencial.origem === 'crm') return conhecido === 'ok' ? null : 'instagram_sem_permissao_insights';
+  return conhecido === 'sem_permissao' ? 'instagram_sem_permissao_insights' : null;
 }
 
 export async function fonteInstagramDaUnidade(u: { id: string; slug: string }): Promise<FonteDeUnidade> {

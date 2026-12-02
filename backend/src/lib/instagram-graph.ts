@@ -136,7 +136,7 @@ async function cacheado<T>(chave: string, valeMs: number, buscar: () => Promise<
   const andando = emAndamento.get(chave);
   if (andando) return andando as Promise<ResultadoIg<T>>;
   if (guardado.size > 200) {
-    // as janelas de insights mudam a cada hora: sem poda o mapa só cresceria. Poda o vencido e, se ainda passar do teto, o mais antigo.
+    // as janelas de insights mudam a cada hora: sem poda o mapa só cresceria. A partir de 200 entradas poda as vencidas; o teto DURO é 500 (se ainda passar, sai a mais antiga).
     for (const [k, x] of guardado) if (x.ate <= agora()) guardado.delete(k);
     for (const k of guardado.keys()) {
       if (guardado.size <= 500) break;

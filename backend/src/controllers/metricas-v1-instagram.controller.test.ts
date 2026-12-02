@@ -516,11 +516,11 @@ test('foto diária: parar o worker limpa os dois relógios (quem perdeu a lidera
 
 // ── /v1/fontes ───────────────────────────────────────────────────────────────────────────────────
 
-test('/v1/fontes: instagram ok com a conexão do CRM; depois que o alcance foi recusado fica parcial; sem leitura do CRM, conectar — sem token nem id', async () => {
+test('/v1/fontes: com o token do CRM (cache vazio) já é parcial «sem alcance» e NÃO alterna ok/parcial; sem leitura do CRM, conectar — sem token nem id', async () => {
   const a = resp();
   await fontesV1Handler(pedido('admin'), asRes(a));
   const ig = a.corpo.dados.unidades[0].fontes.find((f: any) => f.fonte === 'instagram');
-  assert.equal(ig.estado, 'ok');
+  assert.deepEqual([ig.estado, ig.codigo], ['parcial', 'instagram_sem_permissao_insights']);
   assert.equal(ig.naApi, true);
   assert.equal(chamadas.length, 0, '/fontes não fala com a Meta');
   await H.instagramResumoV1Handler(pedido('admin'), asRes(resp()));
