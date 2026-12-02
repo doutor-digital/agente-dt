@@ -82,7 +82,7 @@ jobs:
           # testes CANCELA 34 testes de 5 arquivos (agendar-cadastro-duplicado, funil-telas, marcacao-da-ia-no-turno, asaas-operacoes,
           # manter-atualizado) com "Promise resolution is still pending but the event loop has already resolved" — eles esperam um
           # setTimeout(...).unref() e o laço de eventos acaba antes. Medido em 02/12/2026 (CI e local). É artefato do executor de teste, o
-          # servidor mantém o laço vivo; a correção é nos testes (um timer com ref), num PR à parte. Typecheck e deploy seguem em 22.
+          # servidor mantém o laço vivo; a correção é nos testes (um timer com ref), num PR à parte. O build/deploy da imagem segue em Node 22.
           node-version: 24
           cache: pnpm
 
