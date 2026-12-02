@@ -37,7 +37,7 @@ function servidor(o: { existe?: boolean[]; preparar?: { status: number; corpo: u
   return { fetcher, pedidos, escritas: () => pedidos.filter((p) => p.caminho !== '/admin/v1/consulta') };
 }
 
-const linha = () => linhaDoRh('porto', HOJE, montarLista({ nomeDaUnidade: 'Porto Nacional', hoje: HOJE, candidatos: [{ k: '1001', origem: 'lead-perdido', nome: 'Fulano', telefone: null, dt: '2026-11-30' }] }).corpo);
+const linha = () => linhaDoRh('porto', HOJE, montarLista({ hoje: HOJE, agora: new Date('2026-12-02T10:00:00Z'), candidatos: [{ k: '1001', origem: 'lead-perdido', nome: 'Fulano', telefone: null, dt: '2026-11-30' }] }).corpo);
 
 test('lê caixa_unidades do RH', async () => {
   const s = servidor();

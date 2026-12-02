@@ -6,7 +6,10 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 import { _esquecerOBancoParaTeste, _semearParaTeste } from './automacoes-estado.js';
-import { _limparMemoriaDaCarga, DIAS_COM_O_CORPO, ehDoutorHernia, estadoDaLista, limitesDaLista, podarCorposAntigos, rodarCarga, type ArmazemDoDia, type DepsDaCarga, type LinhaDoDia, type Modo, type Situacao } from './resgate-lista-worker.js';
+import { carregarFunis } from './franquia-sync-worker.js';
+import type { FranquiaDaLista, KommoDaLista } from './resgate-lista-fontes.js';
+import type { KommoLead } from '../services/kommo.service.js';
+import { _limparMemoriaDaCarga, confFaltouNoRh, DIAS_COM_O_CORPO, ehDoutorHernia, estadoDaLista, limitesDaLista, podarCorposAntigos, rodarCarga, secoNoFormatoNovo, type ArmazemDoDia, type DepsDaCarga, type LinhaDoDia, type Modo, type Situacao } from './resgate-lista-worker.js';
 import { GravacaoIncerta, type RhDaLista } from './resgate-lista-rh.js';
 import { mapaDeUnidades, type Candidato, type LinhaDoRh } from './resgate-lista.js';
 import type { Coleta } from './resgate-lista-fontes.js';
@@ -120,14 +123,43 @@ test('SECO: monta a lista, guarda em resgate_lista_dia e NÃO escreve nada no RH
   assert.equal(armazem.linhas.length, 1);
   const l = armazem.linhas[0]!;
   assert.deepEqual([l.modo, l.situacao, l.unidade, l.dia], ['seco', 'pronta', 'porto', '2026-12-02']); // a unidade guardada é a do CAIXA
-  const json = l.json as { titulo: string; meta_dia: number; leads: Array<{ k: string }> };
-  assert.equal(json.titulo, 'Resgate Porto Nacional – 02/12');
+  const json = l.json as { leads: Array<{ k: string; dt: string }> };
+  assert.deepEqual(Object.keys(json), ['leads']); // formato novo: só `leads` (sem titulo nem meta_dia)
+  assert.ok(json.leads.every((x) => x.dt === '2026-12-02')); // `dt` é o dia da lista
   assert.deepEqual(json.leads.map((x) => x.k), ['crm:9001', '1001', '1002']);
   const cont = l.contagens as { total: number; semTelefone: number; fora: Record<string, number>; foraSemIdExato: { avaliacao: number } };
   assert.equal(cont.total, 3);
   assert.equal(cont.semTelefone, 1);
   assert.equal(cont.fora['opt-out'], 1);
   assert.equal(cont.foraSemIdExato.avaliacao, 3);
+});
+
+test('SECO no formato novo: CONF e FALTOU saem com ag/df da franquia, só TOTAIS no armazém (zeros da auditoria) e NADA vai ao RH', async () => {
+  const rh = rhFalso();
+  const { d, armazem } = deps({ estado: 'seco', rh });
+  const ag = (idSchedule: number, idStatus: number, dia: string, hora: string) => ({ idSchedule, idStatus, categoria: 'Avaliação', ag: `${dia}T${hora}` });
+  const candidatos: Candidato[] = [
+    { k: '2001', origem: 'confirmar', nome: 'Ana Teste', telefone: '63 99999-0001', dt: '2026-12-03', agenda: [ag(1, 37, '2026-12-03', '14:30')] },
+    { k: '2002', origem: 'nao-compareceu', nome: 'Bia Teste', telefone: '63 99999-0002', dt: '2026-11-20', agenda: [ag(2, 40, '2026-11-20', '09:00')] },
+    { k: '2003', origem: 'nao-compareceu', nome: 'Cida Teste', telefone: null, dt: '2026-11-20', agenda: [ag(3, 40, '2026-11-20', '09:00'), ag(4, 42, '2026-11-25', '10:00')] }, // compareceu depois: fora
+    { k: '2004', origem: 'lead-semana', nome: 'Duda Teste', telefone: null, dt: '2026-11-30' },
+  ];
+  d.coletar = (async () => ({ candidatos, fora: {}, foraSemIdExato: null, avisos: [] })) as DepsDaCarga['coletar'];
+  const r = await rodarCarga(unit, d);
+  assert.equal(r.situacao, 'pronta');
+  assert.equal(rh.escritas.length, 0);
+  assert.equal(rh.conferencias, 0);
+  const l = armazem.linhas[0]!;
+  const json = l.json as { leads: Array<{ k: string; g: string; ag?: string; df?: string; dt: string }> };
+  assert.deepEqual(json.leads.map((x) => [x.k, x.g, x.ag, x.df, x.dt]), [
+    ['2001', 'CONF', '2026-12-03T14:30', undefined, '2026-12-02'],
+    ['2002', 'FALTOU', '2026-11-20T09:00', '2026-11-20', '2026-12-02'],
+    ['2004', 'B', undefined, undefined, '2026-12-02'],
+  ]);
+  const cont = l.contagens as { total: number; bytes: number; descartes: { voltou: number }; auditoria: Record<string, number>; porGrupo: Record<string, number> };
+  assert.deepEqual([cont.total, cont.porGrupo.CONF, cont.porGrupo.FALTOU, cont.descartes.voltou], [3, 1, 1, 1]);
+  assert.deepEqual(Object.values(cont.auditoria), [0, 0, 0, 0, 0, 0]);
+  assert.ok(cont.bytes > 0);
 });
 
 test('SECO funciona até sem conta do RH (não precisa dela para guardar), mas nunca chama o RH', async () => {
@@ -162,7 +194,8 @@ test('LIGADO: grava UMA linha no RH com o slug do Caixa, ref carga:AAAA-MM-DD e 
   assert.equal(rh.escritas.length, 1);
   const e = rh.escritas[0]!;
   assert.deepEqual([e.unidade, e.tipo, e.ref], ['porto', 'resgate_lista', 'carga:2026-12-02']); // «porto», nunca «portonacional» nem «doutor-hernia-porto»
-  const corpo = JSON.parse(e.observacao) as { titulo: string; meta_dia: number; leads: Array<{ k: string; t?: string }> };
+  const corpo = JSON.parse(e.observacao) as { leads: Array<{ k: string; t?: string }> };
+  assert.equal(e.paciente, 'Lista do dia');
   assert.equal(corpo.leads.length, 3);
   assert.equal(corpo.leads.find((l) => l.k === '1001')!.t, '5563999990001');
   assert.deepEqual(armazem.linhas.filter((l) => l.modo === 'ligado').map((l) => [l.modo, l.situacao]), [['ligado', 'gravado']]);
@@ -417,20 +450,227 @@ test('quando NÃO roda: desligado, fora das 07h–12h, unidade fora do Caixa, Ko
   assert.equal(base.c.chamadas.n, 0);
 });
 
-test('o teto e a meta vêm do ambiente, com limites', async () => {
-  assert.deepEqual(limitesDaLista({}), { maximo: 150, metaDia: 4, dias: 90 });
-  assert.deepEqual(limitesDaLista({ RESGATE_LISTA_MAX: '80', RESGATE_LISTA_META_DIA: '6', RESGATE_LISTA_DIAS: '30' }), { maximo: 80, metaDia: 6, dias: 30 });
-  assert.deepEqual(limitesDaLista({ RESGATE_LISTA_MAX: '9999', RESGATE_LISTA_META_DIA: '0', RESGATE_LISTA_DIAS: 'x' }), { maximo: 150, metaDia: 4, dias: 90 });
-  const { d, armazem } = deps({ estado: 'seco', env: { RESGATE_LISTA_MAX: '10', RESGATE_LISTA_META_DIA: '7' } });
+test('o teto e a janela do CONF vêm do ambiente, com limites', async () => {
+  assert.deepEqual(limitesDaLista({}), { maximo: 150, confDias: 2, dias: 90 });
+  assert.deepEqual(limitesDaLista({ RESGATE_LISTA_MAX: '80', RESGATE_LISTA_CONF_DIAS: '6', RESGATE_LISTA_DIAS: '30' }), { maximo: 80, confDias: 6, dias: 30 });
+  assert.deepEqual(limitesDaLista({ RESGATE_LISTA_MAX: '9999', RESGATE_LISTA_CONF_DIAS: '0', RESGATE_LISTA_DIAS: 'x' }), { maximo: 150, confDias: 2, dias: 90 });
+  const { d, armazem } = deps({ estado: 'seco', env: { RESGATE_LISTA_MAX: '10' } });
   d.coletar = (async () => ({ candidatos: Array.from({ length: 30 }, (_, i) => ({ k: String(100 + i), origem: 'lead-semana', nome: 'Z', telefone: null, dt: '2026-11-30' })), fora: {}, foraSemIdExato: null, avisos: [] })) as DepsDaCarga['coletar'];
   await rodarCarga(unit, d);
-  const json = armazem.linhas[0]!.json as { meta_dia: number; leads: unknown[] };
+  const json = armazem.linhas[0]!.json as { leads: unknown[] };
   assert.equal(json.leads.length, 10);
-  assert.equal(json.meta_dia, 7);
   assert.equal((armazem.linhas[0]!.contagens as { cortados: number }).cortados, 20);
 });
 
 test('tipos: as situações guardadas são as do contrato', () => {
   const todas: Situacao[] = ['pronta', 'gravando', 'gravado', 'ja_gravado', 'falhou', 'incerto'];
   assert.equal(new Set(todas).size, 6);
+});
+
+test('«ligado» só conta o seco do FORMATO NOVO (o seco antigo, sem auditoria, não liberou CONF/FALTOU para o RH)', () => {
+  assert.equal(secoNoFormatoNovo({ total: 3, porOrigem: {}, fora: {} }), false); // 01/12: formato antigo
+  assert.equal(secoNoFormatoNovo(null), false);
+  assert.equal(secoNoFormatoNovo([]), false);
+  assert.equal(secoNoFormatoNovo({ total: 3, auditoria: { semAgDfDataValida: 0 } }), true);
+});
+
+const ag = (idSchedule: number, idStatus: number, dia: string, hora: string) => ({ idSchedule, idStatus, categoria: 'Avaliação', ag: `${dia}T${hora}` });
+const COM_CONF_E_FALTOU: Candidato[] = [
+  { k: '2001', origem: 'confirmar', nome: 'Ana Teste', telefone: '63 99999-0001', dt: '2026-12-03', agenda: [ag(1, 37, '2026-12-03', '14:30')] },
+  { k: '2002', origem: 'nao-compareceu', nome: 'Bia Teste', telefone: '63 99999-0002', dt: '2026-11-20', agenda: [ag(2, 40, '2026-11-20', '09:00')] },
+  { k: '2004', origem: 'lead-semana', nome: 'Duda Teste', telefone: '63 99999-0004', dt: '2026-11-30' },
+];
+
+test('TRAVA DA SUZANNE: unidade «ligada» SEM a chave RESGATE_LISTA_CONF_FALTOU grava no RH só o resto — CONF e FALTOU nunca vão; o seco guarda tudo', async () => {
+  const rh = rhFalso();
+  const { d, armazem } = deps({ estado: 'ligado', rh });
+  d.coletar = (async () => ({ candidatos: COM_CONF_E_FALTOU, fora: {}, foraSemIdExato: null, avisos: [] })) as DepsDaCarga['coletar'];
+  const r = await rodarCarga(unit, d);
+  assert.equal(r.situacao, 'gravado');
+  const corpo = JSON.parse(rh.escritas[0]!.observacao) as { leads: Array<{ k: string; g: string }> };
+  assert.deepEqual(corpo.leads.map((l) => [l.k, l.g]), [['2004', 'B']]);
+  assert.equal((armazem.linhas.find((l) => l.modo === 'ligado')!.contagens as { confFaltouRetidos: number }).confFaltouRetidos, 2);
+});
+
+test('TRAVA DA SUZANNE: com a chave da unidade ligada, CONF e FALTOU vão ao RH; chave de outra unidade não vale', async () => {
+  for (const [chave, vai] of [['doutor-hernia-porto', true], [" 'doutor-hernia-araguaina , DOUTOR-HERNIA-PORTO' ", true], ['doutor-hernia-araguaina', false], ['', false], ['todas', false], ['*', false]] as const) {
+    const rh = rhFalso();
+    const { d } = deps({ estado: 'ligado', rh, env: { RESGATE_LISTA_CONF_FALTOU: chave } });
+    d.coletar = (async () => ({ candidatos: COM_CONF_E_FALTOU, fora: {}, foraSemIdExato: null, avisos: [] })) as DepsDaCarga['coletar'];
+    await rodarCarga(unit, d);
+    const gs = (JSON.parse(rh.escritas[0]!.observacao) as { leads: Array<{ g: string }> }).leads.map((l) => l.g);
+    assert.deepEqual(gs, vai ? ['CONF', 'FALTOU', 'B'] : ['B'], chave);
+  }
+  assert.equal(confFaltouNoRh('doutor-hernia-porto', undefined), false); // desligada por padrão
+});
+
+test('SECO: as contagens levam as agendas lidas/falhas e o bloqueio REAL (códigos de fora), não só o zero da lista', async () => {
+  const { d, armazem } = deps({ estado: 'seco' });
+  d.coletar = (async () => ({ candidatos: COM_CONF_E_FALTOU, fora: { 'opt-out': 2, 'nao-contatar': 1 }, foraSemIdExato: null, avisos: [], agendas: { tentados: 7, falhas: 1 } })) as DepsDaCarga['coletar'];
+  await rodarCarga(unit, d);
+  const c = armazem.linhas[0]!.contagens as { agendas: { tentados: number; falhas: number }; bloqueadosRetirados: number };
+  assert.deepEqual([c.agendas, c.bloqueadosRetirados], [{ tentados: 7, falhas: 1 }, 3]);
+});
+
+test('RESGATE_LISTA_DIAS acima de 120 vale 120 (com aviso no log), não volta calado ao padrão; lixo volta ao padrão', () => {
+  assert.equal(limitesDaLista({ RESGATE_LISTA_DIAS: '180' }).dias, 120);
+  assert.equal(limitesDaLista({ RESGATE_LISTA_DIAS: '120' }).dias, 120);
+  assert.equal(limitesDaLista({ RESGATE_LISTA_DIAS: '45' }).dias, 45);
+  assert.equal(limitesDaLista({ RESGATE_LISTA_DIAS: 'x' }).dias, 90);
+});
+
+test('TRAVA SEM COMER VAGA: unidade «ligada» sem a chave, 4 FALTOU + 10 B com teto 10 — o RH recebe os 10 B (o FALTOU retido não gasta o teto) e o log só conta o gravado', async () => {
+  const rh = rhFalso();
+  const { d, armazem } = deps({ estado: 'ligado', rh, env: { RESGATE_LISTA_MAX: '10' } });
+  const faltosos: Candidato[] = Array.from({ length: 4 }, (_, i) => ({ k: String(100 + i), origem: 'nao-compareceu', nome: `F${i} Teste`, telefone: null, dt: '2026-11-20', agenda: [ag(i + 1, 40, '2026-11-20', '09:00')] }));
+  const bs: Candidato[] = Array.from({ length: 10 }, (_, i) => ({ k: String(300 + i), origem: 'avaliou-nao-fechou', nome: `B${i} Teste`, telefone: null, dt: '2026-11-25' }));
+  d.coletar = (async () => ({ candidatos: [...faltosos, ...bs], fora: {}, foraSemIdExato: null, avisos: [] })) as DepsDaCarga['coletar'];
+  await rodarCarga(unit, d);
+  const corpo = JSON.parse(rh.escritas[0]!.observacao) as { leads: Array<{ g: string }> };
+  assert.deepEqual([corpo.leads.length, corpo.leads.every((l) => l.g === 'B')], [10, true]);
+  assert.equal((armazem.linhas.find((l) => l.modo === 'ligado')!.contagens as { confFaltouRetidos: number }).confFaltouRetidos, 4);
+  // com a chave, o teto vale para tudo junto, como sempre
+  const rh2 = rhFalso();
+  const c = deps({ estado: 'ligado', rh: rh2, env: { RESGATE_LISTA_MAX: '10', RESGATE_LISTA_CONF_FALTOU: 'doutor-hernia-porto' } });
+  c.d.coletar = d.coletar;
+  await rodarCarga(unit, c.d);
+  assert.equal((JSON.parse(rh2.escritas[0]!.observacao) as { leads: unknown[] }).leads.length, 10);
+});
+
+// ── a 3ª revisão do #553: «ligado» sem a trava, com a COLETA REAL ───────────────────────────────
+
+const ST = { INC: 10, QUALIF: 11, ESPERA: 12, AGENDADO: 13, NAO_COMP: 14, COMP: 15, NEGOC: 16, GANHO: 142, PERDIDO: 143 };
+const PIPES = [{ id: 1, name: 'COMERCIAL', is_main: true, statuses: [
+  { id: ST.INC, name: 'Etapa de leads de entrada' }, { id: ST.QUALIF, name: 'EM QUALIFICAÇÃO' }, { id: ST.ESPERA, name: 'EM ESPERA' }, { id: ST.AGENDADO, name: 'AGENDADO' },
+  { id: ST.NAO_COMP, name: 'NÃO COMPARECEU' }, { id: ST.COMP, name: 'COMPARECEU' }, { id: ST.NEGOC, name: 'EM NEGOCIAÇÃO' }, { id: ST.GANHO, name: 'GANHO / CONCLUÍDO' }, { id: ST.PERDIDO, name: 'PERDIDO' } ] }];
+const epDia = (iso: string) => Math.floor(Date.parse(`${iso}T15:00:00Z`) / 1000);
+const cartao = (id: number, status: number, dia: string): KommoLead =>
+  ({ id, name: `Lead ${id}`, status_id: status, pipeline_id: 1, created_at: epDia('2026-11-01'), custom_fields_values: [{ field_id: 7, field_name: '◷ Data da Consulta', values: [{ value: String(epDia(dia)) }] }], _embedded: { tags: [], contacts: [{ id: id + 5000, is_main: true }] } }) as KommoLead;
+
+async function comColetaReal(candidatosNaEtapa: { faltosos: number; bs: number }, env: Partial<NodeJS.ProcessEnv>) {
+  const funis = await carregarFunis({ listPipelines: async () => PIPES } as unknown as Parameters<typeof carregarFunis>[0]);
+  const faltosos = Array.from({ length: candidatosNaEtapa.faltosos }, (_, i) => cartao(100 + i, ST.NAO_COMP, '2026-11-20'));
+  const bs = Array.from({ length: candidatosNaEtapa.bs }, (_, i) => cartao(300 + i, ST.COMP, '2026-11-25'));
+  const kommo = {
+    async listLeadsNaJanela() { return { leads: [], truncado: false }; },
+    async listLeadsPorEtapa(_p: number, statusId: number, _l: number, page: number) { return page !== 1 ? [] : statusId === ST.NAO_COMP ? faltosos : statusId === ST.COMP ? bs : []; },
+    async listLossReasons() { return []; },
+    async contatosBasicos(ids: number[]) { return new Map(ids.map((i) => [i, { nome: `P${i} Teste`, telefone: null }] as const)); },
+    async listLeadsPorTelefone() { return []; },
+    async leadsDoContato() { return []; },
+    async listLeadsPorIds() { return []; },
+  } as unknown as KommoDaLista;
+  const franquia: FranquiaDaLista = {
+    async tratamentos() { return { ok: true, tratamentos: [] }; },
+    async cliente() { return { whatsapp: null, agendamentos: [{ idSchedule: 1, idStatus: 40, dateAttendanceUtc: null, categoryName: 'Avaliação', dayLocal: '2026-11-20', timeLocal: '09:00' }] }; },
+    async agenda() { return { ok: true, agendamentos: [] }; },
+  };
+  const rh = rhFalso();
+  const { d, armazem } = deps({ estado: 'ligado', rh, env });
+  d.coletar = undefined; // a coleta REAL, não a falsa
+  Object.assign(d, { kommo, funis, franquia, idClientDoCartao: async (l: KommoLead) => l.id });
+  const r = await rodarCarga(unit, d);
+  return { r, rh, armazem };
+}
+
+test('R9: «ligado» SEM a trava, coleta REAL: 16 FALTOU de verdade + 10 B, teto 10 — o RH recebe os 10 B e as contagens da linha são as do que foi gravado', async () => {
+  const { r, rh, armazem } = await comColetaReal({ faltosos: 16, bs: 10 }, { RESGATE_LISTA_MAX: '10' });
+  assert.equal(r.situacao, 'gravado');
+  const corpo = JSON.parse(rh.escritas[0]!.observacao) as { leads: Array<{ g: string }> };
+  assert.deepEqual([corpo.leads.length, corpo.leads.every((l) => l.g === 'B')], [10, true]);
+  const c = armazem.linhas.find((l) => l.modo === 'ligado')!.contagens as { total: number; porGrupo: { FALTOU: number; B: number }; confFaltouRetidos?: number };
+  assert.deepEqual([c.total, c.porGrupo.FALTOU, c.porGrupo.B], [10, 0, 10]);
+});
+
+test('LISTA VAZIA NUNCA VAI AO RH (a linha única do dia seria perdida): estado «vazia» — sem aviso, não é falha, não gasta tentativa e não repete no dia', async () => {
+  const { r, rh, armazem } = await comColetaReal({ faltosos: 5, bs: 0 }, { RESGATE_LISTA_MAX: '10' });
+  assert.deepEqual([r.situacao, r.motivo, rh.escritas.length], ['vazia', 'vazia', 0]);
+  const l = armazem.linhas.find((x) => x.modo === 'ligado')!;
+  assert.deepEqual([l.situacao, l.motivo], ['vazia', 'sem-ninguem-para-o-rh']);
+  assert.equal((l.contagens as { confFaltouRetidos: number }).confFaltouRetidos, 5); // contados ANTES do teto
+});
+
+test('«vazia» com a linha INCERTA retomada: confere o RH ANTES de dar o dia por vazio (a gravação incerta pode ter entrado)', async () => {
+  const rh = rhFalso({ jaTem: ['porto|carga:2026-12-02'] });
+  const { d, armazem } = deps({ estado: 'ligado', rh });
+  armazem.linhas.push({ id: 'incerta', unitId: unit.id, unidade: 'porto', dia: '2026-12-02', modo: 'ligado', situacao: 'incerto', atualizadoEm: AGORA });
+  d.coletar = (async () => ({ candidatos: [], fora: {}, foraSemIdExato: null, avisos: [] })) as DepsDaCarga['coletar'];
+  const r = await rodarCarga(unit, d);
+  assert.deepEqual([r.situacao, rh.escritas.length], ['ja_gravado', 0]);
+  assert.equal(rh.conferencias, 1);
+  // e sem a linha no RH, aí sim «vazia»
+  const rh2 = rhFalso();
+  const c = deps({ estado: 'ligado', rh: rh2 });
+  c.armazem.linhas.push({ id: 'incerta', unitId: unit.id, unidade: 'porto', dia: '2026-12-02', modo: 'ligado', situacao: 'incerto', atualizadoEm: AGORA });
+  c.d.coletar = d.coletar;
+  assert.equal((await rodarCarga(unit, c.d)).situacao, 'vazia');
+});
+
+test('R12: «ligado» sem a trava, coleta REAL: 70 FALTOU + 10 B, teto 10 — o RH recebe os 10 B (o freio da coleta não vai embora com o FALTOU)', async () => {
+  const { r, rh } = await comColetaReal({ faltosos: 70, bs: 10 }, { RESGATE_LISTA_MAX: '10' });
+  assert.equal(r.situacao, 'gravado');
+  assert.equal((JSON.parse(rh.escritas[0]!.observacao) as { leads: unknown[] }).leads.length, 10);
+});
+
+test('R11: campo do idClient fora do ar — o resolvedor REAL do worker chama /leads/custom_fields UMA vez por rodada (não uma por cartão) e a rodada falha como falha do Kommo', async () => {
+  const funis = await carregarFunis({ listPipelines: async () => PIPES } as unknown as Parameters<typeof carregarFunis>[0]);
+  const faltosos = Array.from({ length: 300 }, (_, i) => cartao(100 + i, ST.NAO_COMP, '2026-11-20'));
+  let camposChamados = 0;
+  const kommo = {
+    async listLeadsNaJanela() { return { leads: [], truncado: false }; },
+    async listLeadsPorEtapa(_p: number, statusId: number, _l: number, page: number) { return page !== 1 ? [] : statusId === ST.NAO_COMP ? faltosos : []; },
+    async listLossReasons() { return []; },
+    async contatosBasicos(ids: number[]) { return new Map(ids.map((i) => [i, { nome: `P${i} Teste`, telefone: null }] as const)); },
+    async listLeadsPorTelefone() { return []; },
+    async leadsDoContato() { return []; },
+    async listLeadsPorIds() { return []; },
+    async listLeadCustomFields() { camposChamados++; throw new Error('Kommo 502'); },
+  } as unknown as KommoDaLista;
+  const franquia: FranquiaDaLista = { async tratamentos() { return { ok: true, tratamentos: [] }; }, async cliente() { return null; }, async agenda() { return { ok: true, agendamentos: [] }; } };
+  const { d, armazem } = deps({ estado: 'seco' });
+  d.coletar = undefined;
+  Object.assign(d, { kommo, funis, franquia }); // sem idClientDoCartao: o resolvedor REAL do worker
+  const r = await rodarCarga(unit, d);
+  assert.equal(camposChamados, 1);
+  assert.equal(r.motivo, 'falhou');
+  assert.match(String(armazem.linhas[0]!.motivo), /kommo: não consegui ler o idClient de 5 de 5 cartões/);
+});
+
+test('R13: «vazia» NÃO esconde a queda: Kommo com o funil ilegível de manhã (tolerado na 3ª) dá lista vazia COM AVISO → «falhou», nunca «vazia»; quando o Kommo volta, o B vai ao RH', async () => {
+  const funisOk = await carregarFunis({ listPipelines: async () => PIPES } as unknown as Parameters<typeof carregarFunis>[0]);
+  const bs = Array.from({ length: 10 }, (_, i) => cartao(300 + i, ST.COMP, '2026-11-25'));
+  const kommo = {
+    async listLeadsNaJanela() { return { leads: [], truncado: false }; },
+    async listLeadsPorEtapa(_p: number, statusId: number, _l: number, page: number) { return page !== 1 ? [] : statusId === ST.COMP ? bs : []; },
+    async listLossReasons() { return []; },
+    async contatosBasicos(ids: number[]) { return new Map(ids.map((i) => [i, { nome: `P${i} Teste`, telefone: null }] as const)); },
+    async listLeadsPorTelefone() { return []; }, async leadsDoContato() { return []; }, async listLeadsPorIds() { return []; },
+  } as unknown as KommoDaLista;
+  const rh = rhFalso();
+  const { d, armazem } = deps({ estado: 'ligado', rh });
+  d.coletar = undefined;
+  const passos: Array<string | undefined> = [];
+  const horas = ['2026-12-02T10:00:00Z', '2026-12-02T10:31:00Z', '2026-12-02T11:02:00Z', '2026-12-02T11:33:00Z'];
+  for (const [n, h] of horas.entries()) {
+    const r = await rodarCarga(unit, { ...d, agora: new Date(h), kommo, funis: n < 3 ? null : funisOk, franquia: null, idClientDoCartao: async () => null });
+    passos.push(r.situacao ?? r.motivo);
+    assert.notEqual(armazem.linhas.find((l) => l.modo === 'ligado')!.situacao, 'vazia');
+  }
+  assert.deepEqual(passos, ['falhou', 'falhou', 'falhou', 'gravado']); // 07:00 e 07:30 caem; 08:00 tolera `sem-funil`, lista vazia com aviso: falhou; 08:30 o Kommo voltou
+  assert.equal(rh.escritas.length, 1);
+  assert.equal((JSON.parse(rh.escritas[0]!.observacao) as { leads: unknown[] }).leads.length, 10);
+});
+
+test('«vazia» só com a coleta LIMPA e sempre depois de conferir o RH (a linha do dia pode já estar lá)', async () => {
+  const rh = rhFalso({ jaTem: ['porto|carga:2026-12-02'] });
+  const { d } = deps({ estado: 'ligado', rh });
+  d.coletar = (async () => ({ candidatos: [], fora: {}, foraSemIdExato: null, avisos: [] })) as DepsDaCarga['coletar'];
+  const r = await rodarCarga(unit, d);
+  assert.deepEqual([r.situacao, rh.conferencias, rh.escritas.length], ['ja_gravado', 1, 0]);
+  const rh2 = rhFalso();
+  const c = deps({ estado: 'ligado', rh: rh2 });
+  c.d.coletar = (async () => ({ candidatos: [], fora: {}, foraSemIdExato: null, avisos: ['franquia-agenda-falhou'] })) as DepsDaCarga['coletar'];
+  const r2 = await rodarCarga(unit, c.d);
+  assert.deepEqual([r2.situacao, rh2.conferencias, rh2.escritas.length], ['falhou', 0, 0]);
+  assert.match(String(c.armazem.linhas.find((l) => l.modo === 'ligado')!.motivo), /franquia-agenda-falhou/);
 });
