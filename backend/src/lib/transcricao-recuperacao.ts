@@ -12,12 +12,20 @@ import { FalhaDeTranscricao } from './falha-de-audio.js';
 import { ehEcoDeInstrucao, INSTRUCAO_ANTIGA_DE_TRANSCRICAO } from './transcricao-modelo.js';
 
 export const MODELO_FORTE = 'gpt-4o-transcribe';
-export const MODELO_ULTIMO = 'whisper-1';
 
-/** Os modelos para tentar DEPOIS do primário, do mais forte para o último recurso. Nunca repete o que já falhou. */
+/**
+ * O modelo para tentar DEPOIS do primário. Só um: o `whisper-1` NÃO entra de propósito — em áudio mudo, curto ou ruidoso ele inventa frases em
+ * alfabeto latino («Obrigado por assistir.») que passariam pelas travas e virariam fala do paciente; hoje esse áudio cai em «inaudível», que é o certo.
+ * Nunca repete o que já falhou.
+ */
 export function modelosDeReserva(primario: string): string[] {
-  return [MODELO_FORTE, MODELO_ULTIMO].filter((m) => m !== primario);
+  return [MODELO_FORTE].filter((m) => m !== primario);
 }
+
+/** Se a primeira tentativa já gastou isto, a OpenAI está lenta: tentar de novo só seguraria a resposta ao paciente. */
+export const ORCAMENTO_PARA_RETENTAR_MS = 30_000;
+/** Teto de cada tentativa de reserva (o primário tem 60 s). */
+export const TIMEOUT_DA_RESERVA_MS = 45_000;
 
 /** O texto parece português do Brasil? Alucinação costuma sair em outro alfabeto; paciente brasileiro escreve em alfabeto latino. */
 export function pareceUmTextoEmPortugues(text: string): boolean {
@@ -37,8 +45,9 @@ export function motivoDeRejeicao(text: string): string | null {
   return null;
 }
 
-/** Vale tentar outro modelo depois deste erro? Só quando o problema pode ser do modelo (instabilidade, limite de uso, resposta ruim). */
-export function valeTentarOutroModelo(err: unknown): boolean {
+/** Vale tentar outro modelo depois deste erro? Só quando o problema pode ser do modelo (instabilidade, limite de uso) e a OpenAI não está lenta. */
+export function valeTentarOutroModelo(err: unknown, gastoMs = 0): boolean {
+  if (gastoMs >= ORCAMENTO_PARA_RETENTAR_MS) return false;
   if (err instanceof FalhaDeTranscricao) return !err.estrutural;
   return false;
 }

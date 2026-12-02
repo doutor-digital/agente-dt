@@ -7,7 +7,7 @@ import { resolveOpenAIApiKey } from './openai.service.js';
 import { classificarErroDaOpenAI, FalhaDeTranscricao } from '../lib/falha-de-audio.js';
 import { opsAlert } from '../lib/ops-alert.js';
 import { mediaLogprob, modeloDeTranscricao } from '../lib/transcricao-modelo.js';
-import { modelosDeReserva, motivoDeRejeicao, resumoDaRecuperacao, valeTentarOutroModelo, type TentativaDeTranscricao } from '../lib/transcricao-recuperacao.js';
+import { modelosDeReserva, motivoDeRejeicao, resumoDaRecuperacao, TIMEOUT_DA_RESERVA_MS, valeTentarOutroModelo, type TentativaDeTranscricao } from '../lib/transcricao-recuperacao.js';
 
 const TRANSCRIBE_URL = 'https://api.openai.com/v1/audio/transcriptions';
 
@@ -27,13 +27,14 @@ export interface TranscriptionResult {
 /** O que cada tentativa devolve: o texto, ou o erro que o chamador veria se esta fosse a única tentativa. */
 type Tentativa = { ok: true; text: string } | { ok: false; erro: Error; falha: string; retentavel: boolean };
 
-async function tentarModelo(audio: Buffer, ext: string, apiKey: string, modelo: string, language: string, timeoutMs: number): Promise<Tentativa> {
+async function tentarModelo(audio: Buffer, ext: string, apiKey: string, modelo: string, language: string, timeoutMs: number, reserva = false): Promise<Tentativa> {
   let text: string;
+  const t0 = performance.now();
   try {
-    text = await pedirTranscricao(audio, ext, apiKey, modelo, language, timeoutMs);
+    text = await pedirTranscricao(audio, ext, apiKey, modelo, language, timeoutMs, reserva);
   } catch (err) {
     const erro = err instanceof Error ? err : new Error(String(err));
-    return { ok: false, erro, falha: erro.message.slice(0, 120), retentavel: valeTentarOutroModelo(err) };
+    return { ok: false, erro, falha: erro.message.slice(0, 120), retentavel: valeTentarOutroModelo(err, performance.now() - t0) };
   }
   const motivo = motivoDeRejeicao(text);
   if (motivo) return { ok: false, erro: new Error(`Transcrição ininteligível (${motivo})`), falha: motivo, retentavel: true };
@@ -97,7 +98,7 @@ export async function transcribeAudio(
     // Falha de saldo/chave não melhora com outro modelo da mesma conta: desiste na hora, como sempre fez.
     if (primeira.retentavel) {
       for (const outro of modelosDeReserva(TRANSCRIBE_MODEL)) {
-        const t = await tentarModelo(audioBuf, ext, apiKey, outro, language, 30_000);
+        const t = await tentarModelo(audioBuf, ext, apiKey, outro, language, TIMEOUT_DA_RESERVA_MS, true);
         if (t.ok) {
           text = t.text;
           modelo = outro;
@@ -105,13 +106,14 @@ export async function transcribeAudio(
           break;
         }
         tentativas.push({ modelo: outro, falha: t.falha });
-        // Saldo/chave que aparecer no meio do caminho encerra a cadeia: o próximo modelo, na mesma conta, recusaria igual.
+        // Saldo/chave que aparecer no meio do caminho é o erro que vale: o chamador manda o áudio para a equipe (falha nossa), não pede ao paciente que escreva.
+        if (t.erro instanceof FalhaDeTranscricao && t.erro.estrutural) throw t.erro;
         if (!t.retentavel) break;
       }
     }
     if (text === null) {
       logger.warn({ bytes: audioBuf.byteLength, ext, tentativas }, 'transcrição falhou em todos os modelos tentados — tratando como áudio inaudível');
-      if (tentativas.length > 1) primeira.erro.message += ` (tentei também: ${tentativas.slice(1).map((t) => t.modelo).join(', ')})`;
+      if (tentativas.length > 1) primeira.erro.message += ` (tentei também: ${tentativas.slice(1).map((t) => `${t.modelo}: ${t.falha}`).join('; ')})`;
       throw primeira.erro;
     }
     logger.info({ bytes: audioBuf.byteLength, ext, modelo, tentativas }, 'transcrição recuperada por outro modelo');
@@ -125,11 +127,13 @@ export async function transcribeAudio(
 }
 
 /** Uma chamada ao endpoint de transcrição com o modelo dado. Lança `FalhaDeTranscricao` quando a OpenAI recusa. */
-async function pedirTranscricao(audio: Buffer, ext: string, apiKey: string, modelo: string, language: string, timeoutMs: number): Promise<string> {
+async function pedirTranscricao(audio: Buffer, ext: string, apiKey: string, modelo: string, language: string, timeoutMs: number, reserva: boolean): Promise<string> {
   const form = new FormData();
   form.append('file', audio, { filename: `audio.${ext}`, contentType: `audio/${ext}` });
   form.append('model', modelo);
   form.append('language', language);
+  // Na reserva a resposta tem que ser a mais previsível possível: é o áudio que o modelo principal já alucinou.
+  if (reserva) form.append('temperature', '0');
   form.append('response_format', 'json');
   try {
     const res = await axios.post<{ text: string }>(TRANSCRIBE_URL, form, {
