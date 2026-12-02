@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 
 import type { Unit } from '@prisma/client';
 
-import { composeFollowUpSystemPrompt, composeSystemPromptEmPartes } from './prompt-composer.js';
+import { composeFollowUpSystemPrompt, composeSystemPromptEmPartes, composeSystemPromptParts, type ComposeInput } from './prompt-composer.js';
 
 function unidade(over: Partial<Unit> = {}): Unit {
   return {
@@ -25,7 +25,7 @@ for (const [rotulo, over, de] of [
   ['clínica da rede', {}, 'da clínica'],
   ['advocacia (escritório, não clínica)', { category: 'advocacia', slug: 'escritorio-x' }, 'do escritório'],
   ['empresa com nome cadastrado', { personaCompanyName: 'Doutor Hérnia Porto' }, 'da Doutor Hérnia Porto'],
-  ['sem categoria nem empresa', { category: null }, 'da empresa'],
+  ['sem categoria nem empresa (fora da rede)', { category: null, slug: 'outra-coisa' }, 'da empresa'],
   ['prompt único (singlePromptMode)', { singlePromptMode: true }, 'da clínica'],
 ] as const) {
   test(`${rotulo}: a regra está no prefixo estável (não no dinâmico) com o substantivo certo (${de})`, () => {
@@ -37,17 +37,62 @@ for (const [rotulo, over, de] of [
   });
 }
 
-test('pedido de pessoa: a regra NÃO manda pausar nem avisar — remete à regra de passagem DESTA unidade (Salto/Tatuí, handoff desligado, pausa não aplicada, resumo)', () => {
-  const { estavel } = composeSystemPromptEmPartes({ unit: unidade(), agentConfigPrompt: 'Manual.' });
+test('pedido de pessoa (handoff LIGADO): a regra NÃO manda pausar nem avisar — remete à regra de passagem DESTA unidade', () => {
+  const { estavel } = composeSystemPromptEmPartes({ unit: unidade({ handoffEnabled: true } as Partial<Unit>), agentConfigPrompt: 'Manual.' });
   const t = junto(estavel);
   assert.match(t, /Pedido de pessoa não é pergunta sobre o que você é/);
   assert.match(t, /siga a regra de passar para a equipe DESTA unidade/);
   assert.match(t, /NUNCA negue e NUNCA diga que é humana/);
   // o trecho da regra de identidade não pode mandar chamar ferramenta nem avisar: isso brigava com regras existentes
-  const regra = t.slice(t.indexOf('SER ROBÔ OU PESSOA'), t.indexOf('SER ROBÔ OU PESSOA') + 900);
-  const soIdentidade = regra.slice(0, regra.indexOf('DESTA unidade') + 14);
+  const ini = t.indexOf('SER ROBÔ OU PESSOA');
+  const fim = t.indexOf('DESTA unidade');
+  assert.ok(ini >= 0 && fim > ini, 'a regra e a frase do pedido de pessoa têm de existir');
+  const soIdentidade = t.slice(ini, fim + 14);
   assert.doesNotMatch(soIdentidade, /pausar_ia/);
   assert.doesNotMatch(soIdentidade, /avise que a equipe/);
+});
+
+test('handoff DESLIGADO (Caxias fora do plantão e mais 7): a frase do pedido de pessoa NÃO entra — não há regra da unidade para apontar', () => {
+  const { estavel } = composeSystemPromptEmPartes({ unit: unidade({ handoffEnabled: false } as Partial<Unit>), agentConfigPrompt: 'Manual.' });
+  const t = junto(estavel);
+  assert.ok(t.includes('SER ROBÔ OU PESSOA'), 'a identidade continua');
+  assert.doesNotMatch(t, /Pedido de pessoa não é pergunta/);
+  assert.doesNotMatch(t, /DESTA unidade/);
+});
+
+test('Caxias/Cerquilho/Capivari (rede Doutor Hérnia com category NULO e sem empresa): "da clínica", nunca "da empresa"', () => {
+  for (const slug of ['doutor-hernia-caxias', 'doutor-hernia-cerquilho', 'doutor-hernia-capivari']) {
+    const { estavel } = composeSystemPromptEmPartes({ unit: unidade({ slug, category: null, personaCompanyName: null } as Partial<Unit>), agentConfigPrompt: 'Manual.' });
+    const t = junto(estavel);
+    assert.ok(t.includes('assistente virtual da clínica'), `${slug}: esperava "da clínica"`);
+    assert.ok(!t.includes('assistente virtual da empresa'), `${slug}: "da empresa" numa clínica`);
+  }
+  const fora = composeSystemPromptEmPartes({ unit: unidade({ slug: 'outra-coisa', category: null } as Partial<Unit>), agentConfigPrompt: 'Manual.' });
+  assert.ok(junto(fora.estavel).includes('assistente virtual da empresa'), 'fora da rede e sem categoria continua "da empresa"');
+});
+
+test('emoji do exemplo: o 1º da paleta da unidade; unidade sem paleta fica sem emoji (mesmo critério do renderEmojiStyle)', () => {
+  const com = junto(composeSystemPromptEmPartes({ unit: unidade({ personaEmojis: ['🌷', '🙏'] } as Partial<Unit>), agentConfigPrompt: 'Manual.' }).estavel);
+  assert.ok(com.includes('assistente virtual da clínica 🌷"'), 'usa o 1º emoji da paleta: ' + com.slice(com.indexOf('SER ROBÔ'), com.indexOf('SER ROBÔ') + 420));
+  assert.ok(!com.includes('assistente virtual da clínica 😊"'));
+  const sem = junto(composeSystemPromptEmPartes({ unit: unidade({ personaEmojis: [] } as Partial<Unit>), agentConfigPrompt: 'Manual.' }).estavel);
+  assert.ok(sem.includes('assistente virtual da clínica"'), 'sem paleta, sem emoji no exemplo: ' + sem.slice(sem.indexOf('SER ROBÔ'), sem.indexOf('SER ROBÔ') + 420));
+  assert.ok(!sem.includes('assistente virtual da clínica 😊"'), 'nenhum 😊 fixo no exemplo');
+});
+
+test('gênero: o exemplo não fixa "a Sofia" — o artigo e a concordância seguem o nome (Sou a Sofia / Sou o João)', () => {
+  const t = junto(composeSystemPromptEmPartes({ unit: unidade({ personaAgentName: 'João' } as Partial<Unit>), agentConfigPrompt: 'Manual.' }).estavel);
+  assert.match(t, /com o artigo e a concordância dele: "Sou a Sofia", "Sou o João"/);
+});
+
+test('prompt único COM memória do lead: a regra de identidade continua no prefixo CACHEÁVEL (antes do corte), e a memória fica na parte viva', () => {
+  const u = unidade({ singlePromptMode: true } as Partial<Unit>);
+  const memoria = { summary: 'Paciente com dor lombar', facts: { queixa: 'dor lombar' } } as unknown as ComposeInput['leadMemory'];
+  const { cacheable, dynamic } = composeSystemPromptParts({ unit: u, agentConfigPrompt: 'Manual.', leadMemory: memoria });
+  assert.ok(cacheable.includes('SER ROBÔ OU PESSOA'), 'saiu do cacheável');
+  assert.ok(!dynamic.includes('SER ROBÔ OU PESSOA'));
+  assert.ok(dynamic.includes('dor lombar'), 'o bloco da memória é o que fica na parte viva');
+  assert.ok(!cacheable.includes('dor lombar'));
 });
 
 test('1º turno: o bloco que proíbe anunciar que é virtual vale SÓ sem ser perguntada (não briga com "oi, vc é robô?")', () => {
