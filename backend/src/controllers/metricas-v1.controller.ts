@@ -17,7 +17,7 @@ import { contaPedida, contextoDaRequisicao, unidadeEDaConta } from '../lib/conta
 import { conferirSessao, podeVerGestaoNaConta } from '../lib/chatwoot-sessao.js';
 import { sessaoDosCabecalhos } from '../lib/funil-chatwoot.js';
 import { unidadesConfiguradas } from '../lib/chatwoot-unidades.js';
-import { credenciaisDeAnuncio } from '../lib/chatwoot-gestor.js';
+import { resolverCredencialDeAnuncio, vinculosDasUnidades } from '../lib/meta-ads-conta.js';
 import { contaChatwootDoAmbiente, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { paginaDasMetricas } from '../lib/metricas-pagina.js';
 import { moedaDaUnidade } from '../lib/whatsapp-moeda-db.js';
@@ -28,13 +28,15 @@ import {
 } from '../lib/metricas-v1.js';
 import { agregarModelos, janelaConhecida, montarCustosDaUnidade, somarTotais, totaisPorMoeda, type LinhaDeCusto } from '../lib/metricas-v1-whatsapp.js';
 
-interface Aberto {
+export interface Aberto {
   ctx: ContextoChatwoot;
   conta: number;
+  /** quem está logado (para a auditoria de quem escolheu a conta de anúncios) */
+  quem: { nome: string; email: string | null };
 }
 
 /** A porta de entrada: sessão do Chatwoot válida + membro da conta pedida + gestão. Qualquer falha já respondeu. */
-async function abrir(req: Request, res: Response): Promise<Aberto | null> {
+export async function abrir(req: Request, res: Response): Promise<Aberto | null> {
   res.set('Cache-Control', 'no-store');
   const desligado = contextoDaRequisicao({ query: {} });
   if (!('ctx' in desligado)) {
@@ -56,10 +58,10 @@ async function abrir(req: Request, res: Response): Promise<Aberto | null> {
     res.status(403).json({ error: 'as métricas são só para a gestão da conta. Peça acesso à administradora.', semPermissao: true });
     return null;
   }
-  return { ctx: r.ctx, conta: r.ctx.conta!.conta };
+  return { ctx: r.ctx, conta: r.ctx.conta!.conta, quem: { nome: r.quem.nome, email: r.quem.email } };
 }
 
-type UnidadeCarregada = {
+export type UnidadeCarregada = {
   id: string;
   slug: string;
   name: string;
@@ -73,7 +75,7 @@ type UnidadeCarregada = {
  * As unidades ATIVAS da conta (derivadas da configuração do servidor, nunca do que a página mandou), ou só a pedida em `?unidade=`.
  * Unidade que não é desta conta, ou que está inativa = 404 (a mesma resposta de «não existe»).
  */
-async function unidadesDaConta(req: Request, res: Response, a: Aberto): Promise<UnidadeCarregada[] | null> {
+export async function unidadesDaConta(req: Request, res: Response, a: Aberto): Promise<UnidadeCarregada[] | null> {
   const doSlug = paramTexto(req.query.unidade);
   if (doSlug === null) {
     res.status(400).json({ error: 'parametro_invalido', campo: 'unidade', motivo: 'use o slug da unidade' });
@@ -97,11 +99,11 @@ async function unidadesDaConta(req: Request, res: Response, a: Aberto): Promise<
   return lista;
 }
 
-const falhou = (res: Response, e: unknown, oQue: string): void => {
+export const falhou = (res: Response, e: unknown, oQue: string): void => {
   logger.warn({ err: String(e) }, `metricas v1: ${oQue} falhou`);
   res.status(500).json({ error: 'não consegui montar as métricas agora — tente de novo em instantes' });
 };
-const parametroInvalido = (res: Response, e: { erro: { campo: string; motivo: string } }): void => {
+export const parametroInvalido = (res: Response, e: { erro: { campo: string; motivo: string } }): void => {
   res.status(400).json({ error: 'parametro_invalido', ...e.erro });
 };
 
@@ -124,23 +126,24 @@ async function ultimoCustoDas(ids: string[]): Promise<Map<string, { primeiro: Da
 /** O estado de cada fonte por unidade, só pela configuração e pelo que já foi sincronizado (sem falar com a Meta). */
 async function fontesPorUnidade(unidades: UnidadeCarregada[], agora: number): Promise<Map<string, FonteDeUnidade[]>> {
   const ids = unidades.map((u) => u.id);
-  const [custo, modelos] = await Promise.all([
+  const [custo, modelos, vinculos] = await Promise.all([
     ultimoCustoDas(ids),
     prisma.whatsappTemplateDaily.groupBy({ by: ['unitId'], where: { unitId: { in: ids } }, _max: { syncedAt: true } }),
+    vinculosDasUnidades(ids),
   ]);
   const moedas = await moedasDeQuemTemCusto([...custo.keys()]);
   const ultimoCusto = new Map([...custo].map(([id, c]) => [id, c.sync]));
   const ultimoModelo = new Map(modelos.map((c) => [c.unitId, c._max.syncedAt]));
   return new Map(
     unidades.map((u) => {
-      const anuncio = credenciaisDeAnuncio(u.slug, process.env, u.metaAccessToken);
+      const anuncio = resolverCredencialDeAnuncio(u.slug, process.env, u.metaAccessToken, vinculos.get(u.id)?.adAccountId ?? null);
       return [
         u.slug,
         fontesDaUnidade({
           agora,
           whatsapp: { credencial: temWaba(u), moeda: moedas.get(u.id) ?? null, ultimaSync: ultimoCusto.get(u.id) ?? null },
           modelos: { credencial: temWaba(u), ultimaSync: ultimoModelo.get(u.id) ?? null },
-          anuncios: { falta: 'falta' in anuncio ? anuncio.falta : [] },
+          anuncios: 'falta' in anuncio ? { falta: anuncio.falta, escolherConta: anuncio.estado === 'escolher' } : { falta: [] },
           instagram: { credencial: !!u.igUserId && !!u.igAccessToken },
         }),
       ] as const;

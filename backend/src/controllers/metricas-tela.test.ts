@@ -56,16 +56,18 @@ test('o JS da página não usa sintaxe nova demais (crase, ${}, ?., ??, lookbehi
 test('a tela só LÊ a API de métricas: só GET, só /api/v1 da própria API, nada de chave avulsa nem de token da Meta, e poucas chamadas', () => {
   const js = scriptDaPagina();
   assert.ok(/method: 'GET'/.test(js));
-  assert.ok(!/method: '(POST|PUT|PATCH|DELETE)'/.test(js), 'a tela não escreve nada');
+  // a ÚNICA escrita da tela: a gestão escolher a conta de anúncios da clínica (o servidor recusa o que o acesso da clínica não enxerga)
+  assert.deepEqual([...js.matchAll(/method: '(POST|PUT|PATCH|DELETE)'/g)].map((m) => m[1]), ['POST'], 'só um POST');
+  assert.ok(/fetch\(comConta\('\/api\/v1\/anuncios\/conta'\), \{ method: 'POST'/.test(js), 'o POST é o da escolha da conta de anúncios');
   assert.ok(!js.includes('X-Funil-Chave'), 'a chave avulsa do funil não abre as métricas');
   const caminhos = [...js.matchAll(/'(\/api\/[^']*)'/g)].map((m) => m[1]!.split('?')[0]).sort();
-  assert.deepEqual([...new Set(caminhos)], ['/api/v1/fontes', '/api/v1/whatsapp/custos', '/api/v1/whatsapp/modelos'], 'só as três leituras que existem');
+  assert.deepEqual([...new Set(caminhos)], ['/api/v1/anuncios/anuncios', '/api/v1/anuncios/campanhas', '/api/v1/anuncios/conta', '/api/v1/anuncios/contas', '/api/v1/anuncios/resumo', '/api/v1/anuncios/serie', '/api/v1/fontes', '/api/v1/whatsapp/custos', '/api/v1/whatsapp/modelos'], 'só as leituras que existem (e a escolha da conta)');
   // leve: resposta guardada 5 min (por conta e por login) e nada que consulte sozinho em intervalo
   assert.ok(/VALE_MS = 300000/.test(js) && js.includes('chaveDoCache') && /S \? S\.uid/.test(js), 'cache de 5 min por conta e por login');
   assert.ok(!/setInterval/.test(js), 'nada de consulta sozinha em intervalo');
-  // «Em breve»: sem número nenhum e sem chamada à API de anúncios/Instagram/funil, que ainda não existem
+  // «Em breve»: sem número nenhum e sem chamada à API de Instagram/funil, que ainda não existem (anúncios já existem)
   assert.ok(js.includes('Em breve'));
-  assert.ok(!/\/api\/v1\/(anuncios|instagram|funil|resumo)/.test(js));
+  assert.ok(!/\/api\/v1\/(instagram|funil|resumo)/.test(js));
 });
 
 test('a página desenha o dinheiro só por dinheiroTxt e o total da conta só por moeda (a prova com a tela rodando está mais abaixo)', () => {

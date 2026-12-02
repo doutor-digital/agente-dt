@@ -370,6 +370,8 @@ model Unit {
   automacoes        UnitAutomacao[]
   /// Configuração do CRM (Chatwoot) desta unidade — ver `UnitChatwoot`.
   chatwoot          UnitChatwoot?
+  /// A conta de anúncios (Meta) que a gestão escolheu pela tela «Métricas» — ver `UnitMetaAdsConta`.
+  metaAdsConta      UnitMetaAdsConta?
   franquiaTelefones FranquiaTelefone[]
   franquiaIndiceStatus FranquiaIndiceStatus?
   passosWidget      WidgetPasso[]
@@ -3572,4 +3574,24 @@ model JoaoofEntrada {
   @@unique([fonte, ref])
   @@index([processadaEm, escritaEm])
   @@map("joaoof_entrada")
+}
+
+/// A conta de anúncios da Meta que a GESTÃO da clínica escolheu pela tela «Métricas» do CRM (02/12/2026): plug and play, sem mexer no .env.
+/// Uma por unidade. Ordem de resolução: esta tabela > `META_ADS_CONTA_<SUF>` do ambiente > nada (a tela pede a escolha). Só guarda o id da conta
+/// (número, não é segredo) e quem/quando escolheu; o token continua em `META_ADS_TOKEN_<SUF>` ou `units.meta_access_token`.
+model UnitMetaAdsConta {
+  unitId String @id @map("unit_id")
+  /// Só dígitos, sem o prefixo `act_`.
+  adAccountId String @map("ad_account_id")
+  /// Nome e moeda da conta no momento da escolha (só para a tela e a auditoria: a moeda que vale é a que a Meta devolve a cada leitura).
+  nome        String?
+  moeda       String?
+  /// Quem escolheu (nome e e-mail do login do Chatwoot) e quando.
+  escolhidoPor String   @map("escolhido_por")
+  escolhidoEm  DateTime @default(now()) @map("escolhido_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@map("unit_meta_ads_conta")
 }

@@ -26,7 +26,6 @@ import { prisma } from '../lib/prisma.js';
 import { conversasDasPaginas, diaEmBelem, montarHoje } from '../lib/chatwoot-hoje.js';
 import { conversaCrua, ehMolde, etapasDoContexto } from '../lib/chatwoot-etapas.js';
 import {
-  credenciaisDeAnuncio,
   montarAnunciosMeta,
   montarGestor,
   montarMarketing,
@@ -42,6 +41,8 @@ import {
   type Referral,
 } from '../lib/chatwoot-gestor.js';
 import { destinosDaConta, gastoDaConta, gastoDiarioDaConta } from '../lib/meta-anuncios.js';
+// a conta de anúncios da unidade: a escolhida pela gestão na tela «Métricas» (tabela) > META_ADS_CONTA_<SUF> > nada
+import { credencialDeAnuncioDaUnidade } from '../lib/meta-ads-conta.js';
 import { referraisGuardados } from '../lib/kapso-referral.js';
 import { TELAS_CSS, TELAS_JS } from '../lib/chatwoot-telas-ui.js';
 import { instanteNoFuso, searchTreatments } from '../services/spine.service.js';
@@ -531,7 +532,7 @@ async function gastosDasUnidades(slugs: string[], de: string, ate: string): Prom
   let leu = 0;
   await Promise.all(
     slugs.map(async (slug) => {
-      const cred = credenciaisDeAnuncio(slug, process.env, await tokenDeAnuncioDaUnidade(slug));
+      const cred = await credencialDeAnuncioDaUnidade(slug);
       if ('falta' in cred) {
         faltam.push(...cred.falta);
         return;
@@ -562,7 +563,7 @@ async function destinosDasUnidades(slugs: string[]): Promise<Map<string, string[
   let leu = 0;
   await Promise.all(
     slugs.map(async (slug) => {
-      const cred = credenciaisDeAnuncio(slug, process.env, await tokenDeAnuncioDaUnidade(slug));
+      const cred = await credencialDeAnuncioDaUnidade(slug);
       if ('falta' in cred) return;
       const d = await destinosDaConta(cred.conta, cred.token);
       if (!d.ok) return;
@@ -583,11 +584,6 @@ async function numerosDasCaixas(a: Acesso): Promise<string[]> {
   }
 }
 
-/** O token de anúncios da unidade guardado no banco (units.meta_access_token); null se não houver. Lido a cada consulta (é uma linha só). */
-async function tokenDeAnuncioDaUnidade(slug: string): Promise<string | null> {
-  const u = await prisma.unit.findUnique({ where: { slug }, select: { metaAccessToken: true } }).catch(() => null);
-  return u?.metaAccessToken?.trim() || null;
-}
 
 /** O gasto por dia da(s) conta(s) de anúncios no intervalo; null se nenhuma unidade tem a conta ligada ou a Meta não respondeu. */
 async function gastoDiarioDasUnidades(slugs: string[], de: string, ate: string): Promise<{ porDia: Record<string, number>; total: number } | null> {
@@ -595,7 +591,7 @@ async function gastoDiarioDasUnidades(slugs: string[], de: string, ate: string):
   let leu = 0;
   await Promise.all(
     slugs.map(async (slug) => {
-      const cred = credenciaisDeAnuncio(slug, process.env, await tokenDeAnuncioDaUnidade(slug));
+      const cred = await credencialDeAnuncioDaUnidade(slug);
       if ('falta' in cred) return;
       const g = await gastoDiarioDaConta(cred.conta, cred.token, de, ate);
       if (!g.ok) return;

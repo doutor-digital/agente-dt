@@ -107,6 +107,7 @@ export const METRICAS_NA_PAGINA_JS = String.raw`var SIMBOLO_DA_MOEDA = { BRL: 'R
       if (f.naApi === false || cod === 'sem_endpoint') return { rotulo: 'Conectado', classe: 'vivo', texto: 'Já está ligado. Os números ainda não aparecem nesta tela (em breve).' };
       return { rotulo: 'Funcionando', classe: 'vivo', texto: quando ? 'Último número recebido da Meta: ' + quando + '.' : 'Funcionando.' };
     }
+    if (f.estado === 'conectar' && cod === 'escolher_conta') return { rotulo: 'Escolher a conta', classe: 'seco', texto: 'O acesso aos anúncios já está ligado, mas falta escolher qual é a conta de anúncios desta clínica. A gestão escolhe na aba «Anúncios».' };
     if (f.estado === 'conectar') return { rotulo: 'Falta ligar', classe: 'off', texto: TEXTO_SEM_CONEXAO[nome] || 'Esta fonte ainda não foi ligada. A Doutor Digital precisa conectar.' };
     if (f.estado === 'parcial') {
       if (cod === 'insights_desligados') return { rotulo: 'Desligado na Meta', classe: 'seco', texto: TEXTO_INSIGHTS_DESLIGADOS };

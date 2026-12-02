@@ -130,6 +130,9 @@ import {
 } from '../controllers/whatsapp-costs.controller.js';
 import { fontesV1Handler, rotaV1NaoExiste, whatsappCustosV1Handler, whatsappModelosV1Handler } from '../controllers/metricas-v1.controller.js';
 import {
+  anunciosAnunciosV1Handler, anunciosCampanhasV1Handler, anunciosContasV1Handler, anunciosEscolherContaV1Handler, anunciosResumoV1Handler, anunciosSerieV1Handler,
+} from '../controllers/metricas-v1-anuncios.controller.js';
+import {
   getPromptPerformanceHandler,
   getConversationEvaluationHandler,
   reEvaluateConversationHandler,
@@ -634,6 +637,13 @@ apiRouter.put('/integracoes/:slug/:provedor', requireAuth, requireSuperAdmin, sa
 apiRouter.get('/v1/fontes', fontesV1Handler);
 apiRouter.get('/v1/whatsapp/custos', whatsappCustosV1Handler);
 apiRouter.get('/v1/whatsapp/modelos', whatsappModelosV1Handler);
+apiRouter.get('/v1/anuncios/resumo', anunciosResumoV1Handler);
+apiRouter.get('/v1/anuncios/campanhas', anunciosCampanhasV1Handler);
+apiRouter.get('/v1/anuncios/anuncios', anunciosAnunciosV1Handler);
+apiRouter.get('/v1/anuncios/serie', anunciosSerieV1Handler);
+apiRouter.get('/v1/anuncios/contas', anunciosContasV1Handler);
+// a ÚNICA escrita de `/v1`: a gestão escolhe a conta de anúncios da clínica (só vale id que o token da clínica enxerga)
+apiRouter.post('/v1/anuncios/conta', anunciosEscolherContaV1Handler);
 apiRouter.use('/v1', rotaV1NaoExiste);
 
 apiRouter.use(requireAuth);

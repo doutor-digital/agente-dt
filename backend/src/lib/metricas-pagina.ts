@@ -1,6 +1,7 @@
 /**
  * A tela «Métricas» do CRM (Chatwoot) — P8 da «API Doutor Digital de Métricas da Meta». SÓ para a gestão da conta (administradora ou gestor), no menu do CRM,
- * dentro de «Hoje», ao lado de «Marketing» e «Gestor». Ela só LÊ a API `/api/v1` (fontes, custo do WhatsApp, modelos): não escreve nada e não fala com a Meta.
+ * dentro de «Hoje», ao lado de «Marketing» e «Gestor». Ela só LÊ a API `/api/v1` (fontes, custo do WhatsApp, modelos, anúncios) e não fala com a Meta. A ÚNICA escrita é
+ * a gestão escolher a conta de anúncios da clínica (aba «Anúncios», `POST /api/v1/anuncios/conta`; o servidor só aceita conta que o acesso da clínica enxerga).
  *
  * Como é servida e autenticada: igual às telas Tarefas/Agente/Robôs/Disparos (`/funil/<tela>`). A página em si não traz dado nenhum (é só a moldura); a
  * sessão chega do menu do Chatwoot por postMessage (`funil:pede-sessao` → `funil-sessao`, com checagem de origem), a conta vem do `?conta=N` do iframe
@@ -20,6 +21,7 @@
 import { LOGO_DD_PNG } from './marca-dd.js';
 import { comContaNaPagina } from './conta-no-navegador.js';
 import { comMetricasNaPagina } from './metricas-tela-js.js';
+import { comAnunciosNaPagina } from './metricas-anuncios-tela.js';
 
 const PAGINA = String.raw`<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -185,12 +187,13 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
   .grade-kpi{grid-template-columns:minmax(0,1fr)}
   .leg .l{grid-template-columns:minmax(0,1fr) auto}.leg .v.m{display:none}.leg .cab .v.m{display:none}
 }
+/*__ANUNCIOS_CSS__*/
 </style></head><body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs><pattern id="hach" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hl" x1="0" y1="0" x2="0" y2="6"/></pattern></defs></svg>
 <div class="app">
 <header class="marca">
   <div class="marca-id"><img class="logo" src="__LOGO_DD__" alt="Doutor Digital" width="40" height="40">
-    <div><h1>Métricas</h1><p>Custo do WhatsApp, modelos e fontes da Meta</p>
+    <div><h1>Métricas</h1><p>Custo do WhatsApp, modelos, anúncios e fontes da Meta</p>
       <span class="so-gestao"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>Só a gestão da clínica vê esta tela</span></div></div>
   <div class="per" id="periodoBox" hidden><span class="per-rot">Período</span><strong id="periodoTitulo"></strong><span class="sub" id="periodoSub"></span></div>
 </header>
@@ -215,6 +218,7 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
 
   /*__CONTA_JS__*/
   /*__METRICAS_JS__*/
+  /*__ANUNCIOS_JS__*/
 
   // ── ícones (traço, no estilo do menu do CRM) e SVG à mão ──
   var NS = 'http://www.w3.org/2000/svg';
@@ -297,18 +301,18 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
   function textoDoDia(p, moeda){
     var dia = diaSemana(p.data) + ', ' + diaCurto(p.data);
     if (p.estado === 'pendente') return { dia: dia, valor: p.motivo === 'antes' ? 'sem dados antes de ' + diaCurto(p.antesDe) : 'ainda não chegou da Meta' };
-    var v = dinheiroTxt({ valor: p.valor, moeda: moeda });
+    var v = dinheiroTxt({ valor: p.valor, moeda: moeda }) + (p.extra ? ' · ' + p.extra : '');
     return { dia: dia, valor: p.estado === 'parcial' ? v + ' (só parte das clínicas chegou)' : v };
   }
-  // O custo por dia, UMA moeda. Barra cheia = dia que chegou; hachurado = dia que a Meta ainda não entregou (NUNCA uma barra zero).
-  function graficoDiario(cont, serie, moeda){
+  // O custo por dia, UMA moeda. Barra cheia = dia que chegou; hachurado = dia que a Meta ainda não entregou (NUNCA uma barra zero). rotulo: o que o gráfico mede (para quem lê com leitor de tela).
+  function graficoDiario(cont, serie, moeda, rotulo){
     limpar(cont);
     var n = serie.length; if (!n) return;
     var W = Math.max(240, cont.clientWidth || 320), H = 178, mt = 10, mb = 26, mr = 4, i, max = 0;
     for (i = 0; i < n; i++) { if (serie[i].valor != null && serie[i].valor > max) max = serie[i].valor; }
     var esc = escalaDoGrafico(max), ml = 30;
     esc.marcas.forEach(function(v){ ml = Math.max(ml, marcaTxt(v, moeda, esc.topo).length * 6.6 + 12); });
-    var ch = H - mt - mb, svg = sv('svg', { width: W, height: H, viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Custo por dia em ' + moedaNome(moeda) + ', de ' + diaCurto(serie[0].data) + ' a ' + diaCurto(serie[n - 1].data) }, cont);
+    var ch = H - mt - mb, svg = sv('svg', { width: W, height: H, viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': (rotulo || 'Custo por dia') + ' em ' + moedaNome(moeda) + ', de ' + diaCurto(serie[0].data) + ' a ' + diaCurto(serie[n - 1].data) }, cont);
     esc.marcas.forEach(function(v){
       var y = mt + ch - (v / esc.topo) * ch;
       sv('line', { x1: ml, x2: W - mr, y1: y, y2: y, 'class': 'gr' }, svg);
@@ -367,7 +371,7 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
 
   var PERIODOS = [['7d', 'Últimos 7 dias'], ['15d', 'Últimos 15 dias'], ['mes', 'Este mês'], ['mes_anterior', 'Mês passado']];
   function desenharFiltro(){
-    var f = limpar($('filtro')); f.hidden = !(ABA === 'custos' || ABA === 'modelos'); if (f.hidden) return;
+    var f = limpar($('filtro')); f.hidden = !(ABA === 'custos' || ABA === 'modelos' || ABA === 'anuncios'); if (f.hidden) return;
     f.appendChild(el('span', 'rot', 'Período'));
     var s = el('div', 'seg'); s.setAttribute('role', 'group'); s.setAttribute('aria-label', 'Período');
     PERIODOS.forEach(function(p){
@@ -377,7 +381,7 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
     });
     f.appendChild(s);
   }
-  var ABAS = [['custos', 'Custo do WhatsApp'], ['modelos', 'Modelos de mensagem'], ['fontes', 'Situação das fontes'], ['breve', 'Em breve']];
+  var ABAS = [['custos', 'Custo do WhatsApp'], ['modelos', 'Modelos de mensagem'], ['anuncios', 'Anúncios'], ['fontes', 'Situação das fontes'], ['breve', 'Em breve']];
   function desenharAbas(){
     var a = limpar($('abas'));
     ABAS.forEach(function(x){
@@ -531,8 +535,7 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
   }
   function desenharBreve(){
     var box = limpar($('conteudo')), grade = el('div', 'breve'); cabecalho(null, null);
-    [['anuncios', 'Anúncios', 'Quanto foi investido, quantas pessoas viram, quantos cliques e quanto custou cada contato, por campanha e por anúncio.'],
-     ['instagram', 'Instagram', 'Seguidores, alcance, interações e os posts que mais funcionaram.'],
+    [['instagram', 'Instagram', 'Seguidores, alcance, interações e os posts que mais funcionaram.'],
      ['funil', 'Do anúncio até a venda', 'Contatos, agendamentos, comparecimentos e vendas que vieram de cada campanha.']].forEach(function(x){
       var c = el('div', 'painel'), t = el('div', 'clinica-topo'); c.appendChild(ilustracao(x[0])); t.appendChild(el('h3', null, x[1])); t.appendChild(selo('Em breve', 'off')); c.appendChild(t); c.appendChild(el('p', null, x[2])); grade.appendChild(c);
     });
@@ -544,11 +547,13 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
   function caminhosDaAba(){
     if (ABA === 'custos') return ['/api/v1/whatsapp/custos?periodo=' + PERIODO + '&comparar=anterior&granularidade=dia', '/api/v1/fontes'];
     if (ABA === 'modelos') return ['/api/v1/whatsapp/modelos?periodo=' + PERIODO];
+    if (ABA === 'anuncios') return caminhosDeAnuncios();
     return ['/api/v1/fontes'];
   }
   function desenharDaAba(d){
     if (ABA === 'custos') { desenharCustos(d[0], d[1]); desenharGraficos(); }
     else if (ABA === 'modelos') desenharModelos(d[0]);
+    else if (ABA === 'anuncios') { desenharAnuncios(d); desenharGraficos(); }
     else desenharFontes(d[0]);
   }
   // o que ficou guardado na aba do navegador (só serve para pintar na hora, enquanto a API é consultada de novo); sem o principal = nada
@@ -619,5 +624,5 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
 
 /** A página. `origemChatwoot` = a origem do Chatwoot (só ela fala com a página por postMessage). */
 export function paginaDasMetricas(origemChatwoot: string): string {
-  return comMetricasNaPagina(comContaNaPagina(PAGINA.split('__ORIGEM_CW__').join(`origemDoPai(${JSON.stringify(origemChatwoot)})`).split('__LOGO_DD__').join(LOGO_DD_PNG)));
+  return comAnunciosNaPagina(comMetricasNaPagina(comContaNaPagina(PAGINA.split('__ORIGEM_CW__').join(`origemDoPai(${JSON.stringify(origemChatwoot)})`).split('__LOGO_DD__').join(LOGO_DD_PNG))));
 }
