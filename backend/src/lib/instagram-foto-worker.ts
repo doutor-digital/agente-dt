@@ -12,7 +12,7 @@ import { logger } from './logger.js';
 import { diaEmBelem } from './chatwoot-hoje.js';
 import { unidadesConfiguradas } from './chatwoot-unidades.js';
 import { lerPerfil, type PerfilIg, type ResultadoIg } from './instagram-graph.js';
-import { situacaoDoInstagram, type SituacaoDoInstagram } from './metricas-v1-instagram-fonte.js';
+import { reagirAoTokenRecusado, situacaoDoInstagram, type SituacaoDoInstagram } from './metricas-v1-instagram-fonte.js';
 
 const TICK_MS = 60 * 60_000;
 
@@ -79,6 +79,8 @@ export async function tirarFotosDeHoje(portas: PortasDaFoto = portasReaisDaFoto)
       }
       const p = await portas.perfil(s.credencial.token);
       if (!p.ok) {
+        // 190 no token da conexão própria: marca «reconectar» (a próxima passada já usa o token do CRM)
+        await reagirAoTokenRecusado(s, p.codigo);
         pular(`meta_${p.codigo}`);
         continue;
       }

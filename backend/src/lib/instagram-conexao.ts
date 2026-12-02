@@ -41,6 +41,22 @@ export async function lerConexaoPropria(unitId: string, agora: () => number = Da
   }
 }
 
+/**
+ * A Meta recusou (190) o token da conexão própria no uso (perfil, posts, foto diária): marca «reconectar» para a API voltar ao token do CRM e a tela pedir a religação.
+ * Só marca se a linha ainda tem ESSE token (religar no meio não é desfeito). Devolve se marcou.
+ */
+export async function invalidarConexaoPropria(unitId: string, tokenUsado: string): Promise<boolean> {
+  try {
+    const c = await prisma.instagramConexao.findUnique({ where: { unitId }, select: { tokenCifrado: true, estado: true } });
+    if (!c || c.estado !== 'ok' || decifrar(c.tokenCifrado, segredo()) !== tokenUsado) return false;
+    const r = await prisma.instagramConexao.updateMany({ where: { unitId, tokenCifrado: c.tokenCifrado }, data: { estado: 'reconectar' } });
+    if (r.count > 0) logger.warn({ unidade: unitId }, 'instagram-conexao: a Meta recusou o token no uso; precisa ligar de novo');
+    return r.count > 0;
+  } catch {
+    return false;
+  }
+}
+
 export async function gravarConexao(o: { unitId: string; instagramId: string; token: string; expiraEm: Date; conectadoPor: number | null; verificada: boolean }): Promise<void> {
   const tokenCifrado = cifrar(o.token, segredo());
   await prisma.instagramConexao.upsert({
@@ -139,8 +155,8 @@ export async function renovarConexoes(portas: PortasDaRenovacao = portasReaisDaR
       if (n.ok) {
         await portas.salvar(c.unitId, c.tokenCifrado, { tokenCifrado: cifrar(n.dados.token, segredo()), expiraEm: new Date(agora + n.dados.expiraEmSegundos * 1000), renovadoEm: new Date(agora) });
         r.renovadas += 1;
-      } else if (n.codigo === 'meta_indisponivel') {
-        r.falhas += 1; // rede ou Meta fora: tenta de novo na próxima passada
+      } else if (n.codigo !== 'recusado') {
+        r.falhas += 1; // rede, Meta fora ou resposta que não deu para ler: NÃO é recusa de token, tenta de novo na próxima passada
       } else {
         await portas.reconectar(c.unitId, c.tokenCifrado);
         r.reconectar += 1;

@@ -17,7 +17,7 @@ import { appDoInstagram } from '../lib/instagram-oauth.js';
 import { situacaoDaConexao } from '../lib/instagram-conexao.js';
 import { ehErro, envelope, paramTexto, resolverComparar, resolverGranularidade, resolverPeriodoV1, resumirFonte, variacaoPct, type Fonte, type Janela } from '../lib/metricas-v1.js';
 import { insightsCacheados, midiasCacheadas, perfilCacheado, type InsightsIg, type PerfilIg } from '../lib/instagram-graph.js';
-import { situacaoDoInstagram, type SituacaoDoInstagram } from '../lib/metricas-v1-instagram-fonte.js';
+import { reagirAoTokenRecusado, situacaoDoInstagram, type SituacaoDoInstagram } from '../lib/metricas-v1-instagram-fonte.js';
 import {
   codigoDoErroIg, fonteDoInstagram, janelaDosInsights, montarPosts, montarSerie, ORDENS_DOS_POSTS, variacaoDeSeguidores,
   type CodigoDoInstagram, type FotoDoDia, type OrdemDosPosts,
@@ -35,8 +35,18 @@ function fonteDaResposta(codigo: CodigoDoInstagram | null): Fonte {
   return fonteDoInstagram(codigo, null);
 }
 
-async function paraCadaUnidade<T>(unidades: UnidadeCarregada[], f: (u: UnidadeCarregada, s: SituacaoDoInstagram) => Promise<T>): Promise<T[]> {
-  return Promise.all(unidades.map(async (u) => f(u, await situacaoDoInstagram(u.slug, process.env, u.id))));
+/** O token PRÓPRIO foi recusado pela Meta (190): a conexão foi marcada «reconectar» e a unidade é lida DE NOVO, agora com o token do CRM. */
+const REFAZER = Symbol('refazer');
+
+async function paraCadaUnidade<T>(unidades: UnidadeCarregada[], f: (u: UnidadeCarregada, s: SituacaoDoInstagram) => Promise<T | typeof REFAZER>): Promise<T[]> {
+  return Promise.all(
+    unidades.map(async (u) => {
+      const r = await f(u, await situacaoDoInstagram(u.slug, process.env, u.id));
+      if (r !== REFAZER) return r;
+      // (a 2ª leitura já é com o token do CRM, que nunca devolve REFAZER)
+      return (await f(u, await situacaoDoInstagram(u.slug, process.env, u.id))) as T;
+    }),
+  );
 }
 
 // ── GET /v1/instagram/resumo ─────────────────────────────────────────────────────────────────────
@@ -86,6 +96,7 @@ export async function instagramResumoV1Handler(req: Request, res: Response): Pro
       ]);
       const fotoDesde = fotos[0] ? dia(fotos[0].date) : antes ? dia(antes.date) : null;
       if (!perfil.ok) {
+        if (await reagirAoTokenRecusado(s, perfil.codigo)) return REFAZER;
         // a Meta falhou agora (limite, rede, token): o que já está guardado (a foto diária) continua valendo, e o motivo é o da falha, não «não conectado»
         const codigo = codigoDoErroIg(perfil.codigo);
         const variacao = variacaoDeSeguidores({ fotos: fotos.map(daFoto), antes: antes ? daFoto(antes) : null, agora: null, periodoDe: periodo.de });
@@ -95,6 +106,7 @@ export async function instagramResumoV1Handler(req: Request, res: Response): Pro
         janela.vazia ? Promise.resolve(null) : insightsCacheados(s.chaveDoCache, token, janela.desdeSeg, janela.ateSeg),
         janelaAnterior && !janelaAnterior.vazia ? insightsCacheados(s.chaveDoCache, token, janelaAnterior.desdeSeg, janelaAnterior.ateSeg) : Promise.resolve(null),
       ]);
+      if (insights && !insights.ok && (await reagirAoTokenRecusado(s, insights.codigo))) return REFAZER;
       const p: PerfilIg = perfil.dados;
       const agora = periodo.ate >= hoje && p.seguidores !== null ? { data: hoje, seguidores: p.seguidores } : null;
       const variacao = variacaoDeSeguidores({ fotos: fotos.map(daFoto), antes: antes ? daFoto(antes) : null, agora, periodoDe: periodo.de });
@@ -170,7 +182,10 @@ export async function instagramPostsV1Handler(req: Request, res: Response): Prom
       const vazio = (codigo: CodigoDoInstagram) => ({ codigo, dado: { ...base, estado: fonteDaResposta(codigo).estado, codigo, motivo: fonteDaResposta(codigo).motivo, posts: null, totalNoPeriodo: null, completo: null } });
       if (!s.credencial.ok) return vazio(s.credencial.codigo);
       const m = await midiasCacheadas(s.chaveDoCache, s.credencial.token);
-      if (!m.ok) return vazio(codigoDoErroIg(m.codigo));
+      if (!m.ok) {
+        if (await reagirAoTokenRecusado(s, m.codigo)) return REFAZER;
+        return vazio(codigoDoErroIg(m.codigo));
+      }
       const r = montarPosts(m.dados, periodo, (ordenar ?? 'engajamento') as OrdemDosPosts, limite, POSTS_PEDIDOS);
       return { codigo: null, dado: { ...base, estado: 'ok' as const, codigo: null, ...r } };
     });

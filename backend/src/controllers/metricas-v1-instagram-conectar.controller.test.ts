@@ -35,7 +35,7 @@ const PERFIS: Record<string, unknown> = {
 };
 type Chamada = { url: string; metodo: string; auth: string | undefined; corpo: string };
 let chamadas: Chamada[] = [];
-let ig: { permissoes: string; userId: string; trocaCodigo: number; trocaLonga: number; renovar: number; insightsComToken: string | null } = { permissoes: '', userId: '', trocaCodigo: 200, trocaLonga: 200, renovar: 200, insightsComToken: null };
+let ig: { permissoes: string; userId: string; trocaCodigo: number; trocaLonga: number; renovar: number; insightsComToken: string | null; recusarToken: string | null } = { permissoes: '', userId: '', trocaCodigo: 200, trocaLonga: 200, renovar: 200, insightsComToken: null, recusarToken: null };
 const R = (status: number, corpo: unknown) => new Response(JSON.stringify(corpo), { status });
 globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
   const u = String(url);
@@ -44,6 +44,8 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
   if (u.startsWith('https://api.instagram.com/') || u.startsWith('https://graph.instagram.com/') || u.startsWith('https://www.instagram.com/')) {
     chamadas.push({ url: u, metodo: init?.method ?? 'GET', auth: headers.Authorization, corpo: String(init?.body ?? '') });
     const p = new URL(u).pathname;
+    // a Meta recusa (190) um token já em uso (revogado pela clínica, por exemplo)
+    if (ig.recusarToken && headers.Authorization === `Bearer ${ig.recusarToken}` && /\/me(\/|$)/.test(p)) return R(400, { error: { code: 190, message: 'x' } });
     if (p === '/oauth/access_token') return ig.trocaCodigo === 200 ? R(200, { data: [{ access_token: TOKEN_CURTO, user_id: 'APP-SCOPED-1', permissions: ig.permissoes }] }) : R(ig.trocaCodigo, { error_message: 'x' });
     if (p === '/access_token') return ig.trocaLonga === 200 ? R(200, { access_token: TOKEN_LONGO, token_type: 'bearer', expires_in: 5_184_000 }) : R(ig.trocaLonga, { error: { code: 190 } });
     if (p === '/refresh_access_token') return ig.renovar === 200 ? R(200, { access_token: TOKEN_RENOVADO, token_type: 'bearer', expires_in: 5_184_000 }) : R(ig.renovar, { error: { code: 190 } });
@@ -122,7 +124,7 @@ beforeEach(() => {
   _esquecerCacheInstagram();
   _usarLeitorDoCrm({ canaisDaConta: async (conta) => (conta === 1 ? [{ instagramId: IG_DA_CLINICA, token: TOKEN_CRM, expiraEm: new Date(Date.now() + 30 * 86_400_000) }] : []) });
   chamadas = [];
-  ig = { permissoes: 'instagram_business_basic,instagram_business_manage_insights', userId: IG_DA_CLINICA, trocaCodigo: 200, trocaLonga: 200, renovar: 200, insightsComToken: TOKEN_LONGO };
+  ig = { permissoes: 'instagram_business_basic,instagram_business_manage_insights', userId: IG_DA_CLINICA, trocaCodigo: 200, trocaLonga: 200, renovar: 200, insightsComToken: TOKEN_LONGO, recusarToken: null };
   unidades = [
     { id: 'u-parau', slug: PARAU, name: 'Parauapebas', metaWabaId: null, metaAccessToken: null, igUserId: null, igAccessToken: null, isActive: true },
     { id: 'u-dois', slug: OUTRA, name: 'Conta dois', metaWabaId: null, metaAccessToken: null, igUserId: null, igAccessToken: null, isActive: true },
@@ -155,10 +157,14 @@ const semSegredo = (...partes: unknown[]) => {
   const t = JSON.stringify(partes);
   for (const s of SEGREDOS) assert.equal(t.includes(s), false, `vazou ${s.slice(0, 12)}…`);
 };
+const origemDoToken = async (): Promise<string | null> => {
+  const c = (await situacaoDoInstagram(PARAU, process.env, 'u-parau')).credencial;
+  return c.ok ? c.origem : null;
+};
 const stateDa = (url: string): string => new URL(url).searchParams.get('state')!;
 const segredo = (): string => process.env.SESSION_JWT_SECRET!;
 
-async function iniciar(login = 'admin', query: Record<string, string> = { unidade: PARAU }) {
+async function iniciar(login: string | null = 'admin', query: Record<string, string> = { unidade: PARAU }) {
   const r = resp();
   await instagramConectarHandler(pedido(login, query), asRes(r));
   return r;
@@ -357,10 +363,10 @@ test('sem conexão própria (ou vencida/recusada/ilegível) a API usa o token da
   assert.equal(c.credencial.ok && c.credencial.origem, 'crm', 'recusada pela Meta: volta ao do CRM');
   conexoes[0]!.estado = 'ok';
   conexoes[0]!.expiraEm = new Date(Date.now() - 1000);
-  assert.equal((await situacaoDoInstagram(PARAU, process.env, 'u-parau')).credencial.ok && (await situacaoDoInstagram(PARAU, process.env, 'u-parau')).credencial.origem, 'crm', 'vencida');
+  assert.equal(await origemDoToken(), 'crm', 'vencida');
   conexoes[0]!.expiraEm = new Date(Date.now() + 86_400_000);
   conexoes[0]!.tokenCifrado = 'v1.lixo.lixo.lixo';
-  assert.equal((await situacaoDoInstagram(PARAU, process.env, 'u-parau')).credencial.ok && (await situacaoDoInstagram(PARAU, process.env, 'u-parau')).credencial.origem, 'crm', 'chave-mestra trocada / cifra ilegível: cai no CRM, sem 500');
+  assert.equal(await origemDoToken(), 'crm', 'chave-mestra trocada / cifra ilegível: cai no CRM, sem 500');
 });
 
 test('o resumo mostra o botão só para quem pode: administradora vê (podeConectar), gestora e outros não; o servidor é quem decide (a gestora leva 403 no começar)', async () => {
@@ -374,6 +380,37 @@ test('o resumo mostra o botão só para quem pode: administradora vê (podeConec
   semSegredo(adm.corpo, ges.corpo);
 });
 
+test('a Meta recusa (190) o token PRÓPRIO no uso (resumo e posts): a conexão vira «reconectar», a API volta ao token do CRM na mesma resposta e a tela manda religar no botão', async () => {
+  await voltar(stateDa((await iniciar()).corpo.url));
+  assert.equal(conexoes[0]!.estado, 'ok');
+  ig.recusarToken = TOKEN_LONGO;
+  const r = resp();
+  await instagramResumoV1Handler(pedido('admin'), asRes(r));
+  const u = r.corpo.dados.unidades[0];
+  assert.equal(conexoes[0]!.estado, 'reconectar');
+  assert.equal(u.perfil.seguidores, 1250, 'refeito com o token do CRM na mesma resposta');
+  assert.deepEqual([u.conexaoDoAlcance.origemDoToken, u.conexaoDoAlcance.estado, u.insights.estado], ['crm', 'reconectar', 'sem_permissao']);
+  // posts: mesma reação
+  conexoes[0]!.estado = 'ok';
+  _esquecerCacheInstagram();
+  const { instagramPostsV1Handler } = await import('./metricas-v1-instagram.controller.js');
+  const p = resp();
+  await instagramPostsV1Handler(pedido('admin'), asRes(p));
+  assert.equal(conexoes[0]!.estado, 'reconectar');
+  assert.equal(p.corpo.dados.unidades[0].estado, 'ok');
+  // outro erro (limite) ou token do CRM NÃO desligam a conexão
+  const { reagirAoTokenRecusado } = await import('../lib/metricas-v1-instagram-fonte.js');
+  conexoes[0]!.estado = 'ok';
+  const propria = await situacaoDoInstagram(PARAU, process.env, 'u-parau');
+  assert.equal(await reagirAoTokenRecusado(propria, 'meta_limite'), false);
+  assert.equal(conexoes[0]!.estado, 'ok');
+  assert.equal(await reagirAoTokenRecusado(propria, 'token_invalido'), true);
+  assert.equal(await reagirAoTokenRecusado(await situacaoDoInstagram(PARAU, process.env, 'u-parau'), 'token_invalido'), false, 'agora é o token do CRM: nada a desligar');
+  const T = await tela();
+  assert.match(T.TEXTO_IG_RECONECTAR_ALCANCE, /precisa ligar de novo/);
+  semSegredo(r.corpo, p.corpo, logs);
+});
+
 // ── renovação ────────────────────────────────────────────────────────────────────────────────────
 
 test('renovação: renova quando faltam menos de 30 dias e já passou 1 dia; não mexe no que está longe de vencer; a Meta fora adia; a Meta que recusa marca «reconectar»; vencido marca «reconectar»', async () => {
@@ -381,7 +418,7 @@ test('renovação: renova quando faltam menos de 30 dias e já passou 1 dia; nã
   const agora = Date.parse('2026-12-02T12:00:00Z');
   const d = (dias: number) => new Date(agora + dias * 86_400_000);
   const linha = (unitId: string, expiraEmDias: number, conectadoHaDias: number) => ({ unitId, tokenCifrado: cifrar(`${TOKEN_LONGO}-${unitId}`, segredo()), expiraEm: d(expiraEmDias), conectadoEm: d(-conectadoHaDias), renovadoEm: null });
-  const lista = [linha('perto', 20, 40), linha('longe', 50, 10), linha('recente', 20, 0.2), linha('recusa', 10, 50), linha('rede', 10, 50), linha('vencido', -1, 61)];
+  const lista = [linha('perto', 20, 40), linha('longe', 50, 10), linha('recente', 20, 0.2), linha('recusa', 10, 50), linha('rede', 10, 50), linha('ilegivel', 10, 50), linha('vencido', -1, 61)];
   const salvos: Record<string, unknown> = {};
   const marcados: string[] = [];
   const pedidos: string[] = [];
@@ -391,6 +428,7 @@ test('renovação: renova quando faltam menos de 30 dias e já passou 1 dia; nã
       pedidos.push(token);
       if (token.endsWith('recusa')) return { ok: false as const, codigo: 'recusado' as const };
       if (token.endsWith('rede')) return { ok: false as const, codigo: 'meta_indisponivel' as const };
+      if (token.endsWith('ilegivel')) return { ok: false as const, codigo: 'resposta_invalida' as const };
       return { ok: true as const, dados: { token: TOKEN_RENOVADO, expiraEmSegundos: 5_184_000 } };
     },
     salvar: async (unitId: string, _lido: string, novo: { tokenCifrado: string; expiraEm: Date; renovadoEm: Date }) => void (salvos[unitId] = novo),
@@ -398,8 +436,8 @@ test('renovação: renova quando faltam menos de 30 dias e já passou 1 dia; nã
     agora: () => agora,
   };
   const r = await K.renovarConexoes(portas);
-  assert.deepEqual(r, { renovadas: 1, adiadas: 2, reconectar: 2, falhas: 1 });
-  assert.deepEqual(pedidos.sort(), [`${TOKEN_LONGO}-perto`, `${TOKEN_LONGO}-recusa`, `${TOKEN_LONGO}-rede`].sort());
+  assert.deepEqual(r, { renovadas: 1, adiadas: 2, reconectar: 2, falhas: 2 }, 'resposta que não deu para ler NÃO marca «reconectar»');
+  assert.deepEqual(pedidos.sort(), [`${TOKEN_LONGO}-perto`, `${TOKEN_LONGO}-recusa`, `${TOKEN_LONGO}-rede`, `${TOKEN_LONGO}-ilegivel`].sort());
   const s = salvos.perto as { tokenCifrado: string; expiraEm: Date };
   assert.equal(decifrar(s.tokenCifrado, segredo()), TOKEN_RENOVADO);
   assert.equal(s.tokenCifrado.includes(TOKEN_RENOVADO), false);
