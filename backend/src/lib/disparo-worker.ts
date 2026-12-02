@@ -176,7 +176,7 @@ export function startDisparoWorker(): void {
     void talvezRodar();
     void talvezRodarCrm();
   }, PASSO_MS);
-  logger.info({ passoMs: PASSO_MS, freios: freiosDoAmbiente(), tetoDiaPorUnidade: process.env.DISPARO_TETO_DIA_POR_UNIDADE ?? null }, 'disparo de campanha: worker ligado (cada unidade nasce em modo seco)');
+  logger.info({ passoMs: PASSO_MS, freios: freiosDoAmbiente(), tetoDiaPorUnidade: process.env.DISPARO_TETO_DIA_POR_UNIDADE ?? null, tetoHoraPorUnidade: process.env.DISPARO_TETO_HORA_POR_UNIDADE ?? null, janelaPorUnidade: process.env.DISPARO_JANELA_POR_UNIDADE ?? null }, 'disparo de campanha: worker ligado (cada unidade nasce em modo seco)');
   for (const aviso of [...avisosDoAmbiente(), ...avisosDaListaDeTeste(), ...avisosDaListaDeTeste(process.env, 'CHATWOOT_DISPARO_LISTA_DE_TESTE'), ...[avisoDoTetoDeGasto()].filter((x): x is string => !!x), ...avisosDoPrecoDeReserva(), ...avisosDaRegraDeCliente()]) logger.warn(aviso);
 }
 

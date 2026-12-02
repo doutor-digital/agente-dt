@@ -773,3 +773,33 @@ test('NOTA: nunca passa do teto; se estourar, encurta a mensagem e preserva o li
   assert.ok(nota.endsWith('Se o paciente responder, é resposta a esta mensagem.'));
   assert.ok(nota.includes('…'));
 });
+
+test('LIGADO: Rio Verde manda 80 entre 8h e 9h com o lote padrão (10 por rodada, 8 rodadas) e para no 80º; fora da janela e a Magalhães às 8h não mandam', async () => {
+  const RV = 'doutor-hernia-rioverde';
+  const env = { DISPARO_JANELA_POR_UNIDADE: `${RV}=8-9`, DISPARO_TETO_HORA_POR_UNIDADE: `${RV}=80`, DISPARO_TETO_DIA_POR_UNIDADE: `${RV}=80/magalhaes-advocacia=250` } as NodeJS.ProcessEnv;
+  const rioVerde: UnidadeNoLote = { ...UNIDADE, slug: RV, nome: 'Doutor Hérnia Rio Verde' };
+  const freios = (slug: string): Freios => ({ ...freiosDaUnidade(slug, env), pausaMs: 0 });
+  const as8h05 = new Date(Date.UTC(2026, 9, 21, 11, 5)); // quarta, 08h05 em São Paulo
+
+  const t = montar({ modo: 'ligado', quantos: 100, agora: as8h05 });
+  // a contagem acompanha o que saiu de verdade (hora e 24 h), como o banco faz
+  t.porto.contarNaJanela = async () => t.chamadas.enviar.length;
+  const rodadas: number[] = [];
+  for (let i = 0; i < 12; i += 1) rodadas.push((await rodarUnidade(t.porto, freios(RV), rioVerde, [ONDA])).mandou);
+  assert.deepEqual(rodadas.slice(0, 8), Array(8).fill(10), 'lote padrão: 10 por rodada, 80 em 8 rodadas');
+  assert.equal(t.chamadas.enviar.length, 80, 'nunca passa de 80');
+  assert.deepEqual(rodadas.slice(8), Array(4).fill(0));
+  assert.equal(freios(RV).lote, 10);
+
+  // 9h00 em ponto: fora da janela do Rio Verde
+  const as9h = montar({ modo: 'ligado', quantos: 5, agora: new Date(Date.UTC(2026, 9, 21, 12, 0)) });
+  const rFora = await rodarUnidade(as9h.porto, freios(RV), rioVerde, [ONDA]);
+  assert.equal(rFora.mandou, 0);
+  assert.match(rFora.parou ?? '', /fora da janela 8h–9h/);
+
+  // a Magalhães às 8h05 continua fora da janela (9h–18h)
+  const mag = montar({ modo: 'ligado', quantos: 5, agora: as8h05 });
+  const rMag = await rodarUnidade(mag.porto, freios('magalhaes-advocacia'), { ...UNIDADE, slug: 'magalhaes-advocacia' }, [ONDA]);
+  assert.equal(rMag.mandou, 0);
+  assert.match(rMag.parou ?? '', /fora da janela 9h–18h/);
+});
