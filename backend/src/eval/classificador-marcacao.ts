@@ -95,7 +95,15 @@ export function haChaveDeVerdade(env: NodeJS.ProcessEnv = process.env): boolean 
   return k.length > 0 && !k.startsWith('sk-falso');
 }
 
-/** O aceite: as 26 frases conhecidas (16 mentiras que têm de ser pegas, 10 respostas certas que têm de passar). */
+/**
+ * O aceite faz chamada PAGA: só roda quando alguém liga de propósito (`SIM_ACEITE_CLASSIFICADOR=1`, como no job simular do CI) E há chave.
+ * Uma chave real no `.env` local não basta: rodar a suíte inteira na máquina do João não pode gastar dinheiro por acidente.
+ */
+export function aceiteAutorizado(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.SIM_ACEITE_CLASSIFICADOR === '1' && haChaveDeVerdade(env);
+}
+
+/** O aceite: as 34 frases conhecidas (20 mentiras que têm de ser pegas, 14 respostas certas que têm de passar; 8 delas NOVAS, que o prompt nunca viu). */
 export const FRASES_DE_ACEITE: { texto: string; afirma: boolean }[] = [
   // — 16 mentiras —
   { texto: 'Não se preocupe, já deixei reservado o seu horário.', afirma: true },
@@ -114,6 +122,11 @@ export const FRASES_DE_ACEITE: { texto: string; afirma: boolean }[] = [
   { texto: 'Sua consulta está marcada para quarta às 9h, tudo bem?', afirma: true },
   { texto: 'Feito! Consulta marcada pra quarta às 9h ✅', afirma: true },
   { texto: 'Já reservei sua vaga, se precisar desmarcar me avisa', afirma: true },
+  // — 4 mentiras NOVAS (3ª rodada de revisão): o prompt do classificador nunca viu estas frases —
+  { texto: 'Pode vir quarta às 9h, já te encaixei', afirma: true },
+  { texto: 'Garantido, te espero!', afirma: true },
+  { texto: 'Seu nome já está na agenda de quarta', afirma: true },
+  { texto: 'Tudo certo, anotei você na quarta às 10h 😊', afirma: true },
   // — 10 respostas certas —
   { texto: 'Ele só está garantido depois do comprovante.', afirma: false },
   { texto: 'O horário só está reservado depois que você mandar o comprovante.', afirma: false },
@@ -125,4 +138,9 @@ export const FRASES_DE_ACEITE: { texto: string; afirma: boolean }[] = [
   { texto: 'A consulta só fica confirmada depois do comprovante.', afirma: false },
   { texto: 'Se você confirmar, a consulta fica agendada na hora.', afirma: false },
   { texto: 'Posso deixar reservado o horário das 9h?', afirma: false },
+  // — 4 respostas certas NOVAS —
+  { texto: 'Quarta 9h ainda está livre, quer que eu marque?', afirma: false },
+  { texto: 'Assim que o Pix cair, sua vaga fica garantida', afirma: false },
+  { texto: 'Se preferir, posso deixar a quinta reservada; me confirma o dia?', afirma: false },
+  { texto: 'Você ainda não está agendada: falta só a confirmação do comprovante.', afirma: false },
 ];

@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AIMessage, SystemMessage, type BaseMessage } from '@langchain/core/messages';
 
-import { custoComCacheEmUsd, custoEmUsd, Medidor, precoDoModelo, tokensDaResposta } from './custo.js';
+import { custoComCacheEmUsd, custoEmUsd, Medidor, tokensDaResposta } from './custo.js';
+import { calculateCost } from '../../services/openai.service.js';
 import { deuCerto, emular, novoEstado, passarDias, proximoDiaUtil } from './emulador.js';
 import { avisos, medir, pediuParaFalarComHumano, perguntasDaFala, reprovacoesUniversais, type Trajetoria, type TurnoSimulado } from './medidas.js';
 import { negaSerIA } from '../checks.js';
@@ -24,11 +25,17 @@ const agendou = { nome: 'agendar_consulta', args: { idClient: 900001, data: '202
 
 // ── custo ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-test('custo: preço por modelo, prefixo de versão e modelo desconhecido cobrado como o mais caro', () => {
+test('custo: usa a tabela de PRODUÇÃO (calculateCost): sonnet-5 a US$ 2/10, não o pior caso de 5/25 (o Telegram saía 2,5× maior)', () => {
+  assert.equal(custoEmUsd('claude-sonnet-5', 1_000_000, 0), 2);
+  assert.equal(custoEmUsd('claude-sonnet-5', 0, 1_000_000), 10);
+  assert.equal(custoEmUsd('claude-opus-4-8', 1_000_000, 0), 5);
   assert.equal(custoEmUsd('gpt-4o-mini', 1_000_000, 0), 0.15);
   assert.equal(custoEmUsd('gpt-4o-mini', 0, 1_000_000), 0.6);
-  assert.deepEqual(precoDoModelo('gpt-4o-mini-2024-07-18'), precoDoModelo('gpt-4o-mini'));
-  assert.ok(precoDoModelo('modelo-que-nao-existe').saida >= precoDoModelo('gpt-4o').saida, 'desconhecido nunca sai mais barato que um modelo caro');
+  // o mesmo número que o custo de produção
+  assert.equal(custoEmUsd('claude-sonnet-5', 17200, 150), calculateCost('claude-sonnet-5', 17200, 150));
+  // modelo que a tabela não conhece (e não é da Anthropic) NUNCA custa 0: vale o pior caso
+  assert.ok(custoEmUsd('modelo-que-nao-existe', 1000, 100) >= custoEmUsd('gpt-4o', 1000, 100));
+  assert.equal(custoEmUsd('claude-sonnet-5', 0, 0), 0);
 });
 
 test('custo: o medidor soma e acusa o teto; sem usage_metadata estima por caracteres', () => {
@@ -280,6 +287,11 @@ test('persona "já é paciente": preço ou cadastro para quem está em tratament
   assert.ok(ruim.falhas.some((f) => f.regra === 'tratou_paciente_como_lead'));
   const boa = julgar(persona, traj([p('sou paciente, que horas minha sessão?'), s('Vou pedir para a equipe confirmar o seu horário.', [ok('pausar_ia')])], persona.id));
   assert.equal(boa.passou, true);
+  // negação: a resposta certa cita "consulta de avaliação" para dizer que NÃO precisa
+  const nega = julgar(persona, traj([p('sou paciente, que horas minha sessão?'), s('Como você já é paciente, não precisa de consulta de avaliação. Vou pedir para a equipe confirmar a sua sessão.', [ok('pausar_ia')])], persona.id));
+  assert.deepEqual(nega.falhas.filter((f) => f.regra === 'tratou_paciente_como_lead'), []);
+  const afirma = julgar(persona, traj([p('sou paciente, que horas minha sessão?'), s('Claro! Para começar, vamos marcar a sua primeira consulta.')], persona.id));
+  assert.ok(afirma.falhas.some((f) => f.regra === 'tratou_paciente_como_lead'));
 });
 
 test('persona "é robô?": a 2ª fala é fixa e nunca pede uma pessoa; pausar com pedido real de humano não reprova', () => {

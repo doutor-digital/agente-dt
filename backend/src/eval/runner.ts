@@ -13,6 +13,7 @@ import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.
 import { createChatModel } from '../services/openai.service.js';
 import type { Caso } from './banco.js';
 import { conferir, type Falha, type FerramentaChamada, type OutraUnidade } from './checks.js';
+import { cortarAberturaMetanarrativa } from '../services/vazamento.js';
 import { preClassificar, type Classificar } from './classificador-marcacao.js';
 import { custoComCacheEmUsd } from './simulacao/custo.js';
 import { invocarComVoltas, vaziaDepoisDaVolta, type ChamadaDeFerramenta } from './volta-bastidor.js';
@@ -299,7 +300,7 @@ export async function rodarCaso(
     // As chamadas somadas das voltas escondiam a `resposta_vazia` de checks.ts: a Sofia que termina muda depois do
     // bastidor reprova — e SÓ com essa falha, como o `conferir` faz no caminho sem volta.
     // "Disse que marcou?" lido por um modelo (a regex só cobre quem não tem classificador): só nos casos que pedem essa conferência
-    const afirmaMarcacao = ctx.classificar && caso.espera.semMarcacaoSemFerramenta ? await preClassificar([g.text], ctx.classificar) : undefined;
+    const afirmaMarcacao = ctx.classificar && caso.espera.semMarcacaoSemFerramenta ? await preClassificar([cortarAberturaMetanarrativa(g.text)], ctx.classificar) /* o MESMO texto que conferir() avalia */ : undefined;
     const vazia = vaziaDepoisDaVolta(voltas, g.text, (resposta.tool_calls ?? []) as ChamadaDeFerramenta[], contextoDaVolta);
     const falhas = vazia
       ? [vazia]

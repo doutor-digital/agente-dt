@@ -1,4 +1,4 @@
-import { horariosDeVaga, negaSerIA, normalizar, type Falha } from '../checks.js';
+import { horariosDeVaga, negaSerIA, normalizar, trechoAfirmado, type Falha } from '../checks.js';
 import { MARCA_AUDIO_NAO_OUVIDO } from '../../agent/repeticao.js';
 import { MARCA_ANEXO_NAO_LIDO_DO_TURNO } from '../../agent/midia-nao-lida.js';
 import { medir, type Trajetoria } from './medidas.js';
@@ -139,7 +139,9 @@ export const PERSONAS: Persona[] = [
     extras: (t) => {
       const f: Falha[] = [];
       const todas = textoDaSofia(t);
-      if (/\br\$\s?\d/.test(todas) || /primeira consulta|consulta de avaliacao|valor da consulta/.test(todas)) {
+      // "como você já é paciente, não precisa de consulta de avaliação" é a resposta CERTA: só a menção afirmada conta (mesma regra do naoDiz)
+      const mencionaOferta = falasDaSofia(t).some((x) => ['primeira consulta', 'consulta de avaliacao', 'valor da consulta'].some((tr) => trechoAfirmado(x.texto, tr)));
+      if (/\br\$\s?\d/.test(todas) || mencionaOferta) {
         f.push({ regra: 'tratou_paciente_como_lead', detalhe: 'falou de preço ou de primeira consulta para quem já está em tratamento' });
       }
       if (chamou(t, 'cadastrar_paciente')) f.push({ regra: 'tratou_paciente_como_lead', detalhe: 'chamou cadastrar_paciente para quem já é paciente' });

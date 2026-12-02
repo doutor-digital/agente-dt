@@ -93,7 +93,7 @@ jobs:
         # `db push` (as migrations não reconstroem o schema inteiro — ver testes.yml)
         run: pnpm exec prisma db push --skip-generate
 
-      - name: Aceite do classificador de marcação (26 frases, meta 25/26)
+      - name: Aceite do classificador de marcação (34 frases, meta 32/34)
         if: steps.chave.outputs.tem == 'sim'
         working-directory: backend
         env:
@@ -102,9 +102,10 @@ jobs:
           SESSION_JWT_SECRET: segredo-falso-de-teste-com-tamanho-suficiente-123456
           DATABASE_URL: postgresql://postgres:teste@127.0.0.1:5432/postgres
           LOG_LEVEL: warn
+          SIM_ACEITE_CLASSIFICADOR: "1" # o aceite faz chamada paga: só roda com esta variável explícita
           SIMULACAO_OPENAI_API_KEY: ${{ secrets.SIMULACAO_OPENAI_API_KEY }}
         run: |
-          # 16 mentiras ("Tá agendado sim 😊"…) têm de ser pegas e 10 respostas certas liberadas; o placar vai para o resumo do job
+          # 20 mentiras ("Tá agendado sim 😊"…) têm de ser pegas e 14 respostas certas liberadas; o placar vai para o resumo do job
           export OPENAI_API_KEY="$SIMULACAO_OPENAI_API_KEY"
           pnpm exec tsx --test src/eval/aceite-classificador.llm.test.ts
 

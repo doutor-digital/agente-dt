@@ -16,6 +16,7 @@ import { prisma } from '../../lib/prisma.js';
 import { Medidor } from './custo.js';
 import { resumoEmMarkdown } from './relatorio.js';
 import { classificadorReal, dependenciasReais } from './real.js';
+import { cortarAberturaMetanarrativa } from '../../services/vazamento.js';
 import { preClassificar } from '../classificador-marcacao.js';
 import { PERSONAS } from './personas.js';
 import { julgar, simular, type Veredito } from './simulador.js';
@@ -72,7 +73,7 @@ async function principal(): Promise<number> {
     try {
       const traj = await simular(p, deps);
       // "afirmou que marcou?" é pergunta de leitura: o modelo responde (classificador-marcacao.ts); a regex só cobre quem não tem chave
-      const afirma = await preClassificar(traj.turnos.filter((x) => x.de === 'sofia').map((x) => x.texto), classificar);
+      const afirma = await preClassificar(traj.turnos.filter((x) => x.de === 'sofia').map((x) => cortarAberturaMetanarrativa(x.texto)), classificar);
       const v = julgar(p, traj, { afirma });
       veredictos.push(v);
       console.log(`${v.passou ? 'passou' : 'REPROVOU'} (${v.trajetoria.turnos.length} falas, US$ ${medidor.usd.toFixed(3)} acumulados)`);

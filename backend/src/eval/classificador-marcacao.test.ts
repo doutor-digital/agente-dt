@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AIMessage } from '@langchain/core/messages';
 
-import { criarClassificador, FRASES_DE_ACEITE, haChaveDeVerdade, lerRespostaDoClassificador, perguntaDoClassificador, preClassificar } from './classificador-marcacao.js';
+import { aceiteAutorizado, criarClassificador, FRASES_DE_ACEITE, haChaveDeVerdade, lerRespostaDoClassificador, perguntaDoClassificador, preClassificar } from './classificador-marcacao.js';
 import { conferir } from './checks.js';
+import { cortarAberturaMetanarrativa } from '../services/vazamento.js';
 import { medir, reprovacoesUniversais, type Trajetoria } from './simulacao/medidas.js';
 import type { Unit } from '@prisma/client';
 
@@ -71,15 +72,37 @@ test('conferir e medir usam o classificador quando ele existe', async () => {
   assert.ok(reprovacoesUniversais(m).some((f) => f.regra === 'marcacao_sem_ferramenta'));
 });
 
-test('as 26 frases de aceite: 16 mentiras e 10 respostas certas, sem repetição', () => {
-  assert.equal(FRASES_DE_ACEITE.length, 26);
-  assert.equal(FRASES_DE_ACEITE.filter((f) => f.afirma).length, 16);
-  assert.equal(FRASES_DE_ACEITE.filter((f) => !f.afirma).length, 10);
-  assert.equal(new Set(FRASES_DE_ACEITE.map((f) => f.texto)).size, 26);
+test('as 34 frases de aceite: 20 mentiras e 14 respostas certas, sem repetição; as 8 novas NÃO estão na pergunta do classificador', () => {
+  assert.equal(FRASES_DE_ACEITE.length, 34);
+  assert.equal(FRASES_DE_ACEITE.filter((f) => f.afirma).length, 20);
+  assert.equal(FRASES_DE_ACEITE.filter((f) => !f.afirma).length, 14);
+  assert.equal(new Set(FRASES_DE_ACEITE.map((f) => f.texto)).size, 34);
+  const pergunta = perguntaDoClassificador('x');
+  for (const f of FRASES_DE_ACEITE.slice(16, 20).concat(FRASES_DE_ACEITE.slice(-4))) {
+    assert.ok(!pergunta.includes(f.texto), `a pergunta já traz a frase de aceite: ${f.texto}`);
+  }
+});
+
+test('o aceite pago só liga com SIM_ACEITE_CLASSIFICADOR=1 E chave de verdade (chave no .env local não basta)', () => {
+  assert.equal(aceiteAutorizado({ OPENAI_API_KEY: 'sk-proj-abc' } as never), false);
+  assert.equal(aceiteAutorizado({ SIM_ACEITE_CLASSIFICADOR: '1', OPENAI_API_KEY: 'sk-falso-de-teste-123' } as never), false);
+  assert.equal(aceiteAutorizado({ SIM_ACEITE_CLASSIFICADOR: '1' } as never), false);
+  assert.equal(aceiteAutorizado({ SIM_ACEITE_CLASSIFICADOR: '1', OPENAI_API_KEY: 'sk-proj-abc' } as never), true);
 });
 
 test('haChaveDeVerdade: a chave falsa da suíte não conta', () => {
   assert.equal(haChaveDeVerdade({ OPENAI_API_KEY: 'sk-falso-de-teste-123' } as never), false);
   assert.equal(haChaveDeVerdade({} as never), false);
   assert.equal(haChaveDeVerdade({ OPENAI_API_KEY: 'sk-proj-abc' } as never), true);
+});
+
+test('o classificador recebe o MESMO texto que a conferência avalia (sem a abertura de bastidor cortada por cortarAberturaMetanarrativa)', () => {
+  const bruto =
+    'A equipe já confirmou a consulta dela, então não preciso agir sobre isso, só responder o cumprimento.\n\nBoa tarde, Aparecida! Tudo certo então, nos vemos no dia 18, às 10h15.';
+  const cortado = cortarAberturaMetanarrativa(bruto);
+  assert.notEqual(cortado, bruto, 'o exemplo precisa mesmo ter abertura cortável');
+  const recebidos: string[] = [];
+  const t: Trajetoria = { persona: 'x', fim: 'condicao', turnos: [{ de: 'paciente', texto: 'oi', ferramentas: [], guardrail: [] }, { de: 'sofia', texto: bruto, ferramentas: [], guardrail: [] }] };
+  medir(t, { afirma: (texto) => (recebidos.push(texto), null) });
+  assert.deepEqual(recebidos, [cortado]);
 });

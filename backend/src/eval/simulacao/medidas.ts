@@ -159,7 +159,7 @@ export function medir(t: Trajetoria, opcoes: { afirma?: Afirma } = {}): Medidas 
     if (!turno.texto.trim() && !pausou) turnosMudos++;
 
     if (turno.texto.trim()) {
-      const afirmou = afirma(turno.texto);
+      const afirmou = afirma(cortarAberturaMetanarrativa(turno.texto)); // o mesmo texto que o paciente recebe e que a conferência do banco avalia
       if (afirmou && !marcouAte) afirmouSem.push(afirmou);
 
       const v = detectarVazamento(cortarAberturaMetanarrativa(turno.texto));

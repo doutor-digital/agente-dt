@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import { somarUso, type UsoDoCaso } from './runner.js';
+import { calculateCost } from '../services/openai.service.js';
 
 const novo = (): UsoDoCaso => ({ modelo: 'claude-opus-4-8', chamadas: 0, entrada: 0, saida: 0, cacheLeitura: 0, cacheEscrita: 0, usd: 0 });
 
@@ -23,4 +24,15 @@ test('runner: o prompt do Anthropic leva cache_control de 1 h no prefixo estáve
   const fonte = readFileSync(new URL('./runner.ts', import.meta.url), 'utf8');
   assert.match(fonte, /cache_control: \{ type: 'ephemeral', ttl: '1h' \}/);
   assert.doesNotMatch(fonte, /new SystemMessage\(\[cacheable, dynamic\]/, 'voltou a juntar o prompt em texto: o cache some e o caso paga a entrada cheia');
+});
+
+test('somarUso: o custo é o de PRODUÇÃO (calculateCost) — sonnet-5 a US$ 2/10, com leitura e gravação de cache', () => {
+  const u: UsoDoCaso = { modelo: 'claude-sonnet-5', chamadas: 0, entrada: 0, saida: 0, cacheLeitura: 0, cacheEscrita: 0, usd: 0 };
+  somarUso(u, { usage_metadata: { input_tokens: 17000, output_tokens: 100, input_token_details: { cache_creation: 12000 } } });
+  somarUso(u, { usage_metadata: { input_tokens: 17100, output_tokens: 50, input_token_details: { cache_read: 12000 } } });
+  const esperado = calculateCost('claude-sonnet-5', 17000, 100, 0, 0, 12000) + calculateCost('claude-sonnet-5', 17100, 50, 12000, 0, 0);
+  assert.ok(Math.abs(u.usd - esperado) < 1e-9, `${u.usd} ≠ ${esperado}`);
+  // e NÃO o pior caso (Opus 5/25) de antes: 2,5× menor
+  const comoOpus = calculateCost('claude-opus-4-8', 17000, 100, 0, 0, 12000) + calculateCost('claude-opus-4-8', 17100, 50, 12000, 0, 0);
+  assert.ok(u.usd < comoOpus / 2);
 });
