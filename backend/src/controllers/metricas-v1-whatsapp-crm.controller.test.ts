@@ -625,6 +625,23 @@ test('Kapso sync: janela do ÚLTIMO dia sincronizado (até 14 dias), em blocos g
   const seguinte = await K.sincronizarCustoKapso({ id: 'u-a', slug: A }, { ler, agora: () => Date.parse('2026-12-07T12:00:00Z'), portas, orcamentoDePaginas: 100 });
   assert.equal(seguinte.ok, true);
   assert.ok(m()!.ate > antes, 'a próxima passada continuou de onde parou');
+  // a Kapso IGNORA as datas (devolve também mensagens de fora da janela pedida): o bloco inteiro é RECUSADO, nada é gravado, a marca não anda
+  marca = null;
+  banco = [];
+  gravacoes.length = 0;
+  const filtroIgnorado = async (o: { depois: string | null }) => ({ data: o.depois ? [] : [msg('velha', '2026-08-17T10:00:00Z', 'marketing'), msg('1', '2026-12-01T10:00:00Z', 'marketing')], proxima: o.depois ? null : '1' });
+  const recusado = await K.sincronizarCustoKapso({ id: 'u-a', slug: A }, { ler: filtroIgnorado, agora: () => agora, portas });
+  assert.deepEqual([recusado.ok, recusado.motivo, gravacoes.length, marca], [false, 'kapso_indisponivel', 0, null]);
+  // queda MAIOR que o histórico (a Kapso fora mais de 14 dias): a cobertura recomeça no início da nova janela; os dias pulados ficam FORA da marca (sem dado), nunca US$ 0
+  marca = { desde: '2026-10-01', ate: '2026-10-20' };
+  banco = [];
+  await K.sincronizarCustoKapso({ id: 'u-a', slug: A }, { ler, agora: () => agora, portas });
+  assert.equal(m()!.desde, '2026-11-19', 'o `desde` antigo (01/10) NÃO fica: a lacuna de 21/10 a 18/11 não é cobertura');
+  assert.equal(m()!.ate, '2026-12-01');
+  // queda dentro do histórico: o `desde` é mantido (nenhum dia ficou sem leitura)
+  marca = { desde: '2026-10-01', ate: '2026-11-28' };
+  await K.sincronizarCustoKapso({ id: 'u-a', slug: A }, { ler, agora: () => agora, portas });
+  assert.equal(m()!.desde, '2026-10-01');
   // a Kapso falha no meio de um bloco: aquele bloco NÃO é gravado (nunca dia incompleto) e a marca não passa dele
   marca = null;
   banco = [];
@@ -659,7 +676,7 @@ test('Kapso: a clínica com o número na Kapso mostra SÓ o custo da Kapso (linh
     },
   });
   // a marca de sync (a fonte está viva mesmo sem mensagem cobrável no último dia)
-  Object.defineProperty(prisma, 'whatsappCostKapsoSync', { configurable: true, value: { findMany: async () => [{ unitId: 'u-a', desde: dia1, sincronizadoEm: SYNC }] } });
+  Object.defineProperty(prisma, 'whatsappCostKapsoSync', { configurable: true, value: { findMany: async () => [{ unitId: 'u-a', desde: dia('2026-11-02'), ate: dia('2026-11-10'), sincronizadoEm: SYNC }] } });
   process.env.KAPSO_API_KEY = 'chave-da-kapso-nao-pode-vazar';
   const r = resp();
   await whatsappCustosV1Handler(pedido({ ...PERIODO, unidade: A }), asRes(r));
@@ -667,6 +684,10 @@ test('Kapso: a clínica com o número na Kapso mostra SÓ o custo da Kapso (linh
   const u = r.corpo.dados.unidades[0];
   assert.deepEqual([u.moeda, u.custo.valor, u.volume], ['USD', 0.659, 15], 'só o da Kapso: 0,625 + 0,034 (o Meta de 777 nunca aparece)');
   assert.ok(r.corpo.avisos.some((x: string) => x.includes('ESTIMADO pela Kapso') && x.includes('não é a fatura')));
+  assert.ok(r.corpo.avisos.some((x: string) => x.includes('3 mensagem(ns) cobrável(is) de categoria SEM tarifa')), 'linha sem tarifa AVISA (o total está subestimado)');
+  // só vale o que a MARCA cobre (02/11 a 10/11): depois do último dia completo é «ainda não sincronizado», nunca US$ 0, mesmo com o último sync ontem
+  assert.equal(u.completoAte, '2026-11-10');
+  assert.equal(u.completoDesde, '2026-11-02');
   const f = resp();
   await fontesV1Handler(pedido(), asRes(f));
   const fonte = f.corpo.dados.unidades[0].fontes.find((x: any) => x.fonte === 'whatsapp_custo');
@@ -708,7 +729,7 @@ test('sync diário: a clínica da Kapso CONTINUA no sync da Meta da WABA antiga 
     assert.deepEqual(r.map((x) => x.unitSlug).sort(), [B, A, A].sort(), 'a Meta de A, a Meta de B e a Kapso de A');
     assert.ok(urls.some((x) => x.startsWith('W-A')), 'a WABA antiga continua sincronizada: relatórios internos de gasto');
     assert.ok(urls.some((x) => x.startsWith('W-B')));
-    assert.ok(gets.length >= 1 && gets.every((g) => g === 'https://api.kapso.ai/platform/v1/whatsapp/messages key=true'));
+    assert.ok(gets.length >= 1 && gets.every((g) => g === 'https://api.kapso.ai/meta/whatsapp/v24.0/1212928641906230/messages key=true'), 'o endereço DOCUMENTADO (proxy Meta), que respeita since/until');
     const antesDoSeco = gets.length;
     const seco = await syncAllUnitsWhatsappCosts({ dryRun: true });
     assert.deepEqual(seco.map((x) => x.unitSlug).sort(), [B, A], 'o seco só confere a Meta e não toca na Kapso');
@@ -716,4 +737,24 @@ test('sync diário: a clínica da Kapso CONTINUA no sync da Meta da WABA antiga 
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test('número da Kapso dividido entre 2 unidades: conta UMA vez (a 1ª por slug é a titular; a outra vem «compartilhada», sem custo, e o sync lê o número uma vez só)', async () => {
+  const K = await import('../lib/whatsapp-custo-kapso.js');
+  U.aplicarConfigs([{ ...cfg(A, 'PARAUAPEBAS', 11, 'W-CRM'), kapsoPhoneNumberId: '555' }, { ...cfg(B, 'BEBEDOURO', 12, 'W-CRM'), kapsoPhoneNumberId: '555' }]);
+  assert.deepEqual([K.ehTitularDoNumeroKapso(B), K.ehTitularDoNumeroKapso(A)], [true, false], 'bebedouro vem antes de parauapebas por slug');
+  unidades = [
+    { id: 'u-a', slug: A, name: 'A', metaWabaId: null, metaAccessToken: null, igUserId: null, igAccessToken: null },
+    { id: 'u-b', slug: B, name: 'B', metaWabaId: null, metaAccessToken: null, igUserId: null, igAccessToken: null },
+  ];
+  const kapso = [{ unitId: 'u-a', date: dia('2026-11-03'), category: 'marketing', volume: 10, costUsd: 0.625 }, { unitId: 'u-b', date: dia('2026-11-03'), category: 'marketing', volume: 10, costUsd: 0.625 }];
+  Object.defineProperty(prisma, 'whatsappCostKapsoDaily', { configurable: true, value: { findMany: async (a: any) => kapso.filter((l) => a.where.unitId.in.includes(l.unitId)) } });
+  Object.defineProperty(prisma, 'whatsappCostKapsoSync', { configurable: true, value: { findMany: async (a: any) => a.where.unitId.in.map((unitId: string) => ({ unitId, desde: dia('2026-11-01'), ate: dia('2026-11-10'), sincronizadoEm: SYNC })) } });
+  process.env.KAPSO_API_KEY = 'x'.repeat(12);
+  const r = resp();
+  await whatsappCustosV1Handler(pedido(PERIODO), asRes(r));
+  const por = Object.fromEntries(r.corpo.dados.unidades.map((u: any) => [u.unidade, u]));
+  assert.equal(por[B].custo.valor, 0.625);
+  assert.equal(por[A].custo, null);
+  assert.deepEqual(r.corpo.dados.totaisPorMoeda.map((t: any) => t.custo.valor), [0.625], 'o mesmo número nunca soma 2 vezes');
 });

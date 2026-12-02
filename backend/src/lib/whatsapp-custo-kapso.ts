@@ -17,7 +17,7 @@
  */
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
-import { configDaUnidade } from './chatwoot-unidades.js';
+import { configDaUnidade, unidadesConfiguradas } from './chatwoot-unidades.js';
 import { tarifaDe } from './whatsapp-tarifas.js';
 
 const BASE = process.env.KAPSO_API_URL || 'https://api.kapso.ai';
@@ -27,6 +27,16 @@ const TIMEOUT_MS = 30_000;
 
 /** A clínica tem o número na Kapso (caixa do CRM com o `phone_number_id` da Kapso)? Então o custo vem de lá e o Meta antigo não conta. */
 export const unidadeUsaKapso = (slug: string): boolean => !!configDaUnidade(slug)?.kapsoPhoneNumberId;
+/**
+ * O número da Kapso dividido entre 2 unidades ativas conta UMA vez: a titular é a primeira por slug entre as unidades configuradas com o mesmo `phone_number_id`; as outras não somam
+ * (nem sincronizam) o custo desse número.
+ */
+export function ehTitularDoNumeroKapso(slug: string): boolean {
+  const numero = numeroDaKapso(slug);
+  if (!numero) return false;
+  const donas = unidadesConfiguradas().filter((c) => c.kapsoPhoneNumberId === numero).map((c) => c.slug).sort();
+  return donas[0] === slug;
+}
 export const numeroDaKapso = (slug: string): string | null => configDaUnidade(slug)?.kapsoPhoneNumberId ?? null;
 
 export interface MensagemKapso {
@@ -42,8 +52,8 @@ export interface PaginaKapso {
 export type LerPagina = (o: { numero: string; desdeISO: string; ateISO: string; depois: string | null }) => Promise<PaginaKapso | null>;
 
 export const lerPaginaDaKapso = (chave: string): LerPagina => async (o) => {
-  const url = new URL(`${BASE}/platform/v1/whatsapp/messages`);
-  url.searchParams.set('phone_number_id', o.numero);
+  // O endereço DOCUMENTADO (proxy Meta da Kapso): respeita `since`/`until`. O `/platform/v1/whatsapp/messages` IGNORA as datas (devolve sempre o mais recente): não usar.
+  const url = new URL(`${BASE}/meta/whatsapp/v24.0/${encodeURIComponent(o.numero)}/messages`);
   url.searchParams.set('direction', 'outbound');
   url.searchParams.set('since', o.desdeISO);
   url.searchParams.set('until', o.ateISO);
@@ -102,6 +112,13 @@ export async function lerMensagens(numero: string, desdeISO: string, ateISO: str
   for (let p = 0; p < maxPaginas; p++) {
     const pagina = await ler({ numero, desdeISO, ateISO, depois });
     if (!pagina) return null;
+    // a janela pedida é a que vale: se a Kapso devolver QUALQUER mensagem fora dela (filtro ignorado, endereço errado), o bloco inteiro é recusado — contar o que veio mudaria o custo de outros dias
+    const ini = Date.parse(desdeISO);
+    const fim = Date.parse(ateISO);
+    for (const m of pagina.data) {
+      const t = Number(m.timestamp) * 1000;
+      if (Number.isFinite(t) && t > 0 && (t < ini || t > fim)) return null;
+    }
     todas.push(...pagina.data);
     if (!pagina.proxima) return todas;
     depois = pagina.proxima;
@@ -163,7 +180,7 @@ export const portasReaisDoSyncKapso: PortasDoSyncKapso = {
 export const MAX_DIAS_DE_HISTORICO = 14;
 /** Dias por bloco: cada bloco é lido INTEIRO e gravado numa transação; o que já foi gravado fica se a passada parar (a Kapso fora, o orçamento de páginas acabou). */
 export const DIAS_POR_BLOCO = 2;
-/** Páginas por passada (100 mensagens cada). Uma clínica com ~1.150 saídas por dia gasta ~12 páginas por dia: 14 dias não cabem numa passada só, e não precisam: a próxima continua. */
+/** Páginas por passada (100 mensagens cada). Medido em Parauapebas (endereço documentado): 830 saídas em 14 dias = 9 páginas, cabe numa passada; uma clínica muito maior pode precisar de várias, e a próxima passada continua. */
 export const ORCAMENTO_DE_PAGINAS = 150;
 /** O teto de UM bloco (se um bloco sozinho passar disto, não é gravado: nunca um dia incompleto). */
 export const MAX_PAGINAS_DO_BLOCO = 100;
@@ -207,6 +224,12 @@ export async function sincronizarCustoKapso(
   const r = { ...base };
   let desde = marca?.desde ?? inicio;
   let ate = marca?.ate ?? somarDias(inicio, -1);
+  // queda MAIS LONGA que o histórico (a Kapso fora mais de 14 dias): os dias entre a marca e o início da nova janela nunca serão lidos. A cobertura recomeça aqui: esses dias ficam
+  // FORA da janela conhecida («sem dado»), nunca como US$ 0 de uma marca que ainda diz que cobre tudo.
+  if (marca && inicio > somarDias(marca.ate, 1)) {
+    desde = inicio;
+    ate = somarDias(inicio, -1);
+  }
   for (let de = inicio; de <= hoje; de = somarDias(de, passo)) {
     const fim = somarDias(de, passo - 1) > hoje ? hoje : somarDias(de, passo - 1);
     if (orcamento < 1) return { ...r, motivo: 'em_andamento' };

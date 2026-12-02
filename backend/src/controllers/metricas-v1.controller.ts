@@ -23,7 +23,7 @@ import { paginaDasMetricas } from '../lib/metricas-pagina.js';
 import { moedaDaUnidade } from '../lib/whatsapp-moeda-db.js';
 import { sondarInsightsDeModelo } from '../lib/whatsapp-modelos-insights.js';
 import { credencialDoWhatsapp, ehCompartilhada, titularesDeWaba } from '../lib/whatsapp-credencial.js';
-import { unidadeUsaKapso } from '../lib/whatsapp-custo-kapso.js';
+import { ehTitularDoNumeroKapso, unidadeUsaKapso } from '../lib/whatsapp-custo-kapso.js';
 import { tipoDaContaSemDemora, tipoDaContaWhatsapp, type TipoDaContaWhatsapp } from '../lib/whatsapp-conta-app.js';
 import { agregarModelosDoCrm, diferencaCrmMeta, modelosDoCrm } from '../lib/whatsapp-modelos-crm.js';
 import { contaDoCrmDaUnidade, contaTemVariasUnidadesAtivas } from '../lib/metricas-v1-instagram-fonte.js';
@@ -108,7 +108,7 @@ export async function unidadesDaConta(req: Request, res: Response, a: Aberto): P
     .filter((u) => pedidas.has(u.slug))
     .map((u) => {
       const c = credencialDoWhatsapp(u);
-      return { ...u, whatsapp: { waba: c.ok ? c.wabaId : null, token: c.ok ? c.token : null, origemDaWaba: c.ok ? c.origemWaba : null, compartilhada: ehCompartilhada(u, titulares) } };
+      return { ...u, whatsapp: { waba: c.ok ? c.wabaId : null, token: c.ok ? c.token : null, origemDaWaba: c.ok ? c.origemWaba : null, compartilhada: ehCompartilhada(u, titulares) || (unidadeUsaKapso(u.slug) && !ehTitularDoNumeroKapso(u.slug)) } };
     });
   // unidade da conta, mas inativa (ou ausente no banco): para quem pede é «não existe», a mesma resposta
   if (doSlug !== undefined && lista.length === 0) {
@@ -173,7 +173,7 @@ async function fontesPorUnidade(unidades: UnidadeCarregada[], agora: number, com
   // o Instagram vem do CRM (a caixa que a clínica conectou): a fonte dele é montada à parte (`metricas-v1-instagram-fonte.ts`)
   const instagram = new Map(await Promise.all(unidades.map(async (u): Promise<[string, FonteDeUnidade]> => [u.slug, await fonteInstagramDaUnidade(u)])));
   // só `/v1/fontes` pergunta o tipo da conta (e espera no máximo 2,5 s, a consulta segue e aprende no cache); custos e modelos nunca esperam a Meta por causa disto
-  const kapsoIds = unidades.filter((u) => unidadeUsaKapso(u.slug)).map((u) => u.id);
+  const kapsoIds = unidades.filter((u) => unidadeUsaKapso(u.slug) && !u.whatsapp.compartilhada).map((u) => u.id);
   const syncKapso = new Map((kapsoIds.length ? await prisma.whatsappCostKapsoSync.findMany({ where: { unitId: { in: kapsoIds } }, select: { unitId: true, sincronizadoEm: true } }) : []).map((c) => [c.unitId, c.sincronizadoEm]));
   const semModelos = comTipoDaConta ? unidades.filter((u) => temWaba(u) && !u.whatsapp.compartilhada && !ultimoModelo.get(u.id)) : [];
   const tipos = new Map(await Promise.all(semModelos.map(async (u): Promise<[string, TipoDaContaWhatsapp]> => [u.slug, await tipoDaContaSemDemora(credDoWhatsapp(u))])));
@@ -190,7 +190,7 @@ async function fontesPorUnidade(unidades: UnidadeCarregada[], agora: number, com
           instagram: { credencial: false },
         }).map((f): FonteDeUnidade => {
           if (f.fonte === 'instagram') return instagram.get(u.slug) ?? f;
-          if (f.fonte === 'whatsapp_custo' && unidadeUsaKapso(u.slug)) return fonteDoCustoKapso(syncKapso.get(u.id) ?? null, agora);
+          if (f.fonte === 'whatsapp_custo' && unidadeUsaKapso(u.slug) && !u.whatsapp.compartilhada) return fonteDoCustoKapso(syncKapso.get(u.id) ?? null, agora);
           if (u.whatsapp.compartilhada && (f.fonte === 'whatsapp_custo' || f.fonte === 'whatsapp_modelos')) return { ...f, estado: 'parcial', moeda: null, atualizadoEm: null, motivo: MOTIVO_WABA_COMPARTILHADA, codigo: 'waba_compartilhada' };
           if (f.fonte === 'whatsapp_modelos' && f.estado !== 'ok' && f.estado !== 'conectar' && tipos.get(u.slug) === 'app_business') return { ...f, estado: 'parcial', modo: 'registrado_pelo_crm', motivo: MOTIVO_CONTA_APP_BUSINESS, codigo: 'modelos_conta_app_business' };
           return f;
@@ -244,8 +244,9 @@ export async function whatsappCustosV1Handler(req: Request, res: Response): Prom
     if (!unidades) return;
     // clínica que divide a WABA com outra NÃO soma o custo (ele é da titular): mesmo que o sync antigo tenha gravado linhas para as duas, só a titular conta
     // clínica com o número na KAPSO mostra SÓ o custo estimado da Kapso (tabela à parte); o `units.meta_waba_id` antigo dela nunca entra
-    const idsKapso = unidades.filter((u) => unidadeUsaKapso(u.slug)).map((u) => u.id);
+    const idsKapso = unidades.filter((u) => unidadeUsaKapso(u.slug) && !u.whatsapp.compartilhada).map((u) => u.id);
     const ids = unidades.filter((u) => !u.whatsapp.compartilhada && !unidadeUsaKapso(u.slug)).map((u) => u.id);
+    const comCustoDaKapso = (u: UnidadeCarregada) => unidadeUsaKapso(u.slug) && !u.whatsapp.compartilhada;
     const desde = comparar ? periodo.anterior.de : periodo.de;
     const janelaDeDatas = { gte: new Date(`${desde}T00:00:00Z`), lte: new Date(`${periodo.ate}T00:00:00Z`) };
     const [linhas, ultimos, porUnidade, linhasKapso, resumoKapso] = await Promise.all([
@@ -257,15 +258,20 @@ export async function whatsappCustosV1Handler(req: Request, res: Response): Prom
       fontesPorUnidade(unidades, Date.now()),
       idsKapso.length ? prisma.whatsappCostKapsoDaily.findMany({ where: { unitId: { in: idsKapso }, date: janelaDeDatas }, select: { unitId: true, date: true, category: true, volume: true, costUsd: true } }) : Promise.resolve([]),
       // a marca de sync (não as linhas de custo: dia sem mensagem cobrável não tem linha, e a fonte está viva mesmo assim)
-      idsKapso.length ? prisma.whatsappCostKapsoSync.findMany({ where: { unitId: { in: idsKapso } }, select: { unitId: true, desde: true, sincronizadoEm: true } }) : Promise.resolve([]),
+      idsKapso.length ? prisma.whatsappCostKapsoSync.findMany({ where: { unitId: { in: idsKapso } }, select: { unitId: true, desde: true, ate: true } }) : Promise.resolve([]),
     ]);
-    for (const k of resumoKapso) ultimos.set(k.unitId, { primeiro: k.desde, sync: k.sincronizadoEm });
+    // a janela CONHECIDA é a da MARCA ({desde, ate}): dia fora dela é «ainda não sincronizado» (ou sem dado), nunca US$ 0. `sync` = o dia seguinte ao último completo (`janelaConhecida` tira 1 dia)
+    for (const k of resumoKapso) ultimos.set(k.unitId, { primeiro: k.desde, sync: new Date(k.ate.getTime() + 86_400_000) });
     const moedas = await moedasDeQuemTemCusto([...ultimos.keys()].filter((id) => !idsKapso.includes(id)));
     for (const id of idsKapso) if (ultimos.has(id)) moedas.set(id, 'USD'); // a Kapso cobra em USD (tarifa pública em dólar)
     const custoKapso = new Map<string, LinhaDeCusto[]>();
+    const semTarifa = new Map<string, number>();
     for (const l of linhasKapso) {
       // custo null = categoria sem tarifa na data: o dia fica FORA do custo (nunca um zero inventado) — o aviso diz
-      if (l.costUsd === null) continue;
+      if (l.costUsd === null) {
+        semTarifa.set(l.unitId, (semTarifa.get(l.unitId) ?? 0) + l.volume);
+        continue;
+      }
       const dele = custoKapso.get(l.unitId) ?? [];
       dele.push({ dia: l.date.toISOString().slice(0, 10), categoria: l.category.toUpperCase(), tipo: 'REGULAR', volume: l.volume, custo: Number(l.costUsd) });
       custoKapso.set(l.unitId, dele);
@@ -279,7 +285,7 @@ export async function whatsappCustosV1Handler(req: Request, res: Response): Prom
     }
     const dados = unidades.map((u) => {
       const ult = ultimos.get(u.id);
-      return montarCustosDaUnidade({ slug: u.slug, nome: u.name }, moedas.get(u.id) ?? null, (unidadeUsaKapso(u.slug) ? custoKapso.get(u.id) : doUnit.get(u.id)) ?? [], periodo, granularidade, comparar, janelaConhecida(ult?.primeiro ?? null, ult?.sync ?? null));
+      return montarCustosDaUnidade({ slug: u.slug, nome: u.name }, moedas.get(u.id) ?? null, (comCustoDaKapso(u) ? custoKapso.get(u.id) : doUnit.get(u.id)) ?? [], periodo, granularidade, comparar, janelaConhecida(ult?.primeiro ?? null, ult?.sync ?? null));
     });
     // o mais antigo entre as unidades: o que a conta inteira já tem (cada unidade traz o dela em dados)
     const completos = dados.map((d) => d.completoAte).filter((x): x is string => !!x).sort();
@@ -297,7 +303,8 @@ export async function whatsappCustosV1Handler(req: Request, res: Response): Prom
           'Os dias do custo são os baldes diários da Meta (UTC); períodos como hoje e 7d contam o dia de Belém.',
           'Dia fora de completoDesde..completoAte (por unidade: antes da 1ª linha sincronizada, ou depois do último dia completo) ainda não chegou da Meta: o valor vai null, nunca zero. Na comparação, só o trecho que chegou nos dois lados entra (veja comparacao.cortadoEm).',
           ...dados.filter((d) => d.moeda === null).map((d) => `${d.unidade}: sem custo sincronizado (veja fontes).`),
-          ...unidades.filter((u) => unidadeUsaKapso(u.slug)).map((u) => `${u.slug}: custo ESTIMADO pela Kapso — mensagens cobráveis (as que a Meta marca como billable) × a tarifa pública da Meta para o Brasil na data, em dólar; não é a fatura. O número é o do WhatsApp conectado na Kapso (o do CRM).`),
+          ...unidades.filter((u) => (semTarifa.get(u.id) ?? 0) > 0).map((u) => `${u.slug}: ${semTarifa.get(u.id)} mensagem(ns) cobrável(is) de categoria SEM tarifa na tabela pública ficaram FORA do custo (o total está subestimado; atualize lib/whatsapp-tarifas.ts).`),
+          ...unidades.filter((u) => comCustoDaKapso(u)).map((u) => `${u.slug}: custo ESTIMADO pela Kapso — mensagens cobráveis (as que a Meta marca como billable) × a tarifa pública da Meta para o Brasil na data, em dólar; não é a fatura. O número é o do WhatsApp conectado na Kapso (o do CRM).`),
         ],
       }),
     );

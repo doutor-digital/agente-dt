@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { comCredencialResolvida, titularesDeWaba } from '../lib/whatsapp-credencial.js';
-import { sincronizarCustoKapso, unidadeUsaKapso } from '../lib/whatsapp-custo-kapso.js';
+import { numeroDaKapso, sincronizarCustoKapso } from '../lib/whatsapp-custo-kapso.js';
 import {
   fetchPricingAnalytics,
   fetchTemplateAnalytics,
@@ -293,7 +293,15 @@ export async function syncAllUnitsWhatsappCosts(
   const units = resolvidas.filter((u) => titulares.get(u.metaWabaId ?? '') === u.slug).map(({ id, slug, metaWabaId, metaAccessToken }) => ({ id, slug, metaWabaId, metaAccessToken }));
 
   const results: SyncUnitResult[] = [];
-  for (const u of options.dryRun ? [] : ativas.filter((x) => unidadeUsaKapso(x.slug))) {
+  // (um número da Kapso dividido entre 2 unidades ativas é lido UMA vez, na primeira por slug: `ativas` já vem ordenada)
+  const numerosJaLidos = new Set<string>();
+  const daKapso = ativas.filter((x) => {
+    const n = numeroDaKapso(x.slug);
+    if (!n || numerosJaLidos.has(n)) return false;
+    numerosJaLidos.add(n);
+    return true;
+  });
+  for (const u of options.dryRun ? [] : daKapso) {
     const k = await sincronizarCustoKapso(u);
     results.push({
       unitId: u.id, unitSlug: u.slug, ok: k.ok || k.motivo === 'em_andamento', pricingRowsUpserted: k.linhasGravadas, templateRowsUpserted: 0, totalCostUsd: 0, currency: 'USD', currencyError: null, totalVolume: k.mensagens,
