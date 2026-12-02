@@ -6,7 +6,8 @@ import { env } from '../lib/env.js';
 import { resolveOpenAIApiKey } from './openai.service.js';
 import { classificarErroDaOpenAI, FalhaDeTranscricao } from '../lib/falha-de-audio.js';
 import { opsAlert } from '../lib/ops-alert.js';
-import { ehEcoDeInstrucao, INSTRUCAO_ANTIGA_DE_TRANSCRICAO, mediaLogprob, modeloDeTranscricao } from '../lib/transcricao-modelo.js';
+import { mediaLogprob, modeloDeTranscricao } from '../lib/transcricao-modelo.js';
+import { modelosDeReserva, motivoDeRejeicao, resumoDaRecuperacao, valeTentarOutroModelo, type TentativaDeTranscricao } from '../lib/transcricao-recuperacao.js';
 
 const TRANSCRIBE_URL = 'https://api.openai.com/v1/audio/transcriptions';
 
@@ -17,6 +18,26 @@ const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 export interface TranscriptionResult {
   text: string;
   durationMs: number;
+  /** modelo que entregou o texto */
+  modelo: string;
+  /** só quando o modelo principal falhou e outro salvou o áudio: o que foi tentado, para o rastro (sem o conteúdo da fala) */
+  recuperado?: string;
+}
+
+/** O que cada tentativa devolve: o texto, ou o erro que o chamador veria se esta fosse a única tentativa. */
+type Tentativa = { ok: true; text: string } | { ok: false; erro: Error; falha: string; retentavel: boolean };
+
+async function tentarModelo(audio: Buffer, ext: string, apiKey: string, modelo: string, language: string, timeoutMs: number): Promise<Tentativa> {
+  let text: string;
+  try {
+    text = await pedirTranscricao(audio, ext, apiKey, modelo, language, timeoutMs);
+  } catch (err) {
+    const erro = err instanceof Error ? err : new Error(String(err));
+    return { ok: false, erro, falha: erro.message.slice(0, 120), retentavel: valeTentarOutroModelo(err) };
+  }
+  const motivo = motivoDeRejeicao(text);
+  if (motivo) return { ok: false, erro: new Error(`Transcrição ininteligível (${motivo})`), falha: motivo, retentavel: true };
+  return { ok: true, text };
 }
 
 export async function transcribeAudio(
@@ -61,49 +82,67 @@ export async function transcribeAudio(
 
   const ext = detectAudioExt(audioBuf);
 
-  const form = new FormData();
-  form.append('file', audioBuf, { filename: `audio.${ext}`, contentType: `audio/${ext}` });
-  form.append('model', TRANSCRIBE_MODEL);
-  form.append('language', language);
   // Sem `prompt`: em áudio mudo/curto o modelo devolve o PRÓPRIO texto de instrução como se fosse fala (Lia, 04/11; Caxias,
   // lead 2823748, 13/11 — a Sofia respondeu "a transcrição veio genérica"). O alfabeto estranho que o prompt evitava é pego abaixo.
-  form.append('response_format', 'json');
+  const tentativas: TentativaDeTranscricao[] = [];
+  const primeira = await tentarModelo(audioBuf, ext, apiKey, TRANSCRIBE_MODEL, language, 60_000);
+  let modelo = TRANSCRIBE_MODEL;
+  let text: string | null = null;
+  let recuperado: string | undefined;
 
-  let res: { data: { text: string } };
+  if (primeira.ok) {
+    text = primeira.text;
+  } else {
+    tentativas.push({ modelo: TRANSCRIBE_MODEL, falha: primeira.falha });
+    // Falha de saldo/chave não melhora com outro modelo da mesma conta: desiste na hora, como sempre fez.
+    if (primeira.retentavel) {
+      for (const outro of modelosDeReserva(TRANSCRIBE_MODEL)) {
+        const t = await tentarModelo(audioBuf, ext, apiKey, outro, language, 30_000);
+        if (t.ok) {
+          text = t.text;
+          modelo = outro;
+          recuperado = resumoDaRecuperacao(outro, tentativas);
+          break;
+        }
+        tentativas.push({ modelo: outro, falha: t.falha });
+        // Saldo/chave que aparecer no meio do caminho encerra a cadeia: o próximo modelo, na mesma conta, recusaria igual.
+        if (!t.retentavel) break;
+      }
+    }
+    if (text === null) {
+      logger.warn({ bytes: audioBuf.byteLength, ext, tentativas }, 'transcrição falhou em todos os modelos tentados — tratando como áudio inaudível');
+      if (tentativas.length > 1) primeira.erro.message += ` (tentei também: ${tentativas.slice(1).map((t) => t.modelo).join(', ')})`;
+      throw primeira.erro;
+    }
+    logger.info({ bytes: audioBuf.byteLength, ext, modelo, tentativas }, 'transcrição recuperada por outro modelo');
+  }
+
+  logger.info(
+    { chars: text.length, bytes: audioBuf.byteLength, ext, modelo, ms: Math.round(performance.now() - t0) },
+    'áudio transcrito',
+  );
+  return { text, durationMs: Math.round(performance.now() - t0), modelo, ...(recuperado ? { recuperado } : {}) };
+}
+
+/** Uma chamada ao endpoint de transcrição com o modelo dado. Lança `FalhaDeTranscricao` quando a OpenAI recusa. */
+async function pedirTranscricao(audio: Buffer, ext: string, apiKey: string, modelo: string, language: string, timeoutMs: number): Promise<string> {
+  const form = new FormData();
+  form.append('file', audio, { filename: `audio.${ext}`, contentType: `audio/${ext}` });
+  form.append('model', modelo);
+  form.append('language', language);
+  form.append('response_format', 'json');
   try {
-    res = await axios.post<{ text: string }>(TRANSCRIBE_URL, form, {
-      headers: {
-        ...form.getHeaders(),
-        Authorization: `Bearer ${apiKey}`,
-      },
-      timeout: 60_000,
+    const res = await axios.post<{ text: string }>(TRANSCRIBE_URL, form, {
+      headers: { ...form.getHeaders(), Authorization: `Bearer ${apiKey}` },
+      timeout: timeoutMs,
       maxContentLength: Infinity,
       maxBodyLength: Infinity,
     });
+    return (res.data?.text ?? '').trim();
   } catch (err) {
     return falhaDaOpenAI(err);
   }
-
-  const text = (res.data?.text ?? '').trim();
-  if (text && !pareceportugues(text)) {
-    logger.warn(
-      { text: text.slice(0, 120), bytes: audioBuf.byteLength, ext },
-      'transcrição saiu em alfabeto estranho — tratando como áudio inaudível',
-    );
-    throw new Error('Transcrição ininteligível (alfabeto não-latino)');
-  }
-  // rede: se mesmo assim sair o texto de instrução antigo, não é fala do paciente — mesmo caminho do "não deu para ouvir"
-  if (text && ehEcoDeInstrucao(text, INSTRUCAO_ANTIGA_DE_TRANSCRICAO)) {
-    logger.warn({ text: text.slice(0, 120), bytes: audioBuf.byteLength, ext }, 'transcrição é eco do texto de instrução — tratando como áudio inaudível');
-    throw new Error('Transcrição ininteligível (eco do texto de instrução)');
-  }
-  logger.info(
-    { chars: text.length, bytes: audioBuf.byteLength, ext, ms: Math.round(performance.now() - t0) },
-    'áudio transcrito',
-  );
-  return { text, durationMs: Math.round(performance.now() - t0) };
 }
-
 
 /**
  * Erro do POST na OpenAI → FalhaDeTranscricao (e alerta de saldo). O axios diz só "status code 429"; o motivo (saldo × limite por
@@ -209,18 +248,6 @@ async function transcreverGpt4o(
   } catch (err) {
     return falhaDaOpenAI(err);
   }
-}
-
-/**
- * Modelo do tipo Whisper alucina quando o áudio é curto, mudo ou ruidoso — e a
- * alucinação costuma sair em outro alfabeto (cirílico, árabe, CJK). Texto de
- * paciente brasileiro é esmagadoramente latino; se não for, não dá pra confiar.
- */
-function pareceportugues(text: string): boolean {
-  const letras = text.replace(/[^\p{L}]/gu, '');
-  if (letras.length === 0) return false;
-  const latinas = letras.replace(/[^\p{Script=Latin}]/gu, '').length;
-  return latinas / letras.length >= 0.8;
 }
 
 function detectAudioExt(buf: Buffer): string {
