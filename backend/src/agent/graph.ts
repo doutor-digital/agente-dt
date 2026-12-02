@@ -31,6 +31,7 @@ import { deveTentarDeNovo } from './politica-de-falha.js';
 import { FLOW_VERSION_ATUAL, fatosDoTurnoAtual, gravarFatosDasFerramentas } from './fatos-do-turno.js';
 import { comInstrucaoNoFim, decidirDaValidacao, validarAntesDeEnviarEstado } from './validar-antes-de-enviar.js';
 import { instrucaoDeCorrecao, validarResposta } from './validar-resposta.js';
+import { INSTRUCAO_RESPONDER, criarFerramentaResponder, extrairResponder, respostaEstruturadaEstado, type RespostaEstruturada } from './responder-tool.js';
 import { semDiminutivo } from '../lib/sem-diminutivo.js';
 import { semIntimidade } from '../lib/sem-intimidade.js';
 import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor-hernia.js';
@@ -592,6 +593,8 @@ export async function montarPrefixoAnthropic(unit: Unit, recorder: TraceRecorder
   // keepalive grava uma entrada de cache que ninguém lê — gasto pelo gasto. No
   // atendimento quem tira o leadId do schema é o fixarLeadDaConversa; aqui não há
   // lead, então a mesma poda entra na mão.
+  // Mesmo conjunto de tools do atendimento (senão o aquecimento grava um prefixo que ninguém lê): `responder` só com a chave `resposta-estruturada` ligada.
+  if (respostaEstruturadaEstado(unit.slug) === 'ligado') tools.push(criarFerramentaResponder());
   for (const t of tools) esconderLeadIdDoModelo(t);
   limparSchemaDoModelo(tools);
   const modelName = unit.anthropicModel || 'claude-opus-4-8';
@@ -673,6 +676,11 @@ export async function buildAgentGraph(
     recorder,
     unit,
   );
+
+  // Chave `resposta-estruturada` (piloto): a ferramenta `responder` entra no conjunto SÓ com a chave ligada — nas outras unidades as tools (e o prefixo
+  // de cache da Anthropic, em que elas vêm antes do prompt) ficam exatamente como estavam.
+  const respostaEstruturadaLigada = respostaEstruturadaEstado(unit.slug) === 'ligado';
+  if (respostaEstruturadaLigada) tools.push(criarFerramentaResponder());
 
   // Comprovante em foto/PDF: só a equipe confirma. Nas unidades com taxa de reserva (Boa Vista, decisão do João de 03/11/2026) a IA
   // marca quando o CÓDIGO aceita o comprovante (lib/comprovante-pix.ts) e a equipe confere o extrato depois. O agentNode preenche
@@ -994,7 +1002,8 @@ export async function buildAgentGraph(
     }
     // A referência à leitura do comprovante (`[comprovante-lido:…]`) é para o CÓDIGO: o modelo lê só a transcrição.
     // Volta do `validar`: a instrução de correção entra no FIM do prompt (o começo, as ferramentas e o cache não mudam).
-    const sistemaDoTurno = paraValidar.instrucaoPendente ? comInstrucaoNoFim(systemMessage, paraValidar.instrucaoPendente) : systemMessage;
+    const instrucoesDoFim = [respostaEstruturadaLigada ? INSTRUCAO_RESPONDER : null, paraValidar.instrucaoPendente].filter(Boolean).join('\n\n');
+    const sistemaDoTurno = instrucoesDoFim ? comInstrucaoNoFim(systemMessage, instrucoesDoFim) : systemMessage;
     // A instrução NÃO é apagada aqui: se a correção pede uma ferramenta (agendar_consulta), a volta seguinte do agente também a lê. Quem apaga é o `validar`.
     const finalMessages: BaseMessage[] = [sistemaDoTurno, ...(unit.spineBookingRequiresPayment ? janela.map(semAReferenciaDoComprovante) : janela)];
 
@@ -1238,6 +1247,26 @@ export async function buildAgentGraph(
       }
     }
     const latency = Math.round(performance.now() - t0);
+
+    // Resposta estruturada (chave `resposta-estruturada`): a chamada de `responder`, sozinha, VIRA a resposta de texto (só `mensagem` vai adiante) e segue por
+    // todas as travas de sempre; os campos declarados vão ao estado para o `validar`. Texto puro (modelo não chamou) vale como antes — o rastro conta.
+    let respostaEstruturada: RespostaEstruturada | null = null;
+    if (respostaEstruturadaLigada) {
+      const ex = extrairResponder(response);
+      if (ex.tipo === 'ok') {
+        respostaEstruturada = ex.resposta;
+        await recorder.step({
+          kind: 'THINKING',
+          title: `🧾 Resposta estruturada: afirmaMarcacao=${ex.resposta.afirmaMarcacao}, pedeHumano=${ex.resposta.pedeHumano}${ex.resposta.horarioCitado ? `, horário ${ex.resposta.horarioCitado}` : ''}`,
+          payload: { campos: { ...ex.resposta, mensagem: undefined }, descartado: aiTextFromContent(response.content).slice(0, 300) },
+        });
+        response = new AIMessage({ content: ex.resposta.mensagem });
+      } else if (ex.tipo === 'invalida') {
+        await recorder.step({ kind: 'ERROR', title: `🧾 responder com campos inválidos (${ex.erro}) — a ferramenta segue como outra qualquer`, payload: { erro: ex.erro } });
+      } else if (ex.tipo === 'nao-chamou' && (response.tool_calls ?? []).length === 0) {
+        await recorder.step({ kind: 'THINKING', title: '🧾 O modelo respondeu em texto puro (não chamou `responder`) — vale o texto', payload: { modelo: modelName } });
+      }
+    }
 
     const toolCalls = response.tool_calls ?? [];
     if (toolCalls.length === 0) {
@@ -1986,7 +2015,12 @@ export async function buildAgentGraph(
 
       // resposta do modelo (não do passe de alerta nem texto fixo do código): o `validar` pode conferir
       paraValidar.pular = respostaFixa || passouPorSinal || textoDoCodigo;
-      return { messages: [response], decision: guard.text } satisfies Partial<AgentStateType>;
+      return {
+        messages: [response],
+        decision: guard.text,
+        // o que o modelo declarou em `responder`: o `validar` só o usa se o texto final ainda for a própria mensagem
+        ...(respostaEstruturada ? { fatosDoTurno: { traceId: state.traceId || recorder.traceId, resposta: respostaEstruturada }, flowVersion: FLOW_VERSION_ATUAL } : {}),
+      } satisfies Partial<AgentStateType>;
     }
 
     return { messages: [response] } satisfies Partial<AgentStateType>;
@@ -2018,6 +2052,7 @@ export async function buildAgentGraph(
     const entrada = {
       texto,
       fatos: fatosDoTurnoAtual(state.fatosDoTurno, state.traceId || recorder.traceId),
+      resposta: fatosDoTurnoAtual(state.fatosDoTurno, state.traceId || recorder.traceId)?.resposta ?? null,
       resultadosDeFerramentas: state.messages.filter((m) => m.getType() === 'tool').map(tratar),
       falasDeFora: state.messages.filter((m) => m.getType() === 'human').map(tratar),
       prompt: paraValidar.prompt,

@@ -15,6 +15,7 @@ import { avaliarChamadaFinal } from './cta-final.js';
 import { afirmaConfirmacao } from './confirmacao-so-com-crm.js';
 import { normalizar } from '../lib/prometeu-sem-marcar.js';
 import { horariosDoResultado, type FatosDoTurno } from './fatos-do-turno.js';
+import type { RespostaEstruturada } from './responder-tool.js';
 
 export type MotivoDaValidacao =
   | 'marcacao-sem-crm'
@@ -22,7 +23,8 @@ export type MotivoDaValidacao =
   | 'sem-proximo-passo'
   | 'preco-divergente'
   | 'endereco-divergente'
-  | 'convenio-sem-lista';
+  | 'convenio-sem-lista'
+  | 'passa-sem-pausar';
 
 export interface Achado {
   motivo: MotivoDaValidacao;
@@ -57,6 +59,8 @@ export interface EntradaDaValidacao {
     conveniosAceitos?: readonly string[] | null;
   };
   pacienteEncerrou?: boolean;
+  /** O que o modelo declarou em `responder` (chave `resposta-estruturada`); só vale se `texto` for a própria `mensagem` (nenhuma trava a reescreveu). */
+  resposta?: RespostaEstruturada | null;
   /** O modelo pausou a IA neste turno (passou à equipe): a resposta é aviso de passagem, sem pergunta de venda nem horário de consulta. */
   pausouNoTurno?: boolean;
 }
@@ -95,6 +99,64 @@ function checarMarcacao(e: EntradaDaValidacao): Achado | null {
 function afirmaConfirmacaoComHorario(texto: string) {
   const p = afirmaConfirmacao(texto, { estrito: true });
   return p && /\d{1,2}(?::\d{2}|h)/.test(texto) ? p : null;
+}
+
+// ── campos declarados em `responder` (PR 3) ───────────────────────────────────────────────────────────────────────────────
+const mesmoTexto = (a: string, b: string) => normalizar(a).replace(/\s+/g, ' ').trim() === normalizar(b).replace(/\s+/g, ' ').trim();
+
+/** As declarações só valem para o texto que o modelo declarou: se uma trava reescreveu a resposta, as regras de texto assumem. */
+function declaracao(e: EntradaDaValidacao): RespostaEstruturada | null {
+  return e.resposta && mesmoTexto(e.resposta.mensagem, e.texto) ? e.resposta : null;
+}
+
+function checarDeclaracoes(e: EntradaDaValidacao): Achado[] {
+  const d = declaracao(e);
+  if (!d) return [];
+  const out: Achado[] = [];
+  const bloco = blocoDaConsulta(e.prompt);
+  const consultaNoCartao = !!bloco && /Consulta CONFIRMADA agora no sistema da cl[íi]nica|Este paciente TEM consulta marcada|Pr[óo]ximo agendamento:/.test(e.prompt);
+  if (d.afirmaMarcacao && !e.fatos?.marcouNoCrm && !consultaNoCartao) {
+    out.push({
+      motivo: 'marcacao-sem-crm',
+      detalhe: 'declarou afirmaMarcacao=true e nenhuma ferramenta marcou neste turno nem há consulta no cartão',
+      barra: true,
+      instrucao: 'Você declarou que a consulta está marcada, mas nenhuma consulta foi marcada. Se o paciente já escolheu dia e horário e confirmou, chame agendar_consulta antes; senão, não afirme marcação e pergunte o que falta.',
+    });
+  }
+  if (d.horarioCitado) {
+    const citados = horasEm(d.horarioCitado);
+    const origem = new Set<string>();
+    const somar = (t: string) => horasEm(t).forEach((h) => origem.add(h));
+    for (const h of e.fatos?.horariosOferecidos ?? []) somar(h.slice(11));
+    for (const r of e.resultadosDeFerramentas) {
+      for (const h of horariosDoResultado(r)) somar(h.slice(11));
+      somar(r);
+    }
+    for (const f of e.falasDeFora) somar(f);
+    if (bloco) marcasDoQuando(bloco).horas.forEach((h) => origem.add(h));
+    if (e.fatos?.marcouNoCrm?.hora) somar(e.fatos.marcouNoCrm.hora);
+    const orfas = [...citados].filter((h) => !origem.has(h));
+    if (orfas.length > 0) {
+      out.push({
+        motivo: 'horario-fora-da-consulta',
+        detalhe: `declarou horarioCitado ${orfas.join(', ')}, que nenhuma consulta de agenda devolveu nem o paciente disse`,
+        barra: true,
+        instrucao: `O horário ${orfas.join(', ')} que você citou NÃO veio da consulta à agenda. Ofereça SÓ horários devolvidos por consultar_horarios.`,
+      });
+    }
+  }
+  if (d.pedeHumano && !e.pausouNoTurno) {
+    out.push({
+      motivo: 'passa-sem-pausar',
+      detalhe: 'declarou pedeHumano=true mas pausar_ia não foi chamada neste turno (a conversa não passou à equipe de verdade)',
+      barra: true,
+      instrucao: 'Você declarou que a conversa passa à equipe, mas a IA não foi pausada. Chame pausar_ia (com o motivo) antes de responder.',
+    });
+  }
+  if (!d.perguntaFinal?.trim() && !d.pedeHumano && !e.pacienteEncerrou) {
+    out.push({ motivo: 'sem-proximo-passo', detalhe: 'declarou perguntaFinal vazia sem passar à equipe nem encerrar', barra: false, instrucao: '' });
+  }
+  return out;
 }
 
 // ── horário citado ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -325,6 +387,11 @@ export function validarResposta(e: EntradaDaValidacao): Achado[] {
     } catch {
       // uma regra com defeito não pode segurar a resposta ao paciente
     }
+  }
+  try {
+    out.push(...checarDeclaracoes({ ...e, texto }).filter((a) => !out.some((o) => o.motivo === a.motivo && o.barra === a.barra)));
+  } catch {
+    // declaração com defeito não segura a resposta
   }
   return out;
 }
