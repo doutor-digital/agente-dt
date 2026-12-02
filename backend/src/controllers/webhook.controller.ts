@@ -1974,12 +1974,22 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     return TURNO_PULADO;
   }
 
+  // O preparo do turno (da abertura de `processarTurno` até chamar o grafo) vira UM passo no histórico, com o tempo de cada fase: é de onde
+  // saem os ~12 s «antes de pensar» e, sem isto, ninguém sabe qual fase pesa. Os marcos contam desde `inicioDoTurno`.
+  const marcos: Record<string, number> = { portas: Date.now() - inicioDoTurno };
+  const marcar = (fase: string): void => {
+    marcos[fase] = Date.now() - inicioDoTurno;
+  };
+  // Montar o grafo (configuração, regras de campo, ferramentas) não depende do histórico do Evolution nem da conversa oficial: começa já
+  // e é esperado só na hora de chamar o grafo. O `.then` com 2 braços marca a rejeição como tratada (quem a lança é o `await` mais abaixo).
+  const grafoP = buildAgentGraph(recorder, unit, leadId);
+  grafoP.then(() => marcar('grafo'), () => undefined);
   // Unidade no WhatsApp Lite com o número também no Evolution (só leitura): na 1ª resposta, a conversa antiga do
   // paciente vai para a memória do lead. Unidade sem `HISTORICO_EVO` sai na hora; falha nunca segura o turno (≤ 4 s).
   if (isChatMessage) await historicoDoWhatsappNaMemoria(unit, leadId);
+  marcar('historico');
 
   try {
-    const graph = await buildAgentGraph(recorder, unit, leadId);
     const threadId = buildThreadId(unit.slug, leadId);
 
     // Mensagem que parece dar ORDEM à IA não bloqueia o atendimento — paciente
@@ -2033,6 +2043,7 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     // Unidade com taxa de reserva: a foto/PDF que o Lite deixou só na rota oficial (o webhook trouxe apenas o aviso de mídia) é lida pelo
     // servidor e guardada no banco, como no salesbot — sem isto o comprovante do Lite nunca chegava à trava (lib/anexos-do-turno.ts).
     // Turno sem aviso de mídia: só ENTREGA o comprovante que ficou lido e sem entregar (lido com a IA pausada) — a Sofia o vê quando volta.
+    marcar('conversaOficial');
     const anexosDaRotaOficial = isChatMessage
       ? await lerAnexosDoTurno(unit, leadId, conversaLida.msgs, recorder, temMidiaSemArquivo(humanMessage) ? {} : { soEntregar: true })
       : { texto: '', paraEntregar: [] as string[], msgs: conversaLida.msgs };
@@ -2074,6 +2085,15 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
       esquecerFalhasDoLite(chaveDoAudio);
     }
     const entradaDoModelo = [blocoOficial, anexosDaRotaOficial.texto, mensagemParaIa, marcaDeAudioLite].filter(Boolean).join('\n\n');
+    marcar('anexos');
+    const graph = await grafoP; // quase sempre já pronto: montou enquanto a conversa oficial era lida
+    marcar('grafoPronto');
+    // Uma linha por turno: o preparo inteiro e onde ele foi (ms desde a abertura do turno). Medir antes de mexer mais (PR 1 do arq-langgraph).
+    await recorder.step({
+      kind: 'THINKING',
+      title: `⏱ Preparo do turno: ${((Date.now() - inicioDoTurno) / 1000).toFixed(1)} s`,
+      payload: { marcosMs: { ...marcos }, totalMs: Date.now() - inicioDoTurno },
+    });
 
     const result = await comTurnoEmAndamento(() => graph.invoke(
       {
