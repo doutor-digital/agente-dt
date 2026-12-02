@@ -56,7 +56,7 @@ const TOKEN = 'EAAG-token-secreto-nao-pode-vazar';
 type Un = { id: string; slug: string; name: string; metaWabaId: string | null; metaAccessToken: string | null; igUserId: null; igAccessToken: null; isActive?: boolean };
 let unidades: Un[] = [];
 let linhasModelo: Array<Record<string, any>> = [];
-let linhasCrm: Array<{ dia: string; modelo: string; idioma: string; status: number; n: number }> = [];
+let linhasCrm: Array<{ dia: string; modelo: string; idioma: string; status: number; saiu: boolean; n: number }> = [];
 const dia = (s: string) => new Date(`${s}T00:00:00Z`);
 const SYNC = new Date(Date.now() - 3600_000);
 
@@ -109,16 +109,16 @@ function resp() {
 const pedido = (query: Record<string, string> = {}) => ({ query, method: 'GET', ip: '1.1.1.1', get: (n: string) => ({ 'x-cw-token': 'admin', 'x-cw-client': 'c', 'x-cw-uid': 'u@dd.com' } as Record<string, string>)[n.toLowerCase()] }) as unknown as Request;
 const asRes = (r: ReturnType<typeof resp>) => r as unknown as Response;
 const PERIODO = { de: '2026-11-01', ate: '2026-11-14' };
-const crm = (modelo: string, d: string, status: number, n: number) => ({ dia: d, modelo, idioma: 'pt_BR', status, n });
+const crm = (modelo: string, d: string, status: number, n: number, saiu = true) => ({ dia: d, modelo, idioma: 'pt_BR', status, saiu, n });
 
 // ── a regra da credencial ────────────────────────────────────────────────────────────────────────
 
-test('credencial: WABA = a da unidade, senão a do CRM; token = META_WA_TOKEN_<SUF> › META_ADS_TOKEN_<SUF> › o da unidade › META_WA_TOKEN', () => {
+test('credencial: WABA = a da unidade, senão a do CRM; token = META_WA_TOKEN_<SUF> › o da unidade › META_ADS_TOKEN_<SUF> › META_WA_TOKEN', () => {
   const env = { META_WA_TOKEN_PARAUAPEBAS: 'wa', META_ADS_TOKEN_PARAUAPEBAS: 'ads', META_WA_TOKEN: 'global' };
   const u = { slug: A, metaWabaId: 'W-UNIDADE', metaAccessToken: 'da-unidade' };
   const ordem = (e: Record<string, string>) => { const c = C.credencialDoWhatsapp(u, e, 'W-CRM'); return c.ok ? [c.origemToken, c.token, c.wabaId, c.origemWaba] : c; };
   assert.deepEqual(ordem(env), ['env_whatsapp', 'wa', 'W-UNIDADE', 'unidade']);
-  assert.deepEqual(ordem({ META_ADS_TOKEN_PARAUAPEBAS: 'ads', META_WA_TOKEN: 'global' }), ['env_anuncios', 'ads', 'W-UNIDADE', 'unidade']);
+  assert.deepEqual(ordem({ META_ADS_TOKEN_PARAUAPEBAS: 'ads', META_WA_TOKEN: 'global' }), ['unidade', 'da-unidade', 'W-UNIDADE', 'unidade'], 'o token da unidade vem antes do de anúncios');
   assert.deepEqual(ordem({ META_WA_TOKEN: 'global' }), ['unidade', 'da-unidade', 'W-UNIDADE', 'unidade']);
   const semToken = C.credencialDoWhatsapp({ ...u, metaAccessToken: null }, { META_WA_TOKEN: 'global' }, null);
   assert.deepEqual(semToken.ok && [semToken.origemToken, semToken.token], ['env_global', 'global']);
@@ -181,7 +181,7 @@ test('conta do aplicativo (is_on_biz_app): código modelos_conta_app_business, n
   const u = r.corpo.dados.unidades[0];
   assert.equal(u.insights.estado, 'conta_app_business');
   assert.equal(u.fonteDosNumeros, 'crm');
-  assert.deepEqual(u.totais, { enviadas: 19, entregues: 16, lidas: 9, falhas: 1, cliques: null, taxaEntrega: 84.21, taxaLeitura: 56.25, taxaClique: null });
+  assert.deepEqual(u.totais, { registradas: 19, enviadas: 19, naoSairam: 0, entregues: 16, lidas: 9, falhas: 1, cliques: null, taxaEntrega: 84.21, taxaLeitura: 56.25, taxaClique: null });
   assert.deepEqual(u.modelos.map((m: any) => [m.nome, m.enviadas, m.entregues, m.lidas, m.falhas, m.cliques]), [['parau_lembrete', 15, 12, 5, 1, null], ['parau_convite', 4, 4, 4, 0, null]]);
   assert.equal(r.corpo.fontes[0].estado, 'parcial');
   assert.equal(r.corpo.fontes[0].fonte, 'whatsapp_modelos');
@@ -209,7 +209,7 @@ test('conta do aplicativo SEM envio registrado pelo CRM: sem número (null), mas
   await whatsappModelosV1Handler(pedido({ ...PERIODO, unidade: A }), asRes(r));
   const u = r.corpo.dados.unidades[0];
   assert.deepEqual([u.insights.estado, u.fonteDosNumeros, u.totais, u.modelos], ['conta_app_business', null, null, []]);
-  assert.ok(r.corpo.avisos.some((x: string) => x.includes('ainda não há envio de modelo registrado pelo CRM')));
+  assert.ok(r.corpo.avisos.some((x: string) => x.includes('não há envio de modelo registrado pelo CRM neste período')));
 });
 
 test('conta da API (não é do aplicativo) com insights desligados: o motivo continua «insights desligados», e o CRM entra como número (modo registrado_pelo_crm)', async () => {
@@ -405,7 +405,7 @@ test('tipo da conta: «de aplicativo» só quando TODOS os números são; segue 
     assert.equal(chamadas.some((c) => c.includes('evil.example.com')), false);
     // a Graph travada: a rota de leitura rápida não espera
     _esquecerTipoDaConta();
-    globalThis.fetch = ((): Promise<Response> => new Promise(() => undefined)) as typeof fetch;
+    globalThis.fetch = (() => new Promise(() => undefined)) as unknown as typeof fetch;
     const t0 = Date.now();
     assert.equal(await tipoDaContaSemDemora({ metaWabaId: 'W-LENTA', metaAccessToken: TOKEN }, 80), 'desconhecido');
     assert.ok(Date.now() - t0 < 1000);
@@ -447,4 +447,225 @@ test('tela: o texto de «Pelo CRM» depende do MOTIVO (aplicativo, WABA dividida
   assert.match(ctx.textoPeloCrm!('conectar'), /ainda não está ligado às métricas da Meta/);
   assert.match(ctx.textoPeloCrm!('desligados'), /a Meta ainda não está liberando/);
   for (const e of ['conta_app_business', 'waba_compartilhada', 'conectar']) assert.ok(!/ainda não está liberando/.test(ctx.textoPeloCrm!(e)), e);
+});
+
+// ── 2ª volta da revisão ──────────────────────────────────────────────────────────────────────────
+
+test('token: o da UNIDADE vem antes de META_ADS_TOKEN_<SUF> (o de anúncios pode ter só ads_read e quebraria o custo de quem já sincroniza)', () => {
+  const u = { slug: A, metaWabaId: 'W-U', metaAccessToken: 'da-unidade' };
+  const c = C.credencialDoWhatsapp(u, { META_ADS_TOKEN_PARAUAPEBAS: 'ads', META_WA_TOKEN: 'global' }, null);
+  assert.deepEqual(c.ok && [c.origemToken, c.token], ['unidade', 'da-unidade']);
+  const so = C.credencialDoWhatsapp({ ...u, metaAccessToken: null }, { META_ADS_TOKEN_PARAUAPEBAS: 'ads' }, null);
+  assert.deepEqual(so.ok && [so.origemToken, so.token], ['env_anuncios', 'ads'], 'sem token na unidade, o de anúncios do ambiente serve');
+});
+
+test('titular da WABA dividida: escolhida — WHATSAPP_WABA_TITULAR manda; senão a DONA no banco (units.meta_waba_id); só então a 1ª por slug, com aviso no log', () => {
+  const lista = [
+    { slug: 'doutor-hernia-caxias', metaWabaId: null, metaAccessToken: 't' }, // herdou a WABA do CRM
+    { slug: 'doutor-hernia-petropolis', metaWabaId: 'W-X', metaAccessToken: 't' }, // dona no banco
+  ];
+  U.aplicarConfigs([cfg('doutor-hernia-caxias', 'CAXIAS', 41, 'W-X'), cfg('doutor-hernia-petropolis', 'PETROPOLIS', 42, null)]);
+  assert.equal(C.titularesDeWaba(lista, {}).get('W-X'), 'doutor-hernia-petropolis', 'a dona no banco, não a 1ª do alfabeto');
+  assert.equal(C.titularesDeWaba(lista, { WHATSAPP_WABA_TITULAR: 'doutor-hernia-caxias' }).get('W-X'), 'doutor-hernia-caxias', 'a escolha explícita vence');
+  assert.equal(C.titularesDeWaba(lista, { WHATSAPP_WABA_TITULAR: 'doutor-hernia-outra' }).get('W-X'), 'doutor-hernia-petropolis', 'listada que não tem a WABA não conta');
+  const duas = [{ slug: 'b-unidade', metaWabaId: 'W-Y', metaAccessToken: 't' }, { slug: 'a-unidade', metaWabaId: 'W-Y', metaAccessToken: 't' }];
+  assert.equal(C.titularesDeWaba(duas, {}).get('W-Y'), 'a-unidade', 'ninguém decidiu: a 1ª por slug (e o servidor avisa)');
+  assert.equal(C.titularesDeWaba(duas, { WHATSAPP_WABA_TITULAR: 'b-unidade' }).get('W-Y'), 'b-unidade');
+});
+
+test('CRM: mensagem com status 0 e SEM id do WhatsApp NÃO SAIU (recusada antes, ex.: saldo da Kapso esgotado): fora das enviadas, contada à parte e mostrada como problema', async () => {
+  const a = agregarModelosDoCrm([crm('m', '2026-11-25', 0, 59, false), crm('m', '2026-11-20', 2, 36), crm('m', '2026-11-20', 1, 20), crm('m', '2026-11-18', 3, 2, false)]);
+  assert.deepEqual([a.totais.registradas, a.totais.naoSairam, a.totais.enviadas, a.totais.entregues, a.totais.lidas, a.totais.falhas], [117, 59, 58, 56, 36, 2], 'a falha marcada pelo Chatwoot não é «não saiu»');
+  assert.equal(a.totais.taxaEntrega, 96.55, 'a taxa é sobre o que SAIU (56/58), não sobre o que o CRM tentou');
+  linhasCrm = [crm('parau_x', '2026-11-25', 0, 59, false), crm('parau_x', '2026-11-20', 2, 36)];
+  const r = resp();
+  await whatsappModelosV1Handler(pedido({ ...PERIODO, unidade: A }), asRes(r));
+  const u = r.corpo.dados.unidades[0];
+  assert.equal(u.naoSairam, 59);
+  assert.deepEqual([u.totais.enviadas, u.totais.naoSairam], [36, 59]);
+  assert.ok(r.corpo.avisos.some((x: string) => x.includes('59 mensagem(ns) de modelo NÃO saíram') && x.includes('saldo da Kapso')));
+  assert.equal(r.corpo.dados.totaisCrm.naoSairam, 59);
+});
+
+test('ZERO INVENTADO: leitura do CRM desligada, com falha, conta de várias clínicas ou sem conta = «não sei» com o motivo (registrosDoCrm), nunca «nenhum envio»; só leitura OK com zero diz zero', async () => {
+  const texto = async (leitor: any, quando?: () => void) => {
+    _usarLeitorDoCrm(leitor);
+    _esquecerModelosDoCrm();
+    quando?.();
+    const r = resp();
+    await whatsappModelosV1Handler(pedido({ ...PERIODO, unidade: A }), asRes(r));
+    return r.corpo;
+  };
+  const desligada = await texto(null);
+  assert.deepEqual([desligada.dados.unidades[0].registrosDoCrm.estado, desligada.dados.unidades[0].fonteDosNumeros], ['desligada', null]);
+  assert.ok(desligada.avisos.some((x: string) => x.includes('Isto não quer dizer que nenhum modelo foi enviado')));
+  assert.ok(!desligada.avisos.some((x: string) => x.includes('não há envio de modelo registrado')), 'não afirma «não há envio»');
+  assert.equal(desligada.fontes[0].estado, 'parcial', 'a fonte não finge que está ok');
+  const falha = await texto({ canaisDaConta: async () => [], modelosDaConta: async () => { throw new Error('x'); } });
+  assert.equal(falha.dados.unidades[0].registrosDoCrm.estado, 'indisponivel');
+  assert.ok(!falha.avisos.some((x: string) => x.includes('não há envio de modelo registrado')));
+  const zero = await texto({ canaisDaConta: async () => [], modelosDaConta: async () => [] });
+  assert.equal(zero.dados.unidades[0].registrosDoCrm.estado, 'ok');
+  assert.ok(zero.avisos.some((x: string) => x.includes('não há envio de modelo registrado pelo CRM neste período')), 'leu e deu zero: aí sim');
+});
+
+test('tela: sem a leitura do CRM a conta do aplicativo diz isso (não «ainda não há envio»); com a leitura e zero, diz zero; mensagens que não saíram viram problema com selo e aviso', async () => {
+  const { METRICAS_NA_PAGINA_JS } = await import('../lib/metricas-tela-js.js');
+  const vm = await import('node:vm');
+  const ctx = vm.createContext({ Intl, Date, Math, String, isFinite, isNaN }) as Record<string, (...a: any[]) => any>;
+  vm.runInContext(METRICAS_NA_PAGINA_JS, ctx);
+  const j = (x: unknown) => JSON.parse(JSON.stringify(x));
+  for (const estado of ['desligada', 'indisponivel', 'varias_unidades', 'sem_conta']) {
+    const s = j(ctx.situacaoDosModelos!({ estado: 'conta_app_business' }, { estado }));
+    assert.ok(!/ainda não há envio/.test(s.texto), estado);
+    assert.match(s.texto, /não consegui lê-los agora/);
+  }
+  assert.match(j(ctx.situacaoDosModelos!({ estado: 'conta_app_business' }, { estado: 'desligada' })).texto, /ainda não está ligada/);
+  assert.match(j(ctx.situacaoDosModelos!({ estado: 'conta_app_business' }, { estado: 'ok' })).texto, /ainda não há envio de modelo registrado/);
+  const fonte = j(ctx.situacaoDaFonte!({ fonte: 'whatsapp_modelos', estado: 'parcial', codigo: 'modelos_conta_app_business' }));
+  assert.ok(!/números mostrados/.test(fonte.texto), 'a aba de fontes não afirma que há números');
+  const { paginaDasMetricas } = await import('../lib/metricas-pagina.js');
+  const js = [...paginaDasMetricas('https://chatwoot.exemplo.test').matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!).pop()!;
+  assert.ok(js.includes("selo('Atenção: mensagens não saíram', 'ruim')") && js.includes('o WhatsApp nunca as recebeu'));
+});
+
+// ── custo do WhatsApp pela Kapso (decisão de 02/12) ──────────────────────────────────────────────
+
+test('Kapso: conta mensagens COBRÁVEIS por dia (UTC) e categoria, UMA por id (3 status com o mesmo preço = 1), sem id é descartada; tarifa pública por categoria e data', async () => {
+  const K = await import('../lib/whatsapp-custo-kapso.js');
+  const T = await import('../lib/whatsapp-tarifas.js');
+  const ts = (iso: string) => String(Date.parse(iso) / 1000);
+  const st = (billable: boolean, category: string) => ({ pricing: { billable, category } });
+  const msgs = [
+    { id: 'a', timestamp: ts('2026-12-01T10:00:00Z'), kapso: { statuses: [st(true, 'marketing'), st(true, 'marketing'), st(true, 'marketing')] } },
+    { id: 'a', timestamp: ts('2026-12-01T10:00:00Z'), kapso: { statuses: [st(true, 'marketing')] } }, // a mesma mensagem de novo (pagina repetida)
+    { id: 'b', timestamp: ts('2026-12-01T23:59:00Z'), kapso: { statuses: [st(false, 'service'), st(true, 'utility')] } },
+    { id: 'c', timestamp: ts('2026-12-02T00:01:00Z'), kapso: { statuses: [st(true, 'Marketing')] } },
+    { id: 'd', timestamp: ts('2026-12-02T09:00:00Z'), kapso: { statuses: [st(false, 'service'), st(false, 'referral_conversion')] } }, // grátis: não conta
+    { timestamp: ts('2026-12-02T09:00:00Z'), kapso: { statuses: [st(true, 'marketing')] } }, // sem id
+    { id: 'e', timestamp: 'lixo', kapso: { statuses: [st(true, 'marketing')] } },
+    { id: 'f', timestamp: ts('2026-12-02T09:00:00Z') },
+  ];
+  const r = K.contarCobraveis(msgs);
+  assert.deepEqual(r.linhas, [{ dia: '2026-12-01', categoria: 'marketing', volume: 1 }, { dia: '2026-12-01', categoria: 'utility', volume: 1 }, { dia: '2026-12-02', categoria: 'marketing', volume: 1 }]);
+  assert.equal(r.semId, 1);
+  assert.equal(T.tarifaDe('marketing', '2026-12-01'), 0.0625);
+  assert.equal(T.tarifaDe('Utility', '2026-12-01'), 0.0068);
+  assert.equal(T.tarifaDe('service', '2026-09-30'), null, 'service só tem tarifa a partir de 01/10/2026: antes, sem valor (nunca inventado)');
+  assert.equal(T.tarifaDe('service', '2026-10-01'), 0.0068);
+  assert.equal(T.tarifaDe('categoria-nova', '2026-12-01'), null);
+  const tabela = [...T.TARIFAS_META_BRASIL_USD, { categoria: 'marketing', usd: 0.07, desde: '2027-01-01' }];
+  assert.equal(T.tarifaDe('marketing', '2026-12-31', tabela), 0.0625, 'a tarifa nova não muda o custo de um dia passado');
+  assert.equal(T.tarifaDe('marketing', '2027-01-01', tabela), 0.07);
+});
+
+test('Kapso: lê TODAS as páginas por cursor; janela que estoura o teto ou falha no meio NÃO grava nada (dia incompleto nunca vira custo baixo); regrava o dia inteiro (nunca soma por cima)', async () => {
+  const K = await import('../lib/whatsapp-custo-kapso.js');
+  U.aplicarConfigs([{ ...cfg(A, 'PARAUAPEBAS', 11, 'W-CRM'), kapsoPhoneNumberId: '1212928641906230' }]);
+  const agora = Date.parse('2026-12-02T12:00:00Z');
+  const ts = (iso: string) => String(Date.parse(iso) / 1000);
+  const msg = (id: string, iso: string, cat: string) => ({ id, timestamp: ts(iso), kapso: { statuses: [{ pricing: { billable: true, category: cat } }] } });
+  const paginas = [[msg('1', '2026-12-01T10:00:00Z', 'marketing'), msg('2', '2026-12-01T11:00:00Z', 'marketing')], [msg('3', '2026-12-02T08:00:00Z', 'utility')]];
+  const pedidos: Array<{ numero: string; desdeISO: string; depois: string | null }> = [];
+  const ler = async (o: { numero: string; desdeISO: string; depois: string | null }) => {
+    pedidos.push(o);
+    const i = o.depois ? Number(o.depois) : 0;
+    return { data: paginas[i]!, proxima: i + 1 < paginas.length ? String(i + 1) : null };
+  };
+  const gravadas: Array<[string, string, number, number | null]> = [];
+  const r = await K.sincronizarCustoKapso({ id: 'u-a', slug: A }, { diasDeJanela: 3, ler, agora: () => agora, gravar: async (_u, dia, cat, vol, tar) => void gravadas.push([dia, cat, vol, tar]) });
+  assert.deepEqual([r.ok, r.mensagens, r.linhasGravadas], [true, 3, 2]);
+  assert.deepEqual(gravadas, [['2026-12-01', 'marketing', 2, 0.0625], ['2026-12-02', 'utility', 1, 0.0068]]);
+  assert.deepEqual(pedidos.map((p) => p.depois), [null, '1'], 'segue o cursor');
+  assert.equal(pedidos[0]!.numero, '1212928641906230');
+  assert.equal(pedidos[0]!.desdeISO, '2026-11-30T00:00:00.000Z', 'janela de 3 dias inclui hoje, a partir da meia-noite UTC');
+  // rodar de novo = as MESMAS linhas (regrava, não soma)
+  const outra: typeof gravadas = [];
+  await K.sincronizarCustoKapso({ id: 'u-a', slug: A }, { diasDeJanela: 3, ler, agora: () => agora, gravar: async (_u, dia, cat, vol, tar) => void outra.push([dia, cat, vol, tar]) });
+  assert.deepEqual(outra, gravadas);
+  // a Kapso falha na 2ª página: nada gravado
+  const falha: typeof gravadas = [];
+  const r2 = await K.sincronizarCustoKapso({ id: 'u-a', slug: A }, { diasDeJanela: 3, ler: async (o) => (o.depois ? null : { data: paginas[0]!, proxima: '1' }), agora: () => agora, gravar: async (_u, d, c, v, t) => void falha.push([d, c, v, t]) });
+  assert.deepEqual([r2.ok, r2.motivo, falha.length], [false, 'kapso_indisponivel', 0]);
+  // estoura o teto de páginas: nada gravado
+  const r3 = await K.sincronizarCustoKapso({ id: 'u-a', slug: A }, { diasDeJanela: 3, ler: async () => ({ data: [], proxima: 'sempre' }), agora: () => agora, gravar: async () => void falha.push(['x', 'x', 0, null]) });
+  assert.deepEqual([r3.ok, falha.length], [false, 0]);
+  // sem a chave e sem leitor: motivo claro; unidade sem número da Kapso: idem
+  delete process.env.KAPSO_API_KEY;
+  assert.equal((await K.sincronizarCustoKapso({ id: 'u-a', slug: A })).motivo, 'falta_chave_da_kapso');
+  assert.equal((await K.sincronizarCustoKapso({ id: 'u-x', slug: 'doutor-hernia-sem-kapso' })).motivo, 'sem_numero_da_kapso');
+});
+
+test('Kapso: a clínica com o número na Kapso mostra SÓ o custo da Kapso (linhas antigas do Meta e a WABA da unidade nunca entram), em USD, com aviso de estimativa; sem chave = conectar; a fonte diz o estado', async () => {
+  U.aplicarConfigs([{ ...cfg(A, 'PARAUAPEBAS', 11, 'W-CRM'), kapsoPhoneNumberId: '1212928641906230' }]);
+  const dia1 = dia('2026-11-03');
+  const base = (prisma as any).whatsappCostDaily;
+  Object.defineProperty(prisma, 'whatsappCostDaily', {
+    configurable: true,
+    value: { ...base, findMany: async () => [{ unitId: 'u-a', date: dia1, pricingCategory: 'MARKETING', pricingType: 'REGULAR', volume: 999, costUsd: 777 }], groupBy: async () => [{ unitId: 'u-a', _min: { date: dia1 }, _max: { syncedAt: SYNC } }], findFirst: async () => ({ currency: 'BRL' }) },
+  });
+  Object.defineProperty(prisma, 'whatsappCostKapsoDaily', {
+    configurable: true,
+    value: {
+      findMany: async () => [
+        { unitId: 'u-a', date: dia1, category: 'marketing', volume: 10, costUsd: 0.625 },
+        { unitId: 'u-a', date: dia1, category: 'utility', volume: 5, costUsd: 0.034 },
+        { unitId: 'u-a', date: dia('2026-11-04'), category: 'service', volume: 3, costUsd: null }, // sem tarifa: fora do custo, nunca zero
+      ],
+      groupBy: async () => [{ unitId: 'u-a', _min: { date: dia1 }, _max: { syncedAt: SYNC } }],
+    },
+  });
+  process.env.KAPSO_API_KEY = 'chave-da-kapso-nao-pode-vazar';
+  const r = resp();
+  await whatsappCustosV1Handler(pedido({ ...PERIODO, unidade: A }), asRes(r));
+  assert.equal(r.codigo, 200);
+  const u = r.corpo.dados.unidades[0];
+  assert.deepEqual([u.moeda, u.custo.valor, u.volume], ['USD', 0.659, 15], 'só o da Kapso: 0,625 + 0,034 (o Meta de 777 nunca aparece)');
+  assert.ok(r.corpo.avisos.some((x: string) => x.includes('ESTIMADO pela Kapso') && x.includes('não é a fatura')));
+  const f = resp();
+  await fontesV1Handler(pedido(), asRes(f));
+  const fonte = f.corpo.dados.unidades[0].fontes.find((x: any) => x.fonte === 'whatsapp_custo');
+  assert.deepEqual([fonte.estado, fonte.codigo, fonte.moeda], ['ok', 'custo_estimado_kapso', 'USD']);
+  delete process.env.KAPSO_API_KEY;
+  const g = resp();
+  await fontesV1Handler(pedido(), asRes(g));
+  assert.equal(g.corpo.dados.unidades[0].fontes.find((x: any) => x.fonte === 'whatsapp_custo').codigo, 'falta_chave_da_kapso');
+  assert.equal(JSON.stringify([r.corpo, f.corpo, g.corpo]).includes('chave-da-kapso'), false);
+});
+
+test('sync diário: a clínica da Kapso sai do sync da Meta (um escritor só do custo dela) e o da Kapso roda; modo seco não grava', async () => {
+  U.aplicarConfigs([{ ...cfg(A, 'PARAUAPEBAS', 11, 'W-CRM'), kapsoPhoneNumberId: '1212928641906230' }, cfg(B, 'BEBEDOURO', 12, null)]);
+  unidades = [
+    { id: 'u-a', slug: A, name: 'A', metaWabaId: 'W-A', metaAccessToken: TOKEN, igUserId: null, igAccessToken: null },
+    { id: 'u-b', slug: B, name: 'B', metaWabaId: 'W-B', metaAccessToken: TOKEN, igUserId: null, igAccessToken: null },
+  ];
+  const urls: string[] = [];
+  mock.method(axios, 'get', async (url: string) => {
+    urls.push(url.replace('https://graph.facebook.com/v25.0/', ''));
+    return { status: 400, data: { error: { message: 'x', code: 100 } } };
+  });
+  process.env.KAPSO_API_KEY = 'chave-da-kapso-nao-pode-vazar';
+  const gets: string[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    if (u.startsWith('https://api.kapso.ai/')) {
+      gets.push(`${u.split('?')[0]} key=${(init?.headers as Record<string, string>)['X-API-Key'] === 'chave-da-kapso-nao-pode-vazar'}`);
+      return new Response(JSON.stringify({ data: [], paging: {} }), { status: 200 });
+    }
+    return original(url as never, init);
+  }) as typeof fetch;
+  try {
+    Object.defineProperty(prisma, 'whatsappCostKapsoDaily', { configurable: true, value: { count: async () => 0, upsert: async () => undefined } });
+    const r = await syncAllUnitsWhatsappCosts();
+    assert.deepEqual(r.map((x) => x.unitSlug).sort(), [B, A]);
+    assert.ok(urls.every((x) => !x.startsWith('W-A')), 'a WABA antiga da Parauapebas nunca é consultada');
+    assert.ok(urls.some((x) => x.startsWith('W-B')));
+    assert.deepEqual(gets, ['https://api.kapso.ai/platform/v1/whatsapp/messages key=true']);
+    const seco = await syncAllUnitsWhatsappCosts({ dryRun: true });
+    assert.deepEqual(seco.map((x) => x.unitSlug), [B], 'o seco não toca na Kapso');
+    assert.equal(gets.length, 1);
+  } finally {
+    globalThis.fetch = original;
+  }
 });

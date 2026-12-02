@@ -92,7 +92,16 @@ export const METRICAS_NA_PAGINA_JS = String.raw`var SIMBOLO_DA_MOEDA = { BRL: 'R
 
   var TEXTO_INSIGHTS_DESLIGADOS = 'A Meta ainda não está liberando os números dos modelos de mensagem desta clínica. Para liberar, é preciso ligar os «insights de modelos» no WhatsApp Manager da clínica (peça à Doutor Digital). Até lá não há número de modelo para mostrar — isso não quer dizer que nenhuma mensagem foi enviada.';
   var TEXTO_MODELOS_APP_BUSINESS = 'A Meta não fornece números de modelos de mensagem para contas do aplicativo WhatsApp Business, que é o caso desta clínica. Os números mostrados são os envios registrados pelo CRM: o que o CRM mandou e o status de entrega que o WhatsApp devolveu.';
+  // «ainda não há envio» SÓ quando o CRM foi lido e deu zero de verdade; se a leitura do CRM está desligada ou falhou, a tela diz isso (não afirma um zero que ninguém contou)
   var TEXTO_MODELOS_APP_BUSINESS_VAZIO = 'A Meta não fornece números de modelos de mensagem para contas do aplicativo WhatsApp Business, que é o caso desta clínica. Os números vêm dos envios registrados pelo CRM, e ainda não há envio de modelo registrado neste período.';
+  var TEXTO_MODELOS_APP_BUSINESS_SEM_LEITURA = 'A Meta não fornece números de modelos de mensagem para contas do aplicativo WhatsApp Business, que é o caso desta clínica. Os números viriam dos envios registrados pelo CRM, mas não consegui lê-los agora.';
+  var TEXTO_MODELOS_APP_BUSINESS_FONTE = 'A Meta não fornece números de modelos de mensagem para contas do aplicativo WhatsApp Business. Os números de modelos desta clínica vêm dos envios registrados pelo CRM: veja a aba «Modelos de mensagem».';
+  var TEXTO_DO_REGISTRO_CRM = {
+    desligada: 'A leitura dos envios registrados pelo CRM ainda não está ligada neste servidor (a Doutor Digital precisa ligar).',
+    indisponivel: 'Não consegui ler os envios registrados pelo CRM agora. Toque em «Atualizar» em instantes.',
+    varias_unidades: 'Esta conta do CRM atende mais de uma clínica, então não dá para dizer de qual é cada envio.',
+    sem_conta: 'Esta clínica não tem conta no CRM.'
+  };
   var TEXTO_MODELOS_PELO_CRM = 'Estes números são os envios de modelo registrados pelo CRM, com o status de entrega que o WhatsApp devolveu (a Meta ainda não está liberando os números de modelo desta clínica).';
   var TEXTO_WABA_DIVIDIDA_COM_CRM = 'Esta clínica divide o número de WhatsApp com outra, e os números da Meta aparecem só na clínica titular. Estes são os envios de modelo registrados pelo CRM desta clínica.';
   var TEXTO_SEM_WABA_COM_CRM = 'O WhatsApp desta clínica ainda não está ligado às métricas da Meta. Estes são os envios de modelo registrados pelo CRM.';
@@ -119,15 +128,17 @@ export const METRICAS_NA_PAGINA_JS = String.raw`var SIMBOLO_DA_MOEDA = { BRL: 'R
     if (f.estado === 'ok') {
       if (cod === 'configurada') return { rotulo: 'Conectado', classe: 'vivo', texto: 'Já está ligado. Os números ao vivo aparecem na aba «Anúncios».' };
       if (f.naApi === false || cod === 'sem_endpoint') return { rotulo: 'Conectado', classe: 'vivo', texto: 'Já está ligado. Os números ainda não aparecem nesta tela (em breve).' };
+      if (cod === 'custo_estimado_kapso') return { rotulo: 'Estimativa', classe: 'vivo', texto: 'Custo ESTIMADO: mensagens cobráveis da Kapso × a tarifa pública da Meta para o Brasil (não é a fatura).' + (quando ? ' Última atualização: ' + quando + '.' : '') };
       return { rotulo: 'Funcionando', classe: 'vivo', texto: quando ? 'Último número recebido da Meta: ' + quando + '.' : 'Funcionando.' };
     }
     if (f.estado === 'conectar' && cod === 'escolher_conta') return { rotulo: 'Escolher a conta', classe: 'seco', texto: 'O acesso aos anúncios já está ligado, mas falta escolher qual é a conta de anúncios desta clínica. A gestão escolhe na aba «Anúncios».' };
     // o Instagram tem os próprios textos (conectar no CRM, reconectar, sem permissão de alcance): vêm de metricas-tela-instagram.ts
     if (nome === 'instagram' && typeof situacaoDoInstagram === 'function') return situacaoDoInstagram(f);
+    if (cod === 'falta_chave_da_kapso') return { rotulo: 'Falta ligar', classe: 'off', texto: 'O custo do WhatsApp desta clínica vem da Kapso, e a chave da Kapso ainda não está configurada neste servidor (a Doutor Digital precisa ligar).' };
     if (f.estado === 'conectar') return { rotulo: 'Falta ligar', classe: 'off', texto: TEXTO_SEM_CONEXAO[nome] || 'Esta fonte ainda não foi ligada. A Doutor Digital precisa conectar.' };
     if (f.estado === 'parcial') {
       if (cod === 'insights_desligados') return { rotulo: 'Desligado na Meta', classe: 'seco', texto: TEXTO_INSIGHTS_DESLIGADOS };
-      if (cod === 'modelos_conta_app_business') return { rotulo: 'Pelo CRM', classe: 'seco', texto: TEXTO_MODELOS_APP_BUSINESS };
+      if (cod === 'modelos_conta_app_business') return { rotulo: 'Pelo CRM', classe: 'seco', texto: TEXTO_MODELOS_APP_BUSINESS_FONTE };
       if (cod === 'waba_compartilhada') return { rotulo: 'WABA dividida', classe: 'off', texto: TEXTO_WABA_DIVIDIDA };
       // a tabela de modelos está vazia: a API desta tela NÃO sabe se é «desligado» ou «ninguém enviou»; quem confere na Meta é a aba «Modelos de mensagem»
       if (cod === 'modelos_sem_dado') return { rotulo: 'Esperando a Meta', classe: 'seco', texto: 'Ainda não chegou nenhum número de modelos da Meta. Pode ser que nenhum modelo tenha sido enviado, ou que os «insights de modelos» estejam desligados no WhatsApp Manager: a aba «Modelos de mensagem» confere.' };
@@ -140,13 +151,16 @@ export const METRICAS_NA_PAGINA_JS = String.raw`var SIMBOLO_DA_MOEDA = { BRL: 'R
   }
 
   // O que dizer dos modelos de UMA unidade ('dados.unidades[].insights' de /v1/whatsapp/modelos): { ok, rotulo, classe, texto }
-  function situacaoDosModelos(ins){
+  function situacaoDosModelos(ins, registros){
     var e = ins && ins.estado;
     if (e === 'ok') return { ok: true, rotulo: 'Com números', classe: 'vivo', texto: '' };
     if (e === 'desligados') return { ok: false, rotulo: 'Desligado na Meta', classe: 'seco', texto: TEXTO_INSIGHTS_DESLIGADOS };
     if (e === 'sem_dados') return { ok: false, rotulo: 'Sem envio', classe: 'off', texto: 'Nenhum modelo de mensagem aparece como enviado neste período (ou os números ainda não chegaram da Meta).' };
     if (e === 'conectar') return { ok: false, rotulo: 'Falta ligar', classe: 'off', texto: TEXTO_SEM_CONEXAO.whatsapp_modelos };
-    if (e === 'conta_app_business') return { ok: false, rotulo: 'Conta do aplicativo', classe: 'seco', texto: TEXTO_MODELOS_APP_BUSINESS_VAZIO };
+    if (e === 'conta_app_business') {
+      if (registros && registros.estado && registros.estado !== 'ok') return { ok: false, rotulo: 'Sem os envios do CRM', classe: 'seco', texto: TEXTO_MODELOS_APP_BUSINESS_SEM_LEITURA + ' ' + (TEXTO_DO_REGISTRO_CRM[registros.estado] || '') };
+      return { ok: false, rotulo: 'Conta do aplicativo', classe: 'seco', texto: TEXTO_MODELOS_APP_BUSINESS_VAZIO };
+    }
     if (e === 'waba_compartilhada') return { ok: false, rotulo: 'WABA dividida', classe: 'off', texto: TEXTO_WABA_DIVIDIDA };
     if (e === 'indisponivel') return { ok: false, rotulo: 'Sem resposta da Meta', classe: 'ruim', texto: 'Não consegui consultar a Meta agora. Toque em «Atualizar» em alguns minutos.' };
     return { ok: false, rotulo: 'Sem informação', classe: 'off', texto: 'Não consegui saber a situação dos modelos.' };

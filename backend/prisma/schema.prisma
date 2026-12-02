@@ -1430,6 +1430,27 @@ model WhatsappCostDaily {
   @@map("whatsapp_cost_daily")
 }
 
+/// Custo ESTIMADO do WhatsApp de uma clínica cujo número está na Kapso (a WABA da Kapso não deixa ler `pricing_analytics`): mensagens COBRÁVEIS do dia por categoria
+/// (da Kapso: `kapso.statuses[].pricing.billable`) × a tarifa pública da Meta para o Brasil na data (`lib/whatsapp-tarifas.ts`). Uma linha por unidade, dia (UTC) e categoria,
+/// regravada inteira a cada sync (a janela é relida: nunca soma duas vezes). Tabela à parte de `whatsapp_cost_daily` de propósito: são fontes diferentes e nunca se misturam.
+model WhatsappCostKapsoDaily {
+  id         String   @id @default(cuid())
+  unitId     String   @map("unit_id")
+  date       DateTime @db.Date
+  /// marketing | utility | authentication | service | …
+  category   String
+  /// mensagens cobráveis (uma por id de mensagem)
+  volume     Int      @default(0)
+  /// a tarifa aplicada (USD por mensagem); null = a categoria não tinha tarifa na data (o custo fica null, nunca inventado)
+  tarifaUsd  Decimal? @map("tarifa_usd") @db.Decimal(10, 6)
+  costUsd    Decimal? @map("cost_usd") @db.Decimal(12, 6)
+  syncedAt   DateTime @default(now()) @map("synced_at")
+
+  @@unique([unitId, date, category], map: "whatsapp_cost_kapso_daily_uniq")
+  @@index([unitId, date(sort: Desc)])
+  @@map("whatsapp_cost_kapso_daily")
+}
+
 // ===========================================================================
 // WhatsappTemplateDaily — snapshot diário de métricas de template.
 // ===========================================================================

@@ -1,62 +1,63 @@
 /**
- * Os modelos de mensagem contados pelos NOSSOS registros: o que o CRM (Chatwoot) enviou e o status de entrega que o WhatsApp devolveu, por modelo e por dia.
- * Vale para QUALQUER clínica, inclusive as de conta do aplicativo WhatsApp Business, para as quais a Meta nunca fornece `template_analytics`.
+ * Os modelos de mensagem contados pelos NOSSOS registros: o que o CRM (Chatwoot) mandou e o que o WhatsApp devolveu, por modelo. Vale para QUALQUER clínica, inclusive as de conta
+ * do aplicativo WhatsApp Business, para as quais a Meta nunca fornece `template_analytics`.
  *
- * De onde vem (medido em 02/12): toda mensagem de modelo que o agente manda (régua, tarefas, disparo) sai por `POST conversations/:id/messages` com
- * `template_params`, e o Chatwoot a grava em `messages` com `additional_attributes.template_params.name` e `status` (0 enviada, 1 entregue, 2 lida,
- * 3 falhou), atualizado pelos webhooks de status do Kapso. Ou seja: o status por mensagem JÁ está gravado; nada de novo é gravado nem duplicado. A leitura é
- * pela função `metricas_modelos_dia(conta, desde, ate)` (só agregados; o SQL está no PR) com o mesmo usuário só-leitura do Instagram.
+ * De onde vem (medido em 02/12): toda mensagem de modelo que o agente manda (régua, tarefas, disparo) sai por `POST conversations/:id/messages` com `template_params`, e o Chatwoot a
+ * grava em `messages` com `additional_attributes.template_params.name`, o `status` (0 enviada, 1 entregue, 2 lida, 3 falhou) e o `source_id` (o id da mensagem no WhatsApp). Nada de novo é
+ * gravado nem duplicado. A leitura é pela função `metricas_modelos_dia(conta, desde, ate)` (só agregados), com o mesmo usuário só-leitura do Instagram.
  *
- * Dois cuidados que as contas respeitam:
- *  - o status é o ESTADO ATUAL da mensagem, não um evento: o número de um dia pode crescer (uma mensagem enviada ontem é lida hoje);
- *  - «enviadas» = tudo o que o CRM registrou (inclui as que falharam), «entregues» = entregues + lidas, «lidas» = lidas, «falhas» = falharam; cliques o CRM não tem (`null`).
+ * O que o status NÃO conta, e a função separa: a mensagem que o Chatwoot grava com `status 0` e SEM `source_id` NÃO SAIU. Medido em Parauapebas: 59 modelos desde 24/11 nessa situação,
+ * porque a Kapso recusou o envio (402 `insufficient_credits`, saldo da Kapso esgotado) e o Chatwoot quebra ao ler esse erro, então nunca marca falha. Para quem olha só o status, parecem
+ * «enviadas». Aqui viram `naoSairam` («recusadas antes de chegar ao WhatsApp»), e a tela as mostra como PROBLEMA: é o que a gestão precisa ver.
+ *
+ * As contas, sem mistura:
+ *  - `registradas` = tudo o que o CRM registrou; `naoSairam` = sem id do WhatsApp (e sem falha marcada); `enviadas` = registradas − naoSairam (inclui as que falharam depois de sair);
+ *  - `entregues` = entregues + lidas; `lidas` = lidas; `falhas` = o Chatwoot marcou falha; cliques o CRM não tem (`null`);
+ *  - o status é o ESTADO ATUAL da mensagem, não um evento: o número de um dia pode crescer (uma mensagem enviada ontem é lida hoje).
  */
 import { leitorDoCrmDoAmbiente, type LeitorDoCrm, type LinhaDeModeloDoCrm } from './instagram-credencial.js';
 import { taxa } from './metricas-v1.js';
 
-export interface ModeloDoCrm {
+export interface ContagemDoCrm {
+  registradas: number;
+  enviadas: number;
+  naoSairam: number;
+  entregues: number;
+  lidas: number;
+  falhas: number;
+  cliques: null;
+  taxaEntrega: number | null;
+  taxaLeitura: number | null;
+  taxaClique: null;
+}
+export interface ModeloDoCrm extends ContagemDoCrm {
   nome: string;
   idioma: string;
-  enviadas: number;
-  entregues: number;
-  lidas: number;
-  falhas: number;
-  cliques: null;
-  taxaEntrega: number | null;
-  taxaLeitura: number | null;
-  taxaClique: null;
 }
-export interface TotaisDoCrm {
-  enviadas: number;
-  entregues: number;
-  lidas: number;
-  falhas: number;
-  cliques: null;
-  taxaEntrega: number | null;
-  taxaLeitura: number | null;
-  taxaClique: null;
-}
+export type TotaisDoCrm = ContagemDoCrm;
 
 /** Soma por (modelo, idioma). */
 export function agregarModelosDoCrm(linhas: readonly LinhaDeModeloDoCrm[]): { modelos: ModeloDoCrm[]; totais: TotaisDoCrm } {
-  type Acc = { nome: string; idioma: string; enviadas: number; entregues: number; lidas: number; falhas: number };
+  type Acc = { nome: string; idioma: string; registradas: number; enviadas: number; naoSairam: number; entregues: number; lidas: number; falhas: number };
   const m = new Map<string, Acc>();
-  const t = { enviadas: 0, entregues: 0, lidas: 0, falhas: 0 };
+  const t = { registradas: 0, enviadas: 0, naoSairam: 0, entregues: 0, lidas: 0, falhas: 0 };
   for (const l of linhas) {
     const k = `${l.modelo}|${l.idioma}`;
-    const a = m.get(k) ?? { nome: l.modelo, idioma: l.idioma, enviadas: 0, entregues: 0, lidas: 0, falhas: 0 };
-    const entregue = l.status === 1 || l.status === 2;
+    const a = m.get(k) ?? { nome: l.modelo, idioma: l.idioma, registradas: 0, enviadas: 0, naoSairam: 0, entregues: 0, lidas: 0, falhas: 0 };
+    const naoSaiu = !l.saiu && l.status !== 3;
     for (const x of [a, t]) {
-      x.enviadas += l.n;
-      if (entregue) x.entregues += l.n;
+      x.registradas += l.n;
+      if (naoSaiu) x.naoSairam += l.n;
+      else x.enviadas += l.n;
+      if (l.status === 1 || l.status === 2) x.entregues += l.n;
       if (l.status === 2) x.lidas += l.n;
       if (l.status === 3) x.falhas += l.n;
     }
     m.set(k, a);
   }
-  const taxas = (c: { enviadas: number; entregues: number; lidas: number }) => ({ taxaEntrega: taxa(c.entregues, c.enviadas), taxaLeitura: taxa(c.lidas, c.entregues), cliques: null, taxaClique: null }) as const;
-  const modelos = [...m.values()].map((a) => ({ ...a, ...taxas(a) })).sort((a, b) => b.enviadas - a.enviadas || a.nome.localeCompare(b.nome));
-  return { modelos, totais: { ...t, ...taxas(t) } };
+  const fim = <T extends { enviadas: number; entregues: number; lidas: number }>(c: T) => ({ ...c, taxaEntrega: taxa(c.entregues, c.enviadas), taxaLeitura: taxa(c.lidas, c.entregues), cliques: null, taxaClique: null }) as const;
+  const modelos = [...m.values()].map((a) => fim(a)).sort((a, b) => b.registradas - a.registradas || a.nome.localeCompare(b.nome));
+  return { modelos, totais: fim(t) };
 }
 
 /** Quanto o CRM e a Meta divergem nos mesmos dias (só quando as duas fontes têm número): `meta − crm`, e a porcentagem do CRM sobre a Meta. */
@@ -101,6 +102,14 @@ export async function modelosDoCrm(conta: number, de: string, ate: string, leito
     v = { ok: true, linhas: await leitor.modelosDaConta(conta, desde, fim) };
   } catch {
     v = { ok: false, codigo: 'crm_indisponivel' };
+  }
+  if (guardado.size > 200) {
+    // chaves por conta e período: sem poda o mapa só cresceria (poda as vencidas; teto duro de 500)
+    for (const [k, x] of guardado) if (x.ate <= agora()) guardado.delete(k);
+    for (const k of guardado.keys()) {
+      if (guardado.size <= 500) break;
+      guardado.delete(k);
+    }
   }
   guardado.set(chave, { ate: agora() + (v.ok ? VALE_MS : VALE_FALHA_MS), v });
   return v;

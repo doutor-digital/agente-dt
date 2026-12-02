@@ -23,6 +23,7 @@ import { paginaDasMetricas } from '../lib/metricas-pagina.js';
 import { moedaDaUnidade } from '../lib/whatsapp-moeda-db.js';
 import { sondarInsightsDeModelo } from '../lib/whatsapp-modelos-insights.js';
 import { credencialDoWhatsapp, ehCompartilhada, titularesDeWaba } from '../lib/whatsapp-credencial.js';
+import { unidadeUsaKapso } from '../lib/whatsapp-custo-kapso.js';
 import { tipoDaContaSemDemora, tipoDaContaWhatsapp, type TipoDaContaWhatsapp } from '../lib/whatsapp-conta-app.js';
 import { agregarModelosDoCrm, diferencaCrmMeta, modelosDoCrm } from '../lib/whatsapp-modelos-crm.js';
 import { contaDoCrmDaUnidade, contaTemVariasUnidadesAtivas } from '../lib/metricas-v1-instagram-fonte.js';
@@ -143,6 +144,15 @@ async function ultimoCustoDas(ids: string[]): Promise<Map<string, { primeiro: Da
   return new Map(l.map((c) => [c.unitId, { primeiro: c._min.date, sync: c._max.syncedAt }]));
 }
 
+/** A fonte do custo de quem tem o número na Kapso: estimativa (mensagens cobráveis × tarifa pública), sincronizada 1×/dia. */
+function fonteDoCustoKapso(ultimaSync: Date | null, agora: number): FonteDeUnidade {
+  const base = { fonte: 'whatsapp_custo', modo: 'sincronizado' as const, naApi: true, moeda: 'USD' };
+  if (!process.env.KAPSO_API_KEY?.trim()) return { ...base, moeda: null, atualizadoEm: null, estado: 'conectar', motivo: 'a chave da Kapso não está configurada neste servidor', codigo: 'falta_chave_da_kapso' };
+  if (!ultimaSync) return { ...base, atualizadoEm: null, estado: 'parcial', motivo: 'ainda não sincronizou o custo estimado pela Kapso', codigo: 'nunca_sincronizou' };
+  const parada = agora - ultimaSync.getTime() > 48 * 3_600_000;
+  return { ...base, atualizadoEm: ultimaSync.toISOString(), estado: parada ? 'parcial' : 'ok', motivo: parada ? 'sem dado novo da Kapso há mais de 48 h' : 'estimativa pelas mensagens cobráveis da Kapso × tarifa pública da Meta', codigo: parada ? 'parada' : 'custo_estimado_kapso' };
+}
+
 export const MOTIVO_WABA_COMPARTILHADA = 'esta clínica divide o número de WhatsApp com outra: o custo e os modelos aparecem uma vez só, na clínica titular, para não serem somados duas vezes';
 export const MOTIVO_CONTA_APP_BUSINESS = 'a Meta não fornece números de modelo para contas do aplicativo WhatsApp Business; os números mostrados são os envios registrados pelo CRM';
 
@@ -163,6 +173,8 @@ async function fontesPorUnidade(unidades: UnidadeCarregada[], agora: number, com
   // o Instagram vem do CRM (a caixa que a clínica conectou): a fonte dele é montada à parte (`metricas-v1-instagram-fonte.ts`)
   const instagram = new Map(await Promise.all(unidades.map(async (u): Promise<[string, FonteDeUnidade]> => [u.slug, await fonteInstagramDaUnidade(u)])));
   // só `/v1/fontes` pergunta o tipo da conta (e espera no máximo 2,5 s, a consulta segue e aprende no cache); custos e modelos nunca esperam a Meta por causa disto
+  const kapsoIds = unidades.filter((u) => unidadeUsaKapso(u.slug)).map((u) => u.id);
+  const syncKapso = new Map((kapsoIds.length ? await prisma.whatsappCostKapsoDaily.groupBy({ by: ['unitId'], where: { unitId: { in: kapsoIds } }, _max: { syncedAt: true } }) : []).map((c) => [c.unitId, c._max.syncedAt]));
   const semModelos = comTipoDaConta ? unidades.filter((u) => temWaba(u) && !u.whatsapp.compartilhada && !ultimoModelo.get(u.id)) : [];
   const tipos = new Map(await Promise.all(semModelos.map(async (u): Promise<[string, TipoDaContaWhatsapp]> => [u.slug, await tipoDaContaSemDemora(credDoWhatsapp(u))])));
   return new Map(
@@ -178,6 +190,7 @@ async function fontesPorUnidade(unidades: UnidadeCarregada[], agora: number, com
           instagram: { credencial: false },
         }).map((f): FonteDeUnidade => {
           if (f.fonte === 'instagram') return instagram.get(u.slug) ?? f;
+          if (f.fonte === 'whatsapp_custo' && unidadeUsaKapso(u.slug)) return fonteDoCustoKapso(syncKapso.get(u.id) ?? null, agora);
           if (u.whatsapp.compartilhada && (f.fonte === 'whatsapp_custo' || f.fonte === 'whatsapp_modelos')) return { ...f, estado: 'parcial', moeda: null, atualizadoEm: null, motivo: MOTIVO_WABA_COMPARTILHADA, codigo: 'waba_compartilhada' };
           if (f.fonte === 'whatsapp_modelos' && f.estado !== 'ok' && f.estado !== 'conectar' && tipos.get(u.slug) === 'app_business') return { ...f, estado: 'parcial', modo: 'registrado_pelo_crm', motivo: MOTIVO_CONTA_APP_BUSINESS, codigo: 'modelos_conta_app_business' };
           return f;
@@ -230,17 +243,32 @@ export async function whatsappCustosV1Handler(req: Request, res: Response): Prom
     const unidades = await unidadesDaConta(req, res, a);
     if (!unidades) return;
     // clínica que divide a WABA com outra NÃO soma o custo (ele é da titular): mesmo que o sync antigo tenha gravado linhas para as duas, só a titular conta
-    const ids = unidades.filter((u) => !u.whatsapp.compartilhada).map((u) => u.id);
+    // clínica com o número na KAPSO mostra SÓ o custo estimado da Kapso (tabela à parte); o `units.meta_waba_id` antigo dela nunca entra
+    const idsKapso = unidades.filter((u) => unidadeUsaKapso(u.slug)).map((u) => u.id);
+    const ids = unidades.filter((u) => !u.whatsapp.compartilhada && !unidadeUsaKapso(u.slug)).map((u) => u.id);
     const desde = comparar ? periodo.anterior.de : periodo.de;
-    const [linhas, ultimos, porUnidade] = await Promise.all([
+    const janelaDeDatas = { gte: new Date(`${desde}T00:00:00Z`), lte: new Date(`${periodo.ate}T00:00:00Z`) };
+    const [linhas, ultimos, porUnidade, linhasKapso, resumoKapso] = await Promise.all([
       prisma.whatsappCostDaily.findMany({
-        where: { unitId: { in: ids }, date: { gte: new Date(`${desde}T00:00:00Z`), lte: new Date(`${periodo.ate}T00:00:00Z`) } },
+        where: { unitId: { in: ids }, date: janelaDeDatas },
         select: { unitId: true, date: true, pricingCategory: true, pricingType: true, volume: true, costUsd: true },
       }),
       ultimoCustoDas(ids),
       fontesPorUnidade(unidades, Date.now()),
+      idsKapso.length ? prisma.whatsappCostKapsoDaily.findMany({ where: { unitId: { in: idsKapso }, date: janelaDeDatas }, select: { unitId: true, date: true, category: true, volume: true, costUsd: true } }) : Promise.resolve([]),
+      idsKapso.length ? prisma.whatsappCostKapsoDaily.groupBy({ by: ['unitId'], where: { unitId: { in: idsKapso } }, _min: { date: true }, _max: { syncedAt: true } }) : Promise.resolve([]),
     ]);
-    const moedas = await moedasDeQuemTemCusto([...ultimos.keys()]);
+    for (const k of resumoKapso) ultimos.set(k.unitId, { primeiro: k._min.date, sync: k._max.syncedAt });
+    const moedas = await moedasDeQuemTemCusto([...ultimos.keys()].filter((id) => !idsKapso.includes(id)));
+    for (const id of idsKapso) if (ultimos.has(id)) moedas.set(id, 'USD'); // a Kapso cobra em USD (tarifa pública em dólar)
+    const custoKapso = new Map<string, LinhaDeCusto[]>();
+    for (const l of linhasKapso) {
+      // custo null = categoria sem tarifa na data: o dia fica FORA do custo (nunca um zero inventado) — o aviso diz
+      if (l.costUsd === null) continue;
+      const dele = custoKapso.get(l.unitId) ?? [];
+      dele.push({ dia: l.date.toISOString().slice(0, 10), categoria: l.category.toUpperCase(), tipo: 'REGULAR', volume: l.volume, custo: Number(l.costUsd) });
+      custoKapso.set(l.unitId, dele);
+    }
     const doUnit = new Map<string, LinhaDeCusto[]>();
     for (const l of linhas) {
       const l2: LinhaDeCusto = { dia: l.date.toISOString().slice(0, 10), categoria: l.pricingCategory, tipo: l.pricingType, volume: l.volume, custo: Number(l.costUsd) };
@@ -250,7 +278,7 @@ export async function whatsappCustosV1Handler(req: Request, res: Response): Prom
     }
     const dados = unidades.map((u) => {
       const ult = ultimos.get(u.id);
-      return montarCustosDaUnidade({ slug: u.slug, nome: u.name }, moedas.get(u.id) ?? null, doUnit.get(u.id) ?? [], periodo, granularidade, comparar, janelaConhecida(ult?.primeiro ?? null, ult?.sync ?? null));
+      return montarCustosDaUnidade({ slug: u.slug, nome: u.name }, moedas.get(u.id) ?? null, (unidadeUsaKapso(u.slug) ? custoKapso.get(u.id) : doUnit.get(u.id)) ?? [], periodo, granularidade, comparar, janelaConhecida(ult?.primeiro ?? null, ult?.sync ?? null));
     });
     // o mais antigo entre as unidades: o que a conta inteira já tem (cada unidade traz o dela em dados)
     const completos = dados.map((d) => d.completoAte).filter((x): x is string => !!x).sort();
@@ -267,7 +295,8 @@ export async function whatsappCustosV1Handler(req: Request, res: Response): Prom
           'Cada unidade vem na moeda em que a Meta cobra a WABA dela; moedas diferentes nunca são somadas (sem câmbio na v1): veja totaisPorMoeda.',
           'Os dias do custo são os baldes diários da Meta (UTC); períodos como hoje e 7d contam o dia de Belém.',
           'Dia fora de completoDesde..completoAte (por unidade: antes da 1ª linha sincronizada, ou depois do último dia completo) ainda não chegou da Meta: o valor vai null, nunca zero. Na comparação, só o trecho que chegou nos dois lados entra (veja comparacao.cortadoEm).',
-          ...dados.filter((d) => d.moeda === null).map((d) => `${d.unidade}: sem custo sincronizado da Meta (veja fontes).`),
+          ...dados.filter((d) => d.moeda === null).map((d) => `${d.unidade}: sem custo sincronizado (veja fontes).`),
+          ...unidades.filter((u) => unidadeUsaKapso(u.slug)).map((u) => `${u.slug}: custo ESTIMADO pela Kapso — mensagens cobráveis (as que a Meta marca como billable) × a tarifa pública da Meta para o Brasil na data, em dólar; não é a fatura. O número é o do WhatsApp conectado na Kapso (o do CRM).`),
         ],
       }),
     );
@@ -288,16 +317,29 @@ const MOTIVO_DOS_INSIGHTS: Record<Exclude<EstadoDosInsights, 'ok'>, string> = {
   waba_compartilhada: MOTIVO_WABA_COMPARTILHADA,
 };
 
-/** Os modelos que o CRM da unidade enviou no período (ou `null` se a leitura do CRM não está ligada ou falhou: a API segue só com a Meta). */
-async function modelosRegistradosPeloCrm(u: UnidadeCarregada, periodo: { de: string; ate: string }) {
+type RegistrosDoCrm = { estado: 'ok'; modelos: ReturnType<typeof agregarModelosDoCrm>['modelos']; totais: ReturnType<typeof agregarModelosDoCrm>['totais'] } | { estado: 'desligada' | 'indisponivel' | 'varias_unidades' | 'sem_conta' };
+const MOTIVO_DOS_REGISTROS: Record<Exclude<RegistrosDoCrm['estado'], 'ok'>, string> = {
+  desligada: 'a leitura dos envios registrados pelo CRM ainda não está ligada neste servidor',
+  indisponivel: 'não consegui ler os envios registrados pelo CRM agora',
+  varias_unidades: 'esta conta do CRM atende mais de uma clínica: não dá para dizer de qual é cada envio',
+  sem_conta: 'esta clínica não tem conta no CRM',
+};
+
+/**
+ * Os modelos que o CRM da unidade enviou no período. NUNCA devolve «nada» no lugar de «não consegui ler»: leitura desligada, falha, conta de várias clínicas e clínica sem conta são
+ * estados com nome (e motivo), e quem os consome (API e tela) diz isso em vez de afirmar «nenhum envio».
+ */
+async function modelosRegistradosPeloCrm(u: UnidadeCarregada, periodo: { de: string; ate: string }): Promise<RegistrosDoCrm> {
   try {
     const conta = contaDoCrmDaUnidade(u.slug);
+    if (conta === null) return { estado: 'sem_conta' };
     // o CRM é uma conta por clínica: conta que atende mais de uma unidade ativa não diz de qual é cada envio (o mesmo número iria para as duas)
-    if (conta === null || (await contaTemVariasUnidadesAtivas(conta))) return null;
+    if (await contaTemVariasUnidadesAtivas(conta)) return { estado: 'varias_unidades' };
     const r = await modelosDoCrm(conta, periodo.de, periodo.ate);
-    return r.ok ? agregarModelosDoCrm(r.linhas) : null;
+    if (!r.ok) return { estado: r.codigo === 'leitura_do_crm_desligada' ? 'desligada' : 'indisponivel' };
+    return { estado: 'ok', ...agregarModelosDoCrm(r.linhas) };
   } catch {
-    return null; // o CRM é complemento: falhou, a API segue só com a Meta
+    return { estado: 'indisponivel' };
   }
 }
 
@@ -317,13 +359,14 @@ export async function whatsappModelosV1Handler(req: Request, res: Response): Pro
     const dados = await Promise.all(
       unidades.map(async (u) => {
         const dela = linhas.filter((l) => l.unitId === u.id).map((l) => ({ nome: l.templateName, idioma: l.language, enviadas: l.sent, entregues: l.delivered, lidas: l.read, cliques: l.clicked }));
-        const crm = await modelosRegistradosPeloCrm(u, periodo);
-        const crmTemNumero = !!crm && crm.totais.enviadas > 0;
+        const registros = await modelosRegistradosPeloCrm(u, periodo);
+        const crm = registros.estado === 'ok' ? registros : null;
+        const crmTemNumero = !!crm && crm.totais.registradas > 0;
         let estado: EstadoDosInsights;
         if (!temWaba(u)) estado = 'conectar';
         else if (u.whatsapp.compartilhada) estado = 'waba_compartilhada';
         else if (dela.length > 0) estado = 'ok';
-        else if ((await tipoDaContaWhatsapp(credDoWhatsapp(u))) === 'app_business') estado = 'conta_app_business'; // a Meta NUNCA fornece: nem se pergunta
+        else if ((await tipoDaContaSemDemora(credDoWhatsapp(u))) === 'app_business') estado = 'conta_app_business'; // a Meta NUNCA fornece: nem se pergunta o resto
         else {
           // tabela vazia = «desligado» OU «ninguém enviou»: a sonda (1 consulta por WABA por hora) separa os dois
           const s = await sondarInsightsDeModelo(credDoWhatsapp(u));
@@ -339,6 +382,10 @@ export async function whatsappModelosV1Handler(req: Request, res: Response): Pro
           nome: u.name,
           insights: { estado, motivo: estado === 'ok' ? null : MOTIVO_DOS_INSIGHTS[estado] },
           fonteDosNumeros,
+          // o que dá para afirmar sobre os envios registrados pelo CRM: `ok` (e então zero é zero de verdade) ou o PORQUÊ de não saber
+          registrosDoCrm: { estado: registros.estado, motivo: registros.estado === 'ok' ? null : MOTIVO_DOS_REGISTROS[registros.estado] },
+          // problema que a gestão precisa ver: mensagens que o CRM mandou e NÃO saíram (recusadas antes do WhatsApp, ex.: saldo da Kapso esgotado)
+          naoSairam: crm ? crm.totais.naoSairam : null,
           modelos: escolhido ? escolhido.modelos : [],
           totais: escolhido ? escolhido.totais : null,
           // as duas fontes lado a lado quando as duas têm número (a Meta é a que vale; o CRM só enxerga o que ele mesmo mandou)
@@ -352,20 +399,22 @@ export async function whatsappModelosV1Handler(req: Request, res: Response): Pro
       if (!f || f.estado === 'conectar') continue;
       const e = d.insights.estado;
       if (e === 'desligados' || e === 'indisponivel') Object.assign(f, { estado: e === 'indisponivel' ? 'erro' : 'parcial', motivo: d.insights.motivo, codigo: e === 'indisponivel' ? 'meta_indisponivel' : 'insights_desligados' });
-      else if (e === 'conta_app_business') Object.assign(f, { estado: 'parcial', modo: 'registrado_pelo_crm', motivo: d.insights.motivo, codigo: 'modelos_conta_app_business' });
+      else if (e === 'conta_app_business') Object.assign(f, { estado: 'parcial', modo: 'registrado_pelo_crm', motivo: d.registrosDoCrm.estado === 'ok' ? d.insights.motivo : `${d.insights.motivo}; ${d.registrosDoCrm.motivo}`, codigo: 'modelos_conta_app_business' });
       if (d.fonteDosNumeros === 'crm') Object.assign(f, { modo: 'registrado_pelo_crm' });
     }
-    // O total da conta NÃO mistura as fontes: `totais` é só o que a Meta contou (como sempre foi); o que o CRM registrou (outro critério: inclui as que falharam, sem cliques) vai em `totaisCrm`.
+    // O total da conta NÃO mistura as fontes: `totais` é só o que a Meta contou (como sempre foi); o que o CRM registrou (outro critério: separa as que não saíram, sem cliques) vai em `totaisCrm`.
     const somados = somarTotais(dados.flatMap((d) => (d.fonteDosNumeros === 'meta' && d.totais ? [{ enviadas: d.totais.enviadas, entregues: d.totais.entregues, lidas: d.totais.lidas, cliques: d.totais.cliques ?? 0 }] : [])));
-    const doCrm = dados.flatMap((d) => (d.fonteDosNumeros === 'crm' && d.totais ? [d.totais] : []));
+    const doCrm = dados.flatMap((d) => (d.fonteDosNumeros === 'crm' && d.totais && 'naoSairam' in d.totais ? [d.totais] : []));
     const somadosCrm = doCrm.length
       ? (() => {
-          const t = { enviadas: 0, entregues: 0, lidas: 0, falhas: 0 };
+          const t = { registradas: 0, enviadas: 0, naoSairam: 0, entregues: 0, lidas: 0, falhas: 0 };
           for (const x of doCrm) {
+            t.registradas += x.registradas;
             t.enviadas += x.enviadas;
+            t.naoSairam += x.naoSairam;
             t.entregues += x.entregues;
             t.lidas += x.lidas;
-            t.falhas += 'falhas' in x && typeof x.falhas === 'number' ? x.falhas : 0;
+            t.falhas += x.falhas;
           }
           return { ...t, cliques: null, taxaEntrega: taxa(t.entregues, t.enviadas), taxaLeitura: taxa(t.lidas, t.entregues), taxaClique: null };
         })()
@@ -380,9 +429,12 @@ export async function whatsappModelosV1Handler(req: Request, res: Response): Pro
         avisos: [
           'Só contagens por modelo (enviadas, entregues, lidas, cliques); a Meta não mede custo por modelo — veja o custo por categoria em /v1/whatsapp/custos.',
           'Os dias das contagens são os baldes diários da Meta (UTC), não o dia de Belém: o fim da noite de Belém cai no dia seguinte.',
-          'Cada clínica traz os números da fonte dela (fonteDosNumeros): «meta» = o que a Meta conta; «crm» = os envios de modelo que o CRM registrou, com o status de entrega que o WhatsApp devolveu (o status é o estado atual da mensagem: o número de um dia pode crescer; cliques o CRM não tem). `dados.totais` soma só as clínicas com número da Meta; as clínicas pelo CRM somam em `dados.totaisCrm` (outro critério), nunca misturadas.',
+          'Cada clínica traz os números da fonte dela (fonteDosNumeros): «meta» = o que a Meta conta; «crm» = os envios de modelo que o CRM registrou. No CRM, `naoSairam` são as mensagens sem id do WhatsApp (recusadas antes de chegar lá, ex.: saldo da Kapso esgotado): NÃO entram em `enviadas`. O status é o estado atual da mensagem (o número de um dia pode crescer); cliques o CRM não tem. `dados.totais` soma só as clínicas com número da Meta; as pelo CRM somam em `dados.totaisCrm` (outro critério), nunca misturadas.',
+          // `registrosDoCrm.estado` != ok = NÃO se sabe quantos envios houve: diz isso, nunca «nenhum envio»
+          ...dados.filter((d) => d.registrosDoCrm.estado !== 'ok' && d.insights.estado !== 'ok').map((d) => `${d.unidade}: sem os envios registrados pelo CRM — ${d.registrosDoCrm.motivo}. Isto não quer dizer que nenhum modelo foi enviado.`),
+          ...dados.filter((d) => (d.naoSairam ?? 0) > 0).map((d) => `${d.unidade}: ${d.naoSairam} mensagem(ns) de modelo NÃO saíram (o CRM mandou e o WhatsApp nunca as recebeu, ex.: saldo da Kapso esgotado). Veja a Kapso.`),
           ...dados.filter((d) => d.insights.estado === 'desligados').map((d) => `${d.unidade}: insights de modelo desligados na Meta (ligue no WhatsApp Manager para ter número).`),
-          ...dados.filter((d) => d.insights.estado === 'conta_app_business').map((d) => `${d.unidade}: conta do aplicativo WhatsApp Business — a Meta não fornece números de modelo; ${d.fonteDosNumeros === 'crm' ? 'os números são os envios registrados pelo CRM' : 'ainda não há envio de modelo registrado pelo CRM neste período'}.`),
+          ...dados.filter((d) => d.insights.estado === 'conta_app_business').map((d) => `${d.unidade}: conta do aplicativo WhatsApp Business — a Meta não fornece números de modelo; ${d.fonteDosNumeros === 'crm' ? 'os números são os envios registrados pelo CRM' : d.registrosDoCrm.estado === 'ok' ? 'não há envio de modelo registrado pelo CRM neste período' : `e não consegui os envios registrados pelo CRM (${d.registrosDoCrm.motivo})`}.`),
         ],
       }),
     );

@@ -94,7 +94,7 @@ function faltaSemear() {
 
 beforeEach(() => {
   U.aplicarConfigs([
-    U.SEMENTE_PARAUAPEBAS,
+    { ...U.SEMENTE_PARAUAPEBAS, kapsoPhoneNumberId: null }, // (com o número na Kapso o custo viria da Kapso: aqui o teste é do custo pela Meta)
     cfg(RIO, null, 'RIOVERDE', 21),
     cfg(SEM_WABA, null, 'SEMWABA', 22),
     cfg(OUTRA, 2, 'CONTADOIS', 31),
