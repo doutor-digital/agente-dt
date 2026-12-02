@@ -10,7 +10,8 @@
  * Conta dividida entre clínicas (`unit_crm_compartilhado`) também é pulada: a etiqueta caberia à clínica errada.
  *
  * Teto de escrita por rodada: 15 etiquetas, com pausa. A conta do Kommo é dividida com o atendimento da Sofia. A etiqueta é posta
- * UMA vez por cartão (memória do processo + o Kommo ignora etiqueta repetida): não há regravação.
+ * UMA vez por cartão POR PROCESSO (o Kommo ignora etiqueta repetida; um reinício repete as mesmas no máximo, sem efeito). A etiqueta
+ * NÃO sai sozinha quando o duplicado é resolvido: a limpeza é da SDR (filtra pela etiqueta, junta, tira).
  */
 import type { Unit } from '@prisma/client';
 import { prisma } from './prisma.js';
@@ -19,7 +20,7 @@ import { createKommoClientSemFreio } from '../services/kommo.service.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { registrarSimulacao } from './so-no-papel.js';
 import { agruparPorConta, dividida, estadoDaConta, quemVeAPrevia } from './entrada-automatica-worker.js';
-import { ALVO_JUNTAR, ID_JUNTAR, TAG_JUNTAR, cartoesParaMarcar, motivoDoGrupo, roboPodeRodar, type GrupoParaJuntar } from './cartoes-para-juntar.js';
+import { ALVO_JUNTAR, ID_JUNTAR, TAG_JUNTAR, cartoesParaMarcar, erroSemDados, motivoDoGrupo, roboPodeRodar, type GrupoParaJuntar } from './cartoes-para-juntar.js';
 import { lerGruposParaJuntar, type PortaDeLeitura } from './cartoes-para-juntar-leitura.js';
 
 const SWEEP_MS = Number(process.env.CARTOES_JUNTAR_SWEEP_MS) || 6 * 3600_000;
@@ -81,7 +82,7 @@ export async function aplicarGrupos(
         await pausa(PAUSA_ESCRITA_MS);
       } catch (err) {
         r.falhas++;
-        logger.warn({ err: String(err), leadId: c.leadId }, `${ID_JUNTAR}: não consegui etiquetar`);
+        logger.warn({ err: erroSemDados(err), leadId: c.leadId }, `${ID_JUNTAR}: não consegui etiquetar`);
       }
     }
   }
@@ -89,6 +90,8 @@ export async function aplicarGrupos(
 }
 
 const jaMarcadosPorConta = new Map<string, Set<number>>();
+/** quantas rodadas cada conta já teve (gira o ponto de partida das buscas) */
+const rodadasPorConta = new Map<string, number>();
 let rodando = false;
 let parado = false;
 
@@ -110,7 +113,8 @@ export async function varrerJuntar(): Promise<void> {
       }
       try {
         const kommo = createKommoClientSemFreio(dona);
-        const leitura = await lerGruposParaJuntar(kommo as unknown as PortaDeLeitura, { dias: DIAS_DA_JANELA, maxBuscas: MAX_BUSCAS, agora: Math.floor(Date.now() / 1000) });
+        const leitura = await lerGruposParaJuntar(kommo as unknown as PortaDeLeitura, { dias: DIAS_DA_JANELA, maxBuscas: MAX_BUSCAS, agora: Math.floor(Date.now() / 1000), inicio: (rodadasPorConta.get(conta) ?? 0) * MAX_BUSCAS });
+        rodadasPorConta.set(conta, (rodadasPorConta.get(conta) ?? 0) + 1);
         const jaMarcados = jaMarcadosPorConta.get(conta) ?? new Set<number>();
         jaMarcadosPorConta.set(conta, jaMarcados);
         const ve = quemVeAPrevia(membros, estadoJuntar);
@@ -124,7 +128,7 @@ export async function varrerJuntar(): Promise<void> {
         });
         logger.info({ conta, estado, lidos: leitura.lidos, buscas: leitura.buscasFeitas, semBusca: leitura.telefonesSemBusca, leituraTruncada: leitura.truncado, ...resumo }, `${ID_JUNTAR}: rodada`);
       } catch (err) {
-        logger.warn({ err: String(err), conta }, `${ID_JUNTAR}: a conta falhou`);
+        logger.warn({ err: erroSemDados(err), conta }, `${ID_JUNTAR}: a conta falhou`);
       }
     }
   } catch (err) {

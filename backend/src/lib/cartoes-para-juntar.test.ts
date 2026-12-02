@@ -6,6 +6,7 @@ import {
   agruparParaJuntar,
   cartoesParaMarcar,
   chaveDoTelefone,
+  erroSemDados,
   montarRelatorio,
   qualidadeDosCartoes,
   motivoDoGrupo,
@@ -232,4 +233,38 @@ test('qualidade: nome genérico há +3 dias e ⚑ Origem vazia — só ids e con
   assert.deepEqual(q.semOrigem, { total: 3, ids: [2, 4, 5] });
   assert.equal(qualidadeDosCartoes(abertos, { idOrigem: null, agora }).semOrigem, null);
   assert.doesNotMatch(JSON.stringify(q), /Maria|Souza/, 'nenhum nome no relatório');
+});
+
+test('log sem dado de paciente: o erro da busca por telefone NÃO leva o número; erroSemDados guarda só classe e status', async () => {
+  const k = kommoFalso({ novos: [lead(900, { created_at: 9_000_000 })], telefones: { 9000: '(92) 99135-7210' }, contatosPorBusca: {}, velhos: [] });
+  (k.porta as unknown as { buscarContatosPorTelefone: unknown }).buscarContatosPorTelefone = async (t: string) => {
+    const e = new Error(`buscarContatosPorTelefone(${t}): Request failed with status code 429`) as Error & { status: number };
+    e.name = 'KommoApiError';
+    e.status = 429;
+    throw e;
+  };
+  await assert.rejects(lerGruposParaJuntar(k.porta, { dias: 30, maxBuscas: 5, agora: 9_500_000, pausa: async () => undefined }), (err: Error) => {
+    assert.doesNotMatch(err.message, /\d{6,}/, 'nenhum pedaço de telefone na mensagem');
+    assert.match(err.message, /KommoApiError 429/);
+    return true;
+  });
+  assert.equal(erroSemDados(Object.assign(new Error('x 99991234'), { name: 'KommoApiError', status: 403 })), 'KommoApiError 403');
+  assert.doesNotMatch(erroSemDados(new Error('telefone 99991234')), /99991234/);
+});
+
+test('leitura: o ponto de partida das buscas GIRA (inicio) — o teto não olha sempre os mesmos telefones', async () => {
+  const novos = [1, 2, 3].map((i) => lead(900 + i, { created_at: 9_000_000 + i }));
+  const tels = { 9010: '(92) 99135-0001', 9020: '(92) 99135-0002', 9030: '(92) 99135-0003' };
+  const a = kommoFalso({ novos, telefones: tels, contatosPorBusca: {}, velhos: [] });
+  const b = kommoFalso({ novos, telefones: tels, contatosPorBusca: {}, velhos: [] });
+  await lerGruposParaJuntar(a.porta, { dias: 30, maxBuscas: 1, agora: 9_500_000, inicio: 0, pausa: async () => undefined });
+  await lerGruposParaJuntar(b.porta, { dias: 30, maxBuscas: 1, agora: 9_500_000, inicio: 1, pausa: async () => undefined });
+  const buscaA = a.pedidos.find((p) => p.startsWith('busca:'));
+  const buscaB = b.pedidos.find((p) => p.startsWith('busca:'));
+  assert.ok(buscaA && buscaB && buscaA !== buscaB, `rodadas diferentes buscam telefones diferentes (${buscaA} × ${buscaB})`);
+});
+
+test('catálogo: Caxias e Petrópolis aparecem como «fora» na tela (foraDasUnidades) — a mesma lista do worker', () => {
+  const a = automacaoPorId('cartoes-para-juntar')!;
+  assert.deepEqual([...a.foraDasUnidades!].sort(), ['doutor-hernia-caxias', 'doutor-hernia-petropolis']);
 });

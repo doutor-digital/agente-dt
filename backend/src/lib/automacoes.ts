@@ -169,6 +169,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     exigeSecoAntes: true,
     quandoVazio: 'desligado',
     arquivo: 'src/lib/cartoes-para-juntar-worker.ts',
+    foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
   },
   {
     id: 'franquia-move',

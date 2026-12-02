@@ -8,11 +8,12 @@
  * conferido de novo aqui com DDD (`chaveDoTelefone`), então número de outra cidade nunca entra.
  *
  * Gentil com a conta (ela é dividida com o atendimento da Sofia): no máximo `maxBuscas` buscas por telefone por leitura, com pausa
- * entre elas, e só nos telefones de cartões abertos criados na janela. O que passar do teto fica para a leitura seguinte.
+ * entre elas, e só nos telefones de cartões abertos criados na janela. Limite conhecido: lê só o 1º telefone de cada contato (`telefonesDosContatos`);
+ * contato com 2 números pode perder o par pelo segundo. O que passar do teto fica para a leitura seguinte.
  */
 import type { KommoClient, KommoLead, KommoPipeline } from '../services/kommo.service.js';
 import { cartaoAberto, etapasDeEntrada } from './entrada-automatica.js';
-import { agruparParaJuntar, chaveDoTelefone, type CartaoParaAgrupar, type GrupoParaJuntar } from './cartoes-para-juntar.js';
+import { agruparParaJuntar, chaveDoTelefone, erroSemDados, type CartaoParaAgrupar, type GrupoParaJuntar } from './cartoes-para-juntar.js';
 
 export type PortaDeLeitura = Pick<KommoClient, 'listLeadsNaJanela' | 'telefonesDosContatos' | 'listPipelines' | 'buscarContatosPorTelefone' | 'listLeadsPorIds'>;
 
@@ -21,6 +22,8 @@ export interface OpcoesDeLeitura {
   /** teto de buscas por telefone (cada uma é uma chamada ao Kommo) */
   maxBuscas: number;
   agora: number;
+  /** de onde começa a rodar a lista de telefones (o worker gira esse ponto a cada rodada: o teto de buscas não pode olhar sempre os mesmos) */
+  inicio?: number;
   /** pausa entre as buscas; o teste zera */
   pausa?: (ms: number) => Promise<void>;
 }
@@ -72,7 +75,9 @@ export async function lerGruposParaJuntar(kommo: PortaDeLeitura, op: OpcoesDeLei
   }
 
   // irmãos MAIS VELHOS: contatos da conta com o mesmo telefone e os cartões abertos deles
-  const chavesABuscar = [...telefoneBruto.keys()];
+  const todas = [...telefoneBruto.keys()];
+  const deslocamento = todas.length ? (op.inicio ?? 0) % todas.length : 0;
+  const chavesABuscar = [...todas.slice(deslocamento), ...todas.slice(0, deslocamento)];
   let buscasFeitas = 0;
   const irmaosDeContato = new Map<number, { chaves: Set<string> }>();
   const leadIdsParaLer = new Set<number>();
@@ -81,7 +86,13 @@ export async function lerGruposParaJuntar(kommo: PortaDeLeitura, op: OpcoesDeLei
     buscasFeitas++;
     if (buscasFeitas > 1) await pausa(PAUSA_MS);
     const bruto = telefoneBruto.get(k)!;
-    const achados = await kommo.buscarContatosPorTelefone(bruto.replace(/\D+/g, '').slice(-8), 50);
+    let achados: Awaited<ReturnType<PortaDeLeitura['buscarContatosPorTelefone']>>;
+    try {
+      achados = await kommo.buscarContatosPorTelefone(bruto.replace(/\D+/g, '').slice(-8), 50);
+    } catch (err) {
+      // a mensagem do erro leva o telefone buscado: quem chama só recebe a classe e o status
+      throw new Error(`busca por telefone falhou (${erroSemDados(err)})`);
+    }
     for (const c of achados) {
       // a busca é de texto: confere de novo, com DDD, que é a MESMA linha
       if (!c.telefones.some((t) => chaveDoTelefone(t) === k)) continue;

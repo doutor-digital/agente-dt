@@ -1,4 +1,5 @@
 import type { KommoLead } from '../services/kommo.service.js';
+import { UNIDADES_FORA_DAS_FALTAS } from './automacoes.js';
 import { ehTituloGenerico } from './renomear-lead.js';
 import { valorDoCampo } from './kommo-lead-util.js';
 
@@ -24,7 +25,8 @@ export const TAG_JUNTAR = '⚠ Juntar cartão';
 export const ALVO_JUNTAR = 'Juntar cartão';
 
 /** Unidades onde NENHUM robô novo pode rodar (a leitura sob demanda é permitida). */
-export const SEM_ROBO_NOVO: readonly string[] = ['doutor-hernia-caxias', 'doutor-hernia-petropolis'];
+// a MESMA lista que o catálogo usa para mostrar «fora» na tela (`foraDasUnidades`): uma fonte só
+export const SEM_ROBO_NOVO: readonly string[] = UNIDADES_FORA_DAS_FALTAS;
 export const roboPodeRodar = (slug: string): boolean => !SEM_ROBO_NOVO.includes(slug);
 
 export interface CartaoParaAgrupar {
@@ -177,4 +179,14 @@ export function qualidadeDosCartoes(abertos: readonly KommoLead[], op: { idOrige
     semNomeRealHaMaisDe3Dias: { total: semNome.length, ids: semNome.slice(0, maxIds).map((l) => l.id) },
     semOrigem: semOrigem ? { total: semOrigem.length, ids: semOrigem.slice(0, maxIds).map((l) => l.id) } : null,
   };
+}
+
+/**
+ * O que pode ir para o log quando o Kommo falha: classe e status, NUNCA a mensagem — a do `buscarContatosPorTelefone` leva o pedaço do
+ * telefone do paciente (`buscarContatosPorTelefone(99991234): …`). Sem dado de paciente em log.
+ */
+export function erroSemDados(err: unknown): string {
+  const e = err as { name?: unknown; status?: unknown; response?: { status?: unknown } } | null;
+  const status = typeof e?.status === 'number' ? e.status : typeof e?.response?.status === 'number' ? e.response.status : null;
+  return `${typeof e?.name === 'string' ? e.name : 'Erro'}${status ? ` ${status}` : ''}`;
 }
