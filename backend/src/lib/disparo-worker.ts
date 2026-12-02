@@ -10,7 +10,7 @@ import type { Unit } from '@prisma/client';
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 import { fusoDaUnidade } from './fuso.js';
-import { avisosDoAmbiente, freiosDaUnidade, freiosDoAmbiente } from './disparo/freios.js';
+import { avisosDoAmbiente, freiosDaUnidade, freiosDoAmbiente, slugsComFreioProprio } from './disparo/freios.js';
 import { rodarUnidade, rodadasSemAndar, type OndaNoLote } from './disparo/lote.js';
 import { filtroDeMontagemMorta } from './disparo/montagem.js';
 import { avisosDaListaDeTeste, portoReal } from './disparo/porto.js';
@@ -170,14 +170,25 @@ async function talvezRodarCrm(): Promise<void> {
   }
 }
 
+/** Slug de `DISPARO_*_POR_UNIDADE` que não é de nenhuma unidade: erro de digitação cai em silêncio no global (outra janela, outro teto). Avisa no boot. */
+export async function avisarSlugsDesconhecidos(env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
+  const slugs = slugsComFreioProprio(env);
+  if (slugs.length === 0) return [];
+  const existentes = new Set((await prisma.unit.findMany({ select: { slug: true } })).map((u) => u.slug.toLowerCase()));
+  const desconhecidos = slugs.filter((s) => !existentes.has(s));
+  for (const s of desconhecidos) logger.warn(`disparo: "${s}" está em DISPARO_TETO_DIA/TETO_HORA/JANELA_POR_UNIDADE mas não é slug de nenhuma unidade (erro de digitação?): ninguém usa essa entrada`);
+  return desconhecidos;
+}
+
 export function startDisparoWorker(): void {
   if (timer) return;
   timer = setInterval(() => {
     void talvezRodar();
     void talvezRodarCrm();
   }, PASSO_MS);
-  logger.info({ passoMs: PASSO_MS, freios: freiosDoAmbiente(), tetoDiaPorUnidade: process.env.DISPARO_TETO_DIA_POR_UNIDADE ?? null, tetoHoraPorUnidade: process.env.DISPARO_TETO_HORA_POR_UNIDADE ?? null, janelaPorUnidade: process.env.DISPARO_JANELA_POR_UNIDADE ?? null }, 'disparo de campanha: worker ligado (cada unidade nasce em modo seco)');
+  logger.info({ passoMs: PASSO_MS, freios: freiosDoAmbiente(), tetoDiaPorUnidade: process.env.DISPARO_TETO_DIA_POR_UNIDADE ?? null, tetoHoraPorUnidade: process.env.DISPARO_TETO_HORA_POR_UNIDADE ?? null, janelaPorUnidade: process.env.DISPARO_JANELA_POR_UNIDADE ?? null, efetivoPorUnidade: Object.fromEntries(slugsComFreioProprio().map((s) => { const f = freiosDaUnidade(s); return [s, { janela: `${f.janelaInicio}-${f.janelaFim}`, tetoPorHora: f.tetoPorHora, tetoPorDia: f.tetoPorDia }]; })) }, 'disparo de campanha: worker ligado (cada unidade nasce em modo seco)');
   for (const aviso of [...avisosDoAmbiente(), ...avisosDaListaDeTeste(), ...avisosDaListaDeTeste(process.env, 'CHATWOOT_DISPARO_LISTA_DE_TESTE'), ...[avisoDoTetoDeGasto()].filter((x): x is string => !!x), ...avisosDoPrecoDeReserva(), ...avisosDaRegraDeCliente()]) logger.warn(aviso);
+  void avisarSlugsDesconhecidos().catch((err) => logger.warn({ err: String(err) }, 'disparo: não consegui conferir os slugs das variáveis por unidade'));
 }
 
 export function stopDisparoWorker(): void {

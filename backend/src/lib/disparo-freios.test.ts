@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FREIOS_PADRAO, avisosDoAmbiente, dentroDaJanela, falhasSeguidasDemais, freiosDaUnidade, freiosDoAmbiente, passouDoLimiteDeSair, tetoPorDiaDaUnidade, vagas } from './disparo/freios.js';
+import { FREIOS_PADRAO, avisosDoAmbiente, dentroDaJanela, falhasSeguidasDemais, freiosDaUnidade, freiosDoAmbiente, passouDoLimiteDeSair, slugsComFreioProprio, tetoPorDiaDaUnidade, vagas } from './disparo/freios.js';
 
 const SP = 'America/Sao_Paulo';
 // 2026-10-21 é uma quarta-feira; 12:00Z = 09:00 em São Paulo.
@@ -232,7 +232,13 @@ test('janela por unidade: entrada ilegível é IGNORADA (a unidade cai no global
   const a = avisosDoAmbiente(env);
   assert.equal(a.length, 2);
   assert.match(a[0]!, /"b=9-8" não vale/);
-  assert.match(a[1]!, /"c" aparece mais de uma vez/);
+  assert.match(a[1]!, /"c" aparece mais de uma vez: vale o primeiro \(10-12\)/, 'o aviso diz qual valor ficou');
+});
+
+test('slugsComFreioProprio: junta os slugs legíveis das três variáveis, sem repetir (o worker confere no boot se existem)', () => {
+  assert.deepEqual(slugsComFreioProprio(amb({})), []);
+  const env = amb({ DISPARO_TETO_DIA_POR_UNIDADE: `${MAG}=250/${RV}=80/ruim=0`, DISPARO_TETO_HORA_POR_UNIDADE: `${RV}=80`, DISPARO_JANELA_POR_UNIDADE: `${RV}=8-9/outra=9-9` });
+  assert.deepEqual(slugsComFreioProprio(env).sort(), [MAG, RV].sort());
 });
 
 test('teto por hora por unidade: ilegível ou fora de 1..1000 é IGNORADO (cai no global, nunca vira "sem teto") e avisado; bordas valem', () => {
