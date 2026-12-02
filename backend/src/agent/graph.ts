@@ -736,17 +736,6 @@ export async function buildAgentGraph(
   // execução. É dentro de UMA conversa que o custo foge do controle.
   const idDaConversa = leadIdDaConversa ? buildThreadId(unit.slug, leadIdDaConversa) : null;
 
-  // A trava "reservado sem marcar" refaz COM ferramentas no máximo uma vez por turno: a refeita pode chamar
-  // agendar_consulta, o grafo volta aqui, e uma segunda promessa no mesmo turno só é cortada, nunca refeita.
-  let reservaJaRefeita = false;
-  // A agenda reconsultada pelo código (horário vencido, "manhã ou tarde?", objeção inventada) e a refeita do "manhã ou
-  // tarde?": no máximo UMA vez por turno cada — a volta da ferramenta passa por aqui de novo.
-  let agendaJaReconsultada = false;
-  let turnoJaRefeito = false;
-  // A hora do turno, fixada aqui: o nó roda de novo a cada volta de ferramenta, e a hora por minuto mudaria o bloco do turno
-  // (e o cache da conversa que vem depois dele) no meio da resposta. Só entra no prompt de quem ligou `hora-no-turno`.
-  const agoraDoTurno = new Date();
-
   /**
    * O texto do paciente quando a IA não respondeu (modelo fora do ar, ou exceção no nó): o aviso do SINAL DE ALERTA pelo código vem primeiro
    * (a frase do passe vale; se a pausa do alerta falhar, a frase do passe fica mesmo assim), e só depois a chave `erro-passa-a-equipe`. Só troca a
@@ -769,6 +758,17 @@ export async function buildAgentGraph(
       aoFalharOPasse: (err) => logger.warn({ err: String(err), unit: unit.slug }, 'sinal de alerta: a rede de segurança falhou com o modelo fora do ar'),
     });
   };
+
+  // A trava "reservado sem marcar" refaz COM ferramentas no máximo uma vez por turno: a refeita pode chamar
+  // agendar_consulta, o grafo volta aqui, e uma segunda promessa no mesmo turno só é cortada, nunca refeita.
+  let reservaJaRefeita = false;
+  // A agenda reconsultada pelo código (horário vencido, "manhã ou tarde?", objeção inventada) e a refeita do "manhã ou
+  // tarde?": no máximo UMA vez por turno cada — a volta da ferramenta passa por aqui de novo.
+  let agendaJaReconsultada = false;
+  let turnoJaRefeito = false;
+  // A hora do turno, fixada aqui: o nó roda de novo a cada volta de ferramenta, e a hora por minuto mudaria o bloco do turno
+  // (e o cache da conversa que vem depois dele) no meio da resposta. Só entra no prompt de quem ligou `hora-no-turno`.
+  const agoraDoTurno = new Date();
 
   const agentNode = async (state: AgentStateType) => {
     await recorder.step({
