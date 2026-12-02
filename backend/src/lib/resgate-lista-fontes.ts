@@ -401,6 +401,8 @@ async function escolherQuemFica(
       if (idClientSeguidas >= FALHAS_SEGUIDAS_ATE_PARAR) {
         idClientParou = true;
         coleta.avisos.push('idclient-falhas-seguidas');
+        // Kommo não tolerado: cai NA HORA, como a franquia (a próxima tentativa é daqui a 30 min); tolerado, segue sem CONF/FALTOU
+        if (!e.toleraKommo) throw new Error(`kommo: não consegui ler o idClient de ${idClientFalhas} de ${idClientTentados} cartões — a lista ficaria sem CONF e FALTOU`);
       }
       marca(i, 'nao-consegui-ler-idclient');
       return false;

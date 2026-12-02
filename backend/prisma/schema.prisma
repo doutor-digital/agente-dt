@@ -3377,7 +3377,7 @@ model ResgateListaDia {
   dia          String
   /// seco | ligado
   modo         String
-  /// pronta (seco) | gravando | gravado | ja_gravado | falhou | incerto
+  /// pronta (seco) | gravando | gravado | ja_gravado | falhou | incerto | vazia (ligado: coleta limpa, sem aviso, e ninguém para o RH — nada é gravado e o dia não repete)
   situacao     String
   /// o corpo do painel: {titulo, meta_dia, leads:[{k,g,n,q,dt,t,a}]}
   json         Json?

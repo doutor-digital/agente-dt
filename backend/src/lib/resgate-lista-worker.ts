@@ -87,7 +87,7 @@ export function confFaltouNoRh(slug: string, raw: string | undefined = process.e
 
 // ── o armazém (banco do agente) ───────────────────────────────────────────────────────────────
 
-/** `vazia`: a unidade não tem ninguém para o RH neste dia (não é falha, não gasta as tentativas e não repete no dia). */
+/** `vazia`: a coleta correu LIMPA (sem nenhum aviso) e a unidade não tem ninguém para o RH neste dia (não é falha, não gasta as tentativas e não repete no dia). Com aviso, é `falhou`. */
 export type Situacao = 'pronta' | 'gravando' | 'gravado' | 'ja_gravado' | 'falhou' | 'incerto' | 'vazia';
 export type Modo = 'seco' | 'ligado';
 
@@ -296,8 +296,6 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
   // 1. reivindicar o dia (único por unidade+dia+modo): só uma rodada, de um processo, segue
   const existente = await armazem.achar(unit.id, dia, modoDaLinha);
   let linhaId: string;
-  /** a linha estava `incerto` (ou presa em `gravando`): o RH pode JÁ ter a lista do dia — confere antes de dar o dia por vazio */
-  const talvezJaGravada = existente?.situacao === 'incerto' || existente?.situacao === 'gravando';
   if (!existente) {
     if (!(await armazem.reivindicar({ unitId: unit.id, unidade: caixa.slug, dia, modo: modoDaLinha }))) return { ...r, motivo: 'em-andamento' };
     linhaId = (await armazem.achar(unit.id, dia, modoDaLinha))?.id ?? '';
@@ -368,25 +366,31 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
   const contagensRh: Record<string, unknown> = { ...contagens, ...listaRh.contagens, ...(retidos > 0 ? { confFaltouRetidos: retidos } : {}) };
   r.contagens = listaRh.contagens;
   if (retidos > 0) logger.info({ unit: unit.slug, dia, retidos }, `${ID_RESGATE_LISTA}: CONF e FALTOU ficaram de fora do RH (RESGATE_LISTA_CONF_FALTOU não liga esta unidade)`);
-  // lista VAZIA nunca vai ao RH: o índice único (unidade+ref) queimaria o dia com uma linha sem ninguém. É o estado «vazia» (sem aviso, não é falha, não gasta tentativa) —
-  // mas, se a linha estava `incerto`, o RH pode já ter a lista: confere ANTES de dar o dia por vazio.
+  // lista VAZIA nunca vai ao RH: o índice único (unidade+ref) queimaria o dia com uma linha sem ninguém.
   if (corpoNoRh.leads.length === 0) {
-    if (talvezJaGravada) {
-      let jaTem: boolean | null;
-      try {
-        jaTem = await rh.jaGravada(caixa.slug, refDaCarga(dia));
-      } catch {
-        jaTem = null;
-      }
-      if (jaTem === null) {
-        registrarFalha(chaveDeFalhas, agora);
-        await armazem.concluir(linhaId, { situacao: 'incerto', json: corpoNoRh, contagens: contagensRh, motivo: 'nao-consegui-conferir-o-rh' });
-        return { ...r, situacao: 'incerto', motivo: 'incerto' };
-      }
-      if (jaTem) {
-        await armazem.concluir(linhaId, { situacao: 'ja_gravado', json: corpoNoRh, contagens: contagensRh });
-        return { ...r, situacao: 'ja_gravado' };
-      }
+    // «vazia» (sem aviso, não é falha, não gasta tentativa, não repete no dia) SÓ quando a coleta correu limpa. Com QUALQUER aviso (funil ilegível, outros cartões sem conferir, agenda
+    // da franquia que falhou…) a lista vazia pode ser a queda tolerada, não um dia sem ninguém: é «falhou» com os avisos no motivo, conta a falha e tenta de novo.
+    if (coleta.avisos.length > 0) {
+      registrarFalha(chaveDeFalhas, agora);
+      await armazem.concluir(linhaId, { situacao: 'falhou', json: corpoNoRh, contagens: contagensRh, motivo: `lista vazia com avisos da coleta (${coleta.avisos.join(', ')}): não gravo; tento de novo`.slice(0, 300) });
+      logger.warn({ unit: unit.slug, dia, avisos: coleta.avisos }, `${ID_RESGATE_LISTA}: lista vazia com avisos da coleta — não dou o dia por vazio (pode ter sido uma queda tolerada)`);
+      return { ...r, situacao: 'falhou', motivo: 'falhou' };
+    }
+    // o RH pode JÁ ter a lista do dia (gravação incerta de antes, outro processo): confere SEMPRE antes de dar o dia por vazio
+    let jaTem: boolean | null;
+    try {
+      jaTem = await rh.jaGravada(caixa.slug, refDaCarga(dia));
+    } catch {
+      jaTem = null;
+    }
+    if (jaTem === null) {
+      registrarFalha(chaveDeFalhas, agora);
+      await armazem.concluir(linhaId, { situacao: 'incerto', json: corpoNoRh, contagens: contagensRh, motivo: 'nao-consegui-conferir-o-rh' });
+      return { ...r, situacao: 'incerto', motivo: 'incerto' };
+    }
+    if (jaTem) {
+      await armazem.concluir(linhaId, { situacao: 'ja_gravado', json: corpoNoRh, contagens: contagensRh });
+      return { ...r, situacao: 'ja_gravado' };
     }
     await armazem.concluir(linhaId, { situacao: 'vazia', json: corpoNoRh, contagens: contagensRh, motivo: 'sem-ninguem-para-o-rh' });
     logger.info({ unit: unit.slug, dia, retidos }, `${ID_RESGATE_LISTA}: ninguém para o RH hoje — nada gravado (a linha única do dia não é gasta com lista vazia)`);

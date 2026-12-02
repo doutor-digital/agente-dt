@@ -635,3 +635,42 @@ test('R11: campo do idClient fora do ar — o resolvedor REAL do worker chama /l
   assert.equal(r.motivo, 'falhou');
   assert.match(String(armazem.linhas[0]!.motivo), /kommo: não consegui ler o idClient de 5 de 5 cartões/);
 });
+
+test('R13: «vazia» NÃO esconde a queda: Kommo com o funil ilegível de manhã (tolerado na 3ª) dá lista vazia COM AVISO → «falhou», nunca «vazia»; quando o Kommo volta, o B vai ao RH', async () => {
+  const funisOk = await carregarFunis({ listPipelines: async () => PIPES } as unknown as Parameters<typeof carregarFunis>[0]);
+  const bs = Array.from({ length: 10 }, (_, i) => cartao(300 + i, ST.COMP, '2026-11-25'));
+  const kommo = {
+    async listLeadsNaJanela() { return { leads: [], truncado: false }; },
+    async listLeadsPorEtapa(_p: number, statusId: number, _l: number, page: number) { return page !== 1 ? [] : statusId === ST.COMP ? bs : []; },
+    async listLossReasons() { return []; },
+    async contatosBasicos(ids: number[]) { return new Map(ids.map((i) => [i, { nome: `P${i} Teste`, telefone: null }] as const)); },
+    async listLeadsPorTelefone() { return []; }, async leadsDoContato() { return []; }, async listLeadsPorIds() { return []; },
+  } as unknown as KommoDaLista;
+  const rh = rhFalso();
+  const { d, armazem } = deps({ estado: 'ligado', rh });
+  d.coletar = undefined;
+  const passos: Array<string | undefined> = [];
+  const horas = ['2026-12-02T10:00:00Z', '2026-12-02T10:31:00Z', '2026-12-02T11:02:00Z', '2026-12-02T11:33:00Z'];
+  for (const [n, h] of horas.entries()) {
+    const r = await rodarCarga(unit, { ...d, agora: new Date(h), kommo, funis: n < 3 ? null : funisOk, franquia: null, idClientDoCartao: async () => null });
+    passos.push(r.situacao ?? r.motivo);
+    assert.notEqual(armazem.linhas.find((l) => l.modo === 'ligado')!.situacao, 'vazia');
+  }
+  assert.deepEqual(passos, ['falhou', 'falhou', 'falhou', 'gravado']); // 07:00 e 07:30 caem; 08:00 tolera `sem-funil`, lista vazia com aviso: falhou; 08:30 o Kommo voltou
+  assert.equal(rh.escritas.length, 1);
+  assert.equal((JSON.parse(rh.escritas[0]!.observacao) as { leads: unknown[] }).leads.length, 10);
+});
+
+test('«vazia» só com a coleta LIMPA e sempre depois de conferir o RH (a linha do dia pode já estar lá)', async () => {
+  const rh = rhFalso({ jaTem: ['porto|carga:2026-12-02'] });
+  const { d } = deps({ estado: 'ligado', rh });
+  d.coletar = (async () => ({ candidatos: [], fora: {}, foraSemIdExato: null, avisos: [] })) as DepsDaCarga['coletar'];
+  const r = await rodarCarga(unit, d);
+  assert.deepEqual([r.situacao, rh.conferencias, rh.escritas.length], ['ja_gravado', 1, 0]);
+  const rh2 = rhFalso();
+  const c = deps({ estado: 'ligado', rh: rh2 });
+  c.d.coletar = (async () => ({ candidatos: [], fora: {}, foraSemIdExato: null, avisos: ['franquia-agenda-falhou'] })) as DepsDaCarga['coletar'];
+  const r2 = await rodarCarga(unit, c.d);
+  assert.deepEqual([r2.situacao, rh2.conferencias, rh2.escritas.length], ['falhou', 0, 0]);
+  assert.match(String(c.armazem.linhas.find((l) => l.modo === 'ligado')!.motivo), /franquia-agenda-falhou/);
+});

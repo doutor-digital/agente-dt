@@ -847,3 +847,13 @@ test('R12: «ligado» sem a trava — CONF/FALTOU que não ocupam vaga não gast
   assert.equal(coleta.candidatos.filter((c) => c.origem === 'avaliou-nao-fechou').length, 10);
   assert.equal(conferencias, 10); // só os B conferiram os outros cartões
 });
+
+test('disjuntor do idClient com o Kommo NÃO tolerado lança NA HORA (sem gastar conferência nos cartões que sobram)', async () => {
+  const ids = Array.from({ length: 12 }, (_, i) => 100 + i);
+  const m = montar({ etapas: { [ST.NAO_COMP]: ids.map((id) => cartaoQueFaltou(id)) } });
+  let confs = 0;
+  const kommo = { ...m.kommo, async leadsDoContato() { confs++; return []; } } as KommoDaLista;
+  let chamadas = 0;
+  await assert.rejects(coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, funis, kommo, franquia: m.franquia, pausaMs: 0, idClientDoCartao: async () => { chamadas++; throw new Error('banco fora'); } }), /^Error: kommo: não consegui ler o idClient de 5 de 5 cartões/);
+  assert.deepEqual([chamadas, confs], [5, 0]);
+});
