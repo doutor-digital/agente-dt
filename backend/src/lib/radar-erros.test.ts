@@ -28,6 +28,7 @@ import {
   resumirODia,
   rodarRadar,
   respostaEmIngles,
+  rotuloDoExemplo,
   sinaisDoPaciente,
   sinaisParaAvisar,
   tendencia,
@@ -92,6 +93,103 @@ describe('padrões do passo (fonte única JS/SQL)', () => {
 
   it('cada padrão compila nos dois mundos (sem sintaxe só do Postgres além de \\y)', () => {
     for (const c of CATEGORIAS_DE_PASSO) assert.doesNotThrow(() => new RegExp((c.padraoDoPasso as string).replaceAll('\\y', '\\b'), 'i'));
+  });
+});
+
+describe('o que NÃO pode virar aviso (silêncio de propósito, saldo)', () => {
+  it('muda_etapa, muda_pausa e muda_fora_de_hora só entram no resumo (a marca não distingue silêncio proposital)', () => {
+    for (const id of ['muda_etapa', 'muda_pausa', 'muda_fora_de_hora']) assert.equal(CATEGORIA_POR_ID.get(id)?.aviso, 'resumo', id);
+    // Taubaté calada de propósito (seg–sex 8–17 desde 23/11), base de antes: 17×, e mesmo assim nada avisa
+    const d = cenario({ cat: 'muda_fora_de_hora', base: 'recebidos', denPorHora: 3, taxaBase: 0.02, casos24: 60 });
+    const s = avaliarSerie(indexar(d), 'u1', CATEGORIA_POR_ID.get('muda_fora_de_hora') as never, AGORA) as Sinal;
+    assert.equal(s.pico, null);
+    assert.equal(s.zero, false);
+    assert.deepEqual(sinaisParaAvisar([s]), []);
+  });
+
+  it('o resumo mostra a Sofia calada por configuração como contexto, não como erro', () => {
+    const fim = Math.floor(AGORA / H) * H;
+    const dia = inicioDoDiaBrasilia(AGORA) - D;
+    const dens: Denominador[] = [];
+    for (let h = fim - 36 * D; h <= fim; h += H) dens.push({ unidade: 'tat', nome: 'Taubaté', base: 'recebidos', hora: h, n: 5 }, { unidade: 'tat', nome: 'Taubaté', base: 'respondidos', hora: h, n: 5 });
+    const casos: Casos[] = [{ unidade: 'tat', nome: 'Taubaté', cat: 'muda_fora_de_hora', hora: dia + 10 * H, n: 120, exemplo: 'x' }];
+    const r = resumirODia({ casos, dens }, AGORA);
+    assert.equal(r.errosMarcados, 0);
+    assert.deepEqual(r.top, []);
+    assert.match(montarTextoDoResumo(r), /Sofia calada por configuração \(turnos, pode ser de propósito\): fora do horário de atendimento 120 /);
+  });
+
+  it('falha de áudio por falta de saldo NÃO é falha de áudio (é do vigia de crédito)', () => {
+    assert.equal(categoriaDoPasso('Falha ao transcrever áudio: Transcrição recusada pela OpenAI (429 insufficient_quota credit_balance_exhausted You have no credits remaining.'), 'audio_sem_saldo');
+    assert.equal(categoriaDoPasso('Áudio não ouvido → equipe (falha nossa (saldo/chave))'), 'audio_sem_saldo');
+    assert.equal(categoriaDoPasso('Falha ao transcrever áudio: Request failed with status code 404'), 'audio_nao_ouvido');
+    assert.equal(categoriaDoPasso('Áudio não ouvido → pedir pra escrever'), 'audio_nao_ouvido');
+    assert.equal(categoriaDoPasso('Áudio do WhatsApp Lite: não carregou no Kommo em 8 s — segue sem'), 'audio_nao_ouvido');
+    // recuperação e carga tardia NÃO são erro
+    assert.equal(categoriaDoPasso('Áudio do WhatsApp Lite: carregou no Kommo depois de 4 s de espera'), null);
+    assert.equal(categoriaDoPasso('Áudio do WhatsApp Lite que a Sofia não tinha ouvido: 2 recuperado(s) e transcrito(s)'), null);
+    assert.equal(CATEGORIA_POR_ID.get('audio_sem_saldo')?.aviso, 'resumo');
+  });
+
+  it('30 falhas de saldo em 8 dias (Rio Verde) não viram pico de áudio', () => {
+    const d = cenario({ cat: 'audio_sem_saldo', casos24: 30 });
+    const sinais = avaliarRadar(indexar(d), AGORA).filter((x) => x.cat === 'audio_sem_saldo');
+    assert.ok(sinais.length > 0);
+    assert.deepEqual(sinaisParaAvisar(sinais), []);
+  });
+});
+
+describe('a configuração da unidade reinicia a base (lembrete, repasse)', () => {
+  const fim = Math.floor(AGORA / H) * H + H;
+  const cat = CATEGORIA_POR_ID.get('lembrete_repetido') as never;
+  const base = (opts: { mudouHaDias?: number; casos24?: number }) => {
+    const d = cenario({ cat: 'lembrete_repetido', base: 'lembretes', denPorHora: 1, taxaBase: 0.02, casos24: opts.casos24 ?? 6 });
+    if (opts.mudouHaDias !== undefined) d.mudancas = [{ unidade: 'u1', grupo: 'lembrete', em: fim - opts.mudouHaDias * D }];
+    return indexar(d);
+  };
+
+  it('sem mudança de configuração: pico normal', () => {
+    assert.equal((avaliarSerie(base({}), 'u1', cat, AGORA) as Sinal).pico, '24h');
+  });
+  it('automação mexida dentro da janela de 7 d: sem base, nada avisa', () => {
+    assert.equal((avaliarSerie(base({ mudouHaDias: 3 }), 'u1', cat, AGORA) as Sinal).pico, null);
+    assert.equal((avaliarSerie(base({ mudouHaDias: 0.5 }), 'u1', cat, AGORA) as Sinal).pico, null);
+  });
+  it('mudança antiga: a base recomeça na data da mudança e volta a valer quando tem volume', () => {
+    // mudou há 20 dias: base = 13 dias depois da mudança, com volume de sobra, e o pico volta a ser visto
+    assert.equal((avaliarSerie(base({ mudouHaDias: 20 }), 'u1', cat, AGORA) as Sinal).pico, '24h');
+    // mudou há 8 dias: a base tem só 1 dia (24 lembretes < mínimo de 60): ainda não vale
+    assert.equal((avaliarSerie(base({ mudouHaDias: 8 }), 'u1', cat, AGORA) as Sinal).pico, null);
+  });
+  it('a mudança de uma unidade não cala as outras', () => {
+    const ix = base({ mudouHaDias: 3 });
+    ix.mudancas.set(`outra\u0000lembrete`, fim - 1 * D);
+    assert.equal((avaliarSerie(ix, 'u1', cat, AGORA) as Sinal).pico, null);
+    const d = cenario({ unidade: 'u2', cat: 'lembrete_repetido', base: 'lembretes', denPorHora: 1, taxaBase: 0.02, casos24: 6 });
+    d.mudancas = [{ unidade: 'u1', grupo: 'lembrete', em: fim - 1 * D }];
+    assert.equal((avaliarSerie(indexar(d), 'u2', cat, AGORA) as Sinal).pico, '24h');
+  });
+  it('o SLA do repasse também reinicia pela configuração do grupo `sla` (e não pela de lembrete)', () => {
+    const c = CATEGORIA_POR_ID.get('repasse_sem_dono') as never;
+    const d = cenario({ cat: 'repasse_sem_dono', base: 'handoffs', denPorHora: 1, taxaBase: 0.03, casos24: 7 });
+    d.mudancas = [{ unidade: 'u1', grupo: 'lembrete', em: fim - 1 * D }];
+    assert.equal((avaliarSerie(indexar(d), 'u1', c, AGORA) as Sinal).pico, '24h');
+    d.mudancas = [{ unidade: 'u1', grupo: 'sla', em: fim - 1 * D }];
+    assert.equal((avaliarSerie(indexar(d), 'u1', c, AGORA) as Sinal).pico, null);
+  });
+  it('as categorias com configuração não somam a rede (a base de cada unidade começa numa data)', () => {
+    const d = cenario({ cat: 'lembrete_repetido', base: 'lembretes', denPorHora: 1, taxaBase: 0.02, casos24: 20 });
+    assert.equal(avaliarRadar(indexar(d), AGORA).find((x) => x.unidade === REDE && x.cat === 'lembrete_repetido'), undefined);
+  });
+});
+
+describe('o exemplo diz de onde vem', () => {
+  it('trace é trace; o que nasce da conversa é conversa', () => {
+    assert.equal(rotuloDoExemplo('cmx123'), 'trace cmx123');
+    assert.equal(rotuloDoExemplo('conversa:cmx456'), 'conversa cmx456');
+    const base = avaliarRadar(indexar(cenario({ casos24: 25 })), AGORA).find((x) => x.unidade === 'u1') as Sinal;
+    assert.match(montarTextoDoAviso({ ...base, exemplo: 'conversa:abc' }), /Exemplo: conversa abc\./);
+    assert.match(montarTextoDoAviso(base), /Exemplo: trace trace-novo\./);
   });
 });
 

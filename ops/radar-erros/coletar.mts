@@ -31,7 +31,7 @@ const consulta = async (strings: TemplateStringsArray, ...values: unknown[]) => 
   const out = execFileSync(process.env.VPS_LER_BANCO ?? 'vps-ler-banco.sh', ['agente', `SELECT row_to_json(q) FROM (${sql}) q`], { encoding: 'utf8', maxBuffer: 1 << 29, timeout: 60_000 });
   return out.split('\n').filter(Boolean).map((l) => {
     const o = JSON.parse(l) as Record<string, unknown>;
-    for (const [k, v] of Object.entries(o)) if (k === 'hora' || k === 'ultimo') o[k] = v === null ? null : new Date(String(v) + 'Z');
+    for (const [k, v] of Object.entries(o)) if (k === 'hora' || k === 'ultimo' || k === 'em') o[k] = v === null ? null : new Date(String(v) + 'Z');
     return o;
   });
 };
@@ -42,7 +42,7 @@ const fim = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000);
 const PASSO = 7; // dias por pedaço
 const TOTAL = Number(process.argv[2] ?? 98);
 const partes = process.argv[3] ? process.argv[3].split(',') : ['passos', 'turnos', 'repasse', 'paciente', 'idioma', 'sumiu', 'juiz'];
-const saida: Record<string, { casos: unknown[]; dens: unknown[] }> = {};
+const saida: Record<string, { casos: unknown[]; dens: unknown[]; mudancas?: unknown[] }> = {};
 const lerP: Record<string, (a: Date, d: number) => Promise<{ casos: unknown[]; dens?: unknown[] }>> = {
   passos: async (a, d) => ({ casos: await B.lerPassos(a, d) }),
   turnos: (a, d) => B.lerTurnos(a, d),
@@ -53,6 +53,10 @@ const lerP: Record<string, (a: Date, d: number) => Promise<{ casos: unknown[]; d
   juiz: (a, d) => B.lerJuiz(a, d),
 };
 for (const p of partes) {
+  if (p === 'config') {
+    saida.config = { casos: [], dens: [], mudancas: await B.lerMudancas() };
+    continue;
+  }
   const t0 = Date.now();
   const acc = { casos: [] as unknown[], dens: [] as unknown[] };
   for (let desde = 0; desde < TOTAL; desde += PASSO) {

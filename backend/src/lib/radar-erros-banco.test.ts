@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { prisma } from './prisma.js';
 import { CATEGORIAS, CATEGORIAS_DE_PASSO, indexar } from './radar-erros.js';
 import type { EstadoAlerta, EstadoStore } from './vigia-rede.js';
-import { PARTES, PEDACO_H, INCREMENTO_H, criarEnviador, enviarOResumo, esquecerOCache, lerParte, lerRadar, lerPassos, lerTurnos, leituraCompleta, nomeCurto } from './radar-erros-banco.js';
+import { AUTOMACOES_DO_GRUPO } from './radar-erros.js';
+import { PARTES, PEDACO_H, INCREMENTO_H, criarEnviador, enviarOResumo, esquecerOCache, lerParte, lerRadar, lerPassos, limparLinhasVelhas, CEGUEIRA_AVISA_APOS_MS, lerTurnos, leituraCompleta, nomeCurto } from './radar-erros-banco.js';
 
 type Chamada = { sql: string; valores: unknown[] };
 
@@ -37,6 +38,7 @@ describe('radar-erros-banco: leituras', () => {
     assert.ok(fake.chamadas.length >= PARTES.length * 6);
     for (const c of fake.chamadas) {
       assert.ok(!/\b(insert|update|delete|drop|alter|truncate|create)\b/i.test(c.sql), c.sql.slice(0, 80));
+      if (/unit_automacoes/.test(c.sql)) continue; // a configuração das automações é lida inteira, sem janela
       assert.ok(c.valores.some((v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:59:59\.999Z$/.test(v)), 'sem o instante UTC');
     }
   });
@@ -157,9 +159,64 @@ describe('radar-erros-banco: leituras', () => {
     assert.equal(fake.chamadas.length, 1);
   });
 
+  it('lê a data de mudança das automações de lembrete e de SLA (e só dessas)', async () => {
+    const em = new Date('2026-11-27T12:00:00Z');
+    fake = falsoBanco((c) => (/unit_automacoes/.test(c.sql) ? [{ slug: 'u', grupo: 'lembrete', em }] : []));
+    const r = await lerRadar(new Date('2026-12-02T12:00:00Z'));
+    assert.deepEqual(r.mudancas, [{ unidade: 'u', grupo: 'lembrete', em: em.getTime() }]);
+    const q = fake.chamadas.find((c) => /unit_automacoes/.test(c.sql)) as Chamada;
+    const arrays = q.valores.filter(Array.isArray) as string[][];
+    assert.deepEqual(arrays[0], [...AUTOMACOES_DO_GRUPO.lembrete, ...AUTOMACOES_DO_GRUPO.sla]);
+  });
+
+  it('se a leitura da configuração falhar, lembrete e repasse ficam de fora (e o resto segue)', async () => {
+    fake = falsoBanco((c) => (/unit_automacoes/.test(c.sql) ? new Error('boom') : []));
+    const r = await lerRadar(new Date('2026-12-02T12:00:00Z'));
+    assert.equal(r.cobertas.has('lembrete_repetido'), false);
+    assert.equal(r.cobertas.has('repasse_sem_dono'), false);
+    assert.equal(r.cobertas.has('sessao_web'), true);
+    assert.ok(r.falhas.includes('config'));
+  });
+
+  it('idioma, repasse, paciente e sumiu só contam conversas do chat (kommo_chat), como os denominadores', async () => {
+    fake = falsoBanco(() => []);
+    await lerRadar(new Date('2026-12-02T12:00:00Z'));
+    for (const re of [/m\.role = 'assistant' AND c\.channel = 'kommo_chat'/, /sla_alert_at/, /m\.role = 'user' AND c\.channel = 'kommo_chat'/, /c\.channel = 'kommo_chat' AND c\.last_message_at/]) {
+      assert.ok(fake.chamadas.some((c) => re.test(c.sql) && /c\.channel = 'kommo_chat'/.test(c.sql)), String(re));
+    }
+  });
+
+  it('o exemplo que nasce da conversa leva o prefixo `conversa:` (o texto não chama de trace)', async () => {
+    fake = falsoBanco(() => []);
+    await lerRadar(new Date('2026-12-02T12:00:00Z'));
+    const ate = fake.chamadas.filter((c) => /AS exemplo/.test(c.sql) && /conversation_id|sla_alert_at/.test(c.sql));
+    assert.ok(ate.length >= 4);
+    for (const c of ate) assert.ok(c.valores.includes('conversa:'), c.sql.slice(0, 60));
+  });
+
   it('nomeCurto tira o prefixo da rede', () => {
     assert.equal(nomeCurto('Doutor Hérnia Salto'), 'Salto');
     assert.equal(nomeCurto('Doutor Digital'), 'Doutor Digital');
+  });
+});
+
+describe('radar-erros-banco: limpeza e cegueira', () => {
+  it('apaga só as linhas velhas do próprio radar (radar-msg e radar-resumo, com mais de 7 dias)', async () => {
+    const chamadas: unknown[] = [];
+    const original = prisma.vigiaAlerta.deleteMany;
+    (prisma.vigiaAlerta as unknown as { deleteMany: unknown }).deleteMany = async (a: unknown) => (chamadas.push(a), { count: 0 });
+    try {
+      await limparLinhasVelhas(new Date('2026-12-10T12:00:00Z'));
+    } finally {
+      (prisma.vigiaAlerta as unknown as { deleteMany: unknown }).deleteMany = original;
+    }
+    const w = (chamadas[0] as { where: { OR: Array<{ chave: { startsWith: string } }>; abertoEm: { lt: Date } } }).where;
+    assert.deepEqual(w.OR.map((x) => x.chave.startsWith), ['radar-msg:', 'radar-resumo:']);
+    assert.equal(w.abertoEm.lt.toISOString(), '2026-12-03T12:00:00.000Z');
+  });
+
+  it('o aviso de leitura cega espera 3 h de relógio', () => {
+    assert.equal(CEGUEIRA_AVISA_APOS_MS, 3 * 3_600_000);
   });
 });
 

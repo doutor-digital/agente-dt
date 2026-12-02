@@ -64,6 +64,12 @@ export interface Categoria {
    * de madrugada nem aos domingos): a janela de 24 h compara um domingo com a média da semana e dá aviso falso; a de 7 d não.
    */
   janelas?: ReadonlyArray<'24h' | '7d'>;
+  /**
+   * A categoria só existe se uma automação está ligada na unidade (lembretes, SLA). Quando a configuração dela muda (`unit_automacoes.atualizado_em`),
+   * a linha de base RECOMEÇA nessa data: uma automação recém-ligada começa de zero e não pode virar "pico de 90×" nem uma recém-mexida herdar o normal
+   * de antes. Enquanto a mudança estiver dentro da janela de 7 d, não há base e nada avisa.
+   */
+  configuracao?: 'lembrete' | 'sla';
   /** não soma a rede: a sazonalidade (fim de semana, feriado, campanha) mexe nela inteira e só a unidade diz algo */
   semRede?: boolean;
   /**
@@ -152,6 +158,8 @@ export const CATEGORIAS: readonly Categoria[] = [
     origem: 'passo',
     base: 'respondidos',
     aviso: 'pico',
+    // o próprio detector (prometeu-sem-marcar) mediu ~46% de falso alarme (a recepção marcou à mão, ou já tinha consulta): só um salto grande vale aviso
+    limiares: { razaoMinima: 8 },
     padraoDoPasso: '^ALERTA · prometeu e não marcou',
     provavel: 'a Sofia disse ao paciente que a consulta estava marcada e a agenda não tem — o paciente acha que tem horário.',
     exemplos: ['ALERTA · prometeu e não marcou — lead 123'],
@@ -254,14 +262,24 @@ export const CATEGORIAS: readonly Categoria[] = [
   },
   // ---- 10 áudio do paciente não transcrito ----
   {
+    id: 'audio_sem_saldo',
+    nome: 'Áudio não transcrito por falta de saldo/cota da OpenAI',
+    origem: 'passo',
+    base: 'respondidos',
+    aviso: 'resumo',
+    padraoDoPasso: '(Falha ao transcrever áudio|Áudio não ouvido).*(insufficient_quota|credit_balance|saldo|quota|cota\\y)',
+    provavel: 'o crédito da OpenAI acabou. Isso é do vigia da rede (crédito), não do radar: aqui só entra no resumo, para não ser contado como falha de áudio.',
+    exemplos: ['Falha ao transcrever áudio: Transcrição recusada pela OpenAI (429 insufficient_quota credit_balance_exhausted You have no credits remaining.', 'Áudio não ouvido → equipe (falha nossa (saldo/chave))'],
+  },
+  {
     id: 'audio_nao_ouvido',
     nome: 'Áudio do paciente não transcrito',
     origem: 'passo',
     base: 'respondidos',
     aviso: 'pico',
-    padraoDoPasso: 'Falha ao transcrever áudio|Áudio não ouvido|Áudio do WhatsApp Lite',
-    provavel: 'a transcrição (OpenAI) recusou ou o áudio do Lite não carregou no Kommo; o paciente pode estar sem resposta.',
-    exemplos: ['Falha ao transcrever áudio: Transcrição recusada pela OpenAI', 'Áudio não ouvido → equipe (falha nossa (saldo/chave))', 'Áudio do WhatsApp Lite: não carregou no Kommo em 8 s'],
+    padraoDoPasso: 'Falha ao transcrever áudio|Áudio não ouvido|Áudio do WhatsApp Lite: não carregou',
+    provavel: 'o download ou a transcrição do áudio falhou (sem contar falta de saldo, que é do vigia de crédito) ou o áudio do Lite não carregou no Kommo; o paciente pode estar sem resposta.',
+    exemplos: ['Falha ao transcrever áudio: Request failed with status code 404', 'Falha ao transcrever áudio: Falha ao baixar áudio (?): timeout of 5000ms exceeded', 'Áudio não ouvido → pedir pra escrever', 'Áudio do WhatsApp Lite: não carregou no Kommo em 8 s'],
   },
   // ---- 16 marcou e não lançou no CRM ----
   {
@@ -323,31 +341,24 @@ export const CATEGORIAS: readonly Categoria[] = [
     nome: 'Sofia calada: etapa não permitida',
     origem: 'decisao',
     base: 'recebidos',
-    aviso: 'pico',
-    limiares: { razaoMinima: 6, minCasos24: 15, minCasos7: 30 },
-    semRede: true,
-    provavel: 'o cartão está numa etapa em que a Sofia não responde; se subiu, alguém mexeu na lista de etapas ou o funil mudou.',
+    aviso: 'resumo',
+    provavel: 'o cartão está numa etapa em que a Sofia não responde (lista de etapas ou funil da unidade). A marca `__…__` é a mesma quando a Sofia fica calada DE PROPÓSITO (a equipe atende, a unidade não tem IA, o funil manda): ela não distingue erro de configuração, então esta categoria só entra no resumo das 8 h, nunca como aviso.',
   },
   {
     id: 'muda_pausa',
     nome: 'Sofia calada: IA pausada ou unidade sem IA',
     origem: 'decisao',
     base: 'recebidos',
-    aviso: 'pico',
-    limiares: { razaoMinima: 6, minCasos24: 15, minCasos7: 30 },
-    semRede: true,
-    provavel: 'a IA está pausada (pela unidade ou no cartão) em mais turnos que o normal — pausa indevida ou esquecida.',
+    aviso: 'resumo',
+    provavel: 'a IA está pausada (pela unidade ou no cartão). A marca `__…__` é a mesma quando a Sofia fica calada DE PROPÓSITO (a equipe atende, a unidade não tem IA, o funil manda): ela não distingue erro de configuração, então esta categoria só entra no resumo das 8 h, nunca como aviso.',
   },
   {
     id: 'muda_fora_de_hora',
     nome: 'Sofia calada: fora do horário de atendimento',
     origem: 'decisao',
     base: 'recebidos',
-    aviso: 'pico',
-    limiares: { razaoMinima: 6, minCasos24: 15, minCasos7: 30 },
-    semRede: true,
-    janelas: ['7d'],
-    provavel: 'a Sofia deixou de responder por "fora de hora" em mais turnos que o normal — horário da unidade mal configurado.',
+    aviso: 'resumo',
+    provavel: 'a Sofia está calada por "fora do horário" — ex.: Taubaté calada seg–sex 8–17 desde 23/11, de propósito, porque a equipe atende nesse horário. A marca `__…__` é a mesma quando a Sofia fica calada DE PROPÓSITO (a equipe atende, a unidade não tem IA, o funil manda): ela não distingue erro de configuração, então esta categoria só entra no resumo das 8 h, nunca como aviso.',
   },
   // ---- 13 idioma errado ----
   {
@@ -366,6 +377,8 @@ export const CATEGORIAS: readonly Categoria[] = [
     base: 'lembretes',
     aviso: 'pico',
     limiares: { minCasos24: 3, minCasos7: 6, minDen24: 5, minDen7: 20, minDenBase: 60 },
+    configuracao: 'lembrete',
+    semRede: true,
     provavel: 'o paciente confirmou de novo o que já tinha confirmado: lembrete duplicado ou confirmação que não ficou gravada.',
   },
   {
@@ -375,6 +388,8 @@ export const CATEGORIAS: readonly Categoria[] = [
     base: 'lembretes',
     aviso: 'pico',
     limiares: { minCasos24: 3, minCasos7: 6, minDen24: 5, minDen7: 20, minDenBase: 60 },
+    configuracao: 'lembrete',
+    semRede: true,
     provavel: 'o paciente respondeu a um lembrete e a franquia não tem agendamento certo para ele: lembrete de consulta que já mudou.',
   },
   // ---- repasse que ninguém pega ----
@@ -385,6 +400,8 @@ export const CATEGORIAS: readonly Categoria[] = [
     base: 'handoffs',
     aviso: 'pico',
     limiares: { minCasos24: 3, minCasos7: 6, minDen24: 3, minDen7: 10, minDenBase: 20 },
+    configuracao: 'sla',
+    semRede: true,
     provavel: 'a Sofia passou o paciente para a equipe e ninguém respondeu no prazo do SLA da unidade (só unidades com SLA ligado).',
   },
   // ---- sinais do lado do paciente ----
@@ -469,6 +486,12 @@ export function categoriaDoPasso(titulo: string | null | undefined): string | nu
   for (const r of REGEX_DO_PASSO) if (r.re.test(t)) return r.id;
   return null;
 }
+
+/** As automações (`unit_automacoes.automacao`) de cada grupo de configuração: a data de mudança delas reinicia a base das categorias do grupo. */
+export const AUTOMACOES_DO_GRUPO: Readonly<Record<'lembrete' | 'sla', readonly string[]>> = {
+  lembrete: ['confirmacao-d2', 'confirmacao-dia-util', 'confirmacao-d1', 'confirmacao-manha', 'confirmar-sessao', 'remarcar-oferta', 'duvida-no-lembrete', 'sinal-confirmacao-paciente'],
+  sla: ['alerta-sem-resposta'],
+};
 
 /** Marcadores de `ia_decision` por categoria "muda" (turnos que a Sofia NÃO respondeu). */
 export const MARCADORES_DE_DECISAO: Readonly<Record<string, readonly string[]>> = {
@@ -626,9 +649,17 @@ export interface Denominador {
   n: number;
 }
 
+/** Quando a configuração de um grupo de automações mudou numa unidade (ms). */
+export interface Mudanca {
+  unidade: string;
+  grupo: 'lembrete' | 'sla';
+  em: number;
+}
+
 export interface DadosDoRadar {
   casos: Casos[];
   dens: Denominador[];
+  mudancas?: Mudanca[];
 }
 
 export const inicioDaHora = (ms: number) => Math.floor(ms / HORA_MS) * HORA_MS;
@@ -716,6 +747,8 @@ export interface Indice {
   nomes: Map<string, string>;
   dens: Map<string, Map<number, number>>;
   unidades: Set<string>;
+  /** `unidade\0grupo` → quando a configuração mudou pela última vez */
+  mudancas: Map<string, number>;
 }
 
 export function indexar(dados: DadosDoRadar): Indice {
@@ -723,6 +756,8 @@ export function indexar(dados: DadosDoRadar): Indice {
   const nomes = new Map<string, string>();
   const dens = new Map<string, Map<number, number>>();
   const unidades = new Set<string>();
+  const mudancas = new Map<string, number>();
+  for (const m of dados.mudancas ?? []) mudancas.set(`${m.unidade}\u0000${m.grupo}`, Math.max(mudancas.get(`${m.unidade}\u0000${m.grupo}`) ?? 0, m.em));
   for (const c of dados.casos) {
     unidades.add(c.unidade);
     nomes.set(c.unidade, c.nome);
@@ -769,7 +804,7 @@ export function indexar(dados: DadosDoRadar): Indice {
     unidades.add(REDE);
     nomes.set(REDE, 'Rede toda');
   }
-  return { casos, nomes, dens, unidades };
+  return { casos, nomes, dens, unidades, mudancas };
 }
 
 /** Soma o que está nas horas [de, ate) (início das horas, em ms UTC). */
@@ -819,7 +854,10 @@ export function avaliarSerie(ix: Indice, unidade: string, cat: Categoria, agora:
   const L = LIMIARES_RADAR;
   const serie = ix.casos.get(chaveSerie(unidade, cat.id));
   if (!serie) return null;
-  const { j24, j7, base } = janelasDe(agora, cat.atrasoH ?? 0);
+  const { j24, j7, base: baseCheia } = janelasDe(agora, cat.atrasoH ?? 0);
+  // a base recomeça na última mudança de configuração da unidade (nunca depois do começo da janela de 7 d: aí fica sem base e nada avisa)
+  const mudou = cat.configuracao ? ix.mudancas.get(`${unidade}\u0000${cat.configuracao}`) : undefined;
+  const base: [number, number] = mudou !== undefined && mudou > baseCheia[0] ? [Math.min(mudou, baseCheia[1]), baseCheia[1]] : baseCheia;
   const contagem = new Map<number, number>();
   for (const [h, v] of serie) contagem.set(h, v.n);
   const den = ix.dens.get(chaveDen(unidade, cat.base));
@@ -1117,6 +1155,9 @@ export async function rodarRadar(deps: DepsDoRadar): Promise<RegistroDoRadar[]> 
 // ---------------------------------------------------------------------------------------------------------------
 // Texto — sem dado de paciente: só unidade, categoria, números e o id do trace
 // ---------------------------------------------------------------------------------------------------------------
+/** O id de exemplo é de um trace, salvo quando vem prefixado com `conversa:` (sinais que nascem da conversa, não de um turno). */
+export const EXEMPLO_DE_CONVERSA = 'conversa:';
+export const rotuloDoExemplo = (id: string) => (id.startsWith(EXEMPLO_DE_CONVERSA) ? `conversa ${id.slice(EXEMPLO_DE_CONVERSA.length)}` : `trace ${id}`);
 const fmt1 = (x: number) => (Math.round(x * 10) / 10).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const fmtRazao = (x: number) => (x >= 10 ? String(Math.round(x)) : fmt1(x));
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
@@ -1136,7 +1177,7 @@ export function montarTextoDoAviso(s: Sinal, unidadesJuntas: string[] = []): str
   const cat = CATEGORIA_POR_ID.get(s.cat);
   const nomeCat = cat?.nome ?? s.cat;
   const provavel = cat ? ` Provável: ${cat.provavel}` : '';
-  const ex = s.exemplo ? ` Exemplo: trace ${s.exemplo}.` : '';
+  const ex = s.exemplo ? ` Exemplo: ${rotuloDoExemplo(s.exemplo)}.` : '';
   const unidade = s.nome;
   if (s.pico === null && s.zero) {
     return `📡 Radar da Sofia · ${unidade}: ${nomeCat}. ${plural(s.j24.n, 'caso', 'casos')} nas últimas 24 h (esse erro não pode acontecer).${ex}${provavel}`;
@@ -1161,7 +1202,7 @@ export function montarTextoAgrupado(sinais: Sinal[]): string {
     return `${s.nome} (${j.n}, ${fmtRazao(j.razao)}×${s.pico === '7d' ? ', 7 d' : ''})`;
   });
   const mais = ordem.length > 6 ? ` e mais ${ordem.length - 6}` : '';
-  const ex = ordem[0].exemplo ? ` Exemplo: trace ${ordem[0].exemplo}.` : '';
+  const ex = ordem[0].exemplo ? ` Exemplo: ${rotuloDoExemplo(ordem[0].exemplo)}.` : '';
   return `📡 Radar da Sofia · ${cat?.nome ?? sinais[0].cat} em pico em ${ordem.length} unidades: ${itens.join(', ')}${mais}.${ex}${cat ? ` Provável: ${cat.provavel}` : ''}`;
 }
 
@@ -1222,6 +1263,8 @@ export interface ResumoDoDia {
   paciente: LinhaDoResumo[];
   /** conversas que sumiram depois de pergunta da Sofia, no dia de 48 h atrás (null = sem dado) */
   sumiu: { dia: number; n: number; den: number; taxa: number; base: number; tendencia: Tendencia } | null;
+  /** turnos em que a Sofia ficou calada por configuração (etapa, pausa, fora de hora): contexto, não erro */
+  calada: LinhaDoResumo[];
   /** partes da leitura que falharam (o resumo avisa em vez de parecer um dia calmo) */
   falhas: string[];
   /** quem está em pico agora: [unidade, categoria, razão] */
@@ -1285,6 +1328,7 @@ export function resumirODia(dados: DadosDoRadar | Indice, agora: number, dia: nu
 
   const linhas: LinhaDoResumo[] = [];
   const paciente: LinhaDoResumo[] = [];
+  const calada: LinhaDoResumo[] = [];
   let errosMarcados = 0;
   for (const cat of CATEGORIAS) {
     if (cat.origem === 'paciente') {
@@ -1292,9 +1336,10 @@ export function resumirODia(dados: DadosDoRadar | Indice, agora: number, dia: nu
       if (l) paciente.push(l);
     } else if (cat.id !== 'sumiu_apos_ia' && cat.id !== 'juiz_nota_baixa' && !cat.queda) {
       const l = linha(cat, de, ate);
-      if (l) {
+      if (l && cat.base === 'recebidos') calada.push(l);
+      else if (l) {
         linhas.push(l);
-        if (cat.origem === 'passo' || cat.origem === 'mensagem') errosMarcados += l.n;
+        if ((cat.origem === 'passo' || cat.origem === 'mensagem') && cat.id !== 'audio_sem_saldo') errosMarcados += l.n;
       }
     }
   }
@@ -1322,7 +1367,7 @@ export function resumirODia(dados: DadosDoRadar | Indice, agora: number, dia: nu
     razao: s.queda ? s.queda.esperado / (s.queda.n + 1) : (s.pico === '7d' ? s.j7 : s.j24).razao,
     janela: (s.pico ?? '24h') as '24h' | '7d' | '28d',
   }));
-  return { dia, falhas: opcoes.falhas ?? [], respondidos: denDaRede(ix, 'respondidos', de, ate), errosMarcados, top: linhas.filter((l) => CATEGORIA_POR_ID.get(l.cat)?.base !== 'recebidos').slice(0, 5), paciente, sumiu, picos };
+  return { dia, calada, falhas: opcoes.falhas ?? [], respondidos: denDaRede(ix, 'respondidos', de, ate), errosMarcados, top: linhas.filter((l) => CATEGORIA_POR_ID.get(l.cat)?.base !== 'recebidos').slice(0, 5), paciente, sumiu, picos };
 }
 
 const nomeCurtoDaCategoria: Record<string, string> = {
@@ -1346,7 +1391,7 @@ export function montarTextoDoResumo(r: ResumoDoDia): string {
     r.top.forEach((l, i) => {
       const cat = CATEGORIA_POR_ID.get(l.cat);
       const onde = l.unidades.map(([u, n]) => `${u} ${n}`).join(', ');
-      const ex = l.exemplo ? ` · trace ${l.exemplo}` : '';
+      const ex = l.exemplo ? ` · ${rotuloDoExemplo(l.exemplo)}` : '';
       linhas.push(`${i + 1}. ${cat?.nome ?? l.cat}: ${l.n} ${l.tendencia} (${fmt1(l.taxa)}/100; normal ${fmt1(l.base)}) — ${onde}${ex}`);
     });
   }
@@ -1354,6 +1399,10 @@ export function montarTextoDoResumo(r: ResumoDoDia): string {
   for (const l of r.paciente) sinais.push(`${nomeCurtoDaCategoria[l.cat] ?? l.cat} ${l.n}${l.tendencia}`);
   if (r.sumiu) sinais.push(`sumiu após pergunta (${ddmm(r.sumiu.dia)}) ${fmt1(r.sumiu.taxa)}% ${r.sumiu.tendencia}`);
   if (sinais.length) linhas.push(`Sinais do paciente (conversas): ${sinais.join(' · ')}.`);
+  if (r.calada.length) {
+    const v = r.calada.map((l) => `${CATEGORIA_POR_ID.get(l.cat)?.nome.replace('Sofia calada: ', '') ?? l.cat} ${l.n} ${l.tendencia}`);
+    linhas.push(`Sofia calada por configuração (turnos, pode ser de propósito): ${v.join(' · ')}.`);
+  }
   if (r.falhas.length) linhas.push(`⚠️ Leitura parcial hoje: sem dado de ${r.falhas.join(', ')} (essas categorias podem estar em pico sem aparecer aqui).`);
   if (r.picos.length) {
     const v = r.picos.slice(0, 5).map((p) => `${p.unidade} · ${CATEGORIA_POR_ID.get(p.cat)?.nome ?? p.cat} (${fmtRazao(p.razao)}×, ${p.janela})`);

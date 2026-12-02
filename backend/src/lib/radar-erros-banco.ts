@@ -24,7 +24,9 @@ import { logger } from './logger.js';
 import { criarStoreDoBanco, enviarAvisoDoVigia } from './vigia-rede-banco.js';
 import { configEvolution, enviarAvisoDeCanal } from './vigia-canais-banco.js';
 import {
+  AUTOMACOES_DO_GRUPO,
   CATEGORIAS,
+  EXEMPLO_DE_CONVERSA,
   CATEGORIAS_DE_PASSO,
   LIMIARES_RADAR,
   MARCADORES_DE_DECISAO,
@@ -44,6 +46,7 @@ import {
   sinaisParaAvisar,
   type Casos,
   type DadosDoRadar,
+  type Mudanca,
   type Denominador,
   type RegistroDoRadar,
 } from './radar-erros.js';
@@ -51,6 +54,7 @@ import {
 export const RADAR_TICK_MS = Number(process.env.RADAR_ERROS_TICK_MS) || 30 * 60_000;
 const TETO_DA_CONSULTA_MS = 25_000;
 
+const EX_CONV = EXEMPLO_DE_CONVERSA;
 const utc = (agora: Date) => agora.toISOString();
 
 /** Tira acento no SQL (o `lower` do Postgres depende do locale do banco; o `~*` já ignora caixa). Mesmos 23 pares maiúsculo/minúsculo. */
@@ -63,6 +67,8 @@ export interface Leitura {
   cobertas: Set<string>;
   /** partes que falharam nesta rodada */
   falhas: string[];
+  /** quando a configuração das automações de cada unidade mudou pela última vez */
+  mudancas: Mudanca[];
 }
 
 type LinhaCaso = { slug: string; nome: string; cat: string; hora: Date; n: number; exemplo: string | null; ultimo: Date | null };
@@ -173,12 +179,12 @@ export async function lerPaciente(agora: Date, horas: number): Promise<{ casos: 
     >`
       WITH t AS (SELECT (${utc(agora)}::timestamptz AT TIME ZONE 'UTC') AS agora),
       m AS (
-        SELECT c.unit_id, date_trunc('hour', m.created_at) AS hora, m.conversation_id, coalesce(m.trace_id, m.conversation_id) AS ex, m.created_at, m.content,
+        SELECT c.unit_id, date_trunc('hour', m.created_at) AS hora, m.conversation_id, coalesce(m.trace_id, ${EX_CONV} || m.conversation_id) AS ex, m.created_at, m.content,
                ${prismaSql(SEM_ACENTO)} AS n
           FROM messages m
           JOIN conversations c ON c.id = m.conversation_id
           CROSS JOIN t
-         WHERE m.role = 'user'
+         WHERE m.role = 'user' AND c.channel = 'kommo_chat'
            AND m.created_at >= t.agora - (${horas}::int * interval '1 hour') AND m.created_at <= t.agora
       )
       SELECT u.slug, u.name AS nome, m.hora,
@@ -215,12 +221,12 @@ export async function lerIdioma(agora: Date, horas: number): Promise<Casos[]> {
     tx.$queryRaw<LinhaCaso[]>`
       WITH t AS (SELECT (${utc(agora)}::timestamptz AT TIME ZONE 'UTC') AS agora)
       SELECT u.slug, u.name AS nome, 'idioma_errado' AS cat, date_trunc('hour', m.created_at) AS hora,
-             count(DISTINCT m.conversation_id)::int AS n, (array_agg(coalesce(m.trace_id, m.conversation_id) ORDER BY m.created_at DESC))[1] AS exemplo, max(m.created_at) AS ultimo
+             count(DISTINCT m.conversation_id)::int AS n, (array_agg(coalesce(m.trace_id, ${EX_CONV} || m.conversation_id) ORDER BY m.created_at DESC))[1] AS exemplo, max(m.created_at) AS ultimo
         FROM messages m
         JOIN conversations c ON c.id = m.conversation_id
         JOIN units u ON u.id = c.unit_id
         CROSS JOIN t
-       WHERE m.role = 'assistant' AND m.content ~* ${PADRAO_INGLES}
+       WHERE m.role = 'assistant' AND c.channel = 'kommo_chat' AND m.content ~* ${PADRAO_INGLES}
          AND m.created_at >= t.agora - (${horas}::int * interval '1 hour') AND m.created_at <= t.agora
        GROUP BY 1, 2, 3, 4`,
   );
@@ -237,7 +243,7 @@ export async function lerSumiu(agora: Date, horas: number): Promise<{ casos: Cas
       WITH t AS (SELECT (${utc(agora)}::timestamptz AT TIME ZONE 'UTC') AS agora),
       conv AS (
         SELECT c.id, c.unit_id FROM conversations c CROSS JOIN t
-         WHERE c.last_message_at >= t.agora - ((${horas}::int + 48) * interval '1 hour')
+         WHERE c.channel = 'kommo_chat' AND c.last_message_at >= t.agora - ((${horas}::int + 48) * interval '1 hour')
            AND c.last_message_at <= t.agora - interval '48 hours'
       ),
       ult AS (
@@ -248,7 +254,7 @@ export async function lerSumiu(agora: Date, horas: number): Promise<{ casos: Cas
       SELECT u.slug, u.name AS nome, date_trunc('hour', ult.created_at) AS hora,
              (count(*) FILTER (WHERE ult.role = 'assistant' AND ult.pergunta))::int AS n,
              (count(*) FILTER (WHERE ult.role = 'assistant'))::int AS total,
-             (array_agg(ult.conversation_id ORDER BY ult.created_at DESC) FILTER (WHERE ult.role = 'assistant' AND ult.pergunta))[1] AS exemplo
+             (array_agg(${EX_CONV} || ult.conversation_id ORDER BY ult.created_at DESC) FILTER (WHERE ult.role = 'assistant' AND ult.pergunta))[1] AS exemplo
         FROM ult JOIN units u ON u.id = ult.unit_id CROSS JOIN t
        WHERE ult.created_at >= t.agora - ((${horas}::int + 48) * interval '1 hour') AND ult.created_at <= t.agora - interval '48 hours'
        GROUP BY 1, 2, 3`,
@@ -270,7 +276,7 @@ export async function lerJuiz(agora: Date, horas: number): Promise<{ casos: Caso
       WITH t AS (SELECT (${utc(agora)}::timestamptz AT TIME ZONE 'UTC') AS agora)
       SELECT u.slug, u.name AS nome, date_trunc('hour', v.created_at) AS hora,
              (count(*) FILTER (WHERE v.overall_score <= 4))::int AS n, count(*)::int AS total,
-             (array_agg(v.conversation_id ORDER BY v.created_at DESC) FILTER (WHERE v.overall_score <= 4))[1] AS exemplo
+             (array_agg(${EX_CONV} || v.conversation_id ORDER BY v.created_at DESC) FILTER (WHERE v.overall_score <= 4))[1] AS exemplo
         FROM conversation_evaluations v
         JOIN units u ON u.id = v.unit_id
         CROSS JOIN t
@@ -296,9 +302,9 @@ export async function lerRepasse(agora: Date, horas: number): Promise<{ casos: C
     const a = await tx.$queryRaw<LinhaCaso[]>`
       WITH t AS (SELECT (${utc(agora)}::timestamptz AT TIME ZONE 'UTC') AS agora)
       SELECT u.slug, u.name AS nome, 'repasse_sem_dono' AS cat, date_trunc('hour', c.sla_alert_at) AS hora,
-             count(*)::int AS n, (array_agg(c.id ORDER BY c.sla_alert_at DESC))[1] AS exemplo, max(c.sla_alert_at) AS ultimo
+             count(*)::int AS n, (array_agg(${EX_CONV} || c.id ORDER BY c.sla_alert_at DESC))[1] AS exemplo, max(c.sla_alert_at) AS ultimo
         FROM conversations c JOIN units u ON u.id = c.unit_id CROSS JOIN t
-       WHERE c.sla_alert_at >= t.agora - (${horas}::int * interval '1 hour') AND c.sla_alert_at <= t.agora
+       WHERE c.channel = 'kommo_chat' AND c.sla_alert_at >= t.agora - (${horas}::int * interval '1 hour') AND c.sla_alert_at <= t.agora
        GROUP BY 1, 2, 3, 4`;
     const p = await tx.$queryRaw<LinhaDen[]>`
       WITH t AS (SELECT (${utc(agora)}::timestamptz AT TIME ZONE 'UTC') AS agora)
@@ -391,6 +397,22 @@ export async function lerParte(parte: Parte, agora: Date): Promise<{ casos: Caso
   return { casos, dens };
 }
 
+/** Última mudança de cada grupo de automações por unidade (`unit_automacoes.atualizado_em`): reinicia a base das categorias que dependem delas. */
+export async function lerMudancas(): Promise<Mudanca[]> {
+  const ids: string[] = [];
+  const grupos: string[] = [];
+  for (const [g, lista] of Object.entries(AUTOMACOES_DO_GRUPO)) for (const a of lista) (ids.push(a), grupos.push(g));
+  const rows = await lerComTeto((tx) =>
+    tx.$queryRaw<Array<{ slug: string; grupo: string; em: Date }>>`
+      SELECT u.slug, g.grupo, max(a.atualizado_em) AS em
+        FROM unit_automacoes a
+        JOIN units u ON u.id = a.unit_id
+        JOIN unnest(${ids}::text[], ${grupos}::text[]) AS g(automacao, grupo) ON g.automacao = a.automacao
+       GROUP BY 1, 2`,
+  );
+  return rows.map((r) => ({ unidade: r.slug, grupo: r.grupo as Mudanca['grupo'], em: r.em.getTime() }));
+}
+
 /** Lê tudo. Cada parte que falha só tira as categorias dela de `cobertas`. */
 export async function lerRadar(agora: Date, ignorar: ReadonlySet<string> = new Set()): Promise<Leitura> {
   const casos: Casos[] = [];
@@ -409,10 +431,18 @@ export async function lerRadar(agora: Date, ignorar: ReadonlySet<string> = new S
       logger.warn({ parte: parte.nome, err: String((err as { message?: string })?.message ?? err).slice(0, 200) }, 'radar-erros: leitura falhou — as categorias dela ficam de fora desta rodada');
     }
   }
+  let mudancas: Mudanca[] = [];
+  try {
+    mudancas = await lerMudancas();
+  } catch (err) {
+    falhas.push('config');
+    for (const c of CATEGORIAS) if (c.configuracao) cobertas.delete(c.id);
+    logger.warn({ err: String((err as { message?: string })?.message ?? err).slice(0, 200) }, 'radar-erros: leitura da configuração falhou — lembrete e repasse ficam de fora desta rodada');
+  }
   // o denominador "respondidos"/"recebidos"/"lembretes" vem da parte `turnos`: sem ela as categorias que dependem dele não têm taxa
   if (falhas.includes('turnos')) for (const c of CATEGORIAS) if (c.base === 'respondidos' || c.base === 'recebidos' || c.base === 'lembretes') cobertas.delete(c.id);
   const fora = (u: string) => ignorar.has(u);
-  return { casos: casos.filter((c) => !fora(c.unidade)), dens: dens.filter((d) => !fora(d.unidade)), cobertas, falhas };
+  return { casos: casos.filter((c) => !fora(c.unidade)), dens: dens.filter((d) => !fora(d.unidade)), cobertas, falhas, mudancas: mudancas.filter((m) => !fora(m.unidade)) };
 }
 
 /** As partes sem as quais o resumo das 8 h mentiria (dia limpo quando o radar estava cego). */
@@ -470,11 +500,25 @@ export async function enviarOResumo(
   return 'enviado';
 }
 
+/**
+ * Limpeza das linhas que o próprio radar cria em `vigia_alertas`: a vaga de cada mensagem (`radar-msg:`, só vale 24 h) e a marca do resumo do dia
+ * (`radar-resumo:`, só vale no dia). Guarda 7 dias de rastro e apaga o resto; as chaves de pico (`radar:`) e as dos outros vigias não são tocadas.
+ */
+export async function limparLinhasVelhas(agora: Date): Promise<void> {
+  const corte = new Date(agora.getTime() - 7 * 24 * 3_600_000);
+  try {
+    await prisma.vigiaAlerta.deleteMany({ where: { OR: [{ chave: { startsWith: 'radar-msg:' } }, { chave: { startsWith: 'radar-resumo:' } }], abertoEm: { lt: corte } } });
+  } catch (err) {
+    logger.warn({ err: String(err).slice(0, 200) }, 'radar-erros: não consegui limpar as linhas velhas');
+  }
+}
+
 let rodando = false;
 /** `stopRadarErrosWorker` marca: uma rodada que já estava lendo (a carga cheia leva ~2 min) não avisa depois de perder a liderança */
 let parado = false;
-let rodadasCegas = 0;
-const RODADAS_CEGAS_PARA_AVISAR = 6; // 3 h
+/** desde quando a leitura está falhando (ms); aviso de "radar cego" depois de 3 h de relógio, qualquer que seja o intervalo das rodadas */
+let cegoDesde: number | null = null;
+export const CEGUEIRA_AVISA_APOS_MS = 3 * 3_600_000;
 let avisouCegueira = false;
 
 export async function varrerORadar(agora: Date = new Date()): Promise<{ avisos: RegistroDoRadar[]; resumo: DesfechoDoResumo }> {
@@ -485,22 +529,23 @@ export async function varrerORadar(agora: Date = new Date()): Promise<{ avisos: 
   try {
     const leitura = await lerRadar(agora, cfg.ignorar);
     if (parado) return vazio;
-    const dados: DadosDoRadar = { casos: leitura.casos, dens: leitura.dens };
+    const dados: DadosDoRadar = { casos: leitura.casos, dens: leitura.dens, mudancas: leitura.mudancas };
     const ix = indexar(dados);
     const store = criarStoreDoBanco();
     const enviar = criarEnviador(cfg.grupo);
 
     // O radar cego não pode ser silencioso: leitura falhando por 3 h seguidas vira UM aviso (e um "voltou" quando a leitura volta).
-    if (leitura.falhas.length) rodadasCegas += 1;
+    if (leitura.falhas.length) cegoDesde ??= agora.getTime();
     else {
       if (avisouCegueira) await enviar('📡 Radar da Sofia: a leitura do banco voltou ao normal.').catch(() => false);
-      rodadasCegas = 0;
+      cegoDesde = null;
       avisouCegueira = false;
     }
-    if (rodadasCegas >= RODADAS_CEGAS_PARA_AVISAR && !avisouCegueira) {
-      avisouCegueira = await enviar(`📡 Radar da Sofia: a leitura do banco está falhando há ${Math.round((rodadasCegas * RADAR_TICK_MS) / 3_600_000)} h (partes: ${leitura.falhas.join(', ')}). Sem ela não há aviso de pico dessas categorias.`).catch(() => false);
+    if (cegoDesde !== null && agora.getTime() - cegoDesde >= CEGUEIRA_AVISA_APOS_MS && !avisouCegueira) {
+      avisouCegueira = await enviar(`📡 Radar da Sofia: a leitura do banco está falhando há ${Math.round((agora.getTime() - cegoDesde) / 3_600_000)} h (partes: ${leitura.falhas.join(', ')}). Sem ela não há aviso de pico dessas categorias.`).catch(() => false);
     }
 
+    await limparLinhasVelhas(agora);
     let avisos: RegistroDoRadar[] = [];
     if (!cfg.semAvisos) {
       const sinais = avaliarRadar(ix, agora.getTime()).filter((s) => leitura.cobertas.has(s.cat));

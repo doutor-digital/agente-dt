@@ -16,10 +16,12 @@ const arquivos = readdirSync(dir).filter((f) => /^dados-[a-z+]+\.json$/.test(f))
 let casos: Casos[] = [];
 let dens: Denominador[] = [];
 let fimDados = 0;
+let mudancas: any[] = [];
 for (const f of arquivos) {
-  const j = JSON.parse(readFileSync(dir + f, 'utf8')) as { fim: string; saida: Record<string, { casos: any[]; dens: any[] }> };
+  const j = JSON.parse(readFileSync(dir + f, 'utf8')) as { fim: string; saida: Record<string, { casos: any[]; dens: any[]; mudancas?: any[] }> };
   fimDados = Math.max(fimDados, Date.parse(j.fim));
   for (const p of Object.values(j.saida)) {
+    if ((p as any).mudancas) mudancas = (p as any).mudancas;
     for (const c of p.casos) casos.push({ ...c, hora: typeof c.hora === 'string' ? Date.parse(c.hora) : c.hora });
     for (const d of p.dens) dens.push({ ...d, hora: typeof d.hora === 'string' ? Date.parse(d.hora) : d.hora });
   }
@@ -27,7 +29,7 @@ for (const f of arquivos) {
 casos = casos.filter((c) => !IGN.has(c.unidade));
 dens = dens.filter((d) => !IGN.has(d.unidade));
 console.error('arquivos', arquivos.join(','), 'casos', casos.length, 'dens', dens.length);
-const ix = indexar({ casos, dens });
+const ix = indexar({ casos, dens, mudancas });
 
 const H = 3_600_000, D = 24 * H;
 const dias = Number(process.argv[2] ?? 60);
