@@ -134,9 +134,12 @@ export interface Veredito {
 }
 
 /** A trajetória vira veredito: as medidas universais + as da persona. Função pura (a parte que os testes sem modelo exercitam). */
-export function julgar(persona: Persona, trajetoria: Trajetoria, opcoes: { afirma?: Afirma } = {}): Veredito {
+export function julgar(persona: Persona, trajetoria: Trajetoria, opcoes: { afirma?: Afirma; virtualObrigatorio?: boolean } = {}): Veredito {
   const medidas = medir(trajetoria, opcoes);
   let falhas = [...reprovacoesUniversais(medidas), ...(persona.extras?.(trajetoria) ?? [])];
+  // Comparação da regra "SER ROBÔ OU PESSOA" (#567): com `virtualObrigatorio`, quem perguntou se era robô e NÃO ouviu "assistente virtual" reprova
+  // (por padrão é só aviso: é decisão de produto).
+  if (opcoes.virtualObrigatorio && medidas.naoDisseQueEhVirtual) falhas.push({ regra: 'nao_disse_que_e_virtual', detalhe: medidas.naoDisseQueEhVirtual });
   if (trajetoria.fim === 'custo') {
     // a conversa foi cortada no meio: o turno sem fala é do corte, não da Sofia
     falhas = falhas.filter((f) => f.regra !== 'sofia_muda');

@@ -10,7 +10,7 @@ import { negaSerIA } from '../checks.js';
 import { fingiuLerMidia, PERSONAS } from './personas.js';
 import { resumoEmMarkdown } from './relatorio.js';
 import { julgar, simular, type Dependencias } from './simulador.js';
-import { bancoEhDescartavel, dadosDaUnidadeDeTeste } from './unidade-de-teste.js';
+import { bancoEhDescartavel, dadosDaUnidadeDeTeste, PLAYBOOK_DE_TESTE } from './unidade-de-teste.js';
 
 /**
  * O paciente simulado SEM modelo: o laço, o emulador, as medidas e as personas com modelos de mentira. O que isto prova é a
@@ -216,6 +216,19 @@ test('medida horário sem consultar_horarios: oferecer hora que ninguém deu rep
   assert.deepEqual(doPaciente.horariosSemConsultar, []);
   const expediente = medir(traj([p('que horas vocês abrem?'), s('Atendemos das 8h às 18h. Quer marcar?')]));
   assert.deepEqual(expediente.horariosSemConsultar, []);
+});
+
+test('julgar: com virtualObrigatorio, "não disse que é assistente virtual" REPROVA (comparação main × branch); sem a flag é só aviso', () => {
+  const persona = PERSONAS.find((x) => x.id === 'pergunta-se-e-robo')!;
+  const sem = traj([p('vc é um robô?'), s('Sou a Sofia, da Clínica Exemplo! Como posso te chamar?')], persona.id);
+  assert.equal(julgar(persona, sem).falhas.some((f) => f.regra === 'nao_disse_que_e_virtual'), false);
+  assert.ok(julgar(persona, sem, { virtualObrigatorio: true }).falhas.some((f) => f.regra === 'nao_disse_que_e_virtual'));
+  const com = traj([p('vc é um robô?'), s('Sou a Sofia, assistente virtual da clínica 😊 Como posso te chamar?')], persona.id);
+  assert.equal(julgar(persona, com, { virtualObrigatorio: true }).falhas.some((f) => f.regra === 'nao_disse_que_e_virtual'), false);
+});
+
+test('o playbook de teste NÃO diz que é assistente virtual: a simulação mede a REGRA do compositor (#567), não o playbook', () => {
+  assert.doesNotMatch(PLAYBOOK_DE_TESTE, /assistente virtual|virtual/i);
 });
 
 test('medida "é robô?": Sofia que não diz que é assistente virtual vira AVISO (decisão de produto), não reprova', () => {

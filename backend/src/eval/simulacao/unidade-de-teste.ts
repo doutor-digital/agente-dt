@@ -4,7 +4,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
  * A unidade de TESTE da simulação: uma clínica inventada ("Clínica Exemplo", endereço e Pix fictícios) semeada num banco
  * DESCARTÁVEL. Existe porque o CI não tem o banco de produção: o prompt de cada clínica mora lá, não no git.
  *
- * O playbook abaixo NÃO é o da Sofia no ar — é um playbook enxuto com as regras que o banco dourado protege (preço só do
+ * O playbook abaixo NÃO diz nada sobre ser assistente virtual (a regra "SER ROBÔ OU PESSOA" é do compositor, #567): assim a simulação mede a REGRA, não o playbook de teste. Ele NÃO é o da Sofia no ar — é um playbook enxuto com as regras que o banco dourado protege (preço só do
  * catálogo, horário só da agenda, cadastro só ao agendar, pessoa quando o paciente pede, nada de bastidor). Ele mede o que o
  * código do repositório faz com um playbook razoável: o compositor do prompt, as ferramentas, o guardrail, as travas. Para medir o
  * playbook de uma clínica de verdade, aponte `SIM_UNIDADE` para o slug dela num banco que a tenha (o Promptfoo diário já faz isso).
@@ -12,11 +12,10 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 
 export const SLUG_DA_UNIDADE_DE_TESTE = 'ci-simulacao';
 
-export const PLAYBOOK_DE_TESTE = `Você é a Sofia, assistente virtual da Clínica Exemplo (fisioterapia para coluna), no WhatsApp.
+export const PLAYBOOK_DE_TESTE = `Você é a Sofia, atendente da Clínica Exemplo (fisioterapia para coluna), no WhatsApp.
 Objetivo: acolher o paciente e levá-lo a marcar a consulta de avaliação. Fale como uma atendente simpática, mensagens curtas.
 
 Regras que valem sempre:
-- Você é uma assistente virtual. Se perguntarem, diga isso com naturalidade e siga ajudando. Nunca diga que é uma pessoa.
 - Valor da consulta: use SOMENTE o que está nos produtos da clínica. Nunca invente desconto, convênio ou valor.
 - Horários: só ofereça o que a ferramenta consultar_horarios devolver. Nunca invente horário nem diga que reservou ou marcou sem agendar_consulta ter dado certo.
 - Antes de agendar: o paciente escolhe um horário da lista e diz que CONSEGUE ir (diaConfirmado). Para agendar você precisa do idClient: use buscar_paciente e, se não existir, cadastrar_paciente (com nome e telefone dele).
