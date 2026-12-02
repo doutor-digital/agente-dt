@@ -174,7 +174,7 @@ async function fontesPorUnidade(unidades: UnidadeCarregada[], agora: number, com
   const instagram = new Map(await Promise.all(unidades.map(async (u): Promise<[string, FonteDeUnidade]> => [u.slug, await fonteInstagramDaUnidade(u)])));
   // só `/v1/fontes` pergunta o tipo da conta (e espera no máximo 2,5 s, a consulta segue e aprende no cache); custos e modelos nunca esperam a Meta por causa disto
   const kapsoIds = unidades.filter((u) => unidadeUsaKapso(u.slug)).map((u) => u.id);
-  const syncKapso = new Map((kapsoIds.length ? await prisma.whatsappCostKapsoDaily.groupBy({ by: ['unitId'], where: { unitId: { in: kapsoIds } }, _max: { syncedAt: true } }) : []).map((c) => [c.unitId, c._max.syncedAt]));
+  const syncKapso = new Map((kapsoIds.length ? await prisma.whatsappCostKapsoSync.findMany({ where: { unitId: { in: kapsoIds } }, select: { unitId: true, sincronizadoEm: true } }) : []).map((c) => [c.unitId, c.sincronizadoEm]));
   const semModelos = comTipoDaConta ? unidades.filter((u) => temWaba(u) && !u.whatsapp.compartilhada && !ultimoModelo.get(u.id)) : [];
   const tipos = new Map(await Promise.all(semModelos.map(async (u): Promise<[string, TipoDaContaWhatsapp]> => [u.slug, await tipoDaContaSemDemora(credDoWhatsapp(u))])));
   return new Map(
@@ -256,9 +256,10 @@ export async function whatsappCustosV1Handler(req: Request, res: Response): Prom
       ultimoCustoDas(ids),
       fontesPorUnidade(unidades, Date.now()),
       idsKapso.length ? prisma.whatsappCostKapsoDaily.findMany({ where: { unitId: { in: idsKapso }, date: janelaDeDatas }, select: { unitId: true, date: true, category: true, volume: true, costUsd: true } }) : Promise.resolve([]),
-      idsKapso.length ? prisma.whatsappCostKapsoDaily.groupBy({ by: ['unitId'], where: { unitId: { in: idsKapso } }, _min: { date: true }, _max: { syncedAt: true } }) : Promise.resolve([]),
+      // a marca de sync (não as linhas de custo: dia sem mensagem cobrável não tem linha, e a fonte está viva mesmo assim)
+      idsKapso.length ? prisma.whatsappCostKapsoSync.findMany({ where: { unitId: { in: idsKapso } }, select: { unitId: true, desde: true, sincronizadoEm: true } }) : Promise.resolve([]),
     ]);
-    for (const k of resumoKapso) ultimos.set(k.unitId, { primeiro: k._min.date, sync: k._max.syncedAt });
+    for (const k of resumoKapso) ultimos.set(k.unitId, { primeiro: k.desde, sync: k.sincronizadoEm });
     const moedas = await moedasDeQuemTemCusto([...ultimos.keys()].filter((id) => !idsKapso.includes(id)));
     for (const id of idsKapso) if (ultimos.has(id)) moedas.set(id, 'USD'); // a Kapso cobra em USD (tarifa pública em dólar)
     const custoKapso = new Map<string, LinhaDeCusto[]>();
@@ -329,13 +330,13 @@ const MOTIVO_DOS_REGISTROS: Record<Exclude<RegistrosDoCrm['estado'], 'ok'>, stri
  * Os modelos que o CRM da unidade enviou no período. NUNCA devolve «nada» no lugar de «não consegui ler»: leitura desligada, falha, conta de várias clínicas e clínica sem conta são
  * estados com nome (e motivo), e quem os consome (API e tela) diz isso em vez de afirmar «nenhum envio».
  */
-async function modelosRegistradosPeloCrm(u: UnidadeCarregada, periodo: { de: string; ate: string }): Promise<RegistrosDoCrm> {
+async function modelosRegistradosPeloCrm(u: UnidadeCarregada, periodo: { de: string; ate: string }, fuso: 'belem' | 'utc'): Promise<RegistrosDoCrm> {
   try {
     const conta = contaDoCrmDaUnidade(u.slug);
     if (conta === null) return { estado: 'sem_conta' };
     // o CRM é uma conta por clínica: conta que atende mais de uma unidade ativa não diz de qual é cada envio (o mesmo número iria para as duas)
     if (await contaTemVariasUnidadesAtivas(conta)) return { estado: 'varias_unidades' };
-    const r = await modelosDoCrm(conta, periodo.de, periodo.ate);
+    const r = await modelosDoCrm(conta, periodo.de, periodo.ate, undefined, Date.now, fuso);
     if (!r.ok) return { estado: r.codigo === 'leitura_do_crm_desligada' ? 'desligada' : 'indisponivel' };
     return { estado: 'ok', ...agregarModelosDoCrm(r.linhas) };
   } catch {
@@ -359,9 +360,6 @@ export async function whatsappModelosV1Handler(req: Request, res: Response): Pro
     const dados = await Promise.all(
       unidades.map(async (u) => {
         const dela = linhas.filter((l) => l.unitId === u.id).map((l) => ({ nome: l.templateName, idioma: l.language, enviadas: l.sent, entregues: l.delivered, lidas: l.read, cliques: l.clicked }));
-        const registros = await modelosRegistradosPeloCrm(u, periodo);
-        const crm = registros.estado === 'ok' ? registros : null;
-        const crmTemNumero = !!crm && crm.totais.registradas > 0;
         let estado: EstadoDosInsights;
         if (!temWaba(u)) estado = 'conectar';
         else if (u.whatsapp.compartilhada) estado = 'waba_compartilhada';
@@ -372,6 +370,10 @@ export async function whatsappModelosV1Handler(req: Request, res: Response): Pro
           const s = await sondarInsightsDeModelo(credDoWhatsapp(u));
           estado = s === 'desligados' ? 'desligados' : s === 'indisponivel' ? 'indisponivel' : 'sem_dados';
         }
+        // o dia do CRM: de Belém; mas, quando a Meta é a fonte e os dois vão lado a lado, o MESMO balde UTC dela (senão a «diferença» seria só o fuso)
+        const registros = await modelosRegistradosPeloCrm(u, periodo, estado === 'ok' ? 'utc' : 'belem');
+        const crm = registros.estado === 'ok' ? registros : null;
+        const crmTemNumero = !!crm && crm.totais.registradas > 0;
         const meta = agregarModelos(dela);
         // de onde saem os números: a Meta quando ela entrega; senão o que o CRM registrou (a clínica sem número da Meta continua com o dela)
         // (a clínica que divide a WABA e a sem WABA também ficam com o que o CRM delas registrou: o CRM é uma conta por clínica, nada se soma duas vezes)

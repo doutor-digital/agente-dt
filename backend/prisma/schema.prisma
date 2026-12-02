@@ -1451,6 +1451,17 @@ model WhatsappCostKapsoDaily {
   @@map("whatsapp_cost_kapso_daily")
 }
 
+/// A marca de sync do custo pela Kapso, por unidade: `desde` = o 1º dia coberto, `ate` = o último dia COMPLETO já sincronizado (a próxima passada recomeça dele, relendo a véspera
+/// porque os status chegam com atraso), `sincronizadoEm` = a última passada que andou (mesmo sem nenhuma mensagem cobrável: é o que diz se a fonte está viva).
+model WhatsappCostKapsoSync {
+  unitId         String   @id @map("unit_id")
+  desde          DateTime @db.Date
+  ate            DateTime @db.Date
+  sincronizadoEm DateTime @default(now()) @map("sincronizado_em")
+
+  @@map("whatsapp_cost_kapso_sync")
+}
+
 // ===========================================================================
 // WhatsappTemplateDaily — snapshot diário de métricas de template.
 // ===========================================================================

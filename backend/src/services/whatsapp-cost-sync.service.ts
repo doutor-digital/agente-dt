@@ -288,18 +288,18 @@ export async function syncAllUnitsWhatsappCosts(
   const resolvidas = ativas.map((u) => comCredencialResolvida(u)).filter((u) => u.credencialDoWhatsapp.ok);
   const compartilhadas = resolvidas.filter((u) => titulares.get(u.metaWabaId ?? '') !== u.slug).map((u) => u.slug);
   if (compartilhadas.length) logger.info({ unidades: compartilhadas }, 'whatsapp-cost-sync: WABA dividida com outra unidade; sincroniza só a titular');
-  // Clínica com o número na KAPSO (caixa do CRM): o custo vem de lá (estimativa pelas mensagens cobráveis) e o `units.meta_waba_id` antigo NÃO conta — dois escritores de
-  // custo para a mesma clínica se sobrescreveriam. Fica fora do sync da Meta.
-  const units = resolvidas.filter((u) => titulares.get(u.metaWabaId ?? '') === u.slug && !unidadeUsaKapso(u.slug)).map(({ id, slug, metaWabaId, metaAccessToken }) => ({ id, slug, metaWabaId, metaAccessToken }));
+  // Clínica com o número na KAPSO (caixa do CRM) ganha TAMBÉM o custo estimado pela Kapso (`whatsapp_cost_kapso_daily`, tabela à parte). O sync da Meta da WABA antiga CONTINUA:
+  // ela ainda tem tráfego cobrado e alimenta os relatórios internos de gasto. Uma tabela não sobrescreve a outra; só a API de métricas (`/v1`) escolhe a da Kapso para a tela.
+  const units = resolvidas.filter((u) => titulares.get(u.metaWabaId ?? '') === u.slug).map(({ id, slug, metaWabaId, metaAccessToken }) => ({ id, slug, metaWabaId, metaAccessToken }));
 
   const results: SyncUnitResult[] = [];
   for (const u of options.dryRun ? [] : ativas.filter((x) => unidadeUsaKapso(x.slug))) {
     const k = await sincronizarCustoKapso(u);
     results.push({
-      unitId: u.id, unitSlug: u.slug, ok: k.ok, pricingRowsUpserted: k.linhasGravadas, templateRowsUpserted: 0, totalCostUsd: 0, currency: 'USD', currencyError: null, totalVolume: k.mensagens,
-      errors: k.motivo ? [`custo pela Kapso: ${k.motivo}`] : [], dryRun: false, rowsChecked: 0, rowsCurrencyWouldChange: 0, rowsWouldCreate: 0,
+      unitId: u.id, unitSlug: u.slug, ok: k.ok || k.motivo === 'em_andamento', pricingRowsUpserted: k.linhasGravadas, templateRowsUpserted: 0, totalCostUsd: 0, currency: 'USD', currencyError: null, totalVolume: k.mensagens,
+      errors: k.motivo && k.motivo !== 'em_andamento' ? [`custo pela Kapso: ${k.motivo}`] : [], dryRun: false, rowsChecked: 0, rowsCurrencyWouldChange: 0, rowsWouldCreate: 0,
     });
-    logger.info({ unit: u.slug, ok: k.ok, mensagens: k.mensagens, linhas: k.linhasGravadas, motivo: k.motivo }, 'whatsapp-cost-sync: unit da Kapso processada (custo estimado)');
+    logger.info({ unit: u.slug, ok: k.ok, mensagens: k.mensagens, linhas: k.linhasGravadas, blocos: k.blocos, motivo: k.motivo }, 'whatsapp-cost-sync: unit da Kapso processada (custo estimado)');
   }
   if (units.length === 0 && results.length === 0) {
     logger.info('whatsapp-cost-sync: nenhuma Unit com WABA e token (units, CRM ou ambiente)');

@@ -83,7 +83,7 @@ export function _esquecerModelosDoCrm(): void {
 }
 
 /** Os modelos que o CRM da conta enviou de `de` a `ate` (dias de Belém, inclusive). Leitura desligada ou função ausente no banco do CRM = `ok: false` (a API segue só com a Meta). */
-export async function modelosDoCrm(conta: number, de: string, ate: string, leitorPedido?: LeitorDoCrm | null, agora: () => number = Date.now): Promise<ResultadoDoCrm> {
+export async function modelosDoCrm(conta: number, de: string, ate: string, leitorPedido?: LeitorDoCrm | null, agora: () => number = Date.now, fuso: 'belem' | 'utc' = 'belem'): Promise<ResultadoDoCrm> {
   let leitor: LeitorDoCrm | null;
   try {
     leitor = leitorPedido === undefined ? leitorDoCrmDoAmbiente() : leitorPedido; // montar o leitor também pode falhar (variável malformada)
@@ -91,14 +91,16 @@ export async function modelosDoCrm(conta: number, de: string, ate: string, leito
     return { ok: false, codigo: 'crm_indisponivel' };
   }
   if (!leitor || !leitor.modelosDaConta) return { ok: false, codigo: 'leitura_do_crm_desligada' };
-  const chave = `${conta}|${de}|${ate}`;
+  const chave = `${conta}|${de}|${ate}|${fuso}`;
   const g = guardado.get(chave);
   if (g && g.ate > agora()) return g.v;
   let v: ResultadoDoCrm;
   try {
     // os períodos são dias de BELÉM: a meia-noite de Belém é 03:00 UTC (a mesma conta dos posts e do alcance); o SQL agrupa por dia de Belém
-    const desde = new Date(`${de}T03:00:00Z`);
-    const fim = new Date(Date.parse(`${ate}T03:00:00Z`) + 86_400_000);
+    // `utc`: quando o CRM é comparado com a Meta (que fecha o dia em UTC), a janela do CRM é a MESMA da Meta: sem isso a diferença mostraria 3 h de deslocamento como divergência
+    const hora = fuso === 'utc' ? '00' : '03';
+    const desde = new Date(`${de}T${hora}:00:00Z`);
+    const fim = new Date(Date.parse(`${ate}T${hora}:00:00Z`) + 86_400_000);
     v = { ok: true, linhas: await leitor.modelosDaConta(conta, desde, fim) };
   } catch {
     v = { ok: false, codigo: 'crm_indisponivel' };

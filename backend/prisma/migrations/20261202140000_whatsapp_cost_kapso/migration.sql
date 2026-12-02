@@ -15,3 +15,12 @@ CREATE TABLE "whatsapp_cost_kapso_daily" (
 CREATE UNIQUE INDEX "whatsapp_cost_kapso_daily_uniq" ON "whatsapp_cost_kapso_daily"("unit_id", "date", "category");
 
 CREATE INDEX "whatsapp_cost_kapso_daily_unit_id_date_idx" ON "whatsapp_cost_kapso_daily"("unit_id", "date" DESC);
+
+CREATE TABLE "whatsapp_cost_kapso_sync" (
+    "unit_id" TEXT NOT NULL,
+    "desde" DATE NOT NULL,
+    "ate" DATE NOT NULL,
+    "sincronizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "whatsapp_cost_kapso_sync_pkey" PRIMARY KEY ("unit_id")
+);
