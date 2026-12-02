@@ -31,7 +31,7 @@ import { ETAPA, type Funil } from './franquia-move.js';
 import type { Funis } from './franquia-sync-worker.js';
 import { epochDoValor, valorDoCampo } from './ponte-fila.js';
 import { contatoPrincipal, cartaoMostraConsulta, pessoaDoCartao, porQueNaoTocar, type MotivosNativos } from './rotina-nucleo.js';
-import { CONF_DIAS_PADRAO, ORIGENS, chaveDoTelefone, decidirDaFranquia, relogioDaUnidade, telefoneDaLista, variantesDoTelefone, type AgendamentoDaPessoa, type Candidato, type Origem } from './resgate-lista.js';
+import { CONF_DIAS_PADRAO, ORIGENS, chaveDoTelefone, decidirDaFranquia, proximaConsultaFutura, relogioDaUnidade, telefoneDaLista, variantesDoTelefone, type AgendamentoDaPessoa, type Candidato, type Origem } from './resgate-lista.js';
 
 const DIA_S = 86_400;
 const ID_PERDIDO = 143;
@@ -258,9 +258,12 @@ interface LeituraDaFranquia {
   /** falhas SEGUIDAS (qualquer leitura boa zera) */
   seguidas: number;
   leituras: number;
-  inicio: number;
-  /** por que parou de ler (disjuntor aberto): a rodada falha, ou segue sem CONF/FALTOU se a franquia for tolerada */
+  /** só o tempo gasto ESPERANDO a franquia (o Kommo, o ritmo dele e as pausas não contam: uma franquia saudável não cai por causa do Kommo lento) */
+  gastoMs: number;
+  /** por que parou de ler por FALHAS (disjuntor aberto): a rodada falha, ou segue sem CONF/FALTOU se a franquia for tolerada */
   parou: string | null;
+  /** por que parou de ler por LIMITE (tempo ou leituras estourados): para com aviso e a rodada segue — franquia lenta, não doente */
+  limite: string | null;
 }
 
 const LEITURAS_POR_VAGA = 2;
@@ -287,8 +290,12 @@ function comTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
  *
  * VAGAS SEPARADAS: o CONF tem a dele e o resgate (A, B, FALTOU) a sua; um não come o outro. O CORTE DO TETO VEM DEPOIS DAS EXCLUSÕES: confere em lotes e para quando os dois
  * grupos têm vagas cheias (ou quando gastou o freio de conferências no Kommo). Quem sobra sem conferir vira `alem-do-teto`.
- * A franquia tem DISJUNTOR: depois de `FALHAS_SEGUIDAS_ATE_PARAR` falhas seguidas, ou de passar do orçamento de tempo da unidade, a leitura de agendas PARA e o motivo vai em `avisos`
- * (e a rodada falha, ou segue sem CONF/FALTOU quando a franquia é tolerada): uma franquia lenta não pode comer a janela das 07h às 12h das outras unidades.
+ * A franquia tem DISJUNTOR: depois de `FALHAS_SEGUIDAS_ATE_PARAR` falhas seguidas a rodada FALHA NA HORA (ou segue sem CONF/FALTOU quando a franquia é tolerada); depois de passar do
+ * orçamento de TEMPO da franquia (só o que se esperou por ela) ou do limite de leituras, a leitura PARA com aviso e a rodada segue. Uma franquia lenta não pode comer a janela das 07h às 12h
+ * das outras unidades.
+ *
+ * QUEM TEM CONSULTA MARCADA NÃO É RESGATE: o cartão de CONF que a porta recusa (sem idClient, fora da janela, vaga cheia, disjuntor…) e o de FALTOU recusado cuja agenda mostra consulta de pé
+ * BLOQUEIAM a pessoa para os outros cartões dela (`consulta-marcada-em-outro-cartao`). Só vai como B quem foi atendido e NÃO tem nada marcado.
  */
 async function escolherQuemFica(
   e: EntradaDaColeta, motivosNativos: MotivosNativos | null, lidos: DoCartao[], coleta: Coleta, leitura: LeituraDaFranquia,
@@ -309,6 +316,11 @@ async function escolherQuemFica(
 
   const fica: DoCartao[] = [];
   const pessoas = new Set<string>();
+  /** a pessoa → os cartões CONF/FALTOU dela nesta coleta (para saber se algum a bloqueia) */
+  const confFaltouDaPessoa = new Map<string, DoCartao[]>();
+  for (const i of lidos) if (ehConfOuFaltou(i)) confFaltouDaPessoa.set(pessoaDoCartao(i.lead), [...(confFaltouDaPessoa.get(pessoaDoCartao(i.lead)) ?? []), i]);
+  const vereditos = new Map<number, 'admitido' | 'bloqueia' | 'solto'>();
+  const agendaLida = new Map<number, AgendamentoDaPessoa[]>();
   let nConf = 0;
   let nResgate = 0;
   const cheio = (i: DoCartao) => (ehConf(i) ? nConf >= vagasConf : nResgate >= vagasResgate);
@@ -328,13 +340,19 @@ async function escolherQuemFica(
       conta(coleta.fora, 'franquia-parou-de-ler');
       return false;
     }
-    if (Date.now() - leitura.inicio > orcamentoMs) {
-      leitura.parou = 'franquia-orcamento-de-tempo';
-      coleta.avisos.push(leitura.parou);
+    if (leitura.gastoMs > orcamentoMs) {
+      if (!leitura.limite) {
+        leitura.limite = 'franquia-orcamento-de-tempo';
+        coleta.avisos.push(leitura.limite);
+      }
       conta(coleta.fora, 'franquia-parou-de-ler');
       return false;
     }
     if (leitura.leituras >= maxLeituras) {
+      if (!leitura.limite) {
+        leitura.limite = 'franquia-limite-de-leituras';
+        coleta.avisos.push(leitura.limite);
+      }
       conta(coleta.fora, 'agenda-alem-do-limite-de-leituras');
       return false;
     }
@@ -346,6 +364,8 @@ async function escolherQuemFica(
       if (leitura.seguidas >= FALHAS_SEGUIDAS_ATE_PARAR) {
         leitura.parou = 'franquia-falhas-seguidas';
         coleta.avisos.push(leitura.parou);
+        // franquia não tolerada: a rodada cai AGORA, sem gastar o freio do Kommo (a próxima tentativa é daqui a 30 min); tolerada, segue sem CONF/FALTOU
+        if (!e.toleraFranquia) throw new Error(`franquia: parei de ler as agendas (${leitura.parou}: ${leitura.falhas} falhas em ${leitura.tentados} leituras) — a lista ficaria sem CONF e FALTOU`);
       }
       return false;
     };
@@ -365,14 +385,16 @@ async function escolherQuemFica(
     }
     leitura.leituras++;
     let cliente: ClienteDaFranquia | null;
+    const antes = Date.now();
     try {
       cliente = await comTimeout(e.franquia.cliente(idClient), timeoutMs);
     } catch {
+      leitura.gastoMs += Date.now() - antes;
       return falhou();
-    } finally {
-      const pausa = e.pausaMs ?? PAUSA_MS;
-      if (pausa) await dormir(pausa);
     }
+    leitura.gastoMs += Date.now() - antes;
+    const pausa = e.pausaMs ?? PAUSA_MS;
+    if (pausa) await dormir(pausa);
     leitura.tentados++;
     leitura.seguidas = 0;
     if (!cliente) {
@@ -393,6 +415,7 @@ async function escolherQuemFica(
       categoria: s.categoryName ?? null,
       ag: s.dayLocal && s.timeLocal ? `${s.dayLocal}T${s.timeLocal}` : null,
     }));
+    agendaLida.set(i.lead.id, agenda);
     const d = decidirDaFranquia(i.origem, agenda, { ...relogio, confDias });
     if (!d.ok) {
       conta(coleta.fora, `franquia-${d.descarte}`);
@@ -402,6 +425,26 @@ async function escolherQuemFica(
     return true;
   };
 
+  /** O veredito da porta da franquia de um cartão CONF/FALTOU (uma vez só): admitido, bloqueia a pessoa (tem consulta marcada) ou solto (nada sabido que a prenda). */
+  const veredito = async (i: DoCartao): Promise<'admitido' | 'bloqueia' | 'solto'> => {
+    const guardado = vereditos.get(i.lead.id);
+    if (guardado) return guardado;
+    let v: 'admitido' | 'bloqueia' | 'solto';
+    if (ehConf(i) && cheio(i)) v = 'bloqueia'; // CONF sem vaga: a pessoa TEM consulta marcada, só não coube na lista de confirmação
+    else if (await admitirPelaFranquia(i)) v = 'admitido';
+    else if (ehConf(i)) v = 'bloqueia'; // CONF recusado (sem idClient, fora da janela, disjuntor…): o cartão AGENDADO continua sendo uma consulta marcada
+    else v = proximaConsultaFutura(agendaLida.get(i.lead.id) ?? [], relogio.agoraLocal) ? 'bloqueia' : 'solto'; // FALTOU recusado: só prende se a agenda mostra consulta de pé
+    vereditos.set(i.lead.id, v);
+    return v;
+  };
+  /** Algum OUTRO cartão CONF/FALTOU desta pessoa a bloqueia para ESTE cartão (que não é de CONF)? */
+  const outroCartaoBloqueia = async (i: DoCartao): Promise<boolean> => {
+    if (ehConf(i)) return false; // o cartão de CONF é a própria consulta marcada: um FALTOU antigo da mesma pessoa não o tira
+    for (const o of confFaltouDaPessoa.get(pessoaDoCartao(i.lead)) ?? []) if (o.lead.id !== i.lead.id && o.origem !== i.origem && (await veredito(o)) === 'bloqueia') return true; // mesma origem = mesma pessoa duas vezes: a junção cuida
+    return false;
+  };
+  const noLote = new Set<string>();
+
   while (proximo < ordenados.length && (nConf < vagasConf || nResgate < vagasResgate) && tentados < freio) {
     const lote = ordenados.slice(proximo, proximo + Math.min(LOTE_DE_CONFERENCIA, freio - tentados));
     proximo += lote.length;
@@ -409,21 +452,28 @@ async function escolherQuemFica(
     await contatosDe(lote.filter(ehConfOuFaltou).map((i) => contatoPrincipal(i.lead)).filter((x): x is number => x !== null));
     const outrosDe = new Map<number, number[]>();
     const recusados = new Set<number>();
+    noLote.clear();
     for (const i of lote) {
       if (cheio(i)) {
         alemDoTeto++;
         recusados.add(i.lead.id);
         continue;
       }
-      if (pessoas.has(pessoaDoCartao(i.lead))) {
-        conta(coleta.fora, 'mesma-pessoa');
+      if (pessoas.has(pessoaDoCartao(i.lead)) || noLote.has(pessoaDoCartao(i.lead))) {
+        conta(coleta.fora, 'mesma-pessoa'); // a mesma pessoa no mesmo lote não lê a franquia duas vezes
         recusados.add(i.lead.id);
         continue;
       }
-      if (ehConfOuFaltou(i) && !(await admitirPelaFranquia(i))) {
+      if (await outroCartaoBloqueia(i)) {
+        conta(coleta.fora, 'consulta-marcada-em-outro-cartao');
         recusados.add(i.lead.id);
         continue;
       }
+      if (ehConfOuFaltou(i) && (await veredito(i)) !== 'admitido') {
+        recusados.add(i.lead.id);
+        continue;
+      }
+      noLote.add(pessoaDoCartao(i.lead));
       const contato = contatoPrincipal(i.lead);
       if (contato === null) continue;
       tentados++;
@@ -518,7 +568,7 @@ export async function coletar(entrada: EntradaDaColeta): Promise<Coleta> {
 
   // O Kommo é a fonte principal: se falhar, a rodada falha inteira (lança) — lista pela metade parece lista completa.
   const lidos = await cartoesDoKommo(e, motivosNativos, coleta);
-  const leitura: LeituraDaFranquia = { tentados: 0, falhas: 0, seguidas: 0, leituras: 0, inicio: Date.now(), parou: null };
+  const leitura: LeituraDaFranquia = { tentados: 0, falhas: 0, seguidas: 0, leituras: 0, gastoMs: 0, parou: null, limite: null };
   const daFranquia = new Map<number, { agenda: AgendamentoDaPessoa[]; whatsapp: string | null }>();
   const contatosGuardados = new Map<number, { nome: string | null; telefone: string | null }>();
   const contatosDe = async (ids: number[]) => {

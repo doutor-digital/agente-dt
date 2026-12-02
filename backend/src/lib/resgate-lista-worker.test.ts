@@ -515,3 +515,21 @@ test('RESGATE_LISTA_DIAS acima de 120 vale 120 (com aviso no log), não volta ca
   assert.equal(limitesDaLista({ RESGATE_LISTA_DIAS: '45' }).dias, 45);
   assert.equal(limitesDaLista({ RESGATE_LISTA_DIAS: 'x' }).dias, 90);
 });
+
+test('TRAVA SEM COMER VAGA: unidade «ligada» sem a chave, 4 FALTOU + 10 B com teto 10 — o RH recebe os 10 B (o FALTOU retido não gasta o teto) e o log só conta o gravado', async () => {
+  const rh = rhFalso();
+  const { d, armazem } = deps({ estado: 'ligado', rh, env: { RESGATE_LISTA_MAX: '10' } });
+  const faltosos: Candidato[] = Array.from({ length: 4 }, (_, i) => ({ k: String(100 + i), origem: 'nao-compareceu', nome: `F${i} Teste`, telefone: null, dt: '2026-11-20', agenda: [ag(i + 1, 40, '2026-11-20', '09:00')] }));
+  const bs: Candidato[] = Array.from({ length: 10 }, (_, i) => ({ k: String(300 + i), origem: 'avaliou-nao-fechou', nome: `B${i} Teste`, telefone: null, dt: '2026-11-25' }));
+  d.coletar = (async () => ({ candidatos: [...faltosos, ...bs], fora: {}, foraSemIdExato: null, avisos: [] })) as DepsDaCarga['coletar'];
+  await rodarCarga(unit, d);
+  const corpo = JSON.parse(rh.escritas[0]!.observacao) as { leads: Array<{ g: string }> };
+  assert.deepEqual([corpo.leads.length, corpo.leads.every((l) => l.g === 'B')], [10, true]);
+  assert.equal((armazem.linhas.find((l) => l.modo === 'ligado')!.contagens as { confFaltouRetidos: number }).confFaltouRetidos, 4);
+  // com a chave, o teto vale para tudo junto, como sempre
+  const rh2 = rhFalso();
+  const c = deps({ estado: 'ligado', rh: rh2, env: { RESGATE_LISTA_MAX: '10', RESGATE_LISTA_CONF_FALTOU: 'doutor-hernia-porto' } });
+  c.d.coletar = d.coletar;
+  await rodarCarga(unit, c.d);
+  assert.equal((JSON.parse(rh2.escritas[0]!.observacao) as { leads: unknown[] }).leads.length, 10);
+});

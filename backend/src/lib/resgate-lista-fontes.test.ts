@@ -96,9 +96,9 @@ function montar(c: Cenario) {
   return { kommo, franquia, chamadas };
 }
 
-const rodar = (c: Cenario, o: { maximo?: number; confDias?: number; toleraFranquia?: boolean; timeoutFranquiaMs?: number; orcamentoFranquiaMs?: number } = {}) => {
+const rodar = (c: Cenario, o: { maximo?: number; confDias?: number; toleraFranquia?: boolean; timeoutFranquiaMs?: number; orcamentoFranquiaMs?: number; ritmoMs?: number } = {}) => {
   const m = montar(c);
-  return coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: o.maximo ?? 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, confDias: o.confDias, toleraFranquia: o.toleraFranquia, timeoutFranquiaMs: o.timeoutFranquiaMs, orcamentoFranquiaMs: o.orcamentoFranquiaMs, idClientDoCartao: async (l) => { if (c.idClientFalha) throw new Error('banco fora'); return c.idClients?.[l.id] ?? null; } }).then((coleta) => ({ coleta, ...m }));
+  return coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: o.maximo ?? 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, confDias: o.confDias, toleraFranquia: o.toleraFranquia, timeoutFranquiaMs: o.timeoutFranquiaMs, ritmoMs: o.ritmoMs, orcamentoFranquiaMs: o.orcamentoFranquiaMs, idClientDoCartao: async (l) => { if (c.idClientFalha) throw new Error('banco fora'); return c.idClients?.[l.id] ?? null; } }).then((coleta) => ({ coleta, ...m }));
 };
 const porK = (coleta: Awaited<ReturnType<typeof rodar>>['coleta']) => Object.fromEntries(coleta.candidatos.map((x) => [x.k, x]));
 
@@ -690,4 +690,76 @@ test('a coleta devolve quantas agendas leu e quantas falharam (vão para o seco)
     clientes: { 100: clienteQueFaltou('63 99999-0100') }, clienteFalha: [101],
   }, { toleraFranquia: true });
   assert.deepEqual(coleta.agendas, { tentados: 2, falhas: 1 });
+});
+
+// ── a 2ª revisão do #553: consulta marcada não é resgate; orçamento só da franquia; trava sem comer vaga ──
+
+const doContato = (id: number, contato: number, o: Partial<KommoLead> = {}) => lead(id, ST.PERDIDO, { _embedded: { tags: [], contacts: [{ id: contato, is_main: true }] }, ...o });
+
+test('QUEM TEM CONSULTA MARCADA NÃO É RESGATE: cartão AGENDADO de amanhã SEM idClient (recusado pela porta) + cartão PERDIDO da semana do mesmo contato — a pessoa não sai como A', async () => {
+  const { coleta } = await rodar({
+    semana: [doContato(200, 9000)], etapas: { [ST.AGENDADO]: [sem(100, ST.AGENDADO, '2026-12-03', 9000)] }, cartoesDoContato: { 9000: [100, 200] },
+  });
+  assert.deepEqual(lista(coleta, 150).corpo.leads, []);
+  assert.equal(coleta.fora['cartao-sem-idclient'], 1);
+  assert.equal(coleta.fora['consulta-marcada-em-outro-cartao'], 1);
+});
+
+test('QUEM TEM CONSULTA MARCADA NÃO É RESGATE: FALTOU que REMARCOU para 05/12 (de pé) + cartão COMPARECEU do mesmo contato — não sai como B; sem nada marcado (só atendido) sai B', async () => {
+  const remarcou: ClienteDaFranquia = { whatsapp: null, agendamentos: [...faltouEVoltou.agendamentos!, { idStatus: SPINE_STATUS.AGENDADO, dateAttendanceUtc: null, idSchedule: 3, categoryName: 'Avaliação', dayLocal: '2026-12-05', timeLocal: '10:00' }] };
+  const base = { etapas: { [ST.NAO_COMP]: [sem(100, ST.NAO_COMP, '2026-11-20', 9000)], [ST.COMP]: [sem(200, ST.COMP, '2026-11-25', 9000)] }, cartoesDoContato: { 9000: [100, 200] }, idClients: { 100: 555 } };
+  const com = await rodar({ ...base, clientes: { 555: remarcou } });
+  assert.deepEqual(lista(com.coleta, 150).corpo.leads, []);
+  assert.equal(com.coleta.fora['consulta-marcada-em-outro-cartao'], 1);
+  const so = await rodar({ ...base, clientes: { 555: faltouEVoltou } }); // atendido e nada marcado: B
+  assert.deepEqual(lista(so.coleta, 150).corpo.leads.map((l) => [l.k, l.g]), [['200', 'B']]);
+});
+
+test('o cartão de CONF não é tirado por um FALTOU antigo da mesma pessoa (a consulta marcada é o CONF)', async () => {
+  const { coleta } = await rodar({
+    contatos: { 9000: { nome: 'Ana Teste', telefone: '63 99999-0900' } },
+    etapas: { [ST.AGENDADO]: [sem(100, ST.AGENDADO, '2026-12-03', 9000)], [ST.NAO_COMP]: [sem(200, ST.NAO_COMP, '2026-11-20', 9000)] },
+    cartoesDoContato: { 9000: [100, 200] }, idClients: { 100: 555, 200: 555 },
+    clientes: { 555: { whatsapp: '63 99999-0900', agendamentos: [...faltouEVoltou.agendamentos!.slice(0, 1), { idStatus: SPINE_STATUS.AGENDADO, dateAttendanceUtc: null, idSchedule: 3, categoryName: 'Avaliação', dayLocal: '2026-12-03', timeLocal: '10:00' }] } },
+  });
+  assert.deepEqual(lista(coleta, 150).corpo.leads.map((l) => [l.k, l.g]), [['100', 'CONF']]);
+});
+
+test('ORÇAMENTO SÓ DA FRANQUIA: Kommo lento (ritmo) e franquia saudável não derrubam a rodada', async () => {
+  const perdidos = Array.from({ length: 20 }, (_, i) => lead(200 + i, ST.PERDIDO));
+  const faltosos = Array.from({ length: 5 }, (_, i) => cartaoQueFaltou(400 + i));
+  const { coleta, chamadas } = await rodar({
+    semana: perdidos, etapas: { [ST.NAO_COMP]: faltosos }, idClients: Object.fromEntries(faltosos.map((l) => [l.id, l.id])), clientes: Object.fromEntries(faltosos.map((l) => [l.id, clienteQueFaltou(null)])),
+  }, { ritmoMs: 20, orcamentoFranquiaMs: 300 });
+  assert.equal(chamadas.cliente.length, 5);
+  assert.deepEqual(coleta.agendas, { tentados: 5, falhas: 0 });
+  assert.equal(coleta.avisos.includes('franquia-orcamento-de-tempo'), false);
+});
+
+test('orçamento ou limite de leituras estourado PARA de ler com aviso e a rodada SEGUE (só falhas seguidas derrubam)', async () => {
+  const { coleta, chamadas } = await rodar({
+    etapas: { [ST.NAO_COMP]: [cartaoQueFaltou(100), cartaoQueFaltou(101)] }, idClients: { 100: 100, 101: 101 }, clientes: { 100: clienteQueFaltou(), 101: clienteQueFaltou() },
+  }, { orcamentoFranquiaMs: -1 }); // sem toleraFranquia: não pode lançar
+  assert.equal(chamadas.cliente.length, 0);
+  assert.ok(coleta.avisos.includes('franquia-orcamento-de-tempo'));
+  assert.equal(coleta.fora['franquia-parou-de-ler'], 2);
+});
+
+test('disjuntor com a franquia NÃO tolerada lança NA HORA, antes de gastar conferência no Kommo com os cartões que sobram', async () => {
+  const ids = Array.from({ length: 12 }, (_, i) => 100 + i);
+  const m = montar({ etapas: { [ST.NAO_COMP]: ids.map((id) => cartaoQueFaltou(id)) }, idClients: Object.fromEntries(ids.map((id) => [id, id])), clienteFalha: ids });
+  let confs = 0;
+  const kommo = { ...m.kommo, async leadsDoContato() { confs++; return []; } } as KommoDaLista;
+  await assert.rejects(coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, funis, kommo, franquia: m.franquia, pausaMs: 0, idClientDoCartao: async (l) => l.id }), /^Error: franquia: parei de ler as agendas \(franquia-falhas-seguidas: 5 falhas em 5 leituras\)/);
+  assert.equal(confs, 0);
+  assert.equal(m.chamadas.cliente.length, 5);
+});
+
+test('a mesma pessoa no MESMO lote não lê a franquia duas vezes', async () => {
+  const { chamadas } = await rodar({
+    contatos: { 9000: { nome: 'Ana Teste', telefone: '63 99999-0900' } },
+    etapas: { [ST.NAO_COMP]: [sem(100, ST.NAO_COMP, '2026-11-20', 9000), sem(101, ST.NAO_COMP, '2026-11-19', 9000)] },
+    idClients: { 100: 555, 101: 555 }, clientes: { 555: clienteQueFaltou('63 99999-0900') },
+  });
+  assert.deepEqual(chamadas.cliente, [555]);
 });

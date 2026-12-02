@@ -27,7 +27,7 @@ import { SpineService } from '../services/spine.service.js';
 import { contaDoKommo, grupoDaUnidade } from './crm-compartilhado.js';
 import { camposDaConta, carregarFunis, idClientDoCartao } from './franquia-sync-worker.js';
 import {
-  AG_LIMITE_DIAS, CONF_DIAS_PADRAO, ID_RESGATE_LISTA, MAXIMO_PADRAO, diaEHoraDeBrasilia, horaDaCarga, linhaDoRh, mapaDeUnidades, montarLista, FUSO_DA_CARGA,
+  AG_LIMITE_DIAS, CONF_DIAS_PADRAO, ID_RESGATE_LISTA, MAXIMO_PADRAO, ORIGENS, diaEHoraDeBrasilia, horaDaCarga, linhaDoRh, mapaDeUnidades, montarLista, FUSO_DA_CARGA,
   bloqueiosRetirados, motivoSeguro, totaisDoSeco, type ContagensDaLista, type CorpoDaLista,
 } from './resgate-lista.js';
 import { coletar, type Coleta, type FranquiaDaLista, type IdClientDoCartao, type KommoDaLista } from './resgate-lista-fontes.js';
@@ -59,6 +59,8 @@ export interface Limites {
   dias: number;
 }
 
+let avisouDias = false;
+
 /** `RESGATE_LISTA_MAX` (padrão 150, de 10 a 300; vale para o resgate e, à parte, para o CONF), `RESGATE_LISTA_CONF_DIAS` (padrão 2, de 1 a 30) e `RESGATE_LISTA_DIAS` (padrão 90, de 7 a 120: a lista não leva `ag` a mais de 120 dias). */
 export function limitesDaLista(env: Partial<NodeJS.ProcessEnv> = process.env): Limites {
   const num = (v: string | undefined, padrao: number, min: number, max: number): number => {
@@ -67,7 +69,10 @@ export function limitesDaLista(env: Partial<NodeJS.ProcessEnv> = process.env): L
   };
   // acima de 120 dias a lista não leva `ag` (erro de cadastro): vale 120 e o log AVISA (voltar a 90 calado esconderia que o ajuste não pegou)
   const dias = num(env.RESGATE_LISTA_DIAS, 90, 7, 365);
-  if (dias > AG_LIMITE_DIAS) logger.warn({ pedido: dias, vale: AG_LIMITE_DIAS }, `${ID_RESGATE_LISTA}: RESGATE_LISTA_DIAS acima de ${AG_LIMITE_DIAS} — vale ${AG_LIMITE_DIAS} (a lista não leva consulta a mais de ${AG_LIMITE_DIAS} dias)`);
+  if (dias > AG_LIMITE_DIAS && !avisouDias) {
+    avisouDias = true; // uma vez por processo, não a cada rodada e unidade
+    logger.warn({ pedido: dias, vale: AG_LIMITE_DIAS }, `${ID_RESGATE_LISTA}: RESGATE_LISTA_DIAS acima de ${AG_LIMITE_DIAS} — vale ${AG_LIMITE_DIAS} (a lista não leva consulta a mais de ${AG_LIMITE_DIAS} dias)`);
+  }
   return { maximo: num(env.RESGATE_LISTA_MAX, MAXIMO_PADRAO, 10, 300), confDias: num(env.RESGATE_LISTA_CONF_DIAS, CONF_DIAS_PADRAO, 1, 30), dias: Math.min(dias, AG_LIMITE_DIAS) };
 }
 
@@ -228,7 +233,7 @@ function franquiaDaUnidade(unit: Unit, dias: number): FranquiaDaLista | null {
 
 /**
  * O `idClient` da franquia que o CARTÃO já sabe, lido de dois lugares que valem como identidade exata: o campo «⚙ idClient (franquia)» do cartão e o vínculo que a Sofia
- * gravou ao marcar (`spine_lead_links`). Se os dois existem e discordam, é dúvida: null (a pessoa fica de fora). Só LÊ.
+ * gravou ao marcar (`spine_lead_links`). Se os dois existem e discordam, é dúvida: `'discordam'` (a pessoa fica de fora, com código próprio). Só LÊ.
  */
 function idClientDoCartaoDaUnidade(unit: Unit, kommo: KommoDaLista): (lead: KommoLead) => Promise<IdClientDoCartao> {
   let campos: Promise<ReturnType<typeof camposDaConta>> | null = null;
@@ -309,6 +314,7 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
   const limites = limitesDaLista(env);
   let coleta: Coleta;
   let lista: ReturnType<typeof montarLista>;
+  let montagem: Omit<Parameters<typeof montarLista>[0], 'candidatos'>;
   try {
     const kommo: KommoDaLista = deps.kommo ?? createKommoClient(await contaDoKommo(unit));
     const funis = deps.funis !== undefined ? deps.funis : await carregarFunis(kommo as Parameters<typeof carregarFunis>[0]);
@@ -325,7 +331,8 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
       pausaMs: deps.pausaMs,
       ritmoMs: deps.ritmoMs,
     });
-    lista = montarLista({ hoje: dia, agora, tz: unit.spineTimezone || FUSO_DA_CARGA, candidatos: coleta.candidatos, maximo: limites.maximo, maximoConf: limites.maximo, confDias: limites.confDias });
+    montagem = { hoje: dia, agora, tz: unit.spineTimezone || FUSO_DA_CARGA, maximo: limites.maximo, maximoConf: limites.maximo, confDias: limites.confDias };
+    lista = montarLista({ ...montagem, candidatos: coleta.candidatos });
   } catch (err) {
     registrarFalha(chaveDeFalhas, agora);
     const fonte = err instanceof Error && err.message.startsWith('franquia:') ? falhasDaFranquia : falhasDoKommo;
@@ -350,8 +357,10 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
   const rh = deps.rh!;
   // a trava da Suzanne: sem a chave da unidade, CONF e FALTOU ficam só no seco (guardado acima no `contagens`); o RH recebe o resto
   const comConfFaltou = confFaltouNoRh(unit.slug, env.RESGATE_LISTA_CONF_FALTOU);
-  const corpoNoRh: CorpoDaLista = comConfFaltou ? lista.corpo : { leads: lista.corpo.leads.filter((l) => l.g !== 'CONF' && l.g !== 'FALTOU') };
-  const retidos = lista.corpo.leads.length - corpoNoRh.leads.length;
+  // Sem a chave, a lista do RH é montada SEM os candidatos CONF/FALTOU ANTES do teto: o FALTOU retido não pode comer a vaga de quem vai ser gravado.
+  const listaRh = comConfFaltou ? lista : montarLista({ ...montagem, candidatos: coleta.candidatos.filter((c) => ORIGENS[c.origem].g !== 'CONF' && ORIGENS[c.origem].g !== 'FALTOU') });
+  const corpoNoRh: CorpoDaLista = listaRh.corpo;
+  const retidos = comConfFaltou ? 0 : lista.corpo.leads.filter((l) => l.g === 'CONF' || l.g === 'FALTOU').length;
   if (retidos > 0) {
     contagens.confFaltouRetidos = retidos;
     logger.info({ unit: unit.slug, dia, retidos }, `${ID_RESGATE_LISTA}: CONF e FALTOU ficaram de fora do RH (RESGATE_LISTA_CONF_FALTOU não liga esta unidade)`);
@@ -371,7 +380,7 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
   // rodada seguinte a retoma, conferindo o RH antes de qualquer coisa.
   const situacao: Situacao = desfecho === 'gravado' ? 'gravado' : 'ja_gravado';
   await armazem.concluir(linhaId, { situacao, json: corpoNoRh, contagens });
-  logger.info({ unit: unit.slug, dia, desfecho, ...totaisDoSeco(lista.contagens, { fora: coleta.fora, agendas: coleta.agendas }) }, `${ID_RESGATE_LISTA}: lista ${desfecho === 'gravado' ? 'gravada no RH' : 'já estava no RH'}`);
+  logger.info({ unit: unit.slug, dia, desfecho, ...totaisDoSeco(listaRh.contagens, { fora: coleta.fora, agendas: coleta.agendas }) }, `${ID_RESGATE_LISTA}: lista ${desfecho === 'gravado' ? 'gravada no RH' : 'já estava no RH'}`);
   return { ...r, situacao };
 }
 
