@@ -36,7 +36,7 @@ test('o código não tem grupo, número, URL nem chave fixos', () => {
 });
 
 test('partes: padrão as três; VIGIA_CANAIS_DESLIGADO=1 desliga tudo; VIGIA_CANAIS_PARTES escolhe', () => {
-  assert.deepEqual([...partesLigadas({} as NodeJS.ProcessEnv)].sort(), ['evolution', 'meta', 'silencio']);
+  assert.deepEqual([...partesLigadas({} as NodeJS.ProcessEnv)].sort(), ['evolution', 'meta', 'sessao', 'silencio']);
   assert.equal(partesLigadas({ VIGIA_CANAIS_DESLIGADO: '1' } as NodeJS.ProcessEnv).size, 0);
   assert.deepEqual([...partesLigadas({ VIGIA_CANAIS_PARTES: 'silencio' } as NodeJS.ProcessEnv)], ['silencio']);
   assert.equal(vigiaDaMetaLigado({ VIGIA_CANAIS_PARTES: 'silencio' } as NodeJS.ProcessEnv), false);

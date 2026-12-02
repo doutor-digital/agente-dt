@@ -68,6 +68,7 @@ function deps(extra: Partial<DepsAudioProtegido> = {}): { d: DepsAudioProtegido;
     registrar: async () => void chamou.push('registrar'),
     enviar: async () => (chamou.push('enviar'), { messageId: 'm', deliveryStatus: 1 }),
     verificar: async () => (chamou.push('verificar'), { encontrada: true, deliveryStatus: 2, erro: null }),
+    semSessao: async () => false,
     avisar: async (texto, chave) => (avisos.push({ texto, chave }), true),
     esperar: async () => undefined,
     desligando: () => false,

@@ -2,7 +2,8 @@ import type { Unit } from '@prisma/client';
 import { logger } from './logger.js';
 import { createKommoClient, MIME_VOZ } from '../services/kommo.service.js';
 import { sintetizarFala } from '../services/tts.service.js';
-import { enviarNotaDeVoz, podeVirarAudio, verificarEntregaDaNota } from '../services/kommo-chat.service.js';
+import { chatSemSessao, enviarNotaDeVoz, podeVirarAudio, SessaoWebMorta, verificarEntregaDaNota } from '../services/kommo-chat.service.js';
+import { PASSO_SESSAO_MORTA } from './sessao-web-freio.js';
 import { avisarJoao } from './alerta-whatsapp.js';
 import { audioProtegido } from './audio-protegido-regras.js';
 import type { TraceRecorder } from '../agent/trace-recorder.js';
@@ -66,6 +67,12 @@ export async function tentarNotaDeVoz(a: TentativaDeVoz): Promise<{ via: string;
       title: `🔊 Resposta fica em texto: ${apto.motivo}`,
       payload: { motivo: apto.motivo, chars: reply.length },
     });
+    return null;
+  }
+
+  // Disjuntor da sessão web: conta com a sessão recusada nem gera voz (TTS pago + Drive + a recusa no fim): texto na hora.
+  if (await chatSemSessao(unit)) {
+    await recorder.step({ kind: 'THINKING', title: PASSO_SESSAO_MORTA, payload: { canal: 'audio' } });
     return null;
   }
 
@@ -141,6 +148,11 @@ export async function tentarNotaDeVoz(a: TentativaDeVoz): Promise<{ via: string;
     return { via: 'voz_amojo', detail: { messageId: enviada.messageId, deliveryStatus: enviada.deliveryStatus, chars: fala.chars } };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    if (err instanceof SessaoWebMorta) {
+      // Outro turno fechou o disjuntor no meio deste: não é erro novo e não pede aviso (o vigia já cuida da conta).
+      await recorder.step({ kind: 'THINKING', title: PASSO_SESSAO_MORTA, payload: { canal: 'audio', ms: Math.round(performance.now() - t0) } });
+      return null;
+    }
     logger.warn({ err: msg, unit: unit.slug, leadId }, 'voz: falhou — respondendo em texto');
     await recorder.step({
       kind: 'ERROR',

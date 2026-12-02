@@ -26,7 +26,8 @@ import { estaDesligando } from './agent-coalescer.js';
 import { DEPS_ANTES_DE_ENVIAR_PADRAO, type DepsAntesDeEnviar } from './pausa-equipe.js';
 import { createKommoClient, MIME_VOZ } from '../services/kommo.service.js';
 import { sintetizarFala } from '../services/tts.service.js';
-import { enviarNotaDeVoz, verificarEntregaDaNota } from '../services/kommo-chat.service.js';
+import { chatSemSessao, enviarNotaDeVoz, SessaoWebMorta, verificarEntregaDaNota } from '../services/kommo-chat.service.js';
+import { PASSO_SESSAO_MORTA } from './sessao-web-freio.js';
 import { registrarTentativaDeAudio } from './audio-tentativa.js';
 import type { TentativaDeVoz } from './resposta-em-voz.js';
 
@@ -63,6 +64,8 @@ export interface DepsAudioProtegido {
   registrar: typeof registrarTentativaDeAudio;
   enviar: typeof enviarNotaDeVoz;
   verificar: typeof verificarEntregaDaNota;
+  /** A conta está com a sessão web morta e sem token de chat válido? Aí nem gera voz. */
+  semSessao: typeof chatSemSessao;
   avisar: typeof avisarJoao;
   esperar: (ms: number) => Promise<void>;
   /** O serviço está saindo? Aí não começa áudio nem espera confirmação: vai o texto. */
@@ -79,6 +82,7 @@ export const DEPS_AUDIO_PROTEGIDO: DepsAudioProtegido = {
   registrar: registrarTentativaDeAudio,
   enviar: enviarNotaDeVoz,
   verificar: (unit, chatId, messageId) => verificarEntregaDaNota(unit, chatId, messageId, { buscarConta: true }),
+  semSessao: chatSemSessao,
   avisar: avisarJoao,
   esperar: (ms) => new Promise((r) => setTimeout(r, ms)),
   desligando: estaDesligando,
@@ -88,6 +92,11 @@ type Tentativa = Omit<TentativaDeVoz, 'recorder'> & { recorder: Pick<TentativaDe
 
 async function falhou(a: Tentativa, err: unknown, deps: DepsAudioProtegido): Promise<null> {
   const msg = err instanceof Error ? err.message : String(err);
+  if (err instanceof SessaoWebMorta) {
+    // O disjuntor fechou no meio deste turno: não é erro novo, não pede aviso por lead (o vigia cuida da conta).
+    await a.recorder.step({ kind: 'THINKING', title: PASSO_SESSAO_MORTA, payload: { canal: 'audio' } });
+    return null;
+  }
   const sessao = /sess[aã]o web|KOMMO_WEB_SESSION_ID/i.test(msg);
   logger.warn({ err: msg, unit: a.unit.slug, leadId: a.leadId }, 'voz protegida: falhou — respondendo em texto');
   await a.recorder.step({
@@ -134,6 +143,11 @@ export async function prepararVozProtegida(a: Tentativa, deps: DepsAudioProtegid
     const lista = deps.lista(unit.slug);
     const telefone = lista.size ? await deps.telefone({ unit, leadId, contactId: a.contactId }).catch(() => null) : null;
     if (!telefoneNaLista(lista, telefone)) return await ficaEmTexto('número fora da lista de teste do áudio');
+
+    if (await deps.semSessao(unit)) {
+      await recorder.step({ kind: 'THINKING', title: PASSO_SESSAO_MORTA, payload: { canal: 'audio' } });
+      return null;
+    }
 
     const fala = await deps.sintetizar(unit, textoParaFala(reply));
     const defeito = defeitoDaNotaDeVoz(fala.audio);
