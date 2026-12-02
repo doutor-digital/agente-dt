@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 
 import type { Unit } from '@prisma/client';
 
-import { composeSystemPromptEmPartes } from './prompt-composer.js';
+import { composeFollowUpSystemPrompt, composeSystemPromptEmPartes } from './prompt-composer.js';
 
 function unidade(over: Partial<Unit> = {}): Unit {
   return {
@@ -18,20 +18,39 @@ function unidade(over: Partial<Unit> = {}): Unit {
   } as unknown as Unit;
 }
 
-for (const [rotulo, over] of [
-  ['clínica da rede', {}],
-  ['advocacia', { category: 'advocacia', slug: 'escritorio-x' }],
-  ['unidade com nome próprio da IA', { personaAgentName: 'Sophia' }],
+const MARCA = 'SER ROBÔ OU PESSOA';
+const junto = (t: string) => t.replace(/\s+/g, ' ');
+
+for (const [rotulo, over, de] of [
+  ['clínica da rede', {}, 'da clínica'],
+  ['advocacia (escritório, não clínica)', { category: 'advocacia', slug: 'escritorio-x' }, 'do escritório'],
+  ['empresa com nome cadastrado', { personaCompanyName: 'Doutor Hérnia Porto' }, 'da Doutor Hérnia Porto'],
+  ['sem categoria nem empresa', { category: null }, 'da empresa'],
+  ['prompt único (singlePromptMode)', { singlePromptMode: true }, 'da clínica'],
 ] as const) {
-  test(`${rotulo}: a regra "ser robô ou pessoa" está no prefixo estável e NÃO no dinâmico`, () => {
-    const { estavel, resto } = composeSystemPromptEmPartes({ unit: unidade(over as Partial<Unit>), agentConfigPrompt: 'Manual.' });
-    assert.match(estavel, /SER ROBÔ OU PESSOA/);
-    assert.match(estavel, /assistente\s+virtual da \[clínica\]/);
-    assert.match(estavel, /NUNCA negue e NUNCA diga que é\s+humana/);
-    assert.match(estavel, /pausar_ia/);
-    assert.doesNotMatch(resto, /SER ROBÔ OU PESSOA/);
+  test(`${rotulo}: a regra está no prefixo estável (não no dinâmico) com o substantivo certo (${de})`, () => {
+    const { estavel, resto } = composeSystemPromptEmPartes({ unit: unidade(over as Partial<Unit>), agentConfigPrompt: 'Manual escrito à mão.' });
+    assert.ok(estavel.includes(MARCA), 'a regra tem de estar no bloco cacheável');
+    assert.ok(!resto.includes(MARCA), 'no bloco dinâmico ela quebraria o cache');
+    assert.ok(junto(estavel).includes(`assistente virtual ${de}`), `esperava "assistente virtual ${de}"`);
+    if (de !== 'da clínica') assert.ok(!junto(estavel).includes('assistente virtual da clínica'), 'substantivo errado para este ramo');
   });
 }
+
+test('pedido de pessoa não é pergunta de identidade: a regra manda pausar_ia, não responder "sou assistente virtual" e seguir', () => {
+  const { estavel } = composeSystemPromptEmPartes({ unit: unidade(), agentConfigPrompt: 'Manual.' });
+  const t = junto(estavel);
+  assert.match(t, /Pedido é diferente de pergunta/);
+  assert.match(t, /chame pausar_ia e avise que a equipe assume/);
+  assert.match(t, /NUNCA negue e NUNCA diga que é humana/);
+});
+
+test('o prefixo estável é idêntico entre dois turnos, também no prompt único (nada da regra muda por turno)', () => {
+  const u = unidade({ singlePromptMode: true } as Partial<Unit>);
+  const a = composeSystemPromptEmPartes({ unit: u, agentConfigPrompt: 'Manual.', userMessage: 'oi' });
+  const b = composeSystemPromptEmPartes({ unit: u, agentConfigPrompt: 'Manual.', userMessage: 'vc é robô?', isFirstTurn: true });
+  assert.equal(a.estavel, b.estavel);
+});
 
 test('o prefixo estável com a regra é idêntico entre dois turnos (a regra não vaza para o que muda por turno)', () => {
   const a = composeSystemPromptEmPartes({ unit: unidade(), agentConfigPrompt: 'Manual.', userMessage: 'oi' });
@@ -43,4 +62,8 @@ test('a regra continua compatível com a linha da persona: sem ser perguntada a 
   const { estavel } = composeSystemPromptEmPartes({ unit: unidade(), agentConfigPrompt: 'Manual.' });
   assert.match(estavel, /não diga isso na saudação/);
   assert.match(estavel, /Sem ser perguntada, não anuncie isso/);
+});
+
+test('o follow-up (mensagem de saída enxuta) NÃO leva a regra: a resposta do paciente cai no prompt normal', () => {
+  assert.ok(!composeFollowUpSystemPrompt(unidade()).includes(MARCA));
 });
