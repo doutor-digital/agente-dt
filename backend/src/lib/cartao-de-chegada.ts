@@ -11,7 +11,8 @@ import type { Unit } from '@prisma/client';
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 import type { TraceRecorder } from '../agent/trace-recorder.js';
-import { enviarMensagemDeChat } from '../services/kommo-chat.service.js';
+import { chatSemSessao, enviarMensagemDeChat, SessaoWebMorta } from '../services/kommo-chat.service.js';
+import { PASSO_SESSAO_MORTA } from './sessao-web-freio.js';
 
 const marcados = new Map<string, number>();
 const TTL_MS = 10 * 60_000;
@@ -78,6 +79,12 @@ export async function enviarCartaoDeChegada(a: EnvioDoCartao): Promise<void> {
   // Sem foto e sem mapa, o endereço já foi dito na confirmação — não repete.
   if (!legenda || (!anexo && !unit.clinicMapUrl)) return;
 
+  // Disjuntor da sessão web: sem sessão o cartão (foto + endereço + mapa) não tem como sair; o endereço já foi dito na confirmação.
+  if (await chatSemSessao(unit)) {
+    await recorder.step({ kind: 'THINKING', title: `${PASSO_SESSAO_MORTA} (cartão de chegada não enviado)`, payload: { canal: 'cartao' } });
+    return;
+  }
+
   const t0 = performance.now();
   try {
     const enviada = await enviarMensagemDeChat(unit, {
@@ -107,6 +114,10 @@ export async function enviarCartaoDeChegada(a: EnvioDoCartao): Promise<void> {
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    if (err instanceof SessaoWebMorta) {
+      await recorder.step({ kind: 'THINKING', title: `${PASSO_SESSAO_MORTA} (cartão de chegada não enviado)`, payload: { canal: 'cartao' } });
+      return;
+    }
     logger.warn({ err: msg, leadId, unit: unit.slug }, 'cartão de chegada não saiu (segue)');
     await recorder.step({ kind: 'THINKING', title: `🏥 Cartão de chegada não saiu (${msg.slice(0, 90)})`, payload: { erro: msg } });
   }

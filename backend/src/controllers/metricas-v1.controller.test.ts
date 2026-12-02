@@ -82,6 +82,7 @@ function faltaSemear() {
       },
       groupBy: async (a: any) => [...new Set(linhasCusto.filter((l) => a.where.unitId.in.includes(l.unitId)).map((l) => l.unitId))].map((unitId) => ({ unitId, _min: { date: new Date(Math.min(...linhasCusto.filter((l) => l.unitId === unitId).map((l) => l.date.getTime()))) }, _max: { syncedAt: SYNC } })),
     },
+    unitMetaAdsConta: { findMany: async () => [] },
     whatsappTemplateDaily: {
       findMany: async (a: any) => linhasModelo.filter((l) => a.where.unitId.in.includes(l.unitId) && noIntervalo(l.date, a.where.date)),
       groupBy: async (a: any) => [...new Set(linhasModelo.filter((l) => a.where.unitId.in.includes(l.unitId)).map((l) => l.unitId))].map((unitId) => ({ unitId, _max: { syncedAt: SYNC } })),
@@ -260,7 +261,8 @@ test('fontes: por unidade ok / conectar, a moeda da WABA, e NENHUM token ou id s
   assert.equal(por[SEM_WABA].whatsapp_custo.moeda, null);
   // modelos nunca sincronizaram: parcial, com o porquê (não finge que está ok)
   assert.equal(por[PARAU].whatsapp_modelos.estado, 'parcial');
-  assert.equal(por[PARAU].meta_ads.naApi, false);
+  assert.equal(por[PARAU].meta_ads.naApi, true);
+  assert.equal(por[PARAU].meta_ads.codigo, 'escolher_conta'); // tem o token, falta só escolher a conta (a gestão escolhe pela tela)
   assert.equal(por[PARAU].instagram.estado, 'conectar');
   const texto = JSON.stringify(r.corpo);
   for (const segredo of [TOKEN_SECRETO, WABA_SECRETA, 'token-da-conta']) assert.equal(texto.includes(segredo), false, segredo);
@@ -556,8 +558,12 @@ test('tela: cada estado de fonte e de modelo da API vira frase de gente, sem jar
   assert.equal(T.situacaoDaFonte!(por[SEM_WABA].whatsapp_custo).rotulo, 'Falta ligar');
   assert.match(T.situacaoDaFonte!(por[SEM_WABA].whatsapp_custo).texto, /Doutor Digital precisa conectar/);
   assert.equal(T.situacaoDaFonte!(por[PARAU].whatsapp_custo).rotulo, 'Funcionando');
-  // anúncios configurados mas sem número na API: «conectado, em breve», nunca «funcionando»
-  assert.equal(T.situacaoDaFonte!(por[PARAU].meta_ads).rotulo === 'Funcionando', false);
+  // anúncios com token e sem conta escolhida: «Escolher a conta», nunca «funcionando»
+  assert.equal(T.situacaoDaFonte!(por[PARAU].meta_ads).rotulo, 'Escolher a conta');
+  // com token e conta a fonte é «configurada»: a tela diz «Conectado», nunca «Funcionando» (ninguém leu a Meta aqui; token vencido também cairia nisto)
+  const configurada = T.situacaoDaFonte!({ fonte: 'meta_ads', estado: 'ok', naApi: true, codigo: 'configurada', motivo: 'x' });
+  assert.equal(configurada.rotulo, 'Conectado');
+  assert.notEqual(configurada.rotulo, 'Funcionando');
   // modelos sem sync nenhum: a API diz «insights desligados OU nenhum envio» (código modelos_sem_dado) — a tela NÃO afirma «desligado» nem manda pedir para ligar
   assert.equal(por[PARAU].whatsapp_modelos.codigo, 'modelos_sem_dado');
   const semDado = T.situacaoDaFonte!(por[PARAU].whatsapp_modelos);
@@ -660,7 +666,8 @@ test('API: cada fonte de /v1/fontes traz um CÓDIGO fixo do porquê (a tela deci
   const por = Object.fromEntries(r.corpo.dados.unidades.map((u: any) => [u.unidade, Object.fromEntries(u.fontes.map((f: any) => [f.fonte, f]))]));
   assert.equal(por[PARAU].whatsapp_custo.codigo, null);
   assert.equal(por[PARAU].whatsapp_modelos.codigo, 'modelos_sem_dado');
-  assert.equal(por[PARAU].meta_ads.codigo, 'falta_credencial');
+  assert.equal(por[PARAU].meta_ads.codigo, 'escolher_conta');
+  assert.equal(por[SEM_WABA].meta_ads.codigo, 'falta_credencial');
   assert.equal(por[SEM_WABA].whatsapp_custo.codigo, 'falta_credencial');
   assert.equal(por[SEM_WABA].whatsapp_modelos.codigo, 'falta_credencial');
   assert.equal(por[PARAU].instagram.codigo, 'falta_credencial');

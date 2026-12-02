@@ -254,7 +254,7 @@ export function avaliarSilencio(s: Pick<SerieDoCanal, 'porHora' | 'primeira' | '
 // ---------------------------------------------------------------------------------------------------------------
 // Problemas (os 3 vigias falam a mesma língua)
 // ---------------------------------------------------------------------------------------------------------------
-export type TipoDeProblemaDeCanal = 'silencio' | 'evolution' | 'meta-token' | 'meta-permissao' | 'meta-status' | 'meta-qualidade' | 'meta-teto';
+export type TipoDeProblemaDeCanal = 'silencio' | 'evolution' | 'sessao-web' | 'meta-token' | 'meta-permissao' | 'meta-status' | 'meta-qualidade' | 'meta-teto';
 
 export interface ProblemaDeCanal {
   chave: string;
@@ -270,6 +270,8 @@ export interface ProblemaDeCanal {
   suprimidoPor?: string;
   /** o alerta é da própria instância que entrega os avisos no grupo: não dá para avisar por ela mesma (vai pelo Telegram) */
   daInstanciaDoAviso?: boolean;
+  /** o aviso é para o João (não para o grupo da equipe): vai direto pelo Telegram */
+  soTelegram?: boolean;
   /** evento único (o teto da Meta caiu e ficou): 1 aviso, sem lembrete — não há o que o João faça para "consertar" e repetir é ruído */
   semLembrete?: boolean;
 }
@@ -350,6 +352,45 @@ export function problemaDeEvolution(
     // voltou = estar "open" numa leitura posterior (é a própria leitura de agora)
     podeFechar: () => !fora,
     daInstanciaDoAviso: instanciaDoAviso !== null && i.nome === instanciaDoAviso,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 2b. SESSÃO WEB DO KOMMO (áudio, botões e cartão de chegada)
+// ---------------------------------------------------------------------------------------------------------------
+export interface ContaDeSessaoMorta {
+  slug: string;
+  mortaDesde: Date;
+  /** o que o Kommo respondeu («HTTP 401»), sem corpo nem cookie */
+  erro?: string | null;
+}
+
+/** Quantas contas aparecem por nome no aviso (o resto vira «e mais N»). */
+const CONTAS_NO_AVISO = 6;
+
+/**
+ * UM problema para a rede toda, e não um por conta: a sessão web é uma só (cookie de UM usuário), então quando ela cai caem as ~23 contas
+ * juntas — 23 toques no celular para uma causa só é o barulho que este vigia existe para evitar. O aviso diz quantas e quais; o «voltou»
+ * sai quando NENHUMA conta está morta e houve prova (um token criado depois que o problema abriu).
+ */
+export function problemaDeSessaoWeb(mortas: readonly ContaDeSessaoMorta[], ultimaVolta: Date | null, agora: Date, escopoEsvaziado = false): ProblemaDeCanal {
+  const desde = mortas.length ? mortas.map((m) => m.mortaDesde).reduce((a, b) => (a.getTime() <= b.getTime() ? a : b)) : agora;
+  const slugs = mortas.map((m) => m.slug).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  return {
+    chave: 'sessaoweb:rede',
+    tipo: 'sessao-web',
+    ativo: mortas.length > 0,
+    inicioEm: desde,
+    vistoEm: agora,
+    soTelegram: true,
+    dados: {
+      contas: mortas.length,
+      erro: [...new Set(mortas.map((m) => m.erro).filter((e): e is string => !!e))].join(', ') || 'recusada',
+      lista: slugs.slice(0, CONTAS_NO_AVISO).join(', ') + (slugs.length > CONTAS_NO_AVISO ? ` e mais ${slugs.length - CONTAS_NO_AVISO}` : ''),
+    },
+    // voltou = nenhuma conta morta E um token de chat criado depois de o alerta abrir (sem tráfego, «ninguém morta» não prova nada: a linha só
+    // sai de «morta» quando o Kommo aceita a sessão)
+    podeFechar: (e) => mortas.length === 0 && (escopoEsvaziado || (ultimaVolta !== null && ultimaVolta.getTime() >= e.abertoEm.getTime())),
   };
 }
 
@@ -537,6 +578,17 @@ export function montarTextoDeCanal(p: ProblemaDeCanal, tipo: 'novo' | 'lembrete'
     return `🔴 WhatsApp "${nome}" (Evolution) fora do ar há ${dur} (estado: ${estado}).${motivo}`;
   }
 
+  if (p.tipo === 'sessao-web') {
+    const dur = duracaoCurta(agora.getTime() - desde.getTime());
+    if (tipo === 'voltou') return `✅ Sessão web do Kommo voltou: áudio, botões e cartão de chegada funcionam de novo (ficou ${dur} fora).`;
+    if (tipo === 'lembrete') return `🔌 Sessão web do Kommo ainda morta há ${dur}: ${dado(p, 'contas')} conta(s) sem token novo para áudio, botões e cartão de chegada (a Sofia manda texto).`;
+    return [
+      `🔌 SESSÃO WEB DO KOMMO MORTA — ${dado(p, 'contas')} conta(s): ${dado(p, 'lista')}.`,
+      `Desde ${horaDaUnidade(desde, agora, 'America/Sao_Paulo')}: o Kommo recusou (${dado(p, 'erro')}) o login que a Sofia usa para áudio, botões e cartão de chegada. Sem token novo, ela manda texto direto, sem esperar (a conta que ainda tem um token de chat válido segue até ele vencer, no máximo 3 dias). O login é um só (de um usuário), então em geral cai a rede toda; a lista cresce conforme cada conta é testada.`,
+      'O que fazer: entrar no Kommo com o usuário "Doutor Digital", copiar session_id e refresh_token e rodar ops/kommo-renovar-sessao-web-joao.sh (testar, depois gravar).',
+    ].join('\n');
+  }
+
   // Graph API
   const unidade = dado(p, 'unidade');
   const dur = duracaoCurta(agora.getTime() - desde.getTime());
@@ -663,7 +715,7 @@ export async function rodarVigiaDeCanais(deps: DepsDaRodadaDeCanais): Promise<Re
       const desde = estado && !estado.resolvidoEm && !reabrir ? estado.abertoEm : p.inicioEm;
       const prova = p.tipo === 'silencio' && acao === 'voltou' ? new Date(String(p.dados.ultima)) : undefined;
       const texto = montarTextoDeCanal(p, acao, { agora, desde, prova });
-      const via = await deps.enviar(texto, { daInstanciaDoAviso: p.daInstanciaDoAviso === true });
+      const via = await deps.enviar(texto, { daInstanciaDoAviso: p.daInstanciaDoAviso === true || p.soTelegram === true });
       saida.push({ chave: p.chave, acao, texto, via });
       if (!via) continue; // não marca: a próxima rodada tenta de novo
       if (acao === 'voltou') {
@@ -676,15 +728,19 @@ export async function rodarVigiaDeCanais(deps: DepsDaRodadaDeCanais): Promise<Re
   }
 
   if (lembreteDevido && !emSilencioNoturno(agora)) {
-    const linhas = emAberto.map((p) => montarTextoDeCanal(p, 'lembrete', { agora, desde: estados.get(p.chave)?.abertoEm ?? p.inicioEm }));
-    const texto = emAberto.length > 1 ? `🔔 Continuam abertos (${linhas.length}):\n${linhas.map((l) => `• ${l}`).join('\n')}` : linhas[0];
-    const chave = emAberto.map((p) => p.chave).join('+');
-    try {
-      const via = await deps.enviar(texto, { daInstanciaDoAviso: emAberto.some((p) => p.daInstanciaDoAviso === true) });
-      saida.push({ chave, acao: 'lembrete', texto, via });
-      if (via) for (const p of emAberto) await marcar(p.chave, via, true);
-    } catch (err) {
-      saida.push({ chave, acao: 'lembrete', texto, erro: String(err) });
+    // O aviso do João (soTelegram) não leva junto o que é da equipe, e vice-versa: cada rota tem o seu lembrete.
+    const rotas = [emAberto.filter((p) => p.soTelegram === true), emAberto.filter((p) => p.soTelegram !== true)].filter((r) => r.length);
+    for (const rota of rotas) {
+      const linhas = rota.map((p) => montarTextoDeCanal(p, 'lembrete', { agora, desde: estados.get(p.chave)?.abertoEm ?? p.inicioEm }));
+      const texto = rota.length > 1 ? `🔔 Continuam abertos (${linhas.length}):\n${linhas.map((l) => `• ${l}`).join('\n')}` : linhas[0];
+      const chave = rota.map((p) => p.chave).join('+');
+      try {
+        const via = await deps.enviar(texto, { daInstanciaDoAviso: rota.some((p) => p.daInstanciaDoAviso === true || p.soTelegram === true) });
+        saida.push({ chave, acao: 'lembrete', texto, via });
+        if (via) for (const p of rota) await marcar(p.chave, via, true);
+      } catch (err) {
+        saida.push({ chave, acao: 'lembrete', texto, erro: String(err) });
+      }
     }
   }
   return saida;

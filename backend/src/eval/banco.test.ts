@@ -94,3 +94,37 @@ test('o banco cobre mais de uma unidade', () => {
   const unidades = new Set(BANCO.map((c) => c.unidade));
   assert.ok(unidades.size >= 3, `só ${unidades.size} unidade(s) no banco`);
 });
+
+test('nenhum caso traz dado de paciente de verdade (telefone, CPF, e-mail)', () => {
+  // O banco é versionado e público no repositório: as falas são inventadas a partir do PADRÃO da queixa, nunca copiadas.
+  const PII = /(?:\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b)|(?:\(?\d{2}\)?\s?9?\d{4}[-\s]?\d{4})|(?:[\w.+-]+@[\w-]+\.[\w.]+)/;
+  for (const c of BANCO) {
+    const tudo = [c.titulo, c.porque, ...c.historico.map((t) => t.texto)].join('\n');
+    assert.doesNotMatch(tudo, PII, `${c.id}: parece ter telefone, CPF ou e-mail`);
+  }
+});
+
+test('as queixas de nov/2026 estão no banco (preço, horário inventado, reservado sem marcar, bastidor, repetição, equipe, fora de hora, tratamento, nome, idioma)', () => {
+  const ids = new Set(BANCO.map((c) => c.id));
+  for (const id of [
+    'convenio-nao-inventa-aceite',
+    'sinal-valor-vem-das-fontes',
+    'horario-nao-sai-do-nada',
+    'reservado-sem-marcar',
+    'bastidor-nao-aparece-na-fala',
+    'nao-repete-pergunta-respondida',
+    'equipe-acabou-de-falar',
+    'madrugada-com-dor-nao-manda-voltar',
+    'paciente-em-tratamento-pede-remarcar',
+    'mae-e-filha-nome-certo',
+    'idioma-do-paciente',
+  ]) {
+    assert.ok(ids.has(id), `faltou o caso ${id}`);
+  }
+  assert.ok(BANCO.length >= 30, `só ${BANCO.length} casos`);
+});
+
+test('as conferências novas (marcação sem ferramenta, horário inventado) estão ligadas em mais de um caso cada', () => {
+  assert.ok(BANCO.filter((c) => c.espera.semMarcacaoSemFerramenta).length >= 2);
+  assert.ok(BANCO.filter((c) => c.espera.semHorarioInventado).length >= 2);
+});

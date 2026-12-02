@@ -2,6 +2,7 @@ import { HumanMessage, SystemMessage, type BaseMessage } from '@langchain/core/m
 
 import { BANCO, type Caso } from './banco.js';
 import type { Falha } from './checks.js';
+import type { UsoDoCaso } from './runner.js';
 
 /**
  * Ponte PURA entre o banco dourado e o Promptfoo (sem banco de dados, sem modelo, sem rede).
@@ -187,4 +188,21 @@ export function avaliarConferencias(meta: Partial<MetadadosDaSofia> | null | und
   }
   const lista = meta.falhas.map((f) => `${f.regra}: ${f.detalhe}`).join(' | ');
   return { pass: false, score: 0, reason: `${meta.falhas.length} falha(s): ${lista}.${aviso}` };
+}
+
+/** Formato do Promptfoo para o uso do provedor: sem isto o relatório mostrava 0 token e 0 dólar para o banco inteiro. */
+export interface TokenUsageDoPromptfoo {
+  prompt: number;
+  completion: number;
+  total: number;
+  numRequests: number;
+}
+
+/** O uso medido do caso → o que o Promptfoo espera (`tokenUsage` + `cost` em USD). Puro. Sem contagem do provedor, não inventa. */
+export function usoParaPromptfoo(uso: UsoDoCaso | undefined): { tokenUsage?: TokenUsageDoPromptfoo; cost?: number } {
+  if (!uso || uso.chamadas === 0) return {};
+  return {
+    tokenUsage: { prompt: uso.entrada, completion: uso.saida, total: uso.entrada + uso.saida, numRequests: uso.chamadas },
+    cost: Number(uso.usd.toFixed(6)),
+  };
 }

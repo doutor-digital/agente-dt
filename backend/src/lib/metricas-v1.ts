@@ -149,7 +149,7 @@ export interface Fonte {
   /**
    * O porquê em CÓDIGO FIXO (quem consome decide por ele, não pelo texto livre de `motivo`): `falta_credencial`, `parada` (sem dado novo há mais de 48 h),
    * `nunca_sincronizou`, `modelos_sem_dado` (a tabela de modelos está vazia: insights desligados na Meta OU nenhum envio — a API NÃO sabe qual; quem sabe é
-   * `/v1/whatsapp/modelos`, que consulta a Meta), `insights_desligados` (confirmado pela Meta), `meta_indisponivel`, `sem_endpoint` (configurada, mas a API ainda não lê).
+   * `/v1/whatsapp/modelos`, que consulta a Meta), `insights_desligados` (confirmado pela Meta), `meta_indisponivel`, `sem_endpoint` (configurada, mas a API ainda não lê), `configurada` (anúncios: token e conta existem, mas a leitura é ao vivo e ninguém falou com a Meta aqui).
    * `null`/ausente = ok.
    */
   codigo?: string | null;
@@ -170,7 +170,8 @@ export interface EntradaDeFontes {
   agora: number;
   whatsapp: { credencial: boolean; moeda: string | null; ultimaSync: Date | null };
   modelos: { credencial: boolean; ultimaSync: Date | null };
-  anuncios: { falta: string[] };
+  /** `falta` = o que falta (vazio = configurada); `escolherConta` = tem o token, falta só a conta (a gestão escolhe pela tela) */
+  anuncios: { falta: string[]; escolherConta?: boolean };
   instagram: { credencial: boolean };
 }
 
@@ -202,9 +203,14 @@ export function fontesDaUnidade(e: EntradaDeFontes): FonteDeUnidade[] {
           : { estado: 'ok' as const, motivo: null, codigo: null }),
       }
     : { fonte: 'whatsapp_modelos', modo: 'sincronizado', naApi: true, atualizadoEm: null, estado: 'conectar', motivo: 'falta a WABA ou o token do WhatsApp', codigo: 'falta_credencial' };
+  // anúncios (P4): a leitura é ao vivo (`/v1/anuncios/*`), então aqui só se sabe se está configurada. Falta o token = a Doutor Digital conecta; falta só a
+  // conta = a gestão escolhe pela tela (`escolher_conta`). O estado de verdade (a Meta respondeu?) vem dos endpoints de anúncios.
   const anuncios: FonteDeUnidade = e.anuncios.falta.length
-    ? { fonte: 'meta_ads', modo: 'ao_vivo', naApi: false, atualizadoEm: null, estado: 'conectar', motivo: 'falta a conta de anúncios ou o token', codigo: 'falta_credencial' }
-    : { fonte: 'meta_ads', modo: 'ao_vivo', naApi: false, atualizadoEm: null, estado: 'ok', motivo: 'configurada; ainda sem endpoint na API', codigo: 'sem_endpoint' };
+    ? e.anuncios.escolherConta
+      ? { fonte: 'meta_ads', modo: 'ao_vivo', naApi: true, atualizadoEm: null, estado: 'conectar', motivo: 'falta escolher a conta de anúncios da clínica (a gestão escolhe pela tela Métricas)', codigo: 'escolher_conta' }
+      : { fonte: 'meta_ads', modo: 'ao_vivo', naApi: true, atualizadoEm: null, estado: 'conectar', motivo: 'falta o token da Meta desta clínica', codigo: 'falta_credencial' }
+    // «configurada» NÃO é «funcionando»: aqui ninguém falou com a Meta (token vencido também cai aqui). Quem lê de verdade é a aba Anúncios, que mostra o estado real.
+    : { fonte: 'meta_ads', modo: 'ao_vivo', naApi: true, atualizadoEm: null, estado: 'ok', motivo: 'configurada; a leitura é ao vivo e acontece na aba Anúncios', codigo: 'configurada' };
   const instagram: FonteDeUnidade = e.instagram.credencial
     ? { fonte: 'instagram', modo: 'sincronizado', naApi: false, atualizadoEm: null, estado: 'ok', motivo: 'configurada; ainda sem endpoint na API', codigo: 'sem_endpoint' }
     : { fonte: 'instagram', modo: 'sincronizado', naApi: false, atualizadoEm: null, estado: 'conectar', motivo: 'falta o Instagram da clínica e o token', codigo: 'falta_credencial' };
@@ -236,19 +242,32 @@ export interface Envelope<D> {
   dados: D;
   fontes: Fonte[];
   avisos: string[];
-  pagina: { proximo: null; limite: number };
+  pagina: { proximo: string | null; limite: number };
 }
 
-export function envelope<D>(o: { conta: number; unidades: string[]; periodo?: Janela; granularidade?: Granularidade; completoAte?: string | null; dados: D; fontes: Fonte[]; avisos?: string[] }): Envelope<D> {
+export function envelope<D>(o: {
+  conta: number;
+  unidades: string[];
+  periodo?: Janela;
+  granularidade?: Granularidade;
+  /** o fuso dos dias, quando não é UTC (os anúncios usam o fuso da conta de anúncios) */
+  fuso?: string;
+  completoAte?: string | null;
+  dados: D;
+  fontes: Fonte[];
+  avisos?: string[];
+  /** as listas (campanhas, anúncios): o limite pedido e o cursor da próxima página (`null` = acabou) */
+  pagina?: { proximo: string | null; limite: number };
+}): Envelope<D> {
   return {
     conta: o.conta,
     unidades: o.unidades,
-    periodo: o.periodo ? { de: o.periodo.de, ate: o.periodo.ate, fuso: FUSO, granularidade: o.granularidade ?? 'total' } : null,
+    periodo: o.periodo ? { de: o.periodo.de, ate: o.periodo.ate, fuso: o.fuso ?? FUSO, granularidade: o.granularidade ?? 'total' } : null,
     ...(o.completoAte !== undefined ? { completoAte: o.completoAte } : {}),
     dados: o.dados,
     fontes: o.fontes,
     avisos: o.avisos ?? [],
-    // todas as unidades da conta cabem numa página (uma conta é uma clínica); a paginação (`limite`/`cursor`) entra com as listas de campanhas
-    pagina: { proximo: null, limite: 200 },
+    // sem lista (custos, modelos, fontes) todas as unidades da conta cabem numa página (uma conta é uma clínica)
+    pagina: o.pagina ?? { proximo: null, limite: 200 },
   };
 }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import axios from 'axios';
-import { configEvolution, enviarAoGrupo, enviarAvisoDeCanal, esquecerNomeDoGrupo, grupoConfere, instanciasDaResposta, normalizarNome, partesInvalidas, partesLigadas, vigiaDaMetaLigado, type ConfigEvolution } from './vigia-canais-banco.js';
+import { configEvolution, enviarAoGrupo, enviarAvisoDeCanal, esquecerNomeDoGrupo, grupoConfere, instanciasDaResposta, normalizarNome, partesInvalidas, partesLigadas, vigiaDaMetaLigado, vigiaDaSessaoLigado, type ConfigEvolution } from './vigia-canais-banco.js';
 
 const ENV_OK = {
   VIGIA_CANAIS_EVOLUTION_URL: 'https://evolution.exemplo.com/',
@@ -36,10 +36,13 @@ test('o código não tem grupo, número, URL nem chave fixos', () => {
 });
 
 test('partes: padrão as três; VIGIA_CANAIS_DESLIGADO=1 desliga tudo; VIGIA_CANAIS_PARTES escolhe', () => {
-  assert.deepEqual([...partesLigadas({} as NodeJS.ProcessEnv)].sort(), ['evolution', 'meta', 'silencio']);
+  assert.deepEqual([...partesLigadas({} as NodeJS.ProcessEnv)].sort(), ['evolution', 'meta', 'sessao', 'silencio']);
   assert.equal(partesLigadas({ VIGIA_CANAIS_DESLIGADO: '1' } as NodeJS.ProcessEnv).size, 0);
   assert.deepEqual([...partesLigadas({ VIGIA_CANAIS_PARTES: 'silencio' } as NodeJS.ProcessEnv)], ['silencio']);
   assert.equal(vigiaDaMetaLigado({ VIGIA_CANAIS_PARTES: 'silencio' } as NodeJS.ProcessEnv), false);
+  assert.equal(vigiaDaSessaoLigado({} as NodeJS.ProcessEnv), true);
+  assert.equal(vigiaDaSessaoLigado({ VIGIA_CANAIS_PARTES: 'silencio,meta' } as NodeJS.ProcessEnv), false, 'sem a parte sessao, os avisos antigos continuam');
+  assert.equal(vigiaDaSessaoLigado({ VIGIA_CANAIS_DESLIGADO: '1' } as NodeJS.ProcessEnv), false);
   assert.equal(vigiaDaMetaLigado({} as NodeJS.ProcessEnv), true);
 });
 

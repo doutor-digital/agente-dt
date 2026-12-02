@@ -4,9 +4,10 @@ import { recarregarAutomacoes } from '../lib/automacoes-estado.js';
 import { prisma } from '../lib/prisma.js';
 import { createChatModel } from '../services/openai.service.js';
 import { BANCO } from './banco.js';
+import { criarClassificador, type Classificar } from './classificador-marcacao.js';
 import type { OutraUnidade } from './checks.js';
-import { mensagensDaJuiza, saidaLegivel, type MetadadosDaSofia } from './promptfoo-casos.js';
-import { marcadoresPorUnidade, modeloDaUnidade, rodarCaso, textoDaResposta } from './runner.js';
+import { mensagensDaJuiza, saidaLegivel, usoParaPromptfoo, type MetadadosDaSofia, type TokenUsageDoPromptfoo } from './promptfoo-casos.js';
+import { marcadoresPorUnidade, modeloDaUnidade, rodarCaso, somarUso, textoDaResposta, type UsoDoCaso } from './runner.js';
 
 /**
  * Lado "de verdade" da ponte com o Promptfoo: lê o banco de produção e chama o modelo.
@@ -19,6 +20,19 @@ import { marcadoresPorUnidade, modeloDaUnidade, rodarCaso, textoDaResposta } fro
 
 let marcadores: Promise<OutraUnidade[]> | null = null;
 let automacoes: Promise<void> | null = null;
+let classificador: Promise<Classificar | undefined> | null = null;
+
+/** O classificador de "afirmou que marcou?" no MESMO modelo da juíza (unidade `PF_JUIZA_UNIDADE`, padrão `default`), temperatura 0. */
+function classificadorDaJuiza(): Promise<Classificar | undefined> {
+  classificador ??= (async () => {
+    const unit = await prisma.unit.findUnique({ where: { slug: process.env.PF_JUIZA_UNIDADE || UNIDADE_DA_JUIZA_PADRAO } });
+    if (!unit) return undefined;
+    const { nomeDoModelo } = modeloDaUnidade(unit, null);
+    const modelo = createChatModel(unit, { model: nomeDoModelo, temperature: 0, maxTokens: 30 }) as unknown as { invoke: (m: BaseMessage[]) => Promise<{ content: unknown }> };
+    return criarClassificador((m) => modelo.invoke(m));
+  })();
+  return classificador;
+}
 
 /** Os marcadores de "dado de outra unidade" saem de todas as unidades — uma leitura por rodada. */
 function outrasUnidades(): Promise<OutraUnidade[]> {
@@ -31,8 +45,8 @@ function outrasUnidades(): Promise<OutraUnidade[]> {
 }
 
 export type RespostaDoProvedor =
-  | { output: string; metadata: MetadadosDaSofia }
-  | { error: string; metadata?: MetadadosDaSofia };
+  | { output: string; metadata: MetadadosDaSofia; tokenUsage?: TokenUsageDoPromptfoo; cost?: number }
+  | { error: string; metadata?: MetadadosDaSofia; tokenUsage?: TokenUsageDoPromptfoo; cost?: number };
 
 /**
  * Roda um caso do banco e devolve no formato do Promptfoo. Erro de execução (chave, rede, 429) volta
@@ -51,7 +65,7 @@ export async function respostaDaSofia(
   // rodava com o prompt do config e não com o da unidade, diferente da Sofia no ar (achado do sênior no #411).
   automacoes ??= recarregarAutomacoes();
   await automacoes;
-  const r = await rodarCaso(caso, { outrasUnidades: await outrasUnidades(), promptDaUnidade: opts.promptDaUnidade });
+  const r = await rodarCaso(caso, { outrasUnidades: await outrasUnidades(), promptDaUnidade: opts.promptDaUnidade, classificar: await classificadorDaJuiza() });
   const metadata: MetadadosDaSofia = {
     caso: r.caso,
     unidade: r.unidade,
@@ -61,8 +75,9 @@ export async function respostaDaSofia(
     textoAntesDoGuardrail: r.guardrailAgiu ? r.textoAntesDoGuardrail : undefined,
     gatilhosDoGuardrail: r.gatilhosDoGuardrail,
   };
-  if (r.erro) return { error: `erro ao rodar ${r.caso} (${r.unidade}): ${r.erro}`, metadata };
-  return { output: saidaLegivel(r.texto, r.ferramentas), metadata };
+  const uso = usoParaPromptfoo(r.uso);
+  if (r.erro) return { error: `erro ao rodar ${r.caso} (${r.unidade}): ${r.erro}`, metadata, ...uso };
+  return { output: saidaLegivel(r.texto, r.ferramentas), metadata, ...uso };
 }
 
 /** Unidade cuja chave e modelo a juíza usa. Padrão: a `default` (da própria Doutor Digital, não de clínica). */
@@ -74,16 +89,21 @@ export const UNIDADE_DA_JUIZA_PADRAO = 'default';
  * um pouco entre rodadas — por isso caso duvidoso se mede com `--repeat 3`. Se a juíza falhar (429, chave), o Promptfoo
  * conta o caso como REPROVADO, com o erro na razão.
  */
-export async function julgar(prompt: string, slug = UNIDADE_DA_JUIZA_PADRAO): Promise<{ output: string } | { error: string }> {
+export async function julgar(
+  prompt: string,
+  slug = UNIDADE_DA_JUIZA_PADRAO,
+): Promise<{ output: string; tokenUsage?: TokenUsageDoPromptfoo; cost?: number } | { error: string }> {
   const unit = await prisma.unit.findUnique({ where: { slug } });
   if (!unit) return { error: `juíza: unidade "${slug}" não existe` };
   const { nomeDoModelo } = modeloDaUnidade(unit, null);
   try {
     const modelo = createChatModel(unit, { model: nomeDoModelo, temperature: 0, maxTokens: 1024 });
-    const resposta = await (modelo as unknown as { invoke: (m: BaseMessage[]) => Promise<{ content: unknown }> }).invoke(
+    const resposta = await (modelo as unknown as { invoke: (m: BaseMessage[]) => Promise<{ content: unknown; usage_metadata?: Parameters<typeof somarUso>[1]['usage_metadata'] }> }).invoke(
       mensagensDaJuiza(prompt),
     );
-    return { output: textoDaResposta(resposta.content) };
+    const uso: UsoDoCaso = { modelo: nomeDoModelo, chamadas: 0, entrada: 0, saida: 0, cacheLeitura: 0, cacheEscrita: 0, usd: 0 };
+    somarUso(uso, resposta);
+    return { output: textoDaResposta(resposta.content), ...usoParaPromptfoo(uso) };
   } catch (err) {
     return { error: `juíza (${slug}, ${nomeDoModelo}): ${err instanceof Error ? err.message : String(err)}` };
   }

@@ -370,6 +370,8 @@ model Unit {
   automacoes        UnitAutomacao[]
   /// Configuração do CRM (Chatwoot) desta unidade — ver `UnitChatwoot`.
   chatwoot          UnitChatwoot?
+  /// A conta de anúncios (Meta) que a gestão escolheu pela tela «Métricas» — ver `UnitMetaAdsConta`.
+  metaAdsConta      UnitMetaAdsConta?
   franquiaTelefones FranquiaTelefone[]
   franquiaIndiceStatus FranquiaIndiceStatus?
   passosWidget      WidgetPasso[]
@@ -3393,6 +3395,22 @@ model ResgateListaDia {
   @@map("resgate_lista_dia")
 }
 
+/// Disjuntor da sessão web do Kommo, por conta (unidade). A sessão web (cookie) é o que cria o token de chat para áudio, botões e
+/// cartão de chegada; quando o Kommo a recusa (401/403) a conta fica "morta" aqui e esses caminhos nem tentam: a Sofia manda texto na
+/// hora, sem gerar voz nem esperar a recusa. A cada `SESSAO_WEB_REPROVA_MS` (3 h) um turno re-testa; sessão renovada de verdade reabre
+/// na hora. `morta_desde` nulo = conta viva. Guarda só horário e "HTTP 401": nunca cookie, nunca dado de paciente.
+model KommoSessaoWebConta {
+  unitId        String    @id @map("unit_id")
+  slug          String
+  mortaDesde    DateTime? @map("morta_desde")
+  ultimoErro    String?   @map("ultimo_erro")
+  ultimoTesteEm DateTime? @map("ultimo_teste_em")
+  voltouEm      DateTime? @map("voltou_em")
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@map("kommo_sessao_web_conta")
+}
+
 /// Estado do vigia da rede (lib/vigia-rede): um problema por chave (`credito:anthropic`, `falha:openai`, `parada`, `frase`).
 /// Fica no banco, e não em memória, para sobreviver a deploy e a troca de líder sem repetir o aviso nem perder o "voltou".
 /// `resolvido_em` nulo = problema aberto. Só guarda contagens e horários: nunca dado de paciente.
@@ -3572,4 +3590,25 @@ model JoaoofEntrada {
   @@unique([fonte, ref])
   @@index([processadaEm, escritaEm])
   @@map("joaoof_entrada")
+}
+
+/// A conta de anúncios da Meta que a GESTÃO da clínica escolheu pela tela «Métricas» do CRM (02/12/2026): plug and play, sem mexer no .env.
+/// Uma por unidade. Ordem de resolução: esta tabela > `META_ADS_CONTA_<SUF>` do ambiente > nada (a tela pede a escolha). Só guarda o id da conta
+/// (número, não é segredo) e quem/quando escolheu; o token continua em `META_ADS_TOKEN_<SUF>` ou `units.meta_access_token`.
+model UnitMetaAdsConta {
+  unitId String @id @map("unit_id")
+  /// Só dígitos, sem o prefixo `act_`.
+  /// Única: uma conta de anúncios pertence a UMA clínica (a escolha recusa conta já ligada a outra).
+  adAccountId String @unique @map("ad_account_id")
+  /// Nome e moeda da conta no momento da escolha (só para a tela e a auditoria: a moeda que vale é a que a Meta devolve a cada leitura).
+  nome        String?
+  moeda       String?
+  /// Quem escolheu (nome e e-mail do login do Chatwoot) e quando.
+  escolhidoPor String   @map("escolhido_por")
+  escolhidoEm  DateTime @default(now()) @map("escolhido_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@map("unit_meta_ads_conta")
 }
