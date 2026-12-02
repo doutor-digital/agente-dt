@@ -187,3 +187,43 @@ test('miniaturas: uma chamada para vários anúncios, token no cabeçalho, anún
   await miniaturasDosAnuncios(['11111', '22222'], TOKEN, f.buscar);
   assert.equal(f.chamadas.length, 1, 'guardada');
 });
+
+test('recusa de token/pedido fica 1 min guardada (a tela não vira rajada); depois de 1 min tenta de novo', async () => {
+  const f = falsa([{ status: 401, corpo: { error: { code: 190 } } }, { corpo: { data: [linha()] } }]);
+  const t0 = Date.now();
+  const a = await lerInsights(pedido('2026-01-31'), f.buscar, () => t0);
+  assert.ok(!a.ok && a.codigo === 'token');
+  const b = await lerInsights(pedido('2026-01-31'), f.buscar, () => t0 + 59_000);
+  assert.ok(!b.ok && b.codigo === 'token');
+  assert.equal(f.chamadas.length, 1, 'não repetiu a chamada que se sabe que falha');
+  const c = await lerInsights(pedido('2026-01-31'), f.buscar, () => t0 + 61_000);
+  assert.ok(c.ok, 'passou 1 min: tenta de novo');
+  assert.equal(f.chamadas.length, 2);
+});
+
+test('pedidos iguais ao mesmo tempo viram UM (a tela dispara 4 endpoints de uma vez), na leitura e na conta', async () => {
+  const f = falsa([{ corpo: { data: [linha()] } }]);
+  const [a, b, c] = await Promise.all([lerInsights(pedido('2026-01-31'), f.buscar), lerInsights(pedido('2026-01-31'), f.buscar), lerInsights(pedido('2026-01-31'), f.buscar)]);
+  assert.ok(a.ok && b.ok && c.ok);
+  assert.equal(f.chamadas.length, 1);
+  const g = falsa([{ corpo: { name: 'X', currency: 'BRL', account_status: 1 } }]);
+  await Promise.all([infoDaConta('123456', TOKEN, g.buscar), infoDaConta('123456', TOKEN, g.buscar), infoDaConta('123456', TOKEN, g.buscar), infoDaConta('123456', TOKEN, g.buscar)]);
+  assert.equal(g.chamadas.length, 1);
+});
+
+test('miniaturas: a página pode ter 200 anúncios — pede em lotes de 50 (nenhum fica sem miniatura por corte); lote que falha não repete na hora', async () => {
+  const ids = Array.from({ length: 120 }, (_, i) => String(10000 + i));
+  const corpoDe = (url: string) => Object.fromEntries(new URL(url).searchParams.get('ids')!.split(',').map((id) => [id, { creative: { thumbnail_url: `https://scontent.xx.fbcdn.net/${id}.jpg` } }]));
+  const chamadas: string[] = [];
+  const buscar: Buscar = async (url) => { chamadas.push(url); return { ok: true, status: 200, json: async () => corpoDe(url) }; };
+  const m = await miniaturasDosAnuncios(ids, TOKEN, buscar);
+  assert.equal(chamadas.length, 3, '50 + 50 + 20');
+  assert.equal([...m.values()].filter(Boolean).length, 120);
+  limparCacheDeInsights();
+  const cai: Buscar = async () => ({ ok: false, status: 500, json: async () => ({}) });
+  const f = await miniaturasDosAnuncios(['10001', '10002'], TOKEN, cai);
+  assert.equal(f.size, 0);
+  let n = 0;
+  await miniaturasDosAnuncios(['10001', '10002'], TOKEN, (async () => { n++; return { ok: true, status: 200, json: async () => ({}) }; }) as Buscar);
+  assert.equal(n, 0, 'a falha ficou guardada por 1 min');
+});

@@ -97,8 +97,23 @@ export function usoDaConta(conta: string, agora: number = Date.now()): number {
 // ── cache ────────────────────────────────────────────────────────────────────────────────────────
 
 const cache = new Map<string, { vaiAte: number; guardaAte: number; v: Extract<LeituraDeInsights, { ok: true }> }>();
+/** Recusa da Meta que não é limite (token vencido, conta errada): fica 1 min guardada, para a tela não virar rajada de pedido que já se sabe que falha. */
+const falhas = new Map<string, { ate: number; v: Extract<LeituraDeInsights, { ok: false }> }>();
+const VALE_FALHA_MS = 60_000;
+/** O mesmo pedido já em andamento: quem chega junto espera a mesma resposta (a tela dispara 4 endpoints de uma vez). */
+const emAndamento = new Map<string, Promise<unknown>>();
+function umSoPedido<T>(chave: string, fazer: () => Promise<T>): Promise<T> {
+  const p = emAndamento.get(chave) as Promise<T> | undefined;
+  if (p) return p;
+  const novo = fazer().finally(() => emAndamento.delete(chave));
+  emAndamento.set(chave, novo);
+  return novo;
+}
 export function limparCacheDeInsights(): void {
   cache.clear();
+  falhas.clear();
+  emAndamento.clear();
+  infos.clear();
   usoPorConta.clear();
   miniaturas.clear();
 }
@@ -119,13 +134,19 @@ function motivoDoErro(status: number, codigo: unknown): { motivo: string; codigo
 
 /**
  * Lê os insights de uma conta, com cache e recuo. Nunca lança: falha vira `{ ok: false, motivo, codigo }` (a tela explica; um nível que falha
- * não derruba os outros). Erro de «não» da Meta (4xx que não é limite) fica 1 min no cache para a tela não virar rajada de pedido.
+ * não derruba os outros). Erro de «não» da Meta (token, pedido) fica 1 min guardado; pedidos iguais ao mesmo tempo viram um só.
  */
-export async function lerInsights(p: PedidoDeInsights, buscar: Buscar = fetch as unknown as Buscar, agora: () => number = Date.now): Promise<LeituraDeInsights> {
+export function lerInsights(p: PedidoDeInsights, buscar: Buscar = fetch as unknown as Buscar, agora: () => number = Date.now): Promise<LeituraDeInsights> {
+  return umSoPedido(`insights|${chaveDe(p)}`, () => lerInsightsAgora(p, buscar, agora));
+}
+
+async function lerInsightsAgora(p: PedidoDeInsights, buscar: Buscar, agora: () => number): Promise<LeituraDeInsights> {
   const k = chaveDe(p);
   const hit = cache.get(k);
   const t0 = agora();
   if (hit && hit.vaiAte > t0) return hit.v;
+  const recusada = falhas.get(k);
+  if (recusada && recusada.ate > t0) return recusada.v;
   const uso = usoDaConta(p.conta, t0);
   const velha = hit && hit.guardaAte > t0 ? ({ ...hit.v, desatualizada: true } as const) : null;
   // a Meta pediu para recuar: serve o que tem guardado (vencido) em vez de pedir de novo
@@ -147,7 +168,9 @@ export async function lerInsights(p: PedidoDeInsights, buscar: Buscar = fetch as
         logger.warn({ conta: p.conta, nivel: p.nivel, status: r.status, codigoMeta: j?.error?.code }, 'meta-insights: a Meta recusou a leitura');
         if (e.codigo === 'limite') usoPorConta.set(p.conta, { pct: 100, ate: agora() + VALE_USO_MS });
         if (e.codigo === 'limite' && velha) return velha;
-        return { ok: false, ...e };
+        const falha = { ok: false as const, ...e };
+        if (e.codigo === 'token' || e.codigo === 'pedido') falhas.set(k, { ate: agora() + VALE_FALHA_MS, v: falha });
+        return falha;
       }
       for (const x of Array.isArray(j?.data) ? (j!.data as LinhaBruta[]) : []) linhas.push(x);
       const prox = typeof j?.paging?.next === 'string' ? j.paging.next : null;
@@ -176,7 +199,11 @@ export interface InfoDaConta {
 const infos = new Map<string, { ate: number; v: InfoDaConta }>();
 
 /** Nome, moeda e situação da conta (cache 6 h). Serve para dar a moeda mesmo no período sem gasto. Falhou = tudo `null` (o chamador usa a moeda das linhas). */
-export async function infoDaConta(conta: string, token: string, buscar: Buscar = fetch as unknown as Buscar, agora: () => number = Date.now): Promise<InfoDaConta> {
+export function infoDaConta(conta: string, token: string, buscar: Buscar = fetch as unknown as Buscar, agora: () => number = Date.now): Promise<InfoDaConta> {
+  return umSoPedido(`info|${conta}`, () => infoDaContaAgora(conta, token, buscar, agora));
+}
+
+async function infoDaContaAgora(conta: string, token: string, buscar: Buscar, agora: () => number): Promise<InfoDaConta> {
   const hit = infos.get(conta);
   if (hit && hit.ate > agora()) return hit.v;
   const vazio: InfoDaConta = { nome: null, moeda: null, situacao: null };
@@ -184,7 +211,10 @@ export async function infoDaConta(conta: string, token: string, buscar: Buscar =
   try {
     const r = await buscar(`${GRAPH}/act_${conta}?${new URLSearchParams({ fields: 'name,currency,account_status' })}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
     const j = (await r.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!r.ok || !j) return hit?.v ?? vazio;
+    if (!r.ok || !j) {
+      infos.set(conta, { ate: agora() + VALE_FALHA_MS, v: hit?.v ?? vazio }); // a falha também fica 1 min guardada
+      return hit?.v ?? vazio;
+    }
     const v: InfoDaConta = {
       nome: typeof j.name === 'string' ? j.name.replace(/\s+/g, ' ').trim().slice(0, 120) || null : null,
       moeda: typeof j.currency === 'string' && /^[A-Z]{3}$/.test(j.currency) ? j.currency : null,
@@ -231,28 +261,36 @@ export function miniaturaDaUrl(bruta: unknown): Miniatura | null {
 export async function miniaturasDosAnuncios(ids: string[], token: string, buscar: Buscar = fetch as unknown as Buscar, agora: () => number = Date.now): Promise<Map<string, Miniatura | null>> {
   const saida = new Map<string, Miniatura | null>();
   const faltam: string[] = [];
-  for (const id of [...new Set(ids)].filter((x) => /^\d{5,30}$/.test(x)).slice(0, 50)) {
+  for (const id of [...new Set(ids)].filter((x) => /^\d{5,30}$/.test(x))) {
     const h = miniaturas.get(id);
     if (h && h.ate > agora()) saida.set(id, h.v);
     else faltam.push(id);
   }
   // a Meta pediu para recuar: as miniaturas são enfeite, a lista sai sem elas
   if (!faltam.length || usoMaximoGlobal(agora()) > LIMITE_PARA_RECUAR) return saida;
-  try {
-    // 160×160 (sem os modificadores a Meta devolve 64×64, pequena demais; medido em produção em 02/12)
-    const r = await buscar(`${GRAPH}/?${new URLSearchParams({ ids: faltam.join(','), fields: 'creative.thumbnail_width(160).thumbnail_height(160){thumbnail_url}' })}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
-    const j = (await r.json().catch(() => null)) as Record<string, { creative?: { thumbnail_url?: unknown } } | undefined> | null;
-    if (!r.ok || !j || typeof j !== 'object') return saida;
-    for (const id of faltam) {
-      const m = miniaturaDaUrl(j[id]?.creative?.thumbnail_url);
-      saida.set(id, m);
-      const vence = m?.expiraEm ? Date.parse(m.expiraEm) - 60_000 : Infinity;
-      miniaturas.set(id, { ate: Math.min(agora() + VALE_MINIATURA_MS, vence), v: m });
+  // 50 por chamada (o teto do `?ids=` da Meta); a lista de anúncios pode ter até 200 por página
+  for (let i = 0; i < faltam.length; i += 50) {
+    const lote = faltam.slice(i, i + 50);
+    try {
+      // 160×160 (sem os modificadores a Meta devolve 64×64, pequena demais; medido em produção em 02/12)
+      const r = await buscar(`${GRAPH}/?${new URLSearchParams({ ids: lote.join(','), fields: 'creative.thumbnail_width(160).thumbnail_height(160){thumbnail_url}' })}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
+      const j = (await r.json().catch(() => null)) as Record<string, { creative?: { thumbnail_url?: unknown } } | undefined> | null;
+      if (!r.ok || !j || typeof j !== 'object') {
+        for (const id of lote) miniaturas.set(id, { ate: agora() + VALE_FALHA_MS, v: null }); // não repete a chamada que falhou a cada abertura da tela
+        continue;
+      }
+      for (const id of lote) {
+        const m = miniaturaDaUrl(j[id]?.creative?.thumbnail_url);
+        saida.set(id, m);
+        const vence = m?.expiraEm ? Date.parse(m.expiraEm) - 60_000 : Infinity;
+        miniaturas.set(id, { ate: Math.min(agora() + VALE_MINIATURA_MS, vence), v: m });
+      }
+    } catch (err) {
+      logger.warn({ err: String(err).replace(token, '***') }, 'meta-insights: falha ao ler as miniaturas');
+      for (const id of lote) miniaturas.set(id, { ate: agora() + VALE_FALHA_MS, v: null });
     }
-    if (miniaturas.size > 1000) miniaturas.clear();
-  } catch (err) {
-    logger.warn({ err: String(err).replace(token, '***') }, 'meta-insights: falha ao ler as miniaturas');
   }
+  if (miniaturas.size > 1000) miniaturas.clear();
   return saida;
 }
 

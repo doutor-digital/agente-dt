@@ -84,6 +84,21 @@ test('totais por moeda: real e dólar NUNCA se misturam; alcance só com UMA cl�
   assert.equal(dolar.alcanceMotivo, null);
 });
 
+test('mesma conta de anúncios em duas unidades entra UMA vez no total (senão o investimento dobra)', () => {
+  const c = contadoresDaLinha(linha({ spend: '1000' }))!;
+  const t = totaisPorMoedaDeAnuncios([{ moeda: 'BRL', contadores: c, conta: '1' }, { moeda: 'BRL', contadores: c, conta: '1' }, { moeda: 'BRL', contadores: contadoresDaLinha(linha({ spend: '5' }))!, conta: '2' }]);
+  assert.equal(t[0]!.investido!.valor, 1005);
+  assert.equal(t[0]!.unidades, 2);
+});
+
+test('linha sem gasto (null, vazio, ausente) é descartada, não vira «investiu zero»; sem moeda a ordem por gasto continua valendo', () => {
+  for (const spend of [null, '', undefined, 'lixo']) assert.equal(contadoresDaLinha({ spend, impressions: '10' }), null, String(spend));
+  assert.ok(contadoresDaLinha({ spend: '0' }), 'zero de verdade vale');
+  const itens = itensDe([linha({ campaign_id: '11111', campaign_name: 'A', spend: '10' }), linha({ campaign_id: '22222', campaign_name: 'B', spend: '90' })], 'campaign', null);
+  assert.equal(itens[0]!.investido, null);
+  assert.deepEqual(ordenarItens(itens, 'gasto').map((x) => x.nome), ['B', 'A']);
+});
+
 test('comparação com o período anterior: variação % sobre o anterior; anterior zero = null (sem base)', () => {
   const agora = metricasDe(contadoresDaLinha(linha({ spend: '150' }))!, 'BRL');
   const antes = metricasDe(contadoresDaLinha(linha({ spend: '100' }))!, 'BRL');
@@ -136,8 +151,9 @@ test('campanhas/anúncios: nome, parte do gasto, id inválido descartado; anúnc
 });
 
 test('ordenar: gasto/conversas/leads/cliques do maior; cpl (custo por contato) do menor, sem conversa por último; empate = mais gasto', () => {
-  const mk = (id: string, gasto: string, conv: string) => itensDe([linha({ campaign_id: id, campaign_name: id, spend: gasto, actions: conv === '0' ? [] : [{ action_type: ACAO_CONVERSA, value: conv }] })], 'campaign', 'BRL')[0]!;
-  const itens = [mk('11111', '100', '10'), mk('22222', '300', '10'), mk('33333', '50', '0'), mk('44444', '100', '40')];
+  const row = (id: string, gasto: string, conv: string) => linha({ campaign_id: id, campaign_name: id, spend: gasto, actions: conv === '0' ? [] : [{ action_type: ACAO_CONVERSA, value: conv }] });
+  // numa chamada só: a «parte do gasto» de cada linha depende de todas
+  const itens = itensDe([row('11111', '100', '10'), row('22222', '300', '10'), row('33333', '50', '0'), row('44444', '100', '40')], 'campaign', 'BRL');
   assert.deepEqual(ordenarItens(itens, 'gasto').map((x) => x.id), ['22222', '11111', '44444', '33333']);
   assert.deepEqual(ordenarItens(itens, 'conversas').map((x) => x.id), ['44444', '22222', '11111', '33333'], '40 · 10 e 10 (empate: o que gastou mais primeiro) · 0');
   assert.deepEqual(ordenarItens(itens, 'cpl').map((x) => x.id), ['44444', '11111', '22222', '33333'], 'R$ 2,50 · R$ 10 · R$ 30 · sem conversa por último');

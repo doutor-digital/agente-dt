@@ -255,8 +255,9 @@ test('moedas: real e dólar nunca se somam; o alcance de duas contas na mesma mo
   assert.equal(t.BRL.investido.valor, 100);
   assert.equal(t.USD.investido.valor, 20);
   assert.equal(t.USD.alcance, 900, 'uma clínica na moeda: o alcance dela');
-  // duas clínicas em BRL: sem alcance
-  process.env.META_ADS_CONTA_RIOVERDE = CONTA_ENV;
+  // duas clínicas em BRL, em contas de anúncios DIFERENTES: soma o investimento, sem alcance
+  process.env.META_ADS_CONTA_RIOVERDE = '4444444444';
+  insights['4444444444|account|total'] = () => ({ corpo: { data: [dia('2026-11-01', { spend: '100', reach: '4000' })] } });
   limparCacheDeInsights();
   const r2 = resp();
   await anunciosResumoV1Handler(pedido('admin', { periodo: 'mes_anterior' }), asRes(r2));
@@ -265,6 +266,30 @@ test('moedas: real e dólar nunca se somam; o alcance de duas contas na mesma mo
   assert.equal(brl.investido.valor, 200);
   assert.equal(brl.alcance, null);
   assert.match(brl.alcanceMotivo, /não se soma/);
+  // as DUAS clínicas na MESMA conta de anúncios: entra uma vez só (senão o investimento dobra), e a resposta avisa
+  process.env.META_ADS_CONTA_RIOVERDE = CONTA_ENV;
+  limparCacheDeInsights();
+  const r3 = resp();
+  await anunciosResumoV1Handler(pedido('admin', { periodo: 'mes_anterior' }), asRes(r3));
+  const unico = r3.corpo.dados.totaisPorMoeda.find((x: any) => x.moeda === 'BRL');
+  assert.equal(unico.unidades, 1);
+  assert.equal(unico.investido.valor, 100);
+  assert.match(r3.corpo.avisos.join(' '), /MESMA conta de anúncios/);
+  assert.ok(!JSON.stringify(r3.corpo).includes(CONTA_ENV), 'o id da conta não sai nem no aviso');
+});
+
+test('comparar: se só o período ANTERIOR falhou, os números atuais valem e a fonte fica «parcial» (não «erro»)', async () => {
+  process.env.META_ADS_CONTA_PARAUAPEBAS = CONTA_ENV;
+  insights[`${CONTA_ENV}|account|total`] = (u) => (u.searchParams.get('time_range')!.includes('2026-10-01') ? { status: 400, corpo: { error: { code: 100 } } } : { corpo: { data: [dia('2026-11-01', { spend: '60' })] } });
+  const r = resp();
+  await anunciosResumoV1Handler(pedido('admin', { unidade: PARAU, periodo: 'mes_anterior', comparar: 'anterior' }), asRes(r));
+  const u = r.corpo.dados.unidades[0];
+  assert.equal(u.metricas.investido.valor, 60);
+  assert.equal(u.comparacao, null);
+  assert.equal(u.fonte.estado, 'parcial');
+  assert.equal(u.fonte.codigo, 'comparacao_indisponivel');
+  assert.equal(r.corpo.fontes[0].estado, 'parcial');
+  assert.match(r.corpo.avisos.join(' '), /período anterior/);
 });
 
 // ── campanhas, anúncios, série ───────────────────────────────────────────────────────────────────

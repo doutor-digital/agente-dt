@@ -82,12 +82,16 @@ const MOTIVO_DA_FALHA: Record<CodigoDeFalha, string> = {
   rede: 'não consegui falar com a Meta agora',
 };
 
-/** O estado da fonte de UMA unidade pelas leituras que deram certo (ou não) neste pedido. */
-function fonteDasLeituras(leituras: LeituraDeInsights[]): Fonte {
-  const falhou = leituras.find((l) => !l.ok);
-  if (falhou && !falhou.ok) return { fonte: 'meta_ads', estado: 'erro', modo: 'ao_vivo', atualizadoEm: null, motivo: falhou.motivo, codigo: CODIGO_DA_FONTE[falhou.codigo] };
-  const oks = leituras.filter((l): l is Extract<LeituraDeInsights, { ok: true }> => l.ok);
-  const lidoEm = oks.length ? new Date(Math.min(...oks.map((l) => l.lidoEm))).toISOString() : null;
+/**
+ * O estado da fonte de UMA unidade: `atual` é a leitura do período pedido; `extras` são as leituras de apoio (o período anterior, da comparação).
+ * Só a falha da leitura ATUAL derruba a fonte para `erro`; se só a de apoio falhou, os números principais valem e a fonte fica `parcial`.
+ */
+function fonteDasLeituras(atual: LeituraDeInsights, extras: LeituraDeInsights[] = []): Fonte {
+  if (!atual.ok) return { fonte: 'meta_ads', estado: 'erro', modo: 'ao_vivo', atualizadoEm: null, motivo: atual.motivo, codigo: CODIGO_DA_FONTE[atual.codigo] };
+  const lidoEm = new Date(Math.min(atual.lidoEm, ...extras.filter((l): l is Extract<LeituraDeInsights, { ok: true }> => l.ok).map((l) => l.lidoEm))).toISOString();
+  const apoio = extras.find((l) => !l.ok);
+  if (apoio && !apoio.ok) return { fonte: 'meta_ads', estado: 'parcial', modo: 'ao_vivo', atualizadoEm: lidoEm, motivo: `o período pedido veio, mas o período anterior não: ${apoio.motivo}`, codigo: 'comparacao_indisponivel' };
+  const oks = [atual, ...extras.filter((l): l is Extract<LeituraDeInsights, { ok: true }> => l.ok)];
   if (oks.some((l) => l.desatualizada)) return { fonte: 'meta_ads', estado: 'parcial', modo: 'ao_vivo', atualizadoEm: lidoEm, motivo: 'a Meta pediu para a gente recuar: estes números são da última leitura, podem estar desatualizados', codigo: 'desatualizada' };
   if (oks.some((l) => l.parcial)) return { fonte: 'meta_ads', estado: 'parcial', modo: 'ao_vivo', atualizadoEm: lidoEm, motivo: 'a clínica tem mais anúncios do que a leitura aguenta de uma vez: os números podem estar abaixo do real', codigo: 'leitura_parcial' };
   return { fonte: 'meta_ads', estado: 'ok', modo: 'ao_vivo', atualizadoEm: lidoEm, motivo: null, codigo: null };
@@ -144,13 +148,13 @@ export async function anunciosResumoV1Handler(req: Request, res: Response): Prom
       preparadas.map(async (p) => {
         const sem = motivoSemCredencial(p);
         if (sem || !comCredencial(p)) {
-          return { unidade: p.u.slug, nome: p.u.name, fonte: sem!.fonte, contaDeAnuncio: contaSemLeitura(p, sem!.estado), moeda: null as string | null, metricas: null, comparacao: null, motivo: sem!.fonte.motivo, contadores: null as Contadores | null };
+          return { unidade: p.u.slug, nome: p.u.name, fonte: sem!.fonte, contaDeAnuncio: contaSemLeitura(p, sem!.estado), moeda: null as string | null, metricas: null, comparacao: null, motivo: sem!.fonte.motivo, contadores: null as Contadores | null, contaId: undefined as string | undefined };
         }
         const [atual, anterior] = await Promise.all([lerDaConta(p, 'account', periodo), comparar ? lerDaConta(p, 'account', periodo.anterior) : Promise.resolve(null)]);
-        const fonte = fonteDasLeituras([atual, ...(anterior ? [anterior] : [])]);
+        const fonte = fonteDasLeituras(atual, anterior ? [anterior] : []);
         if (!atual.ok) {
           const conta = { ...(await descreverConta(p, null)), estado: 'erro' as const };
-          return { unidade: p.u.slug, nome: p.u.name, fonte, contaDeAnuncio: conta, moeda: conta.moeda, metricas: null, comparacao: null, motivo: atual.motivo, contadores: null };
+          return { unidade: p.u.slug, nome: p.u.name, fonte, contaDeAnuncio: conta, moeda: conta.moeda, metricas: null, comparacao: null, motivo: atual.motivo, contadores: null, contaId: undefined };
         }
         const moeda = moedaDasLinhas(atual.linhas, null, p.vinculo?.moeda ?? null);
         const conta = await descreverConta(p, moeda);
@@ -160,9 +164,12 @@ export async function anunciosResumoV1Handler(req: Request, res: Response): Prom
         const comparacao = anterior && anterior.ok ? compararMetricas(metricas, metricasDe(contadoresDoPeriodo(anterior), m), periodo.anterior) : null;
         if (anterior && !anterior.ok) avisos.push(`${p.u.slug}: não consegui ler o período anterior (${anterior.motivo}).`);
         if (!m) avisos.push(`${p.u.slug}: a Meta não disse a moeda da conta; os valores em dinheiro vão null.`);
-        return { unidade: p.u.slug, nome: p.u.name, fonte, contaDeAnuncio: conta, moeda: m, metricas, comparacao, motivo: null, contadores: c };
+        return { unidade: p.u.slug, nome: p.u.name, fonte, contaDeAnuncio: conta, moeda: m, metricas, comparacao, motivo: null, contadores: c, contaId: p.cred.conta };
       }),
     );
+    const repetidas = new Map<string, string[]>();
+    for (const d of dados) if (d.contaId) repetidas.set(d.contaId, [...(repetidas.get(d.contaId) ?? []), d.unidade]);
+    for (const quais of repetidas.values()) if (quais.length > 1) avisos.push(`As unidades ${quais.join(', ')} usam a MESMA conta de anúncios: no total por moeda ela conta uma vez só.`);
     res.json(
       envelope({
         conta: a.conta,
@@ -170,8 +177,8 @@ export async function anunciosResumoV1Handler(req: Request, res: Response): Prom
         periodo,
         fuso: FUSO_DOS_ANUNCIOS,
         dados: {
-          unidades: dados.map(({ contadores: _c, ...resto }) => resto),
-          totaisPorMoeda: totaisPorMoedaDeAnuncios(dados.map((d) => ({ moeda: d.moeda, contadores: d.contadores }))),
+          unidades: dados.map(({ contadores: _c, contaId: _i, ...resto }) => resto),
+          totaisPorMoeda: totaisPorMoedaDeAnuncios(dados.map((d) => ({ moeda: d.moeda, contadores: d.contadores, conta: d.contaId }))),
           definicoes: DEFINICOES_DOS_ANUNCIOS,
         },
         fontes: [resumoDaFonte(dados.map((d) => d.fonte))],
@@ -211,7 +218,7 @@ async function listaDeItens(req: Request, res: Response, nivel: 'campaign' | 'ad
           return { unidade: p.u.slug, nome: p.u.name, fonte: sem!.fonte, contaDeAnuncio: contaSemLeitura(p, sem!.estado), moeda: null as string | null, total: 0, itens: [], motivo: sem!.fonte.motivo };
         }
         const l = await lerDaConta(p, nivel, periodo);
-        const fonte = fonteDasLeituras([l]);
+        const fonte = fonteDasLeituras(l);
         if (!l.ok) return { unidade: p.u.slug, nome: p.u.name, fonte, contaDeAnuncio: { ...(await descreverConta(p, null)), estado: 'erro' as const }, moeda: null, total: 0, itens: [], motivo: l.motivo };
         const moeda = moedaDasLinhas(l.linhas, null, p.vinculo?.moeda ?? null);
         const conta = await descreverConta(p, moeda);
@@ -271,7 +278,7 @@ export async function anunciosSerieV1Handler(req: Request, res: Response): Promi
           return { unidade: p.u.slug, nome: p.u.name, fonte: sem!.fonte, contaDeAnuncio: contaSemLeitura(p, sem!.estado), moeda: null as string | null, serie: [], anterior: null, motivo: sem!.fonte.motivo };
         }
         const [atual, antes] = await Promise.all([lerDaConta(p, 'account', periodo, true), comparar ? lerDaConta(p, 'account', periodo.anterior, true) : Promise.resolve(null)]);
-        const fonte = fonteDasLeituras([atual, ...(antes ? [antes] : [])]);
+        const fonte = fonteDasLeituras(atual, antes ? [antes] : []);
         if (!atual.ok) return { unidade: p.u.slug, nome: p.u.name, fonte, contaDeAnuncio: { ...(await descreverConta(p, null)), estado: 'erro' as const }, moeda: null, serie: [], anterior: null, motivo: atual.motivo };
         const moeda = moedaDasLinhas(atual.linhas, null, p.vinculo?.moeda ?? null);
         const conta = await descreverConta(p, moeda);
