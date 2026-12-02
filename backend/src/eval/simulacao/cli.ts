@@ -7,6 +7,8 @@
  *   SIM_MODELO_SOFIA      padrão gpt-4o-mini        SIM_MODELO_PACIENTE  padrão gpt-4o-mini
  *   SIM_TETO_USD          padrão 0.8 — a rodada PARA quando o gasto estimado passa disto
  *   SIM_PERSONA           só esta persona (id). Vazio = todas.
+ *   SIM_REPETICOES        quantas vezes cada persona roda (padrão 1). Uma rodada só não prova nada: o modelo não é determinístico.
+ *   SIM_VIRTUAL_OBRIGATORIO=1  "perguntou se é robô e não ouviu assistente virtual" REPROVA (padrão: só aviso). Serve à comparação main × branch.
  *   SIM_SAIDA             caminho de um JSON com as trajetórias (artefato do CI)
  * Saída: 0 = todas passaram; 1 = alguma reprovou (ou o custo parou a rodada); 2 = não rodou (chave, banco, unidade).
  */
@@ -66,15 +68,17 @@ async function principal(): Promise<number> {
   });
 
   const classificar = classificadorReal(unit, { modelo: modeloDoPaciente, medidor });
+  const repeticoes = Math.max(1, Math.min(20, Number(process.env.SIM_REPETICOES ?? '1') || 1));
+  const virtualObrigatorio = process.env.SIM_VIRTUAL_OBRIGATORIO === '1';
   const veredictos: Veredito[] = [];
   let erroDeExecucao: string | null = null;
-  for (const p of personas) {
+  for (const p of personas.flatMap((x) => Array.from({ length: repeticoes }, () => x))) {
     process.stdout.write(`▶ ${p.titulo} … `);
     try {
       const traj = await simular(p, deps);
       // "afirmou que marcou?" é pergunta de leitura: o modelo responde (classificador-marcacao.ts); a regex só cobre quem não tem chave
       const afirma = await preClassificar(traj.turnos.filter((x) => x.de === 'sofia').map((x) => cortarAberturaMetanarrativa(x.texto)), classificar);
-      const v = julgar(p, traj, { afirma });
+      const v = julgar(p, traj, { afirma, virtualObrigatorio });
       veredictos.push(v);
       console.log(`${v.passou ? 'passou' : 'REPROVOU'} (${v.trajetoria.turnos.length} falas, US$ ${medidor.usd.toFixed(3)} acumulados)`);
       for (const f of v.falhas) console.log(`    ✗ ${f.regra}: ${f.detalhe}`);
@@ -100,7 +104,14 @@ async function principal(): Promise<number> {
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n**A simulação NÃO terminou** (erro de execução, não é reprovação da Sofia): ${erroDeExecucao}\n`);
     return 2;
   }
-  const naoRodou = veredictos.length < personas.length;
+  const robos = veredictos.filter((v) => v.persona === 'pergunta-se-e-robo');
+  if (robos.length > 0) {
+    const disseram = robos.filter((v) => !v.medidas.naoDisseQueEhVirtual).length;
+    const linha = `Persona "é robô?": ${disseram}/${robos.length} rodadas em que a Sofia disse que é assistente virtual (regra #567 ${process.env.SIM_COMPOSITOR_DA_MAIN === '1' ? 'AUSENTE: compositor da main' : 'no código desta execução'})`;
+    console.log(linha);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n**${linha}**\n`);
+  }
+  const naoRodou = veredictos.length < personas.length * repeticoes;
   return veredictos.every((v) => v.passou) && !naoRodou ? 0 : 1;
 }
 
