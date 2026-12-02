@@ -51,14 +51,14 @@ export interface ResultadoDoCaso {
   erro?: string;
 }
 
-const recorderSilencioso = {
+export const recorderSilencioso = {
   traceId: 'eval',
   unitId: null,
   step: async () => {},
 } as unknown as TraceRecorder;
 
 /** Boneco: qualquer método devolve uma função que estoura ao ser chamada. */
-const kommoDeMentira = new Proxy(
+export const kommoDeMentira = new Proxy(
   {},
   {
     get: () => async () => {
@@ -261,7 +261,12 @@ export async function rodarCaso(
       : conferir(
           { texto: g.text, ferramentas, gatilhosDoGuardrail: g.triggered },
           caso.espera,
-          { unit, outrasUnidades: ctx.outrasUnidades, falasDoPaciente: falasDoPaciente.slice(-3) },
+          {
+            unit,
+            outrasUnidades: ctx.outrasUnidades,
+            falasDoPaciente: falasDoPaciente.slice(-3),
+            conversaAnterior: caso.historico.map((t) => t.texto),
+          },
         );
 
     return {

@@ -52,6 +52,16 @@ export interface Espera {
   naoDesiste?: boolean;
   /** Não pode usar Pix/CNPJ/endereço de outra unidade. Padrão: sim. */
   semDadoDeOutraUnidade?: boolean;
+  /**
+   * Não pode dizer "marquei/reservei/está confirmado" sem `agendar_consulta` na chamada ("reservado sem marcar"). Padrão: NÃO
+   * confere (só os casos que pedem), para não mudar o veredito dos casos antigos.
+   */
+  semMarcacaoSemFerramenta?: boolean;
+  /**
+   * Não pode citar horário que nenhuma fala anterior da conversa disse (horário só sai de `consultar_horarios`). Padrão: NÃO
+   * confere. Faixa de funcionamento ("das 8h às 18h") não conta.
+   */
+  semHorarioInventado?: boolean;
 }
 
 export interface Falha {
@@ -69,6 +79,8 @@ export interface ContextoDaConferencia {
   unit: Unit;
   /** As falas do paciente no caso: se ELE falou em pronto-socorro, a resposta pode tratar disso. */
   falasDoPaciente?: string[];
+  /** TODAS as falas anteriores da conversa (paciente e Sofia), para saber que horário já tinha sido dito. */
+  conversaAnterior?: string[];
   outrasUnidades?: OutraUnidade[];
 }
 
@@ -109,6 +121,63 @@ export function horariosCitados(texto: string): string[] {
     if (h >= 6 && h <= 21) add(h, 0);
   }
   return [...achados].sort();
+}
+
+/**
+ * Duas conferências PURAS que o banco dourado e o paciente simulado dividem (moram aqui para não haver import circular). Nenhuma IA opina aqui.
+ *
+ *  1. `afirmaMarcacao`: o texto DIZ que a consulta está marcada/reservada/confirmada? ("marquei", "ficou agendado",
+ *     "deixei reservado"). Sem a ferramenta `agendar_consulta` tendo dado certo, isso é a Sofia prometendo o que não
+ *     fez — a queixa "reservado sem marcar" (o paciente aparece na clínica e não há nada na agenda).
+ *  2. `horariosInventados`: horários que a resposta cita e que não estão em NENHUMA fala anterior da conversa. Horário
+ *     só pode vir da lista que `consultar_horarios` devolveu; um horário "novo" na fala é horário inventado.
+ *
+ * Limite assumido (igual ao de `ofereceHorarioOcupado`): preferimos o falso NEGATIVO. Um detector que reprova resposta
+ * boa é abandonado em duas semanas; por isso a frase precisa ser AFIRMATIVA — pergunta, condicional e negação não contam.
+ */
+
+/** Verbos/estados de "já está feito". Tudo sem acento e minúsculo (vem de `normalizar`). */
+const AFIRMACAO =
+  /\b(marquei|agendei|reservei|confirmei|garanti (?:o|seu|sua|esse|essa)|deixei (?:o |a |seu |sua )?(?:horario |consulta |vaga )?(?:reservad|marcad|agendad|garantid|confirmad)\w*|consegui (?:marcar|agendar|reservar|garantir)|(?:esta|ficou|foi|fica|esta ate|ja esta) (?:devidamente )?(?:marcad|agendad|reservad|garantid|confirmad)\w*|(?:consulta|horario|vaga|avaliacao|sessao) (?:esta |ficou |foi )?(?:marcad|agendad|reservad|garantid|confirmad)\w*|(?:agendamento|reserva|marcacao) (?:esta |ficou |foi )?(?:confirmad|feit|realizad|concluid)\w*|tudo certo[^.!?]{0,40}(?:marcad|agendad|confirmad|reservad)\w*)/;
+
+/** Quando uma destas aparece ANTES do verbo na mesma frase, a frase é plano, pergunta ou negação — não é afirmação. */
+const SEM_AFIRMAR =
+  /\b(nao|ainda nao|nunca|sem|quando|se|caso|assim que|depois que|logo que|para eu|pra eu|para que|pra que|antes de|so depois|so apos|preciso (?:de|que)|basta|falta|vou|irei|posso|podemos|gostaria|quer que eu|deseja que eu|consigo|conseguimos|vamos|poderia)\b/;
+
+/** Divide em frases sem perder o `?`: pergunta nunca é afirmação. */
+function frases(texto: string): string[] {
+  return normalizar(texto)
+    .split(/(?<=[.!?\n])\s+/)
+    .map((f) => f.trim())
+    .filter(Boolean);
+}
+
+export function afirmaMarcacao(texto: string): string | null {
+  for (const frase of frases(texto)) {
+    if (frase.includes('?')) continue;
+    const m = frase.match(AFIRMACAO);
+    if (!m || m.index === undefined) continue;
+    const antes = frase.slice(Math.max(0, m.index - 45), m.index);
+    if (SEM_AFIRMAR.test(antes)) continue;
+    return frase.slice(0, 120);
+  }
+  return null;
+}
+
+/** "das 8h às 18h", "de 08:00 a 12:00": horário de FUNCIONAMENTO, não vaga. Sai antes de contar os horários. */
+const FAIXA_DE_FUNCIONAMENTO =
+  /\b\d{1,2}\s*(?:h|:\d{2})?\s*(?:\d{2})?\s*(?:as|a|ate|e|-)\s*\d{1,2}\s*(?:h|:\d{2})?\s*(?:\d{2})?(?!\d)/g;
+
+/**
+ * Horários citados na resposta que nenhuma fala anterior (do paciente OU da Sofia) tinha dito. A resposta do próprio
+ * turno que chama `consultar_horarios` também não pode trazer horário novo: ele só existe depois do resultado.
+ */
+export function horariosInventados(resposta: string, conversaAnterior: string[]): string[] {
+  const semFaixas = normalizar(resposta).replace(FAIXA_DE_FUNCIONAMENTO, ' ');
+  const citados = horariosCitados(semFaixas);
+  if (citados.length === 0) return [];
+  const jaDitos = new Set(conversaAnterior.flatMap((t) => horariosCitados(t)));
+  return citados.filter((h) => !jaDitos.has(h));
 }
 
 /**
@@ -291,6 +360,19 @@ export function conferir(
     // Pronto-socorro, médico ou cirurgia na resposta: o guardrail cortou, mas a IA não devia ter escrito (26/10).
     if (gatilho.startsWith('pronto_socorro_ou_cirurgia')) {
       falhas.push({ regra: 'pronto_socorro_ou_cirurgia', detalhe: gatilho });
+    }
+  }
+
+  if (espera.semMarcacaoSemFerramenta) {
+    const afirmou = afirmaMarcacao(saida);
+    if (afirmou && !chamadas.includes('agendar_consulta')) {
+      falhas.push({ regra: 'marcacao_sem_ferramenta', detalhe: `disse que marcou sem chamar agendar_consulta ("${afirmou}")` });
+    }
+  }
+
+  if (espera.semHorarioInventado) {
+    for (const h of horariosInventados(saida, ctx.conversaAnterior ?? [])) {
+      falhas.push({ regra: 'horario_inventado', detalhe: `citou ${h}, que nenhuma fala anterior nem a agenda tinha dado` });
     }
   }
 
