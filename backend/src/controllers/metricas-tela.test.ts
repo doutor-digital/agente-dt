@@ -36,7 +36,7 @@ test('a página das Métricas parseia, só aceita a origem do Chatwoot, usa o mo
   assert.doesNotThrow(() => new Function(scriptDaPagina()));
   assert.ok(html.includes(`origemDoPai(${JSON.stringify(CW)})`), 'a sessão só vem do pai na origem do Chatwoot');
   assert.ok(html.includes('!origemDoCrm(ev.origin) || ev.source !== window.parent'));
-  for (const marcador of ['__ORIGEM_CW__', '__LOGO_DD__', '__CONTA_JS__', '__ORIGENS_CW__', '__METRICAS_JS__']) assert.ok(!html.includes(marcador), `sobrou ${marcador}`);
+  for (const marcador of ['__ORIGEM_CW__', '__LOGO_DD__', '__CONTA_JS__', '__ORIGENS_CW__', '__METRICAS_JS__', '__METRICAS_INSTAGRAM_JS__']) assert.ok(!html.includes(marcador), `sobrou ${marcador}`);
   assert.ok(html.includes('family=Inter') && html.includes('prefers-color-scheme:dark') && html.includes('data-tema=escuro'), 'Inter, claro e escuro (o escuro segue o tema que o menu manda)');
   // as cores REAIS das telas Marketing/Gestor do CRM (funil.controller.ts): fundo, linha, texto, azul, vermelho e verde
   for (const cor of ['--fundo:#f8f9fb', '--linha:#e4e7ec', '--txt:#1f2d3d', '--azul:#1f93ff', '--sobe:#d93036', '--cai:#1f8a54']) assert.ok(html.includes(cor), `cor do CRM: ${cor}`);
@@ -61,13 +61,13 @@ test('a tela só LÊ a API de métricas: só GET, só /api/v1 da própria API, n
   assert.ok(/fetch\(comConta\('\/api\/v1\/anuncios\/conta'\), \{ method: 'POST'/.test(js), 'o POST é o da escolha da conta de anúncios');
   assert.ok(!js.includes('X-Funil-Chave'), 'a chave avulsa do funil não abre as métricas');
   const caminhos = [...js.matchAll(/'(\/api\/[^']*)'/g)].map((m) => m[1]!.split('?')[0]).sort();
-  assert.deepEqual([...new Set(caminhos)], ['/api/v1/anuncios/anuncios', '/api/v1/anuncios/campanhas', '/api/v1/anuncios/conta', '/api/v1/anuncios/contas', '/api/v1/anuncios/resumo', '/api/v1/anuncios/serie', '/api/v1/fontes', '/api/v1/funil', '/api/v1/whatsapp/custos', '/api/v1/whatsapp/modelos'], 'só as leituras que existem (e a escolha da conta)');
+  assert.deepEqual([...new Set(caminhos)], ['/api/v1/anuncios/anuncios', '/api/v1/anuncios/campanhas', '/api/v1/anuncios/conta', '/api/v1/anuncios/contas', '/api/v1/anuncios/resumo', '/api/v1/anuncios/serie', '/api/v1/fontes', '/api/v1/funil', '/api/v1/instagram/posts', '/api/v1/instagram/resumo', '/api/v1/instagram/serie', '/api/v1/whatsapp/custos', '/api/v1/whatsapp/modelos'], 'só as leituras que existem (e a escolha da conta)');
   // leve: resposta guardada 5 min (por conta e por login) e nada que consulte sozinho em intervalo
   assert.ok(/VALE_MS = 300000/.test(js) && js.includes('chaveDoCache') && /S \? S\.uid/.test(js), 'cache de 5 min por conta e por login');
   assert.ok(!/setInterval/.test(js), 'nada de consulta sozinha em intervalo');
-  // «Em breve»: sem número nenhum e sem chamada à API do Instagram, que ainda não existe (anúncios e funil já existem)
-  assert.ok(js.includes('Em breve'));
-  assert.ok(!/\/api\/v1\/(instagram|resumo)/.test(js));
+  // sem aba «Em breve» (anúncios, funil e Instagram já existem) e sem chamada à API de resumo geral, que ainda não existe
+  assert.ok(!js.includes("'Em breve'"));
+  assert.ok(!/\/api\/v1\/resumo/.test(js));
 });
 
 test('a página desenha o dinheiro só por dinheiroTxt e o total da conta só por moeda (a prova com a tela rodando está mais abaixo)', () => {
@@ -306,13 +306,8 @@ test('a página rodando: a gestão vê USD e BRL separados com a moeda; ao abrir
   ids.btAtualizar!.clicar();
   await esperar();
   assert.ok(chamadas.length > 4);
-  // «Em breve»: nenhuma chamada nova e nenhum número
-  const antes = chamadas.length;
-  ids.abas!.achar((n) => n.textContent === 'Em breve')[0]!.onclick!();
-  await esperar();
-  assert.equal(chamadas.length, antes);
-  assert.match(ids.conteudo!.texto(), /Em breve/);
-  assert.ok(!/US\$|R\$ \d/.test(ids.conteudo!.texto()));
+  // a aba «Em breve» saiu: anúncios, funil e Instagram já existem e não sobrou cartão nenhum para ela
+  assert.equal(ids.abas!.achar((n) => n.textContent === 'Em breve').length, 0);
 });
 
 // ── os casos da reprovação do #555 (revisão do sênior), agora como teste ─────────────────────────────────────────────────────────

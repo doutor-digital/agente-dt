@@ -23,6 +23,7 @@ import { comContaNaPagina } from './conta-no-navegador.js';
 import { comMetricasNaPagina } from './metricas-tela-js.js';
 import { comAnunciosNaPagina } from './metricas-anuncios-tela.js';
 import { comFunilNaPagina } from './metricas-funil-tela.js';
+import { comInstagramNaPagina } from './metricas-tela-instagram.js';
 
 const PAGINA = String.raw`<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -164,11 +165,6 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
 .fonte .ic.vivo{background:var(--cai-bg);color:var(--cai-txt)}.fonte .ic.seco{background:var(--aviso-bg);color:var(--aviso-txt)}.fonte .ic.ruim{background:var(--sobe-bg);color:var(--sobe-txt)}
 .fonte b{font-weight:600;display:block}
 .fonte p{margin:2px 0 0;color:var(--fraco);font-size:13px;overflow-wrap:anywhere}
-.breve{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px}
-.breve .painel{margin-bottom:0;display:grid;gap:8px;align-content:start}
-.breve svg.il{width:100%;height:76px;color:var(--fraco)}
-.breve h3{margin:0;font-size:15px;font-weight:700}
-.breve p{margin:0;color:var(--fraco);font-size:13px}
 .nota-fim{margin:14px 2px 0;color:var(--fraco);font-size:12.5px}
 .sk{display:grid;gap:14px}
 .sk div{height:150px;border-radius:16px;background:linear-gradient(100deg,var(--suave) 30%,var(--painel) 50%,var(--suave) 70%);background-size:300% 100%;animation:brilho 1.4s linear infinite;border:1px solid var(--linha)}
@@ -195,7 +191,7 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
 <div class="app">
 <header class="marca">
   <div class="marca-id"><img class="logo" src="__LOGO_DD__" alt="Doutor Digital" width="40" height="40">
-    <div><h1>Métricas</h1><p>Custo do WhatsApp, modelos, anúncios e fontes da Meta</p>
+    <div><h1>Métricas</h1><p>Custo do WhatsApp, modelos, anúncios, Instagram e fontes da Meta</p>
       <span class="so-gestao"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>Só a gestão da clínica vê esta tela</span></div></div>
   <div class="per" id="periodoBox" hidden><span class="per-rot">Período</span><strong id="periodoTitulo"></strong><span class="sub" id="periodoSub"></span></div>
 </header>
@@ -222,6 +218,7 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
   /*__METRICAS_JS__*/
   /*__ANUNCIOS_JS__*/
   /*__FUNIL_JS__*/
+  /*__METRICAS_INSTAGRAM_JS__*/
 
   // ── ícones (traço, no estilo do menu do CRM) e SVG à mão ──
   var NS = 'http://www.w3.org/2000/svg';
@@ -374,7 +371,7 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
 
   var PERIODOS = [['7d', 'Últimos 7 dias'], ['15d', 'Últimos 15 dias'], ['mes', 'Este mês'], ['mes_anterior', 'Mês passado']];
   function desenharFiltro(){
-    var f = limpar($('filtro')); f.hidden = !(ABA === 'custos' || ABA === 'modelos' || ABA === 'anuncios' || ABA === 'funil'); if (f.hidden) return;
+    var f = limpar($('filtro')); f.hidden = !(ABA === 'custos' || ABA === 'modelos' || ABA === 'anuncios' || ABA === 'funil' || ABA === 'instagram'); if (f.hidden) return;
     f.appendChild(el('span', 'rot', 'Período'));
     var s = el('div', 'seg'); s.setAttribute('role', 'group'); s.setAttribute('aria-label', 'Período');
     PERIODOS.forEach(function(p){
@@ -384,7 +381,7 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
     });
     f.appendChild(s);
   }
-  var ABAS = [['custos', 'Custo do WhatsApp'], ['modelos', 'Modelos de mensagem'], ['anuncios', 'Anúncios'], ['funil', 'Do anúncio até a venda'], ['fontes', 'Situação das fontes'], ['breve', 'Em breve']];
+  var ABAS = [['custos', 'Custo do WhatsApp'], ['modelos', 'Modelos de mensagem'], ['anuncios', 'Anúncios'], ['funil', 'Do anúncio até a venda'], ['instagram', 'Instagram'], ['fontes', 'Situação das fontes']];
   function desenharAbas(){
     var a = limpar($('abas'));
     ABAS.forEach(function(x){
@@ -527,30 +524,13 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
     box.appendChild(el('p', 'nota-fim', '«Funcionando» quer dizer ligado e com número recente da Meta. Isto não prova que o número bate com o do Gerenciador de Anúncios ou do WhatsApp Manager.'));
   }
 
-  // ── aba: em breve (nenhum número aqui: ainda não existem na API) ──
-  // a ilustração: o esqueleto hachurado do que vem aí (barras, linha, degraus do funil) — sem número, só o desenho do lugar
-  function ilustracao(tipo){
-    var s = sv('svg', { 'class': 'il', viewBox: '0 0 240 76', 'aria-hidden': 'true', preserveAspectRatio: 'xMidYMid meet' });
-    if (tipo === 'anuncios') { [[20, 30], [60, 18], [100, 42], [140, 26], [180, 50]].forEach(function(b){ sv('rect', { x: b[0], y: 70 - b[1] - 6, width: 24, height: b[1], rx: 4, 'class': 'pend', style: 'animation:none' }, s); }); }
-    else if (tipo === 'instagram') { sv('circle', { cx: 60, cy: 38, r: 26, 'class': 'pend', style: 'animation:none' }, s); sv('path', { d: 'M110 56 L140 40 L166 46 L196 18', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.5, 'stroke-linecap': 'round', 'stroke-dasharray': '2 6', opacity: '.8' }, s); }
-    else { [0, 1, 2, 3].forEach(function(i){ sv('rect', { x: 20 + i * 18, y: 6 + i * 17, width: 200 - i * 36, height: 13, rx: 4, 'class': 'pend', style: 'animation:none' }, s); }); }
-    return s;
-  }
-  function desenharBreve(){
-    var box = limpar($('conteudo')), grade = el('div', 'breve'); cabecalho(null, null);
-    [['instagram', 'Instagram', 'Seguidores, alcance, interações e os posts que mais funcionaram.']].forEach(function(x){
-      var c = el('div', 'painel'), t = el('div', 'clinica-topo'); c.appendChild(ilustracao(x[0])); t.appendChild(el('h3', null, x[1])); t.appendChild(selo('Em breve', 'off')); c.appendChild(t); c.appendChild(el('p', null, x[2])); grade.appendChild(c);
-    });
-    box.appendChild(grade);
-    box.appendChild(el('p', 'nota-fim', 'Estes números ainda não estão nesta tela e por isso não aparece nenhum valor. Enquanto isso, o investimento e o retorno dos anúncios continuam nas telas «Marketing» e «Gestor», no menu «Hoje».'));
-  }
-
   // ── o que carregar em cada aba ──
   function caminhosDaAba(){
     if (ABA === 'custos') return ['/api/v1/whatsapp/custos?periodo=' + PERIODO + '&comparar=anterior&granularidade=dia', '/api/v1/fontes'];
     if (ABA === 'modelos') return ['/api/v1/whatsapp/modelos?periodo=' + PERIODO];
     if (ABA === 'anuncios') return caminhosDeAnuncios();
     if (ABA === 'funil') return caminhosDoFunil();
+    if (ABA === 'instagram') return ['/api/v1/instagram/resumo?periodo=' + PERIODO + '&comparar=anterior', '/api/v1/instagram/serie?periodo=' + PERIODO + '&granularidade=dia', '/api/v1/instagram/posts?periodo=' + PERIODO + '&limite=8'];
     return ['/api/v1/fontes'];
   }
   function desenharDaAba(d){
@@ -558,6 +538,7 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
     else if (ABA === 'modelos') desenharModelos(d[0]);
     else if (ABA === 'anuncios') { desenharAnuncios(d); desenharGraficos(); }
     else if (ABA === 'funil') desenharFunil(d);
+    else if (ABA === 'instagram') { desenharInstagram(d[0], d[1], d[2]); desenharGraficos(); }
     else desenharFontes(d[0]);
   }
   // o que ficou guardado na aba do navegador (só serve para pintar na hora, enquanto a API é consultada de novo); sem o principal = nada
@@ -586,7 +567,6 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
     aviso('');
     desenharFiltro();
     $('btAtualizar').disabled = true;
-    if (ABA === 'breve') { desenharBreve(); $('btAtualizar').disabled = false; return; }
     // reabriu a tela: pinta o que ficou guardado AGORA e confere com a API em seguida (o guardado nunca vale como resposta)
     if (!forcar && !cs.every(naMemoria)) { var g = guardadoDaAba(); if (g) { desenharDaAba(g); pintou = true; } }
     if (!pintou) { var sk = el('div', 'sk'); sk.setAttribute('role', 'status'); sk.setAttribute('aria-label', 'Buscando os números…'); sk.appendChild(el('div')); sk.appendChild(el('div')); c.appendChild(sk); }
@@ -628,5 +608,5 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
 
 /** A página. `origemChatwoot` = a origem do Chatwoot (só ela fala com a página por postMessage). */
 export function paginaDasMetricas(origemChatwoot: string): string {
-  return comFunilNaPagina(comAnunciosNaPagina(comMetricasNaPagina(comContaNaPagina(PAGINA.split('__ORIGEM_CW__').join(`origemDoPai(${JSON.stringify(origemChatwoot)})`).split('__LOGO_DD__').join(LOGO_DD_PNG)))));
+  return comInstagramNaPagina(comFunilNaPagina(comAnunciosNaPagina(comMetricasNaPagina(comContaNaPagina(PAGINA.split('__ORIGEM_CW__').join(`origemDoPai(${JSON.stringify(origemChatwoot)})`).split('__LOGO_DD__').join(LOGO_DD_PNG))))));
 }

@@ -109,6 +109,8 @@ export const METRICAS_NA_PAGINA_JS = String.raw`var SIMBOLO_DA_MOEDA = { BRL: 'R
       return { rotulo: 'Funcionando', classe: 'vivo', texto: quando ? 'Último número recebido da Meta: ' + quando + '.' : 'Funcionando.' };
     }
     if (f.estado === 'conectar' && cod === 'escolher_conta') return { rotulo: 'Escolher a conta', classe: 'seco', texto: 'O acesso aos anúncios já está ligado, mas falta escolher qual é a conta de anúncios desta clínica. A gestão escolhe na aba «Anúncios».' };
+    // o Instagram tem os próprios textos (conectar no CRM, reconectar, sem permissão de alcance): vêm de metricas-tela-instagram.ts
+    if (nome === 'instagram' && typeof situacaoDoInstagram === 'function') return situacaoDoInstagram(f);
     if (f.estado === 'conectar') return { rotulo: 'Falta ligar', classe: 'off', texto: TEXTO_SEM_CONEXAO[nome] || 'Esta fonte ainda não foi ligada. A Doutor Digital precisa conectar.' };
     if (f.estado === 'parcial') {
       if (cod === 'insights_desligados') return { rotulo: 'Desligado na Meta', classe: 'seco', texto: TEXTO_INSIGHTS_DESLIGADOS };

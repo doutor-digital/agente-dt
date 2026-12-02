@@ -3612,3 +3612,21 @@ model UnitMetaAdsConta {
 
   @@map("unit_meta_ads_conta")
 }
+
+/// Foto diária do Instagram de cada clínica (API de métricas, `/api/v1/instagram/serie`). A Meta só guarda 30 dias de `follower_count` e não guarda
+/// «posts» nem «seguindo» por dia: a única história de seguidores que existe é esta, uma linha por unidade por dia. Um escritor só (o worker
+/// `instagram-foto-worker`, 1 chamada à Meta por unidade por dia). Sem FK, como as tabelas novas do robô: nada existente muda.
+model InstagramFotoDiaria {
+  id         String   @id @default(cuid())
+  unitId     String   @map("unit_id")
+  /// O dia (de Belém) em que a foto foi tirada.
+  date       DateTime @db.Date
+  followers  Int?
+  follows    Int?
+  mediaCount Int?     @map("media_count")
+  coletadoEm DateTime @default(now()) @map("coletado_em")
+
+  @@unique([unitId, date], map: "instagram_foto_diaria_uniq")
+  @@index([date(sort: Desc)])
+  @@map("instagram_foto_diaria")
+}

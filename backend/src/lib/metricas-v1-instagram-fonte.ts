@@ -1,0 +1,53 @@
+/**
+ * A fonte `instagram` de uma unidade para `/api/v1/fontes` e para as respostas de `/api/v1/instagram/*`: sem falar com a Meta (só a credencial, que fica
+ * 10 min na memória, a foto diária mais recente e o último desfecho já conhecido dos insights).
+ */
+import { createHash } from 'node:crypto';
+import { prisma } from './prisma.js';
+import { contaDaUnidade } from './chatwoot-unidades.js';
+import { contaChatwootDoAmbiente } from '../mcp-remoto/chatwoot.js';
+import { credencialDoInstagram, type CredencialInstagram } from './instagram-credencial.js';
+import { ultimoDesfechoDosInsights } from './instagram-graph.js';
+import { fonteDoInstagram, type CodigoDoInstagram } from './metricas-v1-instagram.js';
+import type { FonteDeUnidade } from './metricas-v1.js';
+
+/** O número da conta do CRM da unidade (Parauapebas = a do ambiente). `null` = a unidade não tem conta no CRM. */
+export function contaDoCrmDaUnidade(slug: string, e: NodeJS.ProcessEnv = process.env): number | null {
+  const c = contaDaUnidade(slug);
+  if (c === undefined) return null;
+  if (c !== null) return c;
+  return contaChatwootDoAmbiente(e)?.conta ?? null;
+}
+
+export interface SituacaoDoInstagram {
+  conta: number | null;
+  credencial: CredencialInstagram;
+  /** o rótulo do cache da Meta desta conta e desta origem de token (a troca de token troca a chave) */
+  chaveDoCache: string;
+}
+
+export async function situacaoDoInstagram(slug: string, e: NodeJS.ProcessEnv = process.env): Promise<SituacaoDoInstagram> {
+  const conta = contaDoCrmDaUnidade(slug, e);
+  if (conta === null) return { conta, credencial: { ok: false, codigo: 'falta_credencial' }, chaveDoCache: '' };
+  const credencial = await credencialDoInstagram(conta);
+  // a impressão curta do token (nunca o token) entra na chave: reconectar o Instagram (outro token, ou o mesmo com a permissão nova) começa o cache do zero
+  const digital = credencial.ok ? createHash('sha256').update(credencial.token).digest('hex').slice(0, 8) : 'sem';
+  return { conta, credencial, chaveDoCache: `ig:${conta}:${credencial.ok ? credencial.origem : 'sem'}:${digital}` };
+}
+
+/** O código da fonte só pelo que já se sabe, sem consultar a Meta. `null` = tudo certo. */
+export function codigoSemConsultar(s: SituacaoDoInstagram): CodigoDoInstagram | null {
+  if (!s.credencial.ok) return s.credencial.codigo;
+  return ultimoDesfechoDosInsights(s.chaveDoCache) === 'sem_permissao' ? 'instagram_sem_permissao_insights' : null;
+}
+
+export async function fonteInstagramDaUnidade(u: { id: string; slug: string }): Promise<FonteDeUnidade> {
+  try {
+    const s = await situacaoDoInstagram(u.slug);
+    const ultima = s.credencial.ok ? await prisma.instagramFotoDiaria.findFirst({ where: { unitId: u.id }, orderBy: { date: 'desc' }, select: { coletadoEm: true } }) : null;
+    return { ...fonteDoInstagram(codigoSemConsultar(s), ultima?.coletadoEm ?? null), naApi: true };
+  } catch {
+    // uma fonte secundária nunca derruba o /v1/fontes inteiro (ex.: a tabela da foto diária ainda sem migrar)
+    return { ...fonteDoInstagram('crm_indisponivel', null), naApi: true };
+  }
+}

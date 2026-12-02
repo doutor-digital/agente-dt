@@ -671,7 +671,7 @@ test('API: cada fonte de /v1/fontes traz um CÓDIGO fixo do porquê (a tela deci
   assert.equal(por[SEM_WABA].meta_ads.codigo, 'falta_credencial');
   assert.equal(por[SEM_WABA].whatsapp_custo.codigo, 'falta_credencial');
   assert.equal(por[SEM_WABA].whatsapp_modelos.codigo, 'falta_credencial');
-  assert.equal(por[PARAU].instagram.codigo, 'falta_credencial');
+  assert.equal(por[PARAU].instagram.codigo, 'leitura_do_crm_desligada', 'sem a leitura do CRM ligada no servidor: conectar, com o código que diz o porquê');
   // custo parado há mais de 48 h = parada
   const velho = { ...custo('u-parau', '2026-11-03', 'MARKETING', 10, 5, 'USD'), syncedAt: new Date(Date.now() - 72 * 3600_000) };
   linhasCusto = [velho];

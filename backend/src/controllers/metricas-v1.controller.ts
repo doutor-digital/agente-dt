@@ -26,6 +26,7 @@ import {
   ehErro, envelope, fontesDaUnidade, paramTexto, resolverComparar, resolverGranularidade, resolverPeriodoV1, resumirFonte,
   type Fonte, type FonteDeUnidade,
 } from '../lib/metricas-v1.js';
+import { fonteInstagramDaUnidade } from '../lib/metricas-v1-instagram-fonte.js';
 import { agregarModelos, janelaConhecida, montarCustosDaUnidade, somarTotais, totaisPorMoeda, type LinhaDeCusto } from '../lib/metricas-v1-whatsapp.js';
 
 export interface Aberto {
@@ -136,6 +137,8 @@ async function fontesPorUnidade(unidades: UnidadeCarregada[], agora: number): Pr
   const moedas = await moedasDeQuemTemCusto([...custo.keys()]);
   const ultimoCusto = new Map([...custo].map(([id, c]) => [id, c.sync]));
   const ultimoModelo = new Map(modelos.map((c) => [c.unitId, c._max.syncedAt]));
+  // o Instagram vem do CRM (a caixa que a clínica conectou): a fonte dele é montada à parte (`metricas-v1-instagram-fonte.ts`)
+  const instagram = new Map(await Promise.all(unidades.map(async (u): Promise<[string, FonteDeUnidade]> => [u.slug, await fonteInstagramDaUnidade(u)])));
   return new Map(
     unidades.map((u) => {
       const anuncio = resolverCredencialDeAnuncio(u.slug, process.env, u.metaAccessToken, vinculos.get(u.id)?.adAccountId ?? null);
@@ -146,8 +149,8 @@ async function fontesPorUnidade(unidades: UnidadeCarregada[], agora: number): Pr
           whatsapp: { credencial: temWaba(u), moeda: moedas.get(u.id) ?? null, ultimaSync: ultimoCusto.get(u.id) ?? null },
           modelos: { credencial: temWaba(u), ultimaSync: ultimoModelo.get(u.id) ?? null },
           anuncios: 'falta' in anuncio ? { falta: anuncio.falta, escolherConta: anuncio.estado === 'escolher' } : { falta: [] },
-          instagram: { credencial: !!u.igUserId && !!u.igAccessToken },
-        }),
+          instagram: { credencial: false },
+        }).map((f) => (f.fonte === 'instagram' ? instagram.get(u.slug) ?? f : f)),
       ] as const;
     }),
   );
