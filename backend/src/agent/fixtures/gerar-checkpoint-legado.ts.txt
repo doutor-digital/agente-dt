@@ -1,0 +1,76 @@
+// Gera backend/src/agent/fixtures/checkpoint-legado-lg1.4.21.json com a versão ANTIGA do LangGraph
+// (@langchain/langgraph 1.4.21 + @langchain/langgraph-checkpoint-postgres 1.0.6, esquema v4 = o de produção em 03/12/2026).
+// Rodar de dentro de backend/ de um checkout com essas versões instaladas (commit f3b0798d, a main antes da subida):
+//   DB=postgresql://... tsx gerar-fixture.ts <saida.json>
+// O Postgres precisa estar vazio. Nenhum dado de paciente: mensagens sintéticas.
+import { writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { END, START, StateGraph } from '@langchain/langgraph';
+import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres';
+import { AIMessage, HumanMessage, ToolMessage } from '@langchain/core/messages';
+
+const url = process.env.DB!;
+const saida = process.argv[2]!;
+
+async function main() {
+  const { AgentState } = await import(pathToFileURL(process.cwd() + '/src/agent/state.ts').href);
+  const saver = PostgresSaver.fromConnString(url);
+  await saver.setup();
+
+  // Thread A: dois turnos completos, com chamada de ferramenta e os campos de estado do agente preenchidos.
+  let passo = 0;
+  const grafoA = new StateGraph(AgentState)
+    .addNode('agent', async (s: { messages: Array<{ getType(): string }> }) => {
+      passo += 1;
+      if (s.messages.at(-1)?.getType() === 'human' && passo % 2 === 1) {
+        return {
+          messages: [new AIMessage({ content: '', tool_calls: [{ id: 'toolu_01', name: 'consultar_horarios', args: { data: '2026-12-04' } }] })],
+          leadId: 4242, traceId: `trace-${passo}`, decision: 'consultar', flowVersion: 1,
+          leadSnapshot: { id: 4242, name: 'Paciente Teste', status: 'novo' },
+        };
+      }
+      return { messages: [new AIMessage({ content: [{ type: 'text', text: `resposta ${passo}` }] })], traceId: `trace-${passo}` };
+    })
+    .addNode('tools', async (s: { messages: Array<{ tool_calls?: Array<{ id: string }> }> }) => {
+      const tc = s.messages.at(-1)!.tool_calls![0];
+      return { messages: [new ToolMessage({ content: 'Horários: 09:00, 10:00', tool_call_id: tc.id, name: 'consultar_horarios' })] };
+    })
+    .addEdge(START, 'agent')
+    .addConditionalEdges('agent', (s: { messages: Array<{ tool_calls?: unknown[] }> }) => ((s.messages.at(-1)?.tool_calls?.length ?? 0) > 0 ? 'tools' : END), { tools: 'tools', [END]: END })
+    .addEdge('tools', 'agent')
+    .compile({ checkpointer: saver });
+  const cfgA = { configurable: { thread_id: 'unit-fixture-lead-1' }, recursionLimit: 24 };
+  await grafoA.invoke({ messages: [new HumanMessage('Oi, quero marcar uma avaliação')] }, cfgA);
+  await grafoA.invoke({ messages: [new HumanMessage('Pode ser às 9h')] }, cfgA);
+
+  // Thread B: um turno que CAIU NO MEIO — dois nós em paralelo, um conclui e o outro lança. O que o primeiro escreveu fica em
+  // checkpoint_writes como escrita pendente (é o que sobra no banco quando o atendimento morre a meio turno).
+  const grafoB = new StateGraph(AgentState)
+    .addNode('a', async () => ({ messages: [new AIMessage('a concluiu')] }))
+    .addNode('b', async () => {
+      throw new Error('b caiu');
+    })
+    .addEdge(START, 'a')
+    .addEdge(START, 'b')
+    .addEdge('a', END)
+    .addEdge('b', END)
+    .compile({ checkpointer: saver });
+  const cfgB = { configurable: { thread_id: 'unit-fixture-lead-2' }, recursionLimit: 24 };
+  await grafoB.invoke({ messages: [new HumanMessage('Bom dia')] }, cfgB).catch(() => undefined);
+  await saver.end();
+
+  const psql = (sql: string) => execFileSync('psql', [url, '-At', '-F', '\t', '-c', sql], { maxBuffer: 1 << 26 }).toString().trim().split('\n').filter(Boolean);
+  const b64 = (col: string) => `encode(${col}, 'base64')`;
+  const tabela = (nome: string, cols: string[], bytea: string[]) =>
+    psql(`select row_to_json(t) from (select ${cols.map((c) => (bytea.includes(c) ? `${b64(c)} as ${c}` : c)).join(', ')} from ${nome} order by 1,2,3,4) t`).map((l) => JSON.parse(l));
+  const out = {
+    _gerado_por: '@langchain/langgraph 1.4.21 + @langchain/langgraph-checkpoint-postgres 1.0.6 (esquema v4, sem task_path)',
+    checkpoints: tabela('checkpoints', ['thread_id', 'checkpoint_ns', 'checkpoint_id', 'parent_checkpoint_id', 'type', 'checkpoint', 'metadata'], []),
+    checkpoint_blobs: tabela('checkpoint_blobs', ['thread_id', 'checkpoint_ns', 'channel', 'version', 'type', 'blob'], ['blob']),
+    checkpoint_writes: tabela('checkpoint_writes', ['thread_id', 'checkpoint_ns', 'checkpoint_id', 'task_id', 'idx', 'channel', 'type', 'blob'], ['blob']),
+  };
+  writeFileSync(saida, JSON.stringify(out));
+  console.log('ok', Object.fromEntries(Object.entries(out).filter(([k]) => !k.startsWith('_')).map(([k, v]) => [k, (v as unknown[]).length])));
+}
+main().catch((e) => { console.error(e); process.exit(1); });
