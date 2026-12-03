@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Doutor Digital no WhatsApp Web",
+  "short_name": "DD no WhatsApp",
+  "version": "0.1.0",
+  "description": "Mostra o cartão do paciente (CRM, franquia e IA) ao lado da conversa aberta no WhatsApp Web. Nunca envia mensagem, nunca clica nem digita no WhatsApp, nunca lê as mensagens.",
+  "minimum_chrome_version": "116",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjelOMlLCBVCp+hgh32ncOVfH/YculQtuNMIt2M/Z10h+L2TesC1Sqf+y8NSGrTdWVbT6mrKSP/hiU8icaL+JdrEEhRF1U5P+sRF3WIDD7q5vDerZVGfTvsFoW0bJaPilZRywTJByMSiCUFJvyaJ7vGmd3UWcHeb+StmIGjjk0UBj4jsc06qD96R/wD11k1Br3BrlWwt0i3jIlLot9aQSwnIgkcvY4dKnNLRIVZlxpkqXj2ESb/FmuREDTqTptD01fm0cr7+HztUzw2mYrRKDjRHVTwwwOXqn24ewFzp8A+5NGHTLld51i1tYMTebIxjhxinRG1XqrTw0v1CAFo0WMwIDAQAB",
+  "permissions": ["sidePanel", "storage"],
+  "host_permissions": ["https://agente-vps.doutordigitalconsultoria.com/*"],
+  "background": { "service_worker": "src/fundo.js" },
+  "action": { "default_title": "Abrir o Doutor Digital" },
+  "side_panel": { "default_path": "src/painel.html" },
+  "options_page": "src/opcoes.html",
+  "content_scripts": [
+    {
+      "matches": ["https://web.whatsapp.com/*"],
+      "js": ["src/seletores.js", "src/leitor.js", "src/conteudo.js"],
+      "run_at": "document_idle",
+      "world": "ISOLATED",
+      "all_frames": false
+    }
+  ]
+}

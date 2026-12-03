@@ -1,0 +1,46 @@
+/**
+ * TODOS os seletores do DOM do WhatsApp Web ficam AQUI, e só aqui. O WhatsApp muda o HTML sem aviso (classes ofuscadas trocam a cada versão);
+ * por isso esta lista prefere atributos que ele precisa manter (`id="main"`, `header`, `title`, `dir`, `role`). Quando um quebrar, o conserto é neste arquivo.
+ *
+ * O QUE SE LÊ (e nada além): o CABEÇALHO da conversa aberta (nome, ou o número quando o contato não está salvo) e, se a pessoa abriu, o painel
+ * «Dados do contato» (o número). NÃO há seletor para mensagens, para o texto delas, para a lista de conversas nem para a caixa de digitação —
+ * e o teste `regras.test.js` falha se aparecer um. Só LEITURA: nenhum seletor daqui é usado para clicar, digitar, focar ou marcar como lida.
+ *
+ * TUDO AQUI É SUPOSIÇÃO a validar no teste de 1 dia na recepção do piloto (ver README). As fixtures em `testes/fixtures/` imitam o que se sabe do
+ * DOM; não são cópia do WhatsApp real. O painel avisa (e o servidor fica sabendo) quando um seletor deixa de achar o que devia.
+ */
+(function (raiz, fabrica) {
+  var api = fabrica();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else raiz.DDSeletores = api;
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  return Object.freeze({
+    /** O painel da conversa aberta. Sem ele, nenhuma conversa está aberta (isto é NORMAL, não é erro). */
+    PAINEL_CONVERSA: '#main',
+
+    /** O cabeçalho da conversa aberta. Com o painel aberto e sem cabeçalho, o WhatsApp mudou: é erro. */
+    CABECALHO: '#main header',
+
+    /** O nome (ou número) no cabeçalho, do mais específico para o mais genérico: o primeiro com texto vale. */
+    NOME_CABECALHO: Object.freeze([
+      '[data-testid="conversation-info-header-chat-title"]',
+      'span[dir="auto"][title]',
+      'div[role="button"] span[dir="auto"]',
+      'span[dir="auto"]',
+    ]),
+
+    /** O painel «Dados do contato», só se a pessoa abriu (clicando no cabeçalho). Onde mora o número de quem está salvo na agenda. */
+    PAINEL_CONTATO: Object.freeze(['[data-testid="contact-info-drawer"]']),
+
+    /** Painel de GRUPO (ou outro que não é de uma pessoa): o telefone dele nunca vale, os números ali são de participantes. */
+    PAINEL_DE_GRUPO: /dados do grupo|group info|\d+\s+participantes|\d+\s+participants/i,
+
+    /** Dentro do painel de contato, os textos que podem ser o número. */
+    TEXTO_NO_PAINEL_CONTATO: 'span[dir="auto"], span[title], div[dir="auto"]',
+
+    /** Um telefone como o WhatsApp o mostra: «+55 94 98432-5883». */
+    TELEFONE: /^\+\d[\d\s().-]{9,}$/,
+  });
+});
