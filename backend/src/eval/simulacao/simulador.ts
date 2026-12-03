@@ -17,7 +17,7 @@ import { horaDeVoltar, REGRAS_DO_PACIENTE, type Persona } from './personas.js';
 
 export interface Dependencias {
   /** O prompt de sistema do turno (compositor da produção na simulação de verdade). */
-  montarSistema: (ultimaDoPaciente: string, primeiroTurno: boolean) => Promise<SystemMessage>;
+  montarSistema: (ultimaDoPaciente: string, primeiroTurno: boolean, contexto?: { turnos: readonly TurnoSimulado[]; dias: number }) => Promise<SystemMessage>;
   /** UMA chamada ao modelo da Sofia, com as ferramentas. */
   sofia: (mensagens: BaseMessage[]) => Promise<AIMessage>;
   /** O modelo-paciente: recebe o sistema (persona) e a conversa vista pelo paciente, devolve a próxima fala. */
@@ -89,7 +89,7 @@ export async function simular(persona: Persona, deps: Dependencias, opts: Opcoes
 
     // — fala da Sofia, com as voltas de ferramenta (emuladas) —
     const falasDoPaciente = turnos.filter((t) => t.de === 'paciente').map((t) => t.texto);
-    const mensagens: BaseMessage[] = [await deps.montarSistema(fala, n === 1), ...comoSofia(turnos)];
+    const mensagens: BaseMessage[] = [await deps.montarSistema(fala, n === 1, { turnos, dias: estado.dias }), ...comoSofia(turnos)];
     const chamadas: ChamadaRegistrada[] = [];
     let resposta = await deps.sofia(mensagens);
     let paradaPeloCusto = false;

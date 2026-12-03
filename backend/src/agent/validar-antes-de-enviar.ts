@@ -8,6 +8,7 @@
  */
 import { SystemMessage } from '@langchain/core/messages';
 import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
+import { etapaNoEstadoEstado } from './etapa-da-conversa.js';
 import type { Achado } from './validar-resposta.js';
 
 export const ID_VALIDAR_ANTES_DE_ENVIAR = 'validar-antes-de-enviar';
@@ -51,5 +52,6 @@ export function decidirDaValidacao(estado: Estado, achados: readonly Achado[], v
 
 /** Um passo a mais no grafo (agent → validar → agent → …) gasta uma rodada do limite: com a chave em seco/ligado o limite sobe de 24 para 26. */
 export function limiteDeRecursao(slug: string): number {
-  return validarAntesDeEnviarEstado(slug) === 'desligado' ? 24 : 26;
+  // `etapa-no-estado` ligada põe o nó `situar` na frente do agente: mais um superstep por turno
+  return 24 + (validarAntesDeEnviarEstado(slug) === 'desligado' ? 0 : 2) + (etapaNoEstadoEstado(slug) === 'ligado' ? 1 : 0);
 }

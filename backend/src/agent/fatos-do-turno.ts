@@ -30,8 +30,6 @@ export interface FatosDoTurno {
   sinalGerado?: { valorReais: number | null };
   /** O que o modelo declarou ao encerrar com a ferramenta `responder` (PR 3, chave `resposta-estruturada`). */
   resposta?: RespostaEstruturada;
-  /** Reservado ao PR 4 (etapa da conversa). */
-  etapa?: string;
 }
 
 /** Junta os fatos do MESMO turno; fatos de outro turno são substituídos. */
@@ -140,6 +138,8 @@ export function gravarFatosDasFerramentas(tools: DynamicStructuredTool[], record
           messages: [new ToolMessage({ content: resultado, name: tool.name, tool_call_id: chamada.id })],
           fatosDoTurno: { traceId: recorder.traceId, ...fatos },
           flowVersion: FLOW_VERSION_ATUAL,
+          // o carimbo da consulta (PR 4): é por ele que a conversa sabe, dias depois, que a lista de horários envelheceu
+          ...(fatos.horariosOferecidos?.length ? { consultaDeHorarios: { em: new Date().toISOString(), horarios: fatos.horariosOferecidos } } : {}),
         },
       }) as never;
     };

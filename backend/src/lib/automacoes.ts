@@ -1104,6 +1104,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/agent/responder-tool.ts',
   },
   {
+    id: 'etapa-no-estado',
+    chave: 'ETAPA_NO_ESTADO_SLUGS',
+    nome: 'A Sofia sabe em que etapa a conversa está (calculada pelo código) e não oferece horário vencido',
+    oQueFaz:
+      'Antes de cada resposta um passo SEM modelo calcula a etapa do atendimento (acolher, qualificar, oferecer, confirmar, pagar, agendado, paciente, pós-consulta) a partir do cartão, da consulta da franquia e do que as ferramentas provaram, e grava no estado do thread. O fim do prompt ganha um bloco curto da etapa e duas trocas de exemplo (escolhidas por regra fixa, sem busca por semelhança). Consequências: a Sofia não escreve dia/horário sem ter consultado a agenda; se o paciente volta mais de 12 horas depois, os horários da consulta antiga não valem e ela consulta de novo; agendar_consulta só marca com a agenda fresca e o aceite do paciente. Com «Conferir a resposta antes de enviar» ligada, citar horário que só existe numa consulta vencida volta ao agente uma vez.',
+    pegadinha:
+      'SEM «só no papel»: nasce DESLIGADA e vale na hora em que liga (desligar volta ao de antes em até 30 s). O bloco e os exemplos entram só no FIM do prompt (o prefixo cacheado e a lista de ferramentas não mudam). O passo «🧭 etapa: X (motivo)» aparece no histórico de toda execução, e «🧭 agendar_consulta recusado pela etapa» quando a trava age: é o que se vigia nas primeiras horas (taxa de «Consulta marcada» da unidade contra a semana anterior). Thread antigo segue igual (os campos novos são opcionais; sem carimbo da consulta a idade é desconhecida e nada vence). A recusa de agendar é a mesma de quem adia a confirmação: a Sofia corrige na própria volta.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/etapa-da-conversa.ts',
+  },
+  {
     id: 'erro-passa-a-equipe',
     chave: 'ERRO_PASSA_A_EQUIPE_SLUGS',
     nome: 'Se a IA cair, a conversa vai para a equipe (em vez de pedir ao paciente que repita)',
