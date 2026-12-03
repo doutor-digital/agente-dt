@@ -20,7 +20,7 @@ function unidade(over: Partial<Unit> = {}): Unit {
 test('pt-BR: a linha de idioma manda responder NO idioma de quem escreve em outro, sem mudar preço/endereço/nomes — e está no prefixo estável', () => {
   const { estavel, resto } = composeSystemPromptEmPartes({ unit: unidade(), agentConfigPrompt: 'Manual.' });
   const t = estavel.replace(/\s+/g, ' ');
-  assert.match(t, /Idioma: português do Brasil\. Use "você", evite "tu\/vós"\. Se o paciente escrever uma MENSAGEM de verdade em OUTRO idioma \(espanhol, inglês…\), responda NESSE idioma/);
+  assert.match(t, /Idioma: português do Brasil\. Use "você", evite "tu\/vós"\. Se o paciente escrever uma MENSAGEM de verdade em OUTRO idioma \(espanhol, inglês…\), responda NESSE idioma em TODAS as falas, também ao listar horários e ao confirmar o agendamento \(as ferramentas devolvem português: traduza\)/);
   assert.match(t, /Valores, endereço e nomes da clínica continuam os mesmos/);
   assert.ok(!resto.includes('NESSE idioma'), 'no bloco dinâmico quebraria o cache');
 });
