@@ -28,6 +28,9 @@ function preparar() {
 chrome.runtime.onInstalled.addListener(preparar);
 chrome.runtime.onStartup.addListener(preparar);
 
+// aba fechada: sai da lista (senão ela só cresce, e um id reaproveitado nunca teria o painel ligado)
+chrome.tabs.onRemoved.addListener(function (id) { delete habilitadas[id]; });
+
 chrome.runtime.onMessage.addListener(function (msg, quem) {
   if (msg && msg.tipo === 'leitura' && quem && quem.tab && typeof quem.tab.id === 'number' && !habilitadas[quem.tab.id]) {
     habilitadas[quem.tab.id] = true;

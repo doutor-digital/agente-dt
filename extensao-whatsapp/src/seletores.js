@@ -31,6 +31,13 @@
       'span[dir="auto"]',
     ]),
 
+    /** Os primeiros seletores de NOME_CABECALHO são específicos (título do cabeçalho): o que eles acham é o nome, mesmo que o contato se chame «Online». O filtro de status só vale nos genéricos. */
+    NOME_CABECALHO_ESPECIFICOS: 2,
+
+    /** Texto de ESTADO que mora ao lado do nome no cabeçalho («online», «digitando…»): nunca é o nome da pessoa.
+     *  É uma lista de frases CONHECIDAS (pt/en): se o WhatsApp trouxer outra, ela ainda pode ser lida como nome (e o servidor devolve «sem conversa» ou a pergunta de candidatos); manter em dia no teste de 1 dia. */
+    TEXTO_DE_STATUS: /^(online|digitando(\.{3}|…)?|gravando( [aá]udio)?(\.{3}|…)?|typing(\.{3}|…)?|recording( audio)?(\.{3}|…)?|vis(to|ta) por [uú]ltimo.*|[uú]ltima vez.*|last seen.*|clique (aqui )?para.*|click (here )?(for|to).*|.+ (est[áa]|est[ãa]o) (digitando|gravando).*|.+ (is|are) (typing|recording).*)$/i,
+
     /** O painel «Dados do contato», só se a pessoa abriu (clicando no cabeçalho). Onde mora o número de quem está salvo na agenda. */
     PAINEL_CONTATO: Object.freeze(['[data-testid="contact-info-drawer"]']),
 
