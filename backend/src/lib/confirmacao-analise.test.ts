@@ -436,3 +436,18 @@ test('nome bate: título genérico nunca bate com cartão de mesmo nome genéric
   assert.equal(A.nomeBate('Retorno', ['Retorno']), false);
   assert.equal(A.nomeBate('Maria Retorno', ['Maria']), true);
 });
+
+test('títulos de tratamento (Dona, Seu, Senhor(a), Doutor(a)) não são o primeiro nome', () => {
+  assert.equal(A.nomeBate('Dona Maria Souza', ['Maria']), true);
+  assert.equal(A.nomeBate('Seu João', ['João Silva']), true);
+  assert.equal(A.nomeBate('Senhora Ana', ['Ana']), true);
+  assert.equal(A.nomeBate('Doutor Pedro Lima', ['Pedro']), true);
+  assert.equal(A.nomeBate('Doutora Carla', ['Carla Dias']), true);
+  assert.equal(A.nomeClaro('Dona Maria'), true);
+  assert.equal(A.nomeClaro('Senhor'), false);
+  assert.equal(A.nomeClaro('Dona'), false);
+});
+
+test('motivo novo: telefone com cartão ganho/de outro funil com outro nome', () => {
+  assert.equal(A.motivo('cartao-adiante-outro-nome').texto, 'o telefone tem cartão ganho ou de outro funil com outro nome: confira');
+});

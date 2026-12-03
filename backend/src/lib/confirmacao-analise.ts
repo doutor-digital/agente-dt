@@ -86,7 +86,7 @@ export type MotivoDeRecusa =
   | 'cancelamento-na-descricao';
 
 /** O que a equipe lê: curto, sem jargão. Usado no grupo e na nota do cartão. */
-export const TEXTO_DO_MOTIVO: Readonly<Record<MotivoDeRecusa | 'nome-duvidoso' | 'nome-nao-bate' | 'cartao-adiante' | 'conflito-tramitacao' | 'modelo' | 'meta-recusou' | 'incerto', string>> = {
+export const TEXTO_DO_MOTIVO: Readonly<Record<MotivoDeRecusa | 'nome-duvidoso' | 'nome-nao-bate' | 'cartao-adiante' | 'cartao-adiante-outro-nome' | 'conflito-tramitacao' | 'modelo' | 'meta-recusou' | 'incerto', string>> = {
   'sem-telefone': 'sem telefone',
   'telefone-invalido': 'telefone inválido (não é celular com DDD)',
   'telefones-diferentes': 'mais de um telefone na descrição',
@@ -99,6 +99,7 @@ export const TEXTO_DO_MOTIVO: Readonly<Record<MotivoDeRecusa | 'nome-duvidoso' |
   'conflito-tramitacao': 'duas análises para o mesmo cliente no Tramitação: confira',
   'cancelamento-na-descricao': 'a descrição fala em cancelamento/falta — confira',
   'cartao-adiante': 'o cliente já tem cartão adiante da análise (Compareceu, Contrato, ganho ou em outro funil)',
+  'cartao-adiante-outro-nome': 'o telefone tem cartão ganho ou de outro funil com outro nome: confira',
   modelo: 'modelo não aprovado',
   'meta-recusou': 'a Meta recusou o envio',
   incerto: 'não sei se saiu (a Meta não respondeu)',
@@ -433,7 +434,7 @@ export function notaNaoEnviada(a: AnaliseLida, cfg: ConfigDaUnidade, motivos: st
 /** Palavras do nome, sem acento e em minúsculo ("Maria de Jesus" → maria, de, jesus). */
 const palavrasDoNome = (n: string): string[] => SEM_ACENTO(n).toLowerCase().split(/[^a-z]+/).filter((t) => t.length >= 2);
 
-const TITULOS = ['dr', 'dra', 'sr', 'sra'];
+const TITULOS = ['dr', 'dra', 'doutor', 'doutora', 'sr', 'sra', 'srta', 'senhor', 'senhora', 'seu', 'dona'];
 const primeiroNome = (n: string | null | undefined): string | null => palavrasDoNome(n ?? '').find((t) => !TITULOS.includes(t)) ?? null;
 
 /**

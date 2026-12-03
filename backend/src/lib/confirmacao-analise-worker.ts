@@ -3,9 +3,10 @@
  *
  * Quando a equipe marca a análise na agenda do Tramitação (atividade Event ou Task, título começando com "Atendimento"), a cada 10 min este worker:
  *  1. acha os cartões do cliente no Kommo, pelo telefone da descrição, e confere que o primeiro nome do título bate com o do cartão/contato:
- *     - cartão GANHO, ou ABERTO em outro funil que não o Comercial, do mesmo nome: NÃO envia («parabéns pelo primeiro passo» a quem já fechou
- *       contrato é o que a trava `cartao-adiante` existe para impedir) e o grupo é avisado;
- *     - cartão aberto no Comercial: nome que não bate com o título, NÃO envia (telefone de família); bate, envia e move/anota o cartão;
+ *     - cartão aberto no Comercial: nome que não bate com o título, NÃO envia (telefone de família); bate, envia e move/anota o cartão (quem já passou
+ *       da análise não recebe: regra da etapa);
+ *     - SEM cartão aberto, mas com cartão GANHO ou aberto em outro funil: NÃO envia, qualquer que seja o nome («parabéns pelo primeiro passo» a quem já
+ *       fechou contrato é o que a trava `cartao-adiante` existe para impedir; na dúvida, não envia) e o grupo é avisado;
  *     - só cartão PERDIDO, ou nenhum cartão: ENVIA (cliente antigo que voltou), desde que o nome do título seja claro; sem mover nem anotar;
  *  2. confere na Meta que o modelo `confirmacao_analise_agendada` está APROVADO e com o texto que temos;
  *  3. manda o modelo pelo WhatsApp oficial;
@@ -232,7 +233,7 @@ async function acharCartoes(deps: DepsDoCiclo, cfg: ConfigDaUnidade, chave: stri
   }
 }
 
-/** O cartão do mesmo nome do título que já passou da análise (ganho ou em outro funil), se houver: com ele, a confirmação NÃO sai. */
+/** O cartão GANHO / de outro funil do mesmo nome do título, se houver (o cliente já passou da análise). */
 function cartaoAdiante(busca: Busca, nomeDoTitulo: string): Cartao | null {
   if (busca.tipo !== 'achados') return null;
   const c = busca.adiante.find((x) => nomeBate(nomeDoTitulo, x.nomes));
@@ -240,14 +241,14 @@ function cartaoAdiante(busca: Busca, nomeDoTitulo: string): Cartao | null {
 }
 
 /**
- * Para o aviso do grupo, quando não há cartão aberto no Comercial: o telefone tem um cartão PERDIDO do mesmo nome (cliente antigo que voltou) ou não
- * tem nada. `undefined` = não afirmo nada («sem cartão» seria falso ou não deu para conferir): o aviso fica sem o parêntese, nunca dizendo «sem cartão»
- * de quem pode ter (cartão que virou ganho ou foi para outro funil depois do envio; busca que falhou).
+ * Para o aviso do grupo, quando não há cartão aberto do cliente no Comercial. SÓ diz «sem cartão» quando a busca não achou cartão NENHUM no telefone;
+ * se o telefone só tem cartão perdido, diz isso. `undefined` = não afirmo nada (há cartão aberto que não casou, ganho ou de outro funil, ou a busca
+ * falhou): o aviso fica sem o parêntese, nunca dizendo «sem cartão» de quem pode ter.
  */
-function semCartaoDe(busca: Busca | null, nomeDoTitulo: string): SemCartao | undefined {
-  if (busca?.tipo !== 'achados' && busca?.tipo !== 'nenhum') return undefined;
-  if (busca.tipo === 'achados' && cartaoAdiante(busca, nomeDoTitulo)) return undefined;
-  return busca.tipo === 'achados' && busca.perdidos.some((x) => nomeBate(nomeDoTitulo, x.nomes)) ? 'so-perdido' : 'nenhum';
+function semCartaoDe(busca: Busca | null): SemCartao | undefined {
+  if (busca?.tipo === 'nenhum') return 'nenhum';
+  if (busca?.tipo === 'achados' && busca.candidatos.length === 0 && busca.adiante.length === 0) return 'so-perdido';
+  return undefined;
 }
 
 /** Dos cartões abertos, o MAIS RECENTE cujo nome (ou o do contato) bate com o primeiro nome do título; nenhum bate = null. */
@@ -486,7 +487,7 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
     const cartao = b?.tipo === 'achados' ? escolherCartao(b.candidatos, a.nome) : null;
     // o cartão sumiu depois do envio (contato mesclado ou apagado, nome trocado): encerra o passo em vez de procurar de 10 em 10 min
     if (semCartao && !cartao) await deps.marcas.marcar(dono, kMarca(a.epoch, 'cartao'));
-    await aposOEnvio(ctx, deps, rodada, r, a, marcas, dono, cartao, remarcada, semCartaoDe(b, a.nome));
+    await aposOEnvio(ctx, deps, rodada, r, a, marcas, dono, cartao, remarcada, semCartaoDe(b));
     return;
   }
   if (marcas.has(kMarca(a.epoch, 'falhou')) || marcas.has(kMarca(a.epoch, 'enviando'))) {
@@ -503,27 +504,34 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
     return;
   }
   // Decisão do João (02–03/12): o que o telefone já tem no Kommo decide.
-  //  - cartão GANHO, ou ABERTO em outro funil, do mesmo nome do título: o cliente já passou da análise → NÃO envia, o grupo sabe (`cartao-adiante`);
+  //  - cartão ABERTO no Comercial: segue a regra da etapa (3b), como na main;
+  //  - sem cartão aberto, com cartão GANHO ou aberto em OUTRO funil: NÃO envia, o grupo sabe (nome igual: `cartao-adiante`; nome diferente: `cartao-adiante-outro-nome`, «confira»);
   //  - só PERDIDO, ou nenhum cartão: cliente antigo que voltou → confirma, desde que o telefone esteja claro (já garantido acima) e o nome do título
-  //    também. Sem cartão aberto não há o que mover nem onde anotar; o aviso do grupo diz que o cliente está sem cartão (ou só com cartão perdido).
+  //    também. Sem cartão aberto não há o que mover nem onde anotar; o aviso do grupo diz «sem cartão» (nenhum cartão) ou «só tem cartão perdido».
   let cartao: Cartao | null = null;
-  const adiante = cartaoAdiante(busca, a.nome);
-  if (adiante) {
-    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('cartao-adiante')], adiante, { nota: null, remarcada });
-    return;
-  }
   if (busca.tipo === 'achados' && busca.candidatos.length > 0) {
-    // o primeiro nome do título tem de bater com o do cartão ou do contato: telefone de família (mãe e filha) já mandou confirmação ao cartão errado
+    // Há cartão ABERTO no Comercial: vale a regra da etapa (3b abaixo: quem já passou da análise não recebe). Cartão ganho/de outro funil NÃO trava
+    // por si só quando há cartão aberto. O primeiro nome do título tem de bater com o do cartão ou do contato: telefone de família (mãe e filha)
+    // já mandou confirmação ao cartão errado.
     cartao = escolherCartao(busca.candidatos, a.nome);
     if (!cartao) {
       await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('nome-nao-bate')], null, { nota: null, remarcada });
       return;
     }
+  } else if (busca.tipo === 'achados' && busca.adiante.length > 0) {
+    // Sem cartão aberto, mas o telefone tem cartão GANHO ou aberto em OUTRO funil. Na dúvida NÃO envia («parabéns pelo primeiro passo» a quem já
+    // assinou): nome igual = o cliente já passou da análise; nome diferente (outra pessoa da família, apelido, erro de digitação, nome do processo no
+    // cartão) = não dá para saber, a equipe confere.
+    const igual = cartaoAdiante(busca, a.nome);
+    const lead = igual ?? { lead: busca.adiante[0]!.lead, abertos: 0 };
+    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo(igual ? 'cartao-adiante' : 'cartao-adiante-outro-nome')], lead, { nota: null, remarcada });
+    return;
   } else if (!nomeClaro(a.nome)) {
+    // só perdido, ou nenhum cartão: cliente antigo que voltou; sem cartão aberto não há contra o que conferir o nome
     await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('nome-duvidoso')], null, { nota: null, remarcada });
     return;
   }
-  const semCartao = semCartaoDe(busca, a.nome);
+  const semCartao = semCartaoDe(busca);
 
   // 3b. as etapas do funil: sem elas (ou com a etapa de destino errada) não dá para saber se o cliente já passou da análise (só há o que conferir com cartão)
   let etapas: { statuses: KommoPipelineStatus[]; ok: boolean } | null = null;
