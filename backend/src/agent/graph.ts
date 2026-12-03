@@ -30,7 +30,7 @@ import { decidirPorFalhaDoModelo, erroPassaAEquipeEstado, textoQuandoAIANaoRespo
 import { deveTentarDeNovo } from './politica-de-falha.js';
 import { FLOW_VERSION_ATUAL, fatosDoTurnoAtual, gravarFatosDasFerramentas } from './fatos-do-turno.js';
 import { comInstrucaoNoFim, decidirDaValidacao, validarAntesDeEnviarEstado } from './validar-antes-de-enviar.js';
-import { calcularEtapa, etapaNoEstadoEstado, podeAgendar, textoDaEtapaNoPrompt, travarAgendamentoPelaEtapa, type MensagemSimples, type ResultadoDaEtapa } from './etapa-da-conversa.js';
+import { calcularEtapa, etapaNoEstadoEstado, podeAgendar, textoDaEtapaNoPrompt, travarAgendamentoPelaEtapa, type MensagemSimples, type ResultadoDaEtapa, type SituacaoDoComprovante } from './etapa-da-conversa.js';
 import { consultaDoLead } from '../services/agenda-reconcile.service.js';
 import { estadoEtapaDoLead } from '../services/lead-stage.service.js';
 import { instrucaoDeCorrecao, validarResposta } from './validar-resposta.js';
@@ -1021,7 +1021,16 @@ export async function buildAgentGraph(
       const etapaDoTurno: ResultadoDaEtapa = consultouNesteTurno
         ? { ...paraEtapa.atual, consultaVelha: false, consultouAgenda: true, idadeDaConsultaHoras: 0, horariosVencidos: [] }
         : paraEtapa.atual;
-      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId));
+      // o que o CÓDIGO decidiu sobre o comprovante (só ele sabe se «não peça de novo» vale)
+      const a = comprovante.analise;
+      const situacaoDoComprovante: SituacaoDoComprovante = a?.aceito
+        ? { situacao: 'aceito' }
+        : a?.falha
+          ? { situacao: 'recusado', codigo: a.falha.codigo, destino: a.falha.destino }
+          : unit.spineBookingRequiresPayment
+            ? { situacao: 'desconhecida' }
+            : { situacao: 'sem_analise' };
+      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId), situacaoDoComprovante);
       // as listas que o paciente viu e ainda valem: a do estado (já somada por turno) e o que as consultas DESTE turno devolveram
       const listasVistas = [...new Set([...(state.consultaDeHorarios?.horarios ?? []), ...(fatosAgora?.horariosOferecidos ?? [])])];
       // quem já está marcado, é paciente ou já passou tem as próprias travas: a conferência do horário é de quem está negociando

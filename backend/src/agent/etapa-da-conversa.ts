@@ -257,6 +257,8 @@ const VERBO_DE_MARCAR = /(?<![a-z])(?:posso|vou|quer que eu|quer|confirm|reserv|
 
 function umaPerguntaPedeAceite(q: string, antes: string): boolean {
   if (/(?<![a-z])(?:aguard|retorn|respond|te aviso|fico no|com calma|mes que vem|alguma coisa|assim que)/.test(q)) return false;
+  // «Quer que eu veja OUTRO dia/horário?»: oferece alternativa, o «sim» não aceita o horário que veio antes
+  if (/(?<![a-z])(?:outro|outra|outros|outras)\s+(?:dia|dias|horario|horarios|data|datas|opcao|opcoes|hora)(?![a-z])|mais (?:cedo|tarde)|(?<![a-z])(?:ver|veja|olhar|olho|procurar|procuro) (?:mais )?(?:outro|outra)/.test(q) && !/(?:reserv|marc|agend|confirm)/.test(q)) return false;
   // «te mostrar os horários?», «te explicar?», «te chamar?»: pedem licença para falar, não para marcar
   if (/(?:mostr|ver (?:os )?horario|explic|perguntar|ajudar|chamar|falar|passar|mandar|enviar)/.test(q) && !/(?:reserv|marc|agend|confirm|fech)/.test(q)) return false;
   // «qual fica melhor?», «prefere 13h ou 14h?»: pergunta de ESCOLHA, o «sim» não escolhe nada
@@ -269,7 +271,20 @@ function umaPerguntaPedeAceite(q: string, antes: string): boolean {
   return q.trim().split(/\s+/).length <= 6 && /(?<![a-z])(?:topa|pode ser|fica bom|combinado|fechado|bora|vamos|tudo bem assim)(?![a-z])/.test(q) && HORARIO_NA_FRASE.test(antes);
 }
 /** O paciente adia, ressalva ou vai consultar outra pessoa («te retorno à tarde», «preciso de mais informações», «vou falar com minha mãe»): desliga o aceite. */
-const RESSALVA = /(?<![a-z])(?:te retorno|retorno a tarde|te aviso|ainda tenho duvida|vou pensar|vou falar com|vou conversar com|vou ver com|vou consultar)(?![a-z])|(?<![a-z])(?:preciso de|quero|queria) (?:mais )?informac/;
+const RESSALVA = new RegExp(
+  [
+    // adia ou vai consultar outra pessoa
+    'te retorno|retorno a tarde|te aviso|ainda tenho duvida|vou pensar|vou falar com|vou conversar com|vou ver com|vou consultar',
+    // pede informação antes de decidir
+    '(?:preciso de|quero|queria) (?:mais )?informacao|(?:mais )?informacoes|quero saber mais|queria saber mais|saber mais sobre|(?<!sem )(?<!nenhuma )(?<!nao tenho )duvida',
+    // condicional: o «sim» vem com condição
+    'so se|se for(?! possivel)|depende|desde que',
+    // dinheiro ou espera
+    'caro|puxado|sem condicoes|nao tenho (?:o )?dinheiro|sem dinheiro|nao tenho como pagar|vou esperar|mes que vem',
+  ]
+    .map((x) => `(?<![a-z])(?:${x})(?![a-z])`)
+    .join('|'),
+);
 
 /** Uma palavra de aceite só vale numa resposta CURTA («sim», «pode ser esse mesmo»): «Sim minha mãe passa pomada…» responde a outra pergunta. */
 const MAX_PALAVRAS_DO_ACEITE = 4;
@@ -420,9 +435,13 @@ export function calcularEtapa(e: EntradaDaEtapa): ResultadoDaEtapa {
 
   // Cancelada: a franquia diz «cancelada» OU o último evento da conversa é o cancelamento (e nada foi marcado depois). Nesse caso a data que ficou no
   // cartão é de uma consulta que não existe mais: não é «agendado» (remarcar o quê?) nem «pós-consulta» (perguntar como foi o que não houve).
-  const marcouDepois = iMarcou >= 0 && iMarcou > iCancelou;
+  // «Não compareceu»/«Desmarcou» com a data PASSADA no cartão: a consulta não aconteceu. Não é pós-consulta («pergunte como foi») nem «agendado»
+  // (nem a marcação que a própria Sofia fez antes, nem a da franquia, valem: ela já passou sem comparecimento); segue a conversa e a Sofia reoferece.
+  const faltouPassada =
+    ETAPA_SEM_CONSULTA.test(e.cartao?.etapaDoCartao ?? '') && !!e.cartao?.consultaNoCartao && passou(e.cartao.consultaNoCartao, e.agoraLocal);
+  const marcouDepois = !faltouPassada && iMarcou >= 0 && iMarcou > iCancelou;
   const cancelada = !marcouDepois && (e.consultaMarcada?.estado === 'cancelada' || iCancelou >= 0);
-  const marcada = e.consultaMarcada && e.consultaMarcada.estado !== 'cancelada' ? e.consultaMarcada : null;
+  const marcada = !faltouPassada && e.consultaMarcada && e.consultaMarcada.estado !== 'cancelada' ? e.consultaMarcada : null;
   if (marcada?.quando) {
     return passou(marcada.quando, e.agoraLocal) ? r('pos_consulta', 'a consulta marcada já passou') : r('agendado', 'consulta marcada ainda por vir');
   }
@@ -430,7 +449,7 @@ export function calcularEtapa(e: EntradaDaEtapa): ResultadoDaEtapa {
   // «paciente» só no funil de tratamento ou ganho (142). «Agendado» e as etapas depois dele (inclusive «Não compareceu») NÃO são paciente: sem data
   // de consulta no cartão, seguem o que a conversa mostra.
   if (e.cartao?.ehPaciente) return r('paciente', 'o cartão está no funil de tratamento ou ganho');
-  const noCartao = cancelada ? null : (e.cartao?.consultaNoCartao ?? null);
+  const noCartao = cancelada || faltouPassada ? null : (e.cartao?.consultaNoCartao ?? null);
   if (noCartao && passou(noCartao, e.agoraLocal)) return r('pos_consulta', 'a consulta do cartão já passou');
   if (noCartao) return r('agendado', 'consulta no cartão ainda por vir');
   // «Agendado» (ou depois) sem data legível e sem franquia que diga o contrário: já tem consulta; não vender de novo. Quem faltou/desmarcou NÃO tem.
@@ -463,15 +482,46 @@ const PROXIMO_PASSO: Record<Etapa, string> = {
   pagar: 'O link/Pix do sinal já foi enviado: não gere de novo. Aguarde o comprovante e siga as regras de pagamento da unidade.',
   agendado: 'A consulta já está marcada: oriente e tire dúvidas. Não ofereça outros horários nem marque de novo; se ele quiser mudar, use remarcar_consulta.',
   paciente: 'Ele já é paciente da clínica: atenda como paciente, sem vender avaliação.',
-  pos_consulta: 'A consulta dele já passou: pergunte como foi e ofereça o próximo passo; não confirme nem repita o horário antigo.',
+  pos_consulta: 'A consulta dele já passou: se foi, pergunte como foi e ofereça o próximo passo; se ele faltou, ofereça um novo horário pela agenda (consultar_horarios). Não confirme nem repita o horário antigo.',
 };
 
+/**
+ * O que o CÓDIGO decidiu sobre o comprovante (lib/comprovante-pix.ts, `analisarConversa`): só ele diz se «não peça de novo» é verdade.
+ * `desconhecida` = o texto do bloco não afirma nada (o nó `situar` roda antes da análise; unidade sem taxa de reserva não tem análise).
+ */
+export type SituacaoDoComprovante =
+  | { situacao: 'aceito' }
+  | { situacao: 'recusado'; codigo: string; destino: 'reenviar' | 'equipe' }
+  | { situacao: 'desconhecida' }
+  /** a unidade não tem conferência por código (sem taxa de reserva): vale o texto de sempre, as regras de pagamento dela */
+  | { situacao: 'sem_analise' };
+
+/** O que falta, por código da recusa (para a Sofia dizer ao paciente sem jargão). */
+function oQueFaltaNoComprovante(codigo: string): string {
+  if (codigo === 'sem_valor' || codigo === 'valor_menor') return 'o valor (tem que ser a taxa de reserva inteira)';
+  if (codigo === 'sem_favorecido' || codigo === 'favorecido_diferente' || codigo === 'documento_diferente') return 'o destinatário (o Pix tem que ser para a chave da clínica)';
+  if (codigo === 'sem_data' || codigo === 'comprovante_velho' || codigo === 'e2e_no_futuro') return 'a data (tem que ser um Pix recente)';
+  return 'um comprovante legível do Pix feito para a chave da clínica';
+}
+
 /** `pagar` que veio do COMPROVANTE (taxa de reserva, Boa Vista): o comprovante JÁ chegou; não existe «Pix do sinal enviado» nem o que aguardar. */
-const PASSO_DO_COMPROVANTE =
-  'O paciente já mandou o comprovante: não peça de novo. Siga as regras de pagamento da unidade e, se o comprovante vale, marque com agendar_consulta; só diga que marcou depois que a ferramenta devolver.';
+export function passoDoComprovante(c: SituacaoDoComprovante): string {
+  if (c.situacao === 'sem_analise') {
+    return 'O paciente já mandou o comprovante: siga as regras de pagamento da unidade e, se elas mandam marcar com ele, marque com agendar_consulta; só diga que marcou depois que a ferramenta devolver.';
+  }
+  if (c.situacao === 'aceito') {
+    return 'O paciente já mandou o comprovante e o código o ACEITOU: não peça de novo. Siga as regras de pagamento da unidade e marque com agendar_consulta; só diga que marcou depois que a ferramenta devolver.';
+  }
+  if (c.situacao === 'recusado') {
+    return c.destino === 'equipe'
+      ? 'O paciente mandou um comprovante que o código NÃO aceitou e a equipe da clínica vai conferir: não marque, não prometa a marcação e diga que a equipe confere e retorna. Não explique motivos técnicos.'
+      : `O paciente mandou um comprovante que o código NÃO aceitou: não marque. Diga com gentileza o que falta (${oQueFaltaNoComprovante(c.codigo)}) e peça o comprovante certo. Não explique motivos técnicos.`;
+  }
+  return 'O paciente mandou um comprovante, mas você ainda não sabe se o código o aceitou: não prometa a marcação. A conferência acontece ao chamar agendar_consulta; se ela recusar, diga o que falta e peça o comprovante certo; só diga que marcou depois que a ferramenta devolver.';
+}
 
 /** O bloco curto da etapa (vai no FIM do prompt, depois do que é cacheado). */
-export function blocoDaEtapa(r: ResultadoDaEtapa): string {
+export function blocoDaEtapa(r: ResultadoDaEtapa, comprovante: SituacaoDoComprovante = { situacao: 'desconhecida' }): string {
   const agenda = r.consultaVelha
     ? `A última consulta à agenda tem ${Math.floor(r.idadeDaConsultaHoras ?? HORAS_ATE_VENCER)} h e está VENCIDA: os horários dela não valem mais (outro paciente pode ter ocupado). ` +
       'Antes de citar, repetir ou confirmar QUALQUER horário, chame consultar_horarios de novo e use só a lista nova. Se o paciente pergunta "ainda tem aquele horário?", a resposta vem da consulta nova.'
@@ -482,7 +532,7 @@ export function blocoDaEtapa(r: ResultadoDaEtapa): string {
         : '';
   return [
     '<etapa_da_conversa>',
-    `Etapa: ${r.etapa} — ${r.etapa === 'pagar' && r.comprovanteDepoisDaOferta ? PASSO_DO_COMPROVANTE : PROXIMO_PASSO[r.etapa]}`,
+    `Etapa: ${r.etapa} — ${r.etapa === 'pagar' && r.comprovanteDepoisDaOferta ? passoDoComprovante(comprovante) : PROXIMO_PASSO[r.etapa]}`,
     agenda,
     'Isto é apoio: as regras da unidade valem mais.',
     '</etapa_da_conversa>',
@@ -568,6 +618,10 @@ export const EXEMPLOS_DA_ETAPA: Partial<Record<Etapa, ReadonlyArray<readonly [st
 export const EXEMPLOS_PAGAR_COM_COMPROVANTE: ReadonlyArray<readonly [string, string]> = [
   ['[comprovante enviado]', '[segue as regras de pagamento da unidade e, se o comprovante vale, chama agendar_consulta e SÓ DEPOIS, com o que ela devolveu] Recebi, obrigada! Sua consulta está marcada para [dia e hora que a ferramenta devolveu]. 😊'],
 ];
+/** Comprovante que o código NÃO aceitou: nada de «marcada» nem de «aguarde». */
+export const EXEMPLOS_PAGAR_COMPROVANTE_RECUSADO: ReadonlyArray<readonly [string, string]> = [
+  ['[comprovante enviado]', '[NÃO chama agendar_consulta] Recebi, obrigada! 😊 Só que nesse comprovante [diz o que falta, sem jargão]. Consegue me mandar o comprovante certo? Assim já deixo seu horário reservado.'],
+];
 
 /** Hash estável (FNV-1a de 32 bits) da chave: escolhe os exemplos sem sorteio. */
 export function hashDaChave(chave: string): number {
@@ -580,8 +634,17 @@ export function hashDaChave(chave: string): number {
 }
 
 /** Até 2 trocas da etapa, a partir de um ponto escolhido pela chave (leadId + etapa). Sem exemplo para a etapa: ''. */
-export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovanteChegou = false): string {
-  const pool = etapa === 'pagar' && comprovanteChegou ? EXEMPLOS_PAGAR_COM_COMPROVANTE : EXEMPLOS_DA_ETAPA[etapa];
+export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovante: SituacaoDoComprovante | null = null): string {
+  const pool =
+    etapa === 'pagar' && comprovante
+      ? comprovante.situacao === 'aceito'
+        ? EXEMPLOS_PAGAR_COM_COMPROVANTE
+        : comprovante.situacao === 'sem_analise'
+          ? EXEMPLOS_PAGAR_COM_COMPROVANTE
+          : comprovante.situacao === 'recusado' && comprovante.destino === 'reenviar'
+          ? EXEMPLOS_PAGAR_COMPROVANTE_RECUSADO
+          : [] // desconhecida ou à equipe: sem exemplo é melhor que um exemplo que prometa ou peça de novo
+      : EXEMPLOS_DA_ETAPA[etapa];
   if (!pool?.length) return '';
   const n = Math.min(2, pool.length);
   const inicio = hashDaChave(`${chave}:${etapa}`) % pool.length;
@@ -595,8 +658,8 @@ export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovanteChegou =
 }
 
 /** O texto que entra no fim do prompt do turno. */
-export function textoDaEtapaNoPrompt(r: ResultadoDaEtapa, chaveDosExemplos: string): string {
-  return [blocoDaEtapa(r), exemplosDaEtapa(r.etapa, chaveDosExemplos, r.comprovanteDepoisDaOferta)].filter(Boolean).join('\n\n');
+export function textoDaEtapaNoPrompt(r: ResultadoDaEtapa, chaveDosExemplos: string, comprovante: SituacaoDoComprovante = { situacao: 'desconhecida' }): string {
+  return [blocoDaEtapa(r, comprovante), exemplosDaEtapa(r.etapa, chaveDosExemplos, r.comprovanteDepoisDaOferta ? comprovante : null)].filter(Boolean).join('\n\n');
 }
 
 // ── a trava de agendar_consulta ─────────────────────────────────────────────────────────────────────────────────────────

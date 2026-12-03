@@ -575,8 +575,15 @@ test('achado 4: «paciente» só no funil de tratamento ou ganho; «Agendado» e
   assert.notEqual(r.etapa, 'paciente');
   assert.doesNotMatch(blocoDaEtapa(r), /sem vender avaliação/);
   assert.equal(calcularEtapa(entrada([H('oi'), A('Oi!'), H('tenho sessão?')], { cartao: { jaAgendadoOuPaciente: true, ehPaciente: true } })).etapa, 'paciente');
-  // «Não compareceu» COM data passada no cartão: pós-consulta (não paciente)
-  assert.equal(calcularEtapa(entrada([H('oi'), A('Oi!'), H('faltei')], { cartao: { ...naoCompareceu, consultaNoCartao: '2026-11-30T09:00' } })).etapa, 'pos_consulta');
+  // r4: «Não compareceu» COM data passada no cartão NÃO é pós-consulta («pergunte como foi» a quem faltou): segue a conversa e a Sofia reoferece
+  const faltouComData = calcularEtapa(entrada([H('oi'), A('Oi!'), H('faltei')], { cartao: { ...naoCompareceu, etapaDoCartao: 'Não compareceu', consultaNoCartao: '2026-11-30T09:00' } }));
+  assert.notEqual(faltouComData.etapa, 'pos_consulta');
+  assert.notEqual(faltouComData.etapa, 'agendado');
+  assert.doesNotMatch(blocoDaEtapa(faltouComData), /pergunte como foi/);
+  // quem tem consulta passada em «Agendado»/«Atendido» continua pós-consulta, e o texto cobre os dois casos
+  const foi = calcularEtapa(entrada([H('oi'), A('Oi!'), H('foi ótimo')], { cartao: { ...naoCompareceu, etapaDoCartao: 'Atendido', consultaNoCartao: '2026-11-30T09:00' } }));
+  assert.equal(foi.etapa, 'pos_consulta');
+  assert.match(blocoDaEtapa(foi), /se ele faltou, ofereça um novo horário/);
 });
 
 test('achado 6: os exemplos da conversa não ensinam a prometer sem chamar a ferramenta nem a desviar do preço', () => {
@@ -711,14 +718,14 @@ test('r3 (5): `pagar` que veio do COMPROVANTE não diz «aguarde o comprovante»
   const ms = [...OFERTA, H('pode ser 14h'), A('A taxa de reserva é R$ 50: chave Pix do CNPJ da clínica.'), H(COMPROVANTE)];
   const r = calcularEtapa(entrada(ms, { consultaDeHorarios: consultadaHa(1) }));
   assert.equal(r.etapa, 'pagar');
-  const texto = textoDaEtapaNoPrompt(r, 'lead-1');
+  const texto = textoDaEtapaNoPrompt(r, 'lead-1', { situacao: 'aceito' });
   assert.doesNotMatch(texto, /aguarde o comprovante|Pix do sinal já foi enviado|link\/Pix|Vou conferir o comprovante/i);
   assert.match(texto, /já mandou o comprovante/);
   assert.match(texto, /agendar_consulta/);
   // `pagar` do sinal gerado (outras unidades) mantém o texto de sempre
   const sinal = calcularEtapa(entrada([H('x'), T('consultar_horarios', CONSULTA), H('10:30'), T('gerar_sinal_pix', SINAL), A('Mandei o Pix.'), H('feito')], { consultaDeHorarios: consultadaHa(1) }));
   assert.match(textoDaEtapaNoPrompt(sinal, 'lead-1'), /Aguarde o comprovante/);
-  assert.doesNotMatch(exemplosDaEtapa('pagar', 'k', true), /Vou conferir o comprovante/);
+  assert.doesNotMatch(exemplosDaEtapa('pagar', 'k', { situacao: 'aceito' }), /Vou conferir o comprovante/);
 });
 
 test('r3 (pequeno): «a segunda» é a SEGUNDA OPÇÃO, não segunda-feira; «segunda-feira» e «na segunda» continuam sendo o dia', () => {
@@ -787,4 +794,104 @@ test('r3 (revisão): «Sim. Porém preciso de mais informações antes» não ac
   const pede = ['posso reservar quinta as 14h?'];
   assert.equal(aceitouOHorario(['Sim. Porém preciso de mais informações de vcs antes.'], OFERECIDOS, { palavraDeAceite: true, respondeA: pede }), false);
   assert.equal(aceitouOHorario(['Sim, meu nome é Maria Souza e pago no Pix'], OFERECIDOS, { palavraDeAceite: true, respondeA: pede }), true);
+});
+
+test('r4 (1): «Não compareceu» com data passada → reoferece (não pergunta «como foi»); quem faltou e a data futura seguem como antes', () => {
+  const cartao = { jaAgendadoOuPaciente: true, ehPaciente: false, etapaDoCartao: 'Não compareceu' };
+  const r = calcularEtapa(entrada([H('oi'), A('Oi!'), H('não consegui ir, queria outro horário')], { cartao: { ...cartao, consultaNoCartao: '2026-11-30T09:00' } }));
+  assert.ok(['acolher', 'qualificar', 'oferecer'].includes(r.etapa), `etapa ${r.etapa}`);
+  assert.doesNotMatch(textoDaEtapaNoPrompt(r, 'l'), /pergunte como foi/);
+  // data futura no cartão: continua agendado
+  assert.equal(calcularEtapa(entrada([H('oi'), A('Oi!'), H('oi')], { cartao: { ...cartao, consultaNoCartao: '2026-12-20T09:00' } })).etapa, 'agendado');
+});
+
+test('r4 (2): «não peça de novo» só quando o código ACEITOU o comprovante; recusado diz o que falta; desconhecido não afirma nada', () => {
+  const ms = [...OFERTA, H('pode ser 14h'), A('A taxa de reserva é R$ 50: chave Pix do CNPJ da clínica.'), H(COMPROVANTE)];
+  const r = calcularEtapa(entrada(ms, { consultaDeHorarios: consultadaHa(1) }));
+  assert.equal(r.etapa, 'pagar');
+  const aceito = textoDaEtapaNoPrompt(r, 'l', { situacao: 'aceito' });
+  assert.match(aceito, /não peça de novo/);
+  const recusado = textoDaEtapaNoPrompt(r, 'l', { situacao: 'recusado', codigo: 'favorecido_diferente', destino: 'reenviar' });
+  assert.doesNotMatch(recusado, /não peça de novo/);
+  assert.match(recusado, /NÃO aceitou/);
+  assert.match(recusado, /destinatário/);
+  assert.match(recusado, /peça o comprovante certo/);
+  assert.doesNotMatch(recusado, /Sua consulta está marcada/);
+  assert.match(textoDaEtapaNoPrompt(r, 'l', { situacao: 'recusado', codigo: 'valor_menor', destino: 'reenviar' }), /valor/);
+  assert.match(textoDaEtapaNoPrompt(r, 'l', { situacao: 'recusado', codigo: 'sem_data', destino: 'reenviar' }), /data/);
+  // recusa que vai para a equipe: não pede de novo nem promete
+  const equipe = textoDaEtapaNoPrompt(r, 'l', { situacao: 'recusado', codigo: 'e2e_ja_usado', destino: 'equipe' });
+  assert.match(equipe, /equipe/);
+  assert.doesNotMatch(equipe, /não peça de novo|Sua consulta está marcada/);
+  // sem análise (nó situar roda antes dela): não afirma que foi aceito
+  const nada = textoDaEtapaNoPrompt(r, 'l');
+  assert.doesNotMatch(nada, /não peça de novo|ACEITOU/);
+  assert.match(nada, /não sabe se o código o aceitou/);
+  assert.doesNotMatch(exemplosDaEtapa('pagar', 'k', { situacao: 'desconhecida' }), /Sua consulta está marcada/);
+  assert.match(exemplosDaEtapa('pagar', 'k', { situacao: 'recusado', codigo: 'valor_menor', destino: 'reenviar' }), /NÃO chama agendar_consulta/);
+});
+
+test('r4 (3): pergunta que oferece OUTRO dia/horário não pede aceite — «sim» a «Quer que eu veja outro dia?» não aceita a quinta', () => {
+  const sem = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const outro = sem('Tenho quinta, 10/12, às 14h. Quer que eu veja outro dia?');
+  assert.equal(pedeAceite(outro), false);
+  assert.equal(pedeAceite(sem('Tenho quinta às 14h. Prefere um horário mais cedo?')), false);
+  assert.equal(pedeAceite(sem('Tenho quinta às 14h. Quer que eu veja outra opção de horário?')), false);
+  assert.equal(aceitouOHorario(['sim'], OFERECIDOS, { palavraDeAceite: true, respondeA: [outro] }), false);
+  assert.equal(pedeAceite(sem('Tenho quinta às 14h. Posso reservar?')), true);
+});
+
+test('r4 (4): condicional, dinheiro/espera e «quero saber mais» zeram o aceite (as 5 frases do ataque do sênior)', () => {
+  const pede = [semAcentoDoTeste('Posso reservar quinta às 14h?')];
+  const aceita = (f: string) => aceitouOHorario([f], OFERECIDOS, { palavraDeAceite: true, respondeA: pede, agoraLocal: AGORA_LOCAL });
+  assert.equal(aceita('pode ser, mas só se for de manhã'), false, 'condicional');
+  assert.equal(aceita('Sim, quero saber mais sobre o tratamento'), false, 'quero saber mais');
+  assert.equal(aceita('sim, mas não tenho dinheiro agora'), false, 'sem dinheiro');
+  assert.equal(aceita('tá caro, vou esperar'), false, 'caro/esperar');
+  assert.equal(aceita('Sim, mas depende do meu trabalho'), false, 'depende');
+  assert.equal(aceita('sim, mas tá puxado pra mim'), false, 'puxado');
+  assert.equal(aceita('Sim, só mês que vem'), false, 'mês que vem');
+  assert.equal(aceita('sim, estou sem condições agora'), false, 'sem condições');
+  assert.equal(aceita('Sim, tenho uma dúvida'), false, 'dúvida');
+  // e continuam aceitando o que não é ressalva
+  assert.equal(aceita('Sim, sem dúvida!'), true);
+  assert.equal(aceita('pode ser quinta às 14h'), true);
+  assert.equal(aceita('Sim, pode marcar'), true);
+});
+function semAcentoDoTeste(t: string): string {
+  return t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+}
+
+test('r4 (revisão): faltou com data passada ignora a marcação que a própria Sofia fez antes (agendar_consulta no histórico) e a da franquia', () => {
+  const MARCADA = 'Consulta marcada para 2026-11-30 às 09:00 (id 1)';
+  const cartao = { jaAgendadoOuPaciente: true, ehPaciente: false, etapaDoCartao: 'Não compareceu', consultaNoCartao: '2026-11-30T09:00' };
+  const ms = [H('quero marcar'), T('consultar_horarios', CONSULTA), A('Tenho quinta às 09:00.'), H('pode ser'), T('agendar_consulta', MARCADA), A('Marcada!'), H('queria remarcar, faltei')];
+  const r = calcularEtapa(entrada(ms, { cartao, consultaMarcada: { quando: '2026-11-30T09:00', estado: 'confirmada' } }));
+  assert.ok(['qualificar', 'oferecer'].includes(r.etapa), `etapa ${r.etapa}`);
+  // sem o «Não compareceu» a mesma conversa segue sendo pós-consulta/agendado
+  const sem = calcularEtapa(entrada(ms, { cartao: { ...cartao, etapaDoCartao: 'Agendado' }, consultaMarcada: { quando: '2026-11-30T09:00', estado: 'confirmada' } }));
+  assert.equal(sem.etapa, 'pos_consulta');
+});
+
+test('r4 (revisão): «cara» (gíria), «se for possível», «sem dúvida» e proposta com «ou procuro outro dia» NÃO zeram nem anulam o aceite', () => {
+  const pede = [semAcentoDoTeste('Posso reservar quinta às 14h?')];
+  const aceita = (f: string) => aceitouOHorario([f], OFERECIDOS, { palavraDeAceite: true, respondeA: pede, agoraLocal: AGORA_LOCAL });
+  assert.equal(aceita('Sim, pode marcar, cara'), true);
+  assert.equal(aceita('Fechado cara'), true);
+  assert.equal(aceita('quinta às 14h, se for possível'), true);
+  assert.equal(aceita('Sim, não tenho dúvida'), true);
+  assert.equal(pedeAceite(semAcentoDoTeste('Posso reservar quinta às 14h ou procuro outro dia?')), true);
+  assert.equal(pedeAceite(semAcentoDoTeste('Confirmo quinta às 14h ou prefere mais tarde?')), true);
+});
+
+test('r4 (revisão): unidade sem conferência por código mantém o texto de sempre; `data_incoerente` não vira «falta a data»', () => {
+  const ms = [...OFERTA, H('pode ser 14h'), H(COMPROVANTE)];
+  const r = calcularEtapa(entrada(ms, { consultaDeHorarios: consultadaHa(1) }));
+  const t = textoDaEtapaNoPrompt(r, 'l', { situacao: 'sem_analise' });
+  assert.match(t, /regras de pagamento da unidade/);
+  assert.match(t, /agendar_consulta/);
+  assert.match(exemplosDaEtapa('pagar', 'k', { situacao: 'sem_analise' }), /agendar_consulta/);
+  const incoerente = textoDaEtapaNoPrompt(r, 'l', { situacao: 'recusado', codigo: 'data_incoerente', destino: 'reenviar' });
+  assert.doesNotMatch(incoerente, /falta .*data/);
+  assert.match(incoerente, /legível/);
 });
