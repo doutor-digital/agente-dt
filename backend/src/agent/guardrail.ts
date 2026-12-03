@@ -4,6 +4,8 @@ import { convenioDaUnidade, corrigirPrecoDoConvenio } from './preco-convenio.js'
 import { corrigirSinalErrado, corrigirValorAntecipado } from './valor-antecipado.js';
 import { corrigirTomDaSaida } from './tom-da-saida.js';
 import { corrigirLinkDeMapa } from './link-de-mapa.js';
+import { corrigirAmanhaQueEHoje } from './amanha-que-e-hoje.js';
+import { fusoDaUnidade } from '../lib/fuso.js';
 import { fmtBRL, precosDaConsulta, sinalDaUnidade } from './prompt-composer.js';
 import { semProntoSocorro } from './sem-pronto-socorro.js';
 import { ehClinicaParaSinalDeAlerta } from './sinal-de-alerta.js';
@@ -26,6 +28,8 @@ export interface ContextoDoGuardrail {
    * junto com os da ficha: sem isto o R$ 150 da campanha seria cortado como "fora do catálogo" e trocado pelo R$ 280.
    */
   ofertaDaCampanha?: string | null;
+  /** O instante do turno, para o "amanhã" que é hoje (amanha-que-e-hoje.ts). Padrão: agora. Só o teste passa. */
+  agora?: Date;
 }
 
 export interface GuardrailResult {
@@ -345,6 +349,14 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   if (mapa.trocou) {
     triggered.push('mapa:link_inventado');
     texto = mapa.texto;
+    reescreveu = true;
+  }
+
+  // "Amanhã, quinta-feira" dito na própria quinta: a Sofia copiou a data da fala de ontem — ver amanha-que-e-hoje.ts.
+  const amanha = corrigirAmanhaQueEHoje(texto, contexto.agora ?? new Date(), fusoDaUnidade(unit));
+  if (amanha.trocas > 0) {
+    triggered.push('data:amanha_que_e_hoje');
+    texto = amanha.texto;
     reescreveu = true;
   }
 
