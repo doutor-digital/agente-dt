@@ -135,16 +135,19 @@ function declaracao(e: EntradaDaValidacao): RespostaEstruturada | null {
   return e.resposta && mesmoTexto(e.resposta.mensagem, e.texto) ? e.resposta : null;
 }
 
+/** Quem prova que existe uma consulta marcada — a MESMA prova da regra de texto (`checarMarcacao`) e das declarações: marcou agora, marcou em turno anterior, consulta no cartão ou vínculo. */
+function haConsultaMarcada(e: EntradaDaValidacao): boolean {
+  return !!e.fatos?.marcouNoCrm || marcadaEmTurnoAnterior(e.resultadosDeFerramentas) || !!blocoDaConsulta(e.prompt) || !!e.consultaDoVinculo;
+}
+
 function checarDeclaracoes(e: EntradaDaValidacao): Achado[] {
   const d = declaracao(e);
   if (!d) return [];
   const out: Achado[] = [];
-  const bloco = blocoDaConsulta(e.prompt);
-  const consultaNoCartao = !!bloco && /Consulta CONFIRMADA agora no sistema da cl[íi]nica|Este paciente TEM consulta marcada|Pr[óo]ximo agendamento:/.test(e.prompt);
-  if (d.afirmaMarcacao && !e.fatos?.marcouNoCrm && !consultaNoCartao) {
+  if (d.afirmaMarcacao && !haConsultaMarcada(e)) {
     out.push({
       motivo: 'marcacao-sem-crm',
-      detalhe: 'declarou afirmaMarcacao=true e nenhuma ferramenta marcou neste turno nem há consulta no cartão',
+      detalhe: 'declarou afirmaMarcacao=true e nenhuma ferramenta marcou neste turno nem antes, nem há consulta no cartão ou no vínculo',
       barra: true,
       instrucao: 'Você declarou que a consulta está marcada, mas nenhuma consulta foi marcada. Se o paciente já escolheu dia e horário e confirmou, chame agendar_consulta antes; senão, não afirme marcação e pergunte o que falta.',
     });
@@ -153,16 +156,7 @@ function checarDeclaracoes(e: EntradaDaValidacao): Achado[] {
     // o horário declarado só vale se aparece no texto como OFERTA (não em «não temos às 18h», «atendemos até as 19h», «chegue às 9h50»)
     const oferecidas = horasCitadasComoOferta(e.texto, false);
     const citados = [...horasEm(d.horarioCitado)].filter((h) => oferecidas.has(h));
-    const origem = new Set<string>();
-    const somar = (t: string) => horasEm(t).forEach((h) => origem.add(h));
-    for (const h of e.fatos?.horariosOferecidos ?? []) somar(h.slice(11));
-    for (const r of e.resultadosDeFerramentas) {
-      for (const h of horariosDoResultado(r)) somar(h.slice(11));
-      somar(r);
-    }
-    for (const f of e.falasDeFora) somar(f);
-    if (bloco) marcasDoQuando(bloco).horas.forEach((h) => origem.add(h));
-    if (e.fatos?.marcouNoCrm?.hora) somar(e.fatos.marcouNoCrm.hora);
+    const origem = origemDosHorarios(e);
     const orfas = citados.filter((h) => !origem.has(h));
     if (orfas.length > 0) {
       out.push({
@@ -173,10 +167,11 @@ function checarDeclaracoes(e: EntradaDaValidacao): Achado[] {
       });
     }
   }
-  if (d.pedeHumano && !e.pausouNoTurno) {
+  // só a mensagem que PASSA a conversa à equipe exige a pausa; «o paciente pediu uma pessoa» é registro (uma resposta que só explica, sem passar, é legítima)
+  if (d.passaAEquipe && !e.pausouNoTurno) {
     out.push({
       motivo: 'passa-sem-pausar',
-      detalhe: 'declarou pedeHumano=true mas pausar_ia não foi chamada neste turno (a conversa não passou à equipe de verdade)',
+      detalhe: 'declarou passaAEquipe=true mas pausar_ia não foi chamada neste turno (a conversa não passou à equipe de verdade)',
       barra: true,
       instrucao: 'Você declarou que a conversa passa à equipe, mas a IA não foi pausada. Chame pausar_ia (com o motivo) antes de responder.',
     });
@@ -220,9 +215,8 @@ function horasCitadasComoOferta(texto: string, exigeContextoDeVaga: boolean): Se
   return citadas;
 }
 
-function checarHorarios(e: EntradaDaValidacao): Achado | null {
-  const citadas = horasCitadasComoOferta(e.texto, true);
-  if (citadas.size === 0) return null;
+/** De onde um horário citado pode vir: o que a consulta de agenda devolveu (neste turno ou antes), o que o paciente disse, a consulta marcada e o prompt da unidade. A MESMA origem para a regra de texto e para o campo declarado. */
+function origemDosHorarios(e: EntradaDaValidacao): Set<string> {
   const origem = new Set<string>();
   const somar = (t: string) => horasEm(t).forEach((h) => origem.add(h));
   for (const h of e.fatos?.horariosOferecidos ?? []) somar(h.slice(11));
@@ -237,6 +231,13 @@ function checarHorarios(e: EntradaDaValidacao): Achado | null {
   const bloco = blocoDaConsulta(e.prompt);
   if (bloco) marcasDoQuando(bloco).horas.forEach((h) => origem.add(h));
   if (e.fatos?.marcouNoCrm?.hora) somar(e.fatos.marcouNoCrm.hora);
+  return origem;
+}
+
+function checarHorarios(e: EntradaDaValidacao): Achado | null {
+  const citadas = horasCitadasComoOferta(e.texto, true);
+  if (citadas.size === 0) return null;
+  const origem = origemDosHorarios(e);
   const orfas = [...citadas].filter((h) => !origem.has(h));
   if (orfas.length === 0) return null;
   return {

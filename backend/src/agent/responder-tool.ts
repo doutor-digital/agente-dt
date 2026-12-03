@@ -37,7 +37,8 @@ export const respostaSchema = z.object({
     .string()
     .optional()
     .describe('O horário de consulta que a mensagem cita (ex.: "15:30"), se citar algum. Tem de ser um horário devolvido por consultar_horarios ou escolhido pelo paciente.'),
-  pedeHumano: z.boolean().describe('true se o paciente pediu uma pessoa, ou se a mensagem passa a conversa à equipe (nesse caso você já chamou pausar_ia neste turno).'),
+  pacientePediuPessoa: z.boolean().describe('true se o paciente pediu para falar com uma pessoa/atendente. É só o registro do que ele disse: não exige nada de você.'),
+  passaAEquipe: z.boolean().describe('true SOMENTE se a mensagem diz que a conversa passa para uma pessoa da equipe. Se passa, você já chamou pausar_ia NESTE turno (senão, ninguém foi acionado).'),
 });
 export type RespostaEstruturada = z.infer<typeof respostaSchema>;
 
@@ -62,8 +63,8 @@ export function criarFerramentaResponder(): DynamicStructuredTool {
 /** O fim do prompt das unidades com a chave ligada (só o FIM varia: tools e começo do prompt/cache ficam como estão). */
 export const INSTRUCAO_RESPONDER =
   '[formato da resposta] Para responder ao paciente, chame a ferramenta `responder` (sozinha, depois de usar as outras ferramentas que precisar). ' +
-  'O paciente lê SÓ o campo `mensagem`, que deve ser a resposta completa e final, no tom de sempre. Preencha `afirmaMarcacao`, `horarioCitado` e ' +
-  '`pedeHumano` com a verdade: eles são conferidos contra o que as ferramentas realmente fizeram neste turno.';
+  'O paciente lê SÓ o campo `mensagem`, que deve ser a resposta completa e final, no tom de sempre. Preencha `afirmaMarcacao`, `horarioCitado`, ' +
+  '`pacientePediuPessoa` e `passaAEquipe` com a verdade: eles são conferidos contra o que as ferramentas realmente fizeram neste turno.';
 
 export type ExtracaoDoResponder =
   | { tipo: 'ok'; resposta: RespostaEstruturada }

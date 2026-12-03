@@ -11,8 +11,9 @@ import { ToolNode } from '@langchain/langgraph/prebuilt';
 
 import { TEXTO_RESPONDER_IGNORADA, TEXTO_RESPONDER_VAZIA, criarFerramentaResponder, extrairResponder, respostaSchema, type RespostaEstruturada } from './responder-tool.js';
 import { instrucaoDeCorrecao, mesmoTexto, validarResposta, type EntradaDaValidacao } from './validar-resposta.js';
+import { mesclarFatos } from './fatos-do-turno.js';
 
-const ok: RespostaEstruturada = { mensagem: 'Tenho quinta às 10:30. Qual prefere?', perguntaFinal: 'Qual prefere?', afirmaMarcacao: false, horarioCitado: '10:30', pedeHumano: false };
+const ok: RespostaEstruturada = { mensagem: 'Tenho quinta às 10:30. Qual prefere?', perguntaFinal: 'Qual prefere?', afirmaMarcacao: false, horarioCitado: '10:30', pacientePediuPessoa: false, passaAEquipe: false };
 const msg = (calls: Array<{ name: string; args: Record<string, unknown> }>) => new AIMessage({ content: 'raciocínio solto que o paciente NÃO pode ler', tool_calls: calls.map((c, i) => ({ id: `c${i}`, ...c })) });
 
 test('sozinha e válida: vira a resposta (só a mensagem; o texto solto do modelo é descartado)', () => {
@@ -28,7 +29,7 @@ test('mensagem com espaços nas pontas é aparada; vazia ou campo obrigatório f
   const aparada = extrairResponder(msg([{ name: 'responder', args: { ...ok, mensagem: '  oi!  ' } }]));
   assert.equal(aparada.tipo === 'ok' && aparada.resposta.mensagem, 'oi!');
   assert.equal(extrairResponder(msg([{ name: 'responder', args: { ...ok, mensagem: '   ' } }])).tipo, 'invalida');
-  assert.equal(extrairResponder(msg([{ name: 'responder', args: { mensagem: 'oi' } }])).tipo, 'invalida', 'afirmaMarcacao e pedeHumano são obrigatórios');
+  assert.equal(extrairResponder(msg([{ name: 'responder', args: { mensagem: 'oi' } }])).tipo, 'invalida', 'afirmaMarcacao, pacientePediuPessoa e passaAEquipe são obrigatórios');
   assert.equal(respostaSchema.safeParse({ ...ok, perguntaFinal: undefined, horarioCitado: undefined }).success, true, 'perguntaFinal e horarioCitado são opcionais');
 });
 
@@ -72,10 +73,66 @@ test('horarioCitado que a agenda não devolveu: barra; o da lista passa', () => 
   assert.ok(!motivos(base(ok)).includes('horario-fora-da-consulta'));
 });
 
-test('pedeHumano=true sem pausar_ia no turno: barra; com a pausa passa', () => {
-  const passa = { ...ok, mensagem: 'Vou passar para a equipe, tá?', perguntaFinal: undefined, horarioCitado: undefined, pedeHumano: true };
+test('passaAEquipe=true sem pausar_ia no turno: barra; com a pausa passa', () => {
+  const passa = { ...ok, mensagem: 'Vou passar para a equipe, tá?', perguntaFinal: undefined, horarioCitado: undefined, passaAEquipe: true };
   assert.ok(motivos(base(passa)).includes('passa-sem-pausar'));
   assert.ok(!motivos(base(passa, { pausouNoTurno: true })).includes('passa-sem-pausar'));
+});
+
+test('SÊNIOR #578 (4): «o paciente pediu uma pessoa» NÃO obriga pausar_ia — só a mensagem que passa a conversa à equipe', () => {
+  // ele pediu uma pessoa e a Sofia só respondeu (explicou, perguntou o que precisa): resposta legítima, sem pausa
+  const soResponde = { ...ok, mensagem: 'Entendo! Me conta rapidinho o que você precisa para eu já adiantar com a equipe?', perguntaFinal: 'o que você precisa?', horarioCitado: undefined, pacientePediuPessoa: true, passaAEquipe: false };
+  assert.deepEqual(motivos(base(soResponde)), []);
+  assert.deepEqual(validarResposta(base(soResponde)).filter((a) => a.motivo === 'passa-sem-pausar'), []);
+  // a mensagem que passa de verdade sem pausar continua barrada
+  assert.ok(motivos(base({ ...soResponde, passaAEquipe: true })).includes('passa-sem-pausar'));
+  assert.ok(!motivos(base({ ...soResponde, passaAEquipe: true }, { pausouNoTurno: true })).includes('passa-sem-pausar'));
+  // o esquema pede os dois campos com nomes que não se confundem
+  assert.equal(respostaSchema.safeParse({ ...ok, passaAEquipe: undefined }).success, false);
+  assert.equal(respostaSchema.safeParse({ ...ok, pacientePediuPessoa: undefined }).success, false);
+  assert.equal('pedeHumano' in respostaSchema.shape, false);
+});
+
+const MARCADA = 'Consulta marcada para quinta 10/12 às 10:30.';
+const confirma = { ...ok, mensagem: 'Tudo certo, sua consulta está marcada para quinta! Posso ajudar em mais algo?', perguntaFinal: 'Posso ajudar em mais algo?', afirmaMarcacao: true, horarioCitado: undefined };
+
+test('SÊNIOR #578 (1): afirmaMarcacao aceita a MESMA prova da regra de texto — marcação de turno anterior, bloco do cartão e vínculo', () => {
+  // marcou em turno ANTERIOR (a ferramenta devolveu «Consulta marcada…» antes): o paciente só perguntou de novo
+  assert.ok(!motivos(base(confirma, { resultadosDeFerramentas: [AGENDA, MARCADA] })).includes('marcacao-sem-crm'), 'marcação de turno anterior');
+  // o vínculo gravado por agendar_consulta
+  assert.ok(!motivos(base(confirma, { consultaDoVinculo: '2026-12-10T10:30' })).includes('marcacao-sem-crm'), 'vínculo');
+  // a consulta no cartão (bloco do prompt)
+  assert.ok(!motivos(base(confirma, { prompt: `${PROMPT}\n<consulta_do_paciente>Consulta CONFIRMADA agora no sistema da clínica: quinta 10/12 às 10:30</consulta_do_paciente>` })).includes('marcacao-sem-crm'), 'cartão');
+  // uma marcação que foi CANCELADA depois não prova nada
+  assert.ok(motivos(base(confirma, { resultadosDeFerramentas: [MARCADA, 'Consulta de quinta 10/12 cancelada.'] })).includes('marcacao-sem-crm'));
+  // nenhuma prova: barra (como sempre)
+  assert.ok(motivos(base(confirma)).includes('marcacao-sem-crm'));
+});
+
+test('SÊNIOR #578 (2): horarioCitado aceita o PROMPT como origem (horário fixo de grupo/turno), como a regra de texto', () => {
+  const grupo = { ...ok, mensagem: 'O grupo de coluna é toda terça às 14h. Quer participar?', perguntaFinal: 'Quer participar?', horarioCitado: '14:00' };
+  const prompt = `${PROMPT}\nGrupo de coluna: toda terça às 14h na clínica.`;
+  assert.ok(!motivos(base(grupo, { prompt })).includes('horario-fora-da-consulta'), 'o prompt da unidade traz o horário');
+  assert.ok(!motivos({ ...base(grupo, { prompt }), resposta: null }).includes('horario-fora-da-consulta'), 'a regra de texto concorda');
+  // sem o prompt trazendo o horário, continua barrado
+  assert.ok(motivos(base(grupo)).includes('horario-fora-da-consulta'));
+});
+
+test('SÊNIOR #578 (3): a declaração de volta seguinte SUBSTITUI a anterior (texto puro ou trava apagam; refeita descartada não grava)', () => {
+  const declarada = { ...ok, afirmaMarcacao: true };
+  // texto puro na volta: `resposta: undefined` apaga a declaração do mesmo turno e mantém os demais fatos
+  const depois = mesclarFatos({ traceId: 't', resposta: declarada, horariosOferecidos: ['2026-12-03 10:30'] }, { traceId: 't', resposta: undefined });
+  assert.equal(depois?.resposta, undefined);
+  assert.deepEqual(depois?.horariosOferecidos, ['2026-12-03 10:30']);
+  // outra declaração a substitui por inteiro
+  assert.equal(mesclarFatos({ traceId: 't', resposta: declarada }, { traceId: 't', resposta: ok })?.resposta?.afirmaMarcacao, false);
+  // a fiação: a refeita só grava se for ADOTADA, e cada troca/corte de trava solta a declaração
+  const g = readFileSync(fileURLToPath(new URL('./graph.ts', import.meta.url)), 'utf8');
+  const des = g.slice(g.indexOf('const desembrulhar = '), g.indexOf('const adotar = '));
+  assert.doesNotMatch(des, /respostaEstruturada = /, 'desembrulhar NÃO grava a declaração (a refeita pode ser descartada)');
+  assert.equal((g.match(/adotar\(/g) ?? []).length >= 5, true, 'os 5 pontos em que uma refeita vira o texto final adotam a declaração dela');
+  assert.ok((g.match(/soltarDeclaracao\(\)/g) ?? []).length >= 10, 'as travas que trocam ou cortam a resposta soltam a declaração');
+  assert.match(g, /respostaEstruturadaLigada \? \{ fatosDoTurno: \{ traceId: state\.traceId \|\| recorder\.traceId, resposta: respostaEstruturada \?\? undefined \}/, 'o retorno sempre grava (ou apaga) a declaração com a chave ligada');
 });
 
 test('se uma trava reescreveu o texto, as declarações NÃO valem (as regras de texto assumem)', () => {

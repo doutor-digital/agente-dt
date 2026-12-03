@@ -1251,13 +1251,17 @@ export async function buildAgentGraph(
     // Resposta estruturada (chave `resposta-estruturada`): a chamada de `responder`, sozinha, VIRA a resposta de texto (só `mensagem` vai adiante) e segue por
     // todas as travas de sempre; os campos declarados vão ao estado para o `validar`. Texto puro (modelo não chamou) vale como antes — o rastro conta.
     let respostaEstruturada: RespostaEstruturada | null = null;
+    /** Uma trava trocou ou cortou a resposta do modelo: a declaração dela não descreve mais o que vai ao paciente. */
+    const soltarDeclaracao = () => {
+      respostaEstruturada = null;
+    };
     if (respostaEstruturadaLigada) {
       const ex = extrairResponder(response);
       if (ex.tipo === 'ok') {
         respostaEstruturada = ex.resposta;
         await recorder.step({
           kind: 'THINKING',
-          title: `🧾 Resposta estruturada: afirmaMarcacao=${ex.resposta.afirmaMarcacao}, pedeHumano=${ex.resposta.pedeHumano}${ex.resposta.horarioCitado ? `, horário ${ex.resposta.horarioCitado}` : ''}`,
+          title: `🧾 Resposta estruturada: afirmaMarcacao=${ex.resposta.afirmaMarcacao}, passaAEquipe=${ex.resposta.passaAEquipe}${ex.resposta.horarioCitado ? `, horário ${ex.resposta.horarioCitado}` : ''}`,
           payload: { campos: { ...ex.resposta, mensagem: undefined }, descartado: aiTextFromContent(response.content).slice(0, 300) },
         });
         response = new AIMessage({ content: ex.resposta.mensagem });
@@ -1329,6 +1333,7 @@ export async function buildAgentGraph(
         if (limpo) {
           textoFinal = reescrito;
           response.content = reescrito;
+          soltarDeclaracao();
         }
         await recorder.step({
           kind: limpo ? 'THINKING' : 'ERROR',
@@ -1342,12 +1347,19 @@ export async function buildAgentGraph(
 
       // As refeitas (instrução na cara, mesmas tools e mesmo fim de prompt) também encerram com `responder` quando a chave está ligada: a chamada
       // sozinha vira texto (só `mensagem`) e passa a ser a declaração mais recente; qualquer outra coisa segue como veio.
+      // A declaração da refeita só vale SE a refeita for adotada (`adotar`); descartada, a declaração da resposta que ficou continua sendo a de antes.
+      const declaracaoDaRefeita = new WeakMap<AIMessage, RespostaEstruturada>();
       const desembrulhar = (m: AIMessage): AIMessage => {
         if (!respostaEstruturadaLigada) return m;
         const ex = extrairResponder(m);
         if (ex.tipo !== 'ok') return m;
-        respostaEstruturada = ex.resposta;
-        return new AIMessage({ content: ex.resposta.mensagem });
+        const texto = new AIMessage({ content: ex.resposta.mensagem });
+        declaracaoDaRefeita.set(texto, ex.resposta);
+        return texto;
+      };
+      /** O texto que sai passou a ser o da refeita `m`: a declaração dela (ou nenhuma, se veio em texto puro) substitui a da resposta anterior. */
+      const adotar = (m: AIMessage | null | undefined) => {
+        if (respostaEstruturadaLigada) respostaEstruturada = (m && declaracaoDaRefeita.get(m)) || null;
       };
 
       // Refaz a resposta UMA vez com uma instrução na cara, com as ferramentas (a refeita pode chamar uma).
@@ -1433,6 +1445,7 @@ export async function buildAgentGraph(
           if (serve) {
             textoFinal = textoRefeito;
             response.content = textoRefeito;
+            adotar(r.msg);
           }
           await recorder.step({
             kind: 'THINKING',
@@ -1445,11 +1458,13 @@ export async function buildAgentGraph(
           // dois horários que a agenda devolveu neste turno — "manhã ou tarde?" não sai.
           let serve = false;
           let textoRefeito = '';
+          let refeitaDoTurno: AIMessage | null = null;
           let erro: string | null = null;
           let ms = 0;
           if (!respondeuPlanoB && !turnoJaRefeito) {
             turnoJaRefeito = true;
             const r = await refazerComInstrucao(INSTRUCAO_REFAZER_TURNO);
+            refeitaDoTurno = r.msg;
             textoRefeito = r.msg && (r.msg.tool_calls ?? []).length === 0 ? aiTextFromContent(r.msg.content).trim() : '';
             serve = aindaServe(textoRefeito) && horariosOferecidos(textoRefeito, agoraDaUnidade).length > 0;
             erro = r.erro;
@@ -1459,6 +1474,8 @@ export async function buildAgentGraph(
             ? textoRefeito
             : semPerguntaDeTurno(textoFinal, agoraDaUnidade, ofertaDaConsultaDoTurno(nonSystemMessages));
           response.content = textoFinal;
+          if (serve) adotar(refeitaDoTurno);
+          else soltarDeclaracao();
           await recorder.step({
             kind: 'THINKING',
             title: serve ? `🗓️ ${travaHorario.motivo} — refeita com dois horários` : `🗓️ ${travaHorario.motivo} — a pergunta do turno deu lugar aos horários da agenda`,
@@ -1476,6 +1493,7 @@ export async function buildAgentGraph(
           });
           textoFinal = semPassado;
           response.content = semPassado;
+          soltarDeclaracao();
         }
         const sondaQueFicou = objecaoInventada(falas, textoFinal);
         const semSonda = sondaQueFicou ? semASonda(textoFinal, sondaQueFicou) : '';
@@ -1487,6 +1505,7 @@ export async function buildAgentGraph(
           });
           textoFinal = semSonda;
           response.content = semSonda;
+          soltarDeclaracao();
         }
       }
 
@@ -1569,6 +1588,7 @@ export async function buildAgentGraph(
         });
         textoFinal = recadoComprovante;
         response.content = recadoComprovante;
+        soltarDeclaracao();
       }
       if (comprovante.noTurno && kommoClient && state.leadId) {
         if (!unit.spineBookingRequiresPayment) {
@@ -1660,14 +1680,17 @@ export async function buildAgentGraph(
         if (textoRefeito && semPromessa(textoRefeito) && !detectarVazamento(textoRefeito)) {
           saida = 'refeita';
           textoFinal = textoRefeito;
+          adotar(refeita);
         } else if (cortado && semPromessa(cortado)) {
           saida = 'cortada';
           textoFinal = cortado;
+          soltarDeclaracao();
         } else {
           // Nem a refeita nem o corte tiraram a promessa: a original NÃO sai (achado do Codex, 19/10).
           saida = 'neutra';
           textoFinal = desmarcada ? RECADO_DESMARCADA : PERGUNTA_NEUTRA;
           respostaFixa = true;
+          soltarDeclaracao();
         }
         response.content = textoFinal;
         // Tarefa quando a resposta final cita a equipe/recepção/clínica (o recado fixo cita): sem adivinhar "promessa" pelo texto.
@@ -1726,6 +1749,7 @@ export async function buildAgentGraph(
           respostaFixa = true;
           textoFinal = saidaDaTaxa.texto;
           response.content = textoFinal;
+          soltarDeclaracao();
         }
       }
 
@@ -1748,6 +1772,7 @@ export async function buildAgentGraph(
       if (passe.texto !== textoFinal) {
         textoFinal = passe.texto;
         response.content = textoFinal;
+        soltarDeclaracao();
       }
 
       const cta = avaliarChamadaFinal(textoFinal, { pacienteEncerrou: !!encerrou });
@@ -1777,6 +1802,7 @@ export async function buildAgentGraph(
           if (textoRefeito && !(await reabreAfirmacao(textoRefeito)) && !detectarVazamento(textoRefeito) && !avaliarChamadaFinal(textoRefeito).precisaRefazer) {
             textoFinal = textoRefeito;
             response.content = textoRefeito;
+            adotar(lidaCta);
           }
           await recorder.step({
             kind: 'THINKING',
@@ -1826,11 +1852,13 @@ export async function buildAgentGraph(
           textoFinal = trava.frase;
           response.content = textoFinal;
           textoDoCodigo = true;
+          soltarDeclaracao();
         }
       } else if ((trava?.acao === 'refazer_sem_nome' || repetidas.length > 0) && !respondeuPlanoB) {
         const porNome = trava?.acao === 'refazer_sem_nome';
         const t1 = performance.now();
         let textoRefeito = '';
+        let refeitaLida: AIMessage | null = null;
         try {
           const refeita = (await withTimeout(
             invokeChatModel({
@@ -1846,6 +1874,7 @@ export async function buildAgentGraph(
             AGENT_NODE_TIMEOUT_MS,
           )) as AIMessage;
           const lida = desembrulhar(refeita);
+          refeitaLida = lida;
           textoRefeito = (lida.tool_calls ?? []).length === 0 ? aiTextFromContent(lida.content).trim() : '';
         } catch (err) {
           logger.warn({ err: String(err), unit: unit.slug }, 'repetição: a resposta refeita (sem o nome ou sem a pergunta repetida) falhou — fica a original');
@@ -1864,6 +1893,7 @@ export async function buildAgentGraph(
         if (serve) {
           textoFinal = textoRefeito;
           response.content = textoRefeito;
+          adotar(refeitaLida);
         }
         await recorder.step({
           kind: 'THINKING',
@@ -1902,6 +1932,7 @@ export async function buildAgentGraph(
           });
           textoFinal = fixa.texto;
           response.content = fixa.texto;
+          soltarDeclaracao();
         }
       }
 
@@ -1916,6 +1947,7 @@ export async function buildAgentGraph(
         });
         textoFinal = semEmpurrao;
         response.content = semEmpurrao;
+        soltarDeclaracao();
       }
 
       // Chave `pix-depois-de-marcar` (chave Pix fixa): o aceite pelo que a Sofia ENVIA — a resposta final traz a chave Pix da unidade. Vale para o botão e
@@ -2032,7 +2064,9 @@ export async function buildAgentGraph(
         messages: [response],
         decision: guard.text,
         // o que o modelo declarou em `responder`: o `validar` só o usa se o texto final ainda for a própria mensagem
-        ...(respostaEstruturada ? { fatosDoTurno: { traceId: state.traceId || recorder.traceId, resposta: respostaEstruturada }, flowVersion: FLOW_VERSION_ATUAL } : {}),
+        // Sempre que a chave está ligada: a declaração desta volta SUBSTITUI a da volta anterior do mesmo turno (volta do `validar` em texto puro,
+        // ou texto trocado por uma trava, não pode herdar a declaração da resposta que saiu) — `resposta: undefined` apaga no `mesclarFatos`.
+        ...(respostaEstruturadaLigada ? { fatosDoTurno: { traceId: state.traceId || recorder.traceId, resposta: respostaEstruturada ?? undefined }, flowVersion: FLOW_VERSION_ATUAL } : {}),
       } satisfies Partial<AgentStateType>;
     }
 
