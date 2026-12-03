@@ -128,7 +128,17 @@ function declaracao(e: EntradaDaValidacao): RespostaEstruturada | null {
 
 /** Quem prova que existe uma consulta marcada — a MESMA prova da regra de texto (`checarMarcacao`) e das declarações: marcou agora, marcou em turno anterior, consulta no cartão ou vínculo. */
 function haConsultaMarcada(e: EntradaDaValidacao): boolean {
-  return !!e.fatos?.marcouNoCrm || marcadaEmTurnoAnterior(e.resultadosDeFerramentas) || !!blocoDaConsulta(e.prompt) || !!e.consultaDoVinculo;
+  return !!e.fatos?.marcouNoCrm || marcadaEmTurnoAnterior(e.resultadosDeFerramentas) || provaDoBloco(blocoDaConsulta(e.prompt)) || !!e.consultaDoVinculo;
+}
+
+/**
+ * O bloco prova consulta marcada. O bloco achado só pelo TELEFONE (chave `consulta-pelo-telefone`) só prova quando traz a DATA: «já atendido», «tratamento»
+ * ou «consulta marcada, dia e hora com a equipe» (cadastro sem nome para conferir) não deixam a Sofia afirmar «sua consulta está agendada».
+ */
+function provaDoBloco(bloco: string): boolean {
+  if (!bloco) return false;
+  if (!/pelo TELEFONE deste WhatsApp/.test(bloco)) return true;
+  return /Há cadastro com este telefone com [^\n]*? marcada em \*\*/.test(bloco);
 }
 
 function checarDeclaracoes(e: EntradaDaValidacao): Achado[] {

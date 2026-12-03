@@ -57,7 +57,9 @@ export interface PacienteNaFranquia {
 /** «SERGIO SOARES RODRIGUES» → «Sergio». Só letras (o texto vai para o prompt); nome ilegível ou de 1 letra = null. */
 export function primeiroNomeDoCadastro(nome: string | null | undefined): string | null {
   // separa em qualquer não-letra: «ANA-CLARA SOUZA» → «Ana» (quem diz «Ana» ou «Ana Clara» bate; «Anaclara» não bateria com ninguém)
-  const limpo = ((nome ?? '').split(/[^\p{L}]+/u).find((t) => t.length > 0) ?? '').slice(0, 30);
+  // A franquia põe «IA-» / «N-» na frente de quem nasceu pela IA (o mesmo `replace` de recuperacao-agenda e resgate-lista): sem tirar, o nome vira «Ia»
+  // e o recurso morre para quem a própria Sofia marcou — e Iara, Iasmin e Iago passariam no «começa com».
+  const limpo = ((nome ?? '').replace(/^\s*(IA|N)\s*-\s*/i, '').split(/[^\p{L}]+/u).find((t) => t.length > 0) ?? '').slice(0, 30);
   if (limpo.length < 2) return null;
   return limpo.charAt(0).toLocaleUpperCase('pt-BR') + limpo.slice(1).toLocaleLowerCase('pt-BR');
 }

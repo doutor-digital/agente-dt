@@ -435,7 +435,7 @@ export interface ContextoDaTaxa {
 
 /** Os dois textos do prompt (`renderPacienteNaFranquia` e `REGRAS_DO_FUNIL_TRATAMENTO`) que dizem que o paciente está em tratamento. */
 export function promptDizEmTratamento(prompt: string | null | undefined): boolean {
-  return /JÁ TEM TRATAMENTO na clínica|ELE ESTÁ EM TRATAMENTO/.test(String(prompt ?? ''));
+  return /JÁ TEM TRATAMENTO na clínica|ELE ESTÁ EM TRATAMENTO|Há cadastro com ESTE telefone com tratamento na clínica/.test(String(prompt ?? ''));
 }
 
 export interface TrocaDaTaxa {

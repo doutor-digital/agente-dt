@@ -61,6 +61,7 @@ import {
   type PacienteNaFranquia,
 } from '../services/paciente-na-franquia.js';
 import { agendarIndice } from '../lib/franquia-indice-telefones.js';
+import { TIMEOUT_FRANQUIA_MS } from '../lib/paciente-em-tratamento.js';
 import { avisoDeCartaoDuplicado } from '../services/cadastro-duplicado.js';
 import { renderAnuncioDeOrigem } from './anuncio-de-origem.js';
 import { renderOfertaDaCampanha, type OfertaVigente } from './oferta-da-campanha.js';
@@ -2424,7 +2425,7 @@ export function renderPacienteDoTelefone(p: PacienteNaFranquia): string {
   );
   if (nome) {
     linhas.push(
-      '- NÃO diga dia, hora nem o nome do fisioterapeuta antes de conferir o nome: só se o paciente DISSER, nesta conversa, um nome que comece pelo primeiro nome do cadastro (ignore maiúsculas e acento).',
+      '- NÃO diga dia, hora nem o nome do fisioterapeuta antes de conferir o nome: só se o paciente DISSER, nesta conversa, um nome cujo PRIMEIRO nome seja IGUAL ao do cadastro, palavra inteira (ignore maiúsculas e acento: "Ana" não é "Anabela", nem "Iara" é "Ia").',
       '  O nome do perfil do WhatsApp, o título do cartão e um "é minha"/"sim" sem nome NÃO valem: peça "em nome de quem está a consulta?".',
       '  Se o nome que ele disser NÃO bater: não conte dia, hora nem fisioterapeuta, nem confirme que existe consulta de outra pessoa; diga que a equipe da clínica confirma e chame resumir_lead_para_sdr.',
     );
@@ -3313,6 +3314,7 @@ async function loadComposeInput(input: {
     (consulta.estado === 'cancelada' ||
       (consulta.estado === 'confirmada' && consultaNoPassado(consulta.quando, agoraLocalISO(fusoDaUnidade(input.unit)))));
   const perguntarAFranquia = consulta ? consultaVencida : !!etapaFinal?.jaAgendadoOuPaciente;
+  const inicioDaFranquia = Date.now();
   let pacienteFranquia =
     input.leadId && input.unit.spineEnabled && perguntarAFranquia
       ? await pacienteNaFranquia(input.unit, input.leadId, [etapaFinal?.tituloDoCartao, contato?.contactName], telefone)
@@ -3320,11 +3322,14 @@ async function loadComposeInput(input: {
       : null;
   // Chave `consulta-pelo-telefone`: cartão novo e vazio de quem JÁ tem cadastro na franquia (a consulta no nome de outro, o WhatsApp de um familiar):
   // o nome não acha, o cartão não diz nada — o índice de telefones diz. Sem isto a Sofia «olhava» sem consultar e negava a consulta (Petrópolis, 16/11).
-  if (!pacienteFranquia && !consulta && input.leadId && input.unit.spineEnabled && telefone) {
+  // A busca por nome (acima) não tem teto próprio: o que ela já gastou sai do teto desta, para a espera total da Sofia ficar em TIMEOUT_FRANQUIA_MS
+  // (franquia lenta: nome demorou e falhou → não soma mais 3 s; sobrou menos de 1 s → nem tenta).
+  const sobrouDoTeto = TIMEOUT_FRANQUIA_MS - (Date.now() - inicioDaFranquia);
+  if (!pacienteFranquia && !consulta && input.leadId && input.unit.spineEnabled && telefone && sobrouDoTeto >= 1000) {
     const modo = estadoConsultaPeloTelefone(input.unit.slug);
     if (modo !== 'desligado') {
       agendarIndice(input.unit); // o índice só é carregado nas unidades com alguma automação que o usa ligada: esta chave também o pede
-      const busca = pacienteNaFranquiaPeloTelefone(input.unit, input.leadId, telefone).catch(() => null);
+      const busca = pacienteNaFranquiaPeloTelefone(input.unit, input.leadId, telefone, { timeoutMs: sobrouDoTeto }).catch(() => null);
       if (modo === 'ligado') pacienteFranquia = await busca;
       else {
         // «seco» NÃO segura a resposta: a leitura roda por fora (o prompt não muda, então esperar por ela seria latência sem efeito) e só anota no log.

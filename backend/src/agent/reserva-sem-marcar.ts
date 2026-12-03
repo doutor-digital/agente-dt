@@ -33,7 +33,9 @@ export function marcouNesteTurno(resultadosDasFerramentas: ReadonlyArray<string>
  * recepção, ou remarcada. Os textos são os do bloco <consulta_do_paciente> (`prompt-composer.ts`); "JÁ
  * PASSOU" e "DESMARCADA" não contam.
  */
-const TEM_CONSULTA = /Consulta CONFIRMADA agora no sistema da clínica|Este paciente TEM consulta marcada|Próximo agendamento:/;
+// + o bloco achado PELO TELEFONE (`renderPacienteDoTelefone`, chave `consulta-pelo-telefone`): «Há cadastro com este telefone com <X> marcada». Sem isto a trava de saída
+// apagava a resposta certa («a consulta está marcada para terça 17/11») como promessa sem prova e a reescrita podia oferecer horário novo (2ª consulta).
+const TEM_CONSULTA = /Consulta CONFIRMADA agora no sistema da clínica|Este paciente TEM consulta marcada|Próximo agendamento:|Há cadastro com este telefone com [^\n]*? marcada/;
 
 export function promptTemConsulta(prompt: string | null | undefined): boolean {
   return TEM_CONSULTA.test(String(prompt ?? ''));
