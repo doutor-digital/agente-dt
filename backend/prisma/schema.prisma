@@ -3662,3 +3662,16 @@ model InstagramFotoDiaria {
   @@index([date(sort: Desc)])
   @@map("instagram_foto_diaria")
 }
+
+/// Cartão que o robô «Cartões para juntar» JÁ etiquetou com «⚠ Juntar cartão»: uma vez etiquetado, nunca mais, mesmo se a SDR tirar a etiqueta
+/// (e mesmo depois de um deploy: a memória do processo não bastava). Só ids: nenhum dado de paciente.
+model CartaoEtiquetado {
+  id       String   @id @default(cuid())
+  /// subdomínio da conta Kommo (o id do cartão só é único DENTRO da conta)
+  conta    String
+  leadId   Int      @map("lead_id")
+  criadoEm DateTime @default(now()) @map("criado_em")
+
+  @@unique([conta, leadId])
+  @@map("cartoes_etiquetados")
+}

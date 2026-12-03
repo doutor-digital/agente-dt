@@ -157,6 +157,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/entrada-automatica.ts',
   },
   {
+    id: 'cartoes-para-juntar',
+    chave: 'CARTOES_PARA_JUNTAR_SLUGS',
+    nome: 'Cartões para juntar (mesmo telefone, mesmo funil)',
+    oQueFaz:
+      'De 6 em 6 horas lê (só GET) os cartões ABERTOS criados nos últimos 30 dias e procura, pelo telefone (DDD + 8 últimos dígitos), outro cartão aberto da mesma pessoa no MESMO funil — em geral um cartão velho em outro contato, em outra etapa. «Só no papel» mostra na tela «etiquetaria ⚠ Juntar cartão no #X (mesmo telefone do #Y)»; ligado põe a etiqueta «⚠ Juntar cartão» nos cartões que NÃO são o mais antigo, para a SDR filtrar. NUNCA junta, move etapa, apaga ou manda mensagem.',
+    pegadinha:
+      'Quem junta é uma pessoa, na tela do Kommo (Contatos › Duplicados): só ela sabe qual cartão está em AGENDADO ou EM TRATAMENTO. O aviso diz quando as etapas ou os contatos são diferentes. Teto de 15 etiquetas por rodada e 60 buscas por telefone (a conta é dividida com a Sofia). NUNCA roda em Caxias nem em Petrópolis (decisão do João: nada de robô novo lá) e pula conta dividida entre clínicas. O relatório sob demanda (GET /api/units/:id/cartoes-para-juntar) só lê e vale em qualquer unidade.',
+    risco: 'escreve-campo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/cartoes-para-juntar-worker.ts',
+    foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
+  },
+  {
     id: 'franquia-move',
     chave: 'FRANQUIA_MOVE_SLUGS',
     nome: 'A franquia move a etapa',
