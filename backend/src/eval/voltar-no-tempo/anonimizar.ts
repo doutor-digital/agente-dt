@@ -62,8 +62,8 @@ export function nomesDaConversa(mensagens: BaseMessage[]): string[] {
       const t = textoDeConteudo(m.content);
       // «meu nome é joão e quero…»: a 1ª palavra vale em qualquer caixa; as seguintes só com inicial maiúscula (não engole «e quero agendar»)
       const re1 = /(?:meu nome (?:é|e)|me chamo)\s+(\p{L}[\p{L}'-]+(?:\s+(?:d[aeo]s?\s+)?\p{Lu}[\p{L}'-]+){0,2})/giu;
-      // «aqui é a Maria»: o nome exige inicial maiúscula («aqui é de Salto» não é nome)
-      const re2 = /aqui (?:é|e) (?:a |o )?(\p{Lu}[\p{L}'-]+(?:\s+(?:d[aeo]s?\s+)?\p{Lu}[\p{L}'-]+){0,2})/gu;
+      // «aqui é a Maria»: exige o artigo e a inicial maiúscula («aqui é de Salto» e «aqui é Rio Verde» não são nome)
+      const re2 = /aqui (?:é|e) (?:a|o) (\p{Lu}[\p{L}'-]+(?:\s+(?:d[aeo]s?\s+)?\p{Lu}[\p{L}'-]+){0,2})/gu;
       for (const x of t.matchAll(re1)) if (ehNomeDePessoa(x[1])) achados.push(x[1]);
       for (const x of t.matchAll(re2)) if (ehNomeDePessoa(x[1])) achados.push(x[1]);
     }

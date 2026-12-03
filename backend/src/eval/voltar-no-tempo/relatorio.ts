@@ -150,11 +150,14 @@ export function montarRelatorio(d: DadosDoRelatorio): Relatorio {
       origem: c.origem,
     }));
     const textoNovo = an(d.nova.texto);
+    // `--desde resposta` começa DEPOIS das ferramentas do turno original: elas já rodaram e contam para as conferências e para o antes × depois
+    const jaFeitas = d.desde === 'resposta' ? antes.map((f) => f.nome) : [];
+    const nomesDepois = [...jaFeitas, ...depois.map((f) => f.nome)];
     nova = {
       texto: textoNovo,
       ferramentas: depois,
       // o que a agenda emulada devolveu conta como «horário que veio da agenda»
-      conferencias: conferenciasDe(textoNovo, depois.map((f) => f.nome), [...conversaAnterior, ...depois.map((f) => f.resultado)]),
+      conferencias: conferenciasDe(textoNovo, nomesDepois, [...conversaAnterior, ...depois.map((f) => f.resultado)]),
       voltas: d.nova.voltas,
       parou: d.nova.parou,
       threadDaRepeticao: d.nova.threadDaRepeticao,
@@ -171,7 +174,9 @@ export function montarRelatorio(d: DadosDoRelatorio): Relatorio {
     modelo: d.modelo,
     antiga,
     nova,
-    diferenca: nova ? diferenca(antiga.texto, nova.texto, antes.map((f) => f.nome), nova.ferramentas.map((f) => f.nome)) : undefined,
+    diferenca: nova
+      ? diferenca(antiga.texto, nova.texto, antes.map((f) => f.nome), [...(d.desde === 'resposta' ? antes.map((f) => f.nome) : []), ...nova.ferramentas.map((f) => f.nome)])
+      : undefined,
     confereComEnviada: d.enviada !== undefined ? { ...bateComEnviada(textoEntregue(d.resposta), d.enviada, d.saida), enviada: an(d.enviada) } : undefined,
   };
 }
@@ -195,6 +200,10 @@ export function renderTexto(r: Relatorio): string {
     L.push('', `## Resposta nova (${r.modelo ?? 'modelo'}; ${r.nova.voltas} volta(s) de ferramenta; parou: ${r.nova.parou})`, r.nova.texto || '(sem texto)');
     L.push('ferramentas:', ...(r.nova.ferramentas.length ? r.nova.ferramentas.map(linhaDeFerramenta) : ['  (nenhuma)']));
     L.push(`conferências: ${r.nova.conferencias.length ? r.nova.conferencias.map((f) => `${f.regra} (${f.detalhe})`).join('; ') : 'nenhuma falha'}`);
+    const semDado = r.nova.ferramentas.filter((f) => f.origem === 'sem-dado').length;
+    if (semDado > 0) {
+      L.push(`ATENÇÃO: ${semDado} leitura(s) de agenda/cadastro sem dado gravado — o modelo não pôde ver essa informação; um «vou conferir» aqui NÃO prova que o erro foi corrigido.`);
+    }
   }
   if (r.diferenca) {
     const d = r.diferenca;

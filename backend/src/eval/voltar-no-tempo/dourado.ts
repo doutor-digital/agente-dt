@@ -140,11 +140,14 @@ export function validarCaso(x: unknown, arquivo = '(caso)'): CasoDourado {
   return o as CasoDourado;
 }
 
-export function salvarCaso(caso: CasoDourado, diretorio = DIRETORIO_DOURADOS): string {
+export function salvarCaso(caso: CasoDourado, diretorio = DIRETORIO_DOURADOS, opcoes: { sobrescrever?: boolean } = {}): string {
   validarCaso(caso, caso.id);
   if (!ID_VALIDO.test(caso.id)) throw new Error(`id inválido para nome de arquivo: ${caso.id}`);
   mkdirSync(diretorio, { recursive: true });
   const arquivo = join(diretorio, `${caso.id}.json`);
+  if (existsSync(arquivo) && !opcoes.sobrescrever) {
+    throw new Error(`${arquivo} já existe (pode ter sido revisado à mão); use --sobrescrever para regravar`);
+  }
   writeFileSync(arquivo, `${JSON.stringify(caso, null, 2)}\n`, 'utf8');
   return arquivo;
 }

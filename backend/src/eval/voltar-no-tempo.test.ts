@@ -9,6 +9,7 @@ import { AIMessage, HumanMessage, ToolMessage, type BaseMessage } from '@langcha
 import { END, MemorySaver, START, StateGraph } from '@langchain/langgraph';
 
 import { AgentState } from '../agent/state.js';
+import { BANCO } from './banco.js';
 import { anonimizar, anonimizarObjeto, nomesDaConversa } from './voltar-no-tempo/anonimizar.js';
 import { DIRETORIO_DOURADOS, MOTIVOS, carregarCasosDourados, casoDouradoDe, esperaDoMotivo, historicoDeTurnos, salvarCaso, validarCaso } from './voltar-no-tempo/dourado.js';
 import {
@@ -440,6 +441,7 @@ test('anonimizar: não engole «e quero…», dia da semana nem cidade como se f
     new HumanMessage('meu nome é João e quero agendar'),
     new HumanMessage('aqui é a Maria e preciso de horário'),
     new HumanMessage('aqui é de Salto'),
+    new HumanMessage('aqui é Rio Verde'),
     new AIMessage('Perfeito, Quarta-feira às 14h fica bom? Combinado, Amanhã então.'),
     new AIMessage('Certo, Pix ou na clínica?'),
   ]);
@@ -476,6 +478,20 @@ test('relatório: a resposta lida do checkpoint bate com a enviada (o semTravess
   assert.deepEqual(bateComEnviada('Tudo certo!', 'Outra coisa'), { bate: false, via: 'nao-bate' });
   // com o tratamento de saída completo (emoji do PATCH no Kommo)
   assert.equal(bateComEnviada('Oi 😊', 'Oi ☺', (t) => t.replace('😊', '☺')).bate, true);
+});
+
+test('relatório: com --desde resposta as ferramentas do turno original contam como feitas e leitura sem dado vem com aviso', async () => {
+  const saver = new SaverSomenteLeitura(await threadDeTeste());
+  const passos = await listarHistorico(saver, THREAD);
+  const resposta = respostasDaThread(passos)[1]; // o turno que chamou consultar_horarios antes de falar
+  const nova = await repetirTurno({
+    mensagens: resposta.mensagensAntes,
+    gravadas: gravadasDe(resposta.mensagensAteAResposta),
+    deps: depsDe(modeloEnsaiado([chamada('consultar_horarios', { data: '2026-12-30' }, 'y'), new AIMessage('Vou conferir a agenda e te falo.')])),
+  });
+  const rel = montarRelatorio({ threadId: THREAD, unidade: 'u', leadId: '1', resposta, desde: 'resposta', conversaAntes: resposta.mensagensAntes, nomes: [], nova, modelo: 'ensaiado' });
+  assert.deepEqual(rel.diferenca?.ferramentasSoAntes, [], 'a consulta do turno original NÃO foi «largada»: ela já rodou antes do ponto de partida');
+  assert.match(renderTexto(rel), /ATENÇÃO: 1 leitura\(s\) de agenda\/cadastro sem dado gravado/);
 });
 
 test('relatório: diferença de palavras e de ferramentas antes × depois', () => {
@@ -532,6 +548,8 @@ test('caso dourado: vira um Caso do banco, anonimizado, terminando na fala do pa
   try {
     const arquivo = salvarCaso(caso, dir);
     assert.deepEqual(readdirSync(dir), [`${caso.id}.json`]);
+    assert.throws(() => salvarCaso(caso, dir), /já existe/, 'não regrava um caso que pode ter sido revisado à mão');
+    salvarCaso(caso, dir, { sobrescrever: true });
     const lidos = carregarCasosDourados(dir);
     assert.equal(lidos.length, 1);
     assert.equal(lidos[0].id, caso.id);
@@ -554,6 +572,9 @@ test('caso dourado: arquivo torto reprova na leitura; motivo traduz em regra de 
   assert.deepEqual(esperaDoMotivo('outro'), {});
   assert.deepEqual(MOTIVOS, ['marcou-sem-marcar', 'horario-inventado', 'outro']);
   assert.deepEqual(carregarCasosDourados(join(tmpdir(), 'nao-existe-vnt-xyz')), []);
+  // ids únicos entre o banco fixo e os dourados (o provedor do Promptfoo acha o caso pelo id)
+  const ids = [...BANCO, ...carregarCasosDourados(DIRETORIO_DOURADOS)].map((c) => c.id);
+  assert.equal(new Set(ids).size, ids.length, 'id repetido entre o banco e os casos dourados');
   // os casos dourados que estiverem commitados no repositório têm de ser válidos (senão o `npm run eval` quebra)
   assert.doesNotThrow(() => carregarCasosDourados(DIRETORIO_DOURADOS));
 

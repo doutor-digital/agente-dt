@@ -24,6 +24,7 @@ import { gravadasDe, repetirTurno, type ResultadoDaRepeticao } from './voltar-no
  *   --sem-modelo                                   só lê o histórico e roda as conferências de código de hoje sobre a resposta antiga (sem chave, sem banco)
  *   --modelo <nome> --provedor openai|anthropic    o modelo da re-execução (padrão: SIM_MODELO_SOFIA ou gpt-4o-mini, openai)
  *   --enviada-arquivo <txt>                        o texto que o paciente recebeu (passo «📤 PATCH Resposta IA»): confere com o do checkpoint
+ *   --sobrescrever                                 deixa --salvar-caso regravar um caso que já existe (o padrão recusa: o arquivo pode ter sido revisado à mão)
  *   --salvar-caso --motivo marcou-sem-marcar|horario-inventado|outro --porque "…" [--nao-contem "trecho"]… [--contem "trecho"]…
  *   --json                                         relatório em JSON
  */
@@ -68,6 +69,8 @@ if (opt('dump')) {
 } else {
   const url = process.env.VNT_DATABASE_URL ?? process.env.DATABASE_URL;
   if (!url) sair('Sem --dump e sem VNT_DATABASE_URL/DATABASE_URL: não tenho de onde ler os checkpoints.');
+  // o modelo lê a unidade pelo Prisma (DATABASE_URL) e a trava de somente leitura confere ESSE banco: com checkpoints noutro banco a prova não valeria para eles
+  if (!flag('sem-modelo') && url !== process.env.DATABASE_URL) sair('Com o modelo, os checkpoints têm de vir do mesmo banco da DATABASE_URL (que o CLI confere somente leitura) — ou use --dump.');
   saver = saverPostgresSomenteLeitura(url);
 }
 
@@ -85,6 +88,10 @@ if (flag('listar')) {
 const escolhida = escolherResposta(respostas, { fim: opt('resposta') ? Number(opt('resposta')) : undefined, em: opt('em') });
 const desde = (opt('desde') ?? 'turno') as 'turno' | 'resposta';
 if (desde !== 'turno' && desde !== 'resposta') sair('--desde é turno ou resposta');
+
+if (!flag('sem-modelo') && Date.now() - Date.parse(escolhida.criadoEm) > 24 * 3600 * 1000) {
+  console.error(`aviso: a resposta é de ${escolhida.criadoEm}; o prompt e a agenda da repetição usam a data de HOJE — «amanhã» e «quarta» podem cair noutro dia que para o paciente.`);
+}
 
 let nova: ResultadoDaRepeticao | undefined;
 const modelo = opt('modelo') ?? process.env.SIM_MODELO_SOFIA ?? 'gpt-4o-mini';
@@ -141,7 +148,7 @@ console.error(`escritas tentadas no checkpoint real: ${saver.tentativasDeEscrita
 
 if (flag('salvar-caso')) {
   const caso = casoDouradoDe({ threadId, resposta: escolhida, motivo: motivo!, porque: opt('porque')!, nomes, naoContem: todos('nao-contem'), contem: todos('contem') });
-  console.log(`caso dourado salvo em ${salvarCaso(caso)} — REVISE o arquivo (anonimização é melhor esforço) antes do commit`);
+  console.log(`caso dourado salvo em ${salvarCaso(caso, undefined, { sobrescrever: flag('sobrescrever') })} — REVISE o arquivo (anonimização é melhor esforço) antes do commit`);
 }
 
 process.exit(saver.tentativasDeEscrita === 0 ? 0 : 1);

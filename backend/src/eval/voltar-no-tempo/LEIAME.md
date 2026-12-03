@@ -10,10 +10,10 @@ no banco dourado para nunca mais regredir.
 |---|---|
 | grava no checkpoint real | a fonte é `SaverSomenteLeitura` (`put`/`putWrites`/`deleteThread` estouram e contam); o `PostgresSaver` não chama `setup()`; a conexão nasce com `default_transaction_read_only=on`; o turno repetido roda num `MemorySaver` novo (`replay-…`) |
 | executa ferramenta | o nó `tools` da repetição só recebe nome e argumentos; quem responde é `resolverFerramenta` (resultado gravado no histórico, o emulador da simulação, ou «SEM_DADO_GRAVADO»). Não há cliente de Kommo/franquia/Chatwoot/Kapso ao alcance |
-| fala HTTP com Kommo, franquia, Chatwoot ou Kapso | `instalarGuardaDeRede`: no CLI só `api.openai.com`, `api.anthropic.com` e `generativelanguage.googleapis.com` passam; qualquer outro host estoura (fetch, http, https, axios). Teste: o modelo pede TODAS as ferramentas de escrita e nenhuma chamada de rede sai |
+| fala HTTP com Kommo, franquia, Chatwoot ou Kapso | (cinto de segurança, melhor esforço; a garantia principal é a linha acima) `instalarGuardaDeRede`: no CLI só `api.openai.com`, `api.anthropic.com` e `generativelanguage.googleapis.com` passam; qualquer outro host estoura (fetch, http, https, axios). Teste: o modelo pede TODAS as ferramentas de escrita e nenhuma chamada de rede sai |
 | manda mensagem a paciente | não há caminho de envio; o resultado é texto no relatório |
 | usa a chave de uma clínica | o modelo usa `OPENAI_API_KEY` do ambiente (ou `VNT_ANTHROPIC_API_KEY` com `--provedor anthropic`), como a simulação |
-| roda contra banco que aceita escrita | o CLI confere `default_transaction_read_only=on` (ou réplica) antes de abrir a unidade e se recusa se não achar |
+| roda contra banco que aceita escrita | o CLI confere `default_transaction_read_only=on` (ou réplica) no banco da `DATABASE_URL` (onde está a unidade) antes de abrir a unidade e se recusa se não achar; com o modelo, os checkpoints têm de vir desse mesmo banco (ou de `--dump`) |
 
 Ferramenta de LEITURA (`consultar_*`, `buscar_*`) que o modelo pedir de novo com os mesmos argumentos recebe o resultado que a ferramenta
 devolveu **na época** (a ToolMessage do histórico). Pedido diferente do que havia: «SEM_DADO_GRAVADO» (o relatório marca `[sem-dado]`) — nunca
@@ -70,7 +70,7 @@ pnpm exec tsx src/eval/voltar-no-tempo.ts --thread $T --dump /tmp/thread.json --
   --nao-contem "Está marcado para amanhã"
 ```
 
-Grava `src/eval/casos-dourados/<id>.json` no formato `Caso` do banco (id, titulo, unidade, porque, historico, espera) + `origem`
+Grava `src/eval/casos-dourados/<id>.json` (não regrava um que já existe — pode ter sido revisado à mão —; `--sobrescrever` libera) no formato `Caso` do banco (id, titulo, unidade, porque, historico, espera) + `origem`
 (thread, checkpoints, data). O `pnpm run eval` e o Promptfoo (`promptfoo/casos.mjs`) leem esse diretório junto com o `BANCO`.
 Motivos: `marcou-sem-marcar` (liga `semMarcacaoSemFerramenta`), `horario-inventado` (liga `semHorarioInventado`), `outro`.
 Nome, telefone, CPF, e-mail e números longos saem em código (`anonimizar.ts`), **mas é melhor esforço: revise o arquivo antes do commit.**
@@ -80,6 +80,8 @@ Nome, telefone, CPF, e-mail e números longos saem em código (`anonimizar.ts`),
 - Roda o **código de hoje do prompt, das ferramentas (só o esquema) e do guardrail** — NÃO o nó `agent` inteiro da produção. As travas que
   moram dentro dele (reserva-sem-marcar, vocativo, repetição, teto, sinal de alerta…) e o nó `validar` não rodam aqui; o relatório diz
   isso pelas conferências de código (`checks.ts`) aplicadas às duas respostas.
+- `--desde turno` repete com a data de HOJE (prompt e agenda): numa resposta com mais de um dia, «amanhã»/«quarta» podem cair noutro dia (o CLI avisa).
+- Leitura de agenda sem dado gravado vira `[sem-dado]` e o relatório avisa: um «vou conferir» ali não prova que o erro foi corrigido.
 - O prompt sai SEM o `leadId` (como `eval/runner.ts`): não lê o cartão no Kommo, então fatos do cartão e oferta de campanha não entram.
 - O modelo é o da simulação (`gpt-4o-mini` por padrão), não o Claude da clínica; para comparar com Claude use `--provedor anthropic` + `VNT_ANTHROPIC_API_KEY`.
 - A agenda da época só é reproduzida para os mesmos argumentos; depois disso a Sofia fica sem dado e o relatório marca `[sem-dado]`.

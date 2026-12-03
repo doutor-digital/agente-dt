@@ -1,11 +1,14 @@
 import http from 'node:http';
 import https from 'node:https';
+import { syncBuiltinESMExports } from 'node:module';
 
 /**
  * Cinto de segurança do processo do `voltar-no-tempo`: só os hosts da lista (os provedores de IA) recebem HTTP. Qualquer outro —
  * Kommo, franquia, Chatwoot, Kapso — estoura antes de sair da máquina, mesmo que um dia alguém ligue uma ferramenta de verdade por engano.
  *
- * Cobre `fetch` (axios usa `http`/`https`, que também são trocados). Banco de dados é TCP puro e não passa por aqui: a garantia dele é a
+ * Cobre `fetch` (axios usa `http`/`https`, que também são trocados). Melhor esforço: um cliente criado ANTES de `instalarGuardaDeRede` que guardou
+ * a função original (ou um `undici` importado direto) não é visto — o CLI instala a guarda antes de importar o compositor e as ferramentas. A garantia
+ * principal é a de `repetir.ts` (nenhuma ferramenta executa); isto é o cinto de segurança. Banco de dados é TCP puro e não passa por aqui: a garantia dele é a
  * conexão somente leitura (fonte.ts / `exigirBancoSomenteLeitura`).
  */
 
@@ -67,6 +70,7 @@ export function instalarGuardaDeRede(permitidos: readonly string[]): GuardaDeRed
   http.get = embrulhar(originais.hg);
   https.request = embrulhar(originais.sr);
   https.get = embrulhar(originais.sg);
+  syncBuiltinESMExports(); // `import { request } from 'node:https'` também enxerga a troca
 
   return {
     bloqueadas,
@@ -77,6 +81,7 @@ export function instalarGuardaDeRede(permitidos: readonly string[]): GuardaDeRed
       http.get = originais.hg;
       https.request = originais.sr;
       https.get = originais.sg;
+      syncBuiltinESMExports();
     },
   };
 }

@@ -71,7 +71,7 @@ export async function exigirBancoSomenteLeitura(consultar: () => Promise<{ somen
   const r = await consultar();
   if (r.somenteLeitura !== 'on' && !r.emRecuperacao) {
     throw new Error(
-      'voltar-no-tempo: o banco desta conexão aceita escrita. Aponte DATABASE_URL para uma réplica ou use `?options=-c default_transaction_read_only=on` / `ALTER DATABASE … SET default_transaction_read_only = on`.',
+      'voltar-no-tempo: o banco da DATABASE_URL (onde está a unidade) aceita escrita. Aponte DATABASE_URL para uma réplica ou use `?options=-c default_transaction_read_only=on` / `ALTER DATABASE … SET default_transaction_read_only = on`.',
     );
   }
 }
