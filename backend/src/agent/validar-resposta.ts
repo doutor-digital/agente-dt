@@ -164,7 +164,9 @@ function checarDeclaracoes(e: EntradaDaValidacao): Achado[] {
       motivo: 'passa-sem-pausar',
       detalhe: 'declarou passaAEquipe=true mas pausar_ia não foi chamada neste turno (a conversa não passou à equipe de verdade)',
       barra: true,
-      instrucao: 'Você declarou que a conversa passa à equipe, mas a IA não foi pausada. Chame pausar_ia (com o motivo) antes de responder.',
+      instrucao:
+        'Você declarou que a conversa passa à equipe, mas a IA não foi pausada. Se ela passa de verdade, chame pausar_ia (com o motivo) antes de responder. ' +
+        'Se NÃO passa de verdade (a pergunta é sua de responder, ou a equipe só vai conferir algo depois), não diga que passa: reescreva a resposta sem prometer que a equipe vai chamar nem assumir a conversa, e declare passaAEquipe=false.',
     });
   }
   return out;
