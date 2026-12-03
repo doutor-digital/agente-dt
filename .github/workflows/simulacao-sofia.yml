@@ -43,6 +43,10 @@ on:
         description: 'A/B da resposta estruturada: true = a Sofia encerra pela ferramenta `responder` (SIM_RESPOSTA_ESTRUTURADA=1). false = como na main.'
         type: boolean
         default: false
+      etapa:
+        description: 'Bloco da etapa da conversa no fim do prompt (chave `etapa-no-estado` ligada, SIM_ETAPA=1). false = como na main. Fora do disparo manual (PR, agendado) é sempre ligado: a simulação mede a Sofia como ela vai ao ar.'
+        type: boolean
+        default: true
       teto:
         description: 'Teto de custo desta execução em US$ (padrão 0.80).'
         required: false
@@ -53,7 +57,7 @@ on:
         default: false
 
 concurrency:
-  group: simulacao-sofia-${{ github.ref }}-${{ inputs.compositor_da_main }}-${{ inputs.persona }}-${{ inputs.estruturada }}
+  group: simulacao-sofia-${{ github.ref }}-${{ inputs.compositor_da_main }}-${{ inputs.persona }}-${{ inputs.estruturada }}-${{ inputs.etapa }}
   cancel-in-progress: true
 
 permissions:
@@ -156,6 +160,7 @@ jobs:
           SIM_MODELO_PACIENTE: gpt-4o-mini
           SIM_TETO_USD: ${{ inputs.teto || '0.80' }}
           SIM_RESPOSTA_ESTRUTURADA: ${{ inputs.estruturada && '1' || '' }}
+          SIM_ETAPA: ${{ (github.event_name != 'workflow_dispatch' || inputs.etapa) && '1' || '' }}
           SIM_SAIDA: ${{ runner.temp }}/simulacao.json
           SIM_PERSONA: ${{ inputs.persona }}
           SIM_REPETICOES: ${{ inputs.repeticoes || '1' }}

@@ -66,6 +66,9 @@ test('ToolNode: a ferramenta devolve Command e o estado ganha os fatos + a ToolM
   const r = await g.invoke({ leadId: 1, traceId: 'trace-1', messages: [new HumanMessage('oi')] }, { configurable: { thread_id: 'a' } });
   assert.deepEqual(r.fatosDoTurno?.horariosOferecidos, ['2026-12-03 08:00', '2026-12-03 10:30', '2026-12-03 13:30']);
   assert.equal(r.flowVersion, FLOW_VERSION_ATUAL);
+  // PR 4: a consulta de horários deixa o CARIMBO (quando + o que devolveu) num canal que sobrevive ao turno: é por ele que a lista envelhece
+  assert.deepEqual(r.consultaDeHorarios?.horarios, ['2026-12-03 08:00', '2026-12-03 10:30', '2026-12-03 13:30']);
+  assert.ok(Math.abs(Date.now() - Date.parse(r.consultaDeHorarios!.em)) < 60_000, 'o carimbo é o instante da consulta');
   const tool = r.messages.filter((m) => m.getType() === 'tool');
   assert.equal(tool.length, 2, 'as duas ToolMessages entraram (a do Command e a da ferramenta comum)');
   assert.ok(tool.some((m) => String(m.content).startsWith('Horários CONFIRMADOS')));

@@ -30,6 +30,9 @@ import { decidirPorFalhaDoModelo, erroPassaAEquipeEstado, textoQuandoAIANaoRespo
 import { deveTentarDeNovo } from './politica-de-falha.js';
 import { FLOW_VERSION_ATUAL, fatosDoTurnoAtual, gravarFatosDasFerramentas } from './fatos-do-turno.js';
 import { comInstrucaoNoFim, decidirDaValidacao, validarAntesDeEnviarEstado } from './validar-antes-de-enviar.js';
+import { calcularEtapa, etapaNoEstadoEstado, podeAgendar, textoDaEtapaNoPrompt, travarAgendamentoPelaEtapa, type MensagemSimples, type ResultadoDaEtapa, type SituacaoDoComprovante } from './etapa-da-conversa.js';
+import { consultaDoLead } from '../services/agenda-reconcile.service.js';
+import { estadoEtapaDoLead } from '../services/lead-stage.service.js';
 import { instrucaoDeCorrecao, validarResposta } from './validar-resposta.js';
 import { INSTRUCAO_RESPONDER, criarFerramentaResponder, extrairResponder, respostaEstruturadaEstado, type RespostaEstruturada } from './responder-tool.js';
 import { semDiminutivo } from '../lib/sem-diminutivo.js';
@@ -709,7 +712,12 @@ export async function buildAgentGraph(
   // Chave `validar-antes-de-enviar`: com ela em seco/ligado as ferramentas de agenda e sinal gravam no ESTADO o que provaram neste turno
   // (Command com update). Desligada, as ferramentas ficam exatamente como eram. Embrulho por último: o que vale é o resultado final que o modelo lê.
   const validarEstado = validarAntesDeEnviarEstado(unit.slug);
-  if (validarEstado !== 'desligado') gravarFatosDasFerramentas(tools, recorder);
+  // Chave `etapa-no-estado` (PR 4): o nó `situar` calcula a etapa antes do agente; o carimbo da consulta de horários também vem das ferramentas com fatos.
+  const etapaLigada = etapaNoEstadoEstado(unit.slug) === 'ligado';
+  if (validarEstado !== 'desligado' || etapaLigada) gravarFatosDasFerramentas(tools, recorder);
+  // O que o nó `situar` calculou neste turno e o que o agente precisa dele (o grafo nasce a cada turno): a etapa e, se `agendar_consulta` deve recusar, o porquê.
+  const paraEtapa = { atual: null as ResultadoDaEtapa | null, recusa: null as { motivo: string; texto: string } | null, horariosValidos: null as string[] | null };
+  if (etapaLigada) travarAgendamentoPelaEtapa(tools, paraEtapa, recorder);
 
   const useAnthropic = unit.llmProvider === 'anthropic' && !!unit.anthropicApiKey;
   const useGoogle = unit.llmProvider === 'google' && !!unit.googleApiKey;
@@ -1002,7 +1010,40 @@ export async function buildAgentGraph(
     }
     // A referência à leitura do comprovante (`[comprovante-lido:…]`) é para o CÓDIGO: o modelo lê só a transcrição.
     // Volta do `validar`: a instrução de correção entra no FIM do prompt (o começo, as ferramentas e o cache não mudam).
-    const instrucoesDoFim = [respostaEstruturadaLigada ? INSTRUCAO_RESPONDER : null, paraValidar.instrucaoPendente].filter(Boolean).join('\n\n');
+    // Etapa da conversa (chave `etapa-no-estado`): o bloco e os exemplos vão no FIM do prompt (nada no prefixo cacheado; as ferramentas não mudam).
+    // Depois de consultar a agenda NESTE turno a lista vencida já foi renovada, e `agendar_consulta` passa a depender só do aceite do paciente.
+    let textoDaEtapa = '';
+    paraEtapa.recusa = null;
+    paraEtapa.horariosValidos = null;
+    if (etapaLigada && paraEtapa.atual) {
+      const fatosAgora = fatosDoTurnoAtual(state.fatosDoTurno, state.traceId || recorder.traceId);
+      const consultouNesteTurno = (fatosAgora?.horariosOferecidos?.length ?? 0) > 0;
+      const etapaDoTurno: ResultadoDaEtapa = consultouNesteTurno
+        ? { ...paraEtapa.atual, consultaVelha: false, consultouAgenda: true, idadeDaConsultaHoras: 0, horariosVencidos: [] }
+        : paraEtapa.atual;
+      // o que o CÓDIGO decidiu sobre o comprovante (só ele sabe se «não peça de novo» vale)
+      const a = comprovante.analise;
+      const situacaoDoComprovante: SituacaoDoComprovante = a?.aceito
+        ? { situacao: 'aceito' }
+        : a?.falha
+          ? { situacao: 'recusado', codigo: a.falha.codigo, destino: a.falha.destino }
+          : unit.spineBookingRequiresPayment
+            ? { situacao: 'desconhecida' }
+            : { situacao: 'sem_analise' };
+      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId), situacaoDoComprovante);
+      // as listas que o paciente viu e ainda valem: a do estado (já somada por turno) e o que as consultas DESTE turno devolveram
+      const listasVistas = [...new Set([...(state.consultaDeHorarios?.horarios ?? []), ...(fatosAgora?.horariosOferecidos ?? [])])];
+      // quem já está marcado, é paciente ou já passou tem as próprias travas: a conferência do horário é de quem está negociando
+      const negociando = etapaDoTurno.etapa !== 'agendado' && etapaDoTurno.etapa !== 'paciente' && etapaDoTurno.etapa !== 'pos_consulta';
+      paraEtapa.horariosValidos = negociando && listasVistas.length ? listasVistas : null;
+      const decisao = podeAgendar(etapaDoTurno, {
+        consultouNesteTurno,
+        horariosOferecidos: listasVistas,
+        agoraLocal: agoraLocalISO(fusoDaUnidade(unit), agoraDoTurno),
+      });
+      if (!decisao.pode) paraEtapa.recusa = { motivo: decisao.motivo, texto: decisao.texto };
+    }
+    const instrucoesDoFim = [respostaEstruturadaLigada ? INSTRUCAO_RESPONDER : null, textoDaEtapa || null, paraValidar.instrucaoPendente].filter(Boolean).join('\n\n');
     const sistemaDoTurno = instrucoesDoFim ? comInstrucaoNoFim(systemMessage, instrucoesDoFim) : systemMessage;
     // A instrução NÃO é apagada aqui: se a correção pede uma ferramenta (agendar_consulta), a volta seguinte do agente também a lê. Quem apaga é o `validar`.
     const finalMessages: BaseMessage[] = [sistemaDoTurno, ...(unit.spineBookingRequiresPayment ? janela.map(semAReferenciaDoComprovante) : janela)];
@@ -2112,6 +2153,8 @@ export async function buildAgentGraph(
         conveniosAceitos: null,
       },
       pacienteEncerrou: paraValidar.pacienteEncerrou,
+      // Horários que só existem numa consulta VENCIDA (etapa-no-estado): citá-los sem consultar de novo neste turno é o «horário velho re-oferecido»
+      horariosVencidos: etapaLigada && paraEtapa.atual?.consultaVelha ? paraEtapa.atual.horariosVencidos : undefined,
       pausouNoTurno: pausaDoTurno(chamadasDoTurno(state.messages.filter((m) => m.getType() !== 'system'))).pausou,
     };
     let achados = validarResposta(entrada);
@@ -2134,6 +2177,61 @@ export async function buildAgentGraph(
       messages: [new RemoveMessage({ id: ultima.id })],
       flowVersion: FLOW_VERSION_ATUAL,
     };
+  };
+
+  /**
+   * `situar`: a etapa da conversa, calculada SEM modelo (etapa-da-conversa.ts) a partir do cartão, da consulta da franquia e do que as ferramentas
+   * provaram no histórico. Grava o canal `etapa` e o passo «🧭 etapa: X (motivo)». Nunca derruba o turno: sem etapa, o agente segue como sempre.
+   */
+  const situarNode = async (state: AgentStateType): Promise<Partial<AgentStateType>> => {
+    try {
+      const leadId = Number(state.leadId || leadIdDaConversa || 0);
+      const instante = new Date(agoraDoTurno.getTime());
+      const [cartao, consulta] = await Promise.all([
+        estadoEtapaDoLead(unit, leadId || undefined).catch(() => null),
+        unit.spineEnabled && leadId ? consultaDoLead(unit, leadId).catch(() => null) : Promise.resolve(null),
+      ]);
+      const mensagens: MensagemSimples[] = state.messages
+        .filter((m) => m.getType() !== 'system')
+        .map((m) =>
+          m.getType() === 'human'
+            ? { tipo: 'human' as const, texto: semBlocoOficial(aiTextFromContent(m.content)) ?? '' }
+            : m.getType() === 'tool'
+              ? { tipo: 'tool' as const, nome: (m as { name?: string }).name, texto: aiTextFromContent(m.content) }
+              : { tipo: 'ai' as const, texto: aiTextFromContent(m.content) },
+        );
+      const r = calcularEtapa({
+        mensagens,
+        consultaDeHorarios: state.consultaDeHorarios ?? null,
+        agora: instante,
+        agoraLocal: agoraLocalISO(fusoDaUnidade(unit), instante),
+        cartao: cartao
+          ? {
+              jaAgendadoOuPaciente: cartao.jaAgendadoOuPaciente,
+              consultaNoCartao: cartao.consultaNoCartao ?? null,
+              // «paciente» só no funil de tratamento ou no status ganho (142): «Agendado» e depois dele («Não compareceu») não são
+              ehPaciente: Boolean(cartao.funilTratamento) || cartao.statusId === 142,
+              etapaDoCartao: cartao.nome ?? null,
+            }
+          : null,
+        consultaMarcada: consulta ? { quando: consulta.quando, estado: consulta.estado } : null,
+      });
+      paraEtapa.atual = r;
+      await recorder.step({
+        kind: 'THINKING',
+        title: `🧭 etapa: ${r.etapa} (${r.motivo})`,
+        payload: { etapa: r.etapa, antes: state.etapa ?? null, consultaVelha: r.consultaVelha, idadeDaConsultaHoras: r.idadeDaConsultaHoras },
+      });
+      return {
+        etapa: r.etapa,
+        etapaDesde: state.etapa === r.etapa && state.etapaDesde ? state.etapaDesde : agoraDoTurno.toISOString(),
+        flowVersion: FLOW_VERSION_ATUAL,
+      };
+    } catch (err) {
+      paraEtapa.atual = null;
+      logger.warn({ err: String(err), unit: unit.slug }, 'situar falhou — o agente segue sem etapa neste turno');
+      return {};
+    }
   };
 
   const passaPelaEquipeLigada = erroPassaAEquipeEstado(unit.slug) === 'ligado';
@@ -2162,7 +2260,10 @@ export async function buildAgentGraph(
     })
     .addNode('tools', toolNode)
     .addNode('validar', validarNode)
-    .addEdge(START, 'agent')
+    .addNode('situar', situarNode)
+    // `etapa-no-estado` desligada: START vai direto ao agente (nenhum superstep a mais); ligada, passa por `situar` antes.
+    .addConditionalEdges(START, () => (etapaLigada ? 'situar' : 'agent'), { situar: 'situar', agent: 'agent' })
+    .addEdge('situar', 'agent')
     .addConditionalEdges('agent', shouldContinue, {
       tools: 'tools',
       validar: 'validar',
