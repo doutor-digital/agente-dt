@@ -28,6 +28,11 @@ describe('conta do Chatwoot dividida entre unidades (a função de verdade)', ()
     assert.equal(contaDividida('c', u, AMBIENTE), false);
   });
 
+  it('contaId inválido (0, negativo) nunca vira a conta do ambiente: não divide com Parauapebas', () => {
+    const u = [{ slug: 'parauapebas', contaId: null }, { slug: 'quebrada', contaId: 0 }, { slug: 'outra', contaId: -2 }];
+    assert.equal(contaDividida('parauapebas', u, AMBIENTE), false);
+  });
+
   it('unidade desconhecida, ou sem conta alguma (nem ambiente), não prova nada: tratada como dividida (só o login do painel)', () => {
     assert.equal(contaDividida('x', [{ slug: 'a', contaId: 5 }], AMBIENTE), true);
     assert.equal(contaDividida('a', [{ slug: 'a', contaId: null }], null), true);

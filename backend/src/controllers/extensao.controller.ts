@@ -164,7 +164,7 @@ export function criarExtensao(deps: DepsDaExtensao = depsDeProducao()) {
     // chave desligada ou unidade inativa: a sessão cai como se o token tivesse sido revogado (a extensão pede o login de novo e vê o motivo)
     if (!unit || !unit.isActive || deps.estadoDaChave(unit.slug) !== 'ligado') {
       // desligar a chave tem de valer também para quando ela voltar a ligar: as sessões da unidade são REVOGADAS (a recepção entra de novo), não só recusadas
-      if (unit) await deps.armazem.revogarDaUnidade(unit.id, deps.agora()).catch((err) => logger.warn({ err: String(err), unidade: unit.slug }, 'extensao: não consegui revogar as sessões da unidade desligada'));
+      if (unit && (!unit.isActive || deps.estadoDaChave(unit.slug) === 'desligado')) await deps.armazem.revogarDaUnidade(unit.id, deps.agora()).catch((err) => logger.warn({ err: String(err), unidade: unit.slug }, 'extensao: não consegui revogar as sessões da unidade desligada'));
       res.status(401).json({ error: 'sessao_invalida', motivo: 'extensao_desligada_na_unidade' });
       return null;
     }
@@ -383,11 +383,23 @@ export function criarExtensao(deps: DepsDaExtensao = depsDeProducao()) {
 
   async function revogarDoEmail(req: Request, res: Response): Promise<void> {
     const email = textoCurto(req.body?.email, 320).toLowerCase();
+    const slug = textoCurto(req.body?.unidade, 60);
+    // sem e-mail mas com a unidade: derruba as sessões da CLÍNICA toda (o que se faz ao desligar a chave `extensao-whatsapp`: quem não abriu o painel durante o desligamento ainda tem token)
+    if (!email && slug) {
+      const u = await deps.unidadePorSlug(slug);
+      if (!u) {
+        res.status(404).json({ error: 'unidade_nao_encontrada' });
+        return;
+      }
+      const revogados = await deps.armazem.revogarDaUnidade(u.id, deps.agora());
+      logger.info({ por: req.user?.email, unidade: u.slug, revogados }, 'extensao: sessões da unidade revogadas');
+      res.json({ revogados });
+      return;
+    }
     if (!email) {
       res.status(400).json({ error: 'sem_email' });
       return;
     }
-    const slug = textoCurto(req.body?.unidade, 60);
     const unit = slug ? await deps.unidadePorSlug(slug) : null;
     // slug digitado errado NÃO vira «todas as unidades»
     if (slug && !unit) {

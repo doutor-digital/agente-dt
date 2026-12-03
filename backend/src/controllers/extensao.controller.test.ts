@@ -410,6 +410,28 @@ describe('administração dos tokens', () => {
     assert.equal(res.codigo, 200);
   });
 
+  it('revogar SEM e-mail e COM a unidade derruba as sessões da clínica toda (e só dela)', async () => {
+    const m = montar();
+    const a1 = await entrar(m, 'ana@clinica.com', 'clinica-a');
+    const a2 = await entrar(m, 'suporte@dd.com', 'clinica-a', 'senha-do-painel', '10.4.4.4');
+    const b = await entrar(m, 'suporte@dd.com', 'clinica-b', 'senha-do-painel', '10.5.5.5');
+    const ex = criarExtensao(m.deps);
+    const adm = resposta();
+    await ex.revogarDoEmail({ ...pedido({ corpo: { unidade: 'clinica-a' } }), user: { email: 'joao@dd.com' } } as unknown as Request, R(adm));
+    assert.equal(adm.corpo.revogados, 2);
+    for (const t of [a1, a2]) {
+      const r = resposta();
+      await ex.eu(pedido({ token: t }), R(r));
+      assert.equal(r.codigo, 401);
+    }
+    const rb = resposta();
+    await ex.eu(pedido({ token: b }), R(rb));
+    assert.equal(rb.codigo, 200);
+    const semNada = resposta();
+    await ex.revogarDoEmail({ ...pedido({ corpo: {} }), user: { email: 'joao@dd.com' } } as unknown as Request, R(semNada));
+    assert.equal(semNada.codigo, 400);
+  });
+
   it('a lista de tokens ativos não traz o hash', async () => {
     const m = montar();
     await entrar(m);

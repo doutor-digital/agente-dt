@@ -9,7 +9,11 @@ export interface UnidadeComConta {
 }
 
 export function contaDividida(slug: string, unidades: readonly UnidadeComConta[], contaDoAmbiente: number | null): boolean {
-  const efetiva = (u: UnidadeComConta): number | null => (typeof u.contaId === 'number' && Number.isInteger(u.contaId) && u.contaId > 0 ? u.contaId : contaDoAmbiente);
+  // `contaId` ausente = a do ambiente; INVÁLIDO (0, negativo, fracionário) nunca vira a do ambiente (como `contaDaUnidade`): conta própria que não existe, não divide com ninguém
+  const efetiva = (u: UnidadeComConta): number | string | null => {
+    if (u.contaId === null || u.contaId === undefined) return contaDoAmbiente;
+    return typeof u.contaId === 'number' && Number.isInteger(u.contaId) && u.contaId > 0 ? u.contaId : `invalida:${u.slug}`;
+  };
   const eu = unidades.find((u) => u.slug === slug);
   if (!eu) return true; // unidade que não conheço: não prova nada, só o login do painel
   const minha = efetiva(eu);
