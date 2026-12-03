@@ -234,3 +234,14 @@ test('SÊNIOR 4/5 e nits: fiação — o validar pula texto trocado pelo código
   const { limiteDeRecursao } = await import('./validar-antes-de-enviar.js');
   assert.equal(limiteDeRecursao('slug-sem-chave-nenhuma'), 24);
 });
+
+test('SÊNIOR (ressalva): sem clinicAddress cadastrado o endereço só REGISTRA (não barra); com cadastro, barra', () => {
+  const sem = validarResposta(base('Ficamos na Rua das Flores, 10. Qual dia fica melhor?', { unidade: { clinicAddress: null, clinicMapUrl: null, fontesDoEndereco: [] } })).find((a) => a.motivo === 'endereco-divergente');
+  assert.ok(sem, 'continua registrando para o seco mostrar quem precisa cadastrar');
+  assert.equal(sem!.barra, false);
+  assert.match(sem!.detalhe, /NÃO tem clinicAddress/);
+  const vazio = validarResposta(base('Ficamos na Rua das Flores, 10. Qual dia fica melhor?', { unidade: { clinicAddress: '   ', clinicMapUrl: null, fontesDoEndereco: [] } })).find((a) => a.motivo === 'endereco-divergente');
+  assert.equal(vazio!.barra, false);
+  const com = validarResposta(base('Ficamos na Rua das Flores, 10. Qual dia fica melhor?', { unidade: { clinicAddress: 'Rua das Palmeiras, 120', clinicMapUrl: null, fontesDoEndereco: [] } })).find((a) => a.motivo === 'endereco-divergente');
+  assert.equal(com!.barra, true);
+});

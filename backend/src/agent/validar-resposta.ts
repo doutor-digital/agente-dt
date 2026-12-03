@@ -15,6 +15,7 @@ import { avaliarChamadaFinal } from './cta-final.js';
 import { afirmaConfirmacao } from './confirmacao-so-com-crm.js';
 import { normalizar } from '../lib/prometeu-sem-marcar.js';
 import { horariosDoResultado, type FatosDoTurno } from './fatos-do-turno.js';
+import type { RespostaEstruturada } from './responder-tool.js';
 
 export type MotivoDaValidacao =
   | 'marcacao-sem-crm'
@@ -22,7 +23,8 @@ export type MotivoDaValidacao =
   | 'sem-proximo-passo'
   | 'preco-divergente'
   | 'endereco-divergente'
-  | 'convenio-sem-lista';
+  | 'convenio-sem-lista'
+  | 'passa-sem-pausar';
 
 export interface Achado {
   motivo: MotivoDaValidacao;
@@ -57,6 +59,8 @@ export interface EntradaDaValidacao {
     conveniosAceitos?: readonly string[] | null;
   };
   pacienteEncerrou?: boolean;
+  /** O que o modelo declarou em `responder` (chave `resposta-estruturada`); só vale se `texto` for a própria `mensagem` (nenhuma trava a reescreveu). */
+  resposta?: RespostaEstruturada | null;
   /** O modelo pausou a IA neste turno (passou à equipe): a resposta é aviso de passagem, sem pergunta de venda nem horário de consulta. */
   pausouNoTurno?: boolean;
 }
@@ -97,6 +101,84 @@ function afirmaConfirmacaoComHorario(texto: string) {
   return p && /\d{1,2}(?::\d{2}|h)/.test(texto) ? p : null;
 }
 
+// ── campos declarados em `responder` (PR 3) ───────────────────────────────────────────────────────────────────────────────
+/**
+ * O texto final ainda é o que o modelo declarou? Os filtros cosméticos do grafo (sem diminutivo, sem travessão, sem «Dra. Sofia», corte da abertura) mexem
+ * em poucas palavras; uma trava que CORTA a promessa ou refaz a frase mexe em mais. Jaccard das palavras >= 0,85 = o mesmo texto para esta conferência.
+ */
+export function mesmoTexto(a: string, b: string): boolean {
+  const palavras = (t: string) => normalizar(t).replace(/[^a-z0-9$ ]+/g, ' ').split(/\s+/).filter(Boolean);
+  const A = palavras(a);
+  const B = palavras(b);
+  if (A.length === 0 || B.length === 0) return false;
+  // palavra igual, ou a mesma raiz (marcad-o / marcad-inho): o filtro de diminutivo troca a terminação
+  const parecida = (x: string, y: string) => {
+    if (x === y) return true;
+    let i = 0;
+    while (i < x.length && i < y.length && x[i] === y[i]) i++;
+    return i >= 4 && i >= Math.min(x.length, y.length) - 2;
+  };
+  const livres = [...B];
+  let comum = 0;
+  for (const w of A) {
+    const i = livres.findIndex((v) => parecida(w, v));
+    if (i >= 0) {
+      comum++;
+      livres.splice(i, 1);
+    }
+  }
+  return comum / Math.max(A.length, B.length) >= 0.85;
+}
+
+/** As declarações só valem para o texto que o modelo declarou: se uma trava reescreveu a resposta, as regras de texto assumem. */
+function declaracao(e: EntradaDaValidacao): RespostaEstruturada | null {
+  return e.resposta && mesmoTexto(e.resposta.mensagem, e.texto) ? e.resposta : null;
+}
+
+/** Quem prova que existe uma consulta marcada — a MESMA prova da regra de texto (`checarMarcacao`) e das declarações: marcou agora, marcou em turno anterior, consulta no cartão ou vínculo. */
+function haConsultaMarcada(e: EntradaDaValidacao): boolean {
+  return !!e.fatos?.marcouNoCrm || marcadaEmTurnoAnterior(e.resultadosDeFerramentas) || !!blocoDaConsulta(e.prompt) || !!e.consultaDoVinculo;
+}
+
+function checarDeclaracoes(e: EntradaDaValidacao): Achado[] {
+  const d = declaracao(e);
+  if (!d) return [];
+  const out: Achado[] = [];
+  if (d.afirmaMarcacao && !haConsultaMarcada(e)) {
+    out.push({
+      motivo: 'marcacao-sem-crm',
+      detalhe: 'declarou afirmaMarcacao=true e nenhuma ferramenta marcou neste turno nem antes, nem há consulta no cartão ou no vínculo',
+      barra: true,
+      instrucao: 'Você declarou que a consulta está marcada, mas nenhuma consulta foi marcada. Se o paciente já escolheu dia e horário e confirmou, chame agendar_consulta antes; senão, não afirme marcação e pergunte o que falta.',
+    });
+  }
+  if (d.horarioCitado) {
+    // o horário declarado só vale se aparece no texto como OFERTA (não em «não temos às 18h», «atendemos até as 19h», «chegue às 9h50»)
+    const oferecidas = horasCitadasComoOferta(e.texto, false);
+    const citados = [...horasEm(d.horarioCitado)].filter((h) => oferecidas.has(h));
+    const origem = origemDosHorarios(e);
+    const orfas = citados.filter((h) => !origem.has(h));
+    if (orfas.length > 0) {
+      out.push({
+        motivo: 'horario-fora-da-consulta',
+        detalhe: `declarou horarioCitado ${orfas.join(', ')}, que nenhuma consulta de agenda devolveu nem o paciente disse`,
+        barra: true,
+        instrucao: `O horário ${orfas.join(', ')} que você citou NÃO veio da consulta à agenda. Ofereça SÓ horários devolvidos por consultar_horarios.`,
+      });
+    }
+  }
+  // só a mensagem que PASSA a conversa à equipe exige a pausa; «o paciente pediu uma pessoa» é registro (uma resposta que só explica, sem passar, é legítima)
+  if (d.passaAEquipe && !e.pausouNoTurno) {
+    out.push({
+      motivo: 'passa-sem-pausar',
+      detalhe: 'declarou passaAEquipe=true mas pausar_ia não foi chamada neste turno (a conversa não passou à equipe de verdade)',
+      barra: true,
+      instrucao: 'Você declarou que a conversa passa à equipe, mas a IA não foi pausada. Chame pausar_ia (com o motivo) antes de responder.',
+    });
+  }
+  return out;
+}
+
 // ── horário citado ──────────────────────────────────────────────────────────────────────────────────────────────────────
 const HORA = /(?<![\d:/.,])(?:[01]?\d|2[0-3])(?:h(?:[0-5]\d)?|:[0-5]\d)(?![\d])/g;
 /** Horário de FUNCIONAMENTO da clínica ("das 8h às 18h", "a partir das 8h", "até as 17h"), não horário de consulta. */
@@ -121,15 +203,20 @@ function horasEm(texto: string): Set<string> {
   return out;
 }
 
-function checarHorarios(e: EntradaDaValidacao): Achado | null {
-  // Só as orações que falam de vaga/dia/consulta e NÃO são horário de funcionamento.
+/** Os horários citados em orações que NÃO são funcionamento, duração/chegada, retorno da equipe nem negação; `exigeContextoDeVaga` = só as que falam de vaga/dia/consulta. */
+function horasCitadasComoOferta(texto: string, exigeContextoDeVaga: boolean): Set<string> {
   const citadas = new Set<string>();
-  for (const oracao of e.texto.split(/(?<=[.!?\n])\s+|\n+/)) {
+  for (const oracao of texto.split(/(?<=[.!?\n])\s+|\n+/)) {
     const n = normalizar(oracao);
-    if (FUNCIONAMENTO.test(n) || DURACAO_OU_CHEGADA.test(n) || RETORNO_DA_EQUIPE.test(n) || NEGA_HORARIO.test(n) || !CONTEXTO_DE_VAGA.test(n)) continue;
+    if (FUNCIONAMENTO.test(n) || DURACAO_OU_CHEGADA.test(n) || RETORNO_DA_EQUIPE.test(n) || NEGA_HORARIO.test(n)) continue;
+    if (exigeContextoDeVaga && !CONTEXTO_DE_VAGA.test(n)) continue;
     for (const h of horasEm(oracao)) citadas.add(h);
   }
-  if (citadas.size === 0) return null;
+  return citadas;
+}
+
+/** De onde um horário citado pode vir: o que a consulta de agenda devolveu (neste turno ou antes), o que o paciente disse, a consulta marcada e o prompt da unidade. A MESMA origem para a regra de texto e para o campo declarado. */
+function origemDosHorarios(e: EntradaDaValidacao): Set<string> {
   const origem = new Set<string>();
   const somar = (t: string) => horasEm(t).forEach((h) => origem.add(h));
   for (const h of e.fatos?.horariosOferecidos ?? []) somar(h.slice(11));
@@ -144,6 +231,13 @@ function checarHorarios(e: EntradaDaValidacao): Achado | null {
   const bloco = blocoDaConsulta(e.prompt);
   if (bloco) marcasDoQuando(bloco).horas.forEach((h) => origem.add(h));
   if (e.fatos?.marcouNoCrm?.hora) somar(e.fatos.marcouNoCrm.hora);
+  return origem;
+}
+
+function checarHorarios(e: EntradaDaValidacao): Achado | null {
+  const citadas = horasCitadasComoOferta(e.texto, true);
+  if (citadas.size === 0) return null;
+  const origem = origemDosHorarios(e);
   const orfas = [...citadas].filter((h) => !origem.has(h));
   if (orfas.length === 0) return null;
   return {
@@ -277,8 +371,9 @@ function checarEndereco(e: EntradaDaValidacao): Achado | null {
   if (orfas.length === 0) return null;
   return {
     motivo: 'endereco-divergente',
-    detalhe: `cita endereço/mapa que não está no cadastro da unidade: ${orfas.slice(0, 2).join('; ')}`,
-    barra: true,
+    detalhe: `cita endereço/mapa que não está no cadastro da unidade${e.unidade.clinicAddress ? '' : ' (a unidade NÃO tem clinicAddress cadastrado)'}: ${orfas.slice(0, 2).join('; ')}`,
+    // Sem endereço cadastrado não há com o que conferir: a rua pode estar certa (só no prompt). Só REGISTRA — o seco mostra quem precisa cadastrar.
+    barra: !!e.unidade.clinicAddress?.trim(),
     instrucao:
       'A resposta anterior citou um endereço ou link de mapa que NÃO é o cadastrado desta unidade. Use SÓ o endereço e o link das fontes oficiais; ' +
       (e.unidade.clinicAddress ? 'o endereço cadastrado é: ' + e.unidade.clinicAddress + '. ' : 'se não houver endereço nas fontes, diga que a equipe confirma o local. ') +
@@ -326,15 +421,22 @@ export function validarResposta(e: EntradaDaValidacao): Achado[] {
       // uma regra com defeito não pode segurar a resposta ao paciente
     }
   }
+  try {
+    out.push(...checarDeclaracoes({ ...e, texto }).filter((a) => !out.some((o) => o.motivo === a.motivo && o.barra === a.barra)));
+  } catch {
+    // declaração com defeito não segura a resposta
+  }
   return out;
 }
 
 /** O texto que o agente lê na volta: uma instrução por motivo que barrou. */
-export function instrucaoDeCorrecao(achados: readonly Achado[]): string {
+export function instrucaoDeCorrecao(achados: readonly Achado[], opcoes: { comResponder?: boolean } = {}): string {
   const barrando = achados.filter((a) => a.barra);
   return (
     '[instrução interna, não é fala do paciente] Antes de enviar, a conferência encontrou problema na sua resposta:\n' +
     barrando.map((a, i) => `${i + 1}. ${a.instrucao}`).join('\n') +
-    '\nRefaça a resposta ao paciente corrigindo isso, mantendo o tom e o conteúdo que estavam certos. Responda só com a mensagem final.'
+    (opcoes.comResponder
+      ? '\nRefaça a resposta ao paciente corrigindo isso, mantendo o tom e o conteúdo que estavam certos, e encerre chamando `responder` com a mensagem corrigida e os campos verdadeiros.'
+      : '\nRefaça a resposta ao paciente corrigindo isso, mantendo o tom e o conteúdo que estavam certos. Responda só com a mensagem final.')
   );
 }

@@ -39,13 +39,21 @@ on:
         description: 'true = troca backend/src/agent/prompt-composer.ts pelo da main (o "antes" da comparação da regra de identidade).'
         type: boolean
         default: false
+      estruturada:
+        description: 'A/B da resposta estruturada: true = a Sofia encerra pela ferramenta `responder` (SIM_RESPOSTA_ESTRUTURADA=1). false = como na main.'
+        type: boolean
+        default: false
+      teto:
+        description: 'Teto de custo desta execução em US$ (padrão 0.80).'
+        required: false
+        default: '0.80'
       virtual_obrigatorio:
         description: 'true = quem perguntou se é robô e não ouviu "assistente virtual" REPROVA (comparação main × branch).'
         type: boolean
         default: false
 
 concurrency:
-  group: simulacao-sofia-${{ github.ref }}-${{ inputs.compositor_da_main }}-${{ inputs.persona }}
+  group: simulacao-sofia-${{ github.ref }}-${{ inputs.compositor_da_main }}-${{ inputs.persona }}-${{ inputs.estruturada }}
   cancel-in-progress: true
 
 permissions:
@@ -146,7 +154,8 @@ jobs:
           LOG_LEVEL: warn
           SIM_MODELO_SOFIA: gpt-4o-mini
           SIM_MODELO_PACIENTE: gpt-4o-mini
-          SIM_TETO_USD: "0.80"
+          SIM_TETO_USD: ${{ inputs.teto || '0.80' }}
+          SIM_RESPOSTA_ESTRUTURADA: ${{ inputs.estruturada && '1' || '' }}
           SIM_SAIDA: ${{ runner.temp }}/simulacao.json
           SIM_PERSONA: ${{ inputs.persona }}
           SIM_REPETICOES: ${{ inputs.repeticoes || '1' }}

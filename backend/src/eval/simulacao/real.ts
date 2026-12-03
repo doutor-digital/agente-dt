@@ -1,9 +1,10 @@
-import { SystemMessage, type AIMessage, type BaseMessage } from '@langchain/core/messages';
+import { AIMessage as AIMessageClasse, SystemMessage, type AIMessage, type BaseMessage } from '@langchain/core/messages';
 import type { Unit } from '@prisma/client';
 
 import { aplicarGuardrail } from '../../agent/guardrail.js';
 import { composeSystemPromptForUnit } from '../../agent/prompt-composer.js';
 import { buildTools } from '../../agent/tools.js';
+import { INSTRUCAO_RESPONDER, criarFerramentaResponder, extrairResponder } from '../../agent/responder-tool.js';
 import { listEnabledLeadFieldRules } from '../../services/lead-field-rules.service.js';
 import { createChatModel } from '../../services/openai.service.js';
 import { kommoDeMentira, recorderSilencioso, textoDaResposta } from '../runner.js';
@@ -37,6 +38,11 @@ export async function dependenciasReais(
     unit,
   });
 
+  // SIM_RESPOSTA_ESTRUTURADA=1: a mesma ferramenta `responder` e a mesma extração do grafo de produção (agent/responder-tool.ts) — para comparar a taxa de
+  // marcação COM e SEM ela na mesma persona/modelo. Sem a variável nada muda.
+  const estruturada = process.env.SIM_RESPOSTA_ESTRUTURADA === '1';
+  if (estruturada) tools.push(criarFerramentaResponder());
+
   // A simulação gasta A CHAVE DA SIMULAÇÃO (OPENAI_API_KEY do ambiente), nunca a de uma clínica: com `SIM_UNIDADE=<slug real>` a unidade
   // pode ter chave e provedor próprios (anthropic/google), e `createChatModel` os usaria. Esta cópia só serve para construir os modelos;
   // o prompt, as ferramentas e o guardrail seguem lendo a unidade de verdade.
@@ -51,17 +57,24 @@ export async function dependenciasReais(
   return {
     montarSistema: async (ultimaDoPaciente, primeiroTurno) =>
       new SystemMessage(
-        await composeSystemPromptForUnit({
+        (await composeSystemPromptForUnit({
           unit,
           agentConfigPrompt: cfg.playbook ?? unit.systemPrompt,
           userMessage: ultimaDoPaciente,
           isFirstTurn: primeiroTurno,
-        }),
+        })) + (estruturada ? `\n\n${INSTRUCAO_RESPONDER}` : ''),
       ),
     sofia: async (mensagens) => {
       const r = await sofiaComTools.invoke(mensagens);
       const t = tokensDaResposta(r, tamanho(mensagens), textoDaResposta(r.content).length + JSON.stringify(r.tool_calls ?? []).length);
       cfg.medidor.somar(cfg.modeloDaSofia, t.entrada, t.saida);
+      if (estruturada) {
+        // como no grafo: `responder` sozinha vira a resposta de texto (só `mensagem`); o resto segue como veio
+        const ex = extrairResponder(r);
+        // adoção medida: sem isso um braço "estruturado" em que o modelo nunca chama `responder` pareceria igual à main
+        if (!r.tool_calls?.some((c) => c.name !== 'responder')) console.error(`[sim-responder] ${ex.tipo}`);
+        if (ex.tipo === 'ok') return new AIMessageClasse({ content: ex.resposta.mensagem }) as AIMessage;
+      }
       return r;
     },
     paciente: async (mensagens) => {

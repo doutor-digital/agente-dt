@@ -1078,6 +1078,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/agent/validar-resposta.ts',
   },
   {
+    id: 'resposta-estruturada',
+    chave: 'RESPOSTA_ESTRUTURADA_SLUGS',
+    nome: 'A Sofia encerra o turno por uma ferramenta «responder» (o paciente lê só o campo mensagem)',
+    oQueFaz:
+      'A Sofia passa a terminar cada turno chamando a ferramenta `responder` (campos: mensagem, perguntaFinal, afirmaMarcacao, horarioCitado, pacientePediuPessoa, passaAEquipe). O que o paciente lê sai SÓ de `mensagem`: raciocínio, «vou consultar a agenda» e qualquer texto fora dela nunca chegam a ele. A resposta passa por todas as travas de sempre, e com a chave «Conferir a resposta antes de enviar» ligada os campos declarados são conferidos contra o que as ferramentas fizeram (disse que marcou sem marcar, citou horário que a agenda não deu, passou à equipe sem pausar).',
+    pegadinha:
+      'PILOTO EM UMA UNIDADE; NÃO TEM «SÓ NO PAPEL» (com a ferramenta oferecida o texto do paciente passa a vir dela). Nasce DESLIGADA. Ligar muda a lista de ferramentas dessa unidade: o cache do prompt da Anthropic (as ferramentas vêm antes do prompt) é regravado UMA vez nela; as outras unidades não mudam (a ferramenta só entra com a chave ligada). O modelo NÃO é obrigado a chamar `responder` (sem tool_choice forçado): se escrever texto puro, vale o texto e o histórico da execução mostra «respondeu em texto puro» — a taxa de adoção é o que se mede no piloto. `responder` junto de outra ferramenta é recusada (a resposta só vale depois de ver o resultado delas). Desligar volta a tudo como era.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/responder-tool.ts',
+  },
+  {
     id: 'erro-passa-a-equipe',
     chave: 'ERRO_PASSA_A_EQUIPE_SLUGS',
     nome: 'Se a IA cair, a conversa vai para a equipe (em vez de pedir ao paciente que repita)',

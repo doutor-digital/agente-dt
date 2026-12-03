@@ -17,6 +17,7 @@ import { ToolMessage } from '@langchain/core/messages';
 import type { DynamicStructuredTool } from '@langchain/core/tools';
 import { RESPOSTA_QUE_MARCA } from '../lib/comprovante-pix.js';
 import type { TraceRecorder } from './trace-recorder.js';
+import type { RespostaEstruturada } from './responder-tool.js';
 
 export const FLOW_VERSION_ATUAL = 2;
 
@@ -27,6 +28,8 @@ export interface FatosDoTurno {
   /** «AAAA-MM-DD HH:MM», só o que a consulta real devolveu neste turno. */
   horariosOferecidos?: string[];
   sinalGerado?: { valorReais: number | null };
+  /** O que o modelo declarou ao encerrar com a ferramenta `responder` (PR 3, chave `resposta-estruturada`). */
+  resposta?: RespostaEstruturada;
   /** Reservado ao PR 4 (etapa da conversa). */
   etapa?: string;
 }
