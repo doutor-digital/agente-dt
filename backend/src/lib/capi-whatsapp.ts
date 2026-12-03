@@ -12,12 +12,16 @@
  * REGRAS (as armadilhas desta base):
  *  - NASCE DESLIGADA (`capi-whatsapp`). «Só no papel» não chama a Meta NEM PARA DESCOBRIR O DATASET: registra «enviaria» e loga.
  *  - UM evento por (conversa, botão): a linha `sinal-capi:<botão>` de `chatwoot_regua_disparo` (UNIQUE caixa+conversa+regra+chave) é gravada ANTES da
- *    chamada. Resposta de erro da Meta desfaz a linha (o botão pode ser apertado de novo); tempo esgotado SEM resposta pode ter ido: fica «incerto» e
- *    não repete (melhor um evento a menos que dois). A Meta não deduplica este caminho.
+ *    chamada. Falha passageira da Meta (fora do ar, limite, token) desfaz a linha (o botão pode ser apertado de novo); RECUSA da Meta
+ *    ao evento fica «recusado» (repetir dá a mesma resposta; a tela não oferece nova tentativa); tempo esgotado SEM resposta pode ter ido: fica
+ *    «incerto» e não repete (melhor um evento a menos que dois). A Meta não deduplica este caminho.
  *  - Unidade que JÁ etiqueta à mão (`etiquetaManual`): não envia (contaria em dobro).
  *  - DOIS ESCRITORES DO MESMO EVENTO: `chatwoot-capi` (varredura de 10 min) já manda AddToCart/InitiateCheckout/Purchase quando a etapa muda. Se o
- *    botão for mapeado para um desses nomes e o `chatwoot-capi` estiver LIGADO/em seco na unidade, o botão NÃO envia (a Meta somaria os dois):
- *    só passa com `conviveComChatwootCapi: true` na configuração, decisão explícita. `LeadSubmitted` nunca conflita (o `chatwoot-capi` não o manda).
+ *    botão for mapeado para um desses nomes e o `chatwoot-capi` estiver LIGADO/em seco na unidade, o botão NÃO envia, a menos que a configuração
+ *    tenha `conviveComChatwootCapi: true` (decisão explícita). Convivendo, os dois dividem a MESMA linha `capi:<Evento>`: sai UM evento por conversa,
+ *    de quem gravar primeiro. Se o botão manda o Purchase antes do «Fechou tratamento», o Purchase do fechamento (com o valor fixo do chatwoot-capi)
+ *    NÃO sai depois (a conversa já tem o seu, com o valor do botão); se o chatwoot-capi manda primeiro, o botão responde «já enviado».
+ *    `LeadSubmitted` nunca conflita (o `chatwoot-capi` não o manda).
  *  - Sem `ctwa_clid` (lead orgânico, anúncio em Status): não manda e NÃO grava nada (se o clique aparecer depois, o botão ainda vale).
  *  - `Purchase` exige valor (`valor` na configuração): não inventamos preço.
  *  - Nenhuma escrita no CRM: o estado dos botões mora na nossa tabela. Etapa nunca é mexida (mexer na etapa de quem está em Alta dispara parabéns).
@@ -58,7 +62,9 @@ export interface ConfigDoSinal {
   eventos: Record<TipoDeSinal, EventoMeta>;
   /** valor do `Purchase` (R$); sem ele o `Purchase` não sai */
   valor: number | null;
-  /** aceita mandar AddToCart/InitiateCheckout/Purchase MESMO com o `chatwoot-capi` ativo (a Meta soma os dois) */
+  /** configuração que o módulo recusa (null = ok): nada vai à Meta enquanto houver problema */
+  problema: string | null;
+  /** aceita mandar AddToCart/InitiateCheckout/Purchase MESMO com o `chatwoot-capi` ativo: os dois dividem a linha `capi:<Evento>` e sai UM por conversa (quem gravar primeiro; o «fechou» com valor fixo do chatwoot-capi se perde se o botão mandou antes) */
   conviveComChatwootCapi: boolean;
 }
 
@@ -77,10 +83,13 @@ export function configDoSinal(slug: string, env: NodeJS.ProcessEnv = process.env
   }
   const evento = (v: unknown, padrao: EventoMeta): EventoMeta => ((EVENTOS_ACEITOS as readonly unknown[]).includes(v) ? (v as EventoMeta) : padrao);
   const valor = Number(bruto.valor);
+  const eventos = { lead_qualificado: evento(bruto.eventoLead, EVENTO_PADRAO.lead_qualificado), agendou: evento(bruto.eventoAgendou, EVENTO_PADRAO.agendou) };
   return {
+    // os dois botões no MESMO evento contariam uma conversa duas vezes (event_id diferentes): configuração recusada
+    problema: eventos.lead_qualificado === eventos.agendou ? `os dois botões estão mapeados para o mesmo evento (${eventos.agendou}); cada botão precisa do seu` : null,
     datasetId: /^\d{5,25}$/.test(String(bruto.datasetId ?? '').trim()) ? String(bruto.datasetId).trim() : null,
     etiquetaManual: bruto.etiquetaManual === true,
-    eventos: { lead_qualificado: evento(bruto.eventoLead, EVENTO_PADRAO.lead_qualificado), agendou: evento(bruto.eventoAgendou, EVENTO_PADRAO.agendou) },
+    eventos,
     valor: Number.isFinite(valor) && valor > 0 ? valor : null,
     conviveComChatwootCapi: bruto.conviveComChatwootCapi === true,
   };
@@ -180,6 +189,8 @@ export type ResultadoDoSinal =
   | { tipo: 'seco'; evento: EventoMeta }
   | { tipo: 'ja_enviado' }
   | { tipo: 'incerto' }
+  /** a Meta recusou este evento (código do clique inválido, por exemplo): repetir não adianta; o botão não oferece nova tentativa */
+  | { tipo: 'recusada' }
   | { tipo: 'desligado' }
   | { tipo: 'etiqueta_manual' }
   | { tipo: 'sem_clique' }
@@ -194,6 +205,7 @@ export function mensagemDoSinal(r: ResultadoDoSinal, tipo: TipoDeSinal): string 
     case 'enviado': return `${nome}: enviado para o anúncio.`;
     case 'seco': return `${nome}: anotado (modo teste, ainda não vai para o anúncio).`;
     case 'ja_enviado': return `${nome}: já foi enviado antes para esta conversa.`;
+    case 'recusada': return `${nome}: a Meta recusou este evento. Não adianta tentar de novo; a Doutor Digital confere.`;
     case 'incerto': return `${nome}: não tive resposta da Meta. Não vou repetir; a Doutor Digital confere.`;
     case 'desligado': return `${nome}: o envio para o anúncio está desligado nesta unidade.`;
     case 'etiqueta_manual': return `${nome}: esta unidade marca Lead/Pago à mão, então nada foi enviado.`;
@@ -207,8 +219,14 @@ export function mensagemDoSinal(r: ResultadoDoSinal, tipo: TipoDeSinal): string 
 /** Depois que a Meta recusa o token/permissão, o botão da unidade espera isto antes de tentar de novo (a recepção não martela a Meta). */
 const PAUSA_APOS_RECUSA_DE_TOKEN_MS = 5 * 60_000;
 const recusaDeConfig = new Map<string, number>();
+/** `recusou` (4xx sem código de configuração) pode ser o clique desta conversa OU o dataset/permissão da unidade inteira: a Meta usa o mesmo tipo de resposta. Várias seguidas na unidade = configuração. */
+const RECUSAS_SEGUIDAS_ATE_SER_CONFIG = 3;
+/** quantas e até quando a sequência vale: recusas espaçadas por horas são cliques ruins, não configuração */
+const JANELA_DAS_RECUSAS_SEGUIDAS_MS = 10 * 60_000;
+const recusasSeguidas = new Map<string, { n: number; ate: number }>();
 export function _limparRecusasParaTeste(): void {
   recusaDeConfig.clear();
+  recusasSeguidas.clear();
 }
 
 const avisados = new Set<string>();
@@ -233,10 +251,14 @@ export async function registrarSinal(deps: DepsDoSinal, p: { slug: string; caixa
   if (modo === 'desligado') return { tipo: 'desligado' };
   const cfg = deps.config(slug);
   if (cfg.etiquetaManual) return { tipo: 'etiqueta_manual' };
+  if (cfg.problema) {
+    avisarUmaVez(`${slug}|config-invalida`, { slug, problema: cfg.problema }, `${ID_CAPI_WHATSAPP}: configuração recusada — ${cfg.problema}`);
+    return { tipo: 'sem_config', motivo: cfg.problema };
+  }
 
   const evento = cfg.eventos[tipo];
   if (EVENTOS_DO_CHATWOOT_CAPI.has(evento) && !cfg.conviveComChatwootCapi && deps.estadoDoChatwootCapi(slug) !== 'desligado') {
-    avisarUmaVez(`${slug}|${tipo}|conflito`, { slug, tipo, evento }, `${ID_CAPI_WHATSAPP}: o botão «${tipo}» está mapeado para ${evento}, que o chatwoot-capi já manda nesta unidade — não envio (a Meta somaria os dois). Mude o evento do botão ou ponha conviveComChatwootCapi:true`);
+    avisarUmaVez(`${slug}|${tipo}|conflito`, { slug, tipo, evento }, `${ID_CAPI_WHATSAPP}: o botão «${tipo}» está mapeado para ${evento}, que o chatwoot-capi já manda nesta unidade — não envio. Mude o evento do botão ou ponha conviveComChatwootCapi:true (então sai UM por conversa, de quem gravar primeiro: o «fechou» do chatwoot-capi se perde se o botão mandou antes)`);
     return { tipo: 'conflito_com_chatwoot_capi', evento };
   }
   if (evento === 'Purchase' && !cfg.valor) return { tipo: 'sem_config', motivo: 'Purchase sem valor (CAPI_WHATSAPP_CONFIG.valor)' };
@@ -244,7 +266,7 @@ export async function registrarSinal(deps: DepsDoSinal, p: { slug: string; caixa
 
   const linhas = await deps.armazem.linhas(caixa, conversa);
   const jaTem = linhas.find((l) => l.regra === REGRA_DO_SINAL(tipo));
-  if (jaTem) return jaTem.modo === 'incerto' ? { tipo: 'incerto' } : { tipo: 'ja_enviado' };
+  if (jaTem) return jaTem.modo === 'incerto' ? { tipo: 'incerto' } : jaTem.modo === 'recusado' ? { tipo: 'recusada' } : { tipo: 'ja_enviado' };
 
   // a Meta recusou o token/permissão (ou o dataset) há pouco: não martela a Meta a cada clique (a recepção aperta de novo e de novo)
   if (modo === 'ligado' && (recusaDeConfig.get(slug) ?? 0) > deps.agora().getTime()) return { tipo: 'sem_config', motivo: 'a Meta recusou o token/permissão (tento de novo em alguns minutos)' };
@@ -286,24 +308,40 @@ export async function registrarSinal(deps: DepsDoSinal, p: { slug: string; caixa
   if (!(await deps.armazem.registrar(caixa, conversa, regra, 'enviado', JSON.stringify({ event_id: corpo.event_id, evento, anuncio: clique.anuncio }), agora))) return { tipo: 'ja_enviado' };
 
   // DOIS ESCRITORES, UMA TRAVA: para os eventos que o `chatwoot-capi` também manda, o botão reivindica a MESMA linha `capi:<Evento>` (UNIQUE caixa+conversa+regra+chave).
-  // Quem grava primeiro manda; o outro vê a linha e não manda (event_id diferentes somariam na Meta: 2 Purchase para 1 paciente). Atômico no banco, sem foto do começo do ciclo.
+  // Quem grava primeiro manda; o outro vê a linha e não manda (sem isto sairiam 2 Purchase para 1 paciente, com event_id diferentes). Atômico no banco, sem foto do começo do ciclo.
   const regraDoCrm = EVENTOS_DO_CHATWOOT_CAPI.has(evento) ? `capi:${evento}` : null;
   let reclamouACrm = false;
   if (regraDoCrm) {
-    reclamouACrm = await deps.armazem.registrar(caixa, conversa, regraDoCrm, 'botao', JSON.stringify({ por: 'botao', tipo, event_id: corpo.event_id }), agora);
-    if (!reclamouACrm) {
-      const modoDoCrm = await deps.armazem.modoDaLinha(caixa, conversa, regraDoCrm);
-      // mandado (ou incerto) pelo ciclo do CRM: o botão não manda o segundo. Linha que sumiu no meio: corrida, tenta de novo.
-      if (modoDoCrm === null || modoDoCrm === 'enviado' || modoDoCrm === 'incerto' || modoDoCrm === 'botao') {
-        await deps.armazem.desfazer(caixa, conversa, regra).catch((err) => logger.error({ slug, caixa, conversa, regra, err: String(err) }, `${ID_CAPI_WHATSAPP}: não consegui soltar a trava do botão (${regra})`));
-        return modoDoCrm === null ? { tipo: 'falhou', detalhe: 'corrida' } : modoDoCrm === 'incerto' ? { tipo: 'incerto' } : { tipo: 'ja_enviado' };
+    try {
+      reclamouACrm = await deps.armazem.registrar(caixa, conversa, regraDoCrm, 'botao', JSON.stringify({ por: 'botao', tipo, event_id: corpo.event_id }), agora);
+      if (!reclamouACrm) {
+        const modoDoCrm = await deps.armazem.modoDaLinha(caixa, conversa, regraDoCrm);
+        // mandado (ou incerto) pelo ciclo do CRM: o botão não manda o segundo. Linha que sumiu no meio: corrida, tenta de novo.
+        if (modoDoCrm === null || modoDoCrm === 'enviado' || modoDoCrm === 'incerto' || modoDoCrm === 'botao') {
+          await deps.armazem.desfazer(caixa, conversa, regra).catch((err) => logger.error({ slug, caixa, conversa, regra, err: String(err) }, `${ID_CAPI_WHATSAPP}: não consegui soltar a trava do botão (${regra}) — apagar a linha de chatwoot_regua_disparo`));
+          return modoDoCrm === null ? { tipo: 'falhou', detalhe: 'corrida' } : modoDoCrm === 'incerto' ? { tipo: 'incerto' } : { tipo: 'ja_enviado' };
+        }
+        // «sem-clique»/«expirou»: o ciclo já encerrou este evento SEM mandar e não vai mandar mais; o botão (que tem o clique) pode mandar
       }
-      // «sem-clique»/«expirou»: o ciclo já encerrou este evento SEM mandar e não vai mandar mais; o botão (que tem o clique) pode mandar
+    } catch (err) {
+      // o banco falhou ENTRE gravar a linha do botão e reivindicar a do chatwoot-capi: nada foi à Meta. Sem isto a trava ficaria «enviado» para sempre sem nada ter ido
+      // o INSERT pode ter sido gravado e a resposta se perdido (reclamouACrm ainda false): só o botão grava modo «botao», então uma linha assim é nossa
+      let leituraFalhou = false;
+      if (!reclamouACrm) {
+        const modoLido = await deps.armazem.modoDaLinha(caixa, conversa, regraDoCrm).catch(() => { leituraFalhou = true; return null; });
+        reclamouACrm = modoLido === 'botao';
+      }
+      logger.error({ slug, caixa, conversa, tipo, evento, err: String(err), linhaDoBotao: regra, linhaDoCrm: regraDoCrm, reclamouACrm, leituraFalhou }, `${ID_CAPI_WHATSAPP}: o banco falhou ao reivindicar ${regraDoCrm} — NADA foi à Meta; soltando ${regra}${reclamouACrm ? ` e ${regraDoCrm}` : ''}${leituraFalhou ? `. ATENÇÃO: não consegui conferir se ${regraDoCrm} ficou gravada (modo 'botao'); se estiver, apagar a linha de chatwoot_regua_disparo (caixa ${caixa}, conversa ${conversa}) senão o chatwoot-capi não manda o ${evento} desta conversa` : ''}`);
+      if (reclamouACrm) await deps.armazem.desfazer(caixa, conversa, regraDoCrm).catch((e) => logger.error({ slug, caixa, conversa, regra: regraDoCrm, err: String(e) }, `${ID_CAPI_WHATSAPP}: não consegui soltar ${regraDoCrm} — apagar a linha de chatwoot_regua_disparo (caixa ${caixa}, conversa ${conversa})`));
+      await deps.armazem.desfazer(caixa, conversa, regra).catch((e) => logger.error({ slug, caixa, conversa, regra, err: String(e) }, `${ID_CAPI_WHATSAPP}: não consegui soltar ${regra} — apagar a linha de chatwoot_regua_disparo (caixa ${caixa}, conversa ${conversa}) para liberar o botão`));
+      return { tipo: 'falhou', detalhe: 'banco' };
     }
   }
   const soltarACrm = () => (reclamouACrm && regraDoCrm ? deps.armazem.desfazer(caixa, conversa, regraDoCrm).catch((err) => logger.error({ slug, caixa, conversa, regra: regraDoCrm, err: String(err) }, `${ID_CAPI_WHATSAPP}: não consegui soltar a linha do chatwoot-capi (${regraDoCrm}) — apagar de chatwoot_regua_disparo`)) : Promise.resolve());
 
-  const r: ResultadoDaMeta = await deps.meta.enviar(dataset, token, corpo);
+  // a porta da Meta não deveria lançar; se lançar não se sabe se foi: vale como «incerto» (não repete)
+  const r: ResultadoDaMeta = await Promise.resolve().then(() => deps.meta.enviar(dataset, token, corpo)).catch((err): ResultadoDaMeta => ({ tipo: 'incerto', detalhe: semToken(String(err), token) }));
+  if (r.tipo !== 'recusou') recusasSeguidas.delete(slug); // qualquer resposta que não seja recusa quebra a sequência
   if (r.tipo === 'ok') {
     logger.info({ slug, caixa, conversa, tipo, evento, anuncio: clique.anuncio }, `${ID_CAPI_WHATSAPP}: evento ${evento} enviado à Meta (conversa ${conversa})`);
     return { tipo: 'enviado', evento };
@@ -315,7 +353,26 @@ export async function registrarSinal(deps: DepsDoSinal, p: { slug: string; caixa
     logger.error({ slug, caixa, conversa, tipo, evento, detalhe: r.detalhe }, `${ID_CAPI_WHATSAPP}: sem confirmação da Meta para ${evento} da conversa ${conversa} — NÃO repito (pode ter ido); conferir no Gerenciador de Eventos. Se NÃO chegou e é para liberar o botão: apagar a linha regra='${regra}' da conversa ${conversa} (caixa ${caixa}) em chatwoot_regua_disparo`);
     return { tipo: 'incerto' };
   }
-  // a Meta não ficou com o evento: desfaz a trava para o botão poder ser apertado de novo
+  // RECUSA da Meta: a trava do botão fica «recusado» (sem nova tentativa: a resposta seria a mesma). A linha do chatwoot-capi é solta.
+  // Mas «recusou» também é o que a Meta responde para dataset/permissão errados da unidade: a 3ª recusa SEGUIDA (em 10 min, sem nenhuma outra resposta no meio) vira configuração (disjuntor, e esta conversa fica livre).
+  if (r.tipo === 'recusou') {
+    await soltarACrm();
+    const agoraMs = deps.agora().getTime();
+    const anterior = recusasSeguidas.get(slug);
+    const seguidas = (anterior && anterior.ate > agoraMs ? anterior.n : 0) + 1;
+    recusasSeguidas.set(slug, { n: seguidas, ate: agoraMs + JANELA_DAS_RECUSAS_SEGUIDAS_MS });
+    if (seguidas >= RECUSAS_SEGUIDAS_ATE_SER_CONFIG) {
+      recusasSeguidas.delete(slug);
+      recusaDeConfig.set(slug, deps.agora().getTime() + PAUSA_APOS_RECUSA_DE_TOKEN_MS);
+      await deps.armazem.desfazer(caixa, conversa, regra).catch((err) => logger.error({ slug, caixa, conversa, regra, err: String(err) }, `${ID_CAPI_WHATSAPP}: não consegui soltar a trava (${regra}) — apagar a linha de chatwoot_regua_disparo para liberar o botão`));
+      logger.error({ slug, caixa, conversa, tipo, evento, detalhe: r.detalhe }, `${ID_CAPI_WHATSAPP}: a Meta recusou ${RECUSAS_SEGUIDAS_ATE_SER_CONFIG} eventos SEGUIDOS da unidade — parece dataset/permissão, não o clique; pauso a unidade por alguns minutos. As conversas anteriores ficaram «recusado»: depois de acertar a configuração, apagar as linhas regra LIKE 'sinal-capi:%' com modo='recusado' da caixa ${caixa} em chatwoot_regua_disparo`);
+      return { tipo: 'sem_config', motivo: 'a Meta recusou vários eventos seguidos desta unidade (confira o dataset e a permissão)' };
+    }
+    await deps.armazem.marcar(caixa, conversa, regra, 'recusado').catch((err) => logger.error({ slug, caixa, conversa, regra, err: String(err) }, `${ID_CAPI_WHATSAPP}: não consegui marcar «recusado» (${regra})`));
+    logger.warn({ slug, caixa, conversa, tipo, evento, detalhe: r.detalhe }, `${ID_CAPI_WHATSAPP}: a Meta RECUSOU ${evento} da conversa ${conversa} — sem nova tentativa (apagar a linha regra='${regra}' da conversa em chatwoot_regua_disparo para liberar o botão)`);
+    return { tipo: 'recusada' };
+  }
+  // a Meta não ficou com o evento (fora do ar, limite, token): desfaz a trava para o botão poder ser apertado de novo
   // se o banco falhar aqui a linha fica e o botão responde «já enviado» até alguém olhar: o aviso diz qual linha soltar (o lado seguro: nunca duplica evento)
   await soltarACrm();
   await deps.armazem.desfazer(caixa, conversa, regra).catch((err) => logger.error({ slug, caixa, conversa, regra, err: String(err) }, `${ID_CAPI_WHATSAPP}: a Meta não ficou com o evento e NÃO consegui soltar a trava (${regra}) — apagar a linha de chatwoot_regua_disparo para liberar o botão`));
@@ -333,8 +390,8 @@ export interface SinaisDaConversa {
   /** o painel mostra os botões? (chave ligada ou em seco, e a unidade não marca à mão) */
   disponivel: boolean;
   modo: Estado;
-  lead_qualificado: 'enviado' | 'seco' | 'incerto' | null;
-  agendou: 'enviado' | 'seco' | 'incerto' | null;
+  lead_qualificado: 'enviado' | 'seco' | 'incerto' | 'recusado' | null;
+  agendou: 'enviado' | 'seco' | 'incerto' | 'recusado' | null;
 }
 
 export async function sinaisDaConversa(deps: Pick<DepsDoSinal, 'armazem' | 'estado' | 'config'>, slug: string, caixa: number, conversa: number): Promise<SinaisDaConversa> {
@@ -343,10 +400,10 @@ export async function sinaisDaConversa(deps: Pick<DepsDoSinal, 'armazem' | 'esta
   const linhas = await deps.armazem.linhas(caixa, conversa).catch(() => [] as LinhaDoSinal[]);
   const de = (tipo: TipoDeSinal): SinaisDaConversa['lead_qualificado'] => {
     const real = linhas.find((l) => l.regra === REGRA_DO_SINAL(tipo));
-    if (real) return real.modo === 'incerto' ? 'incerto' : 'enviado';
+    if (real) return real.modo === 'incerto' ? 'incerto' : real.modo === 'recusado' ? 'recusado' : 'enviado';
     return linhas.some((l) => l.regra === REGRA_DO_SINAL_SECO(tipo)) ? 'seco' : null;
   };
-  return { disponivel: modo !== 'desligado' && !cfg.etiquetaManual, modo, lead_qualificado: de('lead_qualificado'), agendou: de('agendou') };
+  return { disponivel: modo !== 'desligado' && !cfg.etiquetaManual && !cfg.problema, modo, lead_qualificado: de('lead_qualificado'), agendou: de('agendou') };
 }
 
 // ── portas de verdade ─────────────────────────────────────────────────────────────────────────────
