@@ -370,8 +370,9 @@ function checarEndereco(e: EntradaDaValidacao): Achado | null {
   if (orfas.length === 0) return null;
   return {
     motivo: 'endereco-divergente',
-    detalhe: `cita endereço/mapa que não está no cadastro da unidade: ${orfas.slice(0, 2).join('; ')}`,
-    barra: true,
+    detalhe: `cita endereço/mapa que não está no cadastro da unidade${e.unidade.clinicAddress ? '' : ' (a unidade NÃO tem clinicAddress cadastrado)'}: ${orfas.slice(0, 2).join('; ')}`,
+    // Sem endereço cadastrado não há com o que conferir: a rua pode estar certa (só no prompt). Só REGISTRA — o seco mostra quem precisa cadastrar.
+    barra: !!e.unidade.clinicAddress?.trim(),
     instrucao:
       'A resposta anterior citou um endereço ou link de mapa que NÃO é o cadastrado desta unidade. Use SÓ o endereço e o link das fontes oficiais; ' +
       (e.unidade.clinicAddress ? 'o endereço cadastrado é: ' + e.unidade.clinicAddress + '. ' : 'se não houver endereço nas fontes, diga que a equipe confirma o local. ') +
