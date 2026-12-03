@@ -212,8 +212,9 @@ export interface RaciocinioAnthropic {
  * - Sonnet 5.5: `disabled` não existe; o equivalente é `{type:'between_tools'}` (só com effort ≤ high, e sem outro
  *   campo). O tipo do LangChain não o declara — vai por `invocationKwargs`, que sobrescreve o `thinking` do payload.
  *   O `adaptive` do construtor só satisfaz o tipo e é descartado.
- * - Opus 5.5: pensa sempre; `thinking` não pode ser `disabled` nem ter budget. `adaptive` equivale a omitir (o LangChain
- *   não deixa omitir: o padrão dele é `disabled`). O controle é o effort, e o padrão da API (medium) é mais caro que
+ * - Opus 5.5: pensa sempre; `thinking` não pode ser `disabled` nem ter budget. `adaptive` é o que a API faz sozinha
+ *   quando `thinking` é omitido (o LangChain ≥ 1.5.1 também omite por padrão; mandamos `adaptive` explícito para o pedido não
+ *   depender desse padrão da biblioteca). O controle é o effort, e o padrão da API (medium) é mais caro que
  *   o "sem pensar" de hoje — sem effort na unidade mandamos `low` para manter o custo.
  * - Haiku 5.5: `disabled` vale com effort ≤ high (os que a unidade pode ter) — mantém o comportamento atual.
  */

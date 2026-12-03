@@ -9,22 +9,18 @@
  */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { END, START, StateGraph } from '@langchain/langgraph';
 import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres';
 import { AIMessage, HumanMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
-import { protegerContainer } from '../lib/pg-descartavel.js';
+import { subirPostgresDescartavel, type PostgresDescartavel } from '../lib/pg-descartavel.js';
 import { AgentState } from './state.js';
 
 const temDocker = process.env.SEM_DOCKER !== '1' && spawnSync('docker', ['version'], { stdio: 'ignore' }).status === 0;
 const PULAR = temDocker ? false : 'sem docker (ou SEM_DOCKER=1): a leitura de checkpoint legado não foi provada contra um Postgres de verdade';
 
-const nome = `pg-ckpt-${randomUUID().slice(0, 8)}`;
-let url = '';
-let saver: PostgresSaver;
 let indisponivel: string | null = null;
 
 type Linha = Record<string, unknown>;
@@ -61,35 +57,45 @@ function sqlDoFixture(): string {
   return out.join('\n');
 }
 
-const psql = (sql: string) =>
-  execFileSync('docker', ['exec', '-i', nome, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-qAt'], { input: sql }).toString().trim();
+let pg: PostgresDescartavel;
+const savers: PostgresSaver[] = [];
+let seq = 0;
 
 before(async () => {
   if (PULAR) return;
   try {
-    execFileSync('docker', ['run', '-d', '--rm', '--name', nome, '-e', 'POSTGRES_PASSWORD=x', '-p', '127.0.0.1::5432', 'postgres:16-alpine'], { stdio: 'ignore' });
-    protegerContainer(nome);
-    const porta = execFileSync('docker', ['port', nome, '5432/tcp']).toString().trim().split('\n')[0].split(':').pop();
-    for (let i = 0; ; i++) {
-      if (spawnSync('docker', ['exec', nome, 'psql', '-U', 'postgres', '-tAc', 'select 1'], { stdio: 'ignore' }).status === 0) break;
-      if (i > 60) throw new Error('postgres descartável não subiu em 30 s');
-      await new Promise((r) => setTimeout(r, 500));
-    }
-    url = `postgresql://postgres:x@127.0.0.1:${porta}/postgres`;
-    psql(DDL_V4);
-    psql(sqlDoFixture());
-    saver = PostgresSaver.fromConnString(url);
+    pg = await subirPostgresDescartavel('pg-ckpt');
+    // Banco-modelo: o estado de PRODUÇÃO de hoje (esquema v4 + fixture da versão antiga). Cada teste clona o seu a partir dele.
+    pg.psql('CREATE DATABASE legado');
+    pg.psql(DDL_V4, 'legado');
+    pg.psql(sqlDoFixture(), 'legado');
   } catch (err) {
     indisponivel = `Postgres descartável indisponível (${String(err).slice(0, 120)}): checkpoint legado NÃO provado`;
-    spawnSync('docker', ['rm', '-f', nome], { stdio: 'ignore' });
   }
 });
 
 after(async () => {
   if (PULAR) return;
-  await saver?.end().catch(() => undefined);
-  spawnSync('docker', ['rm', '-f', nome], { stdio: 'ignore' });
+  await Promise.all(savers.map((x) => x.end().catch(() => undefined)));
+  if (pg) spawnSync('docker', ['rm', '-f', pg.nome], { stdio: 'ignore' });
 });
+
+/** Banco só do teste, clonado do estado de produção (v4 + fixture). Nenhum teste depende de outro nem da ordem. */
+function bancoLegado(): { banco: string; psql: (sql: string) => string; saver: PostgresSaver } {
+  exige();
+  const banco = `t${++seq}`;
+  pg.psql(`CREATE DATABASE ${banco} TEMPLATE legado`);
+  const saver = PostgresSaver.fromConnString(pg.url(banco));
+  savers.push(saver);
+  return { banco, psql: (sql) => pg.psql(sql, banco), saver };
+}
+
+/** O mesmo banco já migrado pelo `setup()` NOVO — é o que o grafo encontra depois do deploy. */
+async function bancoMigrado() {
+  const b = bancoLegado();
+  await b.saver.setup();
+  return b;
+}
 
 const cfg = (thread: string) => ({ configurable: { thread_id: thread }, recursionLimit: 24 });
 const A = 'unit-fixture-lead-1';
@@ -100,14 +106,14 @@ function exige(): void {
 }
 
 test('o banco de partida é o de produção: esquema v4, sem task_path', { skip: PULAR }, () => {
-  exige();
+  const { psql } = bancoLegado();
   assert.equal(psql('SELECT string_agg(v::text, \',\' ORDER BY v) FROM checkpoint_migrations'), '0,1,2,3,4');
   assert.equal(psql("SELECT count(*) FROM information_schema.columns WHERE table_name='checkpoint_writes' AND column_name='task_path'"), '0');
   assert.ok(fixture.checkpoint_writes.length > 0 && fixture.checkpoints.length > 0);
 });
 
 test('setup() novo aplica SÓ a migration 5 (task_path, aditiva), sem perder linha, e é idempotente', { skip: PULAR }, async () => {
-  exige();
+  const { psql, saver } = bancoLegado();
   const antes = psql('SELECT (SELECT count(*) FROM checkpoints)||\',\'||(SELECT count(*) FROM checkpoint_blobs)||\',\'||(SELECT count(*) FROM checkpoint_writes)');
   await saver.setup();
   await saver.setup();
@@ -119,7 +125,7 @@ test('setup() novo aplica SÓ a migration 5 (task_path, aditiva), sem perder lin
 });
 
 test('thread gravado pela versão antiga: histórico, ferramentas e campos do estado lidos inteiros', { skip: PULAR }, async () => {
-  exige();
+  const { saver } = await bancoMigrado();
   const t = await saver.getTuple(cfg(A));
   assert.ok(t, 'o thread sumiu');
   const cv = t.checkpoint.channel_values as { messages: BaseMessage[]; leadId: number; traceId: string; decision: string; flowVersion: number; leadSnapshot: { name: string } };
@@ -141,7 +147,7 @@ test('thread gravado pela versão antiga: histórico, ferramentas e campos do es
 });
 
 test('turno novo sobre thread antigo: o histórico anterior segue intacto e cresce', { skip: PULAR }, async () => {
-  exige();
+  const { psql, saver } = await bancoMigrado();
   const antes = ((await saver.getTuple(cfg(A)))!.checkpoint.channel_values as { messages: BaseMessage[] }).messages;
   const grafo = new StateGraph(AgentState)
     .addNode('agent', async (s: { messages: BaseMessage[] }) => ({ messages: [new AIMessage(`vi ${s.messages.length} mensagens`)] }))
@@ -161,7 +167,7 @@ test('turno novo sobre thread antigo: o histórico anterior segue intacto e cres
 });
 
 test('turno que caiu no meio (escrita pendente gravada pela versão antiga) é retomado sem perder nem duplicar', { skip: PULAR }, async () => {
-  exige();
+  const { saver } = await bancoMigrado();
   const pendente = await saver.getTuple(cfg(B));
   assert.ok(pendente);
   assert.ok((pendente.pendingWrites ?? []).some(([, canal]) => canal === 'messages'), 'a escrita do nó que concluiu tem que estar pendente');

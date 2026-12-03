@@ -164,13 +164,14 @@ import {
 import { ehSemNome, ehTituloPadrao } from '../lib/titulo-padrao.js';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
 import { registrarPausaPropria } from '../lib/pausa-propria.js';
+import { aplicarMigrationsDoCheckpointer } from './checkpointer-setup.js';
 
 let checkpointerInstance: PostgresSaver | null = null;
 
 export async function getCheckpointer(): Promise<PostgresSaver> {
   if (checkpointerInstance) return checkpointerInstance;
+  await aplicarMigrationsDoCheckpointer(env.DATABASE_URL); // Pool próprio com lock_timeout: ver checkpointer-setup.ts
   const cp = PostgresSaver.fromConnString(env.DATABASE_URL);
-  await cp.setup();
   checkpointerInstance = cp;
   logger.info('PostgresSaver pronto');
   return cp;

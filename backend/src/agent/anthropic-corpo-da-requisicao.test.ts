@@ -15,6 +15,11 @@ import { buildTools } from './tools.js';
 import { limparSchemaDoModelo } from './graph.js';
 import { configurarRaciocinioAnthropic, maxTokensComFolga } from '../services/openai.service.js';
 
+// Este arquivo mede o caminho PADRÃO (sem modo estrito): com ANTHROPIC_STRICT_TOOLS=1 no ambiente `limparSchemaDoModelo` sai cedo e não
+// grava o `providerToolDefinition` que os testes leem. Cada arquivo roda no seu próprio processo, então fixar aqui não vaza para outros.
+// O envio de `strict:true` ao corpo tem o teste próprio mais abaixo, que monta a definição à mão.
+delete process.env.ANTHROPIC_STRICT_TOOLS;
+
 const unit = { id: 'u1', slug: 'doutor-hernia-tatui', kommoSubdomain: 'tatui', spineEnabled: false } as unknown as Unit;
 const recorder = { step: async () => undefined } as unknown as TraceRecorder;
 

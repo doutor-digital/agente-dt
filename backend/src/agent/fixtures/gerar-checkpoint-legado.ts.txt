@@ -1,7 +1,7 @@
 // Gera backend/src/agent/fixtures/checkpoint-legado-lg1.4.21.json com a versão ANTIGA do LangGraph
 // (@langchain/langgraph 1.4.21 + @langchain/langgraph-checkpoint-postgres 1.0.6, esquema v4 = o de produção em 03/12/2026).
 // Rodar de dentro de backend/ de um checkout com essas versões instaladas (commit f3b0798d, a main antes da subida):
-//   DB=postgresql://... tsx gerar-fixture.ts <saida.json>
+//   copie este arquivo para backend/zz-gerar.ts e rode: DB=postgresql://... pnpm exec tsx zz-gerar.ts <saida.json>  (apague a cópia depois)
 // O Postgres precisa estar vazio. Nenhum dado de paciente: mensagens sintéticas.
 import { writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';

@@ -151,7 +151,7 @@ async function chamarOpenAI(escolha: EscolhaDoJuiz, system: string, user: string
 /**
  * Haiku 5.5 pela Messages API com saída estruturada (`output_config.format`). O corpo vem de
  * `montarPedidoAnthropic` — o mesmo que irá no `params` de um item do Batch. O LangChain só transporta:
- * `thinking` e `outputConfig` seguem direto para o payload (`@langchain/anthropic` 1.3.29). Sem `temperature`.
+ * `thinking` e `outputConfig` seguem direto para o payload (`@langchain/anthropic` 1.6.7). Sem `temperature`.
  */
 async function chamarAnthropic(escolha: EscolhaDoJuiz, system: string, user: string): Promise<RespostaDoModelo> {
   const pedido = montarPedidoAnthropic({ modelo: escolha.modelo, system, user, esforco: esforcoDoJuiz(process.env) });
