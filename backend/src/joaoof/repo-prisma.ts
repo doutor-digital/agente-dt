@@ -237,13 +237,23 @@ export const repoPrisma: JoaoofRepo = {
   async anexarConversa(quem, texto) {
     // mascara aqui também: a fala do João pode citar telefone de paciente
     await prisma.joaoofConversa.create({ data: { quem, texto: trechoCurto(texto, 2000) } });
-    // guarda ~40: apaga o que passou disso (barato, uma vez por fala)
-    const corte = await prisma.joaoofConversa.findMany({ orderBy: { criadoEm: 'desc' }, skip: 40, take: 1, select: { criadoEm: true } });
-    if (corte[0]) await prisma.joaoofConversa.deleteMany({ where: { criadoEm: { lte: corte[0].criadoEm } } });
+    // guarda 40: apaga o que passou disso (barato, uma vez por fala). Apagar por `criadoEm <= corte` levava junto a 40ª quando duas falas
+    // caíam no mesmo milissegundo (sobravam 39; a suíte com Postgres real pegou no deploy de 03/12/2026). Agora: as 40 mais novas (empate
+    // desfeito pelo id) ficam; sai só o que não está nelas E não é mais novo que a mais velha mantida — a fala que outra chamada gravou
+    // entre a leitura e o delete nunca é apagada.
+    const manter = await prisma.joaoofConversa.findMany({
+      orderBy: [{ criadoEm: 'desc' }, { id: 'desc' }],
+      take: 40,
+      select: { id: true, criadoEm: true },
+    });
+    if (manter.length === 40) {
+      const maisVelha = manter[manter.length - 1]!.criadoEm;
+      await prisma.joaoofConversa.deleteMany({ where: { criadoEm: { lte: maisVelha }, id: { notIn: manter.map((m) => m.id) } } });
+    }
   },
 
   async ultimasDaConversa(n) {
-    const l = await prisma.joaoofConversa.findMany({ orderBy: { criadoEm: 'desc' }, take: n });
+    const l = await prisma.joaoofConversa.findMany({ orderBy: [{ criadoEm: 'desc' }, { id: 'desc' }], take: n });
     return l.reverse().map((x) => ({ quem: x.quem === 'joao' ? 'joao' : 'joaoof', texto: x.texto, criadoEm: x.criadoEm }));
   },
 
