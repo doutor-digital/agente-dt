@@ -1,6 +1,7 @@
 import type { KommoLead } from '../services/kommo.service.js';
 import { UNIDADES_FORA_DAS_FALTAS } from './automacoes.js';
-import { ehTituloGenerico } from './renomear-lead.js';
+import { nomeCompativel } from './casamento-jornada.js';
+import { ehTituloGenerico, nomeDeGente } from './renomear-lead.js';
 import { valorDoCampo } from './kommo-lead-util.js';
 
 /**
@@ -38,6 +39,10 @@ export interface CartaoParaAgrupar {
   contatoIds: number[];
   /** `chaveDoTelefone` de cada telefone dos contatos (vazio = sem telefone) */
   chaves: string[];
+  /** nomes dos contatos — SÓ para comparar (família no mesmo telefone); nunca saem no relatório */
+  nomes?: string[];
+  /** o cartão já tem a etiqueta `⚠ Juntar cartão` (ou já foi etiquetado antes e a SDR a tirou): nunca etiqueta de novo */
+  jaEtiquetado?: boolean;
 }
 
 export interface GrupoParaJuntar {
@@ -51,6 +56,22 @@ export interface GrupoParaJuntar {
   etapasDiferentes: boolean;
   /** os cartões estão em contatos diferentes (o caso do 9º dígito) */
   contatosDiferentes: boolean;
+  /**
+   * Os NOMES dos contatos são de pessoas diferentes (família no mesmo telefone: Salto 30/11, 4 pacientes e 1 número). Aí NÃO é duplicado —
+   * é gente diferente — e nada é etiquetado. Só conta nome de gente nos dois lados; nome que falta ou não é de gente não prova diferença.
+   */
+  nomesDiferentes: boolean;
+}
+
+/** Quantas PESSOAS há nos nomes (agrupa os que podem ser a mesma: «Maria Souza» × «MARIA DA SILVA SOUZA»). Só nome de gente conta. */
+export function pessoasNosNomes(nomes: readonly string[]): number {
+  const grupos: string[] = [];
+  for (const bruto of nomes) {
+    const n = nomeDeGente(bruto);
+    if (!n) continue;
+    if (!grupos.some((g) => nomeCompativel(g, n))) grupos.push(n);
+  }
+  return grupos.length;
 }
 
 /**
@@ -96,16 +117,23 @@ export function agruparParaJuntar(cartoes: readonly CartaoParaAgrupar[]): GrupoP
       sugerido: ordenado[0]!.leadId,
       etapasDiferentes: new Set(ordenado.map((c) => c.statusId)).size > 1,
       contatosDiferentes: new Set(ordenado.flatMap((c) => c.contatoIds)).size > 1,
+      nomesDiferentes: pessoasNosNomes(ordenado.flatMap((c) => c.nomes ?? [])) > 1,
     });
   }
   return grupos.sort((a, b) => b.cartoes.length - a.cartoes.length || a.sugerido - b.sugerido);
 }
 
-/** Os cartões que ganhariam a etiqueta: todos menos o sugerido. */
-export const cartoesParaMarcar = (g: GrupoParaJuntar): CartaoParaAgrupar[] => g.cartoes.filter((c) => c.leadId !== g.sugerido);
+/**
+ * Os cartões que ganhariam a etiqueta: todos menos o sugerido, que ainda não foram etiquetados. Grupo com NOMES DIFERENTES (família) não
+ * etiqueta ninguém. Quem já foi etiquetado uma vez nunca mais é: a SDR que tirou a etiqueta decidiu.
+ */
+export const cartoesParaMarcar = (g: GrupoParaJuntar): CartaoParaAgrupar[] =>
+  g.nomesDiferentes ? [] : g.cartoes.filter((c) => c.leadId !== g.sugerido && !c.jaEtiquetado);
 
 export const motivoDoGrupo = (g: GrupoParaJuntar): string =>
   `mesmo telefone do cartão #${g.sugerido}${g.etapasDiferentes ? ' (etapas diferentes: juntar com cuidado)' : ''}${g.contatosDiferentes ? ' (contatos diferentes)' : ''}`;
+
+export const motivoDaFamilia = 'nomes de pessoas diferentes no mesmo telefone (família?): não etiqueta';
 
 /** Relatório SEM dado de paciente: só contagens, ids, etapas e datas (nada de nome nem telefone). */
 export interface RelatorioParaJuntar {
@@ -119,12 +147,15 @@ export interface RelatorioParaJuntar {
   cartoesEmGrupo: number;
   gruposComEtapasDiferentes: number;
   gruposComContatosDiferentes: number;
+  /** grupos com nomes de pessoas diferentes no mesmo telefone (família): listados, nunca etiquetados */
+  gruposComNomesDiferentes: number;
   /** grupos em que o cartão mais antigo é de ANTES da janela (o duplicado é novo × velho, o caso comum) */
   gruposComCartaoVelho: number;
   grupos: Array<{
     sugerido: number;
     etapasDiferentes: boolean;
     contatosDiferentes: boolean;
+    nomesDiferentes: boolean;
     cartoes: Array<{ leadId: number; statusId: number; criadoEm: number; link: string }>;
   }>;
 }
@@ -147,11 +178,13 @@ export function montarRelatorio(
     cartoesEmGrupo: grupos.reduce((n, g) => n + g.cartoes.length, 0),
     gruposComEtapasDiferentes: grupos.filter((g) => g.etapasDiferentes).length,
     gruposComContatosDiferentes: grupos.filter((g) => g.contatosDiferentes).length,
+    gruposComNomesDiferentes: grupos.filter((g) => g.nomesDiferentes).length,
     gruposComCartaoVelho: grupos.filter((g) => g.cartoes[0]!.criadoEm < base.desdeEpoch).length,
     grupos: grupos.slice(0, maxGrupos).map((g) => ({
       sugerido: g.sugerido,
       etapasDiferentes: g.etapasDiferentes,
       contatosDiferentes: g.contatosDiferentes,
+      nomesDiferentes: g.nomesDiferentes,
       cartoes: g.cartoes.map((c) => ({ leadId: c.leadId, statusId: c.statusId, criadoEm: c.criadoEm, link: linkDoCartao(base.subdominio, c.leadId) })),
     })),
   };

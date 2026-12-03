@@ -4,6 +4,7 @@ import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { createKommoClientSemFreio } from '../services/kommo.service.js';
 import { lerGruposParaJuntar, type PortaDeLeitura } from '../lib/cartoes-para-juntar-leitura.js';
+import { dividida } from '../lib/entrada-automatica-worker.js';
 import { erroSemDados, montarRelatorio, qualidadeDosCartoes } from '../lib/cartoes-para-juntar.js';
 
 /**
@@ -18,17 +19,26 @@ const emVoo = new Map<string, Promise<unknown>>();
 
 export async function cartoesParaJuntarHandler(req: Request, res: Response): Promise<void> {
   const unitId = String(req.params.id ?? '');
+  // só duas janelas (7 ou 30 dias): cada valor novo de `dias` era uma leitura nova de ~100 pedidos na fila ÚNICA do Kommo
   const bruto = Number(req.query.dias ?? 30);
-  const dias = Number.isFinite(bruto) ? Math.min(Math.max(Math.trunc(bruto), 1), 90) : 30;
+  const dias = Number.isFinite(bruto) && bruto < 15 ? 7 : 30;
   const unit = await prisma.unit.findUnique({ where: { id: unitId } });
   if (!unit || !unit.kommoSubdomain || !unit.kommoAccessToken) {
     res.status(404).json({ error: 'unidade sem Kommo configurado' });
     return;
   }
-  const chave = `${unit.id}:${dias}`;
+  // Kommo dividido entre clínicas (Petrópolis + Caxias): a leitura é da CONTA e traria ids e links da outra clínica para quem pediu esta. Recusa.
+  const irmas = await prisma.unit.findMany({ where: { kommoSubdomain: unit.kommoSubdomain, isActive: true }, select: { id: true } });
+  const divisao = await dividida(irmas.length ? irmas : [{ id: unit.id }]);
+  if (divisao !== 'nao') {
+    res.status(divisao === 'sim' ? 409 : 503).json({ error: divisao === 'sim' ? 'conta do Kommo dividida entre clínicas: o relatório mostraria cartões da outra unidade' : 'não consegui confirmar se a conta é dividida; tente de novo' });
+    return;
+  }
+  // cache e trava POR CONTA (subdomínio) e janela: duas unidades da mesma conta e duas abas dividem UMA leitura
+  const chave = `${(unit.kommoSubdomain ?? '').toLowerCase()}:${dias}`;
   const pronto = cache.get(chave);
   if (pronto && Date.now() - pronto.em < CACHE_MS) {
-    res.json(pronto.corpo);
+    res.json({ ...(pronto.corpo as object), unidade: unit.slug });
     return;
   }
   try {
@@ -39,7 +49,7 @@ export async function cartoesParaJuntarHandler(req: Request, res: Response): Pro
     }
     const corpo = await voo;
     cache.set(chave, { em: Date.now(), corpo });
-    res.json(corpo);
+    res.json({ ...(corpo as object), unidade: unit.slug });
   } catch (err) {
     logger.warn({ err: erroSemDados(err), unit: unit.slug }, 'cartoes-para-juntar: leitura falhou');
     res.status(502).json({ error: 'não consegui ler o Kommo agora' });

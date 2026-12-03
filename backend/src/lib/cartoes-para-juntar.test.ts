@@ -7,6 +7,7 @@ import {
   cartoesParaMarcar,
   chaveDoTelefone,
   erroSemDados,
+  pessoasNosNomes,
   montarRelatorio,
   qualidadeDosCartoes,
   motivoDoGrupo,
@@ -14,7 +15,7 @@ import {
   type CartaoParaAgrupar,
 } from './cartoes-para-juntar.js';
 import { lerGruposParaJuntar, type PortaDeLeitura } from './cartoes-para-juntar-leitura.js';
-import { aplicarGrupos, estadoJuntar, MAX_ETIQUETAS } from './cartoes-para-juntar-worker.js';
+import { aplicarGrupos, deveRodarAgora, estadoJuntar, horaDaRodada, MAX_ETIQUETAS } from './cartoes-para-juntar-worker.js';
 import { automacaoPorId, verificarCatalogo } from './automacoes.js';
 
 /**
@@ -93,13 +94,13 @@ const grupo = (ids: number[]) => agruparParaJuntar(ids.map((id) => cartao(id)))[
 
 function io() {
   const tags: Array<{ leadId: number; tag: string }> = [];
-  const registrados: Array<{ leadId: number; alvo: string; motivo: string }> = [];
+  const registrados: Array<{ leadId: number; acao: string; alvo: string; motivo: string }> = [];
   return {
     tags,
     registrados,
     porta: {
       escrita: { addTag: async (p: { leadId: number; tag: string }) => void tags.push(p) },
-      registrar: (s: { leadId: number; acao: 'etiquetaria'; alvo: string; motivo: string }) => void registrados.push(s),
+      registrar: (s: { leadId: number; acao: 'etiquetaria' | 'pularia'; alvo: string; motivo: string }) => void registrados.push(s),
       jaMarcados: new Set<number>(),
       pausa: async () => undefined,
     },
@@ -156,12 +157,12 @@ test('ligado: falha do Kommo conta e segue; cancelamento para sem escrever mais'
 const funis = [{ id: 1, name: 'F', is_archive: false, statuses: [{ id: 5, name: 'Entrada', type: 1, sort: 0 }, { id: 10, name: 'Em qualificação', sort: 1 }, { id: 50, name: 'Agendado', sort: 2 }, { id: 142, name: 'Ganho' }, { id: 143, name: 'Perdido' }] }] as unknown as KommoPipeline[];
 const lead = (id: number, extra: Partial<KommoLead> = {}): KommoLead => ({ id, name: 'x', status_id: 10, pipeline_id: 1, created_at: 2_000_000 + id, _embedded: { contacts: [{ id: id * 10 }] }, ...extra });
 
-function kommoFalso(cfg: { novos: KommoLead[]; telefones: Record<number, string>; contatosPorBusca: Record<string, Array<{ id: number; telefones: string[]; leadIds: number[] }>>; velhos: KommoLead[] }) {
+function kommoFalso(cfg: { novos: KommoLead[]; telefones: Record<number, string>; nomes?: Record<number, string>; contatosPorBusca: Record<string, Array<{ id: number; telefones: string[]; leadIds: number[] }>>; velhos: KommoLead[] }) {
   const pedidos: string[] = [];
   const porta: PortaDeLeitura = {
     listPipelines: async () => (pedidos.push('pipelines'), funis),
     listLeadsNaJanela: async () => (pedidos.push('janela'), { leads: cfg.novos, truncado: false }),
-    telefonesDosContatos: async (ids: number[]) => (pedidos.push('telefones'), new Map(ids.filter((i) => cfg.telefones[i]).map((i) => [i, cfg.telefones[i]!]))),
+    contatosBasicos: async (ids: number[]) => (pedidos.push('contatos'), new Map(ids.filter((i) => cfg.telefones[i] || cfg.nomes?.[i]).map((i) => [i, { nome: cfg.nomes?.[i] ?? null, telefone: cfg.telefones[i] ?? null }]))),
     buscarContatosPorTelefone: async (t: string) => (pedidos.push(`busca:${t}`), cfg.contatosPorBusca[t] ?? []),
     listLeadsPorIds: async (ids: number[]) => (pedidos.push('por-ids'), cfg.velhos.filter((l) => ids.includes(l.id))),
   } as unknown as PortaDeLeitura;
@@ -187,7 +188,7 @@ test('leitura: cartão NOVO × cartão ABERTO MAIS VELHO em outro contato (o cas
   assert.equal(rel.gruposComCartaoVelho, 1, 'o duplicado é novo × velho');
   assert.equal(rel.grupos[0]!.cartoes[0]!.link, 'https://abc.kommo.com/leads/detail/100');
   const json = JSON.stringify(rel);
-  assert.doesNotMatch(json, /9135|7210|"name"|nome/i, 'o relatório não leva telefone nem nome');
+  assert.doesNotMatch(json, /9135|7210|"name"|"nome"/i, 'o relatório não leva telefone nem nome');
 });
 
 test('leitura: a busca é de TEXTO — número de OUTRO DDD com os mesmos 8 dígitos NÃO entra; cartão fechado não conta', async () => {
@@ -235,19 +236,22 @@ test('qualidade: nome genérico há +3 dias e ⚑ Origem vazia — só ids e con
   assert.doesNotMatch(JSON.stringify(q), /Maria|Souza/, 'nenhum nome no relatório');
 });
 
-test('log sem dado de paciente: o erro da busca por telefone NÃO leva o número; erroSemDados guarda só classe e status', async () => {
-  const k = kommoFalso({ novos: [lead(900, { created_at: 9_000_000 })], telefones: { 9000: '(92) 99135-7210' }, contatosPorBusca: {}, velhos: [] });
+test('busca por telefone que FALHA (429) devolve o PARCIAL, para de buscar e não leva o número a lugar nenhum', async () => {
+  const k = kommoFalso({ novos: [lead(901, { created_at: 9_000_001 }), lead(902, { created_at: 9_000_002, _embedded: { contacts: [{ id: 9020 }] } })], telefones: { 9010: '(92) 99135-7210', 9020: '(92) 9135-7210' }, contatosPorBusca: {}, velhos: [] });
+  let buscas = 0;
   (k.porta as unknown as { buscarContatosPorTelefone: unknown }).buscarContatosPorTelefone = async (t: string) => {
+    buscas++;
     const e = new Error(`buscarContatosPorTelefone(${t}): Request failed with status code 429`) as Error & { status: number };
     e.name = 'KommoApiError';
     e.status = 429;
     throw e;
   };
-  await assert.rejects(lerGruposParaJuntar(k.porta, { dias: 30, maxBuscas: 5, agora: 9_500_000, pausa: async () => undefined }), (err: Error) => {
-    assert.doesNotMatch(err.message, /\d{6,}/, 'nenhum pedaço de telefone na mensagem');
-    assert.match(err.message, /KommoApiError 429/);
-    return true;
-  });
+  const l = await lerGruposParaJuntar(k.porta, { dias: 30, maxBuscas: 5, agora: 9_500_000, pausa: async () => undefined });
+  assert.equal(l.buscaInterrompida, true);
+  assert.equal(buscas, 1, '429: não insiste');
+  assert.equal(l.avisoDaBusca, 'KommoApiError 429');
+  assert.equal(l.grupos.length, 1, 'o que já se sabia (dois cartões NOVOS do mesmo telefone) sai mesmo assim: resultado parcial');
+  assert.doesNotMatch(JSON.stringify(l.avisoDaBusca), /\d{6,}/);
   assert.equal(erroSemDados(Object.assign(new Error('x 99991234'), { name: 'KommoApiError', status: 403 })), 'KommoApiError 403');
   assert.doesNotMatch(erroSemDados(new Error('telefone 99991234')), /99991234/);
 });
@@ -267,4 +271,76 @@ test('leitura: o ponto de partida das buscas GIRA (inicio) — o teto não olha 
 test('catálogo: Caxias e Petrópolis aparecem como «fora» na tela (foraDasUnidades) — a mesma lista do worker', () => {
   const a = automacaoPorId('cartoes-para-juntar')!;
   assert.deepEqual([...a.foraDasUnidades!].sort(), ['doutor-hernia-caxias', 'doutor-hernia-petropolis']);
+});
+
+// ── a revisão do sênior (02/12): família, idempotência, carga ─────────────────────────────────────────────
+
+test('FAMÍLIA no mesmo telefone (Salto 30/11: 4 pacientes e 1 número): nomes de pessoas diferentes NÃO etiquetam e o relatório só marca `nomesDiferentes`', async () => {
+  const mae = lead(900, { created_at: 9_000_000 });
+  const filha = lead(901, { created_at: 9_000_001, _embedded: { contacts: [{ id: 9010 }] } });
+  const k = kommoFalso({ novos: [mae, filha], telefones: { 9000: '(92) 99135-7210', 9010: '(92) 99135-7210' }, nomes: { 9000: 'Maria Souza', 9010: 'Ana Souza' }, contatosPorBusca: {}, velhos: [] });
+  const l = await lerGruposParaJuntar(k.porta, { dias: 30, maxBuscas: 5, agora: 9_500_000, pausa: async () => undefined });
+  assert.equal(l.grupos.length, 1);
+  assert.equal(l.grupos[0]!.nomesDiferentes, true, 'Maria Souza × Ana Souza: mãe e filha');
+  const x = io();
+  const r = await aplicarGrupos(l.grupos, 'ligado', x.porta);
+  assert.equal(x.tags.length, 0, 'família: nenhuma etiqueta');
+  assert.equal(r.familiaPulada, 1);
+  const s2 = io();
+  await aplicarGrupos(l.grupos, 'seco', s2.porta);
+  assert.deepEqual(s2.registrados.map((s) => s.acao), ['pularia']);
+  const rel = montarRelatorio(l.grupos, { unidade: 'doutor-hernia-teste', dias: 30, lidos: l.lidos, truncado: false, subdominio: 'abc', desdeEpoch: l.desde });
+  assert.equal(rel.gruposComNomesDiferentes, 1);
+  assert.equal(rel.grupos[0]!.nomesDiferentes, true);
+  assert.doesNotMatch(JSON.stringify(rel), /Maria|Ana|Souza/, 'o relatório marca a diferença sem mostrar nome');
+});
+
+test('mesma pessoa com o nome escrito de outro jeito ou contato sem nome de gente NÃO vira «família»', () => {
+  assert.equal(pessoasNosNomes(['Maria Souza', 'MARIA DA SILVA SOUZA']), 1);
+  assert.equal(pessoasNosNomes(['Maria Souza', '🙂']), 1, 'nome que não é de gente não prova diferença');
+  assert.equal(pessoasNosNomes(['Maria Souza']), 1);
+  assert.equal(pessoasNosNomes([]), 0);
+  assert.equal(pessoasNosNomes(['Maria Souza', 'Ana Souza']), 2);
+});
+
+test('IDEMPOTÊNCIA: cartão que já tem a etiqueta (ou já foi etiquetado antes e a SDR a tirou) NUNCA é etiquetado de novo', async () => {
+  const [g] = agruparParaJuntar([cartao(1), cartao(2, { jaEtiquetado: true }), cartao(3)]);
+  const x = io();
+  await aplicarGrupos([g!], 'ligado', x.porta);
+  assert.deepEqual(x.tags.map((t) => t.leadId), [3], 'o #2 já tinha a etiqueta');
+  // depois de um «deploy»: memória nova, mas o BANCO diz quem já foi etiquetado
+  const y = io();
+  y.porta.jaMarcados.add(3);
+  await aplicarGrupos([g!], 'ligado', y.porta);
+  assert.equal(y.tags.length, 0, 'a SDR tirou a etiqueta do #3, e ela NÃO volta');
+  // gravar no banco o que acabou de etiquetar
+  const z = io();
+  const gravados: number[] = [];
+  await aplicarGrupos([agruparParaJuntar([cartao(10), cartao(11)])[0]!], 'ligado', { ...z.porta, gravarMarcado: async (id) => void gravados.push(id) });
+  assert.deepEqual(gravados, [11]);
+});
+
+test('429 numa etiqueta INTERROMPE a conta (o resto fica para amanhã)', async () => {
+  const x = io();
+  x.porta.escrita.addTag = async (p) => {
+    x.tags.push(p);
+    throw Object.assign(new Error('x'), { name: 'KommoApiError', status: 429 });
+  };
+  const r = await aplicarGrupos([grupo([1, 2, 3, 4])], 'ligado', x.porta);
+  assert.equal(r.interrompidoPor429, true);
+  assert.equal(x.tags.length, 1, 'parou na primeira');
+});
+
+test('CARGA: roda UMA vez por dia, só na hora fixa de Brasília (03h); deploy fora da hora e 2ª checagem na mesma hora NÃO rodam', () => {
+  const as3 = new Date('2026-12-03T06:10:00Z'); // 03:10 em Brasília
+  const as4 = new Date('2026-12-03T07:10:00Z');
+  const meioDia = new Date('2026-12-03T15:00:00Z');
+  assert.deepEqual(deveRodarAgora(as3, null, 3), { rodar: true, dia: '2026-12-03' });
+  assert.equal(deveRodarAgora(as3, '2026-12-03', 3).rodar, false, 'já rodou hoje');
+  assert.equal(deveRodarAgora(as4, null, 3).rodar, false, 'fora da hora fixa');
+  assert.equal(deveRodarAgora(meioDia, null, 3).rodar, false, 'um deploy às 12h não dispara rodada');
+  assert.equal(deveRodarAgora(new Date('2026-12-04T06:05:00Z'), '2026-12-03', 3).rodar, true, 'no dia seguinte roda de novo');
+  assert.equal(horaDaRodada({} as never), 3);
+  assert.equal(horaDaRodada({ CARTOES_JUNTAR_HORA: '25' } as never), 3, 'hora inválida volta ao padrão');
+  assert.equal(horaDaRodada({ CARTOES_JUNTAR_HORA: '2' } as never), 2);
 });

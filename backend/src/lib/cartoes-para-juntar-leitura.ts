@@ -13,9 +13,9 @@
  */
 import type { KommoClient, KommoLead, KommoPipeline } from '../services/kommo.service.js';
 import { cartaoAberto, etapasDeEntrada } from './entrada-automatica.js';
-import { agruparParaJuntar, chaveDoTelefone, erroSemDados, type CartaoParaAgrupar, type GrupoParaJuntar } from './cartoes-para-juntar.js';
+import { TAG_JUNTAR, agruparParaJuntar, chaveDoTelefone, erroSemDados, type CartaoParaAgrupar, type GrupoParaJuntar } from './cartoes-para-juntar.js';
 
-export type PortaDeLeitura = Pick<KommoClient, 'listLeadsNaJanela' | 'telefonesDosContatos' | 'listPipelines' | 'buscarContatosPorTelefone' | 'listLeadsPorIds'>;
+export type PortaDeLeitura = Pick<KommoClient, 'listLeadsNaJanela' | 'contatosBasicos' | 'listPipelines' | 'buscarContatosPorTelefone' | 'listLeadsPorIds'>;
 
 export interface OpcoesDeLeitura {
   dias: number;
@@ -34,6 +34,10 @@ export interface Leitura {
   lidos: number;
   truncado: boolean;
   buscasFeitas: number;
+  /** uma busca por telefone falhou (429, rede): o resultado é PARCIAL e a leitura parou de buscar */
+  buscaInterrompida: boolean;
+  /** classe + status do erro da busca (nunca a mensagem: ela leva o telefone) */
+  avisoDaBusca: string | null;
   /** telefones que ficaram sem busca por causa do teto */
   telefonesSemBusca: number;
   /** início da janela (epoch s) */
@@ -46,6 +50,7 @@ const PAUSA_MS = 220;
 const dormir = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const contatosDe = (l: KommoLead): number[] => (l._embedded?.contacts ?? []).map((c) => c.id);
+const temAEtiqueta = (l: KommoLead): boolean => (l._embedded?.tags ?? []).some((t) => t.name === TAG_JUNTAR);
 
 export async function lerGruposParaJuntar(kommo: PortaDeLeitura, op: OpcoesDeLeitura): Promise<Leitura> {
   const pausa = op.pausa ?? dormir;
@@ -56,7 +61,8 @@ export async function lerGruposParaJuntar(kommo: PortaDeLeitura, op: OpcoesDeLei
   const { leads, truncado } = await kommo.listLeadsNaJanela('created_at', desde, op.agora, 8, true);
   const abertos = leads.filter((l) => cartaoAberto(l, entrada));
 
-  const telPorContato = await kommo.telefonesDosContatos([...new Set(abertos.flatMap(contatosDe))]);
+  const basicos = await kommo.contatosBasicos([...new Set(abertos.flatMap(contatosDe))]);
+  const telPorContato = new Map([...basicos].flatMap(([id, c]) => (c.telefone ? [[id, c.telefone] as const] : [])));
   const cartoes = new Map<number, CartaoParaAgrupar>();
   const recentes = new Set<number>();
   const telefoneBruto = new Map<string, string>(); // chave → um telefone cru para a busca
@@ -70,7 +76,7 @@ export async function lerGruposParaJuntar(kommo: PortaDeLeitura, op: OpcoesDeLei
         if (!telefoneBruto.has(k)) telefoneBruto.set(k, tel);
       }
     }
-    cartoes.set(l.id, { leadId: l.id, pipelineId: l.pipeline_id, statusId: l.status_id, criadoEm: l.created_at ?? 0, contatoIds: contatosDe(l), chaves });
+    cartoes.set(l.id, { leadId: l.id, pipelineId: l.pipeline_id, statusId: l.status_id, criadoEm: l.created_at ?? 0, contatoIds: contatosDe(l), chaves, nomes: contatosDe(l).flatMap((id) => basicos.get(id)?.nome ?? []), jaEtiquetado: temAEtiqueta(l) });
     recentes.add(l.id);
   }
 
@@ -79,6 +85,8 @@ export async function lerGruposParaJuntar(kommo: PortaDeLeitura, op: OpcoesDeLei
   const deslocamento = todas.length ? (op.inicio ?? 0) % todas.length : 0;
   const chavesABuscar = [...todas.slice(deslocamento), ...todas.slice(0, deslocamento)];
   let buscasFeitas = 0;
+  let buscaInterrompida = false;
+  let avisoDeBusca: string | null = null;
   const irmaosDeContato = new Map<number, { chaves: Set<string> }>();
   const leadIdsParaLer = new Set<number>();
   for (const k of chavesABuscar) {
@@ -90,8 +98,10 @@ export async function lerGruposParaJuntar(kommo: PortaDeLeitura, op: OpcoesDeLei
     try {
       achados = await kommo.buscarContatosPorTelefone(bruto.replace(/\D+/g, '').slice(-8), 50);
     } catch (err) {
-      // a mensagem do erro leva o telefone buscado: quem chama só recebe a classe e o status
-      throw new Error(`busca por telefone falhou (${erroSemDados(err)})`);
+      // a mensagem do erro leva o telefone buscado, então nem vai para o log: devolve o PARCIAL e para de buscar (429 não se insiste)
+      buscaInterrompida = true;
+      avisoDeBusca = erroSemDados(err);
+      break;
     }
     for (const c of achados) {
       // a busca é de texto: confere de novo, com DDD, que é a MESMA linha
@@ -104,16 +114,21 @@ export async function lerGruposParaJuntar(kommo: PortaDeLeitura, op: OpcoesDeLei
   }
 
   if (leadIdsParaLer.size > 0) {
-    for (const l of await kommo.listLeadsPorIds([...leadIdsParaLer], { contatos: true })) {
-      if (!cartaoAberto(l, entrada)) continue;
+    const velhos = (await kommo.listLeadsPorIds([...leadIdsParaLer], { contatos: true })).filter((l) => cartaoAberto(l, entrada));
+    const faltam = [...new Set(velhos.flatMap(contatosDe))].filter((id) => !basicos.has(id));
+    const nomesExtras = faltam.length ? await kommo.contatosBasicos(faltam) : new Map<number, { nome: string | null; telefone: string | null }>();
+    for (const l of velhos) {
       const chaves = new Set<string>();
       for (const cid of contatosDe(l)) for (const k of irmaosDeContato.get(cid)?.chaves ?? []) chaves.add(k);
       if (chaves.size === 0) continue;
-      cartoes.set(l.id, { leadId: l.id, pipelineId: l.pipeline_id, statusId: l.status_id, criadoEm: l.created_at ?? 0, contatoIds: contatosDe(l), chaves: [...chaves] });
+      cartoes.set(l.id, {
+        leadId: l.id, pipelineId: l.pipeline_id, statusId: l.status_id, criadoEm: l.created_at ?? 0, contatoIds: contatosDe(l), chaves: [...chaves],
+        nomes: contatosDe(l).flatMap((id) => (basicos.get(id) ?? nomesExtras.get(id))?.nome ?? []), jaEtiquetado: temAEtiqueta(l),
+      });
     }
   }
 
   // só interessa o grupo em que há cartão da janela: duplicado velho×velho é da faxina, não desta lista
   const grupos = agruparParaJuntar([...cartoes.values()]).filter((g) => g.cartoes.some((c) => recentes.has(c.leadId)));
-  return { grupos, lidos: abertos.length, truncado, buscasFeitas, telefonesSemBusca: Math.max(0, chavesABuscar.length - buscasFeitas), desde, abertosDaJanela: abertos };
+  return { grupos, lidos: abertos.length, truncado, buscasFeitas, buscaInterrompida, avisoDaBusca: avisoDeBusca, telefonesSemBusca: Math.max(0, chavesABuscar.length - buscasFeitas), desde, abertosDaJanela: abertos };
 }
