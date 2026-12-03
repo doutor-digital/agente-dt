@@ -126,6 +126,63 @@ test('saldo que aparece NA RETENTATIVA é o erro que sobe: falha nossa, o áudio
   assert.deepEqual(modelosChamados, ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe']);
 });
 
+test('a RESERVA recusada por acesso (403 «projeto sem acesso ao modelo») ou chave (401) NÃO é saldo: segue inaudível, com o rastro «tentei também»', async () => {
+  for (const status of [403, 401]) {
+    modelosChamados = [];
+    respostas = {
+      'gpt-4o-mini-transcribe': { text: CIRILICO },
+      'gpt-4o-transcribe': { status, body: { error: { message: 'Project does not have access to model gpt-4o-transcribe', code: 'model_not_found' } } },
+    };
+    await assert.rejects(
+      () => transcribeAudio(UNIT, 'https://exemplo.invalid/a.ogg'),
+      (e: unknown) => !(e instanceof FalhaDeTranscricao) && /^Transcrição ininteligível \(alfabeto não-latino\) \(tentei também: gpt-4o-transcribe: Transcrição recusada pela OpenAI \(\d{3} /.test((e as Error).message),
+      String(status),
+    );
+    assert.deepEqual(modelosChamados, ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe']);
+  }
+  // o 403 («sem acesso ao modelo») avisa o João (a trava de 30 min por modelo vive no módulo: no máximo um aviso, e aqui ele tem de ter saído)
+  const avisos = (globalThis.fetch as unknown as { mock: { calls: Array<{ arguments: unknown[] }> } }).mock.calls.filter((c) => String(c.arguments[0]).endsWith('/notify'));
+  assert.equal(avisos.length, 1);
+  assert.match(String((avisos[0]!.arguments[1] as { body: string }).body), /Transcrição de reserva sem acesso/);
+});
+
+test('principal com 503 ou 429 (limite) e a RESERVA recusa a chave (401 «Incorrect API key») ou o acesso (403): é erro ESTRUTURAL — a equipe vê o áudio, o paciente NÃO é mandado reenviar', async () => {
+  const principais: Resposta[] = [{ status: 503 }, { status: 429, body: { error: { message: 'Rate limit reached for requests' } } }];
+  const reservas: Resposta[] = [
+    { status: 401, body: { error: { message: 'Incorrect API key provided: sk-proj-****', code: 'invalid_api_key' } } },
+    { status: 403, body: { error: { message: 'Project does not have access to model gpt-4o-transcribe', code: 'model_not_found' } } },
+  ];
+  for (const principal of principais) {
+    for (const reserva of reservas) {
+      modelosChamados = [];
+      respostas = { 'gpt-4o-mini-transcribe': principal, 'gpt-4o-transcribe': reserva };
+      await assert.rejects(
+        () => transcribeAudio(UNIT, 'https://exemplo.invalid/a.ogg'),
+        (e: unknown) => e instanceof FalhaDeTranscricao && e.estrutural && !e.saldo,
+        `${JSON.stringify(principal)} + ${JSON.stringify(reserva)}`,
+      );
+      assert.deepEqual(modelosChamados, ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe']);
+    }
+  }
+});
+
+test('principal com 503 e a reserva sem saldo: continua subindo como saldo', async () => {
+  respostas = { 'gpt-4o-mini-transcribe': { status: 503 }, 'gpt-4o-transcribe': QUOTA };
+  await assert.rejects(() => transcribeAudio(UNIT, 'https://exemplo.invalid/a.ogg'), (e: unknown) => e instanceof FalhaDeTranscricao && e.estrutural && e.saldo);
+});
+
+test('principal com 503 e a reserva também 503: não estrutural (inaudível, o paciente pode reenviar)', async () => {
+  respostas = { 'gpt-4o-mini-transcribe': { status: 503 }, 'gpt-4o-transcribe': { status: 503 } };
+  await assert.rejects(() => transcribeAudio(UNIT, 'https://exemplo.invalid/a.ogg'), (e: unknown) => !(e instanceof FalhaDeTranscricao && e.estrutural));
+});
+
+test('a RESERVA sem cota (insufficient_quota) ou billing_hard_limit continua subindo como saldo', async () => {
+  for (const corpo of [QUOTA, { status: 429, body: { error: { type: 'billing_hard_limit_reached', message: 'Billing hard limit has been reached' } } }]) {
+    respostas = { 'gpt-4o-mini-transcribe': { text: CIRILICO }, 'gpt-4o-transcribe': corpo };
+    await assert.rejects(() => transcribeAudio(UNIT, 'https://exemplo.invalid/a.ogg'), (e: unknown) => e instanceof FalhaDeTranscricao && e.estrutural && e.saldo);
+  }
+});
+
 test('a retentativa pede temperatura 0; a chamada principal segue como sempre foi (sem temperatura)', async () => {
   respostas['gpt-4o-mini-transcribe'] = { text: CIRILICO };
   respostas['gpt-4o-transcribe'] = { text: 'oi, tudo bem com você' };
