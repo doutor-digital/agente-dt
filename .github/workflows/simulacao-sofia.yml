@@ -53,7 +53,7 @@ on:
         default: false
 
 concurrency:
-  group: simulacao-sofia-${{ github.ref }}-${{ inputs.compositor_da_main }}-${{ inputs.persona }}
+  group: simulacao-sofia-${{ github.ref }}-${{ inputs.compositor_da_main }}-${{ inputs.persona }}-${{ inputs.estruturada }}
   cancel-in-progress: true
 
 permissions:
@@ -157,7 +157,7 @@ jobs:
           SIM_TETO_USD: ${{ inputs.teto || '0.80' }}
           SIM_RESPOSTA_ESTRUTURADA: ${{ inputs.estruturada && '1' || '' }}
           SIM_SAIDA: ${{ runner.temp }}/simulacao.json
-          SIM_PERSONA: ${{ inputs.persona }}
+          SIM_PERSONA: ${{ inputs.persona }}-${{ inputs.estruturada }}
           SIM_REPETICOES: ${{ inputs.repeticoes || '1' }}
           SIM_VIRTUAL_OBRIGATORIO: ${{ inputs.virtual_obrigatorio && '1' || '0' }}
           SIMULACAO_OPENAI_API_KEY: ${{ secrets.SIMULACAO_OPENAI_API_KEY }}
