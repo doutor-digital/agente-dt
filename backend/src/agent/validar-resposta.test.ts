@@ -181,3 +181,56 @@ test('nó que devolve {} (resposta sem achado) é aceito pelo LangGraph', async 
   const r = await g.invoke({ leadId: 1, traceId: 't', messages: [new HumanMessage('x')] }, cfg('v1'));
   assert.equal(r.decision, BOA);
 });
+
+// ── reproduções da revisão do sênior (#571) ─────────────────────────────────────────────────────────────────────────────
+test('SÊNIOR 1: paciente marcado em turno ANTERIOR (sem bloco no prompt) não é barrado; a trava de vínculo também vale', () => {
+  const anterior = 'Consulta marcada para quinta-feira, 26 de novembro às 10:30. Pagamento na clínica.';
+  const texto = 'Sua consulta está confirmada para quinta, 26/11, às 10h30. Chegue 15 minutos antes, tá?';
+  assert.ok(!motivos(base(texto, { resultadosDeFerramentas: [anterior], falasDeFora: ['ok'] })).includes('marcacao-sem-crm'));
+  // sem nenhuma prova: barra (o caso real)
+  assert.ok(motivos(base(texto, { falasDeFora: ['ok'] })).includes('marcacao-sem-crm'));
+  // o vínculo gravado por agendar_consulta é prova, como na trava de texto
+  assert.ok(!motivos(base(texto, { falasDeFora: ['ok'], consultaDoVinculo: '2026-11-26T10:30' })).includes('marcacao-sem-crm'));
+  // marcada e depois CANCELADA: a prova some
+  assert.ok(motivos(base(texto, { resultadosDeFerramentas: [anterior, 'Consulta de Fulano cancelada.'], falasDeFora: ['ok'] })).includes('marcacao-sem-crm'));
+});
+
+test('SÊNIOR 2: duração, hora de chegada derivada e horário fixo do prompt não são «horário fora da agenda»', () => {
+  assert.ok(!motivos(base('A consulta dura cerca de 1h. Qual dia fica melhor para você?')).includes('horario-fora-da-consulta'));
+  assert.ok(!motivos(base('Sua consulta é amanhã às 10h. Chegue às 9h50 para o cadastro, tá?', { falasDeFora: ['pode ser amanhã 10h'] })).includes('horario-fora-da-consulta'));
+  assert.ok(!motivos(base('Às terças às 14h temos o grupo de coluna. Quer participar?', { prompt: `${PROMPT}\nGrupo de coluna: terça às 14h.` })).includes('horario-fora-da-consulta'));
+  // e a invenção continua barrada
+  assert.ok(motivos(base('Tenho terça às 16h ou 17h. Qual prefere?')).includes('horario-fora-da-consulta'));
+});
+
+test('SÊNIOR 3: «a avaliação é R$ 350 e pedimos um sinal de R$ 100» — só o valor colado a «sinal» é conferido contra o sinal', () => {
+  const unidade = { ...base('').unidade, sinal: { sinal: 100, comSinal: 250, noDia: 350, restoNoDia: 150 } };
+  const p = 'Consulta: R$ 350 no dia, R$ 250 com sinal de R$ 100.';
+  assert.ok(!motivos(base('A avaliação é R$ 350 e para garantir pedimos um sinal de R$ 100. Posso gerar o Pix?', { unidade, prompt: p })).includes('preco-divergente'));
+  assert.ok(!motivos(base('Para garantir pedimos R$ 100 de sinal, e no dia ficam R$ 150. Posso gerar o Pix?', { unidade, prompt: p })).includes('preco-divergente'));
+  assert.ok(motivos(base('Para garantir pedimos um sinal de R$ 250. Posso gerar o Pix?', { unidade, prompt: p })).includes('preco-divergente'));
+});
+
+test('SÊNIOR 6: endereço = o CADASTRADO (com Dr./Doutor, Av./Avenida, R./Rua iguais); rua inventada que só está no prompt barra; link com ?g_st passa', () => {
+  const cad = (clinicAddress: string, extra: Partial<EntradaDaValidacao> = {}) => ({ unidade: { clinicAddress, clinicMapUrl: 'https://maps.app.goo.gl/AbC123xyz', fontesDoEndereco: [] }, ...extra });
+  assert.ok(!motivos(base('Ficamos na Rua Doutor Silva, 45. Qual dia fica melhor?', cad('R. Dr. Silva, 45, Centro'))).includes('endereco-divergente'));
+  assert.ok(!motivos(base('Ficamos na Avenida Brasil, 500. Qual dia fica melhor?', cad('Av. Brasil, 500'))).includes('endereco-divergente'));
+  assert.ok(motivos(base('Ficamos na Rua Doutor Pereira, 45. Qual dia fica melhor?', cad('R. Dr. Silva, 45, Centro'))).includes('endereco-divergente'), '«Doutor» sozinho não identifica a rua');
+  // a rua inventada aparece no prompt (ex.: fato do cartão do paciente) mas NÃO no cadastro: barra
+  assert.ok(motivos(base('Ficamos na Rua das Flores, 10. Qual dia fica melhor?', { ...cad('Rua das Palmeiras, 120'), prompt: `${PROMPT}\nMora na Rua das Flores, 10` })).includes('endereco-divergente'));
+  assert.ok(!motivos(base('O mapa: https://maps.app.goo.gl/AbC123xyz?g_st=ic Qual dia fica melhor?', cad('Rua das Palmeiras, 120'))).includes('endereco-divergente'));
+  assert.ok(motivos(base('O mapa: https://maps.app.goo.gl/OutroLink Qual dia fica melhor?', cad('Rua das Palmeiras, 120'))).includes('endereco-divergente'));
+});
+
+test('SÊNIOR 4/5 e nits: fiação — o validar pula texto trocado pelo código, guarda a resposta reprovada, e o limite de recursão sobe só com a chave', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const g = readFileSync(fileURLToPath(new URL('./graph.ts', import.meta.url)), 'utf8');
+  assert.match(g, /paraValidar\.pular = respostaFixa \|\| passouPorSinal \|\| textoDoCodigo;/);
+  assert.match(g, /if \(guard\.rewritten\) \{\n\s+textoDoCodigo = true;/, 'reescrita do guardrail (inclui o fallback de loop)');
+  assert.match(g, /textoFinal = trava\.frase;\n\s+response\.content = textoFinal;\n\s+textoDoCodigo = true;/, 'trava de repetição que pausou');
+  assert.match(g, /paraValidar\.textoReprovado = texto;/);
+  assert.match(g, /const t = paraValidar\.textoReprovado;/, 'a volta que cai com o modelo fora devolve a 1ª resposta');
+  const { limiteDeRecursao } = await import('./validar-antes-de-enviar.js');
+  assert.equal(limiteDeRecursao('slug-sem-chave-nenhuma'), 24);
+});

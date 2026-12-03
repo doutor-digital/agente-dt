@@ -48,3 +48,8 @@ export function decidirDaValidacao(estado: Estado, achados: readonly Achado[], v
   }));
   return { voltar, passos };
 }
+
+/** Um passo a mais no grafo (agent → validar → agent → …) gasta uma rodada do limite: com a chave em seco/ligado o limite sobe de 24 para 26. */
+export function limiteDeRecursao(slug: string): number {
+  return validarAntesDeEnviarEstado(slug) === 'desligado' ? 24 : 26;
+}

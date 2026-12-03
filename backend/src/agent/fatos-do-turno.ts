@@ -11,6 +11,7 @@
  * foi escrito; o thread antigo, sem o campo, segue igual. A ferramenta só devolve `Command` quando chamada pelo grafo (`config.toolCall`);
  * chamada direta pelo código (reconsulta de agenda, pausa) continua recebendo a string de sempre.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Command } from '@langchain/langgraph';
 import { ToolMessage } from '@langchain/core/messages';
 import type { DynamicStructuredTool } from '@langchain/core/tools';
@@ -91,11 +92,15 @@ interface ConfigComChamada {
  * não é string), devolve o resultado como veio.
  */
 export function gravarFatosDasFerramentas(tools: DynamicStructuredTool[], recorder: Pick<TraceRecorder, 'traceId' | 'ouvir'>): DynamicStructuredTool[] {
-  let ultimoAgendamento: { idSchedule: number | null; data: string | null; hora: string | null } | null = null;
+  // Um contexto POR chamada de ferramenta (AsyncLocalStorage): ferramentas em paralelo no mesmo passo não sobrescrevem o id uma da outra.
+  type Agendamento = { idSchedule: number | null; data: string | null; hora: string | null };
+  const contexto = new AsyncLocalStorage<{ agendamento: Agendamento | null }>();
   recorder.ouvir?.((passo) => {
     if (passo.kind !== 'TOOL_RESULT' || !/^(Consulta marcada|Consulta remarcada|Remarcada)/i.test(passo.title)) return;
     const p = (passo.payload ?? {}) as { idSchedule?: unknown; data?: unknown; hora?: unknown; novaData?: unknown; novaHora?: unknown };
-    ultimoAgendamento = {
+    const c = contexto.getStore();
+    if (!c) return;
+    c.agendamento = {
       idSchedule: typeof p.idSchedule === 'number' ? p.idSchedule : null,
       data: typeof (p.novaData ?? p.data) === 'string' ? String(p.novaData ?? p.data) : null,
       hora: typeof (p.novaHora ?? p.hora) === 'string' ? String(p.novaHora ?? p.hora) : null,
@@ -105,13 +110,13 @@ export function gravarFatosDasFerramentas(tools: DynamicStructuredTool[], record
     if (!FERRAMENTAS_COM_FATOS.has(tool.name)) continue;
     const original = tool.func.bind(tool);
     tool.func = async (args: unknown, runManager: unknown, config: unknown) => {
-      ultimoAgendamento = null;
-      const resultado = await original(args as never, runManager as never, config as never);
+      const c = { agendamento: null as Agendamento | null };
+      const resultado = await contexto.run(c, () => original(args as never, runManager as never, config as never));
       const chamada = (config as ConfigComChamada | undefined)?.toolCall;
       if (typeof resultado !== 'string' || !chamada?.id) return resultado;
       let fatos: Omit<FatosDoTurno, 'traceId'> | null = null;
       try {
-        fatos = fatosDoResultado(tool.name, resultado, ultimoAgendamento ?? {});
+        fatos = fatosDoResultado(tool.name, resultado, c.agendamento ?? {});
       } catch {
         fatos = null;
       }

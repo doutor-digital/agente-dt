@@ -1,3 +1,4 @@
+import { limiteDeRecursao } from '../agent/validar-antes-de-enviar.js';
 import type { Request, Response } from 'express';
 import { HumanMessage } from '@langchain/core/messages';
 import type { Unit } from '@prisma/client';
@@ -147,7 +148,7 @@ async function processMetaMessage(
       },
       {
         configurable: { thread_id: threadId },
-        recursionLimit: 24,
+        recursionLimit: limiteDeRecursao(unit.slug),
       },
     ));
 

@@ -10,6 +10,7 @@
  * Só REGISTRAM: convenio-sem-lista (a unidade não tem lista) e sem-proximo-passo (passa a barrar com a etapa da conversa, PR 4).
  */
 import { reservaSemMarcar, blocoDaConsulta, marcasDoQuando } from './reserva-sem-marcar.js';
+import { RESPOSTA_QUE_MARCA } from '../lib/comprovante-pix.js';
 import { avaliarChamadaFinal } from './cta-final.js';
 import { afirmaConfirmacao } from './confirmacao-so-com-crm.js';
 import { normalizar } from '../lib/prometeu-sem-marcar.js';
@@ -43,9 +44,13 @@ export interface EntradaDaValidacao {
   falasDeFora: readonly string[];
   /** O prompt completo deste turno (a configuração da unidade que o modelo leu). */
   prompt: string;
+  /** O vínculo gravado por `agendar_consulta` («AAAA-MM-DDTHH:mm»): prova de que a consulta existe, como na trava de texto (graph.ts). Lido só quando a regra já disparou. */
+  consultaDoVinculo?: string | null;
   unidade: {
     clinicAddress?: string | null;
     clinicMapUrl?: string | null;
+    /** As FONTES cadastradas da unidade onde o endereço pode estar escrito (fontes de produtos e playbook), não o prompt do turno inteiro. */
+    fontesDoEndereco?: readonly (string | null | undefined)[];
     /** Do `sinalDaUnidade(unit)`; null = a unidade não usa sinal. */
     sinal?: { sinal: number; comSinal: number; noDia: number; restoNoDia: number } | null;
     /** Lista estruturada de convênios aceitos; hoje NENHUMA unidade tem (só texto livre). null = sem lista. */
@@ -57,16 +62,28 @@ export interface EntradaDaValidacao {
 }
 
 // ── marcação sem consulta no CRM ────────────────────────────────────────────────────────────────────────────────────────
+/** A consulta já foi marcada em turno ANTERIOR do thread (a última marcação/cancelamento decide): o «Consulta marcada…» da ferramenta é prova. */
+function marcadaEmTurnoAnterior(resultados: readonly string[]): boolean {
+  let marcada = false;
+  for (const r of resultados) {
+    const t = String(r ?? '').trim();
+    if (RESPOSTA_QUE_MARCA.test(t)) marcada = true;
+    else if (/^Consulta de .+ cancelada/.test(t)) marcada = false;
+  }
+  return marcada;
+}
+
 function checarMarcacao(e: EntradaDaValidacao): Achado | null {
-  const marcouAgora = !!e.fatos?.marcouNoCrm;
+  const marcouAgora = !!e.fatos?.marcouNoCrm || marcadaEmTurnoAnterior(e.resultadosDeFerramentas);
   const consultasValidas: string[] = [];
   const bloco = blocoDaConsulta(e.prompt);
   if (bloco) consultasValidas.push(bloco);
+  if (e.consultaDoVinculo) consultasValidas.push(e.consultaDoVinculo);
   const p = reservaSemMarcar(e.texto, { marcouAgora, consultasValidas }) ?? (!marcouAgora && consultasValidas.length === 0 ? afirmaConfirmacaoComHorario(e.texto) : null);
   if (!p) return null;
   return {
     motivo: 'marcacao-sem-crm',
-    detalhe: `afirma consulta marcada/reservada («${p.trecho.slice(0, 70)}») e nenhuma ferramenta marcou neste turno nem há consulta no cartão`,
+    detalhe: `afirma consulta marcada/reservada («${p.trecho.slice(0, 70)}») e nenhuma ferramenta marcou neste turno nem antes, nem há consulta no cartão ou no vínculo`,
     barra: true,
     instrucao:
       'A resposta anterior dizia que a consulta estava marcada/reservada, mas NENHUMA consulta foi marcada. Não afirme marcação, reserva nem ' +
@@ -87,6 +104,8 @@ const FUNCIONAMENTO = /\b(?:das?\s+\d{1,2}(?:h|:)\S*\s+(?:as|a|ate)\s+\d|a parti
 /** Horário de RETORNO DA EQUIPE («a equipe volta a falar amanhã às 8h»): não é vaga de consulta. */
 /** Negação do horário («não temos às 18h», «não há vaga às 8h»): citar o horário para dizer que NÃO existe não é oferecê-lo. */
 const NEGA_HORARIO = /\b(?:nao (?:temos|tenho|ha|tem|atendemos|consigo|existe|abrimos|funcionamos)|sem horario|nenhum horario|nao ha)\b/;
+/** Duração («dura cerca de 1h») e hora de CHEGADA derivada («chegue às 9h50» para a consulta das 10h): não são horário de consulta. */
+const DURACAO_OU_CHEGADA = /\b(?:dura|duram|duracao|demora|demoram|leva|levam|cerca de|aproximadamente|em torno de|chegue|chegar|chegada|cheguem|antecedencia)\b/;
 const RETORNO_DA_EQUIPE = /\b(?:equipe|atendente|recepcao|retomam|retoma|volta a falar|voltam a falar|clinica abre|abrimos)\b/;
 const CONTEXTO_DE_VAGA = /\b(?:segunda|terca|quarta|quinta|sexta|sabado|domingo|amanha|hoje)\b|\b\d{1,2}\/\d{1,2}\b|\b(?:horario|horarios|vaga|vagas|disponivel|disponiveis|marcar|marquei|confirm\w*|agend\w*|consulta|te espero)\b/;
 
@@ -107,7 +126,7 @@ function checarHorarios(e: EntradaDaValidacao): Achado | null {
   const citadas = new Set<string>();
   for (const oracao of e.texto.split(/(?<=[.!?\n])\s+|\n+/)) {
     const n = normalizar(oracao);
-    if (FUNCIONAMENTO.test(n) || RETORNO_DA_EQUIPE.test(n) || NEGA_HORARIO.test(n) || !CONTEXTO_DE_VAGA.test(n)) continue;
+    if (FUNCIONAMENTO.test(n) || DURACAO_OU_CHEGADA.test(n) || RETORNO_DA_EQUIPE.test(n) || NEGA_HORARIO.test(n) || !CONTEXTO_DE_VAGA.test(n)) continue;
     for (const h of horasEm(oracao)) citadas.add(h);
   }
   if (citadas.size === 0) return null;
@@ -120,6 +139,8 @@ function checarHorarios(e: EntradaDaValidacao): Achado | null {
     somar(r);
   }
   for (const f of e.falasDeFora) somar(f);
+  // o prompt da unidade vale como origem (horário fixo de grupo/turno, «terça às 14h»), igual ao R$
+  somar(e.prompt);
   const bloco = blocoDaConsulta(e.prompt);
   if (bloco) marcasDoQuando(bloco).horas.forEach((h) => origem.add(h));
   if (e.fatos?.marcouNoCrm?.hora) somar(e.fatos.marcouNoCrm.hora);
@@ -183,16 +204,15 @@ function checarPreco(e: EntradaDaValidacao): Achado | null {
         '(preço da consulta, valor com/sem sinal); se não souber o valor, diga que a equipe confirma.',
     };
   }
-  // Sinal com o valor da consulta ("o sinal é de R$ 250"): o sinal é UM valor só; a oração que fala do sinal sem falar do total não pode trazer outro.
+  // O valor COLADO à palavra «sinal» («sinal de R$ 100», «R$ 100 de sinal») tem de ser o sinal da unidade; outros valores na mesma frase
+  // («a avaliação é R$ 350 e pedimos um sinal de R$ 100») são do preço e já foram conferidos acima.
   if (s) {
-    for (const oracao of e.texto.split(/(?<=[.!?\n])\s+|\n+/)) {
-      const n = normalizar(oracao);
-      if (!/\bsinal\b/.test(n) || /\b(?:fica|ficam|total|consulta|resto|restante|no dia|completo|valor cheio|desconto|com o sinal|garantindo)\b|\+/.test(n)) continue;
-      const errados = valoresEm(oracao).filter((v) => v !== s.sinal);
-      if (errados.length > 0) {
+    for (const m of normalizar(e.texto).matchAll(/\bsinal\b(?:\s+(?:de|do|e|eh|sao|fica|sera|:)){0,2}\s*r\$\s?(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{2}))?|r\$\s?(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{2}))?\s+(?:de|como|a titulo de)\s+sinal\b/g)) {
+      const v = Number(`${(m[1] ?? m[3]).replace(/\./g, '')}${(m[2] ?? m[4]) ? `.${m[2] ?? m[4]}` : ''}`);
+      if (v !== s.sinal) {
         return {
           motivo: 'preco-divergente',
-          detalhe: `fala do sinal com valor diferente de R$ ${s.sinal}: R$ ${errados.slice(0, 2).join(', R$ ')}`,
+          detalhe: `fala do sinal com valor diferente de R$ ${s.sinal}: R$ ${v}`,
           barra: true,
           instrucao: `O sinal desta unidade é R$ ${s.sinal} (a consulta com sinal fica R$ ${s.comSinal}: R$ ${s.sinal} agora + R$ ${s.restoNoDia} no dia). Corrija o valor do sinal.`,
         };
@@ -207,23 +227,50 @@ const URL_DE_MAPA = /https?:\/\/(?:www\.)?(?:maps\.app\.goo\.gl|goo\.gl\/maps|go
 /** Logradouro com NOME PRÓPRIO (maiúscula): «rua você mora?» não é endereço. */
 const LOGRADOURO = /\b(?:[Rr]ua|[Aa]venida|[Aa]v\.|[Aa]lameda|[Tt]ravessa|[Rr]odovia|[Ee]strada|[Pp]ra[çc]a)\s+((?:d[aeo]s?\s+)?[A-ZÁÉÍÓÚÂÊÔÃÕÇ][^,\n.;!?()]{2,39})/g;
 
+/** Sem a pontuação e o parâmetro de rastreio do link («?g_st=ic», «#…»): o mesmo mapa com outro `?` continua sendo o mesmo mapa. */
 function semPontaFinal(u: string): string {
-  return u.replace(/[).,;!?]+$/, '').toLowerCase();
+  return u.replace(/[).,;!?]+$/, '').replace(/[?#].*$/, '').toLowerCase();
 }
 
+/** Abreviações e títulos que o cadastro e o modelo escrevem de jeitos diferentes («R. Dr. X» × «Rua Doutor X»). */
+function enderecoNormalizado(t: string): string {
+  return normalizar(t)
+    .replace(/\bdra\.?(?=\s)/g, 'doutora')
+    .replace(/\bdr\.?(?=\s)/g, 'doutor')
+    .replace(/\bprofa\.?(?=\s)/g, 'professora')
+    .replace(/\bprof\.?(?=\s)/g, 'professor')
+    .replace(/\bav\.?(?=\s)/g, 'avenida')
+    .replace(/\bpc\.?(?=\s)|\bpca\.?(?=\s)/g, 'praca')
+    .replace(/\bpres\.?(?=\s)/g, 'presidente')
+    .replace(/\bcel\.?(?=\s)/g, 'coronel')
+    .replace(/\bcap\.?(?=\s)/g, 'capitao')
+    .replace(/\btrav\.?(?=\s)/g, 'travessa')
+    .replace(/\brod\.?(?=\s)/g, 'rodovia')
+    .replace(/\bal\.(?=\s)/g, 'alameda')
+    .replace(/\br\.(?=\s)/g, 'rua')
+    .replace(/[.,;]/g, ' ')
+    .replace(/\s+/g, ' ');
+}
+/** Título que, sozinho, não identifica a rua («Doutor», «Santa»): a chave leva a palavra seguinte também. */
+const TITULOS = new Set(['doutor', 'doutora', 'professor', 'professora', 'coronel', 'capitao', 'presidente', 'major', 'general', 'padre', 'santo', 'santa', 'sao', 'nossa', 'senhor', 'dom', 'tenente', 'sargento', 'engenheiro', 'vereador', 'deputado', 'governador']);
+
 function checarEndereco(e: EntradaDaValidacao): Achado | null {
-  const fonte = normalizar([e.unidade.clinicAddress ?? '', e.prompt, ...e.falasDeFora, ...e.resultadosDeFerramentas].join('\n'));
-  const fontesDeUrl = [e.unidade.clinicMapUrl ?? '', e.prompt, ...e.falasDeFora, ...e.resultadosDeFerramentas].join('\n').toLowerCase();
+  // Origem do endereço: o CADASTRADO (clinicAddress), as fontes escritas da unidade (produtos/playbook) e o que o paciente/equipe/ferramentas disseram.
+  // NÃO o prompt do turno inteiro: lá entram lições, fatos do cartão e exemplos, e rua inventada passaria.
+  const origemBruta = [e.unidade.clinicAddress ?? '', ...(e.unidade.fontesDoEndereco ?? []).map((x) => x ?? ''), ...e.falasDeFora, ...e.resultadosDeFerramentas].join('\n');
+  const fonte = enderecoNormalizado(origemBruta);
+  const urls = [e.unidade.clinicMapUrl ?? '', ...(e.unidade.fontesDoEndereco ?? []).map((x) => x ?? ''), ...e.falasDeFora, ...e.resultadosDeFerramentas].join('\n');
+  const fontesDeUrl = new Set([...urls.matchAll(URL_DE_MAPA)].map((m) => semPontaFinal(m[0])));
   const orfas: string[] = [];
   for (const m of e.texto.matchAll(URL_DE_MAPA)) {
-    if (!fontesDeUrl.includes(semPontaFinal(m[0]))) orfas.push(`link de mapa ${semPontaFinal(m[0]).slice(0, 40)}`);
+    if (!fontesDeUrl.has(semPontaFinal(m[0]))) orfas.push(`link de mapa ${semPontaFinal(m[0]).slice(0, 40)}`);
   }
   for (const m of e.texto.matchAll(LOGRADOURO)) {
-    const nome = normalizar(m[1]).replace(/\s+/g, ' ').trim();
-    if (nome.length < 3) continue;
-    // a primeira palavra do nome (ou as duas, depois de «da/de/do/das/dos»), SEM número nem pontuação: «Rua Augusta 120» e «Rua Augusta, 120» batem
-    const palavras = nome.replace(/[0-9]+/g, ' ').split(/\s+/).filter(Boolean);
-    const chave = (/^d[aeo]s?$/.test(palavras[0] ?? '') ? palavras.slice(0, 2) : palavras.slice(0, 1)).join(' ');
+    const palavras = enderecoNormalizado(m[1]).replace(/[0-9]+/g, ' ').split(/\s+/).filter(Boolean);
+    if (palavras.length === 0) continue;
+    // a chave é o NOME da rua (título + palavra seguinte; «das/de/do» + palavra seguinte), sem número nem pontuação
+    const n = TITULOS.has(palavras[0]) || /^d[aeo]s?$/.test(palavras[0]) ? 2 : 1;
+    const chave = palavras.slice(0, n).join(' ');
     if (chave.length < 3) continue;
     if (!fonte.includes(chave)) orfas.push(`logradouro «${m[0].slice(0, 40)}»`);
   }

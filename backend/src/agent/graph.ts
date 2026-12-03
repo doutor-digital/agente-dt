@@ -780,6 +780,8 @@ export async function buildAgentGraph(
     /** true = a resposta não é do modelo (teto, queda, texto fixo do código, passe de alerta): não há o que conferir. */
     pular: true,
     instrucaoPendente: null as string | null,
+    /** A resposta reprovada na 1ª passagem: se a volta cair com o modelo fora, ela (usável) sai no lugar da frase de instabilidade. */
+    textoReprovado: null as string | null,
     voltou: false,
     voltasDoTurno: 0,
   };
@@ -1028,6 +1030,13 @@ export async function buildAgentGraph(
     // O modelo caiu (principal e plano B): o paciente recebe o texto de "IA indisponível", MAS se ele disse um sinal de
     // alerta a equipe é avisada do mesmo jeito (pausar_ia com a flag) e a frase do passe sai no lugar.
     const respostaIndisponivel = async (): Promise<Partial<AgentStateType>> => {
+      if (paraValidar.textoReprovado) {
+        // a volta do `validar` caiu com o modelo fora: a 1ª resposta (que só tinha um defeito apontado) vale mais que «tive uma instabilidade»
+        const t = paraValidar.textoReprovado;
+        paraValidar.textoReprovado = null;
+        await recorder.step({ kind: 'ERROR', title: '🚧 validar: a volta caiu com o modelo fora — sai a 1ª resposta, a que o validar apontou', payload: { texto: t.slice(0, 300) } });
+        return { messages: [new AIMessage(t)], decision: t };
+      }
       const texto = await resolverQueda({ mensagens: nonSystemMessages, leadId: state.leadId, origem: 'modelo-fora', causa: 'o modelo não respondeu' });
       return { messages: [new AIMessage(texto)], decision: texto };
     };
@@ -1502,6 +1511,8 @@ export async function buildAgentGraph(
       // afirma confirmação vira o recado fixo e a equipe ganha a tarefa — aberta pelo código, não pela IA.
       // `respostaFixa`: o texto é um recado nosso — a "pergunta final" não o reescreve (ele já diz o próximo passo).
       let respostaFixa = false;
+      // O CÓDIGO trocou o texto do modelo (frase da trava de repetição que pausou, reescrita do guardrail, fallback de loop): não há o que o `validar` conferir.
+      let textoDoCodigo = false;
       // Boa Vista com a consulta no CRM (marcada agora pelo comprovante, ou pela equipe): «pagamento confirmado» vira «recebi o comprovante,
       // a consulta está confirmada» — mandar esperar a equipe confirmar contradiria a consulta que já existe.
       // Comprovante que o código RECUSOU neste turno não é «consulta confirmada»: aí vale o recado de sempre.
@@ -1773,6 +1784,7 @@ export async function buildAgentGraph(
         if (pausou) {
           textoFinal = trava.frase;
           response.content = textoFinal;
+          textoDoCodigo = true;
         }
       } else if ((trava?.acao === 'refazer_sem_nome' || repetidas.length > 0) && !respondeuPlanoB) {
         const porNome = trava?.acao === 'refazer_sem_nome';
@@ -1931,6 +1943,7 @@ export async function buildAgentGraph(
       // entregá-lo à revisora depois do envio — aqui nada é decidido nem alterado (ver lib/revisora-de-saida-contexto.ts).
       guardarStatusDoPrompt(unit.slug, recorder.traceId, promptDoTurno);
       if (guard.rewritten) {
+        textoDoCodigo = true;
         const ultimaIA = [...nonSystemMessages].reverse().find((m) => m.getType() === 'ai');
         const textoUltima = ultimaIA ? aiTextFromContent(ultimaIA.content) : '';
         const repetindo = normalizarResposta(textoUltima) === normalizarResposta(guard.text);
@@ -1972,7 +1985,7 @@ export async function buildAgentGraph(
       }
 
       // resposta do modelo (não do passe de alerta nem texto fixo do código): o `validar` pode conferir
-      paraValidar.pular = respostaFixa || passouPorSinal;
+      paraValidar.pular = respostaFixa || passouPorSinal || textoDoCodigo;
       return { messages: [response], decision: guard.text } satisfies Partial<AgentStateType>;
     }
 
@@ -1998,19 +2011,32 @@ export async function buildAgentGraph(
   const validarNode = async (state: AgentStateType): Promise<Partial<AgentStateType>> => {
     paraValidar.voltou = false;
     paraValidar.instrucaoPendente = null;
+    paraValidar.textoReprovado = null;
     const texto = (state.decision ?? '').toString().trim();
     if (paraValidar.pular || !texto) return {};
     const tratar = (m: BaseMessage) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content));
-    const achados = validarResposta({
+    const entrada = {
       texto,
       fatos: fatosDoTurnoAtual(state.fatosDoTurno, state.traceId || recorder.traceId),
       resultadosDeFerramentas: state.messages.filter((m) => m.getType() === 'tool').map(tratar),
       falasDeFora: state.messages.filter((m) => m.getType() === 'human').map(tratar),
       prompt: paraValidar.prompt,
-      unidade: { clinicAddress: unit.clinicAddress, clinicMapUrl: unit.clinicMapUrl, sinal: sinalDaUnidade(unit), conveniosAceitos: null },
+      unidade: {
+        clinicAddress: unit.clinicAddress,
+        clinicMapUrl: unit.clinicMapUrl,
+        fontesDoEndereco: [unit.sourceProdutos, unit.systemPrompt],
+        sinal: sinalDaUnidade(unit),
+        conveniosAceitos: null,
+      },
       pacienteEncerrou: paraValidar.pacienteEncerrou,
       pausouNoTurno: pausaDoTurno(chamadasDoTurno(state.messages.filter((m) => m.getType() !== 'system'))).pausou,
-    });
+    };
+    let achados = validarResposta(entrada);
+    // «Marcou antes e o prompt não trouxe a consulta»: o vínculo gravado por agendar_consulta é prova (como na trava de texto). Só é lido se a regra disparou.
+    if (achados.some((a) => a.motivo === 'marcacao-sem-crm') && state.leadId) {
+      const vinculo = await agendamentoDoVinculo(unit.id, Number(state.leadId), fusoDaUnidade(unit)).catch(() => null);
+      if (vinculo) achados = validarResposta({ ...entrada, consultaDoVinculo: vinculo });
+    }
     if (achados.length === 0) return {};
     const { voltar, passos } = decidirDaValidacao(validarEstado, achados, paraValidar.voltasDoTurno);
     for (const p of passos) await recorder.step({ kind: 'THINKING', title: p.title, payload: { ...p.payload, resposta: texto.slice(0, 600) } });
@@ -2019,6 +2045,7 @@ export async function buildAgentGraph(
     if (!voltar || !ultima?.id) return {};
     paraValidar.voltasDoTurno += 1;
     paraValidar.voltou = true;
+    paraValidar.textoReprovado = texto;
     paraValidar.instrucaoPendente = instrucaoDeCorrecao(achados);
     return {
       messages: [new RemoveMessage({ id: ultima.id })],
