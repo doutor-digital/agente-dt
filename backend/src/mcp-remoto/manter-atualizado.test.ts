@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { esperaDaPrimeiraCarga, manterAtualizado } from './manter-atualizado.js';
+import { manterOLacoVivoNoArquivo } from '../lib/laco-vivo-de-teste.js';
+manterOLacoVivoNoArquivo();
 
 const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

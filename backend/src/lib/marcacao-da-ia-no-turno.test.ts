@@ -8,6 +8,8 @@ import {
   ehCarimboDeMarcacaoDaIa,
   registrarMarcacaoDaIa,
 } from './marcacao-da-ia-no-turno.js';
+import { manterOLacoVivoNoArquivo } from './laco-vivo-de-teste.js';
+manterOLacoVivoNoArquivo();
 
 beforeEach(() => _limparTurnosParaTeste());
 const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms));

@@ -26,6 +26,8 @@ import { feriadoNacional } from '../lib/feriados.js';
 import { _depsDoCacheParaTeste, depositoNaMemoria } from '../lib/cache-agenda.js';
 import { _semearParaTeste } from '../lib/automacoes-estado.js';
 import { _semearCrmParaTeste } from '../lib/crm-compartilhado.js';
+import { manterOLacoVivoNoArquivo } from '../lib/laco-vivo-de-teste.js';
+manterOLacoVivoNoArquivo();
 
 const TZ = 'America/Sao_Paulo';
 const ANA = 374228;
