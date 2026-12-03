@@ -43,6 +43,11 @@ test('o teto é de 5 s e vai na URL como opção de startup, preservando o resto
   assert.equal(u.pathname, '/agente');
 });
 
+test('options que já existem na URL são preservadas (o teto é acrescentado)', () => {
+  const u = new URL(urlComLockTimeout('postgresql://u:p@db:5432/agente?options=-c%20search_path%3Dx', 5000));
+  assert.equal(u.searchParams.get('options'), '-c search_path=x -c lock_timeout=5000');
+});
+
 /** Banco novo, já com as tabelas e a migration v5 "por aplicar" (como produção antes do deploy). */
 async function bancoComV5Pendente(): Promise<{ banco: string; psql: (sql: string) => string; url: string }> {
   assert.equal(indisponivel, null, indisponivel ?? '');

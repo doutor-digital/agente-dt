@@ -12,10 +12,14 @@ import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres';
  */
 export const LOCK_TIMEOUT_SETUP_MS = 5000;
 
-/** A mesma URL com `options=-c lock_timeout=<ms>`: o `pg` repassa a opção no startup, vale só para essas conexões. */
+/**
+ * A mesma URL com `-c lock_timeout=<ms>` em `options`: o `pg` repassa a opção no startup, vale só para essas conexões.
+ * Se a URL já traz `options` (ex.: `-c search_path=...`), o teto é ACRESCENTADO, não substitui.
+ */
 export function urlComLockTimeout(url: string, ms: number): string {
   const u = new URL(url);
-  u.searchParams.set('options', `-c lock_timeout=${Math.trunc(ms)}`);
+  const existente = u.searchParams.get('options');
+  u.searchParams.set('options', [existente, `-c lock_timeout=${Math.trunc(ms)}`].filter(Boolean).join(' '));
   return u.toString();
 }
 

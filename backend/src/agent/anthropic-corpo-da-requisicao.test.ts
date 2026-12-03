@@ -110,11 +110,11 @@ test('strict: o providerToolDefinition com strict:true chega ao pedido (e some q
   assert.ok(corpo.tools!.slice(1).every((t) => !('strict' in t)));
 });
 
-test('Joaoof: o modelo é criado com `thinking: disabled` explícito (o LangChain novo omitiria e o Sonnet 5 passaria a pensar)', async () => {
+test('Joaoof: o modelo é criado com o raciocínio explícito de cada família (o LangChain novo omitiria e o Sonnet 5 passaria a pensar)', async () => {
   const { criarModelo } = await import('../joaoof/producao.js');
   const original = globalThis.fetch;
   try {
-    for (const nome of ['claude-sonnet-5', 'claude-haiku-4-5']) {
+    for (const nome of MODELOS) {
       let corpo: Record<string, unknown> = {};
       globalThis.fetch = (async (_u: unknown, init: { body?: string }) => {
         corpo = JSON.parse(init.body ?? '{}');
@@ -122,7 +122,7 @@ test('Joaoof: o modelo é criado com `thinking: disabled` explícito (o LangChai
       }) as typeof fetch;
       const m = criarModelo(nome, { JOAOOF_ANTHROPIC_API_KEY: 'sk-ant-falso' } as NodeJS.ProcessEnv);
       await m.bindTools([]).invoke([new HumanMessage('oi')], {} as never);
-      assert.deepEqual(corpo.thinking, { type: 'disabled' }, nome);
+      assert.deepEqual(corpo.thinking, configurarRaciocinioAnthropic(nome, null).invocationKwargs?.thinking ?? configurarRaciocinioAnthropic(nome, null).thinking, nome);
       for (const k of ['temperature', 'top_p', 'top_k']) assert.ok(!(k in corpo), `${nome}: ${k} no corpo`);
     }
   } finally {
