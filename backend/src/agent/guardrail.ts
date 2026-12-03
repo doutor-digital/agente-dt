@@ -4,7 +4,7 @@ import { convenioDaUnidade, corrigirPrecoDoConvenio } from './preco-convenio.js'
 import { corrigirSinalErrado, corrigirValorAntecipado } from './valor-antecipado.js';
 import { corrigirTomDaSaida } from './tom-da-saida.js';
 import { corrigirLinkDeMapa } from './link-de-mapa.js';
-import { corrigirAmanhaQueEHoje } from './amanha-que-e-hoje.js';
+import { amanhaQueEHojeLigado, corrigirAmanhaQueEHoje } from './amanha-que-e-hoje.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { fmtBRL, precosDaConsulta, sinalDaUnidade } from './prompt-composer.js';
 import { semProntoSocorro } from './sem-pronto-socorro.js';
@@ -353,7 +353,10 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   }
 
   // "Amanhã, quinta-feira" dito na própria quinta: a Sofia copiou a data da fala de ontem — ver amanha-que-e-hoje.ts.
-  const amanha = corrigirAmanhaQueEHoje(texto, contexto.agora ?? new Date(), fusoDaUnidade(unit));
+  // Chave `amanha-que-e-hoje` por unidade (nasce desligada).
+  const amanha = amanhaQueEHojeLigado(unit.slug)
+    ? corrigirAmanhaQueEHoje(texto, contexto.agora ?? new Date(), fusoDaUnidade(unit))
+    : { texto, trocas: 0 };
   if (amanha.trocas > 0) {
     triggered.push('data:amanha_que_e_hoje');
     texto = amanha.texto;

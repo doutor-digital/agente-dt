@@ -1313,6 +1313,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/agent/preco-convenio.ts',
   },
   {
+    id: 'amanha-que-e-hoje',
+    chave: 'AMANHA_QUE_E_HOJE_SLUGS',
+    nome: '«Amanhã» que é hoje',
+    oQueFaz:
+      'Quando a resposta da Sofia diz "amanhã, <dia da semana>" e esse dia é HOJE (no fuso da unidade; se a frase traz a data, ela também é hoje), troca "amanhã" por "hoje" antes de enviar. É a Sofia copiando a data da própria fala de ontem: Salto 03/12 ("amanhã, quinta-feira, a partir das 8h" dito na quinta) e Canaã 02/12 ("confirmada para amanhã, quarta-feira, 02/12 às 08:30" dito na quarta às 7h29). Medido em 30 dias: 7 casos na rede, todos de dia.',
+    pegadinha:
+      'Só troca quando "hoje" fica certo pela hora: "às 16h" só se a hora não passou; "a partir das 8h" só antes das 18h (à noite o certo é o "amanhã" e quem errou foi o dia da semana — aí não mexe, a frase segue errada como antes); sem hora, só antes do meio-dia. "quinta que vem"/"próxima quinta" e outro dia da semana não mexem. Roda no guardrail (rastro: "data:amanha_que_e_hoje"). Sem modo seco.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/amanha-que-e-hoje.ts',
+  },
+  {
     id: 'sem-carinha',
     chave: 'SEM_CARINHA_SLUGS',
     nome: 'Sem a carinha ☺',

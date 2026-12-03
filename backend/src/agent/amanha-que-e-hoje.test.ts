@@ -33,12 +33,36 @@ test('Canaã 02/12: consulta "amanhã, quarta-feira, 02/12" dita na quarta às 7
 });
 
 test('parênteses, sem acento e maiúscula no começo da frase', () => {
-  assert.equal(corrigirAmanhaQueEHoje('Amanhã (quinta) às 9h te espero.', QUINTA, SP).texto, 'Hoje (quinta) às 9h te espero.');
+  assert.equal(corrigirAmanhaQueEHoje('Amanhã (quinta) às 15h te espero.', QUINTA, SP).texto, 'Hoje (quinta) às 15h te espero.');
   assert.equal(corrigirAmanhaQueEHoje('sua sessao de amanha quinta-feira (03/12)', QUINTA, SP).texto, 'sua sessao de hoje quinta-feira (03/12)');
 });
 
-test('despedida "até amanhã, quinta" vira "até logo mais", não "até hoje"', () => {
-  assert.equal(corrigirAmanhaQueEHoje('Até amanhã, quinta-feira, às 14h!', QUINTA, SP).texto, 'Até logo mais, quinta-feira, às 14h!');
+test('despedida "até amanhã, quinta, às 14h" dita às 10h32 vira "até hoje"', () => {
+  assert.equal(corrigirAmanhaQueEHoje('Até amanhã, quinta-feira, às 14h!', QUINTA, SP).texto, 'Até hoje, quinta-feira, às 14h!');
+});
+
+// quinta-feira, 03/12/2026, 20h10 em São Paulo
+const QUINTA_NOITE = new Date('2026-12-03T23:10:00Z');
+
+test('quinta 20h: a frase da véspera ("amanhã, quinta, a partir das 8h") NÃO vira hoje — a clínica já fechou', () => {
+  const t = 'Nossa equipe vai continuar este atendimento amanhã, quinta-feira, a partir das 8h.';
+  assert.equal(corrigirAmanhaQueEHoje(t, QUINTA_NOITE, SP).trocas, 0);
+});
+
+test('hora citada que já passou não vira hoje; a que ainda vem, vira', () => {
+  assert.equal(corrigirAmanhaQueEHoje('Sua consulta é amanhã, quinta-feira, às 9h.', QUINTA, SP).trocas, 0);
+  assert.equal(corrigirAmanhaQueEHoje('Sua consulta é amanhã, quinta-feira, às 16h30.', QUINTA, SP).trocas, 1);
+});
+
+test('sem hora citada: de manhã vira hoje, à tarde não mexe', () => {
+  assert.equal(corrigirAmanhaQueEHoje('Te espero amanhã, quinta-feira!', QUINTA, SP).trocas, 1);
+  const tarde = new Date('2026-12-03T17:00:00Z'); // 14h
+  assert.equal(corrigirAmanhaQueEHoje('Te espero amanhã, quinta-feira!', tarde, SP).trocas, 0);
+});
+
+test('"quinta que vem" não mexe', () => {
+  assert.equal(corrigirAmanhaQueEHoje('Pode ser amanhã ou quinta que vem?', QUINTA, SP).trocas, 0);
+  assert.equal(corrigirAmanhaQueEHoje('amanhã, quinta que vem, às 9h', QUINTA, SP).trocas, 0);
 });
 
 test('a data na frase manda: dia da semana de hoje com data que NÃO é hoje não mexe', () => {
@@ -63,10 +87,22 @@ test('palavra que só contém "amanhã" no meio não casa', () => {
   assert.equal(corrigirAmanhaQueEHoje('Xamanhã quinta', QUINTA, SP).trocas, 0);
 });
 
-test('aplicarGuardrail reescreve e marca o motivo', () => {
-  const unit = { category: 'saude', businessHoursTimezone: SP, sourceProdutos: null, sourcePapel: null, sourceNegocio: null } as unknown as Unit;
-  const g = aplicarGuardrail('Até lá! A equipe continua amanhã, quinta-feira, a partir das 8h.', unit, { agora: QUINTA });
-  assert.equal(g.rewritten, true);
-  assert.ok(g.triggered.includes('data:amanha_que_e_hoje'), g.triggered.join(','));
-  assert.match(g.text, /continua hoje, quinta-feira/);
+test('aplicarGuardrail: com a chave ligada reescreve e marca o motivo; desligada não mexe', () => {
+  const antes = process.env.AMANHA_QUE_E_HOJE_SLUGS;
+  try {
+    process.env.AMANHA_QUE_E_HOJE_SLUGS = 'teste-amanha';
+    const t = 'Até lá! A equipe continua amanhã, quinta-feira, a partir das 8h.';
+    const unit = { slug: 'teste-amanha', category: 'saude', businessHoursTimezone: SP, sourceProdutos: null, sourcePapel: null, sourceNegocio: null } as unknown as Unit;
+    const g = aplicarGuardrail(t, unit, { agora: QUINTA });
+    assert.equal(g.rewritten, true);
+    assert.ok(g.triggered.includes('data:amanha_que_e_hoje'), g.triggered.join(','));
+    assert.match(g.text, /continua hoje, quinta-feira/);
+    const outra = { ...unit, slug: 'outra-unidade' } as unknown as Unit;
+    const d = aplicarGuardrail(t, outra, { agora: QUINTA });
+    assert.equal(d.text, t);
+    assert.ok(!d.triggered.includes('data:amanha_que_e_hoje'));
+  } finally {
+    if (antes === undefined) delete process.env.AMANHA_QUE_E_HOJE_SLUGS;
+    else process.env.AMANHA_QUE_E_HOJE_SLUGS = antes;
+  }
 });
