@@ -108,23 +108,31 @@ export async function lerPassos(agora: Date, horas: number): Promise<Casos[]> {
   const pats = CATEGORIAS_DE_PASSO.map((c) => c.padraoDoPasso as string);
   // um filtro só (a alternação de todos os padrões) antes de decidir QUAL: 99% dos passos não têm nada a ver e saem na 1ª passada
   const combinado = pats.map((p) => `(${p})`).join('|');
+  // O plano parte dos PASSOS da janela (índice `execution_steps_created_at_idx`) e só então vai aos traces pela chave primária. Antes o
+  // planner partia dos traces e fazia ~19 mil buscas aleatórias em `execution_steps` por pedaço: 2,7 s com as páginas quentes e 28,8 s
+  // com elas frias (03/12/2026, estourava o teto de 25 s: 57014), ou varria a tabela inteira (673 MB) quando achava mais barato.
+  // O `MATERIALIZED` impede que o planner desmanche o CTE e volte ao plano antigo.
   const rows = await lerComTeto((tx) =>
     tx.$queryRaw<LinhaCaso[]>`
-      WITH t AS (SELECT (${utc(agora)}::timestamptz AT TIME ZONE 'UTC') AS agora)
+      WITH t AS (SELECT (${utc(agora)}::timestamptz AT TIME ZONE 'UTC') AS agora),
+      p AS MATERIALIZED (
+        SELECT s.trace_id, s.title, s.created_at
+          FROM execution_steps s CROSS JOIN t
+         WHERE s.created_at >= t.agora - (${horas}::int * interval '1 hour') AND s.created_at <= t.agora
+           AND s.title ~* ${combinado}
+      )
       SELECT u.slug, u.name AS nome, c.id AS cat, date_trunc('hour', s.created_at) AS hora,
              count(DISTINCT e.id)::int AS n, (array_agg(e.id ORDER BY s.created_at DESC))[1] AS exemplo, max(s.created_at) AS ultimo
-        FROM execution_steps s
+        FROM p s
         JOIN execution_traces e ON e.id = s.trace_id
         JOIN units u ON u.id = e.unit_id
         CROSS JOIN t
         CROSS JOIN LATERAL (
-          SELECT p.id FROM unnest(${ids}::text[], ${pats}::text[]) WITH ORDINALITY AS p(id, pat, ord)
-           WHERE s.title ~* p.pat ORDER BY p.ord LIMIT 1
+          SELECT q.id FROM unnest(${ids}::text[], ${pats}::text[]) WITH ORDINALITY AS q(id, pat, ord)
+           WHERE s.title ~* q.pat ORDER BY q.ord LIMIT 1
         ) c
        WHERE (e.channel = 'kommo_chat' OR (e.channel = 'manual' AND s.title ~ '^ALERTA'))
          AND e.created_at >= t.agora - (${horas}::int * interval '1 hour') - interval '1 day'
-         AND s.created_at >= t.agora - (${horas}::int * interval '1 hour') AND s.created_at <= t.agora
-         AND s.title ~* ${combinado}
        GROUP BY 1, 2, 3, 4`,
   );
   return rows.map(comoCaso);
@@ -307,13 +315,17 @@ export async function lerRepasse(agora: Date, horas: number): Promise<{ casos: C
        WHERE c.channel = 'kommo_chat' AND c.sla_alert_at >= t.agora - (${horas}::int * interval '1 hour') AND c.sla_alert_at <= t.agora
        GROUP BY 1, 2, 3, 4`;
     const p = await tx.$queryRaw<LinhaDen[]>`
-      WITH t AS (SELECT (${utc(agora)}::timestamptz AT TIME ZONE 'UTC') AS agora)
+      WITH t AS (SELECT (${utc(agora)}::timestamptz AT TIME ZONE 'UTC') AS agora),
+      p AS MATERIALIZED (
+        SELECT s.trace_id, s.created_at
+          FROM execution_steps s CROSS JOIN t
+         WHERE s.created_at >= t.agora - (${horas}::int * interval '1 hour') AND s.created_at <= t.agora
+           AND s.title ~* '^Handoff carimbado'
+      )
       SELECT u.slug, u.name AS nome, date_trunc('hour', s.created_at) AS hora, count(DISTINCT e.id)::int AS n
-        FROM execution_steps s JOIN execution_traces e ON e.id = s.trace_id JOIN units u ON u.id = e.unit_id CROSS JOIN t
+        FROM p s JOIN execution_traces e ON e.id = s.trace_id JOIN units u ON u.id = e.unit_id CROSS JOIN t
        WHERE e.channel = 'kommo_chat'
          AND e.created_at >= t.agora - (${horas}::int * interval '1 hour') - interval '1 day'
-         AND s.created_at >= t.agora - (${horas}::int * interval '1 hour') AND s.created_at <= t.agora
-         AND s.title ~* '^Handoff carimbado'
        GROUP BY 1, 2, 3`;
     return [a, p] as const;
   });
