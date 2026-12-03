@@ -58,11 +58,11 @@ export function portaDoChatwootDaExtensao(ctx: ContextoChatwoot): PortaDoCrm {
   };
 }
 
-/** Só dígitos; até 15 (E.164). Sem DDI (10 ou 11 dígitos) vira Brasil (55). Curto demais = null. */
+/** Só dígitos; até 15 (E.164). Sem DDI vira Brasil (55): 10 dígitos (fixo) ou 11 com o 9 de celular na 3ª posição (um 11 dígitos de outro país, como o dos EUA, não vira 55…). Curto demais = null. */
 export function telefoneDaExtensao(bruto: unknown): string | null {
   if (typeof bruto !== 'string' && typeof bruto !== 'number') return null;
   let d = String(bruto).replace(/\D/g, '');
-  if (d.length === 10 || d.length === 11) d = `55${d}`;
+  if (/^[1-9][1-9]\d{8}$/.test(d) || /^[1-9][1-9]9\d{8}$/.test(d)) d = `55${d}`;
   return d.length >= 12 && d.length <= 15 ? d : null;
 }
 

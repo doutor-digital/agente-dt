@@ -24,7 +24,7 @@ import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { login as loginDoPainel } from '../services/auth.service.js';
 import { contextoDoAmbiente, contextoDaUnidade, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
-import { configDaUnidade } from '../lib/chatwoot-unidades.js';
+import { configDaUnidade, contaDaUnidade, unidadesConfiguradas } from '../lib/chatwoot-unidades.js';
 import { nomeSeTemConta } from '../lib/funil-chatwoot.js';
 import { emailDoPerfil } from '../lib/chatwoot-gestor.js';
 import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
@@ -69,6 +69,8 @@ export interface DepsDaExtensao {
   estadoDaChave: (slug: string) => Estado;
   estadoDaIa: (slug: string) => Estado;
   caixas: (slug: string) => Caixas;
+  /** outra unidade configurada mora na MESMA conta do Chatwoot (a conta não diz de qual clínica a pessoa é) */
+  contaDividida: (slug: string) => boolean;
 }
 
 /** Entra no Chatwoot da clínica com o e-mail e a senha que a recepção já usa no CRM (devise_token_auth). Nada do que volta é guardado, só o perfil. */
@@ -116,6 +118,8 @@ export function depsDeProducao(): DepsDaExtensao {
     estadoDaChave: estadoDaExtensao,
     estadoDaIa: (slug) => estadoDaAutomacao(slug, 'chatwoot-ia', process.env.CHATWOOT_IA_SLUGS),
     caixas: (slug) => ({ vale: new Set((configDaUnidade(slug)?.caixas ?? []).filter((c) => c.tipo !== 'historico').map((c) => c.id)) }),
+    // `contaDaUnidade`: número = conta própria, null = a do ambiente; as duas contam como «a mesma conta» quando iguais
+    contaDividida: (slug) => unidadesConfiguradas().some((c) => c.slug !== slug && contaDaUnidade(c.slug) === contaDaUnidade(slug)),
   };
 }
 
@@ -192,7 +196,8 @@ export function criarExtensao(deps: DepsDaExtensao = depsDeProducao()) {
     }
     const ctx = deps.contextoDaUnidade(unit.slug);
     if (!ctx?.conta) {
-      res.status(409).json({ error: 'unidade_sem_crm_novo' });
+      // unidade do Kommo (ou sem conta): a mesma recusa; o 409 só existe para quem JÁ tem sessão (autenticar)
+      res.status(401).json(RECUSA_LOGIN);
       return;
     }
 
@@ -200,7 +205,8 @@ export function criarExtensao(deps: DepsDaExtensao = depsDeProducao()) {
     let agenteId: number | null = null;
     let nome: string | null = null;
     // 1) o login do CRM da clínica (o que a recepção já usa); 2) o usuário do painel (administração da Doutor Digital, para suporte)
-    const perfil = await deps.entrarNoChatwoot(ctx, email, senha);
+    // conta dividida com outra unidade: ser membro da conta não prova ser DESTA clínica; só o login do painel vale
+    const perfil = deps.contaDividida(unit.slug) ? 'invalida' : await deps.entrarNoChatwoot(ctx, email, senha);
     if (perfil === 'indisponivel') {
       res.status(502).json({ error: 'crm_indisponivel' });
       return;
@@ -227,6 +233,7 @@ export function criarExtensao(deps: DepsDaExtensao = depsDeProducao()) {
     }
 
     limiteDeLogin.limpar(`${ip}|${email}`);
+    limiteDeLoginPorIp.devolver(ip);
     const { token, expiraEm } = await emitirToken(deps.armazem, { unitId: unit.id, origem, agenteId, email: (perfil !== 'invalida' ? emailDoPerfil(perfil) : null) ?? email, nome }, deps.agora());
     logger.info({ unidade: unit.slug, origem, agenteId }, 'extensao: login');
     res.json({ token, expiraEm, unidade: { slug: unit.slug, nome: unit.name }, usuario: { nome } });
@@ -286,7 +293,9 @@ export function criarExtensao(deps: DepsDaExtensao = depsDeProducao()) {
       if (achado.tipo === 'nada') {
         // sem conversa no CRM: ainda mostra a franquia se veio telefone (lead novo que nunca escreveu aqui, ou paciente antigo)
         const franquia = telefone ? await deps.franquia(a.unit, telefone).catch(() => null) : null;
-        res.json({ achado: false, tipo: franquia?.situacao === 'paciente' ? 'paciente' : 'lead', franquia });
+        // sem consulta à franquia (só o nome, ou ela não respondeu) NÃO se sabe se é lead: tipo null (o painel não rotula)
+        const tipo = franquia?.situacao === 'paciente' ? 'paciente' : franquia?.situacao === 'lead' || franquia?.situacao === 'nao_achou' ? 'lead' : null;
+        res.json({ achado: false, tipo, franquia });
         return;
       }
       if (achado.tipo === 'candidatos') {
@@ -314,10 +323,12 @@ export function criarExtensao(deps: DepsDaExtensao = depsDeProducao()) {
     const a = await autenticar(req, res, true);
     if (!a) return;
     const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
-    const id = Number(b.conversa);
+    // DELETE com corpo é descartado por alguns proxies: aceita também `?conversa=`; só número inteiro (nada de true/''/lista virar 1/0)
+    const bruto = b.conversa ?? req.query?.conversa;
+    const id = typeof bruto === 'number' || (typeof bruto === 'string' && /^\d{1,12}$/.test(bruto)) ? Number(bruto) : NaN;
     const crm = deps.crm(a.ctx);
     try {
-      const c = await conversaDaUnidade(crm, deps.caixas(a.unit.slug), id);
+      const c = Number.isInteger(id) && id > 0 ? await conversaDaUnidade(crm, deps.caixas(a.unit.slug), id) : null;
       if (!c) {
         res.status(404).json({ error: 'conversa_nao_encontrada' });
         return;
@@ -336,6 +347,15 @@ export function criarExtensao(deps: DepsDaExtensao = depsDeProducao()) {
       res.json({ ok: true, resultado, ia: estadoDaIaNaConversa(depois, deps.estadoDaIa(a.unit.slug), emPausa(a.unit, deps.agora())) });
     } catch (err) {
       logger.warn({ err: String(err), unidade: a.unit.slug, conversa: id }, 'extensao: falha na pausa');
+      // a etiqueta entra ANTES da atribuição/nota: se só o fim falhou, o estado pedido já vale e o painel não pode dizer «erro» (a pessoa clicaria de novo à toa)
+      const relida = await conversaDaUnidade(crm, deps.caixas(a.unit.slug), id).catch(() => null);
+      if (relida) {
+        const ia = estadoDaIaNaConversa(relida, deps.estadoDaIa(a.unit.slug), emPausa(a.unit, deps.agora()));
+        if (ia.pausadaNaConversa === !religar) {
+          res.json({ ok: true, resultado: 'feito_com_aviso', ia });
+          return;
+        }
+      }
       res.status(502).json({ error: 'crm_indisponivel' });
     }
   }
@@ -365,6 +385,11 @@ export function criarExtensao(deps: DepsDaExtensao = depsDeProducao()) {
     }
     const slug = textoCurto(req.body?.unidade, 60);
     const unit = slug ? await deps.unidadePorSlug(slug) : null;
+    // slug digitado errado NÃO vira «todas as unidades»
+    if (slug && !unit) {
+      res.status(404).json({ error: 'unidade_nao_encontrada' });
+      return;
+    }
     const revogados = await deps.armazem.revogarDoEmail(email, unit?.id ?? null, deps.agora());
     logger.info({ por: req.user?.email, revogados }, 'extensao: tokens revogados por e-mail');
     res.json({ revogados });

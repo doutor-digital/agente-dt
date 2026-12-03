@@ -9,13 +9,22 @@ export interface Janela {
   desde: number;
 }
 
+const TETO = 5_000;
+
 export function criarLimite(janelaMs: number, max: number, agora: () => number = Date.now) {
   const mapa = new Map<string, Janela>();
   return {
     /** conta uma tentativa; true = passou do teto (recusar) */
     excedeu(chave: string): boolean {
       const t = agora();
-      if (mapa.size > 5_000) for (const [k, j] of mapa) if (t - j.desde > janelaMs) mapa.delete(k);
+      if (mapa.size > TETO) {
+        for (const [k, j] of mapa) if (t - j.desde > janelaMs) mapa.delete(k);
+        // ainda cheio (laço de chaves diferentes dentro da janela): descarta as mais antigas, o mapa nunca passa do teto
+        for (const k of mapa.keys()) {
+          if (mapa.size <= TETO) break;
+          mapa.delete(k);
+        }
+      }
       const j = mapa.get(chave);
       if (!j || t - j.desde > janelaMs) {
         mapa.set(chave, { n: 1, desde: t });
@@ -23,6 +32,11 @@ export function criarLimite(janelaMs: number, max: number, agora: () => number =
       }
       j.n += 1;
       return j.n > max;
+    },
+    /** devolve uma tentativa (login que deu certo não gasta o teto de quem divide o IP com a recepção toda) */
+    devolver(chave: string): void {
+      const j = mapa.get(chave);
+      if (j && j.n > 0) j.n -= 1;
     },
     /** zera a chave (login que deu certo) */
     limpar(chave: string): void {

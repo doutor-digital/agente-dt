@@ -74,6 +74,7 @@ function montar(): Montagem {
     estadoDaIa: () => 'ligado',
     // as caixas por unidade: A = 3, B = 5 (histórico fica de fora)
     caixas: (slug) => ({ vale: new Set(slug === 'clinica-a' ? [3] : [5]) }),
+    contaDividida: () => false,
   };
   return { deps, pausas, logins, chaves, armazem };
 }
@@ -155,6 +156,31 @@ describe('login da extensão', () => {
     const certa = resposta();
     await ex.login(pedido({ corpo: { email: 'ana@clinica.com', senha: 'senha-certa', unidade: 'clinica-a' }, ip: '10.1.1.1' }), R(certa));
     assert.equal(certa.codigo, 429);
+  });
+
+  it('conta do Chatwoot dividida com outra unidade: o login do CRM NÃO vale (ser da conta não prova ser desta clínica); o do painel vale', async () => {
+    const m = montar();
+    m.deps.contaDividida = () => true;
+    const ex = criarExtensao(m.deps);
+    const res = resposta();
+    await ex.login(pedido({ corpo: { email: 'ana@clinica.com', senha: 'senha-certa', unidade: 'clinica-a' } }), R(res));
+    assert.equal(res.codigo, 401);
+    assert.deepEqual(m.logins, [], 'nem chegou a perguntar ao Chatwoot');
+    assert.match(await entrar(m, 'suporte@dd.com', 'clinica-a', 'senha-do-painel', '10.2.2.2'), /^dde_/);
+  });
+
+  it('unidade com a chave ligada mas sem CRM novo: a MESMA recusa (não diz quais unidades usam a extensão)', async () => {
+    const m = montar();
+    m.deps.contextoDaUnidade = () => null;
+    const res = resposta();
+    await criarExtensao(m.deps).login(pedido({ corpo: { email: 'ana@clinica.com', senha: 'senha-certa', unidade: 'clinica-a' } }), R(res));
+    assert.equal(res.codigo, 401);
+    assert.deepEqual(res.corpo, { error: 'login_invalido' });
+  });
+
+  it('login que deu certo não gasta o teto por IP (uma recepção inteira atrás do mesmo IP)', async () => {
+    const m = montar();
+    for (let i = 0; i < 45; i++) await entrar(m, 'ana@clinica.com', 'clinica-a', 'senha-certa', '10.3.3.3');
   });
 
   it('o CRM fora do ar é 502 (não finge senha errada)', async () => {
@@ -245,6 +271,34 @@ describe('cartão e pausa (token preso à unidade)', () => {
     assert.equal(r.corpo.ia.ativa, true);
   });
 
+  it('religar também aceita o id na query (DELETE sem corpo); id que não é número = 404, nunca vira conversa 1/0', async () => {
+    const m = montar();
+    const token = await entrar(m);
+    const ex = criarExtensao(m.deps);
+    await ex.pausar(pedido({ token, corpo: { conversa: 11 } }), R(resposta()));
+    const r = resposta();
+    await ex.religar(pedido({ token, corpo: {}, query: { conversa: '11' } }), R(r));
+    assert.equal(r.codigo, 200);
+    assert.equal(r.corpo.ia.pausadaNaConversa, false);
+    for (const conversa of [true, '', [11], '11abc', -1, 0]) {
+      const x = resposta();
+      await ex.pausar(pedido({ token, corpo: { conversa } }), R(x));
+      assert.equal(x.codigo, 404, JSON.stringify(conversa));
+    }
+  });
+
+  it('a etiqueta entrou e só a atribuição falhou: responde ok (com aviso) e o estado certo, não «erro»', async () => {
+    const m = montar();
+    const token = await entrar(m);
+    const base = m.deps.porta({} as ContextoChatwoot);
+    m.deps.porta = () => ({ ...base, atribuir: async () => { throw new Error('agente não é membro da caixa'); } });
+    const res = resposta();
+    await criarExtensao(m.deps).pausar(pedido({ token, corpo: { conversa: 11 } }), R(res));
+    assert.equal(res.codigo, 200);
+    assert.equal(res.corpo.resultado, 'feito_com_aviso');
+    assert.equal(res.corpo.ia.pausadaNaConversa, true);
+  });
+
   it('LGPD: pausar/religar conversa de OUTRA clínica = 404 e NADA é escrito', async () => {
     const m = montar();
     const token = await entrar(m);
@@ -319,6 +373,18 @@ describe('administração dos tokens', () => {
     const res = resposta();
     await ex.eu(pedido({ token }), R(res));
     assert.equal(res.codigo, 401);
+  });
+
+  it('revogar por e-mail com a unidade digitada errada: 404 e NINGUÉM é revogado (não vira «todas as unidades»)', async () => {
+    const m = montar();
+    const token = await entrar(m);
+    const ex = criarExtensao(m.deps);
+    const adm = resposta();
+    await ex.revogarDoEmail({ ...pedido({ corpo: { email: 'ana@clinica.com', unidade: 'clinica-aa' } }), user: { email: 'joao@dd.com' } } as unknown as Request, R(adm));
+    assert.equal(adm.codigo, 404);
+    const res = resposta();
+    await ex.eu(pedido({ token }), R(res));
+    assert.equal(res.codigo, 200);
   });
 
   it('a lista de tokens ativos não traz o hash', async () => {

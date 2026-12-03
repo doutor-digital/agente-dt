@@ -29,10 +29,10 @@ describe('token da extensão', () => {
     assert.equal(arm.linhas[0]!.email, 'recepcao@clinica.com');
   });
 
-  it('vale 30 dias: no último minuto vale, no vencimento não', async () => {
+  it('vale 7 dias: no último minuto vale, no vencimento não', async () => {
     const arm = armazemEmMemoria();
     const { token, expiraEm } = await emitirToken(arm, dados, AGORA);
-    assert.equal(expiraEm.getTime() - AGORA.getTime(), 30 * 86_400_000);
+    assert.equal(expiraEm.getTime() - AGORA.getTime(), 7 * 86_400_000);
     assert.ok(await validarToken(arm, token, new Date(expiraEm.getTime() - 60_000)));
     assert.equal(await validarToken(arm, token, expiraEm), null);
   });

@@ -2,7 +2,7 @@
  * Token da extensão «Doutor Digital no WhatsApp Web» (03/12/2026).
  *
  * O token é um texto aleatório de 32 bytes que a extensão guarda no navegador da recepção e manda em `Authorization: Bearer`. No banco fica só o
- * SHA-256 dele (`extensao_tokens`): quem lê a tabela não consegue usar o token. Vale para UMA unidade, vence em 30 dias e a administração revoga
+ * SHA-256 dele (`extensao_tokens`): quem lê a tabela não consegue usar o token. Vale para UMA unidade, vence em 7 dias e a administração revoga
  * a qualquer hora (`revogadoEm`). Revogado, vencido ou desconhecido dão a MESMA resposta — quem testa tokens não aprende nada.
  *
  * Este arquivo não conhece Express nem Chatwoot: o armazém é uma porta (o teste usa memória, a produção usa o banco).
@@ -11,7 +11,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { prisma } from './prisma.js';
 
 export const PREFIXO_DO_TOKEN = 'dde_';
-export const VALIDADE_DO_TOKEN_DIAS = 30;
+export const VALIDADE_DO_TOKEN_DIAS = 7;
 /** O «último uso» só é regravado se passou isto: o painel consulta a cada troca de conversa e não pode virar uma escrita por consulta. */
 export const TOQUE_MINIMO_MS = 5 * 60_000;
 

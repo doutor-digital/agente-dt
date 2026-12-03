@@ -13,6 +13,9 @@ describe('telefone e nome vindos da extensão', () => {
     assert.equal(telefoneDaExtensao('(94) 98432-5883'), '5594984325883');
     assert.equal(telefoneDaExtensao('94 8432-5883'), '559484325883');
     assert.equal(telefoneDaExtensao('5883'), null);
+    // 11 dígitos de outro país (EUA) NÃO ganham «55» (viraria um número brasileiro inventado); aqui só vale número de 12+ dígitos (Brasil com DDI)
+    assert.equal(telefoneDaExtensao('14155552671'), null);
+    assert.equal(telefoneDaExtensao('94984325883'), '5594984325883');
     assert.equal(telefoneDaExtensao('1234567890123456'), null);
     assert.equal(telefoneDaExtensao({ x: 1 }), null);
     assert.equal(telefoneDaExtensao(null), null);
