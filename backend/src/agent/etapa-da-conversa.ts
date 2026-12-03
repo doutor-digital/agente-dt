@@ -198,8 +198,11 @@ const semAnexos = (fala: string) => fala.replace(/\[(?:imagem|arquivo) do client
  */
 const RECUSA_DO_DIA =
   /(?<![a-z])(?:nao|nem|nunca|jamais|nenhum[a]?|impossivel|infelizmente|ocupad[oa]|compromisso|ja tenho|plantao|trabalho|trabalhando|viajando|viagem|viajar|tenho (?:um |uma )?(?:consulta|exame|medico|reuniao)|esperar|quando (?:eu )?(?:receber|puder|der))(?![a-z])|(?<![a-z])depois d[eoa] (?!amanha)|(?<![a-z])ate (?:amanha|logo|la|a?\s?(?:segunda|terca|quarta|quinta|sexta|sabado|domingo))(?![a-z])/;
-/** A recusa DIRETA do dia/hora («quinta não posso», «14h não dá», «infelizmente não consigo»): o «não» genérico de `RECUSA_DO_DIA` não basta para desligar um aceite. */
-const RECUSA_DIRETA = /(?<![a-z])(?:nao (?:posso|da|consigo|rola|tem como|vou poder|vou conseguir|serve|funciona|vai dar|vai ser|pode)|impossivel|infelizmente)(?![a-z])/;
+/**
+ * A recusa DIRETA do dia/hora («quinta não posso», «14h não dá», «quinta não tem como»). Só vale COM o dia ou a hora na mesma oração (ou na oração de antes: «quinta
+ * eu sempre trabalho, não posso»). Não é recusa do dia: «não posso pagar/usar/enviar…» (é do dinheiro, não do dia), nem «infelizmente»/«impossível» soltos.
+ */
+const RECUSA_DIRETA = /(?<![a-z])nao (?:posso|da|consigo|rola|tem como|tenho como|vou poder|poderei|vou conseguir|serve|funciona|vai dar|vai ser (?:possivel|bom)|pode)(?![a-z])(?!(?:\s+(?:pra|para))?\s+(?:pagar|usar|comprar|transferir|enviar|mandar|depositar|parcelar|adiantar|faltar|atrasar|esquecer|perder|falhar)(?![a-z]))/;
 /**
  * DESISTÊNCIA, em lista DIRIGIDA: zera o aceite que veio antes. Não é o «não» genérico — esse recusaria quem aceitou e só disse «não tenho Pix» ou «não precisa pagar nada».
  */
@@ -213,33 +216,42 @@ const PERGUNTA_DE_DISPONIBILIDADE = /(?<![a-z])(?:tem|teria|tera|existe|ha|sera 
 const DIA_DE_OUTRA_COISA = /(?:desde|depois d[eo]|antes d[eo]|ate|faz|ha|apos)\s+(?:o\s+|a\s+)?$/;
 
 /** O paciente disse o DIA de uma data oferecida («quinta», «dia 10», «10/12», «amanhã») e não o recusou? `agoraLocal` = «AAAA-MM-DDTHH:mm» da unidade. */
-export function escolheuODia(fala: string, horariosOferecidos: readonly string[], agoraLocal: string, citaMesmoRecusado = false): boolean {
+export function escolheuODia(fala: string, horariosOferecidos: readonly string[], agoraLocal: string): boolean {
+  return diasCitados(fala, horariosOferecidos, agoraLocal).size > 0;
+}
+
+/**
+ * As DATAS oferecidas que a fala cita. Com `citaMesmoRecusado` conta também a oração que recusa o dia ou que é pergunta/hábito («quinta não tem como», «quinta eu sempre
+ * trabalho»): é para saber QUAL dia foi recusado, não para escolher.
+ */
+function diasCitados(fala: string, horariosOferecidos: readonly string[], agoraLocal: string, citaMesmoRecusado = false): Set<string> {
+  const achados = new Set<string>();
   const datas = [...new Set(horariosOferecidos.map((h) => h.slice(0, 10)))];
-  if (datas.length === 0) return false;
+  if (datas.length === 0) return achados;
   // «de segunda a sexta» é o funcionamento da clínica, não o dia escolhido
   const todo = semAcento(semAnexos(fala)).replace(/(?<![a-z])(?:domingo|segunda|terca|quarta|quinta|sexta|sabado)\s+(?:a|ate)\s+(?:domingo|segunda|terca|quarta|quinta|sexta|sabado)(?![a-z])/g, ' ');
   const hoje = agoraLocal.slice(0, 10);
   const mais = (n: number) => new Date(Date.parse(`${hoje}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
   // cada oração (vírgula, ponto, «mas», quebra de linha) é julgada sozinha: «quinta não, sexta sim» escolhe a sexta
   for (const t of todo.split(/[.,;!?\n]+|(?<![a-z])mas(?![a-z])/)) {
-    if ((!citaMesmoRecusado && RECUSA_DO_DIA.test(t.replace(NEGACAO_INOFENSIVA, ' '))) || PERGUNTA_DE_DISPONIBILIDADE.test(t)) continue;
+    if (!citaMesmoRecusado && (RECUSA_DO_DIA.test(t.replace(NEGACAO_INOFENSIVA, ' ')) || PERGUNTA_DE_DISPONIBILIDADE.test(t))) continue;
     for (const m of t.matchAll(/(?<![a-z])(domingo|segunda|terca|quarta|quinta|sexta|sabado)(?![a-z])/g)) {
       // «a segunda» (o artigo colado, sem «-feira») é a SEGUNDA OPÇÃO da lista, não a segunda-feira
       if (m[1] === 'segunda' && /(?:^|[^a-z])(?:a|o)\s+$/.test(t.slice(0, m.index)) && !/^[\s-]+feira/.test(t.slice((m.index ?? 0) + m[0].length))) continue;
-      if (datas.some((d) => diaDaSemana(d) === DIAS_DA_SEMANA[m[1]])) return true;
+      for (const d of datas) if (diaDaSemana(d) === DIAS_DA_SEMANA[m[1]]) achados.add(d);
     }
     for (const m of t.matchAll(/(?<![\d/])(?:dia\s+)?(\d{1,2})\s*(?:\/|\.)\s*(\d{1,2})(?![\d])|(?<![\d/])dia\s+(\d{1,2})(?![\d/:h])/g)) {
       if (DIA_DE_OUTRA_COISA.test(t.slice(0, m.index))) continue;
       const dia = Number(m[1] ?? m[3]);
       const mes = m[2] ? Number(m[2]) : null;
-      if (datas.some((d) => Number(d.slice(8, 10)) === dia && (mes == null || Number(d.slice(5, 7)) === mes))) return true;
+      for (const d of datas) if (Number(d.slice(8, 10)) === dia && (mes == null || Number(d.slice(5, 7)) === mes)) achados.add(d);
     }
     if (/(?<![a-z])depois de amanha(?![a-z])/.test(t)) {
-      if (datas.includes(mais(2))) return true;
-    } else if (/(?<![a-z])amanha(?![a-z])/.test(t) && datas.includes(mais(1))) return true;
-    if (/(?<![a-z])hoje(?![a-z])/.test(t) && datas.includes(hoje)) return true;
+      if (datas.includes(mais(2))) achados.add(mais(2));
+    } else if (/(?<![a-z])amanha(?![a-z])/.test(t) && datas.includes(mais(1))) achados.add(mais(1));
+    if (/(?<![a-z])hoje(?![a-z])/.test(t) && datas.includes(hoje)) achados.add(hoje);
   }
-  return false;
+  return achados;
 }
 
 /**
@@ -282,11 +294,11 @@ const RESSALVA = new RegExp(
     // adia ou vai consultar outra pessoa
     'te retorno|retorno a tarde|te aviso|ainda tenho duvida|vou pensar|vou falar com|vou conversar com|vou ver com|vou consultar|(?:deixa|deixe) eu (?:ver|falar|conversar|consultar|perguntar|combinar|alinhar) com|(?:deixa|deixe) eu (?:pensar|checar|consultar)|(?:preciso|tenho que|tenho de|vou ter que) (?:ver|falar|conversar|consultar|perguntar|combinar|alinhar) com',
     // pede informação antes de decidir
-    '(?:preciso de|quero|queria|gostaria de) (?:mais )?informac(?:ao|oes)|mais informac(?:ao|oes)|quero saber mais|queria saber mais|saber mais sobre|(?<!sem )(?<!nenhuma )(?<!nao tenho )duvida|(?:antes|primeiro)\\s+(?:de\\s+\\w+\\s+)?(?:eu\\s+)?(?:queria|quero|preciso|gostaria de|vou|posso)\\s+(?:de\\s+)?(?:saber|ver|perguntar|entender|conhecer)',
+    '(?:preciso de|quero|queria|gostaria de) (?:mais )?informac(?:ao|oes)|(?:preciso|quero|queria|gostaria)(?: de)?\\s+d?[ao]s?\\s+(?:mais\\s+)?informac(?:ao|oes)\\s+antes|mais informac(?:ao|oes)|quero saber mais|queria saber mais|saber mais sobre|(?<!sem )(?<!nenhuma )(?<!nao tenho )duvida|(?:antes|primeiro)\\s+(?:de\\s+\\w+\\s+)?(?:eu\\s+)?(?:queria|quero|preciso|gostaria de|vou|posso)\\s+(?:de\\s+)?(?:saber|ver|perguntar|entender|conhecer)',
     // condicional: o «sim» vem com condição
-    'so se|se for(?! possivel)(?! (?:melhor|mais facil|mais pratico|bom|conveniente) (?:pra|para) (?:voces|vcs|voce|vc|a clinica|clinica|o senhor|a senhora))|se der(?! certo)|caso eu (?:consiga|possa|puder)|se eu (?:conseguir|puder)|depende|desde que',
+    'so se|se for(?! possivel)(?! (?:melhor|mais facil|mais pratico|bom|conveniente) (?:pra|para) (?:voces|vcs|voce|vc|a clinica|clinica|o senhor|a senhora))|se der(?! certo(?! (?:no meu|na minha|nos meus|nas minhas|com o meu|com a minha|com meu|com minha|pra mim|para mim)(?![a-z])))|caso eu (?:consiga|possa|puder)|se eu (?:conseguir|puder)|depende|desde que',
     // dinheiro ou espera
-    'caro|puxado|sem condicoes|nao tenho (?:o |a )?(?:dinheiro|grana)|sem (?:dinheiro|grana)|nao tenho como pagar|vou esperar(?! (?:(?:a|o|as|os|sua|seu|pela|pelo|por|de|da|do) )*(?:confirmacao|retorno|resposta|ligacao|contato|mensagem|aviso|voces|vcs|ligar))|mes que vem',
+    'caro|puxado|sem condicoes|nao tenho (?:o |a )?(?:dinheiro|grana)|sem (?:dinheiro|grana)|nao tenho como pagar|vou esperar(?! (?:(?:a|o|as|os|sua|seu|pela|pelo|por|de|da|do) )*(?:confirmacao|retorno|resposta|ligacao|contato|mensagem|aviso|voces|vcs|ligar)(?! d[aeo]s? (?:(?:meu|minha|meus|minhas|nosso|nossa) )?(?:marido|esposa|mulher|esposo|filh[oa]|mae|pai|irma[oa]|patrao|chefe|neto|neta|genro|nora|sogr[oa])(?![a-z])))|mes que vem',
   ]
     .map((x) => `(?<![a-z])(?:${x})(?![a-z])`)
     .join('|'),
@@ -311,36 +323,88 @@ export function aceitouOHorario(
   const brutas = typeof falas === 'string' ? [falas] : falas;
   const pares = brutas.map((f, i) => {
     const antes = opcoes.respondeA ? semAcento(opcoes.respondeA[i] ?? '') : null;
-    return { fala: semAnexos(f), pedido: antes === null ? true : pedeAceite(antes), escolha: antes === null ? true : ofereceuEscolha(antes) };
+    const inteira = antes;
+    const proposta = antes === null ? null : antes.split(/(?<=[.!?\p{Extended_Pictographic}])\s+|\n+/u).filter(Boolean).slice(-2).join(' ');
+    return { fala: semAnexos(f), pedido: antes === null ? true : pedeAceite(antes), escolha: antes === null ? true : ofereceuEscolha(antes), proposta, inteira };
   }).filter((x) => x.fala.trim());
   const lista = pares.map((x) => x.fala);
   if (lista.length === 0) return false;
   const oferecidas = new Set(horariosOferecidos.map((h) => (h.length >= 16 ? soHora(h) : h)));
   const agoraLocal = opcoes.agoraLocal ?? new Date().toISOString().slice(0, 16);
   let aceitou = false;
+  // O QUE foi escolhido/aceito, como VAGAS inteiras («AAAA-MM-DD HH:MM»): a recusa só desliga o aceite se recusar uma dessas vagas — «sexta sim, quinta não posso»
+  // escolhe a sexta. Dia e hora se cruzam pelas vagas oferecidas («quinta, mas às 14h não dá»; «sexta às 9h pode, quinta às 9h não posso»).
+  const vagas = [...new Set(horariosOferecidos.map((h) => (h.length >= 16 ? `${h.slice(0, 10)} ${soHora(h)}` : `? ${h}`)))];
+  const vagasDe = (horas: readonly string[], dias: ReadonlySet<string>) =>
+    horas.length || dias.size ? vagas.filter((v) => (!horas.length || horas.includes(v.slice(-5))) && (!dias.size || dias.has(v.slice(0, 10)))) : [];
+  let escolhidas = new Set<string>();
+  let incerta = false; // o «sim» não disse QUAL vaga aceita (a Sofia não citou nenhuma): qualquer recusa direta de vaga oferecida desliga
+  const zerar = () => {
+    aceitou = false;
+    escolhidas = new Set();
+    incerta = false;
+  };
   for (const [k, fala] of lista.entries()) {
     if (adiouConfirmacao(fala)) {
-      aceitou = false;
+      zerar();
       continue;
     }
     const normal = relogio(semAcento(fala)).replace(/(?<![a-z])mas(?![a-z])/g, ',');
+    // o dia/hora citado na oração de antes (a recusa pode vir numa oração sem dia: «quinta eu sempre trabalho, não posso»)
+    let citadoAntes: { horas: string[]; dias: Set<string> } | null = null;
     for (const [, texto, fim] of normal.matchAll(/([^.,;!?\n]+)([.,;!?\n]*)/g)) {
+      const citado = {
+        horas: [...horasNoTexto(texto)].filter((h) => oferecidas.has(h)),
+        dias: diasCitados(texto, horariosOferecidos, agoraLocal, true),
+      };
+      const antes = citadoAntes;
+      if (texto.trim()) citadoAntes = citado;
+      if (!texto.trim()) continue;
       if (DESISTENCIA.test(texto) || RESSALVA.test(texto)) {
-        aceitou = false;
+        zerar();
         continue;
       }
       if (RECUSA_DO_DIA.test(texto.replace(NEGACAO_INOFENSIVA, ' '))) {
-        // «sim, mas quinta não posso», «ok, mas às 14h não dá»: recusar o dia ou a hora que a Sofia ofereceu DESLIGA o aceite que veio antes na mesma fala;
-        // a negação de OUTRA coisa («sim, não tenho Pix») não toca nele
-        // (só a recusa DIRETA: o «não» solto de «eu não sei usar o Waze» na mesma frase de «terça» não desliga nada)
-        if (RECUSA_DIRETA.test(texto) && ([...horasNoTexto(texto)].some((h) => oferecidas.has(h)) || escolheuODia(texto, horariosOferecidos, agoraLocal, true))) aceitou = false;
+        // «sim, mas quinta não posso», «ok, mas às 14h não dá»: recusar o dia ou a hora ESCOLHIDOS desliga o aceite que veio antes. Recusar OUTRO («sexta sim, quinta não
+        // posso»), negar outra coisa («sim, não tenho Pix», «hoje não posso pagar») ou dizer «não sei usar o Waze» na frase do dia não toca nele.
+        if (aceitou && RECUSA_DIRETA.test(texto)) {
+          // sem dia na oração, herda o da oração de antes SÓ se esta for a negação seca («não posso», «não dá»): «lembrei que não posso hj à tarde» tem o próprio dia (que não reconheço)
+          const seca = texto.trim().split(/\s+/).length <= 4;
+          const alvo = citado.horas.length || citado.dias.size ? citado : seca ? antes : null;
+          // negação seca sem dia nem hora na oração de antes («Sim. Não posso»): recusa o que foi aceito, seja o que for
+          const recusadas = alvo && (alvo.horas.length || alvo.dias.size) ? vagasDe(alvo.horas, alvo.dias) : seca && !citado.horas.length && !citado.dias.size ? vagas : [];
+          if (incerta ? recusadas.length > 0 : recusadas.some((v) => escolhidas.has(v))) {
+            // tira só a vaga recusada: quem trocou a quinta pela sexta e depois recusa a quinta continua aceitando a sexta
+            for (const v of recusadas) escolhidas.delete(v);
+            if (incerta || escolhidas.size === 0) zerar();
+          }
+        }
         continue;
       }
       // um DIA solto só escolhe em frase curta: «Foi a venda hoje para o paciente Fulano…» cita o dia, não o escolhe
-      const escolheu = [...horasNoTexto(texto)].some((h) => oferecidas.has(h)) || (texto.trim().split(/\s+/).length <= MAX_PALAVRAS_DO_DIA && escolheuODia(texto, horariosOferecidos, agoraLocal));
+      const curta = texto.trim().split(/\s+/).length <= MAX_PALAVRAS_DO_DIA;
+      const diasEscolhidos = curta ? diasCitados(texto, horariosOferecidos, agoraLocal) : new Set<string>();
+      const escolheu = citado.horas.length > 0 || diasEscolhidos.size > 0;
       // «quero», «pode», «ok»… só respondem a uma oferta que o paciente JÁ viu; sem oferta anterior («quero marcar uma consulta») a palavra não é aceite
       const palavra = opcoes.palavraDeAceite !== false && (pares[k].pedido || (pares[k].escolha && ORDINAL_DA_ESCOLHA.test(texto))) && !fim.includes('?') && texto.trim().split(/\s+/).length <= MAX_PALAVRAS_DO_ACEITE && ACEITE.test(texto);
-      if (escolheu || palavra) aceitou = true;
+      if (escolheu || palavra) {
+        aceitou = true;
+        if (escolheu) {
+          if (incerta) {
+            escolhidas = new Set(); // a escolha explícita diz qual vaga o «sim» de antes aceitava
+            incerta = false;
+          }
+          for (const v of vagasDe(citado.horas, diasEscolhidos)) escolhidas.add(v);
+          if (!escolhidas.size) incerta = true; // «quinta às 9h» onde o 9h só existe na sexta: não sei qual vaga é; recusar qualquer uma desliga
+        } else {
+          // o «sim» aceita o que a Sofia propôs (as duas últimas frases dela; sem vaga nelas, a mensagem inteira; sem vaga nenhuma, qualquer recusa direta de uma vaga oferecida desliga)
+          const dela = (t: string) => vagasDe([...horasNoTexto(t)].filter((h) => oferecidas.has(h)), diasCitados(t, horariosOferecidos, agoraLocal, true));
+          const propostas = dela(pares[k].proposta ?? '');
+          const lidas = propostas.length ? propostas : dela(pares[k].inteira ?? '');
+          for (const v of lidas.length ? lidas : vagas) escolhidas.add(v);
+          if (lidas.length !== 1 && !ORDINAL_DA_ESCOLHA.test(texto)) incerta = true; // a Sofia propôs 0 ou 2+ vagas («quinta 14h? ou sexta 9h?») e o «sim» não diz qual: recusar qualquer uma desliga («a segunda» escolhe uma das opções: recusar outra não derruba)
+        }
+      }
     }
   }
   return aceitou;
@@ -387,7 +451,8 @@ function passou(quando: string | null | undefined, agoraLocal: string): boolean 
 /**
  * O dia e a hora («AAAA-MM-DDTHH:mm») da consulta que a ferramenta de marcar devolveu: «Consulta marcada para terça-feira, 08/09/2026 às 10:30»,
  * «Remarcada de … para quinta, 10/12/2026 às 14:00», «Consulta marcada para 2026-11-30 às 09:00». Numa remarcação vale a data NOVA (a que vem depois do
- * último «para»). Data sem ano («10/12») assume o ano de `agoraLocal`, e o seguinte se isso cair mais de 6 meses para trás. Sem data legível: null.
+ * PRIMEIRO « para » que segue o «Remarcada de …»: a data antiga não tem «para» dentro). Data sem ano («10/12») assume o ano de `agoraLocal`, o seguinte se isso
+ * cair mais de 6 meses para trás e o anterior se cair mais de 6 meses para a frente. Data que não existe («31/02»): null. Sem data legível: null.
  */
 export function quandoDaMarcacao(texto: string, agoraLocal: string): string | null {
   const t = texto.trim();
@@ -404,12 +469,20 @@ export function quandoDaMarcacao(texto: string, agoraLocal: string): string | nu
     mes = Number(br[2]);
     const hoje = Date.parse(`${agoraLocal.slice(0, 10)}T12:00:00Z`);
     if (Number.isNaN(hoje)) return null;
-    ano = br[3] ? Number(br[3]) : new Date(hoje).getUTCFullYear();
-    if (!br[3] && Date.parse(`${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}T12:00:00Z`) < hoje - 183 * 86_400_000) ano += 1;
+    const existe = (a: number) => new Date(Date.UTC(a, mes, 0)).getUTCDate() >= dia;
+    if (br[3]) ano = Number(br[3]);
+    else {
+      // sem ano: o ano (anterior, este ou seguinte) em que a data EXISTE e cai mais perto de hoje (29/02 só existe em bissexto)
+      const y = new Date(hoje).getUTCFullYear();
+      const perto = [y - 1, y, y + 1].filter(existe).sort((p, q) => Math.abs(Date.UTC(p, mes - 1, dia, 12) - hoje) - Math.abs(Date.UTC(q, mes - 1, dia, 12) - hoje));
+      if (!perto.length) return null;
+      ano = perto[0];
+    }
   } else {
     return null;
   }
-  if (mes < 1 || mes > 12 || dia < 1 || dia > 31) return null;
+  // data que existe de verdade (31/02 não)
+  if (mes < 1 || mes > 12 || dia < 1 || new Date(Date.UTC(ano, mes, 0)).getUTCDate() < dia) return null;
   const hh = hora ? String(Number(hora[1])).padStart(2, '0') : '23';
   const mm = hora ? hora[2] : '59';
   const quando = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}T${hh}:${mm}`;

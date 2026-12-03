@@ -1010,3 +1010,149 @@ test('r5 (revisão): «sim, mas quinta não posso» / «ok, mas às 14h não dá
   assert.equal(aceita('Sim, não precisa pagar nada'), true);
   assert.equal(aceitouOHorario(['quinta não posso, mas às 10h30 pode'], OFERECIDOS, { palavraDeAceite: false, agoraLocal: AGORA_LOCAL }), true, 'recusa e depois escolhe outra hora oferecida');
 });
+
+// ── r6 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+const DOIS_DIAS = ['2026-12-03 15:00', '2026-12-10 14:00', '2026-12-11 09:00', '2026-12-11 10:30'];
+const aceitaR6 = (f: string, pergunta: string, ofer: readonly string[] = DOIS_DIAS) =>
+  aceitouOHorario([f], ofer, { palavraDeAceite: true, respondeA: [semAcentoDoTeste(pergunta)], agoraLocal: AGORA_LOCAL });
+
+test('r6 (1): escolher um horário e recusar OUTRO na mesma fala não derruba o aceite; recusar o escolhido derruba', () => {
+  const sexta = 'Posso reservar sexta às 9h?';
+  assert.equal(aceitaR6('sexta sim, quinta não posso', sexta), true);
+  assert.equal(aceitaR6('às 9h pode, às 14h não dá', sexta), true);
+  assert.equal(aceitaR6('Sim, mas quinta não posso', sexta), true, 'o «sim» é da sexta; a quinta é outra');
+  assert.equal(aceitaR6('quinta não posso, mas sexta às 9h pode', sexta), true);
+  // recusar o que ele escolheu / o que a Sofia propôs
+  assert.equal(aceitaR6('Sim, mas sexta não posso', sexta), false);
+  assert.equal(aceitaR6('Sim, mas às 9h não dá', sexta), false);
+  assert.equal(aceitaR6('sexta sim, na verdade sexta não posso', sexta), false);
+  assert.equal(aceitaR6('às 14h pode, às 14h não dá', 'Posso reservar quinta às 14h?'), false);
+});
+
+test('r6 (2): «infelizmente» e «impossível» soltos e «não posso pagar» NÃO derrubam o aceite', () => {
+  const quinta = 'Posso reservar quinta às 14h?';
+  assert.equal(aceitaR6('Sim. Infelizmente só consigo quinta', quinta), true);
+  assert.equal(aceitaR6('Sim. É impossível eu faltar', quinta), true);
+  const hoje = 'Posso reservar hoje às 15h?';
+  assert.equal(aceitaR6('Sim. Hoje não posso pagar, pago lá', hoje), true);
+  assert.equal(aceitaR6('Sim, hoje não consigo pagar antes', hoje), true);
+  // a recusa do dia com o dia colado continua derrubando
+  assert.equal(aceitaR6('Sim, mas hoje não posso', hoje), false);
+  assert.equal(aceitaR6('Sim, mas hoje não consigo ir', hoje), false);
+});
+
+test('r6 (3): «vou esperar a confirmação/retorno» só vale quando quem responde é a clínica', () => {
+  const q = 'Posso reservar quinta às 14h?';
+  assert.equal(aceitaR6('Sim, vou esperar a confirmação', q), true);
+  assert.equal(aceitaR6('Sim, vou esperar o retorno de vocês', q), true);
+  assert.equal(aceitaR6('Sim, vou esperar a resposta da clínica', q), true);
+  assert.equal(aceitaR6('Sim, vou esperar a resposta do meu marido', q), false);
+  assert.equal(aceitaR6('Sim, vou esperar o retorno da minha filha', q), false);
+  assert.equal(aceitaR6('Sim, vou esperar a minha filha chegar', q), false);
+});
+
+test('r6 (4): «preciso das informações antes» / «quero as informações antes» zeram; «as informações do endereço» não', () => {
+  const q = 'Posso reservar quinta às 14h?';
+  assert.equal(aceitaR6('Sim, mas preciso das informações antes', q), false);
+  assert.equal(aceitaR6('Sim, quero as informações antes', q), false);
+  assert.equal(aceitaR6('Sim, preciso de informações antes de pagar', q), false);
+  assert.equal(aceitaR6('Pode marcar. Me manda as informações do endereço', q), true);
+  assert.equal(aceitaR6('Sim, quero as informações do endereço', q), true);
+  assert.equal(aceitaR6('Sim, preciso das informações para a consulta', q), true);
+});
+
+test('r6 (5): «quinta não tem como» e «quinta eu sempre trabalho, não posso» derrubam o aceite da quinta', () => {
+  const q = 'Posso reservar quinta às 14h?';
+  assert.equal(aceitaR6('sim, mas quinta não tem como', q), false);
+  assert.equal(aceitaR6('Sim, quinta eu sempre trabalho, não posso', q), false);
+  assert.equal(aceitaR6('Sim, quinta às 14h. Eu sempre trabalho de manhã', q), true);
+  assert.equal(aceitaR6('Sim, quinta às 14h. Não posso pagar adiantado', q), true);
+  // caso real (boa-vista 22549541): «amanhã à tarde» escolhido, e a recusa seguinte tem o PRÓPRIO dia («hj», que não reconheço) — não herda o de antes
+  assert.equal(aceitaR6('Amanhã a tarde. Lembrei que não posso hj à tarde.', 'Tenho hoje às 14h ou amanhã às 15h30. Qual prefere?', ['2026-12-03 14:00', '2026-12-04 15:30']), true);
+});
+
+test('r6 (nits): «se der certo no meu trabalho» zera, «se der certo» sozinho não; data sem ano vai para o ano anterior; 31/02 não existe', () => {
+  const q = 'Posso reservar quinta às 14h?';
+  assert.equal(aceitaR6('Sim, se der certo no meu trabalho', q), false);
+  assert.equal(aceitaR6('Sim, se der certo pra mim', q), false);
+  assert.equal(aceitaR6('Sim, se der certo vai ser ótimo', q), true);
+  assert.equal(quandoDaMarcacao('Consulta marcada para sexta 18/12 às 08:00.', '2027-01-05T10:00'), '2026-12-18T08:00');
+  assert.equal(quandoDaMarcacao('Consulta marcada para quarta 06/01 às 08:00.', '2026-12-20T10:00'), '2027-01-06T08:00');
+  assert.equal(quandoDaMarcacao('Consulta marcada para 31/02/2026 às 08:00.', '2026-12-03T12:00'), null);
+  assert.equal(quandoDaMarcacao('Consulta marcada para 29/02/2027 às 08:00.', '2026-12-03T12:00'), null);
+  assert.equal(quandoDaMarcacao('Consulta marcada para terça-feira, 29/02/2028 às 08:00.', '2028-01-03T12:00'), '2028-02-29T08:00');
+  assert.equal(quandoDaMarcacao('Remarcada de segunda-feira, 07/12/2026 às 09:00 para quinta-feira, 10/12/2026 às 14:00. Sinal até 12/12/2026.', '2026-12-03T12:00'), '2026-12-10T14:00');
+});
+
+test('r6 (revisão): «não vai ser possível», «não pode», «não consigo chegar» recusam; dia e hora se cruzam pelas vagas; proposta fora das 2 últimas frases', () => {
+  const q = 'Posso reservar quinta às 14h?';
+  assert.equal(aceitaR6('Sim, mas quinta não vai ser possível', q), false);
+  assert.equal(aceitaR6('Sim, mas quinta não pode', q), false);
+  assert.equal(aceitaR6('Sim, mas às 14h não consigo chegar', q), false);
+  assert.equal(aceitaR6('Sim, mas quinta não posso sair do trabalho', q), false);
+  assert.equal(aceitaR6('Sim, mas quinta não posso pagar', q), true, 'não posso PAGAR não é recusa do dia');
+  // dia escolhido, hora recusada (e o contrário)
+  const umaQuinta = ['2026-12-10 14:00', '2026-12-11 09:00']; // sem «hoje»: a quinta de hoje seria uma 2ª quinta
+  assert.equal(aceitaR6('quinta, mas às 14h não dá', 'Qual prefere?', umaQuinta), false);
+  assert.equal(aceitaR6('às 14h, mas quinta não dá', 'Qual prefere?', umaQuinta), false);
+  // a mesma hora em dois dias: recusar a quinta não derruba a escolha da sexta
+  const duas = ['2026-12-10 09:00', '2026-12-11 09:00'];
+  assert.equal(aceitaR6('sexta às 9h pode, quinta às 9h não posso', 'Qual prefere?', duas), true);
+  assert.equal(aceitaR6('quinta às 9h pode, quinta às 9h não posso', 'Qual prefere?', duas), false);
+  // o «sim» aceita uma proposta que NÃO está nas duas últimas frases / sem o que ele respondia: qualquer recusa direta de vaga oferecida desliga
+  assert.equal(aceitaR6('Sim, mas quinta não posso', 'Tenho quinta às 14h. Posso reservar? Qual é o seu nome? Qual seu CPF?', ['2026-12-10 14:00']), false);
+  assert.equal(aceitaouSemContexto('Sim, mas quinta não posso'), false);
+  assert.equal(aceitaouSemContexto('Sim'), true);
+});
+function aceitaouSemContexto(f: string): boolean {
+  return aceitouOHorario([f], OFERECIDOS, { palavraDeAceite: true, agoraLocal: AGORA_LOCAL });
+}
+
+test('r6 (revisão): «vou esperar» só cai quando a resposta é de pessoa da família; «se der certo na quinta» não é ressalva; 29/02 sem ano', () => {
+  const q = 'Posso reservar quinta às 14h?';
+  assert.equal(aceitaR6('Sim, vou esperar a confirmação do agendamento', q), true);
+  assert.equal(aceitaR6('Sim, vou esperar a ligação da Sofia', q), true);
+  assert.equal(aceitaR6('Sim, vou esperar o retorno da minha esposa', q), false);
+  assert.equal(aceitaR6('Sim, vou esperar a resposta do meu chefe', q), false);
+  assert.equal(aceitaR6('Sim, se der certo na quinta às 14h', q), true);
+  assert.equal(aceitaR6('Sim, se der certo no meu trabalho', q), false);
+  assert.equal(quandoDaMarcacao('Consulta marcada para terça 29/02 às 08:00.', '2027-12-20T10:00'), '2028-02-29T08:00');
+  assert.equal(quandoDaMarcacao('Consulta marcada para quinta 10/12 às 08:00.', '2026-12-03T10:00'), '2026-12-10T08:00');
+});
+
+test('r6 (2ª revisão): «mas» sem oração vazia; trocar de vaga e recusar a antiga; ordinal; «não dá pra pagar»; «informações antes»', () => {
+  const q = 'Posso reservar quinta às 14h?';
+  assert.equal(aceitaR6('Sim, quinta às 14h. Mas não posso.', q), false);
+  assert.equal(aceitaR6('Sim, quinta, mas não posso', q), false);
+  assert.equal(aceitaR6('Sim, mas quinta não tenho como', q), false);
+  assert.equal(aceitaR6('Sim, mas quinta não poderei', q), false);
+  assert.equal(aceitaR6('Sim, hoje não posso pagar, pago lá', 'Posso reservar hoje às 15h?'), true);
+  // NÃO coberto de propósito: «não dá pra pagar» já era DESISTENCIA na r4 (não dá pra…); alargar a regra para isso é o que o sênior mandou não fazer
+  assert.equal(aceitaR6('Sim, hoje não dá pra pagar', 'Posso reservar hoje às 15h?'), false);
+  // trocou a quinta pela sexta e recusou a quinta: a sexta continua aceita
+  assert.equal(aceitouOHorario(['quinta às 14h', 'melhor sexta às 9h', 'quinta não posso'], DOIS_DIAS, { palavraDeAceite: false, agoraLocal: AGORA_LOCAL }), true);
+  assert.equal(aceitouOHorario(['quinta às 14h', 'quinta não posso'], DOIS_DIAS, { palavraDeAceite: false, agoraLocal: AGORA_LOCAL }), false);
+  // ordinal: «a segunda» escolhe uma das opções; recusar OUTRA não derruba
+  assert.equal(aceitaR6('a segunda, mas quinta não posso', 'Tenho quinta às 14h, sexta às 9h ou sexta às 10:30. Qual prefere?'), true);
+  assert.equal(aceitaR6('Sim, preciso da informação antes', q), false);
+  assert.equal(aceitaR6('Sim, quero as informações do endereço antes de ir', q), true);
+  assert.equal(aceitaR6('Sim, vou esperar a confirmação do meu agendamento', q), true);
+  assert.equal(aceitaR6('Sim, vou esperar a confirmação da minha consulta', q), true);
+  assert.equal(aceitaR6('Sim, vou esperar a resposta da minha esposa', q), false);
+});
+
+test('r6 (3ª revisão): compromisso não é recusa; «sim» a duas propostas; recusa seca sem dia; escolha que não casa vaga', () => {
+  const q = 'Posso reservar quinta às 14h?';
+  assert.equal(aceitaR6('Sim, quinta às 14h. Não posso faltar', q), true);
+  assert.equal(aceitaR6('Sim, quinta às 14h, não posso atrasar', q), true);
+  assert.equal(aceitaR6('Sim, quinta às 14h, não posso esquecer', q), true);
+  // a Sofia propôs duas vagas e o «sim» vem com recusa de uma delas: não dá para saber qual ele aceitou
+  assert.equal(aceitaR6('Sim, mas quinta não posso', 'Posso reservar quinta às 14h? Ou prefere sexta às 9h?'), false);
+  assert.equal(aceitaR6('Sim', 'Posso reservar quinta às 14h? Ou prefere sexta às 9h?'), true);
+  // recusa seca de 4 palavras, e sem nenhum dia antes
+  assert.equal(aceitaR6('Sim, quinta eu sempre trabalho, não vai ser possível', q), false);
+  assert.equal(aceitaR6('Sim. Não posso', q), false);
+  assert.equal(aceitaR6('Sim. Não posso pagar', q), true);
+  // escolha que não casa nenhuma vaga («quinta às 9h», o 9h só existe na sexta) seguida de recusa
+  assert.equal(aceitaR6('quinta às 9h. Mas quinta não posso', 'Qual prefere?'), false);
+});
