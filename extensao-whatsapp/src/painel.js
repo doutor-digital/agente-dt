@@ -69,17 +69,23 @@
     });
   }
 
+  // só vale a leitura da aba ATIVA desta janela: outra aba do WhatsApp Web (ou outra janela) mexendo no fundo não troca o cartão de quem está atendendo
   chrome.runtime.onMessage.addListener(function (msg, quem) {
-    if (msg && msg.tipo === 'leitura' && quem && quem.tab) aoLer(msg.leitura);
+    if (!(msg && msg.tipo === 'leitura' && quem && quem.tab)) return;
+    chrome.tabs.query({ active: true, currentWindow: true }, function (abas) {
+      if (abas && abas[0] && abas[0].id === quem.tab.id) aoLer(msg.leitura);
+    });
   });
 
   var porNome = {}; // escolhas desta instalação: nome do cabeçalho → id da conversa do CRM (o servidor confere a cada uso)
 
   function aoLer(l) {
     leitura = l;
+    ++seq; // qualquer resposta ainda a caminho é de uma leitura anterior: descarta
     if (!sessao) return;
     var a = Visao.avisoDaLeitura(l);
     if (a) {
+      conversaAtual = null; // sem conversa válida aberta: nenhum botão age sobre o cartão antigo
       aviso(a.tipo, a.texto);
       mostrar(a.tipo === 'dom_mudou' ? ['aviso', 'manual'] : ['aviso']);
       if (a.tipo === 'dom_mudou') Api.saude(BASE, sessao.token, l.estado);
@@ -91,18 +97,23 @@
   function buscar(corpo, l) {
     var meu = ++seq;
     el('c-resultado').textContent = '';
+    // o cartão da conversa ANTERIOR sai da tela já: enquanto o servidor responde, nenhum botão pode agir sobre o paciente errado
+    conversaAtual = null;
+    aviso('espera', 'Procurando a conversa…');
+    mostrar(['aviso']);
     var lembrada = l && l.nome && !l.telefone ? porNome[l.nome] : null;
     var pedido = lembrada ? { conversa: lembrada } : corpo;
     Api.conversa(BASE, sessao.token, pedido).then(function (r) {
       if (meu !== seq) return;
       if (tratarErro(r)) return;
-      if (!r.ok) {
-        aviso('erro', Visao.mensagemDeErro(r));
-        return mostrar(['aviso', 'manual']);
-      }
-      if (lembrada && !r.corpo.achado) {
-        delete porNome[l.nome]; // a escolha lembrada não vale mais: busca de novo, como se fosse a primeira vez
+      // a escolha lembrada não vale mais (conversa sumiu, juntou, outra clínica): esquece e busca de novo como na primeira vez
+      if (lembrada && (!r.ok || !r.corpo || !r.corpo.achado)) {
+        delete porNome[l.nome];
         return buscar(corpo, null);
+      }
+      if (!r.ok || !r.corpo) {
+        aviso('erro', Visao.mensagemDeErro(r.ok ? { status: 502 } : r));
+        return mostrar(['aviso', 'manual']);
       }
       desenhar(r.corpo, l);
     });
@@ -189,10 +200,12 @@
   function acao(botao, chamada, ok) {
     return function () {
       if (!conversaAtual || !sessao) return;
+      var id = conversaAtual;
       botao.disabled = true;
-      chamada(conversaAtual).then(function (r) {
+      chamada(id).then(function (r) {
         botao.disabled = false;
         if (tratarErro(r)) return;
+        if (id !== conversaAtual) return; // a pessoa já mudou de conversa: este resultado é de outra tela, não pinta nela
         if (!r.ok) return resultado(r.status === 404 && r.corpo && r.corpo.error === 'rota_indisponivel' ? 'Este botão ainda não está liberado.' : Visao.mensagemDeErro(r), true);
         ok(r.corpo);
       });
@@ -213,8 +226,13 @@
     el('sair').addEventListener('click', function () {
       var s = sessao;
       apagarSessao().then(function () {
-        if (s) Api.sair(BASE, s.token);
         mostrarEntrar();
+        if (!s) return;
+        Api.sair(BASE, s.token).then(function (r) {
+          // sem internet o servidor não soube: a sessão dele morre sozinha em 7 dias, e a Doutor Digital pode revogar antes
+          if (!r.ok && r.status !== 401) aviso('erro', 'Saí daqui, mas não consegui avisar o servidor (sem conexão?). Se este computador é de uso compartilhado, peça à Doutor Digital para encerrar a sessão.');
+          if (!r.ok && r.status !== 401) mostrar(['entrar', 'aviso']);
+        });
       });
     });
     el('form-entrar').addEventListener('submit', function (ev) {

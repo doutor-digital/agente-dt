@@ -32,7 +32,10 @@
     ]),
 
     /** O painel «Dados do contato», só se a pessoa abriu (clicando no cabeçalho). Onde mora o número de quem está salvo na agenda. */
-    PAINEL_CONTATO: Object.freeze(['[data-testid="contact-info-drawer"]', 'section[aria-label]', 'div[role="complementary"]']),
+    PAINEL_CONTATO: Object.freeze(['[data-testid="contact-info-drawer"]']),
+
+    /** Painel de GRUPO (ou outro que não é de uma pessoa): o telefone dele nunca vale, os números ali são de participantes. */
+    PAINEL_DE_GRUPO: /dados do grupo|group info|\d+\s+participantes|\d+\s+participants/i,
 
     /** Dentro do painel de contato, os textos que podem ser o número. */
     TEXTO_NO_PAINEL_CONTATO: 'span[dir="auto"], span[title], div[dir="auto"]',

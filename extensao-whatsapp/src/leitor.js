@@ -19,7 +19,8 @@
     if (!el) return '';
     var t = el.getAttribute && el.getAttribute('title');
     var v = (t && t.trim()) || (el.textContent || '').trim();
-    return v.replace(/\s+/g, ' ').slice(0, 120);
+    // o WhatsApp envolve números em marcas de direção (U+200E/U+200F, U+202A–202E, U+2066–2069) e usa hífens especiais (U+2010–2015, U+2212)
+    return v.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/[\u2010-\u2015\u2212]/g, '-').replace(/\s+/g, ' ').trim().slice(0, 120);
   }
 
   function soDigitos(s) {
@@ -47,6 +48,7 @@
     for (var i = 0; i < S.PAINEL_CONTATO.length; i++) {
       var painel = doc.querySelector(S.PAINEL_CONTATO[i]);
       if (!painel) continue;
+      if (S.PAINEL_DE_GRUPO.test(painel.textContent || '')) continue; // painel de grupo: números de participantes não são o telefone da conversa
       var textos = painel.querySelectorAll(S.TEXTO_NO_PAINEL_CONTATO);
       for (var j = 0; j < textos.length && j < 40; j++) {
         var t = texto(textos[j]);

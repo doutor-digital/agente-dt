@@ -33,6 +33,23 @@ describe('leitor da conversa aberta (camada de seletores)', () => {
     assert.deepEqual(lerConversa(abrir('dom-mudou-sem-nome.html')), { estado: 'sem_nome' });
   });
 
+  const doc = (html) => new JSDOM(html).window.document;
+
+  it('número com marcas de direção e hífen especial do WhatsApp (U+202A, U+2011, U+202C) ainda é telefone', () => {
+    const r = lerConversa(doc('<div id="main"><header><span dir="auto" title="\u202a+55 94 98432\u20115883\u202c">x</span></header></div>'));
+    assert.deepEqual(r, { estado: 'ok', nome: null, telefone: '5594984325883', fonte: 'cabecalho' });
+  });
+
+  it('painel lateral QUALQUER (section/complementary: busca de mensagens, favoritas) NÃO é o painel de contato: número ali nunca vira o telefone', () => {
+    const r = lerConversa(doc('<div id="main"><header><span dir="auto" title="Maria">Maria</span></header></div><section aria-label="Pesquisar mensagens"><span dir="auto">+55 11 97777-6666</span></section><div role="complementary"><span dir="auto">+55 11 96666-5555</span></div>'));
+    assert.deepEqual(r, { estado: 'ok', nome: 'Maria', telefone: null, fonte: 'cabecalho' });
+  });
+
+  it('painel «Dados do grupo» aberto: o número do primeiro participante NÃO vira o telefone da conversa', () => {
+    const r = lerConversa(doc('<div id="main"><header><span dir="auto" title="Equipe da clínica">Equipe da clínica</span></header></div><div data-testid="contact-info-drawer"><span dir="auto">Dados do grupo</span><span dir="auto">12 participantes</span><span dir="auto">+55 94 98432-5883</span></div>'));
+    assert.deepEqual(r, { estado: 'ok', nome: 'Equipe da clínica', telefone: null, fonte: 'cabecalho' });
+  });
+
   it('NÃO lê mensagem nem lista de conversas: números nelas jamais viram o telefone da conversa', () => {
     const r = lerConversa(abrir('com-mensagens-e-lista.html'));
     assert.deepEqual(r, { estado: 'ok', nome: 'Maria Souza', telefone: null, fonte: 'cabecalho' });

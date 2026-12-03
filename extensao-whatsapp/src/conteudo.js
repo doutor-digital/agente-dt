@@ -26,16 +26,21 @@
     }
   }
 
-  function ler(forcar) {
+  /** Uma leitura; null = leitura ruim ainda sem as 3 seguidas (o WhatsApp pode montar a tela aos poucos: só vale «mudou o DOM» depois de 3). */
+  function medir() {
     var l = Leitor.lerConversa(document);
-    // o WhatsApp pode montar a tela aos poucos: só vale como «mudou o DOM» depois de 3 leituras ruins seguidas
     if (l.estado === 'sem_cabecalho' || l.estado === 'sem_nome') {
       falhasSeguidas++;
-      if (falhasSeguidas < 3 && !forcar) return;
+      if (falhasSeguidas < 3) return null;
     } else {
       falhasSeguidas = 0;
     }
-    if (!forcar && Leitor.mesmaLeitura(ultima, l)) return;
+    return l;
+  }
+
+  function ler() {
+    var l = medir();
+    if (!l || Leitor.mesmaLeitura(ultima, l)) return;
     ultima = l;
     enviar(l);
   }
@@ -44,7 +49,7 @@
     if (agendado) return;
     agendado = setTimeout(function () {
       agendado = null;
-      ler(false);
+      ler();
     }, 400);
   }
 
@@ -55,13 +60,14 @@
   }
 
   observador.observe(document.body, { childList: true, subtree: true });
-  ler(true);
+  ler();
 
-  // o painel (ao abrir) pede a leitura de agora
+  // o painel (ao abrir) pede a leitura de agora: a resposta É a leitura (não manda a mesma coisa duas vezes), com a mesma regra das 3 leituras ruins
   chrome.runtime.onMessage.addListener(function (msg, _quem, responder) {
     if (msg && msg.tipo === 'ler-agora') {
-      ler(true);
-      responder(ultima);
+      var l = medir();
+      if (l) ultima = l;
+      responder(l || ultima || { estado: 'nenhuma' });
     }
     return false;
   });
