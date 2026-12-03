@@ -27,7 +27,6 @@ export function respostaEstruturadaEstado(slug: string, raw: string | undefined 
 export const respostaSchema = z.object({
   mensagem: z
     .string()
-    .min(1)
     .describe('O texto COMPLETO e FINAL que o paciente vai ler no WhatsApp, já com a pergunta ou o pedido que fecha a resposta. Só o que o paciente deve ver: nada de raciocínio, instrução nem nome de ferramenta.'),
   perguntaFinal: z
     .string()
@@ -42,7 +41,10 @@ export const respostaSchema = z.object({
 });
 export type RespostaEstruturada = z.infer<typeof respostaSchema>;
 
-/** O que o ToolNode devolve se `responder` vier junto de outra ferramenta (sozinha ela nem chega lá). */
+/** O que o ToolNode devolve se `responder` vier com `mensagem` em branco (campo faltando ou de tipo errado, o ToolNode já recusa com o erro do esquema). */
+export const TEXTO_RESPONDER_VAZIA = 'RECUSADA: o campo `mensagem` veio em branco. Chame responder de novo com a mensagem COMPLETA que o paciente vai ler.';
+
+/** O que o ToolNode devolve se `responder` vier junto de outra ferramenta (sozinha e válida ela nem chega lá). */
 export const TEXTO_RESPONDER_IGNORADA =
   'IGNORADA: você chamou responder junto de outra ferramenta. Espere o resultado das outras ferramentas e SÓ DEPOIS chame responder, sozinha, com a mensagem final ao paciente.';
 
@@ -53,7 +55,7 @@ export function criarFerramentaResponder(): DynamicStructuredTool {
       'Encerra o turno com a resposta ao paciente. Chame esta ferramenta, sozinha, quando já tiver tudo de que precisa (agenda consultada, consulta marcada, ' +
       'equipe acionada): o paciente lê SÓ o campo `mensagem`. Não escreva a resposta fora dela.',
     schema: respostaSchema,
-    func: async () => TEXTO_RESPONDER_IGNORADA,
+    func: async ({ mensagem }) => (mensagem.trim() ? TEXTO_RESPONDER_IGNORADA : TEXTO_RESPONDER_VAZIA),
   });
 }
 

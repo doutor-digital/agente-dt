@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { AIMessage } from '@langchain/core/messages';
 import { ToolNode } from '@langchain/langgraph/prebuilt';
 
-import { TEXTO_RESPONDER_IGNORADA, criarFerramentaResponder, extrairResponder, respostaSchema, type RespostaEstruturada } from './responder-tool.js';
-import { validarResposta, type EntradaDaValidacao } from './validar-resposta.js';
+import { TEXTO_RESPONDER_IGNORADA, TEXTO_RESPONDER_VAZIA, criarFerramentaResponder, extrairResponder, respostaSchema, type RespostaEstruturada } from './responder-tool.js';
+import { instrucaoDeCorrecao, mesmoTexto, validarResposta, type EntradaDaValidacao } from './validar-resposta.js';
 
 const ok: RespostaEstruturada = { mensagem: 'Tenho quinta às 10:30. Qual prefere?', perguntaFinal: 'Qual prefere?', afirmaMarcacao: false, horarioCitado: '10:30', pedeHumano: false };
 const msg = (calls: Array<{ name: string; args: Record<string, unknown> }>) => new AIMessage({ content: 'raciocínio solto que o paciente NÃO pode ler', tool_calls: calls.map((c, i) => ({ id: `c${i}`, ...c })) });
@@ -89,4 +89,53 @@ test('FIAÇÃO: a ferramenta só entra com a chave ligada (atendimento E aquecim
   assert.match(g, /if \(respostaEstruturadaEstado\(unit\.slug\) === 'ligado'\) tools\.push\(criarFerramentaResponder\(\)\);/, 'aquecimento do cache = mesmo conjunto de tools');
   assert.match(g, /response = new AIMessage\(\{ content: ex\.resposta\.mensagem \}\);/);
   assert.equal(g.match(/criarFerramentaResponder\(\)/g)?.length, 2, 'só estes dois lugares');
+});
+
+test('ToolNode: mensagem em branco ≠ «junto de outra ferramenta»; campo faltando volta o erro do esquema (não a ignorada)', async () => {
+  const node = new ToolNode([criarFerramentaResponder()]);
+  const em = async (args: Record<string, unknown>) => ((await node.invoke({ messages: [msg([{ name: 'responder', args }])] })) as { messages: Array<{ content: string }> }).messages[0].content;
+  assert.equal(await em({ ...ok, mensagem: '   ' }), TEXTO_RESPONDER_VAZIA);
+  const faltando = await em({ mensagem: 'oi' });
+  assert.notEqual(faltando, TEXTO_RESPONDER_IGNORADA);
+  assert.notEqual(faltando, TEXTO_RESPONDER_VAZIA);
+  assert.match(faltando, /Error|schema|expected/i, 'o ToolNode devolve o erro do esquema para o modelo corrigir');
+  assert.equal(await em(ok), TEXTO_RESPONDER_IGNORADA);
+});
+
+test('o esquema enviado ao modelo não tem minLength (o modo strict da Anthropic recusa restrição de string)', () => {
+  const json = JSON.stringify((criarFerramentaResponder().schema as { toJSON?: () => unknown }).toJSON?.() ?? '');
+  assert.ok(!json.includes('minLength'));
+  assert.equal(respostaSchema.safeParse({ ...ok, mensagem: '' }).success, true, 'a recusa de mensagem vazia é do código (extrairResponder e a ferramenta), não do esquema');
+  assert.equal(extrairResponder(msg([{ name: 'responder', args: { ...ok, mensagem: '' } }])).tipo, 'invalida');
+});
+
+test('horarioCitado declarado dentro de negação, funcionamento ou chegada NÃO é conferido contra a agenda', () => {
+  const nega = { ...ok, mensagem: 'Pra quarta só tenho até 10:30, não temos às 18h. Fico com o das 10:30?', perguntaFinal: 'Fico com o das 10:30?', horarioCitado: '18:00' };
+  assert.ok(!motivos(base(nega)).includes('horario-fora-da-consulta'));
+  const func = { ...ok, mensagem: 'Atendemos até as 19h de segunda a sexta. Qual dia fica melhor?', perguntaFinal: 'Qual dia fica melhor?', horarioCitado: '19:00' };
+  assert.ok(!motivos(base(func)).includes('horario-fora-da-consulta'));
+  const chegada = { ...ok, mensagem: 'Sua consulta é às 10:30; chegue às 10:15 pro cadastro. Algo mais?', perguntaFinal: 'Algo mais?', horarioCitado: '10:15' };
+  assert.ok(!motivos(base(chegada)).includes('horario-fora-da-consulta'));
+  // e a oferta inventada continua barrada
+  assert.ok(motivos(base({ ...ok, mensagem: 'Tenho quinta às 16:00. Qual prefere?', horarioCitado: '16:00' })).includes('horario-fora-da-consulta'));
+});
+
+test('filtro cosmético (diminutivo, travessão) NÃO derruba as declarações; corte de frase ou refeita diferente derruba', () => {
+  assert.ok(mesmoTexto('Pronto, marcadinho pra quinta às 10:30! Algo mais?', 'Pronto, marcado pra quinta às 10:30! Algo mais?'));
+  assert.ok(mesmoTexto('Tudo certo — sua consulta é quinta às 10:30, tá?', 'Tudo certo, sua consulta é quinta às 10:30, tá?'));
+  assert.ok(!mesmoTexto('Pronto, está tudo certo para quinta! Algo mais?', 'Me confirma o dia e o horário que você quer? 😊'));
+  const mente = { ...ok, mensagem: 'Pronto, marcadinho pra quinta às 10:30! Algo mais?', perguntaFinal: 'Algo mais?', afirmaMarcacao: true };
+  assert.ok(motivos(base(mente, { texto: 'Pronto, marcado pra quinta às 10:30! Algo mais?' })).includes('marcacao-sem-crm'), 'declaração segue valendo depois do filtro cosmético');
+});
+
+test('a instrução de correção manda encerrar com `responder` só quando a chave está ligada', () => {
+  const a = validarResposta(base({ ...ok, mensagem: 'A consulta fica R$ 290. Qual dia?', perguntaFinal: 'Qual dia?', horarioCitado: undefined }));
+  assert.match(instrucaoDeCorrecao(a, { comResponder: true }), /chamando `responder`/);
+  assert.doesNotMatch(instrucaoDeCorrecao(a), /responder/);
+});
+
+test('FIAÇÃO: todas as refeitas (reserva sem marcar, pergunta final, nome/pergunta repetida, instrução) leem a resposta por `desembrulhar`', () => {
+  const g = readFileSync(fileURLToPath(new URL('./graph.ts', import.meta.url)), 'utf8');
+  assert.equal(g.match(/desembrulhar\(/g)?.length, 4, 'refazerComInstrucao + reserva sem marcar + pergunta final + nome/pergunta repetida');
+  assert.match(g, /const desembrulhar = \(m: AIMessage\): AIMessage => \{\n\s+if \(!respostaEstruturadaLigada\) return m;/, 'chave desligada: a refeita segue como veio');
 });

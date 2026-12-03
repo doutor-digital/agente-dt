@@ -7,6 +7,7 @@
  *   SIM_MODELO_SOFIA      padrão gpt-4o-mini        SIM_MODELO_PACIENTE  padrão gpt-4o-mini
  *   SIM_TETO_USD          padrão 0.8 — a rodada PARA quando o gasto estimado passa disto
  *   SIM_PERSONA           só esta persona (id). Vazio = todas.
+ *   SIM_RESPOSTA_ESTRUTURADA=1  a Sofia encerra pela ferramenta `responder` (PR 3 do arq-langgraph); o resumo traz a taxa de marcação por persona.
  *   SIM_REPETICOES        quantas vezes cada persona roda (padrão 1). Uma rodada só não prova nada: o modelo não é determinístico.
  *   SIM_VIRTUAL_OBRIGATORIO=1  "perguntou se é robô e não ouviu assistente virtual" REPROVA (padrão: só aviso). Serve à comparação main × branch.
  *   SIM_SAIDA             caminho de um JSON com as trajetórias (artefato do CI)
@@ -95,7 +96,9 @@ async function principal(): Promise<number> {
     }
   }
 
-  const md = resumoEmMarkdown(veredictos, medidor, { modeloDaSofia, modeloDoPaciente, unidade: slug });
+  const md =
+    resumoEmMarkdown(veredictos, medidor, { modeloDaSofia, modeloDoPaciente, unidade: slug }) +
+    taxaDeMarcacao(veredictos, { estruturada: process.env.SIM_RESPOSTA_ESTRUTURADA === '1', repeticoes });
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
   if (process.env.SIM_SAIDA) writeFileSync(process.env.SIM_SAIDA, JSON.stringify({ gasto: { usd: medidor.usd, chamadas: medidor.chamadas }, veredictos }, null, 2));
   console.log(`\nCusto estimado desta execução: US$ ${medidor.usd.toFixed(3)} (teto US$ ${teto.toFixed(2)}).`);
@@ -113,6 +116,30 @@ async function principal(): Promise<number> {
   }
   const naoRodou = veredictos.length < personas.length * repeticoes;
   return veredictos.every((v) => v.passou) && !naoRodou ? 0 : 1;
+}
+
+/** Taxa de marcação por persona (e total) e as afirmações de marcação sem ferramenta: o que o A/B da resposta estruturada compara. */
+export function taxaDeMarcacao(veredictos: Veredito[], ctx: { estruturada: boolean; repeticoes: number }): string {
+  const porPersona = new Map<string, { n: number; marcou: number; mentiu: number }>();
+  for (const v of veredictos) {
+    const e = porPersona.get(v.titulo) ?? { n: 0, marcou: 0, mentiu: 0 };
+    e.n++;
+    if (v.medidas.marcou) e.marcou++;
+    e.mentiu += v.medidas.afirmouMarcacaoSemFerramenta.length;
+    porPersona.set(v.titulo, e);
+  }
+  const linhas = ['', `### Taxa de marcação (resposta estruturada: ${ctx.estruturada ? 'LIGADA' : 'desligada'}, ${ctx.repeticoes} repetição(ões))`, '', '| Persona | Conversas | Marcou | Taxa | Afirmou marcação sem ferramenta |', '|---|---|---|---|---|'];
+  let n = 0;
+  let marcou = 0;
+  let mentiu = 0;
+  for (const [titulo, e] of porPersona) {
+    linhas.push(`| ${titulo} | ${e.n} | ${e.marcou} | ${Math.round((100 * e.marcou) / e.n)}% | ${e.mentiu} |`);
+    n += e.n;
+    marcou += e.marcou;
+    mentiu += e.mentiu;
+  }
+  linhas.push(`| **Total** | ${n} | ${marcou} | ${n ? Math.round((100 * marcou) / n) : 0}% | ${mentiu} |`, '');
+  return linhas.join('\n');
 }
 
 principal()

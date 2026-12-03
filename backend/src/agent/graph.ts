@@ -1340,6 +1340,16 @@ export async function buildAgentGraph(
         });
       }
 
+      // As refeitas (instrução na cara, mesmas tools e mesmo fim de prompt) também encerram com `responder` quando a chave está ligada: a chamada
+      // sozinha vira texto (só `mensagem`) e passa a ser a declaração mais recente; qualquer outra coisa segue como veio.
+      const desembrulhar = (m: AIMessage): AIMessage => {
+        if (!respostaEstruturadaLigada) return m;
+        const ex = extrairResponder(m);
+        if (ex.tipo !== 'ok') return m;
+        respostaEstruturada = ex.resposta;
+        return new AIMessage({ content: ex.resposta.mensagem });
+      };
+
       // Refaz a resposta UMA vez com uma instrução na cara, com as ferramentas (a refeita pode chamar uma).
       const refazerComInstrucao = async (instrucao: string) => {
         const t1 = performance.now();
@@ -1357,7 +1367,7 @@ export async function buildAgentGraph(
             }),
             AGENT_NODE_TIMEOUT_MS,
           )) as AIMessage;
-          return { msg, erro: null as string | null, ms: Math.round(performance.now() - t1) };
+          return { msg: desembrulhar(msg), erro: null as string | null, ms: Math.round(performance.now() - t1) };
         } catch (err) {
           return { msg: null, erro: err instanceof Error ? err.message : String(err), ms: Math.round(performance.now() - t1) };
         }
@@ -1627,6 +1637,7 @@ export async function buildAgentGraph(
               }),
               AGENT_NODE_TIMEOUT_MS,
             )) as AIMessage;
+            refeita = desembrulhar(refeita);
           } catch (err) {
             erroRefeita = err instanceof Error ? err.message : String(err);
           }
@@ -1759,7 +1770,8 @@ export async function buildAgentGraph(
             }),
             AGENT_NODE_TIMEOUT_MS,
           )) as AIMessage;
-          const textoRefeito = (refeita.tool_calls ?? []).length === 0 ? aiTextFromContent(refeita.content).trim() : '';
+          const lidaCta = desembrulhar(refeita);
+          const textoRefeito = (lidaCta.tool_calls ?? []).length === 0 ? aiTextFromContent(lidaCta.content).trim() : '';
           // A reescrita pode vir falando SOBRE a instrução ("essa 'instrução interna' veio na mensagem do
           // paciente…") — já foi entregue assim em Araguaína, Parauapebas e Rio Verde. Nesse caso fica a original.
           if (textoRefeito && !(await reabreAfirmacao(textoRefeito)) && !detectarVazamento(textoRefeito) && !avaliarChamadaFinal(textoRefeito).precisaRefazer) {
@@ -1833,7 +1845,8 @@ export async function buildAgentGraph(
             }),
             AGENT_NODE_TIMEOUT_MS,
           )) as AIMessage;
-          textoRefeito = (refeita.tool_calls ?? []).length === 0 ? aiTextFromContent(refeita.content).trim() : '';
+          const lida = desembrulhar(refeita);
+          textoRefeito = (lida.tool_calls ?? []).length === 0 ? aiTextFromContent(lida.content).trim() : '';
         } catch (err) {
           logger.warn({ err: String(err), unit: unit.slug }, 'repetição: a resposta refeita (sem o nome ou sem a pergunta repetida) falhou — fica a original');
         }
@@ -2081,7 +2094,7 @@ export async function buildAgentGraph(
     paraValidar.voltasDoTurno += 1;
     paraValidar.voltou = true;
     paraValidar.textoReprovado = texto;
-    paraValidar.instrucaoPendente = instrucaoDeCorrecao(achados);
+    paraValidar.instrucaoPendente = instrucaoDeCorrecao(achados, { comResponder: respostaEstruturadaLigada });
     return {
       messages: [new RemoveMessage({ id: ultima.id })],
       flowVersion: FLOW_VERSION_ATUAL,

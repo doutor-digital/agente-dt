@@ -102,7 +102,33 @@ function afirmaConfirmacaoComHorario(texto: string) {
 }
 
 // ── campos declarados em `responder` (PR 3) ───────────────────────────────────────────────────────────────────────────────
-const mesmoTexto = (a: string, b: string) => normalizar(a).replace(/\s+/g, ' ').trim() === normalizar(b).replace(/\s+/g, ' ').trim();
+/**
+ * O texto final ainda é o que o modelo declarou? Os filtros cosméticos do grafo (sem diminutivo, sem travessão, sem «Dra. Sofia», corte da abertura) mexem
+ * em poucas palavras; uma trava que CORTA a promessa ou refaz a frase mexe em mais. Jaccard das palavras >= 0,85 = o mesmo texto para esta conferência.
+ */
+export function mesmoTexto(a: string, b: string): boolean {
+  const palavras = (t: string) => normalizar(t).replace(/[^a-z0-9$ ]+/g, ' ').split(/\s+/).filter(Boolean);
+  const A = palavras(a);
+  const B = palavras(b);
+  if (A.length === 0 || B.length === 0) return false;
+  // palavra igual, ou a mesma raiz (marcad-o / marcad-inho): o filtro de diminutivo troca a terminação
+  const parecida = (x: string, y: string) => {
+    if (x === y) return true;
+    let i = 0;
+    while (i < x.length && i < y.length && x[i] === y[i]) i++;
+    return i >= 4 && i >= Math.min(x.length, y.length) - 2;
+  };
+  const livres = [...B];
+  let comum = 0;
+  for (const w of A) {
+    const i = livres.findIndex((v) => parecida(w, v));
+    if (i >= 0) {
+      comum++;
+      livres.splice(i, 1);
+    }
+  }
+  return comum / Math.max(A.length, B.length) >= 0.85;
+}
 
 /** As declarações só valem para o texto que o modelo declarou: se uma trava reescreveu a resposta, as regras de texto assumem. */
 function declaracao(e: EntradaDaValidacao): RespostaEstruturada | null {
@@ -124,7 +150,9 @@ function checarDeclaracoes(e: EntradaDaValidacao): Achado[] {
     });
   }
   if (d.horarioCitado) {
-    const citados = horasEm(d.horarioCitado);
+    // o horário declarado só vale se aparece no texto como OFERTA (não em «não temos às 18h», «atendemos até as 19h», «chegue às 9h50»)
+    const oferecidas = horasCitadasComoOferta(e.texto, false);
+    const citados = [...horasEm(d.horarioCitado)].filter((h) => oferecidas.has(h));
     const origem = new Set<string>();
     const somar = (t: string) => horasEm(t).forEach((h) => origem.add(h));
     for (const h of e.fatos?.horariosOferecidos ?? []) somar(h.slice(11));
@@ -135,7 +163,7 @@ function checarDeclaracoes(e: EntradaDaValidacao): Achado[] {
     for (const f of e.falasDeFora) somar(f);
     if (bloco) marcasDoQuando(bloco).horas.forEach((h) => origem.add(h));
     if (e.fatos?.marcouNoCrm?.hora) somar(e.fatos.marcouNoCrm.hora);
-    const orfas = [...citados].filter((h) => !origem.has(h));
+    const orfas = citados.filter((h) => !origem.has(h));
     if (orfas.length > 0) {
       out.push({
         motivo: 'horario-fora-da-consulta',
@@ -152,9 +180,6 @@ function checarDeclaracoes(e: EntradaDaValidacao): Achado[] {
       barra: true,
       instrucao: 'Você declarou que a conversa passa à equipe, mas a IA não foi pausada. Chame pausar_ia (com o motivo) antes de responder.',
     });
-  }
-  if (!d.perguntaFinal?.trim() && !d.pedeHumano && !e.pacienteEncerrou) {
-    out.push({ motivo: 'sem-proximo-passo', detalhe: 'declarou perguntaFinal vazia sem passar à equipe nem encerrar', barra: false, instrucao: '' });
   }
   return out;
 }
@@ -183,14 +208,20 @@ function horasEm(texto: string): Set<string> {
   return out;
 }
 
-function checarHorarios(e: EntradaDaValidacao): Achado | null {
-  // Só as orações que falam de vaga/dia/consulta e NÃO são horário de funcionamento.
+/** Os horários citados em orações que NÃO são funcionamento, duração/chegada, retorno da equipe nem negação; `exigeContextoDeVaga` = só as que falam de vaga/dia/consulta. */
+function horasCitadasComoOferta(texto: string, exigeContextoDeVaga: boolean): Set<string> {
   const citadas = new Set<string>();
-  for (const oracao of e.texto.split(/(?<=[.!?\n])\s+|\n+/)) {
+  for (const oracao of texto.split(/(?<=[.!?\n])\s+|\n+/)) {
     const n = normalizar(oracao);
-    if (FUNCIONAMENTO.test(n) || DURACAO_OU_CHEGADA.test(n) || RETORNO_DA_EQUIPE.test(n) || NEGA_HORARIO.test(n) || !CONTEXTO_DE_VAGA.test(n)) continue;
+    if (FUNCIONAMENTO.test(n) || DURACAO_OU_CHEGADA.test(n) || RETORNO_DA_EQUIPE.test(n) || NEGA_HORARIO.test(n)) continue;
+    if (exigeContextoDeVaga && !CONTEXTO_DE_VAGA.test(n)) continue;
     for (const h of horasEm(oracao)) citadas.add(h);
   }
+  return citadas;
+}
+
+function checarHorarios(e: EntradaDaValidacao): Achado | null {
+  const citadas = horasCitadasComoOferta(e.texto, true);
   if (citadas.size === 0) return null;
   const origem = new Set<string>();
   const somar = (t: string) => horasEm(t).forEach((h) => origem.add(h));
@@ -397,11 +428,13 @@ export function validarResposta(e: EntradaDaValidacao): Achado[] {
 }
 
 /** O texto que o agente lê na volta: uma instrução por motivo que barrou. */
-export function instrucaoDeCorrecao(achados: readonly Achado[]): string {
+export function instrucaoDeCorrecao(achados: readonly Achado[], opcoes: { comResponder?: boolean } = {}): string {
   const barrando = achados.filter((a) => a.barra);
   return (
     '[instrução interna, não é fala do paciente] Antes de enviar, a conferência encontrou problema na sua resposta:\n' +
     barrando.map((a, i) => `${i + 1}. ${a.instrucao}`).join('\n') +
-    '\nRefaça a resposta ao paciente corrigindo isso, mantendo o tom e o conteúdo que estavam certos. Responda só com a mensagem final.'
+    (opcoes.comResponder
+      ? '\nRefaça a resposta ao paciente corrigindo isso, mantendo o tom e o conteúdo que estavam certos, e encerre chamando `responder` com a mensagem corrigida e os campos verdadeiros.'
+      : '\nRefaça a resposta ao paciente corrigindo isso, mantendo o tom e o conteúdo que estavam certos. Responda só com a mensagem final.')
   );
 }
