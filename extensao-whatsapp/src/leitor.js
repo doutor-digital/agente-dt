@@ -35,9 +35,10 @@
   function primeiroComTexto(raiz, seletores) {
     for (var i = 0; i < seletores.length; i++) {
       var achados = raiz.querySelectorAll(seletores[i]);
+      var filtrar = i >= S.NOME_CABECALHO_ESPECIFICOS; // «online»/«digitando…» só se confunde com nome nos seletores genéricos
       for (var j = 0; j < achados.length; j++) {
         var t = texto(achados[j]);
-        if (t && !S.TEXTO_DE_STATUS.test(t)) return t;
+        if (t && !(filtrar && S.TEXTO_DE_STATUS.test(t))) return t;
       }
     }
     return '';

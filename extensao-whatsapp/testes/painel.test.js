@@ -13,17 +13,18 @@ const espera = (ms) => new Promise((r) => setTimeout(r, ms));
  * Carrega o painel de verdade (painel.html + scripts) com um `chrome` e um `fetch` de mentira.
  * `leituras`: o que o content script responde, na ordem. `servidor(corpo)`: a resposta do /conversa.
  */
-function abrir({ leituras, servidor, semSessao = false }) {
+function abrir({ leituras, servidor, semSessao = false, vencida = false }) {
   const html = ler('painel.html').replace(/<script src="[^"]+"><\/script>/g, '').replace('<link rel="stylesheet" href="painel.css" />', '');
   const dom = new JSDOM(html, { runScripts: 'outside-only' });
   const w = dom.window;
   const pedidos = [];
   const acoes = [];
   const guardados = [];
+  const removidos = [];
   let fila = [...leituras];
   let ouvinte = null;
   w.chrome = {
-    storage: { local: { get: (_k, cb) => cb(semSessao ? {} : { sessao: { token: 'dde_x', expiraEm: '2999-01-01T00:00:00Z', unidade: 'Clínica', slug: 'clinica', nome: 'Ana' } }), set: (o, cb) => { guardados.push(o); cb && cb(); }, remove: (_k, cb) => cb && cb() } },
+    storage: { local: { get: (_k, cb) => cb(semSessao ? {} : { sessao: { token: 'dde_x', expiraEm: vencida ? '2020-01-01T00:00:00Z' : '2999-01-01T00:00:00Z', unidade: 'Clínica', slug: 'clinica', nome: 'Ana' } }), set: (o, cb) => { guardados.push(o); cb && cb(); }, remove: (k, cb) => { removidos.push(k); cb && cb(); } } },
     tabs: {
       query: (_q, cb) => cb([{ id: 5 }]),
       sendMessage: (_id, _m, cb) => cb(fila.length > 1 ? fila.shift() : fila[0]),
@@ -42,7 +43,7 @@ function abrir({ leituras, servidor, semSessao = false }) {
     return { ok: true, status: 200, json: async () => ({ ok: true, ia: { pausadaNaConversa: true }, mensagem: 'ok', sinais: { disponivel: true } }) };
   };
   for (const f of ['config.js', 'api.js', 'visao.js', 'painel.js']) w.eval(ler(f));
-  return { w, pedidos, acoes, guardados, doc: w.document, leitura: (l) => ouvinte({ tipo: 'leitura', leitura: l }, { tab: { id: 5 } }) };
+  return { w, pedidos, acoes, guardados, removidos, doc: w.document, leitura: (l) => ouvinte({ tipo: 'leitura', leitura: l }, { tab: { id: 5 } }) };
 }
 
 const MARIA = { estado: 'ok', nome: 'Maria', telefone: null, fonte: 'cabecalho' };
@@ -198,5 +199,27 @@ describe('painel (a tela)', () => {
     assert.equal(t.doc.getElementById('c-resultado').textContent, '');
     assert.equal(t.doc.getElementById('b-agendou').hidden, true);
     assert.equal(t.doc.getElementById('c-ia').className, 'ia');
+  });
+
+  it('login de quem NÃO tem nome cadastrado (usuario.nome null, como SUPER_ADMIN/UNIT_ADMIN): entra, e a sessão guarda nome vazio', async () => {
+    const t = abrir({ leituras: [MARIA], servidor: () => cartao(11, 'lead'), semSessao: true });
+    t.w.fetch = async (url) => (url.endsWith('/login')
+      ? { ok: true, status: 200, json: async () => ({ token: 'dde_novo', expiraEm: '2999-01-01T00:00:00Z', unidade: { nome: 'Clínica', slug: 'clinica' }, usuario: { nome: null } }) }
+      : { ok: true, status: 200, json: async () => cartao(11, 'lead') });
+    await espera(30);
+    t.doc.getElementById('f-email').value = 'a@b.com';
+    t.doc.getElementById('f-senha').value = 'x';
+    t.doc.getElementById('form-entrar').dispatchEvent(new t.w.Event('submit', { cancelable: true }));
+    await espera(50);
+    assert.equal(t.guardados.length, 1);
+    assert.deepEqual([t.guardados[0].sessao.token, t.guardados[0].sessao.nome], ['dde_novo', '']);
+    assert.equal(t.doc.getElementById('entrar').hidden, true);
+  });
+
+  it('sessão VENCIDA no disco: ao abrir o painel apaga a sessão E as `escolhas` (sobra de versões antigas)', async () => {
+    const t = abrir({ leituras: [MARIA], servidor: () => cartao(11, 'lead'), vencida: true });
+    await espera(30);
+    assert.deepEqual([...t.removidos[0]], ['sessao', 'escolhas']);
+    assert.equal(t.doc.getElementById('entrar').hidden, false);
   });
 });

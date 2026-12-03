@@ -37,7 +37,7 @@
   }
   function apagarSessao() {
     sessao = null;
-    return new Promise(function (r) { chrome.storage.local.remove(['sessao'], r); });
+    return new Promise(function (r) { chrome.storage.local.remove(['sessao', 'escolhas'], r); }); // `escolhas`: sobra de versões antigas, não fica no disco depois da sessão
   }
 
   /**
@@ -270,8 +270,8 @@
         }
         // 200 sem o que a sessão precisa (proxy, página de erro, servidor antigo): não guarda meia sessão
         var c = r.corpo;
-        if (!c || typeof c.token !== 'string' || !c.token || !c.unidade || typeof c.unidade.nome !== 'string' || typeof c.unidade.slug !== 'string' || !c.usuario || typeof c.usuario.nome !== 'string' || !Number.isFinite(Date.parse(c.expiraEm))) return mostrarEntrar(Visao.mensagemDeErro({ ok: false, status: 502 }));
-        guardarSessao({ token: c.token, expiraEm: c.expiraEm, unidade: c.unidade.nome, slug: c.unidade.slug, nome: c.usuario.nome }).then(iniciar);
+        if (!c || typeof c.token !== 'string' || !c.token || !c.unidade || typeof c.unidade.nome !== 'string' || typeof c.unidade.slug !== 'string' || !c.usuario || (c.usuario.nome != null && typeof c.usuario.nome !== 'string') || !Number.isFinite(Date.parse(c.expiraEm))) return mostrarEntrar(Visao.mensagemDeErro({ ok: false, status: 502 }));
+        guardarSessao({ token: c.token, expiraEm: c.expiraEm, unidade: c.unidade.nome, slug: c.unidade.slug, nome: c.usuario.nome || '' }).then(iniciar);
       });
     });
   }
