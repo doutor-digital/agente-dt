@@ -674,6 +674,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/campos-sdr.ts',
   },
   {
+    id: 'pergunta-cidade',
+    chave: 'PERGUNTA_CIDADE_SLUGS',
+    nome: 'Sofia pergunta a cidade cedo e avisa se é longe',
+    oQueFaz:
+      'A Sofia pergunta a cidade (ou o bairro, em cidade grande) logo depois do nome e da queixa, antes de falar de horário, endereço ou sinal. Quem mora em outra cidade ouve, com naturalidade, onde a clínica fica (o endereço cadastrado da unidade) e escolhe: seguir aqui ou procurar uma unidade mais perto. Só cita outra unidade quando ela está na lista da rede (com o contato copiado do cadastro); cidade fora da lista vira tarefa para a equipe confirmar a mais próxima.',
+    pegadinha:
+      'Só muda o texto do prompt (bloco «ONDE O PACIENTE MORA» no fim da lista da rede, só em clínica Doutor Hérnia). Não grava nada novo: a cidade segue indo para o cartão pela captura de campos de sempre. NÃO inventa distância nem endereço de outra unidade. Se o prompt PRÓPRIO da unidade manda algo diferente para quem é de outra cidade (Petrópolis: «Duque de Caxias: NÃO indique outra unidade»), confira o prompt da unidade antes de ligar: as duas instruções convivem no mesmo prompt. NUNCA liga em Caxias e Petrópolis (recusado em código, mesmo com `*`).',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/rede-doutor-hernia.ts',
+    foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
+  },
+  {
     id: 'valor-consulta',
     chave: 'VALOR_CONSULTA_SLUGS',
     nome: 'Valor da Consulta preenchido sozinho',
