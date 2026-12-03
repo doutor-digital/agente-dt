@@ -20,7 +20,6 @@ import { detectarPromessa, normalizar, trechos, type Promessa } from '../lib/pro
 import { prisma } from '../lib/prisma.js';
 import { RESPOSTA_QUE_MARCA } from '../lib/comprovante-pix.js';
 import { agoraLocalISO } from './consulta-que-passou.js';
-import { blocoDoTelefoneConferido, blocoProvaConsulta } from '../lib/bloco-do-telefone.js';
 
 /** O que `agendar_consulta` e `remarcar_consulta` devolvem quando dá certo. */
 const MARCOU = RESPOSTA_QUE_MARCA;
@@ -37,11 +36,7 @@ export function marcouNesteTurno(resultadosDasFerramentas: ReadonlyArray<string>
 const TEM_CONSULTA = /Consulta CONFIRMADA agora no sistema da clínica|Este paciente TEM consulta marcada|Próximo agendamento:/;
 
 export function promptTemConsulta(prompt: string | null | undefined): boolean {
-  const p = String(prompt ?? '');
-  if (TEM_CONSULTA.test(p)) return true;
-  // O bloco achado só pelo TELEFONE (chave `consulta-pelo-telefone`) só vale quando o nome foi conferido em código (a marca) E ele traz a consulta com data:
-  // sem a marca pode ser a consulta de um familiar, e a trava não pode tratá-la como a de quem está falando.
-  return blocoProvaConsulta(blocoDoTelefoneConferido(p));
+  return TEM_CONSULTA.test(String(prompt ?? ''));
 }
 
 /**

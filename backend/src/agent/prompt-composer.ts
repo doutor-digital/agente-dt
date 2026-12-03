@@ -54,16 +54,14 @@ import {
   type EstadoEtapaLead,
 } from '../services/lead-stage.service.js';
 import {
-  estadoConsultaPeloTelefone,
   nadaADizer,
-  nomeConferido,
   pacienteNaFranquia,
   pacienteNaFranquiaPeloTelefone,
+  estadoConsultaPeloTelefone,
   type PacienteNaFranquia,
 } from '../services/paciente-na-franquia.js';
 import { agendarIndice } from '../lib/franquia-indice-telefones.js';
 import { TIMEOUT_FRANQUIA_MS } from '../lib/paciente-em-tratamento.js';
-import { FRASE_DO_BLOCO_DO_TELEFONE, MARCA_NOME_CONFERIDO } from '../lib/bloco-do-telefone.js';
 import { avisoDeCartaoDuplicado } from '../services/cadastro-duplicado.js';
 import { renderAnuncioDeOrigem } from './anuncio-de-origem.js';
 import { renderOfertaDaCampanha, type OfertaVigente } from './oferta-da-campanha.js';
@@ -2131,6 +2129,8 @@ export interface ComposeInput {
   consulta?: ConsultaReconciliada | null;
   /** O que a franquia sabe do paciente quando a consulta foi marcada por humano (sem vínculo da Sofia). */
   pacienteFranquia?: PacienteNaFranquia | null;
+  /** Chave `consulta-pelo-telefone`: cadastro achado SÓ pelo telefone (cartão novo e vazio). Bloco à parte, de etiqueta própria: nada que leia `<consulta_do_paciente>` o enxerga. */
+  cadastroPeloTelefone?: PacienteNaFranquia | null;
   estadoEtapa?: EstadoEtapaLead | null;
   /** A fala deste turno. Usada para as regras que dependem do que ele acabou de dizer. */
   userMessage?: string;
@@ -2365,7 +2365,6 @@ function rotuloCategoria(categoria: string | null): string {
  */
 export function renderPacienteNaFranquia(p: PacienteNaFranquia | null | undefined): string {
   if (!p || nadaADizer(p)) return '';
-  if (p.peloTelefone) return renderPacienteDoTelefone(p);
   const jaE = p.emTratamento || !!p.ultimaConsultaAtendida;
   const linhas: string[] = ['Lido AGORA no sistema da clínica (foi a equipe que marcou, não você):'];
   if (p.emTratamento) linhas.push('- Este paciente JÁ TEM TRATAMENTO na clínica (fechado ou em andamento).');
@@ -2398,54 +2397,27 @@ export function renderPacienteNaFranquia(p: PacienteNaFranquia | null | undefine
 }
 
 /**
- * O cadastro foi achado SÓ pelo telefone (chave `consulta-pelo-telefone`): pode ser a própria pessoa ou alguém da família no mesmo WhatsApp
- * (mãe e filha). Por isso nada de «você já é paciente»: a Sofia conta o que viu e pergunta de quem é — e NUNCA diz «não encontrei consulta»,
- * que foi a frase errada de 16/11/2026 (Petrópolis, consulta no nome do Sérgio, WhatsApp da Natalia).
+ * Chave `consulta-pelo-telefone`: existe cadastro de PACIENTE com o telefone deste WhatsApp, mas o cartão não diz nada. O telefone sozinho NÃO prova de quem
+ * é o cadastro (mãe e filha dividem WhatsApp; o índice casa só pelos 8 últimos dígitos), então o bloco só conta O QUE existe, sem data, hora, fisioterapeuta,
+ * nome nem valor, e manda a Sofia perguntar de quem é e passar à equipe. A etiqueta é PRÓPRIA (nunca `<consulta_do_paciente>`): nenhuma trava de saída
+ * (comprovante, taxa, reserva sem marcar, validar, revisora) lê este bloco como prova de consulta ou tratamento de quem está falando.
+ * Caso que motivou: Petrópolis, lead 5979131, 16/11/2026 («olhei aqui e não encontrei nenhuma consulta marcada em seu nome», com a consulta no nome do Sérgio).
  */
-export function renderPacienteDoTelefone(p: PacienteNaFranquia): string {
-  // QUEM decide se o nome foi conferido é o código (`nomeConferido`, posto em `p.nomeConferido` a cada turno), nunca o modelo: o primeiro nome do cadastro
-  // nem entra no prompt. Sem a marca o bloco vai SEM dia, hora nem fisioterapeuta e as travas de saída o ignoram (lib/bloco-do-telefone.ts).
-  const conferido = !!p.nomeConferido && !!p.primeiroNome;
-  const linhas: string[] = [];
-  if (conferido) linhas.push(MARCA_NOME_CONFERIDO);
-  linhas.push(`Lido AGORA no sistema da clínica, ${FRASE_DO_BLOCO_DO_TELEFONE} (o cadastro pode ser de OUTRA pessoa da família, ou de um número parecido):`);
-  if (p.emTratamento) linhas.push('- Há cadastro com ESTE telefone com tratamento na clínica (fechado ou em andamento).');
-  if (p.ultimaConsultaAtendida) {
-    linhas.push(conferido
-      ? `- Há cadastro com este telefone já atendido: ${rotuloCategoria(p.ultimaConsultaAtendida.categoria)} em ${porExtenso(p.ultimaConsultaAtendida.quando)}.`
-      : '- Há cadastro com este telefone já atendido.');
-  }
-  if (p.proximo) {
-    const com = p.proximo.especialista ? `, com ${p.proximo.especialista}` : '';
-    linhas.push(conferido
-      ? `- Há cadastro com este telefone com ${rotuloCategoria(p.proximo.categoria)} marcada em **${porExtenso(p.proximo.quando)}**${com}.`
-      : `- Há cadastro com este telefone com ${rotuloCategoria(p.proximo.categoria)} marcada (dia, hora e fisioterapeuta NÃO estão aqui: só a equipe da clínica confirma).`);
-  }
+export function renderCadastroPeloTelefone(p: PacienteNaFranquia | null | undefined): string {
+  if (!p || nadaADizer(p)) return '';
+  const linhas: string[] = ['Lido AGORA no sistema da clínica, pelo TELEFONE deste WhatsApp: existe cadastro de paciente com este número (pode ser de OUTRA pessoa da família). O que ele tem:'];
+  if (p.proximo) linhas.push('- consulta marcada.');
+  if (p.emTratamento) linhas.push('- tratamento na clínica.');
+  if (p.ultimaConsultaAtendida) linhas.push('- já foi atendido.');
   linhas.push(
     '',
-    'REGRAS (valem acima do histórico desta conversa e da memória do paciente):',
-    '- NUNCA diga que "não encontrou consulta" nem "olhei aqui e não achei": há cadastro com este telefone (acima) e você NÃO tem como provar que a consulta não é dele.',
+    'REGRAS (este bloco NÃO traz dia, hora, fisioterapeuta, nome nem valores: você não os tem, então NÃO os cite nem os invente):',
+    '- NUNCA diga que "não encontrou consulta" nem que "não encontrou cadastro": existe cadastro com este número.',
+    '- Se o paciente perguntar do horário ou da consulta (confirmar, remarcar, dúvida de dia ou hora): PRIMEIRO pergunte "em nome de quem está a consulta?"; depois diga que a equipe da clínica confirma o horário certinho e chame resumir_lead_para_sdr.',
+    '- Pode ser outra pessoa da família: se quem escreve quer marcar uma consulta NOVA para si, siga o fluxo normal de agendamento, como se este bloco não existisse.',
+    '- NÃO chame pausar_ia só por causa deste bloco.',
   );
-  if (conferido) {
-    linhas.push('- O paciente disse, nesta conversa, o nome que está no cadastro: pode ser ele mesmo ou alguém falando dele. Os dados acima valem para esse nome; trate-os como a consulta dele.');
-  } else {
-    linhas.push('- NÃO diga dia, hora nem o nome do fisioterapeuta: você não os tem aqui (o cadastro pode ser de outra pessoa). Diga que a equipe da clínica confirma e chame resumir_lead_para_sdr.');
-    // sem nome vindo da franquia nunca haverá o que conferir: perguntar «em nome de quem» seria enrolar
-    if (p.primeiroNome) {
-      linhas.push('- Se o paciente fala de uma consulta (confirmar, remarcar, dúvida de horário), pergunte: "em nome de quem está a consulta?". Se ele disser o nome que está no cadastro, o dia e a hora aparecem neste bloco no mesmo turno; enquanto não aparecerem, NÃO os invente nem os cite.');
-    }
-  }
-  if (p.proximo && conferido) {
-    linhas.push('- Confirmar é com a equipe; mudar o horário é REMARCAR, nunca uma segunda consulta.');
-  }
-  if (p.emTratamento || p.ultimaConsultaAtendida) {
-    linhas.push(
-      '- Se ele já foi atendido (acima), não ofereça outra consulta como se fosse a primeira nem fale do valor: pergunte antes se é sobre ele mesmo.',
-      '- Se for dele e o assunto é sessão, horário do tratamento ou pagamento do tratamento, é com a equipe: diga que a equipe da clínica confirma e chame resumir_lead_para_sdr e pausar_ia.',
-    );
-  }
-  linhas.push('- Se ele diz que NÃO é dele (é de um familiar ou de outra pessoa), trate-o como contato novo e não fale dos dados do outro cadastro.');
-  return xmlBlock('consulta_do_paciente', linhas.join('\n'));
+  return xmlBlock('cadastro_pelo_telefone', linhas.join('\n'));
 }
 
 export function renderConsultaMarcada(
@@ -2810,6 +2782,8 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     if (knBlock) pushVS(knBlock);
     const consultaBlockSingle = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia);
     if (consultaBlockSingle) pushVS(consultaBlockSingle);
+    const telefoneBlockSingle = renderCadastroPeloTelefone(input.cadastroPeloTelefone);
+    if (telefoneBlockSingle) pushVS(telefoneBlockSingle);
     const etapaBlockSingle = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora));
     const cartaoBlockSingle = consultaBlockSingle ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit), input.agora));
     if (cartaoBlockSingle) pushVS(cartaoBlockSingle);
@@ -2929,6 +2903,8 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
 
   const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia);
   if (consultaBlock) pushV(consultaBlock);
+  const telefoneBlock = renderCadastroPeloTelefone(input.cadastroPeloTelefone);
+  if (telefoneBlock) pushV(telefoneBlock);
   const cartaoBlock = consultaBlock ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (cartaoBlock) pushV(cartaoBlock);
   const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora));
@@ -3028,6 +3004,8 @@ export function composeSystemPromptParts(input: ComposeInput): {
   if (knowledgeBlock) dynamic.push(knowledgeBlock);
   const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia);
   if (consultaBlock) dynamic.push(consultaBlock);
+  const telefoneBlock = renderCadastroPeloTelefone(input.cadastroPeloTelefone);
+  if (telefoneBlock) dynamic.push(telefoneBlock);
   const cartaoBlock = consultaBlock ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (cartaoBlock) dynamic.push(cartaoBlock);
   const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora));
@@ -3315,7 +3293,7 @@ async function loadComposeInput(input: {
       (consulta.estado === 'confirmada' && consultaNoPassado(consulta.quando, agoraLocalISO(fusoDaUnidade(input.unit)))));
   const perguntarAFranquia = consulta ? consultaVencida : !!etapaFinal?.jaAgendadoOuPaciente;
   const inicioDaFranquia = Date.now();
-  let pacienteFranquia =
+  const pacienteFranquia =
     input.leadId && input.unit.spineEnabled && perguntarAFranquia
       ? await pacienteNaFranquia(input.unit, input.leadId, [etapaFinal?.tituloDoCartao, contato?.contactName], telefone)
           .catch(() => null)
@@ -3323,19 +3301,15 @@ async function loadComposeInput(input: {
   // Chave `consulta-pelo-telefone`: cartão novo e vazio de quem JÁ tem cadastro na franquia (a consulta no nome de outro, o WhatsApp de um familiar):
   // o nome não acha, o cartão não diz nada — o índice de telefones diz. Sem isto a Sofia «olhava» sem consultar e negava a consulta (Petrópolis, 16/11).
   // A busca por nome (acima) não tem teto próprio: o que ela já gastou sai do teto desta, para a espera total da Sofia ficar em TIMEOUT_FRANQUIA_MS
-  // (franquia lenta: nome demorou e falhou → não soma mais 3 s; sobrou menos de 1 s → nem tenta).
+  // (franquia lenta: nome demorou → não soma mais 3 s; sobrou menos de 1 s → nem tenta).
+  let cadastroPeloTelefone: PacienteNaFranquia | null = null;
   const sobrouDoTeto = TIMEOUT_FRANQUIA_MS - (Date.now() - inicioDaFranquia);
   if (!pacienteFranquia && !consulta && input.leadId && input.unit.spineEnabled && telefone && sobrouDoTeto >= 1000) {
     const modo = estadoConsultaPeloTelefone(input.unit.slug);
     if (modo !== 'desligado') {
       agendarIndice(input.unit); // o índice só é carregado nas unidades com alguma automação que o usa ligada: esta chave também o pede
       const busca = pacienteNaFranquiaPeloTelefone(input.unit, input.leadId, telefone, { timeoutMs: sobrouDoTeto }).catch(() => null);
-      if (modo === 'ligado') {
-        const achado = await busca;
-        // Posto A CADA TURNO e em CÓPIA (o objeto em cache é compartilhado): o nome só é conferido por fala do PACIENTE, nunca pelo perfil, pelo cartão nem pela Sofia.
-        const falasDoPaciente = [...(input.historico ?? []).filter((f) => f.papel === 'paciente').map((f) => f.texto), input.userMessage ?? ''];
-        pacienteFranquia = achado ? { ...achado, nomeConferido: nomeConferido(achado.primeiroNome, falasDoPaciente) } : null;
-      }
+      if (modo === 'ligado') cadastroPeloTelefone = await busca;
       else {
         // «seco» NÃO segura a resposta: a leitura roda por fora (o prompt não muda, então esperar por ela seria latência sem efeito) e só anota no log.
         void busca.then((achado) => {
@@ -3356,6 +3330,7 @@ async function loadComposeInput(input: {
     leadMemory,
     consulta,
     pacienteFranquia,
+    cadastroPeloTelefone,
     estadoEtapa: etapaFinal,
     lessons,
     telefone,

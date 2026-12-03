@@ -154,7 +154,6 @@ import {
 } from './llm-policy.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { guardarStatusDoPrompt } from '../lib/revisora-de-saida-contexto.js';
-import { semBlocoDoTelefoneNaoConferido } from '../lib/bloco-do-telefone.js';
 import {
   agendamentoDoVinculo,
   blocoDaConsulta,
@@ -946,9 +945,6 @@ export async function buildAgentGraph(
       promptDoTurno = dynamicPrompt;
       systemMessage = new SystemMessage(dynamicPrompt);
     }
-    // O bloco achado só pelo telefone (chave `consulta-pelo-telefone`) sem a marca de nome conferido pode ser de um familiar: o MODELO o lê, mas TODAS as
-    // travas de saída (comprovante, taxa, reserva sem marcar, validar, revisora, nome) leem o prompt como se ele não existisse (lib/bloco-do-telefone.ts).
-    promptDoTurno = semBlocoDoTelefoneNaoConferido(promptDoTurno);
     promptDoTurnoParaNome = promptDoTurno;
     paraValidar.prompt = promptDoTurno;
     paraValidar.pular = true;

@@ -47,52 +47,6 @@ export interface PacienteNaFranquia {
    * (mãe e filha). Quem lê não afirma «você já é paciente»: pergunta de quem é a consulta. Chave `consulta-pelo-telefone`.
    */
   peloTelefone?: boolean;
-  /** SÓ com `peloTelefone`, e posto a CADA TURNO por quem monta o prompt (nunca vai ao cache): alguma fala do paciente disse o primeiro nome do cadastro (`nomeConferido`). */
-  nomeConferido?: boolean;
-  /**
-   * SÓ com `peloTelefone`: o PRIMEIRO nome do cadastro que a franquia devolveu. É o que a Sofia compara com o nome que a pessoa disser antes de
-   * contar dia, hora e fisioterapeuta. Sem nome vindo da franquia, o bloco não traz esses dados («a equipe confirma»). Nunca vai ao paciente.
-   */
-  primeiroNome?: string | null;
-}
-
-/** Títulos e tratamentos que não são nome (com ou sem ponto): «SR. JOSE» → «Jose», «DRA MARIA» → «Maria». */
-const TITULOS = new Set(['sr', 'sra', 'srta', 'dr', 'dra', 'prof', 'profa']);
-
-/**
- * «SERGIO SOARES RODRIGUES» → «Sergio». Só letras (o texto vai para o prompt); nome ilegível ou de 1 letra = null.
- * Pula inicial com ponto («A. MARIA» → «Maria») e título («SR. JOSE» → «Jose»); texto em NFC (acento decomposto não vira letra solta).
- */
-export function primeiroNomeDoCadastro(nome: string | null | undefined): string | null {
-  // A franquia põe «IA-» / «N-» na frente de quem nasceu pela IA (o mesmo `replace` de recuperacao-agenda e resgate-lista): sem tirar, o nome vira «Ia»
-  // e o recurso morre para quem a própria Sofia marcou — e Iara, Iasmin e Iago passariam no «começa com».
-  const texto = (nome ?? '').normalize('NFC').replace(/^\s*(IA|N)\s*-\s*/i, '');
-  for (const palavra of texto.split(/\s+/)) {
-    if (!palavra) continue;
-    const comPonto = palavra.endsWith('.');
-    const miolo = comPonto ? palavra.slice(0, -1) : palavra;
-    const soLetras = /^\p{L}+$/u.test(miolo);
-    if (soLetras && comPonto && miolo.length <= 2) continue; // «A.» / «MA.»: inicial, não nome
-    if (soLetras && TITULOS.has(miolo.toLocaleLowerCase('pt-BR'))) continue; // «SR.» / «DR» / «DRA.»
-    // separa em qualquer não-letra: «ANA-CLARA SOUZA» → «Ana» (quem diz «Ana» ou «Ana Clara» bate; «Anaclara» não bateria com ninguém)
-    const limpo = (palavra.split(/[^\p{L}]+/u).find((t) => t.length > 0) ?? '').slice(0, 30);
-    if (limpo.length < 2) return null;
-    return limpo.charAt(0).toLocaleUpperCase('pt-BR') + limpo.slice(1).toLocaleLowerCase('pt-BR');
-  }
-  return null;
-}
-
-const semAcento = (t: string): string => t.normalize('NFC').normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
-
-/**
- * O nome foi CONFERIDO? Alguma fala do PACIENTE nesta conversa (nunca o nome do perfil, o título do cartão nem fala da Sofia) tem uma palavra INTEIRA
- * igual ao primeiro nome do cadastro, sem acento e sem caixa («Ana» ≠ «Anabela»). É código, não o modelo, quem decide: só com isto o bloco do telefone
- * ganha dia, hora, fisioterapeuta e a marca que as travas de saída aceitam (lib/bloco-do-telefone.ts).
- */
-export function nomeConferido(primeiroNome: string | null | undefined, falasDoPaciente: ReadonlyArray<string | null | undefined>): boolean {
-  const alvo = semAcento(primeiroNome ?? '').trim();
-  if (alvo.length < 2) return false;
-  return falasDoPaciente.some((f) => semAcento(String(f ?? '')).split(/[^\p{L}]+/u).includes(alvo));
 }
 
 function paraAgendamento(s: SpineSchedule): AgendamentoNaFranquia | null {
@@ -233,7 +187,8 @@ export function estadoConsultaPeloTelefone(slug: string, env: NodeJS.ProcessEnv 
  * (`franquia_telefones`) já sabia o cadastro 378192 desde 10/11.
  *
  * Só LÊ (nada é gravado nem carimbado no cartão): o telefone é de UM cadastro no índice (o mais antigo), e família divide WhatsApp. Por isso
- * o resultado vem com `peloTelefone: true` e o prompt pergunta «a consulta é em nome de quem?» em vez de afirmar. Telefone fora do índice,
+ * o resultado vem com `peloTelefone: true` e o prompt (bloco `<cadastro_pelo_telefone>`, etiqueta própria) só conta O QUE existe — sem data, nome nem
+ * fisioterapeuta — e manda perguntar «em nome de quem está?» e passar à equipe, em vez de afirmar. Telefone fora do índice,
  * ficha que não veio, franquia fora do ar ou LENTA = `null`, e a Sofia fica como hoje. A busca inteira (índice + ficha) tem teto de
  * `TIMEOUT_FRANQUIA_MS` (a Sofia espera este bloco antes de responder: sem teto, a franquia lenta seguraria cada mensagem por até 30 s) e a
  * falha fica 3 min em cache, para a espera não se repetir a cada mensagem do mesmo cartão.
@@ -244,7 +199,7 @@ export async function pacienteNaFranquiaPeloTelefone(
   telefone: string | null | undefined,
   deps: {
     indice?: typeof consultarIndice;
-    ficha?: (idClient: number) => Promise<(Pick<SpineClientDetail, 'schedules' | 'treatments'> & { name?: string | null }) | null>;
+    ficha?: (idClient: number) => Promise<Pick<SpineClientDetail, 'schedules' | 'treatments'> | null>;
     agora?: () => Date;
     timeoutMs?: number;
   } = {},
@@ -272,7 +227,7 @@ export async function pacienteNaFranquiaPeloTelefone(
     const idClient = resposta.entradas.find((e) => e.origem === 'paciente' && e.id)?.id ?? null;
     // «não achei» só fica em cache com o índice FRESCO: índice ainda carregando (chave recém-ligada) ou vencido não prova que o telefone não é de paciente.
     if (!idClient) return resposta.fresco ? guardar(null) : null;
-    let ficha: (Pick<SpineClientDetail, 'schedules' | 'treatments'> & { name?: string | null }) | null;
+    let ficha: Pick<SpineClientDetail, 'schedules' | 'treatments'> | null;
     if (deps.ficha) ficha = await deps.ficha(idClient);
     else {
       const r = await SpineService.getClient(unit, idClient);
@@ -281,7 +236,7 @@ export async function pacienteNaFranquiaPeloTelefone(
     }
     if (!ficha) return guardar(null);
     const agora = instanteNoFuso((deps.agora ?? (() => new Date()))(), fusoDaUnidade(unit));
-    return guardar({ ...resumirPaciente(idClient, ficha.schedules, ficha.treatments, agora), peloTelefone: true, primeiroNome: primeiroNomeDoCadastro(ficha.name) });
+    return guardar({ ...resumirPaciente(idClient, ficha.schedules, ficha.treatments, agora), peloTelefone: true });
   })(), deps.timeoutMs ?? TIMEOUT_FRANQUIA_MS)
     .catch((err) => {
       logger.warn({ err: String(err), unit: unit.slug, leadId }, 'paciente-na-franquia: busca pelo telefone falhou ou estourou o tempo — sem bloco');
