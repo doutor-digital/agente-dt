@@ -355,11 +355,11 @@ test('só cartão PERDIDO de OUTRO funil também é cliente antigo: envia', asyn
   assert.deepEqual(f.grupo, [AVISO_SO_PERDIDO]);
 });
 
-test('cartão perdido de OUTRA pessoa no telefone (família): envia; o aviso diz «só tem cartão perdido», nunca «sem cartão» (há cartão no telefone)', async () => {
+test('cartão perdido de OUTRA pessoa no telefone (família): envia; o aviso NÃO diz «sem cartão» (há cartão no telefone) nem «só tem cartão perdido» (não é do cliente)', async () => {
   const f = falso({ leads: [{ id: 555, status_id: 143, name: 'Mariana Lima' }], nomeDoContato: 'Mariana' });
   await W.tratarAtividades(ctx(), [ativ()], f.deps);
   assert.equal(f.envios.length, 1);
-  assert.deepEqual(f.grupo, [AVISO_SO_PERDIDO]);
+  assert.deepEqual(f.grupo, ['📅 *Análise agendada* — Luzilene Mendes Silva · 02/12 (quarta-feira) às 14h00 · Online · Dra Amanda\n✅ Confirmação enviada ao cliente pelo WhatsApp']);
 });
 
 test('cartão GANHO (142) do mesmo nome: NÃO envia («parabéns pelo primeiro passo» a quem já fechou), não move, não anota, o grupo sabe', async () => {
@@ -420,11 +420,12 @@ test('«outro nome» também vale com título genérico («Paciente nova») e é
   assert.match(f.grupo[0]!, AVISO_OUTRO_NOME);
 });
 
-test('SECO com cartão ganho de outro nome: só «mandaria» o aviso ao grupo', async () => {
+test('SECO com cartão ganho de outro nome: não escreve nada, não grava marca, e nada fica registrado no cartão de outra pessoa', async () => {
   const f = falso({ leads: [{ id: 555, status_id: 142, name: 'Mariana Lima' }], nomeDoContato: 'Mariana' });
-  await W.tratarAtividades(ctx({ seco: true }), [ativ()], f.deps);
+  const r = await W.tratarAtividades(ctx({ seco: true }), [ativ()], f.deps);
+  assert.equal(r.naoEnviadas, 1);
   assert.equal(f.envios.length + f.movidos.length + f.notas.length + f.grupo.length + f.banco.size, 0);
-  assert.deepEqual(f.simulacoes.map((s) => `${s.acao}:${s.alvo}`), ['mandaria:grupo']);
+  assert.equal(f.simulacoes.length, 0, 'o cartão ganho é de outra pessoa: nada é registrado nele');
 });
 
 test('cartão ABERTO no Comercial + cartão ganho: com cartão aberto vale a regra da etapa (como na main) — o ganho não trava; antes da análise envia e move', async () => {

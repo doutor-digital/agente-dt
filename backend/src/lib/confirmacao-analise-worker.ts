@@ -245,9 +245,10 @@ function cartaoAdiante(busca: Busca, nomeDoTitulo: string): Cartao | null {
  * se o telefone só tem cartão perdido, diz isso. `undefined` = não afirmo nada (há cartão aberto que não casou, ganho ou de outro funil, ou a busca
  * falhou): o aviso fica sem o parêntese, nunca dizendo «sem cartão» de quem pode ter.
  */
-function semCartaoDe(busca: Busca | null): SemCartao | undefined {
+function semCartaoDe(busca: Busca | null, nomeDoTitulo: string): SemCartao | undefined {
   if (busca?.tipo === 'nenhum') return 'nenhum';
-  if (busca?.tipo === 'achados' && busca.candidatos.length === 0 && busca.adiante.length === 0) return 'so-perdido';
+  // «só tem cartão perdido» só quando o perdido é do mesmo nome do título (o cartão perdido da mãe não é do cliente)
+  if (busca?.tipo === 'achados' && busca.candidatos.length === 0 && busca.adiante.length === 0 && busca.perdidos.some((x) => nomeBate(nomeDoTitulo, x.nomes))) return 'so-perdido';
   return undefined;
 }
 
@@ -487,7 +488,7 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
     const cartao = b?.tipo === 'achados' ? escolherCartao(b.candidatos, a.nome) : null;
     // o cartão sumiu depois do envio (contato mesclado ou apagado, nome trocado): encerra o passo em vez de procurar de 10 em 10 min
     if (semCartao && !cartao) await deps.marcas.marcar(dono, kMarca(a.epoch, 'cartao'));
-    await aposOEnvio(ctx, deps, rodada, r, a, marcas, dono, cartao, remarcada, semCartaoDe(b));
+    await aposOEnvio(ctx, deps, rodada, r, a, marcas, dono, cartao, remarcada, semCartaoDe(b, a.nome));
     return;
   }
   if (marcas.has(kMarca(a.epoch, 'falhou')) || marcas.has(kMarca(a.epoch, 'enviando'))) {
@@ -523,15 +524,15 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
     // assinou): nome igual = o cliente já passou da análise; nome diferente (outra pessoa da família, apelido, erro de digitação, nome do processo no
     // cartão) = não dá para saber, a equipe confere.
     const igual = cartaoAdiante(busca, a.nome);
-    const lead = igual ?? { lead: busca.adiante[0]!.lead, abertos: 0 };
-    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo(igual ? 'cartao-adiante' : 'cartao-adiante-outro-nome')], lead, { nota: null, remarcada });
+    // com outro nome o cartão é de outra pessoa: não vai para o `naoEnviei` (nem a tela do seco, nem uma nota, cairia no cartão de um terceiro)
+    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo(igual ? 'cartao-adiante' : 'cartao-adiante-outro-nome')], igual, { nota: null, remarcada });
     return;
   } else if (!nomeClaro(a.nome)) {
     // só perdido, ou nenhum cartão: cliente antigo que voltou; sem cartão aberto não há contra o que conferir o nome
     await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('nome-duvidoso')], null, { nota: null, remarcada });
     return;
   }
-  const semCartao = semCartaoDe(busca);
+  const semCartao = semCartaoDe(busca, a.nome);
 
   // 3b. as etapas do funil: sem elas (ou com a etapa de destino errada) não dá para saber se o cliente já passou da análise (só há o que conferir com cartão)
   let etapas: { statuses: KommoPipelineStatus[]; ok: boolean } | null = null;
