@@ -42,8 +42,9 @@ function semAcento(s: string): string {
 // fim de palavra à mão: o \b do JS não enxerga letra acentuada como letra
 const AMANHA_COM_DIA = new RegExp(
   String.raw`(?<![\wÀ-ÿ])(amanh[ãa])(\s*,\s*|\s*\(\s*|\s+)` +
-    String.raw`(segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo)(?![\wÀ-ÿ])(-feira)?` +
-    String.raw`(?!\s*(?:que\s+vem|da\s+semana|pr[óo]xim))` +
+    String.raw`(segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo)(?![\wÀ-ÿ])` +
+    // antes do "-feira": depois dele o regex soltaria o "-feira" e "quinta-feira que vem" passaria
+    String.raw`(?!(?:-feira)?\s*(?:que\s+vem|da\s+semana|pr[óo]xim))(-feira)?` +
     String.raw`(?:[\s,()]{0,4}(?:dia\s+)?(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?)?`,
   'gi',
 );

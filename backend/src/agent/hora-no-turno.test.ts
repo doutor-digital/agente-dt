@@ -137,5 +137,5 @@ test('o fio: a chave HORA_NO_TURNO_SLUGS vira horaNoTurno, e o grafo fixa UMA ho
   assert.match(composer, /horaNoTurno: automacaoLigada\(input\.unit\.slug, 'hora-no-turno', process\.env\.HORA_NO_TURNO_SLUGS\)/);
   const grafo = fonte('./graph.ts');
   assert.match(grafo, /const agoraDoTurno = new Date\(\);\n\n  const agentNode/, 'fixada fora do nó: ele roda de novo a cada volta de ferramenta');
-  assert.equal(grafo.match(/agora: agoraDoTurno,/g)?.length, 2, 'caminho Anthropic e caminho de texto único');
+  assert.equal(grafo.match(/agora: agoraDoTurno,/g)?.length, 3, 'caminho Anthropic, caminho de texto único e o guardrail principal (amanhã-que-é-hoje)');
 });

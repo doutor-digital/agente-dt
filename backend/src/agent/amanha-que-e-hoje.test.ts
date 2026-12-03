@@ -63,6 +63,12 @@ test('sem hora citada: de manhã vira hoje, à tarde não mexe', () => {
 test('"quinta que vem" não mexe', () => {
   assert.equal(corrigirAmanhaQueEHoje('Pode ser amanhã ou quinta que vem?', QUINTA, SP).trocas, 0);
   assert.equal(corrigirAmanhaQueEHoje('amanhã, quinta que vem, às 9h', QUINTA, SP).trocas, 0);
+  // com "-feira": o regex não pode soltar o "-feira" para escapar da exclusão (achado da 2ª revisão)
+  assert.equal(corrigirAmanhaQueEHoje('Tenho vagas amanhã, quinta-feira que vem e sábado.', QUINTA, SP).trocas, 0);
+  assert.equal(corrigirAmanhaQueEHoje('amanhã, quinta-feira da semana que vem, às 15h', QUINTA, SP).trocas, 0);
+  assert.equal(corrigirAmanhaQueEHoje('amanhã, quinta-feira próxima, às 15h', QUINTA, SP).trocas, 0);
+  // e o caso certo continua trocando
+  assert.equal(corrigirAmanhaQueEHoje('amanhã, quinta-feira, às 15h', QUINTA, SP).trocas, 1);
 });
 
 test('a data na frase manda: dia da semana de hoje com data que NÃO é hoje não mexe', () => {
