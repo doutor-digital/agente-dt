@@ -2,8 +2,11 @@
  * Confirmação da ANÁLISE agendada no Tramitação (Magalhães Advocacia) — o worker. As regras de leitura moram em `confirmacao-analise.ts`.
  *
  * Quando a equipe marca a análise na agenda do Tramitação (atividade Event ou Task, título começando com "Atendimento"), a cada 10 min este worker:
- *  1. acha o cartão aberto do cliente no Kommo, pelo telefone da descrição, e confere que o primeiro nome do título bate com o do cartão/contato
- *     (sem cartão ou com nome que não bate, NÃO envia: na dúvida de quem é, nada sai);
+ *  1. acha os cartões do cliente no Kommo, pelo telefone da descrição, e confere que o primeiro nome do título bate com o do cartão/contato:
+ *     - cartão GANHO, ou ABERTO em outro funil que não o Comercial, do mesmo nome: NÃO envia («parabéns pelo primeiro passo» a quem já fechou
+ *       contrato é o que a trava `cartao-adiante` existe para impedir) e o grupo é avisado;
+ *     - cartão aberto no Comercial: nome que não bate com o título, NÃO envia (telefone de família); bate, envia e move/anota o cartão;
+ *     - só cartão PERDIDO, ou nenhum cartão: ENVIA (cliente antigo que voltou), desde que o nome do título seja claro; sem mover nem anotar;
  *  2. confere na Meta que o modelo `confirmacao_analise_agendada` está APROVADO e com o texto que temos;
  *  3. manda o modelo pelo WhatsApp oficial;
  *  4. move o cartão para «4 - Análise agendada» (só quem está ANTES dela) e deixa a nota — o que sai pela API não aparece no Kommo;
@@ -133,7 +136,15 @@ interface Candidato {
   nomes: string[];
 }
 type Cartao = { lead: KommoLead; abertos: number };
-type Busca = { tipo: 'achados'; candidatos: Candidato[] } | { tipo: 'nenhum' } | { tipo: 'erro'; motivo: string };
+/**
+ * Os cartões do telefone, separados pelo que significam para esta confirmação:
+ *  - `candidatos`: ABERTOS no funil Comercial (o que se move e se anota);
+ *  - `adiante`: GANHO (142), ou aberto em OUTRO funil: o cliente já passou da análise ou está em outro caminho;
+ *  - `perdidos`: PERDIDO (143): cliente antigo que voltou, não impede nada.
+ * `nenhum` = o telefone não tem cartão nenhum no Kommo.
+ */
+type Busca = { tipo: 'achados'; candidatos: Candidato[]; adiante: Candidato[]; perdidos: Candidato[] } | { tipo: 'nenhum' } | { tipo: 'erro'; motivo: string };
+type SemCartao = 'nenhum' | 'so-perdido';
 
 const TETO_DA_BUSCA_POR_TELEFONE = 50;
 const logados = new Set<string>();
@@ -193,7 +204,7 @@ export function ultimaEntrega(marcas: Marcas): { epoch: number; em: number } | n
   return melhor;
 }
 
-/** Os cartões ABERTOS do cliente no Comercial, pelo telefone (do mais recente ao mais antigo). Cada contato que a busca difusa devolve é conferido pelo número. */
+/** Os cartões do cliente no Kommo, pelo telefone (do mais recente ao mais antigo), separados em abertos, adiante e perdidos. Cada contato que a busca difusa devolve é conferido pelo número. */
 async function acharCartoes(deps: DepsDoCiclo, cfg: ConfigDaUnidade, chave: string): Promise<Busca> {
   try {
     const achados = await deps.kommo.buscarContatosPorTelefone(chave.slice(2), TETO_DA_BUSCA_POR_TELEFONE);
@@ -203,20 +214,34 @@ async function acharCartoes(deps: DepsDoCiclo, cfg: ConfigDaUnidade, chave: stri
     for (const c of doNumero) for (const id of c.leadIds) ids.add(id);
     if (ids.size === 0) return { tipo: 'nenhum' };
     const leads = await deps.kommo.listLeadsPorIds([...ids]);
-    const abertos = leads.filter((l) => l.pipeline_id === cfg.pipelineId && l.status_id !== GANHO && l.status_id !== PERDIDO);
-    if (abertos.length === 0) return { tipo: 'nenhum' };
-    abertos.sort((a, b) => (b.created_at ?? 0) - (a.created_at ?? 0) || b.id - a.id);
+    if (leads.length === 0) return { tipo: 'nenhum' };
+    leads.sort((a, b) => (b.created_at ?? 0) - (a.created_at ?? 0) || b.id - a.id);
     const contatos = await deps.kommo.contatosBasicos(doNumero.map((c) => c.id));
+    const candidatoDe = (lead: KommoLead): Candidato => ({
+      lead,
+      nomes: [lead.name, ...doNumero.filter((c) => c.leadIds.includes(lead.id)).map((c) => contatos.get(c.id)?.nome)].filter((n): n is string => typeof n === 'string' && n.trim() !== ''),
+    });
     return {
       tipo: 'achados',
-      candidatos: abertos.map((lead) => ({
-        lead,
-        nomes: [lead.name, ...doNumero.filter((c) => c.leadIds.includes(lead.id)).map((c) => contatos.get(c.id)?.nome)].filter((n): n is string => typeof n === 'string' && n.trim() !== ''),
-      })),
+      candidatos: leads.filter((l) => l.pipeline_id === cfg.pipelineId && l.status_id !== GANHO && l.status_id !== PERDIDO).map(candidatoDe),
+      adiante: leads.filter((l) => l.status_id === GANHO || (l.pipeline_id !== cfg.pipelineId && l.status_id !== PERDIDO)).map(candidatoDe),
+      perdidos: leads.filter((l) => l.status_id === PERDIDO).map(candidatoDe),
     };
   } catch (err) {
     return { tipo: 'erro', motivo: String(err).slice(0, 200) };
   }
+}
+
+/** O cartão do mesmo nome do título que já passou da análise (ganho ou em outro funil), se houver: com ele, a confirmação NÃO sai. */
+function cartaoAdiante(busca: Busca, nomeDoTitulo: string): Cartao | null {
+  if (busca.tipo !== 'achados') return null;
+  const c = busca.adiante.find((x) => nomeBate(nomeDoTitulo, x.nomes));
+  return c ? { lead: c.lead, abertos: 0 } : null;
+}
+
+/** Para o aviso do grupo, quando não há cartão aberto: o telefone tem um cartão PERDIDO do mesmo nome (cliente antigo que voltou) ou não tem nada. */
+function semCartaoDe(busca: Busca | null, nomeDoTitulo: string): SemCartao {
+  return busca?.tipo === 'achados' && busca.perdidos.some((x) => nomeBate(nomeDoTitulo, x.nomes)) ? 'so-perdido' : 'nenhum';
 }
 
 /** Dos cartões abertos, o MAIS RECENTE cujo nome (ou o do contato) bate com o primeiro nome do título; nenhum bate = null. */
@@ -346,6 +371,7 @@ async function aposOEnvio(
   dono: string,
   cartao: Cartao | null,
   remarcada: boolean,
+  semCartao: SemCartao,
 ): Promise<void> {
   if (ctx.seco) return; // cinto e suspensório: o seco nunca move, nunca anota, nunca avisa, nunca marca
   const etapas = cartao && !marcas.has(kMarca(a.epoch, 'cartao')) ? await etapasDoFunil(deps, ctx.cfg, rodada) : null;
@@ -376,7 +402,7 @@ async function aposOEnvio(
       }
     }
   }
-  await avisarOGrupo(ctx, deps, rodada, r, a, marcas, dono, { enviada: true, semCartao: !cartao }, 'enviada', remarcada, cartao?.lead.id ?? null);
+  await avisarOGrupo(ctx, deps, rodada, r, a, marcas, dono, { enviada: true, ...(cartao ? {} : { semCartao }) }, 'enviada', remarcada, cartao?.lead.id ?? null);
 }
 
 /** Duas atividades do MESMO telefone na mesma rodada: só a de `updated_at` mais recente pode confirmar; a outra é `duplicada` (mesmo horário) ou `conflito` (horário diferente). */
@@ -444,15 +470,16 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
     if (seco) return;
     const semCartao = !marcas.has(kMarca(a.epoch, 'cartao'));
     if (!semCartao && marcas.has(kMarca(a.epoch, 'grupo:enviada'))) return;
-    const b = semCartao ? await buscarUmaVez(deps, cfg, rodada, chave) : null;
-    if (b?.tipo === 'erro') {
+    // procura sempre que ainda há algo a fazer (mover/anotar ou avisar o grupo): o aviso precisa saber se HÁ cartão para não dizer «sem cartão» de quem tem
+    const b = await buscarUmaVez(deps, cfg, rodada, chave);
+    if (b.tipo === 'erro') {
       r.falhas++;
       return; // não deu para procurar o cartão: tenta na próxima rodada
     }
-    const cartao = b?.tipo === 'achados' ? escolherCartao(b.candidatos, a.nome) : null;
+    const cartao = b.tipo === 'achados' ? escolherCartao(b.candidatos, a.nome) : null;
     // o cartão sumiu depois do envio (contato mesclado ou apagado, nome trocado): encerra o passo em vez de procurar de 10 em 10 min
     if (semCartao && !cartao) await deps.marcas.marcar(dono, kMarca(a.epoch, 'cartao'));
-    await aposOEnvio(ctx, deps, rodada, r, a, marcas, dono, cartao, remarcada);
+    await aposOEnvio(ctx, deps, rodada, r, a, marcas, dono, cartao, remarcada, semCartaoDe(b, a.nome));
     return;
   }
   if (marcas.has(kMarca(a.epoch, 'falhou')) || marcas.has(kMarca(a.epoch, 'enviando'))) {
@@ -468,22 +495,28 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
     logger.warn({ unit: ctx.unit.slug, atividade: a.id, motivo: busca.motivo }, `${ID}: não consegui procurar o cartão no Kommo — tento na próxima rodada`);
     return;
   }
-  // Sem cartão ABERTO para o telefone (decisão do João, 02/12): confirma mesmo assim, desde que o telefone esteja claro (sem recusas, já garantido acima)
-  // e o nome do título também. Sem cartão não há o que mover nem onde anotar; o aviso do grupo diz que o cliente está sem cartão.
+  // Decisão do João (02–03/12): o que o telefone já tem no Kommo decide.
+  //  - cartão GANHO, ou ABERTO em outro funil, do mesmo nome do título: o cliente já passou da análise → NÃO envia, o grupo sabe (`cartao-adiante`);
+  //  - só PERDIDO, ou nenhum cartão: cliente antigo que voltou → confirma, desde que o telefone esteja claro (já garantido acima) e o nome do título
+  //    também. Sem cartão aberto não há o que mover nem onde anotar; o aviso do grupo diz que o cliente está sem cartão (ou só com cartão perdido).
   let cartao: Cartao | null = null;
-  if (busca.tipo === 'nenhum') {
-    if (!nomeClaro(a.nome)) {
-      await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('nome-duvidoso')], null, { nota: null, remarcada });
-      return;
-    }
-  } else {
+  const adiante = cartaoAdiante(busca, a.nome);
+  if (adiante) {
+    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('cartao-adiante')], adiante, { nota: null, remarcada });
+    return;
+  }
+  if (busca.tipo === 'achados' && busca.candidatos.length > 0) {
     // o primeiro nome do título tem de bater com o do cartão ou do contato: telefone de família (mãe e filha) já mandou confirmação ao cartão errado
     cartao = escolherCartao(busca.candidatos, a.nome);
     if (!cartao) {
       await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('nome-nao-bate')], null, { nota: null, remarcada });
       return;
     }
+  } else if (!nomeClaro(a.nome)) {
+    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('nome-duvidoso')], null, { nota: null, remarcada });
+    return;
   }
+  const semCartao = semCartaoDe(busca, a.nome);
 
   // 3b. as etapas do funil: sem elas (ou com a etapa de destino errada) não dá para saber se o cliente já passou da análise (só há o que conferir com cartão)
   let etapas: { statuses: KommoPipelineStatus[]; ok: boolean } | null = null;
@@ -529,14 +562,14 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
       deps.simular(leadSim, 'pularia', 'mensagem', vars.join(' | '), modelo.motivo);
       logarUmaVez(`${ctx.unit.id}|${a.id}|${a.epoch}|seco-modelo`, { unit: ctx.unit.slug, atividade: a.id, motivo: modelo.motivo }, `seco: não enviaria — ${modelo.motivo}`);
     } else {
-      deps.simular(leadSim, 'mandaria', 'mensagem', vars.join(' | '), cartao ? `${MODELO.template} para o cliente do cartão ${cartao.lead.id}` : `${MODELO.template} para o cliente SEM cartão aberto no Kommo`);
-      if (!cartao) logarUmaVez(`${ctx.unit.id}|${a.id}|${a.epoch}|seco-sem-cartao`, { unit: ctx.unit.slug, atividade: a.id, quando: quando(a, cfg), variaveis: vars }, 'seco: mandaria o modelo mesmo sem cartão aberto no Kommo (sem mover etapa, sem nota)');
+      deps.simular(leadSim, 'mandaria', 'mensagem', vars.join(' | '), cartao ? `${MODELO.template} para o cliente do cartão ${cartao.lead.id}` : `${MODELO.template} para o cliente SEM cartão aberto no Kommo${semCartao === 'so-perdido' ? ' (só tem cartão perdido)' : ''}`);
+      if (!cartao) logarUmaVez(`${ctx.unit.id}|${a.id}|${a.epoch}|seco-sem-cartao`, { unit: ctx.unit.slug, atividade: a.id, quando: quando(a, cfg), variaveis: vars, semCartao }, 'seco: mandaria o modelo mesmo sem cartão aberto no Kommo (sem mover etapa, sem nota)');
     }
     if (cartao && etapas) {
       if (etapaPodeAvancar(cartao.lead.status_id, etapas.statuses, cfg.etapaAnaliseId)) deps.simular(cartao.lead.id, 'moveria', 'etapa', String(cfg.etapaAnaliseId), 'análise agendada');
       deps.simular(cartao.lead.id, 'gravaria', 'nota', notaEnviada(a, cfg, { remarcada, movido: false, cartoes: cartao.abertos }), 'confirmação enviada');
     }
-    await avisarOGrupo(ctx, deps, rodada, r, a, marcas, dono, modelo.ok ? { enviada: true, semCartao: !cartao } : { enviada: false, motivos: [motivo('modelo').texto] }, modelo.ok ? 'enviada' : 'nao:modelo', remarcada, cartao?.lead.id ?? null);
+    await avisarOGrupo(ctx, deps, rodada, r, a, marcas, dono, modelo.ok ? { enviada: true, ...(cartao ? {} : { semCartao }) } : { enviada: false, motivos: [motivo('modelo').texto] }, modelo.ok ? 'enviada' : 'nao:modelo', remarcada, cartao?.lead.id ?? null);
     return;
   }
 
@@ -574,7 +607,7 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
     r.enviadas++;
     rodada.enviados++;
     logger.info({ unit: ctx.unit.slug, atividade: a.id, leadId: cartao?.lead.id ?? null, wamid: res.wamid, remarcada }, `${ID}: confirmação enviada`);
-    await aposOEnvio(ctx, deps, rodada, r, a, comMarca(marcas, kMarca(a.epoch, 'enviado'), Date.now()), dono, cartao, remarcada);
+    await aposOEnvio(ctx, deps, rodada, r, a, comMarca(marcas, kMarca(a.epoch, 'enviado'), Date.now()), dono, cartao, remarcada, semCartao);
     return;
   }
   if (res.incerto) {

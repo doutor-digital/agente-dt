@@ -317,7 +317,7 @@ test('sem cartão: nome do título duvidoso (sem primeiro nome legível) NÃO en
     const r = await W.tratarAtividades(ctx(), [ativ({ title })], f.deps);
     assert.equal(r.enviadas, 0, title);
     assert.equal(f.envios.length + f.movidos.length + f.notas.length, 0, title);
-    assert.match(f.grupo[0]!, /⚠️ Confirmação NÃO enviada: sem cartão no Kommo e o nome do título não está claro/, title);
+    assert.match(f.grupo[0]!, /⚠️ Confirmação NÃO enviada: sem cartão aberto no Kommo e o nome do título não está claro/, title);
   }
 });
 
@@ -329,18 +329,118 @@ test('SECO sem cartão: só "mandaria" a mensagem; não envia, não move, não a
   assert.equal(f.envios.length + f.movidos.length + f.notas.length + f.grupo.length + f.banco.size, 0);
 });
 
-test('contato achado com OUTRO número (busca difusa) ou só cartão fechado ou de outro funil: conta como sem cartão e confirma sem tocar no Kommo', async () => {
-  const outro = falso({ contatos: [{ id: 9, telefones: ['+55 63 99999-2179'], leadIds: [555] }] });
-  await W.tratarAtividades(ctx(), [ativ()], outro.deps);
-  const fechado = falso({ leads: [{ id: 555, status_id: 143 }] });
-  await W.tratarAtividades(ctx(), [ativ()], fechado.deps);
-  const outroFunil = falso({ leads: [{ id: 555, status_id: NOVO, pipeline_id: 1 }] });
-  await W.tratarAtividades(ctx(), [ativ()], outroFunil.deps);
-  for (const f of [outro, fechado, outroFunil]) {
+test('contato achado com OUTRO número (busca difusa): conta como sem cartão e confirma sem tocar no Kommo', async () => {
+  const f = falso({ contatos: [{ id: 9, telefones: ['+55 63 99999-2179'], leadIds: [555] }] });
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(f.envios.length, 1);
+  assert.equal(f.movidos.length + f.notas.length, 0);
+  assert.deepEqual(f.grupo, [AVISO_SEM_CARTAO]);
+});
+
+const AVISO_SO_PERDIDO = '📅 *Análise agendada* — Luzilene Mendes Silva · 02/12 (quarta-feira) às 14h00 · Online · Dra Amanda\n✅ Confirmação enviada ao cliente pelo WhatsApp (cliente sem cartão aberto: só tem cartão perdido no Kommo)';
+
+test('só cartão PERDIDO (143): é cliente antigo que voltou — ENVIA, sem mover nem anotar, e o grupo diz que só tem cartão perdido', async () => {
+  const f = falso({ leads: [{ id: 555, status_id: 143 }] });
+  const r = await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(r.enviadas, 1);
+  assert.equal(f.envios.length, 1);
+  assert.equal(f.movidos.length + f.notas.length, 0);
+  assert.deepEqual(f.grupo, [AVISO_SO_PERDIDO]);
+});
+
+test('só cartão PERDIDO de OUTRO funil também é cliente antigo: envia', async () => {
+  const f = falso({ leads: [{ id: 555, status_id: 143, pipeline_id: 1 }] });
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(f.envios.length, 1);
+  assert.deepEqual(f.grupo, [AVISO_SO_PERDIDO]);
+});
+
+test('cartão perdido de OUTRA pessoa no telefone (família): envia, e o aviso não diz que há cartão perdido do cliente', async () => {
+  const f = falso({ leads: [{ id: 555, status_id: 143, name: 'Mariana Lima' }], nomeDoContato: 'Mariana' });
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(f.envios.length, 1);
+  assert.deepEqual(f.grupo, [AVISO_SEM_CARTAO]);
+});
+
+test('cartão GANHO (142) do mesmo nome: NÃO envia («parabéns pelo primeiro passo» a quem já fechou), não move, não anota, o grupo sabe', async () => {
+  const f = falso({ leads: [{ id: 555, status_id: 142 }] });
+  const r = await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(r.enviadas, 0);
+  assert.equal(r.naoEnviadas, 1);
+  assert.equal(f.envios.length + f.movidos.length + f.notas.length, 0);
+  assert.equal(f.grupo.length, 1);
+  assert.match(f.grupo[0]!, /⚠️ Confirmação NÃO enviada: o cliente já tem cartão adiante da análise \(Compareceu, Contrato, ganho ou em outro funil\)/);
+  assert.doesNotMatch(f.grupo[0]!, /sem cartão/);
+});
+
+test('cartão ABERTO em OUTRO funil, do mesmo nome: NÃO envia e o grupo sabe', async () => {
+  const f = falso({ leads: [{ id: 555, status_id: NOVO, pipeline_id: 1 }] });
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(f.envios.length + f.movidos.length + f.notas.length, 0);
+  assert.match(f.grupo[0]!, /NÃO enviada: o cliente já tem cartão adiante da análise/);
+});
+
+test('ganho + perdido no mesmo telefone: o ganho manda (não envia)', async () => {
+  const f = falso({
+    leads: [
+      { id: 555, status_id: 142, created_at: 1000 },
+      { id: 556, status_id: 143, created_at: 2000 },
+    ],
+  });
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(f.envios.length, 0);
+  assert.match(f.grupo[0]!, /cartão adiante/);
+});
+
+test('cartão GANHO ou de outro funil de OUTRA pessoa no telefone (mãe e filha): envia como cliente sem cartão', async () => {
+  for (const lead of [
+    { id: 555, status_id: 142, name: 'Mariana Lima' },
+    { id: 555, status_id: NOVO, pipeline_id: 1, name: 'Mariana Lima' },
+  ]) {
+    const f = falso({ leads: [lead], nomeDoContato: 'Mariana' });
+    await W.tratarAtividades(ctx(), [ativ()], f.deps);
     assert.equal(f.envios.length, 1);
-    assert.equal(f.movidos.length + f.notas.length, 0);
     assert.deepEqual(f.grupo, [AVISO_SEM_CARTAO]);
   }
+});
+
+test('cartão ganho de outra pessoa + título genérico («Paciente nova»): NÃO envia (nome duvidoso)', async () => {
+  const f = falso({ leads: [{ id: 555, status_id: 142, name: 'Mariana Lima' }], nomeDoContato: 'Mariana' });
+  await W.tratarAtividades(ctx(), [ativ({ title: 'Atendimento - Paciente nova ( Dra Amanda)' })], f.deps);
+  assert.equal(f.envios.length, 0);
+  assert.match(f.grupo[0]!, /sem cartão aberto no Kommo e o nome do título não está claro/);
+});
+
+test('cartão aberto no Comercial + cartão ganho do mesmo nome: NÃO envia (o ganho vale)', async () => {
+  const f = falso({
+    leads: [
+      { id: 555, status_id: QUALIFICADO, created_at: 2000 },
+      { id: 556, status_id: 142, created_at: 1000 },
+    ],
+  });
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  assert.equal(f.envios.length + f.movidos.length + f.notas.length, 0);
+  assert.match(f.grupo[0]!, /cartão adiante/);
+});
+
+test('SECO com cartão ganho: só "mandaria" o aviso ao grupo; não envia, não move, não anota, não grava marca', async () => {
+  const f = falso({ leads: [{ id: 555, status_id: 142 }] });
+  await W.tratarAtividades(ctx({ seco: true }), [ativ()], f.deps);
+  assert.equal(f.envios.length + f.movidos.length + f.notas.length + f.grupo.length + f.banco.size, 0);
+  assert.deepEqual(f.simulacoes.map((s) => `${s.acao}:${s.alvo}`), ['mandaria:grupo']);
+});
+
+test('depois do envio, se o aviso ao grupo falhou, o reparo acha o cartão e NÃO diz «sem cartão» de quem tem', async () => {
+  const f = falso({ grupo: 'recusado' });
+  await W.tratarAtividades(ctx(), [ativ()], f.deps); // envia, move, anota; o aviso é recusado
+  assert.equal(f.envios.length, 1);
+  assert.equal(f.movidos.length, 1);
+  const pedidos = f.grupo.length;
+  const f2deps = { ...f.deps, avisarGrupo: async (t: string) => (f.grupo.push(t), 'ok' as const) };
+  await W.tratarAtividades(ctx(), [ativ()], f2deps);
+  assert.equal(f.envios.length, 1, 'não reenvia');
+  assert.equal(f.grupo.length, pedidos + 1);
+  assert.doesNotMatch(f.grupo[f.grupo.length - 1]!, /sem cartão/);
 });
 
 test('busca por telefone que falha: tenta de novo na próxima rodada, sem avisar o grupo', async () => {
@@ -384,7 +484,7 @@ test('etapa: move quem está ANTES; quem já está em "Análise agendada" fica; 
     assert.equal(f.envios.length, 0, `depois ${depois}`);
     assert.equal(f.movidos.length, 0);
     assert.equal(f.notas.length, 0);
-    assert.match(f.grupo[0]!, /NÃO enviada: o cartão já passou da análise/);
+    assert.match(f.grupo[0]!, /NÃO enviada: o cliente já tem cartão adiante da análise/);
   }
 });
 
