@@ -59,4 +59,8 @@ describe('o que o painel escreve para a recepção', () => {
     assert.equal(V.rotuloDoTipo(null), 'Não deu para conferir na franquia');
     assert.equal(V.rotuloDoTipo(undefined, 'Contato'), 'Contato');
   });
+
+  it('sinal recusado pela Meta: botão desabilitado, sem «tente de novo»', () => {
+    assert.deepEqual(V.botaoDoSinal('Agendou', 'recusado'), { texto: 'Agendou (recusado pela Meta)', desabilitado: true });
+  });
 });

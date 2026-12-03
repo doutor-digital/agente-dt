@@ -72,6 +72,7 @@
   /** O texto do botão de sinal e se ele ainda pode ser apertado (já enviado = não). */
   function botaoDoSinal(base, estado) {
     if (estado === 'enviado') return { texto: base + ' ✓ enviado', desabilitado: true };
+    if (estado === 'recusado') return { texto: base + ' (recusado pela Meta)', desabilitado: true }; // recusa definitiva: sem nova tentativa
     if (estado === 'incerto') return { texto: base + ' (sem confirmação)', desabilitado: true };
     if (estado === 'seco') return { texto: base + ' (teste)', desabilitado: false };
     return { texto: base, desabilitado: false };
