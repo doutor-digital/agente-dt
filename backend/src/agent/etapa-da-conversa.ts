@@ -207,7 +207,7 @@ const RECUSA_DIRETA = /(?<![a-z])nao (?:posso|da|consigo|rola|tem como|tenho com
  * DESISTÊNCIA, em lista DIRIGIDA: zera o aceite que veio antes. Não é o «não» genérico — esse recusaria quem aceitou e só disse «não tenho Pix» ou «não precisa pagar nada».
  */
 const DESISTENCIA =
-  /nao vou mais|nao quero mais|nao tenho (?:mais )?interesse|desconsider|desist|deixa (?:pra|para) la|deixa quieto|esquec[ae]|nao vou (?:poder )?(?:ir|comparecer|marcar)|nenhum(?:a)? d(?:e|a|o)s?s?(?:es|as|ses|sas|queles|quelas)|(?:esse|este|esses|estes|aquele|aqueles|nesse|nesses)\s+horarios?\s+nao\s+(?:da|serve|posso|consigo|rola)|nao\s+(?:da|serve|rola)\s+(?:pra|para|nesse|nesses|nenhum)/;
+  /nao vou mais|nao quero mais|nao tenho (?:mais )?interesse|desconsider|desist|deixa (?:pra|para) la|deixa quieto|esquec[ae]|nao vou (?:poder )?(?:ir|comparecer|marcar)|vou deixar (?:por enquanto|pra depois|para depois)|volto a falar|nenhum(?:a)? d(?:e|a|o)s?s?(?:es|as|ses|sas|queles|quelas)|(?:esse|este|esses|estes|aquele|aqueles|nesse|nesses)\s+horarios?\s+nao\s+(?:da|serve|posso|consigo|rola)|nao\s+(?:da|serve|rola)\s+(?:pra|para|nesse|nesses|nenhum)/;
 /** «Na terça teria algum horário?», «quarta feira tem horário», «costumo ir dia de quinta»: o dia entra numa pergunta de disponibilidade ou num hábito, não é a escolha. */
 /** «não tem problema», «não faz diferença», «não precisa de outro»: negam o PROBLEMA, não o horário. */
 const NEGACAO_INOFENSIVA = /(?<![a-z])nao (?:tem|ha) (?:nenhum )?problema|(?<![a-z])nao faz diferenca|(?<![a-z])nao precisa (?:de )?(?:outro|mais)|(?<![a-z])sem problema/g;
@@ -294,11 +294,11 @@ const RESSALVA = new RegExp(
     // adia ou vai consultar outra pessoa
     'te retorno|retorno a tarde|te aviso|ainda tenho duvida|vou pensar|vou falar com|vou conversar com|vou ver com|vou consultar|(?:deixa|deixe) eu (?:ver|falar|conversar|consultar|perguntar|combinar|alinhar) com|(?:deixa|deixe) eu (?:pensar|checar|consultar)|(?:preciso|tenho que|tenho de|vou ter que) (?:ver|falar|conversar|consultar|perguntar|combinar|alinhar) com',
     // pede informação antes de decidir
-    '(?:preciso de|quero|queria|gostaria de) (?:mais )?informac(?:ao|oes)|(?:preciso|quero|queria|gostaria)(?: de)?\\s+d?[ao]s?\\s+(?:mais\\s+)?informac(?:ao|oes)\\s+antes|mais informac(?:ao|oes)|quero saber mais|queria saber mais|saber mais sobre|(?<!sem )(?<!nenhuma )(?<!nao tenho )duvida|(?:antes|primeiro)\\s+(?:de\\s+\\w+\\s+)?(?:eu\\s+)?(?:queria|quero|preciso|gostaria de|vou|posso)\\s+(?:de\\s+)?(?:saber|ver|perguntar|entender|conhecer)',
+    '(?:preciso de|quero|queria|gostaria de) (?:mais )?informac(?:ao|oes)|(?:preciso|quero|queria|gostaria)(?: de)?\\s+d?[ao]s?\\s+(?:mais\\s+)?informac(?:ao|oes)|mais informac(?:ao|oes)|quero saber mais|queria saber mais|saber mais sobre|(?<!sem )(?<!nenhuma )(?<!nao tenho )duvida|(?:antes|primeiro)\\s+(?:de\\s+\\w+\\s+)?(?:eu\\s+)?(?:queria|quero|preciso|gostaria de|vou|posso)\\s+(?:de\\s+)?(?:saber|ver|perguntar|entender|conhecer)',
     // condicional: o «sim» vem com condição
     'so se|se for(?! possivel)(?! (?:melhor|mais facil|mais pratico|bom|conveniente) (?:pra|para) (?:voces|vcs|voce|vc|a clinica|clinica|o senhor|a senhora))|se der(?! certo(?! (?:no meu|na minha|nos meus|nas minhas|com o meu|com a minha|com meu|com minha|pra mim|para mim)(?![a-z])))|caso eu (?:consiga|possa|puder)|se eu (?:conseguir|puder)|depende|desde que',
     // dinheiro ou espera
-    'caro|puxado|sem condicoes|nao tenho (?:o |a )?(?:dinheiro|grana)|sem (?:dinheiro|grana)|nao tenho como pagar|vou esperar(?! (?:(?:a|o|as|os|sua|seu|pela|pelo|por|de|da|do) )*(?:confirmacao|retorno|resposta|ligacao|contato|mensagem|aviso|voces|vcs|ligar)(?! d[aeo]s? (?:(?:meu|minha|meus|minhas|nosso|nossa) )?(?:marido|esposa|mulher|esposo|filh[oa]|mae|pai|irma[oa]|patrao|chefe|neto|neta|genro|nora|sogr[oa])(?![a-z])))|mes que vem',
+    'caro|puxado|sem condicoes|nao tenho (?:o |a )?(?:dinheiro|grana)|sem (?:dinheiro|grana)|nao tenho como pagar|vou esperar(?![^a-z0-9]*$|\\s+entao[^a-z0-9]*$|\\s+(?:voces?|vcs?)(?![a-z])|\\s+(?:(?:a|o|pela|pelo|por|de|da|do) )*(?:sua|seu) (?:confirmacao|retorno|resposta|ligacao|contato|mensagem|aviso)(?![a-z])|\\s+(?:(?:a|o|pela|pelo|por|de|da|do) )*(?:confirmacao|retorno|resposta|ligacao|contato|mensagem|aviso) (?:de voces|de vcs|da clinica|de clinica)(?![a-z]))|mes que vem',
   ]
     .map((x) => `(?<![a-z])(?:${x})(?![a-z])`)
     .join('|'),

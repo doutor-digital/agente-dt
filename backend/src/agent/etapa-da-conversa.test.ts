@@ -984,7 +984,8 @@ test('r5 (2): frases de ataque — o «sim» que vem com ressalva NÃO aceita; o
   // ficavam recusadas à toa na r4
   assert.equal(aceita('Pode marcar. Me manda as informações do endereço'), true, 'informações do endereço');
   assert.equal(aceita('Pode marcar. Segue as informações: Maria Souza, CPF 000.000.000-00'), true, 'segue as informações');
-  assert.equal(aceita('Fechado, vou esperar a confirmação'), true, 'vou esperar a confirmação');
+  assert.equal(aceita('Fechado, vou esperar a sua confirmação'), true, 'vou esperar a sua confirmação');
+  assert.equal(aceita('Fechado, vou esperar a confirmação'), false, 'r7: sem dizer de quem, zera');
   assert.equal(aceita('Sim, vou esperar o seu retorno'), true, 'vou esperar o retorno');
   assert.equal(aceita('Pode ser quinta, se for melhor pra vocês'), true, 'se for melhor pra vocês');
   assert.equal(aceita('Sim, se for mais fácil pra clínica'), true, 'se for mais fácil pra clínica');
@@ -1043,7 +1044,7 @@ test('r6 (2): «infelizmente» e «impossível» soltos e «não posso pagar» N
 
 test('r6 (3): «vou esperar a confirmação/retorno» só vale quando quem responde é a clínica', () => {
   const q = 'Posso reservar quinta às 14h?';
-  assert.equal(aceitaR6('Sim, vou esperar a confirmação', q), true);
+  assert.equal(aceitaR6('Sim, vou esperar a confirmação', q), false, 'r7: sem dizer de quem é a confirmação, zera');
   assert.equal(aceitaR6('Sim, vou esperar o retorno de vocês', q), true);
   assert.equal(aceitaR6('Sim, vou esperar a resposta da clínica', q), true);
   assert.equal(aceitaR6('Sim, vou esperar a resposta do meu marido', q), false);
@@ -1057,8 +1058,8 @@ test('r6 (4): «preciso das informações antes» / «quero as informações ant
   assert.equal(aceitaR6('Sim, quero as informações antes', q), false);
   assert.equal(aceitaR6('Sim, preciso de informações antes de pagar', q), false);
   assert.equal(aceitaR6('Pode marcar. Me manda as informações do endereço', q), true);
-  assert.equal(aceitaR6('Sim, quero as informações do endereço', q), true);
-  assert.equal(aceitaR6('Sim, preciso das informações para a consulta', q), true);
+  assert.equal(aceitaR6('Sim, quero as informações do endereço', q), false, 'r7: quero as informações zera, com ou sem «antes»');
+  assert.equal(aceitaR6('Sim, preciso das informações para a consulta', q), false, 'r7');
 });
 
 test('r6 (5): «quinta não tem como» e «quinta eu sempre trabalho, não posso» derrubam o aceite da quinta', () => {
@@ -1110,8 +1111,8 @@ function aceitaouSemContexto(f: string): boolean {
 
 test('r6 (revisão): «vou esperar» só cai quando a resposta é de pessoa da família; «se der certo na quinta» não é ressalva; 29/02 sem ano', () => {
   const q = 'Posso reservar quinta às 14h?';
-  assert.equal(aceitaR6('Sim, vou esperar a confirmação do agendamento', q), true);
-  assert.equal(aceitaR6('Sim, vou esperar a ligação da Sofia', q), true);
+  assert.equal(aceitaR6('Sim, vou esperar a confirmação do agendamento', q), false, 'r7');
+  assert.equal(aceitaR6('Sim, vou esperar a ligação da Sofia', q), false, 'r7');
   assert.equal(aceitaR6('Sim, vou esperar o retorno da minha esposa', q), false);
   assert.equal(aceitaR6('Sim, vou esperar a resposta do meu chefe', q), false);
   assert.equal(aceitaR6('Sim, se der certo na quinta às 14h', q), true);
@@ -1135,9 +1136,9 @@ test('r6 (2ª revisão): «mas» sem oração vazia; trocar de vaga e recusar a 
   // ordinal: «a segunda» escolhe uma das opções; recusar OUTRA não derruba
   assert.equal(aceitaR6('a segunda, mas quinta não posso', 'Tenho quinta às 14h, sexta às 9h ou sexta às 10:30. Qual prefere?'), true);
   assert.equal(aceitaR6('Sim, preciso da informação antes', q), false);
-  assert.equal(aceitaR6('Sim, quero as informações do endereço antes de ir', q), true);
-  assert.equal(aceitaR6('Sim, vou esperar a confirmação do meu agendamento', q), true);
-  assert.equal(aceitaR6('Sim, vou esperar a confirmação da minha consulta', q), true);
+  assert.equal(aceitaR6('Sim, quero as informações do endereço antes de ir', q), false, 'r7');
+  assert.equal(aceitaR6('Sim, vou esperar a confirmação do meu agendamento', q), false, 'r7');
+  assert.equal(aceitaR6('Sim, vou esperar a confirmação da minha consulta', q), false, 'r7');
   assert.equal(aceitaR6('Sim, vou esperar a resposta da minha esposa', q), false);
 });
 
@@ -1155,4 +1156,22 @@ test('r6 (3ª revisão): compromisso não é recusa; «sim» a duas propostas; r
   assert.equal(aceitaR6('Sim. Não posso pagar', q), true);
   // escolha que não casa nenhuma vaga («quinta às 9h», o 9h só existe na sexta) seguida de recusa
   assert.equal(aceitaR6('quinta às 9h. Mas quinta não posso', 'Qual prefere?'), false);
+});
+
+test('r7: «vou esperar…» zera salvo se nada vem depois ou se quem responde é a clínica; «informações» sem «antes»; «vou deixar por enquanto» / «volto a falar»', () => {
+  const q = 'Posso reservar quinta às 14h?';
+  for (const f of ['Sim, vou esperar a resposta dele', 'Sim, vou esperar a resposta do convênio', 'Sim, vou esperar a resposta da empresa', 'Sim, vou esperar a resposta do meu namorado', 'Sim, vou esperar a confirmação do meu trabalho', 'Sim, vou esperar a resposta da minha tia', 'Sim, vou esperar a resposta do meu marido'])
+    assert.equal(aceitaR6(f, q), false, f);
+  for (const f of ['Sim, vou esperar a confirmação de vocês', 'Fechado, vou esperar a sua confirmação', 'Sim, vou esperar o retorno de vocês', 'Sim, vou esperar a resposta da clínica', 'Sim, vou esperar', 'Sim, vou esperar então', 'Sim, vou esperar vocês'])
+    assert.equal(aceitaR6(f, q), true, f);
+  for (const f of ['Sim, preciso das informações', 'Sim, quero as informações primeiro', 'Sim, preciso das informações do valor antes'])
+    assert.equal(aceitaR6(f, q), false, f);
+  for (const f of ['Pode marcar. Me manda as informações do endereço', 'Pode marcar. Segue as informações: Maria Souza, CPF 000.000.000-00'])
+    assert.equal(aceitaR6(f, q), true, f);
+  assert.equal(aceitaR6('acho que vou deixar por enquanto… qq coisa volto a falar com você, obg pelas informações', q), false);
+  for (const f of ['Sim, vou esperar 😊', 'Sim, vou esperar!', 'Sim, vou esperar então 🙏', 'Sim, vou esperar você', 'Sim, vou esperar vc']) assert.equal(aceitaR6(f, q), true, f);
+  assert.equal(aceitaR6('Sim, vou deixar pra depois', q), false);
+  assert.equal(aceitaR6('Sim, volto a falar com vocês', q), false);
+  // quem deixa só o pagamento, ou fala do que já foi dito, segue aceitando
+  assert.equal(aceitaR6('Sim, quinta às 14h. Obrigado pelas informações', q), true);
 });
