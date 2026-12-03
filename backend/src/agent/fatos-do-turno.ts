@@ -55,6 +55,17 @@ export function horariosDoResultado(resultado: string): string[] {
   return [...m[2].matchAll(/\b(\d{1,2}):(\d{2})\b/g)].map((h) => `${m[1]} ${h[1].padStart(2, '0')}:${h[2]}`);
 }
 
+/** A consulta já foi marcada em turno ANTERIOR do thread (a última marcação/cancelamento decide): o «Consulta marcada…» da ferramenta é prova. */
+export function marcadaEmTurnoAnterior(resultados: readonly string[]): boolean {
+  let marcada = false;
+  for (const r of resultados) {
+    const t = String(r ?? '').trim();
+    if (RESPOSTA_QUE_MARCA.test(t)) marcada = true;
+    else if (/^Consulta de .+ cancelada/.test(t)) marcada = false;
+  }
+  return marcada;
+}
+
 const SINAL_GERADO = /^(?:Link de pagamento do sinal de R\$\s*([\d.,]+)|Pix do sinal de R\$\s*([\d.,]+) gerado)/;
 
 /** Os fatos que o RESULTADO de uma ferramenta prova (puro: o teste confere cada frase). */

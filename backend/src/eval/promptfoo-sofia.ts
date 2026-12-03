@@ -4,6 +4,7 @@ import { recarregarAutomacoes } from '../lib/automacoes-estado.js';
 import { prisma } from '../lib/prisma.js';
 import { createChatModel } from '../services/openai.service.js';
 import { BANCO } from './banco.js';
+import { carregarCasosLocaisSePedido } from './voltar-no-tempo/dourado.js';
 import { criarClassificador, type Classificar } from './classificador-marcacao.js';
 import type { OutraUnidade } from './checks.js';
 import { mensagensDaJuiza, saidaLegivel, usoParaPromptfoo, type MetadadosDaSofia, type TokenUsageDoPromptfoo } from './promptfoo-casos.js';
@@ -53,12 +54,16 @@ export type RespostaDoProvedor =
  * como `error` — o Promptfoo conta como ERRO, separado de REPROVADO, para ninguém confundir "a Sofia
  * errou" com "a rodada não aconteceu".
  */
+let casosDouradosDoDisco: ReturnType<typeof carregarCasosLocaisSePedido> | undefined;
+
 export async function respostaDaSofia(
   idDoCaso: string,
   opts: { promptDaUnidade?: boolean } = {},
 ): Promise<RespostaDoProvedor> {
-  const caso = BANCO.find((c) => c.id === idDoCaso);
-  if (!caso) return { error: `caso "${idDoCaso}" não existe em eval/banco.ts` };
+  // os casos dourados são lidos do disco UMA vez por processo (o Promptfoo chama esta função a cada caso)
+  casosDouradosDoDisco ??= carregarCasosLocaisSePedido();
+  const caso = [...BANCO, ...casosDouradosDoDisco].find((c) => c.id === idDoCaso);
+  if (!caso) return { error: `caso "${idDoCaso}" não existe em eval/banco.ts nem nos casos dourados locais (~/.vnt-casos, só com VNT_CASOS=1)` };
 
   // As automações por unidade (ex.: `prompt-da-unidade`, ligada em Porto e Imperatriz) vêm da tabela `unit_automacoes`, que só
   // é lida na 1ª consulta — e essa 1ª consulta responde com o mapa ainda vazio. Sem esperar a leitura aqui, o 1º caso da rodada
