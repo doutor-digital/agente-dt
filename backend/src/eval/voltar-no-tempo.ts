@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 
-import { MOTIVOS, casoDouradoDe, salvarCaso, type Motivo } from './voltar-no-tempo/dourado.js';
+import { ID_VALIDO, MOTIVOS, casoDouradoDe, salvarCaso, type Motivo } from './voltar-no-tempo/dourado.js';
 import { saverDeDump, saverPostgresSomenteLeitura, sqlDeExportacao, exigirBancoSomenteLeitura, type DumpDaThread, type SaverSomenteLeitura } from './voltar-no-tempo/fonte.js';
 import { HOSTS_DE_IA, instalarGuardaDeRede } from './voltar-no-tempo/guarda-de-rede.js';
 import { anonimizar, nomesDaConversa } from './voltar-no-tempo/anonimizar.js';
@@ -45,6 +45,15 @@ const threadId = opt('thread') ?? (opt('unidade') && opt('lead') ? threadIdDe(op
 if (!threadId) sair('Diga a conversa: --thread <id> ou --unidade <slug> --lead <id>.');
 const info = unidadeDaThread(threadId);
 if (!info) sair(`thread fora do formato unit-<slug>-lead-<id>: ${threadId}`);
+
+// --salvar-caso: confere TUDO antes de ler a thread e de gastar uma chamada de modelo
+const motivo = opt('motivo') as Motivo | undefined;
+if (flag('salvar-caso')) {
+  if (!motivo || !MOTIVOS.includes(motivo)) sair(`--salvar-caso exige --motivo ${MOTIVOS.join('|')}`);
+  if (!opt('porque')) sair('--salvar-caso exige --porque "o que a clínica reclamou, em uma frase"');
+  if (!ID_VALIDO.test(`vnt-${info.slug}`)) sair(`slug «${info.slug}» não serve para nome de arquivo (só minúsculas, dígitos e hífen)`);
+  if (motivo === 'outro' && todos('contem').length + todos('nao-contem').length === 0) sair('--motivo outro exige --contem e/ou --nao-contem (um caso sem regra nunca reprova)');
+}
 
 if (flag('exportar-sql')) {
   console.log(sqlDeExportacao(threadId));
@@ -95,7 +104,8 @@ if (!flag('sem-modelo')) {
   nova = await repetirTurno({
     mensagens: desde === 'turno' ? escolhida.mensagensDoTurno : escolhida.mensagensAntes,
     leadId: passos[passos.length - 1].leadId || Number(info.leadId),
-    gravadas: gravadasDe(finais),
+    // só o que existia até a resposta escolhida (a agenda de DEPOIS não pode voltar no replay)
+    gravadas: gravadasDe(escolhida.mensagensAteAResposta),
     deps,
   });
   if (guarda.bloqueadas.length > 0) console.error(`aviso: saída HTTP barrada para: ${[...new Set(guarda.bloqueadas)].join(', ')}`);
@@ -126,14 +136,11 @@ const relatorio = montarRelatorio({
 });
 
 console.log(flag('json') ? JSON.stringify(relatorio, null, 2) : renderTexto(relatorio));
-console.log(`\nescritas tentadas no checkpoint real: ${saver.tentativasDeEscrita} (esperado: 0)`);
+// stderr: com --json o stdout continua sendo JSON puro
+console.error(`escritas tentadas no checkpoint real: ${saver.tentativasDeEscrita} (esperado: 0)`);
 
 if (flag('salvar-caso')) {
-  const motivo = opt('motivo') as Motivo | undefined;
-  if (!motivo || !MOTIVOS.includes(motivo)) sair(`--salvar-caso exige --motivo ${MOTIVOS.join('|')}`);
-  const porque = opt('porque');
-  if (!porque) sair('--salvar-caso exige --porque "o que a clínica reclamou, em uma frase"');
-  const caso = casoDouradoDe({ threadId, resposta: escolhida, motivo, porque, nomes, naoContem: todos('nao-contem'), contem: todos('contem') });
+  const caso = casoDouradoDe({ threadId, resposta: escolhida, motivo: motivo!, porque: opt('porque')!, nomes, naoContem: todos('nao-contem'), contem: todos('contem') });
   console.log(`caso dourado salvo em ${salvarCaso(caso)} — REVISE o arquivo (anonimização é melhor esforço) antes do commit`);
 }
 

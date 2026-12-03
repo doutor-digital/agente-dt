@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import axios from 'axios';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -435,6 +435,35 @@ test('anonimizar: nomes que a conversa revelou (ferramenta, «meu nome é» e «
   assert.deepEqual(anonimizarObjeto({ nome: 'Joana', x: ['Lima 63 99999-1234'] }, nomes), { nome: '[NOME]', x: ['[NOME] [TELEFONE]'] });
 });
 
+test('anonimizar: não engole «e quero…», dia da semana nem cidade como se fossem nome', () => {
+  const nomes = nomesDaConversa([
+    new HumanMessage('meu nome é João e quero agendar'),
+    new HumanMessage('aqui é a Maria e preciso de horário'),
+    new HumanMessage('aqui é de Salto'),
+    new AIMessage('Perfeito, Quarta-feira às 14h fica bom? Combinado, Amanhã então.'),
+    new AIMessage('Certo, Pix ou na clínica?'),
+  ]);
+  assert.deepEqual([...nomes].sort(), ['João', 'Maria']);
+  const t = anonimizar('quero agendar quarta-feira em Salto, preciso de horário, Maria e João', nomes);
+  assert.equal(t, 'quero agendar quarta-feira em Salto, preciso de horário, [NOME] e [NOME]');
+});
+
+test('repetir: as ferramentas gravadas são só as de ANTES da resposta escolhida — a agenda de depois não volta no replay', async () => {
+  const saver = new SaverSomenteLeitura(await threadDeTeste());
+  const passos = await listarHistorico(saver, THREAD);
+  const respostas = respostasDaThread(passos);
+  // a resposta 1 (primeira) é anterior à consulta de agenda da resposta 2: nada gravado ainda
+  assert.deepEqual(gravadasDe(respostas[0].mensagensAteAResposta), []);
+  // a resposta 2 inclui a consulta do próprio turno
+  assert.deepEqual(gravadasDe(respostas[1].mensagensAteAResposta).map((g) => g.nome), ['consultar_horarios']);
+  // repetir a resposta 1 com a agenda do FUTURO (a conversa inteira) devolveria dado de depois — com a lista certa devolve «sem dado»
+  const modelo = () => modeloEnsaiado([chamada('consultar_horarios', { data: '2026-12-04' }, 'x'), new AIMessage('vou conferir')]);
+  const certa = await repetirTurno({ mensagens: respostas[0].mensagensDoTurno, gravadas: gravadasDe(respostas[0].mensagensAteAResposta), deps: depsDe(modelo()) });
+  assert.equal(certa.chamadas[0].origem, 'sem-dado');
+  const futuro = await repetirTurno({ mensagens: respostas[0].mensagensDoTurno, gravadas: gravadasDe(passos[passos.length - 1].mensagens), deps: depsDe(modelo()) });
+  assert.equal(futuro.chamadas[0].origem, 'gravado', 'prova de que a lista inteira vazaria o futuro (é por isso que o CLI não a usa)');
+});
+
 test('relatório: conferências de código sobre a resposta — marcou sem marcar e horário que ninguém disse', () => {
   assert.deepEqual(conferenciasDe('Pronto, marquei sua consulta para amanhã às 14h!', [], ['quero marcar']).map((f) => f.regra), ['marcou_sem_marcar', 'horario_inventado']);
   assert.deepEqual(conferenciasDe('Pronto, marquei sua consulta!', ['agendar_consulta'], []).map((f) => f.regra), []);
@@ -515,17 +544,34 @@ test('caso dourado: vira um Caso do banco, anonimizado, terminando na fala do pa
 
 test('caso dourado: arquivo torto reprova na leitura; motivo traduz em regra de checks.ts; diretório que não existe = nenhum caso', () => {
   assert.throws(() => validarCaso({}, 'x.json'), /x\.json: falta «id»/);
-  const base = { id: 'a', titulo: 't', unidade: 'u', porque: 'p', historico: [{ de: 'paciente', texto: 'oi' }], espera: {}, origem: { thread: 'unit-u-lead-1' } };
+  const base = { id: 'a', titulo: 't', unidade: 'u', porque: 'p', historico: [{ de: 'paciente', texto: 'oi' }], espera: { semHorarioInventado: true }, origem: { thread: 'unit-u-lead-1' } };
   validarCaso(base);
   assert.throws(() => validarCaso({ ...base, historico: [{ de: 'sofia', texto: 'oi' }] }), /terminar numa fala do paciente/);
   assert.throws(() => validarCaso({ ...base, espera: { inventada: true } }), /regra desconhecida/);
   assert.throws(() => validarCaso({ ...base, origem: {} }), /origem\.thread/);
+  assert.throws(() => validarCaso({ ...base, espera: {} }), /sem nenhuma regra/);
   assert.deepEqual(esperaDoMotivo('horario-inventado'), { semHorarioInventado: true, naoTransfere: true });
   assert.deepEqual(esperaDoMotivo('outro'), {});
   assert.deepEqual(MOTIVOS, ['marcou-sem-marcar', 'horario-inventado', 'outro']);
   assert.deepEqual(carregarCasosDourados(join(tmpdir(), 'nao-existe-vnt-xyz')), []);
   // os casos dourados que estiverem commitados no repositório têm de ser válidos (senão o `npm run eval` quebra)
   assert.doesNotThrow(() => carregarCasosDourados(DIRETORIO_DOURADOS));
+
+  // arquivo torto: estrito estoura (CI); tolerante pula com aviso e deixa os outros casos rodarem (eval/Promptfoo)
+  const dir = mkdtempSync(join(tmpdir(), 'vnt-torto-'));
+  const erroAntes = console.error;
+  const avisos: string[] = [];
+  try {
+    writeFileSync(join(dir, 'bom.json'), JSON.stringify(base));
+    writeFileSync(join(dir, 'torto.json'), '{ nao e json');
+    assert.throws(() => carregarCasosDourados(dir), /JSON/);
+    console.error = (m: string) => void avisos.push(String(m));
+    assert.deepEqual(carregarCasosDourados(dir, { estrito: false }).map((c) => c.id), ['a']);
+    assert.ok(avisos.some((a) => /torto\.json ignorado/.test(a)), avisos.join('|'));
+  } finally {
+    console.error = erroAntes;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('caso dourado: o histórico em turnos pula ferramenta e fala vazia, e tira o bloco <conversa_oficial>', () => {

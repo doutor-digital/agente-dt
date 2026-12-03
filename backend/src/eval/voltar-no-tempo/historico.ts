@@ -97,6 +97,8 @@ export interface RespostaDaThread {
   checkpointAntes: string;
   /** O primeiro checkpoint em que a fala do paciente deste turno aparece (o começo do turno). */
   checkpointDoTurno: string;
+  /** Tudo até a resposta (exclusive), com as ferramentas do próprio turno: de onde saem os resultados gravados que o replay pode reutilizar (nada do que veio DEPOIS). */
+  mensagensAteAResposta: BaseMessage[];
   /** O estado antes da resposta: tudo o que o modelo tinha na mão (inclui ferramentas já executadas no turno). */
   mensagensAntes: BaseMessage[];
   /** O estado no começo do turno: termina na fala do paciente. O modelo decide de novo as ferramentas. */
@@ -173,6 +175,7 @@ export function respostasDaThread(passos: PassoDoHistorico[]): RespostaDaThread[
       checkpointDaResposta: passo.checkpointId,
       checkpointAntes: antes.checkpointId,
       checkpointDoTurno: doTurno.checkpointId,
+      mensagensAteAResposta: passo.mensagens.slice(0, posNaLista),
       mensagensAntes: antesDaResposta,
       mensagensDoTurno,
       ferramentasDoTurno: ferramentasEntre(passo.mensagens, iHumano + 1, posNaLista),

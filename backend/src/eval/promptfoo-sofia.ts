@@ -4,6 +4,7 @@ import { recarregarAutomacoes } from '../lib/automacoes-estado.js';
 import { prisma } from '../lib/prisma.js';
 import { createChatModel } from '../services/openai.service.js';
 import { BANCO } from './banco.js';
+import { carregarCasosDourados } from './voltar-no-tempo/dourado.js';
 import { criarClassificador, type Classificar } from './classificador-marcacao.js';
 import type { OutraUnidade } from './checks.js';
 import { mensagensDaJuiza, saidaLegivel, usoParaPromptfoo, type MetadadosDaSofia, type TokenUsageDoPromptfoo } from './promptfoo-casos.js';
@@ -57,7 +58,7 @@ export async function respostaDaSofia(
   idDoCaso: string,
   opts: { promptDaUnidade?: boolean } = {},
 ): Promise<RespostaDoProvedor> {
-  const caso = BANCO.find((c) => c.id === idDoCaso);
+  const caso = [...BANCO, ...carregarCasosDourados(undefined, { estrito: false })].find((c) => c.id === idDoCaso);
   if (!caso) return { error: `caso "${idDoCaso}" não existe em eval/banco.ts` };
 
   // As automações por unidade (ex.: `prompt-da-unidade`, ligada em Porto e Imperatriz) vêm da tabela `unit_automacoes`, que só

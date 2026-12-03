@@ -16,7 +16,7 @@ import { rodarBanco, type ResultadoDoCaso } from './runner.js';
  */
 
 // o banco fixo + os casos dourados guardados por `voltar-no-tempo` (src/eval/casos-dourados/*.json)
-const BANCO = [...BANCO_FIXO, ...carregarCasosDourados()];
+const BANCO = [...BANCO_FIXO, ...carregarCasosDourados(undefined, { estrito: false })];
 
 const argv = process.argv.slice(2);
 const opt = (nome: string): string | undefined => {

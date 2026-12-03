@@ -10,7 +10,21 @@ import { textoDeConteudo } from './historico.js';
 
 const CAMPOS_DE_NOME = new Set(['nome', 'name', 'nomecompleto', 'nome_completo', 'nomepaciente', 'nome_paciente', 'paciente', 'responsavel']);
 /** Palavras que não são nome nem depois de «meu nome é». */
-const NAO_E_NOME = new Set(['de', 'da', 'do', 'dos', 'das', 'e', 'a', 'o', 'um', 'uma', 'com', 'para', 'por', 'em', 'na', 'no']);
+const NAO_E_NOME = new Set(['de', 'da', 'do', 'dos', 'das', 'e', 'a', 'o', 'um', 'uma', 'com', 'para', 'por', 'em', 'na', 'no', 'que', 'quero', 'preciso', 'gostaria', 'queria', 'sou', 'estou', 'tenho', 'vou']);
+/** Palavra com inicial maiúscula que NÃO é nome de pessoa («Perfeito, Quarta-feira às 14h», «aqui é de Salto»). Comparada sem acento e sem caixa. */
+const MAIUSCULA_QUE_NAO_E_NOME = new Set([
+  'domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'amanha', 'hoje', 'ontem', 'janeiro', 'fevereiro', 'marco', 'abril', 'maio',
+  'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro', 'pix', 'doutor', 'doutora', 'dr', 'dra', 'hernia', 'clinica', 'sofia',
+  'obrigada', 'obrigado', 'certo', 'perfeito', 'combinado', 'pronto', 'beleza', 'claro', 'otimo', 'show', 'tudo', 'bem', 'bom', 'boa', 'dia', 'tarde', 'noite',
+  'whatsapp', 'kommo', 'brasil', 'ok',
+]);
+const semAcento = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+/** Todas as palavras do candidato são nome possível? Uma só palavra comum (dia da semana, «Pix»…) descarta o candidato inteiro. */
+const ehNomeDePessoa = (candidato: string) =>
+  candidato
+    .split(/[\s-]+/)
+    .filter((p) => p && !NAO_E_NOME.has(p.toLowerCase()))
+    .every((p) => !MAIUSCULA_QUE_NAO_E_NOME.has(semAcento(p)));
 
 const escapar = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -42,12 +56,16 @@ export function nomesDaConversa(mensagens: BaseMessage[]): string[] {
   for (const m of mensagens) {
     if (m.getType() === 'ai') for (const c of (m as { tool_calls?: Array<{ args?: unknown }> }).tool_calls ?? []) varrer(c.args);
     if (m.getType() === 'ai') {
-      for (const x of textoDeConteudo(m.content).matchAll(NOME_DEPOIS_DA_VIRGULA)) if (ANTES_DO_NOME.test(x[1])) achados.push(x[2]);
+      for (const x of textoDeConteudo(m.content).matchAll(NOME_DEPOIS_DA_VIRGULA)) if (ANTES_DO_NOME.test(x[1]) && ehNomeDePessoa(x[2])) achados.push(x[2]);
     }
     if (m.getType() === 'human') {
       const t = textoDeConteudo(m.content);
-      const re = /(?:meu nome (?:é|e)|me chamo|aqui (?:é|e) (?:a|o)?)\s+([\p{L}]+(?:\s+[\p{L}]+){0,2})/giu;
-      for (const x of t.matchAll(re)) achados.push(x[1]);
+      // «meu nome é joão e quero…»: a 1ª palavra vale em qualquer caixa; as seguintes só com inicial maiúscula (não engole «e quero agendar»)
+      const re1 = /(?:meu nome (?:é|e)|me chamo)\s+(\p{L}[\p{L}'-]+(?:\s+(?:d[aeo]s?\s+)?\p{Lu}[\p{L}'-]+){0,2})/giu;
+      // «aqui é a Maria»: o nome exige inicial maiúscula («aqui é de Salto» não é nome)
+      const re2 = /aqui (?:é|e) (?:a |o )?(\p{Lu}[\p{L}'-]+(?:\s+(?:d[aeo]s?\s+)?\p{Lu}[\p{L}'-]+){0,2})/gu;
+      for (const x of t.matchAll(re1)) if (ehNomeDePessoa(x[1])) achados.push(x[1]);
+      for (const x of t.matchAll(re2)) if (ehNomeDePessoa(x[1])) achados.push(x[1]);
     }
   }
   return juntar(achados);

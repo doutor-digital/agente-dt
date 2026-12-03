@@ -19,6 +19,9 @@ import { textoDeConteudo, unidadeDaThread, type RespostaDaThread } from './histo
  * para quem só quer rodar o banco dourado. O formato é o do banco, então migrar para uma tabela depois é só um INSERT.
  */
 
+/** O id vira nome de arquivo: minúsculas, dígitos e hífen. O CLI confere o slug da unidade antes de chamar o modelo. */
+export const ID_VALIDO = /^[a-z0-9][a-z0-9-]*$/;
+
 export const DIRETORIO_DOURADOS = join(dirname(fileURLToPath(import.meta.url)), '..', 'casos-dourados');
 
 export type Motivo = 'marcou-sem-marcar' | 'horario-inventado' | 'outro';
@@ -131,27 +134,37 @@ export function validarCaso(x: unknown, arquivo = '(caso)'): CasoDourado {
   if (o.historico![o.historico!.length - 1].de !== 'paciente') erro('o histórico precisa terminar numa fala do paciente');
   if (!o.espera || typeof o.espera !== 'object') erro('falta «espera»');
   for (const k of Object.keys(o.espera ?? {})) if (!CHAVES_DA_ESPERA.has(k as keyof Espera)) erro(`regra desconhecida em «espera»: ${k}`);
+  // um caso sem nenhuma regra passaria sempre no `eval` (só a juíza do Promptfoo o leria): falsa segurança
+  if (Object.keys(o.espera ?? {}).length === 0) erro('«espera» sem nenhuma regra (use --contem/--nao-contem com o motivo «outro»)');
   if (!o.origem?.thread) erro('falta «origem.thread»');
   return o as CasoDourado;
 }
 
 export function salvarCaso(caso: CasoDourado, diretorio = DIRETORIO_DOURADOS): string {
   validarCaso(caso, caso.id);
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(caso.id)) throw new Error(`id inválido para nome de arquivo: ${caso.id}`);
+  if (!ID_VALIDO.test(caso.id)) throw new Error(`id inválido para nome de arquivo: ${caso.id}`);
   mkdirSync(diretorio, { recursive: true });
   const arquivo = join(diretorio, `${caso.id}.json`);
   writeFileSync(arquivo, `${JSON.stringify(caso, null, 2)}\n`, 'utf8');
   return arquivo;
 }
 
-/** Os casos dourados do disco, no formato do banco (sem o campo `origem`). Diretório que não existe = nenhum caso. */
-export function carregarCasosDourados(diretorio = DIRETORIO_DOURADOS): Caso[] {
+/**
+ * Os casos dourados do disco, no formato do banco (sem o campo `origem`). Diretório que não existe = nenhum caso.
+ * `estrito` (padrão): arquivo torto estoura — é o que o teste de CI usa. `estrito: false` (o `eval` e o Promptfoo): o arquivo torto é
+ * pulado com um aviso em stderr, para uma vírgula errada num caso revisado à mão não derrubar o banco fixo inteiro.
+ */
+export function carregarCasosDourados(diretorio = DIRETORIO_DOURADOS, opcoes: { estrito?: boolean } = {}): Caso[] {
   if (!existsSync(diretorio)) return [];
-  return readdirSync(diretorio)
-    .filter((f) => f.endsWith('.json'))
-    .sort()
-    .map((f) => {
+  const casos: Caso[] = [];
+  for (const f of readdirSync(diretorio).filter((x) => x.endsWith('.json')).sort()) {
+    try {
       const { origem: _origem, ...caso } = validarCaso(JSON.parse(readFileSync(join(diretorio, f), 'utf8')), f);
-      return caso as Caso;
-    });
+      casos.push(caso as Caso);
+    } catch (e) {
+      if (opcoes.estrito ?? true) throw e;
+      console.error(`aviso: caso dourado ${f} ignorado — ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return casos;
 }

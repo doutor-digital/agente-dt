@@ -7,5 +7,5 @@ export default async function testes() {
   const { BANCO } = await tsImport('../src/eval/banco.ts', import.meta.url);
   const { carregarCasosDourados } = await tsImport('../src/eval/voltar-no-tempo/dourado.ts', import.meta.url);
   // o banco fixo + os casos guardados por `voltar-no-tempo` (src/eval/casos-dourados/*.json)
-  return testesDoBanco({ caso: process.env.PF_CASO || undefined, unidade: process.env.PF_UNIDADE || undefined }, [...BANCO, ...carregarCasosDourados()]);
+  return testesDoBanco({ caso: process.env.PF_CASO || undefined, unidade: process.env.PF_UNIDADE || undefined }, [...BANCO, ...carregarCasosDourados(undefined, { estrito: false })]);
 }
