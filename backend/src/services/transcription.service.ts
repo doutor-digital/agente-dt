@@ -25,7 +25,7 @@ export interface TranscriptionResult {
 }
 
 /** O que cada tentativa devolve: o texto, ou o erro que o chamador veria se esta fosse a única tentativa. */
-type Tentativa = { ok: true; text: string } | { ok: false; erro: Error; falha: string; retentavel: boolean };
+type Tentativa = { ok: true; text: string } | { ok: false; erro: Error; falha: string; retentavel: boolean; rejeitado?: boolean };
 
 async function tentarModelo(audio: Buffer, ext: string, apiKey: string, modelo: string, language: string, timeoutMs: number, reserva = false): Promise<Tentativa> {
   let text: string;
@@ -37,7 +37,8 @@ async function tentarModelo(audio: Buffer, ext: string, apiKey: string, modelo: 
     return { ok: false, erro, falha: erro.message.slice(0, 120), retentavel: valeTentarOutroModelo(err, performance.now() - t0) };
   }
   const motivo = reserva ? motivoDaReserva(text) : motivoDeRejeicao(text);
-  if (motivo) return { ok: false, erro: new Error(`Transcrição ininteligível (${motivo})`), falha: motivo, retentavel: true };
+  // `rejeitado`: a OpenAI RESPONDEU (200) e o texto é que não presta — a chave e a conta estão boas, só a transcrição desse áudio saiu ruim
+  if (motivo) return { ok: false, erro: new Error(`Transcrição ininteligível (${motivo})`), falha: motivo, retentavel: true, rejeitado: true };
   return { ok: true, text };
 }
 
@@ -107,9 +108,23 @@ export async function transcribeAudio(
         }
         tentativas.push({ modelo: outro, falha: t.falha });
         // SALDO/cota que aparecer no meio do caminho é o erro que vale: o chamador manda o áudio para a equipe (falha nossa), não pede ao paciente que escreva.
-        // 401/403 da RESERVA não é saldo: costuma ser «projeto sem acesso a este modelo». A chave principal funcionou, então a reserva só falhou:
-        // o áudio segue como inaudível, com o rastro «tentei também» (rotulá-lo «saldo/chave» mandaria à equipe um áudio que não era problema de saldo).
         if (t.erro instanceof FalhaDeTranscricao && t.erro.saldo) throw t.erro;
+        // 401/403 da RESERVA: depende de por que a principal falhou.
+        //  - principal com TEXTO REJEITADO (a OpenAI respondeu e o texto não presta): a chave funciona, então o 401/403 da reserva costuma ser «projeto sem
+        //    acesso a este modelo». O áudio segue como inaudível, com o rastro «tentei também» (mandá-lo à equipe como «saldo/chave» seria alarme falso)
+        //    e o João é avisado de que a reserva está sem acesso;
+        //  - principal com 503/429 (ou qualquer outra falha): NÃO sabemos se a chave presta. Um 401 «Incorrect API key» na reserva é a chave quebrada,
+        //    erro estrutural: sobe como sempre subiu (a equipe vê o áudio) em vez de mandar o paciente reenviar um áudio que nunca vai ser ouvido.
+        if (t.erro instanceof FalhaDeTranscricao && t.erro.estrutural) {
+          if (!primeira.rejeitado) throw t.erro;
+          if (/\(403\b/.test(t.erro.message)) {
+            void opsAlert({
+              chave: `transcricao:reserva-sem-acesso:${outro}`,
+              title: 'Transcrição de reserva sem acesso ao modelo',
+              message: `O modelo de reserva ${outro} recusou o áudio com 403 (projeto sem acesso). O modelo principal segue funcionando; o áudio que ele não entende fica sem segunda chance (o paciente é convidado a reenviar). Libere o ${outro} no projeto da OpenAI. Erro: ${t.erro.message.slice(0, 160)}`,
+            });
+          }
+        }
         if (!t.retentavel) break;
       }
     }
