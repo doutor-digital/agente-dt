@@ -1,4 +1,5 @@
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
+import { logger } from './logger.js';
 import assert from 'node:assert/strict';
 import {
   EVENTO_PADRAO,
@@ -111,6 +112,16 @@ async function armar(m: Montagem): Promise<void> {
   assert.equal((await clicar(m, 'lead_qualificado', 900)).tipo, 'enviado');
   m.resposta.atual = antes;
 }
+/** Um portão para segurar uma operação do armazém até o teste mandar (determinístico: nada de timers). */
+function comPortao(): { espera: Promise<void>; abrir: () => void } {
+  let abrir!: () => void;
+  const espera = new Promise<void>((r) => {
+    abrir = r;
+  });
+  return { espera, abrir };
+}
+/** Deixa as promessas pendentes avançarem até parar nos portões (várias voltas da fila de microtarefas + 1 da de macrotarefas). */
+const deixarCorrer = () => new Promise<void>((r) => setImmediate(r));
 const clicar = (m: Montagem, tipo: 'lead_qualificado' | 'agendou', conversa = 11) => registrarSinal(m.deps, { slug: 'doutor-hernia-parauapebas', caixa: 3, conversa, tipo, waba: WABA });
 
 describe('configuração por unidade', () => {
@@ -468,7 +479,8 @@ describe('o botão, em cada modo', () => {
     await armar(m);
     m.resposta.atual = { tipo: 'recusou', detalhe: 'Unsupported post request' };
     const rs = await Promise.all([clicar(m, 'lead_qualificado', 101), clicar(m, 'lead_qualificado', 102), clicar(m, 'lead_qualificado', 103)]);
-    assert.equal(rs.filter((r) => r.tipo === 'sem_config').length, 1);
+    assert.ok(rs.some((r) => r.tipo === 'sem_config'), 'o disjuntor armou');
+    assert.ok(rs.every((r) => r.tipo === 'sem_config'), 'as duas primeiras veem o disjuntor armado depois de marcar e se soltam');
     assert.deepEqual(m.armazem.linhas_.filter((l) => l.conversa !== 900), [], 'nenhuma conversa ficou «recusado» para trás');
   });
 
@@ -482,6 +494,205 @@ describe('o botão, em cada modo', () => {
     m.armazem.desfazer = falha;
     m.resposta.atual = { tipo: 'recusou', detalhe: 'ctwa_clid inválido' };
     assert.deepEqual(await clicar(m, 'lead_qualificado', 111), { tipo: 'recusada' });
+  });
+
+  it('a linha nasce «pendente» e só vira «enviado» quando a Meta CONFIRMA (o «enviado» é prova de envio)', async () => {
+    const m = montar();
+    let visto: string | undefined;
+    const original = m.deps.meta.enviar;
+    m.deps.meta.enviar = async (...a) => {
+      visto = m.armazem.linhas_.find((l) => l.conversa === 11)?.modo;
+      return original(...a);
+    };
+    assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'enviado');
+    assert.equal(visto, 'pendente', 'durante a chamada à Meta');
+    assert.equal(m.armazem.linhas_[0]!.modo, 'enviado', 'depois da confirmação');
+    // um 2º clique durante a chamada responde «já enviado» (a trava vale desde a linha «pendente»)
+    const n = montar();
+    n.deps.meta.enviar = async () => ({ tipo: 'ok' });
+    n.armazem.linhas_.push({ caixa: 3, conversa: 12, regra: REGRA_DO_SINAL('lead_qualificado'), modo: 'pendente' });
+    assert.deepEqual(await clicar(n, 'lead_qualificado', 12), { tipo: 'ja_enviado' });
+  });
+
+  it('uma linha «pendente» (outra conversa AINDA na chamada) NÃO conta como «a unidade já enviou»: a recusa solta a trava', async () => {
+    const m = montar();
+    m.armazem.linhas_.push({ caixa: 3, conversa: 900, regra: REGRA_DO_SINAL('lead_qualificado'), modo: 'pendente' });
+    m.resposta.atual = { tipo: 'recusou', detalhe: 'Unsupported post request' };
+    assert.deepEqual(await clicar(m, 'lead_qualificado', 121), { tipo: 'falhou', detalhe: 'recusou' });
+    assert.equal(m.armazem.linhas_.filter((l) => l.conversa === 121).length, 0);
+  });
+
+  it('«já enviou» é por CAIXA (a mesma chave do banco): o envio ok da caixa 3 não arma a caixa 4 da mesma unidade', async () => {
+    const m = montar();
+    await armar(m); // caixa 3
+    m.resposta.atual = { tipo: 'recusou', detalhe: 'Unsupported post request' };
+    const naCaixa4 = await registrarSinal(m.deps, { slug: 'doutor-hernia-parauapebas', caixa: 4, conversa: 131, tipo: 'lead_qualificado', waba: WABA });
+    assert.deepEqual(naCaixa4, { tipo: 'falhou', detalhe: 'recusou' }, 'a caixa 4 ainda não enviou nada: a recusa não trava');
+    assert.equal((await clicar(m, 'lead_qualificado', 132)).tipo, 'recusada', 'a caixa 3 já enviou: a recusa trava');
+  });
+
+  it('outra conversa arma o disjuntor ENQUANTO esta ainda está sendo marcada «recusado»: esta também é solta (era configuração)', async () => {
+    const m = montar();
+    await armar(m);
+    const marcarOriginal = m.armazem.marcar;
+    const portao = comPortao();
+    m.armazem.marcar = async (...a) => {
+      await portao.espera; // só termina quando o teste manda: sem timers
+      return marcarOriginal(...a);
+    };
+    m.resposta.atual = { tipo: 'recusou', detalhe: 'Unsupported post request' };
+    const lentas = [clicar(m, 'lead_qualificado', 141), clicar(m, 'lead_qualificado', 142)];
+    await deixarCorrer();
+    const terceira = await clicar(m, 'lead_qualificado', 143); // não chama marcar: arma o disjuntor
+    portao.abrir();
+    const rs = await Promise.all(lentas);
+    assert.equal(terceira.tipo, 'sem_config');
+    assert.ok(rs.every((r) => r.tipo === 'sem_config'), 'as duas que ainda eram marcadas veem o disjuntor armado');
+    assert.deepEqual(m.armazem.linhas_.filter((l) => l.conversa !== 900), [], 'nenhuma ficou «recusado» para trás');
+  });
+
+  it('REPRO 599 (1): uma conversa que se solta sozinha DURANTE a soltura do disjuntor não faz o laço pular outra (cópia da lista)', async () => {
+    const m = montar();
+    await armar(m);
+    m.resposta.atual = { tipo: 'recusou', detalhe: 'Unsupported post request' };
+    const marcarOriginal = m.armazem.marcar;
+    const portaoMarcar = comPortao();
+    m.armazem.marcar = async (...a) => {
+      await portaoMarcar.espera;
+      return marcarOriginal(...a);
+    };
+    const x = clicar(m, 'lead_qualificado', 202); // 1ª da sequência: entra na lista e fica marcando
+    await deixarCorrer();
+    m.armazem.marcar = marcarOriginal;
+    assert.equal((await clicar(m, 'lead_qualificado', 201)).tipo, 'recusada'); // 2ª, rápida: fica «recusado»; lista = [202, 201]
+    const modoOriginal = m.armazem.modoDaLinha;
+    const portaoModo = comPortao();
+    m.armazem.modoDaLinha = async (c, conv, r) => {
+      if (conv === 202) await portaoModo.espera;
+      return modoOriginal(c, conv, r);
+    };
+    const c = clicar(m, 'lead_qualificado', 203); // 3ª: arma o disjuntor e começa a percorrer a lista, parada na 202
+    await deixarCorrer();
+    portaoMarcar.abrir(); // a 202 termina de marcar, vê o disjuntor armado e se tira da lista NO MEIO do laço
+    assert.equal((await x).tipo, 'sem_config');
+    portaoModo.abrir();
+    assert.equal((await c).tipo, 'sem_config');
+    assert.deepEqual(m.armazem.linhas_.filter((l) => l.conversa !== 900), [], 'a 201 foi solta pelo disjuntor (não foi pulada)');
+  });
+
+  it('REPRO 599 (2): conversa solta (marcar falhou) e clicada DE NOVO na janela volta à lista e o disjuntor a solta', async () => {
+    const m = montar();
+    await armar(m);
+    m.resposta.atual = { tipo: 'recusou', detalhe: 'Unsupported post request' };
+    const marcarOriginal = m.armazem.marcar;
+    m.armazem.marcar = async () => {
+      throw new Error('banco passageiro');
+    };
+    assert.deepEqual(await clicar(m, 'lead_qualificado', 301), { tipo: 'falhou', detalhe: 'banco' });
+    m.armazem.marcar = marcarOriginal;
+    assert.equal((await clicar(m, 'lead_qualificado', 301)).tipo, 'recusada', '2º clique: agora marca «recusado»');
+    assert.equal((await clicar(m, 'lead_qualificado', 302)).tipo, 'recusada');
+    assert.equal((await clicar(m, 'lead_qualificado', 303)).tipo, 'sem_config');
+    assert.deepEqual(m.armazem.linhas_.filter((l) => l.conversa !== 900), [], 'a 301 foi solta pelo disjuntor');
+  });
+
+  it('REPRO 599 rodada 6: os DOIS botões recusados na MESMA conversa — o disjuntor solta os dois (a lista distingue a regra)', async () => {
+    const m = montar();
+    await armar(m);
+    m.resposta.atual = { tipo: 'recusou', detalhe: 'Unsupported post request' };
+    assert.equal((await clicar(m, 'lead_qualificado', 11)).tipo, 'recusada');
+    assert.equal((await clicar(m, 'agendou', 11)).tipo, 'recusada'); // o mesmo clique ruim: a Meta recusa os dois eventos
+    assert.equal((await clicar(m, 'lead_qualificado', 12)).tipo, 'recusada');
+    assert.equal((await clicar(m, 'lead_qualificado', 13)).tipo, 'sem_config'); // 3 CONVERSAS distintas (11, 12, 13)
+    assert.deepEqual(m.armazem.linhas_.filter((l) => l.conversa !== 900), [], 'o «agendou» da 11 também foi solto');
+  });
+
+  it('os logs «continuam recusado» não listam conversa «pendente» (ainda sendo marcada) nem a que já foi solta', async () => {
+    const m = montar();
+    await armar(m);
+    const avisos: string[] = [];
+    const espiao = mock.method(logger, 'warn', (...a: unknown[]) => {
+      avisos.push(JSON.stringify(a));
+    });
+    const marcarOriginal = m.armazem.marcar;
+    const portao = comPortao();
+    try {
+      m.resposta.atual = { tipo: 'recusou', detalhe: 'ctwa_clid inválido' };
+      m.armazem.marcar = async (...a) => {
+        await portao.espera;
+        return marcarOriginal(...a);
+      };
+      const lenta = clicar(m, 'lead_qualificado', 401); // fica «pendente»
+      await deixarCorrer();
+      m.armazem.marcar = marcarOriginal;
+      assert.equal((await clicar(m, 'lead_qualificado', 402)).tipo, 'recusada'); // esta sim fica «recusado»
+      m.resposta.atual = { tipo: 'ok' };
+      await clicar(m, 'lead_qualificado', 403); // quebra a sequência
+      portao.abrir();
+      await lenta;
+    } finally {
+      espiao.mock.restore();
+    }
+    const log = avisos.find((a) => a.includes('continuam'));
+    assert.ok(log, avisos.join('\n'));
+    assert.ok(log!.includes('3/402') && !log!.includes('3/401'), log);
+  });
+
+  it('a janela venceu sem virar configuração: o log lista as conversas da sequência que ficaram «recusado»', async () => {
+    const m = montar();
+    let agora = AGORA.getTime();
+    m.deps.agora = () => new Date(agora);
+    await armar(m);
+    const avisos: string[] = [];
+    const espiao = mock.method(logger, 'warn', (...a: unknown[]) => {
+      avisos.push(JSON.stringify(a));
+    });
+    try {
+      m.resposta.atual = { tipo: 'recusou', detalhe: 'ctwa_clid inválido' };
+      await clicar(m, 'lead_qualificado', 151);
+      agora += 11 * 60_000;
+      await clicar(m, 'lead_qualificado', 152);
+    } finally {
+      espiao.mock.restore();
+    }
+    assert.ok(avisos.some((a) => a.includes('janela de recusas seguidas venceu') && a.includes('3/151')), avisos.join('\n'));
+  });
+
+  it('a Meta confirmou mas o 1º «enviado» não gravou (banco passageiro): a 2ª tentativa grava; se as duas falharem a linha fica «pendente» e não repete', async () => {
+    const m = montar();
+    const marcarOriginal = m.armazem.marcar;
+    let chamadas = 0;
+    m.armazem.marcar = async (...a) => {
+      if (++chamadas === 1) throw new Error('banco passageiro');
+      return marcarOriginal(...a);
+    };
+    assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'enviado');
+    assert.equal(m.armazem.linhas_[0]!.modo, 'enviado', 'a 2ª tentativa gravou');
+    const n = montar();
+    n.armazem.marcar = async () => {
+      throw new Error('banco fora');
+    };
+    assert.equal((await clicar(n, 'lead_qualificado')).tipo, 'enviado');
+    assert.equal(n.armazem.linhas_[0]!.modo, 'pendente');
+    assert.deepEqual(await clicar(n, 'lead_qualificado'), { tipo: 'ja_enviado' });
+    assert.equal(n.enviados.length, 1, 'não repete');
+  });
+
+  it('a conversa solta (unidade sem envio confirmado) NÃO aparece nos logs da sequência como «recusado»', async () => {
+    const m = montar();
+    const avisos: string[] = [];
+    const espiao = mock.method(logger, 'warn', (...a: unknown[]) => {
+      avisos.push(JSON.stringify(a));
+    });
+    try {
+      m.resposta.atual = { tipo: 'recusou', detalhe: 'Unsupported post request' };
+      await clicar(m, 'lead_qualificado', 161);
+      m.resposta.atual = { tipo: 'ok' };
+      await clicar(m, 'lead_qualificado', 162);
+    } finally {
+      espiao.mock.restore();
+    }
+    assert.ok(!avisos.some((a) => a.includes('3/161') && a.includes('continuam')), avisos.join('\n'));
   });
 
   it('o INSERT da linha do chatwoot-capi gravou, a resposta se perdeu E a releitura também falhou: o log manda apagar a linha órfã (não fica calado)', async () => {
