@@ -16,9 +16,24 @@ export interface CanalInstagram {
   token: string;
   expiraEm: Date | null;
 }
+/**
+ * Uma linha do que o CRM registrou: quantas mensagens de MODELO (aprovado do WhatsApp) o CRM mandou num dia, por modelo, por status (0 enviada, 1 entregue, 2 lida, 3 falhou) e por
+ * `saiu` (a mensagem ganhou id do WhatsApp, `source_id`). `saiu = false` com status 0 é mensagem que NÃO saiu: foi recusada antes de chegar ao WhatsApp (ex.: saldo da Kapso
+ * esgotado, que o Chatwoot não consegue ler e por isso nunca marca como falha). Só agregado.
+ */
+export interface LinhaDeModeloDoCrm {
+  dia: string;
+  modelo: string;
+  idioma: string;
+  status: number;
+  saiu: boolean;
+  n: number;
+}
 /** A porta de leitura (o teste põe uma falsa). `null` = a leitura do CRM não está ligada neste servidor. */
 export interface LeitorDoCrm {
   canaisDaConta(conta: number): Promise<CanalInstagram[]>;
+  /** Os modelos enviados pelo CRM da conta entre `desde` (inclusive) e `ate` (exclusive), em UTC: pela função `metricas_modelos_dia` (só agregados, nunca texto nem telefone). */
+  modelosDaConta?(conta: number, desde: Date, ate: Date): Promise<LinhaDeModeloDoCrm[]>;
 }
 
 export type CredencialInstagram =
@@ -52,6 +67,11 @@ export function leitorDoCrmDoAmbiente(e: NodeJS.ProcessEnv = process.env): Leito
       return linhas
         .filter((l) => !!l.instagram_id && !!l.access_token)
         .map((l) => ({ instagramId: String(l.instagram_id), token: String(l.access_token), expiraEm: l.expires_at ?? null }));
+    },
+    async modelosDaConta(conta, desde, ate) {
+      const linhas = await cliente.$queryRaw<Array<{ dia: Date; modelo: string | null; idioma: string | null; status: number | null; saiu: boolean | null; n: bigint | number }>>`
+        SELECT dia, modelo, idioma, status, saiu, n FROM metricas_modelos_dia(${conta}::integer, ${desde}::timestamp, ${ate}::timestamp)`;
+      return linhas.filter((l) => !!l.modelo && l.status !== null).map((l) => ({ dia: l.dia.toISOString().slice(0, 10), modelo: String(l.modelo), idioma: l.idioma ?? '', status: Number(l.status), saiu: l.saiu !== false, n: Number(l.n) }));
     },
   };
   return leitorDoAmbiente;

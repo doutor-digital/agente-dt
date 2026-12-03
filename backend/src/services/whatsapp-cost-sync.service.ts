@@ -1,6 +1,8 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
+import { comCredencialResolvida, titularesDeWaba } from '../lib/whatsapp-credencial.js';
+import { numeroDaKapso, sincronizarCustoKapso } from '../lib/whatsapp-custo-kapso.js';
 import {
   fetchPricingAnalytics,
   fetchTemplateAnalytics,
@@ -275,21 +277,43 @@ export async function syncUnitWhatsappCosts(
 export async function syncAllUnitsWhatsappCosts(
   options: { lookbackDays?: number; dryRun?: boolean } = {},
 ): Promise<SyncUnitResult[]> {
-  const units = await prisma.unit.findMany({
-    where: {
-      isActive: true,
-      metaWabaId: { not: null },
-      metaAccessToken: { not: null },
-    },
+  // A WABA e o token vêm da regra única (`whatsapp-credencial.ts`): o que está em `units`, a WABA que a clínica conectou no CRM e os tokens do
+  // ambiente. WABA dividida entre clínicas (Petrópolis + Caxias) é sincronizada UMA vez, na titular: sem isso o custo seria gravado e somado duas vezes.
+  const ativas = await prisma.unit.findMany({
+    where: { isActive: true },
     select: { id: true, slug: true, metaWabaId: true, metaAccessToken: true },
+    orderBy: { slug: 'asc' },
   });
+  const titulares = titularesDeWaba(ativas);
+  const resolvidas = ativas.map((u) => comCredencialResolvida(u)).filter((u) => u.credencialDoWhatsapp.ok);
+  const compartilhadas = resolvidas.filter((u) => titulares.get(u.metaWabaId ?? '') !== u.slug).map((u) => u.slug);
+  if (compartilhadas.length) logger.info({ unidades: compartilhadas }, 'whatsapp-cost-sync: WABA dividida com outra unidade; sincroniza só a titular');
+  // Clínica com o número na KAPSO (caixa do CRM) ganha TAMBÉM o custo estimado pela Kapso (`whatsapp_cost_kapso_daily`, tabela à parte). O sync da Meta da WABA antiga CONTINUA:
+  // ela ainda tem tráfego cobrado e alimenta os relatórios internos de gasto. Uma tabela não sobrescreve a outra; só a API de métricas (`/v1`) escolhe a da Kapso para a tela.
+  const units = resolvidas.filter((u) => titulares.get(u.metaWabaId ?? '') === u.slug).map(({ id, slug, metaWabaId, metaAccessToken }) => ({ id, slug, metaWabaId, metaAccessToken }));
 
-  if (units.length === 0) {
-    logger.info('whatsapp-cost-sync: nenhuma Unit com metaWabaId+metaAccessToken');
+  const results: SyncUnitResult[] = [];
+  // (um número da Kapso dividido entre 2 unidades ativas é lido UMA vez, na primeira por slug: `ativas` já vem ordenada)
+  const numerosJaLidos = new Set<string>();
+  const daKapso = ativas.filter((x) => {
+    const n = numeroDaKapso(x.slug);
+    if (!n || numerosJaLidos.has(n)) return false;
+    numerosJaLidos.add(n);
+    return true;
+  });
+  for (const u of options.dryRun ? [] : daKapso) {
+    const k = await sincronizarCustoKapso(u);
+    results.push({
+      unitId: u.id, unitSlug: u.slug, ok: k.ok || k.motivo === 'em_andamento', pricingRowsUpserted: k.linhasGravadas, templateRowsUpserted: 0, totalCostUsd: 0, currency: 'USD', currencyError: null, totalVolume: k.mensagens,
+      errors: k.motivo && k.motivo !== 'em_andamento' ? [`custo pela Kapso: ${k.motivo}`] : [], dryRun: false, rowsChecked: 0, rowsCurrencyWouldChange: 0, rowsWouldCreate: 0,
+    });
+    logger.info({ unit: u.slug, ok: k.ok, mensagens: k.mensagens, linhas: k.linhasGravadas, blocos: k.blocos, motivo: k.motivo }, 'whatsapp-cost-sync: unit da Kapso processada (custo estimado)');
+  }
+  if (units.length === 0 && results.length === 0) {
+    logger.info('whatsapp-cost-sync: nenhuma Unit com WABA e token (units, CRM ou ambiente)');
     return [];
   }
 
-  const results: SyncUnitResult[] = [];
   for (const unit of units) {
     const r = await syncUnitWhatsappCosts(unit, options);
     results.push(r);

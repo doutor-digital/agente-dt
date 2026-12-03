@@ -143,13 +143,16 @@ export type EstadoDaFonte = 'ok' | 'parcial' | 'conectar' | 'erro';
 export interface Fonte {
   fonte: string;
   estado: EstadoDaFonte;
-  modo: 'ao_vivo' | 'sincronizado';
+  /** `registrado_pelo_crm` = os números são os envios que o CRM registrou (o caso dos modelos de WhatsApp de conta do aplicativo, para os quais a Meta não fornece número) */
+  modo: 'ao_vivo' | 'sincronizado' | 'registrado_pelo_crm';
   atualizadoEm: string | null;
   motivo: string | null;
   /**
    * O porquê em CÓDIGO FIXO (quem consome decide por ele, não pelo texto livre de `motivo`): `falta_credencial`, `parada` (sem dado novo há mais de 48 h),
    * `nunca_sincronizou`, `modelos_sem_dado` (a tabela de modelos está vazia: insights desligados na Meta OU nenhum envio — a API NÃO sabe qual; quem sabe é
-   * `/v1/whatsapp/modelos`, que consulta a Meta), `insights_desligados` (confirmado pela Meta), `meta_indisponivel`, `sem_endpoint` (configurada, mas a API ainda não lê), `configurada` (anúncios: token e conta existem, mas a leitura é ao vivo e ninguém falou com a Meta aqui).
+   * `/v1/whatsapp/modelos`, que consulta a Meta), `insights_desligados` (confirmado pela Meta), `modelos_conta_app_business` (a WABA é de conta do aplicativo WhatsApp
+   * Business: a Meta nunca fornece número de modelo e a API mostra os envios registrados pelo CRM), `waba_compartilhada` (a WABA é dividida com outra clínica: o custo
+   * e os modelos aparecem só na titular, para não somar duas vezes), `meta_indisponivel`, `sem_endpoint` (configurada, mas a API ainda não lê), `configurada` (anúncios: token e conta existem, mas a leitura é ao vivo e ninguém falou com a Meta aqui).
    * `null`/ausente = ok.
    */
   codigo?: string | null;

@@ -69,7 +69,7 @@ const foto = (unitId: string, d: string, followers: number | null, follows = 10,
 function semear() {
   const falso = {
     unit: {
-      findMany: async (a: any) => unidades.filter((x) => a.where.slug.in.includes(x.slug)),
+      findMany: async (a: any) => unidades.filter((x) => !a.where.slug || a.where.slug.in.includes(x.slug)),
       count: async (a: any) => unidades.filter((x) => a.where.slug.in.includes(x.slug) && (!a.where.isActive || (x as any).isActive !== false)).length,
     },
     whatsappCostDaily: { findMany: async () => [], findFirst: async () => null, groupBy: async () => [] },
@@ -96,7 +96,7 @@ const midia = (id: string, tipo: string, diasAntes: number, curtidas: number | n
 });
 
 beforeEach(() => {
-  U.aplicarConfigs([U.SEMENTE_PARAUAPEBAS, cfg(OUTRA, 2, 'CONTADOIS', 31)]);
+  U.aplicarConfigs([{ ...U.SEMENTE_PARAUAPEBAS, kapsoPhoneNumberId: null }, cfg(OUTRA, 2, 'CONTADOIS', 31)]);
   _esquecerSessoesConferidas();
   _esquecerCacheInstagram();
   _usarLeitorDoCrm({ canaisDaConta: async (conta) => (conta === 1 ? [{ instagramId: '17841400000000000', token: TOKEN_IG, expiraEm: new Date(Date.now() + 30 * 86_400_000) }] : []) });
@@ -231,7 +231,7 @@ test('variável do banco do CRM malformada: «CRM indisponível» (200), nunca 5
 test('conta do CRM com mais de 1 unidade ATIVA: nenhuma recebe o Instagram (cada uma veria os números da outra); inativa não conta; conta com uma só segue normal', async () => {
   const { situacaoDoInstagram } = await import('../lib/metricas-v1-instagram-fonte.js');
   assert.equal((await situacaoDoInstagram(PARAU)).credencial.ok, true);
-  U.aplicarConfigs([U.SEMENTE_PARAUAPEBAS, cfg(OUTRA, 2, 'CONTADOIS', 31), cfg('doutor-hernia-segunda-na-conta-1', null, 'SEGUNDA', 32)]);
+  U.aplicarConfigs([{ ...U.SEMENTE_PARAUAPEBAS, kapsoPhoneNumberId: null }, cfg(OUTRA, 2, 'CONTADOIS', 31), cfg('doutor-hernia-segunda-na-conta-1', null, 'SEGUNDA', 32)]);
   unidades.push({ id: 'u-seg', slug: 'doutor-hernia-segunda-na-conta-1', name: 'Segunda', metaWabaId: null, metaAccessToken: null, igUserId: null, igAccessToken: null });
   try {
     const s = await situacaoDoInstagram(PARAU);
