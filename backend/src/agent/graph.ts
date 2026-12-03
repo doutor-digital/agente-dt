@@ -2202,6 +2202,7 @@ export async function buildAgentGraph(
               consultaNoCartao: cartao.consultaNoCartao ?? null,
               // «paciente» só no funil de tratamento ou no status ganho (142): «Agendado» e depois dele («Não compareceu») não são
               ehPaciente: Boolean(cartao.funilTratamento) || cartao.statusId === 142,
+              etapaDoCartao: cartao.nome ?? null,
             }
           : null,
         consultaMarcada: consulta ? { quando: consulta.quando, estado: consulta.estado } : null,

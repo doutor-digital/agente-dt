@@ -503,7 +503,7 @@ test('achado 5: duas consultas no MESMO turno somam as listas (e uma de outro tu
   const dia11 = { em: '2026-12-03T14:00:05.000Z', horarios: ['2026-12-11 10:00'], traceId: 't1' };
   const junto = mesclarConsultaDeHorarios(dia10, dia11)!;
   assert.deepEqual(junto.horarios, ['2026-12-10 09:00', '2026-12-10 14:00', '2026-12-11 10:00']);
-  assert.equal(junto.em, dia11.em);
+  assert.equal(junto.em, dia10.em, 'o carimbo é o da lista mais velha que ainda contribui');
   // o paciente escolhe um horário da 1ª lista: nada o recusa
   assert.equal(horarioForaDaLista({ data: '2026-12-10', hora: '14:00' }, junto.horarios), null);
   // mesmo dia consultado de novo em OUTRO turno: a lista nova substitui a velha daquele dia (a vaga que sumiu não vale mais)
@@ -584,4 +584,59 @@ test('achado 6: os exemplos da conversa não ensinam a prometer sem chamar a fer
   for (const etapa of ['confirmar', 'qualificar'] as const) {
     assert.ok(exemplosDaEtapa(etapa, 'lead-9').length > 0);
   }
+});
+
+// ── /code-review high do #583 (segunda rodada) ───────────────────────────────────────────────────────────────────────
+test('review: a soma das listas envelhece com o horário MAIS VELHO (uma cadeia de consultas não mantém a vaga fresca)', () => {
+  const a = { em: '2026-12-03T00:00:00.000Z', horarios: ['2026-12-04 09:00'], traceId: 't1' };
+  const b = mesclarConsultaDeHorarios(a, { em: '2026-12-03T11:00:00.000Z', horarios: ['2026-12-05 09:00'], traceId: 't2' })!;
+  assert.deepEqual(b.horarios, ['2026-12-04 09:00', '2026-12-05 09:00']);
+  assert.equal(b.em, a.em, 'o carimbo é o da lista mais velha que ainda contribui');
+  // 12 h depois da mais velha a soma inteira vence (calcularEtapa: consultaVelha) e a cadeia não a renova
+  const vencida = calcularEtapa(entrada([H('x'), T('consultar_horarios', CONSULTA), A('Tenho dia 4 e 5.'), H('ainda tem?')], { consultaDeHorarios: b, agora: new Date('2026-12-03T22:00:00Z') }));
+  assert.equal(vencida.consultaVelha, true);
+  // mesmo dia consultado de novo: nada da lista velha sobra e o carimbo é o da nova
+  const c = mesclarConsultaDeHorarios(a, { em: '2026-12-03T05:00:00.000Z', horarios: ['2026-12-04 10:00'], traceId: 't3' })!;
+  assert.deepEqual(c.horarios, ['2026-12-04 10:00']);
+  assert.equal(c.em, '2026-12-03T05:00:00.000Z');
+});
+
+test('review: um adiamento de turnos atrás não bloqueia a escolha que veio DEPOIS; escolher e adiar depois continua bloqueado', () => {
+  assert.equal(aceitouOHorario(['vou ver com meu marido e te aviso', 'quinta 14h, Maria da Silva, pix'], OFERECIDOS), true);
+  assert.equal(aceitouOHorario(['pode ser às 14h', 'na verdade te confirmo mais tarde'], OFERECIDOS), false);
+  assert.equal(aceitouOHorario(['te confirmo mais tarde', 'pode marcar'], OFERECIDOS), true);
+  assert.equal(aceitouOHorario(['vou ver com meu marido e te aviso', 'Maria da Silva'], OFERECIDOS), false, 'sem escolha depois do adiamento');
+});
+
+test('review: citar o dia para RECUSÁ-LO, a data de outra coisa e a transcrição de anexo não escolhem horário', () => {
+  const datas = ['2026-12-10 09:00', '2026-12-10 14:00']; // quinta
+  assert.equal(escolheuODia('quinta eu não posso', datas, AGORA_LOCAL), false);
+  assert.equal(escolheuODia('hoje não dá, tenho compromisso', ['2026-12-03 15:00'], AGORA_LOCAL), false);
+  assert.equal(escolheuODia('estou com dor desde o dia 10', datas, AGORA_LOCAL), false);
+  assert.equal(escolheuODia('quinta não, sexta sim', ['2026-12-11 10:00'], AGORA_LOCAL), true, 'cada oração é julgada sozinha');
+  assert.equal(escolheuODia('na quinta', datas, AGORA_LOCAL), true);
+  assert.equal(escolheuODia('dia 10 fica bom', datas, AGORA_LOCAL), true);
+  // o texto lido de uma imagem/PDF nunca é fala do paciente
+  assert.equal(aceitouOHorario([`[imagem do cliente]: COMPROVANTE de Pix de quinta, dia 10, ok. Data 10/12`], datas), false);
+  assert.equal(calcularEtapa(entrada([...OFERTA, H('[imagem do cliente]: receita médica, retorno dia 10, quinta, ok')])).etapa, 'oferecer');
+});
+
+test('review: cartão em «Agendado» sem data continua sendo agendado (não vende de novo); «Não compareceu» não é', () => {
+  const agendado = calcularEtapa(entrada([H('oi'), A('Oi!'), H('posso mudar o horário?')], { cartao: { jaAgendadoOuPaciente: true, etapaDoCartao: 'Agendado' } }));
+  assert.equal(agendado.etapa, 'agendado');
+  const faltou = calcularEtapa(entrada([H('oi'), A('Oi!'), H('faltei, quero outro horário')], { cartao: { jaAgendadoOuPaciente: true, etapaDoCartao: 'Não compareceu' } }));
+  assert.notEqual(faltou.etapa, 'agendado');
+  assert.notEqual(faltou.etapa, 'paciente');
+  // cancelada: o «Agendado» que ficou no cartão não vale
+  const cancelada = calcularEtapa(entrada([H('oi')], { cartao: { jaAgendadoOuPaciente: true, etapaDoCartao: 'Agendado' }, consultaMarcada: { quando: '2026-12-10T10:30', estado: 'cancelada' } }));
+  assert.notEqual(cancelada.etapa, 'agendado');
+});
+
+test('review: comprovante só conta DEPOIS de uma oferta feita e com menos de 48 h (quando a leitura traz a hora)', () => {
+  const antes = calcularEtapa(entrada([H(COMPROVANTE), A('Recebi!'), H('quero marcar uma consulta')]));
+  assert.notEqual(antes.etapa, 'pagar', 'comprovante de uma conversa sem oferta (outro pagamento) não é sinal desta venda');
+  const velho = `${COMPROVANTE} [recebido-em:2026-11-20T10:00:00.000Z]`;
+  assert.notEqual(calcularEtapa(entrada([...OFERTA, H('pode ser 14h'), A('A taxa é R$ 50.'), H(velho)])).etapa, 'pagar', 'comprovante de 13 dias atrás');
+  const fresco = `${COMPROVANTE} [recebido-em:2026-12-03T12:00:00.000Z]`;
+  assert.equal(calcularEtapa(entrada([...OFERTA, H('pode ser 14h'), A('A taxa é R$ 50.'), H(fresco)])).etapa, 'pagar');
 });
