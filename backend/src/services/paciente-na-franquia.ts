@@ -33,6 +33,8 @@ export interface PacienteNaFranquia {
   emTratamento: boolean;
   /** o próximo agendamento ainda de pé (agendado ou confirmado), de qualquer categoria */
   proximo: AgendamentoNaFranquia | null;
+  /** o próximo ainda de pé que é avaliação/retorno (pula as sessões): quem está em tratamento sempre tem sessão antes da consulta */
+  proximaConsulta: AgendamentoNaFranquia | null;
   /** a consulta (avaliação/retorno) atendida mais recente, dentro de JANELA_ATENDIDA_DIAS */
   ultimaConsultaAtendida: AgendamentoNaFranquia | null;
 }
@@ -83,6 +85,7 @@ export function resumirPaciente(
     idClient,
     emTratamento: treatments.some(tratamentoAberto),
     proximo: deFuturo[0]?.a ?? null,
+    proximaConsulta: deFuturo.find(({ a }) => a.consulta)?.a ?? null,
     ultimaConsultaAtendida: atendidas[0]?.a ?? null,
   };
 }

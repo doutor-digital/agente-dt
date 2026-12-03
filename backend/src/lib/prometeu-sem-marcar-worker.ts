@@ -339,11 +339,14 @@ async function tratarUnidade(unit: Unit, itens: Candidata[], estado: Estado, orc
     if (!ev.marcouNoRastro && !ev.vinculoFuturo && ev.cartaoComConsulta === false && unit.spineEnabled) {
       // null = não achou o paciente pelo telefone, ou a franquia não respondeu (a busca engole o erro)
       const p = await pacienteNaFranquia(unit, c.leadId, [cartao?.name, c.contato], c.telefone).catch(() => null);
-      // Em EM TRATAMENTO o paciente sempre tem sessão pela frente: ela não prova a consulta prometida (só avaliação/retorno).
-      ev.franquiaComConsulta = p ? (emTratamento ? !!p.proximo?.consulta : !!p.proximo) : null;
+      // Em EM TRATAMENTO o paciente sempre tem sessão pela frente: ela não prova a consulta prometida (só avaliação/retorno, mesmo
+      // que venha depois da sessão).
+      ev.franquiaComConsulta = p ? (emTratamento ? !!p.proximaConsulta : !!p.proximo) : null;
     }
 
-    const decisao = decidir(ev);
+    const decisaoBase = decidir(ev);
+    // No papel, quem revisa precisa ver que o cartão estava EM TRATAMENTO e que a sessão da franquia não contou como prova.
+    const decisao = emTratamento ? { ...decisaoBase, motivo: `${decisaoBase.motivo} [EM TRATAMENTO: sessão da franquia não conta]` } : decisaoBase;
     // Uma linha por promessa na tela: o dia prometido e quando ela disse ("promessa sexta 09/10 · dita 05/10 15:52").
     const dita = instanteNoFuso(c.criadaEm, tz);
     const alvo = `promessa ${c.promessa.quando ?? 'sem dia/hora'} · dita ${dita.slice(8, 10)}/${dita.slice(5, 7)} ${dita.slice(11, 16)}`;

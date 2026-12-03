@@ -10,7 +10,7 @@
  *  - resgate, lead 27774111 (Sergio): "Sua consulta está reservada pra quarta-feira, 07/10, às 10h" —
  *    a equipe marcou à mão às 11h, e só descobriu porque leu a conversa.
  *
- * Este arquivo é PURO (sem banco, sem Kommo): o detector de frases e a decisão de avisar. Quem lê o
+ * Este arquivo é PURO (sem banco, sem Kommo; só lê a constante `ETAPA` de `franquia-move.ts`): o detector de frases e a decisão de avisar. Quem lê o
  * banco e escreve no Kommo é `prometeu-sem-marcar-worker.ts`.
  *
  * COMO O DETECTOR PENSA
