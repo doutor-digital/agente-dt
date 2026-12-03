@@ -1750,6 +1750,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     quandoVazio: 'seco',
     arquivo: 'src/lib/chatwoot-ia.ts',
   },
+  {
+    id: 'extensao-whatsapp',
+    chave: 'EXTENSAO_WHATSAPP_SLUGS',
+    nome: 'Extensão «Doutor Digital no WhatsApp Web»',
+    oQueFaz:
+      'Libera o painel lateral da extensão do Chrome para a recepção da unidade: ao lado da conversa aberta no WhatsApp Web mostra o cartão do paciente (lead novo ou paciente, etapa no CRM, avaliação e sessões na franquia, se a IA está ativa) e tem os botões «Pausar IA nesta conversa» e «Religar IA». Desligada, ninguém da unidade consegue entrar e as sessões abertas caem na hora.',
+    pegadinha:
+      'A extensão NUNCA envia mensagem, nunca clica nem digita no WhatsApp e nunca lê o texto das mensagens nem a lista de conversas (risco de banimento do número): só diz qual conversa está aberta. A única escrita é a pausa/religar da IA, a MESMA etiqueta «ia-pausada» do CRM, em conversa da própria unidade. O login é o do CRM da clínica (token próprio, 30 dias, revogável em /api/extensao/tokens). Só unidade do CRM novo (Chatwoot): unidade do Kommo ainda não tem o cartão. Precisa de EXTENSAO_IDS no servidor (o id fixo da extensão) para o navegador aceitar a origem.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/controllers/extensao.controller.ts',
+  },
 ] as const;
 
 const PORCHAVE = new Map(AUTOMACOES.map((a) => [a.chave, a]));

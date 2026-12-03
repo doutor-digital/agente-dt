@@ -1,0 +1,332 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Request, Response } from 'express';
+import type { Unit } from '@prisma/client';
+import { criarExtensao, type DepsDaExtensao } from './extensao.controller.js';
+import { armazemEmMemoria, crmDeMentira } from '../lib/extensao-apoio-teste.js';
+import type { ConversaCw } from '../lib/extensao-conversa.js';
+import type { PortaDaPausa } from '../lib/chatwoot-pausa.js';
+import type { ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
+
+const ID_EXT = 'abcdefghijklmnopabcdefghijklmnop';
+process.env.EXTENSAO_IDS = ID_EXT;
+
+const unidade = (slug: string, id: string): Unit => ({ id, slug, name: `Clínica ${slug}`, isActive: true, pausaAte: null, pausaDesde: null }) as unknown as Unit;
+const UNITS = [unidade('clinica-a', 'ua'), unidade('clinica-b', 'ub')];
+const ctxDe = (conta: number): ContextoChatwoot => ({ conta: { url: 'https://crm.exemplo', conta, token: 'segredo-do-chatwoot' } }) as unknown as ContextoChatwoot;
+
+const conv = (id: number, inbox: number, extra: Partial<ConversaCw> = {}): ConversaCw => ({ id, inbox_id: inbox, status: 'open', labels: [], custom_attributes: { etapa: 'Novo lead' }, last_activity_at: 100, meta: { sender: { name: 'Maria', phone_number: '+5594984325883' } }, ...extra });
+
+interface Montagem {
+  deps: DepsDaExtensao;
+  pausas: Array<{ id: number; lista: string[] }>;
+  logins: string[];
+  chaves: Record<string, 'ligado' | 'seco' | 'desligado'>;
+  armazem: ReturnType<typeof armazemEmMemoria>;
+}
+
+function montar(): Montagem {
+  const armazem = armazemEmMemoria();
+  const pausas: Array<{ id: number; lista: string[] }> = [];
+  const logins: string[] = [];
+  const chaves: Montagem['chaves'] = { 'clinica-a': 'ligado', 'clinica-b': 'ligado' };
+  const conversas = new Map<number, ConversaCw>([
+    [11, conv(11, 3)],
+    [12, conv(12, 5)], // caixa da clínica B
+  ]);
+  const crm = crmDeMentira([
+    { id: 1, name: 'Maria', phone_number: '+5594984325883', conversas: [conversas.get(11)!] },
+    { id: 2, name: 'Paciente da B', phone_number: '+5511988887777', conversas: [conversas.get(12)!] },
+  ]);
+  const porta: PortaDaPausa = {
+    async conversa(id) {
+      const c = conversas.get(id)!;
+      return { etiquetas: [...(c.labels ?? [])], atendente: null, attrs: { ...(c.custom_attributes ?? {}) } };
+    },
+    async etiquetas(id, lista) {
+      pausas.push({ id, lista });
+      conversas.get(id)!.labels = lista;
+    },
+    async atribuir() {},
+    async atributos(id, attrs) {
+      conversas.get(id)!.custom_attributes = attrs;
+    },
+    async nota() {},
+    agora: () => new Date('2026-12-03T15:00:00Z'),
+  };
+  const deps: DepsDaExtensao = {
+    armazem,
+    agora: () => new Date('2026-12-03T15:00:00Z'),
+    unidadePorSlug: async (slug) => UNITS.find((u) => u.slug === slug) ?? null,
+    unidadePorId: async (id) => UNITS.find((u) => u.id === id) ?? null,
+    contextoDaUnidade: (slug) => (slug === 'clinica-a' ? ctxDe(1) : slug === 'clinica-b' ? ctxDe(2) : null),
+    entrarNoChatwoot: async (_ctx, email, senha) => {
+      logins.push(email);
+      if (email === 'ana@clinica.com' && senha === 'senha-certa') return { id: 7, name: 'Ana', email, accounts: [{ id: 1, role: 'agent' }] };
+      if (email === 'visitante@outra.com' && senha === 'senha-certa') return { id: 8, name: 'Visitante', email, accounts: [{ id: 2, role: 'agent' }] };
+      return 'invalida';
+    },
+    entrarNoPainel: async (email, senha) => (email === 'suporte@dd.com' && senha === 'senha-do-painel' ? { email, name: 'Suporte', role: 'SUPER_ADMIN', unitId: null } : null),
+    crm: () => crm,
+    porta: () => porta,
+    franquia: async () => ({ conectada: true, situacao: 'nao_achou' }),
+    estadoDaChave: (slug) => chaves[slug] ?? 'desligado',
+    estadoDaIa: () => 'ligado',
+    // as caixas por unidade: A = 3, B = 5 (histórico fica de fora)
+    caixas: (slug) => ({ vale: new Set(slug === 'clinica-a' ? [3] : [5]) }),
+  };
+  return { deps, pausas, logins, chaves, armazem };
+}
+
+function pedido(o: { corpo?: unknown; token?: string; origin?: string; ip?: string; query?: Record<string, string> } = {}): Request {
+  const cab: Record<string, string | undefined> = { authorization: o.token ? `Bearer ${o.token}` : undefined, origin: o.origin };
+  return { body: o.corpo ?? {}, ip: o.ip ?? '10.0.0.1', query: o.query ?? {}, params: {}, header: (n: string) => cab[n.toLowerCase()] } as unknown as Request;
+}
+
+function resposta() {
+  const r = {
+    codigo: 200,
+    corpo: undefined as any,
+    terminou: false,
+    status(c: number) { r.codigo = c; return r; },
+    json(b: unknown) { r.corpo = b; r.terminou = true; return r; },
+    end() { r.terminou = true; return r; },
+  };
+  return r;
+}
+const R = (r: ReturnType<typeof resposta>) => r as unknown as Response;
+
+async function entrar(m: Montagem, email = 'ana@clinica.com', slug = 'clinica-a', senha = 'senha-certa', ip = '10.0.0.1'): Promise<string> {
+  const ex = criarExtensao(m.deps);
+  const res = resposta();
+  await ex.login(pedido({ corpo: { email, senha, unidade: slug }, ip }), R(res));
+  assert.equal(res.codigo, 200, JSON.stringify(res.corpo));
+  return res.corpo.token as string;
+}
+
+describe('login da extensão', () => {
+  it('com o login do CRM da clínica: devolve um token e grava só o hash', async () => {
+    const m = montar();
+    const token = await entrar(m);
+    assert.match(token, /^dde_/);
+    assert.equal(m.armazem.linhas.length, 1);
+    assert.equal(m.armazem.linhas[0]!.unitId, 'ua');
+    assert.equal(m.armazem.linhas[0]!.agenteId, 7);
+    assert.ok(!JSON.stringify(m.armazem.linhas).includes(token));
+  });
+
+  it('senha errada, e-mail desconhecido, pessoa de OUTRA clínica, unidade inexistente e chave desligada: a MESMA resposta', async () => {
+    const m = montar();
+    m.chaves['clinica-b'] = 'desligado';
+    const ex = criarExtensao(m.deps);
+    const casos: Array<Record<string, unknown>> = [
+      { email: 'ana@clinica.com', senha: 'errada', unidade: 'clinica-a' },
+      { email: 'ninguem@clinica.com', senha: 'x', unidade: 'clinica-a' },
+      { email: 'visitante@outra.com', senha: 'senha-certa', unidade: 'clinica-a' }, // login certo, mas é da conta da clínica B
+      { email: 'ana@clinica.com', senha: 'senha-certa', unidade: 'clinica-inexistente' },
+      { email: 'ana@clinica.com', senha: 'senha-certa', unidade: 'clinica-b' }, // chave da B desligada
+    ];
+    for (const corpo of casos) {
+      const res = resposta();
+      await ex.login(pedido({ corpo, ip: `10.9.0.${Math.floor(Math.random() * 200)}` }), R(res));
+      assert.equal(res.codigo, 401, JSON.stringify(corpo));
+      assert.deepEqual(res.corpo, { error: 'login_invalido' });
+    }
+    assert.equal(m.armazem.linhas.length, 0, 'nenhum token emitido');
+  });
+
+  it('o usuário do painel (administração) entra na unidade pedida', async () => {
+    const m = montar();
+    const token = await entrar(m, 'suporte@dd.com', 'clinica-a', 'senha-do-painel');
+    assert.equal(m.armazem.linhas[0]!.origem, 'painel');
+    assert.ok(token);
+  });
+
+  it('depois de várias senhas erradas, o IP+e-mail é barrado (429) — até com a senha certa', async () => {
+    const m = montar();
+    const ex = criarExtensao(m.deps);
+    let ultimo = 0;
+    for (let i = 0; i < 9; i++) {
+      const res = resposta();
+      await ex.login(pedido({ corpo: { email: 'ana@clinica.com', senha: `errada${i}`, unidade: 'clinica-a' }, ip: '10.1.1.1' }), R(res));
+      ultimo = res.codigo;
+    }
+    assert.equal(ultimo, 429);
+    const certa = resposta();
+    await ex.login(pedido({ corpo: { email: 'ana@clinica.com', senha: 'senha-certa', unidade: 'clinica-a' }, ip: '10.1.1.1' }), R(certa));
+    assert.equal(certa.codigo, 429);
+  });
+
+  it('o CRM fora do ar é 502 (não finge senha errada)', async () => {
+    const m = montar();
+    m.deps.entrarNoChatwoot = async () => 'indisponivel';
+    const res = resposta();
+    await criarExtensao(m.deps).login(pedido({ corpo: { email: 'ana@clinica.com', senha: 'x', unidade: 'clinica-a' } }), R(res));
+    assert.equal(res.codigo, 502);
+  });
+
+  it('Origin de site comum é recusada (só a extensão com o id da lista)', () => {
+    const ex = criarExtensao(montar().deps);
+    for (const [origin, esperado] of [['https://web.whatsapp.com', 403], ['https://site-malicioso.com', 403], [`chrome-extension://${'p'.repeat(32)}`, 403], [`chrome-extension://${ID_EXT}`, 200], [undefined, 200]] as const) {
+      const res = resposta();
+      let passou = false;
+      ex.soDaExtensao(pedido({ origin }), R(res), () => { passou = true; });
+      assert.equal(passou ? 200 : res.codigo, esperado, String(origin));
+    }
+  });
+});
+
+describe('cartão e pausa (token preso à unidade)', () => {
+  it('sem token, com token inventado ou revogado: 401', async () => {
+    const m = montar();
+    const ex = criarExtensao(m.deps);
+    const token = await entrar(m);
+    for (const t of [undefined, 'dde_' + 'a'.repeat(43)]) {
+      const res = resposta();
+      await ex.conversa(pedido({ token: t, corpo: { telefone: '5594984325883' } }), R(res));
+      assert.equal(res.codigo, 401);
+    }
+    const out = resposta();
+    await ex.logout(pedido({ token }), R(out));
+    assert.equal(out.codigo, 204);
+    const depois = resposta();
+    await ex.conversa(pedido({ token, corpo: { telefone: '5594984325883' } }), R(depois));
+    assert.equal(depois.codigo, 401, 'depois do logout o token não vale mais');
+  });
+
+  it('o cartão da conversa aberta pelo telefone: etapa, IA e franquia', async () => {
+    const m = montar();
+    const token = await entrar(m);
+    const res = resposta();
+    await criarExtensao(m.deps).conversa(pedido({ token, corpo: { telefone: '+55 94 98432-5883' } }), R(res));
+    assert.equal(res.codigo, 200);
+    assert.equal(res.corpo.achado, true);
+    assert.equal(res.corpo.tipo, 'lead');
+    assert.equal(res.corpo.cartao.etapa, 'Novo lead');
+    assert.equal(res.corpo.cartao.ia.ativa, true);
+    assert.equal(res.corpo.franquia.situacao, 'nao_achou');
+    assert.ok(!JSON.stringify(res.corpo).includes('5594984325883'), 'telefone inteiro não volta');
+  });
+
+  it('LGPD: o token da clínica A NÃO acha paciente da clínica B (nem pelo telefone, nem pelo id)', async () => {
+    const m = montar();
+    const token = await entrar(m);
+    const ex = criarExtensao(m.deps);
+    const porTelefone = resposta();
+    await ex.conversa(pedido({ token, corpo: { telefone: '5511988887777' } }), R(porTelefone));
+    assert.equal(porTelefone.corpo.achado, false);
+    const porId = resposta();
+    await ex.conversa(pedido({ token, corpo: { conversa: 12 } }), R(porId));
+    assert.equal(porId.corpo.achado, false);
+  });
+
+  it('sem telefone nem nome: 400', async () => {
+    const m = montar();
+    const token = await entrar(m);
+    const res = resposta();
+    await criarExtensao(m.deps).conversa(pedido({ token, corpo: {} }), R(res));
+    assert.equal(res.codigo, 400);
+  });
+
+  it('pausar põe a etiqueta `ia-pausada`; religar tira; o estado volta no corpo', async () => {
+    const m = montar();
+    const token = await entrar(m);
+    const ex = criarExtensao(m.deps);
+    const p = resposta();
+    await ex.pausar(pedido({ token, corpo: { conversa: 11 } }), R(p));
+    assert.equal(p.codigo, 200);
+    assert.equal(p.corpo.ia.pausadaNaConversa, true);
+    assert.equal(p.corpo.ia.ativa, false);
+    assert.deepEqual(m.pausas[0], { id: 11, lista: ['ia-pausada'] });
+    const r = resposta();
+    await ex.religar(pedido({ token, corpo: { conversa: 11 } }), R(r));
+    assert.equal(r.codigo, 200);
+    assert.equal(r.corpo.ia.pausadaNaConversa, false);
+    assert.equal(r.corpo.ia.ativa, true);
+  });
+
+  it('LGPD: pausar/religar conversa de OUTRA clínica = 404 e NADA é escrito', async () => {
+    const m = montar();
+    const token = await entrar(m);
+    const ex = criarExtensao(m.deps);
+    for (const f of [ex.pausar, ex.religar]) {
+      const res = resposta();
+      await f(pedido({ token, corpo: { conversa: 12 } }), R(res));
+      assert.equal(res.codigo, 404);
+    }
+    const inexistente = resposta();
+    await ex.pausar(pedido({ token, corpo: { conversa: 99999 } }), R(inexistente));
+    assert.equal(inexistente.codigo, 404);
+    assert.deepEqual(m.pausas, [], 'nenhuma escrita no CRM');
+  });
+
+  it('desligar a chave da unidade derruba a sessão na hora (sem revogar token)', async () => {
+    const m = montar();
+    const token = await entrar(m);
+    const ex = criarExtensao(m.deps);
+    m.chaves['clinica-a'] = 'desligado';
+    const res = resposta();
+    await ex.eu(pedido({ token }), R(res));
+    assert.equal(res.codigo, 401);
+    assert.equal(res.corpo.motivo, 'extensao_desligada_na_unidade');
+    m.chaves['clinica-a'] = 'ligado';
+    const volta = resposta();
+    await ex.eu(pedido({ token }), R(volta));
+    assert.equal(volta.codigo, 200);
+  });
+
+  it('limite por token: leitura passa de 90/min? não passa', async () => {
+    const m = montar();
+    const token = await entrar(m);
+    const ex = criarExtensao(m.deps);
+    let ultimo = 200;
+    for (let i = 0; i < 95; i++) {
+      const res = resposta();
+      await ex.eu(pedido({ token }), R(res));
+      ultimo = res.codigo;
+    }
+    assert.equal(ultimo, 429);
+  });
+
+  it('a extensão não expõe rota que envie mensagem: o controller só tem estas funções', () => {
+    const nomes = Object.keys(criarExtensao(montar().deps)).sort();
+    assert.deepEqual(nomes, ['conversa', 'eu', 'listarTokens', 'login', 'logout', 'pausar', 'religar', 'revogarDoEmail', 'revogarToken', 'saude', 'soDaExtensao']);
+  });
+});
+
+describe('aviso de saúde (o WhatsApp Web mudou?)', () => {
+  it('com token vale 204 e não devolve nada; sem token, 401', async () => {
+    const m = montar();
+    const token = await entrar(m);
+    const ex = criarExtensao(m.deps);
+    const ok = resposta();
+    await ex.saude(pedido({ token, corpo: { motivo: 'sem_cabecalho' } }), R(ok));
+    assert.equal(ok.codigo, 204);
+    const sem = resposta();
+    await ex.saude(pedido({ corpo: { motivo: 'sem_cabecalho' } }), R(sem));
+    assert.equal(sem.codigo, 401);
+  });
+});
+
+describe('administração dos tokens', () => {
+  it('revogar por e-mail derruba o acesso da pessoa', async () => {
+    const m = montar();
+    const token = await entrar(m);
+    const ex = criarExtensao(m.deps);
+    const adm = resposta();
+    await ex.revogarDoEmail({ ...pedido({ corpo: { email: 'ANA@clinica.com' } }), user: { email: 'joao@dd.com' } } as unknown as Request, R(adm));
+    assert.equal(adm.corpo.revogados, 1);
+    const res = resposta();
+    await ex.eu(pedido({ token }), R(res));
+    assert.equal(res.codigo, 401);
+  });
+
+  it('a lista de tokens ativos não traz o hash', async () => {
+    const m = montar();
+    await entrar(m);
+    const res = resposta();
+    await criarExtensao(m.deps).listarTokens(pedido({ query: { unidade: 'clinica-a' } }), R(res));
+    assert.equal(res.corpo.tokens.length, 1);
+    assert.ok(!('tokenHash' in res.corpo.tokens[0]));
+  });
+});
