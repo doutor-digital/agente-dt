@@ -33,6 +33,7 @@ import { portaDaPausaDoChatwoot, pausar, reativar, type AutorDaPausa, type Porta
 import { franquiaDoTelefone, type FranquiaDoPainel } from '../lib/extensao-franquia.js';
 import { origemDaExtensaoPermitida } from '../lib/extensao-origem.js';
 import { criarLimite } from '../lib/extensao-limite.js';
+import { ipDoCliente } from '../lib/limite-taxa.js';
 import { armazemDoBanco, emitirToken, tokenDoCabecalho, validarToken, type ArmazemDeTokens, type QuemEntrou } from '../lib/extensao-token.js';
 import {
   acharPorNome,
@@ -177,7 +178,8 @@ export function criarExtensao(deps: DepsDaExtensao = depsDeProducao()) {
       res.status(400).json({ error: 'dados_invalidos' });
       return;
     }
-    const ip = req.ip ?? 'sem-ip';
+    // o IP de verdade (atrás do Traefik `req.ip` é o do proxy, o mesmo para todo mundo)
+    const ip = ipDoCliente(req);
     if (limiteDeLogin.excedeu(`${ip}|${email}`) || limiteDeLoginPorIp.excedeu(ip)) {
       res.status(429).json({ error: 'muitas_tentativas' });
       return;
@@ -291,8 +293,10 @@ export function criarExtensao(deps: DepsDaExtensao = depsDeProducao()) {
         res.json({ achado: false, candidatos: achado.candidatos });
         return;
       }
-      const ia = estadoDaIaNaConversa(achado.conversa, deps.estadoDaIa(a.unit.slug), emPausa(a.unit, deps.agora()));
-      const cartao = montarCartao(achado.conversa, achado.contato, ia, achado.outras);
+      // a lista de conversas do contato pode vir resumida: a conversa inteira (etiquetas, atributos) é lida de novo, e é ela que decide «IA pausada?»
+      const inteira = (await crm.conversa(Number(achado.conversa.id)).catch(() => null)) ?? achado.conversa;
+      const ia = estadoDaIaNaConversa(inteira, deps.estadoDaIa(a.unit.slug), emPausa(a.unit, deps.agora()));
+      const cartao = montarCartao(inteira, achado.contato, ia, achado.outras);
       // o telefone da CONVERSA achada (não o digitado) é o que consulta a franquia: o contato do CRM é a fonte
       const telefoneDaConversa = telefone ?? telefoneDaExtensao(achado.conversa.meta?.sender?.phone_number);
       const franquia = telefoneDaConversa ? await deps.franquia(a.unit, telefoneDaConversa).catch(() => null) : null;

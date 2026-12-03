@@ -80,7 +80,7 @@ function montar(): Montagem {
 
 function pedido(o: { corpo?: unknown; token?: string; origin?: string; ip?: string; query?: Record<string, string> } = {}): Request {
   const cab: Record<string, string | undefined> = { authorization: o.token ? `Bearer ${o.token}` : undefined, origin: o.origin };
-  return { body: o.corpo ?? {}, ip: o.ip ?? '10.0.0.1', query: o.query ?? {}, params: {}, header: (n: string) => cab[n.toLowerCase()] } as unknown as Request;
+  return { body: o.corpo ?? {}, headers: { 'x-forwarded-for': o.ip ?? '10.0.0.1' }, socket: { remoteAddress: '172.18.0.2' }, query: o.query ?? {}, params: {}, header: (n: string) => cab[n.toLowerCase()] } as unknown as Request;
 }
 
 function resposta() {
