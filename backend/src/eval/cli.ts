@@ -1,4 +1,5 @@
-import { BANCO } from './banco.js';
+import { BANCO as BANCO_FIXO } from './banco.js';
+import { carregarCasosDourados } from './voltar-no-tempo/dourado.js';
 import { rodarBanco, type ResultadoDoCaso } from './runner.js';
 
 /**
@@ -13,6 +14,9 @@ import { rodarBanco, type ResultadoDoCaso } from './runner.js';
  *
  * Sai com código 1 se algum caso reprovar, para poder travar um deploy.
  */
+
+// o banco fixo + os casos dourados guardados por `voltar-no-tempo` (src/eval/casos-dourados/*.json)
+const BANCO = [...BANCO_FIXO, ...carregarCasosDourados()];
 
 const argv = process.argv.slice(2);
 const opt = (nome: string): string | undefined => {
