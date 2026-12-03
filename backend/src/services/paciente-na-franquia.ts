@@ -42,11 +42,6 @@ export interface PacienteNaFranquia {
   proximaConsulta: AgendamentoNaFranquia | null;
   /** a consulta (avaliação/retorno) atendida mais recente, dentro de JANELA_ATENDIDA_DIAS */
   ultimaConsultaAtendida: AgendamentoNaFranquia | null;
-  /**
-   * Achado SÓ pelo telefone (índice da franquia), sem o nome bater: o cadastro pode ser de outra pessoa da família que usa o mesmo WhatsApp
-   * (mãe e filha). Quem lê não afirma «você já é paciente»: pergunta de quem é a consulta. Chave `consulta-pelo-telefone`.
-   */
-  peloTelefone?: boolean;
 }
 
 function paraAgendamento(s: SpineSchedule): AgendamentoNaFranquia | null {
@@ -187,8 +182,8 @@ export function estadoConsultaPeloTelefone(slug: string, env: NodeJS.ProcessEnv 
  * (`franquia_telefones`) já sabia o cadastro 378192 desde 10/11.
  *
  * Só LÊ (nada é gravado nem carimbado no cartão): o telefone é de UM cadastro no índice (o mais antigo), e família divide WhatsApp. Por isso
- * o resultado vem com `peloTelefone: true` e o prompt (bloco `<cadastro_pelo_telefone>`, etiqueta própria) só conta O QUE existe — sem data, nome nem
- * fisioterapeuta — e manda perguntar «em nome de quem está?» e passar à equipe, em vez de afirmar. Telefone fora do índice,
+ * o prompt (bloco `<cadastro_pelo_telefone>`, etiqueta própria) só diz que EXISTE cadastro — nada de consulta, tratamento, atendimento, data, nome nem
+ * fisioterapeuta — e manda perguntar «em nome de quem está?» e acionar a equipe por tarefa, em vez de afirmar. Quem chama só usa «achou ou não». Telefone fora do índice,
  * ficha que não veio, franquia fora do ar ou LENTA = `null`, e a Sofia fica como hoje. A busca inteira (índice + ficha) tem teto de
  * `TIMEOUT_FRANQUIA_MS` (a Sofia espera este bloco antes de responder: sem teto, a franquia lenta seguraria cada mensagem por até 30 s) e a
  * falha fica 3 min em cache, para a espera não se repetir a cada mensagem do mesmo cartão.
@@ -201,7 +196,10 @@ export async function pacienteNaFranquiaPeloTelefone(
     indice?: typeof consultarIndice;
     ficha?: (idClient: number) => Promise<Pick<SpineClientDetail, 'schedules' | 'treatments'> | null>;
     agora?: () => Date;
+    /** O teto DESTA chamada (a sobra do teto da busca por nome, por exemplo). Padrão: o teto cheio. */
     timeoutMs?: number;
+    /** O teto cheio (só para teste). Padrão: `TIMEOUT_FRANQUIA_MS`. */
+    tetoCheioMs?: number;
   } = {},
 ): Promise<PacienteNaFranquia | null> {
   if (!unit.spineEnabled || !unit.spineToken) return null;
@@ -215,7 +213,9 @@ export async function pacienteNaFranquiaPeloTelefone(
   if (falhou && Date.now() - falhou < TTL_FALHA_MS) return null;
   const voando = emVoo.get(k);
   // quem pega uma busca já em andamento respeita o PRÓPRIO teto (a busca é de outro turno e pode ter teto maior)
-  if (voando) return comTimeout(voando, deps.timeoutMs ?? TIMEOUT_FRANQUIA_MS).catch(() => null);
+  const tetoCheio = deps.tetoCheioMs ?? TIMEOUT_FRANQUIA_MS;
+  const teto = deps.timeoutMs ?? tetoCheio;
+  if (voando) return comTimeout(voando, teto).catch(() => null);
   // O acerto entra no cache de DENTRO da busca: se a franquia responder depois do teto, o resultado tardio não se perde (o próximo turno o usa).
   const guardar = (valor: PacienteNaFranquia | null): PacienteNaFranquia | null => {
     if (cache.size >= MAX_ENTRADAS) cache.clear();
@@ -236,12 +236,17 @@ export async function pacienteNaFranquiaPeloTelefone(
     }
     if (!ficha) return guardar(null);
     const agora = instanteNoFuso((deps.agora ?? (() => new Date()))(), fusoDaUnidade(unit));
-    return guardar({ ...resumirPaciente(idClient, ficha.schedules, ficha.treatments, agora), peloTelefone: true });
-  })(), deps.timeoutMs ?? TIMEOUT_FRANQUIA_MS)
+    return guardar(resumirPaciente(idClient, ficha.schedules, ficha.treatments, agora));
+  })(), teto)
     .catch((err) => {
       logger.warn({ err: String(err), unit: unit.slug, leadId }, 'paciente-na-franquia: busca pelo telefone falhou ou estourou o tempo — sem bloco');
-      if (falhas.size >= MAX_ENTRADAS) falhas.clear();
-      falhas.set(k, Date.now());
+      // O teto CURTO de um turno (sobra do teto da busca por nome) estourar não é prova de franquia fora do ar: só grava a falha de 3 min quando o teto CHEIO estoura
+      // (ou a franquia/o banco erra de verdade). Senão uma mensagem apertada de tempo apagaria o bloco das próximas.
+      const soTetoCurto = teto < tetoCheio && /timeout de \d+ ms/.test(String(err));
+      if (!soTetoCurto) {
+        if (falhas.size >= MAX_ENTRADAS) falhas.clear();
+        falhas.set(k, Date.now());
+      }
       return null;
     })
     .finally(() => emVoo.delete(k));

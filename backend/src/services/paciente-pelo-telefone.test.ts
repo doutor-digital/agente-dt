@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 import { estadoConsultaPeloTelefone, pacienteNaFranquiaPeloTelefone } from './paciente-na-franquia.js';
-import { renderCadastroPeloTelefone } from '../agent/prompt-composer.js';
+import { cabeBuscaPeloTelefone, renderCadastroPeloTelefone } from '../agent/prompt-composer.js';
 import { AUTOMACOES, verificarCatalogo } from '../lib/automacoes.js';
 import { _esquecerOBancoParaTeste, _semearParaTeste } from '../lib/automacoes-estado.js';
 import { SPINE_STATUS, type SpineSchedule } from './spine.service.js';
@@ -22,23 +22,26 @@ const indiceCom = (origem: 'paciente' | 'lead', id: number | null, fresco = fals
 const indiceVazio = async () => ({ entradas: [], fresco: false, idadeHoras: null });
 const FICHA_SERGIO = async () => ({ schedules: [sch('2026-11-17', '11:30', SPINE_STATUS.AGENDADO)], treatments: [] });
 
-test('o caso Sérgio: telefone com cadastro de paciente no índice → acha a consulta de amanhã, marcada «pelo telefone»', async () => {
+test('o caso Sérgio: telefone com cadastro de paciente no índice → acha o cadastro (a ficha com a consulta de amanhã)', async () => {
   const p = await pacienteNaFranquiaPeloTelefone(unit(1), 5979131, '+5521992232561', { indice: indiceCom('paciente', 378192), ficha: FICHA_SERGIO, agora: AGORA });
   assert.equal(p?.idClient, 378192);
-  assert.equal(p?.peloTelefone, true);
   assert.equal(p?.proximo?.quando, '2026-11-17T11:30');
 });
 
-test('o bloco tem etiqueta PRÓPRIA e NUNCA traz data, hora, fisioterapeuta, nome nem valor; nunca deixa dizer «não encontrei»; pergunta de quem é; não pausa a IA', async () => {
+test('o bloco tem etiqueta PRÓPRIA, só diz que EXISTE cadastro (nada de consulta, tratamento, atendimento, data, nome, fisio ou valor) e manda acionar a equipe por TAREFA', async () => {
   const p = await pacienteNaFranquiaPeloTelefone(unit(2), 1, '+5521992232561', { indice: indiceCom('paciente', 378192), ficha: FICHA_SERGIO, agora: AGORA });
   const bloco = renderCadastroPeloTelefone(p);
   assert.match(bloco, /^<cadastro_pelo_telefone>/);
   assert.doesNotMatch(bloco, /consulta_do_paciente/, 'nenhuma trava lê este bloco como prova de consulta: a etiqueta é outra');
   assert.match(bloco, /pelo TELEFONE/);
-  assert.match(bloco, /- consulta marcada\./);
+  assert.match(bloco, /existe cadastro de paciente na clínica com este telefone \(pode ser de outra pessoa da família\)/);
   assert.doesNotMatch(bloco, /17\/11|11:30|11h|2026|Joab|Sergio|Sérgio|Soares|R\$|\d{1,2}:\d{2}/, 'sem data, hora, fisioterapeuta, nome nem valor');
+  assert.doesNotMatch(bloco, /consulta marcada|tratamento na clínica|já foi atendido|em tratamento|atendid/i, 'dado de saúde de outra pessoa: o bloco não diferencia consulta, tratamento nem atendimento');
   assert.match(bloco, /NUNCA diga que "não encontrou consulta" nem que "não encontrou cadastro"/);
-  assert.match(bloco, /PRIMEIRO pergunte "em nome de quem está a consulta\?"; depois diga que a equipe da clínica confirma o horário certinho e chame resumir_lead_para_sdr/);
+  assert.match(bloco, /PRIMEIRO pergunte "em nome de quem está a consulta\?"; depois diga que a equipe da clínica confirma o horário certinho e chame criar_tarefa\(\{ text: "Confirmar a consulta com o paciente, em nome de <nome que ele disse>"/);
+  assert.doesNotMatch(bloco, /resumir_lead_para_sdr/, 'resumir_lead_para_sdr só posta nota no Kommo: não aciona ninguém');
+  assert.match(bloco, /A tarefa é o que aciona a equipe/);
+  assert.match(bloco, /botões «Confirmar presença» e «Preciso remarcar» seguem ESTA regra[^\n]*não chame confirmar_presenca, consultar_horarios nem remarcar_consulta/);
   assert.match(bloco, /consulta NOVA para si, siga o fluxo normal/);
   assert.match(bloco, /NÃO chame pausar_ia só por causa deste bloco/);
   assert.doesNotMatch(bloco, /(?<!NÃO )chame[^.\n]*pausar_ia/, 'nada manda pausar a IA');
@@ -46,24 +49,32 @@ test('o bloco tem etiqueta PRÓPRIA e NUNCA traz data, hora, fisioterapeuta, nom
   assert.doesNotMatch(bloco, /você já é paciente/i);
 });
 
-test('já atendido / em tratamento pelo telefone: o bloco só diz que existe, sem data', async () => {
-  const atendido = await pacienteNaFranquiaPeloTelefone(unit(3), 2, '5521992232561', {
-    indice: indiceCom('paciente', 9),
-    ficha: async () => ({ schedules: [sch('2026-11-13', '09:00', SPINE_STATUS.ATENDIDO)], treatments: [] }),
-    agora: AGORA,
-  });
-  const b1 = renderCadastroPeloTelefone(atendido);
-  assert.match(b1, /- já foi atendido\./);
-  assert.doesNotMatch(b1, /13\/11|09:00|2026/);
-  const trat = await pacienteNaFranquiaPeloTelefone(unit(11), 4, '5521992232561', {
-    indice: indiceCom('paciente', 9),
-    ficha: async () => ({ schedules: [], treatments: [{ idTreatment: 1, idStatus: 45, statusName: null, typeName: null }] }),
-    agora: AGORA,
-  });
-  const b2 = renderCadastroPeloTelefone(trat);
-  assert.match(b2, /- tratamento na clínica\./);
-  assert.doesNotMatch(b2, /- consulta marcada\./);
-  assert.match(b2, /NÃO chame pausar_ia só por causa deste bloco/);
+test('consulta marcada, sessão de tratamento, tratamento aberto, já atendido, atendimento há mais de 90 dias e cadastro vazio: o bloco é o MESMO (só «existe cadastro»)', async () => {
+  const fichas: Array<[number, Parameters<typeof pacienteNaFranquiaPeloTelefone>[3]]> = [
+    [3, { ficha: FICHA_SERGIO }],
+    [11, { ficha: async () => ({ schedules: [sch('2026-11-17', '11:30', SPINE_STATUS.AGENDADO, 'SESSAO')], treatments: [] }) }],
+    [13, { ficha: async () => ({ schedules: [], treatments: [{ idTreatment: 1, idStatus: 45, statusName: null, typeName: null }] }) }],
+    [14, { ficha: async () => ({ schedules: [sch('2026-11-13', '09:00', SPINE_STATUS.ATENDIDO)], treatments: [] }) }],
+    [15, { ficha: async () => ({ schedules: [sch('2026-05-02', '09:00', SPINE_STATUS.ATENDIDO)], treatments: [] }) }],
+    [16, { ficha: async () => ({ schedules: [], treatments: [] }) }],
+  ];
+  const blocos = new Set<string>();
+  for (const [n, deps] of fichas) {
+    const p = await pacienteNaFranquiaPeloTelefone(unit(n), n, '5521992232561', { indice: indiceCom('paciente', 9), agora: AGORA, ...deps });
+    assert.ok(p, `caso ${n}: achou o cadastro`);
+    const b = renderCadastroPeloTelefone(p);
+    assert.notEqual(b, '', `caso ${n}: «existe cadastro» sempre gera o bloco (inclusive atendimento antigo e cadastro vazio)`);
+    blocos.add(b);
+  }
+  assert.equal(blocos.size, 1, 'o bloco não diferencia consulta, tratamento nem atendimento');
+});
+
+test('a busca pelo telefone só cabe no cartão NOVO e VAZIO: com o cartão «agendado/paciente», com consulta ou com o que a busca por nome achou, não entra', () => {
+  assert.equal(cabeBuscaPeloTelefone({ pacienteFranquia: null, consulta: null, jaAgendadoOuPaciente: false }), true);
+  assert.equal(cabeBuscaPeloTelefone({ pacienteFranquia: null, consulta: null, jaAgendadoOuPaciente: undefined }), true, 'sem etapa lida = cartão vazio');
+  assert.equal(cabeBuscaPeloTelefone({ pacienteFranquia: null, consulta: null, jaAgendadoOuPaciente: true }), false, 'cartão agendado/paciente: o bloco da etapa manda (TRATAMENTO: nunca agende do zero, pausar_ia)');
+  assert.equal(cabeBuscaPeloTelefone({ pacienteFranquia: { idClient: 1 }, consulta: null, jaAgendadoOuPaciente: false }), false);
+  assert.equal(cabeBuscaPeloTelefone({ pacienteFranquia: null, consulta: { quando: 'x' }, jaAgendadoOuPaciente: false }), false);
 });
 
 test('sem achado: telefone fora do índice, só lead, sem 8 dígitos, franquia sem ficha, banco fora, unidade sem franquia — tudo vira null e o bloco vira vazio', async () => {
@@ -75,11 +86,6 @@ test('sem achado: telefone fora do índice, só lead, sem 8 dígitos, franquia s
   const semFranquia = { ...unit(9), spineToken: null } as unknown as Unit;
   assert.equal(await pacienteNaFranquiaPeloTelefone(semFranquia, 1, '5521992232561', { indice: indiceCom('paciente', 7), ficha: FICHA_SERGIO, agora: AGORA }), null);
   assert.equal(renderCadastroPeloTelefone(null), '');
-});
-
-test('cadastro de paciente sem consulta, sem tratamento e sem atendimento: nada a dizer (bloco vazio)', async () => {
-  const p = await pacienteNaFranquiaPeloTelefone(unit(10), 3, '5521992232561', { indice: indiceCom('paciente', 9), ficha: async () => ({ schedules: [], treatments: [] }), agora: AGORA });
-  assert.equal(renderCadastroPeloTelefone(p), '');
 });
 
 test('a chave nasce desligada; Caxias e Petrópolis valem desligado mesmo com `*` ou linha gravada; o catálogo segue sem problema', () => {
@@ -97,6 +103,9 @@ test('a chave nasce desligada; Caxias e Petrópolis valem desligado mesmo com `*
   assert.ok(a);
   assert.equal(a.temSeco, true);
   assert.match(a.pegadinha ?? '', /NUNCA traz dia, hora, fisioterapeuta, nome nem valor/);
+  assert.match(a.pegadinha ?? '', /diz só que EXISTE cadastro/);
+  assert.match(a.pegadinha ?? '', /criar_tarefa/);
+  assert.match(a.pegadinha ?? '', /resumir_lead_para_sdr só posta nota no Kommo/);
   assert.deepEqual(verificarCatalogo(), []);
 });
 
@@ -105,18 +114,18 @@ test('TETO: franquia que demora mais que o teto → a Sofia segue sem o bloco, d
   const lenta = async () => { chamadas++; return new Promise<never>(() => {}); }; // nunca responde
   const u = unit(23);
   const t0 = Date.now();
-  const p = await pacienteNaFranquiaPeloTelefone(u, 77, '5521992232561', { indice: indiceCom('paciente', 378192), ficha: lenta, agora: AGORA, timeoutMs: 40 });
+  const p = await pacienteNaFranquiaPeloTelefone(u, 77, '5521992232561', { indice: indiceCom('paciente', 378192), ficha: lenta, agora: AGORA, timeoutMs: 40, tetoCheioMs: 40 });
   const gasto = Date.now() - t0;
   assert.equal(p, null);
   assert.equal(renderCadastroPeloTelefone(p), '');
   assert.ok(gasto >= 30 && gasto < 2000, `esperou ${gasto} ms: tem de respeitar o teto (40 ms), não os 30 s da franquia`);
   assert.equal(chamadas, 1);
   const t1 = Date.now();
-  const de_novo = await pacienteNaFranquiaPeloTelefone(u, 77, '5521992232561', { indice: indiceCom('paciente', 378192), ficha: lenta, agora: AGORA, timeoutMs: 40 });
+  const de_novo = await pacienteNaFranquiaPeloTelefone(u, 77, '5521992232561', { indice: indiceCom('paciente', 378192), ficha: lenta, agora: AGORA, timeoutMs: 40, tetoCheioMs: 40 });
   assert.equal(de_novo, null);
   assert.ok(Date.now() - t1 < 30, 'falha recente em cache: resposta imediata (não esperou o teto de 40 ms)');
   assert.equal(chamadas, 1, 'não chamou a franquia de novo');
-  await pacienteNaFranquiaPeloTelefone(u, 78, '5521992232561', { indice: indiceCom('paciente', 378192), ficha: lenta, agora: AGORA, timeoutMs: 40 });
+  await pacienteNaFranquiaPeloTelefone(u, 78, '5521992232561', { indice: indiceCom('paciente', 378192), ficha: lenta, agora: AGORA, timeoutMs: 40, tetoCheioMs: 40 });
   assert.equal(chamadas, 2, 'outro cartão não herda a falha');
 });
 
@@ -167,4 +176,20 @@ test('quem pega uma busca JÁ em andamento respeita o PRÓPRIO teto (não herda 
   assert.equal(segunda, null);
   assert.ok(Date.now() - t0 < 200, `esperou ${Date.now() - t0} ms: tem de respeitar os 30 ms do próprio teto`);
   assert.equal((await primeira)?.idClient, 378192, 'a busca original segue e entra no cache');
+});
+
+test('o teto CURTO de um turno (sobra do teto da busca por nome) estourar NÃO grava a falha de 3 min; o teto CHEIO estourar grava', async () => {
+  let chamadas = 0;
+  const lenta = async () => { chamadas++; return new Promise<never>(() => {}); };
+  const u = unit(41);
+  // teto curto (< TIMEOUT_FRANQUIA_MS): não envenena as próximas mensagens
+  assert.equal(await pacienteNaFranquiaPeloTelefone(u, 8, '5521992232561', { indice: indiceCom('paciente', 9), ficha: lenta, agora: AGORA, timeoutMs: 20 }), null);
+  assert.equal(await pacienteNaFranquiaPeloTelefone(u, 8, '5521992232561', { indice: indiceCom('paciente', 9), ficha: lenta, agora: AGORA, timeoutMs: 20 }), null);
+  assert.equal(chamadas, 2, 'sem falha gravada: a segunda mensagem tentou de novo');
+  // erro de verdade grava mesmo com teto curto
+  let erros = 0;
+  const quebra = async () => { erros++; throw new Error('franquia 500'); };
+  await pacienteNaFranquiaPeloTelefone(u, 9, '5521992232561', { indice: indiceCom('paciente', 9), ficha: quebra, agora: AGORA, timeoutMs: 20 });
+  await pacienteNaFranquiaPeloTelefone(u, 9, '5521992232561', { indice: indiceCom('paciente', 9), ficha: quebra, agora: AGORA, timeoutMs: 20 });
+  assert.equal(erros, 1, 'erro real fica em cache por 3 min');
 });

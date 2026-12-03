@@ -2397,27 +2397,32 @@ export function renderPacienteNaFranquia(p: PacienteNaFranquia | null | undefine
 }
 
 /**
- * Chave `consulta-pelo-telefone`: existe cadastro de PACIENTE com o telefone deste WhatsApp, mas o cartão não diz nada. O telefone sozinho NÃO prova de quem
- * é o cadastro (mãe e filha dividem WhatsApp; o índice casa só pelos 8 últimos dígitos), então o bloco só conta O QUE existe, sem data, hora, fisioterapeuta,
- * nome nem valor, e manda a Sofia perguntar de quem é e passar à equipe. A etiqueta é PRÓPRIA (nunca `<consulta_do_paciente>`): nenhuma trava de saída
- * (comprovante, taxa, reserva sem marcar, validar, revisora) lê este bloco como prova de consulta ou tratamento de quem está falando.
+ * Chave `consulta-pelo-telefone`: o telefone deste WhatsApp casa com um cadastro de PACIENTE da franquia, mas o cartão não diz nada. O casamento é só pelos
+ * 8 últimos dígitos (sem DDD) e família divide WhatsApp: o cadastro pode ser de OUTRA pessoa, então o bloco diz apenas que EXISTE cadastro — nada de
+ * consulta, tratamento, atendimento, data, hora, fisioterapeuta, nome nem valor (dado de saúde de outra pessoa). A etiqueta é PRÓPRIA (nunca
+ * `<consulta_do_paciente>`): nenhuma trava de saída (comprovante, taxa, reserva sem marcar, validar, revisora) lê este bloco como prova de consulta.
  * Caso que motivou: Petrópolis, lead 5979131, 16/11/2026 («olhei aqui e não encontrei nenhuma consulta marcada em seu nome», com a consulta no nome do Sérgio).
  */
 export function renderCadastroPeloTelefone(p: PacienteNaFranquia | null | undefined): string {
-  if (!p || nadaADizer(p)) return '';
-  const linhas: string[] = ['Lido AGORA no sistema da clínica, pelo TELEFONE deste WhatsApp: existe cadastro de paciente com este número (pode ser de OUTRA pessoa da família). O que ele tem:'];
-  if (p.proximo) linhas.push('- consulta marcada.');
-  if (p.emTratamento) linhas.push('- tratamento na clínica.');
-  if (p.ultimaConsultaAtendida) linhas.push('- já foi atendido.');
-  linhas.push(
+  if (!p) return '';
+  return xmlBlock('cadastro_pelo_telefone', [
+    'Lido AGORA no sistema da clínica, pelo TELEFONE deste WhatsApp: existe cadastro de paciente na clínica com este telefone (pode ser de outra pessoa da família).',
     '',
     'REGRAS (este bloco NÃO traz dia, hora, fisioterapeuta, nome nem valores: você não os tem, então NÃO os cite nem os invente):',
     '- NUNCA diga que "não encontrou consulta" nem que "não encontrou cadastro": existe cadastro com este número.',
-    '- Se o paciente perguntar do horário ou da consulta (confirmar, remarcar, dúvida de dia ou hora): PRIMEIRO pergunte "em nome de quem está a consulta?"; depois diga que a equipe da clínica confirma o horário certinho e chame resumir_lead_para_sdr.',
+    '- Se o paciente perguntar do horário ou da consulta (confirmar, remarcar, dúvida de dia ou hora): PRIMEIRO pergunte "em nome de quem está a consulta?"; depois diga que a equipe da clínica confirma o horário certinho e chame criar_tarefa({ text: "Confirmar a consulta com o paciente, em nome de <nome que ele disse>", deadlineMinutes: 60 }). A tarefa é o que aciona a equipe: sem ela ninguém fica sabendo.',
+    '- Os botões «Confirmar presença» e «Preciso remarcar» seguem ESTA regra, não a de cliques de botão: não chame confirmar_presenca, consultar_horarios nem remarcar_consulta (o cadastro pode não ser dele); pergunte em nome de quem está e crie a mesma tarefa.',
     '- Pode ser outra pessoa da família: se quem escreve quer marcar uma consulta NOVA para si, siga o fluxo normal de agendamento, como se este bloco não existisse.',
     '- NÃO chame pausar_ia só por causa deste bloco.',
-  );
-  return xmlBlock('cadastro_pelo_telefone', linhas.join('\n'));
+  ].join('\n'));
+}
+
+/**
+ * A busca pelo telefone só cabe no cartão NOVO e VAZIO: sem consulta no cartão, sem o que a busca por nome achou e sem o cartão dizer «agendado/paciente»
+ * (com o cartão agendado ou em tratamento o bloco da etapa já manda — nunca agende do zero, pausar_ia — e este brigaria com ele).
+ */
+export function cabeBuscaPeloTelefone(a: { pacienteFranquia: unknown; consulta: unknown; jaAgendadoOuPaciente: boolean | null | undefined }): boolean {
+  return !a.pacienteFranquia && !a.consulta && !a.jaAgendadoOuPaciente;
 }
 
 export function renderConsultaMarcada(
@@ -3304,7 +3309,7 @@ async function loadComposeInput(input: {
   // (franquia lenta: nome demorou → não soma mais 3 s; sobrou menos de 1 s → nem tenta).
   let cadastroPeloTelefone: PacienteNaFranquia | null = null;
   const sobrouDoTeto = TIMEOUT_FRANQUIA_MS - (Date.now() - inicioDaFranquia);
-  if (!pacienteFranquia && !consulta && input.leadId && input.unit.spineEnabled && telefone && sobrouDoTeto >= 1000) {
+  if (cabeBuscaPeloTelefone({ pacienteFranquia, consulta, jaAgendadoOuPaciente: etapaFinal?.jaAgendadoOuPaciente }) && input.leadId && input.unit.spineEnabled && telefone && sobrouDoTeto >= 1000) {
     const modo = estadoConsultaPeloTelefone(input.unit.slug);
     if (modo !== 'desligado') {
       agendarIndice(input.unit); // o índice só é carregado nas unidades com alguma automação que o usa ligada: esta chave também o pede
@@ -3313,7 +3318,7 @@ async function loadComposeInput(input: {
       else {
         // «seco» NÃO segura a resposta: a leitura roda por fora (o prompt não muda, então esperar por ela seria latência sem efeito) e só anota no log.
         void busca.then((achado) => {
-          if (achado && !nadaADizer(achado)) logger.info({ unit: input.unit.slug, leadId: input.leadId, proximo: !!achado.proximo, atendido: !!achado.ultimaConsultaAtendida, emTratamento: achado.emTratamento }, 'consulta-pelo-telefone (seco): acharia cadastro com este telefone — o prompt segue como hoje');
+          if (achado) logger.info({ unit: input.unit.slug, leadId: input.leadId }, 'consulta-pelo-telefone (seco): acharia cadastro com este telefone — o prompt segue como hoje');
         });
       }
     }
