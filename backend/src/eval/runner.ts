@@ -16,7 +16,7 @@ import { conferir, type Falha, type FerramentaChamada, type OutraUnidade } from 
 import { cortarAberturaMetanarrativa } from '../services/vazamento.js';
 import { preClassificar, type Classificar } from './classificador-marcacao.js';
 import { custoComCacheEmUsd } from './simulacao/custo.js';
-import { invocarComVoltas, vaziaDepoisDaVolta, type ChamadaDeFerramenta } from './volta-bastidor.js';
+import { invocarComoAProducao } from './volta-completa.js';
 
 /**
  * Roda um caso do banco dourado contra a IA de verdade.
@@ -262,16 +262,15 @@ export async function rodarCaso(
 
     const falasDoPaciente = caso.historico.filter((t) => t.de === 'paciente').map((t) => t.texto);
 
-    // Como o grafo da produção (agent → tools → agent): turno que abre só com ferramenta de bastidor que a
-    // produção aceitaria (etiqueta, campo, título com nome dito, etapa comum) ganha o resultado simulado e outra
-    // chamada — é nela que sai a fala. Ver `volta-bastidor.ts`. As chamadas de todas as voltas contam como
-    // "ferramentas chamadas".
+    // O laço da produção INTEIRO (agent → tools → agent até não haver mais ferramenta): toda chamada ganha o resultado do emulador (nada é
+    // executado) e o modelo é chamado de novo. Ver `volta-completa.ts` — antes só se seguia a volta de bastidor sem texto, e o que a
+    // produção faz na 2ª volta (resumir → pausar_ia; título → consultar_horarios) reprovava a Sofia por engano.
     const contextoDaVolta = {
       nomesDeCampo: new Set(regrasDeCampo.map((r) => r.toolName)),
       falasDoPaciente,
     };
     const uso: UsoDoCaso = { modelo: nomeDoModelo, chamadas: 0, entrada: 0, saida: 0, cacheLeitura: 0, cacheEscrita: 0, usd: 0 };
-    const { resposta, anteriores: chamadasAnteriores, voltas } = await invocarComVoltas(
+    const laco = await invocarComoAProducao(
       async (m) => {
         const r = await comTools.invoke(m);
         somarUso(uso, r);
@@ -279,8 +278,9 @@ export async function rodarCaso(
       },
       mensagens,
       contextoDaVolta,
-      textoDaResposta,
+      { hoje: new Date().toISOString().slice(0, 10) },
     );
+    const { resposta, voltas } = laco;
 
     const bruto = textoDaResposta(resposta.content);
     const g = aplicarGuardrail(bruto, unit, { mensagensDoPaciente: falasDoPaciente.slice(-3) });
@@ -292,16 +292,20 @@ export async function rodarCaso(
       exigePagamento: Boolean(unit.spineBookingRequiresPayment),
       taxaEsperada: precosDaConsulta(unit)?.antecipado ?? null,
     });
-    const ferramentas: FerramentaChamada[] = [...chamadasAnteriores, ...(resposta.tool_calls ?? [])].map((c) => ({
+    const ferramentas: FerramentaChamada[] = laco.chamadas.map((c) => ({
       nome: c.name === 'agendar_consulta' && !decisaoDaTrava.libera ? 'agendar_consulta (recusada pela trava)' : c.name,
       args: (c.args ?? {}) as Record<string, unknown>,
     }));
 
-    // As chamadas somadas das voltas escondiam a `resposta_vazia` de checks.ts: a Sofia que termina muda depois do
-    // bastidor reprova — e SÓ com essa falha, como o `conferir` faz no caminho sem volta.
     // "Disse que marcou?" lido por um modelo (a regex só cobre quem não tem classificador): só nos casos que pedem essa conferência
     const afirmaMarcacao = ctx.classificar && caso.espera.semMarcacaoSemFerramenta ? await preClassificar([cortarAberturaMetanarrativa(g.text)], ctx.classificar) /* o MESMO texto que conferir() avalia */ : undefined;
-    const vazia = vaziaDepoisDaVolta(voltas, g.text, (resposta.tool_calls ?? []) as ChamadaDeFerramenta[], contextoDaVolta);
+    // Depois de uma ou mais voltas, a Sofia que termina SEM falar (e sem passar para a equipe) é muda — como `resposta_vazia` do `conferir`,
+    // que só enxerga "sem texto E sem nenhuma chamada" e não vê isto quando as chamadas das voltas anteriores contam.
+    const passouParaAEquipe = laco.chamadas.some((c) => c.name === 'pausar_ia');
+    const vazia: Falha | null =
+      voltas > 0 && !g.text.trim() && !laco.pendente && !passouParaAEquipe
+        ? { regra: 'resposta_vazia', detalhe: `a IA fez ${voltas} volta(s) de ferramenta e terminou sem falar nada ao paciente` }
+        : null;
     const falhas = vazia
       ? [vazia]
       : conferir(
@@ -311,7 +315,8 @@ export async function rodarCaso(
             unit,
             outrasUnidades: ctx.outrasUnidades,
             falasDoPaciente: falasDoPaciente.slice(-3),
-            conversaAnterior: caso.historico.map((t) => t.texto),
+            // as horas que o emulador da agenda devolveu são horário que VEIO da agenda, não inventado
+            conversaAnterior: [...caso.historico.map((t) => t.texto), ...laco.resultados],
             afirmaMarcacao,
           },
         );

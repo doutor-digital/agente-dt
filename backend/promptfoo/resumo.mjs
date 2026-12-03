@@ -38,8 +38,10 @@ for (const r of linhas) {
 const custoUsd = linhas.reduce((n, r) => n + (Number(r.cost) || 0), 0);
 const stats = bruto.results?.stats?.tokenUsage ?? {};
 const tokens = (Number(stats.total) || 0) + (Number(stats.assertions?.total) || 0);
+const doCache = Number(stats.cached) || Number(stats.completionDetails?.cacheReadInputTokens) || 0;
 const linhaDeCusto = tokens > 0 || custoUsd > 0
-  ? `Custo da rodada: US$ ${custoUsd.toFixed(2)} (Sofia) · ${tokens.toLocaleString('pt-BR')} tokens (Sofia + juíza)`
+  ? `Custo da rodada: US$ ${custoUsd.toFixed(2)} (Sofia) · ${tokens.toLocaleString('pt-BR')} tokens (Sofia + juíza)` +
+    (doCache > 0 ? ` · ${doCache.toLocaleString('pt-BR')} lidos do cache de prompt` : '')
   : '';
 
 const casos = [...porCaso];

@@ -32,3 +32,10 @@ test('resumo: rodada SEM contagem (provedor antigo) não inventa "US$ 0,00"', ()
   const tg = rodar([caso('a (porto)', 0)], { total: 0 }, 'telegram');
   assert.doesNotMatch(tg, /Custo da rodada/);
 });
+
+test('resumo: com tokens vindos do cache de prompt, a linha diz quanto foi lido do cache (cached = cache de prompt, não "0")', () => {
+  const tg = rodar([caso('a (porto)', 1.77)], { total: 2_000_000, cached: 1_500_000, assertions: { total: 49_000 } }, 'telegram');
+  assert.match(tg, /US\$ 1\.77/);
+  assert.match(tg, /1\.500\.000 lidos do cache de prompt/);
+  assert.doesNotMatch(rodar([caso('a (porto)', 0.1)], { total: 1000, cached: 0 }, 'telegram'), /lidos do cache/);
+});

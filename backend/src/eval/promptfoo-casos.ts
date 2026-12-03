@@ -196,13 +196,23 @@ export interface TokenUsageDoPromptfoo {
   completion: number;
   total: number;
   numRequests: number;
+  /** tokens lidos do cache de prompt da Anthropic (o `cached` do Promptfoo é isso para o resumo: «quanto veio do cache») */
+  cached: number;
+  completionDetails: { cacheReadInputTokens: number; cacheCreationInputTokens: number };
 }
 
 /** O uso medido do caso → o que o Promptfoo espera (`tokenUsage` + `cost` em USD). Puro. Sem contagem do provedor, não inventa. */
 export function usoParaPromptfoo(uso: UsoDoCaso | undefined): { tokenUsage?: TokenUsageDoPromptfoo; cost?: number } {
   if (!uso || uso.chamadas === 0) return {};
   return {
-    tokenUsage: { prompt: uso.entrada, completion: uso.saida, total: uso.entrada + uso.saida, numRequests: uso.chamadas },
+    tokenUsage: {
+      prompt: uso.entrada,
+      completion: uso.saida,
+      total: uso.entrada + uso.saida,
+      numRequests: uso.chamadas,
+      cached: uso.cacheLeitura,
+      completionDetails: { cacheReadInputTokens: uso.cacheLeitura, cacheCreationInputTokens: uso.cacheEscrita },
+    },
     cost: Number(uso.usd.toFixed(6)),
   };
 }
