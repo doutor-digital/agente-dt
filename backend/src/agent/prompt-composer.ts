@@ -54,10 +54,13 @@ import {
   type EstadoEtapaLead,
 } from '../services/lead-stage.service.js';
 import {
+  estadoConsultaPeloTelefone,
   nadaADizer,
   pacienteNaFranquia,
+  pacienteNaFranquiaPeloTelefone,
   type PacienteNaFranquia,
 } from '../services/paciente-na-franquia.js';
+import { agendarIndice } from '../lib/franquia-indice-telefones.js';
 import { avisoDeCartaoDuplicado } from '../services/cadastro-duplicado.js';
 import { renderAnuncioDeOrigem } from './anuncio-de-origem.js';
 import { renderOfertaDaCampanha, type OfertaVigente } from './oferta-da-campanha.js';
@@ -2359,6 +2362,7 @@ function rotuloCategoria(categoria: string | null): string {
  */
 export function renderPacienteNaFranquia(p: PacienteNaFranquia | null | undefined): string {
   if (!p || nadaADizer(p)) return '';
+  if (p.peloTelefone) return renderPacienteDoTelefone(p);
   const jaE = p.emTratamento || !!p.ultimaConsultaAtendida;
   const linhas: string[] = ['Lido AGORA no sistema da clínica (foi a equipe que marcou, não você):'];
   if (p.emTratamento) linhas.push('- Este paciente JÁ TEM TRATAMENTO na clínica (fechado ou em andamento).');
@@ -2387,6 +2391,43 @@ export function renderPacienteNaFranquia(p: PacienteNaFranquia | null | undefine
   } else if (p.proximo) {
     linhas.push('- Se ele quiser mudar o horário, isso é REMARCAR — nunca marque uma segunda consulta.');
   }
+  return xmlBlock('consulta_do_paciente', linhas.join('\n'));
+}
+
+/**
+ * O cadastro foi achado SÓ pelo telefone (chave `consulta-pelo-telefone`): pode ser a própria pessoa ou alguém da família no mesmo WhatsApp
+ * (mãe e filha). Por isso nada de «você já é paciente»: a Sofia conta o que viu e pergunta de quem é — e NUNCA diz «não encontrei consulta»,
+ * que foi a frase errada de 16/11/2026 (Petrópolis, consulta no nome do Sérgio, WhatsApp da Natalia).
+ */
+export function renderPacienteDoTelefone(p: PacienteNaFranquia): string {
+  const linhas: string[] = ['Lido AGORA no sistema da clínica, pelo TELEFONE deste WhatsApp (o cadastro pode ser de OUTRA pessoa da família, ou de um número parecido):'];
+  if (p.emTratamento) linhas.push('- Há cadastro com ESTE telefone com tratamento na clínica (fechado ou em andamento).');
+  if (p.ultimaConsultaAtendida) {
+    linhas.push(`- Há cadastro com este telefone já atendido: ${rotuloCategoria(p.ultimaConsultaAtendida.categoria)} em ${porExtenso(p.ultimaConsultaAtendida.quando)}.`);
+  }
+  if (p.proximo) {
+    const com = p.proximo.especialista ? `, com ${p.proximo.especialista}` : '';
+    linhas.push(`- Há cadastro com este telefone com ${rotuloCategoria(p.proximo.categoria)} marcada em **${porExtenso(p.proximo.quando)}**${com}.`);
+  }
+  linhas.push(
+    '',
+    'REGRAS (valem acima do histórico desta conversa e da memória do paciente):',
+    '- NUNCA diga que "não encontrou consulta" nem "olhei aqui e não achei": há cadastro com este telefone (acima) e você NÃO tem como provar que a consulta não é dele.',
+    '- NÃO diga dia, hora nem o nome do fisioterapeuta antes de a pessoa confirmar que o cadastro é dela: pode ser de outro número parecido ou de um familiar.',
+  );
+  if (p.proximo) {
+    linhas.push(
+      '- Se o paciente fala de uma consulta (confirmar, remarcar, dúvida de horário), pergunte: "a consulta que vejo neste número é a sua? em nome de quem está?".',
+      '  Só depois que ele confirmar, diga o dia e a hora e siga como consulta marcada: confirmar é com a equipe; mudar o horário é REMARCAR, nunca uma segunda consulta.',
+    );
+  }
+  if (p.emTratamento || p.ultimaConsultaAtendida) {
+    linhas.push(
+      '- Se ele já foi atendido (acima), não ofereça outra consulta como se fosse a primeira nem fale do valor: pergunte antes se é sobre ele mesmo.',
+      '- Se for dele e o assunto é sessão, horário do tratamento ou pagamento do tratamento, é com a equipe: diga que a equipe da clínica confirma e chame resumir_lead_para_sdr e pausar_ia.',
+    );
+  }
+  linhas.push('- Se ele diz que NÃO é dele (é de um familiar ou de outra pessoa), trate-o como contato novo e não fale dos dados do outro cadastro.');
   return xmlBlock('consulta_do_paciente', linhas.join('\n'));
 }
 
@@ -3256,11 +3297,22 @@ async function loadComposeInput(input: {
     (consulta.estado === 'cancelada' ||
       (consulta.estado === 'confirmada' && consultaNoPassado(consulta.quando, agoraLocalISO(fusoDaUnidade(input.unit)))));
   const perguntarAFranquia = consulta ? consultaVencida : !!etapaFinal?.jaAgendadoOuPaciente;
-  const pacienteFranquia =
+  let pacienteFranquia =
     input.leadId && input.unit.spineEnabled && perguntarAFranquia
       ? await pacienteNaFranquia(input.unit, input.leadId, [etapaFinal?.tituloDoCartao, contato?.contactName], telefone)
           .catch(() => null)
       : null;
+  // Chave `consulta-pelo-telefone`: cartão novo e vazio de quem JÁ tem cadastro na franquia (a consulta no nome de outro, o WhatsApp de um familiar):
+  // o nome não acha, o cartão não diz nada — o índice de telefones diz. Sem isto a Sofia «olhava» sem consultar e negava a consulta (Petrópolis, 16/11).
+  if (!pacienteFranquia && !consulta && input.leadId && input.unit.spineEnabled && telefone) {
+    const modo = estadoConsultaPeloTelefone(input.unit.slug);
+    if (modo !== 'desligado') {
+      agendarIndice(input.unit); // o índice só é carregado nas unidades com alguma automação que o usa ligada: esta chave também o pede
+      const achado = await pacienteNaFranquiaPeloTelefone(input.unit, input.leadId, telefone).catch(() => null);
+      if (achado && modo === 'ligado') pacienteFranquia = achado;
+      else if (achado && !nadaADizer(achado)) logger.info({ unit: input.unit.slug, leadId: input.leadId, proximo: !!achado.proximo, atendido: !!achado.ultimaConsultaAtendida, emTratamento: achado.emTratamento }, 'consulta-pelo-telefone (seco): acharia cadastro com este telefone — o prompt segue como hoje');
+    }
+  }
 
   return {
     ...input,

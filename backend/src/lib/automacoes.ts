@@ -648,6 +648,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/campos-sdr.ts',
   },
   {
+    id: 'consulta-pelo-telefone',
+    chave: 'CONSULTA_PELO_TELEFONE_SLUGS',
+    nome: 'Sofia acha a consulta pelo telefone',
+    oQueFaz:
+      'Quando o cartão é novo e vazio (nada diz que a pessoa já agendou) mas o telefone do WhatsApp já tem cadastro de PACIENTE na franquia, a Sofia lê esse cadastro pelo índice de telefones (consultas marcadas, consulta já atendida, tratamento) e passa a saber da consulta ANTES de responder. Resolve «não encontrei nenhuma consulta marcada em seu nome» quando a consulta está no nome de outra pessoa ou o cartão ainda não foi vinculado. Em «Só no papel», faz a leitura e anota no log o que acharia, sem mudar o prompt.',
+    pegadinha:
+      'O índice guarda UM cadastro por telefone: mãe e filha no mesmo WhatsApp aparecem como um só. Por isso o prompt nunca afirma «você já é paciente»: diz o que viu no número e pergunta «é a sua?» / «em nome de quem está?». Só LÊ (não grava nem carimba nada no cartão). Telefone que não está no índice, ficha que não veio ou franquia lenta = a Sofia fica como hoje. Uma leitura a mais da franquia por conversa (cache de 10 min) e só quando o telefone É de paciente no índice local. NUNCA liga em Caxias e Petrópolis (recusado em código, mesmo com `*`).',
+    risco: 'comportamento',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/services/paciente-na-franquia.ts',
+    foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
+  },
+  {
     id: 'tipo-lead-chegada',
     chave: 'TIPO_LEAD_CHEGADA_SLUGS',
     nome: '⬢ Tipo de lead na chegada do lead',
