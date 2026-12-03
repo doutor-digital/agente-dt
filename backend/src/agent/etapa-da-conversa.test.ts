@@ -24,6 +24,7 @@ import {
   mesclarConsultaDeHorarios,
   pedeAceite,
   podeAgendar,
+  quandoDaMarcacao,
   textoDaEtapaNoPrompt,
   travarAgendamentoPelaEtapa,
   type EntradaDaEtapa,
@@ -894,4 +895,118 @@ test('r4 (revisão): unidade sem conferência por código mantém o texto de sem
   const incoerente = textoDaEtapaNoPrompt(r, 'l', { situacao: 'recusado', codigo: 'data_incoerente', destino: 'reenviar' });
   assert.doesNotMatch(incoerente, /falta .*data/);
   assert.match(incoerente, /legível/);
+});
+
+// ── r5 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+test('r5 (1): cartão «Não compareceu» com a data antiga, mas a franquia JÁ tem consulta futura → agendado (a consulta nova vence)', () => {
+  const cartao = { jaAgendadoOuPaciente: true, ehPaciente: false, etapaDoCartao: 'Não compareceu', consultaNoCartao: '2026-11-30T09:00' };
+  const ms = [H('oi'), A('Oi!'), H('obrigada')];
+  // a equipe remarcou na franquia: consulta futura, cartão ainda parado em «Não compareceu» com a data de antes
+  for (const estado of ['confirmada', 'nao_confirmada'] as const) {
+    const r = calcularEtapa(entrada(ms, { cartao, consultaMarcada: { quando: '2026-12-10T14:00', estado } }));
+    assert.equal(r.etapa, 'agendado', `estado ${estado}: ${r.etapa} (${r.motivo})`);
+    // e a trava não deixa marcar de novo por cima: quem está agendado tem a trava do remarcar
+    assert.match(textoDaEtapaNoPrompt(r, 'l'), /Não ofereça outros horários nem marque de novo/);
+  }
+  // a consulta da franquia que é a MESMA que faltou (data passada) ou sem data continua ignorada: reoferece
+  for (const quando of ['2026-11-30T09:00', null]) {
+    const r = calcularEtapa(entrada(ms, { cartao, consultaMarcada: { quando, estado: 'confirmada' } }));
+    assert.ok(['qualificar', 'oferecer'].includes(r.etapa), `quando ${quando}: ${r.etapa}`);
+  }
+  // consulta futura CANCELADA na franquia não conta
+  const cancelada = calcularEtapa(entrada(ms, { cartao, consultaMarcada: { quando: '2026-12-10T14:00', estado: 'cancelada' } }));
+  assert.ok(['qualificar', 'oferecer'].includes(cancelada.etapa), cancelada.etapa);
+});
+
+test('r5 (1): cartão «Não compareceu» com a data antiga e a Sofia REMARCOU neste atendimento (data futura) → agendado; marcação já passada segue ignorada', () => {
+  const cartao = { jaAgendadoOuPaciente: true, ehPaciente: false, etapaDoCartao: 'Não compareceu', consultaNoCartao: '2026-11-30T09:00' };
+  const base = [H('faltei, quero outro horário'), T('consultar_horarios', CONSULTA), A('Tenho quinta, 10/12, às 09:00, 10:30 ou 14:00. Qual prefere?'), H('pode ser às 10h30')];
+  const casos: Array<[string, string]> = [
+    ['agendar_consulta', 'Consulta marcada para quinta-feira, 10/12/2026 às 10:30. Sinal Pix pendente.'],
+    ['agendar_consulta', 'Consulta marcada para quinta 10/12 às 10:30. Sinal Pix pendente.'],
+    ['agendar_consulta', 'Consulta marcada para 2026-12-10 às 10:30 (id 1)'],
+    ['remarcar_consulta', 'Remarcada de segunda-feira, 30/11/2026 às 09:00 para quinta-feira, 10/12/2026 às 10:30. Sinal Pix pendente.'],
+    ['remarcar_consulta', 'A CONSULTA NOVA ESTÁ MARCADA para quinta-feira, 10/12/2026 às 10:30 — pode confirmar isso ao paciente. MAS eu NÃO consegui cancelar a anterior, de segunda-feira, 30/11/2026 às 09:00.'],
+  ];
+  for (const [nome, texto] of casos) {
+    const r = calcularEtapa(entrada([...base, T(nome, texto), A('Marcada!'), H('obrigada')], { cartao, consultaDeHorarios: consultadaHa(1) }));
+    assert.equal(r.etapa, 'agendado', `${texto.slice(0, 40)} → ${r.etapa} (${r.motivo})`);
+    assert.match(r.motivo, /marcou neste atendimento/);
+  }
+  // a marcação é a ANTIGA (já passou): não vale — reoferece (o teste de r4 já cobre com a franquia)
+  const antiga = calcularEtapa(entrada([...base, T('agendar_consulta', 'Consulta marcada para segunda-feira, 30/11/2026 às 09:00.'), A('Marcada!'), H('faltei')], { cartao }));
+  assert.ok(['qualificar', 'oferecer'].includes(antiga.etapa), antiga.etapa);
+  // marcação sem data legível: não prova nada, segue ignorada
+  const semData = calcularEtapa(entrada([...base, T('agendar_consulta', 'Consulta marcada para o dia combinado.'), A('Marcada!'), H('obrigada')], { cartao }));
+  assert.ok(['qualificar', 'oferecer'].includes(semData.etapa), semData.etapa);
+  // marcou a futura e DEPOIS cancelou: não é agendado
+  const cancelou = calcularEtapa(entrada([...base, T('agendar_consulta', 'Consulta marcada para quinta 10/12 às 10:30.'), A('Marcada!'), H('cancela'), T('cancelar_consulta', 'Consulta de Rosa cancelada.'), A('Cancelei.')], { cartao }));
+  assert.notEqual(cancelou.etapa, 'agendado');
+  // sem o «Não compareceu» nada muda: marcação futura = agendado
+  assert.equal(calcularEtapa(entrada([...base, T('agendar_consulta', 'Consulta marcada para quinta 10/12 às 10:30.'), A('Marcada!'), H('obrigada')])).etapa, 'agendado');
+});
+
+test('r5 (1): `agendar_consulta` não é recusado para quem a franquia já tem agendado depois de faltar; `quandoDaMarcacao` lê as três formas do texto', () => {
+  const cartao = { jaAgendadoOuPaciente: true, ehPaciente: false, etapaDoCartao: 'Não compareceu', consultaNoCartao: '2026-11-30T09:00' };
+  const r = calcularEtapa(entrada([H('oi'), A('Oi!'), H('oi')], { cartao, consultaMarcada: { quando: '2026-12-10T14:00', estado: 'confirmada' } }));
+  assert.deepEqual(podeAgendar(r, { consultouNesteTurno: false, horariosOferecidos: [] }), { pode: true });
+  const L = '2026-12-03T12:00';
+  assert.equal(quandoDaMarcacao('Consulta marcada para terça-feira, 08/09/2026 às 10:30. Pix pendente 12/12/2026.', L), '2026-09-08T10:30');
+  assert.equal(quandoDaMarcacao('Remarcada de segunda-feira, 07/12/2026 às 09:00 para quinta-feira, 10/12/2026 às 14:00. Sinal.', L), '2026-12-10T14:00');
+  assert.equal(quandoDaMarcacao('Remarcada para quinta-feira, 10/12/2026 às 14:00.', L), '2026-12-10T14:00');
+  assert.equal(quandoDaMarcacao('A CONSULTA NOVA ESTÁ MARCADA para quinta-feira, 10/12/2026 às 14:00 — ok. MAS a anterior, de 01/12/2026 às 09:00.', L), '2026-12-10T14:00');
+  assert.equal(quandoDaMarcacao('Consulta marcada para 2026-11-30 às 09:00 (id 1)', L), '2026-11-30T09:00');
+  assert.equal(quandoDaMarcacao('Consulta marcada para quinta 10/12 às 10:30.', L), '2026-12-10T10:30');
+  // sem ano, mais de 6 meses para trás: é do ano seguinte («02/01» dito em dezembro)
+  assert.equal(quandoDaMarcacao('Consulta marcada para sexta 02/01 às 08:00.', L), '2027-01-02T08:00');
+  assert.equal(quandoDaMarcacao('Consulta marcada para o dia combinado.', L), null);
+  assert.equal(quandoDaMarcacao('Consulta de Rosa cancelada.', L), null);
+});
+
+test('r5 (2): frases de ataque — o «sim» que vem com ressalva NÃO aceita; o que só parece ressalva continua aceitando', () => {
+  const pede = [semAcentoDoTeste('Posso reservar quinta às 14h?')];
+  const aceita = (f: string) => aceitouOHorario([f], OFERECIDOS, { palavraDeAceite: true, respondeA: pede, agoraLocal: AGORA_LOCAL });
+  // vazavam na r4
+  assert.equal(aceita('Sim, mas tô sem grana'), false, 'grana');
+  assert.equal(aceita('pode ser, só que não tenho grana agora'), false, 'não tenho grana');
+  assert.equal(aceita('Sim, se der'), false, 'se der');
+  assert.equal(aceita('pode ser, caso eu consiga'), false, 'caso eu consiga');
+  assert.equal(aceita('Sim, se eu conseguir'), false, 'se eu conseguir');
+  assert.equal(aceita('Sim. Deixa eu ver com meu marido'), false, 'deixa eu ver com');
+  assert.equal(aceita('ok, preciso falar com minha esposa antes'), false, 'preciso falar com');
+  assert.equal(aceita('Tenho que ver com meu marido'), false, 'tenho que ver com');
+  assert.equal(aceita('Sim. Antes queria saber o valor'), false, 'antes queria saber o valor');
+  assert.equal(aceita('Sim, antes de marcar preciso saber os valores'), false, 'antes de marcar preciso saber');
+  assert.equal(aceita('pode ser, mas primeiro quero saber o preço'), false, 'primeiro quero saber');
+  assert.equal(aceita('Sim, preciso de mais informações'), false, 'preciso de mais informações');
+  assert.equal(aceita('Sim, mas só se for de manhã'), false, 'só se for');
+  assert.equal(aceita('ok, vou esperar receber meu salário'), false, 'vou esperar receber');
+  // ficavam recusadas à toa na r4
+  assert.equal(aceita('Pode marcar. Me manda as informações do endereço'), true, 'informações do endereço');
+  assert.equal(aceita('Pode marcar. Segue as informações: Maria Souza, CPF 000.000.000-00'), true, 'segue as informações');
+  assert.equal(aceita('Fechado, vou esperar a confirmação'), true, 'vou esperar a confirmação');
+  assert.equal(aceita('Sim, vou esperar o seu retorno'), true, 'vou esperar o retorno');
+  assert.equal(aceita('Pode ser quinta, se for melhor pra vocês'), true, 'se for melhor pra vocês');
+  assert.equal(aceita('Sim, se for mais fácil pra clínica'), true, 'se for mais fácil pra clínica');
+  assert.equal(aceita('Pode marcar, deixa eu te passar meu nome: Maria'), true, 'deixa eu te passar');
+  assert.equal(aceita('Sim, deixa eu falar uma coisa: pode marcar'), true, 'deixa eu falar uma coisa');
+  assert.equal(aceita('Sim, se der certo vai ser ótimo'), true, 'se der certo');
+  // o que a r4 já barrava continua barrado, e o que já passava continua passando
+  assert.equal(aceita('Sim, tenho uma dúvida'), false);
+  assert.equal(aceita('Sim, sem dúvida!'), true);
+  assert.equal(aceita('quinta às 14h, se for possível'), true);
+});
+
+test('r5 (revisão): «sim, mas quinta não posso» / «ok, mas às 14h não dá» NÃO aceitam; «sim, não tenho Pix» segue como estava', () => {
+  const pede = [semAcentoDoTeste('Posso reservar quinta às 14h?')];
+  const aceita = (f: string) => aceitouOHorario([f], OFERECIDOS, { palavraDeAceite: true, respondeA: pede, agoraLocal: AGORA_LOCAL });
+  assert.equal(aceita('sim, mas quinta não posso'), false);
+  assert.equal(aceita('ok, mas às 14h não dá'), false);
+  assert.equal(aceita('Sim, mas 14h não posso'), false);
+  assert.equal(aceita('Sim, não tenho Pix'), true);
+  assert.equal(aceita('Sim, não tem problema'), true);
+  // o «não» de outra coisa na mesma frase do dia (caso real: «…no dia 1º na terça eu vou tá, só me fala o caminho que eu não não sei usar o Waze»)
+  assert.equal(aceita('Sim, quinta eu vou estar lá, só que eu não sei usar o Waze'), true);
+  assert.equal(aceita('Sim, não precisa pagar nada'), true);
+  assert.equal(aceitouOHorario(['quinta não posso, mas às 10h30 pode'], OFERECIDOS, { palavraDeAceite: false, agoraLocal: AGORA_LOCAL }), true, 'recusa e depois escolhe outra hora oferecida');
 });

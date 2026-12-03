@@ -198,6 +198,8 @@ const semAnexos = (fala: string) => fala.replace(/\[(?:imagem|arquivo) do client
  */
 const RECUSA_DO_DIA =
   /(?<![a-z])(?:nao|nem|nunca|jamais|nenhum[a]?|impossivel|infelizmente|ocupad[oa]|compromisso|ja tenho|plantao|trabalho|trabalhando|viajando|viagem|viajar|tenho (?:um |uma )?(?:consulta|exame|medico|reuniao)|esperar|quando (?:eu )?(?:receber|puder|der))(?![a-z])|(?<![a-z])depois d[eoa] (?!amanha)|(?<![a-z])ate (?:amanha|logo|la|a?\s?(?:segunda|terca|quarta|quinta|sexta|sabado|domingo))(?![a-z])/;
+/** A recusa DIRETA do dia/hora («quinta não posso», «14h não dá», «infelizmente não consigo»): o «não» genérico de `RECUSA_DO_DIA` não basta para desligar um aceite. */
+const RECUSA_DIRETA = /(?<![a-z])(?:nao (?:posso|da|consigo|rola|tem como|vou poder|vou conseguir|serve|funciona|vai dar|vai ser|pode)|impossivel|infelizmente)(?![a-z])/;
 /**
  * DESISTÊNCIA, em lista DIRIGIDA: zera o aceite que veio antes. Não é o «não» genérico — esse recusaria quem aceitou e só disse «não tenho Pix» ou «não precisa pagar nada».
  */
@@ -211,7 +213,7 @@ const PERGUNTA_DE_DISPONIBILIDADE = /(?<![a-z])(?:tem|teria|tera|existe|ha|sera 
 const DIA_DE_OUTRA_COISA = /(?:desde|depois d[eo]|antes d[eo]|ate|faz|ha|apos)\s+(?:o\s+|a\s+)?$/;
 
 /** O paciente disse o DIA de uma data oferecida («quinta», «dia 10», «10/12», «amanhã») e não o recusou? `agoraLocal` = «AAAA-MM-DDTHH:mm» da unidade. */
-export function escolheuODia(fala: string, horariosOferecidos: readonly string[], agoraLocal: string): boolean {
+export function escolheuODia(fala: string, horariosOferecidos: readonly string[], agoraLocal: string, citaMesmoRecusado = false): boolean {
   const datas = [...new Set(horariosOferecidos.map((h) => h.slice(0, 10)))];
   if (datas.length === 0) return false;
   // «de segunda a sexta» é o funcionamento da clínica, não o dia escolhido
@@ -220,7 +222,7 @@ export function escolheuODia(fala: string, horariosOferecidos: readonly string[]
   const mais = (n: number) => new Date(Date.parse(`${hoje}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
   // cada oração (vírgula, ponto, «mas», quebra de linha) é julgada sozinha: «quinta não, sexta sim» escolhe a sexta
   for (const t of todo.split(/[.,;!?\n]+|(?<![a-z])mas(?![a-z])/)) {
-    if (RECUSA_DO_DIA.test(t.replace(NEGACAO_INOFENSIVA, ' ')) || PERGUNTA_DE_DISPONIBILIDADE.test(t)) continue;
+    if ((!citaMesmoRecusado && RECUSA_DO_DIA.test(t.replace(NEGACAO_INOFENSIVA, ' '))) || PERGUNTA_DE_DISPONIBILIDADE.test(t)) continue;
     for (const m of t.matchAll(/(?<![a-z])(domingo|segunda|terca|quarta|quinta|sexta|sabado)(?![a-z])/g)) {
       // «a segunda» (o artigo colado, sem «-feira») é a SEGUNDA OPÇÃO da lista, não a segunda-feira
       if (m[1] === 'segunda' && /(?:^|[^a-z])(?:a|o)\s+$/.test(t.slice(0, m.index)) && !/^[\s-]+feira/.test(t.slice((m.index ?? 0) + m[0].length))) continue;
@@ -270,17 +272,21 @@ function umaPerguntaPedeAceite(q: string, antes: string): boolean {
   // …ou é uma pergunta CURTA que remete à frase de antes («Topa?», «Pode ser?», «Fica bom?»).
   return q.trim().split(/\s+/).length <= 6 && /(?<![a-z])(?:topa|pode ser|fica bom|combinado|fechado|bora|vamos|tudo bem assim)(?![a-z])/.test(q) && HORARIO_NA_FRASE.test(antes);
 }
-/** O paciente adia, ressalva ou vai consultar outra pessoa («te retorno à tarde», «preciso de mais informações», «vou falar com minha mãe»): desliga o aceite. */
+/**
+ * O paciente adia, ressalva ou vai consultar outra pessoa («te retorno à tarde», «preciso de mais informações», «vou falar com minha mãe», «deixa eu ver com meu
+ * marido»): desliga o aceite. Cada frase tem teste nos dois sentidos (`r5 (2)`): «tô sem grana», «sim, se der», «caso eu consiga», «antes queria saber o valor»
+ * zeram; «me manda as informações do endereço», «vou esperar a confirmação», «se for melhor pra vocês» NÃO (são do paciente aceitando, não ressalvando).
+ */
 const RESSALVA = new RegExp(
   [
     // adia ou vai consultar outra pessoa
-    'te retorno|retorno a tarde|te aviso|ainda tenho duvida|vou pensar|vou falar com|vou conversar com|vou ver com|vou consultar',
+    'te retorno|retorno a tarde|te aviso|ainda tenho duvida|vou pensar|vou falar com|vou conversar com|vou ver com|vou consultar|(?:deixa|deixe) eu (?:ver|falar|conversar|consultar|perguntar|combinar|alinhar) com|(?:deixa|deixe) eu (?:pensar|checar|consultar)|(?:preciso|tenho que|tenho de|vou ter que) (?:ver|falar|conversar|consultar|perguntar|combinar|alinhar) com',
     // pede informação antes de decidir
-    '(?:preciso de|quero|queria) (?:mais )?informacao|(?:mais )?informacoes|quero saber mais|queria saber mais|saber mais sobre|(?<!sem )(?<!nenhuma )(?<!nao tenho )duvida',
+    '(?:preciso de|quero|queria|gostaria de) (?:mais )?informac(?:ao|oes)|mais informac(?:ao|oes)|quero saber mais|queria saber mais|saber mais sobre|(?<!sem )(?<!nenhuma )(?<!nao tenho )duvida|(?:antes|primeiro)\\s+(?:de\\s+\\w+\\s+)?(?:eu\\s+)?(?:queria|quero|preciso|gostaria de|vou|posso)\\s+(?:de\\s+)?(?:saber|ver|perguntar|entender|conhecer)',
     // condicional: o «sim» vem com condição
-    'so se|se for(?! possivel)|depende|desde que',
+    'so se|se for(?! possivel)(?! (?:melhor|mais facil|mais pratico|bom|conveniente) (?:pra|para) (?:voces|vcs|voce|vc|a clinica|clinica|o senhor|a senhora))|se der(?! certo)|caso eu (?:consiga|possa|puder)|se eu (?:conseguir|puder)|depende|desde que',
     // dinheiro ou espera
-    'caro|puxado|sem condicoes|nao tenho (?:o )?dinheiro|sem dinheiro|nao tenho como pagar|vou esperar|mes que vem',
+    'caro|puxado|sem condicoes|nao tenho (?:o |a )?(?:dinheiro|grana)|sem (?:dinheiro|grana)|nao tenho como pagar|vou esperar(?! (?:(?:a|o|as|os|sua|seu|pela|pelo|por|de|da|do) )*(?:confirmacao|retorno|resposta|ligacao|contato|mensagem|aviso|voces|vcs|ligar))|mes que vem',
   ]
     .map((x) => `(?<![a-z])(?:${x})(?![a-z])`)
     .join('|'),
@@ -323,7 +329,13 @@ export function aceitouOHorario(
         aceitou = false;
         continue;
       }
-      if (RECUSA_DO_DIA.test(texto.replace(NEGACAO_INOFENSIVA, ' '))) continue;
+      if (RECUSA_DO_DIA.test(texto.replace(NEGACAO_INOFENSIVA, ' '))) {
+        // «sim, mas quinta não posso», «ok, mas às 14h não dá»: recusar o dia ou a hora que a Sofia ofereceu DESLIGA o aceite que veio antes na mesma fala;
+        // a negação de OUTRA coisa («sim, não tenho Pix») não toca nele
+        // (só a recusa DIRETA: o «não» solto de «eu não sei usar o Waze» na mesma frase de «terça» não desliga nada)
+        if (RECUSA_DIRETA.test(texto) && ([...horasNoTexto(texto)].some((h) => oferecidas.has(h)) || escolheuODia(texto, horariosOferecidos, agoraLocal, true))) aceitou = false;
+        continue;
+      }
       // um DIA solto só escolhe em frase curta: «Foi a venda hoje para o paciente Fulano…» cita o dia, não o escolhe
       const escolheu = [...horasNoTexto(texto)].some((h) => oferecidas.has(h)) || (texto.trim().split(/\s+/).length <= MAX_PALAVRAS_DO_DIA && escolheuODia(texto, horariosOferecidos, agoraLocal));
       // «quero», «pode», «ok»… só respondem a uma oferta que o paciente JÁ viu; sem oferta anterior («quero marcar uma consulta») a palavra não é aceite
@@ -370,6 +382,38 @@ function passou(quando: string | null | undefined, agoraLocal: string): boolean 
   const a = minutosDe(agoraLocal);
   if (q == null || a == null) return false;
   return q + 240 < a;
+}
+
+/**
+ * O dia e a hora («AAAA-MM-DDTHH:mm») da consulta que a ferramenta de marcar devolveu: «Consulta marcada para terça-feira, 08/09/2026 às 10:30»,
+ * «Remarcada de … para quinta, 10/12/2026 às 14:00», «Consulta marcada para 2026-11-30 às 09:00». Numa remarcação vale a data NOVA (a que vem depois do
+ * último «para»). Data sem ano («10/12») assume o ano de `agoraLocal`, e o seguinte se isso cair mais de 6 meses para trás. Sem data legível: null.
+ */
+export function quandoDaMarcacao(texto: string, agoraLocal: string): string | null {
+  const t = texto.trim();
+  const resto = /^Remarcada de .*?\s+para\s+(.*)$/is.exec(t)?.[1] ?? /(?:marcada|remarcada)\s+para\s+(.*)$/is.exec(t)?.[1] ?? null;
+  if (resto == null) return null;
+  const hora = /(?:^|\s)[àa]s\s+(\d{1,2}):(\d{2})/.exec(resto);
+  const iso = /(\d{4})-(\d{2})-(\d{2})/.exec(resto);
+  const br = /(?<![\d/])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?(?![\d/])/.exec(resto);
+  let ano: number, mes: number, dia: number;
+  if (iso && (!br || (iso.index ?? 0) <= (br.index ?? 0))) {
+    [ano, mes, dia] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+  } else if (br) {
+    dia = Number(br[1]);
+    mes = Number(br[2]);
+    const hoje = Date.parse(`${agoraLocal.slice(0, 10)}T12:00:00Z`);
+    if (Number.isNaN(hoje)) return null;
+    ano = br[3] ? Number(br[3]) : new Date(hoje).getUTCFullYear();
+    if (!br[3] && Date.parse(`${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}T12:00:00Z`) < hoje - 183 * 86_400_000) ano += 1;
+  } else {
+    return null;
+  }
+  if (mes < 1 || mes > 12 || dia < 1 || dia > 31) return null;
+  const hh = hora ? String(Number(hora[1])).padStart(2, '0') : '23';
+  const mm = hora ? hora[2] : '59';
+  const quando = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}T${hh}:${mm}`;
+  return minutosDe(quando) == null ? null : quando;
 }
 
 /**
@@ -436,12 +480,17 @@ export function calcularEtapa(e: EntradaDaEtapa): ResultadoDaEtapa {
   // Cancelada: a franquia diz «cancelada» OU o último evento da conversa é o cancelamento (e nada foi marcado depois). Nesse caso a data que ficou no
   // cartão é de uma consulta que não existe mais: não é «agendado» (remarcar o quê?) nem «pós-consulta» (perguntar como foi o que não houve).
   // «Não compareceu»/«Desmarcou» com a data PASSADA no cartão: a consulta não aconteceu. Não é pós-consulta («pergunte como foi») nem «agendado»
-  // (nem a marcação que a própria Sofia fez antes, nem a da franquia, valem: ela já passou sem comparecimento); segue a conversa e a Sofia reoferece.
+  // por causa dela; segue a conversa e a Sofia reoferece. Mas o cartão pode continuar em «Não compareceu» com a data antiga e a franquia já ter uma
+  // consulta NOVA (a equipe remarcou), ou a Sofia ter remarcado neste atendimento: só a consulta e a marcação cuja data JÁ passou são ignoradas;
+  // a consulta futura (da franquia ou da Sofia) vence e a etapa é «agendado». Marcação sem data legível não prova nada: segue ignorada.
   const faltouPassada =
     ETAPA_SEM_CONSULTA.test(e.cartao?.etapaDoCartao ?? '') && !!e.cartao?.consultaNoCartao && passou(e.cartao.consultaNoCartao, e.agoraLocal);
-  const marcouDepois = !faltouPassada && iMarcou >= 0 && iMarcou > iCancelou;
+  const aindaPorVir = (quando: string | null | undefined) => !!quando && !passou(quando, e.agoraLocal);
+  const marcouDepois =
+    iMarcou >= 0 && iMarcou > iCancelou && (!faltouPassada || aindaPorVir(quandoDaMarcacao(ms[iMarcou].texto, e.agoraLocal)));
   const cancelada = !marcouDepois && (e.consultaMarcada?.estado === 'cancelada' || iCancelou >= 0);
-  const marcada = !faltouPassada && e.consultaMarcada && e.consultaMarcada.estado !== 'cancelada' ? e.consultaMarcada : null;
+  const marcada =
+    e.consultaMarcada && e.consultaMarcada.estado !== 'cancelada' && (!faltouPassada || aindaPorVir(e.consultaMarcada.quando)) ? e.consultaMarcada : null;
   if (marcada?.quando) {
     return passou(marcada.quando, e.agoraLocal) ? r('pos_consulta', 'a consulta marcada já passou') : r('agendado', 'consulta marcada ainda por vir');
   }
