@@ -68,7 +68,7 @@ function faltaSemear() {
   const noIntervalo = (dt: Date, w: any) => dt >= w.gte && dt <= w.lte;
   const falso = {
     unit: {
-      findMany: async (a: any) => unidades.filter((x) => a.where.slug.in.includes(x.slug) && (!a.where.isActive || x.isActive !== false)).sort((p, q) => p.slug.localeCompare(q.slug)),
+      findMany: async (a: any) => unidades.filter((x) => (!a.where.slug || a.where.slug.in.includes(x.slug)) && (!a.where.isActive || x.isActive !== false)).sort((p, q) => p.slug.localeCompare(q.slug)),
       count: async (a: any) => unidades.filter((x) => a.where.slug.in.includes(x.slug) && (!a.where.isActive || x.isActive !== false)).length,
     },
     whatsappCostDaily: {
@@ -94,7 +94,7 @@ function faltaSemear() {
 
 beforeEach(() => {
   U.aplicarConfigs([
-    U.SEMENTE_PARAUAPEBAS,
+    { ...U.SEMENTE_PARAUAPEBAS, kapsoPhoneNumberId: null }, // (com o número na Kapso o custo viria da Kapso: aqui o teste é do custo pela Meta)
     cfg(RIO, null, 'RIOVERDE', 21),
     cfg(SEM_WABA, null, 'SEMWABA', 22),
     cfg(OUTRA, 2, 'CONTADOIS', 31),

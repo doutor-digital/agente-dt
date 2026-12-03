@@ -467,6 +467,8 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
         c.appendChild(info(t, !cp.completo && cp.cortadoEm ? 'aten' : 'leve'));
       }
     }
+    var fk = null; (fontes || []).forEach(function(f){ if (f.fonte === 'whatsapp_custo') fk = f; });
+    if (fk && fk.codigo === 'custo_estimado_kapso') c.appendChild(info('Custo ESTIMADO: mensagens cobráveis da Kapso (as que a Meta marca como cobráveis) × a tarifa pública da Meta para o Brasil na data, em dólar. Não é a fatura.', 'leve'));
     desenharCategorias(u, c);
     box.appendChild(c);
   }
@@ -486,10 +488,16 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
     var box = limpar($('conteudo')), unidades = (m.dados && m.dados.unidades) || [];
     cabecalho(m.periodo, null);
     unidades.forEach(function(u){
-      var s = situacaoDosModelos(u.insights), c = el('div', 'painel'), top = el('div', 'clinica-topo'); top.appendChild(el('h2', null, u.nome)); top.appendChild(selo(s.rotulo, s.classe)); c.appendChild(top);
-      if (!s.ok) { c.appendChild(vazioComIcone(s.classe === 'off' ? 'ligar' : s.classe === 'ruim' ? 'alerta' : 'modelo', s.texto, s.classe === 'seco' ? 'seco' : s.classe === 'ruim' ? 'ruim' : '')); box.appendChild(c); return; }
+      var s = situacaoDosModelos(u.insights, u.registrosDoCrm), pelaCrm = u.fonteDosNumeros === 'crm', ns = typeof u.naoSairam === 'number' ? u.naoSairam : 0, c = el('div', 'painel'), top = el('div', 'clinica-topo'); top.appendChild(el('h2', null, u.nome)); top.appendChild(ns > 0 ? selo('Atenção: mensagens não saíram', 'ruim') : selo(pelaCrm ? 'Pelo CRM' : s.rotulo, pelaCrm ? 'seco' : s.classe)); c.appendChild(top);
+      // PROBLEMA que a gestão precisa ver: o CRM mandou e o WhatsApp nunca recebeu (ex.: saldo da Kapso esgotado). Não conta como enviada.
+      if (ns > 0) c.appendChild(info(numeroTxt(ns) + (ns === 1 ? ' mensagem de modelo não saiu' : ' mensagens de modelo não saíram') + ': o CRM mandou, mas o WhatsApp nunca as recebeu (por exemplo, o saldo da Kapso acabou). Elas NÃO estão contadas como enviadas. Veja a Kapso.', 'aten'));
+      if (!s.ok && !pelaCrm) { c.appendChild(vazioComIcone(s.classe === 'off' ? 'ligar' : s.classe === 'ruim' ? 'alerta' : 'modelo', s.texto, s.classe === 'seco' ? 'seco' : s.classe === 'ruim' ? 'ruim' : '')); box.appendChild(c); return; }
+      // sem número da Meta, os números são os envios que o CRM registrou: a tela diz de onde vêm (e por que a Meta não fornece, quando é conta do aplicativo)
+      if (pelaCrm) c.appendChild(info(textoPeloCrm(u.insights && u.insights.estado), 'leve'));
       var t = u.totais || {};
       c.appendChild(trioDe([['Enviadas', numeroTxt(t.enviadas)], ['Entregues (% das enviadas)', numeroTxt(t.entregues) + ' (' + taxaTxt(t.taxaEntrega) + ')'], ['Lidas (% das entregues)', numeroTxt(t.lidas) + ' (' + taxaTxt(t.taxaLeitura) + ')']]));
+      if (typeof t.falhas === 'number' && t.falhas > 0) c.appendChild(info(numeroTxt(t.falhas) + (t.falhas === 1 ? ' mensagem falhou' : ' mensagens falharam') + ' (o WhatsApp não conseguiu entregar).', 'aten'));
+      if (u.crm && u.crm.diferenca && (u.crm.diferenca.enviadas !== 0 || u.crm.diferenca.entregues !== 0 || u.crm.diferenca.lidas !== 0)) c.appendChild(info('O CRM registrou ' + numeroTxt(u.crm.totais.enviadas) + ' envios de modelo e a Meta contou ' + numeroTxt(t.enviadas) + ': a Meta é a que vale; o CRM só enxerga o que ele mesmo mandou.', 'leve'));
       c.appendChild(el('h3', 'sec-t', 'Por modelo'));
       var vezes = {}; (u.modelos || []).forEach(function(x){ vezes[x.nome] = (vezes[x.nome] || 0) + 1; });
       (u.modelos || []).forEach(function(x){
@@ -497,13 +505,13 @@ details.tab .linhas-t div{display:flex;justify-content:space-between;gap:8px;pad
         var r = el('div', 'mod'), n = el('div', 'mod-n'); n.appendChild(el('b', null, nomeM)); n.appendChild(el('span', null, numeroTxt(x.enviadas) + ' enviadas')); r.appendChild(n);
         var f = el('div', 'funil'); f.setAttribute('role', 'img'); f.setAttribute('aria-label', nomeM + ': ' + taxaTxt(x.taxaEntrega) + ' das enviadas foram entregues e ' + taxaTxt(x.taxaLeitura) + ' das entregues foram lidas');
         var e = el('i', 'e'), l = el('i', 'l'); e.style.width = Math.min(100, x.taxaEntrega || 0) + '%'; l.style.width = x.enviadas > 0 ? Math.min(100, (x.lidas / x.enviadas) * 100) + '%' : '0%'; f.appendChild(e); f.appendChild(l); r.appendChild(f);
-        var d = el('div', 'mod-d'); [['Entregues', taxaTxt(x.taxaEntrega) + ' das enviadas'], ['Lidas', taxaTxt(x.taxaLeitura) + ' das entregues'], ['Cliques', numeroTxt(x.cliques)]].forEach(function(y){ var s2 = el('span', null, y[0] + ' '); s2.appendChild(el('b', null, y[1])); d.appendChild(s2); }); r.appendChild(d);
+        var d = el('div', 'mod-d'); [['Entregues', taxaTxt(x.taxaEntrega) + ' das enviadas'], ['Lidas', taxaTxt(x.taxaLeitura) + ' das entregues']].concat(typeof x.falhas === 'number' ? [['Falhas', numeroTxt(x.falhas)]] : [['Cliques', numeroTxt(x.cliques)]]).concat(typeof x.naoSairam === 'number' && x.naoSairam > 0 ? [['Não saíram', numeroTxt(x.naoSairam)]] : []).forEach(function(y){ var s2 = el('span', null, y[0] + ' '); s2.appendChild(el('b', null, y[1])); d.appendChild(s2); }); r.appendChild(d);
         c.appendChild(r);
       });
       box.appendChild(c);
     });
     if (!unidades.length) box.appendChild(vazioComIcone('modelo', 'Nenhuma clínica nesta conta.'));
-    box.appendChild(el('p', 'nota-fim', 'A Meta conta quantas mensagens de cada modelo foram enviadas, chegaram e foram lidas; ela não mostra o custo de cada modelo (o custo por tipo de mensagem está na aba «Custo do WhatsApp»). Os dias são os da Meta.'));
+    box.appendChild(el('p', 'nota-fim', 'A Meta conta quantas mensagens de cada modelo foram enviadas, chegaram e foram lidas; ela não mostra o custo de cada modelo (o custo por tipo de mensagem está na aba «Custo do WhatsApp»). Os dias são os da Meta. Onde aparece «Pelo CRM», os números são os envios que o CRM registrou, com o status de entrega que o WhatsApp devolveu: é o estado de agora de cada mensagem, então o número de um dia ainda pode crescer.'));
   }
 
   // ── aba: situação das fontes ──
