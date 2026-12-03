@@ -130,6 +130,7 @@ import {
   syncWhatsappCostsHandler,
 } from '../controllers/whatsapp-costs.controller.js';
 import { instagramPostsV1Handler, instagramResumoV1Handler, instagramSerieV1Handler } from '../controllers/metricas-v1-instagram.controller.js';
+import { instagramConectarHandler, instagramRetornoHandler } from '../controllers/metricas-v1-instagram-conectar.controller.js';
 import { fontesV1Handler, rotaV1NaoExiste, whatsappCustosV1Handler, whatsappModelosV1Handler } from '../controllers/metricas-v1.controller.js';
 import { funilV1Handler } from '../controllers/metricas-v1-funil.controller.js';
 import {
@@ -651,6 +652,9 @@ apiRouter.post('/v1/anuncios/conta', anunciosEscolherContaV1Handler);
 apiRouter.get('/v1/instagram/resumo', instagramResumoV1Handler);
 apiRouter.get('/v1/instagram/posts', instagramPostsV1Handler);
 apiRouter.get('/v1/instagram/serie', instagramSerieV1Handler);
+// ligar o alcance: o endereço de autorização (sessão do CRM, só a administradora) e o RETORNO fixo que a Meta chama (sem sessão: vale o `state` assinado e de uso único)
+apiRouter.get('/v1/instagram/conectar', instagramConectarHandler);
+apiRouter.get('/v1/instagram/conectar/retorno', instagramRetornoHandler);
 apiRouter.use('/v1', rotaV1NaoExiste);
 
 apiRouter.use(requireAuth);

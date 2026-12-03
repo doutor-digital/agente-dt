@@ -3676,3 +3676,34 @@ model CartaoEtiquetado {
   @@unique([conta, leadId])
   @@map("cartoes_etiquetados")
 }
+
+/// A conexão do Instagram COM a permissão de alcance (Instagram Business Login), feita pela administradora da conta do CRM na tela Métricas («Ligar alcance e
+/// visualizações»). O token da caixa do CRM nunca terá `instagram_business_manage_insights`; este terá. Uma por unidade. O token de 60 dias fica CIFRADO
+/// (AES-256-GCM, o mesmo cofre das integrações) e nunca sai em resposta nem em log. Quando existe e vale, é o usado; senão cai no da caixa do CRM.
+/// Sem FK, como as outras tabelas novas desta API: nada existente muda.
+model InstagramConexao {
+  unitId       String    @id @map("unit_id")
+  /// o `user_id` (id profissional) do Instagram conectado: o mesmo que o Chatwoot guarda em `instagram_id`
+  instagramId  String    @map("instagram_id")
+  tokenCifrado String    @map("token_cifrado") @db.Text
+  expiraEm     DateTime  @map("expira_em")
+  /// ok | reconectar (a Meta recusou a renovação: a administradora precisa ligar de novo)
+  estado       String    @default("ok")
+  /// o id do usuário no Chatwoot de quem conectou
+  conectadoPor Int?      @map("conectado_por")
+  conectadoEm  DateTime  @default(now()) @map("conectado_em")
+  renovadoEm   DateTime? @map("renovado_em")
+  /// true = o `instagramId` foi conferido com o da caixa de Instagram do CRM da conta; false = a conta não tinha caixa para conferir
+  verificada   Boolean   @default(false)
+  atualizadoEm DateTime  @updatedAt @map("atualizado_em")
+
+  @@map("instagram_conexao")
+}
+
+/// Os `state` do login do Instagram que já foram usados (número de uso único): o mesmo retorno nunca vale duas vezes.
+model InstagramOauthUsado {
+  nonce    String   @id
+  criadoEm DateTime @default(now()) @map("criado_em")
+
+  @@map("instagram_oauth_usado")
+}

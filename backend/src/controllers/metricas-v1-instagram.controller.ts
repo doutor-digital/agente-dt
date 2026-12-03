@@ -12,10 +12,12 @@
 import type { Request, Response } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { diaEmBelem } from '../lib/chatwoot-hoje.js';
-import { abrir, falhou, parametroInvalido, unidadesDaConta, type UnidadeCarregada } from './metricas-v1.controller.js';
+import { abrir, falhou, parametroInvalido, unidadesDaConta, type Aberto, type UnidadeCarregada } from './metricas-v1.controller.js';
+import { appDoInstagram } from '../lib/instagram-oauth.js';
+import { situacaoDaConexao } from '../lib/instagram-conexao.js';
 import { ehErro, envelope, paramTexto, resolverComparar, resolverGranularidade, resolverPeriodoV1, resumirFonte, variacaoPct, type Fonte, type Janela } from '../lib/metricas-v1.js';
 import { insightsCacheados, midiasCacheadas, perfilCacheado, type InsightsIg, type PerfilIg } from '../lib/instagram-graph.js';
-import { situacaoDoInstagram, type SituacaoDoInstagram } from '../lib/metricas-v1-instagram-fonte.js';
+import { reagirAoTokenRecusado, situacaoDoInstagram, type SituacaoDoInstagram } from '../lib/metricas-v1-instagram-fonte.js';
 import {
   codigoDoErroIg, fonteDoInstagram, janelaDosInsights, montarPosts, montarSerie, ORDENS_DOS_POSTS, variacaoDeSeguidores,
   type CodigoDoInstagram, type FotoDoDia, type OrdemDosPosts,
@@ -33,8 +35,18 @@ function fonteDaResposta(codigo: CodigoDoInstagram | null): Fonte {
   return fonteDoInstagram(codigo, null);
 }
 
-async function paraCadaUnidade<T>(unidades: UnidadeCarregada[], f: (u: UnidadeCarregada, s: SituacaoDoInstagram) => Promise<T>): Promise<T[]> {
-  return Promise.all(unidades.map(async (u) => f(u, await situacaoDoInstagram(u.slug))));
+/** O token PRÓPRIO foi recusado pela Meta (190): a conexão foi marcada «reconectar» e a unidade é lida DE NOVO, agora com o token do CRM. */
+const REFAZER = Symbol('refazer');
+
+async function paraCadaUnidade<T>(unidades: UnidadeCarregada[], f: (u: UnidadeCarregada, s: SituacaoDoInstagram) => Promise<T | typeof REFAZER>): Promise<T[]> {
+  return Promise.all(
+    unidades.map(async (u) => {
+      const r = await f(u, await situacaoDoInstagram(u.slug, process.env, u.id));
+      if (r !== REFAZER) return r;
+      // (a 2ª leitura já é com o token do CRM, que nunca devolve REFAZER)
+      return (await f(u, await situacaoDoInstagram(u.slug, process.env, u.id))) as T;
+    }),
+  );
 }
 
 // ── GET /v1/instagram/resumo ─────────────────────────────────────────────────────────────────────
@@ -47,6 +59,14 @@ const MOTIVO_ALCANCE: Record<Exclude<EstadoDoAlcance, 'ok'>, string> = {
   nao_consultado: 'o Instagram não está conectado',
 };
 const METRICAS: ReadonlyArray<keyof InsightsIg> = ['alcance', 'visualizacoes', 'contasEngajadas', 'interacoes', 'cliquesNoPerfil'];
+/**
+ * O que a tela precisa para o botão «Ligar alcance e visualizações»: se a conexão está disponível neste servidor (as duas variáveis do app da Meta), se QUEM pede é a
+ * administradora da conta (só ela vê o botão), de onde vem o token em uso e a situação da conexão própria. Nunca o token nem o id do Instagram.
+ */
+async function conexaoDoAlcance(u: UnidadeCarregada, s: SituacaoDoInstagram, a: Aberto) {
+  const c = await situacaoDaConexao(u.id);
+  return { disponivel: appDoInstagram() !== null, podeConectar: a.quem.papel === 'administrator' && a.quem.id !== null, origemDoToken: s.credencial.ok ? s.credencial.origem : null, estado: c.estado, expiraEm: c.expiraEm, verificada: c.verificada };
+}
 const SEM_ALCANCE = (estado: EstadoDoAlcance) => ({ estado, motivo: estado === 'ok' ? null : MOTIVO_ALCANCE[estado], periodo: null, metricas: null, anterior: null, variacaoPct: null });
 
 export async function instagramResumoV1Handler(req: Request, res: Response): Promise<void> {
@@ -63,7 +83,7 @@ export async function instagramResumoV1Handler(req: Request, res: Response): Pro
     const janela = janelaDosInsights(periodo, Date.now());
     const janelaAnterior = comparar ? janelaDosInsights(periodo.anterior, Date.now()) : null;
     const linhas = await paraCadaUnidade(unidades, async (u, s) => {
-      const base = { unidade: u.slug, nome: u.name };
+      const base = { unidade: u.slug, nome: u.name, conexaoDoAlcance: await conexaoDoAlcance(u, s, a) };
       const naoConectado = (codigo: CodigoDoInstagram) => ({ codigo, dado: { ...base, estado: fonteDaResposta(codigo).estado, codigo, perfil: null, seguidores: null, insights: SEM_ALCANCE('nao_consultado') } });
       if (!s.credencial.ok) return naoConectado(s.credencial.codigo);
       const token = s.credencial.token;
@@ -76,6 +96,7 @@ export async function instagramResumoV1Handler(req: Request, res: Response): Pro
       ]);
       const fotoDesde = fotos[0] ? dia(fotos[0].date) : antes ? dia(antes.date) : null;
       if (!perfil.ok) {
+        if (await reagirAoTokenRecusado(s, perfil.codigo)) return REFAZER;
         // a Meta falhou agora (limite, rede, token): o que já está guardado (a foto diária) continua valendo, e o motivo é o da falha, não «não conectado»
         const codigo = codigoDoErroIg(perfil.codigo);
         const variacao = variacaoDeSeguidores({ fotos: fotos.map(daFoto), antes: antes ? daFoto(antes) : null, agora: null, periodoDe: periodo.de });
@@ -85,6 +106,7 @@ export async function instagramResumoV1Handler(req: Request, res: Response): Pro
         janela.vazia ? Promise.resolve(null) : insightsCacheados(s.chaveDoCache, token, janela.desdeSeg, janela.ateSeg),
         janelaAnterior && !janelaAnterior.vazia ? insightsCacheados(s.chaveDoCache, token, janelaAnterior.desdeSeg, janelaAnterior.ateSeg) : Promise.resolve(null),
       ]);
+      if (insights && !insights.ok && (await reagirAoTokenRecusado(s, insights.codigo))) return REFAZER;
       const p: PerfilIg = perfil.dados;
       const agora = periodo.ate >= hoje && p.seguidores !== null ? { data: hoje, seguidores: p.seguidores } : null;
       const variacao = variacaoDeSeguidores({ fotos: fotos.map(daFoto), antes: antes ? daFoto(antes) : null, agora, periodoDe: periodo.de });
@@ -160,7 +182,10 @@ export async function instagramPostsV1Handler(req: Request, res: Response): Prom
       const vazio = (codigo: CodigoDoInstagram) => ({ codigo, dado: { ...base, estado: fonteDaResposta(codigo).estado, codigo, motivo: fonteDaResposta(codigo).motivo, posts: null, totalNoPeriodo: null, completo: null } });
       if (!s.credencial.ok) return vazio(s.credencial.codigo);
       const m = await midiasCacheadas(s.chaveDoCache, s.credencial.token);
-      if (!m.ok) return vazio(codigoDoErroIg(m.codigo));
+      if (!m.ok) {
+        if (await reagirAoTokenRecusado(s, m.codigo)) return REFAZER;
+        return vazio(codigoDoErroIg(m.codigo));
+      }
       const r = montarPosts(m.dados, periodo, (ordenar ?? 'engajamento') as OrdemDosPosts, limite, POSTS_PEDIDOS);
       return { codigo: null, dado: { ...base, estado: 'ok' as const, codigo: null, ...r } };
     });
