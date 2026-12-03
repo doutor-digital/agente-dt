@@ -156,6 +156,12 @@ test('tokenUsage e cost do caso chegam ao Promptfoo (antes vinham 0)', () => {
   assert.deepEqual(usoParaPromptfoo(undefined), {});
   assert.deepEqual(usoParaPromptfoo({ modelo: 'm', chamadas: 0, entrada: 0, saida: 0, cacheLeitura: 0, cacheEscrita: 0, usd: 0 }), {});
   const r = usoParaPromptfoo({ modelo: 'claude-opus-4-8', chamadas: 2, entrada: 17000, saida: 300, cacheLeitura: 12000, cacheEscrita: 0, usd: 0.0412345678 });
-  assert.deepEqual(r.tokenUsage, { prompt: 17000, completion: 300, total: 17300, numRequests: 2 });
+  assert.deepEqual(r.tokenUsage, {
+    prompt: 17000,
+    completion: 300,
+    total: 17300,
+    numRequests: 2,
+    completionDetails: { cacheReadInputTokens: 12000, cacheCreationInputTokens: 0 },
+  });
   assert.equal(r.cost, 0.041235);
 });
