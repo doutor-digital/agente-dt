@@ -223,7 +223,7 @@ test('aceitouOHorario: a hora oferecida ou um «sim»; adiar ou perguntar não �
 });
 
 test('podeAgendar: agenda fresca + aceite pode; sem agenda, vencida ou sem aceite recusa com a orientação certa', () => {
-  const base = { consultouAgenda: true, consultaVelha: false };
+  const base = { consultouAgenda: true, consultaVelha: false, ofertaFeita: true };
   const p = { consultouNesteTurno: false, falaDoPaciente: 'pode ser às 10h30', horariosOferecidos: OFERECIDOS };
   assert.deepEqual(podeAgendar({ etapa: 'confirmar', ...base }, p), { pode: true });
   assert.deepEqual(podeAgendar({ etapa: 'oferecer', ...base }, p), { pode: true }, 'a hora oferecida na fala é aceite mesmo na etapa oferecer');
@@ -233,18 +233,64 @@ test('podeAgendar: agenda fresca + aceite pode; sem agenda, vencida ou sem aceit
     assert.match(semAceite.texto, /^Consulta NÃO marcada\./);
     assert.match(semAceite.texto, /NÃO aceitou/);
   }
-  const semAgenda = podeAgendar({ etapa: 'qualificar', consultouAgenda: false, consultaVelha: false }, p);
+  const semAgenda = podeAgendar({ etapa: 'qualificar', consultouAgenda: false, consultaVelha: false, ofertaFeita: false }, p);
   assert.equal(semAgenda.pode, false);
   if (!semAgenda.pode) assert.match(semAgenda.texto, /não consultou a agenda/);
-  const vencida = podeAgendar({ etapa: 'oferecer', consultouAgenda: true, consultaVelha: true }, p);
+  const vencida = podeAgendar({ etapa: 'oferecer', consultouAgenda: true, consultaVelha: true, ofertaFeita: true }, p);
   assert.equal(vencida.pode, false);
   if (!vencida.pode) assert.match(vencida.texto, /VENCIDA/);
   // depois de consultar de novo NESTE turno a lista é fresca e só falta o aceite
-  assert.deepEqual(podeAgendar({ etapa: 'oferecer', consultouAgenda: true, consultaVelha: true }, { ...p, consultouNesteTurno: true }), { pode: true });
+  assert.deepEqual(podeAgendar({ etapa: 'oferecer', consultouAgenda: true, consultaVelha: true, ofertaFeita: true }, { ...p, consultouNesteTurno: true }), { pode: true });
   // quem já está marcado, é paciente ou já passou tem as próprias travas
   for (const etapa of ['agendado', 'paciente', 'pos_consulta'] as const) {
-    assert.deepEqual(podeAgendar({ etapa, consultouAgenda: false, consultaVelha: false }, { ...p, falaDoPaciente: '' }), { pode: true });
+    assert.deepEqual(podeAgendar({ etapa, consultouAgenda: false, consultaVelha: false, ofertaFeita: false }, { ...p, falaDoPaciente: '' }), { pode: true });
   }
+});
+
+test('code-review (2): «quero marcar uma consulta» NÃO é aceite de um horário que o paciente ainda nem viu', () => {
+  // 1ª consulta à agenda neste mesmo turno: nenhuma oferta foi mostrada (ofertaFeita=false) — só a HORA da lista vale como escolha
+  const semOferta = { etapa: 'qualificar' as const, consultouAgenda: false, consultaVelha: false, ofertaFeita: false };
+  const p = { consultouNesteTurno: true, horariosOferecidos: OFERECIDOS };
+  const quero = podeAgendar(semOferta, { ...p, falaDoPaciente: 'quero marcar uma consulta' });
+  assert.equal(quero.pode, false);
+  if (!quero.pode) assert.match(quero.motivo, /não aceitou/);
+  assert.deepEqual(podeAgendar(semOferta, { ...p, falaDoPaciente: 'quero a de quinta às 10h30' }), { pode: true }, 'ele já nomeou uma hora da lista');
+  // depois de a Sofia ter MOSTRADO os horários (turno anterior), o «sim/pode/quero» responde à oferta
+  assert.deepEqual(podeAgendar({ etapa: 'oferecer', consultouAgenda: true, consultaVelha: false, ofertaFeita: true }, { ...p, consultouNesteTurno: false, falaDoPaciente: 'pode marcar' }), { pode: true });
+  // e o cálculo: oferta só existe se houve resposta da Sofia DEPOIS da consulta
+  assert.equal(calcularEtapa(entrada([H('quero marcar'), T('consultar_horarios', CONSULTA), A('Tenho às 10:30.'), H('pode')], { consultaDeHorarios: consultadaHa(1) })).ofertaFeita, true);
+  assert.equal(calcularEtapa(entrada([H('quero marcar'), T('consultar_horarios', CONSULTA)], { consultaDeHorarios: consultadaHa(0) })).ofertaFeita, false);
+  assert.equal(calcularEtapa(entrada([H('oi')])).ofertaFeita, false);
+});
+
+test('code-review (1)(3): a validade da consulta só vale enquanto a venda não andou — agendado, paciente, pós-consulta e PAGAR não são mandados reconsultar', () => {
+  const velhas = consultadaHa(48);
+  const marcou = calcularEtapa(entrada([H('x'), T('consultar_horarios', CONSULTA), T('agendar_consulta', MARCADA), A('Marcado!'), H('que horas é minha consulta?')], { consultaDeHorarios: velhas }));
+  assert.equal(marcou.etapa, 'agendado');
+  assert.equal(marcou.consultaVelha, false);
+  assert.deepEqual(marcou.horariosVencidos, []);
+  assert.doesNotMatch(blocoDaEtapa(marcou), /VENCIDA|consultar_horarios/);
+  const doCartao = calcularEtapa(entrada([H('oi'), A('oi'), H('e aí')], { consultaDeHorarios: velhas, cartao: { jaAgendadoOuPaciente: true } }));
+  assert.equal(doCartao.etapa, 'paciente');
+  assert.equal(doCartao.consultaVelha, false);
+  const passou = calcularEtapa(entrada([H('oi'), A('oi'), H('e aí')], { consultaDeHorarios: velhas, consultaMarcada: { quando: '2026-12-01T10:00', estado: 'confirmada' } }));
+  assert.equal(passou.etapa, 'pos_consulta');
+  assert.deepEqual(passou.horariosVencidos, []);
+  // pagou o sinal à noite, comprovante na manhã seguinte: ainda é `pagar`, nada vence, e agendar_consulta NÃO recusa
+  const pagar = calcularEtapa(entrada([H('x'), T('consultar_horarios', CONSULTA), H('10:30'), T('gerar_sinal_pix', SINAL), A('Mandei o Pix.'), H('paguei, segue o comprovante')], { consultaDeHorarios: consultadaHa(13) }));
+  assert.equal(pagar.etapa, 'pagar');
+  assert.equal(pagar.consultaVelha, false);
+  assert.deepEqual(pagar.horariosVencidos, []);
+  assert.deepEqual(podeAgendar(pagar, { consultouNesteTurno: false, falaDoPaciente: 'paguei', horariosOferecidos: OFERECIDOS }), { pode: true });
+  // o `validar` não barra a confirmação do horário pago: sem horariosVencidos a regra nem roda
+  assert.equal(validarResposta(entradaValidar('Pronto! Recebi o comprovante, sua consulta de quinta às 10:30 está confirmada.', { horariosVencidos: pagar.horariosVencidos })).some((x) => x.motivo === 'horario-vencido'), false);
+});
+
+test('code-review (nit): o «h» só é hora quando não abre uma palavra («2 hérnias», «dia 12 hoje»)', () => {
+  assert.equal(horasNoTexto('tenho 2 hérnias').size, 0);
+  assert.equal(horasNoTexto('dia 12 hoje à tarde').size, 0);
+  assert.equal(horasNoTexto('tem 30 horários?').size, 0, '«horários» não é «horas»');
+  assert.deepEqual([...horasNoTexto('às 15h, ou 10h30, ou 9 horas.')].sort(), ['09:00', '10:30', '15:00']);
 });
 
 test('travarAgendamentoPelaEtapa: recusa sem marcar quando o turno tem recusa; sem recusa deixa passar', async () => {

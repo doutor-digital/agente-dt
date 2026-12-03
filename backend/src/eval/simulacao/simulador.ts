@@ -17,7 +17,9 @@ import { horaDeVoltar, REGRAS_DO_PACIENTE, type Persona } from './personas.js';
 
 export interface Dependencias {
   /** O prompt de sistema do turno (compositor da produção na simulação de verdade). */
-  montarSistema: (ultimaDoPaciente: string, primeiroTurno: boolean, contexto?: { turnos: readonly TurnoSimulado[]; dias: number }) => Promise<SystemMessage>;
+  montarSistema: (ultimaDoPaciente: string, primeiroTurno: boolean, contexto?: { turnos: readonly TurnoSimulado[]; dias: number; chamadasDoTurno?: readonly ChamadaRegistrada[] }) => Promise<SystemMessage>;
+  /** O prompt depende do que as ferramentas já fizeram NESTE turno (o bloco da etapa muda depois de `consultar_horarios`, como no grafo, que o recompõe a cada volta): remonta o sistema antes de cada volta. */
+  remontarNaVolta?: boolean;
   /** UMA chamada ao modelo da Sofia, com as ferramentas. */
   sofia: (mensagens: BaseMessage[]) => Promise<AIMessage>;
   /** O modelo-paciente: recebe o sistema (persona) e a conversa vista pelo paciente, devolve a próxima fala. */
@@ -105,6 +107,7 @@ export async function simular(persona: Persona, deps: Dependencias, opts: Opcoes
         paradaPeloCusto = true;
         break;
       }
+      if (deps.remontarNaVolta) mensagens[0] = await deps.montarSistema(fala, n === 1, { turnos, dias: estado.dias, chamadasDoTurno: chamadas });
       resposta = await deps.sofia(mensagens);
     }
     // Chamada que sobrou depois do teto de voltas (o modelo ainda queria ferramenta): fica registrada como não executada.

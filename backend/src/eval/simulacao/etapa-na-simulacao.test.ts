@@ -32,3 +32,11 @@ test('simulação: o paciente volta 2 dias depois e a lista consultada vence (so
   const reconsultou = [...volta, s('Tenho sexta às 14:00.', [{ ...consulta, resultado: 'Horários REALMENTE disponíveis em 06/12/2026 (domingo): 14:00. Ofereça só estes.' }]), p('pode ser às 14h', 0)];
   assert.doesNotMatch(blocoDaEtapaNaSimulacao(reconsultou, 2), /VENCIDA/);
 });
+
+test('simulação (code-review): depois de consultar a agenda NESTE turno o bloco muda, como no grafo (que recompõe a cada volta)', () => {
+  const turnos = [p('oi, quero marcar'), s('Oi! Como posso te chamar?'), p('Elaine, dor no pescoço')];
+  assert.match(blocoDaEtapaNaSimulacao(turnos, 0), /AINDA NÃO consultou a agenda/);
+  const comConsulta = blocoDaEtapaNaSimulacao(turnos, 0, [consulta]);
+  assert.doesNotMatch(comConsulta, /AINDA NÃO consultou/);
+  assert.match(comConsulta, /já foi consultada neste atendimento/);
+});

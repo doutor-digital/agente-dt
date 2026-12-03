@@ -68,14 +68,17 @@ export interface ResultadoDaEtapa {
   consultouAgenda: boolean;
   /** Idade da última consulta em horas (null = sem carimbo: thread antigo ou nenhuma consulta). */
   idadeDaConsultaHoras: number | null;
-  /** A última consulta tem mais de `HORAS_ATE_VENCER` horas: os horários dela não valem. */
+  /** A última consulta tem mais de `HORAS_ATE_VENCER` horas: os horários dela não valem. Só conta enquanto a venda não andou (a partir de `pagar`, `agendado`… a lista não importa mais). */
   consultaVelha: boolean;
+  /** A Sofia JÁ mostrou horários ao paciente em turno anterior (há resposta dela depois da consulta): só então um «sim/pode/quero» responde a uma oferta. */
+  ofertaFeita: boolean;
   /** «HH:MM» que só existem na consulta vencida (para o `validar`). */
   horariosVencidos: string[];
 }
 
 // ── horas ───────────────────────────────────────────────────────────────────────────────────────────────────────────
-const HORA_NO_TEXTO = /(?<![\d:])(\d{1,2})\s*(?:[:h]\s*(\d{2})?|horas?\b)(?![\d])/gi;
+// o `h` só vale como hora quando não começa uma palavra («2 hérnias», «dia 12 hoje» não são horários)
+const HORA_NO_TEXTO = /(?<![\d:])(\d{1,2})\s*(?:(?::|h(?![\p{L}]))\s*(\d{2})?|horas?(?![\p{L}]))(?![\d])/giu;
 
 /** As horas («HH:MM») que um texto cita: «10h30», «10:30», «às 15h», «15 horas». Não confunde com data («03/12») nem valor. */
 export function horasNoTexto(texto: string): Set<string> {
@@ -108,12 +111,13 @@ const ehSinal = (m: MensagemSimples) => m.tipo === 'tool' && m.nome === 'gerar_s
  */
 const ACEITE = /(?<![\p{L}\p{N}_])(?:sim|pode|quero|fechado|fechou|combinado|confirmo|confirmado|marca|topo|aceito|ok|okay|beleza|blz|perfeito|bora|show|certo|uhum|t[áa]\s+bom|o\s+(?:primeiro|segundo|terceiro|[úu]ltimo))(?![\p{L}\p{N}_])|👍/iu;
 
-export function aceitouOHorario(falaDoPaciente: string, horariosOferecidos: readonly string[]): boolean {
+export function aceitouOHorario(falaDoPaciente: string, horariosOferecidos: readonly string[], opcoes: { palavraDeAceite?: boolean } = {}): boolean {
   if (!falaDoPaciente.trim()) return false;
   if (adiouConfirmacao(falaDoPaciente)) return false;
   const oferecidas = new Set(horariosOferecidos.map((h) => (h.length >= 16 ? soHora(h) : h)));
   for (const h of horasNoTexto(falaDoPaciente)) if (oferecidas.has(h)) return true;
-  return ACEITE.test(falaDoPaciente);
+  // «quero», «pode», «ok»… só respondem a uma oferta que o paciente JÁ viu; sem oferta anterior («quero marcar uma consulta») a palavra não é aceite
+  return opcoes.palavraDeAceite !== false && ACEITE.test(falaDoPaciente);
 }
 
 /** O que o paciente disse desde a última resposta da Sofia (rajada de mensagens). */
@@ -154,8 +158,18 @@ export function calcularEtapa(e: EntradaDaEtapa): ResultadoDaEtapa {
   const consultaVelha = consultouAgenda && idadeOk != null && idadeOk >= HORAS_ATE_VENCER;
   const horariosOferecidos = e.consultaDeHorarios?.horarios ?? (consultouAgenda ? horariosDoResultado(ms[iConsulta].texto) : []);
   const horariosVencidos = consultaVelha ? [...new Set(horariosOferecidos.map(soHora))] : [];
-  const base = { consultouAgenda, idadeDaConsultaHoras: idadeOk, consultaVelha, horariosVencidos };
-  const r = (etapa: Etapa, motivo: string): ResultadoDaEtapa => ({ etapa, motivo, ...base });
+  const ofertaFeita = iConsulta >= 0 && ms.slice(iConsulta + 1).some((m) => m.tipo === 'ai' && m.texto.trim().length > 0);
+  // quem já pagou o sinal, marcou, é paciente ou já passou não precisa mais da lista: a validade da consulta só vale enquanto a venda não andou
+  const vence = (etapa: Etapa) => etapa === 'acolher' || etapa === 'qualificar' || etapa === 'oferecer' || etapa === 'confirmar';
+  const r = (etapa: Etapa, motivo: string): ResultadoDaEtapa => ({
+    etapa,
+    motivo,
+    consultouAgenda,
+    idadeDaConsultaHoras: idadeOk,
+    consultaVelha: consultaVelha && vence(etapa),
+    ofertaFeita,
+    horariosVencidos: consultaVelha && vence(etapa) ? horariosVencidos : [],
+  });
 
   const marcada = e.consultaMarcada && e.consultaMarcada.estado !== 'cancelada' ? e.consultaMarcada : null;
   if (marcada?.quando) {
@@ -218,11 +232,11 @@ export function blocoDaEtapa(r: ResultadoDaEtapa): string {
 }
 
 export function podeAgendar(
-  r: Pick<ResultadoDaEtapa, 'etapa' | 'consultaVelha' | 'consultouAgenda'>,
+  r: Pick<ResultadoDaEtapa, 'etapa' | 'consultaVelha' | 'consultouAgenda' | 'ofertaFeita'>,
   p: { consultouNesteTurno: boolean; falaDoPaciente: string; horariosOferecidos: readonly string[] },
 ): { pode: true } | { pode: false; motivo: string; texto: string } {
-  // quem já está marcado / é paciente / já passou tem as próprias travas (remarcar, paciente em tratamento): aqui não se mexe
-  if (r.etapa === 'agendado' || r.etapa === 'paciente' || r.etapa === 'pos_consulta') return { pode: true };
+  // quem já está marcado / é paciente / já passou tem as próprias travas (remarcar, paciente em tratamento); quem já escolheu e gerou o sinal só espera marcar
+  if (r.etapa === 'agendado' || r.etapa === 'paciente' || r.etapa === 'pos_consulta' || r.etapa === 'pagar') return { pode: true };
   const agendaFresca = p.consultouNesteTurno || (r.consultouAgenda && !r.consultaVelha);
   if (!agendaFresca) {
     return {
@@ -234,13 +248,13 @@ export function podeAgendar(
         'Chame consultar_horarios agora, ofereça os horários que ela devolver e só marque depois que o paciente aceitar um deles. NÃO diga que está confirmado, agendado nem reservado.',
     };
   }
-  if (r.etapa === 'confirmar' || r.etapa === 'pagar') return { pode: true };
-  if (aceitouOHorario(p.falaDoPaciente, p.horariosOferecidos)) return { pode: true };
+  if (r.etapa === 'confirmar') return { pode: true };
+  if (aceitouOHorario(p.falaDoPaciente, p.horariosOferecidos, { palavraDeAceite: r.ofertaFeita })) return { pode: true };
   return {
     pode: false,
     motivo: 'o paciente ainda não aceitou um horário',
     texto:
-      'Consulta NÃO marcada. O paciente ainda NÃO aceitou um horário (a última fala dele não escolhe nem confirma nenhum). ' +
+      'Consulta NÃO marcada. O paciente ainda NÃO aceitou um horário (a última fala dele não escolhe nem confirma nenhum que você tenha oferecido). ' +
       'Não chame agendar_consulta e NÃO diga que está confirmado, agendado nem reservado: ofereça os horários da consulta e pergunte qual ele prefere.',
   };
 }

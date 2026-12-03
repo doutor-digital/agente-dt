@@ -57,6 +57,7 @@ export async function dependenciasReais(
   const modeloPaciente = createChatModel(unidadeParaOsModelos, { model: cfg.modeloDoPaciente, temperature: 0.7, maxTokens: 200 }) as unknown as Invocavel;
 
   return {
+    remontarNaVolta: comEtapa,
     montarSistema: async (ultimaDoPaciente, primeiroTurno, contexto) =>
       new SystemMessage(
         (await composeSystemPromptForUnit({
@@ -67,7 +68,7 @@ export async function dependenciasReais(
         })) +
           (estruturada ? `\n\n${INSTRUCAO_RESPONDER}` : '') +
           // SIM_ETAPA=1: o bloco da etapa da conversa (PR 4, chave `etapa-no-estado`) no FIM do prompt, como na produção
-          (comEtapa && contexto ? `\n\n${blocoDaEtapaNaSimulacao(contexto.turnos, contexto.dias)}` : ''),
+          (comEtapa && contexto ? `\n\n${blocoDaEtapaNaSimulacao(contexto.turnos, contexto.dias, contexto.chamadasDoTurno)}` : ''),
       ),
     sofia: async (mensagens) => {
       const r = await sofiaComTools.invoke(mensagens);

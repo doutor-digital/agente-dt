@@ -1,5 +1,5 @@
 import { calcularEtapa, textoDaEtapaNoPrompt, type ConsultaDeHorarios, type MensagemSimples } from '../../agent/etapa-da-conversa.js';
-import type { TurnoSimulado } from './medidas.js';
+import type { ChamadaRegistrada, TurnoSimulado } from './medidas.js';
 
 /**
  * A etapa da conversa na SIMULAÇÃO (`SIM_ETAPA=1`): as mesmas funções puras do grafo (`calcularEtapa`, `textoDaEtapaNoPrompt`) sobre a trajetória
@@ -20,7 +20,7 @@ export function comoNaProducao(resultado: string): string {
   return `Horários CONFIRMADOS com a clínica em ${DIAS_PT[new Date(`${m[3]}-${m[2]}-${m[1]}T12:00:00Z`).getUTCDay()]} (${m[3]}-${m[2]}-${m[1]}): ${m[5]}.`;
 }
 
-export function blocoDaEtapaNaSimulacao(turnos: readonly TurnoSimulado[], dias: number): string {
+export function blocoDaEtapaNaSimulacao(turnos: readonly TurnoSimulado[], dias: number, chamadasDoTurno: readonly ChamadaRegistrada[] = []): string {
   const mensagens: MensagemSimples[] = [];
   let acumulado = 0;
   let consulta: ConsultaDeHorarios | null = null;
@@ -39,6 +39,15 @@ export function blocoDaEtapaNaSimulacao(turnos: readonly TurnoSimulado[], dias: 
       }
     }
     mensagens.push({ tipo: 'ai', texto: t.texto });
+  }
+  // o que as ferramentas já devolveram NESTE turno (a resposta da Sofia ainda não saiu): é o que o grafo vê a cada volta
+  for (const c of chamadasDoTurno) {
+    const texto = comoNaProducao(c.resultado);
+    mensagens.push({ tipo: 'tool', nome: c.nome, texto });
+    if (c.nome === 'consultar_horarios') {
+      const horas = [...texto.matchAll(/\((\d{4}-\d{2}-\d{2})\):\s*([0-9:,\s]+)\./g)].flatMap((m) => [...m[2].matchAll(/\d{1,2}:\d{2}/g)].map((h) => `${m[1]} ${h[0].padStart(5, '0')}`));
+      if (horas.length) consulta = { em: new Date(INICIO + Math.max(acumulado, dias) * DIA).toISOString(), horarios: horas };
+    }
   }
   const agora = new Date(INICIO + Math.max(acumulado, dias) * DIA);
   const r = calcularEtapa({ mensagens, consultaDeHorarios: consulta, agora, agoraLocal: agora.toISOString().slice(0, 16), cartao: null, consultaMarcada: null });
