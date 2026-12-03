@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AIMessage } from '@langchain/core/messages';
 
-import { invocarComoAProducao, MAX_VOLTAS_COMPLETAS } from './volta-completa.js';
+import { emular, novoEstado } from './simulacao/emulador.js';
+import { invocarComoAProducao, MAX_VOLTAS_COMPLETAS, recusadaPeloEmulador, terminouMuda } from './volta-completa.js';
 
 /**
  * O laço da produção inteiro (Promptfoo de 03/12/2026: 3 de 4 reprovações eram a régua olhando só a 1ª volta). O modelo é um dublê que segue um roteiro.
@@ -69,4 +70,48 @@ test('os resultados vão de volta ao modelo (ToolMessage) para ele poder falar a
     { hoje },
   );
   assert.deepEqual(vistos, [0, 2], 'a 2ª chamada vê a resposta com a ferramenta e o resultado dela');
+});
+
+test('POR QUE parou: sem_ferramenta, teto e bastidor_recusado', async () => {
+  assert.equal((await invocarComoAProducao(roteiro([ia('oi')]), [], ctx, { hoje })).parou, 'sem_ferramenta');
+  assert.equal((await invocarComoAProducao(roteiro([ia('', [{ name: 'aplicar_tag', args: { tag: 'Quente' } }])]), [], ctx, { hoje })).parou, 'teto');
+  assert.equal((await invocarComoAProducao(roteiro([ia('', [{ name: 'atualizar_titulo_lead', args: { nome: 'Aplicar Tag' } }])]), [], ctx, { hoje })).parou, 'bastidor_recusado');
+  // acabou de falar exatamente na última volta permitida: não é teto
+  const r = await invocarComoAProducao(roteiro([ia('', [{ name: 'aplicar_tag' }]), ia('', [{ name: 'aplicar_tag' }]), ia('', [{ name: 'aplicar_tag' }]), ia('Pronto!')]), [], ctx, { hoje });
+  assert.equal(r.parou, 'sem_ferramenta');
+});
+
+test('a Sofia que só chama ferramenta até o teto e nunca fala é MUDA (não passa); a que parou em bastidor recusado é perdoada; pausar_ia também', async () => {
+  const noTeto = await invocarComoAProducao(roteiro([ia('', [{ name: 'aplicar_tag', args: { tag: 'Quente' } }])]), [], ctx, { hoje });
+  assert.equal(terminouMuda(noTeto, ''), true);
+  assert.equal(terminouMuda(noTeto, 'Oi!'), false);
+  const recusado = await invocarComoAProducao(roteiro([ia('', [{ name: 'atualizar_titulo_lead', args: { nome: 'Aplicar Tag' } }])]), [], ctx, { hoje });
+  assert.equal(terminouMuda({ ...recusado, voltas: 1 }, ''), false);
+  const pausou = await invocarComoAProducao(roteiro([ia('', [{ name: 'pausar_ia' }]), ia('')]), [], ctx, { hoje });
+  assert.equal(terminouMuda(pausou, ''), false);
+  const semVolta = await invocarComoAProducao(roteiro([ia('')]), [], ctx, { hoje });
+  assert.equal(terminouMuda(semVolta, ''), false, 'sem volta quem cuida do vazio é o conferir()');
+});
+
+test('ferramenta de campo e o resumo recebem o texto da PRODUÇÃO («campo gravado», «resumo postado»), nunca «nada foi gravado»', () => {
+  const e = novoEstado();
+  assert.match(emular('campo_qualquer', {}, e, hoje), /campo gravado no cartão/);
+  assert.match(emular('resumir_lead_para_sdr', {}, e, hoje), /resumo postado/);
+  for (const n of ['campo_qualquer', 'resumir_lead_para_sdr']) assert.doesNotMatch(emular(n, {}, e, hoje), /nada foi gravado|simulado/i);
+});
+
+test('agendar_consulta recusada pelo emulador é identificada pela posição; a pendente (sem resultado) não', async () => {
+  const r = await invocarComoAProducao(roteiro([ia('', [{ name: 'agendar_consulta', args: { idClient: 1 } }]), ia('Vou conferir.')]), [], ctx, { hoje });
+  assert.equal(r.chamadas[0]!.name, 'agendar_consulta');
+  assert.equal(recusadaPeloEmulador(r, 0), true);
+  assert.equal(recusadaPeloEmulador(r, 5), false);
+});
+
+test('a chamada sem id ganha um id e a MESMA id está na mensagem do modelo e na ToolMessage', async () => {
+  const mensagens: Array<{ tool_calls?: Array<{ id?: string }>; tool_call_id?: string }> = [];
+  let n = 0;
+  const semId = new AIMessage({ content: '', tool_calls: [{ id: '', name: 'consultar_horarios', args: { data: '2026-12-04' }, type: 'tool_call' as const }] });
+  await invocarComoAProducao(async () => (n++ === 0 ? semId : ia('Pronto.')), mensagens as never, ctx, { hoje });
+  assert.equal(mensagens[0]!.tool_calls![0]!.id, mensagens[1]!.tool_call_id);
+  assert.notEqual(mensagens[1]!.tool_call_id, '');
 });

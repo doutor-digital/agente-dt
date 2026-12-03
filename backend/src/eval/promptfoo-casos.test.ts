@@ -161,7 +161,6 @@ test('tokenUsage e cost do caso chegam ao Promptfoo (antes vinham 0)', () => {
     completion: 300,
     total: 17300,
     numRequests: 2,
-    cached: 12000,
     completionDetails: { cacheReadInputTokens: 12000, cacheCreationInputTokens: 0 },
   });
   assert.equal(r.cost, 0.041235);

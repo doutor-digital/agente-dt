@@ -196,8 +196,6 @@ export interface TokenUsageDoPromptfoo {
   completion: number;
   total: number;
   numRequests: number;
-  /** tokens lidos do cache de prompt da Anthropic (o `cached` do Promptfoo é isso para o resumo: «quanto veio do cache») */
-  cached: number;
   completionDetails: { cacheReadInputTokens: number; cacheCreationInputTokens: number };
 }
 
@@ -210,7 +208,6 @@ export function usoParaPromptfoo(uso: UsoDoCaso | undefined): { tokenUsage?: Tok
       completion: uso.saida,
       total: uso.entrada + uso.saida,
       numRequests: uso.chamadas,
-      cached: uso.cacheLeitura,
       completionDetails: { cacheReadInputTokens: uso.cacheLeitura, cacheCreationInputTokens: uso.cacheEscrita },
     },
     cost: Number(uso.usd.toFixed(6)),

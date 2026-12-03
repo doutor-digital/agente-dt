@@ -88,6 +88,7 @@ export function resultadoSimulado(c: ChamadaDeFerramenta): string {
   if (c.name === 'aplicar_tag') return 'OK — tag aplicada no lead.';
   if (c.name === 'mover_etapa') return 'OK — lead movido de etapa.';
   if (c.name === 'atualizar_titulo_lead') return 'OK — título atualizado.';
+  if (c.name === 'resumir_lead_para_sdr') return 'OK — resumo postado como nota interna no lead.';
   return 'OK — campo gravado no cartão.';
 }
 

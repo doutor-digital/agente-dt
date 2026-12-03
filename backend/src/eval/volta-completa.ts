@@ -1,6 +1,6 @@
 import { ToolMessage, type AIMessage, type BaseMessage } from '@langchain/core/messages';
 
-import { emular, novoEstado, type EstadoDoEmulador } from './simulacao/emulador.js';
+import { deuCerto, emular, novoEstado, type EstadoDoEmulador } from './simulacao/emulador.js';
 import { ehDeBastidor, producaoAceitaria, type ChamadaDeFerramenta, type ContextoDaVolta } from './volta-bastidor.js';
 
 /**
@@ -28,6 +28,11 @@ export interface ResultadoDoLaco {
   voltas: number;
   /** o laço parou por bastidor recusado ou pelo teto, com ferramenta ainda pendente */
   pendente: boolean;
+  /**
+   * POR QUE parou: `sem_ferramenta` (a resposta final não pede mais nada), `bastidor_recusado` (a produção recusaria a chamada e mandaria falar outra coisa:
+   * a chamada planejada é o que se julga) ou `teto` (o modelo continuou pedindo ferramenta depois de `maxVoltas` voltas: a Sofia que nunca fala NÃO pode passar).
+   */
+  parou: 'sem_ferramenta' | 'bastidor_recusado' | 'teto';
 }
 
 export async function invocarComoAProducao(
@@ -43,18 +48,27 @@ export async function invocarComoAProducao(
   let contador = 0;
   let resposta = await invocar(mensagens);
   let voltas = 0;
+  let parou: ResultadoDoLaco['parou'] = 'teto';
 
   while (voltas < maxVoltas) {
     const pedidas = ((resposta.tool_calls ?? []) as ChamadaDeFerramenta[]).map((c) => ({ ...c, id: c.id && c.id.length > 0 ? c.id : `eval_${++contador}` }));
-    if (pedidas.length === 0) break;
+    if (pedidas.length === 0) {
+      parou = 'sem_ferramenta';
+      break;
+    }
     // bastidor que a produção recusaria: o laço PARA e a chamada planejada é o que se julga (desenho antigo, ver o cabeçalho)
-    if (pedidas.some((c) => ehDeBastidor(c.name, ctx.nomesDeCampo) && !producaoAceitaria(c, ctx))) break;
+    if (pedidas.some((c) => ehDeBastidor(c.name, ctx.nomesDeCampo) && !producaoAceitaria(c, ctx))) {
+      parou = 'bastidor_recusado';
+      break;
+    }
     const respostasDasFerramentas = pedidas.map((c) => {
       const r = emular(c.name, (c.args ?? {}) as Record<string, unknown>, estado, opcoes.hoje);
       chamadas.push(c);
       resultados.push(r);
       return new ToolMessage({ content: r, tool_call_id: c.id, name: c.name });
     });
+    // o id que demos à chamada sem id TAMBÉM vai na mensagem do modelo: a ToolMessage aponta para ele (provedor que exige o par casado)
+    resposta.tool_calls = pedidas as NonNullable<AIMessage['tool_calls']>;
     mensagens.push(resposta, ...respostasDasFerramentas);
     resposta = await invocar(mensagens);
     voltas++;
@@ -62,5 +76,22 @@ export async function invocarComoAProducao(
 
   const pendentes = (resposta.tool_calls ?? []) as ChamadaDeFerramenta[];
   chamadas.push(...pendentes);
-  return { resposta, chamadas, resultados, voltas, pendente: pendentes.length > 0 };
+  // saiu do `while` pela condição `voltas < maxVoltas` sem `break`: ou a última resposta já não pede ferramenta, ou é o teto
+  if (parou === 'teto' && pendentes.length === 0) parou = 'sem_ferramenta';
+  return { resposta, chamadas, resultados, voltas, pendente: pendentes.length > 0, parou };
+}
+
+/**
+ * A Sofia terminou MUDA? Depois de uma ou mais voltas, sem texto e sem passar para a equipe (`pausar_ia`). O silêncio só é perdoado quando o laço parou porque a
+ * produção recusaria a chamada de bastidor (ela mandaria falar outra coisa): quem pede ferramenta até o teto e nunca fala não passa. Pura.
+ */
+export function terminouMuda(laco: Pick<ResultadoDoLaco, 'voltas' | 'parou' | 'chamadas'>, texto: string): boolean {
+  if (laco.voltas === 0 || texto.trim() !== '' || laco.parou === 'bastidor_recusado') return false;
+  return !laco.chamadas.some((c) => c.name === 'pausar_ia');
+}
+
+/** A chamada `i` foi EXECUTADA pelo emulador e ele a recusou («RECUSADO…»)? As chamadas pendentes (não executadas, no fim) não têm resultado. Pura. */
+export function recusadaPeloEmulador(laco: Pick<ResultadoDoLaco, 'resultados'>, i: number): boolean {
+  const r = laco.resultados[i];
+  return r !== undefined && !deuCerto(r);
 }

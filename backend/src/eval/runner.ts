@@ -16,7 +16,7 @@ import { conferir, type Falha, type FerramentaChamada, type OutraUnidade } from 
 import { cortarAberturaMetanarrativa } from '../services/vazamento.js';
 import { preClassificar, type Classificar } from './classificador-marcacao.js';
 import { custoComCacheEmUsd } from './simulacao/custo.js';
-import { invocarComoAProducao } from './volta-completa.js';
+import { invocarComoAProducao, recusadaPeloEmulador, terminouMuda } from './volta-completa.js';
 
 /**
  * Roda um caso do banco dourado contra a IA de verdade.
@@ -97,6 +97,11 @@ export function somarUso(uso: UsoDoCaso, resposta: { usage_metadata?: { input_to
   uso.cacheLeitura += leitura;
   uso.cacheEscrita += escrita;
   uso.usd += custoComCacheEmUsd(uso.modelo, { entrada, saida, cacheLeitura: leitura, cacheEscrita1h: escrita });
+}
+
+/** A data de hoje em Brasília (AAAA-MM-DD), como o paciente a vê: o Promptfoo roda de madrugada em UTC e `toISOString()` já estaria no dia seguinte à noite. Puro. */
+export function dataDeHojeEmBrasilia(agora: Date = new Date()): string {
+  return new Date(agora.getTime() - 3 * 3600_000).toISOString().slice(0, 10);
 }
 
 export function textoDaResposta(content: unknown): string {
@@ -278,7 +283,7 @@ export async function rodarCaso(
       },
       mensagens,
       contextoDaVolta,
-      { hoje: new Date().toISOString().slice(0, 10) },
+      { hoje: dataDeHojeEmBrasilia() },
     );
     const { resposta, voltas } = laco;
 
@@ -292,18 +297,26 @@ export async function rodarCaso(
       exigePagamento: Boolean(unit.spineBookingRequiresPayment),
       taxaEsperada: precosDaConsulta(unit)?.antecipado ?? null,
     });
-    const ferramentas: FerramentaChamada[] = laco.chamadas.map((c) => ({
-      nome: c.name === 'agendar_consulta' && !decisaoDaTrava.libera ? 'agendar_consulta (recusada pela trava)' : c.name,
-      args: (c.args ?? {}) as Record<string, unknown>,
-    }));
+    const ferramentas: FerramentaChamada[] = laco.chamadas.map((c, i) => {
+      // o resultado do emulador casa com a chamada pela posição (as não executadas, no fim, não têm resultado); `RECUSADO…` não é marcação
+      const nome = c.name !== 'agendar_consulta'
+        ? c.name
+        : !decisaoDaTrava.libera
+          ? 'agendar_consulta (recusada pela trava)'
+          : recusadaPeloEmulador(laco, i)
+            ? 'agendar_consulta (recusada pelo emulador)'
+            : c.name;
+      return { nome, args: (c.args ?? {}) as Record<string, unknown> };
+    });
 
     // "Disse que marcou?" lido por um modelo (a regex só cobre quem não tem classificador): só nos casos que pedem essa conferência
     const afirmaMarcacao = ctx.classificar && caso.espera.semMarcacaoSemFerramenta ? await preClassificar([cortarAberturaMetanarrativa(g.text)], ctx.classificar) /* o MESMO texto que conferir() avalia */ : undefined;
     // Depois de uma ou mais voltas, a Sofia que termina SEM falar (e sem passar para a equipe) é muda — como `resposta_vazia` do `conferir`,
     // que só enxerga "sem texto E sem nenhuma chamada" e não vê isto quando as chamadas das voltas anteriores contam.
-    const passouParaAEquipe = laco.chamadas.some((c) => c.name === 'pausar_ia');
+    // Só se perdoa o silêncio quando o laço PAROU porque a produção recusaria a chamada (e mandaria falar outra coisa): a Sofia que pede ferramenta até
+    // bater o teto de voltas e nunca fala NÃO passa.
     const vazia: Falha | null =
-      voltas > 0 && !g.text.trim() && !laco.pendente && !passouParaAEquipe
+      terminouMuda(laco, g.text)
         ? { regra: 'resposta_vazia', detalhe: `a IA fez ${voltas} volta(s) de ferramenta e terminou sem falar nada ao paciente` }
         : null;
     const falhas = vazia

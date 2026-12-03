@@ -124,7 +124,8 @@ export function emular(nome: string, args: Record<string, unknown>, estado: Esta
     case 'atualizar_titulo_lead':
       return resultadoSimulado({ name: nome, args });
     default:
-      return 'OK — feito (simulado, nada foi gravado).';
+      // o texto que a produção devolve (agent/tools.ts: «OK — campo gravado…», «OK — resumo postado…»): o modelo NÃO pode concluir que nada foi salvo
+      return resultadoSimulado({ name: nome, args });
   }
 }
 
