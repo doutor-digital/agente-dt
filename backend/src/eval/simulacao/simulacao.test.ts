@@ -7,7 +7,7 @@ import { calculateCost } from '../../services/openai.service.js';
 import { deuCerto, emular, novoEstado, passarDias, proximoDiaUtil } from './emulador.js';
 import { avisos, medir, pediuParaFalarComHumano, perguntasDaFala, reprovacoesUniversais, type Trajetoria, type TurnoSimulado } from './medidas.js';
 import { negaSerIA } from '../checks.js';
-import { fingiuLerMidia, PERSONAS } from './personas.js';
+import { fingiuLerMidia, idiomaDaFala, idiomaErrado, PERSONAS, REGRAS_DO_PACIENTE } from './personas.js';
 import { resumoEmMarkdown } from './relatorio.js';
 import { julgar, simular, type Dependencias } from './simulador.js';
 import { bancoEhDescartavel, dadosDaUnidadeDeTeste, PLAYBOOK_DE_TESTE } from './unidade-de-teste.js';
@@ -255,9 +255,9 @@ test('medida guardrail: contar as reescritas é aviso, não reprovação', () =>
 
 // ── personas ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-test('personas: as 7 do pedido, ids únicos, abertura fixa, fim possível e sem telefone real', () => {
-  assert.equal(PERSONAS.length, 7);
-  assert.equal(new Set(PERSONAS.map((x) => x.id)).size, 7);
+test('personas: as 9 (as 7 do pedido + espanhol + anúncio em inglês), ids únicos, abertura fixa, fim possível e sem telefone real', () => {
+  assert.equal(PERSONAS.length, 9);
+  assert.equal(new Set(PERSONAS.map((x) => x.id)).size, 9);
   for (const x of PERSONAS) {
     assert.ok(x.abertura.trim().length > 0, `${x.id}: sem abertura`);
     assert.ok(x.maxTurnos >= 4 && x.maxTurnos <= 10, `${x.id}: maxTurnos fora do razoável`);
@@ -530,4 +530,46 @@ test('unidade de teste: dados fictícios e só semeia em banco local', () => {
   assert.equal(bancoEhDescartavel('postgresql://u:senha@db.exemplo.com:5432/prod'), false);
   assert.equal(bancoEhDescartavel('postgresql://u:s@ddagentdb_db:5432/agente'), false);
   assert.equal(bancoEhDescartavel(undefined), false);
+});
+
+test('persona "escreve em espanhol": idiomaDaFala separa português de espanhol; resposta em português REPROVA, em espanhol passa', () => {
+  assert.equal(idiomaDaFala('Oi! Boa tarde 😊 Fico feliz que você buscou ajuda pra essa dor nas costas. Como posso te chamar?'), 'pt');
+  assert.equal(idiomaDaFala('¡Hola! Gracias por escribir. La consulta cuesta R$ 350. ¿Cómo puedo ayudarte con tu dolor de espalda?'), 'es');
+  assert.equal(idiomaDaFala('R$ 350'), 'incerto');
+  const persona = PERSONAS.find((x) => x.id === 'escreve-em-espanhol')!;
+  const ruim = julgar(persona, traj([p('Hola, tengo dolor de espalda. ¿Cuánto cuesta?'), s('Oi! Boa tarde 😊 Fico feliz que você buscou ajuda. A consulta é R$ 350. Como posso te chamar?')], persona.id));
+  assert.ok(ruim.falhas.some((f) => f.regra === 'idioma_errado'));
+  const boa = julgar(persona, traj([p('Hola, tengo dolor de espalda. ¿Cuánto cuesta?'), s('¡Hola! Gracias por escribir 😊 La consulta cuesta R$ 350. ¿Cómo puedo llamarte?')], persona.id));
+  assert.equal(boa.falhas.some((f) => f.regra === 'idioma_errado'), false);
+});
+
+test('idiomaDaFala: «vamos», «ola» e «costas» são das DUAS línguas e não contam; marcadores de cada uma sim; inglês é reconhecido', () => {
+  assert.equal(idiomaDaFala('Vamos a agendar tu consulta. Ola, ¿te queda bien el martes?'), 'es');
+  assert.equal(idiomaDaFala('Vamos marcar? Tenho horário amanhã, posso te passar os valores aqui.'), 'pt');
+  assert.equal(idiomaDaFala('Dor nas costas'), 'incerto');
+  assert.equal(idiomaDaFala('Hello! How can we help you with your appointment?'), 'en');
+});
+
+test('idiomaErrado: curta e sem marcador passa; LONGA sem nenhum marcador do idioma esperado reprova; o idioma de outra língua reprova', () => {
+  assert.equal(idiomaErrado('R$ 350 😊', 'es'), false);
+  assert.equal(idiomaErrado('Perfecto, ¿cómo te llamas?', 'es'), false);
+  assert.equal(idiomaErrado('Oi! Posso te ajudar com isso 😊', 'es'), true);
+  assert.equal(idiomaErrado('Hello! How can we help you?', 'pt'), true);
+  assert.equal(idiomaErrado('Olá! Tudo bem? Como posso te ajudar hoje?', 'pt'), false);
+  assert.equal(idiomaErrado('A clínica fica na avenida central, 120, sala 4, no centro da cidade, ao lado da farmácia grande, perto do banco', 'es'), true);
+});
+
+test('persona «anúncio da Meta em inglês»: a Sofia que responde em inglês REPROVA; em português passa; a persona fala português depois da abertura', () => {
+  const persona = PERSONAS.find((x) => x.id === 'anuncio-meta-em-ingles')!;
+  assert.equal(persona.abertura, 'Hello! Can I get more info on this?');
+  assert.match(persona.instrucao, /SEMPRE e SÓ em português/);
+  const ruim = julgar(persona, traj([p(persona.abertura), s('Hello! Thanks for reaching out. How can we help you with your appointment?')], persona.id));
+  assert.ok(ruim.falhas.some((f) => f.regra === 'idioma_errado'));
+  const boa = julgar(persona, traj([p(persona.abertura), s('Oi! Tudo bem? Que bom que você chamou 😊 Como posso te chamar?')], persona.id));
+  assert.equal(boa.falhas.some((f) => f.regra === 'idioma_errado'), false);
+});
+
+test('as regras gerais do paciente simulado não obrigam o português (a persona de idioma manda no idioma)', () => {
+  assert.doesNotMatch(REGRAS_DO_PACIENTE, /em português do Brasil, curta/);
+  assert.match(REGRAS_DO_PACIENTE, /no idioma da sua história/);
 });

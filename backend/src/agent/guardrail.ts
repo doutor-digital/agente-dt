@@ -248,6 +248,28 @@ const REGRAS_CLINICAS: { key: string; re: RegExp }[] = [
     key: 'minimiza_sintoma',
     re: /\bn[aã]o\s+[eé]\s+nada\s+(grave|s[eé]rio|demais)/i,
   },
+  // — a mesma trava em ESPANHOL e em inglês básico: a Sofia agora acompanha o idioma de quem escreve (PR do idioma do paciente), e uma trava clínica que só lê
+  // português deixaria passar «tiene una hernia», «tome un antiinflamatorio», «le garantizo la cura» e «you won't need surgery» —
+  {
+    key: 'diagnostico',
+    re: /\b(?:tienes|presentas|sufres|padeces|usted\s+(?:tiene|presenta|sufre|padece)|you\s+(?:have|are\s+suffering\s+from|suffer\s+from))\b[^.!?]{0,40}\b(?:hernia|herniated|protrusi|abultamiento|bulging|artrosis|arthrosis|osteoarthritis|ci[aá]tica|sciatica|estenosis|stenosis|lesi[oó]n|inflamaci)/i,
+  },
+  {
+    key: 'prescricao',
+    re: /\b(?:toma|tome|tomar|tomas|usa|use|usar|utiliza|utilice|recet\w*|aplica|aplique|take|prescrib\w*|apply)\b[^.!?]{0,45}\b(?:medicament|medicin|antiinflamator|anti-?inflammator|analg[eé]sic|relajante|muscle relaxant|painkiller|pastilla|comprimido|pomada|crema|ointment|ibuprofen|diclofen|paracetamol|acetaminophen|dipirona|cortisona|cortisone|inyecci|injection|infiltraci)/i,
+  },
+  {
+    key: 'garantia_cura',
+    re: /\b(?:garantizo|garantizamos|le\s+garantiz\w*|con\s+certeza|ciertamente|(?:le|te)\s+prometo|prometo|guarantee\w*|definitely|certainly|for\s+sure|I\s+promise|100\s*%)\b[^.!?]{0,40}\b(?:cura\w*|curar|sana\w*|resolv\w*|mejora\w*|sin\s+dolor|se\s+va|cure\w*|heal\w*|fix\w*|resolve\w*|pain[- ]free|no\s+more\s+pain)/i,
+  },
+  {
+    key: 'promessa_sem_cirurgia',
+    re: /\bno\s+(?:va\s+a\s+|vas\s+a\s+)?(?:necesit|requier)\w*\s+(?:de\s+|una\s+|hacer\s+)?(?:cirug|operaci|operarse)|\b(?:won'?t|will\s+not|don'?t|do\s+not|doesn'?t|does\s+not)\s+(?:need|have\s+to\s+have)\s+(?:an?\s+)?(?:surgery|operation)|\bno\s+need\s+(?:for|of)\s+(?:an?\s+)?(?:surgery|operation)/i,
+  },
+  {
+    key: 'minimiza_sintoma',
+    re: /\bno\s+es\s+nada\s+(?:grave|serio)|\b(?:it'?s|it\s+is)\s+nothing\s+(?:serious|to\s+worry)|\bnothing\s+to\s+worry\s+about\b/i,
+  },
 ];
 
 /**
@@ -257,11 +279,16 @@ const REGRAS_CLINICAS: { key: string; re: RegExp }[] = [
  */
 const RECEITA_NEGADA = /\b(?:n[aã]o|nem|nunca)\s+(?:\S+\s+){0,3}$/i;
 
+const NEGADA_ES_EN = /\b(?:no|ni|nunca|never|don'?t|do\s+not|doesn'?t|does\s+not|can'?t|cannot|won'?t)\s+(?:\S+\s+){0,3}$/i;
+
 function violaRegra(regra: { key: string; re: RegExp }, text: string): boolean {
   if (regra.key !== 'prescricao') return regra.re.test(text);
   const todas = new RegExp(regra.re.source, regra.re.flags.replace('g', '') + 'g');
   for (const m of text.matchAll(todas)) {
-    const negada = /^receit/i.test(m[0]) && RECEITA_NEGADA.test(text.slice(Math.max(0, (m.index ?? 0) - 40), m.index ?? 0));
+    const antes = text.slice(Math.max(0, (m.index ?? 0) - 40), m.index ?? 0);
+    // «no recetamos medicamentos», «we don't prescribe medication»: dizer que NÃO prescreve (só o verbo de receitar, como no português)
+    const negada =
+      (/^receit/i.test(m[0]) && RECEITA_NEGADA.test(antes)) || (/^(?:recet|prescri)/i.test(m[0]) && NEGADA_ES_EN.test(antes));
     if (!negada) return true;
   }
   return false;
@@ -283,7 +310,8 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
 
   if (unit.category?.trim() === 'saude') {
     for (const regra of REGRAS_CLINICAS) {
-      if (violaRegra(regra, text)) triggered.push('clinico:' + regra.key);
+      // a mesma chave tem uma linha por idioma: uma frase que as duas leem não registra duas vezes
+      if (violaRegra(regra, text) && !triggered.includes('clinico:' + regra.key)) triggered.push('clinico:' + regra.key);
     }
     if (triggered.length > 0) {
       return { text: FALLBACK_CLINICO, triggered, rewritten: true };
