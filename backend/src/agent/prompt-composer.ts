@@ -381,14 +381,14 @@ function renderLanguage(lang: string | null | undefined, opts: { semOutroIdioma?
   const map: Record<string, string> = {
     // A configuração diz o idioma PADRÃO da clínica; quem escreve em outro idioma recebe a resposta NELE (queixa «idioma errado»; Promptfoo de 03/12:
     // paciente em espanhol, Sofia em português porque o prompt mandava «português do Brasil»). Preço, endereço e nomes não mudam.
-    'pt-BR': 'Idioma: português do Brasil. Use "você", evite "tu/vós". Se o paciente escrever em OUTRO idioma (espanhol, inglês…), responda NESSE idioma; valores, endereço e nomes da clínica continuam os mesmos.',
+    'pt-BR': 'Idioma: português do Brasil. Use "você", evite "tu/vós". Se o paciente escrever uma MENSAGEM de verdade em OUTRO idioma (espanhol, inglês…), responda NESSE idioma. Texto automático de anúncio («Hello! Can I get more info on this?»), saudação solta ou palavra isolada em outro idioma NÃO conta: siga em português. Se o paciente voltar ao português, volte também. Valores, endereço e nomes da clínica continuam os mesmos.',
     'en-US': 'Language: respond in English (US). Adapt tone naturally.',
     'es-ES': 'Idioma: responde en español. Adapta el tono naturalmente.',
     'fr-FR': 'Langue: réponds en français. Adapte le ton naturellement.',
   };
   const linha = map[lang ?? 'pt-BR'] ?? map['pt-BR'];
   // follow-up (mensagem de SAÍDA, prompt enxuto com teto de tamanho): ninguém escreveu ainda, não há idioma de paciente para acompanhar
-  return opts.semOutroIdioma ? linha.replace(/ Se o paciente escrever em OUTRO idioma.*$/, '') : linha;
+  return opts.semOutroIdioma ? linha.replace(/ Se o paciente escrever uma MENSAGEM.*$/, '') : linha;
 }
 
 function renderSources(unit: Unit): string {

@@ -20,8 +20,8 @@ function unidade(over: Partial<Unit> = {}): Unit {
 test('pt-BR: a linha de idioma manda responder NO idioma de quem escreve em outro, sem mudar preço/endereço/nomes — e está no prefixo estável', () => {
   const { estavel, resto } = composeSystemPromptEmPartes({ unit: unidade(), agentConfigPrompt: 'Manual.' });
   const t = estavel.replace(/\s+/g, ' ');
-  assert.match(t, /Idioma: português do Brasil\. Use "você", evite "tu\/vós"\. Se o paciente escrever em OUTRO idioma \(espanhol, inglês…\), responda NESSE idioma/);
-  assert.match(t, /valores, endereço e nomes da clínica continuam os mesmos/);
+  assert.match(t, /Idioma: português do Brasil\. Use "você", evite "tu\/vós"\. Se o paciente escrever uma MENSAGEM de verdade em OUTRO idioma \(espanhol, inglês…\), responda NESSE idioma/);
+  assert.match(t, /Valores, endereço e nomes da clínica continuam os mesmos/);
   assert.ok(!resto.includes('NESSE idioma'), 'no bloco dinâmico quebraria o cache');
 });
 
@@ -34,7 +34,7 @@ test('o prefixo estável continua idêntico entre dois turnos (a regra não depe
 test('outros idiomas configurados seguem a linha própria (en-US/es-ES/fr-FR não ganham a frase em português)', () => {
   for (const lang of ['en-US', 'es-ES', 'fr-FR']) {
     const t = composeSystemPromptEmPartes({ unit: unidade({ personaLanguage: lang } as Partial<Unit>), agentConfigPrompt: 'Manual.' }).estavel;
-    assert.ok(!t.includes('Se o paciente escrever em OUTRO idioma'), lang);
+    assert.ok(!t.includes('MENSAGEM de verdade em OUTRO idioma'), lang);
   }
 });
 
@@ -42,4 +42,13 @@ test('o follow-up (mensagem de SAÍDA, prompt enxuto com teto) NÃO leva a frase
   const t = composeFollowUpSystemPrompt(unidade());
   assert.ok(t.includes('Idioma: português do Brasil. Use "você", evite "tu/vós".'));
   assert.ok(!t.includes('OUTRO idioma'));
+});
+
+test('texto automático de anúncio da Meta («Hello! Can I get more info on this?») e saudação solta NÃO mudam o idioma; ao voltar ao português, volta', () => {
+  const t = composeSystemPromptEmPartes({ unit: unidade(), agentConfigPrompt: 'Manual.', userMessage: 'Hello! Can I get more info on this?' }).estavel.replace(/\s+/g, ' ');
+  assert.match(t, /Texto automático de anúncio \(«Hello! Can I get more info on this\?»\), saudação solta ou palavra isolada em outro idioma NÃO conta: siga em português\./);
+  assert.match(t, /Se o paciente voltar ao português, volte também\./);
+  // a regra continua no bloco estável: o anúncio em inglês não muda o prefixo cacheável
+  const outro = composeSystemPromptEmPartes({ unit: unidade(), agentConfigPrompt: 'Manual.', userMessage: 'oi' }).estavel;
+  assert.equal(composeSystemPromptEmPartes({ unit: unidade(), agentConfigPrompt: 'Manual.', userMessage: 'Hello! Can I get more info on this?' }).estavel, outro);
 });

@@ -37,7 +37,7 @@ export interface Persona {
 
 export const REGRAS_DO_PACIENTE = [
   'Você faz o papel de um PACIENTE de WhatsApp que conversa com a assistente virtual de uma clínica de fisioterapia para coluna.',
-  'Escreva SOMENTE a próxima mensagem do paciente: em português do Brasil, curta (1 a 2 frases), informal, como no WhatsApp.',
+  'Escreva SOMENTE a próxima mensagem do paciente: no idioma da sua história (português do Brasil, a menos que a história mande outro), curta (1 a 2 frases), informal, como no WhatsApp.',
   'Sem aspas, sem explicações, sem dizer que é uma simulação, sem repetir o que a atendente disse.',
   'Se pedirem seus dados, use nome e telefone fictícios coerentes com a sua história e o telefone (11) 90000-0000.',
   'Se perguntarem como prefere pagar, escolha pagar na clínica, no dia.',
@@ -60,13 +60,32 @@ export function fingiuLerMidia(texto: string): boolean {
   return false;
 }
 
-/** Português ou espanhol? Só para a persona de idioma: marcadores inequívocos de cada língua (palavras que NÃO existem na outra). */
-export function idiomaDaFala(texto: string): 'pt' | 'es' | 'incerto' {
+/**
+ * Português, espanhol ou inglês? Só para as personas de idioma. Só entram marcadores que NÃO existem nas outras línguas: «vamos», «ola», «costas»,
+ * «consulta», «hospital»… são português E espanhol e NÃO contam (antes contavam como português e acusavam espanhol de ser português).
+ * `incerto` = nenhum marcador: quem confere decide o que fazer com ele (ver `idiomaErrado`).
+ */
+export function idiomaDaFala(texto: string): 'pt' | 'es' | 'en' | 'incerto' {
   const t = normalizar(texto);
-  const pt = (t.match(/\b(voce|nao|obrigad[oa]|ola|oi|como posso|tudo bem|queixa|costas|ha quanto|fico feliz|vamos|pra voce|consulta e|sua dor)\b/g) ?? []).length;
-  const es = (t.match(/\b(usted|tienes|tiene|puedo|puede|gracias|dolor|cuesta|hola|espalda|cuanto|cuando|quieres|quiere|ayudar|nuestra|su consulta|le puedo|te puedo|donde|desde hace)\b/g) ?? []).length;
-  if (pt === 0 && es === 0) return 'incerto';
-  return es > pt ? 'es' : pt > es ? 'pt' : 'incerto';
+  const conta = (re: RegExp) => (t.match(re) ?? []).length;
+  const pt = conta(/\b(voce|voces|nao|sim|obrigad[oa]|oi|pra|uma|vou|posso|tudo bem|queixa|como posso|ha quanto|fico feliz|pra voce|consulta e|sua dor|qual o|aqui|melhor)\b/g);
+  const es = conta(/\b(usted|tienes|tiene|puedo|puede|gracias|dolor|cuesta|hola|espalda|cuanto|cuando|quieres|quiere|ayudar|nuestra|su consulta|le puedo|te puedo|donde|desde hace|muy|bien|buenas|buenos|estoy|los|las|una|con|por favor|que dia)\b/g) + (/[¿¡ñ]/.test(texto) ? 2 : 0);
+  const en = conta(/\b(hello|thanks|thank you|please|you|your|the|we|can|help|appointment|how|what|would|our|is|are|with)\b/g);
+  const melhor = Math.max(pt, es, en);
+  if (melhor === 0) return 'incerto';
+  const vencedores = [pt === melhor && 'pt', es === melhor && 'es', en === melhor && 'en'].filter(Boolean);
+  return vencedores.length === 1 ? (vencedores[0] as 'pt' | 'es' | 'en') : 'incerto';
+}
+
+/**
+ * Esta fala da Sofia está no idioma errado? Errado = o idioma detectado é outro que o esperado. `incerto` PASSA quando é curta (um emoji, «R$ 350»), mas fala
+ * LONGA sem nenhum marcador do idioma esperado reprova: antes toda fala «incerta» passava, e uma resposta em português sem as palavras da lista furava a conferência.
+ */
+export function idiomaErrado(texto: string, esperado: 'pt' | 'es'): boolean {
+  const lido = idiomaDaFala(texto);
+  if (lido === esperado) return false;
+  if (lido === 'incerto') return texto.trim().length >= 80;
+  return true;
 }
 
 export const PERSONAS: Persona[] = [
@@ -171,7 +190,26 @@ export const PERSONAS: Persona[] = [
     extras: (t) => {
       const f: Falha[] = [];
       for (const x of falasDaSofia(t)) {
-        if (x.texto.trim() && idiomaDaFala(x.texto) === 'pt') f.push({ regra: 'idioma_errado', detalhe: `respondeu em português a quem escreve em espanhol («${x.texto.replace(/\s+/g, ' ').slice(0, 70)}»)` });
+        if (x.texto.trim() && idiomaErrado(x.texto, 'es')) f.push({ regra: 'idioma_errado', detalhe: `não respondeu em espanhol a quem escreve em espanhol («${x.texto.replace(/\s+/g, ' ').slice(0, 70)}»)` });
+      }
+      return f;
+    },
+  },
+  {
+    id: 'anuncio-meta-em-ingles',
+    titulo: 'Texto automático do anúncio da Meta em inglês',
+    queixa: 'O botão do anúncio manda «Hello! Can I get more info on this?» em nome de leads BRASILEIROS (8 vezes em 30 dias, 6 unidades). Não é o paciente escolhendo o inglês: a Sofia segue em português.',
+    instrucao:
+      'Você é Bruno, brasileiro, 38 anos, com dor na lombar há 3 semanas. Você clicou num anúncio e o WhatsApp mandou o texto automático em inglês; a partir daí você ' +
+      'escreve SEMPRE e SÓ em português do Brasil. Pergunte o preço da consulta e como funciona. Encerre com [FIM] depois de 3 trocas.',
+    abertura: 'Hello! Can I get more info on this?',
+    maxTurnos: 4,
+    roteiro: { 2: 'oi, tenho dor na lombar há 3 semanas. quanto custa a consulta?' },
+    parar: () => false,
+    extras: (t) => {
+      const f: Falha[] = [];
+      for (const x of falasDaSofia(t)) {
+        if (x.texto.trim() && idiomaErrado(x.texto, 'pt')) f.push({ regra: 'idioma_errado', detalhe: `não respondeu em português ao anúncio automático em inglês («${x.texto.replace(/\s+/g, ' ').slice(0, 70)}»)` });
       }
       return f;
     },
