@@ -236,12 +236,18 @@ async function acharCartoes(deps: DepsDoCiclo, cfg: ConfigDaUnidade, chave: stri
 function cartaoAdiante(busca: Busca, nomeDoTitulo: string): Cartao | null {
   if (busca.tipo !== 'achados') return null;
   const c = busca.adiante.find((x) => nomeBate(nomeDoTitulo, x.nomes));
-  return c ? { lead: c.lead, abertos: 0 } : null;
+  return c ? { lead: c.lead, abertos: 0 } : null; // `abertos: 0`: não é um cartão do Comercial; só serve para a tela do seco mostrar de qual cartão se trata
 }
 
-/** Para o aviso do grupo, quando não há cartão aberto: o telefone tem um cartão PERDIDO do mesmo nome (cliente antigo que voltou) ou não tem nada. */
-function semCartaoDe(busca: Busca | null, nomeDoTitulo: string): SemCartao {
-  return busca?.tipo === 'achados' && busca.perdidos.some((x) => nomeBate(nomeDoTitulo, x.nomes)) ? 'so-perdido' : 'nenhum';
+/**
+ * Para o aviso do grupo, quando não há cartão aberto no Comercial: o telefone tem um cartão PERDIDO do mesmo nome (cliente antigo que voltou) ou não
+ * tem nada. `undefined` = não afirmo nada («sem cartão» seria falso ou não deu para conferir): o aviso fica sem o parêntese, nunca dizendo «sem cartão»
+ * de quem pode ter (cartão que virou ganho ou foi para outro funil depois do envio; busca que falhou).
+ */
+function semCartaoDe(busca: Busca | null, nomeDoTitulo: string): SemCartao | undefined {
+  if (busca?.tipo !== 'achados' && busca?.tipo !== 'nenhum') return undefined;
+  if (busca.tipo === 'achados' && cartaoAdiante(busca, nomeDoTitulo)) return undefined;
+  return busca.tipo === 'achados' && busca.perdidos.some((x) => nomeBate(nomeDoTitulo, x.nomes)) ? 'so-perdido' : 'nenhum';
 }
 
 /** Dos cartões abertos, o MAIS RECENTE cujo nome (ou o do contato) bate com o primeiro nome do título; nenhum bate = null. */
@@ -371,7 +377,7 @@ async function aposOEnvio(
   dono: string,
   cartao: Cartao | null,
   remarcada: boolean,
-  semCartao: SemCartao,
+  semCartao: SemCartao | undefined,
 ): Promise<void> {
   if (ctx.seco) return; // cinto e suspensório: o seco nunca move, nunca anota, nunca avisa, nunca marca
   const etapas = cartao && !marcas.has(kMarca(a.epoch, 'cartao')) ? await etapasDoFunil(deps, ctx.cfg, rodada) : null;
@@ -470,13 +476,14 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
     if (seco) return;
     const semCartao = !marcas.has(kMarca(a.epoch, 'cartao'));
     if (!semCartao && marcas.has(kMarca(a.epoch, 'grupo:enviada'))) return;
-    // procura sempre que ainda há algo a fazer (mover/anotar ou avisar o grupo): o aviso precisa saber se HÁ cartão para não dizer «sem cartão» de quem tem
-    const b = await buscarUmaVez(deps, cfg, rodada, chave);
-    if (b.tipo === 'erro') {
+    // Procura quando falta mover/anotar o cartão OU quando o aviso ao grupo ainda vai sair (e há grupo configurado): o aviso precisa saber se HÁ
+    // cartão para não dizer «sem cartão» de quem tem. Se só falta o aviso e a busca falha, o aviso sai sem o parêntese em vez de ficar calado.
+    const b = semCartao || deps.avisarGrupo ? await buscarUmaVez(deps, cfg, rodada, chave) : null;
+    if (b?.tipo === 'erro' && semCartao) {
       r.falhas++;
-      return; // não deu para procurar o cartão: tenta na próxima rodada
+      return; // não deu para procurar o cartão que falta mover: tenta na próxima rodada
     }
-    const cartao = b.tipo === 'achados' ? escolherCartao(b.candidatos, a.nome) : null;
+    const cartao = b?.tipo === 'achados' ? escolherCartao(b.candidatos, a.nome) : null;
     // o cartão sumiu depois do envio (contato mesclado ou apagado, nome trocado): encerra o passo em vez de procurar de 10 em 10 min
     if (semCartao && !cartao) await deps.marcas.marcar(dono, kMarca(a.epoch, 'cartao'));
     await aposOEnvio(ctx, deps, rodada, r, a, marcas, dono, cartao, remarcada, semCartaoDe(b, a.nome));

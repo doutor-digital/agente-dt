@@ -424,7 +424,7 @@ test('nome claro (confirmar sem cartão): primeiro nome legível, sem número ne
 });
 
 test('nome claro: título genérico no lugar do nome («Paciente nova», «Retorno») NÃO é nome de ninguém', () => {
-  for (const generico of ['Paciente nova', 'paciente Nova', 'Retorno', 'Retorno Maria', 'Cliente', 'Novo cliente', 'Dra Paciente', 'Reunião', 'Análise', 'Consulta Maria', 'Sem nome', 'Lead']) {
+  for (const generico of ['Paciente nova', 'paciente Nova', 'Retorno', 'Retorno Maria', 'Cliente', 'Novo cliente', 'Dra Paciente', 'Reunião', 'Análise', 'Consulta Maria', 'Sem nome', 'Lead', 'Esposa do Carlos', 'Filho', 'Mãe', 'Particular', 'Convênio']) {
     assert.equal(A.nomeClaro(generico), false, generico);
   }
   for (const nome of ['Maria Retorno', 'Paula Nova', 'Dra Maria Souza', 'Luzilene Mendes Silva']) assert.equal(A.nomeClaro(nome), true, nome);

@@ -1112,3 +1112,27 @@ test('log da varredura só quando muda: análise travada não loga de 10 em 10 m
 test('a unidade fora da lista nunca é varrida (só a Magalhães tem config)', () => {
   assert.deepEqual(Object.keys(CONFIG_POR_UNIDADE), ['magalhaes-advocacia']);
 });
+
+test('reparo pós-envio: com o cartão já movido e o aviso ao grupo pendente, uma busca que FALHA não cala o aviso (sai sem «sem cartão»)', async () => {
+  const f = falso({ grupo: 'recusado' });
+  await W.tratarAtividades(ctx(), [ativ()], f.deps); // envia, move, anota; o aviso é recusado
+  f.deps.kommo.buscarContatosPorTelefone = async () => {
+    throw new Error('Kommo 500');
+  };
+  const antes = f.grupo.length;
+  const f2deps = { ...f.deps, avisarGrupo: async (t: string) => (f.grupo.push(t), 'ok' as const) };
+  const r = await W.tratarAtividades(ctx(), [ativ()], f2deps);
+  assert.equal(r.falhas, 0);
+  assert.equal(f.grupo.length, antes + 1);
+  assert.doesNotMatch(f.grupo[f.grupo.length - 1]!, /sem cartão/);
+  assert.match(f.grupo[f.grupo.length - 1]!, /✅ Confirmação enviada/);
+});
+
+test('reparo pós-envio: o cartão virou GANHO antes do aviso — o aviso não diz «sem cartão»', async () => {
+  const f = falso({ grupo: 'recusado' });
+  await W.tratarAtividades(ctx(), [ativ()], f.deps);
+  const ganho = falso({ leads: [{ id: 555, status_id: 142 }] });
+  const f2deps = { ...f.deps, kommo: ganho.deps.kommo, avisarGrupo: async (t: string) => (f.grupo.push(t), 'ok' as const) };
+  await W.tratarAtividades(ctx(), [ativ()], f2deps);
+  assert.doesNotMatch(f.grupo[f.grupo.length - 1]!, /sem cartão/);
+});

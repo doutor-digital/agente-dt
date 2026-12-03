@@ -445,6 +445,9 @@ export const NOMES_GENERICOS: ReadonlySet<string> = new Set([
   'paciente', 'pacientes', 'cliente', 'clientes', 'lead', 'leads', 'contato', 'pessoa', 'nova', 'novo', 'novas', 'novos', 'retorno', 'retornos',
   'reuniao', 'consulta', 'analise', 'atendimento', 'avaliacao', 'agendamento', 'remarcacao', 'remarcada', 'remarcado', 'cancelada', 'cancelado',
   'teste', 'sem', 'nome', 'definir', 'desconhecido', 'desconhecida', 'whatsapp', 'zap', 'ligacao', 'viabilidade', 'duvida', 'outro', 'outra',
+  // papéis e parentescos no lugar do nome ("Esposa do Carlos", "Filho", "Particular"): a pessoa do título não é quem recebe a mensagem
+  'esposa', 'esposo', 'marido', 'mulher', 'mae', 'pai', 'filho', 'filha', 'irmao', 'sogra', 'sogro', 'genro', 'cunhado', 'cunhada', 'tio', 'tia', 'avo',
+  'neto', 'neta', 'parente', 'familiar', 'amigo', 'amiga', 'responsavel', 'particular', 'convenio', 'orcamento', 'contrato', 'processo',
 ]);
 
 /** O primeiro nome do título é uma pessoa de verdade (não um título genérico como "Paciente nova")? */
