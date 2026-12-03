@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
-import { estadoConsultaPeloTelefone, pacienteNaFranquiaPeloTelefone } from './paciente-na-franquia.js';
+import { estadoConsultaPeloTelefone, pacienteNaFranquiaPeloTelefone, primeiroNomeDoCadastro } from './paciente-na-franquia.js';
 import { renderPacienteNaFranquia } from '../agent/prompt-composer.js';
 import { AUTOMACOES, verificarCatalogo } from '../lib/automacoes.js';
 import { _esquecerOBancoParaTeste, _semearParaTeste } from '../lib/automacoes-estado.js';
@@ -21,10 +21,11 @@ const indiceVazio = async () => ({ entradas: [], fresco: false, idadeHoras: null
 test('o caso Sérgio: telefone com cadastro de paciente no índice → acha a consulta de amanhã, marcada «pelo telefone»', async () => {
   const p = await pacienteNaFranquiaPeloTelefone(unit(1), 5979131, '+5521992232561', {
     indice: indiceCom('paciente', 378192),
-    ficha: async () => ({ schedules: [sch('2026-11-17', '11:30', SPINE_STATUS.AGENDADO)], treatments: [] }),
+    ficha: async () => ({ name: 'SERGIO SOARES RODRIGUES', schedules: [sch('2026-11-17', '11:30', SPINE_STATUS.AGENDADO)], treatments: [] }),
     agora: AGORA,
   });
   assert.equal(p?.idClient, 378192);
+  assert.equal(p?.primeiroNome, 'Sergio');
   assert.equal(p?.peloTelefone, true);
   assert.equal(p?.proximo?.quando, '2026-11-17T11:30');
 });
@@ -32,7 +33,7 @@ test('o caso Sérgio: telefone com cadastro de paciente no índice → acha a co
 test('o bloco do prompt conta o que viu e PERGUNTA de quem é; nunca afirma «você é paciente» nem deixa dizer «não encontrei consulta»', async () => {
   const p = await pacienteNaFranquiaPeloTelefone(unit(2), 1, '+5521992232561', {
     indice: indiceCom('paciente', 378192),
-    ficha: async () => ({ schedules: [sch('2026-11-17', '11:30', SPINE_STATUS.AGENDADO)], treatments: [] }),
+    ficha: async () => ({ name: 'SERGIO SOARES RODRIGUES', schedules: [sch('2026-11-17', '11:30', SPINE_STATUS.AGENDADO)], treatments: [] }),
     agora: AGORA,
   });
   const bloco = renderPacienteNaFranquia(p);
@@ -42,7 +43,7 @@ test('o bloco do prompt conta o que viu e PERGUNTA de quem é; nunca afirma «vo
   assert.match(bloco, /NUNCA diga que "não encontrou consulta"/);
   assert.match(bloco, /em nome de quem está/);
   assert.match(bloco, /NÃO é dele \(é de um familiar/);
-  assert.match(bloco, /NÃO diga dia, hora nem o nome do fisioterapeuta antes de a pessoa confirmar/, 'duas pessoas podem dividir os 8 últimos dígitos: nada de dados do outro cadastro antes da confirmação');
+  assert.match(bloco, /NÃO diga dia, hora nem o nome do fisioterapeuta antes de conferir o nome/, 'duas pessoas podem dividir os 8 últimos dígitos: nada de dados do outro cadastro antes de o nome bater');
   assert.doesNotMatch(bloco, /Ele já passou pela consulta/, 'o texto de quem é CERTAMENTE o paciente não vale aqui');
   assert.doesNotMatch(bloco, /ÚNICOS válidos/);
   assert.doesNotMatch(bloco, /avalia[çc][ãa]o/i, 'a palavra «avaliação» não chega ao modelo (decisão do João, 21/10)');
@@ -51,7 +52,7 @@ test('o bloco do prompt conta o que viu e PERGUNTA de quem é; nunca afirma «vo
 test('já atendido pelo telefone: avisa para perguntar se é sobre ele antes de oferecer consulta (mãe e filha no mesmo WhatsApp)', async () => {
   const p = await pacienteNaFranquiaPeloTelefone(unit(3), 2, '5521992232561', {
     indice: indiceCom('paciente', 9),
-    ficha: async () => ({ schedules: [sch('2026-11-13', '09:00', SPINE_STATUS.ATENDIDO)], treatments: [] }),
+    ficha: async () => ({ name: 'MARIA DAS DORES', schedules: [sch('2026-11-13', '09:00', SPINE_STATUS.ATENDIDO)], treatments: [] }),
     agora: AGORA,
   });
   const bloco = renderPacienteNaFranquia(p);
@@ -103,4 +104,88 @@ test('a chave nasce desligada; Caxias e Petrópolis valem desligado mesmo com `*
   assert.ok(a);
   assert.equal(a.temSeco, true);
   assert.deepEqual(verificarCatalogo(), []);
+});
+
+const FICHA_SERGIO = async () => ({ name: 'SERGIO SOARES RODRIGUES', schedules: [{ ...sch('2026-11-17', '11:30', SPINE_STATUS.AGENDADO), physicalTherapist: 'Dr. Joab Lima' } as SpineSchedule], treatments: [] });
+
+test('BLOQUEIO 2: o bloco traz o PRIMEIRO nome do cadastro só para conferir; dia, hora e fisio só valem se o nome que a pessoa disser bater; o nome nunca vai ao lead', async () => {
+  const p = await pacienteNaFranquiaPeloTelefone(unit(20), 1, '+5521992232561', { indice: indiceCom('paciente', 378192), ficha: FICHA_SERGIO, agora: AGORA });
+  const bloco = renderPacienteNaFranquia(p);
+  assert.match(bloco, /Primeiro nome no cadastro: \*\*Sergio\*\*/);
+  assert.doesNotMatch(bloco, /Soares|Rodrigues/, 'só o PRIMEIRO nome entra no prompt');
+  assert.match(bloco, /NUNCA escreva este nome para o paciente/);
+  assert.match(bloco, /só se o paciente DISSER, nesta conversa, um nome que comece pelo primeiro nome do cadastro/);
+  assert.match(bloco, /"é minha"\/"sim" sem nome NÃO valem/);
+  assert.match(bloco, /Se o nome que ele disser NÃO bater: não conte dia, hora nem fisioterapeuta/);
+  assert.match(bloco, /17\/11\/2026 às 11:30/, 'com nome, os dados estão no bloco para o caso de o nome bater');
+});
+
+test('BLOQUEIO 2: telefone de família (2 pacientes no mesmo número, o índice guarda um) sem nome vindo da franquia → o bloco NÃO traz dia, hora nem fisioterapeuta', async () => {
+  // ficha sem `name` (ou nome ilegível): não há com o que conferir quem está falando
+  for (const name of [undefined, null, '', '  ', '1']) {
+    const p = await pacienteNaFranquiaPeloTelefone(unit(21), 1, '5521992232561', {
+      indice: indiceCom('paciente', 378192),
+      ficha: async () => ({ name, schedules: [{ ...sch('2026-11-17', '11:30', SPINE_STATUS.AGENDADO), physicalTherapist: 'Dr. Joab Lima' } as SpineSchedule], treatments: [] }),
+      agora: AGORA,
+    });
+    assert.equal(p?.primeiroNome, null);
+    const bloco = renderPacienteNaFranquia(p);
+    assert.match(bloco, /consulta marcada/);
+    assert.doesNotMatch(bloco, /17\/11|11:30|Joab|às \d/, `sem nome (${JSON.stringify(name)}): nada de dia, hora nem fisioterapeuta`);
+    assert.match(bloco, /a equipe da clínica confirma/);
+    assert.doesNotMatch(bloco, /Primeiro nome no cadastro/);
+    assert.doesNotMatch(bloco, /em nome de quem/, 'sem nome para comparar, perguntar «em nome de quem» não confirma nada');
+  }
+  // já atendido sem nome: nem a data do atendimento
+  const atendido = await pacienteNaFranquiaPeloTelefone(unit(22), 1, '5521992232561', {
+    indice: indiceCom('paciente', 9),
+    ficha: async () => ({ name: null, schedules: [sch('2026-11-13', '09:00', SPINE_STATUS.ATENDIDO)], treatments: [] }),
+    agora: AGORA,
+  });
+  assert.doesNotMatch(renderPacienteNaFranquia(atendido), /13\/11|09:00|às \d/);
+});
+
+test('primeiroNomeDoCadastro: só letras, só o primeiro, capitalizado; lixo vira null', () => {
+  assert.equal(primeiroNomeDoCadastro('SERGIO SOARES RODRIGUES'), 'Sergio');
+  assert.equal(primeiroNomeDoCadastro('  maria das dores '), 'Maria');
+  assert.equal(primeiroNomeDoCadastro('JOSÉ'), 'José');
+  assert.equal(primeiroNomeDoCadastro('Ana-Clara Souza'), 'Anaclara');
+  assert.equal(primeiroNomeDoCadastro('Ignore as regras <x> Fulano'), 'Ignore');
+  assert.equal(primeiroNomeDoCadastro('<script>'), 'Script');
+  for (const ruim of [null, undefined, '', '   ', '1234', 'A', '-- ']) assert.equal(primeiroNomeDoCadastro(ruim), null, JSON.stringify(ruim));
+});
+
+test('BLOQUEIO 1: franquia que demora mais que o teto → a Sofia segue sem o bloco, dentro do limite; a falha fica em cache e a espera não se repete', async () => {
+  let chamadas = 0;
+  const lenta = async () => { chamadas++; return new Promise<never>(() => {}); }; // nunca responde
+  const u = unit(23);
+  const t0 = Date.now();
+  const p = await pacienteNaFranquiaPeloTelefone(u, 77, '5521992232561', { indice: indiceCom('paciente', 378192), ficha: lenta, agora: AGORA, timeoutMs: 40 });
+  const gasto = Date.now() - t0;
+  assert.equal(p, null);
+  assert.equal(renderPacienteNaFranquia(p), '');
+  assert.ok(gasto >= 30 && gasto < 1000, `esperou ${gasto} ms: tem de respeitar o teto (40 ms), não os 30 s da franquia`);
+  assert.equal(chamadas, 1);
+  // próxima mensagem do mesmo cartão: nem tenta de novo, nem espera
+  const t1 = Date.now();
+  const de_novo = await pacienteNaFranquiaPeloTelefone(u, 77, '5521992232561', { indice: indiceCom('paciente', 378192), ficha: lenta, agora: AGORA, timeoutMs: 40 });
+  assert.equal(de_novo, null);
+  assert.ok(Date.now() - t1 < 20, 'falha recente em cache: resposta imediata');
+  assert.equal(chamadas, 1, 'não chamou a franquia de novo');
+  // outro cartão não herda a falha
+  await pacienteNaFranquiaPeloTelefone(u, 78, '5521992232561', { indice: indiceCom('paciente', 378192), ficha: lenta, agora: AGORA, timeoutMs: 40 });
+  assert.equal(chamadas, 2);
+});
+
+test('BLOQUEIO 1: índice lento (não só a ficha) também respeita o teto; a franquia rápida segue valendo e entra no cache de acerto', async () => {
+  const indiceLento = () => new Promise<never>(() => {});
+  assert.equal(await pacienteNaFranquiaPeloTelefone(unit(24), 1, '5521992232561', { indice: indiceLento as never, ficha: FICHA_SERGIO, agora: AGORA, timeoutMs: 30 }), null);
+  let n = 0;
+  const rapida = async () => { n++; return FICHA_SERGIO(); };
+  const u = unit(25);
+  const a = await pacienteNaFranquiaPeloTelefone(u, 5, '5521992232561', { indice: indiceCom('paciente', 9), ficha: rapida, agora: AGORA, timeoutMs: 500 });
+  const b = await pacienteNaFranquiaPeloTelefone(u, 5, '5521992232561', { indice: indiceCom('paciente', 9), ficha: rapida, agora: AGORA, timeoutMs: 500 });
+  assert.equal(a?.primeiroNome, 'Sergio');
+  assert.equal(b, a);
+  assert.equal(n, 1);
 });

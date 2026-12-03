@@ -2400,25 +2400,41 @@ export function renderPacienteNaFranquia(p: PacienteNaFranquia | null | undefine
  * que foi a frase errada de 16/11/2026 (Petrópolis, consulta no nome do Sérgio, WhatsApp da Natalia).
  */
 export function renderPacienteDoTelefone(p: PacienteNaFranquia): string {
+  // Sem o nome do cadastro NÃO há com o que conferir quem está falando: o bloco não traz dia, hora nem fisioterapeuta (só «a equipe confirma»).
+  // O telefone sozinho não prova de quem é a consulta (mãe e filha dividem WhatsApp; o índice casa só pelos 8 últimos dígitos, sem DDD).
+  const nome = p.primeiroNome ?? null;
   const linhas: string[] = ['Lido AGORA no sistema da clínica, pelo TELEFONE deste WhatsApp (o cadastro pode ser de OUTRA pessoa da família, ou de um número parecido):'];
   if (p.emTratamento) linhas.push('- Há cadastro com ESTE telefone com tratamento na clínica (fechado ou em andamento).');
   if (p.ultimaConsultaAtendida) {
-    linhas.push(`- Há cadastro com este telefone já atendido: ${rotuloCategoria(p.ultimaConsultaAtendida.categoria)} em ${porExtenso(p.ultimaConsultaAtendida.quando)}.`);
+    linhas.push(nome
+      ? `- Há cadastro com este telefone já atendido: ${rotuloCategoria(p.ultimaConsultaAtendida.categoria)} em ${porExtenso(p.ultimaConsultaAtendida.quando)}.`
+      : '- Há cadastro com este telefone já atendido.');
   }
   if (p.proximo) {
     const com = p.proximo.especialista ? `, com ${p.proximo.especialista}` : '';
-    linhas.push(`- Há cadastro com este telefone com ${rotuloCategoria(p.proximo.categoria)} marcada em **${porExtenso(p.proximo.quando)}**${com}.`);
+    linhas.push(nome
+      ? `- Há cadastro com este telefone com ${rotuloCategoria(p.proximo.categoria)} marcada em **${porExtenso(p.proximo.quando)}**${com}.`
+      : '- Há cadastro com este telefone com consulta marcada (dia, hora e fisioterapeuta NÃO estão aqui: só a equipe da clínica confirma).');
   }
+  if (nome) linhas.push(`- Primeiro nome no cadastro: **${nome}**. É SÓ para você conferir: NUNCA escreva este nome para o paciente, antes nem depois de ele dizer o dele.`);
   linhas.push(
     '',
     'REGRAS (valem acima do histórico desta conversa e da memória do paciente):',
     '- NUNCA diga que "não encontrou consulta" nem "olhei aqui e não achei": há cadastro com este telefone (acima) e você NÃO tem como provar que a consulta não é dele.',
-    '- NÃO diga dia, hora nem o nome do fisioterapeuta antes de a pessoa confirmar que o cadastro é dela: pode ser de outro número parecido ou de um familiar.',
   );
-  if (p.proximo) {
+  if (nome) {
+    linhas.push(
+      '- NÃO diga dia, hora nem o nome do fisioterapeuta antes de conferir o nome: só se o paciente DISSER, nesta conversa, um nome que comece pelo primeiro nome do cadastro (ignore maiúsculas e acento).',
+      '  O nome do perfil do WhatsApp, o título do cartão e um "é minha"/"sim" sem nome NÃO valem: peça "em nome de quem está a consulta?".',
+      '  Se o nome que ele disser NÃO bater: não conte dia, hora nem fisioterapeuta, nem confirme que existe consulta de outra pessoa; diga que a equipe da clínica confirma e chame resumir_lead_para_sdr.',
+    );
+  } else {
+    linhas.push('- NÃO diga dia, hora nem o nome do fisioterapeuta (você não os tem aqui): diga que a equipe da clínica confirma e chame resumir_lead_para_sdr.');
+  }
+  if (p.proximo && nome) {
     linhas.push(
       '- Se o paciente fala de uma consulta (confirmar, remarcar, dúvida de horário), pergunte: "a consulta que vejo neste número é a sua? em nome de quem está?".',
-      '  Só depois que ele confirmar, diga o dia e a hora e siga como consulta marcada: confirmar é com a equipe; mudar o horário é REMARCAR, nunca uma segunda consulta.',
+      '  Só quando o nome bater, diga o dia e a hora e siga como consulta marcada: confirmar é com a equipe; mudar o horário é REMARCAR, nunca uma segunda consulta.',
     );
   }
   if (p.emTratamento || p.ultimaConsultaAtendida) {

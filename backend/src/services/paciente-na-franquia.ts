@@ -18,6 +18,8 @@ import { idClientDoLead } from '../lib/franquia-sync-worker.js';
 import { chaveDoTelefone, consultarIndice } from '../lib/franquia-indice-telefones.js';
 import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
 import { UNIDADES_FORA_DAS_FALTAS } from '../lib/automacoes.js';
+import { comTimeout } from '../lib/com-timeout.js';
+import { TIMEOUT_FRANQUIA_MS } from '../lib/paciente-em-tratamento.js';
 import { comQuemVaiSerAtendido } from '../lib/nome-do-profissional.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { SPINE_STATUS, SpineService, instanteNoFuso, type SpineClientDetail, type SpineSchedule } from './spine.service.js';
@@ -45,6 +47,19 @@ export interface PacienteNaFranquia {
    * (mãe e filha). Quem lê não afirma «você já é paciente»: pergunta de quem é a consulta. Chave `consulta-pelo-telefone`.
    */
   peloTelefone?: boolean;
+  /**
+   * SÓ com `peloTelefone`: o PRIMEIRO nome do cadastro que a franquia devolveu. É o que a Sofia compara com o nome que a pessoa disser antes de
+   * contar dia, hora e fisioterapeuta. Sem nome vindo da franquia, o bloco não traz esses dados («a equipe confirma»). Nunca vai ao paciente.
+   */
+  primeiroNome?: string | null;
+}
+
+/** «SERGIO SOARES RODRIGUES» → «Sergio». Só letras (o texto vai para o prompt); nome ilegível ou de 1 letra = null. */
+export function primeiroNomeDoCadastro(nome: string | null | undefined): string | null {
+  const primeiro = (nome ?? '').trim().split(/\s+/)[0] ?? '';
+  const limpo = primeiro.replace(/[^\p{L}]/gu, '').slice(0, 30);
+  if (limpo.length < 2) return null;
+  return limpo.charAt(0).toLocaleUpperCase('pt-BR') + limpo.slice(1).toLocaleLowerCase('pt-BR');
 }
 
 function paraAgendamento(s: SpineSchedule): AgendamentoNaFranquia | null {
@@ -110,6 +125,9 @@ export function nadaADizer(p: PacienteNaFranquia | null): boolean {
 const TTL_MS = 10 * 60_000;
 const MAX_ENTRADAS = 2_000;
 const cache = new Map<string, { em: number; valor: PacienteNaFranquia | null }>();
+/** Falha (erro ou tempo estourado) NÃO entra no cache de acerto, mas ganha este: sem ele, franquia lenta faria cada mensagem esperar o teto de novo. */
+const TTL_FALHA_MS = 3 * 60_000;
+const falhas = new Map<string, number>();
 /** Dois turnos seguidos do mesmo lead esperam a MESMA busca, em vez de repetir as chamadas à franquia. */
 const emVoo = new Map<string, Promise<PacienteNaFranquia | null>>();
 /** Cada termo é uma chamada à franquia; quem decide é o telefone, e os primeiros termos já são os nomes inteiros. */
@@ -183,13 +201,20 @@ export function estadoConsultaPeloTelefone(slug: string, env: NodeJS.ProcessEnv 
  *
  * Só LÊ (nada é gravado nem carimbado no cartão): o telefone é de UM cadastro no índice (o mais antigo), e família divide WhatsApp. Por isso
  * o resultado vem com `peloTelefone: true` e o prompt pergunta «a consulta é em nome de quem?» em vez de afirmar. Telefone fora do índice,
- * ficha que não veio ou franquia fora do ar = `null`, e a Sofia fica como hoje.
+ * ficha que não veio, franquia fora do ar ou LENTA = `null`, e a Sofia fica como hoje. A busca inteira (índice + ficha) tem teto de
+ * `TIMEOUT_FRANQUIA_MS` (a Sofia espera este bloco antes de responder: sem teto, a franquia lenta seguraria cada mensagem por até 30 s) e a
+ * falha fica 3 min em cache, para a espera não se repetir a cada mensagem do mesmo cartão.
  */
 export async function pacienteNaFranquiaPeloTelefone(
   unit: Unit,
   leadId: number,
   telefone: string | null | undefined,
-  deps: { indice?: typeof consultarIndice; ficha?: (idClient: number) => Promise<Pick<SpineClientDetail, 'schedules' | 'treatments'> | null>; agora?: () => Date } = {},
+  deps: {
+    indice?: typeof consultarIndice;
+    ficha?: (idClient: number) => Promise<(Pick<SpineClientDetail, 'schedules' | 'treatments'> & { name?: string | null }) | null>;
+    agora?: () => Date;
+    timeoutMs?: number;
+  } = {},
 ): Promise<PacienteNaFranquia | null> {
   if (!unit.spineEnabled || !unit.spineToken) return null;
   const chave = chaveDoTelefone(telefone);
@@ -197,13 +222,16 @@ export async function pacienteNaFranquiaPeloTelefone(
   const k = `${unit.id}:${leadId}:tel`;
   const hit = cache.get(k);
   if (hit && Date.now() - hit.em < TTL_MS) return hit.valor;
+  // Falha recente (franquia lenta ou fora): não espera de novo a cada mensagem — a Sofia segue sem o bloco até o cache curto vencer.
+  const falhou = falhas.get(k);
+  if (falhou && Date.now() - falhou < TTL_FALHA_MS) return null;
   const voando = emVoo.get(k);
   if (voando) return voando;
-  const busca = (async (): Promise<PacienteNaFranquia | null> => {
+  const busca = comTimeout((async (): Promise<PacienteNaFranquia | null> => {
     const resposta = await (deps.indice ?? consultarIndice)(unit.id, chave);
     const idClient = resposta.entradas.find((e) => e.origem === 'paciente' && e.id)?.id ?? null;
     if (!idClient) return null; // «não achei» vale com ou sem índice fresco: a Sofia segue como hoje
-    let ficha: Pick<SpineClientDetail, 'schedules' | 'treatments'> | null;
+    let ficha: (Pick<SpineClientDetail, 'schedules' | 'treatments'> & { name?: string | null }) | null;
     if (deps.ficha) ficha = await deps.ficha(idClient);
     else {
       const r = await SpineService.getClient(unit, idClient);
@@ -212,15 +240,17 @@ export async function pacienteNaFranquiaPeloTelefone(
     }
     if (!ficha) return null;
     const agora = instanteNoFuso((deps.agora ?? (() => new Date()))(), fusoDaUnidade(unit));
-    return { ...resumirPaciente(idClient, ficha.schedules, ficha.treatments, agora), peloTelefone: true };
-  })()
+    return { ...resumirPaciente(idClient, ficha.schedules, ficha.treatments, agora), peloTelefone: true, primeiroNome: primeiroNomeDoCadastro(ficha.name) };
+  })(), deps.timeoutMs ?? TIMEOUT_FRANQUIA_MS)
     .then((valor) => {
       if (cache.size >= MAX_ENTRADAS) cache.clear();
       cache.set(k, { em: Date.now(), valor });
       return valor;
     })
     .catch((err) => {
-      logger.warn({ err: String(err), unit: unit.slug, leadId }, 'paciente-na-franquia: busca pelo telefone falhou — sem bloco');
+      logger.warn({ err: String(err), unit: unit.slug, leadId }, 'paciente-na-franquia: busca pelo telefone falhou ou estourou o tempo — sem bloco');
+      if (falhas.size >= MAX_ENTRADAS) falhas.clear();
+      falhas.set(k, Date.now());
       return null;
     })
     .finally(() => emVoo.delete(k));
