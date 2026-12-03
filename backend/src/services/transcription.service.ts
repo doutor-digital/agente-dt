@@ -116,13 +116,18 @@ export async function transcribeAudio(
         //  - principal com 503/429 (ou qualquer outra falha): NÃO sabemos se a chave presta. Um 401 «Incorrect API key» na reserva é a chave quebrada,
         //    erro estrutural: sobe como sempre subiu (a equipe vê o áudio) em vez de mandar o paciente reenviar um áudio que nunca vai ser ouvido.
         if (t.erro instanceof FalhaDeTranscricao && t.erro.estrutural) {
-          if (!primeira.rejeitado) throw t.erro;
-          if (/\(403\b/.test(t.erro.message)) {
+          // 403 da reserva = o projeto não tem acesso ao modelo: problema de configuração que não passa sozinho. Avisa o João sempre (trava de 30 min por
+          // modelo), inclusive quando a principal falhou por outro motivo e o erro sobe abaixo.
+          if (t.erro.status === 403) {
             void opsAlert({
               chave: `transcricao:reserva-sem-acesso:${outro}`,
               title: 'Transcrição de reserva sem acesso ao modelo',
-              message: `O modelo de reserva ${outro} recusou o áudio com 403 (projeto sem acesso). O modelo principal segue funcionando; o áudio que ele não entende fica sem segunda chance (o paciente é convidado a reenviar). Libere o ${outro} no projeto da OpenAI. Erro: ${t.erro.message.slice(0, 160)}`,
+              message: `O modelo de reserva ${outro} recusou o áudio com 403 (projeto sem acesso). Enquanto isso o áudio que o modelo principal não entende (ou em que ele falha) não tem segunda chance. Libere o ${outro} no projeto da OpenAI. Erro: ${t.erro.message.slice(0, 160)}`,
             });
+          }
+          if (!primeira.rejeitado) {
+            logger.warn({ bytes: audioBuf.byteLength, ext, tentativas, reserva: outro }, 'reserva recusada (401/403) com a principal falha por outro motivo — erro estrutural sobe');
+            throw t.erro;
           }
         }
         if (!t.retentavel) break;
@@ -181,7 +186,7 @@ function falhaDaOpenAI(err: unknown): never {
         `nenhum áudio de paciente vira texto e as conversas com áudio vão para a equipe. Erro: ${c.resumo}`,
     });
   }
-  throw new FalhaDeTranscricao(`Transcrição recusada pela OpenAI (${c.resumo})`, c.estrutural, c.saldo);
+  throw new FalhaDeTranscricao(`Transcrição recusada pela OpenAI (${c.resumo})`, c.estrutural, c.saldo, err.response?.status);
 }
 
 /** Um segmento do `verbose_json` do whisper-1 (só o que o conector usa). */

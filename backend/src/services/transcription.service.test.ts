@@ -140,10 +140,10 @@ test('a RESERVA recusada por acesso (403 «projeto sem acesso ao modelo») ou ch
     );
     assert.deepEqual(modelosChamados, ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe']);
   }
-  // só o 403 («sem acesso ao modelo») avisa o João, uma vez; o 401 do mesmo caso não repete (trava de 30 min por chave)
+  // o 403 («sem acesso ao modelo») avisa o João (a trava de 30 min por modelo vive no módulo: no máximo um aviso, e aqui ele tem de ter saído)
   const avisos = (globalThis.fetch as unknown as { mock: { calls: Array<{ arguments: unknown[] }> } }).mock.calls.filter((c) => String(c.arguments[0]).endsWith('/notify'));
   assert.equal(avisos.length, 1);
-  assert.match(String((avisos[0]!.arguments[1] as { body: string }).body), /sem acesso ao modelo|Transcrição de reserva sem acesso/);
+  assert.match(String((avisos[0]!.arguments[1] as { body: string }).body), /Transcrição de reserva sem acesso/);
 });
 
 test('principal com 503 ou 429 (limite) e a RESERVA recusa a chave (401 «Incorrect API key») ou o acesso (403): é erro ESTRUTURAL — a equipe vê o áudio, o paciente NÃO é mandado reenviar', async () => {
