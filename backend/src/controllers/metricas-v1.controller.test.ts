@@ -401,8 +401,10 @@ test('custos: dia ainda não sincronizado NÃO é custo zero — completoAte/com
     assert.deepEqual([s.comparacao.atual.custo.valor, s.comparacao.variacaoCustoPct], [8, 700]);
     assert.equal(sete.corpo.dados.totaisPorMoeda[0].completo, false);
   } finally {
-    SYNC = new Date(Date.now() - 3600_000);
+    // relógio de verdade ANTES de recalcular: com o relógio falso (01/12 15h) o SYNC ficava em 01/12 14h e,
+    // 48 h depois (03/12 14h UTC), os testes seguintes passavam a ver a fonte como parada
     mock.timers.reset();
+    SYNC = new Date(Date.now() - 3600_000);
   }
 });
 
