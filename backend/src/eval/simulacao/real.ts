@@ -71,6 +71,8 @@ export async function dependenciasReais(
       if (estruturada) {
         // como no grafo: `responder` sozinha vira a resposta de texto (só `mensagem`); o resto segue como veio
         const ex = extrairResponder(r);
+        // adoção medida: sem isso um braço "estruturado" em que o modelo nunca chama `responder` pareceria igual à main
+        if (!r.tool_calls?.some((c) => c.name !== 'responder')) console.error(`[sim-responder] ${ex.tipo}`);
         if (ex.tipo === 'ok') return new AIMessageClasse({ content: ex.resposta.mensagem }) as AIMessage;
       }
       return r;
