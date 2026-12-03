@@ -46,6 +46,8 @@ export interface ArmazemDeTokens {
   revogar(id: string, quando: Date): Promise<boolean>;
   /** revoga todos os ativos do e-mail (na unidade, ou em todas se `unitId` for null); devolve quantos */
   revogarDoEmail(email: string, unitId: string | null, quando: Date): Promise<number>;
+  /** todos os tokens ativos de uma unidade (a chave da extensão foi desligada nela) */
+  revogarDaUnidade(unitId: string, quando: Date): Promise<number>;
   /** os tokens ativos (sem o hash); a administração vê quem tem acesso */
   ativos(unitId: string | null): Promise<Array<Omit<LinhaDoToken, 'tokenHash'>>>;
 }
@@ -108,6 +110,10 @@ export function armazemDoBanco(): ArmazemDeTokens {
         where: { email: email.trim().toLowerCase(), revogadoEm: null, ...(unitId ? { unitId } : {}) },
         data: { revogadoEm: quando },
       });
+      return r.count;
+    },
+    async revogarDaUnidade(unitId, quando) {
+      const r = await prisma.extensaoToken.updateMany({ where: { unitId, revogadoEm: null }, data: { revogadoEm: quando } });
       return r.count;
     },
     async ativos(unitId) {

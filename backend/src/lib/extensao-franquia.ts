@@ -31,7 +31,7 @@ function tratamentoDaFicha(ts: SpineClientDetail['treatments']): { status: strin
 }
 
 export function franquiaParaOPainel(sinal: SinalDaFranquia, ficha: Pick<SpineClientDetail, 'schedules' | 'treatments'> | null, agora: Date): FranquiaDoPainel {
-  if (sinal.tipo === 'indisponivel') return { conectada: !/sem franquia conectada/.test(sinal.motivo), situacao: 'indisponivel', motivo: sinal.motivo };
+  if (sinal.tipo === 'indisponivel') return { conectada: !/sem franquia conectada/.test(sinal.motivo), situacao: 'indisponivel', motivo: 'A franquia não respondeu agora.' }; // nunca o texto do erro (String(err) pode trazer endereço/URL interna) — o detalhe fica no log do servidor
   if (sinal.tipo !== 'paciente') return { conectada: true, situacao: sinal.tipo };
   const base: FranquiaDoPainel = { conectada: true, situacao: 'paciente', tratamentoAtivo: sinal.tratamentoAtivo, avaliacaoRecente: sinal.avaliacaoRecente === true };
   if (!ficha) return base;

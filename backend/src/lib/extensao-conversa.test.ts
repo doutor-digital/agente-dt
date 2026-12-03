@@ -110,6 +110,9 @@ describe('a franquia no painel', () => {
     const r = franquiaParaOPainel({ tipo: 'indisponivel', motivo: 'índice de telefones vencido (40 h)' }, null, agora);
     assert.equal(r.situacao, 'indisponivel');
     assert.equal(r.conectada, true);
+    // o texto do erro (pode trazer endereço interno) nunca vai ao navegador
+    assert.ok(!JSON.stringify(r).includes('índice'));
+    assert.equal(r.motivo, 'A franquia não respondeu agora.');
   });
   it('unidade sem franquia conectada é dita assim', () => {
     assert.equal(franquiaParaOPainel({ tipo: 'indisponivel', motivo: 'unidade sem franquia conectada' }, null, agora).conectada, false);

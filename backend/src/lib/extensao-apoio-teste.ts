@@ -30,6 +30,11 @@ export function armazemEmMemoria(): ArmazemDeTokens & { linhas: LinhaDoToken[] }
       for (const l of linhas) if (!l.revogadoEm && l.email === email && (!unitId || l.unitId === unitId)) { l.revogadoEm = quando; c++; }
       return c;
     },
+    async revogarDaUnidade(unitId, quando) {
+      let c = 0;
+      for (const l of linhas) if (!l.revogadoEm && l.unitId === unitId) { l.revogadoEm = quando; c++; }
+      return c;
+    },
     async ativos(unitId) {
       return linhas.filter((l) => !l.revogadoEm && (!unitId || l.unitId === unitId)).map(({ tokenHash: _h, ...resto }) => resto);
     },

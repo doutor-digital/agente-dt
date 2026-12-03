@@ -314,7 +314,7 @@ describe('cartão e pausa (token preso à unidade)', () => {
     assert.deepEqual(m.pausas, [], 'nenhuma escrita no CRM');
   });
 
-  it('desligar a chave da unidade derruba a sessão na hora (sem revogar token)', async () => {
+  it('desligar a chave da unidade derruba a sessão na hora E revoga: ligar de novo NÃO ressuscita o token', async () => {
     const m = montar();
     const token = await entrar(m);
     const ex = criarExtensao(m.deps);
@@ -326,7 +326,30 @@ describe('cartão e pausa (token preso à unidade)', () => {
     m.chaves['clinica-a'] = 'ligado';
     const volta = resposta();
     await ex.eu(pedido({ token }), R(volta));
-    assert.equal(volta.codigo, 200);
+    assert.equal(volta.codigo, 401, 'a sessão foi revogada quando a chave estava desligada');
+    assert.equal(m.armazem.linhas.filter((l) => l.unitId === 'ua' && !l.revogadoEm).length, 0);
+    // a outra clínica não é tocada
+    const outro = await entrar(m, 'ana@clinica.com', 'clinica-a');
+    assert.match(outro, /^dde_/);
+  });
+
+  it('cartão: franquia sem resposta NÃO vira «lead» (tipo null); só «lead» quando a franquia respondeu que não o conhece', async () => {
+    const m = montar();
+    const token = await entrar(m);
+    const ex = criarExtensao(m.deps);
+    m.deps.franquia = async () => ({ conectada: true, situacao: 'indisponivel', motivo: 'A franquia não respondeu agora.' });
+    const a = resposta();
+    await ex.conversa(pedido({ token, corpo: { telefone: '5594984325883' } }), R(a));
+    assert.equal(a.corpo.achado, true);
+    assert.equal(a.corpo.tipo, null);
+    m.deps.franquia = async () => ({ conectada: true, situacao: 'nao_achou' });
+    const b = resposta();
+    await ex.conversa(pedido({ token, corpo: { telefone: '5594984325883' } }), R(b));
+    assert.equal(b.corpo.tipo, 'lead');
+    m.deps.franquia = async () => ({ conectada: true, situacao: 'paciente' });
+    const c = resposta();
+    await ex.conversa(pedido({ token, corpo: { telefone: '5594984325883' } }), R(c));
+    assert.equal(c.corpo.tipo, 'paciente');
   });
 
   it('limite por token: leitura passa de 90/min? não passa', async () => {

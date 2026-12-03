@@ -14,7 +14,7 @@
  *   DELETE /api/extensao/pausa     { conversa }              → religa
  *   GET    /api/extensao/tokens, DELETE /api/extensao/tokens/:id, POST /api/extensao/revogar { email }   (administração, sessão do painel)
  *
- * Segurança: token próprio (só o hash no banco, 30 dias, revogável) preso a UMA unidade; toda escrita passa por `conversaDaUnidade` (conversa de
+ * Segurança: token próprio (só o hash no banco, 7 dias, revogável) preso a UMA unidade; toda escrita passa por `conversaDaUnidade` (conversa de
  * outra clínica = 404); limite por token e por IP+e-mail no login; Origin que não seja o da extensão é recusado; a chave `extensao-whatsapp` da
  * unidade (nasce desligada) manda em tudo, e desligar a chave derruba as sessões na hora. Nada de nome/telefone de paciente no log.
  */
@@ -24,7 +24,8 @@ import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { login as loginDoPainel } from '../services/auth.service.js';
 import { contextoDoAmbiente, contextoDaUnidade, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
-import { configDaUnidade, contaDaUnidade, unidadesConfiguradas } from '../lib/chatwoot-unidades.js';
+import { configDaUnidade, unidadesConfiguradas } from '../lib/chatwoot-unidades.js';
+import { contaDividida } from '../lib/extensao-conta.js';
 import { nomeSeTemConta } from '../lib/funil-chatwoot.js';
 import { emailDoPerfil } from '../lib/chatwoot-gestor.js';
 import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
@@ -118,8 +119,8 @@ export function depsDeProducao(): DepsDaExtensao {
     estadoDaChave: estadoDaExtensao,
     estadoDaIa: (slug) => estadoDaAutomacao(slug, 'chatwoot-ia', process.env.CHATWOOT_IA_SLUGS),
     caixas: (slug) => ({ vale: new Set((configDaUnidade(slug)?.caixas ?? []).filter((c) => c.tipo !== 'historico').map((c) => c.id)) }),
-    // `contaDaUnidade`: número = conta própria, null = a do ambiente; as duas contam como «a mesma conta» quando iguais
-    contaDividida: (slug) => unidadesConfiguradas().some((c) => c.slug !== slug && contaDaUnidade(c.slug) === contaDaUnidade(slug)),
+    // conta efetiva: a própria da unidade ou, sem ela, a do ambiente (CHATWOOT_CONTA_ID) — `contaId` explícito igual à do ambiente DIVIDE a conta
+    contaDividida: (slug) => contaDividida(slug, unidadesConfiguradas().map((c) => ({ slug: c.slug, contaId: c.contaId })), contextoDoAmbiente()?.conta?.conta ?? null),
   };
 }
 
@@ -162,6 +163,8 @@ export function criarExtensao(deps: DepsDaExtensao = depsDeProducao()) {
     const unit = await deps.unidadePorId(quem.unitId);
     // chave desligada ou unidade inativa: a sessão cai como se o token tivesse sido revogado (a extensão pede o login de novo e vê o motivo)
     if (!unit || !unit.isActive || deps.estadoDaChave(unit.slug) !== 'ligado') {
+      // desligar a chave tem de valer também para quando ela voltar a ligar: as sessões da unidade são REVOGADAS (a recepção entra de novo), não só recusadas
+      if (unit) await deps.armazem.revogarDaUnidade(unit.id, deps.agora()).catch((err) => logger.warn({ err: String(err), unidade: unit.slug }, 'extensao: não consegui revogar as sessões da unidade desligada'));
       res.status(401).json({ error: 'sessao_invalida', motivo: 'extensao_desligada_na_unidade' });
       return null;
     }
@@ -309,8 +312,9 @@ export function criarExtensao(deps: DepsDaExtensao = depsDeProducao()) {
       // o telefone da CONVERSA achada (não o digitado) é o que consulta a franquia: o contato do CRM é a fonte
       const telefoneDaConversa = telefone ?? telefoneDaExtensao(achado.conversa.meta?.sender?.phone_number);
       const franquia = telefoneDaConversa ? await deps.franquia(a.unit, telefoneDaConversa).catch(() => null) : null;
-      // paciente = a franquia o conhece pelo telefone, ou a conversa já está no funil de tratamento; o resto é lead
-      const tipo = franquia?.situacao === 'paciente' || cartao.etapaTratamento ? 'paciente' : 'lead';
+      // paciente = a franquia o conhece pelo telefone, ou a conversa já está no funil de tratamento. «Lead» só quando a franquia RESPONDEU que não o conhece:
+      // franquia fora do ar / índice vencido / sem telefone não é «lead» (palpite como fato), é null e o painel mostra algo neutro
+      const tipo = franquia?.situacao === 'paciente' || cartao.etapaTratamento ? 'paciente' : franquia?.situacao === 'lead' || franquia?.situacao === 'nao_achou' ? 'lead' : null;
       res.json({ achado: true, tipo, cartao, franquia });
     } catch (err) {
       logger.warn({ err: String(err), unidade: a.unit.slug }, 'extensao: falha ao montar o cartão');
