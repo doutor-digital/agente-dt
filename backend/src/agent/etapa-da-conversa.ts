@@ -32,38 +32,9 @@ export function etapaNoEstadoEstado(slug: string, raw: string | undefined = proc
 export const ETAPAS = ['acolher', 'qualificar', 'oferecer', 'confirmar', 'pagar', 'agendado', 'paciente', 'pos_consulta'] as const;
 export type Etapa = (typeof ETAPAS)[number];
 
-/** Depois de quantas horas a lista de horários que `consultar_horarios` devolveu deixa de valer (outro paciente pode ter tomado a vaga). */
-export const HORAS_ATE_VENCER = 12;
-
-/** O carimbo que `consultar_horarios` grava no estado (canal `consultaDeHorarios`): QUANDO foi consultada e o que devolveu. */
-export interface ConsultaDeHorarios {
-  /** Instante da consulta (ISO). */
-  em: string;
-  /** «AAAA-MM-DD HH:MM», como `horariosDoResultado`. */
-  horarios: string[];
-  /** O turno em que a consulta foi feita: duas consultas do MESMO turno (dias diferentes) somam as listas em vez de a última apagar a primeira. */
-  traceId?: string;
-}
-
-/**
- * O reducer do carimbo. O paciente escolhe um horário de QUALQUER lista que a Sofia lhe mostrou, não só da última: por isso as listas se somam
- * (1) no mesmo turno e (2) entre turnos enquanto a anterior ainda vale (menos de `HORAS_ATE_VENCER` h). Dentro da soma, a consulta nova SUBSTITUI a
- * velha para o mesmo dia (a vaga que sumiu da lista nova não vale mais). Uma consulta de mais de 12 h antes é descartada.
- * `em` é o da consulta MAIS VELHA que ainda contribui com um horário: a soma envelhece junto com o horário mais antigo, e uma cadeia de consultas
- * a menos de 12 h uma da outra não mantém uma vaga «fresca» para sempre (o custo é reconsultar um pouco antes do necessário, nunca marcar de lista vencida).
- */
-export function mesclarConsultaDeHorarios(prev: ConsultaDeHorarios | null | undefined, next: ConsultaDeHorarios | null | undefined): ConsultaDeHorarios | null {
-  if (!next) return prev ?? null;
-  if (!prev) return next;
-  const mesmoTurno = !!prev.traceId && prev.traceId === next.traceId;
-  const idadeH = (Date.parse(next.em) - Date.parse(prev.em)) / 3_600_000;
-  if (!mesmoTurno && !(Number.isFinite(idadeH) && idadeH >= 0 && idadeH < HORAS_ATE_VENCER)) return next;
-  const diasDaNova = new Set(next.horarios.map((h) => h.slice(0, 10)));
-  // no mesmo turno a lista anterior do mesmo dia também fica: o modelo pode consultar o mesmo dia duas vezes e a união é a mais larga
-  const dasAnteriores = prev.horarios.filter((h) => mesmoTurno || !diasDaNova.has(h.slice(0, 10)));
-  const em = dasAnteriores.length > 0 && Date.parse(prev.em) < Date.parse(next.em) ? prev.em : next.em;
-  return { ...next, em, horarios: [...new Set([...dasAnteriores, ...next.horarios])].sort() };
-}
+import { HORAS_ATE_VENCER, mesclarConsultaDeHorarios, type ConsultaDeHorarios } from './consulta-de-horarios.js';
+// reexportados: quem já importava daqui continua importando
+export { HORAS_ATE_VENCER, mesclarConsultaDeHorarios, type ConsultaDeHorarios };
 
 export interface MensagemSimples {
   tipo: 'human' | 'ai' | 'tool';
@@ -287,7 +258,9 @@ function umaPerguntaPedeAceite(q: string, antes: string): boolean {
 /**
  * O paciente adia, ressalva ou vai consultar outra pessoa («te retorno à tarde», «preciso de mais informações», «vou falar com minha mãe», «deixa eu ver com meu
  * marido»): desliga o aceite. Cada frase tem teste nos dois sentidos (`r5 (2)`): «tô sem grana», «sim, se der», «caso eu consiga», «antes queria saber o valor»
- * zeram; «me manda as informações do endereço», «vou esperar a confirmação», «se for melhor pra vocês» NÃO (são do paciente aceitando, não ressalvando).
+ * zeram; «me manda as informações do endereço», «se for melhor pra vocês» NÃO (são do paciente aceitando, não ressalvando). «vou esperar…» zera, e só NÃO zera quando NADA vem depois
+ * («vou esperar», «vou esperar então», «vou esperar vocês», «vou esperar a sua confirmação», «a confirmação de vocês»): «vou esperar seu retorno sobre o valor», «vou esperar vocês
+ * abrirem horário em janeiro», «sim, mas vou esperar», «na verdade vou esperar» e «a resposta do meu marido» zeram.
  */
 const RESSALVA = new RegExp(
   [
@@ -298,7 +271,7 @@ const RESSALVA = new RegExp(
     // condicional: o «sim» vem com condição
     'so se|se for(?! possivel)(?! (?:melhor|mais facil|mais pratico|bom|conveniente) (?:pra|para) (?:voces|vcs|voce|vc|a clinica|clinica|o senhor|a senhora))|se der(?! certo(?! (?:no meu|na minha|nos meus|nas minhas|com o meu|com a minha|com meu|com minha|pra mim|para mim)(?![a-z])))|caso eu (?:consiga|possa|puder)|se eu (?:conseguir|puder)|depende|desde que',
     // dinheiro ou espera
-    'caro|puxado|sem condicoes|nao tenho (?:o |a )?(?:dinheiro|grana)|sem (?:dinheiro|grana)|nao tenho como pagar|vou esperar(?![^a-z0-9]*$|\\s+entao[^a-z0-9]*$|\\s+(?:voces?|vcs?)(?![a-z])|\\s+(?:(?:a|o|pela|pelo|por|de|da|do) )*(?:sua|seu) (?:confirmacao|retorno|resposta|ligacao|contato|mensagem|aviso)(?![a-z])|\\s+(?:(?:a|o|pela|pelo|por|de|da|do) )*(?:confirmacao|retorno|resposta|ligacao|contato|mensagem|aviso) (?:de voces|de vcs|da clinica|de clinica)(?![a-z]))|mes que vem',
+    'caro|puxado|sem condicoes|nao tenho (?:o |a )?(?:dinheiro|grana)|sem (?:dinheiro|grana)|nao tenho como pagar|vou esperar(?!\\s+(?:voces?|vcs?)[^a-z0-9]*$|\\s+(?:(?:a|o|pela|pelo|por|de|da|do) )*(?:sua|seu) (?:confirmacao|retorno|resposta|ligacao|contato|mensagem|aviso)[^a-z0-9]*$|\\s+(?:(?:a|o|pela|pelo|por|de|da|do) )*(?:confirmacao|retorno|resposta|ligacao|contato|mensagem|aviso) (?:de voces|de vcs|da clinica|de clinica)[^a-z0-9]*$|(?:\\s+entao)?[^a-z0-9]*$)|(?<=(?:na verdade|so que|porem|contudo|todavia|entretanto)\\s+)vou esperar(?:\\s+entao)?[^a-z0-9]*$|mes que vem',
   ]
     .map((x) => `(?<![a-z])(?:${x})(?![a-z])`)
     .join('|'),
@@ -349,7 +322,9 @@ export function aceitouOHorario(
       zerar();
       continue;
     }
-    const normal = relogio(semAcento(fala)).replace(/(?<![a-z])mas(?![a-z])/g, ',');
+    const semMas = relogio(semAcento(fala));
+    const masAntesDoEsperar = /(?<![a-z])mas[\s,.;…]*(?:na verdade\s+)?vou esperar(?![a-z])/.test(semMas);
+    const normal = semMas.replace(/(?<![a-z])mas(?![a-z])/g, ',');
     // o dia/hora citado na oração de antes (a recusa pode vir numa oração sem dia: «quinta eu sempre trabalho, não posso»)
     let citadoAntes: { horas: string[]; dias: Set<string> } | null = null;
     for (const [, texto, fim] of normal.matchAll(/([^.,;!?\n]+)([.,;!?\n]*)/g)) {
@@ -360,7 +335,8 @@ export function aceitouOHorario(
       const antes = citadoAntes;
       if (texto.trim()) citadoAntes = citado;
       if (!texto.trim()) continue;
-      if (DESISTENCIA.test(texto) || RESSALVA.test(texto)) {
+      // «sim, mas vou esperar»: o «mas» virou vírgula, então o «vou esperar» seco chega aqui sozinho; depois de «mas» ele é ressalva (a exceção é só para o «vou esperar» de quem já foi avisado)
+      if (DESISTENCIA.test(texto) || RESSALVA.test(texto) || (masAntesDoEsperar && /^\s*vou esperar/.test(texto))) {
         zerar();
         continue;
       }

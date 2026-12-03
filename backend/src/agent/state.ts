@@ -1,7 +1,7 @@
 import { Annotation, messagesStateReducer } from '@langchain/langgraph';
 import type { BaseMessage } from '@langchain/core/messages';
 import { mesclarFatos, type FatosDoTurno } from './fatos-do-turno.js';
-import { mesclarConsultaDeHorarios, type ConsultaDeHorarios } from './etapa-da-conversa.js';
+import { mesclarConsultaDeHorarios, type ConsultaDeHorarios } from './consulta-de-horarios.js';
 
 export const AgentState = Annotation.Root({
   messages: Annotation<BaseMessage[]>({

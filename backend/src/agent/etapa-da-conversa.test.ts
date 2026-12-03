@@ -1175,3 +1175,11 @@ test('r7: «vou esperar…» zera salvo se nada vem depois ou se quem responde �
   // quem deixa só o pagamento, ou fala do que já foi dito, segue aceitando
   assert.equal(aceitaR6('Sim, quinta às 14h. Obrigado pelas informações', q), true);
 });
+
+test('r8: «vou esperar…» só deixa de zerar quando NADA vem depois (e nada vem antes na oração, nem um «mas»)', () => {
+  const q = 'Posso reservar quinta às 14h?';
+  for (const f of ['Sim, vou esperar seu retorno sobre o valor', 'Sim, vou esperar vocês abrirem horário em janeiro', 'Sim, mas vou esperar', 'Sim, na verdade vou esperar', 'Na verdade vou esperar', 'Sim, vou esperar a sua confirmação sobre o valor', 'Sim, vou esperar a confirmação de vocês em janeiro', 'Sim, mas, vou esperar', 'Sim, porém vou esperar'])
+    assert.equal(aceitaR6(f, q), false, f);
+  for (const f of ['Sim, vou esperar', 'Sim, vou esperar então', 'Sim, vou esperar vocês', 'Fechado, vou esperar a sua confirmação', 'Sim, vou esperar a confirmação de vocês!', 'Sim, vou esperar o retorno da clínica 🙏'])
+    assert.equal(aceitaR6(f, q), true, f);
+});
