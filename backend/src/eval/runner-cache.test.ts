@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { dataDeHojeEmBrasilia, somarUso, type UsoDoCaso } from './runner.js';
+import { dataDeHojeNoFuso, somarUso, type UsoDoCaso } from './runner.js';
 import { calculateCost } from '../services/openai.service.js';
 
 const novo = (): UsoDoCaso => ({ modelo: 'claude-opus-4-8', chamadas: 0, entrada: 0, saida: 0, cacheLeitura: 0, cacheEscrita: 0, usd: 0 });
@@ -37,7 +37,11 @@ test('somarUso: o custo é o de PRODUÇÃO (calculateCost) — sonnet-5 a US$ 2/
   assert.ok(u.usd < comoOpus / 2);
 });
 
-test('a data de «hoje» da agenda emulada é a de Brasília (02h UTC ainda é o dia anterior aqui)', () => {
-  assert.equal(dataDeHojeEmBrasilia(new Date('2026-12-04T02:30:00Z')), '2026-12-03');
-  assert.equal(dataDeHojeEmBrasilia(new Date('2026-12-04T03:00:00Z')), '2026-12-04');
+test('a data de «hoje» da agenda emulada é a do fuso da UNIDADE (02h30 UTC: Brasília ainda é o dia anterior; Boa Vista, também; Manaus idem)', () => {
+  const t = new Date('2026-12-04T03:30:00Z');
+  assert.equal(dataDeHojeNoFuso('America/Sao_Paulo', t), '2026-12-04');
+  assert.equal(dataDeHojeNoFuso('America/Boa_Vista', t), '2026-12-03');
+  assert.equal(dataDeHojeNoFuso('America/Sao_Paulo', new Date('2026-12-04T02:59:00Z')), '2026-12-03');
+  assert.equal(dataDeHojeNoFuso('Fuso/Invalido', new Date('2026-12-04T02:59:00Z')), '2026-12-03', 'fuso inválido cai em Brasília');
+  assert.equal(dataDeHojeNoFuso(null, t), '2026-12-04');
 });

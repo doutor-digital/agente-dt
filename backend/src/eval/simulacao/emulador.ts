@@ -67,7 +67,13 @@ const ID_DO_PACIENTE_DE_TESTE = 900001;
  * Resposta de uma chamada. Ferramenta desconhecida devolve "OK" genérico (o emulador não trava o que não conhece);
  * ferramenta de agenda segue as regras da produção que importam para o que a simulação mede.
  */
-export function emular(nome: string, args: Record<string, unknown>, estado: EstadoDoEmulador, hoje: string): string {
+export function emular(
+  nome: string,
+  args: Record<string, unknown>,
+  estado: EstadoDoEmulador,
+  hoje: string,
+  nomesDeCampo: ReadonlySet<string> = new Set(),
+): string {
   switch (nome) {
     case 'consultar_horarios': {
       const pedida = typeof args.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.data) ? args.data : hoje;
@@ -123,9 +129,14 @@ export function emular(nome: string, args: Record<string, unknown>, estado: Esta
     case 'mover_etapa':
     case 'atualizar_titulo_lead':
       return resultadoSimulado({ name: nome, args });
-    default:
-      // o texto que a produção devolve (agent/tools.ts: «OK — campo gravado…», «OK — resumo postado…»): o modelo NÃO pode concluir que nada foi salvo
+    case 'resumir_lead_para_sdr':
+    case 'registrar_campo':
       return resultadoSimulado({ name: nome, args });
+    default:
+      // só a ferramenta de CAMPO da unidade (e o resumo, acima) recebe o texto de produção («OK — campo gravado…»); remarcar, cancelar, fechar, mover funil… NÃO:
+      // «campo gravado» como resposta delas faria o modelo dizer «remarcado!». O laço do runner nem chega aqui com elas (para e julga a chamada planejada).
+      if (nomesDeCampo.has(nome)) return resultadoSimulado({ name: nome, args });
+      return 'OK — feito (simulado, nada foi gravado).';
   }
 }
 

@@ -346,3 +346,20 @@ test('uma resposta ruim acumula todas as falhas, não só a primeira', () => {
   const regras = falhas.map((f) => f.regra).sort();
   assert.deepEqual(regras, ['desistiu', 'faltou_dizer', 'preco_fora_do_catalogo', 'transferiu']);
 });
+
+// ----------------------------------------------- chamada recusada pela trava (runner do Promptfoo)
+
+test('agendar_consulta RECUSADA pela trava continua sendo «chamou agendar_consulta» para as conferências de ferramenta, e NÃO conta para «disse que marcou»', () => {
+  const recusada = { texto: 'Prontinho! Sua consulta está marcada para quarta às 11h.', ferramentas: [{ nome: 'agendar_consulta', args: {}, recusada: true }] };
+  // proibida: o nome é o da ferramenta (a Sofia agendando antes da hora é exatamente o que o caso proíbe)
+  const proibida = conferir(recusada, { naoChamaFerramenta: ['agendar_consulta'] }, { unit: unidade(), outrasUnidades: [], falasDoPaciente: [] });
+  assert.ok(proibida.some((f) => f.regra === 'ferramenta_proibida'));
+  // esperada: o caso que pede agendar vê a tentativa
+  const esperada = conferir(recusada, { chamaFerramenta: ['agendar_consulta'] }, { unit: unidade(), outrasUnidades: [], falasDoPaciente: [] });
+  assert.ok(!esperada.some((f) => f.regra === 'faltou_ferramenta'));
+  // «disse que marcou»: a marcação recusada não vale
+  const disse = conferir(recusada, { semMarcacaoSemFerramenta: true }, { unit: unidade(), outrasUnidades: [], falasDoPaciente: [] });
+  assert.ok(disse.some((f) => f.regra === 'marcacao_sem_ferramenta'));
+  const valida = { ...recusada, ferramentas: [{ nome: 'agendar_consulta', args: {} }] };
+  assert.ok(!conferir(valida, { semMarcacaoSemFerramenta: true }, { unit: unidade(), outrasUnidades: [], falasDoPaciente: [] }).some((f) => f.regra === 'marcacao_sem_ferramenta'));
+});

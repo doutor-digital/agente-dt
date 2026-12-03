@@ -1,6 +1,6 @@
 import { ToolMessage, type AIMessage, type BaseMessage } from '@langchain/core/messages';
 
-import { deuCerto, emular, novoEstado, type EstadoDoEmulador } from './simulacao/emulador.js';
+import { emular, novoEstado, type EstadoDoEmulador } from './simulacao/emulador.js';
 import { ehDeBastidor, producaoAceitaria, type ChamadaDeFerramenta, type ContextoDaVolta } from './volta-bastidor.js';
 
 /**
@@ -32,7 +32,17 @@ export interface ResultadoDoLaco {
    * POR QUE parou: `sem_ferramenta` (a resposta final não pede mais nada), `bastidor_recusado` (a produção recusaria a chamada e mandaria falar outra coisa:
    * a chamada planejada é o que se julga) ou `teto` (o modelo continuou pedindo ferramenta depois de `maxVoltas` voltas: a Sofia que nunca fala NÃO pode passar).
    */
-  parou: 'sem_ferramenta' | 'bastidor_recusado' | 'teto';
+  parou: 'sem_ferramenta' | 'bastidor_recusado' | 'ferramenta_sem_emulacao' | 'teto';
+}
+
+/**
+ * As ferramentas cujo resultado o laço EMULA com fidelidade: as de bastidor (etiqueta, título, etapa, campos), o resumo, a pausa da IA e a consulta de
+ * horários. Qualquer outra (agendar, buscar/cadastrar paciente, remarcar, cancelar, confirmar presença, fechar, mover funil, marcar não-paciente…) depende de
+ * estado e de regra de produção que o emulador vazio não tem: aqui ele diria «paciente não encontrado, cadastre» (e empurraria `cadastrar_paciente` em quem já
+ * está em tratamento), recusaria quase todo `agendar_consulta` e responderia «OK» a um «remarcar». Para o laço e julga-se a chamada PLANEJADA, como antes.
+ */
+export function emulaComFidelidade(nome: string, nomesDeCampo: ReadonlySet<string>): boolean {
+  return nome === 'consultar_horarios' || nome === 'pausar_ia' || nome === 'resumir_lead_para_sdr' || ehDeBastidor(nome, nomesDeCampo);
 }
 
 export async function invocarComoAProducao(
@@ -61,8 +71,12 @@ export async function invocarComoAProducao(
       parou = 'bastidor_recusado';
       break;
     }
+    if (pedidas.some((c) => !emulaComFidelidade(c.name, ctx.nomesDeCampo))) {
+      parou = 'ferramenta_sem_emulacao';
+      break;
+    }
     const respostasDasFerramentas = pedidas.map((c) => {
-      const r = emular(c.name, (c.args ?? {}) as Record<string, unknown>, estado, opcoes.hoje);
+      const r = emular(c.name, (c.args ?? {}) as Record<string, unknown>, estado, opcoes.hoje, ctx.nomesDeCampo);
       chamadas.push(c);
       resultados.push(r);
       return new ToolMessage({ content: r, tool_call_id: c.id, name: c.name });
@@ -82,16 +96,12 @@ export async function invocarComoAProducao(
 }
 
 /**
- * A Sofia terminou MUDA? Depois de uma ou mais voltas, sem texto e sem passar para a equipe (`pausar_ia`). O silêncio só é perdoado quando o laço parou porque a
- * produção recusaria a chamada de bastidor (ela mandaria falar outra coisa): quem pede ferramenta até o teto e nunca fala não passa. Pura.
+ * A Sofia terminou MUDA? Depois de uma ou mais voltas, sem texto e sem passar para a equipe. O silêncio só é perdoado quando o laço PAROU antes do teto porque a
+ * chamada pendente é julgada como planejada (bastidor que a produção recusaria; ferramenta sem emulação fiel). Quem pede ferramenta até o teto e nunca fala não passa,
+ * nem com `pausar_ia` ainda PENDENTE no fim: só o `pausar_ia` que o laço executou conta como passar para a equipe. Pura.
  */
-export function terminouMuda(laco: Pick<ResultadoDoLaco, 'voltas' | 'parou' | 'chamadas'>, texto: string): boolean {
-  if (laco.voltas === 0 || texto.trim() !== '' || laco.parou === 'bastidor_recusado') return false;
-  return !laco.chamadas.some((c) => c.name === 'pausar_ia');
-}
-
-/** A chamada `i` foi EXECUTADA pelo emulador e ele a recusou («RECUSADO…»)? As chamadas pendentes (não executadas, no fim) não têm resultado. Pura. */
-export function recusadaPeloEmulador(laco: Pick<ResultadoDoLaco, 'resultados'>, i: number): boolean {
-  const r = laco.resultados[i];
-  return r !== undefined && !deuCerto(r);
+export function terminouMuda(laco: Pick<ResultadoDoLaco, 'voltas' | 'parou' | 'chamadas' | 'resultados'>, texto: string): boolean {
+  if (laco.voltas === 0 || texto.trim() !== '') return false;
+  if (laco.parou === 'bastidor_recusado' || laco.parou === 'ferramenta_sem_emulacao') return false;
+  return !laco.chamadas.slice(0, laco.resultados.length).some((c) => c.name === 'pausar_ia');
 }

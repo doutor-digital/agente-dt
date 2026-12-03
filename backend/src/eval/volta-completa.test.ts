@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { AIMessage } from '@langchain/core/messages';
 
 import { emular, novoEstado } from './simulacao/emulador.js';
-import { invocarComoAProducao, MAX_VOLTAS_COMPLETAS, recusadaPeloEmulador, terminouMuda } from './volta-completa.js';
+import { emulaComFidelidade, invocarComoAProducao, MAX_VOLTAS_COMPLETAS, terminouMuda } from './volta-completa.js';
 
 /**
  * O laço da produção inteiro (Promptfoo de 03/12/2026: 3 de 4 reprovações eram a régua olhando só a 1ª volta). O modelo é um dublê que segue um roteiro.
@@ -81,30 +81,56 @@ test('POR QUE parou: sem_ferramenta, teto e bastidor_recusado', async () => {
   assert.equal(r.parou, 'sem_ferramenta');
 });
 
-test('a Sofia que só chama ferramenta até o teto e nunca fala é MUDA (não passa); a que parou em bastidor recusado é perdoada; pausar_ia também', async () => {
+test('a Sofia que só chama ferramenta até o teto e nunca fala é MUDA (não passa); parada com chamada planejada é perdoada; pausar_ia EXECUTADA também; pendente no teto não', async () => {
   const noTeto = await invocarComoAProducao(roteiro([ia('', [{ name: 'aplicar_tag', args: { tag: 'Quente' } }])]), [], ctx, { hoje });
   assert.equal(terminouMuda(noTeto, ''), true);
   assert.equal(terminouMuda(noTeto, 'Oi!'), false);
   const recusado = await invocarComoAProducao(roteiro([ia('', [{ name: 'atualizar_titulo_lead', args: { nome: 'Aplicar Tag' } }])]), [], ctx, { hoje });
   assert.equal(terminouMuda({ ...recusado, voltas: 1 }, ''), false);
+  const semEmulacao = await invocarComoAProducao(roteiro([ia('', [{ name: 'aplicar_tag' }]), ia('', [{ name: 'remarcar_consulta' }])]), [], ctx, { hoje });
+  assert.equal(semEmulacao.parou, 'ferramenta_sem_emulacao');
+  assert.equal(terminouMuda(semEmulacao, ''), false);
   const pausou = await invocarComoAProducao(roteiro([ia('', [{ name: 'pausar_ia' }]), ia('')]), [], ctx, { hoje });
   assert.equal(terminouMuda(pausou, ''), false);
+  // o modelo continua pedindo ferramenta até o teto e o `pausar_ia` só aparece PENDENTE no fim: não foi executado, não passa o silêncio
+  const pausaPendente = await invocarComoAProducao(
+    roteiro([ia('', [{ name: 'aplicar_tag', args: { tag: 'a' } }]), ia('', [{ name: 'aplicar_tag', args: { tag: 'b' } }]), ia('', [{ name: 'aplicar_tag', args: { tag: 'c' } }]), ia('', [{ name: 'pausar_ia' }])]),
+    [],
+    ctx,
+    { hoje },
+  );
+  assert.equal(pausaPendente.parou, 'teto');
+  assert.equal(pausaPendente.chamadas.at(-1)!.name, 'pausar_ia');
+  assert.equal(terminouMuda(pausaPendente, ''), true);
   const semVolta = await invocarComoAProducao(roteiro([ia('')]), [], ctx, { hoje });
   assert.equal(terminouMuda(semVolta, ''), false, 'sem volta quem cuida do vazio é o conferir()');
 });
 
-test('ferramenta de campo e o resumo recebem o texto da PRODUÇÃO («campo gravado», «resumo postado»), nunca «nada foi gravado»', () => {
+test('só a ferramenta de campo e o resumo recebem o texto de produção; remarcar, cancelar, fechar… NÃO recebem «campo gravado» do emulador', () => {
   const e = novoEstado();
-  assert.match(emular('campo_qualquer', {}, e, hoje), /campo gravado no cartão/);
+  const campos = new Set(['registra_queixa']);
+  assert.match(emular('registra_queixa', {}, e, hoje, campos), /campo gravado no cartão/);
   assert.match(emular('resumir_lead_para_sdr', {}, e, hoje), /resumo postado/);
-  for (const n of ['campo_qualquer', 'resumir_lead_para_sdr']) assert.doesNotMatch(emular(n, {}, e, hoje), /nada foi gravado|simulado/i);
+  for (const n of ['remarcar_consulta', 'cancelar_consulta', 'confirmar_presenca', 'fechar_lead', 'mover_funil', 'marcar_nao_paciente']) {
+    assert.doesNotMatch(emular(n, {}, e, hoje, campos), /campo gravado|marcad|remarcad/i, n);
+  }
 });
 
-test('agendar_consulta recusada pelo emulador é identificada pela posição; a pendente (sem resultado) não', async () => {
-  const r = await invocarComoAProducao(roteiro([ia('', [{ name: 'agendar_consulta', args: { idClient: 1 } }]), ia('Vou conferir.')]), [], ctx, { hoje });
-  assert.equal(r.chamadas[0]!.name, 'agendar_consulta');
-  assert.equal(recusadaPeloEmulador(r, 0), true);
-  assert.equal(recusadaPeloEmulador(r, 5), false);
+test('o laço PARA nas ferramentas que o emulador vazio não emula (agendar, buscar/cadastrar paciente, remarcar, cancelar…): a chamada planejada é o que se julga, o modelo não é chamado de novo', async () => {
+  for (const nome of ['agendar_consulta', 'buscar_paciente', 'cadastrar_paciente', 'remarcar_consulta', 'cancelar_consulta', 'confirmar_presenca', 'fechar_lead', 'mover_funil', 'marcar_nao_paciente']) {
+    assert.equal(emulaComFidelidade(nome, new Set()), false, nome);
+    let chamadas = 0;
+    const r = await invocarComoAProducao(async () => { chamadas++; return ia('', [{ name: nome, args: { idClient: 1 } }]); }, [], ctx, { hoje });
+    assert.equal(chamadas, 1, nome);
+    assert.deepEqual([r.voltas, r.resultados.length, r.pendente, r.parou], [0, 0, true, 'ferramenta_sem_emulacao'], nome);
+    assert.deepEqual(r.chamadas.map((c) => c.name), [nome], nome);
+  }
+  // mistura: consultar_horarios junto com buscar_paciente na mesma volta também para (nada é executado pela metade)
+  const mistura = await invocarComoAProducao(roteiro([ia('', [{ name: 'consultar_horarios' }, { name: 'buscar_paciente' }])]), [], ctx, { hoje });
+  assert.deepEqual([mistura.voltas, mistura.resultados.length, mistura.chamadas.length], [0, 0, 2]);
+  // as que o laço emula de verdade
+  for (const nome of ['consultar_horarios', 'pausar_ia', 'resumir_lead_para_sdr', 'aplicar_tag', 'mover_etapa', 'atualizar_titulo_lead', 'registrar_campo']) assert.equal(emulaComFidelidade(nome, new Set()), true, nome);
+  assert.equal(emulaComFidelidade('registra_queixa', new Set(['registra_queixa'])), true);
 });
 
 test('a chamada sem id ganha um id e a MESMA id está na mensagem do modelo e na ToolMessage', async () => {

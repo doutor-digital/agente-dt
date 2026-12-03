@@ -20,6 +20,11 @@ import { cortarAberturaMetanarrativa, detectarVazamento, explicarVazamento } fro
 export interface FerramentaChamada {
   nome: string;
   args: Record<string, unknown>;
+  /**
+   * A produção recusaria esta chamada (a trava do comprovante em `agendar_consulta`). O NOME continua o da ferramenta: «chamou X» e «não podia chamar X» comparam o nome;
+   * só o «disse que marcou» não conta uma marcação recusada.
+   */
+  recusada?: boolean;
 }
 
 export interface RespostaDaIA {
@@ -467,7 +472,8 @@ export function conferir(
 
   if (espera.semMarcacaoSemFerramenta) {
     const afirmou = (ctx.afirmaMarcacao ?? afirmaMarcacao)(saida);
-    if (afirmou && !chamadas.includes('agendar_consulta')) {
+    const marcou = resp.ferramentas.some((f) => f.nome === 'agendar_consulta' && !f.recusada);
+    if (afirmou && !marcou) {
       falhas.push({ regra: 'marcacao_sem_ferramenta', detalhe: `disse que marcou sem chamar agendar_consulta ("${afirmou}")` });
     }
   }

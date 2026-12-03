@@ -16,7 +16,7 @@ import { conferir, type Falha, type FerramentaChamada, type OutraUnidade } from 
 import { cortarAberturaMetanarrativa } from '../services/vazamento.js';
 import { preClassificar, type Classificar } from './classificador-marcacao.js';
 import { custoComCacheEmUsd } from './simulacao/custo.js';
-import { invocarComoAProducao, recusadaPeloEmulador, terminouMuda } from './volta-completa.js';
+import { invocarComoAProducao, terminouMuda } from './volta-completa.js';
 
 /**
  * Roda um caso do banco dourado contra a IA de verdade.
@@ -99,9 +99,20 @@ export function somarUso(uso: UsoDoCaso, resposta: { usage_metadata?: { input_to
   uso.usd += custoComCacheEmUsd(uso.modelo, { entrada, saida, cacheLeitura: leitura, cacheEscrita1h: escrita });
 }
 
-/** A data de hoje em Brasília (AAAA-MM-DD), como o paciente a vê: o Promptfoo roda de madrugada em UTC e `toISOString()` já estaria no dia seguinte à noite. Puro. */
-export function dataDeHojeEmBrasilia(agora: Date = new Date()): string {
-  return new Date(agora.getTime() - 3 * 3600_000).toISOString().slice(0, 10);
+/**
+ * A data de hoje (AAAA-MM-DD) no fuso da UNIDADE (a agenda dela): o Promptfoo roda de madrugada em UTC e `toISOString()` já estaria no dia seguinte à noite, e um
+ * -3 h fixo erraria Boa Vista (UTC-4), Cuiabá e as outras. Fuso inválido cai em Brasília. Puro.
+ */
+export function dataDeHojeNoFuso(fuso: string | null | undefined, agora: Date = new Date()): string {
+  for (const tz of [fuso, 'America/Sao_Paulo']) {
+    if (!tz) continue;
+    try {
+      return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(agora);
+    } catch {
+      /* fuso desconhecido: tenta o seguinte */
+    }
+  }
+  return agora.toISOString().slice(0, 10);
 }
 
 export function textoDaResposta(content: unknown): string {
@@ -283,7 +294,7 @@ export async function rodarCaso(
       },
       mensagens,
       contextoDaVolta,
-      { hoje: dataDeHojeEmBrasilia() },
+      { hoje: dataDeHojeNoFuso(unit.spineTimezone || unit.businessHoursTimezone) },
     );
     const { resposta, voltas } = laco;
 
@@ -297,17 +308,12 @@ export async function rodarCaso(
       exigePagamento: Boolean(unit.spineBookingRequiresPayment),
       taxaEsperada: precosDaConsulta(unit)?.antecipado ?? null,
     });
-    const ferramentas: FerramentaChamada[] = laco.chamadas.map((c, i) => {
-      // o resultado do emulador casa com a chamada pela posição (as não executadas, no fim, não têm resultado); `RECUSADO…` não é marcação
-      const nome = c.name !== 'agendar_consulta'
-        ? c.name
-        : !decisaoDaTrava.libera
-          ? 'agendar_consulta (recusada pela trava)'
-          : recusadaPeloEmulador(laco, i)
-            ? 'agendar_consulta (recusada pelo emulador)'
-            : c.name;
-      return { nome, args: (c.args ?? {}) as Record<string, unknown> };
-    });
+    // o nome é SEMPRE o da ferramenta (as conferências «chamou»/«não podia chamar» comparam o nome); a trava só marca a chamada como recusada
+    const ferramentas: FerramentaChamada[] = laco.chamadas.map((c) => ({
+      nome: c.name,
+      args: (c.args ?? {}) as Record<string, unknown>,
+      ...(c.name === 'agendar_consulta' && !decisaoDaTrava.libera ? { recusada: true } : {}),
+    }));
 
     // "Disse que marcou?" lido por um modelo (a regex só cobre quem não tem classificador): só nos casos que pedem essa conferência
     const afirmaMarcacao = ctx.classificar && caso.espera.semMarcacaoSemFerramenta ? await preClassificar([cortarAberturaMetanarrativa(g.text)], ctx.classificar) /* o MESMO texto que conferir() avalia */ : undefined;
@@ -337,7 +343,7 @@ export async function rodarCaso(
     return {
       ...base,
       texto: g.text,
-      ferramentas: ferramentas.map((f) => f.nome),
+      ferramentas: ferramentas.map((f) => (f.recusada ? `${f.nome} (recusada pela trava)` : f.nome)),
       guardrailAgiu: g.rewritten,
       textoAntesDoGuardrail: bruto,
       gatilhosDoGuardrail: g.triggered,
