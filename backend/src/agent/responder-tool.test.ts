@@ -197,7 +197,7 @@ test('FIAÇÃO: todas as refeitas (reserva sem marcar, pergunta final, nome/perg
   assert.match(g, /const desembrulhar = \(m: AIMessage\): AIMessage => \{\n\s+if \(!respostaEstruturadaLigada\) return m;/, 'chave desligada: a refeita segue como veio');
 });
 
-test('SÊNIOR #583 (extra): a correção de passa-sem-pausar oferece as DUAS saídas — pausar_ia se passa de verdade, ou não dizer que passa', () => {
+test('passa-sem-pausar: a correção oferece as DUAS saídas — pausar_ia se passa de verdade, ou não dizer que passa', () => {
   const passa = { ...ok, mensagem: 'A equipe vai te chamar em breve!', perguntaFinal: undefined, horarioCitado: undefined, passaAEquipe: true };
   const achado = validarResposta(base(passa)).find((a) => a.motivo === 'passa-sem-pausar');
   assert.ok(achado?.barra);

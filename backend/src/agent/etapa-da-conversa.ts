@@ -109,6 +109,8 @@ export interface ResultadoDaEtapa {
    * só a rajada atual (quem diz «quinta às 14h» sem nunca ter visto a lista). Só em memória: nunca vai a rastro nem a log.
    */
   falasDesdeAOferta: string[];
+  /** Em paralelo a `falasDesdeAOferta`: o que a Sofia tinha dito por último ANTES de cada fala («Posso marcar quinta às 14h?»). Uma palavra de aceite só vale como resposta a um pedido de aceite. */
+  respondeA: string[];
   /** O paciente mandou um comprovante (lido pela visão) depois da última marcação/cancelamento: pagou (a unidade com taxa de reserva não gera Pix). */
   comprovanteDepoisDaOferta: boolean;
   /** «HH:MM» que só existem na consulta vencida (para o `validar`). */
@@ -117,14 +119,18 @@ export interface ResultadoDaEtapa {
 
 // ── horas ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 // o `h` só vale como hora quando não começa uma palavra («2 hérnias», «dia 12 hoje» não são horários)
-const HORA_NO_TEXTO = /(?<![\d:])(\d{1,2})\s*(?:(?::|h(?![\p{L}]))\s*(\d{2})?|horas?(?![\p{L}]))(?![\d])/giu;
+const HORA_NO_TEXTO = /(?<![\d:])(\d{1,2})\s*(?:(?::|hs?(?![\p{L}]))\s*(\d{2})?|horas?(?![\p{L}]))(?![\d])/giu;
+/** «10,30hs», «10.30h»: a vírgula/ponto entre hora e minuto (cola no relógio antes de partir a fala em orações). */
+const HORA_COM_VIRGULA = /(?<![\d:,.])(\d{1,2})[,.](\d{2})(?=\s*hs?(?![\p{L}])|\s*horas?(?![\p{L}]))/giu;
+const relogio = (t: string) => t.replace(HORA_COM_VIRGULA, '$1:$2');
 
 const AS_HORA_SEM_H = /(?<![\p{L}\d])[àa]s\s+(\d{1,2})(?![\d:/\p{L}]|\s+e\s+(?:meia|\d))/giu;
 const E_MEIA = /(?<![\d:])(\d{1,2})\s+e\s+meia(?![\p{L}])/giu;
 
 /** As horas («HH:MM») que um texto cita: «10h30», «10:30», «às 15h», «15 horas». Não confunde com data («03/12») nem valor. */
-export function horasNoTexto(texto: string): Set<string> {
+export function horasNoTexto(bruto: string): Set<string> {
   const out = new Set<string>();
+  const texto = relogio(bruto);
   for (const m of texto.matchAll(HORA_NO_TEXTO)) {
     const h = Number(m[1]);
     const min = m[2] ? Number(m[2]) : 0;
@@ -170,6 +176,11 @@ const temTexto = (m: MensagemSimples) => m.tipo === 'ai' && m.texto.trim().lengt
  * Largo de propósito (na dúvida, marca: recusar quem aceitou custa uma consulta; marcar sem aceite custa uma mensagem de desfazer).
  */
 const ORDINAL = '(?:primeir[oa]|segund[oa]|terceir[oa]|[úu]ltim[oa])';
+const ORDINAL_DA_ESCOLHA = new RegExp(`(?<![\\p{L}\\p{N}_])(?:(?:a|o)\\s+${ORDINAL}|${ORDINAL}\\s+op[çc][ãa]o)(?![\\p{L}\\p{N}_])`, 'u');
+/** A Sofia ofereceu ESCOLHA («10h30 ou 14h», «qual prefere?»): «a primeira» responde a ela mesmo sem ser pergunta de sim/não. */
+export function ofereceuEscolha(sofia: string): boolean {
+  return /(?<![a-z])(?:qual|quais|prefere)(?![a-z])/.test(sofia) || horasNoTexto(sofia.replace(/(?<![a-z])das\s+\d{1,2}(?::\d{2}|h)?\s+(?:as|a|ate)\s+\d{1,2}(?::\d{2}|h)?/g, ' ')).size >= 2;
+}
 const ACEITE = new RegExp(
   `(?<![\\p{L}\\p{N}_])(?:si+m+|pode(?:\\s+ser)?|quero|fechado|fechou|combinado|confirmo|confirma(?:do)?|marca(?:do)?|topo|aceito|ok|okay|beleza|blz|perfeito|bora|show|certo|uhum|isso(?:\\s+mesmo)?|ess[ea]\\s+(?:mesm[oa]|hor[áa]rio|a[ií]|dia)|t[áa]\\s+bom|(?:a|o)\\s+${ORDINAL}|${ORDINAL}\\s+op[çc][ãa]o)(?![\\p{L}\\p{N}_])|👍`,
   'iu',
@@ -181,8 +192,21 @@ const diaDaSemana = (data: string) => new Date(`${data}T12:00:00Z`).getUTCDay();
 
 /** A transcrição de imagem/PDF («[imagem do cliente]: COMPROVANTE…») NÃO é fala do paciente: nunca escolhe horário nem aceita nada. */
 const semAnexos = (fala: string) => fala.replace(/\[(?:imagem|arquivo) do cliente\]:[\s\S]*?(?=\[(?:imagem|arquivo) do cliente\]:|$)/g, ' ');
-/** O trecho recusa o dia («quinta eu não posso», «hoje não dá»)? Citar o dia para dizer que NÃO serve não é escolhê-lo. */
-const RECUSA_DO_DIA = /(?<![a-z])(?:nao|nem|nunca|jamais|impossivel|infelizmente|ocupad[oa]|compromisso|ja tenho)(?![a-z])/;
+/**
+ * O trecho RECUSA (o dia, a hora, a oferta)? Citar o dia ou a hora para dizer que NÃO serve («quinta eu não posso», «às 14h não posso», «amanhã estou de plantão»,
+ * «amanhã tenho uma consulta») não é escolhê-lo, e uma palavra de aceite no mesmo trecho («ok, mas nenhum desses serve») não vale.
+ */
+const RECUSA_DO_DIA =
+  /(?<![a-z])(?:nao|nem|nunca|jamais|nenhum[a]?|impossivel|infelizmente|ocupad[oa]|compromisso|ja tenho|plantao|trabalho|trabalhando|viajando|viagem|viajar|tenho (?:um |uma )?(?:consulta|exame|medico|reuniao)|esperar|quando (?:eu )?(?:receber|puder|der))(?![a-z])|(?<![a-z])depois d[eoa] (?!amanha)|(?<![a-z])ate (?:amanha|logo|la|a?\s?(?:segunda|terca|quarta|quinta|sexta|sabado|domingo))(?![a-z])/;
+/**
+ * DESISTÊNCIA, em lista DIRIGIDA: zera o aceite que veio antes. Não é o «não» genérico — esse recusaria quem aceitou e só disse «não tenho Pix» ou «não precisa pagar nada».
+ */
+const DESISTENCIA =
+  /nao vou mais|nao quero mais|nao tenho (?:mais )?interesse|desconsider|desist|deixa (?:pra|para) la|deixa quieto|esquec[ae]|nao vou (?:poder )?(?:ir|comparecer|marcar)|nenhum(?:a)? d(?:e|a|o)s?s?(?:es|as|ses|sas|queles|quelas)|(?:esse|este|esses|estes|aquele|aqueles|nesse|nesses)\s+horarios?\s+nao\s+(?:da|serve|posso|consigo|rola)|nao\s+(?:da|serve|rola)\s+(?:pra|para|nesse|nesses|nenhum)/;
+/** «Na terça teria algum horário?», «quarta feira tem horário», «costumo ir dia de quinta»: o dia entra numa pergunta de disponibilidade ou num hábito, não é a escolha. */
+/** «não tem problema», «não faz diferença», «não precisa de outro»: negam o PROBLEMA, não o horário. */
+const NEGACAO_INOFENSIVA = /(?<![a-z])nao (?:tem|ha) (?:nenhum )?problema|(?<![a-z])nao faz diferenca|(?<![a-z])nao precisa (?:de )?(?:outro|mais)|(?<![a-z])sem problema/g;
+const PERGUNTA_DE_DISPONIBILIDADE = /(?<![a-z])(?:tem|teria|tera|existe|ha|sera que|queria saber|algum|alguma|disponivel|disponiveis|costumo|geralmente|normalmente|sempre|quando)(?![a-z])/;
 /** «desde o dia 10», «depois do dia 5»: o dia é de outra coisa (a dor, a cirurgia), não da consulta. */
 const DIA_DE_OUTRA_COISA = /(?:desde|depois d[eo]|antes d[eo]|ate|faz|ha|apos)\s+(?:o\s+|a\s+)?$/;
 
@@ -196,8 +220,10 @@ export function escolheuODia(fala: string, horariosOferecidos: readonly string[]
   const mais = (n: number) => new Date(Date.parse(`${hoje}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
   // cada oração (vírgula, ponto, «mas», quebra de linha) é julgada sozinha: «quinta não, sexta sim» escolhe a sexta
   for (const t of todo.split(/[.,;!?\n]+|(?<![a-z])mas(?![a-z])/)) {
-    if (RECUSA_DO_DIA.test(t)) continue;
+    if (RECUSA_DO_DIA.test(t.replace(NEGACAO_INOFENSIVA, ' ')) || PERGUNTA_DE_DISPONIBILIDADE.test(t)) continue;
     for (const m of t.matchAll(/(?<![a-z])(domingo|segunda|terca|quarta|quinta|sexta|sabado)(?![a-z])/g)) {
+      // «a segunda» (o artigo colado, sem «-feira») é a SEGUNDA OPÇÃO da lista, não a segunda-feira
+      if (m[1] === 'segunda' && /(?:^|[^a-z])(?:a|o)\s+$/.test(t.slice(0, m.index)) && !/^[\s-]+feira/.test(t.slice((m.index ?? 0) + m[0].length))) continue;
       if (datas.some((d) => diaDaSemana(d) === DIAS_DA_SEMANA[m[1]])) return true;
     }
     for (const m of t.matchAll(/(?<![\d/])(?:dia\s+)?(\d{1,2})\s*(?:\/|\.)\s*(\d{1,2})(?![\d])|(?<![\d/])dia\s+(\d{1,2})(?![\d/:h])/g)) {
@@ -215,27 +241,80 @@ export function escolheuODia(fala: string, horariosOferecidos: readonly string[]
 }
 
 /**
- * Aceitou? Cada mensagem é lida na ordem: o que escolhe/aceita (hora ou dia oferecido, ordinal, «sim/pode/isso…») LIGA o aceite; o que adia («te confirmo
- * mais tarde», «vou ver com meu marido») DESLIGA — e uma escolha DEPOIS do adiamento religa. Vale o estado no fim.
+ * O que a Sofia disse ANTES é um PEDIDO de aceite: a ÚLTIMA pergunta dela (com a frase de antes, que costuma trazer o horário) fala de um horário, dia, vaga ou de
+ * reservar, e é de sim/não («Posso reservar quinta às 14h?», «Topa vir nesse horário?»). Uma pergunta de ESCOLHA («Qual fica melhor, 13h ou 14h?»), de espera
+ * («Fico no aguardo, combinado?») ou sobre outra coisa («Já fez algum tratamento?», «Tudo bem assim?») NÃO é: o «sim/ok» que vem depois não aceita horário nenhum.
+ * Texto já sem acento e em minúsculas.
+ */
+export function pedeAceite(sofia: string): boolean {
+  const frases = sofia.split(/(?<=[.!?\p{Extended_Pictographic}])\s+|\n+/u).filter(Boolean);
+  // QUALQUER pergunta da mensagem pode ser a que o «sim» responde («Posso reservar quinta às 14h? E qual é o seu nome?»)
+  return frases.some((f, i) => f.includes('?') && umaPerguntaPedeAceite(f, i > 0 ? frases[i - 1] : ''));
+}
+
+const HORARIO_NA_FRASE = /horario|vaga|encaixe|nesse|\d{1,2}\s*(?::|h(?![a-z]))|(?:segunda|terca|quarta|quinta|sexta|sabado|domingo|amanha|hoje)(?![a-z])/;
+const VERBO_DE_MARCAR = /(?<![a-z])(?:posso|vou|quer que eu|quer|confirm|reserv|marc|agend|fecho|deixo)/;
+
+function umaPerguntaPedeAceite(q: string, antes: string): boolean {
+  if (/(?<![a-z])(?:aguard|retorn|respond|te aviso|fico no|com calma|mes que vem|alguma coisa|assim que)/.test(q)) return false;
+  // «te mostrar os horários?», «te explicar?», «te chamar?»: pedem licença para falar, não para marcar
+  if (/(?:mostr|ver (?:os )?horario|explic|perguntar|ajudar|chamar|falar|passar|mandar|enviar)/.test(q) && !/(?:reserv|marc|agend|confirm|fech)/.test(q)) return false;
+  // «qual fica melhor?», «prefere 13h ou 14h?»: pergunta de ESCOLHA, o «sim» não escolhe nada
+  const horas = new Set(q.match(/\d{1,2}\s*(?::\d{2}|h)/g) ?? []).size;
+  if (/(?<![a-z])(?:qual|quais|que horas)(?![a-z])/.test(q) || (/(?<![a-z])prefere(?![a-z])/.test(q) && horas >= 2)) return false;
+  // a própria pergunta pede o aceite («Posso reservar quinta às 14h?», «Confirma segunda às 14:30?», «Prefere quinta às 14h?»)…
+  if (HORARIO_NA_FRASE.test(`${antes} ${q}`) && VERBO_DE_MARCAR.test(q)) return true;
+  if (HORARIO_NA_FRASE.test(q) && /(?<![a-z])(?:topa|pode ser|fica bom|serve|consegue|vem|vir|combinado|fechado|prefere)(?![a-z])/.test(q)) return true;
+  // …ou é uma pergunta CURTA que remete à frase de antes («Topa?», «Pode ser?», «Fica bom?»).
+  return q.trim().split(/\s+/).length <= 6 && /(?<![a-z])(?:topa|pode ser|fica bom|combinado|fechado|bora|vamos|tudo bem assim)(?![a-z])/.test(q) && HORARIO_NA_FRASE.test(antes);
+}
+/** O paciente adia, ressalva ou vai consultar outra pessoa («te retorno à tarde», «preciso de mais informações», «vou falar com minha mãe»): desliga o aceite. */
+const RESSALVA = /(?<![a-z])(?:te retorno|retorno a tarde|te aviso|ainda tenho duvida|vou pensar|vou falar com|vou conversar com|vou ver com|vou consultar)(?![a-z])|(?<![a-z])(?:preciso de|quero|queria) (?:mais )?informac/;
+
+/** Uma palavra de aceite só vale numa resposta CURTA («sim», «pode ser esse mesmo»): «Sim minha mãe passa pomada…» responde a outra pergunta. */
+const MAX_PALAVRAS_DO_ACEITE = 4;
+const MAX_PALAVRAS_DO_DIA = 8;
+
+/**
+ * Aceitou? Cada mensagem é lida na ordem, oração por oração (vírgula, ponto, «mas», quebra de linha):
+ *  - escolher (hora ou dia oferecido) ou aceitar («sim», «pode ser», ordinal… numa resposta curta e que não seja pergunta) LIGA o aceite;
+ *  - oração com negação («não quero», «esse horário não dá», «às 14h não posso», «amanhã estou de plantão») não escolhe nem aceita nada;
+ *  - DESISTÊNCIA («não vou mais», «desconsidere», «nenhum desses serve») e adiamento («te confirmo mais tarde») DESLIGAM — e uma escolha DEPOIS religa.
+ * Vale o estado no fim.
  */
 export function aceitouOHorario(
   falas: string | readonly string[],
   horariosOferecidos: readonly string[],
-  opcoes: { palavraDeAceite?: boolean; agoraLocal?: string } = {},
+  opcoes: { palavraDeAceite?: boolean; agoraLocal?: string; respondeA?: readonly string[] } = {},
 ): boolean {
-  const lista = (typeof falas === 'string' ? [falas] : falas).map(semAnexos).filter((f) => f.trim());
+  const brutas = typeof falas === 'string' ? [falas] : falas;
+  const pares = brutas.map((f, i) => {
+    const antes = opcoes.respondeA ? semAcento(opcoes.respondeA[i] ?? '') : null;
+    return { fala: semAnexos(f), pedido: antes === null ? true : pedeAceite(antes), escolha: antes === null ? true : ofereceuEscolha(antes) };
+  }).filter((x) => x.fala.trim());
+  const lista = pares.map((x) => x.fala);
   if (lista.length === 0) return false;
   const oferecidas = new Set(horariosOferecidos.map((h) => (h.length >= 16 ? soHora(h) : h)));
   const agoraLocal = opcoes.agoraLocal ?? new Date().toISOString().slice(0, 16);
   let aceitou = false;
-  for (const fala of lista) {
+  for (const [k, fala] of lista.entries()) {
     if (adiouConfirmacao(fala)) {
       aceitou = false;
       continue;
     }
-    const escolheu = [...horasNoTexto(fala)].some((h) => oferecidas.has(h)) || escolheuODia(fala, horariosOferecidos, agoraLocal);
-    // «quero», «pode», «ok»… só respondem a uma oferta que o paciente JÁ viu; sem oferta anterior («quero marcar uma consulta») a palavra não é aceite
-    if (escolheu || (opcoes.palavraDeAceite !== false && ACEITE.test(fala))) aceitou = true;
+    const normal = relogio(semAcento(fala)).replace(/(?<![a-z])mas(?![a-z])/g, ',');
+    for (const [, texto, fim] of normal.matchAll(/([^.,;!?\n]+)([.,;!?\n]*)/g)) {
+      if (DESISTENCIA.test(texto) || RESSALVA.test(texto)) {
+        aceitou = false;
+        continue;
+      }
+      if (RECUSA_DO_DIA.test(texto.replace(NEGACAO_INOFENSIVA, ' '))) continue;
+      // um DIA solto só escolhe em frase curta: «Foi a venda hoje para o paciente Fulano…» cita o dia, não o escolhe
+      const escolheu = [...horasNoTexto(texto)].some((h) => oferecidas.has(h)) || (texto.trim().split(/\s+/).length <= MAX_PALAVRAS_DO_DIA && escolheuODia(texto, horariosOferecidos, agoraLocal));
+      // «quero», «pode», «ok»… só respondem a uma oferta que o paciente JÁ viu; sem oferta anterior («quero marcar uma consulta») a palavra não é aceite
+      const palavra = opcoes.palavraDeAceite !== false && (pares[k].pedido || (pares[k].escolha && ORDINAL_DA_ESCOLHA.test(texto))) && !fim.includes('?') && texto.trim().split(/\s+/).length <= MAX_PALAVRAS_DO_ACEITE && ACEITE.test(texto);
+      if (escolheu || palavra) aceitou = true;
+    }
   }
   return aceitou;
 }
@@ -279,6 +358,25 @@ function passou(quando: string | null | undefined, agoraLocal: string): boolean 
 }
 
 /**
+ * As falas do paciente depois do índice `desde` (incluso: a própria resposta da Sofia que fez a oferta, para a 1ª fala), cada uma com o que a Sofia tinha dito
+ * por último antes dela. `desde` = -1 → a conversa toda.
+ */
+function falasEContexto(ms: readonly MensagemSimples[], desde: number): { falas: string[]; respondeA: string[] } {
+  const falas: string[] = [];
+  const respondeA: string[] = [];
+  let ultimaDaSofia = desde >= 0 && temTexto(ms[desde]) ? ms[desde].texto : '';
+  for (let i = desde + 1; i < ms.length; i++) {
+    const m = ms[i];
+    if (temTexto(m)) ultimaDaSofia = m.texto;
+    else if (m.tipo === 'human' && m.texto.trim()) {
+      falas.push(m.texto);
+      respondeA.push(ultimaDaSofia);
+    }
+  }
+  return { falas, respondeA };
+}
+
+/**
  * A etapa. Ordem de decisão (a primeira que casa): consulta futura marcada → agendado; consulta que passou → pos_consulta; cartão no funil de
  * tratamento ou ganho → paciente; consulta no cartão (a menos que tenha sido cancelada) → agendado/pos_consulta; marcou neste thread → agendado;
  * sinal gerado OU comprovante recebido e nada marcado depois → pagar; agenda consultada → confirmar (ele escolheu uma hora/dia oferecido, em
@@ -298,12 +396,13 @@ export function calcularEtapa(e: EntradaDaEtapa): ResultadoDaEtapa {
   // a negociação em aberto começa na última marcação ou cancelamento: o que veio antes não é oferta desta
   const iOferta = indiceDaOferta(ms, Math.max(iMarcou, iCancelou));
   const ofertaFeita = iOferta >= 0;
-  const falasDesdeAOferta = (ofertaFeita ? ms.slice(iOferta + 1).filter((m) => m.tipo === 'human').map((m) => m.texto) : [falaDesdeAUltimaResposta(ms)]).filter((t) => t.trim());
+  const { falas: falasDesdeAOferta, respondeA } = falasEContexto(ms, ofertaFeita ? iOferta : ultimoIndice(ms, temTexto));
   // o comprovante só vale como pagamento de ESTA negociação: depois de uma oferta já feita (sem oferta ainda não há o que pagar; o sinal gerado tem o
   // próprio caminho, `iSinal`), da última marcação e do último cancelamento, e com menos de 48 h quando a leitura traz a hora de recebimento
   const iComprovanteBruto = ultimoIndice(ms, ehComprovanteRecente(e.agora));
   const iComprovante = iOferta >= 0 && iComprovanteBruto > iOferta && iComprovanteBruto > iMarcou && iComprovanteBruto > iCancelou ? iComprovanteBruto : -1;
-  const comprovanteDepoisDaOferta = iComprovante >= 0;
+  // só quando o comprovante é o MOTIVO do `pagar`: um Pix de sinal gerado depois dele devolve o texto do sinal
+  const comprovanteDepoisDaOferta = iComprovante >= 0 && iComprovante > ultimoIndice(ms, ehSinal);
   // quem já pagou o sinal, marcou, é paciente ou já passou não precisa mais da lista: a validade da consulta só vale enquanto a venda não andou
   const vence = (etapa: Etapa) => etapa === 'acolher' || etapa === 'qualificar' || etapa === 'oferecer' || etapa === 'confirmar';
   const r = (etapa: Etapa, motivo: string): ResultadoDaEtapa => ({
@@ -314,6 +413,7 @@ export function calcularEtapa(e: EntradaDaEtapa): ResultadoDaEtapa {
     consultaVelha: consultaVelha && vence(etapa),
     ofertaFeita,
     falasDesdeAOferta,
+    respondeA,
     comprovanteDepoisDaOferta,
     horariosVencidos: consultaVelha && vence(etapa) ? horariosVencidos : [],
   });
@@ -366,6 +466,10 @@ const PROXIMO_PASSO: Record<Etapa, string> = {
   pos_consulta: 'A consulta dele já passou: pergunte como foi e ofereça o próximo passo; não confirme nem repita o horário antigo.',
 };
 
+/** `pagar` que veio do COMPROVANTE (taxa de reserva, Boa Vista): o comprovante JÁ chegou; não existe «Pix do sinal enviado» nem o que aguardar. */
+const PASSO_DO_COMPROVANTE =
+  'O paciente já mandou o comprovante: não peça de novo. Siga as regras de pagamento da unidade e, se o comprovante vale, marque com agendar_consulta; só diga que marcou depois que a ferramenta devolver.';
+
 /** O bloco curto da etapa (vai no FIM do prompt, depois do que é cacheado). */
 export function blocoDaEtapa(r: ResultadoDaEtapa): string {
   const agenda = r.consultaVelha
@@ -378,7 +482,7 @@ export function blocoDaEtapa(r: ResultadoDaEtapa): string {
         : '';
   return [
     '<etapa_da_conversa>',
-    `Etapa: ${r.etapa} — ${PROXIMO_PASSO[r.etapa]}`,
+    `Etapa: ${r.etapa} — ${r.etapa === 'pagar' && r.comprovanteDepoisDaOferta ? PASSO_DO_COMPROVANTE : PROXIMO_PASSO[r.etapa]}`,
     agenda,
     'Isto é apoio: as regras da unidade valem mais.',
     '</etapa_da_conversa>',
@@ -388,7 +492,7 @@ export function blocoDaEtapa(r: ResultadoDaEtapa): string {
 }
 
 export function podeAgendar(
-  r: Pick<ResultadoDaEtapa, 'etapa' | 'consultaVelha' | 'consultouAgenda' | 'ofertaFeita' | 'falasDesdeAOferta'>,
+  r: Pick<ResultadoDaEtapa, 'etapa' | 'consultaVelha' | 'consultouAgenda' | 'ofertaFeita' | 'falasDesdeAOferta'> & { respondeA: readonly string[] },
   p: { consultouNesteTurno: boolean; horariosOferecidos: readonly string[]; agoraLocal?: string },
 ): { pode: true } | { pode: false; motivo: string; texto: string } {
   // quem já está marcado / é paciente / já passou tem as próprias travas (remarcar, paciente em tratamento); quem já escolheu e gerou o sinal (ou mandou o
@@ -407,7 +511,8 @@ export function podeAgendar(
   }
   if (r.etapa === 'confirmar') return { pode: true };
   // a escolha pode ter ficado várias mensagens para trás (nome, pagamento e «isso» vieram depois): olha o que ele escreveu desde a oferta, não só a última fala
-  if (aceitouOHorario(r.falasDesdeAOferta, p.horariosOferecidos, { palavraDeAceite: r.ofertaFeita, agoraLocal: p.agoraLocal })) return { pode: true };
+  // Horário que só saiu da consulta DESTE turno o paciente nunca viu: «ainda quero marcar» (oferta de dias atrás) não aceita uma lista nova. Só escolha explícita (dia/hora).
+  if (aceitouOHorario(r.falasDesdeAOferta, p.horariosOferecidos, { palavraDeAceite: r.ofertaFeita && !p.consultouNesteTurno, agoraLocal: p.agoraLocal, respondeA: r.respondeA })) return { pode: true };
   return {
     pode: false,
     motivo: 'o paciente ainda não aceitou um horário',
@@ -459,6 +564,11 @@ export const EXEMPLOS_DA_ETAPA: Partial<Record<Etapa, ReadonlyArray<readonly [st
   pagar: [['já fiz o pix', 'Obrigada! Vou conferir o comprovante e já te confirmo por aqui. 😊']],
 };
 
+/** `pagar` depois de o comprovante CHEGAR: nada de «aguarde» nem de pedir o comprovante. */
+export const EXEMPLOS_PAGAR_COM_COMPROVANTE: ReadonlyArray<readonly [string, string]> = [
+  ['[comprovante enviado]', '[segue as regras de pagamento da unidade e, se o comprovante vale, chama agendar_consulta e SÓ DEPOIS, com o que ela devolveu] Recebi, obrigada! Sua consulta está marcada para [dia e hora que a ferramenta devolveu]. 😊'],
+];
+
 /** Hash estável (FNV-1a de 32 bits) da chave: escolhe os exemplos sem sorteio. */
 export function hashDaChave(chave: string): number {
   let h = 0x811c9dc5;
@@ -470,8 +580,8 @@ export function hashDaChave(chave: string): number {
 }
 
 /** Até 2 trocas da etapa, a partir de um ponto escolhido pela chave (leadId + etapa). Sem exemplo para a etapa: ''. */
-export function exemplosDaEtapa(etapa: Etapa, chave: string): string {
-  const pool = EXEMPLOS_DA_ETAPA[etapa];
+export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovanteChegou = false): string {
+  const pool = etapa === 'pagar' && comprovanteChegou ? EXEMPLOS_PAGAR_COM_COMPROVANTE : EXEMPLOS_DA_ETAPA[etapa];
   if (!pool?.length) return '';
   const n = Math.min(2, pool.length);
   const inicio = hashDaChave(`${chave}:${etapa}`) % pool.length;
@@ -486,7 +596,7 @@ export function exemplosDaEtapa(etapa: Etapa, chave: string): string {
 
 /** O texto que entra no fim do prompt do turno. */
 export function textoDaEtapaNoPrompt(r: ResultadoDaEtapa, chaveDosExemplos: string): string {
-  return [blocoDaEtapa(r), exemplosDaEtapa(r.etapa, chaveDosExemplos)].filter(Boolean).join('\n\n');
+  return [blocoDaEtapa(r), exemplosDaEtapa(r.etapa, chaveDosExemplos, r.comprovanteDepoisDaOferta)].filter(Boolean).join('\n\n');
 }
 
 // ── a trava de agendar_consulta ─────────────────────────────────────────────────────────────────────────────────────────
