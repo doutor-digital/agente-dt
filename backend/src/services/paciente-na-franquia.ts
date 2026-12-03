@@ -15,9 +15,14 @@ import { logger } from '../lib/logger.js';
 import { ehConsulta } from '../lib/franquia-sync.js';
 import { tratamentoAberto, type TratamentoParaEtapa } from '../lib/franquia-move.js';
 import { idClientDoLead } from '../lib/franquia-sync-worker.js';
+import { chaveDoTelefone, consultarIndice } from '../lib/franquia-indice-telefones.js';
+import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
+import { UNIDADES_FORA_DAS_FALTAS } from '../lib/automacoes.js';
+import { comTimeout } from '../lib/com-timeout.js';
+import { TIMEOUT_FRANQUIA_MS } from '../lib/paciente-em-tratamento.js';
 import { comQuemVaiSerAtendido } from '../lib/nome-do-profissional.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
-import { SPINE_STATUS, SpineService, instanteNoFuso, type SpineSchedule } from './spine.service.js';
+import { SPINE_STATUS, SpineService, instanteNoFuso, type SpineClientDetail, type SpineSchedule } from './spine.service.js';
 
 export interface AgendamentoNaFranquia {
   /** "2026-10-05T19:30", hora local da unidade */
@@ -102,6 +107,9 @@ export function nadaADizer(p: PacienteNaFranquia | null): boolean {
 const TTL_MS = 10 * 60_000;
 const MAX_ENTRADAS = 2_000;
 const cache = new Map<string, { em: number; valor: PacienteNaFranquia | null }>();
+/** Falha (erro ou tempo estourado) NÃO entra no cache de acerto, mas ganha este: sem ele, franquia lenta faria cada mensagem esperar o teto de novo. */
+const TTL_FALHA_MS = 3 * 60_000;
+const falhas = new Map<string, number>();
 /** Dois turnos seguidos do mesmo lead esperam a MESMA busca, em vez de repetir as chamadas à franquia. */
 const emVoo = new Map<string, Promise<PacienteNaFranquia | null>>();
 /** Cada termo é uma chamada à franquia; quem decide é o telefone, e os primeiros termos já são os nomes inteiros. */
@@ -154,4 +162,94 @@ async function buscar(
   if (!r.data?.client) return null;
   const agora = instanteNoFuso(new Date(), fusoDaUnidade(unit));
   return resumirPaciente(idClient, r.data.client.schedules, r.data.client.treatments, agora);
+}
+
+export const ID_CONSULTA_PELO_TELEFONE = 'consulta-pelo-telefone';
+
+/** O estado da chave na unidade; Caxias e Petrópolis valem «desligado» mesmo com `*` ou linha gravada (pedido do João). */
+export function estadoConsultaPeloTelefone(slug: string, env: NodeJS.ProcessEnv = process.env): Estado {
+  if (UNIDADES_FORA_DAS_FALTAS.includes(slug)) return 'desligado';
+  return estadoDaAutomacao(slug, ID_CONSULTA_PELO_TELEFONE, env.CONSULTA_PELO_TELEFONE_SLUGS);
+}
+
+/**
+ * A MESMA pergunta, mas pelo TELEFONE (chave `consulta-pelo-telefone`) — para o cartão novo e vazio de quem já tem cadastro na franquia.
+ *
+ * Caso Sérgio (Petrópolis, lead 5979131, 16/11/2026): o WhatsApp era da Natalia, o cartão «Lead 25 16/11/2026» e a consulta (17/11 11:30) estava no
+ * nome do Sérgio. O cartão nem dizia que ele agendou, então `perguntarAFranquia` deu falso, a Sofia NÃO consultou nada e escreveu «olhei aqui e
+ * não encontrei nenhuma consulta marcada em seu nome» — um «olhei» que nunca aconteceu (o passo do turno é «IA respondeu (sem tool call)»).
+ * A busca por NOME (acima) não acharia mesmo: o nome do cartão e o do WhatsApp não são o do paciente. O índice local de telefones da franquia
+ * (`franquia_telefones`) já sabia o cadastro 378192 desde 10/11.
+ *
+ * Só LÊ (nada é gravado nem carimbado no cartão): o telefone é de UM cadastro no índice (o mais antigo), e família divide WhatsApp. Por isso
+ * o prompt (bloco `<cadastro_pelo_telefone>`, etiqueta própria) só diz que EXISTE cadastro — nada de consulta, tratamento, atendimento, data, nome nem
+ * fisioterapeuta — e manda perguntar «em nome de quem está?» e acionar a equipe por tarefa, em vez de afirmar. Quem chama só usa «achou ou não». Telefone fora do índice,
+ * ficha que não veio, franquia fora do ar ou LENTA = `null`, e a Sofia fica como hoje. A busca inteira (índice + ficha) tem teto de
+ * `TIMEOUT_FRANQUIA_MS` (a Sofia espera este bloco antes de responder: sem teto, a franquia lenta seguraria cada mensagem por até 30 s) e a
+ * falha fica 3 min em cache, para a espera não se repetir a cada mensagem do mesmo cartão.
+ */
+export async function pacienteNaFranquiaPeloTelefone(
+  unit: Unit,
+  leadId: number,
+  telefone: string | null | undefined,
+  deps: {
+    indice?: typeof consultarIndice;
+    ficha?: (idClient: number) => Promise<Pick<SpineClientDetail, 'schedules' | 'treatments'> | null>;
+    agora?: () => Date;
+    /** O teto DESTA chamada (a sobra do teto da busca por nome, por exemplo). Padrão: o teto cheio. */
+    timeoutMs?: number;
+    /** O teto cheio (só para teste). Padrão: `TIMEOUT_FRANQUIA_MS`. */
+    tetoCheioMs?: number;
+  } = {},
+): Promise<PacienteNaFranquia | null> {
+  if (!unit.spineEnabled || !unit.spineToken) return null;
+  const chave = chaveDoTelefone(telefone);
+  if (!chave) return null;
+  const k = `${unit.id}:${leadId}:tel`;
+  const hit = cache.get(k);
+  if (hit && Date.now() - hit.em < TTL_MS) return hit.valor;
+  // Falha recente (franquia lenta ou fora): não espera de novo a cada mensagem — a Sofia segue sem o bloco até o cache curto vencer.
+  const falhou = falhas.get(k);
+  if (falhou && Date.now() - falhou < TTL_FALHA_MS) return null;
+  const voando = emVoo.get(k);
+  // quem pega uma busca já em andamento respeita o PRÓPRIO teto (a busca é de outro turno e pode ter teto maior)
+  const tetoCheio = deps.tetoCheioMs ?? TIMEOUT_FRANQUIA_MS;
+  const teto = deps.timeoutMs ?? tetoCheio;
+  if (voando) return comTimeout(voando, teto).catch(() => null);
+  // O acerto entra no cache de DENTRO da busca: se a franquia responder depois do teto, o resultado tardio não se perde (o próximo turno o usa).
+  const guardar = (valor: PacienteNaFranquia | null): PacienteNaFranquia | null => {
+    if (cache.size >= MAX_ENTRADAS) cache.clear();
+    cache.set(k, { em: Date.now(), valor });
+    return valor;
+  };
+  const busca = comTimeout((async (): Promise<PacienteNaFranquia | null> => {
+    const resposta = await (deps.indice ?? consultarIndice)(unit.id, chave);
+    const idClient = resposta.entradas.find((e) => e.origem === 'paciente' && e.id)?.id ?? null;
+    // «não achei» só fica em cache com o índice FRESCO: índice ainda carregando (chave recém-ligada) ou vencido não prova que o telefone não é de paciente.
+    if (!idClient) return resposta.fresco ? guardar(null) : null;
+    let ficha: Pick<SpineClientDetail, 'schedules' | 'treatments'> | null;
+    if (deps.ficha) ficha = await deps.ficha(idClient);
+    else {
+      const r = await SpineService.getClient(unit, idClient);
+      if (!r.ok) throw new FalhaDaFranquia(`getClient(${idClient}): ${r.error ?? 'falhou'}`);
+      ficha = r.data?.client ?? null; // cadastro apagado/fundido na franquia: «não achei» vale e fica no cache, como na busca por nome
+    }
+    if (!ficha) return guardar(null);
+    const agora = instanteNoFuso((deps.agora ?? (() => new Date()))(), fusoDaUnidade(unit));
+    return guardar(resumirPaciente(idClient, ficha.schedules, ficha.treatments, agora));
+  })(), teto)
+    .catch((err) => {
+      logger.warn({ err: String(err), unit: unit.slug, leadId }, 'paciente-na-franquia: busca pelo telefone falhou ou estourou o tempo — sem bloco');
+      // O teto CURTO de um turno (sobra do teto da busca por nome) estourar não é prova de franquia fora do ar: só grava a falha de 3 min quando o teto CHEIO estoura
+      // (ou a franquia/o banco erra de verdade). Senão uma mensagem apertada de tempo apagaria o bloco das próximas.
+      const soTetoCurto = teto < tetoCheio && /timeout de \d+ ms/.test(String(err));
+      if (!soTetoCurto) {
+        if (falhas.size >= MAX_ENTRADAS) falhas.clear();
+        falhas.set(k, Date.now());
+      }
+      return null;
+    })
+    .finally(() => emVoo.delete(k));
+  emVoo.set(k, busca);
+  return busca;
 }

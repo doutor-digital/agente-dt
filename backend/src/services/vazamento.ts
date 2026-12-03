@@ -321,7 +321,7 @@ const PLACEHOLDER = [
 
 /** Cabeçalho de bloco interno do prompt que escapou pra resposta. */
 const BLOCO_INTERNO = [
-  /<\/?\s*(persona|handoff|agenda|regras|contexto|etapa_do_lead|aprendizados|pipeline_intents)\s*>/i,
+  /<\/?\s*(persona|handoff|agenda|regras|contexto|etapa_do_lead|aprendizados|pipeline_intents|cadastro_pelo_telefone)\s*>/i,
   /^\s*#{1,3}\s*(FASE|CONTEXTO DE TESTE|SANDBOX)\b/im,
   // Qualquer tag em minúsculas ("<thinking>", "<conversao>", "<falta_para_agendar>", "</memoria_paciente>"): o
   // prompt inteiro é montado com elas, e mensagem de WhatsApp não tem tag. "<3" e "<b>" (curtas) passam.
