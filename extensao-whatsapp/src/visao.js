@@ -15,6 +15,8 @@
     switch (leitura.estado) {
       case 'nenhuma':
         return { tipo: 'espera', texto: 'Abra uma conversa no WhatsApp Web.' };
+      case 'lendo':
+        return { tipo: 'espera', texto: 'Lendo a conversa…' };
       case 'sem_cabecalho':
       case 'sem_nome':
         return {
@@ -24,6 +26,13 @@
       default:
         return null;
     }
+  }
+
+  /** Paciente × lead novo × «não deu para conferir» (tipo null: a franquia não respondeu — palpite nunca vira fato). */
+  function rotuloDoTipo(tipo, semInformacao) {
+    if (tipo === 'paciente') return 'Paciente';
+    if (tipo === 'lead') return 'Lead novo';
+    return semInformacao || 'Não deu para conferir na franquia';
   }
 
   var ROTULO_FRANQUIA = {
@@ -78,5 +87,5 @@
     return 'Não consegui falar com o CRM agora. Tente de novo em instantes.';
   }
 
-  return { avisoDaLeitura: avisoDaLeitura, linhasDaFranquia: linhasDaFranquia, linhaDaIa: linhaDaIa, botaoDoSinal: botaoDoSinal, mensagemDeErro: mensagemDeErro };
+  return { rotuloDoTipo: rotuloDoTipo, avisoDaLeitura: avisoDaLeitura, linhasDaFranquia: linhasDaFranquia, linhaDaIa: linhaDaIa, botaoDoSinal: botaoDoSinal, mensagemDeErro: mensagemDeErro };
 });

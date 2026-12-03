@@ -77,8 +77,6 @@
     });
   });
 
-  var porNome = {}; // escolhas desta instalação: nome do cabeçalho → id da conversa do CRM (o servidor confere a cada uso)
-
   function aoLer(l) {
     leitura = l;
     ++seq; // qualquer resposta ainda a caminho é de uma leitura anterior: descarta
@@ -101,16 +99,10 @@
     conversaAtual = null;
     aviso('espera', 'Procurando a conversa…');
     mostrar(['aviso']);
-    var lembrada = l && l.nome && !l.telefone ? porNome[l.nome] : null;
-    var pedido = lembrada ? { conversa: lembrada } : corpo;
-    Api.conversa(BASE, sessao.token, pedido).then(function (r) {
+    // NÃO se reaproveita escolha pelo NOME do cabeçalho: dois pacientes «Maria» são dois pacientes, e o botão agiria no errado. Nome sozinho sempre pergunta.
+    Api.conversa(BASE, sessao.token, corpo).then(function (r) {
       if (meu !== seq) return;
       if (tratarErro(r)) return;
-      // a escolha lembrada não vale mais (conversa sumiu, juntou, outra clínica): esquece e busca de novo como na primeira vez
-      if (lembrada && (!r.ok || !r.corpo || !r.corpo.achado)) {
-        delete porNome[l.nome];
-        return buscar(corpo, null);
-      }
       if (!r.ok || !r.corpo) {
         aviso('erro', Visao.mensagemDeErro(r.ok ? { status: 502 } : r));
         return mostrar(['aviso', 'manual']);
@@ -129,7 +121,6 @@
         b.type = 'button';
         b.textContent = x.nome + (x.telefoneFinal ? ' · final ' + x.telefoneFinal : '');
         b.addEventListener('click', function () {
-          if (l && l.nome) porNome[l.nome] = x.conversa;
           buscar({ conversa: x.conversa }, null);
         });
         li.appendChild(b);
@@ -139,14 +130,14 @@
     }
     if (!c.achado) {
       var f = Visao.linhasDaFranquia(c.franquia);
-      el('sem-cartao-texto').textContent = (c.tipo === 'paciente' ? 'Paciente' : c.tipo === 'lead' ? 'Lead novo' : 'Contato') + ': ainda não tem conversa neste CRM. ' + f.map(function (x) { return x.rotulo + ': ' + x.valor + '.'; }).join(' ');
+      el('sem-cartao-texto').textContent = Visao.rotuloDoTipo(c.tipo, 'Contato') + ': ainda não tem conversa neste CRM. ' + f.map(function (x) { return x.rotulo + ': ' + x.valor + '.'; }).join(' ');
       conversaAtual = null;
       return mostrar(['sem-cartao', 'manual']);
     }
     var cartao = c.cartao;
     conversaAtual = cartao.conversa.id;
     el('c-nome').textContent = cartao.contato.nome || 'Contato sem nome';
-    el('c-tipo').textContent = c.tipo === 'paciente' ? 'Paciente' : 'Lead novo';
+    el('c-tipo').textContent = Visao.rotuloDoTipo(c.tipo);
     el('c-etapa').textContent = 'Etapa: ' + (cartao.etapa || 'sem etapa');
     var dl = el('c-dados');
     limpar(dl);

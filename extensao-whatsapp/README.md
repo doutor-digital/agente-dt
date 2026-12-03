@@ -23,7 +23,7 @@ Painel ao lado da conversa aberta no WhatsApp Web que mostra o cartão do pacien
 ### No dia a dia
 
 - Troque de conversa no WhatsApp: o painel troca sozinho.
-- **O telefone aparece no cabeçalho?** Então o painel já sabe quem é. Se o contato está salvo na agenda (só aparece o nome), o painel pode mostrar uma lista **"Qual é o paciente?"**: escolha a pessoa certa (o painel lembra a escolha enquanto estiver aberto).
+- **O telefone aparece no cabeçalho?** Então o painel já sabe quem é. Se o contato está salvo na agenda (só aparece o nome), o painel pode mostrar uma lista **"Qual é o paciente?"**: escolha a pessoa certa. O painel **não lembra** a escolha: dois pacientes com o mesmo nome são duas pessoas, então toda vez que o WhatsApp mostrar só o nome ele pergunta de novo (digitar o telefone evita a pergunta).
 - **Não achou?** Clique em **Digitar o telefone** (no rodapé do painel) e digite.
 - **Pausar IA nesta conversa:** a IA para de responder só nesta conversa. **Religar IA** volta ao normal.
 - **Lead qualificado** e **Agendou:** avisam o anúncio (no lugar da etiqueta Lead/Pago). Só aparecem se a Doutor Digital liberou na sua unidade. Cada botão vale **uma vez por conversa**.

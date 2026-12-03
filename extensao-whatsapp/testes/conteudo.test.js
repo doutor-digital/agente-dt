@@ -51,8 +51,17 @@ describe('content script (conteudo.js)', () => {
   it('DOM mudado: só vira aviso na 3ª leitura ruim seguida — nem a carga nem a pergunta do painel pulam a regra', async () => {
     const t = carregar(SEM_CABECALHO);
     assert.equal(t.enviadas.length, 0, 'a 1ª leitura ruim (tela ainda montando) não avisa');
-    assert.equal((await t.perguntar()).estado, 'nenhuma', 'a 2ª, vinda do painel, também não vira «WhatsApp mudou»');
+    assert.equal((await t.perguntar()).estado, 'lendo', 'a 2ª, vinda do painel, também não vira «WhatsApp mudou» (e não devolve a conversa anterior)');
     const terceira = await t.perguntar();
     assert.equal(terceira.estado, 'sem_cabecalho', 'a 3ª seguida vale');
+  });
+
+  it('o painel pergunta durante a troca de conversa e a leitura de agora falha: NÃO devolve a conversa anterior', async () => {
+    const t = carregar(BOM);
+    assert.equal((await t.perguntar()).nome, 'Maria Souza');
+    t.dom.window.document.getElementById('main').innerHTML = '<div>montando…</div>';
+    const r = await t.perguntar();
+    assert.equal(r.estado, 'lendo');
+    assert.equal(r.nome, undefined);
   });
 });

@@ -67,7 +67,8 @@
     if (msg && msg.tipo === 'ler-agora') {
       var l = medir();
       if (l) ultima = l;
-      responder(l || ultima || { estado: 'nenhuma' });
+      // leitura ruim ainda sem as 3 seguidas: devolve «lendo» (a tela está montando), NUNCA a conversa anterior — o cartão não pode ser o do paciente que já saiu
+      responder(l || { estado: 'lendo' });
     }
     return false;
   });

@@ -50,6 +50,11 @@ describe('leitor da conversa aberta (camada de seletores)', () => {
     assert.deepEqual(r, { estado: 'ok', nome: 'Equipe da clínica', telefone: null, fonte: 'cabecalho' });
   });
 
+  it('troca de conversa com o painel «Dados do contato» ainda aberto da ANTERIOR: o telefone dela NÃO gruda no nome novo', () => {
+    const r = lerConversa(doc('<div id="main"><header><span dir="auto" title="Maria Souza">Maria Souza</span></header></div><div data-testid="contact-info-drawer"><span dir="auto">Dados do contato</span><span dir="auto">Joana Lima</span><span dir="auto">+55 11 97777-6666</span></div>'));
+    assert.deepEqual(r, { estado: 'ok', nome: 'Maria Souza', telefone: null, fonte: 'cabecalho' });
+  });
+
   it('NÃO lê mensagem nem lista de conversas: números nelas jamais viram o telefone da conversa', () => {
     const r = lerConversa(abrir('com-mensagens-e-lista.html'));
     assert.deepEqual(r, { estado: 'ok', nome: 'Maria Souza', telefone: null, fonte: 'cabecalho' });

@@ -51,4 +51,12 @@ describe('o que o painel escreve para a recepção', () => {
     }
     assert.match(V.mensagemDeErro({ status: 401, corpo: { motivo: 'extensao_desligada_na_unidade' } }), /desligada/);
   });
+
+  it('«lendo» é espera; tipo null não vira «Lead novo»', () => {
+    assert.equal(V.avisoDaLeitura({ estado: 'lendo' }).tipo, 'espera');
+    assert.equal(V.rotuloDoTipo('paciente'), 'Paciente');
+    assert.equal(V.rotuloDoTipo('lead'), 'Lead novo');
+    assert.equal(V.rotuloDoTipo(null), 'Não deu para conferir na franquia');
+    assert.equal(V.rotuloDoTipo(undefined, 'Contato'), 'Contato');
+  });
 });

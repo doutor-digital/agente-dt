@@ -43,17 +43,24 @@
     return '';
   }
 
-  /** O número no painel «Dados do contato», se a pessoa o abriu. Só procura DENTRO do painel. */
-  function telefoneDoPainel(doc) {
+  function mesmoNome(a, b) {
+    return String(a || '').normalize('NFC').toLowerCase() === String(b || '').normalize('NFC').toLowerCase();
+  }
+
+  /**
+   * O número no painel «Dados do contato», se a pessoa o abriu. Só procura DENTRO do painel, e só vale se o painel é do MESMO contato do cabeçalho
+   * (o nome dele aparece no painel): na troca de conversa o painel ainda aberto da anterior mostraria o telefone da pessoa errada.
+   */
+  function telefoneDoPainel(doc, nome) {
     for (var i = 0; i < S.PAINEL_CONTATO.length; i++) {
       var painel = doc.querySelector(S.PAINEL_CONTATO[i]);
       if (!painel) continue;
       if (S.PAINEL_DE_GRUPO.test(painel.textContent || '')) continue; // painel de grupo: números de participantes não são o telefone da conversa
       var textos = painel.querySelectorAll(S.TEXTO_NO_PAINEL_CONTATO);
-      for (var j = 0; j < textos.length && j < 40; j++) {
-        var t = texto(textos[j]);
-        if (ehTelefone(t)) return soDigitos(t);
-      }
+      var achados = [];
+      for (var j = 0; j < textos.length && j < 40; j++) achados.push(texto(textos[j]));
+      if (!achados.some(function (t) { return mesmoNome(t, nome); })) continue; // painel de OUTRA conversa (ou ainda não atualizou): nada daqui vale
+      for (var k = 0; k < achados.length; k++) if (ehTelefone(achados[k])) return soDigitos(achados[k]);
     }
     return '';
   }
@@ -67,7 +74,7 @@
     if (!nome) return { estado: 'sem_nome' };
     // contato fora da agenda aparece com o NÚMERO no lugar do nome
     if (ehTelefone(nome)) return { estado: 'ok', nome: null, telefone: soDigitos(nome), fonte: 'cabecalho' };
-    var tel = telefoneDoPainel(doc);
+    var tel = telefoneDoPainel(doc, nome);
     return { estado: 'ok', nome: nome, telefone: tel || null, fonte: tel ? 'painel_contato' : 'cabecalho' };
   }
 
