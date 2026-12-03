@@ -76,6 +76,8 @@ const { _esquecerCacheDoGuia } = await import('../lib/guia-sem-antecipado.js');
 const { menuFunilHandler } = await import('./funil.controller.js');
 const { _esquecerLeituraDoFunil, funilQuadroHandler, funilNotaHandler, semArquivo, funilOportunidadesHandler, funilMarketingHandler, funilGestorHandler, funilGestaoHandler, paginaFunilHandler, montarMenuJs } = await import('./funil.controller.js');
 const { corsDoAssistente } = await import('./assistente.controller.js');
+import { manterOLacoVivoNoArquivo } from '../lib/laco-vivo-de-teste.js';
+manterOLacoVivoNoArquivo();
 
 function resp() {
   const r = { codigo: 200, corpo: undefined as any, tipo: '', status(n: number) { r.codigo = n; return r; }, json(c: unknown) { r.corpo = c; return r; }, type(t: string) { r.tipo = t; return r; }, set() { return r; }, vary() { return r; }, send(c: unknown) { r.corpo = c; return r; } };
