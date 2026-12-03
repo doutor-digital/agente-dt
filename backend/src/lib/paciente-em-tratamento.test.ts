@@ -90,10 +90,12 @@ test('a ficha vira sinal: tratamento 44/45 ativo, 46 não; sessão futura que n�
   assert.equal(a.tipo === 'paciente' && a.tratamentoAtivo, true);
   const b = sinalDaFicha(7, { schedules: [recente], treatments: [trat(46)] }, agora);
   assert.equal(b.tipo === 'paciente' && b.tratamentoAtivo, false);
+  assert.equal(b.tipo === 'paciente' && b.tratamentoFinalizado, true, 'tratamento 46 = alta');
+  assert.equal(a.tipo === 'paciente' && a.tratamentoFinalizado, false);
   // abandonou há meses mas a franquia ainda diz "em andamento": é lead que volta, a Sofia responde
   const velha = sch('Sessão de fisioterapia', '2026-03-05T13:00:00Z', 42);
   const abandonou = sinalDaFicha(7, { schedules: [velha], treatments: [trat(45)] }, agora);
-  assert.deepEqual(abandonou, { tipo: 'paciente', idClient: 7, tratamentoAtivo: false, sessaoFutura: false, avaliacaoRecente: false });
+  assert.deepEqual(abandonou, { tipo: 'paciente', idClient: 7, tratamentoAtivo: false, sessaoFutura: false, avaliacaoRecente: false, tratamentoFinalizado: false });
   assert.equal(decidir({ ...base, sinal: abandonou }).calar, false);
   // tratamento fechado que nunca teve sessão nem agenda: não prova nada
   const semSessao = sinalDaFicha(7, { schedules: [], treatments: [trat(44)] }, agora);
@@ -120,7 +122,7 @@ test('consultarFranquia: paciente com tratamento ativo → sinal de paciente; fi
   const fichaAtiva = async () => ({ schedules: [{ idSchedule: 1, idTreatment: 1, idStatus: 42, statusName: 'Atendido', clientName: null, categoryName: 'Sessão', physicalTherapist: null, dateAttendanceUtc: new Date(Date.now() - 5 * 86_400_000).toISOString(), dateAttendanceLocal: null, dayLocal: null, timeLocal: null, isBusy: true, requiresManualValidation: false }], treatments: [{ idTreatment: 1, idStatus: 45, statusName: null, typeName: null }] });
 
   const ok = await consultarFranquia(unitOk, '+55 21 98888-9999', { indice: indiceComPaciente, ficha: fichaAtiva });
-  assert.deepEqual(ok, { tipo: 'paciente', idClient: 42, tratamentoAtivo: true, sessaoFutura: false, avaliacaoRecente: false });
+  assert.deepEqual(ok, { tipo: 'paciente', idClient: 42, tratamentoAtivo: true, sessaoFutura: false, avaliacaoRecente: false, tratamentoFinalizado: false });
 
   const semFicha = await consultarFranquia(unitOk, '21988889999', { indice: indiceComPaciente, ficha: async () => null });
   assert.equal(semFicha.tipo, 'indisponivel');
