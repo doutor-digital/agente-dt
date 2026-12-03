@@ -8,6 +8,7 @@ import { cartaoTemConsulta } from './agendamento-perdido-worker.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { registrarSimulacao } from './so-no-papel.js';
 import { fusoDaUnidade } from './fuso.js';
+import { funisDaConta } from './rotina-nucleo.js';
 import {
   Lembranca,
   MARCA,
@@ -15,11 +16,13 @@ import {
   UM_POR_LEAD_MS,
   algumaDesde,
   consultasVivasDoRastro,
+  cartaoEmTratamento,
   cortar,
   decidir,
   detectarPromessa,
   mensagemDaIA,
   proximoPasso,
+  respostaAoLembreteDaSessao,
   textoDoAlerta,
   type Evidencias,
   type Promessa,
@@ -103,6 +106,8 @@ interface Candidata {
   leadId: number;
   criadaEm: Date;
   promessa: Promessa;
+  /** a mensagem inteira da IA (o trecho da promessa pode ser só "Presença confirmada!"; a "sessão" vem na frase seguinte) */
+  texto: string;
   telefone: string | null;
   contato: string | null;
 }
@@ -152,6 +157,7 @@ async function candidatas(agora = new Date()): Promise<Candidata[]> {
       leadId,
       criadaEm: m.createdAt,
       promessa,
+      texto: m.content,
       telefone: m.conversation.phone,
       contato: m.conversation.contactName,
     });
@@ -292,14 +298,37 @@ async function tratarUnidade(unit: Unit, itens: Candidata[], estado: Estado, orc
     avisarFalha(`cartoes:${unit.id}`, { err: String(err), unit: unit.slug, n: itens.length }, 'prometeu-sem-marcar: não li os cartões, fica pra próxima');
   }
 
+  // Funis da conta (uma leitura por varredura, com cache de 10 min). Falhou = null: segue sem a saída dos pacientes em tratamento.
+  const funis = await funisDaConta(unit, kommo).catch((err) => {
+    avisarFalha(`funis:${unit.id}`, { err: String(err), unit: unit.slug }, 'prometeu-sem-marcar: não li os funis — paciente em tratamento volta a poder receber o alerta');
+    return null;
+  });
+
   for (const c of itens) {
     const desdeLocal = instanteNoFuso(new Date(c.criadaEm.getTime() - FOLGA_MS), tz);
-    const banco = await evidenciaDoBanco(unidades, c, desdeLocal);
     const cartao = cartoes ? (cartoes.get(c.leadId) ?? null) : undefined;
     if (cartao === null) {
       decidida(c.id); // cartão apagado ou de outra conta: não há a quem avisar
       continue;
     }
+    const emTratamento = cartaoEmTratamento(cartao, funis?.nomeDe);
+    if (emTratamento && respostaAoLembreteDaSessao(c.texto, c.promessa.trecho)) {
+      // Paciente em EM TRATAMENTO e a mensagem é a resposta ao lembrete da SESSÃO ("Presença confirmada…"), que está na agenda: nada a
+      // avisar. Promessa de consulta/avaliação/retorno nesse mesmo cartão NÃO cai aqui — segue pelas provas como qualquer outra.
+      decidida(c.id);
+      if (estado === 'seco') {
+        const dita = instanteNoFuso(c.criadaEm, tz);
+        registrarSimulacao(unit, ID, {
+          leadId: c.leadId,
+          acao: 'confere',
+          alvo: `promessa ${c.promessa.quando ?? 'sem dia/hora'} · dita ${dita.slice(8, 10)}/${dita.slice(5, 7)} ${dita.slice(11, 16)}`,
+          valor: cortar(c.promessa.trecho, 200),
+          motivo: 'cartão em EM TRATAMENTO e a mensagem é a resposta ao lembrete da sessão',
+        });
+      }
+      continue;
+    }
+    const banco = await evidenciaDoBanco(unidades, c, desdeLocal);
     const ev: Evidencias = {
       ...banco,
       // lote que falhou = não sei (`decidir` adia)
@@ -310,10 +339,14 @@ async function tratarUnidade(unit: Unit, itens: Candidata[], estado: Estado, orc
     if (!ev.marcouNoRastro && !ev.vinculoFuturo && ev.cartaoComConsulta === false && unit.spineEnabled) {
       // null = não achou o paciente pelo telefone, ou a franquia não respondeu (a busca engole o erro)
       const p = await pacienteNaFranquia(unit, c.leadId, [cartao?.name, c.contato], c.telefone).catch(() => null);
-      ev.franquiaComConsulta = p ? !!p.proximo : null;
+      // Em EM TRATAMENTO o paciente sempre tem sessão pela frente: ela não prova a consulta prometida (só avaliação/retorno, mesmo
+      // que venha depois da sessão).
+      ev.franquiaComConsulta = p ? (emTratamento ? !!p.proximaConsulta : !!p.proximo) : null;
     }
 
-    const decisao = decidir(ev);
+    const decisaoBase = decidir(ev);
+    // No papel, quem revisa precisa ver que o cartão estava EM TRATAMENTO e que a sessão da franquia não contou como prova.
+    const decisao = emTratamento ? { ...decisaoBase, motivo: `${decisaoBase.motivo} [EM TRATAMENTO: sessão da franquia não conta]` } : decisaoBase;
     // Uma linha por promessa na tela: o dia prometido e quando ela disse ("promessa sexta 09/10 · dita 05/10 15:52").
     const dita = instanteNoFuso(c.criadaEm, tz);
     const alvo = `promessa ${c.promessa.quando ?? 'sem dia/hora'} · dita ${dita.slice(8, 10)}/${dita.slice(5, 7)} ${dita.slice(11, 16)}`;
