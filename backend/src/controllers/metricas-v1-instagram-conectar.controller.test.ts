@@ -525,7 +525,9 @@ test('tela: o botão só abre o endereço de autorização do Instagram, só faz
   assert.doesNotThrow(() => new Function(js));
   assert.ok(js.includes("indexOf('https://www.instagram.com/oauth/authorize?') === 0"), 'só esse endereço é aberto');
   assert.ok(js.includes('w.opener = null') && js.includes("'noopener'"));
-  assert.ok(js.includes("'/api/v1/instagram/conectar?unidade='") && !/method: '(POST|PUT|PATCH|DELETE)'/.test(js));
+  // a página inteira tem um POST de outra aba (anúncios); o do Instagram só faz GET
+  const { INSTAGRAM_NA_PAGINA_JS } = await import('../lib/metricas-tela-instagram.js');
+  assert.ok(js.includes("'/api/v1/instagram/conectar?unidade='") && !/method: '(POST|PUT|PATCH|DELETE)'/.test(INSTAGRAM_NA_PAGINA_JS));
   assert.ok(!js.includes('`') && !js.includes('${') && !/\?\.|\?\?/.test(js) && !/\.\.\.[A-Za-z_]/.test(js) && !/innerHTML/.test(js));
   assert.ok(!js.includes('INSTAGRAM_APP') && !js.includes('client_secret'));
   // o botão também aparece onde o Instagram não está lendo (sem caixa no CRM, vencido, conta com várias unidades), mas não na falha passageira da Meta
