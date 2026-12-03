@@ -304,11 +304,14 @@ export const depsPadrao: DepsDoCadastro = {
   avaliarPelaIa: (unit, falas) => avaliarPelaIa(unit as UnidadeDaIa, falas),
   anuncioPelaFrase: (unit, leadId) => anuncioPelaFrase(unit, leadId),
   async profissionalComEsteNome(unit, leadId) {
-    const [conversa, u] = await Promise.all([
+    // O webhook passa a `Unit` inteira (já traz a escala); sem ela, busca.
+    const [conversa, escala] = await Promise.all([
       prisma.conversation.findUnique({ where: { unitId_leadId: { unitId: unit.id, leadId: String(leadId) } }, select: { contactName: true } }),
-      prisma.unit.findUnique({ where: { id: unit.id }, select: { spineStaffPorTurno: true } }),
+      'spineStaffPorTurno' in unit
+        ? Promise.resolve((unit as { spineStaffPorTurno?: unknown }).spineStaffPorTurno)
+        : prisma.unit.findUnique({ where: { id: unit.id }, select: { spineStaffPorTurno: true } }).then((u) => u?.spineStaffPorTurno),
     ]);
-    return profissionalPeloNome(conversa?.contactName, u?.spineStaffPorTurno);
+    return profissionalPeloNome(conversa?.contactName, escala);
   },
 };
 
@@ -332,13 +335,13 @@ function palavrasDoNome(nome: unknown): string[] {
  * cadastrar um funcionário (que a IA ainda pode pegar). `escala` é o JSON livre do banco; formato inválido = `null`.
  */
 export function profissionalPeloNome(contato: unknown, escala: unknown): string | null {
-  const dele = palavrasDoNome(contato);
-  if (dele.length < 2) return null;
-  const chave = [...new Set(dele)].sort().join(' ');
-  for (const t of lerTurnos(escala)) {
-    const dela = palavrasDoNome(t.nome);
-    if (dela.length >= 2 && [...new Set(dela)].sort().join(' ') === chave) return t.nome;
-  }
+  const chaveDe = (nome: unknown): string | null => {
+    const palavras = [...new Set(palavrasDoNome(nome))].sort();
+    return palavras.length >= 2 ? palavras.join(' ') : null;
+  };
+  const dele = chaveDe(contato);
+  if (!dele) return null;
+  for (const t of lerTurnos(escala)) if (chaveDe(t.nome) === dele) return t.nome;
   return null;
 }
 
@@ -414,31 +417,41 @@ async function lerAConversa(unit: UnidadeMinima, leadId: number, deps: DepsDoCad
  */
 async function triarOrigem(unit: UnidadeMinima, leadId: number, deps: DepsDoCadastro): Promise<Triagem> {
   try {
-    const anuncio = await deps.anuncioDoLead(unit, leadId).catch((err) => {
-      logger.warn({ err: String(err), leadId, unit: unit.slug }, 'cadastro-todo-lead: não consegui ler o cartão para ver o anúncio — trato como orgânico');
-      return null;
-    });
-    if (veioDeAnuncio(anuncio)) {
-      return { acao: 'cadastrar', origem: 'anuncio', motivo: `lead novo — veio de anúncio (${resumoDaOrigem(anuncio!)})` };
-    }
-    // WhatsApp Lite: o Kommo não recebe o anúncio, mas a 1ª mensagem é o texto pronto dele (chave `origem-texto-pronto`, só LIGADA).
-    const pelaFrase = await deps.anuncioPelaFrase?.(unit, leadId).catch((err) => {
-      logger.warn({ err: String(err), leadId, unit: unit.slug }, 'cadastro-todo-lead: não consegui conferir o texto pronto do anúncio — trato como orgânico');
-      return null;
-    });
-    if (pelaFrase) {
-      return { acao: 'cadastrar', origem: 'anuncio', motivo: `lead novo — veio de anúncio (a conversa abre com o texto pronto «${pelaFrase.texto.slice(0, 80)}» → ${pelaFrase.origem})` };
-    }
-    const chave = `${unit.id}|${leadId}`;
-    const emCurso = leiturasEmCurso.get(chave);
-    if (emCurso) return await emCurso;
-    const p = lerAConversa(unit, leadId, deps).finally(() => leiturasEmCurso.delete(chave));
-    leiturasEmCurso.set(chave, p);
-    return await p;
+    return (await triarAnuncio(unit, leadId, deps)) ?? (await lerComDedupe(unit, leadId, deps));
   } catch (err) {
     logger.warn({ err: String(err), leadId, unit: unit.slug }, 'cadastro-todo-lead: falha ao triar a origem — dúvida');
     return { acao: 'duvida', motivo: 'não consegui triar a origem do lead' };
   }
+}
+
+/** Veio de anúncio (rastreio no cartão ou texto pronto)? Então é lead, sem leitura. `null` = não veio (ou não deu para ver: é orgânico). */
+async function triarAnuncio(unit: UnidadeMinima, leadId: number, deps: DepsDoCadastro): Promise<Triagem | null> {
+  const anuncio = await deps.anuncioDoLead(unit, leadId).catch((err) => {
+    logger.warn({ err: String(err), leadId, unit: unit.slug }, 'cadastro-todo-lead: não consegui ler o cartão para ver o anúncio — trato como orgânico');
+    return null;
+  });
+  if (veioDeAnuncio(anuncio)) {
+    return { acao: 'cadastrar', origem: 'anuncio', motivo: `lead novo — veio de anúncio (${resumoDaOrigem(anuncio!)})` };
+  }
+  // WhatsApp Lite: o Kommo não recebe o anúncio, mas a 1ª mensagem é o texto pronto dele (chave `origem-texto-pronto`, só LIGADA).
+  const pelaFrase = await deps.anuncioPelaFrase?.(unit, leadId).catch((err) => {
+    logger.warn({ err: String(err), leadId, unit: unit.slug }, 'cadastro-todo-lead: não consegui conferir o texto pronto do anúncio — trato como orgânico');
+    return null;
+  });
+  if (pelaFrase) {
+    return { acao: 'cadastrar', origem: 'anuncio', motivo: `lead novo — veio de anúncio (a conversa abre com o texto pronto «${pelaFrase.texto.slice(0, 80)}» → ${pelaFrase.origem})` };
+  }
+  return null;
+}
+
+/** A leitura da IA deste lead; duas mensagens em rajada dividem UMA leitura. */
+async function lerComDedupe(unit: UnidadeMinima, leadId: number, deps: DepsDoCadastro): Promise<Triagem> {
+  const chave = `${unit.id}|${leadId}`;
+  const emCurso = leiturasEmCurso.get(chave);
+  if (emCurso) return await emCurso;
+  const p = lerAConversa(unit, leadId, deps).finally(() => leiturasEmCurso.delete(chave));
+  leiturasEmCurso.set(chave, p);
+  return await p;
 }
 
 /**
@@ -453,13 +466,16 @@ async function triarPrimeiroContato(
   unit: UnidadeMinima,
   leadId: number,
   deps: DepsDoCadastro,
-  ctx: { telefone: string | null; legado: DecisaoDeCadastro; escreve: boolean },
+  ctx: { telefone: string | null; legado: DecisaoDeCadastro },
 ): Promise<Triagem> {
   const padrao: Triagem = { acao: 'cadastrar', origem: 'primeiro-contato', motivo: 'primeiro contato real do paciente com a unidade — lead novo na franquia' };
   const chave = estadoTriagemDoPrimeiroContato(unit.slug);
   if (chave === 'desligado') return padrao;
   try {
-    let lida: Triagem | null = null;
+    // Anúncio é lead, sempre — antes do nome e sem leitura (um homônimo do profissional que clicou no anúncio é paciente).
+    const doAnuncio = await triarAnuncio(unit, leadId, deps);
+    if (doAnuncio) return doAnuncio;
+    let lida: Triagem;
     const profissional = await deps.profissionalComEsteNome?.(unit, leadId).catch((err) => {
       logger.warn({ err: String(err), leadId, unit: unit.slug }, 'cadastro-todo-lead: não consegui conferir o nome contra a escala da unidade — sigo para a leitura da IA');
       return null;
@@ -467,13 +483,19 @@ async function triarPrimeiroContato(
     if (profissional) {
       lida = { acao: 'nao-lead', porNome: true, motivo: 'o nome do contato é o de um profissional da escala da unidade (equipe, não paciente)' };
     } else {
-      const t = await triarOrigem(unit, leadId, deps);
-      if (t.acao === 'nao-lead') lida = t;
-      else if (t.acao === 'cadastrar') return t; // anúncio (sem leitura) ou a IA viu interesse real
-      else return { ...padrao, motivo: `${padrao.motivo} (a IA não barrou: ${t.motivo})`, leituras: t.leituras }; // dúvida ou falha da IA: cadastra como sempre
+      const t = await lerComDedupe(unit, leadId, deps);
+      if (t.acao === 'cadastrar') return t; // a IA viu interesse real
+      if (t.acao !== 'nao-lead') {
+        // Dúvida ou falha da IA: cadastra como sempre. Falha é alarme (a triagem parou de proteger e ninguém vê): aviso uma vez por lead.
+        if (t.falhou && !jaLogado(`${unit.id}|${leadId}|pc-ia-falhou`)) {
+          logger.warn({ leadId, unit: unit.slug, estado: chave, motivo: t.motivo }, 'cadastro-todo-lead: a IA não conseguiu ler o 1º contato — cadastrei como sempre (a triagem do 1º contato não está protegendo)');
+        }
+        return { ...padrao, motivo: `${padrao.motivo} (a IA não barrou: ${t.motivo})`, leituras: t.leituras, falhou: t.falhou };
+      }
+      lida = t;
     }
-    // Seco com o 1º contato ESCREVENDO: cadastra de verdade (como hoje) e só registra o que a chave nova barraria.
-    if (chave === 'seco' && ctx.escreve) {
+    // Seco: cadastra como hoje (ou, com o 1º contato em "só no papel", a regra de 26/09 decide) e só registra, na lista da chave nova, o que ela barraria.
+    if (chave === 'seco') {
       registrarDecisao(unit, leadId, 'seco', lida, ctx.telefone, ctx.legado, ID_AUTOMACAO_PRIMEIRO_CONTATO_TRIAGEM);
       return padrao;
     }
@@ -620,7 +642,7 @@ export async function decidirCadastroDoLead(
     // Quem agendou já deixou de ser dúvida: segue como segue hoje, sem gastar a leitura.
     // 1º contato (27/11): sem a leitura da IA — quem passou nas travas de cima é lead. Com a chave `primeiro-contato-triagem` (03/12), só sai quem a IA/o nome da equipe diz claramente que não é.
     if (triagem.acao === 'cadastrar' && !legado.criar) {
-      triagem = pc.vale ? await triarPrimeiroContato(unit, leadId, deps, { telefone, legado, escreve: pc.escreve }) : await triarOrigem(unit, leadId, deps);
+      triagem = pc.vale ? await triarPrimeiroContato(unit, leadId, deps, { telefone, legado }) : await triarOrigem(unit, leadId, deps);
     }
     registrarDecisao(unit, leadId, estado, triagem, telefone, legado, pc.vale && !pc.escreve ? ID_AUTOMACAO_PRIMEIRO_CONTATO : ID_AUTOMACAO);
 

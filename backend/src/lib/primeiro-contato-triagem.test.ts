@@ -17,7 +17,6 @@ import {
 } from './cadastro-todo-lead.js';
 import { verificarCatalogo, automacaoPorId } from './automacoes.js';
 import type { DecisaoDaIa } from './cadastro-triagem-ia.js';
-import type { AnuncioDeOrigem } from '../agent/anuncio-de-origem.js';
 
 const OLIMPIA = { id: 'u-olimpia', slug: 'doutor-hernia-olimpia' };
 const PACIENTE = '5517988887777';
@@ -28,7 +27,7 @@ const ESCALA = [{ inicio: '07:00', fim: '19:00', idStaff: 980, nome: 'Dr. Mateus
 interface Opcoes {
   veredito?: DecisaoDaIa | 'lanca';
   falas?: string[];
-  anuncio?: AnuncioDeOrigem | null;
+  anuncio?: { titulo: string; anuncio: string; campanha: string; plataforma: string; origem: string } | null;
   contato?: string | null;
   escala?: unknown;
 }
@@ -208,10 +207,46 @@ test('chave nova LIGADA sem a chave do 1º contato: não faz nada (vale a regra 
   assert.deepEqual(d.chamadas, []);
 });
 
+test('LIGADA: homônimo do profissional que veio de ANÚNCIO é paciente — o anúncio vale antes do nome, sem leitura', async () => {
+  ligar('ligado', 'ligado');
+  const d = deps({ contato: 'Mateus Massoneto', anuncio: { titulo: 'Hérnia de disco', anuncio: 'AD 1', campanha: 'Hernia Olimpia', plataforma: 'Facebook', origem: 'Meta-Facebook' } });
+  const r = await decidir(d);
+  assert.equal(r.criar, true);
+  assert.ok(!d.chamadas.includes('nome') && !d.chamadas.includes('ia'));
+});
+
+test('1º contato em "só no papel" + chave nova em "só no papel": o "barraria" cai na lista da chave nova e nada é criado', async () => {
+  ligar('seco', 'seco');
+  const r = await decidir(deps());
+  assert.deepEqual(r, SEM_AGENDAR);
+  assert.ok(simulacoes.some((x) => x.automacao === 'primeiro-contato-triagem' && x.valor === 'nao-lead-pela-ia'));
+});
+
+test('LIGADA: a IA que falha cadastra E avisa (warn) uma vez por lead — a triagem parada não pode ficar invisível', async () => {
+  ligar('ligado', 'ligado');
+  mock.restoreAll();
+  const avisos: string[] = [];
+  mock.method(logger, 'info', (() => undefined) as never);
+  mock.method(logger, 'warn', ((_o: unknown, msg?: string) => { avisos.push(String(msg)); }) as never);
+  const d = deps({ veredito: { decisao: 'duvida', motivo: 'a IA não respondeu', falhou: true } });
+  const leadId = 777;
+  for (let i = 0; i < 2; i++) assert.equal((await decidirCadastroDoLead({ unit: OLIMPIA, leadId, legado: SEM_AGENDAR }, d)).criar, true);
+  assert.equal(avisos.filter((m) => /a triagem do 1º contato não está protegendo/.test(m)).length, 1);
+});
+
+test('LIGADA: falha ao conferir o nome não derruba nada — segue para a IA', async () => {
+  ligar('ligado', 'ligado');
+  const d = { ...deps(), async profissionalComEsteNome(): Promise<string | null> { throw new Error('banco fora'); } };
+  const r = await decidir(d);
+  assert.equal(r.criar, false, 'a IA ainda barra o fornecedor');
+  assert.ok(d.chamadas.includes('ia'));
+});
+
 test('profissionalPeloNome: igualdade de palavras sem título, acento nem ordem; nunca por 1 palavra nem por subconjunto', () => {
   assert.equal(profissionalPeloNome('MATEUS MASSONETO', ESCALA), 'Dr. Mateus Massoneto');
   assert.equal(profissionalPeloNome('Dr Massoneto, Mateus', ESCALA), 'Dr. Mateus Massoneto');
   assert.equal(profissionalPeloNome('Mateus', ESCALA), null, 'um nome só não prova nada');
+  assert.equal(profissionalPeloNome('Maria Maria', [{ inicio: '07:00', fim: '19:00', idStaff: 3, nome: 'Dra. Maria Maria' }]), null, 'palavra repetida não faz 2 palavras');
   assert.equal(profissionalPeloNome('Mateus Massoneto Junior', ESCALA), null, 'mais palavras = pode ser outra pessoa');
   assert.equal(profissionalPeloNome('Mateus Silva', ESCALA), null);
   assert.equal(profissionalPeloNome(null, ESCALA), null);
