@@ -112,6 +112,8 @@ const schema = z.object({
   CADASTRO_TODO_LEAD_SLUGS: z.string().optional(),
   /** Cadastrar TODO lead no 1º contato, sem triagem pela IA e com origem IA SOFIA (27/11/2026) — nasce desligada; a tela manda (csv; `*` = todas). */
   CADASTRO_LEAD_PRIMEIRO_CONTATO_SLUGS: z.string().optional(),
+  /** Triagem (IA + nome da equipe) dentro do cadastro no 1º contato: barra só o "não é lead" claro (03/12/2026) — nasce desligada; a tela manda (csv; `*` = todas). */
+  PRIMEIRO_CONTATO_TRIAGEM_SLUGS: z.string().optional(),
   /** Telefones da rede (csv, número completo; compara pelos últimos 8 dígitos) que a IA nunca cadastra na franquia. */
   NUMEROS_INTERNOS: z.string().optional(),
   /** Regras de 16/10/2026 do casamento cartão × paciente e da jornada (csv; `*` = todas; vazio = desligado — a tela manda). */
