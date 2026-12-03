@@ -56,8 +56,8 @@ export interface PacienteNaFranquia {
 
 /** «SERGIO SOARES RODRIGUES» → «Sergio». Só letras (o texto vai para o prompt); nome ilegível ou de 1 letra = null. */
 export function primeiroNomeDoCadastro(nome: string | null | undefined): string | null {
-  const primeiro = (nome ?? '').trim().split(/\s+/)[0] ?? '';
-  const limpo = primeiro.replace(/[^\p{L}]/gu, '').slice(0, 30);
+  // separa em qualquer não-letra: «ANA-CLARA SOUZA» → «Ana» (quem diz «Ana» ou «Ana Clara» bate; «Anaclara» não bateria com ninguém)
+  const limpo = ((nome ?? '').split(/[^\p{L}]+/u).find((t) => t.length > 0) ?? '').slice(0, 30);
   if (limpo.length < 2) return null;
   return limpo.charAt(0).toLocaleUpperCase('pt-BR') + limpo.slice(1).toLocaleLowerCase('pt-BR');
 }
@@ -227,10 +227,17 @@ export async function pacienteNaFranquiaPeloTelefone(
   if (falhou && Date.now() - falhou < TTL_FALHA_MS) return null;
   const voando = emVoo.get(k);
   if (voando) return voando;
+  // O acerto entra no cache de DENTRO da busca: se a franquia responder depois do teto, o resultado tardio não se perde (o próximo turno o usa).
+  const guardar = (valor: PacienteNaFranquia | null): PacienteNaFranquia | null => {
+    if (cache.size >= MAX_ENTRADAS) cache.clear();
+    cache.set(k, { em: Date.now(), valor });
+    return valor;
+  };
   const busca = comTimeout((async (): Promise<PacienteNaFranquia | null> => {
     const resposta = await (deps.indice ?? consultarIndice)(unit.id, chave);
     const idClient = resposta.entradas.find((e) => e.origem === 'paciente' && e.id)?.id ?? null;
-    if (!idClient) return null; // «não achei» vale com ou sem índice fresco: a Sofia segue como hoje
+    // «não achei» só fica em cache com o índice FRESCO: índice ainda carregando (chave recém-ligada) ou vencido não prova que o telefone não é de paciente.
+    if (!idClient) return resposta.fresco ? guardar(null) : null;
     let ficha: (Pick<SpineClientDetail, 'schedules' | 'treatments'> & { name?: string | null }) | null;
     if (deps.ficha) ficha = await deps.ficha(idClient);
     else {
@@ -238,15 +245,10 @@ export async function pacienteNaFranquiaPeloTelefone(
       if (!r.ok) throw new FalhaDaFranquia(`getClient(${idClient}): ${r.error ?? 'falhou'}`);
       ficha = r.data?.client ?? null; // cadastro apagado/fundido na franquia: «não achei» vale e fica no cache, como na busca por nome
     }
-    if (!ficha) return null;
+    if (!ficha) return guardar(null);
     const agora = instanteNoFuso((deps.agora ?? (() => new Date()))(), fusoDaUnidade(unit));
-    return { ...resumirPaciente(idClient, ficha.schedules, ficha.treatments, agora), peloTelefone: true, primeiroNome: primeiroNomeDoCadastro(ficha.name) };
+    return guardar({ ...resumirPaciente(idClient, ficha.schedules, ficha.treatments, agora), peloTelefone: true, primeiroNome: primeiroNomeDoCadastro(ficha.name) });
   })(), deps.timeoutMs ?? TIMEOUT_FRANQUIA_MS)
-    .then((valor) => {
-      if (cache.size >= MAX_ENTRADAS) cache.clear();
-      cache.set(k, { em: Date.now(), valor });
-      return valor;
-    })
     .catch((err) => {
       logger.warn({ err: String(err), unit: unit.slug, leadId }, 'paciente-na-franquia: busca pelo telefone falhou ou estourou o tempo — sem bloco');
       if (falhas.size >= MAX_ENTRADAS) falhas.clear();

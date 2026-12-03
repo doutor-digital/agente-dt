@@ -2414,7 +2414,7 @@ export function renderPacienteDoTelefone(p: PacienteNaFranquia): string {
     const com = p.proximo.especialista ? `, com ${p.proximo.especialista}` : '';
     linhas.push(nome
       ? `- Há cadastro com este telefone com ${rotuloCategoria(p.proximo.categoria)} marcada em **${porExtenso(p.proximo.quando)}**${com}.`
-      : '- Há cadastro com este telefone com consulta marcada (dia, hora e fisioterapeuta NÃO estão aqui: só a equipe da clínica confirma).');
+      : `- Há cadastro com este telefone com ${rotuloCategoria(p.proximo.categoria)} marcada (dia, hora e fisioterapeuta NÃO estão aqui: só a equipe da clínica confirma).`);
   }
   if (nome) linhas.push(`- Primeiro nome no cadastro: **${nome}**. É SÓ para você conferir: NUNCA escreva este nome para o paciente, antes nem depois de ele dizer o dele.`);
   linhas.push(
@@ -3324,9 +3324,14 @@ async function loadComposeInput(input: {
     const modo = estadoConsultaPeloTelefone(input.unit.slug);
     if (modo !== 'desligado') {
       agendarIndice(input.unit); // o índice só é carregado nas unidades com alguma automação que o usa ligada: esta chave também o pede
-      const achado = await pacienteNaFranquiaPeloTelefone(input.unit, input.leadId, telefone).catch(() => null);
-      if (achado && modo === 'ligado') pacienteFranquia = achado;
-      else if (achado && !nadaADizer(achado)) logger.info({ unit: input.unit.slug, leadId: input.leadId, proximo: !!achado.proximo, atendido: !!achado.ultimaConsultaAtendida, emTratamento: achado.emTratamento }, 'consulta-pelo-telefone (seco): acharia cadastro com este telefone — o prompt segue como hoje');
+      const busca = pacienteNaFranquiaPeloTelefone(input.unit, input.leadId, telefone).catch(() => null);
+      if (modo === 'ligado') pacienteFranquia = await busca;
+      else {
+        // «seco» NÃO segura a resposta: a leitura roda por fora (o prompt não muda, então esperar por ela seria latência sem efeito) e só anota no log.
+        void busca.then((achado) => {
+          if (achado && !nadaADizer(achado)) logger.info({ unit: input.unit.slug, leadId: input.leadId, proximo: !!achado.proximo, atendido: !!achado.ultimaConsultaAtendida, emTratamento: achado.emTratamento }, 'consulta-pelo-telefone (seco): acharia cadastro com este telefone — o prompt segue como hoje');
+        });
+      }
     }
   }
 
