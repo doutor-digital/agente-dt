@@ -86,7 +86,7 @@ export type MotivoDeRecusa =
   | 'cancelamento-na-descricao';
 
 /** O que a equipe lê: curto, sem jargão. Usado no grupo e na nota do cartão. */
-export const TEXTO_DO_MOTIVO: Readonly<Record<MotivoDeRecusa | 'sem-cartao' | 'nome-nao-bate' | 'cartao-adiante' | 'conflito-tramitacao' | 'modelo' | 'meta-recusou' | 'incerto', string>> = {
+export const TEXTO_DO_MOTIVO: Readonly<Record<MotivoDeRecusa | 'nome-duvidoso' | 'nome-nao-bate' | 'cartao-adiante' | 'cartao-adiante-outro-nome' | 'conflito-tramitacao' | 'modelo' | 'meta-recusou' | 'incerto', string>> = {
   'sem-telefone': 'sem telefone',
   'telefone-invalido': 'telefone inválido (não é celular com DDD)',
   'telefones-diferentes': 'mais de um telefone na descrição',
@@ -94,11 +94,12 @@ export const TEXTO_DO_MOTIVO: Readonly<Record<MotivoDeRecusa | 'sem-cartao' | 'n
   'sem-modalidade': 'sem modalidade (remoto ou presencial)',
   'modalidade-incerta': 'modalidade não clara',
   'modalidade-ambigua': 'remoto e presencial ao mesmo tempo',
-  'sem-cartao': 'cartão não achado',
+  'nome-duvidoso': 'sem cartão aberto no Kommo e o nome do título não está claro',
   'nome-nao-bate': 'nome do Tramitação não bate com o do cartão',
   'conflito-tramitacao': 'duas análises para o mesmo cliente no Tramitação: confira',
   'cancelamento-na-descricao': 'a descrição fala em cancelamento/falta — confira',
-  'cartao-adiante': 'o cartão já passou da análise (Compareceu ou Contrato)',
+  'cartao-adiante': 'o cliente já tem cartão adiante da análise (Compareceu, Contrato, ganho ou em outro funil)',
+  'cartao-adiante-outro-nome': 'o telefone tem cartão ganho ou de outro funil com outro nome: confira',
   modelo: 'modelo não aprovado',
   'meta-recusou': 'a Meta recusou o envio',
   incerto: 'não sei se saiu (a Meta não respondeu)',
@@ -433,24 +434,54 @@ export function notaNaoEnviada(a: AnaliseLida, cfg: ConfigDaUnidade, motivos: st
 /** Palavras do nome, sem acento e em minúsculo ("Maria de Jesus" → maria, de, jesus). */
 const palavrasDoNome = (n: string): string[] => SEM_ACENTO(n).toLowerCase().split(/[^a-z]+/).filter((t) => t.length >= 2);
 
-const TITULOS = ['dr', 'dra', 'sr', 'sra'];
+const TITULOS = ['dr', 'dra', 'doutor', 'doutora', 'sr', 'sra', 'srta', 'senhor', 'senhora', 'seu', 'dona'];
 const primeiroNome = (n: string | null | undefined): string | null => palavrasDoNome(n ?? '').find((t) => !TITULOS.includes(t)) ?? null;
+
+/**
+ * Títulos genéricos que a equipe digita no lugar do nome ("Paciente nova", "Retorno", "Cliente"): não são nome de ninguém. Comparados com o
+ * PRIMEIRO nome do título (sem acento, minúsculo). Um cartão chamado "Paciente nova" não pode "bater" com um título "Paciente nova": seriam duas
+ * pessoas diferentes.
+ */
+export const NOMES_GENERICOS: ReadonlySet<string> = new Set([
+  'paciente', 'pacientes', 'cliente', 'clientes', 'lead', 'leads', 'contato', 'pessoa', 'nova', 'novo', 'novas', 'novos', 'retorno', 'retornos',
+  'reuniao', 'consulta', 'analise', 'atendimento', 'avaliacao', 'agendamento', 'remarcacao', 'remarcada', 'remarcado', 'cancelada', 'cancelado',
+  'teste', 'sem', 'nome', 'definir', 'desconhecido', 'desconhecida', 'whatsapp', 'zap', 'ligacao', 'viabilidade', 'duvida', 'outro', 'outra',
+  // papéis e parentescos no lugar do nome ("Esposa do Carlos", "Filho", "Particular"): a pessoa do título não é quem recebe a mensagem
+  'esposa', 'esposo', 'marido', 'mulher', 'mae', 'pai', 'filho', 'filha', 'irmao', 'sogra', 'sogro', 'genro', 'cunhado', 'cunhada', 'tio', 'tia', 'avo',
+  'neto', 'neta', 'parente', 'familiar', 'amigo', 'amiga', 'responsavel', 'particular', 'convenio', 'orcamento', 'contrato', 'processo',
+]);
+
+/** O primeiro nome do título é uma pessoa de verdade (não um título genérico como "Paciente nova")? */
+const primeiroNomeDePessoa = (n: string | null | undefined): string | null => {
+  const p = primeiroNome(n);
+  return p !== null && !NOMES_GENERICOS.has(p) ? p : null;
+};
 
 /**
  * O nome do título (`Maria Silva`) bate com o do cartão ou o do contato? O PRIMEIRO nome do título tem de ser IGUAL ao PRIMEIRO nome de algum deles
  * (sem acento, sem diferença de maiúscula; nome do meio não conta). Prefixo NÃO vale: "Maria" não bate com "Mariana" (a filha no telefone da mãe é
  * exatamente o caso que esta conferência existe para barrar); apelido ("Dani") não bate com "Daniela" e cai no aviso do grupo, onde a equipe resolve.
- * Sem nome no título ou sem nada para comparar = não bate: na dúvida, não envia.
+ * Sem nome no título, com título genérico ("Paciente nova") ou sem nada para comparar = não bate: na dúvida, não envia.
  */
 export function nomeBate(nomeDoTitulo: string, nomes: ReadonlyArray<string | null | undefined>): boolean {
-  const primeiro = primeiroNome(nomeDoTitulo);
+  const primeiro = primeiroNomeDePessoa(nomeDoTitulo);
   return primeiro !== null && nomes.some((n) => primeiroNome(n) === primeiro);
+}
+
+/**
+ * O nome do título é claro o bastante para confirmar SEM cartão aberto? Sem cartão aberto não há contra o que conferir o nome (o filtro mãe/filha do
+ * telefone de família), então o título tem de trazer um primeiro nome legível (letras, sem número nem "?" no meio) e que não seja um título genérico
+ * ("Paciente nova", "Retorno") — na dúvida, não envia.
+ */
+export function nomeClaro(nomeDoTitulo: string | null | undefined): boolean {
+  return primeiroNomeDePessoa(nomeDoTitulo) !== null && !/[\d?]/.test(nomeDoTitulo ?? '');
 }
 
 /** WhatsApp quebra com *, _ e ~ no meio do nome. */
 const limpoParaZap = (s: string): string => s.replace(/[*_~`]/g, '').replace(/\s+/g, ' ').trim();
 
-export type DesfechoDoAviso = { enviada: true } | { enviada: false; motivos: string[] };
+/** `semCartao`: o cliente não tem cartão ABERTO no funil. 'nenhum' = nem cartão fechado; 'so-perdido' = só tem cartão perdido (cliente antigo que voltou). */
+export type DesfechoDoAviso = { enviada: true; semCartao?: 'nenhum' | 'so-perdido' } | { enviada: false; motivos: string[] };
 
 /**
  * O aviso do GRUPO da equipe, uma mensagem por análise. Sai também quando a confirmação NÃO saiu: é aí que a equipe precisa agir.
@@ -460,6 +491,6 @@ export function avisoDoGrupo(a: AnaliseLida, cfg: Pick<ConfigDaUnidade, 'fuso'>,
   const { data, hora } = dataEHora(a.inicio, cfg.fuso);
   const modo = a.modalidade === 'presencial' ? 'Presencial' : a.modalidade === 'online' ? 'Online' : 'Modalidade não informada';
   const linha1 = [`📅 *${remarcada ? 'Análise remarcada' : 'Análise agendada'}* — ${limpoParaZap(a.nome) || 'sem nome'}`, `${data} às ${hora}`, modo, ...(a.doutor ? [a.doutor] : [])].join(' · ');
-  const linha2 = d.enviada ? '✅ Confirmação enviada ao cliente pelo WhatsApp' : `⚠️ Confirmação NÃO enviada: ${d.motivos.join('; ')}`;
+  const linha2 = d.enviada ? `✅ Confirmação enviada ao cliente pelo WhatsApp${d.semCartao === 'so-perdido' ? ' (cliente sem cartão aberto: só tem cartão perdido no Kommo)' : d.semCartao ? ' (cliente sem cartão no Kommo)' : ''}` : `⚠️ Confirmação NÃO enviada: ${d.motivos.join('; ')}`;
   return `${linha1}\n${linha2}`;
 }

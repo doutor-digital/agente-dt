@@ -404,3 +404,50 @@ test('01/12 Tramitação 1667: telefone colado do WhatsApp (marcas invisíveis d
     assert.deepEqual(l.analise.recusas, []);
   }
 });
+
+test('aviso do grupo: enviada sem cartão diz que o cliente está sem cartão no Kommo; só cartão perdido diz isso, não «sem cartão»', () => {
+  assert.equal(
+    A.avisoDoGrupo(analise(), CFG, { enviada: true, semCartao: 'nenhum' }).split('\n')[1],
+    '✅ Confirmação enviada ao cliente pelo WhatsApp (cliente sem cartão no Kommo)',
+  );
+  assert.equal(
+    A.avisoDoGrupo(analise(), CFG, { enviada: true, semCartao: 'so-perdido' }).split('\n')[1],
+    '✅ Confirmação enviada ao cliente pelo WhatsApp (cliente sem cartão aberto: só tem cartão perdido no Kommo)',
+  );
+  assert.equal(A.avisoDoGrupo(analise(), CFG, { enviada: true }).split('\n')[1], '✅ Confirmação enviada ao cliente pelo WhatsApp');
+});
+
+test('nome claro (confirmar sem cartão): primeiro nome legível, sem número nem "?"', () => {
+  assert.equal(A.nomeClaro('Luzilene Mendes Silva'), true);
+  assert.equal(A.nomeClaro('Dra Maria'), true);
+  for (const duvidoso of ['', '   ', '2ª análise', 'Maria ???', 'Maria 2', null, undefined]) assert.equal(A.nomeClaro(duvidoso), false, String(duvidoso));
+});
+
+test('nome claro: título genérico no lugar do nome («Paciente nova», «Retorno») NÃO é nome de ninguém', () => {
+  for (const generico of ['Paciente nova', 'paciente Nova', 'Retorno', 'Retorno Maria', 'Cliente', 'Novo cliente', 'Dra Paciente', 'Reunião', 'Análise', 'Consulta Maria', 'Sem nome', 'Lead', 'Esposa do Carlos', 'Filho', 'Mãe', 'Particular', 'Convênio']) {
+    assert.equal(A.nomeClaro(generico), false, generico);
+  }
+  for (const nome of ['Maria Retorno', 'Paula Nova', 'Dra Maria Souza', 'Luzilene Mendes Silva']) assert.equal(A.nomeClaro(nome), true, nome);
+  assert.ok(A.NOMES_GENERICOS.has('paciente') && A.NOMES_GENERICOS.has('retorno') && A.NOMES_GENERICOS.has('nova'));
+});
+
+test('nome bate: título genérico nunca bate com cartão de mesmo nome genérico (seriam pessoas diferentes)', () => {
+  assert.equal(A.nomeBate('Paciente nova', ['Paciente Nova']), false);
+  assert.equal(A.nomeBate('Retorno', ['Retorno']), false);
+  assert.equal(A.nomeBate('Maria Retorno', ['Maria']), true);
+});
+
+test('títulos de tratamento (Dona, Seu, Senhor(a), Doutor(a)) não são o primeiro nome', () => {
+  assert.equal(A.nomeBate('Dona Maria Souza', ['Maria']), true);
+  assert.equal(A.nomeBate('Seu João', ['João Silva']), true);
+  assert.equal(A.nomeBate('Senhora Ana', ['Ana']), true);
+  assert.equal(A.nomeBate('Doutor Pedro Lima', ['Pedro']), true);
+  assert.equal(A.nomeBate('Doutora Carla', ['Carla Dias']), true);
+  assert.equal(A.nomeClaro('Dona Maria'), true);
+  assert.equal(A.nomeClaro('Senhor'), false);
+  assert.equal(A.nomeClaro('Dona'), false);
+});
+
+test('motivo novo: telefone com cartão ganho/de outro funil com outro nome', () => {
+  assert.equal(A.motivo('cartao-adiante-outro-nome').texto, 'o telefone tem cartão ganho ou de outro funil com outro nome: confira');
+});
