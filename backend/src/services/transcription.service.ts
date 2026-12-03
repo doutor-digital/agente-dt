@@ -106,8 +106,10 @@ export async function transcribeAudio(
           break;
         }
         tentativas.push({ modelo: outro, falha: t.falha });
-        // Saldo/chave que aparecer no meio do caminho é o erro que vale: o chamador manda o áudio para a equipe (falha nossa), não pede ao paciente que escreva.
-        if (t.erro instanceof FalhaDeTranscricao && t.erro.estrutural) throw t.erro;
+        // SALDO/cota que aparecer no meio do caminho é o erro que vale: o chamador manda o áudio para a equipe (falha nossa), não pede ao paciente que escreva.
+        // 401/403 da RESERVA não é saldo: costuma ser «projeto sem acesso a este modelo». A chave principal funcionou, então a reserva só falhou:
+        // o áudio segue como inaudível, com o rastro «tentei também» (rotulá-lo «saldo/chave» mandaria à equipe um áudio que não era problema de saldo).
+        if (t.erro instanceof FalhaDeTranscricao && t.erro.saldo) throw t.erro;
         if (!t.retentavel) break;
       }
     }

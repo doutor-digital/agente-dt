@@ -126,6 +126,29 @@ test('saldo que aparece NA RETENTATIVA é o erro que sobe: falha nossa, o áudio
   assert.deepEqual(modelosChamados, ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe']);
 });
 
+test('a RESERVA recusada por acesso (403 «projeto sem acesso ao modelo») ou chave (401) NÃO é saldo: segue inaudível, com o rastro «tentei também»', async () => {
+  for (const status of [403, 401]) {
+    modelosChamados = [];
+    respostas = {
+      'gpt-4o-mini-transcribe': { text: CIRILICO },
+      'gpt-4o-transcribe': { status, body: { error: { message: 'Project does not have access to model gpt-4o-transcribe', code: 'model_not_found' } } },
+    };
+    await assert.rejects(
+      () => transcribeAudio(UNIT, 'https://exemplo.invalid/a.ogg'),
+      (e: unknown) => !(e instanceof FalhaDeTranscricao) && /^Transcrição ininteligível \(alfabeto não-latino\) \(tentei também: gpt-4o-transcribe: Transcrição recusada pela OpenAI \(\d{3} /.test((e as Error).message),
+      String(status),
+    );
+    assert.deepEqual(modelosChamados, ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe']);
+  }
+});
+
+test('a RESERVA sem cota (insufficient_quota) ou billing_hard_limit continua subindo como saldo', async () => {
+  for (const corpo of [QUOTA, { status: 429, body: { error: { type: 'billing_hard_limit_reached', message: 'Billing hard limit has been reached' } } }]) {
+    respostas = { 'gpt-4o-mini-transcribe': { text: CIRILICO }, 'gpt-4o-transcribe': corpo };
+    await assert.rejects(() => transcribeAudio(UNIT, 'https://exemplo.invalid/a.ogg'), (e: unknown) => e instanceof FalhaDeTranscricao && e.estrutural && e.saldo);
+  }
+});
+
 test('a retentativa pede temperatura 0; a chamada principal segue como sempre foi (sem temperatura)', async () => {
   respostas['gpt-4o-mini-transcribe'] = { text: CIRILICO };
   respostas['gpt-4o-transcribe'] = { text: 'oi, tudo bem com você' };
