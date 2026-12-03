@@ -10,11 +10,10 @@
  * Só REGISTRAM: convenio-sem-lista (a unidade não tem lista) e sem-proximo-passo (passa a barrar com a etapa da conversa, PR 4).
  */
 import { reservaSemMarcar, blocoDaConsulta, marcasDoQuando } from './reserva-sem-marcar.js';
-import { RESPOSTA_QUE_MARCA } from '../lib/comprovante-pix.js';
 import { avaliarChamadaFinal } from './cta-final.js';
 import { afirmaConfirmacao } from './confirmacao-so-com-crm.js';
 import { normalizar } from '../lib/prometeu-sem-marcar.js';
-import { horariosDoResultado, type FatosDoTurno } from './fatos-do-turno.js';
+import { horariosDoResultado, marcadaEmTurnoAnterior, type FatosDoTurno } from './fatos-do-turno.js';
 import type { RespostaEstruturada } from './responder-tool.js';
 
 export type MotivoDaValidacao =
@@ -66,17 +65,6 @@ export interface EntradaDaValidacao {
 }
 
 // ── marcação sem consulta no CRM ────────────────────────────────────────────────────────────────────────────────────────
-/** A consulta já foi marcada em turno ANTERIOR do thread (a última marcação/cancelamento decide): o «Consulta marcada…» da ferramenta é prova. */
-function marcadaEmTurnoAnterior(resultados: readonly string[]): boolean {
-  let marcada = false;
-  for (const r of resultados) {
-    const t = String(r ?? '').trim();
-    if (RESPOSTA_QUE_MARCA.test(t)) marcada = true;
-    else if (/^Consulta de .+ cancelada/.test(t)) marcada = false;
-  }
-  return marcada;
-}
-
 function checarMarcacao(e: EntradaDaValidacao): Achado | null {
   const marcouAgora = !!e.fatos?.marcouNoCrm || marcadaEmTurnoAnterior(e.resultadosDeFerramentas);
   const consultasValidas: string[] = [];
