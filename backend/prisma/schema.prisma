@@ -1021,6 +1021,7 @@ model ExecutionStep {
 
   @@unique([traceId, sequence])
   @@index([traceId])
+  @@index([createdAt])
   @@map("execution_steps")
 }
 

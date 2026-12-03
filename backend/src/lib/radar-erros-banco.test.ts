@@ -1,5 +1,6 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
 import { prisma } from './prisma.js';
 import { CATEGORIAS, CATEGORIAS_DE_PASSO, indexar } from './radar-erros.js';
 import type { EstadoAlerta, EstadoStore } from './vigia-rede.js';
@@ -326,5 +327,51 @@ describe('radar-erros-banco: saída', () => {
     } finally {
       f.restaurar();
     }
+  });
+});
+
+describe('radar-erros-banco: leitura dos passos parte dos passos da janela (57014 em 03/12/2026)', () => {
+  let fake: ReturnType<typeof falsoBanco>;
+  beforeEach(() => esquecerOCache());
+  afterEach(() => fake?.restaurar());
+
+  /** O trecho do SQL de um passo: sem espaços repetidos, para a asserção não depender de recuo. */
+  const compacto = (sql: string) => sql.replace(/\s+/g, ' ');
+
+  it('os passos: CTE MATERIALIZED filtrado pela janela de created_at e pelo padrão, e só então o join com os traces', async () => {
+    fake = falsoBanco(() => []);
+    await lerPassos(new Date('2026-12-02T12:00:00Z'), 144);
+    const sql = compacto(fake.chamadas[0].sql);
+    // a janela e o padrão estão DENTRO do CTE, antes de qualquer join (o plano parte do índice de created_at dos passos)
+    assert.match(sql, /p AS MATERIALIZED \( SELECT s\.trace_id, s\.title, s\.created_at FROM execution_steps s CROSS JOIN t WHERE s\.created_at >= t\.agora - \(\?::int \* interval '1 hour'\) AND s\.created_at <= t\.agora AND s\.title ~\* \? \)/);
+    assert.ok(sql.indexOf('execution_traces e') > sql.indexOf('AND s.title ~* ?'), 'o join com os traces vem depois do filtro');
+    // semântica mantida: só kommo_chat; manual só nos ALERTA; a 1ª categoria que pega, na ordem
+    assert.match(sql, /e\.channel = 'kommo_chat' OR \(e\.channel = 'manual' AND s\.title ~ '\^ALERTA'\)/);
+    assert.match(sql, /e\.created_at >= t\.agora - \(\?::int \* interval '1 hour'\) - interval '1 day'/);
+    assert.match(sql, /WITH ORDINALITY AS q\(id, pat, ord\) WHERE s\.title ~\* q\.pat ORDER BY q\.ord LIMIT 1/);
+  });
+
+  it('o denominador de repasses ("Handoff carimbado") também parte dos passos da janela', async () => {
+    fake = falsoBanco(() => []);
+    await lerRadar(new Date('2026-12-02T12:00:00Z'));
+    const sql = fake.chamadas.map((c) => compacto(c.sql)).find((s) => /Handoff carimbado/.test(s)) ?? '';
+    assert.match(sql, /p AS MATERIALIZED \( SELECT s\.trace_id, s\.created_at FROM execution_steps s CROSS JOIN t WHERE s\.created_at >= .* AND s\.title ~\* '\^Handoff carimbado' \)/);
+  });
+
+  it('o índice de created_at dos passos está no schema e na migration (idempotente, uma instrução só, CONCURRENTLY)', () => {
+    const schema = readFileSync(new URL('../../prisma/schema.prisma', import.meta.url), 'utf8');
+    const modelo = /model ExecutionStep \{[\s\S]*?\n\}/.exec(schema)?.[0] ?? '';
+    assert.match(modelo, /@@index\(\[createdAt\]\)/);
+    const dir = new URL('../../prisma/migrations/', import.meta.url);
+    const pasta = readdirSync(dir).find((n) => n.endsWith('_execution_steps_created_at_idx'));
+    assert.ok(pasta, 'migration do índice');
+    const sql = readFileSync(new URL(`${pasta}/migration.sql`, dir), 'utf8')
+      .split('\n')
+      .filter((l) => !l.trim().startsWith('--'))
+      .join('\n')
+      .trim();
+    // CONCURRENTLY não roda dentro de transação: tem de ser a única instrução do arquivo
+    assert.equal(sql.split(';').filter((x) => x.trim()).length, 1);
+    assert.match(sql, /^CREATE INDEX CONCURRENTLY IF NOT EXISTS "execution_steps_created_at_idx" ON "execution_steps"\("created_at"\);$/);
   });
 });
