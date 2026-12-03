@@ -1805,6 +1805,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     quandoVazio: 'desligado',
     arquivo: 'src/controllers/extensao.controller.ts',
   },
+  {
+    id: 'capi-whatsapp',
+    chave: 'CAPI_WHATSAPP_SLUGS',
+    nome: 'Sinal para o anúncio pelos botões da extensão (CAPI)',
+    oQueFaz:
+      'Quando a recepção aperta «Lead qualificado» ou «Agendou» no painel da extensão do WhatsApp Web, manda UM evento para a Meta (Conversions API for Business Messaging: LeadSubmitted e Purchase) ligado ao anúncio de onde a conversa veio (ctwa_clid), no lugar da etiqueta Lead/Pago que a agência pede que a clínica ponha à mão no app. «Só no papel» não chama a Meta nem para descobrir o dataset: registra e loga «enviaria evento X para a conversa Y (anúncio Z)».',
+    pegadinha:
+      'Só conversa de anúncio «Clique para o WhatsApp» com ctwa_clid guardado (Parauapebas: o servidor guarda o do Kapso); lead orgânico não gera evento e o botão não grava nada. UM evento por conversa e botão (a Meta não deduplica este caminho; tempo esgotado sem resposta fica «incerto» e não repete). Unidade que já etiqueta à mão: marque etiquetaManual na CAPI_WHATSAPP_CONFIG (JSON por unidade: datasetId, eventoLead, eventoAgendou, valor, etiquetaManual, conviveComChatwootCapi) para não contar em dobro. ATENÇÃO, DOIS ESCRITORES: o chatwoot-capi já manda AddToCart/InitiateCheckout/Purchase quando a etapa muda; o botão «Agendou» (Purchase, como pede a agência) NÃO envia enquanto o chatwoot-capi estiver ativo na unidade, a menos que a configuração tenha conviveComChatwootCapi:true — senão a Meta recebe Purchase no agendamento E de novo no fechamento. Purchase exige valor na configuração. Usa o mesmo token de anúncios da unidade (META_ADS_TOKEN_<SUFIXO>). Não mexe em etapa nem escreve no CRM.',
+    risco: 'manda-dado-externo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/capi-whatsapp.ts',
+  },
 ] as const;
 
 const PORCHAVE = new Map(AUTOMACOES.map((a) => [a.chave, a]));

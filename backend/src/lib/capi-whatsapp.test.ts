@@ -1,0 +1,441 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  EVENTO_PADRAO,
+  REGRA_DO_SINAL,
+  REGRA_DO_SINAL_SECO,
+  _limparRecusasParaTeste,
+  configDoSinal,
+  mensagemDoSinal,
+  montarEventoDoSinal,
+  registrarSinal,
+  sinaisDaConversa,
+  TIPOS_DE_SINAL,
+  type ArmazemDeSinais,
+  type ConfigDoSinal,
+  type DepsDoSinal,
+  type ResultadoDoSinal,
+} from './capi-whatsapp.js';
+import type { PortaDaMeta, ResultadoDaMeta } from './chatwoot-capi.js';
+import type { Estado } from './automacoes-estado.js';
+
+const AGORA = new Date('2026-12-03T15:00:00Z');
+const WABA = '2146287749563217';
+const CLID = 'AfXyz_clid-do-anuncio-123';
+
+function armazemEmMemoria(): ArmazemDeSinais & { linhas_: Array<{ caixa: number; conversa: number; regra: string; modo: string }>; ordem: string[] } {
+  const linhas_: Array<{ caixa: number; conversa: number; regra: string; modo: string }> = [];
+  const ordem: string[] = [];
+  return {
+    linhas_,
+    ordem,
+    async linhas(caixa, conversa) {
+      return linhas_.filter((l) => l.caixa === caixa && l.conversa === conversa).map((l) => ({ regra: l.regra, modo: l.modo, criadoEm: AGORA }));
+    },
+    async registrar(caixa, conversa, regra, modo) {
+      if (linhas_.some((l) => l.caixa === caixa && l.conversa === conversa && l.regra === regra)) return false;
+      linhas_.push({ caixa, conversa, regra, modo });
+      ordem.push(`registrar:${regra}`);
+      return true;
+    },
+    async modoDaLinha(caixa, conversa, regra) {
+      return linhas_.find((l) => l.caixa === caixa && l.conversa === conversa && l.regra === regra)?.modo ?? null;
+    },
+    async desfazer(caixa, conversa, regra) {
+      const i = linhas_.findIndex((l) => l.caixa === caixa && l.conversa === conversa && l.regra === regra);
+      if (i >= 0) linhas_.splice(i, 1);
+      ordem.push(`desfazer:${regra}`);
+    },
+    async marcar(caixa, conversa, regra, modo) {
+      const l = linhas_.find((x) => x.caixa === caixa && x.conversa === conversa && x.regra === regra);
+      if (l) l.modo = modo;
+    },
+  };
+}
+
+interface Montagem {
+  deps: DepsDoSinal;
+  armazem: ReturnType<typeof armazemEmMemoria>;
+  enviados: Array<{ dataset: string; token: string; evento: Record<string, any> }>;
+  datasets: string[];
+  resposta: { atual: ResultadoDaMeta };
+  cfg: ConfigDoSinal;
+  estado: { v: Estado };
+  capi: { v: Estado };
+  clique: { v: { ctwaClid: string; anuncio: string | null } | null };
+  token: { v: string | null };
+}
+
+function montar(over: Partial<ConfigDoSinal> = {}): Montagem {
+  _limparRecusasParaTeste(); // o disjuntor de token recusado é estado do módulo: cada teste começa limpo
+  const armazem = armazemEmMemoria();
+  const enviados: Montagem['enviados'] = [];
+  const datasets: string[] = [];
+  const resposta = { atual: { tipo: 'ok' } as ResultadoDaMeta };
+  const cfg: ConfigDoSinal = { datasetId: '999000111', etiquetaManual: false, eventos: { ...EVENTO_PADRAO }, valor: 350, conviveComChatwootCapi: false, ...over };
+  const estado = { v: 'ligado' as Estado };
+  const capi = { v: 'desligado' as Estado };
+  const clique = { v: { ctwaClid: CLID, anuncio: 'ad-77' } as Montagem['clique']['v'] };
+  const token = { v: 'TOKEN-SECRETO-DA-META' as string | null };
+  const meta: PortaDaMeta = {
+    async dataset(waba) {
+      datasets.push(waba);
+      return '555666777';
+    },
+    async enviar(dataset, tk, evento) {
+      armazem.ordem.push('meta');
+      enviados.push({ dataset, token: tk, evento: evento as Record<string, any> });
+      return resposta.atual;
+    },
+  };
+  const deps: DepsDoSinal = {
+    armazem,
+    meta,
+    estado: () => estado.v,
+    estadoDoChatwootCapi: () => capi.v,
+    config: () => cfg,
+    token: () => token.v,
+    clique: async () => clique.v,
+    agora: () => AGORA,
+  };
+  return { deps, armazem, enviados, datasets, resposta, cfg, estado, capi, clique, token };
+}
+
+const clicar = (m: Montagem, tipo: 'lead_qualificado' | 'agendou', conversa = 11) => registrarSinal(m.deps, { slug: 'doutor-hernia-parauapebas', caixa: 3, conversa, tipo, waba: WABA });
+
+describe('configuração por unidade', () => {
+  it('sem configuração: nada configurado (sem dataset, sem valor) e os nomes de evento do combinado com a agência', () => {
+    const c = configDoSinal('x', {});
+    assert.deepEqual(c, { datasetId: null, etiquetaManual: false, eventos: { lead_qualificado: 'LeadSubmitted', agendou: 'Purchase' }, valor: null, conviveComChatwootCapi: false });
+  });
+  it('JSON quebrado, campo inválido e unidade de outra: cai no padrão seguro', () => {
+    assert.equal(configDoSinal('x', { CAPI_WHATSAPP_CONFIG: '{quebrado' }).datasetId, null);
+    const e = { CAPI_WHATSAPP_CONFIG: JSON.stringify({ x: { datasetId: 'abc', eventoAgendou: 'Qualquer', valor: -5, etiquetaManual: 'sim' }, y: { datasetId: '123456' } }) };
+    const c = configDoSinal('x', e);
+    assert.deepEqual([c.datasetId, c.eventos.agendou, c.valor, c.etiquetaManual], [null, 'Purchase', null, false]);
+    assert.equal(configDoSinal('z', e).datasetId, null, 'a configuração de y não vale para z');
+  });
+  it('lê datasetId, eventos, valor e etiquetaManual válidos', () => {
+    const e = { CAPI_WHATSAPP_CONFIG: JSON.stringify({ x: { datasetId: '123456', eventoLead: 'LeadSubmitted', eventoAgendou: 'AddToCart', valor: 350.5, etiquetaManual: true, conviveComChatwootCapi: true } }) };
+    assert.deepEqual(configDoSinal('x', e), { datasetId: '123456', etiquetaManual: true, eventos: { lead_qualificado: 'LeadSubmitted', agendou: 'AddToCart' }, valor: 350.5, conviveComChatwootCapi: true });
+  });
+});
+
+describe('o corpo do evento (Conversions API for Business Messaging)', () => {
+  const base = { caixa: 3, conversa: 11, eventTime: 1796310000, waba: WABA, ctwaClid: CLID, valor: 350 };
+  it('LeadSubmitted: exatamente o formato pedido, com ctwa_clid e WABA SEM hash e sem dado do paciente', () => {
+    const e = montarEventoDoSinal({ ...base, evento: 'LeadSubmitted', tipo: 'lead_qualificado' });
+    assert.deepEqual(e, {
+      event_name: 'LeadSubmitted',
+      event_time: 1796310000,
+      event_id: 'sinal-3-11-lead_qualificado',
+      action_source: 'business_messaging',
+      messaging_channel: 'whatsapp',
+      user_data: { whatsapp_business_account_id: WABA, ctwa_clid: CLID },
+    });
+  });
+  it('Purchase leva currency e value; os outros não', () => {
+    const p = montarEventoDoSinal({ ...base, evento: 'Purchase', tipo: 'agendou' });
+    assert.deepEqual(p.custom_data, { currency: 'BRL', value: 350 });
+    assert.equal(p.event_id, 'sinal-3-11-agendou');
+    assert.equal(montarEventoDoSinal({ ...base, evento: 'LeadSubmitted', tipo: 'lead_qualificado' }).custom_data, undefined);
+  });
+});
+
+describe('o botão, em cada modo', () => {
+  it('DESLIGADO (o nascimento): não olha nada, não grava, não chama a Meta', async () => {
+    const m = montar();
+    m.estado.v = 'desligado';
+    assert.deepEqual(await clicar(m, 'agendou'), { tipo: 'desligado' });
+    assert.equal(m.armazem.linhas_.length, 0);
+    assert.equal(m.enviados.length, 0);
+    assert.equal(m.datasets.length, 0);
+  });
+
+  it('SECO: registra «enviaria» UMA vez e NÃO chama a Meta (nem para descobrir o dataset)', async () => {
+    const m = montar({ datasetId: null }); // sem dataset: ligado teria que perguntar à Meta; seco não pode
+    m.estado.v = 'seco';
+    for (let i = 0; i < 3; i++) assert.deepEqual(await clicar(m, 'lead_qualificado'), { tipo: 'seco', evento: 'LeadSubmitted' });
+    assert.equal(m.enviados.length, 0);
+    assert.equal(m.datasets.length, 0, 'o seco não consulta nem o dataset');
+    assert.deepEqual(m.armazem.linhas_.map((l) => l.regra), [REGRA_DO_SINAL_SECO('lead_qualificado')], 'uma linha de seco, nenhuma linha de «enviado»');
+  });
+
+  it('SECO sem clique de anúncio não grava nada', async () => {
+    const m = montar();
+    m.estado.v = 'seco';
+    m.clique.v = null;
+    assert.deepEqual(await clicar(m, 'lead_qualificado'), { tipo: 'sem_clique' });
+    assert.equal(m.armazem.linhas_.length, 0);
+  });
+
+  it('LIGADO: manda o evento ao dataset da configuração com o token da unidade', async () => {
+    const m = montar();
+    assert.deepEqual(await clicar(m, 'lead_qualificado'), { tipo: 'enviado', evento: 'LeadSubmitted' });
+    assert.equal(m.enviados.length, 1);
+    assert.equal(m.enviados[0]!.dataset, '999000111');
+    assert.equal(m.enviados[0]!.token, 'TOKEN-SECRETO-DA-META');
+    assert.equal(m.enviados[0]!.evento.user_data.ctwa_clid, CLID);
+    assert.equal(m.datasets.length, 0, 'dataset da configuração: não pergunta à Meta');
+  });
+
+  it('LIGADO sem datasetId na configuração: descobre pela WABA da caixa', async () => {
+    const m = montar({ datasetId: null });
+    await clicar(m, 'lead_qualificado');
+    assert.deepEqual(m.datasets, [WABA]);
+    assert.equal(m.enviados[0]!.dataset, '555666777');
+  });
+
+  it('UM evento por conversa e botão: o segundo clique não chama a Meta', async () => {
+    const m = montar();
+    await clicar(m, 'lead_qualificado');
+    assert.deepEqual(await clicar(m, 'lead_qualificado'), { tipo: 'ja_enviado' });
+    assert.equal(m.enviados.length, 1);
+    // o outro botão e outra conversa são eventos próprios
+    assert.equal((await clicar(m, 'agendou')).tipo, 'enviado');
+    assert.equal((await clicar(m, 'lead_qualificado', 12)).tipo, 'enviado');
+    assert.equal(m.enviados.length, 3);
+  });
+
+  it('dois cliques SIMULTÂNEOS (ou duas cópias do servidor) mandam UM evento só', async () => {
+    const m = montar();
+    const [a, b] = await Promise.all([clicar(m, 'lead_qualificado'), clicar(m, 'lead_qualificado')]);
+    assert.equal(m.enviados.length, 1);
+    assert.deepEqual([a.tipo, b.tipo].sort(), ['enviado', 'ja_enviado']);
+  });
+
+  it('a linha é gravada ANTES de chamar a Meta', async () => {
+    const m = montar();
+    await clicar(m, 'lead_qualificado');
+    assert.deepEqual(m.armazem.ordem, [`registrar:${REGRA_DO_SINAL('lead_qualificado')}`, 'meta']);
+  });
+
+  it('a Meta recusou ou caiu: desfaz a linha e o botão pode ser apertado de novo', async () => {
+    const m = montar();
+    for (const tipo of ['transitorio', 'recusou'] as const) {
+      m.resposta.atual = { tipo, detalhe: 'x' };
+      assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'falhou', tipo);
+      assert.equal(m.armazem.linhas_.length, 0, `${tipo}: sem linha`);
+    }
+    m.resposta.atual = { tipo: 'ok' };
+    assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'enviado');
+  });
+
+  it('a Meta recusa o TOKEN/permissão: a 1ª tentativa vai, as seguintes (5 min) NÃO chamam a Meta; passado o prazo tenta de novo', async () => {
+    _limparRecusasParaTeste();
+    const m = montar();
+    let agora = AGORA.getTime();
+    m.deps.agora = () => new Date(agora);
+    m.resposta.atual = { tipo: 'config', detalhe: 'token' };
+    assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'sem_config');
+    assert.equal(m.armazem.linhas_.length, 0, 'sem linha: o botão continua valendo');
+    for (let i = 0; i < 5; i++) assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'sem_config');
+    assert.equal(m.enviados.length, 1, 'só a primeira chegou à Meta');
+    agora += 6 * 60_000;
+    m.resposta.atual = { tipo: 'ok' };
+    assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'enviado');
+    _limparRecusasParaTeste();
+  });
+
+  it('sem dataset configurado e o token recusado na consulta da WABA: o 1º clique consulta, os seguintes (5 min) NÃO batem na Meta', async () => {
+    const m = montar({ datasetId: null });
+    let consultas = 0;
+    m.deps.meta = { dataset: async () => { consultas++; throw new Error('Meta 401'); }, enviar: async () => ({ tipo: 'ok' }) };
+    for (let i = 0; i < 6; i++) assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'sem_config');
+    assert.equal(consultas, 1);
+  });
+
+  it('o dataset fixo da unidade (META_DATASET_ID_<SUFIXO>, o do chatwoot-capi) vale quando a configuração do botão não traz o seu: não consulta a WABA', async () => {
+    const m = montar({ datasetId: null });
+    m.deps.datasetDaUnidade = () => '777888999';
+    assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'enviado');
+    assert.equal(m.enviados[0]!.dataset, '777888999');
+    assert.deepEqual(m.datasets, []);
+  });
+
+  it('o token só é lido quando vai MESMO à Meta (desligado e seco não gastam a consulta)', async () => {
+    const m = montar();
+    let leituras = 0;
+    m.deps.token = () => { leituras++; return 'T'; };
+    m.estado.v = 'desligado';
+    await clicar(m, 'lead_qualificado');
+    m.estado.v = 'seco';
+    await clicar(m, 'lead_qualificado');
+    assert.equal(leituras, 0);
+    m.estado.v = 'ligado';
+    await clicar(m, 'lead_qualificado');
+    assert.equal(leituras, 1);
+  });
+
+  it('«incerto» devolve o aviso certo no 2º clique e o log diz qual linha apagar para liberar o botão', async () => {
+    const m = montar();
+    m.resposta.atual = { tipo: 'incerto', detalhe: 'tempo esgotado' };
+    await clicar(m, 'lead_qualificado');
+    assert.deepEqual(await clicar(m, 'lead_qualificado'), { tipo: 'incerto' });
+    assert.equal(m.armazem.linhas_[0]!.regra, REGRA_DO_SINAL('lead_qualificado'));
+  });
+
+  it('tempo esgotado SEM resposta: pode ter ido, então fica «incerto» e NÃO repete', async () => {
+    const m = montar();
+    m.resposta.atual = { tipo: 'incerto', detalhe: 'tempo esgotado' };
+    assert.deepEqual(await clicar(m, 'lead_qualificado'), { tipo: 'incerto' });
+    m.resposta.atual = { tipo: 'ok' };
+    // o segundo clique continua dizendo a verdade («sem resposta»), não «já enviado»
+    assert.deepEqual(await clicar(m, 'lead_qualificado'), { tipo: 'incerto' });
+    assert.equal(m.enviados.length, 1);
+    assert.equal(m.armazem.linhas_[0]!.modo, 'incerto');
+  });
+
+  it('a Meta recusou e o banco falhou ao soltar a trava: devolve «falhou» (não explode em erro de CRM) e a trava fica — nunca duplica', async () => {
+    const m = montar();
+    m.resposta.atual = { tipo: 'recusou', detalhe: '400' };
+    m.armazem.desfazer = async () => {
+      throw new Error('banco caiu');
+    };
+    assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'falhou');
+    m.resposta.atual = { tipo: 'ok' };
+    assert.deepEqual(await clicar(m, 'lead_qualificado'), { tipo: 'ja_enviado' });
+    assert.equal(m.enviados.length, 1);
+  });
+
+  it('sem ctwa_clid (lead orgânico): não manda e NÃO grava — se o clique aparecer depois, o botão ainda vale', async () => {
+    const m = montar();
+    m.clique.v = null;
+    assert.deepEqual(await clicar(m, 'lead_qualificado'), { tipo: 'sem_clique' });
+    assert.equal(m.armazem.linhas_.length, 0);
+    m.clique.v = { ctwaClid: CLID, anuncio: null };
+    assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'enviado');
+  });
+
+  it('unidade que etiqueta à mão: não envia (nem consulta o clique)', async () => {
+    const m = montar({ etiquetaManual: true });
+    let perguntou = false;
+    m.deps.clique = async () => { perguntou = true; return m.clique.v; };
+    assert.deepEqual(await clicar(m, 'agendou'), { tipo: 'etiqueta_manual' });
+    assert.equal(perguntou, false);
+    assert.equal(m.enviados.length, 0);
+  });
+
+  it('sem token da Meta, ou sem dataset e sem WABA: não envia e não grava (a falta de configuração não gasta o botão)', async () => {
+    const m = montar();
+    m.token.v = null;
+    assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'sem_config');
+    m.token.v = 'T';
+    const semWaba = await registrarSinal(m.deps, { slug: 's', caixa: 3, conversa: 11, tipo: 'lead_qualificado', waba: null });
+    assert.equal(semWaba.tipo, 'sem_config');
+    const m2 = montar({ datasetId: null });
+    m2.deps.meta = { dataset: async () => { throw new Error('Meta 403'); }, enviar: async () => ({ tipo: 'ok' }) };
+    assert.equal((await clicar(m2, 'lead_qualificado')).tipo, 'sem_config');
+    assert.equal(m.armazem.linhas_.length + m2.armazem.linhas_.length, 0);
+    assert.equal(m.enviados.length + m2.enviados.length, 0);
+  });
+
+  it('Purchase sem valor na configuração: não envia (não inventamos preço)', async () => {
+    const m = montar({ valor: null });
+    assert.equal((await clicar(m, 'agendou')).tipo, 'sem_config');
+    assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'enviado', 'o LeadSubmitted não precisa de valor');
+  });
+});
+
+describe('DOIS ESCRITORES do mesmo evento: o chatwoot-capi já manda AddToCart/InitiateCheckout/Purchase', () => {
+  const CRM = 'capi:Purchase';
+  const comCrm = (modo: string) => {
+    const m = montar({ conviveComChatwootCapi: true });
+    m.capi.v = 'ligado';
+    m.armazem.linhas_.push({ caixa: 3, conversa: 11, regra: CRM, modo });
+    return m;
+  };
+
+  it('convivendo: se o ciclo do chatwoot-capi JÁ mandou (ou ficou incerto) o Purchase desta conversa, o botão não manda o segundo e solta a própria trava', async () => {
+    for (const [modo, esperado] of [['enviado', { tipo: 'ja_enviado' }], ['incerto', { tipo: 'incerto' }], ['botao', { tipo: 'ja_enviado' }]] as const) {
+      const m = comCrm(modo);
+      assert.deepEqual(await clicar(m, 'agendou'), esperado, modo);
+      assert.equal(m.enviados.length, 0, `${modo}: nada à Meta`);
+      assert.deepEqual(m.armazem.linhas_.map((l) => l.regra), [CRM], `${modo}: só a linha do CRM; a do botão foi solta`);
+    }
+    const lead = comCrm('enviado');
+    assert.equal((await clicar(lead, 'lead_qualificado')).tipo, 'enviado', 'LeadSubmitted nunca conflita');
+  });
+
+  it('o ciclo do CRM encerrou o evento SEM mandar (sem clique / expirou): o botão, que tem o clique, manda', async () => {
+    for (const modo of ['sem-clique', 'expirou']) {
+      const m = comCrm(modo);
+      assert.equal((await clicar(m, 'agendou')).tipo, 'enviado', modo);
+      assert.equal(m.enviados.length, 1);
+    }
+  });
+
+  it('UMA TRAVA: o botão reivindica a MESMA linha capi:Purchase do chatwoot-capi ANTES de chamar a Meta; se a Meta recusa, solta as duas', async () => {
+    const m = montar({ conviveComChatwootCapi: true });
+    m.capi.v = 'ligado';
+    assert.equal((await clicar(m, 'agendou')).tipo, 'enviado');
+    assert.deepEqual(m.armazem.ordem, [`registrar:${REGRA_DO_SINAL('agendou')}`, `registrar:${CRM}`, 'meta']);
+    assert.equal(m.armazem.linhas_.find((l) => l.regra === CRM)?.modo, 'botao');
+    const n = montar({ conviveComChatwootCapi: true });
+    n.capi.v = 'ligado';
+    n.resposta.atual = { tipo: 'recusou', detalhe: '400' };
+    assert.equal((await clicar(n, 'agendou')).tipo, 'falhou');
+    assert.equal(n.armazem.linhas_.length, 0, 'as duas linhas soltas: o botão e o CRM podem tentar de novo');
+    // Meta sem resposta: as duas ficam «incerto» (nenhum dos dois repete)
+    const o = montar({ conviveComChatwootCapi: true });
+    o.capi.v = 'ligado';
+    o.resposta.atual = { tipo: 'incerto', detalhe: 'tempo' };
+    assert.equal((await clicar(o, 'agendou')).tipo, 'incerto');
+    assert.deepEqual(o.armazem.linhas_.map((l) => l.modo), ['incerto', 'incerto']);
+  });
+
+  it('«Agendou» (Purchase) NÃO envia enquanto o chatwoot-capi está ligado ou em seco na unidade', async () => {
+    for (const capi of ['ligado', 'seco'] as const) {
+      const m = montar();
+      m.capi.v = capi;
+      assert.deepEqual(await clicar(m, 'agendou'), { tipo: 'conflito_com_chatwoot_capi', evento: 'Purchase' }, capi);
+      assert.equal(m.enviados.length, 0);
+      assert.equal(m.armazem.linhas_.length, 0);
+    }
+  });
+  it('LeadSubmitted nunca conflita (o chatwoot-capi não o manda)', async () => {
+    const m = montar();
+    m.capi.v = 'ligado';
+    assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'enviado');
+  });
+  it('com chatwoot-capi desligado, ou com conviveComChatwootCapi:true (decisão explícita), «Agendou» envia', async () => {
+    const a = montar();
+    a.capi.v = 'desligado';
+    assert.equal((await clicar(a, 'agendou')).tipo, 'enviado');
+    const b = montar({ conviveComChatwootCapi: true });
+    b.capi.v = 'ligado';
+    assert.equal((await clicar(b, 'agendou')).tipo, 'enviado');
+  });
+  it('mapear «Agendou» para AddToCart também conflita (é o mesmo evento do chatwoot-capi)', async () => {
+    const m = montar({ eventos: { lead_qualificado: 'LeadSubmitted', agendou: 'AddToCart' } });
+    m.capi.v = 'ligado';
+    assert.deepEqual(await clicar(m, 'agendou'), { tipo: 'conflito_com_chatwoot_capi', evento: 'AddToCart' });
+  });
+});
+
+describe('o estado para o painel', () => {
+  it('os botões só aparecem com a chave ligada/seco e unidade que não marca à mão; mostra o que já foi feito', async () => {
+    const m = montar();
+    m.estado.v = 'seco';
+    await clicar(m, 'lead_qualificado');
+    const s = await sinaisDaConversa(m.deps, 'x', 3, 11);
+    assert.deepEqual(s, { disponivel: true, modo: 'seco', lead_qualificado: 'seco', agendou: null });
+    m.estado.v = 'ligado';
+    await clicar(m, 'lead_qualificado');
+    assert.equal((await sinaisDaConversa(m.deps, 'x', 3, 11)).lead_qualificado, 'enviado');
+    m.estado.v = 'desligado';
+    assert.equal((await sinaisDaConversa(m.deps, 'x', 3, 11)).disponivel, false);
+    const manual = montar({ etiquetaManual: true });
+    assert.equal((await sinaisDaConversa(manual.deps, 'x', 3, 11)).disponivel, false);
+  });
+  it('toda resposta tem texto para a recepção, sem jargão da Meta', () => {
+    const todos: ResultadoDoSinal[] = [
+      { tipo: 'enviado', evento: 'Purchase' }, { tipo: 'seco', evento: 'Purchase' }, { tipo: 'ja_enviado' }, { tipo: 'incerto' }, { tipo: 'desligado' }, { tipo: 'etiqueta_manual' },
+      { tipo: 'sem_clique' }, { tipo: 'conflito_com_chatwoot_capi', evento: 'Purchase' }, { tipo: 'sem_config', motivo: 'x' }, { tipo: 'falhou', detalhe: 'x' },
+    ];
+    for (const r of todos) for (const t of TIPOS_DE_SINAL) {
+      const msg = mensagemDoSinal(r, t);
+      assert.ok(msg.length > 15 && !/ctwa|dataset|token|Purchase|LeadSubmitted|undefined/i.test(msg), msg);
+    }
+  });
+});

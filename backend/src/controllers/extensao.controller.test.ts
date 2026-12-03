@@ -20,6 +20,7 @@ const conv = (id: number, inbox: number, extra: Partial<ConversaCw> = {}): Conve
 interface Montagem {
   deps: DepsDaExtensao;
   pausas: Array<{ id: number; lista: string[] }>;
+  sinais: Array<{ caixa: number; conversa: number; tipo: string }>;
   logins: string[];
   chaves: Record<string, 'ligado' | 'seco' | 'desligado'>;
   armazem: ReturnType<typeof armazemEmMemoria>;
@@ -29,6 +30,7 @@ function montar(): Montagem {
   const armazem = armazemEmMemoria();
   const pausas: Array<{ id: number; lista: string[] }> = [];
   const logins: string[] = [];
+  const sinais: Array<{ caixa: number; conversa: number; tipo: string }> = [];
   const chaves: Montagem['chaves'] = { 'clinica-a': 'ligado', 'clinica-b': 'ligado' };
   const conversas = new Map<number, ConversaCw>([
     [11, conv(11, 3)],
@@ -75,8 +77,13 @@ function montar(): Montagem {
     // as caixas por unidade: A = 3, B = 5 (histórico fica de fora)
     caixas: (slug) => ({ vale: new Set(slug === 'clinica-a' ? [3] : [5]) }),
     contaDividida: () => false,
+    sinal: async ({ caixa, conversa, tipo }) => {
+      sinais.push({ caixa, conversa, tipo });
+      return { tipo: 'seco', evento: 'LeadSubmitted' };
+    },
+    sinais: async () => ({ disponivel: true, modo: 'seco', lead_qualificado: null, agendou: null }),
   };
-  return { deps, pausas, logins, chaves, armazem };
+  return { deps, pausas, sinais, logins, chaves, armazem };
 }
 
 function pedido(o: { corpo?: unknown; token?: string; origin?: string; ip?: string; query?: Record<string, string> } = {}): Request {
@@ -367,7 +374,53 @@ describe('cartão e pausa (token preso à unidade)', () => {
 
   it('a extensão não expõe rota que envie mensagem: o controller só tem estas funções', () => {
     const nomes = Object.keys(criarExtensao(montar().deps)).sort();
-    assert.deepEqual(nomes, ['conversa', 'eu', 'listarTokens', 'login', 'logout', 'pausar', 'religar', 'revogarDoEmail', 'revogarToken', 'saude', 'soDaExtensao']);
+    assert.deepEqual(nomes, ['conversa', 'eu', 'listarTokens', 'login', 'logout', 'pausar', 'religar', 'revogarDoEmail', 'revogarToken', 'saude', 'sinal', 'soDaExtensao']);
+  });
+});
+
+describe('botões «Lead qualificado» e «Agendou»', () => {
+  it('passa a CAIXA da conversa do CRM (nunca a do pedido) e devolve a mensagem para a recepção', async () => {
+    const m = montar();
+    const token = await entrar(m);
+    const res = resposta();
+    await criarExtensao(m.deps).sinal(pedido({ token, corpo: { conversa: 11, tipo: 'lead_qualificado', caixa: 5 } }), R(res));
+    assert.equal(res.codigo, 200);
+    assert.equal(res.corpo.resultado, 'seco');
+    assert.match(res.corpo.mensagem, /modo teste/);
+    assert.deepEqual(m.sinais, [{ caixa: 3, conversa: 11, tipo: 'lead_qualificado' }]);
+  });
+  it('LGPD: conversa de OUTRA clínica = 404 e nenhum evento; tipo desconhecido = 400', async () => {
+    const m = montar();
+    const token = await entrar(m);
+    const ex = criarExtensao(m.deps);
+    const outra = resposta();
+    await ex.sinal(pedido({ token, corpo: { conversa: 12, tipo: 'agendou' } }), R(outra));
+    assert.equal(outra.codigo, 404);
+    const ruim = resposta();
+    await ex.sinal(pedido({ token, corpo: { conversa: 11, tipo: 'comprou' } }), R(ruim));
+    assert.equal(ruim.codigo, 400);
+    const semToken = resposta();
+    await ex.sinal(pedido({ corpo: { conversa: 11, tipo: 'agendou' } }), R(semToken));
+    assert.equal(semToken.codigo, 401);
+    assert.deepEqual(m.sinais, []);
+  });
+  it('o id da conversa que não é número inteiro (true, vazio, lista) NUNCA vira a conversa 1: 404 e nenhum evento', async () => {
+    const m = montar();
+    const token = await entrar(m);
+    const ex = criarExtensao(m.deps);
+    for (const conversa of [true, '', [11], '11abc', 0, -11]) {
+      const res = resposta();
+      await ex.sinal(pedido({ token, corpo: { conversa, tipo: 'agendou' } }), R(res));
+      assert.equal(res.codigo, 404, JSON.stringify(conversa));
+    }
+    assert.deepEqual(m.sinais, []);
+  });
+  it('o cartão traz o estado dos botões', async () => {
+    const m = montar();
+    const token = await entrar(m);
+    const res = resposta();
+    await criarExtensao(m.deps).conversa(pedido({ token, corpo: { telefone: '5594984325883' } }), R(res));
+    assert.deepEqual(res.corpo.sinais, { disponivel: true, modo: 'seco', lead_qualificado: null, agendou: null });
   });
 });
 
