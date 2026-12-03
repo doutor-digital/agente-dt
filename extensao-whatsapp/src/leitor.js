@@ -44,7 +44,11 @@
   }
 
   function mesmoNome(a, b) {
-    return String(a || '').normalize('NFC').toLowerCase() === String(b || '').normalize('NFC').toLowerCase();
+    var x = String(a || '').normalize('NFC').toLowerCase().trim();
+    var y = String(b || '').normalize('NFC').toLowerCase().trim();
+    if (!x || !y) return false;
+    // tolerante a sufixo/truncamento («Maria Souza» × «Maria Souza …»), nunca a nome diferente
+    return x === y || (x.length >= 4 && y.length >= 4 && (x.indexOf(y) === 0 || y.indexOf(x) === 0));
   }
 
   /**

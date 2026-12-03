@@ -63,8 +63,7 @@ describe('painel (a tela)', () => {
     await espera(30);
     assert.equal(t.doc.getElementById('candidatos').hidden, false, 'pergunta de novo');
     assert.equal(t.doc.getElementById('cartao').hidden, true, 'o cartão da primeira Maria saiu');
-    assert.ok(t.pedidos.every((p, i) => i === 0 || p.conversa === 11 || !p.conversa), 'nenhum pedido reaproveitou a escolha só pelo nome');
-    assert.equal(t.pedidos.filter((p) => p.nome === 'Maria' && !p.conversa).length, 2, 'as duas leituras por nome foram ao servidor sem id lembrado');
+    assert.deepEqual(t.pedidos, [{ nome: 'Maria' }, { conversa: 11 }, { nome: 'Maria' }], 'a 2ª Maria foi ao servidor só pelo nome, sem o id da escolha anterior');
   });
 
   it('enquanto o servidor responde, o cartão da conversa anterior não fica na tela e os botões não agem nele', async () => {

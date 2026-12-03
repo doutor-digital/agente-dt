@@ -13,7 +13,9 @@
   window.__ddConteudo = true;
 
   var Leitor = self.DDLeitor;
+  var Seletores = self.DDSeletores;
   var ultima = null;
+  var ultimoCabecalho = null; // o ELEMENTO do cabeçalho da última leitura enviada: trocar de conversa costuma trocar o elemento
   var agendado = null;
   var falhasSeguidas = 0;
 
@@ -40,8 +42,14 @@
 
   function ler() {
     var l = medir();
-    if (!l || Leitor.mesmaLeitura(ultima, l)) return;
+    if (!l) return;
+    // duas conversas com o MESMO nome («Maria» e «Maria») dão a mesma leitura: o que as distingue é o cabeçalho ser outro elemento (a conversa foi remontada).
+    // Só o ELEMENTO é comparado (nunca o conteúdo): errar para o lado de reenviar só faz o painel perguntar de novo.
+    var cab = document.querySelector(Seletores.CABECALHO);
+    var remontou = cab !== ultimoCabecalho;
+    if (Leitor.mesmaLeitura(ultima, l) && !remontou) return;
     ultima = l;
+    ultimoCabecalho = cab;
     enviar(l);
   }
 
@@ -66,7 +74,14 @@
   chrome.runtime.onMessage.addListener(function (msg, _quem, responder) {
     if (msg && msg.tipo === 'ler-agora') {
       var l = medir();
-      if (l) ultima = l;
+      if (l) {
+        ultima = l;
+        ultimoCabecalho = document.querySelector(Seletores.CABECALHO);
+      } else {
+        // a tela está montando: o painel recebe «lendo» AGORA e a leitura boa vem depois por mensagem (releitura agendada; `ultima` zerada para ela não ser tida como repetida)
+        ultima = null;
+        agendar();
+      }
       // leitura ruim ainda sem as 3 seguidas: devolve «lendo» (a tela está montando), NUNCA a conversa anterior — o cartão não pode ser o do paciente que já saiu
       responder(l || { estado: 'lendo' });
     }

@@ -50,6 +50,11 @@ describe('leitor da conversa aberta (camada de seletores)', () => {
     assert.deepEqual(r, { estado: 'ok', nome: 'Equipe da clínica', telefone: null, fonte: 'cabecalho' });
   });
 
+  it('nome do painel com sufixo/truncamento ainda é o mesmo contato (comparação tolerante, nunca a nome diferente)', () => {
+    const r = lerConversa(doc('<div id="main"><header><span dir="auto" title="Maria Souza">Maria Souza</span></header></div><div data-testid="contact-info-drawer"><span dir="auto">Maria Souza 🌸</span><span dir="auto">+55 94 98432-5883</span></div>'));
+    assert.equal(r.telefone, '5594984325883');
+  });
+
   it('troca de conversa com o painel «Dados do contato» ainda aberto da ANTERIOR: o telefone dela NÃO gruda no nome novo', () => {
     const r = lerConversa(doc('<div id="main"><header><span dir="auto" title="Maria Souza">Maria Souza</span></header></div><div data-testid="contact-info-drawer"><span dir="auto">Dados do contato</span><span dir="auto">Joana Lima</span><span dir="auto">+55 11 97777-6666</span></div>'));
     assert.deepEqual(r, { estado: 'ok', nome: 'Maria Souza', telefone: null, fonte: 'cabecalho' });

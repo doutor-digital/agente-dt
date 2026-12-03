@@ -88,6 +88,10 @@ npm test
 
 **Ninguém é avisado por e-mail ou Telegram ainda** (só log): ver "Fora do MVP". O sintoma para a recepção é sempre o mesmo aviso no painel, e a saída (digitar o telefone) funciona sem seletor nenhum.
 
+### Dois pacientes com o mesmo nome
+
+O painel nunca escolhe pelo nome nem lembra a escolha. O cartão mostra o **final do telefone** ao lado do nome (confira com o paciente). O content script reenvia a leitura quando o **elemento** do cabeçalho é remontado (WhatsApp ao abrir outra conversa), mesmo com o mesmo nome. **Não provado no WhatsApp real**: se o WhatsApp reaproveitar o mesmo elemento ao trocar entre duas pessoas de mesmo nome, o painel não percebe a troca; por isso a conferência do final do telefone. Telefone vindo do painel «Dados do contato» só vale se o nome do painel bate com o do cabeçalho (com dois contatos de mesmo nome e o painel ainda aberto da anterior, isso não distingue; mesmo cuidado).
+
 ### Fora do MVP
 
 - Unidades do **Kommo** (o cartão só existe para o CRM novo/Chatwoot; Kommo responde `409`).

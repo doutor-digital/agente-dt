@@ -64,4 +64,28 @@ describe('content script (conteudo.js)', () => {
     assert.equal(r.estado, 'lendo');
     assert.equal(r.nome, undefined);
   });
+
+  it('duas conversas com o MESMO nome: o cabeçalho remontado (outro elemento) manda a leitura de novo; o mesmo elemento atualizado não', async () => {
+    const t = carregar(BOM);
+    const d = t.dom.window.document;
+    assert.equal(t.enviadas.length, 1);
+    d.querySelector('header span').setAttribute('data-x', '1'); // mexe no mesmo elemento
+    await espera(550);
+    assert.equal(t.enviadas.length, 1);
+    const antigo = d.querySelector('header');
+    const novo = antigo.cloneNode(true); // o WhatsApp remonta o cabeçalho ao abrir outra conversa (mesmo nome «Maria Souza»)
+    antigo.replaceWith(novo);
+    await espera(550);
+    assert.equal(t.enviadas.length, 2, 'o painel é avisado: pode ser outra pessoa com o mesmo nome');
+  });
+
+  it('«lendo» não prende o painel: quando a tela termina de montar, a leitura boa chega SOZINHA por mensagem', async () => {
+    const t = carregar(SEM_CABECALHO);
+    assert.equal((await t.perguntar()).estado, 'lendo');
+    t.dom.window.document.getElementById('main').innerHTML = '<header><span dir="auto" title="Maria Souza">Maria Souza</span></header>';
+    await espera(900);
+    const boa = t.enviadas.filter((m) => m.leitura.estado === 'ok');
+    assert.equal(boa.length >= 1, true);
+    assert.equal(boa[boa.length - 1].leitura.nome, 'Maria Souza');
+  });
 });

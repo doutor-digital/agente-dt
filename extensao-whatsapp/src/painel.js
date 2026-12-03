@@ -89,10 +89,10 @@
       if (a.tipo === 'dom_mudou') Api.saude(BASE, sessao.token, l.estado);
       return;
     }
-    buscar({ telefone: l.telefone || undefined, nome: l.nome || undefined }, l);
+    buscar({ telefone: l.telefone || undefined, nome: l.nome || undefined });
   }
 
-  function buscar(corpo, l) {
+  function buscar(corpo) {
     var meu = ++seq;
     el('c-resultado').textContent = '';
     // o cartão da conversa ANTERIOR sai da tela já: enquanto o servidor responde, nenhum botão pode agir sobre o paciente errado
@@ -107,11 +107,11 @@
         aviso('erro', Visao.mensagemDeErro(r.ok ? { status: 502 } : r));
         return mostrar(['aviso', 'manual']);
       }
-      desenhar(r.corpo, l);
+      desenhar(r.corpo);
     });
   }
 
-  function desenhar(c, l) {
+  function desenhar(c) {
     if (c.candidatos && c.candidatos.length) {
       var ul = el('lista-candidatos');
       limpar(ul);
@@ -121,7 +121,7 @@
         b.type = 'button';
         b.textContent = x.nome + (x.telefoneFinal ? ' · final ' + x.telefoneFinal : '');
         b.addEventListener('click', function () {
-          buscar({ conversa: x.conversa }, null);
+          buscar({ conversa: x.conversa });
         });
         li.appendChild(b);
         ul.appendChild(li);
@@ -136,7 +136,8 @@
     }
     var cartao = c.cartao;
     conversaAtual = cartao.conversa.id;
-    el('c-nome').textContent = cartao.contato.nome || 'Contato sem nome';
+    // o final do telefone é a conferência visual de que o cartão é da pessoa certa (dois pacientes com o mesmo nome)
+    el('c-nome').textContent = (cartao.contato.nome || 'Contato sem nome') + (cartao.contato.telefoneFinal ? ' · final ' + cartao.contato.telefoneFinal : '');
     el('c-tipo').textContent = Visao.rotuloDoTipo(c.tipo);
     el('c-etapa').textContent = 'Etapa: ' + (cartao.etapa || 'sem etapa');
     var dl = el('c-dados');
@@ -212,7 +213,7 @@
     el('buscar').addEventListener('click', function () {
       var t = el('f-telefone').value;
       if (!t.trim()) return;
-      buscar({ telefone: t }, null);
+      buscar({ telefone: t });
     });
     el('sair').addEventListener('click', function () {
       var s = sessao;
