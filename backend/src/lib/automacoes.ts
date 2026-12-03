@@ -243,6 +243,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/cutucada-apos-equipe-worker.ts',
   },
   {
+    id: 'ja-e-paciente',
+    chave: 'JA_E_PACIENTE_SLUGS',
+    nome: 'Quem já é paciente não recebe mensagem de lead',
+    oQueFaz:
+      'Uma lista só de «quem não recebe mensagem automática de lead»: o paciente cuja consulta já foi feita (cartão: Atendido/Compareceu), que fechou tratamento, está em tratamento, tem sessão marcada, foi avaliado nos últimos 60 dias (ou teve consulta passada ainda sem baixa) ou teve alta com sessão nos últimos 180 dias (franquia) não recebe a cutucada depois da equipe, o degrau da escada do follow-up (inclusive a cobrança de Pix) nem a reabertura pós-handoff da Sofia. Em «Só no papel», anota na tela «pularia (motivo)» e tudo segue como hoje.',
+    pegadinha:
+      'NASCE DESLIGADA e exige «Só no papel» antes. Falta já baixada como falta NÃO conta (quem faltou continua alvo da régua de falta); consulta atendida ou tratamento fechado no cartão há mais de 60/180 dias também não (volta com dor nova = lead) e consulta futura sozinha também não (a escada de Pix existe para quem acabou de marcar). No follow-up e na reabertura só o CARTÃO é lido (de graça: situação da consulta, compareceu, tratamento fechado); a franquia entra na cutucada, que já a consulta. NÃO cobre as réguas da rotina diária (esquecidos, ex-lead), que têm a conferência própria da franquia, nem a resposta da Sofia a quem escreve num cartão novo (outra chave). Quando bloqueia o follow-up, a conversa leva o motivo «paciente: …» e a escada não volta sozinha. NUNCA liga em Caxias e Petrópolis (recusado em código, mesmo com `*`).',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/ja-e-paciente.ts',
+    foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
+  },
+  {
     id: 'nao-paciente-manual',
     chave: 'NAO_PACIENTE_MANUAL_SLUGS',
     nome: 'Não-paciente marcado pela equipe (funcionário, currículo)',

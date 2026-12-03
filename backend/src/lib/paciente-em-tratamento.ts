@@ -36,10 +36,13 @@ export const TIMEOUT_FRANQUIA_MS = 3000;
 
 /** Status de tratamento na franquia: 44 pendente (fechado, ainda não começou) · 45 em andamento · 46 finalizado. */
 const TRATAMENTO_ATIVO = new Set([44, 45]);
+const TRATAMENTO_FINALIZADO = 46;
 /** Decisão de 14/09: sem sessão futura, só é "em tratamento agora" quem fez sessão nos últimos 30 dias; o resto "parou no meio". */
 export const DIAS_SEM_SESSAO = 30;
 /** Janela da «avaliação recente» (corte de Timbó, 25/11): quem avaliou (ATENDIDO) há até 60 dias e escreve está na negociação, não é lead novo. */
 export const DIAS_AVALIACAO_RECENTE = 60;
+/** A ALTA só segura quem teve sessão nos últimos 180 dias: quem teve alta em 2025 e volta com dor nova é lead de novo. */
+export const DIAS_ALTA_RECENTE = 180;
 /** Avaliação que já passou e ainda está «de pé» (a recepção dá baixa dias depois): só conta por 7 dias — um lead que faltou e ninguém deu
  *  baixa não pode calar a Sofia por 2 meses. Falta e desmarcado nunca contam. */
 export const DIAS_AVALIACAO_SEM_BAIXA = 7;
@@ -59,6 +62,8 @@ export type SinalDaFranquia =
        *  (falta e desmarcado não contam; olha TODAS as consultas passadas, não só a última). Só a unidade que
        *  saiu da Kommo usa (kommo-cortado.ts): lá não há o cartão em COMPARECEU/NEGOCIAÇÃO que segurava a Sofia. */
       avaliacaoRecente?: boolean;
+      /** algum tratamento FINALIZADO (46) na ficha = teve alta. Só a chave `ja-e-paciente` lê; quem abandonou no meio fica em 45 e não entra aqui. */
+      tratamentoFinalizado?: boolean;
     }
   /** o telefone só existe como LEAD na franquia */
   | { tipo: 'lead' }
@@ -130,7 +135,8 @@ export function sinalDaFicha(idClient: number, ficha: Pick<SpineClientDetail, 's
     if (c.idStatus === SPINE_STATUS.ATENDIDO) return idade <= DIAS_AVALIACAO_RECENTE * dia;
     return AVALIACAO_SEM_BAIXA.has(c.idStatus) && idade <= DIAS_AVALIACAO_SEM_BAIXA * dia;
   });
-  return { tipo: 'paciente', idClient, tratamentoAtivo, sessaoFutura, avaliacaoRecente };
+  const tratamentoFinalizado = Number.isFinite(ultima) && agora.getTime() - ultima <= DIAS_ALTA_RECENTE * dia && ficha.treatments.some((t) => t.idStatus === TRATAMENTO_FINALIZADO);
+  return { tipo: 'paciente', idClient, tratamentoAtivo, sessaoFutura, avaliacaoRecente, tratamentoFinalizado };
 }
 
 /** Puro: o que o índice diz do telefone. Paciente vence lead; sem entrada com id utilizável não se afirma nada. */

@@ -16,7 +16,7 @@ import { LIMITE_COBRANCAS_POR_DIA } from './cobrancas-do-dia.js';
 import { CAMPO_UNIDADE } from './unidade-por-canal.js';
 
 // ── banco falso (só o que o «só no papel» grava) ──
-const simulacoes: Array<{ kommoLeadId: number; acao: string; alvo: string; valor: string | null; motivo: string | null }> = [];
+const simulacoes: Array<{ automacao: string; kommoLeadId: number; acao: string; alvo: string; valor: string | null; motivo: string | null }> = [];
 Object.defineProperty(prisma, 'automacaoSimulacao', {
   value: { upsert: async (a: { create: (typeof simulacoes)[number] }) => void simulacoes.push(a.create), deleteMany: async () => ({}) },
   configurable: true,
@@ -707,4 +707,69 @@ test('a pausa com data é consultada só para quem seria cutucado (não uma cons
   const consultados: number[] = [];
   await varrerCutucada(unit(), 'seco', montar({ leadPausadoPorJanela: async (_u, id) => { consultados.push(id); return false; } }));
   assert.deepEqual(consultados, [cartoes[2].lead.id]);
+});
+
+// ─── chave `ja-e-paciente` (Monique, Petrópolis, 16/11/2026: a cutucada no dia seguinte à avaliação) ─────────────────────────────
+
+const { _semearParaTeste, _esquecerOBancoParaTeste } = await import('./automacoes-estado.js');
+const outraUnidade = () => unit({ id: 'u-araguaina', slug: 'doutor-hernia-araguaina', spineEnabled: true, spineToken: 'x' } as Partial<Unit>);
+
+test('JA-E-PACIENTE: cartão Atendido não é cutucado com a chave ligada (e é com a chave desligada: a prova de que o conserto muda o resultado)', async () => {
+  const l = lead({ campos: [{ field_name: '✓ Situação da consulta', value: 'Atendido' }] });
+  cartoes = [{ lead: l, msgs: equipeFalou(3) }];
+  _semearParaTeste([{ slug: 'doutor-hernia-araguaina', automacao: 'ja-e-paciente', estado: 'desligado' }]);
+  const antes = await varrerCutucada(outraUnidade(), 'seco', montar());
+  assert.equal(antes.mandaria, 1, 'sem a chave: o bug — o paciente que já foi atendido receberia a cutucada');
+  _limparMemoriaDaCutucada();
+  simulacoes.length = 0;
+  _semearParaTeste([{ slug: 'doutor-hernia-araguaina', automacao: 'ja-e-paciente', estado: 'ligado' }]);
+  const r = await varrerCutucada(outraUnidade(), 'seco', montar());
+  await aguardar();
+  assert.equal(r.mandaria, 0);
+  assert.equal(r.barrados['ja-e-paciente'], 1);
+  assert.equal(efeitos.textosPedidos, 1, 'só o da primeira varredura: na segunda nem gastou o modelo');
+  _esquecerOBancoParaTeste();
+});
+
+test('JA-E-PACIENTE em «só no papel»: anota «pularia» e a cutucada segue como hoje', async () => {
+  const l = lead({ campos: [{ field_name: '✓ Compareceu', value: true }] });
+  cartoes = [{ lead: l, msgs: equipeFalou(3) }];
+  _semearParaTeste([{ slug: 'doutor-hernia-araguaina', automacao: 'ja-e-paciente', estado: 'seco' }]);
+  const r = await varrerCutucada(outraUnidade(), 'seco', montar());
+  await aguardar();
+  assert.equal(r.mandaria, 1, 'o seco não muda o que o robô faz');
+  const nota = simulacoes.find((x) => x.automacao === 'ja-e-paciente' && x.acao === 'pularia' && x.kommoLeadId === l.id);
+  assert.match(nota?.motivo ?? '', /a consulta já foi feita/, 'a anotação fica na tela da chave, só para quem a cutucada mandaria');
+  _esquecerOBancoParaTeste();
+});
+
+test('JA-E-PACIENTE: Petrópolis e Caxias nunca são barradas pela chave (ela não existe lá), nem com linha gravada', async () => {
+  const l = lead({ campos: [{ field_name: '✓ Situação da consulta', value: 'Atendido' }] });
+  cartoes = [{ lead: l, msgs: equipeFalou(3) }];
+  _semearParaTeste([{ slug: 'doutor-hernia-petropolis', automacao: 'ja-e-paciente', estado: 'ligado' }]);
+  const r = await varrerCutucada(unit(), 'seco', montar());
+  assert.equal(r.mandaria, 1);
+  assert.equal(r.barrados['ja-e-paciente'], undefined);
+  _esquecerOBancoParaTeste();
+});
+
+test('JA-E-PACIENTE na franquia: avaliação atendida nos últimos 60 dias e ALTA seguram a cutucada; paciente cadastrado sem consulta atendida não', async () => {
+  const kommo = { getContactPhone: async () => '5524999990000' } as unknown as DepsDaCutucada['kommo'];
+  const l = { ...lead(), _embedded: { contacts: [{ id: 1, is_main: true }] } } as KommoLead;
+  const u = outraUnidade();
+  const nada = { conhecido: false, consultaFutura: false, emAndamento: false, finalizado: false };
+  const deps = (sinal: Awaited<ReturnType<DepsDaFranquia['consultarFranquia']>>): DepsDaFranquia => ({
+    indice: async () => ({ fresco: true, idadeHoras: 2 }),
+    franquiaDoPaciente: async () => nada,
+    consultarFranquia: async () => sinal,
+    agendarIndice: () => undefined,
+  });
+  const paciente = { tipo: 'paciente' as const, idClient: 9, tratamentoAtivo: false, sessaoFutura: false };
+  _semearParaTeste([{ slug: 'doutor-hernia-araguaina', automacao: 'ja-e-paciente', estado: 'desligado' }]);
+  assert.equal(await porQueAFranquiaSeguraComDeps(u, kommo, l, deps({ ...paciente, avaliacaoRecente: true })), null, 'chave desligada: como era (o furo de 16/11)');
+  _semearParaTeste([{ slug: 'doutor-hernia-araguaina', automacao: 'ja-e-paciente', estado: 'ligado' }]);
+  assert.match((await porQueAFranquiaSeguraComDeps(u, kommo, l, deps({ ...paciente, avaliacaoRecente: true }))) ?? '', /já é paciente: consulta feita há pouco/);
+  assert.match((await porQueAFranquiaSeguraComDeps(u, kommo, l, deps({ ...paciente, tratamentoFinalizado: true }))) ?? '', /já é paciente: tratamento finalizado \(alta\)/);
+  assert.equal(await porQueAFranquiaSeguraComDeps(u, kommo, l, deps(paciente)), null, 'cadastro sem consulta atendida nem tratamento: segue lead');
+  _esquecerOBancoParaTeste();
 });
