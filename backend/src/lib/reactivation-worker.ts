@@ -8,6 +8,7 @@ import { estadoEtapaDoLead } from '../services/lead-stage.service.js';
 import { leadPausadoPorJanela } from './pausa-lead.js';
 import { falaDaEquipeDesde } from './pausa-equipe.js';
 import { pacienteDeRedeSocialCalado } from './sofia-so-whatsapp.js';
+import { temEtiquetaDePrioridade } from '../agent/sinal-de-alerta.js';
 
 const SWEEP_MS = 5 * 60_000;
 const ESPERA_MIN = 30;
@@ -121,8 +122,17 @@ async function reativarUnidade(unit: Unit): Promise<void> {
         continue;
       }
 
+      // Sinal de alerta (🔴 PRIORIDADE) é da equipe, que tem de LIGAR: a Sofia não religa nem reabre a conversa, mesmo que
+      // ninguém tenha assumido em 30 min. Antes religava: Araguaína 30463676 (03/12/2026) — perda de força às 11:20, IA
+      // despausada e "Fiquei pensando em você…" às 11:53, e a Sofia combinou "semana que vem" sozinha num caso de alerta.
+      const lead = await kommo.getLead(leadId);
+      if (temEtiquetaDePrioridade((lead?._embedded?.tags ?? []).map((t) => t.name))) {
+        await encerrar(conv.id);
+        logger.info({ unit: unit.slug, leadId }, 'reativação: cartão com 🔴 PRIORIDADE (sinal de alerta) — não religa a IA');
+        continue;
+      }
+
       if (unit.qualificationEnabled) {
-        const lead = await kommo.getLead(leadId);
         const tags = (lead?._embedded?.tags ?? []).map((t) => (t.name ?? '').toLowerCase());
         const alvo = (unit.qualificationHotTag ?? 'Quente').toLowerCase();
         if (!tags.includes(alvo)) {
