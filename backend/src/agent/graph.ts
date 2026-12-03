@@ -716,7 +716,7 @@ export async function buildAgentGraph(
   const etapaLigada = etapaNoEstadoEstado(unit.slug) === 'ligado';
   if (validarEstado !== 'desligado' || etapaLigada) gravarFatosDasFerramentas(tools, recorder);
   // O que o nó `situar` calculou neste turno e o que o agente precisa dele (o grafo nasce a cada turno): a etapa e, se `agendar_consulta` deve recusar, o porquê.
-  const paraEtapa = { atual: null as ResultadoDaEtapa | null, recusa: null as { motivo: string; texto: string } | null };
+  const paraEtapa = { atual: null as ResultadoDaEtapa | null, recusa: null as { motivo: string; texto: string } | null, horariosValidos: null as string[] | null };
   if (etapaLigada) travarAgendamentoPelaEtapa(tools, paraEtapa, recorder);
 
   const useAnthropic = unit.llmProvider === 'anthropic' && !!unit.anthropicApiKey;
@@ -1014,6 +1014,7 @@ export async function buildAgentGraph(
     // Depois de consultar a agenda NESTE turno a lista vencida já foi renovada, e `agendar_consulta` passa a depender só do aceite do paciente.
     let textoDaEtapa = '';
     paraEtapa.recusa = null;
+    paraEtapa.horariosValidos = null;
     if (etapaLigada && paraEtapa.atual) {
       const fatosAgora = fatosDoTurnoAtual(state.fatosDoTurno, state.traceId || recorder.traceId);
       const consultouNesteTurno = (fatosAgora?.horariosOferecidos?.length ?? 0) > 0;
@@ -1021,10 +1022,15 @@ export async function buildAgentGraph(
         ? { ...paraEtapa.atual, consultaVelha: false, consultouAgenda: true, idadeDaConsultaHoras: 0, horariosVencidos: [] }
         : paraEtapa.atual;
       textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId));
+      // as listas que o paciente viu e ainda valem: a do estado (já somada por turno) e o que as consultas DESTE turno devolveram
+      const listasVistas = [...new Set([...(state.consultaDeHorarios?.horarios ?? []), ...(fatosAgora?.horariosOferecidos ?? [])])];
+      // quem já está marcado, é paciente ou já passou tem as próprias travas: a conferência do horário é de quem está negociando
+      const negociando = etapaDoTurno.etapa !== 'agendado' && etapaDoTurno.etapa !== 'paciente' && etapaDoTurno.etapa !== 'pos_consulta';
+      paraEtapa.horariosValidos = negociando && listasVistas.length ? listasVistas : null;
       const decisao = podeAgendar(etapaDoTurno, {
         consultouNesteTurno,
-        falaDoPaciente: falaDoPacienteNoTurno(falas),
-        horariosOferecidos: fatosAgora?.horariosOferecidos ?? state.consultaDeHorarios?.horarios ?? [],
+        horariosOferecidos: listasVistas,
+        agoraLocal: agoraLocalISO(fusoDaUnidade(unit), agoraDoTurno),
       });
       if (!decisao.pode) paraEtapa.recusa = { motivo: decisao.motivo, texto: decisao.texto };
     }
@@ -2190,7 +2196,14 @@ export async function buildAgentGraph(
         consultaDeHorarios: state.consultaDeHorarios ?? null,
         agora: instante,
         agoraLocal: agoraLocalISO(fusoDaUnidade(unit), instante),
-        cartao: cartao ? { jaAgendadoOuPaciente: cartao.jaAgendadoOuPaciente, consultaNoCartao: cartao.consultaNoCartao ?? null } : null,
+        cartao: cartao
+          ? {
+              jaAgendadoOuPaciente: cartao.jaAgendadoOuPaciente,
+              consultaNoCartao: cartao.consultaNoCartao ?? null,
+              // «paciente» só no funil de tratamento ou no status ganho (142): «Agendado» e depois dele («Não compareceu») não são
+              ehPaciente: Boolean(cartao.funilTratamento) || cartao.statusId === 142,
+            }
+          : null,
         consultaMarcada: consulta ? { quando: consulta.quando, estado: consulta.estado } : null,
       });
       paraEtapa.atual = r;

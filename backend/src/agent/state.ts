@@ -1,7 +1,7 @@
 import { Annotation, messagesStateReducer } from '@langchain/langgraph';
 import type { BaseMessage } from '@langchain/core/messages';
 import { mesclarFatos, type FatosDoTurno } from './fatos-do-turno.js';
-import type { ConsultaDeHorarios } from './etapa-da-conversa.js';
+import { mesclarConsultaDeHorarios, type ConsultaDeHorarios } from './etapa-da-conversa.js';
 
 export const AgentState = Annotation.Root({
   messages: Annotation<BaseMessage[]>({
@@ -57,7 +57,8 @@ export const AgentState = Annotation.Root({
 
   /** Quando `consultar_horarios` foi consultada pela última vez e o que devolveu: é daqui que se sabe que a lista envelheceu. */
   consultaDeHorarios: Annotation<ConsultaDeHorarios | null>({
-    reducer: (_prev, next) => next,
+    // as listas do MESMO turno (e as de turnos anteriores ainda válidas) se somam: o paciente escolhe de qualquer uma que viu
+    reducer: (prev, next) => mesclarConsultaDeHorarios(prev, next),
     default: () => null,
   }),
 });

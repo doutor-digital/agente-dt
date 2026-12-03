@@ -17,8 +17,11 @@ import {
   aceitouOHorario,
   blocoDaEtapa,
   calcularEtapa,
+  escolheuODia,
   exemplosDaEtapa,
+  horarioForaDaLista,
   horasNoTexto,
+  mesclarConsultaDeHorarios,
   podeAgendar,
   textoDaEtapaNoPrompt,
   travarAgendamentoPelaEtapa,
@@ -126,8 +129,8 @@ const TABELA: Array<{ nome: string; e: EntradaDaEtapa; etapa: (typeof ETAPAS)[nu
     etapa: 'agendado',
   },
   {
-    nome: 'cartão diz paciente, sem data: paciente',
-    e: entrada([H('oi'), A('Oi!'), H('tenho sessão hoje?')], { cartao: { jaAgendadoOuPaciente: true } }),
+    nome: 'cartão no funil de tratamento ou ganho, sem data: paciente',
+    e: entrada([H('oi'), A('Oi!'), H('tenho sessão hoje?')], { cartao: { jaAgendadoOuPaciente: true, ehPaciente: true } }),
     etapa: 'paciente',
   },
 ];
@@ -223,27 +226,27 @@ test('aceitouOHorario: a hora oferecida ou um «sim»; adiar ou perguntar não �
 });
 
 test('podeAgendar: agenda fresca + aceite pode; sem agenda, vencida ou sem aceite recusa com a orientação certa', () => {
-  const base = { consultouAgenda: true, consultaVelha: false, ofertaFeita: true };
-  const p = { consultouNesteTurno: false, falaDoPaciente: 'pode ser às 10h30', horariosOferecidos: OFERECIDOS };
+  const base = { consultouAgenda: true, consultaVelha: false, ofertaFeita: true, falasDesdeAOferta: ['pode ser às 10h30'] };
+  const p = { consultouNesteTurno: false, horariosOferecidos: OFERECIDOS };
   assert.deepEqual(podeAgendar({ etapa: 'confirmar', ...base }, p), { pode: true });
   assert.deepEqual(podeAgendar({ etapa: 'oferecer', ...base }, p), { pode: true }, 'a hora oferecida na fala é aceite mesmo na etapa oferecer');
-  const semAceite = podeAgendar({ etapa: 'oferecer', ...base }, { ...p, falaDoPaciente: 'e o valor?' });
+  const semAceite = podeAgendar({ etapa: 'oferecer', ...base, falasDesdeAOferta: ['e o valor?'] }, p);
   assert.equal(semAceite.pode, false);
   if (!semAceite.pode) {
     assert.match(semAceite.texto, /^Consulta NÃO marcada\./);
     assert.match(semAceite.texto, /NÃO aceitou/);
   }
-  const semAgenda = podeAgendar({ etapa: 'qualificar', consultouAgenda: false, consultaVelha: false, ofertaFeita: false }, p);
+  const semAgenda = podeAgendar({ etapa: 'qualificar', consultouAgenda: false, consultaVelha: false, ofertaFeita: false, falasDesdeAOferta: ['oi'] }, p);
   assert.equal(semAgenda.pode, false);
   if (!semAgenda.pode) assert.match(semAgenda.texto, /não consultou a agenda/);
-  const vencida = podeAgendar({ etapa: 'oferecer', consultouAgenda: true, consultaVelha: true, ofertaFeita: true }, p);
+  const vencida = podeAgendar({ etapa: 'oferecer', ...base, consultaVelha: true }, p);
   assert.equal(vencida.pode, false);
   if (!vencida.pode) assert.match(vencida.texto, /VENCIDA/);
   // depois de consultar de novo NESTE turno a lista é fresca e só falta o aceite
-  assert.deepEqual(podeAgendar({ etapa: 'oferecer', consultouAgenda: true, consultaVelha: true, ofertaFeita: true }, { ...p, consultouNesteTurno: true }), { pode: true });
+  assert.deepEqual(podeAgendar({ etapa: 'oferecer', ...base, consultaVelha: true }, { ...p, consultouNesteTurno: true }), { pode: true });
   // quem já está marcado, é paciente ou já passou tem as próprias travas
   for (const etapa of ['agendado', 'paciente', 'pos_consulta'] as const) {
-    assert.deepEqual(podeAgendar({ etapa, consultouAgenda: false, consultaVelha: false, ofertaFeita: false }, { ...p, falaDoPaciente: '' }), { pode: true });
+    assert.deepEqual(podeAgendar({ etapa, consultouAgenda: false, consultaVelha: false, ofertaFeita: false, falasDesdeAOferta: [] }, p), { pode: true });
   }
 });
 
@@ -251,12 +254,12 @@ test('code-review (2): «quero marcar uma consulta» NÃO é aceite de um horár
   // 1ª consulta à agenda neste mesmo turno: nenhuma oferta foi mostrada (ofertaFeita=false) — só a HORA da lista vale como escolha
   const semOferta = { etapa: 'qualificar' as const, consultouAgenda: false, consultaVelha: false, ofertaFeita: false };
   const p = { consultouNesteTurno: true, horariosOferecidos: OFERECIDOS };
-  const quero = podeAgendar(semOferta, { ...p, falaDoPaciente: 'quero marcar uma consulta' });
+  const quero = podeAgendar({ ...semOferta, falasDesdeAOferta: ['quero marcar uma consulta'] }, p);
   assert.equal(quero.pode, false);
   if (!quero.pode) assert.match(quero.motivo, /não aceitou/);
-  assert.deepEqual(podeAgendar(semOferta, { ...p, falaDoPaciente: 'quero a de quinta às 10h30' }), { pode: true }, 'ele já nomeou uma hora da lista');
+  assert.deepEqual(podeAgendar({ ...semOferta, falasDesdeAOferta: ['quero a de quinta às 10h30'] }, p), { pode: true }, 'ele já nomeou uma hora da lista');
   // depois de a Sofia ter MOSTRADO os horários (turno anterior), o «sim/pode/quero» responde à oferta
-  assert.deepEqual(podeAgendar({ etapa: 'oferecer', consultouAgenda: true, consultaVelha: false, ofertaFeita: true }, { ...p, consultouNesteTurno: false, falaDoPaciente: 'pode marcar' }), { pode: true });
+  assert.deepEqual(podeAgendar({ etapa: 'oferecer', consultouAgenda: true, consultaVelha: false, ofertaFeita: true, falasDesdeAOferta: ['pode marcar'] }, { ...p, consultouNesteTurno: false }), { pode: true });
   // e o cálculo: oferta só existe se houve resposta da Sofia DEPOIS da consulta
   assert.equal(calcularEtapa(entrada([H('quero marcar'), T('consultar_horarios', CONSULTA), A('Tenho às 10:30.'), H('pode')], { consultaDeHorarios: consultadaHa(1) })).ofertaFeita, true);
   assert.equal(calcularEtapa(entrada([H('quero marcar'), T('consultar_horarios', CONSULTA)], { consultaDeHorarios: consultadaHa(0) })).ofertaFeita, false);
@@ -270,7 +273,7 @@ test('code-review (1)(3): a validade da consulta só vale enquanto a venda não 
   assert.equal(marcou.consultaVelha, false);
   assert.deepEqual(marcou.horariosVencidos, []);
   assert.doesNotMatch(blocoDaEtapa(marcou), /VENCIDA|consultar_horarios/);
-  const doCartao = calcularEtapa(entrada([H('oi'), A('oi'), H('e aí')], { consultaDeHorarios: velhas, cartao: { jaAgendadoOuPaciente: true } }));
+  const doCartao = calcularEtapa(entrada([H('oi'), A('oi'), H('e aí')], { consultaDeHorarios: velhas, cartao: { jaAgendadoOuPaciente: true, ehPaciente: true } }));
   assert.equal(doCartao.etapa, 'paciente');
   assert.equal(doCartao.consultaVelha, false);
   const passou = calcularEtapa(entrada([H('oi'), A('oi'), H('e aí')], { consultaDeHorarios: velhas, consultaMarcada: { quando: '2026-12-01T10:00', estado: 'confirmada' } }));
@@ -281,7 +284,7 @@ test('code-review (1)(3): a validade da consulta só vale enquanto a venda não 
   assert.equal(pagar.etapa, 'pagar');
   assert.equal(pagar.consultaVelha, false);
   assert.deepEqual(pagar.horariosVencidos, []);
-  assert.deepEqual(podeAgendar(pagar, { consultouNesteTurno: false, falaDoPaciente: 'paguei', horariosOferecidos: OFERECIDOS }), { pode: true });
+  assert.deepEqual(podeAgendar(pagar, { consultouNesteTurno: false, horariosOferecidos: OFERECIDOS }), { pode: true });
   // o `validar` não barra a confirmação do horário pago: sem horariosVencidos a regra nem roda
   assert.equal(validarResposta(entradaValidar('Pronto! Recebi o comprovante, sua consulta de quinta às 10:30 está confirmada.', { horariosVencidos: pagar.horariosVencidos })).some((x) => x.motivo === 'horario-vencido'), false);
 });
@@ -423,4 +426,162 @@ test('fiação: START só passa por situar com a chave ligada; a trava e o bloco
 
 test('situar nunca derruba o turno: erro vira «sem etapa» e o agente segue', () => {
   assert.match(graph, /situar falhou — o agente segue sem etapa neste turno/);
+});
+
+// ══ #583 reprovado pelo sênior: os 6 achados, em teste ═══════════════════════════════════════════════════════════════════
+// Cada teste abaixo FALHARIA no código de 4c60cbc5 (a medição em produção está no corpo do PR).
+
+/** Roda a trava como o grafo: etapa do começo do turno + podeAgendar com a lista que o paciente viu. */
+function trava(mensagens: MensagemSimples[], extra: Partial<EntradaDaEtapa> = {}, consultouNesteTurno = false, horarios = OFERECIDOS) {
+  const r = calcularEtapa(entrada(mensagens, { consultaDeHorarios: consultadaHa(1, horarios), ...extra }));
+  const etapaDoTurno = consultouNesteTurno ? { ...r, consultaVelha: false, consultouAgenda: true } : r;
+  return { r, dec: podeAgendar(etapaDoTurno, { consultouNesteTurno, horariosOferecidos: horarios, agoraLocal: AGORA_LOCAL }) };
+}
+const OFERTA = [H('quero marcar'), T('consultar_horarios', CONSULTA), A('Tenho quinta, 10/12, às 09:00, 10:30 ou 14:00. Qual prefere?')];
+
+test('achado 1: a escolha do horário vale mesmo quando a ÚLTIMA fala é nome, pagamento ou «isso» (o bloco confirmar pede os dois antes de marcar)', () => {
+  for (const ultima of ['Maria da Silva', 'Na clínica', 'Pix', 'A primeira opção', 'isso', 'quinta', 'às 14', 'Siiim', 'Pago na Clínica']) {
+    const ms = [...OFERTA, H('pode ser o de 14h'), A('Perfeito! Qual o seu nome completo e a forma de pagamento?'), H(ultima)];
+    const { dec } = trava(ms);
+    assert.deepEqual(dec, { pode: true }, `última fala «${ultima}» depois de ele escolher 14h`);
+  }
+  // a escolha pode vir só no fim e sem hora: «a primeira», «quinta», «às 14», «9 e meia»
+  for (const escolha of ['a primeira', 'a primeira opção', 'quinta', 'às 14', 'quinta-feira', 'dia 10', '10/12', 'siiim', 'isso mesmo', 'esse mesmo']) {
+    assert.deepEqual(trava([...OFERTA, H(escolha)]).dec, { pode: true }, `«${escolha}» responde à oferta`);
+  }
+  assert.deepEqual(trava([...OFERTA, H('9 e meia um bom horário')], {}, false, ['2026-12-10 09:30', '2026-12-10 14:00']).dec, { pode: true }, '«9 e meia» é 09:30');
+  // várias respostas da Sofia entre a escolha e a marcação (nome → pagamento → resumo)
+  const longa = [...OFERTA, H('a de 14h'), A('Certo! Seu nome completo?'), H('Maria da Silva'), A('E o pagamento: Pix antecipado ou na clínica?'), H('Na clínica')];
+  assert.deepEqual(trava(longa).dec, { pode: true });
+  assert.equal(trava(longa).r.etapa, 'confirmar');
+});
+
+test('achado 1 (contra-prova): nome e pagamento SEM nenhuma escolha de horário, ou adiando, continuam recusados', () => {
+  const semEscolha = trava([...OFERTA, H('e quanto custa?'), A('R$ 250 no dia.'), H('Maria da Silva')]);
+  assert.equal(semEscolha.dec.pode, false);
+  const adiou = trava([...OFERTA, H('pode ser 14h'), A('Qual o seu nome?'), H('Maria. Te confirmo na parte da tarde')]);
+  assert.equal(adiou.dec.pode, false, 'escolheu e depois adiou: não marca');
+  assert.equal(trava([...OFERTA, H('de segunda a sexta vocês atendem?')]).dec.pode, false, '«segunda a sexta» é funcionamento, não dia escolhido');
+  assert.equal(escolheuODia('quinta', ['2026-12-11 10:00'], AGORA_LOCAL), false, 'quinta não é a data oferecida (sexta)');
+  assert.equal(escolheuODia('amanhã', ['2026-12-04 10:00'], AGORA_LOCAL), true);
+});
+
+test('achado 1: a consulta feita NESTE turno para confirmar uma escolha de turno anterior não zera a oferta', () => {
+  // turno 1: Sofia mostrou a lista; turno 2 (este): «sim, pode marcar» e o modelo reconsulta antes de marcar → a oferta é a do turno 1
+  const ms = [...OFERTA, H('sim, pode marcar')];
+  const { r, dec } = trava(ms, {}, true);
+  assert.equal(r.ofertaFeita, true);
+  assert.deepEqual(dec, { pode: true });
+});
+
+test('achado 1: dia e hora dos argumentos de agendar_consulta conferem com a lista fresca', () => {
+  assert.equal(horarioForaDaLista({ data: '2026-12-10', hora: '14:00' }, OFERECIDOS), null);
+  assert.equal(horarioForaDaLista({ data: '2026-12-10', hora: '14:00:00' }, OFERECIDOS), null, 'segundos não atrapalham');
+  assert.equal(horarioForaDaLista({ data: '2026-12-10', hora: '9:00' }, OFERECIDOS), null, 'H:MM sem zero');
+  assert.equal(horarioForaDaLista({ data: '2026-12-10', hora: '15:00' }, OFERECIDOS), '2026-12-10 15:00', 'hora que nenhuma consulta devolveu');
+  assert.equal(horarioForaDaLista({ data: '2026-12-11', hora: '14:00' }, OFERECIDOS), '2026-12-11 14:00', 'dia errado');
+  assert.equal(horarioForaDaLista({ data: '2026-12-11', hora: '14:00' }, null), null, 'sem lista no estado (thread antigo) não confere');
+  assert.equal(horarioForaDaLista({ idClient: 1 }, OFERECIDOS), null, 'argumento ilegível: a ferramenta decide');
+});
+
+test('achado 1: a ferramenta recusa dia/hora que não saiu da lista e marca o que saiu', async () => {
+  let marcou = 0;
+  const tool = new DynamicStructuredTool({ name: 'agendar_consulta', description: 'x', schema: z.object({ data: z.string(), hora: z.string() }), func: async () => (marcou++, 'Consulta marcada para quinta 10/12 às 14:00.') });
+  const passos: Array<{ title: string }> = [];
+  const turno = { recusa: null, horariosValidos: OFERECIDOS };
+  travarAgendamentoPelaEtapa([tool], turno, { step: async (p: { title: string }) => void passos.push(p) } as never);
+  const fora = String(await tool.func({ data: '2026-12-10', hora: '15:00' }));
+  assert.match(fora, /^Consulta NÃO marcada\. O horário 2026-12-10 15:00 NÃO saiu/);
+  assert.equal(marcou, 0);
+  assert.match(passos[0].title, /não saíram da consulta à agenda/);
+  assert.match(String(await tool.func({ data: '2026-12-10', hora: '14:00' })), /^Consulta marcada/);
+  assert.equal(marcou, 1);
+});
+
+test('achado 5: duas consultas no MESMO turno somam as listas (e uma de outro turno ainda válido também; a de mais de 12 h não)', () => {
+  const dia10 = { em: '2026-12-03T14:00:00.000Z', horarios: ['2026-12-10 09:00', '2026-12-10 14:00'], traceId: 't1' };
+  const dia11 = { em: '2026-12-03T14:00:05.000Z', horarios: ['2026-12-11 10:00'], traceId: 't1' };
+  const junto = mesclarConsultaDeHorarios(dia10, dia11)!;
+  assert.deepEqual(junto.horarios, ['2026-12-10 09:00', '2026-12-10 14:00', '2026-12-11 10:00']);
+  assert.equal(junto.em, dia11.em);
+  // o paciente escolhe um horário da 1ª lista: nada o recusa
+  assert.equal(horarioForaDaLista({ data: '2026-12-10', hora: '14:00' }, junto.horarios), null);
+  // mesmo dia consultado de novo em OUTRO turno: a lista nova substitui a velha daquele dia (a vaga que sumiu não vale mais)
+  const outroTurno = mesclarConsultaDeHorarios(junto, { em: '2026-12-03T16:00:00.000Z', horarios: ['2026-12-10 14:00'], traceId: 't2' })!;
+  assert.deepEqual(outroTurno.horarios, ['2026-12-10 14:00', '2026-12-11 10:00']);
+  // passou de 12 h: só vale a consulta nova
+  const depoisDe12h = mesclarConsultaDeHorarios(junto, { em: '2026-12-04T09:00:00.000Z', horarios: ['2026-12-12 08:00'], traceId: 't3' })!;
+  assert.deepEqual(depoisDe12h.horarios, ['2026-12-12 08:00']);
+  assert.equal(mesclarConsultaDeHorarios(null, dia10), dia10);
+  assert.equal(mesclarConsultaDeHorarios(dia10, null), dia10);
+});
+
+test('achado 5: o reducer do estado do grafo soma as listas do mesmo turno', async () => {
+  const { AgentState } = await import('./state.js');
+  const reducer = (AgentState.spec.consultaDeHorarios as unknown as { operator: (a: unknown, b: unknown) => unknown }).operator;
+  const a = { em: '2026-12-03T14:00:00.000Z', horarios: ['2026-12-10 09:00'], traceId: 't1' };
+  const b = { em: '2026-12-03T14:00:02.000Z', horarios: ['2026-12-11 10:00'], traceId: 't1' };
+  assert.deepEqual((reducer(a, b) as { horarios: string[] }).horarios, ['2026-12-10 09:00', '2026-12-11 10:00']);
+});
+
+const COMPROVANTE = '[imagem do cliente]: COMPROVANTE de Pix. Valor R$ 50,00. Favorecido: Doutor Hérnia. Data 03/12/2026.';
+
+test('achado 2: comprovante lido conta como PAGAR (Boa Vista nunca chama gerar_sinal_pix) e agendar_consulta não é recusado', () => {
+  const ms = [...OFERTA, H('pode ser 14h'), A('Perfeito! A taxa de reserva é R$ 50: a chave Pix é a do CNPJ da clínica.'), H(COMPROVANTE)];
+  const { r, dec } = trava(ms);
+  assert.equal(r.etapa, 'pagar');
+  assert.match(r.motivo, /comprovante/);
+  assert.equal(r.comprovanteDepoisDaOferta, true);
+  assert.deepEqual(dec, { pode: true });
+  // 12 h depois (comprovante no dia seguinte): a lista venceu, mas quem pagou não é mandado reconsultar nem recusado
+  const dia = calcularEtapa(entrada(ms, { consultaDeHorarios: consultadaHa(20) }));
+  assert.equal(dia.etapa, 'pagar');
+  assert.equal(dia.consultaVelha, false);
+  assert.deepEqual(podeAgendar(dia, { consultouNesteTurno: false, horariosOferecidos: OFERECIDOS }), { pode: true });
+  // comprovante de uma negociação ANTERIOR (antes da marcação) não vale para a nova
+  const velho = calcularEtapa(entrada([H(COMPROVANTE), T('agendar_consulta', MARCADA), A('Marcado!'), T('cancelar_consulta', 'Consulta de quinta 10/12 cancelada.'), H('quero marcar de novo')]));
+  assert.notEqual(velho.etapa, 'pagar');
+  // o texto digitado «COMPROVANTE» sem a marca da visão não é comprovante
+  assert.notEqual(calcularEtapa(entrada([...OFERTA, H('COMPROVANTE')])).etapa, 'pagar');
+});
+
+test('achado 3: cancelada (na franquia ou na conversa) ignora a data que ficou no cartão — não é agendado nem pós-consulta', () => {
+  const futura = { jaAgendadoOuPaciente: true, consultaNoCartao: '2026-12-09T09:00' };
+  const passada = { jaAgendadoOuPaciente: true, consultaNoCartao: '2026-11-20T09:00' };
+  const canc = (cartao: EntradaDaEtapa['cartao']) => calcularEtapa(entrada([H('oi'), A('Oi!'), H('quero outro dia')], { cartao, consultaMarcada: { quando: '2026-12-09T09:00', estado: 'cancelada' } }));
+  assert.equal(canc(futura).etapa, 'qualificar', 'desmarcada com data futura no cartão: NÃO é agendado («use remarcar_consulta» sem consulta)');
+  assert.equal(canc(passada).etapa, 'qualificar', 'cancelada com data passada no cartão: NÃO é pós-consulta');
+  assert.doesNotMatch(blocoDaEtapa(canc(futura)), /remarcar_consulta/);
+  // o último evento da conversa é o cancelamento (a franquia ainda não refletiu): mesma coisa
+  const naConversa = calcularEtapa(entrada([H('x'), T('consultar_horarios', CONSULTA), T('agendar_consulta', MARCADA), T('cancelar_consulta', 'Consulta de quinta 10/12 cancelada.'), A('Cancelei.'), H('e agora?')], { cartao: futura }));
+  assert.notEqual(naConversa.etapa, 'agendado');
+  assert.notEqual(naConversa.etapa, 'pos_consulta');
+  // marcou DEPOIS de cancelar: volta a ser agendado
+  const remarcou = calcularEtapa(entrada([T('cancelar_consulta', 'Consulta de quinta 10/12 cancelada.'), T('agendar_consulta', MARCADA), A('Marcado!'), H('obrigado')], { cartao: futura }));
+  assert.equal(remarcou.etapa, 'agendado');
+  // sem cancelamento, a data do cartão continua valendo
+  assert.equal(calcularEtapa(entrada([H('oi'), A('Oi!'), H('ok')], { cartao: futura })).etapa, 'agendado');
+});
+
+test('achado 4: «paciente» só no funil de tratamento ou ganho; «Agendado» e «Não compareceu» sem data seguem a conversa', () => {
+  const naoCompareceu = { jaAgendadoOuPaciente: true, ehPaciente: false };
+  const r = calcularEtapa(entrada([H('oi'), A('Oi!'), H('faltei, quero outro horário')], { cartao: naoCompareceu }));
+  assert.notEqual(r.etapa, 'paciente');
+  assert.doesNotMatch(blocoDaEtapa(r), /sem vender avaliação/);
+  assert.equal(calcularEtapa(entrada([H('oi'), A('Oi!'), H('tenho sessão?')], { cartao: { jaAgendadoOuPaciente: true, ehPaciente: true } })).etapa, 'paciente');
+  // «Não compareceu» COM data passada no cartão: pós-consulta (não paciente)
+  assert.equal(calcularEtapa(entrada([H('oi'), A('Oi!'), H('faltei')], { cartao: { ...naoCompareceu, consultaNoCartao: '2026-11-30T09:00' } })).etapa, 'pos_consulta');
+});
+
+test('achado 6: os exemplos da conversa não ensinam a prometer sem chamar a ferramenta nem a desviar do preço', () => {
+  const confirmar = (EXEMPLOS_DA_ETAPA.confirmar ?? []).map(([p, s]) => `${p} ${s}`).join('\n');
+  assert.doesNotMatch(confirmar, /finalizando|agendamento agora/i, 'nada de «estou finalizando» sem chamar agendar_consulta');
+  assert.match(confirmar, /chama agendar_consulta/, 'o exemplo de marcar mostra a ferramenta ANTES de dizer que marcou');
+  assert.match(confirmar, /nome completo e forma de pagamento/, 'e pede o que falta antes de marcar');
+  const qualificar = (EXEMPLOS_DA_ETAPA.qualificar ?? []).map(([p, s]) => `${p} ${s}`).join('\n');
+  assert.doesNotMatch(qualificar, /Te passo certinho o valor|Antes, me conta/i, 'o exemplo de preço não adia a resposta');
+  assert.match(qualificar, /responde o valor/, 'quem pergunta o preço recebe o preço');
+  for (const etapa of ['confirmar', 'qualificar'] as const) {
+    assert.ok(exemplosDaEtapa(etapa, 'lead-9').length > 0);
+  }
 });

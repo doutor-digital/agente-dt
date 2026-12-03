@@ -1,4 +1,4 @@
-import { calcularEtapa, textoDaEtapaNoPrompt, type ConsultaDeHorarios, type MensagemSimples } from '../../agent/etapa-da-conversa.js';
+import { calcularEtapa, mesclarConsultaDeHorarios, textoDaEtapaNoPrompt, type ConsultaDeHorarios, type MensagemSimples } from '../../agent/etapa-da-conversa.js';
 import type { ChamadaRegistrada, TurnoSimulado } from './medidas.js';
 
 /**
@@ -35,7 +35,7 @@ export function blocoDaEtapaNaSimulacao(turnos: readonly TurnoSimulado[], dias: 
       mensagens.push({ tipo: 'tool', nome: c.nome, texto });
       if (c.nome === 'consultar_horarios') {
         const horas = [...texto.matchAll(/\((\d{4}-\d{2}-\d{2})\):\s*([0-9:,\s]+)\./g)].flatMap((m) => [...m[2].matchAll(/\d{1,2}:\d{2}/g)].map((h) => `${m[1]} ${h[0].padStart(5, '0')}`));
-        if (horas.length) consulta = { em: new Date(INICIO + acumulado * DIA).toISOString(), horarios: horas };
+        if (horas.length) consulta = mesclarConsultaDeHorarios(consulta, { em: new Date(INICIO + acumulado * DIA).toISOString(), horarios: horas, traceId: `t${turnos.indexOf(t)}` });
       }
     }
     mensagens.push({ tipo: 'ai', texto: t.texto });
@@ -46,7 +46,7 @@ export function blocoDaEtapaNaSimulacao(turnos: readonly TurnoSimulado[], dias: 
     mensagens.push({ tipo: 'tool', nome: c.nome, texto });
     if (c.nome === 'consultar_horarios') {
       const horas = [...texto.matchAll(/\((\d{4}-\d{2}-\d{2})\):\s*([0-9:,\s]+)\./g)].flatMap((m) => [...m[2].matchAll(/\d{1,2}:\d{2}/g)].map((h) => `${m[1]} ${h[0].padStart(5, '0')}`));
-      if (horas.length) consulta = { em: new Date(INICIO + Math.max(acumulado, dias) * DIA).toISOString(), horarios: horas };
+      if (horas.length) consulta = mesclarConsultaDeHorarios(consulta, { em: new Date(INICIO + Math.max(acumulado, dias) * DIA).toISOString(), horarios: horas, traceId: 'turno-atual' });
     }
   }
   const agora = new Date(INICIO + Math.max(acumulado, dias) * DIA);

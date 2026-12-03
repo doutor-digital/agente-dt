@@ -139,7 +139,7 @@ export function gravarFatosDasFerramentas(tools: DynamicStructuredTool[], record
           fatosDoTurno: { traceId: recorder.traceId, ...fatos },
           flowVersion: FLOW_VERSION_ATUAL,
           // o carimbo da consulta (PR 4): é por ele que a conversa sabe, dias depois, que a lista de horários envelheceu
-          ...(fatos.horariosOferecidos?.length ? { consultaDeHorarios: { em: new Date().toISOString(), horarios: fatos.horariosOferecidos } } : {}),
+          ...(fatos.horariosOferecidos?.length ? { consultaDeHorarios: { em: new Date().toISOString(), horarios: fatos.horariosOferecidos, traceId: recorder.traceId } } : {}),
         },
       }) as never;
     };
