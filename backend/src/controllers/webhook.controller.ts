@@ -1,3 +1,4 @@
+import { limiteDeRecursao } from '../agent/validar-antes-de-enviar.js';
 import { semTravessao } from '../lib/sem-travessao.js';
 import type { Request, Response } from 'express';
 import { HumanMessage } from '@langchain/core/messages';
@@ -2103,7 +2104,7 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
       },
       {
         configurable: { thread_id: threadId },
-        recursionLimit: 24,
+        recursionLimit: limiteDeRecursao(unit.slug),
       },
     ));
 

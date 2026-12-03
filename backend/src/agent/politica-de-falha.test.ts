@@ -385,3 +385,23 @@ test('o caso do sênior com o passe REAL: sinal de alerta, pausar_ia que falha 2
   assert.notEqual(texto, FALLBACK_INDISPONIVEL);
   assert.match(texto, /equipe/i);
 });
+
+test('chave LIGADA: alerta cuja pausa falhou 2x e pausa comum que pegou depois NÃO troca a frase do alerta pela de passagem (lig_alertaFalhou)', async () => {
+  const unit: any = { id: 'u', slug: 'teste', name: 'Teste', category: 'saude', spineEnabled: false };
+  const msgs = [new HumanMessage('estou perdendo o controle do xixi desde ontem')];
+  let pausas = 0;
+  // a ferramenta falha nas 2 primeiras (as do alerta) e pega na 3ª (a comum)
+  const tools: any[] = [{ name: 'pausar_ia', invoke: async () => (++pausas <= 2 ? 'ERRO: falhou' : 'OK — IA pausada no lead 123') }];
+  const recorder = { step: async () => undefined };
+  const texto = await textoQuandoAIANaoRespondeu({
+    textoDeSempre: FALLBACK_INDISPONIVEL,
+    modeloJaPausou: false,
+    passe: () =>
+      passarPorSinalNoTurno({ unit, leadId: 123, mensagens: msgs, falasDoPaciente: ['estou perdendo o controle do xixi desde ontem'], tools, recorder, textoFinal: FALLBACK_INDISPONIVEL } as any),
+    decidir: () => decidirPorFalhaDoModelo({ estado: 'ligado', origem: 'modelo-fora', causa: 'x', textoDeSempre: FALLBACK_INDISPONIVEL, textoDaPassagem: 'PASSAGEM', pausar: async (m) => String(await tools[0].invoke({ motivo: m })) }),
+  });
+  assert.equal(pausas, 3, 'duas do alerta + uma comum');
+  assert.notEqual(texto, 'PASSAGEM');
+  assert.notEqual(texto, FALLBACK_INDISPONIVEL);
+  assert.match(texto, /equipe/i, 'sai a frase do alerta');
+});

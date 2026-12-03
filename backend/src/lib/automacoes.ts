@@ -1049,6 +1049,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/agent/confirmacao-adiada.ts',
   },
   {
+    id: 'validar-antes-de-enviar',
+    chave: 'VALIDAR_ANTES_DE_ENVIAR_SLUGS',
+    nome: 'Conferir a resposta da Sofia contra o que de fato aconteceu antes de enviar',
+    oQueFaz:
+      'Um passo a mais entre a resposta da IA e o envio: confere a resposta contra o ESTADO do turno (a consulta foi mesmo marcada? o horário citado veio da agenda?) e contra o cadastro da unidade (todo valor em R$, endereço e link de mapa citados constam nas fontes? o sinal é o valor certo?). Resposta que cita o que não existe volta UMA vez à IA com a instrução do que corrigir, antes de ir ao paciente. Convênio citado e «sem pergunta/próximo passo» só são REGISTRADOS (a unidade não tem lista de convênios; a trava de pergunta final já refaz a resposta).',
+    pegadinha:
+      'NASCE DESLIGADA; comece em «Só no papel»: o histórico da execução mostra «🧪 validar teria barrado: <motivo>» e a resposta sai como sempre (as travas por regex continuam agindo, nenhuma foi tirada). Em «ligado» a volta custa uma chamada a mais ao modelo e no máximo UMA por turno; se a 2ª também for barrada, sai e fica no rastro. Só olha respostas do modelo (teto de gasto, queda da IA, texto fixo do código e passe de alerta não passam por aqui). Com a chave em seco/ligado as ferramentas agendar/remarcar/consultar_horarios/gerar_sinal gravam fatos no estado do thread (campo opcional: thread antigo segue igual). Valor em R$ só vale se estiver nas fontes da unidade, no que o paciente disse ou no que uma ferramenta devolveu.',
+    risco: 'comportamento',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/validar-resposta.ts',
+  },
+  {
     id: 'erro-passa-a-equipe',
     chave: 'ERRO_PASSA_A_EQUIPE_SLUGS',
     nome: 'Se a IA cair, a conversa vai para a equipe (em vez de pedir ao paciente que repita)',
