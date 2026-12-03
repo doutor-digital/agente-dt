@@ -23,7 +23,7 @@ export function contaDoCrmDaUnidade(slug: string, e: NodeJS.ProcessEnv = process
  * O Instagram do CRM é da CONTA, não da unidade: se a conta atende mais de uma unidade ATIVA, não há como saber de quem é (cada uma veria os números da
  * outra, e o worker gravaria a mesma foto nas duas). Nesse caso nenhuma recebe a credencial. Conta com uma unidade só nem consulta o banco.
  */
-async function contaTemVariasUnidadesAtivas(conta: number, e: NodeJS.ProcessEnv): Promise<boolean> {
+export async function contaTemVariasUnidadesAtivas(conta: number, e: NodeJS.ProcessEnv = process.env): Promise<boolean> {
   const slugs = unidadesConfiguradas().map((c) => c.slug).filter((s) => contaDoCrmDaUnidade(s, e) === conta);
   if (slugs.length < 2) return false;
   return (await prisma.unit.count({ where: { slug: { in: slugs }, isActive: true } })) > 1;

@@ -97,7 +97,7 @@ let gravacoes: Array<Record<string, any>> = [];
 function semear() {
   const falso = {
     unit: {
-      findMany: async (a: any) => unidades.filter((x) => a.where.slug.in.includes(x.slug)).sort((p, q) => p.slug.localeCompare(q.slug)),
+      findMany: async (a: any) => unidades.filter((x) => !a.where.slug || a.where.slug.in.includes(x.slug)).sort((p, q) => p.slug.localeCompare(q.slug)),
       findUnique: async (a: any) => {
         const x = unidades.find((y) => y.slug === a.where.slug);
         return x ? { metaAccessToken: x.metaAccessToken, metaAdsConta: vinculos.find((v) => v.unitId === x.id) ?? null } : null;
@@ -120,7 +120,7 @@ function semear() {
 }
 
 beforeEach(() => {
-  U.aplicarConfigs([U.SEMENTE_PARAUAPEBAS, cfg(RIO, null, 'RIOVERDE', 21), cfg(SEM_TOKEN, null, 'SEMTOKEN', 22), cfg(OUTRA, 2, 'CONTADOIS', 31)]);
+  U.aplicarConfigs([{ ...U.SEMENTE_PARAUAPEBAS, kapsoPhoneNumberId: null }, cfg(RIO, null, 'RIOVERDE', 21), cfg(SEM_TOKEN, null, 'SEMTOKEN', 22), cfg(OUTRA, 2, 'CONTADOIS', 31)]);
   _esquecerSessoesConferidas();
   limparCacheDeInsights();
   graph = [];
