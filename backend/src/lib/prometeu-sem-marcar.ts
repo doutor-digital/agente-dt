@@ -407,6 +407,25 @@ export function decidir(e: Evidencias): Decisao {
   };
 }
 
+/**
+ * O cartão está na etapa EM TRATAMENTO do funil de TRATAMENTO? Quem está em tratamento não "recebeu uma consulta prometida e não
+ * marcada": o "Presença confirmada, Neusa!" / "Já está confirmado!" é a resposta ao lembrete da SESSÃO, e a sessão está na agenda.
+ * Sem esta saída o vigia abria "A IA disse ao paciente que a consulta está marcada… NÃO está na agenda" para paciente em tratamento
+ * (Salto, 25/11–02/12/2026: 30 tarefas abertas em 12 cartões, todos em EM TRATAMENTO; a Dra. Luana: "como eu tiro todos esses
+ * alertas? Já é nossa paciente").
+ *
+ * Só EM TRATAMENTO: quem está em ALTA ou TRATAMENTO CANCELADO e ouve "já deixei sua avaliação marcada" é lead de novo — a promessa
+ * sem marcação continua valendo o alerta. `nomeDe` = `Funis.nomeDe` (pipeline+etapa → nome); sem ele (conta sem os funis) não afirma.
+ */
+export function cartaoEmTratamento(
+  cartao: { pipeline_id?: number | null; status_id?: number | null } | null | undefined,
+  nomeDe: ((pipelineId: number, statusId: number) => { funil: string; status: string } | null) | null | undefined,
+): boolean {
+  if (!cartao || !nomeDe || !cartao.pipeline_id || !cartao.status_id) return false;
+  const e = nomeDe(cartao.pipeline_id, cartao.status_id);
+  return !!e && e.funil === 'TRATAMENTO' && normalizar(e.status) === 'em tratamento';
+}
+
 /** Um alerta por cartão nesse intervalo — a SDR já foi avisada daquele paciente. */
 export const UM_POR_LEAD_MS = 24 * 60 * 60_000;
 

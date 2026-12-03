@@ -8,6 +8,7 @@ import { cartaoTemConsulta } from './agendamento-perdido-worker.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { registrarSimulacao } from './so-no-papel.js';
 import { fusoDaUnidade } from './fuso.js';
+import { funisDaConta } from './rotina-nucleo.js';
 import {
   Lembranca,
   MARCA,
@@ -15,6 +16,7 @@ import {
   UM_POR_LEAD_MS,
   algumaDesde,
   consultasVivasDoRastro,
+  cartaoEmTratamento,
   cortar,
   decidir,
   detectarPromessa,
@@ -292,14 +294,35 @@ async function tratarUnidade(unit: Unit, itens: Candidata[], estado: Estado, orc
     avisarFalha(`cartoes:${unit.id}`, { err: String(err), unit: unit.slug, n: itens.length }, 'prometeu-sem-marcar: não li os cartões, fica pra próxima');
   }
 
+  // Funis da conta (uma leitura por varredura, com cache de 10 min). Falhou = null: segue sem a saída dos pacientes em tratamento.
+  const funis = await funisDaConta(unit, kommo).catch((err) => {
+    avisarFalha(`funis:${unit.id}`, { err: String(err), unit: unit.slug }, 'prometeu-sem-marcar: não li os funis — paciente em tratamento volta a poder receber o alerta');
+    return null;
+  });
+
   for (const c of itens) {
     const desdeLocal = instanteNoFuso(new Date(c.criadaEm.getTime() - FOLGA_MS), tz);
-    const banco = await evidenciaDoBanco(unidades, c, desdeLocal);
     const cartao = cartoes ? (cartoes.get(c.leadId) ?? null) : undefined;
     if (cartao === null) {
       decidida(c.id); // cartão apagado ou de outra conta: não há a quem avisar
       continue;
     }
+    if (cartaoEmTratamento(cartao, funis?.nomeDe)) {
+      // Paciente em EM TRATAMENTO: a "promessa" é a resposta ao lembrete da sessão, que está na agenda. Nada a avisar.
+      decidida(c.id);
+      if (estado === 'seco') {
+        const dita = instanteNoFuso(c.criadaEm, tz);
+        registrarSimulacao(unit, ID, {
+          leadId: c.leadId,
+          acao: 'confere',
+          alvo: `promessa ${c.promessa.quando ?? 'sem dia/hora'} · dita ${dita.slice(8, 10)}/${dita.slice(5, 7)} ${dita.slice(11, 16)}`,
+          valor: cortar(c.promessa.trecho, 200),
+          motivo: 'cartão em EM TRATAMENTO (já é paciente)',
+        });
+      }
+      continue;
+    }
+    const banco = await evidenciaDoBanco(unidades, c, desdeLocal);
     const ev: Evidencias = {
       ...banco,
       // lote que falhou = não sei (`decidir` adia)
