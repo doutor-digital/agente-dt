@@ -15,11 +15,14 @@ version: "3.8"
 networks:
   portainer-next:
     external: true
+  # Rede só entre o agente e o banco do Chatwoot (leitura da API de métricas). EXTERNA: tem que existir ANTES do deploy; sem ela o stack deploy falha.
+  metricas_leitura:
+    external: true
 
 services:
   agent:
     image: ghcr.io/${GHCR_OWNER}/agente-dt-backend:${IMAGE_TAG:-latest}
-    networks: [portainer-next]
+    networks: [portainer-next, metricas_leitura]
 
     # Todas as variáveis de app (DATABASE_URL, KOMMO_*, OPENAI_API_KEY,
     # SESSION_JWT_SECRET, etc.) vêm do .env que fica em /opt/doutordigital/agente-dt.

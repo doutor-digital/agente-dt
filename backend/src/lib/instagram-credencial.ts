@@ -1,0 +1,98 @@
+/**
+ * De onde vem o token do Instagram de uma clínica: o que ela JÁ conectou no CRM (Chatwoot: Configurações → Caixas de entrada → Instagram).
+ * Nada de copiar segredo para outro lugar: o token fica só no Postgres do Chatwoot e o agente o LÊ na hora de usar, guarda 10 min na memória e esquece.
+ *
+ * Por que o banco do Chatwoot e não a API dele: a API do Chatwoot não devolve o token de uma caixa de Instagram (só o `instagram_id`). A leitura é
+ * por um usuário SÓ-LEITURA com permissão de coluna em UMA tabela (`channel_instagram`: conta, id do Instagram, token, vencimento) — nada de
+ * conversa, contato nem mensagem. A conexão vem de `CHATWOOT_DB_LEITURA_URL` (no `.env` do agente, igual à `RASTREIO_DATABASE_URL`); sem ela a
+ * leitura fica DESLIGADA e a API responde «conectar» com o código `leitura_do_crm_desligada` (nada quebra). O SQL e o passo a passo estão no PR.
+ *
+ * O token nunca é logado nem devolvido: quem chama só o repassa para `instagram-graph.ts`, que o manda no cabeçalho Authorization.
+ */
+import { PrismaClient } from '@prisma/client';
+
+export interface CanalInstagram {
+  instagramId: string;
+  token: string;
+  expiraEm: Date | null;
+}
+/** A porta de leitura (o teste põe uma falsa). `null` = a leitura do CRM não está ligada neste servidor. */
+export interface LeitorDoCrm {
+  canaisDaConta(conta: number): Promise<CanalInstagram[]>;
+}
+
+export type CredencialInstagram =
+  | { ok: true; token: string; instagramId: string; expiraEm: Date | null; origem: 'crm' }
+  | { ok: false; codigo: 'leitura_do_crm_desligada' | 'falta_credencial' | 'conta_com_varias_unidades' | 'token_vencido' | 'crm_indisponivel' };
+
+let leitorDoAmbiente: LeitorDoCrm | null | undefined;
+let leitorForcado: LeitorDoCrm | null | undefined;
+
+/** Só para teste: troca o leitor do CRM por um falso (`null` = leitura desligada; `undefined` = volta ao do ambiente). */
+export function _usarLeitorDoCrm(l: LeitorDoCrm | null | undefined): void {
+  leitorForcado = l;
+  guardado.clear();
+}
+
+/** O leitor real: um PrismaClient só para a leitura (só `$queryRaw`, no máximo 2 conexões), criado na primeira necessidade. Sem a variável: `null`. */
+export function leitorDoCrmDoAmbiente(e: NodeJS.ProcessEnv = process.env): LeitorDoCrm | null {
+  if (leitorForcado !== undefined) return leitorForcado;
+  const url = e.CHATWOOT_DB_LEITURA_URL?.trim();
+  if (!url) return null;
+  if (leitorDoAmbiente !== undefined) return leitorDoAmbiente;
+  // no máximo 2 conexões no Postgres do Chatwoot, mesmo que a URL não diga (o padrão do Prisma abriria núcleos×2+1)
+  const u = new URL(url);
+  if (!u.searchParams.has('connection_limit')) u.searchParams.set('connection_limit', '2');
+  if (!u.searchParams.has('connect_timeout')) u.searchParams.set('connect_timeout', '5');
+  const cliente = new PrismaClient({ datasourceUrl: u.toString(), log: ['error'] });
+  leitorDoAmbiente = {
+    async canaisDaConta(conta) {
+      const linhas = await cliente.$queryRaw<Array<{ instagram_id: string | null; access_token: string | null; expires_at: Date | null }>>`
+        SELECT instagram_id, access_token, expires_at FROM channel_instagram WHERE account_id = ${conta} ORDER BY id`;
+      return linhas
+        .filter((l) => !!l.instagram_id && !!l.access_token)
+        .map((l) => ({ instagramId: String(l.instagram_id), token: String(l.access_token), expiraEm: l.expires_at ?? null }));
+    },
+  };
+  return leitorDoAmbiente;
+}
+
+/** Só para teste. */
+export function _esquecerLeitorDoCrm(): void {
+  leitorDoAmbiente = undefined;
+  guardado.clear();
+}
+
+const VALE_MS = 10 * 60_000;
+const VALE_FALHA_MS = 60_000;
+const guardado = new Map<number, { ate: number; v: CredencialInstagram }>();
+
+/**
+ * A credencial do Instagram da conta `conta` do CRM: a primeira caixa que ainda não venceu (uma conta é uma clínica; se houver mais de uma caixa
+ * de Instagram, vale a mais antiga). Vencida = `token_vencido` (a clínica reconecta no CRM). Erro do banco = `crm_indisponivel`, sem o texto do erro.
+ */
+export async function credencialDoInstagram(conta: number, leitor?: LeitorDoCrm | null, agora: () => number = Date.now): Promise<CredencialInstagram> {
+  let l: LeitorDoCrm | null;
+  try {
+    // montar o leitor também pode falhar (variável malformada): vira «CRM indisponível», nunca uma exceção que derrube a API ou o worker
+    l = leitor === undefined ? leitorDoCrmDoAmbiente() : leitor;
+  } catch {
+    return { ok: false, codigo: 'crm_indisponivel' };
+  }
+  if (!l) return { ok: false, codigo: 'leitura_do_crm_desligada' };
+  const g = guardado.get(conta);
+  if (g && g.ate > agora()) return g.v;
+  let v: CredencialInstagram;
+  try {
+    const canais = await l.canaisDaConta(conta);
+    const valido = canais.find((c) => !c.expiraEm || c.expiraEm.getTime() > agora());
+    if (valido) v = { ok: true, token: valido.token, instagramId: valido.instagramId, expiraEm: valido.expiraEm, origem: 'crm' };
+    else v = { ok: false, codigo: canais.length ? 'token_vencido' : 'falta_credencial' };
+  } catch {
+    v = { ok: false, codigo: 'crm_indisponivel' };
+  }
+  // o cache nunca passa do vencimento do token: perto de vencer, a credencial é lida de novo (o Chatwoot renova o token no banco) em vez de esperar os 10 min
+  const vale = v.ok ? Math.min(VALE_MS, v.expiraEm ? v.expiraEm.getTime() - agora() : VALE_MS) : VALE_FALHA_MS;
+  guardado.set(conta, { ate: agora() + Math.max(0, vale), v });
+  return v;
+}
