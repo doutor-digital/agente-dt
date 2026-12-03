@@ -22,6 +22,7 @@ import {
   detectarPromessa,
   mensagemDaIA,
   proximoPasso,
+  respostaAoLembreteDaSessao,
   textoDoAlerta,
   type Evidencias,
   type Promessa,
@@ -105,6 +106,8 @@ interface Candidata {
   leadId: number;
   criadaEm: Date;
   promessa: Promessa;
+  /** a mensagem inteira da IA (o trecho da promessa pode ser só "Presença confirmada!"; a "sessão" vem na frase seguinte) */
+  texto: string;
   telefone: string | null;
   contato: string | null;
 }
@@ -154,6 +157,7 @@ async function candidatas(agora = new Date()): Promise<Candidata[]> {
       leadId,
       criadaEm: m.createdAt,
       promessa,
+      texto: m.content,
       telefone: m.conversation.phone,
       contato: m.conversation.contactName,
     });
@@ -307,8 +311,10 @@ async function tratarUnidade(unit: Unit, itens: Candidata[], estado: Estado, orc
       decidida(c.id); // cartão apagado ou de outra conta: não há a quem avisar
       continue;
     }
-    if (cartaoEmTratamento(cartao, funis?.nomeDe)) {
-      // Paciente em EM TRATAMENTO: a "promessa" é a resposta ao lembrete da sessão, que está na agenda. Nada a avisar.
+    const emTratamento = cartaoEmTratamento(cartao, funis?.nomeDe);
+    if (emTratamento && respostaAoLembreteDaSessao(c.texto, c.promessa.trecho)) {
+      // Paciente em EM TRATAMENTO e a mensagem é a resposta ao lembrete da SESSÃO ("Presença confirmada…"), que está na agenda: nada a
+      // avisar. Promessa de consulta/avaliação/retorno nesse mesmo cartão NÃO cai aqui — segue pelas provas como qualquer outra.
       decidida(c.id);
       if (estado === 'seco') {
         const dita = instanteNoFuso(c.criadaEm, tz);
@@ -317,7 +323,7 @@ async function tratarUnidade(unit: Unit, itens: Candidata[], estado: Estado, orc
           acao: 'confere',
           alvo: `promessa ${c.promessa.quando ?? 'sem dia/hora'} · dita ${dita.slice(8, 10)}/${dita.slice(5, 7)} ${dita.slice(11, 16)}`,
           valor: cortar(c.promessa.trecho, 200),
-          motivo: 'cartão em EM TRATAMENTO (já é paciente)',
+          motivo: 'cartão em EM TRATAMENTO e a mensagem é a resposta ao lembrete da sessão',
         });
       }
       continue;
@@ -333,7 +339,8 @@ async function tratarUnidade(unit: Unit, itens: Candidata[], estado: Estado, orc
     if (!ev.marcouNoRastro && !ev.vinculoFuturo && ev.cartaoComConsulta === false && unit.spineEnabled) {
       // null = não achou o paciente pelo telefone, ou a franquia não respondeu (a busca engole o erro)
       const p = await pacienteNaFranquia(unit, c.leadId, [cartao?.name, c.contato], c.telefone).catch(() => null);
-      ev.franquiaComConsulta = p ? !!p.proximo : null;
+      // Em EM TRATAMENTO o paciente sempre tem sessão pela frente: ela não prova a consulta prometida (só avaliação/retorno).
+      ev.franquiaComConsulta = p ? (emTratamento ? !!p.proximo?.consulta : !!p.proximo) : null;
     }
 
     const decisao = decidir(ev);
