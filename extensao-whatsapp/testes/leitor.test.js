@@ -50,9 +50,17 @@ describe('leitor da conversa aberta (camada de seletores)', () => {
     assert.deepEqual(r, { estado: 'ok', nome: 'Equipe da clínica', telefone: null, fonte: 'cabecalho' });
   });
 
-  it('nome do painel com sufixo/truncamento ainda é o mesmo contato (comparação tolerante, nunca a nome diferente)', () => {
-    const r = lerConversa(doc('<div id="main"><header><span dir="auto" title="Maria Souza">Maria Souza</span></header></div><div data-testid="contact-info-drawer"><span dir="auto">Maria Souza 🌸</span><span dir="auto">+55 94 98432-5883</span></div>'));
+  it('o nome do painel é comparado EXATO (sem acento, caixa e espaços repetidos): «MARIA  souza» = «Maria Souza»', () => {
+    const r = lerConversa(doc('<div id="main"><header><span dir="auto" title="María Souza">María Souza</span></header></div><div data-testid="contact-info-drawer"><span dir="auto">MARIA   souza</span><span dir="auto">+55 94 98432-5883</span></div>'));
     assert.equal(r.telefone, '5594984325883');
+  });
+
+  it('«Maria» no cabeçalho e o painel ainda aberto de «Maria Souza» (e o inverso): o telefone do painel NÃO vale, cai na pergunta', () => {
+    const painel = (nome) => `<div data-testid="contact-info-drawer"><span dir="auto">${nome}</span><span dir="auto">+55 94 98432-5883</span></div>`;
+    const cab = (nome) => `<div id="main"><header><span dir="auto" title="${nome}">${nome}</span></header></div>`;
+    assert.deepEqual(lerConversa(doc(cab('Maria') + painel('Maria Souza'))), { estado: 'ok', nome: 'Maria', telefone: null, fonte: 'cabecalho' });
+    assert.deepEqual(lerConversa(doc(cab('Maria Souza') + painel('Maria'))), { estado: 'ok', nome: 'Maria Souza', telefone: null, fonte: 'cabecalho' });
+    assert.deepEqual(lerConversa(doc(cab('Maria Souza') + painel('Maria Souza 🌸'))), { estado: 'ok', nome: 'Maria Souza', telefone: null, fonte: 'cabecalho' });
   });
 
   it('troca de conversa com o painel «Dados do contato» ainda aberto da ANTERIOR: o telefone dela NÃO gruda no nome novo', () => {

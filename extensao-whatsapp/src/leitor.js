@@ -43,12 +43,18 @@
     return '';
   }
 
+  /** Nome normalizado para comparar: sem acento, sem caixa, espaços únicos. */
+  function normalizarNome(s) {
+    return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  }
+
+  /**
+   * IGUAL depois de normalizar, nunca «começa com»: «Maria» não é «Maria Souza». Na dúvida o telefone do painel NÃO vale e o painel cai na pergunta
+   * («Qual é o paciente?»), o lado seguro: telefone da pessoa errada abriria o cartão errado e os botões agiriam nele.
+   */
   function mesmoNome(a, b) {
-    var x = String(a || '').normalize('NFC').toLowerCase().trim();
-    var y = String(b || '').normalize('NFC').toLowerCase().trim();
-    if (!x || !y) return false;
-    // tolerante a sufixo/truncamento («Maria Souza» × «Maria Souza …»), nunca a nome diferente
-    return x === y || (x.length >= 4 && y.length >= 4 && (x.indexOf(y) === 0 || y.indexOf(x) === 0));
+    var x = normalizarNome(a);
+    return !!x && x === normalizarNome(b);
   }
 
   /**

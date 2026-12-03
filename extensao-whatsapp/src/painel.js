@@ -165,6 +165,8 @@
     var p = el('c-ia');
     p.textContent = linha.texto;
     p.className = 'ia ' + linha.estado;
+    el('b-pausar').disabled = false; // cartão novo: os botões de pausa começam livres (o «Lead/Agendou» vêm do servidor, em pintarSinais)
+    el('b-religar').disabled = false;
     var pausada = !!(ia && ia.pausadaNaConversa);
     el('b-pausar').hidden = pausada;
     el('b-religar').hidden = !pausada;
@@ -195,9 +197,10 @@
       var id = conversaAtual;
       botao.disabled = true;
       chamada(id).then(function (r) {
-        botao.disabled = false;
         if (tratarErro(r)) return;
-        if (id !== conversaAtual) return; // a pessoa já mudou de conversa: este resultado é de outra tela, não pinta nela
+        // a pessoa já mudou de conversa: este resultado é de outra tela, não pinta nela, e o botão (que agora é de outra conversa) não é mexido aqui
+        if (id !== conversaAtual) return;
+        botao.disabled = false;
         if (!r.ok) return resultado(r.status === 404 && r.corpo && r.corpo.error === 'rota_indisponivel' ? 'Este botão ainda não está liberado.' : Visao.mensagemDeErro(r), true);
         ok(r.corpo);
       });
