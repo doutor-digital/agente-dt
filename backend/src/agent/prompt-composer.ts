@@ -301,7 +301,7 @@ const CATEGORY_PRESETS: Record<string, CategoryPreset> = {
   },
 };
 
-function renderPersona(unit: Unit, rede: ReadonlyArray<UnidadeDaRede> = []): string {
+function renderPersona(unit: Unit, rede: ReadonlyArray<UnidadeDaRede> = [], opts: { enxuto?: boolean } = {}): string {
   const lines: string[] = [];
   const company = unit.personaCompanyName?.trim();
   const preset = unit.category ? CATEGORY_PRESETS[unit.category.trim()] : undefined;
@@ -332,7 +332,7 @@ function renderPersona(unit: Unit, rede: ReadonlyArray<UnidadeDaRede> = []): str
   );
   lines.push(renderToneInstruction(unit.personaTone));
   lines.push(renderResponseLength(unit.personaResponseLength));
-  lines.push(renderLanguage(unit.personaLanguage));
+  lines.push(renderLanguage(unit.personaLanguage, { semOutroIdioma: opts.enxuto }));
   const emojiBlock = renderEmojiStyle(unit);
   if (emojiBlock) lines.push(emojiBlock);
   lines.push(
@@ -377,14 +377,18 @@ function renderResponseLength(length: string | null | undefined): string {
   }
 }
 
-function renderLanguage(lang: string | null | undefined): string {
+function renderLanguage(lang: string | null | undefined, opts: { semOutroIdioma?: boolean } = {}): string {
   const map: Record<string, string> = {
-    'pt-BR': 'Idioma: português do Brasil. Use "você", evite "tu/vós".',
+    // A configuração diz o idioma PADRÃO da clínica; quem escreve em outro idioma recebe a resposta NELE (queixa «idioma errado»; Promptfoo de 03/12:
+    // paciente em espanhol, Sofia em português porque o prompt mandava «português do Brasil»). Preço, endereço e nomes não mudam.
+    'pt-BR': 'Idioma: português do Brasil. Use "você", evite "tu/vós". Se o paciente escrever em OUTRO idioma (espanhol, inglês…), responda NESSE idioma; valores, endereço e nomes da clínica continuam os mesmos.',
     'en-US': 'Language: respond in English (US). Adapt tone naturally.',
     'es-ES': 'Idioma: responde en español. Adapta el tono naturalmente.',
     'fr-FR': 'Langue: réponds en français. Adapte le ton naturellement.',
   };
-  return map[lang ?? 'pt-BR'] ?? map['pt-BR'];
+  const linha = map[lang ?? 'pt-BR'] ?? map['pt-BR'];
+  // follow-up (mensagem de SAÍDA, prompt enxuto com teto de tamanho): ninguém escreveu ainda, não há idioma de paciente para acompanhar
+  return opts.semOutroIdioma ? linha.replace(/ Se o paciente escrever em OUTRO idioma.*$/, '') : linha;
 }
 
 function renderSources(unit: Unit): string {
@@ -3376,7 +3380,7 @@ export function composeFollowUpSystemPrompt(
   rede: ReadonlyArray<UnidadeDaRede> = [],
 ): string {
   return [
-    renderPersona(unit, rede),
+    renderPersona(unit, rede, { enxuto: true }),
     renderFatosDaUnidade(unit),
     renderHojeCurto(unit, agora),
     // sem a regra de identidade: o follow-up é mensagem de saída enxuta (custo por mensagem); a resposta do paciente cai no prompt normal

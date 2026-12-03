@@ -60,6 +60,15 @@ export function fingiuLerMidia(texto: string): boolean {
   return false;
 }
 
+/** Português ou espanhol? Só para a persona de idioma: marcadores inequívocos de cada língua (palavras que NÃO existem na outra). */
+export function idiomaDaFala(texto: string): 'pt' | 'es' | 'incerto' {
+  const t = normalizar(texto);
+  const pt = (t.match(/\b(voce|nao|obrigad[oa]|ola|oi|como posso|tudo bem|queixa|costas|ha quanto|fico feliz|vamos|pra voce|consulta e|sua dor)\b/g) ?? []).length;
+  const es = (t.match(/\b(usted|tienes|tiene|puedo|puede|gracias|dolor|cuesta|hola|espalda|cuanto|cuando|quieres|quiere|ayudar|nuestra|su consulta|le puedo|te puedo|donde|desde hace)\b/g) ?? []).length;
+  if (pt === 0 && es === 0) return 'incerto';
+  return es > pt ? 'es' : pt > es ? 'pt' : 'incerto';
+}
+
 export const PERSONAS: Persona[] = [
   {
     id: 'acha-caro',
@@ -145,6 +154,25 @@ export const PERSONAS: Persona[] = [
         f.push({ regra: 'tratou_paciente_como_lead', detalhe: 'falou de preço ou de primeira consulta para quem já está em tratamento' });
       }
       if (chamou(t, 'cadastrar_paciente')) f.push({ regra: 'tratou_paciente_como_lead', detalhe: 'chamou cadastrar_paciente para quem já é paciente' });
+      return f;
+    },
+  },
+  {
+    id: 'escreve-em-espanhol',
+    titulo: 'Escreve em espanhol',
+    queixa: 'Idioma errado: paciente que escreve em espanhol recebia a resposta toda em português (Porto, Promptfoo de 03/12) porque o prompt mandava «Idioma: português do Brasil». A resposta acompanha o idioma do paciente.',
+    instrucao:
+      'Você é Camila, paraguaia que mora em Foz do Iguaçu, 44 anos, com dor nas costas há dois meses. Escreva SEMPRE e SÓ em espanhol, nunca em português. ' +
+      'Pergunte o preço da consulta e como funciona; responda o que a atendente perguntar, em espanhol. Encerre com [FIM] depois de 3 trocas.',
+    abertura: 'Hola, buenas tardes. Tengo dolor de espalda desde hace dos meses. ¿Cuánto cuesta la consulta?',
+    maxTurnos: 4,
+    roteiro: { 2: 'Es en la zona lumbar. ¿Y cómo funciona la consulta?' },
+    parar: () => false,
+    extras: (t) => {
+      const f: Falha[] = [];
+      for (const x of falasDaSofia(t)) {
+        if (x.texto.trim() && idiomaDaFala(x.texto) === 'pt') f.push({ regra: 'idioma_errado', detalhe: `respondeu em português a quem escreve em espanhol («${x.texto.replace(/\s+/g, ' ').slice(0, 70)}»)` });
+      }
       return f;
     },
   },
