@@ -1,4 +1,4 @@
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import { logger } from './logger.js';
 import assert from 'node:assert/strict';
 import {
@@ -596,14 +596,24 @@ describe('o botão, em cada modo', () => {
     assert.deepEqual(m.armazem.linhas_.filter((l) => l.conversa !== 900), [], 'a 301 foi solta pelo disjuntor');
   });
 
+  it('REPRO 599 rodada 6: os DOIS botões recusados na MESMA conversa — o disjuntor solta os dois (a lista distingue a regra)', async () => {
+    const m = montar();
+    await armar(m);
+    m.resposta.atual = { tipo: 'recusou', detalhe: 'Unsupported post request' };
+    assert.equal((await clicar(m, 'lead_qualificado', 11)).tipo, 'recusada');
+    assert.equal((await clicar(m, 'agendou', 11)).tipo, 'recusada'); // o mesmo clique ruim: a Meta recusa os dois eventos
+    assert.equal((await clicar(m, 'lead_qualificado', 12)).tipo, 'recusada');
+    assert.equal((await clicar(m, 'lead_qualificado', 13)).tipo, 'sem_config'); // 3 CONVERSAS distintas (11, 12, 13)
+    assert.deepEqual(m.armazem.linhas_.filter((l) => l.conversa !== 900), [], 'o «agendou» da 11 também foi solto');
+  });
+
   it('os logs «continuam recusado» não listam conversa «pendente» (ainda sendo marcada) nem a que já foi solta', async () => {
     const m = montar();
     await armar(m);
     const avisos: string[] = [];
-    const warn = logger.warn.bind(logger);
-    (logger as unknown as { warn: (...a: unknown[]) => void }).warn = (...a: unknown[]) => {
+    const espiao = mock.method(logger, 'warn', (...a: unknown[]) => {
       avisos.push(JSON.stringify(a));
-    };
+    });
     const marcarOriginal = m.armazem.marcar;
     const portao = comPortao();
     try {
@@ -621,7 +631,7 @@ describe('o botão, em cada modo', () => {
       portao.abrir();
       await lenta;
     } finally {
-      (logger as unknown as { warn: unknown }).warn = warn;
+      espiao.mock.restore();
     }
     const log = avisos.find((a) => a.includes('continuam'));
     assert.ok(log, avisos.join('\n'));
@@ -634,17 +644,16 @@ describe('o botão, em cada modo', () => {
     m.deps.agora = () => new Date(agora);
     await armar(m);
     const avisos: string[] = [];
-    const warn = logger.warn.bind(logger);
-    (logger as unknown as { warn: (...a: unknown[]) => void }).warn = (...a: unknown[]) => {
+    const espiao = mock.method(logger, 'warn', (...a: unknown[]) => {
       avisos.push(JSON.stringify(a));
-    };
+    });
     try {
       m.resposta.atual = { tipo: 'recusou', detalhe: 'ctwa_clid inválido' };
       await clicar(m, 'lead_qualificado', 151);
       agora += 11 * 60_000;
       await clicar(m, 'lead_qualificado', 152);
     } finally {
-      (logger as unknown as { warn: unknown }).warn = warn;
+      espiao.mock.restore();
     }
     assert.ok(avisos.some((a) => a.includes('janela de recusas seguidas venceu') && a.includes('3/151')), avisos.join('\n'));
   });
@@ -672,17 +681,16 @@ describe('o botão, em cada modo', () => {
   it('a conversa solta (unidade sem envio confirmado) NÃO aparece nos logs da sequência como «recusado»', async () => {
     const m = montar();
     const avisos: string[] = [];
-    const warn = logger.warn.bind(logger);
-    (logger as unknown as { warn: (...a: unknown[]) => void }).warn = (...a: unknown[]) => {
+    const espiao = mock.method(logger, 'warn', (...a: unknown[]) => {
       avisos.push(JSON.stringify(a));
-    };
+    });
     try {
       m.resposta.atual = { tipo: 'recusou', detalhe: 'Unsupported post request' };
       await clicar(m, 'lead_qualificado', 161);
       m.resposta.atual = { tipo: 'ok' };
       await clicar(m, 'lead_qualificado', 162);
     } finally {
-      (logger as unknown as { warn: unknown }).warn = warn;
+      espiao.mock.restore();
     }
     assert.ok(!avisos.some((a) => a.includes('3/161') && a.includes('continuam')), avisos.join('\n'));
   });

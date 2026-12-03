@@ -233,7 +233,7 @@ const JANELA_DAS_RECUSAS_SEGUIDAS_MS = 10 * 60_000;
 /** `marcada`: a linha já é «recusado» no banco (enquanto é só «pendente» ela ainda não conta como conversa travada nos logs). */
 type ConversaDaSequencia = { caixa: number; conversa: number; regra: string; marcada: boolean };
 const recusasSeguidas = new Map<string, { ate: number; vistas: Set<string>; travadas: ConversaDaSequencia[] }>();
-/** CAIXAS (a mesma chave de `caixaJaEnviou`) que (neste processo) já tiveram um envio CONFIRMADO pela Meta; depois de um reinício vale o que o banco guardou (`caixaJaEnviou`). Só nelas uma recusa é «este clique». */
+/** Caixas (chave `slug|caixa`) que (neste processo) já tiveram um envio CONFIRMADO pela Meta; depois de um reinício vale o que o banco guardou, e o banco (`caixaJaEnviou`) consulta só pela CAIXA (a tabela não guarda o slug). Só nelas uma recusa é «este clique». */
 const jaEnviouOk = new Set<string>();
 /** `slug|caixa`: o número da caixa só é único dentro de uma instância do Chatwoot. */
 const chaveDaCaixa = (slug: string, caixa: number): string => `${slug}|${caixa}`;
@@ -396,7 +396,7 @@ export async function registrarSinal(deps: DepsDoSinal, p: { slug: string; caixa
     }
     const seq = anterior && anterior.ate > agoraMs ? anterior : { ate: agoraMs + JANELA_DAS_RECUSAS_SEGUIDAS_MS, vistas: new Set<string>(), travadas: [] as ConversaDaSequencia[] }; // a janela NÃO desliza a cada recusa
     const chaveDaConversa = `${caixa}/${conversa}`;
-    const nova = !seq.travadas.some((t) => t.caixa === caixa && t.conversa === conversa); // pela LISTA (e não por `vistas`): uma conversa solta e clicada de novo na janela volta a entrar nela
+    const nova = !seq.travadas.some((t) => t.caixa === caixa && t.conversa === conversa && t.regra === regra); // pela LISTA (e não por `vistas`): uma conversa solta e clicada de novo na janela volta a entrar nela
     seq.vistas.add(chaveDaConversa); // CONVERSAS distintas: apertar o botão 3 vezes na mesma conversa ruim não vira «configuração»
     const n = seq.vistas.size;
     const virouConfig = n >= RECUSAS_SEGUIDAS_ATE_SER_CONFIG;
@@ -460,12 +460,12 @@ export async function registrarSinal(deps: DepsDoSinal, p: { slug: string; caixa
       // a linha continuaria «pendente» (e o painel a mostra como «enviado»): diria «enviado» para um evento que a Meta recusou. Solta; se nem isso der, a verdade (recusada) vai ao painel e o log diz a linha
       return (await soltarEsta()) ? { tipo: 'falhou', detalhe: 'banco' } : { tipo: 'recusada' };
     }
-    minha.marcada = true;
     if ((recusaDeConfig.get(slug) ?? 0) > deps.agora().getTime()) {
       // o disjuntor da unidade armou enquanto esta era marcada (3ª recusa seguida, token recusado ou dataset): isto é configuração, não o clique; solta
       await soltarEsta();
       return { tipo: 'sem_config', motivo: 'a Meta está recusando os eventos desta unidade (confira o dataset e a permissão)' };
     }
+    minha.marcada = true; // só agora ela conta como «recusado» nos logs da sequência (nunca enquanto pendente nem enquanto está sendo solta)
     logger.warn({ slug, caixa, conversa, tipo, evento, detalhe: r.detalhe }, `${ID_CAPI_WHATSAPP}: a Meta RECUSOU ${evento} da conversa ${conversa} — sem nova tentativa (apagar a linha regra='${regra}' da conversa em chatwoot_regua_disparo para liberar o botão)`);
     return { tipo: 'recusada' };
   }
