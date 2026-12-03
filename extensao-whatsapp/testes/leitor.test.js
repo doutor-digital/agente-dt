@@ -99,4 +99,16 @@ describe('leitor da conversa aberta (camada de seletores)', () => {
       assert.equal(doc.documentElement.outerHTML, antes, f);
     }
   });
+
+  it('«online» / «digitando…» / «visto por último» NUNCA viram o nome (seletor de reserva span[dir=auto])', () => {
+    for (const status of ['online', 'digitando…', 'digitando...', 'gravando áudio…', 'visto por último hoje às 09:12', 'typing…', 'last seen today at 09:12']) {
+      const r = lerConversa(doc(`<div id="main"><header><span dir="auto">${status}</span></header></div>`));
+      assert.deepEqual(r, { estado: 'sem_nome' }, status);
+    }
+    // o nome vale mesmo com o status ao lado, em qualquer ordem
+    const r = lerConversa(doc('<div id="main"><header><span dir="auto">online</span><span dir="auto">Maria Souza</span></header></div>'));
+    assert.deepEqual(r, { estado: 'ok', nome: 'Maria Souza', telefone: null, fonte: 'cabecalho' });
+    // contato que se CHAMA «Online Store» não é status
+    assert.equal(lerConversa(doc('<div id="main"><header><span dir="auto">Online Store</span></header></div>')).nome, 'Online Store');
+  });
 });

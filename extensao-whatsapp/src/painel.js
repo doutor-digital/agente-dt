@@ -13,7 +13,6 @@
   var el = function (id) { return document.getElementById(id); };
 
   var sessao = null; // { token, expiraEm, unidade, nome }
-  var leitura = null; // a última leitura da conversa aberta
   var conversaAtual = null; // id da conversa do CRM mostrada
   var seq = 0; // descarta resposta atrasada de uma conversa que já não é a aberta
 
@@ -41,15 +40,40 @@
     return new Promise(function (r) { chrome.storage.local.remove(['sessao'], r); });
   }
 
+  /**
+   * Sem sessão a tela não guarda NADA do paciente anterior (computador compartilhado): descarta resposta ainda a caminho (seq),
+   * esquece a conversa e esvazia cartão, lista, texto e o telefone digitado.
+   */
+  function esquecerATela() {
+    ++seq;
+    conversaAtual = null;
+    ['c-nome', 'c-tipo', 'c-etapa', 'c-ia', 'c-resultado', 'sem-cartao-texto'].forEach(function (id) { el(id).textContent = ''; });
+    limpar(el('c-dados'));
+    limpar(el('lista-candidatos'));
+    el('f-telefone').value = '';
+    // o resto do que o cartão deixa pintado: situação da IA, resultado, botões de sinal e de pausa
+    el('c-ia').className = 'ia';
+    el('c-resultado').className = 'resultado';
+    ['b-lead', 'b-agendou'].forEach(function (id) { el(id).hidden = true; el(id).disabled = false; });
+    el('b-pausar').hidden = false;
+    el('b-pausar').disabled = false;
+    el('b-religar').hidden = true;
+    el('b-religar').disabled = false;
+  }
+
   function mostrarEntrar(mensagem) {
+    esquecerATela();
     el('sair').hidden = true;
+    el('digitar').hidden = true; // «Digitar o telefone» só existe com login: sem sessão o «Buscar» não tem token
     el('unidade').textContent = '';
     mostrar(mensagem ? ['entrar', 'aviso'] : ['entrar']);
     if (mensagem) aviso('erro', mensagem);
   }
 
   /** Resposta do servidor: sessão que caiu volta para a tela de entrada; o resto vira mensagem. Devolve true se tratou. */
-  function tratarErro(r) {
+  function tratarErro(r, tokenDaChamada) {
+    // 401 atrasado de uma chamada feita com OUTRO token (pediu, saiu, entrou de novo): não derruba a sessão nova
+    if (tokenDaChamada && (!sessao || sessao.token !== tokenDaChamada)) return true;
     if (r.status === 401) {
       apagarSessao().then(function () { mostrarEntrar(Visao.mensagemDeErro(r)); });
       return true;
@@ -78,7 +102,6 @@
   });
 
   function aoLer(l) {
-    leitura = l;
     ++seq; // qualquer resposta ainda a caminho é de uma leitura anterior: descarta
     if (!sessao) return;
     var a = Visao.avisoDaLeitura(l);
@@ -93,6 +116,7 @@
   }
 
   function buscar(corpo) {
+    if (!sessao) return; // sem login não há token: nunca chama o servidor
     var meu = ++seq;
     el('c-resultado').textContent = '';
     // o cartão da conversa ANTERIOR sai da tela já: enquanto o servidor responde, nenhum botão pode agir sobre o paciente errado
@@ -195,9 +219,10 @@
     return function () {
       if (!conversaAtual || !sessao) return;
       var id = conversaAtual;
+      var tk = sessao.token;
       botao.disabled = true;
       chamada(id).then(function (r) {
-        if (tratarErro(r)) return;
+        if (tratarErro(r, tk)) return;
         // a pessoa já mudou de conversa: este resultado é de outra tela, não pinta nela, e o botão (que agora é de outra conversa) não é mexido aqui
         if (id !== conversaAtual) return;
         botao.disabled = false;
@@ -212,7 +237,11 @@
     el('b-religar').addEventListener('click', acao(el('b-religar'), function (id) { return Api.religar(BASE, sessao.token, id); }, function (c) { pintarIa(c.ia); resultado('IA religada nesta conversa.'); }));
     el('b-lead').addEventListener('click', acao(el('b-lead'), function (id) { return Api.sinal(BASE, sessao.token, id, 'lead_qualificado'); }, function (c) { resultado(c.mensagem || 'Registrado.'); pintarSinais(c.sinais); }));
     el('b-agendou').addEventListener('click', acao(el('b-agendou'), function (id) { return Api.sinal(BASE, sessao.token, id, 'agendou'); }, function (c) { resultado(c.mensagem || 'Registrado.'); pintarSinais(c.sinais); }));
-    el('digitar').addEventListener('click', function () { el('manual').hidden = false; el('f-telefone').focus(); });
+    el('digitar').addEventListener('click', function () {
+      if (!sessao) return;
+      el('manual').hidden = false;
+      el('f-telefone').focus();
+    });
     el('buscar').addEventListener('click', function () {
       var t = el('f-telefone').value;
       if (!t.trim()) return;
@@ -220,6 +249,7 @@
     });
     el('sair').addEventListener('click', function () {
       var s = sessao;
+      esquecerATela(); // já: uma busca em andamento não pode pôr o cartão por cima da tela de entrada
       apagarSessao().then(function () {
         mostrarEntrar();
         if (!s) return;
@@ -238,13 +268,17 @@
         if (!r.ok) {
           return mostrarEntrar(r.status === 401 ? 'E-mail, senha ou unidade não conferem.' : r.status === 429 ? 'Muitas tentativas. Espere alguns minutos.' : Visao.mensagemDeErro(r));
         }
-        guardarSessao({ token: r.corpo.token, expiraEm: r.corpo.expiraEm, unidade: r.corpo.unidade.nome, slug: r.corpo.unidade.slug, nome: r.corpo.usuario.nome }).then(iniciar);
+        // 200 sem o que a sessão precisa (proxy, página de erro, servidor antigo): não guarda meia sessão
+        var c = r.corpo;
+        if (!c || typeof c.token !== 'string' || !c.token || !c.unidade || typeof c.unidade.nome !== 'string' || typeof c.unidade.slug !== 'string' || !c.usuario || typeof c.usuario.nome !== 'string' || !Number.isFinite(Date.parse(c.expiraEm))) return mostrarEntrar(Visao.mensagemDeErro({ ok: false, status: 502 }));
+        guardarSessao({ token: c.token, expiraEm: c.expiraEm, unidade: c.unidade.nome, slug: c.unidade.slug, nome: c.usuario.nome }).then(iniciar);
       });
     });
   }
 
   function iniciar() {
     el('sair').hidden = false;
+    el('digitar').hidden = false;
     el('unidade').textContent = sessao.unidade;
     mostrar(['aviso']);
     aviso('espera', 'Procurando a conversa aberta…');
@@ -262,6 +296,7 @@
       sessao = s;
       iniciar();
     } else {
+      if (s && s.token) apagarSessao(); // vencida: o token velho não fica em disco à espera do próximo usuário (o servidor já a considera vencida)
       mostrarEntrar();
     }
   });

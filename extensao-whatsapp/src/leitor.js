@@ -37,7 +37,7 @@
       var achados = raiz.querySelectorAll(seletores[i]);
       for (var j = 0; j < achados.length; j++) {
         var t = texto(achados[j]);
-        if (t) return t;
+        if (t && !S.TEXTO_DE_STATUS.test(t)) return t;
       }
     }
     return '';
