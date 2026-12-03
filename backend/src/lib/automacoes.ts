@@ -803,6 +803,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/cadastro-todo-lead.ts',
   },
   {
+    id: 'primeiro-contato-triagem',
+    chave: 'PRIMEIRO_CONTATO_TRIAGEM_SLUGS',
+    nome: 'Cadastro no 1º contato: não cadastrar fornecedor, equipe e outra unidade',
+    oQueFaz:
+      'Dentro do "Cadastrar TODO lead no 1º contato", a IA lê as falas do contato e BARRA só quando fica claro que não é paciente: fornecedor ou prestador de serviço, profissional ou equipe da clínica, outra unidade da rede, engano evidente. Também barra, sem gastar IA, o contato cujo nome é igual ao de um profissional da escala da unidade (spine_staff_por_turno). Lead que veio de anúncio continua cadastrando sem leitura. Pedido da clínica de Olímpia (03/12/2026): apareceram na franquia um fornecedor de ar-condicionado, o próprio fisioterapeuta e o contato de outra unidade.',
+    pegadinha:
+      'Só tem efeito com a chave "Cadastrar TODO lead no 1º contato" ligada (ou em "Só no papel") na mesma unidade; sozinha não faz nada. Barra só o "não é lead" claro: lead, dúvida e FALHA da IA (sem chave, fora do ar, resposta ilegível) cadastram como sempre — o pedido da franquia é cadastrar todo possível paciente, e erro da IA nunca derruba o cadastro. A IA decide no PRIMEIRO contato: quem abre com um "oi" é dúvida e já é cadastrado, sem volta (a franquia não edita nem apaga lead); só pega quem já se apresenta na primeira mensagem. Mesmo teto da triagem: no máximo 3 leituras por lead, 1 a cada 10 minutos, só com fala nova; quem foi barrado e escreve algo claro de paciente é relido na próxima mensagem depois de 10 minutos, e quem agenda é cadastrado do mesmo jeito (o agendamento não passa por esta triagem). Barrar é só não criar o lead; a SDR ainda cadastra pelo widget "Só cadastrar na franquia". O nome só barra se for IGUAL ao do profissional (mesmas palavras, sem título nem acento, 2 ou mais palavras) e se ele estiver na escala por turno da unidade; profissional fora da escala só a IA pega. Em "Só no papel" a leitura RODA (~US$ 0,0001 por leitura) e a tela mostra "pularia" com o motivo (barraria pela IA / pelo nome); o cadastro segue como hoje. Nasce DESLIGADA.',
+    risco: 'escreve-campo',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/cadastro-todo-lead.ts',
+  },
+  {
     id: 'cadastro-ia-pulada',
     chave: 'CADASTRO_IA_PULADA_SLUGS',
     nome: 'Cadastro na franquia também quando a IA não fala',
