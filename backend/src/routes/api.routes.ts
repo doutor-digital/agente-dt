@@ -402,6 +402,7 @@ apiRouter.post('/extensao/logout', (req, res, next) => extensao().soDaExtensao(r
 apiRouter.get('/extensao/eu', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().eu(req, res));
 apiRouter.post('/extensao/conversa', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().conversa(req, res));
 apiRouter.post('/extensao/saude', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().saude(req, res));
+apiRouter.post('/extensao/sinal', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().sinal(req, res));
 apiRouter.post('/extensao/pausa', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().pausar(req, res));
 apiRouter.delete('/extensao/pausa', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().religar(req, res));
 // administração dos tokens (sessão do painel, super-administrador)

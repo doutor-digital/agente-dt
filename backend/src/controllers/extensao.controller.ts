@@ -35,6 +35,22 @@ import { franquiaDoTelefone, type FranquiaDoPainel } from '../lib/extensao-franq
 import { origemDaExtensaoPermitida } from '../lib/extensao-origem.js';
 import { criarLimite } from '../lib/extensao-limite.js';
 import { ipDoCliente } from '../lib/limite-taxa.js';
+import {
+  armazemDeSinaisDoBanco,
+  cliqueGuardadoDoKapso,
+  configDoSinal,
+  ehTipoDeSinal,
+  estadoDoCapiWhatsapp,
+  mensagemDoSinal,
+  registrarSinal,
+  sinaisDaConversa,
+  tokenDaMetaDaUnidade,
+  type DepsDoSinal,
+  type ResultadoDoSinal,
+  type SinaisDaConversa,
+  type TipoDeSinal,
+} from '../lib/capi-whatsapp.js';
+import { CAIXAS_CAPI, chatDoCapi, estadoDoCapi, metaDaGraph } from '../lib/chatwoot-capi.js';
 import { armazemDoBanco, emitirToken, tokenDoCabecalho, validarToken, type ArmazemDeTokens, type QuemEntrou } from '../lib/extensao-token.js';
 import {
   acharPorNome,
@@ -72,6 +88,33 @@ export interface DepsDaExtensao {
   caixas: (slug: string) => Caixas;
   /** outra unidade configurada mora na MESMA conta do Chatwoot (a conta não diz de qual clínica a pessoa é) */
   contaDividida: (slug: string) => boolean;
+  /** os botões «Lead qualificado» / «Agendou» (módulo `capi-whatsapp`) */
+  sinal: (a: { unit: Unit; ctx: ContextoChatwoot; caixa: number; conversa: number; tipo: TipoDeSinal }) => Promise<ResultadoDoSinal>;
+  /** o que os botões já fizeram nesta conversa (null = módulo fora do ar) */
+  sinais: (a: { unit: Unit; caixa: number; conversa: number }) => Promise<SinaisDaConversa | null>;
+}
+
+/** As portas do módulo de sinais, em produção: o armazém é a tabela da régua; a Meta é a mesma porta do `chatwoot-capi`. */
+function sinaisDeProducao(): Pick<DepsDaExtensao, 'sinal' | 'sinais'> {
+  const armazem = armazemDeSinaisDoBanco();
+  const meta = metaDaGraph();
+  const base = { armazem, estado: estadoDoCapiWhatsapp, config: (slug: string) => configDoSinal(slug) };
+  return {
+    sinal: async ({ unit, ctx, caixa, conversa, tipo }) => {
+      const token = await tokenDaMetaDaUnidade(unit.slug);
+      const deps: DepsDoSinal = {
+        ...base,
+        meta,
+        estadoDoChatwootCapi: estadoDoCapi,
+        token: () => token,
+        // o código do clique: o que o servidor guardou do Kapso; sem ele, o referral que o Chatwoot guardou nas mensagens (lido pelo SERVIDOR, não pela extensão)
+        clique: async (c, cx) => (await cliqueGuardadoDoKapso(c, cx)) ?? chatDoCapi(ctx).clique(c, cx),
+        agora: () => new Date(),
+      };
+      return registrarSinal(deps, { slug: unit.slug, caixa, conversa, tipo, waba: CAIXAS_CAPI[caixa]?.waba ?? null });
+    },
+    sinais: ({ unit, caixa, conversa }) => sinaisDaConversa(base, unit.slug, caixa, conversa),
+  };
 }
 
 /** Entra no Chatwoot da clínica com o e-mail e a senha que a recepção já usa no CRM (devise_token_auth). Nada do que volta é guardado, só o perfil. */
@@ -121,10 +164,13 @@ export function depsDeProducao(): DepsDaExtensao {
     caixas: (slug) => ({ vale: new Set((configDaUnidade(slug)?.caixas ?? []).filter((c) => c.tipo !== 'historico').map((c) => c.id)) }),
     // conta efetiva: a própria da unidade ou, sem ela, a do ambiente (CHATWOOT_CONTA_ID) — `contaId` explícito igual à do ambiente DIVIDE a conta
     contaDividida: (slug) => contaDividida(slug, unidadesConfiguradas().map((c) => ({ slug: c.slug, contaId: c.contaId })), contextoDoAmbiente()?.conta?.conta ?? null),
+    ...sinaisDeProducao(),
   };
 }
 
 const RECUSA_LOGIN = { error: 'login_invalido' } as const;
+/** O id da conversa: só número inteiro (ou texto só de dígitos). `true`, '', lista ou lixo = NaN (nunca vira a conversa 1 nem a 0). */
+const idDeConversa = (bruto: unknown): number => (typeof bruto === 'number' || (typeof bruto === 'string' && /^\d{1,12}$/.test(bruto)) ? Number(bruto) : NaN);
 const textoCurto = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
 export function criarExtensao(deps: DepsDaExtensao = depsDeProducao()) {
@@ -315,7 +361,8 @@ export function criarExtensao(deps: DepsDaExtensao = depsDeProducao()) {
       // paciente = a franquia o conhece pelo telefone, ou a conversa já está no funil de tratamento. «Lead» só quando a franquia RESPONDEU que não o conhece:
       // franquia fora do ar / índice vencido / sem telefone não é «lead» (palpite como fato), é null e o painel mostra algo neutro
       const tipo = franquia?.situacao === 'paciente' || cartao.etapaTratamento ? 'paciente' : franquia?.situacao === 'lead' || franquia?.situacao === 'nao_achou' ? 'lead' : null;
-      res.json({ achado: true, tipo, cartao, franquia });
+      const sinais = cartao.conversa.caixa ? await deps.sinais({ unit: a.unit, caixa: cartao.conversa.caixa, conversa: cartao.conversa.id }).catch(() => null) : null;
+      res.json({ achado: true, tipo, cartao, franquia, sinais });
     } catch (err) {
       logger.warn({ err: String(err), unidade: a.unit.slug }, 'extensao: falha ao montar o cartão');
       res.status(502).json({ error: 'crm_indisponivel' });
@@ -328,8 +375,7 @@ export function criarExtensao(deps: DepsDaExtensao = depsDeProducao()) {
     if (!a) return;
     const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     // DELETE com corpo é descartado por alguns proxies: aceita também `?conversa=`; só número inteiro (nada de true/''/lista virar 1/0)
-    const bruto = b.conversa ?? req.query?.conversa;
-    const id = typeof bruto === 'number' || (typeof bruto === 'string' && /^\d{1,12}$/.test(bruto)) ? Number(bruto) : NaN;
+    const id = idDeConversa(b.conversa ?? req.query?.conversa);
     const crm = deps.crm(a.ctx);
     try {
       const c = Number.isInteger(id) && id > 0 ? await conversaDaUnidade(crm, deps.caixas(a.unit.slug), id) : null;
@@ -360,6 +406,35 @@ export function criarExtensao(deps: DepsDaExtensao = depsDeProducao()) {
           return;
         }
       }
+      res.status(502).json({ error: 'crm_indisponivel' });
+    }
+  }
+
+  /** `POST /api/extensao/sinal { conversa, tipo }`: «Lead qualificado» / «Agendou» → evento para o anúncio (módulo `capi-whatsapp`; nasce desligado). */
+  async function sinal(req: Request, res: Response): Promise<void> {
+    const a = await autenticar(req, res, true);
+    if (!a) return;
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    // o sinal é um evento PERMANENTE na Meta: id que não é número inteiro (true, '', lista) nunca vira «conversa 1»
+    const id = idDeConversa(b.conversa);
+    if (!ehTipoDeSinal(b.tipo)) {
+      res.status(400).json({ error: 'tipo_invalido' });
+      return;
+    }
+    try {
+      const c = Number.isInteger(id) && id > 0 ? await conversaDaUnidade(deps.crm(a.ctx), deps.caixas(a.unit.slug), id) : null;
+      // a caixa vem da CONVERSA que o CRM devolveu (e que é da unidade), nunca do pedido
+      if (!c || !Number.isInteger(Number(c.inbox_id))) {
+        res.status(404).json({ error: 'conversa_nao_encontrada' });
+        return;
+      }
+      const caixa = Number(c.inbox_id);
+      const resultado = await deps.sinal({ unit: a.unit, ctx: a.ctx, caixa, conversa: id, tipo: b.tipo });
+      const sinais = await deps.sinais({ unit: a.unit, caixa, conversa: id }).catch(() => null);
+      logger.info({ unidade: a.unit.slug, conversa: id, tipo: b.tipo, resultado: resultado.tipo, origem: a.quem.origem }, 'extensao: sinal');
+      res.json({ resultado: resultado.tipo, mensagem: mensagemDoSinal(resultado, b.tipo), sinais });
+    } catch (err) {
+      logger.warn({ err: String(err), unidade: a.unit.slug, conversa: id }, 'extensao: falha no sinal');
       res.status(502).json({ error: 'crm_indisponivel' });
     }
   }
@@ -418,6 +493,7 @@ export function criarExtensao(deps: DepsDaExtensao = depsDeProducao()) {
     eu,
     conversa,
     saude,
+    sinal,
     pausar: (req: Request, res: Response) => pausa(req, res, false),
     religar: (req: Request, res: Response) => pausa(req, res, true),
     listarTokens,
