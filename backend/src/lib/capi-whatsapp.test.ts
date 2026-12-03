@@ -38,6 +38,9 @@ function armazemEmMemoria(): ArmazemDeSinais & { linhas_: Array<{ caixa: number;
       ordem.push(`registrar:${regra}`);
       return true;
     },
+    async modoDaLinha(caixa, conversa, regra) {
+      return linhas_.find((l) => l.caixa === caixa && l.conversa === conversa && l.regra === regra)?.modo ?? null;
+    },
     async desfazer(caixa, conversa, regra) {
       const i = linhas_.findIndex((l) => l.caixa === caixa && l.conversa === conversa && l.regra === regra);
       if (i >= 0) linhas_.splice(i, 1);
@@ -64,6 +67,7 @@ interface Montagem {
 }
 
 function montar(over: Partial<ConfigDoSinal> = {}): Montagem {
+  _limparRecusasParaTeste(); // o disjuntor de token recusado é estado do módulo: cada teste começa limpo
   const armazem = armazemEmMemoria();
   const enviados: Montagem['enviados'] = [];
   const datasets: string[] = [];
@@ -233,6 +237,14 @@ describe('o botão, em cada modo', () => {
     _limparRecusasParaTeste();
   });
 
+  it('sem dataset configurado e o token recusado na consulta da WABA: o 1º clique consulta, os seguintes (5 min) NÃO batem na Meta', async () => {
+    const m = montar({ datasetId: null });
+    let consultas = 0;
+    m.deps.meta = { dataset: async () => { consultas++; throw new Error('Meta 401'); }, enviar: async () => ({ tipo: 'ok' }) };
+    for (let i = 0; i < 6; i++) assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'sem_config');
+    assert.equal(consultas, 1);
+  });
+
   it('o dataset fixo da unidade (META_DATASET_ID_<SUFIXO>, o do chatwoot-capi) vale quando a configuração do botão não traz o seu: não consulta a WABA', async () => {
     const m = montar({ datasetId: null });
     m.deps.datasetDaUnidade = () => '777888999';
@@ -326,14 +338,50 @@ describe('o botão, em cada modo', () => {
 });
 
 describe('DOIS ESCRITORES do mesmo evento: o chatwoot-capi já manda AddToCart/InitiateCheckout/Purchase', () => {
-  it('convivendo (conviveComChatwootCapi): se o chatwoot-capi JÁ mandou o Purchase desta conversa, o botão não manda o segundo', async () => {
+  const CRM = 'capi:Purchase';
+  const comCrm = (modo: string) => {
     const m = montar({ conviveComChatwootCapi: true });
     m.capi.v = 'ligado';
-    m.deps.jaMandadoPeloCrm = async (_c, _v, evento) => evento === 'Purchase';
-    assert.deepEqual(await clicar(m, 'agendou'), { tipo: 'ja_enviado' });
-    assert.equal(m.enviados.length, 0);
-    assert.equal(m.armazem.linhas_.length, 0, 'não grava linha: o evento já existe do outro lado');
-    assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'enviado', 'LeadSubmitted nunca conflita');
+    m.armazem.linhas_.push({ caixa: 3, conversa: 11, regra: CRM, modo });
+    return m;
+  };
+
+  it('convivendo: se o ciclo do chatwoot-capi JÁ mandou (ou ficou incerto) o Purchase desta conversa, o botão não manda o segundo e solta a própria trava', async () => {
+    for (const [modo, esperado] of [['enviado', { tipo: 'ja_enviado' }], ['incerto', { tipo: 'incerto' }], ['botao', { tipo: 'ja_enviado' }]] as const) {
+      const m = comCrm(modo);
+      assert.deepEqual(await clicar(m, 'agendou'), esperado, modo);
+      assert.equal(m.enviados.length, 0, `${modo}: nada à Meta`);
+      assert.deepEqual(m.armazem.linhas_.map((l) => l.regra), [CRM], `${modo}: só a linha do CRM; a do botão foi solta`);
+    }
+    const lead = comCrm('enviado');
+    assert.equal((await clicar(lead, 'lead_qualificado')).tipo, 'enviado', 'LeadSubmitted nunca conflita');
+  });
+
+  it('o ciclo do CRM encerrou o evento SEM mandar (sem clique / expirou): o botão, que tem o clique, manda', async () => {
+    for (const modo of ['sem-clique', 'expirou']) {
+      const m = comCrm(modo);
+      assert.equal((await clicar(m, 'agendou')).tipo, 'enviado', modo);
+      assert.equal(m.enviados.length, 1);
+    }
+  });
+
+  it('UMA TRAVA: o botão reivindica a MESMA linha capi:Purchase do chatwoot-capi ANTES de chamar a Meta; se a Meta recusa, solta as duas', async () => {
+    const m = montar({ conviveComChatwootCapi: true });
+    m.capi.v = 'ligado';
+    assert.equal((await clicar(m, 'agendou')).tipo, 'enviado');
+    assert.deepEqual(m.armazem.ordem, [`registrar:${REGRA_DO_SINAL('agendou')}`, `registrar:${CRM}`, 'meta']);
+    assert.equal(m.armazem.linhas_.find((l) => l.regra === CRM)?.modo, 'botao');
+    const n = montar({ conviveComChatwootCapi: true });
+    n.capi.v = 'ligado';
+    n.resposta.atual = { tipo: 'recusou', detalhe: '400' };
+    assert.equal((await clicar(n, 'agendou')).tipo, 'falhou');
+    assert.equal(n.armazem.linhas_.length, 0, 'as duas linhas soltas: o botão e o CRM podem tentar de novo');
+    // Meta sem resposta: as duas ficam «incerto» (nenhum dos dois repete)
+    const o = montar({ conviveComChatwootCapi: true });
+    o.capi.v = 'ligado';
+    o.resposta.atual = { tipo: 'incerto', detalhe: 'tempo' };
+    assert.equal((await clicar(o, 'agendou')).tipo, 'incerto');
+    assert.deepEqual(o.armazem.linhas_.map((l) => l.modo), ['incerto', 'incerto']);
   });
 
   it('«Agendou» (Purchase) NÃO envia enquanto o chatwoot-capi está ligado ou em seco na unidade', async () => {

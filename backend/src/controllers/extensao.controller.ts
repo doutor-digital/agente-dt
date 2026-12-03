@@ -37,7 +37,6 @@ import { criarLimite } from '../lib/extensao-limite.js';
 import { ipDoCliente } from '../lib/limite-taxa.js';
 import {
   armazemDeSinaisDoBanco,
-  jaMandadoPeloCrmDoBanco,
   cliqueGuardadoDoKapso,
   configDoSinal,
   ehTipoDeSinal,
@@ -108,7 +107,6 @@ function sinaisDeProducao(): Pick<DepsDaExtensao, 'sinal' | 'sinais'> {
         estadoDoChatwootCapi: estadoDoCapi,
         token: (slug) => tokenDaMetaDaUnidade(slug), // lido só quando vai mesmo à Meta (ligado)
         datasetDaUnidade: (slug) => configDaUnidadeDoCapi(slug).datasetId, // META_DATASET_ID_<SUFIXO>: o mesmo dataset do `chatwoot-capi`
-        jaMandadoPeloCrm: jaMandadoPeloCrmDoBanco,
         // o código do clique: o que o servidor guardou do Kapso; sem ele, o referral que o Chatwoot guardou nas mensagens (lido pelo SERVIDOR, não pela extensão)
         clique: async (c, cx) => (await cliqueGuardadoDoKapso(c, cx)) ?? chatDoCapi(ctx).clique(c, cx),
         agora: () => new Date(),

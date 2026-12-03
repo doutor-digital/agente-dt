@@ -53,12 +53,7 @@ function bruta(id: number, attrs: Record<string, unknown>, o: { nome?: string; f
 
 function armazemFalso() {
   const linhas: Array<LinhaCapi & { caixa: number }> = [];
-  /** o que os botões da extensão (capi-whatsapp) já mandaram: conversa → eventos */
-  const botoes = new Map<number, Set<string>>();
   const armazem: ArmazemCapi = {
-    async eventosDosBotoes() {
-      return botoes;
-    },
     async linhas() {
       return linhas.map((l) => ({ ...l }));
     },
@@ -76,7 +71,7 @@ function armazemFalso() {
       if (l) l.modo = modo;
     },
   };
-  return { armazem, linhas, botoes };
+  return { armazem, linhas };
 }
 
 interface Cenario {
@@ -90,7 +85,7 @@ interface Cenario {
 }
 
 function montar(c: Cenario) {
-  const { armazem, linhas, botoes } = armazemFalso();
+  const { armazem, linhas } = armazemFalso();
   const estado = { conversas: c.conversas, cliques: c.cliques ?? {}, resultados: [...(c.resultados ?? [])], config: c.config };
   const buscasDeClique: number[] = [];
   const enviados: Array<{ dataset: string; token: string; evento: Record<string, any> }> = [];
@@ -122,7 +117,7 @@ function montar(c: Cenario) {
     pausa: async () => undefined,
   };
   const ciclo = (modo: 'seco' | 'ligado', quando: Date) => cicloDoCapi(deps, CAIXA, SLUG, WABA, modo, quando);
-  return { deps, estado, linhas, botoes, enviados, datasets, buscasDeClique, ciclo };
+  return { deps, estado, linhas, enviados, datasets, buscasDeClique, ciclo };
 }
 
 const CLIQUE: CliqueDoAnuncio = { ctwaClid: 'ARAk-clid-1', anuncio: '120210000000001' };
@@ -224,20 +219,6 @@ test('cada evento sai quando a conversa ENTRA na etapa: Agendado → AddToCart, 
   assert.equal(t.enviados.length, 3);
   // o clique foi lido UMA vez para a conversa toda
   assert.deepEqual(t.buscasDeClique, [10]);
-});
-
-test('DOIS ESCRITORES: o evento que o botão da extensão já mandou NÃO sai de novo pelo ciclo (2 Purchase com event_id diferentes somariam na Meta); os outros eventos seguem', async () => {
-  const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' }), bruta(11, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE, 11: { ctwaClid: 'c11', anuncio: '11' } } });
-  await t.ciclo('ligado', T0);
-  t.botoes.set(10, new Set(['Purchase'])); // o botão «Agendou» (mapeado para Purchase) já foi apertado na conversa 10
-  t.estado.conversas = [bruta(10, { etapa: 'Fechou', fechou_tratamento: 'sim' }), bruta(11, { etapa: 'Fechou', fechou_tratamento: 'sim' })];
-  await t.ciclo('ligado', min(10));
-  const ids = t.enviados.map((e) => e.evento.event_id);
-  assert.deepEqual(ids, ['chatwoot-11-Purchase'], 'só a conversa 11 sai; a 10 já tem o Purchase do botão');
-  assert.equal(t.linhas.find((l) => l.conversationId === 10 && l.regra === 'capi:Purchase')?.modo, 'pelo-botao');
-  // e não volta a tentar nos ciclos seguintes
-  await t.ciclo('ligado', min(20));
-  assert.equal(t.enviados.length, 1);
 });
 
 test('as outras formas de chegar no evento: Confirmado, consulta Atendida e «Fechou tratamento»', async () => {
@@ -770,4 +751,16 @@ test('conversa NÃO importada da Kommo segue igual: a etiqueta historico (Paraua
   t.estado.conversas = [bruta(1, {}), { ...bruta(60, { etapa: 'Agendado' }), labels: ['historico'] }, bruta(61, { etapa: 'Agendado' })];
   await t.ciclo('ligado', min(20));
   assert.deepEqual(idsEnviados(t), ['chatwoot-61-AddToCart']);
+});
+
+test('DOIS ESCRITORES: a linha capi:Purchase que o botão da extensão reivindicou (modo «botao») fecha o evento — o ciclo NÃO manda o 2º Purchase', async () => {
+  const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' }), bruta(11, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE, 11: { ctwaClid: 'c11', anuncio: '11' } } });
+  await t.ciclo('ligado', T0);
+  // o botão «Agendou» (Purchase) mandou a conversa 10 e deixou a linha do CRM
+  t.linhas.push({ caixa: CAIXA, conversationId: 10, regra: 'capi:Purchase', chave: 'v1', modo: 'botao', texto: '{}', criadoEm: min(5) });
+  t.estado.conversas = [bruta(10, { etapa: 'Fechou', fechou_tratamento: 'sim' }), bruta(11, { etapa: 'Fechou', fechou_tratamento: 'sim' })];
+  await t.ciclo('ligado', min(10));
+  assert.deepEqual(t.enviados.map((e) => e.evento.event_id), ['chatwoot-11-Purchase'], 'só a conversa 11 sai');
+  await t.ciclo('ligado', min(20));
+  assert.equal(t.enviados.length, 1);
 });

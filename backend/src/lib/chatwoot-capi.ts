@@ -195,11 +195,6 @@ export interface ArmazemCapi {
   registrar(l: LinhaCapi & { caixa: number }): Promise<boolean>;
   desfazer(conversationId: number, regra: string, chave: string, caixa: number): Promise<void>;
   marcar(conversationId: number, regra: string, chave: string, modo: string, caixa: number): Promise<void>;
-  /**
-   * O que os BOTÕES da extensão (`capi-whatsapp`, linhas `sinal-capi:<botão>`) já mandaram à Meta por conversa (enviado ou incerto; seco não conta).
-   * O mesmo evento não sai de novo por aqui: dois escritores com event_id diferentes somariam na Meta (2 Purchase para 1 paciente).
-   */
-  eventosDosBotoes?(caixa: number): Promise<Map<number, Set<string>>>;
 }
 
 export interface ChatDoCapi {
@@ -232,23 +227,6 @@ export interface DepsDoCapi {
 
 export function armazemDoBanco(): ArmazemCapi {
   return {
-    async eventosDosBotoes(caixa) {
-      const l = await prisma.chatwootReguaDisparo.findMany({ where: { caixa, regra: { startsWith: 'sinal-capi:' } }, select: { conversationId: true, texto: true } });
-      const m = new Map<number, Set<string>>();
-      for (const x of l) {
-        let evento: unknown;
-        try {
-          evento = (JSON.parse(x.texto) as { evento?: unknown }).evento;
-        } catch {
-          continue;
-        }
-        if (typeof evento !== 'string') continue;
-        const s = m.get(x.conversationId) ?? new Set<string>();
-        s.add(evento);
-        m.set(x.conversationId, s);
-      }
-      return m;
-    },
     async linhas(caixa) {
       return prisma.chatwootReguaDisparo.findMany({
         where: { caixa, regra: { startsWith: 'capi' } },
@@ -459,7 +437,6 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
     porConversa.set(l.conversationId, m);
   }
   const primeiraVez = !porConversa.get(idDaPartida(caixa))?.has(chaveDe(REGRA_PARTIDA, 'v1'));
-  const doBotao = (await armazem.eventosDosBotoes?.(caixa).catch(() => null)) ?? new Map<number, Set<string>>();
   const resumo: ResumoDoCapi = { conversas: conversas.length, seco: 0, enviados: 0, semClique: 0, expirados: 0, falhas: 0, desistiu: 0, incertos: 0, interrompido: null, primeiraVez };
 
   const cfg = deps.config(slug);
@@ -531,12 +508,6 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
         if (agora.getTime() - visto.criadoEm.getTime() > JANELA_DA_META_MS) {
           if (await gravar(c.id, `capi:${evento}`, 'v1', 'expirou')) resumo.expirados++;
           logger.warn({ slug, caixa, conversa: c.id, evento }, `${ID_CAPI}: evento ${evento} da conversa ${c.id} tem mais de 7 dias — a Meta não aceita, não mando`);
-          continue;
-        }
-        // o botão da extensão (capi-whatsapp) já mandou ESTE evento desta conversa: não manda de novo (a linha fecha o evento para sempre)
-        if (doBotao.get(c.id)?.has(evento)) {
-          await gravar(c.id, `capi:${evento}`, 'v1', 'pelo-botao');
-          logger.info({ slug, caixa, conversa: c.id, evento }, `${ID_CAPI}: o evento ${evento} da conversa ${c.id} já foi mandado pelo botão da extensão — não mando de novo`);
           continue;
         }
         if (parado) continue;
