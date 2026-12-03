@@ -40,7 +40,8 @@
     eu: function (base, token, f) { return chamar(base, 'GET', '/eu', token, null, f); },
     conversa: function (base, token, pedido, f) { return chamar(base, 'POST', '/conversa', token, pedido, f); },
     pausar: function (base, token, conversa, f) { return chamar(base, 'POST', '/pausa', token, { conversa: conversa }, f); },
-    religar: function (base, token, conversa, f) { return chamar(base, 'DELETE', '/pausa', token, { conversa: conversa }, f); },
+    // DELETE: o id vai também na query (proxy que descarta o corpo do DELETE não pode virar «conversa não encontrada»)
+    religar: function (base, token, conversa, f) { return chamar(base, 'DELETE', '/pausa?conversa=' + encodeURIComponent(conversa), token, { conversa: conversa }, f); },
     sinal: function (base, token, conversa, tipo, f) { return chamar(base, 'POST', '/sinal', token, { conversa: conversa, tipo: tipo }, f); },
     saude: function (base, token, motivo, f) { return chamar(base, 'POST', '/saude', token, { motivo: motivo }, f); },
   };

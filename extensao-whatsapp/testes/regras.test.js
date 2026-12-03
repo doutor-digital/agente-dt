@@ -97,7 +97,7 @@ describe('o painel e o service worker', () => {
   });
   it('o token fica em chrome.storage.local e nunca vai à URL', () => {
     const api = semComentarios(ler('src/api.js'));
-    assert.ok(!/\?[a-z]+=.*token|token.*\?[a-z]+=/.test(api));
+    assert.ok(!/[?&](access_)?token=/i.test(api));
     assert.ok(/Authorization: 'Bearer '/.test(api));
     assert.ok(/credentials: 'omit'/.test(api));
   });

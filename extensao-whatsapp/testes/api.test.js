@@ -38,7 +38,8 @@ describe('a conversa com o servidor', () => {
     await Api.pausar('https://srv', 't', 11, f);
     await Api.religar('https://srv', 't', 11, f);
     assert.deepEqual(chamadas.map((c) => c.method), ['POST', 'DELETE']);
-    assert.ok(chamadas.every((c) => c.url === 'https://srv/api/extensao/pausa' && JSON.parse(c.body).conversa === 11));
+    assert.deepEqual(chamadas.map((c) => c.url), ['https://srv/api/extensao/pausa', 'https://srv/api/extensao/pausa?conversa=11']);
+    assert.ok(chamadas.every((c) => JSON.parse(c.body).conversa === 11));
   });
 
   it('sem rede nunca lança: devolve status 0', async () => {

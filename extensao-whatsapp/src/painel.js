@@ -128,7 +128,7 @@
     }
     if (!c.achado) {
       var f = Visao.linhasDaFranquia(c.franquia);
-      el('sem-cartao-texto').textContent = (c.tipo === 'paciente' ? 'Paciente' : 'Lead novo') + ': ainda não tem conversa neste CRM. ' + f.map(function (x) { return x.rotulo + ': ' + x.valor + '.'; }).join(' ');
+      el('sem-cartao-texto').textContent = (c.tipo === 'paciente' ? 'Paciente' : c.tipo === 'lead' ? 'Lead novo' : 'Contato') + ': ainda não tem conversa neste CRM. ' + f.map(function (x) { return x.rotulo + ': ' + x.valor + '.'; }).join(' ');
       conversaAtual = null;
       return mostrar(['sem-cartao', 'manual']);
     }
