@@ -56,12 +56,14 @@ import {
 import {
   estadoConsultaPeloTelefone,
   nadaADizer,
+  nomeConferido,
   pacienteNaFranquia,
   pacienteNaFranquiaPeloTelefone,
   type PacienteNaFranquia,
 } from '../services/paciente-na-franquia.js';
 import { agendarIndice } from '../lib/franquia-indice-telefones.js';
 import { TIMEOUT_FRANQUIA_MS } from '../lib/paciente-em-tratamento.js';
+import { FRASE_DO_BLOCO_DO_TELEFONE, MARCA_NOME_CONFERIDO } from '../lib/bloco-do-telefone.js';
 import { avisoDeCartaoDuplicado } from '../services/cadastro-duplicado.js';
 import { renderAnuncioDeOrigem } from './anuncio-de-origem.js';
 import { renderOfertaDaCampanha, type OfertaVigente } from './oferta-da-campanha.js';
@@ -2401,42 +2403,40 @@ export function renderPacienteNaFranquia(p: PacienteNaFranquia | null | undefine
  * que foi a frase errada de 16/11/2026 (Petrópolis, consulta no nome do Sérgio, WhatsApp da Natalia).
  */
 export function renderPacienteDoTelefone(p: PacienteNaFranquia): string {
-  // Sem o nome do cadastro NÃO há com o que conferir quem está falando: o bloco não traz dia, hora nem fisioterapeuta (só «a equipe confirma»).
-  // O telefone sozinho não prova de quem é a consulta (mãe e filha dividem WhatsApp; o índice casa só pelos 8 últimos dígitos, sem DDD).
-  const nome = p.primeiroNome ?? null;
-  const linhas: string[] = ['Lido AGORA no sistema da clínica, pelo TELEFONE deste WhatsApp (o cadastro pode ser de OUTRA pessoa da família, ou de um número parecido):'];
+  // QUEM decide se o nome foi conferido é o código (`nomeConferido`, posto em `p.nomeConferido` a cada turno), nunca o modelo: o primeiro nome do cadastro
+  // nem entra no prompt. Sem a marca o bloco vai SEM dia, hora nem fisioterapeuta e as travas de saída o ignoram (lib/bloco-do-telefone.ts).
+  const conferido = !!p.nomeConferido && !!p.primeiroNome;
+  const linhas: string[] = [];
+  if (conferido) linhas.push(MARCA_NOME_CONFERIDO);
+  linhas.push(`Lido AGORA no sistema da clínica, ${FRASE_DO_BLOCO_DO_TELEFONE} (o cadastro pode ser de OUTRA pessoa da família, ou de um número parecido):`);
   if (p.emTratamento) linhas.push('- Há cadastro com ESTE telefone com tratamento na clínica (fechado ou em andamento).');
   if (p.ultimaConsultaAtendida) {
-    linhas.push(nome
+    linhas.push(conferido
       ? `- Há cadastro com este telefone já atendido: ${rotuloCategoria(p.ultimaConsultaAtendida.categoria)} em ${porExtenso(p.ultimaConsultaAtendida.quando)}.`
       : '- Há cadastro com este telefone já atendido.');
   }
   if (p.proximo) {
     const com = p.proximo.especialista ? `, com ${p.proximo.especialista}` : '';
-    linhas.push(nome
+    linhas.push(conferido
       ? `- Há cadastro com este telefone com ${rotuloCategoria(p.proximo.categoria)} marcada em **${porExtenso(p.proximo.quando)}**${com}.`
       : `- Há cadastro com este telefone com ${rotuloCategoria(p.proximo.categoria)} marcada (dia, hora e fisioterapeuta NÃO estão aqui: só a equipe da clínica confirma).`);
   }
-  if (nome) linhas.push(`- Primeiro nome no cadastro: **${nome}**. É SÓ para você conferir: NUNCA escreva este nome para o paciente, antes nem depois de ele dizer o dele.`);
   linhas.push(
     '',
     'REGRAS (valem acima do histórico desta conversa e da memória do paciente):',
     '- NUNCA diga que "não encontrou consulta" nem "olhei aqui e não achei": há cadastro com este telefone (acima) e você NÃO tem como provar que a consulta não é dele.',
   );
-  if (nome) {
-    linhas.push(
-      '- NÃO diga dia, hora nem o nome do fisioterapeuta antes de conferir o nome: só se o paciente DISSER, nesta conversa, um nome cujo PRIMEIRO nome seja IGUAL ao do cadastro, palavra inteira (ignore maiúsculas e acento: "Ana" não é "Anabela", nem "Iara" é "Ia").',
-      '  O nome do perfil do WhatsApp, o título do cartão e um "é minha"/"sim" sem nome NÃO valem: peça "em nome de quem está a consulta?".',
-      '  Se o nome que ele disser NÃO bater: não conte dia, hora nem fisioterapeuta, nem confirme que existe consulta de outra pessoa; diga que a equipe da clínica confirma e chame resumir_lead_para_sdr.',
-    );
+  if (conferido) {
+    linhas.push('- O paciente disse, nesta conversa, o nome que está no cadastro: pode ser ele mesmo ou alguém falando dele. Os dados acima valem para esse nome; trate-os como a consulta dele.');
   } else {
-    linhas.push('- NÃO diga dia, hora nem o nome do fisioterapeuta (você não os tem aqui): diga que a equipe da clínica confirma e chame resumir_lead_para_sdr.');
+    linhas.push('- NÃO diga dia, hora nem o nome do fisioterapeuta: você não os tem aqui (o cadastro pode ser de outra pessoa). Diga que a equipe da clínica confirma e chame resumir_lead_para_sdr.');
+    // sem nome vindo da franquia nunca haverá o que conferir: perguntar «em nome de quem» seria enrolar
+    if (p.primeiroNome) {
+      linhas.push('- Se o paciente fala de uma consulta (confirmar, remarcar, dúvida de horário), pergunte: "em nome de quem está a consulta?". Se ele disser o nome que está no cadastro, o dia e a hora aparecem neste bloco no mesmo turno; enquanto não aparecerem, NÃO os invente nem os cite.');
+    }
   }
-  if (p.proximo && nome) {
-    linhas.push(
-      '- Se o paciente fala de uma consulta (confirmar, remarcar, dúvida de horário), pergunte: "a consulta que vejo neste número é a sua? em nome de quem está?".',
-      '  Só quando o nome bater, diga o dia e a hora e siga como consulta marcada: confirmar é com a equipe; mudar o horário é REMARCAR, nunca uma segunda consulta.',
-    );
+  if (p.proximo && conferido) {
+    linhas.push('- Confirmar é com a equipe; mudar o horário é REMARCAR, nunca uma segunda consulta.');
   }
   if (p.emTratamento || p.ultimaConsultaAtendida) {
     linhas.push(
@@ -3330,7 +3330,12 @@ async function loadComposeInput(input: {
     if (modo !== 'desligado') {
       agendarIndice(input.unit); // o índice só é carregado nas unidades com alguma automação que o usa ligada: esta chave também o pede
       const busca = pacienteNaFranquiaPeloTelefone(input.unit, input.leadId, telefone, { timeoutMs: sobrouDoTeto }).catch(() => null);
-      if (modo === 'ligado') pacienteFranquia = await busca;
+      if (modo === 'ligado') {
+        const achado = await busca;
+        // Posto A CADA TURNO e em CÓPIA (o objeto em cache é compartilhado): o nome só é conferido por fala do PACIENTE, nunca pelo perfil, pelo cartão nem pela Sofia.
+        const falasDoPaciente = [...(input.historico ?? []).filter((f) => f.papel === 'paciente').map((f) => f.texto), input.userMessage ?? ''];
+        pacienteFranquia = achado ? { ...achado, nomeConferido: nomeConferido(achado.primeiroNome, falasDoPaciente) } : null;
+      }
       else {
         // «seco» NÃO segura a resposta: a leitura roda por fora (o prompt não muda, então esperar por ela seria latência sem efeito) e só anota no log.
         void busca.then((achado) => {

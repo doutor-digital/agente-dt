@@ -47,6 +47,8 @@ export interface PacienteNaFranquia {
    * (mãe e filha). Quem lê não afirma «você já é paciente»: pergunta de quem é a consulta. Chave `consulta-pelo-telefone`.
    */
   peloTelefone?: boolean;
+  /** SÓ com `peloTelefone`, e posto a CADA TURNO por quem monta o prompt (nunca vai ao cache): alguma fala do paciente disse o primeiro nome do cadastro (`nomeConferido`). */
+  nomeConferido?: boolean;
   /**
    * SÓ com `peloTelefone`: o PRIMEIRO nome do cadastro que a franquia devolveu. É o que a Sofia compara com o nome que a pessoa disser antes de
    * contar dia, hora e fisioterapeuta. Sem nome vindo da franquia, o bloco não traz esses dados («a equipe confirma»). Nunca vai ao paciente.
@@ -54,14 +56,43 @@ export interface PacienteNaFranquia {
   primeiroNome?: string | null;
 }
 
-/** «SERGIO SOARES RODRIGUES» → «Sergio». Só letras (o texto vai para o prompt); nome ilegível ou de 1 letra = null. */
+/** Títulos e tratamentos que não são nome (com ou sem ponto): «SR. JOSE» → «Jose», «DRA MARIA» → «Maria». */
+const TITULOS = new Set(['sr', 'sra', 'srta', 'dr', 'dra', 'prof', 'profa']);
+
+/**
+ * «SERGIO SOARES RODRIGUES» → «Sergio». Só letras (o texto vai para o prompt); nome ilegível ou de 1 letra = null.
+ * Pula inicial com ponto («A. MARIA» → «Maria») e título («SR. JOSE» → «Jose»); texto em NFC (acento decomposto não vira letra solta).
+ */
 export function primeiroNomeDoCadastro(nome: string | null | undefined): string | null {
-  // separa em qualquer não-letra: «ANA-CLARA SOUZA» → «Ana» (quem diz «Ana» ou «Ana Clara» bate; «Anaclara» não bateria com ninguém)
   // A franquia põe «IA-» / «N-» na frente de quem nasceu pela IA (o mesmo `replace` de recuperacao-agenda e resgate-lista): sem tirar, o nome vira «Ia»
   // e o recurso morre para quem a própria Sofia marcou — e Iara, Iasmin e Iago passariam no «começa com».
-  const limpo = ((nome ?? '').replace(/^\s*(IA|N)\s*-\s*/i, '').split(/[^\p{L}]+/u).find((t) => t.length > 0) ?? '').slice(0, 30);
-  if (limpo.length < 2) return null;
-  return limpo.charAt(0).toLocaleUpperCase('pt-BR') + limpo.slice(1).toLocaleLowerCase('pt-BR');
+  const texto = (nome ?? '').normalize('NFC').replace(/^\s*(IA|N)\s*-\s*/i, '');
+  for (const palavra of texto.split(/\s+/)) {
+    if (!palavra) continue;
+    const comPonto = palavra.endsWith('.');
+    const miolo = comPonto ? palavra.slice(0, -1) : palavra;
+    const soLetras = /^\p{L}+$/u.test(miolo);
+    if (soLetras && comPonto && miolo.length <= 2) continue; // «A.» / «MA.»: inicial, não nome
+    if (soLetras && TITULOS.has(miolo.toLocaleLowerCase('pt-BR'))) continue; // «SR.» / «DR» / «DRA.»
+    // separa em qualquer não-letra: «ANA-CLARA SOUZA» → «Ana» (quem diz «Ana» ou «Ana Clara» bate; «Anaclara» não bateria com ninguém)
+    const limpo = (palavra.split(/[^\p{L}]+/u).find((t) => t.length > 0) ?? '').slice(0, 30);
+    if (limpo.length < 2) return null;
+    return limpo.charAt(0).toLocaleUpperCase('pt-BR') + limpo.slice(1).toLocaleLowerCase('pt-BR');
+  }
+  return null;
+}
+
+const semAcento = (t: string): string => t.normalize('NFC').normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
+
+/**
+ * O nome foi CONFERIDO? Alguma fala do PACIENTE nesta conversa (nunca o nome do perfil, o título do cartão nem fala da Sofia) tem uma palavra INTEIRA
+ * igual ao primeiro nome do cadastro, sem acento e sem caixa («Ana» ≠ «Anabela»). É código, não o modelo, quem decide: só com isto o bloco do telefone
+ * ganha dia, hora, fisioterapeuta e a marca que as travas de saída aceitam (lib/bloco-do-telefone.ts).
+ */
+export function nomeConferido(primeiroNome: string | null | undefined, falasDoPaciente: ReadonlyArray<string | null | undefined>): boolean {
+  const alvo = semAcento(primeiroNome ?? '').trim();
+  if (alvo.length < 2) return false;
+  return falasDoPaciente.some((f) => semAcento(String(f ?? '')).split(/[^\p{L}]+/u).includes(alvo));
 }
 
 function paraAgendamento(s: SpineSchedule): AgendamentoNaFranquia | null {
@@ -228,7 +259,8 @@ export async function pacienteNaFranquiaPeloTelefone(
   const falhou = falhas.get(k);
   if (falhou && Date.now() - falhou < TTL_FALHA_MS) return null;
   const voando = emVoo.get(k);
-  if (voando) return voando;
+  // quem pega uma busca já em andamento respeita o PRÓPRIO teto (a busca é de outro turno e pode ter teto maior)
+  if (voando) return comTimeout(voando, deps.timeoutMs ?? TIMEOUT_FRANQUIA_MS).catch(() => null);
   // O acerto entra no cache de DENTRO da busca: se a franquia responder depois do teto, o resultado tardio não se perde (o próximo turno o usa).
   const guardar = (valor: PacienteNaFranquia | null): PacienteNaFranquia | null => {
     if (cache.size >= MAX_ENTRADAS) cache.clear();

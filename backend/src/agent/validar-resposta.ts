@@ -10,6 +10,7 @@
  * Só REGISTRAM: convenio-sem-lista (a unidade não tem lista) e sem-proximo-passo (passa a barrar com a etapa da conversa, PR 4).
  */
 import { reservaSemMarcar, blocoDaConsulta, marcasDoQuando } from './reserva-sem-marcar.js';
+import { blocoProvaConsulta } from '../lib/bloco-do-telefone.js';
 import { avaliarChamadaFinal } from './cta-final.js';
 import { afirmaConfirmacao } from './confirmacao-so-com-crm.js';
 import { normalizar } from '../lib/prometeu-sem-marcar.js';
@@ -72,7 +73,8 @@ function checarMarcacao(e: EntradaDaValidacao): Achado | null {
   const marcouAgora = !!e.fatos?.marcouNoCrm || marcadaEmTurnoAnterior(e.resultadosDeFerramentas);
   const consultasValidas: string[] = [];
   const bloco = blocoDaConsulta(e.prompt);
-  if (bloco) consultasValidas.push(bloco);
+  // o bloco achado só pelo telefone só vale com a marca de nome conferido e com a data (lib/bloco-do-telefone.ts)
+  if (blocoProvaConsulta(bloco)) consultasValidas.push(bloco);
   if (e.consultaDoVinculo) consultasValidas.push(e.consultaDoVinculo);
   const p = reservaSemMarcar(e.texto, { marcouAgora, consultasValidas }) ?? (!marcouAgora && consultasValidas.length === 0 ? afirmaConfirmacaoComHorario(e.texto) : null);
   if (!p) return null;
@@ -128,18 +130,9 @@ function declaracao(e: EntradaDaValidacao): RespostaEstruturada | null {
 
 /** Quem prova que existe uma consulta marcada — a MESMA prova da regra de texto (`checarMarcacao`) e das declarações: marcou agora, marcou em turno anterior, consulta no cartão ou vínculo. */
 function haConsultaMarcada(e: EntradaDaValidacao): boolean {
-  return !!e.fatos?.marcouNoCrm || marcadaEmTurnoAnterior(e.resultadosDeFerramentas) || provaDoBloco(blocoDaConsulta(e.prompt)) || !!e.consultaDoVinculo;
+  return !!e.fatos?.marcouNoCrm || marcadaEmTurnoAnterior(e.resultadosDeFerramentas) || blocoProvaConsulta(blocoDaConsulta(e.prompt)) || !!e.consultaDoVinculo;
 }
 
-/**
- * O bloco prova consulta marcada. O bloco achado só pelo TELEFONE (chave `consulta-pelo-telefone`) só prova quando traz a DATA: «já atendido», «tratamento»
- * ou «consulta marcada, dia e hora com a equipe» (cadastro sem nome para conferir) não deixam a Sofia afirmar «sua consulta está agendada».
- */
-function provaDoBloco(bloco: string): boolean {
-  if (!bloco) return false;
-  if (!/pelo TELEFONE deste WhatsApp/.test(bloco)) return true;
-  return /Há cadastro com este telefone com [^\n]*? marcada em \*\*/.test(bloco);
-}
 
 function checarDeclaracoes(e: EntradaDaValidacao): Achado[] {
   const d = declaracao(e);
@@ -232,7 +225,7 @@ function origemDosHorarios(e: EntradaDaValidacao): Set<string> {
   // o prompt da unidade vale como origem (horário fixo de grupo/turno, «terça às 14h»), igual ao R$
   somar(e.prompt);
   const bloco = blocoDaConsulta(e.prompt);
-  if (bloco) marcasDoQuando(bloco).horas.forEach((h) => origem.add(h));
+  if (blocoProvaConsulta(bloco)) marcasDoQuando(bloco).horas.forEach((h) => origem.add(h));
   if (e.fatos?.marcouNoCrm?.hora) somar(e.fatos.marcouNoCrm.hora);
   return origem;
 }

@@ -20,6 +20,7 @@ import { normalizar, trechos } from '../lib/prometeu-sem-marcar.js';
 import { afirmaConfirmacao, comprovantesDoTexto, NAO_AFIRMA_CONFIRMACAO, QUANDO_HORARIO } from './confirmacao-so-com-crm.js';
 import { fmtBRL, precosDaConsulta } from './prompt-composer.js';
 import { semOTrecho } from './reserva-sem-marcar.js';
+import { blocoDoTelefoneConferido } from '../lib/bloco-do-telefone.js';
 
 export interface DadosDaTaxa {
   /** copiada exatamente do cadastro da unidade (só aparam-se as pontas) */
@@ -435,7 +436,10 @@ export interface ContextoDaTaxa {
 
 /** Os dois textos do prompt (`renderPacienteNaFranquia` e `REGRAS_DO_FUNIL_TRATAMENTO`) que dizem que o paciente está em tratamento. */
 export function promptDizEmTratamento(prompt: string | null | undefined): boolean {
-  return /JÁ TEM TRATAMENTO na clínica|ELE ESTÁ EM TRATAMENTO|Há cadastro com ESTE telefone com tratamento na clínica/.test(String(prompt ?? ''));
+  const p = String(prompt ?? '');
+  if (/JÁ TEM TRATAMENTO na clínica|ELE ESTÁ EM TRATAMENTO/.test(p)) return true;
+  // O bloco achado só pelo telefone vale como «em tratamento» só com a marca de nome conferido (sem ela pode ser um familiar: a trava da taxa segue ativa).
+  return /Há cadastro com ESTE telefone com tratamento na clínica/.test(blocoDoTelefoneConferido(p));
 }
 
 export interface TrocaDaTaxa {

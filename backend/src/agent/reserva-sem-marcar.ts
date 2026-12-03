@@ -20,6 +20,7 @@ import { detectarPromessa, normalizar, trechos, type Promessa } from '../lib/pro
 import { prisma } from '../lib/prisma.js';
 import { RESPOSTA_QUE_MARCA } from '../lib/comprovante-pix.js';
 import { agoraLocalISO } from './consulta-que-passou.js';
+import { blocoDoTelefoneConferido, blocoProvaConsulta } from '../lib/bloco-do-telefone.js';
 
 /** O que `agendar_consulta` e `remarcar_consulta` devolvem quando dá certo. */
 const MARCOU = RESPOSTA_QUE_MARCA;
@@ -33,12 +34,14 @@ export function marcouNesteTurno(resultadosDasFerramentas: ReadonlyArray<string>
  * recepção, ou remarcada. Os textos são os do bloco <consulta_do_paciente> (`prompt-composer.ts`); "JÁ
  * PASSOU" e "DESMARCADA" não contam.
  */
-// + o bloco achado PELO TELEFONE (`renderPacienteDoTelefone`, chave `consulta-pelo-telefone`): «Há cadastro com este telefone com <X> marcada». Sem isto a trava de saída
-// apagava a resposta certa («a consulta está marcada para terça 17/11») como promessa sem prova e a reescrita podia oferecer horário novo (2ª consulta).
-const TEM_CONSULTA = /Consulta CONFIRMADA agora no sistema da clínica|Este paciente TEM consulta marcada|Próximo agendamento:|Há cadastro com este telefone com [^\n]*? marcada/;
+const TEM_CONSULTA = /Consulta CONFIRMADA agora no sistema da clínica|Este paciente TEM consulta marcada|Próximo agendamento:/;
 
 export function promptTemConsulta(prompt: string | null | undefined): boolean {
-  return TEM_CONSULTA.test(String(prompt ?? ''));
+  const p = String(prompt ?? '');
+  if (TEM_CONSULTA.test(p)) return true;
+  // O bloco achado só pelo TELEFONE (chave `consulta-pelo-telefone`) só vale quando o nome foi conferido em código (a marca) E ele traz a consulta com data:
+  // sem a marca pode ser a consulta de um familiar, e a trava não pode tratá-la como a de quem está falando.
+  return blocoProvaConsulta(blocoDoTelefoneConferido(p));
 }
 
 /**
