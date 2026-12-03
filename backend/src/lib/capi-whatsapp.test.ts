@@ -4,6 +4,7 @@ import {
   EVENTO_PADRAO,
   REGRA_DO_SINAL,
   REGRA_DO_SINAL_SECO,
+  _limparRecusasParaTeste,
   configDoSinal,
   mensagemDoSinal,
   montarEventoDoSinal,
@@ -207,13 +208,59 @@ describe('o botão, em cada modo', () => {
 
   it('a Meta recusou ou caiu: desfaz a linha e o botão pode ser apertado de novo', async () => {
     const m = montar();
-    for (const tipo of ['transitorio', 'config', 'recusou'] as const) {
+    for (const tipo of ['transitorio', 'recusou'] as const) {
       m.resposta.atual = { tipo, detalhe: 'x' };
       assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'falhou', tipo);
       assert.equal(m.armazem.linhas_.length, 0, `${tipo}: sem linha`);
     }
     m.resposta.atual = { tipo: 'ok' };
     assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'enviado');
+  });
+
+  it('a Meta recusa o TOKEN/permissão: a 1ª tentativa vai, as seguintes (5 min) NÃO chamam a Meta; passado o prazo tenta de novo', async () => {
+    _limparRecusasParaTeste();
+    const m = montar();
+    let agora = AGORA.getTime();
+    m.deps.agora = () => new Date(agora);
+    m.resposta.atual = { tipo: 'config', detalhe: 'token' };
+    assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'sem_config');
+    assert.equal(m.armazem.linhas_.length, 0, 'sem linha: o botão continua valendo');
+    for (let i = 0; i < 5; i++) assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'sem_config');
+    assert.equal(m.enviados.length, 1, 'só a primeira chegou à Meta');
+    agora += 6 * 60_000;
+    m.resposta.atual = { tipo: 'ok' };
+    assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'enviado');
+    _limparRecusasParaTeste();
+  });
+
+  it('o dataset fixo da unidade (META_DATASET_ID_<SUFIXO>, o do chatwoot-capi) vale quando a configuração do botão não traz o seu: não consulta a WABA', async () => {
+    const m = montar({ datasetId: null });
+    m.deps.datasetDaUnidade = () => '777888999';
+    assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'enviado');
+    assert.equal(m.enviados[0]!.dataset, '777888999');
+    assert.deepEqual(m.datasets, []);
+  });
+
+  it('o token só é lido quando vai MESMO à Meta (desligado e seco não gastam a consulta)', async () => {
+    const m = montar();
+    let leituras = 0;
+    m.deps.token = () => { leituras++; return 'T'; };
+    m.estado.v = 'desligado';
+    await clicar(m, 'lead_qualificado');
+    m.estado.v = 'seco';
+    await clicar(m, 'lead_qualificado');
+    assert.equal(leituras, 0);
+    m.estado.v = 'ligado';
+    await clicar(m, 'lead_qualificado');
+    assert.equal(leituras, 1);
+  });
+
+  it('«incerto» devolve o aviso certo no 2º clique e o log diz qual linha apagar para liberar o botão', async () => {
+    const m = montar();
+    m.resposta.atual = { tipo: 'incerto', detalhe: 'tempo esgotado' };
+    await clicar(m, 'lead_qualificado');
+    assert.deepEqual(await clicar(m, 'lead_qualificado'), { tipo: 'incerto' });
+    assert.equal(m.armazem.linhas_[0]!.regra, REGRA_DO_SINAL('lead_qualificado'));
   });
 
   it('tempo esgotado SEM resposta: pode ter ido, então fica «incerto» e NÃO repete', async () => {
@@ -279,6 +326,16 @@ describe('o botão, em cada modo', () => {
 });
 
 describe('DOIS ESCRITORES do mesmo evento: o chatwoot-capi já manda AddToCart/InitiateCheckout/Purchase', () => {
+  it('convivendo (conviveComChatwootCapi): se o chatwoot-capi JÁ mandou o Purchase desta conversa, o botão não manda o segundo', async () => {
+    const m = montar({ conviveComChatwootCapi: true });
+    m.capi.v = 'ligado';
+    m.deps.jaMandadoPeloCrm = async (_c, _v, evento) => evento === 'Purchase';
+    assert.deepEqual(await clicar(m, 'agendou'), { tipo: 'ja_enviado' });
+    assert.equal(m.enviados.length, 0);
+    assert.equal(m.armazem.linhas_.length, 0, 'não grava linha: o evento já existe do outro lado');
+    assert.equal((await clicar(m, 'lead_qualificado')).tipo, 'enviado', 'LeadSubmitted nunca conflita');
+  });
+
   it('«Agendou» (Purchase) NÃO envia enquanto o chatwoot-capi está ligado ou em seco na unidade', async () => {
     for (const capi of ['ligado', 'seco'] as const) {
       const m = montar();

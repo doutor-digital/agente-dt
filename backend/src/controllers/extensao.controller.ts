@@ -37,6 +37,7 @@ import { criarLimite } from '../lib/extensao-limite.js';
 import { ipDoCliente } from '../lib/limite-taxa.js';
 import {
   armazemDeSinaisDoBanco,
+  jaMandadoPeloCrmDoBanco,
   cliqueGuardadoDoKapso,
   configDoSinal,
   ehTipoDeSinal,
@@ -50,7 +51,7 @@ import {
   type SinaisDaConversa,
   type TipoDeSinal,
 } from '../lib/capi-whatsapp.js';
-import { CAIXAS_CAPI, chatDoCapi, estadoDoCapi, metaDaGraph } from '../lib/chatwoot-capi.js';
+import { CAIXAS_CAPI, chatDoCapi, configDaUnidade as configDaUnidadeDoCapi, estadoDoCapi, metaDaGraph } from '../lib/chatwoot-capi.js';
 import { armazemDoBanco, emitirToken, tokenDoCabecalho, validarToken, type ArmazemDeTokens, type QuemEntrou } from '../lib/extensao-token.js';
 import {
   acharPorNome,
@@ -101,12 +102,13 @@ function sinaisDeProducao(): Pick<DepsDaExtensao, 'sinal' | 'sinais'> {
   const base = { armazem, estado: estadoDoCapiWhatsapp, config: (slug: string) => configDoSinal(slug) };
   return {
     sinal: async ({ unit, ctx, caixa, conversa, tipo }) => {
-      const token = await tokenDaMetaDaUnidade(unit.slug);
       const deps: DepsDoSinal = {
         ...base,
         meta,
         estadoDoChatwootCapi: estadoDoCapi,
-        token: () => token,
+        token: (slug) => tokenDaMetaDaUnidade(slug), // lido só quando vai mesmo à Meta (ligado)
+        datasetDaUnidade: (slug) => configDaUnidadeDoCapi(slug).datasetId, // META_DATASET_ID_<SUFIXO>: o mesmo dataset do `chatwoot-capi`
+        jaMandadoPeloCrm: jaMandadoPeloCrmDoBanco,
         // o código do clique: o que o servidor guardou do Kapso; sem ele, o referral que o Chatwoot guardou nas mensagens (lido pelo SERVIDOR, não pela extensão)
         clique: async (c, cx) => (await cliqueGuardadoDoKapso(c, cx)) ?? chatDoCapi(ctx).clique(c, cx),
         agora: () => new Date(),
