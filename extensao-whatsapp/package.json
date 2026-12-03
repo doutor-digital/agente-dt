@@ -1,0 +1,13 @@
+{
+  "name": "extensao-whatsapp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Doutor Digital no WhatsApp Web — painel lateral do Chrome (cartão do paciente, pausa da IA, sinais para o anúncio). Este package.json existe só para os testes; a extensão em si não tem build.",
+  "type": "commonjs",
+  "scripts": {
+    "test": "node --test 'testes/*.test.js'"
+  },
+  "devDependencies": {
+    "jsdom": "24.1.3"
+  }
+}

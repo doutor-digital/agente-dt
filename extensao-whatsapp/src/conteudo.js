@@ -1,0 +1,68 @@
+/**
+ * Roda DENTRO do WhatsApp Web (só web.whatsapp.com). Faz UMA coisa: ler qual conversa está aberta (`leitor.js`) e avisar a extensão quando mudar.
+ *
+ * REGRAS DURAS (risco de banimento do número) — conferidas por `testes/regras.test.js`:
+ *  - NUNCA envia mensagem, clica, digita, foca nem dispara evento na página;
+ *  - NUNCA lê o texto das mensagens nem a lista de conversas (o leitor só olha o cabeçalho e o painel «Dados do contato»);
+ *  - NÃO faz rede: nada sai daqui por fetch/XHR. O que vai ao nosso servidor sai do painel/service worker, e é só telefone/nome da conversa aberta;
+ *  - o observador de mudanças NÃO lê o que mudou (nem os registros): só agenda uma nova leitura do cabeçalho, no máximo a cada 400 ms.
+ */
+(function () {
+  'use strict';
+  if (window.__ddConteudo) return;
+  window.__ddConteudo = true;
+
+  var Leitor = self.DDLeitor;
+  var ultima = null;
+  var agendado = null;
+  var falhasSeguidas = 0;
+
+  function enviar(leitura) {
+    try {
+      chrome.runtime.sendMessage({ tipo: 'leitura', leitura: leitura });
+    } catch (e) {
+      // a extensão foi atualizada/recarregada com a aba aberta: este script ficou órfão. Para de observar; a aba precisa ser recarregada.
+      parar();
+    }
+  }
+
+  function ler(forcar) {
+    var l = Leitor.lerConversa(document);
+    // o WhatsApp pode montar a tela aos poucos: só vale como «mudou o DOM» depois de 3 leituras ruins seguidas
+    if (l.estado === 'sem_cabecalho' || l.estado === 'sem_nome') {
+      falhasSeguidas++;
+      if (falhasSeguidas < 3 && !forcar) return;
+    } else {
+      falhasSeguidas = 0;
+    }
+    if (!forcar && Leitor.mesmaLeitura(ultima, l)) return;
+    ultima = l;
+    enviar(l);
+  }
+
+  function agendar() {
+    if (agendado) return;
+    agendado = setTimeout(function () {
+      agendado = null;
+      ler(false);
+    }, 400);
+  }
+
+  var observador = new MutationObserver(agendar); // ignora de propósito os registros: só dispara a releitura do cabeçalho
+  function parar() {
+    observador.disconnect();
+    if (agendado) clearTimeout(agendado);
+  }
+
+  observador.observe(document.body, { childList: true, subtree: true });
+  ler(true);
+
+  // o painel (ao abrir) pede a leitura de agora
+  chrome.runtime.onMessage.addListener(function (msg, _quem, responder) {
+    if (msg && msg.tipo === 'ler-agora') {
+      ler(true);
+      responder(ultima);
+    }
+    return false;
+  });
+})();

@@ -1,0 +1,67 @@
+'use strict';
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { JSDOM } = require('jsdom');
+const { lerConversa, mesmaLeitura, ehTelefone } = require('../src/leitor.js');
+
+const abrir = (nome) => new JSDOM(fs.readFileSync(path.join(__dirname, 'fixtures', nome), 'utf8')).window.document;
+
+describe('leitor da conversa aberta (camada de seletores)', () => {
+  it('contato fora da agenda: o número do cabeçalho vira o telefone (e não há nome)', () => {
+    assert.deepEqual(lerConversa(abrir('contato-nao-salvo.html')), { estado: 'ok', nome: null, telefone: '5594984325883', fonte: 'cabecalho' });
+  });
+
+  it('contato salvo: só o nome (o painel de contato está fechado)', () => {
+    assert.deepEqual(lerConversa(abrir('contato-salvo.html')), { estado: 'ok', nome: 'Maria Souza', telefone: null, fonte: 'cabecalho' });
+  });
+
+  it('contato salvo com o painel «Dados do contato» aberto: nome do cabeçalho e telefone do painel', () => {
+    assert.deepEqual(lerConversa(abrir('contato-salvo-painel-aberto.html')), { estado: 'ok', nome: 'Maria Souza', telefone: '5594984325883', fonte: 'painel_contato' });
+  });
+
+  it('nenhuma conversa aberta é «nenhuma» (normal), mesmo com telefone na lista ao lado', () => {
+    assert.deepEqual(lerConversa(abrir('sem-conversa.html')), { estado: 'nenhuma' });
+  });
+
+  it('conversa aberta mas sem <header>: «sem_cabecalho» (o WhatsApp mudou)', () => {
+    assert.deepEqual(lerConversa(abrir('dom-mudou-sem-cabecalho.html')), { estado: 'sem_cabecalho' });
+  });
+
+  it('cabeçalho sem texto: «sem_nome» (o WhatsApp mudou)', () => {
+    assert.deepEqual(lerConversa(abrir('dom-mudou-sem-nome.html')), { estado: 'sem_nome' });
+  });
+
+  it('NÃO lê mensagem nem lista de conversas: números nelas jamais viram o telefone da conversa', () => {
+    const r = lerConversa(abrir('com-mensagens-e-lista.html'));
+    assert.deepEqual(r, { estado: 'ok', nome: 'Maria Souza', telefone: null, fonte: 'cabecalho' });
+    assert.ok(!JSON.stringify(r).match(/9000|97777|98888|96666|5584|5511|5521|5599|5585/), 'nada da lista nem das mensagens');
+  });
+
+  it('o telefone só vale com formato de telefone: nome com dígitos não vira número', () => {
+    assert.equal(ehTelefone('+55 94 98432-5883'), true);
+    assert.equal(ehTelefone('Maria 2'), false);
+    assert.equal(ehTelefone('Sala 1234567890'), false);
+    assert.equal(ehTelefone('+55'), false);
+    assert.equal(ehTelefone('+1234567890123456789'), false);
+  });
+
+  it('mesmaLeitura: o painel só reage quando a conversa muda', () => {
+    const a = { estado: 'ok', nome: 'Maria', telefone: null, fonte: 'cabecalho' };
+    assert.equal(mesmaLeitura(a, { ...a }), true);
+    assert.equal(mesmaLeitura(a, { ...a, nome: 'João' }), false);
+    assert.equal(mesmaLeitura(a, { ...a, telefone: '5594984325883' }), false);
+    assert.equal(mesmaLeitura(a, { estado: 'nenhuma' }), false);
+    assert.equal(mesmaLeitura(null, a), false);
+  });
+
+  it('o leitor não escreve na página: o HTML é o mesmo antes e depois', () => {
+    for (const f of fs.readdirSync(path.join(__dirname, 'fixtures'))) {
+      const doc = abrir(f);
+      const antes = doc.documentElement.outerHTML;
+      lerConversa(doc);
+      assert.equal(doc.documentElement.outerHTML, antes, f);
+    }
+  });
+});

@@ -1,0 +1,79 @@
+/**
+ * Lê do DOM do WhatsApp Web SÓ qual conversa está aberta: nome/telefone do cabeçalho e, se aberto, do painel «Dados do contato».
+ * Função PURA sobre um `document` (ou elemento): não escreve, não clica, não foca, não lê mensagem nem lista de conversas, não faz rede.
+ *
+ * Devolve sempre um destes estados — a diferença entre «nada aberto» (normal) e «o WhatsApp mudou» (erro) é o que deixa a extensão AVISAR:
+ *   { estado: 'nenhuma' }                              nenhuma conversa aberta (normal)
+ *   { estado: 'ok', nome, telefone, fonte }            achou (nome e/ou telefone; `fonte`: 'cabecalho' | 'painel_contato')
+ *   { estado: 'sem_cabecalho' }                        há conversa aberta mas o cabeçalho não está onde se espera  → DOM mudou
+ *   { estado: 'sem_nome' }                             há cabeçalho mas nenhum texto de nome/número                → DOM mudou
+ */
+(function (raiz, fabrica) {
+  var api = fabrica(typeof module === 'object' && module.exports ? require('./seletores.js') : raiz.DDSeletores);
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else raiz.DDLeitor = api;
+})(typeof self !== 'undefined' ? self : this, function (S) {
+  'use strict';
+
+  function texto(el) {
+    if (!el) return '';
+    var t = el.getAttribute && el.getAttribute('title');
+    var v = (t && t.trim()) || (el.textContent || '').trim();
+    return v.replace(/\s+/g, ' ').slice(0, 120);
+  }
+
+  function soDigitos(s) {
+    return String(s || '').replace(/\D/g, '');
+  }
+
+  function ehTelefone(s) {
+    return S.TELEFONE.test(String(s || '').trim()) && soDigitos(s).length >= 10 && soDigitos(s).length <= 15;
+  }
+
+  /** O primeiro seletor da lista que tenha um elemento COM texto dentro de `raiz`. */
+  function primeiroComTexto(raiz, seletores) {
+    for (var i = 0; i < seletores.length; i++) {
+      var achados = raiz.querySelectorAll(seletores[i]);
+      for (var j = 0; j < achados.length; j++) {
+        var t = texto(achados[j]);
+        if (t) return t;
+      }
+    }
+    return '';
+  }
+
+  /** O número no painel «Dados do contato», se a pessoa o abriu. Só procura DENTRO do painel. */
+  function telefoneDoPainel(doc) {
+    for (var i = 0; i < S.PAINEL_CONTATO.length; i++) {
+      var painel = doc.querySelector(S.PAINEL_CONTATO[i]);
+      if (!painel) continue;
+      var textos = painel.querySelectorAll(S.TEXTO_NO_PAINEL_CONTATO);
+      for (var j = 0; j < textos.length && j < 40; j++) {
+        var t = texto(textos[j]);
+        if (ehTelefone(t)) return soDigitos(t);
+      }
+    }
+    return '';
+  }
+
+  function lerConversa(doc) {
+    var painel = doc.querySelector(S.PAINEL_CONVERSA);
+    if (!painel) return { estado: 'nenhuma' };
+    var cabecalho = doc.querySelector(S.CABECALHO);
+    if (!cabecalho) return { estado: 'sem_cabecalho' };
+    var nome = primeiroComTexto(cabecalho, S.NOME_CABECALHO);
+    if (!nome) return { estado: 'sem_nome' };
+    // contato fora da agenda aparece com o NÚMERO no lugar do nome
+    if (ehTelefone(nome)) return { estado: 'ok', nome: null, telefone: soDigitos(nome), fonte: 'cabecalho' };
+    var tel = telefoneDoPainel(doc);
+    return { estado: 'ok', nome: nome, telefone: tel || null, fonte: tel ? 'painel_contato' : 'cabecalho' };
+  }
+
+  /** Duas leituras são «a mesma conversa»? (o painel só reage quando muda) */
+  function mesmaLeitura(a, b) {
+    if (!a || !b) return false;
+    return a.estado === b.estado && (a.nome || '') === (b.nome || '') && (a.telefone || '') === (b.telefone || '');
+  }
+
+  return { lerConversa: lerConversa, mesmaLeitura: mesmaLeitura, ehTelefone: ehTelefone };
+});
