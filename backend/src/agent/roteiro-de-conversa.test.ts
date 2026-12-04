@@ -6,7 +6,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
-import { composeSystemPrompt, composeFlattenedPrompt } from './prompt-composer.js';
+import { composeSystemPrompt, composeFlattenedPrompt, composeSystemPromptParts } from './prompt-composer.js';
+import { aplicarGuardrail } from './guardrail.js';
 import {
   ID_ROTEIRO_CONVERSAO,
   renderRoteiroDeConversa,
@@ -113,7 +114,7 @@ test('o roteiro tem os sete passos, na ordem, e a regra «valor e horário nunca
   const ordem = ['1. ABERTURA', '2. DOR', '3. VALOR E HORÁRIOS JUNTOS', '4. HORÁRIOS', '5. OBJEÇÕES', '6. FECHAMENTO', '7. RETOMADA'].map((s) => b.indexOf(s));
   assert.ok(ordem.every((i) => i >= 0), 'todos os passos existem');
   assert.deepEqual([...ordem].sort((a, c) => a - c), ordem, 'na ordem');
-  assert.match(b, /o valor nunca vai sozinho e o horário nunca vai sem o valor/);
+  assert.match(b, /o horário nunca vai sem o valor, e o valor só vai antes dos horários na exceção abaixo/);
   assert.match(b, /nunca "manhã ou tarde\?"/);
   assert.match(b, /o valor é a PRIMEIRA frase da resposta/);
 });
@@ -316,4 +317,54 @@ test('passo 1: quem abre perguntando «quanto custa?» ouve o valor completo e U
   const passo1 = r.slice(r.indexOf('1. ABERTURA.'), r.indexOf('2. DOR.'));
   assert.match(passo1, /Se foi o valor \(«quanto custa\?»\), o valor da consulta é essa frase, completo como está nas Fontes, ainda SEM horários/);
   assert.match(passo1, /os horários vêm junto do valor quando o passo 3 chegar/);
+});
+
+// ── 2ª rodada do sênior: o 1º turno e os marcadores ───────────────────────────────────────────────────────────────────────
+
+test('1º turno com o roteiro ligado: o <primeiro_turno> segue o passo 1 (sem «PRIORIDADE MÁXIMA», sem pedir o nome, sem 2-3 emojis nem 2 a 4 frases); desligado, é o de sempre', () => {
+  const u = unidade('doutor-hernia-taubate');
+  const bloco = (p: string) => p.slice(p.indexOf('<primeiro_turno>'), p.indexOf('</primeiro_turno>'));
+  for (const montar of [
+    (un: Unit) => composeSystemPrompt({ unit: un, isFirstTurn: true }),
+    (un: Unit) => { const { dynamic } = composeSystemPromptParts({ unit: un, isFirstTurn: true }); return dynamic; },
+  ]) {
+    const ligado = bloco(comChave('doutor-hernia-taubate', () => montar(u)));
+    assert.ok(ligado.length > 0, 'o bloco continua existindo (a saudação não some)');
+    assert.doesNotMatch(ligado, /PRIORIDADE MÁXIMA|Pergunta natural pelo nome|como posso te chamar|2-3 emojis|2 a 4 frases/);
+    assert.match(ligado, /passo 1 \(ABERTURA\) do <roteiro_de_conversa>/);
+    assert.match(ligado, /NÃO peça o nome agora/);
+    assert.match(ligado, /até 3 linhas, no máximo um emoji/);
+    const desligado = bloco(comChave(undefined, () => montar(u)));
+    assert.match(desligado, /PRIORIDADE MÁXIMA/);
+    assert.match(desligado, /Pergunta natural pelo nome/);
+  }
+  // quem já falou com a gente antes (memória): o bloco de reencontro também se alinha
+  const memoria = { facts: {}, summary: 'já conversou' } as never;
+  const volta = bloco(comChave('doutor-hernia-taubate', () => composeSystemPrompt({ unit: u, isFirstTurn: true, leadMemory: memoria })));
+  assert.doesNotMatch(volta, /2 a 4 frases|2-3 emojis|pergunte de forma natural/);
+});
+
+test('marcadores do roteiro na saída: {horário 1}/{valor da unidade} nunca chegam ao paciente (nem viram o valor antecipado); {Fulano} sai e a saudação fica', () => {
+  const u = unidade('doutor-hernia-taubate', { category: 'saude', pixKey: 'x', pixHolder: 'y' });
+  const g = (t: string) => comChave('doutor-hernia-taubate', () => aplicarGuardrail(t, u));
+  const a = g('A consulta é {valor da unidade}. Tenho {horário 1} ou {horário 2}. Qual fica melhor?');
+  assert.doesNotMatch(a.text, /\{|R\$/);
+  assert.ok(a.triggered.includes('marcador_do_roteiro'));
+  assert.match(a.text, /confirmar esse dado com a equipe/);
+  const b = g('Oi, {Fulano}! Me conta: o que você está sentindo?');
+  assert.equal(b.text, 'Oi! Me conta: o que você está sentindo?');
+  assert.equal(b.rewritten, true);
+  // sem a chave, nada muda aqui (a trava de lacunas de sempre continua cuidando dos colchetes)
+  const c = comChave(undefined, () => aplicarGuardrail('Oi, {Fulano}! Tudo bem?', u));
+  assert.ok(!c.triggered.includes('marcador_do_roteiro'));
+  // mensagem normal: byte a byte
+  assert.equal(g('Tenho terça às 9h ou quarta às 15h. Qual fica melhor?').text, 'Tenho terça às 9h ou quarta às 15h. Qual fica melhor?');
+});
+
+test('passo 3: a oferta de campanha só vale se for da consulta, e o valor «sozinho» é a exceção declarada, não uma contradição do passo 1', () => {
+  const r = renderRoteiroDeConversa();
+  const passo3 = r.slice(r.indexOf('3. VALOR E HORÁRIOS JUNTOS.'), r.indexOf('4. HORÁRIOS.'));
+  assert.match(passo3, /\(ou na <oferta_da_campanha>, se vigente e se for da consulta\)/);
+  assert.doesNotMatch(passo3, /o valor nunca vai sozinho/);
+  assert.match(passo3, /é o caso do passo 1/);
 });

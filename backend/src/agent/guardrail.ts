@@ -1,5 +1,7 @@
 import type { Unit } from '@prisma/client';
 import { preencherLacunas } from './lacunas.js';
+import { semMarcadorDoRoteiro } from './sem-marcador-do-roteiro.js';
+import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { convenioDaUnidade, corrigirPrecoDoConvenio } from './preco-convenio.js';
 import { corrigirSinalErrado, corrigirValorAntecipado } from './valor-antecipado.js';
 import { corrigirTomDaSaida } from './tom-da-saida.js';
@@ -372,6 +374,18 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
     if (semAnt.removidas.length > 0) triggered.push('sem_antecipado:frases:' + semAnt.removidas.length);
     if (semAnt.botoesRemovidos || semAnt.removidas.length > 0) {
       texto = semAnt.texto;
+      reescreveu = true;
+    }
+  }
+
+  // Marcadores do roteiro de conversa ({horário 1}, {valor da unidade}, {Fulano}…) nunca vão ao paciente (sem-marcador-do-roteiro.ts). ANTES das lacunas:
+  // lá «{valor da unidade}» viraria o valor antecipado. Só quem tem o roteiro ligado.
+  if (roteiroDeConversaDaUnidade(unit) !== '') {
+    const marcador = semMarcadorDoRoteiro(texto);
+    if (marcador.trocou) {
+      triggered.push('marcador_do_roteiro');
+      if (marcador.texto === null) return { text: FALLBACK_LACUNA, triggered, rewritten: true };
+      texto = marcador.texto;
       reescreveu = true;
     }
   }
