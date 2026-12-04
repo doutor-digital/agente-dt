@@ -27,9 +27,10 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // Renovado de propósito (perf/menu-js): o freio das passadas do menu, do selo da Sofia e da barra agora deixa passar JÁ a primeira mudança depois de uma pausa
 // (antes esperava 300–400 ms); só o texto desses três freios mudou, o conteúdo do resto do arquivo é o mesmo.
 // Renovado de propósito (feat/crm-tela-metricas, 02/12): entrou o item «Métricas» (só gestão, dentro de «Hoje») na lista de telas do menu; o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/crm-pausar-clinica, 04/12): o item «Agente» do menu virou «Cuidar da Sofia» (o nome e o comentário da lista de telas, e «Vai para Cuidar da Sofia › Para revisar» na assistente); o resto do arquivo é o mesmo.
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 119913, '7da5b7ef11359e1a7fc3c6082dcd87ae13f5ec1e7e752ee1174ab6ede0bb5b6a'],
-  [[3, 7], 119919, '85b074753942f334a34b6cea31e952e7cfb29102930c5c0d1297032c4f22b751'],
+  [[], 120079, '744ceeb9ec40378d77738780d0414fa4652bbfb6f4212f815a356d029675665b'],
+  [[3, 7], 120085, '5428a4de9ec56dc880defeef7d3c373c1e01348a33db2d7a3f5b67b7eb40524c'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 

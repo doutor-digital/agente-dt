@@ -30,13 +30,13 @@ test('página pública com código: igual a antes (sem cw, aba IA pausada escond
   assert.doesNotThrow(() => new Function(scriptDe(html)));
 });
 
-test('menu: "Agente" depois do Funil, abrindo /funil/agente', () => {
+test('menu: «Cuidar da Sofia» (antes «Agente») depois do Funil, abrindo /funil/agente', () => {
   const js = montarMenuJs('https://agente.exemplo.test');
   assert.doesNotThrow(() => new Function(js));
   const funil = js.indexOf('data-funil-menu');
   const ia = js.indexOf('data-ia-menu');
-  assert.ok(funil > 0 && ia > funil, 'Agente vem depois do Funil');
-  assert.ok(js.includes("nome: 'Agente'") && js.includes("url: '/funil/agente'"));
+  assert.ok(funil > 0 && ia > funil, 'o item da Sofia vem depois do Funil');
+  assert.ok(js.includes("nome: 'Cuidar da Sofia'") && !js.includes("nome: 'Agente'") && js.includes("url: '/funil/agente'"));
   assert.ok(js.includes('a[href*="/companies"]') && js.includes('a[href*="/reports"]'), 'Empresas e Relatórios somem para quem não é admin');
 });
 

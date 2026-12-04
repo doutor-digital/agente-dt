@@ -214,7 +214,7 @@ const BOTAO_JS = String.raw`(function(){
     var linha = document.createElement('div'); linha.className = 'linha';
     var cancelar = document.createElement('button'); cancelar.type = 'button'; cancelar.textContent = 'Cancelar'; cancelar.onclick = fecharPop;
     var ok = document.createElement('button'); ok.type = 'button'; ok.className = 'pri'; ok.textContent = 'Enviar 👎';
-    var dica = document.createElement('small'); dica.textContent = 'Vai para Agente › Para revisar. O paciente não vê.';
+    var dica = document.createElement('small'); dica.textContent = 'Vai para Cuidar da Sofia › Para revisar. O paciente não vê.';
     ok.onclick = function(){
       var txt = ta.value.trim(); if (txt.length < 5) { er.textContent = 'Escreva em poucas palavras o que estava errado.'; er.hidden = false; ta.focus(); return; }
       ok.disabled = true; er.hidden = true;
@@ -669,7 +669,7 @@ textarea{flex:1;resize:none;height:40px;max-height:96px;padding:8px 10px;border:
     var t = $('ruimTxt').value.trim(); if (t.length < 10) { $('ruimEst').textContent = 'Escreva como ela deveria ter respondido (pelo menos 10 letras).'; return; }
     try { localStorage.setItem('testar-ia-rascunho', t.slice(0, 400)); } catch (e) {}
     pai({ event: 'assistente:abrir-testar-ia' });
-    $('ruimEst').textContent = 'Abri a tela “Agente” com a lição preenchida: teste e salve.';
+    $('ruimEst').textContent = 'Abri a tela “Cuidar da Sofia” com a lição preenchida: teste e salve.';
   };
   pausaBt.onclick = function(){
     if (!S || !conversa) return;

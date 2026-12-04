@@ -35,6 +35,8 @@ import { travaDaAgendaDaIa } from '../lib/crm-compartilhado.js';
 import { rodarTesteDaSofia } from './playground.controller.js';
 import { paginaDaAssistente } from '../lib/chatwoot-assistente-ui.js';
 import { sessaoDaAtendente, type Atendente } from './funil.controller.js';
+import { podeVerGestao } from '../lib/chatwoot-gestor.js';
+import { ctxEhDoAmbiente } from '../lib/conta-da-requisicao.js';
 import {
   artigosPublicados,
   criarTeto,
@@ -519,6 +521,9 @@ async function calouPelaUltimaDecisao(r: { slug: string; conversa: number; leitu
   }
 }
 
+/** A pessoa é administradora (ou gerente da lista `CHATWOOT_GESTORES`, só na conta do ambiente)? É a MESMA regra de quem pode pausar a Sofia da clínica toda (`agente-pausa.controller.ts`): a faixa da conversa só mostra o atalho para a tela da pausa geral a quem pode usá-la. */
+export const gestoraDaConta = (a: Pick<Atendente, 'papel' | 'email' | 'c'>, env: NodeJS.ProcessEnv = process.env): boolean => podeVerGestao(a.papel, a.email, ctxEhDoAmbiente(a.c) ? env.CHATWOOT_GESTORES : undefined);
+
 export async function assistentePausaEstadoHandler(req: Request, res: Response): Promise<void> {
   const r = await conversaDaAtendente(req, res, req.query.conversa);
   if (!r) return;
@@ -528,7 +533,7 @@ export async function assistentePausaEstadoHandler(req: Request, res: Response):
     const unit = await prisma.unit.findUnique({ where: { slug: r.slug } });
     // 1º as regras vivas (as mesmas funções da Sofia); se nenhuma cala, a última decisão gravada (Kommo, franquia, teto) que o paciente ainda não «superou» escrevendo
     const calada = porQueASofiaFicaCalada(unit, r.lida) ?? (await calouPelaUltimaDecisao(r));
-    res.json({ ...estadoDaPausa(c), resolvida: c.status === 'resolved', sofia: sofiaDoCrmAtiva(r.slug), calada });
+    res.json({ ...estadoDaPausa(c), resolvida: c.status === 'resolved', gestora: gestoraDaConta(r.a), sofia: sofiaDoCrmAtiva(r.slug), calada });
   } catch (e) {
     logger.warn({ err: String(e), conversa: r.conversa }, 'assistente: estado da pausa falhou');
     res.status(502).json({ error: 'não consegui ler a conversa' });
@@ -575,7 +580,7 @@ export async function assistentePausaAcaoHandler(req: Request, res: Response): P
   logger.info({ conversa: r.conversa, acao, feito, quem: r.a.id }, 'assistente: pausa da IA');
   try {
     const c = await r.porta.conversa(r.conversa);
-    res.json({ ok: true, feito, ...estadoDaPausa(c), resolvida: c.status === 'resolved', sofia: sofiaDoCrmAtiva(r.slug) });
+    res.json({ ok: true, feito, ...estadoDaPausa(c), resolvida: c.status === 'resolved', gestora: gestoraDaConta(r.a), sofia: sofiaDoCrmAtiva(r.slug) });
   } catch (e) {
     // a escrita FOI feita (ou ficou pela metade): só a releitura falhou. `feito: true` deixa a tela dizer «pode ter pausado» em vez de «não consegui»
     logger.warn({ err: String(e), conversa: r.conversa, acao }, 'assistente: pausa da IA feita, mas a releitura falhou');

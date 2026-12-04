@@ -82,10 +82,11 @@ test('janela do menu: parseia, mesma regra, só o botão «Resolver», deixa res
 // O JavaScript que a MAIN de ed0aa089 entrega (assistenteJs com o __AGENTE__ ainda no lugar), por variável: tamanho e SHA-256 medidos no código de main.
 // Sem a variável nova, o menu.js tem de sair BYTE A BYTE igual: é o que diz que Parauapebas não mudou. Se alguém mexer DE PROPÓSITO no JS da assistente,
 // estes números mudam junto (o teste diz qual).
+// Renovado de propósito (feat/crm-pausar-clinica, 04/12): «Vai para Agente › Para revisar» virou «Vai para Cuidar da Sofia › Para revisar» (o item do menu mudou de nome); só esse texto mudou.
 const DE_MAIN: Array<[Record<string, string>, number, string]> = [
-  [{}, 37041, 'b394eb04120607c43da78507e3cd4cace19eaa83af61b6c1a8d047ab747c9fb0'],
-  [{ CHATWOOT_RESOLVER_OBRIGATORIO: '0' }, 37042, 'c6c4e0a3489547e9e847faf0378d2e587a06e3f0805c1492c9d96b2e7e229ed8'],
-  [{ CHATWOOT_ATALHOS: '0' }, 37042, '4e71c32a3313035daed303a3b85edfab27f82c9462aa8a64baeacb394d0f7c74'],
+  [{}, 37050, '19a6b55a4477df947a1925209f78693aff24e21816ceeed3db8bae75556f2c02'],
+  [{ CHATWOOT_RESOLVER_OBRIGATORIO: '0' }, 37051, 'b1dda400f789aba09f165ede01fab3b138ac34701ce4ec08e375ddbba0ce4549'],
+  [{ CHATWOOT_ATALHOS: '0' }, 37051, '9213fae50fb070d918208edd2e8b3c091d35649f3f06da03ba0fc7a66400c1af'],
 ];
 
 test('SEM «lembrete» o JS da janela sai BYTE A BYTE igual ao de main (tamanho e SHA-256); «1» e variável ausente idênticos', async () => {

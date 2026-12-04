@@ -8,6 +8,9 @@
  *  - depois do clique a faixa mostra o resultado na hora («Pronto! …»), sem recarregar a página; se falhar: «Não consegui pausar agora. Tente de novo ou chame o suporte.».
  * Nenhuma palavra técnica aparece na tela (IA, bot, etiqueta, erro 422…).
  *
+ * Para administradora ou gerente (o servidor manda `gestora` junto do estado) a faixa traz também o link pequeno «Pausar a Sofia na clínica toda»: ele só clica no item
+ * «Cuidar da Sofia» do menu, onde fica a pausa da clínica toda (com pergunta antes). Nada é gravado por ele.
+ *
  * NÃO é uma pausa nova: usa a que já existe (`chatwoot-pausa.ts`, etiqueta `ia-pausada`) pelos MESMOS endpoints do painel
  * (`GET/POST /api/public/assistente/pausa`, com o login de quem clicou: a atribuição e a nota saem no nome dela). Pausar faz o que o painel faz:
  * pausa e a conversa passa a ser de quem clicou (por isso a faixa pergunta antes). Devolver tira a pausa. A leitura do estado roda ao abrir a
@@ -31,7 +34,7 @@ export const botaoPausarLigado = (env: NodeJS.ProcessEnv = process.env): boolean
 const PAUSAR_JS = String.raw`(function(){
   if (window.top !== window || window.__botaoPausarDD) return; window.__botaoPausarDD = 1;
   var AGENTE = __AGENTE__, BARRA = 'data-dd-pausar', ESTILO = 'data-dd-pausar-estilo';
-  var est = { chave: null, pronto: false, aplicavel: false, pausada: false, por: null, em: null, resolvida: false, calada: null, geracao: 0, buscando: false, ultima: 0, ocupado: false, confirmando: false, erro: '', talvez: false, aviso: '', avisoAte: 0, retry: 0 };
+  var est = { chave: null, pronto: false, aplicavel: false, pausada: false, por: null, em: null, resolvida: false, calada: null, gestora: false, geracao: 0, buscando: false, ultima: 0, ocupado: false, confirmando: false, erro: '', talvez: false, aviso: '', avisoAte: 0, retry: 0 };
   var espera = null;
 
   function sessao(){
@@ -99,6 +102,8 @@ const PAUSAR_JS = String.raw`(function(){
       + B + ' button.dd-verde:hover{background:#156837}'
       + B + ' button.dd-neutro{background:#fff;border-color:#9aa5b1;color:#1f2d3d}'
       + B + ' button.dd-neutro:hover{background:#f1f4f8}'
+      + B + ' button.dd-link{background:none;border:0;min-height:0;padding:2px 0;margin-top:4px;color:inherit;font-size:13px;text-decoration:underline}'
+      + B + ' button.dd-link:hover{background:none;opacity:.8}'
       + B + ' button:focus-visible{outline:3px solid #1f93ff;outline-offset:2px}'
       + B + ' button:disabled{opacity:.6;cursor:default}'
       + BP + '{background:#fff1e0;color:#6b3300;border-bottom-color:#f5d0a0;border-left-color:#c2570a}'
@@ -128,7 +133,7 @@ const PAUSAR_JS = String.raw`(function(){
         if (est.chave !== conta + '/' + id) return;
         if (r.status === 422) { est.pronto = true; est.aplicavel = false; return; } // conversa de caixa sem Sofia: definitivo, não volta a perguntar (volta ao trocar de conversa)
         if (!r.ok) throw new Error('pausa ' + r.status); // login que girou, permissão passageira, servidor: tenta de novo mais tarde (e a faixa que já está na tela fica)
-        return r.json().then(function(j){ if (est.chave !== conta + '/' + id || est.ocupado || g !== est.geracao) return; est.pronto = true; est.calada = j && j.calada && typeof j.calada.motivo === 'string' ? j.calada : null; var semFaixa = !!(est.calada && (est.calada.motivo === 'grupo' || est.calada.motivo === 'interno')); if (semFaixa && j.pausada) { est.calada = null; semFaixa = false; } est.aplicavel = !!j && typeof j.pausada === 'boolean' && j.sofia !== false && !semFaixa; est.pausada = !!(j && j.pausada); est.por = j && j.por ? String(j.por) : null; est.em = j && j.em ? String(j.em) : null; est.resolvida = !!(j && j.resolvida); });
+        return r.json().then(function(j){ if (est.chave !== conta + '/' + id || est.ocupado || g !== est.geracao) return; est.pronto = true; est.calada = j && j.calada && typeof j.calada.motivo === 'string' ? j.calada : null; var semFaixa = !!(est.calada && (est.calada.motivo === 'grupo' || est.calada.motivo === 'interno')); if (semFaixa && j.pausada) { est.calada = null; semFaixa = false; } est.aplicavel = !!j && typeof j.pausada === 'boolean' && j.sofia !== false && !semFaixa; est.pausada = !!(j && j.pausada); est.por = j && j.por ? String(j.por) : null; est.em = j && j.em ? String(j.em) : null; est.resolvida = !!(j && j.resolvida); est.gestora = !!(j && j.gestora); });
       })
       .catch(function(){ if (est.chave === conta + '/' + id) est.retry = Date.now() + 120000; }) // o erro de uma conversa que já saiu da tela não adia a leitura da nova
       .then(function(){ est.buscando = false; agendar(); });
@@ -143,7 +148,7 @@ const PAUSAR_JS = String.raw`(function(){
         if (est.chave !== conta + '/' + id) return;
         if (j.sofia === false) { est.aplicavel = false; return; }
         if (!!j.pausada !== (queria === 'pausar')) throw new Error('nao mudou'); // o servidor releu a conversa: se não está como pedido, não diz que deu certo
-        est.pausada = !!j.pausada; est.por = j.por ? String(j.por) : null; est.em = j.em ? String(j.em) : null; est.resolvida = !!j.resolvida;
+        est.pausada = !!j.pausada; est.por = j.por ? String(j.por) : null; est.em = j.em ? String(j.em) : null; est.resolvida = !!j.resolvida; est.gestora = !!j.gestora;
         est.aviso = queria === 'pausar' ? '✓ Pronto! A Sofia parou de responder este paciente. A conversa está com você.' : '✓ Pronto! A Sofia voltou a responder este paciente.';
         est.avisoAte = Date.now() + 8000; setTimeout(agora, 8100);
       })
@@ -163,6 +168,8 @@ const PAUSAR_JS = String.raw`(function(){
     b.onclick = function(){ if (id != null && !aindaAqui(id, conta)) { agora(); return; } fn(); };
     return b;
   }
+  // a tela «Cuidar da Sofia» (a mesma do item do menu): a faixa da pausa da clínica toda fica no topo dela, com a pergunta antes de pausar
+  function abrirPausaDaClinica(){ var it = document.querySelector('[data-ia-menu] a') || document.querySelector('[data-ia-menu]'); if (it) it.click(); }
   function desenhar(id, conta){
     var wrap = document.querySelector('.conversation-details-wrap');
     if (!wrap) { tirar(); return; }
@@ -207,13 +214,16 @@ const PAUSAR_JS = String.raw`(function(){
     else if (est.aviso && vivo) { sub = est.aviso; subClasse = 'dd-ok'; }
     b.setAttribute(BARRA, modo);
     // reconstrói só o miolo (poucos nós) e só quando algo mudou: o Vue do Chatwoot mexe muito na tela e o observador não pode entrar em ciclo
-    var assinatura = modo + '|' + titulo + '|' + sub + '|' + subClasse + '|' + est.ocupado;
+    // só administradora ou gerente (o servidor diz: gestora) e só se o item do menu existe: o atalho abre a tela que já tem a pausa da clínica toda
+    var comAtalho = est.gestora && !est.confirmando && !!document.querySelector('[data-ia-menu]');
+    var assinatura = modo + '|' + titulo + '|' + sub + '|' + subClasse + '|' + est.ocupado + '|' + comAtalho;
     if (b.getAttribute('data-dd-ass') === assinatura) return;
     b.setAttribute('data-dd-ass', assinatura);
     while (b.firstChild) b.removeChild(b.firstChild);
     var t = document.createElement('div'); t.className = 'dd-txt';
     var a = document.createElement('span'); a.className = 'dd-tit'; a.textContent = titulo; t.appendChild(a);
     if (sub) { var c = document.createElement('span'); c.className = 'dd-sub' + (subClasse ? ' ' + subClasse : ''); c.textContent = sub; t.appendChild(c); }
+    if (comAtalho) t.appendChild(botao('dd-link', 'Pausar a Sofia na clínica toda', 'Abre a tela onde se pausa a Sofia de todos os pacientes da clínica', abrirPausaDaClinica));
     var bts = document.createElement('div'); bts.className = 'dd-bts'; botoes.forEach(function(x){ bts.appendChild(x); });
     b.appendChild(t); b.appendChild(bts);
   }
@@ -223,7 +233,7 @@ const PAUSAR_JS = String.raw`(function(){
     var id = /\/app\/accounts\//.test(location.pathname) ? conversaDaUrl() : null, conta = contaDaUrl(), s = sessao();
     if (!id || !conta || !s) { tirar(); return; }
     var chave = conta + '/' + id;
-    if (est.chave !== chave) { est.chave = chave; est.pronto = false; est.aplicavel = false; est.pausada = false; est.por = null; est.em = null; est.resolvida = false; est.calada = null; est.erro = ''; est.talvez = false; est.aviso = ''; est.confirmando = false; est.retry = 0; tirar(); } // outra conversa: o estado da anterior não vale
+    if (est.chave !== chave) { est.chave = chave; est.pronto = false; est.aplicavel = false; est.pausada = false; est.por = null; est.em = null; est.resolvida = false; est.calada = null; est.gestora = false; est.erro = ''; est.talvez = false; est.aviso = ''; est.confirmando = false; est.retry = 0; tirar(); } // outra conversa: o estado da anterior não vale
     if (!est.buscando && !est.ocupado && document.visibilityState === 'visible') {
       if (!est.pronto && Date.now() >= est.retry) ler(id, conta, s);
       else if (est.pronto && est.aplicavel && Date.now() - est.ultima > 90000) ler(id, conta, s);
