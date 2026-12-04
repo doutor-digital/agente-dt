@@ -7,20 +7,27 @@ import {
   duracaoCurta,
   ehFeriadoNacional,
   esperadoNoIntervalo,
+  familiaDoWebhook,
   horasDeReferencia,
+  lembrarWebhooksLigados,
   lembreteDe,
   montarTextoDeCanal,
   nomeDoCanal,
   problemaDeEvolution,
   problemaDeSilencio,
+  problemaDeLeituraDeWebhooks,
   problemasDaMeta,
+  problemasDeWebhooks,
   rodarVigiaDeCanais,
   valorDoTeto,
   type LeituraDaMeta,
   type ProblemaDeCanal,
   type SerieDoCanal,
+  type LeituraDeWebhooks,
   type TetosVistos,
   type ViaDoAviso,
+  type WebhookDoKommo,
+  type WebhooksVistos,
 } from './vigia-canais.js';
 import { storeEmMemoria } from './vigia-rede-memoria.js';
 
@@ -400,4 +407,139 @@ test('Meta: erro de PERMISSÃO (403, código 10 ou 200–299) avisa com texto pr
   const depois = new Date(agora.getTime() + 40 * 60_000);
   const v = await rodarVigiaDeCanais({ problemas: problemasDaMeta(leitura(), depois, new Map()), prefixos: ['meta:'], store, enviar: e.enviar, agora: depois });
   assert.match(v.find((x) => x.acao === 'voltou')!.texto!, /a Meta voltou a dar a permissão/);
+});
+
+// -----------------------------------------------------------------------------------------------------------------
+// Webhooks do Kommo (04/12/2026: 10 unidades com o webhook do rastreio desligado e nenhum aviso)
+// -----------------------------------------------------------------------------------------------------------------
+const CAPI = 'https://n8n.doutordigitalconsultoria.com/webhook/capi-conversoes-taubate';
+const AGENTE = 'https://agente-vps.doutordigitalconsultoria.com/api/webhooks/doutor-hernia-taubate/kommo';
+const DASH = 'https://api-vps.doutordigitalconsultoria.com/webhooks/kommo/doutor-hernia-taubate';
+const wh = (id: number, destino: string, desligado = false, atualizadoEm: Date | null = null): WebhookDoKommo => ({
+  id,
+  destino,
+  desligado,
+  eventos: ['status_lead', 'update_lead'],
+  atualizadoEm,
+});
+const CONTA = 'doutorherniataubatedt';
+const leituraWh = (webhooks: WebhookDoKommo[], conta = CONTA): LeituraDeWebhooks => ({ conta, slugs: ['doutor-hernia-taubate'], nome: 'Taubaté', webhooks });
+const emQueda = (ps: ProblemaDeCanal[]) => ps.filter((p) => p.ativo);
+
+test('webhook: só conta o que aponta para servidor NOSSO e de família conhecida (Railway/Easypanel antigos e alerta-sdr ficam de fora)', () => {
+  assert.deepEqual(familiaDoWebhook(CAPI), { familia: 'capi', alvo: 'n8n.doutordigitalconsultoria.com/webhook/capi-conversoes-taubate' });
+  assert.equal(familiaDoWebhook('https://n8n.doutordigitalconsultoria.com/webhook/capi-conversoes/')?.alvo, 'n8n.doutordigitalconsultoria.com/webhook/capi-conversoes');
+  assert.equal(familiaDoWebhook(AGENTE)?.familia, 'agente');
+  assert.equal(familiaDoWebhook(DASH)?.familia, 'dashboard');
+  assert.equal(familiaDoWebhook('https://n8n-n8n.mgvdq4.easypanel.host/webhook/conversas-receber?unidade=taubate'), null);
+  assert.equal(familiaDoWebhook('https://agente-dt-backend-production.up.railway.app/api/webhooks/default/kommo'), null);
+  assert.equal(familiaDoWebhook('https://webhook-n8n.doutordigitalconsultoria.com/webhook/alerta-sdr'), null);
+  assert.equal(familiaDoWebhook('https://doutordigitalconsultoria.com.malicioso.com/webhook/capi-conversoes-x'), null, 'o host precisa TERMINAR no domínio');
+  assert.equal(familiaDoWebhook('não é url'), null);
+});
+
+test('webhook: desligado = queda; gêmeo ligado cobre o desligado; ignorar por conta, slug ou conta:família', () => {
+  const agora = sp('2026-12-04T14:00:00Z');
+  const desligou = sp('2026-12-04T09:20:00Z');
+  const l = leituraWh([wh(1, CAPI, true, desligou), wh(2, AGENTE)]);
+  const ps = problemasDeWebhooks(l, agora, new Map());
+  const caiu = emQueda(ps);
+  assert.equal(caiu.length, 1);
+  assert.equal(caiu[0].chave, `webhookkommo:${CONTA}:n8n.doutordigitalconsultoria.com/webhook/capi-conversoes-taubate`);
+  assert.equal(caiu[0].inicioEm.getTime(), desligou.getTime());
+  assert.equal(ps.length, 2, 'o ligado também vem (inativo): é ele que fecha um alerta aberto');
+
+  assert.equal(emQueda(problemasDeWebhooks(leituraWh([wh(1, CAPI, true), wh(3, CAPI, false)]), agora, new Map())).length, 0, 'migração: um gêmeo ligado basta');
+  assert.equal(problemasDeWebhooks(l, agora, new Map(), new Set(), new Set([CONTA])).length, 0);
+  assert.equal(emQueda(problemasDeWebhooks(l, agora, new Map(), new Set(), new Set(['doutor-hernia-taubate:capi']))).length, 0);
+  assert.equal(emQueda(problemasDeWebhooks(l, agora, new Map(), new Set(), new Set([`${CONTA}:agente`]))).length, 1, 'ignorar outra família não cala esta');
+  assert.equal(emQueda(problemasDeWebhooks({ ...l, slugs: ['taubate-resgate', 'doutor-hernia-taubate'] }, agora, new Map(), new Set(), new Set(['taubate-resgate']))).length, 0, 'vale o slug de qualquer unidade da conta');
+});
+
+test('webhook: «sumiu» com memória do processo OU com alerta aberto no banco — reinício não esquece, e reaparecer é «voltou», não sumir da lista', () => {
+  const agora = sp('2026-12-04T14:00:00Z');
+  const vistos: WebhooksVistos = new Map();
+  const normal = leituraWh([wh(1, CAPI), wh(2, AGENTE)]);
+  assert.equal(emQueda(problemasDeWebhooks(normal, agora, vistos)).length, 0);
+  lembrarWebhooksLigados(normal, vistos);
+
+  const semCapi = leituraWh([wh(2, AGENTE)]);
+  const q1 = emQueda(problemasDeWebhooks(semCapi, agora, vistos));
+  assert.deepEqual(q1.map((p) => p.dados.motivo), ['sumiu']);
+  lembrarWebhooksLigados(semCapi, vistos);
+  assert.equal(emQueda(problemasDeWebhooks(semCapi, agora, vistos)).length, 1, 'na leitura seguinte ainda é queda');
+  assert.equal(q1[0].podeFechar({ abertoEm: agora } as never), false, 'sumido não fecha sozinho');
+
+  // processo reiniciado: memória vazia, mas o banco tem o alerta aberto
+  const alvo = 'n8n.doutordigitalconsultoria.com/webhook/capi-conversoes-taubate';
+  const depoisDoDeploy = emQueda(problemasDeWebhooks(semCapi, agora, new Map(), new Set([alvo])));
+  assert.equal(depoisDoDeploy.length, 1, 'reiniciar não faz o vigia esquecer — e não manda «voltou» falso');
+  assert.equal(depoisDoDeploy[0].podeFechar({ abertoEm: agora } as never), false);
+
+  // recriado (outro id, mesmo destino): o ramo «ligado» fecha o alerta
+  const recriado = problemasDeWebhooks(leituraWh([wh(9, CAPI), wh(2, AGENTE)]), agora, vistos, new Set([alvo]));
+  assert.equal(emQueda(recriado).length, 0);
+  assert.equal(recriado.find((p) => p.chave.endsWith(alvo))!.podeFechar({ abertoEm: agora } as never), true);
+
+  assert.equal(emQueda(problemasDeWebhooks(semCapi, agora, new Map())).length, 0, 'processo recém-subido e sem alerta: o que nunca foi visto não é cobrado');
+  assert.equal(problemasDeWebhooks(semCapi, agora, vistos, new Set([alvo]), new Set([CONTA])).length, 0, 'ignorado: sem problema → o banco fecha em silêncio');
+});
+
+test('webhook: 1 aviso na 1ª queda, nada na leitura seguinte, lembrete só depois de 2 h, "voltou" quando religa — tudo pelo Telegram, sem token', async () => {
+  const store = storeEmMemoria();
+  const e = envio('telegram');
+  const desligou = sp('2026-12-04T09:20:00Z');
+  const rodar = async (iso: string, webhooks: WebhookDoKommo[]) => {
+    const agora = sp(iso);
+    const abertos = new Set((await store.listar()).filter((x) => x.resolvidoEm === null).map((x) => x.chave.slice(`webhookkommo:${CONTA}:`.length)));
+    return rodarVigiaDeCanais({ problemas: problemasDeWebhooks(leituraWh(webhooks), agora, new Map(), abertos), prefixos: ['webhookkommo:'], store, enviar: e.enviar, agora });
+  };
+
+  assert.equal((await rodar('2026-12-04T09:00:00Z', [wh(1, CAPI), wh(2, AGENTE)])).length, 0, 'tudo ligado: silêncio');
+  const r1 = await rodar('2026-12-04T09:30:00Z', [wh(1, CAPI, true, desligou), wh(2, AGENTE)]);
+  assert.equal(r1.length, 1);
+  assert.equal(r1[0].acao, 'novo');
+  assert.equal(e.mandados[0].daInstanciaDoAviso, true, 'soTelegram: nunca vai a grupo de clínica');
+  assert.match(r1[0].texto!, /^🔌 WEBHOOK DO KOMMO DESLIGADO — Taubaté: rastreio \(conversões para a Meta\) \(\/webhook\/capi-conversoes-taubate\)\./);
+  assert.match(r1[0].texto!, /Desligado desde cerca de /);
+  assert.match(r1[0].texto!, /desliga o webhook sozinho/);
+  assert.doesNotMatch(r1[0].texto!, /Bearer|token=|access_token/i);
+
+  assert.equal((await rodar('2026-12-04T09:40:00Z', [wh(1, CAPI, true, desligou), wh(2, AGENTE)])).length, 0, '10 min depois: não repete');
+  const r3 = await rodar('2026-12-04T11:40:00Z', [wh(1, CAPI, true, desligou), wh(2, AGENTE)]);
+  assert.equal(r3[0].acao, 'lembrete');
+  const r4 = await rodar('2026-12-04T11:50:00Z', [wh(1, CAPI, false, sp('2026-12-04T11:45:00Z')), wh(2, AGENTE)]);
+  assert.equal(r4[0].acao, 'voltou');
+  assert.match(r4[0].texto!, /^✅ Taubaté: webhook do Kommo ligado de novo — rastreio \(conversões para a Meta\) \(\/webhook\/capi-conversoes-taubate\) \(ficou cerca de 2h30 caído\)\.$/);
+});
+
+test('webhook: uma 2ª queda na MESMA conta também é «1ª queda» e avisa (um alerta por webhook, não por conta)', async () => {
+  const store = storeEmMemoria();
+  const e = envio('telegram');
+  const rodar = async (iso: string, webhooks: WebhookDoKommo[]) => {
+    const agora = sp(iso);
+    const abertos = new Set((await store.listar()).filter((x) => x.resolvidoEm === null).map((x) => x.chave.slice(`webhookkommo:${CONTA}:`.length)));
+    return rodarVigiaDeCanais({ problemas: problemasDeWebhooks(leituraWh(webhooks), agora, new Map(), abertos), prefixos: ['webhookkommo:'], store, enviar: e.enviar, agora });
+  };
+  const r1 = await rodar('2026-12-04T10:00:00Z', [wh(1, CAPI), wh(2, AGENTE), wh(3, DASH, true, sp('2026-12-04T09:50:00Z'))]);
+  assert.deepEqual(r1.map((r) => r.acao), ['novo']);
+  assert.match(r1[0].texto!, /dashboard/);
+  const r2 = await rodar('2026-12-04T10:40:00Z', [wh(1, CAPI, true, sp('2026-12-04T10:35:00Z')), wh(2, AGENTE), wh(3, DASH, true, sp('2026-12-04T09:50:00Z'))]);
+  assert.deepEqual(r2.map((r) => r.acao), ['novo'], 'só o CAPI é novo; o dashboard já foi avisado');
+  assert.match(r2[0].texto!, /rastreio/);
+});
+
+test('webhook: conta que não dá para ler por 3 rodadas seguidas vira aviso (o vigia está cego nela); ler de novo fecha', async () => {
+  const store = storeEmMemoria();
+  const e = envio('telegram');
+  const rodar = (iso: string, falhas: number) => {
+    const agora = sp(iso);
+    return rodarVigiaDeCanais({ problemas: [problemaDeLeituraDeWebhooks(CONTA, 'Taubaté', falhas, agora)], prefixos: ['webhookkommo:'], store, enviar: e.enviar, agora });
+  };
+  assert.equal((await rodar('2026-12-04T10:00:00Z', 1)).length, 0);
+  assert.equal((await rodar('2026-12-04T10:10:00Z', 2)).length, 0);
+  const r = await rodar('2026-12-04T10:20:00Z', 3);
+  assert.equal(r[0].acao, 'novo');
+  assert.match(r[0].texto!, /não consegue ler os webhooks do Kommo/);
+  assert.equal((await rodar('2026-12-04T10:30:00Z', 0))[0].acao, 'voltou');
 });

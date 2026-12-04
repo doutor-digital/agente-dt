@@ -27,28 +27,36 @@ import type { EstadoStore } from './vigia-rede.js';
 import {
   LIMIARES_CANAIS,
   ORIGINS_VIGIADAS,
+  PREFIXO_DE_WEBHOOK,
+  lembrarWebhooksLigados,
   problemaDeEvolution,
+  problemaDeLeituraDeWebhooks,
+  problemasDeWebhooks,
   problemaDeSessaoWeb,
   problemaDeSilencio,
   problemasDaMeta,
   rodarVigiaDeCanais,
   type InstanciaEvolution,
   type LeituraDaMeta,
+  type LeituraDeWebhooks,
   type ProblemaDeCanal,
   type SerieDoCanal,
   type TetosVistos,
   type ViaDoAviso,
+  type WebhookDoKommo,
+  type WebhooksVistos,
 } from './vigia-canais.js';
 
 export const VIGIA_CANAIS_TICK_MS = Number(process.env.VIGIA_CANAIS_TICK_MS) || 10 * 60_000;
-const PREFIXOS: Record<Parte, string> = { silencio: 'canal:', evolution: 'evolution:', sessao: 'sessaoweb:', meta: 'meta:' };
+const PREFIXOS: Record<Parte, string> = { silencio: 'canal:', evolution: 'evolution:', sessao: 'sessaoweb:', meta: 'meta:', webhooks: PREFIXO_DE_WEBHOOK };
 
-export type Parte = 'silencio' | 'evolution' | 'sessao' | 'meta';
+export type Parte = 'silencio' | 'evolution' | 'sessao' | 'meta' | 'webhooks';
+const PARTES: readonly Parte[] = ['silencio', 'evolution', 'sessao', 'meta', 'webhooks'];
 
-/** Quais partes estão ligadas (padrão: as três). `VIGIA_CANAIS_DESLIGADO=1` desliga tudo. */
+/** Quais partes estão ligadas (padrão: todas). `VIGIA_CANAIS_DESLIGADO=1` desliga tudo. */
 export function partesLigadas(env: NodeJS.ProcessEnv = process.env): Set<Parte> {
   if (env.VIGIA_CANAIS_DESLIGADO === '1') return new Set();
-  const todas: Parte[] = ['silencio', 'evolution', 'sessao', 'meta'];
+  const todas: Parte[] = [...PARTES];
   const lista = String(env.VIGIA_CANAIS_PARTES ?? '')
     .split(',')
     .map((x) => x.trim().toLowerCase())
@@ -58,7 +66,7 @@ export function partesLigadas(env: NodeJS.ProcessEnv = process.env): Set<Parte> 
 
 /** Nomes em VIGIA_CANAIS_PARTES que não existem (para o log dizer qual é, em vez de parecer que o vigia foi desligado). */
 export function partesInvalidas(env: NodeJS.ProcessEnv = process.env): string[] {
-  const validas = ['silencio', 'evolution', 'sessao', 'meta'];
+  const validas: string[] = [...PARTES];
   return String(env.VIGIA_CANAIS_PARTES ?? '')
     .split(',')
     .map((x) => x.trim().toLowerCase())
@@ -338,6 +346,108 @@ export async function lerMeta(): Promise<LeituraDaMeta[]> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Webhooks do Kommo (`GET /api/v4/webhooks` de cada conta)
+// ---------------------------------------------------------------------------------------------------------------
+/** `VIGIA_WEBHOOKS_IGNORAR=doutor-hernia-petropolis:dashboard,marabadoutorhernia`: conta/unidade (ou `conta:família`) que de propósito não tem webhook ligado. */
+export function webhooksIgnorados(env: NodeJS.ProcessEnv = process.env): Set<string> {
+  return new Set(
+    String(env.VIGIA_WEBHOOKS_IGNORAR ?? '')
+      .split(',')
+      .map((x) => x.trim().toLowerCase())
+      .filter(Boolean),
+  );
+}
+
+/** Resposta de `GET /api/v4/webhooks` → o que o vigia usa. Nunca guarda segredo (o Kommo não devolve token aqui; só destino e eventos). */
+export function webhooksDaResposta(corpo: unknown): WebhookDoKommo[] {
+  const lista = (corpo as { _embedded?: { webhooks?: unknown } } | null)?._embedded?.webhooks;
+  if (!Array.isArray(lista)) return [];
+  const saida: WebhookDoKommo[] = [];
+  for (const w of lista as Array<Record<string, unknown>>) {
+    const destino = typeof w?.destination === 'string' ? w.destination : '';
+    const id = Number(w?.id);
+    if (!destino || !Number.isFinite(id)) continue;
+    const ts = Number(w.updated_at);
+    saida.push({
+      id,
+      destino,
+      desligado: w.disabled === true,
+      eventos: Array.isArray(w.settings) ? w.settings.filter((x): x is string => typeof x === 'string') : [],
+      atualizadoEm: Number.isFinite(ts) && ts > 0 ? new Date(ts * 1000) : null,
+    });
+  }
+  return saida;
+}
+
+/** Ordena as unidades que dividem a MESMA conta do Kommo (Imperatriz tem 4; cada «-resgate» repete a conta da clínica): a primeira dá o nome e o 1º token. */
+export function unidadesDaConta<T extends { slug: string }>(unidades: readonly T[]): T[] {
+  const ordem = (u: T) => (u.slug.startsWith('doutor-hernia-') ? 0 : /-(resgate|financeiro|tratamento)$/.test(u.slug) ? 2 : 1);
+  return [...unidades].sort((a, b) => ordem(a) - ordem(b) || a.slug.localeCompare(b.slug));
+}
+
+const SIMULTANEAS = 4;
+
+async function lerUmaConta(conta: string, doGrupo: Array<{ slug: string; name: string; kommoAccessToken: string | null }>): Promise<LeituraDeWebhooks | null> {
+  const ordenadas = unidadesDaConta(doGrupo);
+  let ultimoErro = 'falha';
+  // Uma unidade com token vencido não pode cegar a conta inteira: tenta o token das outras unidades da mesma conta.
+  for (const u of ordenadas) {
+    if (!u.kommoAccessToken) continue;
+    try {
+      const webhooks: WebhookDoKommo[] = [];
+      for (let pagina = 1; pagina <= 4; pagina++) {
+        const r = await axios.get(`https://${conta}.kommo.com/api/v4/webhooks`, {
+          params: { limit: 250, page: pagina },
+          headers: { Authorization: `Bearer ${u.kommoAccessToken}` },
+          timeout: 15_000,
+          validateStatus: () => true,
+        });
+        if (r.status === 204) break; // conta sem webhook nenhum: lista vazia de verdade
+        if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+        webhooks.push(...webhooksDaResposta(r.data));
+        if (!(r.data as { _links?: { next?: unknown } } | null)?._links?.next) break;
+      }
+      return { conta, slugs: ordenadas.map((x) => x.slug), nome: nomeCurto(ordenadas[0].name), webhooks };
+    } catch (err) {
+      // Nunca loga o erro inteiro: o axios carrega o cabeçalho da chamada (o token).
+      ultimoErro = (err as { code?: string })?.code ?? String((err as { message?: string })?.message ?? 'falha').slice(0, 60);
+    }
+  }
+  logger.warn({ conta, erro: ultimoErro }, 'vigia-canais: leitura dos webhooks do Kommo falhou');
+  return null;
+}
+
+/** `falhas` = contas cuja leitura falhou (token recusado, rede): não dizem nada sobre os webhooks e não entram em `lidas`. */
+export async function lerWebhooksDoKommo(): Promise<{ lidas: LeituraDeWebhooks[]; falhas: Array<{ conta: string; nome: string }> }> {
+  const unidades = await prisma.unit.findMany({
+    where: { isActive: true, kommoSubdomain: { not: null }, kommoAccessToken: { not: null } },
+    select: { slug: true, name: true, kommoSubdomain: true, kommoAccessToken: true },
+  });
+  const porConta = new Map<string, typeof unidades>();
+  for (const u of unidades) {
+    const conta = String(u.kommoSubdomain ?? '').trim().toLowerCase();
+    if (conta) porConta.set(conta, [...(porConta.get(conta) ?? []), u]);
+  }
+  const contas = [...porConta].sort(([a], [b]) => a.localeCompare(b));
+  const lidas: LeituraDeWebhooks[] = [];
+  const falhas: Array<{ conta: string; nome: string }> = [];
+  // Poucas por vez: contas diferentes não dividem o teto do Kommo, e uma conta lenta não segura a varredura inteira (timeout de 15 s por chamada).
+  for (let i = 0; i < contas.length; i += SIMULTANEAS) {
+    const lote = contas.slice(i, i + SIMULTANEAS);
+    const lidos = await Promise.all(lote.map(([conta, doGrupo]) => lerUmaConta(conta, doGrupo)));
+    lidos.forEach((l, k) => {
+      if (l) lidas.push(l);
+      else falhas.push({ conta: lote[k][0], nome: nomeCurto(unidadesDaConta(lote[k][1])[0].name) });
+    });
+  }
+  return { lidas, falhas };
+}
+
+const webhooksVistos: WebhooksVistos = new Map();
+/** conta → leituras seguidas que falharam (some quando uma dá certo) */
+const falhasDeLeitura = new Map<string, number>();
+
+// ---------------------------------------------------------------------------------------------------------------
 // Estado e varredura
 // ---------------------------------------------------------------------------------------------------------------
 export function criarStoreDosCanais(): EstadoStore & { avisouVia: (chave: string, via: ViaDoAviso) => Promise<void> } {
@@ -426,6 +536,33 @@ export async function varrerOsCanais(agora: Date = new Date()): Promise<void> {
       }
     }
 
+    if (partes.has('webhooks')) {
+      try {
+        const { lidas, falhas } = await lerWebhooksDoKommo();
+        const ignorar = webhooksIgnorados();
+        const abertos = (await criarStoreDosCanais().listar()).filter((e) => e.resolvidoEm === null && e.chave.startsWith(PREFIXO_DE_WEBHOOK));
+        for (const l of lidas) {
+          falhasDeLeitura.delete(l.conta);
+          const proprios = `${PREFIXO_DE_WEBHOOK}${l.conta}:`;
+          const alvosAbertos = new Set(abertos.filter((e) => e.chave.startsWith(proprios)).map((e) => e.chave.slice(proprios.length)).filter((a) => a !== '(leitura)'));
+          problemas.push(...problemasDeWebhooks(l, agora, webhooksVistos, alvosAbertos, ignorar));
+          problemas.push(problemaDeLeituraDeWebhooks(l.conta, l.nome, 0, agora));
+          lembrarWebhooksLigados(l, webhooksVistos);
+        }
+        for (const f of falhas) {
+          const n = (falhasDeLeitura.get(f.conta) ?? 0) + 1;
+          falhasDeLeitura.set(f.conta, n);
+          problemas.push(problemaDeLeituraDeWebhooks(f.conta, f.nome, n, agora));
+        }
+        prefixos.push(PREFIXOS.webhooks);
+        // alerta de conta que saiu do escopo (unidade desativada) ou de webhook ignorado fecha em silêncio — mas só se todas as leituras desta
+        // rodada deram certo: conta que falhou também some da lista e não pode ter o alerta aberto fechado por isso
+        if (!falhas.length) ausentes.push(PREFIXOS.webhooks);
+      } catch (err) {
+        logger.warn({ err: String(err) }, 'vigia-canais: leitura dos webhooks do Kommo falhou');
+      }
+    }
+
     if (partes.has('meta') && agora.getTime() - ultimaLeituraMeta >= LIMIARES_CANAIS.metaLeituraMs - 30_000) {
       try {
         for (const l of await lerMeta()) problemas.push(...problemasDaMeta(l, agora, tetos));
@@ -459,10 +596,10 @@ let primeira: NodeJS.Timeout | null = null;
 export function startVigiaCanaisWorker(): void {
   const partes = partesLigadas();
   const invalidas = partesInvalidas();
-  if (invalidas.length) logger.warn({ invalidas, validas: ['silencio', 'evolution', 'sessao', 'meta'] }, 'vigia-canais: VIGIA_CANAIS_PARTES tem nome que não existe — ignorado');
+  if (invalidas.length) logger.warn({ invalidas, validas: PARTES }, 'vigia-canais: VIGIA_CANAIS_PARTES tem nome que não existe — ignorado');
   if (!partes.size) {
     if (process.env.VIGIA_CANAIS_DESLIGADO === '1') logger.info('vigia-canais: DESLIGADO por VIGIA_CANAIS_DESLIGADO=1');
-    else logger.warn({ invalidas }, 'vigia-canais: NENHUMA parte ligada — VIGIA_CANAIS_PARTES só tem nomes que não existem (use silencio, evolution, sessao, meta)');
+    else logger.warn({ invalidas }, 'vigia-canais: NENHUMA parte ligada — VIGIA_CANAIS_PARTES só tem nomes que não existem (use silencio, evolution, sessao, meta, webhooks)');
     return;
   }
   if (timer) return;

@@ -58,6 +58,8 @@ export const LIMIARES_CANAIS = {
   evolutionForaMs: 10 * 60_000,
   /** Graph API: de quanto em quanto tempo ler os números */
   metaLeituraMs: 30 * 60_000,
+  /** webhooks do Kommo: leituras seguidas que falham numa conta antes de avisar que o vigia está cego nela (3 × 10 min) */
+  webhooksLeituraFalhas: 3,
 } as const;
 
 /**
@@ -254,7 +256,7 @@ export function avaliarSilencio(s: Pick<SerieDoCanal, 'porHora' | 'primeira' | '
 // ---------------------------------------------------------------------------------------------------------------
 // Problemas (os 3 vigias falam a mesma língua)
 // ---------------------------------------------------------------------------------------------------------------
-export type TipoDeProblemaDeCanal = 'silencio' | 'evolution' | 'sessao-web' | 'meta-token' | 'meta-permissao' | 'meta-status' | 'meta-qualidade' | 'meta-teto';
+export type TipoDeProblemaDeCanal = 'silencio' | 'evolution' | 'sessao-web' | 'meta-token' | 'meta-permissao' | 'meta-status' | 'meta-qualidade' | 'meta-teto' | 'webhook-kommo';
 
 export interface ProblemaDeCanal {
   chave: string;
@@ -391,6 +393,168 @@ export function problemaDeSessaoWeb(mortas: readonly ContaDeSessaoMorta[], ultim
     // voltou = nenhuma conta morta E um token de chat criado depois de o alerta abrir (sem tráfego, «ninguém morta» não prova nada: a linha só
     // sai de «morta» quando o Kommo aceita a sessão)
     podeFechar: (e) => mortas.length === 0 && (escopoEsvaziado || (ultimaVolta !== null && ultimaVolta.getTime() >= e.abertoEm.getTime())),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 2c. WEBHOOKS DO KOMMO (o Kommo desliga sozinho e ninguém é avisado)
+// ---------------------------------------------------------------------------------------------------------------
+/**
+ * Por que existe (04/12/2026): a conferência diária do rastreio acusou «Webhook da Kommo desligado ou ausente» em 10 unidades, e o João não
+ * recebeu aviso nenhum. O Kommo DESLIGA o webhook sozinho quando mais de 100 respostas inválidas (não-2xx ou mais de 2 s) chegam em 2 h e a
+ * última também é inválida (developers.kommo.com/docs/webhooks-general): só sobra o `disabled: true` no registro, sem erro em lugar nenhum — o
+ * receptor (n8n, agente) simplesmente para de ouvir falar do Kommo. O vigia lê `GET /api/v4/webhooks` de cada conta e avisa na 1ª queda.
+ *
+ * Só entram webhooks que apontam para um servidor NOSSO e de uma família conhecida (CAPI, agente, dashboard): os do Railway/Easypanel antigos e o
+ * `alerta-sdr` (workflow desligado de propósito) ficam de fora.
+ */
+export type FamiliaDeWebhook = 'capi' | 'agente' | 'dashboard';
+
+export interface WebhookDoKommo {
+  id: number;
+  destino: string;
+  desligado: boolean;
+  eventos: readonly string[];
+  /** o Kommo regrava `updated_at` ao desligar: é a melhor pista de QUANDO caiu (aproximada) */
+  atualizadoEm: Date | null;
+}
+
+export interface LeituraDeWebhooks {
+  /** a conta do Kommo (subdomínio): é ela que dá a chave do alerta, porque várias unidades compartilham uma conta */
+  conta: string;
+  /** slugs de TODAS as unidades da conta (para `VIGIA_WEBHOOKS_IGNORAR`) */
+  slugs: readonly string[];
+  nome: string;
+  webhooks: readonly WebhookDoKommo[];
+}
+
+const HOST_NOSSO = /(^|\.)doutordigitalconsultoria\.com$/i;
+
+const NOME_DA_FAMILIA: Record<FamiliaDeWebhook, string> = {
+  capi: 'rastreio (conversões para a Meta)',
+  agente: 'agente de IA',
+  dashboard: 'dashboard',
+};
+const EFEITO_DA_FAMILIA: Record<FamiliaDeWebhook, string> = {
+  capi: 'o Kommo deixa de avisar lead/agendou/compareceu/fechou e a Meta para de receber a conversão',
+  agente: 'a Sofia deixa de saber das mensagens',
+  dashboard: 'o dashboard deixa de receber as mudanças do cartão',
+};
+
+/** Destino → família vigiada (e o destino sem query, que identifica o webhook). `null` = não é nosso ou não é vigiado. */
+export function familiaDoWebhook(destino: string): { familia: FamiliaDeWebhook; alvo: string } | null {
+  let u: URL;
+  try {
+    u = new URL(destino);
+  } catch {
+    return null;
+  }
+  if (!HOST_NOSSO.test(u.hostname)) return null;
+  const caminho = u.pathname.replace(/\/+$/, '').toLowerCase();
+  const alvo = `${u.hostname.toLowerCase()}${caminho}`;
+  if (caminho.startsWith('/webhook/capi-conversoes')) return { familia: 'capi', alvo };
+  if (caminho.startsWith('/api/webhooks/')) return { familia: 'agente', alvo };
+  if (caminho.startsWith('/webhooks/kommo/')) return { familia: 'dashboard', alvo };
+  return null;
+}
+
+/** Todos os webhooks vigiados que estão LIGADOS agora, por conta → alvo → família. É a base de comparação do «sumiu» (só vale nesta vida do processo). */
+export type WebhooksVistos = Map<string, Map<string, FamiliaDeWebhook>>;
+
+/** Atualiza a base do «sumiu»: o que está ligado entra; nada sai sozinho (o que sumiu continua esperado até voltar ou o processo reiniciar). */
+export function lembrarWebhooksLigados(l: LeituraDeWebhooks, vistos: WebhooksVistos): void {
+  const m = vistos.get(l.conta) ?? new Map<string, FamiliaDeWebhook>();
+  for (const w of l.webhooks) {
+    const f = familiaDoWebhook(w.destino);
+    if (f && !w.desligado) m.set(f.alvo, f.familia);
+  }
+  vistos.set(l.conta, m);
+}
+
+export const PREFIXO_DE_WEBHOOK = 'webhookkommo:';
+const chaveDoWebhook = (conta: string, alvo: string) => `${PREFIXO_DE_WEBHOOK}${conta}:${alvo}`;
+
+/** `conta` e `slugs` (de todas as unidades da conta) ou `conta:família` / `slug:família` em `ignorar`. */
+function ignorado(l: LeituraDeWebhooks, familia: FamiliaDeWebhook, ignorar: ReadonlySet<string>): boolean {
+  return [l.conta, ...l.slugs].some((k) => ignorar.has(k.toLowerCase()) || ignorar.has(`${k}:${familia}`.toLowerCase()));
+}
+
+function problemaDeUmWebhook(
+  l: LeituraDeWebhooks,
+  familia: FamiliaDeWebhook,
+  alvo: string,
+  motivo: 'desligado' | 'sumiu',
+  desde: Date | null,
+  agora: Date,
+  ligado: boolean,
+): ProblemaDeCanal {
+  return {
+    chave: chaveDoWebhook(l.conta, alvo),
+    tipo: 'webhook-kommo',
+    ativo: !ligado,
+    inicioEm: desde && desde.getTime() <= agora.getTime() ? desde : agora,
+    vistoEm: agora,
+    soTelegram: true,
+    dados: { unidade: l.nome, conta: l.conta, familia: NOME_DA_FAMILIA[familia], efeito: EFEITO_DA_FAMILIA[familia], caminho: alvo.replace(/^[^/]+/, ''), motivo },
+    // voltou = a leitura de agora mostra este alvo LIGADO (o próprio `disabled: false` do Kommo é a prova). Alvo que sumiu só fecha quando reaparece
+    // (aí entra pelo ramo de cima, com `ligado`); sem isso, um reinício do processo («esqueci que ele existia») mandaria um «voltou» falso.
+    podeFechar: () => ligado,
+  };
+}
+
+/**
+ * UM problema por webhook (conta + destino), não um por conta: se o dashboard cai às 10h e o CAPI às 14h, o 2º também é «1ª queda» e avisa.
+ * `abertos` = os alvos desta conta que têm alerta aberto no banco: é o que impede o reinício do processo de esquecer um webhook que SUMIU.
+ * Só se monta para conta LIDA com sucesso: leitura que falhou não diz nada sobre os webhooks.
+ *
+ * Um alvo está caído quando NÃO tem nenhum webhook ligado (um gêmeo ligado cobre o desligado: foi como a HM Tecnologia foi migrada). «Sumiu» =
+ * estava ligado numa leitura desta vida do processo, ou tem alerta aberto, e não existe mais; sem nenhuma das duas pistas (alvo que já estava
+ * ausente quando o processo subiu) só dá para ver o que está `disabled`.
+ */
+export function problemasDeWebhooks(
+  l: LeituraDeWebhooks,
+  agora: Date,
+  vistos: WebhooksVistos,
+  abertos: ReadonlySet<string> = new Set(),
+  ignorar: ReadonlySet<string> = new Set(),
+): ProblemaDeCanal[] {
+  const porAlvo = new Map<string, { familia: FamiliaDeWebhook; ligado: boolean; desde: Date | null }>();
+  for (const w of l.webhooks) {
+    const f = familiaDoWebhook(w.destino);
+    if (!f) continue;
+    const atual = porAlvo.get(f.alvo) ?? { familia: f.familia, ligado: false, desde: null };
+    if (!w.desligado) atual.ligado = true;
+    else if (w.atualizadoEm && (!atual.desde || w.atualizadoEm.getTime() > atual.desde.getTime())) atual.desde = w.atualizadoEm;
+    porAlvo.set(f.alvo, atual);
+  }
+  const problemas: ProblemaDeCanal[] = [];
+  for (const [alvo, a] of [...porAlvo].sort(([x], [y]) => x.localeCompare(y))) {
+    if (ignorado(l, a.familia, ignorar)) continue;
+    problemas.push(problemaDeUmWebhook(l, a.familia, alvo, 'desligado', a.desde, agora, a.ligado));
+  }
+  const esperados = new Map<string, FamiliaDeWebhook>(vistos.get(l.conta) ?? []);
+  for (const alvo of abertos) {
+    const f = familiaDoWebhook(`https://${alvo}`);
+    if (f) esperados.set(alvo, f.familia);
+  }
+  for (const [alvo, familia] of [...esperados].sort(([x], [y]) => x.localeCompare(y))) {
+    if (porAlvo.has(alvo) || ignorado(l, familia, ignorar)) continue;
+    problemas.push(problemaDeUmWebhook(l, familia, alvo, 'sumiu', null, agora, false));
+  }
+  return problemas;
+}
+
+/** Conta que não foi possível LER por várias rodadas seguidas (token recusado, Kommo fora): o vigia está cego nela e o João precisa saber. */
+export function problemaDeLeituraDeWebhooks(conta: string, nome: string, falhasSeguidas: number, agora: Date): ProblemaDeCanal {
+  return {
+    chave: chaveDoWebhook(conta, '(leitura)'),
+    tipo: 'webhook-kommo',
+    ativo: falhasSeguidas >= LIMIARES_CANAIS.webhooksLeituraFalhas,
+    inicioEm: agora,
+    vistoEm: agora,
+    soTelegram: true,
+    dados: { unidade: nome, conta, motivo: 'leitura', familia: '', efeito: '', caminho: '' },
+    podeFechar: () => falhasSeguidas === 0,
   };
 }
 
@@ -586,6 +750,27 @@ export function montarTextoDeCanal(p: ProblemaDeCanal, tipo: 'novo' | 'lembrete'
       `🔌 SESSÃO WEB DO KOMMO MORTA — ${dado(p, 'contas')} conta(s): ${dado(p, 'lista')}.`,
       `Desde ${horaDaUnidade(desde, agora, 'America/Sao_Paulo')}: o Kommo recusou (${dado(p, 'erro')}) o login que a Sofia usa para áudio, botões e cartão de chegada. Sem token novo, ela manda texto direto, sem esperar (a conta que ainda tem um token de chat válido segue até ele vencer, no máximo 3 dias). O login é um só (de um usuário), então em geral cai a rede toda; a lista cresce conforme cada conta é testada.`,
       'O que fazer: entrar no Kommo com o usuário "Doutor Digital", copiar session_id e refresh_token e rodar ops/kommo-renovar-sessao-web-joao.sh (testar, depois gravar).',
+    ].join('\n');
+  }
+
+  if (p.tipo === 'webhook-kommo') {
+    const dur = duracaoCurta(agora.getTime() - desde.getTime());
+    const unidade = dado(p, 'unidade');
+    if (dado(p, 'motivo') === 'leitura') {
+      if (tipo === 'voltou') return `✅ ${unidade}: o vigia voltou a conseguir ler os webhooks do Kommo.`;
+      if (tipo === 'lembrete') return `🔌 ${unidade}: o vigia ainda não consegue ler os webhooks do Kommo (token recusado ou Kommo fora).`;
+      return `🔌 ${unidade}: o vigia não consegue ler os webhooks do Kommo há mais de 30 min (token recusado ou Kommo fora). Enquanto isso, se um webhook desligar, ninguém avisa. Conferir o token da conta.`;
+    }
+    const sumiu = dado(p, 'motivo') === 'sumiu';
+    const o = `${dado(p, 'familia')} (${dado(p, 'caminho')})`;
+    if (tipo === 'voltou') return `✅ ${unidade}: webhook do Kommo ligado de novo — ${o} (ficou cerca de ${dur} caído).`;
+    if (tipo === 'lembrete') return `🔌 ${unidade}: webhook do Kommo ainda ${sumiu ? 'SUMIDO' : 'desligado'} há cerca de ${dur} — ${o}.`;
+    return [
+      `🔌 WEBHOOK DO KOMMO ${sumiu ? 'SUMIU' : 'DESLIGADO'} — ${unidade}: ${o}.`,
+      `Efeito: ${dado(p, 'efeito')}.${sumiu ? '' : ` Desligado desde cerca de ${horaDaUnidade(desde, agora, 'America/Sao_Paulo')}.`}`,
+      sumiu
+        ? 'Alguém apagou o webhook, ou o destino mudou. Recriar no Kommo (Configurações → Integrações → Webhooks) ou, se mudou de propósito, pôr a conta em VIGIA_WEBHOOKS_IGNORAR.'
+        : 'Causa comum: o Kommo desliga o webhook sozinho quando o servidor responde errado ou em mais de 2 s (mais de 100 vezes em 2 h). Ligar de novo: Kommo → Configurações → Integrações → Webhooks, ou PATCH /api/v4/webhooks/{id} com {"disabled": false}; depois ver por que o receptor falhou.',
     ].join('\n');
   }
 
