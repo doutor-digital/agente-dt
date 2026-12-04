@@ -197,9 +197,11 @@ export function simulacaoParaAPagina(s: ResultadoDaSimulacao['simulacao'], promp
   for (const e of s.efeitosBarrados) if (e.via === 'rede') logger.info({ evento: 'simulador', via: e.via, acao: e.acao }, 'simulador: saída de rede recusada');
   return {
     ...s,
-    etapa: s.etapa ? { ...s.etapa, motivo: limpo(s.etapa.motivo) ?? '' } : null,
+    etapa: s.etapa ? { etapa: limpo(s.etapa.etapa) ?? '', motivo: limpo(s.etapa.motivo) ?? '' } : null,
     entrega: { ...s.entrega, botoes: s.entrega.botoes.map((b) => limpo(b) ?? ''), naoSairia: s.entrega.naoSairia ? { ...s.entrega.naoSairia, detalhe: limpo(s.entrega.naoSairia.detalhe) } : null },
-    reescritas: s.reescritas.map((p) => ({ ...p, antes: limpo(p.antes), depois: limpo(p.depois) })),
+    reescritas: s.reescritas.map((p) => ({ ...p, titulo: limpo(p.titulo) ?? '', antes: limpo(p.antes), depois: limpo(p.depois) })),
+    // as ações levam argumentos que o modelo escreveu (data, hora…): mesma trava
+    acoes: s.acoes.map((a) => limpo(a) ?? ''),
     ferramentas: s.ferramentas.map((f) => ({
       ferramenta: f.ferramenta,
       modo: f.modo,

@@ -58,6 +58,7 @@ export function criarLeituraDoBanco(): Leitura {
           LEFT JOIN units u ON u.id = c.unit_id
          WHERE c.status = 'error'
            AND coalesce(c.endpoint, '') NOT LIKE 'joaoof.%'
+           AND c.provider NOT LIKE 'simulador:%'
            AND c.created_at >= t.agora - (${janelaMin}::int * interval '1 minute')
            AND c.created_at <= t.agora
            AND c.model !~* '^(models/)?(gemini|gemma)'
@@ -82,6 +83,7 @@ export function criarLeituraDoBanco(): Leitura {
           FROM llm_calls c
           CROSS JOIN t
          WHERE coalesce(c.endpoint, '') NOT LIKE 'joaoof.%'
+         AND c.provider NOT LIKE 'simulador:%'
            AND c.created_at >= t.agora - (${janelaMin}::int * interval '1 minute')
            AND c.created_at <= t.agora
            AND c.model !~* '^(models/)?(gemini|gemma)'
@@ -100,6 +102,7 @@ export function criarLeituraDoBanco(): Leitura {
           CROSS JOIN t
          WHERE c.status = 'success'
            AND coalesce(c.endpoint, '') NOT LIKE 'joaoof.%'
+           AND c.provider NOT LIKE 'simulador:%'
            AND c.created_at >= t.agora - interval '24 hours'
            AND c.created_at <= t.agora
            AND c.model !~* '^(models/)?(gemini|gemma)'
@@ -117,6 +120,7 @@ export function criarLeituraDoBanco(): Leitura {
                   FROM llm_calls c
                  WHERE c.status = 'success'
                    AND coalesce(c.endpoint, '') NOT LIKE 'joaoof.%'
+                   AND c.provider NOT LIKE 'simulador:%'
                    AND c.created_at >= t.agora - (g.d * interval '7 days') - (${janelaMin}::int * interval '1 minute')
                    AND c.created_at < t.agora - (g.d * interval '7 days')) AS n
           FROM t, generate_series(1, ${semanas}::int) AS g(d)`;

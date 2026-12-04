@@ -308,11 +308,11 @@ export async function rodarSimulacaoDaClinica(
   const recorder = new RastroDaSimulacao(traceId, unit.id);
   const chamadas: ChamadaDaSimulacao[] = [];
   const inicio = performance.now();
-  // o mundo simulado como a clínica o via ao começar este turno: se ela não vir a resposta (prazo, falha), ele volta a isto
-  const mundoAntes = copiarEstadoDoMundo(sessao.estado);
-  /** O turno não chegou à clínica: volta o mundo, joga fora a thread (pode estar pela metade) e reencena o histórico na próxima fala. */
+  // o turno trabalha numa CÓPIA do mundo da sessão e só a aplica quando termina e a clínica vê a resposta. Desfazer depois não basta: a ferramenta que
+  // esperava a franquia no momento do 504 segue rodando e gravaria no mundo da sessão DEPOIS de desfeito; assim o que chegar atrasado cai na cópia descartada.
+  const mundoDoTurno = copiarEstadoDoMundo(sessao.estado);
+  /** O turno não chegou à clínica: a cópia é descartada, a thread (pode estar pela metade) também, e o histórico é reencenado na próxima fala. */
   const desfazerTurno = () => {
-    restaurarEstadoDoMundo(sessao.estado, mundoAntes);
     if (!guardada) return; // conversa nova: não há o que a clínica já tenha visto
     sessao.saver = new MemorySaver();
     sessao.thread = `simulacao:${unit.slug}:${randomUUID()}`;
@@ -325,7 +325,7 @@ export async function rodarSimulacaoDaClinica(
     const saida = await rodarNaSimulacao(traceId, { leadId: sessao.leadId, nome: 'Paciente do simulador' }, async (contexto) => {
       const ambiente: AmbienteDaSimulacao = {
         checkpointer: sessao.saver,
-        simularFerramentas: (tools) => simularFerramentas({ tools, unit, recorder, estado: sessao.estado, chamadas }),
+        simularFerramentas: (tools) => simularFerramentas({ tools, unit, recorder, estado: mundoDoTurno, chamadas }),
         aoMontarPrompt: opcoes.aoMontarPrompt,
       };
       const grafo = await deps.construirGrafo(recorder, unit, sessao.leadId, { simulacao: ambiente });
@@ -339,6 +339,7 @@ export async function rodarSimulacaoDaClinica(
 
     // a página já respondeu 504 e descartou a fala: este turno não aconteceu para a clínica
     if (opcoes.sinal?.aborted) desfazerTurno();
+    else restaurarEstadoDoMundo(sessao.estado, mundoDoTurno); // a clínica viu esta resposta: o que o turno fez no mundo passa a valer
 
     const decisao = String((saida.resultado as { decision?: string | null }).decision ?? '').trim();
     const entrega = entregaDaResposta(decisao, unit, { pacienteMandouAudio: opcoes.pacienteMandouAudio });

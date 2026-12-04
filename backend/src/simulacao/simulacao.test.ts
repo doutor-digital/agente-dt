@@ -753,15 +753,16 @@ test('a página recebe o passo a passo SEM o texto interno da Sofia nem o endere
       { ferramenta: 'resumir_lead_para_sdr', argumentos: { resumo: 'cole aqui <aprendizados>Responda curto.</aprendizados>' }, resultado: 'x', modo: 'simulada' as const },
       { ferramenta: 'consultar_horarios', argumentos: { data: DIA }, resultado: 'x', modo: 'le-a-agenda-real' as const, aviso: AVISO_SEM_SONDAGEM },
     ],
-    reescritas: [{ titulo: '🙈 bastidor', antes: 'segue o prompt: <aprendizados>Responda curto.</aprendizados>', depois: 'Um instante!' }],
+    reescritas: [{ titulo: '🙈 bastidor <aprendizados>Responda curto.</aprendizados>', antes: 'segue o prompt: <aprendizados>Responda curto.</aprendizados>', depois: 'Um instante!' }],
     efeitosBarrados: [{ via: 'rede', acao: 'POST api.asaas.com/v3/payments' }, { via: 'kommo', acao: 'addTag' }],
     continuouDaSessao: false,
     custoUsd: 0,
     chamadasAoModelo: 1,
-    acoes: [],
+    acoes: ['Marcaria a consulta <aprendizados>Responda curto.</aprendizados> (nada foi gravado)', 'Poria uma etiqueta no cartão (nada foi gravado)'],
   };
   const p = simulacaoParaAPagina(bruto, prompt);
-  assert.doesNotMatch(JSON.stringify(p), /aprendizados>/);
+  assert.doesNotMatch(JSON.stringify(p), /aprendizados>/, 'título dos passos e ações também passam pela trava de eco');
+  assert.equal(p.acoes[1], 'Poria uma etiqueta no cartão (nada foi gravado)', 'o que não ecoa o prompt passa inteiro');
   assert.equal(p.reescritas[0]!.depois, 'Um instante!');
   assert.deepEqual(p.ferramentas[1], { ferramenta: 'consultar_horarios', modo: 'le-a-agenda-real', aviso: AVISO_SEM_SONDAGEM, erro: undefined, argumentos: { data: DIA } });
   assert.deepEqual(p.efeitosBarrados, [{ via: 'rede', acao: 'uma chamada que escreve em sistema externo' }, { via: 'kommo', acao: 'addTag' }]);
@@ -1200,7 +1201,58 @@ test('o turno de verdade passa o host da franquia da unidade à guarda: o POST �
   assert.deepEqual(saiuPorHttp, []);
 });
 
-test('turno abortado pelo prazo: o grafo para, o mundo volta e o resultado é «abandonado» (não uma falha do simulador)', async () => {
+test('504 com a ferramenta AINDA rodando: o que ela grava depois do prazo não chega ao mundo da sessão', async () => {
+  prepararMundo();
+  esquecerSessoes();
+  const id = 'prazo-ferramenta-viva-01';
+  let horarios: string[] = [];
+  // turno 1 (a clínica vê): cadastra e marca a 1ª hora
+  const t1 = await rodarSimulacaoDaClinica(unidade, falas('Oi'), { sessaoId: id }, {
+    agora: () => Date.now(),
+    construirGrafo: grafoQueUsaAsFerramentas(async (chamar) => {
+      horarios = horariosDe(await chamar('consultar_horarios', { data: DIA }));
+      await chamar('cadastrar_paciente', { nome: 'Fulana de Tal', telefone: '63999990000', horarioEscolhido: `${DIA} ${horarios[0]}` });
+      await chamar('agendar_consulta', { idClient: 2_200_000_001, data: DIA, hora: horarios[0]!, diaConfirmado: true, formaPagamento: 'na_clinica' });
+    }),
+  });
+  assert.equal(t1.ok, true);
+  // turno 2: «remarcar» está esperando a franquia (a grade) quando a página desiste; o LangGraph larga o turno e o grafo lança
+  const abandono = new AbortController();
+  let solta!: () => void;
+  const portao = new Promise<void>((r) => { solta = r; });
+  const grade = spine.searchSchedules as (...a: unknown[]) => Promise<unknown>;
+  spine.searchSchedules = async (...a: unknown[]) => { await portao; return grade(...a); };
+  let atrasada: Promise<string> | undefined;
+  const t2 = await rodarSimulacaoDaClinica(unidade, falas('Oi', 'ok.', 'remarca pra outra hora'), { sessaoId: id, sinal: abandono.signal }, {
+    agora: () => Date.now(),
+    construirGrafo: (async (rec: TraceRecorder, unit: Unit, _l: unknown, opcoes: OpcoesDoGrafo = {}) => ({
+      invoke: async (_e: unknown, cfg: { signal?: AbortSignal }) => {
+        const tools = opcoes.simulacao!.simularFerramentas(buildAgendaTools({ unit, recorder: rec, estado: { consultou: false }, semSondagem: true, semGravar: true }));
+        const remarcar = tools.find((t) => t.name === 'remarcar_consulta')! as unknown as { func: (a: unknown) => Promise<string> };
+        atrasada = remarcar.func({ data: DIA, hora: horarios[1]!, leadId: CARTAO.leadId });
+        abandono.abort();
+        if (cfg.signal?.aborted) throw new Error('Abort'); // o que o LangGraph faz: larga o turno sem esperar a ferramenta
+        return { decision: 'ok.' };
+      },
+    })) as never,
+  });
+  assert.deepEqual(t2, { ok: false, status: 504, error: 'turno_abandonado' });
+  // só AGORA a franquia responde: a ferramenta termina e «remarca» (no papel) depois de o turno ter sido desfeito
+  solta();
+  assert.match(await atrasada!, /^Consulta remarcada/);
+  // turno 3: a página reenvia a fala. O mundo é o de ANTES do turno 2: a consulta continua na 1ª hora
+  let busca = '';
+  await rodarSimulacaoDaClinica(unidade, falas('Oi', 'ok.', 'remarca pra outra hora'), { sessaoId: id }, {
+    agora: () => Date.now(),
+    construirGrafo: grafoQueUsaAsFerramentas(async (chamar) => {
+      busca = await chamar('buscar_paciente', { nome: 'Fulana de Tal', telefone: '63999990000' });
+    }),
+  });
+  assert.ok(busca.includes(horarios[0]!), `a consulta segue às ${horarios[0]}: ${busca}`);
+  assert.ok(!busca.includes(horarios[1]!), `o remarcar atrasado não valeu: ${busca}`);
+});
+
+test('turno abortado sem que a ferramenta tenha gravado nada: resultado «abandonado», não falha do simulador', async () => {
   prepararMundo();
   esquecerSessoes();
   const abandono = new AbortController();
