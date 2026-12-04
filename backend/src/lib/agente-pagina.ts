@@ -1248,7 +1248,7 @@ table.res-tab{font-size:15px}
   });
   // enquanto a pergunta está na tela os campos ficam travados: o resumo e o que será gravado são sempre o mesmo
   function travarCampos(travar){ ['jpQuanto', 'jpAte', 'jpMotivo'].forEach(function(id){ $(id).disabled = travar; }); }
-  function voltarDaConfirmacao(){ PENDENTE = null; travarCampos(false); some('jpConfirmar'); $('jpConfirma').hidden = false; }
+  function voltarDaConfirmacao(){ PENDENTE = null; travarCampos(false); some('jpConfirmar'); $('jpConfirma').hidden = false; try { $('jpConfirma').focus(); } catch (e) {} }
   $('jpVoltar').addEventListener('click', voltarDaConfirmacao);
   $('jpSim').addEventListener('click', async function(){
     var b = this, p = PENDENTE; if (!p || !U || U.slug !== p.slug) { voltarDaConfirmacao(); return; }

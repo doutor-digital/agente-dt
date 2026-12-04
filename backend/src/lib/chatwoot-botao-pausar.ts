@@ -215,7 +215,7 @@ const PAUSAR_JS = String.raw`(function(){
     b.setAttribute(BARRA, modo);
     // reconstrói só o miolo (poucos nós) e só quando algo mudou: o Vue do Chatwoot mexe muito na tela e o observador não pode entrar em ciclo
     // só administradora ou gerente (o servidor diz: gestora) e só se o item do menu existe: o atalho abre a tela que já tem a pausa da clínica toda
-    var comAtalho = est.gestora && !est.confirmando && !(est.calada && est.calada.motivo === 'pausa-da-clinica') && !!document.querySelector('[data-ia-menu]'); // clínica já pausada: o atalho para pausar a clínica não faz sentido
+    var comAtalho = est.gestora && !est.confirmando && !est.calada && !!document.querySelector('[data-ia-menu]'); // só com a Sofia respondendo ou pausada à mão: nas faixas cinzas (ela já está calada por outro motivo) o atalho sugeriria pausar a clínica inteira por um caso só
     var assinatura = modo + '|' + titulo + '|' + sub + '|' + subClasse + '|' + est.ocupado + '|' + comAtalho;
     if (b.getAttribute('data-dd-ass') === assinatura) return;
     b.setAttribute('data-dd-ass', assinatura);
