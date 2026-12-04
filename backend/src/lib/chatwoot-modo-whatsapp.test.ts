@@ -12,7 +12,7 @@ process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
 process.env.DATABASE_URL ??= 'postgresql://u:p@localhost:5432/x';
 process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
-const { modoWhatsappJs, modoWhatsappContas, modoWhatsappLigado, CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
+const { modoWhatsappJs, modoWhatsappContas, modoWhatsappLigado, modoWhatsappEnterContas, CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
 const { montarMenuJs } = await import('../controllers/funil.controller.js');
 const { seloSofiaJs } = await import('./chatwoot-selo-sofia.js');
 
@@ -63,12 +63,19 @@ test('o CSS: toda regra é escopada em html[data-dd-wa] (sem o atributo nada mud
   assert.ok(!/url\(|@import|@font-face|https?:\/\//i.test(CSS_MODO_WHATSAPP), 'nada externo');
   assert.ok(!/whatsapp|clinicpro|#25D366|#128C7E|#075E54/i.test(CSS_MODO_WHATSAPP.replace(/data-dd-wa/g, '')), 'sem o nome nem as cores da marca; só a paleta medida (tokens.json)');
   assert.ok(!/@font-face|font-display/i.test(CSS_MODO_WHATSAPP), 'a fonte deles não é baixada nem servida: só a pilha em texto');
-  assert.ok(CSS_MODO_WHATSAPP.includes('--dd-wa-fonte:Roboto,"Helvetica Neue",Helvetica,Arial,sans-serif'), 'a pilha de fontes');
+  assert.ok(CSS_MODO_WHATSAPP.includes('--dd-wa-fonte:"Helvetica Neue",Helvetica,Arial,sans-serif'), 'a pilha de fontes de sistema');
+  assert.ok(!/roboto/i.test(CSS_MODO_WHATSAPP), 'decisão do João: sem Roboto na pilha');
+  // o Chatwoot põe a classe `dark` no <body> (não no <html>): o escuro tem de olhar o body
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa] body.dark{'), 'tema escuro pelo body.dark');
+  assert.ok(!/html\[data-dd-wa\]\.dark/.test(CSS_MODO_WHATSAPP), 'nada de html.dark (nunca liga)');
+  // só a barra principal vira trilho: toda regra que cita <aside> o faz por `aside:has(~main)` (Captain, automações e painéis laterais também são <aside>)
+  for (const l of CSS_MODO_WHATSAPP.split('\n')) for (const m of l.matchAll(/aside(?!:has\(~main\))/g)) assert.fail(`aside solto na regra: ${l.slice(0, 120)}`);
+  assert.ok(CSS_MODO_WHATSAPP.includes('aside:has(~main)'));
   // o trilho de ícones só vale em tela de computador; no celular (360 px) vale o menu do próprio Chatwoot
   const aposMedia = CSS_MODO_WHATSAPP.slice(CSS_MODO_WHATSAPP.indexOf('@media (min-width:768px){'), CSS_MODO_WHATSAPP.indexOf('}\n@media (min-width:1300px)'));
-  assert.ok(aposMedia.includes('aside{width:64px!important'), 'o trilho está dentro do @media de 768 px');
+  assert.ok(aposMedia.includes('aside:has(~main){width:64px!important'), 'o trilho está dentro do @media de 768 px');
   const fora = CSS_MODO_WHATSAPP.replace(aposMedia, '');
-  assert.ok(!fora.includes('aside{width:64px'), 'o trilho não vaza para o celular');
+  assert.ok(!fora.includes('aside:has(~main){width:64px'), 'o trilho não vaza para o celular');
 });
 
 // ── o JavaScript, executado num navegador de mentira ────────────────────────────────────────────────────────────────────────────
@@ -96,20 +103,27 @@ class No {
 }
 function navegador(opts: {
   path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
-  mensagens?: Msg[]; layout?: string; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean;
+  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean;
 }) {
   const attrs = new Map<string, string>();
   const estilos: Array<{ textContent: string; attrs: Map<string, string> }> = [];
   const despachos: Despacho[] = [];
   const storage = { ...(opts.storage ?? {}) };
   const intervalos: Array<() => void> = [];
-  const ui: { is_contact_sidebar_open: boolean; conversation_display_type?: string } = { is_contact_sidebar_open: opts.abertaNoChatwoot ?? false, ...(opts.layout ? { conversation_display_type: opts.layout } : {}) };
+  // o servidor do Chatwoot 4.19.1 TROCA o ui_settings inteiro (sem merge): esta store de mentira faz o mesmo, para o teste pegar quem manda objeto parcial
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const estado: { ui: Record<string, any> } = { ui: opts.semUi ? {} : { is_contact_sidebar_open: opts.abertaNoChatwoot ?? false, ...(opts.layout ? { conversation_display_type: opts.layout } : {}), ...(opts.uiExtra ?? {}) } };
+  const usuario: { id?: number } = opts.semUsuario ? {} : { id: 1 };
   const chat = { id: 3, messages: opts.mensagens ?? [] };
   const store = {
-    getters: { getUISettings: ui, getSelectedChat: opts.mensagens ? chat : null },
-    dispatch: (acao: string, dados: { uiSettings: { is_contact_sidebar_open: boolean } }) => {
+    getters: {
+      get getUISettings() { return estado.ui; },
+      get getCurrentUser() { return usuario; },
+      getSelectedChat: opts.mensagens ? chat : null,
+    },
+    dispatch: (acao: string, dados: { uiSettings: Record<string, unknown> }) => {
       despachos.push({ acao, dados });
-      ui.is_contact_sidebar_open = dados.uiSettings.is_contact_sidebar_open;
+      estado.ui = { ...dados.uiSettings };
     },
   };
   const location = { pathname: opts.path, search: opts.search ?? '' };
@@ -141,13 +155,13 @@ function navegador(opts: {
     querySelector: (sel: string) => {
       if (sel.startsWith('style[')) return estilos[0] ?? null;
       if (sel === '.conversation-panel') return painel;
-      if (sel === '.mention--box') return opts.listaAberta ? new No('ul') : null;
       return null;
     },
     querySelectorAll: (sel: string) => {
       if (sel === '.message-bubble-container[data-message-id]') return containers;
+      if (sel === '[role="listbox"]') return opts.listaAberta ? [{ getClientRects: () => [1] }] : [{ getClientRects: () => [] }];
       if (sel === '.reply-box button[type="submit"]') return enviar ? [enviar] : [];
-      if (sel === '[data-dd-dia],[data-dd-hora],[data-dd-enviar]') return [...containers, ...containers.map((c) => c.props['time'] as No), ...(enviar ? [enviar] : [])].filter((e) => e.hasAttribute('data-dd-dia') || e.hasAttribute('data-dd-hora') || e.hasAttribute('data-dd-enviar'));
+      if (sel === '[data-dd-dia],[data-dd-hora],[data-dd-enviar],[data-dd-m]') return [...containers, ...containers.map((c) => c.props['time'] as No), ...(enviar ? [enviar] : [])].filter((e) => e.hasAttribute('data-dd-dia') || e.hasAttribute('data-dd-hora') || e.hasAttribute('data-dd-enviar') || e.hasAttribute('data-dd-m'));
       return [];
     },
     getElementById: (id: string) => (id === 'app' && !opts.semStore ? { __vue_app__: { config: { globalProperties: { $store: store } } } } : null),
@@ -155,7 +169,13 @@ function navegador(opts: {
   };
   const window: Record<string, unknown> = { matchMedia: (q: string) => ({ matches: q.includes('768') ? (opts.larguraTela ?? 1366) >= 768 : false }) };
   window.top = opts.top === false ? {} : window;
+  const intl = { n: 0 };
+  const IntlContado = {
+    DateTimeFormat: function (...a: ConstructorParameters<typeof Intl.DateTimeFormat>) { intl.n++; return new Intl.DateTimeFormat(...a); },
+    RelativeTimeFormat: function (...a: ConstructorParameters<typeof Intl.RelativeTimeFormat>) { intl.n++; return new Intl.RelativeTimeFormat(...a); },
+  };
   const ctx = {
+    Intl: IntlContado,
     window,
     document,
     location,
@@ -173,12 +193,13 @@ function navegador(opts: {
     (escutasDoc.keydown ?? []).forEach((f) => f(ev));
     return r;
   };
-  return { enviar, ctx, attrs, estilos, despachos, storage, intervalos, location, ui, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
+  return { enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
 }
 function rodar(codigo: string, n: ReturnType<typeof navegador>) {
   vm.runInNewContext(codigo, n.ctx);
 }
 const JS = modoWhatsappJs({ [CHAVE]: '4,9' });
+const JS_ENTER = modoWhatsappJs({ [CHAVE]: '4,9', CHATWOOT_MODO_WHATSAPP_ENTER_CONTAS: '4' });
 const passar = (n: ReturnType<typeof navegador>) => n.intervalos.forEach((f) => f());
 
 test('conta da lista: liga (atributo no <html> + um <style>); conta fora da lista e página sem conta: nada', () => {
@@ -370,16 +391,16 @@ test('CSS do layout expandido: largura da lista e linhas de 2 linhas só valem S
 
 test('rótulo do botão de enviar: «(CTRL + ↵)» vira «(↵)» só em computador; no celular fica o do Chatwoot; fora do modo some', () => {
   const n = navegador({ path: '/app/accounts/4/conversations/3', botaoEnviar: 'Enviar (CTRL + ↵)' });
-  rodar(JS, n);
+  rodar(JS_ENTER, n);
   assert.equal(n.enviar!.getAttribute('data-dd-enviar'), 'Enviar (↵)');
   const nota = navegador({ path: '/app/accounts/4/conversations/3', botaoEnviar: 'Adicionar nota (⌘ + ↵)' });
-  rodar(JS, nota);
+  rodar(JS_ENTER, nota);
   assert.equal(nota.enviar!.getAttribute('data-dd-enviar'), 'Adicionar nota (↵)');
   const sem = navegador({ path: '/app/accounts/4/conversations/3', botaoEnviar: 'Enviar' });
-  rodar(JS, sem);
+  rodar(JS_ENTER, sem);
   assert.equal(sem.enviar!.hasAttribute('data-dd-enviar'), false, 'rótulo sem atalho: não mexe');
   const cel = navegador({ path: '/app/accounts/4/conversations/3', botaoEnviar: 'Enviar (CTRL + ↵)', larguraTela: 360 });
-  rodar(JS, cel);
+  rodar(JS_ENTER, cel);
   assert.equal(cel.enviar!.hasAttribute('data-dd-enviar'), false, 'celular: o Enter não envia, o rótulo continua verdadeiro');
   n.location.pathname = '/app/accounts/5/conversations/3';
   passar(n);
@@ -396,7 +417,7 @@ function editor(opts: { semCaixa?: boolean; desabilitado?: boolean } = {}) {
 
 test('Enter no editor da resposta clica o botão «Enviar» do Chatwoot (e só ele); Shift+Enter, Ctrl+Enter e celular NÃO mexem; editor vazio não envia', () => {
   const n = navegador({ path: '/app/accounts/4/conversations/3' });
-  rodar(JS, n);
+  rodar(JS_ENTER, n);
   const e = editor();
   const r = n.apertar({ key: 'Enter', target: e.alvo });
   assert.equal(e.enviar.clicks, 1);
@@ -419,19 +440,19 @@ test('Enter no editor da resposta clica o botão «Enviar» do Chatwoot (e só e
 
 test('Enter: celular (< 768 px) e lista de respostas prontas/menções aberta usam o Enter do Chatwoot; conta fora da lista nunca', () => {
   const celular = navegador({ path: '/app/accounts/4/conversations/3', larguraTela: 360 });
-  rodar(JS, celular);
+  rodar(JS_ENTER, celular);
   const e1 = editor();
   assert.equal(celular.apertar({ key: 'Enter', target: e1.alvo }).prevenido, false);
   assert.equal(e1.enviar.clicks, 0);
 
   const lista = navegador({ path: '/app/accounts/4/conversations/3', listaAberta: true });
-  rodar(JS, lista);
+  rodar(JS_ENTER, lista);
   const e2 = editor();
   assert.equal(lista.apertar({ key: 'Enter', target: e2.alvo }).prevenido, false);
   assert.equal(e2.enviar.clicks, 0);
 
   const fora = navegador({ path: '/app/accounts/5/conversations/3' });
-  rodar(JS, fora);
+  rodar(JS_ENTER, fora);
   const e3 = editor();
   assert.equal(fora.apertar({ key: 'Enter', target: e3.alvo }).prevenido, false);
   assert.equal(e3.enviar.clicks, 0);
@@ -459,12 +480,117 @@ test('Esc fecha a gaveta (se aberta); Ctrl+Alt+P abre e fecha; nada disso grava 
   assert.equal(fora.despachos.length, 0);
 });
 
-test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas são teclado e rolagem; a única escrita é a gaveta; o Enter só clica o botão dele', () => {
+test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas são teclado e rolagem; a única escrita é a gaveta (objeto COMPLETO); o Enter só clica o botão dele', () => {
   assert.ok(!/fetch\(|XMLHttpRequest|sendBeacon|WebSocket|innerHTML|eval\(|document\.write|\.value\s*=|insertText|execCommand/.test(JS));
   const escutas = [...JS.matchAll(/document\.addEventListener\('(\w+)'/g)].map((m) => m[1]);
   assert.deepEqual(escutas, ['keydown', 'scroll']);
-  const escritas = JS.match(/store\.dispatch\([^)]*\)|s\.dispatch\([^)]*\)/g) ?? [];
+  const escritas = JS.match(/\.dispatch\([^;]*;/g) ?? [];
   assert.equal(escritas.length, 1, 'um só ponto de escrita no código');
-  assert.ok(escritas[0]!.includes("'updateUISettings'") && escritas[0]!.includes('is_contact_sidebar_open: aberta') && !/uiSettings:\s*\{[^}]*,/.test(escritas[0]!), 'só a chave da gaveta');
+  assert.ok(escritas[0]!.includes("'updateUISettings'") && escritas[0]!.includes('Object.assign({}, ui, { is_contact_sidebar_open: aberta })'), 'vai o objeto completo, só com a chave da gaveta mudada');
   assert.ok(JS.includes('enviar.click()'), 'o envio é o clique no botão do Chatwoot');
+});
+
+// ── preferências da pessoa: o servidor do Chatwoot TROCA o ui_settings inteiro ──────────────────────────────────────────────────
+const PREFS = { editor_message_key: 'enter', conversation_display_type: 'expanded', conversations_filter_by: { status: 'open' }, signature: 'Att.', collapsed_groups: ['a', 'b'], is_copilot_panel_open: false };
+
+test('PREFERÊNCIAS sobrevivem: fechar a gaveta, Esc e Ctrl+Alt+P mandam o objeto COMPLETO (a store de mentira troca tudo, como o servidor)', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', abertaNoChatwoot: true, uiExtra: PREFS });
+  rodar(JS, n);
+  // 1) o fechamento inicial
+  assert.equal(n.despachos.length, 1);
+  assert.equal(JSON.stringify(n.ui), JSON.stringify({ is_contact_sidebar_open: false, ...PREFS, conversation_display_type: 'expanded' }));
+  for (const k of Object.keys(PREFS)) assert.equal(JSON.stringify(n.ui[k]), JSON.stringify((PREFS as Record<string, unknown>)[k]), `perdeu ${k}`);
+  // 2) Ctrl+Alt+P abre, Esc fecha, Ctrl+Alt+P de novo abre
+  n.apertar({ key: 'p', code: 'KeyP', ctrlKey: true, altKey: true });
+  assert.equal(n.ui.is_contact_sidebar_open, true);
+  n.apertar({ key: 'Escape' });
+  assert.equal(n.ui.is_contact_sidebar_open, false);
+  n.apertar({ key: 'p', code: 'KeyP', ctrlKey: true, altKey: true });
+  assert.equal(n.despachos.length, 4);
+  for (const k of Object.keys(PREFS)) assert.equal(JSON.stringify(n.ui[k]), JSON.stringify((PREFS as Record<string, unknown>)[k]), `perdeu ${k} depois dos atalhos`);
+  // cada despacho carrega TODAS as chaves da pessoa
+  for (const d of n.despachos) { const u = (d.dados as { uiSettings: Record<string, unknown> }).uiSettings; for (const k of Object.keys(PREFS)) assert.ok(k in u, `despacho sem ${k}`); }
+});
+
+test('espera as preferências CARREGAREM de verdade: com o getter devolvendo {} (usuário ainda não veio) não grava nada, nem fecha a gaveta, nem atende o atalho', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', semUi: true, semUsuario: true });
+  rodar(JS, n);
+  passar(n);
+  n.apertar({ key: 'p', code: 'KeyP', ctrlKey: true, altKey: true });
+  n.apertar({ key: 'Escape' });
+  assert.equal(n.despachos.length, 0, 'gravar {} + a chave apagaria as preferências da pessoa');
+  // o Chatwoot terminou de carregar: agora a gaveta que ele lembrava aberta é fechada UMA vez, sem perder as outras chaves
+  Object.assign(n.ui, { ...PREFS, is_contact_sidebar_open: true });
+  passar(n);
+  passar(n);
+  assert.equal(n.despachos.length, 1);
+  assert.equal(n.ui.is_contact_sidebar_open, false);
+  assert.equal(n.ui.editor_message_key, 'enter');
+  assert.equal(n.ui.signature, 'Att.');
+});
+
+test('usuário carregado com preferências realmente vazias ({}): o fechamento não grava (nada a fechar); Ctrl+Alt+P grava só a chave da gaveta', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', semUi: true });
+  rodar(JS, n);
+  assert.equal(n.despachos.length, 0);
+  n.apertar({ key: 'p', code: 'KeyP', ctrlKey: true, altKey: true });
+  assert.equal(JSON.stringify(n.ui), JSON.stringify({ is_contact_sidebar_open: true }));
+});
+
+// ── Enter envia é OPÇÃO À PARTE, desligada por padrão ───────────────────────────────────────────────────────────────────────────
+test('a lista de contas do Enter: separada da do modo, só contas que já estão no modo; vazia (padrão) = desligado', () => {
+  assert.deepEqual(modoWhatsappEnterContas({}), []);
+  assert.deepEqual(modoWhatsappEnterContas({ [CHAVE]: '1,4', CHATWOOT_MODO_WHATSAPP_ENTER_CONTAS: '4,9,x,0' }), [4], '9 não está no modo');
+  assert.deepEqual(modoWhatsappEnterContas({ CHATWOOT_MODO_WHATSAPP_ENTER_CONTAS: '4' }), [], 'sem o modo ligado não há Enter');
+  assert.ok(modoWhatsappJs({ [CHAVE]: '4' }).includes('ENTER = []'));
+});
+
+test('SEM a opção do Enter (padrão): Enter, Ctrl+Enter e Shift+Enter ficam exatamente como o Chatwoot; o rótulo «Enviar (CTRL + ↵)» não muda; só o resto do modo liga', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', botaoEnviar: 'Enviar (CTRL + ↵)' });
+  rodar(JS, n);
+  const e = editor();
+  for (const mod of [{}, { shiftKey: true }, { ctrlKey: true }]) {
+    const r = n.apertar({ key: 'Enter', target: e.alvo, ...mod });
+    assert.equal(r.prevenido, false);
+    assert.equal(r.parou, false);
+  }
+  assert.equal(e.enviar.clicks, 0, 'nada é enviado pelo Enter');
+  assert.equal(n.enviar!.hasAttribute('data-dd-enviar'), false, 'o rótulo continua verdadeiro');
+  assert.equal(n.attrs.get('data-dd-wa'), '1', 'o visual do modo segue ligado');
+  // conta do modo mas fora da lista do Enter: também desligado
+  const outra = navegador({ path: '/app/accounts/9/conversations/3', botaoEnviar: 'Enviar (CTRL + ↵)' });
+  rodar(JS_ENTER, outra); // JS_ENTER liga o Enter só na conta 4
+  const e2 = editor();
+  assert.equal(outra.apertar({ key: 'Enter', target: e2.alvo }).prevenido, false);
+  assert.equal(outra.enviar!.hasAttribute('data-dd-enviar'), false);
+});
+
+test('lista aberta (respostas prontas, menção, emoji): o Enter é dela, mesmo com a opção do Enter ligada; lista escondida não bloqueia', () => {
+  const aberta = navegador({ path: '/app/accounts/4/conversations/3', listaAberta: true });
+  rodar(JS_ENTER, aberta);
+  const e1 = editor();
+  assert.equal(aberta.apertar({ key: 'Enter', target: e1.alvo }).prevenido, false);
+  assert.equal(e1.enviar.clicks, 0);
+  const fechada = navegador({ path: '/app/accounts/4/conversations/3' });
+  rodar(JS_ENTER, fechada);
+  const e2 = editor();
+  assert.equal(fechada.apertar({ key: 'Enter', target: e2.alvo }).prevenido, true);
+  assert.equal(e2.enviar.clicks, 1);
+});
+
+// ── custo: formatadores em cache e nada refeito sem mudança ─────────────────────────────────────────────────────────────────────
+test('custo por segundo: os formatadores Intl são criados UMA vez (não por mensagem, não por passada) e sem mudança nada é refeito', () => {
+  const mensagens: Msg[] = Array.from({ length: 300 }, (_, i) => ({ id: i + 1, created_at: meioDia(i % 9) + i, message_type: i % 2 }));
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens });
+  rodar(JS, n);
+  const aposPrimeira = n.intl.n;
+  assert.ok(aposPrimeira > 0 && aposPrimeira <= 4, `formatadores criados: ${aposPrimeira}`);
+  for (let i = 0; i < 20; i++) passar(n);
+  assert.equal(n.intl.n, aposPrimeira, '20 passadas depois: nenhum formatador novo');
+  // uma mensagem nova entra: só reprocessa, sem formatador novo
+  n.chat.messages.push({ id: 301, created_at: meioDia(0) + 999, message_type: 0 });
+  const c = new No('div'); c.setAttribute('data-message-id', '301'); c.props['time'] = new No('time'); n.containers.push(c);
+  passar(n);
+  assert.equal(n.intl.n, aposPrimeira);
+  assert.match(String((c.props['time'] as No).getAttribute('data-dd-hora')), /^\d{2}:\d{2}$/);
 });
