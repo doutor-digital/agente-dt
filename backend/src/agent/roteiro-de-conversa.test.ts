@@ -49,7 +49,7 @@ function comChave<T>(valor: string | undefined, fn: () => T): T {
   }
 }
 
-const reais = (t: string) => (t.match(/R\$\s?\d[\d.,]*/g) ?? []).sort();
+const reais = (t: string): string[] => (t.match(/R\$\s?\d[\d.,]*/g) ?? []).sort();
 
 test('desligada (o padrão): nenhum bloco, e o prompt é o mesmo de uma unidade que a chave nem conhece', () => {
   const u = unidade('doutor-hernia-taubate');
@@ -242,9 +242,10 @@ test('roteiro desligado: o bloco da etapa e os exemplos ficam como eram (nenhuma
   assert.equal(textoDaEtapaNoPrompt(acolher, 'lead-1'), textoDaEtapaNoPrompt(acolher, 'lead-1', { situacao: 'desconhecida' }, false));
   assert.match(blocoDaEtapa(acolher), /Não ofereça dia nem horário ainda/);
   assert.match(textoDaEtapaNoPrompt(acolher, 'lead-1'), /<exemplos_desta_etapa>/);
-  // etapas que o roteiro não governa não mudam nem com ele ligado
-  const oferecer = calcularEtapa({ ...entradaEtapa([Hh('x'), { tipo: 'tool', nome: 'consultar_horarios', texto: 'Horários CONFIRMADOS com a clínica em quinta (2026-12-10): 09:00, 10:30.' }, Aa('Quinta 09:00 ou 10:30?'), Hh('e o valor?')]), consultaDeHorarios: { em: new Date(AGORA.getTime() - 3_600_000).toISOString(), horarios: ['2026-12-10 09:00', '2026-12-10 10:30'] } });
-  assert.equal(textoDaEtapaNoPrompt(oferecer, 'lead-1', { situacao: 'desconhecida' }, true), textoDaEtapaNoPrompt(oferecer, 'lead-1', { situacao: 'desconhecida' }, false));
+  // etapas que o roteiro não governa (agendado) não mudam nem com ele ligado
+  const agendado = calcularEtapa({ ...entradaEtapa([Hh('x'), Aa('y'), Hh('z')]), consultaMarcada: { quando: '2026-12-10T10:30', estado: 'confirmada' } });
+  assert.equal(agendado.etapa, 'agendado');
+  assert.equal(textoDaEtapaNoPrompt(agendado, 'lead-1', { situacao: 'desconhecida' }, true), textoDaEtapaNoPrompt(agendado, 'lead-1', { situacao: 'desconhecida' }, false));
 });
 
 test('o graph passa a chave do roteiro ao texto da etapa (a fiação existe)', () => {
@@ -261,7 +262,7 @@ test('lead de disparo com preço de campanha: o roteiro NÃO manda o preço chei
   const r = renderRoteiroDeConversa();
   assert.match(r, /<oferta_da_campanha>/, 'nomeada como fonte do valor');
   assert.doesNotMatch(r, /sem valor menor do que o da unidade/);
-  assert.match(r, /se há oferta de campanha vigente, o valor é o dela/);
+  assert.match(r, /se há oferta de campanha vigente e ela for da consulta, o valor é o dela/);
   assert.ok(p.includes(r), 'o roteiro está no mesmo prompt da oferta');
   // sem campanha: o prompt não ganha o bloco da oferta
   assert.doesNotMatch(comChave('doutor-hernia-taubate', () => composeSystemPrompt({ unit: u })), /<oferta_da_campanha>\nELE RECEBEU/);
@@ -276,4 +277,43 @@ test('passo 3 tem UMA regra só, com a exceção das perguntas exigidas dentro d
   assert.doesNotMatch(passo3, /Se ele perguntou o preço, em qualquer momento/);
   // com <conversa_direta> ligada o próprio texto diz que ela dispensa as perguntas exigidas
   assert.match(r, /só a <conversa_direta> pode dispensá-las/);
+});
+
+test('oferta de TRATAMENTO/PACOTE (resgate «avaliou e não fechou») NÃO vira preço da consulta: o valor da consulta segue o da unidade', () => {
+  const u = unidade('doutor-hernia-taubate');
+  const tratamento = { campanha: 'Resgate avaliou e não fechou', oferta: 'Pacote de tratamento com 20% de desconto: R$ 1.800 em até 10x, só até 20/12.', enviadoEm: new Date(), textoEnviado: 'Oi! O pacote de tratamento está com 20% de desconto.' };
+  const sem = comChave('doutor-hernia-taubate', () => composeSystemPrompt({ unit: u }));
+  const com = comChave('doutor-hernia-taubate', () => composeSystemPrompt({ unit: u, ofertaDaCampanha: tratamento }));
+  const r = renderRoteiroDeConversa();
+  // as duas linhas do roteiro condicionam a oferta à CONSULTA e dizem que tratamento/pacote não é preço de consulta
+  assert.match(r, /só se a oferta for DA CONSULTA e estiver vigente/);
+  assert.match(r, /Oferta de tratamento ou pacote NÃO é preço de consulta: o valor da consulta segue o das Fontes/);
+  assert.match(r, /se há oferta de campanha vigente e ela for da consulta, o valor é o dela; oferta de tratamento ou pacote não muda o valor da consulta/);
+  assert.doesNotMatch(r, /se há oferta de campanha vigente, o valor é o dela/);
+  // o prompt com a oferta de tratamento tem o roteiro e a oferta; o valor da consulta da unidade segue lá, igual, e nenhum R$ novo veio do roteiro
+  assert.ok(com.includes(r));
+  assert.match(com, /Pacote de tratamento com 20% de desconto/);
+  for (const v of reais(sem)) assert.ok(reais(com).includes(v), `o valor ${v} da unidade continua no prompt`);
+  assert.deepEqual(reais(r), [], 'o roteiro não traz R$');
+});
+
+test('etapa oferecer alinhada ao roteiro (valor e horários juntos), a linha «regras da unidade valem mais» não devolve o «não solte o valor», e os exemplos de oferecer saem', () => {
+  const oferecer = calcularEtapa({ ...entradaEtapa([Hh('x'), { tipo: 'tool', nome: 'consultar_horarios', texto: 'Horários CONFIRMADOS com a clínica em quinta (2026-12-10): 09:00, 10:30.' }, Aa('Quinta 09:00 ou 10:30?'), Hh('e o valor?')]), consultaDeHorarios: { em: new Date(AGORA.getTime() - 3_600_000).toISOString(), horarios: ['2026-12-10 09:00', '2026-12-10 10:30'] } });
+  assert.equal(oferecer.etapa, 'oferecer');
+  const com = textoDaEtapaNoPrompt(oferecer, 'lead-1', { situacao: 'desconhecida' }, true);
+  const sem = textoDaEtapaNoPrompt(oferecer, 'lead-1', { situacao: 'desconhecida' }, false);
+  assert.match(com, /Siga o <roteiro_de_conversa>: ofereça só os horários que consultar_horarios devolveu, DUAS opções, junto do valor da consulta/);
+  assert.doesNotMatch(com, /<exemplos_desta_etapa>/);
+  assert.match(com, /O jeito de conduzir — a ordem, o tamanho, valor e horários juntos — é o do <roteiro_de_conversa>/);
+  assert.match(sem, /Isto é apoio: as regras da unidade valem mais\./, 'desligado: a linha de sempre');
+  assert.match(sem, /<exemplos_desta_etapa>/);
+  // a simulação passa a chave ao bloco da etapa
+  assert.match(readFileSync(new URL('../eval/simulacao/real.ts', import.meta.url), 'utf8'), /blocoDaEtapaNaSimulacao\([^\n]*roteiroDeConversaDaUnidade\(unit\) !== ''\)/);
+});
+
+test('passo 1: quem abre perguntando «quanto custa?» ouve o valor completo e UMA pergunta; os horários vêm no passo 3, não aqui', () => {
+  const r = renderRoteiroDeConversa();
+  const passo1 = r.slice(r.indexOf('1. ABERTURA.'), r.indexOf('2. DOR.'));
+  assert.match(passo1, /Se foi o valor \(«quanto custa\?»\), o valor da consulta é essa frase, completo como está nas Fontes, ainda SEM horários/);
+  assert.match(passo1, /os horários vêm junto do valor quando o passo 3 chegar/);
 });

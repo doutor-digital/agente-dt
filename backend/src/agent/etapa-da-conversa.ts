@@ -625,6 +625,8 @@ export function passoDoComprovante(c: SituacaoDoComprovante): string {
  */
 const PROXIMO_PASSO_COM_ROTEIRO: Partial<Record<Etapa, string>> = {
   acolher: 'Siga o <roteiro_de_conversa>: cumprimente, responda o que ele perguntou e faça UMA pergunta sobre o que ele sente. Dia e horário só depois de chamar consultar_horarios.',
+  oferecer:
+    'Siga o <roteiro_de_conversa>: ofereça só os horários que consultar_horarios devolveu, DUAS opções, junto do valor da consulta se ele ainda não o ouviu, e termine numa pergunta que ele responde com uma palavra. Ainda não chame agendar_consulta.',
   qualificar:
     'Siga o <roteiro_de_conversa>: no máximo duas perguntas de queixa (as que a unidade exige antes de marcar continuam), e então chame consultar_horarios por iniciativa sua e ofereça o valor e DUAS opções de horário juntos, sem esperar o paciente pedir para marcar. Dia e horário só os que a consulta devolveu.',
 };
@@ -643,7 +645,9 @@ export function blocoDaEtapa(r: ResultadoDaEtapa, comprovante: SituacaoDoComprov
     '<etapa_da_conversa>',
     `Etapa: ${r.etapa} — ${r.etapa === 'pagar' && r.comprovanteDepoisDaOferta ? passoDoComprovante(comprovante) : ((comRoteiro && PROXIMO_PASSO_COM_ROTEIRO[r.etapa]) || PROXIMO_PASSO[r.etapa])}`,
     agenda,
-    'Isto é apoio: as regras da unidade valem mais.',
+    comRoteiro && PROXIMO_PASSO_COM_ROTEIRO[r.etapa]
+      ? 'Isto é apoio: as regras da unidade valem mais (valor, convênio, endereço, o que a clínica faz). O jeito de conduzir — a ordem, o tamanho, valor e horários juntos — é o do <roteiro_de_conversa>.'
+      : 'Isto é apoio: as regras da unidade valem mais.',
     '</etapa_da_conversa>',
   ]
     .filter(Boolean)
@@ -768,8 +772,8 @@ export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovante: Situac
 
 /** O texto que entra no fim do prompt do turno. */
 export function textoDaEtapaNoPrompt(r: ResultadoDaEtapa, chaveDosExemplos: string, comprovante: SituacaoDoComprovante = { situacao: 'desconhecida' }, comRoteiro = false): string {
-  // Com o roteiro ligado, os exemplos de acolher e qualificar saem: eles mostram pedir o nome primeiro e perguntar «quer que eu veja os horários?», o contrário do roteiro.
-  const exemplos = comRoteiro && (r.etapa === 'acolher' || r.etapa === 'qualificar') ? '' : exemplosDaEtapa(r.etapa, chaveDosExemplos, r.comprovanteDepoisDaOferta ? comprovante : null);
+  // Com o roteiro ligado, os exemplos de acolher, qualificar e oferecer saem: eles mostram pedir o nome primeiro e perguntar «quer que eu veja os horários?», o contrário do roteiro.
+  const exemplos = comRoteiro && (r.etapa === 'acolher' || r.etapa === 'qualificar' || r.etapa === 'oferecer') ? '' : exemplosDaEtapa(r.etapa, chaveDosExemplos, r.comprovanteDepoisDaOferta ? comprovante : null);
   return [blocoDaEtapa(r, comprovante, comRoteiro), exemplos].filter(Boolean).join('\n\n');
 }
 
