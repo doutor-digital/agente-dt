@@ -60,6 +60,8 @@ export const LIMIARES_CANAIS = {
   metaLeituraMs: 30 * 60_000,
   /** webhooks do Kommo: leituras seguidas que falham numa conta antes de avisar que o vigia está cego nela (3 × 10 min) */
   webhooksLeituraFalhas: 3,
+  /** webhook «sumido» há mais que isto foi removido de propósito: o vigia para de cobrar e esquece o alvo */
+  webhooksSumidoMaxMs: 7 * 24 * 60 * 60_000,
 } as const;
 
 /**
@@ -474,7 +476,7 @@ export function lembrarWebhooksLigados(l: LeituraDeWebhooks, vistos: WebhooksVis
 export const PREFIXO_DE_WEBHOOK = 'webhookkommo:';
 const chaveDoWebhook = (conta: string, alvo: string) => `${PREFIXO_DE_WEBHOOK}${conta}:${alvo}`;
 
-/** `conta` e `slugs` (de todas as unidades da conta) ou `conta:família` / `slug:família` em `ignorar`. */
+/** `ignorar` vale para a CONTA inteira (as unidades que dividem uma conta dividem os webhooks): `conta`, qualquer slug dela, ou um dos dois + `:família`. */
 function ignorado(l: LeituraDeWebhooks, familia: FamiliaDeWebhook, ignorar: ReadonlySet<string>): boolean {
   return [l.conta, ...l.slugs].some((k) => ignorar.has(k.toLowerCase()) || ignorar.has(`${k}:${familia}`.toLowerCase()));
 }
@@ -515,8 +517,9 @@ export function problemasDeWebhooks(
   l: LeituraDeWebhooks,
   agora: Date,
   vistos: WebhooksVistos,
-  abertos: ReadonlySet<string> = new Set(),
+  abertos: ReadonlyMap<string, Date> = new Map(),
   ignorar: ReadonlySet<string> = new Set(),
+  suspeitos: Map<string, Set<string>> = new Map(),
 ): ProblemaDeCanal[] {
   const porAlvo = new Map<string, { familia: FamiliaDeWebhook; ligado: boolean; desde: Date | null }>();
   for (const w of l.webhooks) {
@@ -532,13 +535,32 @@ export function problemasDeWebhooks(
     if (ignorado(l, a.familia, ignorar)) continue;
     problemas.push(problemaDeUmWebhook(l, a.familia, alvo, 'desligado', a.desde, agora, a.ligado));
   }
-  const esperados = new Map<string, FamiliaDeWebhook>(vistos.get(l.conta) ?? []);
-  for (const alvo of abertos) {
+
+  const vistosDaConta = vistos.get(l.conta) ?? new Map<string, FamiliaDeWebhook>();
+  const suspeitosDaConta = suspeitos.get(l.conta) ?? new Set<string>();
+  suspeitos.set(l.conta, suspeitosDaConta);
+  for (const alvo of porAlvo.keys()) suspeitosDaConta.delete(alvo);
+
+  const esperados = new Map<string, FamiliaDeWebhook>(vistosDaConta);
+  for (const alvo of abertos.keys()) {
     const f = familiaDoWebhook(`https://${alvo}`);
     if (f) esperados.set(alvo, f.familia);
   }
   for (const [alvo, familia] of [...esperados].sort(([x], [y]) => x.localeCompare(y))) {
-    if (porAlvo.has(alvo) || ignorado(l, familia, ignorar)) continue;
+    if (porAlvo.has(alvo)) continue;
+    const abertoEm = abertos.get(alvo);
+    // Alerta de «sumiu» aberto há tempo demais: foi removido/renomeado de propósito. Para de cobrar (o banco fecha em silêncio) e esquece o alvo.
+    if (abertoEm && agora.getTime() - abertoEm.getTime() > LIMIARES_CANAIS.webhooksSumidoMaxMs) {
+      vistosDaConta.delete(alvo);
+      suspeitosDaConta.delete(alvo);
+      continue;
+    }
+    if (ignorado(l, familia, ignorar)) continue;
+    // Um alvo que nunca foi avisado só vira «sumiu» na 2ª leitura seguida sem ele: uma resposta vazia ou estranha do Kommo não pode acusar todos de uma vez.
+    if (!abertoEm && !suspeitosDaConta.has(alvo)) {
+      suspeitosDaConta.add(alvo);
+      continue;
+    }
     problemas.push(problemaDeUmWebhook(l, familia, alvo, 'sumiu', null, agora, false));
   }
   return problemas;
@@ -555,6 +577,8 @@ export function problemaDeLeituraDeWebhooks(conta: string, nome: string, falhasS
     soTelegram: true,
     dados: { unidade: nome, conta, motivo: 'leitura', familia: '', efeito: '', caminho: '' },
     podeFechar: () => falhasSeguidas === 0,
+    // token morto de conta suspensa/cancelada não pode lembrar a cada 2 h para sempre: 1 aviso e o «voltou» quando ler de novo
+    semLembrete: true,
   };
 }
 

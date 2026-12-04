@@ -404,8 +404,10 @@ async function lerUmaConta(conta: string, doGrupo: Array<{ slug: string; name: s
         });
         if (r.status === 204) break; // conta sem webhook nenhum: lista vazia de verdade
         if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-        webhooks.push(...webhooksDaResposta(r.data));
-        if (!(r.data as { _links?: { next?: unknown } } | null)?._links?.next) break;
+        const novos = webhooksDaResposta(r.data).filter((w) => !webhooks.some((x) => x.id === w.id));
+        webhooks.push(...novos);
+        // sem link para a próxima, ou página que não trouxe nada novo (o Kommo ignorou `page`): para
+        if (!novos.length || !(r.data as { _links?: { next?: unknown } } | null)?._links?.next) break;
       }
       return { conta, slugs: ordenadas.map((x) => x.slug), nome: nomeCurto(ordenadas[0].name), webhooks };
     } catch (err) {
@@ -418,7 +420,7 @@ async function lerUmaConta(conta: string, doGrupo: Array<{ slug: string; name: s
 }
 
 /** `falhas` = contas cuja leitura falhou (token recusado, rede): não dizem nada sobre os webhooks e não entram em `lidas`. */
-export async function lerWebhooksDoKommo(): Promise<{ lidas: LeituraDeWebhooks[]; falhas: Array<{ conta: string; nome: string }> }> {
+export async function lerWebhooksDoKommo(): Promise<{ lidas: LeituraDeWebhooks[]; falhas: Array<{ conta: string; nome: string; slugs: string[] }> }> {
   const unidades = await prisma.unit.findMany({
     where: { isActive: true, kommoSubdomain: { not: null }, kommoAccessToken: { not: null } },
     select: { slug: true, name: true, kommoSubdomain: true, kommoAccessToken: true },
@@ -430,14 +432,17 @@ export async function lerWebhooksDoKommo(): Promise<{ lidas: LeituraDeWebhooks[]
   }
   const contas = [...porConta].sort(([a], [b]) => a.localeCompare(b));
   const lidas: LeituraDeWebhooks[] = [];
-  const falhas: Array<{ conta: string; nome: string }> = [];
+  const falhas: Array<{ conta: string; nome: string; slugs: string[] }> = [];
   // Poucas por vez: contas diferentes não dividem o teto do Kommo, e uma conta lenta não segura a varredura inteira (timeout de 15 s por chamada).
   for (let i = 0; i < contas.length; i += SIMULTANEAS) {
     const lote = contas.slice(i, i + SIMULTANEAS);
     const lidos = await Promise.all(lote.map(([conta, doGrupo]) => lerUmaConta(conta, doGrupo)));
     lidos.forEach((l, k) => {
       if (l) lidas.push(l);
-      else falhas.push({ conta: lote[k][0], nome: nomeCurto(unidadesDaConta(lote[k][1])[0].name) });
+      else {
+        const ordenadas = unidadesDaConta(lote[k][1]);
+        falhas.push({ conta: lote[k][0], nome: nomeCurto(ordenadas[0].name), slugs: ordenadas.map((x) => x.slug) });
+      }
     });
   }
   return { lidas, falhas };
@@ -446,6 +451,8 @@ export async function lerWebhooksDoKommo(): Promise<{ lidas: LeituraDeWebhooks[]
 const webhooksVistos: WebhooksVistos = new Map();
 /** conta → leituras seguidas que falharam (some quando uma dá certo) */
 const falhasDeLeitura = new Map<string, number>();
+/** conta → alvos que não apareceram na última leitura (a 2ª leitura seguida sem eles confirma o «sumiu») */
+const webhooksSuspeitos = new Map<string, Set<string>>();
 
 // ---------------------------------------------------------------------------------------------------------------
 // Estado e varredura
@@ -544,20 +551,24 @@ export async function varrerOsCanais(agora: Date = new Date()): Promise<void> {
         for (const l of lidas) {
           falhasDeLeitura.delete(l.conta);
           const proprios = `${PREFIXO_DE_WEBHOOK}${l.conta}:`;
-          const alvosAbertos = new Set(abertos.filter((e) => e.chave.startsWith(proprios)).map((e) => e.chave.slice(proprios.length)).filter((a) => a !== '(leitura)'));
-          problemas.push(...problemasDeWebhooks(l, agora, webhooksVistos, alvosAbertos, ignorar));
+          const alvosAbertos = new Map(abertos.filter((e) => e.chave.startsWith(proprios) && !e.chave.endsWith(':(leitura)')).map((e) => [e.chave.slice(proprios.length), e.abertoEm] as const));
+          problemas.push(...problemasDeWebhooks(l, agora, webhooksVistos, alvosAbertos, ignorar, webhooksSuspeitos));
           problemas.push(problemaDeLeituraDeWebhooks(l.conta, l.nome, 0, agora));
           lembrarWebhooksLigados(l, webhooksVistos);
         }
         for (const f of falhas) {
           const n = (falhasDeLeitura.get(f.conta) ?? 0) + 1;
           falhasDeLeitura.set(f.conta, n);
+          // conta ignorada (suspensa, cancelada) não avisa que está sem leitura
+          if ([f.conta, ...f.slugs].some((k) => ignorar.has(k.toLowerCase()))) continue;
           problemas.push(problemaDeLeituraDeWebhooks(f.conta, f.nome, n, agora));
         }
         prefixos.push(PREFIXOS.webhooks);
-        // alerta de conta que saiu do escopo (unidade desativada) ou de webhook ignorado fecha em silêncio — mas só se todas as leituras desta
-        // rodada deram certo: conta que falhou também some da lista e não pode ter o alerta aberto fechado por isso
-        if (!falhas.length) ausentes.push(PREFIXOS.webhooks);
+        // Alerta de conta que saiu do escopo (unidade desativada) ou de webhook ignorado fecha em silêncio. Só nas contas que ESTA rodada leu: conta que
+        // falhou também some da lista e não pode ter o alerta aberto fechado por isso.
+        const falharam = new Set(falhas.map((f) => f.conta));
+        const contasComAlerta = new Set(abertos.map((e) => e.chave.slice(PREFIXO_DE_WEBHOOK.length).split(':')[0]));
+        for (const conta of contasComAlerta) if (!falharam.has(conta)) ausentes.push(`${PREFIXO_DE_WEBHOOK}${conta}:`);
       } catch (err) {
         logger.warn({ err: String(err) }, 'vigia-canais: leitura dos webhooks do Kommo falhou');
       }

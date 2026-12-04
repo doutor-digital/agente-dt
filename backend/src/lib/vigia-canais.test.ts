@@ -450,39 +450,52 @@ test('webhook: desligado = queda; gêmeo ligado cobre o desligado; ignorar por c
   assert.equal(ps.length, 2, 'o ligado também vem (inativo): é ele que fecha um alerta aberto');
 
   assert.equal(emQueda(problemasDeWebhooks(leituraWh([wh(1, CAPI, true), wh(3, CAPI, false)]), agora, new Map())).length, 0, 'migração: um gêmeo ligado basta');
-  assert.equal(problemasDeWebhooks(l, agora, new Map(), new Set(), new Set([CONTA])).length, 0);
-  assert.equal(emQueda(problemasDeWebhooks(l, agora, new Map(), new Set(), new Set(['doutor-hernia-taubate:capi']))).length, 0);
-  assert.equal(emQueda(problemasDeWebhooks(l, agora, new Map(), new Set(), new Set([`${CONTA}:agente`]))).length, 1, 'ignorar outra família não cala esta');
-  assert.equal(emQueda(problemasDeWebhooks({ ...l, slugs: ['taubate-resgate', 'doutor-hernia-taubate'] }, agora, new Map(), new Set(), new Set(['taubate-resgate']))).length, 0, 'vale o slug de qualquer unidade da conta');
+  assert.equal(problemasDeWebhooks(l, agora, new Map(), new Map(), new Set([CONTA])).length, 0);
+  assert.equal(emQueda(problemasDeWebhooks(l, agora, new Map(), new Map(), new Set(['doutor-hernia-taubate:capi']))).length, 0);
+  assert.equal(emQueda(problemasDeWebhooks(l, agora, new Map(), new Map(), new Set([`${CONTA}:agente`]))).length, 1, 'ignorar outra família não cala esta');
+  assert.equal(emQueda(problemasDeWebhooks({ ...l, slugs: ['taubate-resgate', 'doutor-hernia-taubate'] }, agora, new Map(), new Map(), new Set(['taubate-resgate']))).length, 0, 'vale o slug de qualquer unidade da conta');
 });
 
-test('webhook: «sumiu» com memória do processo OU com alerta aberto no banco — reinício não esquece, e reaparecer é «voltou», não sumir da lista', () => {
+test('webhook: «sumiu» só na 2ª leitura seguida sem o alvo; com alerta aberto no banco vale de imediato (reinício não esquece nem manda «voltou» falso)', () => {
   const agora = sp('2026-12-04T14:00:00Z');
   const vistos: WebhooksVistos = new Map();
+  const suspeitos = new Map<string, Set<string>>();
   const normal = leituraWh([wh(1, CAPI), wh(2, AGENTE)]);
-  assert.equal(emQueda(problemasDeWebhooks(normal, agora, vistos)).length, 0);
+  assert.equal(emQueda(problemasDeWebhooks(normal, agora, vistos, new Map(), new Set(), suspeitos)).length, 0);
   lembrarWebhooksLigados(normal, vistos);
 
   const semCapi = leituraWh([wh(2, AGENTE)]);
-  const q1 = emQueda(problemasDeWebhooks(semCapi, agora, vistos));
-  assert.deepEqual(q1.map((p) => p.dados.motivo), ['sumiu']);
-  lembrarWebhooksLigados(semCapi, vistos);
-  assert.equal(emQueda(problemasDeWebhooks(semCapi, agora, vistos)).length, 1, 'na leitura seguinte ainda é queda');
+  assert.equal(emQueda(problemasDeWebhooks(semCapi, agora, vistos, new Map(), new Set(), suspeitos)).length, 0, '1ª leitura sem ele: suspeita (resposta vazia/estranha do Kommo não acusa ninguém)');
+  const q1 = emQueda(problemasDeWebhooks(semCapi, agora, vistos, new Map(), new Set(), suspeitos));
+  assert.deepEqual(q1.map((p) => p.dados.motivo), ['sumiu'], '2ª leitura seguida: confirmado');
   assert.equal(q1[0].podeFechar({ abertoEm: agora } as never), false, 'sumido não fecha sozinho');
+
+  // voltou na leitura entre as duas: a suspeita é esquecida
+  const s2 = new Map<string, Set<string>>();
+  problemasDeWebhooks(semCapi, agora, vistos, new Map(), new Set(), s2);
+  problemasDeWebhooks(normal, agora, vistos, new Map(), new Set(), s2);
+  assert.equal(emQueda(problemasDeWebhooks(semCapi, agora, vistos, new Map(), new Set(), s2)).length, 0, 'oscilou: recomeça a contagem');
 
   // processo reiniciado: memória vazia, mas o banco tem o alerta aberto
   const alvo = 'n8n.doutordigitalconsultoria.com/webhook/capi-conversoes-taubate';
-  const depoisDoDeploy = emQueda(problemasDeWebhooks(semCapi, agora, new Map(), new Set([alvo])));
+  const aberto = new Map([[alvo, sp('2026-12-04T10:00:00Z')]]);
+  const depoisDoDeploy = emQueda(problemasDeWebhooks(semCapi, agora, new Map(), aberto));
   assert.equal(depoisDoDeploy.length, 1, 'reiniciar não faz o vigia esquecer — e não manda «voltou» falso');
   assert.equal(depoisDoDeploy[0].podeFechar({ abertoEm: agora } as never), false);
 
   // recriado (outro id, mesmo destino): o ramo «ligado» fecha o alerta
-  const recriado = problemasDeWebhooks(leituraWh([wh(9, CAPI), wh(2, AGENTE)]), agora, vistos, new Set([alvo]));
+  const recriado = problemasDeWebhooks(leituraWh([wh(9, CAPI), wh(2, AGENTE)]), agora, vistos, aberto);
   assert.equal(emQueda(recriado).length, 0);
   assert.equal(recriado.find((p) => p.chave.endsWith(alvo))!.podeFechar({ abertoEm: agora } as never), true);
 
   assert.equal(emQueda(problemasDeWebhooks(semCapi, agora, new Map())).length, 0, 'processo recém-subido e sem alerta: o que nunca foi visto não é cobrado');
-  assert.equal(problemasDeWebhooks(semCapi, agora, vistos, new Set([alvo]), new Set([CONTA])).length, 0, 'ignorado: sem problema → o banco fecha em silêncio');
+  assert.equal(problemasDeWebhooks(semCapi, agora, vistos, aberto, new Set([CONTA])).length, 0, 'ignorado: sem problema → o banco fecha em silêncio');
+
+  // removido de propósito há mais de 7 dias: para de cobrar e esquece
+  const velho = new Map([[alvo, sp('2026-11-20T10:00:00Z')]]);
+  const v = new Map<string, Map<string, 'capi'>>([[CONTA, new Map([[alvo, 'capi' as const]])]]);
+  assert.equal(emQueda(problemasDeWebhooks(semCapi, agora, v, velho)).length, 0);
+  assert.equal(v.get(CONTA)!.size, 0, 'o alvo velho sai da memória (senão abriria outro alerta a cada 7 dias)');
 });
 
 test('webhook: 1 aviso na 1ª queda, nada na leitura seguinte, lembrete só depois de 2 h, "voltou" quando religa — tudo pelo Telegram, sem token', async () => {
@@ -491,7 +504,7 @@ test('webhook: 1 aviso na 1ª queda, nada na leitura seguinte, lembrete só depo
   const desligou = sp('2026-12-04T09:20:00Z');
   const rodar = async (iso: string, webhooks: WebhookDoKommo[]) => {
     const agora = sp(iso);
-    const abertos = new Set((await store.listar()).filter((x) => x.resolvidoEm === null).map((x) => x.chave.slice(`webhookkommo:${CONTA}:`.length)));
+    const abertos = new Map((await store.listar()).filter((x) => x.resolvidoEm === null).map((x) => [x.chave.slice(`webhookkommo:${CONTA}:`.length), x.abertoEm] as const));
     return rodarVigiaDeCanais({ problemas: problemasDeWebhooks(leituraWh(webhooks), agora, new Map(), abertos), prefixos: ['webhookkommo:'], store, enviar: e.enviar, agora });
   };
 
@@ -518,7 +531,7 @@ test('webhook: uma 2ª queda na MESMA conta também é «1ª queda» e avisa (um
   const e = envio('telegram');
   const rodar = async (iso: string, webhooks: WebhookDoKommo[]) => {
     const agora = sp(iso);
-    const abertos = new Set((await store.listar()).filter((x) => x.resolvidoEm === null).map((x) => x.chave.slice(`webhookkommo:${CONTA}:`.length)));
+    const abertos = new Map((await store.listar()).filter((x) => x.resolvidoEm === null).map((x) => [x.chave.slice(`webhookkommo:${CONTA}:`.length), x.abertoEm] as const));
     return rodarVigiaDeCanais({ problemas: problemasDeWebhooks(leituraWh(webhooks), agora, new Map(), abertos), prefixos: ['webhookkommo:'], store, enviar: e.enviar, agora });
   };
   const r1 = await rodar('2026-12-04T10:00:00Z', [wh(1, CAPI), wh(2, AGENTE), wh(3, DASH, true, sp('2026-12-04T09:50:00Z'))]);
@@ -541,5 +554,6 @@ test('webhook: conta que não dá para ler por 3 rodadas seguidas vira aviso (o 
   const r = await rodar('2026-12-04T10:20:00Z', 3);
   assert.equal(r[0].acao, 'novo');
   assert.match(r[0].texto!, /não consegue ler os webhooks do Kommo/);
+  assert.equal(problemaDeLeituraDeWebhooks(CONTA, 'Taubaté', 3, sp('2026-12-04T10:20:00Z')).semLembrete, true, 'token morto de conta suspensa não lembra a cada 2 h para sempre');
   assert.equal((await rodar('2026-12-04T10:30:00Z', 0))[0].acao, 'voltou');
 });
