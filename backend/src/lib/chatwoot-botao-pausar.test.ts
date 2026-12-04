@@ -141,7 +141,7 @@ test('a faixa verde só vale quando a Sofia responderia de verdade: calada = fai
     'A Sofia não responde este paciente: ele está sendo atendido pelo Kommo — a equipe precisa responder.',
     'A Sofia não respondeu este paciente porque não conseguiu conferir o cadastro dele no Kommo — a equipe precisa responder.',
     'A Sofia já respondeu o máximo de mensagens que ela pode por dia nesta clínica — a equipe precisa responder.',
-    'A Sofia não responde este paciente: a clínica já tem tratamento ou sessão marcada dele — a equipe precisa responder.',
+    'A Sofia não respondeu este paciente porque o cadastro da clínica indica que ele já é paciente (ou não deu para conferir) — a equipe precisa responder.',
     "' por tempo indeterminado'",
     "'Última verificação da Sofia: '",
   ]) assert.ok(js.includes(t), `falta o texto: ${t}`);
@@ -168,7 +168,7 @@ test('a faixa verde só vale quando a Sofia responderia de verdade: calada = fai
 test('nits da rodada 3: a leitura de uma conversa que já saiu não adia a nova; 200 sem JSON vale «pode ter pausado»; pausa até 2099 não vira data', () => {
   const js = botaoPausarJs(ORIGEM, {});
   assert.ok(js.includes("if (est.chave === conta + '/' + id) est.retry = Date.now() + 120000;"), 'o erro da conversa anterior não adia a nova');
-  assert.ok(js.includes("return { __semJson: true }") && js.includes("if (r.ok && j && j.__semJson) { var ei = new Error('sem json'); ei.talvez = true; throw ei; }"), '200 com JSON inválido: o servidor respondeu OK, então «pode ter pausado»');
+  assert.ok(js.includes("return { __semJson: true }") && js.includes("if (r.ok && (j == null || j.__semJson)) { var ei = new Error('sem json'); ei.talvez = true; throw ei; }"), '200 com JSON inválido: o servidor respondeu OK, então «pode ter pausado»');
   assert.ok(js.includes('> 400 * 86400000 ? \' por tempo indeterminado\''), 'pausa de anos: «por tempo indeterminado»');
 });
 

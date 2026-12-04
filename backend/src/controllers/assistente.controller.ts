@@ -477,35 +477,42 @@ async function conversaDaAtendente(req: Request, res: Response, idBruto: unknown
 /** A Sofia (IA do CRM) está LIGADA para esta unidade? O botão «Pausar Sofia» da conversa só aparece com ela (o painel ignora o campo). «Só no papel» NÃO conta: ela não responde, então pausar não faz sentido (e reatribuiria a conversa à toa). */
 export const sofiaDoCrmAtiva = (slug: string, env: NodeJS.ProcessEnv = process.env): boolean => estadoDaAutomacao(slug, 'chatwoot-ia', env.CHATWOOT_IA_SLUGS) === 'ligado';
 
-/** A hora da última mensagem do PACIENTE (recebida, não privada) na página mais recente; null = não achou. */
-export function ultimaFalaDoPacienteEm(payload: unknown): Date | null {
+/**
+ * O paciente escreveu (mensagem recebida, não privada) DEPOIS de `desde`? Só vê a página mais recente do Chatwoot (20 mensagens): se nela há fala dele mais nova que `desde` → 'sim'; se a página
+ * alcança `desde` (ou é a conversa inteira) e não há → 'nao'; se a página é só de mensagens mais novas que `desde` e nenhuma é dele → 'nao-sei' (a fala pode estar mais atrás: a faixa não arrisca).
+ */
+export function pacienteEscreveuDepois(payload: unknown, desde: Date): 'sim' | 'nao' | 'nao-sei' {
   const lote = (payload as { payload?: unknown } | null)?.payload;
-  if (!Array.isArray(lote)) return null;
-  let maior = 0;
+  if (!Array.isArray(lote)) return 'nao-sei';
+  const corte = desde.getTime();
+  let maisAntiga = Infinity;
   for (const m of lote as Array<{ message_type?: unknown; private?: unknown; created_at?: unknown }>) {
-    if (Number(m?.message_type) !== 0 || m?.private === true) continue;
-    const t = Number(m?.created_at);
-    if (Number.isFinite(t) && t > maior) maior = t;
+    const t = Number(m?.created_at) * 1000;
+    if (!Number.isFinite(t)) continue;
+    if (t < maisAntiga) maisAntiga = t;
+    if (Number(m?.message_type) === 0 && m?.private !== true && t > corte) return 'sim';
   }
-  return maior > 0 ? new Date(maior * 1000) : null;
+  if (lote.length < MENSAGENS_POR_PAGINA || maisAntiga <= corte) return 'nao';
+  return 'nao-sei';
 }
 
 /**
  * A Sofia ficou calada na última rodada por algo que só o Kommo ou a franquia sabem (cartão ativo no Kommo, Kommo fora do ar, teto do dia, tratamento na franquia), e o paciente
- * não escreveu desde então? Uma consulta ao banco do agente; só quando há o que conferir vai ao Chatwoot ver a hora da última mensagem dele. Nunca chama o Kommo. Falha = sem motivo
- * (a faixa não some por causa disto).
+ * não escreveu desde então? Uma consulta ao banco do agente; só quando há o que conferir vai ao Chatwoot ver as mensagens mais recentes (1 chamada). Nunca chama o Kommo. Falha = sem motivo
+ * (a faixa não some por causa disto); se não deu para ver as mensagens, vale a decisão.
  */
 async function calouPelaUltimaDecisao(r: { slug: string; conversa: number; leitura: PortaDeLeitura }): Promise<SofiaCalada | null> {
   try {
+    if (!sofiaDoCrmAtiva(r.slug)) return null; // sem Sofia ligada a faixa nem aparece: não gasta a consulta
     const d = await ultimaDecisaoDaSofia(r.slug, r.conversa);
-    if (!motivoDaDecisao(d)) return null;
-    let escreveuEm: Date | null = null;
+    if (!d || !motivoDaDecisao(d)) return null;
+    let veredito: 'sim' | 'nao' | 'nao-sei' = 'nao';
     try {
-      escreveuEm = ultimaFalaDoPacienteEm(await r.leitura.ultimasMensagens(r.conversa));
+      veredito = pacienteEscreveuDepois(await r.leitura.ultimasMensagens(r.conversa), d.criadoEm);
     } catch (e) {
-      logger.warn({ err: String(e), conversa: r.conversa }, 'assistente: não consegui ver a última mensagem do paciente; vale a última decisão');
+      logger.warn({ err: String(e), conversa: r.conversa }, 'assistente: não consegui ver as mensagens recentes; vale a última decisão');
     }
-    return motivoDaDecisaoGravada(d, escreveuEm);
+    return veredito === 'nao' ? motivoDaDecisaoGravada(d, null) : null;
   } catch (e) {
     logger.warn({ err: String(e), conversa: r.conversa }, 'assistente: não consegui ler a última decisão da Sofia');
     return null;

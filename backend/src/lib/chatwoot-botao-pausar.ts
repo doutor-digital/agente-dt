@@ -76,7 +76,7 @@ const PAUSAR_JS = String.raw`(function(){
       case 'kommo': return 'A Sofia não responde este paciente: ele está sendo atendido pelo Kommo — a equipe precisa responder.';
       case 'kommo-indisponivel': return 'A Sofia não respondeu este paciente porque não conseguiu conferir o cadastro dele no Kommo — a equipe precisa responder.';
       case 'teto': return 'A Sofia já respondeu o máximo de mensagens que ela pode por dia nesta clínica — a equipe precisa responder.';
-      case 'franquia': return 'A Sofia não responde este paciente: a clínica já tem tratamento ou sessão marcada dele — a equipe precisa responder.';
+      case 'franquia': return 'A Sofia não respondeu este paciente porque o cadastro da clínica indica que ele já é paciente (ou não deu para conferir) — a equipe precisa responder.';
       case 'fora-do-horario': return 'A Sofia está fora do horário dela agora — a equipe atende.';
       case 'sem-telefone': return 'A Sofia não responde este paciente: falta o telefone dele no cadastro — a equipe atende.';
       case 'sem-unidade': return 'A Sofia não está atendendo esta clínica agora — a equipe atende.';
@@ -138,7 +138,7 @@ const PAUSAR_JS = String.raw`(function(){
     var s = sessao(); if (!s || est.ocupado || !aindaAqui(id, conta)) return;
     est.ocupado = true; est.geracao++; est.confirmando = false; est.erro = ''; est.aviso = ''; agora();
     fetch(AGENTE + '/api/public/assistente/pausa?conta=' + conta, { method: 'POST', headers: cabecalhos(s, true), body: JSON.stringify({ conversa: id, acao: queria }) })
-      .then(function(r){ return r.json().then(function(j){ return j; }, function(){ return { __semJson: true }; }).then(function(j){ if (r.ok && j && j.__semJson) { var ei = new Error('sem json'); ei.talvez = true; throw ei; } if (!r.ok) { if (j && j.__semJson) j = {}; if (j && j.sofia === false) est.aplicavel = false; var er = new Error('falhou'); er.talvez = !!(j && j.feito); throw er; } return j; }); }) // feito: o servidor fez e só não conseguiu conferir
+      .then(function(r){ return r.json().then(function(j){ return j; }, function(){ return { __semJson: true }; }).then(function(j){ if (r.ok && (j == null || j.__semJson)) { var ei = new Error('sem json'); ei.talvez = true; throw ei; } if (!r.ok) { if (j == null || j.__semJson) j = {}; if (j && j.sofia === false) est.aplicavel = false; var er = new Error('falhou'); er.talvez = !!(j && j.feito); throw er; } return j; }); }) // feito: o servidor fez e só não conseguiu conferir
       .then(function(j){
         if (est.chave !== conta + '/' + id) return;
         if (j.sofia === false) { est.aplicavel = false; return; }
@@ -184,7 +184,8 @@ const PAUSAR_JS = String.raw`(function(){
       titulo = textoDaCalada(est.calada);
       if (est.pausada) {
         sub = detalhePausadaEmCalada();
-        botoes = [botao('dd-verde', est.ocupado ? 'Aguarde…' : 'Devolver para a Sofia', 'Tira a pausa desta conversa; a Sofia só volta a responder quando o motivo acima acabar', function(){ executar(id, conta, 'reativar'); }, id, conta)];      } else if (est.calada.desde) {
+        botoes = [botao('dd-verde', est.ocupado ? 'Aguarde…' : 'Devolver para a Sofia', 'Tira a pausa desta conversa; a Sofia só volta a responder quando o motivo acima acabar', function(){ executar(id, conta, 'reativar'); }, id, conta)];
+      } else if (est.calada.desde) {
         var qd = quando(est.calada.desde); if (qd) sub = 'Última verificação da Sofia: ' + qd + '. Quando o paciente escrever de novo, ela confere outra vez.';
       }
     } else if (est.pausada) {

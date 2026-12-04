@@ -60,6 +60,7 @@ const unitOriginal = (prisma as any).unit.findUnique;
 const eventoOriginal = (prisma as any).sofiaEvento.findFirst;
 let decisao: { nome: string | null; detalhe: string | null; criadoEm: Date } | null = null;
 let falharDecisao = false;
+let consultasDeDecisao = 0;
 const SLUG = 'doutor-hernia-parauapebas';
 const LOGIN = { 'x-cw-token': 'bom', 'x-cw-client': 'c', 'x-cw-uid': 'ana@dd.com' };
 const unidade = (o: Record<string, unknown> = {}) => ({ slug: SLUG, businessHoursEnabled: false, businessHoursTimezone: 'America/Sao_Paulo', businessHoursDays: [], businessHoursStart: 9, businessHoursEnd: 18, businessHoursByDay: null, businessHoursExpediente: null, iaTodosAte: null, pausaDesde: null, pausaAte: null, ...o });
@@ -94,7 +95,9 @@ function preparar(c: Record<string, unknown>, u: Record<string, unknown> | null 
   cw.falharMensagens = false;
   decisao = null;
   falharDecisao = false;
+  consultasDeDecisao = 0;
   (prisma as any).sofiaEvento.findFirst = async () => {
+    consultasDeDecisao++;
     if (falharDecisao) throw new Error('banco fora');
     return decisao;
   };
@@ -389,6 +392,46 @@ test('GET: decisão do Kommo + pausada à mão → vem os dois (cinza com «Devo
     await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
     assert.equal(r.corpo.pausada, true);
     assert.equal(r.corpo.calada?.motivo, 'kommo');
+  } finally {
+    terminar();
+  }
+});
+
+test('GET: 20 mensagens mais novas que a decisão e nenhuma é do paciente → não dá para saber se ele escreveu antes: NÃO fica cinza (nem verde falso por decisão velha)', async () => {
+  preparar(conversa());
+  decisao = { nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(600) };
+  cw.mensagens = Array.from({ length: 20 }, (_, i) => fala(1, 500 - i * 10)); // só Sofia/equipe/régua desde a decisão
+  try {
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.corpo.calada, null);
+  } finally {
+    terminar();
+  }
+});
+
+test('GET: conversa curta (menos de 20 mensagens, a página é a conversa inteira) sem fala nova do paciente → a decisão vale', async () => {
+  preparar(conversa());
+  decisao = { nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(60) };
+  cw.mensagens = [fala(1, 30), fala(1, 20)]; // o paciente só falou antes (fora da página? não: a página tem 2 < 20, é tudo)
+  try {
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.corpo.calada?.motivo, 'kommo');
+  } finally {
+    terminar();
+  }
+});
+
+test('GET: com a Sofia DESLIGADA na clínica não consulta a última decisão (a faixa nem aparece)', async () => {
+  preparar(conversa(), unidade(), 'desligado');
+  decisao = { nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(60) };
+  try {
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.corpo.sofia, false);
+    assert.equal(r.corpo.calada, null);
+    assert.equal(consultasDeDecisao, 0);
   } finally {
     terminar();
   }
