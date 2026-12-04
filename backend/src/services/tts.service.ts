@@ -31,9 +31,19 @@ const ELEVEN_VOICE = process.env.ELEVENLABS_VOICE_ID?.trim() || '';
  */
 const ELEVEN_MODEL = process.env.ELEVENLABS_MODEL_ID || 'eleven_v3';
 const ELEVEN_FORMAT = process.env.ELEVENLABS_OUTPUT_FORMAT || 'opus_48000_64';
-/** Menos estabilidade = mais variação e emoção. No v3, 0.35/0.55 soou natural nas amostras. */
-const ELEVEN_STABILITY = Number(process.env.ELEVENLABS_STABILITY ?? 0.35);
-const ELEVEN_STYLE = Number(process.env.ELEVENLABS_STYLE ?? 0.55);
+/** Menos estabilidade = mais variação e emoção. No v3 o piso é 0.5 (ver `corpoElevenLabs`), seja qual for o env. */
+const ELEVEN_STABILITY = numeroDoEnv(process.env.ELEVENLABS_STABILITY, 0.35);
+const ELEVEN_STYLE = numeroDoEnv(process.env.ELEVENLABS_STYLE, 0.55);
+/** Idioma de TODA fala da Sofia: o paciente é brasileiro e o texto já vem em português. */
+export const IDIOMA_DA_VOZ = 'pt';
+/** v3 e v4 têm o modo «Creative» em stability 0 (a doc da ElevenLabs): ele improvisa a fala, e voz clonada pode mudar de sotaque. */
+export const ESTABILIDADE_MINIMA_V3 = 0.5;
+
+function numeroDoEnv(valor: string | undefined, padrao: number): number {
+  if (valor == null || valor.trim() === '') return padrao;
+  const n = Number(valor);
+  return Number.isFinite(n) ? n : padrao;
+}
 
 const OPENAI_URL = 'https://api.openai.com/v1/audio/speech';
 const OPENAI_MODEL = process.env.TTS_MODEL || 'gpt-4o-mini-tts';
@@ -71,6 +81,29 @@ export interface OpcoesEleven {
   apiKey?: string;
 }
 
+/**
+ * Corpo do POST na ElevenLabs. Duas travas contra a fala sair em outro idioma ou sotaque:
+ *  - `language_code: 'pt'` em todo modelo que o aceita. A doc da ElevenLabs diz que o parâmetro "força o idioma do modelo e a
+ *    normalização do texto" e que o `eleven_multilingual_v2` NÃO o suporta; o v3 aceita (testado, HTTP 200, 04/12/2026).
+ *  - no v3/v4, `stability` nunca abaixo de 0.5 («Natural»): em 0 («Creative») o modelo improvisa, e a voz da rede é um clone
+ *    profissional, que a própria doc diz não estar otimizado para o v3.
+ */
+export function corpoElevenLabs(
+  text: string,
+  modelId: string,
+  ajustes: { stability?: number; style?: number } = {},
+): Record<string, unknown> {
+  const stabilityPedida = ajustes.stability ?? ELEVEN_STABILITY;
+  const stability = /^eleven_v[34]/i.test(modelId) ? Math.max(ESTABILIDADE_MINIMA_V3, stabilityPedida) : stabilityPedida;
+  const corpo: Record<string, unknown> = {
+    text,
+    model_id: modelId,
+    voice_settings: { stability, similarity_boost: 0.8, style: ajustes.style ?? ELEVEN_STYLE, use_speaker_boost: true },
+  };
+  if (!/multilingual_v2|monolingual/i.test(modelId)) corpo.language_code = IDIOMA_DA_VOZ;
+  return corpo;
+}
+
 /** ElevenLabs → Ogg/Opus. Lança em qualquer falha (quem chama decide o fallback). */
 export async function sintetizarComElevenLabs(text: string, opts: OpcoesEleven = {}): Promise<SpeechResult> {
   const apiKey = opts.apiKey ?? ELEVEN_KEY;
@@ -82,13 +115,7 @@ export async function sintetizarComElevenLabs(text: string, opts: OpcoesEleven =
   if (!clean) throw new Error('texto vazio — nada pra sintetizar');
 
   const t0 = performance.now();
-  const corpo: Record<string, unknown> = {
-    text: clean,
-    model_id: modelId,
-    voice_settings: { stability: ELEVEN_STABILITY, similarity_boost: 0.8, style: ELEVEN_STYLE, use_speaker_boost: true },
-  };
-  // `language_code` só existe nos modelos v2.5 (flash/turbo); o multilingual_v2 recusa.
-  if (/v2_5|turbo|flash/i.test(modelId)) corpo.language_code = 'pt';
+  const corpo = corpoElevenLabs(clean, modelId);
 
   try {
     const r = await axios.post<ArrayBuffer>(`${ELEVEN_URL}/${voiceId}`, corpo, {
