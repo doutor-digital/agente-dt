@@ -124,7 +124,7 @@ test('faixa da conversa: o atalho «Pausar a Sofia na clínica toda» só aparec
   const js = botaoPausarJs(JSON.stringify('https://agente.exemplo.test'), {});
   assert.doesNotThrow(() => new Function(js));
   assert.ok(js.includes("est.gestora = !!(j && j.gestora)") && js.includes('est.gestora = !!j.gestora'), 'lê `gestora` do GET e do POST');
-  assert.ok(js.includes("var comAtalho = est.gestora && !est.confirmando && !!document.querySelector('[data-ia-menu]');"), 'só gestora, só fora da pergunta, só se o item do menu existe');
+  assert.ok(js.includes("var comAtalho = est.gestora && !est.confirmando && !(est.calada && est.calada.motivo === 'pausa-da-clinica') && !!document.querySelector('[data-ia-menu]');"), 'só gestora, só fora da pergunta, só se o item do menu existe e a clínica ainda não está pausada');
   assert.ok(js.includes("'Pausar a Sofia na clínica toda'") && js.includes('if (comAtalho) t.appendChild(botao('));
   assert.ok(js.includes("document.querySelector('[data-ia-menu] a') || document.querySelector('[data-ia-menu]'); if (it) it.click();"), 'abre pelo próprio item do menu (a tela e a sessão são as de sempre)');
   assert.equal((js.match(/method: 'POST'/g) ?? []).length, 1, 'o atalho não grava nada: continua um único POST (o da conversa)');
