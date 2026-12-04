@@ -61,9 +61,11 @@ test('o CSS: toda regra é escopada em html[data-dd-wa] (sem o atributo nada mud
     for (const s of seletores) assert.ok(s.trim().startsWith('html[data-dd-wa]'), `regra fora do escopo: ${s}`);
   }
   assert.ok(!/url\(|@import|@font-face|https?:\/\//i.test(CSS_MODO_WHATSAPP), 'nada externo');
-  assert.ok(!/whatsapp|clinicpro|#25D366|#128C7E|#075E54/i.test(CSS_MODO_WHATSAPP.replace(/data-dd-wa/g, '')), 'sem marca nem cor de marca de terceiros');
+  assert.ok(!/whatsapp|clinicpro|#25D366|#128C7E|#075E54/i.test(CSS_MODO_WHATSAPP.replace(/data-dd-wa/g, '')), 'sem o nome nem as cores da marca; só a paleta medida (tokens.json)');
+  assert.ok(!/@font-face|font-display/i.test(CSS_MODO_WHATSAPP), 'a fonte deles não é baixada nem servida: só a pilha em texto');
+  assert.ok(CSS_MODO_WHATSAPP.includes('--dd-wa-fonte:Roboto,"Helvetica Neue",Helvetica,Arial,sans-serif'), 'a pilha de fontes');
   // o trilho de ícones só vale em tela de computador; no celular (360 px) vale o menu do próprio Chatwoot
-  const aposMedia = CSS_MODO_WHATSAPP.slice(CSS_MODO_WHATSAPP.indexOf('@media (min-width:768px){'), CSS_MODO_WHATSAPP.indexOf('}\n@media (min-width:1280px)'));
+  const aposMedia = CSS_MODO_WHATSAPP.slice(CSS_MODO_WHATSAPP.indexOf('@media (min-width:768px){'), CSS_MODO_WHATSAPP.indexOf('}\n@media (min-width:1300px)'));
   assert.ok(aposMedia.includes('aside{width:64px!important'), 'o trilho está dentro do @media de 768 px');
   const fora = CSS_MODO_WHATSAPP.replace(aposMedia, '');
   assert.ok(!fora.includes('aside{width:64px'), 'o trilho não vaza para o celular');
@@ -71,15 +73,40 @@ test('o CSS: toda regra é escopada em html[data-dd-wa] (sem o atributo nada mud
 
 // ── o JavaScript, executado num navegador de mentira ────────────────────────────────────────────────────────────────────────────
 type Despacho = { acao: string; dados: unknown };
-function navegador(opts: { path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean }) {
+type Msg = { id: number; created_at: number; message_type: number };
+class No {
+  attrs = new Map<string, string>();
+  filhos: No[] = [];
+  hidden = false;
+  style: Record<string, string> = {};
+  textContent = '';
+  escutas: Record<string, Array<(e?: unknown) => void>> = {};
+  clicks = 0;
+  disabled = false;
+  constructor(public tag = 'div', public props: Record<string, unknown> = {}) {}
+  setAttribute(k: string, v: string) { this.attrs.set(k, v); }
+  getAttribute(k: string) { return this.attrs.get(k) ?? null; }
+  hasAttribute(k: string) { return this.attrs.has(k); }
+  removeAttribute(k: string) { this.attrs.delete(k); }
+  appendChild(e: No) { this.filhos.push(e); return e; }
+  get firstChild() { return this.filhos[0] ?? null; }
+  addEventListener(t: string, f: (e?: unknown) => void) { (this.escutas[t] ??= []).push(f); }
+  click() { this.clicks++; (this.escutas.click ?? []).forEach((f) => f()); }
+  querySelector(sel: string): No | null { return (this.props[sel] as No | undefined) ?? null; }
+}
+function navegador(opts: {
+  path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
+  mensagens?: Msg[]; layout?: string; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean;
+}) {
   const attrs = new Map<string, string>();
   const estilos: Array<{ textContent: string; attrs: Map<string, string> }> = [];
   const despachos: Despacho[] = [];
   const storage = { ...(opts.storage ?? {}) };
   const intervalos: Array<() => void> = [];
-  const ui: { is_contact_sidebar_open: boolean } = { is_contact_sidebar_open: opts.abertaNoChatwoot ?? false };
+  const ui: { is_contact_sidebar_open: boolean; conversation_display_type?: string } = { is_contact_sidebar_open: opts.abertaNoChatwoot ?? false, ...(opts.layout ? { conversation_display_type: opts.layout } : {}) };
+  const chat = { id: 3, messages: opts.mensagens ?? [] };
   const store = {
-    getters: { getUISettings: ui },
+    getters: { getUISettings: ui, getSelectedChat: opts.mensagens ? chat : null },
     dispatch: (acao: string, dados: { uiSettings: { is_contact_sidebar_open: boolean } }) => {
       despachos.push({ acao, dados });
       ui.is_contact_sidebar_open = dados.uiSettings.is_contact_sidebar_open;
@@ -93,17 +120,40 @@ function navegador(opts: { path: string; search?: string; abertaNoChatwoot?: boo
     removeAttribute: (k: string) => void attrs.delete(k),
     appendChild: (e: { textContent: string; attrs: Map<string, string> }) => void estilos.push(e),
   };
+  // uma <div class="message-bubble-container"> por mensagem, com seu <time>
+  const containers = (opts.mensagens ?? []).map((m) => {
+    const c = new No('div'); c.setAttribute('data-message-id', String(m.id));
+    c.props['time'] = new No('time'); return c;
+  });
+  const painel = opts.painel ? Object.assign(new No('ul'), { ...opts.painel, getBoundingClientRect: () => ({ right: 900, bottom: 560 }), scrollTo: (o: { top: number }) => { painelScrollTo.push(o.top); } }) : null;
+  const painelScrollTo: number[] = [];
+  const body = new No('body');
+  const enviar = opts.botaoEnviar ? Object.assign(new No('button'), { textContent: opts.botaoEnviar }) : null;
+  const escutasDoc: Record<string, Array<(e: unknown) => void>> = {};
   const document = {
     documentElement: html,
     head: html,
-    createElement: () => {
-      const e = { textContent: '', attrs: new Map<string, string>(), setAttribute(k: string, v: string) { e.attrs.set(k, v); } };
-      return e;
+    body,
+    createElement: (tag: string) => {
+      if (tag === 'style') { const e = { textContent: '', attrs: new Map<string, string>(), setAttribute(k: string, v: string) { e.attrs.set(k, v); } }; return e; }
+      return new No(tag);
     },
-    querySelector: (sel: string) => (sel.startsWith('style[') ? estilos[0] ?? null : null),
+    querySelector: (sel: string) => {
+      if (sel.startsWith('style[')) return estilos[0] ?? null;
+      if (sel === '.conversation-panel') return painel;
+      if (sel === '.mention--box') return opts.listaAberta ? new No('ul') : null;
+      return null;
+    },
+    querySelectorAll: (sel: string) => {
+      if (sel === '.message-bubble-container[data-message-id]') return containers;
+      if (sel === '.reply-box button[type="submit"]') return enviar ? [enviar] : [];
+      if (sel === '[data-dd-dia],[data-dd-hora],[data-dd-enviar]') return [...containers, ...containers.map((c) => c.props['time'] as No), ...(enviar ? [enviar] : [])].filter((e) => e.hasAttribute('data-dd-dia') || e.hasAttribute('data-dd-hora') || e.hasAttribute('data-dd-enviar'));
+      return [];
+    },
     getElementById: (id: string) => (id === 'app' && !opts.semStore ? { __vue_app__: { config: { globalProperties: { $store: store } } } } : null),
+    addEventListener: (t: string, f: (e: unknown) => void) => void (escutasDoc[t] ??= []).push(f),
   };
-  const window: Record<string, unknown> = {};
+  const window: Record<string, unknown> = { matchMedia: (q: string) => ({ matches: q.includes('768') ? (opts.larguraTela ?? 1366) >= 768 : false }) };
   window.top = opts.top === false ? {} : window;
   const ctx = {
     window,
@@ -116,12 +166,20 @@ function navegador(opts: { path: string; search?: string; abertaNoChatwoot?: boo
     },
     setInterval: (fn: () => void) => void intervalos.push(fn),
   };
-  return { ctx, attrs, estilos, despachos, storage, intervalos, location, ui };
+  // teclado: devolve o que o evento fez
+  const apertar = (e: Record<string, unknown>) => {
+    const r = { prevenido: false, parou: false };
+    const ev = { isComposing: false, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, ...e, preventDefault: () => { r.prevenido = true; }, stopImmediatePropagation: () => { r.parou = true; } };
+    (escutasDoc.keydown ?? []).forEach((f) => f(ev));
+    return r;
+  };
+  return { enviar, ctx, attrs, estilos, despachos, storage, intervalos, location, ui, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
 }
 function rodar(codigo: string, n: ReturnType<typeof navegador>) {
   vm.runInNewContext(codigo, n.ctx);
 }
 const JS = modoWhatsappJs({ [CHAVE]: '4,9' });
+const passar = (n: ReturnType<typeof navegador>) => n.intervalos.forEach((f) => f());
 
 test('conta da lista: liga (atributo no <html> + um <style>); conta fora da lista e página sem conta: nada', () => {
   const dentro = navegador({ path: '/app/accounts/9/conversations/1' });
@@ -149,10 +207,10 @@ test('trocar de conta na mesma aba liga e desliga (a checagem roda a cada segund
   rodar(JS, n);
   assert.equal(n.attrs.get('data-dd-wa'), '1');
   n.location.pathname = '/app/accounts/5/dashboard';
-  n.intervalos.forEach((f) => f());
+  passar(n);
   assert.equal(n.attrs.has('data-dd-wa'), false, 'saiu da lista: volta ao Chatwoot de sempre');
   n.location.pathname = '/app/accounts/9/dashboard';
-  n.intervalos.forEach((f) => f());
+  passar(n);
   assert.equal(n.attrs.get('data-dd-wa'), '1');
 });
 
@@ -162,10 +220,10 @@ test('?modo=padrao sai do modo neste navegador (e fica guardado); ?modo=whatsapp
   assert.equal(n.attrs.has('data-dd-wa'), false);
   assert.equal(n.storage['dd:modo-whatsapp'], 'off');
   n.location.search = '';
-  n.intervalos.forEach((f) => f());
+  passar(n);
   assert.equal(n.attrs.has('data-dd-wa'), false, 'continua fora na tela seguinte');
   n.location.search = '?x=1&modo=whatsapp';
-  n.intervalos.forEach((f) => f());
+  passar(n);
   assert.equal(n.attrs.get('data-dd-wa'), '1');
   assert.equal(n.storage['dd:modo-whatsapp'], undefined);
   // quem já tinha saído antes continua fora
@@ -181,8 +239,8 @@ test('a gaveta do contato começa FECHADA: se o Chatwoot lembrava «aberta», fe
   assert.equal(JSON.stringify(n.despachos), JSON.stringify([{ acao: 'updateUISettings', dados: { uiSettings: { is_contact_sidebar_open: false } } }]));
   // a pessoa abre pelo ícone: as próximas passadas NÃO fecham de novo
   n.ui.is_contact_sidebar_open = true;
-  n.intervalos.forEach((f) => f());
-  n.intervalos.forEach((f) => f());
+  passar(n);
+  passar(n);
   assert.equal(n.despachos.length, 1);
   assert.equal(n.ui.is_contact_sidebar_open, true);
 });
@@ -207,15 +265,206 @@ test('só roda na janela de cima (não dentro de iframe) e só uma vez por pági
   rodar(JS, iframe);
   assert.equal(iframe.attrs.has('data-dd-wa'), false);
   assert.equal(iframe.intervalos.length, 0);
+  assert.equal(Object.keys(iframe.escutasDoc).length, 0, 'nem escuta de teclado dentro de iframe');
   const n = navegador({ path: '/app/accounts/4/dashboard' });
   rodar(JS, n);
   rodar(JS, n);
   assert.equal(n.intervalos.length, 1, 'a segunda execução na mesma página não duplica a checagem');
+  assert.equal(n.escutasDoc.keydown?.length, 1);
 });
 
-test('só LÊ o Chatwoot: o bloco não faz requisição, não escuta teclado e a única escrita é a gaveta do contato', () => {
-  assert.ok(!/fetch\(|XMLHttpRequest|sendBeacon|WebSocket|addEventListener|innerHTML|eval\(|document\.write/.test(JS));
-  const escritas = JS.match(/store\.dispatch\([^)]*\)/g) ?? [];
-  assert.equal(escritas.length, 1);
-  assert.ok(escritas[0]!.includes("'updateUISettings'") && escritas[0]!.includes('is_contact_sidebar_open: false'));
+// ── separador por dia e hora HH:MM ──────────────────────────────────────────────────────────────────────────────────────────────
+const meioDia = (diasAtras: number) => { const d = new Date(); d.setDate(d.getDate() - diasAtras); d.setHours(12, 5, 0, 0); return Math.floor(d.getTime() / 1000); };
+
+test('separador por dia: só a 1ª mensagem de cada dia ganha o rótulo (Hoje/Ontem/dia da semana/data) e a hora vira HH:MM', () => {
+  const mensagens: Msg[] = [
+    { id: 1, created_at: meioDia(12), message_type: 0 },
+    { id: 2, created_at: meioDia(12) + 60, message_type: 1 },
+    { id: 3, created_at: meioDia(1), message_type: 0 },
+    { id: 4, created_at: meioDia(0), message_type: 0 },
+    { id: 5, created_at: meioDia(0) + 120, message_type: 1 },
+  ];
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens });
+  rodar(JS, n);
+  const rot = n.containers.map((c) => c.getAttribute('data-dd-dia'));
+  assert.equal(rot[1], null, 'a 2ª do mesmo dia não repete o rótulo');
+  assert.equal(rot[4], null);
+  assert.equal(rot[2], 'Ontem');
+  assert.equal(rot[3], 'Hoje');
+  assert.match(String(rot[0]), /^\d{2}\/\d{2}\/\d{4}$/, 'mais de uma semana: data completa');
+  assert.match(String((n.containers[0]!.props['time'] as No).getAttribute('data-dd-hora')), /^\d{2}:\d{2}$/);
+  // uma mensagem nova no fim do dia não ganha rótulo; sem o modo, as marcas saem
+  n.location.pathname = '/app/accounts/5/conversations/3';
+  passar(n);
+  assert.equal(n.containers.some((c) => c.hasAttribute('data-dd-dia')), false, 'fora do modo: sem marca nenhuma');
+  assert.equal((n.containers[0]!.props['time'] as No).hasAttribute('data-dd-hora'), false);
+});
+
+test('mensagem que o estado não conhece é ignorada (não quebra nem inventa rótulo); sem conversa selecionada: nada', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [{ id: 1, created_at: meioDia(0), message_type: 0 }] });
+  n.containers[0]!.setAttribute('data-message-id', '999');
+  assert.doesNotThrow(() => rodar(JS, n));
+  assert.equal(n.containers[0]!.hasAttribute('data-dd-dia'), false);
+  const sem = navegador({ path: '/app/accounts/4/dashboard' });
+  assert.doesNotThrow(() => rodar(JS, sem));
+});
+
+// ── botão «ir para o fim» ───────────────────────────────────────────────────────────────────────────────────────────────────
+test('«ir para o fim»: um botão no <body>; some perto do fim, aparece longe; conta só as mensagens RECEBIDAS depois que a pessoa saiu do fim; o clique rola até o fim', () => {
+  const mensagens: Msg[] = [{ id: 1, created_at: meioDia(0), message_type: 0 }, { id: 2, created_at: meioDia(0), message_type: 1 }];
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens, painel: { scrollHeight: 2000, scrollTop: 1400, clientHeight: 500 } });
+  rodar(JS, n);
+  const botao = n.body.filhos[0]!;
+  assert.equal(botao.getAttribute('data-dd-wa-fim'), '1');
+  assert.equal(botao.getAttribute('aria-label'), 'Ir para o fim da conversa');
+  assert.equal(botao.hidden, true, 'perto do fim (100 px): escondido');
+  // a pessoa sobe e chegam 2 recebidas e 1 enviada
+  n.painel!.scrollTop = 200;
+  n.chat.messages.push({ id: 3, created_at: meioDia(0), message_type: 0 }, { id: 4, created_at: meioDia(0), message_type: 1 }, { id: 5, created_at: meioDia(0), message_type: 0 });
+  passar(n);
+  assert.equal(botao.hidden, false);
+  assert.equal(botao.firstChild!.textContent, '2', 'só as recebidas contam');
+  assert.equal(botao.style.left, '844px');
+  botao.click();
+  assert.deepEqual(n.painelScrollTo, [2000]);
+  // chegou ao fim: contador zera e o botão some
+  n.painel!.scrollTop = 1500;
+  passar(n);
+  assert.equal(botao.hidden, true);
+  assert.equal(botao.firstChild!.textContent, '');
+  assert.equal(n.body.filhos.length, 1, 'um só botão, nunca duplica');
+});
+
+// ── layout EXPANDIDO da lista e rótulo do botão de enviar ───────────────────────────────────────────────────────────────────────
+test('layout expandido da lista (preferência do usuário): o JS só LÊ e marca o <html>; ao voltar para condensado a marca sai; sem gravar nada', () => {
+  const exp = navegador({ path: '/app/accounts/4/conversations', layout: 'expanded' });
+  rodar(JS, exp);
+  assert.equal(exp.attrs.get('data-dd-wa-exp'), '1');
+  exp.ui.conversation_display_type = 'condensed';
+  passar(exp);
+  assert.equal(exp.attrs.has('data-dd-wa-exp'), false);
+  exp.ui.conversation_display_type = 'expanded';
+  passar(exp);
+  assert.equal(exp.attrs.get('data-dd-wa-exp'), '1');
+  exp.location.pathname = '/app/accounts/5/conversations';
+  passar(exp);
+  assert.equal(exp.attrs.has('data-dd-wa-exp'), false, 'fora do modo não sobra marca');
+  assert.equal(exp.despachos.length, 0, 'não troca a preferência do usuário');
+  const semPref = navegador({ path: '/app/accounts/4/conversations' });
+  rodar(JS, semPref);
+  assert.equal(semPref.attrs.has('data-dd-wa-exp'), false, 'sem a preferência o padrão do Chatwoot é condensado');
+});
+
+test('CSS do layout expandido: largura da lista e linhas de 2 linhas só valem SEM a marca de expandido; o estado vazio não ganha cabeçalho de 64 px', () => {
+  const linhas = CSS_MODO_WHATSAPP.split('\n').filter(Boolean);
+  const largura = linhas.filter((l) => /\.conversations-list-wrap\{width:/.test(l));
+  assert.ok(largura.length >= 2);
+  for (const l of largura) assert.ok(l.startsWith('html[data-dd-wa]:not([data-dd-wa-exp])'), `largura da lista sem o portão: ${l}`);
+  const linha = linhas.filter((l) => l.includes('.conversations-list .conversation'));
+  assert.ok(linha.length > 10);
+  for (const l of linha) assert.ok(l.startsWith('html[data-dd-wa]:not([data-dd-wa-exp])'), `regra de linha sem o portão: ${l}`);
+  const cab = linhas.filter((l) => l.includes('.conversation-details-wrap>div:first-child'));
+  assert.ok(cab.length > 3);
+  for (const l of cab) assert.ok(l.includes('>div:first-child:not(:last-child)'), `cabeçalho sem excluir o estado vazio: ${l}`);
+});
+
+test('rótulo do botão de enviar: «(CTRL + ↵)» vira «(↵)» só em computador; no celular fica o do Chatwoot; fora do modo some', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', botaoEnviar: 'Enviar (CTRL + ↵)' });
+  rodar(JS, n);
+  assert.equal(n.enviar!.getAttribute('data-dd-enviar'), 'Enviar (↵)');
+  const nota = navegador({ path: '/app/accounts/4/conversations/3', botaoEnviar: 'Adicionar nota (⌘ + ↵)' });
+  rodar(JS, nota);
+  assert.equal(nota.enviar!.getAttribute('data-dd-enviar'), 'Adicionar nota (↵)');
+  const sem = navegador({ path: '/app/accounts/4/conversations/3', botaoEnviar: 'Enviar' });
+  rodar(JS, sem);
+  assert.equal(sem.enviar!.hasAttribute('data-dd-enviar'), false, 'rótulo sem atalho: não mexe');
+  const cel = navegador({ path: '/app/accounts/4/conversations/3', botaoEnviar: 'Enviar (CTRL + ↵)', larguraTela: 360 });
+  rodar(JS, cel);
+  assert.equal(cel.enviar!.hasAttribute('data-dd-enviar'), false, 'celular: o Enter não envia, o rótulo continua verdadeiro');
+  n.location.pathname = '/app/accounts/5/conversations/3';
+  passar(n);
+  assert.equal(n.enviar!.hasAttribute('data-dd-enviar'), false);
+});
+
+// ── atalhos ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+function editor(opts: { semCaixa?: boolean; desabilitado?: boolean } = {}) {
+  const enviar = new No('button'); enviar.disabled = opts.desabilitado ?? false;
+  const caixa = new No('div', { 'button[type="submit"]': enviar });
+  const pm = { closest: (sel: string) => (sel === '.ProseMirror' ? pm : sel === '.reply-box' ? (opts.semCaixa ? null : caixa) : null) };
+  return { alvo: pm, enviar };
+}
+
+test('Enter no editor da resposta clica o botão «Enviar» do Chatwoot (e só ele); Shift+Enter, Ctrl+Enter e celular NÃO mexem; editor vazio não envia', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3' });
+  rodar(JS, n);
+  const e = editor();
+  const r = n.apertar({ key: 'Enter', target: e.alvo });
+  assert.equal(e.enviar.clicks, 1);
+  assert.ok(r.prevenido && r.parou, 'o Enter não vira quebra de linha nem dispara a tecla do Chatwoot');
+  for (const mod of [{ shiftKey: true }, { ctrlKey: true }, { altKey: true }, { metaKey: true }, { isComposing: true }]) {
+    const r2 = n.apertar({ key: 'Enter', target: e.alvo, ...mod });
+    assert.equal(r2.prevenido, false, `com ${JSON.stringify(mod)} o Enter é do Chatwoot`);
+  }
+  assert.equal(e.enviar.clicks, 1);
+  // foco fora do editor da resposta (busca, nota em outro campo): nada
+  const fora = editor({ semCaixa: true });
+  assert.equal(n.apertar({ key: 'Enter', target: fora.alvo }).prevenido, false);
+  assert.equal(n.apertar({ key: 'Enter', target: { closest: () => null } }).prevenido, false);
+  // editor vazio: o botão está desabilitado, nada é enviado, e o Enter também não quebra linha
+  const vazio = editor({ desabilitado: true });
+  const rv = n.apertar({ key: 'Enter', target: vazio.alvo });
+  assert.equal(vazio.enviar.clicks, 0);
+  assert.equal(rv.prevenido, true);
+});
+
+test('Enter: celular (< 768 px) e lista de respostas prontas/menções aberta usam o Enter do Chatwoot; conta fora da lista nunca', () => {
+  const celular = navegador({ path: '/app/accounts/4/conversations/3', larguraTela: 360 });
+  rodar(JS, celular);
+  const e1 = editor();
+  assert.equal(celular.apertar({ key: 'Enter', target: e1.alvo }).prevenido, false);
+  assert.equal(e1.enviar.clicks, 0);
+
+  const lista = navegador({ path: '/app/accounts/4/conversations/3', listaAberta: true });
+  rodar(JS, lista);
+  const e2 = editor();
+  assert.equal(lista.apertar({ key: 'Enter', target: e2.alvo }).prevenido, false);
+  assert.equal(e2.enviar.clicks, 0);
+
+  const fora = navegador({ path: '/app/accounts/5/conversations/3' });
+  rodar(JS, fora);
+  const e3 = editor();
+  assert.equal(fora.apertar({ key: 'Enter', target: e3.alvo }).prevenido, false);
+  assert.equal(e3.enviar.clicks, 0);
+});
+
+test('Esc fecha a gaveta (se aberta); Ctrl+Alt+P abre e fecha; nada disso grava mais que a gaveta', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3' });
+  rodar(JS, n);
+  assert.equal(n.despachos.length, 0);
+  n.apertar({ key: 'Escape' });
+  assert.equal(n.despachos.length, 0, 'gaveta já fechada: o Esc não grava');
+  const r = n.apertar({ key: 'p', code: 'KeyP', ctrlKey: true, altKey: true });
+  assert.ok(r.prevenido);
+  assert.equal(n.ui.is_contact_sidebar_open, true);
+  n.apertar({ key: 'Escape' });
+  assert.equal(n.ui.is_contact_sidebar_open, false);
+  n.apertar({ key: 'P', ctrlKey: true, altKey: true });
+  n.apertar({ key: 'P', ctrlKey: true, altKey: true });
+  assert.equal(n.ui.is_contact_sidebar_open, false);
+  assert.deepEqual(n.despachos.map((d) => d.acao), ['updateUISettings', 'updateUISettings', 'updateUISettings', 'updateUISettings']);
+  assert.equal(n.apertar({ key: 'p', ctrlKey: true }).prevenido, false, 'Ctrl+P sozinho (imprimir) não é nosso');
+  const fora = navegador({ path: '/app/accounts/5/conversations/3' });
+  rodar(JS, fora);
+  fora.apertar({ key: 'p', code: 'KeyP', ctrlKey: true, altKey: true });
+  assert.equal(fora.despachos.length, 0);
+});
+
+test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas são teclado e rolagem; a única escrita é a gaveta; o Enter só clica o botão dele', () => {
+  assert.ok(!/fetch\(|XMLHttpRequest|sendBeacon|WebSocket|innerHTML|eval\(|document\.write|\.value\s*=|insertText|execCommand/.test(JS));
+  const escutas = [...JS.matchAll(/document\.addEventListener\('(\w+)'/g)].map((m) => m[1]);
+  assert.deepEqual(escutas, ['keydown', 'scroll']);
+  const escritas = JS.match(/store\.dispatch\([^)]*\)|s\.dispatch\([^)]*\)/g) ?? [];
+  assert.equal(escritas.length, 1, 'um só ponto de escrita no código');
+  assert.ok(escritas[0]!.includes("'updateUISettings'") && escritas[0]!.includes('is_contact_sidebar_open: aberta') && !/uiSettings:\s*\{[^}]*,/.test(escritas[0]!), 'só a chave da gaveta');
+  assert.ok(JS.includes('enviar.click()'), 'o envio é o clique no botão do Chatwoot');
 });
