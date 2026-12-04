@@ -58,8 +58,8 @@ test('responde o plano na hora, mas não emenda o valor: primeiro a dor', () => 
 });
 
 test('reembolso só depois do valor', () => {
-  // 04/12: recibo/nota/parecer/reembolso só se as fontes da unidade disserem que emite, e então depois do valor, nunca como exemplo copiável
-  assert.match(regraDoPlano, /RECIBO, NOTA FISCAL, PARECER E REEMBOLSO: só fale disso se as suas fontes disserem[\s\S]*depois\s+do valor/);
+  // 04/12: recibo/nota/parecer/reembolso dependem do que as fontes da unidade dizem, nunca como exemplo copiável; garantia de reembolso nunca
+  assert.match(regraDoPlano, /RECIBO, NOTA FISCAL, PARECER E REEMBOLSO: dependem do que as suas fontes dizem[\s\S]*Nunca garanta que o plano vai reembolsar/);
   assert.doesNotMatch(regraDoPlano, /A gente emite recibo/);
 });
 

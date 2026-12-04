@@ -31,21 +31,27 @@ export function regrasDeConvenioDaUnidade(lessons: ReadonlyArray<Pick<UnitLesson
 }
 
 /** O corpo do bloco `<convenio_neste_turno>` ('' = nada a avisar neste turno). */
+const FALA_DE_DOCUMENTO = /reembols|ressarc|nota\s+fiscal|\bnota\b|recibo|parecer|comprovante/i;
+
 export function avisoDeConvenioDoTurno(
   falaDoPaciente: string | null | undefined,
   lessons: ReadonlyArray<Pick<UnitLesson, 'content' | 'source' | 'enabled'>>,
-  /** A ficha/roteiro da unidade diz que ela emite recibo/nota/parecer (`fichaDizQueEmite`). */
-  fichaEmite = false,
+  /** A frase da ficha/roteiro da unidade que diz que ela emite recibo/nota/parecer (`fraseDaFichaQueEmite`), ou null/'' se a ficha não diz. */
+  fraseDaFichaQueEmite: string | null = null,
 ): string {
   if (!falaDeConvenio(falaDoPaciente)) return '';
   const regras = regrasDeConvenioDaUnidade(lessons);
   if (regras.length === 0) return '';
+  const perguntouDeDocumento = FALA_DE_DOCUMENTO.test(falaDoPaciente ?? '');
+  const documento = !fraseDaFichaQueEmite
+    ? 'Não acrescente nada que a regra não diga: nada de recibo, nota fiscal, parecer nem reembolso, a menos que a regra OU a ficha da unidade digam que ela emite.'
+    : perguntouDeDocumento
+      ? `Ele perguntou de recibo/nota/reembolso, e a ficha da unidade diz: «${fraseDaFichaQueEmite}». Responda COM isso, nas palavras da ficha e sem mandar «confirmar com a equipe»; não cite documento que ela não cita. NUNCA garanta que o plano vai reembolsar (quem decide é o plano).`
+      : 'Recibo, nota fiscal e parecer: só se ele perguntar, e então com o que a ficha da unidade diz que ela emite; NUNCA garanta que o plano vai reembolsar (quem decide é o plano).';
   return [
     'O paciente falou de convênio/plano de saúde NESTE turno, e a unidade já ensinou o que responder (regra da unidade, copiada abaixo):',
     ...regras.map((r) => `- ${r}`),
     'ORDEM: esta regra vale mais que «qualificar antes do preço», que «não emende o valor» e que «onde dói» primeiro. Responda NESTA mensagem TUDO o que a regra pede (se ela traz duas partes, como «não atendemos pelo plano» e «para quem tem convênio sai por R$ X», dê as DUAS), com as palavras e os números dela e sem inventar nada além. DEPOIS faça o que a própria regra da unidade mandar (por exemplo, oferecer horários); se ela não mandar nada, termine com UMA pergunta sobre a dor. Responder só «é particular» e perguntar onde dói NÃO cumpre a regra.',
-    fichaEmite
-      ? 'Recibo, nota fiscal e parecer: só o que a regra ou a ficha da unidade dizem que ela emite, nas palavras delas; NUNCA garanta que o plano vai reembolsar (quem decide é o plano).'
-      : 'Não acrescente nada que a regra não diga: nada de recibo, nota fiscal, parecer nem reembolso, a menos que a regra OU a ficha da unidade digam que ela emite.',
+    documento,
   ].join('\n');
 }

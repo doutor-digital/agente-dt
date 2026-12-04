@@ -56,12 +56,27 @@ export function unidadeNaoOfereceReciboOuNota(unit: { [K in 'systemPrompt' | 'so
   return !textos.some((t) => EMITE_NA_FICHA.test(t));
 }
 
-/** A ficha/roteiro DIZ que a unidade emite recibo/nota/parecer (e nenhuma linha proíbe)? Diferente de «não oferece»: ficha sem nada não é «emite». */
-export function fichaDizQueEmite(unit: { [K in 'systemPrompt' | 'sourceProdutos' | 'sourceNegocio' | 'sourcePapel']?: string | null }): boolean {
+type Ficha = { [K in 'systemPrompt' | 'sourceProdutos' | 'sourceNegocio' | 'sourcePapel']?: string | null };
+
+/**
+ * A frase da ficha/roteiro que DIZ que a unidade emite recibo/nota/parecer (com a frase seguinte, se ela fala de garantia/reembolso: «Nunca garanta que o plano vai
+ * reembolsar»), copiada palavra por palavra; `null` se a ficha não diz, ou se alguma linha PROÍBE. Diferente de «não oferece»: ficha sem nada não é «emite».
+ */
+export function fraseDaFichaQueEmite(unit: Ficha): string | null {
   const textos = [unit.systemPrompt, unit.sourceProdutos, unit.sourceNegocio, unit.sourcePapel].filter((t): t is string => !!t);
-  if (textos.some((t) => PROIBE.test(t) || NAO_EMITE.test(t))) return false;
-  return textos.some((t) => EMITE_NA_FICHA.test(t));
+  if (textos.some((t) => PROIBE.test(t) || NAO_EMITE.test(t))) return null;
+  for (const t of textos) {
+    const frases = t.split(/(?<=[.!?])\s+|\n+/).map((f) => f.trim()).filter(Boolean);
+    const i = frases.findIndex((f) => EMITE_NA_FICHA.test(f));
+    if (i < 0) continue;
+    const seguinte = frases[i + 1] && /garant|reembols/i.test(frases[i + 1]!) ? ` ${frases[i + 1]}` : '';
+    return `${frases[i]}${seguinte}`.slice(0, 500);
+  }
+  return null;
 }
+
+/** A ficha/roteiro DIZ que a unidade emite recibo/nota/parecer (e nenhuma linha proíbe)? */
+export const fichaDizQueEmite = (unit: Ficha): boolean => fraseDaFichaQueEmite(unit) !== null;
 
 // ── o que é promessa ──────────────────────────────────────────────────────────────────────────────────────────────────
 

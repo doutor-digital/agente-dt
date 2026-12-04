@@ -4,7 +4,7 @@ import type { Unit, UnitLesson } from '@prisma/client';
 import { aplicarGuardrail } from './guardrail.js';
 import { composeSystemPrompt, composeSystemPromptEmPartes, composeSystemPromptParts } from './prompt-composer.js';
 import { avisoDeConvenioDoTurno, falaDeConvenio, regrasDeConvenioDaUnidade } from './convenio-no-turno.js';
-import { FRASE_DA_EQUIPE_CONFIRMA, fichaDizQueEmite, travaDeReembolsoLigada, unidadeNaoOfereceReciboOuNota } from './sem-promessa-de-reembolso.js';
+import { FRASE_DA_EQUIPE_CONFIRMA, fichaDizQueEmite, fraseDaFichaQueEmite, travaDeReembolsoLigada, unidadeNaoOfereceReciboOuNota } from './sem-promessa-de-reembolso.js';
 import { AUTOMACOES, verificarCatalogo } from '../lib/automacoes.js';
 import { _esquecerOBancoParaTeste } from '../lib/automacoes-estado.js';
 
@@ -84,9 +84,10 @@ test('bloco da rede: a regra da unidade vence o «não emende o valor», e o exe
   assert.match(bloco, /Resposta só com\s+"é particular" e um "onde dói\?" NÃO cumpre a regra da unidade/);
   assert.doesNotMatch(bloco, /A gente emite recibo pra você pedir reembolso ao seu\s+plano/, 'a frase-modelo que o modelo copiava saiu');
   assert.doesNotMatch(bloco, /o recibo para pedir reembolso ao plano, se as suas fontes disserem que a\s+unidade emite/);
-  assert.match(bloco, /RECIBO, NOTA FISCAL, PARECER E REEMBOLSO: só fale disso se as suas fontes disserem,\s+com todas as letras/);
-  assert.match(bloco, /você NÃO\s+menciona recibo, nota fiscal, parecer nem reembolso/);
-  assert.match(bloco, /nunca garanta reembolso/);
+  assert.match(bloco, /RECIBO, NOTA FISCAL, PARECER E REEMBOLSO: dependem do que as suas fontes dizem/);
+  assert.match(bloco, /Se dizem, com todas as letras, que a unidade emite[\s\S]*diga exatamente o que elas dizem/);
+  assert.match(bloco, /você NÃO menciona recibo, nota fiscal, parecer nem\s+reembolso/);
+  assert.match(bloco, /Nunca garanta que o plano vai reembolsar/);
 });
 
 // ── 3. a trava de saída no guardrail ───────────────────────────────────────────────────────────────────────────────────
@@ -187,15 +188,25 @@ test('«plano» que não é de saúde (pagamento, parcelamento, mensal, anual) e
   for (const f of ['tenho plano de saúde', 'aceita Unimed?', 'atende convênio?', 'tenho o Porto Seguro Saúde']) assert.equal(falaDeConvenio(f), true, f);
 });
 
-test('o aviso do turno: com a ficha que emite, não proíbe o documento; sempre manda cumprir a regra E o que ela mandar depois (não «uma pergunta sobre a dor» fixa)', () => {
-  const a = avisoDeConvenioDoTurno('Vocês atendem convênio? Eu tenho Unimed', [lesson(REGRA_TAUBATE)], true);
-  assert.match(a, /só o que a regra ou a ficha da unidade dizem que ela emite/);
+test('o aviso do turno: ficha que emite + paciente perguntou de reembolso → cita a frase da ficha (nota fiscal E parecer) e nunca garante; sem a pergunta, só se ele perguntar; ficha muda → proíbe', () => {
+  const fala = 'Tenho Unimed. Vocês dão nota pra eu pedir reembolso no meu plano?';
+  const frase = fraseDaFichaQueEmite({ systemPrompt: TAUBATE_PROMPT });
+  assert.match(frase ?? '', /a clínica emite nota fiscal e parecer fisioterapêutico, que o paciente pode apresentar ao plano para pedir reembolso, conforme as regras do convênio\. Nunca garanta que o plano vai reembolsar\./);
+  const a = avisoDeConvenioDoTurno(fala, [lesson(REGRA_TAUBATE)], frase);
+  assert.ok(a.includes(`a ficha da unidade diz: «${frase}»`));
+  assert.match(a, /sem mandar «confirmar com a equipe»/);
   assert.match(a, /NUNCA garanta que o plano vai reembolsar/);
   assert.doesNotMatch(a, /nada de recibo, nota fiscal, parecer nem reembolso/);
   assert.match(a, /DEPOIS faça o que a própria regra da unidade mandar/);
   assert.match(a, /se ela não mandar nada, termine com UMA pergunta sobre a dor/);
-  const b = avisoDeConvenioDoTurno('Vocês atendem convênio? Eu tenho Unimed', [lesson(REGRA_TAUBATE)], false);
+  const semPergunta = avisoDeConvenioDoTurno('Vocês atendem convênio? Eu tenho Unimed', [lesson(REGRA_TAUBATE)], frase);
+  assert.doesNotMatch(semPergunta, /a ficha da unidade diz: «/);
+  assert.match(semPergunta, /só se ele perguntar/);
+  const b = avisoDeConvenioDoTurno(fala, [lesson(REGRA_TAUBATE)], null);
   assert.match(b, /a menos que a regra OU a ficha da unidade digam que ela emite/);
+  // a ficha que PROÍBE (ou que não diz nada) não gera frase
+  assert.equal(fraseDaFichaQueEmite({ systemPrompt: 'Não prometa recibo, nota fiscal nem parecer.' }), null);
+  assert.equal(fraseDaFichaQueEmite({ systemPrompt: 'Atendimento particular.' }), null);
 });
 
 test('catálogo: a trava nasce desligada, recusa Caxias e Petrópolis e o catálogo segue sem problema', () => {

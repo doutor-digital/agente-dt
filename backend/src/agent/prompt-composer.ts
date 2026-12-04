@@ -29,7 +29,7 @@ import { jaRespondidas, perguntaJaRespondidaLigada, renderJaRespondido, rotulosR
 import { renderPrecoDasSessoes, renderPrecoInsistido } from './preco-insistido.js';
 import { renderRajada, textoSemResposta } from './rajada.js';
 import { avisoDeConvenioDoTurno } from './convenio-no-turno.js';
-import { fichaDizQueEmite } from './sem-promessa-de-reembolso.js';
+import { fraseDaFichaQueEmite } from './sem-promessa-de-reembolso.js';
 import { renderPacienteEncerrou } from './paciente-encerrou.js';
 import { pixDepoisDeMarcar } from './pix-depois-de-marcar.js';
 import { renderPerguntaDoPaciente } from './pergunta-do-paciente.js';
@@ -1462,9 +1462,8 @@ O ROTEIRO DE CADA OBJEÇÃO — acolher, reenquadrar, avançar:
   traz AS DUAS PARTES na MESMA mensagem: o que a unidade faz com o plano E esse valor,
   com as palavras e os números delas ("não atendemos pelo plano, mas para quem tem
   convênio a consulta sai por {valor do convênio}"); depois, UMA pergunta sobre a dor.
-  Aqui o valor é parte da resposta da pergunta do plano, não preço solto: esta é a
-  exceção à regra de não emendar o valor e ao "dor antes do preço". Resposta só com
-  "é particular" e um "onde dói?" NÃO cumpre a regra da unidade.
+  Aqui o valor faz parte da resposta da pergunta do plano; não é preço solto.
+  Resposta só com "é particular" e um "onde dói?" NÃO cumpre a regra da unidade.
   Sem regra da unidade para plano, siga o roteiro:
   1) Responda a pergunta do plano na hora, sem rodeio, com o que as suas fontes
   dizem (particular sem convênio, ou a condição de quem tem plano). Enrolar aqui
@@ -1482,12 +1481,13 @@ O ROTEIRO DE CADA OBJEÇÃO — acolher, reenquadrar, avançar:
   > "Entendi, {tempo} com essa dor não é pouco. A consulta com o nosso especialista
      é {valor das fontes}. Se preferir, alguém da nossa equipe te liga pra explicar
      direitinho como funciona. Quer?"
-  RECIBO, NOTA FISCAL, PARECER E REEMBOLSO: só fale disso se as suas fontes disserem,
-  com todas as letras, que a unidade emite (e então diga só o que elas dizem, depois
-  do valor, como ajuda). Se as fontes não dizem, ou dizem para NÃO prometer, você NÃO
-  menciona recibo, nota fiscal, parecer nem reembolso — nem como possibilidade, nem
-  "a gente emite", nem "você pode pedir ao plano". Se ele perguntar, diga que a equipe
-  confirma, e nunca garanta reembolso: quem decide é o plano dele.
+  RECIBO, NOTA FISCAL, PARECER E REEMBOLSO: dependem do que as suas fontes dizem.
+  · Se dizem, com todas as letras, que a unidade emite (nota fiscal, parecer, recibo): quando ele
+  perguntar disso, ou depois do valor, diga exatamente o que elas dizem, sem inventar documento
+  que elas não citam. Nunca garanta que o plano vai reembolsar: quem decide é o plano dele.
+  · Se não dizem, ou dizem para NÃO prometer: você NÃO menciona recibo, nota fiscal, parecer nem
+  reembolso — nem como possibilidade, nem "a gente emite", nem "você pode pedir ao plano". Se
+  ele perguntar, diga que a equipe confirma.
   Se ele aceitar a ligação, chame criar_tarefa pedindo para a equipe ligar (diga
   que tem plano e qual) e continue: ofereça o horário da consulta. Se recusar,
   siga direto para o horário. Não prometa ligação "em instantes".
@@ -2938,7 +2938,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   if (ofertaBlock) pushV(ofertaBlock);
   // Fala de convênio/plano + regra ensinada pela unidade sobre convênio: a regra volta junto da fala (convenio-no-turno.ts). É o mesmo
   // aviso do caminho cacheável/dinâmico (composeSystemPromptParts), para o sandbox e o grafo dizerem a mesma coisa.
-  const convenioNoTurno = avisoDeConvenioDoTurno(textoSemResposta(input.historico) ?? input.userMessage, lessons, fichaDizQueEmite(unit));
+  const convenioNoTurno = avisoDeConvenioDoTurno(textoSemResposta(input.historico) ?? input.userMessage, lessons, fraseDaFichaQueEmite(unit));
   if (convenioNoTurno) pushV(xmlBlock('convenio_neste_turno', convenioNoTurno));
   // A hora vai NO FIM, junto do que é do turno: o cache por prefixo (OpenAI) vale até o primeiro byte que muda, e a hora muda a
   // cada minuto — no meio do texto ela jogaria fora as ações, regras, modelos, rede e base de conhecimento que vêm depois.
@@ -3005,7 +3005,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   const soCumprimento = renderSoCumprimento(textoSemResposta(input.historico) ?? userMessage);
   if (soCumprimento) dynamic.push(soCumprimento);
   // Fala de convênio/plano + regra ensinada pela unidade sobre convênio: a regra volta, inteira, junto da fala (convenio-no-turno.ts).
-  const convenioNoTurno = avisoDeConvenioDoTurno(textoSemResposta(input.historico) ?? userMessage, lessons, fichaDizQueEmite(unit));
+  const convenioNoTurno = avisoDeConvenioDoTurno(textoSemResposta(input.historico) ?? userMessage, lessons, fraseDaFichaQueEmite(unit));
   if (convenioNoTurno) dynamic.push(xmlBlock('convenio_neste_turno', convenioNoTurno));
   const memoryBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (memoryBlock) dynamic.push(memoryBlock);
