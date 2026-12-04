@@ -63,6 +63,8 @@ export function criarKommoSimulado(real: KommoClient, c: ContextoDaSimulacao['ca
       // `then` nunca pode existir: o Proxy seria tratado como promessa por qualquer `await`
       if (nome === 'then') return undefined;
       if (nome in alvo) return alvo[nome];
+      // só o que é MÉTODO do cliente vira função (e, se for escrita, barrada): `toJSON`, `constructor`, `inspect`… não são chamadas ao Kommo
+      if (nome in Object.prototype || typeof (real as unknown as Record<string, unknown>)[nome] !== 'function') return undefined;
       if (LEITURAS_DA_CONTA.has(nome)) {
         const f = (real as unknown as Record<string, unknown>)[nome];
         return typeof f === 'function' ? (f as (...a: unknown[]) => unknown).bind(real) : undefined;

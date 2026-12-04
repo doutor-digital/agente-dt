@@ -181,7 +181,7 @@ const conversaSchema = z.object({
 type RodarTeste = (
   unit: Unit,
   messages: Array<{ role: 'user' | 'assistant'; content: string }>,
-  opts: { aoMontarPrompt?: (prompt: string) => void; pacienteMandouAudio?: boolean; sessaoId?: string },
+  opts: { aoMontarPrompt?: (prompt: string) => void; pacienteMandouAudio?: boolean; sessaoId?: string; sinal?: AbortSignal },
 ) => Promise<Awaited<ReturnType<typeof rodarTesteDaSofia>> | Awaited<ReturnType<typeof rodarSimulacaoDaClinica>>>;
 
 const TRECHO_OMITIDO = '(trecho omitido: repetia o texto interno da Sofia)';
@@ -275,11 +275,14 @@ export function criarConversaHandler(rodar: RodarTeste) {
         prazo = setTimeout(() => ok('prazo'), PRAZO_MS);
       });
       vagaComAChamada = true;
-      const trabalho = (async () => rodar(unit, historico.messages, { aoMontarPrompt: (p) => (promptCompleto = p), ...(parsed.data.pacienteMandouAudio !== undefined ? { pacienteMandouAudio: parsed.data.pacienteMandouAudio } : {}), ...(parsed.data.sessaoId ? { sessaoId: parsed.data.sessaoId } : {}) }))().finally(liberar);
+      // passou do prazo: a página descarta a fala e o turno, quando terminar, é desfeito (a clínica não viu aquela troca)
+      const abandono = new AbortController();
+      const trabalho = (async () => rodar(unit, historico.messages, { sinal: abandono.signal, aoMontarPrompt: (p) => (promptCompleto = p), ...(parsed.data.pacienteMandouAudio !== undefined ? { pacienteMandouAudio: parsed.data.pacienteMandouAudio } : {}), ...(parsed.data.sessaoId ? { sessaoId: parsed.data.sessaoId } : {}) }))().finally(liberar);
       const r = await Promise.race([trabalho, estourou]);
       if (r === 'prazo') {
         // a chamada pode terminar e custar: não devolve a resposta ao teto
         logger.warn({ unit: unit.slug }, 'aprendizados: a conversa de teste passou do prazo');
+        abandono.abort();
         res.status(504).json({ error: 'A Sofia demorou demais para responder. Espere um pouco e tente de novo (esta resposta pode ter contado no limite de hoje).', restantes: respostasRestantes(unit.slug, tz) });
         return;
       }
@@ -673,8 +676,9 @@ body.cw .sw.on{color:#0b5e3b}
   try{ $('codigo').value=localStorage.getItem(KC)||''; $('por').value=localStorage.getItem(KN)||localStorage.getItem('pausa-nome-'+SLUG)||''; }catch(e){}
   var MAX=400, previaDe=null, falasPadrao=[], conv={maxMensagens:40,maxFala:600};
   var KH='aprendizados-conversa-'+SLUG, KA='aprendizados-aba-'+SLUG, KS='aprendizados-sessao-'+SLUG, historico=[], aguardando=false, sessaoId='';
-  function novaSessao(){ var id=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():('s'+Date.now().toString(36)+Math.random().toString(36).slice(2,12)); sessaoId=id; try{ localStorage.setItem(KS,id); }catch(e){} }
-  try{ sessaoId=localStorage.getItem(KS)||''; }catch(e){} if(!/^[A-Za-z0-9-]{8,64}$/.test(sessaoId)) novaSessao();
+  /* o id vive na ABA (sessionStorage): duas abas da mesma unidade são duas conversas, não dividem o mundo simulado */
+  function novaSessao(){ var id=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():('s'+Date.now().toString(36)+Math.random().toString(36).slice(2,12)); sessaoId=id; try{ sessionStorage.setItem(KS,id); }catch(e){} }
+  try{ sessaoId=sessionStorage.getItem(KS)||''; }catch(e){} if(!/^[A-Za-z0-9-]{8,64}$/.test(sessaoId)) novaSessao();
   try{ var h=JSON.parse(localStorage.getItem(KH)||'[]'); if(Array.isArray(h)) historico=h.filter(function(m){return m && (m.role==='user'||m.role==='assistant') && typeof m.content==='string'}).slice(-40); }catch(e){}
   function aviso(id,txt,ok){ var m=$(id); m.textContent=txt; m.className='msg '+(ok?'ok':'err'); m.hidden=false; }
   function some(id){ $(id).hidden=true; }

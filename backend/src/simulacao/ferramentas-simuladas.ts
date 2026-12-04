@@ -29,7 +29,8 @@ import { porExtenso } from '../services/agenda-reconcile.service.js';
 import { avisoDeConsultaExistente } from '../agent/consulta-existente.js';
 import { SpineService } from '../services/spine.service.js';
 import { dataPorExtenso, feriadoNacional } from '../lib/feriados.js';
-import { registrarEfeitoBloqueado } from './contexto.js';
+import { registrarMarcacaoDaIa } from '../lib/marcacao-da-ia-no-turno.js';
+import { contextoDaSimulacao, registrarEfeitoBloqueado } from './contexto.js';
 
 /** idClient do paciente de teste e id da consulta de teste: números que nenhuma franquia entrega. */
 export const ID_CLIENT_DA_SIMULACAO = 2_200_000_001;
@@ -47,6 +48,18 @@ export function novoEstadoDoMundo(): EstadoDoMundoSimulado {
   return { idClient: null, horariosOferecidos: new Set(), marcada: null };
 }
 
+/** Cópia do mundo simulado (para desfazer um turno que a clínica não viu). */
+export function copiarEstadoDoMundo(e: EstadoDoMundoSimulado): EstadoDoMundoSimulado {
+  return { idClient: e.idClient, horariosOferecidos: new Set(e.horariosOferecidos), marcada: e.marcada ? { ...e.marcada } : null };
+}
+
+/** Devolve ao `alvo` (o objeto que as ferramentas já seguram) o que a cópia guardou. */
+export function restaurarEstadoDoMundo(alvo: EstadoDoMundoSimulado, copia: EstadoDoMundoSimulado): void {
+  alvo.idClient = copia.idClient;
+  alvo.horariosOferecidos = new Set(copia.horariosOferecidos);
+  alvo.marcada = copia.marcada ? { ...copia.marcada } : null;
+}
+
 /** Cada ferramenta chamada no turno, para a clínica ler o que a Sofia fez. */
 export interface ChamadaDaSimulacao {
   ferramenta: string;
@@ -57,6 +70,8 @@ export interface ChamadaDaSimulacao {
   modo: 'le-a-agenda-real' | 'simulada';
   /** O que a clínica precisa saber para ler este resultado (a diferença que sobra entre o teste e o atendimento). */
   aviso?: string;
+  /** `false` = a ferramenta recusou (nada foi feito, nem de mentira); `true` = fez; ausente = só leitura. */
+  efetuada?: boolean;
   /** A ferramenta lançou erro (o grafo trata como trata na produção). */
   erro?: boolean;
 }
@@ -70,6 +85,19 @@ export const AVISO_SEM_SONDAGEM =
 
 /** Ferramentas que ficam reais e só leem. Todas as outras escrevem em algum lugar: ou são simuladas aqui, ou escrevem só no cartão de mentira. */
 const REAIS_E_SO_LEEM = new Set(['consultar_horarios']);
+
+/** Leem e não escrevem: não há «feita ou recusada». */
+const SO_LEEM = new Set(['consultar_horarios', 'buscar_paciente']);
+/** As que anotam o efeito no livro quando FAZEM (a recusa não anota): a comparação do contador é a prova. */
+const ANOTAM_O_EFEITO = new Set(['cadastrar_paciente', 'agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'confirmar_presenca', 'gerar_sinal_pix']);
+/** Começo das recusas que as ferramentas de cartão (etapa, etiqueta, pausa…) devolvem à Sofia. */
+const RECUSA_NO_TEXTO = /^\s*(RECUSADO|PARE\b|AINDA NÃO|Não consegui|AGENDAMENTO PAUSADO)/;
+
+/** A ferramenta FEZ o que o nome diz (de mentira) ou RECUSOU? O que a página mostra tem de ser o que a ferramenta respondeu à Sofia. */
+function efetuou(nome: string, texto: string, escreveu: boolean): boolean {
+  if (ANOTAM_O_EFEITO.has(nome)) return escreveu;
+  return escreveu || !RECUSA_NO_TEXTO.test(texto);
+}
 
 const LINK_DE_EXEMPLO = 'https://simulador.invalid/pix-do-sinal';
 
@@ -187,6 +215,7 @@ export function simularFerramentas(p: PedidoDasFerramentasSimuladas): DynamicStr
     if (recusa) return recusa;
     registrarEfeitoBloqueado('franquia', 'agendar_consulta');
     estado.marcada = { data, hora };
+    registrarMarcacaoDaIa(recorder.traceId); // a produção marca o turno aqui (agenda-tools.ts): sem isto a trava «AGENDADO só depois de marcar» recusaria a etapa
     await recorder.step({
       kind: 'TOOL_RESULT',
       title: `Consulta marcada para ${data} ${hora} (simulada)`,
@@ -206,6 +235,7 @@ export function simularFerramentas(p: PedidoDasFerramentasSimuladas): DynamicStr
     const antes = estado.marcada;
     registrarEfeitoBloqueado('franquia', 'remarcar_consulta');
     estado.marcada = { data, hora };
+    registrarMarcacaoDaIa(recorder.traceId);
     await recorder.step({
       kind: 'TOOL_RESULT',
       title: `Consulta remarcada para ${data} ${hora} (simulada)`,
@@ -248,6 +278,7 @@ export function simularFerramentas(p: PedidoDasFerramentasSimuladas): DynamicStr
     const modo: ChamadaDaSimulacao['modo'] = REAIS_E_SO_LEEM.has(t.name) ? 'le-a-agenda-real' : 'simulada';
     t.func = (async (args: unknown, ...resto: unknown[]) => {
       let resultado: unknown;
+      const escritasAntes = contextoDaSimulacao()?.escritas ?? 0;
       try {
         resultado = await (feita as (...a: unknown[]) => Promise<unknown>)(args, ...resto);
       } catch (err) {
@@ -257,7 +288,14 @@ export function simularFerramentas(p: PedidoDasFerramentasSimuladas): DynamicStr
       }
       const texto = typeof resultado === 'string' ? resultado : JSON.stringify(resultado ?? '');
       if (t.name === 'consultar_horarios') for (const h of horariosDoResultado(texto)) estado.horariosOferecidos.add(h);
-      chamadas.push({ ferramenta: t.name, argumentos: semLead(args), resultado: texto.slice(0, 400), modo, ...(t.name === 'consultar_horarios' ? { aviso: AVISO_SEM_SONDAGEM } : {}) });
+      chamadas.push({
+        ferramenta: t.name,
+        argumentos: semLead(args),
+        resultado: texto.slice(0, 400),
+        modo,
+        ...(t.name === 'consultar_horarios' ? { aviso: AVISO_SEM_SONDAGEM } : {}),
+        ...(SO_LEEM.has(t.name) ? {} : { efetuada: efetuou(t.name, texto, (contextoDaSimulacao()?.escritas ?? 0) > escritasAntes) }),
+      });
       return resultado;
     }) as never;
   }

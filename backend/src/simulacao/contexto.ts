@@ -27,6 +27,8 @@ export interface ContextoDaSimulacao {
   /** O que a rodada gastou com o modelo (USD) e quantas chamadas fez: a única despesa real de um teste. Somado por `recordLlmCall`. */
   custoUsd: number;
   chamadasAoModelo: number;
+  /** Quantas escritas foram tentadas/simuladas (sem deduplicar): quem chama uma ferramenta compara antes e depois para saber se ela FEZ algo ou recusou. */
+  escritas: number;
 }
 
 const armazenamento = new AsyncLocalStorage<ContextoDaSimulacao>();
@@ -45,7 +47,7 @@ export function rodarNaSimulacao<T>(
   cartao: ContextoDaSimulacao['cartao'],
   fn: (contexto: ContextoDaSimulacao) => Promise<T>,
 ): Promise<T> {
-  const contexto: ContextoDaSimulacao = { id, cartao, efeitos: [], custoUsd: 0, chamadasAoModelo: 0 };
+  const contexto: ContextoDaSimulacao = { id, cartao, efeitos: [], custoUsd: 0, chamadasAoModelo: 0, escritas: 0 };
   return armazenamento.run(contexto, () => fn(contexto));
 }
 
@@ -53,6 +55,7 @@ export function rodarNaSimulacao<T>(
 export function registrarEfeitoBloqueado(via: string, acao: string): void {
   const contexto = armazenamento.getStore();
   if (!contexto) return;
+  contexto.escritas += 1;
   // sem repetição seguida e com teto: um laço não pode encher a memória de uma rodada
   const ultimo = contexto.efeitos[contexto.efeitos.length - 1];
   if (ultimo && ultimo.via === via && ultimo.acao === acao) return;

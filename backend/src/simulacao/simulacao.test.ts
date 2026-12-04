@@ -38,7 +38,8 @@ import { decidirSaida, destinoDoRequest, guardaInstalada, instalarGuardaDeRede }
 import { criarKommoSimulado } from './kommo-simulado.js';
 import { entregaDaResposta } from './entrega.js';
 import { AVISO_SEM_SONDAGEM, novoEstadoDoMundo, simularFerramentas, type ChamadaDaSimulacao } from './ferramentas-simuladas.js';
-import { chaveDaConversa, esquecerSessoes, etapaDosPassos, reescritasDosPassos, rodarSimulacaoDaClinica, type ResultadoDaSimulacao } from './turno.js';
+import { chaveDaConversa, descreverChamada, esquecerSessoes, etapaDosPassos, reescritasDosPassos, rodarSimulacaoDaClinica, type ResultadoDaSimulacao } from './turno.js';
+import { aguardarMarcacaoDaIa } from '../lib/marcacao-da-ia-no-turno.js';
 import type { OpcoesDoGrafo } from './ambiente.js';
 import { lerTetoMensal } from '../agent/teto-mensal.js';
 import { SLUG_MAGALHAES } from '../lib/magalhaes.js';
@@ -878,4 +879,123 @@ test('ferramenta que LANÇA erro aparece na lista de ações da simulação', as
   assert.equal(chamadas.length, 1);
   assert.equal(chamadas[0]!.erro, true);
   assert.match(chamadas[0]!.resultado, /ERRO: Kommo fora do ar/);
+});
+
+// ── a 2ª rodada do sênior (#604) ──────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Um «grafo» que roda as ferramentas de agenda de produção (com o simulador por cima) segundo um roteiro, como o modelo faria. */
+function grafoQueUsaAsFerramentas(roteiro: (chamar: (nome: string, args: Record<string, unknown>) => Promise<string>) => Promise<void>, aoFim?: () => void) {
+  return async (rec: TraceRecorder, unit: Unit, _leadId: unknown, opcoes: OpcoesDoGrafo = {}) =>
+    ({
+      invoke: async () => {
+        const tools = opcoes.simulacao!.simularFerramentas(buildAgendaTools({ unit, recorder: rec, estado: { consultou: false }, semSondagem: true, semGravar: true }));
+        await roteiro(async (nome, args) => {
+          const t = tools.find((x) => x.name === nome)!;
+          return (t as unknown as { func: (a: unknown) => Promise<string> }).func({ ...args, leadId: CARTAO.leadId });
+        });
+        aoFim?.();
+        return { decision: 'ok.' };
+      },
+    }) as never;
+}
+
+test('504: o turno que termina DEPOIS de a página desistir é desfeito — a consulta que a clínica não viu não fica no mundo', async () => {
+  prepararMundo();
+  esquecerSessoes();
+  const id = 'prazo-estourou-0001';
+  const hist1 = falas('Oi');
+  // turno 1 normal: só cadastra o paciente (a clínica vê)
+  let horario = '';
+  const t1 = await rodarSimulacaoDaClinica(unidade, hist1, { sessaoId: id }, {
+    agora: () => Date.now(),
+    construirGrafo: grafoQueUsaAsFerramentas(async (chamar) => {
+      horario = horariosDe(await chamar('consultar_horarios', { data: DIA }))[0]!;
+      await chamar('cadastrar_paciente', { nome: 'Fulana de Tal', telefone: '63999990000', horarioEscolhido: `${DIA} ${horario}` });
+    }),
+  });
+  assert.equal(t1.ok, true);
+  // turno 2 passa do prazo: a página recebe 504 (abort) e descarta a fala; o servidor ainda MARCA a consulta antes de terminar
+  const abandono = new AbortController();
+  const t2 = await rodarSimulacaoDaClinica(unidade, falas('Oi', 'ok.', 'pode marcar'), { sessaoId: id, sinal: abandono.signal }, {
+    agora: () => Date.now(),
+    construirGrafo: grafoQueUsaAsFerramentas(async (chamar) => {
+      await chamar('agendar_consulta', { idClient: 2_200_000_001, data: DIA, hora: horario, diaConfirmado: true, formaPagamento: 'na_clinica' });
+    }, () => abandono.abort()),
+  });
+  assert.equal(t2.ok, true);
+  // turno 3: a página reenvia a MESMA fala (a de 2 nunca foi vista). O mundo é o de antes do turno 2: sem consulta; a thread é reencenada
+  let cancelamento = '';
+  let busca = '';
+  const t3 = (await rodarSimulacaoDaClinica(unidade, falas('Oi', 'ok.', 'pode marcar'), { sessaoId: id }, {
+    agora: () => Date.now(),
+    construirGrafo: grafoQueUsaAsFerramentas(async (chamar) => {
+      cancelamento = await chamar('cancelar_consulta', { confirmado: true });
+      busca = await chamar('buscar_paciente', { nome: 'Fulana de Tal', telefone: '63999990000' });
+    }),
+  })) as ResultadoDaSimulacao;
+  assert.match(busca, /Confirmado pelo telefone: idClient 2200000001/, 'o cadastro de ANTES (que a clínica viu) segue valendo');
+  assert.match(cancelamento, /não tem consulta marcada/, 'a consulta do turno abandonado foi desfeita');
+  assert.equal(t3.simulacao.continuouDaSessao, false, 'a thread do turno abandonado não serve: o histórico da página é reencenado');
+});
+
+test('o agendar/remarcar simulado marca o turno como «a IA marcou» (a trava AGENDADO só depois de marcar deixa mover a etapa)', async () => {
+  prepararMundo();
+  const rec = { traceId: 'trace-agendado-1', step: async () => undefined } as unknown as TraceRecorder;
+  const estado = novoEstadoDoMundo();
+  const tools = simularFerramentas({ tools: buildAgendaTools({ unit: unidade, recorder: rec, estado: { consultou: false }, semSondagem: true, semGravar: true }), unit: unidade, recorder: rec, estado, chamadas: [] });
+  const chamar = (n: string, a: Record<string, unknown>) => (tools.find((t) => t.name === n) as unknown as { func: (a: unknown) => Promise<string> }).func({ ...a, leadId: CARTAO.leadId });
+  await dentro(async () => {
+    const hs = horariosDe(await chamar('consultar_horarios', { data: DIA }));
+    assert.equal(await aguardarMarcacaoDaIa('trace-agendado-1', { gracaMs: 1, limiteMs: 1 }), false, 'antes de marcar, não');
+    await chamar('cadastrar_paciente', { nome: 'Fulana de Tal', telefone: '63999990000', horarioEscolhido: `${DIA} ${hs[0]}` });
+    await chamar('agendar_consulta', { idClient: estado.idClient, data: DIA, hora: hs[0], diaConfirmado: true, formaPagamento: 'na_clinica' });
+    assert.equal(await aguardarMarcacaoDaIa('trace-agendado-1', { gracaMs: 1, limiteMs: 1 }), true, 'depois de marcar, sim');
+  });
+});
+
+test('a página diz o que a ferramenta RESPONDEU: recusada não aparece como feita', async () => {
+  prepararMundo();
+  const { chamar, chamadas } = ferramentas();
+  await dentro(async () => {
+    await chamar('remarcar_consulta', { data: DIA, hora: '09:00' }); // sem consulta marcada: a ferramenta recusa
+    await chamar('cancelar_consulta', { confirmado: true }); // idem
+    await chamar('confirmar_presenca', {});
+  });
+  assert.deepEqual(chamadas.map((c) => c.efetuada), [false, false, false]);
+  const frases = chamadas.map(descreverChamada);
+  assert.deepEqual(frases.map((f) => /recusou/.test(f)), [true, true, true]);
+  assert.ok(frases.every((f) => !/^(Remarcaria|Cancelaria|Confirmaria)/.test(f)), frases.join(' | '));
+  // ferramenta de cartão que recusa (etapa AGENDADO sem consulta) também
+  const estado = novoEstadoDoMundo();
+  const lista: ChamadaDaSimulacao[] = [];
+  const tools = simularFerramentas({ tools: [{ name: 'mover_etapa', func: async () => 'RECUSADO: a etapa AGENDADO só é gravada quando o sistema confirma uma consulta marcada' } as never, { name: 'aplicar_tag', func: async () => 'Etiqueta aplicada.' } as never], unit: unidade, recorder, estado, chamadas: lista });
+  await dentro(async () => {
+    for (const t of tools) await (t as unknown as { func: (a: unknown) => Promise<string> }).func({});
+  });
+  assert.deepEqual(lista.map((c) => c.efetuada), [false, true]);
+  assert.match(descreverChamada(lista[0]!), /^Tentou mover o cartão de etapa e a ferramenta recusou/);
+  assert.match(descreverChamada(lista[1]!), /^Poria uma etiqueta/);
+});
+
+test('o corte de sessões (200) tira a MENOS usada, nunca a conversa que está em andamento', async () => {
+  esquecerSessoes();
+  const vistos: Parameters<typeof grafoDeMentira>[1] = [];
+  const deps = { construirGrafo: grafoDeMentira('ok.', vistos) as never, agora: () => Date.now() };
+  await rodarSimulacaoDaClinica(unidade, falas('Oi'), { sessaoId: 'a-conversa-ativa-0' }, deps);
+  for (let i = 0; i < 205; i++) {
+    await rodarSimulacaoDaClinica(unidade, falas('Oi'), { sessaoId: `outra-conversa-${String(i).padStart(4, '0')}` }, deps);
+    // a conversa ativa fala de vez em quando
+    if (i % 50 === 49) {
+      const r = (await rodarSimulacaoDaClinica(unidade, falas('Oi', 'ok.', 'e agora?'), { sessaoId: 'a-conversa-ativa-0' }, deps)) as ResultadoDaSimulacao;
+      assert.equal(r.simulacao.continuouDaSessao, true, `a conversa ativa sobreviveu ao corte (i=${i})`);
+    }
+  }
+  const velha = (await rodarSimulacaoDaClinica(unidade, falas('Oi', 'ok.', 'x'), { sessaoId: 'outra-conversa-0000' }, deps)) as ResultadoDaSimulacao;
+  assert.equal(velha.simulacao.continuouDaSessao, false, 'a menos usada é que saiu');
+});
+
+test('Kommo simulado: o que não é MÉTODO do cliente não vira função (toJSON, inspect…)', async () => {
+  const comMetodos = criarKommoSimulado(new KommoClient({ subdomain: 'x', accessToken: 't' } as never, {} as never), CARTAO) as unknown as Record<string, unknown>;
+  for (const nome of ['propriedadeQueNaoExiste', 'toJSON', 'inspect', 'asymmetricMatch']) assert.equal(comMetodos[nome], undefined, nome);
+  assert.equal(typeof comMetodos.updateLeadName, 'function');
 });

@@ -91,7 +91,7 @@ test('conversa: com chave ligada e código certo roda o sandbox, sem leadId, e d
   assert.equal(chamadas.length, 1);
   assert.deepEqual(chamadas[0].messages, [{ role: 'user', content: 'Oi, quanto custa a consulta?' }]);
   // o prompt é o REAL da unidade: sem prompt de teste trocado, sem regra extra (isso é da prévia); só o gancho da trava de saída
-  assert.deepEqual(Object.keys(chamadas[0].opts as object), ['aoMontarPrompt']);
+  assert.deepEqual(Object.keys(chamadas[0].opts as object).sort(), ['aoMontarPrompt', 'sinal']);
   // o corpo não vaza a linha do tempo nem modelo/custo
   assert.deepEqual(Object.keys(r.body).sort(), ['acoes', 'reply', 'restantes']);
 });
@@ -275,6 +275,8 @@ test('a página: tem a aba de conversa, avisa que é teste, guarda o histórico 
   assert.doesNotThrow(() => new Function(script), 'o JavaScript da página tem erro de sintaxe');
   assert.ok(!script.includes('innerHTML'), 'fala de paciente só entra na tela por textContent');
   assert.ok(script.includes("'/conversa'") && script.includes("localStorage.setItem(KH,"));
+  // o id da conversa de teste vive na ABA: duas abas da mesma unidade não dividem o mundo simulado
+  assert.ok(script.includes('sessionStorage.setItem(KS,') && script.includes('sessaoId:sessaoId'));
   // as regex do script chegam inteiras (\\s no código-fonte vira \s na página)
   assert.ok(script.includes('/\\s+/g') && script.includes("'\\n'"), 'barra invertida do template comida');
   // o texto da conversa nunca vai para a URL

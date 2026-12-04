@@ -23,7 +23,7 @@ import { MAX_CARACTERES_DA_RESPOSTA } from '../lib/conversa-de-teste.js';
 import { rodarNaSimulacao, type EfeitoBloqueado } from './contexto.js';
 import { guardaInstalada } from './guarda-de-rede.js';
 import { entregaDaResposta, type EntregaSimulada } from './entrega.js';
-import { novoEstadoDoMundo, simularFerramentas, type ChamadaDaSimulacao, type EstadoDoMundoSimulado } from './ferramentas-simuladas.js';
+import { copiarEstadoDoMundo, novoEstadoDoMundo, restaurarEstadoDoMundo, simularFerramentas, type ChamadaDaSimulacao, type EstadoDoMundoSimulado } from './ferramentas-simuladas.js';
 import type { AmbienteDaSimulacao } from './ambiente.js';
 
 type Fala = { role: 'user' | 'assistant'; content: string };
@@ -76,6 +76,12 @@ export function chaveDaConversa(slug: string, falas: ReadonlyArray<Fala>): strin
   h.update(slug);
   for (const f of falas) h.update(`\u0000${f.role}\u0001${f.content.trim()}`);
   return h.digest('hex');
+}
+
+/** Guarda a sessão como a MAIS RECENTE (o `Map` mantém a ordem de inserção: quem sobra no corte de MAX_SESSOES é a menos usada, nunca a conversa ativa). */
+function guardarSessao(chave: string, sessao: Sessao): void {
+  sessoes.delete(chave);
+  sessoes.set(chave, sessao);
 }
 
 function limparSessoes(agora = Date.now()): void {
@@ -168,15 +174,18 @@ const depsReais: DependenciasDoTurno = { construirGrafo: buildAgentGraph, agora:
 export function descreverChamada(c: ChamadaDaSimulacao): string {
   const a = c.argumentos;
   if (c.erro) return `Chamou ${c.ferramenta} e a ferramenta deu erro (nada foi gravado)`;
+  if (c.ferramenta === 'consultar_horarios') return 'Consultou a agenda de verdade da unidade (só leitura, sem a conferência com a franquia que o atendimento faz)';
+  if (c.ferramenta === 'buscar_paciente') return 'Procurou o cadastro do paciente (a busca de teste nunca traz paciente de verdade)';
+  // a página diz o que a ferramenta RESPONDEU à Sofia: recusa não aparece como feita
+  if (c.efetuada === false) {
+    if (c.ferramenta === 'cancelar_consulta' && /^AINDA NÃO CANCELEI/.test(c.resultado)) return 'Pediu a confirmação do cancelamento ao paciente (nada foi cancelado)';
+    return `${TENTOU[c.ferramenta] ?? `Tentou usar ${c.ferramenta}`} e a ferramenta recusou (nada foi gravado)`;
+  }
   switch (c.ferramenta) {
-    case 'consultar_horarios':
-      return 'Consultou a agenda de verdade da unidade (só leitura, sem a conferência com a franquia que o atendimento faz)';
     case 'agendar_consulta':
-      return /^Consulta marcada para/.test(c.resultado) ? `Marcaria a consulta ${String(a.data ?? '')} ${String(a.hora ?? '')} (nada foi gravado)`.replace(/\s+/g, ' ') : 'Tentou marcar e a ferramenta recusou';
+      return `Marcaria a consulta ${String(a.data ?? '')} ${String(a.hora ?? '')} (nada foi gravado)`.replace(/\s+/g, ' ');
     case 'cadastrar_paciente':
-      return /^Cadastrado/.test(c.resultado) ? 'Cadastraria o paciente na franquia (nada foi gravado)' : 'Tentou cadastrar e a ferramenta recusou';
-    case 'buscar_paciente':
-      return 'Procurou o cadastro do paciente (a busca de teste nunca traz paciente de verdade)';
+      return 'Cadastraria o paciente na franquia (nada foi gravado)';
     case 'gerar_sinal_pix':
       return 'Geraria o Pix do sinal (link de exemplo, nada foi criado no Asaas)';
     case 'pausar_ia':
@@ -184,7 +193,7 @@ export function descreverChamada(c: ChamadaDaSimulacao): string {
     case 'remarcar_consulta':
       return 'Remarcaria a consulta (nada foi gravado)';
     case 'cancelar_consulta':
-      return /cancelada\./.test(c.resultado) ? 'Cancelaria a consulta (nada foi gravado)' : 'Pediu a confirmação do cancelamento';
+      return 'Cancelaria a consulta (nada foi gravado)';
     case 'confirmar_presenca':
       return 'Confirmaria a presença do paciente (nada foi gravado)';
     case 'mover_etapa':
@@ -200,6 +209,20 @@ export function descreverChamada(c: ChamadaDaSimulacao): string {
   }
 }
 
+const TENTOU: Record<string, string> = {
+  agendar_consulta: 'Tentou marcar a consulta',
+  cadastrar_paciente: 'Tentou cadastrar o paciente',
+  gerar_sinal_pix: 'Tentou gerar o Pix do sinal',
+  pausar_ia: 'Tentou pausar a IA',
+  remarcar_consulta: 'Tentou remarcar a consulta',
+  cancelar_consulta: 'Tentou cancelar a consulta',
+  confirmar_presenca: 'Tentou confirmar a presença',
+  mover_etapa: 'Tentou mover o cartão de etapa',
+  aplicar_tag: 'Tentou pôr uma etiqueta',
+  atualizar_titulo_lead: 'Tentou trocar o nome do cartão',
+  resumir_lead_para_sdr: 'Tentou deixar o resumo para a equipe',
+};
+
 /**
  * Roda UM turno. `historico` termina numa fala do paciente (é a ela que a Sofia responde) — como a página manda, e como `prepararHistorico` entrega.
  * Nunca lança por causa do modelo: a falha vira `{ ok:false }`, e o chamador devolve a resposta ao teto do dia.
@@ -207,7 +230,13 @@ export function descreverChamada(c: ChamadaDaSimulacao): string {
 export async function rodarSimulacaoDaClinica(
   unit: Unit,
   historico: ReadonlyArray<Fala>,
-  opcoes: { aoMontarPrompt?: (prompt: string) => void; pacienteMandouAudio?: boolean; sessaoId?: string } = {},
+  opcoes: {
+    aoMontarPrompt?: (prompt: string) => void;
+    pacienteMandouAudio?: boolean;
+    sessaoId?: string;
+    /** A página desistiu desta resposta (passou do prazo): o turno que terminar depois é DESFEITO — a clínica não viu aquela troca. */
+    sinal?: AbortSignal;
+  } = {},
   deps: DependenciasDoTurno = depsReais,
 ): Promise<ResultadoDaSimulacao | FalhaDaSimulacao> {
   const ultima = historico[historico.length - 1];
@@ -227,7 +256,8 @@ export async function rodarSimulacaoDaClinica(
     estado: novoEstadoDoMundo(),
     criadaEm: deps.agora(),
   };
-  if (guardada && !porId) sessoes.delete(chaveDeEntrada); // por falas a chave muda a cada turno; por id ela é a mesma, a sessão fica
+  if (guardada && !porId) sessoes.delete(chaveDeEntrada); // por falas a chave muda a cada turno
+  if (guardada && porId) guardarSessao(porId, guardada); // por id a chave é a mesma; só passa a ser a mais recente
 
   // entrada do grafo: a sessão só recebe a fala nova; sem sessão, o histórico inteiro é reencenado
   const injecao = detectarInjecao(ultima.content);
@@ -241,6 +271,18 @@ export async function rodarSimulacaoDaClinica(
   const recorder = new RastroDaSimulacao(traceId, unit.id);
   const chamadas: ChamadaDaSimulacao[] = [];
   const inicio = performance.now();
+  // o mundo simulado como a clínica o via ao começar este turno: se ela não vir a resposta (prazo, falha), ele volta a isto
+  const mundoAntes = copiarEstadoDoMundo(sessao.estado);
+  /** O turno não chegou à clínica: volta o mundo, joga fora a thread (pode estar pela metade) e reencena o histórico na próxima fala. */
+  const desfazerTurno = () => {
+    restaurarEstadoDoMundo(sessao.estado, mundoAntes);
+    if (!guardada) return; // conversa nova: não há o que a clínica já tenha visto
+    sessao.saver = new MemorySaver();
+    sessao.thread = `simulacao:${unit.slug}:${randomUUID()}`;
+    sessao.reencenar = true;
+    sessao.criadaEm = deps.agora();
+    guardarSessao(chaveDeEntrada, sessao);
+  };
 
   try {
     const saida = await rodarNaSimulacao(traceId, { leadId: sessao.leadId, nome: 'Paciente do simulador' }, async (contexto) => {
@@ -257,20 +299,25 @@ export async function rodarSimulacaoDaClinica(
       return { resultado, contexto };
     });
 
+    // a página já respondeu 504 e descartou a fala: este turno não aconteceu para a clínica
+    if (opcoes.sinal?.aborted) desfazerTurno();
+
     const decisao = String((saida.resultado as { decision?: string | null }).decision ?? '').trim();
     const entrega = entregaDaResposta(decisao, unit, { pacienteMandouAudio: opcoes.pacienteMandouAudio });
 
     // a sessão segue sob a chave do que a página vai reenviar: as falas até aqui + a resposta, como `prepararHistorico` as guarda
-    sessao.reencenar = false;
-    sessao.criadaEm = deps.agora();
     const enviada = entrega.texto.trim().slice(0, MAX_CARACTERES_DA_RESPOSTA);
-    if (porId) {
-      // por id a sessão vive até a página recomeçar: histórico cortado ou resposta trocada pela neutra não a perdem
-      sessoes.set(porId, sessao);
-      limparSessoes(deps.agora());
-    } else if (enviada) {
-      sessoes.set(chaveDaConversa(unit.slug, [...historico, { role: 'assistant', content: enviada }]), sessao);
-      limparSessoes(deps.agora());
+    if (!opcoes.sinal?.aborted) {
+      sessao.reencenar = false;
+      sessao.criadaEm = deps.agora();
+      if (porId) {
+        // por id a sessão vive até a página recomeçar: histórico cortado ou resposta trocada pela neutra não a perdem
+        guardarSessao(porId, sessao);
+        limparSessoes(deps.agora());
+      } else if (enviada) {
+        guardarSessao(chaveDaConversa(unit.slug, [...historico, { role: 'assistant', content: enviada }]), sessao);
+        limparSessoes(deps.agora());
+      }
     }
 
     const reescritas = reescritasDosPassos(recorder.passos);
@@ -301,15 +348,9 @@ export async function rodarSimulacaoDaClinica(
       },
     };
   } catch (err) {
-    // o turno falhou no meio (modelo caiu, prazo): a thread pode estar pela metade, mas o mundo simulado não. A página reenvia as mesmas falas, e a
-    // sessão volta sob essa chave com thread nova — a consulta marcada e o cadastro de teste não somem.
-    if (guardada) {
-      sessao.saver = new MemorySaver();
-      sessao.thread = `simulacao:${unit.slug}:${randomUUID()}`;
-      sessao.reencenar = true;
-      sessao.criadaEm = deps.agora();
-      sessoes.set(chaveDeEntrada, sessao);
-    }
+    // o turno falhou no meio (modelo caiu): a clínica não viu esta troca. O mundo volta ao que ela via, a thread (pode estar pela metade) é descartada
+    // e a sessão segue, com o histórico reencenado na próxima fala — a consulta marcada ANTES deste turno não some.
+    desfazerTurno();
     logger.error({ err: String(err), unit: unit.slug }, 'simulador da clínica: o turno falhou');
     return { ok: false, status: 500, error: 'simulacao_falhou', message: err instanceof Error ? err.message : String(err) };
   }
