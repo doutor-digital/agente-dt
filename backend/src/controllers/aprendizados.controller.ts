@@ -271,7 +271,7 @@ export function criarConversaHandler(rodar: RodarTeste) {
         prazo = setTimeout(() => ok('prazo'), PRAZO_MS);
       });
       vagaComAChamada = true;
-      const trabalho = (async () => rodar(unit, historico.messages, { aoMontarPrompt: (p) => (promptCompleto = p), pacienteMandouAudio: parsed.data.pacienteMandouAudio }))().finally(liberar);
+      const trabalho = (async () => rodar(unit, historico.messages, { aoMontarPrompt: (p) => (promptCompleto = p), ...(parsed.data.pacienteMandouAudio !== undefined ? { pacienteMandouAudio: parsed.data.pacienteMandouAudio } : {}) }))().finally(liberar);
       const r = await Promise.race([trabalho, estourou]);
       if (r === 'prazo') {
         // a chamada pode terminar e custar: não devolve a resposta ao teto
