@@ -58,7 +58,9 @@ test('responde o plano na hora, mas não emenda o valor: primeiro a dor', () => 
 });
 
 test('reembolso só depois do valor', () => {
-  assert.match(regraDoPlano, /reembolso[\s\S]*DEPOIS do valor/);
+  // 04/12: recibo/nota/parecer/reembolso só se as fontes da unidade disserem que emite, e então depois do valor, nunca como exemplo copiável
+  assert.match(regraDoPlano, /RECIBO, NOTA FISCAL, PARECER E REEMBOLSO: só fale disso se as suas fontes disserem[\s\S]*depois\s+do valor/);
+  assert.doesNotMatch(regraDoPlano, /A gente emite recibo/);
 });
 
 test('a ordem antiga de voltar ao valor com PIX não volta', () => {
@@ -88,9 +90,10 @@ test('depois da dor: valor (com carteirinha, se houver) → recibo → oferta de
   assert.ok(depois.length > 0, 'o segundo passo sumiu');
   const iValor = depois.indexOf('o valor inteiro');
   const iCarteirinha = depois.indexOf('carteirinha');
-  const iRecibo = depois.indexOf('o recibo para pedir reembolso');
   const iLigacao = depois.indexOf('ofereça uma ligação da equipe');
-  assert.ok(iValor >= 0 && iCarteirinha > iValor && iRecibo > iCarteirinha && iLigacao > iRecibo, 'ordem: valor, carteirinha, recibo, ligação');
+  // 04/12: o recibo deixou de ser um PASSO (a Sofia o prometia onde a unidade não emite, ex. Taubaté): virou parágrafo condicionado às fontes
+  assert.ok(iValor >= 0 && iCarteirinha > iValor && iLigacao > iCarteirinha, 'ordem: valor, carteirinha, ligação');
+  assert.doesNotMatch(depois.slice(0, iLigacao + 120), /o recibo para pedir reembolso/);
   assert.match(depois, /criar_tarefa/);
   assert.match(depois, /ofereça o horário da consulta/);
 });

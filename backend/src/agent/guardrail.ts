@@ -12,6 +12,8 @@ import { ehClinicaParaSinalDeAlerta } from './sinal-de-alerta.js';
 import { sobrouVenda } from './venda-em-alerta.js';
 import { unidadeSemAntecipado } from './pagamento-da-unidade.js';
 import { semOAntecipadoNaSaida } from './sem-antecipado-saida.js';
+import { semPromessaDeReembolso, unidadeNaoOfereceReciboOuNota, UNIDADES_SEM_TRAVA_DE_REEMBOLSO } from './sem-promessa-de-reembolso.js';
+import { falaDeConvenio } from './convenio-no-turno.js';
 import { posicoesDeValorDoPaciente, posicoesDeValorNegado } from './valor-do-paciente.js';
 import { corrigirRestoDoSinal, ehTotalComSinal, type PrecosComSinal } from './total-com-sinal.js';
 
@@ -372,6 +374,18 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
     if (semAnt.removidas.length > 0) triggered.push('sem_antecipado:frases:' + semAnt.removidas.length);
     if (semAnt.botoesRemovidos || semAnt.removidas.length > 0) {
       texto = semAnt.texto;
+      reescreveu = true;
+    }
+  }
+
+  // Promessa de recibo / nota fiscal / parecer / reembolso que a unidade NÃO oferece (Taubaté 04/12: 7 em 20 respostas sobre convênio; Araguaína 2 em 10):
+  // a frase, a oração ou o trecho «com direito a nota fiscal e parecer» sai e o valor fica — ver sem-promessa-de-reembolso.ts. Caxias e Petrópolis
+  // ficam de fora: lá a nota fiscal vem de regra ensinada (`unit_lessons`), que o guardrail não lê.
+  if (ehClinicaParaSinalDeAlerta(unit) && !UNIDADES_SEM_TRAVA_DE_REEMBOLSO.includes(unit.slug) && unidadeNaoOfereceReciboOuNota(unit)) {
+    const semPromessa = semPromessaDeReembolso(texto, { contextoDeConvenio: (contexto.mensagensDoPaciente ?? []).slice(-3).some(falaDeConvenio) });
+    if (semPromessa.removidas.length > 0) {
+      triggered.push('sem_promessa_de_reembolso:' + semPromessa.removidas.length);
+      texto = semPromessa.texto;
       reescreveu = true;
     }
   }
