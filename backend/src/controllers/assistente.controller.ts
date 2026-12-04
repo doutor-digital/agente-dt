@@ -11,7 +11,7 @@
  * vem da caixa da conversa (`CAIXAS_REGUA`), nunca do pedido. Teto de chamadas ao modelo por pessoa por dia, em memória.
  * Desligada por padrão: só vale para as unidades de `CHATWOOT_ASSISTENTE_SLUGS` (lista separada por vírgula, ou `*`).
  */
-import { conversaDaPausaDeRaw, estadoDaPausa, pausar, portaDaPausaDoChatwoot, reativar } from '../lib/chatwoot-pausa.js';
+import { conversaDaPausaDeRaw, estadoDaPausa, ETIQUETA_PAUSA, pausar, portaDaPausaDoChatwoot, reativar } from '../lib/chatwoot-pausa.js';
 import { porQueASofiaFicaCalada } from '../lib/chatwoot-sofia-responde.js';
 import { avaliacaoMuda, bancoDeAvaliacoes, ehNota, limparTextoDaAvaliacao } from '../lib/sofia-avaliacoes.js';
 import type { Request, Response } from 'express';
@@ -52,7 +52,7 @@ import {
 
 export interface PortaDeLeitura {
   /** A conversa e a caixa dela. LANÇA (com `status`) se o Chatwoot recusar: ela não vê esta conversa. */
-  conversa(id: number): Promise<{ lida: ConversaLida; caixa: number | null; /** a conversa como o Chatwoot mandou (para quem precisa de mais campos sem ler de novo) */ bruta?: unknown }>;
+  conversa(id: number): Promise<{ lida: ConversaLida; caixa: number | null; /** a conversa como o Chatwoot mandou (para quem precisa de mais campos sem ler de novo) */ bruta: unknown }>;
   /** As mensagens da conversa (payload cru do Chatwoot). */
   mensagens(id: number): Promise<unknown>;
   /** Os ids das caixas que ELA vê. */
@@ -511,7 +511,15 @@ export async function assistentePausaAcaoHandler(req: Request, res: Response): P
         : await reativar(r.conversa, r.a.nome, r.porta);
   } catch (e) {
     logger.warn({ err: String(e), conversa: r.conversa, acao }, 'assistente: pausa da IA falhou');
-    res.status(502).json({ error: 'não consegui mudar a pausa agora' });
+    // a escrita pode ter ficado pela metade (a etiqueta entrou e a atribuição falhou): se a conversa já está como a pessoa pediu, a tela diz «pode ter pausado», não «não consegui»
+    let ficouPelaMetade = false;
+    try {
+      const depois = estadoDaPausa(await r.porta.conversa(r.conversa)).pausada;
+      ficouPelaMetade = acao === 'pausar' ? depois : depois === false && r.lida.etiquetas.includes(ETIQUETA_PAUSA);
+    } catch {
+      /* sem leitura: segue como falha simples */
+    }
+    res.status(502).json(ficouPelaMetade ? { error: 'a pausa foi pedida, mas não consegui terminar', feito: true } : { error: 'não consegui mudar a pausa agora' });
     return;
   }
   logger.info({ conversa: r.conversa, acao, feito, quem: r.a.id }, 'assistente: pausa da IA');

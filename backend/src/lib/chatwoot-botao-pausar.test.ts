@@ -141,7 +141,8 @@ test('a faixa verde só vale quando a Sofia responderia de verdade: calada = fai
   assert.ok(js.includes("est.calada ? 'calada'"), 'modo próprio (cinza)');
   assert.ok(js.includes('[data-dd-pausar="calada"]') || js.includes('\'="calada"]\''), 'a cor cinza existe');
   // grupo e contato interno: nenhuma faixa
-  assert.ok(js.includes("est.calada.motivo === 'grupo' || est.calada.motivo === 'interno'") && js.includes('!(est.calada &&'), 'grupo/interno: sem faixa');
+  assert.ok(js.includes("est.calada.motivo === 'grupo' || est.calada.motivo === 'interno'") && js.includes('j.sofia !== false && !semFaixa'), 'grupo/interno: sem faixa');
+  assert.ok(js.includes('if (semFaixa && j.pausada) { est.calada = null; semFaixa = false; }'), 'grupo/interno já pausado à mão: a faixa laranja fica (dá para devolver)');
   // só a ramificação «ativa» (verde) tem o botão «Pausar a Sofia»; a calada só pode ter «Devolver»
   const iCalada = js.indexOf('} else if (est.calada) {');
   const iPausada = js.indexOf('} else if (est.pausada) {', iCalada);
@@ -173,6 +174,7 @@ test('releitura falhou depois de gravar: «Pode ter pausado — confira em algun
   assert.ok(js.includes('er.talvez = !!(j && j.feito)'), 'o servidor diz que gravou e só não conferiu');
   assert.ok(js.includes('if (est.talvez) setTimeout(function(){ est.ultima = 0; agendar(); }, 4000);'), 'confere de novo em poucos segundos');
   assert.ok(js.includes('Não consegui pausar agora. Tente de novo ou chame o suporte.'));
+  assert.ok(js.includes('var ate = est.avisoAte = Date.now() + 9000; setTimeout(function(){ if (est.avisoAte === ate)'), 'o aviso velho não apaga o aviso novo');
 });
 
 test('cores: verde na ativa, laranja na pausada; botão grande; resposta imediata ao clique (sem o freio de 400 ms) e sem recarregar a página', () => {

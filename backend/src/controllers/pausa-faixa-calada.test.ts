@@ -217,3 +217,22 @@ test('POST: falha ANTES de gravar nada → 502 sem `feito` (aí sim «não conse
     terminar();
   }
 });
+
+test('POST: a etiqueta entrou e a atribuição falhou (pela metade) → 502 com feito: true («pode ter pausado»)', async () => {
+  preparar({ ...conversa(), meta: { sender: { name: 'Maria', phone_number: '+5594999990000' }, assignee: { id: 9 } } }); // de outra atendente: pausar reatribui a quem clicou
+  const antes = globalThis.fetch;
+  globalThis.fetch = (async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    if (init?.method === 'POST' && /\/assignments/.test(String(url))) return new Response('{}', { status: 500 });
+    return antes(url, init);
+  }) as typeof fetch;
+  try {
+    const r = resp();
+    await assistentePausaAcaoHandler(req({ body: { conversa: 31, acao: 'pausar' } }), asRes(r));
+    assert.equal(r.codigo, 502);
+    assert.equal(r.corpo.feito, true);
+    assert.ok(cw.escritas.includes('/labels'));
+  } finally {
+    globalThis.fetch = antes;
+    terminar();
+  }
+});

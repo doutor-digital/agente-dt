@@ -13,7 +13,7 @@
  * pausa e a conversa passa a ser de quem clicou (por isso a faixa pergunta antes). Devolver tira a pausa. A leitura do estado roda ao abrir a
  * conversa e, com a aba à vista, de novo quando já passaram 90 s da última (o relógio bate a cada 30 s).
  *
- * A faixa VERDE só aparece quando a Sofia responderia de verdade. O servidor manda `calada` (chatwoot-sofia-responde.ts: as mesmas regras da própria Sofia):
+ * A faixa VERDE só aparece quando nada do que o CRM enxerga cala a Sofia (o que só o Kommo sabe, como cartão ativo lá, a faixa não vê). O servidor manda `calada` (chatwoot-sofia-responde.ts: as mesmas regras da própria Sofia):
  * paciente em tratamento, conversa passada para a equipe, clínica pausada, fora do horário dela, sem telefone... Aí a faixa fica CINZA, diz o motivo em português
  * simples e não oferece «Pausar» (não há o que pausar); grupo e contato interno ficam sem faixa.
  *
@@ -124,7 +124,7 @@ const PAUSAR_JS = String.raw`(function(){
         if (est.chave !== conta + '/' + id) return;
         if (r.status === 422) { est.pronto = true; est.aplicavel = false; return; } // conversa de caixa sem Sofia: definitivo, não volta a perguntar (volta ao trocar de conversa)
         if (!r.ok) throw new Error('pausa ' + r.status); // login que girou, permissão passageira, servidor: tenta de novo mais tarde (e a faixa que já está na tela fica)
-        return r.json().then(function(j){ if (est.chave !== conta + '/' + id || est.ocupado || g !== est.geracao) return; est.pronto = true; est.calada = j && j.calada && typeof j.calada.motivo === 'string' ? j.calada : null; est.aplicavel = !!j && typeof j.pausada === 'boolean' && j.sofia !== false && !(est.calada && (est.calada.motivo === 'grupo' || est.calada.motivo === 'interno')); est.pausada = !!(j && j.pausada); est.por = j && j.por ? String(j.por) : null; est.em = j && j.em ? String(j.em) : null; est.resolvida = !!(j && j.resolvida); });
+        return r.json().then(function(j){ if (est.chave !== conta + '/' + id || est.ocupado || g !== est.geracao) return; est.pronto = true; est.calada = j && j.calada && typeof j.calada.motivo === 'string' ? j.calada : null; var semFaixa = !!(est.calada && (est.calada.motivo === 'grupo' || est.calada.motivo === 'interno')); if (semFaixa && j.pausada) { est.calada = null; semFaixa = false; } est.aplicavel = !!j && typeof j.pausada === 'boolean' && j.sofia !== false && !semFaixa; est.pausada = !!(j && j.pausada); est.por = j && j.por ? String(j.por) : null; est.em = j && j.em ? String(j.em) : null; est.resolvida = !!(j && j.resolvida); });
       })
       .catch(function(){ est.retry = Date.now() + 120000; })
       .then(function(){ est.buscando = false; agendar(); });
@@ -145,7 +145,7 @@ const PAUSAR_JS = String.raw`(function(){
       })
       .catch(function(e){
         if (est.chave !== conta + '/' + id) return;
-        est.erro = queria === 'pausar' ? 'pausar' : 'devolver'; est.talvez = !!(e && e.talvez); est.avisoAte = Date.now() + 9000; setTimeout(function(){ est.erro = ''; est.talvez = false; agora(); }, 9100);
+        est.erro = queria === 'pausar' ? 'pausar' : 'devolver'; est.talvez = !!(e && e.talvez); var ate = est.avisoAte = Date.now() + 9000; setTimeout(function(){ if (est.avisoAte === ate) { est.erro = ''; est.talvez = false; agora(); } }, 9100);
         if (est.talvez) setTimeout(function(){ est.ultima = 0; agendar(); }, 4000); // confere de novo em alguns segundos
       })
       .then(function(){ est.ocupado = false; est.geracao++; est.ultima = Date.now(); agora(); });
