@@ -13,6 +13,8 @@ import {
   roteiroDeConversaDaUnidade,
   roteiroDeConversaLigado,
 } from './roteiro-de-conversa.js';
+import { blocoDaEtapa, calcularEtapa, textoDaEtapaNoPrompt, type EntradaDaEtapa, type MensagemSimples } from './etapa-da-conversa.js';
+import { readFileSync } from 'node:fs';
 import { AUTOMACOES, verificarCatalogo } from '../lib/automacoes.js';
 import { _esquecerOBancoParaTeste, _semearParaTeste } from '../lib/automacoes-estado.js';
 
@@ -98,9 +100,9 @@ test('INFORMAÇÃO INTACTA: o bloco não traz valor, hora, endereço nem link; t
 test('o bloco diz que fato (valor, sinal, convênio, endereço, profissional, regra clínica) NÃO muda e que a segurança segue inteira', () => {
   const b = renderRoteiroDeConversa();
   assert.match(b, /NÃO vale sobre FATO/);
-  assert.match(b, /valor da consulta, o sinal e a forma de pagar, o convênio, o endereço, o horário de funcionamento, o profissional, as regras clínicas e a <sinal_de_alerta>/);
+  assert.match(b, /valor da consulta \(.*?\), o sinal e a forma de pagar, o convênio, o endereço, o horário de funcionamento, o profissional, as regras clínicas e a <sinal_de_alerta>/);
   assert.match(b, /Nunca invente, arredonde, dê desconto/);
-  assert.match(b, /As perguntas que a unidade EXIGE antes de marcar \(cidade, convênio, <falta_para_agendar>, segurança clínica\) continuam/);
+  assert.match(b, /As perguntas que a unidade EXIGE antes de marcar \(cidade, convênio, o que a lista <falta_para_agendar> pede, segurança clínica\) continuam/);
   assert.match(b, /menos que <conversa_direta>/);
   assert.match(b, /Não diga que deixou nada reservado/);
   assert.doesNotMatch(b, /diagnostic|cura\b|garant/i, 'nada de promessa clínica no roteiro');
@@ -111,9 +113,9 @@ test('o roteiro tem os sete passos, na ordem, e a regra «valor e horário nunca
   const ordem = ['1. ABERTURA', '2. DOR', '3. VALOR E HORÁRIOS JUNTOS', '4. HORÁRIOS', '5. OBJEÇÕES', '6. FECHAMENTO', '7. RETOMADA'].map((s) => b.indexOf(s));
   assert.ok(ordem.every((i) => i >= 0), 'todos os passos existem');
   assert.deepEqual([...ordem].sort((a, c) => a - c), ordem, 'na ordem');
-  assert.match(b, /O valor nunca vai sozinho e o horário nunca vai sem o valor/);
+  assert.match(b, /o valor nunca vai sozinho e o horário nunca vai sem o valor/);
   assert.match(b, /nunca "manhã ou tarde\?"/);
-  assert.match(b, /o valor da consulta é a PRIMEIRA frase da resposta/);
+  assert.match(b, /o valor é a PRIMEIRA frase da resposta/);
 });
 
 test('ligada junto de <conversa_direta>: o roteiro vem ANTES (o que está por último pesa mais) e o próprio texto manda a conversa direta valer mais', () => {
@@ -141,12 +143,12 @@ test('unidade SEM agenda integrada não recebe: o roteiro manda oferecer horári
 
 test('as perguntas obrigatórias da unidade e a de sinal de alerta vêm ANTES do valor + horários; marcador {…} nunca vai ao paciente', () => {
   const b = renderRoteiroDeConversa();
-  assert.match(b, /\(cidade, convênio, <falta_para_agendar>, segurança clínica\) continuam e vêm ANTES do passo 3/);
+  assert.match(b, /\(cidade, convênio, o que a lista <falta_para_agendar> pede, segurança clínica\) continuam e vêm ANTES do passo 3/);
   assert.match(b, /A pergunta de sinal de alerta da unidade, quando ela existe, continua e vem antes dos horários/);
   assert.match(b, /Chave \{entre chaves\} NUNCA aparece na mensagem ao paciente \(nem com o nome dele dentro\)/);
   assert.doesNotMatch(b, /\{nome\}|\{tempo\}|\{onde\}/, 'sem marcador de dado do paciente: o modelo copiava «{Fulano}»');
-  assert.match(b, /mais que o «só consulte a agenda quando ele pedir» e o «não solte o valor antes da queixa»/, 'vence essas duas linhas, só nas etapas acolher, qualificar e oferecer');
-  assert.match(b, /chama consultar_horarios por iniciativa sua/);
+  assert.match(b, /mais que o «só consulte a agenda quando ele pedir», o «não solte o valor antes da queixa» e o «não ofereça dia nem horário ainda» do <etapa_da_conversa>/, 'vence essas duas linhas, só nas etapas acolher, qualificar e oferecer');
+  assert.match(b, /Chame consultar_horarios por iniciativa sua/);
   assert.match(b, /confirmação do agendamento e os modelos de mensagem fixos da unidade ficam como a unidade os escreveu/);
 });
 
@@ -191,7 +193,7 @@ test('o roteiro só vale para quem ainda não tem consulta: em agendado, pagar, 
   assert.match(b, /Em agendado, pagar, paciente e pós-consulta \(ou se ele já tem consulta marcada\), o roteiro NÃO vale/);
   assert.match(b, /Depois de agendar_consulta dar certo, nunca "a secretária vai confirmar"/);
   assert.match(b, /Se a agenda estiver pausada ou desconectada, ou se a etapa mandar a equipe conferir \(comprovante\)/);
-  assert.match(b, /Se ainda falta uma pergunta exigida \(cidade, convênio, sinal de alerta\), o valor vai em UMA frase/);
+  assert.match(b, /ÚNICA exceção: ainda falta uma pergunta exigida[\s\S]*valor[\s\S]*em UMA frase/);
   assert.match(b, /o valor sai COMPLETO \(sinal, antecipado, abatimento\)/);
   assert.match(b, /\(salvo <conversa_direta> mandar não perguntar\)/);
 });
@@ -204,4 +206,74 @@ test('catálogo: nasce desligada, sem modo seco, recusa Caxias e Petrópolis e o
   assert.equal(a.temSeco, false);
   assert.deepEqual([...(a.foraDasUnidades ?? [])].sort(), ['doutor-hernia-caxias', 'doutor-hernia-petropolis']);
   assert.deepEqual(verificarCatalogo(), []);
+});
+
+// ── senior 04/12: etapa-no-estado, oferta da campanha, passo 3 ─────────────────────────────────────────────────────────
+const AGORA = new Date('2026-12-03T15:00:00Z');
+const Hh = (texto: string): MensagemSimples => ({ tipo: 'human', texto });
+const Aa = (texto: string): MensagemSimples => ({ tipo: 'ai', texto });
+const entradaEtapa = (mensagens: MensagemSimples[]): EntradaDaEtapa => ({ mensagens, consultaDeHorarios: null, agora: AGORA, agoraLocal: '2026-12-03T12:00', cartao: null, consultaMarcada: null });
+
+test('as DUAS chaves ligadas (roteiro + etapa-no-estado): o fim do prompt não manda o contrário do roteiro', () => {
+  const u = unidade('doutor-hernia-taubate');
+  const acolher = calcularEtapa(entradaEtapa([Hh('oi, quero marcar')]));
+  const qualificar = calcularEtapa(entradaEtapa([Hh('oi'), Aa('Oi! O que você sente?'), Hh('dor no pescoço')]));
+  assert.equal(acolher.etapa, 'acolher');
+  assert.equal(qualificar.etapa, 'qualificar');
+  const ligado = roteiroDeConversaDaUnidade(u, { ROTEIRO_CONVERSAO_SLUGS: 'doutor-hernia-taubate' } as NodeJS.ProcessEnv) !== '';
+  assert.equal(ligado, true);
+  const prompt = comChave('doutor-hernia-taubate', () => composeSystemPrompt({ unit: u }));
+  for (const r of [acolher, qualificar]) {
+    const fim = textoDaEtapaNoPrompt(r, 'lead-1', { situacao: 'desconhecida' }, ligado);
+    const tudo = `${prompt}\n\n${fim}`;
+    assert.match(tudo, /<roteiro_de_conversa>/);
+    assert.match(fim, /<roteiro_de_conversa>/, 'o fim do prompt aponta para o roteiro');
+    assert.doesNotMatch(fim, /Não ofereça dia nem horário ainda/);
+    assert.doesNotMatch(fim, /Quando o paciente quiser marcar/);
+    assert.doesNotMatch(fim, /<exemplos_desta_etapa>/, 'os exemplos de acolher/qualificar (pedir o nome, «quer que eu veja os horários?») saem');
+    assert.match(fim, /consultar_horarios/, 'a regra de nunca falar de horário sem consultar a agenda fica');
+  }
+  // a precedência do roteiro NOMEIA o bloco da etapa
+  assert.match(renderRoteiroDeConversa(), /<etapa_da_conversa>/);
+});
+
+test('roteiro desligado: o bloco da etapa e os exemplos ficam como eram (nenhuma mudança sem a chave)', () => {
+  const acolher = calcularEtapa(entradaEtapa([Hh('oi, quero marcar')]));
+  assert.equal(textoDaEtapaNoPrompt(acolher, 'lead-1'), textoDaEtapaNoPrompt(acolher, 'lead-1', { situacao: 'desconhecida' }, false));
+  assert.match(blocoDaEtapa(acolher), /Não ofereça dia nem horário ainda/);
+  assert.match(textoDaEtapaNoPrompt(acolher, 'lead-1'), /<exemplos_desta_etapa>/);
+  // etapas que o roteiro não governa não mudam nem com ele ligado
+  const oferecer = calcularEtapa({ ...entradaEtapa([Hh('x'), { tipo: 'tool', nome: 'consultar_horarios', texto: 'Horários CONFIRMADOS com a clínica em quinta (2026-12-10): 09:00, 10:30.' }, Aa('Quinta 09:00 ou 10:30?'), Hh('e o valor?')]), consultaDeHorarios: { em: new Date(AGORA.getTime() - 3_600_000).toISOString(), horarios: ['2026-12-10 09:00', '2026-12-10 10:30'] } });
+  assert.equal(textoDaEtapaNoPrompt(oferecer, 'lead-1', { situacao: 'desconhecida' }, true), textoDaEtapaNoPrompt(oferecer, 'lead-1', { situacao: 'desconhecida' }, false));
+});
+
+test('o graph passa a chave do roteiro ao texto da etapa (a fiação existe)', () => {
+  const g = readFileSync(new URL('./graph.ts', import.meta.url), 'utf8');
+  assert.match(g, /textoDaEtapa = textoDaEtapaNoPrompt\(.*roteiroDeConversaDaUnidade\(unit\) !== ''\);/);
+});
+
+test('lead de disparo com preço de campanha: o roteiro NÃO manda o preço cheio nem proíbe «valor menor»; a oferta vigente é fonte do valor', () => {
+  const u = unidade('doutor-hernia-taubate');
+  const oferta = { campanha: 'Resgate dez', oferta: 'Consulta de avaliação por R$ 99 até 20/12.', enviadoEm: new Date(), textoEnviado: 'Oi! Consulta por R$ 99.' };
+  const p = comChave('doutor-hernia-taubate', () => composeSystemPrompt({ unit: u, ofertaDaCampanha: oferta }));
+  assert.match(p, /<oferta_da_campanha>\nELE RECEBEU/);
+  assert.match(p, /R\$ 99/);
+  const r = renderRoteiroDeConversa();
+  assert.match(r, /<oferta_da_campanha>/, 'nomeada como fonte do valor');
+  assert.doesNotMatch(r, /sem valor menor do que o da unidade/);
+  assert.match(r, /se há oferta de campanha vigente, o valor é o dela/);
+  assert.ok(p.includes(r), 'o roteiro está no mesmo prompt da oferta');
+  // sem campanha: o prompt não ganha o bloco da oferta
+  assert.doesNotMatch(comChave('doutor-hernia-taubate', () => composeSystemPrompt({ unit: u })), /<oferta_da_campanha>\nELE RECEBEU/);
+});
+
+test('passo 3 tem UMA regra só, com a exceção das perguntas exigidas dentro dela', () => {
+  const r = renderRoteiroDeConversa();
+  const passo3 = r.slice(r.indexOf('3. VALOR E HORÁRIOS JUNTOS.'), r.indexOf('4. HORÁRIOS.'));
+  assert.match(passo3, /MESMA mensagem/);
+  assert.match(passo3, /ÚNICA exceção/);
+  assert.equal((passo3.match(/ÚNICA exceção/g) ?? []).length, 1);
+  assert.doesNotMatch(passo3, /Se ele perguntou o preço, em qualquer momento/);
+  // com <conversa_direta> ligada o próprio texto diz que ela dispensa as perguntas exigidas
+  assert.match(r, /só a <conversa_direta> pode dispensá-las/);
 });
