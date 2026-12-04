@@ -11,7 +11,7 @@
  * NÃO é uma pausa nova: usa a que já existe (`chatwoot-pausa.ts`, etiqueta `ia-pausada`) pelos MESMOS endpoints do painel
  * (`GET/POST /api/public/assistente/pausa`, com o login de quem clicou: a atribuição e a nota saem no nome dela). Pausar faz o que o painel faz:
  * pausa e a conversa passa a ser de quem clicou (por isso a faixa pergunta antes). Devolver tira a pausa. A leitura do estado roda ao abrir a
- * conversa e a cada 90 s com a aba à vista.
+ * conversa e, com a aba à vista, de novo quando já passaram 90 s da última (o relógio bate a cada 30 s).
  *
  * Só aparece onde há Sofia: o servidor responde 422 para conversa de caixa sem IA (histórico, API de treinamento) e `sofia: false` para unidade com a
  * Sofia do CRM desligada (`chatwoot-ia`), e aí a faixa não é criada. Conta sem nenhuma caixa de IA nunca vê nada. Só visual no navegador: nada é gravado sem o clique.
@@ -27,7 +27,7 @@ export const botaoPausarLigado = (env: NodeJS.ProcessEnv = process.env): boolean
 const PAUSAR_JS = String.raw`(function(){
   if (window.top !== window || window.__botaoPausarDD) return; window.__botaoPausarDD = 1;
   var AGENTE = __AGENTE__, BARRA = 'data-dd-pausar', ESTILO = 'data-dd-pausar-estilo';
-  var est = { chave: null, pronto: false, aplicavel: false, pausada: false, por: null, em: null, buscando: false, ultima: 0, ocupado: false, confirmando: false, erro: '', aviso: '', avisoAte: 0, retry: 0 };
+  var est = { chave: null, pronto: false, aplicavel: false, pausada: false, por: null, em: null, resolvida: false, geracao: 0, buscando: false, ultima: 0, ocupado: false, confirmando: false, erro: '', aviso: '', avisoAte: 0, retry: 0 };
   var espera = null;
 
   function sessao(){
@@ -55,7 +55,8 @@ const PAUSAR_JS = String.raw`(function(){
   function detalhePausada(){
     var q = quando(est.em), por = est.por;
     var quem = !por ? 'Pausada' : por === 'celular' ? 'Pausada porque a clínica respondeu pelo celular' : 'Pausada por ' + por;
-    return quem + (q ? ' ' + q : '') + '. Ela volta sozinha quando você clicar em «Resolver» nesta conversa.';
+    // a volta sozinha é a regra do servidor: a conversa MUDAR para resolvida. Se já está resolvida, clicar em «Resolver» não existe: manda devolver à mão
+    return quem + (q ? ' ' + q : '') + (est.resolvida ? '. Esta conversa já está resolvida: clique em «Devolver para a Sofia» quando quiser que ela volte.' : '. Ela volta sozinha quando você clicar em «Resolver» nesta conversa.');
   }
 
   function css(){
@@ -94,33 +95,34 @@ const PAUSAR_JS = String.raw`(function(){
 
   // o estado da pausa desta conversa, do servidor (o mesmo do painel da assistente). 422/404: conversa sem Sofia, não volta a perguntar; erro de rede: tenta de novo em 1 min
   function ler(id, conta, s){
+    var g = est.geracao; // um clique que termina enquanto esta leitura está na rua deixa a resposta dela velha: descarta
     est.buscando = true; est.ultima = Date.now();
     fetch(AGENTE + '/api/public/assistente/pausa?conversa=' + id + '&conta=' + conta, { headers: cabecalhos(s, false) })
       .then(function(r){
         if (est.chave !== conta + '/' + id) return;
-        if (r.status === 422 || r.status === 404 || r.status === 403 || r.status === 401 || r.status === 400) { est.pronto = true; est.aplicavel = false; return; } // sem Sofia, sem acesso, sessão vencida ou conta inválida: não insiste (volta ao trocar de conversa)
-        if (!r.ok) throw new Error('pausa ' + r.status);
-        return r.json().then(function(j){ if (est.chave !== conta + '/' + id || est.ocupado) return; est.pronto = true; est.aplicavel = !!j && typeof j.pausada === 'boolean' && j.sofia !== false; est.pausada = !!(j && j.pausada); est.por = j && j.por ? String(j.por) : null; est.em = j && j.em ? String(j.em) : null; });
+        if (r.status === 422) { est.pronto = true; est.aplicavel = false; return; } // conversa de caixa sem Sofia: definitivo, não volta a perguntar (volta ao trocar de conversa)
+        if (!r.ok) throw new Error('pausa ' + r.status); // login que girou, permissão passageira, servidor: tenta de novo mais tarde (e a faixa que já está na tela fica)
+        return r.json().then(function(j){ if (est.chave !== conta + '/' + id || est.ocupado || g !== est.geracao) return; est.pronto = true; est.aplicavel = !!j && typeof j.pausada === 'boolean' && j.sofia !== false; est.pausada = !!(j && j.pausada); est.por = j && j.por ? String(j.por) : null; est.em = j && j.em ? String(j.em) : null; est.resolvida = !!(j && j.resolvida); });
       })
-      .catch(function(){ est.retry = Date.now() + 60000; })
+      .catch(function(){ est.retry = Date.now() + 120000; })
       .then(function(){ est.buscando = false; agendar(); });
   }
   // o clique de verdade (pausar ou devolver): grava, e a faixa mostra na hora o que aconteceu
   function executar(id, conta, queria){
     var s = sessao(); if (!s || est.ocupado) return;
-    est.ocupado = true; est.confirmando = false; est.erro = ''; est.aviso = ''; agora();
+    est.ocupado = true; est.geracao++; est.confirmando = false; est.erro = ''; est.aviso = ''; agora();
     fetch(AGENTE + '/api/public/assistente/pausa?conta=' + conta, { method: 'POST', headers: cabecalhos(s, true), body: JSON.stringify({ conversa: id, acao: queria }) })
       .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(j){ if (!r.ok) throw new Error('falhou'); return j; }); })
       .then(function(j){
         if (est.chave !== conta + '/' + id) return;
         if (j.sofia === false) { est.aplicavel = false; return; }
         if (!!j.pausada !== (queria === 'pausar')) throw new Error('nao mudou'); // o servidor releu a conversa: se não está como pedido, não diz que deu certo
-        est.pausada = !!j.pausada; est.por = j.por ? String(j.por) : null; est.em = j.em ? String(j.em) : null;
+        est.pausada = !!j.pausada; est.por = j.por ? String(j.por) : null; est.em = j.em ? String(j.em) : null; est.resolvida = !!j.resolvida;
         est.aviso = queria === 'pausar' ? '✓ Pronto! A Sofia parou de responder este paciente. A conversa está com você.' : '✓ Pronto! A Sofia voltou a responder este paciente.';
         est.avisoAte = Date.now() + 8000; setTimeout(agora, 8100);
       })
       .catch(function(){ if (est.chave !== conta + '/' + id) return; est.erro = queria === 'pausar' ? 'pausar' : 'devolver'; est.avisoAte = Date.now() + 9000; setTimeout(function(){ est.erro = ''; agora(); }, 9100); })
-      .then(function(){ est.ocupado = false; est.ultima = Date.now(); agora(); });
+      .then(function(){ est.ocupado = false; est.geracao++; est.ultima = Date.now(); agora(); });
   }
 
   function tirar(){ var b = document.querySelector('[' + BARRA + ']'); if (b) b.remove(); }
@@ -173,7 +175,7 @@ const PAUSAR_JS = String.raw`(function(){
     var id = /\/app\/accounts\//.test(location.pathname) ? conversaDaUrl() : null, conta = contaDaUrl(), s = sessao();
     if (!id || !conta || !s) { tirar(); return; }
     var chave = conta + '/' + id;
-    if (est.chave !== chave) { est.chave = chave; est.pronto = false; est.aplicavel = false; est.pausada = false; est.por = null; est.em = null; est.erro = ''; est.aviso = ''; est.confirmando = false; est.retry = 0; tirar(); } // outra conversa: o estado da anterior não vale
+    if (est.chave !== chave) { est.chave = chave; est.pronto = false; est.aplicavel = false; est.pausada = false; est.por = null; est.em = null; est.resolvida = false; est.erro = ''; est.aviso = ''; est.confirmando = false; est.retry = 0; tirar(); } // outra conversa: o estado da anterior não vale
     if (!est.buscando && !est.ocupado && document.visibilityState === 'visible') {
       if (!est.pronto && Date.now() >= est.retry) ler(id, conta, s);
       else if (est.pronto && est.aplicavel && Date.now() - est.ultima > 90000) ler(id, conta, s);
@@ -186,7 +188,7 @@ const PAUSAR_JS = String.raw`(function(){
   function agora(){ if (espera) { clearTimeout(espera); espera = null; } passar(); }
   new MutationObserver(agendar).observe(document.documentElement, { childList: true, subtree: true });
   document.addEventListener('visibilitychange', agendar);
-  setInterval(agendar, 30000); // a cada 90 s (só com a aba à vista) reconfere a pausa de tempos em tempos (a equipe pode ter respondido pelo celular)
+  setInterval(agendar, 30000); // o relógio bate a cada 30 s; só relê o servidor quando já passaram 90 s da última leitura e a aba está à vista (a equipe pode ter respondido pelo celular)
   agendar();
 })();`;
 

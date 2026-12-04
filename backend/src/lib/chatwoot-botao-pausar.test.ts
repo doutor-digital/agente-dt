@@ -54,9 +54,11 @@ test('o bloco parseia, usa SÓ os endpoints da pausa que já existem, nunca inne
   assert.ok(js.includes("acao: queria"), 'o mesmo botão pausa e devolve');
   assert.ok(js.includes("executar(id, conta, 'pausar')") && js.includes("executar(id, conta, 'reativar')"));
   assert.ok(js.includes('j.sofia !== false'), 'unidade com a Sofia desligada: a faixa não aparece');
-  assert.ok(js.includes('r.status === 422') && js.includes('r.status === 401'), 'sem Sofia ou sessão vencida: a faixa não aparece e não insiste');
+  assert.ok(js.includes('r.status === 422'), 'conversa de caixa sem Sofia: a faixa não aparece');
+  assert.ok(!/r\.status === (401|403|404|400)/.test(js), 'login que girou ou erro passageiro NÃO some com a faixa para sempre: tenta de novo');
+  assert.ok(js.includes('est.retry = Date.now() + 120000'), 'erro passageiro: nova tentativa em 2 min');
   assert.ok(js.includes('if (j.sofia === false) { est.aplicavel = false; return; }'), 'o POST também diz se a Sofia foi desligada');
-  assert.ok(js.includes('> 90000'), 'releitura a cada 90 s');
+  assert.ok(js.includes('> 90000'), 'só relê quando já passaram 90 s da última leitura');
   assert.ok(js.includes('wrap.insertBefore(b, wrap.firstChild); // uma vez só'), 'entra uma vez e nunca é reposicionada (o selo usa o mesmo topo)');
   assert.ok(!/[`]|\$\{/.test(js), 'sem crase nem interpolação dentro do String.raw');
 });
@@ -99,6 +101,30 @@ test('textos para leigas: português simples, quem pausou e desde quando, quando
   assert.ok(!js.includes('j.error'), 'o texto do servidor nunca vai para a tela');
   // o servidor releu a conversa: só diz «Pronto» se ela ficou como a pessoa pediu
   assert.ok(js.includes("!!j.pausada !== (queria === 'pausar')"));
+});
+
+test('leitura velha não desfaz o clique: cada clique troca a «geração» e a resposta de uma leitura que começou antes é descartada', () => {
+  const js = botaoPausarJs(ORIGEM, {});
+  assert.ok(js.includes('var g = est.geracao;'), 'a leitura anota a geração ao começar');
+  assert.ok(js.includes('g !== est.geracao'), 'e descarta a resposta se um clique mexeu nela no meio');
+  assert.equal((js.match(/est\.geracao\+\+/g) ?? []).length, 2, 'o clique troca a geração ao começar e ao terminar');
+});
+
+test('conversa já resolvida: a faixa não promete que a Sofia volta ao clicar em «Resolver» (não há o que clicar); o servidor diz o status', async () => {
+  const js = botaoPausarJs(ORIGEM, {});
+  assert.ok(js.includes('est.resolvida ? ') && js.includes('Esta conversa já está resolvida: clique em «Devolver para a Sofia» quando quiser que ela volte.'));
+  assert.ok(js.includes('est.resolvida = !!(j && j.resolvida)') && js.includes('est.resolvida = !!j.resolvida'), 'lê `resolvida` do GET e do POST');
+  const { portaDaPausaDoChatwoot } = await import('./chatwoot-pausa.js');
+  const { criarContextoChatwoot } = await import('../mcp-remoto/chatwoot.js');
+  for (const [status, esperado] of [['resolved', 'resolved'], ['open', 'open'], [undefined, null]] as const) {
+    const ctx = criarContextoChatwoot(
+      { url: 'https://crm.exemplo.test', conta: 1, token: 'token-de-teste' },
+      { fetch: (async () => new Response(JSON.stringify({ id: 7, labels: ['ia-pausada'], status, meta: { assignee: { id: 3 } }, custom_attributes: {} }), { status: 200 })) as typeof fetch },
+    );
+    const c = await portaDaPausaDoChatwoot(ctx, { token: 't', client: 'c', uid: 'u' }).conversa(7);
+    assert.equal(c.status, esperado, String(status));
+    assert.deepEqual(c.etiquetas, ['ia-pausada']);
+  }
 });
 
 test('cores: verde na ativa, laranja na pausada; botão grande; resposta imediata ao clique (sem o freio de 400 ms) e sem recarregar a página', () => {

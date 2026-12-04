@@ -469,7 +469,8 @@ export async function assistentePausaEstadoHandler(req: Request, res: Response):
   const r = await conversaDaAtendente(req, res, req.query.conversa);
   if (!r) return;
   try {
-    res.json({ ...estadoDaPausa(await r.porta.conversa(r.conversa)), sofia: sofiaDoCrmAtiva(r.slug) });
+    const c = await r.porta.conversa(r.conversa);
+    res.json({ ...estadoDaPausa(c), resolvida: c.status === 'resolved', sofia: sofiaDoCrmAtiva(r.slug) });
   } catch (e) {
     logger.warn({ err: String(e), conversa: r.conversa }, 'assistente: estado da pausa falhou');
     res.status(502).json({ error: 'não consegui ler a conversa' });
@@ -495,7 +496,8 @@ export async function assistentePausaAcaoHandler(req: Request, res: Response): P
         ? await pausar(r.conversa, { tipo: 'pessoa', id: eu!, nome: r.a.nome }, r.porta)
         : await reativar(r.conversa, r.a.nome, r.porta);
     logger.info({ conversa: r.conversa, acao, feito, quem: r.a.id }, 'assistente: pausa da IA');
-    res.json({ ok: true, feito, ...estadoDaPausa(await r.porta.conversa(r.conversa)), sofia: sofiaDoCrmAtiva(r.slug) });
+    const c = await r.porta.conversa(r.conversa);
+    res.json({ ok: true, feito, ...estadoDaPausa(c), resolvida: c.status === 'resolved', sofia: sofiaDoCrmAtiva(r.slug) });
   } catch (e) {
     logger.warn({ err: String(e), conversa: r.conversa, acao }, 'assistente: pausa da IA falhou');
     res.status(502).json({ error: 'não consegui mudar a pausa agora' });

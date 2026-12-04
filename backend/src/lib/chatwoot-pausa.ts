@@ -99,6 +99,8 @@ export interface ConversaDaPausa {
   etiquetas: string[];
   atendente: number | null;
   attrs: Record<string, unknown>;
+  /** status da conversa no Chatwoot (`open`, `resolved`…): a volta sozinha da pausa só acontece quando ele MUDA para `resolved` */
+  status?: string | null;
 }
 
 export interface PortaDaPausa {
@@ -122,6 +124,7 @@ export function portaDaPausaDoChatwoot(ctx: ContextoChatwoot, sessao: SessaoDoCh
         etiquetas: Array.isArray(raw.labels) ? raw.labels.map(String) : [],
         atendente: numero(raw?.meta?.assignee?.id),
         attrs: raw.custom_attributes && typeof raw.custom_attributes === 'object' ? { ...raw.custom_attributes } : {},
+        status: typeof raw.status === 'string' ? raw.status : null,
       };
     },
     async etiquetas(id, lista) {
