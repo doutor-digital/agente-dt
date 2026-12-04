@@ -39,6 +39,9 @@ export const IDIOMA_DA_VOZ = 'pt';
 /** v3 e v4 têm o modo «Creative» em stability 0 (a doc da ElevenLabs): ele improvisa a fala, e voz clonada pode mudar de sotaque. */
 export const ESTABILIDADE_MINIMA_V3 = 0.5;
 
+/** Lista de INCLUSÃO: só os modelos que a ElevenLabs documenta com `language_code` (v3, v4 e a família v2.5 flash/turbo). Os demais (multilingual_v1/v2, turbo_v2...) ficam sem o campo, como antes. */
+const MODELO_COM_IDIOMA = /^eleven_v[34]|v2_5/i;
+
 function numeroDoEnv(valor: string | undefined, padrao: number): number {
   if (valor == null || valor.trim() === '') return padrao;
   const n = Number(valor);
@@ -83,8 +86,8 @@ export interface OpcoesEleven {
 
 /**
  * Corpo do POST na ElevenLabs. Duas travas contra a fala sair em outro idioma ou sotaque:
- *  - `language_code: 'pt'` em todo modelo que o aceita. A doc da ElevenLabs diz que o parâmetro "força o idioma do modelo e a
- *    normalização do texto" e que o `eleven_multilingual_v2` NÃO o suporta; o v3 aceita (testado, HTTP 200, 04/12/2026).
+ *  - `language_code: 'pt'` nos modelos que o aceitam. A doc da ElevenLabs diz que o parâmetro "força o idioma do modelo e a
+ *    normalização do texto" e que o `eleven_multilingual_v2` NÃO o suporta; o v3 o lista (e respondeu HTTP 200 num teste manual, 04/12/2026).
  *  - no v3/v4, `stability` nunca abaixo de 0.5 («Natural»): em 0 («Creative») o modelo improvisa, e a voz da rede é um clone
  *    profissional, que a própria doc diz não estar otimizado para o v3.
  */
@@ -94,13 +97,14 @@ export function corpoElevenLabs(
   ajustes: { stability?: number; style?: number } = {},
 ): Record<string, unknown> {
   const stabilityPedida = ajustes.stability ?? ELEVEN_STABILITY;
-  const stability = /^eleven_v[34]/i.test(modelId) ? Math.max(ESTABILIDADE_MINIMA_V3, stabilityPedida) : stabilityPedida;
+  const v3ou4 = /^eleven_v[34]/i.test(modelId);
+  const stability = Math.min(1, Math.max(v3ou4 ? ESTABILIDADE_MINIMA_V3 : 0, stabilityPedida));
   const corpo: Record<string, unknown> = {
     text,
     model_id: modelId,
     voice_settings: { stability, similarity_boost: 0.8, style: ajustes.style ?? ELEVEN_STYLE, use_speaker_boost: true },
   };
-  if (!/multilingual_v2|monolingual/i.test(modelId)) corpo.language_code = IDIOMA_DA_VOZ;
+  if (MODELO_COM_IDIOMA.test(modelId)) corpo.language_code = IDIOMA_DA_VOZ;
   return corpo;
 }
 

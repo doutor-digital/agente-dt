@@ -51,6 +51,17 @@ test('multilingual_v2 NÃO recebe language_code (a doc diz que não suporta)', (
   assert.equal(settings(c).stability, 0.4);
 });
 
+test('modelos fora da lista (multilingual_v1, turbo_v2) seguem sem language_code', () => {
+  for (const m of ['eleven_multilingual_v1', 'eleven_turbo_v2', 'eleven_monolingual_v1']) {
+    assert.equal('language_code' in corpoElevenLabs('x', m), false, m);
+  }
+});
+
+test('stability fica em [0, 1] em qualquer modelo', () => {
+  assert.equal(settings(corpoElevenLabs('x', 'eleven_v3', { stability: 2 })).stability, 1);
+  assert.equal(settings(corpoElevenLabs('x', 'eleven_flash_v2_5', { stability: -1 })).stability, 0);
+});
+
 afterEach(() => mock.restoreAll());
 
 test('sintetizarComElevenLabs envia à ElevenLabs o corpo com idioma pt e stability >= 0.5 no v3', async () => {
