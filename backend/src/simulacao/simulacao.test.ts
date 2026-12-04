@@ -1223,6 +1223,7 @@ test('504 com a ferramenta AINDA rodando: o que ela grava depois do prazo não c
   const grade = spine.searchSchedules as (...a: unknown[]) => Promise<unknown>;
   spine.searchSchedules = async (...a: unknown[]) => { await portao; return grade(...a); };
   let atrasada: Promise<string> | undefined;
+  try {
   const t2 = await rodarSimulacaoDaClinica(unidade, falas('Oi', 'ok.', 'remarca pra outra hora'), { sessaoId: id, sinal: abandono.signal }, {
     agora: () => Date.now(),
     construirGrafo: (async (rec: TraceRecorder, unit: Unit, _l: unknown, opcoes: OpcoesDoGrafo = {}) => ({
@@ -1250,6 +1251,10 @@ test('504 com a ferramenta AINDA rodando: o que ela grava depois do prazo não c
   });
   assert.ok(busca.includes(horarios[0]!), `a consulta segue às ${horarios[0]}: ${busca}`);
   assert.ok(!busca.includes(horarios[1]!), `o remarcar atrasado não valeu: ${busca}`);
+  } finally {
+    solta();
+    spine.searchSchedules = grade;
+  }
 });
 
 test('turno abortado sem que a ferramenta tenha gravado nada: resultado «abandonado», não falha do simulador', async () => {
@@ -1273,4 +1278,24 @@ test('turno abortado sem que a ferramenta tenha gravado nada: resultado «abando
 test('título que já estava igual: a página não diz que o nome «seria trocado»', () => {
   const frase = descreverChamada({ ferramenta: 'atualizar_titulo_lead', argumentos: {}, resultado: 'OK — título já está como "Maria" (sem alteração, 4ms).', modo: 'simulada', efetuada: true });
   assert.equal(frase, 'O nome do cartão já estava assim (não havia o que trocar)');
+});
+
+test('dois turnos ao mesmo tempo na mesma sessão: o 2º é recusado (não se sobrescrevem); depois do 1º terminar, a conversa segue', async () => {
+  prepararMundo();
+  esquecerSessoes();
+  const id = 'dois-turnos-ao-mesmo-01';
+  const vistos: Parameters<typeof grafoDeMentira>[1] = [];
+  const normal = { construirGrafo: grafoDeMentira('ok.', vistos) as never, agora: () => Date.now() };
+  await rodarSimulacaoDaClinica(unidade, falas('Oi'), { sessaoId: id }, normal);
+  let solta!: () => void;
+  const portao = new Promise<void>((r) => { solta = r; });
+  const lento = { agora: () => Date.now(), construirGrafo: (async () => ({ invoke: async () => { await portao; return { decision: 'ok.' }; } })) as never };
+  const primeiro = rodarSimulacaoDaClinica(unidade, falas('Oi', 'ok.', 'a'), { sessaoId: id }, lento);
+  await new Promise((r) => setTimeout(r, 20));
+  const segundo = await rodarSimulacaoDaClinica(unidade, falas('Oi', 'ok.', 'b'), { sessaoId: id }, normal);
+  assert.deepEqual(segundo, { ok: false, status: 409, error: 'conversa_em_andamento' });
+  solta();
+  assert.equal((await primeiro).ok, true);
+  const depois = await rodarSimulacaoDaClinica(unidade, falas('Oi', 'ok.', 'c'), { sessaoId: id }, normal);
+  assert.equal(depois.ok, true);
 });

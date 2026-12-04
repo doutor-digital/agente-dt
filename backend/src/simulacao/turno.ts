@@ -106,6 +106,9 @@ export function hostDaFranquiaDe(spineBaseUrl: string | null | undefined): strin
   }
 }
 
+/** Sessões com um turno rodando agora. */
+const emAndamento = new WeakSet<object>();
+
 /** Só o teste: esvazia as sessões. */
 export function esquecerSessoes(): void {
   sessoes.clear();
@@ -321,6 +324,9 @@ export async function rodarSimulacaoDaClinica(
     guardarSessao(chaveDeEntrada, sessao);
   };
 
+  // dois turnos AO MESMO TEMPO na mesma sessão se sobrescreveriam (cada um parte de uma cópia): o segundo espera a página (o handler já serializa por unidade; isto garante também por sessão)
+  if (guardada && emAndamento.has(sessao)) return { ok: false, status: 409, error: 'conversa_em_andamento' };
+  emAndamento.add(sessao);
   try {
     const saida = await rodarNaSimulacao(traceId, { leadId: sessao.leadId, nome: 'Paciente do simulador' }, async (contexto) => {
       const ambiente: AmbienteDaSimulacao = {
@@ -387,7 +393,7 @@ export async function rodarSimulacaoDaClinica(
       },
     };
   } catch (err) {
-    // o turno falhou no meio (modelo caiu): a clínica não viu esta troca. O mundo volta ao que ela via, a thread (pode estar pela metade) é descartada
+    // o turno falhou no meio (modelo caiu): a clínica não viu esta troca. A cópia do mundo do turno é descartada (o mundo da sessão nunca foi tocado) e a thread (pode estar pela metade) também
     // e a sessão segue, com o histórico reencenado na próxima fala — a consulta marcada ANTES deste turno não some.
     desfazerTurno();
     // a página desistiu (504) e o grafo parou por causa do sinal: é o fim esperado de um turno abandonado, não uma falha do simulador
@@ -397,5 +403,7 @@ export async function rodarSimulacaoDaClinica(
     }
     logger.error({ err: String(err), unit: unit.slug }, 'simulador da clínica: o turno falhou');
     return { ok: false, status: 500, error: 'simulacao_falhou', message: err instanceof Error ? err.message : String(err) };
+  } finally {
+    emAndamento.delete(sessao);
   }
 }

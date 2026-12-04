@@ -48,7 +48,7 @@ export function novoEstadoDoMundo(): EstadoDoMundoSimulado {
   return { idClient: null, horariosOferecidos: new Set(), marcada: null };
 }
 
-/** Cópia do mundo simulado (para desfazer um turno que a clínica não viu). */
+/** Cópia do mundo simulado: o turno trabalha nela e a sessão só a recebe se a clínica viu a resposta. */
 export function copiarEstadoDoMundo(e: EstadoDoMundoSimulado): EstadoDoMundoSimulado {
   return { idClient: e.idClient, horariosOferecidos: new Set(e.horariosOferecidos), marcada: e.marcada ? { ...e.marcada } : null };
 }
