@@ -1794,11 +1794,12 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const cartao = cartaoEnxutoJs(process.env, contasDoGuiaSemAntecipado); // as mesmas contas sem antecipado do guia (banco)
   // o modelo do WhatsApp com os parâmetros preenchidos (mandado à mão): só preenche as caixinhas vazias, nunca envia; falhou, o resto segue
   const modelo = modeloPreenchidoJs(agente);
-  // a barra lateral por papel (Hoje no topo; a atendente com a barra enxuta e o contador na pasta «A Sofia passou para mim»): só visual, só lê; vazia sem CHATWOOT_BARRA_POR_PAPEL=1
-  const barra = barraPorPapelJs();
   // o botão «Pausar a Sofia» na conversa: pausa/devolve pelos mesmos endpoints do painel da assistente; só visual até o clique; ligado por padrão (CHATWOOT_BOTAO_PAUSAR=0 desliga)
   const pausar = botaoPausarJs(origem);
-  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, barra, pausar].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
+  // a barra lateral por papel (Hoje no topo; a atendente com a barra enxuta e o contador na pasta «A Sofia passou para mim»): só visual, só lê; vazia sem CHATWOOT_BARRA_POR_PAPEL=1
+  // (por último: o teste dela exige que o bloco da barra seja o fim do arquivo)
+  const barra = barraPorPapelJs();
+  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, barra].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
   return `${MENU_JS.split('__AGENTE__').join(origem)}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
 }
 

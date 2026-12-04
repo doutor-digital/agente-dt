@@ -36,9 +36,10 @@ const DOMINIOS = { 'x.exemplo.test': 5 };
 test('SEM a chave o menu.js sai BYTE A BYTE igual ao de main (tamanho e SHA-256); «0», vazio, «true» e «2» também não ligam', () => {
   const salvo = process.env.CHATWOOT_BARRA_POR_PAPEL;
   // as chaves de OUTROS blocos do menu.js mudam o arquivo: o teste mede com todas no padrão
-  const outras = ['CHATWOOT_SELO_SOFIA', 'CHATWOOT_ATALHOS', 'CHATWOOT_RESOLVER_OBRIGATORIO'];
+  const outras = ['CHATWOOT_SELO_SOFIA', 'CHATWOOT_ATALHOS', 'CHATWOOT_RESOLVER_OBRIGATORIO', 'CHATWOOT_BOTAO_PAUSAR'];
   const guardadas = outras.map((k) => [k, process.env[k]] as const);
   for (const k of outras) delete process.env[k];
+  process.env.CHATWOOT_BOTAO_PAUSAR = '0'; // o botão «Pausar a Sofia» nasce ligado (04/12): o hash de main é o do menu.js SEM ele; o bloco novo tem teste próprio
   try {
     for (const v of [undefined, '', '0', 'true', '2', ' ']) {
       if (v === undefined) delete process.env.CHATWOOT_BARRA_POR_PAPEL;
@@ -53,7 +54,10 @@ test('SEM a chave o menu.js sai BYTE A BYTE igual ao de main (tamanho e SHA-256)
   } finally {
     if (salvo === undefined) delete process.env.CHATWOOT_BARRA_POR_PAPEL;
     else process.env.CHATWOOT_BARRA_POR_PAPEL = salvo;
-    for (const [k, v] of guardadas) if (v !== undefined) process.env[k] = v;
+    for (const [k, v] of guardadas) {
+      if (v !== undefined) process.env[k] = v;
+      else delete process.env[k];
+    }
   }
   assert.equal(barraPorPapelLigada({}), false);
   assert.equal(barraPorPapelLigada({ CHATWOOT_BARRA_POR_PAPEL: '1' }), true);
