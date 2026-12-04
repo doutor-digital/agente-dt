@@ -104,12 +104,12 @@ export function instalarGuardaDeRede(): void {
     const request = mod.request;
     const get = mod.get;
     mod.request = function patchedRequest(this: unknown, ...args: unknown[]) {
-      conferir(destinoDoRequest(protocolo, args));
+      if (emSimulacao()) conferir(destinoDoRequest(protocolo, args));
       return request.apply(this, args);
     };
     mod.get = function patchedGet(this: unknown, ...args: unknown[]) {
       // `get` é sempre leitura (o Node força o método), mas a conferência é a mesma: o host importa para o modelo
-      conferir({ ...destinoDoRequest(protocolo, args), metodo: 'GET' });
+      if (emSimulacao()) conferir({ ...destinoDoRequest(protocolo, args), metodo: 'GET' });
       return get.apply(this, args);
     };
   }

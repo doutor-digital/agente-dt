@@ -26,6 +26,7 @@ import { precosDaConsulta, sinalDaUnidade } from '../agent/prompt-composer.js';
 import { unidadeSemAntecipado } from '../agent/pagamento-da-unidade.js';
 import { pixDepoisDeMarcar } from '../agent/pix-depois-de-marcar.js';
 import { porExtenso } from '../services/agenda-reconcile.service.js';
+import { avisoDeConsultaExistente } from '../agent/consulta-existente.js';
 import { SpineService } from '../services/spine.service.js';
 import { dataPorExtenso, feriadoNacional } from '../lib/feriados.js';
 import { registrarEfeitoBloqueado } from './contexto.js';
@@ -56,6 +57,8 @@ export interface ChamadaDaSimulacao {
   modo: 'le-a-agenda-real' | 'simulada';
   /** O que a clínica precisa saber para ler este resultado (a diferença que sobra entre o teste e o atendimento). */
   aviso?: string;
+  /** A ferramenta lançou erro (o grafo trata como trata na produção). */
+  erro?: boolean;
 }
 
 /**
@@ -123,6 +126,14 @@ export function simularFerramentas(p: PedidoDasFerramentasSimuladas): DynamicStr
       );
     }
     if (estado.idClient) {
+      // como na produção (agenda-tools.ts, buscar_paciente): quem já tem consulta de pé recebe o PARE, não o «use este idClient»
+      if (estado.marcada) {
+        const tz = unit.spineTimezone ?? 'America/Sao_Paulo';
+        const utc = SpineService.localParaUtcIso(`${estado.marcada.data}T${estado.marcada.hora}:00`, tz);
+        if (utc) {
+          return avisoDeConsultaExistente(nome, estado.idClient, [{ idSchedule: ID_SCHEDULE_DA_SIMULACAO, dateAttendanceUtc: utc, categoryName: 'consulta', idStatus: 1, statusName: 'agendado', quandoMs: Date.parse(utc) }], tz);
+        }
+      }
       return `Confirmado pelo telefone: idClient ${estado.idClient} — ${nome}. Nenhuma consulta futura no cadastro dele. Use este idClient em agendar_consulta.`;
     }
     return `Nenhum cadastro encontrado para "${nome}". Peça o telefone com DDD (se ainda não tiver) e use cadastrar_paciente — depois disso dá pra agendar normalmente.`;
@@ -157,6 +168,15 @@ export function simularFerramentas(p: PedidoDasFerramentasSimuladas): DynamicStr
       pixDepois,
     });
     if (pendencia) return pendencia;
+    // como na produção (agenda-tools.ts, agendar_consulta): quem já tem consulta de pé não ganha OUTRA (`remarcando` não está no schema do modelo)
+    if (estado.marcada) {
+      return (
+        `RECUSADO: este paciente já tem consulta em ${porExtenso(`${estado.marcada.data}T${estado.marcada.hora}`)}. ` +
+        'Um paciente só pode ter uma. Se ele quer OUTRO dia ou horário, chame ' +
+        'remarcar_consulta; se quer desmarcar, chame cancelar_consulta. ' +
+        'NÃO marque uma segunda.'
+      );
+    }
     if (typeof a.idClient !== 'number' || a.idClient !== estado.idClient) {
       return 'RECUSADO: idClient inválido. Use o idClient de buscar_paciente (ou cadastrar_paciente) deste paciente.';
     }
@@ -227,7 +247,14 @@ export function simularFerramentas(p: PedidoDasFerramentasSimuladas): DynamicStr
     const feita = t.func.bind(t);
     const modo: ChamadaDaSimulacao['modo'] = REAIS_E_SO_LEEM.has(t.name) ? 'le-a-agenda-real' : 'simulada';
     t.func = (async (args: unknown, ...resto: unknown[]) => {
-      const resultado = await (feita as (...a: unknown[]) => Promise<unknown>)(args, ...resto);
+      let resultado: unknown;
+      try {
+        resultado = await (feita as (...a: unknown[]) => Promise<unknown>)(args, ...resto);
+      } catch (err) {
+        // a ferramenta que lança também é uma ação da Sofia: a clínica a vê na lista (o grafo segue o seu caminho de erro)
+        chamadas.push({ ferramenta: t.name, argumentos: semLead(args), resultado: `ERRO: ${err instanceof Error ? err.message : String(err)}`.slice(0, 400), modo, erro: true });
+        throw err;
+      }
       const texto = typeof resultado === 'string' ? resultado : JSON.stringify(resultado ?? '');
       if (t.name === 'consultar_horarios') for (const h of horariosDoResultado(texto)) estado.horariosOferecidos.add(h);
       chamadas.push({ ferramenta: t.name, argumentos: semLead(args), resultado: texto.slice(0, 400), modo, ...(t.name === 'consultar_horarios' ? { aviso: AVISO_SEM_SONDAGEM } : {}) });

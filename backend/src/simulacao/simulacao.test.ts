@@ -23,7 +23,7 @@ import type { TraceRecorder } from '../agent/trace-recorder.js';
 import { buildAgendaTools } from '../agent/agenda-tools.js';
 import { feriadoNacional } from '../lib/feriados.js';
 import { agoraLocalISO } from '../agent/consulta-que-passou.js';
-import { _semearParaTeste } from '../lib/automacoes-estado.js';
+import { _semearParaTeste, type Estado } from '../lib/automacoes-estado.js';
 import { _semearCrmParaTeste } from '../lib/crm-compartilhado.js';
 import { _depsDoCacheParaTeste, depositoNaMemoria } from '../lib/cache-agenda.js';
 import { enviarTelegram } from '../lib/telegram.js';
@@ -40,6 +40,9 @@ import { entregaDaResposta } from './entrega.js';
 import { AVISO_SEM_SONDAGEM, novoEstadoDoMundo, simularFerramentas, type ChamadaDaSimulacao } from './ferramentas-simuladas.js';
 import { chaveDaConversa, esquecerSessoes, etapaDosPassos, reescritasDosPassos, rodarSimulacaoDaClinica, type ResultadoDaSimulacao } from './turno.js';
 import type { OpcoesDoGrafo } from './ambiente.js';
+import { lerTetoMensal } from '../agent/teto-mensal.js';
+import { SLUG_MAGALHAES } from '../lib/magalhaes.js';
+import { logger } from '../lib/logger.js';
 
 // ── a rede de mentira: os espiões ficam por baixo da guarda ───────────────────────────────────────────────────────────────────────
 const saiuPorFetch: string[] = [];
@@ -734,7 +737,7 @@ test('a página recebe o passo a passo SEM o texto interno da Sofia nem o endere
   const p = simulacaoParaAPagina(bruto, prompt);
   assert.doesNotMatch(JSON.stringify(p), /aprendizados>/);
   assert.equal(p.reescritas[0]!.depois, 'Um instante!');
-  assert.deepEqual(p.ferramentas[1], { ferramenta: 'consultar_horarios', modo: 'le-a-agenda-real', aviso: AVISO_SEM_SONDAGEM, argumentos: { data: DIA } });
+  assert.deepEqual(p.ferramentas[1], { ferramenta: 'consultar_horarios', modo: 'le-a-agenda-real', aviso: AVISO_SEM_SONDAGEM, erro: undefined, argumentos: { data: DIA } });
   assert.deepEqual(p.efeitosBarrados, [{ via: 'rede', acao: 'uma chamada que escreve em sistema externo' }, { via: 'kommo', acao: 'addTag' }]);
   assert.doesNotMatch(JSON.stringify(p), /asaas/);
 });
@@ -757,4 +760,122 @@ test('turno que falha no meio: o mundo da conversa (cadastro, consulta marcada) 
 
 test('a guarda de rede está instalada neste processo (o turno exige)', () => {
   assert.equal(guardaInstalada(), true);
+});
+
+// ── a rodada do sênior (#604) ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('sessão por ID: histórico cortado pela página ou resposta trocada pela neutra NÃO perdem a consulta marcada de teste', async () => {
+  esquecerSessoes();
+  const vistos: Parameters<typeof grafoDeMentira>[1] = [];
+  const deps = { construirGrafo: grafoDeMentira('Combinado.', vistos) as never, agora: () => Date.now() };
+  const id = 'conversa-estavel-0001';
+  const t1 = (await rodarSimulacaoDaClinica(unidade, falas('Oi'), { sessaoId: id }, deps)) as ResultadoDaSimulacao;
+  assert.equal(t1.simulacao.continuouDaSessao, false);
+  // a página cortou as falas do começo (40) e a resposta do turno 1 virou a neutra: o texto NÃO bate com nada que o servidor guardou
+  const cortado = [{ role: 'assistant' as const, content: 'texto neutro que a página guardou' }, { role: 'user' as const, content: 'sim, pode marcar' }];
+  const t2 = (await rodarSimulacaoDaClinica(unidade, [{ role: 'user', content: 'x' }, ...cortado], { sessaoId: id }, deps)) as ResultadoDaSimulacao;
+  assert.equal(t2.simulacao.continuouDaSessao, true);
+  assert.equal(vistos[1]!.thread, vistos[0]!.thread);
+  assert.equal(vistos[1]!.leadId, vistos[0]!.leadId);
+  // e sem id (página antiga) segue a chave por falas, como antes
+  const t3 = (await rodarSimulacaoDaClinica(unidade, [{ role: 'user', content: 'x' }, ...cortado], {}, deps)) as ResultadoDaSimulacao;
+  assert.equal(t3.simulacao.continuouDaSessao, false);
+  // outro id = outra conversa; mesmo id em outra unidade também
+  const t4 = (await rodarSimulacaoDaClinica(unidade, [{ role: 'user', content: 'x' }, ...cortado], { sessaoId: 'outra-conversa-0002' }, deps)) as ResultadoDaSimulacao;
+  assert.equal(t4.simulacao.continuouDaSessao, false);
+  const t5 = (await rodarSimulacaoDaClinica({ ...unidade, slug: 'outra' } as Unit, [{ role: 'user', content: 'x' }, ...cortado], { sessaoId: id }, deps)) as ResultadoDaSimulacao;
+  assert.equal(t5.simulacao.continuouDaSessao, false);
+});
+
+test('teto do mês na simulação: só LÊ — estourou é visto, mas nada é pausado, avisado nem gravado', async () => {
+  const antesSlugs = process.env.TETO_MENSAL_SLUGS;
+  const antesAcao = process.env.TETO_MENSAL_ACAO;
+  process.env.TETO_MENSAL_SLUGS = SLUG;
+  process.env.TETO_MENSAL_ACAO = 'pausar';
+  _semearParaTeste([]);
+  const escreveu: string[] = [];
+  Object.defineProperty(prisma, '$queryRaw', { value: async () => [{ usd: 100_000 }], configurable: true });
+  for (const m of ['unit', 'cardAlert', 'systemLog']) {
+    Object.defineProperty(prisma, m, { value: new Proxy({}, { get: (_t, n) => () => { escreveu.push(`${m}.${String(n)}`); throw new Error('ESCREVEU'); } }), configurable: true });
+  }
+  try {
+    const v = await dentro(() => lerTetoMensal({ ...unidade, kommoSubdomain: 'conta-do-teste-teto' } as Unit));
+    assert.equal(v.nivel, 'estourou');
+    assert.deepEqual(escreveu, []);
+  } finally {
+    if (antesSlugs === undefined) delete process.env.TETO_MENSAL_SLUGS; else process.env.TETO_MENSAL_SLUGS = antesSlugs;
+    if (antesAcao === undefined) delete process.env.TETO_MENSAL_ACAO; else process.env.TETO_MENSAL_ACAO = antesAcao;
+  }
+});
+
+test('agendar simulado recusa a 2ª consulta e buscar_paciente avisa «já tem consulta», como a produção', async () => {
+  prepararMundo();
+  const { chamar, estado } = ferramentas();
+  await dentro(async () => {
+    const horarios = horariosDe(await chamar('consultar_horarios', { data: DIA }));
+    const buscaAntes = await chamar('buscar_paciente', { nome: 'Fulana de Tal', telefone: '63999990000' });
+    assert.match(buscaAntes, /Nenhum cadastro/);
+    await chamar('cadastrar_paciente', { nome: 'Fulana de Tal', telefone: '63999990000', horarioEscolhido: `${DIA} ${horarios[0]}` });
+    const idClient = estado.idClient!;
+    assert.match(await chamar('buscar_paciente', { nome: 'Fulana de Tal', telefone: '63999990000' }), /Nenhuma consulta futura/);
+    await chamar('agendar_consulta', { idClient, data: DIA, hora: horarios[0], diaConfirmado: true, formaPagamento: 'na_clinica' });
+    const segunda = await chamar('agendar_consulta', { idClient, data: DIA, hora: horarios[1], diaConfirmado: true, formaPagamento: 'na_clinica' });
+    assert.match(segunda, /^RECUSADO: este paciente já tem consulta em/);
+    assert.match(segunda, /NÃO marque uma segunda/);
+    assert.deepEqual(estado.marcada, { data: DIA, hora: horarios[0] }, 'a primeira segue de pé');
+    const busca = await chamar('buscar_paciente', { nome: 'Fulana de Tal', telefone: '63999990000' });
+    assert.match(busca, /^PARE: .*JÁ TEM consulta marcada/);
+    assert.doesNotMatch(busca, /Nenhuma consulta futura/);
+  });
+});
+
+test('áudio: unidade de áudio protegido com botões NUNCA vira voz (webhook:2157), com ou sem o chat de botões', () => {
+  const u = { slug: SLUG_MAGALHAES, voiceReplyEnabled: true };
+  const estados = (audio: Estado, botoes: Estado) =>
+    _semearParaTeste([
+      { slug: SLUG_MAGALHAES, automacao: 'audio-protegido', estado: audio },
+      { slug: SLUG_MAGALHAES, automacao: 'chat-botoes', estado: botoes },
+    ]);
+  try {
+    estados('ligado', 'desligado'); // os botões não saem pelo chat, mas a produção já não gera a voz de resposta com botões
+    const comBotoes = entregaDaResposta('Entendi.\n[[botoes: Sim | Não]]', u, { pacienteMandouAudio: true });
+    assert.equal(comBotoes.botoesSairiam, false);
+    assert.equal(comBotoes.audio.iriaEmAudio, false);
+    const semBotoes = entregaDaResposta('Entendi.', u, { pacienteMandouAudio: true });
+    assert.equal(semBotoes.audio.unidadeFalaEmAudio, true);
+    assert.equal(semBotoes.audio.iriaEmAudio, true);
+    // a chave do áudio em «seco» ou desligada: só marca no papel, nenhuma voz
+    estados('seco', 'desligado');
+    assert.equal(entregaDaResposta('Entendi.', u, { pacienteMandouAudio: true }).audio.iriaEmAudio, false);
+  } finally {
+    _semearParaTeste([]);
+  }
+});
+
+test('o aviso (WARN) de dentro da simulação não vira linha em system_logs; fora dela segue gravando', async () => {
+  let gravou = 0;
+  Object.defineProperty(prisma, 'systemLog', { value: { create: async () => { gravou += 1; return {}; } }, configurable: true });
+  await dentro(async () => { logger.warn({ unit: 'x' }, 'aviso de dentro do teste'); });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(gravou, 0);
+  logger.warn({ unit: 'x' }, 'aviso do atendimento');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(gravou, 1);
+});
+
+test('ferramenta que LANÇA erro aparece na lista de ações da simulação', async () => {
+  prepararMundo();
+  const estado = novoEstadoDoMundo();
+  const chamadas: ChamadaDaSimulacao[] = [];
+  const tools = simularFerramentas({
+    tools: [{ name: 'pausar_ia', func: async () => { throw new Error('Kommo fora do ar'); } } as never],
+    unit: unidade,
+    recorder,
+    estado,
+    chamadas,
+  });
+  await assert.rejects(() => (tools[0] as unknown as { func: (a: unknown) => Promise<string> }).func({ motivo: 'x' }), /Kommo fora do ar/);
+  assert.equal(chamadas.length, 1);
+  assert.equal(chamadas[0]!.erro, true);
+  assert.match(chamadas[0]!.resultado, /ERRO: Kommo fora do ar/);
 });

@@ -173,13 +173,15 @@ const conversaSchema = z.object({
     .max(200),
   /** O paciente de teste «mandou áudio» neste turno: o simulador diz se a resposta iria em áudio (só a marcação, nenhuma voz é gerada). */
   pacienteMandouAudio: z.boolean().optional(),
+  /** Identifica a conversa de teste (a página gera um ao «Recomeçar»): o simulador a segue por aqui, não pelo texto, que a página corta e troca. */
+  sessaoId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional(),
 });
 
 /** O que o handler precisa do runner: o antigo e o simulador devolvem este formato (o simulador acrescenta `simulacao`). */
 type RodarTeste = (
   unit: Unit,
   messages: Array<{ role: 'user' | 'assistant'; content: string }>,
-  opts: { aoMontarPrompt?: (prompt: string) => void; pacienteMandouAudio?: boolean },
+  opts: { aoMontarPrompt?: (prompt: string) => void; pacienteMandouAudio?: boolean; sessaoId?: string },
 ) => Promise<Awaited<ReturnType<typeof rodarTesteDaSofia>> | Awaited<ReturnType<typeof rodarSimulacaoDaClinica>>>;
 
 const TRECHO_OMITIDO = '(trecho omitido: repetia o texto interno da Sofia)';
@@ -195,12 +197,14 @@ export function simulacaoParaAPagina(s: ResultadoDaSimulacao['simulacao'], promp
   for (const e of s.efeitosBarrados) if (e.via === 'rede') logger.info({ evento: 'simulador', via: e.via, acao: e.acao }, 'simulador: saída de rede recusada');
   return {
     ...s,
-    entrega: { ...s.entrega, naoSairia: s.entrega.naoSairia ? { ...s.entrega.naoSairia, detalhe: limpo(s.entrega.naoSairia.detalhe) } : null },
+    etapa: s.etapa ? { ...s.etapa, motivo: limpo(s.etapa.motivo) ?? '' } : null,
+    entrega: { ...s.entrega, botoes: s.entrega.botoes.map((b) => limpo(b) ?? ''), naoSairia: s.entrega.naoSairia ? { ...s.entrega.naoSairia, detalhe: limpo(s.entrega.naoSairia.detalhe) } : null },
     reescritas: s.reescritas.map((p) => ({ ...p, antes: limpo(p.antes), depois: limpo(p.depois) })),
     ferramentas: s.ferramentas.map((f) => ({
       ferramenta: f.ferramenta,
       modo: f.modo,
       aviso: f.aviso,
+      erro: f.erro,
       argumentos: ecoDoPrompt(JSON.stringify(f.argumentos), prompt) ? { omitido: TRECHO_OMITIDO } : f.argumentos,
     })),
     efeitosBarrados: s.efeitosBarrados.map((e) => (e.via === 'rede' ? { via: 'rede', acao: 'uma chamada que escreve em sistema externo' } : e)),
@@ -271,7 +275,7 @@ export function criarConversaHandler(rodar: RodarTeste) {
         prazo = setTimeout(() => ok('prazo'), PRAZO_MS);
       });
       vagaComAChamada = true;
-      const trabalho = (async () => rodar(unit, historico.messages, { aoMontarPrompt: (p) => (promptCompleto = p), ...(parsed.data.pacienteMandouAudio !== undefined ? { pacienteMandouAudio: parsed.data.pacienteMandouAudio } : {}) }))().finally(liberar);
+      const trabalho = (async () => rodar(unit, historico.messages, { aoMontarPrompt: (p) => (promptCompleto = p), ...(parsed.data.pacienteMandouAudio !== undefined ? { pacienteMandouAudio: parsed.data.pacienteMandouAudio } : {}), ...(parsed.data.sessaoId ? { sessaoId: parsed.data.sessaoId } : {}) }))().finally(liberar);
       const r = await Promise.race([trabalho, estourou]);
       if (r === 'prazo') {
         // a chamada pode terminar e custar: não devolve a resposta ao teto
@@ -668,7 +672,9 @@ body.cw .sw.on{color:#0b5e3b}
   var KC='pausa-codigo-'+SLUG, KN='aprendizados-nome-'+SLUG;
   try{ $('codigo').value=localStorage.getItem(KC)||''; $('por').value=localStorage.getItem(KN)||localStorage.getItem('pausa-nome-'+SLUG)||''; }catch(e){}
   var MAX=400, previaDe=null, falasPadrao=[], conv={maxMensagens:40,maxFala:600};
-  var KH='aprendizados-conversa-'+SLUG, KA='aprendizados-aba-'+SLUG, historico=[], aguardando=false;
+  var KH='aprendizados-conversa-'+SLUG, KA='aprendizados-aba-'+SLUG, KS='aprendizados-sessao-'+SLUG, historico=[], aguardando=false, sessaoId='';
+  function novaSessao(){ var id=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():('s'+Date.now().toString(36)+Math.random().toString(36).slice(2,12)); sessaoId=id; try{ localStorage.setItem(KS,id); }catch(e){} }
+  try{ sessaoId=localStorage.getItem(KS)||''; }catch(e){} if(!/^[A-Za-z0-9-]{8,64}$/.test(sessaoId)) novaSessao();
   try{ var h=JSON.parse(localStorage.getItem(KH)||'[]'); if(Array.isArray(h)) historico=h.filter(function(m){return m && (m.role==='user'||m.role==='assistant') && typeof m.content==='string'}).slice(-40); }catch(e){}
   function aviso(id,txt,ok){ var m=$(id); m.textContent=txt; m.className='msg '+(ok?'ok':'err'); m.hidden=false; }
   function some(id){ $(id).hidden=true; }
@@ -808,7 +814,7 @@ body.cw .sw.on{color:#0b5e3b}
     aguardando=true; $('btnEnviar').disabled=true;
     historico.push({role:'user',content:t}); $('fala').value=''; renderChat(true);
     try{
-      var r=await api('POST','/conversa',{messages:paraEnviar()});
+      var r=await api('POST','/conversa',{messages:paraEnviar(),sessaoId:sessaoId});
       historico.push({role:'assistant',content:r.reply,a:r.acoes||[]}); guardar(); aguardando=false; renderChat(); restaConversa(r.restantes);
     }catch(e){
       historico.pop(); $('fala').value=t; aguardando=false; renderChat(); aviso('msgChat',e.message,false);
@@ -819,7 +825,7 @@ body.cw .sw.on{color:#0b5e3b}
   }
   $('btnEnviar').addEventListener('click',enviar);
   $('fala').addEventListener('keydown',function(ev){ if((ev.ctrlKey||ev.metaKey) && ev.key==='Enter'){ ev.preventDefault(); enviar(); } });
-  $('btnRecomecar').addEventListener('click',function(){ if(aguardando) return; historico=[]; guardar(); some('msgChat'); renderChat(); });
+  $('btnRecomecar').addEventListener('click',function(){ if(aguardando) return; historico=[]; novaSessao(); guardar(); some('msgChat'); renderChat(); });
   // bônus: leva a última fala do paciente para a aba de nova regra, já como fala de teste da prévia
   $('btnRegra').addEventListener('click',function(){
     var ult=''; for(var i=historico.length-1;i>=0;i--){ if(historico[i].role==='user'){ ult=historico[i].content; break; } }

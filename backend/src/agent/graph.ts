@@ -119,7 +119,7 @@ import {
   CadeiaEsgotadaError,
 } from './cadeia-reserva.js';
 import { conferirTeto, marcarAvisado, logarEstouro, type Veredito } from './teto-conversa.js';
-import { conferirTetoMensal, acaoAoEstourar, pausarContaAteProximoMes, type VereditoMensal } from './teto-mensal.js';
+import { conferirTetoMensal, lerTetoMensal, acaoAoEstourar, pausarContaAteProximoMes, type VereditoMensal } from './teto-mensal.js';
 import { avisoRecente, marcarAviso } from '../lib/aviso-dedupe.js';
 import {
   instrucaoDesmarcada,
@@ -888,17 +888,19 @@ export async function buildAgentGraph(
     // que acabou de ser marcada precisa ser confirmada pro paciente.
     const ultimaMsg = nonSystemMessages[nonSystemMessages.length - 1];
     const meioDoTurno = ultimaMsg?.getType() === 'tool';
-    // simulação: o teto do mês pausaria a CONTA inteira e avisaria o João — o teste não pode fazer isso (o custo dele já entra em llm_calls)
-    if (!meioDoTurno && !sim) {
-      const mensal = await conferirTetoMensal(unit);
+    // simulação: o teste RESPEITA o teto (estourou, não chama o modelo e devolve o texto do teto), mas só lê — pausar a CONTA e avisar o João é do atendimento
+    if (!meioDoTurno) {
+      const mensal = sim ? await lerTetoMensal(unit) : await conferirTetoMensal(unit);
       if (mensal.nivel === 'estourou' && acaoAoEstourar() === 'pausar') {
         await recorder.step({
           kind: 'ERROR',
           title: `💸 Conta ${mensal.conta} passou do teto do mês (R$ ${mensal.brl.toFixed(0)} de R$ ${mensal.teto}) — conta pausada até o dia 1º, equipe assume`,
           payload: { conta: mensal.conta, mes: mensal.mes, brl: mensal.brl, teto: mensal.teto },
         });
-        registrarPausaPropria(unit, leadIdDaConversa); // o FALLBACK_TETO tem de sair mesmo com a conta pausada
-        void entregarAoHumanoPorTetoMensal(unit, kommoClient, leadIdDaConversa, mensal, recorder);
+        if (!sim) {
+          registrarPausaPropria(unit, leadIdDaConversa); // o FALLBACK_TETO tem de sair mesmo com a conta pausada
+          void entregarAoHumanoPorTetoMensal(unit, kommoClient, leadIdDaConversa, mensal, recorder);
+        }
         const aviso = textoDoTeto(retornoDaEquipe(unit));
         return {
           messages: [new AIMessage(aviso)],

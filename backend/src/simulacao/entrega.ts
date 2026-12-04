@@ -13,6 +13,7 @@ import { semTravessao } from '../lib/sem-travessao.js';
 import { extrairBotoes } from '../lib/botoes.js';
 import { botoesLigadosPara } from '../lib/resposta-com-botoes.js';
 import { audioProtegido, podeVirarAudioProtegido } from '../lib/audio-protegido-regras.js';
+import { estadoDoAudioProtegido } from '../lib/audio-protegido.js';
 import { temPalavra } from '../services/kommo.service.js';
 import { podeVirarAudio } from '../services/kommo-chat.service.js';
 import { detectarVazamento, explicarVazamento } from '../services/vazamento.js';
@@ -52,7 +53,10 @@ export function entregaDaResposta(decisao: string | null | undefined, unit: Pick
     if (vazamento) naoSairia = { motivo: 'bastidor-na-resposta', detalhe: explicarVazamento(vazamento) };
   }
 
-  const unidadeFalaEmAudio = audioProtegido(unit.slug) || !!unit.voiceReplyEnabled;
+  // Unidade de áudio protegido (audio-protegido.ts): a voz só sai com a chave `ligado` (em «seco» só marca no papel) e a unidade com a resposta em áudio
+  // marcada. As demais seguem `voiceReplyEnabled`.
+  const protegida = audioProtegido(unit.slug);
+  const unidadeFalaEmAudio = protegida ? estadoDoAudioProtegido(unit.slug) === 'ligado' && !!unit.voiceReplyEnabled : !!unit.voiceReplyEnabled;
   const apto = audioProtegido(unit.slug) ? podeVirarAudioProtegido(texto) : podeVirarAudio(texto);
   const botoesSairiam = botoes.length > 0 && botoesLigadosPara(unit.slug);
   const pacienteMandouAudio = !!opcoes.pacienteMandouAudio;
@@ -66,7 +70,8 @@ export function entregaDaResposta(decisao: string | null | undefined, unit: Pick
       textoServeParaAudio: apto.ok,
       ...(apto.ok ? {} : { motivo: apto.motivo }),
       pacienteMandouAudio,
-      iriaEmAudio: !naoSairia && unidadeFalaEmAudio && pacienteMandouAudio && apto.ok && !botoesSairiam,
+      // webhook.controller.ts:2157: na unidade protegida, resposta COM botões nunca vira voz (haja ou não o chat de botões); nas demais, só se os botões não saírem
+      iriaEmAudio: !naoSairia && unidadeFalaEmAudio && pacienteMandouAudio && apto.ok && (protegida ? botoes.length === 0 : !botoesSairiam),
     },
   };
 }

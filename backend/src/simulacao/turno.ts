@@ -83,6 +83,14 @@ function limparSessoes(agora = Date.now()): void {
   while (sessoes.size > MAX_SESSOES) sessoes.delete(sessoes.keys().next().value as string);
 }
 
+/**
+ * A chave de uma conversa por ID: o que a página gera ao «Recomeçar» e manda em todo pedido. É a chave certa — a por falas (acima) quebra quando a página
+ * corta o histórico (40 falas) ou troca uma resposta pela neutra, e a consulta marcada de teste sumiria. A por falas fica só para quem não manda id.
+ */
+export function chaveDaSessaoPorId(slug: string, sessaoId: string): string {
+  return `id\u0000${slug}\u0000${sessaoId}`;
+}
+
 /** Só o teste: esvazia as sessões. */
 export function esquecerSessoes(): void {
   sessoes.clear();
@@ -159,6 +167,7 @@ const depsReais: DependenciasDoTurno = { construirGrafo: buildAgentGraph, agora:
 /** Em português simples, o que cada ferramenta chamada quer dizer para a clínica. */
 export function descreverChamada(c: ChamadaDaSimulacao): string {
   const a = c.argumentos;
+  if (c.erro) return `Chamou ${c.ferramenta} e a ferramenta deu erro (nada foi gravado)`;
   switch (c.ferramenta) {
     case 'consultar_horarios':
       return 'Consultou a agenda de verdade da unidade (só leitura, sem a conferência com a franquia que o atendimento faz)';
@@ -198,7 +207,7 @@ export function descreverChamada(c: ChamadaDaSimulacao): string {
 export async function rodarSimulacaoDaClinica(
   unit: Unit,
   historico: ReadonlyArray<Fala>,
-  opcoes: { aoMontarPrompt?: (prompt: string) => void; pacienteMandouAudio?: boolean } = {},
+  opcoes: { aoMontarPrompt?: (prompt: string) => void; pacienteMandouAudio?: boolean; sessaoId?: string } = {},
   deps: DependenciasDoTurno = depsReais,
 ): Promise<ResultadoDaSimulacao | FalhaDaSimulacao> {
   const ultima = historico[historico.length - 1];
@@ -208,7 +217,8 @@ export async function rodarSimulacaoDaClinica(
   const anteriores = historico.slice(0, -1);
 
   limparSessoes(deps.agora());
-  const chaveDeEntrada = chaveDaConversa(unit.slug, anteriores);
+  const porId = opcoes.sessaoId ? chaveDaSessaoPorId(unit.slug, opcoes.sessaoId) : null;
+  const chaveDeEntrada = porId ?? chaveDaConversa(unit.slug, anteriores);
   const guardada = anteriores.length > 0 ? sessoes.get(chaveDeEntrada) : undefined;
   const sessao: Sessao = guardada ?? {
     saver: new MemorySaver(),
@@ -217,7 +227,7 @@ export async function rodarSimulacaoDaClinica(
     estado: novoEstadoDoMundo(),
     criadaEm: deps.agora(),
   };
-  if (guardada) sessoes.delete(chaveDeEntrada);
+  if (guardada && !porId) sessoes.delete(chaveDeEntrada); // por falas a chave muda a cada turno; por id ela é a mesma, a sessão fica
 
   // entrada do grafo: a sessão só recebe a fala nova; sem sessão, o histórico inteiro é reencenado
   const injecao = detectarInjecao(ultima.content);
@@ -254,7 +264,11 @@ export async function rodarSimulacaoDaClinica(
     sessao.reencenar = false;
     sessao.criadaEm = deps.agora();
     const enviada = entrega.texto.trim().slice(0, MAX_CARACTERES_DA_RESPOSTA);
-    if (enviada) {
+    if (porId) {
+      // por id a sessão vive até a página recomeçar: histórico cortado ou resposta trocada pela neutra não a perdem
+      sessoes.set(porId, sessao);
+      limparSessoes(deps.agora());
+    } else if (enviada) {
       sessoes.set(chaveDaConversa(unit.slug, [...historico, { role: 'assistant', content: enviada }]), sessao);
       limparSessoes(deps.agora());
     }

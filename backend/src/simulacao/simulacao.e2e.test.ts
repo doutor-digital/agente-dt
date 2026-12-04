@@ -154,5 +154,33 @@ if (!LIGADO) {
     // nenhuma linha do atendimento de verdade foi criada pelo cartão de teste
     assert.equal(await prisma.conversation.count(), 0);
     assert.equal(await prisma.executionTrace.count(), 0, 'o rastro do teste não vai para o banco');
+    assert.equal(await prisma.systemLog.count(), 0, 'nenhum WARN de dentro da simulação vira system_logs');
+  });
+
+  test('teto do mês estourado: o teste devolve o texto do teto SEM chamar o modelo e SEM pausar a conta', async () => {
+    const { prisma } = await import('../lib/prisma.js');
+    const { SLUG_DA_UNIDADE_DE_TESTE } = await import('../eval/simulacao/unidade-de-teste.js');
+    const { rodarSimulacaoDaClinica } = await import('./turno.js');
+    const { _resetarTetoMensal } = await import('../agent/teto-mensal.js');
+    const unit = await prisma.unit.findUniqueOrThrow({ where: { slug: SLUG_DA_UNIDADE_DE_TESTE } });
+    await prisma.llmCall.create({ data: { unitId: unit.id, provider: 'openai', model: 'gpt-4o-mini', costUsd: 5000 } });
+    const antes = process.env.TETO_MENSAL_ACAO;
+    process.env.TETO_MENSAL_ACAO = 'pausar';
+    _resetarTetoMensal();
+    const pedidosAntes = modelo.pedidos.length;
+    try {
+      const r = await rodarSimulacaoDaClinica(unit, [{ role: 'user', content: 'Oi, tudo bem?' }]);
+      assert.equal(r.ok, true, JSON.stringify(r));
+      if (!r.ok) return;
+      assert.match(r.reply, /pessoa da equipe/, 'o texto do teto, como no atendimento');
+      assert.equal(modelo.pedidos.length, pedidosAntes, 'o modelo não foi chamado');
+      const depois = await prisma.unit.findUniqueOrThrow({ where: { slug: SLUG_DA_UNIDADE_DE_TESTE } });
+      assert.equal(depois.pausaAte, null, 'a conta não foi pausada pelo teste');
+    } finally {
+      if (antes === undefined) delete process.env.TETO_MENSAL_ACAO;
+      else process.env.TETO_MENSAL_ACAO = antes;
+      _resetarTetoMensal();
+      await prisma.llmCall.deleteMany({ where: { unitId: unit.id, costUsd: 5000 } });
+    }
   });
 }
