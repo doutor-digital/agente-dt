@@ -29,6 +29,7 @@ import { jaRespondidas, perguntaJaRespondidaLigada, renderJaRespondido, rotulosR
 import { renderPrecoDasSessoes, renderPrecoInsistido } from './preco-insistido.js';
 import { renderRajada, textoSemResposta } from './rajada.js';
 import { avisoDeConvenioDoTurno } from './convenio-no-turno.js';
+import { fichaDizQueEmite } from './sem-promessa-de-reembolso.js';
 import { renderPacienteEncerrou } from './paciente-encerrou.js';
 import { pixDepoisDeMarcar } from './pix-depois-de-marcar.js';
 import { renderPerguntaDoPaciente } from './pergunta-do-paciente.js';
@@ -2937,7 +2938,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   if (ofertaBlock) pushV(ofertaBlock);
   // Fala de convênio/plano + regra ensinada pela unidade sobre convênio: a regra volta junto da fala (convenio-no-turno.ts). É o mesmo
   // aviso do caminho cacheável/dinâmico (composeSystemPromptParts), para o sandbox e o grafo dizerem a mesma coisa.
-  const convenioNoTurno = avisoDeConvenioDoTurno(textoSemResposta(input.historico) ?? input.userMessage, lessons);
+  const convenioNoTurno = avisoDeConvenioDoTurno(textoSemResposta(input.historico) ?? input.userMessage, lessons, fichaDizQueEmite(unit));
   if (convenioNoTurno) pushV(xmlBlock('convenio_neste_turno', convenioNoTurno));
   // A hora vai NO FIM, junto do que é do turno: o cache por prefixo (OpenAI) vale até o primeiro byte que muda, e a hora muda a
   // cada minuto — no meio do texto ela jogaria fora as ações, regras, modelos, rede e base de conhecimento que vêm depois.
@@ -3004,7 +3005,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   const soCumprimento = renderSoCumprimento(textoSemResposta(input.historico) ?? userMessage);
   if (soCumprimento) dynamic.push(soCumprimento);
   // Fala de convênio/plano + regra ensinada pela unidade sobre convênio: a regra volta, inteira, junto da fala (convenio-no-turno.ts).
-  const convenioNoTurno = avisoDeConvenioDoTurno(textoSemResposta(input.historico) ?? userMessage, lessons);
+  const convenioNoTurno = avisoDeConvenioDoTurno(textoSemResposta(input.historico) ?? userMessage, lessons, fichaDizQueEmite(unit));
   if (convenioNoTurno) dynamic.push(xmlBlock('convenio_neste_turno', convenioNoTurno));
   const memoryBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (memoryBlock) dynamic.push(memoryBlock);

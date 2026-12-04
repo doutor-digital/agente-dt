@@ -12,7 +12,7 @@ import { ehClinicaParaSinalDeAlerta } from './sinal-de-alerta.js';
 import { sobrouVenda } from './venda-em-alerta.js';
 import { unidadeSemAntecipado } from './pagamento-da-unidade.js';
 import { semOAntecipadoNaSaida } from './sem-antecipado-saida.js';
-import { semPromessaDeReembolso, unidadeNaoOfereceReciboOuNota, UNIDADES_SEM_TRAVA_DE_REEMBOLSO } from './sem-promessa-de-reembolso.js';
+import { semGarantiaDeReembolso, semPromessaDeReembolso, travaDeReembolsoLigada, unidadeNaoOfereceReciboOuNota } from './sem-promessa-de-reembolso.js';
 import { falaDeConvenio } from './convenio-no-turno.js';
 import { posicoesDeValorDoPaciente, posicoesDeValorNegado } from './valor-do-paciente.js';
 import { corrigirRestoDoSinal, ehTotalComSinal, type PrecosComSinal } from './total-com-sinal.js';
@@ -378,18 +378,6 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
     }
   }
 
-  // Promessa de recibo / nota fiscal / parecer / reembolso que a unidade NÃO oferece (Taubaté 04/12: 7 em 20 respostas sobre convênio; Araguaína 2 em 10):
-  // a frase, a oração ou o trecho «com direito a nota fiscal e parecer» sai e o valor fica — ver sem-promessa-de-reembolso.ts. Caxias e Petrópolis
-  // ficam de fora: lá a nota fiscal vem de regra ensinada (`unit_lessons`), que o guardrail não lê.
-  if (ehClinicaParaSinalDeAlerta(unit) && !UNIDADES_SEM_TRAVA_DE_REEMBOLSO.includes(unit.slug) && unidadeNaoOfereceReciboOuNota(unit)) {
-    const semPromessa = semPromessaDeReembolso(texto, { contextoDeConvenio: (contexto.mensagensDoPaciente ?? []).slice(-3).some(falaDeConvenio) });
-    if (semPromessa.removidas.length > 0) {
-      triggered.push('sem_promessa_de_reembolso:' + semPromessa.removidas.length);
-      texto = semPromessa.texto;
-      reescreveu = true;
-    }
-  }
-
   // Lacuna antes de preço: preencher "[chave]" e "R$ [valor]" com o dado real da
   // unidade insere um valor que JÁ é do catálogo, então a checagem abaixo segue
   // valendo sobre o texto preenchido. O que não dá pra preencher não sai.
@@ -416,6 +404,27 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   if (lac.restantes.length > 0) {
     triggered.push('lacuna:' + lac.restantes.join('/'));
     return { text: FALLBACK_LACUNA, triggered, rewritten: true };
+  }
+
+  // Trava de reembolso (chave `sem-promessa-reembolso`, ligada por unidade; Caxias e Petrópolis nunca): ver sem-promessa-de-reembolso.ts.
+  //  1) promessa de recibo / nota fiscal / parecer que a ficha da unidade NÃO autoriza (Taubaté 04/12: 7 em 20 respostas sobre convênio; Araguaína 2 em 10);
+  //  2) em QUALQUER unidade da chave, a GARANTIA de reembolso («o plano vai reembolsar você»): quem decide é o plano.
+  // A oração sai e o valor fica.
+  if (ehClinicaParaSinalDeAlerta(unit) && travaDeReembolsoLigada(unit.slug)) {
+    if (unidadeNaoOfereceReciboOuNota(unit)) {
+      const semPromessa = semPromessaDeReembolso(texto, { contextoDeConvenio: (contexto.mensagensDoPaciente ?? []).slice(-3).some(falaDeConvenio) });
+      if (semPromessa.removidas.length > 0) {
+        triggered.push('sem_promessa_de_reembolso:' + semPromessa.removidas.length);
+        texto = semPromessa.texto;
+        reescreveu = true;
+      }
+    }
+    const semGarantia = semGarantiaDeReembolso(texto);
+    if (semGarantia.removidas.length > 0) {
+      triggered.push('sem_garantia_de_reembolso:' + semGarantia.removidas.length);
+      texto = semGarantia.texto;
+      reescreveu = true;
+    }
   }
 
   // Valores da oferta que este paciente recebeu. Cada R$ da oferta fica ESCONDIDO das duas travas de "número no slot

@@ -14,6 +14,8 @@
  * Quem chama (guardrail.ts) só aciona quando `unidadeNaoOfereceReciboOuNota(unit)`. A função é pura e, sem nada a cortar, devolve o MESMO texto.
  */
 import { juntarFrases, type Pedaco } from './horario-oferecido.js';
+import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
+import { UNIDADES_SEM_TRAVA_DE_REEMBOLSO } from '../lib/automacoes.js';
 import { frasesSemAbreviacao } from './sem-pronto-socorro.js';
 
 export interface SemPromessaDeReembolso {
@@ -27,11 +29,19 @@ export const FRASE_DA_EQUIPE_CONFIRMA = 'Sobre recibo ou reembolso do plano, a n
 
 // ── a unidade oferece? ────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Proibição explícita na ficha/roteiro da unidade: «Não prometa recibo, nota fiscal nem parecer para reembolso do plano». Vale mais que qualquer outra linha. */
-const PROIBE = /\bn[ãa]o\s+(?:prometa|promete|prometer|garanta|ofere[cç]a|fale\s+de|diga\s+que\s+(?:emite|fornece|d[aá]))\b[^.\n]{0,80}\b(?:recibo|nota\s+fiscal|parecer|reembols\w*)/i;
-const NAO_EMITE = /\bn[ãa]o\s+(?:emite|emitimos|fornece|fornecemos|entrega|entregamos|d[aá]|damos)\b[^.\n]{0,40}\b(?:recibo|nota\s+fiscal|parecer)/i;
-/** A unidade diz que EMITE: «A clínica emite recibo», «FORNECE RECIBO … e emite NOTA FISCAL», «emissão de nota fiscal». */
-const EMITE_NA_FICHA = /\b(?:emit\w+|forne[cç]\w+|entreg\w+|emiss[ãa]o\s+de|gera\w*)\s+(?:o\s+|um\s+|uma\s+|de\s+|a\s+)?(?:recibo|nota\s+fiscal|parecer)/i;
+/**
+ * Proibição explícita na ficha/roteiro da unidade: «Não prometa recibo, nota fiscal nem parecer». Só vale para os DOCUMENTOS: «não prometa/garanta REEMBOLSO» é
+ * outra coisa (quem decide é o plano) e não quer dizer «a clínica não emite» — Serra e Taubaté dizem as duas coisas no mesmo texto: emitem e não garantem.
+ */
+const DOCUMENTOS_DA_FICHA = String.raw`(?:recibos?|notas?\s+fiscal(?:is)?|nf(?:s-?e)?\b|parecer(?:es)?)`;
+const PROIBE = new RegExp(String.raw`\bn[ãa]o\s+(?:prometa|promete|prometer|ofere[cç]a|fale\s+de|diga\s+que\s+(?:emite|fornece|d[aá]))\b[^.\n]{0,80}\b${DOCUMENTOS_DA_FICHA}`, 'i');
+const NAO_EMITE = new RegExp(String.raw`\bn[ãa]o\s+(?:emite|emitimos|fornece|fornecemos|entrega|entregamos|d[aá]|damos|faz|fazemos|gera|geramos|envia|enviamos)\b[^.\n]{0,40}\b${DOCUMENTOS_DA_FICHA}`, 'i');
+/** A unidade diz que EMITE: «A clínica emite recibo», «podemos fornecer nota fiscal», «damos recibo», «o paciente recebe recibo», «emissão de nota fiscal», «nota fiscal: sim». */
+const VERBO_DE_EMITIR = String.raw`(?:emit\w+|forne[cç]\w+|entreg\w+|ger[ae]\w*|fa[zç]\w*|dá|damos|dou|receb\w+|disponibiliz\w+|oferec\w+|envi\w+|mand\w+|inclu\w+)`;
+const EMITE_NA_FICHA = new RegExp(
+  String.raw`\b${VERBO_DE_EMITIR}\s+(?:(?:o|a|os|as|um|uma|de|da|do|seu|sua|nosso|nossa)\s+){0,2}${DOCUMENTOS_DA_FICHA}|\bemiss[ãa]o\s+(?:de|da|do)\s+${DOCUMENTOS_DA_FICHA}|\b${DOCUMENTOS_DA_FICHA}[\s:\-]+(?:sim\b|emitid\w+|é\s+emitid\w+)`,
+  'i',
+);
 
 /**
  * A ficha/roteiro da unidade NÃO autoriza a promessa? Verdadeiro quando a ficha PROÍBE com todas as letras (Taubaté) — vence até uma linha das Fontes que
@@ -44,6 +54,13 @@ export function unidadeNaoOfereceReciboOuNota(unit: { [K in 'systemPrompt' | 'so
   if (textos.length === 0) return false; // sem ficha nenhuma não há o que comparar
   if (textos.some((t) => PROIBE.test(t) || NAO_EMITE.test(t))) return true;
   return !textos.some((t) => EMITE_NA_FICHA.test(t));
+}
+
+/** A ficha/roteiro DIZ que a unidade emite recibo/nota/parecer (e nenhuma linha proíbe)? Diferente de «não oferece»: ficha sem nada não é «emite». */
+export function fichaDizQueEmite(unit: { [K in 'systemPrompt' | 'sourceProdutos' | 'sourceNegocio' | 'sourcePapel']?: string | null }): boolean {
+  const textos = [unit.systemPrompt, unit.sourceProdutos, unit.sourceNegocio, unit.sourcePapel].filter((t): t is string => !!t);
+  if (textos.some((t) => PROIBE.test(t) || NAO_EMITE.test(t))) return false;
+  return textos.some((t) => EMITE_NA_FICHA.test(t));
 }
 
 // ── o que é promessa ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -100,6 +117,36 @@ function ehPromessaNoContexto(frase: string, contextoDeConvenio: boolean): boole
   return contextoDeConvenio || PLANO.test(frase);
 }
 
+// ── garantia de reembolso ─────────────────────────────────────────────────────────────────────────────────────────────
+
+const QUEM_PAGA = String.raw`(?:plano|conv[êe]nio|operadora|unimed|hapvida|bradesco|amil|sulam[ée]rica|seguro|ele|ela)`;
+/**
+ * O plano VAI reembolsar: afirmação que a clínica não pode fazer (quem decide é o plano), valha a unidade emitir ou não nota fiscal. Cobre «o plano vai reembolsar
+ * você», «seu plano reembolsa/cobre», «reembolso garantido», «você consegue/recebe o reembolso», «garantimos o reembolso». Com ressalva («pode», «depende», «se o plano»,
+ * «caso»…) ou negada («não garanto reembolso») não é garantia.
+ */
+const GARANTIAS: readonly RegExp[] = [
+  new RegExp(String.raw`\b${QUEM_PAGA}\b[^.!?;,]{0,40}?\b(?:vai|ir[áa]|v[ãa]o)\s+(?:te\s+|lhe\s+|voc[êe]\s+)?(?:reembols\w+|ressarc\w+|cobr\w+|devolv\w+|pag\w+)`, 'i'),
+  new RegExp(String.raw`\b${QUEM_PAGA}\b[^.!?;,]{0,25}?\b(?:reembolsa|ressarce|cobre|devolve)\b`, 'i'),
+  /\breembols\w*[^.!?;]{0,20}\b(?:garantid\w*|certo|assegurad\w*)\b|\b(?:garantid\w*|certeza\s+(?:de|do)|assegurad\w*)[^.!?;]{0,20}\breembols\w*/i,
+  /\b(?:vai|consegue|ter[áa]|recebe(?:r[áa])?)\s+(?:de\s+volta\s+)?(?:o\s+)?reembols\w*|\b(?:vai|consegue|ter[áa]|recebe(?:r[áa])?)\s+o\s+valor\s+de\s+volta/i,
+  /\bgarant(?:e|imos|o|ia|iremos)\b[^.!?;]{0,30}\breembols\w*/i,
+];
+const RESSALVA_DA_GARANTIA = /\b(?:pode|podem|poder[áa]|talvez|depende\w*|dependendo|caso|se\s+(?:o|a|ele|ela|seu|sua)|verifi\w+|confirm\w+|consult(?:e|ar|em)|pergunt\w+)\b/i;
+
+/** A oração GARANTE o reembolso? (Negada — «não garanto reembolso» — ou com ressalva, não.) */
+export function temGarantiaDeReembolso(oracao: string): boolean {
+  if (CONFIRMA_COM_A_EQUIPE.test(oracao)) return false;
+  for (const re of GARANTIAS) {
+    const m = re.exec(oracao);
+    if (!m) continue;
+    if (negada(oracao, m.index)) continue;
+    if (RESSALVA_DA_GARANTIA.test(oracao)) continue;
+    return true;
+  }
+  return false;
+}
+
 // ── cortar ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const DOCS = String.raw`(?:(?:a|uma?)\s+)?(?:nota\s+fiscal|recibo|parecer(?:\s+fisioterap\p{L}+)?)`;
@@ -124,8 +171,12 @@ const FIM_DA_FRASE = /([.!?…]*[\s\p{Extended_Pictographic}️]*)$/u;
 const SEPARADOR_DE_ORACAO = /(,\s+|;\s+|\s[–—-]\s|\s(?:mas|por[eé]m)\s)/;
 /** Sobra de uma oração tirada: «conforme as regras do seu plano» sozinha não diz nada. */
 const RESSALVA_SOLTA = /^(?:e\s+|mas\s+)?(?:conforme|de\s+acordo\s+com|segundo)\s+(?:as\s+)?(?:regras|condi[çc][õo]es|contrato)\b[^.!?]*$/i;
+/** Cauda que não se sustenta sozinha depois que a oração anterior saiu: «caso ele ofereça essa opção», «com a Unimed», «para o plano», «que ajudam…». */
+const CAUDA_SOLTA = /^(?:e\s+|mas\s+)?(?:que|o\s+que|pra|para|caso|se|quando|com\s+(?:a|o|as|os|seu|sua|um|uma)\b|conforme|de\s+acordo|segundo|dependendo|junto|ao|à|no|na)\b/i;
+const CONECTIVOS_DO_FIM = /(?:\s+(?:e|mas|com|que|pra|para|a\s+gente|n[óo]s|voc[êe]|ainda|tamb[ée]m|j[áa]|ent[ãa]o|o|a|um|uma|emite|emitimos|fornece\w*|entrega\w*|recebe\w*|ganha|d[aá]|damos|envi\w+|inclui\w*|faz|fazemos|ter[áa]|vai|consegue))+\s*$/i;
 
 const palavras = (t: string): number => t.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length;
+const temValor = (t: string): boolean => /R\$\s?\d/.test(t);
 
 /** Tira de UMA oração só os trechos que prometem («com direito a nota fiscal e parecer», «pra você pedir reembolso ao plano»). */
 const semOsTrechos = (oracao: string): string =>
@@ -136,25 +187,51 @@ const semOsTrechos = (oracao: string): string =>
     .replace(TRECHO_DE_PEDIR_REEMBOLSO, '')
     .replace(RESSALVA_PENDURADA, '');
 
-/**
- * A oração prometia. Dá para ficar com ela sem o trecho? Só quando sobra uma frase inteira que NÃO fala mais de recibo/nota/parecer/reembolso, tem o
- * valor em reais (é isso que vale guardar: «a consulta sai por R$ 200») e não é só uma ressalva solta. Senão a oração inteira sai.
- */
-function salvarOracao(oracao: string): string | null {
-  const sobra = semOsTrechos(oracao).replace(/[,;:\s–—-]+$/u, '');
-  if (DOC.test(sobra) || REEMBOLSO.test(sobra) || temPromessaDeReembolso(sobra)) return null;
-  if (!/R\$\s?\d/.test(sobra) || palavras(sobra) < 3 || RESSALVA_SOLTA.test(sobra.trim())) return null;
-  return sobra;
+interface Corte {
+  /** A oração (ou o trecho) promete/garante? */
+  promete: (oracao: string) => boolean;
+  /** Onde a promessa COMEÇA dentro da oração (para guardar só o que vem antes dela), ou -1. */
+  inicio: (oracao: string) => number;
+  /** Depois de tirar os trechos, ainda sobra promessa? */
+  sobraPromessa: (sobra: string) => boolean;
 }
 
-/** Corta a promessa DESTA frase, oração por oração. `null` = a frase inteira sai (sobraria menos de 3 palavras). */
-function cortarDaFrase(frase: string): string | null {
+/**
+ * A oração prometia. Dá para ficar com a parte boa? 1) tirando só o trecho que promete; 2) guardando o que vem ANTES da promessa («…sai por R$ 200 e a gente
+ * emite recibo…» → «…sai por R$ 200»). Só vale se sobra uma frase com sentido (≥ 3 palavras, sem cauda solta). O R$ da oração nunca se perde: se ela tinha
+ * valor, a sobra tem de tê-lo; senão a oração inteira sai.
+ */
+function salvarOracao(oracao: string, c: Corte): string | null {
+  const bom = (t: string): boolean => {
+    const limpo = t.replace(/[,;:\s–—-]+$/u, '');
+    if (palavras(limpo) < 3 || c.sobraPromessa(limpo) || RESSALVA_SOLTA.test(limpo.trim()) || (CAUDA_SOLTA.test(limpo.trim()) && !temValor(limpo))) return false;
+    return temValor(limpo);
+  };
+  // uma oração que promete e NÃO traz valor não tem nada a salvar: sai inteira (o pedaço que sobraria é um toco)
+  if (!temValor(oracao)) return null;
+  const semTrechos = semOsTrechos(oracao).replace(/[,;:\s–—-]+$/u, '');
+  if (semTrechos !== oracao.replace(/[,;:\s–—-]+$/u, '') && bom(semTrechos)) return semTrechos;
+  const i = c.inicio(oracao);
+  if (i > 0) {
+    // o que vem antes da promessa, até a 1ª conjunção DEPOIS do último valor («…sai por R$ 200 | e a clínica emite…» fica «…sai por R$ 200»)
+    let antes = oracao.slice(0, i);
+    const ultimoValor = [...antes.matchAll(/R\$\s?\d[\d.,]*/g)].pop();
+    const base = ultimoValor ? ultimoValor.index! + ultimoValor[0].length : 0;
+    const conj = /\s+(?:e|mas|com|que|pra|para)(?=\s|$)/i.exec(antes.slice(base));
+    if (conj) antes = antes.slice(0, base + conj.index);
+    antes = antes.replace(CONECTIVOS_DO_FIM, '').replace(/[,;:\s–—-]+$/u, '');
+    if (bom(antes)) return antes;
+  }
+  return null;
+}
+
+/** Corta a promessa DESTA frase, oração por oração. `null` = a frase inteira sai. */
+function cortarDaFrase(frase: string, c: Corte): string | null {
   const fim = FIM_DA_FRASE.exec(frase)?.[1] ?? '';
   let corpo = frase.replace(FIM_DA_FRASE, '');
   // 1. parênteses que prometem: «(com nota fiscal e parecer, caso queira pedir reembolso ao plano)»
-  corpo = corpo.replace(/[ \t]*\([^)]*\)/g, (par) => (temPromessaDeReembolso(par) ? '' : par));
-  // 2. cada oração é julgada INTEIRA, como o paciente a leria (tirar o trecho antes de julgar transformava «recebe nota fiscal e parecer
-  //    conforme as regras do plano» numa sobra que já não parecia promessa)
+  corpo = corpo.replace(/[ \t]*\([^)]*\)/g, (par) => (c.promete(par) ? '' : par));
+  // 2. cada oração é julgada INTEIRA, como o paciente a leria
   const partes = corpo.split(SEPARADOR_DE_ORACAO); // [oração, sep, oração, …]
   const oracoes: Array<{ sep: string; texto: string }> = [];
   for (let i = 0; i < partes.length; i += 2) oracoes.push({ sep: i === 0 ? '' : partes[i - 1]!, texto: partes[i]! });
@@ -162,15 +239,15 @@ function cortarDaFrase(frase: string): string | null {
   let ficam: Array<{ sep: string; texto: string }> = [];
   let saiuAnterior = false;
   for (const o of oracoes) {
-    // «…recebe nota fiscal e parecer, que ajudam no reembolso»: a oração-cauda da que saiu (relativa/finalidade) vai junto
-    const caudaDaQueSaiu: boolean = saiuAnterior && /^(?:e\s+)?(?:que|o\s+que|pra|para)\b/i.test(o.texto.trim());
-    if (!caudaDaQueSaiu && !temPromessaDeReembolso(o.texto)) {
+    // «…recebe nota fiscal e parecer, que ajudam no reembolso», «…caso ele ofereça essa opção»: a cauda da oração que saiu vai junto
+    const caudaDaQueSaiu: boolean = saiuAnterior && CAUDA_SOLTA.test(o.texto.trim());
+    if (!caudaDaQueSaiu && !c.promete(o.texto)) {
       ficam.push(o);
       saiuAnterior = false;
       continue;
     }
     mexeu = true;
-    const sobra: string | null = caudaDaQueSaiu ? null : salvarOracao(o.texto);
+    const sobra: string | null = caudaDaQueSaiu ? null : salvarOracao(o.texto, c);
     saiuAnterior = !sobra;
     if (sobra) ficam.push({ sep: o.sep, texto: sobra });
   }
@@ -179,22 +256,40 @@ function cortarDaFrase(frase: string): string | null {
   let resto = ficam.map((o, i) => (i === 0 ? '' : o.sep) + o.texto).join('');
   resto = resto.replace(/^\s*(?:e|mas|ou|porém|por[eé]m)\s+/i, '').replace(/[,;:\s–—-]+$/u, '');
   if (palavras(resto) < 3) return null;
-  resto = resto.replace(/^(\P{L}*)(\p{Ll})/u, (_, pre: string, c: string) => pre + c.toUpperCase());
+  // sobrou só uma cauda («Caso ele ofereça essa opção.», «Com a Unimed.») e o valor da frase já se foi: a frase inteira sai
+  if (mexeu && CAUDA_SOLTA.test(resto.trim()) && !temValor(resto)) return null;
+  resto = resto.replace(/^(\P{L}*)(\p{Ll})/u, (_, pre: string, c2: string) => pre + c2.toUpperCase());
   return `${resto}${fim}`.trimEnd() || null;
 }
 
-/** Tira a promessa de recibo/nota/parecer/reembolso da resposta. Só deve ser chamada para unidade que NÃO oferece. Sem nada a cortar, devolve o mesmo texto. */
-export function semPromessaDeReembolso(texto: string, opcoes: { contextoDeConvenio?: boolean } = {}): SemPromessaDeReembolso {
+const PROMESSA_DE_DOCUMENTO: Corte = {
+  promete: temPromessaDeReembolso,
+  inicio: (o) => {
+    const idx = [DOC, PEDIR_REEMBOLSO, REEMBOLSO].map((re) => re.exec(o)?.index ?? -1).filter((n) => n >= 0);
+    return idx.length ? Math.min(...idx) : -1;
+  },
+  sobraPromessa: (t) => DOC.test(t) || REEMBOLSO.test(t) || temPromessaDeReembolso(t),
+};
+
+const PROMESSA_DE_GARANTIA: Corte = {
+  promete: temGarantiaDeReembolso,
+  inicio: (o) => {
+    const idx = GARANTIAS.map((re) => re.exec(o)?.index ?? -1).filter((n) => n >= 0);
+    return idx.length ? Math.min(...idx) : -1;
+  },
+  sobraPromessa: temGarantiaDeReembolso,
+};
+
+function cortarDoTexto(texto: string, c: Corte, ehPromessaNaFrase: (frase: string) => boolean): SemPromessaDeReembolso {
   if (!texto || !texto.trim()) return { texto, removidas: [] };
-  const contexto = opcoes.contextoDeConvenio === true;
   const removidas: string[] = [];
   const ficam: Pedaco[] = [];
   for (const p of frasesSemAbreviacao(texto)) {
-    if (/^\s*\[\[/.test(p.frase) || !ehPromessaNoContexto(p.frase, contexto)) {
+    if (/^\s*\[\[/.test(p.frase) || !ehPromessaNaFrase(p.frase)) {
       ficam.push(p);
       continue;
     }
-    const sobra = cortarDaFrase(p.frase);
+    const sobra = cortarDaFrase(p.frase, c);
     if (sobra === p.frase) {
       ficam.push(p);
       continue;
@@ -207,5 +302,24 @@ export function semPromessaDeReembolso(texto: string, opcoes: { contextoDeConven
   return { texto: final.trim() ? final : FRASE_DA_EQUIPE_CONFIRMA, removidas };
 }
 
-/** Caxias e Petrópolis: a nota fiscal vem de regra ensinada (`unit_lessons`), que o guardrail não lê. Lista PRÓPRIA — não é a das faltas. */
-export const UNIDADES_SEM_TRAVA_DE_REEMBOLSO: readonly string[] = ['doutor-hernia-caxias', 'doutor-hernia-petropolis'];
+/** Tira a promessa de recibo/nota/parecer/reembolso da resposta. Só deve ser chamada para unidade que NÃO oferece. Sem nada a cortar, devolve o mesmo texto. */
+export function semPromessaDeReembolso(texto: string, opcoes: { contextoDeConvenio?: boolean } = {}): SemPromessaDeReembolso {
+  const contexto = opcoes.contextoDeConvenio === true;
+  return cortarDoTexto(texto, PROMESSA_DE_DOCUMENTO, (f) => ehPromessaNoContexto(f, contexto));
+}
+
+/**
+ * Tira a GARANTIA de reembolso («o plano vai reembolsar você depois», «seu plano cobre», «reembolso garantido»). Vale em TODA unidade, inclusive as que emitem nota
+ * fiscal: a clínica entrega o documento e o paciente pede; quem reembolsa é o plano, e isso nenhuma unidade pode garantir. O resto da frase (o R$) fica.
+ */
+export function semGarantiaDeReembolso(texto: string): SemPromessaDeReembolso {
+  return cortarDoTexto(texto, PROMESSA_DE_GARANTIA, temGarantiaDeReembolso);
+}
+
+export const ID_SEM_PROMESSA_REEMBOLSO = 'sem-promessa-reembolso';
+
+/** A trava está ligada nesta unidade? (Chave `SEM_PROMESSA_REEMBOLSO_SLUGS` ou a tela; Caxias e Petrópolis nunca.) */
+export function travaDeReembolsoLigada(slug: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!slug || UNIDADES_SEM_TRAVA_DE_REEMBOLSO.includes(slug)) return false;
+  return estadoDaAutomacao(slug, ID_SEM_PROMESSA_REEMBOLSO, env.SEM_PROMESSA_REEMBOLSO_SLUGS) === 'ligado';
+}

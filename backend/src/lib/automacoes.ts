@@ -73,6 +73,9 @@ export interface Automacao {
 /** Caxias e Petrópolis ficam fora das chaves de faltas (pedido do João, 27/11/2026). */
 export const UNIDADES_FORA_DAS_FALTAS: readonly string[] = ['doutor-hernia-caxias', 'doutor-hernia-petropolis'];
 
+/** Caxias e Petrópolis: a nota fiscal vem de regra ensinada (`unit_lessons`), que o guardrail de reembolso não lê. Lista PRÓPRIA — não é a das faltas. */
+export const UNIDADES_SEM_TRAVA_DE_REEMBOLSO: readonly string[] = ['doutor-hernia-caxias', 'doutor-hernia-petropolis'];
+
 export const AUTOMACOES: readonly Automacao[] = [
   // ── movem cartão ────────────────────────────────────────────────────────────────────────────
   {
@@ -1845,6 +1848,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     exigeSecoAntes: true,
     quandoVazio: 'desligado',
     arquivo: 'src/lib/capi-whatsapp.ts',
+  },
+  {
+    id: 'sem-promessa-reembolso',
+    chave: 'SEM_PROMESSA_REEMBOLSO_SLUGS',
+    nome: 'Sofia não promete recibo/nota fiscal que a unidade não oferece, nem garante reembolso do plano',
+    oQueFaz:
+      'Trava na SAÍDA da resposta (depois do modelo, antes do paciente). 1) Se a ficha da unidade proíbe ou não diz que emite recibo, nota fiscal ou parecer, a oração que promete («a gente emite recibo pra você pedir reembolso») sai e o valor da consulta fica. 2) Em qualquer unidade, a frase que GARANTE o reembolso («o plano vai reembolsar você», «reembolso garantido») sai: quem decide é o plano.',
+    pegadinha:
+      'Só corta texto da resposta; não grava nada e não muda o prompt. Só vale em clínica, e só quando o paciente fala de convênio/plano ou a própria frase fala de plano/reembolso (recibo do Pix, do sinal e de cancelamento não são tocados). A parte «unidade que não oferece» olha o prompt da unidade e as Fontes; quem emite só por regra ensinada, FAQ ou base de conhecimento (Caxias e Petrópolis) pode ter frase correta cortada, por isso as duas ficam de fora em código. Piloto: Araguaína, Boa Vista e Taubaté. Medir antes de abrir para as outras.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/sem-promessa-de-reembolso.ts',
+    foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
   },
 ] as const;
 
