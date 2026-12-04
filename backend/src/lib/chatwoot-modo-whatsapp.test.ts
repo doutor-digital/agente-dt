@@ -41,6 +41,17 @@ test('a lista de contas: só inteiros positivos, únicos e em ordem; lixo, vazio
   assert.equal(modoWhatsappLigado({ [CHAVE]: '3' }), true);
 });
 
+test('a chave aceita «2,1» (rollout: conta 2 primeiro, a 1 depois): liga as duas e deixa a conta 3 de fora', () => {
+  assert.deepEqual(modoWhatsappContas({ [CHAVE]: '2,1' }), [1, 2]);
+  assert.deepEqual(modoWhatsappContas({ [CHAVE]: '2' }), [2]);
+  const js = modoWhatsappJs({ [CHAVE]: '2,1' });
+  for (const [conta, liga] of [[2, true], [1, true], [3, false]] as const) {
+    const n = navegador({ path: `/app/accounts/${conta}/conversations/1` });
+    rodar(js, n);
+    assert.equal(n.attrs.has('data-dd-wa'), liga, `conta ${conta}`);
+  }
+});
+
 test('SEM a chave o menu.js sai BYTE A BYTE igual ao que sai sem o módulo; COM a chave o bloco entra no FIM, dentro do seu try, e o resto é o mesmo', () => {
   const sem = comChave(undefined, () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS));
   for (const v of ['', ' ', '0', 'abc']) assert.equal(comChave(v, () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS)), sem, `com ${JSON.stringify(v)} nada muda`);
