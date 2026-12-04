@@ -658,6 +658,7 @@ body.cw .sw.on{color:#0b5e3b}
   <div id="chat" class="chat" aria-live="polite"></div>
   <div id="msgChat" class="msg" hidden></div>
   <textarea id="fala" rows="2" maxlength="600" aria-label="Fala do paciente" placeholder="Escreva como se fosse o paciente…"></textarea>
+  <label class="sub" style="display:block;margin:6px 0 0;font-size:13px"><input type="checkbox" id="falaAudio"> Esta fala é um <b>áudio</b> do paciente (a Sofia pode responder por áudio, onde a unidade tem a resposta por voz ligada)</label>
   <div class="linha"><button class="main" id="btnEnviar" type="button">Enviar</button><button class="sec" id="btnRecomecar" type="button">Recomeçar</button></div>
   <button class="sec" id="btnRegra" type="button" style="width:100%;margin-top:10px">Transformar isto em regra</button>
   <p class="sub" id="restaChat" style="margin:10px 0 0"></p>
@@ -818,7 +819,10 @@ body.cw .sw.on{color:#0b5e3b}
     aguardando=true; $('btnEnviar').disabled=true;
     historico.push({role:'user',content:t}); $('fala').value=''; renderChat(true);
     try{
-      var r=await api('POST','/conversa',{messages:paraEnviar(),sessaoId:sessaoId});
+      var corpo={messages:paraEnviar(),sessaoId:sessaoId};
+      if($('falaAudio').checked) corpo.pacienteMandouAudio=true;
+      var r=await api('POST','/conversa',corpo);
+      $('falaAudio').checked=false;
       historico.push({role:'assistant',content:r.reply,a:r.acoes||[]}); guardar(); aguardando=false; renderChat(); restaConversa(r.restantes);
     }catch(e){
       historico.pop(); $('fala').value=t; aguardando=false; renderChat(); aviso('msgChat',e.message,false);

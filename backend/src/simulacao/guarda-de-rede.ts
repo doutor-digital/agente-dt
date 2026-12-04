@@ -12,7 +12,7 @@
  */
 import http from 'node:http';
 import https from 'node:https';
-import { emSimulacao, registrarEfeitoBloqueado, ToqueNoMundoReal } from './contexto.js';
+import { contextoDaSimulacao, emSimulacao, registrarEfeitoBloqueado, ToqueNoMundoReal } from './contexto.js';
 
 /**
  * Onde ficam os modelos que a Sofia usa. A chamada ao modelo é o ÚNICO custo real de um teste.
@@ -35,14 +35,16 @@ function hostsExtras(): Set<string> {
 export type DecisaoDeSaida = { ok: true } | { ok: false; motivo: string };
 
 /** PURA: esta saída de rede é permitida dentro da simulação? */
-export function decidirSaida(a: { host: string; metodo: string; caminho: string }): DecisaoDeSaida {
+export function decidirSaida(a: { host: string; metodo: string; caminho: string; hostDaFranquia?: string }): DecisaoDeSaida {
   const host = a.host.toLowerCase().replace(/:\d+$/, '');
   const metodo = a.metodo.toUpperCase();
   if (HOSTS_DE_MODELO.has(host) || hostsExtras().has(host)) return { ok: true };
   if (METODOS_DE_LEITURA.has(metodo)) return { ok: true };
-  // a franquia consulta agenda e cadastro por POST …/search: é leitura (o cliente a trata como idempotente)
+  // a franquia consulta agenda e cadastro por POST …/search: é leitura (o cliente a trata como idempotente). SÓ para o host da franquia desta unidade:
+  // um POST …/search em qualquer outro servidor (Kommo, Asaas, Evolution…) não é a consulta que conhecemos, e passaria.
   const caminho = a.caminho.split('?')[0].replace(/\/+$/, '');
-  if (metodo === 'POST' && /\/search$/.test(caminho)) return { ok: true };
+  const franquia = a.hostDaFranquia?.toLowerCase().replace(/:\d+$/, '');
+  if (metodo === 'POST' && /\/search$/.test(caminho) && franquia && host === franquia) return { ok: true };
   return { ok: false, motivo: `${metodo} ${host}${caminho}` };
 }
 
@@ -52,8 +54,9 @@ function recusar(motivo: string): never {
 }
 
 function conferir(a: { host: string; metodo: string; caminho: string }): void {
-  if (!emSimulacao()) return;
-  const d = decidirSaida(a);
+  const contexto = contextoDaSimulacao();
+  if (!contexto) return;
+  const d = decidirSaida({ ...a, hostDaFranquia: contexto.hostDaFranquia });
   if (!d.ok) recusar(d.motivo);
 }
 

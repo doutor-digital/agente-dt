@@ -27,11 +27,15 @@ export interface ContextoDaSimulacao {
   /** O que a rodada gastou com o modelo (USD) e quantas chamadas fez: a única despesa real de um teste. Somado por `recordLlmCall`. */
   custoUsd: number;
   chamadasAoModelo: number;
-  /** Quantas escritas foram tentadas/simuladas (sem deduplicar): quem chama uma ferramenta compara antes e depois para saber se ela FEZ algo ou recusou. */
+  /** O host da franquia DESTA unidade (de `spineBaseUrl`): o único para onde o POST `…/search` (leitura) pode ir. Sem ele, nenhum POST sai. */
+  hostDaFranquia?: string;
+  /** Quantas escritas foram tentadas/simuladas na rodada inteira (sem deduplicar). Só estatística: para saber o que UMA ferramenta fez, use `emUmaChamada`. */
   escritas: number;
 }
 
 const armazenamento = new AsyncLocalStorage<ContextoDaSimulacao>();
+/** Contador de UMA chamada de ferramenta. O ToolNode roda as chamadas do mesmo passo em paralelo (e a produção solta escritas sem esperar), então comparar o contador da rodada antes/depois atribuiria a escrita de uma chamada à outra. */
+const daChamada = new AsyncLocalStorage<{ escritas: number }>();
 
 export function emSimulacao(): boolean {
   return armazenamento.getStore() !== undefined;
@@ -46,9 +50,21 @@ export function rodarNaSimulacao<T>(
   id: string,
   cartao: ContextoDaSimulacao['cartao'],
   fn: (contexto: ContextoDaSimulacao) => Promise<T>,
+  opcoes: { hostDaFranquia?: string } = {},
 ): Promise<T> {
-  const contexto: ContextoDaSimulacao = { id, cartao, efeitos: [], custoUsd: 0, chamadasAoModelo: 0, escritas: 0 };
+  const contexto: ContextoDaSimulacao = { id, cartao, efeitos: [], custoUsd: 0, chamadasAoModelo: 0, escritas: 0, hostDaFranquia: opcoes.hostDaFranquia };
   return armazenamento.run(contexto, () => fn(contexto));
+}
+
+/** Roda `fn` num contexto filho e devolve quantas escritas SÓ ELE (e o que ele disparou sem esperar) tentou, mesmo quando lança. Fora da simulação roda normalmente, com 0. */
+export async function emUmaChamada<T>(fn: () => Promise<T>): Promise<{ resultado: { ok: true; valor: T } | { ok: false; erro: unknown }; escritas: number }> {
+  const contador = { escritas: 0 };
+  try {
+    const valor = await daChamada.run(contador, fn);
+    return { resultado: { ok: true, valor }, escritas: contador.escritas };
+  } catch (erro) {
+    return { resultado: { ok: false, erro }, escritas: contador.escritas };
+  }
 }
 
 /** Anota (sem lançar) que algo tentou tocar o mundo e foi impedido. Fora da simulação não faz nada. */
@@ -56,6 +72,8 @@ export function registrarEfeitoBloqueado(via: string, acao: string): void {
   const contexto = armazenamento.getStore();
   if (!contexto) return;
   contexto.escritas += 1;
+  const daChamadaAtual = daChamada.getStore();
+  if (daChamadaAtual) daChamadaAtual.escritas += 1;
   // sem repetição seguida e com teto: um laço não pode encher a memória de uma rodada
   const ultimo = contexto.efeitos[contexto.efeitos.length - 1];
   if (ultimo && ultimo.via === via && ultimo.acao === acao) return;

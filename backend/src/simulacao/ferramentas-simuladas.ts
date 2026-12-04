@@ -30,7 +30,7 @@ import { avisoDeConsultaExistente } from '../agent/consulta-existente.js';
 import { SpineService } from '../services/spine.service.js';
 import { dataPorExtenso, feriadoNacional } from '../lib/feriados.js';
 import { registrarMarcacaoDaIa } from '../lib/marcacao-da-ia-no-turno.js';
-import { contextoDaSimulacao, registrarEfeitoBloqueado } from './contexto.js';
+import { emUmaChamada, registrarEfeitoBloqueado } from './contexto.js';
 
 /** idClient do paciente de teste e id da consulta de teste: números que nenhuma franquia entrega. */
 export const ID_CLIENT_DA_SIMULACAO = 2_200_000_001;
@@ -90,13 +90,18 @@ const REAIS_E_SO_LEEM = new Set(['consultar_horarios']);
 const SO_LEEM = new Set(['consultar_horarios', 'buscar_paciente']);
 /** As que anotam o efeito no livro quando FAZEM (a recusa não anota): a comparação do contador é a prova. */
 const ANOTAM_O_EFEITO = new Set(['cadastrar_paciente', 'agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'confirmar_presenca', 'gerar_sinal_pix']);
-/** Começo das recusas que as ferramentas de cartão (etapa, etiqueta, pausa…) devolvem à Sofia. */
-const RECUSA_NO_TEXTO = /^\s*(RECUSADO|PARE\b|AINDA NÃO|Não consegui|AGENDAMENTO PAUSADO)/;
+/**
+ * As ferramentas de cartão (etapa, etiqueta, título, resumo, pausa…) só respondem «OK — …» (ou «PARCIAL — …» a que fez metade) quando gravaram. Todo o resto é
+ * recusa ou falha, com texto livre: «ERRO ao aplicar tag», «NÃO gravei», «Sem histórico», «RECUSADO», «PAUSA NÃO APLICADA»… Lista de recusas envelhece; o «OK —» não.
+ * «é preenchido pelo sistema; não grave» também começa com «OK —», mas é a ferramenta dizendo que NÃO gravou.
+ */
+const FEZ_NO_TEXTO = /^\s*(OK —|PARCIAL —)/;
+const NAO_GRAVOU_NO_TEXTO = /preenchido pelo sistema; não grave/;
 
-/** A ferramenta FEZ o que o nome diz (de mentira) ou RECUSOU? O que a página mostra tem de ser o que a ferramenta respondeu à Sofia. */
-function efetuou(nome: string, texto: string, escreveu: boolean): boolean {
-  if (ANOTAM_O_EFEITO.has(nome)) return escreveu;
-  return escreveu || !RECUSA_NO_TEXTO.test(texto);
+/** A ferramenta FEZ o que o nome diz (de mentira) ou RECUSOU? O que a página mostra tem de ser o que a ferramenta respondeu à Sofia. `escritasDaChamada` = só as desta chamada. */
+export function efetuou(nome: string, texto: string, escritasDaChamada: number): boolean {
+  if (ANOTAM_O_EFEITO.has(nome)) return escritasDaChamada > 0;
+  return FEZ_NO_TEXTO.test(texto) && !NAO_GRAVOU_NO_TEXTO.test(texto);
 }
 
 const LINK_DE_EXEMPLO = 'https://simulador.invalid/pix-do-sinal';
@@ -277,15 +282,15 @@ export function simularFerramentas(p: PedidoDasFerramentasSimuladas): DynamicStr
     const feita = t.func.bind(t);
     const modo: ChamadaDaSimulacao['modo'] = REAIS_E_SO_LEEM.has(t.name) ? 'le-a-agenda-real' : 'simulada';
     t.func = (async (args: unknown, ...resto: unknown[]) => {
-      let resultado: unknown;
-      const escritasAntes = contextoDaSimulacao()?.escritas ?? 0;
-      try {
-        resultado = await (feita as (...a: unknown[]) => Promise<unknown>)(args, ...resto);
-      } catch (err) {
+      // as chamadas de um mesmo passo rodam em paralelo: a contagem de escritas é desta chamada, não da rodada
+      const { resultado: saida, escritas } = await emUmaChamada(() => (feita as (...a: unknown[]) => Promise<unknown>)(args, ...resto));
+      if (!saida.ok) {
+        const err = saida.erro;
         // a ferramenta que lança também é uma ação da Sofia: a clínica a vê na lista (o grafo segue o seu caminho de erro)
         chamadas.push({ ferramenta: t.name, argumentos: semLead(args), resultado: `ERRO: ${err instanceof Error ? err.message : String(err)}`.slice(0, 400), modo, erro: true });
         throw err;
       }
+      const resultado = saida.valor;
       const texto = typeof resultado === 'string' ? resultado : JSON.stringify(resultado ?? '');
       if (t.name === 'consultar_horarios') for (const h of horariosDoResultado(texto)) estado.horariosOferecidos.add(h);
       chamadas.push({
@@ -294,7 +299,7 @@ export function simularFerramentas(p: PedidoDasFerramentasSimuladas): DynamicStr
         resultado: texto.slice(0, 400),
         modo,
         ...(t.name === 'consultar_horarios' ? { aviso: AVISO_SEM_SONDAGEM } : {}),
-        ...(SO_LEEM.has(t.name) ? {} : { efetuada: efetuou(t.name, texto, (contextoDaSimulacao()?.escritas ?? 0) > escritasAntes) }),
+        ...(SO_LEEM.has(t.name) ? {} : { efetuada: efetuou(t.name, texto, escritas) }),
       });
       return resultado;
     }) as never;

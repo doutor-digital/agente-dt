@@ -38,7 +38,7 @@ import { decidirSaida, destinoDoRequest, guardaInstalada, instalarGuardaDeRede }
 import { criarKommoSimulado } from './kommo-simulado.js';
 import { entregaDaResposta } from './entrega.js';
 import { AVISO_SEM_SONDAGEM, novoEstadoDoMundo, simularFerramentas, type ChamadaDaSimulacao } from './ferramentas-simuladas.js';
-import { chaveDaConversa, descreverChamada, esquecerSessoes, etapaDosPassos, reescritasDosPassos, rodarSimulacaoDaClinica, type ResultadoDaSimulacao } from './turno.js';
+import { chaveDaConversa, descreverChamada, esquecerSessoes, etapaDosPassos, hostDaFranquiaDe, reescritasDosPassos, rodarSimulacaoDaClinica, type ResultadoDaSimulacao } from './turno.js';
 import { aguardarMarcacaoDaIa } from '../lib/marcacao-da-ia-no-turno.js';
 import type { OpcoesDoGrafo } from './ambiente.js';
 import { lerTetoMensal } from '../agent/teto-mensal.js';
@@ -99,7 +99,7 @@ beforeEach(() => {
 // ── (b) a guarda de rede ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 test('decidirSaida: modelo e leitura passam; qualquer escrita é recusada', () => {
-  const ok = (host: string, metodo: string, caminho = '/') => decidirSaida({ host, metodo, caminho }).ok;
+  const ok = (host: string, metodo: string, caminho = '/') => decidirSaida({ host, metodo, caminho, hostDaFranquia: 'franquia.example' }).ok;
   // passam: os modelos (a Sofia precisa pensar) e as leituras
   assert.equal(ok('api.openai.com', 'POST', '/v1/chat/completions'), true);
   assert.equal(ok('api.anthropic.com', 'POST', '/v1/messages'), true);
@@ -117,6 +117,31 @@ test('decidirSaida: modelo e leitura passam; qualquer escrita é recusada', () =
   assert.equal(ok('franquia.example', 'POST', '/api/schedules'), false);
   assert.equal(ok('franquia.example', 'POST', '/api/schedules/search/cancel'), false);
   assert.equal(ok('api.openai.com.evil.example', 'POST', '/v1/chat/completions'), false, 'o host tem de ser exato');
+});
+
+test('decidirSaida: o POST …/search só passa para a franquia DESTA unidade — em qualquer outro servidor é escrita', () => {
+  const d = (host: string, hostDaFranquia?: string, caminho = '/api/schedules/search') => decidirSaida({ host, metodo: 'POST', caminho, hostDaFranquia }).ok;
+  assert.equal(d('franquia.example', 'franquia.example'), true);
+  assert.equal(d('FRANQUIA.example:8443', 'franquia.example'), true, 'porta e caixa não mudam o host');
+  // o que antes passava: um POST …/search em QUALQUER servidor
+  assert.equal(d('doutorhernia.kommo.com', 'franquia.example'), false);
+  assert.equal(d('api.asaas.com', 'franquia.example'), false);
+  assert.equal(d('evolution.example', 'franquia.example', '/chat/findMessages/search'), false);
+  assert.equal(d('outra-franquia.example', 'franquia.example'), false, 'a franquia de OUTRA unidade também não');
+  assert.equal(d('franquia.example', undefined), false, 'sem host da franquia conhecido nenhum POST passa (falha fechada)');
+  assert.equal(hostDaFranquiaDe('https://api.franquia.example/v2/'), 'api.franquia.example');
+  assert.equal(hostDaFranquiaDe(''), undefined);
+  assert.equal(hostDaFranquiaDe('isto não é url'), undefined);
+});
+
+test('dentro da simulação, o POST …/search sai para o host da franquia do contexto e é recusado para os demais', async () => {
+  await rodarNaSimulacao('teste', CARTAO, async (c) => {
+    https.request({ hostname: 'franquia.example', method: 'POST', path: '/api/schedules/search' });
+    assert.throws(() => https.request({ hostname: 'doutorhernia.kommo.com', method: 'POST', path: '/api/v4/leads/search' }), ToqueNoMundoReal);
+    assert.throws(() => https.request({ hostname: 'api.asaas.com', method: 'POST', path: '/v3/payments/search' }), ToqueNoMundoReal);
+    assert.equal(c.efeitos.length, 2);
+  }, { hostDaFranquia: 'franquia.example' });
+  assert.deepEqual(saiuPorHttp, ['POST franquia.example/api/schedules/search'], 'o POST …/search ao Kommo e ao Asaas nunca chegou à rede');
 });
 
 test('dentro da simulação: fetch que escreve no Kommo/Asaas/Telegram/WhatsApp ESTOURA e nunca chega à rede', async () => {
@@ -968,7 +993,7 @@ test('a página diz o que a ferramenta RESPONDEU: recusada não aparece como fei
   // ferramenta de cartão que recusa (etapa AGENDADO sem consulta) também
   const estado = novoEstadoDoMundo();
   const lista: ChamadaDaSimulacao[] = [];
-  const tools = simularFerramentas({ tools: [{ name: 'mover_etapa', func: async () => 'RECUSADO: a etapa AGENDADO só é gravada quando o sistema confirma uma consulta marcada' } as never, { name: 'aplicar_tag', func: async () => 'Etiqueta aplicada.' } as never], unit: unidade, recorder, estado, chamadas: lista });
+  const tools = simularFerramentas({ tools: [{ name: 'mover_etapa', func: async () => 'RECUSADO: a etapa AGENDADO só é gravada quando o sistema confirma uma consulta marcada' } as never, { name: 'aplicar_tag', func: async () => 'OK — 1 etiqueta(s) aplicada(s) no lead 1 (3ms).' } as never], unit: unidade, recorder, estado, chamadas: lista });
   await dentro(async () => {
     for (const t of tools) await (t as unknown as { func: (a: unknown) => Promise<string> }).func({});
   });
@@ -998,4 +1023,147 @@ test('Kommo simulado: o que não é MÉTODO do cliente não vira função (toJSO
   const comMetodos = criarKommoSimulado(new KommoClient({ subdomain: 'x', accessToken: 't' } as never, {} as never), CARTAO) as unknown as Record<string, unknown>;
   for (const nome of ['propriedadeQueNaoExiste', 'toJSON', 'inspect', 'asymmetricMatch']) assert.equal(comMetodos[nome], undefined, nome);
   assert.equal(typeof comMetodos.updateLeadName, 'function');
+});
+
+// ── a 3ª rodada do sênior (#604): o que a página diz que a ferramenta fez ─────────────────────────────────────────────────
+
+/** Para cada ferramenta de cartão de `tools.ts`: um texto de SUCESSO e os textos de falha/recusa que ela devolve à Sofia — copiados do código de produção. */
+const CASOS_DO_CARTAO: Record<string, { fez: string[]; naoFez: string[] }> = {
+  aplicar_tag: {
+    fez: ['OK — vip aplicada(s) no lead 1 (9ms).'],
+    naoFez: ['ERRO ao aplicar tag: nenhuma tag fornecida (passe "tag" ou "tags").', 'ERRO ao aplicar tag: Kommo 500', 'RECUSADO: esta etiqueta é de uso do sistema'],
+  },
+  remover_tag: { fez: ['OK — tag "vip" removida do lead 1 (4ms).'], naoFez: ['ERRO ao remover tag: Kommo 500'] },
+  mover_etapa: {
+    fez: ['OK — lead 1 movido para etapa 77 (5ms).'],
+    naoFez: ['RECUSADO: a etapa AGENDADO só é gravada quando o sistema confirma uma consulta marcada.', 'ERRO ao mover etapa: Kommo 400'],
+  },
+  pausar_ia: {
+    fez: ['OK — IA pausada no lead 1 (6ms). Equipe avisada.'],
+    naoFez: ['PAUSA NÃO APLICADA: ainda há horário a oferecer', 'ERRO ao pausar IA: Kommo 500', 'ERRO: sem pausa configurada. Avise a equipe e prossiga sem pausar.'],
+  },
+  atualizar_titulo_lead: {
+    fez: ['OK — título do lead 1 agora é "Maria Souza" (4ms).'],
+    naoFez: [
+      'NÃO gravei: "oi" não parece um nome de pessoa. Pergunte o nome ao paciente com clareza (ex.: "Como posso te chamar?").',
+      'NÃO gravei: não consegui conferir o nome "Maria" agora. Siga a conversa normalmente.',
+      'ERRO ao atualizar título: Kommo 500',
+    ],
+  },
+  criar_tarefa: { fez: ['OK — tarefa criada no lead 1 pra 04/12/2026 10:00 (4ms).'], naoFez: ['ERRO ao criar tarefa: Kommo 500'] },
+  atribuir_responsavel: { fez: ['OK — lead 1 atribuído ao usuário 9 (4ms).'], naoFez: ['ERRO ao atribuir responsável: Kommo 500'] },
+  definir_valor_lead: { fez: ['OK — valor do lead 1 = R$ 250 (4ms).'], naoFez: ['ERRO ao definir valor: Kommo 500'] },
+  fechar_lead: { fez: ['OK — lead 1 fechado como perdido (4ms).'], naoFez: ['ERRO ao fechar lead: Kommo 500'] },
+  mover_funil: { fez: ['OK — lead 1 movido pro funil 3 (4ms).'], naoFez: ['ERRO ao mover funil: Kommo 500'] },
+  resumir_lead_para_sdr: {
+    fez: ['OK — resumo postado como nota interna no lead 1 (6 msgs analisadas, 800ms LLM, 900ms total).'],
+    naoFez: ['Sem histórico de mensagens pra resumir (lead 1).', 'ERRO: resumo cancelado (prazo) antes de gravar a nota do lead 1.', 'ERRO ao resumir lead: modelo fora'],
+  },
+  marcar_nao_paciente: {
+    fez: ['OK — contato marcado como não paciente.', 'PARCIAL — a etiqueta entrou, a etapa não.'],
+    naoFez: ['RECUSADO: o paciente já tem consulta marcada.', 'ERRO: unidade ausente — nada foi marcado.', 'ERRO — Kommo 500'],
+  },
+  registrar_campo: {
+    fez: ['OK — "Região da dor" gravado (5ms).'],
+    naoFez: ['OK — "Qualificação" é preenchido pelo sistema; não grave este campo.', 'ERRO: campo "xyz" não existe. Campos válidos: Região da dor.', 'ERRO ao gravar "Região da dor": Kommo 500'],
+  },
+};
+
+test('cada ferramenta do cartão: «feita» só quando ela respondeu «OK —»; erro, recusa e «não gravei» nunca aparecem como feitos', async () => {
+  prepararMundo();
+  // trava de deriva: uma ferramenta nova em tools.ts sem caso aqui reprova o teste
+  const fonte = readFileSync(new URL('../agent/tools.ts', import.meta.url), 'utf8');
+  const reais = [...fonte.matchAll(/^\s+name: '([a-z_]+)',$/gm)].map((m) => m[1]!);
+  assert.deepEqual([...new Set(reais)].sort(), Object.keys(CASOS_DO_CARTAO).sort(), 'toda ferramenta de cartão de tools.ts tem caso de sucesso e de falha');
+
+  for (const [nome, caso] of Object.entries(CASOS_DO_CARTAO)) {
+    for (const [textos, esperado] of [[caso.fez, true], [caso.naoFez, false]] as const) {
+      for (const texto of textos) {
+        const lista: ChamadaDaSimulacao[] = [];
+        const [tool] = simularFerramentas({ tools: [{ name: nome, func: async () => texto } as never], unit: unidade, recorder, estado: novoEstadoDoMundo(), chamadas: lista });
+        await dentro(async () => (tool as unknown as { func: (a: unknown) => Promise<string> }).func({}));
+        assert.equal(lista[0]!.efetuada, esperado, `${nome}: «${texto.slice(0, 50)}» → efetuada=${esperado}`);
+        const frase = descreverChamada(lista[0]!);
+        if (esperado) assert.doesNotMatch(frase, /^Tentou |recusou/, `${nome}: ${frase}`);
+        else assert.match(frase, /^Tentou .+ e a ferramenta recusou \(nada foi gravado\)$/, `${nome}: ${frase}`);
+        assert.doesNotMatch(frase, /^Tentou usar /, `${nome} tem frase própria (não a genérica)`);
+      }
+    }
+  }
+});
+
+test('os 3 casos que o sênior mediu: título «NÃO gravei», etiqueta «ERRO ao aplicar» e resumo «Sem histórico» não aparecem como feitos', async () => {
+  prepararMundo();
+  const lista: ChamadaDaSimulacao[] = [];
+  const respostas: Record<string, string> = {
+    atualizar_titulo_lead: 'NÃO gravei: "oi" não parece um nome de pessoa.',
+    aplicar_tag: 'ERRO ao aplicar tag: Kommo 500',
+    resumir_lead_para_sdr: 'Sem histórico de mensagens pra resumir (lead 1).',
+  };
+  const tools = simularFerramentas({ tools: Object.entries(respostas).map(([name, r]) => ({ name, func: async () => r }) as never), unit: unidade, recorder, estado: novoEstadoDoMundo(), chamadas: lista });
+  await dentro(async () => {
+    for (const t of tools) await (t as unknown as { func: (a: unknown) => Promise<string> }).func({});
+  });
+  const frases = lista.map(descreverChamada);
+  assert.ok(frases.every((f) => !/^(Trocaria|Poria|Deixaria)/.test(f)), frases.join(' | '));
+  assert.deepEqual(lista.map((c) => c.efetuada), [false, false, false]);
+});
+
+test('chamadas em PARALELO (como o ToolNode): a escrita de uma não faz a outra, recusada, parecer feita', async () => {
+  prepararMundo();
+  const { chamar, estado, chamadas } = ferramentas();
+  await dentro(async () => {
+    const hs = horariosDe(await chamar('consultar_horarios', { data: DIA }));
+    // o agendar recusa (sem cadastro, idClient inventado) DEPOIS de um respiro; o cadastro, que ESCREVE (no papel), roda no meio dele
+    const original = prisma.unit.findUnique;
+    let primeira = true;
+    Object.defineProperty(prisma, 'unit', {
+      value: { findUnique: async (...a: unknown[]) => { if (primeira) { primeira = false; await new Promise((r) => setTimeout(r, 30)); } return (original as (...x: unknown[]) => unknown)(...a); } },
+      configurable: true,
+    });
+    const [agendar, cadastrar] = await Promise.all([
+      chamar('agendar_consulta', { idClient: 5, data: DIA, hora: hs[0]!, diaConfirmado: true, formaPagamento: 'na_clinica' }),
+      chamar('cadastrar_paciente', { nome: 'Fulana de Tal', telefone: '63999990000', horarioEscolhido: `${DIA} ${hs[0]}` }),
+    ]);
+    assert.match(agendar, /^RECUSADO/);
+    assert.match(cadastrar, /^Cadastrado\./);
+    void estado;
+  });
+  const por = Object.fromEntries(chamadas.filter((c) => c.efetuada !== undefined).map((c) => [c.ferramenta, c.efetuada]));
+  assert.deepEqual(por, { agendar_consulta: false, cadastrar_paciente: true });
+  assert.equal(descreverChamada(chamadas.find((c) => c.ferramenta === 'agendar_consulta')!), 'Tentou marcar a consulta e a ferramenta recusou (nada foi gravado)');
+});
+
+test('o sinal de abandono (504) vai ao grafo: o turno abandonado para de gastar o modelo', async () => {
+  prepararMundo();
+  esquecerSessoes();
+  let visto: { signal?: AbortSignal } | undefined;
+  const abandono = new AbortController();
+  const deps = {
+    agora: () => Date.now(),
+    construirGrafo: (async () => ({ invoke: async (_e: unknown, cfg: { signal?: AbortSignal }) => { visto = cfg; return { decision: 'ok.' }; } })) as never,
+  };
+  await rodarSimulacaoDaClinica(unidade, falas('Oi'), { sinal: abandono.signal }, deps);
+  assert.equal(visto?.signal, abandono.signal);
+  // sem sinal (chamada da página sem prazo, ou teste), a config não ganha a chave
+  await rodarSimulacaoDaClinica(unidade, falas('Oi'), {}, deps);
+  assert.equal('signal' in (visto as object), false);
+});
+
+test('1ª fala com um id que já tem sessão (outra aba, fala reenviada) NÃO troca a sessão guardada', async () => {
+  prepararMundo();
+  esquecerSessoes();
+  const vistos: Parameters<typeof grafoDeMentira>[1] = [];
+  const deps = { construirGrafo: grafoDeMentira('Combinado.', vistos) as never, agora: () => Date.now() };
+  const id = 'duas-abas-mesmo-id-01';
+  await rodarSimulacaoDaClinica(unidade, falas('Oi'), { sessaoId: id }, deps); // a aba A começa
+  // a aba B (mesmo id, copiado) manda uma 1ª fala: roda numa sessão própria e descartável
+  const b = (await rodarSimulacaoDaClinica(unidade, falas('Olá, outra conversa'), { sessaoId: id }, deps)) as ResultadoDaSimulacao;
+  assert.equal(b.simulacao.continuouDaSessao, false);
+  assert.notEqual(vistos[1]!.leadId, vistos[0]!.leadId, 'a aba B não usa o cartão da A');
+  // a aba A segue: continua a SUA thread e o SEU cartão
+  const a2 = (await rodarSimulacaoDaClinica(unidade, falas('Oi', 'Combinado.', 'e agora?'), { sessaoId: id }, deps)) as ResultadoDaSimulacao;
+  assert.equal(a2.simulacao.continuouDaSessao, true);
+  assert.equal(vistos[2]!.thread, vistos[0]!.thread);
+  assert.equal(vistos[2]!.leadId, vistos[0]!.leadId);
 });

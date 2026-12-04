@@ -97,6 +97,15 @@ export function chaveDaSessaoPorId(slug: string, sessaoId: string): string {
   return `id\u0000${slug}\u0000${sessaoId}`;
 }
 
+/** O host da franquia da unidade (`spineBaseUrl`), único destino do POST …/search liberado pela guarda de rede. Sem URL válida → nenhum POST passa. */
+export function hostDaFranquiaDe(spineBaseUrl: string | null | undefined): string | undefined {
+  try {
+    return spineBaseUrl ? new URL(spineBaseUrl).hostname.toLowerCase() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Só o teste: esvazia as sessões. */
 export function esquecerSessoes(): void {
   sessoes.clear();
@@ -204,6 +213,22 @@ export function descreverChamada(c: ChamadaDaSimulacao): string {
       return 'Trocaria o nome do cartão (nada foi gravado)';
     case 'resumir_lead_para_sdr':
       return 'Deixaria um resumo para a equipe (nada foi gravado)';
+    case 'remover_tag':
+      return 'Tiraria uma etiqueta do cartão (nada foi gravado)';
+    case 'criar_tarefa':
+      return 'Criaria uma tarefa para a equipe (nada foi gravado)';
+    case 'atribuir_responsavel':
+      return 'Passaria o cartão para um responsável (nada foi gravado)';
+    case 'definir_valor_lead':
+      return 'Poria o valor no cartão (nada foi gravado)';
+    case 'fechar_lead':
+      return 'Fecharia o cartão (nada foi gravado)';
+    case 'mover_funil':
+      return 'Moveria o cartão para outro funil (nada foi gravado)';
+    case 'marcar_nao_paciente':
+      return 'Marcaria o contato como não paciente (nada foi gravado)';
+    case 'registrar_campo':
+      return 'Preencheria um campo do cartão (nada foi gravado)';
     default:
       return `Chamou ${c.ferramenta} (nada foi gravado)`;
   }
@@ -221,6 +246,14 @@ const TENTOU: Record<string, string> = {
   aplicar_tag: 'Tentou pôr uma etiqueta',
   atualizar_titulo_lead: 'Tentou trocar o nome do cartão',
   resumir_lead_para_sdr: 'Tentou deixar o resumo para a equipe',
+  remover_tag: 'Tentou tirar uma etiqueta',
+  criar_tarefa: 'Tentou criar uma tarefa',
+  atribuir_responsavel: 'Tentou passar o cartão para um responsável',
+  definir_valor_lead: 'Tentou pôr o valor no cartão',
+  fechar_lead: 'Tentou fechar o cartão',
+  mover_funil: 'Tentou mover o cartão de funil',
+  marcar_nao_paciente: 'Tentou marcar como não paciente',
+  registrar_campo: 'Tentou preencher um campo do cartão',
 };
 
 /**
@@ -249,6 +282,9 @@ export async function rodarSimulacaoDaClinica(
   const porId = opcoes.sessaoId ? chaveDaSessaoPorId(unit.slug, opcoes.sessaoId) : null;
   const chaveDeEntrada = porId ?? chaveDaConversa(unit.slug, anteriores);
   const guardada = anteriores.length > 0 ? sessoes.get(chaveDeEntrada) : undefined;
+  // 1ª fala com um id que já tem sessão (a mesma conversa aberta em outra aba, ou a 1ª fala reenviada): roda numa sessão nova e descartável, sem
+  // trocar a guardada — senão a conversa da outra aba perderia a consulta marcada e a thread.
+  const soPorEstaVez = !!porId && anteriores.length === 0 && sessoes.has(chaveDeEntrada);
   const sessao: Sessao = guardada ?? {
     saver: new MemorySaver(),
     thread: `simulacao:${unit.slug}:${randomUUID()}`,
@@ -294,7 +330,8 @@ export async function rodarSimulacaoDaClinica(
       const grafo = await deps.construirGrafo(recorder, unit, sessao.leadId, { simulacao: ambiente });
       const resultado = await grafo.invoke(
         { leadId: sessao.leadId, traceId, messages: entrada },
-        { configurable: { thread_id: sessao.thread }, recursionLimit: limiteDeRecursao(unit.slug) },
+        // o sinal da página (504) vai junto: o turno abandonado para de pagar o modelo e solta a vaga, em vez de rodar até o fim
+        { configurable: { thread_id: sessao.thread }, recursionLimit: limiteDeRecursao(unit.slug), ...(opcoes.sinal ? { signal: opcoes.sinal } : {}) },
       );
       return { resultado, contexto };
     });
@@ -307,7 +344,7 @@ export async function rodarSimulacaoDaClinica(
 
     // a sessão segue sob a chave do que a página vai reenviar: as falas até aqui + a resposta, como `prepararHistorico` as guarda
     const enviada = entrega.texto.trim().slice(0, MAX_CARACTERES_DA_RESPOSTA);
-    if (!opcoes.sinal?.aborted) {
+    if (!opcoes.sinal?.aborted && !soPorEstaVez) {
       sessao.reencenar = false;
       sessao.criadaEm = deps.agora();
       if (porId) {

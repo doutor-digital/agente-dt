@@ -277,6 +277,9 @@ test('a página: tem a aba de conversa, avisa que é teste, guarda o histórico 
   assert.ok(script.includes("'/conversa'") && script.includes("localStorage.setItem(KH,"));
   // o id da conversa de teste vive na ABA: duas abas da mesma unidade não dividem o mundo simulado
   assert.ok(script.includes('sessionStorage.setItem(KS,') && script.includes('sessaoId:sessaoId'));
+  // «esta fala é um áudio»: a página manda `pacienteMandouAudio` só quando marcado e desmarca depois de enviar (a chave não fica presa)
+  assert.ok(html.includes('id="falaAudio"') && script.includes("$('falaAudio').checked") && script.includes('corpo.pacienteMandouAudio=true'));
+  assert.ok(script.includes("$('falaAudio').checked=false"));
   // as regex do script chegam inteiras (\\s no código-fonte vira \s na página)
   assert.ok(script.includes('/\\s+/g') && script.includes("'\\n'"), 'barra invertida do template comida');
   // o texto da conversa nunca vai para a URL
