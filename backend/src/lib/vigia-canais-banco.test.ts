@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import axios from 'axios';
-import { configEvolution, enviarAoGrupo, enviarAvisoDeCanal, esquecerNomeDoGrupo, grupoConfere, instanciasDaResposta, normalizarNome, partesInvalidas, partesLigadas, vigiaDaMetaLigado, vigiaDaSessaoLigado, type ConfigEvolution } from './vigia-canais-banco.js';
+import { configEvolution, enviarAoGrupo, enviarAvisoDeCanal, esquecerNomeDoGrupo, grupoConfere, instanciasDaResposta, normalizarNome, partesInvalidas, partesLigadas, unidadesDaConta, vigiaDaMetaLigado, vigiaDaSessaoLigado, webhooksDaResposta, webhooksIgnorados, type ConfigEvolution } from './vigia-canais-banco.js';
 
 const ENV_OK = {
   VIGIA_CANAIS_EVOLUTION_URL: 'https://evolution.exemplo.com/',
@@ -35,8 +35,8 @@ test('o código não tem grupo, número, URL nem chave fixos', () => {
   }
 });
 
-test('partes: padrão as três; VIGIA_CANAIS_DESLIGADO=1 desliga tudo; VIGIA_CANAIS_PARTES escolhe', () => {
-  assert.deepEqual([...partesLigadas({} as NodeJS.ProcessEnv)].sort(), ['evolution', 'meta', 'sessao', 'silencio']);
+test('partes: padrão todas; VIGIA_CANAIS_DESLIGADO=1 desliga tudo; VIGIA_CANAIS_PARTES escolhe', () => {
+  assert.deepEqual([...partesLigadas({} as NodeJS.ProcessEnv)].sort(), ['evolution', 'meta', 'sessao', 'silencio', 'webhooks']);
   assert.equal(partesLigadas({ VIGIA_CANAIS_DESLIGADO: '1' } as NodeJS.ProcessEnv).size, 0);
   assert.deepEqual([...partesLigadas({ VIGIA_CANAIS_PARTES: 'silencio' } as NodeJS.ProcessEnv)], ['silencio']);
   assert.equal(vigiaDaMetaLigado({ VIGIA_CANAIS_PARTES: 'silencio' } as NodeJS.ProcessEnv), false);
@@ -175,4 +175,36 @@ test('o silêncio: sem filtro de is_active, sem unidades "-resgate", com teto de
   assert.match(sql, /u\.slug NOT LIKE '%-resgate'/);
   assert.match(sql, /SET LOCAL statement_timeout = 20000/);
   assert.match(fonte, /fetchInstances devolveu lista vazia/);
+});
+
+test('webhooks: a leitura do Kommo vira lista enxuta (id, destino, ligado, eventos, quando mudou) e conta sem webhook é lista vazia', () => {
+  const corpo = {
+    _embedded: {
+      webhooks: [
+        { id: 47454283, destination: 'https://n8n.doutordigitalconsultoria.com/webhook/capi-conversoes-porto-nacional', disabled: false, settings: ['status_lead', 'update_lead'], updated_at: 1796389139, account_id: 1, sort: 3 },
+        { id: 47448799, destination: 'https://api-vps.doutordigitalconsultoria.com/webhooks/kommo/doutor-hernia-taubate', disabled: true, settings: ['add_lead'], updated_at: 1792154418 },
+        { id: 'lixo', destination: 'https://x' },
+        { id: 5, destination: '' },
+      ],
+    },
+  };
+  const r = webhooksDaResposta(corpo);
+  assert.equal(r.length, 2);
+  assert.deepEqual([r[0].id, r[0].desligado, r[0].eventos], [47454283, false, ['status_lead', 'update_lead']]);
+  assert.equal(r[0].atualizadoEm?.toISOString(), '2026-12-04T12:59:00.000Z'.replace('12:59:00', '12:58:59'));
+  assert.equal(r[1].desligado, true);
+  assert.deepEqual(webhooksDaResposta(null), []);
+  assert.deepEqual(webhooksDaResposta({ _embedded: {} }), []);
+});
+
+test('webhooks: das unidades que dividem uma conta, a clínica vem primeiro (dá o nome e o 1º token; resgate e financeiro depois)', () => {
+  const u = (slug: string) => ({ slug });
+  assert.deepEqual(unidadesDaConta([u('imperatriz-financeiro'), u('imperatriz-resgate'), u('doutor-hernia-imperatriz'), u('imperatriz-tratamento')]).map((x) => x.slug), ['doutor-hernia-imperatriz', 'imperatriz-financeiro', 'imperatriz-resgate', 'imperatriz-tratamento']);
+  assert.equal(unidadesDaConta([u('acailandia-resgate'), u('doutor-hernia-acailandia')])[0].slug, 'doutor-hernia-acailandia');
+  assert.equal(unidadesDaConta([u('default')])[0].slug, 'default');
+});
+
+test('webhooks: VIGIA_WEBHOOKS_IGNORAR é lista separada por vírgula, sem caixa', () => {
+  assert.deepEqual([...webhooksIgnorados({} as NodeJS.ProcessEnv)], []);
+  assert.deepEqual([...webhooksIgnorados({ VIGIA_WEBHOOKS_IGNORAR: ' Doutor-Hernia-Petropolis:dashboard , conta ,, ' } as NodeJS.ProcessEnv)].sort(), ['conta', 'doutor-hernia-petropolis:dashboard']);
 });
