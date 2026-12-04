@@ -102,7 +102,7 @@ const PAUSAR_JS = String.raw`(function(){
       + B + ' button.dd-verde:hover{background:#156837}'
       + B + ' button.dd-neutro{background:#fff;border-color:#9aa5b1;color:#1f2d3d}'
       + B + ' button.dd-neutro:hover{background:#f1f4f8}'
-      + B + ' button.dd-link{background:none;border:0;min-height:0;padding:2px 0;margin-top:4px;color:inherit;font-size:13px;text-decoration:underline}'
+      + B + ' button.dd-link{background:none;border:0;min-height:0;padding:6px 0;margin-top:2px;color:inherit;font-size:13px;text-decoration:underline}'
       + B + ' button.dd-link:hover{background:none;opacity:.8}'
       + B + ' button:focus-visible{outline:3px solid #1f93ff;outline-offset:2px}'
       + B + ' button:disabled{opacity:.6;cursor:default}'

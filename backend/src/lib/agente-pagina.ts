@@ -1225,7 +1225,7 @@ table.res-tab{font-size:15px}
      ['Até quando: ', 'você escolhe, no máximo 7 dias. Na hora marcada a Sofia volta sozinha.'],
      ['Como religar antes: ', 'nesta tela, no botão «Religar a Sofia» (só administradora ou gerente).']].forEach(function(l){ var p = el('div', 'jp-linha'); p.appendChild(el('b', null, l[0])); p.appendChild(document.createTextNode(l[1])); av.appendChild(p); });
     av.appendChild(el('div', 'jp-linha', fraseLembretes(PAUSA) + ' Quem já está falando com a equipe não muda.'));
-    $('jpQuanto').value = '2'; $('jpOutro').hidden = true; $('jpAte').value = ''; $('jpMotivo').value = ''; $('jpCnt').textContent = '0/200'; some('jpErro'); some('jpConfirmar'); $('jpConfirma').hidden = false; PENDENTE = null;
+    $('jpQuanto').value = '2'; $('jpOutro').hidden = true; $('jpAte').value = ''; $('jpMotivo').value = ''; $('jpCnt').textContent = '0/200'; some('jpErro'); voltarDaConfirmacao();
     abrirDialogo($('dlgPausa'));
     $('jpMotivo').focus();
   }
@@ -1244,11 +1244,14 @@ table.res-tab{font-size:15px}
     if (ate.getTime() - Date.now() > 7 * 86400000) { aviso('jpErro', 'A pausa pode durar no máximo 7 dias. Escolha uma data mais próxima.'); return; }
     PENDENTE = { ate: ate, motivo: motivo, slug: U.slug };
     $('jpResumo').textContent = 'Pausar a Sofia na clínica toda? Nenhum paciente de ' + U.nome + ' vai receber resposta da Sofia até ' + horaDaPausa(ate.toISOString()) + ', e a equipe atende tudo. Antes disso, você pode religar na tela «Cuidar da Sofia».';
-    $('jpConfirma').hidden = true; $('jpConfirmar').hidden = false; $('jpSim').focus();
+    travarCampos(true); $('jpConfirma').hidden = true; $('jpConfirmar').hidden = false; $('jpSim').focus();
   });
-  $('jpVoltar').addEventListener('click', function(){ PENDENTE = null; some('jpConfirmar'); $('jpConfirma').hidden = false; });
+  // enquanto a pergunta está na tela os campos ficam travados: o resumo e o que será gravado são sempre o mesmo
+  function travarCampos(travar){ ['jpQuanto', 'jpAte', 'jpMotivo'].forEach(function(id){ $(id).disabled = travar; }); }
+  function voltarDaConfirmacao(){ PENDENTE = null; travarCampos(false); some('jpConfirmar'); $('jpConfirma').hidden = false; }
+  $('jpVoltar').addEventListener('click', voltarDaConfirmacao);
   $('jpSim').addEventListener('click', async function(){
-    var b = this, p = PENDENTE; if (!p || !U || U.slug !== p.slug) { PENDENTE = null; some('jpConfirmar'); $('jpConfirma').hidden = false; return; }
+    var b = this, p = PENDENTE; if (!p || !U || U.slug !== p.slug) { voltarDaConfirmacao(); return; }
     b.disabled = true; some('jpErro');
     try {
       var novo = await api('POST', '/api/public/agente/pausa', { slug: p.slug, ate: p.ate.toISOString(), motivo: p.motivo, confirmar: true });
@@ -1257,7 +1260,7 @@ table.res-tab{font-size:15px}
     } catch (e) {
       // 409: alguém pausou antes. A faixa mostra a pausa de quem pausou, e a janela fecha com o motivo
       if (e.dados && e.dados.slug && daUnidadeAtual(e.dados)) { PAUSA = e.dados; desenharFaixa(); fecharDialogo($('dlgPausa')); toast(e.message, true); }
-      else { some('jpConfirmar'); $('jpConfirma').hidden = false; aviso('jpErro', 'Não consegui pausar agora. Tente de novo ou chame o suporte.'); }
+      else { voltarDaConfirmacao(); aviso('jpErro', e.dados && e.dados.error ? e.message : 'Não consegui pausar agora. Tente de novo ou chame o suporte.'); } // a mensagem do servidor é em português e diz o que fazer (ex.: «no máximo 7 dias»); sem ela, o texto padrão
     }
     b.disabled = false; PENDENTE = null;
   });

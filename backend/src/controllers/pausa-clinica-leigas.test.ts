@@ -86,7 +86,9 @@ test('pausar a clínica toda pede confirmação: o 1º botão só confere e most
   assert.equal((js.match(/api\('POST', '\/api\/public\/agente\/pausa',/g) ?? []).length, 1, 'um único POST de pausar');
   assert.ok(js.indexOf("api('POST', '/api/public/agente/pausa',") > iSim, 'o POST está no «Sim»');
   assert.ok(js.includes('U.slug !== p.slug'), 'se a pessoa trocou de unidade no meio, não grava');
-  assert.ok(js.includes('some(\'jpConfirmar\'); $(\'jpConfirma\').hidden = false; PENDENTE = null;'), 'abrir a janela de novo começa do zero');
+  assert.ok(js.includes("some('jpErro'); voltarDaConfirmacao();"), 'abrir a janela de novo começa do zero (campos livres, sem pergunta)');
+  assert.ok(js.includes("['jpQuanto', 'jpAte', 'jpMotivo'].forEach(function(id){ $(id).disabled = travar; })") && js.includes('travarCampos(true); $(\'jpConfirma\').hidden = true;'), 'com a pergunta na tela os campos ficam travados: o resumo é o que será gravado');
+  assert.ok(js.includes("e.dados && e.dados.error ? e.message : 'Não consegui pausar agora. Tente de novo ou chame o suporte.'"), 'a mensagem em português do servidor (ex.: máximo de 7 dias, só administradora) aparece; sem ela, o texto padrão');
   assert.ok(js.includes('confirmar: true') && js.includes('motivo.length < 3'), 'o servidor ainda exige a confirmação e o motivo');
 });
 

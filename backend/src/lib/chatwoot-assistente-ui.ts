@@ -218,7 +218,7 @@ const BOTAO_JS = String.raw`(function(){
     ok.onclick = function(){
       var txt = ta.value.trim(); if (txt.length < 5) { er.textContent = 'Escreva em poucas palavras o que estava errado.'; er.hidden = false; ta.focus(); return; }
       ok.disabled = true; er.hidden = true;
-      enviarAval(id, 'ruim', txt).then(function(){ p.textContent = ''; var f = document.createElement('b'); f.textContent = 'Anotado ✓'; var d = document.createElement('small'); d.textContent = 'Aparece em Agente › Para revisar.'; p.appendChild(f); p.appendChild(d); setTimeout(fecharPop, 1600); })
+      enviarAval(id, 'ruim', txt).then(function(){ p.textContent = ''; var f = document.createElement('b'); f.textContent = 'Anotado ✓'; var d = document.createElement('small'); d.textContent = 'Aparece em Cuidar da Sofia › Para revisar.'; p.appendChild(f); p.appendChild(d); setTimeout(fecharPop, 1600); })
         .catch(function(e){ er.textContent = e.message; er.hidden = false; ok.disabled = false; });
     };
     ta.addEventListener('keydown', function(ev){ if (ev.key === 'Escape') fecharPop(); if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') ok.click(); });
