@@ -113,19 +113,23 @@ export interface PortaDaPausa {
   agora(): Date;
 }
 
+/** A conversa crua do Chatwoot (`GET conversations/:id`) no formato da pausa. Lança 404 se não for uma conversa. */
+export function conversaDaPausaDeRaw(raw: any): ConversaDaPausa {
+  if (!raw || !numero(raw.id)) throw Object.assign(new Error('conversa não encontrada'), { status: 404 });
+  return {
+    etiquetas: Array.isArray(raw.labels) ? raw.labels.map(String) : [],
+    atendente: numero(raw?.meta?.assignee?.id),
+    attrs: raw.custom_attributes && typeof raw.custom_attributes === 'object' ? { ...raw.custom_attributes } : {},
+    status: typeof raw.status === 'string' ? raw.status : null,
+  };
+}
+
 /** O Chatwoot, com o token da conta (eventos) ou com o login de quem clicou (painel: a atribuição sai no nome dela). */
 export function portaDaPausaDoChatwoot(ctx: ContextoChatwoot, sessao: SessaoDoChatwoot | null = null): PortaDaPausa {
   const o = sessao ? { sessao } : {};
   return {
     async conversa(id) {
-      const raw = (await chamar(ctx, 'GET', `conversations/${id}`, o)) as any;
-      if (!raw || !numero(raw.id)) throw Object.assign(new Error('conversa não encontrada'), { status: 404 });
-      return {
-        etiquetas: Array.isArray(raw.labels) ? raw.labels.map(String) : [],
-        atendente: numero(raw?.meta?.assignee?.id),
-        attrs: raw.custom_attributes && typeof raw.custom_attributes === 'object' ? { ...raw.custom_attributes } : {},
-        status: typeof raw.status === 'string' ? raw.status : null,
-      };
+      return conversaDaPausaDeRaw(await chamar(ctx, 'GET', `conversations/${id}`, o));
     },
     async etiquetas(id, lista) {
       await chamar(ctx, 'POST', `conversations/${id}/labels`, { ...o, corpo: { labels: lista } });

@@ -11,7 +11,8 @@
  * vem da caixa da conversa (`CAIXAS_REGUA`), nunca do pedido. Teto de chamadas ao modelo por pessoa por dia, em memória.
  * Desligada por padrão: só vale para as unidades de `CHATWOOT_ASSISTENTE_SLUGS` (lista separada por vírgula, ou `*`).
  */
-import { estadoDaPausa, pausar, portaDaPausaDoChatwoot, reativar } from '../lib/chatwoot-pausa.js';
+import { conversaDaPausaDeRaw, estadoDaPausa, pausar, portaDaPausaDoChatwoot, reativar } from '../lib/chatwoot-pausa.js';
+import { porQueASofiaFicaCalada } from '../lib/chatwoot-sofia-responde.js';
 import { avaliacaoMuda, bancoDeAvaliacoes, ehNota, limparTextoDaAvaliacao } from '../lib/sofia-avaliacoes.js';
 import type { Request, Response } from 'express';
 import type { Unit } from '@prisma/client';
@@ -51,7 +52,7 @@ import {
 
 export interface PortaDeLeitura {
   /** A conversa e a caixa dela. LANÇA (com `status`) se o Chatwoot recusar: ela não vê esta conversa. */
-  conversa(id: number): Promise<{ lida: ConversaLida; caixa: number | null }>;
+  conversa(id: number): Promise<{ lida: ConversaLida; caixa: number | null; /** a conversa como o Chatwoot mandou (para quem precisa de mais campos sem ler de novo) */ bruta?: unknown }>;
   /** As mensagens da conversa (payload cru do Chatwoot). */
   mensagens(id: number): Promise<unknown>;
   /** Os ids das caixas que ELA vê. */
@@ -69,7 +70,7 @@ export function leituraComLogin(c: ContextoChatwoot, sessao: SessaoChatwoot): Po
       const lida = conversaLidaDoChatwoot(raw, etapasDoContexto(c));
       if (!lida) throw Object.assign(new Error('conversa não encontrada'), { status: 404 });
       const caixa = Number(raw?.inbox_id);
-      return { lida, caixa: Number.isInteger(caixa) && caixa > 0 ? caixa : null };
+      return { lida, caixa: Number.isInteger(caixa) && caixa > 0 ? caixa : null, bruta: raw };
     },
     // O Chatwoot devolve as 20 mais recentes por vez; `before` pede as anteriores a uma mensagem. Até 2 páginas (40), para a
     // queixa, a cidade e o horário que o paciente deu no começo não ficarem de fora numa conversa longa.
@@ -446,20 +447,25 @@ async function conversaDaAtendente(req: Request, res: Response, idBruto: unknown
     return null;
   }
   let slug: string;
+  let lida: ConversaLida;
+  let bruta: unknown;
   try {
-    const { caixa } = await leituraComLogin(a.c, a.sessao).conversa(conversa);
-    const daCaixa = caixa ? CAIXAS_REGUA[caixa] : undefined;
+    const lido = await leituraComLogin(a.c, a.sessao).conversa(conversa);
+    const daCaixa = lido.caixa ? CAIXAS_REGUA[lido.caixa] : undefined;
     if (!daCaixa) {
       res.status(422).json({ error: 'esta conversa não é de uma caixa com IA' });
       return null;
     }
     slug = daCaixa;
+    lida = lido.lida;
+    bruta = lido.bruta;
   } catch (e) {
     const status = (e as { status?: number })?.status;
     res.status(status === 401 || status === 403 || status === 404 ? 404 : 502).json({ error: 'não consegui abrir esta conversa' });
     return null;
   }
-  return { a, conversa, slug, porta: portaDaPausaDoChatwoot(a.c, a.sessao) };
+  // `lida` e `bruta` vêm da MESMA leitura que achou a caixa: o estado da pausa e o «a Sofia responde aqui?» não leem a conversa de novo
+  return { a, conversa, slug, lida, bruta, porta: portaDaPausaDoChatwoot(a.c, a.sessao) };
 }
 
 /** A Sofia (IA do CRM) está LIGADA para esta unidade? O botão «Pausar Sofia» da conversa só aparece com ela (o painel ignora o campo). «Só no papel» NÃO conta: ela não responde, então pausar não faz sentido (e reatribuiria a conversa à toa). */
@@ -469,8 +475,10 @@ export async function assistentePausaEstadoHandler(req: Request, res: Response):
   const r = await conversaDaAtendente(req, res, req.query.conversa);
   if (!r) return;
   try {
-    const c = await r.porta.conversa(r.conversa);
-    res.json({ ...estadoDaPausa(c), resolvida: c.status === 'resolved', sofia: sofiaDoCrmAtiva(r.slug) });
+    const c = conversaDaPausaDeRaw(r.bruta);
+    // a Sofia responderia este paciente AGORA? As mesmas peças da produção (chatwoot-sofia-responde.ts); a faixa verde só vale com `calada: null`
+    const unit = await prisma.unit.findUnique({ where: { slug: r.slug } });
+    res.json({ ...estadoDaPausa(c), resolvida: c.status === 'resolved', sofia: sofiaDoCrmAtiva(r.slug), calada: porQueASofiaFicaCalada(unit, r.lida) });
   } catch (e) {
     logger.warn({ err: String(e), conversa: r.conversa }, 'assistente: estado da pausa falhou');
     res.status(502).json({ error: 'não consegui ler a conversa' });
@@ -490,17 +498,30 @@ export async function assistentePausaAcaoHandler(req: Request, res: Response): P
     res.status(403).json({ error: 'não consegui saber quem é você no CRM: entre de novo' });
     return;
   }
+  // pausar com a Sofia desligada reatribuiria a conversa à toa (ela não responde mesmo): só `pausar` é recusado; `reativar` segue livre (tirar uma pausa antiga nunca faz mal)
+  if (acao === 'pausar' && !sofiaDoCrmAtiva(r.slug)) {
+    res.status(409).json({ error: 'a Sofia não está ligada nesta clínica: não há o que pausar', sofia: false });
+    return;
+  }
+  let feito: 'pausou' | 'ja-pausada' | 'reativou' | 'nao-estava-pausada';
   try {
-    const feito =
+    feito =
       acao === 'pausar'
         ? await pausar(r.conversa, { tipo: 'pessoa', id: eu!, nome: r.a.nome }, r.porta)
         : await reativar(r.conversa, r.a.nome, r.porta);
-    logger.info({ conversa: r.conversa, acao, feito, quem: r.a.id }, 'assistente: pausa da IA');
-    const c = await r.porta.conversa(r.conversa);
-    res.json({ ok: true, feito, ...estadoDaPausa(c), resolvida: c.status === 'resolved', sofia: sofiaDoCrmAtiva(r.slug) });
   } catch (e) {
     logger.warn({ err: String(e), conversa: r.conversa, acao }, 'assistente: pausa da IA falhou');
     res.status(502).json({ error: 'não consegui mudar a pausa agora' });
+    return;
+  }
+  logger.info({ conversa: r.conversa, acao, feito, quem: r.a.id }, 'assistente: pausa da IA');
+  try {
+    const c = await r.porta.conversa(r.conversa);
+    res.json({ ok: true, feito, ...estadoDaPausa(c), resolvida: c.status === 'resolved', sofia: sofiaDoCrmAtiva(r.slug) });
+  } catch (e) {
+    // a escrita FOI feita (ou ficou pela metade): só a releitura falhou. `feito: true` deixa a tela dizer «pode ter pausado» em vez de «não consegui»
+    logger.warn({ err: String(e), conversa: r.conversa, acao }, 'assistente: pausa da IA feita, mas a releitura falhou');
+    res.status(502).json({ error: 'a pausa foi pedida, mas não consegui conferir agora', feito: true });
   }
 }
 

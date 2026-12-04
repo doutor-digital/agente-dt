@@ -127,6 +127,54 @@ test('conversa já resolvida: a faixa não promete que a Sofia volta ao clicar e
   }
 });
 
+test('a faixa verde só vale quando a Sofia responderia de verdade: calada = faixa cinza com o motivo em português simples e SEM «Pausar»', () => {
+  const js = botaoPausarJs(ORIGEM, {});
+  for (const t of [
+    'A Sofia não responde este paciente: ele já está em tratamento — a equipe atende.',
+    'A Sofia não responde este paciente: a conversa foi passada para a equipe — a equipe atende.',
+    "'A Sofia está pausada na clínica toda' + (c.ate ? ' até ' + quando(c.ate) : '') + ' — a equipe atende.'",
+    'A Sofia está fora do horário dela agora — a equipe atende.',
+    'A Sofia não responde este paciente: falta o telefone dele no cadastro — a equipe atende.',
+    'A Sofia não está atendendo esta clínica agora — a equipe atende.',
+    'A Sofia não responde este paciente agora — a equipe atende.',
+  ]) assert.ok(js.includes(t), `falta o texto: ${t}`);
+  assert.ok(js.includes("est.calada ? 'calada'"), 'modo próprio (cinza)');
+  assert.ok(js.includes('[data-dd-pausar="calada"]') || js.includes('\'="calada"]\''), 'a cor cinza existe');
+  // grupo e contato interno: nenhuma faixa
+  assert.ok(js.includes("est.calada.motivo === 'grupo' || est.calada.motivo === 'interno'") && js.includes('!(est.calada &&'), 'grupo/interno: sem faixa');
+  // só a ramificação «ativa» (verde) tem o botão «Pausar a Sofia»; a calada só pode ter «Devolver»
+  const iCalada = js.indexOf('} else if (est.calada) {');
+  const iPausada = js.indexOf('} else if (est.pausada) {', iCalada);
+  const blocoCalada = js.slice(iCalada, iPausada);
+  assert.ok(!blocoCalada.includes("'Pausar a Sofia'") && !blocoCalada.includes("est.confirmando = true"), 'calada não oferece Pausar');
+  assert.ok(blocoCalada.includes("'Devolver para a Sofia'"), 'pausada à mão E calada: dá para devolver');
+  const iAtiva = js.indexOf("titulo = '🤖 A Sofia está respondendo este paciente';");
+  assert.ok(iAtiva > iPausada, 'o texto verde só existe no último ramo (sem calada e sem pausa)');
+  assert.ok(js.includes('est.calada = j && j.calada && typeof j.calada.motivo'), 'lê `calada` do GET');
+  assert.ok(js.includes('if (est.pausada || est.calada) est.confirmando = false;'), 'se a Sofia ficou calada com a pergunta aberta, a pergunta some');
+  // nenhum jargão nos textos novos
+  const lido = [...js.matchAll(/'([^'\n]*)'/g)].map((m) => m[1]!).filter((x) => /(a equipe atende|Sofia)/.test(x)).join(' | ');
+  for (const proibida of [/\bIA\b/, /\bbot\b/i, /etiqueta/i, /webhook/i, /servidor/i, /\b[45]\d\d\b/, /ia-pausada/i, /\bAPI\b/]) assert.ok(!proibida.test(lido), `jargão na tela: ${proibida}`);
+});
+
+test('um clique na faixa velha (até 400 ms depois de trocar de conversa) não vale: cada botão confere a conversa da URL', () => {
+  const js = botaoPausarJs(ORIGEM, {});
+  assert.ok(js.includes('function aindaAqui(id, conta){ return conversaDaUrl() === id && contaDaUrl() === conta; }'));
+  assert.ok(js.includes('b.onclick = function(){ if (id != null && !aindaAqui(id, conta)) { agora(); return; } fn(); };'), 'o botão só age se a conversa é a da tela');
+  assert.ok(js.includes('!aindaAqui(id, conta)) return;') && js.includes('function executar(id, conta, queria){'), 'e o POST confere de novo');
+  // todos os botões da conversa passam id e conta (o atalho da clínica toda, que não grava, não precisa)
+  const botoes = js.match(/botao\('dd-(laranja|verde|neutro)'[^\n]*/g) ?? [];
+  assert.ok(botoes.length >= 4 && botoes.every((b) => b.includes(', id, conta)')), 'todo botão amarrado ao id da conversa');
+});
+
+test('releitura falhou depois de gravar: «Pode ter pausado — confira em alguns segundos.» (e confere de novo); falha de verdade segue «Não consegui…»', () => {
+  const js = botaoPausarJs(ORIGEM, {});
+  assert.ok(js.includes('Pode ter pausado — confira em alguns segundos.') && js.includes('Pode ter devolvido — confira em alguns segundos.'));
+  assert.ok(js.includes('er.talvez = !!(j && j.feito)'), 'o servidor diz que gravou e só não conferiu');
+  assert.ok(js.includes('if (est.talvez) setTimeout(function(){ est.ultima = 0; agendar(); }, 4000);'), 'confere de novo em poucos segundos');
+  assert.ok(js.includes('Não consegui pausar agora. Tente de novo ou chame o suporte.'));
+});
+
 test('cores: verde na ativa, laranja na pausada; botão grande; resposta imediata ao clique (sem o freio de 400 ms) e sem recarregar a página', () => {
   const js = botaoPausarJs(ORIGEM, {});
   assert.ok(js.includes('background:#e6f6ea') && js.includes('border-left:6px solid #1b7f45'), 'verde');

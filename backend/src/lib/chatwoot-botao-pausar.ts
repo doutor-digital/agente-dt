@@ -13,6 +13,10 @@
  * pausa e a conversa passa a ser de quem clicou (por isso a faixa pergunta antes). Devolver tira a pausa. A leitura do estado roda ao abrir a
  * conversa e, com a aba à vista, de novo quando já passaram 90 s da última (o relógio bate a cada 30 s).
  *
+ * A faixa VERDE só aparece quando a Sofia responderia de verdade. O servidor manda `calada` (chatwoot-sofia-responde.ts: as mesmas regras da própria Sofia):
+ * paciente em tratamento, conversa passada para a equipe, clínica pausada, fora do horário dela, sem telefone... Aí a faixa fica CINZA, diz o motivo em português
+ * simples e não oferece «Pausar» (não há o que pausar); grupo e contato interno ficam sem faixa.
+ *
  * Só aparece onde há Sofia: o servidor responde 422 para conversa de caixa sem IA (histórico, API de treinamento) e `sofia: false` para unidade com a
  * Sofia do CRM desligada (`chatwoot-ia`), e aí a faixa não é criada. Conta sem nenhuma caixa de IA nunca vê nada. Só visual no navegador: nada é gravado sem o clique.
  *
@@ -27,7 +31,7 @@ export const botaoPausarLigado = (env: NodeJS.ProcessEnv = process.env): boolean
 const PAUSAR_JS = String.raw`(function(){
   if (window.top !== window || window.__botaoPausarDD) return; window.__botaoPausarDD = 1;
   var AGENTE = __AGENTE__, BARRA = 'data-dd-pausar', ESTILO = 'data-dd-pausar-estilo';
-  var est = { chave: null, pronto: false, aplicavel: false, pausada: false, por: null, em: null, resolvida: false, geracao: 0, buscando: false, ultima: 0, ocupado: false, confirmando: false, erro: '', aviso: '', avisoAte: 0, retry: 0 };
+  var est = { chave: null, pronto: false, aplicavel: false, pausada: false, por: null, em: null, resolvida: false, calada: null, geracao: 0, buscando: false, ultima: 0, ocupado: false, confirmando: false, erro: '', talvez: false, aviso: '', avisoAte: 0, retry: 0 };
   var espera = null;
 
   function sessao(){
@@ -59,8 +63,24 @@ const PAUSAR_JS = String.raw`(function(){
     return quem + (q ? ' ' + q : '') + (est.resolvida ? '. Esta conversa já está resolvida: clique em «Devolver para a Sofia» quando quiser que ela volte.' : '. Ela volta sozinha quando você clicar em «Resolver» nesta conversa.');
   }
 
+  // por que a Sofia NÃO responderia este paciente agora (o servidor usa as mesmas regras da própria Sofia): em português simples, sempre terminando em «a equipe atende»
+  function detalhePausadaEmCalada(){
+    var q = quando(est.em), por = est.por;
+    return (!por ? 'Esta conversa também foi pausada' : por === 'celular' ? 'Esta conversa também foi pausada porque a clínica respondeu pelo celular' : 'Esta conversa também foi pausada por ' + por) + (q ? ' ' + q : '') + '. Quando o motivo acima acabar, a Sofia só volta depois que você clicar em «Devolver para a Sofia» ou resolver a conversa.';
+  }
+  function textoDaCalada(c){
+    switch (c && c.motivo) {
+      case 'em-tratamento': return 'A Sofia não responde este paciente: ele já está em tratamento — a equipe atende.';
+      case 'esperando-humano': return 'A Sofia não responde este paciente: a conversa foi passada para a equipe — a equipe atende.';
+      case 'pausa-da-clinica': return 'A Sofia está pausada na clínica toda' + (c.ate ? ' até ' + quando(c.ate) : '') + ' — a equipe atende.';
+      case 'fora-do-horario': return 'A Sofia está fora do horário dela agora — a equipe atende.';
+      case 'sem-telefone': return 'A Sofia não responde este paciente: falta o telefone dele no cadastro — a equipe atende.';
+      case 'sem-unidade': return 'A Sofia não está atendendo esta clínica agora — a equipe atende.';
+      default: return 'A Sofia não responde este paciente agora — a equipe atende.';
+    }
+  }
   function css(){
-    var B = '[' + BARRA + ']', BP = '[' + BARRA + '="pausada"]', BC = '[' + BARRA + '="confirmar"]';
+    var B = '[' + BARRA + ']', BP = '[' + BARRA + '="pausada"]', BC = '[' + BARRA + '="confirmar"]', BK = '[' + BARRA + '="calada"]';
     return B + '{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:12px 16px;font:500 14px/20px Inter,-apple-system,system-ui,"Segoe UI",Roboto,Arial,sans-serif;background:#e6f6ea;color:#124d2a;border-bottom:1px solid #b9e2c6;border-left:6px solid #1b7f45}'
       + B + ' .dd-txt{flex:1 1 260px;min-width:0}'
       + B + ' .dd-tit{display:block;font-weight:700;font-size:15px;line-height:21px}'
@@ -79,9 +99,11 @@ const PAUSAR_JS = String.raw`(function(){
       + B + ' button:disabled{opacity:.6;cursor:default}'
       + BP + '{background:#fff1e0;color:#6b3300;border-bottom-color:#f5d0a0;border-left-color:#c2570a}'
       + BP + ' .dd-ok{color:#0b5d2e}'
+      + BK + '{background:#eef0f3;color:#2f3a49;border-bottom-color:#d5d9e0;border-left-color:#7b8696}'
       + BC + '{background:#fff8e1;color:#5c4400;border-bottom-color:#f0dc9a;border-left-color:#c2570a}'
       + '.dark ' + B + '{background:#16301f;color:#cdeed9;border-bottom-color:#25503a;border-left-color:#2fae6a}'
       + '.dark ' + BP + '{background:#3a2410;color:#ffd9ad;border-bottom-color:#6b4a14;border-left-color:#e8892b}'
+      + '.dark ' + BK + '{background:#262c36;color:#d3d9e3;border-bottom-color:#3a4252;border-left-color:#8b97a8}'
       + '.dark ' + BC + '{background:#3a3010;color:#ffe9a8;border-bottom-color:#6b5a14;border-left-color:#e8892b}'
       + '.dark ' + B + ' .dd-ok{color:#8be0ae}'
       + '.dark ' + B + ' .dd-erro{color:#ff9a9d}'
@@ -93,7 +115,7 @@ const PAUSAR_JS = String.raw`(function(){
     (document.head || document.documentElement).appendChild(st);
   }
 
-  // o estado da pausa desta conversa, do servidor (o mesmo do painel da assistente). 422/404: conversa sem Sofia, não volta a perguntar; erro de rede: tenta de novo em 1 min
+  // o estado da pausa desta conversa, do servidor (o mesmo do painel da assistente). Só 422 (caixa sem Sofia) é definitivo; qualquer outra falha (login que girou, 404 passageiro, rede) tenta de novo em 2 min e a faixa que já está na tela fica
   function ler(id, conta, s){
     var g = est.geracao; // um clique que termina enquanto esta leitura está na rua deixa a resposta dela velha: descarta
     est.buscando = true; est.ultima = Date.now();
@@ -102,17 +124,17 @@ const PAUSAR_JS = String.raw`(function(){
         if (est.chave !== conta + '/' + id) return;
         if (r.status === 422) { est.pronto = true; est.aplicavel = false; return; } // conversa de caixa sem Sofia: definitivo, não volta a perguntar (volta ao trocar de conversa)
         if (!r.ok) throw new Error('pausa ' + r.status); // login que girou, permissão passageira, servidor: tenta de novo mais tarde (e a faixa que já está na tela fica)
-        return r.json().then(function(j){ if (est.chave !== conta + '/' + id || est.ocupado || g !== est.geracao) return; est.pronto = true; est.aplicavel = !!j && typeof j.pausada === 'boolean' && j.sofia !== false; est.pausada = !!(j && j.pausada); est.por = j && j.por ? String(j.por) : null; est.em = j && j.em ? String(j.em) : null; est.resolvida = !!(j && j.resolvida); });
+        return r.json().then(function(j){ if (est.chave !== conta + '/' + id || est.ocupado || g !== est.geracao) return; est.pronto = true; est.calada = j && j.calada && typeof j.calada.motivo === 'string' ? j.calada : null; est.aplicavel = !!j && typeof j.pausada === 'boolean' && j.sofia !== false && !(est.calada && (est.calada.motivo === 'grupo' || est.calada.motivo === 'interno')); est.pausada = !!(j && j.pausada); est.por = j && j.por ? String(j.por) : null; est.em = j && j.em ? String(j.em) : null; est.resolvida = !!(j && j.resolvida); });
       })
       .catch(function(){ est.retry = Date.now() + 120000; })
       .then(function(){ est.buscando = false; agendar(); });
   }
   // o clique de verdade (pausar ou devolver): grava, e a faixa mostra na hora o que aconteceu
   function executar(id, conta, queria){
-    var s = sessao(); if (!s || est.ocupado) return;
+    var s = sessao(); if (!s || est.ocupado || !aindaAqui(id, conta)) return;
     est.ocupado = true; est.geracao++; est.confirmando = false; est.erro = ''; est.aviso = ''; agora();
     fetch(AGENTE + '/api/public/assistente/pausa?conta=' + conta, { method: 'POST', headers: cabecalhos(s, true), body: JSON.stringify({ conversa: id, acao: queria }) })
-      .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(j){ if (!r.ok) throw new Error('falhou'); return j; }); })
+      .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(j){ if (!r.ok) { if (j && j.sofia === false) est.aplicavel = false; var er = new Error('falhou'); er.talvez = !!(j && j.feito); throw er; } return j; }); }) // feito: o servidor fez e só não conseguiu conferir
       .then(function(j){
         if (est.chave !== conta + '/' + id) return;
         if (j.sofia === false) { est.aplicavel = false; return; }
@@ -121,13 +143,21 @@ const PAUSAR_JS = String.raw`(function(){
         est.aviso = queria === 'pausar' ? '✓ Pronto! A Sofia parou de responder este paciente. A conversa está com você.' : '✓ Pronto! A Sofia voltou a responder este paciente.';
         est.avisoAte = Date.now() + 8000; setTimeout(agora, 8100);
       })
-      .catch(function(){ if (est.chave !== conta + '/' + id) return; est.erro = queria === 'pausar' ? 'pausar' : 'devolver'; est.avisoAte = Date.now() + 9000; setTimeout(function(){ est.erro = ''; agora(); }, 9100); })
+      .catch(function(e){
+        if (est.chave !== conta + '/' + id) return;
+        est.erro = queria === 'pausar' ? 'pausar' : 'devolver'; est.talvez = !!(e && e.talvez); est.avisoAte = Date.now() + 9000; setTimeout(function(){ est.erro = ''; est.talvez = false; agora(); }, 9100);
+        if (est.talvez) setTimeout(function(){ est.ultima = 0; agendar(); }, 4000); // confere de novo em alguns segundos
+      })
       .then(function(){ est.ocupado = false; est.geracao++; est.ultima = Date.now(); agora(); });
   }
 
   function tirar(){ var b = document.querySelector('[' + BARRA + ']'); if (b) b.remove(); }
-  function botao(classe, texto, dica, fn){
-    var b = document.createElement('button'); b.type = 'button'; b.className = classe; b.textContent = texto; if (dica) b.title = dica; b.onclick = fn; return b;
+  // a faixa velha pode ficar na tela até 400 ms depois de trocar de conversa: um clique nela NÃO vale para a conversa nova (nem para a de antes): só atualiza a faixa
+  function aindaAqui(id, conta){ return conversaDaUrl() === id && contaDaUrl() === conta; }
+  function botao(classe, texto, dica, fn, id, conta){
+    var b = document.createElement('button'); b.type = 'button'; b.className = classe; b.textContent = texto; if (dica) b.title = dica;
+    b.onclick = function(){ if (id != null && !aindaAqui(id, conta)) { agora(); return; } fn(); };
+    return b;
   }
   function desenhar(id, conta){
     var wrap = document.querySelector('.conversation-details-wrap');
@@ -138,24 +168,36 @@ const PAUSAR_JS = String.raw`(function(){
       b = document.createElement('div'); b.setAttribute('role', 'status'); b.setAttribute('aria-live', 'polite');
       wrap.insertBefore(b, wrap.firstChild); // uma vez só: nunca é reposicionado (o selo da Sofia também usa o topo)
     }
-    if (est.pausada) est.confirmando = false; // alguém já pausou (outra pessoa, ou o celular): não pergunta mais
-    var modo = est.confirmando ? 'confirmar' : est.pausada ? 'pausada' : 'ativa';
+    if (est.pausada || est.calada) est.confirmando = false; // alguém já pausou (outra pessoa, ou o celular), ou a Sofia ficou calada por outro motivo: não pergunta mais
+    var modo = est.confirmando ? 'confirmar' : est.calada ? 'calada' : est.pausada ? 'pausada' : 'ativa';
     var titulo, sub = '', subClasse = '', botoes = [];
     var vivo = Date.now() < est.avisoAte;
     if (est.confirmando) {
       titulo = 'A Sofia vai parar de responder este paciente e a conversa fica com você. Pausar?';
-      botoes = [botao('dd-laranja', 'Sim, pausar', '', function(){ executar(id, conta, 'pausar'); }), botao('dd-neutro', 'Não, deixar como está', '', function(){ est.confirmando = false; agora(); })];
+      botoes = [botao('dd-laranja', 'Sim, pausar', '', function(){ executar(id, conta, 'pausar'); }, id, conta), botao('dd-neutro', 'Não, deixar como está', '', function(){ est.confirmando = false; agora(); }, id, conta)];
+    } else if (est.calada) {
+      // a Sofia não responderia de qualquer jeito: faixa neutra com o motivo e SEM «Pausar» (não há o que pausar). Se a conversa também foi pausada à mão, dá para devolver
+      titulo = textoDaCalada(est.calada);
+      if (est.pausada) {
+        sub = detalhePausadaEmCalada();
+        botoes = [botao('dd-verde', est.ocupado ? 'Aguarde…' : 'Devolver para a Sofia', 'Tira a pausa desta conversa; a Sofia só volta a responder quando o motivo acima acabar', function(){ executar(id, conta, 'reativar'); }, id, conta)];
+      }
     } else if (est.pausada) {
       titulo = '✋ Você está atendendo — a Sofia não responde este paciente';
       sub = detalhePausada();
-      botoes = [botao('dd-verde', est.ocupado ? 'Aguarde…' : 'Devolver para a Sofia', 'A Sofia volta a responder as próximas mensagens deste paciente', function(){ executar(id, conta, 'reativar'); })];
+      botoes = [botao('dd-verde', est.ocupado ? 'Aguarde…' : 'Devolver para a Sofia', 'A Sofia volta a responder as próximas mensagens deste paciente', function(){ executar(id, conta, 'reativar'); }, id, conta)];
     } else {
       titulo = '🤖 A Sofia está respondendo este paciente';
       sub = 'Para conversar sem a Sofia, clique em «Pausar a Sofia».';
-      botoes = [botao('dd-laranja', est.ocupado ? 'Aguarde…' : 'Pausar a Sofia', 'A Sofia para de responder este paciente e a conversa fica com você', function(){ est.confirmando = true; agora(); })];
+      botoes = [botao('dd-laranja', est.ocupado ? 'Aguarde…' : 'Pausar a Sofia', 'A Sofia para de responder este paciente e a conversa fica com você', function(){ est.confirmando = true; agora(); }, id, conta)];
     }
     if (est.ocupado) { sub = 'Um instante…'; botoes.forEach(function(x){ x.disabled = true; }); }
-    else if (est.erro && vivo) { sub = est.erro === 'pausar' ? 'Não consegui pausar agora. Tente de novo ou chame o suporte.' : 'Não consegui devolver agora. Tente de novo ou chame o suporte.'; subClasse = 'dd-erro'; }
+    else if (est.erro && vivo) {
+      // o servidor fez o pedido mas não conseguiu conferir: «pode ter» em vez de «não consegui» (dizer que falhou levaria a clicar de novo sem necessidade)
+      if (est.talvez) sub = est.erro === 'pausar' ? 'Pode ter pausado — confira em alguns segundos.' : 'Pode ter devolvido — confira em alguns segundos.';
+      else sub = est.erro === 'pausar' ? 'Não consegui pausar agora. Tente de novo ou chame o suporte.' : 'Não consegui devolver agora. Tente de novo ou chame o suporte.';
+      subClasse = 'dd-erro';
+    }
     else if (est.aviso && vivo) { sub = est.aviso; subClasse = 'dd-ok'; }
     b.setAttribute(BARRA, modo);
     // reconstrói só o miolo (poucos nós) e só quando algo mudou: o Vue do Chatwoot mexe muito na tela e o observador não pode entrar em ciclo
