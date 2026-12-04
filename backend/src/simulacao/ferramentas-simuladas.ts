@@ -54,7 +54,16 @@ export interface ChamadaDaSimulacao {
   resultado: string;
   /** `lê a agenda real` (só consulta) ou `simulada` (nada saiu para o mundo). */
   modo: 'le-a-agenda-real' | 'simulada';
+  /** O que a clínica precisa saber para ler este resultado (a diferença que sobra entre o teste e o atendimento). */
+  aviso?: string;
 }
+
+/**
+ * A consulta de horários da produção confere cada horário livre com a franquia (a «sondagem» marca e desmarca um agendamento de teste). No simulador
+ * isso não pode rodar: escreveria na franquia. Fica a grade de verdade (folgas, bloqueios, feriados, ocupados), sem essa conferência.
+ */
+export const AVISO_SEM_SONDAGEM =
+  'Horários lidos da grade real, sem a conferência com a franquia que o atendimento faz antes de oferecer: o teste pode oferecer um horário que a franquia recusaria ao marcar.';
 
 /** Ferramentas que ficam reais e só leem. Todas as outras escrevem em algum lugar: ou são simuladas aqui, ou escrevem só no cartão de mentira. */
 const REAIS_E_SO_LEEM = new Set(['consultar_horarios']);
@@ -221,7 +230,7 @@ export function simularFerramentas(p: PedidoDasFerramentasSimuladas): DynamicStr
       const resultado = await (feita as (...a: unknown[]) => Promise<unknown>)(args, ...resto);
       const texto = typeof resultado === 'string' ? resultado : JSON.stringify(resultado ?? '');
       if (t.name === 'consultar_horarios') for (const h of horariosDoResultado(texto)) estado.horariosOferecidos.add(h);
-      chamadas.push({ ferramenta: t.name, argumentos: semLead(args), resultado: texto.slice(0, 400), modo });
+      chamadas.push({ ferramenta: t.name, argumentos: semLead(args), resultado: texto.slice(0, 400), modo, ...(t.name === 'consultar_horarios' ? { aviso: AVISO_SEM_SONDAGEM } : {}) });
       return resultado;
     }) as never;
   }

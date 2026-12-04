@@ -51,7 +51,7 @@ import {
 import { RECUSA_DA_ENTRADA, RESPOSTA_NEUTRA, ecoDoPrompt, pedeOPrompt } from '../lib/conversa-de-teste-trava.js';
 import { esc, unidadePublica } from './pausa.controller.js';
 import { rodarTesteDaSofia } from './playground.controller.js';
-import { rodarSimulacaoDaClinica } from '../simulacao/turno.js';
+import { rodarSimulacaoDaClinica, type ResultadoDaSimulacao } from '../simulacao/turno.js';
 
 export function ligadaPara(slug: string): boolean {
   return automacaoLigada(slug, CHAVE_APRENDIZADOS, process.env.APRENDIZADOS_PELA_UNIDADE_SLUGS);
@@ -171,14 +171,41 @@ const conversaSchema = z.object({
     .array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(30_000) }))
     .min(1)
     .max(200),
+  /** O paciente de teste «mandou áudio» neste turno: o simulador diz se a resposta iria em áudio (só a marcação, nenhuma voz é gerada). */
+  pacienteMandouAudio: z.boolean().optional(),
 });
 
 /** O que o handler precisa do runner: o antigo e o simulador devolvem este formato (o simulador acrescenta `simulacao`). */
 type RodarTeste = (
   unit: Unit,
   messages: Array<{ role: 'user' | 'assistant'; content: string }>,
-  opts: { aoMontarPrompt?: (prompt: string) => void },
+  opts: { aoMontarPrompt?: (prompt: string) => void; pacienteMandouAudio?: boolean },
 ) => Promise<Awaited<ReturnType<typeof rodarTesteDaSofia>> | Awaited<ReturnType<typeof rodarSimulacaoDaClinica>>>;
+
+const TRECHO_OMITIDO = '(trecho omitido: repetia o texto interno da Sofia)';
+
+/**
+ * O passo a passo do simulador vai inteiro para a página: todo texto que o MODELO escreveu nele (o «antes» de uma reescrita, os argumentos das
+ * ferramentas, o motivo de não enviar) passa pela mesma trava de eco do prompt que a resposta — a reescrita de «vazou o prompt» existe justamente
+ * porque o modelo o recitou, e o «antes» é esse texto. O que a rede recusou (host e caminho de sistemas internos) vai só como «uma chamada que
+ * escreve»; o detalhe fica no log do servidor.
+ */
+export function simulacaoParaAPagina(s: ResultadoDaSimulacao['simulacao'], prompt: string | undefined) {
+  const limpo = (t: string | undefined) => (t === undefined ? t : ecoDoPrompt(t, prompt) ? TRECHO_OMITIDO : t);
+  for (const e of s.efeitosBarrados) if (e.via === 'rede') logger.info({ evento: 'simulador', via: e.via, acao: e.acao }, 'simulador: saída de rede recusada');
+  return {
+    ...s,
+    entrega: { ...s.entrega, naoSairia: s.entrega.naoSairia ? { ...s.entrega.naoSairia, detalhe: limpo(s.entrega.naoSairia.detalhe) } : null },
+    reescritas: s.reescritas.map((p) => ({ ...p, antes: limpo(p.antes), depois: limpo(p.depois) })),
+    ferramentas: s.ferramentas.map((f) => ({
+      ferramenta: f.ferramenta,
+      modo: f.modo,
+      aviso: f.aviso,
+      argumentos: ecoDoPrompt(JSON.stringify(f.argumentos), prompt) ? { omitido: TRECHO_OMITIDO } : f.argumentos,
+    })),
+    efeitosBarrados: s.efeitosBarrados.map((e) => (e.via === 'rede' ? { via: 'rede', acao: 'uma chamada que escreve em sistema externo' } : e)),
+  };
+}
 
 /** Escolhe o runner pela chave da unidade: com `simulador-fiel` ligada, o grafo de produção; sem ela, o teste antigo, exatamente como era. */
 export const rodarConformeAChave: RodarTeste = (unit, messages, opts) =>
@@ -186,7 +213,7 @@ export const rodarConformeAChave: RodarTeste = (unit, messages, opts) =>
 
 /**
  * Conversa livre de TESTE com a Sofia (aba "Conversar com a Sofia" da página). Mesmo núcleo da prévia e do playground do
- * painel: ferramentas simuladas, agenda fictícia, nada para Kommo/franquia/Asaas/WhatsApp, e SEM `leadId` (nenhuma leitura
+ * painel (ou, com a chave `simulador-fiel`, o grafo de produção da unidade com o mundo simulado): ferramentas simuladas, nada para Kommo/franquia/Asaas/WhatsApp, e SEM `leadId` (nenhuma leitura
  * de cartão ou de paciente real entra no prompt). O histórico vem do navegador e não é gravado; só o custo da chamada
  * (`llm_calls`, sem trace de conversa) fica, como na prévia. `rodar` entra por parâmetro para o teste provar que o caminho
  * é o do sandbox.
@@ -244,7 +271,7 @@ export function criarConversaHandler(rodar: RodarTeste) {
         prazo = setTimeout(() => ok('prazo'), PRAZO_MS);
       });
       vagaComAChamada = true;
-      const trabalho = (async () => rodar(unit, historico.messages, { aoMontarPrompt: (p) => (promptCompleto = p) }))().finally(liberar);
+      const trabalho = (async () => rodar(unit, historico.messages, { aoMontarPrompt: (p) => (promptCompleto = p), pacienteMandouAudio: parsed.data.pacienteMandouAudio }))().finally(liberar);
       const r = await Promise.race([trabalho, estourou]);
       if (r === 'prazo') {
         // a chamada pode terminar e custar: não devolve a resposta ao teto
@@ -270,12 +297,12 @@ export function criarConversaHandler(rodar: RodarTeste) {
         res.json({ reply: RESPOSTA_NEUTRA, acoes: [], restantes: respostasRestantes(unit.slug, tz) });
         return;
       }
-      const simulacao = 'simulacao' in r ? r.simulacao : undefined;
+      const simulacao = 'simulacao' in r ? simulacaoParaAPagina(r.simulacao, promptCompleto) : undefined;
       res.json({
         reply: r.reply,
         // o simulador já diz em português o que a Sofia fez (e que nada saiu do teste); o laço antigo usa `descreverAcao`
         acoes: simulacao ? simulacao.acoes : r.actions.map((a) => descreverAcao(a)),
-        ...(simulacao ? { simulacao: { ...simulacao, ferramentas: simulacao.ferramentas.map((f) => ({ ferramenta: f.ferramenta, modo: f.modo, argumentos: f.argumentos })) } } : {}),
+        ...(simulacao ? { simulacao } : {}),
         restantes: respostasRestantes(unit.slug, tz),
       });
     } catch (err) {

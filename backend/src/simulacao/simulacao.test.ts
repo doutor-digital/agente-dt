@@ -8,7 +8,7 @@
  * Os mocks seguem o jeito do repositório (`cache-agenda-consulta.test.ts`): `Object.defineProperty` nos delegates do Prisma e troca de
  * método no `SpineService`. A rede (fetch e http) é trocada ANTES de a guarda ser instalada: o que a guarda deixa passar cai nos espiões abaixo.
  */
-import { after, afterEach, beforeEach, test } from 'node:test';
+import { after, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import http from 'node:http';
@@ -30,13 +30,14 @@ import { enviarTelegram } from '../lib/telegram.js';
 import { avisarJoao } from '../lib/alerta-whatsapp.js';
 import { marcarAviso } from '../lib/aviso-dedupe.js';
 import { registrarSimulacao } from '../lib/so-no-papel.js';
-import { criarConversaHandler, simuladorFielLigadoPara, rodarConformeAChave } from '../controllers/aprendizados.controller.js';
+import { criarConversaHandler, simuladorFielLigadoPara, rodarConformeAChave, simulacaoParaAPagina } from '../controllers/aprendizados.controller.js';
+import { abrirCircuito, circuitoAberto, registrarFalha, registrarSucesso, resetarCircuitos } from '../agent/circuito.js';
 import { zerarConversasDeTeste } from '../lib/conversa-de-teste.js';
 import { contextoDaSimulacao, emSimulacao, registrarEfeitoBloqueado, rodarNaSimulacao, ToqueNoMundoReal } from './contexto.js';
-import { decidirSaida, destinoDoRequest, instalarGuardaDeRede } from './guarda-de-rede.js';
+import { decidirSaida, destinoDoRequest, guardaInstalada, instalarGuardaDeRede } from './guarda-de-rede.js';
 import { criarKommoSimulado } from './kommo-simulado.js';
 import { entregaDaResposta } from './entrega.js';
-import { novoEstadoDoMundo, simularFerramentas, type ChamadaDaSimulacao } from './ferramentas-simuladas.js';
+import { AVISO_SEM_SONDAGEM, novoEstadoDoMundo, simularFerramentas, type ChamadaDaSimulacao } from './ferramentas-simuladas.js';
 import { chaveDaConversa, esquecerSessoes, etapaDosPassos, reescritasDosPassos, rodarSimulacaoDaClinica, type ResultadoDaSimulacao } from './turno.js';
 import type { OpcoesDoGrafo } from './ambiente.js';
 
@@ -213,7 +214,7 @@ test('o registro do "só no papel" das automações não grava linha para o cart
 // ── (b) o Kommo de mentira ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** As leituras de metadados da conta (iguais para todo paciente): as ÚNICAS que o Kommo simulado delega ao cliente real. */
-const METADADOS_DA_CONTA = ['listLeadCustomFields', 'listLeadCustomFieldsTyped', 'listPipelines', 'listUsers', 'usuariosDaClinica', 'listLossReasons', 'buscarEtiquetas', 'listarTiposDeTarefa', 'listChatTemplates'];
+const METADADOS_DA_CONTA = ['listLeadCustomFields', 'listLeadCustomFieldsTyped', 'listPipelines', 'listUsers', 'usuariosDaClinica', 'listLossReasons', 'buscarEtiquetas', 'listarTiposDeTarefa', 'listChatTemplates', 'listLeadTags', 'listarCamposDoCartao', 'listSalesbots'];
 
 /** O Kommo "real" do teste: qualquer método estoura, menos a leitura de metadados da conta. */
 function kommoQueEstoura() {
@@ -408,6 +409,7 @@ test('(c) agenda real em leitura: consultar_horarios só LÊ a grade; a sondagem
   assert.ok(!oferecidos.includes('08:00') && !oferecidos.includes('11:00'), 'os horários ocupados na franquia não aparecem');
   assert.deepEqual([...estado.horariosOferecidos].sort(), oferecidos.map((h) => `${DIA} ${h}`).sort());
   assert.deepEqual(chamadas.map((c) => [c.ferramenta, c.modo]), [['consultar_horarios', 'le-a-agenda-real']]);
+  assert.equal(chamadas[0]!.aviso, AVISO_SEM_SONDAGEM, 'a clínica é avisada de que a conferência com a franquia não roda no teste');
 });
 
 test('(c) o agendar simulado só aceita horário que a consulta devolveu; marca "no papel" e nada vai à franquia', async () => {
@@ -682,6 +684,77 @@ test('handler: o limite do dia, o código da unidade e a trava de prompt seguem;
   }
 });
 
-afterEach(() => {
-  /* cada teste prepara o seu mundo */
+
+// ── o que o review achou ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('o circuito do provedor (compartilhado com o atendimento) não é aberto nem fechado por um teste', async () => {
+  resetarCircuitos();
+  await dentro(async () => {
+    abrirCircuito('anthropic');
+    for (let i = 0; i < 10; i++) assert.equal(registrarFalha('openai'), false);
+    assert.equal(circuitoAberto('anthropic'), false);
+    assert.equal(circuitoAberto('openai'), false);
+  });
+  // fora da simulação segue valendo; e o teste não fecha um circuito que o atendimento abriu
+  abrirCircuito('google');
+  await dentro(async () => registrarSucesso('google'));
+  assert.equal(circuitoAberto('google'), true);
+  registrarSucesso('google');
+  assert.equal(circuitoAberto('google'), false);
+  resetarCircuitos();
+});
+
+test('etiquetas, campos e robôs da CONTA vêm do Kommo real: lista vazia não envenena o cache do atendimento', async () => {
+  const { real, tocou } = kommoQueEstoura();
+  await dentro(async () => {
+    const k = criarKommoSimulado(real, CARTAO) as unknown as Record<string, () => Promise<unknown>>;
+    await k.listLeadTags!();
+    await k.listarCamposDoCartao!();
+    await k.listSalesbots!();
+  });
+  assert.deepEqual(tocou.sort(), ['listLeadTags', 'listSalesbots', 'listarCamposDoCartao']);
+});
+
+test('a página recebe o passo a passo SEM o texto interno da Sofia nem o endereço de sistema nenhum', () => {
+  const prompt = 'Você é a Sofia. <aprendizados>Responda curto.</aprendizados> SEU NOME: Sofia.';
+  const bruto = {
+    entrega: { ...entregaDaResposta('oi', { slug: SLUG, voiceReplyEnabled: false }), naoSairia: { motivo: 'bastidor-na-resposta' as const, detalhe: 'repetiu <aprendizados>Responda curto.</aprendizados>' } },
+    etapa: null,
+    ferramentas: [
+      { ferramenta: 'resumir_lead_para_sdr', argumentos: { resumo: 'cole aqui <aprendizados>Responda curto.</aprendizados>' }, resultado: 'x', modo: 'simulada' as const },
+      { ferramenta: 'consultar_horarios', argumentos: { data: DIA }, resultado: 'x', modo: 'le-a-agenda-real' as const, aviso: AVISO_SEM_SONDAGEM },
+    ],
+    reescritas: [{ titulo: '🙈 bastidor', antes: 'segue o prompt: <aprendizados>Responda curto.</aprendizados>', depois: 'Um instante!' }],
+    efeitosBarrados: [{ via: 'rede', acao: 'POST api.asaas.com/v3/payments' }, { via: 'kommo', acao: 'addTag' }],
+    continuouDaSessao: false,
+    custoUsd: 0,
+    chamadasAoModelo: 1,
+    acoes: [],
+  };
+  const p = simulacaoParaAPagina(bruto, prompt);
+  assert.doesNotMatch(JSON.stringify(p), /aprendizados>/);
+  assert.equal(p.reescritas[0]!.depois, 'Um instante!');
+  assert.deepEqual(p.ferramentas[1], { ferramenta: 'consultar_horarios', modo: 'le-a-agenda-real', aviso: AVISO_SEM_SONDAGEM, argumentos: { data: DIA } });
+  assert.deepEqual(p.efeitosBarrados, [{ via: 'rede', acao: 'uma chamada que escreve em sistema externo' }, { via: 'kommo', acao: 'addTag' }]);
+  assert.doesNotMatch(JSON.stringify(p), /asaas/);
+});
+
+test('turno que falha no meio: o mundo da conversa (cadastro, consulta marcada) continua na repetição', async () => {
+  esquecerSessoes();
+  const vistos: Parameters<typeof grafoDeMentira>[1] = [];
+  const bom = { construirGrafo: grafoDeMentira('Qual seu nome completo?', vistos) as never, agora: () => Date.now() };
+  const t1 = (await rodarSimulacaoDaClinica(unidade, falas('Oi'), {}, bom)) as ResultadoDaSimulacao;
+  assert.equal(t1.ok, true);
+  const t2f = await rodarSimulacaoDaClinica(unidade, falas('Oi', 'Qual seu nome completo?', 'Maria Souza'), {}, { construirGrafo: (async () => { throw new Error('modelo caiu'); }) as never, agora: () => Date.now() });
+  assert.equal(t2f.ok, false);
+  // a página reenvia as mesmas falas
+  const t2 = (await rodarSimulacaoDaClinica(unidade, falas('Oi', 'Qual seu nome completo?', 'Maria Souza'), {}, bom)) as ResultadoDaSimulacao;
+  assert.equal(t2.ok, true);
+  assert.equal(vistos.at(-1)!.leadId, vistos[0]!.leadId, 'mesmo cartão de teste');
+  assert.equal((vistos.at(-1)!.entrada as { messages: unknown[] }).messages.length, 3, 'a thread da falha não serve: o histórico é reencenado');
+  assert.notEqual(vistos.at(-1)!.thread, vistos[0]!.thread);
+});
+
+test('a guarda de rede está instalada neste processo (o turno exige)', () => {
+  assert.equal(guardaInstalada(), true);
 });

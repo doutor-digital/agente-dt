@@ -21,6 +21,7 @@ import { avisoDeInjecao, detectarInjecao } from '../services/injecao.js';
 import { logger } from '../lib/logger.js';
 import { MAX_CARACTERES_DA_RESPOSTA } from '../lib/conversa-de-teste.js';
 import { rodarNaSimulacao, type EfeitoBloqueado } from './contexto.js';
+import { guardaInstalada } from './guarda-de-rede.js';
 import { entregaDaResposta, type EntregaSimulada } from './entrega.js';
 import { novoEstadoDoMundo, simularFerramentas, type ChamadaDaSimulacao, type EstadoDoMundoSimulado } from './ferramentas-simuladas.js';
 import type { AmbienteDaSimulacao } from './ambiente.js';
@@ -56,9 +57,13 @@ interface Sessao {
   thread: string;
   leadId: number;
   estado: EstadoDoMundoSimulado;
+  /** Última vez em que a conversa foi usada: a validade conta daqui, não de quando nasceu. */
   criadaEm: number;
-  /** Quantos turnos já rodou: o primeiro turno é `isFirstTurn` no prompt. */
-  turnos: number;
+  /**
+   * A thread não serve mais (o turno anterior falhou no meio): o MUNDO simulado (cadastro, consulta marcada, horários oferecidos) fica, e o histórico
+   * da página é reencenado numa thread nova. Evita a clínica ver «não tem consulta marcada» só porque uma chamada ao modelo estourou.
+   */
+  reencenar?: boolean;
 }
 
 const VALIDADE_DA_SESSAO_MS = 2 * 60 * 60_000;
@@ -156,7 +161,7 @@ export function descreverChamada(c: ChamadaDaSimulacao): string {
   const a = c.argumentos;
   switch (c.ferramenta) {
     case 'consultar_horarios':
-      return 'Consultou a agenda de verdade da unidade (só leitura)';
+      return 'Consultou a agenda de verdade da unidade (só leitura, sem a conferência com a franquia que o atendimento faz)';
     case 'agendar_consulta':
       return /^Consulta marcada para/.test(c.resultado) ? `Marcaria a consulta ${String(a.data ?? '')} ${String(a.hora ?? '')} (nada foi gravado)`.replace(/\s+/g, ' ') : 'Tentou marcar e a ferramenta recusou';
     case 'cadastrar_paciente':
@@ -198,6 +203,8 @@ export async function rodarSimulacaoDaClinica(
 ): Promise<ResultadoDaSimulacao | FalhaDaSimulacao> {
   const ultima = historico[historico.length - 1];
   if (!ultima || ultima.role !== 'user') return { ok: false, status: 400, error: 'sem_fala_do_paciente' };
+  // falha fechada: sem a guarda de rede instalada (server.ts), a simulação não roda — Asaas, Evolution e a franquia dependem dela
+  if (!guardaInstalada()) return { ok: false, status: 500, error: 'guarda_de_rede_nao_instalada', message: 'instalarGuardaDeRede() não foi chamada neste processo' };
   const anteriores = historico.slice(0, -1);
 
   limparSessoes(deps.agora());
@@ -209,14 +216,14 @@ export async function rodarSimulacaoDaClinica(
     leadId: novoLeadDeTeste(),
     estado: novoEstadoDoMundo(),
     criadaEm: deps.agora(),
-    turnos: 0,
   };
   if (guardada) sessoes.delete(chaveDeEntrada);
 
   // entrada do grafo: a sessão só recebe a fala nova; sem sessão, o histórico inteiro é reencenado
   const injecao = detectarInjecao(ultima.content);
   const fala = injecao ? `${avisoDeInjecao(injecao)}\n\n${ultima.content}` : ultima.content;
-  const entrada: BaseMessage[] = guardada
+  const seguirNaThread = !!guardada && !guardada.reencenar;
+  const entrada: BaseMessage[] = seguirNaThread
     ? [new HumanMessage(fala)]
     : [...anteriores.map((m) => (m.role === 'user' ? new HumanMessage(m.content) : new AIMessage(m.content))), new HumanMessage(fala)];
 
@@ -244,7 +251,8 @@ export async function rodarSimulacaoDaClinica(
     const entrega = entregaDaResposta(decisao, unit, { pacienteMandouAudio: opcoes.pacienteMandouAudio });
 
     // a sessão segue sob a chave do que a página vai reenviar: as falas até aqui + a resposta, como `prepararHistorico` as guarda
-    sessao.turnos += 1;
+    sessao.reencenar = false;
+    sessao.criadaEm = deps.agora();
     const enviada = entrega.texto.trim().slice(0, MAX_CARACTERES_DA_RESPOSTA);
     if (enviada) {
       sessoes.set(chaveDaConversa(unit.slug, [...historico, { role: 'assistant', content: enviada }]), sessao);
@@ -272,13 +280,22 @@ export async function rodarSimulacaoDaClinica(
         ferramentas: chamadas,
         reescritas,
         efeitosBarrados: saida.contexto.efeitos,
-        continuouDaSessao: !!guardada,
+        continuouDaSessao: seguirNaThread,
         custoUsd: saida.contexto.custoUsd,
         chamadasAoModelo: saida.contexto.chamadasAoModelo,
         acoes,
       },
     };
   } catch (err) {
+    // o turno falhou no meio (modelo caiu, prazo): a thread pode estar pela metade, mas o mundo simulado não. A página reenvia as mesmas falas, e a
+    // sessão volta sob essa chave com thread nova — a consulta marcada e o cadastro de teste não somem.
+    if (guardada) {
+      sessao.saver = new MemorySaver();
+      sessao.thread = `simulacao:${unit.slug}:${randomUUID()}`;
+      sessao.reencenar = true;
+      sessao.criadaEm = deps.agora();
+      sessoes.set(chaveDeEntrada, sessao);
+    }
     logger.error({ err: String(err), unit: unit.slug }, 'simulador da clínica: o turno falhou');
     return { ok: false, status: 500, error: 'simulacao_falhou', message: err instanceof Error ? err.message : String(err) };
   }

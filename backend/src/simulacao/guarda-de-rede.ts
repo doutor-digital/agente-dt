@@ -14,7 +14,11 @@ import http from 'node:http';
 import https from 'node:https';
 import { emSimulacao, registrarEfeitoBloqueado, ToqueNoMundoReal } from './contexto.js';
 
-/** Onde ficam os modelos que a Sofia usa. A chamada ao modelo é o ÚNICO custo real de um teste. */
+/**
+ * Onde ficam os modelos que a Sofia usa. A chamada ao modelo é o ÚNICO custo real de um teste.
+ * `SIMULACAO_HOSTS_LIBERADOS` (abaixo) vale pelo mesmo motivo e só serve para um MODELO (ex.: o servidor local de um teste): qualquer método passa para
+ * esses hosts. Nunca ponha ali um host que também escreve (Kommo, franquia, Asaas, Evolution).
+ */
 const HOSTS_DE_MODELO = new Set(['api.openai.com', 'api.anthropic.com', 'generativelanguage.googleapis.com']);
 
 const METODOS_DE_LEITURA = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -81,6 +85,11 @@ function safeUrl(s: string, protocolo: string): URL | null {
 }
 
 let instalada = false;
+
+/** A guarda já foi instalada neste processo? `rodarSimulacaoDaClinica` recusa rodar sem ela (falha fechada: o Kommo simulado e os curtos-circuitos não cobrem Asaas, Evolution e a franquia). */
+export function guardaInstalada(): boolean {
+  return instalada;
+}
 
 /** Instala a guarda uma vez por processo. Idempotente. Chame no começo do boot, antes de criar qualquer cliente HTTP. */
 export function instalarGuardaDeRede(): void {

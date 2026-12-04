@@ -26,6 +26,10 @@ const LEITURAS_DA_CONTA = new Set([
   'buscarEtiquetas',
   'listarTiposDeTarefa',
   'listChatTemplates',
+  // etiquetas, campos e robôs da CONTA: alimentam caches do processo (etiqueta de não-contatar, campos da ponte) — vazios, envenenariam o atendimento
+  'listLeadTags',
+  'listarCamposDoCartao',
+  'listSalesbots',
 ]);
 
 /** Leituras DO CARTÃO (ou do contato) de teste: nunca saem; devolvem um cartão novo e vazio. */

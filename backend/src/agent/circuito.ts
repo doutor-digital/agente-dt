@@ -24,6 +24,8 @@
  * aprendeu. Numa operação de uma réplica, é o suficiente.
  */
 
+import { emSimulacao } from '../simulacao/contexto.js';
+
 export type Provedor = 'anthropic' | 'openai' | 'google';
 
 /** Falhas seguidas antes de cortar. Uma sozinha é ruído; três seguidas é padrão. */
@@ -70,6 +72,8 @@ export function circuitoAberto(p: string, agora = Date.now()): boolean {
 
 /** Provedor respondeu: fecha o circuito e zera o histórico. */
 export function registrarSucesso(p: string): void {
+  // Simulador da clínica: o teste lê o circuito (e segue o que a produção seguiria), mas nunca o abre nem o fecha — ele é o do atendimento.
+  if (emSimulacao()) return;
   const e = estadoDe(p);
   e.falhasSeguidas = 0;
   e.abertoAte = 0;
@@ -80,6 +84,7 @@ export function registrarSucesso(p: string): void {
  * abriu o circuito — quem chamou pode querer registrar isso.
  */
 export function registrarFalha(p: string, agora = Date.now()): boolean {
+  if (emSimulacao()) return false;
   const e = estadoDe(p);
   e.falhasSeguidas++;
   if (e.falhasSeguidas >= FALHAS_PARA_ABRIR && e.abertoAte <= agora) {
@@ -97,6 +102,7 @@ export function registrarFalha(p: string, agora = Date.now()): boolean {
  * não precisa ser a cada minuto.
  */
 export function abrirCircuito(p: string, agora = Date.now(), descansoMs = DESCANSO_SALDO_MS): void {
+  if (emSimulacao()) return;
   const e = estadoDe(p);
   e.abertoAte = agora + descansoMs;
 }
