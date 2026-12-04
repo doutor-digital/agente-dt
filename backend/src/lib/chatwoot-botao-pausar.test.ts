@@ -132,11 +132,18 @@ test('a faixa verde só vale quando a Sofia responderia de verdade: calada = fai
   for (const t of [
     'A Sofia não responde este paciente: ele já está em tratamento — a equipe atende.',
     'A Sofia não responde este paciente: a conversa foi passada para a equipe — a equipe atende.',
-    "'A Sofia está pausada na clínica toda' + (c.ate ? ' até ' + quando(c.ate) : '') + ' — a equipe atende.'",
+    "'A Sofia está pausada na clínica toda' + (c.ate ? (new Date(c.ate).getTime() - Date.now() > 400 * 86400000 ? ' por tempo indeterminado' : ' até ' + quando(c.ate)) : '') + ' — a equipe atende.'",
     'A Sofia está fora do horário dela agora — a equipe atende.',
     'A Sofia não responde este paciente: falta o telefone dele no cadastro — a equipe atende.',
     'A Sofia não está atendendo esta clínica agora — a equipe atende.',
     'A Sofia não responde este paciente agora — a equipe atende.',
+    // o que só o Kommo e a franquia sabem (última decisão gravada)
+    'A Sofia não responde este paciente: ele está sendo atendido pelo Kommo — a equipe precisa responder.',
+    'A Sofia não respondeu este paciente porque não conseguiu conferir o cadastro dele no Kommo — a equipe precisa responder.',
+    'A Sofia já respondeu o máximo de mensagens que ela pode por dia nesta clínica — a equipe precisa responder.',
+    'A Sofia não responde este paciente: a clínica já tem tratamento ou sessão marcada dele — a equipe precisa responder.',
+    "' por tempo indeterminado'",
+    "'Última verificação da Sofia: '",
   ]) assert.ok(js.includes(t), `falta o texto: ${t}`);
   assert.ok(js.includes("est.calada ? 'calada'"), 'modo próprio (cinza)');
   assert.ok(js.includes('[data-dd-pausar="calada"]') || js.includes('\'="calada"]\''), 'a cor cinza existe');
@@ -156,6 +163,13 @@ test('a faixa verde só vale quando a Sofia responderia de verdade: calada = fai
   // nenhum jargão nos textos novos
   const lido = [...js.matchAll(/'([^'\n]*)'/g)].map((m) => m[1]!).filter((x) => /(a equipe atende|Sofia)/.test(x)).join(' | ');
   for (const proibida of [/\bIA\b/, /\bbot\b/i, /etiqueta/i, /webhook/i, /servidor/i, /\b[45]\d\d\b/, /ia-pausada/i, /\bAPI\b/]) assert.ok(!proibida.test(lido), `jargão na tela: ${proibida}`);
+});
+
+test('nits da rodada 3: a leitura de uma conversa que já saiu não adia a nova; 200 sem JSON vale «pode ter pausado»; pausa até 2099 não vira data', () => {
+  const js = botaoPausarJs(ORIGEM, {});
+  assert.ok(js.includes("if (est.chave === conta + '/' + id) est.retry = Date.now() + 120000;"), 'o erro da conversa anterior não adia a nova');
+  assert.ok(js.includes("return { __semJson: true }") && js.includes("if (r.ok && j && j.__semJson) { var ei = new Error('sem json'); ei.talvez = true; throw ei; }"), '200 com JSON inválido: o servidor respondeu OK, então «pode ter pausado»');
+  assert.ok(js.includes('> 400 * 86400000 ? \' por tempo indeterminado\''), 'pausa de anos: «por tempo indeterminado»');
 });
 
 test('um clique na faixa velha (até 400 ms depois de trocar de conversa) não vale: cada botão confere a conversa da URL', () => {

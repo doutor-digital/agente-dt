@@ -12,8 +12,8 @@
  * Desligada por padrão: só vale para as unidades de `CHATWOOT_ASSISTENTE_SLUGS` (lista separada por vírgula, ou `*`).
  */
 import { conversaDaPausaDeRaw, estadoDaPausa, ETIQUETA_PAUSA, pausar, portaDaPausaDoChatwoot, reativar } from '../lib/chatwoot-pausa.js';
-import { porQueASofiaFicaCalada } from '../lib/chatwoot-sofia-responde.js';
-import { avaliacaoMuda, bancoDeAvaliacoes, ehNota, limparTextoDaAvaliacao } from '../lib/sofia-avaliacoes.js';
+import { motivoDaDecisao, motivoDaDecisaoGravada, porQueASofiaFicaCalada, type SofiaCalada } from '../lib/chatwoot-sofia-responde.js';
+import { avaliacaoMuda, bancoDeAvaliacoes, ehNota, limparTextoDaAvaliacao, ultimaDecisaoDaSofia } from '../lib/sofia-avaliacoes.js';
 import type { Request, Response } from 'express';
 import type { Unit } from '@prisma/client';
 import { z } from 'zod';
@@ -55,6 +55,8 @@ export interface PortaDeLeitura {
   conversa(id: number): Promise<{ lida: ConversaLida; caixa: number | null; /** a conversa como o Chatwoot mandou (para quem precisa de mais campos sem ler de novo) */ bruta: unknown }>;
   /** As mensagens da conversa (payload cru do Chatwoot). */
   mensagens(id: number): Promise<unknown>;
+  /** Só a página mais recente das mensagens (UMA chamada), para quem só precisa saber a hora da última fala. */
+  ultimasMensagens(id: number): Promise<unknown>;
   /** Os ids das caixas que ELA vê. */
   caixas(): Promise<number[]>;
 }
@@ -71,6 +73,9 @@ export function leituraComLogin(c: ContextoChatwoot, sessao: SessaoChatwoot): Po
       if (!lida) throw Object.assign(new Error('conversa não encontrada'), { status: 404 });
       const caixa = Number(raw?.inbox_id);
       return { lida, caixa: Number.isInteger(caixa) && caixa > 0 ? caixa : null, bruta: raw };
+    },
+    async ultimasMensagens(id) {
+      return chamar(c, 'GET', `conversations/${id}/messages`, { sessao, query: {} });
     },
     // O Chatwoot devolve as 20 mais recentes por vez; `before` pede as anteriores a uma mensagem. Até 2 páginas (40), para a
     // queixa, a cidade e o horário que o paciente deu no começo não ficarem de fora numa conversa longa.
@@ -449,8 +454,9 @@ async function conversaDaAtendente(req: Request, res: Response, idBruto: unknown
   let slug: string;
   let lida: ConversaLida;
   let bruta: unknown;
+  const leitura = leituraComLogin(a.c, a.sessao);
   try {
-    const lido = await leituraComLogin(a.c, a.sessao).conversa(conversa);
+    const lido = await leitura.conversa(conversa);
     const daCaixa = lido.caixa ? CAIXAS_REGUA[lido.caixa] : undefined;
     if (!daCaixa) {
       res.status(422).json({ error: 'esta conversa não é de uma caixa com IA' });
@@ -465,11 +471,46 @@ async function conversaDaAtendente(req: Request, res: Response, idBruto: unknown
     return null;
   }
   // `lida` e `bruta` vêm da MESMA leitura que achou a caixa: o estado da pausa e o «a Sofia responde aqui?» não leem a conversa de novo
-  return { a, conversa, slug, lida, bruta, porta: portaDaPausaDoChatwoot(a.c, a.sessao) };
+  return { a, conversa, slug, lida, bruta, leitura, porta: portaDaPausaDoChatwoot(a.c, a.sessao) };
 }
 
 /** A Sofia (IA do CRM) está LIGADA para esta unidade? O botão «Pausar Sofia» da conversa só aparece com ela (o painel ignora o campo). «Só no papel» NÃO conta: ela não responde, então pausar não faz sentido (e reatribuiria a conversa à toa). */
 export const sofiaDoCrmAtiva = (slug: string, env: NodeJS.ProcessEnv = process.env): boolean => estadoDaAutomacao(slug, 'chatwoot-ia', env.CHATWOOT_IA_SLUGS) === 'ligado';
+
+/** A hora da última mensagem do PACIENTE (recebida, não privada) na página mais recente; null = não achou. */
+export function ultimaFalaDoPacienteEm(payload: unknown): Date | null {
+  const lote = (payload as { payload?: unknown } | null)?.payload;
+  if (!Array.isArray(lote)) return null;
+  let maior = 0;
+  for (const m of lote as Array<{ message_type?: unknown; private?: unknown; created_at?: unknown }>) {
+    if (Number(m?.message_type) !== 0 || m?.private === true) continue;
+    const t = Number(m?.created_at);
+    if (Number.isFinite(t) && t > maior) maior = t;
+  }
+  return maior > 0 ? new Date(maior * 1000) : null;
+}
+
+/**
+ * A Sofia ficou calada na última rodada por algo que só o Kommo ou a franquia sabem (cartão ativo no Kommo, Kommo fora do ar, teto do dia, tratamento na franquia), e o paciente
+ * não escreveu desde então? Uma consulta ao banco do agente; só quando há o que conferir vai ao Chatwoot ver a hora da última mensagem dele. Nunca chama o Kommo. Falha = sem motivo
+ * (a faixa não some por causa disto).
+ */
+async function calouPelaUltimaDecisao(r: { slug: string; conversa: number; leitura: PortaDeLeitura }): Promise<SofiaCalada | null> {
+  try {
+    const d = await ultimaDecisaoDaSofia(r.slug, r.conversa);
+    if (!motivoDaDecisao(d)) return null;
+    let escreveuEm: Date | null = null;
+    try {
+      escreveuEm = ultimaFalaDoPacienteEm(await r.leitura.ultimasMensagens(r.conversa));
+    } catch (e) {
+      logger.warn({ err: String(e), conversa: r.conversa }, 'assistente: não consegui ver a última mensagem do paciente; vale a última decisão');
+    }
+    return motivoDaDecisaoGravada(d, escreveuEm);
+  } catch (e) {
+    logger.warn({ err: String(e), conversa: r.conversa }, 'assistente: não consegui ler a última decisão da Sofia');
+    return null;
+  }
+}
 
 export async function assistentePausaEstadoHandler(req: Request, res: Response): Promise<void> {
   const r = await conversaDaAtendente(req, res, req.query.conversa);
@@ -478,7 +519,9 @@ export async function assistentePausaEstadoHandler(req: Request, res: Response):
     const c = conversaDaPausaDeRaw(r.bruta);
     // a Sofia responderia este paciente AGORA? As mesmas peças da produção (chatwoot-sofia-responde.ts); a faixa verde só vale com `calada: null`
     const unit = await prisma.unit.findUnique({ where: { slug: r.slug } });
-    res.json({ ...estadoDaPausa(c), resolvida: c.status === 'resolved', sofia: sofiaDoCrmAtiva(r.slug), calada: porQueASofiaFicaCalada(unit, r.lida) });
+    // 1º as regras vivas (as mesmas funções da Sofia); se nenhuma cala, a última decisão gravada (Kommo, franquia, teto) que o paciente ainda não «superou» escrevendo
+    const calada = porQueASofiaFicaCalada(unit, r.lida) ?? (await calouPelaUltimaDecisao(r));
+    res.json({ ...estadoDaPausa(c), resolvida: c.status === 'resolved', sofia: sofiaDoCrmAtiva(r.slug), calada });
   } catch (e) {
     logger.warn({ err: String(e), conversa: r.conversa }, 'assistente: estado da pausa falhou');
     res.status(502).json({ error: 'não consegui ler a conversa' });

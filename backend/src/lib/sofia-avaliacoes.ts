@@ -160,6 +160,11 @@ export async function registrarEventoDaSofia(e: EventoDaSofia): Promise<void> {
   await prisma.sofiaEvento.create({ data: { unitSlug: e.slug, conversa: e.conversa, tipo: e.tipo, nome: e.nome?.slice(0, 120) ?? null, detalhe: e.detalhe?.slice(0, 60) ?? null } });
 }
 
+/** A última decisão («não respondi, e por quê») que a Sofia gravou nesta conversa, ou null. Uma consulta (a tabela é pequena; `conversa` não tem índice, vale medir se crescer). */
+export async function ultimaDecisaoDaSofia(slug: string, conversa: number): Promise<{ nome: string | null; detalhe: string | null; criadoEm: Date } | null> {
+  return prisma.sofiaEvento.findFirst({ where: { unitSlug: slug, conversa, tipo: 'decisao' }, orderBy: { criadoEm: 'desc' }, select: { nome: true, detalhe: true, criadoEm: true } });
+}
+
 /** As portas do banco que as rotas usam (trocáveis no teste de autorização). */
 export const bancoDeAvaliacoes = {
   respostaDaSofia: (mensagem: number, conversa: number, slug: string) => respostaDaSofia(mensagem, conversa, slug),

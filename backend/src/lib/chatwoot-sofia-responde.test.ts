@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 import type { ConversaLida } from './chatwoot-porta.js';
 import type { ResultadoDaSofia } from './chatwoot-sofia.js';
-import { porQueASofiaFicaCalada } from './chatwoot-sofia-responde.js';
+import { motivoDaDecisao, motivoDaDecisaoGravada, porQueASofiaFicaCalada } from './chatwoot-sofia-responde.js';
 import { novaMemoriaDaIa, rodarSofia, type PortasDaIa } from './chatwoot-ia.js';
 
 const EXPEDIENTE = { mon: { start: '06:30', end: '18:00' }, tue: { start: '06:30', end: '18:00' }, wed: { start: '06:30', end: '18:00' }, thu: { start: '06:30', end: '18:00' }, fri: { start: '06:30', end: '18:00' } };
@@ -107,4 +107,35 @@ test('o que a função recebe não é alterado (a conversa lida segue com a etiq
   const c = lida({ etiquetas: ['ia-pausada', 'quente'] });
   porQueASofiaFicaCalada(unidade(), c, QUARTA_10H);
   assert.deepEqual(c.etiquetas, ['ia-pausada', 'quente']);
+});
+
+// ── a última decisão gravada: o que só o Kommo e a franquia sabem ──────────────────────────────────────────────────────────────────────
+const DECIDIU = new Date('2026-11-19T13:42:37.915Z');
+test('decisão gravada: cada desfecho que cala por algo que só o Kommo/franquia sabe', () => {
+  for (const [nome, detalhe, motivo] of [
+    ['cartao-no-kommo', 'lead 10950822 no Kommo', 'kommo'],
+    ['kommo-indisponivel', null, 'kommo-indisponivel'],
+    ['teto', null, 'teto'],
+    ['calada', 'paciente da franquia (idClient 373216) com tratamento ativo', 'franquia'],
+  ] as const) {
+    const r = motivoDaDecisaoGravada({ nome, detalhe, criadoEm: DECIDIU }, null);
+    assert.equal(r?.motivo, motivo, nome);
+    assert.equal(r?.desde, DECIDIU.toISOString());
+    assert.equal(r?.ate, null);
+  }
+});
+
+test('decisão gravada: passageira ou já calculada ao vivo não cala', () => {
+  for (const [nome, detalhe] of [['equipe-respondeu', null], ['mudou', null], ['falhou', null], ['sem-texto', null], ['nota', null], ['enviada', null], ['calada', 'em-tratamento'], ['calada', 'ia-pausada'], ['calada', 'grupo'], ['calada', 'interno'], ['calada', 'esperando-humano'], ['calada', null], [null, null]] as const) {
+    assert.equal(motivoDaDecisao({ nome, detalhe }), null, `${nome}/${detalhe}`);
+    assert.equal(motivoDaDecisaoGravada({ nome, detalhe, criadoEm: DECIDIU }, null), null);
+  }
+  assert.equal(motivoDaDecisaoGravada(null, null), null);
+});
+
+test('decisão gravada: se o paciente escreveu DEPOIS dela, a decisão velha não conta; se escreveu antes (ou na mesma hora), conta', () => {
+  const d = { nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: DECIDIU };
+  assert.equal(motivoDaDecisaoGravada(d, new Date(DECIDIU.getTime() + 1000)), null);
+  assert.equal(motivoDaDecisaoGravada(d, new Date(DECIDIU.getTime() - 60_000))?.motivo, 'kommo');
+  assert.equal(motivoDaDecisaoGravada(d, new Date(DECIDIU.getTime()))?.motivo, 'kommo');
 });

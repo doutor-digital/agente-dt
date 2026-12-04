@@ -18,6 +18,9 @@ process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
 const cw = {
   conversa: {} as Record<string, unknown>,
   leiturasDaConversa: 0,
+  mensagens: [] as unknown[],
+  leiturasDeMensagens: 0,
+  falharMensagens: false,
   escritas: [] as string[],
   falharLeituraDepoisDeEscrever: false,
 };
@@ -36,6 +39,10 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
       if (sub === '/labels') cw.conversa.labels = JSON.parse(String(init.body)).labels;
       return new Response(JSON.stringify({ id: 1 }), { status: 200 });
     }
+    if (sub === '/messages') {
+      cw.leiturasDeMensagens++;
+      return cw.falharMensagens ? new Response('{}', { status: 500 }) : new Response(JSON.stringify({ payload: cw.mensagens }), { status: 200 });
+    }
     if (!sub) {
       cw.leiturasDaConversa++;
       if (cw.falharLeituraDepoisDeEscrever && cw.escritas.length > 0) return new Response('{}', { status: 500 });
@@ -50,6 +57,9 @@ const { prisma } = await import('../lib/prisma.js');
 const { _semearParaTeste, _esquecerOBancoParaTeste } = await import('../lib/automacoes-estado.js');
 
 const unitOriginal = (prisma as any).unit.findUnique;
+const eventoOriginal = (prisma as any).sofiaEvento.findFirst;
+let decisao: { nome: string | null; detalhe: string | null; criadoEm: Date } | null = null;
+let falharDecisao = false;
 const SLUG = 'doutor-hernia-parauapebas';
 const LOGIN = { 'x-cw-token': 'bom', 'x-cw-client': 'c', 'x-cw-uid': 'ana@dd.com' };
 const unidade = (o: Record<string, unknown> = {}) => ({ slug: SLUG, businessHoursEnabled: false, businessHoursTimezone: 'America/Sao_Paulo', businessHoursDays: [], businessHoursStart: 9, businessHoursEnd: 18, businessHoursByDay: null, businessHoursExpediente: null, iaTodosAte: null, pausaDesde: null, pausaAte: null, ...o });
@@ -79,10 +89,20 @@ function preparar(c: Record<string, unknown>, u: Record<string, unknown> | null 
   cw.escritas = [];
   cw.falharLeituraDepoisDeEscrever = false;
   (prisma as any).unit.findUnique = async () => u;
+  cw.mensagens = [];
+  cw.leiturasDeMensagens = 0;
+  cw.falharMensagens = false;
+  decisao = null;
+  falharDecisao = false;
+  (prisma as any).sofiaEvento.findFirst = async () => {
+    if (falharDecisao) throw new Error('banco fora');
+    return decisao;
+  };
   _semearParaTeste([{ slug: SLUG, automacao: 'chatwoot-ia', estado: sofia }]);
 }
 const terminar = () => {
   (prisma as any).unit.findUnique = unitOriginal;
+  (prisma as any).sofiaEvento.findFirst = eventoOriginal;
   _esquecerOBancoParaTeste();
 };
 
@@ -233,6 +253,143 @@ test('POST: a etiqueta entrou e a atribuição falhou (pela metade) → 502 com 
     assert.ok(cw.escritas.includes('/labels'));
   } finally {
     globalThis.fetch = antes;
+    terminar();
+  }
+});
+
+// ── a última decisão gravada (o que só o Kommo e a franquia sabem) ─────────────────────────────────────────────────────────────────────
+const AGORA_S = Math.floor(Date.now() / 1000);
+const decidiuHa = (min: number) => new Date(Date.now() - min * 60_000);
+const fala = (tipo: number, minAtras: number, privada = false) => ({ id: Math.round(Math.random() * 1e9), message_type: tipo, private: privada, created_at: AGORA_S - minAtras * 60 });
+
+for (const [nome, d, motivo] of [
+  ['cartão ativo no Kommo', { nome: 'cartao-no-kommo', detalhe: 'lead 10950822 no Kommo' }, 'kommo'],
+  ['Kommo fora do ar na hora de conferir', { nome: 'kommo-indisponivel', detalhe: null }, 'kommo-indisponivel'],
+  ['teto de respostas do dia', { nome: 'teto', detalhe: null }, 'teto'],
+  ['paciente da franquia com tratamento ativo', { nome: 'calada', detalhe: 'paciente da franquia (idClient 1) com tratamento ativo' }, 'franquia'],
+] as const) {
+  test(`GET: última decisão = ${nome} e o paciente não escreveu depois → calada.motivo = ${motivo}`, async () => {
+    preparar(conversa());
+    decisao = { ...d, criadoEm: decidiuHa(60) };
+    cw.mensagens = [fala(0, 120), fala(1, 59)]; // o paciente falou ANTES da decisão
+    try {
+      const r = resp();
+      await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+      assert.equal(r.codigo, 200);
+      assert.equal(r.corpo.calada?.motivo, motivo);
+      assert.equal(typeof r.corpo.calada.desde, 'string');
+      assert.equal(cw.leiturasDeMensagens, 1, 'uma chamada ao Chatwoot, só porque havia o que conferir');
+    } finally {
+      terminar();
+    }
+  });
+}
+
+test('GET: decisão ANTIGA, anterior à última mensagem do paciente, não conta (a Sofia decide de novo com a mensagem nova) → verde', async () => {
+  preparar(conversa());
+  decisao = { nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(600) };
+  cw.mensagens = [fala(0, 700), fala(1, 650), fala(0, 5)]; // o paciente voltou a escrever há 5 min
+  try {
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.corpo.calada, null);
+  } finally {
+    terminar();
+  }
+});
+
+test('GET: mensagem privada ou da equipe depois da decisão NÃO desfaz a decisão (só fala do paciente conta)', async () => {
+  preparar(conversa());
+  decisao = { nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(60) };
+  cw.mensagens = [fala(0, 120), fala(1, 30), fala(0, 20, true), fala(2, 10)];
+  try {
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.corpo.calada?.motivo, 'kommo');
+  } finally {
+    terminar();
+  }
+});
+
+for (const [nome, d] of [
+  ['a equipe respondeu (passageiro)', { nome: 'equipe-respondeu', detalhe: null }],
+  ['a conversa mudou enquanto ela pensava', { nome: 'mudou', detalhe: null }],
+  ['falhou', { nome: 'falhou', detalhe: null }],
+  ['calada por motivo que a faixa já calcula ao vivo (esta decisão é velha)', { nome: 'calada', detalhe: 'em-tratamento' }],
+  ['calada por pausa da conversa (idem)', { nome: 'calada', detalhe: 'ia-pausada' }],
+] as const) {
+  test(`GET: última decisão = ${nome} → não vira cinza (e nem vai ao Chatwoot ver mensagens)`, async () => {
+    preparar(conversa());
+    decisao = { ...d, criadoEm: decidiuHa(60) };
+    try {
+      const r = resp();
+      await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+      assert.equal(r.corpo.calada, null);
+      assert.equal(cw.leiturasDeMensagens, 0);
+    } finally {
+      terminar();
+    }
+  });
+}
+
+test('GET: sem decisão gravada → verde, sem chamada a mensagens', async () => {
+  preparar(conversa());
+  try {
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.corpo.calada, null);
+    assert.equal(cw.leiturasDeMensagens, 0);
+  } finally {
+    terminar();
+  }
+});
+
+test('GET: as regras vivas ganham da decisão gravada (em tratamento + decisão do Kommo → «em tratamento»)', async () => {
+  preparar(conversa({ attrs: { funil: 'Tratamento' } }));
+  decisao = { nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(60) };
+  try {
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.corpo.calada?.motivo, 'em-tratamento');
+    assert.equal(cw.leiturasDeMensagens, 0);
+  } finally {
+    terminar();
+  }
+});
+
+test('GET: o Chatwoot não deu as mensagens → vale a última decisão; o banco falhou → sem motivo, e a faixa não cai (200)', async () => {
+  preparar(conversa());
+  decisao = { nome: 'kommo-indisponivel', detalhe: null, criadoEm: decidiuHa(60) };
+  cw.falharMensagens = true;
+  try {
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.codigo, 200);
+    assert.equal(r.corpo.calada?.motivo, 'kommo-indisponivel');
+  } finally {
+    terminar();
+  }
+  preparar(conversa());
+  falharDecisao = true;
+  try {
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.codigo, 200);
+    assert.equal(r.corpo.calada, null);
+  } finally {
+    terminar();
+  }
+});
+
+test('GET: decisão do Kommo + pausada à mão → vem os dois (cinza com «Devolver»)', async () => {
+  preparar(conversa({ labels: ['ia-pausada'], attrs: { ia_pausada_por: 'Maria' } }));
+  decisao = { nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(60) };
+  try {
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.corpo.pausada, true);
+    assert.equal(r.corpo.calada?.motivo, 'kommo');
+  } finally {
     terminar();
   }
 });

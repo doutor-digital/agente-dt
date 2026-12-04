@@ -52,6 +52,10 @@ function leituraFalsa(o: { caixa?: number | null; etiquetas?: string[]; negar?: 
       if (o.negar) throw Object.assign(new Error('sem acesso'), { status: o.negar });
       return { lida: { id, nome: 'Maria', telefone: '+5594999990000', attrs: {}, etiquetas: o.etiquetas ?? [], grupo: false, interno: (o.etiquetas ?? []).includes('interno') }, caixa: o.caixa === undefined ? 2 : o.caixa, bruta: { id, status: 'open', labels: o.etiquetas ?? [] } };
     },
+    async ultimasMensagens(id) {
+      chamadas.push(`ultimasMensagens:${id}`);
+      return { payload: [] };
+    },
     async mensagens(id) {
       chamadas.push(`mensagens:${id}`);
       return { payload: o.mensagens ?? [{ message_type: 0, content: 'tem horário amanhã de manhã?', private: false }] };
@@ -163,7 +167,7 @@ test('sugerir: devolve o texto, as fontes e NÃO grava nada (o Chatwoot só foi 
   assert.equal(r.corpo.sugestao, 'Oi, Maria! Qual turno fica melhor para você?');
   assert.deepEqual(ferramentas, ['horarios_livres', 'buscar_na_ajuda']);
   // a porta do Chatwoot que o handler recebe nem TEM método de escrita
-  assert.deepEqual(Object.keys(porta).sort(), ['caixas', 'conversa', 'mensagens']);
+  assert.deepEqual(Object.keys(porta).sort(), ['caixas', 'conversa', 'mensagens', 'ultimasMensagens']);
   assert.deepEqual(chamadas, ['conversa:31', 'mensagens:31']);
 });
 

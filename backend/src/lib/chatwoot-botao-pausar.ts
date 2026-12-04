@@ -13,7 +13,7 @@
  * pausa e a conversa passa a ser de quem clicou (por isso a faixa pergunta antes). Devolver tira a pausa. A leitura do estado roda ao abrir a
  * conversa e, com a aba à vista, de novo quando já passaram 90 s da última (o relógio bate a cada 30 s).
  *
- * A faixa VERDE só aparece quando nada do que o CRM enxerga cala a Sofia (o que só o Kommo sabe, como cartão ativo lá, a faixa não vê). O servidor manda `calada` (chatwoot-sofia-responde.ts: as mesmas regras da própria Sofia):
+ * A faixa VERDE só aparece quando nada do que o CRM enxerga cala a Sofia (cartão ativo no Kommo, Kommo fora do ar, limite do dia e tratamento na franquia vêm da última decisão gravada da Sofia; a faixa nunca chama o Kommo). O servidor manda `calada` (chatwoot-sofia-responde.ts: as mesmas regras da própria Sofia):
  * paciente em tratamento, conversa passada para a equipe, clínica pausada, fora do horário dela, sem telefone... Aí a faixa fica CINZA, diz o motivo em português
  * simples e não oferece «Pausar» (não há o que pausar); grupo e contato interno ficam sem faixa.
  *
@@ -72,7 +72,11 @@ const PAUSAR_JS = String.raw`(function(){
     switch (c && c.motivo) {
       case 'em-tratamento': return 'A Sofia não responde este paciente: ele já está em tratamento — a equipe atende.';
       case 'esperando-humano': return 'A Sofia não responde este paciente: a conversa foi passada para a equipe — a equipe atende.';
-      case 'pausa-da-clinica': return 'A Sofia está pausada na clínica toda' + (c.ate ? ' até ' + quando(c.ate) : '') + ' — a equipe atende.';
+      case 'pausa-da-clinica': return 'A Sofia está pausada na clínica toda' + (c.ate ? (new Date(c.ate).getTime() - Date.now() > 400 * 86400000 ? ' por tempo indeterminado' : ' até ' + quando(c.ate)) : '') + ' — a equipe atende.'; // pausa até 2099 (a clínica suspendeu) não vira «31/12»
+      case 'kommo': return 'A Sofia não responde este paciente: ele está sendo atendido pelo Kommo — a equipe precisa responder.';
+      case 'kommo-indisponivel': return 'A Sofia não respondeu este paciente porque não conseguiu conferir o cadastro dele no Kommo — a equipe precisa responder.';
+      case 'teto': return 'A Sofia já respondeu o máximo de mensagens que ela pode por dia nesta clínica — a equipe precisa responder.';
+      case 'franquia': return 'A Sofia não responde este paciente: a clínica já tem tratamento ou sessão marcada dele — a equipe precisa responder.';
       case 'fora-do-horario': return 'A Sofia está fora do horário dela agora — a equipe atende.';
       case 'sem-telefone': return 'A Sofia não responde este paciente: falta o telefone dele no cadastro — a equipe atende.';
       case 'sem-unidade': return 'A Sofia não está atendendo esta clínica agora — a equipe atende.';
@@ -126,7 +130,7 @@ const PAUSAR_JS = String.raw`(function(){
         if (!r.ok) throw new Error('pausa ' + r.status); // login que girou, permissão passageira, servidor: tenta de novo mais tarde (e a faixa que já está na tela fica)
         return r.json().then(function(j){ if (est.chave !== conta + '/' + id || est.ocupado || g !== est.geracao) return; est.pronto = true; est.calada = j && j.calada && typeof j.calada.motivo === 'string' ? j.calada : null; var semFaixa = !!(est.calada && (est.calada.motivo === 'grupo' || est.calada.motivo === 'interno')); if (semFaixa && j.pausada) { est.calada = null; semFaixa = false; } est.aplicavel = !!j && typeof j.pausada === 'boolean' && j.sofia !== false && !semFaixa; est.pausada = !!(j && j.pausada); est.por = j && j.por ? String(j.por) : null; est.em = j && j.em ? String(j.em) : null; est.resolvida = !!(j && j.resolvida); });
       })
-      .catch(function(){ est.retry = Date.now() + 120000; })
+      .catch(function(){ if (est.chave === conta + '/' + id) est.retry = Date.now() + 120000; }) // o erro de uma conversa que já saiu da tela não adia a leitura da nova
       .then(function(){ est.buscando = false; agendar(); });
   }
   // o clique de verdade (pausar ou devolver): grava, e a faixa mostra na hora o que aconteceu
@@ -134,7 +138,7 @@ const PAUSAR_JS = String.raw`(function(){
     var s = sessao(); if (!s || est.ocupado || !aindaAqui(id, conta)) return;
     est.ocupado = true; est.geracao++; est.confirmando = false; est.erro = ''; est.aviso = ''; agora();
     fetch(AGENTE + '/api/public/assistente/pausa?conta=' + conta, { method: 'POST', headers: cabecalhos(s, true), body: JSON.stringify({ conversa: id, acao: queria }) })
-      .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(j){ if (!r.ok) { if (j && j.sofia === false) est.aplicavel = false; var er = new Error('falhou'); er.talvez = !!(j && j.feito); throw er; } return j; }); }) // feito: o servidor fez e só não conseguiu conferir
+      .then(function(r){ return r.json().then(function(j){ return j; }, function(){ return { __semJson: true }; }).then(function(j){ if (r.ok && j && j.__semJson) { var ei = new Error('sem json'); ei.talvez = true; throw ei; } if (!r.ok) { if (j && j.__semJson) j = {}; if (j && j.sofia === false) est.aplicavel = false; var er = new Error('falhou'); er.talvez = !!(j && j.feito); throw er; } return j; }); }) // feito: o servidor fez e só não conseguiu conferir
       .then(function(j){
         if (est.chave !== conta + '/' + id) return;
         if (j.sofia === false) { est.aplicavel = false; return; }
@@ -180,7 +184,8 @@ const PAUSAR_JS = String.raw`(function(){
       titulo = textoDaCalada(est.calada);
       if (est.pausada) {
         sub = detalhePausadaEmCalada();
-        botoes = [botao('dd-verde', est.ocupado ? 'Aguarde…' : 'Devolver para a Sofia', 'Tira a pausa desta conversa; a Sofia só volta a responder quando o motivo acima acabar', function(){ executar(id, conta, 'reativar'); }, id, conta)];
+        botoes = [botao('dd-verde', est.ocupado ? 'Aguarde…' : 'Devolver para a Sofia', 'Tira a pausa desta conversa; a Sofia só volta a responder quando o motivo acima acabar', function(){ executar(id, conta, 'reativar'); }, id, conta)];      } else if (est.calada.desde) {
+        var qd = quando(est.calada.desde); if (qd) sub = 'Última verificação da Sofia: ' + qd + '. Quando o paciente escrever de novo, ela confere outra vez.';
       }
     } else if (est.pausada) {
       titulo = '✋ Você está atendendo — a Sofia não responde este paciente';
