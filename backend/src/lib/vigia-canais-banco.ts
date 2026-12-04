@@ -23,6 +23,7 @@ import { enviarPelaEvolutionComResultado } from './alerta-whatsapp.js';
 import { credenciaisDaUnidade } from './whatsapp-meta.js';
 import { criarStoreDoBanco, enviarAvisoDoVigia } from './vigia-rede-banco.js';
 import { DEPS_DO_FREIO } from './sessao-web-freio.js';
+import { kommoCortado } from './kommo-cortado.js';
 import type { EstadoStore } from './vigia-rede.js';
 import {
   LIMIARES_CANAIS,
@@ -420,11 +421,19 @@ async function lerUmaConta(conta: string, doGrupo: Array<{ slug: string; name: s
 }
 
 /** `falhas` = contas cuja leitura falhou (token recusado, rede): não dizem nada sobre os webhooks e não entram em `lidas`. */
+/** Quem tem webhook a vigiar: com token de verdade (nem nulo nem vazio) e que não saiu da Kommo. */
+export function unidadesDosWebhooks<T extends { slug: string; kommoAccessToken: string | null }>(todas: T[], cortadas?: string): T[] {
+  return todas.filter((u) => !!u.kommoAccessToken?.trim() && !kommoCortado(u.slug, cortadas ?? process.env.CHATWOOT_KOMMO_CORTADO_SLUGS));
+}
+
 export async function lerWebhooksDoKommo(): Promise<{ lidas: LeituraDeWebhooks[]; falhas: Array<{ conta: string; nome: string; slugs: string[] }> }> {
-  const unidades = await prisma.unit.findMany({
+  const todasAsUnidades = await prisma.unit.findMany({
     where: { isActive: true, kommoSubdomain: { not: null }, kommoAccessToken: { not: null } },
     select: { slug: true, name: true, kommoSubdomain: true, kommoAccessToken: true },
   });
+  // Fora da Kommo (Timbó, `CHATWOOT_KOMMO_CORTADO_SLUGS`: o número foi para a Kapso e o token que ficou é só do importador) não há webhook a vigiar; token vazio
+  // ('') é «sem token», como o nulo: sem este filtro a conta apareceria como «não consigo ler» para sempre.
+  const unidades = unidadesDosWebhooks(todasAsUnidades);
   const porConta = new Map<string, typeof unidades>();
   for (const u of unidades) {
     const conta = String(u.kommoSubdomain ?? '').trim().toLowerCase();

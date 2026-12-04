@@ -494,10 +494,21 @@ function problemaDeUmWebhook(
     chave: chaveDoWebhook(l.conta, alvo),
     tipo: 'webhook-kommo',
     ativo: !ligado,
-    inicioEm: desde && desde.getTime() <= agora.getTime() ? desde : agora,
+    // A HORA DO VIGIA, nunca a do Kommo: `inicioEm` vira o `abertoEm` do alerta, e é dele que sai a conta dos 7 dias do «sumido» (e dos lembretes). O
+    // `updated_at` do webhook pode ter semanas; com ele, uma única leitura sem o alvo fecharia o alerta em silêncio e a seguinte o reenviaria como novo.
+    // A hora do Kommo segue só no texto («desligado desde cerca de …»), em `dados.desligadoEm`.
+    inicioEm: agora,
     vistoEm: agora,
     soTelegram: true,
-    dados: { unidade: l.nome, conta: l.conta, familia: NOME_DA_FAMILIA[familia], efeito: EFEITO_DA_FAMILIA[familia], caminho: alvo.replace(/^[^/]+/, ''), motivo },
+    dados: {
+      unidade: l.nome,
+      conta: l.conta,
+      familia: NOME_DA_FAMILIA[familia],
+      efeito: EFEITO_DA_FAMILIA[familia],
+      caminho: alvo.replace(/^[^/]+/, ''),
+      motivo,
+      ...(motivo === 'desligado' && desde && desde.getTime() <= agora.getTime() ? { desligadoEm: desde.toISOString() } : {}),
+    },
     // voltou = a leitura de agora mostra este alvo LIGADO (o próprio `disabled: false` do Kommo é a prova). Alvo que sumiu só fecha quando reaparece
     // (aí entra pelo ramo de cima, com `ligado`); sem isso, um reinício do processo («esqueci que ele existia») mandaria um «voltou» falso.
     podeFechar: () => ligado,
@@ -549,16 +560,19 @@ export function problemasDeWebhooks(
   for (const [alvo, familia] of [...esperados].sort(([x], [y]) => x.localeCompare(y))) {
     if (porAlvo.has(alvo)) continue;
     const abertoEm = abertos.get(alvo);
-    // Alerta de «sumiu» aberto há tempo demais: foi removido/renomeado de propósito. Para de cobrar (o banco fecha em silêncio) e esquece o alvo.
+    if (ignorado(l, familia, ignorar)) continue;
+    // A regra das DUAS leituras vale para todo mundo, inclusive para quem já tem alerta aberto: uma resposta vazia ou estranha do Kommo não pode acusar
+    // «sumiu» nem esquecer um alerta (fechá-lo em silêncio para reabri-lo, e reenviá-lo, na leitura seguinte). Na 1ª leitura sem o alvo quem tem alerta
+    // aberto o mantém vivo (sem aviso novo: o alerta já existe); quem não tem não ganha nada.
+    if (!suspeitosDaConta.has(alvo)) {
+      suspeitosDaConta.add(alvo);
+      if (abertoEm) problemas.push(problemaDeUmWebhook(l, familia, alvo, 'sumiu', null, agora, false));
+      continue;
+    }
+    // Alerta aberto há tempo demais (pela hora do vigia): foi removido/renomeado de propósito. Na 2ª leitura seguida sem ele, para de cobrar (o banco fecha em silêncio) e esquece o alvo.
     if (abertoEm && agora.getTime() - abertoEm.getTime() > LIMIARES_CANAIS.webhooksSumidoMaxMs) {
       vistosDaConta.delete(alvo);
       suspeitosDaConta.delete(alvo);
-      continue;
-    }
-    if (ignorado(l, familia, ignorar)) continue;
-    // Um alvo que nunca foi avisado só vira «sumiu» na 2ª leitura seguida sem ele: uma resposta vazia ou estranha do Kommo não pode acusar todos de uma vez.
-    if (!abertoEm && !suspeitosDaConta.has(alvo)) {
-      suspeitosDaConta.add(alvo);
       continue;
     }
     problemas.push(problemaDeUmWebhook(l, familia, alvo, 'sumiu', null, agora, false));
@@ -567,6 +581,13 @@ export function problemasDeWebhooks(
 }
 
 /** Conta que não foi possível LER por várias rodadas seguidas (token recusado, Kommo fora): o vigia está cego nela e o João precisa saber. */
+/** A hora em que o Kommo desligou o webhook (só para o texto do aviso); sem ela, a hora em que o vigia viu. */
+function desdeNoKommo(p: ProblemaDeCanal, desdeDoVigia: Date): Date {
+  const iso = p.dados.desligadoEm;
+  const d = typeof iso === 'string' ? new Date(iso) : null;
+  return d && !Number.isNaN(d.getTime()) ? d : desdeDoVigia;
+}
+
 export function problemaDeLeituraDeWebhooks(conta: string, nome: string, falhasSeguidas: number, agora: Date): ProblemaDeCanal {
   return {
     chave: chaveDoWebhook(conta, '(leitura)'),
@@ -783,7 +804,7 @@ export function montarTextoDeCanal(p: ProblemaDeCanal, tipo: 'novo' | 'lembrete'
     if (dado(p, 'motivo') === 'leitura') {
       if (tipo === 'voltou') return `✅ ${unidade}: o vigia voltou a conseguir ler os webhooks do Kommo.`;
       if (tipo === 'lembrete') return `🔌 ${unidade}: o vigia ainda não consegue ler os webhooks do Kommo (token recusado ou Kommo fora).`;
-      return `🔌 ${unidade}: o vigia não consegue ler os webhooks do Kommo há mais de 30 min (token recusado ou Kommo fora). Enquanto isso, se um webhook desligar, ninguém avisa. Conferir o token da conta.`;
+      return `🔌 ${unidade}: o vigia não consegue ler os webhooks do Kommo há cerca de ${(LIMIARES_CANAIS.webhooksLeituraFalhas - 1) * 10} min (${LIMIARES_CANAIS.webhooksLeituraFalhas} leituras seguidas falharam: token recusado ou Kommo fora). Enquanto isso, se um webhook desligar, ninguém avisa. Conferir o token da conta.`;
     }
     const sumiu = dado(p, 'motivo') === 'sumiu';
     const o = `${dado(p, 'familia')} (${dado(p, 'caminho')})`;
@@ -791,7 +812,7 @@ export function montarTextoDeCanal(p: ProblemaDeCanal, tipo: 'novo' | 'lembrete'
     if (tipo === 'lembrete') return `🔌 ${unidade}: webhook do Kommo ainda ${sumiu ? 'SUMIDO' : 'desligado'} há cerca de ${dur} — ${o}.`;
     return [
       `🔌 WEBHOOK DO KOMMO ${sumiu ? 'SUMIU' : 'DESLIGADO'} — ${unidade}: ${o}.`,
-      `Efeito: ${dado(p, 'efeito')}.${sumiu ? '' : ` Desligado desde cerca de ${horaDaUnidade(desde, agora, 'America/Sao_Paulo')}.`}`,
+      `Efeito: ${dado(p, 'efeito')}.${sumiu ? '' : ` Desligado desde cerca de ${horaDaUnidade(desdeNoKommo(p, desde), agora, 'America/Sao_Paulo')}.`}`,
       sumiu
         ? 'Alguém apagou o webhook, ou o destino mudou. Recriar no Kommo (Configurações → Integrações → Webhooks) ou, se mudou de propósito, pôr a conta em VIGIA_WEBHOOKS_IGNORAR.'
         : 'Causa comum: o Kommo desliga o webhook sozinho quando o servidor responde errado ou em mais de 2 s (mais de 100 vezes em 2 h). Ligar de novo: Kommo → Configurações → Integrações → Webhooks, ou PATCH /api/v4/webhooks/{id} com {"disabled": false}; depois ver por que o receptor falhou.',
