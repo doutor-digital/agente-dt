@@ -108,6 +108,7 @@ async function medir(): Promise<Amostra[]> {
       join units u on u.id = c.unit_id
      where c.created_at > ${AGORA_UTC} - interval '24 hours'
        and coalesce(c.endpoint, '') NOT LIKE 'joaoof.%'
+       and c.provider NOT LIKE 'simulador:%'
      group by u.slug, u.id
     `,
     String(JANELA_MIN),
@@ -257,6 +258,7 @@ export function sqlDaRede(): string {
         from llm_calls c
        where ${rec}
          and coalesce(c.endpoint, '') NOT LIKE 'joaoof.%'
+         and c.provider NOT LIKE 'simulador:%'
        group by c.provider, c.unit_id
     ),
     por_unidade as (

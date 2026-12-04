@@ -20,6 +20,7 @@
  *  - sem token configurado, não manda e devolve false (quem chama decide se registra);
  *  - nunca lança: alerta que falha não pode derrubar o worker.
  */
+import { emSimulacao, registrarEfeitoBloqueado } from '../simulacao/contexto.js';
 import { logger } from './logger.js';
 
 /** Chat do João no Telegram (o mesmo dos avisos da central de chamados). Não é segredo: sem o token não serve para nada. */
@@ -91,6 +92,11 @@ export interface OpcoesTelegram {
 
 /** true = o Telegram aceitou; false = sem configuração ou falhou (já registrado, sem segredo). */
 export async function enviarTelegram(texto: string, opcoes: OpcoesTelegram = {}): Promise<boolean> {
+  // Simulador da clínica: o aviso que a produção mandaria ao João é só anotado, nunca sai.
+  if (emSimulacao()) {
+    registrarEfeitoBloqueado('telegram', opcoes.canal ?? 'avisos');
+    return false;
+  }
   const cfg = configTelegram(opcoes.env, opcoes.canal);
   if (!cfg) {
     logger.warn({ canal: opcoes.canal ?? 'avisos' }, 'telegram: sem token configurado — alerta não enviado (só log)');

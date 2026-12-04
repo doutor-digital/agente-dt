@@ -117,6 +117,22 @@ export async function gastoDoMesBrl(
 }
 
 /**
+ * O mesmo veredito, SÓ LENDO: sem aviso ao João, sem marca de «já avisei», sem pausar nada. É o que o simulador da clínica usa — o teste respeita o
+ * teto da conta (estourou, não chama o modelo), mas nunca age sobre ele.
+ */
+export async function lerTetoMensal(unit: Unit, agora: Date = new Date()): Promise<VereditoMensal> {
+  const base = { conta: contaDaUnidade(unit), mes: mesNoFuso(agora, fusoDaUnidade(unit)), teto: TETO_MENSAL_BRL };
+  if (!tetoHabilitado(unit.slug)) return { ...base, brl: 0, fracao: 0, nivel: 'ok' };
+  try {
+    const brl = (await gastoDoMesBrl(unit, agora)).brl;
+    return { ...base, brl, fracao: TETO_MENSAL_BRL > 0 ? brl / TETO_MENSAL_BRL : 0, nivel: avaliarNivel(brl) };
+  } catch (err) {
+    logger.warn({ err: String(err), unit: unit.slug }, 'teto mensal (leitura): falha ao somar o gasto');
+    return { ...base, brl: 0, fracao: 0, nivel: 'ok' };
+  }
+}
+
+/**
  * Onde a conta está no mês. Chamado ANTES de gastar de novo. Dispara o aviso (80 % / 100 %) por
  * conta própria, uma vez por mês; quem chama decide se bloqueia (`acaoAoEstourar() === 'pausar'`).
  */
