@@ -210,6 +210,7 @@ export function descreverChamada(c: ChamadaDaSimulacao): string {
     case 'aplicar_tag':
       return 'Poria uma etiqueta no cartão (nada foi gravado)';
     case 'atualizar_titulo_lead':
+      if (/já está como/.test(c.resultado)) return 'O nome do cartão já estava assim (não havia o que trocar)';
       return 'Trocaria o nome do cartão (nada foi gravado)';
     case 'resumir_lead_para_sdr':
       return 'Deixaria um resumo para a equipe (nada foi gravado)';
@@ -334,7 +335,7 @@ export async function rodarSimulacaoDaClinica(
         { configurable: { thread_id: sessao.thread }, recursionLimit: limiteDeRecursao(unit.slug), ...(opcoes.sinal ? { signal: opcoes.sinal } : {}) },
       );
       return { resultado, contexto };
-    });
+    }, { hostDaFranquia: hostDaFranquiaDe(unit.spineBaseUrl) });
 
     // a página já respondeu 504 e descartou a fala: este turno não aconteceu para a clínica
     if (opcoes.sinal?.aborted) desfazerTurno();
@@ -388,6 +389,11 @@ export async function rodarSimulacaoDaClinica(
     // o turno falhou no meio (modelo caiu): a clínica não viu esta troca. O mundo volta ao que ela via, a thread (pode estar pela metade) é descartada
     // e a sessão segue, com o histórico reencenado na próxima fala — a consulta marcada ANTES deste turno não some.
     desfazerTurno();
+    // a página desistiu (504) e o grafo parou por causa do sinal: é o fim esperado de um turno abandonado, não uma falha do simulador
+    if (opcoes.sinal?.aborted) {
+      logger.info({ unit: unit.slug }, 'simulador da clínica: turno abandonado pela página (prazo)');
+      return { ok: false, status: 504, error: 'turno_abandonado' };
+    }
     logger.error({ err: String(err), unit: unit.slug }, 'simulador da clínica: o turno falhou');
     return { ok: false, status: 500, error: 'simulacao_falhou', message: err instanceof Error ? err.message : String(err) };
   }

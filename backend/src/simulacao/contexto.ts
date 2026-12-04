@@ -56,7 +56,7 @@ export function rodarNaSimulacao<T>(
   return armazenamento.run(contexto, () => fn(contexto));
 }
 
-/** Roda `fn` num contexto filho e devolve quantas escritas SÓ ELE (e o que ele disparou sem esperar) tentou, mesmo quando lança. Fora da simulação roda normalmente, com 0. */
+/** Roda `fn` num contexto filho e devolve quantas escritas SÓ ELE (e o que ele disparou, até o momento em que retorna) tentou, mesmo quando lança. Fora da simulação roda normalmente, com 0. */
 export async function emUmaChamada<T>(fn: () => Promise<T>): Promise<{ resultado: { ok: true; valor: T } | { ok: false; erro: unknown }; escritas: number }> {
   const contador = { escritas: 0 };
   try {

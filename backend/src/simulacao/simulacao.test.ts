@@ -1167,3 +1167,58 @@ test('1ª fala com um id que já tem sessão (outra aba, fala reenviada) NÃO tr
   assert.equal(vistos[2]!.thread, vistos[0]!.thread);
   assert.equal(vistos[2]!.leadId, vistos[0]!.leadId);
 });
+
+test('o turno de verdade passa o host da franquia da unidade à guarda: o POST …/search dela sai, o dos outros servidores não', async () => {
+  prepararMundo();
+  esquecerSessoes();
+  const comFranquia = { ...unidade, spineBaseUrl: 'https://Franquia.Example/' } as unknown as Unit;
+  let kommo: unknown;
+  let daFranquia: unknown = 'não rodou';
+  const grafo = (async () => ({
+    invoke: async () => {
+      https.request({ hostname: 'franquia.example', method: 'POST', path: '/api/clients/search' });
+      daFranquia = 'saiu';
+      try {
+        https.request({ hostname: 'doutorhernia.kommo.com', method: 'POST', path: '/api/v4/leads/search' });
+      } catch (e) {
+        kommo = e;
+      }
+      return { decision: 'ok.' };
+    },
+  })) as never;
+  const r = await rodarSimulacaoDaClinica(comFranquia, falas('Oi'), {}, { construirGrafo: grafo, agora: () => Date.now() });
+  assert.equal(r.ok, true);
+  assert.equal(daFranquia, 'saiu');
+  assert.ok(kommo instanceof ToqueNoMundoReal, 'POST …/search no Kommo é recusado');
+  assert.deepEqual(saiuPorHttp, ['POST franquia.example/api/clients/search']);
+  // unidade sem URL da franquia: nenhum POST …/search passa (falha fechada)
+  saiuPorHttp.length = 0;
+  daFranquia = 'não rodou';
+  const semUrl = (await rodarSimulacaoDaClinica({ ...unidade, spineBaseUrl: null } as unknown as Unit, falas('Oi'), {}, { construirGrafo: (async () => ({ invoke: async () => { try { https.request({ hostname: 'franquia.example', method: 'POST', path: '/api/clients/search' }); } catch { daFranquia = 'barrado'; } return { decision: 'ok.' }; } })) as never, agora: () => Date.now() })) as ResultadoDaSimulacao;
+  assert.equal(semUrl.ok, true);
+  assert.equal(daFranquia, 'barrado');
+  assert.deepEqual(saiuPorHttp, []);
+});
+
+test('turno abortado pelo prazo: o grafo para, o mundo volta e o resultado é «abandonado» (não uma falha do simulador)', async () => {
+  prepararMundo();
+  esquecerSessoes();
+  const abandono = new AbortController();
+  const deps = {
+    agora: () => Date.now(),
+    construirGrafo: (async () => ({
+      invoke: async (_e: unknown, cfg: { signal?: AbortSignal }) => {
+        abandono.abort();
+        if (cfg.signal?.aborted) throw new Error('Abort');
+        return { decision: 'ok.' };
+      },
+    })) as never,
+  };
+  const r = await rodarSimulacaoDaClinica(unidade, falas('Oi'), { sinal: abandono.signal }, deps);
+  assert.deepEqual(r, { ok: false, status: 504, error: 'turno_abandonado' });
+});
+
+test('título que já estava igual: a página não diz que o nome «seria trocado»', () => {
+  const frase = descreverChamada({ ferramenta: 'atualizar_titulo_lead', argumentos: {}, resultado: 'OK — título já está como "Maria" (sem alteração, 4ms).', modo: 'simulada', efetuada: true });
+  assert.equal(frase, 'O nome do cartão já estava assim (não havia o que trocar)');
+});
