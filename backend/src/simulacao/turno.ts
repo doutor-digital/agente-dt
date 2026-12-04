@@ -1,0 +1,285 @@
+/**
+ * Um turno da Sofia no simulador da clínica: o grafo de produção (`buildAgentGraph`) sobre uma conversa de teste, e a resposta dita como o
+ * paciente a receberia. NÃO passa por `rodarTesteDaSofia` (o laço próprio, com agenda fictícia, do playground).
+ *
+ * O que é igual à produção: o compositor do prompt com as chaves da unidade, as ferramentas e suas travas, o nó `situar` (etapa), o `validar`, os
+ * guardrails e as reescritas (bastidor, sem pergunta final, reservado-sem-marcar, nome inventado…), o `semTravessao`, os botões, a regra do áudio.
+ * O que muda: o Kommo é um cartão de mentira, a agenda é a real só em leitura, nada sai por rede que escreve, a conversa vive na memória.
+ *
+ * A conversa continua entre turnos por SESSÃO no servidor (memória, 2 h): a página manda a conversa inteira a cada fala e o servidor reconhece a
+ * sessão pelo que já respondeu. Sem sessão (reinício do servidor, conversa editada) o histórico é reencenado — a Sofia responde igual, só sem a
+ * lembrança das ferramentas dos turnos anteriores.
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { AIMessage, HumanMessage, type BaseMessage } from '@langchain/core/messages';
+import { MemorySaver } from '@langchain/langgraph';
+import type { Unit } from '@prisma/client';
+import { buildAgentGraph } from '../agent/graph.js';
+import { TraceRecorder } from '../agent/trace-recorder.js';
+import { limiteDeRecursao } from '../agent/validar-antes-de-enviar.js';
+import { avisoDeInjecao, detectarInjecao } from '../services/injecao.js';
+import { logger } from '../lib/logger.js';
+import { MAX_CARACTERES_DA_RESPOSTA } from '../lib/conversa-de-teste.js';
+import { rodarNaSimulacao, type EfeitoBloqueado } from './contexto.js';
+import { entregaDaResposta, type EntregaSimulada } from './entrega.js';
+import { novoEstadoDoMundo, simularFerramentas, type ChamadaDaSimulacao, type EstadoDoMundoSimulado } from './ferramentas-simuladas.js';
+import type { AmbienteDaSimulacao } from './ambiente.js';
+
+type Fala = { role: 'user' | 'assistant'; content: string };
+
+/** Os passos do grafo em memória: a produção os grava no banco (`execution_steps`); aqui só o turno os lê. */
+export class RastroDaSimulacao extends TraceRecorder {
+  readonly passos: Array<{ kind: string; title: string; payload?: unknown }> = [];
+  private readonly escutas: Array<(p: { kind: never; title: string; payload?: unknown }) => void> = [];
+  override ouvir(fn: (p: { kind: never; title: string; payload?: unknown }) => void): void {
+    this.escutas.push(fn);
+  }
+  override async step(args: { kind: never; title: string; payload?: unknown; latencyMs?: number }): Promise<void> {
+    this.passos.push({ kind: args.kind, title: args.title, payload: args.payload });
+    for (const f of this.escutas) {
+      try {
+        f(args);
+      } catch {
+        /* escuta nunca derruba o turno */
+      }
+    }
+  }
+  override async finalize(): Promise<void> {
+    /* não há trace no banco */
+  }
+}
+
+// ── sessões ────────────────────────────────────────────────────────────────────────────────────────
+
+interface Sessao {
+  saver: MemorySaver;
+  thread: string;
+  leadId: number;
+  estado: EstadoDoMundoSimulado;
+  criadaEm: number;
+  /** Quantos turnos já rodou: o primeiro turno é `isFirstTurn` no prompt. */
+  turnos: number;
+}
+
+const VALIDADE_DA_SESSAO_MS = 2 * 60 * 60_000;
+const MAX_SESSOES = 200;
+const sessoes = new Map<string, Sessao>();
+
+/** A chave de uma conversa: a unidade + as falas até aqui (exatamente como a página as guarda e as reenvia). */
+export function chaveDaConversa(slug: string, falas: ReadonlyArray<Fala>): string {
+  const h = createHash('sha256');
+  h.update(slug);
+  for (const f of falas) h.update(`\u0000${f.role}\u0001${f.content.trim()}`);
+  return h.digest('hex');
+}
+
+function limparSessoes(agora = Date.now()): void {
+  for (const [k, s] of sessoes) if (agora - s.criadaEm > VALIDADE_DA_SESSAO_MS) sessoes.delete(k);
+  while (sessoes.size > MAX_SESSOES) sessoes.delete(sessoes.keys().next().value as string);
+}
+
+/** Só o teste: esvazia as sessões. */
+export function esquecerSessoes(): void {
+  sessoes.clear();
+}
+
+/** Ids de cartão de teste: acima de qualquer id do Kommo, sorteado por conversa (uma conversa de teste nunca enxerga outra). */
+function novoLeadDeTeste(): number {
+  return 2_000_000_000 + Math.floor(Math.random() * 90_000_000);
+}
+
+// ── o passo a passo para a clínica ─────────────────────────────────────────────────────────────────
+
+/** Títulos de passo que são REESCRITA do que a Sofia disse (as travas e os guardrails da produção agindo). */
+const REESCRITA = /^(🛡|🙈|📅|🧭 Sem pergunta|🔁|🗓|🪪|🧾|📎|🤝|🧪|🚫|🩹|✂)/u;
+
+export interface PassoDaSimulacao {
+  titulo: string;
+  antes?: string;
+  depois?: string;
+}
+
+function texto(v: unknown): string | undefined {
+  return typeof v === 'string' && v.trim() ? v.slice(0, 600) : undefined;
+}
+
+export function reescritasDosPassos(passos: ReadonlyArray<{ kind: string; title: string; payload?: unknown }>): PassoDaSimulacao[] {
+  return passos
+    .filter((p) => REESCRITA.test(p.title))
+    .map((p) => {
+      const pl = (p.payload ?? {}) as Record<string, unknown>;
+      return { titulo: p.title.slice(0, 240), antes: texto(pl.original), depois: texto(pl.final ?? pl.reescrito ?? pl.refeita) };
+    });
+}
+
+export function etapaDosPassos(passos: ReadonlyArray<{ title: string; payload?: unknown }>): { etapa: string; motivo: string } | null {
+  const p = [...passos].reverse().find((x) => x.title.startsWith('🧭 etapa:'));
+  if (!p) return null;
+  const m = /^🧭 etapa: (\S+) \((.*)\)$/.exec(p.title);
+  return m ? { etapa: m[1], motivo: m[2] } : { etapa: String((p.payload as { etapa?: unknown })?.etapa ?? '?'), motivo: '' };
+}
+
+export interface ResultadoDaSimulacao {
+  ok: true;
+  /** O texto que o paciente leria (vazio se nada sairia). */
+  reply: string;
+  actions: Array<{ tool: string; args: Record<string, unknown>; result: string }>;
+  timeline: never[];
+  meta: { base: 'vivo'; model: string; iterations: number; totalLatencyMs: number; tokens: null; costUsd: number | null };
+  simulacao: {
+    entrega: EntregaSimulada;
+    etapa: { etapa: string; motivo: string } | null;
+    ferramentas: ChamadaDaSimulacao[];
+    reescritas: PassoDaSimulacao[];
+    /** O que o paciente NÃO sofreria: escritas que a produção faria e que ficaram só anotadas. */
+    efeitosBarrados: EfeitoBloqueado[];
+    /** Acompanhou a conversa pela sessão (com as ferramentas dos turnos anteriores) ou reencenou o histórico. */
+    continuouDaSessao: boolean;
+    custoUsd: number;
+    chamadasAoModelo: number;
+    /** As frases que a página mostra: o que a Sofia faria no mundo, em português simples. */
+    acoes: string[];
+  };
+}
+
+export type FalhaDaSimulacao = { ok: false; status: number; error: string; message?: string };
+
+export interface DependenciasDoTurno {
+  construirGrafo: typeof buildAgentGraph;
+  agora: () => number;
+}
+
+const depsReais: DependenciasDoTurno = { construirGrafo: buildAgentGraph, agora: () => Date.now() };
+
+/** Em português simples, o que cada ferramenta chamada quer dizer para a clínica. */
+export function descreverChamada(c: ChamadaDaSimulacao): string {
+  const a = c.argumentos;
+  switch (c.ferramenta) {
+    case 'consultar_horarios':
+      return 'Consultou a agenda de verdade da unidade (só leitura)';
+    case 'agendar_consulta':
+      return /^Consulta marcada para/.test(c.resultado) ? `Marcaria a consulta ${String(a.data ?? '')} ${String(a.hora ?? '')} (nada foi gravado)`.replace(/\s+/g, ' ') : 'Tentou marcar e a ferramenta recusou';
+    case 'cadastrar_paciente':
+      return /^Cadastrado/.test(c.resultado) ? 'Cadastraria o paciente na franquia (nada foi gravado)' : 'Tentou cadastrar e a ferramenta recusou';
+    case 'buscar_paciente':
+      return 'Procurou o cadastro do paciente (a busca de teste nunca traz paciente de verdade)';
+    case 'gerar_sinal_pix':
+      return 'Geraria o Pix do sinal (link de exemplo, nada foi criado no Asaas)';
+    case 'pausar_ia':
+      return 'Pararia de responder e chamaria a equipe (nada foi pausado)';
+    case 'remarcar_consulta':
+      return 'Remarcaria a consulta (nada foi gravado)';
+    case 'cancelar_consulta':
+      return /cancelada\./.test(c.resultado) ? 'Cancelaria a consulta (nada foi gravado)' : 'Pediu a confirmação do cancelamento';
+    case 'confirmar_presenca':
+      return 'Confirmaria a presença do paciente (nada foi gravado)';
+    case 'mover_etapa':
+      return 'Moveria o cartão de etapa (nada foi gravado)';
+    case 'aplicar_tag':
+      return 'Poria uma etiqueta no cartão (nada foi gravado)';
+    case 'atualizar_titulo_lead':
+      return 'Trocaria o nome do cartão (nada foi gravado)';
+    case 'resumir_lead_para_sdr':
+      return 'Deixaria um resumo para a equipe (nada foi gravado)';
+    default:
+      return `Chamou ${c.ferramenta} (nada foi gravado)`;
+  }
+}
+
+/**
+ * Roda UM turno. `historico` termina numa fala do paciente (é a ela que a Sofia responde) — como a página manda, e como `prepararHistorico` entrega.
+ * Nunca lança por causa do modelo: a falha vira `{ ok:false }`, e o chamador devolve a resposta ao teto do dia.
+ */
+export async function rodarSimulacaoDaClinica(
+  unit: Unit,
+  historico: ReadonlyArray<Fala>,
+  opcoes: { aoMontarPrompt?: (prompt: string) => void; pacienteMandouAudio?: boolean } = {},
+  deps: DependenciasDoTurno = depsReais,
+): Promise<ResultadoDaSimulacao | FalhaDaSimulacao> {
+  const ultima = historico[historico.length - 1];
+  if (!ultima || ultima.role !== 'user') return { ok: false, status: 400, error: 'sem_fala_do_paciente' };
+  const anteriores = historico.slice(0, -1);
+
+  limparSessoes(deps.agora());
+  const chaveDeEntrada = chaveDaConversa(unit.slug, anteriores);
+  const guardada = anteriores.length > 0 ? sessoes.get(chaveDeEntrada) : undefined;
+  const sessao: Sessao = guardada ?? {
+    saver: new MemorySaver(),
+    thread: `simulacao:${unit.slug}:${randomUUID()}`,
+    leadId: novoLeadDeTeste(),
+    estado: novoEstadoDoMundo(),
+    criadaEm: deps.agora(),
+    turnos: 0,
+  };
+  if (guardada) sessoes.delete(chaveDeEntrada);
+
+  // entrada do grafo: a sessão só recebe a fala nova; sem sessão, o histórico inteiro é reencenado
+  const injecao = detectarInjecao(ultima.content);
+  const fala = injecao ? `${avisoDeInjecao(injecao)}\n\n${ultima.content}` : ultima.content;
+  const entrada: BaseMessage[] = guardada
+    ? [new HumanMessage(fala)]
+    : [...anteriores.map((m) => (m.role === 'user' ? new HumanMessage(m.content) : new AIMessage(m.content))), new HumanMessage(fala)];
+
+  const traceId = `simulacao-${randomUUID()}`;
+  const recorder = new RastroDaSimulacao(traceId, unit.id);
+  const chamadas: ChamadaDaSimulacao[] = [];
+  const inicio = performance.now();
+
+  try {
+    const saida = await rodarNaSimulacao(traceId, { leadId: sessao.leadId, nome: 'Paciente do simulador' }, async (contexto) => {
+      const ambiente: AmbienteDaSimulacao = {
+        checkpointer: sessao.saver,
+        simularFerramentas: (tools) => simularFerramentas({ tools, unit, recorder, estado: sessao.estado, chamadas }),
+        aoMontarPrompt: opcoes.aoMontarPrompt,
+      };
+      const grafo = await deps.construirGrafo(recorder, unit, sessao.leadId, { simulacao: ambiente });
+      const resultado = await grafo.invoke(
+        { leadId: sessao.leadId, traceId, messages: entrada },
+        { configurable: { thread_id: sessao.thread }, recursionLimit: limiteDeRecursao(unit.slug) },
+      );
+      return { resultado, contexto };
+    });
+
+    const decisao = String((saida.resultado as { decision?: string | null }).decision ?? '').trim();
+    const entrega = entregaDaResposta(decisao, unit, { pacienteMandouAudio: opcoes.pacienteMandouAudio });
+
+    // a sessão segue sob a chave do que a página vai reenviar: as falas até aqui + a resposta, como `prepararHistorico` as guarda
+    sessao.turnos += 1;
+    const enviada = entrega.texto.trim().slice(0, MAX_CARACTERES_DA_RESPOSTA);
+    if (enviada) {
+      sessoes.set(chaveDaConversa(unit.slug, [...historico, { role: 'assistant', content: enviada }]), sessao);
+      limparSessoes(deps.agora());
+    }
+
+    const reescritas = reescritasDosPassos(recorder.passos);
+    const acoes = chamadas.map(descreverChamada);
+    return {
+      ok: true,
+      reply: entrega.texto,
+      actions: chamadas.map((c) => ({ tool: c.ferramenta, args: c.argumentos, result: c.resultado })),
+      timeline: [],
+      meta: {
+        base: 'vivo',
+        model: unit.llmProvider === 'anthropic' ? unit.anthropicModel || 'claude' : unit.llmProvider === 'google' ? unit.googleModel || 'gemini' : unit.openaiModel || 'openai',
+        iterations: saida.contexto.chamadasAoModelo,
+        totalLatencyMs: Math.round(performance.now() - inicio),
+        tokens: null,
+        costUsd: saida.contexto.custoUsd > 0 ? Math.round(saida.contexto.custoUsd * 1_000_000) / 1_000_000 : null,
+      },
+      simulacao: {
+        entrega,
+        etapa: etapaDosPassos(recorder.passos),
+        ferramentas: chamadas,
+        reescritas,
+        efeitosBarrados: saida.contexto.efeitos,
+        continuouDaSessao: !!guardada,
+        custoUsd: saida.contexto.custoUsd,
+        chamadasAoModelo: saida.contexto.chamadasAoModelo,
+        acoes,
+      },
+    };
+  } catch (err) {
+    logger.error({ err: String(err), unit: unit.slug }, 'simulador da clínica: o turno falhou');
+    return { ok: false, status: 500, error: 'simulacao_falhou', message: err instanceof Error ? err.message : String(err) };
+  }
+}

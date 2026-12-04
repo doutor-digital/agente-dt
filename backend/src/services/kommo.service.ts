@@ -1,4 +1,6 @@
 import axios, { AxiosError, type AxiosAdapter, type AxiosInstance, type AxiosRequestConfig } from 'axios';
+import { contextoDaSimulacao } from '../simulacao/contexto.js';
+import { criarKommoSimulado } from '../simulacao/kommo-simulado.js';
 import { semTravessao } from '../lib/sem-travessao.js';
 import { ehDaConsultoria, responsavelDaTarefa, type UsuarioKommo } from '../lib/responsavel-da-tarefa.js';
 import type { Unit } from '@prisma/client';
@@ -3464,7 +3466,10 @@ export function createKommoClient(
   >,
 ): KommoClient {
   const creds = credsFromUnit(unit);
-  return new KommoClient(creds, buildHttp(creds));
+  const real = new KommoClient(creds, buildHttp(creds));
+  // Simulador da clínica: quem pede um cliente do Kommo dentro da simulação recebe o cartão de mentira (escrita só anotada, metadados reais).
+  const simulacao = contextoDaSimulacao();
+  return simulacao ? criarKommoSimulado(real, simulacao.cartao) : real;
 }
 
 /**

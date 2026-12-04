@@ -1279,6 +1279,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/controllers/aprendizados.controller.ts',
   },
   {
+    id: 'simulador-fiel',
+    chave: 'SIMULADOR_FIEL_SLUGS',
+    nome: 'A conversa de teste da página /aprendizados usa a Sofia de verdade (simulador da clínica)',
+    oQueFaz:
+      'A aba «Conversar com a Sofia» deixa de rodar o laço de teste antigo (agenda fictícia, ferramentas de mentira) e passa a rodar o MESMO grafo do atendimento daquela unidade: as chaves ligadas nela, os guardrails, o validar-antes-de-enviar, a etapa da conversa e as reescritas. A clínica vê o que o paciente receberia (texto final já reescrito, botões, se iria em áudio) e o que a Sofia fez (etapa, ferramentas, reescritas). A agenda é a REAL da unidade, só em leitura: horário que não existe aparece. Nada vai para o Kommo, a franquia, o Asaas, o WhatsApp nem o Telegram.',
+    pegadinha:
+      'Só vale para unidades com a chave «aprendizados-pela-unidade» ligada; desligada, a aba volta ao teste antigo. Cada resposta de teste custa o mesmo que uma resposta real (a Sofia pode chamar o modelo várias vezes: reescritas, validar) e entra em llm_calls como «simulador:<provedor>»; o teto de respostas por dia da unidade continua valendo. O paciente de teste é sempre novo: a busca de paciente nunca traz um cadastro de verdade. Não cobre o que acontece ANTES do grafo na produção (conversa pausada, horário de expediente, mídia e áudio do paciente). O áudio é só a marcação: nenhuma voz é gerada. Não tem «só no papel».',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/simulacao/turno.ts',
+  },
+  {
     id: 'nome-na-hora-de-marcar',
     chave: 'NOME_NA_HORA_DE_MARCAR_SLUGS',
     nome: 'Sofia pede o nome só na hora de marcar',

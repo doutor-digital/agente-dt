@@ -1,0 +1,687 @@
+/**
+ * Simulador da clínica (PR A): o teste roda o MESMO grafo da produção, e nada do que toca o mundo sai.
+ *
+ *   (a) paridade   — `rodarSimulacaoDaClinica` monta `buildAgentGraph` (o de produção), nunca o laço do playground; a entrega aplica o mesmo pós-processamento.
+ *   (b) nada sai   — com mocks que ESTOURAM se chamados: Kommo, franquia, Asaas, Telegram, WhatsApp, rede.
+ *   (c) agenda real — `consultar_horarios` lê a grade de verdade (só `searchSchedules`) e o agendar simulado só aceita o que ela devolveu.
+ *
+ * Os mocks seguem o jeito do repositório (`cache-agenda-consulta.test.ts`): `Object.defineProperty` nos delegates do Prisma e troca de
+ * método no `SpineService`. A rede (fetch e http) é trocada ANTES de a guarda ser instalada: o que a guarda deixa passar cai nos espiões abaixo.
+ */
+import { after, afterEach, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import axios from 'axios';
+import { MemorySaver } from '@langchain/langgraph';
+import type { Unit } from '@prisma/client';
+import { prisma } from '../lib/prisma.js';
+import { SpineService } from '../services/spine.service.js';
+import { KommoClient, createKommoClient } from '../services/kommo.service.js';
+import type { TraceRecorder } from '../agent/trace-recorder.js';
+import { buildAgendaTools } from '../agent/agenda-tools.js';
+import { feriadoNacional } from '../lib/feriados.js';
+import { agoraLocalISO } from '../agent/consulta-que-passou.js';
+import { _semearParaTeste } from '../lib/automacoes-estado.js';
+import { _semearCrmParaTeste } from '../lib/crm-compartilhado.js';
+import { _depsDoCacheParaTeste, depositoNaMemoria } from '../lib/cache-agenda.js';
+import { enviarTelegram } from '../lib/telegram.js';
+import { avisarJoao } from '../lib/alerta-whatsapp.js';
+import { marcarAviso } from '../lib/aviso-dedupe.js';
+import { registrarSimulacao } from '../lib/so-no-papel.js';
+import { criarConversaHandler, simuladorFielLigadoPara, rodarConformeAChave } from '../controllers/aprendizados.controller.js';
+import { zerarConversasDeTeste } from '../lib/conversa-de-teste.js';
+import { contextoDaSimulacao, emSimulacao, registrarEfeitoBloqueado, rodarNaSimulacao, ToqueNoMundoReal } from './contexto.js';
+import { decidirSaida, destinoDoRequest, instalarGuardaDeRede } from './guarda-de-rede.js';
+import { criarKommoSimulado } from './kommo-simulado.js';
+import { entregaDaResposta } from './entrega.js';
+import { novoEstadoDoMundo, simularFerramentas, type ChamadaDaSimulacao } from './ferramentas-simuladas.js';
+import { chaveDaConversa, esquecerSessoes, etapaDosPassos, reescritasDosPassos, rodarSimulacaoDaClinica, type ResultadoDaSimulacao } from './turno.js';
+import type { OpcoesDoGrafo } from './ambiente.js';
+
+// ── a rede de mentira: os espiões ficam por baixo da guarda ───────────────────────────────────────────────────────────────────────
+const saiuPorFetch: string[] = [];
+const saiuPorHttp: string[] = [];
+const fetchOriginal = globalThis.fetch;
+const httpRequestOriginal = http.request;
+const httpsRequestOriginal = https.request;
+const httpGetOriginal = http.get;
+const httpsGetOriginal = https.get;
+globalThis.fetch = (async (input: unknown, init?: { method?: string }) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : String((input as { url?: string }).url);
+  saiuPorFetch.push(`${init?.method ?? 'GET'} ${url}`);
+  return new Response('{}', { status: 200 });
+}) as typeof fetch;
+const espiaHttp = (protocolo: string) =>
+  function espiao(...args: unknown[]) {
+    const { host, metodo, caminho } = destinoDoRequest(protocolo as 'http:' | 'https:', args);
+    saiuPorHttp.push(`${metodo} ${host}${caminho}`);
+    return { on() {}, end() {}, write() {}, destroy() {}, setTimeout() {} };
+  };
+http.request = espiaHttp('http:') as never;
+https.request = espiaHttp('https:') as never;
+http.get = espiaHttp('http:') as never;
+https.get = espiaHttp('https:') as never;
+instalarGuardaDeRede();
+instalarGuardaDeRede(); // idempotente
+
+const CARTAO = { leadId: 2_000_000_123, nome: 'Paciente do simulador' };
+const dentro = <T>(fn: () => Promise<T>) => rodarNaSimulacao('teste', CARTAO, async () => fn());
+/** Roda `fn` dentro da simulação e devolve o que ela anotou como barrado. */
+async function efeitosDe(fn: () => Promise<unknown>): Promise<Array<{ via: string; acao: string }>> {
+  return rodarNaSimulacao('teste', CARTAO, async (c) => {
+    await fn().catch(() => undefined);
+    return c.efeitos;
+  });
+}
+
+after(() => {
+  globalThis.fetch = fetchOriginal;
+  http.request = httpRequestOriginal;
+  https.request = httpsRequestOriginal;
+  http.get = httpGetOriginal;
+  https.get = httpsGetOriginal;
+  _depsDoCacheParaTeste();
+  _semearParaTeste([]);
+});
+
+beforeEach(() => {
+  saiuPorFetch.length = 0;
+  saiuPorHttp.length = 0;
+});
+
+// ── (b) a guarda de rede ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('decidirSaida: modelo e leitura passam; qualquer escrita é recusada', () => {
+  const ok = (host: string, metodo: string, caminho = '/') => decidirSaida({ host, metodo, caminho }).ok;
+  // passam: os modelos (a Sofia precisa pensar) e as leituras
+  assert.equal(ok('api.openai.com', 'POST', '/v1/chat/completions'), true);
+  assert.equal(ok('api.anthropic.com', 'POST', '/v1/messages'), true);
+  assert.equal(ok('generativelanguage.googleapis.com', 'POST', '/v1beta/models/x:generateContent'), true);
+  assert.equal(ok('doutorhernia.kommo.com', 'GET', '/api/v4/leads/1'), true);
+  assert.equal(ok('franquia.example', 'POST', '/api/schedules/search'), true);
+  assert.equal(ok('franquia.example', 'POST', '/api/clients/search/'), true);
+  // recusadas: tudo o que escreve no mundo
+  assert.equal(ok('doutorhernia.kommo.com', 'PATCH', '/api/v4/leads/1'), false);
+  assert.equal(ok('doutorhernia.kommo.com', 'POST', '/api/v4/leads/1/notes'), false);
+  assert.equal(ok('doutorhernia.kommo.com', 'DELETE', '/api/v4/leads/1/tags'), false);
+  assert.equal(ok('api.asaas.com', 'POST', '/v3/payments'), false);
+  assert.equal(ok('api.telegram.org', 'POST', '/bot123/sendMessage'), false);
+  assert.equal(ok('evolution.example', 'POST', '/message/sendText/inst'), false);
+  assert.equal(ok('franquia.example', 'POST', '/api/schedules'), false);
+  assert.equal(ok('franquia.example', 'POST', '/api/schedules/search/cancel'), false);
+  assert.equal(ok('api.openai.com.evil.example', 'POST', '/v1/chat/completions'), false, 'o host tem de ser exato');
+});
+
+test('dentro da simulação: fetch que escreve no Kommo/Asaas/Telegram/WhatsApp ESTOURA e nunca chega à rede', async () => {
+  const alvos: Array<[string, string]> = [
+    ['PATCH', 'https://doutorhernia.kommo.com/api/v4/leads/1'],
+    ['POST', 'https://doutorhernia.kommo.com/api/v4/leads/1/notes'],
+    ['POST', 'https://api.asaas.com/v3/payments'],
+    ['POST', 'https://api.telegram.org/bot1:x/sendMessage'],
+    ['POST', 'https://evolution.example.com/message/sendText/inst'],
+    ['POST', 'https://api.spine.example.com/api/schedules'],
+  ];
+  const efeitos = await dentro(async () => {
+    for (const [metodo, url] of alvos) {
+      await assert.rejects(() => fetch(url, { method: metodo, body: '{}' }), (e: unknown) => e instanceof ToqueNoMundoReal, `${metodo} ${url}`);
+    }
+    return contextoDaSimulacao()!.efeitos;
+  });
+  assert.deepEqual(saiuPorFetch, [], 'nada chegou à rede');
+  assert.equal(efeitos.length, alvos.length);
+  assert.ok(efeitos.every((e) => e.via === 'rede'));
+});
+
+test('dentro da simulação: http/https.request que escreve (o que o axios usa) ESTOURA; leitura e modelo passam', async () => {
+  await dentro(async () => {
+    assert.throws(() => https.request({ hostname: 'api.asaas.com', method: 'POST', path: '/v3/payments' }), ToqueNoMundoReal);
+    assert.throws(() => https.request('https://doutorhernia.kommo.com/api/v4/leads/1', { method: 'PATCH' }), ToqueNoMundoReal);
+    assert.throws(() => http.request({ host: 'localhost', port: 8080, method: 'POST', path: '/message/sendText' }), ToqueNoMundoReal);
+    // passam
+    https.request({ hostname: 'api.openai.com', method: 'POST', path: '/v1/chat/completions' });
+    https.request({ hostname: 'doutorhernia.kommo.com', method: 'GET', path: '/api/v4/leads/1' });
+    https.get('https://doutorhernia.kommo.com/api/v4/pipelines');
+  });
+  assert.deepEqual(saiuPorHttp, ['POST api.openai.com/v1/chat/completions', 'GET doutorhernia.kommo.com/api/v4/leads/1', 'GET doutorhernia.kommo.com/api/v4/pipelines']);
+});
+
+test('dentro da simulação: o axios (Kommo, franquia, Asaas, Telegram) também não escreve', async () => {
+  const efeitos = await dentro(async () => {
+    await assert.rejects(() => axios.post('https://api.asaas.com/v3/payments', { value: 1 }), (e: unknown) => e instanceof ToqueNoMundoReal || (e as { cause?: unknown })?.cause instanceof ToqueNoMundoReal);
+    await assert.rejects(() => axios.patch('https://doutorhernia.kommo.com/api/v4/leads/1', {}), (e: unknown) => e instanceof ToqueNoMundoReal || (e as { cause?: unknown })?.cause instanceof ToqueNoMundoReal);
+    return contextoDaSimulacao()!.efeitos.map((e) => e.acao);
+  });
+  assert.deepEqual(saiuPorHttp, []);
+  assert.deepEqual(efeitos, ['POST api.asaas.com/v3/payments', 'PATCH doutorhernia.kommo.com/api/v4/leads/1']);
+});
+
+test('FORA da simulação a guarda é transparente (a produção não muda)', async () => {
+  assert.equal(emSimulacao(), false);
+  await fetch('https://doutorhernia.kommo.com/api/v4/leads/1', { method: 'PATCH', body: '{}' });
+  https.request({ hostname: 'api.asaas.com', method: 'POST', path: '/v3/payments' });
+  assert.deepEqual(saiuPorFetch, ['PATCH https://doutorhernia.kommo.com/api/v4/leads/1']);
+  assert.deepEqual(saiuPorHttp, ['POST api.asaas.com/v3/payments']);
+});
+
+test('a simulação vale também para o que a produção dispara sem esperar (`void promessa`)', async () => {
+  const efeitos = await dentro(async () => {
+    const solta = (async () => {
+      await new Promise((r) => setTimeout(r, 5));
+      await fetch('https://api.telegram.org/bot1:x/sendMessage', { method: 'POST' });
+    })().catch(() => undefined);
+    void solta;
+    await solta;
+    return contextoDaSimulacao()!.efeitos;
+  });
+  assert.equal(efeitos.length, 1);
+  assert.deepEqual(saiuPorFetch, []);
+});
+
+// ── (b) Telegram, WhatsApp do João, dedupe, cartão ───────────────────────────────────────────────────────────────────────────────
+
+test('Telegram, aviso ao João e a marca de "já avisei": nada sai, nada é gravado', async () => {
+  Object.defineProperty(prisma, 'cardAlert', {
+    value: { upsert: async () => { throw new Error('ESCREVEU NO BANCO DO AVISO'); } },
+    configurable: true,
+  });
+  const efeitos = await dentro(async () => {
+    const t = await enviarTelegram('oi', { env: { TELEGRAM_BOT_TOKEN: 'x', TELEGRAM_CHAT_ID: '1' } as never });
+    const w = await avisarJoao('oi', 'chave-do-teste', 0);
+    await marcarAviso('u1', CARTAO.leadId, 'regra');
+    assert.equal(t, false);
+    assert.equal(w, false);
+    return contextoDaSimulacao()!.efeitos.map((e) => e.via);
+  });
+  assert.deepEqual(efeitos, ['telegram', 'whatsapp']);
+  assert.deepEqual([saiuPorFetch, saiuPorHttp], [[], []]);
+});
+
+test('o registro do "só no papel" das automações não grava linha para o cartão de teste', async () => {
+  let gravou = 0;
+  Object.defineProperty(prisma, 'automacaoSimulacao', {
+    value: { upsert: async () => { gravou += 1; return {}; }, deleteMany: async () => ({ count: 0 }) },
+    configurable: true,
+  });
+  await dentro(async () => registrarSimulacao({ id: 'u1', slug: 's' }, 'qualquer', { leadId: CARTAO.leadId, acao: 'moveria', alvo: 'etapa' }));
+  assert.equal(gravou, 0);
+  registrarSimulacao({ id: 'u1', slug: 's' }, 'qualquer', { leadId: 4242, acao: 'moveria', alvo: 'etapa' });
+  assert.equal(gravou, 1, 'fora da simulação segue gravando');
+});
+
+// ── (b) o Kommo de mentira ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** As leituras de metadados da conta (iguais para todo paciente): as ÚNICAS que o Kommo simulado delega ao cliente real. */
+const METADADOS_DA_CONTA = ['listLeadCustomFields', 'listLeadCustomFieldsTyped', 'listPipelines', 'listUsers', 'usuariosDaClinica', 'listLossReasons', 'buscarEtiquetas', 'listarTiposDeTarefa', 'listChatTemplates'];
+
+/** O Kommo "real" do teste: qualquer método estoura, menos a leitura de metadados da conta. */
+function kommoQueEstoura() {
+  const tocou: string[] = [];
+  const real = new Proxy({} as Record<string, unknown>, {
+    get(_a, nome) {
+      if (typeof nome !== 'string' || nome === 'then') return undefined;
+      if (METADADOS_DA_CONTA.includes(nome)) {
+        return async () => {
+          tocou.push(nome);
+          return nome === 'listPipelines' ? [{ id: 1, name: 'funil-real' }] : [];
+        };
+      }
+      return () => {
+        tocou.push(nome);
+        throw new Error(`TOCOU NO KOMMO REAL: ${nome}`);
+      };
+    },
+  }) as unknown as KommoClient;
+  return { real, tocou };
+}
+
+test('Kommo simulado: toda ESCRITA do cliente é só anotada — o Kommo real nunca é chamado', async () => {
+  const { real, tocou } = kommoQueEstoura();
+  const escritas = Object.getOwnPropertyNames(KommoClient.prototype).filter(
+    (n) => n !== 'constructor' && /^(add|remove|move|set|clear|create|update|atualizar|gravar|criar|vincular|aceitar|fechar|continue|finalizar|trigger|run|send|upload|registrar|mover)/.test(n),
+  );
+  assert.ok(escritas.length > 20, `esperava achar as escritas do cliente (achei ${escritas.length})`);
+  const efeitos = await dentro(async () => {
+    const k = criarKommoSimulado(real, CARTAO) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    for (const nome of escritas) {
+      const r = (await k[nome]!(1, 2, 3)) as { via?: string };
+      assert.equal(r.via, 'simulacao', nome);
+    }
+    return contextoDaSimulacao()!.efeitos.map((e) => e.acao);
+  });
+  assert.deepEqual(tocou, [], 'nenhuma escrita chegou ao Kommo real');
+  for (const nome of escritas) assert.ok(efeitos.includes(nome), `${nome} ficou no livro de efeitos`);
+});
+
+test('Kommo simulado: toda função do cliente é leitura reconhecida ou escrita barrada — método novo nasce barrado', async () => {
+  const { real, tocou } = kommoQueEstoura();
+  const todos = Object.getOwnPropertyNames(KommoClient.prototype).filter((n) => n !== 'constructor');
+  await dentro(async () => {
+    const k = criarKommoSimulado(real, CARTAO) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    for (const nome of todos) await k[nome]!(1, 2, 3);
+  });
+  // só a leitura de metadados da conta vai ao cliente real — e nenhuma delas é escrita
+  assert.deepEqual(tocou.filter((n) => !METADADOS_DA_CONTA.includes(n)), []);
+  assert.ok(tocou.length > 0, 'a leitura de metadados chega ao cliente real');
+  assert.ok(METADADOS_DA_CONTA.every((n) => !/^(add|remove|move|set|create|update|atualizar|gravar|criar)/.test(n)));
+  assert.ok(METADADOS_DA_CONTA.every((n) => todos.includes(n)), 'todos os metadados existem no cliente (a lista não envelheceu)');
+});
+
+test('Kommo simulado: o cartão é de mentira (sem telefone, sem etiquetas) e os metadados da conta vêm do Kommo real', async () => {
+  const { real } = kommoQueEstoura();
+  await dentro(async () => {
+    const k = criarKommoSimulado(real, CARTAO);
+    const lead = await k.getLead(CARTAO.leadId);
+    assert.equal(lead?.id, CARTAO.leadId);
+    assert.equal(lead?.name, CARTAO.nome);
+    assert.deepEqual(await k.tagsDoLead(CARTAO.leadId), []);
+    assert.equal(await k.getContactPhone(1), null);
+    assert.deepEqual(await k.listPipelines(), [{ id: 1, name: 'funil-real' }]);
+  });
+});
+
+test('createKommoClient devolve o cartão de mentira DENTRO da simulação e o cliente de verdade fora dela', async () => {
+  const conta = { kommoSubdomain: 'x', kommoAccessToken: 't', kommoSalesbotId: null, kommoReplyFieldId: null, kommoBypassSalesbot: false, kommoSalesbotExecuteEnabled: false };
+  assert.ok(createKommoClient(conta as never) instanceof KommoClient);
+  const r = await dentro(async () => {
+    const k = createKommoClient(conta as never);
+    assert.equal(k instanceof KommoClient, false);
+    return (await (k as unknown as { updateLeadName: (...a: unknown[]) => Promise<{ via: string }> }).updateLeadName(1, 'x')).via;
+  });
+  assert.equal(r, 'simulacao');
+  assert.deepEqual([saiuPorFetch, saiuPorHttp], [[], []]);
+});
+
+// ── (c) as ferramentas: agenda real em leitura; o resto simulado ───────────────────────────────────────────────────────────────────
+
+const TZ = 'America/Sao_Paulo';
+const SLUG = 'doutor-hernia-araguaina';
+const unidade = {
+  id: 'u-ara',
+  slug: SLUG,
+  name: 'Araguaína',
+  spineEnabled: true,
+  spineToken: 'tok',
+  spineAiPaused: false,
+  spineBookingRequiresPayment: false,
+  spineTimezone: TZ,
+  businessHoursTimezone: TZ,
+  spineAgendaStart: '08:00',
+  spineAgendaEnd: '18:00',
+  spineLunchStart: '12:00',
+  spineLunchEnd: '13:00',
+  spineAgendaDays: [0, 1, 2, 3, 4, 5, 6],
+  spineSlotMinutes: 60,
+  spineDayHours: null,
+  spineStaffPorTurno: null,
+  voiceReplyEnabled: false,
+} as unknown as Unit;
+
+function diaDeTeste(): string {
+  let t = Date.now() + 5 * 86_400_000;
+  while (feriadoNacional(agoraLocalISO(TZ, new Date(t)).slice(0, 10))) t += 86_400_000;
+  return agoraLocalISO(TZ, new Date(t)).slice(0, 10);
+}
+const DIA = diaDeTeste();
+
+/** O que foi pedido à franquia: leituras (grade) e ESCRITAS (que nunca podem acontecer). */
+const franquia = { leituras: [] as string[], escritas: [] as string[] };
+const spine = SpineService as unknown as Record<string, unknown>;
+const estoura = (nome: string) => async () => {
+  franquia.escritas.push(nome);
+  throw new Error(`ESCREVEU NA FRANQUIA: ${nome}`);
+};
+
+const passos: Array<{ title: string; payload?: unknown }> = [];
+const recorder = {
+  traceId: 'trace-teste',
+  step: async (s: { title: string; payload?: unknown }) => {
+    passos.push(s);
+  },
+} as unknown as TraceRecorder;
+
+function prepararMundo() {
+  franquia.leituras.length = 0;
+  franquia.escritas.length = 0;
+  passos.length = 0;
+  Object.defineProperty(prisma, 'unit', { value: { findUnique: async () => unidade }, configurable: true });
+  Object.defineProperty(prisma, 'agendaBlock', { value: { findMany: async () => [] }, configurable: true });
+  Object.defineProperty(prisma, 'conversation', {
+    value: { updateMany: async () => { throw new Error('ESCREVEU NA CONVERSA'); }, findFirst: async () => null },
+    configurable: true,
+  });
+  Object.defineProperty(prisma, 'spineLeadLink', {
+    value: {
+      findFirst: async () => null,
+      findUnique: async () => null,
+      upsert: async () => { throw new Error('ESCREVEU O VÍNCULO LEAD-PACIENTE'); },
+    },
+    configurable: true,
+  });
+  spine.searchSchedules = async (_u: Unit, f: { initialDate: string }) => {
+    franquia.leituras.push(`grade ${f.initialDate}`);
+    // 08:00 e 11:00 já ocupados na franquia; o resto da grade está livre
+    const schedules = ['08:00', '11:00'].map((h, i) => ({ idSchedule: 900 + i, dayLocal: f.initialDate, timeLocal: h, isBusy: true, requiresManualValidation: false, statusName: 'Agendado', idStatus: 1 }));
+    return { ok: true, data: { schedules, total: schedules.length, pages: 1 } };
+  };
+  for (const nome of ['createSchedule', 'cancelSchedule', 'createClient', 'createLead', 'convertLead', 'confirmSchedule']) spine[nome] = estoura(nome);
+  spine.searchClients = async () => {
+    franquia.leituras.push('busca de paciente');
+    return { ok: true, data: { clients: [{ idClient: 1, name: 'Maria de Verdade', whatsapp: '5563999990000' }] } };
+  };
+  _semearParaTeste([]);
+  _semearCrmParaTeste([]);
+  _depsDoCacheParaTeste({ deposito: depositoNaMemoria(), env: {}, registrar: () => undefined });
+}
+
+/** As ferramentas de agenda de produção, com o simulador por cima — como o grafo as monta em `buildAgentGraph`. */
+function ferramentas() {
+  const estado = novoEstadoDoMundo();
+  const chamadas: ChamadaDaSimulacao[] = [];
+  const tools = simularFerramentas({
+    tools: buildAgendaTools({ unit: unidade, recorder, estado: { consultou: false }, semSondagem: true, semGravar: true }),
+    unit: unidade,
+    recorder,
+    estado,
+    chamadas,
+  });
+  const chamar = (nome: string, args: Record<string, unknown>) => {
+    const t = tools.find((x) => x.name === nome);
+    assert.ok(t, `a ferramenta ${nome} existe`);
+    return (t as unknown as { func: (a: unknown) => Promise<string> }).func({ ...args, leadId: CARTAO.leadId });
+  };
+  return { estado, chamadas, tools, chamar };
+}
+const HORARIOS = /\(\d{4}-\d{2}-\d{2}\): ([\d:, ]+)\./;
+const horariosDe = (t: string) => HORARIOS.exec(t)?.[1].split(', ') ?? [];
+
+test('(c) agenda real em leitura: consultar_horarios só LÊ a grade; a sondagem que marca e cancela na franquia não roda', async () => {
+  prepararMundo();
+  const { chamar, estado, chamadas } = ferramentas();
+  const r = await dentro(() => chamar('consultar_horarios', { data: DIA }));
+  assert.match(r, /Horários CONFIRMADOS/);
+  assert.deepEqual(franquia.escritas, [], 'nenhuma escrita na franquia (nem sondagem)');
+  assert.deepEqual(franquia.leituras, [`grade ${DIA}`], 'leu a grade do dia, uma vez');
+  const oferecidos = horariosDe(r);
+  assert.ok(oferecidos.length >= 2);
+  assert.ok(!oferecidos.includes('08:00') && !oferecidos.includes('11:00'), 'os horários ocupados na franquia não aparecem');
+  assert.deepEqual([...estado.horariosOferecidos].sort(), oferecidos.map((h) => `${DIA} ${h}`).sort());
+  assert.deepEqual(chamadas.map((c) => [c.ferramenta, c.modo]), [['consultar_horarios', 'le-a-agenda-real']]);
+});
+
+test('(c) o agendar simulado só aceita horário que a consulta devolveu; marca "no papel" e nada vai à franquia', async () => {
+  prepararMundo();
+  const { chamar, estado, chamadas } = ferramentas();
+  const efeitos = await dentro(async () => {
+    const horarios = horariosDe(await chamar('consultar_horarios', { data: DIA }));
+    const hora = horarios[0]!;
+    const escolhido = `${DIA} ${hora}`;
+
+    const sem = await chamar('agendar_consulta', { idClient: 5, data: DIA, hora, diaConfirmado: true, formaPagamento: 'na_clinica' });
+    assert.match(sem, /RECUSADO: idClient inválido/, 'sem cadastro não marca');
+
+    const cad = await chamar('cadastrar_paciente', { nome: 'Fulana de Tal', telefone: '63999990000', horarioEscolhido: escolhido });
+    assert.match(cad, /^Cadastrado\. idClient/, cad);
+    const idClient = estado.idClient!;
+
+    const inventado = await chamar('agendar_consulta', { idClient, data: DIA, hora: '16:45', diaConfirmado: true, formaPagamento: 'na_clinica' });
+    assert.match(inventado, /RECUSADO: esse horário não saiu de consultar_horarios/, 'horário inventado é recusado');
+    const ocupado = await chamar('agendar_consulta', { idClient, data: DIA, hora: '08:00', diaConfirmado: true, formaPagamento: 'na_clinica' });
+    assert.match(ocupado, /RECUSADO/, 'horário ocupado na franquia é recusado');
+    const semDia = await chamar('agendar_consulta', { idClient, data: DIA, hora, formaPagamento: 'na_clinica' });
+    assert.doesNotMatch(semDia, /^Consulta marcada/, 'a trava do dia confirmado da produção vale aqui');
+
+    const ok = await chamar('agendar_consulta', { idClient, data: DIA, hora, diaConfirmado: true, formaPagamento: 'na_clinica' });
+    assert.match(ok, /^Consulta marcada para/);
+    assert.deepEqual(estado.marcada, { data: DIA, hora });
+    assert.ok(passos.some((p) => /Consulta marcada para .* \(simulada\)/.test(p.title)), 'o passo "marcada (simulada)" fica no rastro');
+
+    const outra = horarios[1]!;
+    const rem = await chamar('remarcar_consulta', { data: DIA, hora: outra });
+    assert.match(rem, /^Consulta remarcada/);
+    const pergunta = await chamar('cancelar_consulta', { confirmado: false });
+    assert.match(pergunta, /AINDA NÃO CANCELEI/);
+    const cancel = await chamar('cancelar_consulta', { confirmado: true });
+    assert.match(cancel, /cancelada\./);
+    assert.equal(estado.marcada, null);
+    return contextoDaSimulacao()!.efeitos.map((e) => e.acao);
+  });
+  assert.deepEqual(franquia.escritas, [], 'createSchedule/cancelSchedule/createClient/confirmSchedule nunca foram chamados');
+  assert.deepEqual(efeitos, ['cadastrar_paciente', 'agendar_consulta', 'remarcar_consulta', 'cancelar_consulta']);
+  assert.ok(chamadas.filter((c) => c.ferramenta !== 'consultar_horarios').every((c) => c.modo === 'simulada'));
+  assert.equal(franquia.leituras.filter((l) => l.startsWith('busca de paciente')).length, 0, 'buscar_paciente simulado nunca procura na franquia');
+});
+
+test('(c) buscar_paciente de teste não traz o cadastro de uma pessoa de verdade, nem pelo nome completo', async () => {
+  prepararMundo();
+  const { chamar } = ferramentas();
+  const r = await dentro(() => chamar('buscar_paciente', { nome: 'Maria de Verdade', telefone: '63999990000' }));
+  assert.match(r, /Nenhum cadastro encontrado/);
+  assert.deepEqual(franquia.leituras, [], 'nem a busca saiu');
+  const so = await dentro(() => chamar('buscar_paciente', { nome: 'Maria' }));
+  assert.match(so, /RECUSADO/);
+});
+
+test('(c) as ferramentas de cartão (etiqueta, etapa) rodam o código de produção sobre o cartão de mentira: só anotam', async () => {
+  prepararMundo();
+  const { chamar } = ferramentas();
+  // pausar_ia/aplicar_tag/mover_etapa vivem em `buildTools` (tools.ts); aqui o que se prova é o cartão: nenhuma rede, nada na franquia
+  const efeitos = await efeitosDe(async () => {
+    const k = createKommoClient({ kommoSubdomain: 'x', kommoAccessToken: 't' } as never) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    await k.addTag!(CARTAO.leadId, ['IA']);
+    await k.moveStage!(CARTAO.leadId, 1, 2);
+    await k.createTask!({ text: 'x' });
+    await k.addLeadNote!(CARTAO.leadId, 'nota');
+    void chamar;
+  });
+  assert.deepEqual(efeitos.map((e) => e.acao), ['addTag', 'moveStage', 'createTask', 'addLeadNote']);
+  assert.deepEqual([saiuPorFetch, saiuPorHttp, franquia.escritas], [[], [], []]);
+});
+
+// ── (a) paridade ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const falas = (...t: string[]) => t.map((content, i) => ({ role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant', content }));
+
+/** Um «grafo» de mentira que apenas anota como foi montado e devolve a decisão pedida. */
+function grafoDeMentira(decisao: string, vistos: Array<{ recorder: unknown; unit: Unit; leadId: unknown; opcoes: OpcoesDoGrafo; dentroDaSimulacao: boolean; thread?: unknown; entrada?: unknown }>) {
+  return async (rec: unknown, unit: Unit, leadId: unknown, opcoes: OpcoesDoGrafo = {}) => {
+    const visto = { recorder: rec, unit, leadId, opcoes, dentroDaSimulacao: emSimulacao() } as (typeof vistos)[number];
+    vistos.push(visto);
+    return {
+      invoke: async (entrada: unknown, cfg: { configurable: { thread_id: string }; recursionLimit: number }) => {
+        visto.thread = cfg.configurable.thread_id;
+        visto.entrada = entrada;
+        registrarEfeitoBloqueado('kommo', 'addTag');
+        return { decision: decisao };
+      },
+    } as never;
+  };
+}
+
+test('(a) paridade: o turno monta o grafo de PRODUÇÃO com o ambiente da simulação — memória própria, cartão de teste, dentro da simulação', async () => {
+  esquecerSessoes();
+  const vistos: Parameters<typeof grafoDeMentira>[1] = [];
+  const r = (await rodarSimulacaoDaClinica(unidade, falas('Oi, quero marcar'), {}, { construirGrafo: grafoDeMentira('Claro! Qual dia fica bom para você?', vistos) as never, agora: () => Date.now() })) as ResultadoDaSimulacao;
+  assert.equal(r.ok, true);
+  assert.equal(vistos.length, 1);
+  const v = vistos[0]!;
+  assert.equal(v.dentroDaSimulacao, true, 'o grafo é montado DENTRO do contexto da simulação');
+  assert.ok(v.opcoes.simulacao, 'o grafo recebe o ambiente da simulação (único ponto de troca)');
+  assert.ok(v.opcoes.simulacao!.checkpointer instanceof MemorySaver, 'checkpointer em memória, nunca o Postgres do atendimento');
+  assert.match(String(v.thread), /^simulacao:doutor-hernia-araguaina:/, 'thread com namespace da simulação');
+  assert.ok(Number(v.leadId) >= 2_000_000_000, 'cartão de teste acima de qualquer id do Kommo');
+  assert.equal(r.reply, 'Claro! Qual dia fica bom para você?');
+  assert.deepEqual(r.simulacao.efeitosBarrados, [{ via: 'kommo', acao: 'addTag' }]);
+  assert.equal(r.meta.base, 'vivo');
+});
+
+test('(a) paridade: a mesma ferramenta de produção é a que roda — o ambiente troca só o que toca o mundo', async () => {
+  prepararMundo();
+  const vistos: Parameters<typeof grafoDeMentira>[1] = [];
+  esquecerSessoes();
+  await rodarSimulacaoDaClinica(unidade, falas('Oi'), {}, { construirGrafo: grafoDeMentira('Oi!', vistos) as never, agora: () => Date.now() });
+  const sim = vistos[0]!.opcoes.simulacao!;
+  const original = buildAgendaTools({ unit: unidade, recorder, estado: { consultou: false }, semSondagem: true, semGravar: true });
+  const nomes = original.map((t) => [t.name, t.description]);
+  const trocadas = await dentro(async () => sim.simularFerramentas(buildAgendaTools({ unit: unidade, recorder, estado: { consultou: false }, semSondagem: true, semGravar: true })));
+  assert.deepEqual(trocadas.map((t) => [t.name, t.description]), nomes, 'mesmos nomes, mesmas descrições (o que o modelo enxerga não muda)');
+});
+
+test('(a) paridade: o turno NÃO passa pelo laço do playground (`rodarTesteDaSofia`)', () => {
+  const dir = new URL('.', import.meta.url);
+  for (const arq of readdirSync(dir).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))) {
+    const fonte = readFileSync(new URL(arq, dir), 'utf8');
+    assert.doesNotMatch(fonte, /^import [^;]*playground\.controller/m, `${arq} não importa o laço antigo`);
+    assert.doesNotMatch(fonte, /rodarTesteDaSofia\(/, `${arq} não chama o laço antigo`);
+  }
+  assert.match(readFileSync(new URL('turno.ts', dir), 'utf8'), /construirGrafo: typeof buildAgentGraph/);
+});
+
+test('(a) a conversa continua entre os turnos pela sessão (a página reenvia o texto; o servidor reconhece)', async () => {
+  esquecerSessoes();
+  const vistos: Parameters<typeof grafoDeMentira>[1] = [];
+  const deps = { construirGrafo: grafoDeMentira('Qual seu nome completo?', vistos) as never, agora: () => Date.now() };
+  const t1 = (await rodarSimulacaoDaClinica(unidade, falas('Oi'), {}, deps)) as ResultadoDaSimulacao;
+  assert.equal(t1.simulacao.continuouDaSessao, false);
+  const t2 = (await rodarSimulacaoDaClinica(unidade, falas('Oi', 'Qual seu nome completo?', 'Maria Souza'), {}, deps)) as ResultadoDaSimulacao;
+  assert.equal(t2.simulacao.continuouDaSessao, true, 'achou a sessão pelo que já respondeu');
+  assert.equal(vistos[1]!.thread, vistos[0]!.thread, 'mesma thread, mesmo checkpointer');
+  assert.equal(vistos[1]!.leadId, vistos[0]!.leadId, 'mesmo cartão de teste');
+  assert.equal(vistos[1]!.opcoes.simulacao!.checkpointer, vistos[0]!.opcoes.simulacao!.checkpointer);
+  assert.equal((vistos[1]!.entrada as { messages: unknown[] }).messages.length, 1, 'na sessão só a fala nova entra no grafo');
+  // conversa editada (outra unidade, outra fala): sessão nova
+  // repetir o MESMO turno (a sessão já foi usada e avançou): o histórico é reencenado, nunca a thread com a fala duplicada
+  const t3 = (await rodarSimulacaoDaClinica(unidade, falas('Oi', 'Qual seu nome completo?', 'Outro texto'), {}, deps)) as ResultadoDaSimulacao;
+  assert.equal(t3.simulacao.continuouDaSessao, false, 'a sessão é consumida pelo turno que a usou');
+  const t4 = (await rodarSimulacaoDaClinica(unidade, falas('Tchau', 'Qual seu nome completo?', 'x'), {}, deps)) as ResultadoDaSimulacao;
+  assert.equal(t4.simulacao.continuouDaSessao, false);
+  assert.notEqual(chaveDaConversa('a', falas('x')), chaveDaConversa('b', falas('x')), 'a unidade entra na chave');
+  assert.equal((vistos[3]!.entrada as { messages: unknown[] }).messages.length, 3, 'sem sessão o histórico é reencenado');
+});
+
+test('turno: histórico que não termina na fala do paciente é recusado; falha do grafo vira {ok:false} e não lança', async () => {
+  esquecerSessoes();
+  const r1 = await rodarSimulacaoDaClinica(unidade, [{ role: 'assistant', content: 'oi' }]);
+  assert.deepEqual(r1, { ok: false, status: 400, error: 'sem_fala_do_paciente' });
+  const r2 = await rodarSimulacaoDaClinica(unidade, falas('Oi'), {}, { construirGrafo: (async () => { throw new Error('sem crédito'); }) as never, agora: () => Date.now() });
+  assert.equal(r2.ok, false);
+  assert.equal((r2 as { status: number }).status, 500);
+});
+
+test('(a) entrega: o mesmo pós-processamento do webhook — sem travessão, botões, bastidor, emoji, áudio só como espelho', () => {
+  const u = { slug: 'doutor-hernia-timbo', voiceReplyEnabled: true };
+  const e = entregaDaResposta('Tenho terça às 14h — ou quarta às 9h. Qual prefere?\n[[botoes: Terça 14h | Quarta 9h]]', u, { pacienteMandouAudio: false });
+  assert.doesNotMatch(e.texto, /—/, 'sem travessão');
+  assert.doesNotMatch(e.texto, /\[\[botoes/, 'a linha dos botões sai do texto');
+  assert.deepEqual(e.botoes, ['Terça 14h', 'Quarta 9h']);
+  assert.equal(e.audio.pacienteMandouAudio, false);
+  assert.equal(e.audio.iriaEmAudio, false, 'paciente escreveu: a resposta não vai em áudio');
+  assert.equal(e.naoSairia, null);
+
+  const emoji = entregaDaResposta('👍', u);
+  assert.equal(emoji.naoSairia?.motivo, 'so-emoji-ou-pontuacao');
+  assert.equal(emoji.texto, '');
+
+  const curto = entregaDaResposta('Claro, posso te ajudar com isso agora.', u, { pacienteMandouAudio: true });
+  assert.equal(curto.audio.unidadeFalaEmAudio, true);
+  assert.equal(curto.audio.textoServeParaAudio, true);
+  assert.equal(curto.audio.iriaEmAudio, curto.botoesSairiam === false, 'áudio quando o paciente mandou áudio, o texto serve e não há botões');
+  const link = entregaDaResposta('Segue o link https://exemplo.com/pix para pagar', u, { pacienteMandouAudio: true });
+  assert.equal(link.audio.textoServeParaAudio, false, 'link não vira áudio');
+  assert.equal(link.audio.iriaEmAudio, false);
+  assert.ok(link.audio.motivo);
+  const semVoz = entregaDaResposta('Claro, posso te ajudar com isso agora.', { slug: 'doutor-hernia-timbo', voiceReplyEnabled: false }, { pacienteMandouAudio: true });
+  assert.equal(semVoz.audio.unidadeFalaEmAudio, false);
+  assert.equal(semVoz.audio.iriaEmAudio, false);
+});
+
+test('passos: reescritas e etapa saem do rastro do grafo', () => {
+  const rastro = [
+    { kind: 'DECISION', title: '🧭 etapa: AGENDADO (marcou consulta)', payload: { etapa: 'AGENDADO' } },
+    { kind: 'DECISION', title: '🛡 Resposta reescrita (bastidor)', payload: { original: 'aguarde, vou usar a ferramenta', final: 'Um instante!' } },
+    { kind: 'TOOL_RESULT', title: 'consultar_horarios 2026-12-10: 4 confirmado(s)' },
+  ];
+  assert.deepEqual(etapaDosPassos(rastro), { etapa: 'AGENDADO', motivo: 'marcou consulta' });
+  const re = reescritasDosPassos(rastro);
+  assert.equal(re.length, 1);
+  assert.equal(re[0]!.antes, 'aguarde, vou usar a ferramenta');
+  assert.equal(re[0]!.depois, 'Um instante!');
+  assert.equal(etapaDosPassos([]), null);
+});
+
+// ── a chave e o handler ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('chave `simulador-fiel`: nasce DESLIGADA; liga por unidade (env) e escolhe o simulador no lugar do teste antigo', async () => {
+  const antes = process.env.SIMULADOR_FIEL_SLUGS;
+  _semearParaTeste([]);
+  try {
+    delete process.env.SIMULADOR_FIEL_SLUGS;
+    assert.equal(simuladorFielLigadoPara(SLUG), false, 'sem a chave nada muda: o teste antigo segue');
+    process.env.SIMULADOR_FIEL_SLUGS = SLUG;
+    assert.equal(simuladorFielLigadoPara(SLUG), true);
+    assert.equal(simuladorFielLigadoPara('doutor-hernia-timbo'), false, 'só a unidade da lista');
+    // com a chave, o runner é o simulador: a recusa específica dele aparece (o teste antigo não a produz)
+    const ligado = await rodarConformeAChave(unidade, [{ role: 'assistant', content: 'oi' }], {});
+    assert.deepEqual(ligado, { ok: false, status: 400, error: 'sem_fala_do_paciente' });
+  } finally {
+    if (antes === undefined) delete process.env.SIMULADOR_FIEL_SLUGS;
+    else process.env.SIMULADOR_FIEL_SLUGS = antes;
+  }
+});
+
+test('handler: o limite do dia, o código da unidade e a trava de prompt seguem; a resposta traz o passo a passo do simulador', async () => {
+  const antesUnit = (prisma as unknown as { unit: unknown }).unit;
+  const antesEnv = process.env.APRENDIZADOS_PELA_UNIDADE_SLUGS;
+  process.env.APRENDIZADOS_PELA_UNIDADE_SLUGS = SLUG;
+  zerarConversasDeTeste();
+  Object.defineProperty(prisma, 'unit', {
+    value: { findUnique: async () => ({ id: 'u1', slug: SLUG, isActive: true, pausaCodigo: '482913', name: 'Araguaína', spineTimezone: TZ }) },
+    configurable: true,
+  });
+  try {
+    const entrega = entregaDaResposta('Posso te ajudar. Qual dia?\n[[botoes: Seg | Ter]]', { slug: SLUG, voiceReplyEnabled: false });
+    const handler = criarConversaHandler((async (_u: unknown, _m: unknown, opts: { aoMontarPrompt?: (p: string) => void }) => {
+      opts.aoMontarPrompt?.('Você é a Sofia, atendente da clínica. '.repeat(10) + 'SEU NOME: Sofia.');
+      return {
+      ok: true,
+      reply: entrega.texto,
+      actions: [],
+      timeline: [],
+      meta: { base: 'vivo', model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: 0.01 },
+      simulacao: {
+        entrega,
+        etapa: { etapa: 'CONVERSANDO', motivo: 'primeiro contato' },
+        ferramentas: [{ ferramenta: 'consultar_horarios', argumentos: { data: DIA }, resultado: 'x', modo: 'le-a-agenda-real' }],
+        reescritas: [],
+        efeitosBarrados: [],
+        continuouDaSessao: false,
+        custoUsd: 0.01,
+        chamadasAoModelo: 2,
+        acoes: ['Consultou a agenda de verdade da unidade (só leitura)'],
+      },
+    };
+    }) as never);
+    const out: { status: number; body?: any } = { status: 200 };
+    const res = { status(c: number) { out.status = c; return this; }, json(b: unknown) { out.body = b; return this; } };
+    const chamar = (corpo: unknown) => handler({ params: { slug: SLUG }, ip: '10.0.0.9', method: 'POST', query: {}, body: corpo } as never, res as never);
+    await chamar({ codigo: '482913', messages: [{ role: 'user', content: 'Oi, quero marcar' }] });
+    assert.equal(out.status, 200, JSON.stringify(out.body));
+    assert.deepEqual(out.body.acoes, ['Consultou a agenda de verdade da unidade (só leitura)']);
+    assert.deepEqual(out.body.simulacao.entrega.botoes, ['Seg', 'Ter']);
+    assert.equal(out.body.simulacao.etapa.etapa, 'CONVERSANDO');
+    assert.equal(out.body.simulacao.ferramentas[0].modo, 'le-a-agenda-real');
+    assert.equal(typeof out.body.restantes, 'number');
+    await chamar({ codigo: '000000', messages: [{ role: 'user', content: 'Oi' }] });
+    assert.equal(out.status, 403, 'o código errado da unidade segue barrando');
+  } finally {
+    Object.defineProperty(prisma, 'unit', { value: antesUnit, configurable: true });
+    if (antesEnv === undefined) delete process.env.APRENDIZADOS_PELA_UNIDADE_SLUGS;
+    else process.env.APRENDIZADOS_PELA_UNIDADE_SLUGS = antesEnv;
+    zerarConversasDeTeste();
+  }
+});
+
+afterEach(() => {
+  /* cada teste prepara o seu mundo */
+});

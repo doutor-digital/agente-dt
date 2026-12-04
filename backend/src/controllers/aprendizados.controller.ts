@@ -51,9 +51,15 @@ import {
 import { RECUSA_DA_ENTRADA, RESPOSTA_NEUTRA, ecoDoPrompt, pedeOPrompt } from '../lib/conversa-de-teste-trava.js';
 import { esc, unidadePublica } from './pausa.controller.js';
 import { rodarTesteDaSofia } from './playground.controller.js';
+import { rodarSimulacaoDaClinica } from '../simulacao/turno.js';
 
 export function ligadaPara(slug: string): boolean {
   return automacaoLigada(slug, CHAVE_APRENDIZADOS, process.env.APRENDIZADOS_PELA_UNIDADE_SLUGS);
+}
+
+/** Chave `simulador-fiel`: a conversa de teste roda o grafo de produção da unidade (simulacao/turno.ts). Desligada, o teste antigo (playground). */
+export function simuladorFielLigadoPara(slug: string): boolean {
+  return automacaoLigada(slug, 'simulador-fiel', process.env.SIMULADOR_FIEL_SLUGS);
 }
 
 /**
@@ -167,7 +173,16 @@ const conversaSchema = z.object({
     .max(200),
 });
 
-type RodarTeste = typeof rodarTesteDaSofia;
+/** O que o handler precisa do runner: o antigo e o simulador devolvem este formato (o simulador acrescenta `simulacao`). */
+type RodarTeste = (
+  unit: Unit,
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>,
+  opts: { aoMontarPrompt?: (prompt: string) => void },
+) => Promise<Awaited<ReturnType<typeof rodarTesteDaSofia>> | Awaited<ReturnType<typeof rodarSimulacaoDaClinica>>>;
+
+/** Escolhe o runner pela chave da unidade: com `simulador-fiel` ligada, o grafo de produção; sem ela, o teste antigo, exatamente como era. */
+export const rodarConformeAChave: RodarTeste = (unit, messages, opts) =>
+  simuladorFielLigadoPara(unit.slug) ? rodarSimulacaoDaClinica(unit, messages, opts) : rodarTesteDaSofia(unit, messages, opts);
 
 /**
  * Conversa livre de TESTE com a Sofia (aba "Conversar com a Sofia" da página). Mesmo núcleo da prévia e do playground do
@@ -255,9 +270,12 @@ export function criarConversaHandler(rodar: RodarTeste) {
         res.json({ reply: RESPOSTA_NEUTRA, acoes: [], restantes: respostasRestantes(unit.slug, tz) });
         return;
       }
+      const simulacao = 'simulacao' in r ? r.simulacao : undefined;
       res.json({
         reply: r.reply,
-        acoes: r.actions.map((a) => descreverAcao(a)),
+        // o simulador já diz em português o que a Sofia fez (e que nada saiu do teste); o laço antigo usa `descreverAcao`
+        acoes: simulacao ? simulacao.acoes : r.actions.map((a) => descreverAcao(a)),
+        ...(simulacao ? { simulacao: { ...simulacao, ferramentas: simulacao.ferramentas.map((f) => ({ ferramenta: f.ferramenta, modo: f.modo, argumentos: f.argumentos })) } } : {}),
         restantes: respostasRestantes(unit.slug, tz),
       });
     } catch (err) {
@@ -271,7 +289,7 @@ export function criarConversaHandler(rodar: RodarTeste) {
   };
 }
 
-export const publicAprendizadosConversaHandler = criarConversaHandler(rodarTesteDaSofia);
+export const publicAprendizadosConversaHandler = criarConversaHandler(rodarConformeAChave);
 
 const previaSchema = z.object({
   regra: z.string().max(MAX_CARACTERES * 2),

@@ -1,4 +1,6 @@
 import { AIMessage, type BaseMessage, HumanMessage, RemoveMessage, SystemMessage } from '@langchain/core/messages';
+import type { OpcoesDoGrafo } from '../simulacao/ambiente.js';
+import { emSimulacao } from '../simulacao/contexto.js';
 import { semBlocoOficial } from '../lib/conversa-oficial.js';
 import { END, START, StateGraph, type NodeError } from '@langchain/langgraph';
 import type { DynamicStructuredTool } from '@langchain/core/tools';
@@ -634,7 +636,12 @@ export async function buildAgentGraph(
   recorder: TraceRecorder,
   unit: Unit,
   leadIdDaConversa?: number,
+  opcoes: OpcoesDoGrafo = {},
 ) {
+  // Simulador da clínica: o MESMO grafo, com o que toca o mundo trocado (ver simulacao/ambiente.ts). Fora de `rodarNaSimulacao` não monta: sem o
+  // contexto, o Kommo e os avisos seriam os de verdade.
+  const sim = opcoes.simulacao;
+  if (sim && !emSimulacao()) throw new Error('buildAgentGraph com simulação só roda dentro de rodarNaSimulacao');
   const config = await getActiveConfig(unit.id);
 
   const toolConfigByName = new Map(config.tools.map((t) => [t.name, t]));
@@ -658,7 +665,7 @@ export async function buildAgentGraph(
   const evidenciaDoNome = {
     obter: () => [...evidenciaDoNomeDoTurno(mensagensDoTurnoParaNome), ...falasDoPacienteNoPrompt(promptDoTurnoParaNome)],
   };
-  const allTools = kommoClient
+  const construidas = kommoClient
     ? buildTools({
         recorder,
         kommo: kommoClient,
@@ -667,8 +674,10 @@ export async function buildAgentGraph(
         leadFieldRules,
         unit,
         evidenciaDoNome,
+        seco: !!sim,
       })
     : [];
+  const allTools = sim ? sim.simularFerramentas(construidas) : construidas;
 
   const tools = fixarLeadDaConversa(
     allTools.filter((t) => {
@@ -839,7 +848,7 @@ export async function buildAgentGraph(
     // Unidade com chave Pix FIXA (sem sinal, com chave cadastrada e os dois preços): é onde o aceite do Pix grava `pix_antecipado` e carimba o cartão.
     const aceiteDeChaveFixa = !sinalDaUnidade(unit) && !!unit.pixKey?.trim() && !!precosDaConsulta(unit);
     const registrarAceiteDoPix = (origem: 'botao' | 'resposta') => {
-      if (!state.leadId) return;
+      if (!state.leadId || sim) return; // simulação: o aceite é gravado na conversa do cartão, e o cartão de teste não existe no banco
       const leadNum = Number(state.leadId);
       void gravarAceiteDoPix(unit, state.leadId, {
         carimbar: kommoClient ? (q) => carimbarAceiteDoPix({ unit, kommo: kommoClient as never, leadId: leadNum, data: q.data, hora: q.hora }) : undefined,
@@ -863,7 +872,7 @@ export async function buildAgentGraph(
     // não se perder se ele estiver fora. Só vale com o marcador da oferta na conversa e a consulta ainda de pé (lib em pix-depois-de-marcar.ts).
     if (state.leadId && pixDepoisDeMarcar(unit, { semAntecipado: unidadeSemAntecipado(unit), taxaObrigatoria: !!unit.spineBookingRequiresPayment })) {
       const falaDele = falaDoPacienteNoTurno(falas);
-      if (recusouOSinal(falaDele)) void gravarRecusaDoSinal(unit, state.leadId);
+      if (recusouOSinal(falaDele)) { if (!sim) void gravarRecusaDoSinal(unit, state.leadId); }
       // com sinal, "Quero o Pix" é o link (gerar_sinal_pix troca o marcador); com chave Pix fixa, o aceite grava `pix_antecipado`
       else if (aceiteDeChaveFixa && aceitouOPix(falaDele)) registrarAceiteDoPix('botao');
     }
@@ -879,7 +888,8 @@ export async function buildAgentGraph(
     // que acabou de ser marcada precisa ser confirmada pro paciente.
     const ultimaMsg = nonSystemMessages[nonSystemMessages.length - 1];
     const meioDoTurno = ultimaMsg?.getType() === 'tool';
-    if (!meioDoTurno) {
+    // simulação: o teto do mês pausaria a CONTA inteira e avisaria o João — o teste não pode fazer isso (o custo dele já entra em llm_calls)
+    if (!meioDoTurno && !sim) {
       const mensal = await conferirTetoMensal(unit);
       if (mensal.nivel === 'estourou' && acaoAoEstourar() === 'pausar') {
         await recorder.step({
@@ -946,6 +956,7 @@ export async function buildAgentGraph(
       systemMessage = new SystemMessage(dynamicPrompt);
     }
     promptDoTurnoParaNome = promptDoTurno;
+    sim?.aoMontarPrompt?.(promptDoTurno);
     paraValidar.prompt = promptDoTurno;
     paraValidar.pular = true;
     // O que o paciente JÁ respondeu (tempo da dor, cidade, rotina): a resposta que pergunta de novo é refeita uma vez, mais abaixo.
@@ -2275,7 +2286,8 @@ export async function buildAgentGraph(
     })
     .addEdge('tools', 'agent');
 
-  const checkpointer = await getCheckpointer();
+  // simulação: a conversa de teste fica na memória do processo, num saver só dela — nunca no Postgres do atendimento
+  const checkpointer = sim ? sim.checkpointer : await getCheckpointer();
   const compiled = workflow.compile({ checkpointer });
 
   return compiled;
