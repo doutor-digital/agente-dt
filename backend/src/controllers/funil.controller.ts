@@ -20,6 +20,7 @@ import { logger } from '../lib/logger.js';
 import { env } from '../lib/env.js';
 import { contaChatwootDoAmbiente, chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { comContaNaPagina } from '../lib/conta-no-navegador.js';
+import { COPIAR_NUMERO_JS } from '../lib/ligar-copiar-js.js';
 import { conferirSessao, podeVerGestaoNaConta } from '../lib/chatwoot-sessao.js';
 import { contaPedida, contextoDaRequisicao, filtroDeCaixas } from '../lib/conta-da-requisicao.js';
 import { prisma } from '../lib/prisma.js';
@@ -1121,7 +1122,7 @@ export function paginaFunilHandler(_req: Request, res: Response): void {
       PAGINA.replace('__ORIGEM_CW__', `origemDoPai(${JSON.stringify(origem)})`)
         .split('__GUIA_LIGADO__').join(String(guiaDaEtapaLigado()))
         .split('/*__TELAS_CSS__*/').join(TELAS_CSS)
-        .split('/*__TELAS_JS__*/').join(TELAS_JS),
+        .split('/*__TELAS_JS__*/').join(TELAS_JS + COPIAR_NUMERO_JS),
     ),
   );
 }
