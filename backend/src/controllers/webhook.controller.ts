@@ -52,6 +52,7 @@ import { neutralizarMarcasDoSistema, resumoDaLeitura, semAReferencia } from '../
 import { descricaoComReferencia, fonteDaUrl, guardarLeitura } from '../lib/comprovante-lido.js';
 import { ehTranscricaoDeComprovante } from '../lib/pagamento-antecipado.js';
 import { tentarNotaDeVoz } from '../lib/resposta-em-voz.js';
+import { marcarFalaTranscritaDoTurno } from '../agent/idioma-do-audio.js';
 import { depsDaTravaDepoisDoAudio, enviarVozPreparada, prepararVozProtegida, textoFoiPulado } from '../lib/audio-protegido.js';
 import { findUnitBySlug, ensureDefaultUnit } from '../services/units.service.js';
 import { addMessage, upsertConversation } from '../services/conversations.service.js';
@@ -71,7 +72,7 @@ import { listaDoKommo } from '../lib/kommo-webhook-lista.js';
 import { eventoDeConversao } from '../lib/conversao-por-etapa.js';
 import { blocoDaConversaOficial } from '../lib/conversa-oficial.js';
 import { temMidiaSemArquivo } from '../lib/conversa-oficial.js';
-import { audioDoTurnoFoiTranscrito, contarFalhaDoLite, esquecerFalhasDoLite, idsDeAudioNaoLido, liteAudioSemLeitura, midiaNaoLidaLigada } from '../agent/midia-nao-lida.js';
+import { audioDoTurnoFoiTranscrito, contarFalhaDoLite, esquecerFalhasDoLite, idsDeAudioNaoLido, liteAudioSemLeitura, midiaNaoLidaLigada, oQueEleEscreveu } from '../agent/midia-nao-lida.js';
 import { avisarComprovanteComIaPausada, avisarComprovanteDoLiteComIaPausada, entregarAnexosDoTurno, lerAnexosDoTurno, type ComprovanteComIaPausada } from '../lib/anexos-do-turno.js';
 import type { MensagemOficial } from '../services/kommo-talks-normalizar.js';
 import { extrairBotoes } from '../lib/botoes.js';
@@ -1523,10 +1524,14 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
   // transcrição porque o 2º da sequência era descartado (visto em 05/09/2026).
   const audios = (args.audioUrls?.length ? args.audioUrls : audioUrl ? [audioUrl] : []).slice(0, 6);
   let algumAudioFalhou = false;
+  let algumAudioTranscrito = false;
+  // O que ELE digitou neste turno (fora os avisos de mídia do Lite e as marcas): texto digitado em outro idioma continua mandando no idioma da resposta.
+  const digitouNoTurno = oQueEleEscreveu(humanMessage).length > 0;
   let falhaEstrutural = false;
   for (const [i, url] of audios.entries()) {
     try {
       const t = await transcribeAudio(unit, url);
+      if (t.text?.trim()) algumAudioTranscrito = true;
       const transcript = unit.spineBookingRequiresPayment ? neutralizarMarcasDoSistema(t.text || '[áudio sem fala detectada]') : t.text || '[áudio sem fala detectada]';
       humanMessage = humanMessage ? `${humanMessage}\n\n[áudio do cliente]: ${transcript}` : transcript;
       await recorder.step({
@@ -2085,6 +2090,9 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
       limparFalhasDeAudio(chaveDoAudio);
       esquecerFalhasDoLite(chaveDoAudio);
     }
+    // Áudio nunca muda o idioma (Taubaté, 04/12): a fala transcrita em lixo («Pardon, me pasadina.») virou resposta em espanhol, por voz.
+    // O grafo põe o aviso no bloco dinâmico do prompt (agent/idioma-do-audio.ts); a mensagem do paciente segue como ele a mandou.
+    if (!digitouNoTurno && (algumAudioTranscrito || (conversaLida.transcritos?.size ?? 0) > 0)) marcarFalaTranscritaDoTurno(traceId);
     const entradaDoModelo = [blocoOficial, anexosDaRotaOficial.texto, mensagemParaIa, marcaDeAudioLite].filter(Boolean).join('\n\n');
     marcar('anexos');
     const graph = await grafoP; // quase sempre já pronto: montou enquanto a conversa oficial era lida
