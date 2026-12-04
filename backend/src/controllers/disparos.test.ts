@@ -80,7 +80,7 @@ test('o menu do Chatwoot ganha «Disparos» (url /funil/disparos, ícone própri
   assert.doesNotThrow(() => new Function(js));
   assert.ok(js.includes("nome: 'Disparos'") && js.includes("url: '/funil/disparos'") && js.includes("marca: 'data-disparos-menu'"));
   assert.ok(js.includes('ICONES.disparos'));
-  assert.ok(js.includes("nome: 'Robôs'") && js.includes("nome: 'Agente'"), 'as outras telas continuam');
+  assert.ok(js.includes("nome: 'Robôs'") && js.includes("nome: 'Cuidar da Sofia'"), 'as outras telas continuam');
 });
 
 // ── o servidor de verdade, com Chatwoot e banco de mentira ──────────────────────────────────────────────────────

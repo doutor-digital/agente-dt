@@ -97,7 +97,7 @@ test('o menu do Chatwoot ganha «Tarefas» (url /funil/tarefas, ícone próprio)
   assert.doesNotThrow(() => new Function(js));
   assert.ok(js.includes("nome: 'Tarefas'") && js.includes("url: '/funil/tarefas'") && js.includes("marca: 'data-tarefas-menu'"));
   assert.ok(js.includes('ICONES.tarefas'));
-  assert.ok(js.includes("nome: 'Disparos'") && js.includes("nome: 'Robôs'") && js.includes("nome: 'Agente'"), 'as outras telas continuam');
+  assert.ok(js.includes("nome: 'Disparos'") && js.includes("nome: 'Robôs'") && js.includes("nome: 'Cuidar da Sofia'"), 'as outras telas continuam');
 });
 
 test('o kit cria a aba «Tarefas» (Dashboard App da conversa) junto com a do Funil, com ?conta= e sem chave na URL', () => {
