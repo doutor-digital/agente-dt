@@ -154,6 +154,7 @@ import {
 } from './llm-policy.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { guardarStatusDoPrompt } from '../lib/revisora-de-saida-contexto.js';
+import { avisoDeIdiomaDoTurno } from './idioma-do-audio.js';
 import {
   agendamentoDoVinculo,
   blocoDaConsulta,
@@ -908,6 +909,8 @@ export async function buildAgentGraph(
     const fatosDoTurno: { valor?: Record<string, unknown> | null } = {};
 
     let systemMessage: SystemMessage;
+    // Áudio nunca muda o idioma (Taubaté, 04/12): quando o turno traz fala transcrita, o aviso vai no bloco DINÂMICO (o prefixo cacheável não muda).
+    const avisoDeIdioma = avisoDeIdiomaDoTurno(state.traceId || recorder.traceId, unit.personaLanguage);
     // O prompt deste turno em texto: a guarda do nome do profissional (lá embaixo) só deixa sair
     // nome que esteja aqui ou no que as ferramentas devolveram agora.
     let promptDoTurno = '';
@@ -927,7 +930,7 @@ export async function buildAgentGraph(
       systemMessage = new SystemMessage({
         content: [
           { type: 'text', text: cacheable, cache_control: { type: 'ephemeral', ttl: '1h' } },
-          ...(dynamic ? [{ type: 'text', text: dynamic }] : []),
+          ...(dynamic || avisoDeIdioma ? [{ type: 'text', text: [dynamic, avisoDeIdioma].filter(Boolean).join('\n\n') }] : []),
         ],
       } as never);
     } else {
@@ -943,7 +946,7 @@ export async function buildAgentGraph(
         agora: agoraDoTurno,
       });
       promptDoTurno = dynamicPrompt;
-      systemMessage = new SystemMessage(dynamicPrompt);
+      systemMessage = new SystemMessage(avisoDeIdioma ? `${dynamicPrompt}\n\n${avisoDeIdioma}` : dynamicPrompt);
     }
     promptDoTurnoParaNome = promptDoTurno;
     paraValidar.prompt = promptDoTurno;
