@@ -1,5 +1,5 @@
 /**
- * Botão «Pausar Sofia» na conversa (menu.js): desligado por padrão (a unidade que não pediu fica idêntica), parseia, só usa os endpoints da pausa que já existem,
+ * Botão «Pausar a Sofia» na conversa (menu.js): ligado por padrão (só CHATWOOT_BOTAO_PAUSAR=0 desliga), textos para leigas, só usa os endpoints da pausa que já existem,
  * a CORS deixa o menu chamá-los, e o servidor diz se a Sofia do CRM está ligada para a unidade (senão o botão não aparece).
  */
 import { test } from 'node:test';
@@ -18,18 +18,22 @@ const { DO_CATALOGO, FIXAS } = await import('./robos-automacoes.js');
 const AGENTE = 'https://agente.exemplo.test';
 const ORIGEM = JSON.stringify(AGENTE);
 
-test('desligado por padrão: sem CHATWOOT_BOTAO_PAUSAR=1 não entra nada no menu.js (o menu é idêntico ao de antes)', () => {
-  for (const v of [undefined, '', '0', 'true', 'sim']) assert.equal(botaoPausarLigado({ CHATWOOT_BOTAO_PAUSAR: v }), false, String(v));
-  assert.equal(botaoPausarJs(ORIGEM, {}), '');
+test('ligado por padrão: só CHATWOOT_BOTAO_PAUSAR=0 tira o bloco do menu.js; o menu inteiro continua parseando', () => {
+  for (const v of [undefined, '', '1', 'true', 'sim']) assert.equal(botaoPausarLigado({ CHATWOOT_BOTAO_PAUSAR: v }), true, String(v));
+  assert.equal(botaoPausarLigado({ CHATWOOT_BOTAO_PAUSAR: '0' }), false);
+  assert.equal(botaoPausarLigado({ CHATWOOT_BOTAO_PAUSAR: ' 0 ' }), false);
+  assert.equal(botaoPausarJs(ORIGEM, { CHATWOOT_BOTAO_PAUSAR: '0' }), '');
   const antes = process.env.CHATWOOT_BOTAO_PAUSAR;
-  delete process.env.CHATWOOT_BOTAO_PAUSAR;
   try {
-    assert.ok(!montarMenuJs(AGENTE).includes('__botaoPausarDD'));
-    process.env.CHATWOOT_BOTAO_PAUSAR = '1';
+    delete process.env.CHATWOOT_BOTAO_PAUSAR;
     const js = montarMenuJs(AGENTE);
-    assert.ok(js.includes('__botaoPausarDD'), 'com a chave, o bloco entra no menu.js');
+    assert.ok(js.includes('__botaoPausarDD'), 'sem configuração nenhuma, o bloco entra no menu.js');
     assert.doesNotThrow(() => new Function(js), 'o menu.js inteiro continua parseando');
     assert.ok(js.includes(';try{\n(function(){\n  if (window.top !== window || window.__botaoPausarDD)'), 'bloco independente: dentro do próprio try');
+    process.env.CHATWOOT_BOTAO_PAUSAR = '0';
+    const sem = montarMenuJs(AGENTE);
+    assert.ok(!sem.includes('__botaoPausarDD'), 'com =0 o menu volta a ser o de antes');
+    assert.doesNotThrow(() => new Function(sem));
   } finally {
     if (antes === undefined) delete process.env.CHATWOOT_BOTAO_PAUSAR;
     else process.env.CHATWOOT_BOTAO_PAUSAR = antes;
@@ -37,7 +41,7 @@ test('desligado por padrão: sem CHATWOOT_BOTAO_PAUSAR=1 não entra nada no menu
 });
 
 test('o bloco parseia, usa SÓ os endpoints da pausa que já existem, nunca innerHTML, e escreve só com o clique', () => {
-  const js = botaoPausarJs(ORIGEM, { CHATWOOT_BOTAO_PAUSAR: '1' });
+  const js = botaoPausarJs(ORIGEM, {});
   assert.ok(js.length > 500);
   assert.doesNotThrow(() => new Function(js));
   assert.ok(js.includes('var AGENTE = ' + ORIGEM + ','), 'o endereço do servidor entra como JSON');
@@ -46,16 +50,65 @@ test('o bloco parseia, usa SÓ os endpoints da pausa que já existem, nunca inne
   assert.equal((js.match(/innerHTML/g) ?? []).length, 0);
   assert.equal((js.match(/method: 'POST'/g) ?? []).length, 1, 'um único POST, dentro do clique');
   const posPost = js.indexOf("method: 'POST'");
-  assert.ok(js.lastIndexOf('function clicar', posPost) > 0 && js.lastIndexOf('function clicar', posPost) > js.lastIndexOf('function ler', posPost), 'o POST está em clicar()');
-  assert.ok(js.includes("acao: est.pausada ? 'reativar' : 'pausar'"), 'o mesmo botão pausa e reativa');
-  assert.ok(js.includes("'Pausar Sofia'") && js.includes("'Reativar Sofia'"));
-  assert.ok(js.includes('j.sofia !== false'), 'unidade com a Sofia desligada: a barra não aparece');
-  assert.ok(js.includes('r.status === 422') && js.includes('r.status === 401'), 'sem Sofia ou sessão vencida: a barra não aparece e não insiste');
-  assert.ok(js.includes('window.confirm('), 'pausar pergunta antes (passa a conversa para quem clicou)');
-  assert.ok(js.includes('if (j.sofia === false) est.aplicavel = false;'), 'o POST também diz se a Sofia foi desligada');
+  assert.ok(js.lastIndexOf('function executar', posPost) > js.lastIndexOf('function ler', posPost), 'o POST está em executar()');
+  assert.ok(js.includes("acao: queria"), 'o mesmo botão pausa e devolve');
+  assert.ok(js.includes("executar(id, conta, 'pausar')") && js.includes("executar(id, conta, 'reativar')"));
+  assert.ok(js.includes('j.sofia !== false'), 'unidade com a Sofia desligada: a faixa não aparece');
+  assert.ok(js.includes('r.status === 422') && js.includes('r.status === 401'), 'sem Sofia ou sessão vencida: a faixa não aparece e não insiste');
+  assert.ok(js.includes('if (j.sofia === false) { est.aplicavel = false; return; }'), 'o POST também diz se a Sofia foi desligada');
   assert.ok(js.includes('> 90000'), 'releitura a cada 90 s');
   assert.ok(js.includes('wrap.insertBefore(b, wrap.firstChild); // uma vez só'), 'entra uma vez e nunca é reposicionada (o selo usa o mesmo topo)');
   assert.ok(!/[`]|\$\{/.test(js), 'sem crase nem interpolação dentro do String.raw');
+});
+
+test('pausar NUNCA grava no primeiro clique: o botão só abre a pergunta; o POST fica no «Sim, pausar»', () => {
+  const js = botaoPausarJs(ORIGEM, {});
+  assert.ok(js.includes("function(){ est.confirmando = true; agora(); }"), 'o botão «Pausar a Sofia» só abre a pergunta');
+  assert.ok(!js.includes('window.confirm('), 'a pergunta é da própria faixa (os botões dizem «Sim, pausar» / «Não, deixar como está»), não o OK/Cancelar do navegador');
+  const sim = js.indexOf("'Sim, pausar'");
+  assert.ok(sim > 0 && js.indexOf("executar(id, conta, 'pausar')", sim) > sim);
+  assert.equal((js.match(/executar\(id, conta, 'pausar'\)/g) ?? []).length, 1, 'só o «Sim» pausa');
+  assert.ok(js.includes('A Sofia vai parar de responder este paciente e a conversa fica com você. Pausar?'));
+  assert.ok(js.includes("'Não, deixar como está'"));
+});
+
+test('textos para leigas: português simples, quem pausou e desde quando, quando volta, resultado visível e erro sem jargão', () => {
+  const js = botaoPausarJs(ORIGEM, {});
+  for (const t of [
+    '🤖 A Sofia está respondendo este paciente',
+    "'Pausar a Sofia'",
+    '✋ Você está atendendo — a Sofia não responde este paciente',
+    "'Devolver para a Sofia'",
+    'Ela volta sozinha quando você clicar em «Resolver» nesta conversa.',
+    'Pausada porque a clínica respondeu pelo celular',
+    "'Pausada por ' + por",
+    '✓ Pronto! A Sofia parou de responder este paciente. A conversa está com você.',
+    '✓ Pronto! A Sofia voltou a responder este paciente.',
+    'Não consegui pausar agora. Tente de novo ou chame o suporte.',
+    'Não consegui devolver agora. Tente de novo ou chame o suporte.',
+    "'hoje às '",
+    "'ontem às '",
+  ]) assert.ok(js.includes(t), `falta o texto: ${t}`);
+  // o que a pessoa lê não tem jargão (olha só os textos entre aspas simples, não o nome das variáveis nem os comentários)
+  const textos = [...js.matchAll(/'([^'\n]*)'/g)].map((m) => m[1]!).filter((x) => /[a-zà-ú]{4,}.* [a-zà-ú]{3,}/i.test(x) && !x.startsWith('[') && !x.includes('{'));
+  const lido = textos.join(' | ');
+  for (const proibida of [/\bIA\b/, /\bbot\b/i, /etiqueta/i, /webhook/i, /\b4\d\d\b/, /\b5\d\d\b/, /erro/i, /falhou/i, /ia-pausada/i, /\bAPI\b/]) {
+    assert.ok(!proibida.test(lido.replace(/<[^>]*>/g, '')), `jargão na tela: ${proibida} em «${lido}»`);
+  }
+  // a mensagem de falha é sempre a mesma, sem repassar a mensagem técnica do servidor
+  assert.ok(!js.includes('j.error'), 'o texto do servidor nunca vai para a tela');
+  // o servidor releu a conversa: só diz «Pronto» se ela ficou como a pessoa pediu
+  assert.ok(js.includes("!!j.pausada !== (queria === 'pausar')"));
+});
+
+test('cores: verde na ativa, laranja na pausada; botão grande; resposta imediata ao clique (sem o freio de 400 ms) e sem recarregar a página', () => {
+  const js = botaoPausarJs(ORIGEM, {});
+  assert.ok(js.includes('background:#e6f6ea') && js.includes('border-left:6px solid #1b7f45'), 'verde');
+  assert.ok(js.includes('background:#fff1e0') && js.includes('border-left-color:#c2570a'), 'laranja');
+  assert.ok(js.includes('min-height:40px'), 'botão grande para clicar');
+  assert.ok(js.includes('function agora(){'), 'o clique redesenha na hora');
+  assert.ok(!/location\.(reload|href\s*=)/.test(js), 'nunca recarrega a página');
+  assert.ok(js.includes("'[' + BARRA + '=\"pausada\"]'"), 'o seletor do atributo está escrito certo');
 });
 
 test('CORS: o menu (origem do Chatwoot) pode LER e MUDAR a pausa; outra origem e outras rotas seguem fechadas', () => {
@@ -87,7 +140,7 @@ test('só onde há Sofia LIGADA: só no papel e desligada = não (o servidor man
   }
 });
 
-test('a tela de robôs conhece a chave nova e ela está no código', async () => {
+test('a tela de robôs conhece a chave e ela está no código', async () => {
   const f = FIXAS.find((x) => x.variavel === 'CHATWOOT_BOTAO_PAUSAR');
   assert.ok(f, 'fixa do botão');
   assert.ok(DO_CATALOGO && f!.id);
