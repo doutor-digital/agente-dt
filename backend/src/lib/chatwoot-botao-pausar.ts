@@ -217,7 +217,7 @@ const PAUSAR_JS = String.raw`(function(){
     var id = /\/app\/accounts\//.test(location.pathname) ? conversaDaUrl() : null, conta = contaDaUrl(), s = sessao();
     if (!id || !conta || !s) { tirar(); return; }
     var chave = conta + '/' + id;
-    if (est.chave !== chave) { est.chave = chave; est.pronto = false; est.aplicavel = false; est.pausada = false; est.por = null; est.em = null; est.resolvida = false; est.erro = ''; est.aviso = ''; est.confirmando = false; est.retry = 0; tirar(); } // outra conversa: o estado da anterior não vale
+    if (est.chave !== chave) { est.chave = chave; est.pronto = false; est.aplicavel = false; est.pausada = false; est.por = null; est.em = null; est.resolvida = false; est.calada = null; est.erro = ''; est.talvez = false; est.aviso = ''; est.confirmando = false; est.retry = 0; tirar(); } // outra conversa: o estado da anterior não vale
     if (!est.buscando && !est.ocupado && document.visibilityState === 'visible') {
       if (!est.pronto && Date.now() >= est.retry) ler(id, conta, s);
       else if (est.pronto && est.aplicavel && Date.now() - est.ultima > 90000) ler(id, conta, s);
