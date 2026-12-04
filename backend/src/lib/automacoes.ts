@@ -688,6 +688,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/campos-sdr.ts',
   },
   {
+    id: 'roteiro-conversao',
+    chave: 'ROTEIRO_CONVERSAO_SLUGS',
+    nome: 'Sofia segue o roteiro de conversa (valor e horários juntos, poucas perguntas)',
+    oQueFaz:
+      'Entra no prompt um roteiro de sete passos: abertura curta, no máximo duas perguntas de queixa, o valor da consulta SEMPRE junto das duas opções de horário (nunca preço sem horário), objeções (caro, convênio, longe, vou pensar) que voltam aos dois horários, fechamento em uma mensagem e retomada com horário novo. Perguntou o preço, o valor vai na primeira frase. Baseado na comparação com as conversas de Timbó (relatório de 04/12/2026).',
+    pegadinha:
+      'Só muda a ORDEM e o TAMANHO da conversa: o texto não tem número, R$, hora nem endereço (marcadores {valor da unidade}, {horário 1}…), e valor, sinal, convênio, endereço, profissional e regras clínicas seguem vindo das Fontes e do prompt da unidade. Vence a linha «não solte o valor antes da queixa» de prompts de unidade (Taubaté tem) e o «investigar mais» do <conversao>; perde para <conversa_direta>. Vale em clínica (categoria saúde), inclusive no prompt único. Só vale para quem ainda não tem consulta nem é paciente (etapas acolher, qualificar e oferecer); em agendado, pagar, paciente e pós-consulta mandam a etapa e as regras dela. Não grava etapa nem campo. NUNCA liga em Caxias e Petrópolis (recusado em código, mesmo com `*`). Ligue numa unidade, meça agendamentos por conversa por uma semana e só então a próxima.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/roteiro-de-conversa.ts',
+    foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
+  },
+  {
     id: 'pergunta-cidade',
     chave: 'PERGUNTA_CIDADE_SLUGS',
     nome: 'Sofia pergunta a cidade cedo e avisa se é longe',

@@ -71,6 +71,7 @@ import { descreverExpediente, dentroDoExpediente, lerExpediente } from '../lib/e
 import { capturaUnificada } from './captura-unificada.js';
 import { ehSoCumprimento } from '../lib/pediu-para-parar.js';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
+import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
 import { jeitoDaConversa, renderConversaDireta, type JeitoDaConversa } from './conversa-direta.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
@@ -1283,9 +1284,12 @@ export function conduzirDiretoNoRoteiro(texto: string): string {
   return TROCAS_DO_CONDUZIR_DIRETO.reduce((t, [de, para]) => t.split(de).join(para), texto);
 }
 
-/** O bloco <conversa_direta> da unidade (as três chaves lidas aqui; vazio com todas desligadas). */
+/** Os blocos de jeito de conversa da unidade: <roteiro_de_conversa> (chave `roteiro-conversao`) e <conversa_direta> (as três chaves de conversa-direta.ts), esta por último. Vazio com todas desligadas. */
 function renderConversaDiretaDaUnidade(unit: Unit): string {
-  return renderConversaDireta(jeitoDaConversa(unit), { clinica: ehClinicaParaSinalDeAlerta(unit) });
+  const direta = renderConversaDireta(jeitoDaConversa(unit), { clinica: ehClinicaParaSinalDeAlerta(unit) });
+  // Chave `roteiro-conversao` (roteiro-de-conversa.ts): a ordem e o tamanho da conversa, sem nenhum fato novo. Vazio com a chave desligada.
+  // Vem ANTES da conversa direta: o que está por último no prompt pesa mais, e `<conversa_direta>` (decisão do João) vence o roteiro.
+  return [roteiroDeConversaDaUnidade(unit), direta].filter(Boolean).join('\n\n');
 }
 
 function renderConversao(unit: Unit): string {
