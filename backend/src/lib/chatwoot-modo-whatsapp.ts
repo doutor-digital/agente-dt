@@ -14,8 +14,8 @@
  *  - o painel do contato/campos (a 3ª coluna) vira uma GAVETA: fechado por padrão, abre por cima da conversa pelo ícone do próprio Chatwoot; na primeira vez
  *    em que a tela abre, se o Chatwoot lembrava a gaveta aberta, ela é fechada (uma única vez por carregamento);
  *  - atalhos (só computador): Esc fecha a gaveta; Ctrl+Alt+P abre/fecha a gaveta. Botão «ir para o fim» com contador de mensagens novas (um botão no <body>, fora da árvore do Vue).
- *    «Enter envia / Shift+Enter quebra linha» (clica o botão «Enviar» do próprio Chatwoot, e o rótulo vira «Enviar (↵)») é OPÇÃO À PARTE, DESLIGADA por padrão:
- *    `CHATWOOT_MODO_WHATSAPP_ENTER_CONTAS=1,7` (contas já ligadas no modo). Hoje o Enter dessas equipes é nova linha: mensagem pela metade iria ao paciente. Só liga com OK do João.
+ *    Enter envia e Shift+Enter quebra linha (OK do João, 04/12): clica o botão «Enviar» do próprio Chatwoot (nota privada vai como nota), só ≥ 768 px, nunca durante IME,
+ *    com lista aberta (@, /, emoji, variável) ou campo vazio; o rótulo do botão vira «Enviar (↵)». Não mexe na preferência Enter/Ctrl+Enter do perfil.
  *
  * Escritas: NENHUMA em conversa, contato ou etiqueta. A única gravação é a da gaveta (`updateUISettings`): o servidor do Chatwoot TROCA o `ui_settings` inteiro (sem merge),
  * então vai o objeto COMPLETO da pessoa com só `is_contact_sidebar_open` mudado, e só depois de as preferências terem carregado (o getter devolve `{}` antes disso).
@@ -37,17 +37,6 @@ export function modoWhatsappContas(env: NodeJS.ProcessEnv = process.env): number
     .filter((s) => /^[1-9]\d{0,9}$/.test(s))
     .map(Number);
   return [...new Set(ids)].sort((a, b) => a - b);
-}
-
-/** `CHATWOOT_MODO_WHATSAPP_ENTER_CONTAS`: contas (dentro das do modo) em que Enter envia / Shift+Enter quebra linha. Vazia (padrão) = Enter segue como o Chatwoot da pessoa. */
-export function modoWhatsappEnterContas(env: NodeJS.ProcessEnv = process.env): number[] {
-  const ids = String(env.CHATWOOT_MODO_WHATSAPP_ENTER_CONTAS ?? '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s) => /^[1-9]\d{0,9}$/.test(s))
-    .map(Number);
-  const no_modo = new Set(modoWhatsappContas(env));
-  return [...new Set(ids)].filter((i) => no_modo.has(i)).sort((a, b) => a - b);
 }
 
 export const modoWhatsappLigado = (env: NodeJS.ProcessEnv = process.env): boolean => modoWhatsappContas(env).length > 0;
@@ -191,7 +180,7 @@ export const CSS_MODO_WHATSAPP = REGRAS.join('\n');
 // String.raw: o que está aqui é o JavaScript que o navegador recebe. Sem crases nem «${» aqui dentro.
 const MODO_JS = String.raw`(function(){
   if (window.top !== window || window.__modoWhatsappDD) return; window.__modoWhatsappDD = 1;
-  var CONTAS = __CONTAS__, ENTER = __ENTER__, CSS = __CSS__;
+  var CONTAS = __CONTAS__, CSS = __CSS__;
   var ATRIBUTO = 'data-dd-wa', ESTILO = 'data-dd-wa-estilo', SAIDA = 'dd:modo-whatsapp';
   var fechou = false, estava = false, botao = null, vistoAte = 0, conversaVista = null;
 
@@ -205,8 +194,8 @@ const MODO_JS = String.raw`(function(){
   }
   function saiu(){ try { return localStorage.getItem(SAIDA) === 'off'; } catch (e) { return false; } }
   function ligado(){ var c = contaDaUrl(); return c !== null && CONTAS.indexOf(c) >= 0 && !saiu(); }
-  // «Enter envia» é OPÇÃO À PARTE (CHATWOOT_MODO_WHATSAPP_ENTER_CONTAS), desligada por padrão: hoje o Enter dessas equipes é nova linha
-  function enterLigado(){ return ligado() && ENTER.indexOf(contaDaUrl()) >= 0; }
+  // Enter envia e Shift+Enter quebra linha (OK do João, 04/12): vale com o modo ligado na conta, só em tela de computador
+  function enterLigado(){ return ligado() && !!(window.matchMedia && window.matchMedia('(min-width:768px)').matches); }
 
   function garantirEstilo(){
     if (document.querySelector('style[' + ESTILO + ']')) return;
@@ -303,7 +292,7 @@ const MODO_JS = String.raw`(function(){
   }
   // rótulo do botão de enviar sem «CTRL +», já que o Enter envia (só ≥ 768 px, onde o Enter envia)
   function marcarEnviar(){
-    var bs = document.querySelectorAll('.reply-box button[type="submit"]'), desk = enterLigado() && !!(window.matchMedia && window.matchMedia('(min-width:768px)').matches);
+    var bs = document.querySelectorAll('.reply-box button[type="submit"]'), desk = enterLigado();
     for (var i = 0; i < bs.length; i++) {
       var b = bs[i], t = String(b.textContent || '').trim(), novo = desk && /\([^)]*↵[^)]*\)\s*$/.test(t) ? t.replace(/\s*\([^)]*↵[^)]*\)\s*$/, '') + ' (↵)' : null;
       if (novo) { if (b.getAttribute('data-dd-enviar') !== novo) b.setAttribute('data-dd-enviar', novo); }
@@ -353,10 +342,10 @@ const MODO_JS = String.raw`(function(){
   }
   function teclado(e){
     try {
-      if (!ligado() || e.isComposing) return;
+      if (!ligado() || e.isComposing || e.keyCode === 229) return; // 229 = tecla do IME (teclado de celular/asiático): o Enter é dele
       var k = e.key;
       if (k === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        if (enterLigado() && window.matchMedia && window.matchMedia('(min-width:768px)').matches) enviarComEnter(e);
+        if (enterLigado()) enviarComEnter(e);
       } else if (k === 'Escape') { if (gavetaAberta()) gaveta(false); }
       else if (e.ctrlKey && e.altKey && !e.shiftKey && (e.code === 'KeyP' || k === 'p' || k === 'P')) { e.preventDefault(); gaveta(!gavetaAberta()); }
     } catch (x) {}
@@ -392,5 +381,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env): string {
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__ENTER__').join(seguro(modoWhatsappEnterContas(env))).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP));
 }

@@ -12,7 +12,7 @@ process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
 process.env.DATABASE_URL ??= 'postgresql://u:p@localhost:5432/x';
 process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
-const { modoWhatsappJs, modoWhatsappContas, modoWhatsappLigado, modoWhatsappEnterContas, CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
+const { modoWhatsappJs, modoWhatsappContas, modoWhatsappLigado, CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
 const { montarMenuJs } = await import('../controllers/funil.controller.js');
 const { seloSofiaJs } = await import('./chatwoot-selo-sofia.js');
 
@@ -199,7 +199,6 @@ function rodar(codigo: string, n: ReturnType<typeof navegador>) {
   vm.runInNewContext(codigo, n.ctx);
 }
 const JS = modoWhatsappJs({ [CHAVE]: '4,9' });
-const JS_ENTER = modoWhatsappJs({ [CHAVE]: '4,9', CHATWOOT_MODO_WHATSAPP_ENTER_CONTAS: '4' });
 const passar = (n: ReturnType<typeof navegador>) => n.intervalos.forEach((f) => f());
 
 test('conta da lista: liga (atributo no <html> + um <style>); conta fora da lista e página sem conta: nada', () => {
@@ -391,16 +390,16 @@ test('CSS do layout expandido: largura da lista e linhas de 2 linhas só valem S
 
 test('rótulo do botão de enviar: «(CTRL + ↵)» vira «(↵)» só em computador; no celular fica o do Chatwoot; fora do modo some', () => {
   const n = navegador({ path: '/app/accounts/4/conversations/3', botaoEnviar: 'Enviar (CTRL + ↵)' });
-  rodar(JS_ENTER, n);
+  rodar(JS, n);
   assert.equal(n.enviar!.getAttribute('data-dd-enviar'), 'Enviar (↵)');
   const nota = navegador({ path: '/app/accounts/4/conversations/3', botaoEnviar: 'Adicionar nota (⌘ + ↵)' });
-  rodar(JS_ENTER, nota);
+  rodar(JS, nota);
   assert.equal(nota.enviar!.getAttribute('data-dd-enviar'), 'Adicionar nota (↵)');
   const sem = navegador({ path: '/app/accounts/4/conversations/3', botaoEnviar: 'Enviar' });
-  rodar(JS_ENTER, sem);
+  rodar(JS, sem);
   assert.equal(sem.enviar!.hasAttribute('data-dd-enviar'), false, 'rótulo sem atalho: não mexe');
   const cel = navegador({ path: '/app/accounts/4/conversations/3', botaoEnviar: 'Enviar (CTRL + ↵)', larguraTela: 360 });
-  rodar(JS_ENTER, cel);
+  rodar(JS, cel);
   assert.equal(cel.enviar!.hasAttribute('data-dd-enviar'), false, 'celular: o Enter não envia, o rótulo continua verdadeiro');
   n.location.pathname = '/app/accounts/5/conversations/3';
   passar(n);
@@ -417,7 +416,7 @@ function editor(opts: { semCaixa?: boolean; desabilitado?: boolean } = {}) {
 
 test('Enter no editor da resposta clica o botão «Enviar» do Chatwoot (e só ele); Shift+Enter, Ctrl+Enter e celular NÃO mexem; editor vazio não envia', () => {
   const n = navegador({ path: '/app/accounts/4/conversations/3' });
-  rodar(JS_ENTER, n);
+  rodar(JS, n);
   const e = editor();
   const r = n.apertar({ key: 'Enter', target: e.alvo });
   assert.equal(e.enviar.clicks, 1);
@@ -440,19 +439,19 @@ test('Enter no editor da resposta clica o botão «Enviar» do Chatwoot (e só e
 
 test('Enter: celular (< 768 px) e lista de respostas prontas/menções aberta usam o Enter do Chatwoot; conta fora da lista nunca', () => {
   const celular = navegador({ path: '/app/accounts/4/conversations/3', larguraTela: 360 });
-  rodar(JS_ENTER, celular);
+  rodar(JS, celular);
   const e1 = editor();
   assert.equal(celular.apertar({ key: 'Enter', target: e1.alvo }).prevenido, false);
   assert.equal(e1.enviar.clicks, 0);
 
   const lista = navegador({ path: '/app/accounts/4/conversations/3', listaAberta: true });
-  rodar(JS_ENTER, lista);
+  rodar(JS, lista);
   const e2 = editor();
   assert.equal(lista.apertar({ key: 'Enter', target: e2.alvo }).prevenido, false);
   assert.equal(e2.enviar.clicks, 0);
 
   const fora = navegador({ path: '/app/accounts/5/conversations/3' });
-  rodar(JS_ENTER, fora);
+  rodar(JS, fora);
   const e3 = editor();
   assert.equal(fora.apertar({ key: 'Enter', target: e3.alvo }).prevenido, false);
   assert.equal(e3.enviar.clicks, 0);
@@ -537,42 +536,58 @@ test('usuário carregado com preferências realmente vazias ({}): o fechamento n
   assert.equal(JSON.stringify(n.ui), JSON.stringify({ is_contact_sidebar_open: true }));
 });
 
-// ── Enter envia é OPÇÃO À PARTE, desligada por padrão ───────────────────────────────────────────────────────────────────────────
-test('a lista de contas do Enter: separada da do modo, só contas que já estão no modo; vazia (padrão) = desligado', () => {
-  assert.deepEqual(modoWhatsappEnterContas({}), []);
-  assert.deepEqual(modoWhatsappEnterContas({ [CHAVE]: '1,4', CHATWOOT_MODO_WHATSAPP_ENTER_CONTAS: '4,9,x,0' }), [4], '9 não está no modo');
-  assert.deepEqual(modoWhatsappEnterContas({ CHATWOOT_MODO_WHATSAPP_ENTER_CONTAS: '4' }), [], 'sem o modo ligado não há Enter');
-  assert.ok(modoWhatsappJs({ [CHAVE]: '4' }).includes('ENTER = []'));
-});
-
-test('SEM a opção do Enter (padrão): Enter, Ctrl+Enter e Shift+Enter ficam exatamente como o Chatwoot; o rótulo «Enviar (CTRL + ↵)» não muda; só o resto do modo liga', () => {
-  const n = navegador({ path: '/app/accounts/4/conversations/3', botaoEnviar: 'Enviar (CTRL + ↵)' });
+// ── Enter envia (OK do João): proteções ──────────────────────────────────────────────────────────────────────────────────────────
+test('Enter envia com o modo ligado na conta: clica o botão do Chatwoot e o rótulo vira «Enviar (↵)»; a preferência Enter/Ctrl+Enter do perfil NÃO é tocada', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', botaoEnviar: 'Enviar (CTRL + ↵)', uiExtra: { editor_message_key: 'cmd_enter' } });
   rodar(JS, n);
   const e = editor();
-  for (const mod of [{}, { shiftKey: true }, { ctrlKey: true }]) {
-    const r = n.apertar({ key: 'Enter', target: e.alvo, ...mod });
-    assert.equal(r.prevenido, false);
-    assert.equal(r.parou, false);
-  }
-  assert.equal(e.enviar.clicks, 0, 'nada é enviado pelo Enter');
-  assert.equal(n.enviar!.hasAttribute('data-dd-enviar'), false, 'o rótulo continua verdadeiro');
-  assert.equal(n.attrs.get('data-dd-wa'), '1', 'o visual do modo segue ligado');
-  // conta do modo mas fora da lista do Enter: também desligado
-  const outra = navegador({ path: '/app/accounts/9/conversations/3', botaoEnviar: 'Enviar (CTRL + ↵)' });
-  rodar(JS_ENTER, outra); // JS_ENTER liga o Enter só na conta 4
-  const e2 = editor();
-  assert.equal(outra.apertar({ key: 'Enter', target: e2.alvo }).prevenido, false);
-  assert.equal(outra.enviar!.hasAttribute('data-dd-enviar'), false);
+  assert.equal(n.apertar({ key: 'Enter', target: e.alvo }).prevenido, true);
+  assert.equal(e.enviar.clicks, 1);
+  assert.equal(n.enviar!.getAttribute('data-dd-enviar'), 'Enviar (↵)');
+  assert.equal(n.despachos.length, 0, 'nenhuma gravação de preferência');
+  assert.equal(n.ui.editor_message_key, 'cmd_enter');
+});
+
+test('IME: durante a composição (isComposing ou keyCode 229) o Enter NÃO envia nem é engolido', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3' });
+  rodar(JS, n);
+  const e = editor();
+  const a = n.apertar({ key: 'Enter', target: e.alvo, isComposing: true });
+  const b = n.apertar({ key: 'Process', keyCode: 229, target: e.alvo });
+  const c = n.apertar({ key: 'Enter', keyCode: 229, target: e.alvo });
+  for (const r of [a, b, c]) { assert.equal(r.prevenido, false); assert.equal(r.parou, false); }
+  assert.equal(e.enviar.clicks, 0);
+});
+
+test('nota privada também envia com Enter, pelo MESMO botão do Chatwoot (que decide se vai como nota); nunca um segundo caminho de envio', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', botaoEnviar: 'Adicionar nota (CTRL + ↵)' });
+  rodar(JS, n);
+  const e = editor();
+  n.apertar({ key: 'Enter', target: e.alvo });
+  assert.equal(e.enviar.clicks, 1);
+  assert.equal(n.enviar!.getAttribute('data-dd-enviar'), 'Adicionar nota (↵)');
+  assert.ok(!/\/api\/|\.send\(|submit\(\)|requestSubmit|dispatchEvent|new KeyboardEvent/.test(JS), 'só o clique no botão; nenhum envio próprio nem tecla sintética');
+});
+
+test('foco no campo de busca da lista aberta (respostas prontas, menção, variável) ou em botão (emoji): o Enter não é do modo', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3' });
+  rodar(JS, n);
+  const e = editor();
+  const campoDaLista = { closest: (sel: string) => (sel === '.ProseMirror' ? null : null) }; // <input> do popup: fora do editor
+  const botaoEmoji = { closest: () => null };
+  assert.equal(n.apertar({ key: 'Enter', target: campoDaLista }).prevenido, false);
+  assert.equal(n.apertar({ key: 'Enter', target: botaoEmoji }).prevenido, false);
+  assert.equal(e.enviar.clicks, 0);
 });
 
 test('lista aberta (respostas prontas, menção, emoji): o Enter é dela, mesmo com a opção do Enter ligada; lista escondida não bloqueia', () => {
   const aberta = navegador({ path: '/app/accounts/4/conversations/3', listaAberta: true });
-  rodar(JS_ENTER, aberta);
+  rodar(JS, aberta);
   const e1 = editor();
   assert.equal(aberta.apertar({ key: 'Enter', target: e1.alvo }).prevenido, false);
   assert.equal(e1.enviar.clicks, 0);
   const fechada = navegador({ path: '/app/accounts/4/conversations/3' });
-  rodar(JS_ENTER, fechada);
+  rodar(JS, fechada);
   const e2 = editor();
   assert.equal(fechada.apertar({ key: 'Enter', target: e2.alvo }).prevenido, true);
   assert.equal(e2.enviar.clicks, 1);
