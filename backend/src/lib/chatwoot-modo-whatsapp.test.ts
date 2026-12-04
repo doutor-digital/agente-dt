@@ -114,7 +114,7 @@ class No {
 }
 function navegador(opts: {
   path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
-  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean;
+  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean; janelaAberta?: boolean;
 }) {
   const attrs = new Map<string, string>();
   const estilos: Array<{ textContent: string; attrs: Map<string, string> }> = [];
@@ -170,6 +170,7 @@ function navegador(opts: {
     },
     querySelectorAll: (sel: string) => {
       if (sel === '.message-bubble-container[data-message-id]') return containers;
+      if (sel === '[role="listbox"],[role="dialog"],[role="menu"],[aria-modal="true"],dialog[open]') return opts.janelaAberta ? [{ getClientRects: () => [1], closest: () => null }] : [];
       if (sel === '[role="listbox"]') return opts.listaAberta ? [{ getClientRects: () => [1] }] : [{ getClientRects: () => [] }];
       if (sel === '.reply-box button[type="submit"]') return enviar ? [enviar] : [];
       if (sel === '[data-dd-dia],[data-dd-hora],[data-dd-enviar],[data-dd-m]') return [...containers, ...containers.map((c) => c.props['time'] as No), ...(enviar ? [enviar] : [])].filter((e) => e.hasAttribute('data-dd-dia') || e.hasAttribute('data-dd-hora') || e.hasAttribute('data-dd-enviar') || e.hasAttribute('data-dd-m'));
@@ -418,9 +419,9 @@ test('rótulo do botão de enviar: «(CTRL + ↵)» vira «(↵)» só em comput
 });
 
 // ── atalhos ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-function editor(opts: { semCaixa?: boolean; desabilitado?: boolean } = {}) {
+function editor(opts: { semCaixa?: boolean; desabilitado?: boolean; semBotao?: boolean } = {}) {
   const enviar = new No('button'); enviar.disabled = opts.desabilitado ?? false;
-  const caixa = new No('div', { 'button[type="submit"]': enviar });
+  const caixa = new No('div', opts.semBotao ? {} : { 'button[type="submit"]': enviar });
   const pm = { closest: (sel: string) => (sel === '.ProseMirror' ? pm : sel === '.reply-box' ? (opts.semCaixa ? null : caixa) : null) };
   return { alvo: pm, enviar };
 }
@@ -602,6 +603,67 @@ test('lista aberta (respostas prontas, menção, emoji): o Enter é dela, mesmo 
   const e2 = editor();
   assert.equal(fechada.apertar({ key: 'Enter', target: e2.alvo }).prevenido, true);
   assert.equal(e2.enviar.clicks, 1);
+});
+
+test('Copiloto aberto (sem botão «Enviar» type=submit): o Enter NÃO é engolido nem prevenido, segue para o Chatwoot; falha aberto', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3' });
+  rodar(JS, n);
+  const e = editor({ semBotao: true });
+  const r = n.apertar({ key: 'Enter', target: e.alvo });
+  assert.equal(r.prevenido, false, 'sem botão não há o que clicar: o Enter fica com quem o trata');
+  assert.equal(r.parou, false);
+  assert.equal(e.enviar.clicks, 0);
+  // com botão desabilitado (campo vazio) o Enter segue sendo contido, como antes
+  const v = editor({ desabilitado: true });
+  assert.equal(n.apertar({ key: 'Enter', target: v.alvo }).prevenido, true);
+  assert.equal(v.enviar.clicks, 0);
+});
+
+test('Esc: só fecha a gaveta se não houver outra coisa aberta por cima (lista, menu, janela); a gaveta sozinha fecha', () => {
+  const com = navegador({ path: '/app/accounts/4/conversations/3', janelaAberta: true });
+  rodar(JS, com);
+  com.ui.is_contact_sidebar_open = true; // a gaveta está aberta de verdade
+  com.apertar({ key: 'Escape' });
+  assert.equal(com.despachos.length, 0, 'janela aberta: o Esc é dela');
+  assert.equal(com.ui.is_contact_sidebar_open, true);
+  const sem = navegador({ path: '/app/accounts/4/conversations/3' });
+  rodar(JS, sem);
+  sem.apertar({ key: 'p', code: 'KeyP', ctrlKey: true, altKey: true });
+  assert.equal(sem.ui.is_contact_sidebar_open, true);
+  sem.apertar({ key: 'Escape' });
+  assert.equal(sem.ui.is_contact_sidebar_open, false);
+});
+
+test('conta fora da lista (ou ?modo=padrao): a gaveta nunca grava preferência, nem pela passada, nem por Esc, nem por Ctrl+Alt+P', () => {
+  const fora = navegador({ path: '/app/accounts/5/conversations/3', abertaNoChatwoot: true });
+  rodar(JS, fora);
+  fora.intervalos.forEach((f) => f());
+  fora.apertar({ key: 'Escape' });
+  fora.apertar({ key: 'p', code: 'KeyP', ctrlKey: true, altKey: true });
+  assert.equal(fora.despachos.length, 0);
+  assert.equal(fora.ui.is_contact_sidebar_open, true, 'a preferência da pessoa ficou como estava');
+  const saiu = navegador({ path: '/app/accounts/4/conversations/3', abertaNoChatwoot: true, storage: { 'dd:modo-whatsapp': 'off' } });
+  rodar(JS, saiu);
+  saiu.intervalos.forEach((f) => f());
+  saiu.apertar({ key: 'Escape' });
+  assert.equal(saiu.despachos.length, 0);
+});
+
+test('selo «Sofia atendendo»: a regra da linha de 72 px não o apaga (fundo roxo, faixa de 5 px e etiqueta na faixa de cima) e a de passar o mouse não zera o fundo', () => {
+  const selo = seloSofiaJs();
+  assert.ok(selo.includes('#7C3AED') && selo.includes('rgba(124,58,237,.10)'), 'as cores do selo são as que repetimos aqui');
+  const regras = CSS_MODO_WHATSAPP.split('\n');
+  const das = (frag: string) => regras.filter((l) => l.includes('[data-dd-sofia]') && l.includes(frag));
+  assert.equal(das('background-image:linear-gradient(rgba(124,58,237,.10)').length, 1, 'fundo roxo leve refeito');
+  assert.equal(das('box-shadow:inset 5px 0 0 #7C3AED').length, 1, 'faixa lateral refeita');
+  assert.equal(das('::after{top:0;left:76px}').length, 1, 'etiqueta na linha de 72 px: topo, alinhada ao nome (a 76 px)');
+  assert.equal(das('>div:nth-child(2){justify-content:flex-end').length, 1, 'o texto da linha desce para não ficar por baixo da etiqueta');
+  // todas começam pela mesma especificidade da linha (ou maior): ganham da regra `background:transparent` / `padding:0`
+  for (const l of [...das('background-image'), ...das('::after')]) assert.ok(l.startsWith('html[data-dd-wa]:not([data-dd-wa-exp]) .conversations-list .conversation[data-dd-sofia]'), l.slice(0, 100));
+  assert.ok(CSS_MODO_WHATSAPP.includes('>div:nth-child(2)>div.absolute~div{display:none}'), 'a linha de etiquetas não estoura as 72 px (some da vista, fica no DOM para o selo)');
+  // o hover/ativo troca só a COR de fundo (o atalho `background` zeraria o fundo roxo)
+  const hover = regras.find((l) => l.includes(':hover') && l.includes('.conversations-list .conversation'));
+  assert.ok(hover && hover.includes('background-color:var(--dd-wa-hover)!important') && !/[{;]background:/.test(hover), hover);
 });
 
 // ── custo: formatadores em cache e nada refeito sem mudança ─────────────────────────────────────────────────────────────────────

@@ -4,7 +4,7 @@
  * Por quê: as secretárias vivem no WhatsApp Web e acham o Kommo poluído (3 colunas). Aqui o Chatwoot fica com SÓ 2 colunas, no formato que elas já conhecem:
  *   lista de conversas à esquerda + a conversa à direita. Medidas e cores vêm de `tokens.json` (engenharia reversa só de ESTRUTURA e estilos computados, sem ler
  *   conversa, nome ou foto). NÃO entram aqui: código, CSS ou JS deles, ícones SVG, papel de parede, logo, o nome na tela, sons nem o arquivo da fonte deles
- *   (usamos a mesma pilha de fontes em texto: Roboto se a máquina tiver, senão Helvetica/Arial).
+ *   (só a pilha de fontes do sistema, em texto: Helvetica Neue/Helvetica/Arial; nenhum arquivo de fonte é servido).
  *
  * O que muda (só VISUAL e atalhos; tudo é CSS escopado em `html[data-dd-wa]`):
  *  - a barra lateral vira um trilho fino só de ícones (64 px) e abre por cima ao passar o mouse/teclado; no celular (< 768 px) segue o menu do próprio Chatwoot;
@@ -107,7 +107,12 @@ const REGRAS: string[] = [
   `${R} .conversations-list{padding-top:8px}`,
   `${LINHA}{height:72px;margin:0 10px 4px;padding:0;border:0!important;border-radius:12px;align-items:stretch;background:transparent;max-width:none}`,
   `${LINHA}::before{display:none}`,
-  `${LINHA}:hover,${LINHA}.active{background:var(--dd-wa-hover)!important}`,
+  // selo «Sofia atendendo» (chatwoot-selo-sofia, ligado por padrão): a regra da linha acima ganha dele por especificidade, então ele é refeito aqui para a linha de 72 px:
+  // fundo roxo leve + faixa de 5 px na esquerda; a etiqueta (::after) fica na faixa de cima, na altura do nome, e o texto da linha desce para não ficar por baixo dela
+  `${LINHA}[data-dd-sofia]{background-image:linear-gradient(rgba(124,58,237,.10),rgba(124,58,237,.10));box-shadow:inset 5px 0 0 #7C3AED}`,
+  `${LINHA}[data-dd-sofia]::after{top:0;left:76px}`,
+  `${LINHA}[data-dd-sofia]>div:nth-child(2){justify-content:flex-end;padding-bottom:6px;box-sizing:border-box}`,
+  `${LINHA}:hover,${LINHA}.active{background-color:var(--dd-wa-hover)!important}`,
   `${LINHA}>div:first-child{width:76px;flex:0 0 76px;height:72px;display:flex;align-items:center;justify-content:center;padding:0 15px 0 13px}`,
   `${LINHA}>div:first-child>span{margin:0}`,
   `${LINHA} [class*="group/avatar"],${LINHA} [class*="group/avatar"]>span{border-radius:9999px!important}`,
@@ -115,6 +120,8 @@ const REGRAS: string[] = [
   `${LINHA} [class*="group/avatar"]>span{width:48px!important;height:48px!important;font-size:18px!important}`,
   `${LINHA}>div:nth-child(2){padding:0 15px 0 0;display:flex;flex-direction:column;justify-content:center;height:72px}`,
   `${LINHA}>div:nth-child(2)>div:first-child{display:none}`,
+  // as pílulas de etiqueta (3ª linha do cartão) não cabem nas 72 px: ficam só no DOM (o selo da Sofia as lê de lá); a pessoa as vê na conversa e no painel do contato
+  `${LINHA}>div:nth-child(2)>div.absolute~div{display:none}`,
   `${LINHA} h4.conversation--user{flex:0 0 auto;height:24px;margin:0;padding:0 56px 0 0;font-size:16px;line-height:24px;font-weight:400;color:var(--dd-wa-texto);text-transform:none}`,
   `${LINHA} h4.conversation--user+div{flex:0 0 auto;margin:0;padding:0 28px 0 0;height:20px;line-height:20px;font-size:14px;font-weight:400;color:var(--dd-wa-texto2)}`,
   `${LINHA} h4.conversation--user+div span{font-weight:400}`,
@@ -218,7 +225,7 @@ const MODO_JS = String.raw`(function(){
   }
   // a ÚNICA escrita do bloco: a mesma ação do botão da gaveta do próprio Chatwoot. O servidor TROCA o ui_settings inteiro (sem merge), por isso vai o objeto
   // COMPLETO da pessoa com só a chave da gaveta mudada — igual ao que o próprio Chatwoot manda.
-  function gaveta(aberta){ var s = loja(), ui = uiPronto(); if (s && ui) s.dispatch('updateUISettings', { uiSettings: Object.assign({}, ui, { is_contact_sidebar_open: aberta }) }); }
+  function gaveta(aberta){ if (!ligado()) return; var s = loja(), ui = uiPronto(); if (s && ui) s.dispatch('updateUISettings', { uiSettings: Object.assign({}, ui, { is_contact_sidebar_open: aberta }) }); }
   // a gaveta do contato começa FECHADA: se o Chatwoot lembrava «aberta», fecha uma vez. Espera as preferências carregarem de verdade.
   function fecharGaveta(){
     if (fechou) return;
@@ -329,7 +336,7 @@ const MODO_JS = String.raw`(function(){
     botao.hidden = longe <= 240;
   }
 
-  // ── atalhos (só computador): Esc fecha a gaveta; Ctrl+Alt+P alterna a gaveta; Enter envia pelo botão «Enviar» do Chatwoot SÓ na opção à parte ──
+  // ── atalhos (só computador): Esc fecha a gaveta; Ctrl+Alt+P alterna a gaveta; Enter envia pelo botão «Enviar» do Chatwoot (com o modo ligado, ≥ 768 px) ──
   function enviarComEnter(e){
     var t = e.target, ed = t && t.closest && t.closest('.ProseMirror'), caixa = ed && ed.closest('.reply-box');
     if (!caixa) return;
@@ -337,8 +344,19 @@ const MODO_JS = String.raw`(function(){
     var ls = document.querySelectorAll('[role="listbox"]');
     for (var i = 0; i < ls.length; i++) if (ls[i].getClientRects && ls[i].getClientRects().length > 0) return;
     var enviar = caixa.querySelector('button[type="submit"]');
+    if (!enviar) return; // sem botão «Enviar» (ex.: Copiloto aberto): o Enter segue para o Chatwoot, nada é engolido
     e.preventDefault(); e.stopImmediatePropagation();
-    if (enviar && !enviar.disabled) enviar.click();
+    if (!enviar.disabled) enviar.click();
+  }
+  // Esc é de quem estiver aberto por cima (lista, menu, janela): só fecha a gaveta se não houver nada mais aberto e visível fora dela
+  function algoAberto(){
+    var q = document.querySelectorAll('[role="listbox"],[role="dialog"],[role="menu"],[aria-modal="true"],dialog[open]');
+    for (var i = 0; i < q.length; i++) {
+      var el = q[i]; if (!el.getClientRects || el.getClientRects().length === 0) continue;
+      if (el.closest && el.closest('.conversation-details-wrap~div')) continue; // a própria gaveta não conta
+      return true;
+    }
+    return false;
   }
   function teclado(e){
     try {
@@ -346,7 +364,7 @@ const MODO_JS = String.raw`(function(){
       var k = e.key;
       if (k === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
         if (enterLigado()) enviarComEnter(e);
-      } else if (k === 'Escape') { if (gavetaAberta()) gaveta(false); }
+      } else if (k === 'Escape') { if (gavetaAberta() && !algoAberto()) gaveta(false); }
       else if (e.ctrlKey && e.altKey && !e.shiftKey && (e.code === 'KeyP' || k === 'p' || k === 'P')) { e.preventDefault(); gaveta(!gavetaAberta()); }
     } catch (x) {}
   }
