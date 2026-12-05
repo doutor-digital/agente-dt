@@ -59,7 +59,8 @@ test('o bloco parseia, usa SÓ os endpoints da pausa que já existem, nunca inne
   assert.ok(js.includes('est.retry = Date.now() + 120000'), 'erro passageiro: nova tentativa em 2 min');
   assert.ok(js.includes('if (j.sofia === false) { est.aplicavel = false; return; }'), 'o POST também diz se a Sofia foi desligada');
   assert.ok(js.includes('> 90000'), 'só relê quando já passaram 90 s da última leitura');
-  assert.ok(js.includes('wrap.insertBefore(b, wrap.firstChild); // uma vez só'), 'entra uma vez e nunca é reposicionada (o selo usa o mesmo topo)');
+  assert.ok(js.includes('wrap.insertBefore(b, cab.nextSibling); // uma vez só'), 'entra uma vez, DEPOIS do cabeçalho de verdade (nunca como 1º filho), e nunca é reposicionada');
+  assert.ok(!js.includes('wrap.firstChild'), 'nada de inserir como 1º filho: o modo WhatsApp dá estilo de cabeçalho ao 1º filho da conversa');
   assert.ok(!/[`]|\$\{/.test(js), 'sem crase nem interpolação dentro do String.raw');
 });
 
@@ -127,7 +128,7 @@ test('conversa já resolvida: a faixa não promete que a Sofia volta ao clicar e
   }
 });
 
-test('a faixa verde só vale quando a Sofia responderia de verdade: calada = faixa cinza com o motivo em português simples e SEM «Pausar»', () => {
+test('a faixa verde só vale quando a Sofia responderia de verdade: calada = faixa cinza com o motivo em português simples (e SEM «Pausar» quando o motivo é de regra viva)', () => {
   const js = botaoPausarJs(ORIGEM, {});
   for (const t of [
     'A Sofia não responde este paciente: ele já está em tratamento — a equipe atende.',
@@ -150,16 +151,16 @@ test('a faixa verde só vale quando a Sofia responderia de verdade: calada = fai
   // grupo e contato interno: nenhuma faixa
   assert.ok(js.includes("est.calada.motivo === 'grupo' || est.calada.motivo === 'interno'") && js.includes('j.sofia !== false && !semFaixa'), 'grupo/interno: sem faixa');
   assert.ok(js.includes('if (semFaixa && j.pausada) { est.calada = null; semFaixa = false; }'), 'grupo/interno já pausado à mão: a faixa laranja fica (dá para devolver)');
-  // só a ramificação «ativa» (verde) tem o botão «Pausar a Sofia»; a calada só pode ter «Devolver»
+  // «Pausar a Sofia» só na faixa verde e na cinza por DECISÃO GRAVADA (`desde`: Kommo, franquia, teto); a cinza por regra viva só pode ter «Devolver» (o comportamento está no teste de DOM abaixo)
   const iCalada = js.indexOf('} else if (est.calada) {');
   const iPausada = js.indexOf('} else if (est.pausada) {', iCalada);
   const blocoCalada = js.slice(iCalada, iPausada);
-  assert.ok(!blocoCalada.includes("'Pausar a Sofia'") && !blocoCalada.includes("est.confirmando = true"), 'calada não oferece Pausar');
+  assert.ok(blocoCalada.includes('} else if (est.calada.desde) {') && blocoCalada.includes("'Pausar a Sofia'"), 'cinza por decisão gravada oferece Pausar');
   assert.ok(blocoCalada.includes("'Devolver para a Sofia'"), 'pausada à mão E calada: dá para devolver');
   const iAtiva = js.indexOf("titulo = '🤖 A Sofia está respondendo este paciente';");
   assert.ok(iAtiva > iPausada, 'o texto verde só existe no último ramo (sem calada e sem pausa)');
   assert.ok(js.includes('est.calada = j && j.calada && typeof j.calada.motivo'), 'lê `calada` do GET');
-  assert.ok(js.includes('if (est.pausada || est.calada) est.confirmando = false;'), 'se a Sofia ficou calada com a pergunta aberta, a pergunta some');
+  assert.ok(js.includes('if (est.pausada || (est.calada && !est.calada.desde)) est.confirmando = false;'), 'se a Sofia ficou calada por regra viva com a pergunta aberta, a pergunta some (a calada por decisão gravada ainda pode ser pausada)');
   // nenhum jargão nos textos novos
   const lido = [...js.matchAll(/'([^'\n]*)'/g)].map((m) => m[1]!).filter((x) => /(a equipe atende|Sofia)/.test(x)).join(' | ');
   for (const proibida of [/\bIA\b/, /\bbot\b/i, /etiqueta/i, /webhook/i, /servidor/i, /\b[45]\d\d\b/, /ia-pausada/i, /\bAPI\b/]) assert.ok(!proibida.test(lido), `jargão na tela: ${proibida}`);
@@ -234,4 +235,173 @@ test('a tela de robôs conhece a chave e ela está no código', async () => {
   const f = FIXAS.find((x) => x.variavel === 'CHATWOOT_BOTAO_PAUSAR');
   assert.ok(f, 'fixa do botão');
   assert.ok(DO_CATALOGO && f!.id);
+});
+
+// ── um DOM mínimo para rodar a faixa de verdade (sem jsdom): só o que o bloco usa ─────────────────────────────────────────────────────────
+const vm = await import('node:vm');
+
+class No {
+  filhos: No[] = [];
+  pai: No | null = null;
+  attrs = new Map<string, string>();
+  className = '';
+  textContent = '';
+  [k: string]: unknown;
+  constructor(public tag: string, classe = '') {
+    this.className = classe;
+  }
+  get firstChild() { return this.filhos[0] ?? null; }
+  get firstElementChild() { return this.filhos[0] ?? null; }
+  get nextSibling(): No | null { return this.pai?.filhos[this.pai.filhos.indexOf(this) + 1] ?? null; }
+  get nextElementSibling(): No | null { return this.nextSibling; }
+  setAttribute(k: string, v: string) { this.attrs.set(k, String(v)); }
+  getAttribute(k: string) { return this.attrs.get(k) ?? null; }
+  hasAttribute(k: string) { return this.attrs.has(k); }
+  appendChild(n: No) { return this.insertBefore(n, null); }
+  insertBefore(n: No, ref: No | null) {
+    n.remove();
+    const i = ref ? this.filhos.indexOf(ref) : -1;
+    if (i < 0) this.filhos.push(n); else this.filhos.splice(i, 0, n);
+    n.pai = this;
+    return n;
+  }
+  removeChild(n: No) { n.remove(); return n; }
+  remove() { if (this.pai) this.pai.filhos.splice(this.pai.filhos.indexOf(this), 1); this.pai = null; }
+  casa(sel: string): boolean {
+    const m = sel.match(/^(\w+)?(?:\.([\w-]+))?(?:\[([\w-]+)\])?$/);
+    if (!m) return false;
+    return (!m[1] || this.tag === m[1]) && (!m[2] || this.className.split(' ').includes(m[2])) && (!m[3] || this.attrs.has(m[3]));
+  }
+  querySelector(sel: string): No | null {
+    const filho = sel.match(/^:scope > (.+)$/);
+    if (filho) return this.filhos.find((f) => f.casa(filho[1]!)) ?? null;
+    for (const f of this.filhos) {
+      if (f.casa(sel)) return f;
+      const d = f.querySelector(sel);
+      if (d) return d;
+    }
+    return null;
+  }
+  todos(): No[] { return this.filhos.flatMap((f) => [f, ...f.todos()]); }
+}
+
+/** a conversa aberta no Chatwoot: coluna `.conversation-details-wrap` com o cabeçalho de verdade e o painel de mensagens */
+function conversaAberta(antes: No[] = []) {
+  const raiz = new No('html');
+  const wrap = new No('div', 'conversation-details-wrap');
+  const cabecalho = new No('div', 'cabecalho-de-verdade');
+  const painel = new No('div', 'conversation-panel');
+  for (const n of [...antes, cabecalho, painel]) wrap.appendChild(n);
+  raiz.appendChild(wrap);
+  return { raiz, wrap, cabecalho, painel };
+}
+
+/** roda o bloco da faixa contra essa tela e o estado que o servidor devolveria; devolve a faixa desenhada */
+async function rodarFaixa(tela: ReturnType<typeof conversaAberta>, estado: Record<string, unknown>, aoClicar?: (faixa: No) => void): Promise<No | null> {
+  const timers: Array<() => void> = [];
+  const doc = {
+    cookie: 'cw_d_session_info=' + encodeURIComponent(JSON.stringify({ 'access-token': 'a', client: 'c', uid: 'u' })),
+    visibilityState: 'visible',
+    documentElement: tela.raiz,
+    head: new No('head'),
+    addEventListener() {},
+    createElement: (t: string) => new No(t),
+    querySelector: (sel: string) => (sel.startsWith('style[') ? doc.head.querySelector(sel) : tela.raiz.querySelector(sel)),
+  };
+  const ctx: Record<string, unknown> = {
+    document: doc,
+    location: { pathname: '/app/accounts/1/conversations/31' },
+    fetch: async () => ({ ok: true, status: 200, json: async () => estado }),
+    MutationObserver: class { observe() {} },
+    setTimeout: (f: () => void) => timers.push(f),
+    clearTimeout() {},
+    setInterval() {},
+    Date, JSON, Promise, Error, Number, String, Array, Object, Math,
+  };
+  ctx.window = ctx;
+  ctx.top = ctx;
+  vm.runInNewContext(botaoPausarJs(ORIGEM, {}), ctx);
+  const passada = async () => {
+    const f = timers.splice(0);
+    for (const t of f) t();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  };
+  await passada(); // lê o servidor
+  await passada(); // desenha
+  await passada();
+  const faixa = tela.wrap.querySelector(':scope > [data-dd-pausar]');
+  if (faixa && aoClicar) {
+    aoClicar(faixa);
+    await passada();
+  }
+  return tela.wrap.querySelector(':scope > [data-dd-pausar]');
+}
+const botoesDa = (faixa: No) => faixa.todos().filter((n) => n.tag === 'button').map((b) => b.textContent);
+
+test('MODO WHATSAPP × faixa: com o modo ligado o seletor do cabeçalho NÃO casa com a faixa (ela entra depois do cabeçalho de verdade) e o cabeçalho segue sendo o 1º filho', async () => {
+  const antes = process.env.CHATWOOT_MODO_WHATSAPP_CONTAS;
+  let menu: string;
+  try {
+    process.env.CHATWOOT_MODO_WHATSAPP_CONTAS = '1,2';
+    menu = montarMenuJs(AGENTE);
+  } finally {
+    if (antes === undefined) delete process.env.CHATWOOT_MODO_WHATSAPP_CONTAS;
+    else process.env.CHATWOOT_MODO_WHATSAPP_CONTAS = antes;
+  }
+  assert.ok(menu.includes('data-dd-wa'), 'o modo WhatsApp está no menu.js desta rodada');
+  assert.ok(menu.includes(botaoPausarJs(ORIGEM, {})), 'o bloco da faixa que o teste roda é o mesmo que vai no menu.js');
+  // o seletor de cabeçalho do modo, como está na main (se o modo passar a mirar o cabeçalho de outro jeito, a checagem estrutural abaixo continua valendo)
+  const SELETOR_DO_CABECALHO = '.conversation-details-wrap>div:first-child:not(:last-child)';
+  assert.ok(menu.includes(SELETOR_DO_CABECALHO), 'o modo ainda mira o cabeçalho como 1º filho (se isto falhar o modo mudou de forma: revise este teste; a checagem estrutural abaixo vale para qualquer seletor por posição)');
+  const casaComOCabecalhoDoModo = (n: No) => n.tag === 'div' && n.pai!.className.split(' ').includes('conversation-details-wrap') && n.pai!.filhos[0] === n && n.pai!.filhos.length > 1;
+  // só com o selo da Sofia no topo também: o cabeçalho de verdade é o primeiro filho que não é uma barra nossa
+  for (const barraDoSelo of [false, true]) {
+    const selo = new No('div');
+    selo.setAttribute('data-dd-sofia-barra', '1');
+    const tela = conversaAberta(barraDoSelo ? [selo] : []);
+    const faixa = await rodarFaixa(tela, { pausada: false, sofia: true, calada: null });
+    assert.ok(faixa, 'a faixa foi desenhada');
+    assert.equal(faixa!.getAttribute('data-dd-pausar'), 'ativa');
+    const ordem = tela.wrap.filhos.map((f) => (f === faixa ? 'faixa' : f === tela.cabecalho ? 'cabecalho' : f === tela.painel ? 'painel' : 'selo'));
+    assert.deepEqual(ordem, barraDoSelo ? ['selo', 'cabecalho', 'faixa', 'painel'] : ['cabecalho', 'faixa', 'painel']);
+    if (!barraDoSelo) {
+      assert.equal(tela.wrap.filhos[0], tela.cabecalho, 'o cabeçalho de verdade continua sendo o 1º filho da conversa (é a ele que o modo dá o estilo de 64 px)');
+      assert.equal(casaComOCabecalhoDoModo(faixa!), false, 'o seletor de cabeçalho do modo não casa com a faixa');
+      assert.equal(casaComOCabecalhoDoModo(tela.cabecalho), true, 'e casa com o cabeçalho de verdade');
+    } else {
+      assert.notEqual(tela.wrap.filhos[0], faixa, 'com o selo no topo a faixa também não é o 1º filho');
+    }
+  }
+  // a faixa nunca fica como 1º filho nem quando o Chatwoot ainda não desenhou o cabeçalho: espera
+  const vazia = conversaAberta();
+  vazia.wrap.filhos.splice(0).forEach((f) => (f.pai = null));
+  assert.equal(await rodarFaixa(vazia, { pausada: false, sofia: true, calada: null }), null, 'coluna sem cabeçalho: a faixa espera em vez de entrar como 1º filho');
+  assert.equal(vazia.wrap.filhos.length, 0);
+});
+
+test('faixa CINZA por decisão GRAVADA (Kommo, franquia, teto) oferece «Pausar a Sofia»; por regra viva (tratamento, equipe, clínica pausada) não; o clique só abre a pergunta', async () => {
+  const desde = new Date(Date.now() - 3600_000).toISOString();
+  for (const motivo of ['kommo', 'kommo-indisponivel', 'teto', 'franquia']) {
+    const tela = conversaAberta();
+    const faixa = await rodarFaixa(tela, { pausada: false, sofia: true, calada: { motivo, ate: null, desde } });
+    assert.equal(faixa!.getAttribute('data-dd-pausar'), 'calada', motivo);
+    assert.deepEqual(botoesDa(faixa!), ['Pausar a Sofia'], motivo);
+  }
+  for (const motivo of ['em-tratamento', 'esperando-humano', 'pausa-da-clinica', 'fora-do-horario', 'sem-telefone', 'sem-unidade']) {
+    const tela = conversaAberta();
+    const faixa = await rodarFaixa(tela, { pausada: false, sofia: true, calada: { motivo, ate: null } });
+    assert.equal(faixa!.getAttribute('data-dd-pausar'), 'calada', motivo);
+    assert.deepEqual(botoesDa(faixa!), [], `${motivo}: não há o que pausar`);
+  }
+  // o clique abre a pergunta (não grava) e a pergunta NÃO some por a faixa ser cinza
+  const tela = conversaAberta();
+  const depois = await rodarFaixa(tela, { pausada: false, sofia: true, calada: { motivo: 'kommo', ate: null, desde } }, (faixa) => {
+    const b = faixa.todos().find((n) => n.tag === 'button' && n.textContent === 'Pausar a Sofia')!;
+    (b.onclick as () => void)();
+  });
+  assert.equal(depois!.getAttribute('data-dd-pausar'), 'confirmar');
+  assert.deepEqual(botoesDa(depois!), ['Sim, pausar', 'Não, deixar como está']);
+  // já pausada à mão E calada por decisão gravada: «Devolver», não «Pausar»
+  const pausada = await rodarFaixa(conversaAberta(), { pausada: true, por: 'Maria', sofia: true, calada: { motivo: 'kommo', ate: null, desde } });
+  assert.deepEqual(botoesDa(pausada!), ['Devolver para a Sofia']);
 });

@@ -57,8 +57,6 @@ export interface PortaDeLeitura {
   conversa(id: number): Promise<{ lida: ConversaLida; caixa: number | null; /** a conversa como o Chatwoot mandou (para quem precisa de mais campos sem ler de novo) */ bruta: unknown }>;
   /** As mensagens da conversa (payload cru do Chatwoot). */
   mensagens(id: number): Promise<unknown>;
-  /** Só a página mais recente das mensagens (UMA chamada), para quem só precisa saber a hora da última fala. */
-  ultimasMensagens(id: number): Promise<unknown>;
   /** Os ids das caixas que ELA vê. */
   caixas(): Promise<number[]>;
 }
@@ -75,9 +73,6 @@ export function leituraComLogin(c: ContextoChatwoot, sessao: SessaoChatwoot): Po
       if (!lida) throw Object.assign(new Error('conversa não encontrada'), { status: 404 });
       const caixa = Number(raw?.inbox_id);
       return { lida, caixa: Number.isInteger(caixa) && caixa > 0 ? caixa : null, bruta: raw };
-    },
-    async ultimasMensagens(id) {
-      return chamar(c, 'GET', `conversations/${id}/messages`, { sessao, query: {} });
     },
     // O Chatwoot devolve as 20 mais recentes por vez; `before` pede as anteriores a uma mensagem. Até 2 páginas (40), para a
     // queixa, a cidade e o horário que o paciente deu no começo não ficarem de fora numa conversa longa.
@@ -473,7 +468,7 @@ async function conversaDaAtendente(req: Request, res: Response, idBruto: unknown
     return null;
   }
   // `lida` e `bruta` vêm da MESMA leitura que achou a caixa: o estado da pausa e o «a Sofia responde aqui?» não leem a conversa de novo
-  return { a, conversa, slug, lida, bruta, leitura, porta: portaDaPausaDoChatwoot(a.c, a.sessao) };
+  return { a, conversa, slug, lida, bruta, porta: portaDaPausaDoChatwoot(a.c, a.sessao) };
 }
 
 /** A Sofia (IA do CRM) está LIGADA para esta unidade? O botão «Pausar Sofia» da conversa só aparece com ela (o painel ignora o campo). «Só no papel» NÃO conta: ela não responde, então pausar não faz sentido (e reatribuiria a conversa à toa). */

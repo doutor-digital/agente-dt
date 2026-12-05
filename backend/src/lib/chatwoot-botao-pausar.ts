@@ -18,14 +18,15 @@
  *
  * A faixa VERDE só aparece quando nada do que o CRM enxerga cala a Sofia (cartão ativo no Kommo, Kommo fora do ar, limite do dia e tratamento na franquia vêm da última decisão gravada da Sofia; a faixa nunca chama o Kommo). O servidor manda `calada` (chatwoot-sofia-responde.ts: as mesmas regras da própria Sofia):
  * paciente em tratamento, conversa passada para a equipe, clínica pausada, fora do horário dela, sem telefone... Aí a faixa fica CINZA, diz o motivo em português
- * simples e não oferece «Pausar» (não há o que pausar); grupo e contato interno ficam sem faixa.
+ * simples e não oferece «Pausar» (não há o que pausar); grupo e contato interno ficam sem faixa. Exceção: a cinza por DECISÃO GRAVADA (Kommo, franquia, teto: vem de uma rodada passada
+ * e pode já ter acabado) oferece «Pausar a Sofia», para a equipe não responder junto com ela quando o paciente escrever de novo.
  *
  * Só aparece onde há Sofia: o servidor responde 422 para conversa de caixa sem IA (histórico, API de treinamento) e `sofia: false` para unidade com a
  * Sofia do CRM desligada (`chatwoot-ia`), e aí a faixa não é criada. Conta sem nenhuma caixa de IA nunca vê nada. Só visual no navegador: nada é gravado sem o clique.
  *
  * Chave: LIGADO por padrão (decisão do João, 04/12/2026); `CHATWOOT_BOTAO_PAUSAR=0` tira o bloco do `menu.js` (vale em até 5 min, o cache do navegador).
  * Bloco INDEPENDENTE dentro do `menu.js` (`;try{ … }catch(e){}`): se falhar ao executar, o menu, a assistente, o guia e o selo seguem. O nó entra uma vez
- * (nunca é reposicionado: o selo da Sofia também usa o topo da conversa e as duas barras não brigam por lugar).
+ * DEPOIS do cabeçalho de verdade da conversa (nunca como 1º filho: o «modo WhatsApp» dá estilo de cabeçalho ao 1º filho `div` da coluna) e nunca é reposicionado.
  */
 
 export const botaoPausarLigado = (env: NodeJS.ProcessEnv = process.env): boolean => String(env.CHATWOOT_BOTAO_PAUSAR ?? '').trim() !== '0';
@@ -175,11 +176,17 @@ const PAUSAR_JS = String.raw`(function(){
     if (!wrap) { tirar(); return; }
     var b = wrap.querySelector(':scope > [' + BARRA + ']');
     if (!b) {
+      // a faixa entra DEPOIS do cabeçalho de verdade da conversa, nunca como 1º filho: o «modo WhatsApp» (chatwoot-modo-whatsapp.ts) dá estilo de cabeçalho (64 px, fundo da lista) ao 1º filho div
+      // da coluna da conversa, e a faixa herdaria isso (cor perdida, conteúdo vazando) e tiraria o estilo do cabeçalho real. As barras do selo da Sofia também ficam de fora: o cabeçalho é o primeiro filho que não é nosso.
+      var cab = wrap.firstElementChild;
+      while (cab && (cab.hasAttribute(BARRA) || cab.hasAttribute('data-dd-sofia-barra'))) cab = cab.nextElementSibling;
+      if (!cab) return; // o Chatwoot ainda não desenhou o cabeçalho: na próxima passada
       tirar();
       b = document.createElement('div'); b.setAttribute('role', 'status'); b.setAttribute('aria-live', 'polite');
-      wrap.insertBefore(b, wrap.firstChild); // uma vez só: nunca é reposicionado (o selo da Sofia também usa o topo)
+      wrap.insertBefore(b, cab.nextSibling); // uma vez só: nunca é reposicionada
     }
-    if (est.pausada || est.calada) est.confirmando = false; // alguém já pausou (outra pessoa, ou o celular), ou a Sofia ficou calada por outro motivo: não pergunta mais
+    // alguém já pausou (outra pessoa, ou o celular), ou a Sofia ficou calada por uma regra que a faixa vê ao vivo: não pergunta mais. Calada por DECISÃO GRAVADA (desde: Kommo, franquia, teto) ainda pode ser pausada à mão
+    if (est.pausada || (est.calada && !est.calada.desde)) est.confirmando = false;
     var modo = est.confirmando ? 'confirmar' : est.calada ? 'calada' : est.pausada ? 'pausada' : 'ativa';
     var titulo, sub = '', subClasse = '', botoes = [];
     var vivo = Date.now() < est.avisoAte;
@@ -187,13 +194,15 @@ const PAUSAR_JS = String.raw`(function(){
       titulo = 'A Sofia vai parar de responder este paciente e a conversa fica com você. Pausar?';
       botoes = [botao('dd-laranja', 'Sim, pausar', '', function(){ executar(id, conta, 'pausar'); }, id, conta), botao('dd-neutro', 'Não, deixar como está', '', function(){ est.confirmando = false; agora(); }, id, conta)];
     } else if (est.calada) {
-      // a Sofia não responderia de qualquer jeito: faixa neutra com o motivo e SEM «Pausar» (não há o que pausar). Se a conversa também foi pausada à mão, dá para devolver
+      // a Sofia não responderia de qualquer jeito: faixa neutra com o motivo. Motivo que a faixa vê ao vivo (tratamento, equipe, clínica pausada...): SEM «Pausar» (não há o que pausar). Se a conversa também foi pausada à mão, dá para devolver
       titulo = textoDaCalada(est.calada);
       if (est.pausada) {
         sub = detalhePausadaEmCalada();
         botoes = [botao('dd-verde', est.ocupado ? 'Aguarde…' : 'Devolver para a Sofia', 'Tira a pausa desta conversa; a Sofia só volta a responder quando o motivo acima acabar', function(){ executar(id, conta, 'reativar'); }, id, conta)];
       } else if (est.calada.desde) {
-        var qd = quando(est.calada.desde); if (qd) sub = 'Última verificação da Sofia: ' + qd + '. Quando o paciente escrever de novo, ela confere outra vez.';
+        // motivo de uma DECISÃO GRAVADA (Kommo, franquia, teto): é de uma rodada passada e pode ter acabado; se o paciente escrever, a Sofia confere outra vez e pode responder junto com a equipe. «Pausar a Sofia» garante que só a equipe responde
+        var qd = quando(est.calada.desde); sub = (qd ? 'Última verificação da Sofia: ' + qd + '. ' : '') + 'Quando o paciente escrever de novo, ela confere outra vez. Se for responder você, clique em «Pausar a Sofia» para ela não responder junto.';
+        botoes = [botao('dd-laranja', est.ocupado ? 'Aguarde…' : 'Pausar a Sofia', 'A Sofia para de responder este paciente e a conversa fica com você', function(){ est.confirmando = true; agora(); }, id, conta)];
       }
     } else if (est.pausada) {
       titulo = '✋ Você está atendendo — a Sofia não responde este paciente';
