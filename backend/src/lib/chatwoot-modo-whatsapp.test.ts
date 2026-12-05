@@ -106,16 +106,17 @@ class No {
   focos = 0;
   disabled = false;
   children: No[] = [];
+  parentNode: No | null = null;
   nextElementSibling: { tagName: string } | null = null;
   constructor(public tag = 'div', public props: Record<string, unknown> = {}) {}
   focus() { this.focos++; }
   getBoundingClientRect() { return { right: 64, top: 200, height: 40 }; }
-  insertBefore(e: No, ref: No | null) { const i = ref ? this.filhos.indexOf(ref) : -1; if (i < 0) this.filhos.push(e); else this.filhos.splice(i, 0, e); return e; }
+  insertBefore(e: No, ref: No | null) { const i = ref ? this.filhos.indexOf(ref) : -1; e.parentNode?.filhos.splice(e.parentNode.filhos.indexOf(e), 1); e.parentNode = this; if (i < 0) this.filhos.push(e); else this.filhos.splice(i, 0, e); return e; }
   setAttribute(k: string, v: string) { this.attrs.set(k, v); }
   getAttribute(k: string) { return this.attrs.get(k) ?? null; }
   hasAttribute(k: string) { return this.attrs.has(k); }
   removeAttribute(k: string) { this.attrs.delete(k); }
-  appendChild(e: No) { this.filhos.push(e); return e; }
+  appendChild(e: No) { this.filhos.push(e); e.parentNode = this; return e; }
   get firstChild() { return this.filhos[0] ?? null; }
   addEventListener(t: string, f: (e?: unknown) => void) { (this.escutas[t] ??= []).push(f); }
   click() { this.clicks++; (this.escutas.click ?? []).forEach((f) => f()); }
@@ -162,6 +163,7 @@ function navegador(opts: {
   const painel = opts.painel ? Object.assign(new No('ul'), { ...opts.painel, getBoundingClientRect: () => ({ right: 900, bottom: 560 }), scrollTo: (o: { top: number }) => { painelScrollTo.push(o.top); } }) : null;
   const painelScrollTo: number[] = [];
   const body = new No('body');
+  let barraNo: No | null = opts.barra ? new No('aside') : null; // a barra do Chatwoot (o ☰ vira o 1º filho dela)
   const enviar = opts.botaoEnviar ? Object.assign(new No('button'), { textContent: opts.botaoEnviar }) : null;
   const escutasDoc: Record<string, Array<(e: unknown) => void>> = {};
   const document = {
@@ -175,7 +177,7 @@ function navegador(opts: {
     querySelector: (sel: string) => {
       if (sel.startsWith('style[')) return estilos[0] ?? null;
       if (sel === '.conversation-panel') return painel;
-      if (sel === BARRA) return opts.barra ? new No('aside') : null;
+      if (sel === BARRA) return barraNo;
       return null;
     },
     querySelectorAll: (sel: string) => {
@@ -213,13 +215,13 @@ function navegador(opts: {
   };
   // teclado: devolve o que o evento fez
   const apertar = (e: Record<string, unknown>) => {
-    const r = { prevenido: false, parou: false };
-    const ev = { isComposing: false, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, ...e, preventDefault: () => { r.prevenido = true; }, stopImmediatePropagation: () => { r.parou = true; } };
+    const r = { prevenido: false, parou: false, propagou: true };
+    const ev = { isComposing: false, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, ...e, preventDefault: () => { r.prevenido = true; }, stopImmediatePropagation: () => { r.parou = true; }, stopPropagation: () => { r.propagou = false; } };
     (escutasDoc.keydown ?? []).forEach((f) => f(ev));
     return r;
   };
   const disparar = (tipo: string, ev: Record<string, unknown>) => void (escutasDoc[tipo] ?? []).forEach((f) => f(ev));
-  return { disparar, enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
+  return { get barraNo() { return barraNo; }, trocarBarra: () => { barraNo = new No('aside'); return barraNo; }, disparar, enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
 }
 function rodar(codigo: string, n: ReturnType<typeof navegador>) {
   vm.runInNewContext(codigo, n.ctx);
@@ -712,7 +714,7 @@ function itemDaBarra(nome: string, titulo = nome, grupo = false): No {
 }
 /** Alvo de evento de mentira: `closest(seletor)` devolve o que o mapa disser. */
 const alvoDe = (mapa: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ closest: (sel: string) => mapa[sel] ?? null, ...extra });
-const achar = (n: ReturnType<typeof navegador>, atributo: string) => n.body.filhos.find((f) => f.hasAttribute(atributo)) ?? null;
+const achar = (n: ReturnType<typeof navegador>, atributo: string) => [...n.body.filhos, ...(n.barraNo?.filhos ?? [])].find((f) => f.hasAttribute(atributo)) ?? null;
 function comBarra(extra: Partial<Parameters<typeof navegador>[0]> = {}) {
   const itens = [itemDaBarra('☀️ Hoje', 'Contatos'), itemDaBarra('Conversas', 'Conversas', true), itemDaBarra('Tarefas')];
   const n = navegador({ path: '/app/accounts/4/conversations/3', barra: true, itens, ...extra });
@@ -720,18 +722,22 @@ function comBarra(extra: Partial<Parameters<typeof navegador>[0]> = {}) {
   return { n, itens, hoje: itens[0]!, conversas: itens[1]!, tarefas: itens[2]!, btn: achar(n, 'data-dd-wa-menu-btn')!, aberto: () => n.attrs.has(MENU) };
 }
 
-test('o ☰ nasce no <body> antes de tudo (1º no Tab), é um botão com «Abrir menu» e aria-expanded; só com a barra do Chatwoot na tela', () => {
+test('o ☰ nasce como 1º filho da PRÓPRIA barra do Chatwoot (1º no Tab, sem vão, acompanha o aviso de versão), é um botão com «Abrir menu» e aria-expanded; só com a barra na tela', () => {
   const { n, btn } = comBarra();
   assert.ok(btn, 'o botão existe');
   assert.equal(btn.tag, 'button');
   assert.equal(btn.getAttribute('aria-label'), 'Abrir menu');
   assert.equal(btn.getAttribute('aria-expanded'), 'false');
   assert.equal(btn.hidden, false, 'em computador aparece');
-  assert.equal(n.body.filhos[0], btn, 'antes do #app: primeiro na ordem do Tab');
-  assert.ok(achar(n, 'data-dd-wa-scrim'), 'a camada que escurece o resto também existe (vazia até abrir)');
-  assert.equal(n.body.filhos.filter((f) => f.hasAttribute('data-dd-wa-menu-btn')).length, 1);
+  assert.equal(n.barraNo!.filhos[0], btn, 'o 1º filho da barra: primeiro na ordem do Tab, no fluxo (não fixo na tela)');
+  assert.equal(n.body.filhos.some((f) => f.hasAttribute('data-dd-wa-menu-btn')), false, 'não fica solto no <body>');
+  assert.ok(achar(n, 'data-dd-wa-scrim'), 'a camada que escurece o resto existe no <body> (vazia até abrir)');
   passar(n); passar(n);
-  assert.equal(n.body.filhos.filter((f) => f.hasAttribute('data-dd-wa-menu-btn')).length, 1, 'nunca duplica');
+  assert.equal(n.barraNo!.filhos.filter((f) => f.hasAttribute('data-dd-wa-menu-btn')).length, 1, 'nunca duplica');
+  // o Vue refez a barra (nó novo): o ☰ volta para ela na passada seguinte, o mesmo botão
+  const nova = n.trocarBarra();
+  passar(n);
+  assert.equal(nova.filhos[0], btn, 'o ☰ acompanha a barra nova');
   const semBarra = navegador({ path: '/app/accounts/4/conversations/3' }); // login, tela sem menu
   rodar(JS, semBarra);
   assert.equal(achar(semBarra, 'data-dd-wa-menu-btn'), null);
@@ -897,12 +903,12 @@ test('CSS da barra: NENHUMA regra abre a barra por :hover nem :focus-within (só
     if (l.includes('width:224px')) assert.ok(l.startsWith('html[data-dd-wa][data-dd-wa-menu] aside:has(~main){'), `a barra de 224 px só com o atributo do ☰: ${l.slice(0, 100)}`);
   }
   const aberta = linhas.find((l) => l.includes('width:224px'))!;
-  assert.ok(aberta.includes('z-index:70') && aberta.includes('box-shadow:') && aberta.includes('border-width:0 1px 0 0!important') && aberta.includes('margin-right:-160px'), 'por cima da lista: sombra, borda clara e a coluna segue com 64 px');
+  assert.ok(/z-index:\d{10};/.test(aberta) && aberta.includes('box-shadow:') && aberta.includes('border-width:0 1px 0 0!important') && aberta.includes('margin-right:-160px'), 'por cima da lista: sombra, borda clara e a coluna segue com 64 px');
   const trilho = linhas.filter((l) => l.startsWith('html[data-dd-wa]:not([data-dd-wa-menu]) aside:has(~main)'));
   assert.ok(trilho.length >= 8, 'as regras do trilho valem só com a barra fechada');
-  // a camada escura: só aparece com a barra aberta e cobre a tela, abaixo da barra (65 < 70)
+  // a camada escura: só aparece com a barra aberta e cobre a tela, abaixo da barra (a ordem exata é conferida no teste de z-index)
   const camada = linhas.filter((l) => l.includes('[data-dd-wa-scrim]'));
-  assert.ok(camada.some((l) => l.includes('position:fixed;inset:0;z-index:65;background:rgba(0,0,0,')));
+  assert.ok(camada.some((l) => /position:fixed;inset:0;z-index:\d{10};background:rgba\(0,0,0,/.test(l)));
   assert.ok(camada.some((l) => l.startsWith('html[data-dd-wa][data-dd-wa-menu] [data-dd-wa-scrim]{display:block}')));
   // o ☰ e a camada não existem no celular: escondidos fora do @media de 768 px
   const fora = CSS_MODO_WHATSAPP.slice(CSS_MODO_WHATSAPP.indexOf('}\n@media (min-width:1300px)'));
@@ -910,7 +916,7 @@ test('CSS da barra: NENHUMA regra abre a barra por :hover nem :focus-within (só
   const dentro = CSS_MODO_WHATSAPP.slice(0, CSS_MODO_WHATSAPP.indexOf('}\n@media (min-width:1300px)'));
   assert.ok(dentro.includes('[data-dd-wa-menu-btn]:not([hidden]){display:block}'));
   // foco visível no trilho (o foco não abre mais a barra, então o anel tem de aparecer)
-  assert.ok(CSS_MODO_WHATSAPP.includes('nav a:focus-visible{outline:2px solid var(--dd-wa-verde)'));
+  assert.ok(CSS_MODO_WHATSAPP.includes('nav a:focus-visible{outline:2px solid var(--dd-wa-foco)'));
   // sem imagem nem ícone de terceiros no ☰: as 3 barras são gradientes
   assert.ok(!/url\(|<svg/i.test(camada.join('')));
 });
@@ -947,4 +953,97 @@ test('CABEÇALHO: o seletor casa com o cabeçalho real (o que tem .actions--cont
   // mesmo com o selo E a faixa de pausa por cima, as faixas mantêm o estilo delas: nenhuma regra do modo as alcança
   const regras = CSS_MODO_WHATSAPP.split('\n').filter((l) => l.includes('.conversation-details-wrap>div'));
   for (const l of regras) assert.ok(!/first-child(?!:not|\))/.test(l.replace(/>div:only-child>div:first-child/g, '')), `regra escolhe filho por posição: ${l.slice(0, 120)}`);
+});
+
+// ── a barra aberta fica POR CIMA das telas do menu.js (Hoje, Funil, Tarefas…); foco, Esc e dica ──────────────────────────────────────────────────────────────────────────────────
+test('Z-INDEX: barra aberta, camada, ☰ (dentro da barra) e dica ficam ACIMA da tela do menu.js — o valor dela é LIDO do código do funil.controller, nunca fixado aqui', () => {
+  const fonte = readFileSync(new URL('../controllers/funil.controller.ts', import.meta.url), 'utf8');
+  const linha = fonte.split('\n').find((l) => l.includes('cam.style.cssText') && l.includes('position:fixed'))!;
+  assert.ok(linha, 'a tela do menu.js continua sendo criada com cam.style.cssText');
+  const tela = Number(/z-index:(\d+)/.exec(linha)![1]);
+  assert.ok(tela > 1_000_000_000, `a tela do menu.js está num z-index altíssimo (${tela})`);
+  // as outras camadas altas do menu.js (assistente, aviso de domínio) também ficam abaixo da barra aberta
+  const altos = [...fonte.matchAll(/z-index:(\d{9,10})/g)].map((m) => Number(m[1]));
+  const z = (re: RegExp) => Number(re.exec(CSS_MODO_WHATSAPP)![1]);
+  const barra = z(/html\[data-dd-wa\]\[data-dd-wa-menu\] aside:has\(~main\)\{[^}]*z-index:(\d+)/);
+  const camada = z(/\[data-dd-wa-scrim\]\{position:fixed;inset:0;z-index:(\d+)/);
+  const dica = z(/\[data-dd-wa-dica\]\{position:fixed;z-index:(\d+)/);
+  for (const [nome, v] of [['barra aberta', barra], ['camada', camada], ['dica', dica]] as const) {
+    assert.ok(v > tela, `${nome} (${v}) tem de ficar ACIMA da tela do menu.js (${tela})`);
+    assert.ok(v <= 2147483647, `${nome} passa do teto do navegador`);
+    for (const a of altos) assert.ok(v > a, `${nome} (${v}) acima de ${a}`);
+  }
+  assert.ok(camada < barra && barra < dica, 'camada < barra < dica');
+  // o ☰ mora dentro da barra (herda o z-index dela): nada de ☰ fixo na tela
+  const btn = CSS_MODO_WHATSAPP.split('\n').find((l) => l.includes('>[data-dd-wa-menu-btn]{'))!;
+  assert.ok(btn && !btn.includes('position:fixed'), 'o ☰ está no fluxo da barra');
+  assert.ok(!/\[data-dd-wa-menu-btn\]\{position:fixed/.test(CSS_MODO_WHATSAPP));
+});
+
+test('com a barra aberta, o foco que SAI dela (Tab além do último item) a fecha; foco que fica dentro, ou que não vai a lugar nenhum, não', () => {
+  const { n, btn, aberto } = comBarra();
+  const abrir = () => n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  abrir();
+  n.disparar('focusout', { target: alvoDe({}), relatedTarget: alvoDe({ [BARRA]: {} }) });
+  assert.equal(aberto(), true, 'foco que anda dentro da barra');
+  n.disparar('focusout', { target: alvoDe({}), relatedTarget: null });
+  assert.equal(aberto(), true, 'sem destino (clicou na camada): quem fecha é o clique');
+  n.disparar('focusout', { target: alvoDe({ [BARRA]: {} }), relatedTarget: alvoDe({}) });
+  assert.equal(aberto(), false, 'foco foi para fora da barra');
+  assert.equal(btn.getAttribute('aria-expanded'), 'false');
+  // barra fechada: foco fora não faz nada
+  n.disparar('focusout', { target: alvoDe({}), relatedTarget: alvoDe({}) });
+  assert.equal(aberto(), false);
+});
+
+test('Esc esconde a dica (WCAG 1.4.13) e, com a barra aberta, NÃO deixa o Esc chegar à tela do menu.js (que fecharia a tela junto)', () => {
+  const { n, btn, tarefas, aberto } = comBarra();
+  n.disparar('mouseover', { target: alvoDe({ [ITEM]: tarefas }) });
+  const dica = achar(n, 'data-dd-wa-dica')!;
+  assert.equal(dica.hidden, false);
+  const r = n.apertar({ key: 'Escape' });
+  assert.equal(dica.hidden, true, 'a dica some com o Esc');
+  assert.equal(r.propagou, true, 'sem barra aberta o Esc segue para quem for (tela do menu.js, gaveta)');
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  assert.equal(aberto(), true);
+  const r2 = n.apertar({ key: 'Escape' });
+  assert.equal(aberto(), false);
+  assert.equal(r2.propagou, false, 'o Esc que fechou a barra para aí: a tela «Hoje», «Funil»… por baixo continua aberta');
+});
+
+test('o nome do ícone é o do rótulo, sem o contador de não lidas que mora ao lado; title novo escrito pelo Vue substitui o guardado', () => {
+  const a = itemDaBarra('Caixa de Entrada', 'Caixa de Entrada');
+  const rotulo = a.children[1]!;
+  const nome = new No('span'); nome.textContent = 'Caixa de Entrada';
+  const contador = new No('span'); contador.textContent = '12';
+  rotulo.textContent = 'Caixa de Entrada12';
+  rotulo.props['span'] = nome;
+  rotulo.querySelector = (sel: string) => (sel === 'span' ? nome : null);
+  const { n } = comBarra({ itens: [a] });
+  void contador;
+  assert.equal(a.getAttribute('data-dd-wa-nome'), 'Caixa de Entrada', 'sem o «12»');
+  assert.equal(a.getAttribute('aria-label'), 'Caixa de Entrada');
+  n.disparar('mouseover', { target: alvoDe({ [ITEM]: a }) });
+  assert.equal(achar(n, 'data-dd-wa-dica')!.textContent, 'Caixa de Entrada');
+  // o Vue escreve outro title: o guardado acompanha (ao sair do modo volta o ATUAL, não o velho)
+  a.setAttribute('title', 'Caixa (novo)');
+  passar(n);
+  assert.equal(a.hasAttribute('title'), false);
+  n.location.pathname = '/app/accounts/5/conversations/3';
+  passar(n);
+  assert.equal(a.getAttribute('title'), 'Caixa (novo)');
+});
+
+test('anel de foco com contraste ≥ 3:1 (WCAG 1.4.11) contra o trilho, nos dois temas', () => {
+  const v = (re: RegExp, de = CSS_MODO_WHATSAPP) => re.exec(de)![1]!;
+  const lum = (hex: string) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!; };
+  const razao = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05); };
+  const claro = CSS_MODO_WHATSAPP.split('\n').find((l) => l.startsWith('html[data-dd-wa]{--dd-wa-verde'))!;
+  const escuro = CSS_MODO_WHATSAPP.split('\n').find((l) => l.startsWith('html[data-dd-wa] body.dark{'))!;
+  assert.ok(razao(v(/--dd-wa-foco:(#[0-9A-Fa-f]{6})/, claro), v(/--dd-wa-trilho:(#[0-9A-Fa-f]{6})/, claro)) >= 3, 'tema claro');
+  assert.ok(razao(v(/--dd-wa-foco:(#[0-9A-Fa-f]{6})/, escuro), v(/--dd-wa-trilho:(#[0-9A-Fa-f]{6})/, escuro)) >= 3, 'tema escuro');
+  // e também contra o azul-marinho do menu da instância (#0B122B), que fica sob o trilho em qualquer tema
+  assert.ok(razao(v(/--dd-wa-foco:(#[0-9A-Fa-f]{6})/, claro), '#0B122B') >= 3);
+  assert.ok(razao(v(/--dd-wa-foco:(#[0-9A-Fa-f]{6})/, escuro), '#0B122B') >= 3);
+  assert.ok(!/outline:2px solid var\(--dd-wa-verde\)/.test(CSS_MODO_WHATSAPP), 'nenhum anel usa o verde de marca (2,75:1 no claro)');
 });
