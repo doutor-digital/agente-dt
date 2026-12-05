@@ -52,6 +52,35 @@ test('a chave aceita «2,1» (rollout: conta 2 primeiro, a 1 depois): liga as du
   }
 });
 
+test('menu da esquerda aberto = painel flutuante: acima da lista (z-index), fundo sólido, anel + sombra, só abre por mouse ou foco de TECLADO (não fica preso depois do clique)', () => {
+  const regras = CSS_MODO_WHATSAPP.split('\n');
+  const base = regras.find((l) => l.startsWith('html[data-dd-wa] aside:has(~main){width:64px'));
+  const aberta = regras.find((l) => l.startsWith('html[data-dd-wa] aside:has(~main):hover,'));
+  assert.ok(base && aberta);
+  assert.ok(/background:var\(--dd-wa-trilho\)!important/.test(base), 'fundo sólido (variável sem transparência)');
+  assert.ok(/--dd-wa-trilho:#[0-9A-Fa-f]{6}[;}]/.test(CSS_MODO_WHATSAPP), 'o trilho é cor opaca de 6 dígitos no claro e no escuro');
+  assert.equal([...CSS_MODO_WHATSAPP.matchAll(/--dd-wa-trilho:#[0-9A-Fa-f]{6}[;}]/g)].length, 2);
+  const z = (l: string) => Number(/z-index:(\d+)/.exec(l)?.[1]);
+  assert.ok(z(aberta!) > z(base!), 'aberto fica acima do estado recolhido');
+  assert.ok(z(aberta!) > 55, 'e acima do botão «ir para o fim» (55); a gaveta do contato é 60 e fica do outro lado');
+  assert.ok(aberta!.includes('box-shadow:var(--dd-wa-flutua)') && aberta!.includes('border-radius:0 16px 16px 0'), 'anel + sombra separam da lista');
+  assert.equal([...CSS_MODO_WHATSAPP.matchAll(/--dd-wa-flutua:0 0 0 1px [^;]+;|--dd-wa-flutua:0 0 0 1px [^}]+\}/g)].length, 2, 'sombra definida nos dois temas');
+  assert.ok(aberta!.includes('width:224px!important') && aberta!.includes('margin-right:-160px'), 'a lista não se mexe: a coluna do menu cresce com margem negativa');
+  assert.ok(aberta!.includes('transition-delay:.12s'), 'abrir tem um respiro (mouse só passando pelo trilho não abre)');
+  // «:focus-within» deixava o menu aberto depois de um CLIQUE do mouse (o foco fica no botão); só o foco de teclado abre
+  assert.ok(!CSS_MODO_WHATSAPP.includes(':focus-within'));
+  assert.ok(aberta!.includes(':has(:focus-visible)'));
+  assert.ok(CSS_MODO_WHATSAPP.includes('aside:has(~main):not(:hover):not(:has(:focus-visible)) nav a{'), 'o estado recolhido usa a mesma condição');
+});
+
+test('menu azul-marinho do DASHBOARD_SCRIPTS (classe `dark` na própria <aside>, mesmo no tema claro): o ícone fica claro, não cinza-escuro sobre azul-marinho', () => {
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa] aside:has(~main).dark nav a svg,html[data-dd-wa] aside:has(~main).dark nav a [class*="i-lucide"]{color:rgba(255,255,255,.74)}'));
+  assert.ok(CSS_MODO_WHATSAPP.includes('aside:has(~main).dark nav a.bg-n-alpha-2 svg'), 'o item ativo fica branco');
+  // a regra do tema comum (ícone escuro) continua para o menu sem `.dark`, e a do `.dark` vem DEPOIS dela
+  const i = CSS_MODO_WHATSAPP.indexOf('nav a svg,html[data-dd-wa] aside:has(~main) nav a [class*="i-lucide"]{color:var(--dd-wa-texto2)}');
+  assert.ok(i >= 0 && i < CSS_MODO_WHATSAPP.indexOf('aside:has(~main).dark nav a svg'));
+});
+
 test('SEM a chave o menu.js sai BYTE A BYTE igual ao que sai sem o módulo; COM a chave o bloco entra no FIM, dentro do seu try, e o resto é o mesmo', () => {
   const sem = comChave(undefined, () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS));
   for (const v of ['', ' ', '0', 'abc']) assert.equal(comChave(v, () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS)), sem, `com ${JSON.stringify(v)} nada muda`);

@@ -44,7 +44,9 @@ export const modoWhatsappLigado = (env: NodeJS.ProcessEnv = process.env): boolea
 const R = 'html[data-dd-wa]';
 // SÓ a barra principal: a <aside> que tem um <main> como irmão seguinte (Captain, automações e painéis laterais também são <aside> e não podem encolher para 64 px)
 const BARRA = 'aside:has(~main)';
-const RECOLHIDA = `${R} ${BARRA}:not(:hover):not(:focus-within)`;
+// «aberto» = mouse em cima OU foco de TECLADO dentro (:focus-visible). `:focus-within` deixava o menu aberto depois de um clique do mouse (o foco fica no botão clicado)
+const ABERTA = ':has(:focus-visible)';
+const RECOLHIDA = `${R} ${BARRA}:not(:hover):not(${ABERTA})`;
 // o layout EXPANDIDO da lista (preferência do usuário no Chatwoot: linha única `grid h-12`, lista em tela cheia e conversa em outra tela) NÃO é reformatado: o JS marca
 // `data-dd-wa-exp` no <html> e o que depende do formato condensado (largura da lista e linhas de 2 linhas) só vale sem essa marca. Não trocamos a preferência da pessoa.
 const COND = 'html[data-dd-wa]:not([data-dd-wa-exp])';
@@ -61,12 +63,14 @@ const BAL = `${R} .left-bubble,${R} .right-bubble`;
  */
 const REGRAS: string[] = [
   // ── paleta (medida): claro; o escuro (a classe `dark` fica no <body> do Chatwoot, não no <html>) só troca as variáveis ────────────────────────────────────────────────────────────────
-  `${R}{--dd-wa-verde:#1DAA61;--dd-wa-verde-claro:#D9FDD3;--dd-wa-verde-texto:#15603E;--dd-wa-hover:rgba(194,189,184,.15);--dd-wa-trilho:#F7F5F3;--dd-wa-lista:#fff;--dd-wa-texto:#0A0A0A;--dd-wa-texto2:rgba(0,0,0,.6);--dd-wa-chat:#EAEBEB;--dd-wa-linha:rgba(0,0,0,.2);--dd-wa-in:#fff;--dd-wa-out:#D9FDD3;--dd-wa-pilula:rgba(255,255,255,.9);--dd-wa-nao-lida-texto:#fff;--dd-wa-borda:rgba(0,0,0,.08);--dd-wa-fonte:"Helvetica Neue",Helvetica,Arial,sans-serif}`,
-  `${R} body.dark{--dd-wa-verde:#21C063;--dd-wa-verde-claro:#103529;--dd-wa-verde-texto:#D9FDD3;--dd-wa-hover:rgba(255,255,255,.1);--dd-wa-trilho:#1D1F1F;--dd-wa-lista:#161717;--dd-wa-texto:#FAFAFA;--dd-wa-texto2:rgba(255,255,255,.6);--dd-wa-chat:#0A0A0A;--dd-wa-linha:rgba(255,255,255,.1);--dd-wa-in:#242626;--dd-wa-out:#103529;--dd-wa-pilula:#1D1F1F;--dd-wa-nao-lida-texto:#0A0A0A;--dd-wa-borda:rgba(255,255,255,.08)}`,
+  `${R}{--dd-wa-verde:#1DAA61;--dd-wa-verde-claro:#D9FDD3;--dd-wa-verde-texto:#15603E;--dd-wa-hover:rgba(194,189,184,.15);--dd-wa-trilho:#F7F5F3;--dd-wa-lista:#fff;--dd-wa-texto:#0A0A0A;--dd-wa-texto2:rgba(0,0,0,.6);--dd-wa-chat:#EAEBEB;--dd-wa-linha:rgba(0,0,0,.2);--dd-wa-in:#fff;--dd-wa-out:#D9FDD3;--dd-wa-pilula:rgba(255,255,255,.9);--dd-wa-nao-lida-texto:#fff;--dd-wa-borda:rgba(0,0,0,.08);--dd-wa-flutua:0 0 0 1px rgba(11,20,26,.18),12px 0 36px rgba(11,20,26,.34);--dd-wa-fonte:"Helvetica Neue",Helvetica,Arial,sans-serif}`,
+  `${R} body.dark{--dd-wa-verde:#21C063;--dd-wa-verde-claro:#103529;--dd-wa-verde-texto:#D9FDD3;--dd-wa-hover:rgba(255,255,255,.1);--dd-wa-trilho:#1D1F1F;--dd-wa-lista:#161717;--dd-wa-texto:#FAFAFA;--dd-wa-texto2:rgba(255,255,255,.6);--dd-wa-chat:#0A0A0A;--dd-wa-linha:rgba(255,255,255,.1);--dd-wa-in:#242626;--dd-wa-out:#103529;--dd-wa-pilula:#1D1F1F;--dd-wa-nao-lida-texto:#0A0A0A;--dd-wa-borda:rgba(255,255,255,.08);--dd-wa-flutua:0 0 0 1px rgba(255,255,255,.16),12px 0 36px rgba(0,0,0,.75)}`,
   // ── trilho de ícones: 64 px, botões redondos de 40 (só telas de computador; no celular vale o menu do Chatwoot) ───────────────
   '@media (min-width:768px){',
-  `${R} ${BARRA}{width:64px!important;min-width:64px;flex:0 0 64px;position:relative;z-index:50;background:var(--dd-wa-trilho)!important;border-width:0!important;transition:width .16s ease,margin .16s ease,box-shadow .16s ease}`,
-  `${R} ${BARRA}:hover,${R} ${BARRA}:focus-within{width:224px!important;flex-basis:224px!important;margin-right:-160px;box-shadow:6px 0 24px rgba(16,24,40,.14)}`,
+  `${R} ${BARRA}{width:64px!important;min-width:64px;flex:0 0 64px;position:relative;z-index:50;background:var(--dd-wa-trilho)!important;border-width:0!important;transition:width .16s ease,flex-basis .16s ease,margin .16s ease,box-shadow .16s ease,border-radius .16s ease}`,
+  // aberto = PAINEL FLUTUANTE por cima da lista (como no WhatsApp Web): 224 px, fundo sólido, anel + sombra que separam da lista, z-index acima dela. A lista não se mexe.
+  // O atraso de 120 ms só na ABERTURA evita abrir quando o mouse apenas passa pelo trilho a caminho da lista; fechar é imediato.
+  `${R} ${BARRA}:hover,${R} ${BARRA}${ABERTA}{width:224px!important;flex-basis:224px!important;margin-right:-160px;z-index:60;border-radius:0 16px 16px 0;box-shadow:var(--dd-wa-flutua);transition-delay:.12s}`,
   `${R} ${BARRA}>section:first-of-type{margin:0;padding:10px 12px 0;gap:0}`,
   `${R} ${BARRA}>section:first-of-type>div:first-child{padding:0}`,
   `${R} ${BARRA} nav{padding:0 12px 10px;gap:4px}`,
@@ -84,6 +88,9 @@ const REGRAS: string[] = [
   `${R} ${BARRA} nav a.bg-n-alpha-2,${R} ${BARRA} nav a.text-n-slate-12.font-medium{background:var(--dd-wa-hover)!important}`,
   `${R} ${BARRA} nav a svg,${R} ${BARRA} nav a [class*="i-lucide"]{color:var(--dd-wa-texto2)}`,
   `${R} ${BARRA} nav a.bg-n-alpha-2 svg,${R} ${BARRA} nav a.bg-n-alpha-2 [class*="i-lucide"]{color:var(--dd-wa-texto)}`,
+  // menu azul-marinho do DASHBOARD_SCRIPTS (ele põe a classe `dark` na própria <aside>, mesmo no tema claro): o ícone cinza-escuro acima sumia no fundo escuro
+  `${R} ${BARRA}.dark nav a svg,${R} ${BARRA}.dark nav a [class*="i-lucide"]{color:rgba(255,255,255,.74)}`,
+  `${R} ${BARRA}.dark nav a.bg-n-alpha-2 svg,${R} ${BARRA}.dark nav a.bg-n-alpha-2 [class*="i-lucide"]{color:#fff}`,
   // a barra por papel (chatwoot-barra-papel.ts): sem o rótulo «Ferramentas» no trilho; o contador vermelho das pastas (escondidas no trilho) vira uma bolinha no ícone de «Conversas»
   `${RECOLHIDA} nav [data-dd-ferramentas]{display:none}`,
   `${RECOLHIDA} nav li:has(a[data-dd-conta])>a:first-child{position:relative}`,
