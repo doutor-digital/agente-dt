@@ -96,6 +96,9 @@ const REGRAS: string[] = [
   `${RECOLHIDA} nav a>div:first-child{margin:0}`,
   `${RECOLHIDA} nav a>div:first-child>*{width:24px;height:24px}`,
   `${RECOLHIDA} nav a>div:not(:first-child),${RECOLHIDA} nav a>span[class*="chevron"]{display:none}`,
+  // a setinha «v» que o menu.js põe dentro do <a> de «Hoje» (button[data-hoje-seta], funil.controller.ts; só a atendente a tem escondida) empurrava o ícone para fora do centro no
+  // trilho fechado. Com o painel aberto pelo ☰ ela volta, para abrir e fechar o grupo.
+  `${RECOLHIDA} nav [data-hoje-seta]{display:none}`,
   `${RECOLHIDA} nav li>ul,${RECOLHIDA} nav li>div{display:none}`,
   `${RECOLHIDA} nav [data-oport-menu],${RECOLHIDA} nav [data-mkt-menu],${RECOLHIDA} nav [data-gestor-menu],${RECOLHIDA} nav [data-metricas-menu]{display:none}`,
   `${RECOLHIDA}>section:first-of-type>div:first-child>div:not(:first-child),${RECOLHIDA}>section:first-of-type>div:nth-child(2){display:none}`,

@@ -65,6 +65,14 @@ test('menu azul-marinho do DASHBOARD_SCRIPTS (classe `dark` na própria <aside>,
   assert.ok(!/aside:has\(~main\)\.dark nav/.test(CSS_MODO_WHATSAPP), 'sem regra de ícone solta para .dark');
 });
 
+test('trilho fechado: a setinha «v» do «Hoje» (button[data-hoje-seta] do menu.js) some, senão o ícone sai do centro; com o painel aberto pelo ☰ ela volta', () => {
+  const linhas = CSS_MODO_WHATSAPP.split('\n');
+  const regra = linhas.find((l) => l.includes('nav [data-hoje-seta]{display:none}'));
+  assert.ok(regra, 'regra que esconde a seta');
+  assert.ok(regra!.startsWith('html[data-dd-wa]:not([data-dd-wa-menu]) aside:has(~main) nav [data-hoje-seta]'), 'só no trilho FECHADO (sem o ☰ aberto) e só na barra principal');
+  assert.ok(!linhas.some((l) => l.startsWith('html[data-dd-wa][data-dd-wa-menu]') && l.includes('data-hoje-seta')), 'o painel aberto não esconde a seta');
+});
+
 test('SEM a chave o menu.js sai BYTE A BYTE igual ao que sai sem o módulo; COM a chave o bloco entra no FIM, dentro do seu try, e o resto é o mesmo', () => {
   const sem = comChave(undefined, () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS));
   for (const v of ['', ' ', '0', 'abc']) assert.equal(comChave(v, () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS)), sem, `com ${JSON.stringify(v)} nada muda`);
