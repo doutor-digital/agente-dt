@@ -102,7 +102,7 @@ test('bloco da rede (chave LIGADA): a regra da unidade vence o «não emende o v
   assert.doesNotMatch(bloco, /A gente emite recibo pra você pedir reembolso ao seu\s+plano/, 'a frase-modelo que o modelo copiava saiu');
   assert.doesNotMatch(bloco, /o recibo para pedir reembolso ao plano, se as suas fontes disserem que a\s+unidade emite/);
   assert.match(bloco, /RECIBO, NOTA FISCAL, PARECER E REEMBOLSO: dependem do que as suas fontes dizem/);
-  assert.match(bloco, /Se dizem, com todas as letras, que a unidade emite[\s\S]*diga exatamente o que elas dizem/);
+  assert.match(bloco, /Se dizem, com todas as letras, que a unidade emite[\s\S]*JÁ perguntou disso[\s\S]*NA MESMA MENSAGEM da pergunta do plano[\s\S]*exatamente o que elas dizem/);
   assert.match(bloco, /você NÃO menciona recibo, nota fiscal, parecer nem\s+reembolso/);
   assert.match(bloco, /Nunca garanta que o plano vai reembolsar/);
 });

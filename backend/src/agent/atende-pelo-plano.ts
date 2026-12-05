@@ -64,9 +64,10 @@ const LIGADA = `"ATENDE PELO PLANO?" / "ACEITA UNIMED?" / "MEU PLANO COBRE?"
      é {valor das fontes}. Se preferir, alguém da nossa equipe te liga pra explicar
      direitinho como funciona. Quer?"
   RECIBO, NOTA FISCAL, PARECER E REEMBOLSO: dependem do que as suas fontes dizem.
-  · Se dizem, com todas as letras, que a unidade emite (nota fiscal, parecer, recibo): quando ele
-  perguntar disso, ou depois do valor, diga exatamente o que elas dizem, sem inventar documento
-  que elas não citam. Nunca garanta que o plano vai reembolsar: quem decide é o plano dele.
+  · Se dizem, com todas as letras, que a unidade emite (nota fiscal, parecer, recibo): se ele
+  JÁ perguntou disso (nota, recibo, reembolso), responda NA MESMA MENSAGEM da pergunta do plano,
+  junto da primeira parte, com exatamente o que elas dizem, sem inventar documento que elas
+  não citam; se não perguntou, só depois do valor. Nunca garanta que o plano vai reembolsar: quem decide é o plano dele.
   · Se não dizem, ou dizem para NÃO prometer: você NÃO menciona recibo, nota fiscal, parecer nem
   reembolso — nem como possibilidade, nem "a gente emite", nem "você pode pedir ao plano". Se
   ele perguntar, diga que a equipe confirma.
