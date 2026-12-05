@@ -101,9 +101,18 @@ const NEGACAO = /\b(?:n[ãa]o|nunca|nem|jamais)\b/i;
 /** Encaminha à equipe, não promete: «a equipe confirma se há recibo». */
 const CONFIRMA_COM_A_EQUIPE = /\b(?:equipe|recep[çc][ãa]o)\b[^.!?]{0,60}\b(?:confirm\w+|verific\w+|explic\w+|inform\w+)|\bconfirm\w+[^.!?]{0,40}\b(?:equipe|recep[çc][ãa]o)\b/i;
 
-const PLANO = /\b(?:plano|conv[êe]nio|seguro|operadora|unimed|hapvida|bradesco|amil|sulam[ée]rica|reembols\w*|ressarc\w*)\b/i;
+/**
+ * «plano» e «seguro» SOLTOS não são convênio: «o plano de tratamento cobre 10 sessões», «plano mensal», «plano de pagamento», «fique seguro». Plano só conta se o que vem
+ * depois não o tira da saúde («de tratamento/pagamento/…», «mensal/anual/…», número); seguro só como «seguro saúde», «Porto Seguro» ou com artigo/possessivo («o seu seguro»).
+ */
+const PLANO_DE_SAUDE_OU_SIMILAR = String.raw`plano(?!\s+(?:(?:de|do|da|dos|das)\s+(?!sa[úu]de)|(?:mensal|anual|semestral|trimestral|parcelad\p{L}*|pr[ée]-?pago|promocional|b[áa]sico|completo|premium|pacote)(?![\p{L}\p{N}])|\d))`;
+const SEGURO_DE_SAUDE = String.raw`(?:seguro[- ]sa[úu]de|porto\s+seguro|(?:o|seu|sua|do|um)\s+seguro(?![\p{L}\p{N}]))`;
+const OPERADORAS = String.raw`unimed|hapvida|bradesco|amil|sulam[ée]rica`;
+const PLANO = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${PLANO_DE_SAUDE_OU_SIMILAR}|conv[êe]nio|${SEGURO_DE_SAUDE}|operadora|${OPERADORAS}|reembols\p{L}*|ressarc\p{L}*)(?![\p{L}\p{N}])`, 'iu');
+/** Plano de saúde com mais certeza: «seu plano», «plano de saúde», convênio, operadora, seguro saúde. «plano» sozinho só vale com o paciente falando de convênio no turno. */
+const PLANO_FORTE = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:(?:seu|sua|teu|o\s+seu|do\s+seu|ao\s+seu|pelo\s+seu)\s+${PLANO_DE_SAUDE_OU_SIMILAR}|plano\s+de\s+sa[úu]de|conv[êe]nio|${SEGURO_DE_SAUDE}|operadora|${OPERADORAS})(?![\p{L}\p{N}])`, 'iu');
 /** Recibo/reembolso do sinal, do Pix, do cancelamento: assunto da clínica, não promessa do plano. */
-const DO_PAGAMENTO = /\b(?:sinal|pix|antecipad\w*|estorn\w*|cancelamento|desist\w*)\b/i;
+const DO_PAGAMENTO = /\b(?:sinal|pix|antecipad\w*|estorn\w*|cancelamento|desist\w*|pagamento|pagar|pagou|pago|pague|quita\w*)(?![\p{L}\p{N}])/iu;
 /** Fronteira da oração para a negação: pontuação, «mas», «porém». «Não se preocupe», «não precisa» não negam nada. */
 const FRONTEIRA = /[,;.!?:—–]|\b(?:mas|por[eé]m)\b/gi;
 const NAO_NEGA = /\bn[ãa]o\s+(?:se\s+(?:preocupe|esque[cç]a)|precisa|tem\s+problema|h[áa]\s+problema)\b/gi;
@@ -136,21 +145,22 @@ export function temPromessaDeReembolso(trecho: string): boolean {
  */
 function ehPromessaNoContexto(frase: string, contextoDeConvenio: boolean): boolean {
   if (!temPromessaDeReembolso(frase)) return false;
-  if (DO_PAGAMENTO.test(frase) && !/\b(?:plano|conv[êe]nio|seguro|operadora|unimed|hapvida|bradesco|amil|sulam[ée]rica)\b/i.test(frase)) return false;
+  // «o recibo do pagamento», «recibo do Pix», «do sinal»: assunto da clínica — a menos que a frase também fale de plano/reembolso
+  if (DO_PAGAMENTO.test(frase) && !PLANO.test(frase)) return false;
   return contextoDeConvenio || PLANO.test(frase);
 }
 
 // ── garantia de reembolso ─────────────────────────────────────────────────────────────────────────────────────────────
 
-const QUEM_PAGA = String.raw`(?:plano|conv[êe]nio|operadora|unimed|hapvida|bradesco|amil|sulam[ée]rica|seguro)`;
+const QUEM_PAGA = String.raw`(?:${PLANO_DE_SAUDE_OU_SIMILAR}|conv[êe]nio|operadora|${OPERADORAS}|${SEGURO_DE_SAUDE})`;
 /**
  * O plano VAI reembolsar: afirmação que a clínica não pode fazer (quem decide é o plano), valha a unidade emitir ou não nota fiscal. Cobre «o plano vai reembolsar
  * você», «seu plano reembolsa/cobre», «reembolso garantido», «você consegue/recebe o reembolso», «garantimos o reembolso». Com ressalva («pode», «depende», «se o plano»,
  * «caso»…) ou negada («não garanto reembolso») não é garantia.
  */
 const GARANTIAS: readonly RegExp[] = [
-  new RegExp(String.raw`\b${QUEM_PAGA}\b[^.!?;,]{0,40}?\b(?:vai|ir[áa]|v[ãa]o)\s+(?:te\s+|lhe\s+|voc[êe]\s+)?(?:reembols\w+|ressarc\w+|cobr\w+|devolv\w+|pag\w+)`, 'i'),
-  new RegExp(String.raw`\b${QUEM_PAGA}\b[^.!?;,]{0,25}?\b(?:reembolsa|ressarce|cobre|devolve)\b`, 'i'),
+  new RegExp(String.raw`(?<![\p{L}\p{N}])${QUEM_PAGA}(?![\p{L}\p{N}])[^.!?;,]{0,40}?\b(?:vai|ir[áa]|v[ãa]o)\s+(?:te\s+|lhe\s+|voc[êe]\s+)?(?:reembols\w+|ressarc\w+|cobr\w+|devolv\w+|pag\w+)`, 'iu'),
+  new RegExp(String.raw`(?<![\p{L}\p{N}])${QUEM_PAGA}(?![\p{L}\p{N}])[^.!?;,]{0,25}?\b(?:reembolsa|ressarce|cobre|devolve)\b`, 'iu'),
   /\breembols\w*[^.!?;]{0,20}\b(?:garantid\w*|certo|assegurad\w*)\b|\b(?:garantid\w*|certeza\s+(?:de|do)|assegurad\w*)[^.!?;]{0,20}\breembols\w*/i,
   /\b(?:vai|consegue|ter[áa]|recebe(?:r[áa])?)\s+(?:de\s+volta\s+)?(?:o\s+)?reembols\w*|\b(?:vai|consegue|ter[áa]|recebe(?:r[áa])?)\s+o\s+valor\s+de\s+volta/i,
   /\bgarant(?:e|imos|o|ia|iremos)\b[^.!?;]{0,30}\breembols\w*/i,
@@ -176,7 +186,7 @@ export function temGarantiaDeReembolso(oracao: string): boolean {
  */
 function ehGarantiaNoContexto(frase: string, contextoDeConvenio: boolean): boolean {
   if (!temGarantiaDeReembolso(frase)) return false;
-  const falaDePlano = /\b(?:plano|conv[êe]nio|seguro|operadora|unimed|hapvida|bradesco|amil|sulam[ée]rica)\b/i.test(frase);
+  const falaDePlano = PLANO_FORTE.test(frase);
   if (DO_PAGAMENTO.test(frase) && !falaDePlano) return false;
   return falaDePlano || contextoDeConvenio;
 }
@@ -274,7 +284,8 @@ function cortarDaFrase(frase: string, c: Corte): string | null {
   let saiuAnterior = false;
   for (const o of oracoes) {
     // «…recebe nota fiscal e parecer, que ajudam no reembolso», «…caso ele ofereça essa opção»: a cauda da oração que saiu vai junto
-    const caudaDaQueSaiu: boolean = saiuAnterior && CAUDA_SOLTA.test(o.texto.trim());
+    // …ou a continuação curta sem valor («…vai te reembolsar os R$ 350 depois, é só mandar a nota»): sem a oração anterior ela é um toco
+    const caudaDaQueSaiu: boolean = saiuAnterior && !temValor(o.texto) && (CAUDA_SOLTA.test(o.texto.trim()) || palavras(o.texto) < 7);
     if (!caudaDaQueSaiu && !c.promete(o.texto)) {
       ficam.push(o);
       saiuAnterior = false;
@@ -286,12 +297,17 @@ function cortarDaFrase(frase: string, c: Corte): string | null {
     if (sobra) ficam.push({ sep: o.sep, texto: sobra });
   }
   if (mexeu) ficam = ficam.filter((o) => !RESSALVA_SOLTA.test(o.texto.trim()));
-  if (ficam.length === 0) return null;
   let resto = ficam.map((o, i) => (i === 0 ? '' : o.sep) + o.texto).join('');
   resto = resto.replace(/^\s*(?:e|mas|ou|porém|por[eé]m)\s+/i, '').replace(/[,;:\s–—-]+$/u, '');
-  if (palavras(resto) < 3) return null;
-  // sobrou só uma cauda («Caso ele ofereça essa opção.», «Com a Unimed.») e o valor da frase já se foi: a frase inteira sai
-  if (mexeu && CAUDA_SOLTA.test(resto.trim()) && !temValor(resto)) return null;
+  // sobrou só uma cauda («Caso ele ofereça essa opção.», «Com a Unimed.») ou nada com sentido
+  const toco = ficam.length === 0 || palavras(resto) < 3 || (mexeu && CAUDA_SOLTA.test(resto.trim()) && !temValor(resto));
+  // O R$ da frase nunca se perde: se o valor estava na parte que saiu («…vai te reembolsar os R$ 350…»), fica «O valor é R$ 350».
+  if (mexeu && temValor(frase) && (toco || !temValor(resto))) {
+    const valor = /R\$\s?\d[\d.]*(?:,\d{2})?/.exec(frase)![0];
+    const dado = `O valor é ${valor}`;
+    return `${toco ? dado : `${resto.replace(/^(\P{L}*)(\p{Ll})/u, (_, pre: string, c2: string) => pre + c2.toUpperCase())}. ${dado}`}${fim.trim() ? fim : '.'}`.trimEnd();
+  }
+  if (toco) return null;
   resto = resto.replace(/^(\P{L}*)(\p{Ll})/u, (_, pre: string, c2: string) => pre + c2.toUpperCase());
   return `${resto}${fim}`.trimEnd() || null;
 }

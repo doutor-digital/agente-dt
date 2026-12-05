@@ -4,7 +4,8 @@ import type { Unit, UnitLesson } from '@prisma/client';
 import { aplicarGuardrail } from './guardrail.js';
 import { composeSystemPrompt, composeSystemPromptEmPartes, composeSystemPromptParts } from './prompt-composer.js';
 import { avisoDeConvenioDoTurno, falaDeConvenio, regrasDeConvenioDaUnidade } from './convenio-no-turno.js';
-import { FRASE_DA_EQUIPE_CONFIRMA, fichaDizQueEmite, fraseDaFichaQueEmite, travaDeReembolsoLigada, unidadeNaoOfereceReciboOuNota } from './sem-promessa-de-reembolso.js';
+import { FRASE_DA_EQUIPE_CONFIRMA, fichaDizQueEmite, fraseDaFichaQueEmite, semGarantiaDeReembolso, semPromessaDeReembolso, travaDeReembolsoLigada, unidadeNaoOfereceReciboOuNota } from './sem-promessa-de-reembolso.js';
+import { _TEXTOS_DO_BLOCO_DE_PLANO } from './atende-pelo-plano.js';
 import { AUTOMACOES, verificarCatalogo } from '../lib/automacoes.js';
 import { _esquecerOBancoParaTeste } from '../lib/automacoes-estado.js';
 
@@ -31,10 +32,26 @@ function unidade(slug: string, over: Partial<Unit> = {}): Unit {
   } as unknown as Unit;
 }
 
+const CHAVE = 'SEM_PROMESSA_REEMBOLSO_SLUGS';
+function comChave<T>(valor: string | undefined, fn: () => T): T {
+  const antes = process.env[CHAVE];
+  if (valor === undefined) delete process.env[CHAVE];
+  else process.env[CHAVE] = valor;
+  _esquecerOBancoParaTeste();
+  try {
+    return fn();
+  } finally {
+    if (antes === undefined) delete process.env[CHAVE];
+    else process.env[CHAVE] = antes;
+    _esquecerOBancoParaTeste();
+  }
+}
+const PILOTO = 'doutor-hernia-taubate,doutor-hernia-araguaina,doutor-hernia-boa-vista,doutor-hernia-serra,doutor-hernia-olimpia,doutor-hernia-caxias,doutor-hernia-petropolis,loja-x';
+
 // ── 1. a regra de convênio da unidade volta junto da fala ─────────────────────────────────────────────────────────────
 
 test('fala de convênio + regra ensinada pela unidade: o bloco do turno traz a regra inteira e a ordem de responder as DUAS partes', () => {
-  const { dynamic } = composeSystemPromptParts({ unit: unidade('doutor-hernia-taubate'), lessons: [lesson(REGRA_TAUBATE)], userMessage: 'Vocês atendem convênio? Eu tenho Unimed' });
+  const { dynamic } = comChave(PILOTO, () => composeSystemPromptParts({ unit: unidade('doutor-hernia-taubate'), lessons: [lesson(REGRA_TAUBATE)], userMessage: 'Vocês atendem convênio? Eu tenho Unimed' }));
   assert.match(dynamic, /<convenio_neste_turno>/);
   assert.ok(dynamic.includes(REGRA_TAUBATE), 'a regra da unidade, palavra por palavra');
   assert.match(dynamic, /vale mais que «qualificar antes do preço», que «não emende o valor»/);
@@ -44,7 +61,7 @@ test('fala de convênio + regra ensinada pela unidade: o bloco do turno traz a r
 
 test('sem fala de convênio, sem regra de convênio da unidade, ou regra que não é «da unidade»: nada muda no prompt', () => {
   const u = unidade('doutor-hernia-taubate');
-  const sem = (o: Parameters<typeof composeSystemPromptParts>[0]) => composeSystemPromptParts(o).dynamic;
+  const sem = (o: Parameters<typeof composeSystemPromptParts>[0]) => comChave(PILOTO, () => composeSystemPromptParts(o).dynamic);
   assert.doesNotMatch(sem({ unit: u, lessons: [lesson(REGRA_TAUBATE)], userMessage: 'Dói na lombar faz 3 meses' }), /convenio_neste_turno/);
   assert.doesNotMatch(sem({ unit: u, lessons: [], userMessage: 'Vocês atendem convênio? Eu tenho Unimed' }), /convenio_neste_turno/);
   assert.doesNotMatch(sem({ unit: u, lessons: [lesson('Responda diretamente às perguntas sobre convênios e valores.', 'reflexao-auto')], userMessage: 'atende convênio?' }), /convenio_neste_turno/);
@@ -63,20 +80,20 @@ test('sem fala de convênio, sem regra de convênio da unidade, ou regra que nã
 test('o aviso do turno também chega pelo caminho do sandbox (composeSystemPrompt e EmPartes), e só então', () => {
   const u = unidade('doutor-hernia-taubate');
   const com = { unit: u, lessons: [lesson(REGRA_TAUBATE)], userMessage: 'Vocês atendem convênio? Eu tenho Unimed' };
-  const inteiro = composeSystemPrompt(com);
+  const inteiro = comChave(PILOTO, () => composeSystemPrompt(com));
   assert.match(inteiro, /<convenio_neste_turno>/);
   assert.ok(inteiro.includes(REGRA_TAUBATE));
-  const partes = composeSystemPromptEmPartes(com);
+  const partes = comChave(PILOTO, () => composeSystemPromptEmPartes(com));
   assert.doesNotMatch(partes.estavel, /convenio_neste_turno/, 'fica FORA do prefixo cacheado');
   assert.match(partes.resto, /<convenio_neste_turno>/);
-  assert.doesNotMatch(composeSystemPrompt({ ...com, userMessage: 'Dói na lombar faz 3 meses' }), /convenio_neste_turno/);
-  assert.doesNotMatch(composeSystemPrompt({ ...com, lessons: [] }), /convenio_neste_turno/);
+  assert.doesNotMatch(comChave(PILOTO, () => composeSystemPrompt({ ...com, userMessage: 'Dói na lombar faz 3 meses' })), /convenio_neste_turno/);
+  assert.doesNotMatch(comChave(PILOTO, () => composeSystemPrompt({ ...com, lessons: [] })), /convenio_neste_turno/);
 });
 
 // ── 2. o bloco «ATENDE PELO PLANO?» da rede ────────────────────────────────────────────────────────────────────────────
 
-test('bloco da rede: a regra da unidade vence o «não emende o valor», e o exemplo não ensina mais a prometer recibo/reembolso', () => {
-  const { cacheable } = composeSystemPromptParts({ unit: unidade('doutor-hernia-araguaina'), userMessage: 'oi' });
+test('bloco da rede (chave LIGADA): a regra da unidade vence o «não emende o valor», e o exemplo não ensina mais a prometer recibo/reembolso', () => {
+  const { cacheable } = comChave(PILOTO, () => composeSystemPromptParts({ unit: unidade('doutor-hernia-araguaina'), userMessage: 'oi' }));
   const bloco = cacheable.slice(cacheable.indexOf('"ATENDE PELO PLANO?"'), cacheable.indexOf('DEPOIS DE CONTORNAR, SEMPRE FECHE O "QUANDO".'));
   assert.ok(bloco.length > 500, 'o bloco existe no prompt');
   assert.match(bloco, /A REGRA DA UNIDADE SOBRE PLANO VENCE ESTE ROTEIRO/);
@@ -92,21 +109,6 @@ test('bloco da rede: a regra da unidade vence o «não emende o valor», e o exe
 
 // ── 3. a trava de saída no guardrail ───────────────────────────────────────────────────────────────────────────────────
 
-const CHAVE = 'SEM_PROMESSA_REEMBOLSO_SLUGS';
-function comChave<T>(valor: string | undefined, fn: () => T): T {
-  const antes = process.env[CHAVE];
-  if (valor === undefined) delete process.env[CHAVE];
-  else process.env[CHAVE] = valor;
-  _esquecerOBancoParaTeste();
-  try {
-    return fn();
-  } finally {
-    if (antes === undefined) delete process.env[CHAVE];
-    else process.env[CHAVE] = antes;
-    _esquecerOBancoParaTeste();
-  }
-}
-const PILOTO = 'doutor-hernia-taubate,doutor-hernia-araguaina,doutor-hernia-boa-vista,doutor-hernia-serra,doutor-hernia-olimpia,doutor-hernia-caxias,doutor-hernia-petropolis,loja-x';
 const guarda = (t: string, u: Unit, falas: string[] = ['Vocês atendem convênio? Eu tenho Unimed']) => comChave(PILOTO, () => aplicarGuardrail(t, u, { mensagensDoPaciente: falas }));
 
 // Taubaté DEPOIS do SQL do João (04/12): a clínica EMITE nota fiscal e parecer e nunca garante que o plano reembolsa.
@@ -249,4 +251,83 @@ test('«plano de 10 sessões», «valor do plano», «plano de 3x» não são co
   assert.equal(falaDeConvenio('tenho plano de saúde, atende?'), true);
   const a = avisoDeConvenioDoTurno('atende convênio?', [lesson('Convênio: consulta R$ 200. Se tiver dor forte, mande ir ao pronto-socorro.')]);
   assert.match(a, /\[REGRA DA REDE: não sugira pronto-socorro/, 'a linha da unidade chega travada, como em <aprendizados>');
+});
+
+// ── 4. chave DESLIGADA: o prompt é o da main (menos a frase-modelo do recibo) ─────────────────────────────────────────────
+
+const UNIDADES_DO_TESTE = ['doutor-hernia-araguaina', 'doutor-hernia-taubate', 'doutor-hernia-boa-vista', 'doutor-hernia-serra', 'doutor-hernia-caxias', 'doutor-hernia-petropolis', 'outra-clinica'];
+const FALAS = ['Quanto custa a consulta?', 'Vocês atendem convênio? Eu tenho Unimed', 'Tenho Unimed. Vocês dão nota fiscal pra eu pedir reembolso?'];
+
+test('chave desligada (ou unidade fora dela): sem <convenio_neste_turno> e com o parágrafo da main, nos dois caminhos de montagem, em todas as unidades', () => {
+  for (const slug of UNIDADES_DO_TESTE) {
+    for (const falaDoPaciente of FALAS) {
+      const entrada = { unit: unidade(slug), lessons: [lesson(REGRA_TAUBATE)], userMessage: falaDoPaciente };
+      const sandbox = comChave(undefined, () => composeSystemPrompt(entrada));
+      const partes = comChave(undefined, () => composeSystemPromptParts(entrada));
+      const grafo = `${partes.cacheable}\n${partes.dynamic}`;
+      for (const [caminho, prompt] of [['composeSystemPrompt', sandbox], ['composeSystemPromptParts', grafo]] as const) {
+        assert.doesNotMatch(prompt, /convenio_neste_turno/, `${slug} / ${caminho}`);
+        assert.ok(prompt.includes(_TEXTOS_DO_BLOCO_DE_PLANO.desligada), `${slug} / ${caminho}: parágrafo da main (menos a frase-modelo)`);
+        assert.ok(!prompt.includes('A REGRA DA UNIDADE SOBRE PLANO VENCE ESTE ROTEIRO'), `${slug} / ${caminho}`);
+      }
+      // a chave ligada em OUTRA unidade não liga esta; Caxias e Petrópolis nunca (nem com «*»)
+      const pilotoNaoSou = slug === 'doutor-hernia-araguaina' ? 'doutor-hernia-boa-vista' : 'doutor-hernia-araguaina';
+      assert.equal(comChave(pilotoNaoSou, () => composeSystemPrompt(entrada)), slug === pilotoNaoSou ? comChave(pilotoNaoSou, () => composeSystemPrompt(entrada)) : sandbox, slug);
+      if (slug === 'doutor-hernia-caxias' || slug === 'doutor-hernia-petropolis') {
+        assert.equal(comChave('*', () => composeSystemPrompt(entrada)), sandbox, `${slug} recusada em código, mesmo com *`);
+        const p = comChave('*', () => composeSystemPromptParts(entrada));
+        assert.equal(`${p.cacheable}\n${p.dynamic}`, grafo, `${slug} recusada em código (caminho do grafo)`);
+      }
+    }
+  }
+});
+
+test('o parágrafo desligado é o da main: só a frase-modelo «A gente emite recibo pra você pedir reembolso ao seu plano» saiu', () => {
+  const d = _TEXTOS_DO_BLOCO_DE_PLANO.desligada;
+  assert.doesNotMatch(d, /A gente emite recibo/);
+  assert.doesNotMatch(d, /A frase do recibo só entra se a unidade emite/);
+  assert.match(d, /NÃO emende o valor: pergunta de plano não é pergunta de preço/);
+  assert.match(d, /o recibo para pedir reembolso ao plano, se as suas fontes disserem que a\s+unidade emite\. Vem DEPOIS do valor/);
+  assert.match(d, /ofereça uma ligação da equipe para explicar a parte do plano e do\s+reembolso/);
+  assert.doesNotMatch(d, /VENCE ESTE ROTEIRO/);
+  assert.match(_TEXTOS_DO_BLOCO_DE_PLANO.ligada, /Se este prompt tem <roteiro_de_conversa>/);
+});
+
+// ── 5. 3ª rodada do sênior: «plano»/«seguro» soltos, R$ nunca perdido, sem toco ──────────────────────────────────────────
+
+test('«plano» de tratamento/pagamento/mensal e «seguro» adjetivo NÃO são convênio: a frase fica byte a byte, com o valor', () => {
+  for (const t of [
+    'O plano de tratamento cobre 10 sessões e sai por R$ 1.500.',
+    'Fique seguro: você vai pagar R$ 200 no dia.',
+    'O plano mensal cobre tudo por R$ 300.',
+    'No plano de pagamento você parcela em 3x de R$ 100.',
+  ]) {
+    for (const contexto of [true, false]) {
+      assert.equal(semGarantiaDeReembolso(t, { contextoDeConvenio: contexto }).texto, t, `${contexto}: ${t}`);
+      assert.equal(semPromessaDeReembolso(t, { contextoDeConvenio: contexto }).texto, t, `${contexto}: ${t}`);
+    }
+  }
+  // «Porto Seguro» (a operadora) e «seguro saúde» continuam sendo plano
+  assert.equal(semGarantiaDeReembolso('Porto Seguro vai reembolsar você, a consulta é R$ 200.', { contextoDeConvenio: true }).texto, 'A consulta é R$ 200.');
+  assert.equal(semGarantiaDeReembolso('Seu seguro saúde vai reembolsar você. A consulta é R$ 200.').texto, 'A consulta é R$ 200.');
+});
+
+test('o R$ nunca se perde nem sobra toco: «Seu plano vai te reembolsar os R$ 350 depois, é só mandar a nota.»', () => {
+  const r = semGarantiaDeReembolso('Seu plano vai te reembolsar os R$ 350 depois, é só mandar a nota.', { contextoDeConvenio: true });
+  assert.equal(r.texto, 'O valor é R$ 350.');
+  assert.doesNotMatch(r.texto, /mandar a nota/);
+});
+
+test('recibo do PAGAMENTO é da clínica: «Assim que pagar, te mando o recibo do pagamento» fica inteira (mas «recibo para pedir reembolso ao plano» sai)', () => {
+  for (const t of ['Assim que pagar, te mando o recibo do pagamento e a consulta fica confirmada.', 'Assim que pagar, te mando o recibo do pagamento.']) {
+    assert.equal(semPromessaDeReembolso(t, { contextoDeConvenio: true }).texto, t);
+  }
+  assert.equal(semPromessaDeReembolso('A consulta sai por R$ 200 e a gente emite recibo pra você pedir reembolso ao plano.', { contextoDeConvenio: true }).texto, 'A consulta sai por R$ 200.');
+});
+
+test('o aviso do turno: «policlínica» e «vocês tem plano?» não são convênio; «tenho plano»/«atendem plano?» são', () => {
+  assert.equal(falaDeConvenio('Vocês são uma policlínica?'), false);
+  assert.equal(falaDeConvenio('vocês tem plano?'), false);
+  assert.equal(falaDeConvenio('tenho plano'), true);
+  assert.equal(falaDeConvenio('vocês atendem plano?'), true);
 });

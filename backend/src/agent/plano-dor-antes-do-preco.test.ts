@@ -57,9 +57,9 @@ test('responde o plano na hora, mas não emenda o valor: primeiro a dor', () => 
   assert.match(regraDoPlano, /onde dói/);
 });
 
-test('reembolso só depois do valor', () => {
-  // 04/12: recibo/nota/parecer/reembolso dependem do que as fontes da unidade dizem, nunca como exemplo copiável; garantia de reembolso nunca
-  assert.match(regraDoPlano, /RECIBO, NOTA FISCAL, PARECER E REEMBOLSO: dependem do que as suas fontes dizem[\s\S]*Nunca garanta que o plano vai reembolsar/);
+test('reembolso só depois do valor, e sem a frase-modelo de recibo', () => {
+  assert.match(regraDoPlano, /reembolso[\s\S]*DEPOIS do valor/);
+  // 05/12: a frase-modelo «A gente emite recibo pra você pedir reembolso…» saiu (o modelo copiava o exemplo e ignorava a ressalva); com a chave desligada o resto é o de antes
   assert.doesNotMatch(regraDoPlano, /A gente emite recibo/);
 });
 
@@ -90,10 +90,9 @@ test('depois da dor: valor (com carteirinha, se houver) → recibo → oferta de
   assert.ok(depois.length > 0, 'o segundo passo sumiu');
   const iValor = depois.indexOf('o valor inteiro');
   const iCarteirinha = depois.indexOf('carteirinha');
+  const iRecibo = depois.indexOf('o recibo para pedir reembolso');
   const iLigacao = depois.indexOf('ofereça uma ligação da equipe');
-  // 04/12: o recibo deixou de ser um PASSO (a Sofia o prometia onde a unidade não emite, ex. Taubaté): virou parágrafo condicionado às fontes
-  assert.ok(iValor >= 0 && iCarteirinha > iValor && iLigacao > iCarteirinha, 'ordem: valor, carteirinha, ligação');
-  assert.doesNotMatch(depois.slice(0, iLigacao + 120), /o recibo para pedir reembolso/);
+  assert.ok(iValor >= 0 && iCarteirinha > iValor && iRecibo > iCarteirinha && iLigacao > iRecibo, 'ordem: valor, carteirinha, recibo, ligação');
   assert.match(depois, /criar_tarefa/);
   assert.match(depois, /ofereça o horário da consulta/);
 });
