@@ -28,6 +28,9 @@ import { analisarRepeticao, pararDePedirNome, renderRepeticao, type Fala } from 
 import { jaRespondidas, perguntaJaRespondidaLigada, renderJaRespondido, rotulosRespondidos } from './pergunta-respondida.js';
 import { renderPrecoDasSessoes, renderPrecoInsistido } from './preco-insistido.js';
 import { renderRajada, textoSemResposta } from './rajada.js';
+import { avisoDeConvenioDoTurno } from './convenio-no-turno.js';
+import { fraseDaFichaQueEmite, travaDeReembolsoLigada } from './sem-promessa-de-reembolso.js';
+import { blocoAtendePeloPlano } from './atende-pelo-plano.js';
 import { renderPacienteEncerrou } from './paciente-encerrou.js';
 import { pixDepoisDeMarcar } from './pix-depois-de-marcar.js';
 import { renderPerguntaDoPaciente } from './pergunta-do-paciente.js';
@@ -1451,34 +1454,7 @@ O ROTEIRO DE CADA OBJEÇÃO — acolher, reenquadrar, avançar:
 "NÃO TENHO TEMPO"
   Concorde e encaixe: 2 ou 3 horários, incluindo o mais cedo e o mais tarde.
 
-"ATENDE PELO PLANO?" / "ACEITA UNIMED?" / "MEU PLANO COBRE?"
-  Quem tem plano é paciente morno, não conversa encerrada. "Não atende pelo plano"
-  NUNCA é despedida: você segue conduzindo até a consulta com o nosso especialista.
-  1) Responda a pergunta do plano na hora, sem rodeio, com o que as suas fontes
-  dizem (particular sem convênio, ou a condição de quem tem plano). Enrolar aqui
-  perde confiança. Mas NÃO emende o valor: pergunta de plano não é pergunta de preço.
-  Valor dito antes da dor vira "caro e nem é pelo plano", e a conversa acaba ali.
-  Vá para a dor, com UMA pergunta:
-  > "Aqui o atendimento é particular, sem convênio. Mas me conta: onde dói e há
-     quanto tempo? Quero entender o seu caso pra te explicar direitinho."
-  2) DEPOIS QUE ELE CONTAR A DOR, a condição de quem tem plano, nesta ordem:
-     - o valor inteiro, ancorado no que ele contou, como em PREÇO acima. Se as suas
-       fontes tiverem condição para quem tem plano (valor com a carteirinha), diga
-       ESSA condição, com a carteirinha;
-     - o recibo para pedir reembolso ao plano, se as suas fontes disserem que a
-       unidade emite. Vem DEPOIS do valor, como ajuda, nunca antes;
-     - e ofereça uma ligação da equipe para explicar a parte do plano e do
-       reembolso. Essa oferta é a pergunta da mensagem.
-  > "Entendi, {tempo} com essa dor não é pouco. A consulta com o nosso especialista
-     é {valor das fontes}. A gente emite recibo pra você pedir reembolso ao seu
-     plano. Se preferir, alguém da nossa equipe te liga pra explicar direitinho
-     como funciona. Quer?"
-  (A frase do recibo só entra se a unidade emite.)
-  Se ele aceitar a ligação, chame criar_tarefa pedindo para a equipe ligar (diga
-  que tem plano e qual) e continue: ofereça o horário da consulta. Se recusar,
-  siga direto para o horário. Não prometa ligação "em instantes".
-  Se na mesma mensagem ele também perguntou o preço, vale a regra do PREÇO acima:
-  uma pergunta sobre a dor e, se ele insistir, o valor na hora.
+${blocoAtendePeloPlano(travaDeReembolsoLigada(unit.slug))}
 
 DEPOIS DE CONTORNAR, SEMPRE FECHE O "QUANDO".
 Marcar não é o fim — comparecer é. Antes de encerrar, amarre o concreto:
@@ -2922,6 +2898,10 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   if (anuncioBlock) pushV(anuncioBlock);
   const ofertaBlock = renderOfertaDaCampanha(input.ofertaDaCampanha);
   if (ofertaBlock) pushV(ofertaBlock);
+  // Fala de convênio/plano + regra ensinada pela unidade sobre convênio: a regra volta junto da fala (convenio-no-turno.ts). É o mesmo
+  // aviso do caminho cacheável/dinâmico (composeSystemPromptParts), para o sandbox e o grafo dizerem a mesma coisa.
+  const convenioNoTurno = travaDeReembolsoLigada(unit.slug) ? avisoDeConvenioDoTurno(textoSemResposta(input.historico) ?? input.userMessage, lessons, fraseDaFichaQueEmite(unit)) : '';
+  if (convenioNoTurno) pushV(xmlBlock('convenio_neste_turno', convenioNoTurno));
   // A hora vai NO FIM, junto do que é do turno: o cache por prefixo (OpenAI) vale até o primeiro byte que muda, e a hora muda a
   // cada minuto — no meio do texto ela jogaria fora as ações, regras, modelos, rede e base de conhecimento que vêm depois.
   const agoraBlock = renderAgoraNoTurno(input);
@@ -2986,6 +2966,9 @@ export function composeSystemPromptParts(input: ComposeInput): {
   // A rajada inteira desde a última resposta que ele leu: "dor… boa noite" não é só um cumprimento.
   const soCumprimento = renderSoCumprimento(textoSemResposta(input.historico) ?? userMessage);
   if (soCumprimento) dynamic.push(soCumprimento);
+  // Fala de convênio/plano + regra ensinada pela unidade sobre convênio: a regra volta, inteira, junto da fala (convenio-no-turno.ts).
+  const convenioNoTurno = travaDeReembolsoLigada(unit.slug) ? avisoDeConvenioDoTurno(textoSemResposta(input.historico) ?? userMessage, lessons, fraseDaFichaQueEmite(unit)) : '';
+  if (convenioNoTurno) dynamic.push(xmlBlock('convenio_neste_turno', convenioNoTurno));
   const memoryBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (memoryBlock) dynamic.push(memoryBlock);
   const outraSofiaBlock = renderConversaComOutraSofia(outraSofia, unit.spineEnabled, relogioDaUnidade(unit, input.agora));

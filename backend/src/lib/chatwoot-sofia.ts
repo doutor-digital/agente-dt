@@ -28,6 +28,7 @@ import { z } from 'zod';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import type { Unit } from '@prisma/client';
 import { logger } from './logger.js';
+import { regrasEnsinadasParaATrava } from '../agent/sem-promessa-de-reembolso.js';
 import { TraceRecorder } from '../agent/trace-recorder.js';
 import {
   buildAgendarConsulta,
@@ -757,6 +758,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
   const resposta = aplicarGuardrail(semBotoes, p.unit, {
     mensagensDoPaciente: p.falas.filter((f) => f.role === 'user').map((f) => f.content),
     consultaMarcada: !!estado.agendou,
+    regrasEnsinadas: await regrasEnsinadasParaATrava(p.unit),
   }).text.trim();
 
   // primeira resposta: a conversa deixa de ser «Novo lead» (etapa só vira o que a Sofia sabe; quem já passou disso fica onde está)
