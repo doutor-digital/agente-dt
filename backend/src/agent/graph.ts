@@ -20,8 +20,7 @@ import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.
 import { createChatModel, invokeChatModel, LlmRecusaError } from '../services/openai.service.js';
 import { askedForName, capturaRigidaLigada, detectNameDisclosure, looksLikeName, titleCaseName, tituloJaTrazONome } from './name-capture.js';
 import { aplicarGuardrail } from './guardrail.js';
-import { listEnabledLessons } from '../services/lessons.service.js';
-import { regrasEnsinadasDaUnidade, travaDeReembolsoLigada } from './sem-promessa-de-reembolso.js';
+import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
 import type { OfertaVigente } from './oferta-da-campanha.js';
 import { chamadasDoTurno, falasDoTurno, fraseDoPasse, pausaDoTurno, soFalaDoPaciente } from './sinal-de-alerta.js';
 import { evidenciaDoNome as juntarEvidenciaDoNome, falasDoPacienteNoPrompt } from './titulo-ancorado.js';
@@ -969,9 +968,7 @@ export async function buildAgentGraph(
     // O que o paciente JÁ respondeu (tempo da dor, cidade, rotina): a resposta que pergunta de novo é refeita uma vez, mais abaixo.
     const respondidas: JaRespondida[] = perguntaJaRespondidaLigada(unit.slug) ? jaRespondidas(falas, fatosDoTurno.valor) : [];
     // A trava de reembolso lê também as regras ensinadas pela unidade (`unit_lessons`): só lê do banco quando a chave está ligada nela (desligada, nada muda).
-    const regrasEnsinadas = travaDeReembolsoLigada(unit.slug)
-      ? await listEnabledLessons(unit.id).then(regrasEnsinadasDaUnidade).catch(() => [] as string[])
-      : [];
+    const regrasEnsinadas = await regrasEnsinadasParaATrava(unit);
     const extrasDoGuardrail = { ofertaDaCampanha: ofertaDoTurno.valor?.oferta ?? null, regrasEnsinadas };
     // Comprovante (foto/PDF) neste turno, ou nas últimas falas do paciente: a ferramenta de agendar recusa e a resposta que
     // afirma confirmação vira o recado (confirmacao-so-com-crm.ts). Com a consulta já no CRM (a equipe criou) a espera acabou.

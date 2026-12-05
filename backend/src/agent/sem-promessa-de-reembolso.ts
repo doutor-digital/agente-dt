@@ -19,6 +19,8 @@ import { juntarFrases, type Pedaco } from './horario-oferecido.js';
 import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
 import { UNIDADES_SEM_TRAVA_DE_REEMBOLSO } from '../lib/automacoes.js';
 import { frasesSemAbreviacao } from './sem-pronto-socorro.js';
+import { listEnabledLessons } from '../services/lessons.service.js';
+import { logger } from '../lib/logger.js';
 
 export interface SemPromessaDeReembolso {
   texto: string;
@@ -240,9 +242,12 @@ const CAUDA_SOLTA = /^(?:e\s+|mas\s+)?(?:que|o\s+que|pra|para|caso|se|quando|com
 const CONECTIVOS_DO_FIM = /(?:\s+(?:e|mas|com|que|pra|para|a\s+gente|n[óo]s|voc[êe]|ainda|tamb[ée]m|j[áa]|ent[ãa]o|o|a|um|uma|emite|emitimos|fornece\w*|entrega\w*|recebe\w*|ganha|d[aá]|damos|envi\w+|inclui\w*|faz|fazemos|ter[áa]|vai|consegue))+\s*$/i;
 
 const palavras = (t: string): number => t.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length;
-/** A oração é o pedido/pergunta que a Sofia faz AO PACIENTE («me conta onde dói», «qual horário fica melhor»): é a continuação da conversa, não a cauda da promessa. */
+/**
+ * A oração é o pedido que a Sofia faz AO PACIENTE («me conta onde dói»): é a continuação da conversa, não a cauda da promessa. Só o imperativo explícito vale aqui: «como o plano costuma
+ * pagar» e «quando você precisar» NÃO são pedido (são cauda) — a pergunta de verdade é reconhecida pelo «?» no fim da frase (ver `ePedidoAoPaciente`).
+ */
 const PEDIDO_AO_PACIENTE =
-  /^(?:e\s+|ent[ãa]o\s+|agora\s+)?(?:me\s+(?:conta|diz|diga|fala|fale|responde|passa|manda|informa)|conta(?:\s+pra\s+mim)?|pode\s+me\s+(?:contar|dizer|falar)|onde|como|qual|quais|quando|h[áa]\s+quanto|quanto\s+tempo|o\s+que|que\s+horas?|voc[êe]\s+(?:quer|prefere|consegue|pode|sente|tem)|quer\s+que|prefere)(?![\p{L}\p{N}])/iu;
+  /^(?:e\s+|ent[ãa]o\s+|agora\s+)?(?:me\s+(?:conta|diz|diga|fala|fale|responde|passa|manda|informa)|conta(?:\s+pra\s+mim)?|pode\s+me\s+(?:contar|dizer|falar))(?![\p{L}\p{N}])/iu;
 const temValor = (t: string): boolean => /R\$\s?\d/.test(t);
 
 /** Tira de UMA oração só os trechos que prometem («com direito a nota fiscal e parecer», «pra você pedir reembolso ao plano»). */
@@ -271,7 +276,7 @@ interface Corte {
 function salvarOracao(oracao: string, c: Corte): string | null {
   const bom = (t: string): boolean => {
     const limpo = t.replace(/[,;:\s–—-]+$/u, '');
-    if (palavras(limpo) < 3 || c.sobraPromessa(limpo) || RESSALVA_SOLTA.test(limpo.trim()) || (CAUDA_SOLTA.test(limpo.trim()) && !temValor(limpo))) return false;
+    if (palavras(limpo) < (temValor(limpo) ? 2 : 3) || c.sobraPromessa(limpo) || RESSALVA_SOLTA.test(limpo.trim()) || (CAUDA_SOLTA.test(limpo.trim()) && !temValor(limpo))) return false;
     return temValor(limpo);
   };
   // uma oração que promete e NÃO traz valor não tem nada a salvar: sai inteira (o pedaço que sobraria é um toco)
@@ -317,7 +322,7 @@ function cortarDaFrase(frase: string, c: Corte): string | null {
     const caudaDaQueSaiu: boolean =
       (saiuAnterior && !temValor(o.texto) && !ePedidoAoPaciente && (CAUDA_SOLTA.test(o.texto.trim()) || palavras(o.texto) < 7)) ||
       // a oração anterior ficou só com o valor, mas esta cauda («que você pode usar pro seu plano») ainda pendura o documento que saiu
-      (modificouAnterior && /^que\s/i.test(o.texto.trim()) && PLANO.test(o.texto));
+      (modificouAnterior && /^(?:que|quando|caso|se|pra|para)\s/i.test(o.texto.trim()) && PLANO.test(o.texto));
     if (!caudaDaQueSaiu && !c.promete(o.texto)) {
       ficam.push(o);
       saiuAnterior = false;
@@ -336,7 +341,7 @@ function cortarDaFrase(frase: string, c: Corte): string | null {
   let resto = ficam.map((o, i) => (i === 0 ? '' : o.sep) + o.texto).join('');
   resto = resto.replace(/^\s*(?:e|mas|ou|porém|por[eé]m)\s+/i, '').replace(/[,;:\s–—-]+$/u, '');
   // sobrou só uma cauda («Caso ele ofereça essa opção.», «Com a Unimed.») ou nada com sentido
-  const toco = ficam.length === 0 || palavras(resto) < 3 || (mexeu && CAUDA_SOLTA.test(resto.trim()) && !temValor(resto));
+  const toco = ficam.length === 0 || palavras(resto) < (temValor(resto) ? 2 : 3) || (mexeu && CAUDA_SOLTA.test(resto.trim()) && !temValor(resto));
   // Nunca escreve preço: o R$ que estava na oração que saiu é, muitas vezes, o do REEMBOLSO («…vai te reembolsar até R$ 150»); virar «O valor é R$ 150» seria o
   // código inventando o preço da consulta. O que a oração dizia e não se sustenta sem a promessa sai inteiro.
   if (toco) return null;
@@ -402,6 +407,20 @@ export function semGarantiaDeReembolso(texto: string, opcoes: { contextoDeConven
 /** O que a trava lê das lições da unidade: só as ENSINADAS pela própria unidade (source `unidade`), ativas. Reflexão automática não vale como «a unidade diz». */
 export function regrasEnsinadasDaUnidade(lessons: ReadonlyArray<{ content: string; source: string; enabled: boolean }>): string[] {
   return lessons.filter((l) => l.enabled && l.source === 'unidade').map((l) => l.content.trim()).filter(Boolean);
+}
+
+/**
+ * As regras ensinadas que a trava deve ler nesta unidade: [] quando a chave está desligada nela (nenhuma ida ao banco, nada muda) ou quando a leitura falha
+ * (o erro vai para o log: a trava segue só com a ficha, como antes). Quem chama `aplicarGuardrail` com a chave ligada passa o resultado em `regrasEnsinadas`.
+ */
+export async function regrasEnsinadasParaATrava(unit: { id: string; slug: string }): Promise<string[]> {
+  if (!travaDeReembolsoLigada(unit.slug)) return [];
+  try {
+    return regrasEnsinadasDaUnidade(await listEnabledLessons(unit.id));
+  } catch (err) {
+    logger.warn({ err: String(err), unit: unit.slug }, 'trava de reembolso: não consegui ler as regras ensinadas da unidade — segue só com a ficha');
+    return [];
+  }
 }
 
 export const ID_SEM_PROMESSA_REEMBOLSO = 'sem-promessa-reembolso';

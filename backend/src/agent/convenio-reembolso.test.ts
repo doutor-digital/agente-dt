@@ -5,7 +5,7 @@ import type { Unit, UnitLesson } from '@prisma/client';
 import { aplicarGuardrail } from './guardrail.js';
 import { composeSystemPrompt, composeSystemPromptEmPartes, composeSystemPromptParts } from './prompt-composer.js';
 import { avisoDeConvenioDoTurno, falaDeConvenio, regrasDeConvenioDaUnidade } from './convenio-no-turno.js';
-import { FRASE_DA_EQUIPE_CONFIRMA, fichaDizQueEmite, fraseDaFichaQueEmite, regrasEnsinadasDaUnidade, semGarantiaDeReembolso, semPromessaDeReembolso, travaDeReembolsoLigada, unidadeNaoOfereceReciboOuNota } from './sem-promessa-de-reembolso.js';
+import { FRASE_DA_EQUIPE_CONFIRMA, fichaDizQueEmite, fraseDaFichaQueEmite, regrasEnsinadasDaUnidade, regrasEnsinadasParaATrava, semGarantiaDeReembolso, semPromessaDeReembolso, travaDeReembolsoLigada, unidadeNaoOfereceReciboOuNota } from './sem-promessa-de-reembolso.js';
 import { _TEXTOS_DO_BLOCO_DE_PLANO } from './atende-pelo-plano.js';
 import { AUTOMACOES, verificarCatalogo } from '../lib/automacoes.js';
 import { _esquecerOBancoParaTeste } from '../lib/automacoes-estado.js';
@@ -462,6 +462,21 @@ test('4ª rodada, nit: a trava lê as regras ensinadas (unit_lessons): «emitimo
 
 test('o grafo entrega as regras ensinadas ao guardrail (só lê o banco com a chave ligada na unidade)', () => {
   const src = readFileSync(new URL('./graph.ts', import.meta.url), 'utf8');
-  assert.match(src, /travaDeReembolsoLigada\(unit\.slug\)\s*\?\s*await listEnabledLessons\(unit\.id\)\.then\(regrasEnsinadasDaUnidade\)/);
+  assert.match(src, /const regrasEnsinadas = await regrasEnsinadasParaATrava\(unit\);/);
   assert.match(src, /const extrasDoGuardrail = \{[^}]*regrasEnsinadas \}/);
+  // os outros caminhos de produção que falam com o paciente também as levam: régua de follow-up e Sofia do Chatwoot
+  assert.match(readFileSync(new URL('./follow-up.ts', import.meta.url), 'utf8'), /guardrailDaRegua\(tratado, unit, oferta\?\.oferta \?\? null, await regrasEnsinadasParaATrava\(unit\)\)/);
+  assert.match(readFileSync(new URL('../lib/chatwoot-sofia.ts', import.meta.url), 'utf8'), /regrasEnsinadas: await regrasEnsinadasParaATrava\(p\.unit\)/);
+});
+
+test('achados do code-review da 4ª rodada: cauda que NÃO é pedido some junto; frase curta com o preço real fica; chave desligada não lê o banco', async () => {
+  // «como o plano costuma pagar» / «como previsto no contrato» não são pergunta ao paciente: saem com a oração que prometia
+  assert.equal(semPromessaDeReembolso('A consulta é R$ 250. Quem tem plano de saúde pode pedir reembolso com o recibo, como o plano costuma pagar.', { contextoDeConvenio: true }).texto, 'A consulta é R$ 250.');
+  assert.equal(semGarantiaDeReembolso('A consulta é R$ 250. O plano vai te reembolsar até R$ 150, como previsto no contrato.', { contextoDeConvenio: true }).texto, 'A consulta é R$ 250.');
+  // a pergunta de verdade (termina em «?») e o pedido explícito continuam
+  assert.equal(semPromessaDeReembolso('Emitimos recibo pro seu plano, onde você sente dor?', { contextoDeConvenio: true }).texto, 'Onde você sente dor?');
+  // o preço REAL da consulta, em frase curta, não vai embora junto com a promessa
+  assert.equal(semPromessaDeReembolso('Fica R$ 250 e emitimos recibo, quando você precisar usar no plano.', { contextoDeConvenio: true }).texto, 'Fica R$ 250.');
+  // chave desligada na unidade: nenhuma leitura de banco, lista vazia
+  assert.deepEqual(await comChave(undefined, () => regrasEnsinadasParaATrava({ id: 'u-x', slug: 'doutor-hernia-taubate' })), []);
 });

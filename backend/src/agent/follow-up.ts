@@ -8,6 +8,7 @@ import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor
 import { extrairBotoes } from '../lib/botoes.js';
 import type { Unit } from '@prisma/client';
 import { aplicarGuardrail } from './guardrail.js';
+import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
 import { ofertaDoLead } from '../lib/disparo/oferta.js';
 import { detectarVazamento, explicarVazamento } from '../services/vazamento.js';
 import { semDiminutivo } from '../lib/sem-diminutivo.js';
@@ -113,8 +114,8 @@ async function historico(conversationId: string, limite = 12): Promise<{ texto: 
 }
 
 /** O guardrail da régua: com a oferta do disparo que o paciente recebeu (se houver), e se ele RECUSA o degrau (preço, lacuna, clínico). */
-export function guardrailDaRegua(tratado: string, unit: Unit, ofertaDaCampanha: string | null) {
-  const guard = aplicarGuardrail(tratado, unit, { ofertaDaCampanha });
+export function guardrailDaRegua(tratado: string, unit: Unit, ofertaDaCampanha: string | null, regrasEnsinadas: ReadonlyArray<string> = []) {
+  const guard = aplicarGuardrail(tratado, unit, { ofertaDaCampanha, regrasEnsinadas });
   return { guard, recusou: guard.triggered.some((t) => /^(lacuna|preco|clinico):/.test(t)) };
 }
 
@@ -203,7 +204,7 @@ export async function tratarTextoDaRegua(
     logger.warn({ err: String(err), unit: unit.slug, leadId: args.leadId }, `${args.rotulo}: ofertaDoLead falhou — guardrail segue só com a ficha`);
     return null;
   });
-  const { guard, recusou } = guardrailDaRegua(tratado, unit, oferta?.oferta ?? null);
+  const { guard, recusou } = guardrailDaRegua(tratado, unit, oferta?.oferta ?? null, await regrasEnsinadasParaATrava(unit));
   if (recusou) {
     logger.warn(
       { unit: unit.slug, leadId: args.leadId, motivos: guard.triggered, texto: tratado },
