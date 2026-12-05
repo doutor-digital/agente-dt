@@ -368,3 +368,68 @@ test('passo 3: a oferta de campanha só vale se for da consulta, e o valor «soz
   assert.doesNotMatch(passo3, /o valor nunca vai sozinho/);
   assert.match(passo3, /é o caso do passo 1/);
 });
+
+// ── 3ª rodada do sênior ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('trava de marcador: QUALQUER {…} é pego — «{valor da consulta}», «{preço}», «{nome da clínica}» nunca viram R$ antecipado nem o titular do Pix', () => {
+  const u = unidade('doutor-hernia-taubate', {
+    category: 'saude',
+    pixKey: 'chave-x',
+    pixHolder: 'Clinica Titular LTDA',
+    sourceProdutos: 'Consulta com o especialista: R$ 350 no dia, ou R$ 250 antecipado.',
+  });
+  const g = (t: string) => comChave('doutor-hernia-taubate', () => aplicarGuardrail(t, u));
+  for (const t of [
+    'A consulta é {valor da consulta}. Tenho terça 9h ou quarta 15h. Qual fica melhor?',
+    'A consulta é {preço}. Qual fica melhor?',
+    'Aqui é a Sofia, da {nome da clínica}! O que você está sentindo?',
+    'Fica em {endereço completo}, perto de você.',
+    'Tenho {primeiro horário} ou {segundo horário}.',
+  ]) {
+    const r = g(t);
+    assert.doesNotMatch(r.text, /\{|\}|R\$|Titular/, t);
+    assert.match(r.text, /confirmar esse dado com a equipe/, t);
+    assert.ok(r.triggered.includes('marcador_do_roteiro'), t);
+  }
+});
+
+test('trava de marcador: {Fulano} no começo ou no meio sai com a vírgula (nada de «, tudo bem?»)', () => {
+  const u = unidade('doutor-hernia-taubate', { category: 'saude' });
+  const g = (t: string) => comChave('doutor-hernia-taubate', () => aplicarGuardrail(t, u).text);
+  assert.equal(g('{Fulano}, tudo bem? Me conta o que sente.'), 'Tudo bem? Me conta o que sente.');
+  assert.equal(g('Oi, {Fulano}! Tudo bem?'), 'Oi! Tudo bem?');
+  assert.equal(g('Tudo bem, {nome}, me conta o que sente.'), 'Tudo bem, me conta o que sente.');
+  assert.equal(g('Olá {paciente}, tudo bem?'), 'Olá, tudo bem?');
+  assert.equal(g('Certo. {Fulano}, qual fica melhor?'), 'Certo. Qual fica melhor?');
+});
+
+test('trava de marcador em turno de sinal de alerta: sai a frase do passe, não «vou confirmar esse dado»', () => {
+  const u = unidade('doutor-hernia-taubate', { category: 'saude', spineEnabled: true });
+  const ctx = { fraseDeReserva: 'FRASE-DO-PASSE', mensagensDoPaciente: ['estou sem sentir as pernas e não consigo urinar'] };
+  const r = comChave('doutor-hernia-taubate', () =>
+    aplicarGuardrail('Procure o pronto-socorro mais próximo agora. A consulta é {valor da unidade}, tenho {horário 1}.', u, ctx),
+  );
+  assert.equal(r.text, 'FRASE-DO-PASSE');
+  assert.ok(r.triggered.includes('marcador_do_roteiro'));
+});
+
+test('trava de marcador com a consulta marcada neste turno: a confirmação não vira «vou confirmar»; saem só as frases com marcador', () => {
+  const u = unidade('doutor-hernia-taubate', { category: 'saude' });
+  const r = comChave('doutor-hernia-taubate', () =>
+    aplicarGuardrail('Marcado para terça às 9h, na Rua A, 10. O valor é {valor da unidade}. Até lá!', u, { consultaMarcada: true }),
+  );
+  assert.equal(r.text, 'Marcado para terça às 9h, na Rua A, 10. Até lá!');
+});
+
+test('1º turno com o roteiro: ressalva de quem já tem consulta ou já é paciente (não perguntar o que sente)', () => {
+  const u = unidade('doutor-hernia-taubate');
+  const p = comChave('doutor-hernia-taubate', () => composeSystemPrompt({ unit: u, isFirstTurn: true }));
+  const bloco = p.slice(p.indexOf('<primeiro_turno>'), p.indexOf('</primeiro_turno>'));
+  assert.match(bloco, /AINDA NÃO tem consulta marcada nem é paciente/);
+  assert.match(bloco, /NÃO pergunte o que ele está sentindo/);
+});
+
+test('catálogo: a chave avisa que a pergunta da origem do lead sai do 1º turno', () => {
+  const a = AUTOMACOES.find((x) => x.id === ID_ROTEIRO_CONVERSAO)!;
+  assert.match(a.pegadinha, /origem do lead/);
+});

@@ -2269,6 +2269,7 @@ function renderPrimeiroTurnoDoRoteiro(jaConversou: boolean): string {
       : '  2. Saudação calorosa curta; se ainda não se apresentou, uma frase só (quem você é e da clínica).',
     '  3. Se ele já trouxe um problema (dor, dúvida), reconheça com empatia em meia frase.',
     '  4. UMA pergunta no fim: o que ele está sentindo (ou a que a unidade já faz primeiro). NÃO peça o nome agora: o roteiro o pede só ao fechar o horário.',
+    '  Isso vale para quem AINDA NÃO tem consulta marcada nem é paciente. Se ele já tem consulta marcada ou já é paciente (etapa agendado, pagar, paciente ou pós-consulta; <memoria_paciente> ou <estado_da_conversa> dizem isso), NÃO pergunte o que ele está sentindo: responda o que ele disse e siga a etapa dele, como sem o roteiro.',
     '',
     'Tamanho e tom: até 3 linhas, no máximo um emoji; nada de lista nem de texto-livro. Escreva SÓ a mensagem que o paciente vai ler.',
     '',

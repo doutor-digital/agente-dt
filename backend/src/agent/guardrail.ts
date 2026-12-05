@@ -381,10 +381,17 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   // Marcadores do roteiro de conversa ({horário 1}, {valor da unidade}, {Fulano}…) nunca vão ao paciente (sem-marcador-do-roteiro.ts). ANTES das lacunas:
   // lá «{valor da unidade}» viraria o valor antecipado. Só quem tem o roteiro ligado.
   if (roteiroDeConversaDaUnidade(unit) !== '') {
-    const marcador = semMarcadorDoRoteiro(texto);
+    const marcador = semMarcadorDoRoteiro(texto, { consultaMarcada: !!contexto.consultaMarcada });
     if (marcador.trocou) {
       triggered.push('marcador_do_roteiro');
-      if (marcador.texto === null) return { text: FALLBACK_LACUNA, triggered, rewritten: true };
+      if (marcador.texto === null) {
+        // Turno de aviso urgente em que o corte do PS tirou a frase do pronto-socorro: quem está em alerta recebe a frase do passe, não a de «vou confirmar o dado».
+        if (cortouPsEmAlerta && contexto.fraseDeReserva) {
+          triggered.push('alerta_com_venda');
+          return { text: contexto.fraseDeReserva, triggered, rewritten: true };
+        }
+        return { text: FALLBACK_LACUNA, triggered, rewritten: true };
+      }
       texto = marcador.texto;
       reescreveu = true;
     }
