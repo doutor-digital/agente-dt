@@ -431,7 +431,7 @@ test('1º turno com o roteiro: ressalva de quem já tem consulta ou já é pacie
 
 test('catálogo: a chave avisa que a pergunta da origem do lead sai do 1º turno', () => {
   const a = AUTOMACOES.find((x) => x.id === ID_ROTEIRO_CONVERSAO)!;
-  assert.match(a.pegadinha, /origem do lead/);
+  assert.match(a.pegadinha ?? '', /origem do lead/);
 });
 
 test('trava de marcador, vizinhança: só o marcador e a vírgula dele mexem; o resto da mensagem (espaços, «Dr.») fica como o modelo escreveu', () => {
