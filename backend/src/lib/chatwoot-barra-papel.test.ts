@@ -27,11 +27,9 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // Renovado de propósito (perf/menu-js): o freio das passadas do menu, do selo da Sofia e da barra agora deixa passar JÁ a primeira mudança depois de uma pausa
 // (antes esperava 300–400 ms); só o texto desses três freios mudou, o conteúdo do resto do arquivo é o mesmo.
 // Renovado de propósito (feat/crm-tela-metricas, 02/12): entrou o item «Métricas» (só gestão, dentro de «Hoje») na lista de telas do menu; o resto do arquivo é o mesmo.
-// Renovado de propósito (fix/modo-whatsapp-menu-flutuante): `margem()` do quadro do funil passou a medir onde o conteúdo COMEÇA (ponta da <aside> + margem direita negativa,
-// que só existe com o modo WhatsApp aberto por cima); sem o modo a margem é 0 e a conta dá o mesmo número de sempre. O resto do arquivo é o mesmo.
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 120158, 'd62b43e83cdc430c9ee975eac8aa986018b6ed9f6f78a4ad29a046a76b7554c9'],
-  [[3, 7], 120164, '745b4754647a8cc52b8328c330a11af491bc301b3d788bfbd505eb6cab997af9'],
+  [[], 119913, '7da5b7ef11359e1a7fc3c6082dcd87ae13f5ec1e7e752ee1174ab6ede0bb5b6a'],
+  [[3, 7], 119919, '85b074753942f334a34b6cea31e952e7cfb29102930c5c0d1297032c4f22b751'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 

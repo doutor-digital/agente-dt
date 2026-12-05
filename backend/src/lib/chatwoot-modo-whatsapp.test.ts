@@ -69,7 +69,9 @@ test('menu da esquerda aberto = painel flutuante: acima da lista (z-index), fund
   assert.match(claro, /--dd-wa-flutua:0 0 0 1px rgba\(11,20,26,\.18\),12px 0 36px rgba\(11,20,26,\.34\)[;}]/);
   assert.match(escuro, /--dd-wa-flutua:0 0 0 1px rgba\(255,255,255,\.16\),12px 0 36px rgba\(0,0,0,\.75\)\}`?$/);
   assert.ok(aberta!.includes('width:224px!important') && aberta!.includes('margin-right:-160px'), 'a lista não se mexe: a coluna do menu cresce com margem negativa');
-  assert.ok(base!.includes('overflow-x:clip'), 'rótulos não aparecem fora do menu enquanto ele cresce');
+  // o corte dos rótulos é só na <nav>: na <aside> inteira ele cortava o menu do perfil e o seletor de conta (suspensos de 320 px que passam da largura do menu)
+  assert.ok(CSS_MODO_WHATSAPP.includes('aside:has(~main) nav{padding:0 12px 10px;gap:4px;overflow-x:clip}'), 'rótulos não aparecem fora do menu enquanto ele cresce');
+  assert.ok(!/overflow(-x)?:(clip|hidden)/.test(base!) && !/overflow(-x)?:(clip|hidden)/.test(aberta!), 'a <aside> em si não corta');
   // o atraso é do JS (vale para o conteúdo também): nada de :hover abrindo o CSS nem transition-delay; e nada de :focus-within (ficava aberto depois do clique)
   assert.ok(!aberta!.includes(':hover') && !aberta!.includes('transition-delay'));
   assert.ok(!CSS_MODO_WHATSAPP.includes(':focus-within') && !/aside:has\(~main\):hover/.test(CSS_MODO_WHATSAPP));
@@ -106,6 +108,15 @@ test('menu: clique de MOUSE num link solta o foco (senão a próxima tecla o tor
   assert.equal(sai.link.blurs, 0);
   sai.evento('mouseout', { target: sai.link, relatedTarget: sai.fora });
   assert.equal(sai.link.blurs, 1, 'ao sair do menu o foco do mouse é solto');
+  // botão do menu (Pastas, Canais, perfil): o Chrome também deixa o foco nele depois do clique
+  const bt = navegador({ path: '/app/accounts/4/conversations/3', foco: 'botao' });
+  rodar(JS, bt);
+  bt.evento('click', { target: bt.botao, detail: 1 });
+  assert.equal(bt.botao.blurs, 1, 'clique de mouse num BOTÃO do menu também solta o foco');
+  const bt2 = navegador({ path: '/app/accounts/4/conversations/3', foco: 'botao' });
+  rodar(JS, bt2);
+  bt2.evento('click', { target: bt2.botao, detail: 0 }); // Enter/Espaço do teclado no botão
+  assert.equal(bt2.botao.blurs, 0);
   const campo = navegador({ path: '/app/accounts/4/conversations/3', foco: 'campo' });
   rodar(JS, campo);
   campo.evento('click', { target: campo.campo, detail: 1 });
@@ -155,6 +166,30 @@ test('menu abre pelo mouse só depois de 120 ms em cima (quem só passa não abr
   n.aside.setAttribute('data-dd-wa-aberta', '1');
   (n.aside as unknown as { matches: (q: string) => boolean }).matches = () => false;
   n.intervalos.forEach((f) => f());
+  assert.equal(n.aside.hasAttribute('data-dd-wa-aberta'), false);
+});
+
+test('a abertura pelo mouse não depende de :hover (ele só se atualiza no quadro seguinte): vale o que os eventos de mouseover/mouseout disseram', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3' }); // o :hover de mentira responde «não»
+  rodar(JS, n);
+  n.evento('mouseover', { target: n.link, relatedTarget: n.fora });
+  n.timers.forEach((f) => f());
+  assert.equal(n.aside.getAttribute('data-dd-wa-aberta'), '1');
+  const saiu = navegador({ path: '/app/accounts/4/conversations/3' });
+  rodar(JS, saiu);
+  saiu.evento('mouseover', { target: saiu.link, relatedTarget: saiu.fora });
+  saiu.evento('mouseout', { target: saiu.link, relatedTarget: saiu.fora });
+  saiu.timers.forEach((f) => f());
+  assert.equal(saiu.aside.hasAttribute('data-dd-wa-aberta'), false, 'saiu antes dos 120 ms: não abre');
+});
+
+test('mouseover em algo FORA do menu (lista, quadro, iframe) fecha o painel mesmo que o mouseout do menu não tenha chegado', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3' });
+  rodar(JS, n);
+  n.evento('mouseover', { target: n.link, relatedTarget: n.fora });
+  n.timers.forEach((f) => f());
+  assert.equal(n.aside.getAttribute('data-dd-wa-aberta'), '1');
+  n.evento('mouseover', { target: n.fora, relatedTarget: null }); // sem mouseout antes
   assert.equal(n.aside.hasAttribute('data-dd-wa-aberta'), false);
 });
 
@@ -220,7 +255,7 @@ class No {
 }
 function navegador(opts: {
   path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
-  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean; janelaAberta?: boolean; foco?: 'link' | 'campo' | 'link-teclado' | 'nenhum'; mouseNoMenu?: boolean;
+  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean; janelaAberta?: boolean; foco?: 'link' | 'campo' | 'link-teclado' | 'botao' | 'nenhum'; mouseNoMenu?: boolean;
 }) {
   const attrs = new Map<string, string>();
   const estilos: Array<{ textContent: string; attrs: Map<string, string> }> = [];
@@ -262,10 +297,12 @@ function navegador(opts: {
   const enviar = opts.botaoEnviar ? Object.assign(new No('button'), { textContent: opts.botaoEnviar }) : null;
   const escutasDoc: Record<string, Array<(e: unknown) => void>> = {};
   // menu da esquerda de mentira: <aside> com um link dentro; `foco` diz o que está focado e se o foco é «visível» (teclado) ou só de clique de mouse
-  const link = { tag: 'A', blurs: 0, matches: (q: string) => (q === ':focus-visible' ? opts.foco === 'link-teclado' : false), blur: () => { link.blurs++; document.activeElement = document.body; }, closest: (q: string) => (q === 'a' ? link : null) };
+  const link = { tag: 'A', blurs: 0, matches: (q: string) => (q === ':focus-visible' ? opts.foco === 'link-teclado' : false), blur: () => { link.blurs++; document.activeElement = document.body; }, closest: (q: string) => (q.split(',').includes('a') ? link : null) };
+  // botão do menu («Pastas», «Canais»): em Chrome também deixa o foco depois do clique do mouse
+  const botao = { tag: 'BUTTON', blurs: 0, matches: (q: string) => (q === ':focus-visible' ? false : false), blur: () => { botao.blurs++; document.activeElement = document.body; }, closest: (q: string) => (q.split(',').includes('button') ? botao : null) };
   const campo = { tag: 'INPUT', blurs: 0, matches: (q: string) => q.includes('input') || q === ':focus-visible', blur: () => { campo.blurs++; document.activeElement = document.body; }, closest: () => null };
   const fora = { tag: 'DIV', closest: () => null };
-  const aside = Object.assign(new No('aside'), { contains: (x: unknown) => x === link || x === campo || x === aside, matches: (q: string) => (q === ':hover' ? !!opts.mouseNoMenu : false) });
+  const aside = Object.assign(new No('aside'), { contains: (x: unknown) => x === link || x === botao || x === campo || x === aside, matches: (q: string) => (q === ':hover' ? !!opts.mouseNoMenu : false) });
   const timers: Array<() => void> = [];
   const document = {
     documentElement: html,
@@ -275,7 +312,7 @@ function navegador(opts: {
       if (tag === 'style') { const e = { textContent: '', attrs: new Map<string, string>(), setAttribute(k: string, v: string) { e.attrs.set(k, v); } }; return e; }
       return new No(tag);
     },
-    activeElement: (opts.foco === 'campo' ? campo : opts.foco === 'link' || opts.foco === 'link-teclado' ? link : null) as unknown,
+    activeElement: (opts.foco === 'campo' ? campo : opts.foco === 'botao' ? botao : opts.foco === 'link' || opts.foco === 'link-teclado' ? link : null) as unknown,
     querySelector: (sel: string) => {
       if (sel === 'aside:has(~main)') return aside;
       if (sel.startsWith('style[')) return estilos[0] ?? null;
@@ -322,7 +359,7 @@ function navegador(opts: {
     return r;
   };
   const evento = (tipo: string, e: Record<string, unknown>) => (escutasDoc[tipo] ?? []).forEach((f) => f({ type: tipo, detail: 0, relatedTarget: null, ...e }));
-  return { link, campo, fora, aside, timers, evento, enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
+  return { link, botao, campo, fora, aside, timers, evento, enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
 }
 function rodar(codigo: string, n: ReturnType<typeof navegador>) {
   vm.runInNewContext(codigo, n.ctx);

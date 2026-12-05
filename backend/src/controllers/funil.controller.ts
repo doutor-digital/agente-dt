@@ -1813,9 +1813,7 @@ const MENU_JS = String.raw`(function(){
   // O quadro abre AO LADO do menu da esquerda do Chatwoot (o menu continua à vista e clicável): começa onde o menu termina.
   function margem(){
     var a = document.querySelector('aside'), r = a && a.getBoundingClientRect();
-    // o menu aberto por cima (modo WhatsApp) tem margem direita NEGATIVA: o que vale é onde o conteúdo começa (trilho fechado), não a ponta do painel aberto
-    var fim = r ? r.right + Math.min(0, parseFloat(getComputedStyle(a).marginRight) || 0) : 0;
-    return r && r.width > 0 && fim > 0 && r.right < window.innerWidth * 0.5 ? Math.round(fim) : 0;
+    return r && r.width > 0 && r.right > 0 && r.right < window.innerWidth * 0.5 ? Math.round(r.right) : 0;
   }
   // trocou de clínica (outra conta do Chatwoot) com a tela aberta: fecha — a conversa 5 de uma conta não é a da outra
   var contaAberta = null;

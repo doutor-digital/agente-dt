@@ -69,17 +69,18 @@ const REGRAS: string[] = [
   `${R} body.dark{--dd-wa-verde:#21C063;--dd-wa-verde-claro:#103529;--dd-wa-verde-texto:#D9FDD3;--dd-wa-hover:rgba(255,255,255,.1);--dd-wa-trilho:#1D1F1F;--dd-wa-lista:#161717;--dd-wa-texto:#FAFAFA;--dd-wa-texto2:rgba(255,255,255,.6);--dd-wa-chat:#0A0A0A;--dd-wa-linha:rgba(255,255,255,.1);--dd-wa-in:#242626;--dd-wa-out:#103529;--dd-wa-pilula:#1D1F1F;--dd-wa-nao-lida-texto:#0A0A0A;--dd-wa-borda:rgba(255,255,255,.08);--dd-wa-flutua:0 0 0 1px rgba(255,255,255,.16),12px 0 36px rgba(0,0,0,.75)}`,
   // ── trilho de ícones: 64 px, botões redondos de 40 (só telas de computador; no celular vale o menu do Chatwoot) ───────────────
   '@media (min-width:768px){',
-  `${R} ${BARRA}{width:64px!important;min-width:64px;flex:0 0 64px;position:relative;z-index:50;background:var(--dd-wa-trilho)!important;border-width:0!important;overflow-x:clip;transition:width .16s ease,flex-basis .16s ease,margin .16s ease,box-shadow .16s ease,border-radius .16s ease}`,
+  `${R} ${BARRA}{width:64px!important;min-width:64px;flex:0 0 64px;position:relative;z-index:50;background:var(--dd-wa-trilho)!important;border-width:0!important;transition:width .16s ease,flex-basis .16s ease,margin .16s ease,box-shadow .16s ease,border-radius .16s ease}`,
   // aberto = PAINEL FLUTUANTE por cima da lista (como no WhatsApp Web): 224 px, fundo sólido, anel + sombra que separam da lista, z-index acima dela. A lista não se mexe.
   // O mouse só abre depois de 120 ms em cima (o JS põe o atributo): quem apenas passa pelo trilho a caminho da lista não abre nada. Fechar é imediato. `overflow-x:clip`
-  // esconde o que passa da largura enquanto o painel cresce (rótulos não aparecem fora do menu).
+  // esconde (só na <nav> dos rótulos, não na <aside> inteira: o menu do perfil e o seletor de conta são suspensos de 320 px que PRECISAM passar da largura) o que passa
+  // da largura enquanto o painel cresce (rótulos não aparecem fora do menu).
   `${R} ${BARRA}${ABERTA_ATTR},${R} ${BARRA}${ABERTA_TECLA}{width:224px!important;flex-basis:224px!important;margin-right:-160px;z-index:60;border-radius:0 16px 16px 0;box-shadow:var(--dd-wa-flutua)}`,
   // menu azul-marinho do DASHBOARD_SCRIPTS (ele põe a classe `dark` na própria <aside>, mesmo no tema claro, e pinta o fundo de #0b122b): as variáveis do trilho são
   // refeitas AQUI, para o ícone, o realce, o anel da bolinha vermelha e o fundo seguirem o azul-marinho sem depender de seletor de fora nem de `!important`
   `${R} ${BARRA}.dark{--dd-wa-trilho:#0B122B;--dd-wa-texto:#fff;--dd-wa-texto2:rgba(255,255,255,.74);--dd-wa-hover:rgba(255,255,255,.1)}`,
   `${R} ${BARRA}>section:first-of-type{margin:0;padding:10px 12px 0;gap:0}`,
   `${R} ${BARRA}>section:first-of-type>div:first-child{padding:0}`,
-  `${R} ${BARRA} nav{padding:0 12px 10px;gap:4px}`,
+  `${R} ${BARRA} nav{padding:0 12px 10px;gap:4px;overflow-x:clip}`,
   `${R} ${BARRA} nav>ul{gap:4px}`,
   `${RECOLHIDA} nav a{width:40px;height:40px;margin:0 auto;padding:0;justify-content:center;border-radius:9999px}`,
   `${RECOLHIDA} nav a>div:first-child{margin:0}`,
@@ -357,18 +358,21 @@ const MODO_JS = String.raw`(function(){
     try { if (f.matches(':focus-visible')) return; } catch (e) {}
     if (f.blur) f.blur();
   }
-  var abreEm = null;
+  var abreEm = null, noMenu = false; // noMenu: o mouse está dentro do menu (pelos eventos; o :hover só se atualiza no próximo quadro e o temporizador de 120 ms podia ler o valor velho)
   function cancelarAbertura(){ if (abreEm) { clearTimeout(abreEm); abreEm = null; } }
-  function fecharMenu(a){ cancelarAbertura(); if (a && a.hasAttribute('data-dd-wa-aberta')) a.removeAttribute('data-dd-wa-aberta'); }
+  function fecharMenu(a){ noMenu = false; cancelarAbertura(); if (a && a.hasAttribute('data-dd-wa-aberta')) a.removeAttribute('data-dd-wa-aberta'); }
   function menuMouse(e){
     try {
       if (!enterLigado()) return;
-      var a = barraPrincipal(), t = e.target; if (!a || !t || !a.contains(t)) return;
-      if (e.type === 'click') { if (e.detail > 0 && t.closest && t.closest('a')) soltarFocoDoMouse(); return; }
+      var a = barraPrincipal(), t = e.target; if (!a || !t) return;
+      // o mouse entrou em QUALQUER coisa fora do menu (a lista, o quadro «Hoje», um iframe) sem o mouseout do menu ter chegado: fecha
+      if (!a.contains(t)) { if (e.type === 'mouseover' && (noMenu || a.hasAttribute('data-dd-wa-aberta'))) { fecharMenu(a); soltarFocoDoMouse(); } return; }
+      if (e.type === 'click') { if (e.detail > 0 && t.closest && t.closest('a,button,[role="button"]')) soltarFocoDoMouse(); return; }
       var para = e.relatedTarget && a.contains(e.relatedTarget);
       if (e.type === 'mouseover') {
+        noMenu = true;
         if (para || abreEm || a.hasAttribute('data-dd-wa-aberta')) return;
-        abreEm = setTimeout(function(){ abreEm = null; try { if (ligado() && a.matches(':hover')) a.setAttribute('data-dd-wa-aberta', '1'); } catch (x) {} }, 120);
+        abreEm = setTimeout(function(){ abreEm = null; try { if (ligado() && noMenu) a.setAttribute('data-dd-wa-aberta', '1'); } catch (x) {} }, 120);
       } else if (!para) { fecharMenu(a); soltarFocoDoMouse(); } // mouseout que sai do menu
     } catch (x) {}
   }
