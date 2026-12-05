@@ -241,6 +241,22 @@ test('menu.js com o banco PRESO: o menu não espera a lista de contas (sai no pr
   assert.ok(Date.now() - t0 < 3000, `o menu esperou ${Date.now() - t0} ms pelo banco preso`);
 });
 
+test('menu.js: o quadro abre depois do menu FECHADO (trilho de 64 px), não da ponta do painel aberto por cima (margem direita negativa do modo WhatsApp)', async () => {
+  const js = montarMenuJs('https://agente.exemplo.test');
+  const m = /function margem\(\)\{[\s\S]*?\n  \}/.exec(js);
+  assert.ok(m, 'achou a função margem');
+  const rodar = (aside: { width: number; right: number; marginRight: string } | null, janela = 1920) => {
+    const f = new Function('document', 'window', 'getComputedStyle', `${m![0]}; return margem();`);
+    const a = aside && { getBoundingClientRect: () => ({ width: aside.width, right: aside.right }) };
+    return f({ querySelector: () => a }, { innerWidth: janela }, () => ({ marginRight: aside?.marginRight }));
+  };
+  assert.equal(rodar({ width: 224, right: 224, marginRight: '-160px' }), 64, 'menu aberto por cima: o quadro começa em 64, não em 224');
+  assert.equal(rodar({ width: 64, right: 64, marginRight: '0px' }), 64, 'trilho fechado');
+  assert.equal(rodar({ width: 256, right: 256, marginRight: '0px' }), 256, 'menu comum do Chatwoot (sem o modo): continua a largura dele');
+  assert.equal(rodar(null), 0);
+  assert.equal(rodar({ width: 0, right: 0, marginRight: '0px' }), 0);
+});
+
 test('menu.js: leva as contas sem pagamento antecipado para o guia (só ids inteiros) e continua PARSEANDO', () => {
   const js = montarMenuJs('https://agente.exemplo.test', [3, 0, 7]);
   assert.doesNotThrow(() => new Function(js));

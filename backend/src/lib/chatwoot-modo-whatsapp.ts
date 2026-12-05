@@ -44,9 +44,11 @@ export const modoWhatsappLigado = (env: NodeJS.ProcessEnv = process.env): boolea
 const R = 'html[data-dd-wa]';
 // SÓ a barra principal: a <aside> que tem um <main> como irmão seguinte (Captain, automações e painéis laterais também são <aside> e não podem encolher para 64 px)
 const BARRA = 'aside:has(~main)';
-// «aberto» = mouse em cima OU foco de TECLADO dentro (:focus-visible). `:focus-within` deixava o menu aberto depois de um clique do mouse (o foco fica no botão clicado)
-const ABERTA = ':has(:focus-visible)';
-const RECOLHIDA = `${R} ${BARRA}:not(:hover):not(${ABERTA})`;
+// «aberto» = o JS pôs `data-dd-wa-aberta` (mouse em cima por 120 ms) OU há foco de TECLADO dentro (:focus-visible, Tab). Não é `:hover` direto: o atraso tem de valer para o
+// CONTEÚDO também (com `:hover` os rótulos apareciam fora do trilho durante o atraso) e `:focus-within` deixava o menu aberto depois de um clique do mouse.
+const ABERTA_ATTR = '[data-dd-wa-aberta]';
+const ABERTA_TECLA = ':has(:focus-visible)';
+const RECOLHIDA = `${R} ${BARRA}:not(${ABERTA_ATTR}):not(${ABERTA_TECLA})`;
 // o layout EXPANDIDO da lista (preferência do usuário no Chatwoot: linha única `grid h-12`, lista em tela cheia e conversa em outra tela) NÃO é reformatado: o JS marca
 // `data-dd-wa-exp` no <html> e o que depende do formato condensado (largura da lista e linhas de 2 linhas) só vale sem essa marca. Não trocamos a preferência da pessoa.
 const COND = 'html[data-dd-wa]:not([data-dd-wa-exp])';
@@ -67,10 +69,14 @@ const REGRAS: string[] = [
   `${R} body.dark{--dd-wa-verde:#21C063;--dd-wa-verde-claro:#103529;--dd-wa-verde-texto:#D9FDD3;--dd-wa-hover:rgba(255,255,255,.1);--dd-wa-trilho:#1D1F1F;--dd-wa-lista:#161717;--dd-wa-texto:#FAFAFA;--dd-wa-texto2:rgba(255,255,255,.6);--dd-wa-chat:#0A0A0A;--dd-wa-linha:rgba(255,255,255,.1);--dd-wa-in:#242626;--dd-wa-out:#103529;--dd-wa-pilula:#1D1F1F;--dd-wa-nao-lida-texto:#0A0A0A;--dd-wa-borda:rgba(255,255,255,.08);--dd-wa-flutua:0 0 0 1px rgba(255,255,255,.16),12px 0 36px rgba(0,0,0,.75)}`,
   // ── trilho de ícones: 64 px, botões redondos de 40 (só telas de computador; no celular vale o menu do Chatwoot) ───────────────
   '@media (min-width:768px){',
-  `${R} ${BARRA}{width:64px!important;min-width:64px;flex:0 0 64px;position:relative;z-index:50;background:var(--dd-wa-trilho)!important;border-width:0!important;transition:width .16s ease,flex-basis .16s ease,margin .16s ease,box-shadow .16s ease,border-radius .16s ease}`,
+  `${R} ${BARRA}{width:64px!important;min-width:64px;flex:0 0 64px;position:relative;z-index:50;background:var(--dd-wa-trilho)!important;border-width:0!important;overflow-x:clip;transition:width .16s ease,flex-basis .16s ease,margin .16s ease,box-shadow .16s ease,border-radius .16s ease}`,
   // aberto = PAINEL FLUTUANTE por cima da lista (como no WhatsApp Web): 224 px, fundo sólido, anel + sombra que separam da lista, z-index acima dela. A lista não se mexe.
-  // O atraso de 120 ms só na ABERTURA evita abrir quando o mouse apenas passa pelo trilho a caminho da lista; fechar é imediato.
-  `${R} ${BARRA}:hover,${R} ${BARRA}${ABERTA}{width:224px!important;flex-basis:224px!important;margin-right:-160px;z-index:60;border-radius:0 16px 16px 0;box-shadow:var(--dd-wa-flutua);transition-delay:.12s}`,
+  // O mouse só abre depois de 120 ms em cima (o JS põe o atributo): quem apenas passa pelo trilho a caminho da lista não abre nada. Fechar é imediato. `overflow-x:clip`
+  // esconde o que passa da largura enquanto o painel cresce (rótulos não aparecem fora do menu).
+  `${R} ${BARRA}${ABERTA_ATTR},${R} ${BARRA}${ABERTA_TECLA}{width:224px!important;flex-basis:224px!important;margin-right:-160px;z-index:60;border-radius:0 16px 16px 0;box-shadow:var(--dd-wa-flutua)}`,
+  // menu azul-marinho do DASHBOARD_SCRIPTS (ele põe a classe `dark` na própria <aside>, mesmo no tema claro, e pinta o fundo de #0b122b): as variáveis do trilho são
+  // refeitas AQUI, para o ícone, o realce, o anel da bolinha vermelha e o fundo seguirem o azul-marinho sem depender de seletor de fora nem de `!important`
+  `${R} ${BARRA}.dark{--dd-wa-trilho:#0B122B;--dd-wa-texto:#fff;--dd-wa-texto2:rgba(255,255,255,.74);--dd-wa-hover:rgba(255,255,255,.1)}`,
   `${R} ${BARRA}>section:first-of-type{margin:0;padding:10px 12px 0;gap:0}`,
   `${R} ${BARRA}>section:first-of-type>div:first-child{padding:0}`,
   `${R} ${BARRA} nav{padding:0 12px 10px;gap:4px}`,
@@ -88,9 +94,6 @@ const REGRAS: string[] = [
   `${R} ${BARRA} nav a.bg-n-alpha-2,${R} ${BARRA} nav a.text-n-slate-12.font-medium{background:var(--dd-wa-hover)!important}`,
   `${R} ${BARRA} nav a svg,${R} ${BARRA} nav a [class*="i-lucide"]{color:var(--dd-wa-texto2)}`,
   `${R} ${BARRA} nav a.bg-n-alpha-2 svg,${R} ${BARRA} nav a.bg-n-alpha-2 [class*="i-lucide"]{color:var(--dd-wa-texto)}`,
-  // menu azul-marinho do DASHBOARD_SCRIPTS (ele põe a classe `dark` na própria <aside>, mesmo no tema claro): o ícone cinza-escuro acima sumia no fundo escuro
-  `${R} ${BARRA}.dark nav a svg,${R} ${BARRA}.dark nav a [class*="i-lucide"]{color:rgba(255,255,255,.74)}`,
-  `${R} ${BARRA}.dark nav a.bg-n-alpha-2 svg,${R} ${BARRA}.dark nav a.bg-n-alpha-2 [class*="i-lucide"]{color:#fff}`,
   // a barra por papel (chatwoot-barra-papel.ts): sem o rótulo «Ferramentas» no trilho; o contador vermelho das pastas (escondidas no trilho) vira uma bolinha no ícone de «Conversas»
   `${RECOLHIDA} nav [data-dd-ferramentas]{display:none}`,
   `${RECOLHIDA} nav li:has(a[data-dd-conta])>a:first-child{position:relative}`,
@@ -343,6 +346,33 @@ const MODO_JS = String.raw`(function(){
     botao.hidden = longe <= 240;
   }
 
+  // ── menu da esquerda (só computador): abrir com atraso e soltar o foco que veio do MOUSE ───────────────────────────────────────
+  function barraPrincipal(){ try { return document.querySelector('aside:has(~main)'); } catch (e) { return null; } }
+  // foco que ficou num link/botão do menu depois de um CLIQUE: no Chrome a próxima tecla sem Ctrl/Alt (Esc, seta, letra) o tornaria :focus-visible e o painel abriria sozinho.
+  // Campo de texto (Pesquisar) e foco de teclado de verdade (Tab: já é :focus-visible) NÃO são soltos.
+  function soltarFocoDoMouse(){
+    var a = barraPrincipal(), f = document.activeElement;
+    if (!a || !f || f === document.body || !a.contains(f)) return;
+    if (f.matches && f.matches('input,textarea,select,[contenteditable]')) return;
+    try { if (f.matches(':focus-visible')) return; } catch (e) {}
+    if (f.blur) f.blur();
+  }
+  var abreEm = null;
+  function cancelarAbertura(){ if (abreEm) { clearTimeout(abreEm); abreEm = null; } }
+  function fecharMenu(a){ cancelarAbertura(); if (a && a.hasAttribute('data-dd-wa-aberta')) a.removeAttribute('data-dd-wa-aberta'); }
+  function menuMouse(e){
+    try {
+      if (!enterLigado()) return;
+      var a = barraPrincipal(), t = e.target; if (!a || !t || !a.contains(t)) return;
+      if (e.type === 'click') { if (e.detail > 0 && t.closest && t.closest('a')) soltarFocoDoMouse(); return; }
+      var para = e.relatedTarget && a.contains(e.relatedTarget);
+      if (e.type === 'mouseover') {
+        if (para || abreEm || a.hasAttribute('data-dd-wa-aberta')) return;
+        abreEm = setTimeout(function(){ abreEm = null; try { if (ligado() && a.matches(':hover')) a.setAttribute('data-dd-wa-aberta', '1'); } catch (x) {} }, 120);
+      } else if (!para) { fecharMenu(a); soltarFocoDoMouse(); } // mouseout que sai do menu
+    } catch (x) {}
+  }
+
   // ── atalhos (só computador): Esc fecha a gaveta; Ctrl+Alt+P alterna a gaveta; Enter envia pelo botão «Enviar» do Chatwoot (com o modo ligado, ≥ 768 px) ──
   function enviarComEnter(e){
     var t = e.target, ed = t && t.closest && t.closest('.ProseMirror'), caixa = ed && ed.closest('.reply-box');
@@ -388,11 +418,13 @@ const MODO_JS = String.raw`(function(){
       try { marcarMensagens(); } catch (e) {}
       try { marcarEnviar(); } catch (e) {}
       try { atualizarFim(); } catch (e) {}
-    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} }
+      try { var ba = barraPrincipal(); if (ba && ba.hasAttribute('data-dd-wa-aberta') && !ba.matches(':hover')) fecharMenu(ba); } catch (e) {} // rede de segurança: mouseout perdido
+    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { fecharMenu(barraPrincipal()); limparMarcas(); } catch (e) {} }
     estava = on;
   }
   try {
     document.addEventListener('keydown', teclado, true);
+    document.addEventListener('click', menuMouse, true); document.addEventListener('mouseover', menuMouse, true); document.addEventListener('mouseout', menuMouse, true);
     document.addEventListener('scroll', function(e){ var a = e.target; if (ligado() && a && a.classList && a.classList.contains('conversation-panel')) { try { atualizarFim(); } catch (x) {} } }, { capture: true, passive: true });
   } catch (e) {}
   // uma checagem barata por segundo (endereço, um atributo e as marcas das mensagens): nada de observar o DOM inteiro do Chatwoot
