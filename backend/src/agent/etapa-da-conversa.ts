@@ -628,7 +628,7 @@ const PROXIMO_PASSO_COM_ROTEIRO: Partial<Record<Etapa, string>> = {
   oferecer:
     'Siga o <roteiro_de_conversa>: ofereça só os horários que consultar_horarios devolveu, DUAS opções, junto do valor da consulta se ele ainda não o ouviu, e termine numa pergunta que ele responde com uma palavra. Ainda não chame agendar_consulta.',
   qualificar:
-    'Siga o <roteiro_de_conversa>: no máximo duas perguntas de queixa (as que a unidade exige antes de marcar continuam), e então chame consultar_horarios por iniciativa sua e ofereça o valor e DUAS opções de horário juntos, sem esperar o paciente pedir para marcar. Dia e horário só os que a consulta devolveu.',
+    'Siga o <roteiro_de_conversa>: no máximo duas perguntas de queixa; as perguntas que a unidade exige antes de marcar (cidade, convênio, sinal de alerta, <falta_para_agendar>) vêm ANTES e continuam valendo. Só depois de cumpri-las, chame consultar_horarios por iniciativa sua e ofereça o valor e DUAS opções de horário juntos, sem esperar o paciente pedir para marcar. Dia e horário só os que a consulta devolveu.',
 };
 
 /** O bloco curto da etapa (vai no FIM do prompt, depois do que é cacheado). `comRoteiro`: chave `roteiro-conversao` ligada nesta unidade. */

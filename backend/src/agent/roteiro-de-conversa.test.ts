@@ -433,3 +433,15 @@ test('catálogo: a chave avisa que a pergunta da origem do lead sai do 1º turno
   const a = AUTOMACOES.find((x) => x.id === ID_ROTEIRO_CONVERSAO)!;
   assert.match(a.pegadinha, /origem do lead/);
 });
+
+test('trava de marcador, vizinhança: só o marcador e a vírgula dele mexem; o resto da mensagem (espaços, «Dr.») fica como o modelo escreveu', () => {
+  const u = unidade('doutor-hernia-taubate', { category: 'saude' });
+  const g = (t: string, ctx = {}) => comChave('doutor-hernia-taubate', () => aplicarGuardrail(t, u, ctx).text);
+  assert.equal(g('{Fulano} tudo bem? Me conta.'), 'Tudo bem? Me conta.');
+  assert.equal(g('Olá {nome}!  Pix : ok .'), 'Olá!  Pix : ok .', 'espaços fora do marcador não são tocados');
+  assert.equal(g('Oi {paciente}'), 'Oi');
+  // consulta marcada: a sobra sem a HORA não é confirmação — vale a frase de «vou confirmar»
+  assert.match(g('Marcado! Seu horário {horário 1} está ok. Endereço: Rua A.', { consultaMarcada: true }), /confirmar esse dado com a equipe/);
+  // abreviação não parte a frase
+  assert.equal(g('Marcado com o Dr. Asaph, às 10h, na Av. Brasil. O valor é {valor}.', { consultaMarcada: true }), 'Marcado com o Dr. Asaph, às 10h, na Av. Brasil.');
+});
