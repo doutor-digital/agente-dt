@@ -34,13 +34,21 @@ export const FRASE_DA_EQUIPE_CONFIRMA = 'Sobre recibo ou reembolso do plano, a n
  * outra coisa (quem decide é o plano) e não quer dizer «a clínica não emite» — Serra e Taubaté dizem as duas coisas no mesmo texto: emitem e não garantem.
  */
 const DOCUMENTOS_DA_FICHA = String.raw`(?:recibos?|notas?\s+fiscal(?:is)?|nf(?:s-?e)?\b|parecer(?:es)?)`;
-const PROIBE = new RegExp(String.raw`\bn[ãa]o\s+(?:prometa|promete|prometer|ofere[cç]a|fale\s+de|diga\s+que\s+(?:emite|fornece|d[aá]))\b[^.\n]{0,80}\b${DOCUMENTOS_DA_FICHA}`, 'i');
-const NAO_EMITE = new RegExp(String.raw`\bn[ãa]o\s+(?:emite|emitimos|fornece|fornecemos|entrega|entregamos|d[aá]|damos|faz|fazemos|gera|geramos|envia|enviamos)\b[^.\n]{0,40}\b${DOCUMENTOS_DA_FICHA}`, 'i');
+const FIM_DA_PALAVRA = String.raw`(?![\p{L}\p{N}])`; // \b não funciona depois de letra acentuada («dá»)
+const NA_MESMA_ORACAO = String.raw`[^.\n,;:]`; // a proibição não atravessa vírgula, ponto e vírgula nem frase: «não prometa cura, diagnóstico nem resultado; emitimos recibo» não proíbe o recibo
+const PROIBE = new RegExp(
+  String.raw`\b(?:n[ãa]o|nunca|jamais)\s+(?:prometa|promete|prometer|ofere[cç]a|fale\s+de|diga\s+que\s+(?:emite|fornece|d[aá]))${FIM_DA_PALAVRA}${NA_MESMA_ORACAO}{0,80}?\b${DOCUMENTOS_DA_FICHA}|\bevite\s+(?:prometer|falar\s+de|oferecer)${FIM_DA_PALAVRA}${NA_MESMA_ORACAO}{0,80}?\b${DOCUMENTOS_DA_FICHA}`,
+  'iu',
+);
+const NAO_EMITE = new RegExp(
+  String.raw`\b(?:n[ãa]o|nunca|jamais)\s+(?:emite|emitimos|fornece|fornecemos|entrega|entregamos|d[aá]|damos|faz|fazemos|gera|geramos|envia|enviamos)${FIM_DA_PALAVRA}${NA_MESMA_ORACAO}{0,40}?\b${DOCUMENTOS_DA_FICHA}`,
+  'iu',
+);
 /** A unidade diz que EMITE: «A clínica emite recibo», «podemos fornecer nota fiscal», «damos recibo», «o paciente recebe recibo», «emissão de nota fiscal», «nota fiscal: sim». */
 const VERBO_DE_EMITIR = String.raw`(?:emit\w+|forne[cç]\w+|entreg\w+|ger[ae]\w*|fa[zç]\w*|dá|damos|dou|receb\w+|disponibiliz\w+|oferec\w+|envi\w+|mand\w+|inclu\w+)`;
 const EMITE_NA_FICHA = new RegExp(
   String.raw`\b${VERBO_DE_EMITIR}\s+(?:(?:o|a|os|as|um|uma|de|da|do|seu|sua|nosso|nossa)\s+){0,2}${DOCUMENTOS_DA_FICHA}|\bemiss[ãa]o\s+(?:de|da|do)\s+${DOCUMENTOS_DA_FICHA}|\b${DOCUMENTOS_DA_FICHA}[\s:\-]+(?:sim\b|emitid\w+|é\s+emitid\w+)`,
-  'i',
+  'iu',
 );
 
 /**
@@ -85,7 +93,7 @@ const DOC = /\b(?:recibos?|notas?\s+fisca(?:l|is)|(?:(?:o|um|seu|este|esse|e|com
 const REEMBOLSO = /\b(?:reembols\w*|ressarc\w*)/i;
 /** Verbo/expressão de quem ENTREGA o documento ou o manda usar: «emite», «com direito a», «pode usar», «com emissão de». */
 const ENTREGA =
-  /\b(?:emit\w+|emiss[ãa]o|forne[cç]\w+|entreg\w+|gera\w*|damos|dou|dá|direito\s+a|pode\s+(?:usar|apresentar|levar|pedir)|apresentar|usar|envi\w+|mand\w+|passa\w*|receb\w+)\b|\bcom\s+(?:a\s+|uma?\s+)?(?:nota|recibo|parecer)/i;
+  /\b(?:emit\w+|emiss[ãa]o|forne[cç]\w+|entreg\w+|gera\w*|damos|dou|dá|direito\s+a|pode\s+(?:usar|apresentar|levar|pedir)|apresentar|usar|envi\w+|mand\w+|passa\w*|receb\w+)(?![\p{L}\p{N}])|\bcom\s+(?:a\s+|uma?\s+)?(?:nota|recibo|parecer)/iu;
 /** «pedir/solicitar/conseguir reembolso» como coisa que o paciente PODE fazer. */
 const PEDIR_REEMBOLSO = /\b(?:pedir|solicitar|receber|conseguir|tentar|garant\w+|ter)\b[^.!?;]{0,40}\breembols\w*|\breembols\w*[^.!?;]{0,25}\b(?:garantid\w*|dispon[ií]vel|poss[ií]vel)\b/i;
 /** Negação da ORAÇÃO: «não emitimos», «nunca garanta». «Sem problema» não nega nada. */
@@ -134,7 +142,7 @@ function ehPromessaNoContexto(frase: string, contextoDeConvenio: boolean): boole
 
 // ── garantia de reembolso ─────────────────────────────────────────────────────────────────────────────────────────────
 
-const QUEM_PAGA = String.raw`(?:plano|conv[êe]nio|operadora|unimed|hapvida|bradesco|amil|sulam[ée]rica|seguro|ele|ela)`;
+const QUEM_PAGA = String.raw`(?:plano|conv[êe]nio|operadora|unimed|hapvida|bradesco|amil|sulam[ée]rica|seguro)`;
 /**
  * O plano VAI reembolsar: afirmação que a clínica não pode fazer (quem decide é o plano), valha a unidade emitir ou não nota fiscal. Cobre «o plano vai reembolsar
  * você», «seu plano reembolsa/cobre», «reembolso garantido», «você consegue/recebe o reembolso», «garantimos o reembolso». Com ressalva («pode», «depende», «se o plano»,
@@ -162,6 +170,17 @@ export function temGarantiaDeReembolso(oracao: string): boolean {
   return false;
 }
 
+/**
+ * A frase GARANTE o reembolso DO PLANO? Precisa falar de plano/convênio/operadora (ou o paciente estar falando de convênio neste turno). Reembolso do SINAL,
+ * do Pix ou de cancelamento («você recebe o reembolso integral do sinal») é política da clínica e fica.
+ */
+function ehGarantiaNoContexto(frase: string, contextoDeConvenio: boolean): boolean {
+  if (!temGarantiaDeReembolso(frase)) return false;
+  const falaDePlano = /\b(?:plano|conv[êe]nio|seguro|operadora|unimed|hapvida|bradesco|amil|sulam[ée]rica)\b/i.test(frase);
+  if (DO_PAGAMENTO.test(frase) && !falaDePlano) return false;
+  return falaDePlano || contextoDeConvenio;
+}
+
 // ── cortar ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const DOCS = String.raw`(?:(?:a|uma?)\s+)?(?:nota\s+fiscal|recibo|parecer(?:\s+fisioterap\p{L}+)?)`;
@@ -187,7 +206,7 @@ const SEPARADOR_DE_ORACAO = /(,\s+|;\s+|\s[–—-]\s|\s(?:mas|por[eé]m)\s)/;
 /** Sobra de uma oração tirada: «conforme as regras do seu plano» sozinha não diz nada. */
 const RESSALVA_SOLTA = /^(?:e\s+|mas\s+)?(?:conforme|de\s+acordo\s+com|segundo)\s+(?:as\s+)?(?:regras|condi[çc][õo]es|contrato)\b[^.!?]*$/i;
 /** Cauda que não se sustenta sozinha depois que a oração anterior saiu: «caso ele ofereça essa opção», «com a Unimed», «para o plano», «que ajudam…». */
-const CAUDA_SOLTA = /^(?:e\s+|mas\s+)?(?:que|o\s+que|pra|para|caso|se|quando|com\s+(?:a|o|as|os|seu|sua|um|uma)\b|conforme|de\s+acordo|segundo|dependendo|junto|ao|à|no|na)\b/i;
+const CAUDA_SOLTA = /^(?:e\s+|mas\s+)?(?:que|o\s+que|pra|para|caso|se|quando|com\s+(?:a|o|as|os|seu|sua|um|uma)\b|conforme|de\s+acordo|segundo|dependendo|junto|ao|à|no|na)(?![\p{L}\p{N}])/iu;
 const CONECTIVOS_DO_FIM = /(?:\s+(?:e|mas|com|que|pra|para|a\s+gente|n[óo]s|voc[êe]|ainda|tamb[ée]m|j[áa]|ent[ãa]o|o|a|um|uma|emite|emitimos|fornece\w*|entrega\w*|recebe\w*|ganha|d[aá]|damos|envi\w+|inclui\w*|faz|fazemos|ter[áa]|vai|consegue))+\s*$/i;
 
 const palavras = (t: string): number => t.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length;
@@ -327,8 +346,9 @@ export function semPromessaDeReembolso(texto: string, opcoes: { contextoDeConven
  * Tira a GARANTIA de reembolso («o plano vai reembolsar você depois», «seu plano cobre», «reembolso garantido»). Vale em TODA unidade, inclusive as que emitem nota
  * fiscal: a clínica entrega o documento e o paciente pede; quem reembolsa é o plano, e isso nenhuma unidade pode garantir. O resto da frase (o R$) fica.
  */
-export function semGarantiaDeReembolso(texto: string): SemPromessaDeReembolso {
-  return cortarDoTexto(texto, PROMESSA_DE_GARANTIA, temGarantiaDeReembolso);
+export function semGarantiaDeReembolso(texto: string, opcoes: { contextoDeConvenio?: boolean } = {}): SemPromessaDeReembolso {
+  const contexto = opcoes.contextoDeConvenio === true;
+  return cortarDoTexto(texto, PROMESSA_DE_GARANTIA, (f) => ehGarantiaNoContexto(f, contexto));
 }
 
 export const ID_SEM_PROMESSA_REEMBOLSO = 'sem-promessa-reembolso';

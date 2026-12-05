@@ -217,3 +217,36 @@ test('catálogo: a trava nasce desligada, recusa Caxias e Petrópolis e o catál
   assert.deepEqual([...(a.foraDasUnidades ?? [])].sort(), ['doutor-hernia-caxias', 'doutor-hernia-petropolis']);
   assert.deepEqual(verificarCatalogo(), []);
 });
+
+// ── 5. achados do code-review da 2ª rodada ────────────────────────────────────────────────────────────────────────────────
+
+test('garantia: reembolso do SINAL/Pix/cancelamento e «ela cobre/cobrar» não são garantia do plano e ficam; só entra quando a frase fala de plano ou o paciente falou de convênio', () => {
+  const taubate = unidade('doutor-hernia-taubate', { systemPrompt: TAUBATE_PROMPT, sourceProdutos: TAUBATE_FONTES });
+  for (const ok of [
+    'Se precisar cancelar com 24h você recebe o reembolso integral do sinal.',
+    'O reembolso do sinal está garantido se você avisar com 24h.',
+    'Ela cobre toda a parte de diagnóstico e a consulta é R$ 350.',
+    'Ela vai cobrar R$ 200 pela avaliação.',
+  ]) assert.equal(guarda(ok, taubate, ['posso cancelar e pedir o sinal de volta?']).text, ok, ok);
+  // sem plano na frase e sem o paciente falar de convênio: não mexe
+  assert.equal(guarda('Você consegue o reembolso do valor.', taubate, ['quanto custa?']).text, 'Você consegue o reembolso do valor.');
+  // com o paciente falando de convênio: a garantia solta sai
+  assert.equal(guarda('Você consegue o reembolso garantido.', taubate, ['tenho Unimed, reembolsa?']).text, FRASE_DA_EQUIPE_CONFIRMA);
+});
+
+test('a ficha: «Não dá recibo» (acento), proibição noutra oração e «nunca/jamais»', () => {
+  assert.equal(unidadeNaoOfereceReciboOuNota({ systemPrompt: 'Não dá recibo nem nota fiscal.' }), true);
+  assert.equal(unidadeNaoOfereceReciboOuNota({ systemPrompt: 'Nunca prometa recibo ao paciente.' }), true);
+  assert.equal(unidadeNaoOfereceReciboOuNota({ systemPrompt: 'Evite prometer nota fiscal.' }), true);
+  // a proibição de OUTRA coisa, na mesma frase, não proíbe o recibo
+  assert.equal(unidadeNaoOfereceReciboOuNota({ systemPrompt: 'Não prometa cura, diagnóstico nem resultado; emitimos recibo e nota fiscal normalmente.' }), false);
+  assert.equal(unidadeNaoOfereceReciboOuNota({ systemPrompt: 'A clínica não faz cirurgia nem pede exame; emite recibo.' }), false);
+  assert.ok(fraseDaFichaQueEmite({ systemPrompt: 'Não prometa cura, diagnóstico nem resultado; emitimos recibo e nota fiscal normalmente.' }));
+});
+
+test('«plano de 10 sessões», «valor do plano», «plano de 3x» não são convênio; a regra da unidade chega ao aviso com as travas de sinal de alerta/pronto-socorro da rede', () => {
+  for (const f of ['Qual o valor do plano de 10 sessões?', 'quanto é o valor do plano?', 'tem plano de 12x?', 'plano de 6 meses']) assert.equal(falaDeConvenio(f), false, f);
+  assert.equal(falaDeConvenio('tenho plano de saúde, atende?'), true);
+  const a = avisoDeConvenioDoTurno('atende convênio?', [lesson('Convênio: consulta R$ 200. Se tiver dor forte, mande ir ao pronto-socorro.')]);
+  assert.match(a, /\[REGRA DA REDE: não sugira pronto-socorro/, 'a linha da unidade chega travada, como em <aprendizados>');
+});

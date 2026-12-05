@@ -419,7 +419,7 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
         reescreveu = true;
       }
     }
-    const semGarantia = semGarantiaDeReembolso(texto);
+    const semGarantia = semGarantiaDeReembolso(texto, { contextoDeConvenio: (contexto.mensagensDoPaciente ?? []).slice(-3).some(falaDeConvenio) });
     if (semGarantia.removidas.length > 0) {
       triggered.push('sem_garantia_de_reembolso:' + semGarantia.removidas.length);
       texto = semGarantia.texto;

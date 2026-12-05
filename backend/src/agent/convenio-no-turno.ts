@@ -12,13 +12,14 @@
  * sem regra de convênio, ou fala que não é de convênio: bloco vazio, prompt idêntico ao de antes.
  */
 import type { UnitLesson } from '@prisma/client';
+import { travaDaRegraDeSinalDeAlerta, travarProntoSocorroPorLinha } from './sinal-de-alerta.js';
 
 /** O paciente fala de convênio/plano de saúde. «Plano de tratamento» e «plano» solto não contam. */
 const FALA_DE_CONVENIO =
   /conv[êe]nio|plano\s+de\s+sa[úu]de|seguro\s+sa[úu]de|carteirinha|\b(?:meu|seu|teu|do|no|pelo|pela|com)\s+plano\b|\b(?:tenho|tem|tiver|possui|atende[m]?|aceita[m]?)\s+(?:o\s+|um\s+)?plano\b|unimed|hapvida|bradesco\s+sa[úu]de|\bamil\b|sulam[ée]rica|ipasgo|notre\s?dame|golden\s+cross|porto\s+seguro\s+sa[úu]de|cassi\b|geap\b|policl[ií]n|s[ãa]o\s+francisco\s+sa[úu]de|\bsus\b/i;
 
 /** «Plano» que não é de saúde: de tratamento, de pagamento, parcelamento, mensal/anual… */
-const PLANO_QUE_NAO_E_CONVENIO = /\bplanos?\s+(?:de\s+(?:tratamento|a[çc][ãa]o|sess[õo]es|exerc[ií]cios|pagamento|parcelamento|parcelas|assinatura|fidelidade|desconto)|mensal|anual|semestral|trimestral|parcelado|pr[ée]-?pago|pacote)\b|\bparcelament\w+|\b(?:mensal|anual)\b/gi;
+const PLANO_QUE_NAO_E_CONVENIO = /\bplanos?\s+de\s+\d+|\b(?:valor|pre[çc]o|custo)s?\s+d[oa]s?\s+planos?\b|\bplanos?\s+(?:de\s+)?\d+\s*(?:x|vezes|sess\w+|meses)|\bplanos?\s+(?:de\s+(?:tratamento|a[çc][ãa]o|sess[õo]es|exerc[ií]cios|pagamento|parcelamento|parcelas|assinatura|fidelidade|desconto)|mensal|anual|semestral|trimestral|parcelado|pr[ée]-?pago|pacote)\b|\bparcelament\w+|\b(?:mensal|anual)\b/gi;
 
 export const falaDeConvenio = (texto: string | null | undefined): boolean => !!texto && FALA_DE_CONVENIO.test(texto.replace(PLANO_QUE_NAO_E_CONVENIO, ' '));
 
@@ -50,7 +51,7 @@ export function avisoDeConvenioDoTurno(
       : 'Recibo, nota fiscal e parecer: só se ele perguntar, e então com o que a ficha da unidade diz que ela emite; NUNCA garanta que o plano vai reembolsar (quem decide é o plano).';
   return [
     'O paciente falou de convênio/plano de saúde NESTE turno, e a unidade já ensinou o que responder (regra da unidade, copiada abaixo):',
-    ...regras.map((r) => `- ${r}`),
+    ...regras.map((r) => `- ${travarProntoSocorroPorLinha(r)}${travaDaRegraDeSinalDeAlerta(r)}`),
     'ORDEM: esta regra vale mais que «qualificar antes do preço», que «não emende o valor» e que «onde dói» primeiro. Responda NESTA mensagem TUDO o que a regra pede (se ela traz duas partes, como «não atendemos pelo plano» e «para quem tem convênio sai por R$ X», dê as DUAS), com as palavras e os números dela e sem inventar nada além. DEPOIS faça o que a própria regra da unidade mandar (por exemplo, oferecer horários); se ela não mandar nada, termine com UMA pergunta sobre a dor. Responder só «é particular» e perguntar onde dói NÃO cumpre a regra.',
     documento,
   ].join('\n');
