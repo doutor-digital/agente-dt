@@ -331,3 +331,42 @@ test('o aviso do turno: «policlínica» e «vocês tem plano?» não são conv�
   assert.equal(falaDeConvenio('tenho plano'), true);
   assert.equal(falaDeConvenio('vocês atendem plano?'), true);
 });
+
+// ── 6. achados do /code-review high (05/12) ───────────────────────────────────────────────────────────────────────────
+
+test('negação DENTRO da garantia («seu plano não cobre», «não vai reembolsar») e «cobre» com outro sujeito não são garantia: a frase fica', () => {
+  for (const t of [
+    'Infelizmente o seu plano não cobre a consulta, mas ela sai por R$ 200.',
+    'O plano de saúde não reembolsa essa consulta.',
+    'Com a carteirinha do seu plano a consulta cobre R$ 200.',
+    'O plano não vai reembolsar o valor.',
+  ]) assert.equal(semGarantiaDeReembolso(t, { contextoDeConvenio: true }).texto, t, t);
+  assert.equal(semGarantiaDeReembolso('Seu plano cobre a consulta toda. Ela sai por R$ 200.', { contextoDeConvenio: true }).texto, 'Ela sai por R$ 200.');
+});
+
+test('o valor preservado não engole o ponto final («O valor é R$ 200.», nunca «R$ 200..»)', () => {
+  const r = semGarantiaDeReembolso('Seu plano vai te reembolsar R$ 200.', { contextoDeConvenio: true });
+  assert.equal(r.texto, 'O valor é R$ 200.');
+  const r2 = semPromessaDeReembolso('A consulta sai por R$ 1.200,50 com nota fiscal e parecer, que você pode usar pro seu plano.', { contextoDeConvenio: true });
+  assert.doesNotMatch(r2.texto, /pro seu plano|\.\./);
+  assert.match(r2.texto, /R\$ 1\.200,50/);
+});
+
+test('recibo do sinal/Pix na ficha não é «a unidade emite» nem «proíbe»: não liga o aviso nem desliga a trava', () => {
+  const u = { systemPrompt: 'Nunca envie recibo do sinal. Mande o recibo do Pix depois.', sourceProdutos: null, sourceNegocio: null, sourcePapel: null };
+  assert.equal(fraseDaFichaQueEmite(u), null);
+  assert.equal(unidadeNaoOfereceReciboOuNota(u), true, 'ninguém diz que emite nota/recibo do plano: a trava age');
+  assert.equal(fraseDaFichaQueEmite({ ...u, systemPrompt: `${u.systemPrompt} Emitimos nota fiscal e parecer.` })?.includes('nota fiscal'), true);
+});
+
+test('frase em que nenhuma oração promete sozinha sai como veio (sem rastro falso)', () => {
+  const t = 'O recibo do Pix chega por aqui e o reembolso do sinal segue a política da clínica.';
+  const r = semPromessaDeReembolso(t, { contextoDeConvenio: true });
+  assert.equal(r.texto, t);
+  assert.deepEqual(r.removidas, []);
+});
+
+test('«Cassio», «cassino» não são o convênio CASSI', () => {
+  assert.equal(falaDeConvenio('Meu nome é Cassio'), false);
+  assert.equal(falaDeConvenio('tenho o cassi'), true);
+});

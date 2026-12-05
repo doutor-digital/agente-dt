@@ -60,9 +60,15 @@ const EMITE_NA_FICHA = new RegExp(
 export function unidadeNaoOfereceReciboOuNota(unit: { [K in 'systemPrompt' | 'sourceProdutos' | 'sourceNegocio' | 'sourcePapel']?: string | null }): boolean {
   const textos = [unit.systemPrompt, unit.sourceProdutos, unit.sourceNegocio, unit.sourcePapel].filter((t): t is string => !!t);
   if (textos.length === 0) return false; // sem ficha nenhuma não há o que comparar
-  if (textos.some((t) => PROIBE.test(t) || NAO_EMITE.test(t))) return true;
-  return !textos.some((t) => EMITE_NA_FICHA.test(t));
+  if (textos.some(proibeDocumento)) return true;
+  return !textos.some((t) => frasesDaFicha(t).some(emiteDocumento));
 }
+
+const frasesDaFicha = (t: string): string[] => t.split(/(?<=[.!?])\s+|\n+/).map((f) => f.trim()).filter(Boolean);
+/** «Nunca envie recibo do sinal», «mande o recibo do Pix depois»: recibo de PAGAMENTO é da clínica, não diz nada sobre nota fiscal/parecer/reembolso do plano. */
+const soDoPagamento = (f: string): boolean => DO_PAGAMENTO.test(f) && !/nota\s+fiscal|parecer|reembols|ressarc|(?<![\p{L}\p{N}])plano|conv[êe]nio/iu.test(f);
+const proibeDocumento = (texto: string): boolean => frasesDaFicha(texto).some((f) => (PROIBE.test(f) || NAO_EMITE.test(f)) && !soDoPagamento(f));
+const emiteDocumento = (f: string): boolean => EMITE_NA_FICHA.test(f) && !soDoPagamento(f);
 
 type Ficha = { [K in 'systemPrompt' | 'sourceProdutos' | 'sourceNegocio' | 'sourcePapel']?: string | null };
 
@@ -72,10 +78,10 @@ type Ficha = { [K in 'systemPrompt' | 'sourceProdutos' | 'sourceNegocio' | 'sour
  */
 export function fraseDaFichaQueEmite(unit: Ficha): string | null {
   const textos = [unit.systemPrompt, unit.sourceProdutos, unit.sourceNegocio, unit.sourcePapel].filter((t): t is string => !!t);
-  if (textos.some((t) => PROIBE.test(t) || NAO_EMITE.test(t))) return null;
+  if (textos.some(proibeDocumento)) return null;
   for (const t of textos) {
-    const frases = t.split(/(?<=[.!?])\s+|\n+/).map((f) => f.trim()).filter(Boolean);
-    const i = frases.findIndex((f) => EMITE_NA_FICHA.test(f));
+    const frases = frasesDaFicha(t);
+    const i = frases.findIndex(emiteDocumento);
     if (i < 0) continue;
     const seguinte = frases[i + 1] && /garant|reembols/i.test(frases[i + 1]!) ? ` ${frases[i + 1]}` : '';
     return `${frases[i]}${seguinte}`.slice(0, 500);
@@ -146,7 +152,8 @@ export function temPromessaDeReembolso(trecho: string): boolean {
 function ehPromessaNoContexto(frase: string, contextoDeConvenio: boolean): boolean {
   if (!temPromessaDeReembolso(frase)) return false;
   // «o recibo do pagamento», «recibo do Pix», «do sinal»: assunto da clínica — a menos que a frase também fale de plano/reembolso
-  if (DO_PAGAMENTO.test(frase) && !PLANO.test(frase)) return false;
+  // (o «reembolso do sinal» é da clínica; «recibo pra pedir reembolso» não é)
+  if (DO_PAGAMENTO.test(frase) && !PLANO_FORTE.test(frase) && !/\b(?:pedir|solicitar|pra|para)\b[^.!?]{0,30}reembols/i.test(frase)) return false;
   return contextoDeConvenio || PLANO.test(frase);
 }
 
@@ -160,7 +167,9 @@ const QUEM_PAGA = String.raw`(?:${PLANO_DE_SAUDE_OU_SIMILAR}|conv[êe]nio|operad
  */
 const GARANTIAS: readonly RegExp[] = [
   new RegExp(String.raw`(?<![\p{L}\p{N}])${QUEM_PAGA}(?![\p{L}\p{N}])[^.!?;,]{0,40}?\b(?:vai|ir[áa]|v[ãa]o)\s+(?:te\s+|lhe\s+|voc[êe]\s+)?(?:reembols\w+|ressarc\w+|cobr\w+|devolv\w+|pag\w+)`, 'iu'),
-  new RegExp(String.raw`(?<![\p{L}\p{N}])${QUEM_PAGA}(?![\p{L}\p{N}])[^.!?;,]{0,25}?\b(?:reembolsa|ressarce|cobre|devolve)\b`, 'iu'),
+  new RegExp(String.raw`(?<![\p{L}\p{N}])${QUEM_PAGA}(?![\p{L}\p{N}])[^.!?;,]{0,25}?\b(?:reembolsa|ressarce|devolve)\b`, 'iu'),
+  // «cobre» só com o plano de sujeito, colado nele: «seu plano cobre», «o plano de saúde também cobre» — não «com a carteirinha do seu plano a consulta cobre R$ 200»
+  new RegExp(String.raw`(?<![\p{L}\p{N}])${QUEM_PAGA}(?:\s+de\s+sa[úu]de)?\s+(?:tamb[ée]m\s+|j[áa]\s+|normalmente\s+)?cobre\b`, 'iu'),
   /\breembols\w*[^.!?;]{0,20}\b(?:garantid\w*|certo|assegurad\w*)\b|\b(?:garantid\w*|certeza\s+(?:de|do)|assegurad\w*)[^.!?;]{0,20}\breembols\w*/i,
   /\b(?:vai|consegue|ter[áa]|recebe(?:r[áa])?)\s+(?:de\s+volta\s+)?(?:o\s+)?reembols\w*|\b(?:vai|consegue|ter[áa]|recebe(?:r[áa])?)\s+o\s+valor\s+de\s+volta/i,
   /\bgarant(?:e|imos|o|ia|iremos)\b[^.!?;]{0,30}\breembols\w*/i,
@@ -173,7 +182,7 @@ export function temGarantiaDeReembolso(oracao: string): boolean {
   for (const re of GARANTIAS) {
     const m = re.exec(oracao);
     if (!m) continue;
-    if (negada(oracao, m.index)) continue;
+    if (negada(oracao, m.index) || NEGACAO.test(m[0])) continue; // «seu plano NÃO cobre», «o plano não vai reembolsar»: a negação está dentro do trecho casado
     if (RESSALVA_DA_GARANTIA.test(oracao)) continue;
     return true;
   }
@@ -203,7 +212,7 @@ const TRECHO_DE_DOCUMENTO = new RegExp(
 const TRECHO_DE_PEDIR_REEMBOLSO =
   /[ \t]*,?[ \t]*(?:que\s+(?:voc[êe]\s+)?pode\s+(?:usar|apresentar|levar)\s+)?(?:pra|para)\s+(?:voc[êe]\s+)?(?:poder\s+)?(?:pedir|solicitar|receber|tentar(?:\s+(?:pedir|solicitar|receber))?)\s+(?:o\s+)?reembols\w*(?:\s+(?:ao|do|da|[àa]|na|no|junto\s+(?:ao|[àa]|a))\s+(?:seu\s+|sua\s+)?(?:plano(?:\s+de\s+sa[úu]de)?|conv[êe]nio|unimed|operadora|seguro))?/giu;
 /** «documentos que você pode apresentar ao plano»: o que sobra da frase das Fontes depois de tirar a nota fiscal e o parecer. */
-const TRECHO_DE_DOCUMENTOS_AO_PLANO = /[ \t]*,?[ \t]*documentos?\s+que\s+(?:voc[êe]\s+)?pode\s+(?:apresentar|usar|levar)\s+(?:ao|no|junto\s+(?:ao|[àa]))\s+(?:seu\s+)?(?:plano|conv[êe]nio)/giu;
+const TRECHO_DE_DOCUMENTOS_AO_PLANO = /[ \t]*,?[ \t]*(?:documentos?\s+)?que\s+(?:voc[êe]\s+)?pode\s+(?:apresentar|usar|levar)\s+(?:ao|no|pro|pra|para\s+o|para|junto\s+(?:ao|[àa]))\s+(?:seu\s+)?(?:plano|conv[êe]nio)/giu;
 /** «e você ainda recebe nota fiscal e parecer», «e ganha recibo»: a promessa emendada com «e» no meio da oração do valor. */
 const TRECHO_DE_RECEBER_DOCUMENTO = new RegExp(
   String.raw`[ \t]*,?[ \t]*\be\s+(?:voc[êe]\s+)?(?:ainda\s+)?(?:recebe|ganha|leva|recebem)\s+${DOCS}(?:\s*(?:,|e|\/)\s*${DOCS})*`,
@@ -274,6 +283,7 @@ function cortarDaFrase(frase: string, c: Corte): string | null {
   const fim = FIM_DA_FRASE.exec(frase)?.[1] ?? '';
   let corpo = frase.replace(FIM_DA_FRASE, '');
   // 1. parênteses que prometem: «(com nota fiscal e parecer, caso queira pedir reembolso ao plano)»
+  const corpoAntes = corpo;
   corpo = corpo.replace(/[ \t]*\([^)]*\)/g, (par) => (c.promete(par) ? '' : par));
   // 2. cada oração é julgada INTEIRA, como o paciente a leria
   const partes = corpo.split(SEPARADOR_DE_ORACAO); // [oração, sep, oração, …]
@@ -282,20 +292,28 @@ function cortarDaFrase(frase: string, c: Corte): string | null {
   let mexeu = false;
   let ficam: Array<{ sep: string; texto: string }> = [];
   let saiuAnterior = false;
+  let modificouAnterior = false;
   for (const o of oracoes) {
     // «…recebe nota fiscal e parecer, que ajudam no reembolso», «…caso ele ofereça essa opção»: a cauda da oração que saiu vai junto
     // …ou a continuação curta sem valor («…vai te reembolsar os R$ 350 depois, é só mandar a nota»): sem a oração anterior ela é um toco
-    const caudaDaQueSaiu: boolean = saiuAnterior && !temValor(o.texto) && (CAUDA_SOLTA.test(o.texto.trim()) || palavras(o.texto) < 7);
+    const caudaDaQueSaiu: boolean =
+      (saiuAnterior && !temValor(o.texto) && (CAUDA_SOLTA.test(o.texto.trim()) || palavras(o.texto) < 7)) ||
+      // a oração anterior ficou só com o valor, mas esta cauda («que você pode usar pro seu plano») ainda pendura o documento que saiu
+      (modificouAnterior && /^que\s/i.test(o.texto.trim()) && PLANO.test(o.texto));
     if (!caudaDaQueSaiu && !c.promete(o.texto)) {
       ficam.push(o);
       saiuAnterior = false;
+      modificouAnterior = false;
       continue;
     }
     mexeu = true;
     const sobra: string | null = caudaDaQueSaiu ? null : salvarOracao(o.texto, c);
     saiuAnterior = !sobra;
+    modificouAnterior = true;
     if (sobra) ficam.push({ sep: o.sep, texto: sobra });
   }
+  // nenhuma oração (nem parêntese) prometia sozinha: a frase sai como veio, sem rastro falso
+  if (!mexeu && corpo === corpoAntes) return frase;
   if (mexeu) ficam = ficam.filter((o) => !RESSALVA_SOLTA.test(o.texto.trim()));
   let resto = ficam.map((o, i) => (i === 0 ? '' : o.sep) + o.texto).join('');
   resto = resto.replace(/^\s*(?:e|mas|ou|porém|por[eé]m)\s+/i, '').replace(/[,;:\s–—-]+$/u, '');
@@ -303,7 +321,7 @@ function cortarDaFrase(frase: string, c: Corte): string | null {
   const toco = ficam.length === 0 || palavras(resto) < 3 || (mexeu && CAUDA_SOLTA.test(resto.trim()) && !temValor(resto));
   // O R$ da frase nunca se perde: se o valor estava na parte que saiu («…vai te reembolsar os R$ 350…»), fica «O valor é R$ 350».
   if (mexeu && temValor(frase) && (toco || !temValor(resto))) {
-    const valor = /R\$\s?\d[\d.]*(?:,\d{2})?/.exec(frase)![0];
+    const valor = /R\$\s?(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{2})?/.exec(frase)![0];
     const dado = `O valor é ${valor}`;
     return `${toco ? dado : `${resto.replace(/^(\P{L}*)(\p{Ll})/u, (_, pre: string, c2: string) => pre + c2.toUpperCase())}. ${dado}`}${fim.trim() ? fim : '.'}`.trimEnd();
   }
