@@ -111,7 +111,7 @@ class No {
   constructor(public tag = 'div', public props: Record<string, unknown> = {}) {}
   focus() { this.focos++; }
   getBoundingClientRect() { return { right: 64, top: 200, height: 40 }; }
-  insertBefore(e: No, ref: No | null) { const i = ref ? this.filhos.indexOf(ref) : -1; e.parentNode?.filhos.splice(e.parentNode.filhos.indexOf(e), 1); e.parentNode = this; if (i < 0) this.filhos.push(e); else this.filhos.splice(i, 0, e); return e; }
+  insertBefore(e: No, ref: No | null) { const ant = e.parentNode; if (ant) { const k = ant.filhos.indexOf(e); if (k >= 0) ant.filhos.splice(k, 1); } /* tira ANTES de achar o índice do ref: se o nó já estava aqui, os índices andam */ const i = ref ? this.filhos.indexOf(ref) : -1; e.parentNode = this; if (i < 0) this.filhos.push(e); else this.filhos.splice(i, 0, e); return e; }
   setAttribute(k: string, v: string) { this.attrs.set(k, v); }
   getAttribute(k: string) { return this.attrs.get(k) ?? null; }
   hasAttribute(k: string) { return this.attrs.has(k); }
@@ -221,7 +221,7 @@ function navegador(opts: {
     return r;
   };
   const disparar = (tipo: string, ev: Record<string, unknown>) => void (escutasDoc[tipo] ?? []).forEach((f) => f(ev));
-  return { get barraNo() { return barraNo; }, trocarBarra: () => { barraNo = new No('aside'); return barraNo; }, disparar, enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
+  return { get barraNo() { return barraNo; }, trocarBarra: () => { barraNo = new No('aside'); return barraNo; }, tirarBarra: () => { barraNo = null; }, disparar, enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
 }
 function rodar(codigo: string, n: ReturnType<typeof navegador>) {
   vm.runInNewContext(codigo, n.ctx);
@@ -903,12 +903,12 @@ test('CSS da barra: NENHUMA regra abre a barra por :hover nem :focus-within (só
     if (l.includes('width:224px')) assert.ok(l.startsWith('html[data-dd-wa][data-dd-wa-menu] aside:has(~main){'), `a barra de 224 px só com o atributo do ☰: ${l.slice(0, 100)}`);
   }
   const aberta = linhas.find((l) => l.includes('width:224px'))!;
-  assert.ok(/z-index:\d{10};/.test(aberta) && aberta.includes('box-shadow:') && aberta.includes('border-width:0 1px 0 0!important') && aberta.includes('margin-right:-160px'), 'por cima da lista: sombra, borda clara e a coluna segue com 64 px');
+  assert.ok(/z-index:\d{4,10};/.test(aberta) && aberta.includes('box-shadow:') && aberta.includes('border-width:0 1px 0 0!important') && aberta.includes('margin-right:-160px'), 'por cima da lista: sombra, borda clara e a coluna segue com 64 px');
   const trilho = linhas.filter((l) => l.startsWith('html[data-dd-wa]:not([data-dd-wa-menu]) aside:has(~main)'));
   assert.ok(trilho.length >= 8, 'as regras do trilho valem só com a barra fechada');
   // a camada escura: só aparece com a barra aberta e cobre a tela, abaixo da barra (a ordem exata é conferida no teste de z-index)
   const camada = linhas.filter((l) => l.includes('[data-dd-wa-scrim]'));
-  assert.ok(camada.some((l) => /position:fixed;inset:0;z-index:\d{10};background:rgba\(0,0,0,/.test(l)));
+  assert.ok(camada.some((l) => /position:fixed;inset:0;z-index:\d{4,10};background:rgba\(0,0,0,/.test(l)));
   assert.ok(camada.some((l) => l.startsWith('html[data-dd-wa][data-dd-wa-menu] [data-dd-wa-scrim]{display:block}')));
   // o ☰ e a camada não existem no celular: escondidos fora do @media de 768 px
   const fora = CSS_MODO_WHATSAPP.slice(CSS_MODO_WHATSAPP.indexOf('}\n@media (min-width:1300px)'));
@@ -956,28 +956,82 @@ test('CABEÇALHO: o seletor casa com o cabeçalho real (o que tem .actions--cont
 });
 
 // ── a barra aberta fica POR CIMA das telas do menu.js (Hoje, Funil, Tarefas…); foco, Esc e dica ──────────────────────────────────────────────────────────────────────────────────
-test('Z-INDEX: barra aberta, camada, ☰ (dentro da barra) e dica ficam ACIMA da tela do menu.js — o valor dela é LIDO do código do funil.controller, nunca fixado aqui', () => {
+test('Z-INDEX em DOIS degraus: com uma tela do menu.js aberta, barra/camada/dica ficam ACIMA dela (valor LIDO do funil.controller); sem tela, ficam ABAIXO do balão e das janelas do Chatwoot (9999/9990)', () => {
   const fonte = readFileSync(new URL('../controllers/funil.controller.ts', import.meta.url), 'utf8');
   const linha = fonte.split('\n').find((l) => l.includes('cam.style.cssText') && l.includes('position:fixed'))!;
   assert.ok(linha, 'a tela do menu.js continua sendo criada com cam.style.cssText');
   const tela = Number(/z-index:(\d+)/.exec(linha)![1]);
   assert.ok(tela > 1_000_000_000, `a tela do menu.js está num z-index altíssimo (${tela})`);
-  // as outras camadas altas do menu.js (assistente, aviso de domínio) também ficam abaixo da barra aberta
+  // e o <html> ganha `dd-tela-aberta` enquanto ela está aberta: é o gatilho do degrau alto
+  assert.ok(fonte.includes("classList.toggle('dd-tela-aberta', !!ativo)"), 'o menu.js marca dd-tela-aberta no <html>');
   const altos = [...fonte.matchAll(/z-index:(\d{9,10})/g)].map((m) => Number(m[1]));
   const z = (re: RegExp) => Number(re.exec(CSS_MODO_WHATSAPP)![1]);
+  const T = 'html\\[data-dd-wa\\]\\.dd-tela-aberta';
+  // degrau NORMAL (sem tela aberta)
   const barra = z(/html\[data-dd-wa\]\[data-dd-wa-menu\] aside:has\(~main\)\{[^}]*z-index:(\d+)/);
-  const camada = z(/\[data-dd-wa-scrim\]\{position:fixed;inset:0;z-index:(\d+)/);
-  const dica = z(/\[data-dd-wa-dica\]\{position:fixed;z-index:(\d+)/);
-  for (const [nome, v] of [['barra aberta', barra], ['camada', camada], ['dica', dica]] as const) {
+  const camada = z(/html\[data-dd-wa\] \[data-dd-wa-scrim\]\{position:fixed;inset:0;z-index:(\d+)/);
+  const dica = z(/html\[data-dd-wa\] \[data-dd-wa-dica\]\{position:fixed;z-index:(\d+)/);
+  const JANELAS_CHATWOOT = 9990; // .modal-mask; o balão (Popover.vue) é 9999
+  for (const [nome, v] of [['barra aberta', barra], ['camada', camada], ['dica', dica]] as const) assert.ok(v < JANELAS_CHATWOOT && v > 100, `${nome} (${v}) tem de ficar ABAIXO das janelas/balão do Chatwoot (${JANELAS_CHATWOOT}) e acima da lista`);
+  assert.ok(camada < barra && barra < dica, 'normal: camada < barra < dica');
+  // degrau ALTO (tela do menu.js aberta)
+  const barraT = z(new RegExp(`${T}\\[data-dd-wa-menu\\] aside:has\\(~main\\)\\{z-index:(\\d+)`));
+  const camadaT = z(new RegExp(`${T} \\[data-dd-wa-scrim\\]\\{z-index:(\\d+)`));
+  const dicaT = z(new RegExp(`${T} \\[data-dd-wa-dica\\]\\{z-index:(\\d+)`));
+  const sobreT = z(new RegExp(`${T}\\[data-dd-wa-menu\\] \\[data-popover-content\\],[^{]*\\.modal-mask\\{z-index:(\\d+)!important`));
+  for (const [nome, v] of [['barra aberta', barraT], ['camada', camadaT], ['balão/janelas do Chatwoot', sobreT], ['dica', dicaT]] as const) {
     assert.ok(v > tela, `${nome} (${v}) tem de ficar ACIMA da tela do menu.js (${tela})`);
     assert.ok(v <= 2147483647, `${nome} passa do teto do navegador`);
-    for (const a of altos) assert.ok(v > a, `${nome} (${v}) acima de ${a}`);
+    for (const x of altos) assert.ok(v > x, `${nome} (${v}) acima de ${x}`);
   }
-  assert.ok(camada < barra && barra < dica, 'camada < barra < dica');
+  assert.ok(camadaT < barraT && barraT < sobreT && sobreT < dicaT, 'com tela: camada < barra < balão/janelas do Chatwoot < dica');
   // o ☰ mora dentro da barra (herda o z-index dela): nada de ☰ fixo na tela
   const btn = CSS_MODO_WHATSAPP.split('\n').find((l) => l.includes('>[data-dd-wa-menu-btn]{'))!;
   assert.ok(btn && !btn.includes('position:fixed'), 'o ☰ está no fluxo da barra');
   assert.ok(!/\[data-dd-wa-menu-btn\]\{position:fixed/.test(CSS_MODO_WHATSAPP));
+  // o degrau alto só vale com a tela aberta (e o do balão só com o menu aberto): nenhuma regra solta com z-index ≥ 10 dígitos fora delas
+  for (const l of CSS_MODO_WHATSAPP.split('\n')) if (/z-index:\d{10}/.test(l)) assert.ok(l.startsWith('html[data-dd-wa].dd-tela-aberta'), `z-index alto fora do degrau da tela: ${l.slice(0, 100)}`);
+});
+
+test('BALÃO «Nova conversa» e janelas do Chatwoot: clicar neles, COM a barra aberta, NÃO a fecha — com e sem tela do menu.js aberta; o foco que vai para eles também não', () => {
+  for (const comTela of [false, true]) {
+    const { n, btn, aberto } = comBarra();
+    n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+    assert.equal(aberto(), true);
+    const SOBRE = '[data-popover-content],.modal-mask';
+    n.disparar('click', { target: alvoDe({ [SOBRE]: {} }) }); // dentro do balão, ou na janela do Chatwoot
+    assert.equal(aberto(), true, `clique no balão/janela não fecha a barra (tela do menu.js ${comTela ? 'aberta' : 'fechada'})`);
+    n.disparar('focusout', { target: alvoDe({ [BARRA]: {} }), relatedTarget: alvoDe({ [SOBRE]: {} }) });
+    assert.equal(aberto(), true, 'foco do lápis para dentro do balão não é «sair da barra»');
+    // fora de tudo continua fechando
+    n.disparar('click', { target: alvoDe({}) });
+    assert.equal(aberto(), false);
+  }
+});
+
+test('foco: só FECHA quando o foco estava DENTRO da barra e foi para fora (Safari/Firefox do Mac: clique não dá foco a botão — troca de foco fora da barra não pode fechá-la)', () => {
+  const { n, btn, aberto } = comBarra();
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  n.disparar('focusout', { target: alvoDe({}), relatedTarget: alvoDe({}) }); // foco que já estava FORA da barra anda para outro lugar fora
+  assert.equal(aberto(), true, 'troca de foco fora da barra não fecha');
+  n.disparar('focusout', { target: alvoDe({ [BARRA]: {} }), relatedTarget: alvoDe({}) });
+  assert.equal(aberto(), false, 'saiu da barra: fecha');
+});
+
+test('o ☰ vira «Fechar menu» com a barra aberta e volta a «Abrir menu»; se a barra SAI da tela com o menu aberto, a camada some junto', () => {
+  const { n, btn, aberto } = comBarra();
+  assert.equal(btn.getAttribute('aria-label'), 'Abrir menu');
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  assert.equal(btn.getAttribute('aria-label'), 'Fechar menu');
+  assert.equal(btn.getAttribute('aria-expanded'), 'true');
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  assert.equal(btn.getAttribute('aria-label'), 'Abrir menu');
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  assert.equal(aberto(), true);
+  n.tirarBarra(); // a rota mudou para uma tela sem o menu (login…)
+  passar(n);
+  assert.equal(aberto(), false, 'sem barra na tela não há menu aberto: a camada (que depende do atributo) some');
+  assert.equal(btn.getAttribute('aria-label'), 'Abrir menu');
 });
 
 test('com a barra aberta, o foco que SAI dela (Tab além do último item) a fecha; foco que fica dentro, ou que não vai a lugar nenhum, não', () => {

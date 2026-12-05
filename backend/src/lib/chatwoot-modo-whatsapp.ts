@@ -49,9 +49,15 @@ const R = 'html[data-dd-wa]';
 const BARRA = 'aside:has(~main)';
 // a barra só abre pelo clique no ☰: o JS grava `data-dd-wa-menu` no <html> (nunca `:hover` nem `:focus-within`, que abriam por cima da lista só de passar o mouse)
 const MENU = 'data-dd-wa-menu';
-// as telas do menu.js (Hoje, Funil, Tarefas…) ficam por cima de tudo, em z-index 2147483000 (`cam.style.cssText` em funil.controller.ts; um teste lê o valor do código): a barra aberta, a camada,
-// o ☰ e a dica têm de ficar ACIMA delas, senão o ☰ parece morto com uma tela aberta. O teto do navegador é 2147483647.
-const Z_CAMADA = 2147483010, Z_BARRA = 2147483020, Z_DICA = 2147483040;
+// DOIS degraus de z-index. Normal (nenhuma tela do menu.js aberta): ABAIXO do balão «Nova conversa» do Chatwoot (9999, colado no <body>) e das janelas dele (9990), para o
+// balão e as janelas nunca ficarem escurecidos nem com o clique caindo na camada. Com uma tela do menu.js aberta (o menu.js põe `dd-tela-aberta` no <html>; ela fica em z-index 2147483000,
+// `cam.style.cssText` em funil.controller.ts, e um teste lê o valor do código): a barra aberta, a camada, o ☰ e a dica sobem ACIMA dela, senão o ☰ parece morto; aí o balão e as
+// janelas do Chatwoot sobem junto (ficam acima da camada), senão abririam escondidos atrás da tela. O teto do navegador é 2147483647.
+const Z_CAMADA = 9000, Z_BARRA = 9010, Z_DICA = 9020;
+const Z_CAMADA_TELA = 2147483010, Z_BARRA_TELA = 2147483020, Z_SOBRE_TELA = 2147483030, Z_DICA_TELA = 2147483040;
+// o balão (Popover.vue) e a janela (modal-mask) do Chatwoot: contam como «dentro» para o clique e o foco, e nunca ficam atrás da camada
+const SOBRE = '[data-popover-content],.modal-mask';
+const TELA = `${R}.dd-tela-aberta`;
 const RECOLHIDA = `${R}:not([${MENU}]) ${BARRA}`;
 const ABERTA = `${R}[${MENU}] ${BARRA}`;
 // o layout EXPANDIDO da lista (preferência do usuário no Chatwoot: linha única `grid h-12`, lista em tela cheia e conversa em outra tela) NÃO é reformatado: o JS marca
@@ -99,6 +105,11 @@ const REGRAS: string[] = [
   `${R} ${BARRA}>[data-dd-wa-menu-btn]:hover,${R}[${MENU}] ${BARRA}>[data-dd-wa-menu-btn]{background-color:var(--dd-wa-hover);color:var(--dd-wa-texto)}`,
   `${R} ${BARRA}>[data-dd-wa-menu-btn]:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
   `${R} [data-dd-wa-scrim]{position:fixed;inset:0;z-index:${Z_CAMADA};background:rgba(0,0,0,.4)}`,
+  // com uma tela do menu.js aberta: tudo sobe acima dela; o balão e as janelas do Chatwoot sobem acima da camada e da barra
+  `${TELA}[${MENU}] ${BARRA}{z-index:${Z_BARRA_TELA}}`,
+  `${TELA} [data-dd-wa-scrim]{z-index:${Z_CAMADA_TELA}}`,
+  `${TELA} [data-dd-wa-dica]{z-index:${Z_DICA_TELA}}`,
+  `${TELA}[${MENU}] [data-popover-content],${TELA}[${MENU}] .modal-mask{z-index:${Z_SOBRE_TELA}!important}`,
   `${R} ${BARRA}>[data-dd-wa-menu-btn]:not([hidden]){display:block}`,
   `${R}[${MENU}] [data-dd-wa-scrim]{display:block}`,
   `${R} ${BARRA} nav a:hover{background:var(--dd-wa-hover)!important}`,
@@ -340,14 +351,14 @@ const MODO_JS = String.raw`(function(){
   }
 
   // ── a barra lateral: só abre no CLIQUE do ☰ (como no WhatsApp Web); o mouse ou o teclado parado num ícone mostra só o NOME dele ─────────────
-  var BARRA = 'aside:has(~main)', ITEM = 'aside:has(~main) nav>ul>li>a', MENU = 'data-dd-wa-menu';
+  var BARRA = 'aside:has(~main)', ITEM = 'aside:has(~main) nav>ul>li>a', MENU = 'data-dd-wa-menu', SOBRE = '[data-popover-content],.modal-mask';
   var menuBtn = null, camada = null, dica = null;
   function menuAberto(){ return document.documentElement.hasAttribute(MENU); }
   function menu(abrir){
     var html = document.documentElement;
     if (abrir) { if (html.getAttribute(MENU) !== '1') html.setAttribute(MENU, '1'); }
     else if (html.hasAttribute(MENU)) html.removeAttribute(MENU);
-    if (menuBtn) menuBtn.setAttribute('aria-expanded', abrir ? 'true' : 'false');
+    if (menuBtn) { menuBtn.setAttribute('aria-expanded', abrir ? 'true' : 'false'); menuBtn.setAttribute('aria-label', abrir ? 'Fechar menu' : 'Abrir menu'); }
     esconderDica();
   }
   // o ☰ é o 1º filho da própria barra do Chatwoot (no fluxo: acompanha o aviso de versão nova no topo e é o 1º do Tab); se o Vue refizer a barra, volta na próxima passada.
@@ -356,7 +367,7 @@ const MODO_JS = String.raw`(function(){
     var barra = document.querySelector(BARRA); if (!barra) return null;
     if (!menuBtn) {
       var b = document.createElement('button'); b.type = 'button'; b.hidden = true;
-      b.setAttribute('data-dd-wa-menu-btn', '1'); b.setAttribute('aria-label', 'Abrir menu'); b.setAttribute('aria-expanded', menuAberto() ? 'true' : 'false');
+      b.setAttribute('data-dd-wa-menu-btn', '1'); b.setAttribute('aria-label', menuAberto() ? 'Fechar menu' : 'Abrir menu'); b.setAttribute('aria-expanded', menuAberto() ? 'true' : 'false');
       var c = document.createElement('div'); c.setAttribute('data-dd-wa-scrim', '1'); c.setAttribute('aria-hidden', 'true');
       document.body.appendChild(c);
       menuBtn = b; camada = c;
@@ -368,6 +379,7 @@ const MODO_JS = String.raw`(function(){
     var dk = desktop(), barra = garantirMenu();
     if (menuBtn) menuBtn.hidden = !(dk && barra);
     if (!dk && menuAberto()) menu(false); // a janela encolheu para celular: o menu do próprio Chatwoot assume
+    else if (!barra && menuAberto()) menu(false); // a barra saiu da tela (login, outra rota) com o menu aberto: a camada some junto
   }
   // o nome de cada ícone do trilho vem do texto do próprio item (os itens do menu.js herdam um title errado, «Contatos»): vira aria-label e dica; o title nativo sai (guardado, volta ao sair do modo)
   function marcarNomes(){
@@ -404,10 +416,14 @@ const MODO_JS = String.raw`(function(){
     var b = t.closest('[data-dd-wa-menu-btn]'); if (b) return { el: b, nome: 'Menu' };
     var a = t.closest(ITEM); return a ? { el: a, nome: a.getAttribute('data-dd-wa-nome') } : null;
   }
-  // com a barra aberta, o foco que SAI dela (Tab além do último item) a fecha; foco que vai para lugar nenhum (clique na camada) fica com o clique
+  // com a barra aberta, o foco que SAI dela (Tab além do último item) a fecha: o foco tem de ter estado DENTRO da barra e ido para fora dela (clique não dá foco a botão no Safari/Firefox do Mac:
+  // sem essa 1ª condição qualquer troca de foco fora da barra a fecharia). Foco que vai para lugar nenhum (clique na camada) fica com o clique; o balão/janela do Chatwoot não conta como «fora»
   function focoSaiu(e){
     esconderDica();
-    try { var para = e && e.relatedTarget; if (menuAberto() && ligado() && para && para.closest && !para.closest(BARRA)) menu(false); } catch (er) {}
+    try {
+      var de = e && e.target, para = e && e.relatedTarget;
+      if (menuAberto() && ligado() && de && de.closest && de.closest(BARRA) && para && para.closest && !para.closest(BARRA) && !para.closest(SOBRE)) menu(false);
+    } catch (er) {}
   }
   function sobreIcone(e){ try { if (!ligado()) return; var alvo = alvoDaDica(e.target); if (alvo) mostrarDica(alvo.el, alvo.nome); else esconderDica(); } catch (er) {} }
   function focoNoIcone(e){ try { if (!ligado()) return; var t = e.target, alvo = alvoDaDica(t); if (alvo && (!t.matches || t.matches(':focus-visible'))) mostrarDica(alvo.el, alvo.nome); else esconderDica(); } catch (er) {} }
@@ -418,6 +434,7 @@ const MODO_JS = String.raw`(function(){
       var t = e.target; if (!t || !t.closest) return;
       if (t.closest('[data-dd-wa-menu-btn]')) { menu(!menuAberto()); return; }
       if (!menuAberto()) return;
+      if (t.closest(SOBRE)) return; // o balão «Nova conversa» e as janelas do Chatwoot são «dentro»: o clique neles não fecha a barra
       if (!t.closest(BARRA)) { menu(false); return; }
       if (t.closest('button[aria-expanded]')) return;
       var a = t.closest('a[href]');
