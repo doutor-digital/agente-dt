@@ -73,6 +73,15 @@ test('trilho fechado: a setinha «v» do «Hoje» (button[data-hoje-seta] do men
   assert.ok(!linhas.some((l) => l.startsWith('html[data-dd-wa][data-dd-wa-menu]') && l.includes('data-hoje-seta')), 'o painel aberto não esconde a seta');
 });
 
+test('abrir/fechar o ☰ não mexe a LISTA: a transição da barra não anima margem nem flex-basis (o flex-basis troca na hora e a margem de -160 px animada fazia a lista pular)', () => {
+  const regra = CSS_MODO_WHATSAPP.split('\n').find((l) => l.startsWith('html[data-dd-wa] aside:has(~main){width:64px'));
+  assert.ok(regra, 'regra base da barra');
+  const tr = /transition:([^;}]*)/.exec(regra!)?.[1] ?? '';
+  assert.ok(tr.includes('width'), 'segue animando a largura');
+  assert.ok(!/\bmargin\b/.test(tr), 'sem margem animada (a lista pulava 225 px e voltava)');
+  assert.ok(!/flex-basis/.test(tr), 'sem flex-basis animado (a borda ficaria 160 ms em 224 e o menu.js leria a margem errada)');
+});
+
 test('SEM a chave o menu.js sai BYTE A BYTE igual ao que sai sem o módulo; COM a chave o bloco entra no FIM, dentro do seu try, e o resto é o mesmo', () => {
   const sem = comChave(undefined, () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS));
   for (const v of ['', ' ', '0', 'abc']) assert.equal(comChave(v, () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS)), sem, `com ${JSON.stringify(v)} nada muda`);

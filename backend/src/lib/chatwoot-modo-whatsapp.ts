@@ -82,7 +82,9 @@ const REGRAS: string[] = [
   `${R} body.dark{--dd-wa-verde:#21C063;--dd-wa-verde-claro:#103529;--dd-wa-verde-texto:#D9FDD3;--dd-wa-hover:rgba(255,255,255,.1);--dd-wa-trilho:#1D1F1F;--dd-wa-lista:#161717;--dd-wa-texto:#FAFAFA;--dd-wa-texto2:rgba(255,255,255,.6);--dd-wa-chat:#0A0A0A;--dd-wa-linha:rgba(255,255,255,.1);--dd-wa-in:#242626;--dd-wa-out:#103529;--dd-wa-pilula:#1D1F1F;--dd-wa-nao-lida-texto:#0A0A0A;--dd-wa-borda:rgba(255,255,255,.08);--dd-wa-foco:#21C063}`,
   // ── trilho de ícones: 64 px, botões redondos de 40 (só telas de computador; no celular vale o menu do Chatwoot) ───────────────
   '@media (min-width:768px){',
-  `${R} ${BARRA}{width:64px!important;min-width:64px;flex:0 0 64px;position:relative;z-index:50;background:var(--dd-wa-trilho)!important;border-width:0!important;transition:width .16s ease,margin .16s ease,box-shadow .16s ease}`,
+  // SEM `margin` na transição: o flex-basis troca 64→224 na hora e a margem de -160 px animada fazia a LISTA pular (225 px e voltar) a cada clique no ☰; nem `flex-basis`
+  // animado: a borda levaria 160 ms para voltar a 64 e o margem() do menu.js (funil.controller.ts) poderia ler 224 e abrir a tela fora do lugar
+  `${R} ${BARRA}{width:64px!important;min-width:64px;flex:0 0 64px;position:relative;z-index:50;background:var(--dd-wa-trilho)!important;border-width:0!important;transition:width .16s ease,box-shadow .16s ease}`,
   // aberta pelo ☰: 224 px POR CIMA da lista (a coluna segue com 64 px: margem negativa), acima da camada escura, com borda e sombra bem visíveis
   `${ABERTA}{width:224px!important;flex-basis:224px!important;margin-right:-160px;z-index:${Z_BARRA};border-width:0 1px 0 0!important;border-style:solid;border-color:var(--dd-wa-linha);box-shadow:8px 0 32px rgba(16,24,40,.32)}`,
   // menu azul-marinho do DASHBOARD_SCRIPTS (ele põe a classe `dark` na própria <aside>, mesmo no tema claro, e pinta o fundo de #0b122b): as variáveis do trilho são
