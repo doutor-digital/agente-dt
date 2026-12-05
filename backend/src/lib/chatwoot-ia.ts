@@ -55,6 +55,7 @@ import { avisarJoao } from './alerta-whatsapp.js';
 import { chaveDoAviso, textoDoAviso } from './aviso-de-agendamento.js';
 import { fusoDaUnidade } from './fuso.js';
 import { hojeDaUnidade, resumoDaPassagem } from './chatwoot-resumo-passagem.js';
+import { diaDoTetoDaSofia } from './chatwoot-sofia-responde.js';
 import { ETAPAS_PROTEGIDAS, gravarEtapaDoResgate, motivoDeNaoResponder, passarParaEquipeNoChatwoot, rodarSofiaDoChatwoot, type Fala, type ModoDaSofia, type ResultadoDaSofia } from './chatwoot-sofia.js';
 
 export type { Fala };
@@ -422,7 +423,7 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
     sofia: (unit, falas, pedido) => rodarSofiaDoChatwoot({ unit, falas, ...pedido, chat }, { rodarTeste: rodarTesteDaSofia }),
     agendar: (fn, ms) => setTimeout(fn, ms),
     cancelar: (t) => clearTimeout(t as NodeJS.Timeout),
-    hoje: () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10),
+    hoje: () => diaDoTetoDaSofia(new Date()), // a mesma conta que a faixa do CRM usa para saber se o `teto` gravado ainda vale (chatwoot-sofia-responde.ts)
     agora: () => new Date(),
   };
 }
