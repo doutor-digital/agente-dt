@@ -124,7 +124,7 @@ class No {
 }
 function navegador(opts: {
   path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
-  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean; janelaAberta?: boolean; barra?: boolean; itens?: No[]; foco?: unknown;
+  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown;
 }) {
   const attrs = new Map<string, string>();
   const estilos: Array<{ textContent: string; attrs: Map<string, string> }> = [];
@@ -182,7 +182,11 @@ function navegador(opts: {
     },
     querySelectorAll: (sel: string) => {
       if (sel === '.message-bubble-container[data-message-id]') return containers;
-      if (sel === '[role="listbox"],[role="dialog"],[role="menu"],[aria-modal="true"],dialog[open]') return opts.janelaAberta ? [{ getClientRects: () => [1], closest: () => null }] : [];
+      if (sel.startsWith('[role="listbox"],[role="dialog"],[role="menu"],[aria-modal="true"],dialog[open]')) {
+        const vis = { getClientRects: () => [1], closest: () => null };
+        // o balão «Nova conversa» só é achado se o seletor de verdade o procurar (assim o teste pega o código que esquece o SOBRE)
+        return [...(opts.janelaAberta ? [vis] : []), ...(opts.balaoAberto && sel.includes('[data-popover-content]') ? [vis] : [])];
+      }
       if (sel === '[role="listbox"]') return opts.listaAberta ? [{ getClientRects: () => [1] }] : [{ getClientRects: () => [] }];
       if (sel === '.reply-box button[type="submit"]') return enviar ? [enviar] : [];
       if (sel === ITEM) return opts.itens ?? [];
@@ -1048,6 +1052,15 @@ test('com a barra aberta, o foco que SAI dela (Tab além do último item) a fech
   // barra fechada: foco fora não faz nada
   n.disparar('focusout', { target: alvoDe({}), relatedTarget: alvoDe({}) });
   assert.equal(aberto(), false);
+});
+
+test('Esc com o balão «Nova conversa» (ou janela antiga .modal-mask) aberto é DELE: a barra fica aberta e o Esc segue até o Chatwoot', () => {
+  const { n, btn, aberto } = comBarra({ balaoAberto: true });
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  assert.equal(aberto(), true);
+  const r = n.apertar({ key: 'Escape' });
+  assert.equal(aberto(), true, 'o Esc fecha o balão (Chatwoot), não a barra');
+  assert.equal(r.propagou, true, 'o Esc não é parado: o Chatwoot escuta no document (useKeyboardEvents) e fecha o balão');
 });
 
 test('Esc esconde a dica (WCAG 1.4.13) e, com a barra aberta, NÃO deixa o Esc chegar à tela do menu.js (que fecharia a tela junto)', () => {

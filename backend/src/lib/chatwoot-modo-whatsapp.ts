@@ -479,7 +479,8 @@ const MODO_JS = String.raw`(function(){
   }
   // Esc é de quem estiver aberto por cima (lista, menu, janela): só fecha a gaveta se não houver nada mais aberto e visível fora dela
   function algoAberto(){
-    var q = document.querySelectorAll('[role="listbox"],[role="dialog"],[role="menu"],[aria-modal="true"],dialog[open]');
+    // SOBRE = o balão «Nova conversa» (Popover.vue) e as janelas antigas do Chatwoot (.modal-mask): com eles abertos o Esc é DELES (o Chatwoot o escuta no document)
+    var q = document.querySelectorAll('[role="listbox"],[role="dialog"],[role="menu"],[aria-modal="true"],dialog[open],' + SOBRE);
     for (var i = 0; i < q.length; i++) {
       var el = q[i]; if (!el.getClientRects || el.getClientRects().length === 0) continue;
       if (el.closest && el.closest('.conversation-details-wrap~div')) continue; // a própria gaveta não conta
