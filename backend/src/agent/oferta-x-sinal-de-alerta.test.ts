@@ -496,7 +496,7 @@ test('graph.ts: as DUAS chamadas do guardrail do fim do turno levam oferta + fal
     'if (cta.precisaRefazer && !passouPorSinal && !respostaFixa && ',
     'const passouPorSinal = passe.avisou || passe.texto !== textoFinal;',
     'const marcouAgora = marcouNesteTurno(doTurno);',
-    'consultaMarcada: passouPorSinal && (marcouAgora || confirmouConsultaNoTurno(doTurno)),',
+    'consultaMarcada: consultaMarcadaNoTurno(doTurno),',
   ]) {
     assert.ok(srcCompacto.includes(semEspaco(linha)), `graph.ts perdeu a linha: ${linha}`);
   }

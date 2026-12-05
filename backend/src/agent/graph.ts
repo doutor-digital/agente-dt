@@ -23,7 +23,7 @@ import { aplicarGuardrail } from './guardrail.js';
 import type { OfertaVigente } from './oferta-da-campanha.js';
 import { chamadasDoTurno, falasDoTurno, fraseDoPasse, pausaDoTurno, soFalaDoPaciente } from './sinal-de-alerta.js';
 import { evidenciaDoNome as juntarEvidenciaDoNome, falasDoPacienteNoPrompt } from './titulo-ancorado.js';
-import { confirmouConsultaNoTurno } from './venda-em-alerta.js';
+import { consultaMarcadaNoTurno } from './venda-em-alerta.js';
 import { pacienteFalouDePs } from './sem-pronto-socorro.js';
 import { SLUG_MAGALHAES } from '../lib/magalhaes.js';
 import { passarPorSinalNoTurno } from './passe-por-sinal.js';
@@ -2067,8 +2067,9 @@ export async function buildAgentGraph(
         agora: agoraDoTurno,
         mensagensDoPaciente,
         fraseDeReserva: passouPorSinal ? fraseDoPasse(retornoDaEquipe(unit), pacienteFalouDePs(mensagensDoPaciente)) : undefined,
-        // Marcou, remarcou, cancelou ou confirmou presença neste turno: a resposta é a única que o paciente recebe com o dia e a hora; o guardrail não a troca pela frase do passe.
-        consultaMarcada: passouPorSinal && (marcouAgora || confirmouConsultaNoTurno(doTurno)),
+        // Marcou, remarcou, cancelou ou confirmou presença neste turno: a resposta é a única que o paciente recebe com o dia e a hora; o guardrail não a troca pela frase do passe
+        // (turno de alerta) nem por «vou confirmar com a equipe» (marcador do roteiro). Vale em QUALQUER turno, não só no de alerta.
+        consultaMarcada: consultaMarcadaNoTurno(doTurno),
       });
       // O que o guardrail devolve (correção ou texto de reserva) passa pela mesma trava do nome.
       const guard = { ...guardBruto, text: semDraSofiaNaDH(guardBruto.text, unit, rede) };

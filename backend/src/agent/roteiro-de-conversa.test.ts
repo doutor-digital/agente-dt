@@ -8,6 +8,9 @@ import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 import { composeSystemPrompt, composeFlattenedPrompt, composeSystemPromptParts } from './prompt-composer.js';
 import { aplicarGuardrail } from './guardrail.js';
+import { guardrailDaRegua } from './follow-up.js';
+import { consultaMarcadaNoTurno } from './venda-em-alerta.js';
+import { semMarcadorDoRoteiro } from './sem-marcador-do-roteiro.js';
 import {
   ID_ROTEIRO_CONVERSAO,
   renderRoteiroDeConversa,
@@ -349,7 +352,7 @@ test('marcadores do roteiro na saída: {horário 1}/{valor da unidade} nunca che
   const g = (t: string) => comChave('doutor-hernia-taubate', () => aplicarGuardrail(t, u));
   const a = g('A consulta é {valor da unidade}. Tenho {horário 1} ou {horário 2}. Qual fica melhor?');
   assert.doesNotMatch(a.text, /\{|R\$/);
-  assert.ok(a.triggered.includes('marcador_do_roteiro'));
+  assert.ok(a.triggered.includes('lacuna:marcador_do_roteiro'));
   assert.match(a.text, /confirmar esse dado com a equipe/);
   const b = g('Oi, {Fulano}! Me conta: o que você está sentindo?');
   assert.equal(b.text, 'Oi! Me conta: o que você está sentindo?');
@@ -389,7 +392,7 @@ test('trava de marcador: QUALQUER {…} é pego — «{valor da consulta}», «{
     const r = g(t);
     assert.doesNotMatch(r.text, /\{|\}|R\$|Titular/, t);
     assert.match(r.text, /confirmar esse dado com a equipe/, t);
-    assert.ok(r.triggered.includes('marcador_do_roteiro'), t);
+    assert.ok(r.triggered.includes('lacuna:marcador_do_roteiro'), t);
   }
 });
 
@@ -410,7 +413,7 @@ test('trava de marcador em turno de sinal de alerta: sai a frase do passe, não 
     aplicarGuardrail('Procure o pronto-socorro mais próximo agora. A consulta é {valor da unidade}, tenho {horário 1}.', u, ctx),
   );
   assert.equal(r.text, 'FRASE-DO-PASSE');
-  assert.ok(r.triggered.includes('marcador_do_roteiro'));
+  assert.ok(r.triggered.includes('lacuna:marcador_do_roteiro'));
 });
 
 test('trava de marcador com a consulta marcada neste turno: a confirmação não vira «vou confirmar»; saem só as frases com marcador', () => {
@@ -444,4 +447,62 @@ test('trava de marcador, vizinhança: só o marcador e a vírgula dele mexem; o 
   assert.match(g('Marcado! Seu horário {horário 1} está ok. Endereço: Rua A.', { consultaMarcada: true }), /confirmar esse dado com a equipe/);
   // abreviação não parte a frase
   assert.equal(g('Marcado com o Dr. Asaph, às 10h, na Av. Brasil. O valor é {valor}.', { consultaMarcada: true }), 'Marcado com o Dr. Asaph, às 10h, na Av. Brasil.');
+});
+
+// ── 4ª rodada do sênior ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('confirmação logo depois de MARCAR num turno comum (sem sinal de alerta): o flag vem do resultado da ferramenta, e «{endereço da unidade}» não vira «vou confirmar»', () => {
+  const u = unidade('doutor-hernia-taubate', { category: 'saude' });
+  // o que o grafo faz: lê as respostas das ferramentas do turno e entrega o flag ao guardrail — SEM fraseDeReserva (turno comum)
+  const doTurno = ['Consulta marcada para terça-feira, 09/12 às 09:00 com o Dr. Asaph.'];
+  assert.equal(consultaMarcadaNoTurno(doTurno), true, 'marcou neste turno');
+  const confirmacao = 'Pronto, sua consulta ficou para terça às 9h. A gente te espera em {endereço da unidade}. Qualquer dúvida é só chamar!';
+  const r = comChave('doutor-hernia-taubate', () => aplicarGuardrail(confirmacao, u, { consultaMarcada: consultaMarcadaNoTurno(doTurno) }));
+  assert.equal(r.text, 'Pronto, sua consulta ficou para terça às 9h. Qualquer dúvida é só chamar!');
+  assert.doesNotMatch(r.text, /confirmar esse dado/);
+  // remarcou, cancelou e confirmou presença também contam; uma ferramenta que só consultou a agenda, não
+  assert.equal(consultaMarcadaNoTurno(['Remarcada para quarta 10/12 às 10:00.']), true);
+  assert.equal(consultaMarcadaNoTurno(['Presença confirmada para terça.']), true);
+  assert.equal(consultaMarcadaNoTurno(['Horários livres: terça 9h, quarta 10h']), false);
+  const semMarcar = comChave('doutor-hernia-taubate', () => aplicarGuardrail(confirmacao, u, { consultaMarcada: consultaMarcadaNoTurno(['Horários livres: terça 9h']) }));
+  assert.match(semMarcar.text, /confirmar esse dado com a equipe/, 'sem marcação, o marcador continua virando «vou confirmar»');
+});
+
+test('o grafo entrega o flag da marcação em QUALQUER turno (não só o de sinal de alerta)', () => {
+  const src = readFileSync(new URL('./graph.ts', import.meta.url), 'utf8');
+  assert.match(src, /consultaMarcada: consultaMarcadaNoTurno\(doTurno\),/);
+  assert.doesNotMatch(src, /consultaMarcada: passouPorSinal/);
+});
+
+test('régua de follow-up: degrau com marcador «{…}» é RECUSADO (nada enviado), como a lacuna da main; o de nome limpo sai', () => {
+  const u = unidade('doutor-hernia-taubate', { category: 'saude' });
+  const g = (t: string) => comChave('doutor-hernia-taubate', () => guardrailDaRegua(t, u, null));
+  const a = g('Oi! Ainda posso te ajudar. Tenho {horário 1} ou {horário 2}, qual fica melhor?');
+  assert.equal(a.recusou, true);
+  assert.ok(a.guard.triggered.includes('lacuna:marcador_do_roteiro'));
+  const b = g('Fica em {endereço da unidade}, perto de você. Quer ver um horário?');
+  assert.equal(b.recusou, true);
+  // só o nome: a correção basta, o degrau sai limpo
+  const c = g('Oi, {Fulano}! Ainda posso te ajudar com a dor?');
+  assert.equal(c.recusou, false);
+  assert.equal(c.guard.text, 'Oi! Ainda posso te ajudar com a dor?');
+  // chave desligada: mesma coisa de antes
+  assert.ok(!comChave(undefined, () => guardrailDaRegua('Tenho {horário 1}.', u, null)).guard.triggered.includes('lacuna:marcador_do_roteiro'));
+});
+
+test('saudação com chave dupla ou nome no começo sai limpa: «Oi {{nome}}! Tudo bem?» e «{Fulano}! Tudo bem?»', () => {
+  const sem = (t: string) => semMarcadorDoRoteiro(t).texto;
+  assert.equal(sem('Oi {{nome}}! Tudo bem?'), 'Oi! Tudo bem?');
+  assert.equal(sem('Oi, {{Fulano}}! Tudo bem?'), 'Oi! Tudo bem?');
+  assert.equal(sem('{Fulano}! Tudo bem?'), 'Oi! Tudo bem?');
+  assert.equal(sem('{{nome}}, tudo bem?'), 'Tudo bem?');
+  assert.equal(sem('Certo. {Fulano}! Qual fica melhor?'), 'Certo. Oi! Qual fica melhor?');
+  assert.equal(sem('{Fulano}? Tudo bem?'), 'Tudo bem?');
+  // chave dupla de dado (não de nome): continua sem texto, nunca «{ }» à mostra
+  assert.equal(sem('A consulta é {{valor}}. Tudo bem?'), null);
+  // pela porta de entrada, com a chave ligada
+  const u = unidade('doutor-hernia-taubate', { category: 'saude' });
+  const g = (t: string) => comChave('doutor-hernia-taubate', () => aplicarGuardrail(t, u).text);
+  assert.equal(g('Oi {{nome}}! Tudo bem?'), 'Oi! Tudo bem?');
+  assert.equal(g('{Fulano}! Tudo bem?'), 'Oi! Tudo bem?');
 });

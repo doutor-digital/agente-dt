@@ -383,7 +383,9 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   if (roteiroDeConversaDaUnidade(unit) !== '') {
     const marcador = semMarcadorDoRoteiro(texto, { consultaMarcada: !!contexto.consultaMarcada });
     if (marcador.trocou) {
-      triggered.push('marcador_do_roteiro');
+      // Sem o dado, o texto vira «vou confirmar esse dado»: o prefixo `lacuna:` é o que a régua de follow-up (`guardrailDaRegua`) lê como recusa — o degrau com
+      // marcador NÃO sai (na main esse texto era segurado como lacuna). Marcador de nome tirado com a saudação limpa segue como correção, sem recusa.
+      triggered.push(marcador.texto === null ? 'lacuna:marcador_do_roteiro' : 'marcador_do_roteiro');
       if (marcador.texto === null) {
         // Turno de aviso urgente em que o corte do PS tirou a frase do pronto-socorro: quem está em alerta recebe a frase do passe, não a de «vou confirmar o dado».
         if (cortouPsEmAlerta && contexto.fraseDeReserva) {

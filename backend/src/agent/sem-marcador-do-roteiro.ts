@@ -15,31 +15,41 @@
 import { frasesSemAbreviacao } from './sem-pronto-socorro.js';
 import { juntarFrases } from './horario-oferecido.js';
 
-const QUALQUER_CHAVE = /\{[^{}\n]{0,120}\}/gu;
+// «{{nome}}» (chave dupla, estilo mustache) é UM marcador só: se ler como «{nome}» entre chaves soltas, sobra «Oi { }!»
+const CHAVE_FONTE = String.raw`\{\{[^{}\n]{0,120}\}\}|\{[^{}\n]{0,120}\}`;
+const QUALQUER_CHAVE = new RegExp(CHAVE_FONTE, 'gu');
 const SO_NOME = /^\s*(?:fulano|beltrano|nome(?:\s+(?:do|da|dele|dela|completo|paciente|cliente))*|(?:primeiro\s+|seu\s+)?nome|paciente|cliente)\s*$/iu;
 const CAPITALIZAR = '\u0001';
 
 function ehMarcadorDeNome(chave: string): boolean {
-  return SO_NOME.test(chave.slice(1, -1));
+  return SO_NOME.test(chave.replace(/^\{+/, '').replace(/\}+$/, ''));
 }
 
 function tiraMarcadoresDeNome(texto: string): string {
   // [espaço ou vírgula antes]? {nome} [vírgula depois]? [espaço]?  — só a vizinhança do marcador é mexida; no começo de frase a letra seguinte vira maiúscula
-  const re = /([ \t]*,[ \t]*|[ \t]+)?(\{[^{}\n]{0,120}\})([ \t]*,[ \t]*)?([ \t]*)/gu;
+  const re = new RegExp(String.raw`([ \t]*,[ \t]*|[ \t]+)?(${CHAVE_FONTE})([ \t]*,[ \t]*)?([ \t]*)`, 'gu');
   const sem = texto.replace(re, (todo, _antes: string | undefined, chave: string, depois: string | undefined, _esp: string, posicao: number, inteiro: string) => {
     if (!ehMarcadorDeNome(chave)) return todo;
     const antesDele = inteiro.slice(0, posicao);
-    if (antesDele === '' || /[.!?…]$/u.test(antesDele) || /\n$/.test(antesDele)) return `${antesDele === '' || /\n$/.test(antesDele) ? '' : ' '}${CAPITALIZAR}`;
+    if (antesDele === '' || /[.!?…]$/u.test(antesDele) || /\n$/.test(antesDele)) {
+      const sep = antesDele === '' || /\n$/.test(antesDele) ? '' : ' ';
+      // «{Fulano}! Tudo bem?» é a saudação: sem o nome fica «Oi! Tudo bem?», não «! Tudo bem?»
+      if ((inteiro[posicao + todo.length] ?? '') === '!' && !depois) return `${sep}Oi`;
+      return `${sep}${CAPITALIZAR}`;
+    }
     if (depois) return ', ';
     const prox = inteiro[posicao + todo.length] ?? '';
     return prox === '' || /[!?.,;:\n]/.test(prox) ? '' : ' ';
   });
-  return sem.replace(new RegExp(`${CAPITALIZAR}(\\p{L})`, 'gu'), (_m, letra: string) => letra.toUpperCase()).replace(new RegExp(CAPITALIZAR, 'g'), '');
+  // começo de frase: some a pontuação que ficou órfã («{Fulano}? Tudo bem?» → «Tudo bem?») e a letra seguinte vira maiúscula
+  return sem
+    .replace(new RegExp(`${CAPITALIZAR}[!?.,;:…]*[ \\t]*(\\p{L})`, 'gu'), (_m, letra: string) => letra.toUpperCase())
+    .replace(new RegExp(`${CAPITALIZAR}[!?.,;:…]*`, 'gu'), '');
 }
 
 /** Sem as frases que têm marcador (a confirmação de uma consulta JÁ marcada). Abreviação («Dr.», «Av.») não parte a frase; as quebras de linha ficam. */
 function semFrasesComMarcador(texto: string): string {
-  const ficam = frasesSemAbreviacao(texto).filter((p) => !new RegExp(QUALQUER_CHAVE.source, 'u').test(p.frase));
+  const ficam = frasesSemAbreviacao(texto).filter((p) => !/[{}]/.test(p.frase));
   return juntarFrases(ficam).trim();
 }
 
@@ -62,5 +72,7 @@ export function semMarcadorDoRoteiro(
     return { texto: null, trocou: true };
   }
   const sem = tiraMarcadoresDeNome(texto).trim();
+  // sobrou chave solta («{» sem par, chave aninhada): não vai ao paciente
+  if (/[{}]/.test(sem)) return { texto: null, trocou: true };
   return { texto: sem || null, trocou: true };
 }
