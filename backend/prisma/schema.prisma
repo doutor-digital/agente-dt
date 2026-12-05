@@ -282,6 +282,14 @@ model Unit {
   /// Sem isto o createSchedule vai sem idStaff e a franquia põe a primeira profissional da lista (em Taubaté, a
   /// dona — que não atende). Horário fora de qualquer turno também vai sem idStaff.
   spineStaffPorTurno Json?  @map("spine_staff_por_turno")
+  /// COMO CHAMAR QUEM ATENDE — override por unidade do tratamento padrão "fisioterapeuta".
+  /// Texto livre, SEM o nome da pessoa (ex.: "a doutora especialista em coluna e nervo
+  /// ciático"). NULL = comportamento padrão da rede (sempre "fisioterapeuta" + nome, nunca
+  /// "doutor"/"Dra."). Preenchido: o composer troca as duas regras hard do prompt por este
+  /// texto — mas a proibição de chamar de MÉDICO ou "consulta médica" continua valendo
+  /// sempre, mesmo com o override (é risco de conselho, não de nomenclatura).
+  /// Nasceu de pedido da Dra. Luana (Salto, 05/12/2026), só para aquela unidade.
+  professionalTitle  String? @map("professional_title")
   /// Fuso IANA da clínica. Offset fixo no código quebraria em unidade de
   /// Manaus (UTC-4) ou Rio Branco (UTC-5) — e quebraria em silêncio: o
   /// horário pareceria plausível e o paciente chegaria na hora errada.
