@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import { existsSync, readFileSync } from 'node:fs';
 
 process.env.KOMMO_SUBDOMAIN ??= 'teste';
 process.env.KOMMO_ACCESS_TOKEN ??= 'token-de-teste-123';
@@ -18,6 +19,8 @@ const { seloSofiaJs } = await import('./chatwoot-selo-sofia.js');
 
 const CHAVE = 'CHATWOOT_MODO_WHATSAPP_CONTAS';
 const DOMINIOS = { 'x.exemplo.test': 5 };
+const BARRA = 'aside:has(~main)';
+const ITEM = 'aside:has(~main) nav>ul>li>a';
 
 function comChave<T>(valor: string | undefined, fn: () => T): T {
   const salvo = process.env[CHAVE];
@@ -52,33 +55,6 @@ test('a chave aceita «2,1» (rollout: conta 2 primeiro, a 1 depois): liga as du
   }
 });
 
-test('menu da esquerda aberto = painel flutuante: acima da lista (z-index), fundo sólido, anel + sombra; abre por atributo do JS (mouse, 120 ms) ou foco de TECLADO, nunca por :hover/:focus-within', () => {
-  const regras = CSS_MODO_WHATSAPP.split('\n');
-  const base = regras.find((l) => l.startsWith('html[data-dd-wa] aside:has(~main){width:64px'));
-  const aberta = regras.find((l) => l.startsWith('html[data-dd-wa] aside:has(~main)[data-dd-wa-aberta],'));
-  assert.ok(base && aberta);
-  assert.ok(/background:var\(--dd-wa-trilho\)!important/.test(base), 'fundo sólido (variável sem transparência)');
-  assert.equal([...CSS_MODO_WHATSAPP.matchAll(/--dd-wa-trilho:#[0-9A-Fa-f]{6}[;}]/g)].length, 3, 'trilho opaco no claro, no escuro e no menu azul-marinho (.dark)');
-  const z = (l: string) => Number(/z-index:(\d+)/.exec(l)?.[1]);
-  assert.ok(z(aberta!) > z(base!), 'aberto fica acima do estado recolhido');
-  assert.ok(z(aberta!) > 55, 'e acima do botão «ir para o fim» (55); a gaveta do contato é 60 e fica do outro lado');
-  assert.ok(aberta!.includes('box-shadow:var(--dd-wa-flutua)') && aberta!.includes('border-radius:0 16px 16px 0'), 'anel + sombra separam da lista');
-  // a sombra existe NOS DOIS temas (cada linha de variáveis separada: a regex não pode atravessar `}`)
-  const claro = regras.find((l) => l.startsWith('html[data-dd-wa]{--dd-wa-verde:'))!;
-  const escuro = regras.find((l) => l.startsWith('html[data-dd-wa] body.dark{'))!;
-  assert.match(claro, /--dd-wa-flutua:0 0 0 1px rgba\(11,20,26,\.18\),12px 0 36px rgba\(11,20,26,\.34\)[;}]/);
-  assert.match(escuro, /--dd-wa-flutua:0 0 0 1px rgba\(255,255,255,\.16\),12px 0 36px rgba\(0,0,0,\.75\)\}`?$/);
-  assert.ok(aberta!.includes('width:224px!important') && aberta!.includes('margin-right:-160px'), 'a lista não se mexe: a coluna do menu cresce com margem negativa');
-  // o corte dos rótulos é só na <nav>: na <aside> inteira ele cortava o menu do perfil e o seletor de conta (suspensos de 320 px que passam da largura do menu)
-  assert.ok(CSS_MODO_WHATSAPP.includes('aside:has(~main) nav{padding:0 12px 10px;gap:4px;overflow-x:clip}'), 'rótulos não aparecem fora do menu enquanto ele cresce');
-  assert.ok(!/overflow(-x)?:(clip|hidden)/.test(base!) && !/overflow(-x)?:(clip|hidden)/.test(aberta!), 'a <aside> em si não corta');
-  // o atraso é do JS (vale para o conteúdo também): nada de :hover abrindo o CSS nem transition-delay; e nada de :focus-within (ficava aberto depois do clique)
-  assert.ok(!aberta!.includes(':hover') && !aberta!.includes('transition-delay'));
-  assert.ok(!CSS_MODO_WHATSAPP.includes(':focus-within') && !/aside:has\(~main\):hover/.test(CSS_MODO_WHATSAPP));
-  assert.ok(aberta!.includes(':has(:focus-visible)'));
-  assert.ok(CSS_MODO_WHATSAPP.includes('aside:has(~main):not([data-dd-wa-aberta]):not(:has(:focus-visible)) nav a{'), 'o estado recolhido usa a mesma condição (rótulos só aparecem quando abriu)');
-});
-
 test('menu azul-marinho do DASHBOARD_SCRIPTS (classe `dark` na própria <aside>, mesmo no tema claro): as VARIÁVEIS do trilho são refeitas nela (ícone, realce, anel da bolinha), sem depender de seletor de fora', () => {
   const regra = CSS_MODO_WHATSAPP.split('\n').find((l) => l.startsWith('html[data-dd-wa] aside:has(~main).dark{'));
   assert.ok(regra, 'regra das variáveis na aside.dark');
@@ -89,108 +65,21 @@ test('menu azul-marinho do DASHBOARD_SCRIPTS (classe `dark` na própria <aside>,
   assert.ok(!/aside:has\(~main\)\.dark nav/.test(CSS_MODO_WHATSAPP), 'sem regra de ícone solta para .dark');
 });
 
-test('menu: clique de MOUSE num link solta o foco (senão a próxima tecla o torna :focus-visible e o painel abre sozinho); Tab, campo de texto e Enter de teclado ficam', () => {
-  const casos: Array<[string, 'link' | 'campo' | 'link-teclado', Record<string, unknown>, boolean]> = [
-    ['clique de mouse no link: solta', 'link', { detail: 1 }, true],
-    ['Enter do teclado no link (clique sem posição, detail 0): não solta', 'link', { detail: 0 }, false],
-    ['foco que já é de teclado (Tab): não solta', 'link-teclado', { detail: 1 }, false],
-  ];
-  for (const [nome, foco, ev, solta] of casos) {
-    const n = navegador({ path: '/app/accounts/4/conversations/3', foco });
-    rodar(JS, n);
-    n.evento('click', { target: n.link, ...ev });
-    assert.equal(n.link.blurs, solta ? 1 : 0, nome);
-  }
-  // foco de clique que ficou no menu e o mouse sai SEM novo clique (ex.: clicou, o menu abriu, a pessoa foi para a lista): solta ao sair
-  const sai = navegador({ path: '/app/accounts/4/conversations/3', foco: 'link' });
-  rodar(JS, sai);
-  sai.evento('mouseout', { target: sai.link, relatedTarget: sai.campo }); // de um item para outro dentro do menu: nada
-  assert.equal(sai.link.blurs, 0);
-  sai.evento('mouseout', { target: sai.link, relatedTarget: sai.fora });
-  assert.equal(sai.link.blurs, 1, 'ao sair do menu o foco do mouse é solto');
-  // botão do menu (Pastas, Canais, perfil): o Chrome também deixa o foco nele depois do clique
-  const bt = navegador({ path: '/app/accounts/4/conversations/3', foco: 'botao' });
-  rodar(JS, bt);
-  bt.evento('click', { target: bt.botao, detail: 1 });
-  assert.equal(bt.botao.blurs, 1, 'clique de mouse num BOTÃO do menu também solta o foco');
-  const bt2 = navegador({ path: '/app/accounts/4/conversations/3', foco: 'botao' });
-  rodar(JS, bt2);
-  bt2.evento('click', { target: bt2.botao, detail: 0 }); // Enter/Espaço do teclado no botão
-  assert.equal(bt2.botao.blurs, 0);
-  const campo = navegador({ path: '/app/accounts/4/conversations/3', foco: 'campo' });
-  rodar(JS, campo);
-  campo.evento('click', { target: campo.campo, detail: 1 });
-  campo.evento('mouseout', { target: campo.campo, relatedTarget: campo.fora });
-  assert.equal(campo.campo.blurs, 0, 'o campo «Pesquisar» mantém o foco para digitar');
-  const celular = navegador({ path: '/app/accounts/4/conversations/3', foco: 'link', larguraTela: 360 });
-  rodar(JS, celular);
-  celular.evento('click', { target: celular.link, detail: 1 });
-  assert.equal(celular.link.blurs, 0, 'no celular o menu é o do Chatwoot: nada é mexido');
-  const foraLista = navegador({ path: '/app/accounts/5/conversations/3', foco: 'link' });
-  rodar(JS, foraLista);
-  foraLista.evento('click', { target: foraLista.link, detail: 1 });
-  assert.equal(foraLista.link.blurs, 0, 'conta fora da lista: nada é mexido');
+test('trilho fechado: a setinha «v» do «Hoje» (button[data-hoje-seta] do menu.js) some, senão o ícone sai do centro; com o painel aberto pelo ☰ ela volta', () => {
+  const linhas = CSS_MODO_WHATSAPP.split('\n');
+  const regra = linhas.find((l) => l.includes('nav [data-hoje-seta]{display:none}'));
+  assert.ok(regra, 'regra que esconde a seta');
+  assert.ok(regra!.startsWith('html[data-dd-wa]:not([data-dd-wa-menu]) aside:has(~main) nav [data-hoje-seta]'), 'só no trilho FECHADO (sem o ☰ aberto) e só na barra principal');
+  assert.ok(!linhas.some((l) => l.startsWith('html[data-dd-wa][data-dd-wa-menu]') && l.includes('data-hoje-seta')), 'o painel aberto não esconde a seta');
 });
 
-test('o caminho do Chrome: clicar em «Conversas», tirar o mouse e apertar Esc NÃO deixa o painel de 224 px abrir (o foco do clique já foi solto)', () => {
-  const n = navegador({ path: '/app/accounts/4/conversations/3', foco: 'link', mouseNoMenu: true });
-  rodar(JS, n);
-  n.evento('mouseover', { target: n.link, relatedTarget: n.fora });
-  n.timers.forEach((f) => f()); // 120 ms: abriu pelo mouse
-  assert.equal(n.aside.getAttribute('data-dd-wa-aberta'), '1');
-  n.evento('click', { target: n.link, detail: 1 }); // clique que não troca de tela
-  assert.equal(n.link.blurs, 1);
-  n.evento('mouseout', { target: n.link, relatedTarget: n.fora }); // mouse sai do menu
-  assert.equal(n.aside.hasAttribute('data-dd-wa-aberta'), false, 'fechou ao tirar o mouse');
-  assert.equal((n.ctx.document as { activeElement: unknown }).activeElement, (n.ctx.document as { body: unknown }).body, 'nada ficou com foco dentro do menu');
-  n.apertar({ key: 'Escape' }); // a tecla que, no Chrome, ligava o :focus-visible no link focado
-  assert.equal((n.ctx.document as { activeElement: unknown }).activeElement, (n.ctx.document as { body: unknown }).body);
-});
-
-test('menu abre pelo mouse só depois de 120 ms em cima (quem só passa não abre) e fecha na hora; saída por dentro do menu não fecha', () => {
-  const n = navegador({ path: '/app/accounts/4/conversations/3', mouseNoMenu: true });
-  rodar(JS, n);
-  n.evento('mouseover', { target: n.link, relatedTarget: n.fora });
-  assert.equal(n.aside.hasAttribute('data-dd-wa-aberta'), false, 'ainda não abriu (conteúdo e largura abrem juntos, depois do atraso)');
-  n.evento('mouseout', { target: n.link, relatedTarget: n.fora }); // só passou
-  n.timers.forEach((f) => f());
-  assert.equal(n.aside.hasAttribute('data-dd-wa-aberta'), false, 'passou sem parar: o temporizador foi cancelado');
-  n.evento('mouseover', { target: n.link, relatedTarget: n.fora });
-  n.timers.forEach((f) => f());
-  assert.equal(n.aside.getAttribute('data-dd-wa-aberta'), '1');
-  n.evento('mouseout', { target: n.link, relatedTarget: n.campo }); // de um item para outro DENTRO do menu
-  assert.equal(n.aside.getAttribute('data-dd-wa-aberta'), '1');
-  n.evento('mouseout', { target: n.link, relatedTarget: n.fora });
-  assert.equal(n.aside.hasAttribute('data-dd-wa-aberta'), false);
-  // rede de segurança: se um mouseout se perdeu e o mouse já não está no menu, a passada de 1 s fecha
-  n.aside.setAttribute('data-dd-wa-aberta', '1');
-  (n.aside as unknown as { matches: (q: string) => boolean }).matches = () => false;
-  n.intervalos.forEach((f) => f());
-  assert.equal(n.aside.hasAttribute('data-dd-wa-aberta'), false);
-});
-
-test('a abertura pelo mouse não depende de :hover (ele só se atualiza no quadro seguinte): vale o que os eventos de mouseover/mouseout disseram', () => {
-  const n = navegador({ path: '/app/accounts/4/conversations/3' }); // o :hover de mentira responde «não»
-  rodar(JS, n);
-  n.evento('mouseover', { target: n.link, relatedTarget: n.fora });
-  n.timers.forEach((f) => f());
-  assert.equal(n.aside.getAttribute('data-dd-wa-aberta'), '1');
-  const saiu = navegador({ path: '/app/accounts/4/conversations/3' });
-  rodar(JS, saiu);
-  saiu.evento('mouseover', { target: saiu.link, relatedTarget: saiu.fora });
-  saiu.evento('mouseout', { target: saiu.link, relatedTarget: saiu.fora });
-  saiu.timers.forEach((f) => f());
-  assert.equal(saiu.aside.hasAttribute('data-dd-wa-aberta'), false, 'saiu antes dos 120 ms: não abre');
-});
-
-test('mouseover em algo FORA do menu (lista, quadro, iframe) fecha o painel mesmo que o mouseout do menu não tenha chegado', () => {
-  const n = navegador({ path: '/app/accounts/4/conversations/3' });
-  rodar(JS, n);
-  n.evento('mouseover', { target: n.link, relatedTarget: n.fora });
-  n.timers.forEach((f) => f());
-  assert.equal(n.aside.getAttribute('data-dd-wa-aberta'), '1');
-  n.evento('mouseover', { target: n.fora, relatedTarget: null }); // sem mouseout antes
-  assert.equal(n.aside.hasAttribute('data-dd-wa-aberta'), false);
+test('abrir/fechar o ☰ não mexe a LISTA: a transição da barra não anima margem nem flex-basis (o flex-basis troca na hora e a margem de -160 px animada fazia a lista pular)', () => {
+  const regra = CSS_MODO_WHATSAPP.split('\n').find((l) => l.startsWith('html[data-dd-wa] aside:has(~main){width:64px'));
+  assert.ok(regra, 'regra base da barra');
+  const tr = /transition:([^;}]*)/.exec(regra!)?.[1] ?? '';
+  assert.ok(tr.includes('width'), 'segue animando a largura');
+  assert.ok(!/\bmargin\b/.test(tr), 'sem margem animada (a lista pulava 225 px e voltava)');
+  assert.ok(!/flex-basis/.test(tr), 'sem flex-basis animado (a borda ficaria 160 ms em 224 e o menu.js leria a margem errada)');
 });
 
 test('SEM a chave o menu.js sai BYTE A BYTE igual ao que sai sem o módulo; COM a chave o bloco entra no FIM, dentro do seu try, e o resto é o mesmo', () => {
@@ -241,13 +130,20 @@ class No {
   textContent = '';
   escutas: Record<string, Array<(e?: unknown) => void>> = {};
   clicks = 0;
+  focos = 0;
   disabled = false;
+  children: No[] = [];
+  parentNode: No | null = null;
+  nextElementSibling: { tagName: string } | null = null;
   constructor(public tag = 'div', public props: Record<string, unknown> = {}) {}
+  focus() { this.focos++; }
+  getBoundingClientRect() { return { right: 64, top: 200, height: 40 }; }
+  insertBefore(e: No, ref: No | null) { const ant = e.parentNode; if (ant) { const k = ant.filhos.indexOf(e); if (k >= 0) ant.filhos.splice(k, 1); } /* tira ANTES de achar o índice do ref: se o nó já estava aqui, os índices andam */ const i = ref ? this.filhos.indexOf(ref) : -1; e.parentNode = this; if (i < 0) this.filhos.push(e); else this.filhos.splice(i, 0, e); return e; }
   setAttribute(k: string, v: string) { this.attrs.set(k, v); }
   getAttribute(k: string) { return this.attrs.get(k) ?? null; }
   hasAttribute(k: string) { return this.attrs.has(k); }
   removeAttribute(k: string) { this.attrs.delete(k); }
-  appendChild(e: No) { this.filhos.push(e); return e; }
+  appendChild(e: No) { this.filhos.push(e); e.parentNode = this; return e; }
   get firstChild() { return this.filhos[0] ?? null; }
   addEventListener(t: string, f: (e?: unknown) => void) { (this.escutas[t] ??= []).push(f); }
   click() { this.clicks++; (this.escutas.click ?? []).forEach((f) => f()); }
@@ -255,7 +151,7 @@ class No {
 }
 function navegador(opts: {
   path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
-  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean; janelaAberta?: boolean; foco?: 'link' | 'campo' | 'link-teclado' | 'botao' | 'nenhum'; mouseNoMenu?: boolean;
+  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown;
 }) {
   const attrs = new Map<string, string>();
   const estilos: Array<{ textContent: string; attrs: Map<string, string> }> = [];
@@ -294,16 +190,9 @@ function navegador(opts: {
   const painel = opts.painel ? Object.assign(new No('ul'), { ...opts.painel, getBoundingClientRect: () => ({ right: 900, bottom: 560 }), scrollTo: (o: { top: number }) => { painelScrollTo.push(o.top); } }) : null;
   const painelScrollTo: number[] = [];
   const body = new No('body');
+  let barraNo: No | null = opts.barra ? new No('aside') : null; // a barra do Chatwoot (o ☰ vira o 1º filho dela)
   const enviar = opts.botaoEnviar ? Object.assign(new No('button'), { textContent: opts.botaoEnviar }) : null;
   const escutasDoc: Record<string, Array<(e: unknown) => void>> = {};
-  // menu da esquerda de mentira: <aside> com um link dentro; `foco` diz o que está focado e se o foco é «visível» (teclado) ou só de clique de mouse
-  const link = { tag: 'A', blurs: 0, matches: (q: string) => (q === ':focus-visible' ? opts.foco === 'link-teclado' : false), blur: () => { link.blurs++; document.activeElement = document.body; }, closest: (q: string) => (q.split(',').includes('a') ? link : null) };
-  // botão do menu («Pastas», «Canais»): em Chrome também deixa o foco depois do clique do mouse
-  const botao = { tag: 'BUTTON', blurs: 0, matches: (q: string) => (q === ':focus-visible' ? false : false), blur: () => { botao.blurs++; document.activeElement = document.body; }, closest: (q: string) => (q.split(',').includes('button') ? botao : null) };
-  const campo = { tag: 'INPUT', blurs: 0, matches: (q: string) => q.includes('input') || q === ':focus-visible', blur: () => { campo.blurs++; document.activeElement = document.body; }, closest: () => null };
-  const fora = { tag: 'DIV', closest: () => null };
-  const aside = Object.assign(new No('aside'), { contains: (x: unknown) => x === link || x === botao || x === campo || x === aside, matches: (q: string) => (q === ':hover' ? !!opts.mouseNoMenu : false) });
-  const timers: Array<() => void> = [];
   const document = {
     documentElement: html,
     head: html,
@@ -312,23 +201,29 @@ function navegador(opts: {
       if (tag === 'style') { const e = { textContent: '', attrs: new Map<string, string>(), setAttribute(k: string, v: string) { e.attrs.set(k, v); } }; return e; }
       return new No(tag);
     },
-    activeElement: (opts.foco === 'campo' ? campo : opts.foco === 'botao' ? botao : opts.foco === 'link' || opts.foco === 'link-teclado' ? link : null) as unknown,
     querySelector: (sel: string) => {
-      if (sel === 'aside:has(~main)') return aside;
       if (sel.startsWith('style[')) return estilos[0] ?? null;
       if (sel === '.conversation-panel') return painel;
+      if (sel === BARRA) return barraNo;
       return null;
     },
     querySelectorAll: (sel: string) => {
       if (sel === '.message-bubble-container[data-message-id]') return containers;
-      if (sel === '[role="listbox"],[role="dialog"],[role="menu"],[aria-modal="true"],dialog[open]') return opts.janelaAberta ? [{ getClientRects: () => [1], closest: () => null }] : [];
+      if (sel.startsWith('[role="listbox"],[role="dialog"],[role="menu"],[aria-modal="true"],dialog[open]')) {
+        const vis = { getClientRects: () => [1], closest: () => null };
+        // o balão «Nova conversa» só é achado se o seletor de verdade o procurar (assim o teste pega o código que esquece o SOBRE)
+        return [...(opts.janelaAberta ? [vis] : []), ...(opts.balaoAberto && sel.includes('[data-popover-content]') ? [vis] : [])];
+      }
       if (sel === '[role="listbox"]') return opts.listaAberta ? [{ getClientRects: () => [1] }] : [{ getClientRects: () => [] }];
       if (sel === '.reply-box button[type="submit"]') return enviar ? [enviar] : [];
+      if (sel === ITEM) return opts.itens ?? [];
+      if (sel === '[data-dd-wa-nome]') return (opts.itens ?? []).filter((e) => e.hasAttribute('data-dd-wa-nome'));
       if (sel === '[data-dd-dia],[data-dd-hora],[data-dd-enviar],[data-dd-m]') return [...containers, ...containers.map((c) => c.props['time'] as No), ...(enviar ? [enviar] : [])].filter((e) => e.hasAttribute('data-dd-dia') || e.hasAttribute('data-dd-hora') || e.hasAttribute('data-dd-enviar') || e.hasAttribute('data-dd-m'));
       return [];
     },
     getElementById: (id: string) => (id === 'app' && !opts.semStore ? { __vue_app__: { config: { globalProperties: { $store: store } } } } : null),
     addEventListener: (t: string, f: (e: unknown) => void) => void (escutasDoc[t] ??= []).push(f),
+    activeElement: opts.foco ?? null,
   };
   const window: Record<string, unknown> = { matchMedia: (q: string) => ({ matches: q.includes('768') ? (opts.larguraTela ?? 1366) >= 768 : false }) };
   window.top = opts.top === false ? {} : window;
@@ -348,18 +243,16 @@ function navegador(opts: {
       removeItem: (k: string) => void delete storage[k],
     },
     setInterval: (fn: () => void) => void intervalos.push(fn),
-    setTimeout: (fn: () => void) => { timers.push(fn); return timers.length; },
-    clearTimeout: (id: number) => { if (timers[id - 1]) timers[id - 1] = () => {}; },
   };
   // teclado: devolve o que o evento fez
   const apertar = (e: Record<string, unknown>) => {
-    const r = { prevenido: false, parou: false };
-    const ev = { isComposing: false, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, ...e, preventDefault: () => { r.prevenido = true; }, stopImmediatePropagation: () => { r.parou = true; } };
+    const r = { prevenido: false, parou: false, propagou: true };
+    const ev = { isComposing: false, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, ...e, preventDefault: () => { r.prevenido = true; }, stopImmediatePropagation: () => { r.parou = true; }, stopPropagation: () => { r.propagou = false; } };
     (escutasDoc.keydown ?? []).forEach((f) => f(ev));
     return r;
   };
-  const evento = (tipo: string, e: Record<string, unknown>) => (escutasDoc[tipo] ?? []).forEach((f) => f({ type: tipo, detail: 0, relatedTarget: null, ...e }));
-  return { link, botao, campo, fora, aside, timers, evento, enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
+  const disparar = (tipo: string, ev: Record<string, unknown>) => void (escutasDoc[tipo] ?? []).forEach((f) => f(ev));
+  return { get barraNo() { return barraNo; }, trocarBarra: () => { barraNo = new No('aside'); return barraNo; }, tirarBarra: () => { barraNo = null; }, disparar, enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
 }
 function rodar(codigo: string, n: ReturnType<typeof navegador>) {
   vm.runInNewContext(codigo, n.ctx);
@@ -549,9 +442,11 @@ test('CSS do layout expandido: largura da lista e linhas de 2 linhas só valem S
   const linha = linhas.filter((l) => l.includes('.conversations-list .conversation'));
   assert.ok(linha.length > 10);
   for (const l of linha) assert.ok(l.startsWith('html[data-dd-wa]:not([data-dd-wa-exp])'), `regra de linha sem o portão: ${l}`);
-  const cab = linhas.filter((l) => l.includes('.conversation-details-wrap>div:first-child'));
+  // o cabeçalho é o filho que CONTÉM `.actions--container` (o estado vazio não tem): nunca «o 1º filho», que é a faixa do selo/da pausa quando elas existem
+  const cab = linhas.filter((l) => l.includes('.conversation-details-wrap>div:has(.actions--container)'));
   assert.ok(cab.length > 3);
-  for (const l of cab) assert.ok(l.includes('>div:first-child:not(:last-child)'), `cabeçalho sem excluir o estado vazio: ${l}`);
+  for (const l of cab) assert.ok(l.includes(':has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar])'), `cabeçalho sem excluir as faixas injetadas e o estado vazio: ${l}`);
+  assert.ok(!linhas.some((l) => l.includes('.conversation-details-wrap>div:first-child')), 'nenhuma regra do modo escolhe o cabeçalho por posição');
 });
 
 test('rótulo do botão de enviar: «(CTRL + ↵)» vira «(↵)» só em computador; no celular fica o do Chatwoot; fora do modo some', () => {
@@ -645,10 +540,10 @@ test('Esc fecha a gaveta (se aberta); Ctrl+Alt+P abre e fecha; nada disso grava 
   assert.equal(fora.despachos.length, 0);
 });
 
-test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas são teclado e rolagem; a única escrita é a gaveta (objeto COMPLETO); o Enter só clica o botão dele', () => {
+test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas são teclado, clique, mouse/foco (dica) e rolagem; a única escrita é a gaveta (objeto COMPLETO); o Enter só clica o botão dele', () => {
   assert.ok(!/fetch\(|XMLHttpRequest|sendBeacon|WebSocket|innerHTML|eval\(|document\.write|\.value\s*=|insertText|execCommand/.test(JS));
   const escutas = [...JS.matchAll(/document\.addEventListener\('(\w+)'/g)].map((m) => m[1]);
-  assert.deepEqual(escutas, ['keydown', 'click', 'mouseover', 'mouseout', 'scroll']);
+  assert.deepEqual(escutas, ['keydown', 'click', 'mouseover', 'mouseout', 'focusin', 'focusout', 'scroll'], 'escutas: teclado, clique (barra), mouse/foco (só a dica do ícone) e rolagem');
   const escritas = JS.match(/\.dispatch\([^;]*;/g) ?? [];
   assert.equal(escritas.length, 1, 'um só ponto de escrita no código');
   assert.ok(escritas[0]!.includes("'updateUISettings'") && escritas[0]!.includes('Object.assign({}, ui, { is_contact_sidebar_open: aberta })'), 'vai o objeto completo, só com a chave da gaveta mudada');
@@ -835,4 +730,414 @@ test('custo por segundo: os formatadores Intl são criados UMA vez (não por men
   passar(n);
   assert.equal(n.intl.n, aposPrimeira);
   assert.match(String((c.props['time'] as No).getAttribute('data-dd-hora')), /^\d{2}:\d{2}$/);
+});
+
+// ── a barra lateral só abre no CLIQUE do ☰ (decisão do João, 05/12): mouse e foco não abrem; a dica mostra o nome do ícone ───────────────────────
+const MENU = 'data-dd-wa-menu';
+/** Um item de 1º nível da barra do Chatwoot: <a title=…><div ícone/><div>nome</div></a>. `grupo` = tem sublista (<ul>) logo depois, como «Conversas». */
+function itemDaBarra(nome: string, titulo = nome, grupo = false): No {
+  const a = new No('a');
+  if (titulo) a.setAttribute('title', titulo);
+  const icone = new No('div'); const rotulo = new No('div'); rotulo.textContent = nome;
+  a.children = [icone, rotulo];
+  if (grupo) a.nextElementSibling = { tagName: 'UL' };
+  return a;
+}
+/** Alvo de evento de mentira: `closest(seletor)` devolve o que o mapa disser. */
+const alvoDe = (mapa: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ closest: (sel: string) => mapa[sel] ?? null, ...extra });
+const achar = (n: ReturnType<typeof navegador>, atributo: string) => [...n.body.filhos, ...(n.barraNo?.filhos ?? [])].find((f) => f.hasAttribute(atributo)) ?? null;
+function comBarra(extra: Partial<Parameters<typeof navegador>[0]> = {}) {
+  const itens = [itemDaBarra('☀️ Hoje', 'Contatos'), itemDaBarra('Conversas', 'Conversas', true), itemDaBarra('Tarefas')];
+  const n = navegador({ path: '/app/accounts/4/conversations/3', barra: true, itens, ...extra });
+  rodar(JS, n);
+  return { n, itens, hoje: itens[0]!, conversas: itens[1]!, tarefas: itens[2]!, btn: achar(n, 'data-dd-wa-menu-btn')!, aberto: () => n.attrs.has(MENU) };
+}
+
+test('o ☰ nasce como 1º filho da PRÓPRIA barra do Chatwoot (1º no Tab, sem vão, acompanha o aviso de versão), é um botão com «Abrir menu» e aria-expanded; só com a barra na tela', () => {
+  const { n, btn } = comBarra();
+  assert.ok(btn, 'o botão existe');
+  assert.equal(btn.tag, 'button');
+  assert.equal(btn.getAttribute('aria-label'), 'Abrir menu');
+  assert.equal(btn.getAttribute('aria-expanded'), 'false');
+  assert.equal(btn.hidden, false, 'em computador aparece');
+  assert.equal(n.barraNo!.filhos[0], btn, 'o 1º filho da barra: primeiro na ordem do Tab, no fluxo (não fixo na tela)');
+  assert.equal(n.body.filhos.some((f) => f.hasAttribute('data-dd-wa-menu-btn')), false, 'não fica solto no <body>');
+  assert.ok(achar(n, 'data-dd-wa-scrim'), 'a camada que escurece o resto existe no <body> (vazia até abrir)');
+  passar(n); passar(n);
+  assert.equal(n.barraNo!.filhos.filter((f) => f.hasAttribute('data-dd-wa-menu-btn')).length, 1, 'nunca duplica');
+  // o Vue refez a barra (nó novo): o ☰ volta para ela na passada seguinte, o mesmo botão
+  const nova = n.trocarBarra();
+  passar(n);
+  assert.equal(nova.filhos[0], btn, 'o ☰ acompanha a barra nova');
+  const semBarra = navegador({ path: '/app/accounts/4/conversations/3' }); // login, tela sem menu
+  rodar(JS, semBarra);
+  assert.equal(achar(semBarra, 'data-dd-wa-menu-btn'), null);
+  assert.equal(semBarra.attrs.has('data-dd-wa'), true, 'o resto do modo segue');
+});
+
+test('PASSAR O MOUSE e PEGAR FOCO NÃO abrem a barra: só a dica com o NOME do ícone (o do próprio item, não o title errado); sai ao tirar o mouse', () => {
+  const { n, hoje, tarefas, aberto } = comBarra();
+  n.disparar('mouseover', { target: alvoDe({ [ITEM]: hoje }) });
+  assert.equal(aberto(), false, 'mouse no ícone não abre nada');
+  const dica = achar(n, 'data-dd-wa-dica')!;
+  assert.equal(dica.textContent, '☀️ Hoje', 'o nome vem do texto do item: o title herdado do menu.js diz «Contatos»');
+  assert.equal(dica.hidden, false);
+  assert.equal(dica.getAttribute('role'), 'tooltip');
+  assert.equal(dica.style.left, '74px'); assert.equal(dica.style.top, '220px');
+  n.disparar('mouseout', {});
+  assert.equal(dica.hidden, true);
+  n.disparar('focusin', { target: alvoDe({ [ITEM]: tarefas }) });
+  assert.equal(aberto(), false, 'foco por teclado também não abre a barra inteira');
+  assert.equal(dica.textContent, 'Tarefas'); assert.equal(dica.hidden, false, 'o foco do teclado mostra o nome');
+  n.disparar('focusout', {});
+  assert.equal(dica.hidden, true);
+  // foco que não é «visível» (clique do mouse num botão) não mostra dica
+  n.disparar('focusin', { target: alvoDe({ [ITEM]: tarefas }, { matches: () => false }) });
+  assert.equal(dica.hidden, true);
+  // mouse em outra coisa: nada
+  n.disparar('mouseover', { target: alvoDe({}) });
+  assert.equal(dica.hidden, true);
+  assert.equal(n.despachos.length, 0);
+});
+
+test('a dica do ☰ diz «Menu»; com a barra aberta não há dica (os nomes já estão à vista)', () => {
+  const { n, btn, hoje } = comBarra();
+  n.disparar('mouseover', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  assert.equal(achar(n, 'data-dd-wa-dica')!.textContent, 'Menu');
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  assert.equal(achar(n, 'data-dd-wa-dica')!.hidden, true, 'abrir esconde a dica');
+  n.disparar('mouseover', { target: alvoDe({ [ITEM]: hoje, [BARRA]: {} }) });
+  assert.equal(achar(n, 'data-dd-wa-dica')!.hidden, true);
+});
+
+test('o nome de cada ícone vira aria-label (o title nativo, às vezes errado, sai e fica guardado); ao sair do modo tudo volta como estava', () => {
+  const { n, hoje, tarefas } = comBarra();
+  assert.equal(hoje.getAttribute('aria-label'), '☀️ Hoje');
+  assert.equal(hoje.hasAttribute('title'), false, 'o title errado («Contatos») não aparece como dica nativa');
+  assert.equal(hoje.getAttribute('data-dd-wa-titulo'), 'Contatos');
+  assert.equal(tarefas.getAttribute('aria-label'), 'Tarefas');
+  n.location.pathname = '/app/accounts/5/conversations/3'; // saiu do modo
+  passar(n);
+  assert.equal(hoje.getAttribute('title'), 'Contatos', 'o title original volta');
+  assert.equal(hoje.hasAttribute('aria-label'), false);
+  assert.equal(hoje.hasAttribute('data-dd-wa-nome'), false);
+  assert.equal(achar(n, 'data-dd-wa-menu-btn')!.hidden, true, 'o ☰ some fora do modo');
+});
+
+test('CLIQUE no ☰ abre (atributo no <html> + aria-expanded) e clicar de novo fecha', () => {
+  const { n, btn, aberto } = comBarra();
+  const noBtn = alvoDe({ '[data-dd-wa-menu-btn]': btn });
+  n.disparar('click', { target: noBtn });
+  assert.equal(aberto(), true);
+  assert.equal(n.attrs.get(MENU), '1');
+  assert.equal(btn.getAttribute('aria-expanded'), 'true');
+  n.disparar('click', { target: noBtn });
+  assert.equal(aberto(), false);
+  assert.equal(btn.getAttribute('aria-expanded'), 'false');
+  assert.equal(n.despachos.length, 0, 'abrir e fechar a barra não grava nada no Chatwoot');
+});
+
+test('Esc fecha a barra (e devolve o foco ao ☰ se ele estava dentro dela); com a barra aberta o Esc NÃO mexe na gaveta; com janela por cima o Esc é dela', () => {
+  const dentro = alvoDe({ [BARRA]: {} });
+  const { n, btn, aberto } = comBarra({ foco: dentro });
+  n.ui.is_contact_sidebar_open = true; // gaveta do contato aberta ao mesmo tempo
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  assert.equal(aberto(), true);
+  n.apertar({ key: 'Escape' });
+  assert.equal(aberto(), false);
+  assert.equal(btn.focos, 1, 'o foco volta ao ☰');
+  assert.equal(n.ui.is_contact_sidebar_open, true, 'o 1º Esc fechou só a barra');
+  assert.equal(n.despachos.length, 0);
+  n.apertar({ key: 'Escape' });
+  assert.equal(n.ui.is_contact_sidebar_open, false, 'o 2º Esc fecha a gaveta, como sempre');
+
+  const com = comBarra({ janelaAberta: true });
+  com.n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': com.btn }) });
+  com.n.apertar({ key: 'Escape' });
+  assert.equal(com.aberto(), true, 'menu/lista/janela aberta por cima: o Esc é dela');
+  // foco fora da barra: não rouba o foco
+  const fora = comBarra({ foco: alvoDe({}) });
+  fora.n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': fora.btn }) });
+  fora.n.apertar({ key: 'Escape' });
+  assert.equal(fora.btn.focos, 0);
+});
+
+test('CLIQUE FORA fecha (a camada escura e qualquer ponto fora da barra); clique dentro da barra, em área que não é item, não fecha', () => {
+  const { n, btn, aberto } = comBarra();
+  const abrir = () => n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  abrir();
+  n.disparar('click', { target: alvoDe({ [BARRA]: {} }) }); // perfil, pesquisa, espaço vazio da barra
+  assert.equal(aberto(), true);
+  n.disparar('click', { target: alvoDe({}) }); // a lista, a conversa ou a camada escura: fora da barra
+  assert.equal(aberto(), false);
+  abrir();
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-scrim]': {} }) });
+  assert.equal(aberto(), false, 'a camada escura fecha');
+});
+
+test('item que LEVA A OUTRA TELA fecha a barra; abrir/fechar GRUPO (cabeçalho com sublista, botão com aria-expanded) NÃO fecha', () => {
+  const { n, btn, aberto, tarefas, conversas } = comBarra();
+  const abrir = () => n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  abrir();
+  // «Pastas», «Etiquetas», «Canais»: <button aria-expanded>
+  n.disparar('click', { target: alvoDe({ [BARRA]: {}, 'button[aria-expanded]': {}, 'a[href]': null }) });
+  assert.equal(aberto(), true, 'botão de grupo não fecha');
+  // «Conversas»: <a href> com <ul> logo depois (cabeçalho de grupo)
+  n.disparar('click', { target: alvoDe({ [BARRA]: {}, 'a[href]': conversas }) });
+  assert.equal(aberto(), true, 'cabeçalho de grupo não fecha');
+  // o botão de abrir/fechar que mora DENTRO de um link (o do «Hoje»): é grupo, não navegação
+  n.disparar('click', { target: alvoDe({ [BARRA]: {}, 'button[aria-expanded]': {}, 'a[href]': tarefas }) });
+  assert.equal(aberto(), true);
+  // «Tarefas»: link folha, leva a outra tela
+  n.disparar('click', { target: alvoDe({ [BARRA]: {}, 'a[href]': tarefas }) });
+  assert.equal(aberto(), false, 'item que navega fecha');
+  assert.equal(btn.getAttribute('aria-expanded'), 'false');
+  // com a barra FECHADA o clique num ícone do trilho segue o link e não abre nada
+  n.disparar('click', { target: alvoDe({ [BARRA]: {}, 'a[href]': tarefas }) });
+  assert.equal(aberto(), false);
+});
+
+test('celular (< 768 px): sem ☰, sem dica, o clique não abre nada; se a janela encolhe com a barra aberta, ela fecha e o menu do Chatwoot assume', () => {
+  const cel = comBarra({ larguraTela: 360 });
+  assert.equal(cel.btn.hidden, true, 'o ☰ fica escondido');
+  cel.n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': cel.btn }) });
+  assert.equal(cel.aberto(), false);
+  cel.n.disparar('mouseover', { target: alvoDe({ [ITEM]: cel.tarefas }) });
+  assert.equal(achar(cel.n, 'data-dd-wa-dica'), null, 'a dica nem nasce');
+
+  const { n, btn, aberto } = comBarra();
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  assert.equal(aberto(), true);
+  (n.ctx.window as { matchMedia: (q: string) => { matches: boolean } }).matchMedia = () => ({ matches: false });
+  passar(n);
+  assert.equal(aberto(), false);
+  assert.equal(btn.hidden, true);
+});
+
+test('conta fora da lista (ou ?modo=padrao): nenhum ☰, nenhuma dica, o clique não faz nada e nenhum atributo da barra aparece', () => {
+  const fora = comBarra({ path: '/app/accounts/5/conversations/3' });
+  assert.ok(!fora.btn, 'sem ☰');
+  fora.n.disparar('mouseover', { target: alvoDe({ [ITEM]: fora.tarefas }) });
+  fora.n.disparar('click', { target: alvoDe({ [BARRA]: {}, 'a[href]': fora.tarefas }) });
+  assert.equal(fora.aberto(), false);
+  assert.equal(achar(fora.n, 'data-dd-wa-dica'), null);
+  assert.equal(fora.tarefas.hasAttribute('aria-label'), false, 'nada de aria-label em conta fora da lista');
+  assert.equal(fora.tarefas.getAttribute('title'), 'Tarefas');
+  const saiu = comBarra({ storage: { 'dd:modo-whatsapp': 'off' } });
+  assert.ok(!saiu.btn, 'sem ☰');
+});
+
+test('CSS da barra: NENHUMA regra abre a barra por :hover nem :focus-within (só o atributo do ☰); aberta fica por cima da lista (z-index, sombra, borda); a camada escurece', () => {
+  const linhas = CSS_MODO_WHATSAPP.split('\n');
+  for (const l of linhas) {
+    assert.ok(!/aside:has\(~main\)(:hover|:focus-within|:not\(:hover\)|:not\(:focus-within\))/.test(l), `a barra não pode abrir/fechar por hover/foco: ${l.slice(0, 120)}`);
+    if (l.includes('width:224px')) assert.ok(l.startsWith('html[data-dd-wa][data-dd-wa-menu] aside:has(~main){'), `a barra de 224 px só com o atributo do ☰: ${l.slice(0, 100)}`);
+  }
+  const aberta = linhas.find((l) => l.includes('width:224px'))!;
+  assert.ok(/z-index:\d{4,10};/.test(aberta) && aberta.includes('box-shadow:') && aberta.includes('border-width:0 1px 0 0!important') && aberta.includes('margin-right:-160px'), 'por cima da lista: sombra, borda clara e a coluna segue com 64 px');
+  const trilho = linhas.filter((l) => l.startsWith('html[data-dd-wa]:not([data-dd-wa-menu]) aside:has(~main)'));
+  assert.ok(trilho.length >= 8, 'as regras do trilho valem só com a barra fechada');
+  // a camada escura: só aparece com a barra aberta e cobre a tela, abaixo da barra (a ordem exata é conferida no teste de z-index)
+  const camada = linhas.filter((l) => l.includes('[data-dd-wa-scrim]'));
+  assert.ok(camada.some((l) => /position:fixed;inset:0;z-index:\d{4,10};background:rgba\(0,0,0,/.test(l)));
+  assert.ok(camada.some((l) => l.startsWith('html[data-dd-wa][data-dd-wa-menu] [data-dd-wa-scrim]{display:block}')));
+  // o ☰ e a camada não existem no celular: escondidos fora do @media de 768 px
+  const fora = CSS_MODO_WHATSAPP.slice(CSS_MODO_WHATSAPP.indexOf('}\n@media (min-width:1300px)'));
+  assert.ok(fora.includes('html[data-dd-wa] [data-dd-wa-menu-btn],html[data-dd-wa] [data-dd-wa-scrim]{display:none}'));
+  const dentro = CSS_MODO_WHATSAPP.slice(0, CSS_MODO_WHATSAPP.indexOf('}\n@media (min-width:1300px)'));
+  assert.ok(dentro.includes('[data-dd-wa-menu-btn]:not([hidden]){display:block}'));
+  // foco visível no trilho (o foco não abre mais a barra, então o anel tem de aparecer)
+  assert.ok(CSS_MODO_WHATSAPP.includes('nav a:focus-visible{outline:2px solid var(--dd-wa-foco)'));
+  // sem imagem nem ícone de terceiros no ☰: as 3 barras são gradientes
+  assert.ok(!/url\(|<svg/i.test(camada.join('')));
+});
+
+test('SEM a chave o menu.js segue idêntico (nada da barra vaza para ele); COM a chave o JS tem o ☰, a camada e a dica', () => {
+  const sem = comChave(undefined, () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS));
+  for (const marca of ['data-dd-wa-menu', 'data-dd-wa-scrim', 'data-dd-wa-dica', 'Abrir menu']) assert.ok(!sem.includes(marca), `«${marca}» vazou para o menu.js sem a chave`);
+  const com = comChave('5', () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS));
+  for (const marca of ['data-dd-wa-menu-btn', 'data-dd-wa-scrim', 'data-dd-wa-dica', 'Abrir menu', 'aria-expanded']) assert.ok(com.includes(marca), marca);
+});
+
+// ── o cabeçalho da conversa é o REAL, não «o 1º filho»: o selo da Sofia e a faixa «Pausar a Sofia» entram como 1º filho e não podem ganhar o estilo dele ─────────────────────
+test('CABEÇALHO: o seletor casa com o cabeçalho real (o que tem .actions--container) e NÃO com o selo da Sofia nem com a faixa de pausa que entram como 1º filho; estado vazio também não casa', () => {
+  // as marcas que cada módulo grava: lidas dos arquivos deles, para o teste quebrar se alguém renomear
+  const selo = seloSofiaJs();
+  const marcaSelo = /BARRA = '(data-dd-[a-z-]+)'/.exec(selo)?.[1];
+  assert.equal(marcaSelo, 'data-dd-sofia-barra', 'o selo marca a faixa com data-dd-sofia-barra');
+  // a faixa «Pausar a Sofia» (PR #473) ainda não está na main: quando o arquivo chegar, a marca dela tem de continuar a que o seletor exclui
+  const arqPausar = new URL('./chatwoot-botao-pausar.ts', import.meta.url);
+  if (existsSync(arqPausar)) assert.match(readFileSync(arqPausar, 'utf8'), /BARRA = 'data-dd-pausar'/, 'a faixa de pausa marca com data-dd-pausar');
+  const cabec = CSS_MODO_WHATSAPP.split('\n').find((l) => l.includes('{min-height:64px;padding:0 16px!important'))!.split('{')[0]!;
+  assert.equal(cabec, 'html[data-dd-wa] .conversation-details-wrap>div:has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar])');
+  // um modelo mínimo da coluna da conversa: [faixa do selo, faixa da pausa, cabeçalho real, corpo]. Não há motor de seletores com `:has` nas dependências, então aqui a regra é conferida
+  // por uma implementação direta do que o seletor diz; a prova no motor de verdade (Chrome, DOM do Chatwoot 4.19.1 com o selo como 1º filho) são as capturas do PR
+  type Filho = { marcas: string[]; temAcoes: boolean };
+  const casa = (f: Filho) => f.temAcoes && !f.marcas.includes('data-dd-sofia-barra') && !f.marcas.includes('data-dd-pausar');
+  const seloF: Filho = { marcas: ['data-dd-sofia-barra'], temAcoes: false };
+  const pausaF: Filho = { marcas: ['data-dd-pausar'], temAcoes: false };
+  const real: Filho = { marcas: [], temAcoes: true };
+  const corpo: Filho = { marcas: [], temAcoes: false };
+  assert.deepEqual([seloF, pausaF, real, corpo].map(casa), [false, false, true, false], 'só o cabeçalho real casa, esteja onde estiver na ordem');
+  assert.deepEqual([real, corpo].map(casa), [true, false], 'sem faixas o cabeçalho segue casando (era o 1º filho)');
+  assert.deepEqual([{ marcas: [], temAcoes: false }].map(casa), [false], 'estado vazio (só a ilustração): não casa');
+  // mesmo com o selo E a faixa de pausa por cima, as faixas mantêm o estilo delas: nenhuma regra do modo as alcança
+  const regras = CSS_MODO_WHATSAPP.split('\n').filter((l) => l.includes('.conversation-details-wrap>div'));
+  for (const l of regras) assert.ok(!/first-child(?!:not|\))/.test(l.replace(/>div:only-child>div:first-child/g, '')), `regra escolhe filho por posição: ${l.slice(0, 120)}`);
+});
+
+// ── a barra aberta fica POR CIMA das telas do menu.js (Hoje, Funil, Tarefas…); foco, Esc e dica ──────────────────────────────────────────────────────────────────────────────────
+test('Z-INDEX em DOIS degraus: com uma tela do menu.js aberta, barra/camada/dica ficam ACIMA dela (valor LIDO do funil.controller); sem tela, ficam ABAIXO do balão e das janelas do Chatwoot (9999/9990)', () => {
+  const fonte = readFileSync(new URL('../controllers/funil.controller.ts', import.meta.url), 'utf8');
+  const linha = fonte.split('\n').find((l) => l.includes('cam.style.cssText') && l.includes('position:fixed'))!;
+  assert.ok(linha, 'a tela do menu.js continua sendo criada com cam.style.cssText');
+  const tela = Number(/z-index:(\d+)/.exec(linha)![1]);
+  assert.ok(tela > 1_000_000_000, `a tela do menu.js está num z-index altíssimo (${tela})`);
+  // e o <html> ganha `dd-tela-aberta` enquanto ela está aberta: é o gatilho do degrau alto
+  assert.ok(fonte.includes("classList.toggle('dd-tela-aberta', !!ativo)"), 'o menu.js marca dd-tela-aberta no <html>');
+  const altos = [...fonte.matchAll(/z-index:(\d{9,10})/g)].map((m) => Number(m[1]));
+  const z = (re: RegExp) => Number(re.exec(CSS_MODO_WHATSAPP)![1]);
+  const T = 'html\\[data-dd-wa\\]\\.dd-tela-aberta';
+  // degrau NORMAL (sem tela aberta)
+  const barra = z(/html\[data-dd-wa\]\[data-dd-wa-menu\] aside:has\(~main\)\{[^}]*z-index:(\d+)/);
+  const camada = z(/html\[data-dd-wa\] \[data-dd-wa-scrim\]\{position:fixed;inset:0;z-index:(\d+)/);
+  const dica = z(/html\[data-dd-wa\] \[data-dd-wa-dica\]\{position:fixed;z-index:(\d+)/);
+  const JANELAS_CHATWOOT = 9990; // .modal-mask; o balão (Popover.vue) é 9999
+  for (const [nome, v] of [['barra aberta', barra], ['camada', camada], ['dica', dica]] as const) assert.ok(v < JANELAS_CHATWOOT && v > 100, `${nome} (${v}) tem de ficar ABAIXO das janelas/balão do Chatwoot (${JANELAS_CHATWOOT}) e acima da lista`);
+  assert.ok(camada < barra && barra < dica, 'normal: camada < barra < dica');
+  // degrau ALTO (tela do menu.js aberta)
+  const barraT = z(new RegExp(`${T}\\[data-dd-wa-menu\\] aside:has\\(~main\\)\\{z-index:(\\d+)`));
+  const camadaT = z(new RegExp(`${T} \\[data-dd-wa-scrim\\]\\{z-index:(\\d+)`));
+  const dicaT = z(new RegExp(`${T} \\[data-dd-wa-dica\\]\\{z-index:(\\d+)`));
+  const sobreT = z(new RegExp(`${T}\\[data-dd-wa-menu\\] \\[data-popover-content\\],[^{]*\\.modal-mask\\{z-index:(\\d+)!important`));
+  for (const [nome, v] of [['barra aberta', barraT], ['camada', camadaT], ['balão/janelas do Chatwoot', sobreT], ['dica', dicaT]] as const) {
+    assert.ok(v > tela, `${nome} (${v}) tem de ficar ACIMA da tela do menu.js (${tela})`);
+    assert.ok(v <= 2147483647, `${nome} passa do teto do navegador`);
+    for (const x of altos) assert.ok(v > x, `${nome} (${v}) acima de ${x}`);
+  }
+  assert.ok(camadaT < barraT && barraT < sobreT && sobreT < dicaT, 'com tela: camada < barra < balão/janelas do Chatwoot < dica');
+  // o ☰ mora dentro da barra (herda o z-index dela): nada de ☰ fixo na tela
+  const btn = CSS_MODO_WHATSAPP.split('\n').find((l) => l.includes('>[data-dd-wa-menu-btn]{'))!;
+  assert.ok(btn && !btn.includes('position:fixed'), 'o ☰ está no fluxo da barra');
+  assert.ok(!/\[data-dd-wa-menu-btn\]\{position:fixed/.test(CSS_MODO_WHATSAPP));
+  // o degrau alto só vale com a tela aberta (e o do balão só com o menu aberto): nenhuma regra solta com z-index ≥ 10 dígitos fora delas
+  for (const l of CSS_MODO_WHATSAPP.split('\n')) if (/z-index:\d{10}/.test(l)) assert.ok(l.startsWith('html[data-dd-wa].dd-tela-aberta'), `z-index alto fora do degrau da tela: ${l.slice(0, 100)}`);
+});
+
+test('BALÃO «Nova conversa» e janelas do Chatwoot: clicar neles, COM a barra aberta, NÃO a fecha — com e sem tela do menu.js aberta; o foco que vai para eles também não', () => {
+  for (const comTela of [false, true]) {
+    const { n, btn, aberto } = comBarra();
+    n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+    assert.equal(aberto(), true);
+    const SOBRE = '[data-popover-content],.modal-mask';
+    n.disparar('click', { target: alvoDe({ [SOBRE]: {} }) }); // dentro do balão, ou na janela do Chatwoot
+    assert.equal(aberto(), true, `clique no balão/janela não fecha a barra (tela do menu.js ${comTela ? 'aberta' : 'fechada'})`);
+    n.disparar('focusout', { target: alvoDe({ [BARRA]: {} }), relatedTarget: alvoDe({ [SOBRE]: {} }) });
+    assert.equal(aberto(), true, 'foco do lápis para dentro do balão não é «sair da barra»');
+    // fora de tudo continua fechando
+    n.disparar('click', { target: alvoDe({}) });
+    assert.equal(aberto(), false);
+  }
+});
+
+test('foco: só FECHA quando o foco estava DENTRO da barra e foi para fora (Safari/Firefox do Mac: clique não dá foco a botão — troca de foco fora da barra não pode fechá-la)', () => {
+  const { n, btn, aberto } = comBarra();
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  n.disparar('focusout', { target: alvoDe({}), relatedTarget: alvoDe({}) }); // foco que já estava FORA da barra anda para outro lugar fora
+  assert.equal(aberto(), true, 'troca de foco fora da barra não fecha');
+  n.disparar('focusout', { target: alvoDe({ [BARRA]: {} }), relatedTarget: alvoDe({}) });
+  assert.equal(aberto(), false, 'saiu da barra: fecha');
+});
+
+test('o ☰ vira «Fechar menu» com a barra aberta e volta a «Abrir menu»; se a barra SAI da tela com o menu aberto, a camada some junto', () => {
+  const { n, btn, aberto } = comBarra();
+  assert.equal(btn.getAttribute('aria-label'), 'Abrir menu');
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  assert.equal(btn.getAttribute('aria-label'), 'Fechar menu');
+  assert.equal(btn.getAttribute('aria-expanded'), 'true');
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  assert.equal(btn.getAttribute('aria-label'), 'Abrir menu');
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  assert.equal(aberto(), true);
+  n.tirarBarra(); // a rota mudou para uma tela sem o menu (login…)
+  passar(n);
+  assert.equal(aberto(), false, 'sem barra na tela não há menu aberto: a camada (que depende do atributo) some');
+  assert.equal(btn.getAttribute('aria-label'), 'Abrir menu');
+});
+
+test('com a barra aberta, o foco que SAI dela (Tab além do último item) a fecha; foco que fica dentro, ou que não vai a lugar nenhum, não', () => {
+  const { n, btn, aberto } = comBarra();
+  const abrir = () => n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  abrir();
+  n.disparar('focusout', { target: alvoDe({}), relatedTarget: alvoDe({ [BARRA]: {} }) });
+  assert.equal(aberto(), true, 'foco que anda dentro da barra');
+  n.disparar('focusout', { target: alvoDe({}), relatedTarget: null });
+  assert.equal(aberto(), true, 'sem destino (clicou na camada): quem fecha é o clique');
+  n.disparar('focusout', { target: alvoDe({ [BARRA]: {} }), relatedTarget: alvoDe({}) });
+  assert.equal(aberto(), false, 'foco foi para fora da barra');
+  assert.equal(btn.getAttribute('aria-expanded'), 'false');
+  // barra fechada: foco fora não faz nada
+  n.disparar('focusout', { target: alvoDe({}), relatedTarget: alvoDe({}) });
+  assert.equal(aberto(), false);
+});
+
+test('Esc com o balão «Nova conversa» (ou janela antiga .modal-mask) aberto é DELE: a barra fica aberta e o Esc segue até o Chatwoot', () => {
+  const { n, btn, aberto } = comBarra({ balaoAberto: true });
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  assert.equal(aberto(), true);
+  const r = n.apertar({ key: 'Escape' });
+  assert.equal(aberto(), true, 'o Esc fecha o balão (Chatwoot), não a barra');
+  assert.equal(r.propagou, true, 'o Esc não é parado: o Chatwoot escuta no document (useKeyboardEvents) e fecha o balão');
+});
+
+test('Esc esconde a dica (WCAG 1.4.13) e, com a barra aberta, NÃO deixa o Esc chegar à tela do menu.js (que fecharia a tela junto)', () => {
+  const { n, btn, tarefas, aberto } = comBarra();
+  n.disparar('mouseover', { target: alvoDe({ [ITEM]: tarefas }) });
+  const dica = achar(n, 'data-dd-wa-dica')!;
+  assert.equal(dica.hidden, false);
+  const r = n.apertar({ key: 'Escape' });
+  assert.equal(dica.hidden, true, 'a dica some com o Esc');
+  assert.equal(r.propagou, true, 'sem barra aberta o Esc segue para quem for (tela do menu.js, gaveta)');
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  assert.equal(aberto(), true);
+  const r2 = n.apertar({ key: 'Escape' });
+  assert.equal(aberto(), false);
+  assert.equal(r2.propagou, false, 'o Esc que fechou a barra para aí: a tela «Hoje», «Funil»… por baixo continua aberta');
+});
+
+test('o nome do ícone é o do rótulo, sem o contador de não lidas que mora ao lado; title novo escrito pelo Vue substitui o guardado', () => {
+  const a = itemDaBarra('Caixa de Entrada', 'Caixa de Entrada');
+  const rotulo = a.children[1]!;
+  const nome = new No('span'); nome.textContent = 'Caixa de Entrada';
+  const contador = new No('span'); contador.textContent = '12';
+  rotulo.textContent = 'Caixa de Entrada12';
+  rotulo.props['span'] = nome;
+  rotulo.querySelector = (sel: string) => (sel === 'span' ? nome : null);
+  const { n } = comBarra({ itens: [a] });
+  void contador;
+  assert.equal(a.getAttribute('data-dd-wa-nome'), 'Caixa de Entrada', 'sem o «12»');
+  assert.equal(a.getAttribute('aria-label'), 'Caixa de Entrada');
+  n.disparar('mouseover', { target: alvoDe({ [ITEM]: a }) });
+  assert.equal(achar(n, 'data-dd-wa-dica')!.textContent, 'Caixa de Entrada');
+  // o Vue escreve outro title: o guardado acompanha (ao sair do modo volta o ATUAL, não o velho)
+  a.setAttribute('title', 'Caixa (novo)');
+  passar(n);
+  assert.equal(a.hasAttribute('title'), false);
+  n.location.pathname = '/app/accounts/5/conversations/3';
+  passar(n);
+  assert.equal(a.getAttribute('title'), 'Caixa (novo)');
+});
+
+test('anel de foco com contraste ≥ 3:1 (WCAG 1.4.11) contra o trilho, nos dois temas', () => {
+  const v = (re: RegExp, de = CSS_MODO_WHATSAPP) => re.exec(de)![1]!;
+  const lum = (hex: string) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!; };
+  const razao = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05); };
+  const claro = CSS_MODO_WHATSAPP.split('\n').find((l) => l.startsWith('html[data-dd-wa]{--dd-wa-verde'))!;
+  const escuro = CSS_MODO_WHATSAPP.split('\n').find((l) => l.startsWith('html[data-dd-wa] body.dark{'))!;
+  assert.ok(razao(v(/--dd-wa-foco:(#[0-9A-Fa-f]{6})/, claro), v(/--dd-wa-trilho:(#[0-9A-Fa-f]{6})/, claro)) >= 3, 'tema claro');
+  assert.ok(razao(v(/--dd-wa-foco:(#[0-9A-Fa-f]{6})/, escuro), v(/--dd-wa-trilho:(#[0-9A-Fa-f]{6})/, escuro)) >= 3, 'tema escuro');
+  // e também contra o azul-marinho do menu da instância (#0B122B), que fica sob o trilho em qualquer tema
+  assert.ok(razao(v(/--dd-wa-foco:(#[0-9A-Fa-f]{6})/, claro), '#0B122B') >= 3);
+  assert.ok(razao(v(/--dd-wa-foco:(#[0-9A-Fa-f]{6})/, escuro), '#0B122B') >= 3);
+  assert.ok(!/outline:2px solid var\(--dd-wa-verde\)/.test(CSS_MODO_WHATSAPP), 'nenhum anel usa o verde de marca (2,75:1 no claro)');
 });
