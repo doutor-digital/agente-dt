@@ -12,6 +12,7 @@ import { tokensDaResposta, type Medidor } from './custo.js';
 import { criarClassificador, type Classificar } from '../classificador-marcacao.js';
 import type { Dependencias } from './simulador.js';
 import { blocoDaEtapaNaSimulacao } from './etapa-na-simulacao.js';
+import { roteiroDeConversaDaUnidade } from '../../agent/roteiro-de-conversa.js';
 
 /**
  * Liga o laço do simulador aos modelos de verdade. Mesmas garantias de `eval/runner.ts`: o prompt sai do compositor da
@@ -68,7 +69,7 @@ export async function dependenciasReais(
         })) +
           (estruturada ? `\n\n${INSTRUCAO_RESPONDER}` : '') +
           // SIM_ETAPA=1: o bloco da etapa da conversa (PR 4, chave `etapa-no-estado`) no FIM do prompt, como na produção
-          (comEtapa && contexto ? `\n\n${blocoDaEtapaNaSimulacao(contexto.turnos, contexto.dias, contexto.chamadasDoTurno)}` : ''),
+          (comEtapa && contexto ? `\n\n${blocoDaEtapaNaSimulacao(contexto.turnos, contexto.dias, contexto.chamadasDoTurno, roteiroDeConversaDaUnidade(unit) !== '')}` : ''),
       ),
     sofia: async (mensagens) => {
       const r = await sofiaComTools.invoke(mensagens);

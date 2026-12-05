@@ -71,6 +71,7 @@ import { descreverExpediente, dentroDoExpediente, lerExpediente } from '../lib/e
 import { capturaUnificada } from './captura-unificada.js';
 import { ehSoCumprimento } from '../lib/pediu-para-parar.js';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
+import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
 import { jeitoDaConversa, renderConversaDireta, type JeitoDaConversa } from './conversa-direta.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
@@ -1283,9 +1284,12 @@ export function conduzirDiretoNoRoteiro(texto: string): string {
   return TROCAS_DO_CONDUZIR_DIRETO.reduce((t, [de, para]) => t.split(de).join(para), texto);
 }
 
-/** O bloco <conversa_direta> da unidade (as três chaves lidas aqui; vazio com todas desligadas). */
+/** Os blocos de jeito de conversa da unidade: <roteiro_de_conversa> (chave `roteiro-conversao`) e <conversa_direta> (as três chaves de conversa-direta.ts), esta por último. Vazio com todas desligadas. */
 function renderConversaDiretaDaUnidade(unit: Unit): string {
-  return renderConversaDireta(jeitoDaConversa(unit), { clinica: ehClinicaParaSinalDeAlerta(unit) });
+  const direta = renderConversaDireta(jeitoDaConversa(unit), { clinica: ehClinicaParaSinalDeAlerta(unit) });
+  // Chave `roteiro-conversao` (roteiro-de-conversa.ts): a ordem e o tamanho da conversa, sem nenhum fato novo. Vazio com a chave desligada.
+  // Vem ANTES da conversa direta: o que está por último no prompt pesa mais, e `<conversa_direta>` (decisão do João) vence o roteiro.
+  return [roteiroDeConversaDaUnidade(unit), direta].filter(Boolean).join('\n\n');
 }
 
 function renderConversao(unit: Unit): string {
@@ -2252,6 +2256,31 @@ function blocosDoHistorico(
   return { semPedirNome: pararDePedirNome(repeticao), jaRespondidos: rotulosRespondidos(respondidas), blocos };
 }
 
+/** O `<primeiro_turno>` com o roteiro de conversa ligado: a mesma abertura do passo 1 do roteiro, sem a ordem de pedir o nome nem o tamanho de antes. */
+function renderPrimeiroTurnoDoRoteiro(jaConversou: boolean): string {
+  const lines: string[] = [
+    jaConversou
+      ? 'PRIMEIRA RESPOSTA DESTA CONVERSA — mas a pessoa JÁ falou com a gente antes (ver <memoria_paciente>).'
+      : 'PRIMEIRA MENSAGEM DA CONVERSA.',
+    'NUNCA responda só "Olá!" ou "Oi!" sozinho. Siga o passo 1 (ABERTURA) do <roteiro_de_conversa>:',
+    '  1. Se ele perguntou algo (valor, endereço, convênio), responda isso PRIMEIRO, em uma frase, como o roteiro manda.',
+    jaConversou
+      ? '  2. Saudação curta de reencontro, sem se apresentar de novo como se fosse a primeira vez.'
+      : '  2. Saudação calorosa curta; se ainda não se apresentou, uma frase só (quem você é e da clínica).',
+    '  3. Se ele já trouxe um problema (dor, dúvida), reconheça com empatia em meia frase.',
+    '  4. UMA pergunta no fim: o que ele está sentindo (ou a que a unidade já faz primeiro). NÃO peça o nome agora: o roteiro o pede só ao fechar o horário.',
+    '  Isso vale para quem AINDA NÃO tem consulta marcada nem é paciente. Se ele já tem consulta marcada ou já é paciente (etapa agendado, pagar, paciente ou pós-consulta; <memoria_paciente> ou <estado_da_conversa> dizem isso), NÃO pergunte o que ele está sentindo: responda o que ele disse e siga a etapa dele, como sem o roteiro.',
+    '',
+    'Tamanho e tom: até 3 linhas, no máximo um emoji; nada de lista nem de texto-livro. Escreva SÓ a mensagem que o paciente vai ler.',
+    '',
+    'Exemplo de resposta RUIM (NUNCA faça assim):',
+    '  ❌ "Olá!"',
+    '  ❌ "Oi! Como posso ajudar?"',
+    '  ❌ "Oi! Eu sou a assistente virtual da clínica." (NUNCA anuncie que é virtual SEM SER PERGUNTADA; se a 1ª mensagem for "vc é robô?", responda a pergunta conforme as regras gerais)',
+  ];
+  return xmlBlock('primeiro_turno', lines.join('\n'));
+}
+
 /**
  * `jaConversou`: conversa nova, mas a pessoa já falou com a gente antes (há memória dela). O roteiro de quem
  * chega pela primeira vez ("apresentação rápida") brigava com a memória, e o modelo escreveu para o paciente
@@ -2259,6 +2288,9 @@ function blocosDoHistorico(
  */
 function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = false): string {
   if (!isFirstTurn) return '';
+  // Chave `roteiro-conversao`: a abertura é o passo 1 do roteiro (curta, responde o que ele perguntou, UMA pergunta, um emoji). O bloco de sempre
+  // — «PRIORIDADE MÁXIMA», pede o nome, 2-3 emojis, 2 a 4 frases — é o contrário e fecha o prompt, onde pesa mais; com o roteiro ligado, ele se alinha.
+  if (roteiroDeConversaDaUnidade(unit) !== '') return renderPrimeiroTurnoDoRoteiro(jaConversou);
   // Chave `nome-na-hora-de-marcar` (conversa-direta.ts): a primeira mensagem não pede o nome.
   const nomeSoAoMarcar = jeitoDaConversa(unit).nomeNaHoraDeMarcar;
   const collectName = unit.collectNameEnabled && !nomeSoAoMarcar;
