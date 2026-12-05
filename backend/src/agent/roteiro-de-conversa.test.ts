@@ -496,7 +496,9 @@ test('saudação com chave dupla ou nome no começo sai limpa: «Oi {{nome}}! Tu
   assert.equal(sem('Oi, {{Fulano}}! Tudo bem?'), 'Oi! Tudo bem?');
   assert.equal(sem('{Fulano}! Tudo bem?'), 'Oi! Tudo bem?');
   assert.equal(sem('{{nome}}, tudo bem?'), 'Tudo bem?');
-  assert.equal(sem('Certo. {Fulano}! Qual fica melhor?'), 'Certo. Oi! Qual fica melhor?');
+  // fora do começo da mensagem o «Oi» não é posto (repetiria a saudação): só some o marcador e a pontuação órfã
+  assert.equal(sem('Certo. {Fulano}! Qual fica melhor?'), 'Certo. Qual fica melhor?');
+  assert.equal(sem('Oi!\n{Fulano}! Tudo bem?'), 'Oi!\nTudo bem?');
   assert.equal(sem('{Fulano}? Tudo bem?'), 'Tudo bem?');
   // chave dupla de dado (não de nome): continua sem texto, nunca «{ }» à mostra
   assert.equal(sem('A consulta é {{valor}}. Tudo bem?'), null);
@@ -505,4 +507,13 @@ test('saudação com chave dupla ou nome no começo sai limpa: «Oi {{nome}}! Tu
   const g = (t: string) => comChave('doutor-hernia-taubate', () => aplicarGuardrail(t, u).text);
   assert.equal(g('Oi {{nome}}! Tudo bem?'), 'Oi! Tudo bem?');
   assert.equal(g('{Fulano}! Tudo bem?'), 'Oi! Tudo bem?');
+});
+
+test('consulta marcada: a sobra tem de manter a HORA da frase que saiu — «A clínica abre às 8h» não confirma a consulta das 9h', () => {
+  const sem = (t: string) => semMarcadorDoRoteiro(t, { consultaMarcada: true }).texto;
+  assert.equal(sem('Sua consulta é {dia} às 9h. A clínica abre às 8h.'), null, 'a hora marcada (9h) foi embora com a frase do marcador');
+  assert.equal(sem('Marcado para terça às 9h, na Rua A, 10. O valor é {valor da unidade}. Até lá!'), 'Marcado para terça às 9h, na Rua A, 10. Até lá!');
+  assert.equal(sem('Sua consulta é {dia} às 9h. Chegue 10 minutos antes, às 8:50, e traga seus exames. Até lá!'), null, '8:50 não é 9h');
+  assert.equal(sem('Marcado para terça às 9h. Fica na {endereço da unidade}. Até lá!'), 'Marcado para terça às 9h. Até lá!', 'a hora fica na frase que sobrou');
+  assert.equal(sem('Marcado às 09:00 de terça. O horário {horário 1} está confirmado. Até lá!'), 'Marcado às 09:00 de terça. Até lá!');
 });

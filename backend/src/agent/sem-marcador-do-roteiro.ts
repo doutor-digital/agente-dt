@@ -33,8 +33,8 @@ function tiraMarcadoresDeNome(texto: string): string {
     const antesDele = inteiro.slice(0, posicao);
     if (antesDele === '' || /[.!?…]$/u.test(antesDele) || /\n$/.test(antesDele)) {
       const sep = antesDele === '' || /\n$/.test(antesDele) ? '' : ' ';
-      // «{Fulano}! Tudo bem?» é a saudação: sem o nome fica «Oi! Tudo bem?», não «! Tudo bem?»
-      if ((inteiro[posicao + todo.length] ?? '') === '!' && !depois) return `${sep}Oi`;
+      // «{Fulano}! Tudo bem?» NO COMEÇO da mensagem é a saudação: sem o nome fica «Oi! Tudo bem?», não «! Tudo bem?». Mais adiante («Oi!\n{Fulano}! …», «Certo. {Fulano}! …») o «Oi» repetiria a saudação: ali só some o marcador
+      if (antesDele === '' && (inteiro[posicao + todo.length] ?? '') === '!' && !depois) return 'Oi';
       return `${sep}${CAPITALIZAR}`;
     }
     if (depois) return ', ';
@@ -47,14 +47,28 @@ function tiraMarcadoresDeNome(texto: string): string {
     .replace(new RegExp(`${CAPITALIZAR}[!?.,;:…]*`, 'gu'), '');
 }
 
-/** Sem as frases que têm marcador (a confirmação de uma consulta JÁ marcada). Abreviação («Dr.», «Av.») não parte a frase; as quebras de linha ficam. */
-function semFrasesComMarcador(texto: string): string {
-  const ficam = frasesSemAbreviacao(texto).filter((p) => !/[{}]/.test(p.frase));
-  return juntarFrases(ficam).trim();
+/**
+ * Sem as frases que têm marcador (a confirmação de uma consulta JÁ marcada). Abreviação («Dr.», «Av.») não parte a frase; as quebras de linha ficam.
+ * Devolve também as frases que saíram, para conferir que a HORA da consulta não foi embora com elas.
+ */
+function semFrasesComMarcador(texto: string): { resto: string; cortadas: string[] } {
+  const pedacos = frasesSemAbreviacao(texto);
+  const ficam = pedacos.filter((p) => !/[{}]/.test(p.frase));
+  return { resto: juntarFrases(ficam).trim(), cortadas: pedacos.filter((p) => /[{}]/.test(p.frase)).map((p) => p.frase) };
 }
 
 /** A confirmação que sobrou ainda diz a HORA? (sem ela o paciente não sabe quando é a consulta) */
 const TEM_HORA = /\d{1,2}\s*(?:h(?![\p{L}])|:\d{2})/iu;
+const HORAS = /(\d{1,2})\s*(?:h(?![\p{L}])|:(\d{2}))/giu;
+/** «9h», «9:00» e «09h00» são a mesma hora: compara por hora e minuto. */
+const horasDe = (t: string): Set<string> => new Set([...t.matchAll(HORAS)].map((m) => `${Number(m[1])}:${m[2] ?? '00'}`));
+/** A sobra mantém a hora da frase que saiu? Se a frase cortada tinha hora, a sobra tem de repetir ALGUMA delas — «A clínica abre às 8h» não confirma a consulta das 9h. */
+function mantemAHora(resto: string, cortadas: string[]): boolean {
+  if (!TEM_HORA.test(resto)) return false;
+  const queSairam = new Set(cortadas.flatMap((f) => [...horasDe(f)]));
+  if (queSairam.size === 0) return true;
+  return [...horasDe(resto)].some((h) => queSairam.has(h));
+}
 
 export function semMarcadorDoRoteiro(
   texto: string,
@@ -66,8 +80,8 @@ export function semMarcadorDoRoteiro(
   if (chaves.some((c) => !ehMarcadorDeNome(c))) {
     if (opcoes.consultaMarcada) {
       // a frase com o dia e a hora costuma ser a que traz o marcador: sem a hora na sobra, não há confirmação que se sustente — vale a frase de «vou confirmar»
-      const resto = semFrasesComMarcador(texto);
-      return { texto: resto && TEM_HORA.test(resto) ? resto : null, trocou: true };
+      const { resto, cortadas } = semFrasesComMarcador(texto);
+      return { texto: resto && mantemAHora(resto, cortadas) ? resto : null, trocou: true };
     }
     return { texto: null, trocou: true };
   }
