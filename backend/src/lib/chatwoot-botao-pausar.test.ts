@@ -59,7 +59,7 @@ test('o bloco parseia, usa SÓ os endpoints da pausa que já existem, nunca inne
   assert.ok(js.includes('est.retry = Date.now() + 120000'), 'erro passageiro: nova tentativa em 2 min');
   assert.ok(js.includes('if (j.sofia === false) { est.aplicavel = false; return; }'), 'o POST também diz se a Sofia foi desligada');
   assert.ok(js.includes('> 90000'), 'só relê quando já passaram 90 s da última leitura');
-  assert.ok(js.includes('wrap.insertBefore(b, cab.nextSibling); // uma vez só'), 'entra uma vez, DEPOIS do cabeçalho de verdade (nunca como 1º filho), e nunca é reposicionada');
+  assert.ok(js.includes('wrap.insertBefore(b, cab.nextSibling);'), 'entra DEPOIS do cabeçalho de verdade (nunca como 1º filho)');
   assert.ok(!js.includes('wrap.firstChild'), 'nada de inserir como 1º filho: o modo WhatsApp dá estilo de cabeçalho ao 1º filho da conversa');
   assert.ok(!/[`]|\$\{/.test(js), 'sem crase nem interpolação dentro do String.raw');
 });
@@ -369,14 +369,19 @@ test('MODO WHATSAPP × faixa: com o modo ligado o seletor do cabeçalho NÃO cas
       assert.equal(casaComOCabecalhoDoModo(faixa!), false, 'o seletor de cabeçalho do modo não casa com a faixa');
       assert.equal(casaComOCabecalhoDoModo(tela.cabecalho), true, 'e casa com o cabeçalho de verdade');
     } else {
+      // com o selo da Sofia no topo a faixa também fica depois do cabeçalho e o seletor do modo não casa com ela. (O selo, esse sim, se recoloca como 1º filho a cada passada —
+      // chatwoot-selo-sofia.ts — e o seletor do modo casaria com ELE: é do modo/selo, fora desta faixa; fica anotado no PR.)
       assert.notEqual(tela.wrap.filhos[0], faixa, 'com o selo no topo a faixa também não é o 1º filho');
+      assert.equal(casaComOCabecalhoDoModo(faixa!), false, 'o seletor de cabeçalho do modo não casa com a faixa nem com o selo no topo');
     }
   }
-  // a faixa nunca fica como 1º filho nem quando o Chatwoot ainda não desenhou o cabeçalho: espera
-  const vazia = conversaAberta();
-  vazia.wrap.filhos.splice(0).forEach((f) => (f.pai = null));
-  assert.equal(await rodarFaixa(vazia, { pausada: false, sofia: true, calada: null }), null, 'coluna sem cabeçalho: a faixa espera em vez de entrar como 1º filho');
-  assert.equal(vazia.wrap.filhos.length, 0);
+  // a faixa espera quando o Chatwoot ainda não montou o cabeçalho e o painel (nunca entra como 1º filho)
+  for (const so of [0, 1]) {
+    const incompleta = conversaAberta();
+    incompleta.wrap.filhos.splice(so).forEach((f) => (f.pai = null)); // 0: coluna vazia; 1: só uma ilustração/«carregando» (o painel ainda não veio)
+    assert.equal(await rodarFaixa(incompleta, { pausada: false, sofia: true, calada: null }), null, `coluna com ${so} filho(s): a faixa espera em vez de entrar no lugar errado`);
+    assert.equal(incompleta.wrap.filhos.length, so);
+  }
 });
 
 test('faixa CINZA por decisão GRAVADA (Kommo, franquia, teto) oferece «Pausar a Sofia»; por regra viva (tratamento, equipe, clínica pausada) não; o clique só abre a pergunta', async () => {

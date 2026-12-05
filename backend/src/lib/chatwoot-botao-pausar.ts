@@ -178,9 +178,10 @@ const PAUSAR_JS = String.raw`(function(){
     if (!b) {
       // a faixa entra DEPOIS do cabeçalho de verdade da conversa, nunca como 1º filho: o «modo WhatsApp» (chatwoot-modo-whatsapp.ts) dá estilo de cabeçalho (64 px, fundo da lista) ao 1º filho div
       // da coluna da conversa, e a faixa herdaria isso (cor perdida, conteúdo vazando) e tiraria o estilo do cabeçalho real. As barras do selo da Sofia também ficam de fora: o cabeçalho é o primeiro filho que não é nosso.
-      var cab = wrap.firstElementChild;
-      while (cab && (cab.hasAttribute(BARRA) || cab.hasAttribute('data-dd-sofia-barra'))) cab = cab.nextElementSibling;
-      if (!cab) return; // o Chatwoot ainda não desenhou o cabeçalho: na próxima passada
+      var meus = []; // os filhos que não são barras nossas: [cabeçalho, painel de mensagens...]
+      for (var c = wrap.firstElementChild; c; c = c.nextElementSibling) if (!c.hasAttribute(BARRA) && !c.hasAttribute('data-dd-sofia-barra')) meus.push(c);
+      if (meus.length < 2) return; // o Chatwoot ainda não montou o cabeçalho E o painel (só uma ilustração ou um «carregando»): na próxima passada
+      var cab = meus[0];
       tirar();
       b = document.createElement('div'); b.setAttribute('role', 'status'); b.setAttribute('aria-live', 'polite');
       wrap.insertBefore(b, cab.nextSibling); // uma vez só: nunca é reposicionada
