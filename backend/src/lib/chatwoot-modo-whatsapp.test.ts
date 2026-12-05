@@ -52,6 +52,147 @@ test('a chave aceita «2,1» (rollout: conta 2 primeiro, a 1 depois): liga as du
   }
 });
 
+test('menu da esquerda aberto = painel flutuante: acima da lista (z-index), fundo sólido, anel + sombra; abre por atributo do JS (mouse, 120 ms) ou foco de TECLADO, nunca por :hover/:focus-within', () => {
+  const regras = CSS_MODO_WHATSAPP.split('\n');
+  const base = regras.find((l) => l.startsWith('html[data-dd-wa] aside:has(~main){width:64px'));
+  const aberta = regras.find((l) => l.startsWith('html[data-dd-wa] aside:has(~main)[data-dd-wa-aberta],'));
+  assert.ok(base && aberta);
+  assert.ok(/background:var\(--dd-wa-trilho\)!important/.test(base), 'fundo sólido (variável sem transparência)');
+  assert.equal([...CSS_MODO_WHATSAPP.matchAll(/--dd-wa-trilho:#[0-9A-Fa-f]{6}[;}]/g)].length, 3, 'trilho opaco no claro, no escuro e no menu azul-marinho (.dark)');
+  const z = (l: string) => Number(/z-index:(\d+)/.exec(l)?.[1]);
+  assert.ok(z(aberta!) > z(base!), 'aberto fica acima do estado recolhido');
+  assert.ok(z(aberta!) > 55, 'e acima do botão «ir para o fim» (55); a gaveta do contato é 60 e fica do outro lado');
+  assert.ok(aberta!.includes('box-shadow:var(--dd-wa-flutua)') && aberta!.includes('border-radius:0 16px 16px 0'), 'anel + sombra separam da lista');
+  // a sombra existe NOS DOIS temas (cada linha de variáveis separada: a regex não pode atravessar `}`)
+  const claro = regras.find((l) => l.startsWith('html[data-dd-wa]{--dd-wa-verde:'))!;
+  const escuro = regras.find((l) => l.startsWith('html[data-dd-wa] body.dark{'))!;
+  assert.match(claro, /--dd-wa-flutua:0 0 0 1px rgba\(11,20,26,\.18\),12px 0 36px rgba\(11,20,26,\.34\)[;}]/);
+  assert.match(escuro, /--dd-wa-flutua:0 0 0 1px rgba\(255,255,255,\.16\),12px 0 36px rgba\(0,0,0,\.75\)\}`?$/);
+  assert.ok(aberta!.includes('width:224px!important') && aberta!.includes('margin-right:-160px'), 'a lista não se mexe: a coluna do menu cresce com margem negativa');
+  // o corte dos rótulos é só na <nav>: na <aside> inteira ele cortava o menu do perfil e o seletor de conta (suspensos de 320 px que passam da largura do menu)
+  assert.ok(CSS_MODO_WHATSAPP.includes('aside:has(~main) nav{padding:0 12px 10px;gap:4px;overflow-x:clip}'), 'rótulos não aparecem fora do menu enquanto ele cresce');
+  assert.ok(!/overflow(-x)?:(clip|hidden)/.test(base!) && !/overflow(-x)?:(clip|hidden)/.test(aberta!), 'a <aside> em si não corta');
+  // o atraso é do JS (vale para o conteúdo também): nada de :hover abrindo o CSS nem transition-delay; e nada de :focus-within (ficava aberto depois do clique)
+  assert.ok(!aberta!.includes(':hover') && !aberta!.includes('transition-delay'));
+  assert.ok(!CSS_MODO_WHATSAPP.includes(':focus-within') && !/aside:has\(~main\):hover/.test(CSS_MODO_WHATSAPP));
+  assert.ok(aberta!.includes(':has(:focus-visible)'));
+  assert.ok(CSS_MODO_WHATSAPP.includes('aside:has(~main):not([data-dd-wa-aberta]):not(:has(:focus-visible)) nav a{'), 'o estado recolhido usa a mesma condição (rótulos só aparecem quando abriu)');
+});
+
+test('menu azul-marinho do DASHBOARD_SCRIPTS (classe `dark` na própria <aside>, mesmo no tema claro): as VARIÁVEIS do trilho são refeitas nela (ícone, realce, anel da bolinha), sem depender de seletor de fora', () => {
+  const regra = CSS_MODO_WHATSAPP.split('\n').find((l) => l.startsWith('html[data-dd-wa] aside:has(~main).dark{'));
+  assert.ok(regra, 'regra das variáveis na aside.dark');
+  for (const v of ['--dd-wa-trilho:#0B122B', '--dd-wa-texto:#fff', '--dd-wa-texto2:rgba(255,255,255,.74)', '--dd-wa-hover:rgba(255,255,255,.1)']) assert.ok(regra!.includes(v), v);
+  // o ícone, o realce e o anel da bolinha vermelha usam essas variáveis (nenhuma cor fixa clara/escura do trilho comum)
+  assert.ok(CSS_MODO_WHATSAPP.includes('nav a svg,html[data-dd-wa] aside:has(~main) nav a [class*="i-lucide"]{color:var(--dd-wa-texto2)}'));
+  assert.ok(CSS_MODO_WHATSAPP.includes('box-shadow:0 0 0 2px var(--dd-wa-trilho)'), 'o anel da bolinha acompanha o fundo do menu');
+  assert.ok(!/aside:has\(~main\)\.dark nav/.test(CSS_MODO_WHATSAPP), 'sem regra de ícone solta para .dark');
+});
+
+test('menu: clique de MOUSE num link solta o foco (senão a próxima tecla o torna :focus-visible e o painel abre sozinho); Tab, campo de texto e Enter de teclado ficam', () => {
+  const casos: Array<[string, 'link' | 'campo' | 'link-teclado', Record<string, unknown>, boolean]> = [
+    ['clique de mouse no link: solta', 'link', { detail: 1 }, true],
+    ['Enter do teclado no link (clique sem posição, detail 0): não solta', 'link', { detail: 0 }, false],
+    ['foco que já é de teclado (Tab): não solta', 'link-teclado', { detail: 1 }, false],
+  ];
+  for (const [nome, foco, ev, solta] of casos) {
+    const n = navegador({ path: '/app/accounts/4/conversations/3', foco });
+    rodar(JS, n);
+    n.evento('click', { target: n.link, ...ev });
+    assert.equal(n.link.blurs, solta ? 1 : 0, nome);
+  }
+  // foco de clique que ficou no menu e o mouse sai SEM novo clique (ex.: clicou, o menu abriu, a pessoa foi para a lista): solta ao sair
+  const sai = navegador({ path: '/app/accounts/4/conversations/3', foco: 'link' });
+  rodar(JS, sai);
+  sai.evento('mouseout', { target: sai.link, relatedTarget: sai.campo }); // de um item para outro dentro do menu: nada
+  assert.equal(sai.link.blurs, 0);
+  sai.evento('mouseout', { target: sai.link, relatedTarget: sai.fora });
+  assert.equal(sai.link.blurs, 1, 'ao sair do menu o foco do mouse é solto');
+  // botão do menu (Pastas, Canais, perfil): o Chrome também deixa o foco nele depois do clique
+  const bt = navegador({ path: '/app/accounts/4/conversations/3', foco: 'botao' });
+  rodar(JS, bt);
+  bt.evento('click', { target: bt.botao, detail: 1 });
+  assert.equal(bt.botao.blurs, 1, 'clique de mouse num BOTÃO do menu também solta o foco');
+  const bt2 = navegador({ path: '/app/accounts/4/conversations/3', foco: 'botao' });
+  rodar(JS, bt2);
+  bt2.evento('click', { target: bt2.botao, detail: 0 }); // Enter/Espaço do teclado no botão
+  assert.equal(bt2.botao.blurs, 0);
+  const campo = navegador({ path: '/app/accounts/4/conversations/3', foco: 'campo' });
+  rodar(JS, campo);
+  campo.evento('click', { target: campo.campo, detail: 1 });
+  campo.evento('mouseout', { target: campo.campo, relatedTarget: campo.fora });
+  assert.equal(campo.campo.blurs, 0, 'o campo «Pesquisar» mantém o foco para digitar');
+  const celular = navegador({ path: '/app/accounts/4/conversations/3', foco: 'link', larguraTela: 360 });
+  rodar(JS, celular);
+  celular.evento('click', { target: celular.link, detail: 1 });
+  assert.equal(celular.link.blurs, 0, 'no celular o menu é o do Chatwoot: nada é mexido');
+  const foraLista = navegador({ path: '/app/accounts/5/conversations/3', foco: 'link' });
+  rodar(JS, foraLista);
+  foraLista.evento('click', { target: foraLista.link, detail: 1 });
+  assert.equal(foraLista.link.blurs, 0, 'conta fora da lista: nada é mexido');
+});
+
+test('o caminho do Chrome: clicar em «Conversas», tirar o mouse e apertar Esc NÃO deixa o painel de 224 px abrir (o foco do clique já foi solto)', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', foco: 'link', mouseNoMenu: true });
+  rodar(JS, n);
+  n.evento('mouseover', { target: n.link, relatedTarget: n.fora });
+  n.timers.forEach((f) => f()); // 120 ms: abriu pelo mouse
+  assert.equal(n.aside.getAttribute('data-dd-wa-aberta'), '1');
+  n.evento('click', { target: n.link, detail: 1 }); // clique que não troca de tela
+  assert.equal(n.link.blurs, 1);
+  n.evento('mouseout', { target: n.link, relatedTarget: n.fora }); // mouse sai do menu
+  assert.equal(n.aside.hasAttribute('data-dd-wa-aberta'), false, 'fechou ao tirar o mouse');
+  assert.equal((n.ctx.document as { activeElement: unknown }).activeElement, (n.ctx.document as { body: unknown }).body, 'nada ficou com foco dentro do menu');
+  n.apertar({ key: 'Escape' }); // a tecla que, no Chrome, ligava o :focus-visible no link focado
+  assert.equal((n.ctx.document as { activeElement: unknown }).activeElement, (n.ctx.document as { body: unknown }).body);
+});
+
+test('menu abre pelo mouse só depois de 120 ms em cima (quem só passa não abre) e fecha na hora; saída por dentro do menu não fecha', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mouseNoMenu: true });
+  rodar(JS, n);
+  n.evento('mouseover', { target: n.link, relatedTarget: n.fora });
+  assert.equal(n.aside.hasAttribute('data-dd-wa-aberta'), false, 'ainda não abriu (conteúdo e largura abrem juntos, depois do atraso)');
+  n.evento('mouseout', { target: n.link, relatedTarget: n.fora }); // só passou
+  n.timers.forEach((f) => f());
+  assert.equal(n.aside.hasAttribute('data-dd-wa-aberta'), false, 'passou sem parar: o temporizador foi cancelado');
+  n.evento('mouseover', { target: n.link, relatedTarget: n.fora });
+  n.timers.forEach((f) => f());
+  assert.equal(n.aside.getAttribute('data-dd-wa-aberta'), '1');
+  n.evento('mouseout', { target: n.link, relatedTarget: n.campo }); // de um item para outro DENTRO do menu
+  assert.equal(n.aside.getAttribute('data-dd-wa-aberta'), '1');
+  n.evento('mouseout', { target: n.link, relatedTarget: n.fora });
+  assert.equal(n.aside.hasAttribute('data-dd-wa-aberta'), false);
+  // rede de segurança: se um mouseout se perdeu e o mouse já não está no menu, a passada de 1 s fecha
+  n.aside.setAttribute('data-dd-wa-aberta', '1');
+  (n.aside as unknown as { matches: (q: string) => boolean }).matches = () => false;
+  n.intervalos.forEach((f) => f());
+  assert.equal(n.aside.hasAttribute('data-dd-wa-aberta'), false);
+});
+
+test('a abertura pelo mouse não depende de :hover (ele só se atualiza no quadro seguinte): vale o que os eventos de mouseover/mouseout disseram', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3' }); // o :hover de mentira responde «não»
+  rodar(JS, n);
+  n.evento('mouseover', { target: n.link, relatedTarget: n.fora });
+  n.timers.forEach((f) => f());
+  assert.equal(n.aside.getAttribute('data-dd-wa-aberta'), '1');
+  const saiu = navegador({ path: '/app/accounts/4/conversations/3' });
+  rodar(JS, saiu);
+  saiu.evento('mouseover', { target: saiu.link, relatedTarget: saiu.fora });
+  saiu.evento('mouseout', { target: saiu.link, relatedTarget: saiu.fora });
+  saiu.timers.forEach((f) => f());
+  assert.equal(saiu.aside.hasAttribute('data-dd-wa-aberta'), false, 'saiu antes dos 120 ms: não abre');
+});
+
+test('mouseover em algo FORA do menu (lista, quadro, iframe) fecha o painel mesmo que o mouseout do menu não tenha chegado', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3' });
+  rodar(JS, n);
+  n.evento('mouseover', { target: n.link, relatedTarget: n.fora });
+  n.timers.forEach((f) => f());
+  assert.equal(n.aside.getAttribute('data-dd-wa-aberta'), '1');
+  n.evento('mouseover', { target: n.fora, relatedTarget: null }); // sem mouseout antes
+  assert.equal(n.aside.hasAttribute('data-dd-wa-aberta'), false);
+});
+
 test('SEM a chave o menu.js sai BYTE A BYTE igual ao que sai sem o módulo; COM a chave o bloco entra no FIM, dentro do seu try, e o resto é o mesmo', () => {
   const sem = comChave(undefined, () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS));
   for (const v of ['', ' ', '0', 'abc']) assert.equal(comChave(v, () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS)), sem, `com ${JSON.stringify(v)} nada muda`);
@@ -114,7 +255,7 @@ class No {
 }
 function navegador(opts: {
   path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
-  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean; janelaAberta?: boolean;
+  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean; janelaAberta?: boolean; foco?: 'link' | 'campo' | 'link-teclado' | 'botao' | 'nenhum'; mouseNoMenu?: boolean;
 }) {
   const attrs = new Map<string, string>();
   const estilos: Array<{ textContent: string; attrs: Map<string, string> }> = [];
@@ -155,6 +296,14 @@ function navegador(opts: {
   const body = new No('body');
   const enviar = opts.botaoEnviar ? Object.assign(new No('button'), { textContent: opts.botaoEnviar }) : null;
   const escutasDoc: Record<string, Array<(e: unknown) => void>> = {};
+  // menu da esquerda de mentira: <aside> com um link dentro; `foco` diz o que está focado e se o foco é «visível» (teclado) ou só de clique de mouse
+  const link = { tag: 'A', blurs: 0, matches: (q: string) => (q === ':focus-visible' ? opts.foco === 'link-teclado' : false), blur: () => { link.blurs++; document.activeElement = document.body; }, closest: (q: string) => (q.split(',').includes('a') ? link : null) };
+  // botão do menu («Pastas», «Canais»): em Chrome também deixa o foco depois do clique do mouse
+  const botao = { tag: 'BUTTON', blurs: 0, matches: (q: string) => (q === ':focus-visible' ? false : false), blur: () => { botao.blurs++; document.activeElement = document.body; }, closest: (q: string) => (q.split(',').includes('button') ? botao : null) };
+  const campo = { tag: 'INPUT', blurs: 0, matches: (q: string) => q.includes('input') || q === ':focus-visible', blur: () => { campo.blurs++; document.activeElement = document.body; }, closest: () => null };
+  const fora = { tag: 'DIV', closest: () => null };
+  const aside = Object.assign(new No('aside'), { contains: (x: unknown) => x === link || x === botao || x === campo || x === aside, matches: (q: string) => (q === ':hover' ? !!opts.mouseNoMenu : false) });
+  const timers: Array<() => void> = [];
   const document = {
     documentElement: html,
     head: html,
@@ -163,7 +312,9 @@ function navegador(opts: {
       if (tag === 'style') { const e = { textContent: '', attrs: new Map<string, string>(), setAttribute(k: string, v: string) { e.attrs.set(k, v); } }; return e; }
       return new No(tag);
     },
+    activeElement: (opts.foco === 'campo' ? campo : opts.foco === 'botao' ? botao : opts.foco === 'link' || opts.foco === 'link-teclado' ? link : null) as unknown,
     querySelector: (sel: string) => {
+      if (sel === 'aside:has(~main)') return aside;
       if (sel.startsWith('style[')) return estilos[0] ?? null;
       if (sel === '.conversation-panel') return painel;
       return null;
@@ -197,6 +348,8 @@ function navegador(opts: {
       removeItem: (k: string) => void delete storage[k],
     },
     setInterval: (fn: () => void) => void intervalos.push(fn),
+    setTimeout: (fn: () => void) => { timers.push(fn); return timers.length; },
+    clearTimeout: (id: number) => { if (timers[id - 1]) timers[id - 1] = () => {}; },
   };
   // teclado: devolve o que o evento fez
   const apertar = (e: Record<string, unknown>) => {
@@ -205,7 +358,8 @@ function navegador(opts: {
     (escutasDoc.keydown ?? []).forEach((f) => f(ev));
     return r;
   };
-  return { enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
+  const evento = (tipo: string, e: Record<string, unknown>) => (escutasDoc[tipo] ?? []).forEach((f) => f({ type: tipo, detail: 0, relatedTarget: null, ...e }));
+  return { link, botao, campo, fora, aside, timers, evento, enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
 }
 function rodar(codigo: string, n: ReturnType<typeof navegador>) {
   vm.runInNewContext(codigo, n.ctx);
@@ -494,7 +648,7 @@ test('Esc fecha a gaveta (se aberta); Ctrl+Alt+P abre e fecha; nada disso grava 
 test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas são teclado e rolagem; a única escrita é a gaveta (objeto COMPLETO); o Enter só clica o botão dele', () => {
   assert.ok(!/fetch\(|XMLHttpRequest|sendBeacon|WebSocket|innerHTML|eval\(|document\.write|\.value\s*=|insertText|execCommand/.test(JS));
   const escutas = [...JS.matchAll(/document\.addEventListener\('(\w+)'/g)].map((m) => m[1]);
-  assert.deepEqual(escutas, ['keydown', 'scroll']);
+  assert.deepEqual(escutas, ['keydown', 'click', 'mouseover', 'mouseout', 'scroll']);
   const escritas = JS.match(/\.dispatch\([^;]*;/g) ?? [];
   assert.equal(escritas.length, 1, 'um só ponto de escrita no código');
   assert.ok(escritas[0]!.includes("'updateUISettings'") && escritas[0]!.includes('Object.assign({}, ui, { is_contact_sidebar_open: aberta })'), 'vai o objeto completo, só com a chave da gaveta mudada');
