@@ -54,6 +54,7 @@ import { contasSemAntecipado } from '../lib/guia-sem-antecipado.js';
 import { servirMenuJs } from '../lib/menu-js-servir.js';
 import { seloSofiaJs } from '../lib/chatwoot-selo-sofia.js';
 import { barraPorPapelJs } from '../lib/chatwoot-barra-papel.js';
+import { modoWhatsappJs } from '../lib/chatwoot-modo-whatsapp.js';
 import { dominioContaJs } from '../lib/chatwoot-dominio-conta.js';
 import { dominiosDasClinicas } from '../lib/chatwoot-unidades.js';
 import { rotuloRoboJs } from '../lib/chatwoot-rotulo-robo.js';
@@ -1795,7 +1796,9 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const modelo = modeloPreenchidoJs(agente);
   // a barra lateral por papel (Hoje no topo; a atendente com a barra enxuta e o contador na pasta «A Sofia passou para mim»): só visual, só lê; vazia sem CHATWOOT_BARRA_POR_PAPEL=1
   const barra = barraPorPapelJs();
-  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, barra].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
+  // o «modo WhatsApp» (2 colunas: lista + conversa; painel do contato em gaveta): só visual, por conta; vazio sem CHATWOOT_MODO_WHATSAPP_CONTAS
+  const modoWhatsapp = modoWhatsappJs();
+  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, barra, modoWhatsapp].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
   return `${MENU_JS.split('__AGENTE__').join(origem)}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
 }
 

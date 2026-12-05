@@ -1,0 +1,403 @@
+/**
+ * «Modo WhatsApp» no CRM (Chatwoot 4.19.1) — ideia do Gabriel (GAC), aprovada pelo João (04/12/2026); etapa 2: formato medido, não chutado.
+ *
+ * Por quê: as secretárias vivem no WhatsApp Web e acham o Kommo poluído (3 colunas). Aqui o Chatwoot fica com SÓ 2 colunas, no formato que elas já conhecem:
+ *   lista de conversas à esquerda + a conversa à direita. Medidas e cores vêm de `tokens.json` (engenharia reversa só de ESTRUTURA e estilos computados, sem ler
+ *   conversa, nome ou foto). NÃO entram aqui: código, CSS ou JS deles, ícones SVG, papel de parede, logo, o nome na tela, sons nem o arquivo da fonte deles
+ *   (só a pilha de fontes do sistema, em texto: Helvetica Neue/Helvetica/Arial; nenhum arquivo de fonte é servido).
+ *
+ * O que muda (só VISUAL e atalhos; tudo é CSS escopado em `html[data-dd-wa]`):
+ *  - a barra lateral vira um trilho fino só de ícones (64 px) e abre por cima ao passar o mouse/teclado; no celular (< 768 px) segue o menu do próprio Chatwoot;
+ *  - a lista (largura 40% até 1300 px, 30% acima, mínimo 346), cabeçalho de 64 px com título verde, abas em «chips», linhas de 72 px com foto redonda de 48 px;
+ *  - a conversa: fundo liso, cabeçalho de 64 px, balões com cantinho reto, hora DENTRO do balão (HH:MM), separador por dia («Hoje», «Ontem», dia da semana, data);
+ *  - claro e escuro (`body.dark`, a classe que o Chatwoot põe no <body>) pelas mesmas variáveis `--dd-wa-*`;
+ *  - o painel do contato/campos (a 3ª coluna) vira uma GAVETA: fechado por padrão, abre por cima da conversa pelo ícone do próprio Chatwoot; na primeira vez
+ *    em que a tela abre, se o Chatwoot lembrava a gaveta aberta, ela é fechada (uma única vez por carregamento);
+ *  - atalhos (só computador): Esc fecha a gaveta; Ctrl+Alt+P abre/fecha a gaveta. Botão «ir para o fim» com contador de mensagens novas (um botão no <body>, fora da árvore do Vue).
+ *    Enter envia e Shift+Enter quebra linha (OK do João, 04/12): clica o botão «Enviar» do próprio Chatwoot (nota privada vai como nota), só ≥ 768 px, nunca durante IME,
+ *    com lista aberta (@, /, emoji, variável) ou campo vazio; o rótulo do botão vira «Enviar (↵)». Não mexe na preferência Enter/Ctrl+Enter do perfil.
+ *
+ * Escritas: NENHUMA em conversa, contato ou etiqueta. A única gravação é a da gaveta (`updateUISettings`): o servidor do Chatwoot TROCA o `ui_settings` inteiro (sem merge),
+ * então vai o objeto COMPLETO da pessoa com só `is_contact_sidebar_open` mudado, e só depois de as preferências terem carregado (o getter devolve `{}` antes disso).
+ * O layout expandido da lista é só LIDO (marca `data-dd-wa-exp`); a preferência da pessoa nunca é trocada.
+ *
+ * Chave (por CONTA do Chatwoot): `CHATWOOT_MODO_WHATSAPP_CONTAS=1,7` — lista de ids de conta separada por vírgula. Vazia/ausente (padrão) = o bloco NÃO ENTRA no `menu.js`
+ * e o arquivo sai BYTE A BYTE igual ao de antes. Granularidade de CAIXA não existe: a tela do Chatwoot é uma só para todas as caixas da conta.
+ * Cada pessoa pode sair do modo no próprio navegador: abrir qualquer tela com `?modo=padrao` (volta com `?modo=whatsapp`); fica guardado no localStorage.
+ *
+ * Bloco INDEPENDENTE dentro do `menu.js` (`;try{ … }catch(e){}`): se falhar ao executar, o menu, a assistente, o guia e o selo seguem.
+ * Dependências do Chatwoot 4.19.1 (o que quebra se atualizar): ver os seletores em CSS_MODO_WHATSAPP e o JS; todos falham «aberto» (sem efeito, nunca sem tela).
+ */
+
+/** Lê `CHATWOOT_MODO_WHATSAPP_CONTAS`: ids inteiros positivos, únicos; lixo é ignorado. Vazio = desligado. */
+export function modoWhatsappContas(env: NodeJS.ProcessEnv = process.env): number[] {
+  const ids = String(env.CHATWOOT_MODO_WHATSAPP_CONTAS ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => /^[1-9]\d{0,9}$/.test(s))
+    .map(Number);
+  return [...new Set(ids)].sort((a, b) => a - b);
+}
+
+export const modoWhatsappLigado = (env: NodeJS.ProcessEnv = process.env): boolean => modoWhatsappContas(env).length > 0;
+
+const R = 'html[data-dd-wa]';
+// SÓ a barra principal: a <aside> que tem um <main> como irmão seguinte (Captain, automações e painéis laterais também são <aside> e não podem encolher para 64 px)
+const BARRA = 'aside:has(~main)';
+const RECOLHIDA = `${R} ${BARRA}:not(:hover):not(:focus-within)`;
+// o layout EXPANDIDO da lista (preferência do usuário no Chatwoot: linha única `grid h-12`, lista em tela cheia e conversa em outra tela) NÃO é reformatado: o JS marca
+// `data-dd-wa-exp` no <html> e o que depende do formato condensado (largura da lista e linhas de 2 linhas) só vale sem essa marca. Não trocamos a preferência da pessoa.
+const COND = 'html[data-dd-wa]:not([data-dd-wa-exp])';
+const LISTA = `${R} .conversations-list-wrap`;
+const LISTA_C = `${COND} .conversations-list-wrap`;
+const LINHA = `${COND} .conversations-list .conversation`;
+// o cabeçalho de verdade é o 1º filho de uma conversa ABERTA (que tem 2 filhos); no estado vazio o único filho é a ilustração: não pode ganhar altura de 64 px
+const CABEC = `${R} .conversation-details-wrap>div:first-child:not(:last-child)`;
+const BAL = `${R} .left-bubble,${R} .right-bubble`;
+
+/**
+ * O CSS inteiro, uma regra por item. TODA regra começa em `html[data-dd-wa]` (ou está dentro de um @media): sem o atributo no <html>, nada muda (um teste confere).
+ * Sem `url(...)`, sem imagem, sem fonte externa. Valores = `tokens.json` (medidos); o escuro troca só as variáveis.
+ */
+const REGRAS: string[] = [
+  // ── paleta (medida): claro; o escuro (a classe `dark` fica no <body> do Chatwoot, não no <html>) só troca as variáveis ────────────────────────────────────────────────────────────────
+  `${R}{--dd-wa-verde:#1DAA61;--dd-wa-verde-claro:#D9FDD3;--dd-wa-verde-texto:#15603E;--dd-wa-hover:rgba(194,189,184,.15);--dd-wa-trilho:#F7F5F3;--dd-wa-lista:#fff;--dd-wa-texto:#0A0A0A;--dd-wa-texto2:rgba(0,0,0,.6);--dd-wa-chat:#EAEBEB;--dd-wa-linha:rgba(0,0,0,.2);--dd-wa-in:#fff;--dd-wa-out:#D9FDD3;--dd-wa-pilula:rgba(255,255,255,.9);--dd-wa-nao-lida-texto:#fff;--dd-wa-borda:rgba(0,0,0,.08);--dd-wa-fonte:"Helvetica Neue",Helvetica,Arial,sans-serif}`,
+  `${R} body.dark{--dd-wa-verde:#21C063;--dd-wa-verde-claro:#103529;--dd-wa-verde-texto:#D9FDD3;--dd-wa-hover:rgba(255,255,255,.1);--dd-wa-trilho:#1D1F1F;--dd-wa-lista:#161717;--dd-wa-texto:#FAFAFA;--dd-wa-texto2:rgba(255,255,255,.6);--dd-wa-chat:#0A0A0A;--dd-wa-linha:rgba(255,255,255,.1);--dd-wa-in:#242626;--dd-wa-out:#103529;--dd-wa-pilula:#1D1F1F;--dd-wa-nao-lida-texto:#0A0A0A;--dd-wa-borda:rgba(255,255,255,.08)}`,
+  // ── trilho de ícones: 64 px, botões redondos de 40 (só telas de computador; no celular vale o menu do Chatwoot) ───────────────
+  '@media (min-width:768px){',
+  `${R} ${BARRA}{width:64px!important;min-width:64px;flex:0 0 64px;position:relative;z-index:50;background:var(--dd-wa-trilho)!important;border-width:0!important;transition:width .16s ease,margin .16s ease,box-shadow .16s ease}`,
+  `${R} ${BARRA}:hover,${R} ${BARRA}:focus-within{width:224px!important;flex-basis:224px!important;margin-right:-160px;box-shadow:6px 0 24px rgba(16,24,40,.14)}`,
+  `${R} ${BARRA}>section:first-of-type{margin:0;padding:10px 12px 0;gap:0}`,
+  `${R} ${BARRA}>section:first-of-type>div:first-child{padding:0}`,
+  `${R} ${BARRA} nav{padding:0 12px 10px;gap:4px}`,
+  `${R} ${BARRA} nav>ul{gap:4px}`,
+  `${RECOLHIDA} nav a{width:40px;height:40px;margin:0 auto;padding:0;justify-content:center;border-radius:9999px}`,
+  `${RECOLHIDA} nav a>div:first-child{margin:0}`,
+  `${RECOLHIDA} nav a>div:first-child>*{width:24px;height:24px}`,
+  `${RECOLHIDA} nav a>div:not(:first-child),${RECOLHIDA} nav a>span[class*="chevron"]{display:none}`,
+  `${RECOLHIDA} nav li>ul,${RECOLHIDA} nav li>div{display:none}`,
+  `${RECOLHIDA} nav [data-oport-menu],${RECOLHIDA} nav [data-mkt-menu],${RECOLHIDA} nav [data-gestor-menu],${RECOLHIDA} nav [data-metricas-menu]{display:none}`,
+  `${RECOLHIDA}>section:first-of-type>div:first-child>div:not(:first-child),${RECOLHIDA}>section:first-of-type>div:nth-child(2){display:none}`,
+  `${RECOLHIDA}>section:first-of-type>div:first-child{justify-content:center;height:40px}`,
+  `${RECOLHIDA}>section:last-of-type button>div{display:none}`,
+  `${R} ${BARRA} nav a:hover{background:var(--dd-wa-hover)!important}`,
+  `${R} ${BARRA} nav a.bg-n-alpha-2,${R} ${BARRA} nav a.text-n-slate-12.font-medium{background:var(--dd-wa-hover)!important}`,
+  `${R} ${BARRA} nav a svg,${R} ${BARRA} nav a [class*="i-lucide"]{color:var(--dd-wa-texto2)}`,
+  `${R} ${BARRA} nav a.bg-n-alpha-2 svg,${R} ${BARRA} nav a.bg-n-alpha-2 [class*="i-lucide"]{color:var(--dd-wa-texto)}`,
+  // a barra por papel (chatwoot-barra-papel.ts): sem o rótulo «Ferramentas» no trilho; o contador vermelho das pastas (escondidas no trilho) vira uma bolinha no ícone de «Conversas»
+  `${RECOLHIDA} nav [data-dd-ferramentas]{display:none}`,
+  `${RECOLHIDA} nav li:has(a[data-dd-conta])>a:first-child{position:relative}`,
+  `${RECOLHIDA} nav li:has(a[data-dd-conta])>a:first-child::after{content:"";position:absolute;top:4px;right:4px;width:12px;height:12px;border-radius:50%;background:#DC2626;box-shadow:0 0 0 2px var(--dd-wa-trilho)}`,
+  // ── lista: 40% da janela até 1300 px, 30% acima (mín. 346); cabeçalho 64 px; chips; linhas de 72 px ─────────────────────────────
+  `${LISTA}{background:var(--dd-wa-lista);border-width:0 1px 0 0;border-style:solid;border-color:var(--dd-wa-borda);font-family:var(--dd-wa-fonte)}`,
+  `${LISTA_C}{width:40vw!important;min-width:346px;flex:0 0 auto}`,
+  `${LISTA}>div:first-child{height:64px;padding:10px 20px;gap:0}`,
+  `${LISTA}>div:first-child h1{font-size:22px;line-height:28px;font-weight:700;color:var(--dd-wa-verde)}`,
+  `${LISTA}>div:first-child button{width:40px;height:40px;border-radius:9999px;justify-content:center;color:var(--dd-wa-texto)}`,
+  `${LISTA}>div:first-child button:hover{background:var(--dd-wa-hover)}`,
+  `${LISTA}>div:first-child button span[class*="i-lucide"]{width:24px;height:24px}`,
+  `${LISTA}>div:first-child>div:last-child{gap:0}`,
+  `${LISTA}>div:nth-child(2){height:42px;padding:4px 10px 6px 20px;margin:0;border:0}`,
+  `${LISTA}>div:nth-child(2) ul{gap:8px;padding:0;min-width:0}`,
+  `${LISTA}>div:nth-child(2) li{margin:0}`,
+  `${LISTA}>div:nth-child(2) li>a{height:32px;padding:0 8px 0 12px;border:1px solid var(--dd-wa-linha);border-radius:9999px;font-size:14px;line-height:20px;letter-spacing:.16px;font-weight:600;color:var(--dd-wa-texto2);gap:4px}`,
+  `${LISTA}>div:nth-child(2) li>a::after{display:none}`,
+  `${LISTA}>div:nth-child(2) li>a[class*="text-n-blue-11"]{background:var(--dd-wa-verde-claro);color:var(--dd-wa-verde-texto)}`,
+  `${LISTA}>div:nth-child(2) li>a>div{background:transparent;color:inherit;min-width:0;height:16px;padding:0;margin:0;font-size:12px;line-height:16px;font-weight:600}`,
+  `${R} .conversations-list{padding-top:8px}`,
+  `${LINHA}{height:72px;margin:0 10px 4px;padding:0;border:0!important;border-radius:12px;align-items:stretch;background:transparent;max-width:none}`,
+  `${LINHA}::before{display:none}`,
+  // selo «Sofia atendendo» (chatwoot-selo-sofia, ligado por padrão): a regra da linha acima ganha dele por especificidade, então ele é refeito aqui para a linha de 72 px:
+  // fundo roxo leve + faixa de 5 px na esquerda; a etiqueta (::after) fica na faixa de cima, na altura do nome, e o texto da linha desce para não ficar por baixo dela
+  `${LINHA}[data-dd-sofia]{background-image:linear-gradient(rgba(124,58,237,.10),rgba(124,58,237,.10));box-shadow:inset 5px 0 0 #7C3AED}`,
+  `${LINHA}[data-dd-sofia]::after{top:0;left:76px}`,
+  `${LINHA}[data-dd-sofia]>div:nth-child(2){justify-content:flex-end;padding-bottom:6px;box-sizing:border-box}`,
+  `${LINHA}:hover,${LINHA}.active{background-color:var(--dd-wa-hover)!important}`,
+  `${LINHA}>div:first-child{width:76px;flex:0 0 76px;height:72px;display:flex;align-items:center;justify-content:center;padding:0 15px 0 13px}`,
+  `${LINHA}>div:first-child>span{margin:0}`,
+  `${LINHA} [class*="group/avatar"],${LINHA} [class*="group/avatar"]>span{border-radius:9999px!important}`,
+  `${LINHA} [class*="group/avatar"]{width:48px!important;height:48px!important;margin:0!important;font-size:18px!important}`,
+  `${LINHA} [class*="group/avatar"]>span{width:48px!important;height:48px!important;font-size:18px!important}`,
+  `${LINHA}>div:nth-child(2){padding:0 15px 0 0;display:flex;flex-direction:column;justify-content:center;height:72px}`,
+  `${LINHA}>div:nth-child(2)>div:first-child{display:none}`,
+  // as pílulas de etiqueta (3ª linha do cartão) não cabem nas 72 px: ficam só no DOM (o selo da Sofia as lê de lá); a pessoa as vê na conversa e no painel do contato
+  `${LINHA}>div:nth-child(2)>div.absolute~div{display:none}`,
+  `${LINHA} h4.conversation--user{flex:0 0 auto;height:24px;margin:0;padding:0 56px 0 0;font-size:16px;line-height:24px;font-weight:400;color:var(--dd-wa-texto);text-transform:none}`,
+  `${LINHA} h4.conversation--user+div{flex:0 0 auto;margin:0;padding:0 28px 0 0;height:20px;line-height:20px;font-size:14px;font-weight:400;color:var(--dd-wa-texto2)}`,
+  `${LINHA} h4.conversation--user+div span{font-weight:400}`,
+  `${LINHA}>div:nth-child(2)>div.absolute{top:0;right:15px;height:100%;align-items:flex-end;justify-content:flex-start;gap:0;left:auto}`,
+  `${LINHA}>div:nth-child(2)>div.absolute>span:first-child{margin-top:17px;font-size:12px;line-height:16px;color:var(--dd-wa-texto2)}`,
+  `${LINHA}>div:nth-child(2)>div.absolute>span:first-child *{font-size:12px;line-height:16px;color:inherit}`,
+  `${LINHA}>div:nth-child(2)>div.absolute>span.bg-n-teal-9{margin-top:6px;min-width:20px;max-width:none;height:20px;padding:0 4px;background:var(--dd-wa-verde);color:var(--dd-wa-nao-lida-texto);font-size:12px;line-height:16px;font-weight:600}`,
+  '}',
+  '@media (min-width:1300px){',
+  `${LISTA_C}{width:30vw!important}`,
+  `${CABEC}{height:64px;min-height:64px}`,
+  '}',
+  // ── a conversa: fundo liso, cabeçalho 64 px, balões, separador por dia ────────────────────────────────────────────────────────
+  `${R} .conversation-details-wrap{background:var(--dd-wa-chat);font-family:var(--dd-wa-fonte)}`,
+  `${R} .conversation-panel{background:var(--dd-wa-chat)}`,
+  // estado vazio («selecione uma conversa»): o único filho da coluna ocupa tudo e herda o fundo da conversa (a ilustração e as teclas seguem inteiras)
+  `${R} .conversation-details-wrap>div:only-child,${R} .conversation-details-wrap>div:only-child>div:first-child{background:var(--dd-wa-chat)}`,
+  `${CABEC}{min-height:64px;padding:0 16px!important;background:var(--dd-wa-lista);border-bottom:0!important;align-items:center}`,
+  `${CABEC} [class*="group/avatar"],${CABEC} [class*="group/avatar"]>span{width:40px!important;height:40px!important;border-radius:9999px!important}`,
+  `${CABEC} [class*="group/avatar"]>span{font-size:16px!important}`,
+  `${CABEC} span.font-medium{font-size:16px;line-height:21px;font-weight:400;color:var(--dd-wa-texto)}`,
+  `${CABEC} .conversation--header--actions,${CABEC} .conversation--header--actions button{font-size:13px;line-height:20px;color:var(--dd-wa-texto2)}`,
+  `${R} .message-bubble-container{margin-bottom:2px}`,
+  `${R} .message-bubble-container>div{grid-template-columns:minmax(0,1fr)!important}`,
+  `${R} .message-bubble-container [class*="grid-area:avatar"]{display:none}`,
+  `${R} .message-bubble-container [class*="grid-area:bubble"]{margin-left:0!important;margin-right:0!important}`,
+  // max-width em vw (não em %): % de um pai que se ajusta ao conteúdo estrangula o balão
+  `${BAL}{display:flex;flex-wrap:nowrap;align-items:flex-end;column-gap:4px;padding:6px 7px 8px 9px!important;border-radius:7.5px;max-width:min(560px,65vw)!important;box-shadow:0 1px .5px rgba(11,20,26,.13);font-size:14px;line-height:20px;letter-spacing:.16px;color:var(--dd-wa-texto)}`,
+  `${R} .left-bubble{border-top-left-radius:0;background:var(--dd-wa-in)!important}`,
+  `${R} .right-bubble{border-top-right-radius:0}`,
+  `${R} .right-bubble.bg-n-solid-blue{background:var(--dd-wa-out)!important}`,
+  `${R} .left-bubble .prose-bubble,${R} .right-bubble .prose-bubble{color:var(--dd-wa-texto);font-size:14px;line-height:20px;letter-spacing:.16px}`,
+  `${R} .left-bubble .prose-bubble p,${R} .right-bubble .prose-bubble p{line-height:20px}`,
+  `${R} .left-bubble .prose-bubble>p:first-child,${R} .right-bubble .prose-bubble>p:first-child{margin-top:0}`,
+  `${R} .left-bubble .prose-bubble>p:last-child,${R} .right-bubble .prose-bubble>p:last-child{margin-bottom:0}`,
+  `${R} .left-bubble>div:first-child,${R} .right-bubble>div:first-child{flex:1 1 auto;min-width:0}`,
+  `${R} .left-bubble>div:not(:first-child),${R} .right-bubble>div:not(:first-child){margin:0 0 -3px auto!important;font-size:12px;line-height:16px;flex:0 0 auto;padding-top:0;color:var(--dd-wa-texto2)}`,
+  // a hora do balão vira só HH:MM (o JS grava `data-dd-hora`); sem o atributo vale o texto do Chatwoot
+  `${R} time[data-dd-hora]{font-size:0}`,
+  `${R} time[data-dd-hora]::after{content:attr(data-dd-hora);font-size:12px;line-height:16px;color:var(--dd-wa-texto2)}`,
+  // separador por dia: o JS grava `data-dd-dia` na 1ª mensagem de cada dia; a pílula nasce no ::after (o ::before é do rótulo «quem respondeu», do chatwoot-rotulo-robo)
+  `${R} .message-bubble-container[data-dd-dia]{position:relative;margin-top:44px}`,
+  `${R} .message-bubble-container[data-dd-dia]::after{content:attr(data-dd-dia);position:absolute;top:-34px;left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:6px;background:var(--dd-wa-pilula);color:var(--dd-wa-texto2);font:600 12px/16px var(--dd-wa-fonte);box-shadow:0 0 1px 1px rgba(0,0,0,.06),0 1px 0 0 rgba(0,0,0,.05);white-space:nowrap;pointer-events:none}`,
+  // a 1ª mensagem do dia pode ter também o rótulo de quem respondeu (::before em -19 px): a pílula sobe mais para não sobrepor
+  `${R} .message-bubble-container[data-dd-dia][data-dd-rotulo]{margin-top:64px}`,
+  `${R} .message-bubble-container[data-dd-dia][data-dd-rotulo]::after{top:-54px}`,
+  // o rótulo «Enviar (CTRL + ↵)» mentiria com o Enter enviando: o JS grava `data-dd-enviar` («Enviar (↵)») só em tela de computador
+  `${R} .reply-box button[type="submit"][data-dd-enviar]>span{display:none}`,
+  `${R} .reply-box button[type="submit"][data-dd-enviar]::after{content:attr(data-dd-enviar);white-space:nowrap}`,
+  // botão «ir para o fim» (criado pelo JS no <body>, fora da árvore do Vue; chevron desenhado em CSS, sem ícone de terceiros)
+  `${R} [data-dd-wa-fim]{position:fixed;z-index:55;width:40px;height:40px;padding:0;border:0;border-radius:9999px;background:var(--dd-wa-lista);color:var(--dd-wa-texto2);box-shadow:0 1px 3px rgba(11,20,26,.3);cursor:pointer}`,
+  `${R} [data-dd-wa-fim][hidden]{display:none}`,
+  `${R} [data-dd-wa-fim]::before{content:"";position:absolute;left:50%;top:50%;width:9px;height:9px;border:solid currentColor;border-width:0 2px 2px 0;transform:translate(-50%,-70%) rotate(45deg)}`,
+  `${R} [data-dd-wa-fim]:focus-visible{outline:2px solid var(--dd-wa-verde);outline-offset:2px}`,
+  `${R} [data-dd-wa-fim] span{position:absolute;top:-8px;right:-4px;min-width:20px;height:20px;padding:0 4px;border-radius:9999px;background:var(--dd-wa-verde);color:var(--dd-wa-nao-lida-texto);font:600 12px/20px var(--dd-wa-fonte);text-align:center}`,
+  `${R} [data-dd-wa-fim] span:empty{display:none}`,
+  // ── o painel do contato vira gaveta por cima da conversa (a conversa não encolhe) ──────────────────────────────────────────
+  `${R} .conversation-details-wrap~div.fixed,${R} .conversation-details-wrap~div[class*="transition-transform"]{position:fixed!important;top:0;right:0;height:100%;width:min(380px,100vw)!important;min-width:0!important;max-width:100vw;z-index:60;box-shadow:-14px 0 36px rgba(16,24,40,.18)}`,
+];
+
+export const CSS_MODO_WHATSAPP = REGRAS.join('\n');
+
+// String.raw: o que está aqui é o JavaScript que o navegador recebe. Sem crases nem «${» aqui dentro.
+const MODO_JS = String.raw`(function(){
+  if (window.top !== window || window.__modoWhatsappDD) return; window.__modoWhatsappDD = 1;
+  var CONTAS = __CONTAS__, CSS = __CSS__;
+  var ATRIBUTO = 'data-dd-wa', ESTILO = 'data-dd-wa-estilo', SAIDA = 'dd:modo-whatsapp';
+  var fechou = false, estava = false, botao = null, vistoAte = 0, conversaVista = null;
+
+  function contaDaUrl(){ var m = location.pathname.match(/\/accounts\/(\d+)/); return m ? Number(m[1]) : null; }
+  // ?modo=padrao sai do modo neste navegador; ?modo=whatsapp volta (fica no localStorage, só deste navegador)
+  function escolhaDaUrl(){
+    try {
+      var m = String(location.search || '').match(/[?&]modo=(padrao|whatsapp)(?:&|$)/); if (!m) return;
+      if (m[1] === 'padrao') localStorage.setItem(SAIDA, 'off'); else localStorage.removeItem(SAIDA);
+    } catch (e) {}
+  }
+  function saiu(){ try { return localStorage.getItem(SAIDA) === 'off'; } catch (e) { return false; } }
+  function ligado(){ var c = contaDaUrl(); return c !== null && CONTAS.indexOf(c) >= 0 && !saiu(); }
+  // Enter envia e Shift+Enter quebra linha (OK do João, 04/12): vale com o modo ligado na conta, só em tela de computador
+  function enterLigado(){ return ligado() && !!(window.matchMedia && window.matchMedia('(min-width:768px)').matches); }
+
+  function garantirEstilo(){
+    if (document.querySelector('style[' + ESTILO + ']')) return;
+    var st = document.createElement('style'); st.setAttribute(ESTILO, '1'); st.textContent = CSS;
+    (document.head || document.documentElement).appendChild(st);
+  }
+
+  // ── o estado do Chatwoot (só leitura, exceto a gaveta) ─────────────────────────────────────────────────────────────────────
+  function loja(){
+    try { var app = document.getElementById('app'), vue = app && app.__vue_app__; return (vue && vue.config && vue.config.globalProperties && vue.config.globalProperties.$store) || null; }
+    catch (e) { return null; }
+  }
+  function conversa(){ var s = loja(); return (s && s.getters && s.getters.getSelectedChat) || null; }
+  function gavetaAberta(){ var s = loja(), ui = s && s.getters && s.getters.getUISettings; return !!(ui && ui.is_contact_sidebar_open === true); }
+  // as preferências da pessoa só estão «carregadas» quando o usuário do Chatwoot já veio (antes disso o getter devolve {}): gravar {} apagaria tudo
+  function uiPronto(){
+    var s = loja(), g = s && s.getters, ui = g && g.getUISettings; if (!ui) return null;
+    var u = g.getCurrentUser;
+    return ((u && u.id) || Object.keys(ui).length > 0) ? ui : null;
+  }
+  // a ÚNICA escrita do bloco: a mesma ação do botão da gaveta do próprio Chatwoot. O servidor TROCA o ui_settings inteiro (sem merge), por isso vai o objeto
+  // COMPLETO da pessoa com só a chave da gaveta mudada — igual ao que o próprio Chatwoot manda.
+  function gaveta(aberta){ if (!ligado()) return; var s = loja(), ui = uiPronto(); if (s && ui) s.dispatch('updateUISettings', { uiSettings: Object.assign({}, ui, { is_contact_sidebar_open: aberta }) }); }
+  // a gaveta do contato começa FECHADA: se o Chatwoot lembrava «aberta», fecha uma vez. Espera as preferências carregarem de verdade.
+  function fecharGaveta(){
+    if (fechou) return;
+    try {
+      var ui = uiPronto();
+      if (!ui) return; // o Chatwoot ainda não carregou: tenta na próxima passada
+      fechou = true;
+      if (ui.is_contact_sidebar_open === true) gaveta(false);
+    } catch (e) { fechou = true; }
+  }
+
+  // ── separador por dia e hora HH:MM: só atributos nos nós do Chatwoot; o desenho é CSS ──────────────────────────────────────────
+  function idioma(){ try { return document.documentElement.lang || (typeof navigator !== 'undefined' && navigator.language) || 'pt-BR'; } catch (e) { return 'pt-BR'; } }
+  function inicioDoDia(d){ return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
+  function chaveDia(ts){ var d = new Date(ts * 1000); return d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate(); }
+  function maiuscula(t){ return t ? t.charAt(0).toUpperCase() + t.slice(1) : t; }
+  // formatadores criados UMA vez por idioma (criar Intl a cada mensagem a cada segundo era caro)
+  var FMT = { L: null }, rotulos = {}, rotHoje = null, assinatura = null;
+  function fmts(){
+    var L = idioma();
+    if (FMT.L !== L) {
+      FMT = { L: L, rel: null, sem: null, data: null, hora: null }; rotulos = {};
+      try {
+        FMT.rel = new Intl.RelativeTimeFormat(L, { numeric: 'auto' }); FMT.sem = new Intl.DateTimeFormat(L, { weekday: 'long' });
+        FMT.data = new Intl.DateTimeFormat(L, { day: '2-digit', month: '2-digit', year: 'numeric' }); FMT.hora = new Intl.DateTimeFormat(L, { hour: '2-digit', minute: '2-digit' });
+      } catch (e) {}
+    }
+    return FMT;
+  }
+  function rotuloDia(ts){
+    var d = new Date(ts * 1000), f = fmts();
+    try {
+      var dif = Math.round((inicioDoDia(new Date()) - inicioDoDia(d)) / 86400000);
+      if (dif === 0 || dif === 1) return maiuscula(f.rel.format(-dif, 'day'));
+      if (dif > 1 && dif < 7) return maiuscula(f.sem.format(d));
+      return f.data.format(d);
+    } catch (e) { return d.toLocaleDateString(); }
+  }
+  function horaCurta(ts){ try { return fmts().hora.format(new Date(ts * 1000)); } catch (e) { return ''; } }
+  function marcarMensagens(){
+    if (document.hidden) return;
+    var chat = conversa(); if (!chat || !chat.messages) return;
+    var cs = document.querySelectorAll('.message-bubble-container[data-message-id]'); if (!cs.length) return;
+    var hoje = chaveDia(Date.now() / 1000); if (hoje !== rotHoje) { rotHoje = hoje; rotulos = {}; assinatura = null; }
+    // nada mudou desde a última passada (mesma conversa, mesmas mensagens, nós já marcados): não refaz nada
+    var a = cs[0], z = cs[cs.length - 1];
+    var sig = chat.id + '|' + chat.messages.length + '|' + cs.length + '|' + a.getAttribute('data-message-id') + '|' + z.getAttribute('data-message-id') + '|' + FMT.L;
+    if (sig === assinatura && a.hasAttribute('data-dd-m') && z.hasAttribute('data-dd-m')) return;
+    var criada = {}; chat.messages.forEach(function(m){ criada[m.id] = m.created_at; });
+    var anterior = null;
+    for (var i = 0; i < cs.length; i++) {
+      var c = cs[i], id = c.getAttribute('data-message-id'), ts = criada[id]; if (!ts) continue;
+      var k = chaveDia(ts);
+      if (k !== anterior) { var r = rotulos[k] || (rotulos[k] = rotuloDia(ts)); if (c.getAttribute('data-dd-dia') !== r) c.setAttribute('data-dd-dia', r); }
+      else if (c.hasAttribute('data-dd-dia')) c.removeAttribute('data-dd-dia');
+      anterior = k;
+      if (c.getAttribute('data-dd-m') !== id) {
+        c.setAttribute('data-dd-m', id);
+        var t = c.querySelector('time'), h = horaCurta(ts);
+        if (t && h && t.getAttribute('data-dd-hora') !== h) t.setAttribute('data-dd-hora', h);
+      }
+    }
+    assinatura = sig;
+  }
+  // layout da lista (preferência do usuário no Chatwoot, só LEITURA): expandido → o CSS de lista/linha condensada não vale
+  function marcarLayout(){
+    var s = loja(), ui = s && s.getters && s.getters.getUISettings, html = document.documentElement;
+    var exp = !!(ui && ui.conversation_display_type === 'expanded');
+    if (exp && html.getAttribute('data-dd-wa-exp') !== '1') html.setAttribute('data-dd-wa-exp', '1');
+    else if (!exp && html.hasAttribute('data-dd-wa-exp')) html.removeAttribute('data-dd-wa-exp');
+  }
+  // rótulo do botão de enviar sem «CTRL +», já que o Enter envia (só ≥ 768 px, onde o Enter envia)
+  function marcarEnviar(){
+    var bs = document.querySelectorAll('.reply-box button[type="submit"]'), desk = enterLigado();
+    for (var i = 0; i < bs.length; i++) {
+      var b = bs[i], t = String(b.textContent || '').trim(), novo = desk && /\([^)]*↵[^)]*\)\s*$/.test(t) ? t.replace(/\s*\([^)]*↵[^)]*\)\s*$/, '') + ' (↵)' : null;
+      if (novo) { if (b.getAttribute('data-dd-enviar') !== novo) b.setAttribute('data-dd-enviar', novo); }
+      else if (b.hasAttribute('data-dd-enviar')) b.removeAttribute('data-dd-enviar');
+    }
+  }
+  function limparMarcas(){
+    var a = document.querySelectorAll('[data-dd-dia],[data-dd-hora],[data-dd-enviar],[data-dd-m]');
+    for (var i = 0; i < a.length; i++) { a[i].removeAttribute('data-dd-dia'); a[i].removeAttribute('data-dd-hora'); a[i].removeAttribute('data-dd-enviar'); a[i].removeAttribute('data-dd-m'); }
+    assinatura = null;
+    if (botao) botao.hidden = true;
+  }
+
+  // ── botão «ir para o fim» com contador de mensagens novas (um nó no <body>, fora da árvore do Vue) ─────────────────────────────
+  function ultimoId(chat){ var m = 0; if (chat && chat.messages) chat.messages.forEach(function(x){ if (typeof x.id === 'number' && x.id > m) m = x.id; }); return m; }
+  function criarBotao(){
+    var b = document.createElement('button'); b.type = 'button'; b.hidden = true;
+    b.setAttribute('data-dd-wa-fim', '1'); b.setAttribute('aria-label', 'Ir para o fim da conversa');
+    b.appendChild(document.createElement('span'));
+    b.addEventListener('click', function(){ var p = document.querySelector('.conversation-panel'); if (p) p.scrollTo({ top: p.scrollHeight, behavior: 'smooth' }); });
+    document.body.appendChild(b); return b;
+  }
+  function atualizarFim(){
+    if (document.hidden) return; // aba escondida: nada a desenhar
+    var p = document.querySelector('.conversation-panel');
+    if (!p) { if (botao) botao.hidden = true; return; }
+    if (!botao) botao = criarBotao();
+    var chat = conversa(), cid = chat ? chat.id : null, longe = p.scrollHeight - p.scrollTop - p.clientHeight, r = p.getBoundingClientRect();
+    if (cid !== conversaVista) { conversaVista = cid; vistoAte = ultimoId(chat); }
+    if (longe <= 40) vistoAte = ultimoId(chat);
+    var novas = 0; if (chat && chat.messages) chat.messages.forEach(function(m){ if (typeof m.id === 'number' && m.id > vistoAte && m.message_type === 0) novas++; });
+    botao.firstChild.textContent = novas > 0 ? (novas > 99 ? '99+' : String(novas)) : '';
+    botao.style.left = Math.round(r.right - 56) + 'px'; botao.style.top = Math.round(r.bottom - 56) + 'px';
+    botao.hidden = longe <= 240;
+  }
+
+  // ── atalhos (só computador): Esc fecha a gaveta; Ctrl+Alt+P alterna a gaveta; Enter envia pelo botão «Enviar» do Chatwoot (com o modo ligado, ≥ 768 px) ──
+  function enviarComEnter(e){
+    var t = e.target, ed = t && t.closest && t.closest('.ProseMirror'), caixa = ed && ed.closest('.reply-box');
+    if (!caixa) return;
+    // lista aberta (respostas prontas, menção, emoji): o Enter é dela. Essas listas são role=listbox e visíveis
+    var ls = document.querySelectorAll('[role="listbox"]');
+    for (var i = 0; i < ls.length; i++) if (ls[i].getClientRects && ls[i].getClientRects().length > 0) return;
+    var enviar = caixa.querySelector('button[type="submit"]');
+    if (!enviar) return; // sem botão «Enviar» (ex.: Copiloto aberto): o Enter segue para o Chatwoot, nada é engolido
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (!enviar.disabled) enviar.click();
+  }
+  // Esc é de quem estiver aberto por cima (lista, menu, janela): só fecha a gaveta se não houver nada mais aberto e visível fora dela
+  function algoAberto(){
+    var q = document.querySelectorAll('[role="listbox"],[role="dialog"],[role="menu"],[aria-modal="true"],dialog[open]');
+    for (var i = 0; i < q.length; i++) {
+      var el = q[i]; if (!el.getClientRects || el.getClientRects().length === 0) continue;
+      if (el.closest && el.closest('.conversation-details-wrap~div')) continue; // a própria gaveta não conta
+      return true;
+    }
+    return false;
+  }
+  function teclado(e){
+    try {
+      if (!ligado() || e.isComposing || e.keyCode === 229) return; // 229 = tecla do IME (teclado de celular/asiático): o Enter é dele
+      var k = e.key;
+      if (k === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (enterLigado()) enviarComEnter(e);
+      } else if (k === 'Escape') { if (gavetaAberta() && !algoAberto()) gaveta(false); }
+      else if (e.ctrlKey && e.altKey && !e.shiftKey && (e.code === 'KeyP' || k === 'p' || k === 'P')) { e.preventDefault(); gaveta(!gavetaAberta()); }
+    } catch (x) {}
+  }
+
+  function passar(){
+    escolhaDaUrl();
+    var on = ligado(), html = document.documentElement;
+    if (on) {
+      garantirEstilo();
+      if (html.getAttribute(ATRIBUTO) !== '1') html.setAttribute(ATRIBUTO, '1');
+      if (!estava) fechou = false;
+      fecharGaveta();
+      try { marcarLayout(); } catch (e) {}
+      try { marcarMensagens(); } catch (e) {}
+      try { marcarEnviar(); } catch (e) {}
+      try { atualizarFim(); } catch (e) {}
+    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} }
+    estava = on;
+  }
+  try {
+    document.addEventListener('keydown', teclado, true);
+    document.addEventListener('scroll', function(e){ var a = e.target; if (ligado() && a && a.classList && a.classList.contains('conversation-panel')) { try { atualizarFim(); } catch (x) {} } }, { capture: true, passive: true });
+  } catch (e) {}
+  // uma checagem barata por segundo (endereço, um atributo e as marcas das mensagens): nada de observar o DOM inteiro do Chatwoot
+  setInterval(passar, 1000);
+  passar();
+})();`;
+
+/** O JavaScript do modo WhatsApp, pronto para ir no `menu.js`; VAZIO sem `CHATWOOT_MODO_WHATSAPP_CONTAS` (o menu.js então não muda um byte). */
+export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env): string {
+  const contas = modoWhatsappContas(env);
+  if (contas.length === 0) return '';
+  // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
+  const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP));
+}
