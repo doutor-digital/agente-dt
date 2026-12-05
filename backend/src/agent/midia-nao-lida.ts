@@ -110,7 +110,7 @@ export function liteAudioSemLeitura(a: {
 }
 
 /** A fala do paciente sem as marcas do sistema, os avisos do Lite e as instruções internas. O que sobra é o que ELE escreveu. */
-function oQueEleEscreveu(entrada: string): string {
+export function oQueEleEscreveu(entrada: string): string {
   return entrada
     .replace(/Você recebeu uma mensagem de mídia[^\n]*/gi, ' ')
     .replace(/'messageContextInfo' is not yet supported[^\n]*/gi, ' ')

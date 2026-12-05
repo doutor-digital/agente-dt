@@ -105,6 +105,10 @@ import { retomarVigiasDoRegistro } from './lib/chatwoot-ia.js';
 import { startChatwootDuplicadosWorker, stopChatwootDuplicadosWorker } from './lib/chatwoot-duplicados.js';
 import { startChatwootCapiWorker, stopChatwootCapiWorker } from './lib/chatwoot-capi.js';
 import { origemDaExtensaoPermitida } from './lib/extensao-origem.js';
+import { instalarGuardaDeRede } from './simulacao/guarda-de-rede.js';
+
+// Simulador da clínica: dentro de uma simulação nenhuma chamada de rede que ESCREVE sai do processo (fora dela a guarda é transparente).
+instalarGuardaDeRede();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

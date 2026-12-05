@@ -44,6 +44,7 @@ import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { registrarSimulacao, type Simulacao } from './so-no-papel.js';
+import { emSimulacao } from '../simulacao/contexto.js';
 
 export const AUTOMACAO_CACHE_AGENDA = 'cache-agenda';
 export const VALIDADE_PADRAO_MIN = 10;
@@ -457,7 +458,8 @@ export function medidorDoCache(unit: UnidadeDoCache, ctx: { leadId?: number; tur
       if (acerto && acerto.leitura.dia === dia && acerto.fresco === undefined) acerto.fresco = fresco;
     },
     guardar(dia: string, d: DiaConsultado, verificado: boolean, consultadoEm: Date): Promise<boolean> {
-      if (modo === 'desligado') return Promise.resolve(false);
+      // Simulador da clínica: o teste não guarda dia no cache compartilhado da unidade (a busca dele não sonda, nem é de paciente)
+      if (modo === 'desligado' || emSimulacao()) return Promise.resolve(false);
       return guardarNoCache(unit, dia, ctx.turno, d, verificado, consultadoEm);
     },
     /** O que vai no payload do rastro do dia. */

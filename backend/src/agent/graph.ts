@@ -1,4 +1,6 @@
 import { AIMessage, type BaseMessage, HumanMessage, RemoveMessage, SystemMessage } from '@langchain/core/messages';
+import type { OpcoesDoGrafo } from '../simulacao/ambiente.js';
+import { emSimulacao } from '../simulacao/contexto.js';
 import { semBlocoOficial } from '../lib/conversa-oficial.js';
 import { END, START, StateGraph, type NodeError } from '@langchain/langgraph';
 import type { DynamicStructuredTool } from '@langchain/core/tools';
@@ -117,7 +119,7 @@ import {
   CadeiaEsgotadaError,
 } from './cadeia-reserva.js';
 import { conferirTeto, marcarAvisado, logarEstouro, type Veredito } from './teto-conversa.js';
-import { conferirTetoMensal, acaoAoEstourar, pausarContaAteProximoMes, type VereditoMensal } from './teto-mensal.js';
+import { conferirTetoMensal, lerTetoMensal, acaoAoEstourar, pausarContaAteProximoMes, type VereditoMensal } from './teto-mensal.js';
 import { avisoRecente, marcarAviso } from '../lib/aviso-dedupe.js';
 import {
   instrucaoDesmarcada,
@@ -154,6 +156,7 @@ import {
 } from './llm-policy.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { guardarStatusDoPrompt } from '../lib/revisora-de-saida-contexto.js';
+import { avisoDeIdiomaDoTurno } from './idioma-do-audio.js';
 import {
   agendamentoDoVinculo,
   blocoDaConsulta,
@@ -634,7 +637,12 @@ export async function buildAgentGraph(
   recorder: TraceRecorder,
   unit: Unit,
   leadIdDaConversa?: number,
+  opcoes: OpcoesDoGrafo = {},
 ) {
+  // Simulador da clínica: o MESMO grafo, com o que toca o mundo trocado (ver simulacao/ambiente.ts). Fora de `rodarNaSimulacao` não monta: sem o
+  // contexto, o Kommo e os avisos seriam os de verdade.
+  const sim = opcoes.simulacao;
+  if (sim && !emSimulacao()) throw new Error('buildAgentGraph com simulação só roda dentro de rodarNaSimulacao');
   const config = await getActiveConfig(unit.id);
 
   const toolConfigByName = new Map(config.tools.map((t) => [t.name, t]));
@@ -658,7 +666,7 @@ export async function buildAgentGraph(
   const evidenciaDoNome = {
     obter: () => [...evidenciaDoNomeDoTurno(mensagensDoTurnoParaNome), ...falasDoPacienteNoPrompt(promptDoTurnoParaNome)],
   };
-  const allTools = kommoClient
+  const construidas = kommoClient
     ? buildTools({
         recorder,
         kommo: kommoClient,
@@ -667,8 +675,10 @@ export async function buildAgentGraph(
         leadFieldRules,
         unit,
         evidenciaDoNome,
+        seco: !!sim,
       })
     : [];
+  const allTools = sim ? sim.simularFerramentas(construidas) : construidas;
 
   const tools = fixarLeadDaConversa(
     allTools.filter((t) => {
@@ -839,7 +849,7 @@ export async function buildAgentGraph(
     // Unidade com chave Pix FIXA (sem sinal, com chave cadastrada e os dois preços): é onde o aceite do Pix grava `pix_antecipado` e carimba o cartão.
     const aceiteDeChaveFixa = !sinalDaUnidade(unit) && !!unit.pixKey?.trim() && !!precosDaConsulta(unit);
     const registrarAceiteDoPix = (origem: 'botao' | 'resposta') => {
-      if (!state.leadId) return;
+      if (!state.leadId || sim) return; // simulação: o aceite é gravado na conversa do cartão, e o cartão de teste não existe no banco
       const leadNum = Number(state.leadId);
       void gravarAceiteDoPix(unit, state.leadId, {
         carimbar: kommoClient ? (q) => carimbarAceiteDoPix({ unit, kommo: kommoClient as never, leadId: leadNum, data: q.data, hora: q.hora }) : undefined,
@@ -863,7 +873,7 @@ export async function buildAgentGraph(
     // não se perder se ele estiver fora. Só vale com o marcador da oferta na conversa e a consulta ainda de pé (lib em pix-depois-de-marcar.ts).
     if (state.leadId && pixDepoisDeMarcar(unit, { semAntecipado: unidadeSemAntecipado(unit), taxaObrigatoria: !!unit.spineBookingRequiresPayment })) {
       const falaDele = falaDoPacienteNoTurno(falas);
-      if (recusouOSinal(falaDele)) void gravarRecusaDoSinal(unit, state.leadId);
+      if (recusouOSinal(falaDele)) { if (!sim) void gravarRecusaDoSinal(unit, state.leadId); }
       // com sinal, "Quero o Pix" é o link (gerar_sinal_pix troca o marcador); com chave Pix fixa, o aceite grava `pix_antecipado`
       else if (aceiteDeChaveFixa && aceitouOPix(falaDele)) registrarAceiteDoPix('botao');
     }
@@ -879,16 +889,19 @@ export async function buildAgentGraph(
     // que acabou de ser marcada precisa ser confirmada pro paciente.
     const ultimaMsg = nonSystemMessages[nonSystemMessages.length - 1];
     const meioDoTurno = ultimaMsg?.getType() === 'tool';
+    // simulação: o teste RESPEITA o teto (estourou, não chama o modelo e devolve o texto do teto), mas só lê — pausar a CONTA e avisar o João é do atendimento
     if (!meioDoTurno) {
-      const mensal = await conferirTetoMensal(unit);
+      const mensal = sim ? await lerTetoMensal(unit) : await conferirTetoMensal(unit);
       if (mensal.nivel === 'estourou' && acaoAoEstourar() === 'pausar') {
         await recorder.step({
           kind: 'ERROR',
           title: `💸 Conta ${mensal.conta} passou do teto do mês (R$ ${mensal.brl.toFixed(0)} de R$ ${mensal.teto}) — conta pausada até o dia 1º, equipe assume`,
           payload: { conta: mensal.conta, mes: mensal.mes, brl: mensal.brl, teto: mensal.teto },
         });
-        registrarPausaPropria(unit, leadIdDaConversa); // o FALLBACK_TETO tem de sair mesmo com a conta pausada
-        void entregarAoHumanoPorTetoMensal(unit, kommoClient, leadIdDaConversa, mensal, recorder);
+        if (!sim) {
+          registrarPausaPropria(unit, leadIdDaConversa); // o FALLBACK_TETO tem de sair mesmo com a conta pausada
+          void entregarAoHumanoPorTetoMensal(unit, kommoClient, leadIdDaConversa, mensal, recorder);
+        }
         const aviso = textoDoTeto(retornoDaEquipe(unit));
         return {
           messages: [new AIMessage(aviso)],
@@ -908,6 +921,8 @@ export async function buildAgentGraph(
     const fatosDoTurno: { valor?: Record<string, unknown> | null } = {};
 
     let systemMessage: SystemMessage;
+    // Áudio nunca muda o idioma (Taubaté, 04/12): quando o turno traz fala transcrita, o aviso vai no bloco DINÂMICO (o prefixo cacheável não muda).
+    const avisoDeIdioma = avisoDeIdiomaDoTurno(state.traceId || recorder.traceId, unit.personaLanguage);
     // O prompt deste turno em texto: a guarda do nome do profissional (lá embaixo) só deixa sair
     // nome que esteja aqui ou no que as ferramentas devolveram agora.
     let promptDoTurno = '';
@@ -927,7 +942,7 @@ export async function buildAgentGraph(
       systemMessage = new SystemMessage({
         content: [
           { type: 'text', text: cacheable, cache_control: { type: 'ephemeral', ttl: '1h' } },
-          ...(dynamic ? [{ type: 'text', text: dynamic }] : []),
+          ...(dynamic || avisoDeIdioma ? [{ type: 'text', text: [dynamic, avisoDeIdioma].filter(Boolean).join('\n\n') }] : []),
         ],
       } as never);
     } else {
@@ -943,9 +958,10 @@ export async function buildAgentGraph(
         agora: agoraDoTurno,
       });
       promptDoTurno = dynamicPrompt;
-      systemMessage = new SystemMessage(dynamicPrompt);
+      systemMessage = new SystemMessage(avisoDeIdioma ? `${dynamicPrompt}\n\n${avisoDeIdioma}` : dynamicPrompt);
     }
     promptDoTurnoParaNome = promptDoTurno;
+    sim?.aoMontarPrompt?.(promptDoTurno);
     paraValidar.prompt = promptDoTurno;
     paraValidar.pular = true;
     // O que o paciente JÁ respondeu (tempo da dor, cidade, rotina): a resposta que pergunta de novo é refeita uma vez, mais abaixo.
@@ -2275,7 +2291,8 @@ export async function buildAgentGraph(
     })
     .addEdge('tools', 'agent');
 
-  const checkpointer = await getCheckpointer();
+  // simulação: a conversa de teste fica na memória do processo, num saver só dela — nunca no Postgres do atendimento
+  const checkpointer = sim ? sim.checkpointer : await getCheckpointer();
   const compiled = workflow.compile({ checkpointer });
 
   return compiled;
