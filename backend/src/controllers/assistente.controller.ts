@@ -12,8 +12,8 @@
  * Desligada por padrão: só vale para as unidades de `CHATWOOT_ASSISTENTE_SLUGS` (lista separada por vírgula, ou `*`).
  */
 import { conversaDaPausaDeRaw, estadoDaPausa, ETIQUETA_PAUSA, pausar, portaDaPausaDoChatwoot, reativar } from '../lib/chatwoot-pausa.js';
-import { motivoDaDecisao, motivoDaDecisaoGravada, porQueASofiaFicaCalada, type SofiaCalada } from '../lib/chatwoot-sofia-responde.js';
-import { avaliacaoMuda, bancoDeAvaliacoes, ehNota, limparTextoDaAvaliacao, ultimaDecisaoDaSofia } from '../lib/sofia-avaliacoes.js';
+import { decisaoQueVale, decisoesQueImportam, porQueASofiaFicaCalada, type SofiaCalada } from '../lib/chatwoot-sofia-responde.js';
+import { avaliacaoMuda, bancoDeAvaliacoes, ehNota, limparTextoDaAvaliacao, decisoesDaSofia, ultimaRespostaEmDaSofia } from '../lib/sofia-avaliacoes.js';
 import type { Request, Response } from 'express';
 import type { Unit } from '@prisma/client';
 import { z } from 'zod';
@@ -480,43 +480,18 @@ async function conversaDaAtendente(req: Request, res: Response, idBruto: unknown
 export const sofiaDoCrmAtiva = (slug: string, env: NodeJS.ProcessEnv = process.env): boolean => estadoDaAutomacao(slug, 'chatwoot-ia', env.CHATWOOT_IA_SLUGS) === 'ligado';
 
 /**
- * O paciente escreveu (mensagem recebida, não privada) DEPOIS de `desde`? Só vê a página mais recente do Chatwoot (20 mensagens): se nela há fala dele mais nova que `desde` → 'sim'; se a página
- * alcança `desde` (ou é a conversa inteira) e não há → 'nao'; se a página é só de mensagens mais novas que `desde` e nenhuma é dele → 'nao-sei' (a fala pode estar mais atrás: a faixa não arrisca).
+ * A Sofia ficou calada por algo que só o Kommo ou a franquia sabem (cartão ativo no Kommo, Kommo fora do ar, teto do dia, tratamento na franquia), e isso ainda vale? Vale até a Sofia
+ * RESPONDER depois (`sofia_mensagem`) ou uma rodada mais nova PASSAR pela consulta ao Kommo (`decisaoQueVale`). O paciente escrever de novo NÃO desfaz: a Sofia consulta o Kommo outra
+ * vez e, com o cartão ainda ativo, cala outra vez — a faixa verde nesse intervalo (1 a 2,5 min) era falsa. Duas consultas ao banco do agente, nenhuma ao Chatwoot nem ao Kommo.
+ * Falha = sem motivo (a faixa não some por causa disto).
  */
-export function pacienteEscreveuDepois(payload: unknown, desde: Date): 'sim' | 'nao' | 'nao-sei' {
-  const lote = (payload as { payload?: unknown } | null)?.payload;
-  if (!Array.isArray(lote)) return 'nao-sei';
-  const corte = desde.getTime();
-  let maisAntiga = Infinity;
-  for (const m of lote as Array<{ message_type?: unknown; private?: unknown; created_at?: unknown }>) {
-    const t = Number(m?.created_at) * 1000;
-    if (!Number.isFinite(t)) continue;
-    if (t < maisAntiga) maisAntiga = t;
-    if (Number(m?.message_type) === 0 && m?.private !== true && t > corte) return 'sim';
-  }
-  if (lote.length < MENSAGENS_POR_PAGINA || maisAntiga <= corte) return 'nao';
-  return 'nao-sei';
-}
-
-/**
- * A Sofia ficou calada na última rodada por algo que só o Kommo ou a franquia sabem (cartão ativo no Kommo, Kommo fora do ar, teto do dia, tratamento na franquia), e o paciente
- * não escreveu desde então? Uma consulta ao banco do agente; só quando há o que conferir vai ao Chatwoot ver as mensagens mais recentes (1 chamada). Nunca chama o Kommo. Falha = sem motivo
- * (a faixa não some por causa disto); se não deu para ver as mensagens, vale a decisão.
- */
-async function calouPelaUltimaDecisao(r: { slug: string; conversa: number; leitura: PortaDeLeitura }): Promise<SofiaCalada | null> {
+async function calouPelaUltimaDecisao(r: { slug: string; conversa: number }): Promise<SofiaCalada | null> {
   try {
     if (!sofiaDoCrmAtiva(r.slug)) return null; // sem Sofia ligada a faixa nem aparece: não gasta a consulta
-    const d = await ultimaDecisaoDaSofia(r.slug, r.conversa);
-    if (!d || !motivoDaDecisao(d)) return null;
-    let veredito: 'sim' | 'nao' | 'nao-sei' = 'nao';
-    try {
-      veredito = pacienteEscreveuDepois(await r.leitura.ultimasMensagens(r.conversa), d.criadoEm);
-    } catch (e) {
-      logger.warn({ err: String(e), conversa: r.conversa }, 'assistente: não consegui ver as mensagens recentes; vale a última decisão');
-    }
-    return veredito === 'nao' ? motivoDaDecisaoGravada(d, null) : null;
+    const [decisoes, respondeuEm] = await Promise.all([decisoesDaSofia(r.slug, r.conversa, decisoesQueImportam()), ultimaRespostaEmDaSofia(r.slug, r.conversa)]);
+    return decisaoQueVale(decisoes, respondeuEm);
   } catch (e) {
-    logger.warn({ err: String(e), conversa: r.conversa }, 'assistente: não consegui ler a última decisão da Sofia');
+    logger.warn({ err: String(e), conversa: r.conversa }, 'assistente: não consegui ler as decisões da Sofia');
     return null;
   }
 }
@@ -531,7 +506,7 @@ export async function assistentePausaEstadoHandler(req: Request, res: Response):
     const c = conversaDaPausaDeRaw(r.bruta);
     // a Sofia responderia este paciente AGORA? As mesmas peças da produção (chatwoot-sofia-responde.ts); a faixa verde só vale com `calada: null`
     const unit = await prisma.unit.findUnique({ where: { slug: r.slug } });
-    // 1º as regras vivas (as mesmas funções da Sofia); se nenhuma cala, a última decisão gravada (Kommo, franquia, teto) que o paciente ainda não «superou» escrevendo
+    // 1º as regras vivas (as mesmas funções da Sofia); se nenhuma cala, a decisão gravada (Kommo, franquia, teto) que ainda vale: a Sofia não respondeu nem passou pelo Kommo depois dela
     const calada = porQueASofiaFicaCalada(unit, r.lida) ?? (await calouPelaUltimaDecisao(r));
     res.json({ ...estadoDaPausa(c), resolvida: c.status === 'resolved', gestora: gestoraDaConta(r.a), sofia: sofiaDoCrmAtiva(r.slug), calada });
   } catch (e) {

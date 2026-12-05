@@ -1,6 +1,6 @@
 /**
  * Faixa da conversa no CRM (rotas `GET/POST /api/public/assistente/pausa`): o GET diz se a Sofia responderia este paciente AGORA (`calada`), lendo a
- * conversa UMA vez; o POST recusa `pausar` com 409 quando a Sofia está desligada (`reativar` segue livre); e, se a escrita foi feita mas a releitura
+ * conversa UMA vez (as decisões gravadas da Sofia vêm do banco do agente, nunca do Chatwoot nem do Kommo); o POST recusa `pausar` com 409 quando a Sofia está desligada (`reativar` segue livre); e, se a escrita foi feita mas a releitura
  * falhou, a resposta diz `feito: true` (a tela escreve «pode ter pausado», não «não consegui»).
  */
 import { test } from 'node:test';
@@ -57,19 +57,22 @@ const { prisma } = await import('../lib/prisma.js');
 const { _semearParaTeste, _esquecerOBancoParaTeste } = await import('../lib/automacoes-estado.js');
 
 const unitOriginal = (prisma as any).unit.findUnique;
-const eventoOriginal = (prisma as any).sofiaEvento.findFirst;
-let decisao: { nome: string | null; detalhe: string | null; criadoEm: Date } | null = null;
+const eventoOriginal = (prisma as any).sofiaEvento.findMany;
+const mensagemOriginal = (prisma as any).sofiaMensagem.findFirst;
+type Decisao = { nome: string | null; detalhe: string | null; criadoEm: Date };
+let decisoes: Decisao[] = [];
+let respondeuEm: Date | null = null; // a última resposta da Sofia na conversa (sofia_mensagem)
 let falharDecisao = false;
 let consultasDeDecisao = 0;
 const SLUG = 'doutor-hernia-parauapebas';
 const LOGIN = { 'x-cw-token': 'bom', 'x-cw-client': 'c', 'x-cw-uid': 'ana@dd.com' };
 const unidade = (o: Record<string, unknown> = {}) => ({ slug: SLUG, businessHoursEnabled: false, businessHoursTimezone: 'America/Sao_Paulo', businessHoursDays: [], businessHoursStart: 9, businessHoursEnd: 18, businessHoursByDay: null, businessHoursExpediente: null, iaTodosAte: null, pausaDesde: null, pausaAte: null, ...o });
 
-function conversa(o: { labels?: string[]; attrs?: Record<string, unknown>; telefone?: string | null; grupo?: boolean } = {}) {
+function conversa(o: { labels?: string[]; attrs?: Record<string, unknown>; telefone?: string | null; grupo?: boolean; status?: string } = {}) {
   return {
     id: 31,
     inbox_id: 2,
-    status: 'open',
+    status: o.status ?? 'open',
     labels: o.labels ?? [],
     custom_attributes: o.attrs ?? {},
     additional_attributes: o.grupo ? { type: 'group' } : {},
@@ -93,19 +96,22 @@ function preparar(c: Record<string, unknown>, u: Record<string, unknown> | null 
   cw.mensagens = [];
   cw.leiturasDeMensagens = 0;
   cw.falharMensagens = false;
-  decisao = null;
+  decisoes = [];
+  respondeuEm = null;
   falharDecisao = false;
   consultasDeDecisao = 0;
-  (prisma as any).sofiaEvento.findFirst = async () => {
+  (prisma as any).sofiaEvento.findMany = async () => {
     consultasDeDecisao++;
     if (falharDecisao) throw new Error('banco fora');
-    return decisao;
+    return decisoes;
   };
+  (prisma as any).sofiaMensagem.findFirst = async () => (respondeuEm ? { criadoEm: respondeuEm } : null);
   _semearParaTeste([{ slug: SLUG, automacao: 'chatwoot-ia', estado: sofia }]);
 }
 const terminar = () => {
   (prisma as any).unit.findUnique = unitOriginal;
-  (prisma as any).sofiaEvento.findFirst = eventoOriginal;
+  (prisma as any).sofiaEvento.findMany = eventoOriginal;
+  (prisma as any).sofiaMensagem.findFirst = mensagemOriginal;
   _esquecerOBancoParaTeste();
 };
 
@@ -260,7 +266,7 @@ test('POST: a etiqueta entrou e a atribuição falhou (pela metade) → 502 com 
   }
 });
 
-// ── a última decisão gravada (o que só o Kommo e a franquia sabem) ─────────────────────────────────────────────────────────────────────
+// ── as decisões gravadas (o que só o Kommo e a franquia sabem) ─────────────────────────────────────────────────────────────────────
 const AGORA_S = Math.floor(Date.now() / 1000);
 const decidiuHa = (min: number) => new Date(Date.now() - min * 60_000);
 const fala = (tipo: number, minAtras: number, privada = false) => ({ id: Math.round(Math.random() * 1e9), message_type: tipo, private: privada, created_at: AGORA_S - minAtras * 60 });
@@ -271,9 +277,9 @@ for (const [nome, d, motivo] of [
   ['teto de respostas do dia', { nome: 'teto', detalhe: null }, 'teto'],
   ['paciente da franquia com tratamento ativo', { nome: 'calada', detalhe: 'paciente da franquia (idClient 1) com tratamento ativo' }, 'franquia'],
 ] as const) {
-  test(`GET: última decisão = ${nome} e o paciente não escreveu depois → calada.motivo = ${motivo}`, async () => {
+  test(`GET: decisão = ${nome}, sem resposta da Sofia depois → calada.motivo = ${motivo}`, async () => {
     preparar(conversa());
-    decisao = { ...d, criadoEm: decidiuHa(60) };
+    decisoes = [{ ...d, criadoEm: decidiuHa(60) }];
     cw.mensagens = [fala(0, 120), fala(1, 59)]; // o paciente falou ANTES da decisão
     try {
       const r = resp();
@@ -281,17 +287,64 @@ for (const [nome, d, motivo] of [
       assert.equal(r.codigo, 200);
       assert.equal(r.corpo.calada?.motivo, motivo);
       assert.equal(typeof r.corpo.calada.desde, 'string');
-      assert.equal(cw.leiturasDeMensagens, 1, 'uma chamada ao Chatwoot, só porque havia o que conferir');
+      assert.equal(cw.leiturasDeMensagens, 0, 'a faixa não lê as mensagens do Chatwoot: a decisão vale até a Sofia responder ou passar pelo Kommo');
     } finally {
       terminar();
     }
   });
 }
 
-test('GET: decisão ANTIGA, anterior à última mensagem do paciente, não conta (a Sofia decide de novo com a mensagem nova) → verde', async () => {
+test('GET: paciente do Kommo ESCREVE DE NOVO depois da decisão → a faixa segue cinza (a Sofia vai consultar o Kommo e calar outra vez; verde aqui deixava o paciente sem resposta)', async () => {
   preparar(conversa());
-  decisao = { nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(600) };
-  cw.mensagens = [fala(0, 700), fala(1, 650), fala(0, 5)]; // o paciente voltou a escrever há 5 min
+  decisoes = [{ nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(600) }];
+  cw.mensagens = [fala(0, 700), fala(1, 650), fala(0, 1)]; // o paciente voltou a escrever há 1 min: a Sofia só roda 60 s depois da última fala
+  try {
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.corpo.calada?.motivo, 'kommo');
+    assert.equal(cw.leiturasDeMensagens, 0);
+  } finally {
+    terminar();
+  }
+});
+
+test('GET: Kommo → pausa à mão → conversa resolvida → «Devolver para a Sofia»: segue cinza (a decisão «calada: ia-pausada» e o «equipe-respondeu» não escondem a do Kommo)', async () => {
+  const decisoesDaConversa: Decisao[] = [
+    { nome: 'equipe-respondeu', detalhe: null, criadoEm: decidiuHa(30) },
+    { nome: 'calada', detalhe: 'ia-pausada', criadoEm: decidiuHa(90) },
+    { nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(180) },
+  ];
+  // pausada à mão e resolvida: a faixa é a laranja, e o cartão do Kommo aparece como o motivo de baixo
+  preparar(conversa({ labels: ['ia-pausada'], attrs: { ia_pausada_por: 'Maria' }, status: 'resolved' }));
+  decisoes = decisoesDaConversa;
+  try {
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.corpo.pausada, true);
+    assert.equal(r.corpo.resolvida, true);
+    assert.equal(r.corpo.calada?.motivo, 'kommo');
+  } finally {
+    terminar();
+  }
+  // depois de «Devolver para a Sofia» (a etiqueta sai): era aqui que a faixa virava verde
+  preparar(conversa({ status: 'resolved' }));
+  decisoes = decisoesDaConversa;
+  try {
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.corpo.pausada, false);
+    assert.equal(r.corpo.resolvida, true);
+    assert.equal(r.corpo.calada?.motivo, 'kommo');
+    assert.equal(r.corpo.calada.desde, decisoesDaConversa[2]!.criadoEm.toISOString());
+  } finally {
+    terminar();
+  }
+});
+
+test('GET: a Sofia RESPONDEU depois da decisão do Kommo (sofia_mensagem) → verde; respondeu antes → ainda cinza', async () => {
+  preparar(conversa());
+  decisoes = [{ nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(600) }];
+  respondeuEm = decidiuHa(60); // o cartão fechou e a Sofia voltou a atender
   try {
     const r = resp();
     await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
@@ -299,11 +352,54 @@ test('GET: decisão ANTIGA, anterior à última mensagem do paciente, não conta
   } finally {
     terminar();
   }
+  preparar(conversa());
+  decisoes = [{ nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(60) }];
+  respondeuEm = decidiuHa(600);
+  try {
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.corpo.calada?.motivo, 'kommo');
+  } finally {
+    terminar();
+  }
 });
 
-test('GET: mensagem privada ou da equipe depois da decisão NÃO desfaz a decisão (só fala do paciente conta)', async () => {
+test('GET: uma rodada mais nova PASSOU pelo Kommo (mudou) → verde; o teto de ontem não vale, o de hoje vale', async () => {
   preparar(conversa());
-  decisao = { nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(60) };
+  decisoes = [
+    { nome: 'mudou', detalhe: null, criadoEm: decidiuHa(10) },
+    { nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(60) },
+  ];
+  try {
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.corpo.calada, null);
+  } finally {
+    terminar();
+  }
+  preparar(conversa());
+  decisoes = [{ nome: 'teto', detalhe: null, criadoEm: decidiuHa(30 * 60) }]; // 30 h atrás: sempre de outro dia
+  try {
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.corpo.calada, null, 'o contador do teto zera à meia-noite');
+  } finally {
+    terminar();
+  }
+  preparar(conversa());
+  decisoes = [{ nome: 'teto', detalhe: null, criadoEm: new Date() }];
+  try {
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.corpo.calada?.motivo, 'teto');
+  } finally {
+    terminar();
+  }
+});
+
+test('GET: mensagens (privada, da equipe ou do paciente) depois da decisão NÃO a desfazem: só a Sofia responder ou passar pelo Kommo', async () => {
+  preparar(conversa());
+  decisoes = [{ nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(60) }];
   cw.mensagens = [fala(0, 120), fala(1, 30), fala(0, 20, true), fala(2, 10)];
   try {
     const r = resp();
@@ -323,7 +419,7 @@ for (const [nome, d] of [
 ] as const) {
   test(`GET: última decisão = ${nome} → não vira cinza (e nem vai ao Chatwoot ver mensagens)`, async () => {
     preparar(conversa());
-    decisao = { ...d, criadoEm: decidiuHa(60) };
+    decisoes = [{ ...d, criadoEm: decidiuHa(60) }];
     try {
       const r = resp();
       await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
@@ -349,7 +445,7 @@ test('GET: sem decisão gravada → verde, sem chamada a mensagens', async () =>
 
 test('GET: as regras vivas ganham da decisão gravada (em tratamento + decisão do Kommo → «em tratamento»)', async () => {
   preparar(conversa({ attrs: { funil: 'Tratamento' } }));
-  decisao = { nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(60) };
+  decisoes = [{ nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(60) }];
   try {
     const r = resp();
     await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
@@ -360,9 +456,9 @@ test('GET: as regras vivas ganham da decisão gravada (em tratamento + decisão 
   }
 });
 
-test('GET: o Chatwoot não deu as mensagens → vale a última decisão; o banco falhou → sem motivo, e a faixa não cai (200)', async () => {
+test('GET: o Chatwoot não deu as mensagens (a faixa nem as lê) → vale a decisão; o banco falhou → sem motivo, e a faixa não cai (200)', async () => {
   preparar(conversa());
-  decisao = { nome: 'kommo-indisponivel', detalhe: null, criadoEm: decidiuHa(60) };
+  decisoes = [{ nome: 'kommo-indisponivel', detalhe: null, criadoEm: decidiuHa(60) }];
   cw.falharMensagens = true;
   try {
     const r = resp();
@@ -386,7 +482,7 @@ test('GET: o Chatwoot não deu as mensagens → vale a última decisão; o banco
 
 test('GET: decisão do Kommo + pausada à mão → vem os dois (cinza com «Devolver»)', async () => {
   preparar(conversa({ labels: ['ia-pausada'], attrs: { ia_pausada_por: 'Maria' } }));
-  decisao = { nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(60) };
+  decisoes = [{ nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(60) }];
   try {
     const r = resp();
     await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
@@ -397,14 +493,14 @@ test('GET: decisão do Kommo + pausada à mão → vem os dois (cinza com «Devo
   }
 });
 
-test('GET: 20 mensagens mais novas que a decisão e nenhuma é do paciente → não dá para saber se ele escreveu antes: NÃO fica cinza (nem verde falso por decisão velha)', async () => {
+test('GET: decisão velha e só Sofia/equipe/régua escrevendo desde então (nada da Sofia em sofia_mensagem) → segue cinza: o que a derruba é a Sofia responder', async () => {
   preparar(conversa());
-  decisao = { nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(600) };
+  decisoes = [{ nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(600) }];
   cw.mensagens = Array.from({ length: 20 }, (_, i) => fala(1, 500 - i * 10)); // só Sofia/equipe/régua desde a decisão
   try {
     const r = resp();
     await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
-    assert.equal(r.corpo.calada, null);
+    assert.equal(r.corpo.calada?.motivo, 'kommo');
   } finally {
     terminar();
   }
@@ -412,7 +508,7 @@ test('GET: 20 mensagens mais novas que a decisão e nenhuma é do paciente → n
 
 test('GET: conversa curta (menos de 20 mensagens, a página é a conversa inteira) sem fala nova do paciente → a decisão vale', async () => {
   preparar(conversa());
-  decisao = { nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(60) };
+  decisoes = [{ nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(60) }];
   cw.mensagens = [fala(1, 30), fala(1, 20)]; // o paciente só falou antes (fora da página? não: a página tem 2 < 20, é tudo)
   try {
     const r = resp();
@@ -425,7 +521,7 @@ test('GET: conversa curta (menos de 20 mensagens, a página é a conversa inteir
 
 test('GET: com a Sofia DESLIGADA na clínica não consulta a última decisão (a faixa nem aparece)', async () => {
   preparar(conversa(), unidade(), 'desligado');
-  decisao = { nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(60) };
+  decisoes = [{ nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: decidiuHa(60) }];
   try {
     const r = resp();
     await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));

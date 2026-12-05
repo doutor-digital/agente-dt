@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 import type { ConversaLida } from './chatwoot-porta.js';
 import type { ResultadoDaSofia } from './chatwoot-sofia.js';
-import { motivoDaDecisao, motivoDaDecisaoGravada, porQueASofiaFicaCalada } from './chatwoot-sofia-responde.js';
+import { decisaoQueVale, decisoesQueImportam, diaDoTetoDaSofia, motivoDaDecisao, porQueASofiaFicaCalada, type DecisaoGravada } from './chatwoot-sofia-responde.js';
 import { novaMemoriaDaIa, rodarSofia, type PortasDaIa } from './chatwoot-ia.js';
 
 const EXPEDIENTE = { mon: { start: '06:30', end: '18:00' }, tue: { start: '06:30', end: '18:00' }, wed: { start: '06:30', end: '18:00' }, thu: { start: '06:30', end: '18:00' }, fri: { start: '06:30', end: '18:00' } };
@@ -109,16 +109,21 @@ test('o que a função recebe não é alterado (a conversa lida segue com a etiq
   assert.deepEqual(c.etiquetas, ['ia-pausada', 'quente']);
 });
 
-// ── a última decisão gravada: o que só o Kommo e a franquia sabem ──────────────────────────────────────────────────────────────────────
+// ── as decisões gravadas: o que só o Kommo e a franquia sabem ──────────────────────────────────────────────────────────────────────────
 const DECIDIU = new Date('2026-11-19T13:42:37.915Z');
-test('decisão gravada: cada desfecho que cala por algo que só o Kommo/franquia sabe', () => {
+const AGORA = new Date('2026-11-19T18:00:00.000Z'); // mesmo dia (UTC−3) da decisão
+const minutosDepois = (min: number) => new Date(DECIDIU.getTime() + min * 60_000);
+const dec = (nome: string | null, detalhe: string | null = null, criadoEm: Date = DECIDIU): DecisaoGravada => ({ nome, detalhe, criadoEm });
+const KOMMO = dec('cartao-no-kommo', 'lead 1 no Kommo');
+
+test('decisão gravada: cada desfecho que cala por algo que só o Kommo/franquia sabem', () => {
   for (const [nome, detalhe, motivo] of [
     ['cartao-no-kommo', 'lead 10950822 no Kommo', 'kommo'],
     ['kommo-indisponivel', null, 'kommo-indisponivel'],
     ['teto', null, 'teto'],
     ['calada', 'paciente da franquia (idClient 373216) com tratamento ativo', 'franquia'],
   ] as const) {
-    const r = motivoDaDecisaoGravada({ nome, detalhe, criadoEm: DECIDIU }, null);
+    const r = decisaoQueVale([dec(nome, detalhe)], null, AGORA);
     assert.equal(r?.motivo, motivo, nome);
     assert.equal(r?.desde, DECIDIU.toISOString());
     assert.equal(r?.ate, null);
@@ -128,14 +133,91 @@ test('decisão gravada: cada desfecho que cala por algo que só o Kommo/franquia
 test('decisão gravada: passageira ou já calculada ao vivo não cala', () => {
   for (const [nome, detalhe] of [['equipe-respondeu', null], ['mudou', null], ['falhou', null], ['sem-texto', null], ['nota', null], ['enviada', null], ['calada', 'em-tratamento'], ['calada', 'ia-pausada'], ['calada', 'grupo'], ['calada', 'interno'], ['calada', 'esperando-humano'], ['calada', null], [null, null]] as const) {
     assert.equal(motivoDaDecisao({ nome, detalhe }), null, `${nome}/${detalhe}`);
-    assert.equal(motivoDaDecisaoGravada({ nome, detalhe, criadoEm: DECIDIU }, null), null);
+    assert.equal(decisaoQueVale([dec(nome, detalhe)], null, AGORA), null);
   }
-  assert.equal(motivoDaDecisaoGravada(null, null), null);
+  assert.equal(decisaoQueVale([], null, AGORA), null);
 });
 
-test('decisão gravada: se o paciente escreveu DEPOIS dela, a decisão velha não conta; se escreveu antes (ou na mesma hora), conta', () => {
-  const d = { nome: 'cartao-no-kommo', detalhe: 'lead 1 no Kommo', criadoEm: DECIDIU };
-  assert.equal(motivoDaDecisaoGravada(d, new Date(DECIDIU.getTime() + 1000)), null);
-  assert.equal(motivoDaDecisaoGravada(d, new Date(DECIDIU.getTime() - 60_000))?.motivo, 'kommo');
-  assert.equal(motivoDaDecisaoGravada(d, new Date(DECIDIU.getTime()))?.motivo, 'kommo');
+test('decisão do Kommo: o paciente escrever de novo NÃO a desfaz (a função nem recebe a hora da fala dele): vale por horas e por dias, até a Sofia responder', () => {
+  assert.equal(decisaoQueVale([KOMMO], null, minutosDepois(1))?.motivo, 'kommo');
+  assert.equal(decisaoQueVale([KOMMO], null, minutosDepois(600))?.motivo, 'kommo');
+  assert.equal(decisaoQueVale([dec('kommo-indisponivel')], null, minutosDepois(3 * 24 * 60))?.motivo, 'kommo-indisponivel');
+});
+
+test('decisão do Kommo: cai quando a Sofia RESPONDEU depois dela (pela sofia_mensagem); resposta anterior não derruba', () => {
+  assert.equal(decisaoQueVale([KOMMO], minutosDepois(2), AGORA), null);
+  assert.equal(decisaoQueVale([KOMMO], DECIDIU, AGORA), null, 'na mesma hora: a resposta cai por cima');
+  assert.equal(decisaoQueVale([KOMMO], minutosDepois(-60), AGORA)?.motivo, 'kommo', 'ela respondeu ANTES da decisão: a decisão é a mais nova');
+});
+
+test('decisão do Kommo: cai quando uma rodada mais nova PASSOU pela consulta ao Kommo (mudou, sem-texto, preço segurado, horário divergente, seco)', () => {
+  for (const nome of ['mudou', 'sem-texto', 'preco-segurado', 'horario-divergente', 'nota']) {
+    assert.equal(decisaoQueVale([dec(nome, null, minutosDepois(5)), KOMMO], null, AGORA), null, nome);
+  }
+  // …e uma rodada que passou ANTES da decisão do Kommo não a derruba
+  assert.equal(decisaoQueVale([KOMMO, dec('mudou', null, minutosDepois(-5))], null, AGORA)?.motivo, 'kommo');
+});
+
+test('decisão do Kommo: decisões que não olham o Kommo não a escondem (calada por regra viva, equipe-respondeu, unidade-pausada, fora-do-horario, falhou, pausa da conversa)', () => {
+  const porCima = [
+    dec('calada', 'ia-pausada', minutosDepois(1)),
+    dec('equipe-respondeu', null, minutosDepois(2)),
+    dec('unidade-pausada', null, minutosDepois(3)),
+    dec('fora-do-horario', 'fora do horário da IA', minutosDepois(4)),
+    dec('falhou', null, minutosDepois(5)),
+    dec('calada', 'em-tratamento', minutosDepois(6)),
+    dec('calada', 'esperando-humano', minutosDepois(7)),
+    dec('sem-telefone', null, minutosDepois(8)),
+    dec('pausada-pela-unidade', 'pausa da clínica', minutosDepois(9)),
+  ];
+  const r = decisaoQueVale([...porCima, KOMMO], null, AGORA);
+  assert.equal(r?.motivo, 'kommo');
+  assert.equal(r?.desde, DECIDIU.toISOString());
+  // a ordem em que chegam não importa: a função ordena
+  assert.equal(decisaoQueVale([KOMMO, ...porCima], null, AGORA)?.motivo, 'kommo');
+});
+
+test('decisão do Kommo: a mais nova entre as que calam é a que vale (kommo-indisponivel depois de cartao-no-kommo)', () => {
+  assert.equal(decisaoQueVale([KOMMO, dec('kommo-indisponivel', null, minutosDepois(10))], null, AGORA)?.motivo, 'kommo-indisponivel');
+});
+
+test('teto: só vale no MESMO dia (UTC−3); teto de ontem é ignorado e a decisão do Kommo anterior volta a valer', () => {
+  const tetoDeHoje = dec('teto', null, minutosDepois(10));
+  assert.equal(decisaoQueVale([tetoDeHoje], null, AGORA)?.motivo, 'teto');
+  const ontem = new Date(AGORA.getTime() + 24 * 3600_000);
+  assert.equal(decisaoQueVale([tetoDeHoje], null, ontem), null, 'no dia seguinte o contador zerou');
+  assert.equal(decisaoQueVale([tetoDeHoje, KOMMO], null, ontem)?.motivo, 'kommo', 'o teto velho não esconde a decisão do Kommo');
+  // a virada do dia é a de UTC−3, a mesma da chave do contador na rodada (PortasDaIa.hoje)
+  assert.equal(diaDoTetoDaSofia(new Date('2026-11-20T02:59:59.000Z')), '2026-11-19');
+  assert.equal(diaDoTetoDaSofia(new Date('2026-11-20T03:00:00.000Z')), '2026-11-20');
+  assert.equal(decisaoQueVale([dec('teto', null, new Date('2026-11-20T02:59:00.000Z'))], null, new Date('2026-11-20T03:01:00.000Z')), null, 'teto de 23:59 não vale à 00:01');
+});
+
+test('o recorte do banco (decisoesQueImportam) traz só o que decide: Kommo/franquia/teto de HOJE e as rodadas que passaram pelo Kommo — e deixa de fora o resto, que enche a página', () => {
+  // um avaliador mínimo do `where` do Prisma (igualdade, in, notIn, gte; `notIn` com valor nulo não casa, como no SQL)
+  const casa = (linha: DecisaoGravada, onde: ReturnType<typeof decisoesQueImportam>): boolean =>
+    onde.OR.some((c) => {
+      const campos = c as { nome?: string | { in: string[] }; detalhe?: { notIn: string[] }; criadoEm?: { gte: Date } };
+      if (typeof campos.nome === 'string' ? linha.nome !== campos.nome : !campos.nome!.in.includes(linha.nome ?? '')) return false;
+      if (campos.detalhe && (linha.detalhe === null || campos.detalhe.notIn.includes(linha.detalhe))) return false;
+      if (campos.criadoEm && linha.criadoEm.getTime() < campos.criadoEm.gte.getTime()) return false;
+      return true;
+    });
+  const agora = new Date('2026-11-19T18:00:00.000Z'); // 15:00 em UTC−3
+  const onde = decisoesQueImportam(agora);
+  const dentro: DecisaoGravada[] = [
+    dec('cartao-no-kommo', 'lead 1 no Kommo'), dec('kommo-indisponivel'), dec('mudou'), dec('sem-texto'), dec('nota'), dec('horario-divergente'), dec('preco-segurado'),
+    dec('calada', 'paciente da franquia (idClient 1) com tratamento ativo'),
+    dec('teto', null, new Date('2026-11-19T03:00:00.000Z')), // 00:00 de hoje em UTC−3: ainda é hoje
+    dec('teto', null, agora),
+  ];
+  const fora: DecisaoGravada[] = [
+    dec('teto', null, new Date('2026-11-19T02:59:59.000Z')), // 23:59 de ontem: o contador já zerou
+    dec('calada', 'ia-pausada'), dec('calada', 'em-tratamento'), dec('calada', 'grupo'), dec('calada', 'interno'), dec('calada', 'esperando-humano'), dec('calada', null),
+    dec('equipe-respondeu'), dec('unidade-pausada'), dec('fora-do-horario'), dec('falhou'), dec('sem-telefone'), dec('pausada-pela-unidade'),
+  ];
+  for (const d of dentro) assert.equal(casa(d, onde), true, `${d.nome}/${d.detalhe}`);
+  for (const d of fora) assert.equal(casa(d, onde), false, `${d.nome}/${d.detalhe}`);
+  // o que o recorte deixa de fora não muda o resultado da função de decisão
+  for (const d of fora) assert.equal(decisaoQueVale([d], null, agora), null, `${d.nome}/${d.detalhe}`);
 });
