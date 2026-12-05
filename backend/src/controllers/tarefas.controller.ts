@@ -76,9 +76,9 @@ export function paginaTarefasHandler(_req: Request, res: Response): void {
   res.type('html').set('Cache-Control', 'no-store').send(paginaDasTarefas(new URL(conta.url).origin));
 }
 
-type Resolvida = { unit: Unit; conta: number; ctx: ContextoChatwoot; a: NonNullable<Awaited<ReturnType<typeof atendenteDaUnidade>>>['a']; email: string | null; nome: string; id: number; fuso: string };
+export type Resolvida = { unit: Unit; conta: number; ctx: ContextoChatwoot; a: NonNullable<Awaited<ReturnType<typeof atendenteDaUnidade>>>['a']; email: string | null; nome: string; id: number; fuso: string };
 
-async function resolver(req: Request, res: Response, slug: string): Promise<Resolvida | null> {
+export async function resolver(req: Request, res: Response, slug: string): Promise<Resolvida | null> {
   const r = await atendenteDaUnidade(req, res, slug);
   if (!r) return null;
   const ctx = ctxDaUnidadeNoCrm(r.unit.slug);
@@ -93,7 +93,7 @@ async function resolver(req: Request, res: Response, slug: string): Promise<Reso
   return { unit: r.unit, conta: ctx.conta.conta, ctx, a: r.a, email: r.a.email ?? null, nome: r.a.nome || 'atendente', id: r.a.id, fuso: fusoDaUnidade(r.unit) };
 }
 
-function recusaDoErro(e: unknown, oQue: string): { status: number; erro: string } {
+export function recusaDoErro(e: unknown, oQue: string): { status: number; erro: string } {
   const status = (e as { status?: number } | null)?.status;
   if (status === 401 || status === 403) return { status: 502, erro: 'o CRM recusou o acesso desta unidade (token caído ou sem permissão): avise a Doutor Digital' };
   return { status: 502, erro: `não consegui ${oQue} no CRM agora` };
@@ -268,17 +268,19 @@ export async function tarefasRecentesHandler(req: Request, res: Response): Promi
 
 // ── contexto de uma conversa, busca de contato, modelos ──────────────────────────────────────────────────────
 
-interface Alvo {
+export interface Alvo {
   conversaId: number;
   caixa: number;
   contatoId: number | null;
   nome: string;
+  /** a conversa como o CRM devolveu (só a leitura de `lerAlvo` traz; quem monta um `Alvo` à mão deixa de fora) */
+  raw?: any;
 }
 
-type ErroHttp = { status: number; erro: string; extra?: Record<string, unknown> };
+export type ErroHttp = { status: number; erro: string; extra?: Record<string, unknown> };
 
 /** A conversa com o LOGIN da pessoa (se ela não enxerga, não agenda) e dentro das caixas desta unidade. */
-async function lerAlvo(r: Resolvida, conversaId: number): Promise<Alvo | ErroHttp> {
+export async function lerAlvo(r: Resolvida, conversaId: number): Promise<Alvo | ErroHttp> {
   let raw: any;
   try {
     raw = await lerComTeto(chamar(r.a.c, 'GET', `conversations/${conversaId}`, { sessao: r.a.sessao }));
@@ -293,7 +295,7 @@ async function lerAlvo(r: Resolvida, conversaId: number): Promise<Alvo | ErroHtt
   if (CAIXAS_HISTORICO.has(caixa)) return { status: 422, erro: 'esta conversa é do histórico antigo do celular: não dá para agendar por ela' };
   const conv = conversaDoPublico(raw);
   if (!conv) return { status: 422, erro: 'esta conversa é de um grupo ou não tem contato: não dá para agendar' };
-  return { conversaId, caixa, contatoId: conv.contatoId, nome: (conversaDoChatwoot(raw)?.nome || 'Contato').slice(0, 120) };
+  return { conversaId, caixa, contatoId: conv.contatoId, nome: (conversaDoChatwoot(raw)?.nome || 'Contato').slice(0, 120), raw };
 }
 
 /** A conversa mais recente do contato dentro das caixas desta unidade. */
@@ -315,7 +317,7 @@ async function conversaDoContato(r: Resolvida, contatoId: number): Promise<Alvo 
   return lerAlvo(r, Number(daUnidade[0]!.id));
 }
 
-const ehErro = (x: Alvo | ErroHttp): x is ErroHttp => 'erro' in x;
+export const ehErro = (x: Alvo | ErroHttp): x is ErroHttp => 'erro' in x;
 
 export async function tarefasContextoHandler(req: Request, res: Response): Promise<void> {
   const r = await resolver(req, res, slugDe(req.query.slug));

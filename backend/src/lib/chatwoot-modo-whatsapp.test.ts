@@ -55,6 +55,16 @@ test('a chave aceita «2,1» (rollout: conta 2 primeiro, a 1 depois): liga as du
   }
 });
 
+test('menu azul-marinho do DASHBOARD_SCRIPTS (classe `dark` na própria <aside>, mesmo no tema claro): as VARIÁVEIS do trilho são refeitas nela (ícone, realce, anel da bolinha), sem depender de seletor de fora', () => {
+  const regra = CSS_MODO_WHATSAPP.split('\n').find((l) => l.startsWith('html[data-dd-wa] aside:has(~main).dark{'));
+  assert.ok(regra, 'regra das variáveis na aside.dark');
+  for (const v of ['--dd-wa-trilho:#0B122B', '--dd-wa-texto:#fff', '--dd-wa-texto2:rgba(255,255,255,.74)', '--dd-wa-hover:rgba(255,255,255,.1)']) assert.ok(regra!.includes(v), v);
+  // o ícone, o realce e o anel da bolinha vermelha usam essas variáveis (nenhuma cor fixa clara/escura do trilho comum)
+  assert.ok(CSS_MODO_WHATSAPP.includes('nav a svg,html[data-dd-wa] aside:has(~main) nav a [class*="i-lucide"]{color:var(--dd-wa-texto2)}'));
+  assert.ok(CSS_MODO_WHATSAPP.includes('box-shadow:0 0 0 2px var(--dd-wa-trilho)'), 'o anel da bolinha acompanha o fundo do menu');
+  assert.ok(!/aside:has\(~main\)\.dark nav/.test(CSS_MODO_WHATSAPP), 'sem regra de ícone solta para .dark');
+});
+
 test('SEM a chave o menu.js sai BYTE A BYTE igual ao que sai sem o módulo; COM a chave o bloco entra no FIM, dentro do seu try, e o resto é o mesmo', () => {
   const sem = comChave(undefined, () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS));
   for (const v of ['', ' ', '0', 'abc']) assert.equal(comChave(v, () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS)), sem, `com ${JSON.stringify(v)} nada muda`);
