@@ -57,8 +57,10 @@ const COND = 'html[data-dd-wa]:not([data-dd-wa-exp])';
 const LISTA = `${R} .conversations-list-wrap`;
 const LISTA_C = `${COND} .conversations-list-wrap`;
 const LINHA = `${COND} .conversations-list .conversation`;
-// o cabeçalho de verdade é o 1º filho de uma conversa ABERTA (que tem 2 filhos); no estado vazio o único filho é a ilustração: não pode ganhar altura de 64 px
-const CABEC = `${R} .conversation-details-wrap>div:first-child:not(:last-child)`;
+// o cabeçalho de verdade da conversa (Chatwoot 4.19.1, medido no DOM) é o filho direto da coluna que CONTÉM `.actions--container` (resolver, mais ações) — não «o 1º filho»: a faixa roxa
+// do selo da Sofia (`data-dd-sofia-barra`, chatwoot-selo-sofia) e a faixa «Pausar a Sofia» (`data-dd-pausar`, chatwoot-botao-pausar) entram como 1º filho da conversa e NÃO são cabeçalho;
+// no estado vazio («selecione uma conversa») não há `.actions--container`, então a ilustração também não ganha altura de 64 px
+const CABEC = `${R} .conversation-details-wrap>div:has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar])`;
 const BAL = `${R} .left-bubble,${R} .right-bubble`;
 
 /**

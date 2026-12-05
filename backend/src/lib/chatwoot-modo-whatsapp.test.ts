@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import { existsSync, readFileSync } from 'node:fs';
 
 process.env.KOMMO_SUBDOMAIN ??= 'teste';
 process.env.KOMMO_ACCESS_TOKEN ??= 'token-de-teste-123';
@@ -408,9 +409,11 @@ test('CSS do layout expandido: largura da lista e linhas de 2 linhas só valem S
   const linha = linhas.filter((l) => l.includes('.conversations-list .conversation'));
   assert.ok(linha.length > 10);
   for (const l of linha) assert.ok(l.startsWith('html[data-dd-wa]:not([data-dd-wa-exp])'), `regra de linha sem o portão: ${l}`);
-  const cab = linhas.filter((l) => l.includes('.conversation-details-wrap>div:first-child'));
+  // o cabeçalho é o filho que CONTÉM `.actions--container` (o estado vazio não tem): nunca «o 1º filho», que é a faixa do selo/da pausa quando elas existem
+  const cab = linhas.filter((l) => l.includes('.conversation-details-wrap>div:has(.actions--container)'));
   assert.ok(cab.length > 3);
-  for (const l of cab) assert.ok(l.includes('>div:first-child:not(:last-child)'), `cabeçalho sem excluir o estado vazio: ${l}`);
+  for (const l of cab) assert.ok(l.includes(':has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar])'), `cabeçalho sem excluir as faixas injetadas e o estado vazio: ${l}`);
+  assert.ok(!linhas.some((l) => l.includes('.conversation-details-wrap>div:first-child')), 'nenhuma regra do modo escolhe o cabeçalho por posição');
 });
 
 test('rótulo do botão de enviar: «(CTRL + ↵)» vira «(↵)» só em computador; no celular fica o do Chatwoot; fora do modo some', () => {
@@ -917,4 +920,31 @@ test('SEM a chave o menu.js segue idêntico (nada da barra vaza para ele); COM a
   for (const marca of ['data-dd-wa-menu', 'data-dd-wa-scrim', 'data-dd-wa-dica', 'Abrir menu']) assert.ok(!sem.includes(marca), `«${marca}» vazou para o menu.js sem a chave`);
   const com = comChave('5', () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS));
   for (const marca of ['data-dd-wa-menu-btn', 'data-dd-wa-scrim', 'data-dd-wa-dica', 'Abrir menu', 'aria-expanded']) assert.ok(com.includes(marca), marca);
+});
+
+// ── o cabeçalho da conversa é o REAL, não «o 1º filho»: o selo da Sofia e a faixa «Pausar a Sofia» entram como 1º filho e não podem ganhar o estilo dele ─────────────────────
+test('CABEÇALHO: o seletor casa com o cabeçalho real (o que tem .actions--container) e NÃO com o selo da Sofia nem com a faixa de pausa que entram como 1º filho; estado vazio também não casa', () => {
+  // as marcas que cada módulo grava: lidas dos arquivos deles, para o teste quebrar se alguém renomear
+  const selo = seloSofiaJs();
+  const marcaSelo = /BARRA = '(data-dd-[a-z-]+)'/.exec(selo)?.[1];
+  assert.equal(marcaSelo, 'data-dd-sofia-barra', 'o selo marca a faixa com data-dd-sofia-barra');
+  // a faixa «Pausar a Sofia» (PR #473) ainda não está na main: quando o arquivo chegar, a marca dela tem de continuar a que o seletor exclui
+  const arqPausar = new URL('./chatwoot-botao-pausar.ts', import.meta.url);
+  if (existsSync(arqPausar)) assert.match(readFileSync(arqPausar, 'utf8'), /BARRA = 'data-dd-pausar'/, 'a faixa de pausa marca com data-dd-pausar');
+  const cabec = CSS_MODO_WHATSAPP.split('\n').find((l) => l.includes('{min-height:64px;padding:0 16px!important'))!.split('{')[0]!;
+  assert.equal(cabec, 'html[data-dd-wa] .conversation-details-wrap>div:has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar])');
+  // um modelo mínimo da coluna da conversa: [faixa do selo, faixa da pausa, cabeçalho real, corpo]. Não há motor de seletores com `:has` nas dependências, então aqui a regra é conferida
+  // por uma implementação direta do que o seletor diz; a prova no motor de verdade (Chrome, DOM do Chatwoot 4.19.1 com o selo como 1º filho) são as capturas do PR
+  type Filho = { marcas: string[]; temAcoes: boolean };
+  const casa = (f: Filho) => f.temAcoes && !f.marcas.includes('data-dd-sofia-barra') && !f.marcas.includes('data-dd-pausar');
+  const seloF: Filho = { marcas: ['data-dd-sofia-barra'], temAcoes: false };
+  const pausaF: Filho = { marcas: ['data-dd-pausar'], temAcoes: false };
+  const real: Filho = { marcas: [], temAcoes: true };
+  const corpo: Filho = { marcas: [], temAcoes: false };
+  assert.deepEqual([seloF, pausaF, real, corpo].map(casa), [false, false, true, false], 'só o cabeçalho real casa, esteja onde estiver na ordem');
+  assert.deepEqual([real, corpo].map(casa), [true, false], 'sem faixas o cabeçalho segue casando (era o 1º filho)');
+  assert.deepEqual([{ marcas: [], temAcoes: false }].map(casa), [false], 'estado vazio (só a ilustração): não casa');
+  // mesmo com o selo E a faixa de pausa por cima, as faixas mantêm o estilo delas: nenhuma regra do modo as alcança
+  const regras = CSS_MODO_WHATSAPP.split('\n').filter((l) => l.includes('.conversation-details-wrap>div'));
+  for (const l of regras) assert.ok(!/first-child(?!:not|\))/.test(l.replace(/>div:only-child>div:first-child/g, '')), `regra escolhe filho por posição: ${l.slice(0, 120)}`);
 });
