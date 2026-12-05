@@ -1,17 +1,15 @@
-// Contrato do que usamos do LangGraph. Fixado na subida 1.3.0 -> 1.4.21.
+// Contrato do que usamos do LangGraph. Fixado na subida 1.4.21 -> 1.7.7 (checkpoint-postgres 1.0.6 -> 1.2.0).
 //
-// Por que existe: `PostgresSaver.setup()` roda no boot de produção e aplica migrations no
-// Postgres de produção SOZINHO. Uma subida de pacote que traga migration nova (foi o caso do
-// @langchain/langgraph-checkpoint-postgres 1.1.0, que acrescenta `task_path` em
-// checkpoint_writes) altera o banco no deploy e, no rolling update do Swarm (start-first), o
-// contêiner antigo ainda estará lendo as mesmas tabelas. Este teste faz essa mudança aparecer
-// no PR, em vez de no boot.
+// Por que existe: `PostgresSaver.setup()` roda no boot de produção e aplica migrations no Postgres de produção
+// SOZINHO. Uma subida de pacote que traga migration nova altera o banco no deploy e, no rolling update do Swarm
+// (start-first), o contêiner antigo ainda estará lendo as mesmas tabelas. Este teste faz essa mudança aparecer no PR,
+// em vez de no boot. A subida 1.0.6 -> 1.2.0 trouxe a primeira em muito tempo (v5: `checkpoint_writes.task_path`,
+// aditiva, valor padrão constante = sem reescrever a tabela); a prova de que thread antigo continua legível está em
+// `checkpoint-legado.pg.test.ts`. Daqui para frente, qualquer DDL a mais no setup() quebra este arquivo de propósito.
 //
-// Por isso as versões são exatas no backend/package.json (langgraph 1.4.21, checkpoint-postgres
-// 1.0.6) e o package.json da raiz tem `pnpm.overrides` para @langchain/langgraph-checkpoint (1.1.6)
-// e @langchain/langgraph-sdk (1.12.3): sem eles o semver puxaria checkpoint 1.2.x (par do
-// checkpoint-postgres 1.1.x) e um sdk que exige outro @langchain/core. Subir qualquer um deles é
-// uma decisão de banco, não de rotina.
+// As versões continuam EXATAS no backend/package.json (langgraph 1.7.7, checkpoint-postgres 1.2.0) e o `pnpm.overrides` da
+// raiz continua prendendo @langchain/langgraph-checkpoint (1.2.3, o serializador do que fica no banco) e @langchain/langgraph-sdk
+// (1.17.0): um `pnpm update` de rotina não pode mexer no que lê e grava checkpoint. Subir qualquer um deles é uma decisão de banco.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres';
@@ -23,8 +21,8 @@ import { z } from 'zod';
 
 import { AgentState } from './state.js';
 
-/** Quantas migrations o PostgresSaver aplica hoje (versões 0..4). Mudou? Leia a nota acima. */
-const MIGRATIONS_CONHECIDAS = 5;
+/** Quantas migrations o PostgresSaver aplica hoje (versões 0..5). Mudou? Leia a nota acima. */
+const MIGRATIONS_CONHECIDAS = 6;
 
 type Consulta = { sql: string; params?: unknown[] };
 
@@ -45,16 +43,14 @@ function poolFalso(versaoNoBanco: number | null) {
   return { pool: { connect: async () => client } as never, consultas };
 }
 
-test('setup() num banco que já está na versão de produção (v=4) não executa DDL nenhum', async () => {
+const SETUP_SEM_DDL = (c: Consulta) =>
+  /^\s*CREATE SCHEMA IF NOT EXISTS "public"\s*$/i.test(c.sql) ||
+  /^\s*SELECT v FROM "public"\.checkpoint_migrations ORDER BY v DESC LIMIT 1\s*$/i.test(c.sql);
+
+test('setup() num banco já na versão nova (v=5) não executa DDL nenhum', async () => {
   const { pool, consultas } = poolFalso(MIGRATIONS_CONHECIDAS - 1);
   await new PostgresSaver(pool).setup();
-  // Lista fechada do que o setup() pode fazer num banco em dia: criar o schema se faltar
-  // (idempotente, sem efeito) e ler a versão. Qualquer outra consulta é novidade.
-  const alteracoes = consultas.filter(
-    (c) =>
-      !/^\s*CREATE SCHEMA IF NOT EXISTS "public"\s*$/i.test(c.sql) &&
-      !/^\s*SELECT v FROM "public"\.checkpoint_migrations ORDER BY v DESC LIMIT 1\s*$/i.test(c.sql),
-  );
+  const alteracoes = consultas.filter((c) => !SETUP_SEM_DDL(c));
   assert.deepEqual(
     alteracoes.map((c) => c.sql.trim().slice(0, 80)),
     [],
@@ -63,19 +59,36 @@ test('setup() num banco que já está na versão de produção (v=4) não execut
   );
 });
 
-test('setup() num banco virgem aplica exatamente as 5 migrations conhecidas, sem coluna nova', async () => {
+test('setup() no banco de produção de hoje (v=4) aplica UMA migration: task_path, aditiva e sem reescrever tabela', async () => {
+  const { pool, consultas } = poolFalso(MIGRATIONS_CONHECIDAS - 2);
+  await new PostgresSaver(pool).setup();
+  const alteracoes = consultas.filter((c) => !SETUP_SEM_DDL(c));
+  const ddl = alteracoes.filter((c) => !/INSERT INTO .*checkpoint_migrations/i.test(c.sql));
+  assert.equal(ddl.length, 1, 'esperava exatamente a migration 5');
+  // `ADD COLUMN IF NOT EXISTS ... NOT NULL DEFAULT ''`: valor padrão CONSTANTE (Postgres >= 11 só mexe no catálogo, não reescreve),
+  // coluna nova na tabela de escritas e nada de DROP/ALTER TYPE/índice. Medido: 24 ms em 763 mil linhas / 469 MB.
+  assert.match(
+    ddl[0].sql.replace(/\s+/g, ' ').trim(),
+    /^ALTER TABLE "public"\.checkpoint_writes ADD COLUMN IF NOT EXISTS task_path TEXT NOT NULL DEFAULT '';?$/i,
+  );
+  assert.deepEqual(
+    alteracoes.filter((c) => /INSERT INTO .*checkpoint_migrations/i.test(c.sql)).map((c) => c.params?.[0]),
+    [5],
+  );
+});
+
+test('setup() num banco virgem aplica exatamente as 6 migrations conhecidas e só as 4 tabelas do checkpoint', async () => {
   const { pool, consultas } = poolFalso(null);
   await new PostgresSaver(pool).setup();
   const registradas = consultas.filter((c) => /INSERT INTO .*checkpoint_migrations/i.test(c.sql));
   assert.deepEqual(
     registradas.map((c) => c.params?.[0]),
-    [0, 1, 2, 3, 4],
+    [0, 1, 2, 3, 4, 5],
     'a lista de migrations do checkpointer mudou',
   );
   const ddl = consultas.filter((c) => /^\s*(CREATE TABLE|ALTER)/i.test(c.sql)).map((c) => c.sql);
   assert.equal(ddl.length, MIGRATIONS_CONHECIDAS);
-  assert.ok(!ddl.some((s) => /task_path/i.test(s)), 'task_path é o esquema do checkpoint-postgres 1.1.x');
-  // só as 4 tabelas do checkpoint, nada de objeto novo
+  assert.equal(ddl.filter((s) => /task_path/i.test(s)).length, 1, 'task_path entra uma vez só (migration 5)');
   const tabelas = new Set(ddl.map((s) => /(?:TABLE(?: IF NOT EXISTS)?)\s+(\S+)/i.exec(s)?.[1]?.replace(/"/g, '').replace(/^public\./, '')));
   assert.deepEqual(
     [...tabelas].sort(),

@@ -5,8 +5,8 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@langchain/langgraph-checkpoint': 1.1.6
-  '@langchain/langgraph-sdk': 1.12.3
+  '@langchain/langgraph-checkpoint': 1.2.3
+  '@langchain/langgraph-sdk': 1.17.0
 
 importers:
 
@@ -15,26 +15,26 @@ importers:
   backend:
     dependencies:
       '@langchain/anthropic':
-        specifier: ^1.3.29
-        version: 1.3.29(@langchain/core@1.2.5(openai@6.37.0(zod@3.25.76)))
+        specifier: ^1.6.7
+        version: 1.6.7(@langchain/core@1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76)))
       '@langchain/core':
-        specifier: ^1.2.5
-        version: 1.2.5(openai@6.37.0(zod@3.25.76))
+        specifier: ^1.5.1
+        version: 1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76))
       '@langchain/google-genai':
-        specifier: ^2.2.0
-        version: 2.2.0(@langchain/core@1.2.5(openai@6.37.0(zod@3.25.76)))
+        specifier: ^2.3.8
+        version: 2.3.8(@langchain/core@1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76)))
       '@langchain/langgraph':
-        specifier: 1.4.21
-        version: 1.4.21(@langchain/core@1.2.5(openai@6.37.0(zod@3.25.76)))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(zod@3.25.76)
+        specifier: 1.7.7
+        version: 1.7.7(@langchain/core@1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76)))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(zod@3.25.76)
       '@langchain/langgraph-checkpoint-postgres':
-        specifier: 1.0.6
-        version: 1.0.6(@langchain/core@1.2.5(openai@6.37.0(zod@3.25.76)))(@langchain/langgraph-checkpoint@1.1.6(@langchain/core@1.2.5(openai@6.37.0(zod@3.25.76))))
+        specifier: 1.2.0
+        version: 1.2.0(@langchain/core@1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76)))(@langchain/langgraph-checkpoint@1.2.3(@langchain/core@1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76))))
       '@langchain/openai':
-        specifier: ^1.4.5
-        version: 1.4.5(@langchain/core@1.2.5(openai@6.37.0(zod@3.25.76)))
+        specifier: ^1.8.6
+        version: 1.8.6(@langchain/core@1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76)))
       '@modelcontextprotocol/sdk':
         specifier: ^1.30.1
-        version: 1.30.1(@cfworker/json-schema@4.1.1)(zod@3.25.76)
+        version: 1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76)
       '@prisma/client':
         specifier: ^6.19.3
         version: 6.19.3(prisma@6.19.3(typescript@5.9.3))(typescript@5.9.3)
@@ -187,8 +187,8 @@ importers:
 
 packages:
 
-  '@anthropic-ai/sdk@0.91.1':
-    resolution: {integrity: sha512-LAmu761tSN9r66ixvmciswUj/ZC+1Q4iAfpedTfSVLeswRwnY3n2Nb6Tsk+cLPP28aLOPWeMgIuTuCcMC6W/iw==}
+  '@anthropic-ai/sdk@1.16.0':
+    resolution: {integrity: sha512-cznGnPGLEixzaTsH7h06/k2Bq3ZwE8KqP5j/bZrQ4fYv13SQUqu/dAEuGaK233sW1JPIzmWLr7zE51U0WNhIHQ==}
     hasBin: true
     peerDependencies:
       zod: ^3.25.0 || ^4.0.0
@@ -283,8 +283,8 @@ packages:
     resolution: {integrity: sha512-LwdZHpScM4Qz8Xw2iKSzS+cfglZzJGvofQICy7W7v4caru4EaAmyUuO6BGrbyQ2mYV11W0U8j5mBhd14dd3B0A==}
     engines: {node: '>=6.9.0'}
 
-  '@cfworker/json-schema@4.1.1':
-    resolution: {integrity: sha512-gAmrUZSGtKc3AiBL71iNWxDsyUC5uMaKKGdvzYsBoTW/xi42JQHl7eKV2OYzCUqvc+D2RCcf7EXY2iCyFIk6og==}
+  '@cfworker/json-schema@4.1.7':
+    resolution: {integrity: sha512-X/SpuO5UlfOsqkKSBKSlBUjp7oO22MspkhhqeaoU8aKOF6m8SR5Lue0kX/jujURN4xEvHa0ntWA2V3/DmXqN6w==}
 
   '@esbuild/aix-ppc64@0.27.7':
     resolution: {integrity: sha512-EKX3Qwmhz1eMdEJokhALr0YiD0lhQNwDqkPYyPhiSwKrh7/4KRjQc04sZ8db+5DVVnZ1LmbNDI1uAMPEUBnQPg==}
@@ -474,39 +474,39 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@langchain/anthropic@1.3.29':
-    resolution: {integrity: sha512-ep1qBIcV07bajsg3fDqMd39rYwoRLOEK/6lk+MCxlm1YB5SRoKKJAZANrblQ/4RYhZJnxf95c6BSQu8VoNbVAQ==}
+  '@langchain/anthropic@1.6.7':
+    resolution: {integrity: sha512-moj3cvXSpoBvCehdSxECKyRERTSKZLoqprrU1R4eXwGvdU1yzvQNsEfMouH1sSg5/BSd3bsZMr5oqxj510IQFw==}
     engines: {node: '>=20'}
     peerDependencies:
-      '@langchain/core': ^1.1.45
+      '@langchain/core': ^1.5.1
 
-  '@langchain/core@1.2.5':
-    resolution: {integrity: sha512-4lXj3fTPQYGdEtOG9gWDnvmp6wpXNMo9MmWzfZxxPUxMcjulZJa93pYAZ90luFLg2YVdVuUl2tuwdD7tY5K9MA==}
+  '@langchain/core@1.5.1':
+    resolution: {integrity: sha512-vPtTZGYxzpJBDJ4BHkPJZpC4+ceAFl+Fs1YCXy2VQiUsPRvNEJmXIE/sJLza5MroKRltPLMfJ/qIsSPHqUBr1w==}
     engines: {node: '>=20'}
 
-  '@langchain/google-genai@2.2.0':
-    resolution: {integrity: sha512-1mDqbmB6+iC6ZBQY15r5xJg9wPErnQ774inpKh6qi6BrrjadDwaPHoklJW5IXU94edKiDpm1akIzJCrQDWe6yA==}
+  '@langchain/google-genai@2.3.8':
+    resolution: {integrity: sha512-ABFJeTgw2zYgsXPjC45o59isvWf0tbjX1lCZ3PXFxDa/YNy2RJxCu3UEL3Bt2D+EJG0BDrp8sVHaTkH1+/wPOA==}
     engines: {node: '>=20'}
     peerDependencies:
-      '@langchain/core': ^1.2.0
+      '@langchain/core': ^1.5.1
 
-  '@langchain/langgraph-checkpoint-postgres@1.0.6':
-    resolution: {integrity: sha512-8g2VDANwa5AoaTsGmeyZ9fpPySGpnpD4yKiFI9EZ8poLmR9xZ3wBCKwPGp2NweOjRu9Ix6mO3Xo99Ae/BpaABw==}
+  '@langchain/langgraph-checkpoint-postgres@1.2.0':
+    resolution: {integrity: sha512-1VazcPbZMWYM6FXiL2VqFsA0y83k3rjnuAt5RReBjeBQXp/sYUSpFANMwSM+kauj+Bh0Oweb8XPua4w/BI4+Ow==}
     engines: {node: '>=18'}
     peerDependencies:
       '@langchain/core': ^1.1.44
-      '@langchain/langgraph-checkpoint': 1.1.6
+      '@langchain/langgraph-checkpoint': 1.2.3
 
-  '@langchain/langgraph-checkpoint@1.1.6':
-    resolution: {integrity: sha512-CpDMGTY4Y6qzoGewMoL8MS9Ej35vyrrchbRpKCtUDWnHhrf4lbHp7wnu9dsHaavB3Z+M6aVRl+9GNQbIJVV1dg==}
+  '@langchain/langgraph-checkpoint@1.2.3':
+    resolution: {integrity: sha512-7pjMUAA23SgENm4kyrPACmvjh+hVb/dT9nutYlCWEErhZTPbBZe0KWcuAA62ZU+Xqopu7r/wDNxGjRXCrpYFVA==}
     engines: {node: '>=18'}
     peerDependencies:
       '@langchain/core': ^1.1.48
 
-  '@langchain/langgraph-sdk@1.12.3':
-    resolution: {integrity: sha512-o5Qd1pepsJKHmHGIcWhOlZe2fvlPs2AEkVOxqzbL3R8IiMBPH2gNG8/kwK36czEnagiJtu4RUn02mKbGRwd5dQ==}
+  '@langchain/langgraph-sdk@1.17.0':
+    resolution: {integrity: sha512-m6fAzU7N5yXyG+9QY3A/92tXiT8KXj2hz2wa0XpC7h6DLg0ynNjaVHeyZPxyAd5ioEw9ylUabreSdE7HrZt5Ag==}
     peerDependencies:
-      '@langchain/core': ^1.1.48
+      '@langchain/core': ^1.3.2
       react: ^18 || ^19
       react-dom: ^18 || ^19
     peerDependenciesMeta:
@@ -515,21 +515,21 @@ packages:
       react-dom:
         optional: true
 
-  '@langchain/langgraph@1.4.21':
-    resolution: {integrity: sha512-0LRyRw594IO98etnnBCM6nhckVjWGNnObpdaQij1e+u+GsUwGvn9P4/P42UAJG56WFF72A9n93WwCOW7Mq9yug==}
+  '@langchain/langgraph@1.7.7':
+    resolution: {integrity: sha512-Ld4LddzssjOSQ5YCccRpToj220fY5OftDa/NRTgZpcJD+8OC5KN3hcy1E5/oZgO9CemH6SHB1Ni5HQGIeX2m1Q==}
     engines: {node: '>=18'}
     peerDependencies:
-      '@langchain/core': ^1.1.48
+      '@langchain/core': ^1.3.4
       zod: ^3.25.32 || ^4.2.0
 
-  '@langchain/openai@1.4.5':
-    resolution: {integrity: sha512-bQ2WMIZfSh02trJLYSAtiIcD3j6EBCiAm9nw0dZWQsVaUxmWc3JJqs8uUte6AkMazmLHzcUIw+14UkXO5fRJvQ==}
-    engines: {node: '>=20'}
+  '@langchain/openai@1.8.6':
+    resolution: {integrity: sha512-Z1/UuKzrTF4F2gSDSjembR0+LT+UtRF1wnaEf6w0cGyfNwhpcZs59lN8txHf76UcsVnvm7FAf0ym0KltmPy8mg==}
+    engines: {node: '>=22'}
     peerDependencies:
-      '@langchain/core': ^1.1.42
+      '@langchain/core': ^1.5.1
 
-  '@langchain/protocol@0.0.19':
-    resolution: {integrity: sha512-9hKcRrH7cBX6gfutdfXPoft1OCchHe4FEpALoDJMl5Qu+n/YG5ynZmyu8+8cxORlPwHBoKTxggvXz+76M1yX1Q==}
+  '@langchain/protocol@0.0.21':
+    resolution: {integrity: sha512-HJS8Cd5GJ437MIrCnbrPHx0FJcluyOk5HdZzD081ap4SBzfWpAj/6AtI7fqpNSMo6VZEoEdaN9fIts8R0XR1AQ==}
 
   '@modelcontextprotocol/sdk@1.30.1':
     resolution: {integrity: sha512-H2HxLvC3HDNybePJaLdSrU1hhUK5iQw+WvV1b01myFyI7sdVGe1u/IPTE5D9fGCiJDVtgMV/lmFkQXLmQyIFYA==}
@@ -548,6 +548,10 @@ packages:
   '@noble/hashes@1.8.0':
     resolution: {integrity: sha512-jCs9ldd7NwzpgXDIf6P3+NrHh9/sD6CQdxHyjQI+h/6rDNo88ypBxxz45UDuZHz9r3tNz7N/VInSVoVdtXEI4A==}
     engines: {node: ^14.21.3 || >=16}
+
+  '@opentelemetry/api@1.10.0':
+    resolution: {integrity: sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ==}
+    engines: {node: '>=8.0.0'}
 
   '@pinojs/redact@0.4.0':
     resolution: {integrity: sha512-k2ENnmBugE/rzQfEcdWHcCY+/FM3VLzH9cYEsbdsoqrvzAKRhUZeRNhAZvB8OitQJ1TBed3yqWtdjzS6wJKBwg==}
@@ -739,6 +743,30 @@ packages:
   '@scalar/validation@0.6.3':
     resolution: {integrity: sha512-j3s9XPv8Wo1EG5/naBi4XGF0uXYQ2A3QZNI0NKWgCMxRHVrDJGlZEYymcHDHY7fquRm73P8U3c8xqJqB5yad6w==}
     engines: {node: '>=20'}
+
+  '@stablelib/base64@1.0.1':
+    resolution: {integrity: sha512-1bnPQqSxSuc3Ii6MhBysoWCg58j97aUjuCSZrGSmDxNqtytIi0k8utUenAwTZN4V5mXXYGsVUI9zeBqy+jBOSQ==}
+
+  '@stablelib/binary@1.0.1':
+    resolution: {integrity: sha512-ClJWvmL6UBM/wjkvv/7m5VP3GMr9t0osr4yVgLZsLCOz4hGN9gIAFEqnJ0TsSMAN+n840nf2cHZnA5/KFqHC7Q==}
+
+  '@stablelib/ed25519@1.0.3':
+    resolution: {integrity: sha512-puIMWaX9QlRsbhxfDc5i+mNPMY+0TmQEskunY1rZEBPi1acBCVQAhnsk/1Hk50DGPtVsZtAWQg4NHGlVaO9Hqg==}
+
+  '@stablelib/hash@1.0.1':
+    resolution: {integrity: sha512-eTPJc/stDkdtOcrNMZ6mcMK1e6yBbqRBaNW55XA1jU8w/7QdnCF0CmMmOD1m7VSkBR44PWrMHU2l6r8YEQHMgg==}
+
+  '@stablelib/int@1.0.1':
+    resolution: {integrity: sha512-byr69X/sDtDiIjIV6m4roLVWnNNlRGzsvxw+agj8CIEazqWGOQp2dTYgQhtyVXV9wpO6WyXRQUzLV/JRNumT2w==}
+
+  '@stablelib/random@1.0.2':
+    resolution: {integrity: sha512-rIsE83Xpb7clHPVRlBj8qNe5L8ISQOzjghYQm/dZ7VaM2KHYwMW5adjQjrzTZCchFnNCNhkwtnOBa9HTMJCI8w==}
+
+  '@stablelib/sha512@1.0.1':
+    resolution: {integrity: sha512-13gl/iawHV9zvDKciLo1fQ8Bgn2Pvf7OV6amaRVKiq3pjQ3UmEpXxWiAfV8tYjUpeZroBxtyrwtdooQT/i3hzw==}
+
+  '@stablelib/wipe@1.0.1':
+    resolution: {integrity: sha512-WfqfX/eXGiAd3RJe4VU2snh/ZPwtSjLG4ynQ/vYzvghTh7dHFcI1wl+nrkWG6lGhukOxOsUHfv8dUXr58D0ayg==}
 
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
@@ -1541,6 +1569,9 @@ packages:
   fast-safe-stringify@2.1.1:
     resolution: {integrity: sha512-W+KJc2dmILlPplD/H4K9l9LcAHAfPtP6BY84uVLXQ6Evcz9Lcg33Y2z1IVblT6xdY54PXYVHEv+0Wpq8Io6zkA==}
 
+  fast-sha256@1.3.0:
+    resolution: {integrity: sha512-n11RGP/lrWEFI/bWdygLxhI+pVeo1ZYIVwvvPkW7azl/rOy+F3HYRZ2K5zeE9mmkhQppyv9sQFx0JM9UabnpPQ==}
+
   fast-uri@3.1.8:
     resolution: {integrity: sha512-GZMtZUTNRpOVIECoXwLNZS5xUGE+mVNbTB8h/7Rwh2TFWcBQiPzTgyZi05BF9UMZKkLJv8XBRJTlU7zg8+ZfMg==}
 
@@ -1891,15 +1922,18 @@ packages:
   jws@4.0.1:
     resolution: {integrity: sha512-EKI/M/yqPncGUUh44xz0PxSidXFr/+r0pA70+gIYhjv+et7yxM+s29Y+VGDkovRofQem0fs7Uvf4+YmAdyRduA==}
 
-  langsmith@0.6.3:
-    resolution: {integrity: sha512-pXrQ4/4myQvjFFOAUmt5pWRrLEZR20gzIJD7MNdUH+5/S5nLI4ZRBo/SYKC6coaYj9pYTfQdBIzcs+3kfJ5uDA==}
+  langsmith@0.14.3:
+    resolution: {integrity: sha512-O+j7tRJQJKt/YoJpjzqgjMfFHx5ReklcM6iYLDwekkleGS92fyY3LPxGl0scWB+p6VMStbuaJ5HCgNCS3q5ZPw==}
     peerDependencies:
+      '@modelcontextprotocol/sdk': '*'
       '@opentelemetry/api': '*'
       '@opentelemetry/exporter-trace-otlp-proto': '*'
       '@opentelemetry/sdk-trace-base': '*'
       openai: '*'
       ws: '>=7'
     peerDependenciesMeta:
+      '@modelcontextprotocol/sdk':
+        optional: true
       '@opentelemetry/api':
         optional: true
       '@opentelemetry/exporter-trace-otlp-proto':
@@ -2196,13 +2230,28 @@ packages:
   once@1.4.0:
     resolution: {integrity: sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w==}
 
-  openai@6.37.0:
-    resolution: {integrity: sha512-0H5dEGFmmLv6KSd0W1w2nyL8WsLkX6yoLeQpU+dZAOuGcany5qkYQMmj35ZrKgb6yiyYqpUzFOpR8mZQkgqeEQ==}
-    hasBin: true
+  openai@7.69.0:
+    resolution: {integrity: sha512-zFuA6A69+xt/V+y2GKjDjT8hIX4Rtlem+uWvVoQQnbaUwOpWqh8dVwzF+P15ca4uG7mo73jCiSMkWEx1c2lYsg==}
+    engines: {node: '>=22.0.0'}
     peerDependencies:
-      ws: ^8.18.0
+      '@aws-sdk/credential-provider-node': '>=3.972.0 <4'
+      '@smithy/hash-node': '>=4.3.0 <5'
+      '@smithy/signature-v4': '>=5.4.0 <6'
+      google-auth-library: '>=9.15.1 <12'
+      undici: '>=5 <9'
+      ws: ^8.21.0
       zod: ^3.25 || ^4.0
     peerDependenciesMeta:
+      '@aws-sdk/credential-provider-node':
+        optional: true
+      '@smithy/hash-node':
+        optional: true
+      '@smithy/signature-v4':
+        optional: true
+      google-auth-library:
+        optional: true
+      undici:
+        optional: true
       ws:
         optional: true
       zod:
@@ -2345,6 +2394,10 @@ packages:
   postgres-array@2.0.0:
     resolution: {integrity: sha512-VpZrUqU5A69eQyW2c5CA1jtLecCsN2U/bD6VilrFDWq5+5UIEVO7nazS3TEcHf1zuPYO/sqGvUvW62g86RXZuA==}
     engines: {node: '>=4'}
+
+  postgres-array@3.0.4:
+    resolution: {integrity: sha512-nAUSGfSDGOaOAEGwqsRY27GPOea7CNipJPOA7lPbdEpx5Kg3qzdP0AaWC5MlhTWV9s4hFX39nomVZ+C4tnGOJQ==}
+    engines: {node: '>=12'}
 
   postgres-bytea@1.0.1:
     resolution: {integrity: sha512-5+5HqXnsZPE65IJZSMkZtURARZelel2oXUEO8rH83VS/hxH5vv1uHquPg5wZs8yMAfdv971IU+kcPUczi7NVBQ==}
@@ -2653,6 +2706,9 @@ packages:
     resolution: {integrity: sha512-UcjcJOWknrNkF6PLX83qcHM6KHgVKNkV62Y8a5uYDVv9ydGQVwAHMKqHdJje1VTWpljG0WYpCDhrCdAOYH4TWg==}
     engines: {node: '>= 10.x'}
 
+  standardwebhooks@1.4.1:
+    resolution: {integrity: sha512-K1p/g4/3BBh3lQE/u9F3Oa5Do2+pN35JUaxJf2UL8I13tZpV22SZ+JPbgelyD/pikkjrRj9cNBB2rbKwpg0GFA==}
+
   statuses@2.0.2:
     resolution: {integrity: sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw==}
     engines: {node: '>= 0.8'}
@@ -2915,13 +2971,18 @@ packages:
   zod@4.4.3:
     resolution: {integrity: sha512-ytENFjIJFl2UwYglde2jchW2Hwm4GJFLDiSXWdTrJQBIN9Fcyp7n4DhxJEiWNAJMV1/BqWfW/kkg71UDcHJyTQ==}
 
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
 snapshots:
 
-  '@anthropic-ai/sdk@0.91.1(zod@3.25.76)':
+  '@anthropic-ai/sdk@1.16.0(zod@4.6.7)':
     dependencies:
+      '@opentelemetry/api': 1.10.0
       json-schema-to-ts: 3.1.1
+      standardwebhooks: 1.4.1
     optionalDependencies:
-      zod: 3.25.76
+      zod: 4.6.7
 
   '@babel/code-frame@7.29.0':
     dependencies:
@@ -3037,7 +3098,7 @@ snapshots:
       '@babel/helper-string-parser': 7.27.1
       '@babel/helper-validator-identifier': 7.28.5
 
-  '@cfworker/json-schema@4.1.1': {}
+  '@cfworker/json-schema@4.1.7': {}
 
   '@esbuild/aix-ppc64@0.27.7':
     optional: true
@@ -3161,49 +3222,51 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
 
-  '@langchain/anthropic@1.3.29(@langchain/core@1.2.5(openai@6.37.0(zod@3.25.76)))':
+  '@langchain/anthropic@1.6.7(@langchain/core@1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76)))':
     dependencies:
-      '@anthropic-ai/sdk': 0.91.1(zod@3.25.76)
-      '@langchain/core': 1.2.5(openai@6.37.0(zod@3.25.76))
-      zod: 3.25.76
+      '@anthropic-ai/sdk': 1.16.0(zod@4.6.7)
+      '@langchain/core': 1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76))
+      zod: 4.6.7
 
-  '@langchain/core@1.2.5(openai@6.37.0(zod@3.25.76))':
+  '@langchain/core@1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76))':
     dependencies:
-      '@cfworker/json-schema': 4.1.1
+      '@cfworker/json-schema': 4.1.7
       '@standard-schema/spec': 1.1.0
       js-tiktoken: 1.0.21
-      langsmith: 0.6.3(openai@6.37.0(zod@3.25.76))
+      langsmith: 0.14.3(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76))
       mustache: 4.2.0
       p-queue: 6.6.2
-      zod: 3.25.76
+      zod: 4.6.7
     transitivePeerDependencies:
+      - '@modelcontextprotocol/sdk'
       - '@opentelemetry/api'
       - '@opentelemetry/exporter-trace-otlp-proto'
       - '@opentelemetry/sdk-trace-base'
       - openai
       - ws
 
-  '@langchain/google-genai@2.2.0(@langchain/core@1.2.5(openai@6.37.0(zod@3.25.76)))':
+  '@langchain/google-genai@2.3.8(@langchain/core@1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76)))':
     dependencies:
       '@google/generative-ai': 0.24.1
-      '@langchain/core': 1.2.5(openai@6.37.0(zod@3.25.76))
+      '@langchain/core': 1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76))
 
-  '@langchain/langgraph-checkpoint-postgres@1.0.6(@langchain/core@1.2.5(openai@6.37.0(zod@3.25.76)))(@langchain/langgraph-checkpoint@1.1.6(@langchain/core@1.2.5(openai@6.37.0(zod@3.25.76))))':
+  '@langchain/langgraph-checkpoint-postgres@1.2.0(@langchain/core@1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76)))(@langchain/langgraph-checkpoint@1.2.3(@langchain/core@1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76))))':
     dependencies:
-      '@langchain/core': 1.2.5(openai@6.37.0(zod@3.25.76))
-      '@langchain/langgraph-checkpoint': 1.1.6(@langchain/core@1.2.5(openai@6.37.0(zod@3.25.76)))
+      '@langchain/core': 1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76))
+      '@langchain/langgraph-checkpoint': 1.2.3(@langchain/core@1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76)))
       pg: 8.20.0
+      postgres-array: 3.0.4
     transitivePeerDependencies:
       - pg-native
 
-  '@langchain/langgraph-checkpoint@1.1.6(@langchain/core@1.2.5(openai@6.37.0(zod@3.25.76)))':
+  '@langchain/langgraph-checkpoint@1.2.3(@langchain/core@1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76)))':
     dependencies:
-      '@langchain/core': 1.2.5(openai@6.37.0(zod@3.25.76))
+      '@langchain/core': 1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76))
 
-  '@langchain/langgraph-sdk@1.12.3(@langchain/core@1.2.5(openai@6.37.0(zod@3.25.76)))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)':
+  '@langchain/langgraph-sdk@1.17.0(@langchain/core@1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76)))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)':
     dependencies:
-      '@langchain/core': 1.2.5(openai@6.37.0(zod@3.25.76))
-      '@langchain/protocol': 0.0.19
+      '@langchain/core': 1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76))
+      '@langchain/protocol': 0.0.21
       '@types/json-schema': 7.0.15
       p-queue: 9.2.0
       p-retry: 7.1.1
@@ -3211,30 +3274,35 @@ snapshots:
       react: 19.2.6
       react-dom: 19.2.6(react@19.2.6)
 
-  '@langchain/langgraph@1.4.21(@langchain/core@1.2.5(openai@6.37.0(zod@3.25.76)))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(zod@3.25.76)':
+  '@langchain/langgraph@1.7.7(@langchain/core@1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76)))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(zod@3.25.76)':
     dependencies:
-      '@langchain/core': 1.2.5(openai@6.37.0(zod@3.25.76))
-      '@langchain/langgraph-checkpoint': 1.1.6(@langchain/core@1.2.5(openai@6.37.0(zod@3.25.76)))
-      '@langchain/langgraph-sdk': 1.12.3(@langchain/core@1.2.5(openai@6.37.0(zod@3.25.76)))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
-      '@langchain/protocol': 0.0.19
+      '@langchain/core': 1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76))
+      '@langchain/langgraph-checkpoint': 1.2.3(@langchain/core@1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76)))
+      '@langchain/langgraph-sdk': 1.17.0(@langchain/core@1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76)))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      '@langchain/protocol': 0.0.21
       '@standard-schema/spec': 1.1.0
       zod: 3.25.76
     transitivePeerDependencies:
       - react
       - react-dom
 
-  '@langchain/openai@1.4.5(@langchain/core@1.2.5(openai@6.37.0(zod@3.25.76)))':
+  '@langchain/openai@1.8.6(@langchain/core@1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76)))':
     dependencies:
-      '@langchain/core': 1.2.5(openai@6.37.0(zod@3.25.76))
+      '@langchain/core': 1.5.1(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76))
       js-tiktoken: 1.0.21
-      openai: 6.37.0(zod@3.25.76)
-      zod: 3.25.76
+      openai: 7.69.0(zod@4.6.7)
+      zod: 4.6.7
     transitivePeerDependencies:
+      - '@aws-sdk/credential-provider-node'
+      - '@smithy/hash-node'
+      - '@smithy/signature-v4'
+      - google-auth-library
+      - undici
       - ws
 
-  '@langchain/protocol@0.0.19': {}
+  '@langchain/protocol@0.0.21': {}
 
-  '@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.1)(zod@3.25.76)':
+  '@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76)':
     dependencies:
       '@hono/node-server': 2.1.1(hono@4.13.9)
       ajv: 8.20.0
@@ -3254,13 +3322,15 @@ snapshots:
       zod: 3.25.76
       zod-to-json-schema: 3.25.2(zod@3.25.76)
     optionalDependencies:
-      '@cfworker/json-schema': 4.1.1
+      '@cfworker/json-schema': 4.1.7
     transitivePeerDependencies:
       - supports-color
 
   '@noble/ciphers@1.3.0': {}
 
   '@noble/hashes@1.8.0': {}
+
+  '@opentelemetry/api@1.10.0': {}
 
   '@pinojs/redact@0.4.0': {}
 
@@ -3405,6 +3475,35 @@ snapshots:
       zod: 4.4.3
 
   '@scalar/validation@0.6.3': {}
+
+  '@stablelib/base64@1.0.1': {}
+
+  '@stablelib/binary@1.0.1':
+    dependencies:
+      '@stablelib/int': 1.0.1
+
+  '@stablelib/ed25519@1.0.3':
+    dependencies:
+      '@stablelib/random': 1.0.2
+      '@stablelib/sha512': 1.0.1
+      '@stablelib/wipe': 1.0.1
+
+  '@stablelib/hash@1.0.1': {}
+
+  '@stablelib/int@1.0.1': {}
+
+  '@stablelib/random@1.0.2':
+    dependencies:
+      '@stablelib/binary': 1.0.1
+      '@stablelib/wipe': 1.0.1
+
+  '@stablelib/sha512@1.0.1':
+    dependencies:
+      '@stablelib/binary': 1.0.1
+      '@stablelib/hash': 1.0.1
+      '@stablelib/wipe': 1.0.1
+
+  '@stablelib/wipe@1.0.1': {}
 
   '@standard-schema/spec@1.1.0': {}
 
@@ -4357,6 +4456,8 @@ snapshots:
 
   fast-safe-stringify@2.1.1: {}
 
+  fast-sha256@1.3.0: {}
+
   fast-uri@3.1.8: {}
 
   fdir@6.5.0(picomatch@4.0.4):
@@ -4731,11 +4832,13 @@ snapshots:
       jwa: 2.0.1
       safe-buffer: 5.2.1
 
-  langsmith@0.6.3(openai@6.37.0(zod@3.25.76)):
+  langsmith@0.14.3(@modelcontextprotocol/sdk@1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76))(@opentelemetry/api@1.10.0)(openai@7.69.0(zod@3.25.76)):
     dependencies:
       p-queue: 6.6.2
     optionalDependencies:
-      openai: 6.37.0(zod@3.25.76)
+      '@modelcontextprotocol/sdk': 1.30.1(@cfworker/json-schema@4.1.7)(zod@3.25.76)
+      '@opentelemetry/api': 1.10.0
+      openai: 7.69.0(zod@3.25.76)
 
   lazystream@1.0.1:
     dependencies:
@@ -4961,9 +5064,14 @@ snapshots:
     dependencies:
       wrappy: 1.0.2
 
-  openai@6.37.0(zod@3.25.76):
+  openai@7.69.0(zod@3.25.76):
     optionalDependencies:
       zod: 3.25.76
+    optional: true
+
+  openai@7.69.0(zod@4.6.7):
+    optionalDependencies:
+      zod: 4.6.7
 
   orderedmap@2.1.1: {}
 
@@ -5117,6 +5225,8 @@ snapshots:
       source-map-js: 1.2.1
 
   postgres-array@2.0.0: {}
+
+  postgres-array@3.0.4: {}
 
   postgres-bytea@1.0.1: {}
 
@@ -5528,6 +5638,12 @@ snapshots:
 
   split2@4.2.0: {}
 
+  standardwebhooks@1.4.1:
+    dependencies:
+      '@stablelib/base64': 1.0.1
+      '@stablelib/ed25519': 1.0.3
+      fast-sha256: 1.3.0
+
   statuses@2.0.2: {}
 
   stop-iteration-iterator@1.1.0:
@@ -5821,3 +5937,5 @@ snapshots:
   zod@3.25.76: {}
 
   zod@4.4.3: {}
+
+  zod@4.6.7: {}
