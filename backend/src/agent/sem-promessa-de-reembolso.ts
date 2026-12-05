@@ -10,6 +10,8 @@
  *      documentos que você pode apresentar ao plano para solicitar reembolso…», que contradiz a linha do roteiro da própria unidade.
  * Instrução reduz, porta de saída resolve (mesma lição de `sem-antecipado-saida.ts`, `sem-intimidade.ts`): este módulo tira da RESPOSTA a frase
  * (ou só a oração, ou só o trecho «com direito a nota fiscal e parecer») que promete, e deixa o resto — sobretudo o valor («sai por R$ 200»).
+ * NUNCA escreve preço: o que sai, sai. O R$ de uma oração que prometia é, muitas vezes, o valor do REEMBOLSO («o plano vai te reembolsar até R$ 150»), e
+ * transformá-lo em «O valor é R$ 150» seria o código inventando um preço (a trava de preço o trocaria pelo da ficha e o paciente leria como o da consulta).
  *
  * Quem chama (guardrail.ts) só aciona quando `unidadeNaoOfereceReciboOuNota(unit)`. A função é pura e, sem nada a cortar, devolve o MESMO texto.
  */
@@ -54,11 +56,15 @@ const EMITE_NA_FICHA = new RegExp(
 /**
  * A ficha/roteiro da unidade NÃO autoriza a promessa? Verdadeiro quando a ficha PROÍBE com todas as letras (Taubaté) — vence até uma linha das Fontes que
  * diga o contrário — ou quando nenhuma linha dela diz que a unidade emite recibo/nota. Falso quando alguma linha diz que emite e nenhuma proíbe.
- * Textos: roteiro (`systemPrompt`) e Fontes (`source*`); as regras ensinadas (`unit_lessons`) não chegam aqui, por isso Caxias e Petrópolis
- * (que as têm como única fonte de «emitimos nota fiscal») ficam de fora no guardrail.
+ * Textos: roteiro (`systemPrompt`), Fontes (`source*`) e, quando quem chama as passa, as regras ensinadas (`unit_lessons`, `regrasEnsinadas`). Caxias e
+ * Petrópolis (que têm as regras como única fonte de «emitimos nota fiscal») seguem de fora: a chave nunca liga nelas.
  */
-export function unidadeNaoOfereceReciboOuNota(unit: { [K in 'systemPrompt' | 'sourceProdutos' | 'sourceNegocio' | 'sourcePapel']?: string | null }): boolean {
-  const textos = [unit.systemPrompt, unit.sourceProdutos, unit.sourceNegocio, unit.sourcePapel].filter((t): t is string => !!t);
+export function unidadeNaoOfereceReciboOuNota(
+  unit: { [K in 'systemPrompt' | 'sourceProdutos' | 'sourceNegocio' | 'sourcePapel']?: string | null },
+  /** As regras ENSINADAS pela unidade (`unit_lessons`, source `unidade`): valem como a ficha — tanto para «emitimos nota fiscal» quanto para «não prometa recibo». */
+  regrasEnsinadas: ReadonlyArray<string> = [],
+): boolean {
+  const textos = [unit.systemPrompt, unit.sourceProdutos, unit.sourceNegocio, unit.sourcePapel, ...regrasEnsinadas].filter((t): t is string => !!t);
   if (textos.length === 0) return false; // sem ficha nenhuma não há o que comparar
   if (textos.some(proibeDocumento)) return true;
   return !textos.some((t) => frasesDaFicha(t).some(emiteDocumento));
@@ -159,7 +165,12 @@ function ehPromessaNoContexto(frase: string, contextoDeConvenio: boolean): boole
 
 // ── garantia de reembolso ─────────────────────────────────────────────────────────────────────────────────────────────
 
-const QUEM_PAGA = String.raw`(?:${PLANO_DE_SAUDE_OU_SIMILAR}|conv[êe]nio|operadora|${OPERADORAS}|${SEGURO_DE_SAUDE})`;
+const QUEM_PAGA_FONTE = String.raw`(?:${PLANO_DE_SAUDE_OU_SIMILAR}|conv[êe]nio|operadora|${OPERADORAS}|${SEGURO_DE_SAUDE})`;
+/**
+ * «quem TEM convênio vai pagar só R$ 200», «para quem possui plano»: o convênio é atributo do PACIENTE, não o sujeito que paga — é o preço que a unidade cobra de
+ * quem tem plano (a resposta que a regra de convênio quer), não uma garantia de reembolso. O plano só é «quem paga» quando não vem depois de «tem/possui/usa…».
+ */
+const QUEM_PAGA = String.raw`(?<!\b(?:quem|tem|tenho|tiver|tiverem|possui|possuem|possuir|usa|usam|usar)\s+(?:(?:um|uma|o|a|seu|sua|algum|alguma)\s+){0,2})${QUEM_PAGA_FONTE}`;
 /**
  * O plano VAI reembolsar: afirmação que a clínica não pode fazer (quem decide é o plano), valha a unidade emitir ou não nota fiscal. Cobre «o plano vai reembolsar
  * você», «seu plano reembolsa/cobre», «reembolso garantido», «você consegue/recebe o reembolso», «garantimos o reembolso». Com ressalva («pode», «depende», «se o plano»,
@@ -174,7 +185,7 @@ const GARANTIAS: readonly RegExp[] = [
   /\b(?:vai|consegue|ter[áa]|recebe(?:r[áa])?)\s+(?:de\s+volta\s+)?(?:o\s+)?reembols\w*|\b(?:vai|consegue|ter[áa]|recebe(?:r[áa])?)\s+o\s+valor\s+de\s+volta/i,
   /\bgarant(?:e|imos|o|ia|iremos)\b[^.!?;]{0,30}\breembols\w*/i,
 ];
-const RESSALVA_DA_GARANTIA = /\b(?:pode|podem|poder[áa]|talvez|depende\w*|dependendo|caso|se\s+(?:o|a|ele|ela|seu|sua)|verifi\w+|confirm\w+|consult(?:e|ar|em)|pergunt\w+)\b/i;
+const RESSALVA_DA_GARANTIA = /\b(?:pode(?!\s+(?:ficar|ficando|confiar|contar|relaxar|ter\s+(?:certeza|tranquilidade)|se\s+(?:tranquilizar|acalmar))(?![\p{L}\p{N}]))|podem|poder[áa]|talvez|depende\w*|dependendo|caso|se\s+(?:o|a|ele|ela|seu|sua)|verifi\w+|confirm\w+|consult(?:e|ar|em)|pergunt\w+)\b/iu;
 
 /** A oração GARANTE o reembolso? (Negada — «não garanto reembolso» — ou com ressalva, não.) */
 export function temGarantiaDeReembolso(oracao: string): boolean {
@@ -229,6 +240,9 @@ const CAUDA_SOLTA = /^(?:e\s+|mas\s+)?(?:que|o\s+que|pra|para|caso|se|quando|com
 const CONECTIVOS_DO_FIM = /(?:\s+(?:e|mas|com|que|pra|para|a\s+gente|n[óo]s|voc[êe]|ainda|tamb[ée]m|j[áa]|ent[ãa]o|o|a|um|uma|emite|emitimos|fornece\w*|entrega\w*|recebe\w*|ganha|d[aá]|damos|envi\w+|inclui\w*|faz|fazemos|ter[áa]|vai|consegue))+\s*$/i;
 
 const palavras = (t: string): number => t.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length;
+/** A oração é o pedido/pergunta que a Sofia faz AO PACIENTE («me conta onde dói», «qual horário fica melhor»): é a continuação da conversa, não a cauda da promessa. */
+const PEDIDO_AO_PACIENTE =
+  /^(?:e\s+|ent[ãa]o\s+|agora\s+)?(?:me\s+(?:conta|diz|diga|fala|fale|responde|passa|manda|informa)|conta(?:\s+pra\s+mim)?|pode\s+me\s+(?:contar|dizer|falar)|onde|como|qual|quais|quando|h[áa]\s+quanto|quanto\s+tempo|o\s+que|que\s+horas?|voc[êe]\s+(?:quer|prefere|consegue|pode|sente|tem)|quer\s+que|prefere)(?![\p{L}\p{N}])/iu;
 const temValor = (t: string): boolean => /R\$\s?\d/.test(t);
 
 /** Tira de UMA oração só os trechos que prometem («com direito a nota fiscal e parecer», «pra você pedir reembolso ao plano»). */
@@ -270,8 +284,10 @@ function salvarOracao(oracao: string, c: Corte): string | null {
     let antes = oracao.slice(0, i);
     const ultimoValor = [...antes.matchAll(/R\$\s?\d[\d.,]*/g)].pop();
     const base = ultimoValor ? ultimoValor.index! + ultimoValor[0].length : 0;
-    const conj = /\s+(?:e|mas|com|que|pra|para)(?=\s|$)/i.exec(antes.slice(base));
-    if (conj) antes = antes.slice(0, base + conj.index);
+    // a ÚLTIMA conjunção que abre a oração da promessa («…R$ 350 para quem tem convênio | e a gente emite recibo»): «para», «com» e «pra» ficam de fora, porque abrem
+    // o complemento do valor («para quem tem convênio»), que é parte do que o paciente precisa ler; os que sobrarem pendurados no fim saem em CONECTIVOS_DO_FIM
+    const conj = [...antes.slice(base).matchAll(/\s+(?:e|mas|que|por[eé]m)(?=\s|$)/gi)].pop();
+    if (conj) antes = antes.slice(0, base + conj.index!);
     antes = antes.replace(CONECTIVOS_DO_FIM, '').replace(/[,;:\s–—-]+$/u, '');
     if (bom(antes)) return antes;
   }
@@ -296,8 +312,10 @@ function cortarDaFrase(frase: string, c: Corte): string | null {
   for (const o of oracoes) {
     // «…recebe nota fiscal e parecer, que ajudam no reembolso», «…caso ele ofereça essa opção»: a cauda da oração que saiu vai junto
     // …ou a continuação curta sem valor («…vai te reembolsar os R$ 350 depois, é só mandar a nota»): sem a oração anterior ela é um toco
+    // …mas a pergunta/pedido ao paciente («me conta onde dói?») NUNCA é cauda: é o que mantém a conversa andando
+    const ePedidoAoPaciente = PEDIDO_AO_PACIENTE.test(o.texto.trim()) || (o === oracoes[oracoes.length - 1] && fim.includes('?'));
     const caudaDaQueSaiu: boolean =
-      (saiuAnterior && !temValor(o.texto) && (CAUDA_SOLTA.test(o.texto.trim()) || palavras(o.texto) < 7)) ||
+      (saiuAnterior && !temValor(o.texto) && !ePedidoAoPaciente && (CAUDA_SOLTA.test(o.texto.trim()) || palavras(o.texto) < 7)) ||
       // a oração anterior ficou só com o valor, mas esta cauda («que você pode usar pro seu plano») ainda pendura o documento que saiu
       (modificouAnterior && /^que\s/i.test(o.texto.trim()) && PLANO.test(o.texto));
     if (!caudaDaQueSaiu && !c.promete(o.texto)) {
@@ -319,12 +337,8 @@ function cortarDaFrase(frase: string, c: Corte): string | null {
   resto = resto.replace(/^\s*(?:e|mas|ou|porém|por[eé]m)\s+/i, '').replace(/[,;:\s–—-]+$/u, '');
   // sobrou só uma cauda («Caso ele ofereça essa opção.», «Com a Unimed.») ou nada com sentido
   const toco = ficam.length === 0 || palavras(resto) < 3 || (mexeu && CAUDA_SOLTA.test(resto.trim()) && !temValor(resto));
-  // O R$ da frase nunca se perde: se o valor estava na parte que saiu («…vai te reembolsar os R$ 350…»), fica «O valor é R$ 350».
-  if (mexeu && temValor(frase) && (toco || !temValor(resto))) {
-    const valor = /R\$\s?(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{2})?/.exec(frase)![0];
-    const dado = `O valor é ${valor}`;
-    return `${toco ? dado : `${resto.replace(/^(\P{L}*)(\p{Ll})/u, (_, pre: string, c2: string) => pre + c2.toUpperCase())}. ${dado}`}${fim.trim() ? fim : '.'}`.trimEnd();
-  }
+  // Nunca escreve preço: o R$ que estava na oração que saiu é, muitas vezes, o do REEMBOLSO («…vai te reembolsar até R$ 150»); virar «O valor é R$ 150» seria o
+  // código inventando o preço da consulta. O que a oração dizia e não se sustenta sem a promessa sai inteiro.
   if (toco) return null;
   resto = resto.replace(/^(\P{L}*)(\p{Ll})/u, (_, pre: string, c2: string) => pre + c2.toUpperCase());
   return `${resto}${fim}`.trimEnd() || null;
@@ -383,6 +397,11 @@ export function semPromessaDeReembolso(texto: string, opcoes: { contextoDeConven
 export function semGarantiaDeReembolso(texto: string, opcoes: { contextoDeConvenio?: boolean } = {}): SemPromessaDeReembolso {
   const contexto = opcoes.contextoDeConvenio === true;
   return cortarDoTexto(texto, PROMESSA_DE_GARANTIA, (f) => ehGarantiaNoContexto(f, contexto));
+}
+
+/** O que a trava lê das lições da unidade: só as ENSINADAS pela própria unidade (source `unidade`), ativas. Reflexão automática não vale como «a unidade diz». */
+export function regrasEnsinadasDaUnidade(lessons: ReadonlyArray<{ content: string; source: string; enabled: boolean }>): string[] {
+  return lessons.filter((l) => l.enabled && l.source === 'unidade').map((l) => l.content.trim()).filter(Boolean);
 }
 
 export const ID_SEM_PROMESSA_REEMBOLSO = 'sem-promessa-reembolso';

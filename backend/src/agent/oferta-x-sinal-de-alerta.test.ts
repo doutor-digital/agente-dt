@@ -491,7 +491,7 @@ test('graph.ts: as DUAS chamadas do guardrail do fim do turno levam oferta + fal
   const semEspaco = (t: string) => t.replace(/\s+/g, '');
   const srcCompacto = semEspaco(src);
   for (const linha of [
-    'const extrasDoGuardrail = { ofertaDaCampanha: ofertaDoTurno.valor?.oferta ?? null };',
+    'const extrasDoGuardrail = { ofertaDaCampanha: ofertaDoTurno.valor?.oferta ?? null, regrasEnsinadas };',
     'fraseDeReserva: passouPorSinal ? fraseDoPasse(retornoDaEquipe(unit), pacienteFalouDePs(mensagensDoPaciente)) : undefined,',
     'if (cta.precisaRefazer && !passouPorSinal && !respostaFixa && ',
     'const passouPorSinal = passe.avisou || passe.texto !== textoFinal;',

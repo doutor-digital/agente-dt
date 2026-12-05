@@ -1,14 +1,16 @@
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import type { Unit, UnitLesson } from '@prisma/client';
 import { aplicarGuardrail } from './guardrail.js';
 import { composeSystemPrompt, composeSystemPromptEmPartes, composeSystemPromptParts } from './prompt-composer.js';
 import { avisoDeConvenioDoTurno, falaDeConvenio, regrasDeConvenioDaUnidade } from './convenio-no-turno.js';
-import { FRASE_DA_EQUIPE_CONFIRMA, fichaDizQueEmite, fraseDaFichaQueEmite, semGarantiaDeReembolso, semPromessaDeReembolso, travaDeReembolsoLigada, unidadeNaoOfereceReciboOuNota } from './sem-promessa-de-reembolso.js';
+import { FRASE_DA_EQUIPE_CONFIRMA, fichaDizQueEmite, fraseDaFichaQueEmite, regrasEnsinadasDaUnidade, semGarantiaDeReembolso, semPromessaDeReembolso, travaDeReembolsoLigada, unidadeNaoOfereceReciboOuNota } from './sem-promessa-de-reembolso.js';
 import { _TEXTOS_DO_BLOCO_DE_PLANO } from './atende-pelo-plano.js';
 import { AUTOMACOES, verificarCatalogo } from '../lib/automacoes.js';
 import { _esquecerOBancoParaTeste } from '../lib/automacoes-estado.js';
 
+const TAUBATE_PROMPT_EMITE = 'A clínica emite nota fiscal e parecer fisioterapêutico. Nunca garanta que o plano vai reembolsar.';
 const REGRA_TAUBATE =
   'Convênio / plano de saúde (Taubaté): a clínica NÃO atende pelo plano (o atendimento é particular), mas quem TEM convênio ou plano de saúde paga a consulta por R$ 200. Quando o paciente perguntar se atende convênio, ou disser que tem plano, responda direto nas duas partes: não atendemos pelo plano, mas para quem tem convênio a consulta sai por R$ 200. Depois siga a conversa normalmente.';
 const lesson = (content: string, source = 'unidade', enabled = true): UnitLesson =>
@@ -312,10 +314,10 @@ test('«plano» de tratamento/pagamento/mensal e «seguro» adjetivo NÃO são c
   assert.equal(semGarantiaDeReembolso('Seu seguro saúde vai reembolsar você. A consulta é R$ 200.').texto, 'A consulta é R$ 200.');
 });
 
-test('o R$ nunca se perde nem sobra toco: «Seu plano vai te reembolsar os R$ 350 depois, é só mandar a nota.»', () => {
+test('sem sobrar toco e SEM inventar preço: «Seu plano vai te reembolsar os R$ 350 depois, é só mandar a nota.» vira o encaminhamento à equipe (o R$ era do reembolso)', () => {
   const r = semGarantiaDeReembolso('Seu plano vai te reembolsar os R$ 350 depois, é só mandar a nota.', { contextoDeConvenio: true });
-  assert.equal(r.texto, 'O valor é R$ 350.');
-  assert.doesNotMatch(r.texto, /mandar a nota/);
+  assert.equal(r.texto, FRASE_DA_EQUIPE_CONFIRMA);
+  assert.doesNotMatch(r.texto, /R\$|mandar a nota/);
 });
 
 test('recibo do PAGAMENTO é da clínica: «Assim que pagar, te mando o recibo do pagamento» fica inteira (mas «recibo para pedir reembolso ao plano» sai)', () => {
@@ -344,9 +346,9 @@ test('negação DENTRO da garantia («seu plano não cobre», «não vai reembol
   assert.equal(semGarantiaDeReembolso('Seu plano cobre a consulta toda. Ela sai por R$ 200.', { contextoDeConvenio: true }).texto, 'Ela sai por R$ 200.');
 });
 
-test('o valor preservado não engole o ponto final («O valor é R$ 200.», nunca «R$ 200..»)', () => {
+test('o valor que fica não engole o ponto final (nunca «R$ 200..») e o R$ do reembolso não vira preço', () => {
   const r = semGarantiaDeReembolso('Seu plano vai te reembolsar R$ 200.', { contextoDeConvenio: true });
-  assert.equal(r.texto, 'O valor é R$ 200.');
+  assert.equal(r.texto, FRASE_DA_EQUIPE_CONFIRMA);
   const r2 = semPromessaDeReembolso('A consulta sai por R$ 1.200,50 com nota fiscal e parecer, que você pode usar pro seu plano.', { contextoDeConvenio: true });
   assert.doesNotMatch(r2.texto, /pro seu plano|\.\./);
   assert.match(r2.texto, /R\$ 1\.200,50/);
@@ -369,4 +371,97 @@ test('frase em que nenhuma oração promete sozinha sai como veio (sem rastro fa
 test('«Cassio», «cassino» não são o convênio CASSI', () => {
   assert.equal(falaDeConvenio('Meu nome é Cassio'), false);
   assert.equal(falaDeConvenio('tenho o cassi'), true);
+});
+
+// ── 7. 4ª rodada do sênior (05/12): a trava NUNCA escreve preço; «quem tem convênio» é preço, não garantia; a pergunta ao paciente fica ──────────────────
+
+const TAUBATE_SEM_NOTA = { systemPrompt: 'Não prometa recibo, nota fiscal nem parecer para reembolso do plano.', sourceProdutos: 'Consulta: R$ 350 no dia, ou R$ 250 antecipado. Convênio: R$ 200.' };
+const CHAVE_PILOTO = 'doutor-hernia-taubate,doutor-hernia-araguaina,doutor-hernia-boa-vista';
+const guardaPiloto = (t: string, u: Unit, falas: string[] = ['Vocês atendem convênio? Eu tenho Unimed']) => comChave(CHAVE_PILOTO, () => aplicarGuardrail(t, u, { mensagensDoPaciente: falas }));
+
+test('4ª rodada, item 1: a trava NUNCA cria frase de preço — «seu plano vai te reembolsar até R$ 150» sai inteira (Araguaína não troca 150 por 250; Taubaté não escreve R$ 200)', () => {
+  const frase = 'A consulta é particular, e seu plano vai te reembolsar até R$ 150.';
+  const araguaina = unidade('doutor-hernia-araguaina', { systemPrompt: 'Atendimento particular, sem convênio.' });
+  const taubate = unidade('doutor-hernia-taubate', TAUBATE_SEM_NOTA);
+  const taubateEmite = unidade('doutor-hernia-taubate', { systemPrompt: TAUBATE_PROMPT_EMITE, sourceProdutos: 'Consulta: R$ 350 no dia, ou R$ 250 antecipado. Convênio: R$ 200.' });
+  for (const [nome, u] of [['Araguaína', araguaina], ['Taubaté (não oferece)', taubate], ['Taubaté (emite)', taubateEmite]] as const) {
+    const r = guardaPiloto(frase, u);
+    assert.equal(r.text, 'A consulta é particular.', nome);
+    assert.doesNotMatch(r.text, /valor é|R\$/, nome);
+    assert.ok(!r.triggered.some((x) => x.startsWith('preco')), `${nome}: nenhum preço a corrigir, porque nenhum foi escrito`);
+  }
+  // direto no módulo, sem o guardrail: o R$ do reembolso não vira «O valor é R$ …»
+  assert.equal(semGarantiaDeReembolso('A consulta é particular, e seu plano vai te reembolsar até R$ 150.', { contextoDeConvenio: true }).texto, 'A consulta é particular.');
+  assert.equal(semPromessaDeReembolso('Atendimento particular. A gente emite recibo e você pede reembolso de R$ 150 ao plano.', { contextoDeConvenio: true }).texto, 'Atendimento particular.');
+});
+
+test('4ª rodada, item 2: «mas quem tem convênio vai pagar só R$ 200» é o PREÇO para quem tem plano (a resposta da regra de convênio), não garantia — fica byte a byte', () => {
+  const t = 'A consulta é particular, mas quem tem convênio vai pagar só R$ 200.';
+  const taubate = unidade('doutor-hernia-taubate', { systemPrompt: TAUBATE_PROMPT_EMITE, sourceProdutos: 'Consulta: R$ 350 no dia, ou R$ 250 antecipado. Convênio: R$ 200.' });
+  const taubateSemNota = unidade('doutor-hernia-taubate', TAUBATE_SEM_NOTA);
+  for (const u of [taubate, taubateSemNota]) {
+    const r = guardaPiloto(t, u);
+    assert.equal(r.text, t);
+    assert.deepEqual(r.triggered, []);
+  }
+  for (const ok of ['Pra quem possui plano a consulta sai por R$ 200.', 'Quem tem o seu convênio paga R$ 200.', 'Se você tem Unimed vai pagar R$ 200 na consulta.']) assert.equal(semGarantiaDeReembolso(ok, { contextoDeConvenio: true }).texto, ok, ok);
+  // o plano COMO SUJEITO que paga continua sendo garantia
+  assert.equal(semGarantiaDeReembolso('A consulta é particular, mas seu convênio vai pagar R$ 200 pra você.', { contextoDeConvenio: true }).texto, 'A consulta é particular.');
+});
+
+test('4ª rodada, item 3a: «…R$ 350 para quem tem convênio e a gente emite recibo» perde o recibo, NÃO a condição «para quem tem convênio»', () => {
+  const u = unidade('doutor-hernia-taubate', TAUBATE_SEM_NOTA);
+  assert.equal(guardaPiloto('A consulta custa R$ 350 para quem tem convênio e a gente emite recibo.', u).text, 'A consulta custa R$ 350 para quem tem convênio.');
+  assert.equal(guardaPiloto('A consulta sai por R$ 200 para quem tem convênio, emitimos recibo.', u).text, 'A consulta sai por R$ 200 para quem tem convênio.');
+  assert.equal(guardaPiloto('A consulta sai por R$ 200 e a clínica emite recibo.', u).text, 'A consulta sai por R$ 200.');
+});
+
+test('4ª rodada, item 3b: «A gente emite recibo pra você pedir reembolso ao seu plano, me conta onde dói?» perde a promessa e MANTÉM a pergunta ao paciente', () => {
+  const t = 'A gente emite recibo pra você pedir reembolso ao seu plano, me conta onde dói?';
+  for (const u of [unidade('doutor-hernia-taubate', TAUBATE_SEM_NOTA), unidade('doutor-hernia-araguaina', { systemPrompt: 'Atendimento particular, sem convênio.' })]) {
+    const r = guardaPiloto(t, u);
+    assert.equal(r.text, 'Me conta onde dói?');
+    assert.notEqual(r.text, FRASE_DA_EQUIPE_CONFIRMA);
+  }
+  // a cauda curta que NÃO é pergunta continua indo junto da oração que saiu
+  assert.equal(semPromessaDeReembolso('A consulta sai por R$ 200. A gente emite recibo pra pedir reembolso, é só mandar a nota.', { contextoDeConvenio: true }).texto, 'A consulta sai por R$ 200.');
+  // pergunta que termina em «?» sem verbo de pedido também fica
+  assert.equal(semPromessaDeReembolso('Emitimos recibo pro seu plano, tem preferência de dia?', { contextoDeConvenio: true }).texto, 'Tem preferência de dia?');
+});
+
+test('4ª rodada, nit: «Pode ficar tranquila» não é ressalva da garantia; «pode reembolsar» continua sendo', () => {
+  const u = unidade('doutor-hernia-taubate', { systemPrompt: TAUBATE_PROMPT_EMITE });
+  const r = guardaPiloto('Pode ficar tranquila, o seu plano vai te reembolsar tudo.', u);
+  assert.doesNotMatch(r.text, /reembols/);
+  assert.ok(r.triggered.includes('sem_garantia_de_reembolso:1'));
+  assert.equal(semGarantiaDeReembolso('O seu plano pode reembolsar, dependendo do contrato.', { contextoDeConvenio: true }).texto, 'O seu plano pode reembolsar, dependendo do contrato.');
+  assert.equal(semGarantiaDeReembolso('Seu plano pode vir a reembolsar, vale perguntar a ele.', { contextoDeConvenio: true }).removidas.length, 0);
+});
+
+test('4ª rodada, nit: perguntar do SUS não liga o aviso de convênio (o SUS não é plano)', () => {
+  assert.equal(falaDeConvenio('vocês atendem pelo SUS?'), false);
+  assert.equal(falaDeConvenio('atende convênio ou SUS?'), true, 'o convênio da mesma fala continua valendo');
+  const u = unidade('doutor-hernia-taubate');
+  assert.doesNotMatch(comChave(PILOTO, () => composeSystemPromptParts({ unit: u, lessons: [lesson(REGRA_TAUBATE)], userMessage: 'vocês atendem pelo SUS?' }).dynamic), /convenio_neste_turno/);
+});
+
+test('4ª rodada, nit: a trava lê as regras ensinadas (unit_lessons): «emitimos nota fiscal» autoriza; «não prometa recibo» proíbe; reflexão automática e regra desligada não contam', () => {
+  const ficha = { systemPrompt: 'Atendimento particular.', sourceProdutos: null, sourceNegocio: null, sourcePapel: null };
+  assert.equal(unidadeNaoOfereceReciboOuNota(ficha), true, 'sem regra: a ficha muda não autoriza');
+  assert.equal(unidadeNaoOfereceReciboOuNota(ficha, ['A clínica emite nota fiscal e parecer fisioterapêutico.']), false);
+  assert.equal(unidadeNaoOfereceReciboOuNota({ ...ficha, sourceProdutos: 'A clínica emite recibo.' }, ['Não prometa recibo, nota fiscal nem parecer para reembolso do plano.']), true, 'a proibição da regra vence');
+  assert.deepEqual(regrasEnsinadasDaUnidade([lesson('Emitimos nota fiscal.'), lesson('Emitimos recibo.', 'reflexao-auto'), lesson('Emitimos parecer.', 'unidade', false)]), ['Emitimos nota fiscal.']);
+  // pelo guardrail: a regra ensinada chega por `regrasEnsinadas` e a promessa de nota fiscal FICA
+  const u = unidade('doutor-hernia-taubate', ficha);
+  const t = 'Pra quem tem convênio a consulta sai por R$ 200, com nota fiscal e parecer fisioterapêutico pra você pedir reembolso.';
+  const sem = comChave(CHAVE_PILOTO, () => aplicarGuardrail(t, u, { mensagensDoPaciente: ['atende convênio?'] }));
+  assert.equal(sem.text, 'Pra quem tem convênio a consulta sai por R$ 200.');
+  const com = comChave(CHAVE_PILOTO, () => aplicarGuardrail(t, u, { mensagensDoPaciente: ['atende convênio?'], regrasEnsinadas: ['A clínica emite nota fiscal e parecer fisioterapêutico.'] }));
+  assert.equal(com.text, t);
+});
+
+test('o grafo entrega as regras ensinadas ao guardrail (só lê o banco com a chave ligada na unidade)', () => {
+  const src = readFileSync(new URL('./graph.ts', import.meta.url), 'utf8');
+  assert.match(src, /travaDeReembolsoLigada\(unit\.slug\)\s*\?\s*await listEnabledLessons\(unit\.id\)\.then\(regrasEnsinadasDaUnidade\)/);
+  assert.match(src, /const extrasDoGuardrail = \{[^}]*regrasEnsinadas \}/);
 });

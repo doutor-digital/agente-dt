@@ -30,6 +30,11 @@ export interface ContextoDoGuardrail {
    * junto com os da ficha: sem isto o R$ 150 da campanha seria cortado como "fora do catálogo" e trocado pelo R$ 280.
    */
   ofertaDaCampanha?: string | null;
+  /**
+   * O texto das regras ENSINADAS pela unidade (`unit_lessons`, source `unidade`). A trava de reembolso lê a ficha E estas regras para saber se a unidade emite recibo/nota/parecer:
+   * sem elas, uma regra «emitimos nota fiscal» (ou «não prometa recibo») que só existe como lição seria ignorada ao abrir a chave para a rede inteira.
+   */
+  regrasEnsinadas?: ReadonlyArray<string>;
   /** O instante do turno, para o "amanhã" que é hoje (amanha-que-e-hoje.ts). Padrão: agora. Só o teste passa. */
   agora?: Date;
 }
@@ -411,7 +416,7 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   //  2) em QUALQUER unidade da chave, a GARANTIA de reembolso («o plano vai reembolsar você»): quem decide é o plano.
   // A oração sai e o valor fica.
   if (ehClinicaParaSinalDeAlerta(unit) && travaDeReembolsoLigada(unit.slug)) {
-    if (unidadeNaoOfereceReciboOuNota(unit)) {
+    if (unidadeNaoOfereceReciboOuNota(unit, contexto.regrasEnsinadas ?? [])) {
       const semPromessa = semPromessaDeReembolso(texto, { contextoDeConvenio: (contexto.mensagensDoPaciente ?? []).slice(-3).some(falaDeConvenio) });
       if (semPromessa.removidas.length > 0) {
         triggered.push('sem_promessa_de_reembolso:' + semPromessa.removidas.length);
