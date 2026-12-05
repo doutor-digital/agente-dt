@@ -18,6 +18,8 @@ const { seloSofiaJs } = await import('./chatwoot-selo-sofia.js');
 
 const CHAVE = 'CHATWOOT_MODO_WHATSAPP_CONTAS';
 const DOMINIOS = { 'x.exemplo.test': 5 };
+const BARRA = 'aside:has(~main)';
+const ITEM = 'aside:has(~main) nav>ul>li>a';
 
 function comChave<T>(valor: string | undefined, fn: () => T): T {
   const salvo = process.env[CHAVE];
@@ -100,8 +102,14 @@ class No {
   textContent = '';
   escutas: Record<string, Array<(e?: unknown) => void>> = {};
   clicks = 0;
+  focos = 0;
   disabled = false;
+  children: No[] = [];
+  nextElementSibling: { tagName: string } | null = null;
   constructor(public tag = 'div', public props: Record<string, unknown> = {}) {}
+  focus() { this.focos++; }
+  getBoundingClientRect() { return { right: 64, top: 200, height: 40 }; }
+  insertBefore(e: No, ref: No | null) { const i = ref ? this.filhos.indexOf(ref) : -1; if (i < 0) this.filhos.push(e); else this.filhos.splice(i, 0, e); return e; }
   setAttribute(k: string, v: string) { this.attrs.set(k, v); }
   getAttribute(k: string) { return this.attrs.get(k) ?? null; }
   hasAttribute(k: string) { return this.attrs.has(k); }
@@ -114,7 +122,7 @@ class No {
 }
 function navegador(opts: {
   path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
-  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean; janelaAberta?: boolean;
+  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean; janelaAberta?: boolean; barra?: boolean; itens?: No[]; foco?: unknown;
 }) {
   const attrs = new Map<string, string>();
   const estilos: Array<{ textContent: string; attrs: Map<string, string> }> = [];
@@ -166,6 +174,7 @@ function navegador(opts: {
     querySelector: (sel: string) => {
       if (sel.startsWith('style[')) return estilos[0] ?? null;
       if (sel === '.conversation-panel') return painel;
+      if (sel === BARRA) return opts.barra ? new No('aside') : null;
       return null;
     },
     querySelectorAll: (sel: string) => {
@@ -173,11 +182,14 @@ function navegador(opts: {
       if (sel === '[role="listbox"],[role="dialog"],[role="menu"],[aria-modal="true"],dialog[open]') return opts.janelaAberta ? [{ getClientRects: () => [1], closest: () => null }] : [];
       if (sel === '[role="listbox"]') return opts.listaAberta ? [{ getClientRects: () => [1] }] : [{ getClientRects: () => [] }];
       if (sel === '.reply-box button[type="submit"]') return enviar ? [enviar] : [];
+      if (sel === ITEM) return opts.itens ?? [];
+      if (sel === '[data-dd-wa-nome]') return (opts.itens ?? []).filter((e) => e.hasAttribute('data-dd-wa-nome'));
       if (sel === '[data-dd-dia],[data-dd-hora],[data-dd-enviar],[data-dd-m]') return [...containers, ...containers.map((c) => c.props['time'] as No), ...(enviar ? [enviar] : [])].filter((e) => e.hasAttribute('data-dd-dia') || e.hasAttribute('data-dd-hora') || e.hasAttribute('data-dd-enviar') || e.hasAttribute('data-dd-m'));
       return [];
     },
     getElementById: (id: string) => (id === 'app' && !opts.semStore ? { __vue_app__: { config: { globalProperties: { $store: store } } } } : null),
     addEventListener: (t: string, f: (e: unknown) => void) => void (escutasDoc[t] ??= []).push(f),
+    activeElement: opts.foco ?? null,
   };
   const window: Record<string, unknown> = { matchMedia: (q: string) => ({ matches: q.includes('768') ? (opts.larguraTela ?? 1366) >= 768 : false }) };
   window.top = opts.top === false ? {} : window;
@@ -205,7 +217,8 @@ function navegador(opts: {
     (escutasDoc.keydown ?? []).forEach((f) => f(ev));
     return r;
   };
-  return { enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
+  const disparar = (tipo: string, ev: Record<string, unknown>) => void (escutasDoc[tipo] ?? []).forEach((f) => f(ev));
+  return { disparar, enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
 }
 function rodar(codigo: string, n: ReturnType<typeof navegador>) {
   vm.runInNewContext(codigo, n.ctx);
@@ -491,10 +504,10 @@ test('Esc fecha a gaveta (se aberta); Ctrl+Alt+P abre e fecha; nada disso grava 
   assert.equal(fora.despachos.length, 0);
 });
 
-test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas são teclado e rolagem; a única escrita é a gaveta (objeto COMPLETO); o Enter só clica o botão dele', () => {
+test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas são teclado, clique, mouse/foco (dica) e rolagem; a única escrita é a gaveta (objeto COMPLETO); o Enter só clica o botão dele', () => {
   assert.ok(!/fetch\(|XMLHttpRequest|sendBeacon|WebSocket|innerHTML|eval\(|document\.write|\.value\s*=|insertText|execCommand/.test(JS));
   const escutas = [...JS.matchAll(/document\.addEventListener\('(\w+)'/g)].map((m) => m[1]);
-  assert.deepEqual(escutas, ['keydown', 'scroll']);
+  assert.deepEqual(escutas, ['keydown', 'click', 'mouseover', 'mouseout', 'focusin', 'focusout', 'scroll'], 'escutas: teclado, clique (barra), mouse/foco (só a dica do ícone) e rolagem');
   const escritas = JS.match(/\.dispatch\([^;]*;/g) ?? [];
   assert.equal(escritas.length, 1, 'um só ponto de escrita no código');
   assert.ok(escritas[0]!.includes("'updateUISettings'") && escritas[0]!.includes('Object.assign({}, ui, { is_contact_sidebar_open: aberta })'), 'vai o objeto completo, só com a chave da gaveta mudada');
@@ -681,4 +694,227 @@ test('custo por segundo: os formatadores Intl são criados UMA vez (não por men
   passar(n);
   assert.equal(n.intl.n, aposPrimeira);
   assert.match(String((c.props['time'] as No).getAttribute('data-dd-hora')), /^\d{2}:\d{2}$/);
+});
+
+// ── a barra lateral só abre no CLIQUE do ☰ (decisão do João, 05/12): mouse e foco não abrem; a dica mostra o nome do ícone ───────────────────────
+const MENU = 'data-dd-wa-menu';
+/** Um item de 1º nível da barra do Chatwoot: <a title=…><div ícone/><div>nome</div></a>. `grupo` = tem sublista (<ul>) logo depois, como «Conversas». */
+function itemDaBarra(nome: string, titulo = nome, grupo = false): No {
+  const a = new No('a');
+  if (titulo) a.setAttribute('title', titulo);
+  const icone = new No('div'); const rotulo = new No('div'); rotulo.textContent = nome;
+  a.children = [icone, rotulo];
+  if (grupo) a.nextElementSibling = { tagName: 'UL' };
+  return a;
+}
+/** Alvo de evento de mentira: `closest(seletor)` devolve o que o mapa disser. */
+const alvoDe = (mapa: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ closest: (sel: string) => mapa[sel] ?? null, ...extra });
+const achar = (n: ReturnType<typeof navegador>, atributo: string) => n.body.filhos.find((f) => f.hasAttribute(atributo)) ?? null;
+function comBarra(extra: Partial<Parameters<typeof navegador>[0]> = {}) {
+  const itens = [itemDaBarra('☀️ Hoje', 'Contatos'), itemDaBarra('Conversas', 'Conversas', true), itemDaBarra('Tarefas')];
+  const n = navegador({ path: '/app/accounts/4/conversations/3', barra: true, itens, ...extra });
+  rodar(JS, n);
+  return { n, itens, hoje: itens[0]!, conversas: itens[1]!, tarefas: itens[2]!, btn: achar(n, 'data-dd-wa-menu-btn')!, aberto: () => n.attrs.has(MENU) };
+}
+
+test('o ☰ nasce no <body> antes de tudo (1º no Tab), é um botão com «Abrir menu» e aria-expanded; só com a barra do Chatwoot na tela', () => {
+  const { n, btn } = comBarra();
+  assert.ok(btn, 'o botão existe');
+  assert.equal(btn.tag, 'button');
+  assert.equal(btn.getAttribute('aria-label'), 'Abrir menu');
+  assert.equal(btn.getAttribute('aria-expanded'), 'false');
+  assert.equal(btn.hidden, false, 'em computador aparece');
+  assert.equal(n.body.filhos[0], btn, 'antes do #app: primeiro na ordem do Tab');
+  assert.ok(achar(n, 'data-dd-wa-scrim'), 'a camada que escurece o resto também existe (vazia até abrir)');
+  assert.equal(n.body.filhos.filter((f) => f.hasAttribute('data-dd-wa-menu-btn')).length, 1);
+  passar(n); passar(n);
+  assert.equal(n.body.filhos.filter((f) => f.hasAttribute('data-dd-wa-menu-btn')).length, 1, 'nunca duplica');
+  const semBarra = navegador({ path: '/app/accounts/4/conversations/3' }); // login, tela sem menu
+  rodar(JS, semBarra);
+  assert.equal(achar(semBarra, 'data-dd-wa-menu-btn'), null);
+  assert.equal(semBarra.attrs.has('data-dd-wa'), true, 'o resto do modo segue');
+});
+
+test('PASSAR O MOUSE e PEGAR FOCO NÃO abrem a barra: só a dica com o NOME do ícone (o do próprio item, não o title errado); sai ao tirar o mouse', () => {
+  const { n, hoje, tarefas, aberto } = comBarra();
+  n.disparar('mouseover', { target: alvoDe({ [ITEM]: hoje }) });
+  assert.equal(aberto(), false, 'mouse no ícone não abre nada');
+  const dica = achar(n, 'data-dd-wa-dica')!;
+  assert.equal(dica.textContent, '☀️ Hoje', 'o nome vem do texto do item: o title herdado do menu.js diz «Contatos»');
+  assert.equal(dica.hidden, false);
+  assert.equal(dica.getAttribute('role'), 'tooltip');
+  assert.equal(dica.style.left, '74px'); assert.equal(dica.style.top, '220px');
+  n.disparar('mouseout', {});
+  assert.equal(dica.hidden, true);
+  n.disparar('focusin', { target: alvoDe({ [ITEM]: tarefas }) });
+  assert.equal(aberto(), false, 'foco por teclado também não abre a barra inteira');
+  assert.equal(dica.textContent, 'Tarefas'); assert.equal(dica.hidden, false, 'o foco do teclado mostra o nome');
+  n.disparar('focusout', {});
+  assert.equal(dica.hidden, true);
+  // foco que não é «visível» (clique do mouse num botão) não mostra dica
+  n.disparar('focusin', { target: alvoDe({ [ITEM]: tarefas }, { matches: () => false }) });
+  assert.equal(dica.hidden, true);
+  // mouse em outra coisa: nada
+  n.disparar('mouseover', { target: alvoDe({}) });
+  assert.equal(dica.hidden, true);
+  assert.equal(n.despachos.length, 0);
+});
+
+test('a dica do ☰ diz «Menu»; com a barra aberta não há dica (os nomes já estão à vista)', () => {
+  const { n, btn, hoje } = comBarra();
+  n.disparar('mouseover', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  assert.equal(achar(n, 'data-dd-wa-dica')!.textContent, 'Menu');
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  assert.equal(achar(n, 'data-dd-wa-dica')!.hidden, true, 'abrir esconde a dica');
+  n.disparar('mouseover', { target: alvoDe({ [ITEM]: hoje, [BARRA]: {} }) });
+  assert.equal(achar(n, 'data-dd-wa-dica')!.hidden, true);
+});
+
+test('o nome de cada ícone vira aria-label (o title nativo, às vezes errado, sai e fica guardado); ao sair do modo tudo volta como estava', () => {
+  const { n, hoje, tarefas } = comBarra();
+  assert.equal(hoje.getAttribute('aria-label'), '☀️ Hoje');
+  assert.equal(hoje.hasAttribute('title'), false, 'o title errado («Contatos») não aparece como dica nativa');
+  assert.equal(hoje.getAttribute('data-dd-wa-titulo'), 'Contatos');
+  assert.equal(tarefas.getAttribute('aria-label'), 'Tarefas');
+  n.location.pathname = '/app/accounts/5/conversations/3'; // saiu do modo
+  passar(n);
+  assert.equal(hoje.getAttribute('title'), 'Contatos', 'o title original volta');
+  assert.equal(hoje.hasAttribute('aria-label'), false);
+  assert.equal(hoje.hasAttribute('data-dd-wa-nome'), false);
+  assert.equal(achar(n, 'data-dd-wa-menu-btn')!.hidden, true, 'o ☰ some fora do modo');
+});
+
+test('CLIQUE no ☰ abre (atributo no <html> + aria-expanded) e clicar de novo fecha', () => {
+  const { n, btn, aberto } = comBarra();
+  const noBtn = alvoDe({ '[data-dd-wa-menu-btn]': btn });
+  n.disparar('click', { target: noBtn });
+  assert.equal(aberto(), true);
+  assert.equal(n.attrs.get(MENU), '1');
+  assert.equal(btn.getAttribute('aria-expanded'), 'true');
+  n.disparar('click', { target: noBtn });
+  assert.equal(aberto(), false);
+  assert.equal(btn.getAttribute('aria-expanded'), 'false');
+  assert.equal(n.despachos.length, 0, 'abrir e fechar a barra não grava nada no Chatwoot');
+});
+
+test('Esc fecha a barra (e devolve o foco ao ☰ se ele estava dentro dela); com a barra aberta o Esc NÃO mexe na gaveta; com janela por cima o Esc é dela', () => {
+  const dentro = alvoDe({ [BARRA]: {} });
+  const { n, btn, aberto } = comBarra({ foco: dentro });
+  n.ui.is_contact_sidebar_open = true; // gaveta do contato aberta ao mesmo tempo
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  assert.equal(aberto(), true);
+  n.apertar({ key: 'Escape' });
+  assert.equal(aberto(), false);
+  assert.equal(btn.focos, 1, 'o foco volta ao ☰');
+  assert.equal(n.ui.is_contact_sidebar_open, true, 'o 1º Esc fechou só a barra');
+  assert.equal(n.despachos.length, 0);
+  n.apertar({ key: 'Escape' });
+  assert.equal(n.ui.is_contact_sidebar_open, false, 'o 2º Esc fecha a gaveta, como sempre');
+
+  const com = comBarra({ janelaAberta: true });
+  com.n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': com.btn }) });
+  com.n.apertar({ key: 'Escape' });
+  assert.equal(com.aberto(), true, 'menu/lista/janela aberta por cima: o Esc é dela');
+  // foco fora da barra: não rouba o foco
+  const fora = comBarra({ foco: alvoDe({}) });
+  fora.n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': fora.btn }) });
+  fora.n.apertar({ key: 'Escape' });
+  assert.equal(fora.btn.focos, 0);
+});
+
+test('CLIQUE FORA fecha (a camada escura e qualquer ponto fora da barra); clique dentro da barra, em área que não é item, não fecha', () => {
+  const { n, btn, aberto } = comBarra();
+  const abrir = () => n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  abrir();
+  n.disparar('click', { target: alvoDe({ [BARRA]: {} }) }); // perfil, pesquisa, espaço vazio da barra
+  assert.equal(aberto(), true);
+  n.disparar('click', { target: alvoDe({}) }); // a lista, a conversa ou a camada escura: fora da barra
+  assert.equal(aberto(), false);
+  abrir();
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-scrim]': {} }) });
+  assert.equal(aberto(), false, 'a camada escura fecha');
+});
+
+test('item que LEVA A OUTRA TELA fecha a barra; abrir/fechar GRUPO (cabeçalho com sublista, botão com aria-expanded) NÃO fecha', () => {
+  const { n, btn, aberto, tarefas, conversas } = comBarra();
+  const abrir = () => n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  abrir();
+  // «Pastas», «Etiquetas», «Canais»: <button aria-expanded>
+  n.disparar('click', { target: alvoDe({ [BARRA]: {}, 'button[aria-expanded]': {}, 'a[href]': null }) });
+  assert.equal(aberto(), true, 'botão de grupo não fecha');
+  // «Conversas»: <a href> com <ul> logo depois (cabeçalho de grupo)
+  n.disparar('click', { target: alvoDe({ [BARRA]: {}, 'a[href]': conversas }) });
+  assert.equal(aberto(), true, 'cabeçalho de grupo não fecha');
+  // o botão de abrir/fechar que mora DENTRO de um link (o do «Hoje»): é grupo, não navegação
+  n.disparar('click', { target: alvoDe({ [BARRA]: {}, 'button[aria-expanded]': {}, 'a[href]': tarefas }) });
+  assert.equal(aberto(), true);
+  // «Tarefas»: link folha, leva a outra tela
+  n.disparar('click', { target: alvoDe({ [BARRA]: {}, 'a[href]': tarefas }) });
+  assert.equal(aberto(), false, 'item que navega fecha');
+  assert.equal(btn.getAttribute('aria-expanded'), 'false');
+  // com a barra FECHADA o clique num ícone do trilho segue o link e não abre nada
+  n.disparar('click', { target: alvoDe({ [BARRA]: {}, 'a[href]': tarefas }) });
+  assert.equal(aberto(), false);
+});
+
+test('celular (< 768 px): sem ☰, sem dica, o clique não abre nada; se a janela encolhe com a barra aberta, ela fecha e o menu do Chatwoot assume', () => {
+  const cel = comBarra({ larguraTela: 360 });
+  assert.equal(cel.btn.hidden, true, 'o ☰ fica escondido');
+  cel.n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': cel.btn }) });
+  assert.equal(cel.aberto(), false);
+  cel.n.disparar('mouseover', { target: alvoDe({ [ITEM]: cel.tarefas }) });
+  assert.equal(achar(cel.n, 'data-dd-wa-dica'), null, 'a dica nem nasce');
+
+  const { n, btn, aberto } = comBarra();
+  n.disparar('click', { target: alvoDe({ '[data-dd-wa-menu-btn]': btn }) });
+  assert.equal(aberto(), true);
+  (n.ctx.window as { matchMedia: (q: string) => { matches: boolean } }).matchMedia = () => ({ matches: false });
+  passar(n);
+  assert.equal(aberto(), false);
+  assert.equal(btn.hidden, true);
+});
+
+test('conta fora da lista (ou ?modo=padrao): nenhum ☰, nenhuma dica, o clique não faz nada e nenhum atributo da barra aparece', () => {
+  const fora = comBarra({ path: '/app/accounts/5/conversations/3' });
+  assert.ok(!fora.btn, 'sem ☰');
+  fora.n.disparar('mouseover', { target: alvoDe({ [ITEM]: fora.tarefas }) });
+  fora.n.disparar('click', { target: alvoDe({ [BARRA]: {}, 'a[href]': fora.tarefas }) });
+  assert.equal(fora.aberto(), false);
+  assert.equal(achar(fora.n, 'data-dd-wa-dica'), null);
+  assert.equal(fora.tarefas.hasAttribute('aria-label'), false, 'nada de aria-label em conta fora da lista');
+  assert.equal(fora.tarefas.getAttribute('title'), 'Tarefas');
+  const saiu = comBarra({ storage: { 'dd:modo-whatsapp': 'off' } });
+  assert.ok(!saiu.btn, 'sem ☰');
+});
+
+test('CSS da barra: NENHUMA regra abre a barra por :hover nem :focus-within (só o atributo do ☰); aberta fica por cima da lista (z-index, sombra, borda); a camada escurece', () => {
+  const linhas = CSS_MODO_WHATSAPP.split('\n');
+  for (const l of linhas) {
+    assert.ok(!/aside:has\(~main\)(:hover|:focus-within|:not\(:hover\)|:not\(:focus-within\))/.test(l), `a barra não pode abrir/fechar por hover/foco: ${l.slice(0, 120)}`);
+    if (l.includes('width:224px')) assert.ok(l.startsWith('html[data-dd-wa][data-dd-wa-menu] aside:has(~main){'), `a barra de 224 px só com o atributo do ☰: ${l.slice(0, 100)}`);
+  }
+  const aberta = linhas.find((l) => l.includes('width:224px'))!;
+  assert.ok(aberta.includes('z-index:70') && aberta.includes('box-shadow:') && aberta.includes('border-width:0 1px 0 0!important') && aberta.includes('margin-right:-160px'), 'por cima da lista: sombra, borda clara e a coluna segue com 64 px');
+  const trilho = linhas.filter((l) => l.startsWith('html[data-dd-wa]:not([data-dd-wa-menu]) aside:has(~main)'));
+  assert.ok(trilho.length >= 8, 'as regras do trilho valem só com a barra fechada');
+  // a camada escura: só aparece com a barra aberta e cobre a tela, abaixo da barra (65 < 70)
+  const camada = linhas.filter((l) => l.includes('[data-dd-wa-scrim]'));
+  assert.ok(camada.some((l) => l.includes('position:fixed;inset:0;z-index:65;background:rgba(0,0,0,')));
+  assert.ok(camada.some((l) => l.startsWith('html[data-dd-wa][data-dd-wa-menu] [data-dd-wa-scrim]{display:block}')));
+  // o ☰ e a camada não existem no celular: escondidos fora do @media de 768 px
+  const fora = CSS_MODO_WHATSAPP.slice(CSS_MODO_WHATSAPP.indexOf('}\n@media (min-width:1300px)'));
+  assert.ok(fora.includes('html[data-dd-wa] [data-dd-wa-menu-btn],html[data-dd-wa] [data-dd-wa-scrim]{display:none}'));
+  const dentro = CSS_MODO_WHATSAPP.slice(0, CSS_MODO_WHATSAPP.indexOf('}\n@media (min-width:1300px)'));
+  assert.ok(dentro.includes('[data-dd-wa-menu-btn]:not([hidden]){display:block}'));
+  // foco visível no trilho (o foco não abre mais a barra, então o anel tem de aparecer)
+  assert.ok(CSS_MODO_WHATSAPP.includes('nav a:focus-visible{outline:2px solid var(--dd-wa-verde)'));
+  // sem imagem nem ícone de terceiros no ☰: as 3 barras são gradientes
+  assert.ok(!/url\(|<svg/i.test(camada.join('')));
+});
+
+test('SEM a chave o menu.js segue idêntico (nada da barra vaza para ele); COM a chave o JS tem o ☰, a camada e a dica', () => {
+  const sem = comChave(undefined, () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS));
+  for (const marca of ['data-dd-wa-menu', 'data-dd-wa-scrim', 'data-dd-wa-dica', 'Abrir menu']) assert.ok(!sem.includes(marca), `«${marca}» vazou para o menu.js sem a chave`);
+  const com = comChave('5', () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS));
+  for (const marca of ['data-dd-wa-menu-btn', 'data-dd-wa-scrim', 'data-dd-wa-dica', 'Abrir menu', 'aria-expanded']) assert.ok(com.includes(marca), marca);
 });

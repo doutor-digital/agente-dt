@@ -7,7 +7,10 @@
  *   (só a pilha de fontes do sistema, em texto: Helvetica Neue/Helvetica/Arial; nenhum arquivo de fonte é servido).
  *
  * O que muda (só VISUAL e atalhos; tudo é CSS escopado em `html[data-dd-wa]`):
- *  - a barra lateral vira um trilho fino só de ícones (64 px) e abre por cima ao passar o mouse/teclado; no celular (< 768 px) segue o menu do próprio Chatwoot;
+ *  - a barra lateral vira um trilho fino só de ícones (64 px). Ela só abre no CLIQUE, como no WhatsApp Web (decisão do João, 05/12): um botão ☰ no topo do trilho abre a barra POR CIMA
+ *    da lista (com sombra, borda e uma camada que escurece o resto); passar o mouse NÃO abre, nem o foco do teclado — o mouse parado num ícone mostra só o NOME dele (dica).
+ *    Fecha com: clique fora (inclusive na camada escura), Esc, o ☰ de novo e depois de escolher um item que leva para outra tela; abrir/fechar um grupo (Conversas, Pastas, Canais…) não fecha.
+ *    No celular (< 768 px) segue o menu do próprio Chatwoot;
  *  - a lista (largura 40% até 1300 px, 30% acima, mínimo 346), cabeçalho de 64 px com título verde, abas em «chips», linhas de 72 px com foto redonda de 48 px;
  *  - a conversa: fundo liso, cabeçalho de 64 px, balões com cantinho reto, hora DENTRO do balão (HH:MM), separador por dia («Hoje», «Ontem», dia da semana, data);
  *  - claro e escuro (`body.dark`, a classe que o Chatwoot põe no <body>) pelas mesmas variáveis `--dd-wa-*`;
@@ -44,7 +47,10 @@ export const modoWhatsappLigado = (env: NodeJS.ProcessEnv = process.env): boolea
 const R = 'html[data-dd-wa]';
 // SÓ a barra principal: a <aside> que tem um <main> como irmão seguinte (Captain, automações e painéis laterais também são <aside> e não podem encolher para 64 px)
 const BARRA = 'aside:has(~main)';
-const RECOLHIDA = `${R} ${BARRA}:not(:hover):not(:focus-within)`;
+// a barra só abre pelo clique no ☰: o JS grava `data-dd-wa-menu` no <html> (nunca `:hover` nem `:focus-within`, que abriam por cima da lista só de passar o mouse)
+const MENU = 'data-dd-wa-menu';
+const RECOLHIDA = `${R}:not([${MENU}]) ${BARRA}`;
+const ABERTA = `${R}[${MENU}] ${BARRA}`;
 // o layout EXPANDIDO da lista (preferência do usuário no Chatwoot: linha única `grid h-12`, lista em tela cheia e conversa em outra tela) NÃO é reformatado: o JS marca
 // `data-dd-wa-exp` no <html> e o que depende do formato condensado (largura da lista e linhas de 2 linhas) só vale sem essa marca. Não trocamos a preferência da pessoa.
 const COND = 'html[data-dd-wa]:not([data-dd-wa-exp])';
@@ -66,8 +72,10 @@ const REGRAS: string[] = [
   // ── trilho de ícones: 64 px, botões redondos de 40 (só telas de computador; no celular vale o menu do Chatwoot) ───────────────
   '@media (min-width:768px){',
   `${R} ${BARRA}{width:64px!important;min-width:64px;flex:0 0 64px;position:relative;z-index:50;background:var(--dd-wa-trilho)!important;border-width:0!important;transition:width .16s ease,margin .16s ease,box-shadow .16s ease}`,
-  `${R} ${BARRA}:hover,${R} ${BARRA}:focus-within{width:224px!important;flex-basis:224px!important;margin-right:-160px;box-shadow:6px 0 24px rgba(16,24,40,.14)}`,
-  `${R} ${BARRA}>section:first-of-type{margin:0;padding:10px 12px 0;gap:0}`,
+  // aberta pelo ☰: 224 px POR CIMA da lista (a coluna segue com 64 px: margem negativa), acima da camada escura, com borda e sombra bem visíveis
+  `${ABERTA}{width:224px!important;flex-basis:224px!important;margin-right:-160px;z-index:70;border-width:0 1px 0 0!important;border-style:solid;border-color:var(--dd-wa-linha);box-shadow:8px 0 32px rgba(16,24,40,.32)}`,
+  // o ☰ ocupa o topo (10 a 50 px) nos dois estados: o cabeçalho do Chatwoot (logo, conta, pesquisa) começa logo abaixo
+  `${R} ${BARRA}>section:first-of-type{margin:0;padding:58px 12px 0;gap:0}`,
   `${R} ${BARRA}>section:first-of-type>div:first-child{padding:0}`,
   `${R} ${BARRA} nav{padding:0 12px 10px;gap:4px}`,
   `${R} ${BARRA} nav>ul{gap:4px}`,
@@ -80,6 +88,14 @@ const REGRAS: string[] = [
   `${RECOLHIDA}>section:first-of-type>div:first-child>div:not(:first-child),${RECOLHIDA}>section:first-of-type>div:nth-child(2){display:none}`,
   `${RECOLHIDA}>section:first-of-type>div:first-child{justify-content:center;height:40px}`,
   `${RECOLHIDA}>section:last-of-type button>div{display:none}`,
+  `${RECOLHIDA} nav a:focus-visible{outline:2px solid var(--dd-wa-verde);outline-offset:1px}`,
+  // botão ☰ (criado pelo JS no <body>, fora da árvore do Vue; as 3 barras são desenhadas em CSS, sem ícone de terceiros) e a camada que escurece o resto com a barra aberta
+  `${R} [data-dd-wa-menu-btn]{position:fixed;z-index:71;top:10px;left:12px;width:40px;height:40px;padding:0;border:0;border-radius:9999px;cursor:pointer;color:var(--dd-wa-texto2);background:linear-gradient(currentColor,currentColor) center 13px/18px 2px no-repeat,linear-gradient(currentColor,currentColor) center 19px/18px 2px no-repeat,linear-gradient(currentColor,currentColor) center 25px/18px 2px no-repeat}`,
+  `${R} [data-dd-wa-menu-btn]:hover,${R}[${MENU}] [data-dd-wa-menu-btn]{background-color:var(--dd-wa-hover);color:var(--dd-wa-texto)}`,
+  `${R} [data-dd-wa-menu-btn]:focus-visible{outline:2px solid var(--dd-wa-verde);outline-offset:2px}`,
+  `${R} [data-dd-wa-scrim]{position:fixed;inset:0;z-index:65;background:rgba(0,0,0,.4)}`,
+  `${R} [data-dd-wa-menu-btn]:not([hidden]){display:block}`,
+  `${R}[${MENU}] [data-dd-wa-scrim]{display:block}`,
   `${R} ${BARRA} nav a:hover{background:var(--dd-wa-hover)!important}`,
   `${R} ${BARRA} nav a.bg-n-alpha-2,${R} ${BARRA} nav a.text-n-slate-12.font-medium{background:var(--dd-wa-hover)!important}`,
   `${R} ${BARRA} nav a svg,${R} ${BARRA} nav a [class*="i-lucide"]{color:var(--dd-wa-texto2)}`,
@@ -134,6 +150,9 @@ const REGRAS: string[] = [
   `${LISTA_C}{width:30vw!important}`,
   `${CABEC}{height:64px;min-height:64px}`,
   '}',
+  // o ☰ e a camada só existem em tela de computador (no celular vale o menu do próprio Chatwoot); a dica com o NOME do ícone vale só com o trilho fechado
+  `${R} [data-dd-wa-menu-btn],${R} [data-dd-wa-scrim]{display:none}`,
+  `${R} [data-dd-wa-dica]{position:fixed;z-index:80;transform:translateY(-50%);pointer-events:none;padding:6px 10px;border-radius:6px;background:var(--dd-wa-texto);color:var(--dd-wa-lista);font:600 13px/18px var(--dd-wa-fonte);white-space:nowrap;box-shadow:0 2px 8px rgba(11,20,26,.35)}`,
   // ── a conversa: fundo liso, cabeçalho 64 px, balões, separador por dia ────────────────────────────────────────────────────────
   `${R} .conversation-details-wrap{background:var(--dd-wa-chat);font-family:var(--dd-wa-fonte)}`,
   `${R} .conversation-panel{background:var(--dd-wa-chat)}`,
@@ -202,7 +221,8 @@ const MODO_JS = String.raw`(function(){
   function saiu(){ try { return localStorage.getItem(SAIDA) === 'off'; } catch (e) { return false; } }
   function ligado(){ var c = contaDaUrl(); return c !== null && CONTAS.indexOf(c) >= 0 && !saiu(); }
   // Enter envia e Shift+Enter quebra linha (OK do João, 04/12): vale com o modo ligado na conta, só em tela de computador
-  function enterLigado(){ return ligado() && !!(window.matchMedia && window.matchMedia('(min-width:768px)').matches); }
+  function desktop(){ return !!(window.matchMedia && window.matchMedia('(min-width:768px)').matches); }
+  function enterLigado(){ return ligado() && desktop(); }
 
   function garantirEstilo(){
     if (document.querySelector('style[' + ESTILO + ']')) return;
@@ -311,6 +331,82 @@ const MODO_JS = String.raw`(function(){
     for (var i = 0; i < a.length; i++) { a[i].removeAttribute('data-dd-dia'); a[i].removeAttribute('data-dd-hora'); a[i].removeAttribute('data-dd-enviar'); a[i].removeAttribute('data-dd-m'); }
     assinatura = null;
     if (botao) botao.hidden = true;
+    try { limparBarra(); } catch (e) {}
+  }
+
+  // ── a barra lateral: só abre no CLIQUE do ☰ (como no WhatsApp Web); o mouse ou o teclado parado num ícone mostra só o NOME dele ─────────────
+  var BARRA = 'aside:has(~main)', ITEM = 'aside:has(~main) nav>ul>li>a', MENU = 'data-dd-wa-menu';
+  var menuBtn = null, camada = null, dica = null;
+  function menuAberto(){ return document.documentElement.hasAttribute(MENU); }
+  function menu(abrir){
+    var html = document.documentElement;
+    if (abrir) { if (html.getAttribute(MENU) !== '1') html.setAttribute(MENU, '1'); }
+    else if (html.hasAttribute(MENU)) html.removeAttribute(MENU);
+    if (menuBtn) menuBtn.setAttribute('aria-expanded', abrir ? 'true' : 'false');
+    esconderDica();
+  }
+  // o botão e a camada são nós no <body>, fora da árvore do Vue; só nascem quando a barra do Chatwoot está na tela. O botão vai ANTES do #app para ser o 1º da ordem do Tab.
+  function garantirMenu(){
+    if (menuBtn || !document.querySelector(BARRA)) return;
+    var b = document.createElement('button'); b.type = 'button'; b.hidden = true;
+    b.setAttribute('data-dd-wa-menu-btn', '1'); b.setAttribute('aria-label', 'Abrir menu'); b.setAttribute('aria-expanded', 'false');
+    var c = document.createElement('div'); c.setAttribute('data-dd-wa-scrim', '1'); c.setAttribute('aria-hidden', 'true');
+    var corpo = document.body;
+    if (corpo.insertBefore && corpo.firstChild) corpo.insertBefore(b, corpo.firstChild); else corpo.appendChild(b);
+    corpo.appendChild(c);
+    menuBtn = b; camada = c;
+  }
+  function atualizarMenu(){
+    var dk = desktop(); garantirMenu();
+    if (menuBtn) menuBtn.hidden = !(dk && document.querySelector(BARRA));
+    if (!dk && menuAberto()) menu(false); // a janela encolheu para celular: o menu do próprio Chatwoot assume
+  }
+  // o nome de cada ícone do trilho vem do texto do próprio item (os itens do menu.js herdam um title errado, «Contatos»): vira aria-label e dica; o title nativo sai (guardado, volta ao sair do modo)
+  function marcarNomes(){
+    var as = document.querySelectorAll(ITEM);
+    for (var i = 0; i < as.length; i++) {
+      var a = as[i], l = a.children && a.children[1], t = String((l && l.textContent) || a.getAttribute('data-dd-wa-titulo') || a.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+      if (!t) continue;
+      if (a.hasAttribute('title')) { if (!a.hasAttribute('data-dd-wa-titulo')) a.setAttribute('data-dd-wa-titulo', a.getAttribute('title')); a.removeAttribute('title'); }
+      if (a.getAttribute('data-dd-wa-nome') !== t) { a.setAttribute('data-dd-wa-nome', t); a.setAttribute('aria-label', t); }
+    }
+  }
+  function limparBarra(){
+    menu(false);
+    if (menuBtn) menuBtn.hidden = true;
+    var as = document.querySelectorAll('[data-dd-wa-nome]');
+    for (var i = 0; i < as.length; i++) {
+      var a = as[i];
+      if (a.hasAttribute('data-dd-wa-titulo')) { a.setAttribute('title', a.getAttribute('data-dd-wa-titulo')); a.removeAttribute('data-dd-wa-titulo'); }
+      a.removeAttribute('data-dd-wa-nome'); a.removeAttribute('aria-label');
+    }
+  }
+  function esconderDica(){ if (dica) dica.hidden = true; }
+  function mostrarDica(alvo, texto){
+    if (!texto || menuAberto() || !desktop()) { esconderDica(); return; }
+    if (!dica) { dica = document.createElement('div'); dica.setAttribute('data-dd-wa-dica', '1'); dica.setAttribute('role', 'tooltip'); dica.hidden = true; document.body.appendChild(dica); }
+    var r = alvo.getBoundingClientRect();
+    dica.textContent = texto; dica.style.left = Math.round(r.right + 10) + 'px'; dica.style.top = Math.round(r.top + r.height / 2) + 'px'; dica.hidden = false;
+  }
+  function alvoDaDica(t){
+    if (!t || !t.closest) return null;
+    var b = t.closest('[data-dd-wa-menu-btn]'); if (b) return { el: b, nome: 'Menu' };
+    var a = t.closest(ITEM); return a ? { el: a, nome: a.getAttribute('data-dd-wa-nome') } : null;
+  }
+  function sobreIcone(e){ try { if (!ligado()) return; var alvo = alvoDaDica(e.target); if (alvo) mostrarDica(alvo.el, alvo.nome); else esconderDica(); } catch (er) {} }
+  function focoNoIcone(e){ try { if (!ligado()) return; var t = e.target, alvo = alvoDaDica(t); if (alvo && (!t.matches || t.matches(':focus-visible'))) mostrarDica(alvo.el, alvo.nome); else esconderDica(); } catch (er) {} }
+  // o clique: ☰ abre/fecha; fora da barra (a camada escura inclusive) fecha; um item que leva a outra tela fecha; abrir/fechar um GRUPO (cabeçalho com sublista, ou botão com aria-expanded) NÃO fecha
+  function clicou(e){
+    try {
+      if (!ligado() || !desktop()) return;
+      var t = e.target; if (!t || !t.closest) return;
+      if (t.closest('[data-dd-wa-menu-btn]')) { menu(!menuAberto()); return; }
+      if (!menuAberto()) return;
+      if (!t.closest(BARRA)) { menu(false); return; }
+      if (t.closest('button[aria-expanded]')) return;
+      var a = t.closest('a[href]');
+      if (a && !(a.nextElementSibling && a.nextElementSibling.tagName === 'UL')) menu(false);
+    } catch (er) {}
   }
 
   // ── botão «ir para o fim» com contador de mensagens novas (um nó no <body>, fora da árvore do Vue) ─────────────────────────────
@@ -364,7 +460,11 @@ const MODO_JS = String.raw`(function(){
       var k = e.key;
       if (k === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
         if (enterLigado()) enviarComEnter(e);
-      } else if (k === 'Escape') { if (gavetaAberta() && !algoAberto()) gaveta(false); }
+      } else if (k === 'Escape') {
+        // com a barra aberta o Esc é dela (e devolve o foco ao ☰ se ele estava dentro da barra); senão, da gaveta
+        if (menuAberto()) { if (!algoAberto()) { var ativo = document.activeElement, dentro = ativo && ativo.closest && ativo.closest(BARRA); menu(false); if (dentro && menuBtn && menuBtn.focus) menuBtn.focus(); } }
+        else if (gavetaAberta() && !algoAberto()) gaveta(false);
+      }
       else if (e.ctrlKey && e.altKey && !e.shiftKey && (e.code === 'KeyP' || k === 'p' || k === 'P')) { e.preventDefault(); gaveta(!gavetaAberta()); }
     } catch (x) {}
   }
@@ -381,11 +481,18 @@ const MODO_JS = String.raw`(function(){
       try { marcarMensagens(); } catch (e) {}
       try { marcarEnviar(); } catch (e) {}
       try { atualizarFim(); } catch (e) {}
+      try { marcarNomes(); } catch (e) {}
+      try { atualizarMenu(); } catch (e) {}
     } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} }
     estava = on;
   }
   try {
     document.addEventListener('keydown', teclado, true);
+    document.addEventListener('click', clicou, true);
+    document.addEventListener('mouseover', sobreIcone, true);
+    document.addEventListener('mouseout', esconderDica, true);
+    document.addEventListener('focusin', focoNoIcone, true);
+    document.addEventListener('focusout', esconderDica, true);
     document.addEventListener('scroll', function(e){ var a = e.target; if (ligado() && a && a.classList && a.classList.contains('conversation-panel')) { try { atualizarFim(); } catch (x) {} } }, { capture: true, passive: true });
   } catch (e) {}
   // uma checagem barata por segundo (endereço, um atributo e as marcas das mensagens): nada de observar o DOM inteiro do Chatwoot
