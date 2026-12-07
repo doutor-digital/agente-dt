@@ -446,6 +446,7 @@ test('CSS da conversa ampla: «Caixa de Entrada» sai do menu (só o item), faix
   assert.ok(CSS_MODO_WHATSAPP.includes('aside:has(~main) nav li:has(>a[href$="/inbox-view"]){display:none!important}'));
   assert.ok(CSS_MODO_WHATSAPP.includes('[data-dd-pausar="ativa"] .dd-sub:not(.dd-ok):not(.dd-erro){display:none}'), 'só a frase de ajuda da faixa verde some; resultado e erro ficam');
   assert.ok(CSS_MODO_WHATSAPP.includes('.conversation-details-wrap:has(.reply-box) .woot-banner.alert{display:none}'));
+  assert.ok(CSS_MODO_WHATSAPP.includes(".reply-box:has([data-dd-atalhos]:not([hidden]) [data-dd-modelos]:not([hidden])) button:not([data-dd-modelos]):has(.i-ph-whatsapp-logo){display:none}"), "ícone nativo de modelos só some com o nosso «📋» visível");
   const regraAmplo = CSS_MODO_WHATSAPP.split('\n').find((l) => l.includes('[data-dd-wa-amplo] .resizable-editor-wrapper'))!;
   for (const alvo of ['[data-dd-pausar]', '[data-dd-sofia-barra]', '.woot-banner', '.resizable-editor-wrapper']) assert.ok(regraAmplo.includes(alvo), alvo);
 });
