@@ -72,6 +72,8 @@ export function lerRespostaDeDisparo(texto: string | null | undefined): LeituraD
   const t = limpar(String(texto ?? ''));
   if (!t) return null;
   if (BOTOES_DE_INTERESSE.includes(t.replace(/[.!]+$/, ''))) return 'botao';
+  // gente que começa negando («Não, você entrou em contato com a pessoa errada…») não é a frase pronta de uma empresa
+  if (/^nao\b/.test(t)) return null;
   if (FRASES_DE_EMPRESA.some((r) => r.test(t))) return 'automatica';
   // aviso da pessoa: pergunta («?») ou qualquer «não» na mensagem tira da leitura, antes de olhar a frase
   if (!t.includes('?') && !/\bnao\b/.test(t) && AVISOS_DE_ENGANO.test(t)) return 'automatica';

@@ -28,6 +28,46 @@ export function chavesDeNumeroErrado(candidatos: Candidato[]): Set<string> {
   return chaves;
 }
 
+/** «Respondeu disparo» como o Kommo compara. Quem tem esta marca em QUALQUER cartão é gente: ela vence o «número errado» (clique no botão = é gente). */
+export const ETIQUETA_RESPONDEU_DISPARO = 'respondeu disparo';
+
+/** As chaves de telefone dos cartões dados, com ou sem a etiqueta (quem chama já filtrou por ela). */
+const chavesDosCartoes = (cartoes: Candidato[]): Set<string> => chavesDeNumeroErrado(cartoes.map((c) => ({ ...c, numeroErrado: true })));
+
+export interface DepsDosNumerosErrados {
+  /** os nomes COMO A CONTA GUARDA que valem como a etiqueta (a busca do Kommo é por texto, sem acento nem caixa) */
+  nomesDaEtiqueta: (chave: string) => Promise<string[]>;
+  cartoesComEtiqueta: (nome: string) => Promise<Candidato[]>;
+}
+
+/**
+ * Os telefones que a montagem NÃO deve usar por «número errado»: os de TODOS os cartões da conta com a etiqueta (não só os da lista desta onda: a
+ * resposta cai num cartão novo e o mesmo telefone pode estar em outra lista), MENOS os que também têm «Respondeu disparo» em algum cartão
+ * (clique no botão = é gente, vale até sobre um «número errado» posto à mão). Erra para o lado de ENVIAR a uma pessoa a mais, nunca para o de tirar gente.
+ * O índice de busca do Kommo atrasa alguns minutos: uma marca de agora pode só entrar na onda seguinte.
+ */
+export async function chavesDeNumeroErradoDaConta(candidatos: Candidato[], deps: DepsDosNumerosErrados): Promise<Set<string>> {
+  const doLote = chavesDeNumeroErrado(candidatos);
+  const errados = new Set(doLote);
+  for (const nome of await deps.nomesDaEtiqueta(ETIQUETA_NUMERO_ERRADO)) {
+    for (const c of await deps.cartoesComEtiqueta(nome)) for (const k of chavesDosCartoes([c])) errados.add(k);
+  }
+  if (errados.size === 0) return errados;
+  for (const nome of await deps.nomesDaEtiqueta(ETIQUETA_RESPONDEU_DISPARO)) {
+    for (const c of await deps.cartoesComEtiqueta(nome)) for (const k of chavesDosCartoes([c])) errados.delete(k);
+  }
+  return errados;
+}
+
+const depsDaConta = (unit: Unit): DepsDosNumerosErrados => ({
+  nomesDaEtiqueta: async (chave) => {
+    const palavra = chave.split(' ').pop() ?? chave;
+    const nomes = (await createKommoClient(unit).buscarEtiquetas(palavra)).map((t) => t.name);
+    return [...new Set(nomes.filter((n): n is string => typeof n === 'string' && chaveDaEtiqueta(n) === chave))];
+  },
+  cartoesComEtiqueta: async (nome) => (await candidatosDaEtiqueta(unit, nome)).candidatos,
+});
+
 /** Os cartões com a etiqueta, com o nome e o telefone do contato principal. */
 export async function candidatosDaEtiqueta(unit: Unit, etiqueta: string): Promise<{ candidatos: Candidato[]; foraDoKommoDividido: number }> {
   if (!unit.kommoSubdomain || !unit.kommoAccessToken) throw new Error('unidade sem Kommo configurado');
@@ -161,7 +201,7 @@ export async function lerPublico(unit: Unit, etiqueta: string, campanhaId: strin
     candidatos,
     foraDoKommoDividido,
     pediramSair: new Set([...sairamNasConversas, ...(await chavesQueSairamAntes(unit.id))]),
-    numerosErrados: chavesDeNumeroErrado(candidatos),
+    numerosErrados: await chavesDeNumeroErradoDaConta(candidatos, depsDaConta(unit)),
     jaNaCampanha: await chavesJaNaCampanha(campanhaId, unit.id),
     franquia: conferenciaDaUnidade(unit),
     conferirCartoesRepetidos: usaRegraDeCliente(unit),

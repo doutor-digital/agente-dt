@@ -3,7 +3,9 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chavesDeNumeroErrado, temNumeroErrado } from './disparo/publico.js';
+import { chavesDeNumeroErrado, chavesDeNumeroErradoDaConta, temNumeroErrado, ETIQUETA_RESPONDEU_DISPARO, type DepsDosNumerosErrados } from './disparo/publico.js';
+import { REGRAS_DE_RESPOSTA } from './etiqueta-resposta-disparo.js';
+import type { Candidato } from './disparo/regras.js';
 import { chaveDaPessoa } from './disparo/regras.js';
 
 test('temNumeroErrado: a conta da Magalhães guarda «número errado» em minúscula; qualquer caixa e acento valem', () => {
@@ -20,4 +22,35 @@ test('chavesDeNumeroErrado: só os candidatos marcados e com telefone de celular
     { leadId: 3, nome: 'C', telefoneBruto: '12345', numeroErrado: true },
   ]);
   assert.deepEqual([...chaves], [chaveDaPessoa('5563991021043')]);
+});
+
+// ---- a exclusão vale pela CONTA inteira, não só pelos cartões da lista desta onda ----
+const MARIA = '(63) 99102-1043';
+const JOAO = '(63) 98888-0002';
+const cand = (leadId: number, telefoneBruto: string): Candidato => ({ leadId, nome: 'x', telefoneBruto });
+function contaCom(etiquetas: Record<string, Candidato[]>): DepsDosNumerosErrados {
+  return {
+    nomesDaEtiqueta: async (chave) => Object.keys(etiquetas).filter((n) => n.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase() === chave),
+    cartoesComEtiqueta: async (nome) => etiquetas[nome] ?? [],
+  };
+}
+
+test('número errado marcado em OUTRA lista da conta também fica de fora desta onda', async () => {
+  const destaOnda = [cand(1, MARIA), cand(2, JOAO)]; // nenhum cartão desta lista tem a etiqueta
+  const chaves = await chavesDeNumeroErradoDaConta(destaOnda, contaCom({ 'número errado': [cand(900, MARIA)] }));
+  assert.deepEqual([...chaves], [chaveDaPessoa('5563991021043')]);
+});
+
+test('clique no botão = é gente: «Respondeu disparo» em qualquer cartão do mesmo telefone vence o «número errado» (até o posto à mão)', async () => {
+  const chaves = await chavesDeNumeroErradoDaConta([{ ...cand(1, MARIA), numeroErrado: true }, cand(2, JOAO)], contaCom({ 'número errado': [cand(900, JOAO)], 'Respondeu disparo': [cand(901, MARIA), cand(902, JOAO)] }));
+  assert.deepEqual([...chaves], [], 'os dois responderam pelo botão: ninguém fica excluído');
+});
+
+test('conta sem a etiqueta: só vale o que a lista traz (nada a mais é excluído)', async () => {
+  assert.deepEqual([...(await chavesDeNumeroErradoDaConta([cand(1, MARIA)], contaCom({})))], []);
+});
+
+test('o nome de «Respondeu disparo» que a automação grava é o que a montagem lê', () => {
+  const regra = REGRAS_DE_RESPOSTA['magalhaes-advocacia']!;
+  assert.equal(regra.respondeu.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase(), ETIQUETA_RESPONDEU_DISPARO);
 });

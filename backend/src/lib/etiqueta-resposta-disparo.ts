@@ -183,54 +183,70 @@ async function aplicar(
     const kommo = deps.kommo(unit);
     // o nome COMO A CONTA GUARDA («número errado» já existia em minúscula na Magalhães): gravar «Número errado» seria ignorado pelo Kommo, com 200
     const pedida = leitura === 'botao' ? regra.respondeu : regra.numeroErrado;
-    const daConta = (await kommo.buscarEtiquetas(pedida)).map((t) => t.name).find((n) => typeof n === 'string' && chaveDoNome(n) === chaveDoNome(pedida));
+    // a busca do Kommo é por texto: pela ÚLTIMA palavra, sem acento nem caixa («errado», «disparo»), para achar «número errado» seja qual for a grafia da conta
+    const daConta = (await kommo.buscarEtiquetas(chaveDoNome(pedida).split(' ').pop() ?? pedida)).map((t) => t.name).find((n) => typeof n === 'string' && chaveDoNome(n) === chaveDoNome(pedida));
     const etiqueta = daConta ?? pedida;
     const cartoes = [...new Set([leadId, ...(dest.kommoLeadId && dest.kommoLeadId > 0 ? [dest.kommoLeadId] : [])])];
     // lê as etiquetas dos DOIS cartões antes de mexer em qualquer um
     const nomesPorCartao = new Map<number, string[]>();
-    for (const id of cartoes) nomesPorCartao.set(id, await kommo.tagsDoLead(id));
+    let falhou = false;
+    // cada cartão é tratado por si: um cartão da lista apagado ou mesclado (404) não pode impedir a etiqueta do cartão da conversa
+    for (const id of cartoes) {
+      try {
+        nomesPorCartao.set(id, await kommo.tagsDoLead(id));
+      } catch (err) {
+        falhou = true;
+        logger.warn({ unit: unit.slug, leadId: id, err: String(err) }, `${ID_ETIQUETA_RESPOSTA_DISPARO}: não consegui ler as etiquetas deste cartão; sigo com os outros`);
+      }
+    }
     const tem = (nomes: readonly string[], alvo: string) => nomes.some((n) => chaveDoNome(n) === chaveDoNome(alvo));
     if (leitura === 'automatica' && [...nomesPorCartao.values()].some((nomes) => tem(nomes, regra.respondeu))) return 'conflito';
 
     const seco = deps.estado(unit.slug) === 'seco';
     let mexeu = false;
-    let falhou = false;
     let simulou = false;
     for (const id of cartoes) {
-      const nomes = nomesPorCartao.get(id)!;
-      if (!tem(nomes, etiqueta)) {
-        if (seco) {
-          deps.simular(unit, ID_ETIQUETA_RESPOSTA_DISPARO, { leadId: id, acao: 'etiquetaria', alvo: etiqueta, motivo: leitura === 'botao' ? 'tocou no botão de um disparo' : 'respondeu ao disparo com mensagem automática de empresa' });
-          simulou = true;
-        } else {
-          await kommo.addTag({ leadId: id, tag: etiqueta });
-          mexeu = true;
-          // o Kommo responde 200 mesmo quando ignora: só vale o que a releitura do cartão mostra. Não entrou = ERRO, nunca «etiquetou»
-          if (tem(await kommo.tagsDoLead(id), etiqueta)) logger.info({ unit: unit.slug, leadId: id, etiqueta }, `${ID_ETIQUETA_RESPOSTA_DISPARO}: etiqueta aplicada`);
-          else {
-            falhou = true;
-            logger.error({ unit: unit.slug, leadId: id, etiqueta }, `${ID_ETIQUETA_RESPOSTA_DISPARO}: o Kommo respondeu OK mas a etiqueta NÃO está no cartão (nome diferente do que a conta guarda?)`);
-          }
-        }
-      }
-      // clique no botão vence a saudação automática: tira o «Número errado» que já estava (pelo nome que o cartão tem).
-      // Vale também para um «Número errado» posto À MÃO: quem tocou no botão de um disparo é gente, então a marca de
-      // gente prevalece (decisão registrada em REGRA_DO_QUE_VENCE; teste: «o que vence: clique no botão = é gente, em QUALQUER ordem»).
-      if (leitura === 'botao') {
-        const erradas = nomes.filter((n) => chaveDoNome(n) === chaveDoNome(regra.numeroErrado));
-        for (const nome of erradas) {
+      const nomes = nomesPorCartao.get(id);
+      if (!nomes) continue;
+      try {
+        if (!tem(nomes, etiqueta)) {
           if (seco) {
-            deps.simular(unit, ID_ETIQUETA_RESPOSTA_DISPARO, { leadId: id, acao: 'etiquetaria', alvo: `sem ${nome}`, motivo: 'TIRARIA a etiqueta «' + nome + '»: tocou no botão, é gente, não é número errado' });
+            deps.simular(unit, ID_ETIQUETA_RESPOSTA_DISPARO, { leadId: id, acao: 'etiquetaria', alvo: etiqueta, motivo: leitura === 'botao' ? 'tocou no botão de um disparo' : 'respondeu ao disparo com mensagem automática de empresa' });
             simulou = true;
           } else {
-            await kommo.removeTag(id, nome);
+            await kommo.addTag({ leadId: id, tag: etiqueta });
             mexeu = true;
-            if (tem(await kommo.tagsDoLead(id), nome)) {
+            // o Kommo responde 200 mesmo quando ignora: só vale o que a releitura do cartão mostra. Não entrou = ERRO, nunca «etiquetou»
+            if (tem(await kommo.tagsDoLead(id), etiqueta)) logger.info({ unit: unit.slug, leadId: id, etiqueta }, `${ID_ETIQUETA_RESPOSTA_DISPARO}: etiqueta aplicada`);
+            else {
               falhou = true;
-              logger.error({ unit: unit.slug, leadId: id, etiqueta: nome }, `${ID_ETIQUETA_RESPOSTA_DISPARO}: não consegui tirar «Número errado» de quem tocou no botão`);
+              logger.error({ unit: unit.slug, leadId: id, etiqueta }, `${ID_ETIQUETA_RESPOSTA_DISPARO}: o Kommo respondeu OK mas a etiqueta NÃO está no cartão (nome diferente do que a conta guarda?)`);
             }
           }
         }
+        // clique no botão vence a saudação automática: tira o «Número errado» que já estava (pelo nome que o cartão tem).
+        // Vale também para um «Número errado» posto À MÃO: quem tocou no botão de um disparo é gente, então a marca de
+        // gente prevalece (decisão registrada em REGRA_DO_QUE_VENCE; teste: «o que vence: clique no botão = é gente, em QUALQUER ordem»).
+        // Cartões de OUTRA lista com o mesmo telefone não são tocados aqui: a montagem tira o número da exclusão se ele tem «Respondeu disparo» em qualquer cartão.
+        if (leitura === 'botao') {
+          const erradas = nomes.filter((n) => chaveDoNome(n) === chaveDoNome(regra.numeroErrado));
+          for (const nome of erradas) {
+            if (seco) {
+              deps.simular(unit, ID_ETIQUETA_RESPOSTA_DISPARO, { leadId: id, acao: 'etiquetaria', alvo: `sem ${nome}`, motivo: 'TIRARIA a etiqueta «' + nome + '»: tocou no botão, é gente, não é número errado' });
+              simulou = true;
+            } else {
+              await kommo.removeTag(id, nome);
+              mexeu = true;
+              if (tem(await kommo.tagsDoLead(id), nome)) {
+                falhou = true;
+                logger.error({ unit: unit.slug, leadId: id, etiqueta: nome }, `${ID_ETIQUETA_RESPOSTA_DISPARO}: não consegui tirar «Número errado» de quem tocou no botão`);
+              }
+            }
+          }
+        }
+      } catch (err) {
+        falhou = true;
+        logger.warn({ unit: unit.slug, leadId: id, err: String(err) }, `${ID_ETIQUETA_RESPOSTA_DISPARO}: falhou neste cartão; sigo com os outros`);
       }
     }
     if (falhou) return 'erro';

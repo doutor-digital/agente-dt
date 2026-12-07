@@ -32,6 +32,8 @@ interface Cenario {
   /** etiquetas que cada cartão já tem */
   tags?: Record<number, string[]>;
   falhaNoKommo?: boolean;
+  /** só a leitura deste cartão falha (apagado, mesclado ou de outra conta: 404) */
+  falhaNoCartao?: number;
   /** etiquetas que a CONTA já tem, com a caixa dela (o Kommo ignora o nome com caixa diferente) */
   contaTem?: string[];
   /** há quantas horas o disparo saiu (padrão: 1 h) */
@@ -63,7 +65,7 @@ function montar(c: Cenario = {}) {
     kommo: () => ({
       tagsDoLead: async (id: number) => {
         if (c.atrasoMs) await new Promise((r) => setTimeout(r, c.atrasoMs));
-        if (c.falhaNoKommo) throw new Error('kommo fora');
+        if (c.falhaNoKommo || c.falhaNoCartao === id) throw new Error('kommo fora');
         // depois de gravar, o cartão mostra o que foi gravado (como o Kommo faz)
         const tiradas = c.kommoIgnoraARemocao ? [] : tirou.filter((t) => t.leadId === id).map((t) => t.tag);
         const base = [...(c.tags?.[id] ?? [])].filter((n) => !tiradas.includes(n));
@@ -271,4 +273,10 @@ test('uma falha não trava a fila da conversa: a mensagem seguinte é tratada', 
   assert.equal(await rodar('Quero saber mais', quebra.deps), 'erro');
   const ok = { ...montar(), deps: quebra.deps };
   assert.equal(await rodar('Boa tarde', ok.deps), 'nao-e-resposta');
+});
+
+test('o cartão da lista foi apagado ou mesclado (404): o cartão da conversa recebe a etiqueta mesmo assim, e o resultado é ERRO (visível)', async () => {
+  const { deps, gravou } = montar({ falhaNoCartao: LEAD_DA_LISTA });
+  assert.equal(await rodar('Quero saber mais', deps), 'erro');
+  assert.deepEqual(gravou, [{ leadId: LEAD_DA_CONVERSA, tag: 'Respondeu disparo' }]);
 });

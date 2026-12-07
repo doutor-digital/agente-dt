@@ -82,3 +82,8 @@ test('gente de verdade NUNCA é lida como automática nem como botão', () => {
 test('botão que RECUSA não é «Respondeu disparo»', () => {
   for (const t of ['Não é comigo', 'Agora não', 'Não conheço', 'Não quero']) assert.equal(lerRespostaDeDisparo(t), null, t);
 });
+
+test('gente que começa negando não é a frase pronta de uma empresa', () => {
+  for (const t of ['Não, você entrou em contato com a pessoa errada, estamos fechados pra isso', 'Não agradeço o contato, para de mandar']) assert.equal(lerRespostaDeDisparo(t), null, t);
+  assert.equal(lerRespostaDeDisparo('Climed agradece o seu contato, como podemos ajudar?'), 'automatica');
+});
