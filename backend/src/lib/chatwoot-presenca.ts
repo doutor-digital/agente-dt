@@ -38,6 +38,8 @@ export const LIMITE_SEM_RESPONDER_MIN = 30;
 export const HORA_DO_RESUMO = 20;
 export const MAX_ENVIOS_POR_CICLO = 5;
 export const MAX_LEITURAS_DE_MENSAGENS = 150;
+/** episódio aberto há mais que isto é de outro dia/turno */
+export const EPISODIO_VELHO_MS = 6 * 60 * 60_000;
 const MAX_PAGINAS = 12;
 const SWEEP_MS = 2 * 60_000;
 const PRIMEIRA_MS = 270_000;
@@ -94,12 +96,13 @@ export function conversaEmEsperaDeRaw(raw: any): ConversaEmEspera | null {
   };
 }
 
-/** O paciente mais antigo esperando a pessoa `agente`: conversa dela ou aberta e sem dona; null = ninguém. */
-export function esperaMaisAntiga(conversas: readonly ConversaEmEspera[], agente: number): number | null {
+/** O paciente mais antigo esperando a pessoa `agente`: conversa dela ou (só se `incluiSemDono`, i.e. ela está no turno) aberta e sem dona; null = ninguém. */
+export function esperaMaisAntiga(conversas: readonly ConversaEmEspera[], agente: number, incluiSemDono = true): number | null {
   let menor: number | null = null;
   for (const c of conversas) {
     if (c.status !== 'open' || c.esperaDesde === null || c.etiquetas.includes(ETIQUETA_SOFIA_ATENDENDO)) continue;
     if (c.donoId !== null && c.donoId !== agente) continue;
+    if (c.donoId === null && !incluiSemDono) continue;
     if (menor === null || c.esperaDesde < menor) menor = c.esperaDesde;
   }
   return menor;
@@ -130,7 +133,7 @@ export function decidirEpisodio(a: { online: boolean; esperaDesde: number | null
   return a.aberto.avisadoEm === null ? { acao: 'passou', avisar: true } : { acao: 'nada' };
 }
 
-/** Só NÚMERO (só dígitos, 10 a 15): grupo, e-mail ou texto são recusados. Aceita um número único ou JSON {slug: número}. */
+/** Só NÚMERO com o 55 do Brasil (só dígitos, 12 ou 13): grupo, e-mail ou texto são recusados. Aceita um número único ou JSON {slug: número}. */
 export function destinoDaPresenca(raw: string | undefined, slug: string): string | null {
   const t = (raw ?? '').trim();
   if (!t) return null;
@@ -143,7 +146,7 @@ export function destinoDaPresenca(raw: string | undefined, slug: string): string
       return null;
     }
   }
-  return /^\d{10,15}$/.test(v) ? v : null;
+  return /^55[0-9]{10,11}$/.test(v) ? v : null;
 }
 
 export interface MensagemDaConversa {
@@ -255,7 +258,8 @@ export interface ResultadoDaPresenca {
 export async function cicloPresenca(p: PortasDaPresenca, cfg: ConfigDoRodizio, modo: 'seco' | 'ligado', unidade: string, temDestino: boolean): Promise<ResultadoDaPresenca> {
   const r: ResultadoDaPresenca = { motivo: 'ok', amostras: 0, abertos: 0, passaram: 0, avisos: 0, falhas: 0 };
   if (!(await p.emHorario())) return { ...r, motivo: 'fora-do-horario' };
-  const membros = await p.membros(cfg.caixas);
+  const doRodizio = new Set(cfg.agentes.map((a) => a.id));
+  const membros = (await p.membros(cfg.caixas)).filter((m) => doRodizio.has(m.id)); // gerente e gestão que são membros da caixa não entram
   if (!membros.length) return { ...r, motivo: 'sem-membros' };
   const conversas = await p.conversasEmEspera(cfg.caixas);
   const noTurno = new Set(await p.turno());
@@ -263,10 +267,15 @@ export async function cicloPresenca(p: PortasDaPresenca, cfg: ConfigDoRodizio, m
   const linhas: AmostraNova[] = [];
   let envios = 0;
   for (const m of membros) {
-    const espera = esperaMaisAntiga(conversas, m.id);
+    const espera = esperaMaisAntiga(conversas, m.id, noTurno.has(m.id));
     linhas.push({ agenteId: m.id, status: m.online ? 'online' : 'offline', noTurno: noTurno.has(m.id), esperando: m.online && espera !== null });
     try {
-      const aberto = await p.episodioAberto(m.id);
+      let aberto = await p.episodioAberto(m.id);
+      if (aberto && agora - aberto.inicio > EPISODIO_VELHO_MS) {
+        // atravessou a noite ou o dia seguinte (o ciclo não roda fora do horário): não é o mesmo episódio, fecha e recomeça
+        await p.atualizarEpisodio(aberto.id, { fim: agora });
+        aberto = null;
+      }
       const d = decidirEpisodio({ online: m.online, esperaDesde: espera, aberto, agora });
       if (d.acao === 'abrir') {
         await p.abrirEpisodio(m.id);
@@ -332,16 +341,19 @@ export async function montarResumo(p: PortasDoResumo, cfg: ConfigDoRodizio, inic
   let leituras = 0;
   let parcial = truncada;
   for (const c of lista) {
-    if (c.donoId === null || !ids.has(c.donoId)) continue;
     if (leituras >= MAX_LEITURAS_DE_MENSAGENS) {
       parcial = true;
       break;
     }
     leituras++;
     try {
-      const x = respostaDaConversa(await p.mensagens(c.id), c.donoId, inicio, fim);
-      if (x.atendida) atendidas.set(c.donoId, (atendidas.get(c.donoId) ?? 0) + 1);
-      if (x.primeiraRespostaMs !== null) respostas.set(c.donoId, [...(respostas.get(c.donoId) ?? []), x.primeiraRespostaMs]);
+      // quem respondeu vem das mensagens (não do dono de hoje): conversa respondida sem dona, ou reatribuída depois, conta para quem respondeu
+      const msgs = await p.mensagens(c.id);
+      for (const id of ids) {
+        const x = respostaDaConversa(msgs, id, inicio, fim);
+        if (x.atendida) atendidas.set(id, (atendidas.get(id) ?? 0) + 1);
+        if (x.primeiraRespostaMs !== null) respostas.set(id, [...(respostas.get(id) ?? []), x.primeiraRespostaMs]);
+      }
     } catch (err) {
       parcial = true;
       logger.warn({ err: String(err), conversa: c.id }, `${ID_PRESENCA}: não consegui ler as mensagens de uma conversa — fica fora da média`);
@@ -389,7 +401,10 @@ export function portasDoChatwoot(ctx: ContextoChatwoot): Pick<PortasDaPresenca, 
     async conversasEmEspera(caixas) {
       const todas: ConversaEmEspera[] = [];
       for (const cx of caixas) {
-        for (const raw of (await paginasDeConversas(ctx, cx, 'open')).itens) {
+        const r = await paginasDeConversas(ctx, cx, 'open');
+        // fail safe: lista cortada esconderia justamente as mais antigas; sem ela o ciclo não grava amostra nem fecha episódio
+        if (r.truncada) throw new Error(`a caixa ${cx} tem mais conversas abertas que o teto de leitura (${MAX_PAGINAS} páginas)`);
+        for (const raw of r.itens) {
           const c = conversaEmEsperaDeRaw(raw);
           if (c) todas.push(c);
         }
@@ -445,6 +460,10 @@ async function enviarAoDestino(destino: string, texto: string, e: NodeJS.Process
 
 let timer: NodeJS.Timeout | null = null;
 let rodando = false;
+const avisouSemDestino = new Set<string>();
+/** tentativas do resumo no ligado por unidade e dia: se o envio falha, não relê 150 conversas a cada 2 min */
+const tentativasDoResumo = new Map<string, number>();
+const MAX_TENTATIVAS_DO_RESUMO = 3;
 
 export async function varrerPresenca(ctx: ContextoChatwoot, e: NodeJS.ProcessEnv = process.env): Promise<void> {
   const { configs } = lerConfigDoRodizio(e.CHATWOOT_RODIZIO_CONFIG);
@@ -461,7 +480,10 @@ export async function varrerPresenca(ctx: ContextoChatwoot, e: NodeJS.ProcessEnv
       if (!u) continue;
       const tz = fusoDaUnidade({ businessHoursTimezone: u.businessHoursTimezone ?? undefined, spineTimezone: u.spineTimezone ?? undefined });
       const destino = destinoDaPresenca(e.CRM_PRESENCA_DESTINO, cfg.slug);
-      if (!destino) logger.warn({ slug: cfg.slug }, `${ID_PRESENCA}: CRM_PRESENCA_DESTINO ausente ou inválido (só número, nunca grupo) — só coleto`);
+      if (!destino && !avisouSemDestino.has(cfg.slug)) {
+        avisouSemDestino.add(cfg.slug);
+        logger.warn({ slug: cfg.slug }, `${ID_PRESENCA}: CRM_PRESENCA_DESTINO ausente ou inválido (só número com 55, nunca grupo) — só coleto`);
+      }
       const cw = portasDoChatwoot(c);
       const relogio = (): Relogio => {
         const p = partesNoFuso(new Date(), tz);
@@ -499,10 +521,10 @@ export async function varrerPresenca(ctx: ContextoChatwoot, e: NodeJS.ProcessEnv
   }
 }
 
-/** Depois das 20h (hora da unidade), uma vez por dia por unidade (a marca fica em `unit_change_log`, que sobrevive a deploy). */
 /** o seco não grava marca: lembra em memória o dia em que já anotou, para não reler 150 conversas a cada ciclo */
 const secoJaAnotou = new Set<string>();
 
+/** Depois das 20h (hora da unidade), uma vez por dia por unidade (a marca fica em `unit_change_log`, que sobrevive a deploy; até 3 tentativas por dia se o envio falhar). */
 async function resumoDasVinte(cfg: ConfigDoRodizio, modo: Estado, nome: string, tz: string, destino: string | null, cw: ReturnType<typeof portasDoChatwoot>): Promise<void> {
   const agora = new Date();
   if (partesNoFuso(agora, tz).hora < HORA_DO_RESUMO) return;
@@ -513,6 +535,12 @@ async function resumoDasVinte(cfg: ConfigDoRodizio, modo: Estado, nome: string, 
   if (!unit) return;
   const jaFoi = await prisma.unitChangeLog.findFirst({ where: { unitId: unit.id, summary: marca }, select: { id: true } });
   if (jaFoi) return;
+  if (modo === 'ligado') {
+    const k = `${cfg.slug}|${dia}`;
+    const n = tentativasDoResumo.get(k) ?? 0;
+    if (n >= MAX_TENTATIVAS_DO_RESUMO) return;
+    tentativasDoResumo.set(k, n + 1);
+  }
   const inicio = inicioDoDia(agora, tz);
   const fim = agora.getTime();
   const portas: PortasDoResumo = {

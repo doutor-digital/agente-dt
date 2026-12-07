@@ -29,7 +29,8 @@ import type { ConfigDoRodizio } from './chatwoot-rodizio.js';
 
 const MIN = 60_000;
 const AGORA = Date.UTC(2026, 11, 7, 15, 0, 0);
-const cfg: ConfigDoRodizio = { slug: 'doutor-hernia-exemplo', caixas: [10], agentes: [{ id: 11, escala: { dias: [1], inicio: '08:00', fim: '18:00' } }], esperaMin: 5, intervaloMin: 90, idadeMaxHoras: 48 };
+const ESC = { dias: [1], inicio: '08:00', fim: '18:00' };
+const cfg: ConfigDoRodizio = { slug: 'doutor-hernia-exemplo', caixas: [10], agentes: [11, 12, 13, 20, 21, 22, 23, 24, 25, 26, 27, 28].map((id) => ({ id, escala: ESC })), esperaMin: 5, intervaloMin: 90, idadeMaxHoras: 48 };
 const espera = (id: number, o: Partial<ConversaEmEspera> = {}): ConversaEmEspera => ({ id, donoId: null, etiquetas: [], status: 'open', esperaDesde: AGORA - 40 * MIN, ...o });
 
 test('membros: só humanos (nunca 2, 3 e 7), sem repetir; busy conta como online', () => {
@@ -68,6 +69,7 @@ test('episódio: abre com online + espera; fecha quando responde ou sai; passa d
 
 test('destino: só número; grupo, e-mail e texto são recusados; JSON por unidade', () => {
   assert.equal(destinoDaPresenca('5511999990000', 'x'), '5511999990000');
+  assert.equal(destinoDaPresenca('11999990000', 'x'), null); // sem o 55 a Evolution não entrega
   assert.equal(destinoDaPresenca('120363000000000000@g.us', 'x'), null);
   assert.equal(destinoDaPresenca('5511999990000-1600000000', 'x'), null);
   assert.equal(destinoDaPresenca('', 'x'), null);
@@ -85,7 +87,7 @@ function mundo(o: { membros?: Array<{ id: number; nome: string; online: boolean 
   const p: PortasDaPresenca = {
     membros: async () => o.membros ?? [],
     conversasEmEspera: async () => o.conversas ?? [],
-    turno: async () => o.noTurno ?? [],
+    turno: async () => o.noTurno ?? (o.membros ?? []).map((x) => x.id),
     gravarAmostras: async (l) => void gravadas.push(...l),
     episodioAberto: async (a) => abertos[a] ?? null,
     abrirEpisodio: async (a) => void log.push(`abrir ${a}`),
@@ -196,13 +198,13 @@ test('resumo: minutos online, offline no turno, atendidas, 1ª resposta média e
     membros: async () => [{ id: 11, nome: 'Ana Souza', online: true }, { id: 12, nome: 'Bia', online: false }],
     totaisDoDia: async () => [{ agenteId: 11, amostrasOnline: 200, amostrasOfflineNoTurno: 15, vezesSemResponder: 1 }, { agenteId: 12, amostrasOnline: 0, amostrasOfflineNoTurno: 100, vezesSemResponder: 0 }],
     conversasDoDia: async () => ({ lista: [{ id: 1, donoId: 11 }, { id: 2, donoId: 11 }, { id: 3, donoId: 99 }, { id: 4, donoId: null }], truncada: false }),
-    mensagens: async (c) => (c === 1 ? [msg(0, 0), msg(1, 4, 11)] : [msg(0, 0), msg(1, 8, 11)]),
+    mensagens: async (c) => (c === 1 ? [msg(0, 0), msg(1, 4, 11)] : c === 2 ? [msg(0, 0), msg(1, 8, 11)] : c === 3 ? [msg(0, 0), msg(1, 2, 12)] : []),
   };
   const { linhas, parcial } = await montarResumo(p, cfg, AGORA - 60 * MIN, AGORA + 600 * MIN);
   assert.equal(parcial, false);
   assert.deepEqual(linhas[0], { nome: 'Ana', minOnline: 400, minOfflineNoTurno: 30, atendidas: 2, primeiraRespostaMin: 6, vezesSemResponder: 1 });
   assert.equal(linhas[1]!.nome, 'Bia');
-  assert.equal(linhas[1]!.primeiraRespostaMin, null);
+  assert.deepEqual([linhas[1]!.atendidas, linhas[1]!.primeiraRespostaMin], [1, 2]); // respondeu uma conversa de dona de outra: conta para quem respondeu
   const t = textoDoResumo('Exemplo', '2026-12-07', linhas, parcial);
   assert.match(t, /07\/12/);
   assert.match(t, /Ana: online 6h40; offline no turno 30 min; 2 conversas; 1ª resposta 6 min; 1 vez/);
@@ -230,4 +232,23 @@ test('catálogo: chave por unidade, tem seco, nasce ligada (decisão da Suzanne)
   assert.equal(a!.quandoVazio, 'todas');
   assert.ok(!a!.exigeSecoAntes);
   assert.deepEqual(verificarCatalogo(), []);
+});
+
+test('ciclo: episódio de ontem (aberto há mais de 6 h) é fechado e não gera aviso falso na manhã seguinte', async () => {
+  const m = mundo({ membros: [{ id: 11, nome: 'Ana', online: true }], conversas: [espera(1, { esperaDesde: AGORA - 15 * 60 * MIN })], aberto: { 11: ep({ inicio: AGORA - 15 * 60 * MIN }) } });
+  await cicloPresenca(m.p, cfg, 'ligado', 'Exemplo', true);
+  assert.deepEqual(m.enviados, []);
+  assert.deepEqual(m.log, ['atualizar 7 fim', 'abrir 11']);
+});
+
+test('ciclo: só entra quem está no rodízio (gerente/gestão que é membro da caixa fica de fora)', async () => {
+  const m = mundo({ membros: [{ id: 11, nome: 'Ana', online: true }, { id: 99, nome: 'Gestora', online: true }], conversas: [espera(1)], noTurno: [11] });
+  await cicloPresenca(m.p, cfg, 'ligado', 'Exemplo', true);
+  assert.deepEqual(m.gravadas.map((g: any) => g.agenteId), [11]);
+});
+
+test('conversa sem dona só conta como espera de quem está no turno', () => {
+  assert.equal(esperaMaisAntiga([espera(1)], 11, false), null);
+  assert.equal(esperaMaisAntiga([espera(1)], 11, true), AGORA - 40 * MIN);
+  assert.equal(esperaMaisAntiga([espera(1, { donoId: 11 })], 11, false), AGORA - 40 * MIN);
 });
