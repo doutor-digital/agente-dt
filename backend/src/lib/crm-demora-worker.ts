@@ -19,7 +19,8 @@ import { configDaUnidade } from './chatwoot-unidades.js';
 import { ID_IA } from './chatwoot-ia.js';
 import { portaDoRobo, tokenDoRobo } from './chatwoot-sofia-bot.js';
 import { ultimoPedidoDeSaidaDoContato } from './disparo/chatwoot/mensagens.js';
-import { grupoDaDemora, modoDaDemora } from './crm-demora/gerente.js';
+import { grupoDaDemora, modoDaDemora, modoDaMencao } from './crm-demora/gerente.js';
+import { novaMemoriaDaMencao, rodarCicloDaMencao, ID_MENCAO } from './crm-mencao/ciclo.js';
 import { despacharFilaDosAvisos } from './crm-avisos-conteudo/gancho.js';
 import { ID_CICLO, novaMemoriaDaDemora, rodarCicloDaDemora, type Armazem, type MundoDaDemora, type UnidadeDaDemora } from './crm-demora/ciclo.js';
 
@@ -211,6 +212,32 @@ let memoria = novaMemoriaDaDemora();
 /** Só para teste. */
 export const memoriaDoWorker = () => memoria;
 
+/** A «menção esquecida» (`chatwoot-aviso-mencao`) corre no mesmo relógio, a cada 5 min (a espera é de 1 h: não precisa de 1 min). */
+const CICLO_DA_MENCAO_MS = 5 * 60_000;
+let memoriaDaMencao = novaMemoriaDaMencao();
+let ultimaMencao = 0;
+let rodandoMencao = false;
+/** Só para teste. */
+export const memoriaDaMencaoDoWorker = () => memoriaDaMencao;
+
+async function varrerMencoes(): Promise<void> {
+  if (!timer || rodandoMencao || Date.now() - ultimaMencao < CICLO_DA_MENCAO_MS) return; // sem `timer` o worker está parado (perdeu a liderança): não age
+  rodandoMencao = true;
+  ultimaMencao = Date.now();
+  try {
+    const mundo = mundoReal();
+    await rodarCicloDaMencao({
+      armazem: armazemDoBanco(),
+      mundo: { ...mundo, unidades: async () => (await mundo.unidades()).map((u) => ({ ...u, modo: modoDaMencao(u.slug) })) },
+      memoria: memoriaDaMencao,
+    });
+  } catch (err) {
+    logger.warn({ err: String(err) }, `${ID_MENCAO}: o ciclo falhou — tento no próximo`);
+  } finally {
+    rodandoMencao = false;
+  }
+}
+
 async function varrer(): Promise<void> {
   if (rodando) return;
   rodando = true;
@@ -227,11 +254,14 @@ async function varrer(): Promise<void> {
   } finally {
     rodando = false;
   }
+  await varrerMencoes();
 }
 
 export function startCrmDemoraWorker(): void {
   if (timer) return;
   memoria = novaMemoriaDaDemora();
+  memoriaDaMencao = novaMemoriaDaMencao();
+  ultimaMencao = 0;
   if (!contaChatwootDoAmbiente()) {
     logger.info(`${ID_CICLO}: sem CHATWOOT_API_TOKEN/CHATWOOT_CONTA_ID — worker não sobe`);
     return;
@@ -247,4 +277,6 @@ export function stopCrmDemoraWorker(): void {
   primeira = null;
   timer = null;
   memoria = novaMemoriaDaDemora();
+  memoriaDaMencao = novaMemoriaDaMencao();
+  ultimaMencao = 0;
 }

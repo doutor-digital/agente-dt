@@ -1719,6 +1719,35 @@ export const AUTOMACOES: readonly Automacao[] = [
     quandoVazio: 'seco',
     arquivo: 'src/lib/caixa-vigia.ts',
   },
+  // ── AVISOS DO SISTEMA (07/12/2026): dois avisos novos, em bloco; só a Doutor Digital liga (fora da tela Robôs da clínica) ──
+  {
+    id: 'chatwoot-aviso-envio-parado',
+    chave: 'CHATWOOT_AVISO_ENVIO_PARADO_SLUGS',
+    nome: 'Aviso ao João: mensagens automáticas NÃO estão saindo (caixa oficial)',
+    oQueFaz:
+      'Na caixa de WhatsApp OFICIAL (Kapso), avisa no WhatsApp do João quando as mensagens nossas (régua, lembretes, Sofia) ficam «enviadas» sem virar «entregues», ou falham — por exemplo, quando o saldo do Kapso acaba. Texto: «🚫 Mensagens automáticas NÃO estão saindo · N lembretes parados desde ontem 14h · Motivo: saldo do WhatsApp oficial acabou · → Recarregar no Kapso» (sem erro claro: «Motivo: desconhecido — confira o Kapso»). Repete no máximo a cada 6 h enquanto durar e avisa UMA vez quando voltar («✅ Mensagens voltaram a sair»).',
+    pegadinha:
+      'NASCE DESLIGADA. Em «só no papel» decide tudo e só anota «mandaria ao João…» no banco (chatwoot_regua_disparo, regra envio-parado~seco) e no log — nada sai. Só LÊ o CRM (listagem de conversas da caixa). Conta a ÚLTIMA mensagem de cada conversa ativa nos últimos 2 dias que seja nossa, pública (não o eco do celular) e esteja «enviada» há mais de 60 min sem «entregue»/«lida», ou «falhou»; só vale o que veio DEPOIS da última entregue da caixa; dispara com 3 ou mais (celular desligado dá 1 ou 2, não uma fila) ou com 1 que falhou com erro de saldo/pagamento. Vai SÓ ao WhatsApp do João (canal dos alertas, EVOLUTION_ALERT_*), NUNCA ao grupo da clínica. Uma linha no banco por aviso, gravada antes de mandar (conversa 0): reinício ou duas cópias do servidor não repetem; envio que falha é desfeito e tentado de novo em 15 min. O «desde» é o da mensagem parada mais antiga DENTRO da janela de 2 dias. Só caixa oficial (cloud). Roda dentro do worker do vigia de caixa (a cada 15 min; CAIXA_VIGIA=0 desliga os dois).',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/caixa-vigia-envio.ts',
+  },
+  {
+    id: 'chatwoot-aviso-mencao',
+    chave: 'CHATWOOT_AVISO_MENCAO_SLUGS',
+    nome: 'Menção esquecida: «você foi marcada há 1 h e não respondeu»',
+    oQueFaz:
+      'Quando alguém é @mencionada numa nota privada de uma conversa (as notas do robô de demora e as de gente) e, 1 hora ÚTIL depois (só 8h–20h contam), ela não escreveu nada na conversa (nem mensagem, nem nota) e a conversa segue aberta: manda um WhatsApp à pessoa («🔔 Cleia, você foi marcada há 1 h e não respondeu · Conversa de Paula · link»); sem número cadastrado, manda ao grupo da unidade (CRM_DEMORA_GRUPOS); e deixa uma nota privada com @menção de novo. Uma vez por menção.',
+    pegadinha:
+      'NASCE DESLIGADA. Em «só no papel» decide tudo e só anota «mandaria…» no banco (chatwoot_regua_disparo, regra mencao-esquecida~seco): nenhum WhatsApp, nenhuma nota. O número é o de «crm_tarefa_zap» (tela Tarefas), o mesmo dos lembretes de tarefa; sem número e sem grupo, só a nota. Paciente: só o primeiro nome. Menção a EQUIPE (@time) e ao robô não contam. A conta de 1 h pula a noite: menção às 19h30 vale às 8h30. Só avisa entre 8h e 20h do fuso da unidade (CRM_TAREFAS_JANELA muda). Menção com mais de 3 h ÚTEIS não avisa mais (servidor parado, ou fila antiga ao ligar). Duas menções à mesma pessoa na mesma conversa geram dois avisos (um por menção). Até 10 saídas por varredura (a cada 5 min). Roda dentro do worker da demora.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/crm-mencao/ciclo.ts',
+  },
   {
     id: 'chatwoot-capi',
     chave: 'CHATWOOT_CAPI_SLUGS',
