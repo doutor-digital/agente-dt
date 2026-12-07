@@ -176,7 +176,7 @@ class No {
 }
 function navegador(opts: {
   path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
-  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; area?: boolean; aba?: boolean; atributos?: Record<string, unknown>; fetch?: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<unknown>; cookie?: string; timers?: boolean; larguraConversa?: number; aviso?: { modo: string; tit?: string; sub?: string; feedback?: boolean }; cabecalho?: boolean; caixa?: { texto?: string; privada?: boolean; semEditor?: boolean }; todas?: unknown[]; spans?: Array<{ texto: string; cartao: string }>; nomeContato?: string; waiting_since?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string;
+  mensagens?: Msg[]; caixaTopo?: number; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; area?: boolean; aba?: boolean; atributos?: Record<string, unknown>; fetch?: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<unknown>; cookie?: string; timers?: boolean; larguraConversa?: number; aviso?: { modo: string; tit?: string; sub?: string; feedback?: boolean }; cabecalho?: boolean; caixa?: { texto?: string; privada?: boolean; semEditor?: boolean }; todas?: unknown[]; spans?: Array<{ texto: string; cartao: string }>; nomeContato?: string; waiting_since?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string;
 }) {
   const attrs = new Map<string, string>();
   const estilos: Array<{ textContent: string; attrs: Map<string, string> }> = [];
@@ -265,6 +265,7 @@ function navegador(opts: {
       if (sel === '[data-dd-wa-consulta]') return linhaNo?.filhos.find((f) => f.hasAttribute('data-dd-wa-consulta')) ?? null;
       if (sel === '.reply-box .ProseMirror[contenteditable="true"]' || sel === '.reply-box .ProseMirror') return editorNo;
       if (sel === '.reply-box.is-private, .reply-box--private') return opts.caixa?.privada ? new No('div') : null;
+      if (sel === '.reply-box') return opts.caixaTopo != null ? Object.assign(new No('div'), { getBoundingClientRect: () => ({ left: 0, top: opts.caixaTopo, right: 390, bottom: 900, width: 390, height: 900 - opts.caixaTopo! }) }) : null;
       if (sel === BARRA) return barraNo;
       return null;
     },
@@ -290,7 +291,7 @@ function navegador(opts: {
     addEventListener: (t: string, f: (e: unknown) => void) => void (escutasDoc[t] ??= []).push(f),
     activeElement: opts.foco ?? null,
   };
-  const window: Record<string, unknown> = { innerWidth: 1440, matchMedia: (q: string) => ({ matches: q.includes('1280') ? (opts.larguraTela ?? 1366) >= 1280 : q.includes('768') ? (opts.larguraTela ?? 1366) >= 768 : false }) };
+  const window: Record<string, unknown> = { innerWidth: 1440, innerHeight: 900, matchMedia: (q: string) => ({ matches: q.includes('1280') ? (opts.larguraTela ?? 1366) >= 1280 : q.includes('768') ? (opts.larguraTela ?? 1366) >= 768 : false }) };
   window.top = opts.top === false ? {} : window;
   const intl = { n: 0 };
   const IntlContado = {
@@ -1641,7 +1642,7 @@ const COOKIE_CW = 'cw_d_session_info=' + encodeURIComponent(JSON.stringify({ 'ac
 const DEFS = [
   { attribute_key: 'etapa', attribute_values: ['Novo lead', 'Agendado', 'Compareceu', 'Fechou', 'Perdido', 'Resgate'] },
   { attribute_key: 'motivo_nao_agendamento', attribute_values: ['Preço', 'Sem tempo', 'Mora longe'] },
-  { attribute_key: 'situacao_consulta', attribute_values: ['Compareceu', 'Faltou'] },
+  { attribute_key: 'situacao_consulta', attribute_values: ['Agendado', 'Confirmado', 'Atendido', 'Não compareceu', 'Desmarcado'] },
 ];
 type Chamada = { url: string; metodo: string; cabecalhos: Record<string, string>; corpo: unknown };
 // um «servidor do Chatwoot» de mentira: guarda os atributos e TROCA o objeto inteiro no POST, como o de verdade
@@ -1927,14 +1928,14 @@ test('PRÓXIMO PASSO a): a resposta automática do robô NÃO tira o paciente da
   assert.equal(textoDoLado(n), '✓ Nada pendente nesta conversa');
 });
 
-test('PRÓXIMO PASSO b): consulta que já passou («veio na avaliação de DD/MM?») → [Sim, veio] grava Compareceu; [Não veio] grava Faltou/Resgate SÓ se existirem no CRM, senão abre o menu da etapa', async () => {
+test('PRÓXIMO PASSO b): consulta que já passou («veio na avaliação de DD/MM?») → [Sim, veio] grava Compareceu; [Não veio] grava situacao_consulta = Não compareceu e MANTÉM a etapa, SÓ se a opção existir no CRM, senão abre o menu da etapa', async () => {
   const ontem = dtLocal(-2);
   const dia = `${String(ontem.getDate()).padStart(2, '0')}/${String(ontem.getMonth() + 1).padStart(2, '0')}`;
-  const attrs = { etapa: 'Agendado', data_consulta: isoDe(ontem), hora_consulta: '11:00' };
-  const monta = (defs: unknown[]) => {
-    const srv = servidor(attrs);
+  const attrs: Record<string, unknown> = { etapa: 'Agendado', data_consulta: isoDe(ontem), hora_consulta: '11:00' };
+  const monta = (defs: unknown[], atributos: Record<string, unknown> = attrs) => {
+    const srv = servidor(atributos);
     const f = (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => (url.includes('/custom_attribute_definitions') ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(defs) }) : srv.fetchFalso(url, init));
-    const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aba: true, aviso: TEXTO_SOFIA, nomeContato: 'Maria Souza', atributos: attrs, fetch: f, cookie: COOKIE_CW, timers: true });
+    const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aba: true, aviso: TEXTO_SOFIA, nomeContato: 'Maria Souza', atributos, fetch: f, cookie: COOKIE_CW, timers: true });
     rodar(JS, n);
     return { n, srv };
   };
@@ -1943,15 +1944,23 @@ test('PRÓXIMO PASSO b): consulta que já passou («veio na avaliação de DD/MM
   botoesDoPasso(a.n)[0]!.click(); await esperar();
   assert.deepEqual(a.srv.estado.atributos, { ...attrs, etapa: 'Compareceu' }, '«Sim, veio» → Compareceu e nada mais');
   assert.equal(desfazerNo(a.n).hidden, false, 'com Desfazer');
-  // «Não veio» com «Faltou» e «Resgate» no CRM: grava os dois
+  // «Não veio»: só situacao_consulta = Não compareceu; a etapa continua Agendado (a conversa segue na régua de falta); nada de Resgate
   const b = monta(DEFS);
   botoesDoPasso(b.n)[1]!.click(); await esperar();
-  assert.deepEqual(b.srv.estado.atributos, { ...attrs, etapa: 'Resgate', situacao_consulta: 'Faltou' });
-  assert.equal(desfazerNo(b.n).filhos[0]!.filhos[1]!.textContent, 'Resgate');
+  assert.deepEqual(b.srv.estado.atributos, { ...attrs, situacao_consulta: 'Não compareceu' });
+  assert.equal((b.srv.estado.atributos as Record<string, unknown>).etapa, 'Agendado', 'a etapa NÃO mudou');
+  assert.equal(desfazerNo(b.n).filhos[0]!.filhos[1]!.textContent, 'Não compareceu');
   desfazerNo(b.n).filhos[1]!.click(); await esperar();
-  assert.deepEqual(b.srv.estado.atributos, attrs, 'Desfazer volta tudo (e tira a chave que não existia)');
-  // sem nenhuma das duas opções: não inventa, abre o menu da etapa
-  const c = monta(DEFS.filter((d) => d.attribute_key === 'motivo_nao_agendamento').concat([{ attribute_key: 'etapa', attribute_values: ['Agendado', 'Perdido'] }] as never));
+  assert.deepEqual(b.srv.estado.atributos, attrs, 'Desfazer tira a chave que não existia');
+  // com uma situação anterior («Agendado»), o Desfazer volta o valor ANTERIOR da situacao_consulta
+  const antes = { ...attrs, situacao_consulta: 'Agendado' };
+  const e = monta(DEFS, antes);
+  botoesDoPasso(e.n)[1]!.click(); await esperar();
+  assert.deepEqual(e.srv.estado.atributos, { ...antes, situacao_consulta: 'Não compareceu' });
+  desfazerNo(e.n).filhos[1]!.click(); await esperar();
+  assert.deepEqual(e.srv.estado.atributos, antes, 'Desfazer volta «Agendado»');
+  // sem a opção «Não compareceu» no CRM: não inventa (nem Resgate, nem Faltou), abre o menu da etapa
+  const c = monta(DEFS.filter((d) => d.attribute_key === 'motivo_nao_agendamento').concat([{ attribute_key: 'etapa', attribute_values: ['Agendado', 'Perdido', 'Resgate'] }, { attribute_key: 'situacao_consulta', attribute_values: ['Compareceu', 'Faltou'] }] as never));
   botoesDoPasso(c.n)[1]!.click(); await esperar();
   assert.equal(c.srv.chamadas.filter((x) => x.metodo === 'POST').length, 0, 'nada gravado');
   assert.equal(avisoNo(c.n).textContent, 'Escolha a etapa certa no botão «Etapa».');
@@ -1960,6 +1969,27 @@ test('PRÓXIMO PASSO b): consulta que já passou («veio na avaliação de DD/MM
   const d = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aviso: TEXTO_SOFIA, atributos: { ...attrs, etapa: 'Compareceu' } });
   rodar(JS, d);
   assert.equal(textoDoLado(d), '✓ Nada pendente nesta conversa');
+});
+
+test('PRÓXIMO PASSO b): a pergunta «veio?» NÃO aparece quando a situação da consulta já foi resolvida (Atendido, Desmarcado, Não compareceu); vazia/Agendado/Confirmado aparecem', () => {
+  const ontem = dtLocal(-2);
+  const pergunta = (situ: string | undefined) => {
+    const atributos: Record<string, unknown> = { etapa: 'Agendado', data_consulta: isoDe(ontem), hora_consulta: '11:00' };
+    if (situ !== undefined) atributos.situacao_consulta = situ;
+    const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aviso: TEXTO_SOFIA, nomeContato: 'Maria Souza', atributos });
+    rodar(JS, n);
+    return textoDoLado(n).includes('Sim, veio');
+  };
+  for (const aberta of [undefined, '', 'Agendado', 'Confirmado']) assert.equal(pergunta(aberta), true, String(aberta));
+  for (const resolvida of ['Atendido', 'Desmarcado', 'Não compareceu']) assert.equal(pergunta(resolvida), false, resolvida);
+});
+
+test('PRÓXIMO PASSO a): resposta de VERDADE da Sofia (agent_bot) tira o paciente da espera; só o aviso «Recebemos sua mensagem» não tira', () => {
+  const T = Math.round(Date.now() / 1000);
+  const msgs: Msg[] = [{ id: 1, created_at: T - 30 * 60, message_type: 0 }, { id: 2, created_at: T - 29 * 60, message_type: 1, content: 'Oi! Posso te ajudar a marcar a avaliação?', sender: { type: 'agent_bot' } }];
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: msgs, area: true, aviso: TEXTO_SOFIA, nomeContato: 'Ana', atributos: {} });
+  rodar(JS, n);
+  assert.equal(textoDoLado(n), '✓ Nada pendente nesta conversa');
 });
 
 test('PRÓXIMO PASSO c): consulta amanhã → [Confirmar] só coloca o texto na CAIXA (revisar e enviar); caixa com texto, em nota privada ou ausente não é mexida; NUNCA envia', () => {
@@ -1990,6 +2020,38 @@ test('PRÓXIMO PASSO c): consulta amanhã → [Confirmar] só coloca o texto na 
   botoesDoPasso(sem)[0]!.click();
   assert.equal(sem.execucoes.length, 0);
   assert.ok(avisoNo(sem).textContent.startsWith('Não achei a caixa'));
+});
+
+test('PRÓXIMO PASSO c): contato sem nome (ou com o telefone no lugar do nome) → o texto da caixa começa só com «Olá!»', () => {
+  const attrs = { etapa: 'Agendado', data_consulta: isoDe(dtLocal(1)), hora_consulta: '11:00' };
+  for (const nome of ['+55 94 91234-5678', '']) {
+    const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aviso: TEXTO_SOFIA, nomeContato: nome, atributos: attrs, caixa: {}, botaoEnviar: 'Enviar' });
+    rodar(JS, n);
+    botoesDoPasso(n)[0]!.click();
+    assert.equal(n.execucoes.length, 1, nome);
+    assert.ok(n.execucoes[0]!.texto.startsWith('Olá! Passando para confirmar'), n.execucoes[0]!.texto);
+  }
+});
+
+test('DESFAZER no celular: a barra sobe para cima da caixa de resposta (o JS mede a caixa e grava --dd-wa-desf-baixo); o CSS só usa isso abaixo de 768 px', async () => {
+  const ontem = dtLocal(-2);
+  const attrs = { etapa: 'Agendado', data_consulta: isoDe(ontem), hora_consulta: '11:00' };
+  const srv = servidor(attrs);
+  const opcoes = { path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aba: true, aviso: TEXTO_SOFIA, nomeContato: 'Maria Souza', atributos: attrs, fetch: srv.fetchFalso, cookie: COOKIE_CW, timers: true, caixaTopo: 700 };
+  const n = navegador(opcoes);
+  rodar(JS, n);
+  assert.equal(n.vars.get('--dd-wa-desf-baixo'), undefined, 'sem a barra, nada é medido');
+  botoesDoPasso(n)[0]!.click(); await esperar();
+  assert.equal(desfazerNo(n).hidden, false);
+  assert.equal(n.vars.get('--dd-wa-desf-baixo'), '240px', 'janela 900 − topo da caixa 700 + 40');
+  // a caixa cresceu (mais texto): a barra acompanha na próxima volta
+  opcoes.caixaTopo = 600; passar(n);
+  assert.equal(n.vars.get('--dd-wa-desf-baixo'), '340px');
+  const css = CSS_MODO_WHATSAPP;
+  const i = css.indexOf('[data-dd-wa-desfazer]{bottom:calc(env(safe-area-inset-bottom,0px) + var(--dd-wa-desf-baixo,200px))}');
+  assert.ok(i > 0, 'regra do celular');
+  assert.ok(css.slice(css.lastIndexOf('@media', i), i).startsWith('@media (max-width:767px){'), 'dentro do @media de celular');
+  assert.ok(css.indexOf('[data-dd-wa-desfazer]{position:fixed') < i, 'depois da regra base: vence pela ordem');
 });
 
 test('PRÓXIMO PASSO d): nada pendente; e o estado da Sofia fica à direita («✋ Sofia pausada» / «🤖 Sofia respondendo» / «🔕 Sofia calada») com o detalhe no title e ao clicar', () => {

@@ -85,6 +85,11 @@ test('ESPERA: conta da 1ª mensagem do paciente sem resposta HUMANA; o robô «R
   assert.equal(L.segundosEsperando({ messages: [entra(120), entra(60), entra(10)] }, AGORA), 120 * 60);
   // o robô respondeu sozinho (agent_bot): continua esperando desde a mensagem do paciente
   assert.equal(L.segundosEsperando({ messages: [entra(30), sai(29, 'Oi! Recebemos sua mensagem.', 'agent_bot')] }, AGORA), 30 * 60);
+  // resposta de VERDADE da Sofia (também sai pelo agent_bot) é resposta: a espera acaba
+  assert.equal(L.segundosEsperando({ messages: [entra(30), sai(29, 'Oi! Posso te ajudar com o agendamento da avaliação?', 'agent_bot')] }, AGORA), 0);
+  assert.equal(L.segundosEsperando({ waiting_since: seg(40), messages: [entra(30), sai(29, 'Claro, tenho horário amanhã às 9h.', 'agent_bot')] }, AGORA), 0, 'o waiting_since não ressuscita a espera');
+  // o aviso automático antes da resposta da Sofia: vale a resposta
+  assert.equal(L.segundosEsperando({ messages: [entra(30), sai(29, 'Recebemos sua mensagem 😊', 'agent_bot'), sai(25, 'Bom dia! Como posso ajudar?', 'agent_bot')] }, AGORA), 0);
   // pelo texto, mesmo sem o tipo do remetente
   assert.equal(L.segundosEsperando({ messages: [entra(30), sai(29, 'Recebemos sua mensagem 😊 Já já alguém da equipe te responde.')] }, AGORA), 30 * 60);
   // uma pessoa respondeu: acabou a espera; se ele escreveu de novo depois, conta só da nova
@@ -166,12 +171,32 @@ test('PRÓXIMO PASSO b): Agendado/Confirmado com a consulta já passada pergunta
   assert.equal(L.proximoPasso({ custom_attributes: { etapa: 'Agendado' } }, AGORA).tipo, 'nada', 'sem data_consulta não há o que perguntar');
 });
 
+test('PRÓXIMO PASSO b): só pergunta «veio?» com a situação da consulta ABERTA (vazia, Agendado ou Confirmado); Atendido, Desmarcado e Não compareceu já foram resolvidos', () => {
+  const com = (situ: string | undefined) => {
+    const c = chatComConsulta('Agendado', '2026-12-05');
+    if (situ !== undefined) c.custom_attributes!.situacao_consulta = situ;
+    return L.proximoPasso(c, AGORA).tipo;
+  };
+  for (const abre of [undefined, '', 'Agendado', 'Confirmado']) assert.equal(com(abre), 'veio', String(abre));
+  for (const fecha of ['Atendido', 'Desmarcado', 'Não compareceu', 'Remarcado', 'Compareceu']) assert.equal(com(fecha), 'nada', fecha);
+  // também com a etapa Confirmado
+  const c = chatComConsulta('Confirmado', '2026-12-05'); c.custom_attributes!.situacao_consulta = 'Desmarcado';
+  assert.equal(L.proximoPasso(c, AGORA).tipo, 'nada');
+});
+
 test('PRÓXIMO PASSO c): consulta amanhã oferece o texto de confirmação (que só vai para a caixa de escrever); passa por cima do fim do mês e do ano', () => {
   const p = L.proximoPasso(chatComConsulta('Agendado', '2026-12-08'), AGORA);
   assert.deepEqual([p.tipo, p.nome, p.hora, p.dia], ['confirmar', 'Maria', '11h', 'ter 08/12']);
   const t = L.textoDeConfirmacao(p);
   assert.ok(t.startsWith('Olá, Maria!') && t.includes('amanhã (ter 08/12) às 11h') && t.includes('confirmar sua presença'), t);
   assert.ok(!/(R\$|http|\d{4,})/.test(t), 'sem valor, link ou telefone no texto');
+  // sem nome (ou com o telefone no lugar do nome), só «Olá!»: nunca «Olá, o paciente!» nem «Olá, +55!»
+  for (const nome of ['', '+55 94 91234-5678', '5594912345678', '  ']) {
+    const q = L.proximoPasso({ meta: { sender: { name: nome } }, custom_attributes: { data_consulta: '2026-12-08' } }, AGORA);
+    const tq = L.textoDeConfirmacao(q);
+    assert.ok(tq.startsWith('Olá! Passando para confirmar'), `«${nome}» → ${tq}`);
+  }
+  assert.ok(L.textoDeConfirmacao(L.proximoPasso({ meta: { sender: { name: 'ágata luz' } }, custom_attributes: { data_consulta: '2026-12-08' } }, AGORA)).startsWith('Olá, Ágata!'));
   // sem hora na agenda, o texto não inventa uma
   const semHora = L.proximoPasso({ meta: { sender: { name: 'Ana' } }, custom_attributes: { data_consulta: '2026-12-08' } }, AGORA);
   assert.ok(!L.textoDeConfirmacao(semHora).includes(' às '));
@@ -189,11 +214,13 @@ test('PRÓXIMO PASSO d): nada pendente', () => {
   assert.equal(L.proximoPasso({}, AGORA).tipo, 'nada');
 });
 
-test('«Não veio» grava só o que existe nas opções do CRM; sem nenhuma, não grava nada (a tela abre o menu de etapa)', () => {
-  const defs = { situacao_consulta: { attribute_values: ['Compareceu', 'Faltou'] }, etapa: { attribute_values: ['Agendado', 'Resgate', 'Perdido'] } };
-  assert.deepEqual(L.gravarNaoVeio(defs), { situacao_consulta: 'Faltou', etapa: 'Resgate' });
-  assert.deepEqual(L.gravarNaoVeio({ etapa: { attribute_values: ['Resgate'] } }), { etapa: 'Resgate' });
-  assert.deepEqual(L.gravarNaoVeio({ situacao_consulta: { attribute_values: ['Faltou'] } }), { situacao_consulta: 'Faltou' });
+test('«Não veio» grava situacao_consulta = «Não compareceu» (a etapa NUNCA muda); sem essa opção no CRM, não grava nada (a tela abre o menu de etapa)', () => {
+  const defs = { situacao_consulta: { attribute_values: ['Agendado', 'Atendido', 'Não compareceu', 'Desmarcado'] }, etapa: { attribute_values: ['Agendado', 'Resgate', 'Perdido'] } };
+  assert.deepEqual(L.gravarNaoVeio(defs), { situacao_consulta: 'Não compareceu' });
+  assert.ok(!('etapa' in L.gravarNaoVeio(defs)), 'não tira a conversa da etapa nem da régua de falta (nada de Resgate)');
+  assert.deepEqual(L.gravarNaoVeio({ etapa: { attribute_values: ['Resgate'] } }), {}, 'só com Resgate: não grava Resgate');
+  // o valor antigo «Faltou» não é o da conta: não vale
+  assert.deepEqual(L.gravarNaoVeio({ situacao_consulta: { attribute_values: ['Compareceu', 'Faltou'] } }), {});
   assert.deepEqual(L.gravarNaoVeio({ etapa: { attribute_values: ['Agendado', 'Perdido'] }, situacao_consulta: { attribute_values: ['Compareceu'] } }), {});
   assert.deepEqual(L.gravarNaoVeio({}), {});
   assert.deepEqual(L.gravarNaoVeio(undefined as never), {});
