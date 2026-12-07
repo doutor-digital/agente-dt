@@ -191,7 +191,10 @@ const GUIA_JS = String.raw`(function(){
     + '.aula svg{flex:none;color:rgb(var(--slate-11,96 100 108))}'
     + '.aula .t{flex:1;min-width:0}.aula .d{flex:none;font-size:12px;color:rgb(var(--slate-11,96 100 108))}'
     + '.mais{padding:8px 16px}.mais a{font-size:13px;line-height:20px;color:rgb(var(--blue-11,8 109 224));text-decoration:none}.mais a:hover{text-decoration:underline}'
-    + 'input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid rgb(var(--blue-9,39 129 246));outline-offset:-2px}';
+    + 'input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid rgb(var(--blue-9,39 129 246));outline-offset:-2px}'
+    // SÓ A AULA (pedido da Suzanne, 07/12/2026: «deixe só o vídeo, tá muita informação»): título, caixinhas dos passos e «Ver o curso inteiro» saem da TELA;
+    // o cartão segue montado igual por dentro (o mapa de passos continua valendo para quando quiserem voltar: é só tirar esta regra)
+    + '.cab,.passo,.mais{display:none}.corpo{margin-top:0;border-radius:8px}.aula{border-bottom:0}';
   var CSS_MODAL = ':host{all:initial}*{box-sizing:border-box}'
     + '.veu{position:fixed;inset:0;display:grid;place-items:center;padding:16px;background:rgb(0 0 0 / .5);font:400 14px/20px ' + FONTE + '}'
     + '.modal{width:min(860px,100%);overflow:hidden;border-radius:12px;background:rgb(var(--surface-2,255 255 255));color:rgb(var(--slate-12,28 32 36));outline:1px solid rgb(var(--border-weak,234 234 234));box-shadow:0 8px 32px rgb(0 0 0 / .25)}'

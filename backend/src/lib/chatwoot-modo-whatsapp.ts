@@ -223,6 +223,46 @@ const REGRAS: string[] = [
   `${R} [data-dd-wa-fim] span:empty{display:none}`,
   // ── o painel do contato vira gaveta por cima da conversa (a conversa não encolhe) ──────────────────────────────────────────
   `${R} .conversation-details-wrap~div.fixed,${R} .conversation-details-wrap~div[class*="transition-transform"]{position:fixed!important;top:0;right:0;height:100%;width:min(380px,100vw)!important;min-width:0!important;max-width:100vw;z-index:60;box-shadow:-14px 0 36px rgba(16,24,40,.18)}`,
+  // ── conversa mais AMPLA (pedido da Suzanne, 07/12/2026: «muito compacta a parte de mensagens») ─────────────────────────────────────────────
+  // «Caixa de Entrada» (a lista de AVISOS do Chatwoot, rota inbox_view) sai do menu: as conversas ficam em «Conversas». Só esconde o item; a rota e os avisos seguem.
+  `${R} ${BARRA} nav li:has(>a[href$="/inbox-view"]){display:none!important}`,
+  // faixa «Pausar a Sofia» (chatwoot-botao-pausar) em UMA linha fina: título + botão menor; com a Sofia respondendo (ativa) a frase de ajuda some (o botão já diz o que faz);
+  // nos outros estados (pausada, calada, confirmar) e nos resultados (dd-ok/dd-erro) a frase fica, numa linha própria e menor, porque ali ela informa
+  `${R} [data-dd-pausar]{padding:6px 12px 6px 14px;gap:6px 12px;border-left-width:4px}`,
+  `${R} [data-dd-pausar] .dd-txt{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:12px;flex-basis:200px}`,
+  `${R} [data-dd-pausar] .dd-tit{font-size:14px;line-height:20px}`,
+  `${R} [data-dd-pausar] .dd-sub{flex-basis:100%;margin-top:0;font-size:12px;line-height:16px}`,
+  `${R} [data-dd-pausar="ativa"] .dd-sub:not(.dd-ok):not(.dd-erro){display:none}`,
+  `${R} [data-dd-pausar] button.dd-link{padding:0;margin:0;font-size:12px}`,
+  `${R} [data-dd-pausar] .dd-bts button{min-height:32px;padding:4px 14px;border-radius:8px;font-size:13px}`,
+  // o aviso vermelho da janela de 24 h (Banner «alert» do MessagesView) repete o que a caixa de resposta já diz: sai do topo enquanto a caixa de resposta existe
+  `${R} .conversation-details-wrap:has(.reply-box) .woot-banner.alert{display:none}`,
+  // caixa de resposta BAIXA enquanto está vazia e sem foco (o Chatwoot começa em 120 px e só cresce); ao clicar nela volta ao tamanho dele e cresce ao digitar
+  // (medido no 4.19.1: na caixa do WhatsApp a altura do Chatwoot fica no `.resizable-editor-split`, com o corpo em height:auto; nas outras, no `.resizable-editor-body` — por isso os dois, com !important para vencer o clamp() dele)
+  `${R} .resizable-editor-wrapper:not(:focus-within):has(.ProseMirror>p.empty-node:only-child) .resizable-editor-body,${R} .resizable-editor-wrapper:not(:focus-within):has(.ProseMirror>p.empty-node:only-child) .resizable-editor-split{height:48px!important}`,
+  // o ícone nativo de modelos (WhatsApp) e o nosso «📋 Modelos do WhatsApp» (chatwoot-assistente-ui, que só CLICA nele) faziam a mesma coisa lado a lado: o ícone some
+  // SÓ enquanto o nosso está visível (se o nosso não couber na linha ou estiver desligado, o ícone volta e o acesso aos modelos nunca some). Escondido ele continua clicável pelo nosso.
+  `${R} .reply-box:has([data-dd-atalhos]:not([hidden]) [data-dd-modelos]:not([hidden])) [data-dd-wa-modelo-nativo]{display:none}`,
+  // ── SIMPLES para a secretária (pedido da Suzanne, 07/12: «informação demais pra secretária»; queixas C4 campo demais e C5 não sabem usar) ──────
+  // menu: quem é ATENDENTE (papel `agent` do Chatwoot; o JS marca `data-dd-wa-simples`) vê só «Conversas»; administradora vê tudo como antes
+  `${R}[data-dd-wa-simples] ${BARRA} nav>ul>li:not(:has(>a[data-dd-wa-nome="Conversas"])){display:none!important}`,
+  // gaveta do contato ENXUTA para todo mundo: o JS marca `data-dd-wa-extra` em Macros, Atributos do contato, Anexos, Participantes, Time, Prioridade, Funil,
+  // Etapa do tratamento, «Mostrar todos os campos» e nos «Indisponível»; apagar e mesclar contato também saem. Nada é apagado: só sai da tela.
+  // A administradora tem «Mostrar tudo» no fim da gaveta (marca `data-dd-wa-tudo` no <html>, só neste carregamento da página)
+  `${R}:not([data-dd-wa-tudo]) [data-dd-wa-extra]{display:none!important}`,
+  `${R}:not([data-dd-wa-tudo]) .conversation-details-wrap~div button:has(.i-ph-trash),${R}:not([data-dd-wa-tudo]) .conversation-details-wrap~div button:has(.i-ph-arrows-merge){display:none!important}`,
+  `${R} [data-dd-wa-tudo-btn]{display:block;width:100%;margin:8px 0 0;padding:8px;border:0;background:none;color:var(--dd-wa-texto2);font:500 13px/18px var(--dd-wa-fonte);text-decoration:underline;cursor:pointer}`,
+  `${R} [data-dd-wa-tudo-btn][hidden]{display:none}`,
+  // «📞 Ligar» na fileira de botões do contato: leva à aba «Tarefas» da conversa, onde já está o bloco de ligar (copiar número, ligar pelo computador, QR, atendeu/não atendeu)
+  `${R} [data-dd-wa-ligar]{height:32px;padding:0 12px;border:1px solid var(--dd-wa-verde-texto);border-radius:8px;background:var(--dd-wa-verde-claro);color:var(--dd-wa-verde-texto);font:600 13px/30px var(--dd-wa-fonte);cursor:pointer;white-space:nowrap}`,
+  `${R} [data-dd-wa-ligar]:focus-visible,${R} [data-dd-wa-tudo-btn]:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
+  // «⤢ Ampliar»: o JS liga `data-dd-wa-amplo` no <html> e a conversa fica só com as mensagens (sem faixas e sem caixa de resposta) até clicar em «✍️ Responder»;
+  // trocar de conversa sempre volta ao normal (ninguém cai numa conversa sem a caixa de resposta)
+  `${R}[data-dd-wa-amplo] [data-dd-pausar],${R}[data-dd-wa-amplo] [data-dd-sofia-barra],${R}[data-dd-wa-amplo] .conversation-details-wrap .woot-banner,${R}[data-dd-wa-amplo] .resizable-editor-wrapper{display:none!important}`,
+  `${R} [data-dd-wa-amplo-btn]{position:fixed;z-index:55;height:32px;padding:0 14px;border:1px solid var(--dd-wa-linha);border-radius:9999px;background:var(--dd-wa-lista);color:var(--dd-wa-texto);font:600 13px/30px var(--dd-wa-fonte);box-shadow:0 1px 3px rgba(11,20,26,.2);cursor:pointer;white-space:nowrap}`,
+  `${R} [data-dd-wa-amplo-btn][hidden]{display:none}`,
+  `${R} [data-dd-wa-amplo-btn]:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
+  `${R}[data-dd-wa-amplo] [data-dd-wa-amplo-btn]{transform:translateX(-50%);background:var(--dd-wa-verde-texto);border-color:var(--dd-wa-verde-texto);color:var(--dd-wa-verde-claro)}`,
 ];
 
 export const CSS_MODO_WHATSAPP = REGRAS.join('\n');
@@ -355,6 +395,10 @@ const MODO_JS = String.raw`(function(){
     for (var i = 0; i < a.length; i++) { a[i].removeAttribute('data-dd-dia'); a[i].removeAttribute('data-dd-hora'); a[i].removeAttribute('data-dd-enviar'); a[i].removeAttribute('data-dd-m'); }
     assinatura = null;
     if (botao) botao.hidden = true;
+    if (btnAmplo) btnAmplo.hidden = true;
+    document.documentElement.removeAttribute(AMPLO);
+    document.documentElement.removeAttribute(SIMPLES); document.documentElement.removeAttribute(TUDO);
+    var ex = document.querySelectorAll('[data-dd-wa-extra]'); for (var k = 0; k < ex.length; k++) ex[k].removeAttribute('data-dd-wa-extra');
     try { limparBarra(); } catch (e) {}
   }
 
@@ -473,6 +517,94 @@ const MODO_JS = String.raw`(function(){
     botao.hidden = longe <= 240;
   }
 
+  // ── «⤢ Ampliar» (só computador): um botão no <body>, fora da árvore do Vue. Ligado, o <html> ganha data-dd-wa-amplo e o CSS esconde as faixas e a caixa de resposta;
+  // o mesmo botão vira «✍️ Responder» embaixo, no meio, e devolve tudo (com o cursor já na caixa). Trocar de conversa sempre volta ao normal. Nada é gravado.
+  var AMPLO = 'data-dd-wa-amplo', btnAmplo = null, amploConversa = null;
+  function criarAmplo(){
+    var b = document.createElement('button'); b.type = 'button'; b.hidden = true;
+    b.setAttribute('data-dd-wa-amplo-btn', '1');
+    b.addEventListener('click', function(){ try { amplo(!document.documentElement.hasAttribute(AMPLO)); } catch (e) {} });
+    document.body.appendChild(b); return b;
+  }
+  function amplo(ligar){
+    var html = document.documentElement;
+    if (ligar) html.setAttribute(AMPLO, '1'); else html.removeAttribute(AMPLO);
+    atualizarAmplo();
+    if (!ligar && typeof setTimeout === 'function') setTimeout(function(){ try { var ed = document.querySelector('.reply-box .ProseMirror'); if (ed && ed.focus) ed.focus(); } catch (e) {} }, 60);
+  }
+  function atualizarAmplo(){
+    var html = document.documentElement, p = document.querySelector('.conversation-panel'), chat = conversa(), cid = chat ? chat.id : null;
+    if (cid !== amploConversa) { amploConversa = cid; html.removeAttribute(AMPLO); }
+    if (!p || !desktop()) { if (btnAmplo) btnAmplo.hidden = true; html.removeAttribute(AMPLO); return; }
+    if (!btnAmplo) btnAmplo = criarAmplo();
+    var on = html.hasAttribute(AMPLO), r = p.getBoundingClientRect(), b = btnAmplo;
+    var rotulo = on ? '✍️ Responder' : '⤢ Ampliar';
+    if (b.textContent !== rotulo) b.textContent = rotulo;
+    b.setAttribute('aria-label', on ? 'Voltar a caixa de resposta' : 'Ampliar as mensagens (esconde as faixas e a caixa de resposta)');
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    if (on) { b.style.right = ''; b.style.left = Math.round(r.left + r.width / 2) + 'px'; b.style.top = Math.round(r.bottom - 52) + 'px'; }
+    else { b.style.left = ''; b.style.right = Math.round(window.innerWidth - r.right + 16) + 'px'; b.style.top = Math.round(r.top + 10) + 'px'; }
+    b.hidden = false;
+  }
+
+  // ── SIMPLES para a secretária: menu só «Conversas» (papel agent), gaveta enxuta (marca data-dd-wa-extra), «Mostrar tudo» da administradora e «📞 Ligar» ──
+  // só marca atributos e põe 2 botões nossos na gaveta (recriados se o Vue os tirar). Os textos são os do Chatwoot 4.19.1 em português: texto diferente = nada some (falha aberto).
+  var SIMPLES = 'data-dd-wa-simples', EXTRA = 'data-dd-wa-extra', TUDO = 'data-dd-wa-tudo';
+  var SECOES_EXTRA = ['Macros', 'Atributos do contato', 'Anexos', 'Participantes da conversa'];
+  var LINHAS_EXTRA = ['Time atribuído', 'Prioridade'];
+  var CAMPOS_EXTRA = ['Funil', 'Etapa do tratamento'];
+  function papel(){ var s = loja(), g = s && s.getters; return (g && g.getCurrentRole) || null; }
+  function marcarSimples(){
+    var html = document.documentElement, sim = papel() === 'agent';
+    if (sim) { if (html.getAttribute(SIMPLES) !== '1') html.setAttribute(SIMPLES, '1'); }
+    else if (html.hasAttribute(SIMPLES)) html.removeAttribute(SIMPLES);
+  }
+  function txt(e){ return String((e && e.textContent) || '').trim(); }
+  function marcarExtra(el){ if (el && el.getAttribute(EXTRA) !== '1') el.setAttribute(EXTRA, '1'); }
+  function cadaUm(raiz, sel, fn){ var l = raiz.querySelectorAll(sel); for (var i = 0; i < l.length; i++) fn(l[i], txt(l[i])); }
+  // o botão nativo de modelos (ícone na caixa de resposta) ganha uma marca; o CSS só o esconde com o nosso «📋» visível
+  function marcarModeloNativo(){ cadaUm(document, '.reply-box button', function(b){ if (!b.hasAttribute('data-dd-modelos') && b.querySelector('.i-ph-whatsapp-logo') && !b.hasAttribute('data-dd-wa-modelo-nativo')) b.setAttribute('data-dd-wa-modelo-nativo', '1'); }); }
+  function marcarGaveta(){
+    var g = document.querySelector('.conversation-details-wrap~div.fixed,.conversation-details-wrap~div[class*="transition-transform"]');
+    if (!g || !g.closest) return;
+    cadaUm(g, 'h5', function(e, t){ if (SECOES_EXTRA.indexOf(t) >= 0) marcarExtra(e.closest('.px-2.pb-8>.flex.flex-col>div')); });
+    // a linha de Time/Prioridade é o PAI do .overflow-auto (o rótulo fica num, a caixa de escolha no outro; medido no 4.19.1)
+    cadaUm(g, '.conversation--actions span', function(e, t){ if (LINHAS_EXTRA.indexOf(t) >= 0) { var o = e.closest('.overflow-auto'); marcarExtra(o && o.parentElement); } });
+    // o h4 do campo traz o nome E a descrição no mesmo texto («Etapa Etapa do funil…»): vale o 1º pedaço de texto
+    cadaUm(g, '.conversation--details h4', function(e){ if (CAMPOS_EXTRA.indexOf(primeiroTexto(e)) >= 0) marcarExtra(e.closest('.drag-handle')); });
+    cadaUm(g, '.conversation--details button', function(e, t){ if (/^Mostrar todos os campos/.test(t)) marcarExtra(e); });
+    cadaUm(g, '[class*="group/row"] span', function(e, t){ if (t === 'Indisponível') marcarExtra(e.closest('[class*="group/row"]')); });
+    // «📞 Ligar» vai na fileira de botões do contato, ao lado do «conversar» (a linha do telefone tem 20 px e o botão ficava por cima dos ícones)
+    var conversar = null; cadaUm(g, 'button', function(b){ if (!conversar && b.querySelector('.i-ph-chat-circle-dots')) conversar = b; });
+    botaoTudo(g); botaoLigar(conversar && conversar.parentElement);
+  }
+  function primeiroTexto(el){ var l = el.childNodes || []; for (var i = 0; i < l.length; i++) { var n = l[i], t = n.nodeType === 3 ? String(n.nodeValue || '').trim() : primeiroTexto(n); if (t) return t; } return ''; }
+  function botaoTudo(g){
+    var lista = g.querySelector('.px-2.pb-8>.flex.flex-col'); if (!lista) return;
+    var b = lista.querySelector('[data-dd-wa-tudo-btn]'), admin = papel() === 'administrator';
+    if (!b) {
+      if (!admin) return;
+      b = document.createElement('button'); b.type = 'button'; b.setAttribute('data-dd-wa-tudo-btn', '1');
+      b.addEventListener('click', function(){ var h = document.documentElement; if (h.hasAttribute(TUDO)) h.removeAttribute(TUDO); else h.setAttribute(TUDO, '1'); rotuloTudo(b); });
+      lista.appendChild(b);
+    }
+    b.hidden = !admin; rotuloTudo(b);
+  }
+  function rotuloTudo(b){ var t = document.documentElement.hasAttribute(TUDO) ? 'Mostrar menos' : 'Mostrar tudo (gestão)'; if (b.textContent !== t) b.textContent = t; }
+  // a aba «Tarefas» da conversa (Dashboard App) já tem o bloco de ligar: o botão só a abre e fecha a gaveta
+  function abaTarefas(){
+    var l = document.querySelectorAll('.conversation-details-wrap button,.conversation-details-wrap a,.conversation-details-wrap [role="tab"]');
+    for (var i = 0; i < l.length; i++) if (txt(l[i]) === 'Tarefas') return l[i];
+    return null;
+  }
+  function botaoLigar(linha){
+    if (!linha || !abaTarefas() || linha.querySelector('[data-dd-wa-ligar]')) return;
+    var b = document.createElement('button'); b.type = 'button'; b.setAttribute('data-dd-wa-ligar', '1');
+    b.textContent = '📞 Ligar'; b.setAttribute('aria-label', 'Ligar para o paciente (abre a aba Tarefas com o número e o QR)');
+    b.addEventListener('click', function(){ try { var t = abaTarefas(); if (t) t.click(); gaveta(false); } catch (e) {} });
+    linha.appendChild(b);
+  }
+
   // ── atalhos (só computador): Esc fecha a gaveta; Ctrl+Alt+P alterna a gaveta; Enter envia pelo botão «Enviar» do Chatwoot (com o modo ligado, ≥ 768 px) ──
   function enviarComEnter(e){
     var t = e.target, ed = t && t.closest && t.closest('.ProseMirror'), caixa = ed && ed.closest('.reply-box');
@@ -524,6 +656,10 @@ const MODO_JS = String.raw`(function(){
       try { marcarMensagens(); } catch (e) {}
       try { marcarEnviar(); } catch (e) {}
       try { atualizarFim(); } catch (e) {}
+      try { atualizarAmplo(); } catch (e) {}
+      try { marcarSimples(); } catch (e) {}
+      try { marcarGaveta(); } catch (e) {}
+      try { marcarModeloNativo(); } catch (e) {}
       try { marcarNomes(); } catch (e) {}
       try { atualizarMenu(); } catch (e) {}
     } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} }
