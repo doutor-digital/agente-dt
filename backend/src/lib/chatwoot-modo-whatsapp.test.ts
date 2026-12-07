@@ -509,6 +509,25 @@ test('FILTROS: botões grandes acima da lista (Todas, Responder, Novos, Quentes,
   assert.ok(JS.includes('[^A-Za-zÀ-ÿ]+'), 'a regex testada é a do JS');
 });
 
+test('QUAL NÚMERO: etiqueta com ícone na lista e «Enviar por:» só com 2+ números de envio; abre a Nova conversa do Chatwoot (nada é enviado sozinho); Treinamento/Antigo fora da lista «Via» da atendente', () => {
+  for (const r of ['[data-dd-num="clinica"]{background:#d9fdd3', '[data-dd-num="anuncios"]{background:#dbeafe', '[data-dd-num="naooficial"]{background:#ffedd5', 'html[data-dd-wa][data-dd-wa-simples] [data-dd-via-oculta]{display:none!important}', 'html[data-dd-wa][data-dd-wa-amplo] [data-dd-via]{display:none!important}', 'html[data-dd-wa] [data-dd-via][hidden]{display:none}']) assert.ok(CSS_MODO_WHATSAPP.includes(r), r);
+  for (const ic of ['i-lucide-building-2', 'i-lucide-megaphone', 'i-lucide-smartphone']) assert.ok(JS.includes("'" + ic + "'"), ic);
+  assert.ok(JS.includes('ns.length < 2') && JS.includes('if (ns.length >= 2) marcarNumerosNaLista(ns); else limparEtiquetas();'), 'com 1 número nada aparece (tela limpa)');
+  assert.ok(JS.includes('try { atualizarNumeros(); } catch (e) {}') && JS.includes('try { limparNumeros(); } catch (e) {}'), 'entra na passada e sai limpo');
+  const abrir = JS.slice(JS.indexOf('function abrirNovaConversa'), JS.indexOf('function barraVia'));
+  assert.ok(abrir.length > 100 && !/submit|Enviar/.test(abrir), 'abrir a Nova conversa nunca clica em enviar');
+  // o tipo de cada caixa (mesmas regras do JS): só WhatsApp oficial e canal API «não oficial» ganham número
+  const NAO = /desligad|treinamento|hist[oó]rico/i;
+  const tipo = (c: { name: string; channel_type: string }) => NAO.test(c.name) ? null : c.channel_type === 'Channel::Whatsapp' ? (/an[uú]ncio/i.test(c.name) ? 'anuncios' : 'clinica') : (c.channel_type === 'Channel::Api' && /n[aã]o oficial/i.test(c.name) ? 'naooficial' : null);
+  assert.equal(tipo({ name: 'WhatsApp oficial · 94 8432-5883', channel_type: 'Channel::Whatsapp' }), 'clinica');
+  assert.equal(tipo({ name: 'WhatsApp anúncios · 94 8442-0153', channel_type: 'Channel::Whatsapp' }), 'anuncios');
+  assert.equal(tipo({ name: 'Não oficial · 94 9999-0000', channel_type: 'Channel::Api' }), 'naooficial');
+  assert.equal(tipo({ name: 'Antigo (desligado) · 94 8432-5883', channel_type: 'Channel::Api' }), null);
+  assert.equal(tipo({ name: '🎬 Treinamento (vídeos — não é paciente)', channel_type: 'Channel::Api' }), null);
+  assert.equal(tipo({ name: 'doutorherniaparauapebas', channel_type: 'Channel::Instagram' }), null);
+  assert.ok(JS.includes('/desligad|treinamento|hist[oó]rico/i') && JS.includes('/an[uú]ncio/i') && JS.includes('/n[aã]o oficial/i'), 'as regex testadas são as do JS');
+});
+
 // ── layout EXPANDIDO da lista e rótulo do botão de enviar ───────────────────────────────────────────────────────────────────────
 test('layout expandido da lista (preferência do usuário): o JS só LÊ e marca o <html>; ao voltar para condensado a marca sai; sem gravar nada', () => {
   const exp = navegador({ path: '/app/accounts/4/conversations', layout: 'expanded' });
