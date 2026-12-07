@@ -47,7 +47,9 @@ const OUTRA_COISA = String.raw`(?!\s+(?:pagar|fazer o pix|enviar|mandar|responde
 // o VERBO só vale no infinitivo, no imperativo, na 1ª pessoa e no substantivo — nunca no particípio («remarcado», «cancelada», «reagendou»)
 const VERBO_DE_DESMARCAR = /\b(?:desmarc(?:ar|a|o|ue|amento|acao)|cancel(?:ar|a|o|e|amento)|remarc(?:ar|a|o|ue|acao)|reagend(?:ar|a|o|e|amento))\b/;
 // INTENÇÃO: pedido («quero», «preciso», «posso», «por favor»…) ou fala curta e seca («desmarca!», «cancelar consulta»); frase longa sem pedido não conta
-const INTENCAO = /\b(?:quero|queria|preciso|precisamos|gostaria|gostariamos|vou|vamos|posso|podemos|pode|podem|podia|favor|pfv|peco|pedir|necessito|tem como|da pra|da para)\b/;
+const INTENCAO = /\b(?:quero|queria|preciso|precisamos|gostaria|gostariamos|vou|vamos|posso|podemos|pode|podem|podia|favor|pfv|peco|pedir|necessito|tem como|da pra|da para|tenho que|terei que|tem que|teria como|seria possivel|e possivel|daria|precisava|precisaria|consegue|conseguiria)\b/;
+// agradecimento pelo que a clínica JÁ fez («obrigada por remarcar») não é pedido
+const AGRADECIMENTO = /\b(?:obrigad[oa]s?|agradeco|valeu)\s+(?:desde ja\s+)?(?:por|pelo)\s+(?:\w+\s+){0,2}(?:remarc|reagend|desmarc|cancel)\w*/;
 const NAO_VOU_IR = new RegExp(
   [
     String.raw`\bnao (?:vou|vao) (?:conseguir|poder)\b${OUTRA_COISA}`,
@@ -61,7 +63,7 @@ const NAO_VOU_IR = new RegExp(
 /** «desmarcar», «cancelar», «remarcar», «não vou conseguir ir», «não vou poder»… (e não «não quero desmarcar»). */
 export function querDesmarcar(texto: unknown): boolean {
   const t = norm(texto);
-  if (!t || NAO_DESMARCAR.test(t)) return false;
+  if (!t || NAO_DESMARCAR.test(t) || AGRADECIMENTO.test(t)) return false;
   if (NAO_VOU_IR.test(t)) return true;
   return VERBO_DE_DESMARCAR.test(t) && (INTENCAO.test(t) || t.split(' ').length <= 5);
 }
@@ -74,10 +76,14 @@ const EXAME_NA_LEGENDA = /\b(exames?|raio ?x|rx|ressonancia|tomografia|laudo|ult
 
 // «ainda não paguei», «não mandei o comprovante», «comprovante de comparecimento», «quando eu pagar mando», «vou pagar»: não é comprovante chegando
 const NAO_E_COMPROVANTE =
-  /\b(?:nao|nunca|ainda nao|ainda n) (?:paguei|transferi|fiz|enviei|mandei|realizei|efetuei)\b|\bnao (?:\w+ ){0,2}comprovante\b|\bcomprovante de (?:comparecimento|presenca|consulta|matricula|residencia|agendamento)\b|\b(?:quando|assim que|depois que|se|apos) (?:eu )?(?:pagar|fizer|transferir|enviar|mandar)\b|\b(?:vou|irei|vamos|posso|podemos) (?:te )?(?:pagar|fazer o pix|fazer a transferencia|transferir|mandar o comprovante|enviar o comprovante)\b|\bamanha (?:eu )?(?:pago|faco|transfiro|mando)\b/;
+  /\b(?:nao|nunca|ainda nao|ainda n) (?:paguei|transferi|fiz|enviei|mandei|realizei|efetuei)\b|\bnao (?:tenho|tem|mandei|enviei|recebi|achei|consigo enviar|consigo mandar)(?: \w+){0,2} comprovante\b|\bcomprovante de (?:comparecimento|presenca|consulta|matricula|residencia|agendamento)\b|\b(?:quando|assim que|depois que|se|apos) (?:eu )?(?:pagar|fizer|transferir|enviar|mandar)\b|\b(?:vou|irei|vamos|posso|podemos) (?:te )?(?:pagar|fazer o pix|fazer a transferencia|transferir|mandar o comprovante|enviar o comprovante)\b|\bamanha (?:eu )?(?:pago|faco|transfiro|mando)\b/;
+// pagamento dito como FEITO (nunca «não paguei», «ainda não fiz o pix»)
+const PAGAMENTO_FEITO = /(?<!\bnao )(?<!\bnunca )(?<!\bainda nao )\b(?:paguei|transferi|fiz (?:o|a|um|uma) (?:pix|transferencia|pagamento|deposito)|pix feito|pagamento (?:feito|realizado|efetuado))\b/;
 export const textoDeComprovante = (texto: unknown, comAnexo: boolean): boolean => {
   const t = norm(texto);
-  return !!t && !NAO_E_COMPROVANTE.test(t) && (comAnexo ? COMPROVANTE_COM_ANEXO : COMPROVANTE_NO_TEXTO).test(t);
+  if (!t || !(comAnexo ? COMPROVANTE_COM_ANEXO : COMPROVANTE_NO_TEXTO).test(t)) return false;
+  // a negativa só vence quando NÃO há pagamento já feito na fala («paguei, mas não tenho o comprovante», «já paguei, amanhã eu mando o print» avisam)
+  return !NAO_E_COMPROVANTE.test(t) || PAGAMENTO_FEITO.test(t);
 };
 /** Palavra de exame na legenda ou no nome do arquivo (só vale COM anexo: «tenho um exame» sem arquivo não é exame que chegou). */
 export const textoDeExame = (texto: unknown): boolean => EXAME_NA_LEGENDA.test(norm(texto));

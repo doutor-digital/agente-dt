@@ -25,7 +25,7 @@ const NOITE = T.localParaUtc('2026-11-18T21:00', FUSO)!;
 let agora: Date;
 let estado: Estado;
 let grupo: string | null;
-let sit: { resolvida: boolean; equipeRespondeu: boolean; etapa: string | null; consulta: string | null } | null;
+let sit: { resolvida: boolean; equipeRespondeu: boolean; etapa: string | null; consulta: string | null; consultaConferida: boolean } | null;
 let zapRes: Array<'ok' | 'recusado' | 'incerto'>;
 let fila: Array<Item & { modo: string; motivo?: string }>;
 let linhas: Array<{ caixa: number; conversationId: number; regra: string; chave: string; modo?: string; criadoEm?: Date }>;
@@ -73,7 +73,7 @@ beforeEach(() => {
   agora = T.localParaUtc('2026-11-19T08:05', FUSO)!;
   estado = 'ligado';
   grupo = GRUPO;
-  sit = { resolvida: false, equipeRespondeu: false, etapa: 'Perdido', consulta: CHAVE };
+  sit = { resolvida: false, equipeRespondeu: false, etapa: 'Perdido', consulta: CHAVE, consultaConferida: true };
   zapRes = [];
   fila = [item(1, 0), item(2, 30), item(3, 10)];
   linhas = [];
@@ -95,11 +95,11 @@ test('sai às 8h, em ordem de chegada, uma vez só', async () => {
 });
 
 test('dispensado: conversa resolvida, equipe respondeu depois do evento', async () => {
-  sit = { resolvida: true, equipeRespondeu: false, etapa: 'Perdido', consulta: CHAVE };
+  sit = { resolvida: true, equipeRespondeu: false, etapa: 'Perdido', consulta: CHAVE, consultaConferida: true };
   await rodar();
   assert.deepEqual(fila.map((f) => [f.modo, f.motivo]), Array(3).fill(['dispensado', 'conversa já resolvida']));
   fila = [item(9)];
-  sit = { resolvida: false, equipeRespondeu: true, etapa: 'Perdido', consulta: CHAVE };
+  sit = { resolvida: false, equipeRespondeu: true, etapa: 'Perdido', consulta: CHAVE, consultaConferida: true };
   await rodar();
   assert.deepEqual([fila[0]!.modo, fila[0]!.motivo], ['dispensado', 'a equipe já respondeu']);
   assert.equal(zaps.length, 0);
@@ -172,7 +172,7 @@ test('bloqueio 3: sem o dia no texto guardado a data certa vem do fuso da unidad
   j.d.consulta = { dia: '2026-11-25', hora: '15:00' };
   fila[0]!.texto = JSON.stringify(j);
   fila[0]!.chave = 'consulta-2026-11-25T15:00';
-  sit = { resolvida: false, equipeRespondeu: false, etapa: null, consulta: 'consulta-2026-11-25T15:00' };
+  sit = { resolvida: false, equipeRespondeu: false, etapa: null, consulta: 'consulta-2026-11-25T15:00', consultaConferida: true };
   await rodar();
   assert.match(zaps[0]!, /consulta 25\/11 15h/);
 });
@@ -195,11 +195,11 @@ test('bloqueio 2: se o aviso já saiu há menos de 18 h por outro caminho (a fal
 
 test('bloqueio 4: perdido-voltou — se a conversa já saiu de PERDIDO até as 8h, o aviso é dispensado; ainda em PERDIDO, sai', async () => {
   fila = [itemPerdido(5, 'dia-2026-11-18')];
-  sit = { resolvida: false, equipeRespondeu: false, etapa: 'Agendado', consulta: null };
+  sit = { resolvida: false, equipeRespondeu: false, etapa: 'Agendado', consulta: null, consultaConferida: true };
   await rodar();
   assert.deepEqual([fila[0]!.modo, fila[0]!.motivo], ['dispensado', 'a conversa já saiu de PERDIDO']);
   fila = [itemPerdido(6, 'dia-2026-11-18')];
-  sit = { resolvida: false, equipeRespondeu: false, etapa: 'Perdido', consulta: null };
+  sit = { resolvida: false, equipeRespondeu: false, etapa: 'Perdido', consulta: null, consultaConferida: true };
   await rodar();
   assert.equal(fila[0]!.modo, 'enviado');
   assert.equal(zaps.length, 1);
@@ -207,15 +207,15 @@ test('bloqueio 4: perdido-voltou — se a conversa já saiu de PERDIDO até as 8
 
 test('bloqueio 4: desmarcar — consulta que sumiu da agenda (ou mudou de dia) até as 8h dispensa; a mesma consulta, sai', async () => {
   fila = [item(1)];
-  sit = { resolvida: false, equipeRespondeu: false, etapa: null, consulta: null };
+  sit = { resolvida: false, equipeRespondeu: false, etapa: null, consulta: null, consultaConferida: true };
   await rodar();
   assert.deepEqual([fila[0]!.modo, fila[0]!.motivo], ['dispensado', 'a consulta não está mais de pé (ou mudou)']);
   fila = [item(2)];
-  sit = { resolvida: false, equipeRespondeu: false, etapa: null, consulta: 'consulta-2026-11-26T10:00' };
+  sit = { resolvida: false, equipeRespondeu: false, etapa: null, consulta: 'consulta-2026-11-26T10:00', consultaConferida: true };
   await rodar();
   assert.equal(fila[0]!.modo, 'dispensado');
   fila = [item(3)];
-  sit = { resolvida: false, equipeRespondeu: false, etapa: null, consulta: CHAVE };
+  sit = { resolvida: false, equipeRespondeu: false, etapa: null, consulta: CHAVE, consultaConferida: true };
   await rodar();
   assert.equal(fila[0]!.modo, 'enviado');
   assert.equal(zaps.length, 1);
@@ -233,4 +233,22 @@ test('nit: a validade de 36 h vale também com a chave em seco (não fica espera
   await rodar();
   assert.deepEqual([fila[0]!.modo, fila[0]!.motivo], ['dispensado', 'conteúdo da fila ilegível']);
   assert.equal(zaps.length, 0);
+});
+
+// ── os bloqueios do sênior (#639) ────────────────────────────────────────────────────────────────
+
+test('bloqueio C: «a franquia disse nenhuma» dispensa; «não deu para conferir» (erro/timeout) ESPERA o próximo ciclo e depois sai se a consulta confere', async () => {
+  fila = [item(1)];
+  sit = { resolvida: false, equipeRespondeu: false, etapa: null, consulta: null, consultaConferida: false };
+  const r1 = await rodar();
+  assert.equal(fila[0]!.modo, 'pendente', 'não conferiu: nunca dispensa');
+  assert.equal(r1.esperando, 1);
+  assert.equal(zaps.length, 0);
+  sit = { resolvida: false, equipeRespondeu: false, etapa: null, consulta: null, consultaConferida: true };
+  await rodar();
+  assert.deepEqual([fila[0]!.modo, fila[0]!.motivo], ['dispensado', 'a consulta não está mais de pé (ou mudou)']);
+  fila = [item(2)];
+  sit = { resolvida: false, equipeRespondeu: false, etapa: null, consulta: CHAVE, consultaConferida: true };
+  await rodar();
+  assert.equal(fila[0]!.modo, 'enviado');
 });
