@@ -42,6 +42,8 @@ function bancoFalso(o: { mudancas?: Array<{ automacao: string; por: string | nul
 }
 
 const SLUG = 'doutor-hernia-parauapebas';
+/** Os quatro avisos pelo conteúdo da mensagem: só a Doutor Digital liga (console); a tela Robôs da clínica não os mostra. */
+const AVISOS_DO_CONTEUDO = ['chatwoot-aviso-desmarcar', 'chatwoot-aviso-comprovante', 'chatwoot-aviso-exame', 'chatwoot-aviso-perdido-voltou'];
 
 test('a lista: grupos na ordem, as chatwoot-* (as seis de sempre e as sete rotinas e alertas), os comportamentos da Sofia do Chatwoot e as fixas só de leitura', async () => {
   _semearParaTeste([{ slug: SLUG, automacao: 'chatwoot-regua', estado: 'seco' }, { slug: SLUG, automacao: 'chatwoot-ia', estado: 'ligado' }]);
@@ -53,8 +55,8 @@ test('a lista: grupos na ordem, as chatwoot-* (as seis de sempre e as sete rotin
   // (as ÚNICAS de fora de propósito: o disparo em massa e as tarefas que mandam mensagem sozinhas só a Doutor Digital liga, pelo console — a clínica não as liga pela tela)
   // e as duas que mandam mensagem sozinhas NÃO aparecem na tela da clínica
   assert.ok(!ids.includes('chatwoot-aviso-envio-parado') && !ids.includes('chatwoot-aviso-mencao'), 'os dois avisos do sistema (07/12) só a Doutor Digital liga: não aparecem na tela Robôs da clínica');
-  assert.ok(!ids.includes('chatwoot-tarefas') && !ids.includes('chatwoot-disparo') && !ids.includes('chatwoot-demora') && !ids.includes('chatwoot-vigia') && !ids.includes('chatwoot-agenda-so-com-sim') && !ids.includes('chatwoot-sofia-parou') && !ids.includes('chatwoot-sofia-resgate') && !ids.includes('chatwoot-preco-unico') && !ids.includes('chatwoot-aviso-agendamento'), 'só a Doutor Digital liga: a tela Robôs da clínica não mostra nem muda (o vigia manda aviso ao João e ao grupo; a trava muda o que a Sofia grava)');
-  for (const a of AUTOMACOES.filter((x) => x.id.startsWith('chatwoot-') && x.id !== 'chatwoot-disparo' && x.id !== 'chatwoot-tarefas' && x.id !== 'chatwoot-demora' && x.id !== 'chatwoot-vigia' && x.id !== 'chatwoot-aviso-envio-parado' && x.id !== 'chatwoot-aviso-mencao' && x.id !== 'chatwoot-agenda-so-com-sim' && x.id !== 'chatwoot-sofia-parou' && x.id !== 'chatwoot-sofia-resgate' && x.id !== 'chatwoot-preco-unico' && x.id !== 'chatwoot-aviso-agendamento')) assert.ok(ids.includes(a.id), `${a.id} sumiu da tela`);
+  assert.ok(!ids.includes('chatwoot-tarefas') && !ids.includes('chatwoot-disparo') && !ids.includes('chatwoot-demora') && !ids.includes('chatwoot-vigia') && !ids.includes('chatwoot-agenda-so-com-sim') && !ids.includes('chatwoot-sofia-parou') && !ids.includes('chatwoot-sofia-resgate') && !ids.includes('chatwoot-preco-unico') && !ids.includes('chatwoot-aviso-agendamento') && !AVISOS_DO_CONTEUDO.some((id) => ids.includes(id)), 'só a Doutor Digital liga: a tela Robôs da clínica não mostra nem muda (o vigia manda aviso ao João e ao grupo; a trava muda o que a Sofia grava)');
+  for (const a of AUTOMACOES.filter((x) => x.id.startsWith('chatwoot-') && x.id !== 'chatwoot-disparo' && x.id !== 'chatwoot-tarefas' && x.id !== 'chatwoot-demora' && x.id !== 'chatwoot-vigia' && x.id !== 'chatwoot-aviso-envio-parado' && x.id !== 'chatwoot-aviso-mencao' && x.id !== 'chatwoot-agenda-so-com-sim' && x.id !== 'chatwoot-sofia-parou' && x.id !== 'chatwoot-sofia-resgate' && x.id !== 'chatwoot-preco-unico' && x.id !== 'chatwoot-aviso-agendamento' && !AVISOS_DO_CONTEUDO.includes(x.id))) assert.ok(ids.includes(a.id), `${a.id} sumiu da tela`);
   assert.ok(!ids.includes('chatwoot-disparo'), 'chatwoot-disparo NÃO pode aparecer na tela da clínica');
   // ordem dos grupos
   const ordem = l.map((x) => x.grupo);
