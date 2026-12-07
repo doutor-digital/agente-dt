@@ -31,7 +31,7 @@ test('régua: com a oferta, um preço inventado continua cortado, e a recusa (pr
 test('a régua carrega a oferta do paciente antes do guardrail (e o código do follow-up passa por guardrailDaRegua)', () => {
   const src = readFileSync(new URL('./follow-up.ts', import.meta.url), 'utf8');
   assert.match(src, /ofertaDoLead\(unit\.id, args\.leadId\)/);
-  assert.match(src, /guardrailDaRegua\(tratado, unit, oferta\?\.oferta \?\? null\)/);
+  assert.match(src, /guardrailDaRegua\(tratado, unit, oferta\?\.oferta \?\? null(?:, await regrasEnsinadasParaATrava\(unit\))?\)/);
   assert.doesNotMatch(src, /aplicarGuardrail\(tratado, unit\)/, 'nenhuma chamada sem a oferta');
 });
 
