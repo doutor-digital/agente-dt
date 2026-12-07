@@ -1049,6 +1049,13 @@ function renderAgenda(unit: Unit): string {
   O sinal é SEMPRE o link que a ferramenta gerar_sinal_pix devolveu: NUNCA envie chave Pix nem escreva que a equipe envia a chave.`
       : `- O valor menor é o ANTECIPADO (pago antes da consulta); o maior é o valor no dia.\n  NUNCA escreva "à vista". Não arredonde nem ofereça desconto.`;
 
+  const tratamentoProfissionalAgenda = unit.professionalTitle?.trim() || null;
+  // «Atendimento com»: sem tratamento da unidade, a tool devolve «a fisioterapeuta Fulana» e é isso que se copia (texto de
+  // sempre). Com tratamento (Salto), a linha leva o tratamento — sem o nome, e sem a palavra «fisioterapeuta» que a tool traria.
+  const linhaAtendimentoCom = tratamentoProfissionalAgenda
+    ? `⭐ Atendimento com: ${tratamentoProfissionalAgenda}`
+    : `⭐ Atendimento com: {exatamente o que a tool devolveu — ela já vem como "a fisioterapeuta Fulana"; se não devolveu, omita esta linha}`;
+
   // O formato da confirmação. Unidade sem antecipado (Timbó) tem o seu, pedido pelo João em 03/11/2026: data e horário em
   // negrito, data "Sexta-feira 06/11" (a tool já devolve a linha pronta), sem "Atendimento com", sem o parágrafo do pagamento
   // (a forma já está na linha do valor) e fecha com ☺️. As demais unidades: o texto de sempre, palavra por palavra.
@@ -1068,7 +1075,7 @@ Qualquer dúvida, é só chamar. ${fecho}`
 ${linhaEndereco}
 ${linhaAntecedencia}
 ${linhaValor}
-⭐ Atendimento com: {exatamente o que a tool devolveu — ela já vem como "a fisioterapeuta Fulana"; se não devolveu, omita esta linha}
+${linhaAtendimentoCom}
 
 ${linhaPix}
 
@@ -1092,7 +1099,6 @@ Qualquer dúvida, é só chamar. Até breve!`;
   // Luana (Salto), 05/12/2026 — SEM o nome da profissional. Vazio/NULL preserva a regra padrão
   // ("fisioterapeuta") nas outras unidades. Chamar de MÉDICO/"consulta médica" segue proibido
   // mesmo com o override.
-  const tratamentoProfissionalAgenda = unit.professionalTitle?.trim() || null;
   const regraNuncaMedico = tratamentoProfissionalAgenda
     ? `- Chame quem atende de "${tratamentoProfissionalAgenda}" — sem citar o nome da pessoa.
   NUNCA chame de médico nem diga "consulta médica". Se o paciente citar "o médico", ele está
