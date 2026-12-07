@@ -28,7 +28,7 @@ import { ajustesDaUnidade, bancoDosRobos, SEM_AJUSTES, type AjustesDaUnidade } f
 import { precosDaConsulta } from '../agent/prompt-composer.js';
 import { unidadeSemAntecipado, type FlagsDePagamento } from '../agent/pagamento-da-unidade.js';
 import { chaveDoTelefone } from './chatwoot-lida.js';
-import { passarPeloPortao, MAX_ADAPTACOES_POR_CICLO, ID_UM_CEREBRO, type PortaDoCerebro } from './chatwoot-um-cerebro.js';
+import { passarPeloPortao, categoriaDaRegra, MAX_ADAPTACOES_POR_CICLO, ID_UM_CEREBRO, type PortaDoCerebro } from './chatwoot-um-cerebro.js';
 import { portaDoCerebro } from './chatwoot-um-cerebro-real.js';
 import { enviarPelaEvolution } from './alerta-whatsapp.js';
 import { enviarTelegram } from './telegram.js';
@@ -1008,9 +1008,11 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
         const porta = deps.cerebro;
         const vaiAoPortao = !!porta && porta.estado !== 'desligado' && modo === 'ligado' && !faltou && !d.interna && !seguradaNoKommo && !semTemplate;
         // teto de leituras da conversa por ciclo (2 chamadas ao Chatwoot cada): o excedente fica para o próximo ciclo (a regra expira só horas depois)
-        if (vaiAoPortao && porta!.estado === 'ligado' && leiturasDoCerebro >= MAX_LEITURAS_DO_CEREBRO_POR_CICLO) continue;
+        // (lembrete de consulta fica FORA do teto: nunca espera por causa de outras conversas — o prazo dele é curto; ele nem conta nas leituras)
+        const ehLembrete = categoriaDaRegra(d.regra, d.texto) === 'lembrete';
+        if (vaiAoPortao && !ehLembrete && porta!.estado === 'ligado' && leiturasDoCerebro >= MAX_LEITURAS_DO_CEREBRO_POR_CICLO) continue;
         if (vaiAoPortao && porta) {
-          leiturasDoCerebro++;
+          if (!ehLembrete) leiturasDoCerebro++;
           const r = await passarPeloPortao(porta, { caixa, conversa: c.id, regra: d.regra, chave: d.chave, texto: d.texto, foraDaJanela: !!template, obrigatorios: ruaDaUnidade(slug), prazoAte: d.limite ?? null, gastarAdaptacao: () => adaptacoesDoCiclo++ < MAX_ADAPTACOES_POR_CICLO });
           if (r && r.modo === 'ligado') {
             const v = r.veredito;
@@ -1042,6 +1044,8 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
               const novo = ajustes.desligados.has('followup-48h') || c.etiquetas.includes('sem-follow-up') ? null : await reengajamentoNoLugar(c, unidade, aprovados).catch(() => null);
               if (!novo) {
                 resumo.cerebroCalou++;
+                if (esperaDoCerebro.size > 5_000) esperaDoCerebro.clear();
+                esperaDoCerebro.set(chaveDoCerebro, agora.getTime() + RELEITURA_DA_CALADA_MS);
                 continue;
               }
               template = novo.template;
@@ -1055,9 +1059,10 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
         if (!novo) continue;
         if (comTeto && !seguradaNoKommo && !semTemplate) enviadasHoje.set(idAutomacao!, (enviadasHoje.get(idAutomacao!) ?? 0) + 1);
         // a mensagem cita os outros horários do mesmo dia: o lembrete deles seria a MESMA mensagem outra vez, então a regra também é dada como feita para eles
+        // (e só quando o texto é o PRONTO: o que a Sofia escreve no lugar dele não cita os outros horários, então eles ainda podem ter o seu lembrete)
         // (só quando a mensagem é a de verdade: a nota de «falta campo»/«sem template»/«no Kommo» não avisou ninguém de nada)
         const cobertas: string[] = []; // só as que ESTA chamada registrou (as que já existiam são de outra mensagem e ficam)
-        if (d.cobre && !faltou && !semTemplate && !seguradaNoKommo && !d.interna) {
+        if (d.cobre && !faltou && !semTemplate && !seguradaNoKommo && !d.interna && !textoDoCerebro) {
           for (const ch of d.cobre) {
             try {
               if (await armazem.registrar({ caixa, conversationId: c.id, regra, chave: ch, modo: 'coberto', texto: `coberto pela mensagem de ${d.chave}` })) cobertas.push(ch);
@@ -1089,6 +1094,10 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
           if (modo === 'seco' || semTemplate || (status !== undefined && status >= 400 && status < 500)) {
             await armazem.desfazer(c.id, regra, d.chave, caixa).catch(() => undefined);
             for (const ch of cobertas) await armazem.desfazer(c.id, regra, ch, caixa).catch(() => undefined);
+          }
+          // reengajamento mandado no lugar do encerramento e o envio ficou SEM RESPOSTA (5xx/timeout: pode ter ido): a cobertura vale mesmo assim, senão o paciente recebe os dois
+          if (coberturaDoReengajamento && modo === 'ligado' && !semTemplate && !(status !== undefined && status >= 400 && status < 500)) {
+            await armazem.registrar({ caixa, conversationId: c.id, regra: 'followup-48h', chave: d.chave, modo: 'coberto', texto: `coberto pelo reengajamento mandado no lugar de ${d.regra} (envio sem resposta)` }).catch(() => false);
           }
           logger.warn({ err: String(err), caixa, conversa: c.id, regra: d.regra, modo, template: template?.nome }, `${ID_REGUA}: não consegui ${privada ? 'deixar a nota' : 'mandar a mensagem'}`);
           continue;

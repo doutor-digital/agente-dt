@@ -91,7 +91,9 @@ test('(b) o texto manda: qualquer modelo que anuncie encerrar o atendimento é t
   assert.equal(categoriaDaRegra('followup-120h'), 'encerramento');
   assert.equal(categoriaDaRegra('followup-48h'), 'retomada');
   assert.equal(categoriaDaRegra('demora-espera'), 'espera');
-  for (const r of ['consulta-vespera', 'consulta-dia', 'consulta-preparo', 'sessao-dia', 'prepagamento', 'alta-nps', 'cancelamento-retorno']) assert.equal(categoriaDaRegra(r), 'lembrete', r);
+  for (const r of ['consulta-vespera', 'consulta-dia', 'consulta-preparo', 'sessao-dia']) assert.equal(categoriaDaRegra(r), 'lembrete', r);
+  // só consulta-* e sessao-* são «lembrete»; as outras do ciclo (pagamento, alta/NPS, cancelamento, pós-atendimento, boas-vindas) saem como estão
+  for (const r of ['prepagamento', 'alta-nps', 'alta-conclusao', 'pos-atendimento', 'cancelamento-retorno', 'cancelamento-aviso', 'sdr-boas-vindas']) assert.equal(categoriaDaRegra(r), 'direta', r);
   for (const r of ['esquecido-nc-1', 'exlead-60', 'rotina-reativacao', 'falta-48h', 'decisao-4d', 'aniversario']) assert.equal(categoriaDaRegra(r), 'retomada', r);
 });
 
@@ -560,12 +562,17 @@ test('bloqueio 2: leitura que falha — lembrete vai o pronto; retomada cala', a
   assert.equal(r?.veredito.tipo, 'calar');
 });
 
-test('bloqueio 3: a Sofia que chamou QUALQUER ferramenta (agendar, remarcar, cancelar, Pix, cadastrar) não vira texto ao paciente', () => {
+test('bloqueio 3: a Sofia que chamou ferramenta que GRAVA (agendar, remarcar, cancelar, Pix, cadastrar) não vira texto ao paciente', () => {
   const ok = { resposta: 'Oi! Posso te ajudar com o horário?', passouParaEquipe: false, acoes: [] as unknown[] };
   assert.equal(textoUtilDaContinuacao(ok), ok.resposta);
-  for (const tool of ['agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'gerar_sinal_pix', 'cadastrar_paciente', 'consultar_horarios']) {
+  for (const tool of ['agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'gerar_sinal_pix', 'cadastrar_paciente']) {
     assert.equal(textoUtilDaContinuacao({ ...ok, acoes: [{ tool }] }), null, tool);
   }
+  // o mover_etapa AUTOMÁTICO («Sofia qualifica»; gravado em toda conversa sem etapa ou em «Novo lead», até em seco) NÃO descarta o texto: senão a retomada nunca sai
+  const mover = { tool: 'mover_etapa', args: { etapa: 'Sofia qualifica', automatico: true } };
+  assert.equal(textoUtilDaContinuacao({ ...ok, acoes: [mover] }), ok.resposta);
+  assert.equal(textoUtilDaContinuacao({ ...ok, acoes: [mover, { tool: 'consultar_horarios' }] }), ok.resposta);
+  assert.equal(textoUtilDaContinuacao({ ...ok, acoes: [mover, { tool: 'agendar_consulta' }] }), null, 'mover + ferramenta que grava: descarta');
   assert.equal(textoUtilDaContinuacao({ ...ok, passouParaEquipe: true }), null);
   assert.equal(textoUtilDaContinuacao({ ...ok, precoSegurado: {} }), null);
   assert.equal(textoUtilDaContinuacao(null), null);
@@ -646,6 +653,60 @@ test('bloqueio 6: conversa calada não é relida a cada ciclo (e há teto de lei
   const base2 = await prepararPerdido(m2, etapa2, { cerebro: p2 }, 'ligado');
   await base2('ligado', AGORA_48H);
   assert.equal(l2, MAX_LEITURAS_DO_CEREBRO_POR_CICLO, 'no máximo 20 leituras por ciclo; o resto fica para o próximo');
+});
+
+test('bloqueio 2 (08/12): régua que não é lembrete de consulta nunca espera nem cala — vai como está, mesmo com a Sofia tendo falado há 1 h', () => {
+  const agora = new Date('2026-12-07T17:30:00Z');
+  const e = estado(agora, [L('paciente', em(agora, -8 * H)), L('sofia', em(agora, -H), 'Algo mais?')]);
+  for (const regra of ['alta-nps', 'alta-conclusao', 'pos-atendimento', 'cancelamento-retorno', 'sdr-boas-vindas', 'prepagamento']) {
+    for (const foraDaJanela of [true, false]) {
+      const v = decidir({ regra, texto: 'Olá.', foraDaJanela, sofiaPodeContinuar: true }, e);
+      assert.equal(v.tipo, 'mandar', regra);
+    }
+  }
+  // o lembrete de verdade, fora da janela, com a mesma conversa, ESPERA
+  assert.equal(decidir({ regra: 'sessao-dia', texto: 'Olá.', foraDaJanela: true, sofiaPodeContinuar: true }, e).tipo, 'calar');
+});
+
+test('bloqueio 3 (08/12): a Sofia escreveu no lugar do lembrete — os outros horários do dia NÃO ficam «cobertos» (o texto dela não os cita); com o pronto, ficam', async () => {
+  const consulta = { etapa: 'Agendado', situacao_consulta: 'Agendado', data_consulta: '2026-12-08', hora_consulta: '14:30', outros_horarios_do_dia: '2026-12-08 16:00' };
+  const agora = new Date('2026-12-07T17:30:00Z');
+  const recente = [L('paciente', em(agora, -8 * H)), L('sofia', em(agora, -H), 'Algo mais?')];
+  const rodar = async (sofia: string | null, linhas: LinhaDaConversa[]) => {
+    _esquecerEsperaDoCerebro();
+    const m = mundoFalso(() => [bruta(1, consulta)]);
+    const f = portaFalsa(null, { estado: 'ligado', sofia });
+    const porta: PortaDoCerebro = { ...f.porta, ler: async () => estado(agora, linhas, { attrs: consulta }) };
+    const deps = { armazem: m.armazem, chat: m.chat, pausa: async () => undefined, cerebro: porta };
+    await cicloDaCaixa(deps, 2, 'doutor-hernia-parauapebas', 'ligado', U, new Date('2026-12-07T17:20:00Z'));
+    await cicloDaCaixa(deps, 2, 'doutor-hernia-parauapebas', 'ligado', U, agora);
+    return m;
+  };
+  const daSofia = await rodar('Oi! Lembrando: sua consulta é amanhã, 08/12, às 14:30, na Rua C, 455-A.', recente);
+  assert.equal(daSofia.mensagens.length, 1);
+  assert.match(daSofia.mensagens[0]!.texto, /^Oi! Lembrando/);
+  assert.ok(daSofia.disparos.some((d) => d.modo === 'ligado' && d.chave === '2026-12-08T14:30'));
+  assert.ok(!daSofia.disparos.some((d) => d.modo === 'coberto'), 'o texto da Sofia não cita as 16:00: o lembrete delas continua devido');
+  const pronto = await rodar(null, []);
+  assert.equal(pronto.mensagens.length, 1);
+  assert.ok(pronto.disparos.some((d) => d.modo === 'coberto' && d.chave === '2026-12-08T16:00'), 'o pronto cita os dois horários: o 2º fica coberto');
+});
+
+test('melhoria (08/12): lembrete de consulta fica FORA do teto de leituras por ciclo (nenhum espera por causa dos outros)', async () => {
+  _esquecerEsperaDoCerebro();
+  const consulta = { etapa: 'Agendado', situacao_consulta: 'Agendado', data_consulta: '2026-12-08', hora_consulta: '14:30' };
+  const agora = new Date('2026-12-07T17:30:00Z');
+  const n = MAX_LEITURAS_DO_CEREBRO_POR_CICLO + 5;
+  const ids = Array.from({ length: n }, (_, i) => 4000 + i);
+  const m = mundoFalso(() => ids.map((id) => ({ ...bruta(id, consulta), meta: { sender: { name: 'Paciente Teste', phone_number: '+559499' + String(id).padStart(6, '0') }, assignee: { name: 'Ana' } } })));
+  let leituras = 0;
+  const f = portaFalsa(null, { estado: 'ligado' });
+  const porta: PortaDoCerebro = { ...f.porta, ler: async () => (leituras++, estado(agora, [], { attrs: consulta })) };
+  const deps = { armazem: m.armazem, chat: m.chat, pausa: async () => undefined, cerebro: porta };
+  await cicloDaCaixa(deps, 2, 'doutor-hernia-parauapebas', 'ligado', U, new Date('2026-12-07T17:20:00Z'));
+  await cicloDaCaixa(deps, 2, 'doutor-hernia-parauapebas', 'ligado', U, agora);
+  assert.equal(m.mensagens.length, n, 'todos os lembretes saem no mesmo ciclo');
+  assert.equal(leituras, n);
 });
 
 test('relatório: adaptação do ligado que não saiu NÃO conta como «adaptou»', () => {

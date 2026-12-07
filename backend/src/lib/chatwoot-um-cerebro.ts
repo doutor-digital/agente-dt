@@ -12,7 +12,7 @@
  *   3. o que o próprio sistema registrou (`chatwoot_regua_disparo`: o que já foi mandado, p. ex. o reengajamento).
  *
  * SECO: decide e REGISTRA (`chatwoot_regua_disparo`, regra `cerebro:<regra>`), sem mudar o envio. LIGADO: aplica.
- * LEMBRETES de consulta (véspera, dia, preparo, sessão, Pix) também passam (decisão da Suzanne, 07/12), mas NUNCA deixam de sair: se nós falamos há < N h e o
+ * LEMBRETES de consulta (véspera, dia, preparo, sessão) também passam (decisão da Suzanne, 07/12), mas NUNCA deixam de sair: se nós falamos há < N h e o
  * paciente não respondeu, dentro da janela de 24 h a Sofia escreve uma continuação que TRAZ data, hora e endereço (se não trouxer, vai o lembrete pronto); fora da
  * janela espera completar N h e vai o template aprovado; a menos de 2 h da consulta vai o pronto, sempre.
  */
@@ -46,14 +46,19 @@ export function silencioEmHoras(env: NodeJS.ProcessEnv = process.env): number {
 
 // ── 1. o que é cada mensagem automática ───────────────────────────────────────────────────────────
 
-export type Categoria = 'lembrete' | 'retomada' | 'encerramento' | 'espera';
+/** `direta` = mensagem do ciclo da paciente/alta/cobrança que NÃO é lembrete de consulta: o portão não mexe (nem cala, nem espera, nem troca por texto da Sofia). */
+export type Categoria = 'lembrete' | 'direta' | 'retomada' | 'encerramento' | 'espera';
 
-const LEMBRETES = /^(consulta-|sessao-|prepagamento|alta-|cancelamento-|pos-atendimento|pendencia-|sdr-boas-vindas|sdr-confirmar)/;
+/** Só o lembrete de consulta (véspera, dia, preparo) e de sessão passa pelo caminho «adaptar como lembrete» (data, hora e endereço). */
+const LEMBRETES = /^(consulta-|sessao-)/;
+/** Régua que sai como está: nada de esperar nem de a Sofia reescrever (pagamento, alta/NPS, cancelamento, pós-atendimento, boas-vindas, pendência). */
+const DIRETAS = /^(prepagamento|alta-|cancelamento-|pos-atendimento|pendencia-|sdr-boas-vindas|sdr-confirmar)/;
 
 /** A regra da régua (ou `demora-espera`) → o que ela é. Encerramento = a regra de 120 h ou qualquer texto que anuncie encerrar o atendimento. */
 export function categoriaDaRegra(regra: string, texto?: string | null): Categoria {
   if (regra === 'demora-espera') return 'espera';
   if (LEMBRETES.test(regra)) return 'lembrete';
+  if (DIRETAS.test(regra)) return 'direta';
   if (regra === 'followup-120h' || /atendimento (será|vai ser) encerrado|encerrar(emos)? o (seu )?atendimento/i.test(texto ?? '')) return 'encerramento';
   return 'retomada';
 }
@@ -228,6 +233,7 @@ function decidirLembrete(envio: Envio, e: EstadoReal, silencioHoras: number): Ve
 export function decidir(envio: Envio, e: EstadoReal, silencioHoras: number = silencioEmHoras()): Veredito {
   const cat = categoriaDaRegra(envio.regra, envio.texto);
   if (cat === 'lembrete') return decidirLembrete(envio, e, silencioHoras);
+  if (cat === 'direta') return { tipo: 'mandar', motivo: 'mensagem que não é lembrete de consulta: o portão não mexe' };
   const r = resumir(e);
   const agora = e.agora.getTime();
 
@@ -337,7 +343,8 @@ export async function passarPeloPortao(porta: PortaDoCerebro, a: { caixa: number
   const estado = await porta.ler(a.conversa).catch(() => null);
   if (!estado) {
     // lembrete nunca deixa de sair: sem leitura vai o pronto
-    if (categoriaDaRegra(a.regra, a.texto) === 'lembrete') return { modo, veredito: { tipo: 'mandar', motivo: 'lembrete: não consegui ler a conversa, vai o pronto' }, textoNovo: null };
+    const cat = categoriaDaRegra(a.regra, a.texto);
+    if (cat === 'lembrete' || cat === 'direta') return { modo, veredito: { tipo: 'mandar', motivo: 'lembrete: não consegui ler a conversa, vai o pronto' }, textoNovo: null };
     const v: Veredito = { tipo: 'calar', motivo: 'sem-leitura', detalhe: 'não consegui ler a conversa agora' };
     return { modo, veredito: v, textoNovo: null };
   }
@@ -354,9 +361,16 @@ export async function passarPeloPortao(porta: PortaDoCerebro, a: { caixa: number
   return { modo, veredito: v, textoNovo };
 }
 
-/** O que a Sofia escreveu serve como continuação? Só TEXTO: em seco ela «finge» agendar/remarcar/cancelar/gerar Pix/cadastrar, então qualquer ferramenta chamada descarta. */
+/** Ferramentas que gravam na franquia ou no Asaas (a Sofia em seco «finge» chamá-las). Fonte única: chatwoot-ia.ts usa a mesma lista. */
+export const FERRAMENTAS_QUE_GRAVAM: ReadonlySet<string> = new Set(['cadastrar_paciente', 'agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'gerar_sinal_pix']);
+
+/**
+ * O que a Sofia escreveu serve como continuação? Só TEXTO: em seco ela «finge» agendar/remarcar/cancelar/gerar Pix/cadastrar, então só descarta quem chamou uma dessas.
+ * Outras ações não contam: o mover_etapa automático («Sofia qualifica», resgate) é gravado em toda conversa sem etapa ou em «Novo lead», até em seco;
+ * descartar por ele fazia a retomada nunca sair e a Sofia ser chamada a cada ciclo.
+ */
 export function textoUtilDaContinuacao(r: { resposta: string; semResposta?: boolean; passouParaEquipe: boolean; precoSegurado?: unknown; acoes: readonly unknown[] } | null): string | null {
-  if (!r || r.semResposta || r.passouParaEquipe || r.precoSegurado || r.acoes.length > 0) return null;
+  if (!r || r.semResposta || r.passouParaEquipe || r.precoSegurado || (r.acoes as readonly { tool?: unknown }[]).some((x) => typeof x?.tool === 'string' && FERRAMENTAS_QUE_GRAVAM.has(x.tool))) return null;
   const texto = r.resposta.trim();
   return texto.length >= 8 ? texto : null;
 }
