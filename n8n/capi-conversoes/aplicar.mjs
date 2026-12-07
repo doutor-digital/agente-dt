@@ -143,32 +143,41 @@ export function unidadeDoFluxo(wf) {
   return (no(wf, 'Config').parameters.jsCode.match(/unidade:\s*'([^']*)'/) || [])[1] ?? null;
 }
 
+/** Gera e valida TODOS os fluxos em memória (um fluxo estranho aborta sem escrever nada). */
+export function prepararLote(arquivos, reverter = false) {
+  const vistos = new Set();
+  return arquivos.map(({ arquivo, original }) => {
+    if (vistos.has(original.id)) throw new Error(`${arquivo}: fluxo ${original.id} repetido na pasta de entrada`);
+    vistos.add(original.id);
+    const unidade = unidadeDoFluxo(original);
+    if (!unidade || !MAPA[unidade]) throw new Error(`${arquivo}: unidade ${unidade ?? '?'} fora do mapa dos 17 (Caxias, Petrópolis e demais não entram). Exporte só os 17 fluxos CAPI.`);
+    return { arquivo, unidade, original, novo: reverter ? reverterFluxo(original, unidade) : corrigirFluxo(original, unidade) };
+  });
+}
+
+/** `--put`: usa a lib do PR do rastreio (injetável para teste). */
+export async function aplicarLote(fluxos, { lib, incluirParados = false } = {}) {
+  const l = lib ?? await import('../lib-n8n-put.mjs').catch((e) => {
+    throw new Error(`--put usa ../lib-n8n-put.mjs (PR do rastreio): mescle-o antes. (${e.code || e.message})`);
+  });
+  return l.aplicarNoN8n(fluxos.map(({ original, novo }) => ({ original, novo })), { incluirParados });
+}
+
 async function principal(argv) {
   const arg = (nome) => { const i = argv.indexOf(nome); return i >= 0 ? argv[i + 1] : null; };
   const entrada = arg('--entrada');
   const saida = arg('--saida');
   const reverter = argv.includes('--reverter');
-  if (!entrada || !saida) throw new Error('uso: node aplicar.mjs [--reverter] --entrada <pasta> --saida <pasta> [--put]');
+  if (!entrada || !saida) throw new Error('uso: node aplicar.mjs [--reverter] --entrada <pasta> --saida <pasta> [--put [--incluir-parados]]');
   if (resolve(entrada) === resolve(saida)) throw new Error('--entrada e --saida precisam ser pastas DIFERENTES (a entrada é o backup/rollback)');
+  const arquivos = readdirSync(entrada).filter((x) => x.endsWith('.json')).map((f) => ({ arquivo: f, original: JSON.parse(readFileSync(resolve(entrada, f), 'utf8')) }));
+  const fluxos = prepararLote(arquivos, reverter);
   mkdirSync(saida, { recursive: true });
-  // 1) gera e valida TODOS antes de qualquer PUT: um fluxo estranho aborta o lote inteiro
-  const fluxos = [];
-  for (const f of readdirSync(entrada).filter((x) => x.endsWith('.json'))) {
-    const original = JSON.parse(readFileSync(resolve(entrada, f), 'utf8'));
-    const unidade = unidadeDoFluxo(original);
-    if (!unidade || !MAPA[unidade]) throw new Error(`${f}: unidade ${unidade ?? '?'} fora do mapa dos 17 (Caxias, Petrópolis e demais não entram). Exporte só os 17 fluxos CAPI.`);
-    const novo = reverter ? reverterFluxo(original, unidade) : corrigirFluxo(original, unidade);
-    writeFileSync(resolve(saida, f), `${JSON.stringify(novo, null, 2)}\n`);
-    fluxos.push({ original, novo });
-    console.log(`${reverter ? 'revertido' : 'gerado   '} ${f} (${unidade})`);
+  for (const { arquivo, unidade, novo } of fluxos) {
+    writeFileSync(resolve(saida, arquivo), `${JSON.stringify(novo, null, 2)}\n`);
+    console.log(`${reverter ? 'revertido' : 'gerado   '} ${arquivo} (${unidade})`);
   }
-  if (argv.includes('--put')) {
-    let lib;
-    try { lib = await import('../lib-n8n-put.mjs'); } catch (e) {
-      throw new Error(`--put usa ../lib-n8n-put.mjs (PR do rastreio): mescle-o antes. (${e.code || e.message})`);
-    }
-    console.log(`APLICADO ${(await lib.aplicarNoN8n(fluxos)).length} fluxos`);
-  }
+  if (argv.includes('--put')) console.log(`APLICADO ${(await aplicarLote(fluxos, { incluirParados: argv.includes('--incluir-parados') })).length} fluxos`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

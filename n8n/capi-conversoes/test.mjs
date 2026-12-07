@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CODIGO_V2, CODIGO_V3, DESCARTE_V2, DESCARTE_V3, REPL_V2, REPL_V3, MAPA, corrigirFluxo, reverterFluxo, unidadeDoFluxo } from './aplicar.mjs';
+import { CODIGO_V2, CODIGO_V3, DESCARTE_V2, DESCARTE_V3, REPL_V2, REPL_V3, MAPA, aplicarLote, corrigirFluxo, prepararLote, reverterFluxo, unidadeDoFluxo } from './aplicar.mjs';
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const requerer = createRequire(import.meta.url);
@@ -244,4 +244,24 @@ test('mapa: 17 unidades, funis distintos, EM TRATAMENTO ≠ ALTA e ALTA = 142', 
     assert.notEqual(MAPA[u].pipelineTratamento, MAPA[u].pipelineComercial, u);
   }
   assert.ok(!('caxias' in MAPA) && !('petropolis' in MAPA)); // fora do escopo
+});
+
+test('lote: valida tudo antes de escrever/aplicar (um fluxo estranho aborta), recusa id repetido e unidade fora do mapa', () => {
+  const doFluxo = (id) => ({ ...JSON.parse(JSON.stringify(fixture)), id });
+  const ok = prepararLote([{ arquivo: 'a.json', original: doFluxo('a') }]);
+  assert.equal(ok[0].unidade, 'canaa');
+  assert.throws(() => prepararLote([{ arquivo: 'a.json', original: doFluxo('a') }, { arquivo: 'b.json', original: doFluxo('a') }]), /repetido/);
+  const estranho = doFluxo('x');
+  estranho.nodes.find((n) => n.name === 'Config').parameters.jsCode = estranho.nodes.find((n) => n.name === 'Config').parameters.jsCode.replace("unidade: 'canaa'", "unidade: 'caxias'");
+  assert.throws(() => prepararLote([{ arquivo: 'a.json', original: doFluxo('a') }, { arquivo: 'x.json', original: estranho }]), /fora do mapa dos 17/);
+});
+
+test('--put: entrega à lib original (com updatedAt) e novo, e repassa --incluir-parados', async () => {
+  const chamadas = [];
+  const lib = { aplicarNoN8n: async (fluxos, opcoes) => { chamadas.push({ fluxos, opcoes }); return fluxos.map((f) => f.novo.id); } };
+  const lote = prepararLote([{ arquivo: 'a.json', original: { ...JSON.parse(JSON.stringify(fixture)), id: 'a', updatedAt: '2026-10-30T18:40:47.994Z' } }]);
+  assert.deepEqual(await aplicarLote(lote, { lib, incluirParados: true }), ['a']);
+  assert.equal(chamadas[0].fluxos[0].original.updatedAt, '2026-10-30T18:40:47.994Z');
+  assert.equal(codigoDe(chamadas[0].fluxos[0].novo, 'Classificar etapa'), CODIGO_V3);
+  assert.equal(chamadas[0].opcoes.incluirParados, true);
 });

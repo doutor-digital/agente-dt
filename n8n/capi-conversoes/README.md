@@ -47,9 +47,10 @@ Os 5 são cartões novos (criados entre 21/11 e 03/12) com clique no mesmo dia d
 1. Exportar **somente os 17 fluxos CAPI** (ids abaixo) com `GET $N8N_API_URL/workflows/<id>` para `~/capi-exp/` (pasta só do CAPI; o rastreio usa outra). O arquivo precisa ter `updatedAt`. Essa pasta é o backup e o rollback.
 2. Gerar, sem enviar nada: `node n8n/capi-conversoes/aplicar.mjs --entrada ~/capi-exp --saida ~/capi-novo`. Recusa qualquer fluxo fora dos 17 e qualquer nó que não seja idêntico ao esperado. É idempotente.
 3. Aplicar: o mesmo comando com `--put` (exige `N8N_API_URL` e `N8N_API_KEY` e usa `n8n/lib-n8n-put.mjs`, do PR do rastreio: **mescle aquele antes**). Ele exige `updatedAt`, confere que ninguém editou o fluxo
-   depois da exportação e devolve cada fluxo ao estado `active` de antes.
+   depois da exportação, recusa fluxo parado (o PUT o reativaria; `--incluir-parados` só depois de ler a seção do PUT no PR do rastreio) e confere o `active` depois de cada PUT.
 4. **Rollback**: `node n8n/capi-conversoes/aplicar.mjs --reverter --entrada ~/capi-novo-exportado-de-novo --saida ~/capi-volta [--put]` desfaz os 4 nós (inclusive o filtro do Montar evento e o descarte).
-   Ida e volta sobre os 17 fluxos vivos devolve o JSON idêntico ao original (conferido).
+   Ida e volta sobre os 17 fluxos vivos devolve o JSON idêntico ao original (conferido). **O banco não volta sozinho**: as linhas `descartado` já gravadas em `capi_envios` continuam travando o
+   `ganho-<lead>` delas. Para o v2 voltar a se comportar como antes, o João roda (escrita em produção, só dele): `delete from capi_envios where status = 'descartado';` — antes, `select count(*) ... where status='descartado'` para ver o tamanho.
 
 ## Provar depois (código mesclado não é código provado)
 
@@ -57,6 +58,17 @@ Os 5 são cartões novos (criados entre 21/11 e 03/12) com clique no mesmo dia d
 - Cartão que vai para a ALTA **não** gera `Purchase`: `select kommo_lead_id from capi_envios where event_name='Purchase' and reservado_em > <hora do PUT>` conferido contra a etapa.
 - Regravação: `select kommo_lead_id, event_name, count(*) from capi_envios group by 1,2 having count(*) > 1` deve continuar vazio.
 - Descarte que reserva: `select count(*) from capi_envios where status='descartado'` cresce com venda sem clique, e nenhum `ganho-` `descartado` vira `enviado`.
+
+## Riscos conhecidos (medidos em 07/12) e o que fazer
+
+- **Descarte que reserva trava o `ganho-<lead>` para sempre.** Se um dia o clique for gravado no cartão com atraso, depois da venda já descartada, o Purchase legítimo não sai. Medido em 30 dias: 274 leads com Purchase
+  descartado sem clique, 3 enviados depois (Imperatriz, Trauma, Timbó), todos disparados por um clique **posterior** à venda; nenhuma recuperação de vínculo atrasado. Para liberar um lead à mão: `delete from capi_envios where event_id = 'ganho-<lead>' and status = 'descartado';` (o próximo webhook reenvia).
+- **EM TRATAMENTO não distingue paciente novo de ex-paciente que volta** (o `franquia-move.ts` leva da ALTA para EM TRATAMENTO quando há sessão marcada). A trava de 21 dias e o clique são os filtros: ex-paciente só gera Purchase se tiver
+  um cartão **novo** (≤ 21 dias) **com clique de anúncio**; nos 5 cartões que disparariam hoje isso foi conferido (acima). Medir de novo no dia de aplicar, e uma semana depois comparar os Purchase novos com a franquia.
+- **A idade conta do `created_at` do cartão**, não da entrada em EM TRATAMENTO. Fica de fora quem fechou mais de 21 dias depois do cartão: em EM TRATAMENTO, criados há 21-90 dias, 124 têm clique e **64 não têm Purchase**. Não dá para separar esses de paciente antigo mexido pelo
+  sincronizador, por isso a trava fica; subir `maxIdadeDias` é decisão do João (uma linha no bloco `tratamento`; o `aplicar.mjs` recusa bloco editado, então altere `MAX_IDADE_DIAS` e rode de novo).
+- **Dois cartões do mesmo paciente com o mesmo clique** gerariam `ganho-A` e `ganho-B`: nos dados, 0 de 178 cliques têm Purchase em mais de um cartão.
+- **O filtro novo do Montar evento** deixa passar o funil TRATAMENTO só para o que o Classificar emite: o caminho do relógio (ViewContent, reenvio) monta `pipeline_id: cfg.pipelineId`, o do COMERCIAL, em "Preparar envios do relogio".
 
 ## Limites
 
