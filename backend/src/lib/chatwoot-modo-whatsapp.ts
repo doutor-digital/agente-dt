@@ -321,6 +321,10 @@ const REGRAS: string[] = [
   // aviso rápido (erro que ensina a sair, «Desfeito») e a barra de DESFAZER: 8 s com a barrinha andando; sem animação para quem pede menos movimento
   `${R} [data-dd-wa-aviso]{position:fixed;left:50%;bottom:76px;transform:translateX(-50%);z-index:70;max-width:min(520px,calc(100vw - 24px));padding:8px 14px;border-radius:10px;background:#111b21;color:#fff;font:500 13px/1.4 var(--dd-wa-fonte);box-shadow:0 6px 20px rgba(0,0,0,.25)}`,
   `${R} [data-dd-wa-desfazer]{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 22px);transform:translateX(-50%);z-index:71;display:flex;align-items:center;gap:14px;max-width:calc(100vw - 24px);padding:10px 8px 10px 16px;border-radius:10px;background:#111b21;color:#fff;font:500 14px/1.3 var(--dd-wa-fonte);box-shadow:0 8px 24px rgba(0,0,0,.28);overflow:hidden}`,
+  // celular: a barra de DESFAZER sobe para cima da caixa de resposta (e do «Enviar por»); o JS mede a caixa e grava --dd-wa-desf-baixo
+  '@media (max-width:767px){',
+  `${R} [data-dd-wa-desfazer]{bottom:calc(env(safe-area-inset-bottom,0px) + var(--dd-wa-desf-baixo,200px))}`,
+  '}',
   `${R} [data-dd-wa-aviso][hidden],${R} [data-dd-wa-desfazer][hidden]{display:none}`,
   `${R} [data-dd-wa-desfazer] .t{min-width:0}`,
   `${R} [data-dd-wa-desfazer] button{flex:none;min-height:36px;padding:0 12px;border:0;border-radius:8px;background:none;color:var(--dd-wa-verde);font:700 14px/1 var(--dd-wa-fonte);cursor:pointer}`,
@@ -1116,7 +1120,7 @@ const MODO_JS = String.raw`(function(){
     var w = document.querySelector('.conversation-details-wrap'); if (w) w.style.removeProperty('--dd-wa-cab-topo');
     var au = document.querySelectorAll('[' + AUTO_MARCA + ']'); for (var q = 0; q < au.length; q++) au[q].removeAttribute(AUTO_MARCA);
     var h = document.documentElement; h.removeAttribute(REG);
-    if (h.style && h.style.removeProperty) { h.style.removeProperty('--dd-wa-ferr-topo'); h.style.removeProperty('--dd-wa-ferr-dir'); }
+    if (h.style && h.style.removeProperty) { h.style.removeProperty('--dd-wa-ferr-topo'); h.style.removeProperty('--dd-wa-ferr-dir'); h.style.removeProperty('--dd-wa-desf-baixo'); }
     if (btnReg) btnReg.hidden = true; if (btnResp) btnResp.hidden = true;
     if (areaObs) { try { areaObs.disconnect(); } catch (e) {} obsArea = null; }
     if (etapaRaiz) { fecharEtapa(false); etapaRaiz.hidden = true; }
@@ -1253,6 +1257,14 @@ const MODO_JS = String.raw`(function(){
     avisoNo.textContent = texto; avisoNo.hidden = false;
     if (typeof setTimeout === 'function') { if (avisoTempo && typeof clearTimeout === 'function') clearTimeout(avisoTempo); avisoTempo = setTimeout(function(){ if (avisoNo) avisoNo.hidden = true; }, 5000); }
   }
+  // celular: a barra fica logo acima da caixa de resposta (40 px acima do topo dela, o que livra o «Enviar por»); a caixa cresce e encolhe, então o JS mede de novo a cada volta
+  function posicionarDesfazer(){
+    var h = document.documentElement; if (!h.style || !h.style.setProperty) return;
+    var cx = document.querySelector('.reply-box'); if (!cx || !cx.getBoundingClientRect) return;
+    var r = cx.getBoundingClientRect(); if (!r || !r.height) return;
+    var v = Math.max(16, Math.round((window.innerHeight || 0) - r.top + 40)) + 'px';
+    if (h.style.getPropertyValue('--dd-wa-desf-baixo') !== v) h.style.setProperty('--dd-wa-desf-baixo', v);
+  }
   function esconderDesfazer(){
     if (desfBarra) desfBarra.hidden = true;
     if (desfTempo && typeof clearTimeout === 'function') clearTimeout(desfTempo);
@@ -1271,7 +1283,7 @@ const MODO_JS = String.raw`(function(){
     }
     var tx = desfBarra.firstChild; while (tx.firstChild) tx.removeChild(tx.firstChild);
     tx.appendChild(document.createTextNode(rotulo + ' ')); var st = document.createElement('strong'); st.textContent = valor; tx.appendChild(st);
-    desfFn = volta; desfBarra.hidden = false;
+    desfFn = volta; desfBarra.hidden = false; posicionarDesfazer();
     var barra = desfBarra.lastChild, reduz = false;
     try { reduz = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) {}
     if (barra.style) { barra.style.transition = 'none'; barra.style.width = '100%'; if (!reduz) { void barra.offsetWidth; barra.style.transition = 'width 8s linear'; barra.style.width = '0'; } }
@@ -1451,12 +1463,12 @@ const MODO_JS = String.raw`(function(){
     if (acao === 'veio') { gravarAtributos(chat, { etapa: 'Compareceu' }, 'Etapa:', 'Compareceu'); return; }
     if (acao === 'confirmar') { colocarNaCaixa(LOGICA.textoDeConfirmacao(passo)); return; }
     if (acao === 'naoveio') {
-      // «Faltou» e «Resgate» só se existirem nas opções do CRM; sem nenhum, a pessoa escolhe a etapa no menu
+      // «Não compareceu» (situacao_consulta) só se existir nas opções do CRM, e a etapa NÃO muda; sem a opção, a pessoa escolhe a etapa no menu
       carregarDefs().then(function(d){ return d; }, function(){ return null; }).then(function(d){
         var c = conversa(); if (!c || c.id !== id) return;
         var o = LOGICA.gravarNaoVeio(d || {});
-        if (!o.etapa && !o.situacao_consulta) { mostrarAviso('Escolha a etapa certa no botão «Etapa».'); abrirEtapa(); return; }
-        gravarAtributos(c, o, o.etapa ? 'Etapa:' : 'Situação:', o.etapa || o.situacao_consulta);
+        if (!o.situacao_consulta) { mostrarAviso('Escolha a etapa certa no botão «Etapa».'); abrirEtapa(); return; }
+        gravarAtributos(c, o, 'Situação:', o.situacao_consulta);
       });
     }
   }
@@ -1608,6 +1620,7 @@ const MODO_JS = String.raw`(function(){
       try { atualizarEtapa(); } catch (e) {}
       try { marcarConsulta(); } catch (e) {}
       try { atualizarPasso(); } catch (e) {}
+      try { if (desfBarra && !desfBarra.hidden) posicionarDesfazer(); } catch (e) {}
       try { relogioNaLista(); } catch (e) {}
     } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} }
     estava = on;

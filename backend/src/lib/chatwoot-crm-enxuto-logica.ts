@@ -45,10 +45,10 @@ export const LOGICA_CRM_ENXUTO_JS = String.raw`(function(){
   }
 
   // ── espera por resposta humana ────────────────────────────────────────────────────────────────────────────────────────
-  // a resposta automática do robô («Recebemos sua mensagem», enviada pelo agent_bot) NÃO tira o paciente da espera
-  function respostaAutomatica(m){ return !!((m.sender && m.sender.type === 'agent_bot') || /Recebemos sua mensagem/i.test(String(m.content || ''))); }
+  // só o aviso automático «Recebemos sua mensagem» NÃO tira o paciente da espera. Qualquer outra resposta (a da Sofia, que também sai pelo agent_bot, inclusive) é resposta de verdade
+  function respostaAutomatica(m){ return /Recebemos sua mensagem/i.test(String(m.content || '')); }
   // quando o paciente começou a esperar (segundos desde 1970) ou null. A conta parte da 1ª mensagem dele sem resposta HUMANA depois; se a lista carregada acaba antes de achar
-  // uma resposta humana (só as últimas mensagens vêm no estado), o waiting_since do Chatwoot (que também ignora o robô) completa
+  // uma resposta (só as últimas mensagens vêm no estado), o waiting_since do Chatwoot completa
   function esperaDesde(chat){
     if (!chat || chat.status === 'resolved') return null;
     var ms = [], todas = chat.messages || [];
@@ -100,26 +100,29 @@ export const LOGICA_CRM_ENXUTO_JS = String.raw`(function(){
     var n = String((chat && chat.meta && chat.meta.sender && chat.meta.sender.name) || '').trim().split(/\s+/)[0] || '';
     return n ? n.charAt(0).toUpperCase() + n.slice(1).toLowerCase() : 'o paciente';
   }
-  // ordem: a) paciente esperando; b) agendado/confirmado com a data já passada («veio?»); c) consulta amanhã; d) nada
+  // ordem: a) paciente esperando; b) agendado/confirmado com a data já passada e a situação ainda ABERTA («veio?»: vazia, Agendado ou Confirmado; Atendido, Desmarcado,
+  // Não compareceu etc. já foram resolvidos); c) consulta amanhã; d) nada
   function proximoPasso(chat, agoraMs){
     var at = (chat && chat.custom_attributes) || {}, nome = primeiroNome(chat), s = segundosEsperando(chat, agoraMs);
     if (s > 0) return { tipo: 'responder', nome: nome, segundos: s, espera: textoEspera(s), cor: corEspera(s) };
     var hoje = new Date(agoraMs), amanha = new Date(agoraMs + 864e5), dc = dia10(at.data_consulta);
-    var etapa = String(at.etapa || '');
-    if (dc && (etapa === 'Agendado' || etapa === 'Confirmado') && dc < isoLocal(hoje)) return { tipo: 'veio', nome: nome, dia: dc.slice(8, 10) + '/' + dc.slice(5, 7) };
+    var etapa = String(at.etapa || ''), situ = String(at.situacao_consulta || '').trim();
+    var situAberta = situ === '' || situ === 'Agendado' || situ === 'Confirmado';
+    if (dc && situAberta && (etapa === 'Agendado' || etapa === 'Confirmado') && dc < isoLocal(hoje)) return { tipo: 'veio', nome: nome, dia: dc.slice(8, 10) + '/' + dc.slice(5, 7) };
     if (dc && dc === isoLocal(amanha)) return { tipo: 'confirmar', nome: nome, hora: horaCurta(at.hora_consulta), dia: diaDaSemana(dc) };
     return { tipo: 'nada', nome: nome };
   }
   // o texto que o botão «Confirmar» põe na caixa de escrever para a atendente REVISAR e enviar (nunca é enviado sozinho)
   function textoDeConfirmacao(passo){
-    return 'Olá, ' + passo.nome + '! Passando para confirmar sua consulta de amanhã (' + passo.dia + ')' + (passo.hora ? ' às ' + passo.hora : '') + '. Pode confirmar sua presença? 😊';
+    var nome = /^[A-Za-zÀ-ÖØ-öø-ÿ]/.test(String(passo.nome || '')) && passo.nome !== 'o paciente' ? ', ' + passo.nome : '';
+    return 'Olá' + nome + '! Passando para confirmar sua consulta de amanhã (' + passo.dia + ')' + (passo.hora ? ' às ' + passo.hora : '') + '. Pode confirmar sua presença? 😊';
   }
-  // o que gravar quando a pessoa diz «Não veio»: só o que EXISTE nas opções do CRM (defs = definições dos atributos). Sem nenhuma, vazio: a tela abre o menu de etapa
+  // o que gravar quando a pessoa diz «Não veio»: situacao_consulta = «Não compareceu» (o de/para de 12/11: a conversa SEGUE na etapa e na régua de falta), só se o valor EXISTIR nas
+  // opções do CRM (defs = definições dos atributos). A etapa NUNCA é mexida aqui. Sem a opção, vazio: a tela abre o menu de etapa
   function gravarNaoVeio(defs){
     function tem(chave, valor){ var d = defs && defs[chave], l = d && d.attribute_values; if (!l) return false; for (var i = 0; i < l.length; i++) if (String(l[i]) === valor) return true; return false; }
     var o = {};
-    if (tem('situacao_consulta', 'Faltou')) o.situacao_consulta = 'Faltou';
-    if (tem('etapa', 'Resgate')) o.etapa = 'Resgate';
+    if (tem('situacao_consulta', 'Não compareceu')) o.situacao_consulta = 'Não compareceu';
     return o;
   }
 
