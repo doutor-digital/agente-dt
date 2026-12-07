@@ -146,7 +146,7 @@ export interface ContextoDoPublico {
   jaNaCampanha: ReadonlySet<string>;
   /** chaves de quem pediu SAIR (aqui ou em qualquer conversa) */
   pediramSair: ReadonlySet<string>;
-  /** chaves de telefone marcadas «número errado» em algum cartão da lista: a pessoa sai mesmo que o outro cartão do mesmo número não tenha a etiqueta */
+  /** chaves de telefone marcadas «número errado» em algum cartão DA CONTA (não só da lista desta onda), menos as que têm «Respondeu disparo»: a pessoa sai mesmo que o outro cartão do mesmo número não tenha a etiqueta */
   /** Opcional DE PROPÓSITO: só o caminho Kommo (`lerPublico`) preenche; o Chatwoot (`chatwoot/publico.ts`) não tem essa etiqueta e fica de fora. */
   numerosErrados?: ReadonlySet<string>;
   /** a franquia, por candidato já elegível até aqui */

@@ -4,9 +4,10 @@
  * Duas leituras, as duas pedidas pela Suzanne (Magalhães, 06/12/2026):
  *  - `automatica`: a resposta é a mensagem automática de uma EMPRESA («Restaurante X agradece seu contato», «nosso horário de atendimento…») ou a pessoa
  *    avisa, SÓ nisso, que o número está errado («foi engano»).
- *    Quem respondeu assim é um número comercial que não é do paciente: a equipe não deve ligar. A etiqueta SOZINHA não tira o número da próxima
- *    onda: quem monta a lista lê a etiqueta da onda e só tira quem tem «número errado» no cartão (`candidatosDaEtiqueta` em `publico.ts` e
- *    `triar` em `regras.ts`, motivo `numero-errado`).
+ *    Quem respondeu assim é um número comercial que não é do paciente: a equipe não deve ligar. Quem monta a lista tira da próxima onda o
+ *    telefone de QUALQUER cartão da conta com «número errado» (não só os da lista desta onda), menos os que também têm «Respondeu disparo»
+ *    (`chavesDeNumeroErradoDaConta` em `publico.ts` e `triar` em `regras.ts`, motivo `numero-errado`). Se a busca no Kommo falhar, tira só
+ *    pelos cartões do lote e avisa no log.
  *  - `botao`: a pessoa tocou num botão que quer conversar («Quero saber mais», «Sim, quero uma análise»): é a que a equipe liga no mesmo dia.
  *
  * O lado seguro do erro é NÃO etiquetar: etiqueta errada em «Número errado» tira uma pessoa real da lista, e em «Respondeu disparo» manda a equipe
