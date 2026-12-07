@@ -395,6 +395,7 @@ const REGRAS: string[] = [
   `${R} [data-dd-filtros] button[data-dd-filtros-mais]{padding:0 16px}`,
   `${R} [data-dd-filtros] [aria-current="page"],${R} [data-dd-filtros] button[aria-expanded="true"],${R} [data-dd-filtros] button[data-dd-filtros-ativo]{background:#d9fdd3;color:#008069;font-weight:600}`,
   `${R} [data-dd-filtros] a:focus-visible,${R} [data-dd-filtros] button:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
+  `${R} [data-dd-wa-aviso-assin]{display:none!important}`,
   // ── MENSAGEM QUE NÃO SAIU (07/12, «igual ao WhatsApp»): só um círculo vermelho «!» à esquerda do balão (o JS marca `data-dd-nao-saiu`); nada de faixa, contorno ou texto ──
   `${R} .message-bubble-container{margin-bottom:10px!important}`,
   `${R} .message-bubble-container[data-dd-nao-saiu]::before{content:"!";display:flex;align-items:center;justify-content:center;flex:none;align-self:center;width:22px;height:22px;margin-right:10px;border-radius:9999px;background:#ea0038;color:#fff;font:700 14px/1 var(--dd-wa-fonte);cursor:pointer}`,
@@ -823,6 +824,18 @@ const MODO_JS = String.raw`(function(){
       var e = /(^|\D)24\s*h/i.test(t);
       if (e && !b.hasAttribute('data-dd-wa-aviso24')) b.setAttribute('data-dd-wa-aviso24', '1');
       else if (!e && b.hasAttribute('data-dd-wa-aviso24')) b.removeAttribute('data-dd-wa-aviso24');
+    });
+  }
+  // o aviso do editor «A assinatura da mensagem não está configurada…» (ninguém usa assinatura): ganha marca e o CSS o esconde. Sem classe estável no Chatwoot 4.19.1,
+  // então vale o texto em português (outro idioma = nada some, falha aberto). Sobe até o último pai com o MESMO texto, sem nunca marcar a caixa de resposta inteira.
+  function marcarAvisoAssinatura(){
+    var velhas = document.querySelectorAll('[data-dd-wa-aviso-assin]'); for (var v = 0; v < velhas.length; v++) velhas[v].removeAttribute('data-dd-wa-aviso-assin');
+    cadaUm(document, '.reply-box *', function(e, t){
+      if (e.children && e.children.length) return;
+      if (!/^A assinatura da mensagem n[aã]o est[aá] configurada/.test(t)) return;
+      var alvo = e;
+      while (alvo.parentElement && !alvo.parentElement.classList.contains('reply-box') && txt(alvo.parentElement) === t) alvo = alvo.parentElement;
+      alvo.setAttribute('data-dd-wa-aviso-assin', '1');
     });
   }
   function marcarGaveta(){
@@ -1709,6 +1722,7 @@ const MODO_JS = String.raw`(function(){
       try { marcarGaveta(); } catch (e) {}
       try { marcarModeloNativo(); } catch (e) {}
       try { marcarAviso24(); } catch (e) {}
+      try { marcarAvisoAssinatura(); } catch (e) {}
       try { atualizarFiltros(); } catch (e) {}
       try { atualizarNumeros(); } catch (e) {}
       try { marcarNaoSaiu(); } catch (e) {}

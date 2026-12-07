@@ -2235,3 +2235,11 @@ test('NÃO SAIU: só o círculo vermelho «!» (22 px, #ea0038, 10 px do balão)
   assert.ok(JS.includes('data-dd-nao-saiu-pop') && JS.includes('fecharNaoSaiu();'), 'fecha ao clicar fora');
   assert.ok(!JS.slice(JS.indexOf('function naoSaiu'), JS.indexOf('function outroNumero')).includes('private === false'));
 });
+
+test('AVISO DA ASSINATURA: o texto em pt-BR do editor ganha data-dd-wa-aviso-assin (só na caixa de resposta) e o CSS o esconde; nada é apagado', () => {
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa] [data-dd-wa-aviso-assin]{display:none!important}'));
+  assert.ok(JS.includes("'.reply-box *'") && JS.includes('A assinatura da mensagem n[aã]o est[aá] configurada'), 'só dentro da caixa de resposta, pelo texto em português');
+  assert.ok(JS.includes("classList.contains('reply-box')"), 'nunca marca a caixa de resposta inteira');
+  assert.ok(JS.includes('try { marcarAvisoAssinatura(); } catch (e) {}') && JS.includes("removeAttribute('data-dd-wa-aviso-assin')"), 'entra na passada e as marcas são refeitas');
+  assert.doesNotThrow(() => new Function(JS));
+});
