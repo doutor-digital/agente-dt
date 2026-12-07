@@ -3,7 +3,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CODIGO_V2, CODIGO_V3, DESCARTE_V2, DESCARTE_V3, REPL_V2, REPL_V3, MAPA, aplicarLote, corrigirFluxo, prepararLote, reverterFluxo, unidadeDoFluxo } from './aplicar.mjs';
@@ -284,4 +286,15 @@ test('--put: fluxo que já está como deveria não é reenviado (PUT repetido de
   assert.deepEqual(chamadas, [['falta']]);
   assert.deepEqual(await aplicarLote(prepararLote([{ arquivo: 'ja.json', original: aplicado }]), { lib }), []);
   assert.equal(chamadas.length, 1); // nada novo para aplicar: a lib nem é chamada
+});
+
+test('CLI: --reverter com --max-idade-dias é recusado (não ignora calado); --max-idade-dias sem número também', () => {
+  const raiz = mkdtempSync(resolve(tmpdir(), 'capi-rev-'));
+  const entrada = resolve(raiz, 'exp'); mkdirSync(entrada);
+  writeFileSync(resolve(entrada, 'a.json'), JSON.stringify({ ...fixture, id: 'a' }));
+  const cli = (...args) => execFileSync(process.execPath, [resolve(aqui, 'aplicar.mjs'), ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  assert.throws(() => cli('--reverter', '--max-idade-dias', '30', '--entrada', entrada, '--saida', resolve(raiz, 's1')), (e) => /não faz sentido com --reverter/.test(String(e.stderr)));
+  assert.throws(() => cli('--entrada', entrada, '--saida', resolve(raiz, 's2'), '--max-idade-dias'), (e) => /precisa de um número/.test(String(e.stderr)));
+  assert.throws(() => cli('--entrada', entrada, '--saida', resolve(raiz, 's3'), '--max-idade-dias', '999'), (e) => /inválido/.test(String(e.stderr)));
+  cli('--entrada', entrada, '--saida', resolve(raiz, 's4'), '--max-idade-dias', '30'); // o caminho normal continua funcionando
 });

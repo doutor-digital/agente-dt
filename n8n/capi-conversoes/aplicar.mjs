@@ -192,7 +192,9 @@ async function principal(argv) {
   if (resolve(entrada) === resolve(saida)) throw new Error('--entrada e --saida precisam ser pastas DIFERENTES (a entrada é o backup/rollback)');
   const arquivos = readdirSync(entrada).filter((x) => x.endsWith('.json')).map((f) => ({ arquivo: f, original: JSON.parse(readFileSync(resolve(entrada, f), 'utf8')) }));
   const idadeArg = arg('--max-idade-dias');
-  const fluxos = prepararLote(arquivos, reverter, idadeArg === null ? {} : { maxIdadeDias: Number(idadeArg) });
+  if (reverter && argv.includes('--max-idade-dias')) throw new Error('--max-idade-dias não faz sentido com --reverter (o rollback remove o bloco com qualquer valor)');
+  if (argv.includes('--max-idade-dias') && (idadeArg == null || idadeArg.startsWith('--'))) throw new Error('--max-idade-dias precisa de um número (1 a 90)');
+  const fluxos = prepararLote(arquivos, reverter, !argv.includes('--max-idade-dias') ? {} : { maxIdadeDias: Number(idadeArg) });
   mkdirSync(saida, { recursive: true });
   for (const { arquivo, unidade, novo } of fluxos) {
     writeFileSync(resolve(saida, arquivo), `${JSON.stringify(novo, null, 2)}\n`);

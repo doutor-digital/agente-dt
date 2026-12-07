@@ -27,7 +27,7 @@ cadeia do GANHO e é descartado como `unidade_fora_do_mapa`: 432 descartes de Pu
 venda descartada em 24/11, clique em 30/11 12:35, Purchase em 30/11 12:41), e **nenhum** caso de recuperação legítima (clique antes da venda e vínculo atrasado). O "Reservar envio" só
 devolve a linha de quem está `falhou`, `simulado` ou `reservado` há mais de 1 h, então `descartado` trava para sempre. Só Purchase é reservado: Lead/AddToCart/etc. com o clique novo continuam legítimos.
 O SQL foi executado contra um Postgres local descartável com as mesmas tabelas (descarte + reserva, repetição sem duplicar, outro evento só descarta, `Reservar envio` não devolve `descartado`).
-O backend não muda: o painel de métricas (`meta-eventos.ts`) ignora status desconhecido na contagem, e `metaEventosDoLead` lista a linha com status `descartado` em `eventos` (a venda também continua em `naoSairam`, com o motivo `sem_ctwa_clid`). A estrutura esperada das tabelas e a execução do SQL estão em `teste-descarte.sql`.
+O backend não muda: o painel de métricas (`meta-eventos.ts`) ignora status desconhecido na contagem, e `metaEventosDoLead` lista a linha com status `descartado` em `eventos` (a venda também continua em `naoSairam`, com o motivo `sem_ctwa_clid`). A estrutura esperada das tabelas e a execução do SQL estão em `teste-descarte.sh`.
 
 ## Testar
 
