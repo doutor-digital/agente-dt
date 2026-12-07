@@ -253,7 +253,7 @@ export function ritmoDaOnda(a: { pessoas: number; freios: Freios; tetoReais: num
   const dias = porDia > 0 ? Math.ceil(a.pessoas / porDia) : Infinity;
   // os dias PRÓPRIOS da unidade (seg-qui) mandam no ritmo da semana; sem eles vale o global (segunda a sexta ou todos os dias)
   const diasPorSemana = a.freios.diasDaSemana ? a.freios.diasDaSemana.length : a.freios.soDiasUteis ? 5 : 7;
-  return { porHora: a.freios.tetoPorHora, porDia, horasDaJanela: horas, dias, soDiasUteis: a.freios.soDiasUteis, diasDaSemana: a.freios.diasDaSemana, diasPorSemana, semanas: Number.isFinite(dias) ? Math.ceil(dias / diasPorSemana) : Infinity, limitadoPor };
+  return { porHora: a.freios.tetoPorHora, porDia, horasDaJanela: horas, dias, soDiasUteis: a.freios.soDiasUteis && !a.freios.diasDaSemana, diasDaSemana: a.freios.diasDaSemana, diasPorSemana, semanas: Number.isFinite(dias) ? Math.ceil(dias / diasPorSemana) : Infinity, limitadoPor };
 }
 
 /**

@@ -125,10 +125,11 @@ function janelaPorUnidade(valor: string): { inicio: number; fim: number } | null
   return inicio >= 0 && fim <= 24 && fim > inicio ? { inicio, fim } : null;
 }
 
-function lerPorUnidade<T>(env: NodeJS.ProcessEnv, variavel: string, formato: string, ler: (valor: string) => T | null): { valores: Map<string, T>; avisos: string[] } {
+function lerPorUnidade<T>(env: NodeJS.ProcessEnv, variavel: string, formato: string, ler: (valor: string) => T | null): { valores: Map<string, T>; avisos: string[]; ilegiveis: string[] } {
   const valores = new Map<string, T>();
   const textos = new Map<string, string>();
   const avisos: string[] = [];
+  const ilegiveis: string[] = []; // as que caem no valor da REDE; a repetida NÃO entra (a unidade fica com o primeiro valor)
   for (const bruta of (env[variavel] ?? '').split(/[;\n/]/)) {
     const entrada = bruta.trim();
     if (!entrada) continue;
@@ -137,7 +138,9 @@ function lerPorUnidade<T>(env: NodeJS.ProcessEnv, variavel: string, formato: str
     const valor = (i < 0 ? '' : entrada.slice(i + 1)).trim();
     const lido = /^[a-z0-9][a-z0-9._-]*$/.test(slug) ? ler(valor) : null;
     if (lido === null) {
-      avisos.push(`${variavel}: a entrada "${entrada.slice(0, 40)}" não vale (o formato é ${formato}, unidades separadas por /): a unidade fica no valor global`);
+      const aviso = `${variavel}: a entrada "${entrada.slice(0, 40)}" não vale (o formato é ${formato}, unidades separadas por /): a unidade fica no valor global`;
+      avisos.push(aviso);
+      ilegiveis.push(aviso);
       continue;
     }
     if (valores.has(slug)) {
@@ -147,7 +150,7 @@ function lerPorUnidade<T>(env: NodeJS.ProcessEnv, variavel: string, formato: str
     valores.set(slug, lido);
     textos.set(slug, valor);
   }
-  return { valores, avisos };
+  return { valores, avisos, ilegiveis };
 }
 
 const lerTetosPorUnidade = (env: NodeJS.ProcessEnv) => lerPorUnidade(env, VARIAVEL_TETO_POR_UNIDADE, 'slug=N, com N de 1 a 10000', inteiroPorUnidade(1, 10_000));
@@ -240,6 +243,11 @@ export function avisosDoAmbiente(env: NodeJS.ProcessEnv = process.env): string[]
  * As entradas POR UNIDADE (teto, janela, dias) que o ambiente trouxe e NÃO valeram. Cada uma volta ao valor da rede em silêncio
  * (ex.: `magalhaes-advocacia=seg a qui` manda de segunda a sexta), por isso o worker NÃO deixa só no log: avisa o João no Telegram.
  */
+export function entradasIlegiveisPorUnidade(env: NodeJS.ProcessEnv = process.env): string[] {
+  return [...lerTetosPorUnidade(env).ilegiveis, ...lerTetosPorHoraPorUnidade(env).ilegiveis, ...lerJanelasPorUnidade(env).ilegiveis, ...lerDiasPorUnidade(env).ilegiveis];
+}
+
+/** Todos os avisos por unidade (ilegíveis E repetidas): vão para o log; só as ilegíveis vão para o Telegram. */
 export function avisosPorUnidade(env: NodeJS.ProcessEnv = process.env): string[] {
   return [...lerTetosPorUnidade(env).avisos, ...lerTetosPorHoraPorUnidade(env).avisos, ...lerJanelasPorUnidade(env).avisos, ...lerDiasPorUnidade(env).avisos];
 }

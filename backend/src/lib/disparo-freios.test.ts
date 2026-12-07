@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FREIOS_PADRAO, avisosDoAmbiente, dentroDaJanela, falhasSeguidasDemais, freiosDaUnidade, freiosDoAmbiente, avisosPorUnidade, passouDoLimiteDeSair, slugsComFreioProprio, tetoPorDiaDaUnidade, textoDosDias, vagas } from './disparo/freios.js';
+import { FREIOS_PADRAO, avisosDoAmbiente, dentroDaJanela, falhasSeguidasDemais, freiosDaUnidade, freiosDoAmbiente, avisosPorUnidade, entradasIlegiveisPorUnidade, passouDoLimiteDeSair, slugsComFreioProprio, tetoPorDiaDaUnidade, textoDosDias, vagas } from './disparo/freios.js';
 
 const SP = 'America/Sao_Paulo';
 // 2026-10-21 é uma quarta-feira; 12:00Z = 09:00 em São Paulo.
@@ -310,4 +310,13 @@ test('avisosPorUnidade: «seg a qui» (ilegível) volta a segunda a sexta e FICA
   assert.equal(av.length, 2);
   assert.match(av.join('\n'), /DISPARO_DIAS_POR_UNIDADE.*seg a qui.*não vale/);
   assert.deepEqual(avisosPorUnidade(amb({ DISPARO_DIAS_POR_UNIDADE: `${MAG}=seg-qui` })), []);
+});
+
+test('entradasIlegiveisPorUnidade: só as que caem no valor da rede; a repetida (vale a primeira) NÃO dispara alerta de «ilegível»', () => {
+  const rep = amb({ DISPARO_DIAS_POR_UNIDADE: `${MAG}=seg-qui/${MAG}=seg-ter` });
+  assert.equal(avisosPorUnidade(rep).length, 1, 'a repetição continua avisada no log');
+  assert.deepEqual(entradasIlegiveisPorUnidade(rep), [], 'mas não é ilegível: a unidade fica em seg-qui');
+  assert.equal(freiosDaUnidade(MAG, rep).diasDaSemana?.join(','), 'seg,ter,qua,qui');
+  const ruim = amb({ DISPARO_DIAS_POR_UNIDADE: `${MAG}=seg a qui`, DISPARO_TETO_DIA_POR_UNIDADE: `${MAG}=80/${MAG}=50` });
+  assert.equal(entradasIlegiveisPorUnidade(ruim).length, 1);
 });

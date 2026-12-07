@@ -120,7 +120,7 @@ function resumoDosFreios(unit: Unit, tier: string | null) {
     tetoDoTier: tetoDoTier(tier),
     comAgenda: !!unit.spineToken,
     tetoReaisDia: tetoReaisPorDia(),
-    diasUteis: f.soDiasUteis,
+    diasUteis: f.soDiasUteis && !f.diasDaSemana, // com dias próprios (ex. seg-qui) NÃO é «segunda a sexta»: quem lê olha diasDaSemana
     diasDaSemana: f.diasDaSemana,
   };
 }
