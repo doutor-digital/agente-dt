@@ -13,7 +13,7 @@ export class ErroHttp extends Error {
   }
 }
 
-export interface Cli { id: string; name: string; cpfCnpj: string; email?: string; mobilePhone?: string; notificationDisabled?: boolean; deleted?: boolean }
+export interface Cli { id: string; name: string; cpfCnpj: string; email?: string; mobilePhone?: string; notificationDisabled?: boolean; deleted?: boolean; postalCode?: string; address?: string; addressNumber?: string }
 export interface Pg {
   id: string;
   customer?: string;
@@ -29,12 +29,62 @@ export interface Pg {
   [k: string]: unknown;
 }
 
+/** Nota fiscal (NFS-e) do Asaas falso: os campos da doc oficial (GET /v3/invoices/{id}). */
+export interface Nf {
+  id: string;
+  status: string;
+  customer?: string;
+  payment?: string;
+  installment?: string;
+  value: number;
+  deductions?: number;
+  effectiveDate?: string;
+  serviceDescription?: string;
+  observations?: string;
+  externalReference?: string;
+  municipalServiceId?: string | null;
+  municipalServiceCode?: string | null;
+  municipalServiceName?: string;
+  number?: string | null;
+  pdfUrl?: string | null;
+  xmlUrl?: string | null;
+  statusDescription?: string | null;
+  taxes?: Record<string, unknown>;
+  [k: string]: unknown;
+}
+export interface ServicoMunicipal { id: string; description: string; issTax?: number }
+
 export interface Opc {
   clientes?: Cli[];
   pagamentos?: Pg[];
+  /** notas fiscais que já existem na conta */
+  notas?: Nf[];
+  /** GET /fiscalInfo/ responde 404: a clínica não tem dado fiscal cadastrado */
+  semDadoFiscal?: boolean;
+  /** campos de GET /fiscalInfo/ (mescla com um cadastro padrão: Simples Nacional, certificado enviado) */
+  dadoFiscal?: Record<string, unknown>;
+  /** serviços municipais da prefeitura (padrão: dois, com ISS) */
+  servicos?: ServicoMunicipal[];
+  /** a prefeitura / Portal Nacional não tem lista: o Asaas responde 400 "não está habilitado" */
+  semListaDeServicos?: boolean;
+  /** GET /fiscalInfo/municipalOptions devolve supportsCancellation=false */
+  prefeituraNaoCancela?: boolean;
+  /** a listagem de notas ignora o filtro externalReference (o Asaas devolve notas de outros pedidos) */
+  listaIgnoraReferencia?: boolean;
+  /** POST /invoices CRIA a nota e depois falha (resposta perdida): a nota existe, o conector não viu o id */
+  falhaDepoisDeCriarNota?: Error;
+  /** POST /invoices/{id}/authorize devolve este status (padrão SCHEDULED: quem autoriza é a prefeitura, depois) */
+  statusAoEmitir?: string;
+  /** POST /invoices/{id}/cancel devolve este status (padrão PROCESSING_CANCELLATION) */
+  statusAoCancelar?: string;
+  /** assinaturas que já existem na conta */
+  assinaturas?: Sub[];
   /** falha por método + rota (a primeira que casa) */
   falhas?: Array<{ metodo: string; caminho: RegExp; erro: Error }>;
   falhaNoPagamento?: Error;
+  falhaNaAssinatura?: Error;
+  /** a assinatura nasce sem a 1ª cobrança (o Asaas ainda não gerou) */
+  assinaturaSemCobranca?: boolean;
   falhaNoCliente?: Error;
   semNomeDaConta?: boolean;
   semEscrita?: boolean;
@@ -53,13 +103,23 @@ export interface Opc {
   statusDaTransferencia?: string;
 }
 
+export interface Sub { id: string; customer: string; value: number; cycle: string; nextDueDate: string; billingType: string; description: string; status: string; deleted?: boolean; externalReference?: string }
+
 export interface Chamada { metodo: string; caminho: string; corpo?: Record<string, any> }
 
 export function asaasFalso(o: Opc = {}) {
   const clientes = [...(o.clientes ?? [])];
   const pagamentos: Pg[] = [...(o.pagamentos ?? [])];
+  const notas: Nf[] = [...(o.notas ?? [])];
+  const assinaturas: Sub[] = [...(o.assinaturas ?? [])];
+  const servicos: ServicoMunicipal[] = o.servicos ?? [
+    { id: '3544', description: '4.08 - Terapia ocupacional, fisioterapia e fonoaudiologia', issTax: 2 },
+    { id: '2360', description: '4.01 - Medicina e biomedicina', issTax: 3 },
+  ];
   const chamadas: Chamada[] = [];
   const gets: string[] = [];
+  /** cada leitura com a query que foi (para conferir o nome do filtro que vai ao Asaas) */
+  const consultas: Array<{ caminho: string; query: Record<string, string | number | undefined> }> = [];
   let seq = 0;
   const falhar = (metodo: string, caminho: string) => {
     const f = o.falhas?.find((x) => x.metodo === metodo && x.caminho.test(caminho));
@@ -72,6 +132,7 @@ export function asaasFalso(o: Opc = {}) {
     fonte: {
       async get<T>(caminho: string, query: Record<string, string | number | undefined> = {}): Promise<T> {
         gets.push(caminho);
+        consultas.push({ caminho, query: { ...query } });
         falhar('GET', caminho);
         if (caminho === '/myAccount/commercialInfo') {
           if (o.semNomeDaConta) throw new ErroHttp('Asaas 404', 404);
@@ -88,6 +149,48 @@ export function asaasFalso(o: Opc = {}) {
           const c = clientes.find((x) => x.id === m[1]);
           if (!c) throw new ErroHttp('Asaas 404 em /customers', 404);
           return c as T;
+        }
+        if (caminho === '/fiscalInfo/') {
+          if (o.semDadoFiscal) throw new ErroHttp('Asaas 404 em /fiscalInfo/', 404);
+          return { object: 'customerFiscalInfo', email: 'fiscal@clinica.com.br', municipalInscription: '21779501', simplesNacional: true, cnae: '8630503', specialTaxRegime: '1', serviceListItem: '4.01', username: 'usuario-da-prefeitura', passwordSent: false, accessTokenSent: false, certificateSent: true, serviceProvisionCityDefaultType: 'MY_ACCOUNT_CITY', ...(o.dadoFiscal ?? {}) } as T;
+        }
+        if (caminho === '/fiscalInfo/municipalOptions') return { authenticationType: 'CERTIFICATE', supportsCancellation: !o.prefeituraNaoCancela } as T;
+        if (caminho === '/fiscalInfo/services') {
+          if (o.semListaDeServicos) throw new ErroHttp('Asaas 400 em /fiscalInfo/services: O código de serviços municipais não está habilitado para esta conta.', 400);
+          const filtro = String(query.description ?? '').toLowerCase();
+          const certos = servicos.filter((x) => !filtro || x.description.toLowerCase().includes(filtro));
+          const de = Number(query.offset ?? 0);
+          const lim = Number(query.limit ?? 100);
+          return { data: certos.slice(de, de + lim), hasMore: de + lim < certos.length, totalCount: certos.length } as T;
+        }
+        if (caminho === '/invoices') {
+          const q = query as Record<string, string | undefined>;
+          const certas = notas.filter(
+            (n) =>
+              (!q.payment || n.payment === q.payment) && (!q.installment || n.installment === q.installment) && (!q.customer || n.customer === q.customer) && (!q.status || n.status === q.status) &&
+              (!q.externalReference || o.listaIgnoraReferencia || n.externalReference === q.externalReference) && (!q['effectiveDate[Ge]'] || String(n.effectiveDate) >= q['effectiveDate[Ge]']) &&
+              (!q['effectiveDate[Le]'] || String(n.effectiveDate) <= q['effectiveDate[Le]']),
+          );
+          const de = Number(query.offset ?? 0);
+          const lim = Number(query.limit ?? 10);
+          return { object: 'list', data: certas.slice(de, de + lim), hasMore: de + lim < certas.length, totalCount: certas.length } as T;
+        }
+        const nf = caminho.match(/^\/invoices\/([^/]+)$/);
+        if (nf) {
+          const x = notas.find((y) => y.id === nf[1]);
+          if (!x) throw new ErroHttp('Asaas 404 em /invoices', 404);
+          return x as T;
+        }
+        if (caminho === '/subscriptions') {
+          const xs = assinaturas.filter((x) => !x.deleted && (!query.customer || x.customer === query.customer) && (!query.status || x.status === query.status) && (!query.externalReference || x.externalReference === query.externalReference));
+          return { data: xs, totalCount: xs.length } as T;
+        }
+        const sp = caminho.match(/^\/subscriptions\/([^/]+)(\/payments)?$/);
+        if (sp) {
+          const x = assinaturas.find((y) => y.id === sp[1]);
+          if (!x) throw new ErroHttp('Asaas 404 em /subscriptions', 404);
+          if (sp[2]) return { data: pagamentos.filter((p) => (p as Pg & { subscription?: string }).subscription === x.id) } as T;
+          return x as T;
         }
         if (caminho === '/payments') return { data: pagamentos.filter((p) => p.externalReference === query.externalReference) } as T;
         if (/^\/payments\/[^/]+\/refunds$/.test(caminho)) {
@@ -176,13 +279,67 @@ export function asaasFalso(o: Opc = {}) {
                   return p as T;
                 }
               }
+              if (metodo === 'POST' && caminho === '/invoices') {
+                const n: Nf = {
+                  id: `inv_00000${++seq}9999`,
+                  status: 'SCHEDULED',
+                  value: corpo!.value as number,
+                  deductions: corpo!.deductions as number,
+                  effectiveDate: String(corpo!.effectiveDate),
+                  serviceDescription: String(corpo!.serviceDescription),
+                  observations: String(corpo!.observations ?? ''),
+                  municipalServiceId: (corpo!.municipalServiceId as string | undefined) ?? null,
+                  municipalServiceCode: (corpo!.municipalServiceCode as string | undefined) ?? null,
+                  municipalServiceName: String(corpo!.municipalServiceName ?? ''),
+                  taxes: corpo!.taxes as Record<string, unknown>,
+                  ...(corpo!.payment ? { payment: String(corpo!.payment), customer: pagamentos.find((p) => p.id === corpo!.payment)?.customer } : {}),
+                  ...(corpo!.customer ? { customer: String(corpo!.customer) } : {}),
+                  ...(corpo!.installment ? { installment: String(corpo!.installment) } : {}),
+                  ...(corpo!.externalReference ? { externalReference: String(corpo!.externalReference) } : {}),
+                };
+                notas.push(n);
+                if (o.falhaDepoisDeCriarNota) throw o.falhaDepoisDeCriarNota;
+                return n as T;
+              }
+              const nfe = caminho.match(/^\/invoices\/([^/]+)\/(authorize|cancel)$/);
+              if (metodo === 'POST' && nfe) {
+                const n = notas.find((x) => x.id === nfe[1]);
+                if (!n) throw new ErroHttp('Asaas 404 em /invoices', 404);
+                n.status = nfe[2] === 'authorize' ? (o.statusAoEmitir ?? 'SCHEDULED') : (o.statusAoCancelar ?? 'PROCESSING_CANCELLATION');
+                return n as T;
+              }
+              if (metodo === 'POST' && caminho === '/subscriptions') {
+                if (o.falhaNaAssinatura) throw o.falhaNaAssinatura;
+                const x: Sub = { id: `sub_${++seq}abcdef`, customer: String(corpo!.customer), value: corpo!.value as number, cycle: String(corpo!.cycle), nextDueDate: String(corpo!.nextDueDate), billingType: String(corpo!.billingType), description: String(corpo!.description), status: 'ACTIVE', ...(corpo!.externalReference ? { externalReference: String(corpo!.externalReference) } : {}) };
+                assinaturas.push(x);
+                if (!o.assinaturaSemCobranca) {
+                  pagamentos.push({ id: `pay_${++seq}0000000002`, status: 'PENDING', customer: x.customer, value: x.value, dueDate: x.nextDueDate, description: x.description, billingType: x.billingType, subscription: x.id, invoiceUrl: 'https://www.asaas.com/i/sub123' } as Pg);
+                }
+                return x as T;
+              }
+              const su = caminho.match(/^\/subscriptions\/([^/]+)$/);
+              if (su) {
+                const x = assinaturas.find((y) => y.id === su[1])!;
+                if (metodo === 'PUT') {
+                  if (corpo!.value !== undefined) x.value = corpo!.value as number;
+                  if (corpo!.nextDueDate) x.nextDueDate = String(corpo!.nextDueDate);
+                  if (corpo!.description) x.description = String(corpo!.description);
+                  if (corpo!.billingType) x.billingType = String(corpo!.billingType);
+                  if (corpo!.cycle) x.cycle = String(corpo!.cycle);
+                  return x as T;
+                }
+                if (metodo === 'DELETE') {
+                  x.deleted = true;
+                  return { deleted: true, id: x.id } as T;
+                }
+              }
               if (metodo === 'POST' && caminho === '/transfers') return { id: `tra_${++seq}`, status: o.statusDaTransferencia ?? 'PENDING', value: corpo!.value } as T;
               throw new Error(`escrita não simulada: ${metodo} ${caminho}`);
             },
           },
         }),
   };
-  return { conta, clientes, pagamentos, chamadas, gets, posts: () => chamadas.filter((c) => c.metodo !== 'GET') };
+  return { conta, clientes, pagamentos, notas, assinaturas, chamadas, gets, consultas, posts: () => chamadas.filter((c) => c.metodo !== 'GET') };
 }
 
 export const AGORA = Date.parse('2026-10-28T15:00:00-03:00');
@@ -278,6 +435,7 @@ export function montar(o: Opc = {}, op: Parameters<typeof criarEscritaAsaas>[0] 
   const esc = criarEscritaAsaas({
     agora: () => relogio.t,
     unidades: () => new Set(['doutor-hernia-serra']),
+    unidadesNotas: () => new Set(['doutor-hernia-serra']),
     tetoEspecifico: () => ({ operacao: Infinity, dia: Infinity }),
     porteiro: porteiroEmMemoria(banco, agoraDe, (evento, args) => intencoes.push({ evento, args: { ...args, chamadasAteAgora: f.posts().length } })),
     alertar: async (t) => {

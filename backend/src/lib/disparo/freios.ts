@@ -3,7 +3,9 @@
  *
  * Por que cada um existe:
  *  - janela de horário: nada de madrugada nem domingo/feriado — mensagem de marketing às 3h é bloqueio e denúncia;
- *  - teto por hora e por dia, POR UNIDADE: cada unidade tem o seu número e o seu tier na Meta (limite de 24 h).
+ *  - teto por hora e por dia, POR UNIDADE: cada unidade tem o seu número e o seu tier na Meta (limite de 24 h). Os tetos e a janela têm o global
+ *    (`DISPARO_TETO_DIA`, `DISPARO_TETO_HORA`, `DISPARO_JANELA_INICIO/FIM`) e podem ter o seu por unidade (`DISPARO_TETO_DIA_POR_UNIDADE`,
+ *    `DISPARO_TETO_HORA_POR_UNIDADE`, `DISPARO_JANELA_POR_UNIDADE`, ver `freiosDaUnidade`).
  *    O teto NÃO é compartilhado entre unidades: um número que estoura não pode calar as outras oito;
  *  - parada por SAIR: a regra que o João já usava no Outubro Rosa — "mais de 3 SAIR? parar a unidade";
  *  - parada por falhas seguidas: token vencido ou número bloqueado faria o robô queimar a lista inteira como "falhou";
@@ -74,6 +76,91 @@ export function freiosDoAmbiente(env: NodeJS.ProcessEnv = process.env): Freios {
   };
 }
 
+/**
+ * Três números têm versão POR UNIDADE, todos no mesmo formato `slug=valor`, unidades separadas por `/` (`;` e quebra de linha também valem).
+ * A `/` existe porque o deploy faz `set -a; . ./.env` e o `;` quebraria o .env (mesmo padrão de `DISPARO_LISTA_DE_TESTE`).
+ * Entrada ilegível é IGNORADA com aviso e a unidade cai no global — nunca vira "sem teto" nem "sem janela". Slug repetido: vale o primeiro valor legível.
+ *  - `DISPARO_TETO_DIA_POR_UNIDADE`   `slug=N`   teto de 24 h, N de 1 a 10000;
+ *  - `DISPARO_TETO_HORA_POR_UNIDADE`  `slug=N`   teto por hora, N de 1 a 1000;
+ *  - `DISPARO_JANELA_POR_UNIDADE`     `slug=I-F` janela de envio no horário LOCAL da unidade (I inclusive, F exclusive), horas de 0 a 24 e F maior que I.
+ *    Ex.: `doutor-hernia-rioverde=8-9` manda só entre 8h00 e 8h59. Dias úteis (`DISPARO_SO_DIAS_UTEIS`) continua global.
+ *  Atenção: o teto de 24 h é MÓVEL (as últimas 24 h, não o dia civil). Com janela de 1 h e teto de 24 h igual ao da hora, o que saiu ontem às 8h50
+ *  ainda conta às 8h00 de hoje e só libera aos poucos: um dia atrasado encolhe o seguinte. O teto por hora sozinho já garante no máximo N por dia numa janela de 1 h.
+ */
+export const VARIAVEL_TETO_POR_UNIDADE = 'DISPARO_TETO_DIA_POR_UNIDADE';
+export const VARIAVEL_TETO_HORA_POR_UNIDADE = 'DISPARO_TETO_HORA_POR_UNIDADE';
+export const VARIAVEL_JANELA_POR_UNIDADE = 'DISPARO_JANELA_POR_UNIDADE';
+
+function inteiroPorUnidade(min: number, max: number): (valor: string) => number | null {
+  return (valor) => {
+    const n = /^\d+$/.test(valor) ? Number(valor) : NaN;
+    return Number.isInteger(n) && n >= min && n <= max ? n : null;
+  };
+}
+
+function janelaPorUnidade(valor: string): { inicio: number; fim: number } | null {
+  const m = /^(\d{1,2})\s*-\s*(\d{1,2})$/.exec(valor);
+  if (!m) return null;
+  const inicio = Number(m[1]);
+  const fim = Number(m[2]);
+  return inicio >= 0 && fim <= 24 && fim > inicio ? { inicio, fim } : null;
+}
+
+function lerPorUnidade<T>(env: NodeJS.ProcessEnv, variavel: string, formato: string, ler: (valor: string) => T | null): { valores: Map<string, T>; avisos: string[] } {
+  const valores = new Map<string, T>();
+  const textos = new Map<string, string>();
+  const avisos: string[] = [];
+  for (const bruta of (env[variavel] ?? '').split(/[;\n/]/)) {
+    const entrada = bruta.trim();
+    if (!entrada) continue;
+    const i = entrada.indexOf('=');
+    const slug = (i < 0 ? '' : entrada.slice(0, i)).trim().toLowerCase();
+    const valor = (i < 0 ? '' : entrada.slice(i + 1)).trim();
+    const lido = /^[a-z0-9][a-z0-9._-]*$/.test(slug) ? ler(valor) : null;
+    if (lido === null) {
+      avisos.push(`${variavel}: a entrada "${entrada.slice(0, 40)}" não vale (o formato é ${formato}, unidades separadas por /): a unidade fica no valor global`);
+      continue;
+    }
+    if (valores.has(slug)) {
+      avisos.push(`${variavel}: "${slug}" aparece mais de uma vez: vale o primeiro (${textos.get(slug)})`);
+      continue;
+    }
+    valores.set(slug, lido);
+    textos.set(slug, valor);
+  }
+  return { valores, avisos };
+}
+
+const lerTetosPorUnidade = (env: NodeJS.ProcessEnv) => lerPorUnidade(env, VARIAVEL_TETO_POR_UNIDADE, 'slug=N, com N de 1 a 10000', inteiroPorUnidade(1, 10_000));
+const lerTetosPorHoraPorUnidade = (env: NodeJS.ProcessEnv) => lerPorUnidade(env, VARIAVEL_TETO_HORA_POR_UNIDADE, 'slug=N, com N de 1 a 1000', inteiroPorUnidade(1, 1_000));
+const lerJanelasPorUnidade = (env: NodeJS.ProcessEnv) => lerPorUnidade(env, VARIAVEL_JANELA_POR_UNIDADE, 'slug=início-fim, horas de 0 a 24 e fim maior que início, ex. rio-verde=8-9', janelaPorUnidade);
+
+/** Os slugs que as três variáveis POR UNIDADE citam (entradas legíveis): o worker confere no boot se cada um existe, porque slug com erro de digitação cai em silêncio no global. */
+export function slugsComFreioProprio(env: NodeJS.ProcessEnv = process.env): string[] {
+  return [...new Set([...lerTetosPorUnidade(env).valores.keys(), ...lerTetosPorHoraPorUnidade(env).valores.keys(), ...lerJanelasPorUnidade(env).valores.keys()])];
+}
+
+/** O teto de 24 h que vale para ESTA unidade: o dela em `DISPARO_TETO_DIA_POR_UNIDADE`, ou o global (`DISPARO_TETO_DIA`, padrão 100). */
+export function tetoPorDiaDaUnidade(slug: string, env: NodeJS.ProcessEnv = process.env): number {
+  return lerTetosPorUnidade(env).valores.get(slug.trim().toLowerCase()) ?? freiosDoAmbiente(env).tetoPorDia;
+}
+
+/**
+ * Os freios de UMA unidade: os do ambiente com o que a unidade sobrescreve (teto de 24 h, teto por hora e janela de horário).
+ * Toda decisão ou tela de uma unidade passa por aqui, não por `freiosDoAmbiente()`. Unidade sem entrada fica nos valores globais.
+ */
+export function freiosDaUnidade(slug: string, env: NodeJS.ProcessEnv = process.env): Freios {
+  const chave = slug.trim().toLowerCase();
+  const base = freiosDoAmbiente(env);
+  const janela = lerJanelasPorUnidade(env).valores.get(chave);
+  return {
+    ...base,
+    tetoPorDia: lerTetosPorUnidade(env).valores.get(chave) ?? base.tetoPorDia,
+    tetoPorHora: lerTetosPorHoraPorUnidade(env).valores.get(chave) ?? base.tetoPorHora,
+    ...(janela ? { janelaInicio: janela.inicio, janelaFim: janela.fim } : {}),
+  };
+}
+
 function horaLocal(agora: Date, tz: string): number {
   const min = (agora.getUTCHours() * 60 + agora.getUTCMinutes() + offsetMinutosNoFuso(agora, tz) + 1440) % 1440;
   return Math.floor(min / 60);
@@ -119,5 +206,6 @@ export function avisosDoAmbiente(env: NodeJS.ProcessEnv = process.env): string[]
     const bruto = env[chave];
     if (bruto !== undefined && bruto.trim() !== '' && Number(bruto) !== valor) avisos.push(`${chave}="${bruto}" não vale: ficou ${valor}`);
   }
+  avisos.push(...lerTetosPorUnidade(env).avisos, ...lerTetosPorHoraPorUnidade(env).avisos, ...lerJanelasPorUnidade(env).avisos);
   return avisos;
 }

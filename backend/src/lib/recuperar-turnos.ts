@@ -262,6 +262,8 @@ const PASSOS_ANTES_DO_MODELO: readonly RegExp[] = [
   /^Áudio (\d+\/\d+ )?transcrito/,
   /^(Imagem|Arquivo) (\d+\/\d+ )?lido/,
   /^♻ Retomado/,
+  // o tempo de preparo (webhook.controller.ts), gravado logo antes de chamar o grafo: não prova que o modelo rodou
+  /^⏱ Preparo do turno/,
 ];
 
 export function turnoJaAvancou(passos: readonly PassoGravado[]): boolean {

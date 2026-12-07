@@ -276,6 +276,8 @@ model Unit {
    * Nasceu do sábado: todas as unidades atendem, com horário menor que o da semana.
    */
   spineDayHours    Json?   @map("spine_day_hours")
+  /// O kit de unidade gravou UMA vez os aprendizados que o dono pediu no formulário (assistente). Depois disso o kit nunca regrava: a clínica os administra em /aprendizados (edita, apaga, desliga).
+  kitAprendizadosEm DateTime? @map("kit_aprendizados_em")
   /// Profissional da franquia por turno: [{ "inicio": "08:00", "fim": "13:30", "idStaff": 536, "nome": "Dra. Juliana Santos" }, …].
   /// Sem isto o createSchedule vai sem idStaff e a franquia põe a primeira profissional da lista (em Taubaté, a
   /// dona — que não atende). Horário fora de qualquer turno também vai sem idStaff.
@@ -305,6 +307,12 @@ model Unit {
   /// spineBookingRequiresPayment (taxa obrigatória é pagamento antecipado): se as duas estiverem ligadas, a taxa vence e
   /// esta flag é ignorada (ver agent/pagamento-da-unidade.ts).
   acceptsAdvancePayment       Boolean   @default(true) @map("accepts_advance_payment")
+  /// SINAL por Pix (Sofia 2.0, 10/11/2026): centavos do sinal que garante a vaga ("5000" = R$ 50). Nulo = a unidade segue
+  /// como sempre (antecipado pela chave fixa `pixKey` ou no dia). Com valor: a consulta é "R$ 350 no dia" ou "R$ 250
+  /// garantindo com sinal" (R$ 50 agora por um Pix GERADO pela Sofia no Asaas da unidade + R$ 200 no dia). Ver
+  /// agent/pagamento-da-unidade.ts (`unidadeComSinal`) e lib/sinal-pix.ts. Incompatível com taxa de reserva e com
+  /// acceptsAdvancePayment=false (aí a flag é ignorada).
+  sinalPixCentavos            Int?      @map("sinal_pix_centavos")
   /// Origem que a Sofia grava na franquia ao cadastrar/converter o paciente para agendar
   /// ("IA SOFIA" = 10002 nas 10 unidades, criada pela franquia em 05/09/2026). Nulo = usa a
   /// origem do lead. A API não tem rota de atualização, então só vale na criação.
@@ -322,6 +330,9 @@ model Unit {
   pausaMotivo                 String?   @map("pausa_motivo")
   pausaPor                    String?   @map("pausa_por")
   pausaCodigo                 String?   @map("pausa_codigo")
+  /// Ponte "Sofia atende todos" (12/11/2026): até este instante a Sofia responde fora do horário da IA, para todos os
+  /// pacientes (só a trava de horário cai; pausa da unidade, etapa e pausa do cartão continuam). Quem ligou vai no log.
+  iaTodosAte                  DateTime? @map("ia_todos_ate")
 
   /// Cartão de chegada após o agendamento: link do mapa e foto da fachada (Drive do Kommo).
   clinicMapUrl            String? @map("clinic_map_url")
@@ -357,6 +368,10 @@ model Unit {
   changeLog         UnitChangeLog[]
   lessons           UnitLesson[]
   automacoes        UnitAutomacao[]
+  /// Configuração do CRM (Chatwoot) desta unidade — ver `UnitChatwoot`.
+  chatwoot          UnitChatwoot?
+  /// A conta de anúncios (Meta) que a gestão escolheu pela tela «Métricas» — ver `UnitMetaAdsConta`.
+  metaAdsConta      UnitMetaAdsConta?
   franquiaTelefones FranquiaTelefone[]
   franquiaIndiceStatus FranquiaIndiceStatus?
   passosWidget      WidgetPasso[]
@@ -367,6 +382,7 @@ model Unit {
   /// Conexão com o Bling (ERP) — só a unidade que vende pelo Bling tem (HM Tecnologia). Ver `BlingConexao`.
   blingConexao      BlingConexao?
   chavesDeIntegracao ChaveDeIntegracao[]
+  sinaisPix          SinalPix[]
   disparoOndas      DisparoOnda[]
 
   // Prompt e configuração do agente, vivem aqui pra cada unidade ter o seu.
@@ -390,6 +406,9 @@ model Unit {
   personaCompanyName      String? @map("persona_company_name")
   personaTone             String? @map("persona_tone") // "casual" | "formal" | "friendly"
   personaGreeting         String? @map("persona_greeting")
+  // Nome da IA nesta unidade (ex: "Aline"). NULL = o nome da categoria (Saúde → Sofia). Vale acima do
+  // nome fixo do bloco da rede Doutor Hérnia: é a única exceção por unidade que esse bloco aceita.
+  personaAgentName        String? @map("persona_agent_name")
   // Tamanho desejado da resposta — "curta" (1 frase) | "normal" (1-3 frases) | "detalhada" (parágrafo)
   personaResponseLength   String  @default("normal") @map("persona_response_length")
   // Idioma principal — usado pra forçar respostas em outro idioma quando necessário.
@@ -466,6 +485,15 @@ model Unit {
    * não está em businessHoursDays continua fechado, esteja aqui ou não.
    */
   businessHoursByDay    Json?    @map("business_hours_by_day")
+  /**
+   * Expediente da clínica — quando a EQUIPE atende; a IA atende todo o resto (noite, fim de
+   * semana e feriado nacional, emendados). Precisão de minuto:
+   * `{"mon":{"start":"06:30","end":"18:00"},...,"fri":{...}}`; dia ausente = sem expediente.
+   * Nulo (a maioria das unidades) = vale a janela de businessHoursStart/End/ByDay, como sempre.
+   * Com expediente válido, ele manda e businessHoursStart/End/Days/ByDay deixam de ser lidos
+   * (só businessHoursEnabled e o fuso continuam valendo). Ver lib/expediente.ts.
+   */
+  businessHoursExpediente Json?  @map("business_hours_expediente")
 
   // FOLLOW-UP — instruções pra IA mencionar follow-up (real scheduling fica pra depois).
   followUpEnabled    Boolean @default(false) @map("follow_up_enabled")
@@ -534,6 +562,8 @@ model Unit {
   whatsappLigPacientes  WhatsappLigacaoPaciente[]
 
   @@map("units")
+
+  extensaoTokens ExtensaoToken[]
 }
 
 // ============================================================================
@@ -993,6 +1023,7 @@ model ExecutionStep {
 
   @@unique([traceId, sequence])
   @@index([traceId])
+  @@index([createdAt])
   @@map("execution_steps")
 }
 
@@ -1165,6 +1196,12 @@ model Conversation {
    */
   handoffAt     DateTime? @map("handoff_at")
   reactivations Int       @default(0) @map("reactivations")
+
+  /**
+   * Ponte "Passar para a Sofia" (12/11/2026): a atendente passou a conversa para a Sofia pelo WhatsApp Web. Até este
+   * instante a Sofia responde este lead mesmo fora do horário da IA da unidade (a trava de horário pula só este lead).
+   */
+  liberadaAte DateTime? @map("liberada_ate")
 
   /**
    * SLA de resposta humana. `slaAlertAt` marca que já avisamos os SDRs de que o
@@ -1394,6 +1431,38 @@ model WhatsappCostDaily {
   @@index([unitId, date(sort: Desc)])
   @@index([date(sort: Desc)])
   @@map("whatsapp_cost_daily")
+}
+
+/// Custo ESTIMADO do WhatsApp de uma clínica cujo número está na Kapso (a WABA da Kapso não deixa ler `pricing_analytics`): mensagens COBRÁVEIS do dia por categoria
+/// (da Kapso: `kapso.statuses[].pricing.billable`) × a tarifa pública da Meta para o Brasil na data (`lib/whatsapp-tarifas.ts`). Uma linha por unidade, dia (UTC) e categoria,
+/// regravada inteira a cada sync (a janela é relida: nunca soma duas vezes). Tabela à parte de `whatsapp_cost_daily` de propósito: são fontes diferentes e nunca se misturam.
+model WhatsappCostKapsoDaily {
+  id         String   @id @default(cuid())
+  unitId     String   @map("unit_id")
+  date       DateTime @db.Date
+  /// marketing | utility | authentication | service | …
+  category   String
+  /// mensagens cobráveis (uma por id de mensagem)
+  volume     Int      @default(0)
+  /// a tarifa aplicada (USD por mensagem); null = a categoria não tinha tarifa na data (o custo fica null, nunca inventado)
+  tarifaUsd  Decimal? @map("tarifa_usd") @db.Decimal(10, 6)
+  costUsd    Decimal? @map("cost_usd") @db.Decimal(12, 6)
+  syncedAt   DateTime @default(now()) @map("synced_at")
+
+  @@unique([unitId, date, category], map: "whatsapp_cost_kapso_daily_uniq")
+  @@index([unitId, date(sort: Desc)])
+  @@map("whatsapp_cost_kapso_daily")
+}
+
+/// A marca de sync do custo pela Kapso, por unidade: `desde` = o 1º dia coberto, `ate` = o último dia COMPLETO já sincronizado (a próxima passada recomeça dele, relendo a véspera
+/// porque os status chegam com atraso), `sincronizadoEm` = a última passada que andou (mesmo sem nenhuma mensagem cobrável: é o que diz se a fonte está viva).
+model WhatsappCostKapsoSync {
+  unitId         String   @id @map("unit_id")
+  desde          DateTime @db.Date
+  ate            DateTime @db.Date
+  sincronizadoEm DateTime @default(now()) @map("sincronizado_em")
+
+  @@map("whatsapp_cost_kapso_sync")
 }
 
 // ===========================================================================
@@ -1906,6 +1975,63 @@ model UnitCrmCompartilhado {
   @@map("unit_crm_compartilhado")
 }
 
+/// CONFIGURAÇÃO DO CRM (CHATWOOT) POR UNIDADE (kit de unidade nova, 14/11/2026). Antes, caixa→unidade, gerente, usuário do
+/// celular, prefixo dos modelos e os textos com endereço/mapa estavam escritos no código só para Parauapebas. Agora cada
+/// unidade tem a sua linha aqui, lida no boot e revalidada (`lib/chatwoot-unidades.ts`); o código de Parauapebas continua
+/// como semente de segurança (sem linha aqui, a unidade se comporta como sempre se comportou).
+/// SEGREDO NUNCA MORA AQUI: o token da Meta e o dataset ficam no ambiente (`META_ADS_TOKEN_<SUFIXO>`,
+/// `META_DATASET_ID_<SUFIXO>`); aqui só o SUFIXO (o nome da variável).
+model UnitChatwoot {
+  unitId String @id @map("unit_id")
+  /// Prefixo dos modelos do WhatsApp desta unidade na Meta ("parau_"). Os modelos têm o nome base da régua
+  /// (`<prefixo>consulta_lembrete_vespera`).
+  prefixoModelos String @map("prefixo_modelos")
+  /// Usuário do Chatwoot "📱 Celular da unidade" (autor das mensagens que a equipe manda pelo aparelho).
+  usuarioCelularId Int? @map("usuario_celular_id")
+  /// Agente gerente (lead quente parado vai para ela).
+  gerenteId Int? @map("gerente_id")
+  /// Meta de agendamentos por dia (tela Hoje).
+  metaAgendamentosDia Int? @map("meta_agendamentos_dia")
+  /// phone_number_id do número oficial no Kapso (tradutor de mídia e resgate de referral).
+  kapsoPhoneNumberId String? @map("kapso_phone_number_id")
+  /// WABA da caixa oficial (conversões CAPI).
+  wabaId String? @map("waba_id")
+  /// Sufixo das variáveis de ambiente da Meta desta unidade ("PARAUAPEBAS" → META_ADS_TOKEN_PARAUAPEBAS).
+  envSufixo String @map("env_sufixo")
+  /// Conta do Chatwoot desta unidade (1 conta por clínica vendida). Null = a conta do ambiente (CHATWOOT_CONTA_ID): é o caso de Parauapebas.
+  contaId Int? @map("conta_id")
+  /// Subdomínio do CRM da clínica (<subdominio>.doutordigitalconsultoria.com): a origem do Chatwoot dela, aceita pelas telas que entram por iframe. Null = só a origem principal.
+  subdominio String? @map("subdominio")
+  /// Etapas do CRM desta conta com o nome que ela usa (igual ao da Kommo): { comercial: [{papel, nome}], tratamento: [{papel, nome}] }, na ordem do quadro. Null = o molde da rede (Parauapebas). Ver lib/chatwoot-etapas.ts.
+  etapas Json? @map("etapas")
+  /// Dados que entram NO TEXTO dos modelos: { nome, cidade, endereco, mapa, telefone?, valorConsulta?, valorComSinal? }.
+  dadosModelos Json @map("dados_modelos")
+  atualizadoPor String?  @map("atualizado_por")
+  criadoEm      DateTime @default(now()) @map("criado_em")
+  atualizadoEm  DateTime @updatedAt @map("atualizado_em")
+
+  unit   Unit                @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  caixas UnitChatwootCaixa[]
+
+  @@map("unit_chatwoot")
+}
+
+/// Uma caixa (inbox) do Chatwoot de uma unidade. O id da caixa é único na conta do Chatwoot: duas unidades nunca dividem caixa.
+/// tipo: "cloud" (WhatsApp oficial via Kapso: fora da janela de 24 h só vai modelo aprovado) | "evolution" (API não oficial,
+/// sem janela) | "historico" (só arquivo: fora da régua, do funil e do Hoje).
+model UnitChatwootCaixa {
+  caixaId            Int     @id @map("caixa_id")
+  unitId             String  @map("unit_id")
+  tipo               String
+  /// Instância do Evolution que alimenta esta caixa (só tipo "evolution").
+  instanciaEvolution String? @map("instancia_evolution")
+
+  config UnitChatwoot @relation(fields: [unitId], references: [unitId], onDelete: Cascade)
+
+  @@index([unitId])
+  @@map("unit_chatwoot_caixa")
+}
+
 model UnitAutomacao {
   id     String @id @default(cuid())
   unitId String @map("unit_id")
@@ -2311,6 +2437,17 @@ model DisparoOnda {
   retomadaPor  String?   @map("retomada_por")
   retomadaEm   DateTime? @map("retomada_em")
   criadaPor    String?   @map("criada_por")
+  /// de onde a lista veio: 'kommo' (etiqueta do Kommo, sempre foi assim) | 'chatwoot' (filtro da tela «Disparos» do CRM)
+  origem       String    @default("kommo")
+  /// só origem 'chatwoot': a conta do Chatwoot, a caixa (WhatsApp oficial) e o filtro que formou a lista (auditoria)
+  /// origem 'chatwoot': o máximo de pessoas que o disparo pode ter (a lista é CORTADA nele na montagem; a aprovação o confere) e a categoria do modelo na Meta (marketing, utilidade…) para o custo estimado
+  maximoPessoas Int?     @map("maximo_pessoas")
+  categoriaModelo String? @map("categoria_modelo")
+  /// true = o CRM não informou a categoria do modelo e ela foi ASSUMIDA como marketing (a mais cara): a tela pede confirmação e a conferência não a compara com o CRM
+  categoriaAssumida Boolean @default(false) @map("categoria_assumida")
+  contaChatwoot Int?     @map("conta_chatwoot")
+  caixaChatwoot Int?     @map("caixa_chatwoot")
+  filtro       Json?
   criadoEm     DateTime  @default(now()) @map("criado_em")
   atualizadoEm DateTime  @updatedAt @map("atualizado_em")
 
@@ -2320,6 +2457,7 @@ model DisparoOnda {
 
   @@index([estado, unitId])
   @@index([campanhaId, unitId])
+  @@index([origem, estado])
   @@map("disparo_ondas")
 }
 
@@ -2349,6 +2487,9 @@ model DisparoDestinatario {
   /// nome inteiro do contato no Kommo: só para reconferir a franquia na hora do envio (o título do cartão não serve)
   nomeCompleto String?   @map("nome_completo")
   kommoLeadId  Int?      @map("kommo_lead_id")
+  /// origem 'chatwoot': a conversa e o contato no Chatwoot (o id da conversa é POR CONTA; a conta está na onda)
+  conversaChatwoot Int?  @map("conversa_chatwoot")
+  contatoChatwoot  Int?  @map("contato_chatwoot")
   /// pendente | enviando | enviado | falhou | saiu | descartado
   estado       String    @default("pendente")
   /// por que falhou / saiu / foi descartado na hora do envio
@@ -2358,6 +2499,14 @@ model DisparoDestinatario {
   /// modo seco: quando a decisão "receberia" foi gravada. Não é envio.
   simuladoEm   DateTime? @map("simulado_em")
   enviadoEm    DateTime? @map("enviado_em")
+  /// origem 'chatwoot' (gravados pela varredura depois do envio; a hora é a em que a varredura VIU, não a da Meta): entregue, lida,
+  /// e a 1ª mensagem do paciente em até 72 h depois do envio
+  entregueEm   DateTime? @map("entregue_em")
+  lidaEm       DateTime? @map("lida_em")
+  respondeuEm  DateTime? @map("respondeu_em")
+  /// origem 'chatwoot': quando o resultado do envio ficou DEFINITIVO (falhou — na hora ou pela varredura — ou o CRM marcou entregue/lida). É por ela que o freio de falhas
+  /// seguidas ordena: envio ainda não conferido pela varredura não conta nem como sucesso nem como falha.
+  decididoEm   DateTime? @map("decidido_em")
   criadoEm     DateTime  @default(now()) @map("criado_em")
   atualizadoEm DateTime  @updatedAt @map("atualizado_em")
 
@@ -2366,8 +2515,23 @@ model DisparoDestinatario {
   @@unique([campanhaId, unitId, chave], map: "disparo_destinatarios_pessoa_key")
   @@index([ondaId, estado])
   @@index([unitId, estado, enviadoEm])
+  @@index([unitId, decididoEm])
   @@index([wamid])
   @@map("disparo_destinatarios")
+}
+
+/// Ajuste da tela «Disparos» do CRM por unidade (origem 'chatwoot' do motor de disparo). Sem linha = tudo de fábrica:
+/// só administrador da Doutor Digital aprova, e o teto vem só dos freios do motor.
+model ChatwootDisparoAjuste {
+  unitId        String   @id @map("unit_id")
+  /// a administradora/gerente da clínica (papel «administrator» na conta dela) também pode aprovar. Desligado por padrão.
+  gerenteAprova Boolean  @default(false) @map("gerente_aprova")
+  /// o teto de envio do número na Meta ("TIER_250"), informado pela Doutor Digital: o teto por 24 h do motor nunca passa dele
+  tierDoNumero  String?  @map("tier_do_numero")
+  atualizadoPor String?  @map("atualizado_por")
+  atualizadoEm  DateTime @updatedAt @map("atualizado_em")
+
+  @@map("chatwoot_disparo_ajustes")
 }
 
 /// Chave de API de um serviço de terceiros por unidade (Asaas, ClickSign), CIFRADA (lib/integracoes/cofre.ts).
@@ -2392,6 +2556,47 @@ model ChaveDeIntegracao {
 
   @@unique([unitId, provedor])
   @@map("chaves_de_integracao")
+}
+
+/// Link de pagamento do SINAL da consulta (Sofia 2.0): um por lead e unidade, criado pela ferramenta `gerar_sinal_pix` no
+/// Asaas DA unidade (POST /paymentLinks, lib/sinal-pix.ts). `status`: pendente | pago | expirado. A baixa não usa webhook
+/// (os do Asaas apontam para outro sistema): o worker lib/sinal-pix-worker.ts lê /payments e casa por `linkId`.
+model SinalPix {
+  id            String    @id @default(cuid())
+  unitId        String    @map("unit_id")
+  /// a CLÍNICA dona do cartão e da conta Asaas (`unidadeDona`): comercial e Resgate dividem o mesmo cartão, então o sinal é da clínica, não da unidade
+  clinica       String
+  /// id numérico do cartão no Kommo
+  leadId        String    @map("lead_id")
+  /// id do link no Asaas (o `paymentLink` que vem em cada cobrança paga por ele)
+  linkId        String    @map("link_id")
+  url           String
+  valorCentavos Int       @map("valor_centavos")
+  /// "AAAA-MM-DD": último dia em que o link aceita pagamento
+  venceEm       String    @map("vence_em")
+  /// "AAAA-MM-DDTHH:mm" no relógio da unidade: a consulta que este sinal garante (acompanha a remarcação). Passou = consulta nova pede sinal novo
+  consultaEm    String    @map("consulta_em")
+  /// criando (reserva enquanto o Asaas responde) | pendente | pago | expirado
+  status        String    @default("pendente")
+  /// pay_… da cobrança que quitou o link
+  paymentId     String?   @map("payment_id")
+  criadoEm      DateTime  @default(now()) @map("criado_em")
+  pagoEm        DateTime? @map("pago_em")
+  /// quando o worker já avisou a equipe (nota no cartão) do desfecho: pago ou expirado
+  avisadoEm     DateTime? @map("avisado_em")
+  /// por onde o sinal é cobrado: asaas (o Pix de sempre) | infinitepay (link da InfinitePay; `linkId` = order_nsu em `infinitepay_links`, baixa pelo aviso assinado dela)
+  via           String    @default("asaas")
+  /// a confirmação do sinal ao paciente (lib/sinal-confirmacao-paciente.ts): reservada UMA vez por sinal (UPDATE condicionado a nulo) ANTES de qualquer envio, para webhook, varredura e retry não mandarem duas
+  confirmacaoEm DateTime? @map("confirmacao_em")
+  /// o desfecho: enviada | fora-da-janela | pausada | sem-rota | erro (a nota no cartão diz o porquê quando não foi enviada)
+  confirmacao   String?
+
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@unique([unitId, linkId])
+  @@index([clinica, leadId, status])
+  @@index([status, criadoEm])
+  @@map("sinais_pix")
 }
 
 /// Cache curto da busca de horários da agenda (`consultar_horarios`), por unidade + dia — ver src/lib/cache-agenda.ts.
@@ -2516,4 +2721,1017 @@ model FranquiaIndiceStatus {
   unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
 
   @@map("franquia_indice_status")
+}
+
+/// Menu de suporte no WhatsApp (`SUPORTE_MENU`, `suporte-menu.ts`): uma linha por conversa, com o passo em que ela está.
+/// `jid` é o número de WhatsApp da pessoa da equipe (dado pessoal: só o João lê, pelo cartão do Telegram).
+model SuporteConversa {
+  id           String    @id @default(cuid())
+  jid          String    @unique
+  /// inicio | equipe | identificacao | confirma-unidade | categoria | detalhes | aberta | encerrada
+  passo        String
+  tentativas   Int       @default(0)
+  nome         String?
+  unidadeSlug  String?   @map("unidade_slug")
+  unidadeNome  String?   @map("unidade_nome")
+  /// grupo (número visto no grupo de Marketing da unidade) | texto (a pessoa disse) | nenhuma
+  verificacao  String    @default("nenhuma")
+  categoria    Int?
+  protocolo    Int?
+  avisouEm     DateTime? @map("avisou_em")
+  /// trava otimista: duas mensagens juntas não avançam o mesmo passo duas vezes
+  versao       Int       @default(1)
+  criadoEm     DateTime  @default(now()) @map("criado_em")
+  atualizadoEm DateTime  @map("atualizado_em")
+
+  @@map("suporte_conversas")
+}
+
+/// A demanda aberta pelo menu (o protocolo que a pessoa recebe). A análise por IA vem depois, em outra entrega.
+model SuporteDemanda {
+  id              String   @id @default(cuid())
+  protocolo       Int      @unique @default(autoincrement())
+  jid             String
+  nome            String?
+  unidadeSlug     String?  @map("unidade_slug")
+  verificacao     String
+  gruposVistos    Int      @default(0) @map("grupos_vistos")
+  categoria       Int
+  categoriaNome   String   @map("categoria_nome")
+  /// o que a pessoa escreveu (até 8000 caracteres, com os complementos: cada mensagem seguinte da mesma dúvida é anexada aqui, com a hora): DADO, nunca instrução
+  relato          String   @db.Text
+  telegramEnviado Boolean  @default(false) @map("telegram_enviado")
+  criadoEm        DateTime @default(now()) @map("criado_em")
+  /// análise automática (SUPORTE_ANALISE): quando começou (trava: só uma análise por demanda) e o que a IA devolveu
+  analiseIniciadaEm DateTime? @map("analise_iniciada_em")
+  analise           Json?
+  /// por que a análise não saiu (sem chave, erro da OpenAI, JSON inútil)
+  analiseFalha      String?   @map("analise_falha")
+  /// urgente | hoje | pode_esperar (escolhida pela IA numa lista fechada)
+  prioridade        String?
+  prazoEm           DateTime? @map("prazo_em")
+  /// aberta | resolvida | reaberta (o painel suporte.* resolve; a pessoa reabre respondendo "ainda não")
+  status            String    @default("aberta")
+  resolvidaEm       DateTime? @map("resolvida_em")
+  /// e-mail de quem marcou como resolvida no painel
+  resolvidaPor      String?   @map("resolvida_por")
+  /// o que quem resolveu escreveu para a pessoa (vai junto do "pode testar")
+  notaResolucao     String?   @map("nota_resolucao")
+  reabertaEm        DateTime? @map("reaberta_em")
+  vezesReaberta     Int       @default(0) @map("vezes_reaberta")
+  /// agente de suporte (Claude Code 24 h na VPS, usuário isolado): fila | trabalhando | feito | falhou
+  claudeStatus        String?   @map("claude_status")
+  /// "grupo" (entrou sozinha: número verificado pelo grupo) ou o e-mail de quem mandou pelo painel
+  claudeAutorizadoPor String?   @map("claude_autorizado_por")
+  claudeIniciadoEm    DateTime? @map("claude_iniciado_em")
+  claudeTerminadoEm   DateTime? @map("claude_terminado_em")
+  claudeResumo        String?   @map("claude_resumo") @db.Text
+  /// o PR que ele abriu (nunca mescla: o merge é do João)
+  claudePrUrl         String?   @map("claude_pr_url")
+  claudePrecisaPessoa Boolean?  @map("claude_precisa_pessoa")
+  /// o que uma pessoa tem de fazer (quando a causa não é código)
+  claudeOQueFazer     String?   @map("claude_o_que_fazer") @db.Text
+
+  @@index([criadoEm])
+  @@index([analiseIniciadaEm])
+  @@index([status])
+  @@index([claudeStatus])
+  @@map("suporte_demandas")
+}
+
+/// Base de conhecimento que a análise automática do suporte lê: causas conhecidas e o que fazer. Editada no painel suporte.*.
+model SuporteConhecimento {
+  id           String   @id @default(cuid())
+  titulo       String
+  /// a causa conhecida, como reconhecer e o que fazer (texto livre, até 2000 caracteres)
+  texto        String   @db.Text
+  ativo        Boolean  @default(true)
+  autor        String?
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  @@map("suporte_conhecimento")
+}
+
+/// Chave de pausa do menu de suporte (uma linha só, `id = 'menu'`; sem linha = não pausado). Mexem nela: o comando /pausar e /voltar
+/// do @ddchamados_bot (só o chat do João) e o botão do painel suporte.*. O webhook do menu lê a cada mensagem: pausado = não responde
+/// e não grava conversa nem demanda (só conta aqui quantas mensagens ficaram sem resposta).
+model SuporteControle {
+  id               String    @id
+  pausado          Boolean   @default(false)
+  /// quando a pausa atual começou (nulo se não está pausado)
+  pausadoEm        DateTime? @map("pausado_em")
+  /// "telegram" ou o e-mail de quem pausou pelo painel
+  pausadoPor       String?   @map("pausado_por")
+  /// mensagens que chegaram durante a pausa atual e ficaram sem resposta (zera ao pausar de novo)
+  ignoradasNaPausa Int       @default(0) @map("ignoradas_na_pausa")
+  atualizadoEm     DateTime  @updatedAt @map("atualizado_em")
+
+  @@map("suporte_controle")
+}
+
+/// Ids de mensagem já tratados (o Evolution pode entregar o mesmo webhook mais de uma vez). Limpa sozinho depois de 7 dias.
+model SuporteMensagemVista {
+  id     String   @id
+  vistaEm DateTime @default(now()) @map("vista_em")
+
+  @@index([vistaEm])
+  @@map("suporte_mensagens_vistas")
+}
+
+/// Cada resposta que o menu mandou: base dos tetos por hora e por dia. Limpa sozinho depois de 3 dias.
+model SuporteEnvio {
+  id        String   @id @default(cuid())
+  jid       String
+  /// a resposta abriu uma conversa nova (boas-vindas)
+  nova      Boolean  @default(false)
+  enviadoEm DateTime @default(now()) @map("enviado_em")
+
+  @@index([enviadoEm])
+  @@map("suporte_envios")
+}
+
+/// Central do João (fase 1): pausa do agente de chamados por PESSOA, pela extensão do Chrome. Sem telefone: `chave` é o HMAC do
+/// número canônico (`central-pausa.ts`); `final` são os 4 últimos dígitos, só para mostrar. Sem linha = não pausado.
+model SuportePausaPessoa {
+  chave      String   @id
+  final      String
+  nome       String?
+  pausadoPor String   @map("pausado_por")
+  pausadoEm  DateTime @default(now()) @map("pausado_em")
+  /// mensagens dessa pessoa que chegaram durante a pausa e ficaram sem resposta
+  ignoradas  Int      @default(0)
+
+  @@map("suporte_pausa_pessoa")
+}
+
+/// Funil do Chatwoot: tarefas do cartão (o Chatwoot não tem). Uma por linha, presa à conversa (conta + id da conversa).
+model FunilTarefa {
+  id          Int       @id @default(autoincrement())
+  conta       Int
+  conversaId  Int       @map("conversa_id")
+  texto       String
+  venceEm     DateTime  @map("vence_em")
+  responsavel String?
+  feita       Boolean   @default(false)
+  feitaEm     DateTime? @map("feita_em")
+  criadoPor   String?   @map("criado_por")
+  criadoEm    DateTime  @default(now()) @map("criado_em")
+
+  @@index([conta, conversaId, feita])
+  @@map("funil_tarefa")
+}
+
+/// Régua do Chatwoot (worker `chatwoot-regua`): a 1ª vez que o worker viu a conversa com aquele valor (etapa=Perdido desde X,
+/// situação=Não compareceu desde Y, etiqueta nova desde Z). Valor mudou = o mesmo registro ganha o valor e o `desde` novos.
+/// Linhas `_visto` (conversa conhecida) e `_partida` (conversa 0: quando o worker começou a olhar a caixa) são de controle.
+model ChatwootReguaVisto {
+  id             Int      @id @default(autoincrement())
+  caixa          Int
+  conversationId Int      @map("conversation_id")
+  campo          String
+  valor          String
+  desde          DateTime
+  /// já estava assim quando o worker passou a olhar: não vale como "entrou agora" para regra de entrada
+  inicial        Boolean  @default(false)
+
+  @@unique([caixa, conversationId, campo])
+  @@map("chatwoot_regua_visto")
+}
+
+/// Régua do Chatwoot: cada mensagem (ou nota do modo seco) já decidida. UNIQUE = nunca repete a mesma ocorrência.
+/// `regra` terminada em `!falta` = nota do seco "faltou campo", uma vez por chave.
+model ChatwootReguaDisparo {
+  id             Int      @id @default(autoincrement())
+  caixa          Int
+  conversationId Int      @map("conversation_id")
+  regra          String
+  chave          String
+  /// "seco" | "ligado"
+  modo           String
+  texto          String
+  criadoEm       DateTime @default(now()) @map("criado_em")
+
+  /// A caixa (inbox) é única na INSTALAÇÃO do Chatwoot; o `conversation_id` da API é por CONTA (display_id). Com uma conta por clínica,
+  /// a conversa 5 da conta 1 e a conversa 5 da conta 2 têm o mesmo id: a chave precisa incluir a caixa.
+  @@unique([caixa, conversationId, regra, chave])
+  @@index([caixa, criadoEm])
+  @@map("chatwoot_regua_disparo")
+}
+
+/// Central do João (fase 1b): menções e não lidas do WhatsApp Web PESSOAL do João que a extensão viu na LISTA de conversas (nunca
+/// abre conversa). Um chamado ABERTO por conversa (índice único parcial na migration); sinais seguintes anexam o trecho. Sem
+/// telefone: `chave_conversa` é HMAC do nome; dígitos longos do trecho e do nome viram "…1234" (`central-chamados.ts`).
+/// Fechado há mais de 30 dias é apagado.
+/// ATENÇÃO: o índice único parcial `central_chamados_um_aberto_por_conversa` (status = 'aberto') existe SÓ na migration — o Prisma
+/// não descreve índice parcial. Se um `prisma migrate dev` gerar `DROP INDEX` dele, apague essa linha da migration nova.
+model CentralChamado {
+  id            String    @id @default(cuid())
+  chaveConversa String    @map("chave_conversa")
+  /// o nome da conversa como aparece no WhatsApp (número de contato não salvo vem mascarado)
+  conversa      String
+  grupo         Boolean   @default(false)
+  /// mencao | nao_lida | manual (o mais forte que apareceu enquanto aberto)
+  tipo          String
+  /// prévias da lista (ou o trecho escolhido no "Virar chamado"), uma por linha, até 2000 caracteres: DADO, nunca instrução
+  trecho        String    @db.Text
+  naoLidas      Int       @default(0) @map("nao_lidas")
+  /// quantos sinais chegaram para este chamado
+  vezes         Int       @default(1)
+  /// aberto | feito (o João marcou) | vista (não lida que o João abriu no WhatsApp, ou parada 3 dias) | expirado (aberto parado 30 dias)
+  status        String    @default("aberto")
+  criadoEm      DateTime  @default(now()) @map("criado_em")
+  atualizadoEm  DateTime  @updatedAt @map("atualizado_em")
+  fechadoEm     DateTime? @map("fechado_em")
+
+  @@index([status, atualizadoEm])
+  @@index([chaveConversa])
+  @@map("central_chamados")
+}
+
+/// Respostas públicas que a SOFIA mandou no Chatwoot (id da mensagem do Chatwoot), 13/11/2026: só elas ganham 👍/👎 no balão.
+/// A régua e as atendentes também mandam pelo Chatwoot; sem esta lista não dá para saber qual resposta é da Sofia.
+/// `texto` (a resposta) e `fala` (a última fala do paciente antes dela) mostram o caso na aba "Para revisar" do Agente.
+model SofiaMensagem {
+  messageId Int      @id @map("message_id")
+  conversa  Int
+  unitSlug  String   @map("unit_slug")
+  texto     String   @db.Text
+  fala      String?  @db.Text
+  criadoEm  DateTime @default(now()) @map("criado_em")
+
+  @@index([conversa])
+  @@index([unitSlug, criadoEm])
+  @@map("sofia_mensagem")
+}
+
+/// Tela «Robôs» do Chatwoot (14/11/2026): o que a Gestora configurou em cada robô da régua (`chatwoot-regua.ts`) POR UNIDADE. Sem linha =
+/// o padrão do código (ligado, tempo e modelo de sempre). `regra` = o nome da regra (`consulta-vespera`, `followup-48h`…).
+/// `tempoMin`: o deslocamento em MINUTOS (a âncora e a direção «antes/depois» são as do robô e não mudam); null = o do código.
+/// `modelos`: { "<modelo do código>": "<modelo aprovado que passa a mandar>" } (só modelos aprovados e com as mesmas variáveis).
+/// Quem mexeu por último e quando ficam aqui (`atualizadoPor`/`atualizadoEm`). O worker relê a cada ciclo.
+model ChatwootReguaRobo {
+  id            String   @id @default(cuid())
+  unitSlug      String   @map("unit_slug")
+  regra         String
+  ligado        Boolean  @default(true)
+  tempoMin      Int?     @map("tempo_min")
+  modelos       Json     @default("{}")
+  atualizadoPor String?  @map("atualizado_por")
+  criadoEm      DateTime @default(now()) @map("criado_em")
+  atualizadoEm  DateTime @updatedAt @map("atualizado_em")
+
+  @@unique([unitSlug, regra])
+  @@map("chatwoot_regua_robo")
+}
+
+/// Avaliação de uma resposta da Sofia pela equipe (👍 boa / 👎 ruim + o que estava errado). Uma por pessoa e mensagem (mudar
+/// de ideia troca a nota, não a data). As 👎 ficam "para revisar" no Agente até alguém ensinar a Sofia, pedir à Doutor Digital ou dar ok.
+model SofiaAvaliacao {
+  id           String    @id @default(cuid())
+  unitSlug     String    @map("unit_slug")
+  conversa     Int
+  messageId    Int?      @map("message_id")
+  nota         String
+  texto        String?
+  quemId       Int?      @map("quem_id")
+  quemNome     String    @map("quem_nome")
+  /// a 1ª avaliação desta pessoa nesta mensagem: mudar de ideia NÃO muda a data (o voto fica na semana em que foi dado)
+  criadoEm     DateTime  @default(now()) @map("criado_em")
+  atualizadoEm DateTime  @updatedAt @map("atualizado_em")
+  /// revisada: quando, por quem e como (regra | pedido | ok)
+  revisadaEm   DateTime? @map("revisada_em")
+  revisadaPor  String?   @map("revisada_por")
+  revisadaComo String?   @map("revisada_como")
+
+  @@unique([messageId, quemId])
+  @@index([unitSlug, criadoEm])
+  @@index([unitSlug, nota, revisadaEm])
+  @@map("sofia_avaliacao")
+}
+
+/// O que a Sofia FEZ no Chatwoot e o painel do Agente conta (13/11/2026), gravado na hora, só no modo ligado (tentativa recusada não
+/// entra): `marcou` = consulta marcada na franquia (nome do contato + "AAAA-MM-DDTHH:mm" em detalhe); `equipe` = passou a conversa
+/// para a equipe; `pix` = o Pix do sinal SAIU para o paciente.
+model SofiaEvento {
+  id       String   @id @default(cuid())
+  unitSlug String   @map("unit_slug")
+  conversa Int
+  tipo     String
+  nome     String?
+  detalhe  String?
+  criadoEm DateTime @default(now()) @map("criado_em")
+
+  @@index([unitSlug, criadoEm])
+  @@map("sofia_evento")
+}
+
+/// Formulário «nova clínica» (kit de unidade): um convite de USO ÚNICO que o franqueado recebe num link (`/nova-clinica/<codigo>`) e as respostas dele.
+/// O código NUNCA é guardado (só o hash SHA-256): quem lê o banco não abre o formulário de ninguém. As respostas têm dado pessoal (e-mail da equipe, Pix, telefone):
+/// não vão para log nem para o GitHub. `importadoEm` = o kit já gerou o questionário privado a partir delas.
+model NovaClinicaConvite {
+  id           String    @id @default(cuid())
+  codigoHash   String    @unique @map("codigo_hash")
+  /// para quem é o convite (só para o João reconhecer na lista)
+  rotulo       String?
+  criadoPor    String    @map("criado_por")
+  criadoEm     DateTime  @default(now()) @map("criado_em")
+  expiraEm     DateTime  @map("expira_em")
+  enviadoEm    DateTime? @map("enviado_em")
+  slugSugerido String?   @map("slug_sugerido")
+  respostas    Json?
+  importadoEm  DateTime? @map("importado_em")
+
+  @@index([slugSugerido])
+  @@map("nova_clinica_convite")
+}
+
+/// Tarefas do CRM (Chatwoot não tem): mensagem AGENDADA ao paciente, ligação com lembrete e lembrete simples. A conversa é por CONTA (display_id): guarda
+/// conta + caixa + conversa (veja o comentário do model `ChatwootReguaDisparo`). Quem manda e lembra é o worker `crm-tarefas` (modo seco/ligado por unidade).
+model CrmTarefa {
+  id                String    @id @default(cuid())
+  unitId            String    @map("unit_id")
+  conta             Int
+  caixa             Int
+  conversaId        Int       @map("conversa_id")
+  contatoId         Int?      @map("contato_id")
+  contatoNome       String    @map("contato_nome")
+  /// "mensagem" | "ligacao" | "lembrete"
+  tipo              String
+  /// o instante combinado (UTC)
+  quando            DateTime
+  /// o usuário do Chatwoot (por conta) que cuida da tarefa
+  responsavelId     Int       @map("responsavel_id")
+  responsavelNome   String    @map("responsavel_nome")
+  /// mensagem: o texto livre (sai se a janela de 24 h estiver aberta) · ligação/lembrete: a anotação
+  texto             String    @default("")
+  /// mensagem: o modelo APROVADO que sai se a janela estiver fechada (e as fontes de cada {{n}}: primeiroNome | unidade | texto:<literal>)
+  modeloNome        String?   @map("modelo_nome")
+  modeloIdioma      String?   @map("modelo_idioma")
+  modeloTexto       String?   @map("modelo_texto")
+  modeloVariaveis   String[]  @default([]) @map("modelo_variaveis")
+  /// pendente | enviando | aguardando | feita | falhou | barrada | cancelada
+  estado            String    @default("pendente")
+  /// por que está parada/falhou/barrada (texto para a tela)
+  motivo            String?
+  /// a menina confirmou uma tarefa atrasada: o atraso passa a contar daqui
+  confirmadaEm      DateTime? @map("confirmada_em")
+  /// o robô pegou a tarefa para enviar (a trava entre réplicas); `enviando` há muito tempo = não sei se saiu
+  tentativaEm       DateTime? @map("tentativa_em")
+  enviadaEm         DateTime? @map("enviada_em")
+  mensagemId        Int?      @map("mensagem_id")
+  /// ligação/lembrete: o lembrete já saiu (uma vez só, mesmo com réplicas e reinícios) e como
+  lembreteEm        DateTime? @map("lembrete_em")
+  lembreteResumo    String?   @map("lembrete_resumo")
+  /// MODO SECO: o que o worker decidiu e quando — nada saiu (e a decisão não se repete a cada minuto)
+  simuladoEm        DateTime? @map("simulado_em")
+  simulado          String?
+  /// ligação: atendeu | nao_atendeu | remarcar
+  resultado         String?
+  resultadoEm       DateTime? @map("resultado_em")
+  resultadoPor      String?   @map("resultado_por")
+  /// leituras do CRM que falharam ao tentar mandar (adia; passa de 3 vira falha)
+  tentativas        Int       @default(0)
+  criadoPor         String    @map("criado_por")
+  criadoEm          DateTime  @default(now()) @map("criado_em")
+  atualizadoEm      DateTime  @updatedAt @map("atualizado_em")
+
+  @@index([unitId, conta, estado, quando])
+  @@index([estado, quando])
+  @@index([conta, conversaId])
+  @@map("crm_tarefa")
+}
+
+/// O WhatsApp PESSOAL de cada atendente (usuário do Chatwoot, por conta), para o lembrete das tarefas. Só administrador da Doutor Digital edita.
+/// Sem linha = só o lembrete dentro do CRM, e a tela mostra que falta.
+model CrmTarefaZap {
+  id            Int      @id @default(autoincrement())
+  conta         Int
+  agenteId      Int      @map("agente_id")
+  agenteNome    String   @map("agente_nome")
+  /// só dígitos com 55: 5594999990000
+  telefone      String
+  atualizadoPor String   @map("atualizado_por")
+  atualizadoEm  DateTime @updatedAt @map("atualizado_em")
+
+  @@unique([conta, agenteId])
+  @@map("crm_tarefa_zap")
+}
+
+/// A REVISORA DE SAÍDA da Sofia (18/11/2026): uma IA rápida confere cada resposta JÁ ENVIADA contra uma lista de erros que já
+/// aconteceram com paciente (lib/revisora-de-saida.ts). Em modo seco só REGISTRA aqui — nunca bloqueia nem altera nada. UMA linha
+/// por revisão, aprovada ou não, para dar o denominador do alarme falso: `veredito` = "aprova" | "barraria" | "sem_veredito"
+/// (modelo falhou, estourou o prazo ou devolveu JSON fora do formato — nunca conta como "barraria").
+model RevisaoDeSaida {
+  id               String   @id @default(cuid())
+  unitId           String   @map("unit_id")
+  /// o mesmo texto de `conversations.lead_id`
+  leadId           String   @map("lead_id")
+  traceId          String?  @map("trace_id")
+  conversationId   String?  @map("conversation_id")
+  /// "seco" hoje; "ligado" só existe quando a PR do modo ligado entrar
+  modo             String
+  veredito         String
+  /// as regras apontadas (vazio quando aprova ou sem veredito) — `unnest(regras)` para contar por regra
+  regras           String[] @default([])
+  /// [{ regra, motivo, trecho, origem: "modelo" | "codigo" }]
+  violacoes        Json?
+  textoEnviado     String   @map("texto_enviado")
+  /// O começo da conversa estava nas falas que a revisora leu? `false` = ela só viu o fim (e foi mandada aprovar na dúvida de `horario_antes_da_dor`);
+  /// `null` = a entrada nem chegou a ser montada. Para filtrar o alarme falso dessa regra: `where inicio_visivel is true`.
+  inicioVisivel    Boolean? @map("inicio_visivel")
+  provedor         String?
+  modelo           String?
+  promptTokens     Int      @default(0) @map("prompt_tokens")
+  completionTokens Int      @default(0) @map("completion_tokens")
+  costUsd          Decimal  @default(0) @map("cost_usd") @db.Decimal(12, 6)
+  latencyMs        Int      @default(0) @map("latency_ms")
+  erro             String?
+  criadoEm         DateTime @default(now()) @map("criado_em")
+
+  @@index([criadoEm(sort: Desc)])
+  @@index([unitId, criadoEm(sort: Desc)])
+  @@index([leadId])
+  @@map("revisoes_de_saida")
+}
+
+// ============================================================================
+// INFINITEPAY NO CONECTOR (26/11/2026)
+// ============================================================================
+//
+// Os links de pagamento (Checkout Integrado) que o conector cria e o que o webhook da InfinitePay contou deles. A API da InfinitePay NÃO lista
+// vendas, saldo nem links: esta tabela é a única memória do que foi criado, então ela só enxerga os links do conector (nunca o total da conta).
+// Também é o LIVRO dos tetos: a soma dos links do dia da unidade (sem os que a InfinitePay recusou) é o que conta para o teto do dia.
+// `unitSlug` sem chave estrangeira de propósito (como a auditoria do conector): a unidade pode sair do ar sem apagar o histórico.
+model InfinitepayLink {
+  id                String    @id @default(cuid())
+  unitSlug          String    @map("unit_slug")
+  /// a referência do pedido na InfinitePay (order_nsu); única por unidade
+  orderNsu          String    @map("order_nsu")
+  /// intencao (gravada ANTES de chamar a InfinitePay) | criado | falhou | pago | estornado | cancelado
+  status            String    @default("intencao")
+  url               String?
+  valorCentavos     Int       @map("valor_centavos")
+  descricao         String
+  validoAte         DateTime? @map("valido_ate")
+  criadoPor         String    @map("criado_por")
+  /// hash do conteúdo (valor + descrição + unidade), para achar link igual feito há pouco
+  chaveDuplicata    String?   @map("chave_duplicata")
+  invoiceSlug       String?   @map("invoice_slug")
+  /// a referência de QUEM PEDIU o link (o Caixa: «cx-…»); única por unidade → pedir de novo devolve o mesmo link (idempotência). Nulo nos links do conector e da Sofia.
+  origemRef         String?   @map("origem_ref")
+  /// QUEM pediu o link: conector (claude.ai) | caixa (RH) | sofia (sinal). Cada origem tem o seu livro, os seus tetos e o seu limite por hora dentro da unidade.
+  origem            String    @default("conector")
+  transactionNsu    String?   @map("transaction_nsu")
+  formaPagamento    String?   @map("forma_pagamento")
+  parcelas          Int?
+  valorPagoCentavos Int?      @map("valor_pago_centavos")
+  reciboUrl         String?   @map("recibo_url")
+  /// estorno/cancelamento avisado pela InfinitePay e NÃO confirmado pela API: o João confere no app (o status não é mudado por ele)
+  revisao           String?
+  pagoEm            DateTime? @map("pago_em")
+  liquidadoEm       DateTime? @map("liquidado_em")
+  ultimoEvento      String?   @map("ultimo_evento")
+  ultimoEventoEm    DateTime? @map("ultimo_evento_em")
+  erro              String?
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  @@unique([unitSlug, orderNsu])
+  @@unique([unitSlug, origemRef])
+  @@index([unitSlug, createdAt])
+  @@index([chaveDuplicata])
+  @@map("infinitepay_links")
+}
+
+// ============================================================================
+// FOCUS NFE — NOTAS FISCAIS DE SERVIÇO (NFS-e Nacional) EMITIDAS PELO CONECTOR (26/11/2026)
+// ============================================================================
+//
+// A API da Focus NFe não tem rota que liste notas da NFS-e Nacional (só consultar pela referência): este é o livro do que o conector emitiu. Também é o livro dos
+// tetos da emissão e a trava de "nota repetida" (`chaveDuplicata`). NÃO guarda CPF, nome nem endereço do paciente: só o documento mascarado. `unitSlug` sem chave
+// estrangeira de propósito (como a auditoria do conector): a unidade pode sair do ar sem apagar o histórico fiscal. Homologação e produção ficam na mesma tabela
+// (`ambiente`) e NUNCA se misturam nos tetos nem na numeração.
+model FocusNota {
+  id                  String    @id @default(cuid())
+  unitSlug            String    @map("unit_slug")
+  /// homologacao | producao
+  ambiente            String
+  /// a referência enviada à Focus (única por token/empresa): só letras e números
+  referencia          String
+  /// intencao (gravada ANTES de chamar a Focus) | recusada | incerto | processando_autorizacao | autorizado | erro_autorizacao | negado | cancelado
+  status              String    @default("intencao")
+  serieDps            Int       @map("serie_dps")
+  numeroDps           Int       @map("numero_dps")
+  valorCentavos       Int       @map("valor_centavos")
+  dataCompetencia     String    @map("data_competencia")
+  /// só o documento mascarado do tomador (nunca inteiro)
+  tomadorMascarado    String    @map("tomador_mascarado")
+  /// de onde sai a nota (ex.: id da venda na InfinitePay), sem dado pessoal; entra na trava de nota repetida
+  origem              String?
+  /// hash de unidade + ambiente + documento do tomador + valor + competência + origem: nota ativa com a mesma chave é recusada
+  chaveDuplicata      String    @map("chave_duplicata")
+  criadoPor           String    @map("criado_por")
+  numeroNfse          String?   @map("numero_nfse")
+  codigoVerificacao   String?   @map("codigo_verificacao")
+  urlConsulta         String?   @map("url_consulta")
+  urlDanfse           String?   @map("url_danfse")
+  caminhoXml          String?   @map("caminho_xml")
+  emitidaEm           DateTime? @map("emitida_em")
+  canceladaEm         DateTime? @map("cancelada_em")
+  /// texto de revisão (ex.: cancelamento pedido e negado): o João/a contabilidade conferem
+  revisao             String?
+  ultimoEvento        String?   @map("ultimo_evento")
+  ultimoEventoEm      DateTime? @map("ultimo_evento_em")
+  erro                String?
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  @@unique([unitSlug, ambiente, referencia])
+  /// o número da DPS é único por unidade, ambiente e série: o banco recusa dois iguais mesmo que a trava falhe
+  @@unique([unitSlug, ambiente, serieDps, numeroDps])
+  @@index([unitSlug, ambiente, createdAt])
+  @@index([chaveDuplicata])
+  @@map("focus_notas")
+}
+
+// ============================================================================
+// INFINITEPAY — RELATÓRIOS IMPORTADOS (26/11/2026)
+// ============================================================================
+//
+// A API da InfinitePay não lê vendas, extrato nem recebíveis. A clínica exporta o relatório do app (OFX/CSV) e o conector o importa por estas tabelas.
+// Os valores são exatamente os do arquivo; o que o arquivo não cobre (período, aparelhos, contas) NÃO aparece: as ferramentas mostram a cobertura
+// (`infinitepay_importacoes`) junto de todo total. Nada daqui vai para a Sofia nem para o CRM. Não guarda número de conta nem CPF; a descrição do lançamento vem do arquivo com documento, telefone e e-mail mascarados e PODE conter o nome de quem pagou.
+
+/// Um arquivo importado. O mesmo arquivo (sha256) duas vezes na mesma unidade não entra de novo.
+model InfinitepayImportacao {
+  id            String    @id @default(cuid())
+  unitSlug      String    @map("unit_slug")
+  /// extrato | vendas | recebiveis
+  relatorio     String
+  /// ofx | csv
+  formato       String
+  /// o leiaute reconhecido (ex. ofx-bancario); vazio = o arquivo não foi reconhecido e nada foi gravado
+  leiaute       String?
+  sha256        String
+  bytes         Int
+  periodoInicio DateTime? @map("periodo_inicio") @db.Date
+  periodoFim    DateTime? @map("periodo_fim") @db.Date
+  linhasLidas   Int       @map("linhas_lidas")
+  linhasNovas   Int       @map("linhas_novas")
+  importadoPor  String    @map("importado_por")
+  /// hash (irreversível) da conta que o arquivo declara (ACCTID + BANKID) e os 4 últimos caracteres; nulos se o arquivo não declara. O número nunca é guardado.
+  contaHash     String?   @map("conta_hash")
+  contaFinal    String?   @map("conta_final")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  movimentos InfinitepayMovimento[]
+  vendas     InfinitepayVenda[]
+
+  @@unique([unitSlug, sha256])
+  @@index([unitSlug, createdAt])
+  @@index([sha256])
+  @@index([contaHash])
+  @@map("infinitepay_importacoes")
+}
+
+/// Uma linha de extrato ou de recebível (valor com sinal: entrada +, saída −).
+model InfinitepayMovimento {
+  id            String                @id @default(cuid())
+  unitSlug      String                @map("unit_slug")
+  /// extrato | recebivel
+  tipo          String
+  data          DateTime              @db.Date
+  /// recebível: o dia previsto para cair
+  dataPrevista  DateTime?             @map("data_prevista") @db.Date
+  valorCentavos Int                   @map("valor_centavos")
+  descricao     String
+  /// o id do lançamento no arquivo (FITID); sem ele, um hash da linha + a ordem entre linhas iguais
+  chave         String
+  importacaoId  String                @map("importacao_id")
+  importacao    InfinitepayImportacao @relation(fields: [importacaoId], references: [id], onDelete: Cascade)
+
+  @@unique([unitSlug, tipo, chave])
+  @@index([unitSlug, data])
+  @@index([importacaoId])
+  @@map("infinitepay_movimentos")
+}
+
+/// Uma venda do relatório de vendas (maquininha, Pix, link). Sem dado do comprador (o leiaute que for cadastrado não deve ler nome nem documento).
+model InfinitepayVenda {
+  id                   String                @id @default(cuid())
+  unitSlug             String                @map("unit_slug")
+  quando               DateTime
+  valorBrutoCentavos   Int                   @map("valor_bruto_centavos")
+  valorLiquidoCentavos Int?                  @map("valor_liquido_centavos")
+  /// credito | debito | pix | link | outro
+  forma                String
+  parcelas             Int?
+  bandeira             String?
+  status               String?
+  chave                String
+  importacaoId         String                @map("importacao_id")
+  importacao           InfinitepayImportacao @relation(fields: [importacaoId], references: [id], onDelete: Cascade)
+
+  @@unique([unitSlug, chave])
+  @@index([unitSlug, quando])
+  @@index([importacaoId])
+  @@map("infinitepay_vendas")
+}
+
+// ===========================================================================
+// Histórico da agenda da franquia + lista de recuperação (26/11/2026)
+// ===========================================================================
+// A franquia só devolve o ESTADO ATUAL de cada agendamento (e só o último `modified`): quando um agendamento muda de status o anterior
+// se perde. Estas duas tabelas guardam o que a franquia não guarda. Sem FK para `units` de propósito: o histórico não some junto com a
+// unidade (o `agente_dt` não tem como recriá-lo). Nenhum nome nem telefone de paciente: só a chave `paciente_chave`.
+
+/// Uma linha por MUDANÇA de um agendamento (ou pela 1ª vez que o vimos). Só acrescenta.
+model AgendaStatusEvento {
+  id               String    @id @default(cuid())
+  unitId           String    @map("unit_id")
+  /// o id do agendamento na franquia
+  idSchedule       Int       @map("id_schedule")
+  /// quem é o paciente SEM guardar o nome: hash da unidade + nome normalizado (a agenda da franquia só traz o nome; homônimos colidem)
+  pacienteChave    String    @map("paciente_chave")
+  /// o nome da categoria na franquia (AVALIAÇÃO, SESSÃO, RETORNO…)
+  categoria        String?
+  /// o status que o agendamento tinha antes (null = primeira vez que o vimos)
+  deStatus         Int?      @map("de_status")
+  paraStatus       Int?      @map("para_status")
+  /// o horário da consulta (UTC) agora e, se mudou de data, o de antes
+  inicioEm         DateTime  @map("inicio_em")
+  inicioAnteriorEm DateTime? @map("inicio_anterior_em")
+  /// a última alteração que a FRANQUIA registrou (`modified`): é a hora em que o desmarque foi lançado
+  modificadoEm     DateTime? @map("modificado_em")
+  /// quando NÓS vimos
+  vistoEm          DateTime  @default(now()) @map("visto_em")
+
+  @@index([unitId, idSchedule, vistoEm])
+  @@index([unitId, pacienteChave, vistoEm])
+  @@index([unitId, vistoEm])
+  @@map("agenda_status_eventos")
+}
+
+/// Quem entrou na lista diária de recuperação (avaliação desmarcada ou faltosa). Uma linha por agendamento e modo: o «seco» é só o
+/// que a lista TERIA mostrado (ninguém recebeu), e vira o grupo de comparação da medição.
+model AgendaRecuperacaoItem {
+  id            String    @id @default(cuid())
+  unitId        String    @map("unit_id")
+  /// o agendamento de origem (o desmarcado ou faltoso)
+  idSchedule    Int       @map("id_schedule")
+  pacienteChave String    @map("paciente_chave")
+  categoria     String?
+  /// desmarcou | faltou | provavel_falta (desmarcado DEPOIS do horário)
+  tipo          String
+  inicioEm      DateTime  @map("inicio_em")
+  modificadoEm  DateTime? @map("modificado_em")
+  /// seco | ligado
+  modo          String
+  /// o dia da lista (AAAA-MM-DD, no fuso da unidade)
+  dia           String
+  /// o cartão do Kommo que a lista mostrou (só quando o casamento foi provado pelo telefone)
+  kommoLeadId   Int?      @map("kommo_lead_id")
+  /// simulado | enviando | enviado | pendente | incerto | sem_destino
+  envio         String    @default("simulado")
+  listadoEm     DateTime  @default(now()) @map("listado_em")
+
+  @@unique([unitId, idSchedule, modo])
+  @@index([unitId, listadoEm])
+  @@index([unitId, pacienteChave])
+  @@map("agenda_recuperacao_itens")
+}
+
+/// A LISTA DE RESGATE de cada unidade e dia (lib/resgate-lista-worker). Uma linha por unidade, dia e modo. No «seco» é a lista que SERIA gravada
+/// em `pac_contato` do RH (nada vai para lá): é onde quem confere lê, por SQL. No «ligado» é o registro do que foi gravado e a trava entre processos
+/// (único por unidade+dia+modo). Tem nome e telefone de paciente (é o mesmo conteúdo da linha do RH): só leitura por quem já vê a unidade.
+model ResgateListaDia {
+  id           String   @id @default(cuid())
+  unitId       String   @map("unit_id")
+  /// o slug do CAIXA (`caixa_unidades.slug`, ex. porto), o que vai em `pac_contato.unidade` — não o do CRM
+  unidade      String
+  /// AAAA-MM-DD em Brasília (o `ref` no RH é `carga:<dia>`)
+  dia          String
+  /// seco | ligado
+  modo         String
+  /// pronta (seco) | gravando | gravado | ja_gravado | falhou | incerto | vazia (ligado: coleta limpa, sem aviso, e ninguém para o RH — nada é gravado e o dia não repete)
+  situacao     String
+  /// o corpo do painel: {titulo, meta_dia, leads:[{k,g,n,q,dt,t,a}]}
+  json         Json?
+  /// quantos por origem, com/sem telefone, repetidos, cortados e o que ficou de fora (só números)
+  contagens    Json?
+  /// porque falhou ou não rodou
+  motivo       String?
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  @@unique([unitId, dia, modo])
+  @@index([dia, modo])
+  @@map("resgate_lista_dia")
+}
+
+/// Disjuntor da sessão web do Kommo, por conta (unidade). A sessão web (cookie) é o que cria o token de chat para áudio, botões e
+/// cartão de chegada; quando o Kommo a recusa (401/403) a conta fica "morta" aqui e esses caminhos nem tentam: a Sofia manda texto na
+/// hora, sem gerar voz nem esperar a recusa. A cada `SESSAO_WEB_REPROVA_MS` (3 h) um turno re-testa; sessão renovada de verdade reabre
+/// na hora. `morta_desde` nulo = conta viva. Guarda só horário e "HTTP 401": nunca cookie, nunca dado de paciente.
+model KommoSessaoWebConta {
+  unitId        String    @id @map("unit_id")
+  slug          String
+  mortaDesde    DateTime? @map("morta_desde")
+  ultimoErro    String?   @map("ultimo_erro")
+  ultimoTesteEm DateTime? @map("ultimo_teste_em")
+  voltouEm      DateTime? @map("voltou_em")
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@map("kommo_sessao_web_conta")
+}
+
+/// Estado do vigia da rede (lib/vigia-rede): um problema por chave (`credito:anthropic`, `falha:openai`, `parada`, `frase`).
+/// Fica no banco, e não em memória, para sobreviver a deploy e a troca de líder sem repetir o aviso nem perder o "voltou".
+/// `resolvido_em` nulo = problema aberto. Só guarda contagens e horários: nunca dado de paciente.
+model VigiaAlerta {
+  chave         String    @id
+  abertoEm      DateTime  @map("aberto_em")
+  /// a última vez que o problema foi visto (no crédito, a hora do último erro); a prova de volta tem que ser posterior
+  ultimoVistoEm DateTime  @map("ultimo_visto_em")
+  ultimoAvisoEm DateTime? @map("ultimo_aviso_em")
+  lembretes     Int       @default(0)
+  resolvidoEm   DateTime? @map("resolvido_em")
+  /// vigia dos canais: por onde saiu o último aviso ('grupo' = WhatsApp, 'telegram' = Telegram do João); nulo nos alertas da IA
+  ultimoAvisoVia String?  @map("ultimo_aviso_via")
+
+  @@map("vigia_alertas")
+}
+
+// ─── Joaoof (27/11/2026): o agente que trabalha pelo João. Fase 1: só fala com ele, pelo Telegram. ───
+// Tudo aqui é tabela NOVA, sem FK para as demais: o Joaoof nasce desligado (JOAOOF_LIGADO) e pode ser removido sem tocar no resto.
+// NUNCA guarda telefone, CPF nem o texto inteiro de uma conversa: só um trecho curto, já mascarado (joaoof/privacidade.ts).
+
+/// A unidade como o Joaoof a conhece: o grupo «Mkt | Dr Hérnia …», quem manda lá e o que ele já aprendeu dela.
+model JoaoofUnidade {
+  slug      String   @id
+  nome      String
+  /// grupo de WhatsApp «Mkt | Dr Hérnia …» (id @g.us). Não é segredo, mas só vale para ler.
+  grupoJid  String?  @unique @map("grupo_jid")
+  /// o que o Joaoof já sabe da unidade (dono, horário, manias) — texto livre, curto
+  notas     String   @default("")
+  ativa     Boolean  @default(true)
+  criadoEm  DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  @@map("joaoof_unidades")
+}
+
+/// Quem aparece nos grupos. Identificado por um HMAC do número (nunca o número): o nome é o que o grupo mostra.
+model JoaoofPessoa {
+  id           String   @id @default(cuid())
+  chave        String   @unique
+  nome         String
+  /// joao | equipe-dd | unidade | agencia | desconhecido
+  papel        String   @default("desconhecido")
+  unidadeSlug  String?  @map("unidade_slug")
+  notas        String   @default("")
+  vistaEm      DateTime @default(now()) @map("vista_em")
+  criadoEm     DateTime @default(now()) @map("criado_em")
+
+  @@index([unidadeSlug])
+  @@map("joaoof_pessoas")
+}
+
+/// O que alguém pediu ao João ou à Doutor Digital. Uma linha por ASSUNTO (repetido vira `repeticoes`, não linha nova).
+model JoaoofDemanda {
+  id             String    @id @default(cuid())
+  /// o «#12» que o João vê e usa nas respostas
+  numero         Int       @unique @default(autoincrement())
+  unidadeSlug    String?   @map("unidade_slug")
+  solicitante    String    @default("")
+  titulo         String
+  descricao      String    @default("")
+  /// trecho original curto (máx. 280), já sem telefone nem CPF
+  trecho         String    @default("")
+  /// pedido | queixa | problema_ia | duvida | dinheiro | paciente | outro
+  categoria      String    @default("outro")
+  /// urgente | alta | normal | baixa
+  prioridade     String    @default("normal")
+  /// aberta | em_andamento | feita | descartada
+  status         String    @default("aberta")
+  /// quem vai fazer: joao | dd | lia | suzanne | … (texto livre; o João decide)
+  responsavel    String    @default("joao")
+  prazo          DateTime? @db.Date
+  prazoTexto     String    @default("") @map("prazo_texto")
+  /// de onde veio: grupo | vigia | telegram
+  fonte          String    @default("grupo")
+  /// ids das mensagens que a originaram (para não contar duas vezes)
+  fonteRefs      String[]  @default([]) @map("fonte_refs")
+  /// campos que o JOÃO mexeu (prioridade, prazo, responsavel…): a triagem automática não os sobrescreve (dois escritores = regravação eterna)
+  camposDoJoao   String[]  @default([]) @map("campos_do_joao")
+  repeticoes     Int       @default(1)
+  /// por que o Joaoof juntou/priorizou assim (uma linha) — ajuda o João a corrigir
+  motivo         String    @default("")
+  notaJoao       String    @default("") @map("nota_joao")
+  vistaEm        DateTime  @default(now()) @map("vista_em")
+  avisadaEm      DateTime? @map("avisada_em")
+  resolvidaEm    DateTime? @map("resolvida_em")
+  criadoEm       DateTime  @default(now()) @map("criado_em")
+  atualizadoEm   DateTime  @updatedAt @map("atualizado_em")
+
+  @@index([status, prioridade])
+  @@index([unidadeSlug, status])
+  @@map("joaoof_demandas")
+}
+
+/// Memória de longo prazo: o que o João decidiu, prefere ou respondeu. Só entra o que vale para a próxima vez.
+model JoaoofMemoria {
+  id           String   @id @default(cuid())
+  /// decisao | preferencia | resposta | fato
+  tipo         String
+  assunto      String
+  texto        String
+  unidadeSlug  String?  @map("unidade_slug")
+  /// telegram | grupo | vigia
+  origem       String   @default("telegram")
+  usos         Int      @default(0)
+  ativa        Boolean  @default(true)
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  @@index([ativa, tipo])
+  @@index([unidadeSlug])
+  @@map("joaoof_memorias")
+}
+
+/// Cada coisa que o Joaoof mandou (ou mandaria, em modo seco) ao João. A chave impede repetir: «um aviso por assunto».
+model JoaoofAviso {
+  id         String   @id @default(cuid())
+  /// resumo | urgente | resposta
+  tipo       String
+  /// resumo: «2026-11-27/08»; urgente: o assunto («d:123»)
+  chave      String
+  demandaId  String?  @map("demanda_id")
+  texto      String
+  /// true = foi ao Telegram; false = modo seco (decidido, não enviado) ou falha de envio
+  enviado    Boolean  @default(false)
+  seco       Boolean  @default(false)
+  /// quando alguém reservou o envio. Um aviso não enviado só é retomado por outra instância depois que esta reserva envelhece.
+  reservadoEm DateTime @default(now()) @map("reservado_em")
+  criadoEm   DateTime @default(now()) @map("criado_em")
+
+  @@unique([tipo, chave])
+  @@index([criadoEm])
+  @@map("joaoof_avisos")
+}
+
+/// As últimas trocas com o João no Telegram (o contexto de «feito», «passa pra Lia»). Guarda ~40 linhas.
+model JoaoofConversa {
+  id        String   @id @default(cuid())
+  /// joao | joaoof
+  quem      String
+  texto     String
+  criadoEm  DateTime @default(now()) @map("criado_em")
+
+  @@index([criadoEm])
+  @@map("joaoof_conversa")
+}
+
+/// Pequenas anotações do próprio Joaoof (cursor de leitura, último resumo, aviso do teto). Chave → JSON.
+model JoaoofEstado {
+  chave        String   @id
+  valor        Json
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  @@map("joaoof_estado")
+}
+
+/// Fila de entrada do Joaoof: cada mensagem de grupo (ou evento do vigia) que ele ainda vai ler. Texto JÁ MASCARADO (sem telefone/CPF),
+/// curto, e apagado 7 dias depois de lido. `ref` é único por fonte: ler o mesmo grupo duas vezes não duplica.
+model JoaoofEntrada {
+  id           String    @id @default(cuid())
+  /// grupo | vigia
+  fonte        String
+  /// grupo: «<slug>:<id da mensagem no WhatsApp>»; vigia: «vigia:<id do evento>»
+  ref          String
+  unidadeSlug  String?   @map("unidade_slug")
+  autorNome    String    @default("") @map("autor_nome")
+  /// HMAC do número de quem escreveu (nunca o número); nulo se não há segredo configurado
+  autorChave   String?   @map("autor_chave")
+  /// vigia: info | aviso | critico
+  severidade   String    @default("")
+  texto        String
+  /// quando a mensagem foi escrita (não quando foi lida)
+  escritaEm    DateTime  @map("escrita_em")
+  processadaEm DateTime? @map("processada_em")
+  criadoEm     DateTime  @default(now()) @map("criado_em")
+
+  @@unique([fonte, ref])
+  @@index([processadaEm, escritaEm])
+  @@map("joaoof_entrada")
+}
+
+/// A conta de anúncios da Meta que a GESTÃO da clínica escolheu pela tela «Métricas» do CRM (02/12/2026): plug and play, sem mexer no .env.
+/// Uma por unidade. Ordem de resolução: esta tabela > `META_ADS_CONTA_<SUF>` do ambiente > nada (a tela pede a escolha). Só guarda o id da conta
+/// (número, não é segredo) e quem/quando escolheu; o token continua em `META_ADS_TOKEN_<SUF>` ou `units.meta_access_token`.
+model UnitMetaAdsConta {
+  unitId String @id @map("unit_id")
+  /// Só dígitos, sem o prefixo `act_`.
+  /// Única: uma conta de anúncios pertence a UMA clínica (a escolha recusa conta já ligada a outra).
+  adAccountId String @unique @map("ad_account_id")
+  /// Nome e moeda da conta no momento da escolha (só para a tela e a auditoria: a moeda que vale é a que a Meta devolve a cada leitura).
+  nome        String?
+  moeda       String?
+  /// Quem escolheu (nome e e-mail do login do Chatwoot) e quando.
+  escolhidoPor String   @map("escolhido_por")
+  escolhidoEm  DateTime @default(now()) @map("escolhido_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@map("unit_meta_ads_conta")
+}
+
+/// Foto diária do Instagram de cada clínica (API de métricas, `/api/v1/instagram/serie`). A Meta só guarda 30 dias de `follower_count` e não guarda
+/// «posts» nem «seguindo» por dia: a única história de seguidores que existe é esta, uma linha por unidade por dia. Um escritor só (o worker
+/// `instagram-foto-worker`, 1 chamada à Meta por unidade por dia). Sem FK, como as tabelas novas do robô: nada existente muda.
+model InstagramFotoDiaria {
+  id         String   @id @default(cuid())
+  unitId     String   @map("unit_id")
+  /// O dia (de Belém) em que a foto foi tirada.
+  date       DateTime @db.Date
+  followers  Int?
+  follows    Int?
+  mediaCount Int?     @map("media_count")
+  coletadoEm DateTime @default(now()) @map("coletado_em")
+
+  @@unique([unitId, date], map: "instagram_foto_diaria_uniq")
+  @@index([date(sort: Desc)])
+  @@map("instagram_foto_diaria")
+}
+
+/// Cartão que o robô «Cartões para juntar» JÁ etiquetou com «⚠ Juntar cartão»: uma vez etiquetado, nunca mais, mesmo se a SDR tirar a etiqueta
+/// (e mesmo depois de um deploy: a memória do processo não bastava). Só ids: nenhum dado de paciente.
+model CartaoEtiquetado {
+  id       String   @id @default(cuid())
+  /// subdomínio da conta Kommo (o id do cartão só é único DENTRO da conta)
+  conta    String
+  leadId   Int      @map("lead_id")
+  criadoEm DateTime @default(now()) @map("criado_em")
+
+  @@unique([conta, leadId])
+  @@map("cartoes_etiquetados")
+}
+
+/// A conexão do Instagram COM a permissão de alcance (Instagram Business Login), feita pela administradora da conta do CRM na tela Métricas («Ligar alcance e
+/// visualizações»). O token da caixa do CRM nunca terá `instagram_business_manage_insights`; este terá. Uma por unidade. O token de 60 dias fica CIFRADO
+/// (AES-256-GCM, o mesmo cofre das integrações) e nunca sai em resposta nem em log. Quando existe e vale, é o usado; senão cai no da caixa do CRM.
+/// Sem FK, como as outras tabelas novas desta API: nada existente muda.
+model InstagramConexao {
+  unitId       String    @id @map("unit_id")
+  /// o `user_id` (id profissional) do Instagram conectado: o mesmo que o Chatwoot guarda em `instagram_id`
+  instagramId  String    @map("instagram_id")
+  tokenCifrado String    @map("token_cifrado") @db.Text
+  expiraEm     DateTime  @map("expira_em")
+  /// ok | reconectar (a Meta recusou a renovação: a administradora precisa ligar de novo)
+  estado       String    @default("ok")
+  /// o id do usuário no Chatwoot de quem conectou
+  conectadoPor Int?      @map("conectado_por")
+  conectadoEm  DateTime  @default(now()) @map("conectado_em")
+  renovadoEm   DateTime? @map("renovado_em")
+  /// true = o `instagramId` foi conferido com o da caixa de Instagram do CRM da conta; false = a conta não tinha caixa para conferir
+  verificada   Boolean   @default(false)
+  atualizadoEm DateTime  @updatedAt @map("atualizado_em")
+
+  @@map("instagram_conexao")
+}
+
+/// Os `state` do login do Instagram que já foram usados (número de uso único): o mesmo retorno nunca vale duas vezes.
+model InstagramOauthUsado {
+  nonce    String   @id
+  criadoEm DateTime @default(now()) @map("criado_em")
+
+  @@map("instagram_oauth_usado")
+}
+
+/// Token da extensão «Doutor Digital no WhatsApp Web» (painel lateral do Chrome). Um por pessoa e por instalação; o texto do token
+/// NUNCA é gravado, só o SHA-256. Revogável (`revogado_em`) e com validade (`expira_em`). O token vale para UMA unidade (`unit_id`): é o que
+/// impede a recepção de uma clínica de ver paciente de outra. Não guarda nome de paciente nem telefone.
+model ExtensaoToken {
+  id          String    @id @default(cuid())
+  tokenHash   String    @unique @map("token_hash")
+  unitId      String    @map("unit_id")
+  /// quem entrou: «chatwoot» (login do CRM da clínica) ou «painel» (usuário do painel)
+  origem      String
+  /// id do agente no Chatwoot (só origem «chatwoot»); com ele a pausa fica no nome de quem clicou
+  agenteId    Int?      @map("agente_id")
+  /// e-mail de quem entrou (para a administração saber de quem é o token)
+  email       String
+  nome        String?
+  criadoEm    DateTime  @default(now()) @map("criado_em")
+  expiraEm    DateTime  @map("expira_em")
+  ultimoUsoEm DateTime? @map("ultimo_uso_em")
+  revogadoEm  DateTime? @map("revogado_em")
+
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@index([unitId])
+  @@index([email])
+  @@map("extensao_tokens")
 }

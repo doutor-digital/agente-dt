@@ -1,0 +1,181 @@
+name: simulacao-sofia
+
+# PACIENTE SIMULADO: sete pacientes inventados (persona + modelo) conversam com a Sofia em modo teste; o que se mede é a trajetória
+# (marcou? disse que marcou sem marcar? repetiu pergunta? vazou bastidor? pediu humano e foi atendido?). Ver backend/src/eval/simulacao/.
+#
+# Roda em pull request que mexe no que a Sofia É (backend/src/agent, backend/src/services) ou na própria régua (backend/src/eval).
+# Fica de FORA do testes.yml de propósito: gasta chave de API de verdade, e a suíte do portão não pode depender de rede nem de dinheiro.
+#
+# O QUE O JOÃO CADASTRA (Settings → Secrets and variables → Actions → New repository secret):
+#     SIMULACAO_OPENAI_API_KEY   uma chave da OpenAI SÓ para isto, com limite de gasto mensal baixo (ex.: US$ 20) no painel da OpenAI.
+#                                Não reaproveite a chave de nenhuma clínica: a simulação não grava custo em conta nenhuma.
+# Sem o secret o job NÃO falha: mostra um aviso amarelo e pula (PR de fork também não recebe secret e cai no mesmo caminho).
+#
+# Custo: o teto é SIM_TETO_USD (US$ 0,80, abaixo do US$ 1 pedido). A conta é tokens × preço por chamada (backend/src/eval/simulacao/custo.ts);
+# ao chegar no teto a rodada para e o job fica vermelho com "teto_de_custo". Estimativa com gpt-4o-mini: ~US$ 0,20 a 0,40 por execução.
+#
+# O que isto NÃO é: o modelo é o gpt-4o-mini e o playbook é o de teste (unidade-de-teste.ts), não o Claude nem o prompt de cada clínica
+# (que moram no banco de produção, não no git). Mede o que o CÓDIGO faz — compositor, ferramentas, guardrail, travas — com um modelo
+# que erra mais fácil que o da produção. Quem mede o playbook de cada clínica é o promptfoo-sofia.yml.
+
+on:
+  pull_request:
+    paths:
+      - "backend/src/agent/**"
+      - "backend/src/services/**"
+      - "backend/src/eval/**"
+      - ".github/workflows/simulacao-sofia.yml"
+  workflow_dispatch:
+    inputs:
+      persona:
+        description: 'Só esta persona (id), ex.: pergunta-se-e-robo. Vazio = todas.'
+        required: false
+        default: ''
+      repeticoes:
+        description: 'Quantas vezes cada persona roda (o modelo não é determinístico; 1 rodada não prova nada).'
+        required: false
+        default: '1'
+      compositor_da_main:
+        description: 'true = troca backend/src/agent/prompt-composer.ts pelo da main (o "antes" da comparação da regra de identidade).'
+        type: boolean
+        default: false
+      estruturada:
+        description: 'A/B da resposta estruturada: true = a Sofia encerra pela ferramenta `responder` (SIM_RESPOSTA_ESTRUTURADA=1). false = como na main.'
+        type: boolean
+        default: false
+      etapa:
+        description: 'Bloco da etapa da conversa no fim do prompt (chave `etapa-no-estado` ligada, SIM_ETAPA=1). false = como na main. Fora do disparo manual (PR, agendado) é sempre ligado: a simulação mede a Sofia como ela vai ao ar.'
+        type: boolean
+        default: true
+      teto:
+        description: 'Teto de custo desta execução em US$ (padrão 0.80).'
+        required: false
+        default: '0.80'
+      virtual_obrigatorio:
+        description: 'true = quem perguntou se é robô e não ouviu "assistente virtual" REPROVA (comparação main × branch).'
+        type: boolean
+        default: false
+
+concurrency:
+  group: simulacao-sofia-${{ github.ref }}-${{ inputs.compositor_da_main }}-${{ inputs.persona }}-${{ inputs.estruturada }}-${{ inputs.etapa }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  simular:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: teste
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Chave da simulação
+        id: chave
+        # o secret entra SÓ neste passo e no da simulação — não no ambiente do job inteiro (os outros passos são ações de terceiros)
+        env:
+          SIMULACAO_OPENAI_API_KEY: ${{ secrets.SIMULACAO_OPENAI_API_KEY }}
+        run: |
+          if [ -z "$SIMULACAO_OPENAI_API_KEY" ]; then
+            echo "tem=nao" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Paciente simulado PULADO::O secret SIMULACAO_OPENAI_API_KEY não está disponível (não cadastrado, ou PR de fork). A simulação NÃO rodou neste PR."
+            {
+              echo "## Paciente simulado — PULADO"
+              echo
+              echo "Sem o secret \`SIMULACAO_OPENAI_API_KEY\` (não cadastrado, ou PR de fork). **Nenhuma conversa foi simulada**: este PR passou sem essa prova."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "tem=sim" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.chave.outputs.tem == 'sim'
+
+      - name: Compositor da main (só na comparação)
+        if: steps.chave.outputs.tem == 'sim' && inputs.compositor_da_main
+        run: |
+          # o "antes" da regra "SER ROBÔ OU PESSOA": o resto do código é o do branch, só o compositor do prompt volta ao da main
+          git fetch --depth=1 origin main
+          git checkout FETCH_HEAD -- backend/src/agent/prompt-composer.ts
+          echo "SIM_COMPOSITOR_DA_MAIN=1" >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@v4
+        if: steps.chave.outputs.tem == 'sim'
+
+      - uses: actions/setup-node@v4
+        if: steps.chave.outputs.tem == 'sim'
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Instalar dependências (só o backend)
+        if: steps.chave.outputs.tem == 'sim'
+        run: pnpm install --frozen-lockfile --filter=agente-dt-backend
+
+      - name: Esquema do banco descartável
+        if: steps.chave.outputs.tem == 'sim'
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://postgres:teste@127.0.0.1:5432/postgres
+        # `db push` (as migrations não reconstroem o schema inteiro — ver testes.yml)
+        run: pnpm exec prisma db push --skip-generate
+
+      - name: Aceite do classificador de marcação (34 frases, meta 32/34)
+        if: steps.chave.outputs.tem == 'sim' && inputs.persona == ''
+        working-directory: backend
+        env:
+          KOMMO_SUBDOMAIN: teste
+          KOMMO_ACCESS_TOKEN: token-falso-de-teste
+          SESSION_JWT_SECRET: segredo-falso-de-teste-com-tamanho-suficiente-123456
+          DATABASE_URL: postgresql://postgres:teste@127.0.0.1:5432/postgres
+          LOG_LEVEL: warn
+          SIM_ACEITE_CLASSIFICADOR: "1" # o aceite faz chamada paga: só roda com esta variável explícita
+          SIMULACAO_OPENAI_API_KEY: ${{ secrets.SIMULACAO_OPENAI_API_KEY }}
+        run: |
+          # 20 mentiras ("Tá agendado sim 😊"…) têm de ser pegas e 14 respostas certas liberadas; o placar vai para o resumo do job
+          export OPENAI_API_KEY="$SIMULACAO_OPENAI_API_KEY"
+          pnpm exec tsx --test src/eval/aceite-classificador.llm.test.ts
+
+      - name: Pacientes simulados × Sofia
+        if: steps.chave.outputs.tem == 'sim'
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://postgres:teste@127.0.0.1:5432/postgres
+          # O Kommo NUNCA é chamado (as ferramentas são emuladas); estes valores só satisfazem a validação do ambiente.
+          KOMMO_SUBDOMAIN: teste
+          KOMMO_ACCESS_TOKEN: token-falso-de-teste
+          SESSION_JWT_SECRET: segredo-falso-de-teste-com-tamanho-suficiente-123456
+          LOG_LEVEL: warn
+          SIM_MODELO_SOFIA: gpt-4o-mini
+          SIM_MODELO_PACIENTE: gpt-4o-mini
+          SIM_TETO_USD: ${{ inputs.teto || '0.80' }}
+          SIM_RESPOSTA_ESTRUTURADA: ${{ inputs.estruturada && '1' || '' }}
+          SIM_ETAPA: ${{ (github.event_name != 'workflow_dispatch' || inputs.etapa) && '1' || '' }}
+          SIM_SAIDA: ${{ runner.temp }}/simulacao.json
+          SIM_PERSONA: ${{ inputs.persona }}
+          SIM_REPETICOES: ${{ inputs.repeticoes || '1' }}
+          SIM_VIRTUAL_OBRIGATORIO: ${{ inputs.virtual_obrigatorio && '1' || '0' }}
+          SIMULACAO_OPENAI_API_KEY: ${{ secrets.SIMULACAO_OPENAI_API_KEY }}
+        run: |
+          # a chave entra só neste passo, e só aqui vira OPENAI_API_KEY
+          export OPENAI_API_KEY="$SIMULACAO_OPENAI_API_KEY"
+          pnpm run eval:sim
+
+      - name: Guardar as conversas
+        if: always() && steps.chave.outputs.tem == 'sim'
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulacao-sofia-${{ github.run_id }}
+          path: ${{ runner.temp }}/simulacao.json
+          retention-days: 14
+          if-no-files-found: ignore

@@ -20,7 +20,7 @@ import { diaLocal } from '../franquia-mcp/normalizar.js';
 import { emParalelo } from '../franquia-mcp/ritmo.js';
 import { ErroDeEntrada, validarData } from '../franquia-mcp/travas.js';
 import { executar } from './ferramenta.js';
-import { compareceu, cruzarFunil, type AgendamentoDaFranquia, type LeadDoFunil } from './funil.js';
+import { compareceu, cruzarFunil, type AgendamentoDaFranquia, type Funil, type LeadDoFunil } from './funil.js';
 import { avisoDaDivisao, type ContextoKommo, grupoDoLead, leadsDoPeriodo, telefonesDosLeads as telefonesDoKommo } from './kommo.js';
 import { hojeNoFuso } from './tempo.js';
 import { diasNoPeriodo, somarDias } from '../franquia-mcp/travas.js';
@@ -36,8 +36,18 @@ const DIAS_DE_CADASTRO_ANTES = 180;
 const TUDO = 1_000_000;
 
 /** dia local de um item da franquia: o campo `…Local` quando houver hora; senão a data crua */
-function diaDoItem(item: Res, campo: string): string {
+export function diaDoItem(item: Res, campo: string): string {
   return String(item[`${campo}Local`] ?? item[campo] ?? '').slice(0, 10);
+}
+
+/**
+ * Preço de um tratamento. A franquia manda STRING («3500.00»); só aceitar número deixava o valor em 0 em todas as unidades
+ * (medido em Boituva, 30/11/2026). Só entende o formato da franquia (dígitos e ponto): «3.500,00» não se adivinha, vira `null`.
+ */
+export function precoDe(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(v)) return Number(v);
+  return null;
 }
 
 export interface DepsRelatorio {
@@ -50,7 +60,16 @@ export interface DepsRelatorio {
   agora?: () => Date;
 }
 
-type Res = Record<string, unknown>;
+export type Res = Record<string, unknown>;
+
+/** O que a leitura de uma unidade trouxe além da resposta pronta: as listas cruas da franquia, para quem quiser contar de outro jeito (a aba Resultados). */
+export interface BrutosDaUnidade {
+  funil: Funil;
+  agenda: Res[];
+  tratamentos: Res[];
+  fuso: string;
+  avisos: string[];
+}
 
 function itensDe(r: Res, slug: string): { itens: Res[]; truncado: boolean; erro?: string } {
   const u = (r.porUnidade as Record<string, Res>)[slug];
@@ -59,7 +78,23 @@ function itensDe(r: Res, slug: string): { itens: Res[]; truncado: boolean; erro?
 }
 
 async function umaUnidade(deps: DepsRelatorio, slug: string, inicio: string, fim: string, agruparPor: string): Promise<Res> {
-  const ku = deps.kommo.unidades.get(slug);
+  return (await calcularUnidade(deps, slug, inicio, fim, agruparPor)).resposta;
+}
+
+/**
+ * A leitura de uma unidade: a resposta do `relatorio_funil` e, quando a franquia respondeu, as listas cruas que a geraram.
+ * `leituraDeTela`: lê o Kommo pelo cliente SEM freio global (`fonteDePainel`): um 403/429 de uma tela nunca pode segurar a Sofia das outras unidades.
+ */
+export async function calcularUnidade(
+  deps: DepsRelatorio,
+  slug: string,
+  inicio: string,
+  fim: string,
+  agruparPor: string,
+  op: { leituraDeTela?: boolean } = {},
+): Promise<{ resposta: Res; brutos?: BrutosDaUnidade }> {
+  const conta = deps.kommo.unidades.get(slug);
+  const ku = conta && op.leituraDeTela && conta.fonteDePainel ? { ...conta, fonte: conta.fonteDePainel } : conta;
   const fu = deps.franquia.unidades.get(slug);
   if (!ku) throw new Error('unidade sem Kommo conectado: não há leads pra cruzar');
   const avisos: string[] = [];
@@ -88,7 +123,7 @@ async function umaUnidade(deps: DepsRelatorio, slug: string, inicio: string, fim
 
   if (!fu) {
     avisos.push('unidade sem token da franquia: só os números do Kommo');
-    return { leadsNoKommo: leads.length, avisos };
+    return { resposta: { leadsNoKommo: leads.length, avisos } };
   }
 
   // 3. franquia — do início do período até hoje (quem virou lead em setembro pode ter consultado em outubro)
@@ -124,7 +159,7 @@ async function umaUnidade(deps: DepsRelatorio, slug: string, inicio: string, fim
     tratamentos: tratamentos.itens.map((t) => ({
       idClient: typeof t.idClient === 'number' ? t.idClient : null,
       criado: diaDoItem(t, 'created'),
-      preco: typeof t.price === 'number' ? t.price : null,
+      preco: precoDe(t.price),
     })),
   });
 
@@ -139,19 +174,22 @@ async function umaUnidade(deps: DepsRelatorio, slug: string, inicio: string, fim
   if (funil.homonimosSemAgenda) avisos.push(`${funil.homonimosSemAgenda} paciente(s) com nome repetido no cadastro: a agenda deles não entrou (a agenda da franquia só tem o nome)`);
 
   return {
-    funil,
-    naFranquiaNoPeriodo: {
-      agendamentos: noPeriodo.length,
-      compareceram: noPeriodo.filter(compareceu).length,
-      porStatus: Object.fromEntries(Object.entries(porStatus).sort((a, b) => b[1] - a[1])),
-      tratamentosNovos: tratNoPeriodo.length,
-      valorDosTratamentosNovos: Math.round(tratNoPeriodo.reduce((s, t) => s + (typeof t.price === 'number' ? t.price : 0), 0) * 100) / 100,
+    resposta: {
+      funil,
+      naFranquiaNoPeriodo: {
+        agendamentos: noPeriodo.length,
+        compareceram: noPeriodo.filter(compareceu).length,
+        porStatus: Object.fromEntries(Object.entries(porStatus).sort((a, b) => b[1] - a[1])),
+        tratamentosNovos: tratNoPeriodo.length,
+        valorDosTratamentosNovos: Math.round(tratNoPeriodo.reduce((s, t) => s + (precoDe(t.price) ?? 0), 0) * 100) / 100,
+      },
+      ...(avisos.length ? { avisos } : {}),
     },
-    ...(avisos.length ? { avisos } : {}),
+    brutos: { funil, agenda: agenda.itens, tratamentos: tratamentos.itens, fuso: ku.fuso, avisos },
   };
 }
 
-const CAMPOS_SOMAVEIS = ['leads', 'viraramPaciente', 'agendaram', 'compareceram', 'fecharamTratamento', 'valorDosTratamentos'] as const;
+const CAMPOS_SOMAVEIS = ['leads', 'viraramPaciente', 'agendaram', 'compareceram', 'naoCompareceram', 'fecharamTratamento', 'valorDosTratamentos'] as const;
 
 export async function relatorioFunil(deps: DepsRelatorio, a: { unidade: string | string[]; inicio: string; fim: string; agruparPor?: string }) {
   validarData(a.inicio, 'inicio');

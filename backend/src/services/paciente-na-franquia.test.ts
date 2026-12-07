@@ -99,3 +99,21 @@ test('paciente na franquia: avaliação atendida há mais de 90 dias não trava 
   const recente = resumirPaciente(1, [ag('2026-07-10', '10:00', SPINE_STATUS.ATENDIDO, 'AVALIACAO')], [], AGORA_PAULO);
   assert.equal(recente.ultimaConsultaAtendida?.quando, '2026-07-10T10:00', '88 dias atrás ainda conta');
 });
+
+test('paciente na franquia: proximaConsulta pula a sessão (retorno marcado depois da sessão ainda é achado)', () => {
+  const p = resumirPaciente(
+    365001,
+    [
+      ag('2026-10-08', '18:00', SPINE_STATUS.AGENDADO, 'SESSAO'),
+      ag('2026-10-09', '10:00', SPINE_STATUS.CONFIRMADO, 'RETORNO'),
+      ag('2026-10-13', '18:00', SPINE_STATUS.AGENDADO, 'SESSAO'),
+    ],
+    [{ idStatus: 45, statusName: 'Em andamento' }],
+    AGORA_PAULO,
+  );
+  assert.equal(p.proximo?.quando, '2026-10-08T18:00');
+  assert.equal(p.proximaConsulta?.quando, '2026-10-09T10:00');
+  assert.equal(p.proximaConsulta?.consulta, true);
+  const soSessoes = resumirPaciente(365001, HISTORICO_PAULO, [{ idStatus: 45, statusName: 'Em andamento' }], AGORA_PAULO);
+  assert.equal(soSessoes.proximaConsulta, null, 'só sessões pela frente: nenhuma consulta');
+});

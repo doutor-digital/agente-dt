@@ -8,7 +8,7 @@
  *  - ligado: as regras novas valem.
  *
  * As decisões (16/10/2026):
- *  1. Dois pacientes da franquia com o MESMO telefone: etiqueta CONFLITO_FRANQUIA no cartão, nada é gravado; a SDR
+ *  1. Dois ou mais pacientes da franquia com o MESMO telefone: etiqueta CONFLITO_FRANQUIA no cartão, nada é gravado; a SDR
  *     escolhe uma vez no widget qual é o paciente; o `⚙ idClient (franquia)` fica gravado no cartão e, dali em
  *     diante, o casamento usa o idClient e não pergunta de novo.
  *  2. Ex-paciente que volta vai para RETORNO PÓS-TRATAMENTO. Tratamento FINALIZADO nunca leva o cartão para GANHO.
@@ -25,7 +25,7 @@
 import { SPINE_STATUS, type SpineSchedule } from '../services/spine.service.js';
 import type { KommoLead } from '../services/kommo.service.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
-import { chaveTelefone, ehAvaliacao, ehConsulta, nomeDaFranquia, nomeParaBusca, normalizar } from './franquia-sync.js';
+import { chaveTelefone, ehAvaliacao, ehConsulta, ehSessao, nomeDaFranquia, nomeParaBusca, normalizar } from './franquia-sync.js';
 import { normalizarNome } from './kommo-schema.js';
 
 export const ID_AUTOMACAO = 'casamento-jornada';
@@ -204,8 +204,21 @@ export function identidadeDoPaciente(idClient: number | null | undefined, idsCli
 }
 
 export function notaConflitoDeTelefone(pacientes: Array<{ idClient: number | null; nome?: string | null }>): string {
-  const lista = pacientes.map((p) => (p.idClient ? `idClient ${p.idClient}${p.nome ? ` (${p.nome})` : ''}` : (p.nome ?? 'sem id'))).join(' e ');
-  return `⚠ Dois pacientes da franquia usam o telefone deste cartão: ${lista}. O robô não grava nada aqui até alguém escolher qual deles é o dono do cartão. Escolha no widget do cartão (bloco da franquia → "Qual é o paciente deste cartão?"). Escolhido, o ⚙ idClient fica gravado e o robô não pergunta de novo. Etiqueta ${TAG_CONFLITO}.`;
+  // 30/11 (Salto, cartão 2844470): eram 3 pacientes e a nota dizia "Dois". A quantidade sai da lista, mas de pacientes
+  // DISTINTOS: o worker pode mandar o mesmo idClient duas vezes (nome da agenda ≠ nome do tratamento), e aí a nota
+  // contaria uma pessoa a mais do que o widget oferece. Distinto = mesmo idClient; sem id, mesmo nome normalizado.
+  const vistos = new Set<string>();
+  const distintos = pacientes.filter((p) => {
+    const chave = p.idClient ? `id:${p.idClient}` : `nome:${normalizar(p.nome ?? '')}`;
+    if (vistos.has(chave)) return false;
+    vistos.add(chave);
+    return true;
+  });
+  const itens = distintos.map((p) => (p.idClient ? `idClient ${p.idClient}${p.nome ? ` (${p.nome})` : ''}` : (p.nome ?? 'sem id')));
+  const lista = itens.length > 1 ? `${itens.slice(0, -1).join(', ')} e ${itens[itens.length - 1]}` : itens.join('');
+  const n = distintos.length;
+  const quem = n === 1 ? '1 paciente da franquia usa' : `${n === 2 ? 'Dois' : n} pacientes da franquia usam`;
+  return `⚠ ${quem} o telefone deste cartão: ${lista}. O robô não grava nada aqui até alguém escolher qual deles é o dono do cartão. Escolha no widget do cartão (bloco da franquia → "Qual é o paciente deste cartão?"). Escolhido, o ⚙ idClient fica gravado e o robô não pergunta de novo. Etiqueta ${TAG_CONFLITO}.`;
 }
 
 /** ruleKey (tabela `card_alert`) que guarda os candidatos do conflito: o widget lê daqui quem oferecer. */
@@ -242,10 +255,6 @@ function epochDe(s: Pick<SpineSchedule, 'dateAttendanceUtc'>): number | null {
   if (!s.dateAttendanceUtc) return null;
   const t = Math.floor(Date.parse(s.dateAttendanceUtc) / 1000);
   return Number.isFinite(t) ? t : null;
-}
-
-function ehSessao(s: Pick<SpineSchedule, 'categoryName'>): boolean {
-  return !!normalizar(s.categoryName) && !ehConsulta(s);
 }
 
 export type TipoDeFalta = 'sessão' | 'retorno';

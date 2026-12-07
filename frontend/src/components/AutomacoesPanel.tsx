@@ -25,6 +25,7 @@ import {
   PiChatCircleDotsBold,
   PiClipboardTextBold,
   PiGearSixBold,
+  PiShareNetworkBold,
   PiPencilSimpleLineBold,
   PiSpinnerGapBold,
   PiWarningBold,
@@ -58,6 +59,12 @@ const GRUPOS: Array<{ risco: RiscoAutomacao; titulo: string; explica: string; Ic
     Icone: PiClipboardTextBold,
   },
   {
+    risco: 'manda-dado-externo',
+    titulo: 'Mandam dado para fora (Meta)',
+    explica: 'Enviam conversões para a Meta (anúncios). O que saiu não tem como desfazer, e a Meta não avisa se veio repetido.',
+    Icone: PiShareNetworkBold,
+  },
+  {
     risco: 'comportamento',
     titulo: 'Mudam o jeito da IA (ou o custo)',
     explica: 'Não movem nem escrevem nada: mexem em como a IA responde ou em quanto ela gasta.',
@@ -87,6 +94,7 @@ const ACAO: Record<AcaoSimulada, { rotulo: string; cor: string; explica: string 
   etiquetaria: { rotulo: 'etiquetaria', cor: 'text-amber-300 bg-amber-500/10 ring-amber-500/30', explica: 'poria a etiqueta ▶ (e o bot dela mandaria a mensagem)' },
   pularia: { rotulo: 'pularia', cor: 'text-zinc-300 bg-zinc-500/10 ring-zinc-500/30', explica: 'não poria a etiqueta — o motivo diz por quê' },
   alertaria: { rotulo: 'alertaria', cor: 'text-orange-300 bg-orange-500/10 ring-orange-500/30', explica: 'abriria a tarefa ALERTA pra SDR (ex.: a IA prometeu uma consulta que não existe)' },
+  mandaria: { rotulo: 'mandaria', cor: 'text-teal-300 bg-teal-500/10 ring-teal-500/30', explica: 'mandaria esta mensagem ao paciente (o texto está ao lado)' },
 };
 
 const quando = (iso: string) =>
@@ -262,7 +270,15 @@ function Linha({
         <div className="min-w-[14rem] flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-zinc-100">{a.nome}</span>
-            {a.vemDoAmbiente && (
+            {a.fora && (
+              <span
+                className="rounded border border-zinc-600 px-1.5 py-px text-[10px] uppercase tracking-wider text-zinc-400"
+                title="Esta unidade está fora desta automação por regra do código: ela nunca liga aqui, nem com * na lista."
+              >
+                fora
+              </span>
+            )}
+            {a.vemDoAmbiente && !a.fora && (
               <span
                 className="rounded border border-zinc-700 px-1.5 py-px text-[10px] uppercase tracking-wider text-zinc-500"
                 title={`Ninguém mexeu nesta tela — o valor ainda vem de ${a.chave} no .env da VPS: "${a.ambiente || '(vazio)'}"`}
@@ -321,7 +337,7 @@ function Linha({
               <button
                 key={e}
                 type="button"
-                disabled={salvando}
+                disabled={salvando || a.fora}
                 onClick={() => pedir(e)}
                 title={e === 'seco' ? 'Decide e mostra em "o que ela faria", mas não toca no Kommo' : undefined}
                 className={`rounded-md px-2.5 py-1 text-xs font-medium transition disabled:opacity-50 ${corDoBotao(e, a.estado === e)}`}

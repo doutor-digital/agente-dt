@@ -1,4 +1,7 @@
 import axios, { AxiosError, type AxiosAdapter, type AxiosInstance, type AxiosRequestConfig } from 'axios';
+import { contextoDaSimulacao } from '../simulacao/contexto.js';
+import { criarKommoSimulado } from '../simulacao/kommo-simulado.js';
+import { semTravessao } from '../lib/sem-travessao.js';
 import { ehDaConsultoria, responsavelDaTarefa, type UsuarioKommo } from '../lib/responsavel-da-tarefa.js';
 import type { Unit } from '@prisma/client';
 import { env } from '../lib/env.js';
@@ -45,6 +48,40 @@ export interface KommoLead {
     tags?: Array<{ id: number; name: string }>;
     contacts?: Array<{ id: number; is_main?: boolean }>;
   };
+}
+
+/** Um lead da caixa "Leads de entrada" (unsorted). `uid` é a chave de aceitar/vincular; `leadId` é o cartão provisório. */
+export interface EntradaDoKommo {
+  uid: string;
+  pipelineId: number;
+  /** chats, forms, sip, mail */
+  categoria: string;
+  /** epoch em segundos */
+  criadoEm: number;
+  leadId: number | null;
+  contatoId: number | null;
+}
+
+/**
+ * Uma conversa da caixa "Leads de entrada" como o conector a LÊ: com nome, telefone e canal (o `metadata` do Kommo).
+ * Nada de texto da mensagem: isso é dado de saúde e só sai pela leitura de UM cartão.
+ */
+export interface ConversaNaEntrada {
+  uid: string;
+  /** o cartão provisório da conversa */
+  leadId: number | null;
+  contatoId: number | null;
+  pipelineId: number;
+  /** chats, forms, sip, mail */
+  categoria: string;
+  /** epoch em segundos */
+  criadoEm: number;
+  nome: string | null;
+  telefone: string | null;
+  /** `metadata.source_name` (ou o `source_name` da raiz) */
+  origem: string | null;
+  /** `metadata.service`: o canal (whatsapp, waba…) */
+  canal: string | null;
 }
 
 /** Transmissão do WhatsApp (tela "Transmissões"). `filter.tag` traz os ids das etiquetas do segmento. */
@@ -125,6 +162,8 @@ export interface KommoTarefa {
   entity_id?: number | null;
   entity_type?: string | null;
   responsible_user_id?: number | null;
+  /** quem criou: 0 = integração/robô (alerta, guia, Sofia); id de usuário = gente. Ausente = não sabemos (tratar como gente). */
+  created_by?: number | null;
   is_completed?: boolean;
   /** o resultado com que a tarefa foi concluída (só nas concluídas) */
   result?: { text?: string | null } | null;
@@ -1037,6 +1076,20 @@ export class KommoClient {
   }
 
   /**
+   * Telefone do contato, FALHANDO de verdade quando o Kommo não responde (`getContactBasico` devolve `null` nos dois casos: «sem telefone» e «não li»).
+   * Quem decide se o contato é paciente (o robô do convite ao WhatsApp) não pode tomar «não li» por «contato sem telefone».
+   */
+  async getContactPhoneOuErro(contactId: number): Promise<string | null> {
+    try {
+      const { data } = await this.http.get<{ custom_fields_values?: Array<{ field_code?: string; values?: Array<{ value?: string }> }> }>(`/contacts/${contactId}`);
+      const tel = data?.custom_fields_values?.find((f) => f.field_code === 'PHONE')?.values?.[0]?.value;
+      return typeof tel === 'string' && tel.trim() ? tel.trim() : null;
+    } catch (err) {
+      wrapAxiosError(err, `getContactPhoneOuErro(${contactId})`);
+    }
+  }
+
+  /**
    * Contatos que a busca do Kommo devolve para um texto, com os leads deles junto.
    *
    * ATENÇÃO a quem for usar isto para casar paciente: o `query` do Kommo é busca TEXTUAL
@@ -1158,6 +1211,196 @@ export class KommoClient {
       return data?._embedded?.contacts ?? [];
     } catch (err) {
       wrapAxiosError(err, `buscarContatosPorTexto(${texto})`);
+    }
+  }
+
+  // ─── "Leads de entrada" (unsorted) ─────────────────────────────────────────────────────────────────────────────
+  // Ver `lib/entrada-automatica.ts`. Aqui só a rede: nenhuma regra mora neste bloco.
+
+  /**
+   * A caixa "Leads de entrada" (`GET /leads/unsorted`), do mais novo ao mais velho. Só o que a API devolve: `uid` (chave de
+   * `aceitar`/`vincular`), o funil onde o lead está, a categoria (chats, forms, sip, mail), quando entrou, e o cartão e o
+   * contato embutidos. Erro do Kommo LANÇA: "não consegui ler" nunca pode virar "a caixa está vazia".
+   * `completa: false` = parou no teto de páginas e ainda havia mais.
+   */
+  async listarEntrada(opcoes: { categoria?: string; maxPaginas?: number } = {}): Promise<{ itens: EntradaDoKommo[]; completa: boolean }> {
+    const maxPaginas = opcoes.maxPaginas ?? 4;
+    const itens: EntradaDoKommo[] = [];
+    let completa = false;
+    for (let page = 1; page <= maxPaginas; page++) {
+      try {
+        const { data, status } = await this.http.get<{
+          _embedded?: {
+            unsorted?: Array<{
+              uid?: string;
+              pipeline_id?: number;
+              category?: string;
+              created_at?: number;
+              _embedded?: { leads?: Array<{ id?: number }>; contacts?: Array<{ id?: number }> };
+            }>;
+          };
+        }>('/leads/unsorted', {
+          params: {
+            limit: 250,
+            page,
+            ...(opcoes.categoria ? { 'filter[category][]': opcoes.categoria } : {}),
+            'order[created_at]': 'desc',
+          },
+        });
+        const lote = status === 204 ? [] : (data?._embedded?.unsorted ?? []);
+        for (const u of lote) {
+          if (typeof u.uid !== 'string' || !u.uid || typeof u.created_at !== 'number') continue;
+          itens.push({
+            uid: u.uid,
+            pipelineId: typeof u.pipeline_id === 'number' ? u.pipeline_id : 0,
+            categoria: typeof u.category === 'string' ? u.category : '',
+            criadoEm: u.created_at,
+            leadId: u._embedded?.leads?.[0]?.id ?? null,
+            contatoId: u._embedded?.contacts?.[0]?.id ?? null,
+          });
+        }
+        if (lote.length < 250) {
+          completa = true;
+          break;
+        }
+      } catch (err) {
+        wrapAxiosError(err, `listarEntrada(${page})`);
+      }
+    }
+    return { itens, completa };
+  }
+
+  /**
+   * A caixa "Leads de entrada" para LEITURA do conector: do mais novo ao mais velho, só o que cai em [`deUnix`, `ateUnix`]
+   * (o Kommo não filtra a caixa por data, então a leitura pára assim que uma página passa do início da janela).
+   * `truncado` = bateu no teto de páginas sem chegar ao início da janela: o que ficou de fora é o mais ANTIGO, e o total é um mínimo.
+   * Erro do Kommo LANÇA. Não escreve nada.
+   */
+  async lerEntrada(deUnix: number, ateUnix: number, maxPaginas = 4): Promise<{ itens: ConversaNaEntrada[]; truncado: boolean }> {
+    type Bruto = {
+      uid?: string;
+      pipeline_id?: number;
+      category?: string;
+      created_at?: number;
+      source_name?: unknown;
+      metadata?: { from?: unknown; service?: unknown; source_name?: unknown; client?: { name?: unknown } | null } | null;
+      _embedded?: { leads?: Array<{ id?: number }>; contacts?: Array<{ id?: number }> };
+    };
+    const texto = (v: unknown): string | null => (typeof v === 'string' ? v.trim() || null : typeof v === 'number' ? String(v) : null);
+    const itens: ConversaNaEntrada[] = [];
+    for (let page = 1; page <= maxPaginas; page++) {
+      try {
+        const { data, status } = await this.http.get<{ _embedded?: { unsorted?: Bruto[] }; _links?: { next?: unknown } } | ''>('/leads/unsorted', {
+          params: { limit: 250, page, 'order[created_at]': 'desc' },
+        });
+        const lote = status === 204 || !data ? [] : (data._embedded?.unsorted ?? []);
+        let maisAntigo = Infinity;
+        for (const u of lote) {
+          if (typeof u.uid !== 'string' || !u.uid || typeof u.created_at !== 'number') continue;
+          maisAntigo = Math.min(maisAntigo, u.created_at);
+          if (u.created_at < deUnix || u.created_at > ateUnix) continue;
+          itens.push({
+            uid: u.uid,
+            leadId: u._embedded?.leads?.[0]?.id ?? null,
+            contatoId: u._embedded?.contacts?.[0]?.id ?? null,
+            pipelineId: typeof u.pipeline_id === 'number' ? u.pipeline_id : 0,
+            categoria: typeof u.category === 'string' ? u.category : '',
+            criadoEm: u.created_at,
+            nome: texto(u.metadata?.client?.name),
+            telefone: texto(u.metadata?.from),
+            origem: texto(u.metadata?.source_name) ?? texto(u.source_name),
+            canal: texto(u.metadata?.service),
+          });
+        }
+        // fim da lista: página vazia, ou curta e sem `_links.next` (se o Kommo limitar a página abaixo de 250, o `next` segue a leitura)
+        const temProxima = !!(data && data._links?.next);
+        if (lote.length === 0 || (lote.length < 250 && !temProxima)) return { itens, truncado: false };
+        if (maisAntigo < deUnix) return { itens, truncado: false };
+      } catch (err) {
+        wrapAxiosError(err, `lerEntrada(p${page})`);
+      }
+    }
+    return { itens, truncado: true };
+  }
+
+  /** Os telefones do contato (campo PHONE), na forma como estão gravados. Erro do Kommo LANÇA (contato sem telefone = `[]`). */
+  async telefonesDoContato(contactId: number): Promise<string[]> {
+    try {
+      const { data } = await this.http.get<{ custom_fields_values?: Array<{ field_code?: string; values?: Array<{ value?: unknown }> }> | null } | ''>(
+        `/contacts/${contactId}`,
+      );
+      if (!data) return [];
+      const campo = data.custom_fields_values?.find((f) => f.field_code === 'PHONE');
+      return (campo?.values ?? []).map((v) => (typeof v.value === 'string' ? v.value.trim() : '')).filter(Boolean);
+    } catch (err) {
+      wrapAxiosError(err, `telefonesDoContato(${contactId})`);
+    }
+  }
+
+  /**
+   * Contatos que casam com um texto (telefone), com os leads deles — como `buscarContatos`, mas o erro do Kommo LANÇA em vez de
+   * virar `null` (quem decide "sem cartão" precisa do status: 403 é token sem escopo e não passa em 5 minutos). 204 = `[]`.
+   */
+  async buscarContatosPorTelefone(
+    texto: string,
+    limite = 50,
+    pagina = 1,
+  ): Promise<Array<{ id: number; telefones: string[]; leadIds: number[] }>> {
+    const termo = texto.trim();
+    if (!termo) return [];
+    try {
+      const { data, status } = await this.http.get<{
+        _embedded?: {
+          contacts?: Array<{
+            id?: number;
+            custom_fields_values?: Array<{ field_code?: string; values?: Array<{ value?: unknown }> }> | null;
+            _embedded?: { leads?: Array<{ id?: number }> };
+          }>;
+        };
+      }>('/contacts', { params: { query: termo, limit: Math.min(50, Math.max(1, limite)), with: 'leads', ...(pagina > 1 ? { page: Math.floor(pagina) } : {}) } });
+      if (status === 204) return [];
+      return (data?._embedded?.contacts ?? []).flatMap((c) => {
+        if (typeof c.id !== 'number') return [];
+        const campo = c.custom_fields_values?.find((f) => f.field_code === 'PHONE');
+        return [
+          {
+            id: c.id,
+            telefones: (campo?.values ?? []).map((v) => (typeof v.value === 'string' ? v.value.trim() : '')).filter(Boolean),
+            leadIds: (c._embedded?.leads ?? []).map((l) => l.id).filter((id): id is number => typeof id === 'number'),
+          },
+        ];
+      });
+    } catch (err) {
+      wrapAxiosError(err, `buscarContatosPorTelefone(${termo})`);
+    }
+  }
+
+  /**
+   * Vincula o lead de entrada (chat) a um cartão que já existe: o mesmo botão "vincular" da tela. A conversa passa a cair
+   * no cartão e o lead de entrada some. NÃO muda a etapa do cartão, NÃO cria cartão, NÃO une os contatos. Só chats; só admin.
+   * Erro do Kommo LANÇA (o chamador decide se tenta de novo).
+   */
+  async vincularEntrada(uid: string, leadId: number): Promise<void> {
+    try {
+      await this.http.post(`/leads/unsorted/${encodeURIComponent(uid)}/link`, { link: { entity_id: leadId, entity_type: 'leads' } });
+    } catch (err) {
+      wrapAxiosError(err, `vincularEntrada(${leadId})`);
+    }
+  }
+
+  /**
+   * Aceita o lead de entrada: vira um cartão de verdade, na etapa `statusId`. ATENÇÃO: é uma mudança de etapa — os robôs de
+   * "entra na etapa" do destino (boas-vindas, primeiro contato) podem disparar. Devolve o id do cartão criado (ou `null`).
+   */
+  async aceitarEntrada(uid: string, statusId: number): Promise<{ leadId: number | null }> {
+    try {
+      const { data } = await this.http.post<{ _embedded?: { leads?: Array<{ id?: number }> } } | ''>(
+        `/leads/unsorted/${encodeURIComponent(uid)}/accept`,
+        { status_id: statusId },
+      );
+      return { leadId: (data && data._embedded?.leads?.[0]?.id) || null };
+    } catch (err) {
+      wrapAxiosError(err, `aceitarEntrada(${statusId})`);
     }
   }
 
@@ -1478,54 +1721,7 @@ export class KommoClient {
     value: string | number | string[],
     enums: ReadonlyArray<{ id: number; value: string }> = [],
   ): Promise<void> {
-    let values: Array<Record<string, unknown>>;
-
-    if (fieldType === 'text' || fieldType === 'textarea') {
-      if (typeof value !== 'string') {
-        throw new Error(`field ${fieldId} (${fieldType}) requer string, recebeu ${typeof value}`);
-      }
-      values = [{ value: downgradeEmoji(value) }];
-    } else if (fieldType === 'numeric' || fieldType === 'monetary') {
-      // `monetary` aceita o mesmo formato do `numeric` no PATCH — só o número,
-      // sem "R$" e sem separador de milhar. Ficou de fora até 01/09/2026, e o
-      // efeito era a IA não conseguir gravar "Valor pago / entrada" quando o
-      // paciente mandava o comprovante: a tool estourava com "tipo não
-      // suportado" e o campo ficava vazio no cartão.
-      const num = paraNumero(value);
-      if (num == null) {
-        throw new Error(`field ${fieldId} (${fieldType}) recebeu valor não-numérico: ${value}`);
-      }
-      values = [{ value: num }];
-    } else if (fieldType === 'date' || fieldType === 'birthday') {
-      let unixSec: number;
-      if (typeof value === 'number') {
-        unixSec = value > 1e12 ? Math.floor(value / 1000) : Math.floor(value);
-      } else if (typeof value === 'string') {
-        const parsed = epochDeCampoData(value);
-        if (parsed == null) {
-          throw new Error(`field ${fieldId} (${fieldType}) ISO inválido: ${value}`);
-        }
-        unixSec = parsed;
-      } else {
-        throw new Error(`field ${fieldId} (${fieldType}) requer ISO string ou number`);
-      }
-      values = [{ value: unixSec }];
-    } else if (fieldType === 'select' || fieldType === 'radiobutton') {
-      if (typeof value !== 'string') {
-        throw new Error(`field ${fieldId} (${fieldType}) requer string (label da opção)`);
-      }
-      const enumId = resolveEnumId(value, enums);
-      values = enumId != null ? [{ enum_id: enumId }] : [{ value: downgradeEmoji(value) }];
-    } else if (fieldType === 'multiselect') {
-      const arr = Array.isArray(value) ? value : [value];
-      values = arr.map((v) => {
-        const label = String(v);
-        const enumId = resolveEnumId(label, enums);
-        return enumId != null ? { enum_id: enumId } : { value: downgradeEmoji(label) };
-      });
-    } else {
-      throw new Error(`field ${fieldId} tipo não suportado: ${fieldType}`);
-    }
+    const values = valoresDoCampo(fieldId, fieldType, value, enums);
 
     try {
       await this.http.patch(`/leads/${leadId}`, {
@@ -2755,7 +2951,8 @@ export class KommoClient {
 
     const t0Patch = performance.now();
     try {
-      const safeText = downgradeEmoji(text, this.creds.slug);
+      // fala ao paciente: sem travessão (João 18/11: "fica parecendo IA")
+      const safeText = downgradeEmoji(semTravessao(text), this.creds.slug);
       const wasDowngraded = safeText !== text;
       const sentBytes = Buffer.byteLength(safeText, 'utf8');
       const hasEmoji = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(safeText);
@@ -2976,7 +3173,7 @@ export class KommoClient {
     if (this.creds.bypassSalesbot && this.creds.replyFieldId) {
       const t0 = performance.now();
       try {
-        const chunks = splitIntoChunks(downgradeEmoji(text, this.creds.slug), 240);
+        const chunks = splitIntoChunks(downgradeEmoji(semTravessao(text), this.creds.slug), 240);
         for (let i = 0; i < chunks.length; i++) {
           await this.http.patch(
             `/leads/${leadId}`,
@@ -3041,7 +3238,7 @@ export class KommoClient {
     if (chatId) {
       const t0 = performance.now();
       // sem o slug de propósito (o caminho nunca aplicou sem-carinha); só o ☺️ da confirmação, onde a unidade o liga, é protegido
-      const safeText = preservandoSorrisoColorido(this.creds.slug, text, (t) => downgradeEmoji(t));
+      const safeText = preservandoSorrisoColorido(this.creds.slug, semTravessao(text), (t) => downgradeEmoji(t));
       const wasDowngraded = safeText !== text;
       try {
         const { data } = await this.http.post(`/chats/${chatId}/messages`, {
@@ -3269,7 +3466,10 @@ export function createKommoClient(
   >,
 ): KommoClient {
   const creds = credsFromUnit(unit);
-  return new KommoClient(creds, buildHttp(creds));
+  const real = new KommoClient(creds, buildHttp(creds));
+  // Simulador da clínica: quem pede um cliente do Kommo dentro da simulação recebe o cartão de mentira (escrita só anotada, metadados reais).
+  const simulacao = contextoDaSimulacao();
+  return simulacao ? criarKommoSimulado(real, simulacao.cartao) : real;
 }
 
 /**
@@ -3337,3 +3537,64 @@ export const KommoService = {
 };
 
 export type KommoServiceType = typeof KommoService;
+
+/**
+ * O valor de um campo de cartão no formato do PATCH do Kommo (`[{ value }]`, `[{ enum_id }]`…), a partir do tipo do campo. Lança para valor que o tipo
+ * não aceita. É o que `setLeadCustomFieldValue` usa, separado para quem grava vários campos num PATCH só (`gravarCamposDoLead`).
+ */
+export function valoresDoCampo(
+  fieldId: number,
+  fieldType: KommoFieldType,
+  value: string | number | string[],
+  enums: ReadonlyArray<{ id: number; value: string }> = [],
+): Array<Record<string, unknown>> {
+  let values: Array<Record<string, unknown>>;
+  if (fieldType === 'text' || fieldType === 'textarea') {
+    if (typeof value !== 'string') {
+      throw new Error(`field ${fieldId} (${fieldType}) requer string, recebeu ${typeof value}`);
+    }
+    values = [{ value: downgradeEmoji(value) }];
+  } else if (fieldType === 'numeric' || fieldType === 'monetary') {
+    // `monetary` aceita o mesmo formato do `numeric` no PATCH — só o número,
+    // sem "R$" e sem separador de milhar. Ficou de fora até 01/09/2026, e o
+    // efeito era a IA não conseguir gravar "Valor pago / entrada" quando o
+    // paciente mandava o comprovante: a tool estourava com "tipo não
+    // suportado" e o campo ficava vazio no cartão.
+    const num = paraNumero(value);
+    if (num == null) {
+      throw new Error(`field ${fieldId} (${fieldType}) recebeu valor não-numérico: ${value}`);
+    }
+    values = [{ value: num }];
+  } else if (fieldType === 'date' || fieldType === 'birthday') {
+    let unixSec: number;
+    if (typeof value === 'number') {
+      unixSec = value > 1e12 ? Math.floor(value / 1000) : Math.floor(value);
+    } else if (typeof value === 'string') {
+      const parsed = epochDeCampoData(value);
+      if (parsed == null) {
+        throw new Error(`field ${fieldId} (${fieldType}) ISO inválido: ${value}`);
+      }
+      unixSec = parsed;
+    } else {
+      throw new Error(`field ${fieldId} (${fieldType}) requer ISO string ou number`);
+    }
+    values = [{ value: unixSec }];
+  } else if (fieldType === 'select' || fieldType === 'radiobutton') {
+    if (typeof value !== 'string') {
+      throw new Error(`field ${fieldId} (${fieldType}) requer string (label da opção)`);
+    }
+    const enumId = resolveEnumId(value, enums);
+    values = enumId != null ? [{ enum_id: enumId }] : [{ value: downgradeEmoji(value) }];
+  } else if (fieldType === 'multiselect') {
+    const arr = Array.isArray(value) ? value : [value];
+    values = arr.map((v) => {
+      const label = String(v);
+      const enumId = resolveEnumId(label, enums);
+      return enumId != null ? { enum_id: enumId } : { value: downgradeEmoji(label) };
+    });
+  } else {
+    throw new Error(`field ${fieldId} tipo não suportado: ${fieldType}`);
+  }
+
+  return values;
+}

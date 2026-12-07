@@ -10,14 +10,17 @@ import type { Unit } from '@prisma/client';
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 import { fusoDaUnidade } from './fuso.js';
-import { avisosDoAmbiente, freiosDoAmbiente } from './disparo/freios.js';
+import { avisosDoAmbiente, freiosDaUnidade, freiosDoAmbiente, slugsComFreioProprio } from './disparo/freios.js';
 import { rodarUnidade, rodadasSemAndar, type OndaNoLote } from './disparo/lote.js';
 import { filtroDeMontagemMorta } from './disparo/montagem.js';
 import { avisosDaListaDeTeste, portoReal } from './disparo/porto.js';
+import { avisosDaRegraDeCliente, usaRegraDeCliente } from './disparo/conferencia.js';
 import { alertaSemAndar } from './disparo/alerta.js';
 import { enviarTelegram } from './telegram.js';
 import { definicaoDaOnda } from './disparo/onda.js';
 import { leadsQuePediramSair } from './disparo/publico.js';
+import { rodadaDoDisparoNoCrm } from './disparo/chatwoot/rodada.js';
+import { avisoDoTetoDeGasto, avisosDoPrecoDeReserva } from './disparo/chatwoot/custo.js';
 
 const PASSO_MS = Number(process.env.DISPARO_PASSO_MS) > 0 ? Number(process.env.DISPARO_PASSO_MS) : 60_000;
 /** Por quanto tempo depois do envio ainda procuramos um SAIR. */
@@ -71,7 +74,7 @@ const ENVIO_PRESO_MS = 15 * 60_000;
 export async function fecharEnviosPresos(agora = Date.now()): Promise<number> {
   const r = await prisma.disparoDestinatario.updateMany({
     where: { estado: 'enviando', enviadoEm: { lt: new Date(agora - ENVIO_PRESO_MS) } },
-    data: { estado: 'falhou', motivo: 'INCERTO: o processo caiu durante o envio. Confira no WhatsApp antes de mandar de novo (nunca reenviado sozinho)' },
+    data: { estado: 'falhou', decididoEm: new Date(agora), motivo: 'INCERTO: o processo caiu durante o envio. Confira no WhatsApp antes de mandar de novo (nunca reenviado sozinho)' },
   });
   return r.count;
 }
@@ -89,7 +92,7 @@ export async function cancelarMontagensPresas(agora = Date.now()): Promise<numbe
  * episódio (no log continua a cada 5). O episódio acaba quando alguém anda; aí o próximo pode avisar de novo.
  */
 export async function depoisDaRodada(
-  unit: { id: string; slug: string },
+  unit: { id: string; slug: string; confereNoKommo?: boolean },
   r: Parameters<typeof rodadasSemAndar>[1],
   ctx: { avisar: (texto: string) => Promise<unknown>; contagem: Map<string, number> },
 ): Promise<void> {
@@ -99,7 +102,7 @@ export async function depoisDaRodada(
     logger.error({ unit: unit.slug, rodadas: parada, adiados: r.adiados }, 'disparo: a onda está SEM ANDAR — rodadas seguidas só com pessoas adiadas (franquia fora do ar? banco instável?)');
   }
   if (parada === SEM_ANDAR_PARA_ALERTAR) {
-    await ctx.avisar(alertaSemAndar({ unidade: unit.slug, rodadas: parada, adiados: r.adiados })).catch((err) => logger.warn({ err: String(err) }, 'disparo: não consegui avisar o João no Telegram'));
+    await ctx.avisar(alertaSemAndar({ unidade: unit.slug, rodadas: parada, adiados: r.adiados, confereNoKommo: unit.confereNoKommo })).catch((err) => logger.warn({ err: String(err) }, 'disparo: não consegui avisar o João no Telegram'));
   }
 }
 
@@ -113,7 +116,8 @@ export async function rodadaDoDisparo(): Promise<void> {
   // Os SAIR são varridos SEMPRE, com ou sem onda aprovada: onda parada por SAIR espera o João retomar, e ele decide vendo os SAIR de
   // agora; depois que a onda conclui, quem pede SAIR não pode seguir com a oferta no prompt da Sofia. Sem unidades da rodada,
   // `varrerSaidas` busca a unidade de cada envio no banco.
-  const ondas = await prisma.disparoOnda.findMany({ where: { estado: 'aprovada' }, orderBy: { criadoEm: 'asc' }, include: { unit: true } });
+  // Só as ondas do Kommo: as do CRM (origem 'chatwoot') têm o Porto delas e a TRAVA delas (`disparo/chatwoot/rodada.ts`, chamada por `talvezRodarCrm`): o Chatwoot lento não atrasa o Kommo.
+  const ondas = await prisma.disparoOnda.findMany({ where: { estado: 'aprovada', origem: 'kommo' }, orderBy: { criadoEm: 'asc' }, include: { unit: true } });
   const unidades = new Map<string, Unit>(ondas.map((o) => [o.unitId, o.unit]));
   const marcados = await varrerSaidas(unidades).catch((err) => {
     logger.warn({ err: String(err) }, 'disparo: varredura de SAIR falhou');
@@ -121,7 +125,6 @@ export async function rodadaDoDisparo(): Promise<void> {
   });
   if (marcados > 0) logger.warn({ marcados }, 'disparo: pessoas responderam SAIR depois do envio');
   if (ondas.length === 0) return;
-  const f = freiosDoAmbiente();
   const porto = portoReal(unidades);
 
   for (const unitId of new Set(ondas.map((o) => o.unitId))) {
@@ -132,8 +135,8 @@ export async function rodadaDoDisparo(): Promise<void> {
     if (vivas.length === 0) continue;
     try {
       const noLote: OndaNoLote[] = vivas.map((o) => ({ id: o.id, campanhaId: o.campanhaId, campanhaNome: o.campanha.nome, aprovadaEm: o.aprovadaEm, aprovadaModo: o.aprovadaModo, sairAceitos: o.sairAceitos, ...definicaoDaOnda(o) }));
-      const r = await rodarUnidade(porto, f, { id: unit.id, slug: unit.slug, nome: unit.name, fuso: fusoDaUnidade(unit) }, noLote);
-      await depoisDaRodada(unit, r, { avisar: avisarJoao, contagem: semAndar });
+      const r = await rodarUnidade(porto, freiosDaUnidade(unit.slug), { id: unit.id, slug: unit.slug, nome: unit.name, fuso: fusoDaUnidade(unit) }, noLote);
+      await depoisDaRodada({ id: unit.id, slug: unit.slug, confereNoKommo: usaRegraDeCliente(unit) }, r, { avisar: avisarJoao, contagem: semAndar });
       if (r.processados > 0 || (r.parou && r.parou !== 'automação desligada nesta unidade')) logger.info({ unit: unit.slug, ...r }, 'disparo: rodada');
     } catch (err) {
       logger.error({ err: String(err), unit: unit.slug }, 'disparo: a rodada da unidade falhou');
@@ -153,11 +156,39 @@ async function talvezRodar(): Promise<void> {
   }
 }
 
+/** A rodada do CRM tem a trava dela: o Chatwoot lento ou fora do ar não pode atrasar o disparo do Kommo (Canaã). */
+let rodandoCrm = false;
+async function talvezRodarCrm(): Promise<void> {
+  if (rodandoCrm) return;
+  rodandoCrm = true;
+  try {
+    await rodadaDoDisparoNoCrm();
+  } catch (err) {
+    logger.error({ err: String(err) }, 'disparo-crm: rodada falhou');
+  } finally {
+    rodandoCrm = false;
+  }
+}
+
+/** Slug de `DISPARO_*_POR_UNIDADE` que não é de nenhuma unidade: erro de digitação cai em silêncio no global (outra janela, outro teto). Avisa no boot. */
+export async function avisarSlugsDesconhecidos(env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
+  const slugs = slugsComFreioProprio(env);
+  if (slugs.length === 0) return [];
+  const existentes = new Set((await prisma.unit.findMany({ select: { slug: true } })).map((u) => u.slug.toLowerCase()));
+  const desconhecidos = slugs.filter((s) => !existentes.has(s));
+  for (const s of desconhecidos) logger.warn(`disparo: "${s}" está em DISPARO_TETO_DIA/TETO_HORA/JANELA_POR_UNIDADE mas não é slug de nenhuma unidade (erro de digitação?): ninguém usa essa entrada`);
+  return desconhecidos;
+}
+
 export function startDisparoWorker(): void {
   if (timer) return;
-  timer = setInterval(() => void talvezRodar(), PASSO_MS);
-  logger.info({ passoMs: PASSO_MS, freios: freiosDoAmbiente() }, 'disparo de campanha: worker ligado (cada unidade nasce em modo seco)');
-  for (const aviso of [...avisosDoAmbiente(), ...avisosDaListaDeTeste()]) logger.warn(aviso);
+  timer = setInterval(() => {
+    void talvezRodar();
+    void talvezRodarCrm();
+  }, PASSO_MS);
+  logger.info({ passoMs: PASSO_MS, freios: freiosDoAmbiente(), tetoDiaPorUnidade: process.env.DISPARO_TETO_DIA_POR_UNIDADE ?? null, tetoHoraPorUnidade: process.env.DISPARO_TETO_HORA_POR_UNIDADE ?? null, janelaPorUnidade: process.env.DISPARO_JANELA_POR_UNIDADE ?? null, efetivoPorUnidade: Object.fromEntries(slugsComFreioProprio().map((s) => { const f = freiosDaUnidade(s); return [s, { janela: `${f.janelaInicio}-${f.janelaFim}`, tetoPorHora: f.tetoPorHora, tetoPorDia: f.tetoPorDia }]; })) }, 'disparo de campanha: worker ligado (cada unidade nasce em modo seco)');
+  for (const aviso of [...avisosDoAmbiente(), ...avisosDaListaDeTeste(), ...avisosDaListaDeTeste(process.env, 'CHATWOOT_DISPARO_LISTA_DE_TESTE'), ...[avisoDoTetoDeGasto()].filter((x): x is string => !!x), ...avisosDoPrecoDeReserva(), ...avisosDaRegraDeCliente()]) logger.warn(aviso);
+  void avisarSlugsDesconhecidos().catch((err) => logger.warn({ err: String(err) }, 'disparo: não consegui conferir os slugs das variáveis por unidade'));
 }
 
 export function stopDisparoWorker(): void {

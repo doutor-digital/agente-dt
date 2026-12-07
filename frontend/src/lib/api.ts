@@ -84,7 +84,7 @@ const apiBase = import.meta.env.VITE_API_URL
 /** O que a carga de implantação faria, sem escrever nada. */
 /** Uma automação do catálogo, com o estado desta unidade. Espelha `backend/src/lib/automacoes.ts`. */
 export type EstadoAutomacao = 'ligado' | 'seco' | 'desligado';
-export type RiscoAutomacao = 'move-cartao' | 'manda-mensagem' | 'escreve-campo' | 'cria-tarefa' | 'comportamento';
+export type RiscoAutomacao = 'move-cartao' | 'manda-mensagem' | 'escreve-campo' | 'cria-tarefa' | 'manda-dado-externo' | 'comportamento';
 
 export interface Automacao {
   id: string;
@@ -99,6 +99,8 @@ export interface Automacao {
   estado: EstadoAutomacao;
   /** `true` = ninguém mexeu na tela e o valor ainda vem da variável de ambiente. */
   vemDoAmbiente: boolean;
+  /** `true` = esta unidade está FORA desta automação por regra do código: nunca liga, mesmo com `*`. */
+  fora?: boolean;
   /** O csv cru da variável, pra conferir sem abrir o Docker. */
   ambiente: string;
 }
@@ -109,7 +111,7 @@ export interface PanoramaAutomacoes {
 }
 
 /** O que uma automação em "Só no papel" faria — uma linha por cartão e decisão. Ver `backend/src/lib/so-no-papel.ts`. */
-export type AcaoSimulada = 'moveria' | 'gravaria' | 'confere' | 'diverge' | 'etiquetaria' | 'pularia' | 'alertaria';
+export type AcaoSimulada = 'moveria' | 'gravaria' | 'confere' | 'diverge' | 'etiquetaria' | 'pularia' | 'alertaria' | 'mandaria';
 
 export interface SimulacaoItem {
   leadId: number;
@@ -128,7 +130,7 @@ export interface Simulacoes {
   automacao: string;
   dias: number;
   kommoSubdomain: string | null;
-  resumo: { moveria: number; gravaria: number; confere: number; diverge: number; etiquetaria: number; pularia: number; alertaria: number; cartoes: number };
+  resumo: { moveria: number; gravaria: number; confere: number; diverge: number; etiquetaria: number; pularia: number; alertaria: number; mandaria: number; cartoes: number };
   total: number;
   itens: SimulacaoItem[];
 }
@@ -1102,3 +1104,114 @@ export const api = {
     return data;
   },
 };
+
+// ─── Painel do suporte (suporte.doutordigitalconsultoria.com) — só administrador geral ─────────────────
+
+export type StatusDemandaSuporte = 'aberta' | 'resolvida' | 'reaberta';
+
+export interface AnaliseSuporte {
+  resumo: string;
+  prioridade: 'urgente' | 'hoje' | 'pode_esperar';
+  hipoteses: Array<{ causa: string; evidencia: string; confianca: 'alta' | 'media' | 'baixa' }>;
+  conferir: string[];
+  precisaHumano: boolean;
+}
+
+export interface DemandaSuporte {
+  protocolo: number;
+  criadoEm: string;
+  numero: string | null;
+  nome: string | null;
+  unidadeSlug: string | null;
+  verificacao: 'grupo' | 'texto' | 'nenhuma';
+  gruposVistos: number;
+  categoria: string;
+  relato: string;
+  status: StatusDemandaSuporte;
+  prioridade: AnaliseSuporte['prioridade'] | null;
+  prazoEm: string | null;
+  analise: AnaliseSuporte | null;
+  analiseFalha: string | null;
+  resolvidaEm: string | null;
+  resolvidaPor: string | null;
+  notaResolucao: string | null;
+  vezesReaberta: number;
+  /** o agente de suporte (Claude Code 24 h na VPS) */
+  claude: {
+    status: 'fila' | 'trabalhando' | 'feito' | 'falhou';
+    autorizadoPor: string | null;
+    iniciadoEm: string | null;
+    terminadoEm: string | null;
+    resumo: string | null;
+    prUrl: string | null;
+    precisaPessoa: boolean | null;
+    oQueFazer: string | null;
+  } | null;
+}
+
+export interface ItemConhecimento {
+  id: string;
+  titulo: string;
+  texto: string;
+  ativo: boolean;
+  autor: string | null;
+  atualizadoEm: string;
+}
+
+/** A chave de pausa do menu do suporte (a mesma do /pausar do @ddchamados_bot). `menu` = modo do servidor (desligado | seco | ligado). */
+export interface PausaSuporte {
+  pausado: boolean;
+  desde: string | null;
+  por: string | null;
+  /** mensagens que chegaram durante a pausa e ficaram sem resposta */
+  ignoradas: number;
+  menu: 'desligado' | 'seco' | 'ligado';
+}
+
+export const apiSuporte = {
+  async pausa(): Promise<PausaSuporte> {
+    const { data } = await http.get<PausaSuporte>('/suporte/pausa');
+    return data;
+  },
+  async mudarPausa(pausado: boolean): Promise<PausaSuporte & { mudou: boolean }> {
+    const { data } = await http.post<PausaSuporte & { mudou: boolean }>('/suporte/pausa', { pausado });
+    return data;
+  },
+  async demandas(status?: StatusDemandaSuporte): Promise<{ demandas: DemandaSuporte[]; contagem: Partial<Record<StatusDemandaSuporte, number>> }> {
+    const { data } = await http.get('/suporte/demandas', { params: status ? { status, limite: 100 } : { limite: 100 } });
+    return data;
+  },
+  async resolver(protocolo: number, nota: string): Promise<{ ok: true; perguntou: boolean; whatsapp: boolean }> {
+    const { data } = await http.post(`/suporte/demandas/${protocolo}/resolver`, { nota });
+    return data;
+  },
+  async mandarParaClaude(protocolo: number): Promise<{ ok: true }> {
+    const { data } = await http.post(`/suporte/demandas/${protocolo}/claude`);
+    return data;
+  },
+  async reabrir(protocolo: number): Promise<{ ok: true }> {
+    const { data } = await http.post(`/suporte/demandas/${protocolo}/reabrir`);
+    return data;
+  },
+  async conhecimento(): Promise<ItemConhecimento[]> {
+    const { data } = await http.get<{ itens: ItemConhecimento[] }>('/suporte/conhecimento');
+    return data.itens;
+  },
+  async criarConhecimento(item: { titulo: string; texto: string }): Promise<ItemConhecimento> {
+    const { data } = await http.post<{ item: ItemConhecimento }>('/suporte/conhecimento', item);
+    return data.item;
+  },
+  async editarConhecimento(id: string, item: Partial<Pick<ItemConhecimento, 'titulo' | 'texto' | 'ativo'>>): Promise<ItemConhecimento> {
+    const { data } = await http.put<{ item: ItemConhecimento }>(`/suporte/conhecimento/${id}`, item);
+    return data.item;
+  },
+  async apagarConhecimento(id: string): Promise<void> {
+    await http.delete(`/suporte/conhecimento/${id}`);
+  },
+};
+
+/** Mensagem de erro legível de uma chamada à API (o backend responde `{ error }`). */
+export function erroDaApi(err: unknown): string {
+  const e = err as { response?: { data?: { error?: string }; status?: number }; message?: string };
+  return e.response?.data?.error ?? (e.response?.status ? `erro ${e.response.status}` : e.message ?? 'erro');
+}

@@ -1,0 +1,32 @@
+:root { --azul:#0086f7; --ouro:#ffb500; --verde:#1a7f4b; --verm:#b3261e; --cinza:#5f6368; --fundo:#f6f8fb; }
+* { box-sizing: border-box; }
+body { margin:0; font:14px/1.45 system-ui, sans-serif; color:#1b1f24; background:var(--fundo); }
+.topo { display:flex; gap:8px; align-items:center; padding:10px 12px; background:#fff; border-bottom:1px solid #e3e7ec; }
+.unidade { color:var(--cinza); font-size:12px; flex:1; }
+main { padding:12px; }
+h2 { font-size:16px; margin:0 0 6px; }
+label { display:block; margin:8px 0; font-weight:600; font-size:12px; }
+input { display:block; width:100%; margin-top:4px; padding:8px; border:1px solid #c9d0d8; border-radius:6px; font:inherit; }
+button { font:inherit; padding:8px 12px; border-radius:6px; border:1px solid #c9d0d8; background:#fff; cursor:pointer; }
+button.primario { background:var(--azul); border-color:var(--azul); color:#fff; }
+button.atencao { border-color:var(--ouro); background:#fff8e5; }
+button.link { border:0; background:none; color:var(--azul); padding:4px; text-decoration:underline; }
+button:disabled { opacity:.55; cursor:default; }
+.botoes { display:flex; gap:8px; flex-wrap:wrap; margin:8px 0; }
+.aviso { padding:10px; border-radius:6px; background:#fff3cd; border:1px solid #ffe08a; margin-bottom:8px; }
+.aviso.erro, .aviso.dom_mudou { background:#fdecea; border-color:#f5b5b0; }
+.selo { display:inline-block; padding:2px 8px; border-radius:99px; background:var(--azul); color:#fff; font-size:12px; }
+.selo.secundario { background:#e8eef6; color:#1b1f24; }
+dl { display:grid; grid-template-columns:auto 1fr; gap:4px 10px; margin:8px 0; }
+dt { color:var(--cinza); }
+dd { margin:0; }
+.ia { padding:8px; border-radius:6px; background:#fff; border-left:4px solid var(--cinza); }
+.ia.ativa { border-left-color:var(--verde); }
+.ia.pausada, .ia.pausada_unidade { border-left-color:var(--ouro); }
+.resultado { min-height:1.4em; color:var(--verde); }
+.resultado.erro { color:var(--verm); }
+ul { list-style:none; padding:0; margin:0; }
+li button { width:100%; text-align:left; margin:4px 0; }
+footer { padding:8px 12px; border-top:1px solid #e3e7ec; background:#fff; }
+.nunca { display:block; color:var(--cinza); font-size:11px; margin-top:4px; }
+.dica { color:var(--cinza); margin:0 0 6px; }

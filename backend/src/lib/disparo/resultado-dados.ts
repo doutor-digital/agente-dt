@@ -11,10 +11,12 @@ import { logger } from '../logger.js';
 import { createKommoClient } from '../../services/kommo.service.js';
 import { searchSchedules, somarDias } from '../../services/spine.service.js';
 import { cotacaoDoDolar } from '../campanha/coleta.js';
+import { emUsd } from '../whatsapp-moeda.js';
+import { moedaDaUnidade } from '../whatsapp-moeda-db.js';
 import { dataLocalISO } from '../feriados.js';
 import { fusoDaUnidade } from '../fuso.js';
 import { credenciaisDaUnidade, urlDaGraph } from '../whatsapp-meta.js';
-import { freiosDoAmbiente } from './freios.js';
+import { freiosDaUnidade } from './freios.js';
 import { modoDaUnidade } from './modo.js';
 import { motivoSemNumero } from './painel.js';
 import {
@@ -42,8 +44,8 @@ export interface Resultado {
     custo: 'meta-pricing-analytics' | 'indisponivel';
     responderam: 'kommo' | 'indisponivel';
     agendaram: 'franquia' | 'indisponivel';
-    /** de onde veio o dólar do `brl`; 'indisponivel' = o custo vem só em US$ */
-    cambio: 'awesomeapi' | 'indisponivel';
+    /** de onde veio o dólar do `brl`: a cotação do dia (primeira que respondeu entre BCB, awesomeapi e er-api, ver `lib/cotacao-dolar.ts`); 'indisponivel' = o custo vem só em US$ */
+    cambio: 'cotacao-do-dia' | 'indisponivel';
     /** quando a Meta atualizou pela última vez as linhas de entregues/lidas (a mais antiga delas); null se indisponível */
     entreguesAtualizadoEm: string | null;
     /** quando o que é caro (Kommo, franquia, câmbio, Meta) foi lido; fica em cache por alguns minutos */
@@ -199,7 +201,7 @@ export async function lerResultado(ondaId: string, l: Leituras = LEITURAS_DE_VER
   if (!onda) return null;
   const agora = l.agora();
   const unit = onda.unit;
-  const freios = freiosDoAmbiente();
+  const freios = freiosDaUnidade(unit.slug);
 
   const [porEstado, saiuQueRecebeu, recebidos, incertos, horas] = await Promise.all([
     prisma.disparoDestinatario.groupBy({ by: ['estado'], where: { ondaId }, _count: true }),
@@ -248,7 +250,7 @@ export async function lerResultado(ondaId: string, l: Leituras = LEITURAS_DE_VER
       }),
       prisma.whatsappCostDaily.findMany({
         where: { unitId: unit.id, date: { gte: de, lte: ate }, pricingCategory: { startsWith: 'MARKETING', mode: 'insensitive' } },
-        select: { pricingCategory: true, volume: true, costUsd: true, syncedAt: true },
+        select: { pricingCategory: true, volume: true, costUsd: true, syncedAt: true, date: true, currency: true },
       }),
     ]);
     // Tabela vazia para o modelo: a unidade nunca gravou nada (sync parado, token sem escopo) ou só falta o modelo/dia?
@@ -256,10 +258,18 @@ export async function lerResultado(ondaId: string, l: Leituras = LEITURAS_DE_VER
       template: linhasDoModelo.length === 0 ? (await prisma.whatsappTemplateDaily.count({ where: { unitId: unit.id } })) === 0 : false,
       custo: linhasDeCusto.length === 0 ? (await prisma.whatsappCostDaily.count({ where: { unitId: unit.id } })) === 0 : false,
     };
+    // `cost_usd` está na moeda da WABA (BRL em 4 unidades): volta para US$ aqui, porque `custoDaOnda` multiplica pelo câmbio.
+    // A conversão usa o MESMO câmbio de `custoDaOnda` (ida e volta exata: R$ 100 voltam R$ 100). Moeda que não é USD nem
+    // BRL, ou BRL sem câmbio, não entra: custo «indisponível» é melhor que custo inventado.
+    const moedaDoCusto = await moedaDaUnidade(unit.id);
+    const custoEmUsd = linhasDeCusto.flatMap((c) => {
+      const v = emUsd(Number(c.costUsd), moedaDoCusto, externos.cambio);
+      return v === null ? [] : [{ ...c, costUsd: v }];
+    });
     meta = atribuirMeta(
       { confirmados: recebidos._count, incertos, deOutrasOndas, deOutrasOndasDoModelo: doMesmoModelo },
       umaLinhaPorDia(linhasDoModelo, onda.idioma),
-      linhasDeCusto.map((c) => ({ ...c, costUsd: Number(c.costUsd) })),
+      custoEmUsd,
       { ...semNada, categoriaDoModelo: externos.categoriaDoModelo },
     );
   }
@@ -289,7 +299,7 @@ export async function lerResultado(ondaId: string, l: Leituras = LEITURAS_DE_VER
       custo: meta.custoUsd === null ? 'indisponivel' : 'meta-pricing-analytics',
       responderam: externos.responderam === null ? 'indisponivel' : 'kommo',
       agendaram: externos.agendaram === null ? 'indisponivel' : 'franquia',
-      cambio: custo.brl === null ? 'indisponivel' : 'awesomeapi',
+      cambio: custo.brl === null ? 'indisponivel' : 'cotacao-do-dia',
       entreguesAtualizadoEm: iso(meta.entreguesAtualizadoEm),
       atualizadoEm: externos.lidoEm.toISOString(),
       notas: { entregues: meta.notaEntregues, custo: notaDoCusto, responderam: externos.notaResponderam, agendaram: externos.notaAgendaram },

@@ -14,7 +14,10 @@
 import type { Unit } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { mensagemDaSofiaConversando } from '../lib/mensagem-da-ia.js';
+import { ehFalaAutomaticaDoLite } from '../lib/fala-automatica.js';
 import { createKommoClient, type KommoClient } from './kommo.service.js';
+import { audioProtegido } from '../lib/audio-protegido-regras.js';
+import { semNotasDasTentativas, tentativasDeAudio } from '../lib/audio-tentativa.js';
 import { historicoOficial, separarSessaoDaEquipe, type AutorOficial, type MensagemOficial } from './kommo-talks-normalizar.js';
 
 // A parte pura (quem falou, normalizar, histórico) mora sem dependência de ambiente, para os testes do conector.
@@ -35,7 +38,11 @@ export function filtroDeEnvios(soRespostaDeTurno: boolean | undefined): { traceI
 }
 
 /** Esta mensagem `assistant` conta como envio da Sofia? Sempre fora a cópia da conversa oficial; no modo estrito, só a IA conversando. */
-export function contaComoEnvioDaSofia(meta: unknown, soRespostaDeTurno: boolean | undefined): boolean {
+export function contaComoEnvioDaSofia(meta: unknown, soRespostaDeTurno: boolean | undefined, comCutucada = false): boolean {
+  // A CUTUCADA depois da equipe NÃO é a Sofia assumindo a conversa: quem responde ao paciente depois dela continua sendo a equipe. Por padrão
+  // nenhuma decisão de «quem tem a palavra» (pausa pela equipe, reativação…) a vê; só quem precisa casar a saída «Salesbot» do Kommo com um
+  // envio nosso (a própria cutucada) pede `comCutucada`.
+  if ((meta as { cutucada?: unknown } | null)?.cutucada != null && !comCutucada) return false;
   return soRespostaDeTurno ? mensagemDaSofiaConversando(meta) : (meta as { origem?: string } | null)?.origem !== 'kommo_talks';
 }
 
@@ -50,7 +57,7 @@ export async function enviosDaSofia(
   unit: Pick<Unit, 'id' | 'kommoSubdomain'>,
   leadId: number,
   desde: Date,
-  opcoes: { soRespostaDeTurno?: boolean } = {},
+  opcoes: { soRespostaDeTurno?: boolean; comCutucada?: boolean } = {},
 ): Promise<Date[]> {
   const unidades = unit.kommoSubdomain
     ? (await prisma.unit.findMany({ where: { kommoSubdomain: unit.kommoSubdomain }, select: { id: true } })).map((u) => u.id)
@@ -68,7 +75,25 @@ export async function enviosDaSofia(
     orderBy: { createdAt: 'desc' },
     take: 300,
   });
-  return ms.filter((m) => contaComoEnvioDaSofia(m.meta, opcoes.soRespostaDeTurno)).map((m) => m.createdAt);
+  return ms.filter((m) => contaComoEnvioDaSofia(m.meta, opcoes.soRespostaDeTurno, opcoes.comCutucada)).map((m) => m.createdAt);
+}
+
+/**
+ * Quando a cutucada depois da equipe falou com este lead (a mais recente desde `desde`), ou null. A pausa pela equipe a usa para
+ * saber que o paciente que responde agora está respondendo à cutucada — e isso continua sendo conversa da equipe.
+ */
+export async function ultimaCutucadaDoLead(unit: Pick<Unit, 'id' | 'kommoSubdomain'>, leadId: number, desde: Date): Promise<Date | null> {
+  const unidades = unit.kommoSubdomain
+    ? (await prisma.unit.findMany({ where: { kommoSubdomain: unit.kommoSubdomain }, select: { id: true } })).map((u) => u.id)
+    : [unit.id];
+  const convs = await prisma.conversation.findMany({ where: { unitId: { in: unidades }, leadId: String(leadId) }, select: { id: true } });
+  if (!convs.length) return null;
+  const m = await prisma.message.findFirst({
+    where: { conversationId: { in: convs.map((c) => c.id) }, role: 'assistant', createdAt: { gte: desde }, meta: { path: ['cutucada'], gte: 1 } },
+    select: { createdAt: true },
+    orderBy: { createdAt: 'desc' },
+  });
+  return m?.createdAt ?? null;
 }
 
 /** `mensagensOficiais` com a sessão "Doutor Digital" separada: só é Sofia o que bate com um envio do agente. */
@@ -76,8 +101,10 @@ export async function mensagensOficiaisDaUnidade(unit: Unit, kommo: KommoClient,
   const msgs = await mensagensOficiais(kommo, leadId, limit);
   const primeira = msgs.find((m) => m.pelaSessao);
   if (!primeira) return msgs;
-  const envios = await enviosDaSofia(unit, leadId, new Date(primeira.em.getTime() - 10 * 60_000));
-  return separarSessaoDaEquipe(msgs, envios);
+  const desde = new Date(primeira.em.getTime() - 10 * 60_000);
+  const separadas = separarSessaoDaEquipe(msgs, await enviosDaSofia(unit, leadId, desde));
+  // Áudio que a IA tentou mandar e não foi confirmado não é fala da equipe (lib/audio-tentativa.ts). As outras unidades nem consultam.
+  return audioProtegido(unit.slug) ? semNotasDasTentativas(separadas, await tentativasDeAudio(unit, leadId, desde)) : separadas;
 }
 
 /** Tudo que aconteceu depois da última fala da Sofia (equipe e paciente). */
@@ -136,6 +163,8 @@ export function estadoDeLeitura(msgs: MensagemOficial[]): EstadoDeLeitura {
   let ultimaEntradaEm: Date | null = null;
   let ultimoAutor: AutorOficial | null = null;
   for (const m of msgs) {
+    // ausência/saudação do app do celular e aviso do sistema não são fala de ninguém: a régua não a conta como «equipe falou por último»
+    if (m.direcao === 'saida' && m.autor === 'equipe' && ehFalaAutomaticaDoLite(m)) continue;
     if (m.direcao === 'saida') ultimaSaida = { em: m.em, status: m.status, autor: m.autor };
     else ultimaEntradaEm = m.em;
     ultimoAutor = m.autor;

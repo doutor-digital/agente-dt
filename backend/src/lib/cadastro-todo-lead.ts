@@ -29,6 +29,18 @@
  *
  * Nada aqui ignora `units.spine_sync_leads` nem o token da franquia: unidade sem espelhamento de leads
  * continua sem cadastrar, qualquer que seja o estado.
+ *
+ * 27/11/2026 — SEGUNDA CHAVE, `cadastro-lead-primeiro-contato` ("cadastrar TODO lead no 1º contato", pedido da franquia): quando
+ * ligada na unidade, a terceira trava (a leitura da IA "isto é lead?") deixa de existir — quem passou nas duas primeiras (número
+ * interno, 3+ unidades) é cadastrado no primeiro contato real, e o sincronizador cuida do resto (nome provisório se faltar, origem
+ * "IA SOFIA", busca do telefone entre leads e pacientes antes de criar, criação espaçada). Também não exige o casamento cartão ×
+ * paciente: a busca por telefone no sincronizador faz esse papel. Desligada, tudo o que está acima segue byte a byte. Em "só no
+ * papel" só decide e registra ("cadastraria (1º contato)"), e não cria nada. Se as DUAS chaves estão ligadas, vale a nova.
+ *
+ * 03/12/2026 — TERCEIRA CHAVE, `primeiro-contato-triagem` (Olímpia: a clínica viu um fornecedor, o próprio fisioterapeuta e o número de outra unidade
+ * virarem lead): dentro do 1º contato, BARRA só quem a leitura da IA (ou o nome de um profissional da escala da unidade) diz claramente que não
+ * é lead. `lead`, `dúvida` e FALHA da IA seguem cadastrando como o 1º contato sempre fez (erro da IA nunca derruba o cadastro); anúncio
+ * continua cadastrando sem leitura. Só tem efeito com a chave do 1º contato ligada (ou em "só no papel") na unidade. Desligada: byte a byte como antes.
  */
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
@@ -41,6 +53,10 @@ import { unidadeDona } from '../agent/rede-doutor-hernia.js';
 import { resumoDaOrigem, veioDeAnuncio, type AnuncioDeOrigem } from '../agent/anuncio-de-origem.js';
 import { estadoEtapaDoLead } from '../services/lead-stage.service.js';
 import { avaliarPelaIa, type DecisaoDaIa, type UnidadeDaIa } from './cadastro-triagem-ia.js';
+import { anuncioPelaFrase, esperarOrigem } from './origem-texto-pronto.js';
+import { agendarIndice } from './franquia-indice-telefones.js';
+import { lerTurnos } from './profissional-por-turno.js';
+import { PREFIXO_LEAD_EXISTENTE, PREFIXO_PACIENTE_EXISTENTE } from '../services/paciente-existente.js';
 import type { Unit } from '@prisma/client';
 
 export const ID_AUTOMACAO = 'cadastro-todo-lead';
@@ -53,8 +69,52 @@ export const DIAS_DA_TRAVA = 30;
 /** Empresa do grupo, não clínica: o telefone dela aparece em conversas de teste, não conta como unidade. */
 const UNIDADES_IGNORADAS = new Set(['hm-tecnologia']);
 
-export function estadoCadastroTodoLead(slug: string, raw: string | undefined = process.env.CADASTRO_TODO_LEAD_SLUGS): Estado {
+export const ID_AUTOMACAO_PRIMEIRO_CONTATO = 'cadastro-lead-primeiro-contato';
+export const ID_AUTOMACAO_PRIMEIRO_CONTATO_TRIAGEM = 'primeiro-contato-triagem';
+
+/** A chave de 03/12: a triagem (IA + nome da equipe) DENTRO do 1º contato, que só barra o "não é lead" evidente. */
+export function estadoTriagemDoPrimeiroContato(slug: string, raw: string | undefined = process.env.PRIMEIRO_CONTATO_TRIAGEM_SLUGS): Estado {
+  return estadoDaAutomacao(slug, ID_AUTOMACAO_PRIMEIRO_CONTATO_TRIAGEM, raw);
+}
+
+/** Só a chave "Cadastrar TODO lead" (com a triagem pela IA), sem a de 27/11. */
+export function estadoDaTriagem(slug: string, raw: string | undefined = process.env.CADASTRO_TODO_LEAD_SLUGS): Estado {
   return estadoDaAutomacao(slug, ID_AUTOMACAO, raw);
+}
+
+/** A chave de 27/11: cadastrar no 1º contato, sem triagem pela IA e com origem IA SOFIA. */
+export function estadoPrimeiroContato(slug: string, raw: string | undefined = process.env.CADASTRO_LEAD_PRIMEIRO_CONTATO_SLUGS): Estado {
+  return estadoDaAutomacao(slug, ID_AUTOMACAO_PRIMEIRO_CONTATO, raw);
+}
+
+const PESO: Record<Estado, number> = { desligado: 0, seco: 1, ligado: 2 };
+
+/** O que vale na unidade: a mais forte das duas chaves. Quem só pergunta "o cadastro de lead por contato está desligado?" usa esta. */
+export function estadoCadastroTodoLead(slug: string, raw: string | undefined = process.env.CADASTRO_TODO_LEAD_SLUGS): Estado {
+  const a = estadoDaTriagem(slug, raw);
+  const b = estadoPrimeiroContato(slug);
+  return PESO[b] > PESO[a] ? b : a;
+}
+
+/**
+ * A regra do 1º contato manda neste lead? Ligada: sempre. Em "só no papel": só se a chave da triagem está DESLIGADA — com a triagem ligada a
+ * decisão que grava é a dela, e com a triagem também em "só no papel" ela segue lendo e registrando o seu seco (a IA lê a conversa, "cadastraria
+ * pela IA"...) como antes da chave nova: o seco do 1º contato não toma o lugar dele. `escreve` = pode criar de verdade.
+ */
+export function modoPrimeiroContato(slug: string): { vale: boolean; escreve: boolean } {
+  const novo = estadoPrimeiroContato(slug);
+  if (novo === 'ligado') return { vale: true, escreve: true };
+  if (novo === 'seco' && estadoDaTriagem(slug) === 'desligado') return { vale: true, escreve: false };
+  return { vale: false, escreve: false };
+}
+
+/**
+ * O cadastro no 1º contato roda neste lead mesmo quando a IA foi pulada e a unidade não tem o grupo? É o `modoPrimeiroContato(...).vale`, mais o caso das
+ * DUAS chaves em "só no papel": aí o seco da triagem é quem registra (ver `modoPrimeiroContato`), mas precisa rodar para registrar.
+ * Chave nova em "só no papel" com a triagem LIGADA continua de fora (a triagem ligada não roda sem o grupo).
+ */
+export function primeiroContatoRodaSemGrupo(slug: string): boolean {
+  return modoPrimeiroContato(slug).vale || (estadoPrimeiroContato(slug) === 'seco' && estadoDaTriagem(slug) === 'seco');
 }
 
 /**
@@ -77,11 +137,13 @@ export interface Triagem {
   motivo: string;
   unidades?: string[];
   /** Por que `cadastrar`: veio de anúncio, ou a IA leu a conversa e viu interesse real. Sem isto, é quem agendou (26/09). */
-  origem?: 'anuncio' | 'ia';
+  origem?: 'anuncio' | 'ia' | 'primeiro-contato';
   /** Quando a decisão é da IA: quantas leituras este lead já teve, e se esta foi feita agora ou é a anterior reaproveitada. */
   leituras?: { feitas: number; maximo: number; nova: boolean };
   /** A IA não pôde ler (sem chave, fora do ar, resposta ilegível): é dúvida, mas quem opera precisa ver como alerta. */
   falhou?: boolean;
+  /** `nao-lead` decidido pelo NOME do contato (é um profissional da escala da unidade), sem gastar a IA. */
+  porNome?: boolean;
 }
 
 /** Os últimos 4 dígitos, para o log dizer de quem se trata sem gravar o telefone inteiro. */
@@ -157,10 +219,20 @@ export interface DepsDoCadastro {
   unidadesDoTelefone(chave8: string): Promise<string[]>;
   /** O anúncio que trouxe o lead, lido do cartão do Kommo. `null` = cartão sem rastreio (ou não deu para ler: na dúvida é orgânico). */
   anuncioDoLead(unit: UnidadeMinima, leadId: number): Promise<AnuncioDeOrigem | null>;
+  /**
+   * A conversa abre com o TEXTO PRONTO de um anúncio (lista `origem_por_texto` da unidade, `anuncio: true`)? Só com a chave `origem-texto-pronto`
+   * LIGADA; não olha o cartão (o WhatsApp Lite não grava o rastreio). Devolve a frase casada e a origem combinada. Nunca lança. Opcional: sem ela, nada muda.
+   */
+  anuncioPelaFrase?(unit: UnidadeMinima, leadId: number): Promise<{ texto: string; origem: string } | null>;
   /** As últimas falas DO PACIENTE (nunca as da IA), da mais antiga para a mais nova. Lança se o banco falhar. */
   falasDoPaciente(unit: UnidadeMinima, leadId: number): Promise<string[]>;
   /** A IA lê as falas e decide. Nunca lança: a falha vem como `duvida`. */
   avaliarPelaIa(unit: UnidadeMinima, falas: readonly string[]): Promise<DecisaoDaIa>;
+  /**
+   * O nome do contato é IGUAL ao de um profissional da escala da unidade (`units.spine_staff_por_turno`)? Devolve o nome do profissional ou `null`.
+   * Só a chave `primeiro-contato-triagem` pergunta. Nunca lança. Opcional: sem ela, nada muda.
+   */
+  profissionalComEsteNome?(unit: UnidadeMinima, leadId: number): Promise<string | null>;
 }
 
 const VALIDADE_DA_CONSULTA_MS = 10 * 60_000;
@@ -170,11 +242,13 @@ export const depsPadrao: DepsDoCadastro = {
   async situacaoNaFranquia(unitId, leadId) {
     const l = await prisma.spineLeadLink.findUnique({
       where: { unitId_kommoLeadId: { unitId, kommoLeadId: leadId } },
-      select: { spineIdLead: true, spineIdClient: true, status: true, updatedAt: true },
+      select: { spineIdLead: true, spineIdClient: true, status: true, updatedAt: true, motivo: true },
     });
     // Vínculo só com `spineIdClient` (carga de implantação, widget "só cadastrar", Sofia ao cadastrar paciente) é gente que
     // JÁ está na franquia como paciente: criar um lead por cima duplica.
     if (l?.spineIdLead || l?.spineIdClient) return 'na-franquia';
+    // O 1º contato achou o telefone como PACIENTE ou como LEAD e só anotou o motivo (telefone não prova que é a mesma pessoa, então nunca grava o id): está resolvido — sem isto cada mensagem do paciente antigo refaria a leitura do Kommo e a busca na franquia.
+    if (l?.status === 'ok' && ((l.motivo ?? '').startsWith(PREFIXO_PACIENTE_EXISTENTE) || (l.motivo ?? '').startsWith(PREFIXO_LEAD_EXISTENTE))) return 'na-franquia';
     if (l && (l.status === 'ignorado' || l.status === 'falhou') && Date.now() - l.updatedAt.getTime() < ESPERA_ENTRE_TENTATIVAS_MS) {
       return 'tentou-ha-pouco';
     }
@@ -228,7 +302,48 @@ export const depsPadrao: DepsDoCadastro = {
     return linhas.map((l) => l.content).reverse();
   },
   avaliarPelaIa: (unit, falas) => avaliarPelaIa(unit as UnidadeDaIa, falas),
+  anuncioPelaFrase: (unit, leadId) => anuncioPelaFrase(unit, leadId),
+  async profissionalComEsteNome(unit, leadId) {
+    // O webhook passa a `Unit` inteira (já traz a escala); sem ela, busca.
+    const [conversa, escala] = await Promise.all([
+      prisma.conversation.findUnique({ where: { unitId_leadId: { unitId: unit.id, leadId: String(leadId) } }, select: { contactName: true } }),
+      'spineStaffPorTurno' in unit
+        ? Promise.resolve((unit as { spineStaffPorTurno?: unknown }).spineStaffPorTurno)
+        : prisma.unit.findUnique({ where: { id: unit.id }, select: { spineStaffPorTurno: true } }).then((u) => u?.spineStaffPorTurno),
+    ]);
+    return profissionalPeloNome(conversa?.contactName, escala);
+  },
 };
+
+// ── o nome do contato é o de um profissional da unidade? (sem gastar IA) ─────────────────────
+
+/** Título e ligação que não distinguem pessoa: "Dr. Mateus Massoneto" = "Mateus Massoneto". */
+const PALAVRAS_SEM_PESO = new Set(['dr', 'dra', 'doutor', 'doutora', 'fisio', 'fisioterapeuta', 'prof', 'professor', 'professora', 'de', 'da', 'do', 'das', 'dos', 'e']);
+
+function palavrasDoNome(nome: unknown): string[] {
+  if (typeof nome !== 'string') return [];
+  return nome
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter((w) => w && !PALAVRAS_SEM_PESO.has(w));
+}
+
+/**
+ * Devolve o nome do profissional da escala cujo nome é IGUAL ao do contato (mesmas palavras, qualquer ordem, sem título nem acento), ou `null`.
+ * Só igualdade e só nome com 2+ palavras: "Maria Silva" contra "Maria da Silva Santos" NÃO barra — barrar paciente de verdade é pior que
+ * cadastrar um funcionário (que a IA ainda pode pegar). `escala` é o JSON livre do banco; formato inválido = `null`.
+ */
+export function profissionalPeloNome(contato: unknown, escala: unknown): string | null {
+  const chaveDe = (nome: unknown): string | null => {
+    const palavras = [...new Set(palavrasDoNome(nome))].sort();
+    return palavras.length >= 2 ? palavras.join(' ') : null;
+  };
+  const dele = chaveDe(contato);
+  if (!dele) return null;
+  for (const t of lerTurnos(escala)) if (chaveDe(t.nome) === dele) return t.nome;
+  return null;
+}
 
 // ── quem passou nas travas e não agendou: anúncio é lead; o resto, a IA lê ─────────────────────
 
@@ -302,22 +417,92 @@ async function lerAConversa(unit: UnidadeMinima, leadId: number, deps: DepsDoCad
  */
 async function triarOrigem(unit: UnidadeMinima, leadId: number, deps: DepsDoCadastro): Promise<Triagem> {
   try {
-    const anuncio = await deps.anuncioDoLead(unit, leadId).catch((err) => {
-      logger.warn({ err: String(err), leadId, unit: unit.slug }, 'cadastro-todo-lead: não consegui ler o cartão para ver o anúncio — trato como orgânico');
-      return null;
-    });
-    if (veioDeAnuncio(anuncio)) {
-      return { acao: 'cadastrar', origem: 'anuncio', motivo: `lead novo — veio de anúncio (${resumoDaOrigem(anuncio!)})` };
-    }
-    const chave = `${unit.id}|${leadId}`;
-    const emCurso = leiturasEmCurso.get(chave);
-    if (emCurso) return await emCurso;
-    const p = lerAConversa(unit, leadId, deps).finally(() => leiturasEmCurso.delete(chave));
-    leiturasEmCurso.set(chave, p);
-    return await p;
+    return (await triarAnuncio(unit, leadId, deps)) ?? (await lerComDedupe(unit, leadId, deps));
   } catch (err) {
     logger.warn({ err: String(err), leadId, unit: unit.slug }, 'cadastro-todo-lead: falha ao triar a origem — dúvida');
     return { acao: 'duvida', motivo: 'não consegui triar a origem do lead' };
+  }
+}
+
+/** Veio de anúncio (rastreio no cartão ou texto pronto)? Então é lead, sem leitura. `null` = não veio (ou não deu para ver: é orgânico). */
+async function triarAnuncio(unit: UnidadeMinima, leadId: number, deps: DepsDoCadastro): Promise<Triagem | null> {
+  const anuncio = await deps.anuncioDoLead(unit, leadId).catch((err) => {
+    logger.warn({ err: String(err), leadId, unit: unit.slug }, 'cadastro-todo-lead: não consegui ler o cartão para ver o anúncio — trato como orgânico');
+    return null;
+  });
+  if (veioDeAnuncio(anuncio)) {
+    return { acao: 'cadastrar', origem: 'anuncio', motivo: `lead novo — veio de anúncio (${resumoDaOrigem(anuncio!)})` };
+  }
+  // WhatsApp Lite: o Kommo não recebe o anúncio, mas a 1ª mensagem é o texto pronto dele (chave `origem-texto-pronto`, só LIGADA).
+  const pelaFrase = await deps.anuncioPelaFrase?.(unit, leadId).catch((err) => {
+    logger.warn({ err: String(err), leadId, unit: unit.slug }, 'cadastro-todo-lead: não consegui conferir o texto pronto do anúncio — trato como orgânico');
+    return null;
+  });
+  if (pelaFrase) {
+    return { acao: 'cadastrar', origem: 'anuncio', motivo: `lead novo — veio de anúncio (a conversa abre com o texto pronto «${pelaFrase.texto.slice(0, 80)}» → ${pelaFrase.origem})` };
+  }
+  return null;
+}
+
+/** A leitura da IA deste lead; duas mensagens em rajada dividem UMA leitura. */
+async function lerComDedupe(unit: UnidadeMinima, leadId: number, deps: DepsDoCadastro): Promise<Triagem> {
+  const chave = `${unit.id}|${leadId}`;
+  const emCurso = leiturasEmCurso.get(chave);
+  if (emCurso) return await emCurso;
+  const p = lerAConversa(unit, leadId, deps).finally(() => leiturasEmCurso.delete(chave));
+  leiturasEmCurso.set(chave, p);
+  return await p;
+}
+
+/**
+ * 1º contato com a chave `primeiro-contato-triagem` (03/12): quem passou nas travas de número e de unidades é lead, EXCETO quando fica claro que não é:
+ *  - o nome do contato é o de um profissional da escala da unidade (sem gastar IA);
+ *  - a IA (a mesma leitura da triagem, com o mesmo teto de 3 por lead e 1 a cada 10 min) diz `nao_lead`: fornecedor, equipe, outra unidade, engano.
+ * Lead de anúncio cadastra sem leitura. `lead`, `dúvida` e falha da IA cadastram: o pedido da franquia é cadastrar todo possível paciente, e um erro daqui
+ * nunca derruba o cadastro. Nunca lança. Chave desligada: devolve o 1º contato de sempre, sem tocar em nada.
+ * `seco` lê e registra "barraria" na lista da chave nova, mas cadastra.
+ */
+async function triarPrimeiroContato(
+  unit: UnidadeMinima,
+  leadId: number,
+  deps: DepsDoCadastro,
+  ctx: { telefone: string | null; legado: DecisaoDeCadastro },
+): Promise<Triagem> {
+  const padrao: Triagem = { acao: 'cadastrar', origem: 'primeiro-contato', motivo: 'primeiro contato real do paciente com a unidade — lead novo na franquia' };
+  const chave = estadoTriagemDoPrimeiroContato(unit.slug);
+  if (chave === 'desligado') return padrao;
+  try {
+    // Anúncio é lead, sempre — antes do nome e sem leitura (um homônimo do profissional que clicou no anúncio é paciente).
+    const doAnuncio = await triarAnuncio(unit, leadId, deps);
+    if (doAnuncio) return doAnuncio;
+    let lida: Triagem;
+    const profissional = await deps.profissionalComEsteNome?.(unit, leadId).catch((err) => {
+      logger.warn({ err: String(err), leadId, unit: unit.slug }, 'cadastro-todo-lead: não consegui conferir o nome contra a escala da unidade — sigo para a leitura da IA');
+      return null;
+    });
+    if (profissional) {
+      lida = { acao: 'nao-lead', porNome: true, motivo: 'o nome do contato é o de um profissional da escala da unidade (equipe, não paciente)' };
+    } else {
+      const t = await lerComDedupe(unit, leadId, deps);
+      if (t.acao === 'cadastrar') return t; // a IA viu interesse real
+      if (t.acao !== 'nao-lead') {
+        // Dúvida ou falha da IA: cadastra como sempre. Falha é alarme (a triagem parou de proteger e ninguém vê): aviso uma vez por lead.
+        if (t.falhou && !jaLogado(`${unit.id}|${leadId}|pc-ia-falhou`)) {
+          logger.warn({ leadId, unit: unit.slug, estado: chave, motivo: t.motivo }, 'cadastro-todo-lead: a IA não conseguiu ler o 1º contato — cadastrei como sempre (a triagem do 1º contato não está protegendo)');
+        }
+        return { ...padrao, motivo: `${padrao.motivo} (a IA não barrou: ${t.motivo})`, leituras: t.leituras, falhou: t.falhou };
+      }
+      lida = t;
+    }
+    // Seco: cadastra como hoje (ou, com o 1º contato em "só no papel", a regra de 26/09 decide) e só registra, na lista da chave nova, o que ela barraria.
+    if (chave === 'seco') {
+      registrarDecisao(unit, leadId, 'seco', lida, ctx.telefone, ctx.legado, ID_AUTOMACAO_PRIMEIRO_CONTATO_TRIAGEM);
+      return padrao;
+    }
+    return lida;
+  } catch (err) {
+    logger.warn({ err: String(err), leadId, unit: unit.slug }, 'cadastro-todo-lead: falha na triagem do 1º contato — cadastra como sempre');
+    return padrao;
   }
 }
 
@@ -346,7 +531,7 @@ function jaLogado(chave: string): boolean {
 
 type UnidadeMinima = { id: string; slug: string };
 
-function registrarDecisao(unit: UnidadeMinima, leadId: number, estado: Estado, t: Triagem, telefone: string | null, legado: DecisaoDeCadastro): void {
+function registrarDecisao(unit: UnidadeMinima, leadId: number, estado: Estado, t: Triagem, telefone: string | null, legado: DecisaoDeCadastro, idAutomacao: string = ID_AUTOMACAO): void {
   const seco = estado === 'seco';
   const rotulo = seco ? ' [seco]' : '';
   const base = { leadId, unit: unit.slug, estado, telefone: finalDoTelefone(telefone) };
@@ -356,28 +541,28 @@ function registrarDecisao(unit: UnidadeMinima, leadId: number, estado: Estado, t
     // avaliado, também para quem a regra de 26/09 já cadastraria: é o que deixa contar a cobertura (leads novos por dia
     // × leads avaliados aqui) — ver "Limitação" na descrição da automação.
     if (!seco || jaLogado(`${unit.id}|${leadId}|cadastraria`)) return;
-    const como = t.origem === 'ia' ? 'cadastraria pela IA' : t.origem === 'anuncio' ? 'cadastraria (anúncio)' : 'cadastraria';
+    const como = t.origem === 'ia' ? 'cadastraria pela IA' : t.origem === 'anuncio' ? 'cadastraria (anúncio)' : t.origem === 'primeiro-contato' ? 'cadastraria (1º contato)' : 'cadastraria';
     // `decisao` segue 'cadastraria' (quem conta cobertura no log não muda a consulta); `origem` diz por quê.
     logger.info({ ...base, decisao: 'cadastraria', origem: t.origem, leituras: t.leituras, jaCadastrariaPela26_09: legado.criar }, `cadastro-todo-lead${rotulo}: ${como} — ${t.motivo}`);
     if (!legado.criar) {
-      const valor = t.origem === 'ia' ? 'lead novo (a IA leu a conversa)' : t.origem === 'anuncio' ? 'lead novo (veio de anúncio)' : 'lead novo';
-      registrarSimulacao(unit, ID_AUTOMACAO, { leadId, acao: 'gravaria', alvo: 'cadastro do lead na franquia', valor, motivo: t.motivo });
+      const valor = t.origem === 'ia' ? 'lead novo (a IA leu a conversa)' : t.origem === 'anuncio' ? 'lead novo (veio de anúncio)' : t.origem === 'primeiro-contato' ? 'lead novo (1º contato)' : 'lead novo';
+      registrarSimulacao(unit, idAutomacao, { leadId, acao: 'gravaria', alvo: 'cadastro do lead na franquia', valor, motivo: t.motivo });
     }
     return;
   }
 
   if (t.acao === 'nao-lead' || t.acao === 'duvida') {
     const ehNaoLead = t.acao === 'nao-lead';
-    const decisao = ehNaoLead ? 'barrou-pela-ia' : 'duvida-da-ia';
+    const decisao = ehNaoLead ? (t.porNome ? 'barrou-pelo-nome' : 'barrou-pela-ia') : 'duvida-da-ia';
     // Uma linha por LEITURA (não por mensagem): o número da leitura entra na chave.
     if (jaLogado(`${unit.id}|${leadId}|${decisao}|${t.leituras?.feitas ?? 0}`)) return;
     const quando = t.leituras ? ` (leitura ${t.leituras.feitas} de ${t.leituras.maximo})` : '';
     const texto = ehNaoLead
-      ? `${seco ? 'barraria' : 'barrou'} pela IA: ${t.motivo}${quando}${seco ? ' (seco: nada foi barrado de verdade)' : ''}`
+      ? `${seco ? 'barraria' : 'barrou'} ${t.porNome ? 'pelo nome' : 'pela IA'}: ${t.motivo}${quando}${seco ? ' (seco: nada foi barrado de verdade)' : ''}`
       : `dúvida — ${t.motivo}${quando}; ${seco ? 'não cadastraria agora' : 'não cadastra agora'} e reavalia numa mensagem futura`;
     // IA que não conseguiu ler é alarme (leads reais ficam retidos): warn, não rotina.
     (t.falhou ? logger.warn : logger.info).call(logger, { ...base, decisao, leituras: t.leituras, iaFalhou: t.falhou }, `cadastro-todo-lead${rotulo}: ${texto}`);
-    registrarSimulacao(unit, ID_AUTOMACAO, { leadId, acao: 'pularia', alvo: 'cadastro do lead na franquia', valor: ehNaoLead ? 'nao-lead-pela-ia' : 'duvida-da-ia', motivo: t.motivo });
+    registrarSimulacao(unit, idAutomacao, { leadId, acao: 'pularia', alvo: 'cadastro do lead na franquia', valor: ehNaoLead ? (t.porNome ? 'nao-lead-pelo-nome' : 'nao-lead-pela-ia') : 'duvida-da-ia', motivo: t.motivo });
     return;
   }
 
@@ -391,12 +576,16 @@ function registrarDecisao(unit: UnidadeMinima, leadId: number, estado: Estado, t
   // 3+ unidades é o que pede olho humano; o resto é rotina.
   if (t.acao === 'varias-unidades' || t.acao === 'erro' || t.acao === 'sem-lista') logger.warn(aviso, msg);
   else logger.info(aviso, msg);
-  registrarSimulacao(unit, ID_AUTOMACAO, { leadId, acao: 'pularia', alvo: 'cadastro do lead na franquia', valor: decisao, motivo: t.motivo });
+  registrarSimulacao(unit, idAutomacao, { leadId, acao: 'pularia', alvo: 'cadastro do lead na franquia', valor: decisao, motivo: t.motivo });
 }
 
 /** O que o webhook faz: `soLead` = cria o LEAD e não o paciente (paciente continua só ao agendar). */
 export interface DecisaoDoLead extends DecisaoDeCadastro {
   soLead?: boolean;
+  /** Cadastro no 1º contato (chave de 27/11): nome provisório, origem IA SOFIA, busca do telefone antes de criar. */
+  primeiroContato?: boolean;
+  /** O telefone da conversa (para o sincronizador, quando o contato do Kommo não o traz). */
+  telefone?: string | null;
   /** Decisão de rotina (já está lá, esperando a próxima tentativa): o webhook não precisa de uma linha de log por mensagem. */
   silenciosa?: boolean;
 }
@@ -414,6 +603,7 @@ export async function decidirCadastroDoLead(
   const { unit, leadId, legado } = entrada;
   const estado = estadoCadastroTodoLead(unit.slug);
   if (estado === 'desligado') return legado;
+  const pc = modoPrimeiroContato(unit.slug);
 
   try {
     const situacao = await deps.situacaoNaFranquia(unit.id, leadId);
@@ -438,7 +628,8 @@ export async function decidirCadastroDoLead(
     let triagem = triar(telefone, unidades);
     // "Só lead" sem o casamento cartão × paciente cria lead em cima de quem já é paciente da franquia (a busca por
     // idClient → telefone → nome é do casamento). Quem já ia entrar pela regra de 26/09 (agendou) segue como segue hoje.
-    if (triagem.acao === 'cadastrar' && !legado.criar && !deps.casamentoLigado(unit.slug)) {
+    // (O 1º contato dispensa o casamento: a busca do telefone entre leads e pacientes, no sincronizador, é a trava dele.)
+    if (triagem.acao === 'cadastrar' && !legado.criar && !pc.vale && !deps.casamentoLigado(unit.slug)) {
       triagem = {
         acao: 'sem-casamento',
         motivo: MOTIVO_SEM_CASAMENTO,
@@ -449,11 +640,14 @@ export async function decidirCadastroDoLead(
     // (e poupa a leitura da IA de quem não seria criado de qualquer jeito).
     // Passou nas travas e só conversou (não agendou): anúncio é lead; o resto a IA lê (`triarOrigem`, nunca lança).
     // Quem agendou já deixou de ser dúvida: segue como segue hoje, sem gastar a leitura.
-    if (triagem.acao === 'cadastrar' && !legado.criar) triagem = await triarOrigem(unit, leadId, deps);
-    registrarDecisao(unit, leadId, estado, triagem, telefone, legado);
+    // 1º contato (27/11): sem a leitura da IA — quem passou nas travas de cima é lead. Com a chave `primeiro-contato-triagem` (03/12), só sai quem a IA/o nome da equipe diz claramente que não é.
+    if (triagem.acao === 'cadastrar' && !legado.criar) {
+      triagem = pc.vale ? await triarPrimeiroContato(unit, leadId, deps, { telefone, legado }) : await triarOrigem(unit, leadId, deps);
+    }
+    registrarDecisao(unit, leadId, estado, triagem, telefone, legado, pc.vale && !pc.escreve ? ID_AUTOMACAO_PRIMEIRO_CONTATO : ID_AUTOMACAO);
 
     if (estado === 'seco') return legado;
-    if (triagem.acao === 'cadastrar') return { criar: true, motivo: triagem.motivo, soLead: !legado.criar };
+    if (triagem.acao === 'cadastrar') return { criar: true, motivo: triagem.motivo, soLead: !legado.criar, ...(pc.escreve && !legado.criar ? { primeiroContato: true, telefone } : {}) };
     // A IA barrou ou não sabe: sem linha de log por mensagem no webhook (o log da decisão já é por leitura).
     if (triagem.acao === 'nao-lead' || triagem.acao === 'duvida') return { criar: false, motivo: `${triagem.acao}: ${triagem.motivo}`, silenciosa: true };
     // Não deu para conferir (sem telefone, banco fora): quem já ia entrar pela regra de 26/09 (agendou) entra como entrava;
@@ -479,6 +673,10 @@ export function criaPacienteJuntoComOLead(spineSyncPatients: boolean, soLead: bo
 const emAndamento = new Set<string>();
 /** Quando cada lead foi tentado pela última vez (qualquer resultado). Memória do processo: reiniciar só custa uma leitura a mais. */
 const ultimasTentativas = new Map<string, number>();
+
+function esquecerTentativa(unitId: string, leadId: number): void {
+  ultimasTentativas.delete(`${unitId}|${leadId}`);
+}
 
 function tentouHaPouco(unitId: string, leadId: number): boolean {
   const t = ultimasTentativas.get(`${unitId}|${leadId}`);
@@ -515,7 +713,7 @@ export async function umCadastroPorVez<T>(unitId: string, leadId: number, fn: ()
 // ── o gancho do webhook ──────────────────────────────────────────────────────────────────────
 
 /** A assinatura de `syncLeadToSpine`: o webhook passa a própria função, sem um lambda no meio que possa esquecer de repassar `soLead`. */
-export type SincronizarLead<U> = (unit: U, leadId: number, opcoes: { soLead?: boolean }) => Promise<unknown>;
+export type SincronizarLead<U> = (unit: U, leadId: number, opcoes: { soLead?: boolean; primeiroContato?: boolean; telefone?: string | null }) => Promise<unknown>;
 
 /**
  * O que o fim do turno da IA faz com o lead: decide e, se for o caso, dispara o cadastro (sem esperar por ele).
@@ -528,9 +726,22 @@ export async function cadastrarLeadDoTurno<U extends UnidadeMinima>(
   deps: DepsDoCadastro = depsPadrao,
 ): Promise<{ decisao: DecisaoDoLead; execucao: Promise<unknown> | null }> {
   const { unit, leadId } = entrada;
+  // Se a ⚑ Origem deste lead está sendo gravada agora (chave `origem-texto-pronto`), espera: o espelho de leads lê a origem do cartão ao criar o lead na franquia.
+  await esperarOrigem(unit.id, leadId);
+  // 1º contato (chave de 27/11), em "só no papel" ou ligada: já pede a carga do índice de telefones da franquia (em segundo plano), para
+  // que o primeiro lead depois de ligar não encontre o índice vazio e espere. Barato quando não é hora (uma leitura do status).
+  const comFranquia = unit as unknown as Partial<Unit>;
+  // (a chave de 27/11 em seco OU ligada: o aquecimento vale mesmo quando o seco da triagem é quem decide, para o índice já existir no dia de ligar)
+  if (estadoPrimeiroContato(unit.slug) !== 'desligado' && comFranquia.spineToken && comFranquia.spineEnabled) {
+    try { agendarIndice(comFranquia as Unit); } catch { /* nunca lança */ }
+  }
   const decisao = await decidirCadastroDoLead({ unit, leadId, legado: deveCriarNaFranquia({ ferramentas: entrada.ferramentas }) }, deps);
   if (!decisao.criar) return { decisao, execucao: null };
-  const execucao = umCadastroPorVez(unit.id, leadId, () => sincronizar(unit, leadId, { soLead: decisao.soLead })).catch((err) => {
+  const execucao = umCadastroPorVez(unit.id, leadId, () => sincronizar(unit, leadId, { soLead: decisao.soLead, ...(decisao.primeiroContato ? { primeiroContato: true, telefone: decisao.telefone } : {}) })).then((r) => {
+    // Não criou por falta de prova (a busca do telefone falhou, o índice ainda não está pronto): a próxima mensagem tenta de novo, sem a espera de 10 min.
+    if (r && typeof r === 'object' && (r as { retentar?: boolean }).retentar) esquecerTentativa(unit.id, leadId);
+    return r;
+  }).catch((err) => {
     logger.warn({ err: String(err), leadId, unit: unit.slug }, 'spine-sync: erro inesperado');
   });
   return { decisao, execucao };

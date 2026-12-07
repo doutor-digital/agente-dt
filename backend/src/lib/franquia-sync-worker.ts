@@ -13,6 +13,7 @@
  * Nunca sobrescreve texto livre da SDR: só os campos listados em CAMPOS_SYNC.
  * O que a franquia não sabe, fica como está.
  */
+import { SO_CARTAO_DO_KOMMO } from './chatwoot-lead.js';
 import type { Unit } from '@prisma/client';
 import { prisma } from './prisma.js';
 import { escritasDoPaciente, idadeADesencalhar } from './paciente-para-cartao.js';
@@ -40,6 +41,7 @@ import { CAMPO_VALOR_DA_CONSULTA, consultaEhHoje, decidirValorDaConsulta, precos
 import { gravarValorDaConsulta, robotPodeTrocar, valorNoCartao } from './valor-consulta-aplicar.js';
 import { marcasNoBanco, type MarcasDoValor } from './valor-consulta-marca.js';
 import { fusoDaUnidade } from './fuso.js';
+import { registrarMudancasDaAgenda } from './agenda-historico.js';
 import {
   CAMPO_ID_CLIENT, PREFIXO_CONFLITO, TAG_CONFLITO, ID_AUTOMACAO as AUTOMACAO_1610, anotarRoboPos, idsDoConflito, cartaoTravadoNoConflito, cartoesComMaisDeUmPaciente, chaveDaDevolucao, chaveDaFalta, chaveDaSujeira, chaveDaTarefaDeDevolucao,
   chaveDoRoboPos, tarefaDaSujeira,
@@ -49,6 +51,7 @@ import {
 import { PARA_SEMPRE_MS, avisarCadastroDuplicado, cartoesComConflito, escolhaDaSdr, gravarEscolhaDaSdr, guardarCandidatos } from './conflito-paciente.js';
 import { JANELA_24H_MS, avisoRecente, marcadoEm, marcarAviso } from './aviso-dedupe.js';
 import { registrarSimulacao } from './so-no-papel.js';
+import { semearFilaDeAlta } from './semear-fila-de-alta.js';
 import { contaDoKommo, grupoDaUnidade, irmasSemKommoProprio, podeMexer, pularCartao, valorDaUnidadeNoCartao, veredictoDoCartao, type GrupoDoCrm } from './crm-compartilhado.js';
 
 const SWEEP_MS = 15 * 60_000;
@@ -62,6 +65,38 @@ const PAUSA_ENTRE_LEITURAS_TELA_MS = 1500;
 /** Cada cartão com sessão a atualizar custa até ~10 PATCH; o teto espalha a 1ª varredura de uma unidade grande por várias. */
 const MAX_SESSOES_POR_VARREDURA = Number(process.env.FRANQUIA_SESSOES_MAX) || 60;
 const CACHE_LEAD_MS = 6 * 60 * 60_000;
+
+/**
+ * Cartões que o Kommo devolveu VAZIOS (204 = apagado, ver `cartaoApagado`), por unidade, nesta vida do processo.
+ *
+ * Pular o apagado (#383) acabou com os 400, mas não bastava: o `spine_lead_links` continuava apontando o paciente
+ * para ele, e o cartão VIVO nunca recebia nada. Timbó, 17/11/2026: a INGRIDE (idClient 370754, em tratamento) tem o
+ * vínculo no 4843998, apagado; o cartão dela que existe, 4248414 em EM TRATAMENTO, parou em "1 sessão, última 03/11"
+ * com a franquia em 4 sessões. Nada aqui apaga o vínculo do banco: o apagado só deixa de ser candidato (cache,
+ * vínculo e telefone), e o paciente volta a ser procurado pelo telefone. Depois de um deploy a lista recomeça vazia:
+ * custa um GET por cartão apagado, nenhuma gravação.
+ */
+const cartoesApagados = new Map<string, Set<number>>();
+
+/** Guarda o cartão como apagado. `true` só na primeira vez (é quando vale avisar no log). */
+export function marcarCartaoApagado(unitId: string, leadId: number): boolean {
+  const ids = cartoesApagados.get(unitId) ?? new Set<number>();
+  if (ids.has(leadId)) return false;
+  ids.add(leadId);
+  cartoesApagados.set(unitId, ids);
+  return true;
+}
+
+export function ehCartaoApagado(unitId: string, leadId: number): boolean {
+  return cartoesApagados.get(unitId)?.has(leadId) ?? false;
+}
+
+/** O filtro do vínculo: só cartão do Kommo (não a chave sintética do Chatwoot) e nenhum que já se sabe apagado. */
+export function soCartaoVivo(unitId: string) {
+  const ids = [...(cartoesApagados.get(unitId) ?? [])];
+  return ids.length ? { kommoLeadId: { ...SO_CARTAO_DO_KOMMO.kommoLeadId, notIn: ids } } : SO_CARTAO_DO_KOMMO;
+}
+
 /** Cada atendimento lido da tela da franquia é 1 página (~300 KB): o teto espalha a 1ª varredura por várias e o cache evita reler o mesmo. */
 const MAX_TELA_POR_VARREDURA = Number(process.env.FRANQUIA_TELA_MAX) || 80;
 const CACHE_TELA_MS = 3 * 60 * 60_000;
@@ -169,6 +204,8 @@ export interface ResumoSync {
   movimentos: number;
   /** fase 1c: cartões cujas sessões/tratamento foram atualizados nesta varredura (teto `MAX_SESSOES_POR_VARREDURA`) */
   sessoes?: number;
+  /** cartões que o Kommo devolveu apagados (204) nesta varredura: pulados, sem gravação nenhuma */
+  cartoesApagados?: number;
   /** fase 1: escritas de lista puladas porque a opção que a franquia/código pede NÃO existe nesta conta (cada uma seria um 400 por varredura) */
   opcoesAusentes?: number;
   /** fase 1d: atendimentos lidos da TELA da franquia (forma de pagamento, retorno, motivo) nesta varredura */
@@ -411,7 +448,8 @@ export async function resolverPaciente(
 ): Promise<{ leadId: number | null; idsClient: number[]; leadConfirmado: boolean; /** o telefone que a busca achou (a tarefa solta do calendário o escreve no texto) */ fone?: string | null }> {
   const chaveCache = `${unit.id}:${normalizar(nome)}`;
   const hit = cache.get(chaveCache);
-  if (hit && hit.expiraEm > Date.now()) return hit;
+  // cache que aponta para cartão apagado não vale: procura de novo (vínculo vivo ou telefone)
+  if (hit && hit.expiraEm > Date.now() && !(hit.leadId !== null && ehCartaoApagado(unit.id, hit.leadId))) return hit;
 
   let leadId: number | null = null;
   // vínculo da Sofia e id do agendamento são prova; só o telefone com vários cartões é palpite
@@ -420,7 +458,8 @@ export async function resolverPaciente(
   let fone: string | null = null;
   if (idsSchedule.length > 0) {
     const link = await prisma.spineLeadLink.findFirst({
-      where: { unitId: unit.id, spineIdSchedule: { in: idsSchedule } },
+      // vínculo de conversa do Chatwoot (chave sintética) não é cartão do Kommo
+      where: { unitId: unit.id, spineIdSchedule: { in: idsSchedule }, ...soCartaoVivo(unit.id) },
       orderBy: { updatedAt: 'desc' },
     });
     if (link) {
@@ -429,14 +468,14 @@ export async function resolverPaciente(
     }
   }
   if (leadId === null && idClient) {
-    const link = await prisma.spineLeadLink.findFirst({ where: { unitId: unit.id, spineIdClient: idClient }, orderBy: { updatedAt: 'desc' } });
+    const link = await prisma.spineLeadLink.findFirst({ where: { unitId: unit.id, spineIdClient: idClient, ...soCartaoVivo(unit.id) }, orderBy: { updatedAt: 'desc' } });
     if (link) leadId = link.kommoLeadId;
   }
   if (leadId === null) {
     const achado = await telefoneDoPaciente(unit, nome, idClient);
     if (achado) {
       const porFone = await leadPorTelefone(kommo, achado.fone);
-      leadId = porFone?.id ?? null;
+      leadId = porFone?.id != null && !ehCartaoApagado(unit.id, porFone.id) ? porFone.id : null;
       leadConfirmado = porFone?.confirmado ?? true;
       idsClient = achado.idsClient;
       fone = achado.fone;
@@ -470,6 +509,15 @@ export function idClientDoCartao(
  * `⚙ idClient` só aceita esse paciente. Sem `⚙` no cartão, ou sem saber quem o paciente é, não há como
  * provar o conflito e vale o casamento de sempre.
  */
+/**
+ * Cartão apagado no Kommo: o GET /leads/{id} responde 204 sem corpo e `getLead` devolve '' (o tipo diz KommoLead, mas
+ * não é). Sem esta checagem a varredura seguia gravando campo por campo e cada escrita voltava 400 "Lead not found":
+ * 17/11/2026, Timbó, cartão 4843998 — 228 erros em 12 h, ~15 min por volta, e o painel lia como "sessões não chegam".
+ */
+export function cartaoApagado(lead: unknown): boolean {
+  return !lead || typeof lead !== 'object' || !(lead as { id?: unknown }).id;
+}
+
 export function cartaoDeOutroPaciente(idDoCartao: number | null, idsDoPaciente: number[]): boolean {
   return idDoCartao !== null && idsDoPaciente.length > 0 && !idsDoPaciente.includes(idDoCartao);
 }
@@ -559,6 +607,14 @@ function contarSimulado(resumo: ResumoSync, de: string, para: string): void {
   resumo.simulados = { ...resumo.simulados, [chave]: (resumo.simulados?.[chave] ?? 0) + 1 };
 }
 
+/**
+ * O que a tela do «só no papel» mostra para um movimento. ALTA de fim velho NÃO move (vai para a fila da /alta): dizer "moveria ALTA"
+ * faria o João aprovar o que o ligado não faz — e o ligado faria outra coisa que o papel não mostrava.
+ */
+function simulacaoDoMovimento(mov: Movimento): { acao: 'moveria' | 'alertaria'; alvo: string; valor: string | undefined } {
+  return mov.filaDeAlta ? { acao: 'alertaria', alvo: 'fila da página /alta', valor: 'ALTA' } : { acao: 'moveria', alvo: mov.para, valor: mov.motivoPerda };
+}
+
 /** PERDIDO segurado pela trava: não relê o cartão no Kommo de novo antes disto (a varredura passa de 15 em 15 min). */
 const TRAVA_REVE_A_CADA_MS = 60 * 60_000;
 const travadoAte = new Map<string, number>();
@@ -573,6 +629,25 @@ async function perdaTravada(unit: Unit, cartao: KommoLead, para: string, deEtapa
  * (o seco não toca o Kommo, nem pra ler — o teste de `aplicarMovimento` em seco vigia isso).
  */
 export async function aplicarMovimento(unit: Unit, kommo: KommoClient, funis: Funis, leadId: number, mov: Movimento, resumo: ResumoSync, deEtapa = '', cartao?: KommoLead): Promise<void> {
+  // ALTA de fim VELHO: o cartão NÃO é movido (o gatilho da ALTA manda "Parabéns" sem condição, nem NO_FOLLOW_UP o segura — Açailândia,
+  // 10820048, 02/10). Vai para a fila da página /alta e a recepção decide. Em seco, só registra; nada é escrito.
+  if (mov.filaDeAlta) {
+    if (estadoDoMove(unit.slug) === 'seco') {
+      contarSimulado(resumo, deEtapa, 'fila da /alta');
+      registrarSimulacao(unit, 'franquia-move', { leadId, ...simulacaoDoMovimento(mov), deEtapa, motivo: mov.motivo });
+      logger.info({ unit: unit.slug, leadId, de: deEtapa, motivo: mov.motivo }, 'franquia-move [seco]: poria na fila da /alta (não move)');
+      return;
+    }
+    try {
+      const r = await semearFilaDeAlta(unit.id, [{ leadId, nome: cartao?.name ?? null, classe: 'ALTA', realizadas: mov.filaDeAlta.realizadas, previstas: 0, ultimaSessao: mov.filaDeAlta.ultimaSessao }]);
+      // só a 1ª vez (ou quando a recepção já decidiu e o quadro mudou): a varredura passa de 15 em 15 min e o cartão continua pendente na fila
+      if (r.novos > 0 || r.reabertos > 0) logger.info({ unit: unit.slug, leadId, de: deEtapa, motivo: mov.motivo }, 'franquia-move: fim velho — entrou na fila da /alta (cartão não movido)');
+    } catch (err) {
+      resumo.erros++;
+      logger.warn({ err: String(err), unit: unit.slug, leadId }, 'franquia-move: falha ao pôr na fila da /alta');
+    }
+    return;
+  }
   const alvo = funis.idDe(mov.funil, mov.para);
   if (!alvo) {
     logger.warn({ unit: unit.slug, leadId, para: mov.para, funil: mov.funil }, 'franquia-move: etapa não existe nesta conta — não movi');
@@ -616,7 +691,8 @@ export async function aplicarMovimento(unit: Unit, kommo: KommoClient, funis: Fu
     return;
   }
   try {
-    // sem régua (ex-paciente → ALTA): a etiqueta NO_FOLLOW_UP entra ANTES da mudança, é ela que os gatilhos da etapa leem
+    // sem régua (PERDIDO velho): a etiqueta NO_FOLLOW_UP entra ANTES da mudança, é ela que os gatilhos da etapa leem. Na ALTA ela NÃO
+    // segura nada (o gatilho não tem condição): por isso a ALTA de fim velho nem chega aqui (`filaDeAlta`, acima).
     if (mov.semRegua) await kommo.addTag({ leadId, tags: [TAG_SEM_REGUA] }).catch((err) => logger.warn({ err: String(err), unit: unit.slug, leadId }, 'franquia-move: não consegui etiquetar NO_FOLLOW_UP'));
     await kommo.moveStage({ leadId, statusId: alvo.statusId, pipelineId: alvo.pipelineId });
     resumo.movimentos++;
@@ -1022,6 +1098,23 @@ function revisaoSeca(raw: string | undefined = process.env.FRANQUIA_REVISAO_SECO
   return /^(1|true|sim)$/i.test((raw ?? '').trim());
 }
 
+/** A revisão pelo histórico desta unidade está em "só no papel" (tela ou FRANQUIA_REVISAO_SECO)? A MESMA pergunta de `revisarPeloHistorico`. */
+function revisaoEmSeco(slug: string): boolean {
+  return estadoDaAutomacao(slug, 'franquia-revisao', process.env.FRANQUIA_REVISAO_SLUGS) === 'seco' || revisaoSeca();
+}
+
+/**
+ * Esta unidade tem a revisão ESCREVENDO no cartão (a que manda AGENDADO sem consulta para CONFERIR NA FRANQUIA)? Só então AGENDADO sem
+ * consulta é desmentido. Mesma condição do sincronizador: o sync da unidade ligado (em "só no papel" ele registra e não escreve), o
+ * move carregando os funis (`estadoDoMove` ≠ desligado) e não em seco, a revisão ligada e não em seco (tela ou FRANQUIA_REVISAO_SECO).
+ */
+export function revisaoEscreveNoCartao(slug: string): boolean {
+  if (estadoDaAutomacao(slug, 'franquia-sync', process.env.FRANQUIA_SYNC_SLUGS) !== 'ligado') return false;
+  if (estadoDoMove(slug) !== 'ligado') return false;
+  if (!automacaoLigada(slug, 'franquia-revisao', process.env.FRANQUIA_REVISAO_SLUGS)) return false;
+  return !revisaoEmSeco(slug);
+}
+
 type Historico = NonNullable<Awaited<ReturnType<typeof historicoDoPaciente>>>;
 
 interface PacienteDoCartao {
@@ -1237,7 +1330,8 @@ async function espelharSessoes(ctx: CtxSync, leadId: number, lead: KommoLead, p:
       'franquia-sessoes: mais de um tratamento e não sei de qual é cada sessão — não gravo contador',
     );
   }
-  const planejadas = escritasDeSessoes({ schedules, tratamento: p.tratamento, tratamentosDoPaciente, agoraEpoch, campo });
+  const idsDaFicha = hist ? new Set(hist.schedules.map((x) => x.idSchedule).filter((x): x is number => typeof x === 'number')) : undefined;
+  const planejadas = escritasDeSessoes({ schedules, tratamento: p.tratamento, tratamentosDoPaciente, idsDaFicha, agoraEpoch, campo });
   if (planejadas.length > 0) resumo.sessoes = (resumo.sessoes ?? 0) + 1;
   for (const e of planejadas) {
     const info = acharCampoDeSessao(porNome, e.campo, normalizar);
@@ -1745,7 +1839,7 @@ async function marcarConflitoDeTelefone(ctx: CtxSync, leadId: number, lead: Komm
   resumo.conflitosDeTelefone = (resumo.conflitosDeTelefone ?? 0) + 1;
   const ids = [...new Set(pacientes.map((p) => p.idClient).filter((x): x is number => !!x))];
   if (!jaRegistrou(`conflito-telefone:${unit.slug}:${leadId}:${ids.join(',')}`)) {
-    logger.warn({ unit: unit.slug, leadId, idsClient: ids, pacientes: pacientes.length }, 'franquia-sync: dois pacientes no mesmo telefone — cartão travado até a SDR escolher');
+    logger.warn({ unit: unit.slug, leadId, idsClient: ids, pacientes: pacientes.length }, 'franquia-sync: dois ou mais pacientes no mesmo telefone — cartão travado até a SDR escolher');
   }
   // o widget só oferece quem tem idClient: com menos de dois, a etiqueta nunca sairia (achado 7)
   if (ids.length < 2) return;
@@ -2116,8 +2210,8 @@ async function processarCartao(ctx: CtxSync, leadId: number, lead: KommoLead, p:
   // 16/10 em "só no papel": o robô move pela regra antiga e a tela mostra onde a regra nova levaria o cartão
   if (ctx.jornada === 'seco') {
     const novo = planejarMovimento({ ...entrada1610, regras1610: true });
-    if (((novo?.para ?? null) !== (mov?.para ?? null) || (novo?.funil ?? null) !== (mov?.funil ?? null)) && !(novo && (await perdaTravada(unit, lead, novo.para, atual.status, AUTOMACAO_1610, agoraEpoch, funis)))) {
-      registrarSimulacao(unit, AUTOMACAO_1610, { leadId, acao: 'moveria', alvo: novo ? novo.para : '(fica onde está)', deEtapa: atual.status, valor: novo?.semRegua ? 'sem régua' : undefined, motivo: novo?.motivo ?? `regras de 16/10: não move (a regra antiga leva pra ${mov?.para})` });
+    if (((novo?.para ?? null) !== (mov?.para ?? null) || (novo?.funil ?? null) !== (mov?.funil ?? null) || !!novo?.filaDeAlta !== !!mov?.filaDeAlta) && !(novo && (await perdaTravada(unit, lead, novo.para, atual.status, AUTOMACAO_1610, agoraEpoch, funis)))) {
+      registrarSimulacao(unit, AUTOMACAO_1610, { leadId, ...(novo ? { ...simulacaoDoMovimento(novo), valor: novo.filaDeAlta ? 'ALTA' : novo.semRegua ? 'sem régua' : undefined } : { acao: 'moveria' as const, alvo: '(fica onde está)' }), deEtapa: atual.status, motivo: novo?.motivo ?? `regras de 16/10: não move (a regra antiga leva pra ${mov?.para})` });
     }
   }
   // 16/10 (decisão 4): falta em retorno/sessão vira nota + tarefa, sem mexer na etapa
@@ -2132,9 +2226,9 @@ async function processarCartao(ctx: CtxSync, leadId: number, lead: KommoLead, p:
   if (franquiaRespeitaEspera(unit, lead, atual, mov.para, agoraEpoch)) return; // EM ESPERA com ◷ Retomar em (auditoria 16/10, item 10)
   if (seco) {
     if (await perdaTravada(unit, lead, mov.para, atual.status, ctx.automacaoDoSeco ?? 'franquia-revisao', agoraEpoch, funis)) return;
-    contarSimulado(resumo, atual.status, mov.para);
-    logger.info({ unit: unit.slug, leadId, nome: lead.name, de: atual.status, para: mov.para, funil: mov.funil, motivo: mov.motivo, motivoPerda: mov.motivoPerda, semRegua: mov.semRegua }, 'franquia-move [seco]: moveria');
-    registrarSimulacao(unit, ctx.automacaoDoSeco ?? 'franquia-revisao', { leadId, acao: 'moveria', alvo: mov.para, deEtapa: atual.status, valor: mov.motivoPerda, motivo: mov.motivo });
+    contarSimulado(resumo, atual.status, mov.filaDeAlta ? 'fila da /alta' : mov.para);
+    logger.info({ unit: unit.slug, leadId, nome: lead.name, de: atual.status, para: mov.filaDeAlta ? 'fila da /alta' : mov.para, funil: mov.funil, motivo: mov.motivo, motivoPerda: mov.motivoPerda, semRegua: mov.semRegua }, mov.filaDeAlta ? 'franquia-move [seco]: poria na fila da /alta (não move)' : 'franquia-move [seco]: moveria');
+    registrarSimulacao(unit, ctx.automacaoDoSeco ?? 'franquia-revisao', { leadId, ...simulacaoDoMovimento(mov), deEtapa: atual.status, motivo: mov.motivo });
     return;
   }
   // 16/10: saída de PERDIDO/ALTA porque a franquia manda — uma vez por fato
@@ -2181,7 +2275,7 @@ function notaConferir(nome: string): string {
 async function revisarPeloHistorico(ctxBase: CtxSync): Promise<void> {
   // A tela pode pôr ESTA unidade em seco sem mexer na variável global — por isso a pergunta vem
   // antes de montar o ctx, que é quem carrega o `seco` pro resto da revisão.
-  const secoDaRevisao = estadoDaAutomacao(ctxBase.unit.slug, 'franquia-revisao', process.env.FRANQUIA_REVISAO_SLUGS) === 'seco' || revisaoSeca();
+  const secoDaRevisao = revisaoEmSeco(ctxBase.unit.slug);
   // o sincronizador inteiro em "Só no papel" segura a revisão também — senão ela gravaria com o resto em seco
   const seco = secoDaRevisao || ctxBase.seco === true;
   const ctx: CtxSync = { ...ctxBase, seco, automacaoDoSeco: secoDaRevisao ? 'franquia-revisao' : ctxBase.automacaoDoSeco };
@@ -2343,6 +2437,9 @@ async function sincronizarUnidade(unit: Unit, deps: { kommo?: KommoClient } = {}
   if (!tr.ok) logger.warn({ unit: unit.slug, erro: tr.error }, 'franquia-sync: tratamentos indisponíveis');
   resumo.agendamentos = agendamentos.length;
   resumo.tratamentos = tratamentos.length;
+  // Histórico das mudanças de status da agenda (chave `recuperacao-agenda`; desligada = não faz nada). Usa a leitura que já foi feita
+  // aqui, não chama a franquia de novo, e nunca lança: o sincronizador segue igual se o banco falhar.
+  if (ag.ok) await registrarMudancasDaAgenda(unit, agendamentos, { truncada: ag.data?.truncada });
 
   // agrupa por paciente (a agenda não traz idClient; o nome é a chave)
   const porPaciente = new Map<string, { nome: string; idClient: number | null; consultas: SpineSchedule[]; tratamento: SpineTreatment | null }>();
@@ -2398,6 +2495,14 @@ async function sincronizarUnidade(unit: Unit, deps: { kommo?: KommoClient } = {}
         continue;
       }
       const lead = await kommo.getLead(leadId);
+      if (cartaoApagado(lead)) {
+        // Guarda o apagado: na próxima varredura o `resolverPaciente` não volta a ele e procura o cartão vivo.
+        resumo.cartoesApagados = (resumo.cartoesApagados ?? 0) + 1;
+        if (marcarCartaoApagado(unit.id, leadId)) {
+          logger.info({ unit: unit.slug, leadId, paciente: p.nome }, 'franquia-sync: cartão apagado no Kommo — pulei; o paciente volta a ser procurado pelo telefone');
+        }
+        continue;
+      }
       // Kommo dividido: só o cartão desta unidade; campo vazio vai para a lista da SDR, sem atribuir. Vem ANTES do
       // conflito de paciente: cartão de outra unidade não é desta varredura nem para ganhar CONFLITO_FRANQUIA.
       const idsDoPaciente = p.idClient ? [p.idClient] : casado.idsClient;
@@ -2670,4 +2775,4 @@ export function stopFranquiaSyncWorker(): void {
   proximaEm.clear();
 }
 
-export const _interno = { mapearCampos, valoresDoLead, procurarPaciente, espelharPaciente, recusarOutroPaciente, resolverPaciente, marcarConflitoDeTelefone, avisarFaltas, processarCartao, espelharValorDaConsulta, sincronizarUnidade, revisarPeloHistorico, gravarIdClientNoCartao, fecharSessoesDoTratamento };
+export const _interno = { mapearCampos, valoresDoLead, procurarPaciente, espelharPaciente, recusarOutroPaciente, resolverPaciente, marcarConflitoDeTelefone, avisarFaltas, processarCartao, espelharValorDaConsulta, sincronizarUnidade, revisarPeloHistorico, gravarIdClientNoCartao, fecharSessoesDoTratamento, simulacaoDoMovimento };

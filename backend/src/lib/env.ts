@@ -110,6 +110,10 @@ const schema = z.object({
   FRANQUIA_REVISAO_SECO: z.string().optional(),
   /** Cadastrar TODO lead na franquia, como lead e na 1ª mensagem (27/10/2026) — nasce desligada; a tela manda (csv; `*` = todas). */
   CADASTRO_TODO_LEAD_SLUGS: z.string().optional(),
+  /** Cadastrar TODO lead no 1º contato, sem triagem pela IA e com origem IA SOFIA (27/11/2026) — nasce desligada; a tela manda (csv; `*` = todas). */
+  CADASTRO_LEAD_PRIMEIRO_CONTATO_SLUGS: z.string().optional(),
+  /** Triagem (IA + nome da equipe) dentro do cadastro no 1º contato: barra só o "não é lead" claro (03/12/2026) — nasce desligada; a tela manda (csv; `*` = todas). */
+  PRIMEIRO_CONTATO_TRIAGEM_SLUGS: z.string().optional(),
   /** Telefones da rede (csv, número completo; compara pelos últimos 8 dígitos) que a IA nunca cadastra na franquia. */
   NUMEROS_INTERNOS: z.string().optional(),
   /** Regras de 16/10/2026 do casamento cartão × paciente e da jornada (csv; `*` = todas; vazio = desligado — a tela manda). */
@@ -118,12 +122,72 @@ const schema = z.object({
   PARADOS_LIGADO_SLUGS: z.string().optional(),
   /** Só a volta de EM ESPERA (paciente escreveu → EM QUALIFICAÇÃO), sem as regras de prazo do worker (csv; `*` = todas). */
   VOLTA_ESPERA_SLUGS: z.string().optional(),
+  PERDIDO_REABRE_SLUGS: z.string().optional(),
   /** Parados também nos estoques que nenhuma regra alcançava (auditoria 16/10, item 11) — nasce desligada (csv; `*` = todas). */
   PARADOS_ESTOQUES_SLUGS: z.string().optional(),
   /** Unidades com o cartão enxuto: o vigia de cartão só cobra o que continua humano (csv; `*` = todas). */
   CARTAO_ENXUTO_SLUGS: z.string().optional(),
   /** Resumo diário da qualidade da Sofia no Telegram do João (global, não por unidade): `seco` (padrão; só loga) | `ligado` | `desligado`. */
   RESUMO_DIARIO_IA: z.string().optional(),
+  /** Central do João: chave da extensão do Chrome (cabeçalho X-Central-Chave, ≥ 32 caracteres). Sem ela, /api/public/central/* dá 404. */
+  CENTRAL_EXTENSAO_CHAVE: z.string().optional(),
+  /** Segredo do HMAC do número na pausa por pessoa (opcional; sem ele usa SESSION_JWT_SECRET). Trocar = as pausas por pessoa caem. */
+  CENTRAL_PAUSA_SEGREDO: z.string().min(16).optional(),
+  /** Menu de suporte no WhatsApp (global): `desligado` (padrão) | `seco` (registra o que responderia, não envia nem grava) | `ligado`. Ver `suporte-menu.ts`. */
+  SUPORTE_MENU: z.string().optional(),
+  /** Segredo do webhook do menu (`?k=`). Sem ele o webhook recusa tudo. */
+  SUPORTE_MENU_SEGREDO: z.string().optional(),
+  /** Evolution do agente de suporte: URL https, nome da instância (padrão `analista-dt`) e a chave DA INSTÂNCIA. */
+  SUPORTE_EVO_URL: z.string().optional(),
+  /** Histórico antigo do WhatsApp pelo Evolution, SÓ LEITURA (`historico-whatsapp.ts`): `slug=instância:chave;…` e a URL (opcional). */
+  HISTORICO_EVO: z.string().optional(),
+  HISTORICO_EVO_URL: z.string().optional(),
+  SUPORTE_EVO_INSTANCIA: z.string().optional(),
+  SUPORTE_EVO_APIKEY: z.string().optional(),
+  /** Onde LER os grupos "Mkt | Dr Hérnia …" (padrão: a mesma instância acima; só leitura). */
+  SUPORTE_GRUPOS_URL: z.string().optional(),
+  SUPORTE_GRUPOS_INSTANCIA: z.string().optional(),
+  SUPORTE_GRUPOS_APIKEY: z.string().optional(),
+  /** Tetos anti-ban: conversas novas por hora (10) e respostas por dia (150). */
+  SUPORTE_MENU_NOVAS_POR_HORA: z.string().optional(),
+  SUPORTE_MENU_RESPOSTAS_POR_DIA: z.string().optional(),
+  /** Bots do Telegram por canal (além do DD-Avisos, `TELEGRAM_BOT_TOKEN`). Sem token próprio o canal cai no DD-Avisos. Ver `telegram.ts`. */
+  TELEGRAM_CHAMADOS_TOKEN: z.string().optional(),
+  TELEGRAM_CHAMADOS_CHAT: z.string().optional(),
+  TELEGRAM_SOFIA_TOKEN: z.string().optional(),
+  TELEGRAM_SOFIA_CHAT: z.string().optional(),
+  /** Análise automática das demandas do menu de suporte (global): `desligado` (padrão) | `seco` (só Telegram) | `ligado` (também responde o prazo). */
+  SUPORTE_ANALISE: z.string().optional(),
+  /** Chave da OpenAI SÓ do suporte (separada da da Sofia), o modelo (padrão gpt-4o-mini) e o teto de análises em 24 h (padrão 40). */
+  SUPORTE_OPENAI_KEY: z.string().optional(),
+  SUPORTE_IA_MODELO: z.string().optional(),
+  SUPORTE_ANALISE_POR_DIA: z.string().optional(),
+  SUPORTE_OPENAI_API: z.string().optional(),
+  /** Agente de suporte 24 h (Claude Code na VPS): `desligado` (padrão) | `ligado`; e a chave do trabalhador (24+ caracteres). */
+  SUPORTE_CLAUDE: z.string().optional(),
+  SUPORTE_CLAUDE_CHAVE: z.string().optional(),
+  /** Lembrete das demandas abertas às 9h e 17h (SP) no @ddchamados_bot (global): `desligado` (padrão) | `seco` (só loga) | `ligado`. Ver `suporte-lembrete.ts`. */
+  SUPORTE_LEMBRETE: z.string().optional(),
+  /** Segredo do webhook do @ddchamados_bot (comandos /pausar /voltar /status): o Telegram o manda no cabeçalho X-Telegram-Bot-Api-Secret-Token. Sem ele o webhook recusa tudo. */
+  TELEGRAM_CHAMADOS_SEGREDO: z.string().optional(),
+  /** Joaoof (agente do João, fase 1): `desligado` (padrão) | `seco` (decide e registra, não manda Telegram) | `ligado`. Ver `joaoof/config.ts`. */
+  JOAOOF_LIGADO: z.string().optional(),
+  /** Chave Anthropic do Joaoof. Opcional: sem ela o Joaoof usa a `ANTHROPIC_API_KEY` do servidor (a mesma da rede). O gasto dele fica separado em `llm_calls` (`joaoof.*`). */
+  JOAOOF_ANTHROPIC_API_KEY: z.string().optional(),
+  ANTHROPIC_API_KEY: z.string().optional(),
+  /** Segredo do webhook do Telegram do Joaoof (cabeçalho X-Telegram-Bot-Api-Secret-Token). Sem ele o webhook recusa tudo. */
+  JOAOOF_TELEGRAM_SEGREDO: z.string().optional(),
+  /** Bot PRÓPRIO do Joaoof no Telegram (opcional). Sem ele, o canal `joaoof` usa o DD-Avisos (`TELEGRAM_BOT_TOKEN`). */
+  JOAOOF_TELEGRAM_TOKEN: z.string().optional(),
+  JOAOOF_TELEGRAM_CHAT: z.string().optional(),
+  /** Teto do mês em R$ (padrão 300) e câmbio usado para converter o custo em dólar (padrão 5,8). */
+  JOAOOF_TETO_BRL: z.string().optional(),
+  JOAOOF_USD_BRL: z.string().optional(),
+  /** Modelos: barato (triagem em lote, padrão claude-haiku-4-5) e forte (só raciocínio difícil, padrão claude-sonnet-5). */
+  JOAOOF_MODELO_BARATO: z.string().optional(),
+  JOAOOF_MODELO_FORTE: z.string().optional(),
+  /** Segredo (≥16) que mascara o número de quem escreve no grupo antes de guardar. Sem ele, pessoa nenhuma é gravada. */
+  JOAOOF_SEGREDO_PESSOA: z.string().optional(),
 });
 
 const parsed = schema.safeParse(process.env);

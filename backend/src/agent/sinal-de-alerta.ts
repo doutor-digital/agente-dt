@@ -23,6 +23,14 @@ export const ETIQUETA_PRIORIDADE = '🔴 PRIORIDADE';
 /** Plano B se o Kommo recusar o emoji (nunca provado: ver `avisarSinalDeAlerta`). */
 export const ETIQUETA_PRIORIDADE_SEM_EMOJI = 'PRIORIDADE';
 
+/**
+ * O cartão está marcado como sinal de alerta? Aceita as duas grafias e a que o Kommo devolve quando engole o emoji
+ * (" PRIORIDADE", com espaço na frente — Araguaína 30463676, 03/12/2026). Compara a palavra inteira, sem caixa.
+ */
+export function temEtiquetaDePrioridade(nomes: ReadonlyArray<string | null | undefined>): boolean {
+  return nomes.some((n) => /(^|[^\p{L}])prioridade([^\p{L}]|$)/iu.test((n ?? '').trim()));
+}
+
 /** Motivo de `pausar_ia` que é sinal de alerta — rede de segurança para quando o modelo esquece a flag. */
 export const MOTIVO_SINAL_DE_ALERTA = new RegExp(
   [
@@ -106,7 +114,7 @@ export function travarProntoSocorroPorLinha(texto: string | null | undefined): s
 }
 
 /** Regra da unidade cuja CONDIÇÃO é sinal de alerta — costuma mandar transferir de cara. */
-const CONDICAO_SINAL_DE_ALERTA = /sina(?:l|is) de alerta|red ?flag|bandeira vermelha|emerg[eê]ncia|perda de for[cç]a|xixi|urina|fezes|esf[ií]ncter|\bsela\b|dorm[eê]ncia|febre|virilha|de repente/i;
+export const CONDICAO_SINAL_DE_ALERTA = /sina(?:l|is) de alerta|red ?flag|bandeira vermelha|emerg[eê]ncia|perda de for[cç]a|xixi|urina|fezes|esf[ií]ncter|\bsela\b|dorm[eê]ncia|febre|virilha|de repente/i;
 
 /**
  * Regra de SINAL DE ALERTA disparada por queda, pancada ou acidente sem dizer de quando (a "trauma/febre" cadastrada
@@ -157,11 +165,38 @@ export function ehClinicaParaSinalDeAlerta(unit: Pick<Unit, 'category'>): boolea
 }
 
 /** O bloco do prompt. Só para clínica (ver `ehClinicaParaSinalDeAlerta`). */
-export function renderSinalDeAlerta(unit: Pick<Unit, 'category'>): string {
+export function renderSinalDeAlerta(unit: Pick<Unit, 'category'>, opcoes: { semPerguntar?: boolean } = {}): string {
   if (!ehClinicaParaSinalDeAlerta(unit)) return '';
+  // Chave `sem-pergunta-de-alerta` (Timbó, 11/11/2026, conversa-direta.ts): a Sofia não PERGUNTA pelos sinais. Saem as
+  // linhas que mandam perguntar (fala vaga, linguagem do dia a dia, dor na virilha); o resto — o que é sinal, parar
+  // quando o paciente CONTA, nunca pronto-socorro — fica igual.
+  const comoPerguntar = opcoes.semPerguntar
+    ? `- NESTA UNIDADE VOCÊ NÃO PERGUNTA SINAL NENHUM (decisão do João, 11/11): nada de "a perna ficou fraca?", de
+  xixi, fezes ou dormência. Sem a pergunta, a dúvida resolve para o lado SEGURO: se o paciente CONTA a perna
+  falhando, mesmo com palavras do dia a dia ("me faltou/faltaram as pernas", "as pernas falharam", "a perna
+  bambeou", "quase não andei", "não consigo andar"), isso JÁ é o sinal (a): pare como acima.
+- Fala que NÃO é sinal sozinha e não vira pergunta: "travei" de dor (sem a perna falhar), dor que vai para a
+  virilha, os testículos ou a barriga sem dormência nem escape. Acolha em UMA frase e siga o atendimento —
+  quem avalia é o especialista, na consulta.`
+    : `- QUANDO A FALA É VAGA, acolha em UMA frase e faça UMA pergunta com UM sinal só (um "sim" solto a uma
+  pergunta com vários sinais não confirma nada): "a perna ficou fraca, sem força?". Se ele confirmar, pare
+  como acima; se negar, siga o atendimento normal. Resposta parcial a esse UM sinal ("às vezes", "um pouco",
+  "de vez em quando", "mais ou menos", "já aconteceu") CONFIRMA: pare. Nunca repita a pergunta de segurança
+  uma segunda vez — quem não respondeu direito vai para a equipe.`;
+  const linguagemEVirilha = opcoes.semPerguntar
+    ? ''
+    : `
+- LINGUAGEM DO DIA A DIA (e erro de digitação) conta igual: "me faltou/faltaram as pernas"
+  ("mim falou as pernas"), "as pernas falharam", "a perna bambeou", "quase não andei" ("quer não andei"),
+  "não consigo andar", "travei". É fala vaga: faça a pergunta de UM sinal, como acima.
+- DOR QUE VAI PARA A VIRILHA, OS TESTÍCULOS, A REGIÃO ÍNTIMA OU A BARRIGA ("irradia pra virilha", "chega
+  nos testículos", "dói o saco", "vai pra barriga"): não pule para sono e trabalho. Acolha em UMA frase e
+  pergunte UM sinal — comece pela dormência ("a virilha ou a região íntima fica dormente, adormecida?") e
+  depois o controle do xixi e das fezes. Sem diagnosticar (nada de "pode ser rim", "pode ser hérnia"). Se
+  ele não tiver nenhum dos sinais, siga o atendimento normal.`;
   return `<sinal_de_alerta>
 (ALTA PRIORIDADE — decisão do João, 26/10. Vale mais que qualquer orientação das <acoes>, do cadastro
-da unidade e dos modelos de mensagem)
+da unidade, dos modelos de mensagem e dos <aprendizados> da clínica)
 - SINAL DE ALERTA é quando o paciente diz que: (a) perdeu força na perna, ou a perna está fraca, bamba,
   falhando; (b) não consegue segurar o xixi ou as fezes (escape, "se molhou", "não senti"); (c) sente
   dormência ou adormecimento na virilha, entre as pernas ou na região íntima; (d) a dor PIOROU DE REPENTE
@@ -177,26 +212,19 @@ da unidade e dos modelos de mensagem)
   Não chame consultar_horarios nem agendar_consulta depois de um sinal confirmado.
 - QUANDO A FALA É CLARA ("não estou segurando o xixi", "minha perna está perdendo força"), é sinal
   confirmado: não pergunte de novo, pare.
-- QUANDO A FALA É VAGA, acolha em UMA frase e faça UMA pergunta com UM sinal só (um "sim" solto a uma
-  pergunta com vários sinais não confirma nada): "a perna ficou fraca, sem força?". Se ele confirmar, pare
-  como acima; se negar, siga o atendimento normal. Resposta parcial a esse UM sinal ("às vezes", "um pouco",
-  "de vez em quando", "mais ou menos", "já aconteceu") CONFIRMA: pare. Nunca repita a pergunta de segurança
-  uma segunda vez — quem não respondeu direito vai para a equipe.
+${comoPerguntar}
 - VÁRIAS MENSAGENS SEGUIDAS: leia todas antes de responder. Se QUALQUER uma traz dor, limitação ou sinal
-  clínico, acolha ISSO primeiro — nunca responda só ao "tudo bem" ou ao "boa noite" do fim.
-- LINGUAGEM DO DIA A DIA (e erro de digitação) conta igual: "me faltou/faltaram as pernas"
-  ("mim falou as pernas"), "as pernas falharam", "a perna bambeou", "quase não andei" ("quer não andei"),
-  "não consigo andar", "travei". É fala vaga: faça a pergunta de UM sinal, como acima.
-- DOR QUE VAI PARA A VIRILHA, OS TESTÍCULOS, A REGIÃO ÍNTIMA OU A BARRIGA ("irradia pra virilha", "chega
-  nos testículos", "dói o saco", "vai pra barriga"): não pule para sono e trabalho. Acolha em UMA frase e
-  pergunte UM sinal — comece pela dormência ("a virilha ou a região íntima fica dormente, adormecida?") e
-  depois o controle do xixi e das fezes. Sem diagnosticar (nada de "pode ser rim", "pode ser hérnia"). Se
-  ele não tiver nenhum dos sinais, siga o atendimento normal.
+  clínico, acolha ISSO primeiro — nunca responda só ao "tudo bem" ou ao "boa noite" do fim.${linguagemEVirilha}
 - NÃO É sinal de alerta: dor forte, dor que piorou aos poucos ou há dias, dor que desce para a perna ou
   formigamento, sozinhos. Siga o atendimento normal.
 - ACIDENTE, FRATURA OU CIRURGIA ANTIGA (meses ou anos atrás), com dor que veio depois: NÃO é sinal de
   alerta. Responda o que ele perguntou ("pode ter relação, sim — é isso que o especialista examina na
   consulta") e siga o atendimento normal.
+- AVC OU DERRAME QUE JÁ PASSOU (há um mês ou mais: "tive um AVC há 2 meses", "fiquei com sequela do
+  AVC"), com ou sem sequela: NÃO é sinal de alerta — é histórico de saúde, igual a uma cirurgia
+  antiga. Não pause e não passe para a equipe por isso: acolha em UMA frase, diga que o especialista leva
+  isso em conta na consulta e siga o atendimento normal. O item (g) vale só para o que está acontecendo
+  AGORA (boca torta, fala enrolada, braço ou perna que parou de mexer de repente).
 - PRONTO-SOCORRO: você NUNCA sugere pronto-socorro, UPA, hospital, SAMU ou emergência por conta própria —
   nem "por precaução", nem sem horário hoje, nem com dor insuportável. Não há exceção sua.
 - Se o PRÓPRIO paciente perguntar se deve ir ao pronto-socorro, ou disser que vai: NUNCA desaconselhe (e

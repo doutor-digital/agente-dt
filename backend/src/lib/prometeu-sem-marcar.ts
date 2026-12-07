@@ -10,7 +10,7 @@
  *  - resgate, lead 27774111 (Sergio): "Sua consulta está reservada pra quarta-feira, 07/10, às 10h" —
  *    a equipe marcou à mão às 11h, e só descobriu porque leu a conversa.
  *
- * Este arquivo é PURO (sem banco, sem Kommo): o detector de frases e a decisão de avisar. Quem lê o
+ * Este arquivo é PURO (sem banco, sem Kommo; só lê a constante `ETAPA` de `franquia-move.ts`): o detector de frases e a decisão de avisar. Quem lê o
  * banco e escreve no Kommo é `prometeu-sem-marcar-worker.ts`.
  *
  * COMO O DETECTOR PENSA
@@ -37,6 +37,9 @@
  * de 13 desses conferida no Kommo, 7 não tinham consulta nenhuma e 6 tinham (marcada pela recepção, ou
  * paciente em tratamento) — é o que as checagens do cartão e da franquia no worker removem.
  */
+
+import { ETAPA } from './franquia-move.js';
+import { normalizarNome } from './kommo-schema.js';
 
 /** Minúsculas, sem acento, sem negrito do WhatsApp e com espaço simples — o detector só vê isto. */
 export function normalizar(s: string): string {
@@ -405,6 +408,45 @@ export function decidir(e: Evidencias): Decisao {
         ? 'sem consulta no rastro, no vínculo e no cartão (na franquia: paciente não achado pelo telefone, ou sem franquia)'
         : 'sem consulta no rastro, no vínculo, no cartão e na franquia',
   };
+}
+
+/**
+ * O cartão está na etapa EM TRATAMENTO do funil de TRATAMENTO? Quem está em tratamento não "recebeu uma consulta prometida e não
+ * marcada": o "Presença confirmada, Neusa!" / "Já está confirmado!" é a resposta ao lembrete da SESSÃO, e a sessão está na agenda.
+ * Sem esta saída o vigia abria "A IA disse ao paciente que a consulta está marcada… NÃO está na agenda" para paciente em tratamento
+ * (Salto, 25/11–02/12/2026: 30 tarefas abertas em 12 cartões, todos em EM TRATAMENTO; a Dra. Luana: "como eu tiro todos esses
+ * alertas? Já é nossa paciente").
+ *
+ * Esta função só diz ONDE o cartão está; quem decide se a mensagem é a resposta ao lembrete da sessão é `respostaAoLembreteDaSessao`
+ * (EM TRATAMENTO + "avaliação está marcada sexta 9h" sem marcar continua gerando alerta).
+ *
+ * Só EM TRATAMENTO: quem está em ALTA ou TRATAMENTO CANCELADO e ouve "já deixei sua avaliação marcada" é lead de novo — a promessa
+ * sem marcação continua valendo o alerta. `nomeDe` = `Funis.nomeDe` (pipeline+etapa → nome); sem ele (conta sem os funis) não afirma.
+ */
+export function cartaoEmTratamento(
+  cartao: { pipeline_id?: number | null; status_id?: number | null } | null | undefined,
+  nomeDe: ((pipelineId: number, statusId: number) => { funil: string; status: string } | null) | null | undefined,
+): boolean {
+  if (!cartao || !nomeDe || !cartao.pipeline_id || !cartao.status_id) return false;
+  const e = nomeDe(cartao.pipeline_id, cartao.status_id);
+  return !!e && e.funil === 'TRATAMENTO' && normalizarNome(e.status) === normalizarNome(ETAPA.EM_TRATAMENTO);
+}
+
+const FALA_DA_SESSAO = /\bsess(?:ao|oes)\b|\bpresenca confirmada\b/;
+const NOMEIA_CONSULTA = /\b(?:consultas?|avaliacao|avaliacoes|reavaliacao|retornos?)\b/;
+
+/**
+ * A mensagem é a resposta ao lembrete da SESSÃO ("Presença confirmada, Neusa! … na sua sessão de quinta")? Então ela não promete
+ * consulta nenhuma: a sessão está na agenda e o paciente já é da casa. Só vale com `cartaoEmTratamento`.
+ *
+ * Olha a mensagem INTEIRA, não só o trecho que o detector pegou: "Presença confirmada!" sozinho é o trecho, a "sessão" vem na
+ * frase seguinte. E basta a mensagem NOMEAR consulta/avaliação/retorno para NÃO ser resposta de sessão: "sua avaliação está
+ * marcada sexta 9h" em quem está EM TRATAMENTO segue pelas provas (rastro, vínculo, cartão, franquia) — se a IA não marcou
+ * (unidade sem franquia, telefone não achado), alguém precisa saber. Errar para o lado de avisar é de propósito aqui.
+ */
+export function respostaAoLembreteDaSessao(mensagem: string | null | undefined, trecho: string): boolean {
+  const n = normalizar(`${mensagem ?? ''} ${trecho}`);
+  return FALA_DA_SESSAO.test(n) && !NOMEIA_CONSULTA.test(n);
 }
 
 /** Um alerta por cartão nesse intervalo — a SDR já foi avisada daquele paciente. */

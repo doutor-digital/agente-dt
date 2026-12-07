@@ -6,6 +6,7 @@ import {
   _semearCrmParaTeste,
   _zerarSemUnidadeParaTeste,
   cartoesSemUnidade,
+  contaSemDivisao,
   grupoDe,
   membroDoRotulo,
   sofiaPodeAtenderOCartao,
@@ -236,7 +237,7 @@ test('trava da unidade de atendimento (#56): sem divisão recusa Caxias e vazio;
 
   _semearCrmParaTeste([]); // conta SEM linha em unit_crm_compartilhado: o estado de hoje
   assert.equal((await travaDaUnidadeDeAtendimento(petro, 101, kommoCom('Caxias')))?.codigo, 'unidade_de_outra_cidade');
-  assert.equal((await travaDaUnidadeDeAtendimento(petro, 101, kommoCom(null)))?.codigo, 'unidade_vazia');
+  assert.equal((await travaDaUnidadeDeAtendimento(petro, 101, kommoCom(null), { divisaoDesfeita: async () => false }))?.codigo, 'unidade_vazia');
   assert.equal(await travaDaUnidadeDeAtendimento(petro, 101, kommoCom('Petrópolis')), null);
 
   _semearCrmParaTeste(MEMBROS); // divisão gravada: a trava sai do caminho (o roteamento e a trava de escrita assumem)
@@ -280,4 +281,27 @@ test('sofiaPodeAtenderOCartao: unidade comum fala sem ler o Kommo; a irmã de Ca
   } finally {
     if (antes) Object.defineProperty(prisma, 'unit', antes);
   }
+});
+
+// Petrópolis, 01/12/2026: a divisão só vale como DESFEITA quando todas as linhas estão desativadas E a irmã tem Kommo próprio.
+test('contaSemDivisao: as duas linhas desativadas e Caxias com Kommo próprio = desfeita (o caso de produção desde 12/11)', () => {
+  const dona = { unitId: 'petro', ativo: false, subdominio: 'doutorhernialvp' };
+  const irma = { unitId: 'caxias', ativo: false, subdominio: 'doutorherniaduquedecaxias' };
+  assert.equal(contaSemDivisao('petro', 'doutorhernialvp', [dona, irma]), true);
+  // só a linha da irmã gravada (a dona sem a sua): também vale
+  assert.equal(contaSemDivisao('petro', 'doutorhernialvp', [irma]), true);
+});
+
+test('contaSemDivisao: pausa/rollback com o Kommo ainda compartilhado, linha ativa, sem irmã ou sem linha NÃO contam', () => {
+  const dona = { unitId: 'petro', ativo: false, subdominio: 'doutorhernialvp' };
+  // irmã desativada mas SEM Kommo próprio (subdomínio vazio ou o mesmo da conta): o Kommo segue dividido de fato
+  assert.equal(contaSemDivisao('petro', 'doutorhernialvp', [dona, { unitId: 'caxias', ativo: false, subdominio: null }]), false);
+  assert.equal(contaSemDivisao('petro', 'doutorhernialvp', [dona, { unitId: 'caxias', ativo: false, subdominio: 'DoutorHerniaLVP' }]), false);
+  // qualquer linha ativa
+  assert.equal(contaSemDivisao('petro', 'doutorhernialvp', [dona, { unitId: 'caxias', ativo: true, subdominio: 'outro' }]), false);
+  // só a linha da dona (sem irmã) e nenhuma linha
+  assert.equal(contaSemDivisao('petro', 'doutorhernialvp', [dona]), false);
+  assert.equal(contaSemDivisao('petro', 'doutorhernialvp', []), false);
+  // a conta sem subdomínio não prova nada
+  assert.equal(contaSemDivisao('petro', null, [dona, { unitId: 'caxias', ativo: false, subdominio: 'outro' }]), false);
 });

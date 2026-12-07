@@ -1,12 +1,14 @@
-import { HumanMessage, SystemMessage } from '@langchain/core/messages';
+import { HumanMessage } from '@langchain/core/messages';
+import { sistemaComCache } from '../lib/system-com-cache.js';
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { createChatModel, invokeChatModel, resolveModelName } from '../services/openai.service.js';
-import { composeFollowUpSystemPrompt } from './prompt-composer.js';
+import { composeFollowUpSystemPrompt, fraseDePrecoComSinal, sinalDaUnidade } from './prompt-composer.js';
 import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor-hernia.js';
 import { extrairBotoes } from '../lib/botoes.js';
 import type { Unit } from '@prisma/client';
 import { aplicarGuardrail } from './guardrail.js';
+import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
 import { ofertaDoLead } from '../lib/disparo/oferta.js';
 import { detectarVazamento, explicarVazamento } from '../services/vazamento.js';
 import { semDiminutivo } from '../lib/sem-diminutivo.js';
@@ -112,8 +114,8 @@ async function historico(conversationId: string, limite = 12): Promise<{ texto: 
 }
 
 /** O guardrail da régua: com a oferta do disparo que o paciente recebeu (se houver), e se ele RECUSA o degrau (preço, lacuna, clínico). */
-export function guardrailDaRegua(tratado: string, unit: Unit, ofertaDaCampanha: string | null) {
-  const guard = aplicarGuardrail(tratado, unit, { ofertaDaCampanha });
+export function guardrailDaRegua(tratado: string, unit: Unit, ofertaDaCampanha: string | null, regrasEnsinadas: ReadonlyArray<string> = []) {
+  const guard = aplicarGuardrail(tratado, unit, { ofertaDaCampanha, regrasEnsinadas });
   return { guard, recusou: guard.triggered.some((t) => /^(lacuna|preco|clinico):/.test(t)) };
 }
 
@@ -121,10 +123,96 @@ export function guardrailDaRegua(tratado: string, unit: Unit, ofertaDaCampanha: 
  * Unidade sem pagamento antecipado (Timbó): os degraus da régua são genéricos e alguns falam de Pix, de pagar antes e
  * de desconto ("oferecendo o antecipado de R$ 150"). Aqui a regra da unidade vence o degrau. Vazio nas demais.
  */
-export function regraDePagamento(unit: Pick<Unit, 'acceptsAdvancePayment' | 'spineBookingRequiresPayment'>): string {
-  return unidadeSemAntecipado(unit)
-    ? `\n- ${REGRA_SEM_ANTECIPADO} Se o objetivo acima falar de Pix, de pagar antes ou de desconto, ignore essa parte.`
-    : '';
+export function regraDePagamento(unit: Pick<Unit, 'acceptsAdvancePayment' | 'spineBookingRequiresPayment'> & { sinalPixCentavos?: number | null; sourceProdutos?: string | null; systemPrompt?: string | null }): string {
+  if (unidadeSemAntecipado(unit)) {
+    return `\n- ${REGRA_SEM_ANTECIPADO} Se o objetivo acima falar de Pix, de pagar antes ou de desconto, ignore essa parte.`;
+  }
+  // Sofia 2.0: unidade com sinal por Pix. A régua é só texto (não gera o link): nada de chave, de "antecipado" nem de valor inventado.
+  const sinal = sinalDaUnidade(unit);
+  if (sinal) {
+    return (
+      `\n- Nesta unidade não existe chave Pix nem "pagamento antecipado". A consulta é ${fraseDePrecoComSinal(sinal)}. ` +
+      'NUNCA escreva uma chave Pix nem diga que a equipe envia a chave. Se o paciente quiser garantir a vaga com o sinal, diga que você envia o Pix do sinal em seguida, ' +
+      'quando ele escolher o horário. Se o objetivo acima falar de chave Pix ou de valor antecipado, ignore essa parte.'
+    );
+  }
+  return '';
+}
+
+/**
+ * O que acontece com o texto que o modelo escreveu antes de ele poder sair numa mensagem AUTOMÁTICA (régua e cutucada): limpeza,
+ * travas de tom, vazamento, reserva e horário inventados, guardrail de preço/lacuna. `null` = nada sai (o motivo vai para o log).
+ * Extraída de `runAgentFollowUp` sem mudar uma linha do comportamento: a cutucada depois da equipe passa pelas MESMAS travas.
+ */
+export async function tratarTextoDaRegua(
+  texto: string,
+  args: { unit: Unit; base: string; contato: string | null; rede: UnidadeDaRede[]; leadId: number; rotulo: string },
+): Promise<string | null> {
+  const { unit, base, contato, rede } = args;
+  // A régua sai pelo Salesbot, sem botões: a linha [[botoes: …]] da regra global
+  // vazou como texto em Taubaté (12/09/2026). Aqui ela só é removida.
+  // "Dra. Sofia" → "Sofia" nas clínicas Doutor Hérnia (decisão do João, 21/10) — ver rede-doutor-hernia.ts.
+  const limpo = semDraSofiaNaDH(extrairBotoes(texto).texto.replace(/^["']|["']$/g, ''), unit, rede);
+  if (!limpo || limpo.length > 600) return null;
+
+  // A régua não passava pelo guardrail: ia do modelo direto pro Kommo, sem
+  // checagem de preço nem de lacuna. Aqui ela passa — e com uma diferença do
+  // caminho da conversa: quando o guardrail precisa RECUSAR (preço fora do
+  // catálogo, lacuna que não deu pra preencher, regra clínica), a régua
+  // simplesmente não sai. Mensagem de reengajamento que diz "deixa eu
+  // confirmar" não reengaja ninguém — é melhor o silêncio e o próximo degrau.
+  // As travas de tom (diminutivo, intimidade) valem aqui igual à conversa: a régua é
+  // justamente onde mora a despedida, que é onde o tom escorrega. `tratado` tem de ser
+  // o que retorna no fim — devolver `limpo` traria o texto cru de volta e anularia tudo.
+  // A régua não tem agenda: nome de profissional aqui só pode ter vindo do histórico, de uma
+  // consulta que talvez já tenha passado (08/10/2026, cartão 28088906). Sai — a não ser que a
+  // própria ficha da unidade o cite.
+  // Nome de perfil que não é nome ("Oi, Tricolor!") sai mesmo que o modelo o copie do histórico.
+  const tratado = semNomeDoPerfil(
+    semNomeDeProfissional(semIntimidade(semDiminutivo(limpo)), nomeEstaNaFonte(base)).texto,
+    contato,
+  );
+  // Bastidor (anotação para a equipe, raciocínio, "o paciente…") nunca sai na régua — ver services/vazamento.ts.
+  const vazou = detectarVazamento(tratado);
+  if (vazou) {
+    logger.warn(
+      { unit: unit.slug, leadId: args.leadId, tipo: vazou.tipo, trecho: vazou.trecho },
+      `${args.rotulo}: ${explicarVazamento(vazou)} — nada enviado`,
+    );
+    return null;
+  }
+  // "Deixo um horário guardado pra você" sem consulta: silêncio e o próximo degrau, como no vazamento.
+  const reservaFalsa = await reservaFalsaNoDegrau(tratado, { unitId: unit.id, leadId: args.leadId, fuso: fusoDaUnidade(unit) });
+  if (reservaFalsa) {
+    logger.warn(
+      { unit: unit.slug, leadId: args.leadId, trecho: reservaFalsa },
+      `${args.rotulo}: disse que deixou horário reservado e não há consulta — nada enviado`,
+    );
+    return null;
+  }
+  // Dia e hora oferecidos sem consulta: a régua não vê a agenda, então é inventado — silêncio e o próximo degrau.
+  const inventado = await horarioInventadoNoDegrau(tratado, { unitId: unit.id, leadId: args.leadId, fuso: fusoDaUnidade(unit) });
+  if (inventado) {
+    logger.warn(
+      { unit: unit.slug, leadId: args.leadId, horarios: inventado, texto: tratado },
+      `${args.rotulo}: ofereceu horário sem consultar a agenda — nada enviado`,
+    );
+    return null;
+  }
+  // A régua também fala com quem recebeu o disparo de campanha: o R$ da oferta dele não pode virar o da ficha (o bug do R$ 150).
+  const oferta = await ofertaDoLead(unit.id, args.leadId).catch((err) => {
+    logger.warn({ err: String(err), unit: unit.slug, leadId: args.leadId }, `${args.rotulo}: ofertaDoLead falhou — guardrail segue só com a ficha`);
+    return null;
+  });
+  const { guard, recusou } = guardrailDaRegua(tratado, unit, oferta?.oferta ?? null, await regrasEnsinadasParaATrava(unit));
+  if (recusou) {
+    logger.warn(
+      { unit: unit.slug, leadId: args.leadId, motivos: guard.triggered, texto: tratado },
+      `${args.rotulo}: guardrail barrou o degrau — nada enviado`,
+    );
+    return null;
+  }
+  return guard.rewritten ? guard.text : tratado;
 }
 
 export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | null> {
@@ -169,7 +257,7 @@ VOCÊ ESTÁ RETOMANDO UMA CONVERSA QUE PAROU. O paciente não respondeu sua últ
 mensagem. Escreva UMA mensagem curta de reengajamento.
 
 O QUE ESTA MENSAGEM PRECISA FAZER:
-${intencaoDoDegrauParaAUnidade(args.intencao, unit)}
+${intencaoDoDegrauParaAUnidade(args.intencao, unit, sinalDaUnidade(unit) !== null)}
 
 REGRAS:
 - UMA mensagem só, curta. Duas ou três linhas no máximo.
@@ -195,7 +283,9 @@ ${conversa}`.trim();
     const model = createChatModel(unit, { maxTokens: 300 });
     const saida = await invokeChatModel({
       model: model as unknown as Parameters<typeof invokeChatModel>[0]['model'],
-      messages: [new SystemMessage(base || 'Você é uma atendente de clínica.'), new HumanMessage(instrucao)],
+      // O sistema da régua é o mesmo para todo paciente da unidade no dia (persona, fatos, regras, a data de hoje): com a marca do cache a
+      // Anthropic cobra o preço cheio só na primeira e ~10% nas seguintes dentro de 5 min (77% das chamadas de Boa Vista em nov/2026).
+      messages: [sistemaComCache(unit, { estavel: base || 'Você é uma atendente de clínica.' }), new HumanMessage(instrucao)],
       unitId: unit.id,
       traceId: null,
       modelName: resolveModelName(unit),
@@ -207,70 +297,7 @@ ${conversa}`.trim();
       ? bruto.map((p) => (typeof p === 'string' ? p : ((p as { text?: string }).text ?? ''))).join('')
       : '';
 
-    // A régua sai pelo Salesbot, sem botões: a linha [[botoes: …]] da regra global
-    // vazou como texto em Taubaté (12/09/2026). Aqui ela só é removida.
-    // "Dra. Sofia" → "Sofia" nas clínicas Doutor Hérnia (decisão do João, 21/10) — ver rede-doutor-hernia.ts.
-    const limpo = semDraSofiaNaDH(extrairBotoes(texto).texto.replace(/^["']|["']$/g, ''), unit, rede);
-    if (!limpo || limpo.length > 600) return null;
-
-    // A régua não passava pelo guardrail: ia do modelo direto pro Kommo, sem
-    // checagem de preço nem de lacuna. Aqui ela passa — e com uma diferença do
-    // caminho da conversa: quando o guardrail precisa RECUSAR (preço fora do
-    // catálogo, lacuna que não deu pra preencher, regra clínica), a régua
-    // simplesmente não sai. Mensagem de reengajamento que diz "deixa eu
-    // confirmar" não reengaja ninguém — é melhor o silêncio e o próximo degrau.
-    // As travas de tom (diminutivo, intimidade) valem aqui igual à conversa: a régua é
-    // justamente onde mora a despedida, que é onde o tom escorrega. `tratado` tem de ser
-    // o que retorna no fim — devolver `limpo` traria o texto cru de volta e anularia tudo.
-    // A régua não tem agenda: nome de profissional aqui só pode ter vindo do histórico, de uma
-    // consulta que talvez já tenha passado (08/10/2026, cartão 28088906). Sai — a não ser que a
-    // própria ficha da unidade o cite.
-    // Nome de perfil que não é nome ("Oi, Tricolor!") sai mesmo que o modelo o copie do histórico.
-    const tratado = semNomeDoPerfil(
-      semNomeDeProfissional(semIntimidade(semDiminutivo(limpo)), nomeEstaNaFonte(base)).texto,
-      contato,
-    );
-    // Bastidor (anotação para a equipe, raciocínio, "o paciente…") nunca sai na régua — ver services/vazamento.ts.
-    const vazou = detectarVazamento(tratado);
-    if (vazou) {
-      logger.warn(
-        { unit: unit.slug, leadId: args.leadId, tipo: vazou.tipo, trecho: vazou.trecho },
-        `follow-up: ${explicarVazamento(vazou)} — nada enviado`,
-      );
-      return null;
-    }
-    // "Deixo um horário guardado pra você" sem consulta: silêncio e o próximo degrau, como no vazamento.
-    const reservaFalsa = await reservaFalsaNoDegrau(tratado, { unitId: unit.id, leadId: args.leadId, fuso: fusoDaUnidade(unit) });
-    if (reservaFalsa) {
-      logger.warn(
-        { unit: unit.slug, leadId: args.leadId, trecho: reservaFalsa },
-        'follow-up: disse que deixou horário reservado e não há consulta — nada enviado',
-      );
-      return null;
-    }
-    // Dia e hora oferecidos sem consulta: a régua não vê a agenda, então é inventado — silêncio e o próximo degrau.
-    const inventado = await horarioInventadoNoDegrau(tratado, { unitId: unit.id, leadId: args.leadId, fuso: fusoDaUnidade(unit) });
-    if (inventado) {
-      logger.warn(
-        { unit: unit.slug, leadId: args.leadId, horarios: inventado, texto: tratado },
-        'follow-up: ofereceu horário sem consultar a agenda — nada enviado',
-      );
-      return null;
-    }
-    // A régua também fala com quem recebeu o disparo de campanha: o R$ da oferta dele não pode virar o da ficha (o bug do R$ 150).
-    const oferta = await ofertaDoLead(unit.id, args.leadId).catch((err) => {
-      logger.warn({ err: String(err), unit: unit.slug, leadId: args.leadId }, 'follow-up: ofertaDoLead falhou — guardrail segue só com a ficha');
-      return null;
-    });
-    const { guard, recusou } = guardrailDaRegua(tratado, unit, oferta?.oferta ?? null);
-    if (recusou) {
-      logger.warn(
-        { unit: unit.slug, leadId: args.leadId, motivos: guard.triggered, texto: tratado },
-        'follow-up: guardrail barrou o degrau — nada enviado',
-      );
-      return null;
-    }
-    return guard.rewritten ? guard.text : tratado;
+    return await tratarTextoDaRegua(texto, { unit, base, contato, rede, leadId: args.leadId, rotulo: 'follow-up' });
   } catch (err) {
     logger.warn({ err: String(err), unit: unit.slug, leadId: args.leadId }, 'follow-up: modelo falhou');
     return null;

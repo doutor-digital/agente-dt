@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FREIOS_PADRAO, type Freios } from './disparo/freios.js';
+import { FREIOS_PADRAO, freiosDaUnidade, type Freios } from './disparo/freios.js';
 import { rodarUnidade, rodadasSemAndar, motivoDaMeta, textoDoEspelho, quandoEmTexto, NOTA_MAX, type DadosDeGravacao, type Destino, type Modo, type OndaNoLote, type Porto, type UnidadeNoLote } from './disparo/lote.js';
 import type { ResultadoDoTemplate } from './whatsapp-meta.js';
 import type { SituacaoNaFranquia } from './disparo/regras.js';
@@ -109,6 +109,23 @@ test('SECO: aplica as mesmas regras — consulta futura e SAIR saem da lista e n
   assert.deepEqual(t.chamadas.enviar, []);
 });
 
+test('SECO: "ja-cliente" (unidade sem franquia, regra do Kommo) é descartado na reconferência com motivo escrito; nada é enviado', async () => {
+  const t = montar({ modo: 'seco', quantos: 2, franquia: (d) => (d.id === 'd2' ? 'ja-cliente' : 'livre') });
+  const r = await rodarUnidade(t.porto, sem_pausa, UNIDADE, [ONDA]);
+  assert.deepEqual([r.receberia, r.descartados], [1, 1]);
+  assert.equal(t.estados.get('d2')!.estado, 'descartado');
+  assert.match(t.estados.get('d2')!.motivo ?? '', /já é cliente/);
+  assert.deepEqual(t.chamadas.enviar, []);
+});
+
+test('SECO: "lead-inexistente" é descartado de vez na reconferência (não fica adiado para sempre)', async () => {
+  const t = montar({ modo: 'seco', quantos: 2, franquia: (d) => (d.id === 'd2' ? 'lead-inexistente' : 'livre') });
+  const r = await rodarUnidade(t.porto, sem_pausa, UNIDADE, [ONDA]);
+  assert.deepEqual([r.receberia, r.descartados, r.adiados], [1, 1, 0]);
+  assert.equal(t.estados.get('d2')!.estado, 'descartado');
+  assert.match(t.estados.get('d2')!.motivo ?? '', /não existe mais no Kommo/);
+});
+
 test('SECO: obedece a janela e os tetos (é assim que o seco prova os freios)', async () => {
   const noite = montar({ modo: 'seco', agora: MADRUGADA });
   const r = await rodarUnidade(noite.porto, sem_pausa, UNIDADE, [ONDA]);
@@ -152,6 +169,33 @@ test('LIGADO: respeita o teto por hora da unidade e não conclui enquanto sobra 
   const r2 = await rodarUnidade(cheio.porto, sem_pausa, UNIDADE, [ONDA]);
   assert.equal(r2.mandou, 0);
   assert.match(r2.parou ?? '', /teto atingido/);
+});
+
+test('LIGADO: o teto de 24 h é POR UNIDADE — a Magalhães para em 200 e quem não está na lista para em 100 (mesma fila, mesmo histórico)', async () => {
+  const env = { DISPARO_TETO_DIA_POR_UNIDADE: 'magalhaes-advocacia=200' } as NodeJS.ProcessEnv;
+  const comPausa0 = (slug: string): Freios => ({ ...freiosDaUnidade(slug, env), pausaMs: 0 });
+  const MAGALHAES: UnidadeNoLote = { ...UNIDADE, slug: 'magalhaes-advocacia', nome: 'Magalhães Advocacia' };
+
+  // 195 nas últimas 24 h: a Magalhães ainda tem 5 vagas (200), Canaã já passou do seu teto (100)
+  const mag = montar({ modo: 'ligado', quantos: 10, noDia: 195 });
+  const rMag = await rodarUnidade(mag.porto, comPausa0(MAGALHAES.slug), MAGALHAES, [ONDA]);
+  assert.equal(rMag.mandou, 5, '195 de 200 já foram: cabem 5');
+  assert.equal(mag.chamadas.enviar.length, 5);
+  assert.deepEqual(mag.chamadas.concluidas, [], 'sobra gente: a onda não conclui');
+
+  const canaa = montar({ modo: 'ligado', quantos: 10, noDia: 195 });
+  const rCanaa = await rodarUnidade(canaa.porto, comPausa0(UNIDADE.slug), UNIDADE, [ONDA]);
+  assert.equal(rCanaa.mandou, 0, 'Canaã continua em 100: 195 já passa do teto');
+  assert.equal(canaa.chamadas.enviar.length, 0);
+  assert.match(rCanaa.parou ?? '', /teto atingido/);
+
+  // no limite exato: 200 para a Magalhães; 100 para a outra
+  const magCheia = montar({ modo: 'ligado', quantos: 3, noDia: 200 });
+  const rCheia = await rodarUnidade(magCheia.porto, comPausa0(MAGALHAES.slug), MAGALHAES, [ONDA]);
+  assert.equal(rCheia.mandou, 0);
+  assert.match(rCheia.parou ?? '', /teto atingido/);
+  const canaaNoLimite = montar({ modo: 'ligado', quantos: 3, noDia: 99 });
+  assert.equal((await rodarUnidade(canaaNoLimite.porto, comPausa0(UNIDADE.slug), UNIDADE, [ONDA])).mandou, 1, '99 de 100: cabe 1');
 });
 
 test('LIGADO: o teto é reconferido a cada envio — se outro processo gastou as vagas no meio, para', async () => {
@@ -728,4 +772,34 @@ test('NOTA: nunca passa do teto; se estourar, encurta a mensagem e preserva o li
   assert.ok(nota.includes(link));
   assert.ok(nota.endsWith('Se o paciente responder, é resposta a esta mensagem.'));
   assert.ok(nota.includes('…'));
+});
+
+test('LIGADO: Rio Verde manda 80 entre 8h e 9h com o lote padrão (10 por rodada, 8 rodadas) e para no 80º; fora da janela e a Magalhães às 8h não mandam', async () => {
+  const RV = 'doutor-hernia-rioverde';
+  const env = { DISPARO_JANELA_POR_UNIDADE: `${RV}=8-9`, DISPARO_TETO_HORA_POR_UNIDADE: `${RV}=80`, DISPARO_TETO_DIA_POR_UNIDADE: `${RV}=80/magalhaes-advocacia=250` } as NodeJS.ProcessEnv;
+  const rioVerde: UnidadeNoLote = { ...UNIDADE, slug: RV, nome: 'Doutor Hérnia Rio Verde' };
+  const freios = (slug: string): Freios => ({ ...freiosDaUnidade(slug, env), pausaMs: 0 });
+  const as8h05 = new Date(Date.UTC(2026, 9, 21, 11, 5)); // quarta, 08h05 em São Paulo
+
+  const t = montar({ modo: 'ligado', quantos: 100, agora: as8h05 });
+  // a contagem acompanha o que saiu de verdade (hora e 24 h), como o banco faz
+  t.porto.contarNaJanela = async () => t.chamadas.enviar.length;
+  const rodadas: number[] = [];
+  for (let i = 0; i < 12; i += 1) rodadas.push((await rodarUnidade(t.porto, freios(RV), rioVerde, [ONDA])).mandou);
+  assert.deepEqual(rodadas.slice(0, 8), Array(8).fill(10), 'lote padrão: 10 por rodada, 80 em 8 rodadas');
+  assert.equal(t.chamadas.enviar.length, 80, 'nunca passa de 80');
+  assert.deepEqual(rodadas.slice(8), Array(4).fill(0));
+  assert.equal(freios(RV).lote, 10);
+
+  // 9h00 em ponto: fora da janela do Rio Verde
+  const as9h = montar({ modo: 'ligado', quantos: 5, agora: new Date(Date.UTC(2026, 9, 21, 12, 0)) });
+  const rFora = await rodarUnidade(as9h.porto, freios(RV), rioVerde, [ONDA]);
+  assert.equal(rFora.mandou, 0);
+  assert.match(rFora.parou ?? '', /fora da janela 8h–9h/);
+
+  // a Magalhães às 8h05 continua fora da janela (9h–18h)
+  const mag = montar({ modo: 'ligado', quantos: 5, agora: as8h05 });
+  const rMag = await rodarUnidade(mag.porto, freios('magalhaes-advocacia'), { ...UNIDADE, slug: 'magalhaes-advocacia' }, [ONDA]);
+  assert.equal(rMag.mandou, 0);
+  assert.match(rMag.parou ?? '', /fora da janela 9h–18h/);
 });

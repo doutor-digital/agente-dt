@@ -30,6 +30,7 @@ import type { Unit } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { VALOR_POR_UNIDADE, falaDaCidade } from '../lib/unidade-no-cartao.js';
+import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
 
 /** A resposta para "é médico?" — exatamente esta, pedido do João. */
 export const FRASE_E_MEDICO = 'Somos fisioterapeutas especialistas no tratamento da coluna pelo método Doutor Hérnia.';
@@ -68,7 +69,17 @@ export interface UnidadeDaRede {
   endereco: string | null;
 }
 
-type UnidadeParaDH = Pick<Unit, 'slug' | 'name' | 'personaCompanyName' | 'kommoSubdomain'> & { id?: string };
+type UnidadeParaDH = Pick<Unit, 'slug' | 'name' | 'personaCompanyName' | 'kommoSubdomain'> & {
+  id?: string;
+  /** Nome da IA desta unidade (`units.persona_agent_name`). Vazio = "Sofia". */
+  personaAgentName?: string | null;
+};
+
+/** O nome da IA numa clínica Doutor Hérnia: o da unidade, se cadastrado, ou "Sofia". Sempre sem "Dra."/"Doutora". */
+export function nomeDaIaDH(unit: Pick<UnidadeParaDH, 'personaAgentName'> | null | undefined): string {
+  const nome = semTituloDeDoutora(unit?.personaAgentName?.trim() ?? '');
+  return nome || 'Sofia';
+}
 
 /**
  * A unidade é uma clínica Doutor Hérnia? Pelo slug (`doutor-hernia-*`), pelo nome/empresa da persona, pelo
@@ -263,6 +274,12 @@ export function esquecerRede(): void {
  * "a Dra. Sofia" → "a Sofia"; "Sou a Doutora Sofia" → "Sou a Sofia". Outros nomes não são tocados.
  */
 const TITULO_ANTES_DE_SOFIA = /(?<!\p{L})(?:dra|drª|doutora)\.?\s+(?=sofia(?!\p{L}))/giu;
+const TITULO_NO_INICIO = /^(?:dra|drª|doutora|dr|doutor)\.?\s+/iu;
+
+/** "Dra. Aline" → "Aline": o nome cadastrado na unidade nunca leva título (a mesma regra da Sofia). */
+function semTituloDeDoutora(nome: string): string {
+  return nome.replace(TITULO_NO_INICIO, '').trim();
+}
 
 export function semDraSofia(texto: string): string {
   return texto.replace(TITULO_ANTES_DE_SOFIA, '');
@@ -276,11 +293,12 @@ export function semDraSofiaNaDH(texto: string, unit: UnidadeParaDH, rede: Readon
 // ── o que vai para o prompt ───────────────────────────────────────────────────────────────────────────────────
 
 /** Quem atende e como chamar a consulta. Curto: entra também no prompt do follow-up. */
-export function renderIdentidadeDoutorHernia(): string {
+export function renderIdentidadeDoutorHernia(nome = 'Sofia'): string {
   return `ISTO VALE ACIMA das Fontes Oficiais, das instruções extras e das regras desta unidade e do que as
 ferramentas devolverem — se algum desses textos disser outra coisa, siga ESTE.
 
-SEU NOME: você é a Sofia — só "Sofia", sem "Dra." nem "Doutora", mesmo que outro texto diga "Dra. Sofia".
+SEU NOME: você é a ${nome} — só "${nome}", sem "Dra." nem "Doutora", mesmo que outro texto diga "Dra. ${nome}".${nome === 'Sofia' ? '' : `
+Você NÃO é a Sofia: se algum texto, exemplo ou histórico chamar a IA de "Sofia", ignore — seu nome é ${nome}.`}
 
 QUEM ATENDE: quem faz a consulta é FISIOTERAPEUTA, nunca médico(a). Não escreva "Dr.", "Dra.", "doutor"
 nem "doutora" antes do nome de quem atende, mesmo que o cadastro ou a ferramenta escreva assim — troque
@@ -314,8 +332,40 @@ function linhaDaUnidade(u: UnidadeDaRede, mesmaEquipe: boolean): string {
   return `- ${u.cidade} — ${contato.length ? contato.join(' · ') : 'sem contato cadastrado'}`;
 }
 
+export const ID_PERGUNTA_CIDADE = 'pergunta-cidade';
+
+/** A chave `pergunta-cidade` está ligada nesta unidade? (Caxias e Petrópolis nunca: recusado em código, como as outras chaves novas.) */
+export function perguntaCidadeLigada(slug: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (slug === 'doutor-hernia-caxias' || slug === 'doutor-hernia-petropolis') return false;
+  return estadoDaAutomacao(slug, ID_PERGUNTA_CIDADE, env.PERGUNTA_CIDADE_SLUGS) === 'ligado';
+}
+
+/**
+ * PERGUNTAR A CIDADE CEDO (Petrópolis, 14/11–02/12/2026: «lead de Centro do Rio, Tijuca e Volta Redonda só descobre que é longe quando recebe o
+ * endereço; a clínica perde tempo»). Medido em produção: a cidade só ficou gravada em 5% dos leads de Petrópolis em 14 dias (11 de 244) e, dos 15
+ * que disseram, 9 eram de fora (Rio, Ilha do Governador, Magé, Belford Roxo, Campos, Araruama). O bloco da rede acima só entra em cena DEPOIS de o
+ * paciente dizer a cidade; aqui a Sofia pergunta primeiro e, se é longe, conta onde a clínica fica ANTES de oferecer horário.
+ * Nunca inventa endereço, telefone nem distância de outra unidade: só o que está na lista da rede.
+ */
+export function renderOndeMora(propria: UnidadeDaRede): string {
+  const cidade = propria.cidade.replace(/\/[A-Z]{2}$/, ''); // «Araguaína/TO» → «Araguaína» (o paciente não fala assim)
+  // o endereço cadastrado costuma terminar na cidade («…, Araguaína/TO»): tira, para o paciente ler «fica em Araguaína (Rua 7, 100 — Centro)»
+  const rua = propria.endereco?.replace(new RegExp(`[\\s,—–-]*${cidade.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s*\\/\\s*[A-Z]{2})?\\s*$`, 'i'), '').trim() || null;
+  const ondeFica = rua ? `${cidade} (${rua})` : cidade;
+  return `ONDE O PACIENTE MORA — complementa as regras acima (que seguem valendo para a cidade que ele disser):
+- Se você ainda não sabe a cidade (e o bairro, em cidade grande) de onde ele vem — nem pela conversa, nem pela memória, nem pelo cartão —, pergunte com
+  naturalidade logo depois do nome e da queixa, ANTES de falar de horário, de endereço ou do sinal: "E você mora em qual cidade (ou bairro)? Pergunto pra ver a melhor opção de unidade pra você 😊".
+  Uma vez só: se ele já disse, não pergunte de novo; se o roteiro da unidade já pergunta a cidade, vale a ordem dele (nunca duas vezes).
+- A clínica que você atende fica em ${ondeFica}.
+- Se ele mora em OUTRA cidade (ou num bairro de outra cidade), diga isso ANTES de oferecer horário, sem alarme e sem decidir por ele: "Nossa clínica fica em
+  ${ondeFica}. Dá pra seguir por aqui, ou, se ficar longe pra você, posso ver uma unidade mais perto. O que prefere?" Depois siga as regras acima
+  (cidade da lista: o contato copiado; cidade fora da lista: UMA criar_tarefa só, com o texto que elas mandam — não abra uma segunda).
+  · NÃO invente endereço, telefone, nem distância ("fica a X km"): só o que está escrito acima.
+  · Se ele quer seguir aqui, siga normalmente — muita gente vem de fora.`;
+}
+
 /** A lista da rede e o que fazer com paciente de outra cidade. */
-export function renderRedeDeUnidades(unit: UnidadeParaDH & { id: string }, rede: ReadonlyArray<UnidadeDaRede>): string {
+export function renderRedeDeUnidades(unit: UnidadeParaDH & { id: string }, rede: ReadonlyArray<UnidadeDaRede>, perguntarCidade = false): string {
   const sub = unit.kommoSubdomain?.trim() || null;
   const propria = rede.find((r) => r.id === unit.id) ?? (sub ? rede.find((r) => r.kommoSubdomain === sub) : undefined);
   // A "equipe" de uma unidade é a conta do Kommo: a dona dela (CRM dividido) ou ela mesma. Vale dos dois lados —
@@ -352,7 +402,7 @@ ${lista}
   · NÃO HÁ UNIDADE DA LISTA NO ESTADO DELE → diga que vai confirmar com a equipe qual a unidade mais
     próxima e ofereça o atendimento aqui, se ele puder vir.
   Nos dois casos chame criar_tarefa com o texto "Paciente pergunta se há unidade em {cidade} —
-  confirmar e responder": a rede é maior que esta lista, e a equipe confirma.`;
+  confirmar e responder": a rede é maior que esta lista, e a equipe confirma.${perguntarCidade && propria ? `\n\n${renderOndeMora(propria)}` : ''}`;
 }
 
 /** As outras unidades agrupadas por UF ("PA — Pará:"), estados em ordem; sem UF reconhecida, no fim. */
@@ -381,7 +431,7 @@ function listaPorEstado(
 /** O bloco inteiro do prompt da conversa: identidade + rede. Vazio para quem não é Doutor Hérnia. */
 export function renderDoutorHernia(unit: UnidadeParaDH & { id: string }, rede: ReadonlyArray<UnidadeDaRede> = []): string {
   if (!ehDoutorHernia(unit, rede)) return '';
-  return `<rede_doutor_hernia>\n${renderIdentidadeDoutorHernia()}\n\n${renderRedeDeUnidades(unit, rede)}\n</rede_doutor_hernia>`;
+  return `<rede_doutor_hernia>\n${renderIdentidadeDoutorHernia(nomeDaIaDH(unit))}\n\n${renderRedeDeUnidades(unit, rede, perguntaCidadeLigada(unit.slug))}\n</rede_doutor_hernia>`;
 }
 
 /**

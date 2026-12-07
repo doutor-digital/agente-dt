@@ -121,6 +121,39 @@ test('whatsapp: soma por categoria, separa grátis de pago e só converte com c�
   assert.equal(resumirWhatsapp(custos, tpl, 5).brl, 37.5);
 });
 
+test('whatsapp: WABA em BRL não é somada como dólar nem passa pelo câmbio', () => {
+  const custos = [
+    { pricingCategory: 'MARKETING', pricingType: 'REGULAR', volume: 100, costUsd: '32.17', currency: 'BRL' },
+    { pricingCategory: 'SERVICE', pricingType: 'FREE_CUSTOMER_SERVICE', volume: 50, costUsd: 0, currency: 'BRL' },
+  ];
+  const r = resumirWhatsapp(custos, [], 5.6645);
+  assert.equal(r.usd, 0);
+  assert.equal(r.brlNativo, 32.17);
+  assert.equal(r.brl, 32.17); // o erro antigo daria 32,17 × 5,6645 = 182,24
+  assert.equal(r.brlNativoPorMensagemPaga, 0.3217);
+  assert.equal(r.usdPorMensagemPaga, null);
+  assert.equal(r.porCategoria[0].brlNativo, 32.17);
+  // sem câmbio, a unidade em reais continua com total (não precisa de câmbio)
+  assert.equal(resumirWhatsapp(custos, [], null).brl, 32.17);
+});
+
+test('whatsapp: WABA em USD segue convertida pelo câmbio e sem reais nativos', () => {
+  const custos = [{ pricingCategory: 'MARKETING', pricingType: 'REGULAR', volume: 100, costUsd: 6.25, currency: 'USD' }];
+  const r = resumirWhatsapp(custos, [], 5);
+  assert.equal(r.usd, 6.25);
+  assert.equal(r.brlNativo, 0);
+  assert.equal(r.brl, 31.25);
+  assert.equal(r.usdPorMensagemPaga, 0.0625);
+  assert.equal(resumirWhatsapp(custos, [], null).brl, null);
+});
+
+test('whatsapp: moeda desconhecida não é somada a USD nem a BRL', () => {
+  const r = resumirWhatsapp([{ pricingCategory: 'MARKETING', pricingType: 'REGULAR', volume: 1, costUsd: 9, currency: 'EUR' }], [], 5);
+  assert.equal(r.usd, 0);
+  assert.equal(r.brlNativo, 0);
+  assert.deepEqual(r.outrasMoedas, { EUR: 9 });
+});
+
 test('tratamento criado às 22h locais de 30/09 (já 01/10 em UTC) entra em setembro', () => {
   const t = { ...tr('2026-10-01', 'A', 1000), created: '2026-10-01T01:00:00.000Z' };
   assert.equal(resumirTratamentos([t], '2026-09-01', '2026-09-30', 'America/Sao_Paulo').criadosNoMes, 1);
