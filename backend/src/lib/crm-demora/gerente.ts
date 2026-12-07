@@ -53,3 +53,6 @@ export async function numeroDaGerenteNoBanco(conta: number, caixa: number): Prom
   const z = await prisma.crmTarefaZap.findUnique({ where: { conta_agenteId: { conta, agenteId: gerente } } });
   return z?.telefone ?? null;
 }
+
+/** O modo da automação «menção esquecida» (`chatwoot-aviso-mencao`): a clínica de demonstração fica DESLIGADA nela, como na demora. */
+export const modoDaMencao = (slug: string, env: NodeJS.ProcessEnv = process.env): Estado => (UNIDADES_SEM_DEMORA.has(slug) ? 'desligado' : estadoDaAutomacao(slug, 'chatwoot-aviso-mencao', env.CHATWOOT_AVISO_MENCAO_SLUGS));
