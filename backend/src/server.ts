@@ -104,6 +104,7 @@ import { startChatwootAgendaWorker } from './lib/chatwoot-agenda.js';
 import { retomarVigiasDoRegistro } from './lib/chatwoot-ia.js';
 import { startChatwootDuplicadosWorker, stopChatwootDuplicadosWorker } from './lib/chatwoot-duplicados.js';
 import { startChatwootRodizioWorker, stopChatwootRodizioWorker } from './lib/chatwoot-rodizio.js';
+import { startChatwootPresencaWorker, stopChatwootPresencaWorker } from './lib/chatwoot-presenca.js';
 import { startChatwootCapiWorker, stopChatwootCapiWorker } from './lib/chatwoot-capi.js';
 import { origemDaExtensaoPermitida } from './lib/extensao-origem.js';
 import { instalarGuardaDeRede } from './simulacao/guarda-de-rede.js';
@@ -370,6 +371,7 @@ async function main(): Promise<void> {
       retomadaDaVigia = setTimeout(() => void retomarVigiasDoRegistro(), 90_000);
       retomadaDaVigia.unref();
       startChatwootDuplicadosWorker();
+      startChatwootPresencaWorker(); // relógio de presença: usa a configuração do rodízio; destino em CRM_PRESENCA_DESTINO
       startChatwootRodizioWorker(); // rodízio pelo turno: só roda com CHATWOOT_RODIZIO_CONFIG; estado por unidade na tela de automações
       startChatwootCapiWorker();
       iniciarVigiaDeQualidade();
@@ -410,6 +412,7 @@ async function main(): Promise<void> {
       stopCrmDemoraWorker();
       stopChatwootDuplicadosWorker();
       stopChatwootRodizioWorker();
+      stopChatwootPresencaWorker();
       stopChatwootCapiWorker();
       stopFranquiaSyncWorker();
       stopFranquiaCalendarioWorker();
