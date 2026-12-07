@@ -37,7 +37,7 @@ let consulta: { dia: string; hora: string } | null;
 let leitura: { tipo: 'exame' | 'comprovante' | 'outro'; valor: number | null } | null;
 let grupo: string | null;
 let zapResultados: Array<'ok' | 'recusado' | 'incerto'>;
-let linhas: Array<{ caixa: number; conversationId: number; regra: string; chave: string; modo: string; texto: string }>;
+let linhas: Array<{ caixa: number; conversationId: number; regra: string; chave: string; modo: string; texto: string; criadoEm?: Date }>;
 let notas: Array<{ conversa: number; texto: string }>;
 let zaps: Array<{ grupo: string; texto: string }>;
 let leituras = 0;
@@ -66,11 +66,12 @@ function portas(): PortasDoAviso {
     },
     registrar: async (l) => {
       if (linhas.some((x) => igual(x, l))) return false;
-      linhas.push(l);
+      linhas.push({ ...l, criadoEm: agora });
       return true;
     },
     desfazer: async (l) => void (linhas = linhas.filter((x) => !igual(x, l))),
     existe: async (l) => linhas.some((x) => igual(x, l)),
+    enviadoRecente: async (l, desde) => linhas.some((x) => x.caixa === l.caixa && x.conversationId === l.conversationId && x.regra === l.regra && x.modo === 'ligado' && (x.criadoEm?.getTime() ?? 0) >= desde.getTime()),
     nota: async (conversa, texto) => void notas.push({ conversa, texto }),
     zap: async (g, texto) => {
       zaps.push({ grupo: g, texto });
@@ -122,10 +123,11 @@ beforeEach(() => {
 test('A desmarcar (ligado): o texto aprovado vai ao grupo e a nota fica na conversa; a mesma consulta não avisa de novo', async () => {
   estados.desmarcar = 'ligado';
   assert.deepEqual(tipos(await rodar(msg('não vou conseguir ir amanhã'))), ['desmarcar:enviado']);
-  assert.deepEqual(zaps, [{ grupo: GRUPO, texto: `Doutor Digital · Doutor Hérnia Parauapebas\n📅❌ Ana quer DESMARCAR — consulta amanhã 14h30\n"não vou conseguir ir amanhã"\nLigue e ofereça outro horário\n${LINK}` }]);
+  assert.deepEqual(zaps, [{ grupo: GRUPO, texto: `Doutor Digital · Doutor Hérnia Parauapebas\n📅❌ Ana quer DESMARCAR — consulta amanhã 14h30\nLigue e ofereça outro horário\n${LINK}` }]);
   assert.equal(notas.length, 1);
   assert.equal(notas[0]!.texto, '🔔 📅❌ Ana quer DESMARCAR — consulta amanhã 14h30\n"não vou conseguir ir amanhã"\nLigue e ofereça outro horário');
   assert.ok(!zaps[0]!.texto.includes('Souza') && !zaps[0]!.texto.includes('99999'), 'no grupo: só o primeiro nome, nunca telefone nem sobrenome');
+  assert.ok(!zaps[0]!.texto.includes('conseguir'), 'LGPD: a fala do paciente NÃO vai ao grupo (só à nota privada)');
   // outra fala, mesma consulta
   assert.deepEqual(tipos(await rodar(msg('desmarca por favor'))), ['desmarcar:ja-tinha']);
   assert.equal(zaps.length, 1);
@@ -147,12 +149,14 @@ test('A desmarcar não dispara: fala comum, «não quero desmarcar», sem consul
   assert.deepEqual([zaps.length, notas.length, linhas.length], [0, 0, 0]);
 });
 
-test('A desmarcar: fala de mais de 80 caracteres é cortada e número comprido some', async () => {
+test('A desmarcar: a fala na NOTA é cortada em 80 caracteres e o número comprido some; no grupo ela nem aparece (LGPD)', async () => {
   estados.desmarcar = 'ligado';
   await rodar(msg(`preciso desmarcar, meu telefone é (94) 99999-1234 ${'e vou viajar '.repeat(10)}`));
-  const linha = zaps[0]!.texto.split('\n')[2]!;
+  const linha = notas[0]!.texto.split('\n')[1]!;
   assert.ok(linha.length <= 82, linha); // aspas + 80
   assert.ok(!linha.includes('99999'));
+  assert.equal(zaps[0]!.texto.split('\n').length, 4, 'grupo: cabeçalho, aviso, ação e link — sem linha de fala');
+  assert.ok(!zaps[0]!.texto.includes('viajar') && !zaps[0]!.texto.includes('telefone'));
 });
 
 // ── B · comprovante ──────────────────────────────────────────────────────────────────────────────
@@ -232,7 +236,8 @@ test('D Perdido voltou: texto aprovado com a fala; uma vez por dia; outra etapa 
   estados['perdido-voltou'] = 'ligado';
   lida.attrs.etapa = 'Perdido';
   assert.deepEqual(tipos(await rodar(msg('ainda tem horário essa semana?'))), ['perdido-voltou:enviado']);
-  assert.equal(zaps[0]!.texto, `Doutor Digital · Doutor Hérnia Parauapebas\n🔁 Ana voltou a escrever (estava em PERDIDO)\n"ainda tem horário essa semana?"\nResponda: é chance de agendar\n${LINK}`);
+  assert.equal(zaps[0]!.texto, `Doutor Digital · Doutor Hérnia Parauapebas\n🔁 Ana voltou a escrever (estava em PERDIDO)\nResponda: é chance de agendar\n${LINK}`);
+  assert.match(notas[0]!.texto, /"ainda tem horário essa semana\?"/, 'a fala fica na nota privada');
   assert.deepEqual(tipos(await rodar(msg('e aí?'))), ['perdido-voltou:ja-tinha']);
   assert.equal(zaps.length, 1);
   agora = new Date(BASE.getTime() + 24 * 3600_000);
@@ -414,7 +419,9 @@ test('fora do horário (ligado): o WhatsApp fica GUARDADO na fila (linha aviso-x
   const fila = linhas.filter((l) => l.regra === 'aviso-desmarcar-fila');
   assert.equal(fila.length, 1);
   assert.equal(fila[0]!.modo, 'pendente');
-  assert.match(fila[0]!.texto, /^Doutor Digital · Doutor Hérnia Parauapebas\n📅❌ Ana quer DESMARCAR/);
+  // a linha guarda os DADOS (a consulta crua, sem a fala e sem «amanhã» pronto): o texto é remontado na hora do envio
+  const guardado = JSON.parse(fila[0]!.texto);
+  assert.deepEqual(guardado, { unidade: 'Doutor Hérnia Parauapebas', link: LINK, d: { aviso: 'desmarcar', nome: 'Ana', trecho: '', consulta: { dia: '2026-11-19', hora: '14:30' } } });
   // outra fala da mesma consulta na mesma noite: não enfileira de novo
   await rodar(msg('desmarca!'));
   assert.equal(linhas.filter((l) => l.regra === 'aviso-desmarcar-fila').length, 1);
@@ -429,4 +436,66 @@ test('fora do horário (ligado): o WhatsApp fica GUARDADO na fila (linha aviso-x
   consulta = { dia: '2026-11-20', hora: '10:00' };
   await rodar(msg('quero desmarcar'));
   assert.equal(linhas.some((l) => l.regra.endsWith('-fila')), false);
+});
+
+// ── os bloqueios do sênior (#633) ────────────────────────────────────────────────────────────────
+
+test('bloqueio 2: um aviso de «dia» já enviado há menos de 18 h bloqueia o da virada da meia-noite e o das 8h30 (sem aviso em dobro)', async () => {
+  estados['perdido-voltou'] = 'ligado';
+  lida.attrs.etapa = 'Perdido';
+  agora = T.localParaUtc('2026-11-18T19:55', FUSO)!;
+  assert.deepEqual(tipos(await rodar(msg('oi'))), ['perdido-voltou:enviado']);
+  agora = T.localParaUtc('2026-11-19T00:30', FUSO)!; // outro dia civil, chave nova, fora do horário
+  assert.deepEqual(tipos(await rodar(msg('e aí?'))), ['perdido-voltou:ja-tinha']);
+  assert.equal(linhas.some((l) => l.regra.endsWith('-fila')), false, 'nem enfileira');
+  assert.equal(zaps.length, 1);
+  // a fila das 8h já mandou (linha ligada às 8h05): a fala das 8h30 não manda de novo
+  linhas = [{ caixa: 7, conversationId: 42, regra: 'aviso-perdido-voltou', chave: 'dia-2026-11-18', modo: 'ligado', texto: 'x', criadoEm: T.localParaUtc('2026-11-19T08:05', FUSO)! }];
+  agora = T.localParaUtc('2026-11-19T08:30', FUSO)!;
+  assert.deepEqual(tipos(await rodar(msg('alô?'))), ['perdido-voltou:ja-tinha']);
+  assert.equal(zaps.length, 1);
+  // mais de 18 h depois, é um episódio novo
+  agora = T.localParaUtc('2026-11-20T09:00', FUSO)!;
+  assert.deepEqual(tipos(await rodar(msg('voltei'))), ['perdido-voltou:enviado']);
+});
+
+test('bloqueio 2: desmarcar não entra nessa janela (a chave é a consulta; consulta nova avisa)', async () => {
+  estados.desmarcar = 'ligado';
+  await rodar(msg('quero desmarcar'));
+  consulta = { dia: '2026-11-26', hora: '10:00' };
+  assert.deepEqual(tipos(await rodar(msg('e a outra, quero desmarcar também'))), ['desmarcar:enviado']);
+});
+
+test('bloqueio 5: a visão diz «outro» → a palavra solta da legenda («pix», «comprovante») não vira comprovante; se diz comprovante, vale', async () => {
+  estados.comprovante = 'ligado';
+  leitura = { tipo: 'outro', valor: null };
+  assert.deepEqual(tipos(await rodar(msg('pix', { anexos: [foto()] }))), ['comprovante:nao-se-aplica']);
+  assert.deepEqual(tipos(await rodar(msg('segue o comprovante', { anexos: [foto()] }))), ['comprovante:nao-se-aplica']);
+  assert.equal(zaps.length, 0);
+  leitura = { tipo: 'comprovante', valor: 50 };
+  assert.deepEqual(tipos(await rodar(msg('pix', { anexos: [foto()] }))), ['comprovante:enviado']);
+});
+
+test('bloqueio 5: «ainda não paguei», «comprovante de comparecimento», «quando eu pagar mando» não avisam (nem com anexo)', async () => {
+  estados.comprovante = 'ligado';
+  for (const t of ['ainda não paguei', 'preciso de um comprovante de comparecimento', 'quando eu pagar eu mando o comprovante']) {
+    assert.deepEqual(await rodar(msg(t)), [], t);
+  }
+  assert.deepEqual([zaps.length, notas.length], [0, 0]);
+});
+
+test('bloqueio 6: «remarcado», «reagendado», «cancelado» (particípio) não pedem para desmarcar; o pedido com intenção pede', async () => {
+  estados.desmarcar = 'ligado';
+  for (const t of ['a consulta foi remarcada, obrigada', 'já reagendei com a recepção', 'vi que foi cancelado, tudo bem']) assert.deepEqual(await rodar(msg(t)), [], t);
+  assert.equal(consultasLidas, 0);
+  assert.deepEqual(tipos(await rodar(msg('preciso remarcar'))), ['desmarcar:enviado']);
+});
+
+test('nit: a mensagem só conta como tratada depois de ler a conversa (leitura que falhou não queima o reenvio do webhook)', async () => {
+  estados.desmarcar = 'ligado';
+  const m = msg('quero desmarcar', { id: 888 });
+  const ruim = portas();
+  ruim.conversa = async () => null;
+  assert.deepEqual(await A.avisarPeloConteudo(m, ruim, mem, CAIXAS), []);
+  assert.deepEqual(tipos(await rodar(m)), ['desmarcar:enviado'], 'o reenvio ainda avisa');
 });

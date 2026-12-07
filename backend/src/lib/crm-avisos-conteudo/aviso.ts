@@ -10,9 +10,11 @@
  *    conversa nem no WhatsApp. (Ler a imagem pela visão e a agenda da franquia são LEITURAS: acontecem também no seco.)
  *  - UMA VEZ por episódio: a linha (caixa+conversa+regra+chave, UNIQUE) é gravada ANTES de agir. Chave: desmarcar = a consulta; os outros = o dia (fuso da unidade).
  *    O WhatsApp e a nota têm cada um a sua linha: o WhatsApp recusado tenta de novo UMA vez (na próxima mensagem do paciente) sem repetir a nota.
- *  - HORÁRIO: o WhatsApp ao grupo só sai de 8h às 20h no fuso da unidade (CRM_TAREFAS_JANELA muda). FORA dele NÃO guarda para as 8h: deixa só a nota privada na
- *    conversa (sem barulho no celular de ninguém) e o WhatsApp sai se o paciente escrever de novo dentro do horário. Escolha deliberada: guardar para as 8h pediria um
- *    relógio novo para um aviso que, às 8h, já pode ter perdido o sentido (a consulta «de amanhã» já foi remarcada pela equipe).
+ *  - HORÁRIO: o WhatsApp ao grupo só sai de 8h às 20h no fuso da unidade (CRM_TAREFAS_JANELA muda). FORA dele a nota privada sai na hora e o WhatsApp fica
+ *    GUARDADO na fila (linha `aviso-x-fila` pendente) e sai no 1º ciclo depois das 8h: o texto é REMONTADO no envio (o «hoje/amanhã» do dia de então) e só sai se
+ *    ainda faz sentido (conversa não resolvida, equipe não respondeu, etapa ainda PERDIDO / consulta ainda de pé; ver `fila.ts`).
+ *  - LGPD: o WhatsApp do GRUPO nunca leva a fala do paciente (pode ter queixa de saúde): a fala vai só na nota privada da conversa.
+ *  - Nos avisos de «dia», no máximo 1 WhatsApp por conversa+regra a cada 18 h (o evento da madrugada e o das 8h30 não saem em dobro).
  *  - Nada de grupo de WhatsApp, contato `interno`, etiqueta `historico` nem caixa de histórico (fora do mapa de caixas). Mensagem com mais de 15 min de idade
  *    (importação, reenvio do webhook) não conta.
  *  - Sem grupo configurado (`CRM_DEMORA_GRUPOS`) o WhatsApp NÃO sai (o aviso é do grupo; nunca vira mensagem para um número individual): só a nota.
@@ -36,7 +38,6 @@ import {
   pediuParar,
   querDesmarcar,
   REGRA_DO_AVISO,
-  rotuloDaConsulta,
   textoDeComprovante,
   textoDeExame,
   textoDoGrupo,
@@ -54,6 +55,8 @@ export const ETAPA_PERDIDO = 'Perdido';
 export const SUFIXO_SECO = '~seco';
 /** A linha da FILA do que caiu fora do horário: `aviso-x-fila`, modo `pendente` → `enviado` | `dispensado` | `incerto` | `falhou` (ver `fila.ts`). */
 export const SUFIXO_FILA = '-fila';
+/** Nos avisos de «dia», o WhatsApp não repete na mesma conversa dentro desta janela (cobre a virada da meia-noite e a fila das 8h). */
+export const JANELA_DO_DIA_MS = 18 * 3600_000;
 /** Mensagem mais velha que isto não gera aviso (importação de histórico, reenvio do webhook). */
 export const IDADE_MAXIMA_MS = 15 * 60_000;
 export const TETO_DE_WHATSAPP_POR_HORA = 20;
@@ -142,6 +145,8 @@ export interface PortasDoAviso {
   registrar(l: LinhaDoRegistro & { modo: string; texto: string }): Promise<boolean>;
   desfazer(l: LinhaDoRegistro): Promise<void>;
   existe(l: LinhaDoRegistro): Promise<boolean>;
+  /** já SAIU (linha do WhatsApp em modo ligado) um aviso desta regra nesta conversa, com qualquer chave, desde `desde`? */
+  enviadoRecente(l: { caixa: number; conversationId: number; regra: string }, desde: Date): Promise<boolean>;
   nota(conversa: number, texto: string): Promise<void>;
   zap(grupo: string, texto: string): Promise<ResultadoDoEnvio>;
   grupo(slug: string): string | null;
@@ -194,8 +199,9 @@ async function agir(c: Contexto, aviso: Aviso, chave: string, d: DadosDoTexto): 
   const sufixo = seco ? SUFIXO_SECO : '';
   const regra = REGRA_DO_AVISO[aviso];
   const modo = seco ? 'seco' : 'ligado';
-  const corpo = corpoDoAviso(d).join('\n');
-  const texto = textoDoGrupo(u.nome, d, p.link(ev.conversa));
+  const corpo = corpoDoAviso(d, c.hoje).join('\n'); // a NOTA (privada): leva a fala do paciente
+  const link = p.link(ev.conversa);
+  const texto = textoDoGrupo(u.nome, d, link, c.hoje); // o GRUPO: sem a fala do paciente (LGPD)
   const base = { caixa: ev.caixa, conversationId: ev.conversa, chave };
 
   // 1. a nota privada na conversa (com o mesmo conteúdo, sem cabeçalho nem link)
@@ -219,6 +225,10 @@ async function agir(c: Contexto, aviso: Aviso, chave: string, d: DadosDoTexto): 
   }
 
   // 2. o WhatsApp do grupo
+  // avisos de «dia»: no máximo 1 por conversa a cada 18 h (o da madrugada que foi para a fila e o das 8h30 não saem os dois); desmarcar tem a consulta como chave
+  if (!seco && aviso !== 'desmarcar' && (await p.enviadoRecente({ caixa: ev.caixa, conversationId: ev.conversa, regra }, new Date(c.agora.getTime() - JANELA_DO_DIA_MS)).catch(() => false))) {
+    return { aviso, tipo: 'ja-tinha' };
+  }
   const env = p.env ?? process.env;
   const grupo = p.grupo(ev.slug);
   const dentro = dentroDaJanela(c.agora, u.fuso, janelaDeEnvio(env));
@@ -226,7 +236,7 @@ async function agir(c: Contexto, aviso: Aviso, chave: string, d: DadosDoTexto): 
   if (semZap) {
     // fora do horário, com grupo e no ligado: o WhatsApp fica GUARDADO na fila (linha pendente) e sai às 8h, se ainda fizer sentido (fila.ts)
     let guardado = false;
-    if (grupo && !dentro && !seco) guardado = await p.registrar({ ...base, regra: `${regra}${SUFIXO_FILA}`, modo: 'pendente', texto }).catch(() => false);
+    if (grupo && !dentro && !seco) guardado = await p.registrar({ ...base, regra: `${regra}${SUFIXO_FILA}`, modo: 'pendente', texto: JSON.stringify({ unidade: u.nome, link, d: { ...d, trecho: '' } }) }).catch(() => false);
     if (guardado) {
       logger.info({ unit: ev.slug, conversa: ev.conversa, aviso }, `${ID_AVISO}: fora do horário — o WhatsApp fica guardado para as 8h`);
       return { aviso, tipo: 'so-nota', motivo: 'fora do horário: guardado para as 8h', texto };
@@ -274,7 +284,7 @@ async function avisoDesmarcar(c: Contexto): Promise<DesfechoDoAviso> {
   const consulta = await c.p.consultaFutura(c.u, c.lida, c.agora);
   if (!consulta) return naoSeAplica(aviso, 'sem consulta de pé na franquia (ou não deu para conferir)');
   const chave = `consulta-${consulta.dia}T${consulta.hora}`;
-  return agir(c, aviso, chave, { aviso, nome: nomeNoGrupo(c.lida.nome), trecho: trechoDoPaciente(c.ev.texto), consulta: rotuloDaConsulta(consulta, c.hoje) });
+  return agir(c, aviso, chave, { aviso, nome: nomeNoGrupo(c.lida.nome), trecho: trechoDoPaciente(c.ev.texto), consulta });
 }
 
 async function avisoPerdidoVoltou(c: Contexto): Promise<DesfechoDoAviso> {
@@ -302,6 +312,7 @@ async function avisosDeAnexo(c: Contexto, quais: readonly Aviso[]): Promise<Desf
   let ehExame = palavraDeExame && !palavraDeComprovante;
   let ehComprovante = palavraDeComprovante && !palavraDeExame;
   let valor: number | null = null;
+  let leituraDisseOutro = false;
 
   // a visão: só quando há anexo, o episódio ainda não foi tratado (ela custa) e as palavras não decidiram que é exame
   const tratado = new Set<Aviso>();
@@ -327,12 +338,14 @@ async function avisosDeAnexo(c: Contexto, quais: readonly Aviso[]): Promise<Desf
           logger.warn({ unit: ev.slug, conversa: ev.conversa, err: msgDoErro(err) }, `${ID_AVISO}: a visão não leu o anexo`);
         }
         if (!leitura) continue;
+        if (leitura.tipo === 'outro') leituraDisseOutro = true;
         if (leitura.tipo === 'exame') {
           ehExame = true;
           ehComprovante = false;
           break;
         }
         if (leitura.tipo === 'comprovante') {
+          leituraDisseOutro = false; // outro anexo da mesma mensagem É comprovante
           ehComprovante = true;
           if (leitura.valor !== null && Number.isFinite(leitura.valor) && leitura.valor > 0 && leitura.valor <= 100_000) valor = leitura.valor;
           break;
@@ -341,7 +354,9 @@ async function avisosDeAnexo(c: Contexto, quais: readonly Aviso[]): Promise<Desf
     }
   }
 
-  if (emDuvida && !ehExame && !ehComprovante) ehComprovante = true;
+  // a imagem foi lida e é «outro» (nem exame nem comprovante): a palavra solta da legenda não vale («pix» numa foto qualquer não é comprovante)
+  if (leituraDisseOutro) ehComprovante = false;
+  else if (emDuvida && !ehExame && !ehComprovante) ehComprovante = true;
   if (queroExame) {
     if (!ehExame) saida.push(tratado.has('exame') ? { aviso: 'exame', tipo: 'ja-tinha' } : naoSeAplica('exame', 'o anexo não é exame'));
     else saida.push(await agir(c, 'exame', chaveDoDia(c), { aviso: 'exame', nome: nomeNoGrupo(c.lida.nome), trecho: '', anexos: descricaoDosAnexos(ev.anexos), naFranquia: false }));
@@ -369,8 +384,6 @@ export async function avisarPeloConteudo(corpo: any, p: PortasDoAviso, mem: Memo
     if (ev.criadaEm && agora.getTime() - ev.criadaEm.getTime() > IDADE_MAXIMA_MS) return [];
     const chaveMsg = `${ev.caixa}|${ev.conversa}|${ev.mensagem ?? `${ev.texto}|${ev.criadaEm?.getTime() ?? ''}`}`;
     if (mem.mensagens.has(chaveMsg)) return [];
-    if (mem.mensagens.size > 5000) mem.mensagens.clear();
-    mem.mensagens.add(chaveMsg);
 
     // só o que a mensagem pode ser (barato) decide se vale reler a conversa
     const comAnexo = ev.anexos.length > 0;
@@ -383,7 +396,9 @@ export async function avisarPeloConteudo(corpo: any, p: PortasDoAviso, mem: Memo
     if (!candidatos.length) return [];
 
     const [u, lida] = await Promise.all([p.unidade(ev.slug), p.conversa(ev.conversa)]);
-    if (!u || !lida) return [];
+    if (!u || !lida) return []; // a leitura falhou: a mensagem NÃO conta como tratada (o reenvio do webhook ainda pode avisar)
+    if (mem.mensagens.size > 5000) mem.mensagens.clear();
+    mem.mensagens.add(chaveMsg);
     if (lida.grupo || lida.interno || lida.etiquetas.some((e) => e.trim().toLowerCase() === 'historico')) return [];
     const c: Contexto = { ev, u, lida, agora, hoje: diaNoFuso(agora, u.fuso), p, mem };
 

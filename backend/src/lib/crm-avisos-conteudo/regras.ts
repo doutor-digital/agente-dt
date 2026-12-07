@@ -44,9 +44,12 @@ const NAO_DESMARCAR =
   /\bnao (quero|vou|preciso|precisa|pretendo|desejo)( mais)? (desmarcar|cancelar|remarcar)|\bnao (desmarque|cancele|remarque)\b|\bnao (posso|consigo|pode|da|tem como|tenho como)( pra| para)? (mais )?(desmarcar|cancelar|remarcar)\b/;
 // «não vou poder / conseguir» sozinho vale (é o que o paciente diz); «não vou poder PAGAR / enviar / falar…» é outra coisa
 const OUTRA_COISA = String.raw`(?!\s+(?:pagar|fazer o pix|enviar|mandar|responder|falar|atender|ligar|ver|fazer|ajudar))`;
-const DESMARCAR = new RegExp(
+// o VERBO só vale no infinitivo, no imperativo, na 1ª pessoa e no substantivo — nunca no particípio («remarcado», «cancelada», «reagendou»)
+const VERBO_DE_DESMARCAR = /\b(?:desmarc(?:ar|a|o|ue|amento|acao)|cancel(?:ar|a|o|e|amento)|remarc(?:ar|a|o|ue|acao)|reagend(?:ar|a|o|e|amento))\b/;
+// INTENÇÃO: pedido («quero», «preciso», «posso», «por favor»…) ou fala curta e seca («desmarca!», «cancelar consulta»); frase longa sem pedido não conta
+const INTENCAO = /\b(?:quero|queria|preciso|precisamos|gostaria|gostariamos|vou|vamos|posso|podemos|pode|podem|podia|favor|pfv|peco|pedir|necessito|tem como|da pra|da para)\b/;
+const NAO_VOU_IR = new RegExp(
   [
-    String.raw`\b(?:desmarc\w*|cancel\w*|remarc\w*|reagend\w*)\b`,
     String.raw`\bnao (?:vou|vao) (?:conseguir|poder)\b${OUTRA_COISA}`,
     String.raw`\bnao (?:vou|vao) (?:dar|ir|comparecer)\b`,
     String.raw`\bnao (?:consigo|posso|da|tem como|tenho como|vai dar)(?: pra| para)? (?:mais )?(?:ir|vir|comparecer|aparecer)\b`,
@@ -58,7 +61,9 @@ const DESMARCAR = new RegExp(
 /** «desmarcar», «cancelar», «remarcar», «não vou conseguir ir», «não vou poder»… (e não «não quero desmarcar»). */
 export function querDesmarcar(texto: unknown): boolean {
   const t = norm(texto);
-  return !!t && !NAO_DESMARCAR.test(t) && DESMARCAR.test(t);
+  if (!t || NAO_DESMARCAR.test(t)) return false;
+  if (NAO_VOU_IR.test(t)) return true;
+  return VERBO_DE_DESMARCAR.test(t) && (INTENCAO.test(t) || t.split(' ').length <= 5);
 }
 
 const COMPROVANTE_NO_TEXTO =
@@ -67,9 +72,12 @@ const COMPROVANTE_NO_TEXTO =
 const COMPROVANTE_COM_ANEXO = /\b(comprovante|pix|paguei|transferi|transferencia|pagamento|sinal|recibo|deposito)\b/;
 const EXAME_NA_LEGENDA = /\b(exames?|raio ?x|rx|ressonancia|tomografia|laudo|ultrassom|ultrassonografia|densitometria|eletroneuromiografia)\b/;
 
+// «ainda não paguei», «não mandei o comprovante», «comprovante de comparecimento», «quando eu pagar mando», «vou pagar»: não é comprovante chegando
+const NAO_E_COMPROVANTE =
+  /\b(?:nao|nunca|ainda nao|ainda n) (?:paguei|transferi|fiz|enviei|mandei|realizei|efetuei)\b|\bnao (?:\w+ ){0,2}comprovante\b|\bcomprovante de (?:comparecimento|presenca|consulta|matricula|residencia|agendamento)\b|\b(?:quando|assim que|depois que|se|apos) (?:eu )?(?:pagar|fizer|transferir|enviar|mandar)\b|\b(?:vou|irei|vamos|posso|podemos) (?:te )?(?:pagar|fazer o pix|fazer a transferencia|transferir|mandar o comprovante|enviar o comprovante)\b|\bamanha (?:eu )?(?:pago|faco|transfiro|mando)\b/;
 export const textoDeComprovante = (texto: unknown, comAnexo: boolean): boolean => {
   const t = norm(texto);
-  return !!t && (comAnexo ? COMPROVANTE_COM_ANEXO : COMPROVANTE_NO_TEXTO).test(t);
+  return !!t && !NAO_E_COMPROVANTE.test(t) && (comAnexo ? COMPROVANTE_COM_ANEXO : COMPROVANTE_NO_TEXTO).test(t);
 };
 /** Palavra de exame na legenda ou no nome do arquivo (só vale COM anexo: «tenho um exame» sem arquivo não é exame que chegou). */
 export const textoDeExame = (texto: unknown): boolean => EXAME_NA_LEGENDA.test(norm(texto));
@@ -151,8 +159,8 @@ export interface DadosDoTexto {
   aviso: Aviso;
   nome: string;
   trecho: string;
-  /** desmarcar: «amanhã 14h30» */
-  consulta?: string;
+  /** desmarcar: a consulta (o «hoje/amanhã» é montado NO ENVIO, com o dia de então) */
+  consulta?: ConsultaReal;
   /** comprovante: «R$ 50» (só quando a leitura é segura) */
   valor?: string | null;
   /** exame: «1 foto» */
@@ -161,12 +169,12 @@ export interface DadosDoTexto {
   naFranquia?: boolean;
 }
 
-/** As linhas do aviso SEM o cabeçalho e SEM o link (é o que vai na nota privada da conversa). */
-export function corpoDoAviso(d: DadosDoTexto): string[] {
+/** As linhas do aviso SEM o cabeçalho e SEM o link (é o que vai na nota privada da conversa: só ela leva a fala do paciente). `hoje` = «AAAA-MM-DD» no relógio da clínica. */
+export function corpoDoAviso(d: DadosDoTexto, hoje: string): string[] {
   const fala = d.trecho ? [`"${d.trecho}"`] : [];
   switch (d.aviso) {
     case 'desmarcar':
-      return [`📅❌ ${d.nome} quer DESMARCAR — consulta ${d.consulta ?? ''}`.trimEnd(), ...fala, 'Ligue e ofereça outro horário'];
+      return [`📅❌ ${d.nome} quer DESMARCAR — consulta ${d.consulta ? rotuloDaConsulta(d.consulta, hoje) : ''}`.trimEnd(), ...fala, 'Ligue e ofereça outro horário'];
     case 'comprovante':
       return [`💰 ${d.nome} mandou comprovante${d.valor ? ` (${d.valor})` : ''}`, 'Confira no extrato antes de confirmar'];
     case 'exame':
@@ -176,9 +184,12 @@ export function corpoDoAviso(d: DadosDoTexto): string[] {
   }
 }
 
-/** O WhatsApp do grupo: cabeçalho da unidade + corpo + link da conversa. */
-export function textoDoGrupo(unidade: string, d: DadosDoTexto, link: string): string {
-  return [`Doutor Digital · ${unidade}`, ...corpoDoAviso(d), ...(link ? [link] : [])].join('\n');
+/**
+ * O WhatsApp do grupo: cabeçalho da unidade + corpo + link da conversa. SEM a fala do paciente (LGPD: o grupo tem muita gente e a fala pode trazer queixa de saúde):
+ * a fala fica só na nota privada da conversa.
+ */
+export function textoDoGrupo(unidade: string, d: DadosDoTexto, link: string, hoje: string): string {
+  return [`Doutor Digital · ${unidade}`, ...corpoDoAviso({ ...d, trecho: '' }, hoje), ...(link ? [link] : [])].join('\n');
 }
 
 /**

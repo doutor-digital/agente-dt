@@ -440,9 +440,10 @@ export const AUTOMACOES: readonly Automacao[] = [
   // ── AVISOS PELO CONTEÚDO DA MENSAGEM DO PACIENTE (quatro chaves, bloco contíguo; código em src/lib/crm-avisos-conteudo/) ──
   // Comum às quatro: NASCEM DESLIGADAS NA REDE (só a Doutor Digital liga, pelo console: a tela Robôs da clínica não as mostra nem muda). Em «só no papel» decidem tudo e só anotam
   // «mandaria…» no banco (chatwoot_regua_disparo, regra com sufixo ~seco): nada na conversa nem no WhatsApp (ler a imagem e a agenda da franquia são leituras e acontecem também no seco).
-  // O aviso vai ao MESMO grupo do aviso de demora (CRM_DEMORA_GRUPOS), pelo mesmo canal (EVOLUTION_ALERT_*), só com o primeiro nome do paciente e uma fala de até 80 caracteres (número
+  // O aviso vai ao MESMO grupo do aviso de demora (CRM_DEMORA_GRUPOS), pelo mesmo canal (EVOLUTION_ALERT_*), só com o primeiro nome do paciente e a fala dele SÓ na nota privada (LGPD: nunca no grupo; até 80 caracteres, número
   // comprido vira «…»); sem grupo configurado o WhatsApp NÃO sai (só a nota). Uma vez por episódio, gravado antes de agir. O WhatsApp só sai de 8h às 20h no fuso da unidade
-  // (CRM_TAREFAS_JANELA muda); fora disso fica só a nota privada na conversa e NÃO é guardado para as 8h (sai se o paciente escrever de novo dentro do horário). Ignoram grupo de
+  // (CRM_TAREFAS_JANELA muda); fora disso a nota sai na hora e o WhatsApp fica GUARDADO e sai no 1º ciclo depois das 8h, com o texto remontado e só se ainda faz sentido (conversa
+  // não resolvida, equipe não respondeu, etapa ainda PERDIDO / consulta ainda de pé); nos avisos de «dia», no máximo 1 por conversa a cada 18 h. Ignoram grupo de
   // WhatsApp, contato «interno», etiqueta «historico», caixa de histórico e mensagem com mais de 15 min. Até 20 WhatsApp por unidade por hora. Gatilho: o evento message_created do
   // Chatwoot (o mesmo receptor da Sofia), na hora, sem varredura.
   {
@@ -450,9 +451,9 @@ export const AUTOMACOES: readonly Automacao[] = [
     chave: 'CHATWOOT_AVISO_DESMARCAR_SLUGS',
     nome: 'Aviso ao grupo: paciente quer desmarcar a consulta',
     oQueFaz:
-      'Paciente com consulta de pé na agenda da franquia escreve «desmarcar», «cancelar», «remarcar», «não vou conseguir ir», «não vou poder»…: o grupo recebe «📅❌ Ana quer DESMARCAR — consulta amanhã 14h30» + a fala dele + «Ligue e ofereça outro horário» + o link da conversa, e a conversa ganha a nota com o mesmo conteúdo.',
+      'Paciente com consulta de pé na agenda da franquia escreve «desmarcar», «cancelar», «remarcar», «não vou conseguir ir», «não vou poder»…: o grupo recebe «📅❌ Ana quer DESMARCAR — consulta amanhã 14h30» + «Ligue e ofereça outro horário» + o link da conversa (sem a fala dele), e a conversa ganha a nota com a fala.',
     pegadinha:
-      'Só avisa quem TEM consulta futura na franquia (a mesma fonte da chatwoot-agenda; sem cadastro com o telefone dele, ou franquia fora do ar, não avisa — se a franquia não responde vale a consulta que o CRM guardou na conversa). «Não quero desmarcar» não conta. Uma vez por consulta. NASCE DESLIGADO NA REDE; o que vale para as quatro chaves de aviso pelo conteúdo está no comentário do código (grupo CRM_DEMORA_GRUPOS, 8h–20h, só o primeiro nome, uma vez por episódio).',
+      'Só avisa quem TEM consulta futura na franquia (a mesma fonte da chatwoot-agenda; sem cadastro com o telefone dele, ou franquia fora do ar, não avisa — se a franquia não responde vale a consulta que o CRM guardou na conversa). Precisa de intenção («quero/preciso/posso desmarcar», «não vou conseguir ir»): «remarcado», «cancelado» e «já reagendei» não avisam; «não quero desmarcar» não conta. Uma vez por consulta. NASCE DESLIGADO NA REDE; o que vale para as quatro chaves de aviso pelo conteúdo está no comentário do código (grupo CRM_DEMORA_GRUPOS, 8h–20h, só o primeiro nome, uma vez por episódio).',
     risco: 'manda-mensagem',
     temSeco: true,
     exigeSecoAntes: true,
@@ -466,7 +467,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     oQueFaz:
       'Paciente manda foto ou PDF que a leitura de imagem reconhece como comprovante, ou escreve «comprovante», «paguei», «transferi», «fiz o pix»: o grupo recebe «💰 Carlos mandou comprovante (R$ 50)» + «Confira no extrato antes de confirmar» + o link, e a conversa ganha a nota.',
     pegadinha:
-      'O valor «(R$ …)» só aparece quando a leitura do recibo em campos veio e o recibo parece genuíno; senão o aviso sai sem valor. O aviso NÃO confirma pagamento: a equipe confere no extrato. Anexo sem legenda é lido pela visão (uma leitura por mensagem com anexo, só em unidade com a chave em seco ou ligada). Texto solto só conta com verbo de pagamento feito («paguei», «fiz o pix»): «qual é o pix?» não avisa. Uma vez por conversa por dia. NASCE DESLIGADO NA REDE; o que vale para as quatro chaves de aviso pelo conteúdo está no comentário do código (grupo CRM_DEMORA_GRUPOS, 8h–20h, só o primeiro nome, uma vez por episódio).',
+      'O valor «(R$ …)» só aparece quando a leitura do recibo em campos veio e o recibo parece genuíno; senão o aviso sai sem valor. O aviso NÃO confirma pagamento: a equipe confere no extrato. Anexo sem legenda é lido pela visão (uma leitura por mensagem com anexo, só em unidade com a chave em seco ou ligada). Texto solto só conta com verbo de pagamento feito («paguei», «fiz o pix»): «qual é o pix?», «ainda não paguei», «comprovante de comparecimento» e «quando eu pagar mando» não avisam; se a leitura da imagem diz «outro», a palavra solta da legenda não vale. Uma vez por conversa por dia. NASCE DESLIGADO NA REDE; o que vale para as quatro chaves de aviso pelo conteúdo está no comentário do código (grupo CRM_DEMORA_GRUPOS, 8h–20h, só o primeiro nome, uma vez por episódio).',
     risco: 'manda-mensagem',
     temSeco: true,
     exigeSecoAntes: true,
@@ -492,9 +493,9 @@ export const AUTOMACOES: readonly Automacao[] = [
     chave: 'CHATWOOT_AVISO_PERDIDO_VOLTOU_SLUGS',
     nome: 'Aviso ao grupo: paciente em PERDIDO voltou a escrever',
     oQueFaz:
-      'Conversa cuja etapa é PERDIDO (funil do CRM) recebe mensagem nova do paciente: o grupo recebe «🔁 José voltou a escrever (estava em PERDIDO)» + a fala dele + «Responda: é chance de agendar» + o link, e a conversa ganha a nota.',
+      'Conversa cuja etapa é PERDIDO (funil do CRM) recebe mensagem nova do paciente: o grupo recebe «🔁 José voltou a escrever (estava em PERDIDO)» + «Responda: é chance de agendar» + o link (sem a fala dele), e a conversa ganha a nota com a fala.',
     pegadinha:
-      'NÃO muda a etapa (a equipe decide). Não avisa se o paciente escreve SAIR ou «pare de mandar». Uma vez por conversa por dia: quem insiste vários dias seguidos em PERDIDO gera um aviso por dia. NASCE DESLIGADO NA REDE; o que vale para as quatro chaves de aviso pelo conteúdo está no comentário do código (grupo CRM_DEMORA_GRUPOS, 8h–20h, só o primeiro nome, uma vez por episódio).',
+      'NÃO muda a etapa (a equipe decide). Não avisa se o paciente escreve SAIR ou «pare de mandar». No máximo 1 por conversa a cada 18 h: quem insiste vários dias seguidos em PERDIDO gera um aviso por dia, nunca dois na virada da meia-noite. NASCE DESLIGADO NA REDE; o que vale para as quatro chaves de aviso pelo conteúdo está no comentário do código (grupo CRM_DEMORA_GRUPOS, 8h–20h, só o primeiro nome, uma vez por episódio).',
     risco: 'manda-mensagem',
     temSeco: true,
     exigeSecoAntes: true,

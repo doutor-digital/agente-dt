@@ -73,19 +73,20 @@ test('os textos aprovados, linha por linha', () => {
   const U = 'Doutor Hérnia Parauapebas';
   const L = 'https://crm.test/app/accounts/1/conversations/7';
   assert.equal(
-    textoDoGrupo(U, { aviso: 'desmarcar', nome: 'Ana', trecho: 'não vou conseguir ir amanhã', consulta: 'amanhã 14h30' }, L),
-    `Doutor Digital · Doutor Hérnia Parauapebas\n📅❌ Ana quer DESMARCAR — consulta amanhã 14h30\n"não vou conseguir ir amanhã"\nLigue e ofereça outro horário\n${L}`,
+    textoDoGrupo(U, { aviso: 'desmarcar', nome: 'Ana', trecho: 'não vou conseguir ir amanhã', consulta: { dia: '2026-11-19', hora: '14:30' } }, L, '2026-11-18'),
+    `Doutor Digital · Doutor Hérnia Parauapebas\n📅❌ Ana quer DESMARCAR — consulta amanhã 14h30\nLigue e ofereça outro horário\n${L}`,
   );
-  assert.equal(textoDoGrupo(U, { aviso: 'comprovante', nome: 'Carlos', trecho: '', valor: 'R$ 50' }, L), `Doutor Digital · ${U}\n💰 Carlos mandou comprovante (R$ 50)\nConfira no extrato antes de confirmar\n${L}`);
-  assert.equal(textoDoGrupo(U, { aviso: 'comprovante', nome: 'Carlos', trecho: '', valor: null }, L), `Doutor Digital · ${U}\n💰 Carlos mandou comprovante\nConfira no extrato antes de confirmar\n${L}`);
-  assert.equal(textoDoGrupo(U, { aviso: 'exame', nome: 'Maria', trecho: '', anexos: '1 foto', naFranquia: false }, L), `Doutor Digital · ${U}\n🩻 Maria mandou exame (1 foto)\nConfira na conversa\n${L}`);
-  assert.equal(corpoDoAviso({ aviso: 'exame', nome: 'Maria', trecho: '', anexos: '1 foto', naFranquia: true })[1], 'Já está no cadastro da franquia');
+  assert.equal(textoDoGrupo(U, { aviso: 'comprovante', nome: 'Carlos', trecho: '', valor: 'R$ 50' }, L, '2026-11-18'), `Doutor Digital · ${U}\n💰 Carlos mandou comprovante (R$ 50)\nConfira no extrato antes de confirmar\n${L}`);
+  assert.equal(textoDoGrupo(U, { aviso: 'comprovante', nome: 'Carlos', trecho: '', valor: null }, L, '2026-11-18'), `Doutor Digital · ${U}\n💰 Carlos mandou comprovante\nConfira no extrato antes de confirmar\n${L}`);
+  assert.equal(textoDoGrupo(U, { aviso: 'exame', nome: 'Maria', trecho: '', anexos: '1 foto', naFranquia: false }, L, '2026-11-18'), `Doutor Digital · ${U}\n🩻 Maria mandou exame (1 foto)\nConfira na conversa\n${L}`);
+  assert.equal(corpoDoAviso({ aviso: 'exame', nome: 'Maria', trecho: '', anexos: '1 foto', naFranquia: true }, '2026-11-18')[1], 'Já está no cadastro da franquia');
   assert.equal(
-    textoDoGrupo(U, { aviso: 'perdido-voltou', nome: 'José', trecho: 'ainda tem horário essa semana?' }, L),
-    `Doutor Digital · ${U}\n🔁 José voltou a escrever (estava em PERDIDO)\n"ainda tem horário essa semana?"\nResponda: é chance de agendar\n${L}`,
+    textoDoGrupo(U, { aviso: 'perdido-voltou', nome: 'José', trecho: 'ainda tem horário essa semana?' }, L, '2026-11-18'),
+    `Doutor Digital · ${U}\n🔁 José voltou a escrever (estava em PERDIDO)\nResponda: é chance de agendar\n${L}`,
   );
-  // sem fala (só anexo): a linha da fala some
-  assert.equal(corpoDoAviso({ aviso: 'perdido-voltou', nome: 'José', trecho: '' }).length, 2);
+  // a NOTA privada leva a fala (e só ela); sem fala (só anexo) a linha some
+  assert.equal(corpoDoAviso({ aviso: 'perdido-voltou', nome: 'José', trecho: 'ainda tem horário essa semana?' }, '2026-11-18')[1], '"ainda tem horário essa semana?"');
+  assert.equal(corpoDoAviso({ aviso: 'perdido-voltou', nome: 'José', trecho: '' }, '2026-11-18').length, 2);
 });
 
 test('desmarcar: «não vou poder pagar», «não posso cancelar» não avisam; «não dá pra ir» avisa', () => {
@@ -106,4 +107,25 @@ test('consulta guardada na conversa: só vale se dia E hora ainda estão à fren
   assert.deepEqual(consultaDePeDoAtributo({ dia: '2026-11-19', hora: '08:00' }, agoraLocal), { dia: '2026-11-19', hora: '08:00' });
   assert.equal(consultaDePeDoAtributo({ dia: '2026-11-19', hora: '08:00' }, null), null, 'sem o relógio local não afirma nada');
   assert.equal(consultaDePeDoAtributo(null, agoraLocal), null);
+});
+
+test('bloqueio 6: particípio (remarcado, reagendado, cancelado) e relato não pedem para desmarcar; o pedido com intenção pede', () => {
+  for (const t of ['foi remarcada', 'consulta remarcada para sexta', 'já reagendei', 'está reagendado, obrigado', 'a consulta foi cancelada pela clínica', 'vi que cancelou', 'ok, remarcado!']) assert.equal(querDesmarcar(t), false, t);
+  for (const t of ['quero remarcar', 'preciso reagendar a consulta', 'gostaria de cancelar', 'posso desmarcar?', 'pode cancelar a consulta', 'desmarcar', 'cancelar a consulta', 'não vou poder ir']) assert.equal(querDesmarcar(t), true, t);
+});
+
+test('bloqueio 5: «ainda não paguei», «comprovante de comparecimento», «quando eu pagar mando» não são comprovante (com ou sem anexo)', () => {
+  for (const t of ['ainda não paguei', 'não paguei ainda', 'vou pagar amanhã', 'comprovante de comparecimento', 'preciso de um comprovante de comparecimento', 'quando eu pagar mando o comprovante', 'assim que pagar envio o comprovante', 'ainda não fiz o pix']) {
+    assert.equal(textoDeComprovante(t, false), false, t);
+    assert.equal(textoDeComprovante(t, true), false, `${t} (com anexo)`);
+  }
+  for (const t of ['segue o comprovante', 'paguei agora', 'já paguei']) assert.equal(textoDeComprovante(t, false), true, t);
+});
+
+test('bloqueio 3: o rótulo da consulta é feito com o dia de HOJE na hora do envio', () => {
+  const U = 'U';
+  const d = { aviso: 'desmarcar' as const, nome: 'Ana', trecho: '', consulta: { dia: '2026-11-19', hora: '14:30' } };
+  assert.match(textoDoGrupo(U, d, 'L', '2026-11-18'), /consulta amanhã 14h30/);
+  assert.match(textoDoGrupo(U, d, 'L', '2026-11-19'), /consulta hoje 14h30/);
+  assert.match(textoDoGrupo(U, d, 'L', '2026-11-17'), /consulta 19\/11 14h30/);
 });
