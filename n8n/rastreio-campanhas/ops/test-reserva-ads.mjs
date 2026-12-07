@@ -1,0 +1,203 @@
+// node --test n8n/rastreio-campanhas/ops/test-reserva-ads.mjs
+// Roda o CÓDIGO REAL dos nós (Config, reserva, Normalizar) com o Graph simulado.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { aplicarReservaAds, FLUXOS_PERMITIDOS, NO_GRAPH, NO_RESERVA } from './reserva-ads.mjs';
+
+const aqui = dirname(fileURLToPath(import.meta.url));
+const fixture = JSON.parse(readFileSync(resolve(aqui, 'fixtures/araguaina-4-nos.json'), 'utf8'));
+const corrigido = aplicarReservaAds(fixture);
+const codigoDe = (wf, nome) => wf.nodes.find((n) => n.name === nome).parameters.jsCode;
+
+const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+const ENV = { META_ADS_TOKEN_ARAGUAINA: 'tok-unidade', META_ADS_TOKEN: 'tok-global', META_ADS_TOKEN_REDE: 'tok-rede' };
+
+function configDe(wf, env = ENV) {
+  const saida = new Function('$input', '$env', codigoDe(wf, 'Config'))({ all: () => [{ json: {} }] }, env);
+  return saida[0].json.cfg;
+}
+
+/** Roda um nó Code com `$('Nó')`, `$input` e `this.helpers.httpRequest`. */
+async function rodar(codigo, { cfg, contexto, entradas, http, env = ENV }) {
+  const dolar = (nome) => ({
+    first: () => ({ json: { cfg } }),
+    all: () => (nome === 'Contexto do anuncio' ? contexto : [{ json: { cfg } }]),
+  });
+  const este = { helpers: { httpRequest: http } };
+  return new AsyncFunction('$', '$input', '$env', codigo).call(este, dolar, { all: () => entradas }, env);
+}
+
+const ERRO = { json: { error: { message: '400 - "{\\"error\\":{\\"message\\":\\"Unsupported get request. Object with ID \'1\' does not exist, cannot be loaded due to missing permissions\\"}}"' } } };
+const ctx = (url, ehAnuncio = true) => ({ json: { urlGraph: url, ehAnuncio, referral: {} } });
+const ANUNCIO = { id: '120256235742530119', name: 'AN 01', campaign: { id: 'c1', name: '🎯 LEADS', objective: 'OUTCOME_LEADS' }, adset: { id: 's1', name: 'CAMPEÕES DA REDE' } };
+
+test('o fluxo corrigido liga Graph → reserva → Normalizar, sem nó solto', () => {
+  assert.deepEqual(corrigido.connections[NO_GRAPH].main[0], [{ node: NO_RESERVA, type: 'main', index: 0 }]);
+  assert.deepEqual(corrigido.connections[NO_RESERVA].main[0], [{ node: 'Normalizar atribuicao', type: 'main', index: 0 }]);
+  assert.equal(corrigido.nodes.filter((n) => n.name === NO_RESERVA).length, 1);
+  assert.equal(JSON.stringify(aplicarReservaAds(corrigido)), JSON.stringify(corrigido)); // idempotente
+});
+
+test('Config não leva o token de reserva (o cfg é gravado em todo item e no histórico de execuções)', () => {
+  const cfg = configDe(corrigido);
+  assert.equal(cfg.tokenAds, 'tok-unidade');
+  assert.equal(cfg.tokensReserva, undefined);
+  assert.ok(!codigoDe(corrigido, 'Config').includes('REDE'));
+});
+
+test('ANTES: anúncio de outra conta volta com erro e a campanha fica vazia', async () => {
+  const cfg = configDe(fixture);
+  const url = 'https://graph.facebook.com/v23.0/1';
+  const norm = await rodar(codigoDe(fixture, 'Normalizar atribuicao'), { cfg, contexto: [ctx(url)], entradas: [ERRO] });
+  assert.equal(norm[0].json.atribuicao.campanhaNome, null);
+  assert.ok(norm[0].json.atribuicao.erroGraph);
+});
+
+test('DEPOIS: o token de reserva resolve e a campanha chega ao Normalizar', async () => {
+  const cfg = configDe(corrigido);
+  const url = 'https://graph.facebook.com/v23.0/120256235742530119';
+  const chamadas = [];
+  const http = async (o) => {
+    chamadas.push(o);
+    if (o.headers.Authorization === 'Bearer tok-rede') return ANUNCIO;
+    throw new Error('sem permissão');
+  };
+  const reserva = await rodar(codigoDe(corrigido, NO_RESERVA), { cfg, contexto: [ctx(url)], entradas: [ERRO], http });
+  assert.equal(reserva.length, 1);
+  assert.equal(reserva[0].json.campaign.name, '🎯 LEADS');
+  const norm = await rodar(codigoDe(corrigido, 'Normalizar atribuicao'), { cfg, contexto: [ctx(url)], entradas: reserva });
+  assert.equal(norm[0].json.atribuicao.campanhaNome, '🎯 LEADS');
+  assert.equal(norm[0].json.atribuicao.conjuntoNome, 'CAMPEÕES DA REDE');
+  assert.equal(norm[0].json.atribuicao.erroGraph, null);
+  // o token vai no header, nunca na URL
+  assert.ok(chamadas.every((c) => !JSON.stringify({ url: c.url, qs: c.qs }).includes('tok-')));
+});
+
+test('item que já voltou bom passa direto, sem chamar o Graph de novo (ordem preservada)', async () => {
+  const cfg = configDe(corrigido);
+  const bom = { json: { id: '9', name: 'AN 9', campaign: { id: 'c', name: 'C9' } } };
+  let n = 0;
+  const http = async () => { n += 1; return ANUNCIO; };
+  const saida = await rodar(codigoDe(corrigido, NO_RESERVA), { cfg, contexto: [ctx('u1'), ctx('u2'), ctx('u3')], entradas: [bom, ERRO, bom], http });
+  assert.equal(n, 1);
+  assert.deepEqual(saida.map((s) => s.json.id), ['9', ANUNCIO.id, '9']);
+});
+
+test('nenhum token de reserva serve: devolve o item ORIGINAL com o erro (comportamento de hoje)', async () => {
+  const cfg = configDe(corrigido);
+  const http = async () => { throw new Error('400'); };
+  const saida = await rodar(codigoDe(corrigido, NO_RESERVA), { cfg, contexto: [ctx('u')], entradas: [ERRO], http });
+  assert.equal(saida[0], ERRO);
+});
+
+test('sem reserva configurada não chama nada; mesmo anúncio repetido no lote consulta uma vez só', async () => {
+  let n = 0;
+  const http = async () => { n += 1; return ANUNCIO; };
+  await rodar(codigoDe(corrigido, NO_RESERVA), { cfg: configDe(corrigido), contexto: [ctx('u')], entradas: [ERRO], http, env: { META_ADS_TOKEN_ARAGUAINA: 'tok-unidade' } });
+  assert.equal(n, 0);
+  await rodar(codigoDe(corrigido, NO_RESERVA), { cfg: configDe(corrigido), contexto: [ctx('u'), ctx('u')], entradas: [ERRO, ERRO], http });
+  assert.equal(n, 1);
+});
+
+test('reserva igual ao token da unidade é ignorada (não repete a mesma consulta que falhou)', async () => {
+  let n = 0;
+  const http = async () => { n += 1; return ANUNCIO; };
+  await rodar(codigoDe(corrigido, NO_RESERVA), { cfg: configDe(corrigido), contexto: [ctx('u')], entradas: [ERRO], http, env: { META_ADS_TOKEN_ARAGUAINA: 'tok-unidade', META_ADS_TOKEN: 'tok-unidade' } });
+  assert.equal(n, 0);
+});
+
+test('recusa fluxo ligado a outro destino (não rearranja o que não conhece)', () => {
+  const estranho = JSON.parse(JSON.stringify(fixture));
+  estranho.connections[NO_GRAPH].main[0] = [{ node: 'Outro', type: 'main', index: 0 }];
+  assert.throws(() => aplicarReservaAds(estranho), /esperava só/);
+});
+
+test('post/reel orgânico (ehAnuncio=false) falha no Graph de propósito: não gasta chamada de reserva', async () => {
+  let n = 0;
+  const http = async () => { n += 1; return ANUNCIO; };
+  const saida = await rodar(codigoDe(corrigido, NO_RESERVA), { cfg: configDe(corrigido), contexto: [ctx('u', false)], entradas: [ERRO], http });
+  assert.equal(n, 0);
+  assert.equal(saida[0], ERRO);
+});
+
+test('lista fechada: 17 ids, os mesmos do RESERVA-ADS.md, e qualquer outro é recusado (Caxias, Petrópolis, Trauma, Magalhães, fluxo novo)', () => {
+  assert.equal(Object.keys(FLUXOS_PERMITIDOS).length, 17);
+  const readme = readFileSync(resolve(aqui, 'RESERVA-ADS.md'), 'utf8');
+  const secao = readme.split('Rastreio (17)')[1] ?? '';
+  for (const id of Object.keys(FLUXOS_PERMITIDOS)) assert.ok(secao.includes(id), `${id} não está no RESERVA-ADS.md`);
+  const com = (id, name) => ({ ...JSON.parse(JSON.stringify(fixture)), id, name });
+  for (const [id, nome] of [['2p7jyjdK5bu4J3iX', 'DD · Rastreio CTWA · Instituto Trauma'], ['cZZa95zy5u50SFAt', 'DD · Rastreio CTWA · Magalhães Advocacia'],
+    ['VeNPwjuOIYgbapdV', 'DD · Rastreio CTWA · Petrópolis'], ['P4H8290pOc1eoiw5', 'DD · Rastreio CTWA · Timbó'], ['idDeCaxiasQualquer', 'DD · Rastreio CTWA · Caxias'], ['__proto__', 'x'], [undefined, 'sem id']]) {
+    assert.throws(() => aplicarReservaAds(com(id, nome)), /fora da lista fechada/, nome);
+  }
+  for (const id of Object.keys(FLUXOS_PERMITIDOS)) assert.doesNotThrow(() => aplicarReservaAds(com(id, 'DD · Rastreio CTWA · x')), id);
+});
+
+/** n8n de mentira: o PUT reativa o fluxo (como o README do rastreio descreve), POST /deactivate para. */
+function n8nFalso(fluxos, { falhaDeactivate = false, putParaDeAtivo = false } = {}) {
+  const vivo = Object.fromEntries(fluxos.map(({ id, updatedAt, active }) => [id, { updatedAt, active }]));
+  const chamadas = [];
+  const fetchImpl = async (url, o = {}) => {
+    const [, id, acao] = url.match(/workflows\/([^/]+)(?:\/(\w+))?$/);
+    const metodo = o.method || 'GET';
+    chamadas.push(`${metodo} ${id}${acao ? '/' + acao : ''}`);
+    const ok = (corpo) => ({ ok: true, status: 200, json: async () => corpo });
+    if (metodo === 'PUT') { vivo[id].active = putParaDeAtivo ? false : true; return ok({ id, active: vivo[id].active }); }
+    if (acao === 'deactivate') { if (falhaDeactivate) return { ok: false, status: 500, json: async () => ({}) }; vivo[id].active = false; return ok({ id, active: false }); }
+    return ok({ id, ...vivo[id] });
+  };
+  return { fetchImpl, chamadas, vivo };
+}
+const fluxo = (id, updatedAt, active) => ({ id, name: id, updatedAt, active, nodes: [], connections: {}, settings: { executionOrder: 'v1', binaryMode: 'x' } });
+const par = (f, atualizadoNaExport = f.updatedAt) => ({ original: { ...f, updatedAt: atualizadoNaExport }, novo: { ...f } });
+const OPC = { base: 'http://n8n/api/v1', chave: 'k' };
+
+test('aplicarNoN8n: recusa exportação SEM updatedAt (a de producao/ não tem), sem chamar o n8n', async () => {
+  const { aplicarNoN8n } = await import('../../lib-n8n-put.mjs');
+  const f = fluxo('a', '2026-12-01', true);
+  const { fetchImpl, chamadas } = n8nFalso([f]);
+  const semData = par(f); delete semData.original.updatedAt;
+  await assert.rejects(aplicarNoN8n([semData], { ...OPC, fetchImpl }), /não tem updatedAt/);
+  assert.deepEqual(chamadas, []);
+});
+
+test('aplicarNoN8n: lote validado antes do 1º PUT; fluxo editado depois da exportação aborta tudo', async () => {
+  const { aplicarNoN8n } = await import('../../lib-n8n-put.mjs');
+  const a = fluxo('a', '2026-12-01', true); const b = fluxo('b', '2026-12-02', true);
+  const { fetchImpl, chamadas } = n8nFalso([a, b]);
+  await assert.rejects(aplicarNoN8n([par(a), par(b, '2026-11-30')], { ...OPC, fetchImpl }), /editado no n8n/);
+  assert.ok(!chamadas.some((c) => c.startsWith('PUT')));
+  chamadas.length = 0;
+  assert.deepEqual(await aplicarNoN8n([par(a), par(b)], { ...OPC, fetchImpl }), ['a', 'b']);
+  assert.deepEqual(chamadas.slice(0, 2), ['GET a', 'GET b']); // todos os GET antes do 1º PUT
+  await assert.rejects(aplicarNoN8n([par(a)], { ...OPC, fetchImpl, chave: '' }), /exige N8N_API_URL/);
+});
+
+test('aplicarNoN8n: fluxo que estava PARADO volta a ficar parado; o ativo continua ativo', async () => {
+  const { aplicarNoN8n } = await import('../../lib-n8n-put.mjs');
+  const parado = fluxo('porto', '2026-12-01', false); const ativo = fluxo('canaa', '2026-12-01', true);
+  const n8n = n8nFalso([parado, ativo]);
+  await aplicarNoN8n([par(parado), par(ativo)], { ...OPC, fetchImpl: n8n.fetchImpl });
+  assert.equal(n8n.vivo.porto.active, false);
+  assert.equal(n8n.vivo.canaa.active, true);
+  assert.ok(n8n.chamadas.includes('POST porto/deactivate'));
+  assert.ok(!n8n.chamadas.includes('POST canaa/deactivate'));
+});
+
+test('aplicarNoN8n: não consegue parar de novo → erro alto com o nome do fluxo; ativo que ficou parado também', async () => {
+  const { aplicarNoN8n } = await import('../../lib-n8n-put.mjs');
+  const parado = fluxo('serra', '2026-12-01', false);
+  await assert.rejects(aplicarNoN8n([par(parado)], { ...OPC, fetchImpl: n8nFalso([parado], { falhaDeactivate: true }).fetchImpl }), /serra.*estava PARADO/);
+  const ativo = fluxo('salto', '2026-12-01', true);
+  await assert.rejects(aplicarNoN8n([par(ativo)], { ...OPC, fetchImpl: n8nFalso([ativo], { putParaDeAtivo: true }).fetchImpl }), /salto.*estava ATIVO e ficou parado/);
+});
+
+test('aplicarNoN8n: GET sem `active` → recusa (não dá para devolver ao estado de antes)', async () => {
+  const { aplicarNoN8n } = await import('../../lib-n8n-put.mjs');
+  const f = fluxo('a', '2026-12-01', true);
+  const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ id: 'a', updatedAt: '2026-12-01' }) });
+  await assert.rejects(aplicarNoN8n([par(f)], { ...OPC, fetchImpl }), /não trouxe `active`/);
+});
