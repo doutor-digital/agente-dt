@@ -16,7 +16,7 @@
  * O token vai no header Authorization, nunca na URL: mensagem de erro de HTTP costuma imprimir a URL.
  *
  * Uso (só arquivos locais; nada vai ao n8n sem --put, e quem aplica é o João):
- *   node reserva-ads.mjs --entrada <pasta com os JSON exportados> --saida <pasta> [--put]
+ *   node reserva-ads.mjs --entrada <pasta com os JSON exportados> --saida <pasta> [--put [--incluir-parados]]
  */
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -26,8 +26,9 @@ import { aplicarNoN8n } from '../../lib-n8n-put.mjs';
 /**
  * LISTA FECHADA: os 17 fluxos "DD · Rastreio CTWA · <unidade>" das unidades Hérnia que entram neste conserto
  * (README de rastreio-campanhas, "Ids dos fluxos"). Qualquer outro id é recusado: Caxias e Petrópolis (fora
- * do escopo, IA suspensa), Instituto Trauma, Magalhães Advocacia e qualquer fluxo novo. O n8n tem 19 fluxos
- * de rastreio (as 17 unidades + Trauma + Magalhães); estes 2 ficam de fora de propósito.
+ * do escopo, IA suspensa), Instituto Trauma, Magalhães Advocacia, Timbó (cancelou em 25/11) e qualquer fluxo novo.
+ * Conferido no n8n em 07/12: 21 fluxos "DD · Rastreio CTWA" ativos; os 4 de fora são Trauma, Magalhães, Petrópolis e
+ * Timbó. Caxias não tem fluxo de rastreio.
  */
 export const FLUXOS_PERMITIDOS = Object.freeze({
   '2bBAZljomcdn72n5': 'Araguaína', kyUteT0dasgmOWfd: 'Açailândia', '8CUvdGSlSOlBsCQv': 'Balsas', s0P0k4LgtE4ZowOn: 'Bebedouro',
@@ -40,42 +41,48 @@ export const NO_GRAPH = 'Resolver anuncio (Graph API)';
 export const NO_RESERVA = 'Resolver anuncio (token reserva)';
 const NO_NORMALIZAR = 'Normalizar atribuicao';
 
-/** O código do nó. `FIELDS` é trocado pelos mesmos campos do nó HTTP, para os dois nunca divergirem. */
+/** O código do nó. `__FIELDS__` é trocado (como literal JSON) pelos mesmos campos do nó HTTP, para os dois nunca divergirem. */
 export const CODIGO_RESERVA = `// Segunda chance do Graph: o token da unidade não enxerga anúncio de OUTRA conta (campanha da rede)
 // ou está com a sessão invalidada. Só mexe em item que voltou com erro; o resto passa direto.
 // Saída: 1 item por entrada, na mesma ordem (o próximo nó casa por índice).
-const cfg = $('Config').first().json.cfg;
-const contexto = $('Contexto do anuncio').all();
 const entradas = $input.all();
-const reservas = [...new Set([$env.META_ADS_TOKEN_REDE, $env.META_ADS_TOKEN].filter((t) => t && t !== cfg.tokenAds))];
-const campos = 'FIELDS';
-const jaVistos = new Map();
-const saida = [];
+try {
+  const cfg = $('Config').first().json.cfg;
+  const contexto = $('Contexto do anuncio').all();
+  const reservas = [...new Set([$env.META_ADS_TOKEN_REDE, $env.META_ADS_TOKEN].filter((t) => t && t !== cfg.tokenAds))];
+  const campos = __FIELDS__;
+  const jaVistos = new Map();
+  const saida = [];
 
-for (let i = 0; i < entradas.length; i++) {
-  const g = entradas[i].json || {};
-  const ctx = (contexto[i] && contexto[i].json) || {};
-  const url = ctx.urlGraph;
-  // Post/reel orgânico (sem anúncio) falha no Graph de propósito: não gasta chamada nem arrisca marcar como anúncio.
-  if (!g.error || !reservas.length || !url || !ctx.ehAnuncio) { saida.push(entradas[i]); continue; }
+  for (let i = 0; i < entradas.length; i++) {
+    const g = entradas[i].json || {};
+    const ctx = (contexto[i] && contexto[i].json) || {};
+    const url = ctx.urlGraph;
+    // Post/reel orgânico (sem anúncio) falha no Graph de propósito: não gasta chamada nem arrisca marcar como anúncio.
+    if (!g.error || !reservas.length || !url || !ctx.ehAnuncio) { saida.push(entradas[i]); continue; }
 
-  let achou = jaVistos.get(url);
-  if (achou === undefined) {
-    achou = null;
-    for (const token of reservas) {
-      try {
-        const r = await this.helpers.httpRequest({
-          method: 'GET', url, qs: { fields: campos }, headers: { Authorization: 'Bearer ' + token }, json: true, timeout: 15000,
-        });
-        if (r && r.id) { achou = r; break; }
-      } catch (e) { /* esse token também não enxerga: tenta o próximo, sem registrar o erro (pode ter a URL) */ }
+    let achou = jaVistos.get(url);
+    if (achou === undefined) {
+      achou = null;
+      for (const token of reservas) {
+        try {
+          const r = await this.helpers.httpRequest({
+            method: 'GET', url, qs: { fields: campos }, headers: { Authorization: 'Bearer ' + token }, json: true, timeout: 15000,
+          });
+          if (r && r.id) { achou = r; break; }
+        } catch (e) { /* esse token também não enxerga: tenta o próximo, sem registrar o erro (pode ter a URL) */ }
+      }
+      jaVistos.set(url, achou);
     }
-    jaVistos.set(url, achou);
+    saida.push(achou ? { json: achou } : entradas[i]);
   }
-  saida.push(achou ? { json: achou } : entradas[i]);
-}
 
-return saida;
+  return saida;
+} catch (e) {
+  // qualquer falha inesperada (Config, contexto, env): devolve o lote INTACTO, como se este nó não existisse.
+  // Sem isso o n8n trocaria o lote por um único item de erro e o Normalizar zeraria a campanha de todos.
+  return entradas;
+}
 `;
 
 function no(wf, nome) {
@@ -87,7 +94,7 @@ function no(wf, nome) {
 /** Devolve uma CÓPIA do fluxo com o nó de reserva ligado. Idempotente. */
 export function aplicarReservaAds(wf) {
   if (!Object.hasOwn(FLUXOS_PERMITIDOS, wf.id)) {
-    throw new Error(`fluxo ${wf.id} (${wf.name}) fora da lista fechada dos 17 — recuso (Caxias, Petrópolis, Trauma, Magalhães e fluxos novos não entram)`);
+    throw new Error(`fluxo ${wf.id} (${wf.name}) fora da lista fechada dos 17 — recuso (Petrópolis, Trauma, Magalhães, Timbó e fluxos novos não entram; Caxias não tem fluxo)`);
   }
   const novo = JSON.parse(JSON.stringify(wf));
 
@@ -96,7 +103,7 @@ export function aplicarReservaAds(wf) {
   const graph = no(novo, NO_GRAPH);
   const campos = (graph.parameters.queryParameters.parameters.find((p) => p.name === 'fields') || {}).value;
   if (!campos) throw new Error('nó do Graph sem o parâmetro fields');
-  const codigo = CODIGO_RESERVA.replace('FIELDS', () => campos);
+  const codigo = CODIGO_RESERVA.replace('__FIELDS__', () => JSON.stringify(campos));
 
   let reserva = novo.nodes.find((n) => n.name === NO_RESERVA);
   if (reserva) reserva.parameters.jsCode = codigo;
@@ -129,18 +136,23 @@ async function principal(argv) {
   const arg = (nome) => { const i = argv.indexOf(nome); return i >= 0 ? argv[i + 1] : null; };
   const entrada = arg('--entrada');
   const saida = arg('--saida');
-  if (!entrada || !saida) throw new Error('uso: node reserva-ads.mjs --entrada <pasta> --saida <pasta> [--put]');
-  mkdirSync(saida, { recursive: true });
-  // 1) gera e valida TODOS antes de qualquer PUT: um fluxo estranho aborta o lote inteiro
+  if (!entrada || !saida) throw new Error('uso: node reserva-ads.mjs --entrada <pasta> --saida <pasta> [--put [--incluir-parados]]');
+  if (resolve(entrada) === resolve(saida)) throw new Error('--entrada e --saida precisam ser pastas DIFERENTES (a entrada é o backup/rollback)');
+  // 1) gera e valida TODOS em memória; só depois escreve. Um fluxo estranho aborta sem deixar pasta parcial.
   const fluxos = [];
+  const vistos = new Set();
   for (const f of readdirSync(entrada).filter((x) => x.endsWith('.json'))) {
     const original = JSON.parse(readFileSync(resolve(entrada, f), 'utf8'));
-    const novo = aplicarReservaAds(original);
-    writeFileSync(resolve(saida, f), `${JSON.stringify(novo, null, 2)}\n`);
-    fluxos.push({ original, novo });
-    console.log(`gerado   ${f} (${original.name})`);
+    if (vistos.has(original.id)) throw new Error(`${f}: fluxo ${original.id} repetido na pasta de entrada`);
+    vistos.add(original.id);
+    fluxos.push({ arquivo: f, original, novo: aplicarReservaAds(original) });
   }
-  if (argv.includes('--put')) console.log(`APLICADO ${(await aplicarNoN8n(fluxos)).length} fluxos`);
+  mkdirSync(saida, { recursive: true });
+  for (const { arquivo, original, novo } of fluxos) {
+    writeFileSync(resolve(saida, arquivo), `${JSON.stringify(novo, null, 2)}\n`);
+    console.log(`gerado   ${arquivo} (${original.name})`);
+  }
+  if (argv.includes('--put')) console.log(`APLICADO ${(await aplicarNoN8n(fluxos, { incluirParados: argv.includes('--incluir-parados') })).length} fluxos`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -180,7 +180,10 @@ test('aplicarNoN8n: fluxo que estava PARADO volta a ficar parado; o ativo contin
   const { aplicarNoN8n } = await import('../../lib-n8n-put.mjs');
   const parado = fluxo('porto', '2026-12-01', false); const ativo = fluxo('canaa', '2026-12-01', true);
   const n8n = n8nFalso([parado, ativo]);
-  await aplicarNoN8n([par(parado), par(ativo)], { ...OPC, fetchImpl: n8n.fetchImpl });
+  // por padrão fluxo parado é RECUSADO antes de qualquer PUT (ativar/desativar mexe na inscrição do app na Meta)
+  await assert.rejects(aplicarNoN8n([par(parado), par(ativo)], { ...OPC, fetchImpl: n8n.fetchImpl }), /PARADO.*porto/);
+  assert.ok(!n8n.chamadas.some((c) => c.startsWith('PUT') || c.includes('deactivate')));
+  await aplicarNoN8n([par(parado), par(ativo)], { ...OPC, fetchImpl: n8n.fetchImpl, incluirParados: true });
   assert.equal(n8n.vivo.porto.active, false);
   assert.equal(n8n.vivo.canaa.active, true);
   assert.ok(n8n.chamadas.includes('POST porto/deactivate'));
@@ -190,9 +193,36 @@ test('aplicarNoN8n: fluxo que estava PARADO volta a ficar parado; o ativo contin
 test('aplicarNoN8n: não consegue parar de novo → erro alto com o nome do fluxo; ativo que ficou parado também', async () => {
   const { aplicarNoN8n } = await import('../../lib-n8n-put.mjs');
   const parado = fluxo('serra', '2026-12-01', false);
-  await assert.rejects(aplicarNoN8n([par(parado)], { ...OPC, fetchImpl: n8nFalso([parado], { falhaDeactivate: true }).fetchImpl }), /serra.*estava PARADO/);
+  await assert.rejects(aplicarNoN8n([par(parado)], { ...OPC, fetchImpl: n8nFalso([parado], { falhaDeactivate: true }).fetchImpl, incluirParados: true }), /serra.*estava PARADO/);
   const ativo = fluxo('salto', '2026-12-01', true);
   await assert.rejects(aplicarNoN8n([par(ativo)], { ...OPC, fetchImpl: n8nFalso([ativo], { putParaDeAtivo: true }).fetchImpl }), /salto.*estava ATIVO e ficou parado/);
+});
+
+test('aplicarNoN8n: PUT com erro HTTP diz em que pé o fluxo ficou (pode ter salvo e parado)', async () => {
+  const { aplicarNoN8n } = await import('../../lib-n8n-put.mjs');
+  const f = fluxo('bebedouro', '2026-12-01', true);
+  let salvou = false; // antes do PUT o fluxo está ativo; o PUT salva, falha na reativação e deixa o fluxo parado
+  const fetchImpl = async (url, o = {}) => {
+    if (o.method === 'PUT') { salvou = true; return { ok: false, status: 400, json: async () => ({}) }; }
+    return { ok: true, status: 200, json: async () => ({ id: 'bebedouro', updatedAt: '2026-12-01', active: !salvou }) };
+  };
+  await assert.rejects(aplicarNoN8n([par(f)], { ...OPC, fetchImpl }), /HTTP 400.*PODE ter sido salvo.*antes: active=true; agora: active=false/);
+});
+
+test('nó de reserva: qualquer exceção inesperada devolve o lote INTACTO (não vira um item de erro)', async () => {
+  const entradas = [{ json: { id: '9' } }, ERRO, { json: { id: '8' } }];
+  const quebrado = async () => rodar(codigoDe(corrigido, NO_RESERVA), { cfg: null, contexto: [], entradas, http: async () => ANUNCIO });
+  const saida = await quebrado();
+  assert.deepEqual(saida, entradas);
+  assert.equal(saida[1], ERRO);
+});
+
+test('campos do Graph com aspas ou barra no fluxo não quebram o código gerado (literal JSON)', () => {
+  const estranho = JSON.parse(JSON.stringify(fixture));
+  const p = estranho.nodes.find((n) => n.name === NO_GRAPH).parameters.queryParameters.parameters.find((x) => x.name === 'fields');
+  p.value = "id,name'\\x\nz";
+  const novo = aplicarReservaAds(estranho);
+  assert.doesNotThrow(() => new AsyncFunction('$', '$input', '$env', codigoDe(novo, NO_RESERVA)));
 });
 
 test('aplicarNoN8n: GET sem `active` → recusa (não dá para devolver ao estado de antes)', async () => {

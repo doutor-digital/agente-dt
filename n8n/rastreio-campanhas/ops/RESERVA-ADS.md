@@ -29,8 +29,10 @@ PATH=~/.nvm/versions/node/v22.23.5/bin:$PATH node --test n8n/rastreio-campanhas/
    Araguaína: `docker service update --env-add META_ADS_TOKEN_REDE="$TOKEN" n8n_n8n_editor` (e `_worker`, `_webhook`).
    Isso faz **rolling restart** dos 3 serviços: fora do horário de pico (webhook em voo pode ser reenviado pela Meta).
 4. `--put` (exige `N8N_API_URL` e `N8N_API_KEY`). Antes do 1º PUT: exige `updatedAt` na exportação, confere que o fluxo não foi editado no n8n
-   depois dela e anota o `active` de cada um. Depois de cada PUT: o fluxo que estava **parado** é parado de novo (`/deactivate`, conferido) e o que
-   estava ativo continua ativo; qualquer divergência vira erro, nunca silêncio.
+   depois dela e anota o `active` de cada um. Fluxo **parado** é recusado por padrão (o PUT reativa o fluxo e, com o nó nativo de WhatsApp, registra/apaga a
+   inscrição de webhook do app na Meta, README do rastreio §10.3/10.4): aplique esses à mão, ou use `--put --incluir-parados` depois de conferir `GET /<app>/subscriptions`;
+   então o fluxo é parado de novo (`/deactivate`, conferido). O que estava ativo e ficou parado, e PUT com erro HTTP, viram erro com o estado do fluxo, nunca silêncio.
+   Hoje (07/12) os 21 fluxos estão ativos, então o caminho normal não envolve parados.
 
 ## Provar depois (código mesclado não é código provado)
 
