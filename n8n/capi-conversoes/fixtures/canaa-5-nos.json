@@ -44,6 +44,29 @@
      "name": "Postgres - Rastreio CTWA"
     }
    }
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "-- Reserva ANTES de chamar a Meta: o event_id é UNIQUE, então dois webhooks\n-- para o mesmo lead não viram duas conversões. Conversão duplicada infla o\n-- ROAS e envenena a otimização da campanha.\n--\n-- O DO UPDATE devolve a linha de novo quando a tentativa anterior FALHOU, ou\n-- quando ficou pendurada em 'reservado' há mais de uma hora (execução morreu\n-- no meio). 'enviado' nunca é devolvido: o que saiu, saiu uma vez só.\n-- reservado_em NÃO é atualizado de propósito — é o marco da primeira tentativa.\nINSERT INTO capi_envios\n  (event_id, event_name, unidade, pixel_id, ctwa_clid, telefone, kommo_lead_id, wamid, valor, status)\nVALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'reservado')\nON CONFLICT (event_id) DO UPDATE\n   SET status = 'reservado'\n WHERE capi_envios.status = 'falhou'\n    OR capi_envios.status = 'simulado'   -- ensaio seco NAO queima o envio\n    OR (capi_envios.status = 'reservado'\n        AND capi_envios.reservado_em < now() - interval '1 hour')\nRETURNING event_id;",
+    "options": {
+     "queryReplacement": "={{ [ $json.event_id, $json.event_name, $json.unidade, $json.destino, $json.ctwa_clid, $json.telefone || null, $json.kommo_lead_id || null, $json.wamid || null, $json.valor || null ] }}"
+    }
+   },
+   "name": "Reservar envio",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.5,
+   "position": [
+    1000,
+    -100
+   ],
+   "id": "c0000000-0000-4000-8000-000000000013",
+   "credentials": {
+    "postgres": {
+     "id": "y6Q1JmvPL4BodI9u",
+     "name": "Postgres - Rastreio CTWA"
+    }
+   }
   }
  ],
  "connections": {},

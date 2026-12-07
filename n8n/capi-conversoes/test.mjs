@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,7 @@ import { CODIGO_V2, CODIGO_V3, DESCARTE_V2, DESCARTE_V3, REPL_V2, REPL_V3, MAPA,
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const requerer = createRequire(import.meta.url);
-const fixture = JSON.parse(readFileSync(resolve(aqui, 'fixtures/canaa-4-nos.json'), 'utf8'));
+const fixture = JSON.parse(readFileSync(resolve(aqui, 'fixtures/canaa-5-nos.json'), 'utf8'));
 const corrigido = corrigirFluxo(fixture, 'canaa');
 const U = MAPA.canaa; // Canaã: COMERCIAL 13795955 · TRATAMENTO 14304439 (EM TRATAMENTO 110469619; ALTA = 142, que NÃO emite)
 
@@ -140,7 +140,7 @@ test('corrigirFluxo: idempotente (rodar duas vezes dá o mesmo fluxo)', () => {
   assert.deepEqual(corrigirFluxo(corrigido, 'canaa'), corrigido);
 });
 
-test('corrigirFluxo: só toca nos 4 nós e não altera o original', () => {
+test('corrigirFluxo: só toca nos 4 nós (o Reservar envio é só conferido) e não altera o original', () => {
   const antes = JSON.stringify(fixture);
   const novo = corrigirFluxo(fixture, 'canaa');
   assert.equal(JSON.stringify(fixture), antes);
@@ -170,6 +170,10 @@ test('corrigirFluxo: recusa fluxo cujo COMERCIAL não bate com o mapa, ou nó me
   const descarte = clone(fixture);
   descarte.nodes.find((n) => n.name === 'Registrar descarte').parameters.query += '\n-- meu ajuste';
   assert.throws(() => corrigirFluxo(descarte, 'canaa'), /Registrar descarte.*não sobrescrevo/);
+  // Reservar envio editado (por exemplo devolvendo `descartado`): o descarte que reserva deixaria de valer, então recusa
+  const reservar = clone(fixture);
+  reservar.nodes.find((n) => n.name === 'Reservar envio').parameters.query = reservar.nodes.find((n) => n.name === 'Reservar envio').parameters.query.replace("capi_envios.status = 'falhou'", "capi_envios.status <> 'enviado'");
+  assert.throws(() => corrigirFluxo(reservar, 'canaa'), /Reservar envio.*não aplico/);
   assert.throws(() => corrigirFluxo(fixture, 'inexistente'), /sem mapa/);
 });
 
@@ -297,4 +301,23 @@ test('CLI: --reverter com --max-idade-dias é recusado (não ignora calado); --m
   assert.throws(() => cli('--entrada', entrada, '--saida', resolve(raiz, 's2'), '--max-idade-dias'), (e) => /precisa de um número/.test(String(e.stderr)));
   assert.throws(() => cli('--entrada', entrada, '--saida', resolve(raiz, 's3'), '--max-idade-dias', '999'), (e) => /inválido/.test(String(e.stderr)));
   cli('--entrada', entrada, '--saida', resolve(raiz, 's4'), '--max-idade-dias', '30'); // o caminho normal continua funcionando
+});
+
+test('CLI: --excluir segura a unidade; flag desconhecida ou --flag=valor é recusada (nada ignorado calado)', () => {
+  const raiz = mkdtempSync(resolve(tmpdir(), 'capi-exc-'));
+  const entrada = resolve(raiz, 'exp'); mkdirSync(entrada);
+  const outra = JSON.parse(JSON.stringify(fixture)); // outra unidade: troca o `unidade` e o funil COMERCIAL pelos do Bebedouro
+  const c = outra.nodes.find((n) => n.name === 'Config');
+  c.parameters.jsCode = c.parameters.jsCode.replace("unidade: 'canaa'", "unidade: 'bebedouro'").replace("pipelineId: '13795955'", `pipelineId: '${MAPA.bebedouro.pipelineComercial}'`);
+  writeFileSync(resolve(entrada, 'canaa.json'), JSON.stringify({ ...fixture, id: 'a' }));
+  writeFileSync(resolve(entrada, 'bebedouro.json'), JSON.stringify({ ...outra, id: 'b' }));
+  const cli = (...args) => execFileSync(process.execPath, [resolve(aqui, 'aplicar.mjs'), ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const saida = resolve(raiz, 's1');
+  cli('--entrada', entrada, '--saida', saida, '--excluir', 'bebedouro');
+  assert.deepEqual(readdirSync(saida), ['canaa.json']);
+  assert.throws(() => cli('--entrada', entrada, '--saida', resolve(raiz, 's2'), '--excluir', 'caxias'), (e) => /fora do mapa/.test(String(e.stderr)));
+  assert.throws(() => cli('--entrada', entrada, '--saida', resolve(raiz, 's3'), '--excluir'), (e) => /precisa de uma unidade/.test(String(e.stderr)));
+  for (const ruim of ['--revert', '--max-idade-dias=30', '--excluir=bebedouro']) {
+    assert.throws(() => cli('--entrada', entrada, '--saida', resolve(raiz, 'x' + ruim.length), ruim), (e) => /argumento desconhecido/.test(String(e.stderr)));
+  }
 });

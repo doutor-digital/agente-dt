@@ -27,12 +27,15 @@ cadeia do GANHO e é descartado como `unidade_fora_do_mapa`: 432 descartes de Pu
 venda descartada em 24/11, clique em 30/11 12:35, Purchase em 30/11 12:41), e **nenhum** caso de recuperação legítima (clique antes da venda e vínculo atrasado). O "Reservar envio" só
 devolve a linha de quem está `falhou`, `simulado` ou `reservado` há mais de 1 h, então `descartado` trava para sempre. Só Purchase é reservado: Lead/AddToCart/etc. com o clique novo continuam legítimos.
 O SQL foi executado contra um Postgres local descartável com as mesmas tabelas (descarte + reserva, repetição sem duplicar, outro evento só descarta, `Reservar envio` não devolve `descartado`).
-O backend não muda: o painel de métricas (`meta-eventos.ts`) ignora status desconhecido na contagem, e `metaEventosDoLead` lista a linha com status `descartado` em `eventos` (a venda também continua em `naoSairam`, com o motivo `sem_ctwa_clid`). A estrutura esperada das tabelas e a execução do SQL estão em `teste-descarte.sh`.
+O backend não muda: o painel de métricas (`meta-eventos.ts`) ignora status desconhecido na contagem, e `metaEventosDoLead` lista a linha com status `descartado` em `eventos` (a venda também continua em `naoSairam`, com o motivo `sem_ctwa_clid`). `capi_envios` (banco `n8n_rastreio`) só tem PK e `UNIQUE (event_id)`, sem CHECK nem trigger (lido em 07/12), então o status novo é aceito; a estrutura esperada e a execução do SQL estão em `teste-descarte.sh`. O patch **recusa** fluxo cujo "Reservar envio" não seja idêntico ao de `reservar-envio.v2.sql` (o descarte que reserva depende dele).
 
 ## Testar
 
 ```bash
 PATH=~/.nvm/versions/node/v22.23.5/bin:$PATH node --test n8n/capi-conversoes/test.mjs
+# SQL do descarte e do Reservar envio num Postgres DESCARTÁVEL (nunca o de produção; roda em BEGIN...ROLLBACK):
+docker run -d --name pgtest -e POSTGRES_PASSWORD=x -p 127.0.0.1:54329:5432 postgres:16-alpine
+PGPASSWORD=x n8n/capi-conversoes/teste-descarte.sh "-h 127.0.0.1 -p 54329 -U postgres"
 ```
 
 ## Antes de aplicar: o que dispararia de uma vez (só leitura, 07/12)
@@ -46,6 +49,7 @@ Parauapebas (30436107) e Cerquilho (8206880) batem **por nome** com tratamento c
 
 ## Aplicar (só o João)
 
+0. **Bebedouro fica de fora até a clínica confirmar** os 3 cartões acima: use `--excluir bebedouro` nos comandos dos passos 2 e 3 (ou tire `bTg2pTeRjmWfXjVa` da pasta). Os outros 16 não dependem disso.
 1. Exportar **somente os 17 fluxos CAPI** (ids abaixo) com `GET $N8N_API_URL/workflows/<id>` para `~/capi-exp/` (pasta só do CAPI; o rastreio usa outra). O arquivo precisa ter `updatedAt`. Essa pasta é o backup e o rollback.
 2. Gerar, sem enviar nada: `node n8n/capi-conversoes/aplicar.mjs --entrada ~/capi-exp --saida ~/capi-novo`. Recusa qualquer fluxo fora dos 17 e qualquer nó que não seja idêntico ao esperado. É idempotente.
 3. Aplicar: o mesmo comando com `--put` (exige `N8N_API_URL` e `N8N_API_KEY` e usa `n8n/lib-n8n-put.mjs`, do PR do rastreio: **mescle aquele antes**). Ele exige `updatedAt`, confere que ninguém editou o fluxo

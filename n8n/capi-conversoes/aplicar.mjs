@@ -15,6 +15,7 @@
  *   node aplicar.mjs --entrada <pasta com os JSON exportados> --saida <pasta>            # gera os corrigidos
  *   node aplicar.mjs --reverter --entrada <pasta> --saida <pasta>                         # gera o rollback
  *   ... --max-idade-dias 30                                                                # muda a trava de idade (padrão 21; sem a flag mantém o que está no Config)
+ *   ... --excluir bebedouro                                                                # segura uma unidade (repetível): nem gera nem aplica
  *   ... --put                                                                              # e faz PUT no n8n
  * `--put` exige N8N_API_URL e N8N_API_KEY no ambiente e usa `../lib-n8n-put.mjs` (updatedAt obrigatório,
  * devolve o fluxo ao estado `active` de antes). Quem aplica em produção é o João.
@@ -31,6 +32,9 @@ export const CODIGO_V2 = ler('classificar-etapa.v2.js');
 export const MAPA = JSON.parse(ler('tratamento-por-unidade.json'));
 export const DESCARTE_V2 = ler('registrar-descarte.v2.sql');
 export const DESCARTE_V3 = ler('registrar-descarte.v3.sql');
+/** O "Reservar envio" que o descarte v3 pressupõe (idêntico nos 17 fluxos vivos em 07/12): não devolve linha `descartado`. Se alguém o editou, o patch recusa. */
+export const RESERVAR_V2 = ler('reservar-envio.v2.sql');
+export const REPL_RESERVAR = "={{ [ $json.event_id, $json.event_name, $json.unidade, $json.destino, $json.ctwa_clid, $json.telefone || null, $json.kommo_lead_id || null, $json.wamid || null, $json.valor || null ] }}";
 // o nó passa a levar o id do evento e a unidade como $7 e $8
 export const REPL_V2 = "={{ [ $json.motivo, $json.event_name || null, $json.kommo_lead_id || null, $json.telefone || null, String($json.pipeline_id || ''), JSON.stringify({ event_id: $json.event_id, wamid: $json.wamid }) ] }}";
 export const REPL_V3 = "={{ [ $json.motivo, $json.event_name || null, $json.kommo_lead_id || null, $json.telefone || null, String($json.pipeline_id || ''), JSON.stringify({ event_id: $json.event_id, wamid: $json.wamid }), $json.event_id || null, $('Config').first().json.cfg.unidade ] }}";
@@ -110,6 +114,12 @@ export function corrigirFluxo(wf, unidade, { maxIdadeDias = null } = {}) {
     montar.parameters.jsCode = montar.parameters.jsCode.replace(GATE_V2, GATE_V3);
   }
 
+  // o descarte que reserva só funciona se o "Reservar envio" for o conhecido (não reaproveita `descartado`)
+  const reservar = no(novo, 'Reservar envio');
+  if (reservar.parameters.query !== RESERVAR_V2 || (reservar.parameters.options || {}).queryReplacement !== REPL_RESERVAR) {
+    throw new Error(`[${unidade}] "Reservar envio" não é idêntico ao conhecido (reservar-envio.v2.sql): o descarte que reserva depende dele, não aplico`);
+  }
+
   const descarte = no(novo, 'Registrar descarte');
   const opcoes = descarte.parameters.options || {};
   const ehV2 = descarte.parameters.query === DESCARTE_V2 && opcoes.queryReplacement === REPL_V2;
@@ -162,13 +172,16 @@ export function unidadeDoFluxo(wf) {
 /** Gera e valida TODOS os fluxos em memória (um fluxo estranho aborta sem escrever nada). */
 export function prepararLote(arquivos, reverter = false, opcoes = {}) {
   const vistos = new Set();
+  const excluir = new Set(opcoes.excluir || []);
+  for (const e of excluir) if (!MAPA[e]) throw new Error(`--excluir ${e}: unidade fora do mapa dos 17`);
   return arquivos.map(({ arquivo, original }) => {
     if (vistos.has(original.id)) throw new Error(`${arquivo}: fluxo ${original.id} repetido na pasta de entrada`);
     vistos.add(original.id);
     const unidade = unidadeDoFluxo(original);
     if (!unidade || !MAPA[unidade]) throw new Error(`${arquivo}: unidade ${unidade ?? '?'} fora do mapa dos 17 (Caxias, Petrópolis e demais não entram). Exporte só os 17 fluxos CAPI.`);
+    if (excluir.has(unidade)) return null; // unidade segurada de propósito: nem gera nem aplica
     return { arquivo, unidade, original, novo: reverter ? reverterFluxo(original, unidade) : corrigirFluxo(original, unidade, opcoes) };
-  });
+  }).filter(Boolean);
 }
 
 /** `--put`: usa a lib do PR do rastreio (injetável para teste). */
@@ -183,18 +196,26 @@ export async function aplicarLote(fluxos, { lib, incluirParados = false } = {}) 
   return l.aplicarNoN8n(mudou.map(({ original, novo }) => ({ original, novo })), { incluirParados });
 }
 
+const FLAGS = new Set(['--entrada', '--saida', '--reverter', '--max-idade-dias', '--excluir', '--put', '--incluir-parados']);
+
 async function principal(argv) {
+  // flag desconhecida ou na forma --flag=valor vira erro: nada é ignorado calado (um --revert digitado errado geraria a correção, não o rollback)
+  for (const a of argv.filter((x) => x.startsWith('--'))) if (!FLAGS.has(a)) throw new Error(`argumento desconhecido: ${a} (use --flag valor, sem "=")`);
   const arg = (nome) => { const i = argv.indexOf(nome); return i >= 0 ? argv[i + 1] : null; };
+  const excluir = argv.flatMap((a, i) => (a === '--excluir' ? [argv[i + 1]] : []));
+  if (excluir.some((e) => !e || e.startsWith('--'))) throw new Error('--excluir precisa de uma unidade (ex.: --excluir bebedouro)');
   const entrada = arg('--entrada');
   const saida = arg('--saida');
   const reverter = argv.includes('--reverter');
-  if (!entrada || !saida) throw new Error('uso: node aplicar.mjs [--reverter] --entrada <pasta> --saida <pasta> [--max-idade-dias N] [--put [--incluir-parados]]');
+  if (!entrada || !saida) throw new Error('uso: node aplicar.mjs [--reverter] --entrada <pasta> --saida <pasta> [--max-idade-dias N] [--excluir <unidade>]... [--put [--incluir-parados]]');
   if (resolve(entrada) === resolve(saida)) throw new Error('--entrada e --saida precisam ser pastas DIFERENTES (a entrada é o backup/rollback)');
   const arquivos = readdirSync(entrada).filter((x) => x.endsWith('.json')).map((f) => ({ arquivo: f, original: JSON.parse(readFileSync(resolve(entrada, f), 'utf8')) }));
   const idadeArg = arg('--max-idade-dias');
   if (reverter && argv.includes('--max-idade-dias')) throw new Error('--max-idade-dias não faz sentido com --reverter (o rollback remove o bloco com qualquer valor)');
   if (argv.includes('--max-idade-dias') && (idadeArg == null || idadeArg.startsWith('--'))) throw new Error('--max-idade-dias precisa de um número (1 a 90)');
-  const fluxos = prepararLote(arquivos, reverter, !argv.includes('--max-idade-dias') ? {} : { maxIdadeDias: Number(idadeArg) });
+  const fluxos = prepararLote(arquivos, reverter, { excluir, ...(!argv.includes('--max-idade-dias') ? {} : { maxIdadeDias: Number(idadeArg) }) });
+  if (!fluxos.length) throw new Error('nenhum fluxo na entrada depois de --excluir');
+  if (excluir.length) console.log(`segurado (--excluir): ${excluir.join(', ')}`);
   mkdirSync(saida, { recursive: true });
   for (const { arquivo, unidade, novo } of fluxos) {
     writeFileSync(resolve(saida, arquivo), `${JSON.stringify(novo, null, 2)}\n`);
