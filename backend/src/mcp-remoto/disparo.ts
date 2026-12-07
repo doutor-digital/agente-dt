@@ -24,6 +24,7 @@ import { OFERTA_MAX, rotuloDaExclusao, textoFinal, valoresDasVariaveis } from '.
 import type { DadosDoPainel } from '../lib/disparo/painel.js';
 import type { CampanhaNaLista } from '../lib/disparo/campanha.js';
 import { camposDaCampanha, slugDaCampanha, type CampanhaEntrada } from '../lib/disparo/campanha-schema.js';
+import { textoDosDias } from '../lib/disparo/freios.js';
 
 /** Quantas montagens podem estar em andamento ao mesmo tempo: cada uma lê o Kommo e a franquia da unidade, pessoa por pessoa. */
 export const MONTAGENS_SIMULTANEAS = 2;
@@ -126,7 +127,7 @@ export function resumoDaOnda(d: DadosDoPainel, base: string | null) {
     textoComoChega: exemplos,
     conferidoNaMeta: d.conferenciaMeta ? (d.conferenciaMeta.ok ? 'sim: modelo aprovado, texto e cabeçalho batem' : `NÃO: ${d.conferenciaMeta.motivo}`) : 'só é conferida enquanto a onda espera aprovação ou retomada',
     ofertaQueASofiaVaiSaber: d.oferta ?? null,
-    freios: { janela: `${d.freios.janelaInicio}h às ${d.freios.janelaFim}h${d.freios.soDiasUteis ? ', dias úteis' : ''}`, tetoPorHora: d.freios.tetoPorHora, tetoPor24h: d.freios.tetoPorDia, paraSeMaisDeSair: d.freios.maxSair },
+    freios: { janela: `${d.freios.janelaInicio}h às ${d.freios.janelaFim}h${d.freios.diasDaSemana ? textoDosDias(d.freios) : d.freios.soDiasUteis ? ', dias úteis' : ''}`, tetoPorHora: d.freios.tetoPorHora, tetoPor24h: d.freios.tetoPorDia, paraSeMaisDeSair: d.freios.maxSair },
     contagemPorEstado: d.contagem,
     // Só o primeiro nome: o que cada um escreveu é texto livre de paciente e fica no painel do João, não vai para o chat.
     ...(d.saidas && d.saidas.length ? { pediramSair: { quantos: d.saidas.length, primeirosNomes: d.saidas.map((s) => s.nome), oQueEscreveram: 'só no painel do João' } } : {}),

@@ -39,8 +39,10 @@ const FRASES_DE_EMPRESA: readonly RegExp[] = [
   /\bnosso horario de (?:atendimento|funcionamento)\b/,
   /\bnossos horarios de (?:atendimento|funcionamento)\b/,
   /\bpara agilizar (?:o |seu |o seu )?atendimento\b/, // «Para agilizar seu atendimento, digite: CPF do assinante»
-  /\bmensagem automatica\b/,
-  /\bestamos (?:fechados?|fechandos?)(?: no momento)?\b/,
+  // só a forma que a EMPRESA escreve: «Isso é uma mensagem automática?» é pergunta de gente e não casa
+  /\besta e uma mensagem automatica\b/,
+  /\bmensagem automatica\b.*\bnao (?:responda|precisa responder)\b/,
+  /\bestamos fechados\b/,
   // a própria pessoa avisa que o número não é do assunto («Foi engano mesmo, perdão pelo incômodo»)
   // «não foi engano» / «não é número errado» dizem o contrário: o `(?<!…)` impede
   /(?<!\bnao (?:e |foi |esta )?)\b(?:foi engano|numero errado)\b/,

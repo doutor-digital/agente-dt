@@ -27,7 +27,7 @@ test('mensagem automática de empresa → automatica (as vistas nas ondas 1, 2 e
 });
 
 test('outros jeitos de a empresa se anunciar', () => {
-  for (const t of ['Esta é uma mensagem automática. Retornaremos em breve.', 'Estamos fechados no momento, voltamos amanhã', 'Digite 1 para falar com o financeiro', 'Em breve um atendente vai falar com você', 'Foi engano mesmo, perdão pelo incômodo', 'Número errado', 'Você errou o número']) {
+  for (const t of ['Esta é uma mensagem automática. Retornaremos em breve.', 'Mensagem automática, não responda', 'Estamos fechados no momento, voltamos amanhã', 'Digite 1 para falar com o financeiro', 'Em breve um atendente vai falar com você', 'Foi engano mesmo, perdão pelo incômodo', 'Número errado', 'Você errou o número']) {
     assert.equal(lerRespostaDeDisparo(t), 'automatica', t);
   }
 });
@@ -59,6 +59,10 @@ test('gente de verdade NUNCA é lida como automática nem como botão', () => {
     'Seja bem-vindo? Quem é você?', // «seja bem-vindo» sem «a/ao» no fim não é saudação de empresa
     'Meu horário de atendimento no INSS é amanhã',
     'Obrigado pelo contato, vou pensar',
+    'Isso é mensagem automática?',
+    'Esta mensagem é automática?',
+    'Vocês estão fechando a unidade?',
+    'Estamos fechando o contrato hoje, tudo certo',
     'Não foi engano, eu pedi essa informação',
     'Não é número errado, sou eu mesmo',
   ];
