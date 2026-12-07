@@ -103,16 +103,26 @@ test('SEM a chave o menu.js sai BYTE A BYTE igual ao que sai sem o módulo; COM 
   assert.ok(com.includes(seloSofiaJs().slice(0, 80)), 'o selo da Sofia segue no arquivo');
 });
 
+// separa seletores por vírgula SÓ fora de parênteses (`:is(a,b)` e `:has(a,b)` têm vírgula por dentro)
+const separarSeletores = (s: string): string[] => {
+  const r: string[] = []; let d = 0, ini = 0;
+  for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '(') d++; else if (c === ')') d--; else if (c === ',' && d === 0) { r.push(s.slice(ini, i)); ini = i + 1; } }
+  r.push(s.slice(ini)); return r;
+};
+
 test('o CSS: toda regra é escopada em html[data-dd-wa] (sem o atributo nada muda), sem imagem/URL/fonte externa, sem marca de terceiros', () => {
   const linhas = CSS_MODO_WHATSAPP.split('\n').filter(Boolean);
   assert.ok(linhas.length > 20);
   for (const l of linhas) {
-    if (l.startsWith('@media') || l === '}') continue;
-    const seletores = l.slice(0, l.indexOf('{')).split(',');
+    if (l.startsWith('@media') || l.startsWith('@container') || l === '}') continue;
+    const seletores = separarSeletores(l.slice(0, l.indexOf('{')));
     for (const s of seletores) assert.ok(s.trim().startsWith('html[data-dd-wa]'), `regra fora do escopo: ${s}`);
   }
-  assert.ok(!/url\(|@import|@font-face|https?:\/\//i.test(CSS_MODO_WHATSAPP), 'nada externo');
-  assert.ok(!/whatsapp|clinicpro|#25D366|#128C7E|#075E54/i.test(CSS_MODO_WHATSAPP.replace(/data-dd-wa/g, '')), 'sem o nome nem as cores da marca; só a paleta medida (tokens.json)');
+  // o único `url(` é o ícone «list-checks» do botão Tarefas, EMBUTIDO (data:image/svg+xml): sem endereço, sem rede. O `xmlns` do SVG é um nome, não uma requisição
+  const semIcone = CSS_MODO_WHATSAPP.replace(/url\("data:image\/svg\+xml;utf8,[^")]*"\)/g, '');
+  assert.ok(!/url\(|@import|@font-face|https?:\/\//i.test(semIcone), 'nada externo');
+  // o texto «Abra esta conversa no WhatsApp Business para ler.» é o nome do aplicativo da clínica, dito ao usuário (não é marca do modo)
+  assert.ok(!/whatsapp|clinicpro|#25D366|#128C7E|#075E54/i.test(CSS_MODO_WHATSAPP.replace(/data-dd-wa/g, '').replace('Abra esta conversa no WhatsApp Business para ler.', '')), 'sem o nome nem as cores da marca; só a paleta medida (tokens.json)');
   assert.ok(!/@font-face|font-display/i.test(CSS_MODO_WHATSAPP), 'a fonte deles não é baixada nem servida: só a pilha em texto');
   assert.ok(CSS_MODO_WHATSAPP.includes('--dd-wa-fonte:"Helvetica Neue",Helvetica,Arial,sans-serif'), 'a pilha de fontes de sistema');
   assert.ok(!/roboto/i.test(CSS_MODO_WHATSAPP), 'decisão do João: sem Roboto na pilha');
@@ -131,7 +141,7 @@ test('o CSS: toda regra é escopada em html[data-dd-wa] (sem o atributo nada mud
 
 // ── o JavaScript, executado num navegador de mentira ────────────────────────────────────────────────────────────────────────────
 type Despacho = { acao: string; dados: unknown };
-type Msg = { id: number; created_at: number; message_type: number };
+type Msg = { id: number; created_at: number; message_type: number; private?: boolean; content?: string; sender?: { type: string } };
 class No {
   attrs = new Map<string, string>();
   filhos: No[] = [];
@@ -155,13 +165,18 @@ class No {
   removeAttribute(k: string) { this.attrs.delete(k); }
   appendChild(e: No) { this.filhos.push(e); e.parentNode = this; return e; }
   get firstChild() { return this.filhos[0] ?? null; }
+  get lastChild() { return this.filhos[this.filhos.length - 1] ?? null; }
+  get childNodes() { return this.filhos; }
+  removeChild(e: No) { const k = this.filhos.indexOf(e); if (k >= 0) this.filhos.splice(k, 1); e.parentNode = null; return e; }
+  getClientRects() { return [1]; }
+  closest(sel: string): No | null { return (this.props['closest:' + sel] as No | undefined) ?? null; }
   addEventListener(t: string, f: (e?: unknown) => void) { (this.escutas[t] ??= []).push(f); }
   click() { this.clicks++; (this.escutas.click ?? []).forEach((f) => f()); }
   querySelector(sel: string): No | null { return (this.props[sel] as No | undefined) ?? null; }
 }
 function navegador(opts: {
   path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
-  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string;
+  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; area?: boolean; aba?: boolean; atributos?: Record<string, unknown>; fetch?: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<unknown>; cookie?: string; timers?: boolean; larguraConversa?: number; aviso?: { modo: string; tit?: string; sub?: string; feedback?: boolean }; cabecalho?: boolean; caixa?: { texto?: string; privada?: boolean; semEditor?: boolean }; todas?: unknown[]; spans?: Array<{ texto: string; cartao: string }>; nomeContato?: string; waiting_since?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string;
 }) {
   const attrs = new Map<string, string>();
   const estilos: Array<{ textContent: string; attrs: Map<string, string> }> = [];
@@ -172,13 +187,14 @@ function navegador(opts: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const estado: { ui: Record<string, any> } = { ui: opts.semUi ? {} : { is_contact_sidebar_open: opts.abertaNoChatwoot ?? false, ...(opts.layout ? { conversation_display_type: opts.layout } : {}), ...(opts.uiExtra ?? {}) } };
   const usuario: { id?: number } = opts.semUsuario ? {} : { id: 1 };
-  const chat = { id: 3, messages: opts.mensagens ?? [] };
+  const chat: { id: number; messages: Msg[]; custom_attributes?: Record<string, unknown>; meta?: { sender: { name: string } }; waiting_since?: number; status?: string } = { id: 3, messages: opts.mensagens ?? [], ...(opts.atributos ? { custom_attributes: opts.atributos } : {}), ...(opts.nomeContato ? { meta: { sender: { name: opts.nomeContato } } } : {}), ...(opts.waiting_since ? { waiting_since: opts.waiting_since } : {}) };
   const store = {
     getters: {
       get getUISettings() { return estado.ui; },
       get getCurrentUser() { return usuario; },
       get getCurrentRole() { return opts.papel ?? 'administrator'; },
       getSelectedChat: opts.mensagens ? chat : null,
+      get getAllConversations() { return opts.todas ?? []; },
     },
     dispatch: (acao: string, dados: { uiSettings: Record<string, unknown> }) => {
       despachos.push({ acao, dados });
@@ -186,7 +202,9 @@ function navegador(opts: {
     },
   };
   const location = { pathname: opts.path, search: opts.search ?? '' };
+  const vars = new Map<string, string>(); // as variáveis CSS que o JS grava no <html> (--dd-wa-ferr-*)
   const html = {
+    style: { setProperty: (k: string, v: string) => void vars.set(k, v), getPropertyValue: (k: string) => vars.get(k) ?? '', removeProperty: (k: string) => void vars.delete(k) },
     setAttribute: (k: string, v: string) => void attrs.set(k, v),
     getAttribute: (k: string) => attrs.get(k) ?? null,
     hasAttribute: (k: string) => attrs.has(k),
@@ -201,6 +219,25 @@ function navegador(opts: {
   const painel = opts.painel ? Object.assign(new No('ul'), { ...opts.painel, getBoundingClientRect: () => ({ right: 900, bottom: 560 }), scrollTo: (o: { top: number }) => { painelScrollTo.push(o.top); } }) : null;
   const painelScrollTo: number[] = [];
   const body = new No('body');
+  // a área das mensagens (1440 px de janela): canto de cima em (97, 1040)
+  const abaNo = opts.aba ? Object.assign(new No('a'), { getBoundingClientRect: () => ({ left: 1100, top: 100, right: 1200, bottom: 134, width: 100, height: 34 }) }) : null; // o link «Tarefas»
+  const varsWrap = new Map<string, string>(); // variáveis CSS que o JS grava na coluna da conversa (--dd-wa-cab-reserva)
+  const wrapNo = opts.larguraConversa ? Object.assign(new No('div'), { getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, width: opts.larguraConversa, height: 800 }), style: { setProperty: (k: string, v: string) => void varsWrap.set(k, v), getPropertyValue: (k: string) => varsWrap.get(k) ?? '', removeProperty: (k: string) => void varsWrap.delete(k) } as unknown as Record<string, string> }) : null;
+  const resolverNo = opts.larguraConversa ? Object.assign(new No('div'), { getBoundingClientRect: () => ({ left: 1199, top: 16, right: 1350, bottom: 48, width: 151, height: 32 }) }) : null;
+  const timers: Array<{ fn: () => void; ms: number; ativo: boolean }> = [];
+  // a faixa da Sofia (chatwoot-botao-pausar) como o JS dela a monta: data-dd-pausar=modo, com título e frase de ajuda
+  const avisoNo = opts.aviso ? (() => {
+    const b = new No('div'); b.setAttribute('data-dd-pausar', opts.aviso!.modo);
+    b.props['.dd-tit'] = Object.assign(new No('span'), { textContent: opts.aviso!.tit ?? '' });
+    if (opts.aviso!.sub) b.props['.dd-sub'] = Object.assign(new No('span'), { textContent: opts.aviso!.sub });
+    if (opts.aviso!.feedback) b.props['.dd-sub.dd-ok,.dd-sub.dd-erro,.dd-sub.dd-fixa'] = new No('span');
+    return b;
+  })() : null;
+  const linhaNo = opts.cabecalho ? new No('div') : null; // a linha «#47 • WhatsApp oficial…» do cabeçalho
+  const editorNo = opts.caixa && !opts.caixa.semEditor ? Object.assign(new No('div'), { innerText: opts.caixa.texto ?? '' }) : null;
+  const execucoes: Array<{ cmd: string; texto: string }> = [];
+  const spansNo = (opts.spans ?? []).map((x) => { const cartao = Object.assign(new No('div'), { innerText: x.cartao }); return Object.assign(new No('span'), { textContent: x.texto, props: { 'closest:div.relative.flex.items-start': cartao } as Record<string, unknown> }); });
+  const areaNo = opts.area ? Object.assign(new No('div'), { getBoundingClientRect: () => ({ left: 100, top: 97, right: 1040, bottom: 897, width: 940, height: 800 }) }) : null;
   let barraNo: No | null = opts.barra ? new No('aside') : null; // a barra do Chatwoot (o ☰ vira o 1º filho dela)
   const enviar = opts.botaoEnviar ? Object.assign(new No('button'), { textContent: opts.botaoEnviar }) : null;
   const escutasDoc: Record<string, Array<(e: unknown) => void>> = {};
@@ -208,6 +245,9 @@ function navegador(opts: {
     documentElement: html,
     head: html,
     body,
+    cookie: opts.cookie ?? '',
+    execCommand: (cmd: string, _ui: boolean, texto: string) => { execucoes.push({ cmd, texto }); if (editorNo) (editorNo as unknown as { innerText: string }).innerText = texto; return true; },
+    createTextNode: (t: string) => Object.assign(new No('#text'), { textContent: t }),
     createElement: (tag: string) => {
       if (tag === 'style') { const e = { textContent: '', attrs: new Map<string, string>(), setAttribute(k: string, v: string) { e.attrs.set(k, v); } }; return e; }
       return new No(tag);
@@ -215,6 +255,16 @@ function navegador(opts: {
     querySelector: (sel: string) => {
       if (sel.startsWith('style[')) return estilos[0] ?? null;
       if (sel === '.conversation-panel') return painel;
+      if (sel === '.conversation-details-wrap>div.h-full.min-h-0') return areaNo;
+      if (sel === '.conversation-details-wrap>div.border-b.h-10 li:not(:first-child) a') return abaNo;
+      if (sel === '.conversation-details-wrap') return wrapNo;
+      if (sel === '.conversation-details-wrap .actions--container') return resolverNo;
+      if (sel === '.conversation-details-wrap>[data-dd-pausar]') return avisoNo;
+      if (sel === '[data-dd-passo]') return avisoNo?.filhos.find((f) => f.hasAttribute('data-dd-passo')) ?? null;
+      if (sel === '.conversation-details-wrap .conversation--header--actions') return linhaNo;
+      if (sel === '[data-dd-wa-consulta]') return linhaNo?.filhos.find((f) => f.hasAttribute('data-dd-wa-consulta')) ?? null;
+      if (sel === '.reply-box .ProseMirror[contenteditable="true"]' || sel === '.reply-box .ProseMirror') return editorNo;
+      if (sel === '.reply-box.is-private, .reply-box--private') return opts.caixa?.privada ? new No('div') : null;
       if (sel === BARRA) return barraNo;
       return null;
     },
@@ -226,6 +276,10 @@ function navegador(opts: {
         return [...(opts.janelaAberta ? [vis] : []), ...(opts.balaoAberto && sel.includes('[data-popover-content]') ? [vis] : [])];
       }
       if (sel === '[role="listbox"]') return opts.listaAberta ? [{ getClientRects: () => [1] }] : [{ getClientRects: () => [] }];
+      if (sel === '.conversations-list div.ml-auto.leading-4.text-xxs > span') return spansNo;
+      if (sel === '[data-dd-esp]') return spansNo.filter((x) => x.hasAttribute('data-dd-esp'));
+      if (sel === '[data-dd-passo-on]') return avisoNo && avisoNo.hasAttribute('data-dd-passo-on') ? [avisoNo] : [];
+      if (sel === '[data-dd-auto]') return containers.filter((c) => c.hasAttribute('data-dd-auto'));
       if (sel === '.reply-box button[type="submit"]') return enviar ? [enviar] : [];
       if (sel === ITEM) return opts.itens ?? [];
       if (sel === '[data-dd-wa-nome]') return (opts.itens ?? []).filter((e) => e.hasAttribute('data-dd-wa-nome'));
@@ -236,7 +290,7 @@ function navegador(opts: {
     addEventListener: (t: string, f: (e: unknown) => void) => void (escutasDoc[t] ??= []).push(f),
     activeElement: opts.foco ?? null,
   };
-  const window: Record<string, unknown> = { matchMedia: (q: string) => ({ matches: q.includes('768') ? (opts.larguraTela ?? 1366) >= 768 : false }) };
+  const window: Record<string, unknown> = { innerWidth: 1440, matchMedia: (q: string) => ({ matches: q.includes('1280') ? (opts.larguraTela ?? 1366) >= 1280 : q.includes('768') ? (opts.larguraTela ?? 1366) >= 768 : false }) };
   window.top = opts.top === false ? {} : window;
   const intl = { n: 0 };
   const IntlContado = {
@@ -254,6 +308,8 @@ function navegador(opts: {
       removeItem: (k: string) => void delete storage[k],
     },
     setInterval: (fn: () => void) => void intervalos.push(fn),
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
+    ...(opts.timers ? { setTimeout: (fn: () => void, ms: number) => { timers.push({ fn, ms, ativo: true }); return timers.length; }, clearTimeout: (id: number) => { if (timers[id - 1]) timers[id - 1]!.ativo = false; } } : {}),
   };
   // teclado: devolve o que o evento fez
   const apertar = (e: Record<string, unknown>) => {
@@ -263,7 +319,7 @@ function navegador(opts: {
     return r;
   };
   const disparar = (tipo: string, ev: Record<string, unknown>) => void (escutasDoc[tipo] ?? []).forEach((f) => f(ev));
-  return { get barraNo() { return barraNo; }, trocarBarra: () => { barraNo = new No('aside'); return barraNo; }, tirarBarra: () => { barraNo = null; }, disparar, enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
+  return { timers, vars, varsWrap, faixa: avisoNo, linhaNo, editorNo, execucoes, spansNo, get barraNo() { return barraNo; }, trocarBarra: () => { barraNo = new No('aside'); return barraNo; }, tirarBarra: () => { barraNo = null; }, disparar, enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
 }
 function rodar(codigo: string, n: ReturnType<typeof navegador>) {
   vm.runInNewContext(codigo, n.ctx);
@@ -360,7 +416,7 @@ test('só roda na janela de cima (não dentro de iframe) e só uma vez por pági
   rodar(JS, n);
   rodar(JS, n);
   assert.equal(n.intervalos.length, 1, 'a segunda execução na mesma página não duplica a checagem');
-  assert.equal(n.escutasDoc.keydown?.length, 1);
+  assert.equal(n.escutasDoc.keydown?.length, 2, 'teclado: o da nota/janela de tarefas e o de sempre');
 });
 
 // ── separador por dia e hora HH:MM ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -425,27 +481,40 @@ test('«ir para o fim»: um botão no <body>; some perto do fim, aparece longe; 
   assert.equal(n.body.filhos.filter((b) => b.getAttribute('data-dd-wa-fim') === '1').length, 1, 'um só botão, nunca duplica');
 });
 
-test('«⤢ Ampliar»: um botão no <body>; liga data-dd-wa-amplo (vira «✍️ Responder») e desliga; trocar de conversa volta ao normal; celular não tem; nada é gravado', () => {
+test('«⤢ Ampliar»: um ícone redondo no <body>; liga data-dd-wa-amplo (vira «⤡» e aparece a pílula «✍️ Responder») e desliga; trocar de conversa volta ao normal; celular não tem; nada é gravado', () => {
   const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], painel: { scrollHeight: 2000, scrollTop: 1500, clientHeight: 500 } });
   rodar(JS, n);
   const botoes = () => n.body.filhos.filter((b) => b.getAttribute('data-dd-wa-amplo-btn') === '1');
+  const resp = () => n.body.filhos.filter((b) => b.getAttribute('data-dd-wa-resp-btn') === '1');
   const b = botoes()[0]!;
   assert.ok(b, 'o botão nasce com a conversa aberta');
   assert.equal(b.hidden, false);
-  assert.equal(b.textContent, '⤢ Ampliar');
+  assert.equal(b.textContent, '⤢', 'só o ícone (32 px redondo, empilhado com o perfil e o 🕘)');
+  assert.ok(b.getAttribute('aria-label')!.startsWith('Ampliar') && b.getAttribute('title') === b.getAttribute('aria-label'), 'o nome está no rótulo e na dica');
   assert.equal(b.getAttribute('aria-pressed'), 'false');
+  assert.equal(resp().length, 0, 'a pílula Responder só existe ampliado');
   b.click();
   assert.equal(n.attrs.get('data-dd-wa-amplo'), '1');
-  assert.equal(b.textContent, '✍️ Responder');
+  assert.equal(b.textContent, '⤡');
   assert.equal(b.getAttribute('aria-pressed'), 'true');
+  assert.ok(b.getAttribute('aria-label')!.startsWith('Voltar'));
+  assert.equal(resp().length, 1);
+  assert.equal(resp()[0]!.textContent, '✍️ Responder');
+  assert.equal(resp()[0]!.hidden, false);
+  resp()[0]!.click();
+  assert.equal(n.attrs.has('data-dd-wa-amplo'), false, 'a pílula devolve a caixa de resposta');
+  assert.equal(resp()[0]!.hidden, true);
   b.click();
-  assert.equal(n.attrs.has('data-dd-wa-amplo'), false, 'o mesmo botão devolve a caixa de resposta');
+  b.click();
+  assert.equal(n.attrs.has('data-dd-wa-amplo'), false, 'o mesmo ícone também desliga');
   b.click();
   n.chat.id = 99; // a pessoa abriu outra conversa
   passar(n);
   assert.equal(n.attrs.has('data-dd-wa-amplo'), false, 'trocar de conversa sempre volta ao normal');
+  assert.equal(resp()[0]!.hidden, true);
   passar(n);
   assert.equal(botoes().length, 1, 'nunca duplica');
+  assert.equal(resp().length, 1, 'nem a pílula');
   assert.equal(n.despachos.length, 0, 'nada é gravado no Chatwoot');
 
   const cel = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], painel: { scrollHeight: 2000, scrollTop: 1500, clientHeight: 500 }, larguraTela: 360 });
@@ -480,7 +549,7 @@ test('CSS SIMPLES: menu do atendente só com «Conversas» e «Sofia» (pela est
 
 test('CSS da conversa ampla: «Caixa de Entrada» sai do menu (só o item), faixa da pausa fina, aviso de 24 h só some com a caixa de resposta na tela, modo amplo esconde faixas e caixa', () => {
   assert.ok(CSS_MODO_WHATSAPP.includes('aside:has(~main) nav li:has(>a[href$="/inbox-view"]){display:none!important}'));
-  assert.ok(CSS_MODO_WHATSAPP.includes('[data-dd-pausar="ativa"] .dd-sub:not(.dd-ok):not(.dd-erro){display:none}'), 'só a frase de ajuda da faixa verde some; resultado e erro ficam');
+  assert.ok(CSS_MODO_WHATSAPP.includes('[data-dd-pausar]:not([data-dd-aberto]) .dd-sub:not(.dd-ok):not(.dd-erro):not(.dd-fixa)'), 'só a frase de ajuda some até abrir; resultado, erro e «Um instante…» ficam');
   assert.ok(CSS_MODO_WHATSAPP.includes('.conversation-details-wrap:has(.reply-box) .woot-banner.alert[data-dd-wa-aviso24]{display:none}'), 'só o aviso de 24 h some');
   assert.ok(!CSS_MODO_WHATSAPP.includes('.woot-banner.alert{display:none}'), 'outro aviso vermelho fica');
   const re24 = /(^|\D)24\s*h/i;
@@ -662,9 +731,18 @@ test('Esc fecha a gaveta (se aberta); Ctrl+Alt+P abre e fecha; nada disso grava 
 });
 
 test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas são teclado, clique, mouse/foco (dica) e rolagem; a única escrita é a gaveta (objeto COMPLETO); o Enter só clica o botão dele', () => {
-  assert.ok(!/fetch\(|XMLHttpRequest|sendBeacon|WebSocket|innerHTML|eval\(|document\.write|\.value\s*=|insertText|execCommand/.test(JS));
+  assert.ok(!/XMLHttpRequest|sendBeacon|WebSocket|innerHTML|eval\(|document\.write|\.value\s*=/.test(JS));
+  // o único «escrever» na tela é o texto de confirmação NA CAIXA (execCommand insertText, uma vez, só com a caixa vazia); nunca clica em enviar por conta própria além do Enter da pessoa
+  assert.equal((JS.match(/execCommand\(/g) ?? []).length, 1);
+  assert.ok(JS.includes("document.execCommand('insertText', false, texto)"));
+  // a ÚNICA rede é o cwApi (API do próprio Chatwoot, mesmo endereço, sessão da pessoa) e as ÚNICAS escritas são custom_attributes da conversa (etapa, motivo, «não veio»)
+  assert.equal((JS.match(/fetch\(/g) ?? []).length, 1, 'um só ponto de rede');
+  assert.ok(JS.includes("return fetch('/api/v1/accounts/' + c + '/' + caminho,"));
+  const posts = JS.match(/cwApi\('POST'[^;]*;/g) ?? [];
+  assert.ok(posts.length >= 2 && posts.every((x) => x.includes("'/custom_attributes'")), 'só POST em custom_attributes');
+  assert.ok(!/cwApi\('(PUT|PATCH|DELETE)'/.test(JS) && !/toggle_status|assignments|\/messages|\/labels|\/contacts/.test(JS), 'nunca envia mensagem, resolve, atribui nem mexe em contato/etiqueta');
   const escutas = [...JS.matchAll(/document\.addEventListener\('(\w+)'/g)].map((m) => m[1]);
-  assert.deepEqual(escutas, ['keydown', 'click', 'mouseover', 'mouseout', 'focusin', 'focusout', 'scroll'], 'escutas: teclado, clique (barra), mouse/foco (só a dica do ícone) e rolagem');
+  assert.deepEqual(escutas, ['keydown', 'keydown', 'click', 'click', 'mouseover', 'mouseout', 'focusin', 'focusout', 'scroll'], 'escutas: teclado (nota/janela de tarefas e atalhos), clique (barra, nota, janela de tarefas), mouse/foco (só a dica do ícone) e rolagem');
   const escritas = JS.match(/\.dispatch\([^;]*;/g) ?? [];
   assert.equal(escritas.length, 1, 'um só ponto de escrita no código');
   assert.ok(escritas[0]!.includes("'updateUISettings'") && escritas[0]!.includes('Object.assign({}, ui, { is_contact_sidebar_open: aberta })'), 'vai o objeto completo, só com a chave da gaveta mudada');
@@ -748,7 +826,7 @@ test('nota privada também envia com Enter, pelo MESMO botão do Chatwoot (que d
   n.apertar({ key: 'Enter', target: e.alvo });
   assert.equal(e.enviar.clicks, 1);
   assert.equal(n.enviar!.getAttribute('data-dd-enviar'), 'Adicionar nota (↵)');
-  assert.ok(!/\/api\/|\.send\(|submit\(\)|requestSubmit|dispatchEvent|new KeyboardEvent/.test(JS), 'só o clique no botão; nenhum envio próprio nem tecla sintética');
+  assert.ok(!/\/api\/|\.send\(|submit\(\)|requestSubmit|dispatchEvent|new KeyboardEvent/.test(JS.split("'/api/v1/accounts/'").join('')), 'só o clique no botão; nenhum envio próprio nem tecla sintética (a única rota é a API de atributos da etapa)');
 });
 
 test('foco no campo de busca da lista aberta (respostas prontas, menção, variável) ou em botão (emoji): o Enter não é do modo', () => {
@@ -1104,7 +1182,7 @@ test('CABEÇALHO: o seletor casa com o cabeçalho real (o que tem .actions--cont
   assert.deepEqual([{ marcas: [], temAcoes: false }].map(casa), [false], 'estado vazio (só a ilustração): não casa');
   // mesmo com o selo E a faixa de pausa por cima, as faixas mantêm o estilo delas: nenhuma regra do modo as alcança
   const regras = CSS_MODO_WHATSAPP.split('\n').filter((l) => l.includes('.conversation-details-wrap>div'));
-  for (const l of regras) assert.ok(!/first-child(?!:not|\))/.test(l.replace(/>div:only-child>div:first-child/g, '')), `regra escolhe filho por posição: ${l.slice(0, 120)}`);
+  for (const l of regras) assert.ok(!/first-child(?!:not|\))/.test(l.replace(/>div:only-child>div:first-child/g, '').replace(/>div\.border-b\.h-10 li:first-child/g, '')), `regra escolhe filho por posição: ${l.slice(0, 120)}`);
 });
 
 // ── a barra aberta fica POR CIMA das telas do menu.js (Hoje, Funil, Tarefas…); foco, Esc e dica ──────────────────────────────────────────────────────────────────────────────────
@@ -1261,4 +1339,771 @@ test('anel de foco com contraste ≥ 3:1 (WCAG 1.4.11) contra o trilho, nos dois
   assert.ok(razao(v(/--dd-wa-foco:(#[0-9A-Fa-f]{6})/, claro), '#0B122B') >= 3);
   assert.ok(razao(v(/--dd-wa-foco:(#[0-9A-Fa-f]{6})/, escuro), '#0B122B') >= 3);
   assert.ok(!/outline:2px solid var\(--dd-wa-verde\)/.test(CSS_MODO_WHATSAPP), 'nenhum anel usa o verde de marca (2,75:1 no claro)');
+});
+
+
+// ── CRM ENXUTO (prévia aprovada pelo João em 07/12/2026) ───────────────────────────────────────────────────────────────────────────────────────
+const linhasCss = CSS_MODO_WHATSAPP.split('\n');
+const regra = (trecho: string) => linhasCss.filter((l) => l.includes(trecho));
+const NOTA = '.right-bubble[class~="bg-n-solid-amber"]';
+
+test('CRM enxuto: toda regra nova começa em html[data-dd-wa] (sem o atributo nada muda) e o JS novo só roda com o modo ligado na conta', () => {
+  const novas = [':has(audio,video,img)', 'unsupported', 'content^="Atribuído a"', NOTA, '.reply-box>div', 'dashboard-app--container', 'dd-modal-', 'div.border-b.h-10', 'data-dd-aberto', 'dd-ver'];
+  let achou = 0;
+  for (const l of linhasCss) {
+    if (!novas.some((t) => l.includes(t))) continue;
+    achou++;
+    for (const sel of separarSeletores(l.slice(0, l.indexOf('{')))) assert.ok(sel.trim().startsWith('html[data-dd-wa]'), `regra nova fora do escopo: ${sel}`);
+  }
+  assert.ok(achou >= 33, `as regras novas estão no CSS (${achou})`);
+  // o JS novo é do mesmo bloco (modo ligado só nas contas da chave) e só entra se a chave existir
+  assert.equal(modoWhatsappJs({} as NodeJS.ProcessEnv), '');
+  for (const nome of ['function marcarNotas', 'function atualizarModal', 'function cliqueEnxuto', 'function tecladoEnxuto']) assert.ok(JS.includes(nome), nome);
+  assert.ok(JS.includes('if (!ligado()) return;'), 'clique e teclado novos só valem com o modo ligado');
+});
+
+test('CRM enxuto: «Conteúdo da mensagem indisponível» vira «📱 Mensagem só no celular»; o balão de uma linha (Facebook/Instagram) não é pego', () => {
+  const U = 'html[data-dd-wa] [data-bubble-name="unsupported"]';
+  const alvo = U + '>p:first-of-type:not(:only-of-type)';
+  assert.ok(regra(U + '{').some((l) => l.includes('border:0!important') && l.includes('background:var(--dd-wa-in)!important')), 'balão branco igual aos outros, sem borda tracejada');
+  assert.ok(regra(alvo + '::before').some((l) => l.includes('📱 Mensagem só no celular') && l.includes('font-style:italic')));
+  assert.ok(regra(alvo + '::after').some((l) => l.includes('Abra esta conversa no WhatsApp Business para ler.') && l.includes('font-size:12px')));
+  assert.ok(regra(alvo + '~p{display:none!important}').length === 1, 'os outros 2 parágrafos (explicação e link da Meta) somem');
+  // o balão do modo é flex: o 1º parágrafo cresce e a hora fica à direita (não 3 colunas)
+  assert.ok(regra(alvo + '{').some((l) => l.includes('flex:1 1 auto') && l.includes('min-width:0')), 'o parágrafo que sobra ocupa a linha e a hora fica à direita');
+  // nenhuma regra de texto atinge o parágrafo único do balão de uma linha
+  for (const l of regra('[data-bubble-name="unsupported"]>p')) assert.ok(l.includes(':first-of-type:not(:only-of-type)'), l.slice(0, 120));
+});
+
+test('CRM enxuto: «Atribuído a…» vira pílula verde só nessa linha de sistema', () => {
+  const l = regra('[data-bubble-name="activity"][content^="Atribuído a"]{')[0]!;
+  assert.ok(l, 'regra existe');
+  assert.ok(l.includes('background:var(--dd-wa-verde-claro)!important') && l.includes('color:var(--dd-wa-verde-texto)!important') && l.includes('font-weight:600') && l.includes('border:1px solid rgba(29,170,97,.35)'));
+  assert.ok(regra('[content^="Atribuído a"]>span::before').some((x) => x.includes('content:"👤 "')));
+  assert.equal(regra('[data-bubble-name="activity"]').filter((x) => !x.includes('content^="Atribuído a"')).length, 0, 'as outras linhas de sistema não mudam');
+});
+
+test('CRM enxuto: a nota privada pega o token EXATO bg-n-solid-amber (nunca bg-n-solid-amber/70 do balão indisponível) e vira uma linha centralizada, sem rótulo e sem hora', () => {
+  const todas = linhasCss.filter((l) => l.includes('bg-n-solid-amber'));
+  assert.ok(todas.length >= 8);
+  for (const l of todas) assert.ok(l.includes('[class~="bg-n-solid-amber"]') && !/bg-n-solid-amber[^"\]]/.test(l.replace('[class~="bg-n-solid-amber"]', '')), `só o token exato: ${l.slice(0, 100)}`);
+  assert.ok(!CSS_MODO_WHATSAPP.includes('bg-n-solid-amber/') && !CSS_MODO_WHATSAPP.includes('class*="bg-n-solid-amber'), 'nada de prefixo nem barra: o balão indisponível usa /70');
+  const cont = 'html[data-dd-wa] .message-bubble-container:has(' + NOTA + ')';
+  assert.ok(regra(cont + '{').some((l) => l.includes('justify-content:center!important') && l.includes('margin-top:8px!important') && l.includes('margin-bottom:8px!important')));
+  assert.ok(regra(cont + '>div:first-child{').some((l) => l.includes('margin:0 auto!important')), 'só o 1º filho é centrado: o .context-menu-wrap irmão quebra o centro');
+  assert.ok(!regra('.context-menu-wrap').some((l) => l.includes('bg-n-solid-amber')));
+  const n = 'html[data-dd-wa] ' + NOTA;
+  assert.ok(regra(n + '{').some((l) => l.includes('max-width:560px!important') && l.includes('text-align:left!important') && l.includes('background:var(--dd-wa-nota-fundo)!important')));
+  assert.ok(regra(n + ' .prose-bubble{').some((l) => l.includes('font-size:12.5px!important')));
+  assert.ok(regra(n + ' .prose-bubble>p:first-child::before').some((l) => l.includes('content:"🔒 "')), 'o cadeado só no 1º parágrafo');
+  assert.ok(!regra('p::before').some((l) => l.includes('🔒') && !l.includes('>p:first-child::before')), 'não em cada parágrafo');
+  assert.ok(regra(n + '>div:last-child:not(:first-child)').some((l) => l.includes('display:none!important')), 'sem hora (e nunca esconde o texto se for o único filho)');
+});
+
+test('CRM enxuto: nota fechada mostra 2 linhas; clicar (ou Enter/Espaço) alterna data-dd-nota-aberta, com aria-expanded, sem pegar link nem botão', () => {
+  const n = 'html[data-dd-wa] ' + NOTA;
+  assert.ok(regra(n + ':not([data-dd-nota-aberta]) .prose-bubble{').some((l) => l.includes('-webkit-line-clamp:2') && l.includes('display:-webkit-box!important') && l.includes('overflow:hidden')));
+  assert.ok(regra(n + ':not([data-dd-nota-aberta]) .prose-bubble>p{').some((l) => l.includes('display:inline')));
+  assert.ok(regra(n + ':focus-visible').length === 1, 'foco visível (WCAG 2.4.7)');
+  for (const t of ['data-dd-nota-aberta', "setAttribute('role', 'button')", "setAttribute('tabindex', '0')", "'aria-expanded'", "t.closest('a,button')"]) assert.ok(JS.includes(t), t);
+  assert.ok(JS.includes("(e.key === 'Enter' || e.key === ' ')"), 'Enter e Espaço no teclado');
+  assert.ok(JS.includes('window.getSelection'), 'arrastar para copiar o texto não abre nem fecha');
+  assert.equal((JS.match(/document\.addEventListener\('click'/g) ?? []).length, 2, 'delegação: um único ouvinte de clique para todas as notas (não um por nota)');
+  // sair do modo devolve a nota como estava
+  assert.ok(JS.includes("removeAttribute('role')") && JS.includes('limparEnxuto();'));
+});
+
+test('CRM enxuto: nota no tema escuro fica legível (âmbar translúcido + texto claro) e no claro tem contraste ≥ 4,5:1', () => {
+  const claro = linhasCss.find((l) => l.startsWith('html[data-dd-wa]{--dd-wa-verde'))!;
+  const escuro = linhasCss.find((l) => l.startsWith('html[data-dd-wa] body.dark{'))!;
+  assert.ok(/--dd-wa-nota-fundo:#FFF5D6;--dd-wa-nota-texto:#6B5B2E/.test(claro));
+  assert.ok(/--dd-wa-nota-fundo:rgba\(245,166,35,\.18\);--dd-wa-nota-texto:#F3DFA8/.test(escuro), 'âmbar translúcido com texto claro no escuro');
+  const lum = (hex: string) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!; };
+  const razao = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05); };
+  assert.ok(razao('#6B5B2E', '#FFF5D6') >= 4.5, 'claro');
+  // escuro: o âmbar a 18% sobre o fundo da conversa (#0A0A0A) dá ~#2F2007; o texto precisa de 4,5:1 contra isso
+  const mistura = (f: number, base: number, topo: number) => Math.round(base * (1 - f) + topo * f);
+  const fundo = '#' + [mistura(.18, 10, 245), mistura(.18, 10, 166), mistura(.18, 10, 35)].map((v) => v.toString(16).padStart(2, '0')).join('');
+  assert.ok(razao('#F3DFA8', fundo) >= 4.5, 'escuro: ' + fundo);
+});
+
+test('CRM enxuto: faixa da Sofia numa linha só (~39 px), título com reticências, frase escondida até abrir e botão mais baixo (26 px) na mesma linha', () => {
+  const P = 'html[data-dd-wa] [data-dd-pausar]';
+  assert.ok(regra(P + '{').some((l) => l.includes('flex-wrap:nowrap') && l.includes('padding:3px 8px 3px 12px')));
+  assert.ok(regra(P + ' .dd-tit{').some((l) => l.includes('white-space:nowrap') && l.includes('text-overflow:ellipsis') && l.includes('overflow:hidden')));
+  assert.ok(regra(P + ' .dd-bts button{').some((l) => l.includes('height:26px')));
+  assert.ok(regra(P + ' .dd-bts{').some((l) => l.includes('flex-wrap:nowrap')), 'o botão fica sempre na mesma linha');
+  assert.ok(regra('html[data-dd-wa] [data-dd-pausar="confirmar"] .dd-tit').some((l) => l.includes('white-space:normal')), 'a pergunta «Pausar?» é lida inteira');
+  assert.ok(regra(P + ' button.dd-ver{').some((l) => l.includes('min-height:24px')), 'alvo de toque ≥ 24 px (WCAG 2.5.8)');
+  // o título e o botão «ver detalhes» são feitos no chatwoot-botao-pausar (botão de verdade com aria-expanded) e o atributo que os liga é o mesmo nos dois arquivos
+  const pausar = readFileSync(new URL('./chatwoot-botao-pausar.ts', import.meta.url), 'utf8');
+  assert.ok(pausar.includes("setAttribute('aria-expanded'") && pausar.includes("setAttribute('data-dd-aberto', '1')") && pausar.includes("className = 'dd-ver'"), 'o aviso tem o botão com aria-expanded');
+  assert.ok(CSS_MODO_WHATSAPP.includes('[data-dd-aberto]') && !CSS_MODO_WHATSAPP.includes('::after{content:"  ▾'), 'não há mais o texto «ver detalhes» desenhado por CSS (era um ouvinte global na prévia)');
+});
+
+test('CRM enxuto: caixa de escrever mais baixa («Enviar por» compacto: 2px 12px e botões de 24 px, o escolhido em verde; Responder/Mensagem Privada 38 px; rodapé 4px 12px 6px)', () => {
+  const via = regra('html[data-dd-wa] [data-dd-via]{')[0]!;
+  assert.ok(via.includes('padding:2px 12px') && via.includes('gap:2px') && via.includes('border:0'));
+  const bt = regra('html[data-dd-wa] [data-dd-via] button{')[0]!;
+  assert.ok(bt.includes('height:24px') && bt.includes('border:0') && bt.includes('background:transparent'), 'alvo de toque de 24 px (WCAG 2.2), sem borda');
+  const on = regra('html[data-dd-wa] [data-dd-via] button[aria-pressed="true"]{')[0]!;
+  assert.ok(on.includes('background:var(--dd-wa-verde-claro)') && on.includes('color:var(--dd-wa-verde-texto)'), 'o número escolhido fica em verde');
+  assert.ok(regra('html[data-dd-wa] .reply-box>div:first-child{')[0]!.includes('height:38px!important'));
+  assert.ok(regra('html[data-dd-wa] .reply-box>div:last-child{')[0]!.includes('padding:4px 12px 6px!important'));
+});
+
+test('CRM enxuto: as abas «Mensagens | Tarefas» viram o botão «Tarefas» (ícone desenhado, sem emoji) e o painel do Dashboard App abre como JANELA que fecha no ✕, no fundo e no Esc', () => {
+  const A = 'html[data-dd-wa] .conversation-details-wrap>div.border-b.h-10';
+  assert.ok(regra('html[data-dd-wa]:not([data-dd-wa-cab-linha]) .conversation-details-wrap>div.border-b.h-10{').some((l) => l.includes('position:absolute!important') && l.includes('top:calc(var(--dd-wa-cab-topo,0px) + 14px)') && l.includes('right:180px')), 'só sobe para a linha do nome quando a conversa tem folga (sem a marca de LINHA)');
+  assert.ok(regra(A + '{').some((l) => l.includes('height:auto!important') && !l.includes('position:absolute')), 'o padrão (celular, tablet, conversa estreita) é a fileira própria, no fluxo');
+  // a faixa roxa do selo entra antes do cabeçalho e o empurra: o botão acompanha o topo REAL do cabeçalho (o JS grava --dd-wa-cab-topo) e o botão do contato é do topo das mensagens
+  assert.ok(JS.includes('function marcarTopoCabecalho') && JS.includes("setProperty('--dd-wa-cab-topo', v)") && JS.includes("removeProperty('--dd-wa-cab-topo')"));
+  assert.ok(regra('.conversation-details-wrap>div.h-full.min-h-0>div.absolute:has(.i-ph-user-bold){top:8px!important;right:8px!important;width:32px;height:32px').length === 1 && regra('.conversation-details-wrap>div.h-full.min-h-0{position:relative}').length === 1);
+  // as 3 ferramentas ficam EMPILHADAS (perfil, ⤢, 🕘) no canto de cima da área das mensagens: o JS só mede a área; o CSS põe cada uma no lugar
+  assert.ok(JS.includes("'--dd-wa-ferr-topo'") && JS.includes("'--dd-wa-ferr-dir'") && !JS.includes('btnAmplo.style.top') && !/b\.style\.(top|right) =/.test(JS), 'o JS não escreve top/right nos botões: só as variáveis');
+  assert.ok(regra('[data-dd-wa-amplo-btn]{top:calc(var(--dd-wa-ferr-topo,113px) + 40px)!important}').length === 1 && regra('[data-dd-wa-reg-btn]{top:calc(var(--dd-wa-ferr-topo,113px) + 80px)!important').length === 1, '⤢ 40 px e 🕘 80 px abaixo do perfil');
+  assert.ok(regra(A + ' li:first-child{').some((l) => l.includes('display:none!important')), 'o «Mensagens» some');
+  assert.ok(regra(A + ' li a{').some((l) => l.includes('border-radius:9999px')), 'o «Tarefas» vira pílula');
+  const ic = regra(A + ' li a::before')[0]!;
+  assert.ok(ic.includes('-webkit-mask:url("data:image/svg+xml') && ic.includes('background:var(--dd-wa-verde)') && !ic.includes('📋'), 'ícone list-checks do Lucide pintado de verde por máscara, sem emoji');
+  assert.ok(regra(A + ' li a:focus-visible').length === 1);
+  // a janela vale para QUALQUER Dashboard App (o seletor é o painel, não a aba «Tarefas»)
+  const jan = regra('.dashboard-app--container{')[0]!;
+  assert.ok(jan.startsWith('html[data-dd-wa] .conversation-details-wrap>.dashboard-app--container{'));
+  for (const t of ['position:fixed!important', 'left:50%!important', 'width:min(920px,86vw)!important', 'height:min(560px,80vh)!important', 'border-radius:14px', 'box-shadow:0 12px 40px']) assert.ok(jan.includes(t), t);
+  assert.ok(regra('.conversation-details-wrap:has(>.dashboard-app--container)>div.h-full.min-h-0{display:flex!important}').length === 1, 'as mensagens seguem atrás (o Vue usa v-show)');
+  assert.ok(!linhasCss.some((l) => l.includes('dashboard-app--container') && /Tarefas|li a/.test(l.slice(0, l.indexOf('{')))), 'o modal não depende do nome da aba');
+  assert.ok(regra('#dd-modal-fundo{')[0]!.startsWith('html[data-dd-wa] #dd-modal-fundo{') && regra('#dd-modal-x{')[0]!.startsWith('html[data-dd-wa] #dd-modal-x{'));
+  // o fundo e o ✕ são nós do menu.js; fechar = clicar na aba «Mensagens» (escondida), em qualquer das 3 formas
+  for (const t of ["f.id = 'dd-modal-fundo'", "x.id = 'dd-modal-x'", "x.textContent = '✕'", "'Fechar as tarefas (Esc)'", 'ABA_MENSAGENS', "a.click()", "t.id === 'dd-modal-fundo' || t.closest('#dd-modal-x')", "e.key === 'Escape' && modalAberto()"]) assert.ok(JS.includes(t), t);
+  assert.ok(!JS.includes('new MutationObserver'), 'sem observador novo: o laço de 1 s que já existia cuida (mais uma checagem barata)');
+  assert.equal((JS.match(/setInterval\(/g) ?? []).length, 1, 'continua um único laço');
+});
+
+test('CRM enxuto: o Esc de dentro do iframe das tarefas também fecha a janela, mas só se o aviso vier do iframe do próprio painel; «aberto» = painel à vista (o Chatwoot o esconde com v-show)', () => {
+  assert.ok(JS.includes("d.event !== 'dd:fechar-janela'") && JS.includes('l[i].contentWindow === e.source'), 'confere quem mandou: o iframe do painel aberto');
+  assert.ok(JS.includes("window.addEventListener('message', avisoDoPainel, false)"));
+  assert.ok(JS.includes('getClientRects().length > 0'), 'painel escondido por display:none não conta como aberto');
+  const pagina = readFileSync(new URL('./tarefas-pagina.ts', import.meta.url), 'utf8');
+  assert.ok(pagina.includes("postMessage({ event: 'dd:fechar-janela' }, CW)") && pagina.includes("ev.key === 'Escape' && !ev.defaultPrevented && !MENU"), 'a página avisa o pai (na origem do Chatwoot), só como aba da conversa');
+});
+
+test('CRM enxuto: a hora fica DENTRO do balão de áudio/vídeo/imagem (coluna, hora embaixo à direita); balão só de texto não é pego', () => {
+  const B = 'html[data-dd-wa] :is(.left-bubble,.right-bubble):has(audio,video,img)';
+  assert.ok(regra(B + '{').some((l) => l.includes('flex-direction:column!important') && l.includes('align-items:stretch!important')));
+  assert.ok(regra(B + '>div.text-xs{').some((l) => l.includes('align-self:flex-end!important') && l.includes('margin:0 12px 6px 0!important') && l.includes('float:none!important')));
+  // versão final da prévia: no ÁUDIO sai a moldura `div.p-2` (borda/fundo próprios), e a hora fica abaixo do player sem sobrepor
+  const moldura = regra('html[data-dd-wa] :is(.left-bubble,.right-bubble):has(audio)>div.p-2{');
+  assert.equal(moldura.length, 1);
+  assert.ok(moldura[0]!.includes('border:0!important') && moldura[0]!.includes('background:transparent!important') && moldura[0]!.includes('box-shadow:none!important') && moldura[0]!.includes('padding:4px 6px 0!important'));
+  assert.ok(regra(B + '>div.text-xs *{').length === 1);
+  // toda regra da hora exige mídia no balão (o balão de texto continua o flex em linha de antes)
+  for (const l of linhasCss.filter((x) => x.includes('div.text-xs'))) assert.ok(l.includes(':has(audio,video,img)'), l.slice(0, 100));
+  assert.ok(regra('{display:flex;flex-wrap:nowrap;align-items:flex-end;column-gap:4px').length === 1, 'o balão de texto segue como era');
+});
+
+test('CRM enxuto: a janela das tarefas fica acima das mensagens e abaixo do menu.js (z-index 59/60/61)', () => {
+  assert.ok(regra('#dd-modal-fundo{')[0]!.includes('z-index:59'));
+  assert.ok(regra('.dashboard-app--container{')[0]!.includes('z-index:60'));
+  assert.ok(regra('#dd-modal-x{')[0]!.includes('z-index:61'));
+});
+
+test('CRM enxuto: na LISTA o número da clínica é texto cinza («Clínica · 5883»), sem selo colorido; o «Enviar por» segue com as cores do número', () => {
+  const lista = regra('html[data-dd-wa] .conversations-list-wrap [data-dd-num]{');
+  assert.equal(lista.length, 1);
+  assert.ok(lista[0]!.includes('background:none!important') && lista[0]!.includes('padding:0!important') && lista[0]!.includes('color:var(--dd-wa-texto2)!important'), 'cinza do tema (contraste ≥ 4,5:1 nos dois temas), não um cinza fixo');
+  assert.ok(regra('html[data-dd-wa] .conversations-list-wrap [data-dd-num] [data-dd-num-ico]{').length === 1, 'o ícone acompanha o cinza');
+  // só na lista: as cores por tipo (verde/azul/laranja) seguem existindo para o «Enviar por»
+  assert.ok(regra('html[data-dd-wa] [data-dd-via] button[data-dd-via-tipo="clinica"] [data-dd-num-ico]').length >= 1);
+  assert.ok(!linhasCss.some((l) => l.startsWith('html[data-dd-wa] [data-dd-num]{') && l.includes('background:none')), 'a regra do cinza não vale fora da lista');
+});
+
+// ── CRM enxuto, 2ª parte: registros automáticos escondidos (🕘) e as 3 ferramentas redondas empilhadas ────────────────────────────────────────
+const AGORA_S = Math.round(Date.now() / 1000);
+const MSGS_REGISTROS: Msg[] = [
+  { id: 1, created_at: AGORA_S - 50, message_type: 2, content: 'Conversa foi reaberta por Sofia' },
+  { id: 2, created_at: AGORA_S - 40, message_type: 0, content: 'Oi, quero marcar' },
+  { id: 3, created_at: AGORA_S - 30, message_type: 1, private: true, content: '📅 Agenda da franquia: consulta marcada para 08/12' },
+  { id: 4, created_at: AGORA_S - 20, message_type: 2, content: 'Atribuído a Cleia por Política Padrão' },
+  { id: 5, created_at: AGORA_S - 10, message_type: 1, private: true, content: '🎙️ Transcrição do áudio: «bom dia»' },
+  { id: 6, created_at: AGORA_S - 5, message_type: 1, private: true, content: '🤖 Sofia respondeu por aqui' },
+];
+const regBtn = (n: ReturnType<typeof navegador>) => n.body.filhos.find((b) => b.getAttribute('data-dd-wa-reg-btn') === '1')!;
+
+test('REGISTROS: o que o sistema escreve (agenda, régua, IA pausada, atividade) ganha data-dd-auto; gente, transcrição de áudio e «Atribuído a…» nunca; só marcação, nada é apagado nem gravado', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: MSGS_REGISTROS, area: true });
+  rodar(JS, n);
+  assert.deepEqual(n.containers.map((c) => c.hasAttribute('data-dd-auto')), [true, false, true, false, false, true]);
+  assert.equal(n.despachos.length, 0);
+  // o CSS esconde só quem tem a marca, e só enquanto o 🕘 não estiver ligado
+  const regra1 = CSS_MODO_WHATSAPP.split('\n').filter((l) => l.startsWith('html[data-dd-wa]:not([data-dd-wa-reg]) [data-dd-auto]{'));
+  assert.equal(regra1.length, 1);
+  assert.ok(regra1[0]!.includes('display:none!important'));
+});
+
+test('REGISTROS: a mensagem que o estado ainda não conhece é lida do balão (atividade e nota do sistema); sem marca indevida', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [{ id: 7, created_at: AGORA_S, message_type: 0 }] });
+  n.chat.messages.length = 0; // o estado não tem a mensagem 7
+  const c = n.containers[0]!;
+  const atividade = new No('div'); atividade.attrs.set('content', 'Robô automático adicionou ia-pausada');
+  c.props['[data-bubble-name="activity"]'] = atividade;
+  rodar(JS, n);
+  assert.equal(c.hasAttribute('data-dd-auto'), true, 'atividade pelo balão');
+  delete c.props['[data-bubble-name="activity"]'];
+  const nota = Object.assign(new No('div'), { textContent: '⏸ IA pausada nesta conversa — respondeu pelo celular.' });
+  c.props['.right-bubble[class~="bg-n-solid-amber"]'] = nota;
+  passar(n);
+  assert.equal(c.hasAttribute('data-dd-auto'), true, 'nota do sistema pelo balão');
+  nota.textContent = 'Paciente pediu para ligar depois das 18h';
+  passar(n);
+  assert.equal(c.hasAttribute('data-dd-auto'), false, 'nota escrita por gente volta a aparecer');
+});
+
+test('🕘: um botão redondo no <body> que liga/desliga os registros (data-dd-wa-reg no <html>), com aria-pressed e rótulo; a escolha fica no navegador e sobrevive ao recarregar', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: MSGS_REGISTROS, area: true });
+  rodar(JS, n);
+  const b = regBtn(n);
+  assert.ok(b, 'o 🕘 nasce com a conversa aberta');
+  assert.equal(b.textContent, '🕘');
+  assert.equal(b.hidden, false);
+  assert.equal(b.getAttribute('aria-pressed'), 'false');
+  assert.ok(b.getAttribute('aria-label')!.startsWith('Mostrar os registros automáticos'));
+  assert.equal(b.getAttribute('title'), b.getAttribute('aria-label'));
+  assert.equal(n.attrs.has('data-dd-wa-reg'), false, 'por padrão escondidos');
+  b.click();
+  assert.equal(n.attrs.get('data-dd-wa-reg'), '1');
+  assert.equal(b.getAttribute('aria-pressed'), 'true');
+  assert.ok(b.getAttribute('aria-label')!.startsWith('Esconder'));
+  assert.equal(n.storage['dd:wa-registros'], '1');
+  b.click();
+  assert.equal(n.attrs.has('data-dd-wa-reg'), false);
+  assert.equal(n.storage['dd:wa-registros'], '0');
+  b.click();
+  passar(n);
+  assert.equal(n.attrs.get('data-dd-wa-reg'), '1', 'a passada de 1 s não desfaz a escolha');
+  // «recarregar a página»: a escolha ligada volta ligada
+  const outra = navegador({ path: '/app/accounts/4/conversations/3', mensagens: MSGS_REGISTROS, area: true, storage: { 'dd:wa-registros': '1' } });
+  rodar(JS, outra);
+  assert.equal(outra.attrs.get('data-dd-wa-reg'), '1');
+  assert.equal(regBtn(outra).getAttribute('aria-pressed'), 'true');
+  // sem conversa aberta (ou fora do modo): o 🕘 não aparece
+  const vazio = navegador({ path: '/app/accounts/4/conversations/3', area: true });
+  rodar(JS, vazio);
+  assert.equal(regBtn(vazio).hidden, true);
+  const fora = navegador({ path: '/app/accounts/77/conversations/3', mensagens: MSGS_REGISTROS, area: true });
+  rodar(JS, fora);
+  assert.equal(fora.body.filhos.filter((x) => x.getAttribute('data-dd-wa-reg-btn') === '1').length, 0, 'conta fora da lista: nada nasce');
+  assert.equal(fora.attrs.size, 0);
+});
+
+test('REGISTROS escondidos: o rótulo do dia vai para a 1ª mensagem que APARECE (não some com o registro); com o 🕘 ligado volta para o 1º registro', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: MSGS_REGISTROS, area: true });
+  rodar(JS, n);
+  const dias = () => n.containers.map((c) => c.getAttribute('data-dd-dia'));
+  assert.deepEqual(dias(), [null, 'Hoje', null, null, null, null], 'a linha de atividade escondida não leva o «Hoje»');
+  regBtn(n).click();
+  passar(n);
+  assert.deepEqual(dias(), ['Hoje', null, null, null, null, null], 'com os registros à mostra o dia volta para a 1ª linha');
+});
+
+test('FERRAMENTAS: o JS só mede a área das mensagens e grava duas variáveis no <html>; sem área (ou conta fora da lista) nada é gravado; sair do modo limpa tudo', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: MSGS_REGISTROS, area: true });
+  rodar(JS, n);
+  assert.equal(n.vars.get('--dd-wa-ferr-topo'), '105px', 'topo da área (97) + 8');
+  assert.equal(n.vars.get('--dd-wa-ferr-dir'), '408px', 'janela 1440 − borda direita da área 1040 + 8');
+  const sem = navegador({ path: '/app/accounts/4/conversations/3', mensagens: MSGS_REGISTROS });
+  rodar(JS, sem);
+  assert.equal(sem.vars.size, 0, 'sem a área medida não inventa posição');
+  // ?modo=padrao sai do modo: variáveis, marcas e botão somem
+  n.location.search = '?modo=padrao';
+  passar(n);
+  assert.equal(n.vars.size, 0);
+  assert.equal(n.attrs.has('data-dd-wa-reg'), false);
+  assert.equal(n.containers.some((c) => c.hasAttribute('data-dd-auto')), false);
+  assert.equal(regBtn(n).hidden, true);
+});
+
+test('FERRAMENTAS (CSS): perfil, ⤢ e 🕘 são três círculos de 32 px empilhados com a mesma coluna (--dd-wa-ferr-dir); no celular o 🕘 sobe para o 2º lugar; ligado fica verde; foco visível', () => {
+  const duas = regra('html[data-dd-wa] [data-dd-wa-amplo-btn],html[data-dd-wa] [data-dd-wa-reg-btn]{');
+  assert.equal(duas.length, 1);
+  for (const x of ['width:32px', 'height:32px', 'border-radius:9999px', 'right:var(--dd-wa-ferr-dir,16px)!important', 'position:fixed']) assert.ok(duas[0]!.includes(x), x);
+  const perfil = regra('html[data-dd-wa] .conversation-details-wrap>div.h-full.min-h-0>div.absolute:has(.i-ph-user-bold){')[0]!;
+  for (const x of ['top:8px!important', 'right:8px!important', 'width:32px', 'height:32px']) assert.ok(perfil.includes(x), x);
+  const celular = CSS_MODO_WHATSAPP.slice(CSS_MODO_WHATSAPP.indexOf('@media (max-width:767px){\nhtml[data-dd-wa] [data-dd-wa-reg-btn]'));
+  assert.ok(celular.startsWith('@media (max-width:767px){\nhtml[data-dd-wa] [data-dd-wa-reg-btn]{top:calc(var(--dd-wa-ferr-topo,113px) + 40px)!important}\n}'));
+  assert.ok(regra('[data-dd-wa-reg-btn][aria-pressed="true"]').some((l) => l.includes('background:var(--dd-wa-verde-claro)') && l.includes('filter:none')));
+  assert.ok(regra('[data-dd-wa-reg-btn]:focus-visible').length >= 1);
+  assert.ok(regra('[data-dd-wa-resp-btn]{').some((l) => l.includes('transform:translateX(-50%)') && l.includes('height:36px')), 'a pílula «Responder» do ampliado');
+});
+
+// ── ETAPA: um botão só, escrita pela API do Chatwoot com a sessão da pessoa, e DESFAZER de 8 s ────────────────────────────────────────────────
+const COOKIE_CW = 'cw_d_session_info=' + encodeURIComponent(JSON.stringify({ 'access-token': 'tk', client: 'cl', uid: 'u@x' }));
+const DEFS = [
+  { attribute_key: 'etapa', attribute_values: ['Novo lead', 'Agendado', 'Compareceu', 'Fechou', 'Perdido', 'Resgate'] },
+  { attribute_key: 'motivo_nao_agendamento', attribute_values: ['Preço', 'Sem tempo', 'Mora longe'] },
+  { attribute_key: 'situacao_consulta', attribute_values: ['Compareceu', 'Faltou'] },
+];
+type Chamada = { url: string; metodo: string; cabecalhos: Record<string, string>; corpo: unknown };
+// um «servidor do Chatwoot» de mentira: guarda os atributos e TROCA o objeto inteiro no POST, como o de verdade
+function servidor(atributos: Record<string, unknown>, falhar?: (c: Chamada) => number | null) {
+  const chamadas: Chamada[] = [];
+  const estado = { atributos: { ...atributos } };
+  const fetchFalso = (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => {
+    const c: Chamada = { url, metodo: init.method ?? 'GET', cabecalhos: init.headers ?? {}, corpo: init.body ? JSON.parse(init.body) : null };
+    chamadas.push(c);
+    const erro = falhar?.(c);
+    const resp = (status: number, json: unknown) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(json) });
+    if (erro) return resp(erro, {});
+    if (url.includes('/custom_attribute_definitions')) return resp(200, DEFS);
+    if (c.metodo === 'GET') return resp(200, { id: 3, custom_attributes: { ...estado.atributos } });
+    if (c.metodo === 'POST' && url.endsWith('/conversations/3/custom_attributes')) { estado.atributos = { ...(c.corpo as { custom_attributes: Record<string, unknown> }).custom_attributes }; return resp(200, { custom_attributes: estado.atributos }); }
+    return resp(404, {});
+  };
+  return { chamadas, estado, fetchFalso };
+}
+const esperar = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); };
+const etapaNo = (n: ReturnType<typeof navegador>) => n.body.filhos.find((b) => b.getAttribute('data-dd-wa-etapa') === '1')!;
+const desfazerNo = (n: ReturnType<typeof navegador>) => n.body.filhos.find((b) => b.getAttribute('data-dd-wa-desfazer') === '1')!;
+const avisoNo = (n: ReturnType<typeof navegador>) => n.body.filhos.find((b) => b.getAttribute('data-dd-wa-aviso') === '1')!;
+const itens = (n: ReturnType<typeof navegador>) => etapaNo(n).lastChild!.filhos.filter((x) => x.getAttribute('role') === 'menuitem');
+const rotuloDe = (x: No) => x.filhos[x.filhos.length - 1]!.filhos[0]!.textContent;
+function montarEtapa(atributos: Record<string, unknown>, extra: { falhar?: (c: Chamada) => number | null; larguraConversa?: number; larguraTela?: number } = {}) {
+  const srv = servidor(atributos, extra.falhar);
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aba: true, atributos, fetch: srv.fetchFalso, cookie: COOKIE_CW, timers: true, larguraConversa: extra.larguraConversa, larguraTela: extra.larguraTela });
+  rodar(JS, n);
+  return { n, srv };
+}
+
+test('ETAPA: o botão «Etapa: Agendado ▾» fica à esquerda do «Tarefas» (o JS mede, o CSS posiciona); sem o «Tarefas» ou sem conversa não aparece; nada é gravado só de olhar', () => {
+  const { n, srv } = montarEtapa({ etapa: 'Agendado' });
+  const r = etapaNo(n);
+  assert.ok(r, 'nasce com a conversa aberta');
+  assert.equal(r.hidden, false);
+  const ab = r.firstChild!;
+  assert.equal(ab.filhos[0]!.textContent, 'Etapa');
+  assert.equal(ab.filhos[1]!.textContent, ': Agendado');
+  assert.equal(ab.getAttribute('aria-haspopup'), 'menu');
+  assert.equal(ab.getAttribute('aria-expanded'), 'false');
+  assert.ok(ab.getAttribute('aria-label')!.startsWith('Etapa: Agendado'));
+  assert.equal(n.vars.get('--dd-wa-etapa-topo'), '100px', 'alinhado ao «Tarefas» (34 px)');
+  assert.equal(n.vars.get('--dd-wa-etapa-dir'), String(1440 - 1100 + 8) + 'px', 'à esquerda do «Tarefas», 8 px de folga');
+  assert.equal(n.vars.get('--dd-wa-etapa-esq'), '1208px', 'celular: à direita do «Tarefas»');
+  assert.equal(srv.chamadas.length, 0, 'olhar não grava nem lê');
+  // sem etapa: só «Etapa ▾»
+  const sem = montarEtapa({});
+  assert.equal(etapaNo(sem.n).firstChild!.filhos[1]!.textContent, '');
+  // sem o botão «Tarefas» (caixa sem Dashboard App): some, sem chute de posição
+  const nA = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, atributos: { etapa: 'Agendado' } });
+  rodar(JS, nA);
+  assert.equal(etapaNo(nA).hidden, true);
+});
+
+test('«Tarefas» e «Etapa»: SOBEM para a linha do nome só com folga (conversa ≥ 860 px e janela ≥ 1280 px); senão ficam numa fileira própria (LINHA), sem cobrir o nome; e no SOBE o nome ganha reserva para terminar em reticências', () => {
+  const marca = (larguraConversa: number, larguraTela: number) => { const { n } = montarEtapa({ etapa: 'Agendado' }, { larguraConversa, larguraTela }); return { n, linha: n.attrs.has('data-dd-wa-cab-linha') }; };
+  assert.equal(marca(891, 1366).linha, false, '1366 px: a conversa tem 891 px → SOBE');
+  assert.equal(marca(860, 1366).linha, false, 'a borda: 860 px ainda sobe');
+  assert.equal(marca(859, 1366).linha, true, 'um pixel a menos: LINHA');
+  assert.equal(marca(704, 1280).linha, true, '1280 px: a conversa tem 704 px → LINHA');
+  assert.equal(marca(900, 1100).linha, true, 'janela < 1280 px: o cabeçalho do Chatwoot empilha em 2 linhas → LINHA mesmo com conversa larga');
+  assert.equal(marca(358, 768).linha, true, 'tablet');
+  assert.equal(marca(390, 390).linha, true, 'celular');
+  // a marca vai e volta com a janela (1 s): encolheu a conversa → LINHA; voltou → SOBE
+  const { n } = montarEtapa({ etapa: 'Agendado' }, { larguraConversa: 900, larguraTela: 1440 });
+  assert.equal(n.attrs.has('data-dd-wa-cab-linha'), false);
+  // a reserva: do começo do «Etapa» até o «Resolver» (+8 px de folga), só no SOBE
+  etapaNo(n).getBoundingClientRect = () => ({ left: 997, top: 14, right: 1079, bottom: 48, width: 82, height: 34 });
+  passar(n);
+  assert.equal(n.varsWrap.get('--dd-wa-cab-reserva'), String(1199 - 997 + 8) + 'px');
+  const linhaMode = montarEtapa({ etapa: 'Agendado' }, { larguraConversa: 700, larguraTela: 1440 });
+  etapaNo(linhaMode.n).getBoundingClientRect = () => ({ left: 120, top: 165, right: 200, bottom: 199, width: 80, height: 34 });
+  passar(linhaMode.n);
+  assert.equal(linhaMode.n.attrs.get('data-dd-wa-cab-linha'), '1');
+  assert.equal(linhaMode.n.varsWrap.has('--dd-wa-cab-reserva'), false, 'na LINHA os botões não cobrem o cabeçalho: sem reserva');
+  // sair do modo tira a marca e a reserva
+  n.location.search = '?modo=padrao';
+  passar(n);
+  assert.equal(n.varsWrap.has('--dd-wa-cab-reserva'), false);
+  assert.equal(n.attrs.has('data-dd-wa-cab-linha'), false);
+});
+
+test('ETAPA: «Veio» grava só custom_attributes.etapa = Compareceu pela API, com a sessão da pessoa, SEM perder os outros atributos; a barra «Etapa: Compareceu · Desfazer» dura 8 s', async () => {
+  const { n, srv } = montarEtapa({ etapa: 'Agendado', data_consulta: '2026-12-08', hora_consulta: '11:00' });
+  etapaNo(n).firstChild!.click();
+  await esperar();
+  assert.equal(etapaNo(n).firstChild!.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(itens(n).map(rotuloDe), ['Agendou', 'Veio', 'Fechou', 'Perdido'], 'só as etapas que o CRM tem (Compareceu, Agendado, Fechou, Perdido existem nas opções)');
+  assert.equal(itens(n)[0]!.hasAttribute('data-on'), true, 'a atual vem marcada');
+  itens(n)[1]!.click();
+  await esperar();
+  const [defs, ler, gravar] = srv.chamadas;
+  assert.ok(defs!.url.endsWith('/api/v1/accounts/4/custom_attribute_definitions?attribute_model=0'));
+  assert.equal(ler!.metodo, 'GET'); assert.equal(ler!.url, '/api/v1/accounts/4/conversations/3');
+  assert.equal(gravar!.metodo, 'POST'); assert.equal(gravar!.url, '/api/v1/accounts/4/conversations/3/custom_attributes');
+  assert.deepEqual(gravar!.corpo, { custom_attributes: { etapa: 'Compareceu', data_consulta: '2026-12-08', hora_consulta: '11:00' } }, 'o objeto INTEIRO, só com a etapa trocada');
+  assert.equal(gravar!.cabecalhos['access-token'], 'tk'); assert.equal(gravar!.cabecalhos.client, 'cl'); assert.equal(gravar!.cabecalhos.uid, 'u@x');
+  assert.equal(srv.chamadas.length, 3, 'nada além de definições, leitura e uma gravação');
+  assert.deepEqual(srv.estado.atributos, { etapa: 'Compareceu', data_consulta: '2026-12-08', hora_consulta: '11:00' });
+  // o botão já mostra o valor novo, e a barra de desfazer aparece
+  assert.equal(etapaNo(n).firstChild!.filhos[1]!.textContent, ': Compareceu');
+  const d = desfazerNo(n);
+  assert.equal(d.hidden, false);
+  assert.equal(d.firstChild!.filhos[0]!.textContent, 'Etapa: ', 'rótulo');
+  assert.equal(d.firstChild!.filhos[1]!.textContent, 'Compareceu');
+  assert.equal(d.filhos[1]!.textContent, 'Desfazer');
+  assert.equal(d.getAttribute('role'), 'status');
+  assert.ok(n.timers.some((t) => t.ms === 8000 && t.ativo), 'some sozinha em 8 s');
+  assert.equal(d.lastChild!.style.width, '0', 'a barrinha anda até zero');
+  assert.equal(d.lastChild!.style.transition, 'width 8s linear');
+  n.timers.filter((t) => t.ms === 8000).forEach((t) => t.fn());
+  assert.equal(d.hidden, true, 'passados os 8 s a barra some');
+});
+
+test('DESFAZER: volta o valor de ANTES pela API (lendo a conversa de novo, para não apagar o que mudou no meio) e avisa «Desfeito»', async () => {
+  const { n, srv } = montarEtapa({ etapa: 'Agendado', qualificacao: 'quente' });
+  etapaNo(n).firstChild!.click(); await esperar();
+  itens(n)[1]!.click(); await esperar();
+  srv.estado.atributos.etapa_extra = 'mudou no meio'; // alguém mexeu em outro campo depois da gravação
+  desfazerNo(n).filhos[1]!.click();
+  assert.equal(desfazerNo(n).hidden, true, 'a barra some ao clicar');
+  await esperar();
+  assert.deepEqual(srv.estado.atributos, { etapa: 'Agendado', qualificacao: 'quente', etapa_extra: 'mudou no meio' });
+  assert.equal(avisoNo(n).textContent, 'Desfeito.');
+  assert.equal(etapaNo(n).firstChild!.filhos[1]!.textContent, ': Agendado');
+});
+
+test('PERDIDO: pergunta SÓ o motivo, com as opções do próprio CRM; grava etapa + motivo juntos; Desfazer remove o motivo que não existia', async () => {
+  const { n, srv } = montarEtapa({ etapa: 'Agendado' });
+  etapaNo(n).firstChild!.click(); await esperar();
+  itens(n)[3]!.click(); await esperar();
+  assert.equal(srv.chamadas.filter((c) => c.metodo === 'POST').length, 0, 'ainda NÃO gravou: falta o motivo');
+  assert.deepEqual(itens(n).map(rotuloDe), ['Preço', 'Sem tempo', 'Mora longe', '← Voltar']);
+  assert.equal(etapaNo(n).lastChild!.filhos[0]!.textContent, 'Qual o motivo de ter perdido?');
+  itens(n)[1]!.click(); await esperar();
+  const post = srv.chamadas.filter((c) => c.metodo === 'POST');
+  assert.equal(post.length, 1);
+  assert.deepEqual(post[0]!.corpo, { custom_attributes: { etapa: 'Perdido', motivo_nao_agendamento: 'Sem tempo' } });
+  assert.equal(desfazerNo(n).firstChild!.filhos[1]!.textContent, 'Perdido');
+  desfazerNo(n).filhos[1]!.click(); await esperar();
+  assert.deepEqual(srv.estado.atributos, { etapa: 'Agendado' }, 'o motivo que não existia some de novo');
+  // «Voltar» devolve ao menu, sem gravar
+  const o = montarEtapa({ etapa: 'Agendado' });
+  etapaNo(o.n).firstChild!.click(); await esperar();
+  itens(o.n)[3]!.click(); await esperar();
+  itens(o.n)[3]!.click();
+  assert.equal(etapaNo(o.n).lastChild!.filhos[0]!.textContent, 'Mudar a etapa');
+  assert.equal(o.srv.chamadas.filter((c) => c.metodo === 'POST').length, 0);
+});
+
+test('PERDIDO sem a lista de motivos no CRM: não grava e diz o que fazer (nada de inventar motivo)', async () => {
+  const srv = servidor({ etapa: 'Agendado' });
+  const semMotivos = (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => srv.fetchFalso(url, init).then((r) => (url.includes('/custom_attribute_definitions') ? { ok: true, status: 200, json: () => Promise.resolve(DEFS.filter((d) => d.attribute_key === 'etapa')) } : r));
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aba: true, atributos: { etapa: 'Agendado' }, fetch: semMotivos, cookie: COOKIE_CW, timers: true });
+  rodar(JS, n);
+  etapaNo(n).firstChild!.click(); await esperar();
+  itens(n)[3]!.click(); await esperar();
+  assert.deepEqual(itens(n).map(rotuloDe), ['← Voltar'], 'sem opções para escolher');
+  assert.equal(etapaNo(n).lastChild!.filhos[0]!.textContent, 'Não achei a lista de motivos.', 'o título não promete o que não há nem fica «carregando» para sempre');
+  assert.ok(etapaNo(n).lastChild!.filhos[1]!.textContent.includes('Perdido: …'), 'e diz o caminho');
+  assert.equal(srv.chamadas.filter((c) => c.metodo === 'POST').length, 0);
+});
+
+test('ETAPA com erro: servidor recusa → nada muda, aparece o aviso que ensina o que fazer e NÃO há barra de desfazer; sem permissão (403) diz isso', async () => {
+  const { n, srv } = montarEtapa({ etapa: 'Agendado' }, { falhar: (c) => (c.metodo === 'POST' ? 500 : null) });
+  etapaNo(n).firstChild!.click(); await esperar();
+  itens(n)[1]!.click(); await esperar();
+  assert.equal(avisoNo(n).textContent, 'Não consegui gravar agora. Nada foi mudado: tente de novo.');
+  assert.equal(avisoNo(n).hidden, false);
+  assert.equal(avisoNo(n).getAttribute('role'), 'status');
+  assert.equal(desfazerNo(n), undefined, 'nada a desfazer');
+  assert.equal(etapaNo(n).firstChild!.filhos[1]!.textContent, ': Agendado', 'o botão segue com o valor que vale');
+  assert.equal(etapaNo(n).firstChild!.disabled, false, 'e volta a funcionar');
+  assert.equal(srv.estado.atributos.etapa, 'Agendado');
+  const p = montarEtapa({ etapa: 'Agendado' }, { falhar: (c) => (c.metodo === 'POST' ? 403 : null) });
+  etapaNo(p.n).firstChild!.click(); await esperar();
+  itens(p.n)[1]!.click(); await esperar();
+  assert.equal(avisoNo(p.n).textContent, 'Você não tem permissão para mudar isso.');
+  // sem sessão do Chatwoot (cookie ausente): nem tenta, avisa
+  const sem = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aba: true, atributos: { etapa: 'Agendado' }, fetch: srv.fetchFalso, cookie: '', timers: true });
+  rodar(JS, sem);
+  const antes = srv.chamadas.length;
+  etapaNo(sem).firstChild!.click(); await esperar();
+  itens(sem)[1]!.click(); await esperar();
+  assert.equal(srv.chamadas.length, antes, 'sem sessão não há chamada');
+  assert.ok(avisoNo(sem).textContent.includes('Nada foi mudado'));
+});
+
+test('ETAPA: Esc fecha o menu (e devolve o foco ao botão); clicar fora também; só um gravar por vez; trocar de conversa fecha', async () => {
+  const { n, srv } = montarEtapa({ etapa: 'Agendado' });
+  const ab = etapaNo(n).firstChild!;
+  ab.click(); await esperar();
+  assert.equal(etapaNo(n).lastChild!.hidden, false);
+  const esc = n.apertar({ key: 'Escape' });
+  assert.equal(esc.prevenido, true); assert.equal(esc.parou, true, 'o Esc é do menu (não fecha a gaveta nem a tela do menu.js)');
+  assert.equal(etapaNo(n).lastChild!.hidden, true);
+  assert.equal(ab.getAttribute('aria-expanded'), 'false');
+  assert.ok(ab.focos >= 1, 'o foco volta ao botão');
+  ab.click(); await esperar();
+  n.disparar('click', { target: { id: '', closest: () => null } });
+  assert.equal(etapaNo(n).lastChild!.hidden, true, 'clique fora fecha');
+  ab.click(); await esperar();
+  n.disparar('click', { target: { id: '', closest: (sel: string) => (sel === '[data-dd-wa-etapa]' ? etapaNo(n) : null) } });
+  assert.equal(etapaNo(n).lastChild!.hidden, false, 'clique dentro não fecha');
+  n.chat.id = 99; // outra conversa
+  passar(n);
+  assert.equal(etapaNo(n).lastChild!.hidden, true, 'trocou de conversa: o menu fecha');
+  assert.equal(srv.chamadas.filter((c) => c.metodo === 'POST').length, 0);
+});
+
+test('ETAPA (CSS): botão de 34 px à esquerda do «Tarefas» pelas variáveis, menu com itens de 44 px, foco visível, barra de desfazer escura com 8 s e sem animar para quem pede menos movimento', () => {
+  const E = 'html[data-dd-wa] [data-dd-wa-etapa]';
+  assert.ok(regra(E + '{position:fixed').some((l) => l.includes('top:var(--dd-wa-etapa-topo,14px)!important')), 'o JS mede, o CSS posiciona (com !important)');
+  assert.ok(regra(E + '>button.abre{').some((l) => l.includes('height:34px') && l.includes('border-radius:9999px')));
+  assert.ok(regra(E + '>.menu button{').some((l) => l.includes('min-height:44px')), 'alvo de toque de 44 px');
+  assert.ok(regra(E + ' button:focus-visible{').length === 1);
+  assert.ok(!CSS_MODO_WHATSAPP.includes('data-dd-tam'), 'sem tamanhos por largura: o botão fica inteiro em qualquer tela');
+  assert.ok(regra('html[data-dd-wa]:not([data-dd-wa-cab-linha]) [data-dd-wa-etapa]{').some((l) => l.includes('right:var(--dd-wa-etapa-dir,200px)!important') && l.includes('left:auto!important')), 'SOBE: à esquerda do «Tarefas»');
+  assert.ok(regra(E + '{position:fixed').some((l) => l.includes('left:var(--dd-wa-etapa-esq,120px)!important') && l.includes('right:auto!important')), 'LINHA: à direita do «Tarefas», na mesma fileira');
+  assert.ok(regra(E + '>.menu{').some((l) => l.includes('left:min(0px,calc(100vw - var(--dd-wa-etapa-esq,120px) - 256px))')), 'o menu nunca passa da borda da janela');
+  assert.ok(regra('{padding-inline-end:var(--dd-wa-cab-reserva,0px)}').some((l) => l.startsWith('html[data-dd-wa]:not([data-dd-wa-cab-linha]) .conversation-details-wrap>div:has(.actions--container)') && l.includes('>div:has(.conversation--header--actions)')), 'a reserva é do grupo do nome (por estrutura, não por posição), só no SOBE');
+  assert.ok(regra('[data-dd-wa-desfazer]{position:fixed').some((l) => l.includes('z-index:71') && l.includes('bottom:calc(env(safe-area-inset-bottom,0px) + 22px)')));
+  assert.ok(CSS_MODO_WHATSAPP.includes('@media (prefers-reduced-motion:reduce){\nhtml[data-dd-wa] [data-dd-wa-desfazer] .barra{display:none}'));
+});
+
+// ── CONSULTA embaixo do nome, PRÓXIMO PASSO na faixa da Sofia e RELÓGIO na lista ──────────────────────────────────────────────────────────────
+const TEXTO_SOFIA = { modo: 'ativa', tit: '🤖 A Sofia está respondendo este paciente', sub: 'Para conversar sem a Sofia, clique em «Pausar a Sofia».' };
+const passoNo = (n: ReturnType<typeof navegador>) => n.faixa!.filhos.find((f) => f.hasAttribute('data-dd-passo'))!;
+const ladoDe = (p: No) => p.firstChild!;
+const botoesDoPasso = (n: ReturnType<typeof navegador>) => ladoDe(passoNo(n)).filhos.filter((f) => f.tag === 'button');
+// (no navegador de mentira o textContent é só um campo: o texto de um nó é o dele mais o dos filhos, como no DOM de verdade)
+const textoDoLado = (n: ReturnType<typeof navegador>) => ladoDe(passoNo(n)).filhos.map((f) => (f.textContent || '') + f.filhos.map((x) => x.textContent).join('')).join(' | ');
+const dtLocal = (offsetDias: number, h = 11) => { const d = new Date(); d.setDate(d.getDate() + offsetDias); d.setHours(h, 0, 0, 0); return d; };
+const isoDe = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+test('CONSULTA: «📅 seg 07/12 às 19h» na linha de baixo do nome, da data_consulta (ou da próxima sessão); some sem data; nunca duplica', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, cabecalho: true, atributos: { data_consulta: '2026-12-07', hora_consulta: '19:00' } });
+  rodar(JS, n);
+  const chips = () => n.linhaNo!.filhos.filter((f) => f.hasAttribute('data-dd-wa-consulta'));
+  assert.equal(chips().length, 1);
+  assert.equal(chips()[0]!.textContent, '📅 seg 07/12 às 19h');
+  passar(n); passar(n);
+  assert.equal(chips().length, 1, 'nunca duplica');
+  n.chat.custom_attributes = { proxima_sessao: '2026-12-11', hora_sessao: '14:30' };
+  passar(n);
+  assert.equal(chips()[0]!.textContent, '📅 sex 11/12 às 14h30', 'sem consulta, a próxima sessão');
+  n.chat.custom_attributes = {};
+  passar(n);
+  assert.equal(chips().length, 0, 'sem data nada aparece');
+  const css = regra('html[data-dd-wa] [data-dd-wa-consulta]{')[0]!;
+  assert.ok(css.includes('flex:none') && css.includes('color:var(--dd-wa-verde-texto)'));
+});
+
+test('PRÓXIMO PASSO a): paciente esperando → «Responder Maria · esperando há 4h50 [Responder]» com a cor da espera; o botão só põe o cursor na caixa; nada é enviado nem gravado', () => {
+  const T = Math.round(Date.now() / 1000);
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [{ id: 1, created_at: T - 290 * 60, message_type: 0, content: 'oi' }], area: true, aviso: TEXTO_SOFIA, caixa: {}, nomeContato: 'MARIA da Silva', atributos: {} });
+  rodar(JS, n);
+  assert.equal(n.faixa!.getAttribute('data-dd-passo-on'), '1');
+  assert.equal(textoDoLado(n), 'Responder Maria | esperando há 4h50 | Responder');
+  const pilula = ladoDe(passoNo(n)).filhos[1]!;
+  assert.equal(pilula.getAttribute('data-dd-cor'), 'vermelho');
+  botoesDoPasso(n)[0]!.click();
+  assert.ok(n.editorNo!.focos >= 1, 'o cursor vai para a caixa');
+  assert.equal(n.execucoes.length, 0, 'não escreve nada');
+  assert.equal(n.despachos.length, 0);
+  // a conta do tempo anda: 20 min → amarelo
+  n.chat.messages[0]!.created_at = T - 20 * 60;
+  passar(n);
+  assert.equal(ladoDe(passoNo(n)).filhos[1]!.getAttribute('data-dd-cor'), 'amarelo');
+  assert.equal(n.faixa!.filhos.filter((f) => f.hasAttribute('data-dd-passo')).length, 1, 'um só próximo passo na faixa');
+});
+
+test('PRÓXIMO PASSO a): a resposta automática do robô NÃO tira o paciente da espera, mas uma resposta humana tira (vira «nada pendente»)', () => {
+  const T = Math.round(Date.now() / 1000);
+  const msgs: Msg[] = [{ id: 1, created_at: T - 30 * 60, message_type: 0 }, { id: 2, created_at: T - 29 * 60, message_type: 1, content: 'Recebemos sua mensagem', sender: { type: 'agent_bot' } }];
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: msgs, area: true, aviso: TEXTO_SOFIA, nomeContato: 'Ana', atributos: {} });
+  rodar(JS, n);
+  assert.equal(textoDoLado(n), 'Responder Ana | esperando há 30 min | Responder');
+  n.chat.messages.push({ id: 3, created_at: T - 5 * 60, message_type: 1, content: 'Olá, Ana!', sender: { type: 'user' } });
+  passar(n);
+  assert.equal(textoDoLado(n), '✓ Nada pendente nesta conversa');
+});
+
+test('PRÓXIMO PASSO b): consulta que já passou («veio na avaliação de DD/MM?») → [Sim, veio] grava Compareceu; [Não veio] grava Faltou/Resgate SÓ se existirem no CRM, senão abre o menu da etapa', async () => {
+  const ontem = dtLocal(-2);
+  const dia = `${String(ontem.getDate()).padStart(2, '0')}/${String(ontem.getMonth() + 1).padStart(2, '0')}`;
+  const attrs = { etapa: 'Agendado', data_consulta: isoDe(ontem), hora_consulta: '11:00' };
+  const monta = (defs: unknown[]) => {
+    const srv = servidor(attrs);
+    const f = (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => (url.includes('/custom_attribute_definitions') ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(defs) }) : srv.fetchFalso(url, init));
+    const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aba: true, aviso: TEXTO_SOFIA, nomeContato: 'Maria Souza', atributos: attrs, fetch: f, cookie: COOKIE_CW, timers: true });
+    rodar(JS, n);
+    return { n, srv };
+  };
+  const a = monta(DEFS);
+  assert.equal(textoDoLado(a.n), `Maria veio na avaliação de ${dia}? | Sim, veio | Não veio`);
+  botoesDoPasso(a.n)[0]!.click(); await esperar();
+  assert.deepEqual(a.srv.estado.atributos, { ...attrs, etapa: 'Compareceu' }, '«Sim, veio» → Compareceu e nada mais');
+  assert.equal(desfazerNo(a.n).hidden, false, 'com Desfazer');
+  // «Não veio» com «Faltou» e «Resgate» no CRM: grava os dois
+  const b = monta(DEFS);
+  botoesDoPasso(b.n)[1]!.click(); await esperar();
+  assert.deepEqual(b.srv.estado.atributos, { ...attrs, etapa: 'Resgate', situacao_consulta: 'Faltou' });
+  assert.equal(desfazerNo(b.n).filhos[0]!.filhos[1]!.textContent, 'Resgate');
+  desfazerNo(b.n).filhos[1]!.click(); await esperar();
+  assert.deepEqual(b.srv.estado.atributos, attrs, 'Desfazer volta tudo (e tira a chave que não existia)');
+  // sem nenhuma das duas opções: não inventa, abre o menu da etapa
+  const c = monta(DEFS.filter((d) => d.attribute_key === 'motivo_nao_agendamento').concat([{ attribute_key: 'etapa', attribute_values: ['Agendado', 'Perdido'] }] as never));
+  botoesDoPasso(c.n)[1]!.click(); await esperar();
+  assert.equal(c.srv.chamadas.filter((x) => x.metodo === 'POST').length, 0, 'nada gravado');
+  assert.equal(avisoNo(c.n).textContent, 'Escolha a etapa certa no botão «Etapa».');
+  assert.equal(etapaNo(c.n).lastChild!.hidden, false, 'o menu da etapa abriu');
+  // quem já está Compareceu/Perdido não recebe a pergunta
+  const d = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aviso: TEXTO_SOFIA, atributos: { ...attrs, etapa: 'Compareceu' } });
+  rodar(JS, d);
+  assert.equal(textoDoLado(d), '✓ Nada pendente nesta conversa');
+});
+
+test('PRÓXIMO PASSO c): consulta amanhã → [Confirmar] só coloca o texto na CAIXA (revisar e enviar); caixa com texto, em nota privada ou ausente não é mexida; NUNCA envia', () => {
+  const amanha = dtLocal(1);
+  const attrs = { etapa: 'Agendado', data_consulta: isoDe(amanha), hora_consulta: '11:00' };
+  const monta = (caixa: { texto?: string; privada?: boolean; semEditor?: boolean }) => { const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aviso: TEXTO_SOFIA, nomeContato: 'Maria Souza', atributos: attrs, caixa, botaoEnviar: 'Enviar' }); rodar(JS, n); return n; };
+  const n = monta({});
+  assert.equal(textoDoLado(n), 'Confirmar a consulta de amanhã às 11h | Confirmar');
+  botoesDoPasso(n)[0]!.click();
+  assert.equal(n.execucoes.length, 1);
+  assert.equal(n.execucoes[0]!.cmd, 'insertText');
+  assert.ok(n.execucoes[0]!.texto.startsWith('Olá, Maria!') && n.execucoes[0]!.texto.includes('às 11h'));
+  assert.equal(n.enviar!.clicks, 0, 'o botão Enviar do Chatwoot NÃO é clicado');
+  assert.equal(n.despachos.length, 0);
+  assert.ok(avisoNo(n).textContent.includes('nada foi enviado'));
+  // caixa com texto: não troca
+  const ocupada = monta({ texto: 'Bom dia, já te respondo' });
+  botoesDoPasso(ocupada)[0]!.click();
+  assert.equal(ocupada.execucoes.length, 0);
+  assert.ok(avisoNo(ocupada).textContent.includes('já tem texto'));
+  // nota privada: não escreve
+  const privada = monta({ privada: true });
+  botoesDoPasso(privada)[0]!.click();
+  assert.equal(privada.execucoes.length, 0);
+  assert.ok(avisoNo(privada).textContent.includes('Mensagem privada'));
+  // sem editor
+  const sem = monta({ semEditor: true });
+  botoesDoPasso(sem)[0]!.click();
+  assert.equal(sem.execucoes.length, 0);
+  assert.ok(avisoNo(sem).textContent.startsWith('Não achei a caixa'));
+});
+
+test('PRÓXIMO PASSO d): nada pendente; e o estado da Sofia fica à direita («✋ Sofia pausada» / «🤖 Sofia respondendo» / «🔕 Sofia calada») com o detalhe no title e ao clicar', () => {
+  const casos: Array<[string, string, string]> = [['ativa', '🤖', 'Sofia respondendo'], ['pausada', '✋', 'Sofia pausada'], ['calada', '🔕', 'Sofia calada']];
+  for (const [modo, ic, nome] of casos) {
+    const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aviso: { modo, tit: 'Título ' + modo, sub: 'Detalhe ' + modo }, atributos: {} });
+    rodar(JS, n);
+    assert.equal(textoDoLado(n), '✓ Nada pendente nesta conversa');
+    const sof = passoNo(n).lastChild!;
+    assert.equal(sof.filhos[0]!.textContent, ic);
+    assert.equal(sof.filhos[1]!.textContent, nome);
+    assert.equal(sof.getAttribute('title'), `Título ${modo} — Detalhe ${modo}`, 'o detalhe fica no title');
+    assert.equal(sof.getAttribute('aria-expanded'), 'false');
+    sof.click();
+    assert.equal(n.faixa!.hasAttribute('data-dd-aberto'), true, 'clicar abre o detalhe');
+    assert.equal(sof.getAttribute('aria-expanded'), 'true');
+    sof.click();
+    assert.equal(n.faixa!.hasAttribute('data-dd-aberto'), false);
+  }
+});
+
+test('PRÓXIMO PASSO: pergunta «Pausar?», resultado/erro e a faixa sem estado NUNCA são escondidos; o passo volta quando passam; sair do modo desfaz tudo', () => {
+  const T = Math.round(Date.now() / 1000);
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [{ id: 1, created_at: T - 60, message_type: 0 }], area: true, aviso: TEXTO_SOFIA, atributos: {} });
+  rodar(JS, n);
+  assert.equal(n.faixa!.hasAttribute('data-dd-passo-on'), true);
+  n.faixa!.setAttribute('data-dd-pausar', 'confirmar'); // «A Sofia vai parar de responder… Pausar?»
+  passar(n);
+  assert.equal(n.faixa!.hasAttribute('data-dd-passo-on'), false, 'o título/pergunta voltam');
+  assert.equal(n.faixa!.filhos.some((f) => f.hasAttribute('data-dd-passo')), false);
+  n.faixa!.setAttribute('data-dd-pausar', 'ativa');
+  passar(n);
+  assert.equal(n.faixa!.hasAttribute('data-dd-passo-on'), true);
+  n.faixa!.props['.dd-sub.dd-ok,.dd-sub.dd-erro,.dd-sub.dd-fixa'] = new No('span'); // «✓ Pronto!…» ou «Não consegui…»
+  passar(n);
+  assert.equal(n.faixa!.hasAttribute('data-dd-passo-on'), false, 'resultado e erro ficam à vista');
+  delete n.faixa!.props['.dd-sub.dd-ok,.dd-sub.dd-erro,.dd-sub.dd-fixa'];
+  passar(n);
+  assert.equal(n.faixa!.hasAttribute('data-dd-passo-on'), true);
+  n.location.search = '?modo=padrao';
+  passar(n);
+  assert.equal(n.faixa!.hasAttribute('data-dd-passo-on'), false);
+  assert.equal(n.faixa!.filhos.some((f) => f.hasAttribute('data-dd-passo')), false, 'sair do modo tira o passo');
+  // sem faixa da Sofia (caixa sem Sofia): nada é inventado
+  const sem = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, atributos: {} });
+  rodar(JS, sem);
+  assert.equal(sem.faixa, null);
+});
+
+test('PRÓXIMO PASSO (CSS): uma linha só, o título da Sofia só aparece aberto ou com pergunta/resultado; botão em contorno; faixa é «container» e a pílula/rótulo encolhem pelo espaço', () => {
+  const B = 'html[data-dd-wa] [data-dd-pausar][data-dd-passo-on]';
+  assert.ok(regra(B + ' .dd-txt{display:none}').length === 1);
+  assert.ok(regra(B + '[data-dd-aberto] .dd-txt{').some((l) => l.includes('flex:1 0 100%')), 'aberto: o detalhe vem embaixo, inteiro');
+  assert.ok(regra(B + ' .dd-bts button{').some((l) => l.includes('background:transparent') && l.includes('border:1px solid var(--dd-wa-verde-texto)')), '«Devolver para a Sofia» em contorno');
+  assert.ok(regra(B + '>[data-dd-passo]{').some((l) => l.includes('flex:1 1 300px') && l.includes('min-width:0')), 'o passo encolhe (reticências) e a faixa quebra sozinha quando não cabe');
+  assert.ok(regra(B + '{').some((l) => l.includes('flex-wrap:wrap')));
+  assert.ok(regra('html[data-dd-wa] [data-dd-pausar]{container:dd-aviso/inline-size}').length === 1);
+  assert.ok(CSS_MODO_WHATSAPP.includes('@container dd-aviso (max-width:560px){\nhtml[data-dd-wa] [data-dd-passo] button.sofia .rot{display:none}'), 'estreito: só o ícone da Sofia');
+  assert.ok(CSS_MODO_WHATSAPP.includes('@container dd-aviso (max-width:430px){\nhtml[data-dd-wa] [data-dd-passo] .esp .pre{display:none}'), 'mais estreito: «há 4h50»');
+  assert.ok(regra('[data-dd-passo] .txt{').some((l) => l.includes('text-overflow:ellipsis') && l.includes('white-space:nowrap')));
+  for (const c of ['verde', 'amarelo', 'vermelho']) assert.ok(regra(`[data-dd-cor="${c}"]{`).some((l) => l.includes(`var(--dd-wa-esp-${c}-f)`) && l.includes(`var(--dd-wa-esp-${c})`)), c);
+});
+
+test('CORES da espera: texto com contraste ≥ 4,5:1 sobre o fundo suave, no claro e no escuro', () => {
+  const lum = (hex: string) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)); return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!; };
+  const razao = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05); };
+  const claro = CSS_MODO_WHATSAPP.split('\n').find((l) => l.startsWith('html[data-dd-wa]{--dd-wa-esp-verde'))!;
+  for (const c of ['verde', 'amarelo', 'vermelho']) {
+    const t = claro.match(new RegExp(`--dd-wa-esp-${c}:(#[0-9a-f]{6})`))![1]!, f = claro.match(new RegExp(`--dd-wa-esp-${c}-f:(#[0-9a-f]{6})`))![1]!;
+    assert.ok(razao(t, f) >= 4.5, `${c} claro ${razao(t, f).toFixed(2)}`);
+  }
+  // escuro: o fundo suave é translúcido sobre o #161717 da lista; confere sobre o fundo composto aproximado
+  const escuro = CSS_MODO_WHATSAPP.split('\n').find((l) => l.startsWith('html[data-dd-wa] body.dark{--dd-wa-esp-verde'))!;
+  const compor = (rgba: string) => { const m = rgba.match(/rgba\((\d+),(\d+),(\d+),([\d.]+)\)/)!; const a = Number(m[4]); const base = [0x16, 0x17, 0x17]; return '#' + [1, 2, 3].map((i, k) => Math.round(Number(m[i]) * a + base[k]! * (1 - a)).toString(16).padStart(2, '0')).join(''); };
+  for (const c of ['verde', 'amarelo', 'vermelho']) {
+    const t = escuro.match(new RegExp(`--dd-wa-esp-${c}:(#[0-9a-f]{6})`))![1]!, f = escuro.match(new RegExp(`--dd-wa-esp-${c}-f:(rgba\\([^)]*\\))`))![1]!;
+    assert.ok(razao(t, compor(f)) >= 4.5, `${c} escuro ${razao(t, compor(f)).toFixed(2)}`);
+  }
+});
+
+test('RELÓGIO na lista: «⏱ 6 min» colorido quando o paciente espera (o waiting_since completa o histórico curto da lista); senão a última atividade em cinza; nome repetido ou desconhecido fica cinza', () => {
+  const T = Math.round(Date.now() / 1000);
+  type Conv = { id: number; meta: { sender: { name: string } }; messages: Array<Record<string, unknown>>; waiting_since?: number };
+  const conv = (id: number, nome: string, extra: Partial<Conv>): Conv => ({ id, meta: { sender: { name: nome } }, messages: [], ...extra });
+  const todas = [
+    conv(10, 'Maria Souza', { waiting_since: T - 6 * 60, messages: [{ id: 1, created_at: T - 6 * 60, message_type: 0 }] }),
+    conv(11, 'Ana Lima', { waiting_since: 0, messages: [{ id: 2, created_at: T - 3 * 60, message_type: 1, sender: { type: 'user' }, content: 'oi' }] }),
+    conv(12, 'Bia Rocha', { waiting_since: T - 100 * 60, messages: [{ id: 3, created_at: T - 99 * 60, message_type: 1, sender: { type: 'agent_bot' }, content: 'Recebemos sua mensagem' }] }),
+    conv(13, 'Repetido', { waiting_since: T - 5 * 60, messages: [{ id: 4, created_at: T - 5 * 60, message_type: 0 }] }),
+    conv(14, 'Repetido', { waiting_since: T - 50 * 60, messages: [{ id: 5, created_at: T - 50 * 60, message_type: 0 }] }),
+  ];
+  const n = navegador({
+    path: '/app/accounts/4/conversations/3', mensagens: [], todas,
+    spans: [
+      { texto: '6m • 6m', cartao: 'Maria Souza\nOlá\n6m • 6m' }, { texto: '3m • 3m', cartao: 'Ana Lima\nOK\n3m • 3m' }, { texto: '2h • 99m', cartao: 'Bia Rocha\nRecebemos sua mensagem' },
+      { texto: '5m • 5m', cartao: 'Repetido\nx' }, { texto: '1d • 1d', cartao: 'Fulano Sem Conversa\nx' },
+    ],
+  });
+  rodar(JS, n);
+  const lido = n.spansNo.map((x) => [x.getAttribute('data-dd-esp'), x.getAttribute('data-dd-cor')]);
+  assert.deepEqual(lido, [['⏱ 6 min', 'verde'], ['3m', 'cinza'], ['⏱ 1h40', 'vermelho'], ['5m', 'cinza'], ['1d', 'cinza']]);
+  // o texto original do Chatwoot nunca é reescrito (o Vue o reescreve; o desenho vem do atributo + ::after)
+  assert.deepEqual(n.spansNo.map((x) => x.textContent), ['6m • 6m', '3m • 3m', '2h • 99m', '5m • 5m', '1d • 1d']);
+  // a conversa mudou (o paciente foi respondido): na passada seguinte volta ao cinza
+  todas[0]!.messages.push({ id: 6, created_at: T - 60, message_type: 1, sender: { type: 'user' }, content: 'resp' });
+  todas[0]!.waiting_since = 0;
+  passar(n);
+  assert.deepEqual([n.spansNo[0]!.getAttribute('data-dd-esp'), n.spansNo[0]!.getAttribute('data-dd-cor')], ['6m', 'cinza']);
+  // o CSS: o texto do Vue some (fonte 0) e o atributo é desenhado por ::after, nas mesmas cores da faixa
+  assert.ok(regra('html[data-dd-wa] .conversations-list [data-dd-esp]{').some((l) => l.includes('font-size:0!important')));
+  assert.ok(regra('.conversations-list [data-dd-esp]::after{').some((l) => l.includes('content:attr(data-dd-esp)')));
+  for (const c of ['verde', 'amarelo', 'vermelho', 'cinza']) assert.ok(regra(`[data-dd-esp][data-dd-cor="${c}"]::after{`).length === 1, c);
+  // sair do modo tira os atributos
+  n.location.search = '?modo=padrao';
+  passar(n);
+  assert.ok(n.spansNo.every((x) => !x.hasAttribute('data-dd-esp') && !x.hasAttribute('data-dd-cor')));
 });

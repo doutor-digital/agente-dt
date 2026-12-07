@@ -105,6 +105,7 @@ const PAUSAR_JS = String.raw`(function(){
       + B + ' button.dd-neutro:hover{background:#f1f4f8}'
       + B + ' button.dd-link{background:none;border:0;min-height:0;padding:6px 0;margin-top:2px;color:inherit;font-size:13px;text-decoration:underline}'
       + B + ' button.dd-link:hover{background:none;opacity:.8}'
+      + B + ' button.dd-ver{display:none}' // «▾ ver detalhes»: só existe para o modo WhatsApp (chatwoot-modo-whatsapp.ts o mostra); nas outras telas a frase de ajuda já aparece sempre
       + B + ' button:focus-visible{outline:3px solid #1f93ff;outline-offset:2px}'
       + B + ' button:disabled{opacity:.6;cursor:default}'
       + BP + '{background:#fff1e0;color:#6b3300;border-bottom-color:#f5d0a0;border-left-color:#c2570a}'
@@ -214,7 +215,7 @@ const PAUSAR_JS = String.raw`(function(){
       sub = 'Para conversar sem a Sofia, clique em «Pausar a Sofia».';
       botoes = [botao('dd-laranja', est.ocupado ? 'Aguarde…' : 'Pausar a Sofia', 'A Sofia para de responder este paciente e a conversa fica com você', function(){ est.confirmando = true; agora(); }, id, conta)];
     }
-    if (est.ocupado) { sub = 'Um instante…'; botoes.forEach(function(x){ x.disabled = true; }); }
+    if (est.ocupado) { sub = 'Um instante…'; subClasse = 'dd-fixa'; botoes.forEach(function(x){ x.disabled = true; }); }
     else if (est.erro && vivo) {
       // o servidor fez o pedido mas não conseguiu conferir: «pode ter» em vez de «não consegui» (dizer que falhou levaria a clicar de novo sem necessidade)
       if (est.talvez) sub = est.erro === 'pausar' ? 'Pode ter pausado — confira em alguns segundos.' : 'Pode ter devolvido — confira em alguns segundos.';
@@ -229,10 +230,25 @@ const PAUSAR_JS = String.raw`(function(){
     var assinatura = modo + '|' + titulo + '|' + sub + '|' + subClasse + '|' + est.ocupado + '|' + comAtalho;
     if (b.getAttribute('data-dd-ass') === assinatura) return;
     b.setAttribute('data-dd-ass', assinatura);
-    while (b.firstChild) b.removeChild(b.firstChild);
+    // o «próximo passo» do modo WhatsApp (chatwoot-modo-whatsapp.ts) mora neste mesmo nó e SOBREVIVE à reconstrução do miolo (senão a faixa piscaria vazia até a passada seguinte dele)
+    for (var f = b.firstChild; f; ) { var nx = f.nextSibling; if (!(f.nodeType === 1 && f.hasAttribute('data-dd-passo'))) b.removeChild(f); f = nx; }
     var t = document.createElement('div'); t.className = 'dd-txt';
     var a = document.createElement('span'); a.className = 'dd-tit'; a.textContent = titulo; t.appendChild(a);
-    if (sub) { var c = document.createElement('span'); c.className = 'dd-sub' + (subClasse ? ' ' + subClasse : ''); c.textContent = sub; t.appendChild(c); }
+    // «▾ ver detalhes» ↔ «▴ fechar»: um botão de verdade (teclado, aria-expanded) que só alterna data-dd-aberto na faixa; o modo WhatsApp (chatwoot-modo-whatsapp.ts) esconde a frase de ajuda até abrir.
+    // Só existe quando há uma frase de ajuda a revelar: resultado, erro e «Um instante…» (subClasse) ficam sempre à vista
+    var ver = null;
+    if (sub && !subClasse) {
+      var aberto = b.hasAttribute('data-dd-aberto');
+      ver = document.createElement('button'); ver.type = 'button'; ver.className = 'dd-ver'; ver.setAttribute('aria-expanded', aberto ? 'true' : 'false'); ver.setAttribute('aria-controls', 'dd-pausar-detalhes');
+      ver.textContent = aberto ? '▴ fechar' : '▾ ver detalhes';
+      ver.onclick = function(){
+        var abrir = !b.hasAttribute('data-dd-aberto');
+        if (abrir) b.setAttribute('data-dd-aberto', '1'); else b.removeAttribute('data-dd-aberto');
+        ver.setAttribute('aria-expanded', abrir ? 'true' : 'false'); ver.textContent = abrir ? '▴ fechar' : '▾ ver detalhes';
+      };
+      t.appendChild(ver);
+    }
+    if (sub) { var c = document.createElement('span'); c.className = 'dd-sub' + (subClasse ? ' ' + subClasse : ''); if (ver) c.id = 'dd-pausar-detalhes'; c.textContent = sub; t.appendChild(c); }
     if (comAtalho) t.appendChild(botao('dd-link', 'Pausar a Sofia na clínica toda', 'Abre a tela onde se pausa a Sofia de todos os pacientes da clínica', abrirPausaDaClinica));
     var bts = document.createElement('div'); bts.className = 'dd-bts'; botoes.forEach(function(x){ bts.appendChild(x); });
     b.appendChild(t); b.appendChild(bts);

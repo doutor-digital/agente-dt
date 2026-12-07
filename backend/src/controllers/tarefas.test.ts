@@ -59,6 +59,41 @@ test('o JS da página não usa sintaxe nova demais (crase, ${}, ?., ??, lookbehi
   assert.ok(!/Object\.fromEntries|\.flatMap\(|\.at\(|replaceAll|structuredClone|\.\.\.[A-Za-z_]/.test(js), 'sem APIs/sintaxe recentes (spread, flatMap, at, replaceAll)');
 });
 
+test('página enxuta DENTRO do CRM (07/12/2026): a classe «emb» só vem de iframe ou ?conta=, todo CSS enxuto é escopado nela e os textos continuam no HTML (só somem da tela)', () => {
+  const html = paginaDasTarefas(CW);
+  const cabeca = html.slice(0, html.indexOf('</head>'));
+  const marca = /<script>(try\{if\(window\.top!==window\.self[^<]*)<\/script>/.exec(cabeca);
+  assert.ok(marca, 'o script que marca a página embutida mora no <head> (antes de desenhar: sem piscar)');
+  assert.ok(marca![1]!.includes('window.top!==window.self') && marca![1]!.includes('[?&]conta='), 'embutida = dentro de iframe OU com o parâmetro conta');
+  assert.ok(marca![1]!.includes('" emb"'), 'só ganha a classe emb');
+  // roda de verdade: fora do iframe e sem conta → sem a classe; em iframe, ou com ?conta=1 → com a classe
+  const roda = (top: unknown, search: string) => {
+    const self: Record<string, unknown> = {};
+    const doc = { documentElement: { className: '' } };
+    new Function('window', 'document', 'location', marca![1]!)({ top: top ?? self, self, ...{} }, doc, { search });
+    return doc.documentElement.className;
+  };
+  assert.equal(roda(null, ''), '', 'aberta direto no navegador, sem conta: a página fica como está');
+  assert.equal(roda({}, ''), ' emb', 'dentro de um iframe');
+  assert.equal(roda(null, '?conta=1'), ' emb', 'com o parâmetro conta');
+  assert.equal(roda(null, '?menu=1'), '', 'só menu=1 não basta');
+  // CSS: tudo que é enxuto começa em html.emb
+  const css = html.slice(html.indexOf('/* DENTRO DO CRM'), html.indexOf('@media (max-width:520px)'));
+  const regras = css.split('\n').filter((l) => l.includes('{') && !l.startsWith('/*') && !l.startsWith('   '));
+  assert.ok(regras.length >= 10);
+  for (const l of regras) for (const sel of l.slice(0, l.indexOf('{')).split(',')) assert.ok(sel.trim().startsWith('html.emb '), `fora do escopo html.emb: ${sel}`);
+  const esconde = regras.find((l) => l.includes('display:none!important'))!;
+  for (const alvo of ['.topo .un', '#faixaModo', '#faixaConversa', '#faixaZap', '#zapArea', '.lig-qr', '.lig-acoes p.dica', '.lig-res .rot', '.lig-res .dica', '.lig-topo']) assert.ok(esconde.includes('html.emb ' + alvo), `some: ${alvo}`);
+  assert.ok(esconde.includes('#unidadeSel:not([hidden])'), 'com várias unidades o seletor de unidade continua à vista');
+  assert.ok(regras.some((l) => l.includes('.lig-num::before') && l.includes('📞')) && regras.some((l) => l.includes('Ligou?')), 'ligar numa linha: 📞 número · Copiar · Ligar; «Ligou?» antes de Atendeu/Não atendeu');
+  assert.ok(regras.some((l) => l.includes('.lig-res .linha .bt') && l.includes('height:32px')), 'botões de 32 px');
+  // os textos seguem no HTML/JS: só somem da tela
+  const js = scriptDaPagina();
+  for (const t of ['Falta o seu WhatsApp:', 'Depois de ligar, registre:', 'Para ligar pelo WhatsApp, use o app no celular da recepção.', 'Câmera do celular: abre o discador']) assert.ok(js.includes(t), t);
+  // fora do CRM nada muda: nenhuma regra enxuta sem o escopo, e as regras de antes seguem
+  assert.ok(html.includes('.lig-qr{display:grid;') && html.includes('.topo .un{margin-left:auto;'), 'as regras de antes continuam como estavam');
+});
+
 test('a página usa as rotas das Tarefas, e elas existem no roteador e no servidor', () => {
   const js = scriptDaPagina();
   for (const rota of ["'/api/public/tarefas?slug='", "'/api/public/tarefas/contexto?slug='", "'/api/public/tarefas/buscar?slug='", "'/api/public/tarefas/modelos?slug='", "'/api/public/tarefas'", "'/api/public/tarefas/zap'", "'/resultado'", "'/cancelar'", "'/confirmar'", "'/feita'", "'/editar'", "'/api/public/testar-ia/unidades'"]) {

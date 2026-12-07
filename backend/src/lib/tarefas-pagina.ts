@@ -143,8 +143,22 @@ details[open]>summary{margin-bottom:8px}
 .lig-res{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:12px}
 .lig-res .linha .bt{flex:1 1 130px}
 a.bt{text-decoration:none}
+/* DENTRO DO CRM (a classe «emb» no <html>: página num iframe ou aberta com ?conta=): versão enxuta, prévia aprovada pelo João em 07/12/2026. Os textos seguem no HTML (só somem da tela);
+   fora do CRM nada disto vale. O seletor de unidade só some quando não há o que escolher (com várias unidades ele fica). */
+html.emb .topo .un:not(:has(#unidadeSel:not([hidden]))),html.emb #faixaModo,html.emb #faixaConversa,html.emb #faixaZap,html.emb #zapArea,html.emb .lig-qr,html.emb .lig-acoes p.dica,html.emb .lig-res .rot,html.emb .lig-res .dica,html.emb .lig-topo{display:none!important}
+html.emb section.card.lig{padding:12px 14px;margin-bottom:12px}
+html.emb .lig-corpo{display:block;min-height:0;padding:0;margin:0}
+html.emb .lig-acoes{display:flex;align-items:center;gap:12px;width:100%;flex-wrap:wrap}
+html.emb .lig-num{font-size:18px;line-height:24px;margin:0;white-space:nowrap}
+html.emb .lig-num::before{content:"📞 ";font-size:15px}
+html.emb .lig-acoes .linha{margin:0;gap:8px}
+html.emb .lig-acoes .linha .bt,html.emb .lig-res .linha .bt{height:32px;min-height:32px;padding:0 12px;font-size:13px;width:auto;flex:0 0 auto}
+html.emb .lig-res{display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:10px}
+html.emb .lig-res .linha{width:auto;margin:0;gap:8px}
+html.emb .lig-res::before{content:"Ligou?";font-size:13px;color:var(--wa-sub);margin-right:2px}
 @media (max-width:520px){.abas{flex-wrap:nowrap;max-width:100%;overflow-x:auto}.aba{padding:7px 9px;flex:none}body{padding-left:max(12px,env(safe-area-inset-left,0px));padding-right:max(12px,env(safe-area-inset-right,0px))}.card{padding:14px}.topo .un{margin-left:0;width:100%}.barra .dir{margin-left:0;width:100%}.barra .dir .bt{flex:1}.cel-tela{min-height:380px}}
-</style></head><body>
+</style>
+<script>try{if(window.top!==window.self||/[?&]conta=/.test(location.search))document.documentElement.className+=" emb"}catch(e){document.documentElement.className+=" emb"}</script></head><body>
 <div class="topo"><img class="logo" src="__LOGO_DD__" alt="Doutor Digital" width="28" height="28"><b>Tarefas</b>
   <span class="un"><span id="modo" class="pill off" hidden></span><select id="unidadeSel" hidden aria-label="Unidade"></select><span id="unidadeNome"></span></span></div>
 <div id="avisos"></div>
@@ -875,6 +889,9 @@ a.bt{text-decoration:none}
   }
   $('btNova').addEventListener('click', function(){ if (U && D) abrirForm('novo', null); });
   $('quemSel').addEventListener('change', function(){ QUEM = $('quemSel').value; PAINEL = null; desenhar(); });
+  // aba da conversa aberta como JANELA no CRM (modo WhatsApp): com o foco aqui dentro o Esc não chega à tela de fora, então a página avisa o pai e o menu.js fecha a janela
+  // (a página fica viva por trás: o que estava sendo digitado continua lá). Só pergunta/avisa o Chatwoot, na origem dele; nada é gravado.
+  document.addEventListener('keydown', function(ev){ if (ev.key === 'Escape' && !ev.defaultPrevented && !MENU) { try { window.parent.postMessage({ event: 'dd:fechar-janela' }, CW); } catch (e) {} } });
   function pedirContexto(){ try { window.parent.postMessage('chatwoot-dashboard-app:fetch-info', '*'); } catch (e) {} }
   window.addEventListener('message', function(ev){
     if (!origemDoCrm(ev.origin) || ev.source !== window.parent) return;
