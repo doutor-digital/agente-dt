@@ -297,25 +297,18 @@ const REGRAS: string[] = [
   // O JS só marca `data-dd-auto`; o 🕘 liga `data-dd-wa-reg` no <html> e eles voltam. Nada é apagado.
   `${R}:not([data-dd-wa-reg]) [data-dd-auto]{display:none!important}`,
   // ── ETAPA (um botão só, à esquerda do «Tarefas») + aviso e DESFAZER de 8 s (prévia aprovada em 07/12) ──────────────────────────────────────────────────────────────
-  // O botão é um nó no <body>; o JS só mede o «Tarefas» e grava `--dd-wa-etapa-topo` e `--dd-wa-etapa-dir` (celular: `--dd-wa-etapa-esq`, à direita do «Tarefas», na mesma linha). O texto encolhe pela largura da conversa
-  // (`data-dd-tam`): «Etapa: Agendado ▾» → «Etapa ▾» → «▾» (com dica), nada se sobrepõe
-  `${R} [data-dd-wa-etapa]{position:fixed;z-index:56;top:var(--dd-wa-etapa-topo,14px)!important;right:var(--dd-wa-etapa-dir,200px)!important;font-family:var(--dd-wa-fonte)}`,
-  '@media (max-width:767px){',
-  `${R} [data-dd-wa-etapa]{right:auto!important;left:var(--dd-wa-etapa-esq,120px)!important;max-width:calc(100vw - var(--dd-wa-etapa-esq,120px) - 12px)}`,
-  '}',
+  // O botão é um nó no <body>; o JS só mede o «Tarefas» e grava `--dd-wa-etapa-topo` com `--dd-wa-etapa-esq` (LINHA: à direita do «Tarefas», na mesma fileira) ou `--dd-wa-etapa-dir` (SOBE: à esquerda dele, no cabeçalho)
+  `${R} [data-dd-wa-etapa]{position:fixed;z-index:56;top:var(--dd-wa-etapa-topo,14px)!important;right:auto!important;left:var(--dd-wa-etapa-esq,120px)!important;max-width:calc(100vw - var(--dd-wa-etapa-esq,120px) - 12px);font-family:var(--dd-wa-fonte)}`,
+  `${R}:not([data-dd-wa-cab-linha]) [data-dd-wa-etapa]{left:auto!important;right:var(--dd-wa-etapa-dir,200px)!important;max-width:none}`,
   `${R} [data-dd-wa-etapa][hidden]{display:none}`,
-  `${R} [data-dd-wa-etapa]>button.abre{display:inline-flex;align-items:center;gap:6px;height:34px;max-width:100%;padding:0 14px;border:1px solid var(--dd-wa-linha);border-radius:9999px;background:var(--dd-wa-lista);color:var(--dd-wa-texto);font:600 13px/1 var(--dd-wa-fonte);cursor:pointer;white-space:nowrap}`,
+  `${R} [data-dd-wa-etapa]>button.abre{display:inline-flex;align-items:center;gap:0;height:34px;max-width:100%;padding:0 14px;border:1px solid var(--dd-wa-linha);border-radius:9999px;background:var(--dd-wa-lista);color:var(--dd-wa-texto);font:600 13px/1 var(--dd-wa-fonte);cursor:pointer;white-space:nowrap}`,
   `${R} [data-dd-wa-etapa]>button.abre:hover{background:var(--dd-wa-hover)}`,
   `${R} [data-dd-wa-etapa]>button.abre[aria-expanded="true"]{background:var(--dd-wa-verde-claro);border-color:var(--dd-wa-verde-texto);color:var(--dd-wa-verde-texto)}`,
   `${R} [data-dd-wa-etapa]>button.abre .v{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--dd-wa-verde-texto)}`,
-  `${R} [data-dd-wa-etapa]>button.abre .seta{flex:none;color:var(--dd-wa-texto2);font-size:10px}`,
-  `${R} [data-dd-wa-etapa][data-dd-tam="curto"]>button.abre .v{display:none}`,
-  `${R} [data-dd-wa-etapa][data-dd-tam="seta"]>button.abre{padding:0 12px}`,
-  `${R} [data-dd-wa-etapa][data-dd-tam="seta"]>button.abre .e,${R} [data-dd-wa-etapa][data-dd-tam="seta"]>button.abre .v{display:none}`,
-  `${R} [data-dd-wa-etapa]>.menu{position:absolute;top:40px;right:0;min-width:248px;max-width:calc(100vw - 16px);padding:6px;border:1px solid var(--dd-wa-linha);border-radius:12px;background:var(--dd-wa-lista);color:var(--dd-wa-texto);box-shadow:0 8px 28px rgba(11,20,26,.22)}`,
-  '@media (max-width:767px){',
-  `${R} [data-dd-wa-etapa]>.menu{right:auto;left:0}`,
-  '}',
+  `${R} [data-dd-wa-etapa]>button.abre .seta{flex:none;margin-left:6px;color:var(--dd-wa-texto2);font-size:10px}`,
+  // o menu abre para o lado em que há espaço: LINHA = para a direita (e se não couber na janela, recua o que faltar); SOBE = para a esquerda, a partir da borda direita do botão
+  `${R} [data-dd-wa-etapa]>.menu{position:absolute;top:40px;left:min(0px,calc(100vw - var(--dd-wa-etapa-esq,120px) - 256px));min-width:248px;max-width:calc(100vw - 16px);padding:6px;border:1px solid var(--dd-wa-linha);border-radius:12px;background:var(--dd-wa-lista);color:var(--dd-wa-texto);box-shadow:0 8px 28px rgba(11,20,26,.22)}`,
+  `${R}:not([data-dd-wa-cab-linha]) [data-dd-wa-etapa]>.menu{left:auto;right:0}`,
   `${R} [data-dd-wa-etapa]>.menu[hidden]{display:none}`,
   `${R} [data-dd-wa-etapa]>.menu button{display:flex;width:100%;align-items:center;gap:10px;min-height:44px;padding:6px 10px;border:0;border-radius:8px;background:none;color:var(--dd-wa-texto);font:500 14px/1.25 var(--dd-wa-fonte);text-align:left;cursor:pointer}`,
   `${R} [data-dd-wa-etapa]>.menu button:hover{background:var(--dd-wa-hover)}`,
@@ -458,16 +451,15 @@ const REGRAS: string[] = [
   `${R} .reply-box>div:last-child{padding:4px 12px 6px!important}`,
   // 6) as abas «Mensagens | Tarefas» viram o botão «Tarefas» no cabeçalho (ícone «list-checks» do Lucide, desenhado por máscara); o painel do Dashboard App abre como JANELA por cima da conversa
   // (as mensagens seguem atrás: o Vue esconde a conversa com v-show, por isso o `display:flex!important`). O fundo escuro e o ✕ são nós do menu.js (`#dd-modal-fundo`, `#dd-modal-x`)
-  // celular (< 768 px): o cabeçalho do Chatwoot tem 2 linhas (nome e «Resolver») e o modo o prendia em 64 px (medido: o conteúdo tem ~85 px): a 2ª linha vazava por cima da linha de baixo. Aqui ele tem 88 px no mínimo e cresce se precisar
-  '@media (max-width:767px){',
+  // até 1279 px (o `xl` do Chatwoot) o cabeçalho dele tem 2 linhas (nome e «Resolver») e o modo o prendia em 64 px (medido: o conteúdo tem ~85 px): a 2ª linha vazava por cima da faixa de baixo. Aqui ele tem 88 px no mínimo e cresce se precisar
+  '@media (max-width:1279px){',
   `${CABEC}{height:auto;min-height:88px}`,
   '}',
-  // celular (< 768 px): o cabeçalho já está cheio (voltar, nome, resolver); aí o botão «Tarefas» fica numa linha própria logo abaixo dele, no fluxo normal
+  // «Tarefas» e «Etapa» têm DOIS jeitos, escolhidos pelo JS (`data-dd-wa-cab-linha` no <html>, ver marcarCabecalhoLinha): LINHA (padrão: celular, tablet e conversa estreita) = uma fileira própria logo abaixo do cabeçalho,
+  // no fluxo normal, sem cobrir nada; SOBE (conversa com ≥ 860 px de largura, sem a marca) = os botões sobem para a linha do nome, no cabeçalho, e o JS reserva o espaço deles (`--dd-wa-cab-reserva`) para o nome terminar em reticências antes
   `${R} .conversation-details-wrap>div.border-b.h-10{height:auto!important;padding:4px 12px;border:0!important;background:transparent!important}`,
-  // computador: o botão sobe para a linha do nome, no cabeçalho
-  '@media (min-width:768px){',
-  `${R} .conversation-details-wrap>div.border-b.h-10{position:absolute!important;top:calc(var(--dd-wa-cab-topo,0px) + 14px);right:180px;height:36px!important;padding:0;z-index:6}`,
-  '}',
+  `${R}:not([data-dd-wa-cab-linha]) .conversation-details-wrap>div.border-b.h-10{position:absolute!important;top:calc(var(--dd-wa-cab-topo,0px) + 14px);right:180px;height:36px!important;padding:0;z-index:6}`,
+  `${R}:not([data-dd-wa-cab-linha]) ${CABEC.slice(R.length + 1)}>div:has(.conversation--header--actions){padding-inline-end:var(--dd-wa-cab-reserva,0px)}`,
   `${R} .conversation-details-wrap>div.border-b.h-10 ul{padding:0!important;min-width:0!important;border:0!important}`,
   `${R} .conversation-details-wrap>div.border-b.h-10 li:first-child{display:none!important}`,
   `${R} .conversation-details-wrap>div.border-b.h-10 li{margin:0!important}`,
@@ -1128,6 +1120,7 @@ const MODO_JS = String.raw`(function(){
     if (btnReg) btnReg.hidden = true; if (btnResp) btnResp.hidden = true;
     if (areaObs) { try { areaObs.disconnect(); } catch (e) {} obsArea = null; }
     if (etapaRaiz) { fecharEtapa(false); etapaRaiz.hidden = true; }
+    document.documentElement.removeAttribute('data-dd-wa-cab-linha'); reservarCabecalho();
     esconderDesfazer(); if (avisoNo) avisoNo.hidden = true;
     var ch = document.querySelector('[' + CONSULTA + ']'); if (ch && ch.parentNode) ch.parentNode.removeChild(ch);
     var ps = document.querySelector('[' + PASSO + ']'); if (ps && ps.parentNode) ps.parentNode.removeChild(ps);
@@ -1384,26 +1377,41 @@ const MODO_JS = String.raw`(function(){
     r.appendChild(ab); r.appendChild(m);
     document.body.appendChild(r); return r;
   }
-  // mede o «Tarefas» (a etapa fica à esquerda dele; no celular, à direita, na mesma linha) e escreve o que a pessoa vê
+  // LINHA ou SOBE (ver o CSS): os botões só sobem para o cabeçalho quando a conversa tem folga (≥ 860 px de largura e o cabeçalho do Chatwoot em 1 linha, a partir de 1280 px de janela);
+  // senão ficam numa fileira própria, sem cobrir o nome. No SOBE o JS reserva o espaço dos botões (do «Etapa» até o «Resolver») para o nome terminar em reticências antes deles
+  function marcarCabecalhoLinha(){
+    var w = document.querySelector('.conversation-details-wrap'), html = document.documentElement; if (!w) return;
+    var lw = w.getBoundingClientRect().width; if (!(lw > 0)) return;
+    var xl = !!(window.matchMedia && window.matchMedia('(min-width:1280px)').matches), linha = !xl || lw < 860;
+    if (linha) { if (html.getAttribute('data-dd-wa-cab-linha') !== '1') html.setAttribute('data-dd-wa-cab-linha', '1'); }
+    else if (html.hasAttribute('data-dd-wa-cab-linha')) html.removeAttribute('data-dd-wa-cab-linha');
+  }
+  function reservarCabecalho(){
+    var w = document.querySelector('.conversation-details-wrap'), html = document.documentElement; if (!w || !w.style) return;
+    var et = etapaRaiz && !etapaRaiz.hidden ? etapaRaiz.getBoundingClientRect() : null, res = document.querySelector('.conversation-details-wrap .actions--container'), rr = res && res.getBoundingClientRect();
+    var valor = !html.hasAttribute('data-dd-wa-cab-linha') && et && rr && rr.width > 0 && rr.left > et.left ? Math.round(rr.left - et.left) + 8 + 'px' : '';
+    if (valor) { if (w.style.getPropertyValue('--dd-wa-cab-reserva') !== valor) w.style.setProperty('--dd-wa-cab-reserva', valor); }
+    else if (w.style.getPropertyValue('--dd-wa-cab-reserva')) w.style.removeProperty('--dd-wa-cab-reserva');
+  }
+  // mede o «Tarefas» (a etapa fica à esquerda dele no SOBE e à direita na LINHA) e escreve o que a pessoa vê
   function atualizarEtapa(){
     var chat = conversa(), a = document.querySelector(ABA_OUTRA), ra = a && a.getBoundingClientRect(), ok = !!(chat && ra && ra.width > 0);
     if (!etapaRaiz) etapaRaiz = criarEtapa();
     var r = etapaRaiz, ab = r.firstChild;
-    if (!ok) { if (!r.hidden) { fecharEtapa(false); r.hidden = true; } return; }
+    if (!ok) { if (!r.hidden) { fecharEtapa(false); r.hidden = true; } reservarCabecalho(); return; }
     if (r.hidden) r.hidden = false;
     if (etapaChat !== null && chat.id !== etapaChat && etapaAberta()) fecharEtapa(false); // trocou de conversa com o menu aberto: fecha
-    var html = document.documentElement, w = document.querySelector('.conversation-details-wrap'), lw = w ? w.getBoundingClientRect().width : 0;
+    var html = document.documentElement;
     if (html.style && html.style.setProperty) {
       var vs = { '--dd-wa-etapa-topo': Math.round(ra.top + (ra.height - 34) / 2) + 'px', '--dd-wa-etapa-dir': Math.round((window.innerWidth || 0) - ra.left) + 8 + 'px', '--dd-wa-etapa-esq': Math.round(ra.right) + 8 + 'px' };
       for (var k in vs) if (html.style.getPropertyValue(k) !== vs[k]) html.style.setProperty(k, vs[k]);
     }
-    var tam = !desktop() || lw === 0 || lw >= 720 ? 'cheio' : lw >= 560 ? 'curto' : 'seta';
-    if (r.getAttribute('data-dd-tam') !== tam) r.setAttribute('data-dd-tam', tam);
     var et = etapaAtual(chat), v = ab.childNodes[1], texto = salvando ? ': gravando…' : et ? ': ' + et : '';
     if (v.textContent !== texto) v.textContent = texto;
     var nome = 'Etapa' + (et ? ': ' + et : '') + '. Mudar a etapa';
     if (ab.getAttribute('aria-label') !== nome) { ab.setAttribute('aria-label', nome); ab.setAttribute('title', nome); }
     if (salvando) { if (!ab.disabled) ab.disabled = true; } else if (ab.disabled) ab.disabled = false;
+    reservarCabecalho();
   }
 
   // ── CONSULTA embaixo do nome, PRÓXIMO PASSO na faixa da Sofia e RELÓGIO na lista (regras puras em chatwoot-crm-enxuto-logica.ts: testadas e as mesmas que rodam aqui) ───────────────────────────
@@ -1596,6 +1604,7 @@ const MODO_JS = String.raw`(function(){
       try { atualizarModal(); } catch (e) {}
       try { marcarTopoCabecalho(); } catch (e) {}
       try { posicionarFerramentas(); } catch (e) {}
+      try { marcarCabecalhoLinha(); } catch (e) {}
       try { atualizarEtapa(); } catch (e) {}
       try { marcarConsulta(); } catch (e) {}
       try { atualizarPasso(); } catch (e) {}

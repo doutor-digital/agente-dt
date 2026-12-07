@@ -221,7 +221,9 @@ function navegador(opts: {
   const body = new No('body');
   // a área das mensagens (1440 px de janela): canto de cima em (97, 1040)
   const abaNo = opts.aba ? Object.assign(new No('a'), { getBoundingClientRect: () => ({ left: 1100, top: 100, right: 1200, bottom: 134, width: 100, height: 34 }) }) : null; // o link «Tarefas»
-  const wrapNo = opts.larguraConversa ? Object.assign(new No('div'), { getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, width: opts.larguraConversa, height: 800 }) }) : null;
+  const varsWrap = new Map<string, string>(); // variáveis CSS que o JS grava na coluna da conversa (--dd-wa-cab-reserva)
+  const wrapNo = opts.larguraConversa ? Object.assign(new No('div'), { getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, width: opts.larguraConversa, height: 800 }), style: { setProperty: (k: string, v: string) => void varsWrap.set(k, v), getPropertyValue: (k: string) => varsWrap.get(k) ?? '', removeProperty: (k: string) => void varsWrap.delete(k) } as unknown as Record<string, string> }) : null;
+  const resolverNo = opts.larguraConversa ? Object.assign(new No('div'), { getBoundingClientRect: () => ({ left: 1199, top: 16, right: 1350, bottom: 48, width: 151, height: 32 }) }) : null;
   const timers: Array<{ fn: () => void; ms: number; ativo: boolean }> = [];
   // a faixa da Sofia (chatwoot-botao-pausar) como o JS dela a monta: data-dd-pausar=modo, com título e frase de ajuda
   const avisoNo = opts.aviso ? (() => {
@@ -256,6 +258,7 @@ function navegador(opts: {
       if (sel === '.conversation-details-wrap>div.h-full.min-h-0') return areaNo;
       if (sel === '.conversation-details-wrap>div.border-b.h-10 li:not(:first-child) a') return abaNo;
       if (sel === '.conversation-details-wrap') return wrapNo;
+      if (sel === '.conversation-details-wrap .actions--container') return resolverNo;
       if (sel === '.conversation-details-wrap>[data-dd-pausar]') return avisoNo;
       if (sel === '[data-dd-passo]') return avisoNo?.filhos.find((f) => f.hasAttribute('data-dd-passo')) ?? null;
       if (sel === '.conversation-details-wrap .conversation--header--actions') return linhaNo;
@@ -287,7 +290,7 @@ function navegador(opts: {
     addEventListener: (t: string, f: (e: unknown) => void) => void (escutasDoc[t] ??= []).push(f),
     activeElement: opts.foco ?? null,
   };
-  const window: Record<string, unknown> = { innerWidth: 1440, matchMedia: (q: string) => ({ matches: q.includes('768') ? (opts.larguraTela ?? 1366) >= 768 : false }) };
+  const window: Record<string, unknown> = { innerWidth: 1440, matchMedia: (q: string) => ({ matches: q.includes('1280') ? (opts.larguraTela ?? 1366) >= 1280 : q.includes('768') ? (opts.larguraTela ?? 1366) >= 768 : false }) };
   window.top = opts.top === false ? {} : window;
   const intl = { n: 0 };
   const IntlContado = {
@@ -316,7 +319,7 @@ function navegador(opts: {
     return r;
   };
   const disparar = (tipo: string, ev: Record<string, unknown>) => void (escutasDoc[tipo] ?? []).forEach((f) => f(ev));
-  return { timers, vars, faixa: avisoNo, linhaNo, editorNo, execucoes, spansNo, get barraNo() { return barraNo; }, trocarBarra: () => { barraNo = new No('aside'); return barraNo; }, tirarBarra: () => { barraNo = null; }, disparar, enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
+  return { timers, vars, varsWrap, faixa: avisoNo, linhaNo, editorNo, execucoes, spansNo, get barraNo() { return barraNo; }, trocarBarra: () => { barraNo = new No('aside'); return barraNo; }, tirarBarra: () => { barraNo = null; }, disparar, enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
 }
 function rodar(codigo: string, n: ReturnType<typeof navegador>) {
   vm.runInNewContext(codigo, n.ctx);
@@ -1451,7 +1454,8 @@ test('CRM enxuto: caixa de escrever mais baixa («Enviar por» compacto: 2px 12p
 
 test('CRM enxuto: as abas «Mensagens | Tarefas» viram o botão «Tarefas» (ícone desenhado, sem emoji) e o painel do Dashboard App abre como JANELA que fecha no ✕, no fundo e no Esc', () => {
   const A = 'html[data-dd-wa] .conversation-details-wrap>div.border-b.h-10';
-  assert.ok(regra(A + '{').some((l) => l.includes('position:absolute!important') && l.includes('top:calc(var(--dd-wa-cab-topo,0px) + 14px)') && l.includes('right:180px')));
+  assert.ok(regra('html[data-dd-wa]:not([data-dd-wa-cab-linha]) .conversation-details-wrap>div.border-b.h-10{').some((l) => l.includes('position:absolute!important') && l.includes('top:calc(var(--dd-wa-cab-topo,0px) + 14px)') && l.includes('right:180px')), 'só sobe para a linha do nome quando a conversa tem folga (sem a marca de LINHA)');
+  assert.ok(regra(A + '{').some((l) => l.includes('height:auto!important') && !l.includes('position:absolute')), 'o padrão (celular, tablet, conversa estreita) é a fileira própria, no fluxo');
   // a faixa roxa do selo entra antes do cabeçalho e o empurra: o botão acompanha o topo REAL do cabeçalho (o JS grava --dd-wa-cab-topo) e o botão do contato é do topo das mensagens
   assert.ok(JS.includes('function marcarTopoCabecalho') && JS.includes("setProperty('--dd-wa-cab-topo', v)") && JS.includes("removeProperty('--dd-wa-cab-topo')"));
   assert.ok(regra('.conversation-details-wrap>div.h-full.min-h-0>div.absolute:has(.i-ph-user-bold){top:8px!important;right:8px!important;width:32px;height:32px').length === 1 && regra('.conversation-details-wrap>div.h-full.min-h-0{position:relative}').length === 1);
@@ -1694,16 +1698,32 @@ test('ETAPA: o botão «Etapa: Agendado ▾» fica à esquerda do «Tarefas» (o
   assert.equal(etapaNo(nA).hidden, true);
 });
 
-test('ETAPA: o texto encolhe pela largura da conversa: «Etapa: Agendado ▾» → «Etapa ▾» → «▾»; no celular fica inteiro', () => {
-  const tam = (larguraConversa: number, larguraTela = 1440) => etapaNo(montarEtapa({ etapa: 'Agendado' }, { larguraConversa, larguraTela }).n).getAttribute('data-dd-tam');
-  assert.equal(tam(900), 'cheio');
-  assert.equal(tam(720), 'cheio');
-  assert.equal(tam(650), 'curto');
-  assert.equal(tam(560), 'curto');
-  assert.equal(tam(480), 'seta');
-  assert.equal(tam(340, 390), 'cheio', 'celular: o botão fica numa linha própria, com espaço');
-  const ab = montarEtapa({ etapa: 'Agendado' }, { larguraConversa: 480 }).n;
-  assert.ok(etapaNo(ab).firstChild!.getAttribute('aria-label')!.startsWith('Etapa: Agendado'), '«▾» sozinho continua com nome e dica');
+test('«Tarefas» e «Etapa»: SOBEM para a linha do nome só com folga (conversa ≥ 860 px e janela ≥ 1280 px); senão ficam numa fileira própria (LINHA), sem cobrir o nome; e no SOBE o nome ganha reserva para terminar em reticências', () => {
+  const marca = (larguraConversa: number, larguraTela: number) => { const { n } = montarEtapa({ etapa: 'Agendado' }, { larguraConversa, larguraTela }); return { n, linha: n.attrs.has('data-dd-wa-cab-linha') }; };
+  assert.equal(marca(891, 1366).linha, false, '1366 px: a conversa tem 891 px → SOBE');
+  assert.equal(marca(860, 1366).linha, false, 'a borda: 860 px ainda sobe');
+  assert.equal(marca(859, 1366).linha, true, 'um pixel a menos: LINHA');
+  assert.equal(marca(704, 1280).linha, true, '1280 px: a conversa tem 704 px → LINHA');
+  assert.equal(marca(900, 1100).linha, true, 'janela < 1280 px: o cabeçalho do Chatwoot empilha em 2 linhas → LINHA mesmo com conversa larga');
+  assert.equal(marca(358, 768).linha, true, 'tablet');
+  assert.equal(marca(390, 390).linha, true, 'celular');
+  // a marca vai e volta com a janela (1 s): encolheu a conversa → LINHA; voltou → SOBE
+  const { n } = montarEtapa({ etapa: 'Agendado' }, { larguraConversa: 900, larguraTela: 1440 });
+  assert.equal(n.attrs.has('data-dd-wa-cab-linha'), false);
+  // a reserva: do começo do «Etapa» até o «Resolver» (+8 px de folga), só no SOBE
+  etapaNo(n).getBoundingClientRect = () => ({ left: 997, top: 14, right: 1079, bottom: 48, width: 82, height: 34 });
+  passar(n);
+  assert.equal(n.varsWrap.get('--dd-wa-cab-reserva'), String(1199 - 997 + 8) + 'px');
+  const linhaMode = montarEtapa({ etapa: 'Agendado' }, { larguraConversa: 700, larguraTela: 1440 });
+  etapaNo(linhaMode.n).getBoundingClientRect = () => ({ left: 120, top: 165, right: 200, bottom: 199, width: 80, height: 34 });
+  passar(linhaMode.n);
+  assert.equal(linhaMode.n.attrs.get('data-dd-wa-cab-linha'), '1');
+  assert.equal(linhaMode.n.varsWrap.has('--dd-wa-cab-reserva'), false, 'na LINHA os botões não cobrem o cabeçalho: sem reserva');
+  // sair do modo tira a marca e a reserva
+  n.location.search = '?modo=padrao';
+  passar(n);
+  assert.equal(n.varsWrap.has('--dd-wa-cab-reserva'), false);
+  assert.equal(n.attrs.has('data-dd-wa-cab-linha'), false);
 });
 
 test('ETAPA: «Veio» grava só custom_attributes.etapa = Compareceu pela API, com a sessão da pessoa, SEM perder os outros atributos; a barra «Etapa: Compareceu · Desfazer» dura 8 s', async () => {
@@ -1836,12 +1856,15 @@ test('ETAPA: Esc fecha o menu (e devolve o foco ao botão); clicar fora também;
 
 test('ETAPA (CSS): botão de 34 px à esquerda do «Tarefas» pelas variáveis, menu com itens de 44 px, foco visível, barra de desfazer escura com 8 s e sem animar para quem pede menos movimento', () => {
   const E = 'html[data-dd-wa] [data-dd-wa-etapa]';
-  assert.ok(regra(E + '{position:fixed').some((l) => l.includes('top:var(--dd-wa-etapa-topo,14px)!important') && l.includes('right:var(--dd-wa-etapa-dir,200px)!important')));
-  assert.ok(CSS_MODO_WHATSAPP.includes('@media (max-width:767px){\n' + E + '{right:auto!important;left:var(--dd-wa-etapa-esq,120px)!important'), 'celular: à direita do «Tarefas»');
+  assert.ok(regra(E + '{position:fixed').some((l) => l.includes('top:var(--dd-wa-etapa-topo,14px)!important')), 'o JS mede, o CSS posiciona (com !important)');
   assert.ok(regra(E + '>button.abre{').some((l) => l.includes('height:34px') && l.includes('border-radius:9999px')));
   assert.ok(regra(E + '>.menu button{').some((l) => l.includes('min-height:44px')), 'alvo de toque de 44 px');
   assert.ok(regra(E + ' button:focus-visible{').length === 1);
-  assert.ok(regra(E + '[data-dd-tam="seta"]>button.abre .e,').length === 1, 'só a seta nas conversas estreitas');
+  assert.ok(!CSS_MODO_WHATSAPP.includes('data-dd-tam'), 'sem tamanhos por largura: o botão fica inteiro em qualquer tela');
+  assert.ok(regra('html[data-dd-wa]:not([data-dd-wa-cab-linha]) [data-dd-wa-etapa]{').some((l) => l.includes('right:var(--dd-wa-etapa-dir,200px)!important') && l.includes('left:auto!important')), 'SOBE: à esquerda do «Tarefas»');
+  assert.ok(regra(E + '{position:fixed').some((l) => l.includes('left:var(--dd-wa-etapa-esq,120px)!important') && l.includes('right:auto!important')), 'LINHA: à direita do «Tarefas», na mesma fileira');
+  assert.ok(regra(E + '>.menu{').some((l) => l.includes('left:min(0px,calc(100vw - var(--dd-wa-etapa-esq,120px) - 256px))')), 'o menu nunca passa da borda da janela');
+  assert.ok(regra('{padding-inline-end:var(--dd-wa-cab-reserva,0px)}').some((l) => l.startsWith('html[data-dd-wa]:not([data-dd-wa-cab-linha]) .conversation-details-wrap>div:has(.actions--container)') && l.includes('>div:has(.conversation--header--actions)')), 'a reserva é do grupo do nome (por estrutura, não por posição), só no SOBE');
   assert.ok(regra('[data-dd-wa-desfazer]{position:fixed').some((l) => l.includes('z-index:71') && l.includes('bottom:calc(env(safe-area-inset-bottom,0px) + 22px)')));
   assert.ok(CSS_MODO_WHATSAPP.includes('@media (prefers-reduced-motion:reduce){\nhtml[data-dd-wa] [data-dd-wa-desfazer] .barra{display:none}'));
 });
