@@ -31,6 +31,7 @@ const cfg = (o: Partial<ConfigDoRodizio> = {}): ConfigDoRodizio => ({
   agentes: [{ id: 11, ponto: 'colab-a' }, { id: 12, ponto: 'colab-b' }, { id: 13, escala: ESCALA }],
   esperaMin: 5,
   intervaloMin: 90,
+  idadeMaxHoras: 48,
   ...o,
 });
 
@@ -67,6 +68,7 @@ function portas(m: Mundo) {
 test('turno pelo ponto: ímpar = no turno; par = intervalo só dentro do prazo; sem batida = fora', () => {
   assert.equal(noTurnoPeloPonto(['08:00'], 12 * 60, 90), true);
   assert.equal(noTurnoPeloPonto(['08:00', '12:00', '13:00'], 14 * 60, 90), true);
+  assert.equal(noTurnoPeloPonto(['08:00', '12:00', '13:00', '17:50'], 18 * 60, 90), false); // bateu a saída do dia: não fica 90 min "no turno"
   assert.equal(noTurnoPeloPonto(['08:00', '11:30'], 12 * 60, 90), true); // no almoço
   assert.equal(noTurnoPeloPonto(['08:00', '11:30'], 14 * 60, 90), false); // saiu e não voltou
   assert.equal(noTurnoPeloPonto([], 12 * 60, 90), false);
@@ -117,6 +119,8 @@ test('elegível: aberta, sem dono, sem pausa, sem Sofia atendendo, esperando mai
   assert.equal(elegivel(conv(1, { etiquetas: ['sofia-atendendo'] }), AGORA, 5), false);
   assert.equal(elegivel(conv(1, { status: 'pending' }), AGORA, 5), false);
   assert.equal(elegivel(conv(1, { status: 'resolved' }), AGORA, 5), false);
+  assert.equal(elegivel(conv(1, { criadaEm: AGORA - 72 * 3_600_000 }), AGORA, 5, 48), false); // estoque antigo não é despejado de uma vez
+  assert.equal(elegivel(conv(1, { criadaEm: AGORA - 47 * 3_600_000 }), AGORA, 5, 48), true);
 });
 
 test('conversa crua do Chatwoot: dono, etiquetas e criação em segundos', () => {
@@ -213,4 +217,26 @@ test('catálogo: chave por unidade, tem seco, nasce desligada e NÃO exige o sec
   assert.equal(a!.quandoVazio, 'desligado');
   assert.ok(!a!.exigeSecoAntes);
   assert.deepEqual(verificarCatalogo(), []);
+});
+
+test('falha ao reler a conversa (rede) pula a conversa e NÃO penaliza o agente', async () => {
+  const m = portas({ conversas: [conv(1), conv(2)], ponto: { 'colab-a': ['08:00'] } });
+  let primeira = true;
+  const original = m.p.conversa;
+  m.p.conversa = async (id) => {
+    if (primeira) {
+      primeira = false;
+      throw new Error('502');
+    }
+    return original(id);
+  };
+  const r = await cicloRodizio(m.p, cfg(), 'ligado', novoEstadoDoRodizio());
+  assert.equal(r.falhas, 1);
+  assert.deepEqual(m.feitos.filter((f) => f.startsWith('atribuir')), ['atribuir 2->11']); // o mesmo agente de menor carga segue valendo
+});
+
+test('configuração: idade máxima e espera têm padrão e limites', () => {
+  const { configs } = lerConfigDoRodizio(JSON.stringify({ a: { caixas: [10], idadeMaxHoras: 9999, agentes: [{ id: 5, escala: ESCALA }] } }));
+  assert.equal(configs.get('a')!.idadeMaxHoras, 48);
+  assert.equal(configs.get('a')!.esperaMin, 5);
 });

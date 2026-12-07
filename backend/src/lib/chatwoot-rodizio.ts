@@ -20,8 +20,8 @@
  *
  * QUEM ESTÁ NO TURNO (por agente, configurado em `CHATWOOT_RODIZIO_CONFIG`, nada pessoal no repositório):
  *  1. PONTO (Tiquetaque, já integrado): o agente tem um `ponto` (o id do colaborador no Tiquetaque, que não é nome nem documento).
- *     Número ÍMPAR de batidas hoje = entrou e ainda não saiu = no turno. Número PAR com batida = saiu ou está no intervalo: segue no turno só
- *     se a última batida foi há menos de `intervaloMin` (90) min (almoço). Sem batida = fora. Se a leitura do ponto FALHAR, cai para a escala.
+ *     Número ÍMPAR de batidas hoje = entrou e ainda não saiu = no turno. Exatamente 2 batidas = no intervalo do almoço: segue no turno só
+ *     se a última batida foi há menos de `intervaloMin` (90) min. 4 ou mais batidas pares = já saiu do dia. Sem batida = fora. Se a leitura do ponto FALHAR, cai para a escala.
  *  2. ESCALA fixa (`escala`: dias da semana 0–6 + início/fim «HH:MM» no fuso da unidade): vale para o agente SEM `ponto` ou quando o ponto não respondeu.
  *  Os usuários de sistema (o robô, o celular da unidade, o painel) NUNCA entram, mesmo que estejam na configuração.
  *
@@ -50,6 +50,7 @@ export const ID_RODIZIO = 'chatwoot-rodizio';
 export const MAX_ATRIBUICOES_POR_CICLO = 10;
 export const ESPERA_PADRAO_MIN = 5;
 export const INTERVALO_PADRAO_MIN = 90;
+export const IDADE_MAXIMA_PADRAO_H = 48;
 /** o robô (Sofia e régua), o celular da unidade e o painel da Lia: usuários de sistema, nunca recebem conversa */
 export const USUARIOS_DE_SISTEMA: readonly number[] = [2, 3, 7];
 export const NOTA_RODIZIO = 'Atribuída pelo rodízio do turno';
@@ -84,6 +85,8 @@ export interface ConfigDoRodizio {
   agentes: AgenteDoRodizio[];
   esperaMin: number;
   intervaloMin: number;
+  /** só entram conversas criadas há menos que isto: o estoque antigo sem dona NÃO é despejado de uma vez nas meninas do turno */
+  idadeMaxHoras: number;
 }
 
 const minutos = (hhmm: unknown): number | null => {
@@ -91,7 +94,7 @@ const minutos = (hhmm: unknown): number | null => {
   if (!m) return null;
   const h = Number(m[1]);
   const mi = Number(m[2]);
-  return h > 24 || mi > 59 ? null : h * 60 + mi;
+  return h > 23 || mi > 59 ? null : h * 60 + mi;
 };
 
 const inteiroPositivo = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : null);
@@ -147,6 +150,7 @@ export function lerConfigDoRodizio(raw: string | undefined): { configs: Map<stri
     }
     const espera = Number(v?.esperaMin);
     const intervalo = Number(v?.intervaloMin);
+    const idade = Number(v?.idadeMaxHoras);
     configs.set(slug, {
       slug,
       caixas: [...new Set<number>(caixas)],
@@ -154,6 +158,7 @@ export function lerConfigDoRodizio(raw: string | undefined): { configs: Map<stri
       agentes,
       esperaMin: Number.isFinite(espera) && espera >= 1 && espera <= 120 ? espera : ESPERA_PADRAO_MIN,
       intervaloMin: Number.isFinite(intervalo) && intervalo >= 0 && intervalo <= 240 ? intervalo : INTERVALO_PADRAO_MIN,
+      idadeMaxHoras: Number.isFinite(idade) && idade >= 1 && idade <= 720 ? idade : IDADE_MAXIMA_PADRAO_H,
     });
   }
   return { configs, avisos };
@@ -161,11 +166,15 @@ export function lerConfigDoRodizio(raw: string | undefined): { configs: Map<stri
 
 // ── quem está no turno (puro) ────────────────────────────────────────────────────────────────────
 
-/** Ponto: ímpar = entrou e não saiu; par com batida = intervalo se a última foi há menos de `intervaloMin`; sem batida = fora. */
+/**
+ * Ponto: ímpar = entrou e não saiu; EXATAMENTE 2 batidas (entrada + saída para o almoço) = intervalo, ainda no turno se a última foi há menos de `intervaloMin`;
+ * 4 ou mais batidas pares = já bateu a saída do dia (fora); sem batida = fora.
+ */
 export function noTurnoPeloPonto(batidas: readonly string[], agoraMin: number, intervaloMin: number): boolean {
   const validas = batidas.map(minutos).filter((m): m is number => m !== null);
   if (!validas.length) return false;
   if (validas.length % 2 === 1) return true;
+  if (validas.length !== 2) return false;
   return agoraMin - validas[validas.length - 1]! < intervaloMin;
 }
 
@@ -231,12 +240,13 @@ export function conversaDoRodizioDeRaw(raw: any): ConversaDoRodizio | null {
   };
 }
 
-/** Pode receber dono do rodízio agora? Aberta, sem dono, sem pausa, sem a Sofia atendendo, esperando há `esperaMin` min ou mais. */
-export function elegivel(c: ConversaDoRodizio, agora: number, esperaMin: number): boolean {
+/** Pode receber dono do rodízio agora? Aberta, sem dono, sem pausa, sem a Sofia atendendo, esperando há mais de `esperaMin` min e criada há no máximo `idadeMaxHoras` h. */
+export function elegivel(c: ConversaDoRodizio, agora: number, esperaMin: number, idadeMaxHoras = IDADE_MAXIMA_PADRAO_H): boolean {
   if (c.status !== 'open' || c.donoId !== null) return false;
   if (c.etiquetas.includes(ETIQUETA_PAUSA) || c.etiquetas.includes(ETIQUETA_SOFIA_ATENDENDO)) return false;
   if (!c.criadaEm) return false;
-  return agora - c.criadaEm > esperaMin * 60_000;
+  const idade = agora - c.criadaEm;
+  return idade > esperaMin * 60_000 && idade <= idadeMaxHoras * 3_600_000;
 }
 
 // ── o ciclo ──────────────────────────────────────────────────────────────────────────────────────
@@ -287,7 +297,7 @@ export async function cicloRodizio(p: PortasDoRodizio, cfg: ConfigDoRodizio, mod
   const candidatas: ConversaDoRodizio[] = [];
   for (const caixa of cfg.caixas) {
     for (const c of await p.semDono(caixa)) {
-      if (elegivel(c, agora, cfg.esperaMin) && !est.tratadas.has(c.id) && !candidatas.some((x) => x.id === c.id)) candidatas.push(c);
+      if (elegivel(c, agora, cfg.esperaMin, cfg.idadeMaxHoras) && !est.tratadas.has(c.id) && !candidatas.some((x) => x.id === c.id)) candidatas.push(c);
     }
   }
   r.candidatas = candidatas.length;
@@ -317,13 +327,25 @@ export async function cicloRodizio(p: PortasDoRodizio, cfg: ConfigDoRodizio, mod
           await p.registrar(`[SECO] Rodízio atribuiria a conversa #${c.id} ao agente ${agente} (turno pelo ${fonteDe.get(agente)}; ${carga.get(agente) ?? 0} abertas)`).catch(() => undefined);
           r.anotadasNoSeco++;
         } else {
-          const viva = await p.conversa(c.id); // idempotência: alguém pode ter assumido nesse meio tempo
-          if (!viva || !elegivel(viva, p.agora(), cfg.esperaMin)) {
+          let viva: ConversaDoRodizio | null;
+          try {
+            viva = await p.conversa(c.id); // idempotência: alguém pode ter assumido nesse meio tempo
+          } catch (err) {
+            r.falhas++; // falha de leitura/rede: pula a conversa, não penaliza agente
+            logger.warn({ err: String(err), slug: cfg.slug, conversa: c.id }, `${ID_RODIZIO}: não consegui reler a conversa — pulo`);
+            break;
+          }
+          if (!viva || !elegivel(viva, p.agora(), cfg.esperaMin, cfg.idadeMaxHoras)) {
             est.tratadas.set(c.id, lembrar());
             feito = true;
             continue;
           }
-          await p.atribuir(c.id, agente);
+          try {
+            await p.atribuir(c.id, agente);
+          } catch (err) {
+            recusaram.add(agente); // o Chatwoot recusou este agente (ex.: não é membro da caixa): tenta o próximo, só neste ciclo
+            throw err;
+          }
           r.atribuidas++;
           await p.nota(c.id, NOTA_RODIZIO).catch((err) => logger.warn({ err: String(err), conversa: c.id }, `${ID_RODIZIO}: atribuí mas a nota falhou`));
           await p.registrar(`Rodízio atribuiu a conversa #${c.id} ao agente ${agente} (turno pelo ${fonteDe.get(agente)})`).catch(() => undefined);
@@ -334,7 +356,6 @@ export async function cicloRodizio(p: PortasDoRodizio, cfg: ConfigDoRodizio, mod
         feito = true;
       } catch (err) {
         r.falhas++;
-        recusaram.add(agente); // ex.: o agente não é membro da caixa: tenta o próximo, e só neste ciclo
         logger.warn({ err: String(err), slug: cfg.slug, conversa: c.id, agente }, `${ID_RODIZIO}: falhou — tento outro agente`);
       }
     }
@@ -355,6 +376,7 @@ export function portasDoChatwoot(ctx: ContextoChatwoot, extra: Pick<PortasDoRodi
       const l = lista(r);
       if (!l.length) break;
       todas.push(...l);
+      if (pg === MAX_PAGINAS) logger.warn({ caixa, assignee_type }, `${ID_RODIZIO}: a caixa tem mais conversas que o teto de leitura (${MAX_PAGINAS} páginas) — a carga pode estar subestimada`);
     }
     return todas;
   };
@@ -401,7 +423,7 @@ export async function lerPontoDeHoje(conta: string, hoje: string, agora = Date.n
         const e = espelhoNormalizado(it);
         if (e) v.set(e.id, e.dias.find((d) => d.data === hoje)?.batidas ?? []);
       }
-      const total = Number(r._meta?.total);
+      const total = r._meta?.total == null ? NaN : Number(r._meta.total);
       const tam = Number(r._meta?.max_results) || 100;
       if (!itens.length || (Number.isFinite(total) ? pg * tam >= total : itens.length < tam)) break;
     }
