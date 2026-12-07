@@ -284,6 +284,29 @@ const REGRAS: string[] = [
   `${R} [data-dd-filtros] a:focus-visible,${R} [data-dd-filtros] button:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
   // a secretária não edita nem apaga pasta (lápis e lixeira do cabeçalho da pasta); a administradora continua vendo
   `${R}[data-dd-wa-simples] .conversations-list-wrap button:has(.i-lucide-trash-2),${R}[data-dd-wa-simples] .conversations-list-wrap button:has(.i-lucide-pen-line){display:none!important}`,
+  // ── QUAL NÚMERO (pedido da Suzanne, 07/12; prévia aprovada): só com 2+ números de envio na conta (senão nada aparece: tela limpa) ───────────────
+  // na lista, o nome da caixa (que o modo esconde) volta como uma etiqueta pequena com ícone e cor: Clínica (prédio, verde), Anúncios (megafone, azul),
+  // Não oficial (celular, laranja); o responsável que mora na mesma linha continua escondido
+  `${R} .conversation div:has(>div>[data-dd-num]){display:flex!important;height:auto!important;margin:0 0 2px!important}`,
+  `${R} .conversation div:has(>div>[data-dd-num])>:not(:has([data-dd-num])),${R} .conversation div:has(>[data-dd-num])>:not([data-dd-num]){display:none!important}`,
+  `${R} [data-dd-num]{display:inline-flex!important;align-items:center;gap:5px;height:18px;padding:0 8px;border-radius:9999px;font:600 11px/18px var(--dd-wa-fonte)!important;white-space:nowrap}`,
+  `${R} [data-dd-num="clinica"]{background:#d9fdd3;color:#005c4b!important}`,
+  `${R} [data-dd-num="anuncios"]{background:#dbeafe;color:#1e40af!important}`,
+  `${R} [data-dd-num="naooficial"]{background:#ffedd5;color:#9a3412!important}`,
+  `${R} [data-dd-num-ico]{display:inline-block;width:13px;height:13px;flex-shrink:0}`,
+  `${R} [data-dd-via] [data-dd-num-ico]{width:15px;height:15px}`,
+  `${R} [data-dd-num="clinica"] [data-dd-num-ico],${R} [data-dd-via] button[data-dd-via-tipo="clinica"] [data-dd-num-ico]{color:#00a884}`,
+  `${R} [data-dd-num="anuncios"] [data-dd-num-ico],${R} [data-dd-via] button[data-dd-via-tipo="anuncios"] [data-dd-num-ico]{color:#2563eb}`,
+  `${R} [data-dd-num="naooficial"] [data-dd-num-ico],${R} [data-dd-via] button[data-dd-via-tipo="naooficial"] [data-dd-num-ico]{color:#ea580c}`,
+  // «Enviar por:» acima da caixa de resposta: o número da conversa fica marcado; tocar em OUTRO abre a «Nova conversa» do Chatwoot já com aquele número
+  `${R} [data-dd-via]{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 12px;border-top:1px solid var(--dd-wa-linha);background:var(--dd-wa-lista);color:var(--dd-wa-texto2);font:600 13px/18px var(--dd-wa-fonte)}`,
+  `${R} [data-dd-via][hidden]{display:none}`,
+  `${R} [data-dd-via] button{display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 12px;border:1px solid var(--dd-wa-linha);border-radius:9999px;background:var(--dd-wa-lista);color:var(--dd-wa-texto);font:600 13px/1 var(--dd-wa-fonte);cursor:pointer;white-space:nowrap}`,
+  `${R} [data-dd-via] button[aria-pressed="true"]{cursor:default;background:var(--dd-wa-verde-claro);border-color:var(--dd-wa-verde-texto);color:var(--dd-wa-verde-texto)}`,
+  `${R} [data-dd-via] button:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
+  `${R}[data-dd-wa-amplo] [data-dd-via]{display:none!important}`,
+  // na lista «Via» da Nova conversa, a atendente não vê as caixas que não enviam (Treinamento, Antigo desligado): o JS marca, o CSS esconde
+  `${R}[data-dd-wa-simples] [data-dd-via-oculta]{display:none!important}`,
 ];
 
 export const CSS_MODO_WHATSAPP = REGRAS.join('\n');
@@ -328,7 +351,7 @@ const MODO_JS = String.raw`(function(){
     var u = g.getCurrentUser;
     return ((u && u.id) || Object.keys(ui).length > 0) ? ui : null;
   }
-  // a ÚNICA escrita do bloco: a mesma ação do botão da gaveta do próprio Chatwoot. O servidor TROCA o ui_settings inteiro (sem merge), por isso vai o objeto
+  // a ÚNICA escrita do bloco (Esc, Ctrl+Alt+P, o fechamento inicial e o «Enviar por», que abre a gaveta): a mesma ação do botão da gaveta do próprio Chatwoot. O servidor TROCA o ui_settings inteiro (sem merge), por isso vai o objeto
   // COMPLETO da pessoa com só a chave da gaveta mudada — igual ao que o próprio Chatwoot manda.
   function gaveta(aberta){ if (!ligado()) return; var s = loja(), ui = uiPronto(); if (s && ui) s.dispatch('updateUISettings', { uiSettings: Object.assign({}, ui, { is_contact_sidebar_open: aberta }) }); }
   // a gaveta do contato começa FECHADA: se o Chatwoot lembrava «aberta», fecha uma vez. Espera as preferências carregarem de verdade.
@@ -424,6 +447,7 @@ const MODO_JS = String.raw`(function(){
     var av = document.querySelectorAll('[data-dd-wa-aviso24]'); for (var w = 0; w < av.length; w++) av[w].removeAttribute('data-dd-wa-aviso24');
     var fl = document.querySelectorAll('[data-dd-filtros]'); for (var f = 0; f < fl.length; f++) if (fl[f].parentNode) fl[f].parentNode.removeChild(fl[f]);
     filtrosAssin = null;
+    try { limparNumeros(); } catch (e) {}
     try { limparBarra(); } catch (e) {}
   }
 
@@ -704,6 +728,121 @@ const MODO_JS = String.raw`(function(){
     marcarFiltroAtivo(caixa);
   }
 
+  // ── QUAL NÚMERO: etiqueta na lista + «Enviar por:» acima da caixa de resposta (caixas do Chatwoot, só LEITURA do estado) ──────────────────
+  // tipo pela caixa: WhatsApp oficial com «anúncio» no nome = anuncios; outro WhatsApp oficial = clinica; canal API com «não oficial» no nome = naooficial.
+  // O resto (Instagram, Facebook, Treinamento, Antigo, Histórico) não ganha etiqueta. Com menos de 2 números de envio nada aparece.
+  var NUM_ROTULO = { clinica: 'Clínica', anuncios: 'Anúncios', naooficial: 'Não oficial' };
+  var NUM_ICONE = { clinica: 'i-lucide-building-2', anuncios: 'i-lucide-megaphone', naooficial: 'i-lucide-smartphone' };
+  var NAO_ENVIA = /desligad|treinamento|hist[oó]rico/i;
+  function caixas(){ var s = loja(), g = s && s.getters, v = g && g['inboxes/getInboxes']; return Array.isArray(v) ? v : []; }
+  function tipoDaCaixa(cx){
+    var n = String(cx.name || '');
+    if (NAO_ENVIA.test(n)) return null;
+    if (cx.channel_type === 'Channel::Whatsapp') return /an[uú]ncio/i.test(n) ? 'anuncios' : 'clinica';
+    if (cx.channel_type === 'Channel::Api' && /n[aã]o oficial/i.test(n)) return 'naooficial';
+    return null;
+  }
+  function finalDoNumero(cx){ var d = String(cx.phone_number || cx.name || '').replace(/\D/g, ''); return d.length >= 4 ? d.slice(-4) : ''; }
+  function numerosDeEnvio(){ var l = []; caixas().forEach(function(cx){ var t = tipoDaCaixa(cx); if (t) l.push({ cx: cx, tipo: t, rotulo: NUM_ROTULO[t] + (finalDoNumero(cx) ? ' · ' + finalDoNumero(cx) : '') }); }); return l; }
+  function pintarNumero(el, n){
+    while (el.firstChild) el.removeChild(el.firstChild);
+    var i = document.createElement('span'); i.className = NUM_ICONE[n.tipo]; i.setAttribute('data-dd-num-ico', '1'); i.setAttribute('aria-hidden', 'true');
+    el.appendChild(i); el.appendChild(document.createTextNode(n.rotulo)); el.setAttribute('data-dd-num-pintado', n.rotulo);
+  }
+  // na lista: o <span> do nome da caixa (que o Chatwoot já põe em cada cartão) vira a etiqueta; o nome original fica guardado para voltar ao sair
+  function marcarNumerosNaLista(ns){
+    var porNome = {}; ns.forEach(function(n){ porNome[String(n.cx.name || '').trim()] = n; });
+    cadaUm(document, '.conversation .truncate.text-label-small', function(el, t){
+      // o texto só é «nosso» se ainda for o que pintamos; se o Vue reescreveu/reaproveitou a linha, o texto atual é o nome NOVO da caixa
+      var nosso = el.hasAttribute('data-dd-num-pintado') && t === el.getAttribute('data-dd-num-pintado');
+      var orig = nosso ? el.getAttribute('data-dd-num-orig') : t, n = porNome[orig];
+      if (!n) { if (!nosso) tirarMarcasNumero(el); return; }
+      if (el.getAttribute('data-dd-num-orig') !== orig) el.setAttribute('data-dd-num-orig', orig);
+      if (el.getAttribute('data-dd-num') !== n.tipo) el.setAttribute('data-dd-num', n.tipo);
+      if (el.getAttribute('data-dd-num-pintado') !== n.rotulo) pintarNumero(el, n);
+    });
+  }
+  // «Nova conversa» do Chatwoot com o número já escolhido: abre a gaveta (a mesma ação do botão dela), clica o 💬 do contato, abre «Via» e escolhe a caixa.
+  // Se algum passo não achar o que espera, para ali: a janela fica aberta e a pessoa escolhe o número (falha aberto). NADA é enviado sozinho.
+  // A janela «Nova conversa» do Chatwoot 4.19.1 mora num balão [data-popover-content] e cada número da lista «Via» é um <button> lá dentro (medido 07/12):
+  // as buscas ficam SÓ dentro do balão. Trocou de conversa no meio, a sequência para; toque repetido enquanto abre é ignorado.
+  var abrindoVia = false, BALAO = '[data-popover-content]';
+  function abrirNovaConversa(cx){
+    if (abrindoVia) return; abrindoVia = true;
+    var chat0 = conversa(), id0 = chat0 ? chat0.id : null;
+    var fim = function(){ abrindoVia = false; };
+    var passo = function(fn, ms){ setTimeout(function(){ try { var c = conversa(); if ((c ? c.id : null) !== id0) return fim(); fn(); } catch (e) { fim(); } }, ms); };
+    if (!gavetaAberta()) gaveta(true);
+    passo(function(){
+      var b = null; cadaUm(document, '.conversation-details-wrap~div button', function(x){ if (!b && x.querySelector('.i-ph-chat-circle-dots')) b = x; });
+      if (!b) return fim(); b.click();
+      passo(function(){
+        var via = null; cadaUm(document, BALAO + ' button', function(e, t){ if (!via && /^Mostrar Caixas de Entrada$|^Show Inboxes$/.test(t)) via = e; });
+        if (!via) return fim(); via.click();
+        passo(function(){
+          var alvo = null, nome = String(cx.name || '').trim();
+          cadaUm(document, BALAO + ' button', function(e, t){ if (!alvo && t.indexOf(nome) === 0 && !e.querySelector('button') && e.getClientRects().length) alvo = e; });
+          if (alvo) alvo.click();
+          fim();
+        }, 350);
+      }, 450);
+    }, 350);
+  }
+  function barraVia(ns){
+    var rb = document.querySelector('.conversation-details-wrap .reply-box'), chat = conversa();
+    var v = document.querySelector('[data-dd-via]');
+    // conversa de Instagram/Facebook (caixa que não é número de envio): sem «Enviar por»
+    var daLista = !!chat && ns.some(function(n){ return n.cx.id === chat.inbox_id; });
+    if (!rb || !chat || ns.length < 2 || !daLista) { if (v) v.hidden = true; return; }
+    var assin = ns.map(function(n){ return n.cx.id + ':' + n.rotulo + ':' + n.cx.name; }).join(',');
+    if (v && (v.getAttribute('data-dd-via-assin') !== assin || v.nextElementSibling !== rb)) { v.parentNode.removeChild(v); v = null; }
+    if (!v) {
+      v = document.createElement('div'); v.setAttribute('data-dd-via', '1'); v.setAttribute('data-dd-via-assin', assin); v.setAttribute('role', 'group'); v.setAttribute('aria-label', 'Enviar por qual número');
+      v.appendChild(document.createTextNode('Enviar por:'));
+      ns.forEach(function(n){
+        var b = document.createElement('button'); b.type = 'button'; b.setAttribute('data-dd-via-tipo', n.tipo); b.setAttribute('data-dd-via-caixa', String(n.cx.id));
+        pintarNumero(b, n);
+        b.addEventListener('click', function(){ if (b.getAttribute('aria-pressed') === 'true') return; abrirNovaConversa(n.cx); });
+        v.appendChild(b);
+      });
+      rb.parentNode.insertBefore(v, rb);
+    }
+    v.hidden = false;
+    var bs = v.querySelectorAll('button');
+    for (var i = 0; i < bs.length; i++) { var on = bs[i].getAttribute('data-dd-via-caixa') === String(chat.inbox_id); if (bs[i].getAttribute('aria-pressed') !== String(on)) bs[i].setAttribute('aria-pressed', String(on)); }
+  }
+  // as opções da lista «Via» que não enviam (Treinamento, Antigo desligado) ganham marca; o CSS só as esconde para a atendente
+  // SÓ dentro do balão da Nova conversa, e refeitas a cada passada (filtros, menus e o resto da tela nunca são tocados)
+  function marcarViaOculta(){
+    var velhas = document.querySelectorAll('[data-dd-via-oculta]'); for (var v = 0; v < velhas.length; v++) velhas[v].removeAttribute('data-dd-via-oculta');
+    var nomes = []; caixas().forEach(function(cx){ var n = String(cx.name || '').trim(); if (n && NAO_ENVIA.test(n)) nomes.push(n); });
+    if (!nomes.length) return;
+    cadaUm(document, BALAO + ' button', function(e, t){
+      for (var i = 0; i < nomes.length; i++) if (t.indexOf(nomes[i]) === 0 && t.length < nomes[i].length + 40) { e.setAttribute('data-dd-via-oculta', '1'); return; }
+    });
+  }
+  function atualizarNumeros(){
+    var ns = numerosDeEnvio();
+    if (ns.length >= 2) marcarNumerosNaLista(ns); else limparEtiquetas();
+    barraVia(ns);
+    marcarViaOculta();
+  }
+  function tirarMarcasNumero(el){ el.removeAttribute('data-dd-num-orig'); el.removeAttribute('data-dd-num'); el.removeAttribute('data-dd-num-pintado'); }
+  // devolve o nome original SÓ se o texto ainda é o que pintamos (se o Vue já reescreveu, o texto dele é o certo e fica)
+  function limparEtiquetas(){
+    var l = document.querySelectorAll('[data-dd-num-orig]');
+    for (var i = 0; i < l.length; i++) {
+      var el = l[i];
+      if (txt(el) === el.getAttribute('data-dd-num-pintado')) { while (el.firstChild) el.removeChild(el.firstChild); el.appendChild(document.createTextNode(el.getAttribute('data-dd-num-orig'))); }
+      tirarMarcasNumero(el);
+    }
+  }
+  function limparNumeros(){
+    limparEtiquetas();
+    var v = document.querySelectorAll('[data-dd-via]'); for (var i = 0; i < v.length; i++) if (v[i].parentNode) v[i].parentNode.removeChild(v[i]);
+    var o = document.querySelectorAll('[data-dd-via-oculta]'); for (var k = 0; k < o.length; k++) o[k].removeAttribute('data-dd-via-oculta');
+  }
+
   // ── atalhos (só computador): Esc fecha a gaveta; Ctrl+Alt+P alterna a gaveta; Enter envia pelo botão «Enviar» do Chatwoot (com o modo ligado, ≥ 768 px) ──
   function enviarComEnter(e){
     var t = e.target, ed = t && t.closest && t.closest('.ProseMirror'), caixa = ed && ed.closest('.reply-box');
@@ -761,6 +900,7 @@ const MODO_JS = String.raw`(function(){
       try { marcarModeloNativo(); } catch (e) {}
       try { marcarAviso24(); } catch (e) {}
       try { atualizarFiltros(); } catch (e) {}
+      try { atualizarNumeros(); } catch (e) {}
       try { marcarNomes(); } catch (e) {}
       try { atualizarMenu(); } catch (e) {}
     } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} }
