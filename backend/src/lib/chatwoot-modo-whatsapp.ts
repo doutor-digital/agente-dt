@@ -351,7 +351,7 @@ const MODO_JS = String.raw`(function(){
     var u = g.getCurrentUser;
     return ((u && u.id) || Object.keys(ui).length > 0) ? ui : null;
   }
-  // a ÚNICA escrita do bloco: a mesma ação do botão da gaveta do próprio Chatwoot. O servidor TROCA o ui_settings inteiro (sem merge), por isso vai o objeto
+  // a ÚNICA escrita do bloco (Esc, Ctrl+Alt+P, o fechamento inicial e o «Enviar por», que abre a gaveta): a mesma ação do botão da gaveta do próprio Chatwoot. O servidor TROCA o ui_settings inteiro (sem merge), por isso vai o objeto
   // COMPLETO da pessoa com só a chave da gaveta mudada — igual ao que o próprio Chatwoot manda.
   function gaveta(aberta){ if (!ligado()) return; var s = loja(), ui = uiPronto(); if (s && ui) s.dispatch('updateUISettings', { uiSettings: Object.assign({}, ui, { is_contact_sidebar_open: aberta }) }); }
   // a gaveta do contato começa FECHADA: se o Chatwoot lembrava «aberta», fecha uma vez. Espera as preferências carregarem de verdade.
@@ -753,28 +753,37 @@ const MODO_JS = String.raw`(function(){
   function marcarNumerosNaLista(ns){
     var porNome = {}; ns.forEach(function(n){ porNome[String(n.cx.name || '').trim()] = n; });
     cadaUm(document, '.conversation .truncate.text-label-small', function(el, t){
-      var orig = el.getAttribute('data-dd-num-orig') || t, n = porNome[orig];
-      if (!n) return;
-      if (!el.hasAttribute('data-dd-num-orig')) el.setAttribute('data-dd-num-orig', orig);
+      // o texto só é «nosso» se ainda for o que pintamos; se o Vue reescreveu/reaproveitou a linha, o texto atual é o nome NOVO da caixa
+      var nosso = el.hasAttribute('data-dd-num-pintado') && t === el.getAttribute('data-dd-num-pintado');
+      var orig = nosso ? el.getAttribute('data-dd-num-orig') : t, n = porNome[orig];
+      if (!n) { if (!nosso) tirarMarcasNumero(el); return; }
+      if (el.getAttribute('data-dd-num-orig') !== orig) el.setAttribute('data-dd-num-orig', orig);
       if (el.getAttribute('data-dd-num') !== n.tipo) el.setAttribute('data-dd-num', n.tipo);
       if (el.getAttribute('data-dd-num-pintado') !== n.rotulo) pintarNumero(el, n);
     });
   }
   // «Nova conversa» do Chatwoot com o número já escolhido: abre a gaveta (a mesma ação do botão dela), clica o 💬 do contato, abre «Via» e escolhe a caixa.
   // Se algum passo não achar o que espera, para ali: a janela fica aberta e a pessoa escolhe o número (falha aberto). NADA é enviado sozinho.
+  // A janela «Nova conversa» do Chatwoot 4.19.1 mora num balão [data-popover-content] e cada número da lista «Via» é um <button> lá dentro (medido 07/12):
+  // as buscas ficam SÓ dentro do balão. Trocou de conversa no meio, a sequência para; toque repetido enquanto abre é ignorado.
+  var abrindoVia = false, BALAO = '[data-popover-content]';
   function abrirNovaConversa(cx){
-    var passo = function(fn, ms){ setTimeout(function(){ try { fn(); } catch (e) {} }, ms); };
+    if (abrindoVia) return; abrindoVia = true;
+    var chat0 = conversa(), id0 = chat0 ? chat0.id : null;
+    var fim = function(){ abrindoVia = false; };
+    var passo = function(fn, ms){ setTimeout(function(){ try { var c = conversa(); if ((c ? c.id : null) !== id0) return fim(); fn(); } catch (e) { fim(); } }, ms); };
     if (!gavetaAberta()) gaveta(true);
     passo(function(){
       var b = null; cadaUm(document, '.conversation-details-wrap~div button', function(x){ if (!b && x.querySelector('.i-ph-chat-circle-dots')) b = x; });
-      if (!b) return; b.click();
+      if (!b) return fim(); b.click();
       passo(function(){
-        var via = null; cadaUm(document, 'body *', function(e, t){ if (!via && e.children.length === 0 && /^Mostrar Caixas de Entrada$|^Show Inboxes$/.test(t)) via = e; });
-        if (!via) return; via.click();
+        var via = null; cadaUm(document, BALAO + ' button', function(e, t){ if (!via && /^Mostrar Caixas de Entrada$|^Show Inboxes$/.test(t)) via = e; });
+        if (!via) return fim(); via.click();
         passo(function(){
           var alvo = null, nome = String(cx.name || '').trim();
-          cadaUm(document, 'li, [role="option"], button', function(e, t){ if (!alvo && t.indexOf(nome) === 0 && e.getClientRects().length) alvo = e; });
+          cadaUm(document, BALAO + ' button', function(e, t){ if (!alvo && t.indexOf(nome) === 0 && !e.querySelector('button') && e.getClientRects().length) alvo = e; });
           if (alvo) alvo.click();
+          fim();
         }, 350);
       }, 450);
     }, 350);
@@ -782,8 +791,10 @@ const MODO_JS = String.raw`(function(){
   function barraVia(ns){
     var rb = document.querySelector('.conversation-details-wrap .reply-box'), chat = conversa();
     var v = document.querySelector('[data-dd-via]');
-    if (!rb || !chat || ns.length < 2) { if (v) v.hidden = true; return; }
-    var assin = ns.map(function(n){ return n.cx.id + ':' + n.rotulo; }).join(',');
+    // conversa de Instagram/Facebook (caixa que não é número de envio): sem «Enviar por»
+    var daLista = !!chat && ns.some(function(n){ return n.cx.id === chat.inbox_id; });
+    if (!rb || !chat || ns.length < 2 || !daLista) { if (v) v.hidden = true; return; }
+    var assin = ns.map(function(n){ return n.cx.id + ':' + n.rotulo + ':' + n.cx.name; }).join(',');
     if (v && (v.getAttribute('data-dd-via-assin') !== assin || v.nextElementSibling !== rb)) { v.parentNode.removeChild(v); v = null; }
     if (!v) {
       v = document.createElement('div'); v.setAttribute('data-dd-via', '1'); v.setAttribute('data-dd-via-assin', assin); v.setAttribute('role', 'group'); v.setAttribute('aria-label', 'Enviar por qual número');
@@ -801,11 +812,12 @@ const MODO_JS = String.raw`(function(){
     for (var i = 0; i < bs.length; i++) { var on = bs[i].getAttribute('data-dd-via-caixa') === String(chat.inbox_id); if (bs[i].getAttribute('aria-pressed') !== String(on)) bs[i].setAttribute('aria-pressed', String(on)); }
   }
   // as opções da lista «Via» que não enviam (Treinamento, Antigo desligado) ganham marca; o CSS só as esconde para a atendente
+  // SÓ dentro do balão da Nova conversa, e refeitas a cada passada (filtros, menus e o resto da tela nunca são tocados)
   function marcarViaOculta(){
+    var velhas = document.querySelectorAll('[data-dd-via-oculta]'); for (var v = 0; v < velhas.length; v++) velhas[v].removeAttribute('data-dd-via-oculta');
     var nomes = []; caixas().forEach(function(cx){ var n = String(cx.name || '').trim(); if (n && NAO_ENVIA.test(n)) nomes.push(n); });
     if (!nomes.length) return;
-    cadaUm(document, 'li, [role="option"]', function(e, t){
-      if (e.hasAttribute('data-dd-via-oculta') || (e.closest && e.closest('aside'))) return;
+    cadaUm(document, BALAO + ' button', function(e, t){
       for (var i = 0; i < nomes.length; i++) if (t.indexOf(nomes[i]) === 0 && t.length < nomes[i].length + 40) { e.setAttribute('data-dd-via-oculta', '1'); return; }
     });
   }
@@ -815,9 +827,15 @@ const MODO_JS = String.raw`(function(){
     barraVia(ns);
     marcarViaOculta();
   }
+  function tirarMarcasNumero(el){ el.removeAttribute('data-dd-num-orig'); el.removeAttribute('data-dd-num'); el.removeAttribute('data-dd-num-pintado'); }
+  // devolve o nome original SÓ se o texto ainda é o que pintamos (se o Vue já reescreveu, o texto dele é o certo e fica)
   function limparEtiquetas(){
     var l = document.querySelectorAll('[data-dd-num-orig]');
-    for (var i = 0; i < l.length; i++) { var el = l[i]; while (el.firstChild) el.removeChild(el.firstChild); el.appendChild(document.createTextNode(el.getAttribute('data-dd-num-orig'))); el.removeAttribute('data-dd-num-orig'); el.removeAttribute('data-dd-num'); el.removeAttribute('data-dd-num-pintado'); }
+    for (var i = 0; i < l.length; i++) {
+      var el = l[i];
+      if (txt(el) === el.getAttribute('data-dd-num-pintado')) { while (el.firstChild) el.removeChild(el.firstChild); el.appendChild(document.createTextNode(el.getAttribute('data-dd-num-orig'))); }
+      tirarMarcasNumero(el);
+    }
   }
   function limparNumeros(){
     limparEtiquetas();

@@ -526,6 +526,13 @@ test('QUAL NÚMERO: etiqueta com ícone na lista e «Enviar por:» só com 2+ n�
   assert.equal(tipo({ name: '🎬 Treinamento (vídeos — não é paciente)', channel_type: 'Channel::Api' }), null);
   assert.equal(tipo({ name: 'doutorherniaparauapebas', channel_type: 'Channel::Instagram' }), null);
   assert.ok(JS.includes('/desligad|treinamento|hist[oó]rico/i') && JS.includes('/an[uú]ncio/i') && JS.includes('/n[aã]o oficial/i'), 'as regex testadas são as do JS');
+  // pontos do senior (07/12): etiqueta relê o texto (linha reaproveitada pelo Vue); a marca «Via» só no balão e refeita; o clique final só no balão
+  assert.ok(JS.includes("var nosso = el.hasAttribute('data-dd-num-pintado') && t === el.getAttribute('data-dd-num-pintado');"), 'texto reescrito pelo Vue = nome novo');
+  assert.ok(JS.includes('if (!n) { if (!nosso) tirarMarcasNumero(el); return; }'), 'caixa que não é número: marcas saem');
+  const via = JS.slice(JS.indexOf('function marcarViaOculta'), JS.indexOf('function atualizarNumeros'));
+  assert.ok(via.includes("cadaUm(document, BALAO + ' button'") && via.includes("removeAttribute('data-dd-via-oculta')") && !/'li, \[role="option"\]'/.test(via), 'só no balão da Nova conversa, refeitas a cada passada');
+  assert.ok(JS.includes("BALAO = '[data-popover-content]'") && (abrir.match(/BALAO \+ ' button'/g) ?? []).length === 2 && !abrir.includes("'body *'"), 'abrir: «Via» e o número procurados só dentro do balão');
+  assert.ok(abrir.includes('if (abrindoVia) return;') && abrir.includes('!== id0) return fim();'), 'toque repetido ignorado; trocou de conversa, para');
 });
 
 // ── layout EXPANDIDO da lista e rótulo do botão de enviar ───────────────────────────────────────────────────────────────────────
