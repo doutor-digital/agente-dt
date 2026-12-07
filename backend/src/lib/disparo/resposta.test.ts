@@ -102,10 +102,12 @@ test('falas de GENTE que repetem pedaço de frase de empresa NÃO viram «Númer
     'Esta é uma mensagem automática?',
     'Esta é uma mensagem automática??',
     'Esta é uma mensagem automática, certo?',
+    'Esta é uma mensagem automática né?',
     'É mensagem automática? Não precisa responder?',
     'Já estamos fechados com outro advogado',
     'Estamos fechados com outro escritório, obrigado',
     'Estamos fechados com a empresa X desde março',
+    'Acho que você entrou em contato com a pessoa errada',
     'Escolha 1 horário pra mim',
     'Escolha 1 horário pra mim, qualquer um serve',
     'Pode escolher 1 horário pra mim?',
@@ -130,6 +132,13 @@ test('a forma da EMPRESA dessas mesmas frases segue lida como automática', () =
     'Digite 1 para falar com o financeiro',
     'Selecione 2 - segunda via do boleto',
     'Escolha 3 pra suporte técnico',
+    // variações de formato que a empresa usa
+    'Olá! Aqui é a Maria da Clínica Modelo. Você entrou em contato com a Clínica Modelo',
+    'Esta é uma mensagem automática, como podemos ajudar?',
+    'Olá! Estamos fechados hoje, mas amanhã voltamos. Digite 1 para acessar Minha Conta',
+    'Estamos fechados, voltamos segunda',
+    'Digite 1:Financeiro 2:Suporte',
+    'Digite 1-financeiro',
   ];
   for (const t of empresa) assert.equal(lerRespostaDeDisparo(t), 'automatica', t);
 });

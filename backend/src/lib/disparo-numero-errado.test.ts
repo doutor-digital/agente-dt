@@ -75,3 +75,25 @@ test('a busca na conta funciona: o resultado é o de sempre, sem aviso', async (
   assert.deepEqual([...chaves], [chaveDaPessoa('5563991021043')]);
   assert.deepEqual(avisos, []);
 });
+
+test('falha só na 2ª busca (a de «Respondeu disparo»): também não cancela; cai para o lote e avisa', async () => {
+  const conta = contaCom({ 'número errado': [cand(900, JOAO)], 'Respondeu disparo': [cand(901, MARIA)] });
+  const quebraNaSegunda: DepsDosNumerosErrados = {
+    nomesDaEtiqueta: async (chave) => {
+      if (chave === ETIQUETA_RESPONDEU_DISPARO) throw new Error('Kommo 503');
+      return conta.nomesDaEtiqueta(chave);
+    },
+    cartoesComEtiqueta: conta.cartoesComEtiqueta,
+  };
+  const avisos: unknown[] = [];
+  const chaves = await numerosErradosOuDoLote([{ ...cand(1, MARIA), numeroErrado: true }, cand(2, JOAO)], quebraNaSegunda, (e) => avisos.push(e));
+  assert.deepEqual([...chaves], [chaveDaPessoa('5563991021043')], 'só o lote: o «número errado» de outra lista (JOAO) não é considerado');
+  assert.equal(avisos.length, 1);
+});
+
+test('saudação e depois clique em cartões diferentes (o «número errado» FICA, a automação não tira): a montagem inclui o telefone', async () => {
+  // o cartão da lista ficou com as duas etiquetas, o cartão novo da conversa também
+  const conta = contaCom({ 'número errado': [cand(900, MARIA), cand(901, MARIA)], 'Respondeu disparo': [cand(900, MARIA), cand(901, MARIA)] });
+  const chaves = await chavesDeNumeroErradoDaConta([{ ...cand(900, MARIA), numeroErrado: true }], conta);
+  assert.deepEqual([...chaves], []);
+});
