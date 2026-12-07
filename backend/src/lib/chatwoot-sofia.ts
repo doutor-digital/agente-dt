@@ -631,14 +631,15 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
 
 // ── a rodada ───────────────────────────────────────────────────────────────────────────────────────
 
-export function preambuloDoChatwoot(a: { modo: ModoDaSofia; unitNome: string; telefone: string | null; resgate?: { motivo: string } | null }): string {
+export function preambuloDoChatwoot(a: { modo: ModoDaSofia; unitNome: string; telefone: string | null; resgate?: { motivo: string } | null; continuacao?: string | null }): string {
   return `# CONTEXTO DESTE ATENDIMENTO
 Você está respondendo uma conversa REAL de WhatsApp da ${a.unitNome}, que chegou pelo Chatwoot. Aqui NÃO existe Kommo, cartão nem leadId: não cite nada disso ao paciente.
 ${a.telefone ? `O telefone do paciente (o WhatsApp desta conversa) é ${a.telefone}: use este em buscar_paciente e cadastrar_paciente, a menos que ele diga outro.` : ''}
 Ferramentas deste canal: consultar_horarios, buscar_paciente, cadastrar_paciente, agendar_consulta, remarcar_consulta, cancelar_consulta, gerar_sinal_pix (se a unidade usa sinal), aplicar_tag, mover_etapa, registrar_qualificacao e pausar_ia. Não existem ferramentas de campos do cartão nem de título do lead: o que o paciente contar (queixa, cidade…) fica só na conversa.
 - Não escreva a linha [[botoes: …]]: aqui não há botões. Ofereça as opções no próprio texto, em frase curta.
 - A etapa «Agendado» e a data da consulta são gravadas sozinhas quando agendar_consulta dá certo. Para passar o paciente à equipe use pausar_ia.
-${a.resgate ? `- RESGATE: esta conversa foi dada como «Perdido»${a.resgate.motivo ? ` (motivo registrado: ${a.resgate.motivo})` : ''} e o paciente VOLTOU a escrever. Não recomece do zero nem repita a abertura: leia a conversa, reconheça que ele voltou e retome de onde parou, sem cobrar nem lembrar que ele sumiu. Se ele disser que não quer, respeite e encerre sem insistir. Se ele quer marcar, conduza normalmente.\n` : ''}${a.modo === 'seco' ? '- MODO DE OBSERVAÇÃO: as ferramentas que gravam estão simuladas; a sua mensagem NÃO chega ao paciente. Aja exatamente como agiria de verdade.' : '- Sua mensagem vai direto ao paciente, e as ferramentas gravam de verdade.'}`;
+${a.resgate ? `- RESGATE: esta conversa foi dada como «Perdido»${a.resgate.motivo ? ` (motivo registrado: ${a.resgate.motivo})` : ''} e o paciente VOLTOU a escrever. Não recomece do zero nem repita a abertura: leia a conversa, reconheça que ele voltou e retome de onde parou, sem cobrar nem lembrar que ele sumiu. Se ele disser que não quer, respeite e encerre sem insistir. Se ele quer marcar, conduza normalmente.\n` : ''}${a.continuacao ? '- Esta é uma mensagem que o SISTEMA vai enviar ao paciente depois de você escrever: devolva só o texto dela, sem ferramentas que gravam.' : a.modo === 'seco' ? '- MODO DE OBSERVAÇÃO: as ferramentas que gravam estão simuladas; a sua mensagem NÃO chega ao paciente. Aja exatamente como agiria de verdade.' : '- Sua mensagem vai direto ao paciente, e as ferramentas gravam de verdade.'}${a.continuacao ? `
+- CONTINUAÇÃO (pedido do sistema, não do paciente): ${a.continuacao}` : ''}`;
 }
 
 export interface PedidoDaSofia {
@@ -648,6 +649,8 @@ export interface PedidoDaSofia {
   modo: ModoDaSofia;
   lida: ConversaLida;
   chat: PortaDoChatwoot;
+  /** `chatwoot-um-cerebro`: a conversa NÃO tem fala nova do paciente; o sistema pede à Sofia uma mensagem que continue de onde parou (vai no preâmbulo) */
+  continuacao?: string;
   /** o relógio (só o teste fixa): a data de hoje na unidade decide se a consulta ainda vale no «Resumo» da passagem */
   agora?: () => Date;
 }
@@ -694,7 +697,8 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
   const feitas: SandboxAction[] = [];
   // a chave da unidade: desligada = nada (como antes do resgate); «só no papel» = só anota o que faria (sem prompt novo, sem mexer em etapa); ligada = resgate de verdade
   const chave: Estado = deps.resgate ?? estadoDaAutomacao(p.unit.slug, ID_RESGATE, process.env.CHATWOOT_SOFIA_RESGATE_SLUGS);
-  const resgate = chave === 'desligado' ? null : resgateDaConversa(p.lida.attrs);
+  // a continuação pedida pelo portão (`chatwoot-um-cerebro`) NÃO é o paciente voltando: sem o prompt de resgate e sem anotar «moveria»
+  const resgate = chave === 'desligado' || p.continuacao ? null : resgateDaConversa(p.lida.attrs);
   const valendo = chave === 'ligado';
   // a marca «resgate da Sofia» de uma conversa que já saiu de «Resgate» (a equipe moveu, a Sofia marcou consulta…) não pode ficar «sim»
   if (valendo && p.modo === 'ligado' && texto(p.lida.attrs[MARCA_DO_RESGATE]) === 'sim' && texto(p.lida.attrs.etapa) !== ETAPA_RESGATE) {
@@ -720,7 +724,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
         deps: deps.ferramentas,
       }),
     // o «VOLTOU a escrever… reconheça» é só da 1ª rodada (a conversa ainda em «Perdido»); em «Resgate» a Sofia já o acolheu e não repete
-    preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null }),
+    preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao }),
     maxVoltas: 8,
   });
   if (!r.ok) {

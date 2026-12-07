@@ -1,0 +1,291 @@
+/**
+ * UM CÉREBRO SÓ (piloto Parauapebas) — automação `chatwoot-um-cerebro`, padrão DESLIGADA.
+ *
+ * O problema: a Sofia, a régua, as rotinas e o aviso de espera falam com o paciente cada um pelo seu relógio, com texto pronto, sem ler a conversa — e a régua
+ * decide pela ETAPA do cartão, que depende de a equipe preencher. Resultado: a Sofia pergunta «onde dói», 17 minutos depois a régua diz «fiquei sem sua
+ * resposta» e dias depois outro modelo avisa «seu atendimento será encerrado» com a Sofia ainda conversando.
+ *
+ * Este arquivo é o PORTÃO ÚNICO por onde toda mensagem automática ao paciente passa ANTES de sair. Função pura: decide MANDAR / ADAPTAR / CALAR só com fontes
+ * que NÃO dependem de a equipe preencher o cartão:
+ *   1. a conversa (última fala do paciente, da equipe — inclusive o eco do celular —, da Sofia e dos robôs; a pausa `ia-pausada`);
+ *   2. a agenda da franquia (`data_consulta`/`situacao_consulta`, gravados pela `chatwoot-agenda` a cada 15 min a partir da franquia);
+ *   3. o que o próprio sistema registrou (`chatwoot_regua_disparo`: o que já foi mandado, p. ex. o reengajamento).
+ *
+ * SECO: decide e REGISTRA (`chatwoot_regua_disparo`, regra `cerebro:<regra>`), sem mudar o envio. LIGADO: aplica.
+ * Lembretes de consulta (véspera, dia, preparo, sessão, Pix) NÃO passam pelo portão: nascem da agenda da franquia, não da etapa, e informam algo que o
+ * paciente precisa — calar um lembrete por causa de outra mensagem seria pior que a mensagem em dobro.
+ */
+import { classificarMensagem, type MensagemDaConversa } from './crm-demora/regras.js';
+import { ETIQUETA_PAUSA } from './chatwoot-pausa.js';
+import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
+import { janelaDe24hAberta, lerData, SITUACOES_DE_CONSULTA_DE_PE, diaEmBelem } from './chatwoot-regua.js';
+import type { Estado } from './automacoes-estado.js';
+
+export const ID_UM_CEREBRO = 'chatwoot-um-cerebro';
+/** Só esta unidade tem o portão (o resto da rede nem lê a chave). */
+export const UNIDADES_DO_PILOTO: readonly string[] = ['doutor-hernia-parauapebas'];
+/** O prefixo da regra gravada em `chatwoot_regua_disparo`: `cerebro:<regra original>` (a chave é a mesma do envio). */
+export const PREFIXO_DO_REGISTRO = 'cerebro:';
+
+const HORA = 3600_000;
+/** (a) ninguém fala com o paciente se alguém (Sofia, robô ou equipe) já falou há menos que isto SEM resposta dele. `CHATWOOT_UM_CEREBRO_HORAS` muda. */
+export const SILENCIO_PADRAO_HORAS = 6;
+/** a mensagem de espera ao paciente que já escreveu: só espera se ninguém falou depois dele nesta folga */
+export const SILENCIO_DA_ESPERA_MS = 30 * 60_000;
+/** (b) o encerramento só vale para conversa parada há tanto tempo (de TODOS, não só do paciente) */
+export const HORAS_PARA_ENCERRAR = 96;
+export const MAX_ADAPTACOES_POR_CICLO = 3;
+
+export function silencioEmHoras(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Number(env.CHATWOOT_UM_CEREBRO_HORAS);
+  return Number.isFinite(n) && n > 0 && n <= 72 ? n : SILENCIO_PADRAO_HORAS;
+}
+
+// ── 1. o que é cada mensagem automática ───────────────────────────────────────────────────────────
+
+export type Categoria = 'lembrete' | 'retomada' | 'encerramento' | 'espera';
+
+const LEMBRETES = /^(consulta-|sessao-|prepagamento|alta-|cancelamento-|pos-atendimento|pendencia-|sdr-boas-vindas|sdr-confirmar)/;
+
+/** A regra da régua (ou `demora-espera`) → o que ela é. Encerramento = a regra de 120 h ou qualquer texto que anuncie encerrar o atendimento. */
+export function categoriaDaRegra(regra: string, texto?: string | null): Categoria {
+  if (regra === 'demora-espera') return 'espera';
+  if (LEMBRETES.test(regra)) return 'lembrete';
+  if (regra === 'followup-120h' || /atendimento (será|vai ser) encerrado|encerrar(emos)? o (seu )?atendimento/i.test(texto ?? '')) return 'encerramento';
+  return 'retomada';
+}
+
+// ── 2. o estado REAL da conversa ──────────────────────────────────────────────────────────────────
+
+export interface LinhaDaConversa {
+  papel: MensagemDaConversa['papel'];
+  em: Date;
+  texto: string;
+  /** «ok, obrigada»: o paciente não está esperando nada de nós (a mesma marca do aviso de espera) */
+  cortesia?: boolean;
+}
+
+export interface EstadoReal {
+  agora: Date;
+  /** só mensagens públicas, em ordem de tempo */
+  linhas: readonly LinhaDaConversa[];
+  etiquetas: readonly string[];
+  attrs: Readonly<Record<string, unknown>>;
+  /** o reengajamento (`followup-48h`) já foi mandado nesta conversa (do banco: `chatwoot_regua_disparo`) */
+  reengajamentoMandado: boolean;
+}
+
+/** Mensagens cruas do Chatwoot → linhas (a MESMA classificação do aviso de espera e da régua: o eco do celular é equipe; a Sofia e os robôs, não). */
+export function linhasDaConversa(cruas: readonly unknown[], robos: ReadonlySet<number>, conectorEhSofia: boolean): LinhaDaConversa[] {
+  const saida: LinhaDaConversa[] = [];
+  for (const m of cruas) {
+    const c = classificarMensagem(m, robos, conectorEhSofia);
+    if (!c || c.papel === 'passagem') continue;
+    const t = (m as { content?: unknown })?.content;
+    saida.push({ papel: c.papel, em: c.em, texto: typeof t === 'string' ? t.trim() : '', ...(c.cortesia ? { cortesia: true } : {}) });
+  }
+  return saida.sort((a, b) => a.em.getTime() - b.em.getTime());
+}
+
+const ultima = (e: EstadoReal, ...papeis: LinhaDaConversa['papel'][]): LinhaDaConversa | null => [...e.linhas].reverse().find((l) => papeis.includes(l.papel)) ?? null;
+
+export interface Resumo {
+  ultimaDoPaciente: Date | null;
+  /** a última fala de QUALQUER lado que não é o paciente (Sofia, robô, equipe) */
+  ultimaSaida: LinhaDaConversa | null;
+  ultimaDaSofia: LinhaDaConversa | null;
+  /** o paciente falou depois de tudo que é nosso */
+  pacienteFalouPorUltimo: boolean;
+  janelaAberta: boolean;
+  pausada: boolean;
+  sofiaAtendendo: boolean;
+  consultaFutura: boolean;
+  /** quando houve fala de GENTE ou da Sofia pela última vez (paciente, equipe ou Sofia; as mensagens da régua NÃO contam: o 96 h não reinicia o relógio do 120 h) */
+  ultimaAtividade: Date | null;
+}
+
+export function resumir(e: EstadoReal): Resumo {
+  const pac = ultima(e, 'paciente');
+  const saida = ultima(e, 'sofia', 'robo', 'humano');
+  const sofia = ultima(e, 'sofia');
+  // «ok, obrigada» depois de uma fala nossa não deixa o paciente esperando resposta
+  const pacPediu = [...e.linhas].reverse().find((l) => l.papel === 'paciente' && !(l.cortesia && saida && l.em.getTime() > saida.em.getTime())) ?? null;
+  const pacienteUltimo = !!pacPediu && (!saida || pacPediu.em.getTime() > saida.em.getTime());
+  const gente = ultima(e, 'sofia', 'humano');
+  const dia = lerData(e.attrs.data_consulta);
+  const hoje = lerData(diaEmBelem(e.agora));
+  const situ = typeof e.attrs.situacao_consulta === 'string' ? e.attrs.situacao_consulta.trim() : '';
+  const todas = [pac, gente].filter((x): x is LinhaDaConversa => !!x).map((x) => x.em.getTime());
+  return {
+    ultimaDoPaciente: pac?.em ?? null,
+    ultimaSaida: saida,
+    ultimaDaSofia: sofia,
+    pacienteFalouPorUltimo: pacienteUltimo,
+    janelaAberta: !!pac && janelaDe24hAberta(pac.em, e.agora),
+    pausada: e.etiquetas.includes(ETIQUETA_PAUSA),
+    sofiaAtendendo: e.etiquetas.includes(ETIQUETA_SOFIA_ATENDENDO),
+    consultaFutura: !!dia && !!hoje && SITUACOES_DE_CONSULTA_DE_PE.has(situ) && dia.iso >= hoje.iso,
+    ultimaAtividade: todas.length ? new Date(Math.max(...todas)) : null,
+  };
+}
+
+// ── 3. a decisão ──────────────────────────────────────────────────────────────────────────────────
+
+export type MotivoDeCalar =
+  | 'outro-falou-ha-pouco'
+  | 'paciente-falou-por-ultimo'
+  | 'pausa-humana'
+  | 'consulta-futura'
+  | 'sofia-ativa-24h'
+  | 'encerramento-cedo'
+  | 'sem-leitura';
+
+export type Veredito =
+  | { tipo: 'mandar'; motivo: string }
+  | { tipo: 'calar'; motivo: MotivoDeCalar; detalhe: string }
+  | { tipo: 'adaptar'; via: 'sofia'; motivo: string; pedido: string }
+  | { tipo: 'adaptar'; via: 'template'; motivo: string; trocarPor: 'reengajamento' };
+
+export interface Envio {
+  regra: string;
+  texto: string | null;
+  /** a janela de 24 h do WhatsApp está FECHADA (só template) */
+  foraDaJanela: boolean;
+  /** a Sofia do CRM está ligada na unidade e pode escrever a continuação */
+  sofiaPodeContinuar: boolean;
+}
+
+export const PEDIDO_DE_CONTINUACAO: Readonly<Record<'retomada' | 'encerramento', string>> = {
+  retomada:
+    'O paciente não respondeu desde a sua última mensagem. Escreva UMA mensagem curta e acolhedora que CONTINUE a conversa de onde parou (retome a última pergunta ou o próximo passo), sem se reapresentar, sem repetir o que já foi dito, sem prometer horário que você não consultou e sem usar ferramentas.',
+  encerramento:
+    'O paciente não respondeu desde a sua última mensagem. Escreva UMA mensagem curta e acolhedora que CONTINUE a conversa de onde parou e deixe a porta aberta. NÃO diga que o atendimento será encerrado, não se reapresente, não repita o que já foi dito e não use ferramentas.',
+};
+
+const fmtH = (ms: number): string => `${(ms / HORA).toFixed(1)} h`;
+
+export function decidir(envio: Envio, e: EstadoReal, silencioHoras: number = silencioEmHoras()): Veredito {
+  const cat = categoriaDaRegra(envio.regra, envio.texto);
+  if (cat === 'lembrete') return { tipo: 'mandar', motivo: 'lembrete da agenda: não passa pelo portão' };
+  const r = resumir(e);
+  const agora = e.agora.getTime();
+
+  // o aviso de espera: o paciente escreveu e a equipe não respondeu. Só cala se outra fala nossa (Sofia/robô) chegou depois dele, há pouco.
+  if (cat === 'espera') {
+    const s = r.ultimaSaida;
+    if (s && r.ultimaDoPaciente && s.em.getTime() >= r.ultimaDoPaciente.getTime() && agora - s.em.getTime() < SILENCIO_DA_ESPERA_MS) {
+      return { tipo: 'calar', motivo: 'outro-falou-ha-pouco', detalhe: `${s.papel} falou há ${fmtH(agora - s.em.getTime())}, depois do paciente` };
+    }
+    return { tipo: 'mandar', motivo: 'o paciente espera e ninguém falou depois dele' };
+  }
+
+  // retomada e encerramento
+  if (r.pausada) return { tipo: 'calar', motivo: 'pausa-humana', detalhe: `etiqueta ${ETIQUETA_PAUSA}: uma pessoa assumiu a conversa` };
+  if (r.pacienteFalouPorUltimo) return { tipo: 'calar', motivo: 'paciente-falou-por-ultimo', detalhe: 'o paciente escreveu depois da última fala nossa: quem deve resposta somos nós' };
+  if (r.consultaFutura) return { tipo: 'calar', motivo: 'consulta-futura', detalhe: `a agenda da franquia tem consulta de pé (${String(e.attrs.data_consulta)})` };
+  if (cat === 'encerramento') {
+    const sofia = r.ultimaDaSofia;
+    if (r.sofiaAtendendo || (sofia && agora - sofia.em.getTime() < 24 * HORA)) {
+      return { tipo: 'calar', motivo: 'sofia-ativa-24h', detalhe: 'a Sofia conversou com o paciente nas últimas 24 h (ou está atendendo)' };
+    }
+  }
+  const s = r.ultimaSaida;
+  if (s && agora - s.em.getTime() < silencioHoras * HORA) {
+    return { tipo: 'calar', motivo: 'outro-falou-ha-pouco', detalhe: `${s.papel} falou ao paciente há ${fmtH(agora - s.em.getTime())} (< ${silencioHoras} h) e ele não respondeu` };
+  }
+  const parada = r.ultimaAtividade ? agora - r.ultimaAtividade.getTime() : Infinity;
+
+  // dentro da janela de 24 h: a Sofia continua a conversa em vez do texto pronto
+  if (!envio.foraDaJanela && r.janelaAberta && envio.sofiaPodeContinuar) {
+    return { tipo: 'adaptar', via: 'sofia', motivo: 'janela de 24 h aberta: a Sofia continua a conversa (lê o histórico)', pedido: PEDIDO_DE_CONTINUACAO[cat] };
+  }
+  if (cat === 'encerramento' && parada < HORAS_PARA_ENCERRAR * HORA) {
+    // fora da janela só sai template. O de encerramento é para conversa morta (>= 96 h de silêncio de todos): antes disso o coerente é o reengajamento.
+    if (envio.foraDaJanela && !e.reengajamentoMandado) return { tipo: 'adaptar', via: 'template', motivo: `a conversa teve fala há ${fmtH(parada)} (< ${HORAS_PARA_ENCERRAR} h): o template coerente é o de reengajamento, não o de encerramento`, trocarPor: 'reengajamento' };
+    return { tipo: 'calar', motivo: 'encerramento-cedo', detalhe: `a conversa teve fala há ${fmtH(parada)} (< ${HORAS_PARA_ENCERRAR} h): ainda não é caso de encerrar` };
+  }
+  return { tipo: 'mandar', motivo: envio.foraDaJanela ? 'fora da janela: template coerente com o estado real' : 'nada no estado real contradiz a mensagem' };
+}
+
+// ── 4. a divergência «etapa do cartão × estado real» (só registra; nesta fase nada troca a etapa) ─────
+
+export interface Divergencia {
+  etapaDoCartao: string;
+  etapaSugerida: string;
+  porque: string;
+}
+
+const ETAPAS_COM_CONSULTA = new Set(['Agendado', 'Confirmado', 'Fechou']);
+
+/** Só os casos sem ambiguidade; nunca sugere nada para quem está em alta/tratamento (mexer na etapa de quem está em ALTA dispara template de parabéns). */
+export function divergenciaDaEtapa(e: EstadoReal): Divergencia | null {
+  const etapa = typeof e.attrs.etapa === 'string' ? e.attrs.etapa.trim() : '';
+  if (!etapa || ['Alta', 'Tratamento cancelado', 'Tratamento', 'Em tratamento'].includes(etapa)) return null;
+  const r = resumir(e);
+  if (r.consultaFutura && !ETAPAS_COM_CONSULTA.has(etapa)) return { etapaDoCartao: etapa, etapaSugerida: 'Agendado', porque: 'a agenda da franquia tem consulta de pé' };
+  const viva = r.sofiaAtendendo || (r.janelaAberta && (r.pacienteFalouPorUltimo || !!r.ultimaDaSofia));
+  if (etapa === 'Perdido' && viva && !r.consultaFutura) return { etapaDoCartao: etapa, etapaSugerida: 'Sofia qualifica', porque: 'o cartão diz Perdido, mas a conversa está viva (paciente ou Sofia falaram nas últimas 24 h)' };
+  return null;
+}
+
+// ── 5. o registro (a mesma tabela da régua) ────────────────────────────────────────────────────────
+
+export interface LinhaDoRegistro {
+  caixa: number;
+  conversationId: number;
+  regra: string;
+  chave: string;
+  modo: string;
+  texto: string;
+}
+
+/** `texto` do registro: JSON curto e sem identidade (o texto original do envio fica na linha da própria régua). */
+export function linhaDoRegistro(a: { caixa: number; conversa: number; regra: string; chave: string; modo: 'seco' | 'ligado'; v: Veredito; textoNovo?: string | null; divergencia?: Divergencia | null }): LinhaDoRegistro {
+  const { v } = a;
+  const corpo: Record<string, unknown> = { v: v.tipo, motivo: v.motivo, ...(v.tipo === 'calar' ? { detalhe: v.detalhe } : {}), ...(v.tipo === 'adaptar' && v.via === 'template' ? { trocarPor: v.trocarPor } : {}), ...(a.textoNovo ? { novo: a.textoNovo.slice(0, 600) } : {}), ...(a.divergencia ? { etapa: a.divergencia } : {}) };
+  return { caixa: a.caixa, conversationId: a.conversa, regra: `${PREFIXO_DO_REGISTRO}${a.regra}`, chave: a.chave, modo: a.modo, texto: JSON.stringify(corpo) };
+}
+
+// ── 6. o portão com as portas (o worker injeta as reais; o teste, as falsas) ───────────────────────
+
+export interface PortaDoCerebro {
+  /** o estado do portão nesta unidade (já limitado ao piloto) */
+  estado: Estado;
+  /** a conversa AGORA; null = não deu para ler */
+  ler(conversa: number): Promise<EstadoReal | null>;
+  /** o texto da Sofia continuando a conversa; null = não deu (Sofia desligada, falha, quis passar para a equipe, teto) */
+  continuar(conversa: number, pedido: string): Promise<string | null>;
+  gravar(l: LinhaDoRegistro): Promise<void>;
+  sofiaPodeContinuar: boolean;
+}
+
+export interface ResultadoDoPortao {
+  modo: 'seco' | 'ligado';
+  veredito: Veredito;
+  /** a mensagem que a Sofia escreveu (adaptar via sofia) */
+  textoNovo: string | null;
+}
+
+/**
+ * Passa um envio pelo portão. `null` = portão desligado (ou lembrete): o envio segue como sempre. No SECO o resultado só vai para o registro; quem chama NÃO o aplica.
+ * No LIGADO quem chama aplica: mandar = segue; calar = não manda e NÃO registra (a régua tenta de novo no próximo ciclo, dentro do prazo da regra); adaptar = manda `textoNovo` / o template trocado.
+ */
+export async function passarPeloPortao(porta: PortaDoCerebro, a: { caixa: number; conversa: number; regra: string; chave: string; texto: string | null; foraDaJanela: boolean; gastarAdaptacao?: () => boolean }): Promise<ResultadoDoPortao | null> {
+  if (porta.estado === 'desligado') return null;
+  if (categoriaDaRegra(a.regra, a.texto) === 'lembrete') return null;
+  const modo: 'seco' | 'ligado' = porta.estado === 'ligado' ? 'ligado' : 'seco';
+  const estado = await porta.ler(a.conversa).catch(() => null);
+  if (!estado) {
+    const v: Veredito = { tipo: 'calar', motivo: 'sem-leitura', detalhe: 'não consegui ler a conversa agora' };
+    return { modo, veredito: v, textoNovo: null };
+  }
+  const v = decidir({ regra: a.regra, texto: a.texto, foraDaJanela: a.foraDaJanela, sofiaPodeContinuar: porta.sofiaPodeContinuar }, estado);
+  let textoNovo: string | null = null;
+  if (v.tipo === 'adaptar' && v.via === 'sofia') {
+    const cabe = a.gastarAdaptacao ? a.gastarAdaptacao() : true;
+    textoNovo = cabe ? await porta.continuar(a.conversa, v.pedido).catch(() => null) : null;
+  }
+  const divergencia = divergenciaDaEtapa(estado);
+  await porta.gravar(linhaDoRegistro({ caixa: a.caixa, conversa: a.conversa, regra: a.regra, chave: a.chave, modo, v, textoNovo, divergencia })).catch(() => undefined);
+  return { modo, veredito: v, textoNovo };
+}

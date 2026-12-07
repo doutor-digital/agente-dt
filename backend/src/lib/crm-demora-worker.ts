@@ -19,6 +19,7 @@ import { configDaUnidade } from './chatwoot-unidades.js';
 import { ID_IA } from './chatwoot-ia.js';
 import { portaDoRobo, tokenDoRobo } from './chatwoot-sofia-bot.js';
 import { ultimoPedidoDeSaidaDoContato } from './disparo/chatwoot/mensagens.js';
+import { estadoDoPortao, gravarDecisaoDoCerebro } from './chatwoot-um-cerebro-real.js';
 import { grupoDaDemora, modoDaDemora } from './crm-demora/gerente.js';
 import { ID_CICLO, novaMemoriaDaDemora, rodarCicloDaDemora, type Armazem, type MundoDaDemora, type UnidadeDaDemora } from './crm-demora/ciclo.js';
 
@@ -170,6 +171,7 @@ export function mundoReal(): MundoDaDemora {
       return Number.isInteger(id) && id > 0 ? id : null;
     },
     pediuSair: (ctx, conversaId, contatoId) => ultimoPedidoDeSaidaDoContato(ctx, conversaId, contatoId, 3),
+    cerebro: (slug) => ({ estado: estadoDoPortao(slug), gravar: (l) => gravarDecisaoDoCerebro(l) }),
     async mandarEspera(u, ctx, conversaId, texto) {
       // pelo robô da Sofia quando ele existe nesta conta: não é «usuário», então não conta como a 1ª resposta HUMANA nos relatórios de tempo de resposta do CRM
       // (o `waiting_since` é zerado do mesmo jeito por qualquer saída — por isso a espera é contada pelas mensagens, ver regras.ts)
