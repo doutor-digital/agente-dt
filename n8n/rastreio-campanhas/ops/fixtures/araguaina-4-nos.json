@@ -1,0 +1,116 @@
+{
+ "name": "FIXTURE · Rastreio CTWA · Araguaína (4 nós)",
+ "nodes": [
+  {
+   "parameters": {
+    "jsCode": "// Ponto unico de configuracao. Tudo vem de variavel de ambiente do n8n —\n// nenhum ID/segredo fica hardcoded no workflow (que e versionado/exportado).\nconst inteiro = (v) => {\n  const n = Number(v);\n  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : null;\n};\nconst inteiroPadrao = (v, padrao) => inteiro(v) ?? padrao;\n\nconst cfg = {\n  kommoSubdomain: 'araguainadoutorhernia',\n  graphVersion: $env.META_GRAPH_VERSION || 'v23.0',\n  // Token de leitura de Ads (ads_read + business_management). Sem ele o nó do\n  // Graph responde erro e a atribuicao fica so com o id do anuncio — foi o que\n  // aconteceu por 712 execucoes, com a credencial apagada e ninguem vendo.\n  tokenAds: $env.META_ADS_TOKEN_ARAGUAINA || $env.META_ADS_TOKEN || '',\n\n  // Regra de criacao: por padrao NAO criamos nada no Kommo. A Kommo cria o\n  // lead sozinha ao receber a mensagem; criar em paralelo gera lead duplicado.\n  // So ligue depois de medir quantos \"orfaos\" sobram no log.\n  criarSeNaoExistir: String($env.KOMMO_CREATE_IF_MISSING || 'false').toLowerCase() === 'true',\n  pipelineId: inteiro($env.KOMMO_PIPELINE_ID),\n  statusId: inteiro($env.KOMMO_STATUS_ID),\n\n  tagOrigem: $env.KOMMO_TAG_ORIGEM || 'Origem: Anuncio pago',\n  // Reel/post organico NAO e anuncio pago. Marcar os dois com a mesma tag infla o\n  // numero de \"leads pagos\" no relatorio e distorce a avaliacao da verba.\n  tagOrganico: $env.KOMMO_TAG_ORGANICO || 'Origem: Organico',\n  maxTentativas: inteiroPadrao($env.CTWA_LOOKUP_MAX_TENTATIVAS, 4),\n  backoffSegundos: inteiroPadrao($env.CTWA_LOOKUP_BACKOFF_SEGUNDOS, 20),\n  alertaUrl: $env.ALERT_WEBHOOK_URL || '',\n\n  // IDs desta unidade, resolvidos pelo inventario (ops/build-inventario.mjs).\n  // Literal de proposito: $env e global no n8n e vazaria entre unidades.\n  campos: {\n    campanha:         2449474,\n    conjunto:         2449486,\n    anuncio:          2449478,\n    anuncioId:        2449480,\n    utmSource:        1743484,\n    utmMedium:        1743480,\n    utmCampaign:      1743482,\n    utmContent:       1743478,\n    utmTerm:          1743486,\n    origemUrl:        2449490,\n    ctwaClid:         2449488,\n    origemTipo:       2449472,\n    primeiroContato:  2449366,\n    headline:         2449482,\n    plataforma:       2449476,\n    imagemAnuncio:    2449484,\n    ultimoAnuncio:    2451268,\n    cliques:          2451270,\n  },\n};\n\ncfg.problemas = [];\nif (!cfg.kommoSubdomain) cfg.problemas.push('KOMMO_SUBDOMAIN vazio');\nif (!Object.values(cfg.campos).some(Boolean)) cfg.problemas.push('nenhum KOMMO_CF_* configurado');\n\n// Mantem o item original e pendura a config — os nos seguintes leem via\n// $('Config').first().json.cfg.\nreturn $input.all().map((item) => ({ json: { ...item.json, cfg } }));"
+   },
+   "id": "config",
+   "name": "Config",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    -240,
+    64
+   ]
+  },
+  {
+   "parameters": {
+    "jsCode": "// O no Postgres devolve so { inserido, wamid }. Reidrata o contexto completo\n// casando por wamid (chave, nao indice — indice quebra quando o dedup\n// descarta itens no meio do lote).\nconst mensagens = $('Extrair mensagens e referral').all();\nconst cfg = $('Config').first().json.cfg;\nconst porWamid = new Map(mensagens.map((m) => [m.json.wamid, m.json]));\n\nconst saida = [];\nfor (const item of $input.all()) {\n  const base = porWamid.get(item.json.wamid);\n  if (!base) continue;\n  const ref = base.referral || {};\n  const sourceId = ref.sourceId || null;\n  saida.push({ json: {\n    ...base,\n    sourceId,\n    ehAnuncio: !!sourceId && (!ref.sourceType || ref.sourceType === 'ad'),\n    // source_id de post organico nao resolve como anuncio; a chamada falha e\n    // o no seguinte esta com onError=continue justamente por isso.\n    urlGraph: 'https://graph.facebook.com/' + cfg.graphVersion + '/' + (sourceId || '0'),\n  }});\n}\nreturn saida;"
+   },
+   "id": "contexto-do-anuncio",
+   "name": "Contexto do anuncio",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    864,
+    32
+   ]
+  },
+  {
+   "parameters": {
+    "url": "={{ $json.urlGraph }}",
+    "sendQuery": true,
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "fields",
+       "value": "id,name,campaign{id,name,objective},adset{id,name,targeting{publisher_platforms}},creative{id,name,url_tags,effective_object_story_id,thumbnail_url,image_url}"
+      },
+      {
+       "name": "access_token",
+       "value": "={{ $json.cfg.tokenAds }}"
+      }
+     ]
+    },
+    "options": {
+     "timeout": 15000
+    }
+   },
+   "id": "resolver-anuncio-graph-api",
+   "name": "Resolver anuncio (Graph API)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    1088,
+    32
+   ],
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 3000,
+   "alwaysOutputData": true,
+   "onError": "continueRegularOutput"
+  },
+  {
+   "parameters": {
+    "jsCode": "// Junta referral (webhook) + metadados do anuncio (Graph) e resolve as UTMs.\n// Alinhamento por indice e seguro aqui: o no Graph roda com\n// onError=continueRegularOutput, entao emite exatamente 1 item por entrada.\nconst contexto = $('Contexto do anuncio').all();\n\nfunction parseQuery(url) {\n  const out = {};\n  if (!url) return out;\n  const i = String(url).indexOf('?');\n  const qs = i >= 0 ? String(url).slice(i + 1) : String(url);\n  for (const par of qs.split('&')) {\n    if (!par) continue;\n    const [k, ...resto] = par.split('=');\n    if (!k) continue;\n    try { out[decodeURIComponent(k)] = decodeURIComponent(resto.join('=').replace(/\\+/g, ' ')); }\n    catch (e) { out[k] = resto.join('='); }\n  }\n  return out;\n}\n\n// url_tags do criativo vem com macros da Meta ({{campaign.name}} etc).\nfunction resolverMacros(texto, vars) {\n  if (!texto) return '';\n  return String(texto).replace(/\\{\\{\\s*([a-z_.]+)\\s*\\}\\}/gi, (m, chave) => {\n    const v = vars[String(chave).toLowerCase()];\n    return v === undefined || v === null ? '' : String(v);\n  });\n}\n\nconst entradas = $input.all();\nconst saida = [];\n\nfor (let i = 0; i < entradas.length; i++) {\n  const g = entradas[i].json || {};\n  const base = (contexto[i] && contexto[i].json) || {};\n  const ref = base.referral || {};\n\n  // Post organico (source_type = 'post') nao tem campanha: perguntar `campaign` a\n  // Graph devolve \"(#100) Tried accessing nonexisting field (campaign)\". E esperado,\n  // nao e defeito — nao vira erroGraph e nao suja a nota do lead com falso alarme.\n  const ehAnuncio = (ref.sourceType || 'ad') === 'ad';\n  const erroBruto = g.error\n    ? String((g.error && (g.error.message || g.error.error_user_msg)) || g.error).slice(0, 500)\n    : null;\n  const erroGraph = ehAnuncio ? erroBruto : null;\n  const ad = erroBruto ? {} : g;\n\n  const campanha = ad.campaign || {};\n  const conjunto = ad.adset || {};\n  const criativo = ad.creative || {};\n  const plataformas = (conjunto.targeting && conjunto.targeting.publisher_platforms) || [];\n\n  const plataforma = plataformas.length\n    ? plataformas.join('+')\n    : (String(ref.sourceUrl || '').includes('instagram') ? 'instagram' : 'facebook');\n\n  const vars = {\n    'campaign.name': campanha.name || '',\n    'campaign.id': campanha.id || '',\n    'adset.name': conjunto.name || '',\n    'adset.id': conjunto.id || '',\n    'ad.name': ad.name || '',\n    'ad.id': ad.id || ref.sourceId || '',\n    'site_source_name': plataforma,\n    'placement': 'click_to_whatsapp',\n  };\n\n  const utmCriativo = parseQuery('?' + resolverMacros(criativo.url_tags || '', vars));\n  const utmUrl = parseQuery(ref.sourceUrl || '');\n  // Precedencia: o que veio na URL clicada > url_tags do criativo > derivado.\n  const escolher = (chave, derivado) => utmUrl[chave] || utmCriativo[chave] || derivado || null;\n\n  const atribuicao = {\n    campanhaNome: campanha.name || null,\n    campanhaId: campanha.id ? String(campanha.id) : null,\n    conjuntoNome: conjunto.name || null,\n    conjuntoId: conjunto.id ? String(conjunto.id) : null,\n    anuncioNome: ad.name || null,\n    anuncioId: ad.id ? String(ad.id) : (ref.sourceId || null),\n    objetivo: campanha.objective || null,\n\n    utmSource: escolher('utm_source', plataforma),\n    utmMedium: escolher('utm_medium', 'paid_social'),\n    utmCampaign: escolher('utm_campaign', campanha.name),\n    utmContent: escolher('utm_content', ad.name),\n    utmTerm: escolher('utm_term', conjunto.name),\n\n    origemUrl: ref.sourceUrl || null,\n    ctwaClid: ref.ctwaClid || null,\n    // origemTipo alimenta o campo SELECT \"⚑ Origem\" do Kommo, então precisa ser\n    // exatamente uma das opções cadastradas lá. Clique em anúncio pago vem com\n    // source_type 'ad'; Reel/post orgânico vem 'post' e sem ctwa_clid — são\n    // origens diferentes e o CRM tem de distinguir, senão orgânico vira \"pago\"\n    // no relatório e a verba é avaliada com número inflado.\n    origemTipo: (() => {\n      const pago = (ref.sourceType || 'ad') === 'ad';\n      const insta = /instagram/i.test(String(ref.sourceUrl || '') + ' ' + plataforma);\n      if (pago) return insta ? 'Meta-Instagram' : 'Meta-Facebook';\n      return insta ? 'Org-Instagram' : 'Org-Facebook';\n    })(),\n    // Guarda o tipo cru também, para auditoria na nota do lead.\n    tipoCru: ref.sourceType || 'ad',\n    pago: (ref.sourceType || 'ad') === 'ad',\n    headline: ref.headline || null,\n    // A Meta ja manda a miniatura do criativo no referral. Usar ela evita\n    // uma chamada a mais e funciona mesmo se o anuncio for pausado depois.\n    // A imagem do criativo vem em alta; a do referral e uma miniatura de 64px.\n    // Ordem de preferencia: alta > miniatura do criativo > miniatura do referral.\n    imagemAnuncio: criativo.image_url || criativo.thumbnail_url || ref.thumbnailUrl || null,\n    plataforma,\n    origemUtm: Object.keys(utmUrl).length ? 'source_url'\n             : (Object.keys(utmCriativo).length ? 'creative.url_tags' : 'derivado'),\n    erroGraph,\n  };\n\n  saida.push({ json: { ...base, atribuicao } });\n}\n\nreturn saida;"
+   },
+   "id": "normalizar-atribuicao",
+   "name": "Normalizar atribuicao",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1312,
+    32
+   ]
+  }
+ ],
+ "connections": {
+  "Contexto do anuncio": {
+   "main": [
+    [
+     {
+      "node": "Resolver anuncio (Graph API)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Resolver anuncio (Graph API)": {
+   "main": [
+    [
+     {
+      "node": "Normalizar atribuicao",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Normalizar atribuicao": {
+   "main": [
+    [
+     {
+      "node": "Loop por lead",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1"
+ }
+}
