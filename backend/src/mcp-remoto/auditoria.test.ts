@@ -248,3 +248,80 @@ test('a intenção SEM resultado de outra operação não é "resolvida" pelo re
   const lidas = await lancamentosRecentesDe(banco.db, 'doutor-hernia-serra', AGORA, 'g1');
   assert.deepEqual(lidas.map((r) => r.intencaoId), ['int-1', 'int-2'], 'a órfã (int-1) continua contando; a int-2 conta uma vez só, pelo resultado');
 });
+
+// ------------------------------------------------------------------ credencial escondida pelo nome do campo (valores fictícios)
+
+const FICTICIO = 'valor-ficticio-abc';
+
+test('credencial: o caso reproduzido some do que o gravador manda ao banco, e o objeto que a ferramenta executa não muda', async () => {
+  const banco = bancoFalso();
+  const args = {
+    metodo: 'PATCH',
+    caminho: 'inboxes/7',
+    corpo: { channel: { provider_config: { api_key: FICTICIO, webhook_verify_token: FICTICIO, phone_number_id: 'id-ficticio', business_account_id: 'conta-ficticia' } } },
+  };
+  const antes = structuredClone(args);
+  criarAuditor(banco.armazem, { userId: Q.id, clientId: 'claude' })({ ferramenta: 'chatwoot_api', argumentos: args, ok: true, ms: 1 });
+  await esperarGravacao();
+  assert.deepEqual(banco.linhas[0]!.argumentos, {
+    metodo: 'PATCH',
+    caminho: 'inboxes/7',
+    corpo: { channel: { provider_config: { api_key: '[redigido]', webhook_verify_token: '[redigido]', phone_number_id: 'id-ficticio', business_account_id: 'conta-ficticia' } } },
+  });
+  assert.deepEqual(args, antes);
+});
+
+test('credencial: vale para qualquer grafia do nome, dentro de lista, com número, objeto ou lista no valor', () => {
+  const nomes = [
+    'apiKey', 'API-KEY', 'x-api-key', 'api_keys', 'accessToken', 'refresh_token', 'tokens', 'token_value', 'client_secret', 'appSecret', 'hmac_token', 'smtp_password', 'password_confirmation',
+    'smtp_pass', 'pwd', 'pin', 'senha', 'SêNhA', 'nova_senha', 'loginToken', 'segredo', 'segredos', 'privateKey', 'auth_key', 'chave_api', 'chave_de_api', 'chaveSecreta', 'credenciais', 'credentials', 'Authorization', 'Cookie', 'jwt',
+  ];
+  for (const nome of nomes) {
+    for (const valor of [FICTICIO, 4321, { dentro: FICTICIO }, [FICTICIO]]) {
+      assert.deepEqual(argumentosDaAuditoria('chatwoot_api', { corpo: [{ a: { [nome]: valor } }] }), { corpo: [{ a: { [nome]: '[redigido]' } }] }, nome);
+    }
+  }
+});
+
+test('credencial: escondida também em JSON escrito como texto, em parâmetro de endereço e em Bearer', () => {
+  const casos = [
+    { corpo: { provider_config: JSON.stringify({ lista: [{ api_key: FICTICIO }] }) } },
+    { corpo: ` ${JSON.stringify({ api_key: FICTICIO })}` },
+    { corpo: { url: `https://exemplo.test/gancho?token=${FICTICIO}&x=1` } },
+    { corpo: { texto: `Bearer ${FICTICIO}` } },
+  ];
+  for (const c of casos) {
+    const gravado = JSON.stringify(argumentosDaAuditoria('evo_chamar_rota', c));
+    assert.equal(gravado.includes(FICTICIO), false, gravado);
+    assert.equal(gravado.includes('[redigido]'), true, gravado);
+  }
+  // JSON sem segredo não é reescrito
+  assert.deepEqual(argumentosDaAuditoria('x', { texto: '{ "a": 1.0 }' }), { texto: '{ "a": 1.0 }' });
+  // texto que só começa como JSON segue como texto
+  assert.deepEqual(argumentosDaAuditoria('x', { texto: '[aviso] consulta às 10h' }), { texto: '[aviso] consulta às 10h' });
+});
+
+test('credencial: o que não é segredo continua legível (login, ids, chave, conta, vazio, sim/não) e o evento interno passa intacto', () => {
+  const legivel = {
+    login: 'recepcao',
+    secretaria: 'manhã',
+    secretária: 'tarde',
+    chave: '0123456789012345678901234567890a',
+    cobrancaId: 'pay_0123456789',
+    clienteId: 'cus_000005401844',
+    conta: 'doutor-hernia-serra',
+    pediuPor: Q.id,
+    confirmadoPor: Q.id,
+    attribute_key: 'origem',
+    key: { id: 'abc' },
+    codigo: 'abc123',
+    api_key: '',
+    token: null,
+    hmac_token: true,
+  };
+  assert.deepEqual(argumentosDaAuditoria('outra_ferramenta', legivel), legivel);
+  for (const evento of EVENTOS_INTERNOS) {
+    const args = { ...legivel, token: 'campo-ficticio', intencaoId: 'i-1', chaveAsaas: 'grupo', valor: 250 };
+    assert.equal(argumentosDaAuditoria(evento, args), args);
+  }
+});

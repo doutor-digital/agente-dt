@@ -82,6 +82,16 @@ test('abrir/fechar o ☰ não mexe a LISTA: a transição da barra não anima ma
   assert.ok(!/flex-basis/.test(tr), 'sem flex-basis animado (a borda ficaria 160 ms em 224 e o menu.js leria a margem errada)');
 });
 
+test('cabeçalho da lista: o círculo de 40 px é SÓ dos botões do cabeçalho, nunca dos balões «Filtrar conversas» e «Ordenar» que abrem dentro dele (opções cortadas «Res»/«Per»)', () => {
+  const L = 'html[data-dd-wa] .conversations-list-wrap>div:first-child';
+  assert.ok(!CSS_MODO_WHATSAPP.includes(`${L} button`), 'nenhum `button` solto (descendente) no cabeçalho: ele pegava os botões dos balões');
+  assert.ok(!CSS_MODO_WHATSAPP.includes(`${L} h1`), 'o título também só pelo caminho do próprio cabeçalho');
+  const regra = CSS_MODO_WHATSAPP.split('\n').find((l) => l.includes('border-radius:9999px') && l.includes(`${L}>div>button`));
+  assert.ok(regra, 'regra do círculo nos botões do cabeçalho');
+  const seletores = regra!.slice(0, regra!.indexOf('{')).split(',');
+  assert.deepEqual(seletores, [`${L}>div>button`, `${L}>div>div>button`], 'filho do grupo (recolher/limpar) e do div.relative (filtro/ordenar); o balão fica em div.absolute, um nível abaixo');
+});
+
 test('SEM a chave o menu.js sai BYTE A BYTE igual ao que sai sem o módulo; COM a chave o bloco entra no FIM, dentro do seu try, e o resto é o mesmo', () => {
   const sem = comChave(undefined, () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS));
   for (const v of ['', ' ', '0', 'abc']) assert.equal(comChave(v, () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS)), sem, `com ${JSON.stringify(v)} nada muda`);
@@ -151,7 +161,7 @@ class No {
 }
 function navegador(opts: {
   path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
-  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown;
+  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string;
 }) {
   const attrs = new Map<string, string>();
   const estilos: Array<{ textContent: string; attrs: Map<string, string> }> = [];
@@ -167,6 +177,7 @@ function navegador(opts: {
     getters: {
       get getUISettings() { return estado.ui; },
       get getCurrentUser() { return usuario; },
+      get getCurrentRole() { return opts.papel ?? 'administrator'; },
       getSelectedChat: opts.mensagens ? chat : null,
     },
     dispatch: (acao: string, dados: { uiSettings: Record<string, unknown> }) => {
@@ -411,7 +422,117 @@ test('«ir para o fim»: um botão no <body>; some perto do fim, aparece longe; 
   passar(n);
   assert.equal(botao.hidden, true);
   assert.equal(botao.firstChild!.textContent, '');
-  assert.equal(n.body.filhos.length, 1, 'um só botão, nunca duplica');
+  assert.equal(n.body.filhos.filter((b) => b.getAttribute('data-dd-wa-fim') === '1').length, 1, 'um só botão, nunca duplica');
+});
+
+test('«⤢ Ampliar»: um botão no <body>; liga data-dd-wa-amplo (vira «✍️ Responder») e desliga; trocar de conversa volta ao normal; celular não tem; nada é gravado', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], painel: { scrollHeight: 2000, scrollTop: 1500, clientHeight: 500 } });
+  rodar(JS, n);
+  const botoes = () => n.body.filhos.filter((b) => b.getAttribute('data-dd-wa-amplo-btn') === '1');
+  const b = botoes()[0]!;
+  assert.ok(b, 'o botão nasce com a conversa aberta');
+  assert.equal(b.hidden, false);
+  assert.equal(b.textContent, '⤢ Ampliar');
+  assert.equal(b.getAttribute('aria-pressed'), 'false');
+  b.click();
+  assert.equal(n.attrs.get('data-dd-wa-amplo'), '1');
+  assert.equal(b.textContent, '✍️ Responder');
+  assert.equal(b.getAttribute('aria-pressed'), 'true');
+  b.click();
+  assert.equal(n.attrs.has('data-dd-wa-amplo'), false, 'o mesmo botão devolve a caixa de resposta');
+  b.click();
+  n.chat.id = 99; // a pessoa abriu outra conversa
+  passar(n);
+  assert.equal(n.attrs.has('data-dd-wa-amplo'), false, 'trocar de conversa sempre volta ao normal');
+  passar(n);
+  assert.equal(botoes().length, 1, 'nunca duplica');
+  assert.equal(n.despachos.length, 0, 'nada é gravado no Chatwoot');
+
+  const cel = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], painel: { scrollHeight: 2000, scrollTop: 1500, clientHeight: 500 }, larguraTela: 360 });
+  rodar(JS, cel);
+  assert.equal(cel.body.filhos.filter((x) => x.getAttribute('data-dd-wa-amplo-btn') === '1' && !x.hidden).length, 0, 'celular: sem o botão');
+});
+
+test('SIMPLES: atendente (papel agent) ganha data-dd-wa-simples (menu só «Conversas»); administradora não; trocar o papel tira a marca; nada é gravado', () => {
+  const ag = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], papel: 'agent' });
+  rodar(JS, ag);
+  assert.equal(ag.attrs.get('data-dd-wa-simples'), '1');
+  assert.equal(ag.despachos.length, 0);
+  const adm = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [] });
+  rodar(JS, adm);
+  assert.equal(adm.attrs.has('data-dd-wa-simples'), false, 'administradora vê o menu inteiro');
+  const fora = navegador({ path: '/app/accounts/7/conversations/3', mensagens: [], papel: 'agent' });
+  rodar(JS, fora);
+  assert.equal(fora.attrs.has('data-dd-wa-simples'), false, 'conta fora da lista: nada');
+});
+
+test('CSS SIMPLES: menu do atendente só com «Conversas» e «Sofia» (pela estrutura, não pelo texto); gaveta esconde o marcado (salvo «Mostrar tudo»), apagar e mesclar SÓ na fileira do contato; Macros fica', () => {
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa][data-dd-wa-simples] aside:has(~main) nav>ul>li:not(:has(.i-lucide-message-circle)):not([data-ia-menu]):not(:has([data-ia-menu])){display:none!important}'));
+  assert.ok(!CSS_MODO_WHATSAPP.includes('data-dd-wa-nome="Conversas"'), 'o menu não depende do texto «Conversas»');
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa]:not([data-dd-wa-tudo]) [data-dd-wa-extra]{display:none!important}'));
+  assert.ok(CSS_MODO_WHATSAPP.includes('div:has(>button .i-ph-chat-circle-dots)>button:has(.i-ph-trash)') && CSS_MODO_WHATSAPP.includes('div:has(>button .i-ph-chat-circle-dots)>button:has(.i-ph-arrows-merge)'), 'apagar e mesclar só na fileira do contato');
+  assert.ok(!/\.conversation-details-wrap~div button:has\(\.i-ph-trash\)/.test(CSS_MODO_WHATSAPP), 'a lixeira das notas e de limpar campo fica');
+  for (const t of ['Atributos do contato', 'Anexos', 'Participantes da conversa', 'Time atribuído', 'Prioridade', 'Funil', 'Etapa do tratamento']) assert.ok(JS.includes("'" + t + "'"), t);
+  for (const fica of ['Macros', 'Notas do contato', 'Conversas anteriores', 'Etiquetas']) assert.ok(!JS.includes("'" + fica + "'"), 'fica na gaveta: ' + fica);
+  assert.ok(JS.includes('velhas[v].removeAttribute(EXTRA)'), 'as marcas da gaveta são refeitas a cada passada (linha reaproveitada pelo Vue)');
+  assert.ok(JS.includes("document.querySelectorAll('[data-dd-wa-ligar],[data-dd-wa-tudo-btn]')"), 'sair do modo tira os botões nossos da gaveta');
+});
+
+test('CSS da conversa ampla: «Caixa de Entrada» sai do menu (só o item), faixa da pausa fina, aviso de 24 h só some com a caixa de resposta na tela, modo amplo esconde faixas e caixa', () => {
+  assert.ok(CSS_MODO_WHATSAPP.includes('aside:has(~main) nav li:has(>a[href$="/inbox-view"]){display:none!important}'));
+  assert.ok(CSS_MODO_WHATSAPP.includes('[data-dd-pausar="ativa"] .dd-sub:not(.dd-ok):not(.dd-erro){display:none}'), 'só a frase de ajuda da faixa verde some; resultado e erro ficam');
+  assert.ok(CSS_MODO_WHATSAPP.includes('.conversation-details-wrap:has(.reply-box) .woot-banner.alert[data-dd-wa-aviso24]{display:none}'), 'só o aviso de 24 h some');
+  assert.ok(!CSS_MODO_WHATSAPP.includes('.woot-banner.alert{display:none}'), 'outro aviso vermelho fica');
+  const re24 = /(^|\D)24\s*h/i;
+  assert.ok(re24.test('Você só pode responder usando uma mensagem de modelo devido à restrição da janela de 24 horas'));
+  assert.ok(re24.test('due to the 24 hour message window restriction'));
+  assert.ok(!re24.test('Esta caixa de entrada está desconectada') && !re24.test('124 horas'));
+  assert.ok(JS.includes('/(^|\\D)24\\s*h/i'), 'a regex testada é a do JS');
+  assert.ok(CSS_MODO_WHATSAPP.includes(".reply-box:has([data-dd-atalhos]:not([hidden]) [data-dd-modelos]:not([hidden])) [data-dd-wa-modelo-nativo]{display:none}"), "ícone nativo de modelos só some com o nosso «📋» visível");
+  const regraAmplo = CSS_MODO_WHATSAPP.split('\n').find((l) => l.includes('[data-dd-wa-amplo] .reply-box{'))!;
+  for (const alvo of ['[data-dd-pausar]', '[data-dd-sofia-barra]', '.woot-banner', '.reply-box']) assert.ok(regraAmplo.includes(alvo), alvo + ' (a caixa de resposta INTEIRA some: nada de enviar rascunho escondido)');
+});
+
+test('FILTROS: botões grandes acima da lista (Todas, Responder, Novos, Quentes, ＋ Avançado) que só ABREM pastas que já existem; nada é gravado; lápis e lixeira da pasta somem só para a atendente', () => {
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa] [data-dd-filtros]{flex-shrink:0;height:auto!important'), 'a linha não é espremida pela lista (bug visto na prévia)');
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa] [data-dd-filtros-grade][hidden]{display:none}'), 'o ＋ Avançado começa fechado');
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa][data-dd-wa-simples] .conversations-list-wrap button:has(.i-lucide-trash-2)'), 'lixeira da pasta só some para a atendente');
+  for (const p of ['Esperando humano', 'Novos leads', 'Quentes', 'Agendados', 'Faltaram', 'Compareceram (fechar tratamento)', 'Ficou de ver depois', 'Sem resposta', 'Urgentes', 'Pagou antecipado', 'Resgate', 'Retorno 2 meses', 'Perdidos']) assert.ok(JS.includes("'" + p + "'"), 'pasta ' + p);
+  assert.ok(JS.includes("'＋ Avançado'") && JS.includes("'Todas'"));
+  assert.ok(JS.includes("'/custom_view/'") && JS.includes('r.push(url)'), 'navega pelo router do Chatwoot');
+  assert.ok(JS.includes('try { atualizarFiltros(); } catch (e) {}'), 'entra na passada, protegido');
+  // o nome da pasta sem o prefixo (emoji ou «7 · »): a mesma regex do JS
+  const nome = (n: string) => n.replace(/^[^A-Za-zÀ-ÿ]+/, '').trim();
+  assert.equal(nome('🔥 Quentes'), 'Quentes');
+  assert.equal(nome('7 · Pagou antecipado'), 'Pagou antecipado');
+  assert.equal(nome('✅ Compareceram (fechar tratamento)'), 'Compareceram (fechar tratamento)');
+  assert.ok(JS.includes('[^A-Za-zÀ-ÿ]+'), 'a regex testada é a do JS');
+});
+
+test('QUAL NÚMERO: etiqueta com ícone na lista e «Enviar por:» só com 2+ números de envio; abre a Nova conversa do Chatwoot (nada é enviado sozinho); Treinamento/Antigo fora da lista «Via» da atendente', () => {
+  for (const r of ['[data-dd-num="clinica"]{background:#d9fdd3', '[data-dd-num="anuncios"]{background:#dbeafe', '[data-dd-num="naooficial"]{background:#ffedd5', 'html[data-dd-wa][data-dd-wa-simples] [data-dd-via-oculta]{display:none!important}', 'html[data-dd-wa][data-dd-wa-amplo] [data-dd-via]{display:none!important}', 'html[data-dd-wa] [data-dd-via][hidden]{display:none}']) assert.ok(CSS_MODO_WHATSAPP.includes(r), r);
+  for (const ic of ['i-lucide-building-2', 'i-lucide-megaphone', 'i-lucide-smartphone']) assert.ok(JS.includes("'" + ic + "'"), ic);
+  assert.ok(JS.includes('ns.length < 2') && JS.includes('if (ns.length >= 2) marcarNumerosNaLista(ns); else limparEtiquetas();'), 'com 1 número nada aparece (tela limpa)');
+  assert.ok(JS.includes('try { atualizarNumeros(); } catch (e) {}') && JS.includes('try { limparNumeros(); } catch (e) {}'), 'entra na passada e sai limpo');
+  const abrir = JS.slice(JS.indexOf('function abrirNovaConversa'), JS.indexOf('function barraVia'));
+  assert.ok(abrir.length > 100 && !/submit|Enviar/.test(abrir), 'abrir a Nova conversa nunca clica em enviar');
+  // o tipo de cada caixa (mesmas regras do JS): só WhatsApp oficial e canal API «não oficial» ganham número
+  const NAO = /desligad|treinamento|hist[oó]rico/i;
+  const tipo = (c: { name: string; channel_type: string }) => NAO.test(c.name) ? null : c.channel_type === 'Channel::Whatsapp' ? (/an[uú]ncio/i.test(c.name) ? 'anuncios' : 'clinica') : (c.channel_type === 'Channel::Api' && /n[aã]o oficial/i.test(c.name) ? 'naooficial' : null);
+  assert.equal(tipo({ name: 'WhatsApp oficial · 94 8432-5883', channel_type: 'Channel::Whatsapp' }), 'clinica');
+  assert.equal(tipo({ name: 'WhatsApp anúncios · 94 8442-0153', channel_type: 'Channel::Whatsapp' }), 'anuncios');
+  assert.equal(tipo({ name: 'Não oficial · 94 9999-0000', channel_type: 'Channel::Api' }), 'naooficial');
+  assert.equal(tipo({ name: 'Antigo (desligado) · 94 8432-5883', channel_type: 'Channel::Api' }), null);
+  assert.equal(tipo({ name: '🎬 Treinamento (vídeos — não é paciente)', channel_type: 'Channel::Api' }), null);
+  assert.equal(tipo({ name: 'doutorherniaparauapebas', channel_type: 'Channel::Instagram' }), null);
+  assert.ok(JS.includes('/desligad|treinamento|hist[oó]rico/i') && JS.includes('/an[uú]ncio/i') && JS.includes('/n[aã]o oficial/i'), 'as regex testadas são as do JS');
+  // pontos do senior (07/12): etiqueta relê o texto (linha reaproveitada pelo Vue); a marca «Via» só no balão e refeita; o clique final só no balão
+  assert.ok(JS.includes("var nosso = el.hasAttribute('data-dd-num-pintado') && t === el.getAttribute('data-dd-num-pintado');"), 'texto reescrito pelo Vue = nome novo');
+  assert.ok(JS.includes('if (!n) { if (!nosso) tirarMarcasNumero(el); return; }'), 'caixa que não é número: marcas saem');
+  const via = JS.slice(JS.indexOf('function marcarViaOculta'), JS.indexOf('function atualizarNumeros'));
+  assert.ok(via.includes("cadaUm(document, BALAO + ' button'") && via.includes("removeAttribute('data-dd-via-oculta')") && !/'li, \[role="option"\]'/.test(via), 'só no balão da Nova conversa, refeitas a cada passada');
+  assert.ok(JS.includes("BALAO = '[data-popover-content]'") && (abrir.match(/BALAO \+ ' button'/g) ?? []).length === 2 && !abrir.includes("'body *'"), 'abrir: «Via» e o número procurados só dentro do balão');
+  assert.ok(abrir.includes('if (abrindoVia) return;') && abrir.includes('!== id0) return fim();'), 'toque repetido ignorado; trocou de conversa, para');
 });
 
 // ── layout EXPANDIDO da lista e rótulo do botão de enviar ───────────────────────────────────────────────────────────────────────

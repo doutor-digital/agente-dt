@@ -6,7 +6,7 @@
  * O botão manda de volta o `total` e a `impressao` que a página mostrou: se a lista mudou no meio, a aprovação é recusada.
  */
 import { rotuloDaExclusao, textoFinal, valoresDasVariaveis, type MotivoDeExclusao } from './regras.js';
-import type { Freios } from './freios.js';
+import { textoDosDias, type Freios } from './freios.js';
 import type { Modo } from './lote.js';
 import type { Definicao } from './modelo.js';
 import type { QuemSaiu } from './saidas.js';
@@ -256,7 +256,7 @@ ${pausa}${quem}${retomada}
 ${blocoOferta}
 ${tabelaSaidas}
 <section><h2>Os freios</h2><ul>
-<li>Janela: ${f.janelaInicio}h às ${f.janelaFim}h${f.soDiasUteis ? ', segunda a sexta, sem feriado nacional' : ''}.</li>
+<li>Janela: ${f.janelaInicio}h às ${f.janelaFim}h${textoDosDias(f)}.</li>
 <li>Teto desta unidade: ${f.tetoPorHora} por hora e ${f.tetoPorDia} por 24 horas.</li>
 <li>Para a unidade se mais de ${f.maxSair} pessoas responderem SAIR.</li>
 <li>Pausa a onda se ${f.falhasSeguidas} envios seguidos falharem na Meta.</li>

@@ -9,7 +9,7 @@ import { Prisma } from '@prisma/client';
 import { logger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { configTelegram, enviarTelegram } from '../lib/telegram.js';
-import { calculateCost } from '../services/openai.service.js';
+import { calculateCost, configurarRaciocinioAnthropic, maxTokensComFolga } from '../services/openai.service.js';
 import type { ModeloDeChat } from './cerebro.js';
 import { rodarCerebro, type ResultadoDoCerebro } from './cerebro.js';
 import { canalDoJoaoof, chatDoJoao, modelosDoJoaoof, modoDoJoaoof, orcamentoDoJoaoof, ROTULO_LLM } from './config.js';
@@ -107,7 +107,9 @@ export function chaveDoModelo(env: NodeJS.ProcessEnv = process.env): string {
 export function criarModelo(nome: string, env: NodeJS.ProcessEnv = process.env): ModeloDeChat {
   const apiKey = chaveDoModelo(env);
   if (!apiKey) throw new Error('JOAOOF_ANTHROPIC_API_KEY ausente (e ANTHROPIC_API_KEY também): sem chave do servidor o Joaoof não chama o modelo');
-  const chat = new ChatAnthropic({ apiKey, model: nome, maxTokens: 2000, maxRetries: 1, clientOptions: { timeout: 60_000 } });
+  // Raciocínio EXPLÍCITO, como na Sofia. O @langchain/anthropic < 1.5.1 mandava `thinking: disabled` sozinho quando ninguém configurava;
+  // do 1.5.1 em diante omite — e omitido o Sonnet 5 pensa (adaptive) por padrão: mais custo e latência, e o raciocínio come o `maxTokens`.
+  const chat = new ChatAnthropic({ apiKey, model: nome, maxTokens: maxTokensComFolga(nome, 2000), maxRetries: 1, clientOptions: { timeout: 60_000 }, ...configurarRaciocinioAnthropic(nome, null) });
   return {
     nome,
     bindTools: (ferramentas) => {
