@@ -339,6 +339,10 @@ test('CLI --so <id>: gera/aplica só um fluxo; id fora da lista ou ausente da pa
   cli('--entrada', entrada, '--saida', resolve(raiz, 'novo2'), '--so', '2bBAZljomcdn72n5');
   assert.deepEqual(readdirSync(resolve(raiz, 'novo2')), ['2bBAZljomcdn72n5.json']);
   assert.throws(() => cli('--entrada', entrada, '--saida', resolve(raiz, 'novo3')), (e) => /fora da lista fechada/.test(String(e.stderr))); // sem --so a pasta inteira precisa passar
+  // flag desconhecida ou --so=<id> (forma não suportada) nunca vira "aplica tudo"
+  for (const ruim of ['--so=kyUteT0dasgmOWfd', '--put-tudo']) {
+    assert.throws(() => cli('--entrada', entrada, '--saida', resolve(raiz, 'y' + ruim.length), ruim), (e) => /argumento desconhecido/.test(String(e.stderr)));
+  }
   // flag sem valor nunca vira "aplica tudo"
   for (const args of [['--so'], ['--so', '--put']]) {
     assert.throws(() => cli('--entrada', entrada, '--saida', resolve(raiz, 'nx'), ...args), (e) => /--so precisa de um valor/.test(String(e.stderr)));

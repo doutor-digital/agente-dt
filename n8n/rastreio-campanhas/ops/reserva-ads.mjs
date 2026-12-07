@@ -144,7 +144,11 @@ export function aplicarReservaAds(wf) {
   return novo;
 }
 
+const FLAGS = new Set(['--entrada', '--saida', '--so', '--put', '--incluir-parados']);
+
 async function principal(argv) {
+  // flag desconhecida ou na forma --flag=valor vira erro: nada é ignorado calado
+  for (const a of argv.filter((x) => x.startsWith('--'))) if (!FLAGS.has(a)) throw new Error(`argumento desconhecido: ${a} (use --flag valor, sem "=")`);
   const arg = (nome) => { const i = argv.indexOf(nome); return i >= 0 ? argv[i + 1] : null; };
   const entrada = arg('--entrada');
   const saida = arg('--saida');
