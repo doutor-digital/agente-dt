@@ -25,7 +25,7 @@ import { registrarSimulacao } from './so-no-papel.js';
 import { createKommoClient, type KommoClient } from '../services/kommo.service.js';
 import { diasDaOferta } from './disparo/oferta.js';
 import { chaveDaPessoa, telefoneWhatsapp } from './disparo/regras.js';
-import { lerRespostaDeDisparo } from './disparo/resposta.js';
+import { lerRespostaDeDisparo, type LeituraDaResposta } from './disparo/resposta.js';
 
 export const ID_ETIQUETA_RESPOSTA_DISPARO = 'etiqueta-resposta-disparo';
 
@@ -44,7 +44,7 @@ export const REGRAS_DE_RESPOSTA: Readonly<Record<string, RegraDeResposta>> = {
 export const estadoDaEtiquetaDeResposta = (slug: string, raw: string | undefined = process.env.ETIQUETA_RESPOSTA_DISPARO_SLUGS): Estado =>
   estadoDaAutomacao(slug, ID_ETIQUETA_RESPOSTA_DISPARO, raw);
 
-export type UnidadeDaResposta = Pick<Unit, 'id' | 'slug'>;
+export type UnidadeDaResposta = Pick<Unit, 'id' | 'slug'> & Parameters<typeof createKommoClient>[0];
 export type KommoDaResposta = Pick<KommoClient, 'tagsDoLead' | 'addTag' | 'removeTag' | 'buscarEtiquetas'>;
 
 /** Quem recebeu o disparo: o cartão da lista (se houver) para a etiqueta ir nos dois. */
@@ -90,7 +90,7 @@ export const depsReais: DepsDaResposta = {
   },
   mensagensDoPacienteDesde: (unitId, leadId, desde) =>
     prisma.message.count({ where: { role: 'user', createdAt: { gte: desde }, conversation: { unitId, leadId: String(leadId) } } }),
-  kommo: (unit) => createKommoClient(unit as Unit),
+  kommo: (unit) => createKommoClient(unit),
   simular: registrarSimulacao,
 };
 
@@ -138,6 +138,36 @@ export async function aplicarEtiquetaDeResposta(
     const leitura = lerRespostaDeDisparo(args.texto);
     if (!leitura) return 'nao-e-resposta';
 
+    // as duas mensagens (saudação e clique) chegam em webhooks separados, quase juntas: sem fila, cada uma lê as etiquetas ANTES de a outra gravar e o
+    // cartão fica com as duas. Uma de cada vez por conversa (um processo só roda o serviço; o `--scale` > 1 pediria trava no banco).
+    return await emFila(`${unit.id}|${leadId}`, () => aplicar(args, deps, regra, leitura));
+  } catch (err) {
+    logger.warn({ unit: unit.slug, leadId, err: String(err) }, `${ID_ETIQUETA_RESPOSTA_DISPARO}: falhou nesta tentativa (a etiqueta não foi refeita)`);
+    return 'erro';
+  }
+}
+
+const filas = new Map<string, Promise<unknown>>();
+/** Roda `fn` depois de tudo o que já entrou na fila desta chave; a falha de uma não trava a seguinte. */
+function emFila<T>(chave: string, fn: () => Promise<T>): Promise<T> {
+  const anterior = filas.get(chave) ?? Promise.resolve();
+  const minha = anterior.then(fn, fn);
+  const cauda = minha.catch(() => undefined);
+  filas.set(chave, cauda);
+  void cauda.then(() => {
+    if (filas.get(chave) === cauda) filas.delete(chave);
+  });
+  return minha;
+}
+
+async function aplicar(
+  args: { unit: UnidadeDaResposta; leadId: number; texto: string; agora?: Date },
+  deps: DepsDaResposta,
+  regra: RegraDeResposta,
+  leitura: Exclude<LeituraDaResposta, null>,
+): Promise<ResultadoDaResposta> {
+  const { unit, leadId } = args;
+  {
     const agora = args.agora ?? new Date();
     const tel = telefoneWhatsapp(await deps.telefoneDaConversa(unit.id, leadId));
     const dest = await deps.destinatarioRecente(unit.id, leadId, tel ? chaveDaPessoa(tel) : null, agora);
@@ -183,12 +213,14 @@ export async function aplicarEtiquetaDeResposta(
           }
         }
       }
-      // clique no botão vence a saudação automática: tira o «Número errado» que já estava (pelo nome que o cartão tem)
+      // clique no botão vence a saudação automática: tira o «Número errado» que já estava (pelo nome que o cartão tem).
+      // Vale também para um «Número errado» posto À MÃO: quem tocou no botão de um disparo é gente, então a marca de
+      // gente prevalece (decisão registrada em REGRA_DO_QUE_VENCE; teste: «o que vence: clique no botão = é gente, em QUALQUER ordem»).
       if (leitura === 'botao') {
         const erradas = nomes.filter((n) => chaveDoNome(n) === chaveDoNome(regra.numeroErrado));
         for (const nome of erradas) {
           if (seco) {
-            deps.simular(unit, ID_ETIQUETA_RESPOSTA_DISPARO, { leadId: id, acao: 'tiraria', alvo: nome, motivo: 'tocou no botão: é gente, não é número errado' });
+            deps.simular(unit, ID_ETIQUETA_RESPOSTA_DISPARO, { leadId: id, acao: 'etiquetaria', alvo: `sem ${nome}`, motivo: 'TIRARIA a etiqueta «' + nome + '»: tocou no botão, é gente, não é número errado' });
             simulou = true;
           } else {
             await kommo.removeTag(id, nome);
@@ -204,8 +236,5 @@ export async function aplicarEtiquetaDeResposta(
     if (falhou) return 'erro';
     if (mexeu) return 'etiquetou';
     return simulou ? 'seco' : 'ja-tem';
-  } catch (err) {
-    logger.warn({ unit: unit.slug, leadId, err: String(err) }, `${ID_ETIQUETA_RESPOSTA_DISPARO}: falhou nesta tentativa (a etiqueta não foi refeita)`);
-    return 'erro';
   }
 }

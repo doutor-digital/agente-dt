@@ -16,7 +16,8 @@ import {
   type Destinatario,
 } from './etiqueta-resposta-disparo.js';
 
-const MAG = { id: 'u-mag', slug: 'magalhaes-advocacia' };
+const SEM_KOMMO = { kommoSubdomain: null, kommoAccessToken: null, kommoSalesbotId: null, kommoReplyFieldId: null, kommoBypassSalesbot: false, kommoSalesbotExecuteEnabled: false };
+const MAG = { id: 'u-mag', slug: 'magalhaes-advocacia', ...SEM_KOMMO };
 const AGORA = new Date('2026-12-07T15:00:00Z');
 const LEAD_DA_CONVERSA = 27_386_002;
 const LEAD_DA_LISTA = 8_924_334;
@@ -41,6 +42,8 @@ interface Cenario {
   kommoIgnoraAGravacao?: boolean;
   /** o Kommo responde OK ao tirar mas não tira */
   kommoIgnoraARemocao?: boolean;
+  /** cada chamada ao Kommo demora (ms): faz duas mensagens quase juntas se atropelarem se não houver fila */
+  atrasoMs?: number;
 }
 
 function montar(c: Cenario = {}) {
@@ -59,6 +62,7 @@ function montar(c: Cenario = {}) {
     mensagensDoPacienteDesde: async () => c.mensagensDesdeOEnvio ?? 1,
     kommo: () => ({
       tagsDoLead: async (id: number) => {
+        if (c.atrasoMs) await new Promise((r) => setTimeout(r, c.atrasoMs));
         if (c.falhaNoKommo) throw new Error('kommo fora');
         // depois de gravar, o cartão mostra o que foi gravado (como o Kommo faz)
         const tiradas = c.kommoIgnoraARemocao ? [] : tirou.filter((t) => t.leadId === id).map((t) => t.tag);
@@ -66,6 +70,7 @@ function montar(c: Cenario = {}) {
         return [...base, ...(c.kommoIgnoraAGravacao ? [] : gravou.filter((g) => g.leadId === id).map((g) => g.tag))];
       },
       addTag: async ({ leadId, tag }: { leadId: number; tag?: string }) => {
+        if (c.atrasoMs) await new Promise((r) => setTimeout(r, c.atrasoMs));
         gravou.push({ leadId, tag: tag! });
       },
       removeTag: async (leadId: number, tag: string) => {
@@ -99,7 +104,7 @@ test('mensagem automática de empresa → «Número errado» nos dois cartões',
 });
 
 test('o cartão da lista é o mesmo da conversa: uma gravação só', async () => {
-  const { deps, gravou } = montar({ destinatario: { kommoLeadId: LEAD_DA_CONVERSA } });
+  const { deps, gravou } = montar({ destinatario: { kommoLeadId: LEAD_DA_CONVERSA, enviadoEm: new Date(AGORA.getTime() - 3_600_000) } });
   assert.equal(await rodar('Quero saber mais', deps), 'etiquetou');
   assert.equal(gravou.length, 1);
 });
@@ -177,7 +182,7 @@ test('desligada ou unidade sem regra: nada acontece, nem consulta', async () => 
   assert.equal(await rodar('Quero saber mais', off.deps), 'desligada');
   assert.deepEqual([off.gravou, off.consultas], [[], []]);
   const outra = montar();
-  assert.equal(await rodar('Quero saber mais', outra.deps, { id: 'u-x', slug: 'doutor-hernia-canaa' }), 'sem-regra');
+  assert.equal(await rodar('Quero saber mais', outra.deps, { id: 'u-x', slug: 'doutor-hernia-canaa', ...SEM_KOMMO }), 'sem-regra');
   assert.deepEqual([outra.gravou, outra.consultas], [[], []]);
 });
 
@@ -232,7 +237,7 @@ test('só no papel: o que tiraria também é só anotado, nada vai ao Kommo', as
   const { deps, gravou, tirou, simulou } = montar({ estado: 'seco', tags: { [LEAD_DA_CONVERSA]: ['Número errado'] } });
   assert.equal(await rodar('Quero saber mais', deps), 'seco');
   assert.deepEqual([gravou, tirou], [[], []]);
-  assert.ok(simulou.some((s) => s.acao === 'tiraria' && s.alvo === 'Número errado'));
+  assert.ok(simulou.some((s) => s.acao === 'etiquetaria' && s.alvo === 'sem Número errado' && /TIRARIA/.test(s.motivo ?? '')));
 });
 
 test('o Kommo responde OK mas a etiqueta não está no cartão: o resultado é ERRO, nunca «etiquetou»', async () => {
@@ -244,4 +249,26 @@ test('o Kommo responde OK mas a etiqueta não está no cartão: o resultado é E
   // tirar o «Número errado» e o Kommo não tirar: também erro
   const naoTirou = montar({ kommoIgnoraARemocao: true, tags: { [LEAD_DA_LISTA]: ['Número errado'] } });
   assert.equal(await rodar('Quero saber mais', naoTirou.deps), 'erro');
+});
+
+test('saudação e clique quase juntos (webhooks separados): o cartão NUNCA fica com as duas etiquetas, em qualquer ordem de chegada', async () => {
+  for (const ordem of ['saudacao-primeiro', 'clique-primeiro'] as const) {
+    const { deps, gravou, tirou } = montar({ atrasoMs: 5, contaTem: ['número errado'] });
+    const chamadas = ordem === 'saudacao-primeiro' ? [AUTOMATICA, 'Quero saber mais'] : ['Quero saber mais', AUTOMATICA];
+    await Promise.all(chamadas.map((t) => rodar(t, deps)));
+    // estado final de cada cartão = o que foi gravado menos o que foi tirado
+    for (const id of [LEAD_DA_CONVERSA, LEAD_DA_LISTA]) {
+      const final = gravou.filter((g) => g.leadId === id).map((g) => g.tag);
+      for (const t of tirou.filter((x) => x.leadId === id)) final.splice(final.indexOf(t.tag), 1);
+      assert.ok(!(final.includes('Respondeu disparo') && final.includes('número errado')), `${ordem}: cartão ${id} ficou com as duas: ${final.join(' + ')}`);
+      assert.ok(final.includes('Respondeu disparo'), `${ordem}: o clique vence`);
+    }
+  }
+});
+
+test('uma falha não trava a fila da conversa: a mensagem seguinte é tratada', async () => {
+  const quebra = montar({ falhaNoKommo: true });
+  assert.equal(await rodar('Quero saber mais', quebra.deps), 'erro');
+  const ok = { ...montar(), deps: quebra.deps };
+  assert.equal(await rodar('Boa tarde', ok.deps), 'nao-e-resposta');
 });
