@@ -253,8 +253,8 @@ const REGRAS: string[] = [
   `${R}:not([data-dd-wa-tudo]) .conversation-details-wrap~div button:has(.i-ph-trash),${R}:not([data-dd-wa-tudo]) .conversation-details-wrap~div button:has(.i-ph-arrows-merge){display:none!important}`,
   `${R} [data-dd-wa-tudo-btn]{display:block;width:100%;margin:8px 0 0;padding:8px;border:0;background:none;color:var(--dd-wa-texto2);font:500 13px/18px var(--dd-wa-fonte);text-decoration:underline;cursor:pointer}`,
   `${R} [data-dd-wa-tudo-btn][hidden]{display:none}`,
-  // «📞 Ligar» ao lado do telefone: leva à aba «Tarefas» da conversa, onde já está o bloco de ligar (copiar número, ligar pelo computador, QR, atendeu/não atendeu)
-  `${R} [data-dd-wa-ligar]{margin-left:8px;height:26px;padding:0 10px;border:1px solid var(--dd-wa-verde-texto);border-radius:9999px;background:var(--dd-wa-verde-claro);color:var(--dd-wa-verde-texto);font:600 12px/24px var(--dd-wa-fonte);cursor:pointer;white-space:nowrap}`,
+  // «📞 Ligar» na fileira de botões do contato: leva à aba «Tarefas» da conversa, onde já está o bloco de ligar (copiar número, ligar pelo computador, QR, atendeu/não atendeu)
+  `${R} [data-dd-wa-ligar]{height:32px;padding:0 12px;border:1px solid var(--dd-wa-verde-texto);border-radius:8px;background:var(--dd-wa-verde-claro);color:var(--dd-wa-verde-texto);font:600 13px/30px var(--dd-wa-fonte);cursor:pointer;white-space:nowrap}`,
   `${R} [data-dd-wa-ligar]:focus-visible,${R} [data-dd-wa-tudo-btn]:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
   // «⤢ Ampliar»: o JS liga `data-dd-wa-amplo` no <html> e a conversa fica só com as mensagens (sem faixas e sem caixa de resposta) até clicar em «✍️ Responder»;
   // trocar de conversa sempre volta ao normal (ninguém cai numa conversa sem a caixa de resposta)
@@ -568,17 +568,17 @@ const MODO_JS = String.raw`(function(){
     var g = document.querySelector('.conversation-details-wrap~div.fixed,.conversation-details-wrap~div[class*="transition-transform"]');
     if (!g || !g.closest) return;
     cadaUm(g, 'h5', function(e, t){ if (SECOES_EXTRA.indexOf(t) >= 0) marcarExtra(e.closest('.px-2.pb-8>.flex.flex-col>div')); });
-    cadaUm(g, '.conversation--actions span', function(e, t){ if (LINHAS_EXTRA.indexOf(t) >= 0) marcarExtra(e.closest('.outline>div')); });
-    cadaUm(g, '.conversation--details h4 span', function(e, t){ if (CAMPOS_EXTRA.indexOf(t) >= 0) marcarExtra(e.closest('.drag-handle')); });
+    // a linha de Time/Prioridade é o PAI do .overflow-auto (o rótulo fica num, a caixa de escolha no outro; medido no 4.19.1)
+    cadaUm(g, '.conversation--actions span', function(e, t){ if (LINHAS_EXTRA.indexOf(t) >= 0) { var o = e.closest('.overflow-auto'); marcarExtra(o && o.parentElement); } });
+    // o h4 do campo traz o nome E a descrição no mesmo texto («Etapa Etapa do funil…»): vale o 1º pedaço de texto
+    cadaUm(g, '.conversation--details h4', function(e){ if (CAMPOS_EXTRA.indexOf(primeiroTexto(e)) >= 0) marcarExtra(e.closest('.drag-handle')); });
     cadaUm(g, '.conversation--details button', function(e, t){ if (/^Mostrar todos os campos/.test(t)) marcarExtra(e); });
-    var telefone = null;
-    cadaUm(g, '[class*="group/row"] span', function(e, t){
-      var linha = e.closest('[class*="group/row"]');
-      if (t === 'Indisponível') marcarExtra(linha);
-      else if (!telefone && /^\+\d[\d\s()-]{7,}$/.test(t)) telefone = linha;
-    });
-    botaoTudo(g); botaoLigar(telefone);
+    cadaUm(g, '[class*="group/row"] span', function(e, t){ if (t === 'Indisponível') marcarExtra(e.closest('[class*="group/row"]')); });
+    // «📞 Ligar» vai na fileira de botões do contato, ao lado do «conversar» (a linha do telefone tem 20 px e o botão ficava por cima dos ícones)
+    var conversar = null; cadaUm(g, 'button', function(b){ if (!conversar && b.querySelector('.i-ph-chat-circle-dots')) conversar = b; });
+    botaoTudo(g); botaoLigar(conversar && conversar.parentElement);
   }
+  function primeiroTexto(el){ var l = el.childNodes || []; for (var i = 0; i < l.length; i++) { var n = l[i], t = n.nodeType === 3 ? String(n.nodeValue || '').trim() : primeiroTexto(n); if (t) return t; } return ''; }
   function botaoTudo(g){
     var lista = g.querySelector('.px-2.pb-8>.flex.flex-col'); if (!lista) return;
     var b = lista.querySelector('[data-dd-wa-tudo-btn]'), admin = papel() === 'administrator';
