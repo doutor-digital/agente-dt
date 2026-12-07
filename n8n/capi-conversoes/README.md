@@ -38,9 +38,11 @@ PATH=~/.nvm/versions/node/v22.23.5/bin:$PATH node --test n8n/capi-conversoes/tes
 ## Antes de aplicar: o que dispararia de uma vez (só leitura, 07/12)
 
 Cartões em EM TRATAMENTO, criados há ≤ 21 dias, com clique e **sem** `ganho-<lead>` em `capi_envios`: **5** (de 70 em EM TRATAMENTO nas 17 unidades; 22 com clique, 17 já têm Purchase).
-Os 5 são cartões novos (criados entre 21/11 e 03/12) com clique no mesmo dia da criação; 4 já tiveram Lead/AddToCart enviados por esse clique, 1 (Bebedouro, Ivany) só o ViewContent.
-2 batem **por nome** com tratamento criado em 04/12 na franquia (Parauapebas, Cerquilho); os 3 do Bebedouro não dá para conferir (unidade sem API da franquia). Seriam 5 Purchase novos
-(R$ 17.500 em valor fixo de R$ 3.500). Lista com os ids no PR. Refazer a conta no dia de aplicar.
+Parauapebas (30436107) e Cerquilho (8206880) batem **por nome** com tratamento criado em 04/12 na franquia: fechamento real que pulou o GANHO. Os 3 do **Bebedouro** (8042467, 8525651, 8696273)
+**não estão confirmados**: a unidade não tem API da franquia, e o histórico do Kommo (lido em 07/12) não prova tratamento fechado: 8042467 (Cristina) tem a tag «Pagou antecipado», mas em 01/12 pediu o **estorno do pagamento**
+(nota «solicitar o estorno», paciente irritada) e no mesmo dia o cartão foi para EM TRATAMENTO; 8525651 (Aparecida) foi de AGENDADO para EM TRATAMENTO em 01/12 e ainda em 04 e 07/12 confirma horário
+(parece avaliação, não tratamento); 8696273 (Ivany) foi de EM QUALIFICAÇÃO direto para EM TRATAMENTO 14 h depois de criado, sem AGENDADO e sem nota. Os três têm `price` 0. Seriam até 3 Purchase de R$ 3.500 sem prova de venda.
+**Antes de aplicar no Bebedouro, confirmar com a clínica** quem de fato fechou tratamento; os outros 16 fluxos não dependem disso (cada fluxo é aplicado por unidade). Refazer a conta no dia de aplicar.
 
 ## Aplicar (só o João)
 

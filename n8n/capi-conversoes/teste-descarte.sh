@@ -18,6 +18,8 @@ create table capi_envios (id bigserial primary key, event_id text not null uniqu
 create table capi_descartes (id bigserial primary key, motivo text, event_name text, kommo_lead_id text, telefone text, pipeline_id text, detalhe jsonb, em timestamptz default now());
 DDL
 echo "PREPARE descarte AS"; echo "$SQL_V3;"
+SQL_RES="$(sed '/^--/d; s/;[[:space:]]*$//' "$AQUI/reservar-envio.v2.sql")"
+echo "PREPARE reservar AS"; echo "$SQL_RES;"
 cat <<'CASOS'
 -- parâmetros: motivo, event_name, lead, telefone, pipeline, detalhe, event_id, unidade
 EXECUTE descarte('sem_ctwa_clid','Purchase','777','5594','14304439','{"event_id":"ganho-777"}','ganho-777','canaa');
@@ -31,14 +33,18 @@ DO $$ BEGIN
   ASSERT (select status from capi_envios where event_id = 'ganho-777') = 'descartado', 'status descartado';
   ASSERT (select unidade from capi_envios where event_id = 'ganho-777') = 'canaa', 'unidade gravada';
 END $$;
--- o "Reservar envio" de produção (ON CONFLICT ... WHERE falhou|simulado|reservado há >1h) NÃO devolve a linha descartada
-WITH r AS (
-  INSERT INTO capi_envios (event_id, event_name, unidade, status) VALUES ('ganho-777','Purchase','canaa','reservado')
-  ON CONFLICT (event_id) DO UPDATE SET status = 'reservado'
-   WHERE capi_envios.status = 'falhou' OR capi_envios.status = 'simulado'
-      OR (capi_envios.status = 'reservado' AND capi_envios.reservado_em < now() - interval '1 hour')
-  RETURNING event_id)
-SELECT CASE WHEN count(*) = 0 THEN 'ok: Reservar envio não devolve ganho-777 (descartado trava)' ELSE 'FALHOU' END FROM r;
+-- o "Reservar envio" de produção (texto EXATO dos 17 fluxos vivos, reservar-envio.v2.sql) NÃO devolve a linha descartada
+-- e continua reaproveitando a que FALHOU
+INSERT INTO capi_envios (event_id, event_name, unidade, status) VALUES ('ganho-F','Purchase','canaa','falhou');
+EXECUTE reservar('ganho-777','Purchase','canaa','px','CLID','5594','777','w','3500');
+EXECUTE reservar('ganho-F','Purchase','canaa','px','CLID','5594','1','w','3500');
+EXECUTE reservar('ganho-N','Purchase','canaa','px','CLID','5594','2','w','3500');
+DO $$ BEGIN
+  ASSERT (select status from capi_envios where event_id = 'ganho-777') = 'descartado', 'Reservar envio não pode reaproveitar a linha descartada';
+  ASSERT (select status from capi_envios where event_id = 'ganho-F') = 'reservado', 'a linha que falhou continua sendo reaproveitada';
+  ASSERT (select status from capi_envios where event_id = 'ganho-N') = 'reservado', 'evento novo é reservado';
+END $$;
+SELECT 'ok: Reservar envio (texto exato de produção) não reaproveita descartado, reaproveita falhou';
 CASOS
 } | $PSQL
 echo "ok: SQL do descarte v3 validado"
