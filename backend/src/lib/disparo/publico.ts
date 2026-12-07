@@ -11,6 +11,23 @@ import { grupoDaUnidade, pularCartao } from '../crm-compartilhado.js';
 import { conferenciaDaUnidade, usaRegraDeCliente } from './conferencia.js';
 import { chaveDaPessoa, pediuParaSair, telefoneWhatsapp, type Candidato, type ContextoDoPublico } from './regras.js';
 
+/** «Número errado» como o Kommo compara: sem maiúscula nem acento (a conta da Magalhães guarda «número errado»). */
+export const ETIQUETA_NUMERO_ERRADO = 'numero errado';
+const chaveDaEtiqueta = (nome: unknown): string => (typeof nome === 'string' ? nome.trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase() : '');
+
+/** O cartão tem a etiqueta «número errado» (qualquer caixa ou acento)? */
+export const temNumeroErrado = (tags: ReadonlyArray<{ name?: unknown }> | undefined): boolean => (tags ?? []).some((t) => chaveDaEtiqueta(t.name) === ETIQUETA_NUMERO_ERRADO);
+
+/** Chaves de telefone dos candidatos cujo cartão tem «número errado». */
+export function chavesDeNumeroErrado(candidatos: Candidato[]): Set<string> {
+  const chaves = new Set<string>();
+  for (const c of candidatos) {
+    const tel = c.numeroErrado ? telefoneWhatsapp(c.telefoneBruto) : null;
+    if (tel) chaves.add(chaveDaPessoa(tel));
+  }
+  return chaves;
+}
+
 /** Os cartões com a etiqueta, com o nome e o telefone do contato principal. */
 export async function candidatosDaEtiqueta(unit: Unit, etiqueta: string): Promise<{ candidatos: Candidato[]; foraDoKommoDividido: number }> {
   if (!unit.kommoSubdomain || !unit.kommoAccessToken) throw new Error('unidade sem Kommo configurado');
@@ -30,7 +47,7 @@ export async function candidatosDaEtiqueta(unit: Unit, etiqueta: string): Promis
   const contatos = await kommo.contatosBasicos([...contatoDoCartao.values()]);
   const candidatos = nossos.map((l): Candidato => {
     const c = contatos.get(contatoDoCartao.get(l.id) ?? -1);
-    return { leadId: l.id, nome: c?.nome ?? null, telefoneBruto: c?.telefone ?? null };
+    return { leadId: l.id, nome: c?.nome ?? null, telefoneBruto: c?.telefone ?? null, numeroErrado: temNumeroErrado(l._embedded?.tags) };
   });
   return { candidatos, foraDoKommoDividido: (resumo.deOutraUnidade ?? 0) + (resumo.semUnidade ?? 0) };
 }
@@ -144,6 +161,7 @@ export async function lerPublico(unit: Unit, etiqueta: string, campanhaId: strin
     candidatos,
     foraDoKommoDividido,
     pediramSair: new Set([...sairamNasConversas, ...(await chavesQueSairamAntes(unit.id))]),
+    numerosErrados: chavesDeNumeroErrado(candidatos),
     jaNaCampanha: await chavesJaNaCampanha(campanhaId, unit.id),
     franquia: conferenciaDaUnidade(unit),
     conferirCartoesRepetidos: usaRegraDeCliente(unit),

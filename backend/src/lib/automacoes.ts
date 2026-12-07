@@ -931,6 +931,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/etiqueta-interesse.ts',
   },
   {
+    id: 'etiqueta-resposta-disparo',
+    chave: 'ETIQUETA_RESPOSTA_DISPARO_SLUGS',
+    nome: 'Etiqueta da resposta ao disparo (Magalhães: «Respondeu disparo» e «Número errado»)',
+    oQueFaz:
+      'Quando quem recebeu um disparo toca no botão que quer conversar («Quero saber mais», «Sim, quero uma análise»), põe «Respondeu disparo» no cartão. Quando a primeira resposta é mensagem automática de empresa (restaurante, auto center, salão…), põe «Número errado». Não muda etapa, campo nem outras etiquetas e não manda mensagem.',
+    pegadinha:
+      'Nasce DESLIGADA e só tem regra para a Magalhães (magalhaes-advocacia). Só vale para quem recebeu um disparo de verdade nos últimos dias (DISPARO_OFERTA_DIAS, padrão 14): conversa avulsa não é etiquetada. A etiqueta vai no cartão da conversa e no cartão da lista que originou o envio. Clicar no botão = é gente: tira «Número errado» se já estiver lá e nunca o põe depois. Botão que recusa («Não é comigo», «Agora não») não é etiquetado. Nada é retroativo: só vale para respostas depois de ligar. Em «só no papel» decide e anota na tela, sem gravar no Kommo. O Kommo IGNORA, com resposta OK, o nome de etiqueta com maiúscula diferente da que a conta já tem (na Magalhães «número errado» é minúscula): o código grava com o nome da conta e confere no cartão.',
+    risco: 'escreve-campo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/etiqueta-resposta-disparo.ts',
+  },
+  {
     id: 'carimbo-etapa',
     chave: 'CARIMBO_ETAPA_SLUGS',
     nome: 'Carimbo de início e fim do tratamento',
