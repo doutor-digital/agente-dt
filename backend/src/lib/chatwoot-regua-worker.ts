@@ -93,6 +93,11 @@ export const MAX_MENSAGENS_POR_CICLO = 60;
 export const ESPERA_DO_TEXTO_DA_SOFIA_MS = 30 * 60_000;
 const esperaDoCerebro = new Map<string, number>();
 export const _esquecerEsperaDoCerebro = (): void => esperaDoCerebro.clear();
+/** A rua (1º trecho do endereço) que o lembrete adaptado pela Sofia tem de citar. */
+function ruaDaUnidade(slug: string): string[] {
+  const rua = configDaUnidade(slug)?.dadosModelos?.endereco?.split(',')[0]?.trim();
+  return rua ? [rua] : [];
+}
 export const MODELO_DO_REENGAJAMENTO = 'parau_lead_reengajamento_48h';
 
 /** O reengajamento no lugar de outro modelo, SE está aprovado na Meta e a conversa tem todos os campos; null = não dá (a mensagem espera o próximo ciclo). */
@@ -996,7 +1001,7 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
         // a Sofia não deu texto (passou para a equipe, falhou): não pede de novo a cada ciclo (um modelo de linguagem por pedido) — espera `ESPERA_DO_TEXTO_DA_SOFIA_MS`
         if (deps.cerebro && deps.cerebro.estado === 'ligado' && modo === 'ligado' && (esperaDoCerebro.get(chaveDoCerebro) ?? 0) > agora.getTime()) continue;
         if (deps.cerebro && deps.cerebro.estado !== 'desligado' && modo === 'ligado' && !faltou && !d.interna && !seguradaNoKommo && !semTemplate) {
-          const r = await passarPeloPortao(deps.cerebro, { caixa, conversa: c.id, regra: d.regra, chave: d.chave, texto: d.texto, foraDaJanela: !!template, gastarAdaptacao: () => adaptacoesDoCiclo++ < MAX_ADAPTACOES_POR_CICLO });
+          const r = await passarPeloPortao(deps.cerebro, { caixa, conversa: c.id, regra: d.regra, chave: d.chave, texto: d.texto, foraDaJanela: !!template, obrigatorios: ruaDaUnidade(slug), gastarAdaptacao: () => adaptacoesDoCiclo++ < MAX_ADAPTACOES_POR_CICLO });
           if (r && r.modo === 'ligado') {
             const v = r.veredito;
             if (v.tipo === 'calar') {
@@ -1005,16 +1010,20 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
             }
             if (v.tipo === 'adaptar' && v.via === 'sofia') {
               // sem texto da Sofia (desligada, falhou, quis passar para a equipe, teto do ciclo) o texto pronto NÃO sai: espera o próximo ciclo
-              if (!r.textoNovo) {
+              // lembrete de consulta NUNCA deixa de sair: sem o texto da Sofia (ou sem os dados dele) vai o pronto
+              if (!r.textoNovo && v.semTexto === 'pronto') {
+                // segue com o texto pronto
+              } else if (!r.textoNovo) {
                 resumo.cerebroCalou++;
                 if (esperaDoCerebro.size > 5_000) esperaDoCerebro.clear();
                 esperaDoCerebro.set(chaveDoCerebro, agora.getTime() + ESPERA_DO_TEXTO_DA_SOFIA_MS);
                 continue;
+              } else {
+                texto = r.textoNovo!;
+                template = undefined;
+                textoDoCerebro = true;
+                resumo.cerebroAdaptou++;
               }
-              texto = r.textoNovo;
-              template = undefined;
-              textoDoCerebro = true;
-              resumo.cerebroAdaptou++;
             } else if (v.tipo === 'adaptar' && v.via === 'template') {
               // o reengajamento no lugar do encerramento respeita o que a clínica desligou («Robôs») e a etiqueta que segura a régua
               const novo = ajustes.desligados.has('followup-48h') || c.etiquetas.includes('sem-follow-up') ? null : await reengajamentoNoLugar(c, unidade, aprovados).catch(() => null);

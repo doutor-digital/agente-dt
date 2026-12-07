@@ -12,13 +12,14 @@
  *   3. o que o próprio sistema registrou (`chatwoot_regua_disparo`: o que já foi mandado, p. ex. o reengajamento).
  *
  * SECO: decide e REGISTRA (`chatwoot_regua_disparo`, regra `cerebro:<regra>`), sem mudar o envio. LIGADO: aplica.
- * Lembretes de consulta (véspera, dia, preparo, sessão, Pix) NÃO passam pelo portão: nascem da agenda da franquia, não da etapa, e informam algo que o
- * paciente precisa — calar um lembrete por causa de outra mensagem seria pior que a mensagem em dobro.
+ * LEMBRETES de consulta (véspera, dia, preparo, sessão, Pix) também passam (decisão da Suzanne, 07/12), mas NUNCA deixam de sair: se nós falamos há < N h e o
+ * paciente não respondeu, dentro da janela de 24 h a Sofia escreve uma continuação que TRAZ data, hora e endereço (se não trouxer, vai o lembrete pronto); fora da
+ * janela espera completar N h e vai o template aprovado; a menos de 2 h da consulta vai o pronto, sempre.
  */
 import { classificarMensagem, type MensagemDaConversa } from './crm-demora/regras.js';
 import { ETIQUETA_PAUSA } from './chatwoot-pausa.js';
 import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
-import { janelaDe24hAberta, lerData, SITUACOES_DE_CONSULTA_DE_PE, diaEmBelem } from './chatwoot-regua.js';
+import { janelaDe24hAberta, lerData, lerHora, SITUACOES_DE_CONSULTA_DE_PE, diaEmBelem } from './chatwoot-regua.js';
 import type { Estado } from './automacoes-estado.js';
 
 export const ID_UM_CEREBRO = 'chatwoot-um-cerebro';
@@ -35,6 +36,8 @@ export const SILENCIO_DA_ESPERA_MS = 30 * 60_000;
 /** (b) o encerramento só vale para conversa parada há tanto tempo (de TODOS, não só do paciente) */
 export const HORAS_PARA_ENCERRAR = 96;
 export const MAX_ADAPTACOES_POR_CICLO = 3;
+/** o lembrete nunca espera além de (consulta − isto): a menos de 2 h da consulta vai o pronto */
+export const MARGEM_DO_LEMBRETE_MS = 2 * HORA;
 
 export function silencioEmHoras(env: NodeJS.ProcessEnv = process.env): number {
   const n = Number(env.CHATWOOT_UM_CEREBRO_HORAS);
@@ -138,12 +141,13 @@ export type MotivoDeCalar =
   | 'consulta-futura'
   | 'sofia-ativa-24h'
   | 'encerramento-cedo'
+  | 'lembrete-espera'
   | 'sem-leitura';
 
 export type Veredito =
   | { tipo: 'mandar'; motivo: string }
   | { tipo: 'calar'; motivo: MotivoDeCalar; detalhe: string }
-  | { tipo: 'adaptar'; via: 'sofia'; motivo: string; pedido: string }
+  | { tipo: 'adaptar'; via: 'sofia'; motivo: string; pedido: string; /** sem texto utilizável da Sofia: o lembrete segue com o PRONTO; a retomada espera */ semTexto: 'pronto' | 'esperar'; /** trechos que o texto da Sofia tem de trazer além da data e da hora da agenda */ obrigatorios?: readonly string[] }
   | { tipo: 'adaptar'; via: 'template'; motivo: string; trocarPor: 'reengajamento' };
 
 export interface Envio {
@@ -153,6 +157,8 @@ export interface Envio {
   foraDaJanela: boolean;
   /** a Sofia do CRM está ligada na unidade e pode escrever a continuação */
   sofiaPodeContinuar: boolean;
+  /** lembrete: trechos que a continuação da Sofia tem de trazer (p. ex. a rua) */
+  obrigatorios?: readonly string[];
 }
 
 export const PEDIDO_DE_CONTINUACAO: Readonly<Record<'retomada' | 'encerramento', string>> = {
@@ -164,9 +170,47 @@ export const PEDIDO_DE_CONTINUACAO: Readonly<Record<'retomada' | 'encerramento',
 
 const fmtH = (ms: number): string => `${(ms / HORA).toFixed(1)} h`;
 
+export const PEDIDO_DE_LEMBRETE =
+  'O paciente não respondeu à sua última mensagem e agora é hora de lembrá-lo da consulta. Escreva UMA mensagem curta e acolhedora que CONTINUE a conversa e, no mesmo texto, lembre a consulta com DATA, HORA e ENDEREÇO da clínica (use os dados da conversa/agenda; não invente). Sem se reapresentar e sem usar ferramentas.';
+
+/** O instante da consulta (data + hora da agenda, em Belém); null = sem hora/data legível. */
+export function instanteDaConsulta(attrs: Readonly<Record<string, unknown>>): Date | null {
+  const d = lerData(attrs.data_consulta);
+  const h = lerHora(attrs.hora_consulta);
+  return d && h ? new Date(Date.UTC(d.y, d.m - 1, d.d, h.hh, h.mm) + 3 * HORA) : null;
+}
+
+/** O texto da Sofia traz a data, a hora (da agenda) e os trechos pedidos? */
+export function temOsDadosDoLembrete(texto: string, attrs: Readonly<Record<string, unknown>>, extras: readonly string[] = []): boolean {
+  const d = lerData(attrs.data_consulta);
+  const h = lerHora(attrs.hora_consulta);
+  if (!d || !h) return false;
+  const hora = new RegExp(`(?<!\\d)0?${h.hh}\\s*(?::|h)\\s*${h.mm === 0 ? '(?:00)?' : String(h.mm).padStart(2, '0')}`, 'i');
+  const dia = new RegExp(`(?<!\\d)0?${d.d}\\s*(?:/\\s*0?${d.m}(?!\\d)|de\\s+[a-zç]+)|\\b(?:hoje|amanhã|amanha)\\b`, 'i');
+  const baixo = texto.toLowerCase();
+  return hora.test(texto) && dia.test(texto) && extras.every((x) => baixo.includes(x.toLowerCase()));
+}
+
+function decidirLembrete(envio: Envio, e: EstadoReal, silencioHoras: number): Veredito {
+  const r = resumir(e);
+  const agora = e.agora.getTime();
+  const s = r.ultimaSaida;
+  const falouHaPouco = !!s && !r.pacienteFalouPorUltimo && agora - s.em.getTime() < silencioHoras * HORA;
+  if (!falouHaPouco) return { tipo: 'mandar', motivo: 'lembrete da agenda: ninguém falou por cima há pouco' };
+  const consulta = instanteDaConsulta(e.attrs);
+  if (consulta && consulta.getTime() - agora <= MARGEM_DO_LEMBRETE_MS) return { tipo: 'mandar', motivo: 'a menos de 2 h da consulta: vai o lembrete pronto' };
+  if (envio.foraDaJanela) {
+    return { tipo: 'calar', motivo: 'lembrete-espera', detalhe: `${s!.papel} falou há ${fmtH(agora - s!.em.getTime())}: o template espera completar ${silencioHoras} h (vai o pronto a 2 h da consulta)` };
+  }
+  if (r.janelaAberta && envio.sofiaPodeContinuar) {
+    return { tipo: 'adaptar', via: 'sofia', motivo: 'lembrete na janela de 24 h: a Sofia continua a conversa e traz data, hora e endereço', pedido: PEDIDO_DE_LEMBRETE, semTexto: 'pronto', ...(envio.obrigatorios?.length ? { obrigatorios: envio.obrigatorios } : {}) };
+  }
+  return { tipo: 'mandar', motivo: 'lembrete: sem como continuar a conversa, vai o pronto' };
+}
+
 export function decidir(envio: Envio, e: EstadoReal, silencioHoras: number = silencioEmHoras()): Veredito {
   const cat = categoriaDaRegra(envio.regra, envio.texto);
-  if (cat === 'lembrete') return { tipo: 'mandar', motivo: 'lembrete da agenda: não passa pelo portão' };
+  if (cat === 'lembrete') return decidirLembrete(envio, e, silencioHoras);
   const r = resumir(e);
   const agora = e.agora.getTime();
 
@@ -197,7 +241,7 @@ export function decidir(envio: Envio, e: EstadoReal, silencioHoras: number = sil
 
   // dentro da janela de 24 h: a Sofia continua a conversa em vez do texto pronto
   if (!envio.foraDaJanela && r.janelaAberta && envio.sofiaPodeContinuar) {
-    return { tipo: 'adaptar', via: 'sofia', motivo: 'janela de 24 h aberta: a Sofia continua a conversa (lê o histórico)', pedido: PEDIDO_DE_CONTINUACAO[cat] };
+    return { tipo: 'adaptar', via: 'sofia', motivo: 'janela de 24 h aberta: a Sofia continua a conversa (lê o histórico)', pedido: PEDIDO_DE_CONTINUACAO[cat], semTexto: 'esperar' };
   }
   if (cat === 'encerramento' && parada < HORAS_PARA_ENCERRAR * HORA) {
     // fora da janela só sai template. O de encerramento é para conversa morta (>= 96 h de silêncio de todos): antes disso o coerente é o reengajamento.
@@ -267,23 +311,24 @@ export interface ResultadoDoPortao {
 }
 
 /**
- * Passa um envio pelo portão. `null` = portão desligado (ou lembrete): o envio segue como sempre. No SECO o resultado só vai para o registro; quem chama NÃO o aplica.
+ * Passa um envio pelo portão. `null` = portão desligado: o envio segue como sempre. No SECO o resultado só vai para o registro; quem chama NÃO o aplica.
  * No LIGADO quem chama aplica: mandar = segue; calar = não manda e NÃO registra (a régua tenta de novo no próximo ciclo, dentro do prazo da regra); adaptar = manda `textoNovo` / o template trocado.
  */
-export async function passarPeloPortao(porta: PortaDoCerebro, a: { caixa: number; conversa: number; regra: string; chave: string; texto: string | null; foraDaJanela: boolean; gastarAdaptacao?: () => boolean }): Promise<ResultadoDoPortao | null> {
+export async function passarPeloPortao(porta: PortaDoCerebro, a: { caixa: number; conversa: number; regra: string; chave: string; texto: string | null; foraDaJanela: boolean; obrigatorios?: readonly string[]; gastarAdaptacao?: () => boolean }): Promise<ResultadoDoPortao | null> {
   if (porta.estado === 'desligado') return null;
-  if (categoriaDaRegra(a.regra, a.texto) === 'lembrete') return null;
   const modo: 'seco' | 'ligado' = porta.estado === 'ligado' ? 'ligado' : 'seco';
   const estado = await porta.ler(a.conversa).catch(() => null);
   if (!estado) {
     const v: Veredito = { tipo: 'calar', motivo: 'sem-leitura', detalhe: 'não consegui ler a conversa agora' };
     return { modo, veredito: v, textoNovo: null };
   }
-  const v = decidir({ regra: a.regra, texto: a.texto, foraDaJanela: a.foraDaJanela, sofiaPodeContinuar: porta.sofiaPodeContinuar }, estado);
+  const v = decidir({ regra: a.regra, texto: a.texto, foraDaJanela: a.foraDaJanela, sofiaPodeContinuar: porta.sofiaPodeContinuar, obrigatorios: a.obrigatorios }, estado);
   let textoNovo: string | null = null;
   if (v.tipo === 'adaptar' && v.via === 'sofia') {
     const cabe = a.gastarAdaptacao ? a.gastarAdaptacao() : true;
     textoNovo = cabe ? await porta.continuar(a.conversa, v.pedido).catch(() => null) : null;
+    // lembrete: a continuação TEM de trazer data, hora e endereço; senão não vale (vai o pronto)
+    if (textoNovo && v.semTexto === 'pronto' && !temOsDadosDoLembrete(textoNovo, estado.attrs, v.obrigatorios)) textoNovo = null;
   }
   const divergencia = divergenciaDaEtapa(estado);
   await porta.gravar(linhaDoRegistro({ caixa: a.caixa, conversa: a.conversa, regra: a.regra, chave: a.chave, modo, v, textoNovo, divergencia })).catch(() => undefined);

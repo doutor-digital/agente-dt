@@ -147,13 +147,60 @@ test('o reengajamento no lugar do encerramento só sai se está aprovado na Meta
 
 // ── lembretes e o aviso de espera ────────────────────────────────────────────────────────────────────
 
-test('lembrete de consulta nunca passa pelo portão (nasce da agenda, não da etapa)', async () => {
-  const agora = new Date('2026-12-07T15:00:00Z');
-  assert.equal(decidir({ regra: 'consulta-vespera', texto: 'A sua consulta é amanhã.', foraDaJanela: false, sofiaPodeContinuar: true }, estado(agora, [L('sofia', em(agora, -10 * 60_000))])).tipo, 'mandar');
-  let leu = 0;
-  const porta = portaFalsa(estado(agora, []), { estado: 'ligado', aoLer: () => leu++ });
-  assert.equal(await passarPeloPortao(porta.porta, { caixa: 3, conversa: 1, regra: 'consulta-vespera', chave: 'k', texto: 'x', foraDaJanela: false }), null);
-  assert.equal(leu, 0);
+const CONSULTA_ATTRS = { data_consulta: '2026-12-08', hora_consulta: '14:30', situacao_consulta: 'Agendado' };
+const lembrete = (o: Partial<Parameters<typeof decidir>[0]> = {}) => ({ regra: 'consulta-vespera', texto: 'A sua consulta é amanhã, 08/12, às 14:30.', foraDaJanela: false, sofiaPodeContinuar: true, ...o });
+
+test('lembrete: ninguém falou há pouco, ou o paciente respondeu: vai o pronto, como sempre', () => {
+  const agora = new Date('2026-12-07T17:30:00Z'); // consulta amanhã 14:30 Belém
+  assert.equal(decidir(lembrete(), estado(agora, [], { attrs: CONSULTA_ATTRS })).tipo, 'mandar');
+  assert.equal(decidir(lembrete(), estado(agora, [L('sofia', em(agora, -2 * H)), L('paciente', em(agora, -H), 'ok, vou')], { attrs: CONSULTA_ATTRS })).tipo, 'mandar');
+  assert.equal(decidir(lembrete(), estado(agora, [L('sofia', em(agora, -7 * H))], { attrs: CONSULTA_ATTRS })).tipo, 'mandar');
+});
+
+test('lembrete (adapta): falamos há < 6 h, janela de 24 h aberta: a Sofia continua e TEM de trazer data/hora/endereço, senão vai o pronto', async () => {
+  const agora = new Date('2026-12-07T17:30:00Z');
+  const linhas = [L('paciente', em(agora, -8 * H), 'quero marcar'), L('sofia', em(agora, -H), 'Posso te ajudar com mais algo?')];
+  const e = estado(agora, linhas, { attrs: CONSULTA_ATTRS });
+  const v = decidir(lembrete({ obrigatorios: ['Rua C'] }), e);
+  assert.ok(v.tipo === 'adaptar' && v.via === 'sofia' && v.semTexto === 'pronto');
+  assert.match(v.tipo === 'adaptar' && v.via === 'sofia' ? v.pedido : '', /DATA, HORA e ENDEREÇO/);
+  const arg = { caixa: 3, conversa: 1, regra: 'consulta-vespera', chave: 'k', texto: 'pronto', foraDaJanela: false, obrigatorios: ['Rua C'] };
+  const boa = portaFalsa(e, { estado: 'ligado', sofia: 'Combinado! E lembrando: sua consulta é amanhã, 08/12, às 14:30, na Rua C, 455.' });
+  assert.match((await passarPeloPortao(boa.porta, arg))!.textoNovo ?? '', /14:30/);
+  const semHora = portaFalsa(e, { estado: 'ligado', sofia: 'Combinado! Lembrando da sua consulta de amanhã na Rua C.' });
+  assert.equal((await passarPeloPortao(semHora.porta, arg))!.textoNovo, null, 'sem a hora: não vale, vai o pronto');
+  const semRua = portaFalsa(e, { estado: 'ligado', sofia: 'Combinado! Sua consulta é amanhã, 08/12, às 14:30.' });
+  assert.equal((await passarPeloPortao(semRua.porta, arg))!.textoNovo, null, 'sem o endereço: não vale');
+  // sem a Sofia ligada: vai o pronto
+  assert.equal(decidir(lembrete({ sofiaPodeContinuar: false }), e).tipo, 'mandar');
+});
+
+test('lembrete (espera): fora da janela de 24 h espera completar 6 h e então manda o template; nunca cala depois disso', () => {
+  const t0 = new Date('2026-12-07T10:00:00Z'); // a Sofia falou às 10h; a consulta é amanhã 14:30 Belém
+  const linhas = [L('paciente', em(t0, -40 * H)), L('sofia', t0, 'Posso ajudar?')];
+  const fora = (agora: Date) => decidir(lembrete({ foraDaJanela: true }), estado(agora, linhas, { attrs: CONSULTA_ATTRS }));
+  const cedo = fora(em(t0, 2 * H));
+  assert.equal(cedo.tipo === 'calar' && cedo.motivo, 'lembrete-espera');
+  assert.equal(fora(em(t0, 6 * H + 60_000)).tipo, 'mandar', 'passou das 6 h: sai o template');
+});
+
+test('lembrete (limite): a menos de 2 h da consulta vai o pronto, mesmo fora da janela e com a Sofia tendo falado agora', () => {
+  const consulta = new Date('2026-12-08T17:30:00Z'); // 14:30 Belém
+  const agora = em(consulta, -90 * 60_000);
+  const linhas = [L('paciente', em(agora, -40 * H)), L('sofia', em(agora, -10 * 60_000), 'Posso ajudar?')];
+  const v = decidir(lembrete({ foraDaJanela: true }), estado(agora, linhas, { attrs: CONSULTA_ATTRS }));
+  assert.equal(v.tipo, 'mandar');
+  // a 3 h da consulta ainda espera
+  const antes = em(consulta, -3 * H);
+  const v2 = decidir(lembrete({ foraDaJanela: true }), estado(antes, [L('paciente', em(antes, -40 * H)), L('sofia', em(antes, -10 * 60_000))], { attrs: CONSULTA_ATTRS }));
+  assert.equal(v2.tipo === 'calar' && v2.motivo, 'lembrete-espera');
+});
+
+test('lembrete (fora da janela, sem consulta legível): espera as 6 h, nunca deixa de lembrar', () => {
+  const agora = new Date('2026-12-07T10:00:00Z');
+  const v = decidir(lembrete({ foraDaJanela: true }), estado(agora, [L('sofia', em(agora, -H))], { attrs: {} }));
+  assert.equal(v.tipo, 'calar');
+  assert.equal(decidir(lembrete({ foraDaJanela: true }), estado(em(agora, 6 * H), [L('sofia', em(agora, -H))], { attrs: {} })).tipo, 'mandar');
 });
 
 test('aviso de espera: cala se a Sofia/robô falou depois do paciente há pouco; senão manda', () => {
@@ -278,7 +325,7 @@ test('relatório: o que saiu × o que o cérebro faria, sem nome e sem telefone'
   const agora = new Date('2026-12-07T15:00:00Z');
   const base = { caixa: 3, criadoEm: agora };
   const cal = linhaDoRegistro({ caixa: 3, conversa: 2722, regra: 'followup-120h', chave: 'p@1', modo: 'seco', v: { tipo: 'calar', motivo: 'sofia-ativa-24h', detalhe: 'x' } });
-  const ada = linhaDoRegistro({ caixa: 3, conversa: 10, regra: 'followup-48h', chave: 'p@2', modo: 'seco', v: { tipo: 'adaptar', via: 'sofia', motivo: 'm', pedido: 'p' }, textoNovo: 'Oi, ligue 94999990000 já', divergencia: { etapaDoCartao: 'Perdido', etapaSugerida: 'Sofia qualifica', porque: 'conversa viva' } });
+  const ada = linhaDoRegistro({ caixa: 3, conversa: 10, regra: 'followup-48h', chave: 'p@2', modo: 'seco', v: { tipo: 'adaptar', via: 'sofia', motivo: 'm', pedido: 'p', semTexto: 'esperar' }, textoNovo: 'Oi, ligue 94999990000 já', divergencia: { etapaDoCartao: 'Perdido', etapaSugerida: 'Sofia qualifica', porque: 'conversa viva' } });
   const r = relatorio(
     [
       { ...base, conversationId: 2722, regra: 'followup-120h', chave: 'p@1', modo: 'ligado', texto: 'encerrado' },
@@ -458,15 +505,27 @@ test('integração (ligado): a Sofia sem texto não é chamada de novo a cada ci
   assert.equal(m.mensagens.length, 0, 'o texto pronto nunca sai');
 });
 
-test('integração: lembrete de consulta passa direto, mesmo com o portão ligado e a Sofia tendo falado agora', async () => {
+test('integração: lembrete passa pelo portão — sem fala recente vai o pronto; com a Sofia dando texto sem os dados, vai o pronto; com os dados, vai o da Sofia', async () => {
   const consulta = { etapa: 'Agendado', situacao_consulta: 'Agendado', data_consulta: '2026-12-08', hora_consulta: '14:30' };
-  const m = mundoFalso(() => [bruta(1, consulta)]);
-  let leituras = 0;
-  const f = portaFalsa(null, { estado: 'ligado' });
-  const porta: PortaDoCerebro = { ...f.porta, ler: async () => (leituras++, estado(new Date(), [L('sofia', new Date(), 'x')])) };
-  const deps = { armazem: m.armazem, chat: m.chat, pausa: async () => undefined, cerebro: porta };
-  await cicloDaCaixa(deps, 2, 'doutor-hernia-parauapebas', 'ligado', U, new Date('2026-12-07T17:20:00Z'));
-  await cicloDaCaixa(deps, 2, 'doutor-hernia-parauapebas', 'ligado', U, new Date('2026-12-07T17:30:00Z'));
-  assert.equal(m.mensagens.length, 1);
-  assert.equal(leituras, 0);
+  const rodar = async (sofia: string | null, linhas: LinhaDaConversa[]) => {
+    const m = mundoFalso(() => [bruta(1, consulta)]);
+    const f = portaFalsa(null, { estado: 'ligado', sofia });
+    const agora = new Date('2026-12-07T17:30:00Z');
+    const porta: PortaDoCerebro = { ...f.porta, ler: async () => estado(agora, linhas, { attrs: consulta }) };
+    const deps = { armazem: m.armazem, chat: m.chat, pausa: async () => undefined, cerebro: porta };
+    await cicloDaCaixa(deps, 2, 'doutor-hernia-parauapebas', 'ligado', U, new Date('2026-12-07T17:20:00Z'));
+    await cicloDaCaixa(deps, 2, 'doutor-hernia-parauapebas', 'ligado', U, agora);
+    return m.mensagens;
+  };
+  const agora = new Date('2026-12-07T17:30:00Z');
+  const recente = [L('paciente', em(agora, -8 * H)), L('sofia', em(agora, -H), 'Algo mais?')];
+  const pronto = await rodar(null, []);
+  assert.equal(pronto.length, 1);
+  assert.match(pronto[0]!.texto, /Olá, Maria\. A sua consulta é amanhã\./);
+  const semDados = await rodar('Oi! Tudo certo por aí? Qualquer dúvida estou aqui.', recente);
+  assert.equal(semDados.length, 1);
+  assert.match(semDados[0]!.texto, /A sua consulta é amanhã/, 'a Sofia não trouxe os dados: vai o pronto');
+  const comDados = await rodar('Oi! Lembrando: sua consulta é amanhã, 08/12, às 14:30, na Rua C, 455-A.', recente);
+  assert.equal(comDados.length, 1);
+  assert.match(comDados[0]!.texto, /^Oi! Lembrando/);
 });
