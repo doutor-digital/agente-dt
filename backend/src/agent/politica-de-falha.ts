@@ -16,10 +16,10 @@
 import { isGraphBubbleUp, isNodeTimeoutError } from '@langchain/langgraph';
 import { ehErroDeSaldoOuCota } from './erro-de-saldo.js';
 
-/** Cópia literal de `DEFAULT_STATUS_NO_RETRY` do @langchain/langgraph 1.4.21 (dist/pregel/retry.js). */
+/** Cópia literal de `DEFAULT_STATUS_NO_RETRY` do @langchain/langgraph 1.4.21 (dist/pregel/retry.js) — conferida idêntica no 1.7.7. */
 const STATUS_QUE_O_LANGGRAPH_NAO_REPETE = [400, 401, 402, 403, 404, 405, 406, 407, 409];
 
-/** Cópia literal do `DEFAULT_RETRY_ON_HANDLER` do @langchain/langgraph 1.4.21 — o comportamento de HOJE, que não pode mudar sem querer. */
+/** Cópia literal do `DEFAULT_RETRY_ON_HANDLER` do @langchain/langgraph 1.4.21 (idêntico no 1.7.7) — o comportamento de HOJE, que não pode mudar sem querer. */
 export function repeticaoPadraoDoLangGraph(error: unknown): boolean {
   const e = error as { message?: unknown; name?: unknown; code?: unknown; status?: unknown; response?: { status?: unknown }; error?: { code?: unknown } } | null;
   const message = typeof e?.message === 'string' ? e.message : '';
