@@ -22,7 +22,7 @@ export interface LinhaDoRelatorio {
   /** o que aconteceu de verdade com o envio */
   saiu: 'saiu' | 'nao-saiu' | 'calado-pelo-cerebro' | 'sem-linha-da-regua';
   /** o que o cérebro faria (seco) ou fez (ligado) */
-  cerebro: 'mandaria-igual' | 'adaptaria' | 'calaria' | 'mandou-igual' | 'adaptou' | 'calou';
+  cerebro: 'mandaria-igual' | 'adaptaria' | 'calaria' | 'mandou-igual' | 'adaptou' | 'calou' | 'nao-aplicou';
   motivo: string;
   detalhe: string;
   novo: string | null;
@@ -56,7 +56,7 @@ export function relatorio(linhas: readonly LinhaDoBanco[], comTextos = false): L
     const v = String(j.v);
     const saiu: LinhaDoRelatorio['saiu'] = !orig ? 'sem-linha-da-regua' : orig.modo === 'calado' ? 'calado-pelo-cerebro' : orig.modo === 'ligado' ? 'saiu' : 'nao-saiu';
     const cerebro: LinhaDoRelatorio['cerebro'] =
-      v === 'calar' ? (ligado ? 'calou' : 'calaria') : v === 'adaptar' ? (ligado ? 'adaptou' : 'adaptaria') : ligado ? 'mandou-igual' : 'mandaria-igual';
+      v === 'calar' ? (ligado ? 'calou' : 'calaria') : v === 'adaptar' ? (!ligado ? 'adaptaria' : saiu === 'saiu' ? 'adaptou' : 'nao-aplicou') : ligado ? 'mandou-igual' : 'mandaria-igual';
     const dv = j.etapa && typeof j.etapa === 'object' ? `${String(j.etapa.etapaDoCartao)} → ${String(j.etapa.etapaSugerida)} (${String(j.etapa.porque)})` : null;
     saida.push({
       conversa: l.conversationId,

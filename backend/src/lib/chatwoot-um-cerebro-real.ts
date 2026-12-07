@@ -9,7 +9,7 @@ import { chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { conversaLidaDoChatwoot } from './chatwoot-porta.js';
 import { tokenDoRobo } from './chatwoot-sofia-bot.js';
 import { falasDaConversa, portasReais, type PortasDaIa } from './chatwoot-ia.js';
-import { ID_UM_CEREBRO, UNIDADES_DO_PILOTO, linhasDaConversa, type LinhaDoRegistro, type PortaDoCerebro } from './chatwoot-um-cerebro.js';
+import { ID_UM_CEREBRO, UNIDADES_DO_PILOTO, linhasDaConversa, textoUtilDaContinuacao, type LinhaDoRegistro, type PortaDoCerebro } from './chatwoot-um-cerebro.js';
 
 /** O estado do portão numa unidade: fora do piloto é SEMPRE desligado (a tela mostra «fora», o código também recusa). */
 export function estadoDoPortao(slug: string, env: NodeJS.ProcessEnv = process.env): Estado {
@@ -66,9 +66,7 @@ export function portaDoCerebro(p: PortaReal): PortaDoCerebro {
       const falas = falasDaConversa([...cruas, { message_type: 0, private: false, content: FALA_DO_SISTEMA }]);
       if (!falas) return null;
       const r = await portas.sofia(unit, falas, { conversa, modo: 'seco', lida, continuacao: pedido });
-      if (!r || r.semResposta || r.passouParaEquipe || r.precoSegurado) return null;
-      const texto = r.resposta.trim();
-      return texto.length >= 8 ? texto : null;
+      return textoUtilDaContinuacao(r);
     },
     gravar: gravarDecisaoDoCerebro,
   };

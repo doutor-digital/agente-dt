@@ -93,7 +93,7 @@ export function bancoDosRobos(): BancoDosRobos {
           criadoEm: { gte: desde },
           conversationId: { gt: 0 },
           // a mesma tabela guarda o rastreio de anúncios (capi-*, kapso-referral, sinal-capi:* dos botões da extensão): não é robô da régua
-          NOT: [{ regra: { startsWith: 'capi' } }, { regra: { startsWith: 'kapso' } }, { regra: { startsWith: 'sinal-capi' } }],
+          NOT: [{ regra: { startsWith: 'capi' } }, { regra: { startsWith: 'kapso' } }, { regra: { startsWith: 'sinal-capi' } }, { regra: { startsWith: 'cerebro:' } }],
         },
         orderBy: { criadoEm: 'desc' },
         take: limite,
