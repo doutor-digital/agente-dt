@@ -2368,3 +2368,9 @@ test('MOSTRAR TUDO (gestão): a administradora guarda a escolha no localStorage 
   rodar(JS, agente);
   assert.equal(agente.attrs.has('data-dd-wa-tudo'), false, 'atendente nunca vê tudo');
 });
+
+test('RESPOSTA COM CITAÇÃO: citação em cima (largura toda, barra verde) e o texto embaixo no tamanho normal', () => {
+  assert.ok(CSS_MODO_WHATSAPP.includes(':has(>div.cursor-pointer.rounded-lg:first-child){flex-wrap:wrap!important}'), 'o balão com citação quebra linha');
+  assert.ok(CSS_MODO_WHATSAPP.includes('>div.cursor-pointer.rounded-lg:first-child{flex:0 0 100%!important'), 'a citação ocupa a largura toda');
+  assert.ok(CSS_MODO_WHATSAPP.includes(':has(>div.cursor-pointer.rounded-lg:first-child)>div:nth-child(2){flex:1 1 auto!important;margin:0!important;font-size:14px!important'), 'o texto da resposta não herda o estilo da hora');
+});
