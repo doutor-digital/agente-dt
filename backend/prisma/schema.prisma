@@ -3743,3 +3743,35 @@ model ExtensaoToken {
   @@index([email])
   @@map("extensao_tokens")
 }
+
+// ---------------------------------------------------------------------------
+// Relógio de presença do Chatwoot (07/12/2026): uma amostra por agente a cada 2 min (online/offline, no turno, paciente esperando)
+// e um episódio por vez que o agente ficou online com paciente esperando. Sem FK de propósito: guarda o slug da unidade.
+// ---------------------------------------------------------------------------
+model ChatwootPresencaAmostra {
+  id        Int      @id @default(autoincrement())
+  slug      String
+  agenteId  Int      @map("agente_id")
+  em        DateTime @default(now())
+  status    String
+  noTurno   Boolean  @map("no_turno")
+  esperando Boolean
+
+  @@index([slug, em])
+  @@index([slug, agenteId, em])
+  @@map("chatwoot_presenca_amostra")
+}
+
+model ChatwootPresencaEpisodio {
+  id         Int       @id @default(autoincrement())
+  slug       String
+  agenteId   Int       @map("agente_id")
+  inicio     DateTime  @default(now())
+  passou30Em DateTime? @map("passou_30_em")
+  avisadoEm  DateTime? @map("avisado_em")
+  fim        DateTime?
+
+  @@index([slug, agenteId, fim])
+  @@index([slug, passou30Em])
+  @@map("chatwoot_presenca_episodio")
+}

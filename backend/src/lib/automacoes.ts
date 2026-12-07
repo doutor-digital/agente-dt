@@ -1720,6 +1720,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-rodizio.ts',
   },
   {
+    id: 'chatwoot-presenca',
+    chave: 'CRM_PRESENCA_SLUGS',
+    nome: 'Relógio de presença no CRM (resumo das 20h e aviso de demora)',
+    oQueFaz:
+      'A cada 2 min, no horário da clínica, anota quem está online no CRM (as meninas, nunca o robô, o celular nem o painel). Manda ao número da Suzanne (nunca ao grupo): na hora, quando alguém passa de 30 min online com paciente esperando resposta (1 aviso por episódio, só o primeiro nome, sem nome, telefone nem texto de paciente); e às 20h um resumo por pessoa: minutos online, minutos offline dentro do turno, conversas atendidas, tempo médio da 1ª resposta e quantas vezes passou de 30 min sem responder. «Só no papel» coleta e só loga o que mandaria.',
+    pegadinha:
+      'Usa a mesma lista de agentes, caixas e turno (ponto ou escala) do rodízio: CHATWOOT_RODIZIO_CONFIG. O destino é CRM_PRESENCA_DESTINO (um número só com dígitos, ou JSON por unidade); sem ele só coleta. «Online» inclui «ocupado». Paciente esperando = conversa aberta cuja última fala é do paciente sem resposta (a resposta da Sofia também zera). Decisão da Suzanne (07/12): nasce ligada nas unidades que estão na configuração do rodízio.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    quandoVazio: 'todas',
+    arquivo: 'src/lib/chatwoot-presenca.ts',
+  },
+  {
     id: 'chatwoot-vigia',
     chave: 'CHATWOOT_VIGIA_SLUGS',
     nome: 'Vigia de caixa parada (lead que não entra no CRM)',
