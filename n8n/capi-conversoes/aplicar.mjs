@@ -14,6 +14,7 @@
  * Uso (só LEITURA e arquivos locais; nada vai ao n8n sem --put):
  *   node aplicar.mjs --entrada <pasta com os JSON exportados> --saida <pasta>            # gera os corrigidos
  *   node aplicar.mjs --reverter --entrada <pasta> --saida <pasta>                         # gera o rollback
+ *   ... --max-idade-dias 30                                                                # muda a trava de idade (padrão 21; sem a flag mantém o que está no Config)
  *   ... --put                                                                              # e faz PUT no n8n
  * `--put` exige N8N_API_URL e N8N_API_KEY no ambiente e usa `../lib-n8n-put.mjs` (updatedAt obrigatório,
  * devolve o fluxo ao estado `active` de antes). Quem aplica em produção é o João.
@@ -42,14 +43,17 @@ const GATE_V2 = "if (String(d.pipeline_id) !== cfg.pipelineId) {";
 // sem o bloco `tratamento` o segundo termo é falso e o filtro é o da v2; com pipeline_id indefinido nunca casa
 const GATE_V3 = "if (String(d.pipeline_id) !== cfg.pipelineId && !(cfg.tratamento && String(d.pipeline_id) === String(cfg.tratamento.pipelineId))) {";
 
+const IDADE_NO_BLOCO = /"maxIdadeDias": (\d+)/;
+const idadeValida = (n) => Number.isInteger(n) && n >= 1 && n <= 90;
+
 const ANCORA_BLOCO = /\n  \/\/ v3: funil TRATAMENTO[^\n]*\n  tratamento:[^\n]*/;
 
 /** O bloco que entra no Config da unidade. Pura: só monta o texto. */
-export function blocoTratamento(u) {
+export function blocoTratamento(u, maxIdadeDias = MAX_IDADE_DIAS) {
   const cadeia = { [u.emTratamento]: CHAIN_GANHO };
   return [
     '  // v3: funil TRATAMENTO: só EM TRATAMENTO fecha venda (a SDR pula o GANHO). A ALTA (142) NÃO emite: ex-paciente vai para lá de propósito.',
-    `  tratamento: {"pipelineId": "${u.pipelineTratamento}", "maxIdadeDias": ${MAX_IDADE_DIAS}, "cadeia": ${JSON.stringify(cadeia)}},`,
+    `  tratamento: {"pipelineId": "${u.pipelineTratamento}", "maxIdadeDias": ${maxIdadeDias}, "cadeia": ${JSON.stringify(cadeia)}},`,
   ].join('\n');
 }
 
@@ -64,26 +68,33 @@ function confereComercial(js, u, unidade) {
   if (pipeline !== u.pipelineComercial) throw new Error(`[${unidade}] funil COMERCIAL do fluxo (${pipeline}) não bate com o mapa (${u.pipelineComercial})`);
 }
 
-/** Devolve uma CÓPIA do fluxo corrigido. `unidade` = chave do tratamento-por-unidade.json. */
-export function corrigirFluxo(wf, unidade) {
+/**
+ * Devolve uma CÓPIA do fluxo corrigido. `unidade` = chave do tratamento-por-unidade.json.
+ * `maxIdadeDias`: sem ele, mantém o valor que já está no Config (ou 21 na 1ª aplicação), nunca sobrescreve em
+ * silêncio; com ele, é pedido explícito de mudança (só o número muda: o resto do bloco precisa ser o gerado).
+ */
+export function corrigirFluxo(wf, unidade, { maxIdadeDias = null } = {}) {
   const u = MAPA[unidade];
   if (!u) throw new Error(`unidade sem mapa do funil TRATAMENTO: ${unidade}`);
+  if (maxIdadeDias !== null && !idadeValida(maxIdadeDias)) throw new Error(`maxIdadeDias inválido: ${maxIdadeDias} (inteiro de 1 a 90)`);
   const novo = JSON.parse(JSON.stringify(wf));
 
   const config = no(novo, 'Config');
   let js = config.parameters.jsCode;
   confereComercial(js, u, unidade);
-  const existente = js.match(ANCORA_BLOCO);
   if (/\n\s*tratamento:\s*\{/.test(js)) {
-    // já tem um bloco `tratamento`: só aceito se for EXATAMENTE o que eu geraria. Editado (valor, comentário ou
-    // linha) é decisão de quem editou: recuso em vez de sobrescrever (ex.: maxIdadeDias 30 voltaria a 21).
-    if (!existente || existente[0] !== `\n${blocoTratamento(u)}`) {
+    // já tem um bloco `tratamento`: só aceito se for o que eu geraria, a menos do número `maxIdadeDias`.
+    // Editado de outro jeito (comentário, funil, cadeia, ALTA recolocada) é decisão de quem editou: recuso.
+    const existente = js.match(ANCORA_BLOCO);
+    const atual = existente && Number((existente[0].match(IDADE_NO_BLOCO) || [])[1]);
+    if (!existente || !idadeValida(atual) || existente[0] !== `\n${blocoTratamento(u, atual)}`) {
       throw new Error(`[${unidade}] bloco \`tratamento\` do Config é diferente do gerado (editado na mão ou de outra versão), não sobrescrevo`);
     }
+    js = js.replace(ANCORA_BLOCO, () => `\n${blocoTratamento(u, maxIdadeDias ?? atual)}`);
   } else {
     const ancora = /(\n\s*preAgendado:\s*\[[^\]]*\],)/;
     if (!ancora.test(js)) throw new Error(`[${unidade}] âncora preAgendado não encontrada no Config`);
-    js = js.replace(ancora, (m) => `${m}\n${blocoTratamento(u)}`);
+    js = js.replace(ancora, (m) => `${m}\n${blocoTratamento(u, maxIdadeDias ?? MAX_IDADE_DIAS)}`);
   }
   config.parameters.jsCode = js;
 
@@ -116,9 +127,14 @@ export function reverterFluxo(wf, unidade) {
   const novo = JSON.parse(JSON.stringify(wf));
 
   const config = no(novo, 'Config');
-  const bloco = `\n${blocoTratamento(u)}`;
-  if (config.parameters.jsCode.includes(bloco)) config.parameters.jsCode = config.parameters.jsCode.replace(bloco, '');
-  else if (/\n\s*tratamento:\s*\{/.test(config.parameters.jsCode)) throw new Error(`[${unidade}] bloco \`tratamento\` do Config é diferente do gerado, não removo`);
+  if (/\n\s*tratamento:\s*\{/.test(config.parameters.jsCode)) {
+    const existente = config.parameters.jsCode.match(ANCORA_BLOCO);
+    const atual = existente && Number((existente[0].match(IDADE_NO_BLOCO) || [])[1]);
+    if (!existente || !idadeValida(atual) || existente[0] !== `\n${blocoTratamento(u, atual)}`) {
+      throw new Error(`[${unidade}] bloco \`tratamento\` do Config é diferente do gerado, não removo`);
+    }
+    config.parameters.jsCode = config.parameters.jsCode.replace(ANCORA_BLOCO, '');
+  }
 
   const classificar = no(novo, 'Classificar etapa');
   if (classificar.parameters.jsCode !== CODIGO_V2 && classificar.parameters.jsCode !== CODIGO_V3) throw new Error(`[${unidade}] "Classificar etapa" não é idêntico à v2/v3 conhecida, não sobrescrevo`);
@@ -144,14 +160,14 @@ export function unidadeDoFluxo(wf) {
 }
 
 /** Gera e valida TODOS os fluxos em memória (um fluxo estranho aborta sem escrever nada). */
-export function prepararLote(arquivos, reverter = false) {
+export function prepararLote(arquivos, reverter = false, opcoes = {}) {
   const vistos = new Set();
   return arquivos.map(({ arquivo, original }) => {
     if (vistos.has(original.id)) throw new Error(`${arquivo}: fluxo ${original.id} repetido na pasta de entrada`);
     vistos.add(original.id);
     const unidade = unidadeDoFluxo(original);
     if (!unidade || !MAPA[unidade]) throw new Error(`${arquivo}: unidade ${unidade ?? '?'} fora do mapa dos 17 (Caxias, Petrópolis e demais não entram). Exporte só os 17 fluxos CAPI.`);
-    return { arquivo, unidade, original, novo: reverter ? reverterFluxo(original, unidade) : corrigirFluxo(original, unidade) };
+    return { arquivo, unidade, original, novo: reverter ? reverterFluxo(original, unidade) : corrigirFluxo(original, unidade, opcoes) };
   });
 }
 
@@ -160,7 +176,11 @@ export async function aplicarLote(fluxos, { lib, incluirParados = false } = {}) 
   const l = lib ?? await import('../lib-n8n-put.mjs').catch((e) => {
     throw new Error(`--put usa ../lib-n8n-put.mjs (PR do rastreio): mescle-o antes. (${e.code || e.message})`);
   });
-  return l.aplicarNoN8n(fluxos.map(({ original, novo }) => ({ original, novo })), { incluirParados });
+  // fluxo que já está como deveria (PUT repetido depois de erro no meio do lote) não é reenviado: o PUT mexeria no
+  // updatedAt e na ativação sem mudar nada
+  const mudou = fluxos.filter(({ original, novo }) => JSON.stringify(original.nodes) !== JSON.stringify(novo.nodes));
+  if (!mudou.length) return [];
+  return l.aplicarNoN8n(mudou.map(({ original, novo }) => ({ original, novo })), { incluirParados });
 }
 
 async function principal(argv) {
@@ -168,10 +188,11 @@ async function principal(argv) {
   const entrada = arg('--entrada');
   const saida = arg('--saida');
   const reverter = argv.includes('--reverter');
-  if (!entrada || !saida) throw new Error('uso: node aplicar.mjs [--reverter] --entrada <pasta> --saida <pasta> [--put [--incluir-parados]]');
+  if (!entrada || !saida) throw new Error('uso: node aplicar.mjs [--reverter] --entrada <pasta> --saida <pasta> [--max-idade-dias N] [--put [--incluir-parados]]');
   if (resolve(entrada) === resolve(saida)) throw new Error('--entrada e --saida precisam ser pastas DIFERENTES (a entrada é o backup/rollback)');
   const arquivos = readdirSync(entrada).filter((x) => x.endsWith('.json')).map((f) => ({ arquivo: f, original: JSON.parse(readFileSync(resolve(entrada, f), 'utf8')) }));
-  const fluxos = prepararLote(arquivos, reverter);
+  const idadeArg = arg('--max-idade-dias');
+  const fluxos = prepararLote(arquivos, reverter, idadeArg === null ? {} : { maxIdadeDias: Number(idadeArg) });
   mkdirSync(saida, { recursive: true });
   for (const { arquivo, unidade, novo } of fluxos) {
     writeFileSync(resolve(saida, arquivo), `${JSON.stringify(novo, null, 2)}\n`);

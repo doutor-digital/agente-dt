@@ -174,12 +174,20 @@ test('corrigirFluxo: recusa fluxo cujo COMERCIAL não bate com o mapa, ou nó me
 test('guarda do bloco `tratamento`: editar a LINHA (não só o comentário) é recusado, e o valor editado não é sobrescrito', () => {
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const cfgDe = (wf) => wf.nodes.find((n) => n.name === 'Config').parameters;
-  // a) maxIdadeDias 21 -> 30 na linha (o caso que o sênior provou)
+  // a) maxIdadeDias 21 -> 30 editado na mão: SEM pedido explícito o valor do operador é mantido (nunca volta a 21 em silêncio)
   const idade = clone(corrigido);
   cfgDe(idade).jsCode = cfgDe(idade).jsCode.replace('"maxIdadeDias": 21', '"maxIdadeDias": 30');
-  assert.ok(cfgDe(idade).jsCode.includes('"maxIdadeDias": 30'));
-  assert.throws(() => corrigirFluxo(idade, 'canaa'), /bloco `tratamento` do Config é diferente do gerado/);
-  assert.ok(cfgDe(idade).jsCode.includes('"maxIdadeDias": 30')); // a entrada continua com o valor do operador
+  assert.equal(configDe(corrigirFluxo(idade, 'canaa')).tratamento.maxIdadeDias, 30);
+  assert.equal(configDe(corrigirFluxo(idade, 'canaa', { maxIdadeDias: 45 })).tratamento.maxIdadeDias, 45); // pedido explícito muda
+  assert.equal(configDe(corrigirFluxo(corrigido, 'canaa')).tratamento.maxIdadeDias, 21);
+  assert.throws(() => corrigirFluxo(corrigido, 'canaa', { maxIdadeDias: 0 }), /inválido/);
+  assert.throws(() => corrigirFluxo(corrigido, 'canaa', { maxIdadeDias: 500 }), /inválido/);
+  assert.deepEqual(reverterFluxo(corrigirFluxo(corrigido, 'canaa', { maxIdadeDias: 30 }), 'canaa'), fixture); // e o rollback remove com qualquer valor
+  // a2) editar a LINHA de outro jeito (pipelineId do funil) é recusado e a entrada fica como estava
+  const pipe = clone(corrigido);
+  cfgDe(pipe).jsCode = cfgDe(pipe).jsCode.replace(`"pipelineId": "${U.pipelineTratamento}"`, '"pipelineId": "1"');
+  assert.throws(() => corrigirFluxo(pipe, 'canaa'), /bloco `tratamento` do Config é diferente do gerado/);
+  assert.ok(cfgDe(pipe).jsCode.includes('"pipelineId": "1"'));
   // b) só o comentário editado
   const comentario = clone(corrigido);
   cfgDe(comentario).jsCode = cfgDe(comentario).jsCode.replace('// v3: funil TRATAMENTO', '// ajuste do operador');
@@ -224,7 +232,7 @@ test('reverterFluxo: devolve os 4 nós ao que está no ar, inclusive o filtro do
   // bloco editado na mão: não remove
   const editado = JSON.parse(JSON.stringify(corrigido));
   const c = editado.nodes.find((n) => n.name === 'Config');
-  c.parameters.jsCode = c.parameters.jsCode.replace('"maxIdadeDias": 21', '"maxIdadeDias": 30');
+  c.parameters.jsCode = c.parameters.jsCode.replace(`"cadeia": {"${U.emTratamento}"`, `"cadeia": {"142":["ganho"],"${U.emTratamento}"`);
   assert.throws(() => reverterFluxo(editado, 'canaa'), /diferente do gerado/);
   // depois do rollback o funil TRATAMENTO e o pipeline indefinido são descartados como na v2
   const cfg = { ...configDe(volta), wabaId: '1', dataset: '2', janelaDias: 7, valorPurchase: 3500, unidade: 'canaa', testEventCode: '' };
@@ -264,4 +272,16 @@ test('--put: entrega à lib original (com updatedAt) e novo, e repassa --incluir
   assert.equal(chamadas[0].fluxos[0].original.updatedAt, '2026-10-30T18:40:47.994Z');
   assert.equal(codigoDe(chamadas[0].fluxos[0].novo, 'Classificar etapa'), CODIGO_V3);
   assert.equal(chamadas[0].opcoes.incluirParados, true);
+});
+
+test('--put: fluxo que já está como deveria não é reenviado (PUT repetido depois de erro no meio do lote)', async () => {
+  const chamadas = [];
+  const lib = { aplicarNoN8n: async (fluxos) => { chamadas.push(fluxos.map((f) => f.original.id)); return fluxos.map((f) => f.novo.id); } };
+  const aplicado = { ...corrigirFluxo(fixture, 'canaa'), id: 'ja' };
+  const pendente = { ...JSON.parse(JSON.stringify(fixture)), id: 'falta' };
+  const lote = prepararLote([{ arquivo: 'ja.json', original: aplicado }, { arquivo: 'falta.json', original: pendente }]);
+  assert.deepEqual(await aplicarLote(lote, { lib }), ['falta']);
+  assert.deepEqual(chamadas, [['falta']]);
+  assert.deepEqual(await aplicarLote(prepararLote([{ arquivo: 'ja.json', original: aplicado }]), { lib }), []);
+  assert.equal(chamadas.length, 1); // nada novo para aplicar: a lib nem é chamada
 });

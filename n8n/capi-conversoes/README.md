@@ -27,7 +27,7 @@ cadeia do GANHO e é descartado como `unidade_fora_do_mapa`: 432 descartes de Pu
 venda descartada em 24/11, clique em 30/11 12:35, Purchase em 30/11 12:41), e **nenhum** caso de recuperação legítima (clique antes da venda e vínculo atrasado). O "Reservar envio" só
 devolve a linha de quem está `falhou`, `simulado` ou `reservado` há mais de 1 h, então `descartado` trava para sempre. Só Purchase é reservado: Lead/AddToCart/etc. com o clique novo continuam legítimos.
 O SQL foi executado contra um Postgres local descartável com as mesmas tabelas (descarte + reserva, repetição sem duplicar, outro evento só descarta, `Reservar envio` não devolve `descartado`).
-O painel de métricas (`meta-eventos.ts`) ignora status desconhecido na contagem; `metaEventosDoLead` passa a mostrar a linha `descartado`.
+O backend não muda: o painel de métricas (`meta-eventos.ts`) ignora status desconhecido na contagem, e `metaEventosDoLead` lista a linha com status `descartado` em `eventos` (a venda também continua em `naoSairam`, com o motivo `sem_ctwa_clid`). A estrutura esperada das tabelas e a execução do SQL estão em `teste-descarte.sql`.
 
 ## Testar
 
@@ -66,7 +66,7 @@ Os 5 são cartões novos (criados entre 21/11 e 03/12) com clique no mesmo dia d
 - **EM TRATAMENTO não distingue paciente novo de ex-paciente que volta** (o `franquia-move.ts` leva da ALTA para EM TRATAMENTO quando há sessão marcada). A trava de 21 dias e o clique são os filtros: ex-paciente só gera Purchase se tiver
   um cartão **novo** (≤ 21 dias) **com clique de anúncio**; nos 5 cartões que disparariam hoje isso foi conferido (acima). Medir de novo no dia de aplicar, e uma semana depois comparar os Purchase novos com a franquia.
 - **A idade conta do `created_at` do cartão**, não da entrada em EM TRATAMENTO. Fica de fora quem fechou mais de 21 dias depois do cartão: em EM TRATAMENTO, criados há 21-90 dias, 124 têm clique e **64 não têm Purchase**. Não dá para separar esses de paciente antigo mexido pelo
-  sincronizador, por isso a trava fica; subir `maxIdadeDias` é decisão do João (uma linha no bloco `tratamento`; o `aplicar.mjs` recusa bloco editado, então altere `MAX_IDADE_DIAS` e rode de novo).
+  sincronizador, por isso a trava fica; subir `maxIdadeDias` é decisão do João: `aplicar.mjs ... --max-idade-dias 30` (sem a flag o valor que já está no Config é mantido; qualquer outra edição do bloco é recusada).
 - **Dois cartões do mesmo paciente com o mesmo clique** gerariam `ganho-A` e `ganho-B`: nos dados, 0 de 178 cliques têm Purchase em mais de um cartão.
 - **O filtro novo do Montar evento** deixa passar o funil TRATAMENTO só para o que o Classificar emite: o caminho do relógio (ViewContent, reenvio) monta `pipeline_id: cfg.pipelineId`, o do COMERCIAL, em "Preparar envios do relogio".
 
