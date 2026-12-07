@@ -208,6 +208,11 @@ const REGRAS: string[] = [
   `${R} .left-bubble .prose-bubble>p:last-child,${R} .right-bubble .prose-bubble>p:last-child{margin-bottom:0}`,
   `${R} .left-bubble>div:first-child,${R} .right-bubble>div:first-child{flex:1 1 auto;min-width:0}`,
   `${R} .left-bubble>div:not(:first-child),${R} .right-bubble>div:not(:first-child){margin:0 0 -3px auto!important;font-size:12px;line-height:16px;flex:0 0 auto;padding-top:0;color:var(--dd-wa-texto2)}`,
+  // RESPOSTA COM CITAÇÃO (07/12, «tá meio quebrado»): o 1º filho do balão é o bloco citado (div.cursor-pointer.rounded-lg). Com o balão em linha, a citação ficava
+  // ao lado e o texto (2º filho) pegava o estilo da hora. Igual ao WhatsApp: citação em cima, largura toda, barra verde à esquerda; o texto embaixo, tamanho normal.
+  `${R} :is(.left-bubble,.right-bubble):has(>div.cursor-pointer.rounded-lg:first-child){flex-wrap:wrap!important}`,
+  `${R} :is(.left-bubble,.right-bubble)>div.cursor-pointer.rounded-lg:first-child{flex:0 0 100%!important;margin:0 0 4px!important;padding:5px 8px!important;border-left:4px solid #06cf9c;border-radius:7.5px!important;background:rgba(11,20,26,.05)!important;color:var(--dd-wa-texto2);font-size:13px;line-height:18px}`,
+  `${R} :is(.left-bubble,.right-bubble):has(>div.cursor-pointer.rounded-lg:first-child)>div:nth-child(2){flex:1 1 auto!important;margin:0!important;font-size:14px!important;line-height:20px!important;color:var(--dd-wa-texto)!important}`,
   // a hora do balão vira só HH:MM (o JS grava `data-dd-hora`); sem o atributo vale o texto do Chatwoot
   `${R} time[data-dd-hora]{font-size:0}`,
   `${R} time[data-dd-hora]::after{content:attr(data-dd-hora);font-size:12px;line-height:16px;color:var(--dd-wa-texto2)}`,
