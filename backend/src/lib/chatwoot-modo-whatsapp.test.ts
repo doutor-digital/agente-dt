@@ -141,7 +141,7 @@ test('o CSS: toda regra é escopada em html[data-dd-wa] (sem o atributo nada mud
 
 // ── o JavaScript, executado num navegador de mentira ────────────────────────────────────────────────────────────────────────────
 type Despacho = { acao: string; dados: unknown };
-type Msg = { id: number; created_at: number; message_type: number; private?: boolean; source_id?: string | null; content?: string; sender?: { type: string } };
+type Msg = { id: number; created_at: number; message_type: number; private?: boolean; status?: string | number; source_id?: string | null; content?: string; sender?: { type: string } };
 class No {
   attrs = new Map<string, string>();
   filhos: No[] = [];
@@ -165,6 +165,7 @@ class No {
   removeAttribute(k: string) { this.attrs.delete(k); }
   appendChild(e: No) { this.filhos.push(e); e.parentNode = this; return e; }
   get firstChild() { return this.filhos[0] ?? null; }
+  get firstElementChild() { return this.filhos[0] ?? null; }
   get lastChild() { return this.filhos[this.filhos.length - 1] ?? null; }
   get childNodes() { return this.filhos; }
   removeChild(e: No) { const k = this.filhos.indexOf(e); if (k >= 0) this.filhos.splice(k, 1); e.parentNode = null; return e; }
@@ -175,7 +176,7 @@ class No {
   querySelector(sel: string): No | null { return (this.props[sel] as No | undefined) ?? null; }
 }
 function navegador(opts: {
-  path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
+  replyDesc?: No[]; path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
   mensagens?: Msg[]; caixaTopo?: number; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; area?: boolean; aba?: boolean; atributos?: Record<string, unknown>; fetch?: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<unknown>; cookie?: string; timers?: boolean; larguraConversa?: number; aviso?: { modo: string; tit?: string; sub?: string; feedback?: boolean }; cabecalho?: boolean; caixa?: { texto?: string; privada?: boolean; semEditor?: boolean }; todas?: unknown[]; spans?: Array<{ texto: string; cartao: string }>; nomeContato?: string; waiting_since?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string; caixas?: Array<{ id: number; name: string; channel_type: string }>;
 }) {
   const attrs = new Map<string, string>();
@@ -282,6 +283,7 @@ function navegador(opts: {
       if (sel === '[data-dd-esp]') return spansNo.filter((x) => x.hasAttribute('data-dd-esp'));
       if (sel === '[data-dd-passo-on]') return avisoNo && avisoNo.hasAttribute('data-dd-passo-on') ? [avisoNo] : [];
       if (sel === '[data-dd-auto]') return containers.filter((c) => c.hasAttribute('data-dd-auto'));
+      if (sel === '.reply-box *') return opts.replyDesc ?? [];
       if (sel === '.reply-box button[type="submit"]') return enviar ? [enviar] : [];
       if (sel === ITEM) return opts.itens ?? [];
       if (sel === '[data-dd-wa-nome]') return (opts.itens ?? []).filter((e) => e.hasAttribute('data-dd-wa-nome'));
@@ -2224,8 +2226,9 @@ test('NÃO SAIU: marca só saída, não privada, SEM source_id e com mais de 60 
 
 test('NÃO SAIU: só o círculo vermelho «!» (22 px, #ea0038, 10 px do balão), respiro de 10 px entre balões, popover com «Reenviar pelo …» que NÃO envia sozinho; a pílula do dia (#628) segue intacta', () => {
   const css = CSS_MODO_WHATSAPP;
-  assert.ok(css.includes('html[data-dd-wa] .message-bubble-container[data-dd-nao-saiu]::before{content:"!"'));
-  assert.ok(css.includes('width:22px;height:22px;margin-right:10px;border-radius:9999px;background:#ea0038;color:#fff'));
+  assert.ok(css.includes('html[data-dd-wa] [data-dd-nao-saiu-bolha]::before{content:"!"'), 'o «!» é o ::before de um <span> injetado, não do contêiner');
+  assert.ok(!css.includes('.message-bubble-container[data-dd-nao-saiu]::before') && !css.includes('.message-bubble-container[data-dd-nao-saiu]::after'), 'não toca ::before (rótulo) nem ::after (pílula do dia) do contêiner');
+  assert.ok(css.includes('width:22px;height:22px;border-radius:9999px;background:#ea0038;color:#fff') && css.includes('width:32px;height:32px;margin-right:4px'), 'círculo de 22 px dentro de área de toque de 32 px');
   assert.ok(css.includes('html[data-dd-wa] .message-bubble-container{margin-bottom:10px!important}'));
   assert.ok(css.includes('.message-bubble-container[data-dd-dia]{position:relative;margin-top:44px!important}') && css.includes('[data-dd-dia][data-dd-rotulo]{margin-top:64px!important}'), 'pílula do dia intacta');
   assert.ok(JS.includes("'Esta mensagem não foi enviada.'") && JS.includes("'Reenviar pelo '"));
@@ -2233,6 +2236,7 @@ test('NÃO SAIU: só o círculo vermelho «!» (22 px, #ea0038, 10 px do balão)
   const bloco = JS.slice(JS.indexOf('function abrirNaoSaiu'), JS.indexOf('function limparNaoSaiu'));
   assert.ok(!/fetch\(|XMLHttpRequest|sendMessage|createMessage|dispatch\(/.test(bloco), 'nenhum envio automático');
   assert.ok(JS.includes('data-dd-nao-saiu-pop') && JS.includes('fecharNaoSaiu();'), 'fecha ao clicar fora');
+  assert.ok(!JS.includes('data-dd-nao-saiu]::before'));
   assert.ok(!JS.slice(JS.indexOf('function naoSaiu'), JS.indexOf('function outroNumero')).includes('private === false'));
 });
 
@@ -2242,4 +2246,105 @@ test('AVISO DA ASSINATURA: o texto em pt-BR do editor ganha data-dd-wa-aviso-ass
   assert.ok(JS.includes("classList.contains('reply-box')"), 'nunca marca a caixa de resposta inteira');
   assert.ok(JS.includes('try { marcarAvisoAssinatura(); } catch (e) {}') && JS.includes("removeAttribute('data-dd-wa-aviso-assin')"), 'entra na passada e as marcas são refeitas');
   assert.doesNotThrow(() => new Function(JS));
+});
+
+const CAIXAS_2 = [{ id: 1, name: 'Clínica 5883', channel_type: 'Channel::Whatsapp' }, { id: 2, name: 'Anúncios 1111', channel_type: 'Channel::Whatsapp' }];
+const CAIXAS_EVO = [{ id: 5, name: 'Não oficial 9999', channel_type: 'Channel::Api' }, ...CAIXAS_2];
+
+test('NÃO SAIU: o «!» é um <span> injetado (1º filho), convive com data-dd-rotulo e data-dd-dia no mesmo balão, e some quando a mensagem sai', () => {
+  const agora = Math.round(Date.now() / 1000);
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [{ id: 1, created_at: agora - 120, message_type: 1, source_id: null }], caixas: CAIXAS_2 });
+  const c = n.containers[0]!;
+  c.setAttribute('data-dd-rotulo', 'robo'); c.setAttribute('data-dd-dia', '07/12');
+  rodar(JS, n);
+  assert.equal(c.filhos.length, 1);
+  const b = c.filhos[0]!;
+  assert.ok(b.hasAttribute('data-dd-nao-saiu-bolha') && b.getAttribute('role') === 'button' && b.getAttribute('tabindex') === '0');
+  assert.ok(c.hasAttribute('data-dd-rotulo') && c.hasAttribute('data-dd-dia'), 'rótulo e pílula do dia intactos');
+  passar(n);
+  assert.equal(c.filhos.length, 1, 'não duplica a cada passada');
+  // o toque no «!» abre o balão (e só nele)
+  b.props['closest:[data-dd-nao-saiu-bolha]'] = b; b.props['closest:.message-bubble-container'] = c;
+  n.disparar('click', { target: b, clientX: 20, clientY: 50, preventDefault() {}, stopPropagation() {} });
+  const pop = n.body.filhos.find((f) => f.hasAttribute('data-dd-nao-saiu-pop'))!;
+  assert.ok(pop && !pop.hidden, 'balão aberto');
+  n.chat.messages[0]!.source_id = 'wamid.Y'; // a Meta entregou
+  passar(n);
+  assert.equal(c.filhos.length, 0, 'o «!» some');
+  assert.equal(c.hasAttribute('data-dd-nao-saiu'), false);
+});
+
+test('NÃO SAIU: caixa «Não oficial» (Evolution) NÃO marca por falta de source_id; falha (status failed) marca em qualquer caixa; Kapso/oficial marca sem source_id', () => {
+  const agora = Math.round(Date.now() / 1000);
+  const msgs: Msg[] = [{ id: 1, created_at: agora - 120, message_type: 1, source_id: null }, { id: 2, created_at: agora - 120, message_type: 1, source_id: null, status: 'failed' }, { id: 3, created_at: agora - 5, message_type: 1, status: 'failed' }];
+  const evo = navegador({ path: '/app/accounts/4/conversations/3', mensagens: msgs, caixas: CAIXAS_EVO });
+  rodar(JS, evo);
+  assert.deepEqual(evo.containers.map((c) => c.hasAttribute('data-dd-nao-saiu')), [false, true, true], 'Evolution: só a que falhou');
+  const kapso = navegador({ path: '/app/accounts/4/conversations/3', mensagens: msgs, caixas: CAIXAS_2 });
+  rodar(JS, kapso);
+  assert.deepEqual(kapso.containers.map((c) => c.hasAttribute('data-dd-nao-saiu')), [true, true, true]);
+  const fora = navegador({ path: '/app/accounts/4/conversations/3', mensagens: msgs, caixas: [{ id: 9, name: 'Instagram', channel_type: 'Channel::Instagram' }] });
+  rodar(JS, fora);
+  assert.deepEqual(fora.containers.map((c) => c.hasAttribute('data-dd-nao-saiu')), [false, true, true], 'caixa qualquer: só failed');
+});
+
+test('NÃO SAIU: «Reenviar» não mistura pacientes: troca de conversa fecha o balão e o clique antigo não copia nem abre nada; Esc também fecha', () => {
+  const agora = Math.round(Date.now() / 1000);
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [{ id: 1, created_at: agora - 120, message_type: 1, source_id: null, content: 'texto do paciente A' }], caixas: CAIXAS_2 });
+  const copiados: string[] = [];
+  (n.ctx as Record<string, unknown>).navigator = { clipboard: { writeText: (t: string) => void copiados.push(t) } };
+  const agendados: Array<() => void> = []; (n.ctx as Record<string, unknown>).setTimeout = (f: () => void) => agendados.push(f);
+  rodar(JS, n);
+  const c = n.containers[0]!, b = c.filhos[0]!;
+  b.props['closest:[data-dd-nao-saiu-bolha]'] = b; b.props['closest:.message-bubble-container'] = c;
+  const abrir = () => n.disparar('click', { target: b, clientX: 20, clientY: 50, preventDefault() {}, stopPropagation() {} });
+  abrir();
+  const pop = n.body.filhos.find((f) => f.hasAttribute('data-dd-nao-saiu-pop'))!;
+  const reenviar = pop.filhos.find((f) => f.tag === 'button')!;
+  // 1) Esc fecha
+  const esc = n.apertar({ key: 'Escape' });
+  assert.ok(pop.hidden && esc.parou, 'Esc fecha');
+  // 2) trocou de conversa com o balão aberto: some na passada e o botão antigo não faz nada
+  abrir(); assert.equal(pop.hidden, false);
+  n.chat.id = 99;
+  passar(n);
+  assert.equal(pop.hidden, true, 'fecha ao trocar de conversa');
+  reenviar.click();
+  assert.deepEqual(copiados, [], 'nada copiado de outra conversa');
+  assert.equal(agendados.length, 0, 'a Nova conversa não abre');
+  // 3) mesma conversa: copia
+  n.chat.id = 3; passar(n);
+  abrir(); const re2 = n.body.filhos.find((f) => f.hasAttribute('data-dd-nao-saiu-pop'))!.filhos.find((f) => f.tag === 'button')!;
+  re2.click();
+  assert.deepEqual(copiados, ['texto do paciente A']);
+});
+
+test('AVISO DA ASSINATURA: estrutura real do 4.19.1 (<p> com <Button> dentro) é achada e escondida; o botão-filho e a caixa de resposta ficam', () => {
+  const caixa = Object.assign(new No('div'), { classList: { contains: (c: string) => c === 'reply-box' }, parentElement: null, textContent: 'A assinatura da mensagem não está configurada. Configurar agora Mensagem...' });
+  const botao = Object.assign(new No('button'), { classList: { contains: () => false }, textContent: 'Configurar agora', children: [] as No[] });
+  const p = Object.assign(new No('p'), { classList: { contains: () => false }, textContent: 'A assinatura da mensagem não está configurada. Configurar agora', children: [botao] });
+  const outro = Object.assign(new No('span'), { classList: { contains: () => false }, textContent: 'Enviar', children: [] as No[] });
+  botao.parentNode = p; (botao as unknown as { parentElement: No }).parentElement = p; (p as unknown as { parentElement: No }).parentElement = caixa; (outro as unknown as { parentElement: No }).parentElement = caixa;
+  caixa.children = [p, outro];
+  const n = navegador({ path: '/app/accounts/4/conversations/3', replyDesc: [caixa, p, botao, outro] });
+  rodar(JS, n);
+  assert.ok(p.hasAttribute('data-dd-wa-aviso-assin'), 'o <p> some');
+  assert.equal(caixa.hasAttribute('data-dd-wa-aviso-assin'), false, 'nunca a caixa inteira');
+  assert.equal(outro.hasAttribute('data-dd-wa-aviso-assin'), false);
+});
+
+test('MOSTRAR TUDO (gestão): a administradora guarda a escolha no localStorage (botão e Ctrl+Alt+G); só ela; sair do modo limpa a marca', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3' });
+  rodar(JS, n);
+  assert.equal(n.attrs.has('data-dd-wa-tudo'), false);
+  const r = n.apertar({ key: 'g', code: 'KeyG', ctrlKey: true, altKey: true });
+  assert.ok(r.prevenido && n.attrs.has('data-dd-wa-tudo') && n.storage['dd-wa-tudo'] === '1');
+  const volta = navegador({ path: '/app/accounts/4/conversations/3', storage: { 'dd-wa-tudo': '1' } });
+  rodar(JS, volta);
+  assert.equal(volta.attrs.has('data-dd-wa-tudo'), true, 'volta aberto');
+  volta.apertar({ key: 'g', code: 'KeyG', ctrlKey: true, altKey: true });
+  assert.equal(volta.attrs.has('data-dd-wa-tudo'), false); assert.equal(volta.storage['dd-wa-tudo'], undefined, 'desligar apaga a lembrança');
+  const agente = navegador({ path: '/app/accounts/4/conversations/3', papel: 'agent', storage: { 'dd-wa-tudo': '1' } });
+  rodar(JS, agente);
+  assert.equal(agente.attrs.has('data-dd-wa-tudo'), false, 'atendente nunca vê tudo');
 });
