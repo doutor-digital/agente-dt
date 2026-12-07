@@ -230,7 +230,8 @@ const PAUSAR_JS = String.raw`(function(){
     var assinatura = modo + '|' + titulo + '|' + sub + '|' + subClasse + '|' + est.ocupado + '|' + comAtalho;
     if (b.getAttribute('data-dd-ass') === assinatura) return;
     b.setAttribute('data-dd-ass', assinatura);
-    while (b.firstChild) b.removeChild(b.firstChild);
+    // o «próximo passo» do modo WhatsApp (chatwoot-modo-whatsapp.ts) mora neste mesmo nó e SOBREVIVE à reconstrução do miolo (senão a faixa piscaria vazia até a passada seguinte dele)
+    for (var f = b.firstChild; f; ) { var nx = f.nextSibling; if (!(f.nodeType === 1 && f.hasAttribute('data-dd-passo'))) b.removeChild(f); f = nx; }
     var t = document.createElement('div'); t.className = 'dd-txt';
     var a = document.createElement('span'); a.className = 'dd-tit'; a.textContent = titulo; t.appendChild(a);
     // «▾ ver detalhes» ↔ «▴ fechar»: um botão de verdade (teclado, aria-expanded) que só alterna data-dd-aberto na faixa; o modo WhatsApp (chatwoot-modo-whatsapp.ts) esconde a frase de ajuda até abrir.

@@ -246,6 +246,7 @@ class No {
   attrs = new Map<string, string>();
   className = '';
   textContent = '';
+  nodeType = 1;
   [k: string]: unknown;
   constructor(public tag: string, classe = '') {
     this.className = classe;
@@ -448,4 +449,17 @@ test('«ver detalhes» é só do modo WhatsApp: nas outras telas o botão fica e
   assert.ok(!js.includes('data-dd-aberto{'), 'o CSS que esconde a frase de ajuda mora no modo WhatsApp (escopado em html[data-dd-wa]), não aqui');
   assert.ok(js.includes("ver.onclick") && !js.includes('addEventListener(\'click\'') , 'sem escuta global de clique: o botão tem o próprio onclick');
   assert.ok(!/[`]|\$\{/.test(js), 'sem crase nem interpolação dentro do String.raw');
+});
+
+test('o «próximo passo» do modo WhatsApp mora dentro da faixa e SOBREVIVE à reconstrução do miolo (a faixa não pisca vazia); o resto é refeito como sempre', async () => {
+  const passo = new No('div'); passo.setAttribute('data-dd-passo', '1');
+  const faixa = await rodarFaixa(conversaAberta(), { pausada: false, sofia: true, calada: null }, (f) => {
+    f.insertBefore(passo, f.firstChild);
+    const laranja = f.todos().find((n) => n.tag === 'button' && n.className.split(' ').includes('dd-laranja'))!;
+    (laranja.onclick as () => void)(); // «Pausar a Sofia» só abre a pergunta e refaz o miolo
+  });
+  assert.equal(faixa!.getAttribute('data-dd-pausar'), 'confirmar');
+  assert.equal(faixa!.firstChild, passo, 'continua sendo o 1º filho, o mesmo nó');
+  assert.equal(faixa!.filhos.filter((f) => f.hasAttribute('data-dd-passo')).length, 1);
+  assert.deepEqual(faixa!.filhos.slice(1).map((f) => f.className), ['dd-txt', 'dd-bts'], 'o miolo velho saiu e o novo entrou');
 });

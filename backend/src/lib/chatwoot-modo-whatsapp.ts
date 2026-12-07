@@ -337,6 +337,52 @@ const REGRAS: string[] = [
   '@media (prefers-reduced-motion:reduce){',
   `${R} [data-dd-wa-desfazer] .barra{display:none}`,
   '}',
+  // ── PRÓXIMO PASSO na faixa da Sofia, consulta embaixo do nome e RELÓGIO na lista (prévia aprovada em 07/12) ──────────────────────────────────────────────────────────
+  // cores da espera por resposta (verde até 15 min, amarelo até 1 h, vermelho acima): texto com contraste ≥ 4,5:1 sobre o fundo suave, nos dois temas
+  `${R}{--dd-wa-esp-verde:#00694f;--dd-wa-esp-verde-f:#e7fce3;--dd-wa-esp-amarelo:#8a4f00;--dd-wa-esp-amarelo-f:#fff4e0;--dd-wa-esp-vermelho:#b3201c;--dd-wa-esp-vermelho-f:#fde8e8}`,
+  `${R} body.dark{--dd-wa-esp-verde:#7ee2a8;--dd-wa-esp-verde-f:rgba(33,192,99,.18);--dd-wa-esp-amarelo:#ffcb6b;--dd-wa-esp-amarelo-f:rgba(245,166,35,.2);--dd-wa-esp-vermelho:#ff9a95;--dd-wa-esp-vermelho-f:rgba(239,68,68,.22)}`,
+  // «📅 seg 07/12 às 19h» na linha de baixo do nome (a mesma de «#47 • WhatsApp oficial…»): nunca encolhe, o número da caixa é quem corta
+  `${R} [data-dd-wa-consulta]{flex:none;display:inline-flex;align-items:center;gap:4px;color:var(--dd-wa-verde-texto);font-weight:600;white-space:nowrap}`,
+  `${R} [data-dd-wa-consulta]::before{content:"•";margin-inline-end:4px;color:var(--dd-wa-texto2);font-weight:400}`,
+  // a faixa da Sofia vira UMA linha: à esquerda o próximo passo, à direita o estado da Sofia (✋/🤖) e o botão (contorno). O título e a ajuda da Sofia só aparecem com «Pausar?», resultado, erro ou o detalhe aberto
+  // (o JS só põe `data-dd-passo-on` quando NÃO há pergunta/resultado/erro: aqueles nunca ficam escondidos). A faixa é um «container»: o que cabe decide, não a janela
+  `${R} [data-dd-pausar]{container:dd-aviso/inline-size}`,
+  `${R} [data-dd-pausar][data-dd-passo-on]{flex-wrap:wrap;row-gap:2px}`,
+  `${R} [data-dd-pausar][data-dd-passo-on]>[data-dd-passo]{flex:1 1 300px;min-width:0;display:flex;align-items:center;gap:8px}`,
+  `${R} [data-dd-pausar][data-dd-passo-on] .dd-txt{display:none}`,
+  `${R} [data-dd-pausar][data-dd-passo-on][data-dd-aberto] .dd-txt{display:flex;order:9;flex:1 0 100%}`,
+  `${R} [data-dd-pausar][data-dd-passo-on][data-dd-aberto] .dd-tit{white-space:normal;overflow:visible}`,
+  `${R} [data-dd-pausar][data-dd-passo-on] button.dd-ver{display:none}`,
+  `${R} [data-dd-pausar][data-dd-passo-on]>.dd-bts{margin-inline-start:auto}`,
+  `${R} [data-dd-pausar][data-dd-passo-on] .dd-bts button{height:24px;background:transparent;color:var(--dd-wa-verde-texto);border:1px solid var(--dd-wa-verde-texto);font-size:12px;font-weight:600;box-shadow:none}`,
+  `${R} [data-dd-pausar][data-dd-passo-on] .dd-bts button:hover:not(:disabled){background:var(--dd-wa-verde-claro)}`,
+  `${R} [data-dd-passo] .lado{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0}`,
+  `${R} [data-dd-passo] .txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dd-wa-texto);font:600 13px/18px var(--dd-wa-fonte)}`,
+  `${R} [data-dd-passo] .txt.ok{color:var(--dd-wa-texto2);font-weight:500}`,
+  `${R} [data-dd-passo] .esp{flex:none;padding:2px 8px;border-radius:9999px;font:600 12px/16px var(--dd-wa-fonte);white-space:nowrap}`,
+  `${R} [data-dd-cor="verde"]{background:var(--dd-wa-esp-verde-f);color:var(--dd-wa-esp-verde)}`,
+  `${R} [data-dd-cor="amarelo"]{background:var(--dd-wa-esp-amarelo-f);color:var(--dd-wa-esp-amarelo)}`,
+  `${R} [data-dd-cor="vermelho"]{background:var(--dd-wa-esp-vermelho-f);color:var(--dd-wa-esp-vermelho)}`,
+  `${R} [data-dd-passo] button.acao{flex:none;height:26px;padding:0 14px;border:0;border-radius:9999px;background:var(--dd-wa-verde-texto);color:var(--dd-wa-verde-claro);font:600 12.5px/26px var(--dd-wa-fonte);cursor:pointer;white-space:nowrap}`,
+  `${R} [data-dd-passo] button.acao.neutra{background:var(--dd-wa-hover);color:var(--dd-wa-texto)}`,
+  `${R} [data-dd-passo] button.acao:disabled{opacity:.55;cursor:default}`,
+  `${R} [data-dd-passo] button.sofia{flex:none;display:inline-flex;align-items:center;gap:4px;height:24px;margin-inline-start:auto;padding:0 8px;border:0;border-radius:9999px;background:none;color:var(--dd-wa-texto2);font:500 12px/1 var(--dd-wa-fonte);cursor:pointer;white-space:nowrap}`,
+  `${R} [data-dd-passo] button.sofia:hover,${R} [data-dd-passo] button.sofia[aria-expanded="true"]{background:var(--dd-wa-hover);color:var(--dd-wa-texto)}`,
+  `${R} [data-dd-passo] button:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
+  '@container dd-aviso (max-width:560px){',
+  `${R} [data-dd-passo] button.sofia .rot{display:none}`,
+  '}',
+  '@container dd-aviso (max-width:430px){',
+  `${R} [data-dd-passo] .esp .pre{display:none}`,
+  '}',
+  // relógio na lista: «⏱ 6 min» (verde/amarelo/vermelho) quando o paciente espera resposta; senão a última atividade em cinza («5m»). O Vue reescreve o texto da hora, então o texto novo
+  // vem de um atributo e é desenhado por ::after (o texto dele fica com fonte 0)
+  `${R} .conversations-list [data-dd-esp]{font-size:0!important;background:none!important}`,
+  `${R} .conversations-list [data-dd-esp]::after{content:attr(data-dd-esp);display:inline-block;padding:3px 7px;border-radius:9999px;font:600 11.5px/1 var(--dd-wa-fonte);white-space:nowrap}`,
+  `${R} .conversations-list [data-dd-esp][data-dd-cor="cinza"]::after{padding:3px 0;background:none;color:var(--dd-wa-texto2);font-weight:500}`,
+  `${R} .conversations-list [data-dd-esp][data-dd-cor="verde"]::after{background:var(--dd-wa-esp-verde-f);color:var(--dd-wa-esp-verde)}`,
+  `${R} .conversations-list [data-dd-esp][data-dd-cor="amarelo"]::after{background:var(--dd-wa-esp-amarelo-f);color:var(--dd-wa-esp-amarelo)}`,
+  `${R} .conversations-list [data-dd-esp][data-dd-cor="vermelho"]::after{background:var(--dd-wa-esp-vermelho-f);color:var(--dd-wa-esp-vermelho)}`,
   // ── FILTROS em botões grandes acima da lista (pedido da Suzanne, 07/12: «pense nelas como crianças de 5 anos»; prévia aprovada) ─────────────
   // linha: Todas · Responder · Novos · Quentes · «＋ Avançado» (abre uma grade com as outras pastas). Cada botão só ABRE uma pasta que já existe na conta.
   `${R} [data-dd-filtros]{flex-shrink:0;height:auto!important;padding:8px 12px;border-bottom:1px solid var(--dd-wa-linha)}`,
@@ -1083,6 +1129,10 @@ const MODO_JS = String.raw`(function(){
     if (areaObs) { try { areaObs.disconnect(); } catch (e) {} obsArea = null; }
     if (etapaRaiz) { fecharEtapa(false); etapaRaiz.hidden = true; }
     esconderDesfazer(); if (avisoNo) avisoNo.hidden = true;
+    var ch = document.querySelector('[' + CONSULTA + ']'); if (ch && ch.parentNode) ch.parentNode.removeChild(ch);
+    var ps = document.querySelector('[' + PASSO + ']'); if (ps && ps.parentNode) ps.parentNode.removeChild(ps);
+    var po = document.querySelectorAll('[data-dd-passo-on]'); for (var z = 0; z < po.length; z++) po[z].removeAttribute('data-dd-passo-on');
+    var es = document.querySelectorAll('[data-dd-esp]'); for (var y = 0; y < es.length; y++) { es[y].removeAttribute('data-dd-esp'); es[y].removeAttribute('data-dd-cor'); }
     atualizarModal();
   }
 
@@ -1356,6 +1406,131 @@ const MODO_JS = String.raw`(function(){
     if (salvando) { if (!ab.disabled) ab.disabled = true; } else if (ab.disabled) ab.disabled = false;
   }
 
+  // ── CONSULTA embaixo do nome, PRÓXIMO PASSO na faixa da Sofia e RELÓGIO na lista (regras puras em chatwoot-crm-enxuto-logica.ts: testadas e as mesmas que rodam aqui) ───────────────────────────
+  var CONSULTA = 'data-dd-wa-consulta', PASSO = 'data-dd-passo';
+  function marcarConsulta(){
+    var chat = conversa(), linha = document.querySelector('.conversation-details-wrap .conversation--header--actions'), chip = document.querySelector('[' + CONSULTA + ']');
+    var texto = chat ? LOGICA.consultaDe(chatComSobre(chat).custom_attributes) : null;
+    if (!texto || !linha) { if (chip && chip.parentNode) chip.parentNode.removeChild(chip); return; }
+    if (!chip || chip.parentNode !== linha) {
+      if (chip && chip.parentNode) chip.parentNode.removeChild(chip);
+      chip = document.createElement('span'); chip.setAttribute(CONSULTA, '1'); linha.appendChild(chip);
+    }
+    var t = '📅 ' + texto;
+    if (chip.textContent !== t) { chip.textContent = t; chip.setAttribute('title', 'Consulta: ' + texto); }
+  }
+
+  // Confirmar a consulta de amanhã: o texto só vai para a CAIXA de escrever (a atendente revisa e envia). Nunca envia; caixa com texto ou em nota privada não é mexida
+  function colocarNaCaixa(texto){
+    if (document.documentElement.hasAttribute(AMPLO)) amplo(false);
+    var ed = document.querySelector('.reply-box .ProseMirror[contenteditable="true"]');
+    if (!ed) { mostrarAviso('Não achei a caixa de resposta. Abra a conversa e tente de novo.'); return false; }
+    if (document.querySelector('.reply-box.is-private, .reply-box--private')) { mostrarAviso('A caixa está em «Mensagem privada». Troque para «Responder» e clique em «Confirmar» de novo.'); return false; }
+    ed.focus();
+    if (String(ed.innerText || ed.textContent || '').trim()) { mostrarAviso('A caixa já tem texto escrito: nada foi trocado. Envie ou apague e clique de novo.'); return false; }
+    var ok = false; try { ok = document.execCommand('insertText', false, texto); } catch (e) {}
+    if (!ok) { mostrarAviso('Não consegui colocar o texto na caixa. Escreva a confirmação à mão.'); return false; }
+    mostrarAviso('Texto na caixa. Revise e envie quando quiser: nada foi enviado.');
+    return true;
+  }
+  function focarCaixa(){
+    if (document.documentElement.hasAttribute(AMPLO)) { amplo(false); return; }
+    var ed = document.querySelector('.reply-box .ProseMirror'); if (ed && ed.focus) ed.focus();
+  }
+  function agirPasso(acao, id, passo){
+    var chat = conversa(); if (!chat || chat.id !== id) return;
+    if (acao === 'responder') { focarCaixa(); return; }
+    if (acao === 'veio') { gravarAtributos(chat, { etapa: 'Compareceu' }, 'Etapa:', 'Compareceu'); return; }
+    if (acao === 'confirmar') { colocarNaCaixa(LOGICA.textoDeConfirmacao(passo)); return; }
+    if (acao === 'naoveio') {
+      // «Faltou» e «Resgate» só se existirem nas opções do CRM; sem nenhum, a pessoa escolhe a etapa no menu
+      carregarDefs().then(function(d){ return d; }, function(){ return null; }).then(function(d){
+        var c = conversa(); if (!c || c.id !== id) return;
+        var o = LOGICA.gravarNaoVeio(d || {});
+        if (!o.etapa && !o.situacao_consulta) { mostrarAviso('Escolha a etapa certa no botão «Etapa».'); abrirEtapa(); return; }
+        gravarAtributos(c, o, o.etapa ? 'Etapa:' : 'Situação:', o.etapa || o.situacao_consulta);
+      });
+    }
+  }
+  function botaoPasso(texto, acao, neutra, id, passo){
+    var b = document.createElement('button'); b.type = 'button'; b.className = 'acao' + (neutra ? ' neutra' : ''); b.textContent = texto; b.disabled = salvando;
+    b.addEventListener('click', function(){ agirPasso(acao, id, passo); });
+    return b;
+  }
+  function spanCom(classe, texto){ var e = document.createElement('span'); e.className = classe; e.textContent = texto; return e; }
+  var NOMES_SOFIA = { ativa: ['🤖', 'Sofia respondendo'], pausada: ['✋', 'Sofia pausada'], calada: ['🔕', 'Sofia calada'] };
+  function montarPasso(p, av, chat, passo, modo, detalhe){
+    while (p.firstChild) p.removeChild(p.firstChild);
+    var id = chat.id, lado = document.createElement('div'); lado.className = 'lado';
+    if (passo.tipo === 'responder') {
+      var t = spanCom('txt', 'Responder '); var nm = document.createElement('strong'); nm.textContent = passo.nome; t.appendChild(nm); lado.appendChild(t);
+      var e = document.createElement('span'); e.className = 'esp'; e.setAttribute('data-dd-cor', passo.cor);
+      var pre = spanCom('pre', 'esperando '); e.appendChild(pre); e.appendChild(document.createTextNode('há ' + passo.espera)); lado.appendChild(e);
+      lado.appendChild(botaoPasso('Responder', 'responder', false, id, passo));
+    } else if (passo.tipo === 'veio') {
+      lado.appendChild(spanCom('txt', passo.nome + ' veio na avaliação de ' + passo.dia + '?'));
+      lado.appendChild(botaoPasso('Sim, veio', 'veio', false, id, passo)); lado.appendChild(botaoPasso('Não veio', 'naoveio', true, id, passo));
+    } else if (passo.tipo === 'confirmar') {
+      lado.appendChild(spanCom('txt', 'Confirmar a consulta de amanhã' + (passo.hora ? ' às ' + passo.hora : '')));
+      lado.appendChild(botaoPasso('Confirmar', 'confirmar', false, id, passo));
+    } else lado.appendChild(spanCom('txt ok', '✓ Nada pendente nesta conversa'));
+    p.appendChild(lado);
+    var nome = NOMES_SOFIA[modo] || NOMES_SOFIA.ativa;
+    var sof = document.createElement('button'); sof.type = 'button'; sof.className = 'sofia'; sof.setAttribute('aria-expanded', av.hasAttribute('data-dd-aberto') ? 'true' : 'false');
+    sof.setAttribute('aria-label', nome[1] + '. Ver detalhes'); sof.setAttribute('title', detalhe || nome[1]);
+    var ic = document.createElement('span'); ic.setAttribute('aria-hidden', 'true'); ic.textContent = nome[0]; sof.appendChild(ic); sof.appendChild(spanCom('rot', nome[1]));
+    sof.addEventListener('click', function(){
+      var a = document.querySelector('.conversation-details-wrap>[data-dd-pausar]'); if (!a) return;
+      if (a.hasAttribute('data-dd-aberto')) a.removeAttribute('data-dd-aberto'); else a.setAttribute('data-dd-aberto', '1');
+      sof.setAttribute('aria-expanded', a.hasAttribute('data-dd-aberto') ? 'true' : 'false');
+    });
+    p.appendChild(sof);
+  }
+  function atualizarPasso(){
+    var chat = conversa(), av = document.querySelector('.conversation-details-wrap>[data-dd-pausar]'), p = document.querySelector('[' + PASSO + ']');
+    var modo = av ? av.getAttribute('data-dd-pausar') : '';
+    // pergunta «Pausar?», resultado, erro e «Um instante…» nunca ficam escondidos: nesses momentos o próximo passo sai da frente e a faixa volta ao que era
+    var avisando = !!(av && av.querySelector('.dd-sub.dd-ok,.dd-sub.dd-erro,.dd-sub.dd-fixa'));
+    if (!chat || !av || !modo || modo === 'confirmar' || avisando) {
+      if (p && p.parentNode) p.parentNode.removeChild(p);
+      if (av && av.hasAttribute('data-dd-passo-on')) av.removeAttribute('data-dd-passo-on');
+      return;
+    }
+    var passo = LOGICA.proximoPasso(chatComSobre(chat), Date.now());
+    var tit = av.querySelector('.dd-tit'), sub = av.querySelector('.dd-sub'), detalhe = txt(tit) + (txt(sub) ? ' — ' + txt(sub) : '');
+    var sig = [chat.id, passo.tipo, passo.nome, passo.espera || '', passo.cor || '', passo.dia || '', passo.hora || '', modo, detalhe, salvando ? 1 : 0].join('|');
+    if (!p || p.parentNode !== av) {
+      if (p && p.parentNode) p.parentNode.removeChild(p);
+      p = document.createElement('div'); p.setAttribute(PASSO, '1'); av.insertBefore(p, av.firstChild);
+    }
+    if (p.getAttribute('data-dd-sig') !== sig) { p.setAttribute('data-dd-sig', sig); montarPasso(p, av, chat, passo, modo, detalhe); }
+    var sof = p.lastChild, aberto = av.hasAttribute('data-dd-aberto') ? 'true' : 'false';
+    if (sof && sof.getAttribute && sof.getAttribute('aria-expanded') !== aberto) sof.setAttribute('aria-expanded', aberto);
+    if (!av.hasAttribute('data-dd-passo-on')) av.setAttribute('data-dd-passo-on', '1');
+  }
+
+  // relógio na lista: «⏱ 6 min» quando o paciente espera uma resposta HUMANA (o robô «Recebemos sua mensagem» não conta); senão a última atividade em cinza. O cartão não traz o número da
+  // conversa: liga pelo nome do contato, e se dois contatos têm o mesmo nome a linha fica com a hora cinza (nunca mostra a espera de outra pessoa)
+  function relogioNaLista(){
+    if (document.hidden) return;
+    var sps = document.querySelectorAll('.conversations-list div.ml-auto.leading-4.text-xxs > span'); if (!sps.length) return;
+    var s = loja(), todas = s && s.getters && s.getters.getAllConversations, por = {}, agora = Date.now();
+    if (Array.isArray(todas)) for (var k = 0; k < todas.length; k++) {
+      var c = todas[k], n = String((c && c.meta && c.meta.sender && c.meta.sender.name) || '').trim(); if (!n) continue;
+      (por[n] = por[n] || []).push(c);
+    }
+    for (var i = 0; i < sps.length; i++) {
+      var sp = sps[i], card = sp.closest ? sp.closest('div.relative.flex.items-start') : null; if (!card) continue;
+      var ult = String(sp.textContent || '').split('•').pop().trim(); if (!ult) continue;
+      var linhas = String(card.innerText || '').split('\n'), conv = null;
+      for (var j = 0; j < linhas.length; j++) { var l = linhas[j].trim(); if (por[l]) { conv = por[l].length === 1 ? por[l][0] : null; break; } }
+      var seg = conv ? LOGICA.segundosEsperando(chatComSobre(conv), agora) : 0;
+      var texto = seg > 0 ? '⏱ ' + LOGICA.textoEspera(seg) : ult, cor = seg > 0 ? LOGICA.corEspera(seg) : 'cinza';
+      if (sp.getAttribute('data-dd-esp') !== texto) sp.setAttribute('data-dd-esp', texto);
+      if (sp.getAttribute('data-dd-cor') !== cor) sp.setAttribute('data-dd-cor', cor);
+    }
+  }
+
   // ── atalhos (só computador): Esc fecha a gaveta; Ctrl+Alt+P alterna a gaveta; Enter envia pelo botão «Enviar» do Chatwoot (com o modo ligado, ≥ 768 px) ──
   function enviarComEnter(e){
     var t = e.target, ed = t && t.closest && t.closest('.ProseMirror'), caixa = ed && ed.closest('.reply-box');
@@ -1422,6 +1597,9 @@ const MODO_JS = String.raw`(function(){
       try { marcarTopoCabecalho(); } catch (e) {}
       try { posicionarFerramentas(); } catch (e) {}
       try { atualizarEtapa(); } catch (e) {}
+      try { marcarConsulta(); } catch (e) {}
+      try { atualizarPasso(); } catch (e) {}
+      try { relogioNaLista(); } catch (e) {}
     } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} }
     estava = on;
   }
