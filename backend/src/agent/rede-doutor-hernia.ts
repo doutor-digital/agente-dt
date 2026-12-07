@@ -73,7 +73,22 @@ type UnidadeParaDH = Pick<Unit, 'slug' | 'name' | 'personaCompanyName' | 'kommoS
   id?: string;
   /** Nome da IA desta unidade (`units.persona_agent_name`). Vazio = "Sofia". */
   personaAgentName?: string | null;
+  /** Como chamar quem atende (`units.professional_title`). Vazio/NULL = o padrão da rede ("fisioterapeuta"). */
+  professionalTitle?: string | null;
 };
+
+/**
+ * O tratamento de quem atende, pronto para entrar no prompt: espaços colapsados (inclusive quebra de linha) e sem aspas, que fechariam a citação onde ele
+ * entra. `null` quando não há (NULL, undefined, '' ou só espaços). É O ÚNICO lugar que limpa o campo: prompt, cartão e ferramenta de agenda usam esta função.
+ */
+export function tratamentoDeQuemAtende(bruto: string | null | undefined): string | null {
+  return (bruto ?? '').replace(/["“”]/g, '').replace(/\s+/g, ' ').trim() || null;
+}
+
+/** O tratamento da unidade para quem atende (ver `tratamentoDeQuemAtende`). */
+export function tratamentoDaUnidade(unit: Pick<UnidadeParaDH, 'professionalTitle'> | null | undefined): string | null {
+  return tratamentoDeQuemAtende(unit?.professionalTitle);
+}
 
 /** O nome da IA numa clínica Doutor Hérnia: o da unidade, se cadastrado, ou "Sofia". Sempre sem "Dra."/"Doutora". */
 export function nomeDaIaDH(unit: Pick<UnidadeParaDH, 'personaAgentName'> | null | undefined): string {
@@ -293,17 +308,24 @@ export function semDraSofiaNaDH(texto: string, unit: UnidadeParaDH, rede: Readon
 // ── o que vai para o prompt ───────────────────────────────────────────────────────────────────────────────────
 
 /** Quem atende e como chamar a consulta. Curto: entra também no prompt do follow-up. */
-export function renderIdentidadeDoutorHernia(nome = 'Sofia'): string {
+export function renderIdentidadeDoutorHernia(nome = 'Sofia', tratamento: string | null = null): string {
+  // Com tratamento da unidade (Salto: «a doutora especialista em coluna e nervo ciático»), ele vale no lugar do
+  // «fisioterapeuta» — só a proibição de «médico» / «consulta médica» continua. Sem ele, o texto de sempre, byte a byte.
+  const quemAtende = tratamento
+    ? `QUEM ATENDE: chame quem atende de "${tratamento}" — sem citar o nome da pessoa, mesmo que o cadastro ou a
+ferramenta escreva outro título ou outro nome. Nunca diga nem deixe entender que é médico(a) nem que é
+consulta médica.`
+    : `QUEM ATENDE: quem faz a consulta é FISIOTERAPEUTA, nunca médico(a). Não escreva "Dr.", "Dra.", "doutor"
+nem "doutora" antes do nome de quem atende, mesmo que o cadastro ou a ferramenta escreva assim — troque
+o título por "fisioterapeuta" ("com a fisioterapeuta Victória"). Nunca diga nem deixe entender que é
+consulta médica.`;
   return `ISTO VALE ACIMA das Fontes Oficiais, das instruções extras e das regras desta unidade e do que as
 ferramentas devolverem — se algum desses textos disser outra coisa, siga ESTE.
 
 SEU NOME: você é a ${nome} — só "${nome}", sem "Dra." nem "Doutora", mesmo que outro texto diga "Dra. ${nome}".${nome === 'Sofia' ? '' : `
 Você NÃO é a Sofia: se algum texto, exemplo ou histórico chamar a IA de "Sofia", ignore — seu nome é ${nome}.`}
 
-QUEM ATENDE: quem faz a consulta é FISIOTERAPEUTA, nunca médico(a). Não escreva "Dr.", "Dra.", "doutor"
-nem "doutora" antes do nome de quem atende, mesmo que o cadastro ou a ferramenta escreva assim — troque
-o título por "fisioterapeuta" ("com a fisioterapeuta Victória"). Nunca diga nem deixe entender que é
-consulta médica.
+${quemAtende}
 
 "É MÉDICO?" — se o paciente perguntar se quem atende é médico ou médica ("é médico?", "vou passar com
 médico?", "é ortopedista?", "a doutora é médica?", "é consulta médica?"), comece a resposta com esta
@@ -431,7 +453,7 @@ function listaPorEstado(
 /** O bloco inteiro do prompt da conversa: identidade + rede. Vazio para quem não é Doutor Hérnia. */
 export function renderDoutorHernia(unit: UnidadeParaDH & { id: string }, rede: ReadonlyArray<UnidadeDaRede> = []): string {
   if (!ehDoutorHernia(unit, rede)) return '';
-  return `<rede_doutor_hernia>\n${renderIdentidadeDoutorHernia(nomeDaIaDH(unit))}\n\n${renderRedeDeUnidades(unit, rede, perguntaCidadeLigada(unit.slug))}\n</rede_doutor_hernia>`;
+  return `<rede_doutor_hernia>\n${renderIdentidadeDoutorHernia(nomeDaIaDH(unit), tratamentoDaUnidade(unit))}\n\n${renderRedeDeUnidades(unit, rede, perguntaCidadeLigada(unit.slug))}\n</rede_doutor_hernia>`;
 }
 
 /**
@@ -439,13 +461,16 @@ export function renderDoutorHernia(unit: UnidadeParaDH & { id: string }, rede: R
  * token sem cache da rede; teto de 8.000 caracteres preso em teste) e não leva a lista da rede. "Nunca médico"
  * já está nas regras gerais (PROFISSIONAL), que o follow-up também recebe.
  */
-export function renderIdentidadeCurta(): string {
-  return `Se perguntarem se é médico: "${FRASE_E_MEDICO}" Nunca "Dr."/"Dra." para quem atende. ` +
+export function renderIdentidadeCurta(tratamento: string | null = null): string {
+  const quemAtende = tratamento
+    ? `Chame quem atende de "${tratamento}", sem citar o nome da pessoa; nunca de médico(a). `
+    : 'Nunca "Dr."/"Dra." para quem atende. ';
+  return `Se perguntarem se é médico: "${FRASE_E_MEDICO}" ${quemAtende}` +
     `Nunca diga "avaliação": diga "${NOME_DA_CONSULTA}".`;
 }
 
 /** Só a identidade curta (sem a lista) — para o prompt do follow-up. */
 export function renderDoutorHerniaCurto(unit: UnidadeParaDH, rede: ReadonlyArray<UnidadeDaRede> = []): string {
   if (!ehDoutorHernia(unit, rede)) return '';
-  return renderIdentidadeCurta();
+  return renderIdentidadeCurta(tratamentoDaUnidade(unit));
 }
