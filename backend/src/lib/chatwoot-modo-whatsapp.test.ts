@@ -141,7 +141,7 @@ test('o CSS: toda regra é escopada em html[data-dd-wa] (sem o atributo nada mud
 
 // ── o JavaScript, executado num navegador de mentira ────────────────────────────────────────────────────────────────────────────
 type Despacho = { acao: string; dados: unknown };
-type Msg = { id: number; created_at: number; message_type: number };
+type Msg = { id: number; created_at: number; message_type: number; private?: boolean; content?: string; sender?: { type: string } };
 class No {
   attrs = new Map<string, string>();
   filhos: No[] = [];
@@ -171,7 +171,7 @@ class No {
 }
 function navegador(opts: {
   path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
-  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string;
+  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; area?: boolean; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string;
 }) {
   const attrs = new Map<string, string>();
   const estilos: Array<{ textContent: string; attrs: Map<string, string> }> = [];
@@ -196,7 +196,9 @@ function navegador(opts: {
     },
   };
   const location = { pathname: opts.path, search: opts.search ?? '' };
+  const vars = new Map<string, string>(); // as variáveis CSS que o JS grava no <html> (--dd-wa-ferr-*)
   const html = {
+    style: { setProperty: (k: string, v: string) => void vars.set(k, v), getPropertyValue: (k: string) => vars.get(k) ?? '', removeProperty: (k: string) => void vars.delete(k) },
     setAttribute: (k: string, v: string) => void attrs.set(k, v),
     getAttribute: (k: string) => attrs.get(k) ?? null,
     hasAttribute: (k: string) => attrs.has(k),
@@ -211,6 +213,8 @@ function navegador(opts: {
   const painel = opts.painel ? Object.assign(new No('ul'), { ...opts.painel, getBoundingClientRect: () => ({ right: 900, bottom: 560 }), scrollTo: (o: { top: number }) => { painelScrollTo.push(o.top); } }) : null;
   const painelScrollTo: number[] = [];
   const body = new No('body');
+  // a área das mensagens (1440 px de janela): canto de cima em (97, 1040)
+  const areaNo = opts.area ? Object.assign(new No('div'), { getBoundingClientRect: () => ({ left: 100, top: 97, right: 1040, bottom: 897, width: 940, height: 800 }) }) : null;
   let barraNo: No | null = opts.barra ? new No('aside') : null; // a barra do Chatwoot (o ☰ vira o 1º filho dela)
   const enviar = opts.botaoEnviar ? Object.assign(new No('button'), { textContent: opts.botaoEnviar }) : null;
   const escutasDoc: Record<string, Array<(e: unknown) => void>> = {};
@@ -225,6 +229,7 @@ function navegador(opts: {
     querySelector: (sel: string) => {
       if (sel.startsWith('style[')) return estilos[0] ?? null;
       if (sel === '.conversation-panel') return painel;
+      if (sel === '.conversation-details-wrap>div.h-full.min-h-0') return areaNo;
       if (sel === BARRA) return barraNo;
       return null;
     },
@@ -236,6 +241,7 @@ function navegador(opts: {
         return [...(opts.janelaAberta ? [vis] : []), ...(opts.balaoAberto && sel.includes('[data-popover-content]') ? [vis] : [])];
       }
       if (sel === '[role="listbox"]') return opts.listaAberta ? [{ getClientRects: () => [1] }] : [{ getClientRects: () => [] }];
+      if (sel === '[data-dd-auto]') return containers.filter((c) => c.hasAttribute('data-dd-auto'));
       if (sel === '.reply-box button[type="submit"]') return enviar ? [enviar] : [];
       if (sel === ITEM) return opts.itens ?? [];
       if (sel === '[data-dd-wa-nome]') return (opts.itens ?? []).filter((e) => e.hasAttribute('data-dd-wa-nome'));
@@ -246,7 +252,7 @@ function navegador(opts: {
     addEventListener: (t: string, f: (e: unknown) => void) => void (escutasDoc[t] ??= []).push(f),
     activeElement: opts.foco ?? null,
   };
-  const window: Record<string, unknown> = { matchMedia: (q: string) => ({ matches: q.includes('768') ? (opts.larguraTela ?? 1366) >= 768 : false }) };
+  const window: Record<string, unknown> = { innerWidth: 1440, matchMedia: (q: string) => ({ matches: q.includes('768') ? (opts.larguraTela ?? 1366) >= 768 : false }) };
   window.top = opts.top === false ? {} : window;
   const intl = { n: 0 };
   const IntlContado = {
@@ -273,7 +279,7 @@ function navegador(opts: {
     return r;
   };
   const disparar = (tipo: string, ev: Record<string, unknown>) => void (escutasDoc[tipo] ?? []).forEach((f) => f(ev));
-  return { get barraNo() { return barraNo; }, trocarBarra: () => { barraNo = new No('aside'); return barraNo; }, tirarBarra: () => { barraNo = null; }, disparar, enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
+  return { vars, get barraNo() { return barraNo; }, trocarBarra: () => { barraNo = new No('aside'); return barraNo; }, tirarBarra: () => { barraNo = null; }, disparar, enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
 }
 function rodar(codigo: string, n: ReturnType<typeof navegador>) {
   vm.runInNewContext(codigo, n.ctx);
@@ -435,27 +441,40 @@ test('«ir para o fim»: um botão no <body>; some perto do fim, aparece longe; 
   assert.equal(n.body.filhos.filter((b) => b.getAttribute('data-dd-wa-fim') === '1').length, 1, 'um só botão, nunca duplica');
 });
 
-test('«⤢ Ampliar»: um botão no <body>; liga data-dd-wa-amplo (vira «✍️ Responder») e desliga; trocar de conversa volta ao normal; celular não tem; nada é gravado', () => {
+test('«⤢ Ampliar»: um ícone redondo no <body>; liga data-dd-wa-amplo (vira «⤡» e aparece a pílula «✍️ Responder») e desliga; trocar de conversa volta ao normal; celular não tem; nada é gravado', () => {
   const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], painel: { scrollHeight: 2000, scrollTop: 1500, clientHeight: 500 } });
   rodar(JS, n);
   const botoes = () => n.body.filhos.filter((b) => b.getAttribute('data-dd-wa-amplo-btn') === '1');
+  const resp = () => n.body.filhos.filter((b) => b.getAttribute('data-dd-wa-resp-btn') === '1');
   const b = botoes()[0]!;
   assert.ok(b, 'o botão nasce com a conversa aberta');
   assert.equal(b.hidden, false);
-  assert.equal(b.textContent, '⤢ Ampliar');
+  assert.equal(b.textContent, '⤢', 'só o ícone (32 px redondo, empilhado com o perfil e o 🕘)');
+  assert.ok(b.getAttribute('aria-label')!.startsWith('Ampliar') && b.getAttribute('title') === b.getAttribute('aria-label'), 'o nome está no rótulo e na dica');
   assert.equal(b.getAttribute('aria-pressed'), 'false');
+  assert.equal(resp().length, 0, 'a pílula Responder só existe ampliado');
   b.click();
   assert.equal(n.attrs.get('data-dd-wa-amplo'), '1');
-  assert.equal(b.textContent, '✍️ Responder');
+  assert.equal(b.textContent, '⤡');
   assert.equal(b.getAttribute('aria-pressed'), 'true');
+  assert.ok(b.getAttribute('aria-label')!.startsWith('Voltar'));
+  assert.equal(resp().length, 1);
+  assert.equal(resp()[0]!.textContent, '✍️ Responder');
+  assert.equal(resp()[0]!.hidden, false);
+  resp()[0]!.click();
+  assert.equal(n.attrs.has('data-dd-wa-amplo'), false, 'a pílula devolve a caixa de resposta');
+  assert.equal(resp()[0]!.hidden, true);
   b.click();
-  assert.equal(n.attrs.has('data-dd-wa-amplo'), false, 'o mesmo botão devolve a caixa de resposta');
+  b.click();
+  assert.equal(n.attrs.has('data-dd-wa-amplo'), false, 'o mesmo ícone também desliga');
   b.click();
   n.chat.id = 99; // a pessoa abriu outra conversa
   passar(n);
   assert.equal(n.attrs.has('data-dd-wa-amplo'), false, 'trocar de conversa sempre volta ao normal');
+  assert.equal(resp()[0]!.hidden, true);
   passar(n);
   assert.equal(botoes().length, 1, 'nunca duplica');
+  assert.equal(resp().length, 1, 'nem a pílula');
   assert.equal(n.despachos.length, 0, 'nada é gravado no Chatwoot');
 
   const cel = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], painel: { scrollHeight: 2000, scrollTop: 1500, clientHeight: 500 }, larguraTela: 360 });
@@ -1389,8 +1408,10 @@ test('CRM enxuto: as abas «Mensagens | Tarefas» viram o botão «Tarefas» (í
   assert.ok(regra(A + '{').some((l) => l.includes('position:absolute!important') && l.includes('top:calc(var(--dd-wa-cab-topo,0px) + 14px)') && l.includes('right:180px')));
   // a faixa roxa do selo entra antes do cabeçalho e o empurra: o botão acompanha o topo REAL do cabeçalho (o JS grava --dd-wa-cab-topo) e o botão do contato é do topo das mensagens
   assert.ok(JS.includes('function marcarTopoCabecalho') && JS.includes("setProperty('--dd-wa-cab-topo', v)") && JS.includes("removeProperty('--dd-wa-cab-topo')"));
-  assert.ok(regra('.conversation-details-wrap>div.h-full.min-h-0>div.absolute:has(.i-ph-user-bold){top:8px!important}').length === 1 && regra('.conversation-details-wrap>div.h-full.min-h-0{position:relative}').length === 1);
-  assert.ok(JS.includes("ub = u && u.closest ? u.closest('div.absolute') : null") && JS.includes('window.innerWidth - ur.left + 8'), '«Ampliar» fica à esquerda do botão do contato, na mesma linha');
+  assert.ok(regra('.conversation-details-wrap>div.h-full.min-h-0>div.absolute:has(.i-ph-user-bold){top:8px!important;right:8px!important;width:32px;height:32px').length === 1 && regra('.conversation-details-wrap>div.h-full.min-h-0{position:relative}').length === 1);
+  // as 3 ferramentas ficam EMPILHADAS (perfil, ⤢, 🕘) no canto de cima da área das mensagens: o JS só mede a área; o CSS põe cada uma no lugar
+  assert.ok(JS.includes("'--dd-wa-ferr-topo'") && JS.includes("'--dd-wa-ferr-dir'") && !JS.includes('btnAmplo.style.top') && !/b\.style\.(top|right) =/.test(JS), 'o JS não escreve top/right nos botões: só as variáveis');
+  assert.ok(regra('[data-dd-wa-amplo-btn]{top:calc(var(--dd-wa-ferr-topo,113px) + 40px)!important}').length === 1 && regra('[data-dd-wa-reg-btn]{top:calc(var(--dd-wa-ferr-topo,113px) + 80px)!important').length === 1, '⤢ 40 px e 🕘 80 px abaixo do perfil');
   assert.ok(regra(A + ' li:first-child{').some((l) => l.includes('display:none!important')), 'o «Mensagens» some');
   assert.ok(regra(A + ' li a{').some((l) => l.includes('border-radius:9999px')), 'o «Tarefas» vira pílula');
   const ic = regra(A + ' li a::before')[0]!;
@@ -1445,4 +1466,122 @@ test('CRM enxuto: na LISTA o número da clínica é texto cinza («Clínica · 5
   // só na lista: as cores por tipo (verde/azul/laranja) seguem existindo para o «Enviar por»
   assert.ok(regra('html[data-dd-wa] [data-dd-via] button[data-dd-via-tipo="clinica"] [data-dd-num-ico]').length >= 1);
   assert.ok(!linhasCss.some((l) => l.startsWith('html[data-dd-wa] [data-dd-num]{') && l.includes('background:none')), 'a regra do cinza não vale fora da lista');
+});
+
+// ── CRM enxuto, 2ª parte: registros automáticos escondidos (🕘) e as 3 ferramentas redondas empilhadas ────────────────────────────────────────
+const AGORA_S = Math.round(Date.now() / 1000);
+const MSGS_REGISTROS: Msg[] = [
+  { id: 1, created_at: AGORA_S - 50, message_type: 2, content: 'Conversa foi reaberta por Sofia' },
+  { id: 2, created_at: AGORA_S - 40, message_type: 0, content: 'Oi, quero marcar' },
+  { id: 3, created_at: AGORA_S - 30, message_type: 1, private: true, content: '📅 Agenda da franquia: consulta marcada para 08/12' },
+  { id: 4, created_at: AGORA_S - 20, message_type: 2, content: 'Atribuído a Cleia por Política Padrão' },
+  { id: 5, created_at: AGORA_S - 10, message_type: 1, private: true, content: '🎙️ Transcrição do áudio: «bom dia»' },
+  { id: 6, created_at: AGORA_S - 5, message_type: 1, private: true, content: '🤖 Sofia respondeu por aqui' },
+];
+const regBtn = (n: ReturnType<typeof navegador>) => n.body.filhos.find((b) => b.getAttribute('data-dd-wa-reg-btn') === '1')!;
+
+test('REGISTROS: o que o sistema escreve (agenda, régua, IA pausada, atividade) ganha data-dd-auto; gente, transcrição de áudio e «Atribuído a…» nunca; só marcação, nada é apagado nem gravado', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: MSGS_REGISTROS, area: true });
+  rodar(JS, n);
+  assert.deepEqual(n.containers.map((c) => c.hasAttribute('data-dd-auto')), [true, false, true, false, false, true]);
+  assert.equal(n.despachos.length, 0);
+  // o CSS esconde só quem tem a marca, e só enquanto o 🕘 não estiver ligado
+  const regra1 = CSS_MODO_WHATSAPP.split('\n').filter((l) => l.startsWith('html[data-dd-wa]:not([data-dd-wa-reg]) [data-dd-auto]{'));
+  assert.equal(regra1.length, 1);
+  assert.ok(regra1[0]!.includes('display:none!important'));
+});
+
+test('REGISTROS: a mensagem que o estado ainda não conhece é lida do balão (atividade e nota do sistema); sem marca indevida', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [{ id: 7, created_at: AGORA_S, message_type: 0 }] });
+  n.chat.messages.length = 0; // o estado não tem a mensagem 7
+  const c = n.containers[0]!;
+  const atividade = new No('div'); atividade.attrs.set('content', 'Robô automático adicionou ia-pausada');
+  c.props['[data-bubble-name="activity"]'] = atividade;
+  rodar(JS, n);
+  assert.equal(c.hasAttribute('data-dd-auto'), true, 'atividade pelo balão');
+  delete c.props['[data-bubble-name="activity"]'];
+  const nota = Object.assign(new No('div'), { textContent: '⏸ IA pausada nesta conversa — respondeu pelo celular.' });
+  c.props['.right-bubble[class~="bg-n-solid-amber"]'] = nota;
+  passar(n);
+  assert.equal(c.hasAttribute('data-dd-auto'), true, 'nota do sistema pelo balão');
+  nota.textContent = 'Paciente pediu para ligar depois das 18h';
+  passar(n);
+  assert.equal(c.hasAttribute('data-dd-auto'), false, 'nota escrita por gente volta a aparecer');
+});
+
+test('🕘: um botão redondo no <body> que liga/desliga os registros (data-dd-wa-reg no <html>), com aria-pressed e rótulo; a escolha fica no navegador e sobrevive ao recarregar', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: MSGS_REGISTROS, area: true });
+  rodar(JS, n);
+  const b = regBtn(n);
+  assert.ok(b, 'o 🕘 nasce com a conversa aberta');
+  assert.equal(b.textContent, '🕘');
+  assert.equal(b.hidden, false);
+  assert.equal(b.getAttribute('aria-pressed'), 'false');
+  assert.ok(b.getAttribute('aria-label')!.startsWith('Mostrar os registros automáticos'));
+  assert.equal(b.getAttribute('title'), b.getAttribute('aria-label'));
+  assert.equal(n.attrs.has('data-dd-wa-reg'), false, 'por padrão escondidos');
+  b.click();
+  assert.equal(n.attrs.get('data-dd-wa-reg'), '1');
+  assert.equal(b.getAttribute('aria-pressed'), 'true');
+  assert.ok(b.getAttribute('aria-label')!.startsWith('Esconder'));
+  assert.equal(n.storage['dd:wa-registros'], '1');
+  b.click();
+  assert.equal(n.attrs.has('data-dd-wa-reg'), false);
+  assert.equal(n.storage['dd:wa-registros'], '0');
+  b.click();
+  passar(n);
+  assert.equal(n.attrs.get('data-dd-wa-reg'), '1', 'a passada de 1 s não desfaz a escolha');
+  // «recarregar a página»: a escolha ligada volta ligada
+  const outra = navegador({ path: '/app/accounts/4/conversations/3', mensagens: MSGS_REGISTROS, area: true, storage: { 'dd:wa-registros': '1' } });
+  rodar(JS, outra);
+  assert.equal(outra.attrs.get('data-dd-wa-reg'), '1');
+  assert.equal(regBtn(outra).getAttribute('aria-pressed'), 'true');
+  // sem conversa aberta (ou fora do modo): o 🕘 não aparece
+  const vazio = navegador({ path: '/app/accounts/4/conversations/3', area: true });
+  rodar(JS, vazio);
+  assert.equal(regBtn(vazio).hidden, true);
+  const fora = navegador({ path: '/app/accounts/77/conversations/3', mensagens: MSGS_REGISTROS, area: true });
+  rodar(JS, fora);
+  assert.equal(fora.body.filhos.filter((x) => x.getAttribute('data-dd-wa-reg-btn') === '1').length, 0, 'conta fora da lista: nada nasce');
+  assert.equal(fora.attrs.size, 0);
+});
+
+test('REGISTROS escondidos: o rótulo do dia vai para a 1ª mensagem que APARECE (não some com o registro); com o 🕘 ligado volta para o 1º registro', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: MSGS_REGISTROS, area: true });
+  rodar(JS, n);
+  const dias = () => n.containers.map((c) => c.getAttribute('data-dd-dia'));
+  assert.deepEqual(dias(), [null, 'Hoje', null, null, null, null], 'a linha de atividade escondida não leva o «Hoje»');
+  regBtn(n).click();
+  passar(n);
+  assert.deepEqual(dias(), ['Hoje', null, null, null, null, null], 'com os registros à mostra o dia volta para a 1ª linha');
+});
+
+test('FERRAMENTAS: o JS só mede a área das mensagens e grava duas variáveis no <html>; sem área (ou conta fora da lista) nada é gravado; sair do modo limpa tudo', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: MSGS_REGISTROS, area: true });
+  rodar(JS, n);
+  assert.equal(n.vars.get('--dd-wa-ferr-topo'), '105px', 'topo da área (97) + 8');
+  assert.equal(n.vars.get('--dd-wa-ferr-dir'), '408px', 'janela 1440 − borda direita da área 1040 + 8');
+  const sem = navegador({ path: '/app/accounts/4/conversations/3', mensagens: MSGS_REGISTROS });
+  rodar(JS, sem);
+  assert.equal(sem.vars.size, 0, 'sem a área medida não inventa posição');
+  // ?modo=padrao sai do modo: variáveis, marcas e botão somem
+  n.location.search = '?modo=padrao';
+  passar(n);
+  assert.equal(n.vars.size, 0);
+  assert.equal(n.attrs.has('data-dd-wa-reg'), false);
+  assert.equal(n.containers.some((c) => c.hasAttribute('data-dd-auto')), false);
+  assert.equal(regBtn(n).hidden, true);
+});
+
+test('FERRAMENTAS (CSS): perfil, ⤢ e 🕘 são três círculos de 32 px empilhados com a mesma coluna (--dd-wa-ferr-dir); no celular o 🕘 sobe para o 2º lugar; ligado fica verde; foco visível', () => {
+  const duas = regra('html[data-dd-wa] [data-dd-wa-amplo-btn],html[data-dd-wa] [data-dd-wa-reg-btn]{');
+  assert.equal(duas.length, 1);
+  for (const x of ['width:32px', 'height:32px', 'border-radius:9999px', 'right:var(--dd-wa-ferr-dir,16px)!important', 'position:fixed']) assert.ok(duas[0]!.includes(x), x);
+  const perfil = regra('html[data-dd-wa] .conversation-details-wrap>div.h-full.min-h-0>div.absolute:has(.i-ph-user-bold){')[0]!;
+  for (const x of ['top:8px!important', 'right:8px!important', 'width:32px', 'height:32px']) assert.ok(perfil.includes(x), x);
+  const celular = CSS_MODO_WHATSAPP.slice(CSS_MODO_WHATSAPP.indexOf('@media (max-width:767px){\nhtml[data-dd-wa] [data-dd-wa-reg-btn]'));
+  assert.ok(celular.startsWith('@media (max-width:767px){\nhtml[data-dd-wa] [data-dd-wa-reg-btn]{top:calc(var(--dd-wa-ferr-topo,113px) + 40px)!important}\n}'));
+  assert.ok(regra('[data-dd-wa-reg-btn][aria-pressed="true"]').some((l) => l.includes('background:var(--dd-wa-verde-claro)') && l.includes('filter:none')));
+  assert.ok(regra('[data-dd-wa-reg-btn]:focus-visible').length >= 1);
+  assert.ok(regra('[data-dd-wa-resp-btn]{').some((l) => l.includes('transform:translateX(-50%)') && l.includes('height:36px')), 'a pílula «Responder» do ampliado');
 });
