@@ -14,9 +14,13 @@ import { ehLeituraDeExame } from '../exame-de-imagem-texto.js';
 import { ehTranscricaoDeComprovante } from '../pagamento-antecipado.js';
 import { describeImage } from '../../services/vision.service.js';
 import { SpineService } from '../../services/spine.service.js';
-import { contextoDoAmbiente, donaDaConta, ehContaDoAmbiente, type ContextoChatwoot } from '../../mcp-remoto/chatwoot.js';
+import { logger } from '../logger.js';
+import { USUARIO_ROBO } from '../chatwoot-pausa.js';
+import { ehMensagemDeEspera } from '../crm-demora/marca.js';
+import { chamar, contextoDaCaixa, contextoDoAmbiente, donaDaConta, ehContaDoAmbiente, type ContextoChatwoot } from '../../mcp-remoto/chatwoot.js';
 import { AUTOMACAO_DO_AVISO, consultaDePeDoAtributo } from './regras.js';
-import { ENV_DO_AVISO, type PortasDoAviso, type UnidadeDoAviso } from './aviso.js';
+import { ENV_DO_AVISO, SUFIXO_FILA, type PortasDoAviso, type UnidadeDoAviso } from './aviso.js';
+import type { PortasDaFila } from './fila.js';
 
 /** A unidade muda raramente: relida a cada 10 min. */
 const unidades = new Map<string, { ate: number; u: UnidadeDoAviso | null }>();
@@ -99,6 +103,70 @@ export function portasReaisDoAviso(ctx: ContextoChatwoot): PortasDoAviso {
     },
     grupo: (slug) => grupoDaDemora(slug),
     link: (conversa) => (ctx.conta ? `${ctx.conta.url}/app/accounts/${ctx.conta.conta}/conversations/${conversa}` : ''),
+    agora: () => new Date(),
+  };
+}
+
+// ── a fila (fila.ts) ──────────────────────────────────────────────────────────────────────────────
+
+/** Quem é o dono do token desta conta (o conector: sua fala é do robô, não da equipe). */
+async function conectorDaConta(ctx: ContextoChatwoot): Promise<number | null> {
+  const conta = ctx.conta;
+  if (!conta) return null;
+  const r = await ctx.fetch(`${conta.url}/api/v1/profile`, { headers: { api_access_token: conta.token, Accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
+  if (!r.ok) return null;
+  const id = Number(((await r.json().catch(() => null)) as { id?: unknown } | null)?.id);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+export function portasReaisDaFila(): PortasDaFila {
+  const base = portasReaisDoAviso({ conta: null } as unknown as ContextoChatwoot); // só estado/unidade/grupo/registrar/desfazer/zap, que não usam o Chatwoot
+  const conectores = new Map<number, number>();
+  const ctxDaCaixa = (caixa: number): ContextoChatwoot | null => {
+    const amb = contextoDoAmbiente();
+    return amb ? contextoDaCaixa(amb, caixa) : null;
+  };
+  return {
+    async pendentes() {
+      const linhas = await prisma.chatwootReguaDisparo.findMany({ where: { modo: 'pendente', regra: { endsWith: SUFIXO_FILA, startsWith: 'aviso-' } }, orderBy: { criadoEm: 'asc' }, take: 200 });
+      return linhas.map((l) => ({ caixa: l.caixa, conversationId: l.conversationId, regra: l.regra, chave: l.chave, texto: l.texto, criadoEm: l.criadoEm }));
+    },
+    async marcar(i, modo, motivo) {
+      await prisma.chatwootReguaDisparo.updateMany({ where: { caixa: i.caixa, conversationId: i.conversationId, regra: i.regra, chave: i.chave }, data: { modo, texto: `[${motivo}] ${i.texto}`.slice(0, 1000) } });
+    },
+    estado: base.estado,
+    unidade: base.unidade,
+    grupo: base.grupo,
+    async situacao(i) {
+      const ctx = ctxDaCaixa(i.caixa);
+      if (!ctx?.conta) return null;
+      try {
+        const conta = ctx.conta.conta;
+        let robo = conectores.get(conta);
+        if (robo === undefined) {
+          const c = await conectorDaConta(ctx);
+          if (c !== null) conectores.set(conta, (robo = c));
+        }
+        const conversa = (await chamar(ctx, 'GET', `conversations/${i.conversationId}`, { baixa: true, origem: 'crm-avisos-fila' })) as { status?: unknown } | null;
+        if (!conversa) return null;
+        const r = (await chamar(ctx, 'GET', `conversations/${i.conversationId}/messages`, { baixa: true, origem: 'crm-avisos-fila' })) as { payload?: unknown[] } | null;
+        const msgs = (Array.isArray(r?.payload) ? r!.payload : []) as any[];
+        const equipeRespondeu = msgs.some((m) => {
+          if (m?.private === true || !(m?.message_type === 1 || m?.message_type === 'outgoing')) return false;
+          if (Number(m?.created_at) * 1000 <= i.criadoEm.getTime()) return false;
+          const id = Number(m?.sender?.id);
+          if (ehMensagemDeEspera(m)) return false;
+          return String(m?.sender?.type ?? 'user') === 'user' && id !== USUARIO_ROBO && id !== robo;
+        });
+        return { resolvida: String(conversa.status) === 'resolved', equipeRespondeu };
+      } catch (err) {
+        logger.warn({ conversa: i.conversationId, err: String(err) }, 'crm-avisos-conteudo (fila): não consegui reler a conversa');
+        return null;
+      }
+    },
+    registrar: base.registrar,
+    desfazer: base.desfazer,
+    zap: base.zap,
     agora: () => new Date(),
   };
 }

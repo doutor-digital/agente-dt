@@ -405,3 +405,28 @@ test('teto de leituras de imagem por conversa por dia; e o valor do recibo só �
   assert.equal(pedidos.length, A.MAX_LEITURAS_POR_CONVERSA_POR_DIA);
   assert.ok(pedidos.every((v) => v === false), 'só exame ligado: não pede a 2ª leitura do recibo');
 });
+
+test('fora do horário (ligado): o WhatsApp fica GUARDADO na fila (linha aviso-x-fila, pendente, com o texto do grupo); no seco não enfileira; sem grupo não enfileira', async () => {
+  estados.desmarcar = 'ligado';
+  agora = T.localParaUtc('2026-11-18T21:00', FUSO)!;
+  const r = await rodar(msg('quero desmarcar'));
+  assert.deepEqual(r.map((d) => (d.tipo === 'so-nota' ? d.motivo : d.tipo)), ['fora do horário: guardado para as 8h']);
+  const fila = linhas.filter((l) => l.regra === 'aviso-desmarcar-fila');
+  assert.equal(fila.length, 1);
+  assert.equal(fila[0]!.modo, 'pendente');
+  assert.match(fila[0]!.texto, /^Doutor Digital · Doutor Hérnia Parauapebas\n📅❌ Ana quer DESMARCAR/);
+  // outra fala da mesma consulta na mesma noite: não enfileira de novo
+  await rodar(msg('desmarca!'));
+  assert.equal(linhas.filter((l) => l.regra === 'aviso-desmarcar-fila').length, 1);
+  assert.equal(zaps.length, 0);
+  // seco e sem grupo
+  linhas = [];
+  estados.desmarcar = 'seco';
+  await rodar(msg('quero desmarcar'));
+  assert.equal(linhas.some((l) => l.regra.endsWith('-fila')), false);
+  estados.desmarcar = 'ligado';
+  grupo = null;
+  consulta = { dia: '2026-11-20', hora: '10:00' };
+  await rodar(msg('quero desmarcar'));
+  assert.equal(linhas.some((l) => l.regra.endsWith('-fila')), false);
+});

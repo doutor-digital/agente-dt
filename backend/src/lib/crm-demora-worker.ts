@@ -20,6 +20,7 @@ import { ID_IA } from './chatwoot-ia.js';
 import { portaDoRobo, tokenDoRobo } from './chatwoot-sofia-bot.js';
 import { ultimoPedidoDeSaidaDoContato } from './disparo/chatwoot/mensagens.js';
 import { grupoDaDemora, modoDaDemora } from './crm-demora/gerente.js';
+import { despacharFilaDosAvisos } from './crm-avisos-conteudo/gancho.js';
 import { ID_CICLO, novaMemoriaDaDemora, rodarCicloDaDemora, type Armazem, type MundoDaDemora, type UnidadeDaDemora } from './crm-demora/ciclo.js';
 
 const CICLO_MS = Number(process.env.CRM_DEMORA_CICLO_MS) || 60_000;
@@ -217,6 +218,12 @@ async function varrer(): Promise<void> {
     await rodarCicloDaDemora({ armazem: armazemDoBanco(), mundo: mundoReal(), memoria });
   } catch (err) {
     logger.warn({ err: String(err) }, `${ID_CICLO}: o ciclo falhou — tento no próximo`);
+  }
+  try {
+    // a fila dos avisos pelo conteúdo que caíram fora do horário (crm-avisos-conteudo/fila.ts): no máximo a cada 5 min
+    await despacharFilaDosAvisos();
+  } catch (err) {
+    logger.warn({ err: String(err) }, 'crm-avisos-conteudo: a fila falhou — tento no próximo');
   } finally {
     rodando = false;
   }

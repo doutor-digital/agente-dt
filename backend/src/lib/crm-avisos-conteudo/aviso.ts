@@ -52,6 +52,8 @@ export const ID_AVISO = 'crm-avisos-conteudo';
 /** A etapa PERDIDO, em papel (a conta pode chamá-la de outro nome; `porta.conversa` já devolve o papel). */
 export const ETAPA_PERDIDO = 'Perdido';
 export const SUFIXO_SECO = '~seco';
+/** A linha da FILA do que caiu fora do horário: `aviso-x-fila`, modo `pendente` → `enviado` | `dispensado` | `incerto` | `falhou` (ver `fila.ts`). */
+export const SUFIXO_FILA = '-fila';
 /** Mensagem mais velha que isto não gera aviso (importação de histórico, reenvio do webhook). */
 export const IDADE_MAXIMA_MS = 15 * 60_000;
 export const TETO_DE_WHATSAPP_POR_HORA = 20;
@@ -222,7 +224,14 @@ async function agir(c: Contexto, aviso: Aviso, chave: string, d: DadosDoTexto): 
   const dentro = dentroDaJanela(c.agora, u.fuso, janelaDeEnvio(env));
   const semZap = !grupo ? 'sem grupo de WhatsApp da unidade (CRM_DEMORA_GRUPOS)' : !dentro ? 'fora do horário (8h-20h da unidade)' : null;
   if (semZap) {
-    if (notaNova) logger.info({ unit: ev.slug, conversa: ev.conversa, aviso, seco }, `${ID_AVISO}: ${seco ? 'SECO — ' : ''}${semZap}: o WhatsApp não sai${seco ? '' : ' (só a nota na conversa)'}`);
+    // fora do horário, com grupo e no ligado: o WhatsApp fica GUARDADO na fila (linha pendente) e sai às 8h, se ainda fizer sentido (fila.ts)
+    let guardado = false;
+    if (grupo && !dentro && !seco) guardado = await p.registrar({ ...base, regra: `${regra}${SUFIXO_FILA}`, modo: 'pendente', texto }).catch(() => false);
+    if (guardado) {
+      logger.info({ unit: ev.slug, conversa: ev.conversa, aviso }, `${ID_AVISO}: fora do horário — o WhatsApp fica guardado para as 8h`);
+      return { aviso, tipo: 'so-nota', motivo: 'fora do horário: guardado para as 8h', texto };
+    }
+    if (notaNova) logger.info({ unit: ev.slug, conversa: ev.conversa, aviso, seco }, `${ID_AVISO}: ${seco ? 'SECO — ' : ''}${semZap}: o WhatsApp não sai agora${seco ? '' : ' (só a nota na conversa)'}`);
     return notaNova ? { aviso, tipo: 'so-nota', motivo: semZap, texto } : { aviso, tipo: 'ja-tinha' };
   }
   // o teto vem ANTES da linha do WhatsApp: acima dele o aviso fica só na nota, e o banco não diz que o WhatsApp saiu

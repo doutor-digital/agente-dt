@@ -23,6 +23,9 @@ import { contaDaUnidade } from './chatwoot-unidades.js';
 
 export type Estado = 'ligado' | 'seco' | 'desligado';
 
+/** Os avisos pelo conteúdo da mensagem: nascem DESLIGADOS em toda unidade (lista explícita de ids, nunca por prefixo). */
+const AVISOS_SEM_SECO_DE_FABRICA: ReadonlySet<string> = new Set(['chatwoot-aviso-desmarcar', 'chatwoot-aviso-comprovante', 'chatwoot-aviso-exame', 'chatwoot-aviso-perdido-voltou']);
+
 const ESTADOS: readonly Estado[] = ['ligado', 'seco', 'desligado'];
 
 export function ehEstado(v: unknown): v is Estado {
@@ -127,7 +130,7 @@ export function estadoDoAmbiente(slug: string, raw: string | undefined, id?: str
   // CLÍNICA NOVA (conta própria no Chatwoot): as automações do CRM que têm modo seco nascem em SECO, sem ninguém ter gravado nada — decidem e
   // anotam, não escrevem em ninguém. Unidade sem conta própria (Parauapebas) segue exatamente como antes: desligado.
   // (os quatro avisos pelo conteúdo — `chatwoot-aviso-*` — são a exceção: nascem DESLIGADOS em toda unidade, de conta própria ou não; quem tem `quandoVazio: 'seco'` já saiu acima)
-  if (id && a?.temSeco && id.startsWith('chatwoot-') && !id.startsWith('chatwoot-aviso-') && typeof contaDaUnidade(slug) === 'number') return 'seco';
+  if (id && a?.temSeco && id.startsWith('chatwoot-') && !AVISOS_SEM_SECO_DE_FABRICA.has(id) && typeof contaDaUnidade(slug) === 'number') return 'seco';
   return 'desligado';
 }
 
