@@ -31,6 +31,7 @@ async function rodar(codigo, { cfg, contexto, entradas, http, env = ENV }) {
 }
 
 const ERRO = { json: { error: { message: '400 - "{\\"error\\":{\\"message\\":\\"Unsupported get request. Object with ID \'1\' does not exist, cannot be loaded due to missing permissions\\"}}"' } } };
+const U = (n) => `https://graph.facebook.com/v23.0/1202562357425301${n}`;
 const ctx = (url, ehAnuncio = true) => ({ json: { urlGraph: url, ehAnuncio, referral: {} } });
 const ANUNCIO = { id: '120256235742530119', name: 'AN 01', campaign: { id: 'c1', name: '🎯 LEADS', objective: 'OUTCOME_LEADS' }, adset: { id: 's1', name: 'CAMPEÕES DA REDE' } };
 
@@ -81,7 +82,7 @@ test('item que já voltou bom passa direto, sem chamar o Graph de novo (ordem pr
   const bom = { json: { id: '9', name: 'AN 9', campaign: { id: 'c', name: 'C9' } } };
   let n = 0;
   const http = async () => { n += 1; return ANUNCIO; };
-  const saida = await rodar(codigoDe(corrigido, NO_RESERVA), { cfg, contexto: [ctx('u1'), ctx('u2'), ctx('u3')], entradas: [bom, ERRO, bom], http });
+  const saida = await rodar(codigoDe(corrigido, NO_RESERVA), { cfg, contexto: [ctx(U(1)), ctx(U(2)), ctx(U(3))], entradas: [bom, ERRO, bom], http });
   assert.equal(n, 1);
   assert.deepEqual(saida.map((s) => s.json.id), ['9', ANUNCIO.id, '9']);
 });
@@ -89,23 +90,23 @@ test('item que já voltou bom passa direto, sem chamar o Graph de novo (ordem pr
 test('nenhum token de reserva serve: devolve o item ORIGINAL com o erro (comportamento de hoje)', async () => {
   const cfg = configDe(corrigido);
   const http = async () => { throw new Error('400'); };
-  const saida = await rodar(codigoDe(corrigido, NO_RESERVA), { cfg, contexto: [ctx('u')], entradas: [ERRO], http });
+  const saida = await rodar(codigoDe(corrigido, NO_RESERVA), { cfg, contexto: [ctx(U(0))], entradas: [ERRO], http });
   assert.equal(saida[0], ERRO);
 });
 
 test('sem reserva configurada não chama nada; mesmo anúncio repetido no lote consulta uma vez só', async () => {
   let n = 0;
   const http = async () => { n += 1; return ANUNCIO; };
-  await rodar(codigoDe(corrigido, NO_RESERVA), { cfg: configDe(corrigido), contexto: [ctx('u')], entradas: [ERRO], http, env: { META_ADS_TOKEN_ARAGUAINA: 'tok-unidade' } });
+  await rodar(codigoDe(corrigido, NO_RESERVA), { cfg: configDe(corrigido), contexto: [ctx(U(0))], entradas: [ERRO], http, env: { META_ADS_TOKEN_ARAGUAINA: 'tok-unidade' } });
   assert.equal(n, 0);
-  await rodar(codigoDe(corrigido, NO_RESERVA), { cfg: configDe(corrigido), contexto: [ctx('u'), ctx('u')], entradas: [ERRO, ERRO], http });
+  await rodar(codigoDe(corrigido, NO_RESERVA), { cfg: configDe(corrigido), contexto: [ctx(U(0)), ctx(U(0))], entradas: [ERRO, ERRO], http });
   assert.equal(n, 1);
 });
 
 test('reserva igual ao token da unidade é ignorada (não repete a mesma consulta que falhou)', async () => {
   let n = 0;
   const http = async () => { n += 1; return ANUNCIO; };
-  await rodar(codigoDe(corrigido, NO_RESERVA), { cfg: configDe(corrigido), contexto: [ctx('u')], entradas: [ERRO], http, env: { META_ADS_TOKEN_ARAGUAINA: 'tok-unidade', META_ADS_TOKEN: 'tok-unidade' } });
+  await rodar(codigoDe(corrigido, NO_RESERVA), { cfg: configDe(corrigido), contexto: [ctx(U(0))], entradas: [ERRO], http, env: { META_ADS_TOKEN_ARAGUAINA: 'tok-unidade', META_ADS_TOKEN: 'tok-unidade' } });
   assert.equal(n, 0);
 });
 
@@ -213,8 +214,9 @@ test('nó de reserva: qualquer exceção inesperada devolve o lote INTACTO (não
   const entradas = [{ json: { id: '9' } }, ERRO, { json: { id: '8' } }];
   const quebrado = async () => rodar(codigoDe(corrigido, NO_RESERVA), { cfg: null, contexto: [], entradas, http: async () => ANUNCIO });
   const saida = await quebrado();
-  assert.deepEqual(saida, entradas);
-  assert.equal(saida[1], ERRO);
+  assert.deepEqual(saida.map((x) => x.json.id ?? 'erro'), ['9', 'erro', '8']);
+  assert.ok(saida.every((x) => /não rodou|Config|null|Cannot/.test(x.json.reservaErro) || x.json.reservaErro));
+  assert.equal(saida[1].json.error, ERRO.json.error); // o erro original continua lá
 });
 
 test('campos do Graph com aspas ou barra no fluxo não quebram o código gerado (literal JSON)', () => {
@@ -230,4 +232,45 @@ test('aplicarNoN8n: GET sem `active` → recusa (não dá para devolver ao estad
   const f = fluxo('a', '2026-12-01', true);
   const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ id: 'a', updatedAt: '2026-12-01' }) });
   await assert.rejects(aplicarNoN8n([par(f)], { ...OPC, fetchImpl }), /não trouxe `active`/);
+});
+
+test('o token da rede só vai a URL de anúncio por id numérico do Graph (source_id estranho não vira consulta autenticada)', async () => {
+  let n = 0;
+  const http = async () => { n += 1; return ANUNCIO; };
+  for (const url of ['https://graph.facebook.com/v23.0/me/adaccounts', 'https://graph.facebook.com/v23.0/123?fields=x', 'https://evil.example/v23.0/123', 'https://graph.facebook.com/v23.0/../me', 'u']) {
+    await rodar(codigoDe(corrigido, NO_RESERVA), { cfg: configDe(corrigido), contexto: [ctx(url)], entradas: [ERRO], http });
+  }
+  assert.equal(n, 0);
+  await rodar(codigoDe(corrigido, NO_RESERVA), { cfg: configDe(corrigido), contexto: [ctx(U(5))], entradas: [ERRO], http });
+  assert.equal(n, 1);
+});
+
+test('sem this.helpers.httpRequest neste n8n: lote intacto e o motivo aparece em cada item (não é no-op invisível)', async () => {
+  const saida = await rodar(codigoDe(corrigido, NO_RESERVA), { cfg: configDe(corrigido), contexto: [ctx(U(1))], entradas: [ERRO], http: undefined });
+  assert.equal(saida.length, 1);
+  assert.match(saida[0].json.reservaErro, /sem this\.helpers\.httpRequest/);
+});
+
+test('fields do Graph como expressão do n8n: recusa em vez de gerar consulta inválida', () => {
+  const expr = JSON.parse(JSON.stringify(fixture));
+  expr.nodes.find((n) => n.name === NO_GRAPH).parameters.queryParameters.parameters.find((x) => x.name === 'fields').value = '={{ $json.campos }}';
+  assert.throws(() => aplicarReservaAds(expr), /expressão do n8n/);
+});
+
+test('aplicarNoN8n: avisa as settings que a API pública descarta; GET de confirmação que falha não esconde o PUT já feito', async () => {
+  const { aplicarNoN8n } = await import('../../lib-n8n-put.mjs');
+  const f = fluxo('canaa', '2026-12-01', true);
+  const avisos = [];
+  const n8n = n8nFalso([f]);
+  await aplicarNoN8n([par(f)], { ...OPC, fetchImpl: n8n.fetchImpl, aviso: (m) => avisos.push(m) });
+  assert.match(avisos[0], /binaryMode/);
+  // PUT 200 sem corpo e GET seguinte quebra: erro lista o fluxo em "já aplicados" e diz que não confirmou
+  let chamadasGet = 0;
+  const fetchImpl = async (url, o = {}) => {
+    if (o.method === 'PUT') return { ok: true, status: 200, json: async () => ({}) };
+    chamadasGet += 1;
+    if (chamadasGet > 1) throw new Error('timeout');
+    return { ok: true, status: 200, json: async () => ({ id: 'canaa', updatedAt: '2026-12-01', active: true }) };
+  };
+  await assert.rejects(aplicarNoN8n([par(f)], { ...OPC, fetchImpl, aviso: () => {} }), /não consegui confirmar o estado.*já aplicados: canaa/);
 });

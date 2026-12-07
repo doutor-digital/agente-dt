@@ -47,19 +47,23 @@ export const CODIGO_RESERVA = `// Segunda chance do Graph: o token da unidade n�
 // Saída: 1 item por entrada, na mesma ordem (o próximo nó casa por índice).
 const entradas = $input.all();
 try {
+  if (!this || !this.helpers || typeof this.helpers.httpRequest !== 'function') throw new Error('sem this.helpers.httpRequest neste n8n');
   const cfg = $('Config').first().json.cfg;
   const contexto = $('Contexto do anuncio').all();
   const reservas = [...new Set([$env.META_ADS_TOKEN_REDE, $env.META_ADS_TOKEN].filter((t) => t && t !== cfg.tokenAds))];
   const campos = __FIELDS__;
   const jaVistos = new Map();
   const saida = [];
+  const URL_DO_GRAPH = /^https:[/][/]graph[.]facebook[.]com[/]v[0-9]+[.][0-9]+[/][0-9]+$/; // só consulta anúncio por id numérico: o token da rede não vai a outro caminho (sem barra invertida: este texto vive dentro de um template literal)
+  const limite = Date.now() + 60000; // prazo total do nó: passou disso, devolve o que falta como veio
+  let ultimoErro = null;
 
   for (let i = 0; i < entradas.length; i++) {
     const g = entradas[i].json || {};
     const ctx = (contexto[i] && contexto[i].json) || {};
     const url = ctx.urlGraph;
     // Post/reel orgânico (sem anúncio) falha no Graph de propósito: não gasta chamada nem arrisca marcar como anúncio.
-    if (!g.error || !reservas.length || !url || !ctx.ehAnuncio) { saida.push(entradas[i]); continue; }
+    if (!g.error || !reservas.length || !url || !ctx.ehAnuncio || !URL_DO_GRAPH.test(url) || Date.now() > limite) { saida.push(entradas[i]); continue; }
 
     let achou = jaVistos.get(url);
     if (achou === undefined) {
@@ -67,21 +71,25 @@ try {
       for (const token of reservas) {
         try {
           const r = await this.helpers.httpRequest({
-            method: 'GET', url, qs: { fields: campos }, headers: { Authorization: 'Bearer ' + token }, json: true, timeout: 15000,
+            method: 'GET', url, qs: { fields: campos }, headers: { Authorization: 'Bearer ' + token }, json: true, timeout: 10000,
           });
           if (r && r.id) { achou = r; break; }
-        } catch (e) { /* esse token também não enxerga: tenta o próximo, sem registrar o erro (pode ter a URL) */ }
+        } catch (e) { ultimoErro = String(e.httpCode || e.statusCode || e.code || e.name || 'erro').slice(0, 40); /* esse token também não enxerga: tenta o próximo; só o TIPO do erro vai ao log (a mensagem pode ter a URL) */ }
       }
       jaVistos.set(url, achou);
     }
     saida.push(achou ? { json: achou } : entradas[i]);
   }
 
+  if (ultimoErro) console.log('reserva-ads: nenhum token de reserva serviu para algum anúncio (último erro: ' + ultimoErro + ')');
   return saida;
 } catch (e) {
-  // qualquer falha inesperada (Config, contexto, env): devolve o lote INTACTO, como se este nó não existisse.
+  // qualquer falha inesperada (Config, contexto, env, helper ausente): devolve o lote INTACTO, como se este nó não existisse.
   // Sem isso o n8n trocaria o lote por um único item de erro e o Normalizar zeraria a campanha de todos.
-  return entradas;
+  // Mas NÃO em silêncio: o motivo vai ao log e a cada item (campo reservaErro, sem URL nem token).
+  const motivo = String((e && e.message) || e).slice(0, 120);
+  console.log('reserva-ads: o nó não rodou (' + motivo + '); lote devolvido intacto');
+  return entradas.map((it) => ({ ...it, json: { ...(it.json || {}), reservaErro: motivo } }));
 }
 `;
 
@@ -103,6 +111,7 @@ export function aplicarReservaAds(wf) {
   const graph = no(novo, NO_GRAPH);
   const campos = (graph.parameters.queryParameters.parameters.find((p) => p.name === 'fields') || {}).value;
   if (!campos) throw new Error('nó do Graph sem o parâmetro fields');
+  if (String(campos).startsWith('=') || String(campos).includes('{{')) throw new Error('o parâmetro fields do nó do Graph é uma expressão do n8n; este patch só aceita texto fixo');
   const codigo = CODIGO_RESERVA.replace('__FIELDS__', () => JSON.stringify(campos));
 
   let reserva = novo.nodes.find((n) => n.name === NO_RESERVA);
@@ -147,6 +156,10 @@ async function principal(argv) {
     vistos.add(original.id);
     fluxos.push({ arquivo: f, original, novo: aplicarReservaAds(original) });
   }
+  if (argv.includes('--incluir-parados') && !argv.includes('--put')) throw new Error('--incluir-parados só faz sentido com --put');
+  if (argv.includes('--put') && !fluxos.length) throw new Error('--put com a pasta de entrada vazia: exporte os fluxos antes. Nada foi aplicado.');
+  const faltam = Object.entries(FLUXOS_PERMITIDOS).filter(([id]) => !vistos.has(id)).map(([, n]) => n);
+  if (faltam.length) console.log(`aviso: ${faltam.length} dos 17 não estão na entrada (${faltam.join(', ')})`);
   mkdirSync(saida, { recursive: true });
   for (const { arquivo, original, novo } of fluxos) {
     writeFileSync(resolve(saida, arquivo), `${JSON.stringify(novo, null, 2)}\n`);

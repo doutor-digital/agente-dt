@@ -16,7 +16,7 @@
  */
 const SETTINGS_ACEITAS = ['saveExecutionProgress', 'saveManualExecutions', 'saveDataErrorExecution', 'saveDataSuccessExecution', 'executionTimeout', 'errorWorkflow', 'timezone', 'executionOrder'];
 
-export async function aplicarNoN8n(fluxos, { fetchImpl = fetch, base = process.env.N8N_API_URL, chave = process.env.N8N_API_KEY, incluirParados = false } = {}) {
+export async function aplicarNoN8n(fluxos, { fetchImpl = fetch, base = process.env.N8N_API_URL, chave = process.env.N8N_API_KEY, incluirParados = false, aviso = console.warn } = {}) {
   if (!base || !chave) throw new Error('--put exige N8N_API_URL e N8N_API_KEY');
   const cab = { 'X-N8N-API-KEY': chave, 'Content-Type': 'application/json' };
   const rotulo = (w) => `${w.name || w.id} (${w.id})`;
@@ -50,6 +50,8 @@ export async function aplicarNoN8n(fluxos, { fetchImpl = fetch, base = process.e
   const ja = () => `já aplicados: ${feitos.join(', ') || 'nenhum'}`;
   for (const { novo } of fluxos) {
     const settings = Object.fromEntries(Object.entries(novo.settings || {}).filter(([k]) => SETTINGS_ACEITAS.includes(k)));
+    const perdidas = Object.keys(novo.settings || {}).filter((k) => !SETTINGS_ACEITAS.includes(k));
+    if (perdidas.length) aviso(`${rotulo(novo)}: a API pública não aceita estas settings e elas voltam ao padrão: ${perdidas.join(', ')}. Confira no n8n depois.`);
     const r = await fetchImpl(`${base}/workflows/${novo.id}`, {
       method: 'PUT', headers: cab,
       body: JSON.stringify({ name: novo.name, nodes: novo.nodes, connections: novo.connections, settings }),
@@ -60,20 +62,22 @@ export async function aplicarNoN8n(fluxos, { fetchImpl = fetch, base = process.e
       const agora = g && g.ok ? await g.json().catch(() => ({})) : {};
       throw new Error(`PUT ${novo.id}: HTTP ${r.status}. O fluxo PODE ter sido salvo e estar parado (antes: active=${antes.get(novo.id)}; agora: active=${agora.active}, updatedAt=${agora.updatedAt}). Confira no n8n. ${ja()}`);
     }
+    feitos.push(novo.id); // o PUT já gravou: daqui em diante qualquer erro precisa listar este fluxo em "já aplicados"
     const resposta = await r.json().catch(() => ({}));
     let ativoAgora = resposta.active;
     if (typeof ativoAgora !== 'boolean') {
-      const g = await fetchImpl(`${base}/workflows/${novo.id}`, { headers: cab });
-      ativoAgora = g.ok ? (await g.json()).active : undefined;
+      try {
+        const g = await fetchImpl(`${base}/workflows/${novo.id}`, { headers: cab });
+        ativoAgora = g.ok ? (await g.json()).active : undefined;
+      } catch { ativoAgora = undefined; }
     }
-    feitos.push(novo.id);
     const estavaAtivo = antes.get(novo.id);
     if (!estavaAtivo && ativoAgora !== false) {
       const d = await fetchImpl(`${base}/workflows/${novo.id}/deactivate`, { method: 'POST', headers: cab });
       const resp = d.ok ? await d.json().catch(() => ({})) : {};
       if (!d.ok || resp.active !== false) throw new Error(`${rotulo(novo)}: estava PARADO, o PUT o reativou e não consegui parar de novo (HTTP ${d.status}). Pare à mão no n8n agora. ${ja()}`);
     } else if (estavaAtivo && ativoAgora !== true) {
-      throw new Error(`${rotulo(novo)}: estava ATIVO e ficou parado depois do PUT. Ative à mão no n8n agora. ${ja()}`);
+      throw new Error(`${rotulo(novo)}: estava ATIVO e ${ativoAgora === false ? 'ficou parado' : 'não consegui confirmar o estado'} depois do PUT. Confira e ative à mão no n8n agora. ${ja()}`);
     }
   }
   return feitos;

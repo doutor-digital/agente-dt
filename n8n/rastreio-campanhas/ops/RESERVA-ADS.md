@@ -34,11 +34,16 @@ PATH=~/.nvm/versions/node/v22.23.5/bin:$PATH node --test n8n/rastreio-campanhas/
    então o fluxo é parado de novo (`/deactivate`, conferido). O que estava ativo e ficou parado, e PUT com erro HTTP, viram erro com o estado do fluxo, nunca silêncio.
    Hoje (07/12) os 21 fluxos estão ativos, então o caminho normal não envolve parados.
 
+**Um fluxo primeiro.** Os 17 usam o nó nativo `WhatsApp Trigger` (um `webhookId` por unidade). O PUT mantém o `webhookId`, então a URL de callback não muda, mas aplicar o
+patch tem de ser em dois tempos: primeiro **uma** unidade (exporte só ela para uma pasta à parte), conferir `GET /<app>/subscriptions` antes e depois e um clique real
+chegando em `ctwa_logs`; só então o resto. O watchdog (`ops/ctwa-webhook-watchdog.sh`) repõe a inscrição em até 2 min se ela sumir. O `--put` avisa as `settings` que a API pública
+não aceita (`binaryMode`, `callerPolicy`...): elas voltam ao padrão, confira depois.
+
 ## Provar depois (código mesclado não é código provado)
 
 No próximo clique de anúncio da rede: `select payload->>'campanhaNome', left(payload->>'erroGraph',80) from ctwa_logs where kommo_lead_id = <lead> order by criado_em desc limit 1`
 deve trazer o nome da campanha. `erroGraph` ainda preenchido = nenhum token de reserva enxerga o anúncio, ou `this.helpers.httpRequest` não
-existe no Code node desta versão do n8n (nesse caso o nó passa o item adiante sem mudar nada).
+existe no Code node desta versão do n8n. Os dois casos aparecem no log do worker (`reserva-ads: ...`); o segundo ainda marca o item com `reservaErro` e passa o lote adiante sem mudar o resto.
 
 ## Fluxos permitidos (lista fechada em `FLUXOS_PERMITIDOS`)
 
