@@ -151,7 +151,7 @@ class No {
 }
 function navegador(opts: {
   path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
-  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown;
+  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string;
 }) {
   const attrs = new Map<string, string>();
   const estilos: Array<{ textContent: string; attrs: Map<string, string> }> = [];
@@ -167,6 +167,7 @@ function navegador(opts: {
     getters: {
       get getUISettings() { return estado.ui; },
       get getCurrentUser() { return usuario; },
+      get getCurrentRole() { return opts.papel ?? 'administrator'; },
       getSelectedChat: opts.mensagens ? chat : null,
     },
     dispatch: (acao: string, dados: { uiSettings: Record<string, unknown> }) => {
@@ -442,11 +443,32 @@ test('«⤢ Ampliar»: um botão no <body>; liga data-dd-wa-amplo (vira «✍️
   assert.equal(cel.body.filhos.filter((x) => x.getAttribute('data-dd-wa-amplo-btn') === '1' && !x.hidden).length, 0, 'celular: sem o botão');
 });
 
+test('SIMPLES: atendente (papel agent) ganha data-dd-wa-simples (menu só «Conversas»); administradora não; trocar o papel tira a marca; nada é gravado', () => {
+  const ag = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], papel: 'agent' });
+  rodar(JS, ag);
+  assert.equal(ag.attrs.get('data-dd-wa-simples'), '1');
+  assert.equal(ag.despachos.length, 0);
+  const adm = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [] });
+  rodar(JS, adm);
+  assert.equal(adm.attrs.has('data-dd-wa-simples'), false, 'administradora vê o menu inteiro');
+  const fora = navegador({ path: '/app/accounts/7/conversations/3', mensagens: [], papel: 'agent' });
+  rodar(JS, fora);
+  assert.equal(fora.attrs.has('data-dd-wa-simples'), false, 'conta fora da lista: nada');
+});
+
+test('CSS SIMPLES: menu do atendente só com «Conversas»; gaveta esconde o marcado (salvo «Mostrar tudo»), apagar e mesclar contato; textos do Chatwoot em português', () => {
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa][data-dd-wa-simples] aside:has(~main) nav>ul>li:not(:has(>a[data-dd-wa-nome="Conversas"])){display:none!important}'));
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa]:not([data-dd-wa-tudo]) [data-dd-wa-extra]{display:none!important}'));
+  assert.ok(CSS_MODO_WHATSAPP.includes('button:has(.i-ph-trash)') && CSS_MODO_WHATSAPP.includes('button:has(.i-ph-arrows-merge)'), 'apagar e mesclar contato saem da gaveta');
+  for (const t of ['Macros', 'Atributos do contato', 'Anexos', 'Participantes da conversa', 'Time atribuído', 'Prioridade', 'Funil', 'Etapa do tratamento']) assert.ok(JS.includes("'" + t + "'"), t);
+  for (const fica of ['Notas do contato', 'Conversas anteriores', 'Etiquetas']) assert.ok(!JS.includes("'" + fica + "'"), 'fica na gaveta: ' + fica);
+});
+
 test('CSS da conversa ampla: «Caixa de Entrada» sai do menu (só o item), faixa da pausa fina, aviso de 24 h só some com a caixa de resposta na tela, modo amplo esconde faixas e caixa', () => {
   assert.ok(CSS_MODO_WHATSAPP.includes('aside:has(~main) nav li:has(>a[href$="/inbox-view"]){display:none!important}'));
   assert.ok(CSS_MODO_WHATSAPP.includes('[data-dd-pausar="ativa"] .dd-sub:not(.dd-ok):not(.dd-erro){display:none}'), 'só a frase de ajuda da faixa verde some; resultado e erro ficam');
   assert.ok(CSS_MODO_WHATSAPP.includes('.conversation-details-wrap:has(.reply-box) .woot-banner.alert{display:none}'));
-  assert.ok(CSS_MODO_WHATSAPP.includes(".reply-box:has([data-dd-atalhos]:not([hidden]) [data-dd-modelos]:not([hidden])) button:not([data-dd-modelos]):has(.i-ph-whatsapp-logo){display:none}"), "ícone nativo de modelos só some com o nosso «📋» visível");
+  assert.ok(CSS_MODO_WHATSAPP.includes(".reply-box:has([data-dd-atalhos]:not([hidden]) [data-dd-modelos]:not([hidden])) [data-dd-wa-modelo-nativo]{display:none}"), "ícone nativo de modelos só some com o nosso «📋» visível");
   const regraAmplo = CSS_MODO_WHATSAPP.split('\n').find((l) => l.includes('[data-dd-wa-amplo] .resizable-editor-wrapper'))!;
   for (const alvo of ['[data-dd-pausar]', '[data-dd-sofia-barra]', '.woot-banner', '.resizable-editor-wrapper']) assert.ok(regraAmplo.includes(alvo), alvo);
 });

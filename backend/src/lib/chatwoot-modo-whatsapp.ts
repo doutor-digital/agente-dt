@@ -242,7 +242,20 @@ const REGRAS: string[] = [
   `${R} .resizable-editor-wrapper:not(:focus-within):has(.ProseMirror>p.empty-node:only-child) .resizable-editor-body,${R} .resizable-editor-wrapper:not(:focus-within):has(.ProseMirror>p.empty-node:only-child) .resizable-editor-split{height:48px!important}`,
   // o ícone nativo de modelos (WhatsApp) e o nosso «📋 Modelos do WhatsApp» (chatwoot-assistente-ui, que só CLICA nele) faziam a mesma coisa lado a lado: o ícone some
   // SÓ enquanto o nosso está visível (se o nosso não couber na linha ou estiver desligado, o ícone volta e o acesso aos modelos nunca some). Escondido ele continua clicável pelo nosso.
-  `${R} .reply-box:has([data-dd-atalhos]:not([hidden]) [data-dd-modelos]:not([hidden])) button:not([data-dd-modelos]):has(.i-ph-whatsapp-logo){display:none}`,
+  `${R} .reply-box:has([data-dd-atalhos]:not([hidden]) [data-dd-modelos]:not([hidden])) [data-dd-wa-modelo-nativo]{display:none}`,
+  // ── SIMPLES para a secretária (pedido da Suzanne, 07/12: «informação demais pra secretária»; queixas C4 campo demais e C5 não sabem usar) ──────
+  // menu: quem é ATENDENTE (papel `agent` do Chatwoot; o JS marca `data-dd-wa-simples`) vê só «Conversas»; administradora vê tudo como antes
+  `${R}[data-dd-wa-simples] ${BARRA} nav>ul>li:not(:has(>a[data-dd-wa-nome="Conversas"])){display:none!important}`,
+  // gaveta do contato ENXUTA para todo mundo: o JS marca `data-dd-wa-extra` em Macros, Atributos do contato, Anexos, Participantes, Time, Prioridade, Funil,
+  // Etapa do tratamento, «Mostrar todos os campos» e nos «Indisponível»; apagar e mesclar contato também saem. Nada é apagado: só sai da tela.
+  // A administradora tem «Mostrar tudo» no fim da gaveta (marca `data-dd-wa-tudo` no <html>, só neste carregamento da página)
+  `${R}:not([data-dd-wa-tudo]) [data-dd-wa-extra]{display:none!important}`,
+  `${R}:not([data-dd-wa-tudo]) .conversation-details-wrap~div button:has(.i-ph-trash),${R}:not([data-dd-wa-tudo]) .conversation-details-wrap~div button:has(.i-ph-arrows-merge){display:none!important}`,
+  `${R} [data-dd-wa-tudo-btn]{display:block;width:100%;margin:8px 0 0;padding:8px;border:0;background:none;color:var(--dd-wa-texto2);font:500 13px/18px var(--dd-wa-fonte);text-decoration:underline;cursor:pointer}`,
+  `${R} [data-dd-wa-tudo-btn][hidden]{display:none}`,
+  // «📞 Ligar» ao lado do telefone: leva à aba «Tarefas» da conversa, onde já está o bloco de ligar (copiar número, ligar pelo computador, QR, atendeu/não atendeu)
+  `${R} [data-dd-wa-ligar]{margin-left:8px;height:26px;padding:0 10px;border:1px solid var(--dd-wa-verde-texto);border-radius:9999px;background:var(--dd-wa-verde-claro);color:var(--dd-wa-verde-texto);font:600 12px/24px var(--dd-wa-fonte);cursor:pointer;white-space:nowrap}`,
+  `${R} [data-dd-wa-ligar]:focus-visible,${R} [data-dd-wa-tudo-btn]:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
   // «⤢ Ampliar»: o JS liga `data-dd-wa-amplo` no <html> e a conversa fica só com as mensagens (sem faixas e sem caixa de resposta) até clicar em «✍️ Responder»;
   // trocar de conversa sempre volta ao normal (ninguém cai numa conversa sem a caixa de resposta)
   `${R}[data-dd-wa-amplo] [data-dd-pausar],${R}[data-dd-wa-amplo] [data-dd-sofia-barra],${R}[data-dd-wa-amplo] .conversation-details-wrap .woot-banner,${R}[data-dd-wa-amplo] .resizable-editor-wrapper{display:none!important}`,
@@ -384,6 +397,8 @@ const MODO_JS = String.raw`(function(){
     if (botao) botao.hidden = true;
     if (btnAmplo) btnAmplo.hidden = true;
     document.documentElement.removeAttribute(AMPLO);
+    document.documentElement.removeAttribute(SIMPLES); document.documentElement.removeAttribute(TUDO);
+    var ex = document.querySelectorAll('[data-dd-wa-extra]'); for (var k = 0; k < ex.length; k++) ex[k].removeAttribute('data-dd-wa-extra');
     try { limparBarra(); } catch (e) {}
   }
 
@@ -532,6 +547,64 @@ const MODO_JS = String.raw`(function(){
     b.hidden = false;
   }
 
+  // ── SIMPLES para a secretária: menu só «Conversas» (papel agent), gaveta enxuta (marca data-dd-wa-extra), «Mostrar tudo» da administradora e «📞 Ligar» ──
+  // só marca atributos e põe 2 botões nossos na gaveta (recriados se o Vue os tirar). Os textos são os do Chatwoot 4.19.1 em português: texto diferente = nada some (falha aberto).
+  var SIMPLES = 'data-dd-wa-simples', EXTRA = 'data-dd-wa-extra', TUDO = 'data-dd-wa-tudo';
+  var SECOES_EXTRA = ['Macros', 'Atributos do contato', 'Anexos', 'Participantes da conversa'];
+  var LINHAS_EXTRA = ['Time atribuído', 'Prioridade'];
+  var CAMPOS_EXTRA = ['Funil', 'Etapa do tratamento'];
+  function papel(){ var s = loja(), g = s && s.getters; return (g && g.getCurrentRole) || null; }
+  function marcarSimples(){
+    var html = document.documentElement, sim = papel() === 'agent';
+    if (sim) { if (html.getAttribute(SIMPLES) !== '1') html.setAttribute(SIMPLES, '1'); }
+    else if (html.hasAttribute(SIMPLES)) html.removeAttribute(SIMPLES);
+  }
+  function txt(e){ return String((e && e.textContent) || '').trim(); }
+  function marcarExtra(el){ if (el && el.getAttribute(EXTRA) !== '1') el.setAttribute(EXTRA, '1'); }
+  function cadaUm(raiz, sel, fn){ var l = raiz.querySelectorAll(sel); for (var i = 0; i < l.length; i++) fn(l[i], txt(l[i])); }
+  // o botão nativo de modelos (ícone na caixa de resposta) ganha uma marca; o CSS só o esconde com o nosso «📋» visível
+  function marcarModeloNativo(){ cadaUm(document, '.reply-box button', function(b){ if (!b.hasAttribute('data-dd-modelos') && b.querySelector('.i-ph-whatsapp-logo') && !b.hasAttribute('data-dd-wa-modelo-nativo')) b.setAttribute('data-dd-wa-modelo-nativo', '1'); }); }
+  function marcarGaveta(){
+    var g = document.querySelector('.conversation-details-wrap~div.fixed,.conversation-details-wrap~div[class*="transition-transform"]');
+    if (!g || !g.closest) return;
+    cadaUm(g, 'h5', function(e, t){ if (SECOES_EXTRA.indexOf(t) >= 0) marcarExtra(e.closest('.px-2.pb-8>.flex.flex-col>div')); });
+    cadaUm(g, '.conversation--actions span', function(e, t){ if (LINHAS_EXTRA.indexOf(t) >= 0) marcarExtra(e.closest('.outline>div')); });
+    cadaUm(g, '.conversation--details h4 span', function(e, t){ if (CAMPOS_EXTRA.indexOf(t) >= 0) marcarExtra(e.closest('.drag-handle')); });
+    cadaUm(g, '.conversation--details button', function(e, t){ if (/^Mostrar todos os campos/.test(t)) marcarExtra(e); });
+    var telefone = null;
+    cadaUm(g, '[class*="group/row"] span', function(e, t){
+      var linha = e.closest('[class*="group/row"]');
+      if (t === 'Indisponível') marcarExtra(linha);
+      else if (!telefone && /^\+\d[\d\s()-]{7,}$/.test(t)) telefone = linha;
+    });
+    botaoTudo(g); botaoLigar(telefone);
+  }
+  function botaoTudo(g){
+    var lista = g.querySelector('.px-2.pb-8>.flex.flex-col'); if (!lista) return;
+    var b = lista.querySelector('[data-dd-wa-tudo-btn]'), admin = papel() === 'administrator';
+    if (!b) {
+      if (!admin) return;
+      b = document.createElement('button'); b.type = 'button'; b.setAttribute('data-dd-wa-tudo-btn', '1');
+      b.addEventListener('click', function(){ var h = document.documentElement; if (h.hasAttribute(TUDO)) h.removeAttribute(TUDO); else h.setAttribute(TUDO, '1'); rotuloTudo(b); });
+      lista.appendChild(b);
+    }
+    b.hidden = !admin; rotuloTudo(b);
+  }
+  function rotuloTudo(b){ var t = document.documentElement.hasAttribute(TUDO) ? 'Mostrar menos' : 'Mostrar tudo (gestão)'; if (b.textContent !== t) b.textContent = t; }
+  // a aba «Tarefas» da conversa (Dashboard App) já tem o bloco de ligar: o botão só a abre e fecha a gaveta
+  function abaTarefas(){
+    var l = document.querySelectorAll('.conversation-details-wrap button,.conversation-details-wrap a,.conversation-details-wrap [role="tab"]');
+    for (var i = 0; i < l.length; i++) if (txt(l[i]) === 'Tarefas') return l[i];
+    return null;
+  }
+  function botaoLigar(linha){
+    if (!linha || !abaTarefas() || linha.querySelector('[data-dd-wa-ligar]')) return;
+    var b = document.createElement('button'); b.type = 'button'; b.setAttribute('data-dd-wa-ligar', '1');
+    b.textContent = '📞 Ligar'; b.setAttribute('aria-label', 'Ligar para o paciente (abre a aba Tarefas com o número e o QR)');
+    b.addEventListener('click', function(){ try { var t = abaTarefas(); if (t) t.click(); gaveta(false); } catch (e) {} });
+    linha.appendChild(b);
+  }
+
   // ── atalhos (só computador): Esc fecha a gaveta; Ctrl+Alt+P alterna a gaveta; Enter envia pelo botão «Enviar» do Chatwoot (com o modo ligado, ≥ 768 px) ──
   function enviarComEnter(e){
     var t = e.target, ed = t && t.closest && t.closest('.ProseMirror'), caixa = ed && ed.closest('.reply-box');
@@ -584,6 +657,9 @@ const MODO_JS = String.raw`(function(){
       try { marcarEnviar(); } catch (e) {}
       try { atualizarFim(); } catch (e) {}
       try { atualizarAmplo(); } catch (e) {}
+      try { marcarSimples(); } catch (e) {}
+      try { marcarGaveta(); } catch (e) {}
+      try { marcarModeloNativo(); } catch (e) {}
       try { marcarNomes(); } catch (e) {}
       try { atualizarMenu(); } catch (e) {}
     } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} }
