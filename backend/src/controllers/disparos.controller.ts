@@ -121,6 +121,7 @@ function resumoDosFreios(unit: Unit, tier: string | null) {
     comAgenda: !!unit.spineToken,
     tetoReaisDia: tetoReaisPorDia(),
     diasUteis: f.soDiasUteis,
+    diasDaSemana: f.diasDaSemana,
   };
 }
 

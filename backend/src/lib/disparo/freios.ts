@@ -89,7 +89,7 @@ export function freiosDoAmbiente(env: NodeJS.ProcessEnv = process.env): Freios {
  *  - `DISPARO_JANELA_POR_UNIDADE`     `slug=I-F` janela de envio no horário LOCAL da unidade (I inclusive, F exclusive), horas de 0 a 24 e F maior que I.
  *    Ex.: `doutor-hernia-rioverde=8-9` manda só entre 8h00 e 8h59. Dias úteis (`DISPARO_SO_DIAS_UTEIS`) continua global.
  *  - `DISPARO_DIAS_POR_UNIDADE`       `slug=dia-dia` dias da semana de envio, de `dom` a `sáb` (`sab` vale), sem virar a semana. Ex.: `magalhaes-advocacia=seg-qui` não manda
- *    na sexta, no sábado nem no domingo. Feriado nacional segue de fora. Sem entrada, vale `DISPARO_SO_DIAS_UTEIS` (global).
+ *    na sexta, no sábado nem no domingo. Feriado nacional fica de fora SEMPRE (mesmo com `DISPARO_SO_DIAS_UTEIS=0`). Sem entrada, vale `DISPARO_SO_DIAS_UTEIS` (global).
  *  Atenção: o teto de 24 h é MÓVEL (as últimas 24 h, não o dia civil). Com janela de 1 h e teto de 24 h igual ao da hora, o que saiu ontem às 8h50
  *  ainda conta às 8h00 de hoje e só libera aos poucos: um dia atrasado encolhe o seguinte. O teto por hora sozinho já garante no máximo N por dia numa janela de 1 h.
  */
@@ -195,7 +195,7 @@ export function dentroDaJanela(agora: Date, tz: string, f: Freios): { ok: true }
   // os dias PRÓPRIOS da unidade (ex.: seg-qui) valem no lugar de «segunda a sexta»; o feriado nacional fica de fora nos dois casos
   if (f.diasDaSemana) {
     if (!f.diasDaSemana.includes(semana)) return { ok: false, motivo: semana === 'sáb' ? 'sábado' : semana === 'dom' ? 'domingo' : `${semana} não é dia de envio desta unidade` };
-    if (f.soDiasUteis && ehFeriadoNacional(dia)) return { ok: false, motivo: 'feriado' };
+    if (ehFeriadoNacional(dia)) return { ok: false, motivo: 'feriado' };
   } else if (f.soDiasUteis) {
     if (semana === 'sáb') return { ok: false, motivo: 'sábado' };
     if (semana === 'dom') return { ok: false, motivo: 'domingo' };
@@ -232,8 +232,16 @@ export function avisosDoAmbiente(env: NodeJS.ProcessEnv = process.env): string[]
     const bruto = env[chave];
     if (bruto !== undefined && bruto.trim() !== '' && Number(bruto) !== valor) avisos.push(`${chave}="${bruto}" não vale: ficou ${valor}`);
   }
-  avisos.push(...lerTetosPorUnidade(env).avisos, ...lerTetosPorHoraPorUnidade(env).avisos, ...lerJanelasPorUnidade(env).avisos, ...lerDiasPorUnidade(env).avisos);
+  avisos.push(...avisosPorUnidade(env));
   return avisos;
+}
+
+/**
+ * As entradas POR UNIDADE (teto, janela, dias) que o ambiente trouxe e NÃO valeram. Cada uma volta ao valor da rede em silêncio
+ * (ex.: `magalhaes-advocacia=seg a qui` manda de segunda a sexta), por isso o worker NÃO deixa só no log: avisa o João no Telegram.
+ */
+export function avisosPorUnidade(env: NodeJS.ProcessEnv = process.env): string[] {
+  return [...lerTetosPorUnidade(env).avisos, ...lerTetosPorHoraPorUnidade(env).avisos, ...lerJanelasPorUnidade(env).avisos, ...lerDiasPorUnidade(env).avisos];
 }
 
 /** «segunda a sexta, sem feriado nacional» (o padrão) ou os dias próprios da unidade: o texto que as telas mostram ao lado da janela. */
@@ -242,7 +250,7 @@ export function textoDosDias(f: Pick<Freios, 'soDiasUteis' | 'diasDaSemana'>): s
     const nomes: Record<string, string> = { dom: 'domingo', seg: 'segunda', ter: 'terça', qua: 'quarta', qui: 'quinta', sex: 'sexta', 'sáb': 'sábado' };
     const d = f.diasDaSemana;
     const lista = d.length === 1 ? nomes[d[0]!]! : `${nomes[d[0]!]} a ${nomes[d[d.length - 1]!]}`;
-    return `, ${lista}${f.soDiasUteis ? ', sem feriado nacional' : ''}`;
+    return `, ${lista}, sem feriado nacional`;
   }
   return f.soDiasUteis ? ', segunda a sexta, sem feriado nacional' : '';
 }

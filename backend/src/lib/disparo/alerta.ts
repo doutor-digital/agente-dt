@@ -23,6 +23,16 @@ export function alertaNumeroRestrito(d: DadosDoAlerta): string {
   ].join('\n');
 }
 
+/** O valor por unidade (teto, janela ou dias) que o servidor não entendeu: a unidade está mandando com o valor da REDE, que pode ser mais largo que o pedido. */
+export function alertaConfigIlegivel(avisos: readonly string[]): string {
+  return [
+    '⚠️ Disparo: configuração por unidade ILEGÍVEL',
+    ...avisos.slice(0, 6).map((a) => `• ${a}`),
+    ...(avisos.length > 6 ? [`• (mais ${avisos.length - 6})`] : []),
+    'Efeito: a unidade manda com o valor da REDE (por exemplo, segunda a sexta em vez de segunda a quinta; 9h–18h; teto global). Corrigir o .env e refazer o deploy; até lá, não aprovar onda dessa unidade.',
+  ].join('\n');
+}
+
 export function alertaLimiteDeTaxa(d: DadosDoAlerta & { rodadas: number }): string {
   return [
     `⚠️ Disparo PAUSADO — ${nomes(d)}`,

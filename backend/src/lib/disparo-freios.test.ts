@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FREIOS_PADRAO, avisosDoAmbiente, dentroDaJanela, falhasSeguidasDemais, freiosDaUnidade, freiosDoAmbiente, passouDoLimiteDeSair, slugsComFreioProprio, tetoPorDiaDaUnidade, textoDosDias, vagas } from './disparo/freios.js';
+import { FREIOS_PADRAO, avisosDoAmbiente, dentroDaJanela, falhasSeguidasDemais, freiosDaUnidade, freiosDoAmbiente, avisosPorUnidade, passouDoLimiteDeSair, slugsComFreioProprio, tetoPorDiaDaUnidade, textoDosDias, vagas } from './disparo/freios.js';
 
 const SP = 'America/Sao_Paulo';
 // 2026-10-21 é uma quarta-feira; 12:00Z = 09:00 em São Paulo.
@@ -280,6 +280,9 @@ test('dias por unidade: feriado nacional continua de fora mesmo num dia permitid
   const mag = freiosDaUnidade(MAG, amb({ DISPARO_DIAS_POR_UNIDADE: `${MAG}=seg-qui` }));
   const feriado = new Date(Date.UTC(2026, 9, 12, 15)); // seg 12/10 — Nossa Senhora Aparecida
   assert.deepEqual(dentroDaJanela(feriado, SP, mag), { ok: false, motivo: 'feriado' });
+  // mesmo com «dias úteis» desligado no global, quem tem dias próprios não manda em feriado
+  const semGlobal = freiosDaUnidade(MAG, amb({ DISPARO_DIAS_POR_UNIDADE: `${MAG}=seg-qui`, DISPARO_SO_DIAS_UTEIS: '0' }));
+  assert.deepEqual(dentroDaJanela(feriado, SP, semGlobal), { ok: false, motivo: 'feriado' });
 });
 
 test('dias por unidade: um dia só, sábado sem acento e lixo (que volta ao padrão, com aviso)', () => {
@@ -297,4 +300,14 @@ test('textoDosDias: o padrão não muda e os dias da unidade aparecem escritos',
   assert.equal(textoDosDias({ soDiasUteis: false, diasDaSemana: null }), '');
   assert.equal(textoDosDias(freiosDaUnidade(MAG, amb({ DISPARO_DIAS_POR_UNIDADE: `${MAG}=seg-qui` }))), ', segunda a quinta, sem feriado nacional');
   assert.equal(textoDosDias({ soDiasUteis: true, diasDaSemana: ['qua'] }), ', quarta, sem feriado nacional');
+  assert.equal(textoDosDias({ soDiasUteis: false, diasDaSemana: ['qua'] }), ', quarta, sem feriado nacional');
+});
+
+test('avisosPorUnidade: «seg a qui» (ilegível) volta a segunda a sexta e FICA nos avisos que o worker manda ao Telegram', () => {
+  const env = amb({ DISPARO_DIAS_POR_UNIDADE: `${MAG}=seg a qui`, DISPARO_TETO_DIA_POR_UNIDADE: `${MAG}=oitenta` });
+  assert.equal(freiosDaUnidade(MAG, env).diasDaSemana, null, 'cai no padrão da rede');
+  const av = avisosPorUnidade(env);
+  assert.equal(av.length, 2);
+  assert.match(av.join('\n'), /DISPARO_DIAS_POR_UNIDADE.*seg a qui.*não vale/);
+  assert.deepEqual(avisosPorUnidade(amb({ DISPARO_DIAS_POR_UNIDADE: `${MAG}=seg-qui` })), []);
 });

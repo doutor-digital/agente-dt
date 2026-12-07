@@ -226,6 +226,12 @@ export interface Ritmo {
   /** dias (úteis, se o motor só manda em dia útil) até acabar */
   dias: number;
   soDiasUteis: boolean;
+  /** os dias PRÓPRIOS da unidade (`DISPARO_DIAS_POR_UNIDADE`, ex. seg a qui), ou `null` quando vale «segunda a sexta» */
+  diasDaSemana: readonly string[] | null;
+  /** quantos dias de envio cabem numa semana: 4 em seg-qui, 5 em dias úteis, 7 sem restrição */
+  diasPorSemana: number;
+  /** semanas de calendário até acabar (os dias de envio divididos pelos dias por semana, arredondado para cima) */
+  semanas: number;
   /** o que limita: 'dia' | 'hora' | 'gasto' */
   limitadoPor: 'dia' | 'hora' | 'gasto';
 }
@@ -244,7 +250,10 @@ export function ritmoDaOnda(a: { pessoas: number; freios: Freios; tetoReais: num
   const candidatos: Array<[Ritmo['limitadoPor'], number]> = [['dia', a.freios.tetoPorDia], ['hora', porHoraNaJanela]];
   if (gasto !== null) candidatos.push(['gasto', gasto]);
   const [limitadoPor, porDia] = candidatos.reduce((m, c) => (c[1] < m[1] ? c : m));
-  return { porHora: a.freios.tetoPorHora, porDia, horasDaJanela: horas, dias: porDia > 0 ? Math.ceil(a.pessoas / porDia) : Infinity, soDiasUteis: a.freios.soDiasUteis, limitadoPor };
+  const dias = porDia > 0 ? Math.ceil(a.pessoas / porDia) : Infinity;
+  // os dias PRÓPRIOS da unidade (seg-qui) mandam no ritmo da semana; sem eles vale o global (segunda a sexta ou todos os dias)
+  const diasPorSemana = a.freios.diasDaSemana ? a.freios.diasDaSemana.length : a.freios.soDiasUteis ? 5 : 7;
+  return { porHora: a.freios.tetoPorHora, porDia, horasDaJanela: horas, dias, soDiasUteis: a.freios.soDiasUteis, diasDaSemana: a.freios.diasDaSemana, diasPorSemana, semanas: Number.isFinite(dias) ? Math.ceil(dias / diasPorSemana) : Infinity, limitadoPor };
 }
 
 /**

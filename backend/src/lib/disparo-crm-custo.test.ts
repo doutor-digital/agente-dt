@@ -380,3 +380,15 @@ test('a CONTAGEM do gasto lê as unidades do número SEM cache (o mesmo conjunto
   falha = true;
   await assert.rejects(enviosPorCategoriaNoBanco('u1', new Date(0)), /banco fora/);
 });
+
+test('ritmo: com dias próprios da unidade (seg-qui) o prazo conta as SEMANAS de calendário, não só os dias de envio', () => {
+  const seg_qui = { ...FREIOS_PADRAO, diasDaSemana: ['seg', 'ter', 'qua', 'qui'] as const };
+  const a = ritmoDaOnda({ pessoas: 320, freios: { ...seg_qui, tetoPorDia: 80 }, tetoReais: 500, porMensagemBrl: 0.35 });
+  assert.deepEqual([a.porDia, a.dias, a.diasPorSemana, a.semanas, a.diasDaSemana], [80, 4, 4, 1, ['seg', 'ter', 'qua', 'qui']]);
+  const b = ritmoDaOnda({ pessoas: 400, freios: { ...seg_qui, tetoPorDia: 80 }, tetoReais: 500, porMensagemBrl: 0.35 });
+  assert.deepEqual([b.dias, b.semanas], [5, 2], '5 dias de envio a 4 por semana = 2 semanas (em segunda a sexta seriam 1)');
+  const padrao = ritmoDaOnda({ pessoas: 400, freios: { ...FREIOS_PADRAO, tetoPorDia: 80 }, tetoReais: 500, porMensagemBrl: 0.35 });
+  assert.deepEqual([padrao.dias, padrao.diasPorSemana, padrao.semanas, padrao.diasDaSemana], [5, 5, 1, null]);
+  const todos = ritmoDaOnda({ pessoas: 80, freios: { ...FREIOS_PADRAO, soDiasUteis: false }, tetoReais: 500, porMensagemBrl: 0.35 });
+  assert.equal(todos.diasPorSemana, 7);
+});

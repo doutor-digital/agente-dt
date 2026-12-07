@@ -10,12 +10,12 @@ import type { Unit } from '@prisma/client';
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 import { fusoDaUnidade } from './fuso.js';
-import { avisosDoAmbiente, freiosDaUnidade, freiosDoAmbiente, slugsComFreioProprio } from './disparo/freios.js';
+import { avisosDoAmbiente, avisosPorUnidade, freiosDaUnidade, freiosDoAmbiente, slugsComFreioProprio } from './disparo/freios.js';
 import { rodarUnidade, rodadasSemAndar, type OndaNoLote } from './disparo/lote.js';
 import { filtroDeMontagemMorta } from './disparo/montagem.js';
 import { avisosDaListaDeTeste, portoReal } from './disparo/porto.js';
 import { avisosDaRegraDeCliente, usaRegraDeCliente } from './disparo/conferencia.js';
-import { alertaSemAndar } from './disparo/alerta.js';
+import { alertaConfigIlegivel, alertaSemAndar } from './disparo/alerta.js';
 import { enviarTelegram } from './telegram.js';
 import { definicaoDaOnda } from './disparo/onda.js';
 import { leadsQuePediramSair } from './disparo/publico.js';
@@ -186,8 +186,14 @@ export function startDisparoWorker(): void {
     void talvezRodar();
     void talvezRodarCrm();
   }, PASSO_MS);
-  logger.info({ passoMs: PASSO_MS, freios: freiosDoAmbiente(), tetoDiaPorUnidade: process.env.DISPARO_TETO_DIA_POR_UNIDADE ?? null, tetoHoraPorUnidade: process.env.DISPARO_TETO_HORA_POR_UNIDADE ?? null, janelaPorUnidade: process.env.DISPARO_JANELA_POR_UNIDADE ?? null, efetivoPorUnidade: Object.fromEntries(slugsComFreioProprio().map((s) => { const f = freiosDaUnidade(s); return [s, { janela: `${f.janelaInicio}-${f.janelaFim}`, tetoPorHora: f.tetoPorHora, tetoPorDia: f.tetoPorDia }]; })) }, 'disparo de campanha: worker ligado (cada unidade nasce em modo seco)');
+  logger.info({ passoMs: PASSO_MS, freios: freiosDoAmbiente(), tetoDiaPorUnidade: process.env.DISPARO_TETO_DIA_POR_UNIDADE ?? null, tetoHoraPorUnidade: process.env.DISPARO_TETO_HORA_POR_UNIDADE ?? null, janelaPorUnidade: process.env.DISPARO_JANELA_POR_UNIDADE ?? null, diasPorUnidade: process.env.DISPARO_DIAS_POR_UNIDADE ?? null, efetivoPorUnidade: Object.fromEntries(slugsComFreioProprio().map((s) => { const f = freiosDaUnidade(s); return [s, { janela: `${f.janelaInicio}-${f.janelaFim}`, dias: f.diasDaSemana ?? 'padrão', tetoPorHora: f.tetoPorHora, tetoPorDia: f.tetoPorDia }]; })) }, 'disparo de campanha: worker ligado (cada unidade nasce em modo seco)');
   for (const aviso of [...avisosDoAmbiente(), ...avisosDaListaDeTeste(), ...avisosDaListaDeTeste(process.env, 'CHATWOOT_DISPARO_LISTA_DE_TESTE'), ...[avisoDoTetoDeGasto()].filter((x): x is string => !!x), ...avisosDoPrecoDeReserva(), ...avisosDaRegraDeCliente()]) logger.warn(aviso);
+  // valor por unidade ilegível = a unidade manda com o valor da rede: erro no log E aviso no Telegram (um aviso no log não é visto por ninguém)
+  const ilegiveis = avisosPorUnidade();
+  if (ilegiveis.length > 0) {
+    logger.error({ avisos: ilegiveis }, 'disparo: configuração por unidade ilegível — a unidade usa o valor da rede');
+    void avisarJoao(alertaConfigIlegivel(ilegiveis)).catch((err) => logger.warn({ err: String(err) }, 'disparo: não consegui avisar o João no Telegram'));
+  }
   void avisarSlugsDesconhecidos().catch((err) => logger.warn({ err: String(err) }, 'disparo: não consegui conferir os slugs das variáveis por unidade'));
 }
 

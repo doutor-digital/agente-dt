@@ -634,7 +634,7 @@ a{color:var(--brand)}
     if (r) {
       var porque = r.limitadoPor === 'gasto' ? 'o teto de gasto' : r.limitadoPor === 'hora' ? 'o teto por hora' : 'o teto por dia';
       kv(dl, 'Ritmo', 'até ' + r.porDia + ' por dia (' + r.porHora + ' por hora, ' + r.horasDaJanela + ' h de janela), limitado por ' + porque + '. Num dia cheio, sem contar o que já foi gasto hoje.');
-      kv(dl, 'Prazo', r.dias == null ? 'Com estes tetos o disparo não anda.' : 'cerca de ' + r.dias + (r.soDiasUteis ? ' dia(s) útil(eis)' : ' dia(s)') + ' depois de aprovado');
+      kv(dl, 'Prazo', r.dias == null ? 'Com estes tetos o disparo não anda.' : 'cerca de ' + r.dias + (r.diasDaSemana ? ' dia(s) de envio (' + r.diasDaSemana.join(', ') + '), umas ' + r.semanas + ' semana(s) no calendário' : r.soDiasUteis ? ' dia(s) útil(eis)' : ' dia(s)') + ' depois de aprovado');
     }
     kv(dl, 'Teto de gasto', brl(o.freios.tetoReaisDia) + ' por dia, por número. As unidades e os disparos que dividem o número somam. Ao atingir, o envio para e a Doutor Digital é avisada.');
     if (o.gastoDoNumero24hBrl != null) kv(dl, 'Gasto do número, 24 h', brl(o.gastoDoNumero24hBrl) + (o.cabemPeloGasto != null ? ' (ainda cabem cerca de ' + o.cabemPeloGasto + ' mensagens deste modelo no teto)' : ''));
