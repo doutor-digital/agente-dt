@@ -1,0 +1,69 @@
+# CAPI · funil TRATAMENTO (v3)
+
+Os fluxos "DD · CTWA → Meta CAPI · Conversões (<unidade>)" **não têm gerador no repositório**: vivem só no n8n. Por isso o conserto é um
+**patch sobre a exportação viva** de cada fluxo (`aplicar.mjs`), com teste que roda o código real dos nós. Nada vai ao n8n sem `--put`, e quem aplica é o João.
+
+## O problema
+
+A SDR às vezes leva o cartão de COMPARECEU direto para EM TRATAMENTO, que é **outro funil** (TRATAMENTO). Na v2, "Classificar etapa" só conhece a
+`cfg.cadeia` do funil COMERCIAL: o status de EM TRATAMENTO não está nela, **nenhum item sai** e o "Montar evento" nem chega a ver o lead. O fechamento fica
+sem Purchase. Semana 30/11–06/12, 17 unidades: 56 pacientes abriram tratamento; 16 com clique de anúncio; 2 deles pularam o GANHO (Parauapebas, Cerquilho).
+
+## O que muda (4 nós por fluxo)
+
+| Nó | Mudança |
+|---|---|
+| Config | bloco `tratamento` (funil TRATAMENTO da unidade, só a etapa EM TRATAMENTO, `maxIdadeDias` 21) |
+| Classificar etapa | `classificar-etapa.v3.js`: no funil TRATAMENTO, EM TRATAMENTO emite a cadeia até o Purchase, só para cartão criado há ≤ 21 dias |
+| Montar evento | o filtro de funil aceita o funil TRATAMENTO da unidade (sem o bloco `tratamento` continua exatamente o da v2; `pipeline_id` indefinido nunca passa) |
+| Registrar descarte | Purchase descartado por falta de clique também **reserva** o `event_id` (status `descartado`), ver abaixo |
+
+**A ALTA (status 142 do funil TRATAMENTO) NÃO emite, de propósito.** Ex-paciente vai para a ALTA sem passar pelo GANHO justamente para não gerar Purchase
+(`franquia-move.ts`, `alta.controller.ts`). Com a ALTA na cadeia, ex-paciente com cartão novo de anúncio viraria um Purchase falso de R$ 3.500. Na v2 esse 142 cai na
+cadeia do GANHO e é descartado como `unidade_fora_do_mapa`: 432 descartes de Purchase / 102 leads em 30 dias nos funis TRATAMENTO das 17 unidades, todos teriam saído.
+
+**Descarte que reserva.** Venda sem clique é descartada (`sem_ctwa_clid`) e o descarte não reservava nada. Se o paciente clicar num anúncio **depois**, o rastreio grava o
+`ctwa_clid` no cartão, o webhook volta e sai um Purchase atribuído a um clique posterior à venda. Medido: 3 casos em 30 dias (2 dentro do escopo; Imperatriz, lead 30114439:
+venda descartada em 24/11, clique em 30/11 12:35, Purchase em 30/11 12:41), e **nenhum** caso de recuperação legítima (clique antes da venda e vínculo atrasado). O "Reservar envio" só
+devolve a linha de quem está `falhou`, `simulado` ou `reservado` há mais de 1 h, então `descartado` trava para sempre. Só Purchase é reservado: Lead/AddToCart/etc. com o clique novo continuam legítimos.
+O SQL foi executado contra um Postgres local descartável com as mesmas tabelas (descarte + reserva, repetição sem duplicar, outro evento só descarta, `Reservar envio` não devolve `descartado`).
+O painel de métricas (`meta-eventos.ts`) ignora status desconhecido na contagem; `metaEventosDoLead` passa a mostrar a linha `descartado`.
+
+## Testar
+
+```bash
+PATH=~/.nvm/versions/node/v22.23.5/bin:$PATH node --test n8n/capi-conversoes/test.mjs
+```
+
+## Antes de aplicar: o que dispararia de uma vez (só leitura, 07/12)
+
+Cartões em EM TRATAMENTO, criados há ≤ 21 dias, com clique e **sem** `ganho-<lead>` em `capi_envios`: **5** (de 70 em EM TRATAMENTO nas 17 unidades; 22 com clique, 17 já têm Purchase).
+Os 5 são cartões novos (criados entre 21/11 e 03/12) com clique no mesmo dia da criação; 4 já tiveram Lead/AddToCart enviados por esse clique, 1 (Bebedouro, Ivany) só o ViewContent.
+2 batem **por nome** com tratamento criado em 04/12 na franquia (Parauapebas, Cerquilho); os 3 do Bebedouro não dá para conferir (unidade sem API da franquia). Seriam 5 Purchase novos
+(R$ 17.500 em valor fixo de R$ 3.500). Lista com os ids no PR. Refazer a conta no dia de aplicar.
+
+## Aplicar (só o João)
+
+1. Exportar **somente os 17 fluxos CAPI** (ids abaixo) com `GET $N8N_API_URL/workflows/<id>` para `~/capi-exp/` (pasta só do CAPI; o rastreio usa outra). O arquivo precisa ter `updatedAt`. Essa pasta é o backup e o rollback.
+2. Gerar, sem enviar nada: `node n8n/capi-conversoes/aplicar.mjs --entrada ~/capi-exp --saida ~/capi-novo`. Recusa qualquer fluxo fora dos 17 e qualquer nó que não seja idêntico ao esperado. É idempotente.
+3. Aplicar: o mesmo comando com `--put` (exige `N8N_API_URL` e `N8N_API_KEY` e usa `n8n/lib-n8n-put.mjs`, do PR do rastreio: **mescle aquele antes**). Ele exige `updatedAt`, confere que ninguém editou o fluxo
+   depois da exportação e devolve cada fluxo ao estado `active` de antes.
+4. **Rollback**: `node n8n/capi-conversoes/aplicar.mjs --reverter --entrada ~/capi-novo-exportado-de-novo --saida ~/capi-volta [--put]` desfaz os 4 nós (inclusive o filtro do Montar evento e o descarte).
+   Ida e volta sobre os 17 fluxos vivos devolve o JSON idêntico ao original (conferido).
+
+## Provar depois (código mesclado não é código provado)
+
+- O próximo cartão que for de COMPARECEU direto para EM TRATAMENTO, com clique, deve ter `Purchase` em `capi_envios` (`event_id = ganho-<lead>`).
+- Cartão que vai para a ALTA **não** gera `Purchase`: `select kommo_lead_id from capi_envios where event_name='Purchase' and reservado_em > <hora do PUT>` conferido contra a etapa.
+- Regravação: `select kommo_lead_id, event_name, count(*) from capi_envios group by 1,2 having count(*) > 1` deve continuar vazio.
+- Descarte que reserva: `select count(*) from capi_envios where status='descartado'` cresce com venda sem clique, e nenhum `ganho-` `descartado` vira `enviado`.
+
+## Limites
+
+- Só cartão **criado há ≤ 21 dias** emite Purchase pelo funil TRATAMENTO (trava contra rajada de paciente antigo mexido pelo sincronizador).
+- Não resolve cartão que nunca saiu de COMPARECEU/EM NEGOCIAÇÃO (franquia-move desligado) nem fechamento sem clique de anúncio (40 de 56 na semana).
+- Regerar uma unidade por outro caminho e dar PUT apaga o conserto: rode o patch de novo.
+
+## Ids dos fluxos CAPI no n8n (17; exclui Caxias, Petrópolis, Timbó, Trauma, Magalhães)
+
+acailandia `xLQ1eKNn6I3jZd8R`, araguaina `R7kPl7qva6GrEmqT`, balsas `g16n3rS0T09PqZ3k`, bebedouro `bTg2pTeRjmWfXjVa`, boituva `3BI8MByxcsxOSeLa`, canaa `bEceOM7cDGhRQ6zV`, capivari `FuM5NdCzyNGnXaOv`, cerquilho `IVk5TbYiNdkwNAmT`, imperatriz `HRahbOineohLBCpp`, maraba `IvBNXEBS1iur2fJG`, parauapebas `PzFVbZSGPigBQiYj`, porto `QRkwEGwD5euy4sPt`, rioverde `RGufW8sVFyspYQIW`, salto `8F1faiIQ2d8VM0YJ`, serra `jCrcysyy5bIWhXVm`, tatui `GMMp7v9tu4AZhAzP`, taubate `FwIyRcThbe4nTGFJ`
