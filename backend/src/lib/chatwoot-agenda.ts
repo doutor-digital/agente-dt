@@ -113,6 +113,8 @@ const ETAPAS_SEGURADAS: ReadonlySet<string> = new Set(['Perdido', 'Frio']);
 /** Categorias da agenda que são consulta COMERCIAL (lead que vira paciente). Sessão e Retorno após tratamento são paciente em tratamento: não vão para a etapa comercial. */
 const CATEGORIAS_COMERCIAIS: ReadonlySet<string> = new Set(['Avaliação', 'Retorno', 'Retorno com exames']);
 const SITUACOES_DE_PE: ReadonlySet<string> = new Set(['Agendado', 'Confirmado']);
+/** As etapas de «consulta marcada»: com a avaliação Atendida elas viram Compareceu. */
+const ETAPAS_DE_CONSULTA_MARCADA: ReadonlySet<string> = new Set(['Agendado', 'Confirmado']);
 
 /**
  * A etapa que a consulta de pé pede, ou a etapa que ficou SEGURADA (Perdido/Frio). Nunca rebaixa nem sobrescreve Compareceu, Fechou,
@@ -121,9 +123,15 @@ const SITUACOES_DE_PE: ReadonlySet<string> = new Set(['Agendado', 'Confirmado'])
  * Sem esta etapa a régua não monta véspera/dia/preparo (ela só olha Agendado, Confirmado e Fechou).
  */
 export function etapaDaConsulta(atual: Record<string, unknown>, d: Desejado, hoje: string): { etapa?: string; segurada?: string; porCategoria?: string } {
-  if (!SITUACOES_DE_PE.has(d.situacao_consulta) || d.data_consulta < hoje) return {};
   if (String(atual.funil ?? '').trim() === 'Tratamento' || String(atual.etapa_tratamento ?? '').trim() !== '') return {};
   const etapa = String(atual.etapa ?? '').trim();
+  // A avaliação ATENDIDA fecha o ciclo: Agendado/Confirmado → Compareceu (decisão do João, 12/11: a agenda da franquia move a etapa direto). Só a consulta
+  // da janela que a agenda lê (de ontem em diante): mexer numa mais velha acordaria decisão-4d/7d de uma consulta de dias atrás (mensagem retroativa ao paciente).
+  // «Não compareceu» NÃO move: a régua de falta só olha Agendado/Confirmado/Fechou (a conversa SEGUE na etapa, decisão de 12/11). «Desmarcado» também não: não há etapa dele no molde.
+  if (d.situacao_consulta === 'Atendido') {
+    return d.categoria_consulta === 'Avaliação' && ETAPAS_DE_CONSULTA_MARCADA.has(etapa) && d.data_consulta >= somarDias(hoje, -1) ? { etapa: 'Compareceu' } : {};
+  }
+  if (!SITUACOES_DE_PE.has(d.situacao_consulta) || d.data_consulta < hoje) return {};
   if (ETAPAS_SEGURADAS.has(etapa)) return { segurada: etapa };
   if (!ETAPAS_QUE_VIRAM_AGENDADO.has(etapa)) return {};
   // Sessão / Retorno após tratamento = paciente em TRATAMENTO (o cartão nem sempre diz): a etapa comercial não é dele, e a régua comercial
