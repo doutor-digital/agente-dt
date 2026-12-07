@@ -209,3 +209,36 @@ test('a varredura da agenda promove «Resgate» → «Agendado» e LIMPA a marca
   assert.deepEqual(atributosDaGravacaoDaAgenda({ etapa: 'Agendado', resgate_da_sofia: 'sim' }, { situacao_consulta: 'Confirmado' }), { etapa: 'Agendado', resgate_da_sofia: 'sim', situacao_consulta: 'Confirmado' });
   assert.deepEqual(atributosDaGravacaoDaAgenda({ etapa: 'Sofia qualifica' }, { etapa: 'Agendado' }), { etapa: 'Agendado' });
 });
+
+// ── a avaliação ATENDIDA move a etapa (a agenda gravava a situação e a etapa ficava em Agendado/Confirmado para sempre) ──
+
+test('atendida: Agendado/Confirmado → Compareceu, só para Avaliação da janela da agenda (de ontem em diante)', () => {
+  const atendida = (o: Partial<{ data_consulta: string; categoria_consulta: string | null }> = {}) => dePe({ situacao_consulta: 'Atendido', data_consulta: '2026-11-13', ...o });
+  for (const etapa of ['Agendado', 'Confirmado']) assert.deepEqual(etapaDaConsulta({ etapa }, atendida(), HOJE), { etapa: 'Compareceu' }, etapa);
+  assert.deepEqual(etapaDaConsulta({ etapa: 'Agendado' }, atendida({ data_consulta: HOJE }), HOJE), { etapa: 'Compareceu' }, 'hoje conta');
+  // consulta mais velha que a janela: não mexe (acordaria decisão-4d/7d de uma consulta de dias atrás)
+  assert.deepEqual(etapaDaConsulta({ etapa: 'Agendado' }, atendida({ data_consulta: '2026-11-12' }), HOJE), {});
+  // nunca mexe em quem já está adiante, em quem desistiu, em quem está em tratamento nem em Sessão/Retorno
+  for (const etapa of ['Compareceu', 'Fechou', 'Pós-consulta', 'Perdido', 'Frio', 'Sofia qualifica', 'Novo lead', undefined]) assert.deepEqual(etapaDaConsulta({ etapa }, atendida(), HOJE), {}, String(etapa));
+  assert.deepEqual(etapaDaConsulta({ etapa: 'Agendado', funil: 'Tratamento' }, atendida(), HOJE), {});
+  assert.deepEqual(etapaDaConsulta({ etapa: 'Agendado', etapa_tratamento: 'Em tratamento' }, atendida(), HOJE), {});
+  for (const categoria_consulta of ['Sessão', 'Retorno', 'Retorno com exames', 'Retorno após tratamento', null]) assert.deepEqual(etapaDaConsulta({ etapa: 'Agendado' }, atendida({ categoria_consulta }), HOJE), {}, String(categoria_consulta));
+});
+
+test('NÃO move a etapa em «Não compareceu» (a régua de falta só olha Agendado/Confirmado/Fechou) nem em «Desmarcado»', () => {
+  for (const situacao_consulta of ['Não compareceu', 'Desmarcado', 'Remarcado']) {
+    assert.deepEqual(etapaDaConsulta({ etapa: 'Agendado' }, dePe({ situacao_consulta, data_consulta: '2026-11-13' }), HOJE), {}, situacao_consulta);
+  }
+});
+
+test('casar: consulta de ontem Atendida com a etapa ainda Agendada grava só a etapa; já em Compareceu, nada (sem vaivém)', () => {
+  const ja = { data_consulta: '2026-11-13', hora_consulta: '14:30', situacao_consulta: 'Atendido', categoria_consulta: 'Avaliação' };
+  const r = casar([ag({ dayLocal: '2026-11-13', statusName: 'Atendido' })], [{ id: 1, telefone: '+5594999745062', attrs: { ...ja, etapa: 'Agendado' }, atividade: 1 }], () => ['5594999745062'], HOJE);
+  assert.deepEqual(r[0]!.muda, { etapa: 'Compareceu' });
+  const r2 = casar([ag({ dayLocal: '2026-11-13', statusName: 'Atendido' })], [{ id: 1, telefone: '+5594999745062', attrs: { ...ja, etapa: 'Compareceu' }, atividade: 1 }], () => ['5594999745062'], HOJE);
+  assert.equal(r2.length, 0);
+  // e a falta continua só na situação
+  const f = casar([ag({ dayLocal: '2026-11-13', statusName: 'Não compareceu' })], [{ id: 1, telefone: '+5594999745062', attrs: { ...ja, situacao_consulta: 'Agendado', etapa: 'Agendado' }, atividade: 1 }], () => ['5594999745062'], HOJE);
+  assert.deepEqual(f[0]!.muda, { situacao_consulta: 'Não compareceu' });
+});
+

@@ -1382,3 +1382,16 @@ test('o eco do celular só vale em mensagem de saída tipo 1 (nunca template/tip
   assert.equal(resumoDaMensagem({ ...base, message_type: 3 })?.eco, undefined);
   assert.equal(resumoDaMensagem({ ...base, message_type: 0 })?.eco, undefined);
 });
+
+test('mover a etapa de uma avaliação Atendida (agenda → Compareceu) acorda a régua: por isso a agenda só o faz na janela de ontem em diante', () => {
+  const base = { situacao_consulta: 'Atendido', data_consulta: '2026-11-30', hora_consulta: '14:30' };
+  // Agendado + Atendido: a régua não fala; em Compareceu a decisão de 7 dias (consulta de 30/11) sairia em 07/12
+  assert.deepEqual(regras(rodar(conv({ attrs: { ...base, etapa: 'Agendado' } }), '2026-12-07T17:30:00Z')), []);
+  assert.deepEqual(regras(rodar(conv({ attrs: { ...base, etapa: 'Compareceu' } }), '2026-12-07T17:30:00Z')), ['decisao-7d']);
+});
+
+test('a consulta de ONTEM movida para Compareceu pela agenda: o pós-atendimento sai no dia seguinte e a decisão de 4 dias em 4 dias (é o fluxo desenhado)', () => {
+  const c = conv({ attrs: { situacao_consulta: 'Atendido', data_consulta: '2026-12-06', hora_consulta: '14:30', etapa: 'Compareceu' } });
+  assert.deepEqual(regras(rodar(c, '2026-12-07T17:30:00Z')), ['pos-atendimento']);
+  assert.deepEqual(regras(rodar(c, '2026-12-10T17:30:00Z')), ['decisao-4d']);
+});
