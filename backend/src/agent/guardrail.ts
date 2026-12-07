@@ -1,5 +1,7 @@
 import type { Unit } from '@prisma/client';
 import { preencherLacunas } from './lacunas.js';
+import { semMarcadorDoRoteiro } from './sem-marcador-do-roteiro.js';
+import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { convenioDaUnidade, corrigirPrecoDoConvenio } from './preco-convenio.js';
 import { corrigirSinalErrado, corrigirValorAntecipado } from './valor-antecipado.js';
 import { corrigirTomDaSaida } from './tom-da-saida.js';
@@ -12,6 +14,8 @@ import { ehClinicaParaSinalDeAlerta } from './sinal-de-alerta.js';
 import { sobrouVenda } from './venda-em-alerta.js';
 import { unidadeSemAntecipado } from './pagamento-da-unidade.js';
 import { semOAntecipadoNaSaida } from './sem-antecipado-saida.js';
+import { semGarantiaDeReembolso, semPromessaDeReembolso, travaDeReembolsoLigada, unidadeNaoOfereceReciboOuNota } from './sem-promessa-de-reembolso.js';
+import { falaDeConvenio } from './convenio-no-turno.js';
 import { posicoesDeValorDoPaciente, posicoesDeValorNegado } from './valor-do-paciente.js';
 import { corrigirRestoDoSinal, ehTotalComSinal, type PrecosComSinal } from './total-com-sinal.js';
 
@@ -28,6 +32,11 @@ export interface ContextoDoGuardrail {
    * junto com os da ficha: sem isto o R$ 150 da campanha seria cortado como "fora do catálogo" e trocado pelo R$ 280.
    */
   ofertaDaCampanha?: string | null;
+  /**
+   * O texto das regras ENSINADAS pela unidade (`unit_lessons`, source `unidade`). A trava de reembolso lê a ficha E estas regras para saber se a unidade emite recibo/nota/parecer:
+   * sem elas, uma regra «emitimos nota fiscal» (ou «não prometa recibo») que só existe como lição seria ignorada ao abrir a chave para a rede inteira.
+   */
+  regrasEnsinadas?: ReadonlyArray<string>;
   /** O instante do turno, para o "amanhã" que é hoje (amanha-que-e-hoje.ts). Padrão: agora. Só o teste passa. */
   agora?: Date;
 }
@@ -376,6 +385,27 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
     }
   }
 
+  // Marcadores do roteiro de conversa ({horário 1}, {valor da unidade}, {Fulano}…) nunca vão ao paciente (sem-marcador-do-roteiro.ts). ANTES das lacunas:
+  // lá «{valor da unidade}» viraria o valor antecipado. Só quem tem o roteiro ligado.
+  if (roteiroDeConversaDaUnidade(unit) !== '') {
+    const marcador = semMarcadorDoRoteiro(texto, { consultaMarcada: !!contexto.consultaMarcada });
+    if (marcador.trocou) {
+      // Sem o dado, o texto vira «vou confirmar esse dado»: o prefixo `lacuna:` é o que a régua de follow-up (`guardrailDaRegua`) lê como recusa — o degrau com
+      // marcador NÃO sai (na main esse texto era segurado como lacuna). Marcador de nome tirado com a saudação limpa segue como correção, sem recusa.
+      triggered.push(marcador.texto === null ? 'lacuna:marcador_do_roteiro' : 'marcador_do_roteiro');
+      if (marcador.texto === null) {
+        // Turno de aviso urgente em que o corte do PS tirou a frase do pronto-socorro: quem está em alerta recebe a frase do passe, não a de «vou confirmar o dado».
+        if (cortouPsEmAlerta && contexto.fraseDeReserva) {
+          triggered.push('alerta_com_venda');
+          return { text: contexto.fraseDeReserva, triggered, rewritten: true };
+        }
+        return { text: FALLBACK_LACUNA, triggered, rewritten: true };
+      }
+      texto = marcador.texto;
+      reescreveu = true;
+    }
+  }
+
   // Lacuna antes de preço: preencher "[chave]" e "R$ [valor]" com o dado real da
   // unidade insere um valor que JÁ é do catálogo, então a checagem abaixo segue
   // valendo sobre o texto preenchido. O que não dá pra preencher não sai.
@@ -402,6 +432,27 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   if (lac.restantes.length > 0) {
     triggered.push('lacuna:' + lac.restantes.join('/'));
     return { text: FALLBACK_LACUNA, triggered, rewritten: true };
+  }
+
+  // Trava de reembolso (chave `sem-promessa-reembolso`, ligada por unidade; Caxias e Petrópolis nunca): ver sem-promessa-de-reembolso.ts.
+  //  1) promessa de recibo / nota fiscal / parecer que a ficha da unidade NÃO autoriza (Taubaté 04/12: 7 em 20 respostas sobre convênio; Araguaína 2 em 10);
+  //  2) em QUALQUER unidade da chave, a GARANTIA de reembolso («o plano vai reembolsar você»): quem decide é o plano.
+  // A oração sai e o valor fica.
+  if (ehClinicaParaSinalDeAlerta(unit) && travaDeReembolsoLigada(unit.slug)) {
+    if (unidadeNaoOfereceReciboOuNota(unit, contexto.regrasEnsinadas ?? [])) {
+      const semPromessa = semPromessaDeReembolso(texto, { contextoDeConvenio: (contexto.mensagensDoPaciente ?? []).slice(-3).some(falaDeConvenio) });
+      if (semPromessa.removidas.length > 0) {
+        triggered.push('sem_promessa_de_reembolso:' + semPromessa.removidas.length);
+        texto = semPromessa.texto;
+        reescreveu = true;
+      }
+    }
+    const semGarantia = semGarantiaDeReembolso(texto, { contextoDeConvenio: (contexto.mensagensDoPaciente ?? []).slice(-3).some(falaDeConvenio) });
+    if (semGarantia.removidas.length > 0) {
+      triggered.push('sem_garantia_de_reembolso:' + semGarantia.removidas.length);
+      texto = semGarantia.texto;
+      reescreveu = true;
+    }
   }
 
   // Valores da oferta que este paciente recebeu. Cada R$ da oferta fica ESCONDIDO das duas travas de "número no slot

@@ -28,6 +28,9 @@ import { analisarRepeticao, pararDePedirNome, renderRepeticao, type Fala } from 
 import { jaRespondidas, perguntaJaRespondidaLigada, renderJaRespondido, rotulosRespondidos } from './pergunta-respondida.js';
 import { renderPrecoDasSessoes, renderPrecoInsistido } from './preco-insistido.js';
 import { renderRajada, textoSemResposta } from './rajada.js';
+import { avisoDeConvenioDoTurno } from './convenio-no-turno.js';
+import { fraseDaFichaQueEmite, travaDeReembolsoLigada } from './sem-promessa-de-reembolso.js';
+import { blocoAtendePeloPlano } from './atende-pelo-plano.js';
 import { renderPacienteEncerrou } from './paciente-encerrou.js';
 import { pixDepoisDeMarcar } from './pix-depois-de-marcar.js';
 import { renderPerguntaDoPaciente } from './pergunta-do-paciente.js';
@@ -71,6 +74,7 @@ import { descreverExpediente, dentroDoExpediente, lerExpediente } from '../lib/e
 import { capturaUnificada } from './captura-unificada.js';
 import { ehSoCumprimento } from '../lib/pediu-para-parar.js';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
+import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
 import { jeitoDaConversa, renderConversaDireta, type JeitoDaConversa } from './conversa-direta.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
@@ -1304,9 +1308,12 @@ export function conduzirDiretoNoRoteiro(texto: string): string {
   return TROCAS_DO_CONDUZIR_DIRETO.reduce((t, [de, para]) => t.split(de).join(para), texto);
 }
 
-/** O bloco <conversa_direta> da unidade (as três chaves lidas aqui; vazio com todas desligadas). */
+/** Os blocos de jeito de conversa da unidade: <roteiro_de_conversa> (chave `roteiro-conversao`) e <conversa_direta> (as três chaves de conversa-direta.ts), esta por último. Vazio com todas desligadas. */
 function renderConversaDiretaDaUnidade(unit: Unit): string {
-  return renderConversaDireta(jeitoDaConversa(unit), { clinica: ehClinicaParaSinalDeAlerta(unit) });
+  const direta = renderConversaDireta(jeitoDaConversa(unit), { clinica: ehClinicaParaSinalDeAlerta(unit) });
+  // Chave `roteiro-conversao` (roteiro-de-conversa.ts): a ordem e o tamanho da conversa, sem nenhum fato novo. Vazio com a chave desligada.
+  // Vem ANTES da conversa direta: o que está por último no prompt pesa mais, e `<conversa_direta>` (decisão do João) vence o roteiro.
+  return [roteiroDeConversaDaUnidade(unit), direta].filter(Boolean).join('\n\n');
 }
 
 function renderConversao(unit: Unit): string {
@@ -1472,34 +1479,7 @@ O ROTEIRO DE CADA OBJEÇÃO — acolher, reenquadrar, avançar:
 "NÃO TENHO TEMPO"
   Concorde e encaixe: 2 ou 3 horários, incluindo o mais cedo e o mais tarde.
 
-"ATENDE PELO PLANO?" / "ACEITA UNIMED?" / "MEU PLANO COBRE?"
-  Quem tem plano é paciente morno, não conversa encerrada. "Não atende pelo plano"
-  NUNCA é despedida: você segue conduzindo até a consulta com o nosso especialista.
-  1) Responda a pergunta do plano na hora, sem rodeio, com o que as suas fontes
-  dizem (particular sem convênio, ou a condição de quem tem plano). Enrolar aqui
-  perde confiança. Mas NÃO emende o valor: pergunta de plano não é pergunta de preço.
-  Valor dito antes da dor vira "caro e nem é pelo plano", e a conversa acaba ali.
-  Vá para a dor, com UMA pergunta:
-  > "Aqui o atendimento é particular, sem convênio. Mas me conta: onde dói e há
-     quanto tempo? Quero entender o seu caso pra te explicar direitinho."
-  2) DEPOIS QUE ELE CONTAR A DOR, a condição de quem tem plano, nesta ordem:
-     - o valor inteiro, ancorado no que ele contou, como em PREÇO acima. Se as suas
-       fontes tiverem condição para quem tem plano (valor com a carteirinha), diga
-       ESSA condição, com a carteirinha;
-     - o recibo para pedir reembolso ao plano, se as suas fontes disserem que a
-       unidade emite. Vem DEPOIS do valor, como ajuda, nunca antes;
-     - e ofereça uma ligação da equipe para explicar a parte do plano e do
-       reembolso. Essa oferta é a pergunta da mensagem.
-  > "Entendi, {tempo} com essa dor não é pouco. A consulta com o nosso especialista
-     é {valor das fontes}. A gente emite recibo pra você pedir reembolso ao seu
-     plano. Se preferir, alguém da nossa equipe te liga pra explicar direitinho
-     como funciona. Quer?"
-  (A frase do recibo só entra se a unidade emite.)
-  Se ele aceitar a ligação, chame criar_tarefa pedindo para a equipe ligar (diga
-  que tem plano e qual) e continue: ofereça o horário da consulta. Se recusar,
-  siga direto para o horário. Não prometa ligação "em instantes".
-  Se na mesma mensagem ele também perguntou o preço, vale a regra do PREÇO acima:
-  uma pergunta sobre a dor e, se ele insistir, o valor na hora.
+${blocoAtendePeloPlano(travaDeReembolsoLigada(unit.slug))}
 
 DEPOIS DE CONTORNAR, SEMPRE FECHE O "QUANDO".
 Marcar não é o fim — comparecer é. Antes de encerrar, amarre o concreto:
@@ -2173,17 +2153,40 @@ export interface ComposeInput {
 }
 
 /**
+ * "bom dia" até 11:59, "boa tarde" das 12:00 às 17:59, "boa noite" dali em diante — mesmo corte usado em
+ * `renderFirstTurnBoost` e no roteiro que a Dra. Luana (Salto) mandou para a recepção em 03/12/2026.
+ */
+function cumprimentoDaHora(hora: number): string {
+  if (hora < 12) return 'bom dia';
+  if (hora < 18) return 'boa tarde';
+  return 'boa noite';
+}
+
+/**
  * «Agora: quinta-feira 19/11, 14:44 (horário da clínica).» — a hora que o papel da unidade manda usar («bom dia/boa tarde»,
  * nome da atendente por turno). Muda a cada minuto, então SÓ pode ir no bloco do turno, depois do ponto de cache; o prompt do
  * sistema cacheado nunca a vê. Vazio quando a unidade não pediu (todas, até alguém ligar `hora-no-turno`).
+ *
+ * Medido em Salto (sandbox, 05/12/2026, 11h5x BRT): SEM esta chave ligada, a IA chutou "boa noite" numa rodada e
+ * "boa tarde" na outra — nos dois casos era "bom dia". Dizer só a hora ("14:44") e deixar o modelo calcular o turno de
+ * cabeça falhou; agora o próprio texto já diz qual cumprimento usar, e manda não copiar o do paciente quando ele erra
+ * (fuso diferente do dele, mensagem de madrugada, ou só engano).
  */
 export function renderAgoraNoTurno(input: Pick<ComposeInput, 'unit' | 'horaNoTurno' | 'agora'>): string {
   if (!input.horaNoTurno) return '';
+  const agora = input.agora ?? new Date();
+  const tz = fusoDaUnidade(input.unit);
+  const hora = Number(agoraLocalISO(tz, agora).slice(11, 13));
+  const cumprimento = Number.isNaN(hora) ? null : cumprimentoDaHora(hora);
   return xmlBlock(
     'agora',
-    `${renderAgoraDoTurno(input.agora ?? new Date(), fusoDaUnidade(input.unit))}\n` +
+    `${renderAgoraDoTurno(agora, tz)}\n` +
       'O NOME da atendente segue o turno em que a conversa COMEÇOU (se você já se apresentou, mantenha o nome que usou). ' +
-      'O CUMPRIMENTO (bom dia, boa tarde, boa noite) é sempre pela hora de agora.',
+      'O CUMPRIMENTO (bom dia, boa tarde, boa noite) é sempre pela hora de agora' +
+      (cumprimento ? `: agora é "${cumprimento}"` : '') +
+      '.\n' +
+      '- NÃO copie o cumprimento que o paciente usou: se ele escrever "bom dia" de madrugada, de outro fuso ou só por ' +
+      'engano, responda com o cumprimento certo para a hora de agora, nunca com o dele.',
   );
 }
 
@@ -2273,6 +2276,31 @@ function blocosDoHistorico(
   return { semPedirNome: pararDePedirNome(repeticao), jaRespondidos: rotulosRespondidos(respondidas), blocos };
 }
 
+/** O `<primeiro_turno>` com o roteiro de conversa ligado: a mesma abertura do passo 1 do roteiro, sem a ordem de pedir o nome nem o tamanho de antes. */
+function renderPrimeiroTurnoDoRoteiro(jaConversou: boolean): string {
+  const lines: string[] = [
+    jaConversou
+      ? 'PRIMEIRA RESPOSTA DESTA CONVERSA — mas a pessoa JÁ falou com a gente antes (ver <memoria_paciente>).'
+      : 'PRIMEIRA MENSAGEM DA CONVERSA.',
+    'NUNCA responda só "Olá!" ou "Oi!" sozinho. Siga o passo 1 (ABERTURA) do <roteiro_de_conversa>:',
+    '  1. Se ele perguntou algo (valor, endereço, convênio), responda isso PRIMEIRO, em uma frase, como o roteiro manda.',
+    jaConversou
+      ? '  2. Saudação curta de reencontro, sem se apresentar de novo como se fosse a primeira vez.'
+      : '  2. Saudação calorosa curta; se ainda não se apresentou, uma frase só (quem você é e da clínica).',
+    '  3. Se ele já trouxe um problema (dor, dúvida), reconheça com empatia em meia frase.',
+    '  4. UMA pergunta no fim: o que ele está sentindo (ou a que a unidade já faz primeiro). NÃO peça o nome agora: o roteiro o pede só ao fechar o horário.',
+    '  Isso vale para quem AINDA NÃO tem consulta marcada nem é paciente. Se ele já tem consulta marcada ou já é paciente (etapa agendado, pagar, paciente ou pós-consulta; <memoria_paciente> ou <estado_da_conversa> dizem isso), NÃO pergunte o que ele está sentindo: responda o que ele disse e siga a etapa dele, como sem o roteiro.',
+    '',
+    'Tamanho e tom: até 3 linhas, no máximo um emoji; nada de lista nem de texto-livro. Escreva SÓ a mensagem que o paciente vai ler.',
+    '',
+    'Exemplo de resposta RUIM (NUNCA faça assim):',
+    '  ❌ "Olá!"',
+    '  ❌ "Oi! Como posso ajudar?"',
+    '  ❌ "Oi! Eu sou a assistente virtual da clínica." (NUNCA anuncie que é virtual SEM SER PERGUNTADA; se a 1ª mensagem for "vc é robô?", responda a pergunta conforme as regras gerais)',
+  ];
+  return xmlBlock('primeiro_turno', lines.join('\n'));
+}
+
 /**
  * `jaConversou`: conversa nova, mas a pessoa já falou com a gente antes (há memória dela). O roteiro de quem
  * chega pela primeira vez ("apresentação rápida") brigava com a memória, e o modelo escreveu para o paciente
@@ -2280,6 +2308,9 @@ function blocosDoHistorico(
  */
 function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = false): string {
   if (!isFirstTurn) return '';
+  // Chave `roteiro-conversao`: a abertura é o passo 1 do roteiro (curta, responde o que ele perguntou, UMA pergunta, um emoji). O bloco de sempre
+  // — «PRIORIDADE MÁXIMA», pede o nome, 2-3 emojis, 2 a 4 frases — é o contrário e fecha o prompt, onde pesa mais; com o roteiro ligado, ele se alinha.
+  if (roteiroDeConversaDaUnidade(unit) !== '') return renderPrimeiroTurnoDoRoteiro(jaConversou);
   // Chave `nome-na-hora-de-marcar` (conversa-direta.ts): a primeira mensagem não pede o nome.
   const nomeSoAoMarcar = jeitoDaConversa(unit).nomeNaHoraDeMarcar;
   const collectName = unit.collectNameEnabled && !nomeSoAoMarcar;
@@ -2943,6 +2974,10 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   if (anuncioBlock) pushV(anuncioBlock);
   const ofertaBlock = renderOfertaDaCampanha(input.ofertaDaCampanha);
   if (ofertaBlock) pushV(ofertaBlock);
+  // Fala de convênio/plano + regra ensinada pela unidade sobre convênio: a regra volta junto da fala (convenio-no-turno.ts). É o mesmo
+  // aviso do caminho cacheável/dinâmico (composeSystemPromptParts), para o sandbox e o grafo dizerem a mesma coisa.
+  const convenioNoTurno = travaDeReembolsoLigada(unit.slug) ? avisoDeConvenioDoTurno(textoSemResposta(input.historico) ?? input.userMessage, lessons, fraseDaFichaQueEmite(unit)) : '';
+  if (convenioNoTurno) pushV(xmlBlock('convenio_neste_turno', convenioNoTurno));
   // A hora vai NO FIM, junto do que é do turno: o cache por prefixo (OpenAI) vale até o primeiro byte que muda, e a hora muda a
   // cada minuto — no meio do texto ela jogaria fora as ações, regras, modelos, rede e base de conhecimento que vêm depois.
   const agoraBlock = renderAgoraNoTurno(input);
@@ -3007,6 +3042,9 @@ export function composeSystemPromptParts(input: ComposeInput): {
   // A rajada inteira desde a última resposta que ele leu: "dor… boa noite" não é só um cumprimento.
   const soCumprimento = renderSoCumprimento(textoSemResposta(input.historico) ?? userMessage);
   if (soCumprimento) dynamic.push(soCumprimento);
+  // Fala de convênio/plano + regra ensinada pela unidade sobre convênio: a regra volta, inteira, junto da fala (convenio-no-turno.ts).
+  const convenioNoTurno = travaDeReembolsoLigada(unit.slug) ? avisoDeConvenioDoTurno(textoSemResposta(input.historico) ?? userMessage, lessons, fraseDaFichaQueEmite(unit)) : '';
+  if (convenioNoTurno) dynamic.push(xmlBlock('convenio_neste_turno', convenioNoTurno));
   const memoryBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (memoryBlock) dynamic.push(memoryBlock);
   const outraSofiaBlock = renderConversaComOutraSofia(outraSofia, unit.spineEnabled, relogioDaUnidade(unit, input.agora));

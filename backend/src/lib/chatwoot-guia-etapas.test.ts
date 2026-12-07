@@ -506,3 +506,9 @@ test('o conteúdo do guia leva só ids de conta inteiros e positivos, e os passo
   assert.doesNotMatch(G.PASSOS_SEM_ANTECIPADO.Agendado!.join(' '), /pagou-antecipado|Marque/);
   assert.equal(new Function(`return ${JSON.stringify(c)}`)().semAntecipado.length, 2);
 });
+
+test('só a AULA na tela (pedido da Suzanne, 07/12): título, passos e «Ver o curso inteiro» escondidos pelo CSS do cartão; a aula fica', async () => {
+  const fonte = readFileSync(new URL('./chatwoot-guia-etapas.ts', import.meta.url), 'utf8');
+  assert.ok(fonte.includes(".cab,.passo,.mais{display:none}"), 'título, passos e curso saem da tela');
+  assert.ok(!/.aula{[^}]*display:none/.test(fonte), 'a aula continua visível');
+});

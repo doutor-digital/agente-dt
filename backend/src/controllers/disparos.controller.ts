@@ -24,7 +24,7 @@ import { logger } from '../lib/logger.js';
 import { chamar, contaChatwootDoAmbiente, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { CAIXAS_CLOUD } from '../lib/chatwoot-regua.js';
 import { caixasDaUnidade } from '../lib/robos-estado.js';
-import { freiosDaUnidade } from '../lib/disparo/freios.js';
+import { freiosDaUnidade, textoDosDias } from '../lib/disparo/freios.js';
 import { cancelarOnda, definicaoDaOnda } from '../lib/disparo/onda.js';
 import { motivoSemNumero, telefoneMascarado } from '../lib/disparo/painel.js';
 import { textoFinal, valoresDasVariaveis } from '../lib/disparo/regras.js';
@@ -111,7 +111,7 @@ function contagemPorEstado(linhas: Array<{ ondaId: string; estado: string; _coun
 function resumoDosFreios(unit: Unit, tier: string | null) {
   const f = freiosComOTier(freiosDaUnidade(unit.slug), tier);
   return {
-    janela: `${f.janelaInicio}h às ${f.janelaFim}h${f.soDiasUteis ? ', segunda a sexta, sem feriado nacional' : ''}`,
+    janela: `${f.janelaInicio}h às ${f.janelaFim}h${textoDosDias(f)}`,
     tetoPorHora: f.tetoPorHora,
     tetoPorDia: f.tetoPorDia,
     maxSair: f.maxSair,
@@ -120,7 +120,8 @@ function resumoDosFreios(unit: Unit, tier: string | null) {
     tetoDoTier: tetoDoTier(tier),
     comAgenda: !!unit.spineToken,
     tetoReaisDia: tetoReaisPorDia(),
-    diasUteis: f.soDiasUteis,
+    diasUteis: f.soDiasUteis && !f.diasDaSemana, // com dias próprios (ex. seg-qui) NÃO é «segunda a sexta»: quem lê olha diasDaSemana
+    diasDaSemana: f.diasDaSemana,
   };
 }
 

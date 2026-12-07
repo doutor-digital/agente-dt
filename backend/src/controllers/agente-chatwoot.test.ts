@@ -115,10 +115,10 @@ test('PR 2c: faixa e janela de pausar a Sofia — só no CRM, só quem pode vê 
   assert.ok(fonteFrase, 'achou fraseLembretes');
   const frase = new Function(`${fonteFrase}; return fraseLembretes;`)() as (p: unknown) => string;
   const so = 'Os lembretes do CRM continuam.';
-  assert.equal(frase({ lembretes: { vesperaServidor: true, vesperaRoboKommo: false, d2Servidor: false } }), `A confirmação da véspera enviada pelo nosso servidor TAMBÉM para durante a pausa. ${so}`, 'véspera pelo servidor');
-  assert.equal(frase({ lembretes: { vesperaServidor: false, vesperaRoboKommo: true, d2Servidor: false } }), `A véspera continua (é enviada pelo robô da Kommo). ${so}`, 'véspera pelo robô da Kommo');
-  assert.equal(frase({ lembretes: { vesperaServidor: true, vesperaRoboKommo: false, d2Servidor: true } }), `A confirmação da véspera e o reforço de D-2 enviados pelo nosso servidor TAMBÉM param durante a pausa. ${so}`, 'véspera + D-2');
-  assert.equal(frase({ lembretes: { vesperaServidor: false, vesperaRoboKommo: true, d2Servidor: true } }), `O reforço de D-2 enviado pelo nosso servidor TAMBÉM para durante a pausa. A véspera continua (é enviada pelo robô da Kommo). ${so}`, 'D-2 + robô da Kommo');
+  assert.equal(frase({ lembretes: { vesperaServidor: true, vesperaRoboKommo: false, d2Servidor: false } }), `O lembrete da véspera da consulta, enviado pelo sistema, TAMBÉM para durante a pausa. ${so}`, 'véspera pelo servidor');
+  assert.equal(frase({ lembretes: { vesperaServidor: false, vesperaRoboKommo: true, d2Servidor: false } }), `O lembrete da véspera enviado pelo Kommo continua. ${so}`, 'véspera pelo robô da Kommo');
+  assert.equal(frase({ lembretes: { vesperaServidor: true, vesperaRoboKommo: false, d2Servidor: true } }), `Os lembretes de consulta da véspera e de dois dias antes, enviados pelo sistema, TAMBÉM param durante a pausa. ${so}`, 'véspera + D-2');
+  assert.equal(frase({ lembretes: { vesperaServidor: false, vesperaRoboKommo: true, d2Servidor: true } }), `O lembrete de dois dias antes da consulta, enviado pelo sistema, TAMBÉM para durante a pausa. O lembrete da véspera enviado pelo Kommo continua. ${so}`, 'D-2 + robô da Kommo');
   assert.equal(frase({ lembretes: { vesperaServidor: false, vesperaRoboKommo: false, d2Servidor: false } }), so, 'sem Kommo');
   assert.equal(frase(null), so);
   assert.ok(js.includes('fraseLembretes(PAUSA)') && (js.match(/fraseLembretes\(PAUSA\)/g) ?? []).length === 2, 'faixa E janela usam a frase');

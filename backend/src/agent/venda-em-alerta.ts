@@ -8,6 +8,7 @@
  * aviso vira sempre a mesma frase.
  */
 import { ANTES_DE_DURACAO, HORA, OFERTA_DE_HORARIO, quebrarEmFrases } from './horario-oferecido.js';
+import { marcouNesteTurno } from './reserva-sem-marcar.js';
 
 /** Fronteira de palavra que funciona antes de letra acentuada (o \b do JS não funciona antes de "à"). */
 const INI = String.raw`(?<![\p{L}\p{N}])`;
@@ -120,4 +121,13 @@ export function sobrouVenda(texto: string): boolean {
 const CONFIRMA_AO_PACIENTE = /^(?:Presença confirmada para|Consulta de [^\n]{1,80}? cancelada\.|RECUSADO: este paciente já tem consulta)/;
 export function confirmouConsultaNoTurno(resultadosDasFerramentas: ReadonlyArray<string>): boolean {
   return resultadosDasFerramentas.some((r) => CONFIRMA_AO_PACIENTE.test(String(r ?? '').trim()));
+}
+
+/**
+ * O turno MARCOU, remarcou, cancelou ou confirmou presença (a ferramenta deu certo): a resposta é a única mensagem com o dia e a hora que o paciente
+ * recebe. É o que o guardrail recebe em `consultaMarcada` — em QUALQUER turno, não só no de sinal de alerta (a confirmação de uma marcação comum
+ * também não pode virar «vou confirmar com a equipe» por causa de um `{endereço da unidade}`).
+ */
+export function consultaMarcadaNoTurno(resultadosDasFerramentas: ReadonlyArray<string>): boolean {
+  return marcouNesteTurno(resultadosDasFerramentas) || confirmouConsultaNoTurno(resultadosDasFerramentas);
 }

@@ -1,0 +1,104 @@
+{
+ "acailandia": {
+  "pipelineComercial": "13795975",
+  "pipelineTratamento": "14304315",
+  "emTratamento": "110468755",
+  "alta": "142"
+ },
+ "araguaina": {
+  "pipelineComercial": "13795931",
+  "pipelineTratamento": "14300675",
+  "emTratamento": "110440711",
+  "alta": "142"
+ },
+ "balsas": {
+  "pipelineComercial": "13843399",
+  "pipelineTratamento": "14304415",
+  "emTratamento": "110469451",
+  "alta": "142"
+ },
+ "bebedouro": {
+  "pipelineComercial": "14322239",
+  "pipelineTratamento": "14328427",
+  "emTratamento": "110663495",
+  "alta": "142"
+ },
+ "boituva": {
+  "pipelineComercial": "14329907",
+  "pipelineTratamento": "14329911",
+  "emTratamento": "110675139",
+  "alta": "142"
+ },
+ "canaa": {
+  "pipelineComercial": "13795955",
+  "pipelineTratamento": "14304439",
+  "emTratamento": "110469619",
+  "alta": "142"
+ },
+ "capivari": {
+  "pipelineComercial": "14321907",
+  "pipelineTratamento": "14330027",
+  "emTratamento": "110675819",
+  "alta": "142"
+ },
+ "cerquilho": {
+  "pipelineComercial": "14350451",
+  "pipelineTratamento": "14350523",
+  "emTratamento": "110840551",
+  "alta": "142"
+ },
+ "imperatriz": {
+  "pipelineComercial": "14091100",
+  "pipelineTratamento": "14091116",
+  "emTratamento": "108773168",
+  "alta": "142"
+ },
+ "maraba": {
+  "pipelineComercial": "13789563",
+  "pipelineTratamento": "14305111",
+  "emTratamento": "110475527",
+  "alta": "142"
+ },
+ "parauapebas": {
+  "pipelineComercial": "13759323",
+  "pipelineTratamento": "14305355",
+  "emTratamento": "110477655",
+  "alta": "142"
+ },
+ "porto": {
+  "pipelineComercial": "13775643",
+  "pipelineTratamento": "14304631",
+  "emTratamento": "110471443",
+  "alta": "142"
+ },
+ "rioverde": {
+  "pipelineComercial": "14392763",
+  "pipelineTratamento": "14392767",
+  "emTratamento": "111168667",
+  "alta": "142"
+ },
+ "salto": {
+  "pipelineComercial": "14650675",
+  "pipelineTratamento": "14675783",
+  "emTratamento": "113393407",
+  "alta": "142"
+ },
+ "serra": {
+  "pipelineComercial": "13970471",
+  "pipelineTratamento": "14264580",
+  "emTratamento": "110152120",
+  "alta": "142"
+ },
+ "tatui": {
+  "pipelineComercial": "14627547",
+  "pipelineTratamento": "14692343",
+  "emTratamento": "113526943",
+  "alta": "142"
+ },
+ "taubate": {
+  "pipelineComercial": "14330195",
+  "pipelineTratamento": "14330199",
+  "emTratamento": "110676959",
+  "alta": "142"
+ }
+}
