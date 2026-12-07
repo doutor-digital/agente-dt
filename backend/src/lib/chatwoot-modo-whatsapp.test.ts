@@ -165,13 +165,17 @@ class No {
   removeAttribute(k: string) { this.attrs.delete(k); }
   appendChild(e: No) { this.filhos.push(e); e.parentNode = this; return e; }
   get firstChild() { return this.filhos[0] ?? null; }
+  get lastChild() { return this.filhos[this.filhos.length - 1] ?? null; }
+  get childNodes() { return this.filhos; }
+  removeChild(e: No) { const k = this.filhos.indexOf(e); if (k >= 0) this.filhos.splice(k, 1); e.parentNode = null; return e; }
+  getClientRects() { return [1]; }
   addEventListener(t: string, f: (e?: unknown) => void) { (this.escutas[t] ??= []).push(f); }
   click() { this.clicks++; (this.escutas.click ?? []).forEach((f) => f()); }
   querySelector(sel: string): No | null { return (this.props[sel] as No | undefined) ?? null; }
 }
 function navegador(opts: {
   path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
-  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; area?: boolean; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string;
+  mensagens?: Msg[]; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; area?: boolean; aba?: boolean; atributos?: Record<string, unknown>; fetch?: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<unknown>; cookie?: string; timers?: boolean; larguraConversa?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string;
 }) {
   const attrs = new Map<string, string>();
   const estilos: Array<{ textContent: string; attrs: Map<string, string> }> = [];
@@ -182,7 +186,7 @@ function navegador(opts: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const estado: { ui: Record<string, any> } = { ui: opts.semUi ? {} : { is_contact_sidebar_open: opts.abertaNoChatwoot ?? false, ...(opts.layout ? { conversation_display_type: opts.layout } : {}), ...(opts.uiExtra ?? {}) } };
   const usuario: { id?: number } = opts.semUsuario ? {} : { id: 1 };
-  const chat = { id: 3, messages: opts.mensagens ?? [] };
+  const chat: { id: number; messages: Msg[]; custom_attributes?: Record<string, unknown>; meta?: { sender: { name: string } }; waiting_since?: number; status?: string } = { id: 3, messages: opts.mensagens ?? [], ...(opts.atributos ? { custom_attributes: opts.atributos } : {}) };
   const store = {
     getters: {
       get getUISettings() { return estado.ui; },
@@ -214,6 +218,9 @@ function navegador(opts: {
   const painelScrollTo: number[] = [];
   const body = new No('body');
   // a área das mensagens (1440 px de janela): canto de cima em (97, 1040)
+  const abaNo = opts.aba ? Object.assign(new No('a'), { getBoundingClientRect: () => ({ left: 1100, top: 100, right: 1200, bottom: 134, width: 100, height: 34 }) }) : null; // o link «Tarefas»
+  const wrapNo = opts.larguraConversa ? Object.assign(new No('div'), { getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, width: opts.larguraConversa, height: 800 }) }) : null;
+  const timers: Array<{ fn: () => void; ms: number; ativo: boolean }> = [];
   const areaNo = opts.area ? Object.assign(new No('div'), { getBoundingClientRect: () => ({ left: 100, top: 97, right: 1040, bottom: 897, width: 940, height: 800 }) }) : null;
   let barraNo: No | null = opts.barra ? new No('aside') : null; // a barra do Chatwoot (o ☰ vira o 1º filho dela)
   const enviar = opts.botaoEnviar ? Object.assign(new No('button'), { textContent: opts.botaoEnviar }) : null;
@@ -222,6 +229,8 @@ function navegador(opts: {
     documentElement: html,
     head: html,
     body,
+    cookie: opts.cookie ?? '',
+    createTextNode: (t: string) => Object.assign(new No('#text'), { textContent: t }),
     createElement: (tag: string) => {
       if (tag === 'style') { const e = { textContent: '', attrs: new Map<string, string>(), setAttribute(k: string, v: string) { e.attrs.set(k, v); } }; return e; }
       return new No(tag);
@@ -230,6 +239,8 @@ function navegador(opts: {
       if (sel.startsWith('style[')) return estilos[0] ?? null;
       if (sel === '.conversation-panel') return painel;
       if (sel === '.conversation-details-wrap>div.h-full.min-h-0') return areaNo;
+      if (sel === '.conversation-details-wrap>div.border-b.h-10 li:not(:first-child) a') return abaNo;
+      if (sel === '.conversation-details-wrap') return wrapNo;
       if (sel === BARRA) return barraNo;
       return null;
     },
@@ -270,6 +281,8 @@ function navegador(opts: {
       removeItem: (k: string) => void delete storage[k],
     },
     setInterval: (fn: () => void) => void intervalos.push(fn),
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
+    ...(opts.timers ? { setTimeout: (fn: () => void, ms: number) => { timers.push({ fn, ms, ativo: true }); return timers.length; }, clearTimeout: (id: number) => { if (timers[id - 1]) timers[id - 1]!.ativo = false; } } : {}),
   };
   // teclado: devolve o que o evento fez
   const apertar = (e: Record<string, unknown>) => {
@@ -279,7 +292,7 @@ function navegador(opts: {
     return r;
   };
   const disparar = (tipo: string, ev: Record<string, unknown>) => void (escutasDoc[tipo] ?? []).forEach((f) => f(ev));
-  return { vars, get barraNo() { return barraNo; }, trocarBarra: () => { barraNo = new No('aside'); return barraNo; }, tirarBarra: () => { barraNo = null; }, disparar, enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
+  return { timers, vars, get barraNo() { return barraNo; }, trocarBarra: () => { barraNo = new No('aside'); return barraNo; }, tirarBarra: () => { barraNo = null; }, disparar, enviar, intl, ctx, attrs, estilos, despachos, storage, intervalos, location, get ui() { return estado.ui; }, containers, painel, painelScrollTo, body, apertar, chat, escutasDoc };
 }
 function rodar(codigo: string, n: ReturnType<typeof navegador>) {
   vm.runInNewContext(codigo, n.ctx);
@@ -691,7 +704,13 @@ test('Esc fecha a gaveta (se aberta); Ctrl+Alt+P abre e fecha; nada disso grava 
 });
 
 test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas são teclado, clique, mouse/foco (dica) e rolagem; a única escrita é a gaveta (objeto COMPLETO); o Enter só clica o botão dele', () => {
-  assert.ok(!/fetch\(|XMLHttpRequest|sendBeacon|WebSocket|innerHTML|eval\(|document\.write|\.value\s*=|insertText|execCommand/.test(JS));
+  assert.ok(!/XMLHttpRequest|sendBeacon|WebSocket|innerHTML|eval\(|document\.write|\.value\s*=|insertText|execCommand/.test(JS));
+  // a ÚNICA rede é o cwApi (API do próprio Chatwoot, mesmo endereço, sessão da pessoa) e as ÚNICAS escritas são custom_attributes da conversa (etapa, motivo, «não veio»)
+  assert.equal((JS.match(/fetch\(/g) ?? []).length, 1, 'um só ponto de rede');
+  assert.ok(JS.includes("return fetch('/api/v1/accounts/' + c + '/' + caminho,"));
+  const posts = JS.match(/cwApi\('POST'[^;]*;/g) ?? [];
+  assert.ok(posts.length >= 2 && posts.every((x) => x.includes("'/custom_attributes'")), 'só POST em custom_attributes');
+  assert.ok(!/cwApi\('(PUT|PATCH|DELETE)'/.test(JS) && !/toggle_status|assignments|\/messages|\/labels|\/contacts/.test(JS), 'nunca envia mensagem, resolve, atribui nem mexe em contato/etiqueta');
   const escutas = [...JS.matchAll(/document\.addEventListener\('(\w+)'/g)].map((m) => m[1]);
   assert.deepEqual(escutas, ['keydown', 'keydown', 'click', 'click', 'mouseover', 'mouseout', 'focusin', 'focusout', 'scroll'], 'escutas: teclado (nota/janela de tarefas e atalhos), clique (barra, nota, janela de tarefas), mouse/foco (só a dica do ícone) e rolagem');
   const escritas = JS.match(/\.dispatch\([^;]*;/g) ?? [];
@@ -777,7 +796,7 @@ test('nota privada também envia com Enter, pelo MESMO botão do Chatwoot (que d
   n.apertar({ key: 'Enter', target: e.alvo });
   assert.equal(e.enviar.clicks, 1);
   assert.equal(n.enviar!.getAttribute('data-dd-enviar'), 'Adicionar nota (↵)');
-  assert.ok(!/\/api\/|\.send\(|submit\(\)|requestSubmit|dispatchEvent|new KeyboardEvent/.test(JS), 'só o clique no botão; nenhum envio próprio nem tecla sintética');
+  assert.ok(!/\/api\/|\.send\(|submit\(\)|requestSubmit|dispatchEvent|new KeyboardEvent/.test(JS.split("'/api/v1/accounts/'").join('')), 'só o clique no botão; nenhum envio próprio nem tecla sintética (a única rota é a API de atributos da etapa)');
 });
 
 test('foco no campo de busca da lista aberta (respostas prontas, menção, variável) ou em botão (emoji): o Enter não é do modo', () => {
@@ -1584,4 +1603,218 @@ test('FERRAMENTAS (CSS): perfil, ⤢ e 🕘 são três círculos de 32 px empilh
   assert.ok(regra('[data-dd-wa-reg-btn][aria-pressed="true"]').some((l) => l.includes('background:var(--dd-wa-verde-claro)') && l.includes('filter:none')));
   assert.ok(regra('[data-dd-wa-reg-btn]:focus-visible').length >= 1);
   assert.ok(regra('[data-dd-wa-resp-btn]{').some((l) => l.includes('transform:translateX(-50%)') && l.includes('height:36px')), 'a pílula «Responder» do ampliado');
+});
+
+// ── ETAPA: um botão só, escrita pela API do Chatwoot com a sessão da pessoa, e DESFAZER de 8 s ────────────────────────────────────────────────
+const COOKIE_CW = 'cw_d_session_info=' + encodeURIComponent(JSON.stringify({ 'access-token': 'tk', client: 'cl', uid: 'u@x' }));
+const DEFS = [
+  { attribute_key: 'etapa', attribute_values: ['Novo lead', 'Agendado', 'Compareceu', 'Fechou', 'Perdido', 'Resgate'] },
+  { attribute_key: 'motivo_nao_agendamento', attribute_values: ['Preço', 'Sem tempo', 'Mora longe'] },
+  { attribute_key: 'situacao_consulta', attribute_values: ['Compareceu', 'Faltou'] },
+];
+type Chamada = { url: string; metodo: string; cabecalhos: Record<string, string>; corpo: unknown };
+// um «servidor do Chatwoot» de mentira: guarda os atributos e TROCA o objeto inteiro no POST, como o de verdade
+function servidor(atributos: Record<string, unknown>, falhar?: (c: Chamada) => number | null) {
+  const chamadas: Chamada[] = [];
+  const estado = { atributos: { ...atributos } };
+  const fetchFalso = (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => {
+    const c: Chamada = { url, metodo: init.method ?? 'GET', cabecalhos: init.headers ?? {}, corpo: init.body ? JSON.parse(init.body) : null };
+    chamadas.push(c);
+    const erro = falhar?.(c);
+    const resp = (status: number, json: unknown) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(json) });
+    if (erro) return resp(erro, {});
+    if (url.includes('/custom_attribute_definitions')) return resp(200, DEFS);
+    if (c.metodo === 'GET') return resp(200, { id: 3, custom_attributes: { ...estado.atributos } });
+    if (c.metodo === 'POST' && url.endsWith('/conversations/3/custom_attributes')) { estado.atributos = { ...(c.corpo as { custom_attributes: Record<string, unknown> }).custom_attributes }; return resp(200, { custom_attributes: estado.atributos }); }
+    return resp(404, {});
+  };
+  return { chamadas, estado, fetchFalso };
+}
+const esperar = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); };
+const etapaNo = (n: ReturnType<typeof navegador>) => n.body.filhos.find((b) => b.getAttribute('data-dd-wa-etapa') === '1')!;
+const desfazerNo = (n: ReturnType<typeof navegador>) => n.body.filhos.find((b) => b.getAttribute('data-dd-wa-desfazer') === '1')!;
+const avisoNo = (n: ReturnType<typeof navegador>) => n.body.filhos.find((b) => b.getAttribute('data-dd-wa-aviso') === '1')!;
+const itens = (n: ReturnType<typeof navegador>) => etapaNo(n).lastChild!.filhos.filter((x) => x.getAttribute('role') === 'menuitem');
+const rotuloDe = (x: No) => x.filhos[x.filhos.length - 1]!.filhos[0]!.textContent;
+function montarEtapa(atributos: Record<string, unknown>, extra: { falhar?: (c: Chamada) => number | null; larguraConversa?: number; larguraTela?: number } = {}) {
+  const srv = servidor(atributos, extra.falhar);
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aba: true, atributos, fetch: srv.fetchFalso, cookie: COOKIE_CW, timers: true, larguraConversa: extra.larguraConversa, larguraTela: extra.larguraTela });
+  rodar(JS, n);
+  return { n, srv };
+}
+
+test('ETAPA: o botão «Etapa: Agendado ▾» fica à esquerda do «Tarefas» (o JS mede, o CSS posiciona); sem o «Tarefas» ou sem conversa não aparece; nada é gravado só de olhar', () => {
+  const { n, srv } = montarEtapa({ etapa: 'Agendado' });
+  const r = etapaNo(n);
+  assert.ok(r, 'nasce com a conversa aberta');
+  assert.equal(r.hidden, false);
+  const ab = r.firstChild!;
+  assert.equal(ab.filhos[0]!.textContent, 'Etapa');
+  assert.equal(ab.filhos[1]!.textContent, ': Agendado');
+  assert.equal(ab.getAttribute('aria-haspopup'), 'menu');
+  assert.equal(ab.getAttribute('aria-expanded'), 'false');
+  assert.ok(ab.getAttribute('aria-label')!.startsWith('Etapa: Agendado'));
+  assert.equal(n.vars.get('--dd-wa-etapa-topo'), '100px', 'alinhado ao «Tarefas» (34 px)');
+  assert.equal(n.vars.get('--dd-wa-etapa-dir'), String(1440 - 1100 + 8) + 'px', 'à esquerda do «Tarefas», 8 px de folga');
+  assert.equal(n.vars.get('--dd-wa-etapa-esq'), '1208px', 'celular: à direita do «Tarefas»');
+  assert.equal(srv.chamadas.length, 0, 'olhar não grava nem lê');
+  // sem etapa: só «Etapa ▾»
+  const sem = montarEtapa({});
+  assert.equal(etapaNo(sem.n).firstChild!.filhos[1]!.textContent, '');
+  // sem o botão «Tarefas» (caixa sem Dashboard App): some, sem chute de posição
+  const nA = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, atributos: { etapa: 'Agendado' } });
+  rodar(JS, nA);
+  assert.equal(etapaNo(nA).hidden, true);
+});
+
+test('ETAPA: o texto encolhe pela largura da conversa: «Etapa: Agendado ▾» → «Etapa ▾» → «▾»; no celular fica inteiro', () => {
+  const tam = (larguraConversa: number, larguraTela = 1440) => etapaNo(montarEtapa({ etapa: 'Agendado' }, { larguraConversa, larguraTela }).n).getAttribute('data-dd-tam');
+  assert.equal(tam(900), 'cheio');
+  assert.equal(tam(720), 'cheio');
+  assert.equal(tam(650), 'curto');
+  assert.equal(tam(560), 'curto');
+  assert.equal(tam(480), 'seta');
+  assert.equal(tam(340, 390), 'cheio', 'celular: o botão fica numa linha própria, com espaço');
+  const ab = montarEtapa({ etapa: 'Agendado' }, { larguraConversa: 480 }).n;
+  assert.ok(etapaNo(ab).firstChild!.getAttribute('aria-label')!.startsWith('Etapa: Agendado'), '«▾» sozinho continua com nome e dica');
+});
+
+test('ETAPA: «Veio» grava só custom_attributes.etapa = Compareceu pela API, com a sessão da pessoa, SEM perder os outros atributos; a barra «Etapa: Compareceu · Desfazer» dura 8 s', async () => {
+  const { n, srv } = montarEtapa({ etapa: 'Agendado', data_consulta: '2026-12-08', hora_consulta: '11:00' });
+  etapaNo(n).firstChild!.click();
+  await esperar();
+  assert.equal(etapaNo(n).firstChild!.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(itens(n).map(rotuloDe), ['Agendou', 'Veio', 'Fechou', 'Perdido'], 'só as etapas que o CRM tem (Compareceu, Agendado, Fechou, Perdido existem nas opções)');
+  assert.equal(itens(n)[0]!.hasAttribute('data-on'), true, 'a atual vem marcada');
+  itens(n)[1]!.click();
+  await esperar();
+  const [defs, ler, gravar] = srv.chamadas;
+  assert.ok(defs!.url.endsWith('/api/v1/accounts/4/custom_attribute_definitions?attribute_model=0'));
+  assert.equal(ler!.metodo, 'GET'); assert.equal(ler!.url, '/api/v1/accounts/4/conversations/3');
+  assert.equal(gravar!.metodo, 'POST'); assert.equal(gravar!.url, '/api/v1/accounts/4/conversations/3/custom_attributes');
+  assert.deepEqual(gravar!.corpo, { custom_attributes: { etapa: 'Compareceu', data_consulta: '2026-12-08', hora_consulta: '11:00' } }, 'o objeto INTEIRO, só com a etapa trocada');
+  assert.equal(gravar!.cabecalhos['access-token'], 'tk'); assert.equal(gravar!.cabecalhos.client, 'cl'); assert.equal(gravar!.cabecalhos.uid, 'u@x');
+  assert.equal(srv.chamadas.length, 3, 'nada além de definições, leitura e uma gravação');
+  assert.deepEqual(srv.estado.atributos, { etapa: 'Compareceu', data_consulta: '2026-12-08', hora_consulta: '11:00' });
+  // o botão já mostra o valor novo, e a barra de desfazer aparece
+  assert.equal(etapaNo(n).firstChild!.filhos[1]!.textContent, ': Compareceu');
+  const d = desfazerNo(n);
+  assert.equal(d.hidden, false);
+  assert.equal(d.firstChild!.filhos[0]!.textContent, 'Etapa: ', 'rótulo');
+  assert.equal(d.firstChild!.filhos[1]!.textContent, 'Compareceu');
+  assert.equal(d.filhos[1]!.textContent, 'Desfazer');
+  assert.equal(d.getAttribute('role'), 'status');
+  assert.ok(n.timers.some((t) => t.ms === 8000 && t.ativo), 'some sozinha em 8 s');
+  assert.equal(d.lastChild!.style.width, '0', 'a barrinha anda até zero');
+  assert.equal(d.lastChild!.style.transition, 'width 8s linear');
+  n.timers.filter((t) => t.ms === 8000).forEach((t) => t.fn());
+  assert.equal(d.hidden, true, 'passados os 8 s a barra some');
+});
+
+test('DESFAZER: volta o valor de ANTES pela API (lendo a conversa de novo, para não apagar o que mudou no meio) e avisa «Desfeito»', async () => {
+  const { n, srv } = montarEtapa({ etapa: 'Agendado', qualificacao: 'quente' });
+  etapaNo(n).firstChild!.click(); await esperar();
+  itens(n)[1]!.click(); await esperar();
+  srv.estado.atributos.etapa_extra = 'mudou no meio'; // alguém mexeu em outro campo depois da gravação
+  desfazerNo(n).filhos[1]!.click();
+  assert.equal(desfazerNo(n).hidden, true, 'a barra some ao clicar');
+  await esperar();
+  assert.deepEqual(srv.estado.atributos, { etapa: 'Agendado', qualificacao: 'quente', etapa_extra: 'mudou no meio' });
+  assert.equal(avisoNo(n).textContent, 'Desfeito.');
+  assert.equal(etapaNo(n).firstChild!.filhos[1]!.textContent, ': Agendado');
+});
+
+test('PERDIDO: pergunta SÓ o motivo, com as opções do próprio CRM; grava etapa + motivo juntos; Desfazer remove o motivo que não existia', async () => {
+  const { n, srv } = montarEtapa({ etapa: 'Agendado' });
+  etapaNo(n).firstChild!.click(); await esperar();
+  itens(n)[3]!.click(); await esperar();
+  assert.equal(srv.chamadas.filter((c) => c.metodo === 'POST').length, 0, 'ainda NÃO gravou: falta o motivo');
+  assert.deepEqual(itens(n).map(rotuloDe), ['Preço', 'Sem tempo', 'Mora longe', '← Voltar']);
+  assert.equal(etapaNo(n).lastChild!.filhos[0]!.textContent, 'Qual o motivo de ter perdido?');
+  itens(n)[1]!.click(); await esperar();
+  const post = srv.chamadas.filter((c) => c.metodo === 'POST');
+  assert.equal(post.length, 1);
+  assert.deepEqual(post[0]!.corpo, { custom_attributes: { etapa: 'Perdido', motivo_nao_agendamento: 'Sem tempo' } });
+  assert.equal(desfazerNo(n).firstChild!.filhos[1]!.textContent, 'Perdido');
+  desfazerNo(n).filhos[1]!.click(); await esperar();
+  assert.deepEqual(srv.estado.atributos, { etapa: 'Agendado' }, 'o motivo que não existia some de novo');
+  // «Voltar» devolve ao menu, sem gravar
+  const o = montarEtapa({ etapa: 'Agendado' });
+  etapaNo(o.n).firstChild!.click(); await esperar();
+  itens(o.n)[3]!.click(); await esperar();
+  itens(o.n)[3]!.click();
+  assert.equal(etapaNo(o.n).lastChild!.filhos[0]!.textContent, 'Mudar a etapa');
+  assert.equal(o.srv.chamadas.filter((c) => c.metodo === 'POST').length, 0);
+});
+
+test('PERDIDO sem a lista de motivos no CRM: não grava e diz o que fazer (nada de inventar motivo)', async () => {
+  const srv = servidor({ etapa: 'Agendado' });
+  const semMotivos = (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => srv.fetchFalso(url, init).then((r) => (url.includes('/custom_attribute_definitions') ? { ok: true, status: 200, json: () => Promise.resolve(DEFS.filter((d) => d.attribute_key === 'etapa')) } : r));
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aba: true, atributos: { etapa: 'Agendado' }, fetch: semMotivos, cookie: COOKIE_CW, timers: true });
+  rodar(JS, n);
+  etapaNo(n).firstChild!.click(); await esperar();
+  itens(n)[3]!.click(); await esperar();
+  assert.deepEqual(itens(n).map(rotuloDe), ['← Voltar'], 'sem opções para escolher');
+  assert.equal(etapaNo(n).lastChild!.filhos[0]!.textContent, 'Não achei a lista de motivos.', 'o título não promete o que não há nem fica «carregando» para sempre');
+  assert.ok(etapaNo(n).lastChild!.filhos[1]!.textContent.includes('Perdido: …'), 'e diz o caminho');
+  assert.equal(srv.chamadas.filter((c) => c.metodo === 'POST').length, 0);
+});
+
+test('ETAPA com erro: servidor recusa → nada muda, aparece o aviso que ensina o que fazer e NÃO há barra de desfazer; sem permissão (403) diz isso', async () => {
+  const { n, srv } = montarEtapa({ etapa: 'Agendado' }, { falhar: (c) => (c.metodo === 'POST' ? 500 : null) });
+  etapaNo(n).firstChild!.click(); await esperar();
+  itens(n)[1]!.click(); await esperar();
+  assert.equal(avisoNo(n).textContent, 'Não consegui gravar agora. Nada foi mudado: tente de novo.');
+  assert.equal(avisoNo(n).hidden, false);
+  assert.equal(avisoNo(n).getAttribute('role'), 'status');
+  assert.equal(desfazerNo(n), undefined, 'nada a desfazer');
+  assert.equal(etapaNo(n).firstChild!.filhos[1]!.textContent, ': Agendado', 'o botão segue com o valor que vale');
+  assert.equal(etapaNo(n).firstChild!.disabled, false, 'e volta a funcionar');
+  assert.equal(srv.estado.atributos.etapa, 'Agendado');
+  const p = montarEtapa({ etapa: 'Agendado' }, { falhar: (c) => (c.metodo === 'POST' ? 403 : null) });
+  etapaNo(p.n).firstChild!.click(); await esperar();
+  itens(p.n)[1]!.click(); await esperar();
+  assert.equal(avisoNo(p.n).textContent, 'Você não tem permissão para mudar isso.');
+  // sem sessão do Chatwoot (cookie ausente): nem tenta, avisa
+  const sem = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aba: true, atributos: { etapa: 'Agendado' }, fetch: srv.fetchFalso, cookie: '', timers: true });
+  rodar(JS, sem);
+  const antes = srv.chamadas.length;
+  etapaNo(sem).firstChild!.click(); await esperar();
+  itens(sem)[1]!.click(); await esperar();
+  assert.equal(srv.chamadas.length, antes, 'sem sessão não há chamada');
+  assert.ok(avisoNo(sem).textContent.includes('Nada foi mudado'));
+});
+
+test('ETAPA: Esc fecha o menu (e devolve o foco ao botão); clicar fora também; só um gravar por vez; trocar de conversa fecha', async () => {
+  const { n, srv } = montarEtapa({ etapa: 'Agendado' });
+  const ab = etapaNo(n).firstChild!;
+  ab.click(); await esperar();
+  assert.equal(etapaNo(n).lastChild!.hidden, false);
+  const esc = n.apertar({ key: 'Escape' });
+  assert.equal(esc.prevenido, true); assert.equal(esc.parou, true, 'o Esc é do menu (não fecha a gaveta nem a tela do menu.js)');
+  assert.equal(etapaNo(n).lastChild!.hidden, true);
+  assert.equal(ab.getAttribute('aria-expanded'), 'false');
+  assert.ok(ab.focos >= 1, 'o foco volta ao botão');
+  ab.click(); await esperar();
+  n.disparar('click', { target: { id: '', closest: () => null } });
+  assert.equal(etapaNo(n).lastChild!.hidden, true, 'clique fora fecha');
+  ab.click(); await esperar();
+  n.disparar('click', { target: { id: '', closest: (sel: string) => (sel === '[data-dd-wa-etapa]' ? etapaNo(n) : null) } });
+  assert.equal(etapaNo(n).lastChild!.hidden, false, 'clique dentro não fecha');
+  n.chat.id = 99; // outra conversa
+  passar(n);
+  assert.equal(etapaNo(n).lastChild!.hidden, true, 'trocou de conversa: o menu fecha');
+  assert.equal(srv.chamadas.filter((c) => c.metodo === 'POST').length, 0);
+});
+
+test('ETAPA (CSS): botão de 34 px à esquerda do «Tarefas» pelas variáveis, menu com itens de 44 px, foco visível, barra de desfazer escura com 8 s e sem animar para quem pede menos movimento', () => {
+  const E = 'html[data-dd-wa] [data-dd-wa-etapa]';
+  assert.ok(regra(E + '{position:fixed').some((l) => l.includes('top:var(--dd-wa-etapa-topo,14px)!important') && l.includes('right:var(--dd-wa-etapa-dir,200px)!important')));
+  assert.ok(CSS_MODO_WHATSAPP.includes('@media (max-width:767px){\n' + E + '{right:auto!important;left:var(--dd-wa-etapa-esq,120px)!important'), 'celular: à direita do «Tarefas»');
+  assert.ok(regra(E + '>button.abre{').some((l) => l.includes('height:34px') && l.includes('border-radius:9999px')));
+  assert.ok(regra(E + '>.menu button{').some((l) => l.includes('min-height:44px')), 'alvo de toque de 44 px');
+  assert.ok(regra(E + ' button:focus-visible{').length === 1);
+  assert.ok(regra(E + '[data-dd-tam="seta"]>button.abre .e,').length === 1, 'só a seta nas conversas estreitas');
+  assert.ok(regra('[data-dd-wa-desfazer]{position:fixed').some((l) => l.includes('z-index:71') && l.includes('bottom:calc(env(safe-area-inset-bottom,0px) + 22px)')));
+  assert.ok(CSS_MODO_WHATSAPP.includes('@media (prefers-reduced-motion:reduce){\nhtml[data-dd-wa] [data-dd-wa-desfazer] .barra{display:none}'));
 });

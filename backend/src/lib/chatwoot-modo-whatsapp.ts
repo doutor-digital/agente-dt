@@ -296,6 +296,47 @@ const REGRAS: string[] = [
   // registros AUTOMÁTICOS (agenda da franquia, régua, IA pausada/reativada, alerta «esperando resposta» e linhas de atividade menos «Atribuído a…») ficam escondidos por padrão: as mensagens vêm primeiro.
   // O JS só marca `data-dd-auto`; o 🕘 liga `data-dd-wa-reg` no <html> e eles voltam. Nada é apagado.
   `${R}:not([data-dd-wa-reg]) [data-dd-auto]{display:none!important}`,
+  // ── ETAPA (um botão só, à esquerda do «Tarefas») + aviso e DESFAZER de 8 s (prévia aprovada em 07/12) ──────────────────────────────────────────────────────────────
+  // O botão é um nó no <body>; o JS só mede o «Tarefas» e grava `--dd-wa-etapa-topo` e `--dd-wa-etapa-dir` (celular: `--dd-wa-etapa-esq`, à direita do «Tarefas», na mesma linha). O texto encolhe pela largura da conversa
+  // (`data-dd-tam`): «Etapa: Agendado ▾» → «Etapa ▾» → «▾» (com dica), nada se sobrepõe
+  `${R} [data-dd-wa-etapa]{position:fixed;z-index:56;top:var(--dd-wa-etapa-topo,14px)!important;right:var(--dd-wa-etapa-dir,200px)!important;font-family:var(--dd-wa-fonte)}`,
+  '@media (max-width:767px){',
+  `${R} [data-dd-wa-etapa]{right:auto!important;left:var(--dd-wa-etapa-esq,120px)!important;max-width:calc(100vw - var(--dd-wa-etapa-esq,120px) - 12px)}`,
+  '}',
+  `${R} [data-dd-wa-etapa][hidden]{display:none}`,
+  `${R} [data-dd-wa-etapa]>button.abre{display:inline-flex;align-items:center;gap:6px;height:34px;max-width:100%;padding:0 14px;border:1px solid var(--dd-wa-linha);border-radius:9999px;background:var(--dd-wa-lista);color:var(--dd-wa-texto);font:600 13px/1 var(--dd-wa-fonte);cursor:pointer;white-space:nowrap}`,
+  `${R} [data-dd-wa-etapa]>button.abre:hover{background:var(--dd-wa-hover)}`,
+  `${R} [data-dd-wa-etapa]>button.abre[aria-expanded="true"]{background:var(--dd-wa-verde-claro);border-color:var(--dd-wa-verde-texto);color:var(--dd-wa-verde-texto)}`,
+  `${R} [data-dd-wa-etapa]>button.abre .v{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--dd-wa-verde-texto)}`,
+  `${R} [data-dd-wa-etapa]>button.abre .seta{flex:none;color:var(--dd-wa-texto2);font-size:10px}`,
+  `${R} [data-dd-wa-etapa][data-dd-tam="curto"]>button.abre .v{display:none}`,
+  `${R} [data-dd-wa-etapa][data-dd-tam="seta"]>button.abre{padding:0 12px}`,
+  `${R} [data-dd-wa-etapa][data-dd-tam="seta"]>button.abre .e,${R} [data-dd-wa-etapa][data-dd-tam="seta"]>button.abre .v{display:none}`,
+  `${R} [data-dd-wa-etapa]>.menu{position:absolute;top:40px;right:0;min-width:248px;max-width:calc(100vw - 16px);padding:6px;border:1px solid var(--dd-wa-linha);border-radius:12px;background:var(--dd-wa-lista);color:var(--dd-wa-texto);box-shadow:0 8px 28px rgba(11,20,26,.22)}`,
+  '@media (max-width:767px){',
+  `${R} [data-dd-wa-etapa]>.menu{right:auto;left:0}`,
+  '}',
+  `${R} [data-dd-wa-etapa]>.menu[hidden]{display:none}`,
+  `${R} [data-dd-wa-etapa]>.menu button{display:flex;width:100%;align-items:center;gap:10px;min-height:44px;padding:6px 10px;border:0;border-radius:8px;background:none;color:var(--dd-wa-texto);font:500 14px/1.25 var(--dd-wa-fonte);text-align:left;cursor:pointer}`,
+  `${R} [data-dd-wa-etapa]>.menu button:hover{background:var(--dd-wa-hover)}`,
+  `${R} [data-dd-wa-etapa]>.menu button[data-on]{background:var(--dd-wa-verde-claro);color:var(--dd-wa-verde-texto);font-weight:600}`,
+  `${R} [data-dd-wa-etapa]>.menu button:disabled{opacity:.55;cursor:default}`,
+  `${R} [data-dd-wa-etapa]>.menu small{display:block;color:var(--dd-wa-texto2);font-size:12px;font-weight:400}`,
+  `${R} [data-dd-wa-etapa]>.menu .tit{padding:6px 10px 4px;color:var(--dd-wa-texto2);font:600 12px/16px var(--dd-wa-fonte)}`,
+  `${R} [data-dd-wa-etapa]>.menu button.voltar{min-height:36px;color:var(--dd-wa-texto2)}`,
+  `${R} [data-dd-wa-etapa] button:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
+  // aviso rápido (erro que ensina a sair, «Desfeito») e a barra de DESFAZER: 8 s com a barrinha andando; sem animação para quem pede menos movimento
+  `${R} [data-dd-wa-aviso]{position:fixed;left:50%;bottom:76px;transform:translateX(-50%);z-index:70;max-width:min(520px,calc(100vw - 24px));padding:8px 14px;border-radius:10px;background:#111b21;color:#fff;font:500 13px/1.4 var(--dd-wa-fonte);box-shadow:0 6px 20px rgba(0,0,0,.25)}`,
+  `${R} [data-dd-wa-desfazer]{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 22px);transform:translateX(-50%);z-index:71;display:flex;align-items:center;gap:14px;max-width:calc(100vw - 24px);padding:10px 8px 10px 16px;border-radius:10px;background:#111b21;color:#fff;font:500 14px/1.3 var(--dd-wa-fonte);box-shadow:0 8px 24px rgba(0,0,0,.28);overflow:hidden}`,
+  `${R} [data-dd-wa-aviso][hidden],${R} [data-dd-wa-desfazer][hidden]{display:none}`,
+  `${R} [data-dd-wa-desfazer] .t{min-width:0}`,
+  `${R} [data-dd-wa-desfazer] button{flex:none;min-height:36px;padding:0 12px;border:0;border-radius:8px;background:none;color:var(--dd-wa-verde);font:700 14px/1 var(--dd-wa-fonte);cursor:pointer}`,
+  `${R} [data-dd-wa-desfazer] button:hover{background:rgba(255,255,255,.12)}`,
+  `${R} [data-dd-wa-desfazer] button:focus-visible{outline:2px solid #fff;outline-offset:-2px}`,
+  `${R} [data-dd-wa-desfazer] .barra{position:absolute;left:0;bottom:0;height:3px;width:100%;background:var(--dd-wa-verde)}`,
+  '@media (prefers-reduced-motion:reduce){',
+  `${R} [data-dd-wa-desfazer] .barra{display:none}`,
+  '}',
   // ── FILTROS em botões grandes acima da lista (pedido da Suzanne, 07/12: «pense nelas como crianças de 5 anos»; prévia aprovada) ─────────────
   // linha: Todas · Responder · Novos · Quentes · «＋ Avançado» (abre uma grade com as outras pastas). Cada botão só ABRE uma pasta que já existe na conta.
   `${R} [data-dd-filtros]{flex-shrink:0;height:auto!important;padding:8px 12px;border-bottom:1px solid var(--dd-wa-linha)}`,
@@ -1013,6 +1054,7 @@ const MODO_JS = String.raw`(function(){
       if (!ligado()) return;
       var t = e.target; if (!t || !t.closest) return;
       if (t.id === 'dd-modal-fundo' || t.closest('#dd-modal-x')) { fecharModal(); return; }
+      if (etapaAberta() && !t.closest('[data-dd-wa-etapa]')) fecharEtapa(false); // clique fora fecha o menu da etapa
       var n = t.closest(NOTA);
       if (n) {
         if (t.closest('a,button')) return; // link e botão dentro da nota seguem o caminho deles
@@ -1025,6 +1067,7 @@ const MODO_JS = String.raw`(function(){
   function tecladoEnxuto(e){
     try {
       if (!ligado() || e.isComposing) return;
+      if (e.key === 'Escape' && etapaAberta()) { e.preventDefault(); e.stopImmediatePropagation(); fecharEtapa(true); return; }
       if (e.key === 'Escape' && modalAberto()) { e.preventDefault(); e.stopImmediatePropagation(); fecharModal(); return; }
       if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey && e.target && e.target.matches && e.target.matches(NOTA)) { e.preventDefault(); e.stopImmediatePropagation(); alternarNota(e.target); }
     } catch (x) {}
@@ -1038,6 +1081,8 @@ const MODO_JS = String.raw`(function(){
     if (h.style && h.style.removeProperty) { h.style.removeProperty('--dd-wa-ferr-topo'); h.style.removeProperty('--dd-wa-ferr-dir'); }
     if (btnReg) btnReg.hidden = true; if (btnResp) btnResp.hidden = true;
     if (areaObs) { try { areaObs.disconnect(); } catch (e) {} obsArea = null; }
+    if (etapaRaiz) { fecharEtapa(false); etapaRaiz.hidden = true; }
+    esconderDesfazer(); if (avisoNo) avisoNo.hidden = true;
     atualizarModal();
   }
 
@@ -1108,6 +1153,209 @@ const MODO_JS = String.raw`(function(){
     }
   }
 
+  // ── ETAPA: um botão só, à esquerda do «Tarefas»; grava no Chatwoot com a sessão da PRÓPRIA pessoa e sempre oferece DESFAZER por 8 s ──────────────────────────────────────────────────
+  // As únicas escritas deste bloco: POST conversations/ID/custom_attributes (o Chatwoot TROCA o objeto inteiro, por isso lê a conversa de novo, junta e manda tudo) — na etapa, no motivo da perda e no «Não veio».
+  // Nunca envia mensagem, nunca resolve nem atribui a conversa. Lê a etapa de custom_attributes.etapa; os motivos, das opções do atributo motivo_nao_agendamento no próprio CRM (nada inventado).
+  var ETAPAS = [
+    { ic: '📅', rot: 'Agendou', grava: 'Agendado', iguais: ['Agendado', 'Confirmado'], dica: 'marcou a avaliação' },
+    { ic: '✅', rot: 'Veio', grava: 'Compareceu', iguais: ['Compareceu'], dica: 'compareceu à avaliação' },
+    { ic: '💰', rot: 'Fechou', grava: 'Fechou', iguais: ['Fechou'], dica: 'fechou o tratamento' },
+    { ic: '✖', rot: 'Perdido', grava: 'Perdido', iguais: ['Perdido', 'Frio'], dica: 'pergunta só o motivo' }
+  ];
+  var etapaRaiz = null, etapaVista = 'menu', etapaChat = null, salvando = false, defsCw = null, defsEm = 0, defsPend = null, defsErro = false, sobre = {};
+  var desfBarra = null, desfTempo = null, desfFn = null, avisoNo = null, avisoTempo = null;
+
+  function sessaoCw(){
+    var m = document.cookie && document.cookie.match(/(?:^|; )cw_d_session_info=([^;]*)/); if (!m) return null;
+    try { var j = JSON.parse(decodeURIComponent(m[1])); return j['access-token'] && j.client && j.uid ? { token: j['access-token'], client: j.client, uid: j.uid } : null; } catch (e) { return null; }
+  }
+  // a API do próprio Chatwoot, no mesmo endereço da tela e com a sessão da pessoa (os mesmos cabeçalhos que a tela dele manda)
+  function cwApi(metodo, caminho, corpo){
+    var s = sessaoCw(), c = contaDaUrl();
+    if (!s || c === null || typeof fetch !== 'function') return Promise.reject(new Error('sem-sessao'));
+    var h = { 'access-token': s.token, client: s.client, uid: s.uid, Accept: 'application/json' };
+    if (corpo) h['Content-Type'] = 'application/json';
+    return fetch('/api/v1/accounts/' + c + '/' + caminho, { method: metodo, headers: h, body: corpo ? JSON.stringify(corpo) : undefined, credentials: 'same-origin' })
+      .then(function(r){ if (!r.ok) { var e = new Error('http ' + r.status); e.status = r.status; throw e; } return r.status === 204 ? null : r.json(); });
+  }
+  // as definições dos atributos da conta (opções de etapa e de motivo): uma leitura a cada 10 min, no máximo
+  function carregarDefs(){
+    if (defsCw && Date.now() - defsEm < 600000) return Promise.resolve(defsCw);
+    if (defsPend) return defsPend;
+    defsErro = false;
+    defsPend = cwApi('GET', 'custom_attribute_definitions?attribute_model=0').then(function(l){
+      var m = {}; (Array.isArray(l) ? l : []).forEach(function(d){ if (d && d.attribute_key) m[d.attribute_key] = d; });
+      defsCw = m; defsEm = Date.now(); defsPend = null; return m;
+    }, function(e){ defsPend = null; defsErro = true; throw e; });
+    return defsPend;
+  }
+  function opcoesDe(chave){ var d = defsCw && defsCw[chave], l = d && d.attribute_values; return Array.isArray(l) ? l : null; }
+
+  // o que o CRM ainda não devolveu (acabamos de gravar) vale por 15 s; depois manda o do Chatwoot
+  function marcarSobre(id, attrs){ var o = sobre[id] && Date.now() < sobre[id].ate ? sobre[id].attrs : {}; for (var k in attrs) if (Object.prototype.hasOwnProperty.call(attrs, k)) o[k] = attrs[k] === undefined ? '' : attrs[k]; sobre[id] = { ate: Date.now() + 15000, attrs: o }; }
+  function chatComSobre(chat){
+    var o = chat && sobre[chat.id]; if (!o || Date.now() >= o.ate) return chat;
+    var at = {}, a = chat.custom_attributes || {}, k; for (k in a) if (Object.prototype.hasOwnProperty.call(a, k)) at[k] = a[k];
+    for (k in o.attrs) if (Object.prototype.hasOwnProperty.call(o.attrs, k)) at[k] = o.attrs[k];
+    var c = {}; for (k in chat) if (Object.prototype.hasOwnProperty.call(chat, k)) c[k] = chat[k];
+    c.custom_attributes = at; return c;
+  }
+  function etapaAtual(chat){ var c = chatComSobre(chat); return String((c && c.custom_attributes && c.custom_attributes.etapa) || ''); }
+
+  function mostrarAviso(texto){
+    if (!avisoNo) {
+      avisoNo = document.createElement('div'); avisoNo.setAttribute('data-dd-wa-aviso', '1'); avisoNo.setAttribute('role', 'status'); avisoNo.setAttribute('aria-live', 'polite'); avisoNo.hidden = true;
+      document.body.appendChild(avisoNo);
+    }
+    avisoNo.textContent = texto; avisoNo.hidden = false;
+    if (typeof setTimeout === 'function') { if (avisoTempo && typeof clearTimeout === 'function') clearTimeout(avisoTempo); avisoTempo = setTimeout(function(){ if (avisoNo) avisoNo.hidden = true; }, 5000); }
+  }
+  function esconderDesfazer(){
+    if (desfBarra) desfBarra.hidden = true;
+    if (desfTempo && typeof clearTimeout === 'function') clearTimeout(desfTempo);
+    desfTempo = null; desfFn = null;
+  }
+  // «Etapa: Agendado · Desfazer»: 8 s com uma barrinha que anda (sem animar para quem pede menos movimento); Desfazer volta o valor de antes pela API
+  function mostrarDesfazer(rotulo, valor, volta){
+    if (!desfBarra) {
+      var d = document.createElement('div'); d.setAttribute('data-dd-wa-desfazer', '1'); d.setAttribute('role', 'status'); d.setAttribute('aria-live', 'polite'); d.hidden = true;
+      var t = document.createElement('span'); t.className = 't';
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = 'Desfazer';
+      var br = document.createElement('span'); br.className = 'barra'; br.setAttribute('aria-hidden', 'true');
+      b.addEventListener('click', function(){ var f = desfFn; esconderDesfazer(); if (f) f(); });
+      d.appendChild(t); d.appendChild(b); d.appendChild(br);
+      document.body.appendChild(d); desfBarra = d;
+    }
+    var tx = desfBarra.firstChild; while (tx.firstChild) tx.removeChild(tx.firstChild);
+    tx.appendChild(document.createTextNode(rotulo + ' ')); var st = document.createElement('strong'); st.textContent = valor; tx.appendChild(st);
+    desfFn = volta; desfBarra.hidden = false;
+    var barra = desfBarra.lastChild, reduz = false;
+    try { reduz = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) {}
+    if (barra.style) { barra.style.transition = 'none'; barra.style.width = '100%'; if (!reduz) { void barra.offsetWidth; barra.style.transition = 'width 8s linear'; barra.style.width = '0'; } }
+    if (typeof setTimeout === 'function') { if (desfTempo && typeof clearTimeout === 'function') clearTimeout(desfTempo); desfTempo = setTimeout(esconderDesfazer, 8000); }
+  }
+  function copiaAtributos(c){ var o = {}, a = (c && c.custom_attributes) || {}; for (var k in a) if (Object.prototype.hasOwnProperty.call(a, k)) o[k] = a[k]; return o; }
+  function porQueFalhou(e){ return e && (e.status === 401 || e.status === 403) ? 'Você não tem permissão para mudar isso.' : 'Não consegui gravar agora. Nada foi mudado: tente de novo.'; }
+  // lê a conversa de novo (o Chatwoot TROCA o objeto inteiro), muda só as chaves pedidas e grava; devolve o que valia antes para o Desfazer
+  function gravarAtributos(chat, mudancas, rotulo, valor){
+    if (salvando || !chat) return Promise.resolve(false);
+    var id = chat.id; salvando = true; atualizarEtapa();
+    return cwApi('GET', 'conversations/' + id).then(function(c){
+      var atual = copiaAtributos(c), novo = copiaAtributos(c), antes = {}, k;
+      for (k in mudancas) if (Object.prototype.hasOwnProperty.call(mudancas, k)) { antes[k] = Object.prototype.hasOwnProperty.call(atual, k) ? atual[k] : undefined; novo[k] = mudancas[k]; }
+      return cwApi('POST', 'conversations/' + id + '/custom_attributes', { custom_attributes: novo }).then(function(){
+        salvando = false;
+        try { marcarSobre(id, mudancas); atualizarEtapa(); mostrarDesfazer(rotulo, valor, function(){ desfazerAtributos(id, antes); }); } catch (e) {}
+        return true;
+      });
+    }).then(function(ok){ return ok; }, function(e){ salvando = false; try { atualizarEtapa(); mostrarAviso(porQueFalhou(e)); } catch (x) {} return false; });
+  }
+  function desfazerAtributos(id, antes){
+    return cwApi('GET', 'conversations/' + id).then(function(c){
+      var novo = copiaAtributos(c), k;
+      for (k in antes) if (Object.prototype.hasOwnProperty.call(antes, k)) { if (antes[k] === undefined) delete novo[k]; else novo[k] = antes[k]; }
+      return cwApi('POST', 'conversations/' + id + '/custom_attributes', { custom_attributes: novo });
+    }).then(function(){ try { marcarSobre(id, antes); atualizarEtapa(); mostrarAviso('Desfeito.'); } catch (e) {} }, function(){ try { mostrarAviso('Não consegui desfazer agora. Escolha a etapa de novo pelo botão «Etapa».'); } catch (x) {} });
+  }
+
+  function etapaAberta(){ var m = etapaRaiz && etapaRaiz.lastChild; return !!(m && !m.hidden); }
+  function fecharEtapa(foco){
+    if (!etapaRaiz) return;
+    var m = etapaRaiz.lastChild, ab = etapaRaiz.firstChild; if (m) m.hidden = true;
+    if (ab) { ab.setAttribute('aria-expanded', 'false'); if (foco && ab.focus) ab.focus(); }
+    etapaVista = 'menu';
+  }
+  function item(rotulo, dica, ic){
+    var b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitem');
+    if (ic) { var i = document.createElement('span'); i.setAttribute('aria-hidden', 'true'); i.textContent = ic; b.appendChild(i); }
+    var t = document.createElement('span'); t.appendChild(document.createTextNode(rotulo));
+    if (dica) { var sm = document.createElement('small'); sm.textContent = dica; t.appendChild(sm); }
+    b.appendChild(t); return b;
+  }
+  function titulo(texto){ var d = document.createElement('div'); d.className = 'tit'; d.textContent = texto; return d; }
+  function desenharMenu(){
+    var m = etapaRaiz && etapaRaiz.lastChild; if (!m) return;
+    while (m.firstChild) m.removeChild(m.firstChild);
+    var chat = conversa(), atual = chat ? etapaAtual(chat) : '';
+    if (etapaVista === 'motivo') {
+      var lista = opcoesDe('motivo_nao_agendamento'), at = chat && chat.custom_attributes ? chat.custom_attributes.motivo_nao_agendamento : '';
+      var semLista = !lista && (defsErro || !!defsCw); // leu as definições e o atributo não existe, ou não conseguiu ler: não fica «carregando» para sempre
+      m.appendChild(titulo(lista ? 'Qual o motivo de ter perdido?' : semLista ? 'Não achei a lista de motivos.' : 'Carregando os motivos…'));
+      if (lista) lista.forEach(function(op){
+        var b = item(String(op), '', ''); b.setAttribute('data-motivo', String(op)); if (String(op) === String(at || '')) b.setAttribute('data-on', '1');
+        b.addEventListener('click', function(){ confirmarPerdido(String(op)); }); m.appendChild(b);
+      });
+      else if (semLista) { var e1 = document.createElement('div'); e1.className = 'tit'; e1.textContent = 'Use o botão «Perdido: …» na ficha do contato.'; m.appendChild(e1); }
+      var v = item('← Voltar', '', ''); v.className = 'voltar'; v.addEventListener('click', function(){ etapaVista = 'menu'; desenharMenu(); }); m.appendChild(v);
+      return;
+    }
+    m.appendChild(titulo('Mudar a etapa'));
+    var validas = opcoesDe('etapa'); // com as opções do CRM na mão, só aparece o que existe nele; sem elas (falha ao ler), aparecem todas
+    ETAPAS.forEach(function(x){
+      if (validas && validas.indexOf(x.grava) < 0) return;
+      var b = item(x.rot, x.dica, x.ic); b.setAttribute('data-grava', x.grava);
+      if (x.iguais.indexOf(atual) >= 0) b.setAttribute('data-on', '1');
+      if (salvando) b.disabled = true;
+      b.addEventListener('click', function(){ escolherEtapa(x.grava); }); m.appendChild(b);
+    });
+  }
+  function abrirEtapa(){
+    var chat = conversa(); if (!chat || !etapaRaiz || salvando) return;
+    etapaChat = chat.id; etapaVista = 'menu'; desenharMenu();
+    etapaRaiz.lastChild.hidden = false; etapaRaiz.firstChild.setAttribute('aria-expanded', 'true');
+    carregarDefs().then(function(){ if (etapaAberta() && etapaVista === 'menu') desenharMenu(); }, function(){});
+    var p = etapaRaiz.lastChild.querySelector('button'); if (p && p.focus) p.focus();
+  }
+  function escolherEtapa(valor){
+    var chat = conversa(); if (!chat || chat.id !== etapaChat) { fecharEtapa(false); return; }
+    if (valor === 'Perdido') {
+      // a perda pergunta SÓ o motivo (obrigatório no CRM), com as opções que o próprio CRM tem
+      etapaVista = 'motivo'; desenharMenu();
+      carregarDefs().then(function(){ if (etapaAberta() && etapaVista === 'motivo') desenharMenu(); }, function(){ if (etapaAberta() && etapaVista === 'motivo') desenharMenu(); });
+      return;
+    }
+    fecharEtapa(true);
+    gravarAtributos(chat, { etapa: valor }, 'Etapa:', valor);
+  }
+  function confirmarPerdido(motivo){
+    var chat = conversa(); if (!chat || chat.id !== etapaChat) { fecharEtapa(false); return; }
+    fecharEtapa(true);
+    gravarAtributos(chat, { etapa: 'Perdido', motivo_nao_agendamento: motivo }, 'Etapa:', 'Perdido');
+  }
+  function criarEtapa(){
+    var r = document.createElement('div'); r.setAttribute('data-dd-wa-etapa', '1'); r.hidden = true;
+    var ab = document.createElement('button'); ab.type = 'button'; ab.className = 'abre'; ab.setAttribute('aria-haspopup', 'menu'); ab.setAttribute('aria-expanded', 'false');
+    var e = document.createElement('span'); e.className = 'e'; e.textContent = 'Etapa';
+    var v = document.createElement('span'); v.className = 'v';
+    var sa = document.createElement('span'); sa.className = 'seta'; sa.setAttribute('aria-hidden', 'true'); sa.textContent = '▾';
+    ab.appendChild(e); ab.appendChild(v); ab.appendChild(sa);
+    ab.addEventListener('click', function(){ if (etapaAberta()) fecharEtapa(true); else abrirEtapa(); });
+    var m = document.createElement('div'); m.className = 'menu'; m.setAttribute('role', 'menu'); m.hidden = true;
+    r.appendChild(ab); r.appendChild(m);
+    document.body.appendChild(r); return r;
+  }
+  // mede o «Tarefas» (a etapa fica à esquerda dele; no celular, à direita, na mesma linha) e escreve o que a pessoa vê
+  function atualizarEtapa(){
+    var chat = conversa(), a = document.querySelector(ABA_OUTRA), ra = a && a.getBoundingClientRect(), ok = !!(chat && ra && ra.width > 0);
+    if (!etapaRaiz) etapaRaiz = criarEtapa();
+    var r = etapaRaiz, ab = r.firstChild;
+    if (!ok) { if (!r.hidden) { fecharEtapa(false); r.hidden = true; } return; }
+    if (r.hidden) r.hidden = false;
+    if (etapaChat !== null && chat.id !== etapaChat && etapaAberta()) fecharEtapa(false); // trocou de conversa com o menu aberto: fecha
+    var html = document.documentElement, w = document.querySelector('.conversation-details-wrap'), lw = w ? w.getBoundingClientRect().width : 0;
+    if (html.style && html.style.setProperty) {
+      var vs = { '--dd-wa-etapa-topo': Math.round(ra.top + (ra.height - 34) / 2) + 'px', '--dd-wa-etapa-dir': Math.round((window.innerWidth || 0) - ra.left) + 8 + 'px', '--dd-wa-etapa-esq': Math.round(ra.right) + 8 + 'px' };
+      for (var k in vs) if (html.style.getPropertyValue(k) !== vs[k]) html.style.setProperty(k, vs[k]);
+    }
+    var tam = !desktop() || lw === 0 || lw >= 720 ? 'cheio' : lw >= 560 ? 'curto' : 'seta';
+    if (r.getAttribute('data-dd-tam') !== tam) r.setAttribute('data-dd-tam', tam);
+    var et = etapaAtual(chat), v = ab.childNodes[1], texto = salvando ? ': gravando…' : et ? ': ' + et : '';
+    if (v.textContent !== texto) v.textContent = texto;
+    var nome = 'Etapa' + (et ? ': ' + et : '') + '. Mudar a etapa';
+    if (ab.getAttribute('aria-label') !== nome) { ab.setAttribute('aria-label', nome); ab.setAttribute('title', nome); }
+    if (salvando) { if (!ab.disabled) ab.disabled = true; } else if (ab.disabled) ab.disabled = false;
+  }
+
   // ── atalhos (só computador): Esc fecha a gaveta; Ctrl+Alt+P alterna a gaveta; Enter envia pelo botão «Enviar» do Chatwoot (com o modo ligado, ≥ 768 px) ──
   function enviarComEnter(e){
     var t = e.target, ed = t && t.closest && t.closest('.ProseMirror'), caixa = ed && ed.closest('.reply-box');
@@ -1173,6 +1421,7 @@ const MODO_JS = String.raw`(function(){
       try { atualizarModal(); } catch (e) {}
       try { marcarTopoCabecalho(); } catch (e) {}
       try { posicionarFerramentas(); } catch (e) {}
+      try { atualizarEtapa(); } catch (e) {}
     } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} }
     estava = on;
   }
