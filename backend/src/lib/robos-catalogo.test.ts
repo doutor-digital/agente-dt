@@ -24,6 +24,10 @@ function regrasDoFonte(): Set<string> {
   for (const m of fonte.matchAll(/regra:\s*'([a-z0-9-]+)'/g)) achadas.add(m[1]!);
   for (const m of fonte.matchAll(/\['([a-z0-9-]+)',\s*(?:'parau_|etapa)/g)) achadas.add(m[1]!);
   for (const m of fonte.matchAll(/\[\s*'([a-z0-9-]+)',\s*'parau_/g)) achadas.add(m[1]!);
+  // as rotinas em degraus: `regras: ['a', 'b', 'c']`, `regra = i === 0 ? 'a' : i === 1 ? 'b' : 'c'` e `regra: x ? 'a' : 'b'`
+  for (const m of fonte.matchAll(/regras:\s*\[([^\]]+)\]/g)) for (const n of m[1]!.matchAll(/'([a-z0-9-]+)'/g)) achadas.add(n[1]!);
+  for (const m of fonte.matchAll(/regra = i === 0 \? '([a-z0-9-]+)' : i === 1 \? '([a-z0-9-]+)' : '([a-z0-9-]+)'/g)) for (const n of [m[1]!, m[2]!, m[3]!]) achadas.add(n);
+  for (const m of fonte.matchAll(/regra:\s*\w+ \? '([a-z0-9-]+)' : '([a-z0-9-]+)'/g)) for (const n of [m[1]!, m[2]!]) achadas.add(n);
   return achadas;
 }
 

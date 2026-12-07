@@ -38,6 +38,7 @@ import { franquiaDoPaciente } from './parados-worker.js';
 import { ehNumeroInterno } from './numeros-internos.js';
 import { telefoneMarcadoNaoPaciente } from './nao-paciente-manual.js';
 import { consultarFranquia, decidir } from './paciente-em-tratamento.js';
+import { decisaoDaTrava, estadoDoJaEPaciente, ID_JA_E_PACIENTE, pacienteNaFranquia, pacienteNoCartao, type MotivoDePaciente } from './ja-e-paciente.js';
 import { agendarIndice, chaveDoTelefone, consultarIndice } from './franquia-indice-telefones.js';
 import { contatoPrincipal } from './kommo-lead-util.js';
 import { enviosDeRetomadaRecentes, limiteDoDiaAtingido } from './cobrancas-do-dia.js';
@@ -218,7 +219,11 @@ export async function porQueAFranquiaSeguraComDeps(unit: Unit, kommo: KommoDaCut
   const sinal = await deps.consultarFranquia(unit, telefone);
   if (sinal.tipo === 'indisponivel') return `a franquia não respondeu pelo telefone (${sinal.motivo.slice(0, 80)}): na dúvida, não cutuca`;
   const d = decidir({ interno: false, temIdClient: false, funil: 'COMERCIAL', sinal });
-  return d.calar ? `paciente em tratamento na franquia: ${d.detalhe}` : null;
+  if (d.calar) return `paciente em tratamento na franquia: ${d.detalhe}`;
+  // chave `ja-e-paciente`: quem já fez a avaliação (60 dias) ou teve alta também não é lead — Monique, Petrópolis, 16/11/2026
+  const pac = decisaoDaTrava(estadoDoJaEPaciente(unit.slug), pacienteNaFranquia(sinal));
+  if (pac.anota) anotarJaEPaciente(unit, lead.id, pac.anota);
+  return pac.bloqueia ? `já é paciente: ${pac.bloqueia.texto}` : null;
 }
 
 async function gravarMensagemNoBanco(unit: Unit, leadId: number, texto: string, contato: string | null, meta: Record<string, unknown>): Promise<void> {
@@ -339,6 +344,11 @@ function pularia(unit: Unit, leadId: number, motivo: string): void {
   registrarSimulacao(unit, ID_CUTUCADA, { leadId, acao: 'pularia', alvo: 'mensagem-segurada', motivo }); // alvo próprio: um «pularia» não apaga o texto do «mandaria»
 }
 
+/** «Só no papel» da chave `ja-e-paciente`: na tela DELA (não na da cutucada), só para quem a cutucada de fato mandaria. */
+function anotarJaEPaciente(unit: Unit, leadId: number, m: MotivoDePaciente): void {
+  registrarSimulacao(unit, ID_JA_E_PACIENTE, { leadId, acao: 'pularia', alvo: 'cutucada', motivo: m.texto });
+}
+
 // ─── a varredura de uma unidade ───────────────────────────────────────────────────────────────────
 
 export async function varrerCutucada(unit: Unit, estado: Exclude<Estado, 'desligado'>, deps: DepsDaCutucada): Promise<ResumoDaCutucada> {
@@ -390,6 +400,7 @@ export async function varrerCutucada(unit: Unit, estado: Exclude<Estado, 'deslig
   }
   r.candidatos = noFunil.length;
   const abertos: KommoLead[] = [];
+  const paciNoPapel = new Map<number, MotivoDePaciente>(); // «só no papel»: anota só se o lead chegar a ser candidato de verdade (passo 5)
   for (const lead of noFunil) {
     if (pularCartao(deps.grupo, unit.id, lead, r)) continue; // Kommo dividido: só os cartões desta unidade
     const visto = vistoAte.get(`${unit.id}:${seco ? 'seco' : 'ligado'}:${lead.id}`);
@@ -402,6 +413,13 @@ export async function varrerCutucada(unit: Unit, estado: Exclude<Estado, 'deslig
       conta(r.barrados, razao.codigo);
       continue;
     }
+    // chave `ja-e-paciente`: o cartão já diz que a consulta foi feita ou o tratamento fechado (de graça, antes de ler a conversa)
+    const pac = decisaoDaTrava(estadoDoJaEPaciente(unit.slug), pacienteNoCartao(lead, agoraS));
+    if (pac.bloqueia) {
+      conta(r.barrados, 'ja-e-paciente');
+      continue;
+    }
+    if (pac.anota) paciNoPapel.set(lead.id, pac.anota);
     abertos.push(lead);
   }
 
@@ -467,6 +485,8 @@ export async function varrerCutucada(unit: Unit, estado: Exclude<Estado, 'deslig
         vistoAte.set(chaveVisto, { atualizadoEm: lead.updated_at ?? 0, ateMs: agora.getTime() + SEGURADA_MS });
         continue;
       }
+      const jaEraPaciente = paciNoPapel.get(lead.id);
+      if (jaEraPaciente) anotarJaEPaciente(unit, lead.id, jaEraPaciente); // seria cutucado e a chave o seguraria: é o número que o João usa para ligar
 
       // 6) o texto. O «nome de perfil» do WhatsApp (o que o paciente escolheu para si) vem da última fala dele: a trava da régua
       // que tira «Oi, Tricolor!» precisa dele.

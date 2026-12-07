@@ -464,7 +464,8 @@ test('a retomada roda UMA vez por processo e só arma unidade que o servidor con
   assert.equal(por['u-ambiente'], 1, 'unidade do ambiente: a conta do ambiente (CHATWOOT_CONTA_ID)');
   assert.ok(!('u-desconhecida' in por), 'unidade que o servidor não conhece: nunca cai na conta de outra clínica');
   assert.ok(!('u-desligada' in por), 'chave desligada não arma');
-  for (const x of armadas) assert.ok(x.esperaMs > 8 * 60_000 && x.esperaMs <= 10 * 60_000, `faltam ~10 min dos 15 (5 min atrás): ${x.esperaMs}`);
+  // folga de 1 s no teto: o "agora" do teste e o da retomada são lidos em instantes diferentes (no CI saiu 600001 ms — 1 ms de relógio, não defeito)
+  for (const x of armadas) assert.ok(x.esperaMs > 8 * 60_000 && x.esperaMs <= 10 * 60_000 + 1_000, `faltam ~10 min dos 15 (5 min atrás): ${x.esperaMs}`);
   // segunda chamada no mesmo processo: nada
   assert.equal(await retomarVigiasDoRegistro(e, dep), 0);
   esquecerRetomadaDaVigia();

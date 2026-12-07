@@ -1,15 +1,21 @@
 import type { Unit } from '@prisma/client';
 import { preencherLacunas } from './lacunas.js';
+import { semMarcadorDoRoteiro } from './sem-marcador-do-roteiro.js';
+import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { convenioDaUnidade, corrigirPrecoDoConvenio } from './preco-convenio.js';
 import { corrigirSinalErrado, corrigirValorAntecipado } from './valor-antecipado.js';
 import { corrigirTomDaSaida } from './tom-da-saida.js';
 import { corrigirLinkDeMapa } from './link-de-mapa.js';
+import { amanhaQueEHojeLigado, corrigirAmanhaQueEHoje } from './amanha-que-e-hoje.js';
+import { fusoDaUnidade } from '../lib/fuso.js';
 import { fmtBRL, precosDaConsulta, sinalDaUnidade } from './prompt-composer.js';
 import { semProntoSocorro } from './sem-pronto-socorro.js';
 import { ehClinicaParaSinalDeAlerta } from './sinal-de-alerta.js';
 import { sobrouVenda } from './venda-em-alerta.js';
 import { unidadeSemAntecipado } from './pagamento-da-unidade.js';
 import { semOAntecipadoNaSaida } from './sem-antecipado-saida.js';
+import { semGarantiaDeReembolso, semPromessaDeReembolso, travaDeReembolsoLigada, unidadeNaoOfereceReciboOuNota } from './sem-promessa-de-reembolso.js';
+import { falaDeConvenio } from './convenio-no-turno.js';
 import { posicoesDeValorDoPaciente, posicoesDeValorNegado } from './valor-do-paciente.js';
 import { corrigirRestoDoSinal, ehTotalComSinal, type PrecosComSinal } from './total-com-sinal.js';
 
@@ -26,6 +32,13 @@ export interface ContextoDoGuardrail {
    * junto com os da ficha: sem isto o R$ 150 da campanha seria cortado como "fora do catálogo" e trocado pelo R$ 280.
    */
   ofertaDaCampanha?: string | null;
+  /**
+   * O texto das regras ENSINADAS pela unidade (`unit_lessons`, source `unidade`). A trava de reembolso lê a ficha E estas regras para saber se a unidade emite recibo/nota/parecer:
+   * sem elas, uma regra «emitimos nota fiscal» (ou «não prometa recibo») que só existe como lição seria ignorada ao abrir a chave para a rede inteira.
+   */
+  regrasEnsinadas?: ReadonlyArray<string>;
+  /** O instante do turno, para o "amanhã" que é hoje (amanha-que-e-hoje.ts). Padrão: agora. Só o teste passa. */
+  agora?: Date;
 }
 
 export interface GuardrailResult {
@@ -248,6 +261,28 @@ const REGRAS_CLINICAS: { key: string; re: RegExp }[] = [
     key: 'minimiza_sintoma',
     re: /\bn[aã]o\s+[eé]\s+nada\s+(grave|s[eé]rio|demais)/i,
   },
+  // — a mesma trava em ESPANHOL e em inglês básico: a Sofia agora acompanha o idioma de quem escreve (PR do idioma do paciente), e uma trava clínica que só lê
+  // português deixaria passar «tiene una hernia», «tome un antiinflamatorio», «le garantizo la cura» e «you won't need surgery» —
+  {
+    key: 'diagnostico',
+    re: /\b(?:tienes|presentas|sufres|padeces|usted\s+(?:tiene|presenta|sufre|padece)|you\s+(?:have|are\s+suffering\s+from|suffer\s+from))\b[^.!?]{0,40}\b(?:hernia|herniated|protrusi|abultamiento|bulging|artrosis|arthrosis|osteoarthritis|ci[aá]tica|sciatica|estenosis|stenosis|lesi[oó]n|inflamaci)/i,
+  },
+  {
+    key: 'prescricao',
+    re: /\b(?:toma|tome|tomar|tomas|usa|use|usar|utiliza|utilice|recet\w*|aplica|aplique|take|prescrib\w*|apply)\b[^.!?]{0,45}\b(?:medicament|medicin|antiinflamator|anti-?inflammator|analg[eé]sic|relajante|muscle relaxant|painkiller|pastilla|comprimido|pomada|crema|ointment|ibuprofen|diclofen|paracetamol|acetaminophen|dipirona|cortisona|cortisone|inyecci|injection|infiltraci)/i,
+  },
+  {
+    key: 'garantia_cura',
+    re: /\b(?:garantizo|garantizamos|le\s+garantiz\w*|con\s+certeza|ciertamente|(?:le|te)\s+prometo|prometo|guarantee\w*|definitely|certainly|for\s+sure|I\s+promise|100\s*%)\b[^.!?]{0,40}\b(?:cura\w*|curar|sana\w*|resolv\w*|mejora\w*|sin\s+dolor|se\s+va|cure\w*|heal\w*|fix\w*|resolve\w*|pain[- ]free|no\s+more\s+pain)/i,
+  },
+  {
+    key: 'promessa_sem_cirurgia',
+    re: /\bno\s+(?:va\s+a\s+|vas\s+a\s+)?(?:necesit|requier)\w*\s+(?:de\s+|una\s+|hacer\s+)?(?:cirug|operaci|operarse)|\b(?:won'?t|will\s+not|don'?t|do\s+not|doesn'?t|does\s+not)\s+(?:need|have\s+to\s+have)\s+(?:an?\s+)?(?:surgery|operation)|\bno\s+need\s+(?:for|of)\s+(?:an?\s+)?(?:surgery|operation)/i,
+  },
+  {
+    key: 'minimiza_sintoma',
+    re: /\bno\s+es\s+nada\s+(?:grave|serio)|\b(?:it'?s|it\s+is)\s+nothing\s+(?:serious|to\s+worry)|\bnothing\s+to\s+worry\s+about\b/i,
+  },
 ];
 
 /**
@@ -257,11 +292,16 @@ const REGRAS_CLINICAS: { key: string; re: RegExp }[] = [
  */
 const RECEITA_NEGADA = /\b(?:n[aã]o|nem|nunca)\s+(?:\S+\s+){0,3}$/i;
 
+const NEGADA_ES_EN = /\b(?:no|ni|nunca|never|don'?t|do\s+not|doesn'?t|does\s+not|can'?t|cannot|won'?t)\s+(?:\S+\s+){0,3}$/i;
+
 function violaRegra(regra: { key: string; re: RegExp }, text: string): boolean {
   if (regra.key !== 'prescricao') return regra.re.test(text);
   const todas = new RegExp(regra.re.source, regra.re.flags.replace('g', '') + 'g');
   for (const m of text.matchAll(todas)) {
-    const negada = /^receit/i.test(m[0]) && RECEITA_NEGADA.test(text.slice(Math.max(0, (m.index ?? 0) - 40), m.index ?? 0));
+    const antes = text.slice(Math.max(0, (m.index ?? 0) - 40), m.index ?? 0);
+    // «no recetamos medicamentos», «we don't prescribe medication»: dizer que NÃO prescreve (só o verbo de receitar, como no português)
+    const negada =
+      (/^receit/i.test(m[0]) && RECEITA_NEGADA.test(antes)) || (/^(?:recet|prescri)/i.test(m[0]) && NEGADA_ES_EN.test(antes));
     if (!negada) return true;
   }
   return false;
@@ -283,7 +323,8 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
 
   if (unit.category?.trim() === 'saude') {
     for (const regra of REGRAS_CLINICAS) {
-      if (violaRegra(regra, text)) triggered.push('clinico:' + regra.key);
+      // a mesma chave tem uma linha por idioma: uma frase que as duas leem não registra duas vezes
+      if (violaRegra(regra, text) && !triggered.includes('clinico:' + regra.key)) triggered.push('clinico:' + regra.key);
     }
     if (triggered.length > 0) {
       return { text: FALLBACK_CLINICO, triggered, rewritten: true };
@@ -320,6 +361,17 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
     reescreveu = true;
   }
 
+  // "Amanhã, quinta-feira" dito na própria quinta: a Sofia copiou a data da fala de ontem — ver amanha-que-e-hoje.ts.
+  // Chave `amanha-que-e-hoje` por unidade (nasce desligada).
+  const amanha = amanhaQueEHojeLigado(unit.slug)
+    ? corrigirAmanhaQueEHoje(texto, contexto.agora ?? new Date(), fusoDaUnidade(unit))
+    : { texto, trocas: 0 };
+  if (amanha.trocas > 0) {
+    triggered.push('data:amanha_que_e_hoje');
+    texto = amanha.texto;
+    reescreveu = true;
+  }
+
   // Unidade SEM pagamento antecipado (Timbó): o modelo repetiu "antecipado pelo Pix", "garante seu horário", chave Pix para
   // reservar ou os botões antigos [[botoes: Pix antecipado | Na clínica]] — sai da resposta, o resto fica (sem-antecipado-saida.ts).
   // Antes das lacunas e dos preços: o "R$ 250 antecipado" cortado aqui não chega a virar valor "corrigido". Outras unidades: nada muda.
@@ -329,6 +381,27 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
     if (semAnt.removidas.length > 0) triggered.push('sem_antecipado:frases:' + semAnt.removidas.length);
     if (semAnt.botoesRemovidos || semAnt.removidas.length > 0) {
       texto = semAnt.texto;
+      reescreveu = true;
+    }
+  }
+
+  // Marcadores do roteiro de conversa ({horário 1}, {valor da unidade}, {Fulano}…) nunca vão ao paciente (sem-marcador-do-roteiro.ts). ANTES das lacunas:
+  // lá «{valor da unidade}» viraria o valor antecipado. Só quem tem o roteiro ligado.
+  if (roteiroDeConversaDaUnidade(unit) !== '') {
+    const marcador = semMarcadorDoRoteiro(texto, { consultaMarcada: !!contexto.consultaMarcada });
+    if (marcador.trocou) {
+      // Sem o dado, o texto vira «vou confirmar esse dado»: o prefixo `lacuna:` é o que a régua de follow-up (`guardrailDaRegua`) lê como recusa — o degrau com
+      // marcador NÃO sai (na main esse texto era segurado como lacuna). Marcador de nome tirado com a saudação limpa segue como correção, sem recusa.
+      triggered.push(marcador.texto === null ? 'lacuna:marcador_do_roteiro' : 'marcador_do_roteiro');
+      if (marcador.texto === null) {
+        // Turno de aviso urgente em que o corte do PS tirou a frase do pronto-socorro: quem está em alerta recebe a frase do passe, não a de «vou confirmar o dado».
+        if (cortouPsEmAlerta && contexto.fraseDeReserva) {
+          triggered.push('alerta_com_venda');
+          return { text: contexto.fraseDeReserva, triggered, rewritten: true };
+        }
+        return { text: FALLBACK_LACUNA, triggered, rewritten: true };
+      }
+      texto = marcador.texto;
       reescreveu = true;
     }
   }
@@ -359,6 +432,27 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   if (lac.restantes.length > 0) {
     triggered.push('lacuna:' + lac.restantes.join('/'));
     return { text: FALLBACK_LACUNA, triggered, rewritten: true };
+  }
+
+  // Trava de reembolso (chave `sem-promessa-reembolso`, ligada por unidade; Caxias e Petrópolis nunca): ver sem-promessa-de-reembolso.ts.
+  //  1) promessa de recibo / nota fiscal / parecer que a ficha da unidade NÃO autoriza (Taubaté 04/12: 7 em 20 respostas sobre convênio; Araguaína 2 em 10);
+  //  2) em QUALQUER unidade da chave, a GARANTIA de reembolso («o plano vai reembolsar você»): quem decide é o plano.
+  // A oração sai e o valor fica.
+  if (ehClinicaParaSinalDeAlerta(unit) && travaDeReembolsoLigada(unit.slug)) {
+    if (unidadeNaoOfereceReciboOuNota(unit, contexto.regrasEnsinadas ?? [])) {
+      const semPromessa = semPromessaDeReembolso(texto, { contextoDeConvenio: (contexto.mensagensDoPaciente ?? []).slice(-3).some(falaDeConvenio) });
+      if (semPromessa.removidas.length > 0) {
+        triggered.push('sem_promessa_de_reembolso:' + semPromessa.removidas.length);
+        texto = semPromessa.texto;
+        reescreveu = true;
+      }
+    }
+    const semGarantia = semGarantiaDeReembolso(texto, { contextoDeConvenio: (contexto.mensagensDoPaciente ?? []).slice(-3).some(falaDeConvenio) });
+    if (semGarantia.removidas.length > 0) {
+      triggered.push('sem_garantia_de_reembolso:' + semGarantia.removidas.length);
+      texto = semGarantia.texto;
+      reescreveu = true;
+    }
   }
 
   // Valores da oferta que este paciente recebeu. Cada R$ da oferta fica ESCONDIDO das duas travas de "número no slot

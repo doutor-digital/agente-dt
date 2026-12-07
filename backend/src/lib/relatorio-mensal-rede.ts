@@ -27,6 +27,7 @@ import type { SpineSchedule, SpineTreatment } from '../services/spine.service.js
 import { contarSumindo } from '../services/painel-unidade.service.js';
 import { instanteNoFuso } from '../services/spine.service.js';
 import { normalizar } from './franquia-sync.js';
+import { moedaDe } from './whatsapp-moeda.js';
 
 const MES = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
@@ -308,7 +309,10 @@ export interface LinhaCusto {
   pricingCategory: string;
   pricingType: string;
   volume: number;
+  /** valor NA MOEDA de `currency` (o nome da coluna é legado) */
   costUsd: number | string | { toString(): string };
+  /** moeda da WABA (`whatsapp_cost_daily.currency`); ausente = USD */
+  currency?: string | null;
 }
 export interface LinhaTemplate {
   templateName: string | null;
@@ -318,19 +322,31 @@ export interface LinhaTemplate {
   read: number;
   clicked: number;
   costUsd: number | string | { toString(): string };
+  currency?: string | null;
 }
 
+/**
+ * Cada WABA é cobrada na moeda dela (BRL em Taubaté, Rio Verde, Boituva, Bebedouro; USD nas demais). Por isso o custo
+ * sai em DUAS colunas que nunca se misturam: `usd` (linhas em dólar) e `brlNativo` (linhas já em reais). `brl` é o
+ * total em reais: `brlNativo` + `usd` × câmbio.
+ */
 export interface ResumoWhatsapp {
   mensagens: number;
   gratis: number;
   pagas: number;
+  /** só as linhas cobradas em USD */
   usd: number;
-  /** só se `cambio` veio na chamada */
+  /** só as linhas cobradas em BRL (não passa por câmbio) */
+  brlNativo: number;
+  /** total em reais: `brlNativo` + `usd` × câmbio. `null` se há dólar e não veio `cambio`. */
   brl: number | null;
+  /** soma das linhas em outra moeda (nunca convertidas); vazio é o normal */
+  outrasMoedas: Record<string, number>;
   usdPorMensagemPaga: number | null;
-  porCategoria: Array<{ categoria: string; mensagens: number; usd: number }>;
-  templates: { enviados: number; entregues: number; lidos: number; cliques: number; usd: number };
-  topTemplates: Array<{ nome: string; enviados: number; entregues: number; lidos: number; cliques: number; usd: number }>;
+  brlNativoPorMensagemPaga: number | null;
+  porCategoria: Array<{ categoria: string; mensagens: number; usd: number; brlNativo: number }>;
+  templates: { enviados: number; entregues: number; lidos: number; cliques: number; usd: number; brlNativo: number };
+  topTemplates: Array<{ nome: string; enviados: number; entregues: number; lidos: number; cliques: number; usd: number; brlNativo: number }>;
 }
 
 const num = (v: LinhaCusto['costUsd']) => {
@@ -339,55 +355,80 @@ const num = (v: LinhaCusto['costUsd']) => {
 };
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+/** Separa o valor da linha na coluna da moeda dela. */
+function porMoeda(valor: number, moeda: string | null | undefined): { usd: number; brlNativo: number; outra: [string, number] | null } {
+  const m = moedaDe(moeda);
+  if (m === 'USD') return { usd: valor, brlNativo: 0, outra: null };
+  if (m === 'BRL') return { usd: 0, brlNativo: valor, outra: null };
+  return { usd: 0, brlNativo: 0, outra: [m, valor] };
+}
+
 export function resumirWhatsapp(custos: LinhaCusto[], templates: LinhaTemplate[], cambio: number | null): ResumoWhatsapp {
-  const cat = new Map<string, { categoria: string; mensagens: number; usd: number }>();
+  const cat = new Map<string, { categoria: string; mensagens: number; usd: number; brlNativo: number }>();
+  const outrasMoedas: Record<string, number> = {};
   let mensagens = 0;
   let gratis = 0;
   let usd = 0;
+  let brlNativo = 0;
+  let pagasUsd = 0;
+  let pagasBrl = 0;
   for (const c of custos) {
     const v = Number(c.volume) || 0;
-    const u = num(c.costUsd);
+    const d = porMoeda(num(c.costUsd), c.currency);
     mensagens += v;
-    usd += u;
-    if (/^FREE/i.test(c.pricingType)) gratis += v;
+    usd += d.usd;
+    brlNativo += d.brlNativo;
+    if (d.outra) outrasMoedas[d.outra[0]] = (outrasMoedas[d.outra[0]] ?? 0) + d.outra[1];
+    const livre = /^FREE/i.test(c.pricingType);
+    if (livre) gratis += v;
+    else if (moedaDe(c.currency) === 'USD') pagasUsd += v;
+    else if (moedaDe(c.currency) === 'BRL') pagasBrl += v;
     const k = c.pricingCategory || '(sem categoria)';
-    const e = cat.get(k) ?? { categoria: k, mensagens: 0, usd: 0 };
+    const e = cat.get(k) ?? { categoria: k, mensagens: 0, usd: 0, brlNativo: 0 };
     e.mensagens += v;
-    e.usd += u;
+    e.usd += d.usd;
+    e.brlNativo += d.brlNativo;
     cat.set(k, e);
   }
   const porNome = new Map<string, ResumoWhatsapp['topTemplates'][number]>();
-  const tot = { enviados: 0, entregues: 0, lidos: 0, cliques: 0, usd: 0 };
+  const tot = { enviados: 0, entregues: 0, lidos: 0, cliques: 0, usd: 0, brlNativo: 0 };
   for (const t of templates) {
     const nome = t.templateName || t.templateId;
-    const e = porNome.get(nome) ?? { nome, enviados: 0, entregues: 0, lidos: 0, cliques: 0, usd: 0 };
+    const e = porNome.get(nome) ?? { nome, enviados: 0, entregues: 0, lidos: 0, cliques: 0, usd: 0, brlNativo: 0 };
     const sent = Number(t.sent) || 0;
     const delivered = Number(t.delivered) || 0;
     const read = Number(t.read) || 0;
     const clicked = Number(t.clicked) || 0;
+    const d = porMoeda(num(t.costUsd), t.currency);
     e.enviados += sent;
     e.entregues += delivered;
     e.lidos += read;
     e.cliques += clicked;
-    e.usd += num(t.costUsd);
+    e.usd += d.usd;
+    e.brlNativo += d.brlNativo;
     porNome.set(nome, e);
     tot.enviados += sent;
     tot.entregues += delivered;
     tot.lidos += read;
     tot.cliques += clicked;
-    tot.usd += num(t.costUsd);
+    tot.usd += d.usd;
+    tot.brlNativo += d.brlNativo;
   }
   const pagas = mensagens - gratis;
+  const brl = usd > 0 && !(cambio && cambio > 0) ? null : r2(brlNativo + (cambio && cambio > 0 ? usd * cambio : 0));
   return {
     mensagens,
     gratis,
     pagas,
     usd: r2(usd),
-    brl: cambio ? r2(usd * cambio) : null,
-    usdPorMensagemPaga: pagas ? Math.round((usd / pagas) * 10000) / 10000 : null,
-    porCategoria: [...cat.values()].map((c) => ({ ...c, usd: r2(c.usd) })).sort((a, b) => b.usd - a.usd),
-    templates: { ...tot, usd: r2(tot.usd) },
-    topTemplates: [...porNome.values()].sort((a, b) => b.enviados - a.enviados).slice(0, 10).map((t) => ({ ...t, usd: r2(t.usd) })),
+    brlNativo: r2(brlNativo),
+    brl,
+    outrasMoedas,
+    usdPorMensagemPaga: pagasUsd ? Math.round((usd / pagasUsd) * 10000) / 10000 : null,
+    brlNativoPorMensagemPaga: pagasBrl ? Math.round((brlNativo / pagasBrl) * 10000) / 10000 : null,
+    porCategoria: [...cat.values()].map((c) => ({ ...c, usd: r2(c.usd), brlNativo: r2(c.brlNativo) })).sort((a, b) => b.usd + b.brlNativo - (a.usd + a.brlNativo)),
+    templates: { ...tot, usd: r2(tot.usd), brlNativo: r2(tot.brlNativo) },
+    topTemplates: [...porNome.values()].sort((a, b) => b.enviados - a.enviados).slice(0, 10).map((t) => ({ ...t, usd: r2(t.usd), brlNativo: r2(t.brlNativo) })),
   };
 }
 

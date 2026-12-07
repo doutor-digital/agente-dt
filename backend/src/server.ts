@@ -26,6 +26,8 @@ import { paginaIaHandler } from './controllers/ia-unidade.controller.js';
 import { getCheckpointer } from './agent/graph.js';
 import { ensureDefaultUnit } from './services/units.service.js';
 import { startWhatsappCostScheduler, stopWhatsappCostScheduler } from './lib/whatsapp-cost-scheduler.js';
+import { startInstagramFotoWorker, stopInstagramFotoWorker } from './lib/instagram-foto-worker.js';
+import { startInstagramRenovacaoWorker, stopInstagramRenovacaoWorker } from './lib/instagram-conexao.js';
 import { startDashboardMvRefresher, stopDashboardMvRefresher } from './lib/dashboard-mv-refresher.js';
 import { startFollowUpWorker, stopFollowUpWorker } from './lib/follow-up-worker.js';
 import { startReminderWorker, stopReminderWorker } from './lib/reminder-worker.js';
@@ -41,6 +43,8 @@ import { startEtiquetasAutoWorker, stopEtiquetasAutoWorker } from './lib/etiquet
 import { startRotinaExLeadWorker, stopRotinaExLeadWorker } from './lib/rotina-exlead-worker.js';
 import { startTaxaErroWorker, stopTaxaErroWorker } from './lib/taxa-erro-worker.js';
 import { startVigiaRedeWorker, stopVigiaRedeWorker } from './lib/vigia-rede-banco.js';
+import { startVigiaCanaisWorker, stopVigiaCanaisWorker } from './lib/vigia-canais-banco.js';
+import { startRadarErrosWorker, stopRadarErrosWorker } from './lib/radar-erros-banco.js';
 import { startCardValidationWorker, stopCardValidationWorker } from './lib/card-validation-worker.js';
 import { startStaleReplyMonitor } from './lib/stale-reply-monitor.js';
 import { startJudgeWorker, stopJudgeWorker } from './lib/judge-worker.js';
@@ -78,11 +82,14 @@ import { startBlingRenovacaoWorker, stopBlingRenovacaoWorker } from './lib/bling
 import { startFranquiaSyncWorker, stopFranquiaSyncWorker } from './lib/franquia-sync-worker.js';
 import { startFranquiaCalendarioWorker, stopFranquiaCalendarioWorker } from './lib/franquia-calendario-worker.js';
 import { startRecuperacaoAgendaWorker, stopRecuperacaoAgendaWorker } from './lib/recuperacao-agenda-worker.js';
+import { startResgateListaWorker, stopResgateListaWorker } from './lib/resgate-lista-worker.js';
 import { iniciarPurgaDoHistorico, pararPurgaDoHistorico } from './lib/agenda-historico.js';
 import { startUnidadePorCanalWorker, stopUnidadePorCanalWorker } from './lib/unidade-por-canal-worker.js';
 import { startUnidadeNoCartaoWorker, stopUnidadeNoCartaoWorker } from './lib/unidade-no-cartao-worker.js';
 import { startNaoPacienteManualWorker, stopNaoPacienteManualWorker } from './lib/nao-paciente-manual-worker.js';
+import { startConfirmacaoAnaliseWorker, stopConfirmacaoAnaliseWorker } from './lib/confirmacao-analise-worker.js';
 import { startRenomearLeadWorker, stopRenomearLeadWorker } from './lib/renomear-lead-worker.js';
+import { startCartoesParaJuntarWorker, stopCartoesParaJuntarWorker } from './lib/cartoes-para-juntar-worker.js';
 import { startTipoLeadChegadaWorker, stopTipoLeadChegadaWorker } from './lib/tipo-lead-chegada-worker.js';
 import { startLigacaoWhatsappWorker, stopLigacaoWhatsappWorker } from './controllers/ligacao-whatsapp.controller.js';
 import { startChatwootReguaWorker, stopChatwootReguaWorker } from './lib/chatwoot-regua-worker.js';
@@ -92,10 +99,16 @@ import { contaChatwootDoAmbiente, criarContextoChatwoot } from './mcp-remoto/cha
 import { startCrmTarefasWorker, stopCrmTarefasWorker } from './lib/crm-tarefas-worker.js';
 import { startCrmDemoraWorker, stopCrmDemoraWorker } from './lib/crm-demora-worker.js';
 import { paginaTarefasHandler } from './controllers/tarefas.controller.js';
+import { paginaMetricasHandler } from './controllers/metricas-v1.controller.js';
 import { startChatwootAgendaWorker } from './lib/chatwoot-agenda.js';
 import { retomarVigiasDoRegistro } from './lib/chatwoot-ia.js';
 import { startChatwootDuplicadosWorker, stopChatwootDuplicadosWorker } from './lib/chatwoot-duplicados.js';
 import { startChatwootCapiWorker, stopChatwootCapiWorker } from './lib/chatwoot-capi.js';
+import { origemDaExtensaoPermitida } from './lib/extensao-origem.js';
+import { instalarGuardaDeRede } from './simulacao/guarda-de-rede.js';
+
+// Simulador da clínica: dentro de uma simulação nenhuma chamada de rede que ESCREVE sai do processo (fora dela a guarda é transparente).
+instalarGuardaDeRede();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -141,6 +154,10 @@ async function main(): Promise<void> {
       // Central do João (extensão do Chrome): chama do service worker, sem precisar de CORS; liberar só evita o WARN a cada minuto
       if (req.path.startsWith('/api/public/central/') && ORIGEM_EXTENSAO.test(origin)) {
         return cb(null, { origin: true, credentials: false, allowedHeaders: ['Content-Type', 'X-Central-Chave'], methods: ['POST', 'OPTIONS'] });
+      }
+      // Extensão «Doutor Digital no WhatsApp Web»: só a origem com o id da lista EXTENSAO_IDS (fecha por padrão). Token no cabeçalho, sem cookie.
+      if (req.path.startsWith('/api/extensao/') && origemDaExtensaoPermitida(origin)) {
+        return cb(null, { origin: true, credentials: false, allowedHeaders: ['Content-Type', 'Authorization'], methods: ['GET', 'POST', 'DELETE', 'OPTIONS'] });
       }
       if (req.path.startsWith('/api/public/widget/') && ORIGEM_EXTENSAO.test(origin)) {
         // DELETE: a fase 2 retoma a Sofia num paciente (`DELETE …/ponte/pausa`); a fase 3 tira etiqueta (`DELETE …/ponte/etiquetas`)
@@ -215,6 +232,8 @@ async function main(): Promise<void> {
   app.get('/funil/disparos', paginaDisparosHandler);
   // «Tarefas» (18/11): mensagem agendada, ligação e lembrete para as meninas. Menu do CRM e aba dentro da conversa (Dashboard App); a página é a mesma.
   app.get('/funil/tarefas', paginaTarefasHandler);
+  // «Métricas» (02/12): custo do WhatsApp, modelos e situação das fontes da Meta, SÓ para a gestão da conta (a API `/api/v1` é quem recusa os demais). Mesmo caminho das outras telas.
+  app.get('/funil/metricas', paginaMetricasHandler);
   // Assistente da atendente: a página do painel (iframe do botão que entra pelo menu.js).
   app.get('/assistente', paginaAssistenteHandler);
 
@@ -287,6 +306,8 @@ async function main(): Promise<void> {
   await iniciarSupervisorDosWorkers({
     iniciar: () => {
       startWhatsappCostScheduler();
+      startInstagramFotoWorker();
+      startInstagramRenovacaoWorker();
       startDashboardMvRefresher();
       startJudgeWorker();
       startFollowUpWorker();
@@ -302,6 +323,8 @@ async function main(): Promise<void> {
       startRotinaExLeadWorker();
       startTaxaErroWorker();
       startVigiaRedeWorker();
+      startVigiaCanaisWorker();
+      startRadarErrosWorker();
       startCardValidationWorker();
       startResultadosWorker();
       startVozSessaoWorker();
@@ -309,6 +332,7 @@ async function main(): Promise<void> {
       startFranquiaSyncWorker();
       startFranquiaCalendarioWorker();
       startRecuperacaoAgendaWorker();
+      startResgateListaWorker();
       iniciarPurgaDoHistorico();
       startParadosWorker();
       startMotivoNoCabecalhoWorker();
@@ -319,7 +343,9 @@ async function main(): Promise<void> {
       startUnidadePorCanalWorker();
       startUnidadeNoCartaoWorker();
       startNaoPacienteManualWorker();
+      startConfirmacaoAnaliseWorker();
       startRenomearLeadWorker();
+      startCartoesParaJuntarWorker();
       startTipoLeadChegadaWorker();
       startLigacaoWhatsappWorker();
       startNaoLidasWorker();
@@ -359,7 +385,9 @@ async function main(): Promise<void> {
       stopUnidadePorCanalWorker();
       stopUnidadeNoCartaoWorker();
       stopNaoPacienteManualWorker();
+      stopConfirmacaoAnaliseWorker();
       stopRenomearLeadWorker();
+      stopCartoesParaJuntarWorker();
       stopTipoLeadChegadaWorker();
       stopLigacaoWhatsappWorker();
       stopNaoLidasWorker();
@@ -383,9 +411,12 @@ async function main(): Promise<void> {
       stopFranquiaSyncWorker();
       stopFranquiaCalendarioWorker();
       stopRecuperacaoAgendaWorker();
+      stopResgateListaWorker();
       pararPurgaDoHistorico();
       stopCacheKeepaliveWorker();
       stopWhatsappCostScheduler();
+      stopInstagramFotoWorker();
+      stopInstagramRenovacaoWorker();
       stopDashboardMvRefresher();
       stopJudgeWorker();
       stopFollowUpWorker();
@@ -401,6 +432,8 @@ async function main(): Promise<void> {
       stopRotinaExLeadWorker();
       stopTaxaErroWorker();
       stopVigiaRedeWorker();
+      stopVigiaCanaisWorker();
+      stopRadarErrosWorker();
       stopCardValidationWorker();
       stopResultadosWorker();
       stopVozSessaoWorker();

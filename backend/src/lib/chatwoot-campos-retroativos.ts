@@ -352,7 +352,7 @@ export function decidirCampos(e: EntradaDaConversa, agora: Date): Plano {
   // a conversa RESOLVIDA e pausada: qualquer escrita dispara `conversation_updated`, que reativa a Sofia (nota + tira a pausa). Não é mensagem ao
   // paciente, mas é efeito colateral que o preenchimento não deve causar: vai para a equipe.
   if (e.status === 'resolved' && conv.etiquetas.includes(ETIQUETA_PAUSA) && (grupos.length || plano.etiquetaNova)) {
-    plano.bloqueios.push({ codigo: 'ia-pausada-resolvida', detalhe: 'resolvida e com a IA pausada: gravar reativaria a Sofia' });
+    plano.bloqueios.push({ codigo: 'ia-pausada-resolvida', detalhe: 'resolvida e com a IA pausada: não mexe (a pausa é da equipe; o aviso de gravação já não a desfaz, o bloqueio é por cautela)' });
     plano.etiquetaNova = null;
     return plano;
   }

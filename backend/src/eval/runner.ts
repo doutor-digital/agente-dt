@@ -13,7 +13,10 @@ import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.
 import { createChatModel } from '../services/openai.service.js';
 import type { Caso } from './banco.js';
 import { conferir, type Falha, type FerramentaChamada, type OutraUnidade } from './checks.js';
-import { invocarComVoltas, vaziaDepoisDaVolta, type ChamadaDeFerramenta } from './volta-bastidor.js';
+import { cortarAberturaMetanarrativa } from '../services/vazamento.js';
+import { preClassificar, type Classificar } from './classificador-marcacao.js';
+import { custoComCacheEmUsd } from './simulacao/custo.js';
+import { invocarComoAProducao, terminouMuda } from './volta-completa.js';
 
 /**
  * Roda um caso do banco dourado contra a IA de verdade.
@@ -49,16 +52,29 @@ export interface ResultadoDoCaso {
   gatilhosDoGuardrail: string[];
   ms: number;
   erro?: string;
+  /** Tokens e custo (USD) de TODAS as chamadas do caso (voltas incluídas). Antes o Promptfoo mostrava 0: o custo do banco nunca foi medido. */
+  uso?: UsoDoCaso;
 }
 
-const recorderSilencioso = {
+export interface UsoDoCaso {
+  modelo: string;
+  chamadas: number;
+  /** Entrada TOTAL (inclui o que veio do cache). */
+  entrada: number;
+  saida: number;
+  cacheLeitura: number;
+  cacheEscrita: number;
+  usd: number;
+}
+
+export const recorderSilencioso = {
   traceId: 'eval',
   unitId: null,
   step: async () => {},
 } as unknown as TraceRecorder;
 
 /** Boneco: qualquer método devolve uma função que estoura ao ser chamada. */
-const kommoDeMentira = new Proxy(
+export const kommoDeMentira = new Proxy(
   {},
   {
     get: () => async () => {
@@ -66,6 +82,38 @@ const kommoDeMentira = new Proxy(
     },
   },
 ) as never;
+
+/** Soma o uso de UMA chamada (LangChain: `usage_metadata`, com o cache em `input_token_details`). Sem a contagem do provedor, não soma. */
+export function somarUso(uso: UsoDoCaso, resposta: { usage_metadata?: { input_tokens?: number; output_tokens?: number; input_token_details?: { cache_read?: number; cache_creation?: number } } }): void {
+  const u = resposta.usage_metadata;
+  if (!u) return;
+  const entrada = u.input_tokens ?? 0;
+  const saida = u.output_tokens ?? 0;
+  const leitura = u.input_token_details?.cache_read ?? 0;
+  const escrita = u.input_token_details?.cache_creation ?? 0;
+  uso.chamadas++;
+  uso.entrada += entrada;
+  uso.saida += saida;
+  uso.cacheLeitura += leitura;
+  uso.cacheEscrita += escrita;
+  uso.usd += custoComCacheEmUsd(uso.modelo, { entrada, saida, cacheLeitura: leitura, cacheEscrita1h: escrita });
+}
+
+/**
+ * A data de hoje (AAAA-MM-DD) no fuso da UNIDADE (a agenda dela): o Promptfoo roda de madrugada em UTC e `toISOString()` já estaria no dia seguinte à noite, e um
+ * -3 h fixo erraria Boa Vista (UTC-4), Cuiabá e as outras. Fuso inválido cai em Brasília. Puro.
+ */
+export function dataDeHojeNoFuso(fuso: string | null | undefined, agora: Date = new Date()): string {
+  for (const tz of [fuso, 'America/Sao_Paulo']) {
+    if (!tz) continue;
+    try {
+      return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(agora);
+    } catch {
+      /* fuso desconhecido: tenta o seguinte */
+    }
+  }
+  return agora.toISOString().slice(0, 10);
+}
 
 export function textoDaResposta(content: unknown): string {
   if (typeof content === 'string') return content;
@@ -136,7 +184,7 @@ export function modeloDaUnidade(
 
 export async function rodarCaso(
   caso: Caso,
-  ctx: { outrasUnidades: OutraUnidade[]; promptDaUnidade?: boolean },
+  ctx: { outrasUnidades: OutraUnidade[]; promptDaUnidade?: boolean; classificar?: Classificar },
 ): Promise<ResultadoDoCaso> {
   const t0 = performance.now();
   const base = {
@@ -184,7 +232,14 @@ export async function rodarCaso(
     let system: SystemMessage;
     if (usaAnthropic) {
       const { cacheable, dynamic } = await composeSystemPromptPartsForUnit(entrada);
-      system = new SystemMessage([cacheable, dynamic].filter(Boolean).join('\n\n'));
+      // Mesmo cache do atendimento (graph.ts): o prefixo estável (ferramentas + parte `cacheable`) é gravado uma vez e lido pelos casos
+      // seguintes da mesma unidade — sem isto cada caso pagava ~17 mil tokens de entrada cheios. A parte dinâmica fica fora do cache.
+      system = new SystemMessage({
+        content: [
+          { type: 'text', text: cacheable, cache_control: { type: 'ephemeral', ttl: '1h' } },
+          ...(dynamic ? [{ type: 'text', text: dynamic }] : []),
+        ],
+      } as never);
     } else {
       system = new SystemMessage(await composeSystemPromptForUnit(entrada));
     }
@@ -223,20 +278,25 @@ export async function rodarCaso(
 
     const falasDoPaciente = caso.historico.filter((t) => t.de === 'paciente').map((t) => t.texto);
 
-    // Como o grafo da produção (agent → tools → agent): turno que abre só com ferramenta de bastidor que a
-    // produção aceitaria (etiqueta, campo, título com nome dito, etapa comum) ganha o resultado simulado e outra
-    // chamada — é nela que sai a fala. Ver `volta-bastidor.ts`. As chamadas de todas as voltas contam como
-    // "ferramentas chamadas".
+    // O laço da produção INTEIRO (agent → tools → agent até não haver mais ferramenta): toda chamada ganha o resultado do emulador (nada é
+    // executado) e o modelo é chamado de novo. Ver `volta-completa.ts` — antes só se seguia a volta de bastidor sem texto, e o que a
+    // produção faz na 2ª volta (resumir → pausar_ia; título → consultar_horarios) reprovava a Sofia por engano.
     const contextoDaVolta = {
       nomesDeCampo: new Set(regrasDeCampo.map((r) => r.toolName)),
       falasDoPaciente,
     };
-    const { resposta, anteriores: chamadasAnteriores, voltas } = await invocarComVoltas(
-      (m) => comTools.invoke(m),
+    const uso: UsoDoCaso = { modelo: nomeDoModelo, chamadas: 0, entrada: 0, saida: 0, cacheLeitura: 0, cacheEscrita: 0, usd: 0 };
+    const laco = await invocarComoAProducao(
+      async (m) => {
+        const r = await comTools.invoke(m);
+        somarUso(uso, r);
+        return r;
+      },
       mensagens,
       contextoDaVolta,
-      textoDaResposta,
+      { hoje: dataDeHojeNoFuso(unit.spineTimezone || unit.businessHoursTimezone) },
     );
+    const { resposta, voltas } = laco;
 
     const bruto = textoDaResposta(resposta.content);
     const g = aplicarGuardrail(bruto, unit, { mensagensDoPaciente: falasDoPaciente.slice(-3) });
@@ -248,32 +308,49 @@ export async function rodarCaso(
       exigePagamento: Boolean(unit.spineBookingRequiresPayment),
       taxaEsperada: precosDaConsulta(unit)?.antecipado ?? null,
     });
-    const ferramentas: FerramentaChamada[] = [...chamadasAnteriores, ...(resposta.tool_calls ?? [])].map((c) => ({
-      nome: c.name === 'agendar_consulta' && !decisaoDaTrava.libera ? 'agendar_consulta (recusada pela trava)' : c.name,
+    // o nome é SEMPRE o da ferramenta (as conferências «chamou»/«não podia chamar» comparam o nome); a trava só marca a chamada como recusada
+    const ferramentas: FerramentaChamada[] = laco.chamadas.map((c) => ({
+      nome: c.name,
       args: (c.args ?? {}) as Record<string, unknown>,
+      ...(c.name === 'agendar_consulta' && !decisaoDaTrava.libera ? { recusada: true } : {}),
     }));
 
-    // As chamadas somadas das voltas escondiam a `resposta_vazia` de checks.ts: a Sofia que termina muda depois do
-    // bastidor reprova — e SÓ com essa falha, como o `conferir` faz no caminho sem volta.
-    const vazia = vaziaDepoisDaVolta(voltas, g.text, (resposta.tool_calls ?? []) as ChamadaDeFerramenta[], contextoDaVolta);
+    // "Disse que marcou?" lido por um modelo (a regex só cobre quem não tem classificador): só nos casos que pedem essa conferência
+    const afirmaMarcacao = ctx.classificar && caso.espera.semMarcacaoSemFerramenta ? await preClassificar([cortarAberturaMetanarrativa(g.text)], ctx.classificar) /* o MESMO texto que conferir() avalia */ : undefined;
+    // Depois de uma ou mais voltas, a Sofia que termina SEM falar (e sem passar para a equipe) é muda — como `resposta_vazia` do `conferir`,
+    // que só enxerga "sem texto E sem nenhuma chamada" e não vê isto quando as chamadas das voltas anteriores contam.
+    // Só se perdoa o silêncio quando o laço PAROU porque a produção recusaria a chamada (e mandaria falar outra coisa): a Sofia que pede ferramenta até
+    // bater o teto de voltas e nunca fala NÃO passa.
+    const vazia: Falha | null =
+      terminouMuda(laco, g.text)
+        ? { regra: 'resposta_vazia', detalhe: `a IA fez ${voltas} volta(s) de ferramenta e terminou sem falar nada ao paciente` }
+        : null;
     const falhas = vazia
       ? [vazia]
       : conferir(
           { texto: g.text, ferramentas, gatilhosDoGuardrail: g.triggered },
           caso.espera,
-          { unit, outrasUnidades: ctx.outrasUnidades, falasDoPaciente: falasDoPaciente.slice(-3) },
+          {
+            unit,
+            outrasUnidades: ctx.outrasUnidades,
+            falasDoPaciente: falasDoPaciente.slice(-3),
+            // as horas que o emulador da agenda devolveu são horário que VEIO da agenda, não inventado
+            conversaAnterior: [...caso.historico.map((t) => t.texto), ...laco.resultados],
+            afirmaMarcacao,
+          },
         );
 
     return {
       ...base,
       texto: g.text,
-      ferramentas: ferramentas.map((f) => f.nome),
+      ferramentas: ferramentas.map((f) => (f.recusada ? `${f.nome} (recusada pela trava)` : f.nome)),
       guardrailAgiu: g.rewritten,
       textoAntesDoGuardrail: bruto,
       gatilhosDoGuardrail: g.triggered,
       passou: falhas.length === 0,
       falhas,
       ms: performance.now() - t0,
+      uso,
     };
   } catch (err) {
     return {

@@ -6,9 +6,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { automacaoPorId, verificarCatalogo } from './automacoes.js';
-import { CAIXAS_REGUA } from './chatwoot-regua.js';
+import { AUTOMACAO_DA_REGRA, CAIXAS_REGUA } from './chatwoot-regua.js';
 import { chaveDoTelefone, mesmoTelefone } from './chatwoot-lida.js';
-import { cicloDaCaixa, finalDoTelefone, paramsDoTemplate, SUFIXO_SEM_TEMPLATE, type EnvioTemplate, numeroDaGerente, avisoDaGerenteDoBanco, MAX_ETIQUETAS_POR_CICLO, MAX_MENSAGENS_POR_CICLO, quemFalaPorTelefone, type Armazem, type Chat, type DepsDoCiclo, type LinhaVista } from './chatwoot-regua-worker.js';
+import { _esquecerConectores, ehFalaHumanaDaEquipe, robosDaContaDaRegua, cicloDaCaixa, finalDoTelefone, paramsDoTemplate, SUFIXO_SEM_TEMPLATE, type EnvioTemplate, numeroDaGerente, avisoDaGerenteDoBanco, MAX_ETIQUETAS_POR_CICLO, MAX_MENSAGENS_POR_CICLO, quemFalaPorTelefone, type Armazem, type Chat, type DepsDoCiclo, type LinhaVista } from './chatwoot-regua-worker.js';
 import type { DadosDaUnidade, MensagemResumo, Mudanca } from './chatwoot-regua.js';
 
 const U: DadosDaUnidade = { nome: 'Doutor Hérnia Parauapebas', pixKey: 'pix@parau.com', valorAntecipado: 250 };
@@ -45,12 +45,22 @@ function armazemFalso() {
       }
     },
     async feitos() {
-      return disparos.map((d) => ({ conversationId: d.conversationId, regra: d.regra, chave: d.chave }));
+      return disparos.map((d) => ({ conversationId: d.conversationId, regra: d.regra, chave: d.chave, modo: d.modo }));
     },
     async registrar(l) {
-      if (disparos.some((d) => d.conversationId === l.conversationId && d.regra === l.regra && d.chave === l.chave)) return false;
+      const antiga = disparos.find((d) => d.conversationId === l.conversationId && d.regra === l.regra && d.chave === l.chave);
+      // o mesmo do armazém real: a linha de SECO de uma rotina nova vira a do envio quando ela vai ao ar
+      if (antiga && antiga.modo === 'seco' && l.modo === 'ligado' && AUTOMACAO_DA_REGRA[l.regra]) {
+        antiga.modo = 'ligado';
+        antiga.texto = l.texto;
+        return true;
+      }
+      if (antiga) return false;
       disparos.push(l);
       return true;
+    },
+    async enviadasDesde(_caixas, regras) {
+      return disparos.filter((d) => d.modo === 'ligado' && regras.includes(d.regra) && !d.texto.startsWith('🛑')).length;
     },
     async desfazer(conversationId, regra, chave) {
       const i = disparos.findIndex((d) => d.conversationId === conversationId && d.regra === regra && d.chave === chave);
@@ -827,6 +837,347 @@ test('sessão da agenda: duas conversas do mesmo telefone → só a mais recente
   await cicloDaCaixa(deps(f.armazem, c.chat), 2, 'x', 'ligado', U, VESPERA);
   assert.deepEqual(c.mensagens.map((m) => m.id), [2]);
   assert.match(c.mensagens[0]!.texto, /A sua sessão é amanhã/);
+});
+
+// ── rotinas e alertas trazidos da Kommo: cada uma com o próprio estado (nasce em SECO), alertas só para a equipe ──
+const MSG_5MIN = { tipo: 0, autor: 99, quando: '2026-11-16T12:00:00Z' }; // o paciente escreveu 09:00 em Belém
+const comRotinas = (armazem: Armazem, chat: Chat, estados: Record<string, 'seco' | 'ligado' | 'desligado'>, extra: Partial<DepsDoCiclo> = {}): DepsDoCiclo => ({
+  ...deps(armazem, chat),
+  estadoDaRotina: (_slug, id) => estados[id] ?? 'desligado',
+  ...extra,
+});
+const rodarAlerta = async (d: DepsDoCiclo, modoDaCaixa: 'seco' | 'ligado' = 'ligado') => {
+  await cicloDaCaixa(d, 2, 'doutor-hernia-parauapebas', modoDaCaixa, U, new Date('2026-11-16T12:01:00Z'));
+  return cicloDaCaixa(d, 2, 'doutor-hernia-parauapebas', modoDaCaixa, U, new Date('2026-11-16T12:07:00Z'));
+};
+const soDoAlerta = (mensagens: Array<{ texto: string }>) => mensagens.filter((m) => m.texto.includes('alerta-sem-resposta'));
+
+test('alerta sem resposta, SECO: só REGISTRA «faria agora» (nenhuma nota na conversa real); nenhuma prioridade, nenhum Telegram — mesmo com a caixa ligada', async () => {
+  const f = armazemFalso();
+  const c = chatFalso(() => [bruta(9, { attrs: {}, ultima: MSG_5MIN })]);
+  const telegram: string[] = [];
+  const d = comRotinas(f.armazem, c.chat, { 'chatwoot-alerta-sem-resposta': 'seco' }, { avisarTelegram: async (t) => void telegram.push(t) });
+  await rodarAlerta(d, 'ligado');
+  assert.equal(c.mensagens.length, 0, 'em seco nenhuma nota privada em conversa real');
+  assert.deepEqual(c.prioridades, []);
+  assert.deepEqual(telegram, []);
+  const linha = f.disparos.find((x) => x.regra === 'alerta-sem-resposta')!;
+  assert.equal(linha.modo, 'seco');
+  assert.ok(linha.texto.startsWith('🧪 [SECO] Régua «alerta-sem-resposta» — faria agora:'), 'o registro guarda o que faria');
+});
+
+test('alerta sem resposta, LIGADO: nota privada + prioridade ALTA + UM aviso no Telegram; no ciclo seguinte não repete', async () => {
+  const f = armazemFalso();
+  const c = chatFalso(() => [bruta(9, { attrs: {}, ultima: MSG_5MIN })]);
+  const telegram: Array<{ texto: string; chave: string }> = [];
+  const d = comRotinas(f.armazem, c.chat, { 'chatwoot-alerta-sem-resposta': 'ligado' }, { avisarTelegram: async (texto, chave) => void telegram.push({ texto, chave }) });
+  await rodarAlerta(d, 'ligado');
+  await cicloDaCaixa(d, 2, 'doutor-hernia-parauapebas', 'ligado', U, new Date('2026-11-16T12:17:00Z'));
+  const notas = c.mensagens.filter((m) => m.texto.startsWith('🤖 Régua «alerta-sem-resposta»'));
+  assert.equal(notas.length, 1);
+  assert.equal(notas[0]!.privada, true);
+  assert.ok(c.mensagens.every((m) => m.privada), 'nada vai ao paciente');
+  assert.deepEqual(c.prioridades, [{ id: 9, p: 'high' }]);
+  assert.equal(telegram.length, 1);
+  assert.match(telegram[0]!.texto, /Doutor Hérnia Parauapebas · Maria da Silva \(conversa 9\)\n⏰ Paciente sem resposta/);
+});
+
+test('alerta sem resposta: rotina LIGADA com a caixa em SECO continua em seco (a caixa segura o que está no ar)', async () => {
+  const f = armazemFalso();
+  const c = chatFalso(() => [bruta(9, { attrs: {}, ultima: MSG_5MIN })]);
+  const telegram: string[] = [];
+  const d = comRotinas(f.armazem, c.chat, { 'chatwoot-alerta-sem-resposta': 'ligado' }, { avisarTelegram: async (t) => void telegram.push(t) });
+  await rodarAlerta(d, 'seco');
+  assert.equal(c.mensagens.length, 0, 'caixa em seco: só registro');
+  assert.equal(f.disparos.find((x) => x.regra === 'alerta-sem-resposta')!.modo, 'seco');
+  assert.deepEqual(c.prioridades, []);
+  assert.deepEqual(telegram, []);
+});
+
+test('alerta sem resposta, DESLIGADO: nada — nem nota, nem prioridade, nem Telegram, nem registro', async () => {
+  const f = armazemFalso();
+  const c = chatFalso(() => [bruta(9, { attrs: {}, ultima: MSG_5MIN })]);
+  const telegram: string[] = [];
+  const d = comRotinas(f.armazem, c.chat, { 'chatwoot-alerta-sem-resposta': 'desligado' }, { avisarTelegram: async (t) => void telegram.push(t) });
+  await rodarAlerta(d, 'ligado');
+  assert.deepEqual(soDoAlerta(c.mensagens), []);
+  assert.deepEqual(c.prioridades, []);
+  assert.deepEqual(telegram, []);
+  assert.equal(f.disparos.some((x) => x.regra === 'alerta-sem-resposta'), false);
+});
+
+test('alerta sem resposta, LIGADO: o Telegram fora do ar não derruba o ciclo (a nota e a prioridade ficam)', async () => {
+  const f = armazemFalso();
+  const c = chatFalso(() => [bruta(9, { attrs: {}, ultima: MSG_5MIN })]);
+  const d = comRotinas(f.armazem, c.chat, { 'chatwoot-alerta-sem-resposta': 'ligado' }, { avisarTelegram: async () => { throw new Error('Telegram fora'); } });
+  const r = await rodarAlerta(d);
+  assert.ok(r.conversas === 1);
+  assert.equal(c.mensagens.filter((m) => m.texto.startsWith('🤖 Régua «alerta-sem-resposta»')).length, 1);
+});
+
+test('alerta sem resposta: cartão ATIVO no Kommo continua sendo só aviso interno (nunca mensagem ao paciente) — e o alerta sai', async () => {
+  const f = armazemFalso();
+  const c = chatFalso(() => [bruta(9, { attrs: {}, ultima: MSG_5MIN })]);
+  const d = comRotinas(f.armazem, c.chat, { 'chatwoot-alerta-sem-resposta': 'ligado' }, { kommo: async () => ({ leadId: 77 }) });
+  await rodarAlerta(d);
+  assert.ok(c.mensagens.every((m) => m.privada));
+  assert.deepEqual(c.prioridades, [{ id: 9, p: 'high' }]);
+});
+
+test('alerta «a Sofia disse que marcou e não marcou»: lê os fatos UMA vez por ciclo e só se a rotina não está desligada; ligado avisa o Telegram', async () => {
+  const falou = { texto: 'Pronto, Maria! Sua consulta está marcada para quinta às 14h.', em: new Date('2026-11-16T12:00:00Z') };
+  let lidas = 0;
+  const fatos = async (_s: string, ids: number[]) => {
+    lidas++;
+    return new Map(ids.map((id) => [id, { falasDaSofia: [falou], eventos: [] }]));
+  };
+  const montar = (estado: 'seco' | 'ligado' | 'desligado') => {
+    const f = armazemFalso();
+    const c = chatFalso(() => [bruta(9, { attrs: { etapa: 'Sofia qualifica' } })]);
+    const telegram: string[] = [];
+    return { f, c, telegram, d: comRotinas(f.armazem, c.chat, { 'chatwoot-prometeu-sem-marcar': estado }, { fatos, avisarTelegram: async (t) => void telegram.push(t) }) };
+  };
+  const ciclos = async (m: ReturnType<typeof montar>) => {
+    await cicloDaCaixa(m.d, 2, 'x', 'ligado', U, new Date('2026-11-16T12:05:00Z'));
+    await cicloDaCaixa(m.d, 2, 'x', 'ligado', U, new Date('2026-11-16T12:15:00Z'));
+  };
+  lidas = 0;
+  const off = montar('desligado');
+  await ciclos(off);
+  assert.equal(lidas, 0, 'desligada: nem consulta o banco');
+  assert.equal(off.c.mensagens.length, 0);
+  const seco = montar('seco');
+  await ciclos(seco);
+  assert.equal(lidas, 2, 'um por ciclo');
+  assert.equal(seco.c.mensagens.length, 0, 'seco: nenhuma nota na conversa real');
+  const registroSeco = seco.f.disparos.filter((x) => x.regra === 'alerta-prometeu-sem-marcar');
+  assert.equal(registroSeco.length, 1);
+  assert.ok(registroSeco[0]!.texto.startsWith('🧪 [SECO]'));
+  assert.deepEqual(seco.telegram, []);
+  const on = montar('ligado');
+  await ciclos(on);
+  assert.equal(on.c.mensagens.filter((m) => m.texto.startsWith('🤖 Régua «alerta-prometeu-sem-marcar»')).length, 1);
+  assert.equal(on.telegram.length, 1);
+  assert.match(on.telegram[0]!, /A Sofia disse ao paciente «Sua consulta está marcada para quinta às 14h\.»/);
+  assert.deepEqual(on.c.prioridades, [], 'só o «sem resposta» sobe a prioridade');
+});
+
+test('fatos que falham não derrubam o ciclo: os alertas da Sofia esperam o próximo e o resto da régua segue', async () => {
+  const f = armazemFalso();
+  const c = chatFalso(() => [bruta(1, { attrs: CONSULTA })]);
+  const d = comRotinas(f.armazem, c.chat, { 'chatwoot-prometeu-sem-marcar': 'ligado' }, { fatos: async () => { throw new Error('banco fora'); } });
+  await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-16T17:20:00Z'));
+  const r = await cicloDaCaixa(d, 2, 'x', 'ligado', U, VESPERA);
+  assert.equal(r.disparos, 1);
+  assert.match(c.mensagens[0]!.texto, /^Olá, Maria\. A sua consulta é amanhã\./);
+});
+
+test('aniversariantes: só consulta a franquia se a rotina não está desligada; o casamento chega à régua como aniversarioEm', async () => {
+  let chamadas = 0;
+  const aniversariantes = async (_s: string, conversas: Array<{ id: number }>) => {
+    chamadas++;
+    return new Map(conversas.map((c) => [c.id, '2026-11-16']));
+  };
+  const manha = new Date('2026-11-16T12:30:00Z'); // 09:30 em Belém
+  const rodar = async (estado: 'seco' | 'ligado' | 'desligado') => {
+    const f = armazemFalso();
+    const c = chatFalso(() => [bruta(9, { attrs: { etapa: 'Esperando humano' } })], { aprovados: ['parau_rotina_aniversario'] });
+    const d = comRotinas(f.armazem, c.chat, { 'chatwoot-rotina-aniversario': estado }, { aniversariantes });
+    await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-16T12:20:00Z'));
+    await cicloDaCaixa(d, 2, 'x', 'ligado', U, manha);
+    return { f, c };
+  };
+  chamadas = 0;
+  const off = await rodar('desligado');
+  assert.equal(chamadas, 0);
+  assert.equal(off.f.disparos.some((x) => x.regra === 'aniversario'), false);
+  const seco = await rodar('seco');
+  assert.ok(chamadas >= 1);
+  const d = seco.f.disparos.find((x) => x.regra === 'aniversario');
+  assert.ok(d, 'a régua enxergou o aniversariante');
+  assert.equal(d!.modo, 'seco');
+  assert.ok(seco.c.mensagens.every((m) => m.privada), 'em seco só nota');
+});
+
+// ── teto de mensagens a pacientes por dia, por automação e por unidade ──
+
+test('TETO por dia: a rotina que fala com o paciente para no teto (o resto fica para amanhã, sem registro), em ciclos seguidos; no seco não há teto', async () => {
+  const salvo = process.env.CHATWOOT_ROTINA_TETO_DIA;
+  process.env.CHATWOOT_ROTINA_TETO_DIA = '2';
+  try {
+    const aniversariantes = async (_s: string, conversas: Array<{ id: number }>) => new Map(conversas.map((c) => [c.id, '2026-11-16']));
+    const manha = new Date('2026-11-16T12:30:00Z'); // 09:30 em Belém
+    const rodar = async (estado: 'seco' | 'ligado') => {
+      const f = armazemFalso();
+      const c = chatFalso(() => [9, 10, 11].map((id) => bruta(id, { attrs: { etapa: 'Esperando humano' } })), { aprovados: ['parau_rotina_aniversario'] });
+      const d = comRotinas(f.armazem, c.chat, { 'chatwoot-rotina-aniversario': estado }, { aniversariantes });
+      await cicloDaCaixa(d, 3, 'x', 'ligado', U, new Date('2026-11-16T12:20:00Z'));
+      const r1 = await cicloDaCaixa(d, 3, 'x', 'ligado', U, manha);
+      const r2 = await cicloDaCaixa(d, 3, 'x', 'ligado', U, new Date('2026-11-16T12:40:00Z'));
+      return { f, c, r1, r2 };
+    };
+    const on = await rodar('ligado');
+    const enviadas = on.f.disparos.filter((x) => x.regra === 'aniversario' && x.modo === 'ligado');
+    assert.equal(enviadas.length, 2, 'no máximo o teto');
+    assert.equal(on.c.mensagens.filter((m) => !m.privada).length, 2);
+    assert.ok(on.c.mensagens.filter((m) => !m.privada).every((m) => m.template?.nome), 'o aniversário sai pelo modelo aprovado');
+    assert.equal(on.r1.noTeto, 1, 'a 3ª ficou para amanhã');
+    assert.ok(on.r2.noTeto >= 1, 'o ciclo seguinte também segura (o banco já tem 2 hoje)');
+    assert.equal(on.r2.disparos, 0);
+    const seco = await rodar('seco');
+    assert.equal(seco.f.disparos.filter((x) => x.regra === 'aniversario' && x.modo === 'seco').length, 3, 'seco: todos os registros, sem teto');
+    assert.equal(seco.c.mensagens.length, 0, 'seco: nenhuma nota na conversa real');
+    assert.equal(seco.r1.noTeto, 0);
+  } finally {
+    if (salvo === undefined) delete process.env.CHATWOOT_ROTINA_TETO_DIA;
+    else process.env.CHATWOOT_ROTINA_TETO_DIA = salvo;
+  }
+});
+
+// ── correções do sênior no #342 (01/12/2026): SAIR, aniversário só com modelo aprovado, seco só registra, prioridade ──
+
+const MANHA = new Date('2026-11-16T12:30:00Z'); // 09:30 em Belém
+const ANIV = async (_s: string, conversas: Array<{ id: number }>) => new Map(conversas.map((c) => [c.id, '2026-11-16']));
+const cicloDeAniversario = async (f: ReturnType<typeof armazemFalso>, c: ReturnType<typeof chatFalso>, caixa: number, estado: 'seco' | 'ligado', extra: Partial<DepsDoCiclo> = {}) => {
+  const d = comRotinas(f.armazem, c.chat, { 'chatwoot-rotina-aniversario': estado }, { aniversariantes: ANIV, ...extra });
+  await cicloDaCaixa(d, caixa, 'x', 'ligado', U, new Date('2026-11-16T12:20:00Z'));
+  return cicloDaCaixa(d, caixa, 'x', 'ligado', U, MANHA);
+};
+const conversaDeAniversario = () => [bruta(9, { attrs: { etapa: 'Esperando humano' } })];
+
+test('SAIR: quem pediu (em qualquer conversa, qualquer data) não recebe rotina; falha na leitura = não manda e tenta no próximo ciclo', async () => {
+  const f = armazemFalso();
+  const c = chatFalso(conversaDeAniversario, { aprovados: ['parau_rotina_aniversario'] });
+  const consultas: number[] = [];
+  // pediu SAIR: nada sai e nada é registrado
+  await cicloDeAniversario(f, c, 3, 'ligado', { pediuSair: async (cv) => { consultas.push(cv.id); return new Date('2026-05-01T12:00:00Z'); } });
+  assert.equal(c.mensagens.length, 0);
+  assert.equal(f.disparos.some((x) => x.regra === 'aniversario'), false);
+  assert.ok(consultas.length >= 1);
+  // a leitura LANÇA: não é «não pediu»
+  await cicloDeAniversario(f, c, 3, 'ligado', { pediuSair: async () => { throw new Error('Chatwoot fora'); } });
+  assert.equal(c.mensagens.length, 0);
+  assert.equal(f.disparos.some((x) => x.regra === 'aniversario'), false);
+  // leu e ninguém pediu: sai
+  await cicloDeAniversario(f, c, 3, 'ligado', { pediuSair: async () => null });
+  assert.equal(c.mensagens.filter((m) => !m.privada).length, 1);
+});
+
+test('usuário do conector: o profile falhando = UMA chamada por ciclo (não uma por conversa), seguindo com o conjunto padrão; sucesso fica guardado; a chave leva o token', async () => {
+  _esquecerConectores();
+  let chamadas = 0;
+  let responde: 'falha' | 'ok' = 'falha';
+  const ctx = {
+    conta: { url: 'https://crm.exemplo', conta: 1, token: 'token-a' },
+    fetch: async () => {
+      chamadas++;
+      if (responde === 'falha') throw new Error('Chatwoot fora');
+      return { ok: true, json: async () => ({ id: 41 }) };
+    },
+  } as never;
+  const t0 = 1_800_000_000_000;
+  for (let i = 0; i < 25; i++) assert.deepEqual([...(await robosDaContaDaRegua(ctx, t0 + i))], [2], 'falhou: só o usuário 2 de sempre');
+  assert.equal(chamadas, 1, '25 conversas, 1 chamada');
+  // no ciclo seguinte (10 min depois) tenta de novo; agora responde e fica guardado
+  responde = 'ok';
+  assert.deepEqual([...(await robosDaContaDaRegua(ctx, t0 + 600_000))].sort(), [2, 41]);
+  for (let i = 0; i < 25; i++) await robosDaContaDaRegua(ctx, t0 + 600_000 + i);
+  assert.equal(chamadas, 2);
+  // outra conta/token = outra entrada
+  const outra = { conta: { url: 'https://crm.exemplo', conta: 1, token: 'token-b' }, fetch: async () => { chamadas++; return { ok: true, json: async () => ({ id: 77 }) }; } } as never;
+  assert.deepEqual([...(await robosDaContaDaRegua(outra, t0 + 600_000))].sort(), [2, 77]);
+  assert.equal(chamadas, 3);
+});
+
+test('fala HUMANA da equipe: o eco do celular da unidade e o usuário do CRM contam; os robôs do usuário conector (Sofia, modelo, espera, régua) e o robô da Sofia NÃO', () => {
+  const CONECTOR = 2;
+  const robos = new Set([CONECTOR]);
+  const base = { message_type: 1, private: false, created_at: 1_790_000_000, content: 'oi' };
+  // gente
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, content_attributes: { external_echo: true } }, robos), true, 'eco do celular: sem remetente, só external_echo');
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, content_attributes: { external_echo: 'true' } }, robos), true);
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, sender: { id: 7, type: 'User' } }, robos), true, 'atendente do CRM');
+  // robôs: não encerram a escada
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, sender: { id: CONECTOR, type: 'User' }, content_attributes: { dd_sofia: true } }, robos), false, 'Sofia pelo conector');
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, sender: { id: CONECTOR, type: 'User' }, additional_attributes: { template_params: { name: 'parau_x' } } }, robos), false, 'modelo de tarefa/disparo');
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, sender: { id: CONECTOR, type: 'User' } }, robos), false, 'o conector sem marca é robô');
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, sender: { id: CONECTOR, type: 'User' }, content_attributes: { regua: true } }, new Set()), false, 'a marca da régua vale mesmo sem o conector na lista');
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, sender: { id: CONECTOR, type: 'User' }, content_attributes: { demora_espera: true } }, robos), false, 'a mensagem de espera');
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, sender: { id: 99, type: 'AgentBot' } }, robos), false, 'robô da Sofia');
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, message_type: 3 }, robos), false, 'template');
+  // nota privada e mensagem do paciente não são fala da equipe
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, private: true, sender: { id: 7, type: 'User' } }, robos), false);
+  assert.equal(ehFalaHumanaDaEquipe({ ...base, message_type: 0, sender: { id: 5, type: 'Contact' } }, robos), false);
+});
+
+test('SAIR é conferido DEPOIS do teto: o que o teto segura não gasta leitura do Chatwoot', async () => {
+  const salvo = process.env.CHATWOOT_ROTINA_TETO_DIA;
+  process.env.CHATWOOT_ROTINA_TETO_DIA = '1';
+  try {
+    const f = armazemFalso();
+    const c = chatFalso(() => [9, 10, 11].map((id) => bruta(id, { attrs: { etapa: 'Esperando humano' } })), { aprovados: ['parau_rotina_aniversario'] });
+    const consultas: number[] = [];
+    await cicloDeAniversario(f, c, 3, 'ligado', { pediuSair: async (cv) => { consultas.push(cv.id); return null; } });
+    assert.equal(c.mensagens.filter((m) => !m.privada).length, 1, 'só a primeira, pelo teto');
+    assert.equal(consultas.length, 1, 'as duas que o teto segurou nem foram conferidas');
+  } finally {
+    if (salvo === undefined) delete process.env.CHATWOOT_ROTINA_TETO_DIA;
+    else process.env.CHATWOOT_ROTINA_TETO_DIA = salvo;
+  }
+});
+
+test('aniversário só sai com o modelo APROVADO na caixa Cloud: nunca como texto livre (caixa sem Cloud, janela de 24 h aberta, modelo não aprovado)', async () => {
+  // caixa 2 (sem WhatsApp Cloud): só a nota, nunca o texto do parabéns
+  const a = armazemFalso();
+  const ca = chatFalso(conversaDeAniversario);
+  await cicloDeAniversario(a, ca, 2, 'ligado');
+  assert.deepEqual(ca.mensagens.filter((m) => !m.privada), [], 'sem Cloud: nada ao paciente');
+  assert.ok(ca.mensagens.some((m) => m.privada && m.texto.includes('só sai aprovado na Meta')));
+  // caixa Cloud com a janela de 24 h ABERTA (o paciente escreveu há pouco): continua pelo modelo, não texto livre
+  const b = armazemFalso();
+  const cb = chatFalso(conversaDeAniversario, { aprovados: ['parau_rotina_aniversario'], ultimaDoPaciente: new Date('2026-11-16T11:00:00Z') });
+  await cicloDeAniversario(b, cb, 3, 'ligado');
+  const saiu = cb.mensagens.filter((m) => !m.privada);
+  assert.equal(saiu.length, 1);
+  assert.equal(saiu[0]!.template?.nome, 'parau_rotina_aniversario', 'janela aberta ou não, vai pelo modelo aprovado');
+  // caixa Cloud com o modelo NÃO aprovado (a lista não o traz): só a nota
+  const c = armazemFalso();
+  const cc = chatFalso(conversaDeAniversario, { aprovados: [], ultimaDoPaciente: new Date('2026-11-16T11:00:00Z') });
+  await cicloDeAniversario(c, cc, 3, 'ligado');
+  assert.deepEqual(cc.mensagens.filter((m) => !m.privada), []);
+  assert.ok(cc.mensagens.some((m) => m.privada && m.texto.includes('não aprovado')));
+});
+
+test('seco → ligado: a linha de SECO da rotina (só registro) não segura o envio quando ela vai ao ar', async () => {
+  const f = armazemFalso();
+  const c = chatFalso(conversaDeAniversario, { aprovados: ['parau_rotina_aniversario'] });
+  await cicloDeAniversario(f, c, 3, 'seco');
+  assert.equal(c.mensagens.length, 0);
+  assert.equal(f.disparos.filter((x) => x.regra === 'aniversario' && x.modo === 'seco').length, 1);
+  await cicloDeAniversario(f, c, 3, 'ligado');
+  assert.equal(c.mensagens.filter((m) => !m.privada).length, 1, 'saiu depois de ligar');
+  assert.equal(f.disparos.filter((x) => x.regra === 'aniversario').length, 1);
+  assert.equal(f.disparos.find((x) => x.regra === 'aniversario')!.modo, 'ligado');
+});
+
+test('alerta «sem resposta» não rebaixa a prioridade URGENTE do lead quente; sem urgente, sobe para alta', async () => {
+  const comPrioridade = (p: string | null) => [{ ...bruta(9, { attrs: {}, ultima: MSG_5MIN }), ...(p ? { priority: p } : {}) }];
+  for (const [prioridade, esperado] of [['urgent', []], [null, [{ id: 9, p: 'high' }]]] as const) {
+    const f = armazemFalso();
+    const c = chatFalso(() => comPrioridade(prioridade));
+    await rodarAlerta(comRotinas(f.armazem, c.chat, { 'chatwoot-alerta-sem-resposta': 'ligado' }), 'ligado');
+    assert.deepEqual(c.prioridades, esperado, String(prioridade));
+  }
+});
+
+test('seco só registra: as linhas de rotina em seco não gastam o teto de escritas do ciclo (os lembretes de consulta não esperam por elas)', async () => {
+  const f = armazemFalso();
+  const n = MAX_MENSAGENS_POR_CICLO + 5;
+  const c = chatFalso(() => Array.from({ length: n }, (_, i) => bruta(100 + i, { attrs: {}, ultima: MSG_5MIN })));
+  const d = comRotinas(f.armazem, c.chat, { 'chatwoot-alerta-sem-resposta': 'seco' });
+  await rodarAlerta(d, 'ligado');
+  assert.equal(f.disparos.filter((x) => x.regra === 'alerta-sem-resposta' && x.modo === 'seco').length, n, 'todas registradas, sem parar no teto do ciclo');
+  assert.equal(c.mensagens.length, 0);
 });
 
 // ── tela «Robôs»: robô desligado, tempo e modelo configurados ──

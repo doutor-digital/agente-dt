@@ -1,4 +1,5 @@
-import { HumanMessage, SystemMessage } from '@langchain/core/messages';
+import { HumanMessage } from '@langchain/core/messages';
+import { sistemaComCache } from '../lib/system-com-cache.js';
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { createChatModel, invokeChatModel, resolveModelName } from '../services/openai.service.js';
@@ -7,6 +8,7 @@ import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor
 import { extrairBotoes } from '../lib/botoes.js';
 import type { Unit } from '@prisma/client';
 import { aplicarGuardrail } from './guardrail.js';
+import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
 import { ofertaDoLead } from '../lib/disparo/oferta.js';
 import { detectarVazamento, explicarVazamento } from '../services/vazamento.js';
 import { semDiminutivo } from '../lib/sem-diminutivo.js';
@@ -112,8 +114,8 @@ async function historico(conversationId: string, limite = 12): Promise<{ texto: 
 }
 
 /** O guardrail da régua: com a oferta do disparo que o paciente recebeu (se houver), e se ele RECUSA o degrau (preço, lacuna, clínico). */
-export function guardrailDaRegua(tratado: string, unit: Unit, ofertaDaCampanha: string | null) {
-  const guard = aplicarGuardrail(tratado, unit, { ofertaDaCampanha });
+export function guardrailDaRegua(tratado: string, unit: Unit, ofertaDaCampanha: string | null, regrasEnsinadas: ReadonlyArray<string> = []) {
+  const guard = aplicarGuardrail(tratado, unit, { ofertaDaCampanha, regrasEnsinadas });
   return { guard, recusou: guard.triggered.some((t) => /^(lacuna|preco|clinico):/.test(t)) };
 }
 
@@ -202,7 +204,7 @@ export async function tratarTextoDaRegua(
     logger.warn({ err: String(err), unit: unit.slug, leadId: args.leadId }, `${args.rotulo}: ofertaDoLead falhou — guardrail segue só com a ficha`);
     return null;
   });
-  const { guard, recusou } = guardrailDaRegua(tratado, unit, oferta?.oferta ?? null);
+  const { guard, recusou } = guardrailDaRegua(tratado, unit, oferta?.oferta ?? null, await regrasEnsinadasParaATrava(unit));
   if (recusou) {
     logger.warn(
       { unit: unit.slug, leadId: args.leadId, motivos: guard.triggered, texto: tratado },
@@ -281,7 +283,9 @@ ${conversa}`.trim();
     const model = createChatModel(unit, { maxTokens: 300 });
     const saida = await invokeChatModel({
       model: model as unknown as Parameters<typeof invokeChatModel>[0]['model'],
-      messages: [new SystemMessage(base || 'Você é uma atendente de clínica.'), new HumanMessage(instrucao)],
+      // O sistema da régua é o mesmo para todo paciente da unidade no dia (persona, fatos, regras, a data de hoje): com a marca do cache a
+      // Anthropic cobra o preço cheio só na primeira e ~10% nas seguintes dentro de 5 min (77% das chamadas de Boa Vista em nov/2026).
+      messages: [sistemaComCache(unit, { estavel: base || 'Você é uma atendente de clínica.' }), new HumanMessage(instrucao)],
       unitId: unit.id,
       traceId: null,
       modelName: resolveModelName(unit),

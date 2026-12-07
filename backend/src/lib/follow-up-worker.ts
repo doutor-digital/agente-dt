@@ -15,6 +15,8 @@ import { enviosDeRetomadaRecentes, limiteDoDiaAtingido, LIMITE_COBRANCAS_POR_DIA
 import { fusoDaUnidade } from './fuso.js';
 import { unidadeSemAntecipado, type FlagsDePagamento } from '../agent/pagamento-da-unidade.js';
 import { sinalDaUnidade } from '../agent/prompt-composer.js';
+import { decisaoDaTrava, estadoDoJaEPaciente, pacienteNoCartao, type MotivoDePaciente } from './ja-e-paciente.js';
+import { registrarSimulacao } from './so-no-papel.js';
 
 const SWEEP_MS = 60_000;
 
@@ -45,7 +47,9 @@ export function degrauDoPixNaoSeAplica(
   unit: FlagsDePagamento & { sourceProdutos?: string | null; systemPrompt?: string | null },
 ): boolean {
   // Sinal por Pix (Sofia 2.0): o degrau do Pix manda a CHAVE FIXA da unidade; ali o Pix é um link gerado na conversa, então a escada antiga não roda.
-  return degrau.soPix === true && (pagamentoEscolhido === 'na_clinica' || unidadeSemAntecipado(unit) || sinalDaUnidade(unit) !== null);
+  // `sinal_oferecido` (chave `pix-depois-de-marcar`) é só a OFERTA feita: quem não respondeu NÃO escolheu Pix e não recebe o degrau (o erro de 11/09). Só
+  // `pix_antecipado` (e `sinal_pix`, numa unidade sem sinal hoje) o recebem.
+  return degrau.soPix === true && (pagamentoEscolhido === 'na_clinica' || pagamentoEscolhido === 'sinal_oferecido' || unidadeSemAntecipado(unit) || sinalDaUnidade(unit) !== null);
 }
 
 const JANELA_WHATSAPP_MIN = 23 * 60;
@@ -68,6 +72,8 @@ interface EstadoDoLead {
   pagouAntecipado: boolean;
   /** Título do cartão: é dele que o degrau tira o nome do paciente (ver nome-apresentavel.ts). */
   titulo: string | null;
+  /** O cartão diz que a consulta já foi feita ou o tratamento fechado: já é paciente, não é lead parado (chave `ja-e-paciente`). */
+  paciente: MotivoDePaciente | null;
 }
 
 /**
@@ -133,6 +139,26 @@ export function campoMarcado(valor: unknown): boolean {
   if (typeof valor === 'number') return valor === 1;
   return false;
 }
+/**
+ * Chave `ja-e-paciente` na escada: o cartão já diz que a consulta foi feita ou o tratamento fechado. Ligada, PARA a escada desta conversa (o motivo
+ * fica em `followUpStoppedReason`); no papel, anota «pularia» na tela e o degrau sai como hoje; desligada, não faz nada.
+ */
+export async function travaDePaciente(
+  unit: { id: string; slug: string },
+  conv: { id: string; leadId: string },
+  paciente: MotivoDePaciente | null,
+): Promise<'segue' | 'parou'> {
+  const pac = decisaoDaTrava(estadoDoJaEPaciente(unit.slug), paciente);
+  if (pac.bloqueia) {
+    await prisma.conversation
+      .update({ where: { id: conv.id }, data: { followUpStoppedReason: `paciente: ${pac.bloqueia.texto}` } })
+      .catch(() => undefined);
+    return 'parou';
+  }
+  if (pac.anota) registrarSimulacao(unit, 'ja-e-paciente', { leadId: Number(conv.leadId), acao: 'pularia', alvo: 'follow-up', motivo: pac.anota.texto });
+  return 'segue';
+}
+
 const CACHE_ETAPAS_MS = 3 * 60_000;
 const cacheEtapas = new Map<string, { em: number; mapa: Map<number, EstadoDoLead> }>();
 
@@ -162,6 +188,7 @@ async function etapasDosLeads(unit: {
         pausada: campoMarcado(campoPausa?.values?.[0]?.value),
         pagouAntecipado: pagouOAntecipado(l.custom_fields_values),
         titulo: l.name ?? null,
+        paciente: pacienteNoCartao(l, Math.floor(Date.now() / 1000)),
       });
     }
     cacheEtapas.set(unit.id, { em: Date.now(), mapa });
@@ -434,6 +461,12 @@ async function varrer(): Promise<void> {
           select: { role: true },
         });
         if (!ultima || ultima.role !== 'assistant') continue;
+
+        // Chave `ja-e-paciente`: quem já fez a consulta ou fechou o tratamento não é lead parado — nem a escada de Pix lhe serve (Acailândia 26/11:
+        // «valor promocional de R$250» ao paciente que tinha acabado de ser atendido; Tatuí 02/12: Pix antecipado a quem já estava EM TRATAMENTO).
+        // Só olha o cartão (já lido) e só roda quando o degrau SAIRIA agora (passou pelos filtros acima): ligada, para a escada desta conversa
+        // (o motivo fica em `followUpStoppedReason`); no papel, anota «pularia» e o degrau sai como hoje; desligada, não faz nada.
+        if ((await travaDePaciente(unit, conv, estado.paciente)) === 'parou') continue;
 
         // No máximo 2 cobranças no dia local (Araguaína, lead 28655414, 15/10: 08:30, 09:28, 11:28 e 17:29).
         // Não marca parada nem pula o degrau: amanhã a régua segue de onde der. Ver cobrancas-do-dia.ts.

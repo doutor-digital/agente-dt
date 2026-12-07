@@ -71,6 +71,7 @@ export const SQL_DA_SAUDE = `
       from llm_calls c
      where c.created_at > (now() at time zone 'utc') - interval '${CONSULTA_MIN} minutes'
        and coalesce(c.endpoint, '') NOT LIKE 'joaoof.%'
+       and c.provider NOT LIKE 'simulador:%'
      group by c.provider, c.unit_id
   ),
   por_unidade as (

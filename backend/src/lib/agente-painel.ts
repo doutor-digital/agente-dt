@@ -199,7 +199,7 @@ export async function painelDaUnidade(
   const [respostas, avaliacoes, eventos] = await Promise.all([
     prisma.sofiaMensagem.findMany({ where: { unitSlug: unit.slug, criadoEm: { gte: desde } }, select: { conversa: true, criadoEm: true } }),
     prisma.sofiaAvaliacao.findMany({ where: { unitSlug: unit.slug, criadoEm: { gte: desde } }, select: { nota: true, criadoEm: true } }),
-    prisma.sofiaEvento.findMany({ where: { unitSlug: unit.slug, criadoEm: { gte: desde } }, select: { conversa: true, tipo: true, nome: true, detalhe: true, criadoEm: true } }),
+    prisma.sofiaEvento.findMany({ where: { unitSlug: unit.slug, criadoEm: { gte: desde }, tipo: { not: 'ofereceu' } }, select: { conversa: true, tipo: true, nome: true, detalhe: true, criadoEm: true } }),
   ]);
   return montarPainel({
     respostas,

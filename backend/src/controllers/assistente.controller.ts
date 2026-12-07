@@ -11,8 +11,9 @@
  * vem da caixa da conversa (`CAIXAS_REGUA`), nunca do pedido. Teto de chamadas ao modelo por pessoa por dia, em memória.
  * Desligada por padrão: só vale para as unidades de `CHATWOOT_ASSISTENTE_SLUGS` (lista separada por vírgula, ou `*`).
  */
-import { estadoDaPausa, pausar, portaDaPausaDoChatwoot, reativar } from '../lib/chatwoot-pausa.js';
-import { avaliacaoMuda, bancoDeAvaliacoes, ehNota, limparTextoDaAvaliacao } from '../lib/sofia-avaliacoes.js';
+import { conversaDaPausaDeRaw, estadoDaPausa, ETIQUETA_PAUSA, pausar, portaDaPausaDoChatwoot, reativar } from '../lib/chatwoot-pausa.js';
+import { decisaoQueVale, decisoesQueImportam, porQueASofiaFicaCalada, type SofiaCalada } from '../lib/chatwoot-sofia-responde.js';
+import { avaliacaoMuda, bancoDeAvaliacoes, ehNota, limparTextoDaAvaliacao, decisoesDaSofia, ultimaRespostaEmDaSofia } from '../lib/sofia-avaliacoes.js';
 import type { Request, Response } from 'express';
 import type { Unit } from '@prisma/client';
 import { z } from 'zod';
@@ -28,11 +29,14 @@ import { preencherModelo, type Preenchimento } from '../lib/modelo-preenchido.js
 import { modeloPreenchidoLigado } from '../lib/chatwoot-modelo-preenchido-ui.js';
 import { unidadesDaConta } from '../lib/chatwoot-unidades.js';
 import { diaEmBelem } from '../lib/chatwoot-hoje.js';
+import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
 import { gradeDoDia, hojeLocal } from '../agent/agenda-tools.js';
 import { travaDaAgendaDaIa } from '../lib/crm-compartilhado.js';
 import { rodarTesteDaSofia } from './playground.controller.js';
 import { paginaDaAssistente } from '../lib/chatwoot-assistente-ui.js';
 import { sessaoDaAtendente, type Atendente } from './funil.controller.js';
+import { podeVerGestao } from '../lib/chatwoot-gestor.js';
+import { ctxEhDoAmbiente } from '../lib/conta-da-requisicao.js';
 import {
   artigosPublicados,
   criarTeto,
@@ -50,7 +54,7 @@ import {
 
 export interface PortaDeLeitura {
   /** A conversa e a caixa dela. LANÇA (com `status`) se o Chatwoot recusar: ela não vê esta conversa. */
-  conversa(id: number): Promise<{ lida: ConversaLida; caixa: number | null }>;
+  conversa(id: number): Promise<{ lida: ConversaLida; caixa: number | null; /** a conversa como o Chatwoot mandou (para quem precisa de mais campos sem ler de novo) */ bruta: unknown }>;
   /** As mensagens da conversa (payload cru do Chatwoot). */
   mensagens(id: number): Promise<unknown>;
   /** Os ids das caixas que ELA vê. */
@@ -68,7 +72,7 @@ export function leituraComLogin(c: ContextoChatwoot, sessao: SessaoChatwoot): Po
       const lida = conversaLidaDoChatwoot(raw, etapasDoContexto(c));
       if (!lida) throw Object.assign(new Error('conversa não encontrada'), { status: 404 });
       const caixa = Number(raw?.inbox_id);
-      return { lida, caixa: Number.isInteger(caixa) && caixa > 0 ? caixa : null };
+      return { lida, caixa: Number.isInteger(caixa) && caixa > 0 ? caixa : null, bruta: raw };
     },
     // O Chatwoot devolve as 20 mais recentes por vez; `before` pede as anteriores a uma mensagem. Até 2 páginas (40), para a
     // queixa, a cidade e o horário que o paciente deu no começo não ficarem de fora numa conversa longa.
@@ -397,6 +401,7 @@ export function paginaAssistenteHandler(_req: Request, res: Response): void {
  *  - GET  /api/public/assistente/estado    — o botão aparece?
  *  - GET  /api/public/funil/gestao         — o menu mostra «Marketing» e «Gestor»?
  *  - GET  /api/public/assistente/respostas — quais balões da conversa são da Sofia (👍/👎 no balão, 13/11)
+ *  - GET/POST /api/public/assistente/pausa — o botão «Pausar Sofia» da conversa (menu.js, chatwoot-botao-pausar.ts)
  *  - POST /api/public/assistente/avaliar   — o 👍/👎 do balão
  *  - POST /api/public/assistente/modelo-preenchido — os parâmetros sugeridos do modelo do WhatsApp mandado à mão
  */
@@ -404,6 +409,7 @@ const ROTAS_DO_BOTAO: Readonly<Record<string, readonly string[]>> = {
   '/api/public/assistente/estado': ['GET'],
   '/api/public/funil/gestao': ['GET'],
   '/api/public/assistente/respostas': ['GET'],
+  '/api/public/assistente/pausa': ['GET', 'POST'],
   '/api/public/assistente/avaliar': ['POST'],
   '/api/public/assistente/modelo-preenchido': ['POST'],
 };
@@ -443,27 +449,61 @@ async function conversaDaAtendente(req: Request, res: Response, idBruto: unknown
     return null;
   }
   let slug: string;
+  let lida: ConversaLida;
+  let bruta: unknown;
+  const leitura = leituraComLogin(a.c, a.sessao);
   try {
-    const { caixa } = await leituraComLogin(a.c, a.sessao).conversa(conversa);
-    const daCaixa = caixa ? CAIXAS_REGUA[caixa] : undefined;
+    const lido = await leitura.conversa(conversa);
+    const daCaixa = lido.caixa ? CAIXAS_REGUA[lido.caixa] : undefined;
     if (!daCaixa) {
       res.status(422).json({ error: 'esta conversa não é de uma caixa com IA' });
       return null;
     }
     slug = daCaixa;
+    lida = lido.lida;
+    bruta = lido.bruta;
   } catch (e) {
     const status = (e as { status?: number })?.status;
     res.status(status === 401 || status === 403 || status === 404 ? 404 : 502).json({ error: 'não consegui abrir esta conversa' });
     return null;
   }
-  return { a, conversa, slug, porta: portaDaPausaDoChatwoot(a.c, a.sessao) };
+  // `lida` e `bruta` vêm da MESMA leitura que achou a caixa: o estado da pausa e o «a Sofia responde aqui?» não leem a conversa de novo
+  return { a, conversa, slug, lida, bruta, porta: portaDaPausaDoChatwoot(a.c, a.sessao) };
 }
+
+/** A Sofia (IA do CRM) está LIGADA para esta unidade? O botão «Pausar Sofia» da conversa só aparece com ela (o painel ignora o campo). «Só no papel» NÃO conta: ela não responde, então pausar não faz sentido (e reatribuiria a conversa à toa). */
+export const sofiaDoCrmAtiva = (slug: string, env: NodeJS.ProcessEnv = process.env): boolean => estadoDaAutomacao(slug, 'chatwoot-ia', env.CHATWOOT_IA_SLUGS) === 'ligado';
+
+/**
+ * A Sofia ficou calada por algo que só o Kommo ou a franquia sabem (cartão ativo no Kommo, Kommo fora do ar, teto do dia, tratamento na franquia), e isso ainda vale? Vale até a Sofia
+ * RESPONDER depois (`sofia_mensagem`) ou uma rodada mais nova PASSAR pela consulta ao Kommo (`decisaoQueVale`). O paciente escrever de novo NÃO desfaz: a Sofia consulta o Kommo outra
+ * vez e, com o cartão ainda ativo, cala outra vez — a faixa verde nesse intervalo (1 a 2,5 min) era falsa. Duas consultas ao banco do agente, nenhuma ao Chatwoot nem ao Kommo.
+ * Falha = sem motivo (a faixa não some por causa disto).
+ */
+async function calouPelaUltimaDecisao(r: { slug: string; conversa: number }): Promise<SofiaCalada | null> {
+  try {
+    if (!sofiaDoCrmAtiva(r.slug)) return null; // sem Sofia ligada a faixa nem aparece: não gasta a consulta
+    const [decisoes, respondeuEm] = await Promise.all([decisoesDaSofia(r.slug, r.conversa, decisoesQueImportam()), ultimaRespostaEmDaSofia(r.slug, r.conversa)]);
+    return decisaoQueVale(decisoes, respondeuEm);
+  } catch (e) {
+    logger.warn({ err: String(e), conversa: r.conversa }, 'assistente: não consegui ler as decisões da Sofia');
+    return null;
+  }
+}
+
+/** A pessoa é administradora (ou gerente da lista `CHATWOOT_GESTORES`, só na conta do ambiente)? É a MESMA regra de quem pode pausar a Sofia da clínica toda (`agente-pausa.controller.ts`): a faixa da conversa só mostra o atalho para a tela da pausa geral a quem pode usá-la. */
+export const gestoraDaConta = (a: Pick<Atendente, 'papel' | 'email' | 'c'>, env: NodeJS.ProcessEnv = process.env): boolean => podeVerGestao(a.papel, a.email, ctxEhDoAmbiente(a.c) ? env.CHATWOOT_GESTORES : undefined);
 
 export async function assistentePausaEstadoHandler(req: Request, res: Response): Promise<void> {
   const r = await conversaDaAtendente(req, res, req.query.conversa);
   if (!r) return;
   try {
-    res.json(estadoDaPausa(await r.porta.conversa(r.conversa)));
+    const c = conversaDaPausaDeRaw(r.bruta);
+    // a Sofia responderia este paciente AGORA? As mesmas peças da produção (chatwoot-sofia-responde.ts); a faixa verde só vale com `calada: null`
+    const unit = await prisma.unit.findUnique({ where: { slug: r.slug } });
+    // 1º as regras vivas (as mesmas funções da Sofia); se nenhuma cala, a decisão gravada (Kommo, franquia, teto) que ainda vale: a Sofia não respondeu nem passou pelo Kommo depois dela
+    const calada = porQueASofiaFicaCalada(unit, r.lida) ?? (await calouPelaUltimaDecisao(r));
+    res.json({ ...estadoDaPausa(c), resolvida: c.status === 'resolved', gestora: gestoraDaConta(r.a), sofia: sofiaDoCrmAtiva(r.slug), calada });
   } catch (e) {
     logger.warn({ err: String(e), conversa: r.conversa }, 'assistente: estado da pausa falhou');
     res.status(502).json({ error: 'não consegui ler a conversa' });
@@ -483,16 +523,38 @@ export async function assistentePausaAcaoHandler(req: Request, res: Response): P
     res.status(403).json({ error: 'não consegui saber quem é você no CRM: entre de novo' });
     return;
   }
+  // pausar com a Sofia desligada reatribuiria a conversa à toa (ela não responde mesmo): só `pausar` é recusado; `reativar` segue livre (tirar uma pausa antiga nunca faz mal)
+  if (acao === 'pausar' && !sofiaDoCrmAtiva(r.slug)) {
+    res.status(409).json({ error: 'a Sofia não está ligada nesta clínica: não há o que pausar', sofia: false });
+    return;
+  }
+  let feito: 'pausou' | 'ja-pausada' | 'reativou' | 'nao-estava-pausada';
   try {
-    const feito =
+    feito =
       acao === 'pausar'
         ? await pausar(r.conversa, { tipo: 'pessoa', id: eu!, nome: r.a.nome }, r.porta)
         : await reativar(r.conversa, r.a.nome, r.porta);
-    logger.info({ conversa: r.conversa, acao, feito, quem: r.a.id }, 'assistente: pausa da IA');
-    res.json({ ok: true, feito, ...estadoDaPausa(await r.porta.conversa(r.conversa)) });
   } catch (e) {
     logger.warn({ err: String(e), conversa: r.conversa, acao }, 'assistente: pausa da IA falhou');
-    res.status(502).json({ error: 'não consegui mudar a pausa agora' });
+    // a escrita pode ter ficado pela metade (a etiqueta entrou e a atribuição falhou): se a conversa já está como a pessoa pediu, a tela diz «pode ter pausado», não «não consegui»
+    let ficouPelaMetade = false;
+    try {
+      const depois = estadoDaPausa(await r.porta.conversa(r.conversa)).pausada;
+      ficouPelaMetade = acao === 'pausar' ? depois : depois === false && r.lida.etiquetas.includes(ETIQUETA_PAUSA);
+    } catch {
+      /* sem leitura: segue como falha simples */
+    }
+    res.status(502).json(ficouPelaMetade ? { error: 'a pausa foi pedida, mas não consegui terminar', feito: true } : { error: 'não consegui mudar a pausa agora' });
+    return;
+  }
+  logger.info({ conversa: r.conversa, acao, feito, quem: r.a.id }, 'assistente: pausa da IA');
+  try {
+    const c = await r.porta.conversa(r.conversa);
+    res.json({ ok: true, feito, ...estadoDaPausa(c), resolvida: c.status === 'resolved', gestora: gestoraDaConta(r.a), sofia: sofiaDoCrmAtiva(r.slug) });
+  } catch (e) {
+    // a escrita FOI feita (ou ficou pela metade): só a releitura falhou. `feito: true` deixa a tela dizer «pode ter pausado» em vez de «não consegui»
+    logger.warn({ err: String(e), conversa: r.conversa, acao }, 'assistente: pausa da IA feita, mas a releitura falhou');
+    res.status(502).json({ error: 'a pausa foi pedida, mas não consegui conferir agora', feito: true });
   }
 }
 

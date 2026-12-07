@@ -163,6 +163,17 @@ test('repo-prisma contra Postgres real', { skip: !ligado && 'defina JOAOOF_TESTE
     assert.equal(await repoPrisma.lerEstado('nada'), null);
     assert.equal((await repoPrisma.unidades()).length, 3);
   });
+
+  await t.test('conversa: falas no MESMO milissegundo não derrubam o corte para baixo de 40 (deploy de 03/12/2026 saiu 39)', async () => {
+    await prisma.joaoofConversa.deleteMany({});
+    const mesmoInstante = new Date('2026-12-03T12:00:00.000Z');
+    // 44 falas empatadas no mesmo instante: o corte antigo (`criadoEm <= 41ª`) apagava TODAS e sobrava 1
+    await prisma.joaoofConversa.createMany({ data: Array.from({ length: 44 }, (_, i) => ({ quem: 'joao', texto: `empate ${i}`, criadoEm: mesmoInstante })) });
+    await repoPrisma.anexarConversa('joaoof', 'depois do empate');
+    const u = await repoPrisma.ultimasDaConversa(100);
+    assert.equal(u.length, 40);
+    assert.equal(u[u.length - 1]!.texto, 'depois do empate');
+  });
 });
 
 after(async () => {

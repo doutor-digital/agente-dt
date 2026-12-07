@@ -26,18 +26,23 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // no menu.js, estes números mudam junto (o teste diz qual): para renovar, imprima length e sha256 de montarMenuJs('https://agente.exemplo.test', [], { 'x.exemplo.test': 5 }) e de [3, 7] em main.
 // Renovado de propósito (perf/menu-js): o freio das passadas do menu, do selo da Sofia e da barra agora deixa passar JÁ a primeira mudança depois de uma pausa
 // (antes esperava 300–400 ms); só o texto desses três freios mudou, o conteúdo do resto do arquivo é o mesmo.
+// Renovado de propósito (feat/crm-tela-metricas, 02/12): entrou o item «Métricas» (só gestão, dentro de «Hoje») na lista de telas do menu; o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/crm-pausar-clinica, 04/12): o item «Agente» do menu virou «Cuidar da Sofia» (o nome e o comentário da lista de telas, e «Vai para…» / «Aparece em… Cuidar da Sofia › Para revisar» na assistente; +9 bytes por troca); o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/chatwoot-conversa-ampla, 07/12): o cartão «O que fazer agora» (chatwoot-guia-etapas, CSS_CARTAO) mostra só a aula — pedido da
+// Suzanne, vale para todas as contas; só esse CSS mudou (+392 bytes), o resto do arquivo é o mesmo.
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 119410, '985d61576d74d2484ec5d05bc2f4455bfc7d3c3f51f1464bc7bad02642d295bb'],
-  [[3, 7], 119416, '24a7137d25be3b32ce0b9968d63f6f4790d94350b6d822811ffff77563a8c25a'],
+  [[], 120480, 'dac78598b3fda317b1da805ce1d3456d23f2c730dc0c535107c911e79e311ba5'],
+  [[3, 7], 120486, 'c6f5423e2e0373eb24824617829db1069830aba51f0d7e963b7840a701f51533'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 
 test('SEM a chave o menu.js sai BYTE A BYTE igual ao de main (tamanho e SHA-256); «0», vazio, «true» e «2» também não ligam', () => {
   const salvo = process.env.CHATWOOT_BARRA_POR_PAPEL;
   // as chaves de OUTROS blocos do menu.js mudam o arquivo: o teste mede com todas no padrão
-  const outras = ['CHATWOOT_SELO_SOFIA', 'CHATWOOT_ATALHOS', 'CHATWOOT_RESOLVER_OBRIGATORIO'];
+  const outras = ['CHATWOOT_SELO_SOFIA', 'CHATWOOT_ATALHOS', 'CHATWOOT_RESOLVER_OBRIGATORIO', 'CHATWOOT_BOTAO_PAUSAR'];
   const guardadas = outras.map((k) => [k, process.env[k]] as const);
   for (const k of outras) delete process.env[k];
+  process.env.CHATWOOT_BOTAO_PAUSAR = '0'; // o botão «Pausar a Sofia» nasce ligado (04/12): o hash de main é o do menu.js SEM ele; o bloco novo tem teste próprio
   try {
     for (const v of [undefined, '', '0', 'true', '2', ' ']) {
       if (v === undefined) delete process.env.CHATWOOT_BARRA_POR_PAPEL;
@@ -52,7 +57,10 @@ test('SEM a chave o menu.js sai BYTE A BYTE igual ao de main (tamanho e SHA-256)
   } finally {
     if (salvo === undefined) delete process.env.CHATWOOT_BARRA_POR_PAPEL;
     else process.env.CHATWOOT_BARRA_POR_PAPEL = salvo;
-    for (const [k, v] of guardadas) if (v !== undefined) process.env[k] = v;
+    for (const [k, v] of guardadas) {
+      if (v !== undefined) process.env[k] = v;
+      else delete process.env[k];
+    }
   }
   assert.equal(barraPorPapelLigada({}), false);
   assert.equal(barraPorPapelLigada({ CHATWOOT_BARRA_POR_PAPEL: '1' }), true);

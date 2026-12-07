@@ -61,6 +61,21 @@ const META: Readonly<Record<string, Meta>> = {
   'lead-quente-parado': { grupo: 'comercial', etapa: 'Internas (não falam com o paciente)', nome: 'Lead quente parado', quando: 'Lead Quente sem andamento: passa para a gerente e avisa no WhatsApp dela' },
   'sem-resposta-24h': { grupo: 'comercial', etapa: 'Internas (não falam com o paciente)', nome: 'Sem resposta', quando: 'A nossa última mensagem ficou sem resposta: nota para a equipe' },
   'pendencia-fechou': { grupo: 'comercial', etapa: 'Internas (não falam com o paciente)', nome: 'Fechou sem «Fechou tratamento»', quando: 'Ao entrar em Fechou sem marcar «Fechou tratamento»: nota para a equipe', marca: 'ao virar Fechou' },
+  // Rotinas e alertas trazidos da Kommo (cada um com a automação própria, que nasce «só no papel»)
+  'esquecido-nc-1': { grupo: 'comercial', etapa: 'Não compareceu', nome: 'Esquecidos: não compareceu (1º dia)', quando: 'Para quem faltou à consulta e não respondeu: 1 dia depois da falta', marca: '1 dia depois da falta' },
+  'esquecido-nc-2': { grupo: 'comercial', etapa: 'Não compareceu', nome: 'Esquecidos: não compareceu (3º dia)', quando: 'Se continuou sem responder: 3 dias depois da falta', marca: '3 dias depois da falta' },
+  'esquecido-nc-3': { grupo: 'comercial', etapa: 'Não compareceu', nome: 'Esquecidos: não compareceu (6º dia)', quando: 'Se continuou sem responder: 6 dias depois da falta', marca: '6 dias depois da falta' },
+  'esquecido-neg-1': { grupo: 'comercial', etapa: 'Pós-consulta', nome: 'Esquecidos: em negociação (2º dia)', quando: 'Para quem está em Pós-consulta e não respondeu: 2 dias depois de entrar na etapa', marca: '2 dias depois da etapa' },
+  'esquecido-neg-2': { grupo: 'comercial', etapa: 'Pós-consulta', nome: 'Esquecidos: em negociação (5º dia)', quando: 'Se continuou sem responder: 5 dias depois de entrar na etapa', marca: '5 dias depois da etapa' },
+  'esquecido-neg-3': { grupo: 'comercial', etapa: 'Pós-consulta', nome: 'Esquecidos: em negociação (9º dia)', quando: 'Se continuou sem responder: 9 dias depois de entrar na etapa', marca: '9 dias depois da etapa' },
+  'rotina-reativacao': { grupo: 'comercial', etapa: 'Perdido / Em espera', nome: 'Ex-lead: reativação (30 dias)', quando: 'Para quem nunca agendou e está Perdido ou Em espera: 30 dias depois', marca: '30 dias depois' },
+  'exlead-60': { grupo: 'comercial', etapa: 'Perdido / Em espera', nome: 'Ex-lead: convite ao método (60 dias)', quando: 'Se a 1ª reativação saiu e o paciente não respondeu: 60 dias depois', marca: '60 dias depois' },
+  'exlead-90': { grupo: 'comercial', etapa: 'Perdido / Em espera', nome: 'Ex-lead: encerramento (90 dias)', quando: 'Se o convite saiu e o paciente não respondeu: 90 dias depois', marca: '90 dias depois' },
+  aniversario: { grupo: 'comercial', etapa: 'Aniversário', nome: 'Parabéns de aniversário', quando: 'No dia do aniversário (9h às 12h), com a data confirmada pela ficha da franquia', marca: 'dia do aniversário, 9h–12h' },
+  'aniversario-tratamento': { grupo: 'tratamento', etapa: 'Aniversário', nome: 'Parabéns de aniversário (em tratamento)', quando: 'Igual ao parabéns, só os votos, para quem está em tratamento', marca: 'dia do aniversário, 9h–12h' },
+  'alerta-sem-resposta': { grupo: 'comercial', etapa: 'Internas (não falam com o paciente)', nome: 'Alerta: paciente sem resposta', quando: 'A última mensagem é do paciente e ninguém respondeu: nota, prioridade alta e aviso à equipe', marca: '5 minutos sem resposta' },
+  'alerta-prometeu-sem-marcar': { grupo: 'comercial', etapa: 'Internas (não falam com o paciente)', nome: 'Alerta: a Sofia disse que marcou e não marcou', quando: 'A Sofia afirmou que a consulta está marcada, mas não há consulta: nota e aviso à equipe', marca: '10 minutos depois da fala' },
+  'alerta-agendamento-perdido': { grupo: 'comercial', etapa: 'Internas (não falam com o paciente)', nome: 'Alerta: agendamento perdido', quando: 'A Sofia ofereceu horários, o paciente respondeu e a consulta não foi marcada: nota e aviso à equipe', marca: '90 minutos depois da oferta' },
   // Tratamento
   'sessao-dia': { grupo: 'tratamento', etapa: 'Sessões', nome: 'Confirmação do dia da sessão', quando: 'Lembrete no dia da sessão, com hora marcada' },
   'sessao-falta': { grupo: 'tratamento', etapa: 'Sessões', nome: 'Falta na sessão', quando: 'Quando marcam a falta, no dia da sessão', marca: 'na hora da falta' },
@@ -109,6 +124,20 @@ const CONDICOES: Readonly<Record<string, readonly string[]>> = {
   'sdr-retomada': ['Novo lead, qualificação ou Agendado'],
   'sdr-reativacao': ['Qualificação, Perdido ou Não compareceu'],
   'sdr-boas-vindas': ['Compareceu, Pós-consulta, Fechou ou Tratamento'],
+  'esquecido-nc-1': ['Faltou à consulta', 'Sem resposta do paciente'],
+  'esquecido-nc-2': ['Faltou à consulta', 'Sem resposta do paciente', 'Degrau anterior já saiu'],
+  'esquecido-nc-3': ['Faltou à consulta', 'Sem resposta do paciente', 'Degrau anterior já saiu'],
+  'esquecido-neg-1': ['Etapa Pós-consulta', 'Sem resposta do paciente'],
+  'esquecido-neg-2': ['Etapa Pós-consulta', 'Sem resposta do paciente', 'Degrau anterior já saiu'],
+  'esquecido-neg-3': ['Etapa Pós-consulta', 'Sem resposta do paciente', 'Degrau anterior já saiu'],
+  'rotina-reativacao': ['Nunca agendou', 'Perdido ou Em espera'],
+  'exlead-60': ['Nunca agendou', 'Reativação de 30 dias já saiu'],
+  'exlead-90': ['Nunca agendou', 'Convite de 60 dias já saiu'],
+  aniversario: ['Data de nascimento confirmada na ficha da franquia'],
+  'aniversario-tratamento': ['Data de nascimento confirmada na ficha da franquia', 'Em tratamento'],
+  'alerta-sem-resposta': ['Última mensagem é do paciente', 'Não é agradecimento nem contato interno'],
+  'alerta-prometeu-sem-marcar': ['A Sofia afirmou que marcou', 'Sem consulta marcada'],
+  'alerta-agendamento-perdido': ['A Sofia ofereceu horários', 'O paciente respondeu', 'Sem consulta marcada nem adiamento'],
 };
 
 export interface ModeloDoRobo {
@@ -188,6 +217,20 @@ function exemplos(): Array<{ c: ConversaRegua; v: Vistos }> {
     // sessão vinda da agenda
     { c: conversa({ categoria_consulta: 'Sessão', situacao_consulta: 'Agendado', ...CONSULTA }), v: new Map() },
     { c: conversa({ categoria_consulta: 'Sessão', situacao_consulta: 'Não compareceu', data_consulta: '2026-11-16', hora_consulta: '09:00' }), v: vistos({ situacao_consulta: 'Não compareceu' }) },
+    // rotinas e alertas da Kommo: aniversário, alerta de sem resposta e os alertas da Sofia (precisam dos fatos do banco)
+    { c: { ...conversa({ etapa: 'Esperando humano' }), aniversarioEm: '2026-11-16' }, v: new Map() },
+    { c: { ...conversa({ funil: 'Tratamento', etapa_tratamento: 'Em tratamento' }), aniversarioEm: '2026-11-16' }, v: new Map() },
+    { c: conversa({ etapa: 'Esperando humano' }, [], { saida: false, privada: false, autorId: 99, autorTipo: 'contact', criadaEm: T('2026-11-16T11:50:00Z'), texto: 'Oi, quanto custa a consulta?' }), v: new Map() },
+    {
+      c: {
+        ...conversa({ etapa: 'Sofia qualifica' }),
+        fatos: {
+          falasDaSofia: [{ texto: 'Pronto! Sua consulta está marcada para quinta às 14h.', em: T('2026-11-16T11:00:00Z') }],
+          eventos: [{ tipo: 'ofereceu', detalhe: null, em: T('2026-11-16T10:00:00Z') }],
+        },
+      },
+      v: new Map(),
+    },
   ];
   // em espera: um por motivo
   for (const motivo of ['Exames', 'Viajando', 'Vai decidir', 'Financeiro agora não']) {

@@ -297,6 +297,19 @@ const RACIOCINIO_PT = [
   /\bconte[uú]do\s+d(?:ele|ela)\s+transcrito\b/iu,
   // "A equipe mandou um áudio e a paciente já tinha dito…" (3ª pessoa, ninguém é chamado de você).
   /\ba\s+equipe\s+(?:j[aá]\s+)?(?:enviou|mandou)\s+um\s+[aá]udio\s+e\s+(?:a|o)\s+(?:paciente|pessoa)\b/iu,
+  // Leva de 25–30/11/2026 (cinco unidades): o plano do turno antes da fala. Cada padrão exige o plano INTEIRO, não uma palavra
+  // solta: esta lista também alimenta cortarAberturaMetanarrativa, que apaga o parágrafo sem passar pelo reescritor.
+  // "A pessoa só reagiu com 👍 à pergunta da equipe…" (sem o emoji, "o cliente apenas reagiu à agressão" é fala).
+  /^\s*(?:a|o)\s+(?:pessoa|paciente|lead|contato|cliente)\s+(?:s[oó]|apenas)\s+reagiu\s+com\s+(?:um\s+)?\p{Extended_Pictographic}/iu,
+  // "…já tem resposta nas fontes, vou responder direto" ("essa informação não está nas minhas fontes, vou confirmar" é fala).
+  /\bj[aá]\s+tem\s+resposta\s+nas\s+(?:minhas\s+)?fontes\s*[,;—–-]\s*(?:ent[aã]o\s+)?vou\s+responder\b/iu,
+  /\bn[aã]o\s+est[aá]\s+nas\s+minhas\s+fontes\s+e\s+n[aã]o\s+faz\s+sentido\s+eu\s+responder\b/iu,
+  // "O nome que veio não parece um nome de verdade, então vou seguir sem registrar por enquanto…"
+  /\bo\s+nome\s+que\s+veio\s+n[aã]o\s+parece\s+(?:ser\s+)?(?:um\s+)?nome\s+de\s+verdade\b[^\n.!?]{0,20}\bvou\s+seguir\s+sem\s+registrar\b/iu,
+  // "Esse padrão de mensagens repetidas (…) já foi marcado como lead frio anteriormente."
+  /\bpadr[aã]o\s+de\s+mensagens\b[^\n.!?]{0,140}\bmarcad[oa]\s+como\s+lead\s+frio\b/iu,
+  // "Ela está repetindo a mensagem inicial, vou retomar de onde paramos…" (na mesma frase).
+  /^\s*(?:ele|ela|a\s+pessoa|(?:o|a)\s+paciente)\s+est[aá]\s+repetindo\s+(?:a|o)\s+(?:mesma\s+|mesmo\s+)?(?:mensagem|pergunta|texto)\b[^\n.!?]{0,40}\bvou\s+retomar\s+de\s+onde\b/iu,
 ];
 
 /** Marcador de template que ficou sem valor: {{nome}}, {nome}, [NOME]. */
@@ -308,7 +321,7 @@ const PLACEHOLDER = [
 
 /** Cabeçalho de bloco interno do prompt que escapou pra resposta. */
 const BLOCO_INTERNO = [
-  /<\/?\s*(persona|handoff|agenda|regras|contexto|etapa_do_lead|aprendizados|pipeline_intents)\s*>/i,
+  /<\/?\s*(persona|handoff|agenda|regras|contexto|etapa_do_lead|aprendizados|pipeline_intents|cadastro_pelo_telefone)\s*>/i,
   /^\s*#{1,3}\s*(FASE|CONTEXTO DE TESTE|SANDBOX)\b/im,
   // Qualquer tag em minúsculas ("<thinking>", "<conversao>", "<falta_para_agendar>", "</memoria_paciente>"): o
   // prompt inteiro é montado com elas, e mensagem de WhatsApp não tem tag. "<3" e "<b>" (curtas) passam.

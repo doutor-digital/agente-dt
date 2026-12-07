@@ -31,12 +31,39 @@ test('pausa: NÃO pausa com robô (usuário 2), nota privada, mensagem do pacien
   assert.equal(eventoDePausa({ ...base, sender: { id: 5, type: 'agent_bot' } }, CAIXAS), null);
 });
 
-test('reativação: só conversa resolvida e pausada de caixa do mapa', () => {
-  const r = { event: 'conversation_updated', status: 'resolved', id: 50, inbox_id: 3, labels: [ETIQUETA_PAUSA, 'quente'] };
+const RESOLVEU = [{ status: { previous_value: 'open', current_value: 'resolved' } }];
+
+test('reativação: só conversa que ACABOU de ser resolvida, pausada, de caixa do mapa', () => {
+  const r = { event: 'conversation_updated', status: 'resolved', id: 50, inbox_id: 3, labels: [ETIQUETA_PAUSA, 'quente'], changed_attributes: RESOLVEU };
   assert.deepEqual(eventoDeReativacao(r, CAIXAS), { conversa: 50 });
   assert.equal(eventoDeReativacao({ ...r, status: 'open' }, CAIXAS), null);
   assert.equal(eventoDeReativacao({ ...r, labels: ['quente'] }, CAIXAS), null);
   assert.equal(eventoDeReativacao({ ...r, inbox_id: 4 }, CAIXAS), null);
+});
+
+test('reativação: conversa JÁ resolvida que ganhou a pausa (aviso de etiqueta/atributo) NÃO reativa — incidente de 30/11', () => {
+  const base = { event: 'conversation_updated', status: 'resolved', id: 50, inbox_id: 3, labels: [ETIQUETA_PAUSA] };
+  assert.equal(eventoDeReativacao(base, CAIXAS), null, 'sem changed_attributes (nulo, ausente ou vazio)');
+  assert.equal(eventoDeReativacao({ ...base, changed_attributes: null }, CAIXAS), null);
+  assert.equal(eventoDeReativacao({ ...base, changed_attributes: [] }, CAIXAS), null);
+  assert.equal(eventoDeReativacao({ ...base, changed_attributes: [{ custom_attributes: { previous_value: {}, current_value: { ia_pausada_por: 'celular' } } }] }, CAIXAS), null);
+  assert.equal(eventoDeReativacao({ ...base, changed_attributes: [{ status: { previous_value: 'resolved', current_value: 'resolved' } }] }, CAIXAS), null);
+  // reabriu: status open
+  assert.equal(eventoDeReativacao({ ...base, status: 'open', changed_attributes: [{ status: { previous_value: 'resolved', current_value: 'open' } }] }, CAIXAS), null);
+});
+
+test('reativação: o evento conversation_status_changed (só existe quando o status mudou) e o formato em objeto também valem', () => {
+  const r = { event: 'conversation_status_changed', status: 'resolved', id: 50, inbox_id: 3, labels: [ETIQUETA_PAUSA] };
+  assert.deepEqual(eventoDeReativacao(r, CAIXAS), { conversa: 50 });
+  assert.deepEqual(eventoDeReativacao({ ...r, event: 'conversation_updated', changed_attributes: { status: { previous_value: 'pending', current_value: 'resolved' } } }, CAIXAS), { conversa: 50 });
+});
+
+test('reativar: dois avisos do mesmo fim de conversa ao mesmo tempo → uma reativação e UMA nota', async () => {
+  const { p, feitos } = porta({ etiquetas: [ETIQUETA_PAUSA], atendente: null, attrs: {} });
+  const lenta: PortaDaPausa = { ...p, etiquetas: async (id, l) => { await new Promise((ok) => setTimeout(ok, 20)); await p.etiquetas(id, l); } };
+  const [a, b] = await Promise.all([reativar(50, null, lenta), reativar(50, null, lenta)]);
+  assert.deepEqual([a, b].sort(), ['nao-estava-pausada', 'reativou']);
+  assert.equal(feitos.filter((f) => f.startsWith('nota')).length, 1);
 });
 
 function porta(c: ConversaDaPausa) {

@@ -121,6 +121,51 @@ test('um relógio só: o calendário e o resto do prompt leem o instante do turn
   assert.match(texto, /Hoje é quarta-feira, 04\/03\/2026/);
 });
 
+// quinta-feira 19/11/2026, 20:00 em São Paulo (23:00 UTC) — depois das 18h, já é "boa noite".
+const NOITE = new Date('2026-11-19T23:00:00Z');
+
+/**
+ * Salto (doutor-hernia-salto), sandbox do playground, 05/12/2026 ~11h5x BRT: SEM a chave, a IA chutou
+ * "boa noite" numa rodada e "boa tarde" na outra — nos dois casos era "bom dia". Com a chave ligada, o
+ * texto do bloco `<agora>` já diz qual é o cumprimento certo, nos três turnos, e manda não copiar o do
+ * paciente quando ele errar.
+ */
+test('o bloco do turno diz qual cumprimento usar, nos três turnos (bom dia / boa tarde / boa noite)', () => {
+  const manha = composeSystemPromptParts({ unit: tatui(), leadId: 1, horaNoTurno: true, agora: MANHA });
+  const tarde = composeSystemPromptParts({ unit: tatui(), leadId: 1, horaNoTurno: true, agora: TARDE });
+  const noite = composeSystemPromptParts({ unit: tatui(), leadId: 1, horaNoTurno: true, agora: NOITE });
+
+  assert.match(manha.dynamic, /agora é "bom dia"/, '09:12 tinha que ser "bom dia"');
+  assert.match(tarde.dynamic, /agora é "boa tarde"/, '14:44 tinha que ser "boa tarde"');
+  assert.match(noite.dynamic, /agora é "boa noite"/, '20:00 tinha que ser "boa noite"');
+
+  // o prefixo cacheado (o que o Anthropic reaproveita por 1h) é idêntico nos três turnos — a correção não pode
+  // derrubar o cache, senão troca um custo (chutar o cumprimento) por outro (recomputar o prefixo todo turno).
+  // (o fixture da unidade TEM "bom dia/boa tarde/boa noite" no <papel>, de propósito — é o roteiro da própria
+  // clínica; o que não pode vazar pro prefixo é o cumprimento JÁ ESCOLHIDO, que só existe dentro de `agora é "…"`)
+  assert.equal(manha.cacheable, tarde.cacheable);
+  assert.equal(tarde.cacheable, noite.cacheable);
+  assert.doesNotMatch(manha.cacheable, /agora é "/);
+});
+
+test('manda não copiar o cumprimento do paciente quando ele está errado para a hora de agora', () => {
+  const { dynamic } = composeSystemPromptParts({ unit: tatui(), leadId: 1, horaNoTurno: true, agora: MANHA });
+  assert.match(dynamic, /NÃO copie o cumprimento que o paciente usou/);
+  assert.match(dynamic, /nunca com o dele/);
+});
+
+test('o turno segue o fuso da unidade, não o de São Paulo — Boa Vista (UTC-4) discorda de São Paulo no mesmo instante', () => {
+  const boaVista = tatui({ businessHoursTimezone: 'America/Boa_Vista', spineTimezone: 'America/Boa_Vista' });
+  // 21:30 UTC = 18:30 em São Paulo (boa noite) = 17:30 em Boa Vista (boa tarde): mesmo instante, turno diferente.
+  const instante = new Date('2026-11-19T21:30:00Z');
+  const emSaoPaulo = composeSystemPromptParts({ unit: tatui(), leadId: 1, horaNoTurno: true, agora: instante });
+  const emBoaVista = composeSystemPromptParts({ unit: boaVista, leadId: 1, horaNoTurno: true, agora: instante });
+
+  assert.match(emSaoPaulo.dynamic, /agora é "boa noite"/);
+  assert.match(emBoaVista.dynamic, /agora é "boa tarde"/);
+  assert.match(emBoaVista.dynamic, /17:30 \(horário da clínica\)/);
+});
+
 test('a chave nasce desligada na rede toda e liga por unidade (HORA_NO_TURNO_SLUGS)', () => {
   assert.equal(automacaoLigada('doutor-hernia-tatui', 'hora-no-turno', undefined), false, 'sem a variável, ninguém');
   assert.equal(automacaoLigada('doutor-hernia-tatui', 'hora-no-turno', ''), false);
@@ -137,5 +182,5 @@ test('o fio: a chave HORA_NO_TURNO_SLUGS vira horaNoTurno, e o grafo fixa UMA ho
   assert.match(composer, /horaNoTurno: automacaoLigada\(input\.unit\.slug, 'hora-no-turno', process\.env\.HORA_NO_TURNO_SLUGS\)/);
   const grafo = fonte('./graph.ts');
   assert.match(grafo, /const agoraDoTurno = new Date\(\);\n\n  const agentNode/, 'fixada fora do nó: ele roda de novo a cada volta de ferramenta');
-  assert.equal(grafo.match(/agora: agoraDoTurno,/g)?.length, 2, 'caminho Anthropic e caminho de texto único');
+  assert.equal(grafo.match(/agora: agoraDoTurno,/g)?.length, 3, 'caminho Anthropic, caminho de texto único e o guardrail principal (amanhã-que-é-hoje)');
 });

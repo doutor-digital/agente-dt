@@ -26,6 +26,10 @@
  * as rotas do painel, das pausadas e dos pedidos são as de `/api/public/agente-kommo/:slug`). As abas Ensinar/Testar falam com as mesmas rotas
  * de `/aprendizados`; Pausar com as de `/pausa`; Conferir com as de `/ia`. Fica de fora o que só existe no CRM: Registro, 👍/👎 e «para revisar».
  * `KM` é nulo no CRM: todo desvio do modo Kommo está atrás dele, e o CRM segue como estava.
+ *
+ * RESULTADOS (30/11/2026, só no modo Kommo): a aba para a reunião da dona com as fisioterapeutas — por fisioterapeuta (avaliações, protocolos fechados,
+ * % de fechamento) e o funil do mês (leads do CRM × o que a franquia registrou). A conta é de `mcp-remoto/resultados*.ts`; aqui só o desenho, pensado
+ * para a TV (números grandes, tela larga) e para o papel (Ctrl+P: sai só esta aba, sempre no tema claro).
  */
 import { guiaDaEtapaLigado } from './chatwoot-guia-etapas.js';
 import { comContaNaPagina } from './conta-no-navegador.js';
@@ -74,6 +78,7 @@ h3 .c{color:var(--mut);font:500 13px Figtree,sans-serif;font-variant-numeric:tab
 .bt:disabled{opacity:.5;cursor:default}
 .pane{padding-top:22px}
 .pane>*+*{margin-top:28px}
+.jp-linha{margin:3px 0;line-height:1.45}
 .aviso{padding:10px 14px;border:1px solid var(--at);border-radius:10px;background:var(--at-bg);color:var(--at);font-size:13px;white-space:pre-wrap}
 .aviso.erro{border-color:var(--er);background:var(--er-bg);color:var(--er)}
 .vinculo{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;padding:7px 12px;border:1px solid var(--b2);border-radius:10px;background:var(--sf2);color:var(--txt);font-size:13px}
@@ -335,17 +340,44 @@ dialog.janela.estreita{width:min(520px,calc(100vw - 24px))}
  table.tab.empilha td:last-child{justify-content:flex-end;padding-top:8px}
  table.tab.empilha td:last-child::before{content:none}
 }
+/* resultados (modo Kommo): tabela por fisioterapeuta e funil do mês */
+.res-topo{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 16px}
+table.res-tab{font-size:15px}
+.res-tab th{white-space:normal;text-align:right;vertical-align:bottom;cursor:help;font-size:12.5px}
+.res-tab td{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.res-tab th:first-child,.res-tab td:first-child{text-align:left;white-space:normal}
+.res-tab td:first-child{font-weight:700}
+.res-tab td.pct{font:800 24px/1.1 "Bricolage Grotesque",Figtree,sans-serif}
+.res-tab td.pct small{display:block;margin-top:2px;font:400 12px Figtree,sans-serif;color:var(--sec)}
+.res-tab tr.tot td{border-top:2px solid var(--b2);background:var(--sf2);font-weight:700}
+.res-tab .mut-nome{font-weight:400;color:var(--mut)}
+.res-fonte{margin-top:12px}
+.res-fonte+.res-fonte{margin-top:26px}
+.res-fonte h4{margin:0;font:700 15px/1.3 "Bricolage Grotesque",Figtree,sans-serif}
+.res-funil{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px;margin-top:10px}
+.res-funil.quatro{grid-template-columns:repeat(4,minmax(0,1fr))}
+.res-nota{margin:8px 0 0;font-size:13px;color:var(--sec)}
+@media (max-width:1000px){.res-funil,.res-funil.quatro{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:560px){.res-funil,.res-funil.quatro{grid-template-columns:repeat(2,minmax(0,1fr))}.res-tab td.pct{font-size:22px}}
+@media (min-width:1500px){body.na-res main{max-width:1560px}body.na-res table.res-tab{font-size:18px}body.na-res .res-tab th{font-size:14px}body.na-res .res-tab td.pct{font-size:30px}body.na-res .res-funil .b-card .v{font-size:56px}body.na-res .res-fonte h4{font-size:18px}}
+@media print{
+ body{background:#fff}
+ main{max-width:none;padding:0}
+ .cab .eu,.topo,.faixa,.rodape,.toast,#erroTopo{display:none!important}
+ .pane{padding-top:8px}
+ .b-card,table.res-tab tr,.res-fonte{break-inside:avoid}
+}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head>
 <body><main>
 <div class="cab">
-  <div><h1>Agente</h1><div class="meta" id="unidadeNome">Carregando…</div></div>
+  <div><h1 id="titulo">Agente</h1><div class="meta" id="unidadeNome">Carregando…</div></div>
   <div class="eu"><button class="aj" id="ajuda" type="button" hidden title="Ver a aula desta tela" aria-label="Ver a aula em vídeo desta tela">?</button><select class="sel" id="unidadeSel" aria-label="Unidade" hidden></select><span id="euNome"></span><button class="bt leve" id="kmSair" type="button" hidden>Sair</button></div>
 </div>
 <div id="erroTopo" class="aviso erro" hidden></div>
 <section class="entrada" id="entradaKm" hidden>
   <h3>Entrar</h3>
-  <div class="meta">Use o código de 6 dígitos da unidade (o mesmo da página de pausar a Sofia).</div>
+  <div class="meta" id="entradaDica">Use o código de 6 dígitos da unidade (o mesmo da página de pausar a Sofia).</div>
   <label class="rot" for="kmCodigo">Código da unidade</label>
   <input type="text" id="kmCodigo" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6 dígitos">
   <label class="rot" for="kmNome">Seu nome</label>
@@ -358,6 +390,7 @@ dialog.janela.estreita{width:min(520px,calc(100vw - 24px))}
 <div class="topo">
   <nav class="abas" role="tablist" aria-label="Seções">
     <button role="tab" id="aba-painel" data-aba="painel" aria-selected="true">Painel</button>
+    <button role="tab" id="aba-resultados" data-aba="resultados" aria-selected="false" hidden>Resultados</button>
     <button role="tab" id="aba-ensinar" data-aba="ensinar" aria-selected="false">Ensinar</button>
     <button role="tab" id="aba-testar" data-aba="testar" aria-selected="false">Testar</button>
     <button role="tab" id="aba-pausadas" data-aba="pausadas" aria-selected="false">Pausadas<span class="c" id="contaPausadas"></span></button>
@@ -366,6 +399,7 @@ dialog.janela.estreita{width:min(520px,calc(100vw - 24px))}
     <button role="tab" id="aba-pedir" data-aba="pedir" aria-selected="false">Pedir à Doutor Digital<span class="c" id="contaPedidos"></span></button>
   </nav>
   <div class="lado" id="ladoPainel"><select class="sel" id="periodo" aria-label="Período"><option value="hoje">Hoje</option><option value="7">Últimos 7 dias</option><option value="30">Últimos 30 dias</option></select></div>
+  <div class="lado" id="ladoResultados" hidden><select class="sel" id="mesRes" aria-label="Mês"></select></div>
 </div>
 
 <!-- PAINEL -->
@@ -427,6 +461,13 @@ dialog.janela.estreita{width:min(520px,calc(100vw - 24px))}
     <li class="so-km" hidden><b>De onde vêm os números</b>: do registro de tudo o que a Sofia fez em cada conversa. A cobrança de quem sumiu, a reativação e o cartão de chegada não contam como resposta.</li>
     <li>Cada número compara com o período anterior do mesmo tamanho (hoje com ontem até a mesma hora).</li>
   </ul></details>
+</section>
+
+<!-- RESULTADOS (só no modo Kommo) -->
+<section class="pane" id="pane-resultados" role="tabpanel" aria-labelledby="aba-resultados" hidden>
+  <div class="res-topo"><h3 id="resTitulo">Resultados do mês</h3><div class="meta" id="resLido"></div></div>
+  <div id="resultadosAvisos"></div>
+  <div id="resultadosCorpo"><span class="sk" style="height:220px"></span></div>
 </section>
 
 <!-- ENSINAR -->
@@ -558,16 +599,17 @@ dialog.janela.estreita{width:min(520px,calc(100vw - 24px))}
 </dialog>
 <dialog class="janela estreita" id="dlgPausa" aria-labelledby="jpTitulo">
   <div class="janela-in">
-    <div class="janela-cab"><div><h3 id="jpTitulo">Pausar a Sofia da clínica</h3><div class="meta" id="jpUnidade"></div></div><button class="bt" id="jpFechar" type="button">Cancelar</button></div>
+    <div class="janela-cab"><div><h3 id="jpTitulo">Pausar a Sofia na clínica toda</h3><div class="meta" id="jpUnidade"></div></div><button class="bt" id="jpFechar" type="button">Cancelar</button></div>
     <div class="janela-corpo">
       <div class="aviso" id="jpAviso" style="margin-top:14px"></div>
       <label class="rot" for="jpQuanto">Até quando?</label>
-      <select class="sel" id="jpQuanto" style="width:100%"><option value="1">Por 1 hora</option><option value="2">Por 2 horas</option><option value="4">Por 4 horas</option><option value="8">Por 8 horas</option><option value="24">Por 24 horas</option><option value="outro">Escolher o dia e a hora</option></select>
+      <select class="sel" id="jpQuanto" style="width:100%"><option value="1">Por 1 hora</option><option value="2">Por 2 horas</option><option value="4">Por 4 horas</option><option value="8">Por 8 horas</option><option value="24">Por 24 horas</option><option value="72">Por 3 dias</option><option value="167">Por 7 dias (o máximo)</option><option value="outro">Escolher o dia e a hora</option></select>
       <div id="jpOutro" hidden><label class="rot" for="jpAte">Dia e hora para a Sofia voltar <span>horário do seu computador</span></label><input class="sel" type="datetime-local" id="jpAte" style="width:100%"></div>
       <label class="rot" for="jpMotivo">Motivo <span id="jpCnt">0/200</span></label>
       <input type="text" id="jpMotivo" maxlength="200" placeholder="Ex.: o doutor atrasou, falta de energia, reunião da equipe">
       <div class="aviso erro" id="jpErro" hidden style="margin-top:10px"></div>
-      <div class="acoes" style="margin-bottom:16px"><span class="meta">Em nome de <b id="jpQuem"></b></span><button class="bt pri" id="jpConfirma" type="button">Pausar a Sofia</button></div>
+      <div class="acoes" style="margin-bottom:16px"><span class="meta">Em nome de <b id="jpQuem"></b></span><button class="bt pri" id="jpConfirma" type="button">Continuar</button></div>
+      <div class="aviso" id="jpConfirmar" hidden style="margin-bottom:16px" role="alertdialog" aria-labelledby="jpResumo"><div id="jpResumo" class="jp-linha" style="font-weight:600"></div><div class="acoes" style="margin-top:10px"><button class="bt" id="jpVoltar" type="button">Voltar</button><button class="bt pri" id="jpSim" type="button">Sim, pausar a clínica toda</button></div></div>
     </div>
   </div>
 </dialog>
@@ -588,6 +630,12 @@ dialog.janela.estreita{width:min(520px,calc(100vw - 24px))}
   function aviso(id, txt){ var a = $(id); a.textContent = txt; a.hidden = false; }
   function some(id){ $(id).hidden = true; }
   function erroEm(box, msg){ box.textContent = ''; box.appendChild(el('div', 'aviso erro', msg)); }
+  // unidade sem a Sofia (o servidor decide e manda no KM): a tela é só «Resultados», sem o nome «Agente» em lugar nenhum
+  var SEM_IA = !!(KM && KM.semIa);
+  // a última aba aberta fica guardada POR UNIDADE (o navegador da recepção pode abrir mais de uma): a de uma não vale para a outra
+  function chaveAba(){ return KM ? 'agente:aba:' + KM.slug : 'agente:aba'; }
+  if (!KM) { $('titulo').textContent = 'Cuidar da Sofia'; document.title = 'Cuidar da Sofia'; } // o nome do item do menu (antes «Agente»); no Kommo o nome segue «Agente»
+  if (SEM_IA) { $('titulo').textContent = 'Resultados'; document.title = 'Resultados'; $('entradaDica').textContent = 'Use o código de 6 dígitos da unidade.'; }
 
   // ── servidor (com o login do Chatwoot de quem está usando) ──
   /*__CONTA_JS__*/
@@ -626,16 +674,19 @@ dialog.janela.estreita{width:min(520px,calc(100vw - 24px))}
   function plural(n, um, varios){ return n + ' ' + (n === 1 ? um : varios); }
 
   // ── abas ──
-  var ABAS = ['painel', 'ensinar', 'testar', 'pausadas', 'conferir', 'registro', 'pedir'], abaAtual = 'painel';
+  var ABAS = ['painel', 'resultados', 'ensinar', 'testar', 'pausadas', 'conferir', 'registro', 'pedir'], abaAtual = 'painel';
   function ir(qual){
-    if (ABAS.indexOf(qual) < 0 || $('aba-' + qual).hidden) qual = 'painel';
+    if (ABAS.indexOf(qual) < 0 || $('aba-' + qual).hidden) qual = SEM_IA ? 'resultados' : 'painel';
     abaAtual = qual;
     // saiu da aba onde o caso foi aberto: desiste do vínculo (uma regra ou pedido qualquer não pode dar o caso por revisado)
     if (revisando && revisando.aba !== qual) desvincular();
     ABAS.forEach(function(a){ $('pane-' + a).hidden = a !== qual; $('aba-' + a).setAttribute('aria-selected', a === qual ? 'true' : 'false'); });
     $('ladoPainel').hidden = qual !== 'painel';
-    guardar('agente:aba', qual);
+    $('ladoResultados').hidden = qual !== 'resultados';
+    document.body.classList.toggle('na-res', qual === 'resultados');
+    guardar(chaveAba(), qual);
     if (qual === 'painel') carregarPainel();
+    if (qual === 'resultados') { tentativasRes = 0; falhasRes = 0; carregarResultados(); }
     if (qual === 'ensinar') carregarRegras();
     if (qual === 'testar') { desenharChat(false); setTimeout(function(){ $('fala').focus(); }, 50); }
     if (qual === 'pausadas') carregarPausadas();
@@ -1115,10 +1166,10 @@ dialog.janela.estreita{width:min(520px,calc(100vw - 24px))}
   // o que a pausa para (e o que não) nos lembretes de consulta, dito com a verdade DA UNIDADE: o servidor diz o que ELE manda (a mesma função do worker)
   function fraseLembretes(p){
     var l = p && p.lembretes ? p.lembretes : {}, frase = '';
-    if (l.vesperaServidor && l.d2Servidor) frase = 'A confirmação da véspera e o reforço de D-2 enviados pelo nosso servidor TAMBÉM param durante a pausa.';
-    else if (l.vesperaServidor) frase = 'A confirmação da véspera enviada pelo nosso servidor TAMBÉM para durante a pausa.';
-    else if (l.d2Servidor) frase = 'O reforço de D-2 enviado pelo nosso servidor TAMBÉM para durante a pausa.';
-    if (l.vesperaRoboKommo) frase += (frase ? ' ' : '') + 'A véspera continua (é enviada pelo robô da Kommo).';
+    if (l.vesperaServidor && l.d2Servidor) frase = 'Os lembretes de consulta da véspera e de dois dias antes, enviados pelo sistema, TAMBÉM param durante a pausa.';
+    else if (l.vesperaServidor) frase = 'O lembrete da véspera da consulta, enviado pelo sistema, TAMBÉM para durante a pausa.';
+    else if (l.d2Servidor) frase = 'O lembrete de dois dias antes da consulta, enviado pelo sistema, TAMBÉM para durante a pausa.';
+    if (l.vesperaRoboKommo) frase += (frase ? ' ' : '') + 'O lembrete da véspera enviado pelo Kommo continua.';
     return (frase ? frase + ' ' : '') + 'Os lembretes do CRM continuam.';
   }
   async function carregarPausa(){
@@ -1142,17 +1193,18 @@ dialog.janela.estreita{width:min(520px,calc(100vw - 24px))}
     f.className = 'faixa' + (parada ? ' pausada' : '');
     f.appendChild(parada ? pilula('at', 'Sofia pausada') : marcada ? pilula('ne', 'Pausa agendada') : pilula('ok', 'Sofia atendendo'));
     if (parada) {
-      txt.appendChild(el('b', null, 'A Sofia não responde as mensagens dos pacientes até ' + horaDaPausa(PAUSA.ate) + '.'));
+      txt.appendChild(el('b', null, 'A Sofia está pausada na clínica toda: nenhum paciente recebe resposta dela até ' + horaDaPausa(PAUSA.ate) + '. A equipe atende tudo.'));
       txt.appendChild(el('small', null, 'Pausada por ' + (PAUSA.por || 'a equipe') + (PAUSA.motivo ? ' · Motivo: ' + PAUSA.motivo : '') + ' · volta sozinha nessa hora. ' + fraseLembretes(PAUSA)));
     } else if (marcada) {
       txt.appendChild(el('b', null, 'Pausa marcada de ' + horaDaPausa(PAUSA.desde) + ' até ' + horaDaPausa(PAUSA.ate) + '.'));
       txt.appendChild(el('small', null, 'Marcada por ' + (PAUSA.por || 'a equipe') + (PAUSA.motivo ? ' · Motivo: ' + PAUSA.motivo : '')));
     } else {
       txt.appendChild(el('b', null, 'A Sofia está respondendo as conversas da clínica.'));
+      if (PAUSA.podeMudar) txt.appendChild(el('small', null, 'Para a equipe atender tudo sem a Sofia (por exemplo, quando o sistema da clínica cai), use o botão ao lado. Ela volta sozinha na hora que você escolher, em no máximo 7 dias.'));
     }
     f.appendChild(txt);
     if (PAUSA.podeMudar) {
-      var b = el('button', parada || marcada ? 'bt pri' : 'bt', parada || marcada ? 'Religar a Sofia' : 'Pausar a Sofia'); b.type = 'button';
+      var b = el('button', parada || marcada ? 'bt pri' : 'bt', parada || marcada ? 'Religar a Sofia' : 'Pausar a Sofia na clínica toda'); b.type = 'button';
       b.onclick = parada || marcada ? religarASofia : abrirPausa;
       f.appendChild(b);
     } else if (parada || marcada) {
@@ -1168,32 +1220,49 @@ dialog.janela.estreita{width:min(520px,calc(100vw - 24px))}
   }
   function abrirPausa(){
     $('jpUnidade').textContent = U.nome; $('jpQuem').textContent = EU || 'você';
-    $('jpAviso').textContent = 'A Sofia vai parar de responder as mensagens dos pacientes de ' + U.nome + ' até a hora escolhida e volta sozinha nela. ' + fraseLembretes(PAUSA) + ' Quem já está falando com a equipe não muda.';
-    $('jpQuanto').value = '2'; $('jpOutro').hidden = true; $('jpAte').value = ''; $('jpMotivo').value = ''; $('jpCnt').textContent = '0/200'; some('jpErro');
+    var av = $('jpAviso'); av.textContent = '';
+    [['O que acontece: ', 'nenhum paciente de ' + U.nome + ' recebe resposta da Sofia. A equipe atende tudo.'],
+     ['Até quando: ', 'você escolhe, no máximo 7 dias. Na hora marcada a Sofia volta sozinha.'],
+     ['Como religar antes: ', 'nesta tela, no botão «Religar a Sofia» (só administradora ou gerente).']].forEach(function(l){ var p = el('div', 'jp-linha'); p.appendChild(el('b', null, l[0])); p.appendChild(document.createTextNode(l[1])); av.appendChild(p); });
+    av.appendChild(el('div', 'jp-linha', fraseLembretes(PAUSA) + ' Quem já está falando com a equipe não muda.'));
+    $('jpQuanto').value = '2'; $('jpOutro').hidden = true; $('jpAte').value = ''; $('jpMotivo').value = ''; $('jpCnt').textContent = '0/200'; some('jpErro'); voltarDaConfirmacao();
     abrirDialogo($('dlgPausa'));
     $('jpMotivo').focus();
   }
   $('jpQuanto').addEventListener('change', function(){ $('jpOutro').hidden = $('jpQuanto').value !== 'outro'; });
   $('jpMotivo').addEventListener('input', function(){ $('jpCnt').textContent = $('jpMotivo').value.length + '/200'; });
   $('jpFechar').addEventListener('click', function(){ fecharDialogo($('dlgPausa')); });
-  $('jpConfirma').addEventListener('click', async function(){
-    var b = this, motivo = $('jpMotivo').value.trim(), q = $('jpQuanto').value, ate, slug = U.slug;
+  // pausar a clínica toda é em DOIS passos: o primeiro confere os campos e mostra a consequência; só o «Sim» grava
+  var PENDENTE = null;
+  $('jpConfirma').addEventListener('click', function(){
+    var motivo = $('jpMotivo').value.trim(), q = $('jpQuanto').value, ate;
     some('jpErro');
     if (motivo.length < 3) { aviso('jpErro', 'Escreva o motivo da pausa (uma frase curta).'); $('jpMotivo').focus(); return; }
     if (q === 'outro') { ate = $('jpAte').value ? new Date($('jpAte').value) : null; if (!ate || isNaN(ate.getTime())) { aviso('jpErro', 'Escolha o dia e a hora em que a Sofia volta.'); $('jpAte').focus(); return; } }
     else ate = new Date(Date.now() + Number(q) * 3600000);
     if (ate.getTime() <= Date.now()) { aviso('jpErro', 'A hora de voltar precisa estar no futuro.'); return; }
-    b.disabled = true;
+    if (ate.getTime() - Date.now() > 7 * 86400000) { aviso('jpErro', 'A pausa pode durar no máximo 7 dias. Escolha uma data mais próxima.'); return; }
+    PENDENTE = { ate: ate, motivo: motivo, slug: U.slug };
+    $('jpResumo').textContent = 'Pausar a Sofia na clínica toda? Nenhum paciente de ' + U.nome + ' vai receber resposta da Sofia até ' + horaDaPausa(ate.toISOString()) + ', e a equipe atende tudo. Antes disso, você pode religar na tela «Cuidar da Sofia».';
+    travarCampos(true); $('jpConfirma').hidden = true; $('jpConfirmar').hidden = false; $('jpSim').focus();
+  });
+  // enquanto a pergunta está na tela os campos ficam travados: o resumo e o que será gravado são sempre o mesmo
+  function travarCampos(travar){ ['jpQuanto', 'jpAte', 'jpMotivo'].forEach(function(id){ $(id).disabled = travar; }); }
+  function voltarDaConfirmacao(){ PENDENTE = null; travarCampos(false); some('jpConfirmar'); $('jpConfirma').hidden = false; try { $('jpConfirma').focus(); } catch (e) {} }
+  $('jpVoltar').addEventListener('click', voltarDaConfirmacao);
+  $('jpSim').addEventListener('click', async function(){
+    var b = this, p = PENDENTE; if (!p || !U || U.slug !== p.slug) { voltarDaConfirmacao(); return; }
+    b.disabled = true; some('jpErro');
     try {
-      var novo = await api('POST', '/api/public/agente/pausa', { slug: slug, ate: ate.toISOString(), motivo: motivo, confirmar: true });
+      var novo = await api('POST', '/api/public/agente/pausa', { slug: p.slug, ate: p.ate.toISOString(), motivo: p.motivo, confirmar: true });
       fecharDialogo($('dlgPausa'));
-      if (daUnidadeAtual(novo)) { PAUSA = novo; desenharFaixa(); toast('A Sofia está pausada até ' + horaDaPausa(PAUSA.ate) + '.'); }
+      if (daUnidadeAtual(novo)) { PAUSA = novo; desenharFaixa(); toast('Pronto! A Sofia está pausada na clínica toda até ' + horaDaPausa(PAUSA.ate) + '.'); }
     } catch (e) {
       // 409: alguém pausou antes. A faixa mostra a pausa de quem pausou, e a janela fecha com o motivo
       if (e.dados && e.dados.slug && daUnidadeAtual(e.dados)) { PAUSA = e.dados; desenharFaixa(); fecharDialogo($('dlgPausa')); toast(e.message, true); }
-      else aviso('jpErro', e.message);
+      else { voltarDaConfirmacao(); aviso('jpErro', e.dados && e.dados.error ? e.message : 'Não consegui pausar agora. Tente de novo ou chame o suporte.'); } // a mensagem do servidor é em português e diz o que fazer (ex.: «no máximo 7 dias»); sem ela, o texto padrão
     }
-    b.disabled = false;
+    b.disabled = false; PENDENTE = null;
   });
 
   // ── PAUSADAS ──
@@ -1341,7 +1410,7 @@ dialog.janela.estreita{width:min(520px,calc(100vw - 24px))}
     // nada da unidade anterior fica na tela: números, contadores da faixa e pedidos abertos
     painelVazio(); $('nPausadas').textContent = '—'; $('nPedidos').textContent = '—'; $('contaPedidos').textContent = ''; PAUSA = null; desenharFaixa();
     EST = null; previaDe = null; $('cardPrevia').hidden = true; lerChat(); restam = null;
-    if (KM && !KM_LIB) return;
+    if (KM && (!KM_LIB || SEM_IA)) return;
     carregarPedidos(); carregarPausa();
     lerEstado().then(function(){ restam = EST && EST.conversa ? EST.conversa.restantes : null; if (abaAtual === 'testar') desenharChat(false); }).catch(function(e){ aviso('erroTopo', e.message); });
   }
@@ -1361,7 +1430,7 @@ dialog.janela.estreita{width:min(520px,calc(100vw - 24px))}
       // veio do polegar para baixo do painel da assistente: o texto já vira a regra nova (o teste continua obrigatório antes de salvar)
       var rasc = lerGuardado('testar-ia-rascunho'); guardar('testar-ia-rascunho', null);
       if (rasc) { $('regra').value = rasc.slice(0, 800); ir('ensinar'); contar(); $('regra').focus(); }
-      else ir(lerGuardado('agente:aba') || 'painel');
+      else ir(lerGuardado(chaveAba()) || 'painel');
       // os números das abas aparecem já na entrada, qualquer que seja a aba
       if (abaAtual !== 'pausadas' && abaAtual !== 'painel') contarPausadas();
       if (abaAtual !== 'pedir') carregarPedidos();
@@ -1369,7 +1438,7 @@ dialog.janela.estreita{width:min(520px,calc(100vw - 24px))}
   }
   // ── modo Kommo: entrada pelo código da unidade ──
   function sairKm(msg){
-    clearTimeout(tPainel); clearTimeout(tConferir); tentativasPainel = 0; tentativasConferir = 0;
+    clearTimeout(tPainel); clearTimeout(tConferir); clearTimeout(tResultados); tentativasPainel = 0; tentativasConferir = 0; seqRes++;
     KM_COD = ''; guardar('pausa-codigo-' + KM.slug, null);
     $('corpo').hidden = true; $('kmSair').hidden = true; $('euNome').textContent = ''; $('unidadeNome').textContent = '';
     $('entradaKm').hidden = false; $('kmCodigo').value = '';
@@ -1385,7 +1454,7 @@ dialog.janela.estreita{width:min(520px,calc(100vw - 24px))}
       guardar('pausa-codigo-' + KM.slug, c); guardar('pausa-nome-' + KM.slug, n);
       KM_LIB = !!e.aprendizados; U = { slug: KM.slug, nome: e.unidade }; document.title = 'Agente · ' + e.unidade;
       $('entradaKm').hidden = true; some('erroTopo'); $('kmSair').hidden = false; $('euNome').textContent = n; $('pedidoQuem').textContent = n;
-      $('aba-registro').hidden = true; $('aba-conferir').hidden = false; $('aba-pausadas').childNodes[0].nodeValue = 'Pausar'; $('thCom').textContent = 'Volta'; $('pausaUnidade').hidden = false;
+      $('aba-registro').hidden = true; $('aba-conferir').hidden = false; $('aba-resultados').hidden = false; $('aba-pausadas').childNodes[0].nodeValue = 'Pausar'; $('thCom').textContent = 'Volta'; $('pausaUnidade').hidden = false;
       Array.prototype.forEach.call(document.querySelectorAll('.so-crm'), function(x){ x.hidden = true; });
       Array.prototype.forEach.call(document.querySelectorAll('.so-km'), function(x){ x.hidden = false; });
       $('secRevisar').hidden = true;
@@ -1397,9 +1466,14 @@ dialog.janela.estreita{width:min(520px,calc(100vw - 24px))}
         var v = el('p', 'vazio nao-liberado'); v.appendChild(el('b', null, 'Ainda não liberado para a sua unidade. ')); v.appendChild(document.createTextNode('Para a Sofia aprender com vocês, peça à Doutor Digital pela aba '));
         var b = el('button', 'bt link', 'Pedir à Doutor Digital'); b.type = 'button'; b.onclick = function(){ ir('pedir'); }; v.appendChild(b); p.appendChild(v);
       });
-      escolherUnidade(U); $('corpo').hidden = false; ir(lerGuardado('agente:aba') || 'painel');
-      if (abaAtual !== 'pausadas' && abaAtual !== 'painel') contarPausadas();
-      if (abaAtual !== 'pedir') carregarPedidos();
+      // unidade sem a Sofia: nada da IA aparece (Painel, Ensinar, Testar, Pausar, Conferir e Pedir falam de Sofia) e a tela abre em Resultados
+      if (SEM_IA) {
+        ['painel', 'ensinar', 'testar', 'pausadas', 'conferir', 'pedir'].forEach(function(a){ $('aba-' + a).hidden = true; });
+        $('pausaUnidade').hidden = true; document.querySelector('.rodape').hidden = true; document.title = 'Resultados · ' + e.unidade;
+      }
+      escolherUnidade(U); $('corpo').hidden = false; ir(SEM_IA ? 'resultados' : (lerGuardado(chaveAba()) || 'painel'));
+      if (!SEM_IA && abaAtual !== 'pausadas' && abaAtual !== 'painel') contarPausadas();
+      if (!SEM_IA && abaAtual !== 'pedir') carregarPedidos();
     } catch (er) { if (er.status !== 403) aviso('erroTopo', er.message); }
     $('kmEntrar').disabled = false;
   }
@@ -1519,11 +1593,185 @@ dialog.janela.estreita{width:min(520px,calc(100vw - 24px))}
     }
     box.style.display = 'grid'; box.style.gap = '28px';
   }
+  // ── RESULTADOS (modo Kommo): por fisioterapeuta e o funil do mês — a leitura de /api/public/agente-kommo/:slug/resultados ──
+  // tentativasRes = sondas da espera da leitura («carregando»/«atualizando», de 6 em 6 s); falhasRes = falhas seguidas de rede
+  // ou servidor. São contas separadas: qualquer resposta que chegue zera as falhas, e nenhuma das duas faz a TV parar de tentar.
+  var MES = null, tResultados = null, tentativasRes = 0, falhasRes = 0, seqRes = 0, desenhado = false;
+  var NOMES_MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  function mesRotulo(m){ var p = String(m).split('-'); return (NOMES_MES[Number(p[1]) - 1] || p[1]) + ' de ' + p[0]; }
+  function pctTxt(n){ return n == null ? '—' : String(n).replace('.', ',') + '%'; }
+  function esqueletoRes(){ var c = $('resultadosCorpo'); c.textContent = ''; c.style.display = ''; var k = el('span', 'sk'); k.style.height = '220px'; c.appendChild(k); }
+  $('mesRes').addEventListener('change', function(){ MES = $('mesRes').value; tentativasRes = 0; falhasRes = 0; desenhado = false; esqueletoRes(); carregarResultados(); });
+  // volta a perguntar daqui a ms milissegundos, só com a aba Resultados aberta e a janela À VISTA (TV apagada ou aba escondida não gasta leitura da franquia)
+  function repergunta(ms){ clearTimeout(tResultados); tResultados = setTimeout(function(){ if (abaAtual !== 'resultados') return; if (document.hidden) { repergunta(ms); return; } carregarResultados(); }, ms); }
+  function preencherMeses(meses, atual){
+    var sel = $('mesRes'), chave = meses.join(',');
+    if (sel.getAttribute('data-meses') !== chave) {
+      sel.textContent = '';
+      meses.forEach(function(m){ var o = el('option', null, mesRotulo(m)); o.value = m; sel.appendChild(o); });
+      sel.setAttribute('data-meses', chave);
+    }
+    sel.value = atual;
+  }
+  async function carregarResultados(){
+    var eu = ++seqRes, slug = U.slug, corpo = $('resultadosCorpo');
+    clearTimeout(tResultados);
+    try {
+      var r = await api('GET', kmRota('resultados', MES ? 'mes=' + enc(MES) : ''));
+      if (eu !== seqRes || !U || U.slug !== slug) return;
+      falhasRes = 0; // chegou resposta: a rede voltou
+      if (r.carregando) {
+        // a franquia é lenta: a leitura segue por trás e a tela pergunta de novo, sem martelar
+        if (++tentativasRes <= 30) {
+          // recomeço sem números na tela (depois do «demorando»): volta o esqueleto, para os dois avisos não ficarem juntos
+          if (!desenhado && tentativasRes === 1) esqueletoRes();
+          $('resultadosAvisos').textContent = ''; $('resultadosAvisos').appendChild(el('div', 'aviso', r.motivo || 'Lendo os números…'));
+          repergunta(6000); // como as outras, só pergunta com a aba aberta e a janela à vista
+          return;
+        }
+        // demorou demais. A TV da reunião não para: os números que já estão na tela ficam, e a tela volta a perguntar em 5 minutos.
+        tentativasRes = 0;
+        $('resultadosAvisos').textContent = '';
+        if (desenhado) $('resLido').textContent = 'A leitura nova está demorando: são os números da última leitura. Tento de novo em 5 minutos.';
+        else { corpo.textContent = ''; corpo.style.display = ''; erroEm(corpo, 'A leitura está demorando mais que o normal. Tento de novo em 5 minutos, ou toque em Resultados.'); }
+        repergunta(300000);
+        return;
+      }
+      if (r.atualizando && ++tentativasRes <= 30) repergunta(6000);
+      else {
+        tentativasRes = 0;
+        // tela aberta o dia todo (TV da reunião): repergunta de 5 em 5 minutos, que é o prazo do guardado no servidor para o mês em andamento
+        repergunta(300000);
+      }
+      MES = r.mes; preencherMeses(r.meses || [r.mes], r.mes);
+      desenharResultados(r); desenhado = true;
+    } catch (e) {
+      if (eu !== seqRes || !U || U.slug !== slug) return;
+      if (e.status === 403) return; // código recusado: a entrada já tratou
+      // passageiro = rede, qualquer erro de servidor (5xx: um 500 do banco cheio passa sozinho), 408 e 429. Só os outros 4xx param.
+      var passageiro = e.status == null || e.status >= 500 || e.status === 408 || e.status === 429;
+      // TV da reunião: falha de passagem (rede, 502/503/429) nunca faz a tela parar. As 30 primeiras de 1 em 1 minuto; depois
+      // (internet da clínica ou servidor fora por meia hora) de 5 em 5, e o texto diz o prazo certo. Erro que não passa
+      // sozinho (400/404) não fica tentando.
+      var depressa = ++falhasRes <= 30;
+      if (desenhado) {
+        // já há números na tela: ficam (uma falha não apaga a reunião)
+        if (passageiro) { $('resLido').textContent = 'Não consegui atualizar agora: são os números da última leitura. Tento de novo em ' + (depressa ? '1 minuto' : '5 minutos') + '.'; repergunta(depressa ? 60000 : 300000); }
+        else $('resLido').textContent = 'Não consegui atualizar (' + (e.message || 'erro') + '): são os números da última leitura.';
+        return;
+      }
+      $('resultadosAvisos').textContent = ''; corpo.textContent = ''; corpo.style.display = ''; erroEm(corpo, e.message);
+      if (passageiro) repergunta(depressa ? (e.status === 503 ? 15000 : 60000) : 300000);
+    }
+  }
+  function cartaoRes(rotulo, definicao, valor, sub){
+    var k = el('div', 'b-card'), r = el('span', 'r', rotulo); r.title = definicao; k.appendChild(r);
+    k.appendChild(el('span', 'v' + (valor == null ? ' nulo' : ''), valor == null ? '—' : String(valor)));
+    if (sub) k.appendChild(el('span', 'dt', sub));
+    return k;
+  }
+  // parte ÷ todo em %, com até uma casa (12,8%; 13% quando a casa é zero, como na tabela por fisio); sem base (todo 0 ou vazio) não há %
+  function pctDe(parte, todo){ return todo > 0 && parte != null ? Math.round(parte / todo * 1000) / 10 : null; }
+  function subPct(parte, todo, base){ var p = pctDe(parte, todo); return p == null ? null : pctTxt(p) + ' ' + base; }
+  function desenharResultados(r){
+    var av = $('resultadosAvisos'), box = $('resultadosCorpo'); av.textContent = ''; box.textContent = '';
+    $('resTitulo').textContent = 'Resultados de ' + mesRotulo(r.mes);
+    var lido = new Date(r.geradoEm), hojeLido = lido.toDateString() === new Date().toDateString();
+    $('resLido').textContent = 'Lido ' + (hojeLido ? 'às ' : 'em ' + lido.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' às ') + lido.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + ' · o mês em andamento se renova a cada 5 minutos, os meses fechados a cada 30';
+    if (r.desatualizado) av.appendChild(el('div', 'aviso', r.atualizando ? 'Mostrando a última leitura: estou atualizando.' : 'Mostrando a última leitura: não consegui atualizar agora.'));
+    (r.avisos || []).forEach(function(a){ av.appendChild(el('div', 'aviso', semKommo(a))); });
+    box.style.display = 'grid'; box.style.gap = '28px';
+
+    // 1. por fisioterapeuta
+    var f = r.fisios, t = f.total, outras = t.avaliacoes.outras > 0;
+    var s1 = el('section'); s1.appendChild(el('h3', null, 'Por fisioterapeuta'));
+    s1.appendChild(el('div', 'meta', 'Avaliações pela data da consulta e protocolos pela data em que foram criados, ambos em ' + mesRotulo(r.mes) + '. Passe o mouse no título da coluna para ver como é contado.'));
+    var cols = [['Fisioterapeuta', ''], ['Avaliações', 'Consultas da categoria AVALIAÇÃO na agenda da franquia, pela data da consulta, de qualquer situação. Reavaliação não entra.'], ['Atendidas', 'Avaliações em que a paciente foi atendida.'], ['Não compareceu', 'Avaliações marcadas como Não compareceu.'], ['Desmarcadas', 'Avaliações marcadas como Desmarcado.']];
+    if (outras) cols.push(['Outras situações', 'Avaliações em qualquer outra situação: agendadas para os próximos dias, confirmadas, remarcadas, canceladas… Não são atendidas, nem faltas, nem desmarcadas.']);
+    cols.push(['Protocolos fechados', 'Tratamentos criados no mês, pelo nome da fisioterapeuta que consta no tratamento.']);
+    cols.push(['% de fechamento', 'Protocolos fechados ÷ avaliações atendidas.']);
+    var tab = el('table', 'tab empilha res-tab'), hd = el('thead'), htr = el('tr');
+    cols.forEach(function(c){ var th = el('th', null, c[0]); if (c[1]) th.title = c[1]; htr.appendChild(th); });
+    hd.appendChild(htr); tab.appendChild(hd);
+    var tb = el('tbody');
+    f.linhas.concat([t]).forEach(function(l, i, todas){
+      var tr = el('tr', i === todas.length - 1 ? 'tot' : ''), a = l.avaliacoes;
+      var nome = el('span', null, l.nome);
+      if (l.soProtocolo) nome.appendChild(el('span', 'mut-nome', ' (só protocolo)'));
+      if (l.semNome) nome.className = 'mut-nome';
+      celula(tr, '', nome);
+      celula(tr, 'Avaliações', String(a.total));
+      celula(tr, 'Atendidas', String(a.atendidas));
+      celula(tr, 'Não compareceu', String(a.naoCompareceu));
+      celula(tr, 'Desmarcadas', String(a.desmarcado));
+      if (outras) celula(tr, 'Outras situações', String(a.outras));
+      celula(tr, 'Protocolos fechados', String(l.protocolos));
+      var p = el('span', null, pctTxt(l.fechamentoPct));
+      if (l.fechamentoPct != null) p.appendChild(el('small', null, l.protocolos + ' de ' + plural(a.atendidas, 'atendida', 'atendidas')));
+      celula(tr, '% de fechamento', p, 'pct');
+      tb.appendChild(tr);
+    });
+    tab.appendChild(tb);
+    var rol = el('div', 'rolar'); rol.style.marginTop = '8px'; rol.appendChild(tab); s1.appendChild(rol);
+    if (!f.linhas.length) s1.appendChild(el('p', 'vazio', 'Nenhuma avaliação nem protocolo neste mês.'));
+    box.appendChild(s1);
+
+    // 2. o funil do mês, cada número com a sua fonte
+    var k = r.funilKommo, s2 = el('section'); s2.appendChild(el('h3', null, 'Funil do mês'));
+    var b1 = el('div', 'res-fonte'); b1.appendChild(el('h4', null, 'Pelo CRM: os leads que chegaram em ' + mesRotulo(r.mes)));
+    b1.appendChild(el('div', 'meta', 'Cada pessoa conta uma vez. O CRM é cruzado com a franquia pelo telefone: só vale o que aconteceu DEPOIS que o lead chegou.'));
+    var g1 = el('div', 'res-funil');
+    g1.appendChild(cartaoRes('Leads que chegaram', 'Cartões criados no CRM neste mês', k.leads));
+    // 01/12 (pedido da dona): a «conversão da secretária» em %. Só nas unidades SEM IA: lá há uma secretária só (João, 01/12), então
+    // a conversão dela é a da unidade (agendaram ÷ leads). Com a Sofia, o mesmo número inclui o trabalho da IA: fica só «dos leads».
+    // «Fecharam» é sobre os LEADS, não sobre quem compareceu: o funil conta protocolo criado depois do lead mesmo sem consulta
+    // atendida (ex.: homônimo), e «dos que compareceram» poderia passar de 100%.
+    g1.appendChild(cartaoRes('Agendaram', 'Leads que viraram paciente na franquia e têm consulta marcada depois que chegaram' + (SEM_IA ? '. A % é a conversão da secretária: agendaram ÷ leads que chegaram' : ''), k.agendaram, subPct(k.agendaram, k.leads, SEM_IA ? 'dos leads · conversão da secretária' : 'dos leads')));
+    g1.appendChild(cartaoRes('Compareceram', 'Dos que agendaram, os que foram atendidos em alguma consulta', k.compareceram, subPct(k.compareceram, k.agendaram, 'dos que agendaram')));
+    g1.appendChild(cartaoRes('Não compareceram', 'Dos que agendaram: nenhuma consulta atendida e pelo menos uma falta registrada (mesmo que a pessoa tenha remarcado depois)', k.naoCompareceram, subPct(k.naoCompareceram, k.agendaram, 'dos que agendaram')));
+    // 02/12 (Capivari): a dona leu o «10» deste cartão como o total de protocolos do mês (eram 14 no painel da franquia). Aqui contam
+    // só os LEADS do mês que fecharam; o total do mês, de qualquer origem, está na tabela por fisio e no cartão da agenda da franquia.
+    g1.appendChild(cartaoRes('Leads que fecharam protocolo', 'Leads que chegaram neste mês e têm tratamento criado na franquia depois que chegaram. Não é o total de protocolos do mês: esse está em «Protocolos fechados», no bloco da agenda da franquia', k.fecharamTratamento, subPct(k.fecharamTratamento, k.leads, 'dos leads')));
+    b1.appendChild(g1);
+    if (k.semDesfecho) b1.appendChild(el('p', 'res-nota', plural(k.semDesfecho, 'pessoa agendou', 'pessoas agendaram') + ' e ainda não ' + (k.semDesfecho === 1 ? 'tem' : 'têm') + ' desfecho: sem consulta atendida e sem falta registrada (consulta por vir, desmarcada ou em outra situação).'));
+    if (k.semCasamento) b1.appendChild(el('p', 'res-nota', plural(k.semCasamento, 'lead não foi ligado', 'leads não foram ligados') + ' a nenhum paciente cadastrado na franquia: nunca chegaram a marcar, ou o telefone do cartão não é o do cadastro. Por isso o funil não os conta como agendados.'));
+    s2.appendChild(b1);
+    var a2 = t.avaliacoes, b2 = el('div', 'res-fonte'); b2.appendChild(el('h4', null, 'Pela agenda da franquia: tudo o que foi registrado em ' + mesRotulo(r.mes)));
+    b2.appendChild(el('div', 'meta', 'Aqui contam as AVALIAÇÕES (consultas) e os PROTOCOLOS de qualquer origem, inclusive de quem não veio pelo CRM. Por isso os números diferem dos de cima.'));
+    var g2 = el('div', 'res-funil');
+    g2.appendChild(cartaoRes('Avaliações na agenda', 'Todas as consultas da categoria AVALIAÇÃO no mês, de qualquer situação', a2.total));
+    g2.appendChild(cartaoRes('Atendidas', 'Avaliações em que a paciente foi atendida', a2.atendidas));
+    g2.appendChild(cartaoRes('Não compareceu', 'Avaliações marcadas como Não compareceu', a2.naoCompareceu));
+    g2.appendChild(cartaoRes('Desmarcadas', 'Avaliações marcadas como Desmarcado', a2.desmarcado));
+    // o mesmo total da tabela por fisio: é o número do painel da franquia (tratamentos criados no mês, de qualquer origem)
+    g2.appendChild(cartaoRes('Protocolos fechados', 'Todos os tratamentos criados na franquia no mês, de qualquer origem (lead do CRM, indicação, paciente antigo). É o mesmo total da tabela por fisioterapeuta', t.protocolos, subPct(t.protocolos, a2.atendidas, 'de fechamento')));
+    b2.appendChild(g2);
+    b2.appendChild(el('p', 'res-nota', 'Protocolo lançado na franquia com data de um mês já fechado só entra na próxima leitura (até 30 minutos).'));
+    s2.appendChild(b2);
+    box.appendChild(s2);
+
+    // 3. como cada número é contado (aberto: no papel e na TV a definição vai junto)
+    var d = el('details', 'def'); d.open = true; d.appendChild(el('summary', null, 'Como cada número é contado'));
+    var ul = el('ul');
+    [['Avaliação', 'consulta da agenda da franquia, pela data da consulta, na categoria «AVALIAÇÃO». A «REAVALIAÇÃO» não conta.'],
+     ['Atendida, não compareceu, desmarcada', 'a situação que a recepção deu à consulta na franquia. As demais (agendada, confirmada, remarcada, cancelada…) ficam em «Outras situações».'],
+     ['Protocolo fechado', 'tratamento criado na franquia no mês, na conta de quem aparece como responsável pelo tratamento. O nome é casado pelo primeiro e o último nome (DR./DRA. e acento não contam).'],
+     ['% de fechamento', 'protocolos fechados ÷ avaliações atendidas. Quem não foi atendida não entra na divisão.'],
+     ['Funil pelo CRM', 'leads criados no CRM no mês e o que aconteceu com eles na franquia (agendou, compareceu, não compareceu, fechou protocolo), casados pelo telefone. «Não compareceu» é quem agendou, não foi atendido em nenhuma consulta e faltou ao menos uma vez, mesmo que tenha remarcado depois.'],
+     [SEM_IA ? 'Conversão da secretária' : '% do funil', (SEM_IA ? 'leads que agendaram ÷ leads que chegaram no mês, pelo CRM. É um piso: lead repetido e lead que não foi ligado a um paciente da franquia (sem cadastro, ou com outro telefone) contam como não agendados. ' : 'agendaram ÷ leads que chegaram no mês, pelo CRM. ') + 'Compareceram e não compareceram ÷ agendaram; fecharam protocolo ÷ leads que chegaram.'],
+     ['Funil pela agenda', 'tudo o que a franquia registrou no mês, de qualquer origem. «Protocolos fechados» é o total do mês, o mesmo do painel da franquia e da tabela por fisioterapeuta; «Leads que fecharam protocolo», no funil pelo CRM, conta só os leads que chegaram no mês.']
+    ].forEach(function(x){ var li = el('li'); li.appendChild(el('b', null, x[0])); li.appendChild(document.createTextNode(': ' + x[1])); ul.appendChild(li); });
+    d.appendChild(ul); box.appendChild(d);
+  }
+  // no papel sempre no tema claro (fundo escuro gasta toner e some a letra): volta ao que era depois de imprimir
+  var temaAntesDeImprimir = null;
+  window.addEventListener('beforeprint', function(){ temaAntesDeImprimir = document.documentElement.getAttribute('data-tema'); aplicarTema('claro'); });
+  window.addEventListener('afterprint', function(){ if (temaAntesDeImprimir) aplicarTema(temaAntesDeImprimir); temaAntesDeImprimir = null; });
   $('kmEntrar').addEventListener('click', tentarKm);
   $('kmCodigo').addEventListener('keydown', function(ev){ if (ev.key === 'Enter') tentarKm(); });
   $('kmNome').addEventListener('keydown', function(ev){ if (ev.key === 'Enter') tentarKm(); });
   // «Sair» apaga o código guardado NESTE aparelho (vale também para /pausa e /ia, que usam a mesma chave) e recarrega: nada da pessoa anterior fica na tela
-  $('kmSair').addEventListener('click', function(){ clearTimeout(tPainel); clearTimeout(tConferir); KM_COD = ''; guardar('pausa-codigo-' + KM.slug, null); location.reload(); });
+  $('kmSair').addEventListener('click', function(){ clearTimeout(tPainel); clearTimeout(tConferir); clearTimeout(tResultados); KM_COD = ''; guardar('pausa-codigo-' + KM.slug, null); location.reload(); });
 
   window.addEventListener('message', function(ev){
     if (KM) return;
@@ -1550,7 +1798,7 @@ dialog.janela.estreita{width:min(520px,calc(100vw - 24px))}
     if (/^[0-9]{6}$/.test($('kmCodigo').value) && $('kmNome').value.trim().length >= 2) tentarKm();
   } else {
     pedirSessao(); setTimeout(function(){ if (!S) pedirSessao(); }, 1500);
-    setTimeout(function(){ if (!S) aviso('erroTopo', 'Abra esta tela pelo menu do CRM (Agente), já logada.'); }, 6000);
+    setTimeout(function(){ if (!S) aviso('erroTopo', 'Abra esta tela pelo menu do CRM (Cuidar da Sofia), já logada.'); }, 6000);
   }
 })();
 </script></body></html>`;
@@ -1559,9 +1807,17 @@ dialog.janela.estreita{width:min(520px,calc(100vw - 24px))}
  * A página das unidades do Kommo (`/agente/:slug`). `slug` vem de uma unidade que existe e está ativa; entra no JavaScript como JSON com o
  * `<` escapado (nunca fecha o `<script>`). Sem origem do Chatwoot: ninguém fala com esta página por postMessage.
  */
-export function paginaDoAgenteKommo(slug: string): string {
-  const km = JSON.stringify({ slug }).replace(/</g, '\\u003c');
-  return comContaNaPagina(PAGINA.split('__ORIGEM_CW__').join("''").split('__KOMMO__').join(km).split('__GUIA_LIGADO__').join('false'));
+export function paginaDoAgenteKommo(slug: string, op: { semIa?: boolean } = {}): string {
+  // `semIa`: unidade sem a Sofia (Boituva, Cerquilho, Capivari): a tela abre em «Resultados» e esconde as abas da IA. Nasce no servidor
+  // (a página já sai com o título certo, sem piscar «Agente» antes do código); o dado é só um sim/não e não abre nenhuma rota.
+  const km = JSON.stringify(op.semIa ? { slug, semIa: true } : { slug }).replace(/</g, '\\u003c');
+  let html = PAGINA.split('__ORIGEM_CW__').join("''").split('__KOMMO__').join(km).split('__GUIA_LIGADO__').join('false');
+  // 30/11: o HTML servido ainda dizia «Agente · Sofia» (o script só trocava depois de abrir), e é esse <title> que a prévia
+  // do link no WhatsApp mostra à dona de uma unidade SEM IA. Sem IA, o título e o cabeçalho já saem «Resultados».
+  if (op.semIa) {
+    html = html.replace('<title>Agente · Sofia</title>', '<title>Resultados</title>').replace('<h1 id="titulo">Agente</h1>', '<h1 id="titulo">Resultados</h1>');
+  }
+  return comContaNaPagina(html);
 }
 
 /** A página. `origemChatwoot` = a origem do Chatwoot (só ela fala com a página por postMessage). */

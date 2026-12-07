@@ -13,6 +13,7 @@
  */
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
+import { emSimulacao } from '../simulacao/contexto.js';
 
 export type AcaoSimulada = 'moveria' | 'gravaria' | 'confere' | 'diverge' | 'etiquetaria' | 'pularia' | 'alertaria' | 'mandaria';
 export const ACOES_SIMULADAS: readonly AcaoSimulada[] = ['moveria', 'gravaria', 'confere', 'diverge', 'etiquetaria', 'pularia', 'alertaria', 'mandaria'];
@@ -44,6 +45,8 @@ const texto = (v: unknown, max = 500): string | null => {
 
 /** Grava a decisão para a tela. Não espera nem lança: a automação segue igual se o banco falhar. */
 export function registrarSimulacao(unit: { id: string; slug: string }, automacao: string, s: Simulacao): void {
+  // Simulador da clínica: o cartão de teste não existe no Kommo, e a decisão dele não pode virar linha na tela das automações da unidade.
+  if (emSimulacao()) return;
   if (!Number.isFinite(s.leadId) || s.leadId <= 0) return;
   const chave = [unit.id, automacao, s.leadId, s.alvo, s.acao, texto(s.valor), texto(s.noCartao)].join('|');
   const agora = Date.now();

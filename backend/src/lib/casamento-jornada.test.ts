@@ -133,6 +133,34 @@ test('decisão 1: os candidatos do conflito vão e voltam da marca guardada; a n
   assert.match(nota, /202/);
   assert.match(nota, /widget/);
   assert.ok(nota.includes(TAG_CONFLITO));
+  assert.match(nota, /^⚠ Dois pacientes/);
+  assert.match(nota, /idClient 101 \(MARIA\) e idClient 202 \(JOSE\)\./);
+});
+
+test('nota do conflito diz quantos pacientes são quando passam de dois (Salto, 30/11)', () => {
+  const nota = notaConflitoDeTelefone([
+    { idClient: 379871, nome: 'TADANORI IWASAKI' },
+    { idClient: 379875, nome: 'IRENE SANAE FUJIGAKI IWASAKI' },
+    { idClient: 379878, nome: 'YAEKO NAGATA' },
+  ]);
+  assert.match(nota, /^⚠ 3 pacientes da franquia usam o telefone deste cartão:/);
+  assert.ok(!nota.includes('Dois'));
+  assert.match(nota, /idClient 379871 \(TADANORI IWASAKI\), idClient 379875 \(IRENE SANAE FUJIGAKI IWASAKI\) e idClient 379878 \(YAEKO NAGATA\)\./);
+});
+
+test('nota do conflito conta pacientes DISTINTOS: o mesmo idClient com dois nomes conta uma vez (revisão do #537)', () => {
+  // o worker pode mandar o mesmo paciente duas vezes quando o nome da agenda difere do nome do tratamento
+  const nota = notaConflitoDeTelefone([
+    { idClient: 101, nome: 'MARIA SILVA' },
+    { idClient: 101, nome: 'MARIA DA SILVA' },
+    { idClient: 202, nome: 'JOSE' },
+  ]);
+  assert.match(nota, /^⚠ Dois pacientes da franquia usam o telefone deste cartão: idClient 101 \(MARIA SILVA\) e idClient 202 \(JOSE\)\./);
+  // sem idClient, o mesmo nome (acento e caixa à parte) também é uma pessoa só
+  const semId = notaConflitoDeTelefone([{ idClient: null, nome: 'JOÃO PAULO' }, { idClient: null, nome: 'joao paulo' }, { idClient: 303, nome: 'ANA' }]);
+  assert.match(semId, /^⚠ Dois pacientes/);
+  // um só (o worker não chama assim, mas a frase não pode sair errada)
+  assert.match(notaConflitoDeTelefone([{ idClient: 404, nome: 'LIA' }]), /^⚠ 1 paciente da franquia usa o telefone deste cartão: idClient 404 \(LIA\)\./);
 });
 
 // ── decisão 4: falta em retorno ou sessão vira nota + tarefa ──

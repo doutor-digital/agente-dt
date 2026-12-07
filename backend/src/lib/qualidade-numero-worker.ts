@@ -20,6 +20,7 @@ import { logger } from './logger.js';
 import { avisarJoao } from './alerta-whatsapp.js';
 import { credenciaisDaUnidade } from './whatsapp-meta.js';
 import { normalizarQualidade, piorou, textoDoAlerta } from './qualidade-do-numero.js';
+import { vigiaDaMetaLigado } from './vigia-canais-banco.js';
 
 const GRAPH = process.env.META_GRAPH_URL || 'https://graph.facebook.com';
 const VERSAO = process.env.META_GRAPH_VERSION || 'v23.0';
@@ -63,7 +64,8 @@ export async function varrerQualidadeDosNumeros(): Promise<{ lidas: number; aler
       logger.info({ unit: unit.slug, ...agora }, 'qualidade-numero: lido');
 
       // `antes: null` faz o alerta sair sempre que a nota não for GREEN.
-      if (piorou(null, agora)) {
+      // O vigia dos canais (01/12, lê o mesmo número de 30 em 30 min, com "voltou") cobre isto: um problema, um aviso.
+      if (piorou(null, agora) && !vigiaDaMetaLigado()) {
         const mandou = await avisarJoao(
           textoDoAlerta({
             unidade: unit.name,

@@ -616,6 +616,8 @@ export interface MetaIntegrationCard {
   hasAccessToken: boolean;
   webhookUrl: string;
   cost: null | {
+    /** moeda dos valores `...Usd` abaixo (a da WABA); o nome é legado */
+    currency: string;
     monthSpentUsd: number;
     monthVolume: number;
     todayCostUsd: number;
@@ -649,12 +651,14 @@ export interface IntegrationsResponse {
 export interface WhatsappCostsResponse {
   unit: { id: string; slug: string; name: string; wabaId: string | null };
   range: { from: string; to: string };
+  /** `costUsd` (aqui e nas listas abaixo) está na moeda `totals.currency`; o `budget` é sempre em US$ */
   totals: { volume: number; costUsd: number; currency: string; rowsCount: number };
   byCategory: Array<{ pricingCategory: string; volume: number; costUsd: number }>;
   byType: Array<{ pricingType: string; volume: number; costUsd: number }>;
   byCountry: Array<{ country: string; volume: number; costUsd: number }>;
   timeline: Array<{ date: string; volume: number; costUsd: number }>;
   budget: {
+    cambioUsado: number | null;
     monthlyUsd: number;
     spentUsd: number;
     pctUsed: number;
@@ -682,6 +686,8 @@ export interface WhatsappTemplateRow {
 
 export interface WhatsappTemplatesResponse {
   unit: { id: string; slug: string; name: string };
+  /** moeda dos `costUsd` (a da WABA; nome legado) */
+  currency: string;
   range: { from: string; to: string };
   totals: { sent: number; delivered: number; read: number; clicked: number; costUsd: number };
   templates: WhatsappTemplateRow[];

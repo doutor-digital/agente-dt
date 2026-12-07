@@ -18,22 +18,19 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { logger } from '../lib/logger.js';
 import { env } from '../lib/env.js';
-import { contaChatwootDoAmbiente, chamar, contextoDoAmbiente, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
+import { contaChatwootDoAmbiente, chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { comContaNaPagina } from '../lib/conta-no-navegador.js';
-import { MENSAGEM_SEM_CONTA, contaPedida, contextoDaRequisicao, ctxEhDoAmbiente, filtroDeCaixas } from '../lib/conta-da-requisicao.js';
-import { createHash } from 'node:crypto';
+import { COPIAR_NUMERO_JS } from '../lib/ligar-copiar-js.js';
+import { conferirSessao, podeVerGestaoNaConta } from '../lib/chatwoot-sessao.js';
+import { contaPedida, contextoDaRequisicao, filtroDeCaixas } from '../lib/conta-da-requisicao.js';
 import { prisma } from '../lib/prisma.js';
 import { conversasDasPaginas, diaEmBelem, montarHoje } from '../lib/chatwoot-hoje.js';
 import { conversaCrua, ehMolde, etapasDoContexto } from '../lib/chatwoot-etapas.js';
 import {
-  credenciaisDeAnuncio,
-  emailDoPerfil,
   montarAnunciosMeta,
   montarGestor,
   montarMarketing,
   montarOportunidades,
-  papelNaConta,
-  podeVerGestao,
   referralDasMensagens,
   resolverPeriodo,
   somarFaturado,
@@ -45,17 +42,21 @@ import {
   type Referral,
 } from '../lib/chatwoot-gestor.js';
 import { destinosDaConta, gastoDaConta, gastoDiarioDaConta } from '../lib/meta-anuncios.js';
+// a conta de anúncios da unidade: a escolhida pela gestão na tela «Métricas» (tabela) > META_ADS_CONTA_<SUF> > nada
+import { credencialDeAnuncioDaUnidade } from '../lib/meta-ads-conta.js';
 import { referraisGuardados } from '../lib/kapso-referral.js';
 import { TELAS_CSS, TELAS_JS } from '../lib/chatwoot-telas-ui.js';
 import { instanteNoFuso, searchTreatments } from '../services/spine.service.js';
 import { arquivoComEtapa, CAIXAS_HISTORICO, CAIXAS_REGUA, CAMPO_PARTIDA, ehArquivo } from '../lib/chatwoot-regua.js';
 import { assistenteJs } from '../lib/chatwoot-assistente-ui.js';
+import { botaoPausarJs } from '../lib/chatwoot-botao-pausar.js';
 import { FUNIL_FRESCO_MS, FUNIL_VELHO_MS, lerPaginasCruas, MemoriaDeLeitura, semArquivo, type Arquivo, type LeituraCrua } from '../lib/funil-leitura.js';
 import { guiaJs, guiaDaEtapaLigado } from '../lib/chatwoot-guia-etapas.js';
 import { contasSemAntecipado } from '../lib/guia-sem-antecipado.js';
 import { servirMenuJs } from '../lib/menu-js-servir.js';
 import { seloSofiaJs } from '../lib/chatwoot-selo-sofia.js';
 import { barraPorPapelJs } from '../lib/chatwoot-barra-papel.js';
+import { modoWhatsappJs } from '../lib/chatwoot-modo-whatsapp.js';
 import { dominioContaJs } from '../lib/chatwoot-dominio-conta.js';
 import { dominiosDasClinicas } from '../lib/chatwoot-unidades.js';
 import { rotuloRoboJs } from '../lib/chatwoot-rotulo-robo.js';
@@ -79,7 +80,6 @@ import {
   idsDasPaginas,
   montarQuadro,
   colunaDaEtapa,
-  nomeSeTemConta,
   notaDaMudanca,
   sessaoDosCabecalhos,
   situacaoDaTarefa,
@@ -112,77 +112,6 @@ function errou(ip: string): void {
   const t = erros.get(ip);
   if (!t || Date.now() - t.desde > 10 * 60_000) erros.set(ip, { n: 1, desde: Date.now() });
   else t.n += 1;
-}
-
-// Login do Chatwoot já conferido: hash da sessão → nome (5 min). Consequência aceita: quem sai do Chatwoot (ou é tirado da
-// conta) ainda vê o funil por até 5 min nesta aba.
-type PerfilDoChatwoot = { id?: unknown; name?: unknown; email?: unknown; accounts?: unknown };
-// O PERFIL da sessão (não «é membro da conta X»): o /profile é da pessoa, vale para todas as contas dela. A conta entra DEPOIS (`naConta`),
-// a cada pedido, sobre o perfil guardado — assim «é da conta 1» nunca vale para a conta 2.
-const sessoes = new Map<string, { perfil: PerfilDoChatwoot; ate: number }>();
-const SESSAO_VALE_MS = 5 * 60_000;
-// Teto GLOBAL de consultas ao /profile do Chatwoot (sessão ainda não conferida). Não é por ip: sem `trust proxy`, atrás do
-// Traefik, o ip é o mesmo para todo mundo. Sessão já conferida (no cache) nunca esbarra nele.
-const MAX_CONFERENCIAS_POR_MIN = 120;
-let conferencias = { n: 0, desde: 0 };
-
-type QuemEsta = { nome: string; id: number | null; papel: string | null; email: string | null };
-type Conferencia = QuemEsta | 'invalida' | 'sem-conta' | 'indisponivel' | 'excesso';
-
-/** O perfil do login no Chatwoot (independe da conta pedida), ou o motivo de não valer. */
-async function perfilDaSessao(c: ContextoChatwoot, s: SessaoChatwoot): Promise<PerfilDoChatwoot | Exclude<Conferencia, QuemEsta | 'sem-conta'>> {
-  const k = createHash('sha256').update(`${s.token}|${s.client}|${s.uid}`).digest('hex');
-  const t = sessoes.get(k);
-  if (t && t.ate > Date.now()) return t.perfil;
-  if (Date.now() - conferencias.desde > 60_000) conferencias = { n: 0, desde: Date.now() };
-  if (++conferencias.n > MAX_CONFERENCIAS_POR_MIN) return 'excesso';
-  let r: globalThis.Response;
-  try {
-    r = await c.fetch(`${c.conta!.url}/api/v1/profile`, {
-      headers: { 'access-token': s.token, client: s.client, uid: s.uid, 'token-type': 'Bearer', Accept: 'application/json' },
-      signal: AbortSignal.timeout(15_000),
-    });
-  } catch {
-    return 'indisponivel';
-  }
-  // só "o Chatwoot recusou o login" é sessão inválida; queda, timeout e 5xx não são culpa de quem está usando
-  if (r.status === 401 || r.status === 403) return 'invalida';
-  if (!r.ok) return 'indisponivel';
-  const perfil = (await r.json().catch(() => null)) as PerfilDoChatwoot | null;
-  if (!perfil || typeof perfil !== 'object') return 'indisponivel';
-  if (sessoes.size > 500) sessoes.clear();
-  sessoes.set(k, { perfil, ate: Date.now() + SESSAO_VALE_MS });
-  return perfil;
-}
-
-/** O perfil visto desta conta: quem é, o papel DELA nesta conta; 'sem-conta' se a pessoa não é membro dela. */
-function naConta(perfil: PerfilDoChatwoot, conta: number): QuemEsta | 'sem-conta' {
-  const nome = nomeSeTemConta(perfil, conta);
-  // login válido, mas de quem não é desta conta: não é sessão vencida ("entre de novo" nunca resolveria)
-  if (!nome) return 'sem-conta';
-  const id = Number(perfil.id);
-  return { nome, id: Number.isInteger(id) && id > 0 ? id : null, papel: papelNaConta(perfil, conta), email: emailDoPerfil(perfil) };
-}
-
-/**
- * Confere a sessão (login do Chatwoot) E a conta pedida, NESTA ordem: primeiro a credencial, que não depende da conta; só depois a conta.
- * Conta que não existe e conta de que a pessoa não é membro dão a MESMA resposta (e sessão sem credencial válida dá a mesma resposta para
- * qualquer `conta`): ninguém descobre quais contas são clínicas sem uma credencial válida.
- */
-async function conferirSessao(req: Request, res: Response, sessao: SessaoChatwoot, statusInvalida: 401 | 403): Promise<{ ctx: ContextoChatwoot; quem: QuemEsta } | null> {
-  const base = contextoDoAmbiente();
-  const perfil = base ? await perfilDaSessao(base, sessao) : 'indisponivel';
-  if (typeof perfil === 'string') {
-    recusarSessao(res, perfil, statusInvalida);
-    return null;
-  }
-  const alvo = contextoDaRequisicao(req);
-  const quem = 'ctx' in alvo && alvo.ctx.conta ? naConta(perfil, alvo.ctx.conta.conta) : 'sem-conta';
-  if (typeof quem === 'string' || !('ctx' in alvo)) {
-    recusarSessao(res, 'sem-conta', statusInvalida);
-    return null;
-  }
-  return { ctx: alvo.ctx, quem };
 }
 
 /**
@@ -237,14 +166,6 @@ async function autorizado(req: Request, res: Response): Promise<Acesso | null> {
   const r = await conferirSessao(req, res, sessao, 403);
   if (!r) return null;
   return { c: r.ctx, logado: r.quem.nome, logadoId: r.quem.id, sessao, papel: r.quem.papel, email: r.quem.email };
-}
-
-/** A resposta para uma sessão que não passou. O funil recusa login inválido com 403; a assistente, com 401. */
-function recusarSessao(res: Response, r: Exclude<Conferencia, object>, statusInvalida: 401 | 403): void {
-  if (r === 'invalida') res.status(statusInvalida).json({ error: 'entre no CRM de novo (sessão expirada)', sessao: 'invalida' });
-  else if (r === 'sem-conta') res.status(403).json({ error: MENSAGEM_SEM_CONTA, sessao: 'sem-conta' });
-  else if (r === 'excesso') res.status(429).json({ error: 'muitos acessos agora — tente em 1 minuto' });
-  else res.status(502).json({ error: 'não consegui falar com o CRM agora' });
 }
 
 /**
@@ -304,7 +225,7 @@ function invalidarConta(conta: number): void {
   leituraDoFunil.invalidar(conta);
   definicoesGuardadas.delete(conta);
   geracaoDasDefinicoes.set(conta, (geracaoDasDefinicoes.get(conta) ?? 0) + 1);
-  for (const k of [...prontas.keys()]) if (/^(op|mk|gs)\|/.test(k) && k.split('|')[1] === String(conta)) prontas.delete(k);
+  for (const k of [...prontas.keys()]) if (/^(op|mk|gs|fv1)\|/.test(k) && k.split('|')[1] === String(conta)) prontas.delete(k);
 }
 
 /** Chama o Chatwoot com o login da pessoa (menu/aba) ou, só no link avulso do João, com o token da conta. Escrever invalida a leitura guardada da conta. */
@@ -447,7 +368,7 @@ export async function funilHojeHandler(req: Request, res: Response): Promise<voi
 /** Resposta pronta por pessoa+tela por 45 s, e pedido igual em andamento vira um só: o botão de atualizar não vira rajada no Chatwoot. */
 const prontas = new Map<string, { ate: number; v: unknown }>();
 const emAndamento = new Map<string, Promise<unknown>>();
-async function memo<T>(chave: string, vale: number, fn: () => Promise<T>): Promise<T> {
+export async function memo<T>(chave: string, vale: number, fn: () => Promise<T>): Promise<T> {
   const hit = prontas.get(chave);
   if (hit && hit.ate > Date.now()) return hit.v as T;
   const andando = emAndamento.get(chave);
@@ -480,7 +401,7 @@ async function autorizadoGestao(req: Request, res: Response): Promise<Acesso | n
   const a = await autorizadoComLogin(req, res);
   if (!a) return null;
   // a lista de gestores por e-mail é a de Parauapebas: noutra conta só vale o papel de administrador DELA
-  if (!podeVerGestao(a.papel, a.email, ctxEhDoAmbiente(a.c) ? process.env.CHATWOOT_GESTORES : undefined)) {
+  if (!podeVerGestaoNaConta(a.c, a)) {
     res.status(403).json({ error: 'esta tela é só para a gestão. Peça acesso à Suzanne.', semPermissao: true });
     return null;
   }
@@ -574,10 +495,10 @@ export async function referralsDe(a: Acesso, conversas: Array<{ id: number; caix
   return { mapa, semLer: Math.max(0, faltam.length - alvo.length), falhas };
 }
 
-const slugDaCaixa = (c: any): string | null => CAIXAS_REGUA[Number(c?.inbox_id)] ?? null;
+export const slugDaCaixa = (c: any): string | null => CAIXAS_REGUA[Number(c?.inbox_id)] ?? null;
 
 /** As conversas das caixas de unidade que a pessoa enxerga (com o login dela), e os slugs dessas unidades. */
-async function conversasDasUnidades(a: Acesso, caixa: number): Promise<{ conversas: any[]; slugs: string[]; cortou: boolean }> {
+export async function conversasDasUnidades(a: Acesso, caixa: number): Promise<{ conversas: any[]; slugs: string[]; cortou: boolean }> {
   const { paginas, cortou } = await lerCaixas(a, caixa, 24, true, 4);
   const mapa = etapasDoContexto(a.c);
   const conversas = conversasDasPaginas(paginas).filter((c) => slugDaCaixa(c)).map((c) => conversaCrua(mapa, c));
@@ -585,7 +506,7 @@ async function conversasDasUnidades(a: Acesso, caixa: number): Promise<{ convers
 }
 
 /** As conversas criadas na janela, as mais novas primeiro (é a ordem em que a campanha é lida). */
-const doPeriodoDe = (conversas: any[], j: JanelaDoPeriodo) =>
+export const doPeriodoDe = (conversas: any[], j: JanelaDoPeriodo) =>
   conversas.filter((c) => criadaNaJanela(c, j)).sort((x, y) => Number(y.created_at) - Number(x.created_at));
 
 /** O Gestor lida com dinheiro por dia: «Manhã» (18h de ontem até agora) não cabe nele, vira «Fim do dia». */
@@ -595,7 +516,7 @@ const periodoDe = (req: Request, soDias = false) => {
 };
 const caixaDe = (req: Request) => (Number.isInteger(Number(req.query.caixa)) ? Number(req.query.caixa) : 0);
 
-function avisosDeLeitura(o: { cortou: boolean; semLer: number; falhas: number }): string[] {
+export function avisosDeLeitura(o: { cortou: boolean; semLer: number; falhas: number }): string[] {
   const l: string[] = [];
   if (o.cortou) l.push('A caixa tem mais conversas do que a tela lê de uma vez: os números podem estar abaixo do real.');
   if (o.semLer > 0) l.push(`${o.semLer} conversa(s) do período ficaram sem leitura da campanha (limite por pedido) e entraram em «Sem campanha gravada». Atualize para ler mais.`);
@@ -604,7 +525,7 @@ function avisosDeLeitura(o: { cortou: boolean; semLer: number; falhas: number })
 }
 
 // Investido (Meta) e Faturado (franquia), por unidade. Cada fonte falha sozinha: a tela diz qual e por quê, e calcula o resto.
-async function gastosDasUnidades(slugs: string[], de: string, ate: string): Promise<{ investido: Investido; linhas: LinhaAnuncio[] }> {
+export async function gastosDasUnidades(slugs: string[], de: string, ate: string): Promise<{ investido: Investido; linhas: LinhaAnuncio[] }> {
   if (!slugs.length) return { investido: { estado: 'conectar', valor: null, moeda: null, motivo: 'Nenhuma caixa com unidade ligada.' }, linhas: [] };
   const linhas: LinhaAnuncio[] = [];
   const faltam: string[] = [];
@@ -614,7 +535,7 @@ async function gastosDasUnidades(slugs: string[], de: string, ate: string): Prom
   let leu = 0;
   await Promise.all(
     slugs.map(async (slug) => {
-      const cred = credenciaisDeAnuncio(slug, process.env, await tokenDeAnuncioDaUnidade(slug));
+      const cred = await credencialDeAnuncioDaUnidade(slug);
       if ('falta' in cred) {
         faltam.push(...cred.falta);
         return;
@@ -645,7 +566,7 @@ async function destinosDasUnidades(slugs: string[]): Promise<Map<string, string[
   let leu = 0;
   await Promise.all(
     slugs.map(async (slug) => {
-      const cred = credenciaisDeAnuncio(slug, process.env, await tokenDeAnuncioDaUnidade(slug));
+      const cred = await credencialDeAnuncioDaUnidade(slug);
       if ('falta' in cred) return;
       const d = await destinosDaConta(cred.conta, cred.token);
       if (!d.ok) return;
@@ -666,11 +587,6 @@ async function numerosDasCaixas(a: Acesso): Promise<string[]> {
   }
 }
 
-/** O token de anúncios da unidade guardado no banco (units.meta_access_token); null se não houver. Lido a cada consulta (é uma linha só). */
-async function tokenDeAnuncioDaUnidade(slug: string): Promise<string | null> {
-  const u = await prisma.unit.findUnique({ where: { slug }, select: { metaAccessToken: true } }).catch(() => null);
-  return u?.metaAccessToken?.trim() || null;
-}
 
 /** O gasto por dia da(s) conta(s) de anúncios no intervalo; null se nenhuma unidade tem a conta ligada ou a Meta não respondeu. */
 async function gastoDiarioDasUnidades(slugs: string[], de: string, ate: string): Promise<{ porDia: Record<string, number>; total: number } | null> {
@@ -678,7 +594,7 @@ async function gastoDiarioDasUnidades(slugs: string[], de: string, ate: string):
   let leu = 0;
   await Promise.all(
     slugs.map(async (slug) => {
-      const cred = credenciaisDeAnuncio(slug, process.env, await tokenDeAnuncioDaUnidade(slug));
+      const cred = await credencialDeAnuncioDaUnidade(slug);
       if ('falta' in cred) return;
       const g = await gastoDiarioDaConta(cred.conta, cred.token, de, ate);
       if (!g.ok) return;
@@ -690,7 +606,7 @@ async function gastoDiarioDasUnidades(slugs: string[], de: string, ate: string):
 }
 
 const faturadoPronto = new Map<string, { ate: number; v: Faturado }>();
-async function faturadoDasUnidades(slugs: string[], de: string, ate: string): Promise<Faturado> {
+export async function faturadoDasUnidades(slugs: string[], de: string, ate: string): Promise<Faturado> {
   if (!slugs.length) return { valor: null, fonte: null, motivo: 'Nenhuma caixa com unidade ligada.' };
   const chave = `${[...slugs].sort().join(',')}|${de}|${ate}`;
   const hit = faturadoPronto.get(chave);
@@ -832,7 +748,7 @@ export async function funilGestorHandler(req: Request, res: Response): Promise<v
 export async function funilGestaoHandler(req: Request, res: Response): Promise<void> {
   const a = await autorizadoComLogin(req, res);
   if (!a) return;
-  res.set('Cache-Control', 'no-store').json({ gestao: podeVerGestao(a.papel, a.email, ctxEhDoAmbiente(a.c) ? process.env.CHATWOOT_GESTORES : undefined) });
+  res.set('Cache-Control', 'no-store').json({ gestao: podeVerGestaoNaConta(a.c, a) });
 }
 
 export async function funilCaixasHandler(req: Request, res: Response): Promise<void> {
@@ -1207,7 +1123,7 @@ export function paginaFunilHandler(_req: Request, res: Response): void {
       PAGINA.replace('__ORIGEM_CW__', `origemDoPai(${JSON.stringify(origem)})`)
         .split('__GUIA_LIGADO__').join(String(guiaDaEtapaLigado()))
         .split('/*__TELAS_CSS__*/').join(TELAS_CSS)
-        .split('/*__TELAS_JS__*/').join(TELAS_JS),
+        .split('/*__TELAS_JS__*/').join(TELAS_JS + COPIAR_NUMERO_JS),
     ),
   );
 }
@@ -1880,9 +1796,14 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const cartao = cartaoEnxutoJs(process.env, contasDoGuiaSemAntecipado); // as mesmas contas sem antecipado do guia (banco)
   // o modelo do WhatsApp com os parâmetros preenchidos (mandado à mão): só preenche as caixinhas vazias, nunca envia; falhou, o resto segue
   const modelo = modeloPreenchidoJs(agente);
+  // o botão «Pausar a Sofia» na conversa: pausa/devolve pelos mesmos endpoints do painel da assistente; só visual até o clique; ligado por padrão (CHATWOOT_BOTAO_PAUSAR=0 desliga)
+  const pausar = botaoPausarJs(origem);
   // a barra lateral por papel (Hoje no topo; a atendente com a barra enxuta e o contador na pasta «A Sofia passou para mim»): só visual, só lê; vazia sem CHATWOOT_BARRA_POR_PAPEL=1
+  // (por último: o teste dela exige que o bloco da barra seja o fim do arquivo)
   const barra = barraPorPapelJs();
-  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, barra].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
+  // o «modo WhatsApp» (2 colunas: lista + conversa; painel do contato em gaveta): só visual, por conta; vazio sem CHATWOOT_MODO_WHATSAPP_CONTAS
+  const modoWhatsapp = modoWhatsappJs();
+  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, barra, modoWhatsapp].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
   return `${MENU_JS.split('__AGENTE__').join(origem)}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
 }
 
@@ -1911,11 +1832,13 @@ const MENU_JS = String.raw`(function(){
     { id: 'oport', marca: 'data-oport-menu', nome: 'Oportunidades', hash: '#oportunidades', param: 'oport', pai: 'hoje' },
     { id: 'mkt', marca: 'data-mkt-menu', nome: 'Marketing', hash: '#marketing', param: 'mkt', gestao: true, pai: 'hoje' },
     { id: 'gestor', marca: 'data-gestor-menu', nome: 'Gestor', hash: '#gestor', param: 'gestor', gestao: true, pai: 'hoje' },
+    // «Métricas» (02/12): custo do WhatsApp, modelos e situação das fontes da Meta. SÓ gestão (some do menu para agente comum; a API recusa com 403 de qualquer jeito)
+    { id: 'metricas', marca: 'data-metricas-menu', nome: 'Métricas', hash: '#metricas', param: '', url: '/funil/metricas', gestao: true, pai: 'hoje' },
     { id: 'funil', marca: 'data-funil-menu', nome: 'Funil', hash: '#funil', param: '' },
     // «Tarefas» (18/11): mensagem agendada, ligação com lembrete e lembrete simples para as meninas (a mesma tela abre como aba dentro da conversa)
     { id: 'tarefas', marca: 'data-tarefas-menu', nome: 'Tarefas', hash: '#tarefas', param: '', url: '/funil/tarefas' },
-    // «Agente»: a equipe cuida da própria Sofia (avaliações, regras, teste, pausadas) e pede à Doutor Digital o que é de código (13/11)
-    { id: 'ia', marca: 'data-ia-menu', nome: 'Agente', hash: '#agente', param: '', url: '/funil/agente' },
+    // «Cuidar da Sofia» (antes «Agente», 04/12): a equipe cuida da própria Sofia (pausar e religar a clínica toda, avaliações, regras, teste, pausadas) e pede à Doutor Digital o que é de código (13/11). O nome diz o que a recepção faz ali; a marca data-ia-menu e o endereço não mudam
+    { id: 'ia', marca: 'data-ia-menu', nome: 'Cuidar da Sofia', hash: '#agente', param: '', url: '/funil/agente' },
     // «Robôs» (14/11): os robôs da régua por unidade — ver, ligar/desligar, mudar tempo e modelo (só administrador) e o que foi enviado
     { id: 'robos', marca: 'data-robos-menu', nome: 'Robôs', hash: '#robos', param: '', url: '/funil/robos' },
     // «Disparos» (16/11): filtrar a lista, escolher um modelo aprovado do WhatsApp, prévia, envio em ondas e relatório — o «Broadcast» do CRM
@@ -2050,7 +1973,8 @@ const MENU_JS = String.raw`(function(){
     funil: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 7v7"/><path d="M12 7v4"/><path d="M16 7v9"/>',
     oport: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>',
     mkt: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
-    gestor: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>'
+    gestor: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
+    metricas: '<path d="M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1z"/><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/>'
   };
   // Robôs: o desenho de fluxo (dois blocos ligados), não a cabeça de robô (João, 15/11: «cara de IA»)
   ICONES.robos = '<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/>';
@@ -2092,7 +2016,7 @@ const MENU_JS = String.raw`(function(){
       if (link) link.style.fontSize = '13px';
     }
     if (t.id === 'hoje' && link && !novo.querySelector('[data-hoje-seta]')) {
-      var seta = document.createElement('button'); seta.type = 'button'; seta.setAttribute('data-hoje-seta', '1'); seta.setAttribute('aria-label', 'Abrir ou fechar Oportunidades, Marketing e Gestor');
+      var seta = document.createElement('button'); seta.type = 'button'; seta.setAttribute('data-hoje-seta', '1'); seta.setAttribute('aria-label', 'Abrir ou fechar Oportunidades, Marketing, Gestor e Métricas');
       seta.style.cssText = 'margin-left:auto;border:0;background:transparent;color:inherit;cursor:pointer;padding:0 4px;line-height:1;opacity:.7;transition:transform .15s';
       seta.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
       seta.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); try { localStorage.setItem(GRUPO_HOJE, grupoFechado() ? '0' : '1'); } catch (x) {} aplicarGrupo(); }, true);

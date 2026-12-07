@@ -9,6 +9,7 @@
  * depois que a Kommo confirmou a criação — assim uma falha de rede não cala o aviso por 24 h
  * (apontado pelo review do Codex em 21/09). Falha de banco nunca bloqueia o aviso.
  */
+import { emSimulacao } from '../simulacao/contexto.js';
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 
@@ -55,6 +56,8 @@ export async function marcarAviso(
   ruleKey: string,
   agora: Date = new Date(),
 ): Promise<void> {
+  // Simulador da clínica: a marca de «já avisei» é do mundo real, e o cartão da simulação não existe nele.
+  if (emSimulacao()) return;
   try {
     await prisma.cardAlert.upsert({
       where: { unitId_leadId_ruleKey: { unitId, leadId: String(leadId), ruleKey } },

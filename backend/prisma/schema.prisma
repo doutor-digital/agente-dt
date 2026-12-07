@@ -370,6 +370,8 @@ model Unit {
   automacoes        UnitAutomacao[]
   /// Configuração do CRM (Chatwoot) desta unidade — ver `UnitChatwoot`.
   chatwoot          UnitChatwoot?
+  /// A conta de anúncios (Meta) que a gestão escolheu pela tela «Métricas» — ver `UnitMetaAdsConta`.
+  metaAdsConta      UnitMetaAdsConta?
   franquiaTelefones FranquiaTelefone[]
   franquiaIndiceStatus FranquiaIndiceStatus?
   passosWidget      WidgetPasso[]
@@ -560,6 +562,8 @@ model Unit {
   whatsappLigPacientes  WhatsappLigacaoPaciente[]
 
   @@map("units")
+
+  extensaoTokens ExtensaoToken[]
 }
 
 // ============================================================================
@@ -1019,6 +1023,7 @@ model ExecutionStep {
 
   @@unique([traceId, sequence])
   @@index([traceId])
+  @@index([createdAt])
   @@map("execution_steps")
 }
 
@@ -1426,6 +1431,38 @@ model WhatsappCostDaily {
   @@index([unitId, date(sort: Desc)])
   @@index([date(sort: Desc)])
   @@map("whatsapp_cost_daily")
+}
+
+/// Custo ESTIMADO do WhatsApp de uma clínica cujo número está na Kapso (a WABA da Kapso não deixa ler `pricing_analytics`): mensagens COBRÁVEIS do dia por categoria
+/// (da Kapso: `kapso.statuses[].pricing.billable`) × a tarifa pública da Meta para o Brasil na data (`lib/whatsapp-tarifas.ts`). Uma linha por unidade, dia (UTC) e categoria,
+/// regravada inteira a cada sync (a janela é relida: nunca soma duas vezes). Tabela à parte de `whatsapp_cost_daily` de propósito: são fontes diferentes e nunca se misturam.
+model WhatsappCostKapsoDaily {
+  id         String   @id @default(cuid())
+  unitId     String   @map("unit_id")
+  date       DateTime @db.Date
+  /// marketing | utility | authentication | service | …
+  category   String
+  /// mensagens cobráveis (uma por id de mensagem)
+  volume     Int      @default(0)
+  /// a tarifa aplicada (USD por mensagem); null = a categoria não tinha tarifa na data (o custo fica null, nunca inventado)
+  tarifaUsd  Decimal? @map("tarifa_usd") @db.Decimal(10, 6)
+  costUsd    Decimal? @map("cost_usd") @db.Decimal(12, 6)
+  syncedAt   DateTime @default(now()) @map("synced_at")
+
+  @@unique([unitId, date, category], map: "whatsapp_cost_kapso_daily_uniq")
+  @@index([unitId, date(sort: Desc)])
+  @@map("whatsapp_cost_kapso_daily")
+}
+
+/// A marca de sync do custo pela Kapso, por unidade: `desde` = o 1º dia coberto, `ate` = o último dia COMPLETO já sincronizado (a próxima passada recomeça dele, relendo a véspera
+/// porque os status chegam com atraso), `sincronizadoEm` = a última passada que andou (mesmo sem nenhuma mensagem cobrável: é o que diz se a fonte está viva).
+model WhatsappCostKapsoSync {
+  unitId         String   @id @map("unit_id")
+  desde          DateTime @db.Date
+  ate            DateTime @db.Date
+  sincronizadoEm DateTime @default(now()) @map("sincronizado_em")
+
+  @@map("whatsapp_cost_kapso_sync")
 }
 
 // ===========================================================================
@@ -3365,6 +3402,50 @@ model AgendaRecuperacaoItem {
   @@map("agenda_recuperacao_itens")
 }
 
+/// A LISTA DE RESGATE de cada unidade e dia (lib/resgate-lista-worker). Uma linha por unidade, dia e modo. No «seco» é a lista que SERIA gravada
+/// em `pac_contato` do RH (nada vai para lá): é onde quem confere lê, por SQL. No «ligado» é o registro do que foi gravado e a trava entre processos
+/// (único por unidade+dia+modo). Tem nome e telefone de paciente (é o mesmo conteúdo da linha do RH): só leitura por quem já vê a unidade.
+model ResgateListaDia {
+  id           String   @id @default(cuid())
+  unitId       String   @map("unit_id")
+  /// o slug do CAIXA (`caixa_unidades.slug`, ex. porto), o que vai em `pac_contato.unidade` — não o do CRM
+  unidade      String
+  /// AAAA-MM-DD em Brasília (o `ref` no RH é `carga:<dia>`)
+  dia          String
+  /// seco | ligado
+  modo         String
+  /// pronta (seco) | gravando | gravado | ja_gravado | falhou | incerto | vazia (ligado: coleta limpa, sem aviso, e ninguém para o RH — nada é gravado e o dia não repete)
+  situacao     String
+  /// o corpo do painel: {titulo, meta_dia, leads:[{k,g,n,q,dt,t,a}]}
+  json         Json?
+  /// quantos por origem, com/sem telefone, repetidos, cortados e o que ficou de fora (só números)
+  contagens    Json?
+  /// porque falhou ou não rodou
+  motivo       String?
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  @@unique([unitId, dia, modo])
+  @@index([dia, modo])
+  @@map("resgate_lista_dia")
+}
+
+/// Disjuntor da sessão web do Kommo, por conta (unidade). A sessão web (cookie) é o que cria o token de chat para áudio, botões e
+/// cartão de chegada; quando o Kommo a recusa (401/403) a conta fica "morta" aqui e esses caminhos nem tentam: a Sofia manda texto na
+/// hora, sem gerar voz nem esperar a recusa. A cada `SESSAO_WEB_REPROVA_MS` (3 h) um turno re-testa; sessão renovada de verdade reabre
+/// na hora. `morta_desde` nulo = conta viva. Guarda só horário e "HTTP 401": nunca cookie, nunca dado de paciente.
+model KommoSessaoWebConta {
+  unitId        String    @id @map("unit_id")
+  slug          String
+  mortaDesde    DateTime? @map("morta_desde")
+  ultimoErro    String?   @map("ultimo_erro")
+  ultimoTesteEm DateTime? @map("ultimo_teste_em")
+  voltouEm      DateTime? @map("voltou_em")
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@map("kommo_sessao_web_conta")
+}
+
 /// Estado do vigia da rede (lib/vigia-rede): um problema por chave (`credito:anthropic`, `falha:openai`, `parada`, `frase`).
 /// Fica no banco, e não em memória, para sobreviver a deploy e a troca de líder sem repetir o aviso nem perder o "voltou".
 /// `resolvido_em` nulo = problema aberto. Só guarda contagens e horários: nunca dado de paciente.
@@ -3376,6 +3457,8 @@ model VigiaAlerta {
   ultimoAvisoEm DateTime? @map("ultimo_aviso_em")
   lembretes     Int       @default(0)
   resolvidoEm   DateTime? @map("resolvido_em")
+  /// vigia dos canais: por onde saiu o último aviso ('grupo' = WhatsApp, 'telegram' = Telegram do João); nulo nos alertas da IA
+  ultimoAvisoVia String?  @map("ultimo_aviso_via")
 
   @@map("vigia_alertas")
 }
@@ -3542,4 +3625,113 @@ model JoaoofEntrada {
   @@unique([fonte, ref])
   @@index([processadaEm, escritaEm])
   @@map("joaoof_entrada")
+}
+
+/// A conta de anúncios da Meta que a GESTÃO da clínica escolheu pela tela «Métricas» do CRM (02/12/2026): plug and play, sem mexer no .env.
+/// Uma por unidade. Ordem de resolução: esta tabela > `META_ADS_CONTA_<SUF>` do ambiente > nada (a tela pede a escolha). Só guarda o id da conta
+/// (número, não é segredo) e quem/quando escolheu; o token continua em `META_ADS_TOKEN_<SUF>` ou `units.meta_access_token`.
+model UnitMetaAdsConta {
+  unitId String @id @map("unit_id")
+  /// Só dígitos, sem o prefixo `act_`.
+  /// Única: uma conta de anúncios pertence a UMA clínica (a escolha recusa conta já ligada a outra).
+  adAccountId String @unique @map("ad_account_id")
+  /// Nome e moeda da conta no momento da escolha (só para a tela e a auditoria: a moeda que vale é a que a Meta devolve a cada leitura).
+  nome        String?
+  moeda       String?
+  /// Quem escolheu (nome e e-mail do login do Chatwoot) e quando.
+  escolhidoPor String   @map("escolhido_por")
+  escolhidoEm  DateTime @default(now()) @map("escolhido_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@map("unit_meta_ads_conta")
+}
+
+/// Foto diária do Instagram de cada clínica (API de métricas, `/api/v1/instagram/serie`). A Meta só guarda 30 dias de `follower_count` e não guarda
+/// «posts» nem «seguindo» por dia: a única história de seguidores que existe é esta, uma linha por unidade por dia. Um escritor só (o worker
+/// `instagram-foto-worker`, 1 chamada à Meta por unidade por dia). Sem FK, como as tabelas novas do robô: nada existente muda.
+model InstagramFotoDiaria {
+  id         String   @id @default(cuid())
+  unitId     String   @map("unit_id")
+  /// O dia (de Belém) em que a foto foi tirada.
+  date       DateTime @db.Date
+  followers  Int?
+  follows    Int?
+  mediaCount Int?     @map("media_count")
+  coletadoEm DateTime @default(now()) @map("coletado_em")
+
+  @@unique([unitId, date], map: "instagram_foto_diaria_uniq")
+  @@index([date(sort: Desc)])
+  @@map("instagram_foto_diaria")
+}
+
+/// Cartão que o robô «Cartões para juntar» JÁ etiquetou com «⚠ Juntar cartão»: uma vez etiquetado, nunca mais, mesmo se a SDR tirar a etiqueta
+/// (e mesmo depois de um deploy: a memória do processo não bastava). Só ids: nenhum dado de paciente.
+model CartaoEtiquetado {
+  id       String   @id @default(cuid())
+  /// subdomínio da conta Kommo (o id do cartão só é único DENTRO da conta)
+  conta    String
+  leadId   Int      @map("lead_id")
+  criadoEm DateTime @default(now()) @map("criado_em")
+
+  @@unique([conta, leadId])
+  @@map("cartoes_etiquetados")
+}
+
+/// A conexão do Instagram COM a permissão de alcance (Instagram Business Login), feita pela administradora da conta do CRM na tela Métricas («Ligar alcance e
+/// visualizações»). O token da caixa do CRM nunca terá `instagram_business_manage_insights`; este terá. Uma por unidade. O token de 60 dias fica CIFRADO
+/// (AES-256-GCM, o mesmo cofre das integrações) e nunca sai em resposta nem em log. Quando existe e vale, é o usado; senão cai no da caixa do CRM.
+/// Sem FK, como as outras tabelas novas desta API: nada existente muda.
+model InstagramConexao {
+  unitId       String    @id @map("unit_id")
+  /// o `user_id` (id profissional) do Instagram conectado: o mesmo que o Chatwoot guarda em `instagram_id`
+  instagramId  String    @map("instagram_id")
+  tokenCifrado String    @map("token_cifrado") @db.Text
+  expiraEm     DateTime  @map("expira_em")
+  /// ok | reconectar (a Meta recusou a renovação: a administradora precisa ligar de novo)
+  estado       String    @default("ok")
+  /// o id do usuário no Chatwoot de quem conectou
+  conectadoPor Int?      @map("conectado_por")
+  conectadoEm  DateTime  @default(now()) @map("conectado_em")
+  renovadoEm   DateTime? @map("renovado_em")
+  /// true = o `instagramId` foi conferido com o da caixa de Instagram do CRM da conta; false = a conta não tinha caixa para conferir
+  verificada   Boolean   @default(false)
+  atualizadoEm DateTime  @updatedAt @map("atualizado_em")
+
+  @@map("instagram_conexao")
+}
+
+/// Os `state` do login do Instagram que já foram usados (número de uso único): o mesmo retorno nunca vale duas vezes.
+model InstagramOauthUsado {
+  nonce    String   @id
+  criadoEm DateTime @default(now()) @map("criado_em")
+
+  @@map("instagram_oauth_usado")
+}
+
+/// Token da extensão «Doutor Digital no WhatsApp Web» (painel lateral do Chrome). Um por pessoa e por instalação; o texto do token
+/// NUNCA é gravado, só o SHA-256. Revogável (`revogado_em`) e com validade (`expira_em`). O token vale para UMA unidade (`unit_id`): é o que
+/// impede a recepção de uma clínica de ver paciente de outra. Não guarda nome de paciente nem telefone.
+model ExtensaoToken {
+  id          String    @id @default(cuid())
+  tokenHash   String    @unique @map("token_hash")
+  unitId      String    @map("unit_id")
+  /// quem entrou: «chatwoot» (login do CRM da clínica) ou «painel» (usuário do painel)
+  origem      String
+  /// id do agente no Chatwoot (só origem «chatwoot»); com ele a pausa fica no nome de quem clicou
+  agenteId    Int?      @map("agente_id")
+  /// e-mail de quem entrou (para a administração saber de quem é o token)
+  email       String
+  nome        String?
+  criadoEm    DateTime  @default(now()) @map("criado_em")
+  expiraEm    DateTime  @map("expira_em")
+  ultimoUsoEm DateTime? @map("ultimo_uso_em")
+  revogadoEm  DateTime? @map("revogado_em")
+
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@index([unitId])
+  @@index([email])
+  @@map("extensao_tokens")
 }

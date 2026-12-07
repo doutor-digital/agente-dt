@@ -80,7 +80,7 @@ test('o menu do Chatwoot ganha «Disparos» (url /funil/disparos, ícone própri
   assert.doesNotThrow(() => new Function(js));
   assert.ok(js.includes("nome: 'Disparos'") && js.includes("url: '/funil/disparos'") && js.includes("marca: 'data-disparos-menu'"));
   assert.ok(js.includes('ICONES.disparos'));
-  assert.ok(js.includes("nome: 'Robôs'") && js.includes("nome: 'Agente'"), 'as outras telas continuam');
+  assert.ok(js.includes("nome: 'Robôs'") && js.includes("nome: 'Cuidar da Sofia'"), 'as outras telas continuam');
 });
 
 // ── o servidor de verdade, com Chatwoot e banco de mentira ──────────────────────────────────────────────────────
@@ -149,7 +149,8 @@ after(async () => {
 const originais = new Map<string, PropertyDescriptor | undefined>();
 function falso(modelo: string, metodos: Record<string, unknown>): void {
   if (!originais.has(modelo)) originais.set(modelo, Object.getOwnPropertyDescriptor(prisma, modelo));
-  Object.defineProperty(prisma, modelo, { value: metodos, configurable: true, writable: true });
+  // a moeda da WABA (última linha da unidade) é lida por `findFirst`: nos testes a unidade cobra em USD, salvo teste que diga outra
+  Object.defineProperty(prisma, modelo, { value: modelo === 'whatsappCostDaily' ? { findFirst: async () => ({ currency: 'USD' }), ...metodos } : metodos, configurable: true, writable: true });
 }
 const UNIDADES: Record<string, Record<string, unknown>> = {
   [PARAU]: { id: 'u1', slug: PARAU, name: 'Doutor Hérnia Parauapebas', isActive: true, spineToken: 'spine', spineTimezone: 'America/Belem' },

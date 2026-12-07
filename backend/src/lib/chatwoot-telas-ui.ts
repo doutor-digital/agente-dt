@@ -64,7 +64,7 @@ body.tg-pagina{background:#fff}
 .tg-sem{display:inline-flex;align-items:center;gap:5px;flex:none;font-size:12.5px;font-weight:500;color:var(--tg-sec)}
 .tg-sem::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--ponto)}
 .tg-sem.v{--ponto:#d9304f}.tg-sem.a{--ponto:#e5a100}.tg-sem.g{--ponto:#30a46c}
-.tg-btns{display:flex;gap:8px;justify-content:flex-end}
+.tg-btns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 .tg-mais{margin-top:8px}
 .tg-vazio{margin:0;padding:12px 0;border-top:1px solid var(--tg-b);color:var(--tg-sec)}
 .tg-vazio b{color:var(--tg-txt);font-weight:600}
@@ -184,6 +184,11 @@ export const TELAS_JS = String.raw`
     if(icone) b.appendChild(icTg(icone));
     b.appendChild(document.createTextNode(texto)); b.onclick=aoClicar; return b;
   }
+  // «Copiar número»: o mesmo número que o «Ligar» (tel:) usa; a cópia em si (copiarNumero) vem de lib/ligar-copiar-js.ts
+  function botaoCopiar(num,nome){
+    var b=tgBotao('Copiar número','',function(){ copiarNumero(num,function(ok){ b.textContent=ok?'Copiado':'Não copiou'; setTimeout(function(){ b.textContent='Copiar número'; },2200); }); });
+    b.setAttribute('aria-label','Copiar o número de '+nome); return b;
+  }
   // a faixa do topo: as abas de período (estilo das abas do Chatwoot) e, à direita, as datas e o PDF
   function tgTopo(d,comPdf,titulo){
     var t=el('div','tg-topo'), ab=el('div','tg-abas'); ab.setAttribute('role','group'); ab.setAttribute('aria-label','Período');
@@ -275,7 +280,7 @@ export const TELAS_JS = String.raw`
     l.appendChild(q);
     var bs=el('div','tg-btns');
     if(tipo==='naoFecharam'){
-      if(i.telefone){ var a=el('a','tg-bt'); a.href='tel:'+i.telefone.replace(/[^0-9+]/g,''); a.appendChild(icTg(IC_FONE)); a.appendChild(document.createTextNode('Ligar')); a.setAttribute('aria-label','Ligar para '+i.nome+', '+fmtTel(i.telefone)); bs.appendChild(a); }
+      if(i.telefone){ var num=i.telefone.replace(/[^0-9+]/g,''), a=el('a','tg-bt'); a.href='tel:'+num; a.appendChild(icTg(IC_FONE)); a.appendChild(document.createTextNode('Ligar')); a.setAttribute('aria-label','Ligar para '+i.nome+', '+fmtTel(i.telefone)); bs.appendChild(a); bs.appendChild(botaoCopiar(num,i.nome)); }
       else { var sa=el('span','tg-bt','Sem telefone'); sa.setAttribute('aria-disabled','true'); bs.appendChild(sa); }
       bs.appendChild(tgBotao('Mensagem','',function(){ abrirConversa(i.id); }));
     } else if(tipo==='retorno60') bs.appendChild(tgBotao('Agendar retorno','azul',function(){ abrirConversa(i.id); }));

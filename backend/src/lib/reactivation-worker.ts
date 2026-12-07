@@ -8,6 +8,9 @@ import { estadoEtapaDoLead } from '../services/lead-stage.service.js';
 import { leadPausadoPorJanela } from './pausa-lead.js';
 import { falaDaEquipeDesde } from './pausa-equipe.js';
 import { pacienteDeRedeSocialCalado } from './sofia-so-whatsapp.js';
+import { temEtiquetaDePrioridade } from '../agent/sinal-de-alerta.js';
+import { decisaoDaTrava, estadoDoJaEPaciente, pacienteNoCartao } from './ja-e-paciente.js';
+import { registrarSimulacao } from './so-no-papel.js';
 
 const SWEEP_MS = 5 * 60_000;
 const ESPERA_MIN = 30;
@@ -121,8 +124,17 @@ async function reativarUnidade(unit: Unit): Promise<void> {
         continue;
       }
 
+      // Sinal de alerta (🔴 PRIORIDADE) é da equipe, que tem de LIGAR: a Sofia não religa nem reabre a conversa, mesmo que
+      // ninguém tenha assumido em 30 min. Antes religava: Araguaína 30463676 (03/12/2026) — perda de força às 11:20, IA
+      // despausada e "Fiquei pensando em você…" às 11:53, e a Sofia combinou "semana que vem" sozinha num caso de alerta.
+      const lead = await kommo.getLead(leadId);
+      if (temEtiquetaDePrioridade((lead?._embedded?.tags ?? []).map((t) => t.name))) {
+        await encerrar(conv.id);
+        logger.info({ unit: unit.slug, leadId }, 'reativação: cartão com 🔴 PRIORIDADE (sinal de alerta) — não religa a IA');
+        continue;
+      }
+
       if (unit.qualificationEnabled) {
-        const lead = await kommo.getLead(leadId);
         const tags = (lead?._embedded?.tags ?? []).map((t) => (t.name ?? '').toLowerCase());
         const alvo = (unit.qualificationHotTag ?? 'Quente').toLowerCase();
         if (!tags.includes(alvo)) {
@@ -147,6 +159,16 @@ async function reativarUnidade(unit: Unit): Promise<void> {
         );
         continue;
       }
+
+      // Chave `ja-e-paciente`: o cartão já diz que a consulta foi feita ou o tratamento fechado — não é lead a reabrir. Por último dos filtros
+      // (só o que REABRIRIA chega aqui), como o `jaAgendadoOuPaciente` acima: encerra a conversa. No papel, anota «pularia» e reabre como hoje.
+      const pac = decisaoDaTrava(estadoDoJaEPaciente(unit.slug), lead ? pacienteNoCartao(lead, Math.floor(Date.now() / 1000)) : null);
+      if (pac.bloqueia) {
+        await encerrar(conv.id);
+        logger.info({ unit: unit.slug, leadId, motivo: pac.bloqueia.texto }, 'reativação: já é paciente — não reabre');
+        continue;
+      }
+      if (pac.anota) registrarSimulacao(unit, 'ja-e-paciente', { leadId, acao: 'pularia', alvo: 'reativacao', motivo: pac.anota.texto });
 
       if (unit.kommoPausedFieldId) {
         await kommo

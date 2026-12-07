@@ -45,7 +45,7 @@ export function confereCartaoNoKommo(
 const SEGUE_SEM_FRANQUIA = /^(unidade sem franquia conectada|telefone ilegível|índice de telefones)/;
 
 /**
- * Puro: o sinal da franquia cala a Sofia na unidade cortada? Devolve o motivo (vai para a nota e o Registro) ou null (a Sofia segue).
+ * Puro: o sinal da franquia cala a Sofia? `estrito` (padrão) = unidade cortada; `false` = unidade que ainda tem Kommo (só sinal forte). Devolve o motivo (vai para a nota e o Registro) ou null (a Sofia segue).
  *  - paciente com tratamento ativo, sessão futura ou AVALIAÇÃO/RETORNO recente (atendido em 60 dias; sem baixa em 7) → cala: na Kommo o cartão dele estaria em COMPARECEU/
  *    NEGOCIAÇÃO e a Sofia não falava (corte de Timbó, 25/11: a Sofia tratou como lead quem avaliou no mesmo dia);
  *  - lead, não achado, paciente sem tratamento e sem sessão → segue;
@@ -53,12 +53,22 @@ const SEGUE_SEM_FRANQUIA = /^(unidade sem franquia conectada|telefone ilegível|
  *    responder paciente em tratamento — melhor calar que errar, como fazia a trava do Kommo («kommo-indisponivel»);
  *  - índice vencido/não carregado com o telefone NÃO achado, telefone ilegível, unidade sem franquia: segue (quem chama loga).
  */
-export function tratamentoNaFranquia(s: SinalDaFranquia): string | null {
+export function tratamentoNaFranquia(s: SinalDaFranquia, estrito = true): string | null {
+  // unidade que AINDA tem Kommo (`estrito = false`): o cartão ativo do Kommo já segura quase todo paciente; a franquia só cobre o que ele deixa passar (cartão
+  // fechado em «Perdido», cartão que nunca existiu). Aqui só o sinal FORTE cala — tratamento ativo ou sessão futura (a regra do #335): franquia que não
+  // respondeu, avaliação recente e o resto seguem como sempre, para não calar a Sofia com lead de verdade por dúvida.
+  if (!estrito) {
+    return s.tipo === 'paciente' && (s.tratamentoAtivo || s.sessaoFutura) ? motivoDoPaciente(s) : null;
+  }
   if (s.tipo === 'indisponivel') {
     if (SEGUE_SEM_FRANQUIA.test(s.motivo)) return null;
     return `não consegui conferir na franquia se é paciente em tratamento (${s.motivo.slice(0, 120)})`;
   }
   if (s.tipo !== 'paciente' || (!s.tratamentoAtivo && !s.sessaoFutura && !s.avaliacaoRecente)) return null;
+  return motivoDoPaciente(s);
+}
+
+function motivoDoPaciente(s: Extract<SinalDaFranquia, { tipo: 'paciente' }>): string {
   const por = [s.tratamentoAtivo ? 'tratamento ativo' : '', s.sessaoFutura ? 'sessão futura' : '', s.avaliacaoRecente ? `avaliação/retorno nos últimos ${DIAS_AVALIACAO_RECENTE} dias` : '']
     .filter(Boolean)
     .join(' + ');

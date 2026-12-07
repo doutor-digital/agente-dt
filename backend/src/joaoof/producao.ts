@@ -9,7 +9,7 @@ import { Prisma } from '@prisma/client';
 import { logger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { configTelegram, enviarTelegram } from '../lib/telegram.js';
-import { calculateCost } from '../services/openai.service.js';
+import { calculateCost, configurarRaciocinioAnthropic, maxTokensComFolga } from '../services/openai.service.js';
 import type { ModeloDeChat } from './cerebro.js';
 import { rodarCerebro, type ResultadoDoCerebro } from './cerebro.js';
 import { canalDoJoaoof, chatDoJoao, modelosDoJoaoof, modoDoJoaoof, orcamentoDoJoaoof, ROTULO_LLM } from './config.js';
@@ -23,12 +23,19 @@ import type { DepsPasso } from './passo.js';
 import { entradaPrisma } from './entrada.js';
 import { configEvolution, lerGrupoNoEvolution, normalizarRegistro } from './evolution.js';
 import { rodarLote, type DepsTriagem } from './triagem.js';
+import { enviarPelosCanais } from './whatsapp-joao.js';
 import { registrarEvento, type DepsVigia, type EventoDaVigia } from './vigia.js';
 
 const agora = () => new Date();
 
+/** SÓ o Telegram: a resposta à conversa do João com o bot (senão cada resposta duplicaria no zap). */
 export function enviarAoJoao(texto: string): Promise<boolean> {
   return enviarTelegram(texto, { canal: canalDoJoaoof(), chat: chatDoJoao() });
+}
+
+/** Resumos e avisos (8h/18h, urgentes, de sistema): Telegram e, com JOAOOF_WHATSAPP=ligado, também o WhatsApp do João. */
+export function enviarAvisoAoJoao(texto: string): Promise<boolean> {
+  return enviarPelosCanais(texto, { telegram: enviarAoJoao });
 }
 
 export function depsDeCusto(repo: JoaoofRepo = repoPrisma): DepsCusto {
@@ -71,7 +78,7 @@ export function depsDeCusto(repo: JoaoofRepo = repoPrisma): DepsCusto {
     prefixoDaChave: () => (modoDoJoaoof(process.env.JOAOOF_LIGADO) === 'seco' ? 'seco:' : ''),
     async avisar(texto, chave) {
       const modo = modoDoJoaoof(process.env.JOAOOF_LIGADO);
-      if (modo === 'ligado') return enviarAoJoao(texto);
+      if (modo === 'ligado') return enviarAvisoAoJoao(texto);
       if (modo === 'seco') {
         // seco: registra o texto (o ver-joaoof.sh mostra) em vez de mandar
         await repo.registrarAviso({ tipo: 'sistema', chave, texto, enviado: false, seco: true });
@@ -100,7 +107,9 @@ export function chaveDoModelo(env: NodeJS.ProcessEnv = process.env): string {
 export function criarModelo(nome: string, env: NodeJS.ProcessEnv = process.env): ModeloDeChat {
   const apiKey = chaveDoModelo(env);
   if (!apiKey) throw new Error('JOAOOF_ANTHROPIC_API_KEY ausente (e ANTHROPIC_API_KEY também): sem chave do servidor o Joaoof não chama o modelo');
-  const chat = new ChatAnthropic({ apiKey, model: nome, maxTokens: 2000, maxRetries: 1, clientOptions: { timeout: 60_000 } });
+  // Raciocínio EXPLÍCITO, como na Sofia. O @langchain/anthropic < 1.5.1 mandava `thinking: disabled` sozinho quando ninguém configurava;
+  // do 1.5.1 em diante omite — e omitido o Sonnet 5 pensa (adaptive) por padrão: mais custo e latência, e o raciocínio come o `maxTokens`.
+  const chat = new ChatAnthropic({ apiKey, model: nome, maxTokens: maxTokensComFolga(nome, 2000), maxRetries: 1, clientOptions: { timeout: 60_000 }, ...configurarRaciocinioAnthropic(nome, null) });
   return {
     nome,
     bindTools: (ferramentas) => {
@@ -151,7 +160,7 @@ export async function alertasDoJoaoof(): Promise<string[]> {
 }
 
 export function depsDeEntregaReais(): DepsEntrega {
-  return { repo: repoPrisma, modo: () => modoDoJoaoof(process.env.JOAOOF_LIGADO), enviar: enviarAoJoao, agora };
+  return { repo: repoPrisma, modo: () => modoDoJoaoof(process.env.JOAOOF_LIGADO), enviar: enviarAvisoAoJoao, agora };
 }
 
 export function depsTelegramReais(): DepsTelegramJoao {

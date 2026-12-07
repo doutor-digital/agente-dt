@@ -16,13 +16,21 @@ import type {
   WhatsappTemplatesResponse,
 } from '../types/api';
 
-const fmtUsd = (n: unknown): string => {
+// O custo da Meta vem NA MOEDA da WABA (R$ em Taubaté, Rio Verde, Boituva, Bebedouro; US$ nas demais).
+// `fmtUsd` serve só para o orçamento, que é sempre em US$.
+const fmtMoney = (n: unknown, currency = 'USD'): string => {
   const v = typeof n === 'number' ? n : Number(n);
-  if (!Number.isFinite(v) || v === 0) return '$0,00';
-  if (v < 0.01) return `$${v.toFixed(4)}`;
-  if (v < 1) return `$${v.toFixed(3)}`;
-  return v.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+  const brl = currency === 'BRL';
+  if (!Number.isFinite(v) || v === 0) return brl ? 'R$ 0,00' : '$0,00';
+  const casas = Math.abs(v) < 0.01 ? 4 : Math.abs(v) < 1 ? 3 : 2;
+  return v.toLocaleString(brl ? 'pt-BR' : 'en-US', {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: casas,
+    maximumFractionDigits: casas,
+  });
 };
+const fmtUsd = (n: unknown): string => fmtMoney(n, 'USD');
 const fmtN = (n: unknown): string => Number(n ?? 0).toLocaleString('pt-BR');
 const fmtPct = (n: unknown, dec = 1): string => `${Number(n ?? 0).toFixed(dec)}%`;
 
@@ -253,7 +261,7 @@ export function WhatsappCostsPanel() {
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
               <KpiCard
                 label="No período"
-                primary={fmtUsd(costs.totals.costUsd)}
+                primary={fmtMoney(costs.totals.costUsd, costs.totals.currency)}
                 secondary={`${fmtN(costs.totals.volume)} mensagens`}
               />
               <KpiCard
@@ -304,7 +312,7 @@ export function WhatsappCostsPanel() {
                         <div className="flex-1 h-2 rounded-full bg-zinc-800 overflow-hidden">
                           <div className="h-full bg-emerald-500/60" style={{ width: `${pct}%` }} />
                         </div>
-                        <span className="text-zinc-300 font-mono w-20 text-right">{fmtUsd(t.costUsd)}</span>
+                        <span className="text-zinc-300 font-mono w-20 text-right">{fmtMoney(t.costUsd, costs.totals.currency)}</span>
                         <span className="text-zinc-500 w-16 text-right">{fmtN(t.volume)}</span>
                       </div>
                     );
@@ -322,6 +330,7 @@ export function WhatsappCostsPanel() {
                   costUsd: c.costUsd,
                 }))}
                 maxCost={maxCategoryCost}
+                currency={costs.totals.currency}
                 empty="Nenhum dado de categoria"
               />
               <BreakdownCard
@@ -332,6 +341,7 @@ export function WhatsappCostsPanel() {
                   costUsd: c.costUsd,
                 }))}
                 maxCost={Math.max(...costs.byType.map((c) => c.costUsd), 0)}
+                currency={costs.totals.currency}
                 empty="Nenhum dado de tipo"
               />
             </div>
@@ -345,6 +355,7 @@ export function WhatsappCostsPanel() {
                   costUsd: c.costUsd,
                 }))}
                 maxCost={Math.max(...costs.byCountry.map((c) => c.costUsd), 0)}
+                currency={costs.totals.currency}
                 empty="Sem dados de país"
               />
             )}
@@ -354,7 +365,7 @@ export function WhatsappCostsPanel() {
                 <div className="flex items-center justify-between mb-3">
                   <h3 className="text-sm font-semibold text-zinc-100">Templates</h3>
                   <span className="text-[11px] text-zinc-500">
-                    {fmtN(templates.totals.sent)} enviadas · {fmtUsd(templates.totals.costUsd)}
+                    {fmtN(templates.totals.sent)} enviadas · {fmtMoney(templates.totals.costUsd, templates.currency)}
                   </span>
                 </div>
                 {templates.templates.length === 0 ? (
@@ -389,7 +400,7 @@ export function WhatsappCostsPanel() {
                             <td className="py-2 px-2 text-right text-emerald-300 font-mono">{fmtPct(t.deliveryRate)}</td>
                             <td className="py-2 px-2 text-right text-emerald-300 font-mono">{fmtPct(t.readRate)}</td>
                             <td className="py-2 px-2 text-right text-emerald-300 font-mono">{fmtPct(t.clickRate)}</td>
-                            <td className="py-2 pl-2 text-right text-zinc-300 font-mono">{fmtUsd(t.costUsd)}</td>
+                            <td className="py-2 pl-2 text-right text-zinc-300 font-mono">{fmtMoney(t.costUsd, templates.currency)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -471,11 +482,13 @@ function BreakdownCard({
   rows,
   maxCost,
   empty,
+  currency,
 }: {
   title: string;
   rows: Array<{ label: string; volume: number; costUsd: number }>;
   maxCost: number;
   empty: string;
+  currency: string;
 }) {
   return (
     <section className="rounded-xl bg-zinc-900/40 ring-1 ring-zinc-800/60 p-5">
@@ -492,7 +505,7 @@ function BreakdownCard({
                 <div className="flex-1 h-2 rounded-full bg-zinc-800 overflow-hidden">
                   <div className="h-full bg-emerald-500/60" style={{ width: `${pct}%` }} />
                 </div>
-                <span className="text-zinc-300 font-mono w-20 text-right">{fmtUsd(r.costUsd)}</span>
+                <span className="text-zinc-300 font-mono w-20 text-right">{fmtMoney(r.costUsd, currency)}</span>
                 <span className="text-zinc-500 w-16 text-right">{fmtN(r.volume)}</span>
               </div>
             );

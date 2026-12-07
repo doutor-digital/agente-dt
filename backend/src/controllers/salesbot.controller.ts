@@ -1,3 +1,4 @@
+import { limiteDeRecursao } from '../agent/validar-antes-de-enviar.js';
 import { semTravessao } from '../lib/sem-travessao.js';
 import type { Request, Response } from 'express';
 import { HumanMessage } from '@langchain/core/messages';
@@ -216,7 +217,7 @@ export async function handleSalesbotWebhook(req: Request, res: Response): Promis
       },
       {
         configurable: { thread_id: threadId },
-        recursionLimit: 24,
+        recursionLimit: limiteDeRecursao(unit.slug),
       },
     ));
 

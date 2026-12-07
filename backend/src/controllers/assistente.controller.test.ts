@@ -50,7 +50,7 @@ function leituraFalsa(o: { caixa?: number | null; etiquetas?: string[]; negar?: 
     async conversa(id) {
       chamadas.push(`conversa:${id}`);
       if (o.negar) throw Object.assign(new Error('sem acesso'), { status: o.negar });
-      return { lida: { id, nome: 'Maria', telefone: '+5594999990000', attrs: {}, etiquetas: o.etiquetas ?? [], grupo: false, interno: (o.etiquetas ?? []).includes('interno') }, caixa: o.caixa === undefined ? 2 : o.caixa };
+      return { lida: { id, nome: 'Maria', telefone: '+5594999990000', attrs: {}, etiquetas: o.etiquetas ?? [], grupo: false, interno: (o.etiquetas ?? []).includes('interno') }, caixa: o.caixa === undefined ? 2 : o.caixa, bruta: { id, status: 'open', labels: o.etiquetas ?? [] } };
     },
     async mensagens(id) {
       chamadas.push(`mensagens:${id}`);

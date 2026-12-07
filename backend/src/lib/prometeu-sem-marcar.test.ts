@@ -14,6 +14,7 @@ import {
   PALAVRAS_DO_FILTRO,
   UM_POR_LEAD_MS,
   algumaDesde,
+  cartaoEmTratamento,
   consultaDoRastro,
   consultasVivasDoRastro,
   decidir,
@@ -21,6 +22,7 @@ import {
   mensagemDaIA,
   proximoPasso,
   quandoCitado,
+  respostaAoLembreteDaSessao,
   textoDoAlerta,
   trechos,
   type Evidencias,
@@ -337,4 +339,72 @@ test('textoDoAlerta: sem nome não põe [Contato], e trecho longo é cortado', (
   assert.ok(!t.includes('[Contato:'));
   assert.ok(t.length < 330);
   assert.ok(t.includes('…'));
+});
+
+// ── paciente em tratamento (Salto, 02/12/2026) ─────────────────────────────────────────────────────
+
+// funis de Salto (14650675 COMERCIAL, 14675783 TRATAMENTO) como `Funis.nomeDe` devolve
+const nomeDe = (pipelineId: number, statusId: number) =>
+  pipelineId === 14675783
+    ? { funil: 'TRATAMENTO', status: statusId === 113393407 ? 'EM TRATAMENTO' : statusId === 142 ? 'ALTA' : 'TRATAMENTO CANCELADO' }
+    : pipelineId === 14650675 && statusId === 113199875
+      ? { funil: 'COMERCIAL', status: 'AGENDADO' }
+      : null;
+
+test('cartaoEmTratamento: EM TRATAMENTO = já é paciente, não "prometeu consulta e não marcou"', () => {
+  // Neusa, lead 2598476 (funil TRATAMENTO 14675783, etapa 113393407): "Presença confirmada, Neusa!" é a resposta ao lembrete da sessão.
+  assert.equal(cartaoEmTratamento({ pipeline_id: 14675783, status_id: 113393407 }, nomeDe), true);
+});
+
+test('cartaoEmTratamento: ALTA, TRATAMENTO CANCELADO e cartão do COMERCIAL seguem o fluxo de sempre (podem ser lead de novo)', () => {
+  assert.equal(cartaoEmTratamento({ pipeline_id: 14675783, status_id: 142 }, nomeDe), false);
+  assert.equal(cartaoEmTratamento({ pipeline_id: 14675783, status_id: 143 }, nomeDe), false);
+  assert.equal(cartaoEmTratamento({ pipeline_id: 14650675, status_id: 113199875 }, nomeDe), false);
+});
+
+test('cartaoEmTratamento: sem os funis da conta, sem cartão ou sem etapa → não afirma (false)', () => {
+  assert.equal(cartaoEmTratamento({ pipeline_id: 14675783, status_id: 113393407 }, null), false);
+  assert.equal(cartaoEmTratamento({ pipeline_id: 14675783, status_id: 113393407 }, undefined), false);
+  assert.equal(cartaoEmTratamento(null, nomeDe), false);
+  assert.equal(cartaoEmTratamento(undefined, nomeDe), false);
+  assert.equal(cartaoEmTratamento({}, nomeDe), false);
+  assert.equal(cartaoEmTratamento({ pipeline_id: 999, status_id: 1 }, nomeDe), false, 'etapa que a conta não conhece');
+});
+
+test('cartaoEmTratamento: etapa com emoji/símbolo no nome ("🩺 EM TRATAMENTO") continua sendo EM TRATAMENTO', () => {
+  const comEmoji = (p: number, s: number) => (p === 14675783 && s === 113393407 ? { funil: 'TRATAMENTO' as const, status: '🩺 EM  TRATAMENTO' } : null);
+  assert.equal(cartaoEmTratamento({ pipeline_id: 14675783, status_id: 113393407 }, comEmoji), true);
+});
+
+// ── EM TRATAMENTO: só a resposta ao lembrete da SESSÃO é pulada (achado do sênior no PR 582) ─────────
+
+/** O caminho do worker para um cartão EM TRATAMENTO: detecta a promessa e pergunta se é resposta de sessão. */
+function puladaEmTratamento(mensagem: string): boolean | 'sem promessa' {
+  const p = detectarPromessa(mensagem);
+  if (!p) return 'sem promessa';
+  return respostaAoLembreteDaSessao(mensagem, p.trecho);
+}
+
+test('EM TRATAMENTO + "Presença confirmada… na sua sessão" (resposta ao lembrete) → é pulada', () => {
+  assert.equal(puladaEmTratamento('Presença confirmada, Neusa! ✅ Te espero na sua sessão de quinta, às 9h 😊'), true);
+  // o trecho detectado é só "Presença confirmada, Neusa!"; a "sessão" está na mensagem inteira, por isso o worker passa a mensagem
+  assert.equal(puladaEmTratamento('Presença confirmada para quinta, às 9h! Qualquer imprevisto me avise.'), true);
+  assert.equal(puladaEmTratamento('Já está confirmado! Te espero quinta às 9h na sua sessão'), true);
+});
+
+test('EM TRATAMENTO + "sua avaliação está marcada sexta 9h" → NÃO é pulada (segue pelas provas)', () => {
+  const msg = 'Pronto! Sua avaliação está marcada pra sexta, às 9h 😊';
+  assert.ok(detectarPromessa(msg), 'o detector pega a promessa');
+  assert.equal(puladaEmTratamento(msg), false);
+});
+
+test('EM TRATAMENTO + consulta/retorno prometido → NÃO é pulada, mesmo se a mensagem também falar de sessão', () => {
+  assert.equal(puladaEmTratamento('Sua consulta de retorno está marcada pra sexta, às 9h 😊'), false);
+  const mista = 'Presença confirmada na sua sessão de hoje! E sua avaliação com o Dr. Pedro está marcada pra sexta, às 9h.';
+  assert.equal(respostaAoLembreteDaSessao(mista, 'Presença confirmada na sua sessão de hoje!'), false);
+});
+
+test('respostaAoLembreteDaSessao: sem texto ou sem fala de sessão → false', () => {
+  assert.equal(respostaAoLembreteDaSessao(null, 'Deixo reservado pra sexta, 09/10'), false);
+  assert.equal(respostaAoLembreteDaSessao(undefined, ''), false);
 });

@@ -264,6 +264,9 @@ export function decidirConfirmacaoNaFranquia(args: {
   return { acao: 'confirmar', idSchedule: consulta.idSchedule };
 }
 
+/** A franquia recusou de propósito (400 «Agendamento não pode ser confirmado.») — diferente de queda, timeout ou erro 5xx. */
+const RECUSA_DE_CONFIRMAR = /n[ãa]o pode ser confirmado/i;
+
 export type ResultadoFranquia = 'confirmada' | 'falhou' | MotivoSemConfirmarNaFranquia;
 
 /** O que `confirmarNaFranquia` usa de fora — injetável para teste. */
@@ -363,6 +366,13 @@ export async function confirmarNaFranquia(
     const r = await deps.confirmSchedule(unit, decisao.idSchedule);
     if (!r.ok) {
       logger.warn({ ...log, erro: r.error }, 'confirmação D-1: a franquia recusou a confirmação');
+      if (oQue === 'sessão' && RECUSA_DE_CONFIRMAR.test(String(r.error ?? ''))) {
+        // SESSÃO de paciente que já está em tratamento e a franquia disse "400: Agendamento não pode ser confirmado.": a equipe não tem
+        // o que fazer além de olhar a agenda que já tem, e a tarefa ficava aberta para sempre no cartão (Salto, 25/11–02/12/2026: 13 tarefas
+        // em 7 pacientes; Dra. Luana: "como eu tiro todos esses alertas? Já é nossa paciente"). Fica no log acima. Consulta nova (avaliação/
+        // retorno) e qualquer OUTRO erro (500, timeout, sessão não achada) continuam abrindo a tarefa: lá o "Confirmado" do cartão se perde.
+        return 'falhou';
+      }
       await alertar(r.error ? `erro da franquia: ${String(r.error).slice(0, 120)}` : 'erro da franquia');
       return 'falhou';
     }

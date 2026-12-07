@@ -73,6 +73,9 @@ export interface Automacao {
 /** Caxias e Petrópolis ficam fora das chaves de faltas (pedido do João, 27/11/2026). */
 export const UNIDADES_FORA_DAS_FALTAS: readonly string[] = ['doutor-hernia-caxias', 'doutor-hernia-petropolis'];
 
+/** Caxias e Petrópolis: a nota fiscal vem de regra ensinada (`unit_lessons`), que o guardrail de reembolso não lê. Lista PRÓPRIA — não é a das faltas. */
+export const UNIDADES_SEM_TRAVA_DE_REEMBOLSO: readonly string[] = ['doutor-hernia-caxias', 'doutor-hernia-petropolis'];
+
 export const AUTOMACOES: readonly Automacao[] = [
   // ── movem cartão ────────────────────────────────────────────────────────────────────────────
   {
@@ -157,6 +160,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/entrada-automatica.ts',
   },
   {
+    id: 'cartoes-para-juntar',
+    chave: 'CARTOES_PARA_JUNTAR_SLUGS',
+    nome: 'Cartões para juntar (mesmo telefone, mesmo funil)',
+    oQueFaz:
+      'De 6 em 6 horas lê (só GET) os cartões ABERTOS criados nos últimos 30 dias e procura, pelo telefone (DDD + 8 últimos dígitos), outro cartão aberto da mesma pessoa no MESMO funil — em geral um cartão velho em outro contato, em outra etapa. «Só no papel» mostra na tela «etiquetaria ⚠ Juntar cartão no #X (mesmo telefone do #Y)»; ligado põe a etiqueta «⚠ Juntar cartão» nos cartões que NÃO são o mais antigo, para a SDR filtrar. NUNCA junta, move etapa, apaga ou manda mensagem.',
+    pegadinha:
+      'Quem junta é uma pessoa, na tela do Kommo (Contatos › Duplicados): só ela sabe qual cartão está em AGENDADO ou EM TRATAMENTO. O aviso diz quando as etapas ou os contatos são diferentes. Teto de 15 etiquetas por rodada e 60 buscas por telefone (a conta é dividida com a Sofia). NUNCA roda em Caxias nem em Petrópolis (decisão do João: nada de robô novo lá) e pula conta dividida entre clínicas. O relatório sob demanda (GET /api/units/:id/cartoes-para-juntar) só lê e vale em qualquer unidade.',
+    risco: 'escreve-campo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/cartoes-para-juntar-worker.ts',
+    foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
+  },
+  {
     id: 'franquia-move',
     chave: 'FRANQUIA_MOVE_SLUGS',
     nome: 'A franquia move a etapa',
@@ -228,6 +246,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/cutucada-apos-equipe-worker.ts',
   },
   {
+    id: 'ja-e-paciente',
+    chave: 'JA_E_PACIENTE_SLUGS',
+    nome: 'Quem já é paciente não recebe mensagem de lead',
+    oQueFaz:
+      'Uma lista só de «quem não recebe mensagem automática de lead»: o paciente cuja consulta já foi feita (cartão: Atendido/Compareceu), que fechou tratamento, está em tratamento, tem sessão marcada, foi avaliado nos últimos 60 dias (ou teve consulta passada ainda sem baixa) ou teve alta com sessão nos últimos 180 dias (franquia) não recebe a cutucada depois da equipe, o degrau da escada do follow-up (inclusive a cobrança de Pix) nem a reabertura pós-handoff da Sofia. Em «Só no papel», anota na tela «pularia (motivo)» e tudo segue como hoje.',
+    pegadinha:
+      'NASCE DESLIGADA e exige «Só no papel» antes. Falta já baixada como falta NÃO conta (quem faltou continua alvo da régua de falta); consulta atendida ou tratamento fechado no cartão há mais de 60/180 dias também não (volta com dor nova = lead) e consulta futura sozinha também não (a escada de Pix existe para quem acabou de marcar). No follow-up e na reabertura só o CARTÃO é lido (de graça: situação da consulta, compareceu, tratamento fechado); a franquia entra na cutucada, que já a consulta. NÃO cobre as réguas da rotina diária (esquecidos, ex-lead), que têm a conferência própria da franquia, nem a resposta da Sofia a quem escreve num cartão novo (outra chave). Quando bloqueia o follow-up, a conversa leva o motivo «paciente: …» e a escada não volta sozinha. NUNCA liga em Caxias e Petrópolis (recusado em código, mesmo com `*`).',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/ja-e-paciente.ts',
+    foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
+  },
+  {
     id: 'nao-paciente-manual',
     chave: 'NAO_PACIENTE_MANUAL_SLUGS',
     nome: 'Não-paciente marcado pela equipe (funcionário, currículo)',
@@ -264,6 +297,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     temSeco: false,
     quandoVazio: 'desligado',
     arquivo: 'src/lib/reminder-worker.ts',
+  },
+  {
+    id: 'lembrete-seguro',
+    chave: 'LEMBRETE_SEGURO_SLUGS',
+    nome: 'Lembrete sem erro (checagens do servidor)',
+    oQueFaz:
+      'Antes de o servidor lembrar uma consulta (reforço de 2 dias e véspera), confere o que faltava: quem JÁ confirmou (CONFIRMADO na franquia, ou «Agendamento confirmado» há menos de 12 h) não é perguntado de novo; consulta que OUTRO já lembrou nas últimas 30 h (robô do Kommo, a equipe) não é repetida; o «seco» anota quando o nome do cartão não é o do paciente na franquia (telefone da família), só para medir — o cumprimento segue o do cartão. Em «Só no papel», anota na tela «mandaria/pularia (motivo)» sem mudar nada do que o servidor faz hoje.',
+    pegadinha:
+      'NASCE DESLIGADA e exige «Só no papel» antes. Nas unidades em que a véspera é do robô do Kommo (chave «Véspera pelo robô do Kommo» fora de «Desligado»), o servidor NUNCA manda: lá a chave só anota o que faria (e só em «Só no papel», até 80 consultas por varredura), para comparar com o que o robô mandou — não desliga nem muda o robô. Falha nas checagens nunca segura o lembrete: ele sai como sempre. NÃO cobre sessão (tratamento): o lembrete de sessão é 100% dos robôs do Kommo. NUNCA liga em Caxias e Petrópolis (recusado em código, mesmo com `*`). O seco lê o cartão, as etapas e a conversa de cada consulta de amanhã (leituras a mais no Kommo, só nas unidades em «Só no papel»).',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/lembrete-seguro.ts',
+    foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
   },
   {
     id: 'confirmacao-d1',
@@ -382,7 +430,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     oQueFaz:
       'Paciente escreveu e ninguém da EQUIPE respondeu: aos 5 min vai uma mensagem de espera ao paciente («Oi, Maria! Recebemos sua mensagem 😊 Já já alguém da equipe te responde.», uma vez por conversa por dia); aos 10 min, um WhatsApp para quem está com a conversa (sem responsável ou sem número cadastrado: para a gerente) e uma nota com @menção no CRM; aos 30 min, um WhatsApp para a gerente. Cada aviso sai no máximo uma vez por espera (até a equipe responder).',
     pegadinha:
-      'NASCE EM «SÓ NO PAPEL» EM TODAS AS CONTAS: em seco decide tudo e só anota «mandaria…» no banco (chatwoot_regua_disparo, regra demora-* com sufixo ~seco) — nada vai ao paciente, ao CRM nem ao WhatsApp de ninguém. A espera NÃO usa o «aguardando» do Chatwoot (ele é zerado por qualquer mensagem de saída — a própria mensagem de espera, a régua, o robô — e, depois da mensagem de espera, a tela Hoje deixa de contar aquela conversa como «esperando»): conta da 1ª mensagem do paciente depois da última resposta HUMANA (usuário do CRM ou celular da unidade), ignorando robô, mensagem de espera e notas. A fala da Sofia zera a conta (o paciente que ela respondeu não espera a equipe) e a passagem da Sofia abre a espera na hora da passagem. Nunca fala com o paciente: com a Sofia atendendo (etiqueta sofia-atendendo) ou prestes a responder, contato interno, grupo, etiqueta historico ou sem-follow-up, quem pediu SAIR, janela de 24 h fechada, conversa resolvida/adiada, fora de 8h–20h da unidade (CRM_TAREFAS_JANELA muda), «ok/obrigada» depois de uma resposta nossa. Aviso atrasado demais (servidor parado) não sai: mensagem de espera até 60 min de espera, aviso de 10 min até 90, o de 30 até 180. WhatsApp pelo canal dos alertas (EVOLUTION_ALERT_*), com os números de «crm_tarefa_zap» (tela Tarefas): atendente sem número = o aviso vai para a gerente. Ligado, também faz o aviso de «lead quente parado» da régua chegar à gerente (que nunca saiu: faltava CHATWOOT_GERENTE_WHATSAPP). Até 12 saídas por ciclo de 1 minuto. AO LIGAR (seco → ligado) o robô age só nas esperas abertas DEPOIS de ligar (marcador por caixa em chatwoot_regua_disparo, regra demora-ligado-desde): a fila antiga que o seco já anotou não vira rajada. Prazos em MINUTOS ÚTEIS (só 8h–20h contam): quem escreve à noite é avisado quando o horário abre. Com a Sofia ligada e SEM o robô do CRM na conta, a fala dela sai pelo mesmo usuário das mensagens automáticas: a fala em texto livre conta como resposta e a mensagem de espera ao paciente NÃO sai. WhatsApp sem resposta (estouro dos 15 s) nunca é repetido; recusa da Evolution — inclusive a Evolution fora do ar, quando o pedido nem chega lá — tenta mais uma vez. Voltar para seco ou desligar apaga o marcador: religar recomeça a contar dali, sem herdar as esperas do intervalo. A clínica de demonstração fica DESLIGADA, nunca em seco.',
+      'NASCE EM «SÓ NO PAPEL» EM TODAS AS CONTAS: em seco decide tudo e só anota «mandaria…» no banco (chatwoot_regua_disparo, regra demora-* com sufixo ~seco) — nada vai ao paciente, ao CRM nem ao WhatsApp de ninguém. A espera NÃO usa o «aguardando» do Chatwoot (ele é zerado por qualquer mensagem de saída — a própria mensagem de espera, a régua, o robô — e, depois da mensagem de espera, a tela Hoje deixa de contar aquela conversa como «esperando»): conta da 1ª mensagem do paciente depois da última resposta HUMANA (usuário do CRM ou celular da unidade), ignorando robô, mensagem de espera e notas. A fala da Sofia zera a conta (o paciente que ela respondeu não espera a equipe) e a passagem da Sofia abre a espera na hora da passagem. Nunca fala com o paciente: com a Sofia atendendo (etiqueta sofia-atendendo) ou prestes a responder, contato interno, grupo, etiqueta historico ou sem-follow-up, quem pediu SAIR, janela de 24 h fechada, conversa resolvida/adiada, fora de 8h–20h da unidade (CRM_TAREFAS_JANELA muda), «ok/obrigada» depois de uma resposta nossa. Aviso atrasado demais (servidor parado) não sai: mensagem de espera até 60 min de espera, aviso de 10 min até 90, o de 30 até 180. WhatsApp pelo canal dos alertas (EVOLUTION_ALERT_*), com os números de «crm_tarefa_zap» (tela Tarefas): atendente sem número = o aviso vai para a gerente. Com CRM_DEMORA_GRUPOS={"<slug>":"<id>@g.us"} a unidade manda os avisos de 10 e 30 min para um GRUPO de WhatsApp (pelo mesmo canal; a instância dos alertas precisa estar no grupo), só com o primeiro nome do paciente («Um paciente» quando não há nome — nunca telefone nem sobrenome); o número do responsável e da gerente deixa de ser usado para o aviso (a gerente ainda é lida só para a menção da nota quando a conversa não tem responsável), e a nota com @menção no CRM continua. Se o grupo recusar o envio (instância fora do grupo, id trocado), o aviso é tentado 2 vezes e desiste com log «recusado pela 2ª vez» — não volta para o WhatsApp individual (para não vazar nome); id inválido na variável é ignorado e o log avisa. Ligado, também faz o aviso de «lead quente parado» da régua chegar à gerente (que nunca saiu: faltava CHATWOOT_GERENTE_WHATSAPP). Até 12 saídas por ciclo de 1 minuto. AO LIGAR (seco → ligado) o robô age só nas esperas abertas DEPOIS de ligar (marcador por caixa em chatwoot_regua_disparo, regra demora-ligado-desde): a fila antiga que o seco já anotou não vira rajada. Prazos em MINUTOS ÚTEIS (só 8h–20h contam): quem escreve à noite é avisado quando o horário abre. Com a Sofia ligada e SEM o robô do CRM na conta, a fala dela sai pelo mesmo usuário das mensagens automáticas: a fala em texto livre conta como resposta e a mensagem de espera ao paciente NÃO sai. WhatsApp sem resposta (estouro dos 15 s) nunca é repetido; recusa da Evolution — inclusive a Evolution fora do ar, quando o pedido nem chega lá — tenta mais uma vez. Voltar para seco ou desligar apaga o marcador: religar recomeça a contar dali, sem herdar as esperas do intervalo. A clínica de demonstração fica DESLIGADA, nunca em seco.',
     risco: 'manda-mensagem',
     temSeco: true,
     exigeSecoAntes: true,
@@ -603,6 +651,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/campos-sdr.ts',
   },
   {
+    id: 'consulta-pelo-telefone',
+    chave: 'CONSULTA_PELO_TELEFONE_SLUGS',
+    nome: 'Sofia acha a consulta pelo telefone',
+    oQueFaz:
+      'Quando o cartão é NOVO e VAZIO (nada diz que a pessoa já agendou nem que é paciente) mas o telefone do WhatsApp já tem cadastro de PACIENTE na franquia (índice de telefones), a Sofia passa a saber que EXISTE cadastro com esse número ANTES de responder. Resolve «não encontrei nenhuma consulta marcada em seu nome» quando a consulta está no nome de outra pessoa ou o cartão ainda não foi vinculado: ela deixa de negar, pergunta «em nome de quem está a consulta?» e cria uma TAREFA para a equipe confirmar o horário certinho. Em «Só no papel», faz a leitura e anota no log o que acharia, sem mudar o prompt.',
+    pegadinha:
+      'O telefone sozinho NÃO prova de quem é o cadastro: o índice guarda UM cadastro por telefone (mãe e filha no mesmo WhatsApp aparecem como um só) e casa só pelos 8 últimos dígitos, sem DDD. Por isso o bloco (etiqueta própria `<cadastro_pelo_telefone>`, que nenhuma trava de saída lê como prova de consulta ou tratamento) diz só que EXISTE cadastro, e NUNCA traz dia, hora, fisioterapeuta, nome nem valor, nem diz se é consulta, tratamento ou atendimento (seria dado de saúde de outra pessoa). A Sofia pergunta de quem é e chama criar_tarefa (é a tarefa que aciona a equipe; resumir_lead_para_sdr só posta nota no Kommo e ninguém vê na hora); os botões «Confirmar presença» e «Preciso remarcar» seguem a mesma regra enquanto o bloco existir. Se quem escreve quer uma consulta NOVA, o fluxo normal segue, e o bloco não pausa a IA. Só entra com cartão novo e vazio: cartão agendado ou de paciente já tem o bloco da etapa. Só LÊ (não grava nem carimba nada no cartão). Telefone fora do índice ou ficha que não veio = a Sofia fica como hoje. Franquia lenta ou fora: a busca tem teto de 3 s (a Sofia espera por ela antes de responder); estourou o teto cheio ou falhou, a Sofia responde SEM o bloco naquela mensagem e a falha fica 3 min em cache para as mensagens seguintes do mesmo cartão não esperarem de novo (teto curto de um turno não grava falha). Uma leitura a mais da franquia por conversa (cache de acerto de 10 min) e só quando o telefone É de paciente no índice local. NUNCA liga em Caxias e Petrópolis (recusado em código, mesmo com `*`).',
+    risco: 'comportamento',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/services/paciente-na-franquia.ts',
+    foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
+  },
+  {
     id: 'tipo-lead-chegada',
     chave: 'TIPO_LEAD_CHEGADA_SLUGS',
     nome: '⬢ Tipo de lead na chegada do lead',
@@ -627,6 +689,34 @@ export const AUTOMACOES: readonly Automacao[] = [
     temSeco: true,
     quandoVazio: 'desligado',
     arquivo: 'src/lib/campos-sdr.ts',
+  },
+  {
+    id: 'roteiro-conversao',
+    chave: 'ROTEIRO_CONVERSAO_SLUGS',
+    nome: 'Sofia segue o roteiro de conversa (valor e horários juntos, poucas perguntas)',
+    oQueFaz:
+      'Entra no prompt um roteiro de sete passos: abertura curta, no máximo duas perguntas de queixa, o valor da consulta SEMPRE junto das duas opções de horário (nunca preço sem horário), objeções (caro, convênio, longe, vou pensar) que voltam aos dois horários, fechamento em uma mensagem e retomada com horário novo. Perguntou o preço, o valor vai na primeira frase. Baseado na comparação com as conversas de Timbó (relatório de 04/12/2026).',
+    pegadinha:
+      'Só muda a ORDEM e o TAMANHO da conversa: o texto não tem número, R$, hora nem endereço (marcadores {valor da unidade}, {horário 1}…), e valor, sinal, convênio, endereço, profissional e regras clínicas seguem vindo das Fontes e do prompt da unidade. Vence a linha «não solte o valor antes da queixa» de prompts de unidade (Taubaté tem) e o «investigar mais» do <conversao>; perde para <conversa_direta>. Vale em clínica (categoria saúde), inclusive no prompt único. Só vale para quem ainda não tem consulta nem é paciente (etapas acolher, qualificar e oferecer); em agendado, pagar, paciente e pós-consulta mandam a etapa e as regras dela. Não grava etapa nem campo. Com ele ligado, o `<primeiro_turno>` de sempre (pede o nome, 2-3 emojis) sai e a Sofia deixa de PERGUNTAR a origem do lead (collectSourceEnabled) na abertura: se a unidade depende dessa pergunta, a origem fica vazia. Marcador `{…}` que o modelo escreva nunca chega ao paciente (trava de saída). NUNCA liga em Caxias e Petrópolis (recusado em código, mesmo com `*`). Ligue numa unidade, meça agendamentos por conversa por uma semana e só então a próxima.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/roteiro-de-conversa.ts',
+    foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
+  },
+  {
+    id: 'pergunta-cidade',
+    chave: 'PERGUNTA_CIDADE_SLUGS',
+    nome: 'Sofia pergunta a cidade cedo e avisa se é longe',
+    oQueFaz:
+      'A Sofia pergunta a cidade (ou o bairro, em cidade grande) logo depois do nome e da queixa, antes de falar de horário, endereço ou sinal. Quem mora em outra cidade ouve, com naturalidade, onde a clínica fica (o endereço cadastrado da unidade) e escolhe: seguir aqui ou procurar uma unidade mais perto. Só cita outra unidade quando ela está na lista da rede (com o contato copiado do cadastro); cidade fora da lista vira tarefa para a equipe confirmar a mais próxima.',
+    pegadinha:
+      'Só muda o texto do prompt (bloco «ONDE O PACIENTE MORA» no fim da lista da rede, só em clínica Doutor Hérnia). Não grava nada novo: a cidade segue indo para o cartão pela captura de campos de sempre. NÃO inventa distância nem endereço de outra unidade. Se o prompt PRÓPRIO da unidade manda algo diferente para quem é de outra cidade (Petrópolis: «Duque de Caxias: NÃO indique outra unidade»), confira o prompt da unidade antes de ligar: as duas instruções convivem no mesmo prompt. NUNCA liga em Caxias e Petrópolis (recusado em código, mesmo com `*`).',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/rede-doutor-hernia.ts',
+    foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
   },
   {
     id: 'valor-consulta',
@@ -773,6 +863,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/cadastro-todo-lead.ts',
   },
   {
+    id: 'primeiro-contato-triagem',
+    chave: 'PRIMEIRO_CONTATO_TRIAGEM_SLUGS',
+    nome: 'Cadastro no 1º contato: não cadastrar fornecedor, equipe e outra unidade',
+    oQueFaz:
+      'Dentro do "Cadastrar TODO lead no 1º contato", a IA lê as falas do contato e BARRA só quando fica claro que não é paciente: fornecedor ou prestador de serviço, profissional ou equipe da clínica, outra unidade da rede, engano evidente. Também barra, sem gastar IA, o contato cujo nome é igual ao de um profissional da escala da unidade (spine_staff_por_turno). Lead que veio de anúncio continua cadastrando sem leitura. Pedido da clínica de Olímpia (03/12/2026): apareceram na franquia um fornecedor de ar-condicionado, o próprio fisioterapeuta e o contato de outra unidade.',
+    pegadinha:
+      'Só tem efeito com a chave "Cadastrar TODO lead no 1º contato" ligada (ou em "Só no papel") na mesma unidade; sozinha não faz nada. Barra só o "não é lead" claro: lead, dúvida e FALHA da IA (sem chave, fora do ar, resposta ilegível) cadastram como sempre — o pedido da franquia é cadastrar todo possível paciente, e erro da IA nunca derruba o cadastro. A IA decide no PRIMEIRO contato: quem abre com um "oi" é dúvida e já é cadastrado, sem volta (a franquia não edita nem apaga lead); só pega quem já se apresenta na primeira mensagem. Mesmo teto da triagem: no máximo 3 leituras por lead, 1 a cada 10 minutos, só com fala nova; quem foi barrado e escreve algo claro de paciente é relido na próxima mensagem depois de 10 minutos, e quem agenda é cadastrado do mesmo jeito (o agendamento não passa por esta triagem). Barrar é só não criar o lead; a SDR ainda cadastra pelo widget "Só cadastrar na franquia". O nome só barra se for IGUAL ao do profissional (mesmas palavras, sem título nem acento, 2 ou mais palavras) e se ele estiver na escala por turno da unidade; profissional fora da escala só a IA pega. Em "Só no papel" a leitura RODA (~US$ 0,0001 por leitura) e a tela mostra "pularia" com o motivo (barraria pela IA / pelo nome); o cadastro segue como hoje. Nasce DESLIGADA.',
+    risco: 'escreve-campo',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/cadastro-todo-lead.ts',
+  },
+  {
     id: 'cadastro-ia-pulada',
     chave: 'CADASTRO_IA_PULADA_SLUGS',
     nome: 'Cadastro na franquia também quando a IA não fala',
@@ -812,6 +915,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     exigeSecoAntes: true,
     quandoVazio: 'desligado',
     arquivo: 'src/lib/origem-texto-pronto.ts',
+  },
+  {
+    id: 'etiqueta-interesse',
+    chave: 'ETIQUETA_INTERESSE_SLUGS',
+    nome: 'Etiqueta de interesse em outra unidade (Porto → GURUPI)',
+    oQueFaz:
+      'Quando um lead novo de Porto Nacional pede por escrito, com clareza, atendimento em Gurupi, põe a etiqueta GURUPI no cartão. Não muda etapa, campo nem outras etiquetas e não manda mensagem.',
+    pegadinha:
+      'Nasce DESLIGADA e só tem regra para a unidade principal de Porto (doutor-hernia-porto): ligar em outra unidade não faz nada, e o lead atendido pela unidade de apoio porto-resgate fica FORA. Não roda se o webhook da unidade estiver no modo widget ou Meta primário. Só o pedido claro ganha a etiqueta: a mensagem inteira precisa ser um pedido conhecido («Quero consulta em Gurupi»), só com saudação, cortesia ou dor em volta. TODO o resto que cite Gurupi vai para conferência na lista «Só no papel» (inclusive com a chave ligada): «moro em Gurupi», recusa («não quero Gurupi»), mensagem com «sim», querer uma clínica lá ou qualquer outra coisa junto. Pergunta que também serve para afirmar («vocês atendem em Gurupi», «já tem clínica em Gurupi», «consigo consulta em Gurupi») só vale com «?» no próprio trecho. A recusa vai para conferência mesmo se o cartão já tiver a etiqueta, mas NÃO tira a etiqueta: leia a conversa toda. Cidade escrita errada, emendada em outra palavra ou com letras decorativas raras («Guripi», «GurupiTO», «ɢᴜʀᴜᴘɪ») não é reconhecida e nem aparece na lista. Cada mensagem é lida sozinha. A leitura é por frases prontas, não por IA: pode errar, por isso confira o «Só no papel» antes de ligar. Se a última tentativa falhar ao ler ou gravar no Kommo, aparece «GURUPI (falha)» (menos se a chave já tiver sido desligada): confira também. A lista apaga o que fica 30 dias sem atualização: confira antes disso; e veja primeiro se o cartão já tem a etiqueta (a dúvida ou falha antiga não sai da lista quando a etiqueta entra depois). A etiqueta GURUPI precisa JÁ existir no Kommo: se não existir, ou se houver mais de uma parecida e nenhuma igual, nada é gravado e o caso aparece na lista. Se alguém apagar ou renomear a etiqueta bem na hora da gravação, o Kommo ainda pode recriá-la: não mexa nela com a chave ligada. Só vale para lead criado depois da última gravação deste estado na tela; passar de «Só no papel» para «Ligado» recomeça desse momento, e quem chegou antes não é etiquetado. Se a chave mudar durante a análise de um pedido e continuar ativa, ele vai para conferência, sem etiqueta; trocar a chave durante a gravação (que pode esperar cerca de 1 minuto, ou mais, pelo Kommo) ainda pode marcar esse pedido. Por isso, não regrave nem alterne a chave com mensagens chegando ou durante um deploy. Para parar por segurança, desligue na hora e só religue depois que as análises em andamento terminarem. Ligada só pela variável de ambiente, sem passar pela tela, não faz nada. Não lê áudio nem imagem. A etiqueta NÃO segura prazos nem réguas: o cartão ainda pode ir para PERDIDO. Se houver um robô do Kommo amarrado a essa etiqueta, ele pode disparar: confira antes de ligar.',
+    risco: 'escreve-campo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/etiqueta-interesse.ts',
   },
   {
     id: 'carimbo-etapa',
@@ -966,6 +1083,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/perdido-reabre.ts',
   },
   {
+    id: 'audio-protegido',
+    chave: 'AUDIO_PROTEGIDO_SLUGS',
+    nome: 'Resposta em áudio no escritório de advocacia',
+    oQueFaz:
+      'Só na Magalhães: quando o cliente manda áudio, a IA pode responder em áudio com a voz própria do escritório. Só vira áudio o acolhimento e a pergunta simples de uma lista liberada; todo o resto vai em texto. Nas outras unidades esta chave não faz nada.',
+    pegadinha:
+      'Para sair áudio de verdade também é preciso: a caixinha "Responder em áudio" da unidade marcada, a voz em AUDIO_VOZ_POR_UNIDADE e o telefone em AUDIO_NUMEROS_DE_TESTE (slug=telefone,telefone; sem entrada ou com * = ninguém). As listas ficam no servidor, e mudar exige reiniciar. Em "só no papel" registra se a resposta viraria áudio, manda texto e não gera voz. Se a entrega do áudio não for confirmada, o texto também é enviado, e o cliente pode receber os dois.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/audio-protegido.ts',
+  },
+  {
     id: 'ia-so-numeros-de-teste',
     chave: 'IA_SO_NUMEROS_DE_TESTE_SLUGS',
     nome: 'IA em piloto: só responde os números de teste',
@@ -1004,6 +1135,60 @@ export const AUTOMACOES: readonly Automacao[] = [
     exigeSecoAntes: true,
     quandoVazio: 'desligado',
     arquivo: 'src/agent/confirmacao-adiada.ts',
+  },
+  {
+    id: 'validar-antes-de-enviar',
+    chave: 'VALIDAR_ANTES_DE_ENVIAR_SLUGS',
+    nome: 'Conferir a resposta da Sofia contra o que de fato aconteceu antes de enviar',
+    oQueFaz:
+      'Um passo a mais entre a resposta da IA e o envio: confere a resposta contra o ESTADO do turno (a consulta foi mesmo marcada? o horário citado veio da agenda?) e contra o cadastro da unidade (todo valor em R$, endereço e link de mapa citados constam nas fontes? o sinal é o valor certo?). Resposta que cita o que não existe volta UMA vez à IA com a instrução do que corrigir, antes de ir ao paciente. Convênio citado e «sem pergunta/próximo passo» só são REGISTRADOS (a unidade não tem lista de convênios; a trava de pergunta final já refaz a resposta).',
+    pegadinha:
+      'NASCE DESLIGADA; comece em «Só no papel»: o histórico da execução mostra «🧪 validar teria barrado: <motivo>» e a resposta sai como sempre (as travas por regex continuam agindo, nenhuma foi tirada). Em «ligado» a volta custa uma chamada a mais ao modelo e no máximo UMA por turno; se a 2ª também for barrada, sai e fica no rastro. Só olha respostas do modelo (teto de gasto, queda da IA, texto fixo do código e passe de alerta não passam por aqui). Com a chave em seco/ligado as ferramentas agendar/remarcar/consultar_horarios/gerar_sinal gravam fatos no estado do thread (campo opcional: thread antigo segue igual). Valor em R$ só vale se estiver nas fontes da unidade, no que o paciente disse ou no que uma ferramenta devolveu.',
+    risco: 'comportamento',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/validar-resposta.ts',
+  },
+  {
+    id: 'resposta-estruturada',
+    chave: 'RESPOSTA_ESTRUTURADA_SLUGS',
+    nome: 'A Sofia encerra o turno por uma ferramenta «responder» (o paciente lê só o campo mensagem)',
+    oQueFaz:
+      'A Sofia passa a terminar cada turno chamando a ferramenta `responder` (campos: mensagem, perguntaFinal, afirmaMarcacao, horarioCitado, pacientePediuPessoa, passaAEquipe). O que o paciente lê sai SÓ de `mensagem`: raciocínio, «vou consultar a agenda» e qualquer texto fora dela nunca chegam a ele. A resposta passa por todas as travas de sempre, e com a chave «Conferir a resposta antes de enviar» ligada os campos declarados são conferidos contra o que as ferramentas fizeram (disse que marcou sem marcar, citou horário que a agenda não deu, passou à equipe sem pausar).',
+    pegadinha:
+      'PILOTO EM UMA UNIDADE; NÃO TEM «SÓ NO PAPEL» (com a ferramenta oferecida o texto do paciente passa a vir dela). Nasce DESLIGADA. Ligar muda a lista de ferramentas dessa unidade: o cache do prompt da Anthropic (as ferramentas vêm antes do prompt) é regravado UMA vez nela; as outras unidades não mudam (a ferramenta só entra com a chave ligada). O modelo NÃO é obrigado a chamar `responder` (sem tool_choice forçado): se escrever texto puro, vale o texto e o histórico da execução mostra «respondeu em texto puro» — a taxa de adoção é o que se mede no piloto. `responder` junto de outra ferramenta é recusada (a resposta só vale depois de ver o resultado delas). Desligar volta a tudo como era.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/responder-tool.ts',
+  },
+  {
+    id: 'etapa-no-estado',
+    chave: 'ETAPA_NO_ESTADO_SLUGS',
+    nome: 'A Sofia sabe em que etapa a conversa está (calculada pelo código) e não oferece horário vencido',
+    oQueFaz:
+      'Antes de cada resposta um passo SEM modelo calcula a etapa do atendimento (acolher, qualificar, oferecer, confirmar, pagar, agendado, paciente, pós-consulta) a partir do cartão, da consulta da franquia e do que as ferramentas provaram, e grava no estado do thread. O fim do prompt ganha um bloco curto da etapa e duas trocas de exemplo (escolhidas por regra fixa, sem busca por semelhança). Consequências: a Sofia não escreve dia/horário sem ter consultado a agenda; se o paciente volta mais de 12 horas depois, os horários da consulta antiga não valem e ela consulta de novo; agendar_consulta só marca com a agenda fresca e o aceite do paciente. Com «Conferir a resposta antes de enviar» ligada, citar horário que só existe numa consulta vencida volta ao agente uma vez.',
+    pegadinha:
+      'SEM «só no papel»: nasce DESLIGADA e vale na hora em que liga (desligar volta ao de antes em até 30 s). O bloco e os exemplos entram só no FIM do prompt (o prefixo cacheado e a lista de ferramentas não mudam). O passo «🧭 etapa: X (motivo)» aparece no histórico de toda execução, e «🧭 agendar_consulta recusado pela etapa» quando a trava age: é o que se vigia nas primeiras horas (taxa de «Consulta marcada» da unidade contra a semana anterior). Thread antigo segue igual (os campos novos são opcionais; sem carimbo da consulta a idade é desconhecida e nada vence). A recusa de agendar é a mesma de quem adia a confirmação: a Sofia corrige na própria volta.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/etapa-da-conversa.ts',
+  },
+  {
+    id: 'erro-passa-a-equipe',
+    chave: 'ERRO_PASSA_A_EQUIPE_SLUGS',
+    nome: 'Se a IA cair, a conversa vai para a equipe (em vez de pedir ao paciente que repita)',
+    oQueFaz:
+      'Quando o modelo de IA não responde (o principal e as reservas falharam), hoje o paciente recebe «tive uma instabilidade rapidinha… pode mandar de novo?» e a Sofia segue ligada no cartão, sem ninguém avisado. Com a chave ligada a IA é pausada no cartão pelo mesmo caminho do handoff (campo de pausa, «Motivo do handoff» = «IA não soube», carimbo de handoff e reativação) e o paciente recebe a frase de passagem («vou te passar agora pra uma pessoa da equipe…»). Medido em produção (25/11 a 02/12/2026): 120 turnos em 19.461 (0,6 %).',
+    pegadinha:
+      'NASCE DESLIGADA; comece em «Só no papel»: o histórico da execução mostra «🧪 erro-passa-a-equipe (só no papel): … teria passado à equipe» e o paciente recebe o texto de sempre, sem pausar nada. ATENÇÃO: pausar a IA SEM sinal de alerta NÃO cria tarefa nem nota no cartão — a equipe só vê o cartão pausado (o vigia da rede conta as passagens por falha). Em Salto a chave `handoff-calado` está ligada: não pilote lá. Só troca o texto SE a pausa pegou (unidade sem campo de pausa ou com pausar_ia desligada segue com o texto de sempre) e nunca por cima de quem a equipe já atende (caixinha de pausa lida antes). Sinal de alerta segue pelo caminho próprio (a frase do passe vale, mesmo se a pausa do alerta falhar; não pausa duas vezes). A saída por EXCEÇÃO no nó (rara: 0 em 7 dias) só vale com a chave LIGADA; em «só no papel» só a queda do modelo é observada.',
+    risco: 'comportamento',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/passa-a-equipe-por-falha.ts',
   },
   {
     id: 'convite-whatsapp',
@@ -1111,6 +1296,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/controllers/aprendizados.controller.ts',
   },
   {
+    id: 'simulador-fiel',
+    chave: 'SIMULADOR_FIEL_SLUGS',
+    nome: 'A conversa de teste da página /aprendizados usa a Sofia de verdade (simulador da clínica)',
+    oQueFaz:
+      'A aba «Conversar com a Sofia» deixa de rodar o laço de teste antigo (agenda fictícia, ferramentas de mentira) e passa a rodar o MESMO grafo do atendimento daquela unidade: as chaves ligadas nela, os guardrails, o validar-antes-de-enviar, a etapa da conversa e as reescritas. A clínica vê o que o paciente receberia (texto final já reescrito, botões, se iria em áudio) e o que a Sofia fez (etapa, ferramentas, reescritas). A agenda é a REAL da unidade, só em leitura: horário que não existe aparece. Nada vai para o Kommo, a franquia, o Asaas, o WhatsApp nem o Telegram.',
+    pegadinha:
+      'Só vale para unidades com a chave «aprendizados-pela-unidade» ligada; desligada, a aba volta ao teste antigo. Cada resposta de teste custa o mesmo que uma resposta real (a Sofia pode chamar o modelo várias vezes: reescritas, validar) e entra em llm_calls como «simulador:<provedor>»; o teto de respostas por dia da unidade continua valendo. O paciente de teste é sempre novo: a busca de paciente nunca traz um cadastro de verdade. Não cobre o que acontece ANTES do grafo na produção (conversa pausada, horário de expediente, mídia e a transcrição do áudio do paciente; a caixa «Esta fala é um áudio» só liga a regra de responder em áudio, a fala continua sendo o texto digitado). A consulta de horários lê a grade real, mas SEM a conferência com a franquia que o atendimento faz (a sondagem marca e desmarca na franquia, e o teste não pode): pode oferecer um horário que a franquia recusaria ao marcar (o aviso vai na resposta). O custo do teste entra em llm_calls e, portanto, na soma do teto mensal da conta. O áudio é só a marcação: nenhuma voz é gerada. Não tem «só no papel».',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/simulacao/turno.ts',
+  },
+  {
     id: 'nome-na-hora-de-marcar',
     chave: 'NOME_NA_HORA_DE_MARCAR_SLUGS',
     nome: 'Sofia pede o nome só na hora de marcar',
@@ -1135,6 +1333,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     temSeco: false,
     quandoVazio: 'desligado',
     arquivo: 'src/agent/conversa-direta.ts',
+  },
+  {
+    id: 'pix-depois-de-marcar',
+    chave: 'PIX_DEPOIS_DE_MARCAR_SLUGS',
+    nome: 'Sofia marca primeiro e oferece o Pix depois',
+    oQueFaz:
+      'A Sofia deixa de perguntar "Pix antecipado ou na clínica?" ANTES de marcar: com o dia confirmado ("consegue vir mesmo?") e o horário escolhido, ela marca. Depois de gravar, ela oferece UMA vez o desconto do Pix antecipado (o preço não muda): nas unidades com sinal por Pix, o sinal (e, se ele aceitar, gera o Pix); nas unidades com chave Pix fixa, o valor antecipado (e, se ele aceitar, manda a chave e carimba o cartão: ¤ Pagamento antecipado = Sim e o valor antecipado). Sem resposta, vale pagar na clínica e a régua do Pix NÃO é disparada.',
+    pegadinha:
+      'NASCE DESLIGADA. A confirmação do dia continua obrigatória (trava de 11/09: marcava no primeiro "ok" sem saber se o dia servia). Não muda nada em Boa Vista (taxa de reserva obrigatória) nem em unidade sem antecipado (Timbó), nem na remarcação. Hoje nenhuma unidade tem sinal gerado (sinal_pix_centavos vazio): o caminho que vale é o da chave Pix fixa, que precisa de chave Pix e dos dois preços cadastrados na unidade; sem eles só marca e fica "na clínica" (gravado) e, se o paciente perguntar do antecipado, a Sofia registra a promessa para a equipe (resumir_lead_para_sdr). A oferta fica registrada na conversa (sinal_oferecido): quem não responde NÃO é cobrado pela régua do Pix e continua na lista "agendados sem Pix"; "Pago no dia" tira da lista; "Quero o Pix" vale como escolha do Pix. Não tem "só no papel": é a regra da ferramenta agendar_consulta e do prompt. Piloto por unidade, medindo marcação E comparecimento.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/pix-depois-de-marcar.ts',
   },
   {
     id: 'pergunta-ja-respondida',
@@ -1199,6 +1410,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     temSeco: false,
     quandoVazio: 'desligado',
     arquivo: 'src/agent/preco-convenio.ts',
+  },
+  {
+    id: 'amanha-que-e-hoje',
+    chave: 'AMANHA_QUE_E_HOJE_SLUGS',
+    nome: '«Amanhã» que é hoje',
+    oQueFaz:
+      'Quando a resposta da Sofia diz "amanhã, <dia da semana>" e esse dia é HOJE (no fuso da unidade; se a frase traz a data, ela também é hoje), troca "amanhã" por "hoje" antes de enviar. É a Sofia copiando a data da própria fala de ontem: Salto 03/12 ("amanhã, quinta-feira, a partir das 8h" dito na quinta) e Canaã 02/12 ("confirmada para amanhã, quarta-feira, 02/12 às 08:30" dito na quarta às 7h29). Medido em 30 dias: 7 casos na rede, todos de dia.',
+    pegadinha:
+      'Só troca quando "hoje" fica certo pela hora: "às 16h" só se a hora não passou; "a partir das 8h" só antes das 18h (à noite o certo é o "amanhã" e quem errou foi o dia da semana — aí não mexe, a frase segue errada como antes); sem hora, só antes do meio-dia. "quinta que vem"/"próxima quinta" e outro dia da semana não mexem. Roda no guardrail (rastro: "data:amanha_que_e_hoje"). Sem modo seco.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/amanha-que-e-hoje.ts',
   },
   {
     id: 'sem-carinha',
@@ -1474,6 +1698,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/agendados-sem-pix.ts',
   },
   {
+    id: 'magalhaes-confirmacao-analise',
+    chave: 'MAGALHAES_CONFIRMACAO_ANALISE_SLUGS',
+    nome: 'Magalhães: confirmar a análise marcada no Tramitação',
+    oQueFaz:
+      'A cada 10 min lê a agenda do Tramitação (atividade Event ou Task, título começando com «Atendimento» — «Atendimento - Nome (Dr/Dra X)» ou «Atendimento Nome - remoto (Dr/Dra X)» —, ainda não concluída e no futuro, criada ou alterada nas últimas 72 h). Com telefone e modalidade (uma linha «remoto» ou «presencial») na descrição, manda o modelo aprovado «confirmacao_analise_agendada» pelo WhatsApp oficial (quem já tem cartão ganho ou em outro funil NÃO recebe, ver abaixo); havendo cartão aberto do cliente no Comercial, move-o para «4 - Análise agendada» (só quem está antes dela) e deixa uma nota nele; e avisa o grupo da equipe: confirmação enviada, ou o motivo de não ter saído.',
+    pegadinha:
+      'NASCE DESLIGADA e exige «Só no papel» antes: em seco decide tudo e só anota «mandaria…» (tela e log) — não manda ao cliente, não move, não escreve nota, não avisa o grupo e não grava marca. Só roda na unidade magalhaes-advocacia (a configuração de funil, etapa e endereço mora em confirmacao-analise.ts; ligar em outra unidade não faz nada). Precisa da chave do Tramitação no cofre e do modelo APROVADO na Meta com o texto que temos (conferido antes de cada rodada; PENDING ou texto diferente = não envia nada e avisa o grupo «modelo não aprovado»). O aviso ao grupo precisa de MAGALHAES_CONFIRMACAO_GRUPO (id …@g.us), MAGALHAES_CONFIRMACAO_EVOLUTION_URL (…/message/sendText/<instância que está no grupo>) e a chave da Evolution (MAGALHAES_CONFIRMACAO_EVOLUTION_HEADER/_VALUE, ou os do EVOLUTION_ALERT_*); sem isso o cliente é confirmado e o log diz que o grupo não foi avisado. Sem telefone de celular válido (ou com o número de esposa, filho, recado…) ou sem modalidade clara NÃO envia e a equipe é avisada no grupo (e, havendo cartão, também por nota). O que o telefone já tem no Kommo decide: com cartão ABERTO no Comercial vale a regra da etapa (quem já passou da análise não recebe; cartão ganho ou de outro funil não trava por si só); SEM cartão aberto, com cartão GANHO ou aberto em outro funil, NÃO envia («parabéns pelo primeiro passo» a quem já fechou contrato) e o grupo é avisado («o cliente já tem cartão adiante da análise» se o nome do título bate, «o telefone tem cartão ganho ou de outro funil com outro nome: confira» se não bate — apelido, erro de digitação, outra pessoa da família; na dúvida, não envia); só cartão PERDIDO, ou nenhum cartão → ENVIA (cliente antigo que voltou), desde que o nome do título seja claro (primeiro nome legível, sem número nem «?» e que não seja um título genérico como «Paciente nova» ou «Retorno»; senão NÃO envia e o grupo é avisado), sem mover etapa nem anotar, e o aviso do grupo diz «sem cartão» (nenhum cartão no telefone) ou «só tem cartão perdido». Só 8h–20h (fuso da unidade); no máximo 10 mensagens por rodada. Uma confirmação por marcação: remarcar (mudar o início) manda de novo e o aviso diz «remarcada». O telefone de 10 dígitos que a equipe digita («63 9274-2179») ganha o nono dígito; fixo é recusado. Cliente com vários cartões abertos no telefone: usa o mais recente CUJO NOME BATE com o primeiro nome do título (nome que não bate com nenhum = não envia e o grupo é avisado) e a nota avisa. Título cancelado é ignorado (só log); descrição que fala em cancelamento/falta NÃO envia e avisa o grupo («confira»), uma vez por atividade e horário. Duas atividades do MESMO telefone: vale a de `updated_at` mais recente (mesmo horário: a outra fica «duplicada»; horário diferente: o grupo recebe «duas análises para o mesmo cliente no Tramitação: confira») — nunca saem dois horários ao mesmo cliente na mesma rodada. Meta fora do ar não vira «modelo não aprovado»: a rodada espera sem avisar o grupo; depois de 30 min seguidos (só ligado, nunca no seco) o João recebe um alerta no Telegram (DD-Avisos, TELEGRAM_BOT_TOKEN; trava de 3 h), e o número restrito pela Meta (131048) também alerta por lá (trava própria de 1 h). O botão «CONFIRMADO» que o cliente toca chega à Sofia como mensagem normal (ainda não há tratador próprio). Mover o cartão pode disparar robô da etapa «Análise agendada» no Kommo.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/confirmacao-analise-worker.ts',
+  },
+  {
     id: 'recuperacao-agenda',
     chave: 'RECUPERACAO_AGENDA_SLUGS',
     nome: 'Lista diária: avaliação desmarcada ou faltosa (para a recepção ligar)',
@@ -1486,6 +1724,158 @@ export const AUTOMACOES: readonly Automacao[] = [
     exigeSecoAntes: true,
     quandoVazio: 'desligado',
     arquivo: 'src/lib/recuperacao-agenda-worker.ts',
+  },
+  {
+    id: 'resgate-lista',
+    chave: 'RESGATE_LISTA_SLUGS',
+    nome: 'Lista de resgate diária (07h) gravada no RH',
+    oQueFaz:
+      'Todo dia às 07:00 (Brasília; tenta de novo até as 12:00 se falhar) monta a LISTA DE RESGATE de cada unidade do Caixa e a grava, em UMA linha por unidade e dia, em `pac_contato` do banco RH (`tipo=resgate_lista`, `ref=carga:AAAA-MM-DD`, `paciente=Lista do dia`, o JSON {leads:[{k,g,n,t,dt,ag,df,d,u,a}]} da tela nova do painel; g = CONF, FALTOU, A ou B — o C e os textos d/u não são preenchidos). Sai do Kommo: leads criados na semana que foram para PERDIDO ou seguem sem consulta; avaliou e não fechou (COMPARECEU / EM NEGOCIAÇÃO sem tratamento fechado). CONF (cartão AGENDADO de hoje até 2 dias à frente) e FALTOU (cartão em NÃO COMPARECEU) saem do CARTÃO como identidade e da AGENDA DA FRANQUIA como fonte da data e hora (`ag`, `df`), lida pelo idClient exato do cartão: CONF = só a PRÓXIMA consulta futura; quem remarcou (inclusive para antes) ou compareceu não é FALTOU; sem ag válido não vai. Sai da franquia: tratamento «não iniciado» (identidade pelo idClient, telefone do cadastro; fica fora quem já tem sessão/consulta futura ou outro tratamento em andamento, e o cartão do Kommo é procurado pelo celular com e sem o 9). Até 150 por unidade, por prioridade.',
+    pegadinha:
+      'NASCE EM «SÓ NO PAPEL» nas unidades Doutor Hérnia (crm_slug `doutor-hernia-*`) com Kommo que estejam em `caixa_unidades` (vazio = seco; desligar, só pela tela; outro crm_slug, como `default`/Trauma, só roda se alguém o ligar à mão — a tela ainda mostra «só no papel» para ele, mas o código o trata como desligado enquanto nada tiver sido gravado): monta a lista e guarda em `resgate_lista_dia` (banco do agente, modo seco) para o João Vitor conferir por SQL — NÃO escreve nada em `pac_contato`. Ligado (por unidade, depois do seco conferido) grava no RH com o slug do CAIXA (não o do CRM), confere antes de gravar e não duplica ao repetir. A identidade é sempre o id da origem (cartão do Kommo, ou crm:<idClient>) e o telefone vem da origem: NUNCA casa por nome. Fica fora quem o cartão tira: etiqueta de não contatar, opt-out, motivo de perda encerrado, ◷ Retomar em, consulta futura. Cartão sem idClient da franquia (campo ⚙ ou vínculo da Sofia) NÃO entra como CONF/FALTOU (nunca se busca por nome): o seco conta quantos ficaram de fora. O seco registra só TOTAIS por unidade e dia (linhas, com telefone, CONF, FALTOU, bytes e os zeros da auditoria: sem ag/df/data válida, ag a mais de 120 dias, CONF que já passou, repetido, bloqueado, FALTOU de quem voltou) — sem nome nem telefone no log. TRAVA: mesmo com a unidade «ligada», CONF e FALTOU só vão ao RH se a unidade estiver em `RESGATE_LISTA_CONF_FALTOU` (slugs do CRM separados por vírgula; vazio = desligada) — a Suzanne decide: «não carregue listas FALTOU/CONF em produção ainda». Ligado, lista sem ninguém para o RH com a coleta LIMPA (sem avisos) termina «vazia» (nada gravado, o dia não repete e não gasta tentativa); com qualquer aviso da coleta é «falhou» e tenta de novo. A franquia tem disjuntor (5 falhas seguidas, 20 s por leitura, 10 min por unidade): a unidade para de ler agendas e o motivo vai nos avisos do seco. Kommo dividido (Caxias/Petrópolis) fica fora desta versão.',
+    risco: 'escreve-campo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'seco',
+    arquivo: 'src/lib/resgate-lista-worker.ts',
+  },
+  // ── rotinas e alertas da Kommo, trazidos para o CRM (Chatwoot) em 14/11/2026 — todos nascem «só no papel» ──
+  {
+    id: 'chatwoot-rotina-esquecidos',
+    chave: 'CHATWOOT_ROTINA_ESQUECIDOS_SLUGS',
+    nome: 'Rotina no Chatwoot: esquecidos por etapa',
+    oQueFaz:
+      'A rotina «esquecidos» da Kommo dentro do CRM, em degraus (sem repetir e sem pular): NÃO COMPARECEU com 1, 3 e 6 dias e EM NEGOCIAÇÃO (Pós-consulta) com 2, 5 e 9 dias sem o paciente responder (contados da falta ou da entrada na etapa, ou da última mensagem do paciente, o que for mais recente). Se o paciente responder (qualquer coisa, inclusive «sair») ou a equipe humana responder depois da falta ou da entrada na etapa, a escada ACABA e não reabre (daí em diante é com a Sofia ou com a equipe). O 1º degrau da qualificação (2 dias) é da «retomada automática» da SDR, não desta. NÃO roda em conversa que está numa sequência de FALTA (falta no dia, falta 48 h) ou de DECISÃO pós-consulta (4, 7 e 30 dias), aberta ou concluída nos últimos 30 dias: uma sequência exclui a outra (na prática, quem tem consulta marcada como «Não compareceu» fica só com a falta 48 h). Cada degrau espera 24 h depois do anterior; a equipe humana falando em qualquer momento depois do início da escada a encerra.',
+    pegadinha:
+      'Roda DENTRO da régua do Chatwoot: precisa de «Régua no Chatwoot» ligada ou «só no papel». Nunca manda para quem tem sem-follow-up, IA pausada pela equipe, «Retomar em», motivo de perda encerrado, currículo, funil de tratamento, ou se alguém da equipe falou nas últimas 24 h. Um telefone, uma conversa que fala; cartão ativo no Kommo = só nota. Usa os modelos já aprovados (reengajamento 48 h, convite ao método e encerramento): se quiser textos próprios de «não compareceu» e de «pós-consulta», é só criar e trocar na tela Robôs. LIGAR ENCERRA o que estava andando: os degraus cujo alvo já passou há mais de 3 dias quando a rotina vai ao ar são dados como perdidos, e os seguintes (que dependem deles) não saem — a escada só nasce de verdade para quem entra na etapa ou falta depois de ligada, e os degraus vencidos há até 3 dias saem em ordem, um por dia no mínimo. TETO: no máximo 50 mensagens a pacientes por dia por unidade (CHATWOOT_ROTINA_TETO_DIA troca o número; o dia conta desde 00h de Belém). O que passa do teto, ou cai no domingo, sai no próximo dia útil: cada degrau vale por até 3 dias depois do alvo; passou disso, é dado como perdido (e os degraus seguintes, que dependem dele, não saem).',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'seco',
+    arquivo: 'src/lib/chatwoot-regua.ts',
+  },
+  {
+    id: 'chatwoot-rotina-exlead',
+    chave: 'CHATWOOT_ROTINA_EXLEAD_SLUGS',
+    nome: 'Rotina no Chatwoot: ex-lead que nunca agendou (30/60/90 dias)',
+    oQueFaz:
+      'Quem nunca teve consulta e hoje está PERDIDO ou EM ESPERA (tem «Retomar em») recebe a reativação 30 dias depois (da entrada na etapa, ou do dia de «Retomar em» para quem está em espera, ou da última mensagem do paciente se ele escreveu depois), a 2ª aos 60 e a 3ª aos 90. Só quem a régua viu ENTRAR na etapa leva os três degraus; o estoque antigo, sem data de entrada, só o 1º (contado da última mensagem do PACIENTE).',
+    pegadinha:
+      'Roda DENTRO da régua do Chatwoot. A reativação da rotina (`rotina-reativacao`) e a da SDR por etiqueta (`sdr-reativacao`) usam o MESMO modelo: se uma já saiu para o contato, a outra espera (nunca sai duas vezes). Âncora: a última mensagem do PACIENTE (nunca a da régua; quem nunca escreveu conta da criação da conversa). No máximo 3 reativações por contato na vida. «Nunca agendou» aqui é: sem data de consulta no cartão (a franquia não é consultada). Nunca manda para sem-follow-up, IA pausada, quem pediu SAIR (conferido em todas as conversas do contato antes de cada envio; falha na leitura = não manda), motivo de perda encerrado (Outra cidade, Clicou por engano, Outra patologia, Plano de saúde, Sem interesse, Bandeira vermelha, Assinou contrato), currículo ou tratamento. Modelos: reativação do lead frio (30), convite ao método (60) e encerramento (90). LIGAR ENCERRA o que estava andando: os degraus cujo alvo já passou há mais de 3 dias quando a rotina vai ao ar são dados como perdidos, e os seguintes (que dependem deles) não saem — a escada só nasce de verdade para quem entra na etapa ou falta depois de ligada, e os degraus vencidos há até 3 dias saem em ordem, um por dia no mínimo. TETO: no máximo 50 mensagens a pacientes por dia por unidade (CHATWOOT_ROTINA_TETO_DIA troca o número; o dia conta desde 00h de Belém). O que passa do teto, ou cai no domingo, sai no próximo dia útil: cada degrau vale por até 3 dias depois do alvo; passou disso, é dado como perdido (e os degraus seguintes, que dependem dele, não saem).',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'seco',
+    arquivo: 'src/lib/chatwoot-regua.ts',
+  },
+  {
+    id: 'chatwoot-rotina-aniversario',
+    chave: 'CHATWOOT_ROTINA_ANIVERSARIO_SLUGS',
+    nome: 'Rotina no Chatwoot: aniversário',
+    oQueFaz:
+      'No dia do aniversário (entre 9h e 12h, horário de Belém) manda os parabéns; quem está em tratamento ativo recebe a versão só de parabéns, sem convite. Fim de semana ou feriado: cumprimenta no 1º dia útil, com até 3 dias de atraso. Uma vez por ano por pessoa.',
+    pegadinha:
+      'A DATA É DA FRANQUIA e só vale com casamento seguro: o nome COMPLETO do contato igual ao da ficha E o WhatsApp da ficha igual ao da conversa, e uma única ficha assim; senão não manda (nunca por busca solta de nome). Os modelos `parau_rotina_aniversario` e `parau_rotina_aniversario_tratamento` ainda precisam ser criados e aprovados na Meta: até lá fica só a nota «modelo não aprovado». A trava de paciente falecido lê o status da ficha, mas SEM PROVA (só se viu «ATIVO»). Vale também para quem está em tratamento (é só parabéns, sem convite). Respeita a pausa da equipe (IA pausada) e o SAIR, como as outras rotinas, além de sem-follow-up, motivo de perda encerrado e currículo. SÓ sai com o modelo APROVADO na caixa de WhatsApp Cloud: nunca como texto livre, nem com a janela de 24 h aberta, nem em caixa sem Cloud (nesses casos fica a nota «modelo não aprovado»); o kit de unidade nova não manda esses dois modelos à Meta. Consulta à franquia: no máximo 25 buscas e 25 fichas novas por ciclo e por caixa. TETO: no máximo 50 mensagens a pacientes por dia por unidade (CHATWOOT_ROTINA_TETO_DIA troca o número; o dia conta desde 00h de Belém). O que passa do teto, ou cai no domingo, sai no próximo dia útil: cada degrau vale por até 3 dias depois do alvo; passou disso, é dado como perdido (e os degraus seguintes, que dependem dele, não saem).',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'seco',
+    arquivo: 'src/lib/chatwoot-aniversario.ts',
+  },
+  {
+    id: 'chatwoot-alerta-sem-resposta',
+    chave: 'CHATWOOT_ALERTA_SEM_RESPOSTA_SLUGS',
+    nome: 'Alerta no Chatwoot: paciente sem resposta',
+    oQueFaz:
+      'Quando a última mensagem da conversa é do paciente e ninguém respondeu (nem a equipe, nem a Sofia, nem robô) há 5 minutos, deixa uma NOTA PRIVADA («Paciente sem resposta há N min») com a prioridade da conversa em Alta e avisa no Telegram do João. Uma vez por espera. Nunca escreve ao paciente.',
+    pegadinha:
+      'Só entre 8h e 20h (seg–sáb) e só para mensagem dos últimos 60 minutos (a volta de uma queda não vira rajada). Agradecimento («ok», «obrigada», 👍) não alerta. Contato com a etiqueta «interno» não alerta. A régua olha a cada 10 minutos, então o alerta chega entre 5 e 15 minutos depois. Se a última mensagem for uma nota privada, a régua não enxerga a espera. Os grupos das unidades no Telegram ainda não existem: o aviso vai só para o João.',
+    risco: 'escreve-campo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'seco',
+    arquivo: 'src/lib/chatwoot-regua.ts',
+  },
+  {
+    id: 'chatwoot-prometeu-sem-marcar',
+    chave: 'CHATWOOT_PROMETEU_SEM_MARCAR_SLUGS',
+    nome: 'Alerta no Chatwoot: a Sofia disse que marcou e não marcou',
+    oQueFaz:
+      'Quando a Sofia diz ao paciente que a consulta está marcada, reservada ou confirmada («fica reservado sexta às 9h», «te espero amanhã») e não há consulta — nem marcada por ela, nem no cartão (a agenda da franquia grava a data na conversa) —, deixa uma NOTA PRIVADA para a equipe ligar e marcar e avisa o João. Um alerta por conversa por dia.',
+    pegadinha:
+      'Usa o mesmo detector de frases da Kommo (pergunta, oferta e condição não contam). Confere 10 minutos depois da fala, para o caso de o paciente responder e a Sofia marcar em seguida. Paciente em tratamento não alerta. Diferente da Kommo, a franquia é consultada só pela agenda que já preenche a conversa (janela de ontem a 14 dias): marcação da recepção fora dessa janela ainda pode gerar alerta.',
+    risco: 'escreve-campo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'seco',
+    arquivo: 'src/lib/chatwoot-regua.ts',
+  },
+  {
+    id: 'chatwoot-agendamento-perdido',
+    chave: 'CHATWOOT_AGENDAMENTO_PERDIDO_SLUGS',
+    nome: 'Alerta no Chatwoot: agendamento perdido (sem alarme falso)',
+    oQueFaz:
+      'Quando a Sofia ofereceu horários e a consulta não foi marcada, 90 minutos depois deixa uma NOTA PRIVADA «agendamento perdido» e avisa o João — só se o paciente RESPONDEU depois da oferta, não adiou (sem «Retomar em»/motivo de espera) e a equipe ainda pode agir (entre 8h e 20h). Um por conversa por dia.',
+    pegadinha:
+      'Já nasce com o filtro da Kommo embutido (adiou, nunca respondeu, madrugada). A oferta é gravada pela Sofia no ligado a partir de agora: não existe histórico de antes. Marcação feita pela recepção fora da janela da agenda (ontem a 14 dias) ainda pode gerar alerta.',
+    risco: 'escreve-campo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'seco',
+    arquivo: 'src/lib/chatwoot-regua.ts',
+  },
+  {
+    id: 'chatwoot-aviso-agendamento',
+    chave: 'CHATWOOT_AVISO_AGENDAMENTO_SLUGS',
+    nome: 'Aviso no WhatsApp quando a Sofia marca (Chatwoot)',
+    oQueFaz: 'Avisa no WhatsApp do João, no instante, toda vez que a Sofia marca uma consulta pelo Chatwoot — e para quando. «Só no papel» grava no banco (`chatwoot_regua_disparo`) o aviso que mandaria, sem nota na conversa.',
+    pegadinha: 'É por unidade de propósito: ligar na rede toda vira metralhadora. Vale nos primeiros dias de uma unidade nova.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'seco',
+    arquivo: 'src/lib/chatwoot-ia.ts',
+  },
+  {
+    id: 'extensao-whatsapp',
+    chave: 'EXTENSAO_WHATSAPP_SLUGS',
+    nome: 'Extensão «Doutor Digital no WhatsApp Web»',
+    oQueFaz:
+      'Libera o painel lateral da extensão do Chrome para a recepção da unidade: ao lado da conversa aberta no WhatsApp Web mostra o cartão do paciente (lead novo ou paciente, etapa no CRM, avaliação e sessões na franquia, se a IA está ativa) e tem os botões «Pausar IA nesta conversa» e «Religar IA». Desligada, ninguém da unidade consegue entrar e as sessões abertas caem na hora.',
+    pegadinha:
+      'A extensão NUNCA envia mensagem, nunca clica nem digita no WhatsApp e nunca lê o texto das mensagens nem a lista de conversas (risco de banimento do número): só diz qual conversa está aberta. A única escrita é a pausa/religar da IA, a MESMA etiqueta «ia-pausada» do CRM, em conversa da própria unidade. O login é o do CRM da clínica (token próprio, 7 dias, revogável em /api/extensao/tokens). Só unidade do CRM novo (Chatwoot): unidade do Kommo ainda não tem o cartão. Precisa de EXTENSAO_IDS no servidor (o id fixo da extensão) para o navegador aceitar a origem.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/controllers/extensao.controller.ts',
+  },
+  {
+    id: 'capi-whatsapp',
+    chave: 'CAPI_WHATSAPP_SLUGS',
+    nome: 'Sinal para o anúncio pelos botões da extensão (CAPI)',
+    oQueFaz:
+      'Quando a recepção aperta «Lead qualificado» ou «Agendou» no painel da extensão do WhatsApp Web, manda UM evento para a Meta (Conversions API for Business Messaging: LeadSubmitted e Purchase) ligado ao anúncio de onde a conversa veio (ctwa_clid), no lugar da etiqueta Lead/Pago que a agência pede que a clínica ponha à mão no app. «Só no papel» não chama a Meta nem para descobrir o dataset: registra e loga «enviaria evento X para a conversa Y (anúncio Z)».',
+    pegadinha:
+      'Só conversa de anúncio «Clique para o WhatsApp» com ctwa_clid guardado (Parauapebas: o servidor guarda o do Kapso); lead orgânico não gera evento e o botão não grava nada. UM evento por conversa e botão (a Meta não deduplica este caminho; tempo esgotado sem resposta fica «incerto» e não repete). Unidade que já etiqueta à mão: marque etiquetaManual na CAPI_WHATSAPP_CONFIG (JSON por unidade: datasetId, eventoLead, eventoAgendou, valor, etiquetaManual, conviveComChatwootCapi) para não contar em dobro. ATENÇÃO, DOIS ESCRITORES: o chatwoot-capi já manda AddToCart/InitiateCheckout/Purchase quando a etapa muda; o botão «Agendou» (Purchase, como pede a agência) NÃO envia enquanto o chatwoot-capi estiver ativo na unidade, a menos que a configuração tenha conviveComChatwootCapi:true. Convivendo, os dois dividem a MESMA linha capi:<Evento> e sai UM evento por conversa, de quem gravar primeiro: se o botão manda o Purchase antes, o «Fechou tratamento» (valor fixo do chatwoot-capi) NÃO manda o seu depois; se o chatwoot-capi mandou antes, o botão responde «já enviado». Os dois botões não podem ter o mesmo evento (a configuração é recusada). Se a Meta RECUSA o evento (código do anúncio inválido), o botão fica «recusado» e não oferece nova tentativa; token/dataset recusado espera 5 min. Purchase exige valor na configuração. Usa o mesmo token de anúncios da unidade (META_ADS_TOKEN_<SUFIXO>). Não mexe em etapa nem escreve no CRM.',
+    risco: 'manda-dado-externo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/capi-whatsapp.ts',
+  },
+  {
+    id: 'sem-promessa-reembolso',
+    chave: 'SEM_PROMESSA_REEMBOLSO_SLUGS',
+    nome: 'Sofia não promete recibo/nota fiscal que a unidade não oferece, nem garante reembolso do plano',
+    oQueFaz:
+      'Trava na SAÍDA da resposta (depois do modelo, antes do paciente). 1) Se a ficha da unidade proíbe ou não diz que emite recibo, nota fiscal ou parecer, a oração que promete («a gente emite recibo pra você pedir reembolso») sai e o valor da consulta fica. 2) Em qualquer unidade, a frase que GARANTE o reembolso («o plano vai reembolsar você», «reembolso garantido») sai: quem decide é o plano.',
+    pegadinha:
+      'Não grava nada. Ligada, faz TRÊS coisas na unidade: corta texto da resposta (a trava), troca o parágrafo «ATENDE PELO PLANO?» do roteiro de objeções da rede (a regra da unidade vence o roteiro; recibo/nota/parecer só se as fontes dizem) e põe o aviso <convenio_neste_turno> quando o paciente fala de convênio e a unidade tem regra ensinada. Desligada, o prompt é o da main (menos a frase-modelo «A gente emite recibo pra você pedir reembolso», que saiu para todas). Só vale em clínica, e só quando o paciente fala de convênio/plano ou a própria frase fala de plano/reembolso (recibo do Pix, do sinal e de cancelamento não são tocados). A parte «unidade que não oferece» olha o prompt da unidade e as Fontes; quem emite só por regra ensinada, FAQ ou base de conhecimento (Caxias e Petrópolis) pode ter frase correta cortada, por isso as duas ficam de fora em código. Piloto: Araguaína, Boa Vista e Taubaté. TODO antes de abrir para a rede: a trava lê só Unit.systemPrompt e source*; tem que ler também unit_lessons, AgentConfig e a base de conhecimento. Medir antes de abrir para as outras.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/sem-promessa-de-reembolso.ts',
+    foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
   },
 ] as const;
 

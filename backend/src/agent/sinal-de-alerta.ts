@@ -23,6 +23,14 @@ export const ETIQUETA_PRIORIDADE = '🔴 PRIORIDADE';
 /** Plano B se o Kommo recusar o emoji (nunca provado: ver `avisarSinalDeAlerta`). */
 export const ETIQUETA_PRIORIDADE_SEM_EMOJI = 'PRIORIDADE';
 
+/**
+ * O cartão está marcado como sinal de alerta? Aceita as duas grafias e a que o Kommo devolve quando engole o emoji
+ * (" PRIORIDADE", com espaço na frente — Araguaína 30463676, 03/12/2026). Compara a palavra inteira, sem caixa.
+ */
+export function temEtiquetaDePrioridade(nomes: ReadonlyArray<string | null | undefined>): boolean {
+  return nomes.some((n) => /(^|[^\p{L}])prioridade([^\p{L}]|$)/iu.test((n ?? '').trim()));
+}
+
 /** Motivo de `pausar_ia` que é sinal de alerta — rede de segurança para quando o modelo esquece a flag. */
 export const MOTIVO_SINAL_DE_ALERTA = new RegExp(
   [

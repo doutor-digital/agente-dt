@@ -1,3 +1,4 @@
+import { cartoesParaJuntarHandler } from '../controllers/cartoes-para-juntar.controller.js';
 import { prisma } from '../lib/prisma.js';
 import { Router } from 'express';
 import { handleKommoWebhook } from '../controllers/webhook.controller.js';
@@ -128,6 +129,13 @@ import {
   getWhatsappTemplatesHandler,
   syncWhatsappCostsHandler,
 } from '../controllers/whatsapp-costs.controller.js';
+import { instagramPostsV1Handler, instagramResumoV1Handler, instagramSerieV1Handler } from '../controllers/metricas-v1-instagram.controller.js';
+import { instagramConectarHandler, instagramRetornoHandler } from '../controllers/metricas-v1-instagram-conectar.controller.js';
+import { fontesV1Handler, rotaV1NaoExiste, whatsappCustosV1Handler, whatsappModelosV1Handler } from '../controllers/metricas-v1.controller.js';
+import { funilV1Handler } from '../controllers/metricas-v1-funil.controller.js';
+import {
+  anunciosAnunciosV1Handler, anunciosCampanhasV1Handler, anunciosContasV1Handler, anunciosEscolherContaV1Handler, anunciosResumoV1Handler, anunciosSerieV1Handler,
+} from '../controllers/metricas-v1-anuncios.controller.js';
 import {
   getPromptPerformanceHandler,
   getConversationEvaluationHandler,
@@ -162,11 +170,12 @@ import {
 } from '../controllers/funil.controller.js';
 import { assistenteModeloPreenchidoHandler, assistenteAvaliarHandler, assistenteRespostasHandler, assistenteEstadoHandler, assistentePausaAcaoHandler, assistentePausaEstadoHandler, assistentePerguntarHandler, assistenteSugerirHandler } from '../controllers/assistente.controller.js';
 import { robosAutomacaoMudarHandler, robosAutomacoesHandler, robosEnviadosHandler, robosHandler, robosMudarHandler } from '../controllers/robos.controller.js';
+import { ligarInfoHandler, ligarRegistrarHandler } from '../controllers/ligar.controller.js';
 import { tarefasBuscarHandler, tarefasCancelarHandler, tarefasConfirmarHandler, tarefasContextoHandler, tarefasCriarHandler, tarefasEditarHandler, tarefasFeitaHandler, tarefasHandler, tarefasModelosHandler, tarefasRecentesHandler, tarefasResultadoHandler, tarefasZapHandler } from '../controllers/tarefas.controller.js';
 import { disparosAjusteHandler, disparosAprovarHandler, disparosCancelarHandler, disparosContarHandler, disparosHandler, disparosMontarHandler, disparosOndaHandler, disparosOpcoesHandler, disparosRelatorioHandler } from '../controllers/disparos.controller.js';
 import { agentePausarHandler, agentePausaVerHandler, agenteReligarHandler } from '../controllers/agente-pausa.controller.js';
 import { agenteDetalheHandler, agenteNovoPedidoHandler, agentePainelHandler, agentePedidosHandler, agenteRegistroHandler, agenteRevisarHandler } from '../controllers/agente-chatwoot.controller.js';
-import { agenteKommoEstadoHandler, agenteKommoNovoPedidoHandler, agenteKommoPainelHandler, agenteKommoPausadasHandler, agenteKommoPedidosHandler } from '../controllers/agente-kommo.controller.js';
+import { agenteKommoEstadoHandler, agenteKommoNovoPedidoHandler, agenteKommoPainelHandler, agenteKommoPausadasHandler, agenteKommoPedidosHandler, agenteKommoResultadosHandler } from '../controllers/agente-kommo.controller.js';
 import { centralChamadoFeitoHandler, centralChamadosHandler, centralEstadoHandler, centralGeralHandler, centralPessoaHandler } from '../controllers/central.controller.js';
 import { lidaEvolutionHandler } from '../lib/chatwoot-lida.js';
 import { eventoChatwootHandler } from '../lib/chatwoot-ia.js';
@@ -199,6 +208,7 @@ import {
 } from '../controllers/users.controller.js';
 import { KommoService } from '../services/kommo.service.js';
 import { requireAuth, requireSuperAdmin, requireUnitAccess } from '../middleware/auth.js';
+import { extensao } from '../controllers/extensao.controller.js';
 import {
   publicPausarHandler,
   publicRetomarHandler,
@@ -386,6 +396,21 @@ apiRouter.get('/health/ia', saudeIaExternaHandler);
 
 apiRouter.post('/auth/login', loginHandler);
 
+// Extensão «Doutor Digital no WhatsApp Web» (painel lateral do Chrome; 03/12/2026): token próprio por unidade, só a origem da extensão.
+// A extensão NUNCA envia mensagem nem lê o texto das conversas — aqui também não existe rota que envie.
+apiRouter.post('/extensao/login', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().login(req, res));
+apiRouter.post('/extensao/logout', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().logout(req, res));
+apiRouter.get('/extensao/eu', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().eu(req, res));
+apiRouter.post('/extensao/conversa', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().conversa(req, res));
+apiRouter.post('/extensao/saude', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().saude(req, res));
+apiRouter.post('/extensao/sinal', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().sinal(req, res));
+apiRouter.post('/extensao/pausa', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().pausar(req, res));
+apiRouter.delete('/extensao/pausa', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().religar(req, res));
+// administração dos tokens (sessão do painel, super-administrador)
+apiRouter.get('/extensao/tokens', requireAuth, requireSuperAdmin, (req, res) => extensao().listarTokens(req, res));
+apiRouter.delete('/extensao/tokens/:id', requireAuth, requireSuperAdmin, (req, res) => extensao().revogarToken(req, res));
+apiRouter.post('/extensao/revogar', requireAuth, requireSuperAdmin, (req, res) => extensao().revogarDoEmail(req, res));
+
 // Recepção pausa a Sofia pela página /pausa/:slug com o código da unidade (sem sessão).
 apiRouter.get('/public/pausa/:slug', publicStatusHandler);
 apiRouter.post('/public/pausa/:slug', publicPausarHandler);
@@ -418,6 +443,7 @@ apiRouter.get('/public/agente/registro', agenteRegistroHandler);
 apiRouter.get('/public/agente-kommo/:slug/estado', agenteKommoEstadoHandler);
 apiRouter.get('/public/agente-kommo/:slug/painel', agenteKommoPainelHandler);
 apiRouter.get('/public/agente-kommo/:slug/pausadas', agenteKommoPausadasHandler);
+apiRouter.get('/public/agente-kommo/:slug/resultados', agenteKommoResultadosHandler);
 apiRouter.get('/public/agente-kommo/:slug/pedidos', agenteKommoPedidosHandler);
 apiRouter.post('/public/agente-kommo/:slug/pedidos', agenteKommoNovoPedidoHandler);
 // tela Robôs do Chatwoot (14/11): lista, enviados e configuração por robô — login do Chatwoot; só administrador altera
@@ -444,6 +470,8 @@ apiRouter.get('/public/tarefas/recentes', tarefasRecentesHandler);
 apiRouter.get('/public/tarefas/modelos', tarefasModelosHandler);
 apiRouter.post('/public/tarefas', tarefasCriarHandler);
 apiRouter.post('/public/tarefas/zap', tarefasZapHandler);
+apiRouter.get('/public/tarefas/ligar', ligarInfoHandler);
+apiRouter.post('/public/tarefas/ligacao', ligarRegistrarHandler);
 apiRouter.post('/public/tarefas/:id/editar', tarefasEditarHandler);
 apiRouter.post('/public/tarefas/:id/cancelar', tarefasCancelarHandler);
 apiRouter.post('/public/tarefas/:id/confirmar', tarefasConfirmarHandler);
@@ -627,6 +655,27 @@ apiRouter.get('/integracoes', chaveDeServicoOuSessao(requireAuth, requireSuperAd
 apiRouter.get('/integracoes/painel', requireAuth, requireSuperAdmin, painelIntegracoesHandler);
 apiRouter.put('/integracoes/:slug/:provedor', requireAuth, requireSuperAdmin, salvarChaveHandler);
 
+// API de métricas da Meta (`/api/v1`, SÓ leitura): a autenticação é a sessão do Chatwoot + gestão da conta, conferida DENTRO de cada handler
+// (não é o requireAuth do console). Acima dele de propósito: sem isto o requireAuth responderia 401 de «console» a uma sessão do Chatwoot.
+apiRouter.get('/v1/fontes', fontesV1Handler);
+apiRouter.get('/v1/whatsapp/custos', whatsappCustosV1Handler);
+apiRouter.get('/v1/whatsapp/modelos', whatsappModelosV1Handler);
+apiRouter.get('/v1/anuncios/resumo', anunciosResumoV1Handler);
+apiRouter.get('/v1/anuncios/campanhas', anunciosCampanhasV1Handler);
+apiRouter.get('/v1/anuncios/anuncios', anunciosAnunciosV1Handler);
+apiRouter.get('/v1/anuncios/serie', anunciosSerieV1Handler);
+apiRouter.get('/v1/anuncios/contas', anunciosContasV1Handler);
+apiRouter.get('/v1/funil', funilV1Handler);
+// a ÚNICA escrita de `/v1`: a gestão escolhe a conta de anúncios da clínica (só vale id que o token da clínica enxerga)
+apiRouter.post('/v1/anuncios/conta', anunciosEscolherContaV1Handler);
+apiRouter.get('/v1/instagram/resumo', instagramResumoV1Handler);
+apiRouter.get('/v1/instagram/posts', instagramPostsV1Handler);
+apiRouter.get('/v1/instagram/serie', instagramSerieV1Handler);
+// ligar o alcance: o endereço de autorização (sessão do CRM, só a administradora) e o RETORNO fixo que a Meta chama (sem sessão: vale o `state` assinado e de uso único)
+apiRouter.get('/v1/instagram/conectar', instagramConectarHandler);
+apiRouter.get('/v1/instagram/conectar/retorno', instagramRetornoHandler);
+apiRouter.use('/v1', rotaV1NaoExiste);
+
 apiRouter.use(requireAuth);
 
 apiRouter.get('/auth/me', meHandler);
@@ -709,6 +758,7 @@ apiRouter.get('/reports/errors', reportErrorsHandler);
 apiRouter.get('/reports/whatsapp-cost', reportWhatsappCostHandler);
 
 apiRouter.get('/units/:id/lead-field-rules', requireUnitAccess, listLeadFieldRulesHandler);
+apiRouter.get('/units/:id/cartoes-para-juntar', requireUnitAccess, cartoesParaJuntarHandler);
 apiRouter.get(
   '/units/:id/lead-field-rules/coverage',
   requireUnitAccess,

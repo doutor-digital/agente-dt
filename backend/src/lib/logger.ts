@@ -3,6 +3,7 @@ import type { LogLevel } from '@prisma/client';
 import { env } from './env.js';
 import { prisma } from './prisma.js';
 import { limparParaLog, mascararTexto } from './log-sem-segredo.js';
+import { emSimulacao } from '../simulacao/contexto.js';
 
 const MSG_MAX = 2_000;
 const CONTEXT_MAX_BYTES = 64_000;
@@ -84,6 +85,8 @@ export function extractLog(args: unknown[]): ExtractedLog {
 }
 
 function persistLog(numericLevel: number, args: unknown[]): void {
+  // Simulador da clínica: o aviso de um teste não vira linha de `system_logs` do atendimento (continua no log do processo).
+  if (emSimulacao()) return;
   const level = LEVEL_MAP[numericLevel];
   if (!level) return;
   const { msg, module, unitId, traceId, context } = extractLog(args);

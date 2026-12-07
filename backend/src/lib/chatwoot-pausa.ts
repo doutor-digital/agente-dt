@@ -10,7 +10,7 @@
  *    pausa e a conversa passa a ser de quem respondeu ("assumir o atendimento");
  *  - sai mensagem pelo CELULAR (coexistência do WhatsApp oficial: o Chatwoot grava o eco como saída sem remetente, com
  *    `content_attributes.external_echo`; na caixa antiga do Evolution, o usuário 7 "📱 Celular da unidade") → pausa, sem mudar quem atende.
- * Volta sozinha quando a conversa é RESOLVIDA (a próxima conversa do paciente começa com a IA ativa).
+ * Volta sozinha quando a conversa é RESOLVIDA — o status virando «resolvida», não a conversa já resolvida que ganhou a pausa (a próxima conversa do paciente começa com a IA ativa).
  * Nada vai ao paciente: só etiqueta, atribuição, atributos e uma nota privada.
  */
 import { logger } from './logger.js';
@@ -63,10 +63,31 @@ export function eventoDePausa(corpo: any, caixas: Readonly<Record<number, string
   return { conversa, slug, autor: { tipo: 'pessoa', id, nome: String(sender.name ?? '').trim() || `usuário ${id}` } };
 }
 
-/** `conversation_updated` de conversa RESOLVIDA que ainda está pausada, numa caixa do mapa → reativar; senão null. */
+/**
+ * O aviso diz que o STATUS da conversa acabou de virar «resolvida»? O Chatwoot manda `conversation_updated` a cada alteração (etiqueta, atributo,
+ * atribuição) e o corpo traz o status ATUAL: uma conversa que JÁ estava resolvida e ganhou a etiqueta `ia-pausada` chega como «resolved + ia-pausada»,
+ * idêntica à de quem acabou de ser resolvida. O que as separa é `changed_attributes` (`[{status:{previous_value,current_value}}]`, nulo quando só
+ * etiqueta/atributo mudou) — ou o evento `conversation_status_changed`, que só existe quando o status mudou.
+ */
+export function virouResolvida(corpo: any): boolean {
+  if (String(corpo?.status ?? '') !== 'resolved') return false;
+  if (corpo?.event === 'conversation_status_changed') return true;
+  const mudancas: unknown[] = Array.isArray(corpo?.changed_attributes) ? corpo.changed_attributes : corpo?.changed_attributes && typeof corpo.changed_attributes === 'object' ? [corpo.changed_attributes] : [];
+  return mudancas.some((m) => {
+    const st = (m as any)?.status;
+    return String(st?.current_value ?? '') === 'resolved' && String(st?.previous_value ?? '') !== 'resolved';
+  });
+}
+
+/**
+ * Conversa que ACABOU de ser resolvida e ainda está pausada, numa caixa do mapa → reativar; senão null.
+ * Resolvida ANTES e pausada agora (a equipe respondeu pelo celular numa conversa encerrada por inatividade) NÃO reativa: a pausa é de agora.
+ * Incidente de 30/11/2026 (conversa 104): a pausa gravava a etiqueta, o aviso «resolved + ia-pausada» voltava, a pausa era desfeita no mesmo segundo
+ * (duas vezes: etiqueta e atributo) e a Sofia atendeu paciente com a sessão marcada.
+ */
 export function eventoDeReativacao(corpo: any, caixas: Readonly<Record<number, string>> = CAIXAS_REGUA): { conversa: number } | null {
   if (corpo?.event !== 'conversation_updated' && corpo?.event !== 'conversation_status_changed') return null;
-  if (String(corpo?.status ?? '') !== 'resolved') return null;
+  if (!virouResolvida(corpo)) return null;
   const conversa = numero(corpo?.id);
   const caixa = numero(corpo?.inbox_id);
   if (!conversa || !caixa || !caixas[caixa]) return null;
@@ -78,6 +99,8 @@ export interface ConversaDaPausa {
   etiquetas: string[];
   atendente: number | null;
   attrs: Record<string, unknown>;
+  /** status da conversa no Chatwoot (`open`, `resolved`…): a volta sozinha da pausa só acontece quando ele MUDA para `resolved` */
+  status?: string | null;
 }
 
 export interface PortaDaPausa {
@@ -90,18 +113,23 @@ export interface PortaDaPausa {
   agora(): Date;
 }
 
+/** A conversa crua do Chatwoot (`GET conversations/:id`) no formato da pausa. Lança 404 se não for uma conversa. */
+export function conversaDaPausaDeRaw(raw: any): ConversaDaPausa {
+  if (!raw || !numero(raw.id)) throw Object.assign(new Error('conversa não encontrada'), { status: 404 });
+  return {
+    etiquetas: Array.isArray(raw.labels) ? raw.labels.map(String) : [],
+    atendente: numero(raw?.meta?.assignee?.id),
+    attrs: raw.custom_attributes && typeof raw.custom_attributes === 'object' ? { ...raw.custom_attributes } : {},
+    status: typeof raw.status === 'string' ? raw.status : null,
+  };
+}
+
 /** O Chatwoot, com o token da conta (eventos) ou com o login de quem clicou (painel: a atribuição sai no nome dela). */
 export function portaDaPausaDoChatwoot(ctx: ContextoChatwoot, sessao: SessaoDoChatwoot | null = null): PortaDaPausa {
   const o = sessao ? { sessao } : {};
   return {
     async conversa(id) {
-      const raw = (await chamar(ctx, 'GET', `conversations/${id}`, o)) as any;
-      if (!raw || !numero(raw.id)) throw Object.assign(new Error('conversa não encontrada'), { status: 404 });
-      return {
-        etiquetas: Array.isArray(raw.labels) ? raw.labels.map(String) : [],
-        atendente: numero(raw?.meta?.assignee?.id),
-        attrs: raw.custom_attributes && typeof raw.custom_attributes === 'object' ? { ...raw.custom_attributes } : {},
-      };
+      return conversaDaPausaDeRaw(await chamar(ctx, 'GET', `conversations/${id}`, o));
     },
     async etiquetas(id, lista) {
       await chamar(ctx, 'POST', `conversations/${id}/labels`, { ...o, corpo: { labels: lista } });
@@ -140,8 +168,25 @@ export async function pausar(conversa: number, autor: AutorDaPausa, p: PortaDaPa
   return jaPausada ? 'ja-pausada' : 'pausou';
 }
 
-/** Tira a pausa. `quem` = nome de quem reativou (painel) ou null (conversa resolvida). */
+/** reativações em andamento por conversa: o mesmo fim de conversa chega em dois avisos (`conversation_updated` e `conversation_status_changed`) quase juntos */
+const reativando = new Map<number, Promise<unknown>>();
+
+/**
+ * Tira a pausa. `quem` = nome de quem reativou (painel) ou null (conversa resolvida).
+ * Uma de cada vez por conversa: a segunda chamada simultânea espera a primeira, relê a conversa, vê que não está mais pausada e não repete a nota.
+ */
 export async function reativar(conversa: number, quem: string | null, p: PortaDaPausa): Promise<'reativou' | 'nao-estava-pausada'> {
+  const antes = reativando.get(conversa) ?? Promise.resolve();
+  const minha = antes.catch(() => undefined).then(() => reativarAgora(conversa, quem, p));
+  reativando.set(conversa, minha);
+  try {
+    return await minha;
+  } finally {
+    if (reativando.get(conversa) === minha) reativando.delete(conversa);
+  }
+}
+
+async function reativarAgora(conversa: number, quem: string | null, p: PortaDaPausa): Promise<'reativou' | 'nao-estava-pausada'> {
   const c = await p.conversa(conversa);
   if (!c.etiquetas.includes(ETIQUETA_PAUSA)) return 'nao-estava-pausada';
   await p.etiquetas(conversa, c.etiquetas.filter((e) => e !== ETIQUETA_PAUSA));

@@ -12,6 +12,8 @@ import { mascararDestinoDoPedido } from './asaas-escrita.js';
 import { registrarEscritaAsaas } from './asaas-ferramentas.js';
 import { cancelarCobranca, editarCliente, editarCobranca, estornarCobranca, limitesEDestinos, transferir } from './asaas-operacoes.js';
 import { FALHA_DO_BANCO, lerDestinos, type DestinosLidos } from './asaas-limites.js';
+import { manterOLacoVivoNoArquivo } from '../lib/laco-vivo-de-teste.js';
+manterOLacoVivoNoArquivo();
 
 const Q = { id: 'u1', email: 'joao@exemplo.com' };
 const CPF = '529.982.247-25';

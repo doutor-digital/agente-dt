@@ -16,3 +16,8 @@ widget
 
 # questionário de clínica REAL (dado pessoal: e-mail das atendentes, chave Pix, telefone): nunca vai para o GitHub (kit de unidade)
 ops/kit-unidade/unidades/privado/
+
+# caso dourado do voltar-no-tempo = fala de paciente (o repositório é PÚBLICO): mora em ~/.vnt-casos, nunca aqui
+backend/src/eval/casos-dourados/
+.vnt-casos/
+.vnt-tmp/

@@ -57,8 +57,10 @@ test('responde o plano na hora, mas não emenda o valor: primeiro a dor', () => 
   assert.match(regraDoPlano, /onde dói/);
 });
 
-test('reembolso só depois do valor', () => {
+test('reembolso só depois do valor, e sem a frase-modelo de recibo', () => {
   assert.match(regraDoPlano, /reembolso[\s\S]*DEPOIS do valor/);
+  // 05/12: a frase-modelo «A gente emite recibo pra você pedir reembolso…» saiu (o modelo copiava o exemplo e ignorava a ressalva); com a chave desligada o resto é o de antes
+  assert.doesNotMatch(regraDoPlano, /A gente emite recibo/);
 });
 
 test('a ordem antiga de voltar ao valor com PIX não volta', () => {

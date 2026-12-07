@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { emSimulacao, registrarEfeitoBloqueado } from '../simulacao/contexto.js';
 import { logger } from './logger.js';
 
 /**
@@ -24,6 +25,11 @@ export function configurado(): boolean {
 
 /** true = mandou; false = sem config, em janela de silêncio, ou falhou (já logado). */
 export async function avisarJoao(texto: string, chave: string, intervaloMs: number = INTERVALO_PADRAO_MS): Promise<boolean> {
+  // Simulador da clínica: antes de tocar `ultimo` — um aviso de teste não pode gastar a janela de silêncio de um aviso de verdade.
+  if (emSimulacao()) {
+    registrarEfeitoBloqueado('whatsapp', 'aviso ao João');
+    return false;
+  }
   const agora = Date.now();
   const anterior = ultimo.get(chave);
   if (anterior !== undefined && agora - anterior < intervaloMs) return false;

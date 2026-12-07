@@ -43,7 +43,7 @@ function bancoFalso(o: { mudancas?: Array<{ automacao: string; por: string | nul
 
 const SLUG = 'doutor-hernia-parauapebas';
 
-test('a lista: grupos na ordem, as seis chatwoot-*, os comportamentos da Sofia do Chatwoot e as fixas só de leitura', async () => {
+test('a lista: grupos na ordem, as chatwoot-* (as seis de sempre e as sete rotinas e alertas), os comportamentos da Sofia do Chatwoot e as fixas só de leitura', async () => {
   _semearParaTeste([{ slug: SLUG, automacao: 'chatwoot-regua', estado: 'seco' }, { slug: SLUG, automacao: 'chatwoot-ia', estado: 'ligado' }]);
   const { banco } = bancoFalso();
   const l = await A.automacoesDaUnidade(banco, SLUG, { env: {} });
@@ -52,8 +52,8 @@ test('a lista: grupos na ordem, as seis chatwoot-*, os comportamentos da Sofia d
   // toda automação chatwoot-* do catálogo aparece (nenhuma nova fica de fora)
   // (as ÚNICAS de fora de propósito: o disparo em massa e as tarefas que mandam mensagem sozinhas só a Doutor Digital liga, pelo console — a clínica não as liga pela tela)
   // e as duas que mandam mensagem sozinhas NÃO aparecem na tela da clínica
-  assert.ok(!ids.includes('chatwoot-tarefas') && !ids.includes('chatwoot-disparo') && !ids.includes('chatwoot-demora') && !ids.includes('chatwoot-vigia') && !ids.includes('chatwoot-agenda-so-com-sim') && !ids.includes('chatwoot-sofia-parou') && !ids.includes('chatwoot-sofia-resgate') && !ids.includes('chatwoot-preco-unico'), 'só a Doutor Digital liga: a tela Robôs da clínica não mostra nem muda (o vigia manda aviso ao João e ao grupo; a trava muda o que a Sofia grava)');
-  for (const a of AUTOMACOES.filter((x) => x.id.startsWith('chatwoot-') && x.id !== 'chatwoot-disparo' && x.id !== 'chatwoot-tarefas' && x.id !== 'chatwoot-demora' && x.id !== 'chatwoot-vigia' && x.id !== 'chatwoot-agenda-so-com-sim' && x.id !== 'chatwoot-sofia-parou' && x.id !== 'chatwoot-sofia-resgate' && x.id !== 'chatwoot-preco-unico')) assert.ok(ids.includes(a.id), `${a.id} sumiu da tela`);
+  assert.ok(!ids.includes('chatwoot-tarefas') && !ids.includes('chatwoot-disparo') && !ids.includes('chatwoot-demora') && !ids.includes('chatwoot-vigia') && !ids.includes('chatwoot-agenda-so-com-sim') && !ids.includes('chatwoot-sofia-parou') && !ids.includes('chatwoot-sofia-resgate') && !ids.includes('chatwoot-preco-unico') && !ids.includes('chatwoot-aviso-agendamento'), 'só a Doutor Digital liga: a tela Robôs da clínica não mostra nem muda (o vigia manda aviso ao João e ao grupo; a trava muda o que a Sofia grava)');
+  for (const a of AUTOMACOES.filter((x) => x.id.startsWith('chatwoot-') && x.id !== 'chatwoot-disparo' && x.id !== 'chatwoot-tarefas' && x.id !== 'chatwoot-demora' && x.id !== 'chatwoot-vigia' && x.id !== 'chatwoot-agenda-so-com-sim' && x.id !== 'chatwoot-sofia-parou' && x.id !== 'chatwoot-sofia-resgate' && x.id !== 'chatwoot-preco-unico' && x.id !== 'chatwoot-aviso-agendamento')) assert.ok(ids.includes(a.id), `${a.id} sumiu da tela`);
   assert.ok(!ids.includes('chatwoot-disparo'), 'chatwoot-disparo NÃO pode aparecer na tela da clínica');
   // ordem dos grupos
   const ordem = l.map((x) => x.grupo);
@@ -109,7 +109,7 @@ test('as fixas leem o estado do MESMO ambiente que o código lê; sem interrupto
   assert.equal((await estado({ CHATWOOT_SOFIA_COMO_BOT: '1', CHATWOOT_SOFIA_BOT_TOKEN: 'token-do-robo-123456', CHATWOOT_SOFIA_ATENDENDO: '0' }))['fixa-sofia-atendendo'], 'desligado', '«0» desliga o «Sofia atendendo»');
   assert.equal((await estado({ CHATWOOT_SOFIA_COMO_BOT: '1' }))['fixa-sofia-atendendo'], 'desligado', 'COMO_BOT=1 sem token do robô: o código não age, o painel não pode dizer ligado');
   // e as variáveis citadas existem de verdade no código que as lê
-  const codigo = ['chatwoot-assistente-ui.ts', 'chatwoot-guia-etapas.ts', 'chatwoot-origem.ts', 'chatwoot-anuncio.ts', 'chatwoot-sofia-bot.ts', 'chatwoot-sofia-atendendo.ts', 'chatwoot-selo-sofia.ts', 'chatwoot-rotulo-robo.ts', 'chatwoot-cartao-enxuto.ts', 'chatwoot-modelo-preenchido-ui.ts'].map((f) => fonte(`./${f}`)).join('\n');
+  const codigo = ['chatwoot-assistente-ui.ts', 'chatwoot-guia-etapas.ts', 'chatwoot-origem.ts', 'chatwoot-anuncio.ts', 'chatwoot-sofia-bot.ts', 'chatwoot-sofia-atendendo.ts', 'chatwoot-selo-sofia.ts', 'chatwoot-botao-pausar.ts', 'chatwoot-rotulo-robo.ts', 'chatwoot-cartao-enxuto.ts', 'chatwoot-modelo-preenchido-ui.ts'].map((f) => fonte(`./${f}`)).join('\n');
   for (const f of A.FIXAS.filter((x) => x.variavel)) assert.ok(codigo.includes(f.variavel!), `${f.variavel} não está mais no código`);
 });
 
@@ -328,8 +328,8 @@ test('os comportamentos da Sofia listados valem no caminho do Chatwoot; os «só
   const guardrail = fonte('../agent/guardrail.ts');
   const convenio = fonte('../agent/preco-convenio.ts');
   const sofiaChatwoot = fonte('./chatwoot-sofia.ts');
-  // o Chatwoot monta o prompt pelo compositor e limpa a saída pelo guardrail
-  assert.ok(fonte('../controllers/playground.controller.ts').includes('composeSystemPromptForUnit'));
+  // o Chatwoot monta o prompt pelo compositor (o mesmo texto de composeSystemPrompt, cortado em duas partes para o cache) e limpa a saída pelo guardrail
+  assert.ok(fonte('../controllers/playground.controller.ts').includes('composeSystemPromptEmPartesForUnit'));
   assert.ok(sofiaChatwoot.includes("aplicarGuardrail"));
   assert.ok(composer.includes("'encerramento-pergunta-motivo'") && composer.includes("'prompt-da-unidade'") && composer.includes('sorrisoColoridoLigado') && composer.includes('renderConversaDiretaDaUnidade'));
   for (const id of ['conduzir-direto', 'nome-na-hora-de-marcar', 'sem-pergunta-de-alerta']) assert.ok(direta.includes(`'${id}'`), id);

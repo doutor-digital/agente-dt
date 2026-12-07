@@ -172,6 +172,45 @@ test('confirmarNaFranquia: franquia recusou → devolve "falhou" e abre ALERTA p
   assert.match(tarefas[0], /3738045/);
 });
 
+test('confirmarNaFranquia: SESSÃO (paciente em tratamento) recusada pela franquia → "falhou" mas NÃO abre tarefa', async () => {
+  // Salto, 25/11–02/12/2026: "400: Agendamento não pode ser confirmado." em sessão deixou 13 tarefas abertas em 7 pacientes.
+  let tentativas = 0;
+  const { d } = deps({
+    confirmSchedule: async () => {
+      tentativas++;
+      return { ok: false, error: '400: Agendamento não pode ser confirmado.' };
+    },
+  });
+  const { kommo, tarefas } = kommoFalso();
+  const r = await confirmarNaFranquia({ unit: unidade(), leadId: 1, consulta: consulta(), contactName: 'Neusa', kommo, oQue: 'sessão' }, d);
+  assert.equal(r, 'falhou', 'continua tentando e devolvendo o resultado verdadeiro');
+  assert.equal(tentativas, 1, 'a confirmação na franquia ainda é tentada');
+  assert.equal(tarefas.length, 0, 'sem tarefa de ALERTA para paciente que já está em tratamento');
+});
+
+test('confirmarNaFranquia: SESSÃO com erro que NÃO é a recusa (500, exceção, sessão não achada) → CONTINUA abrindo a tarefa', async () => {
+  const { kommo, tarefas } = kommoFalso();
+  const { d: d500 } = deps({ confirmSchedule: async () => ({ ok: false, error: 'HTTP 500' }) });
+  await confirmarNaFranquia({ unit: unidade(), leadId: 1, consulta: consulta(), contactName: 'Neusa', kommo, oQue: 'sessão' }, d500);
+  const { d: dEx } = deps({
+    confirmSchedule: async () => {
+      throw new Error('socket hang up');
+    },
+  });
+  await confirmarNaFranquia({ unit: unidade(), leadId: 1, consulta: consulta(), contactName: 'Neusa', kommo, oQue: 'sessão' }, dEx);
+  const { d } = deps();
+  await confirmarNaFranquia({ unit: unidade(), leadId: 1, consulta: null, contactName: 'Neusa', kommo, oQue: 'sessão' }, d);
+  assert.equal(tarefas.length, 3, 'queda da franquia ou sessão não achada: a equipe precisa saber que ficou sem confirmar');
+  assert.match(tarefas[0], /a sessão/);
+});
+
+test('confirmarNaFranquia: CONSULTA (avaliação) recusada continua abrindo o ALERTA (oQue explícito)', async () => {
+  const { d } = deps({ confirmSchedule: async () => ({ ok: false, error: '400: Agendamento não pode ser confirmado.' }) });
+  const { kommo, tarefas } = kommoFalso();
+  await confirmarNaFranquia({ unit: unidade(), leadId: 1, consulta: consulta(), contactName: 'Maria', kommo, oQue: 'consulta' }, d);
+  assert.equal(tarefas.length, 1);
+});
+
 test('confirmarNaFranquia: exceção na franquia não escapa (a resposta ao paciente não pode cair)', async () => {
   const { d } = deps({
     confirmSchedule: async () => {

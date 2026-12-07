@@ -8,6 +8,7 @@
  * Uma avaliação por pessoa e mensagem: clicar de novo troca a nota. As 👎 ficam "para revisar" no Agente até alguém ensinar a
  * Sofia (regra), pedir à Doutor Digital (pedido) ou dar ok. Nada aqui chega ao paciente.
  */
+import type { Prisma } from '@prisma/client';
 import { prisma } from './prisma.js';
 
 export type Nota = 'boa' | 'ruim';
@@ -145,10 +146,10 @@ export interface EventoDaSofia {
   /**
    * marcou = consulta marcada na franquia; equipe = passou a conversa para a equipe; pix = o Pix do sinal saiu;
    * decisao = rodada em que ela NÃO respondeu ao paciente (nome = desfecho, detalhe = motivo) — só para a aba Registro, o painel
-   * não conta
+   * não conta; ofereceu = ofereceu horários e não marcou na rodada (só alimenta o alerta de agendamento perdido, nem o painel nem a aba Registro mostram)
    */
   /** `alerta-parou`: o aviso «Sofia parou» saiu (a retomada do boot não o repete); a tela do Registro ignora este tipo */
-  tipo: 'marcou' | 'equipe' | 'pix' | 'decisao' | 'alerta-parou';
+  tipo: 'marcou' | 'equipe' | 'pix' | 'decisao' | 'ofereceu' | 'alerta-parou';
   /** marcou: o nome do contato no Chatwoot */
   nome?: string | null;
   /** marcou: "AAAA-MM-DDTHH:mm" da consulta, no fuso da clínica */
@@ -158,6 +159,20 @@ export interface EventoDaSofia {
 /** Grava o que a Sofia fez e o painel conta, na hora em que acontece. */
 export async function registrarEventoDaSofia(e: EventoDaSofia): Promise<void> {
   await prisma.sofiaEvento.create({ data: { unitSlug: e.slug, conversa: e.conversa, tipo: e.tipo, nome: e.nome?.slice(0, 120) ?? null, detalhe: e.detalhe?.slice(0, 60) ?? null } });
+}
+
+/**
+ * As decisões («não respondi, e por quê») que a Sofia gravou nesta conversa, da mais nova para a mais antiga. `onde` recorta quais interessam (a faixa só quer as que calam por Kommo/franquia/teto de hoje
+ * e as que provam que a rodada passou pelo Kommo: `decisoesQueImportam()`); no máximo 20. A tabela é pequena e `conversa` não tem índice: vale medir se crescer.
+ */
+export async function decisoesDaSofia(slug: string, conversa: number, onde: Prisma.SofiaEventoWhereInput = {}): Promise<Array<{ nome: string | null; detalhe: string | null; criadoEm: Date }>> {
+  return prisma.sofiaEvento.findMany({ where: { unitSlug: slug, conversa, tipo: 'decisao', ...onde }, orderBy: { criadoEm: 'desc' }, take: 20, select: { nome: true, detalhe: true, criadoEm: true } });
+}
+
+/** Quando a Sofia respondeu pela última vez nesta conversa (`sofia_mensagem`), ou null. */
+export async function ultimaRespostaEmDaSofia(slug: string, conversa: number): Promise<Date | null> {
+  const m = await prisma.sofiaMensagem.findFirst({ where: { unitSlug: slug, conversa }, orderBy: { criadoEm: 'desc' }, select: { criadoEm: true } });
+  return m?.criadoEm ?? null;
 }
 
 /** As portas do banco que as rotas usam (trocáveis no teste de autorização). */
