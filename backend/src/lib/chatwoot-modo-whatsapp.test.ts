@@ -2107,3 +2107,8 @@ test('RELÓGIO na lista: «⏱ 6 min» colorido quando o paciente espera (o wait
   passar(n);
   assert.ok(n.spansNo.every((x) => !x.hasAttribute('data-dd-esp') && !x.hasAttribute('data-dd-cor')));
 });
+
+test('pílula do dia ganha do rótulo do robô (`margin-top:22px!important` do chatwoot-rotulo-robo): a margem dela também é !important, senão a data cai por cima do balão anterior', () => {
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa] .message-bubble-container[data-dd-dia]{position:relative;margin-top:44px!important}'));
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa] .message-bubble-container[data-dd-dia][data-dd-rotulo]{margin-top:64px!important}'));
+});
