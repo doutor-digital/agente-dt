@@ -212,10 +212,11 @@ const REGRAS: string[] = [
   `${R} time[data-dd-hora]{font-size:0}`,
   `${R} time[data-dd-hora]::after{content:attr(data-dd-hora);font-size:12px;line-height:16px;color:var(--dd-wa-texto2)}`,
   // separador por dia: o JS grava `data-dd-dia` na 1ª mensagem de cada dia; a pílula nasce no ::after (o ::before é do rótulo «quem respondeu», do chatwoot-rotulo-robo)
-  `${R} .message-bubble-container[data-dd-dia]{position:relative;margin-top:44px}`,
+  `${R} .message-bubble-container[data-dd-dia]{position:relative;margin-top:44px!important}`,
   `${R} .message-bubble-container[data-dd-dia]::after{content:attr(data-dd-dia);position:absolute;top:-34px;left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:6px;background:var(--dd-wa-pilula);color:var(--dd-wa-texto2);font:600 12px/16px var(--dd-wa-fonte);box-shadow:0 0 1px 1px rgba(0,0,0,.06),0 1px 0 0 rgba(0,0,0,.05);white-space:nowrap;pointer-events:none}`,
-  // a 1ª mensagem do dia pode ter também o rótulo de quem respondeu (::before em -19 px): a pílula sobe mais para não sobrepor
-  `${R} .message-bubble-container[data-dd-dia][data-dd-rotulo]{margin-top:64px}`,
+  // a 1ª mensagem do dia pode ter também o rótulo de quem respondeu (::before em -19 px): a pílula sobe mais para não sobrepor. O `!important` é de propósito: o
+  // chatwoot-rotulo-robo põe `margin-top:22px!important` em todo balão com rótulo, e sem ele a pílula do dia caía POR CIMA do balão anterior (visto em 07/12, conversa 2722)
+  `${R} .message-bubble-container[data-dd-dia][data-dd-rotulo]{margin-top:64px!important}`,
   `${R} .message-bubble-container[data-dd-dia][data-dd-rotulo]::after{top:-54px}`,
   // o rótulo «Enviar (CTRL + ↵)» mentiria com o Enter enviando: o JS grava `data-dd-enviar` («Enviar (↵)») só em tela de computador
   `${R} .reply-box button[type="submit"][data-dd-enviar]>span{display:none}`,
