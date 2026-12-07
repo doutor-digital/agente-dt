@@ -126,7 +126,8 @@ export function estadoDoAmbiente(slug: string, raw: string | undefined, id?: str
   if (a?.quandoVazio === 'seco' && a.temSeco) return 'seco';
   // CLÍNICA NOVA (conta própria no Chatwoot): as automações do CRM que têm modo seco nascem em SECO, sem ninguém ter gravado nada — decidem e
   // anotam, não escrevem em ninguém. Unidade sem conta própria (Parauapebas) segue exatamente como antes: desligado.
-  if (id && a?.temSeco && id.startsWith('chatwoot-') && typeof contaDaUnidade(slug) === 'number') return 'seco';
+  // (os quatro avisos pelo conteúdo — `chatwoot-aviso-*` — são a exceção: nascem DESLIGADOS em toda unidade, de conta própria ou não; quem tem `quandoVazio: 'seco'` já saiu acima)
+  if (id && a?.temSeco && id.startsWith('chatwoot-') && !id.startsWith('chatwoot-aviso-') && typeof contaDaUnidade(slug) === 'number') return 'seco';
   return 'desligado';
 }
 
