@@ -82,6 +82,16 @@ test('abrir/fechar o ☰ não mexe a LISTA: a transição da barra não anima ma
   assert.ok(!/flex-basis/.test(tr), 'sem flex-basis animado (a borda ficaria 160 ms em 224 e o menu.js leria a margem errada)');
 });
 
+test('cabeçalho da lista: o círculo de 40 px é SÓ dos botões do cabeçalho, nunca dos balões «Filtrar conversas» e «Ordenar» que abrem dentro dele (opções cortadas «Res»/«Per»)', () => {
+  const L = 'html[data-dd-wa] .conversations-list-wrap>div:first-child';
+  assert.ok(!CSS_MODO_WHATSAPP.includes(`${L} button`), 'nenhum `button` solto (descendente) no cabeçalho: ele pegava os botões dos balões');
+  assert.ok(!CSS_MODO_WHATSAPP.includes(`${L} h1`), 'o título também só pelo caminho do próprio cabeçalho');
+  const regra = CSS_MODO_WHATSAPP.split('\n').find((l) => l.includes('border-radius:9999px') && l.includes(`${L}>div>button`));
+  assert.ok(regra, 'regra do círculo nos botões do cabeçalho');
+  const seletores = regra!.slice(0, regra!.indexOf('{')).split(',');
+  assert.deepEqual(seletores, [`${L}>div>button`, `${L}>div>div>button`], 'filho do grupo (recolher/limpar) e do div.relative (filtro/ordenar); o balão fica em div.absolute, um nível abaixo');
+});
+
 test('SEM a chave o menu.js sai BYTE A BYTE igual ao que sai sem o módulo; COM a chave o bloco entra no FIM, dentro do seu try, e o resto é o mesmo', () => {
   const sem = comChave(undefined, () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS));
   for (const v of ['', ' ', '0', 'abc']) assert.equal(comChave(v, () => montarMenuJs('https://agente.exemplo.test', [], DOMINIOS)), sem, `com ${JSON.stringify(v)} nada muda`);
