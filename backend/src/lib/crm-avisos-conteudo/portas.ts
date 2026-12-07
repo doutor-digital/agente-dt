@@ -95,6 +95,9 @@ export function portasReaisDoAviso(ctx: ContextoChatwoot): PortasDoAviso {
     async existe(l) {
       return !!(await prisma.chatwootReguaDisparo.findFirst({ where: { caixa: l.caixa, conversationId: l.conversationId, regra: l.regra, chave: l.chave }, select: { id: true } }));
     },
+    async enviadoRecente(l, desde) {
+      return !!(await prisma.chatwootReguaDisparo.findFirst({ where: { caixa: l.caixa, conversationId: l.conversationId, regra: l.regra, modo: 'ligado', criadoEm: { gte: desde } }, select: { id: true } }));
+    },
     nota: (conversa, texto) => chat.nota(conversa, texto),
     async zap(grupo, texto) {
       const { EVOLUTION_ALERT_URL: url, EVOLUTION_ALERT_HEADER: header, EVOLUTION_ALERT_VALUE: valor } = process.env;
@@ -137,7 +140,8 @@ export function portasReaisDaFila(): PortasDaFila {
     estado: base.estado,
     unidade: base.unidade,
     grupo: base.grupo,
-    async situacao(i) {
+    enviadoRecente: base.enviadoRecente,
+    async situacao(i, aviso, u) {
       const ctx = ctxDaCaixa(i.caixa);
       if (!ctx?.conta) return null;
       try {
@@ -158,7 +162,17 @@ export function portasReaisDaFila(): PortasDaFila {
           if (ehMensagemDeEspera(m)) return false;
           return String(m?.sender?.type ?? 'user') === 'user' && id !== USUARIO_ROBO && id !== robo;
         });
-        return { resolvida: String(conversa.status) === 'resolved', equipeRespondeu };
+        // o fato de que o aviso fala, relido AGORA (a etapa pelo papel; a consulta pela mesma fonte do aviso: franquia, senão o atributo)
+        const real = portasReaisDoAviso(ctx);
+        const lida = await real.conversa(i.conversationId);
+        if (!lida) return null;
+        const etapa = aviso === 'perdido-voltou' ? String(lida.attrs.etapa ?? '').trim() : null;
+        let consulta: string | null = null;
+        if (aviso === 'desmarcar') {
+          const c = await real.consultaFutura(u, lida, new Date());
+          consulta = c ? `consulta-${c.dia}T${c.hora}` : null;
+        }
+        return { resolvida: String(conversa.status) === 'resolved', equipeRespondeu, etapa, consulta };
       } catch (err) {
         logger.warn({ conversa: i.conversationId, err: String(err) }, 'crm-avisos-conteudo (fila): não consegui reler a conversa');
         return null;
