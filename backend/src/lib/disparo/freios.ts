@@ -21,6 +21,8 @@ export interface Freios {
   janelaFim: number;
   /** segunda a sexta; sábado, domingo e feriado nacional ficam de fora */
   soDiasUteis: boolean;
+  /** só estes dias da semana (`seg`, `ter`…), quando a unidade tem `DISPARO_DIAS_POR_UNIDADE`; `null` = vale `soDiasUteis`. Feriado nacional segue de fora. */
+  diasDaSemana: readonly string[] | null;
   tetoPorHora: number;
   tetoPorDia: number;
   /** a unidade para quando passa de N pessoas que responderam SAIR (mais de 3, como no Outubro Rosa) */
@@ -41,6 +43,7 @@ export const FREIOS_PADRAO: Freios = {
   janelaInicio: 9,
   janelaFim: 18,
   soDiasUteis: true,
+  diasDaSemana: null,
   tetoPorHora: 30,
   tetoPorDia: 100,
   maxSair: 3,
@@ -65,6 +68,7 @@ export function freiosDoAmbiente(env: NodeJS.ProcessEnv = process.env): Freios {
     janelaInicio: fim > inicio ? inicio : p.janelaInicio,
     janelaFim: fim > inicio ? fim : p.janelaFim,
     soDiasUteis: env.DISPARO_SO_DIAS_UTEIS !== '0',
+    diasDaSemana: null,
     tetoPorHora: inteiro(env.DISPARO_TETO_HORA, p.tetoPorHora, 1, 1_000),
     tetoPorDia: inteiro(env.DISPARO_TETO_DIA, p.tetoPorDia, 1, 10_000),
     maxSair: inteiro(env.DISPARO_MAX_SAIR, p.maxSair, 0, 1_000),
@@ -84,12 +88,27 @@ export function freiosDoAmbiente(env: NodeJS.ProcessEnv = process.env): Freios {
  *  - `DISPARO_TETO_HORA_POR_UNIDADE`  `slug=N`   teto por hora, N de 1 a 1000;
  *  - `DISPARO_JANELA_POR_UNIDADE`     `slug=I-F` janela de envio no horário LOCAL da unidade (I inclusive, F exclusive), horas de 0 a 24 e F maior que I.
  *    Ex.: `doutor-hernia-rioverde=8-9` manda só entre 8h00 e 8h59. Dias úteis (`DISPARO_SO_DIAS_UTEIS`) continua global.
+ *  - `DISPARO_DIAS_POR_UNIDADE`       `slug=dia-dia` dias da semana de envio, de `dom` a `sáb` (`sab` vale), sem virar a semana. Ex.: `magalhaes-advocacia=seg-qui` não manda
+ *    na sexta, no sábado nem no domingo. Feriado nacional segue de fora. Sem entrada, vale `DISPARO_SO_DIAS_UTEIS` (global).
  *  Atenção: o teto de 24 h é MÓVEL (as últimas 24 h, não o dia civil). Com janela de 1 h e teto de 24 h igual ao da hora, o que saiu ontem às 8h50
  *  ainda conta às 8h00 de hoje e só libera aos poucos: um dia atrasado encolhe o seguinte. O teto por hora sozinho já garante no máximo N por dia numa janela de 1 h.
  */
 export const VARIAVEL_TETO_POR_UNIDADE = 'DISPARO_TETO_DIA_POR_UNIDADE';
 export const VARIAVEL_TETO_HORA_POR_UNIDADE = 'DISPARO_TETO_HORA_POR_UNIDADE';
 export const VARIAVEL_JANELA_POR_UNIDADE = 'DISPARO_JANELA_POR_UNIDADE';
+export const VARIAVEL_DIAS_POR_UNIDADE = 'DISPARO_DIAS_POR_UNIDADE';
+
+const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'] as const;
+
+/** `seg-qui` → ['seg','ter','qua','qui']; um dia só (`qua`) também vale. Ilegível (ou que vira a semana, como `sex-seg`) → `null`. */
+function diasPorUnidade(valor: string): readonly string[] | null {
+  const m = /^([a-zá]{3})(?:\s*-\s*([a-zá]{3}))?$/.exec(valor.trim().toLowerCase().replace(/sab/g, 'sáb'));
+  if (!m) return null;
+  const de = (SEMANA as readonly string[]).indexOf(m[1]!);
+  const ate = m[2] === undefined ? de : (SEMANA as readonly string[]).indexOf(m[2]);
+  if (de < 0 || ate < de) return null;
+  return SEMANA.slice(de, ate + 1);
+}
 
 function inteiroPorUnidade(min: number, max: number): (valor: string) => number | null {
   return (valor) => {
@@ -133,11 +152,12 @@ function lerPorUnidade<T>(env: NodeJS.ProcessEnv, variavel: string, formato: str
 
 const lerTetosPorUnidade = (env: NodeJS.ProcessEnv) => lerPorUnidade(env, VARIAVEL_TETO_POR_UNIDADE, 'slug=N, com N de 1 a 10000', inteiroPorUnidade(1, 10_000));
 const lerTetosPorHoraPorUnidade = (env: NodeJS.ProcessEnv) => lerPorUnidade(env, VARIAVEL_TETO_HORA_POR_UNIDADE, 'slug=N, com N de 1 a 1000', inteiroPorUnidade(1, 1_000));
+const lerDiasPorUnidade = (env: NodeJS.ProcessEnv) => lerPorUnidade(env, VARIAVEL_DIAS_POR_UNIDADE, 'slug=dia-dia, de dom a sáb e sem virar a semana, ex. magalhaes-advocacia=seg-qui', diasPorUnidade);
 const lerJanelasPorUnidade = (env: NodeJS.ProcessEnv) => lerPorUnidade(env, VARIAVEL_JANELA_POR_UNIDADE, 'slug=início-fim, horas de 0 a 24 e fim maior que início, ex. rio-verde=8-9', janelaPorUnidade);
 
 /** Os slugs que as três variáveis POR UNIDADE citam (entradas legíveis): o worker confere no boot se cada um existe, porque slug com erro de digitação cai em silêncio no global. */
 export function slugsComFreioProprio(env: NodeJS.ProcessEnv = process.env): string[] {
-  return [...new Set([...lerTetosPorUnidade(env).valores.keys(), ...lerTetosPorHoraPorUnidade(env).valores.keys(), ...lerJanelasPorUnidade(env).valores.keys()])];
+  return [...new Set([...lerTetosPorUnidade(env).valores.keys(), ...lerTetosPorHoraPorUnidade(env).valores.keys(), ...lerJanelasPorUnidade(env).valores.keys(), ...lerDiasPorUnidade(env).valores.keys()])];
 }
 
 /** O teto de 24 h que vale para ESTA unidade: o dela em `DISPARO_TETO_DIA_POR_UNIDADE`, ou o global (`DISPARO_TETO_DIA`, padrão 100). */
@@ -153,11 +173,13 @@ export function freiosDaUnidade(slug: string, env: NodeJS.ProcessEnv = process.e
   const chave = slug.trim().toLowerCase();
   const base = freiosDoAmbiente(env);
   const janela = lerJanelasPorUnidade(env).valores.get(chave);
+  const dias = lerDiasPorUnidade(env).valores.get(chave);
   return {
     ...base,
     tetoPorDia: lerTetosPorUnidade(env).valores.get(chave) ?? base.tetoPorDia,
     tetoPorHora: lerTetosPorHoraPorUnidade(env).valores.get(chave) ?? base.tetoPorHora,
     ...(janela ? { janelaInicio: janela.inicio, janelaFim: janela.fim } : {}),
+    ...(dias ? { diasDaSemana: dias } : {}),
   };
 }
 
@@ -169,8 +191,12 @@ function horaLocal(agora: Date, tz: string): number {
 /** `ok` quando pode mandar agora; senão o motivo, para o log e a tela. */
 export function dentroDaJanela(agora: Date, tz: string, f: Freios): { ok: true } | { ok: false; motivo: string } {
   const dia = dataLocalISO(agora, tz);
-  if (f.soDiasUteis) {
-    const semana = diaDaSemana(dia, true);
+  const semana = diaDaSemana(dia, true);
+  // os dias PRÓPRIOS da unidade (ex.: seg-qui) valem no lugar de «segunda a sexta»; o feriado nacional fica de fora nos dois casos
+  if (f.diasDaSemana) {
+    if (!f.diasDaSemana.includes(semana)) return { ok: false, motivo: semana === 'sáb' ? 'sábado' : semana === 'dom' ? 'domingo' : `${semana} não é dia de envio desta unidade` };
+    if (f.soDiasUteis && ehFeriadoNacional(dia)) return { ok: false, motivo: 'feriado' };
+  } else if (f.soDiasUteis) {
     if (semana === 'sáb') return { ok: false, motivo: 'sábado' };
     if (semana === 'dom') return { ok: false, motivo: 'domingo' };
     if (ehFeriadoNacional(dia)) return { ok: false, motivo: 'feriado' };
@@ -206,6 +232,17 @@ export function avisosDoAmbiente(env: NodeJS.ProcessEnv = process.env): string[]
     const bruto = env[chave];
     if (bruto !== undefined && bruto.trim() !== '' && Number(bruto) !== valor) avisos.push(`${chave}="${bruto}" não vale: ficou ${valor}`);
   }
-  avisos.push(...lerTetosPorUnidade(env).avisos, ...lerTetosPorHoraPorUnidade(env).avisos, ...lerJanelasPorUnidade(env).avisos);
+  avisos.push(...lerTetosPorUnidade(env).avisos, ...lerTetosPorHoraPorUnidade(env).avisos, ...lerJanelasPorUnidade(env).avisos, ...lerDiasPorUnidade(env).avisos);
   return avisos;
+}
+
+/** «segunda a sexta, sem feriado nacional» (o padrão) ou os dias próprios da unidade: o texto que as telas mostram ao lado da janela. */
+export function textoDosDias(f: Pick<Freios, 'soDiasUteis' | 'diasDaSemana'>): string {
+  if (f.diasDaSemana && f.diasDaSemana.length > 0) {
+    const nomes: Record<string, string> = { dom: 'domingo', seg: 'segunda', ter: 'terça', qua: 'quarta', qui: 'quinta', sex: 'sexta', 'sáb': 'sábado' };
+    const d = f.diasDaSemana;
+    const lista = d.length === 1 ? nomes[d[0]!]! : `${nomes[d[0]!]} a ${nomes[d[d.length - 1]!]}`;
+    return `, ${lista}${f.soDiasUteis ? ', sem feriado nacional' : ''}`;
+  }
+  return f.soDiasUteis ? ', segunda a sexta, sem feriado nacional' : '';
 }

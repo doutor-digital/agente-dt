@@ -16,7 +16,7 @@ import { moedaDaUnidade } from '../whatsapp-moeda-db.js';
 import { dataLocalISO } from '../feriados.js';
 import { fusoDaUnidade } from '../fuso.js';
 import { credenciaisDaUnidade, urlDaGraph } from '../whatsapp-meta.js';
-import { freiosDaUnidade } from './freios.js';
+import { freiosDaUnidade, textoDosDias } from './freios.js';
 import { modoDaUnidade } from './modo.js';
 import { motivoSemNumero } from './painel.js';
 import {
@@ -290,7 +290,7 @@ export async function lerResultado(ondaId: string, l: Leituras = LEITURAS_DE_VER
     custo: { ...custo, atualizadoEm: iso(meta.custoAtualizadoEm) },
     porHora: enviosPorHora(horas.map((h) => h.enviadoEm!)),
     freios: {
-      janela: `${freios.janelaInicio}h às ${freios.janelaFim}h${freios.soDiasUteis ? ', segunda a sexta, sem feriado nacional' : ''}`,
+      janela: `${freios.janelaInicio}h às ${freios.janelaFim}h${textoDosDias(freios)}`,
       tetoPorHora: freios.tetoPorHora, tetoPorDia: freios.tetoPorDia, maxSair: freios.maxSair,
       enviadosUltimaHora: naUltimaHora, enviadosUltimas24h: nasUltimas24h,
     },
