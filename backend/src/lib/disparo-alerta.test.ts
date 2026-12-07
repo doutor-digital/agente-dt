@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alertaLimiteDeTaxa, alertaNumeroRestrito, alertaPausaPorFalhas, alertaPausaPorSair, alertaSemAndar } from './disparo/alerta.js';
+import { alertaConfigIlegivel, alertaLimiteDeTaxa, alertaNumeroRestrito, alertaPausaPorFalhas, alertaPausaPorSair, alertaSemAndar } from './disparo/alerta.js';
 import { env } from './env.js';
 import { depoisDaRodada } from './disparo-worker.js';
 import { portoReal } from './disparo/porto.js';
@@ -94,4 +94,10 @@ test('aviso por NÚMERO: cita todas as unidades que o dividem, e diz que foram p
   const l = alertaLimiteDeTaxa({ unidades: ['a', 'b'], ondas: ['o1'], rodadas: 10 });
   assert.ok(l.includes('a + b') && l.includes('número que as 2 unidades dividem'));
   assert.ok(!alertaNumeroRestrito({ unidades: ['a'], ondas: [] }).includes('foram pausadas juntas'), 'uma unidade só: sem o aviso de grupo');
+});
+
+test('configuração ilegível: o aviso diz qual entrada, o efeito (valor da rede) e o que fazer', () => {
+  const t = alertaConfigIlegivel(['DISPARO_DIAS_POR_UNIDADE: a entrada "magalhaes-advocacia=seg a qui" não vale (…): a unidade fica no valor global']);
+  for (const x of ['ILEGÍVEL', 'magalhaes-advocacia=seg a qui', 'valor da REDE', 'segunda a sexta em vez de segunda a quinta', 'não aprovar onda']) assert.ok(t.includes(x), x);
+  assert.match(alertaConfigIlegivel(Array.from({ length: 9 }, (_, i) => `aviso ${i}`)), /\(mais 3\)/);
 });
