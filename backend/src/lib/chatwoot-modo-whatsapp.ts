@@ -238,7 +238,8 @@ const REGRAS: string[] = [
   // o aviso vermelho da janela de 24 h (Banner «alert» do MessagesView) repete o que a caixa de resposta já diz: sai do topo enquanto a caixa de resposta existe
   `${R} .conversation-details-wrap:has(.reply-box) .woot-banner.alert{display:none}`,
   // caixa de resposta BAIXA enquanto está vazia e sem foco (o Chatwoot começa em 120 px e só cresce); ao clicar nela volta ao tamanho dele e cresce ao digitar
-  `${R} .resizable-editor-wrapper:not(:focus-within):has(.ProseMirror>p.empty-node:only-child) .resizable-editor-body{height:44px}`,
+  // (medido no 4.19.1: na caixa do WhatsApp a altura do Chatwoot fica no `.resizable-editor-split`, com o corpo em height:auto; nas outras, no `.resizable-editor-body` — por isso os dois, com !important para vencer o clamp() dele)
+  `${R} .resizable-editor-wrapper:not(:focus-within):has(.ProseMirror>p.empty-node:only-child) .resizable-editor-body,${R} .resizable-editor-wrapper:not(:focus-within):has(.ProseMirror>p.empty-node:only-child) .resizable-editor-split{height:48px!important}`,
   // «⤢ Ampliar»: o JS liga `data-dd-wa-amplo` no <html> e a conversa fica só com as mensagens (sem faixas e sem caixa de resposta) até clicar em «✍️ Responder»;
   // trocar de conversa sempre volta ao normal (ninguém cai numa conversa sem a caixa de resposta)
   `${R}[data-dd-wa-amplo] [data-dd-pausar],${R}[data-dd-wa-amplo] [data-dd-sofia-barra],${R}[data-dd-wa-amplo] .conversation-details-wrap .woot-banner,${R}[data-dd-wa-amplo] .resizable-editor-wrapper{display:none!important}`,
