@@ -141,7 +141,7 @@ test('o CSS: toda regra é escopada em html[data-dd-wa] (sem o atributo nada mud
 
 // ── o JavaScript, executado num navegador de mentira ────────────────────────────────────────────────────────────────────────────
 type Despacho = { acao: string; dados: unknown };
-type Msg = { id: number; created_at: number; message_type: number; private?: boolean; content?: string; sender?: { type: string } };
+type Msg = { id: number; created_at: number; message_type: number; private?: boolean; source_id?: string | null; content?: string; sender?: { type: string } };
 class No {
   attrs = new Map<string, string>();
   filhos: No[] = [];
@@ -176,7 +176,7 @@ class No {
 }
 function navegador(opts: {
   path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
-  mensagens?: Msg[]; caixaTopo?: number; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; area?: boolean; aba?: boolean; atributos?: Record<string, unknown>; fetch?: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<unknown>; cookie?: string; timers?: boolean; larguraConversa?: number; aviso?: { modo: string; tit?: string; sub?: string; feedback?: boolean }; cabecalho?: boolean; caixa?: { texto?: string; privada?: boolean; semEditor?: boolean }; todas?: unknown[]; spans?: Array<{ texto: string; cartao: string }>; nomeContato?: string; waiting_since?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string;
+  mensagens?: Msg[]; caixaTopo?: number; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; area?: boolean; aba?: boolean; atributos?: Record<string, unknown>; fetch?: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<unknown>; cookie?: string; timers?: boolean; larguraConversa?: number; aviso?: { modo: string; tit?: string; sub?: string; feedback?: boolean }; cabecalho?: boolean; caixa?: { texto?: string; privada?: boolean; semEditor?: boolean }; todas?: unknown[]; spans?: Array<{ texto: string; cartao: string }>; nomeContato?: string; waiting_since?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string; caixas?: Array<{ id: number; name: string; channel_type: string }>;
 }) {
   const attrs = new Map<string, string>();
   const estilos: Array<{ textContent: string; attrs: Map<string, string> }> = [];
@@ -187,13 +187,14 @@ function navegador(opts: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const estado: { ui: Record<string, any> } = { ui: opts.semUi ? {} : { is_contact_sidebar_open: opts.abertaNoChatwoot ?? false, ...(opts.layout ? { conversation_display_type: opts.layout } : {}), ...(opts.uiExtra ?? {}) } };
   const usuario: { id?: number } = opts.semUsuario ? {} : { id: 1 };
-  const chat: { id: number; messages: Msg[]; custom_attributes?: Record<string, unknown>; meta?: { sender: { name: string } }; waiting_since?: number; status?: string } = { id: 3, messages: opts.mensagens ?? [], ...(opts.atributos ? { custom_attributes: opts.atributos } : {}), ...(opts.nomeContato ? { meta: { sender: { name: opts.nomeContato } } } : {}), ...(opts.waiting_since ? { waiting_since: opts.waiting_since } : {}) };
+  const chat: { inbox_id?: number; id: number; messages: Msg[]; custom_attributes?: Record<string, unknown>; meta?: { sender: { name: string } }; waiting_since?: number; status?: string } = { id: 3, ...(opts.caixas ? { inbox_id: opts.caixas[0]!.id } : {}), messages: opts.mensagens ?? [], ...(opts.atributos ? { custom_attributes: opts.atributos } : {}), ...(opts.nomeContato ? { meta: { sender: { name: opts.nomeContato } } } : {}), ...(opts.waiting_since ? { waiting_since: opts.waiting_since } : {}) };
   const store = {
     getters: {
       get getUISettings() { return estado.ui; },
       get getCurrentUser() { return usuario; },
       get getCurrentRole() { return opts.papel ?? 'administrator'; },
       getSelectedChat: opts.mensagens ? chat : null,
+      'inboxes/getInboxes': opts.caixas ?? [],
       get getAllConversations() { return opts.todas ?? []; },
     },
     dispatch: (acao: string, dados: { uiSettings: Record<string, unknown> }) => {
@@ -537,7 +538,7 @@ test('SIMPLES: atendente (papel agent) ganha data-dd-wa-simples (menu só «Conv
 });
 
 test('CSS SIMPLES: menu do atendente só com «Conversas» e «Sofia» (pela estrutura, não pelo texto); gaveta esconde o marcado (salvo «Mostrar tudo»), apagar e mesclar SÓ na fileira do contato; Macros fica', () => {
-  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa][data-dd-wa-simples] aside:has(~main) nav>ul>li:not(:has(.i-lucide-message-circle)):not([data-ia-menu]):not(:has([data-ia-menu])){display:none!important}'));
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa]:not([data-dd-wa-tudo]) aside:has(~main) nav>ul>li:not(:has(.i-lucide-message-circle)):not([data-ia-menu]):not(:has([data-ia-menu])){display:none!important}'));
   assert.ok(!CSS_MODO_WHATSAPP.includes('data-dd-wa-nome="Conversas"'), 'o menu não depende do texto «Conversas»');
   assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa]:not([data-dd-wa-tudo]) [data-dd-wa-extra]{display:none!important}'));
   assert.ok(CSS_MODO_WHATSAPP.includes('div:has(>button .i-ph-chat-circle-dots)>button:has(.i-ph-trash)') && CSS_MODO_WHATSAPP.includes('div:has(>button .i-ph-chat-circle-dots)>button:has(.i-ph-arrows-merge)'), 'apagar e mesclar só na fileira do contato');
@@ -743,7 +744,7 @@ test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas
   assert.ok(posts.length >= 2 && posts.every((x) => x.includes("'/custom_attributes'")), 'só POST em custom_attributes');
   assert.ok(!/cwApi\('(PUT|PATCH|DELETE)'/.test(JS) && !/toggle_status|assignments|\/messages|\/labels|\/contacts/.test(JS), 'nunca envia mensagem, resolve, atribui nem mexe em contato/etiqueta');
   const escutas = [...JS.matchAll(/document\.addEventListener\('(\w+)'/g)].map((m) => m[1]);
-  assert.deepEqual(escutas, ['keydown', 'keydown', 'click', 'click', 'mouseover', 'mouseout', 'focusin', 'focusout', 'scroll'], 'escutas: teclado (nota/janela de tarefas e atalhos), clique (barra, nota, janela de tarefas), mouse/foco (só a dica do ícone) e rolagem');
+  assert.deepEqual(escutas, ['keydown', 'keydown', 'click', 'click', 'click', 'mouseover', 'mouseout', 'focusin', 'focusout', 'scroll'], 'escutas: teclado (nota/janela de tarefas e atalhos), clique (barra, nota, janela de tarefas, «!» da mensagem que não saiu), mouse/foco (só a dica do ícone) e rolagem');
   const escritas = JS.match(/\.dispatch\([^;]*;/g) ?? [];
   assert.equal(escritas.length, 1, 'um só ponto de escrita no código');
   assert.ok(escritas[0]!.includes("'updateUISettings'") && escritas[0]!.includes('Object.assign({}, ui, { is_contact_sidebar_open: aberta })'), 'vai o objeto completo, só com a chave da gaveta mudada');
@@ -1409,7 +1410,7 @@ test('CRM enxuto: nota fechada mostra 2 linhas; clicar (ou Enter/Espaço) altern
   for (const t of ['data-dd-nota-aberta', "setAttribute('role', 'button')", "setAttribute('tabindex', '0')", "'aria-expanded'", "t.closest('a,button')"]) assert.ok(JS.includes(t), t);
   assert.ok(JS.includes("(e.key === 'Enter' || e.key === ' ')"), 'Enter e Espaço no teclado');
   assert.ok(JS.includes('window.getSelection'), 'arrastar para copiar o texto não abre nem fecha');
-  assert.equal((JS.match(/document\.addEventListener\('click'/g) ?? []).length, 2, 'delegação: um único ouvinte de clique para todas as notas (não um por nota)');
+  assert.equal((JS.match(/document\.addEventListener\('click'/g) ?? []).length, 3, 'delegação: um único ouvinte de clique para todas as notas (não um por nota)');
   // sair do modo devolve a nota como estava
   assert.ok(JS.includes("removeAttribute('role')") && JS.includes('limparEnxuto();'));
 });
@@ -2173,4 +2174,64 @@ test('RELÓGIO na lista: «⏱ 6 min» colorido quando o paciente espera (o wait
 test('pílula do dia ganha do rótulo do robô (`margin-top:22px!important` do chatwoot-rotulo-robo): a margem dela também é !important, senão a data cai por cima do balão anterior', () => {
   assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa] .message-bubble-container[data-dd-dia]{position:relative;margin-top:44px!important}'));
   assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa] .message-bubble-container[data-dd-dia][data-dd-rotulo]{margin-top:64px!important}'));
+});
+
+test('MENU ENXUTO: o seletor que esconde a barra vale para TODOS os papéis (não só agent) e cede só ao «Mostrar tudo» da administradora; ☰ e avatar ficam fora; Ctrl+Alt+G só da administradora', () => {
+  const regra = CSS_MODO_WHATSAPP.split('\n').find((l) => l.includes('nav>ul>li:not(:has(.i-lucide-message-circle))'))!;
+  assert.ok(regra.startsWith('html[data-dd-wa]:not([data-dd-wa-tudo]) aside:has(~main) nav>ul>li:not('), regra);
+  assert.ok(!regra.includes('data-dd-wa-simples'), 'a administradora também vê enxuto');
+  assert.ok(regra.includes(':not([data-ia-menu])') && regra.includes(':not(:has([data-ia-menu]))') && regra.endsWith('{display:none!important}'), 'Conversas e Sofia ficam');
+  assert.ok(!regra.includes('data-dd-wa-menu-btn'), 'o ☰ (filho da barra, não de nav>ul>li) não é tocado');
+  assert.ok(JS.includes("e.code === 'KeyG'") && JS.includes("papel() === 'administrator'"), 'atalho de «Mostrar tudo» só da administradora');
+});
+
+test('FILTROS sem emoji: ícones Phosphor fill EMBUTIDOS (sem CDN), 18 px, currentColor; cinza claro #f0f2f5, ativo #d9fdd3/#008069, folgas aprovadas; «＋ Avançado» fica', () => {
+  const ini = JS.indexOf('// ícones: Phosphor'), fim = JS.indexOf('function marcarFiltroAtivo');
+  const bloco = JS.slice(ini, fim);
+  assert.equal(/\p{Extended_Pictographic}/u.test(bloco.replace('＋', '')), false, 'nenhum emoji nos botões de filtro');
+  assert.ok(!bloco.includes('jsdelivr') && !bloco.includes('unpkg'), 'sem CDN');
+  assert.ok(bloco.includes('licença MIT') && bloco.includes("setAttribute('viewBox', '0 0 256 256')") && bloco.includes("setAttribute('fill', 'currentColor')") && bloco.includes("'18'"));
+  for (const k of ['todas', 'responder', 'novos', 'quentes', 'agendados', 'faltaram', 'vieram', 'depois', 'semresposta', 'urgentes', 'pagou', 'resgate', 'retorno', 'perdidos']) assert.ok(bloco.includes('    ' + k + ": ['M"), 'ícone ' + k);
+  assert.ok(bloco.includes("'＋ Avançado'"));
+  assert.ok(!/botaoFiltro\('[^a-z]/.test(JS), 'o 1º argumento é nome de ícone, não emoji');
+  const css = CSS_MODO_WHATSAPP;
+  assert.ok(css.includes('html[data-dd-wa] [data-dd-filtros]{flex-shrink:0;height:auto!important;padding:12px 16px 14px'));
+  assert.ok(css.includes('gap:10px 8px') && css.includes('height:34px;gap:7px;padding:0 14px 0 11px;border:0;border-radius:9999px;background:#f0f2f5;color:#54656f;font:500 14px'));
+  assert.ok(css.includes('background:#d9fdd3;color:#008069;font-weight:600'));
+  assert.doesNotThrow(() => new Function(JS));
+});
+
+test('NÃO SAIU: marca só saída, não privada, SEM source_id e com mais de 60 s; entrada, privada, com source_id e recente NÃO marcam; nada é gravado', () => {
+  const agora = Math.round(Date.now() / 1000);
+  const caixas = [{ id: 1, name: 'Clínica 5883', channel_type: 'Channel::Whatsapp' }, { id: 2, name: 'Anúncios 1111', channel_type: 'Channel::Whatsapp' }];
+  const mensagens: Msg[] = [
+    { id: 1, created_at: agora - 120, message_type: 1, source_id: null },            // marca
+    { id: 2, created_at: agora - 120, message_type: 1, source_id: 'wamid.X' },       // entregue: não
+    { id: 3, created_at: agora - 120, message_type: 1, private: true },               // nota privada: não
+    { id: 4, created_at: agora - 20, message_type: 1 },                               // recente: não
+    { id: 5, created_at: agora - 120, message_type: 0 },                              // entrada: não
+    { id: 6, created_at: agora - 120, message_type: 2 },                              // atividade: não
+    { id: 7, created_at: agora - 120, message_type: 1, source_id: '' },              // marca
+  ];
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens, caixas });
+  rodar(JS, n);
+  assert.deepEqual(n.containers.map((c) => c.hasAttribute('data-dd-nao-saiu')), [true, false, false, false, false, false, true]);
+  assert.equal(n.despachos.length, 0, 'só leitura');
+  const sem = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [{ id: 1, created_at: agora - 120, message_type: 1 }] }); // conversa fora de número de envio
+  rodar(JS, sem);
+  assert.equal(sem.containers[0]!.hasAttribute('data-dd-nao-saiu'), false);
+});
+
+test('NÃO SAIU: só o círculo vermelho «!» (22 px, #ea0038, 10 px do balão), respiro de 10 px entre balões, popover com «Reenviar pelo …» que NÃO envia sozinho; a pílula do dia (#628) segue intacta', () => {
+  const css = CSS_MODO_WHATSAPP;
+  assert.ok(css.includes('html[data-dd-wa] .message-bubble-container[data-dd-nao-saiu]::before{content:"!"'));
+  assert.ok(css.includes('width:22px;height:22px;margin-right:10px;border-radius:9999px;background:#ea0038;color:#fff'));
+  assert.ok(css.includes('html[data-dd-wa] .message-bubble-container{margin-bottom:10px!important}'));
+  assert.ok(css.includes('.message-bubble-container[data-dd-dia]{position:relative;margin-top:44px!important}') && css.includes('[data-dd-dia][data-dd-rotulo]{margin-top:64px!important}'), 'pílula do dia intacta');
+  assert.ok(JS.includes("'Esta mensagem não foi enviada.'") && JS.includes("'Reenviar pelo '"));
+  assert.ok(JS.includes('navigator.clipboard.writeText') && JS.includes('abrirNovaConversa(outro.cx)'), 'copia o texto e abre a Nova conversa no outro número');
+  const bloco = JS.slice(JS.indexOf('function abrirNaoSaiu'), JS.indexOf('function limparNaoSaiu'));
+  assert.ok(!/fetch\(|XMLHttpRequest|sendMessage|createMessage|dispatch\(/.test(bloco), 'nenhum envio automático');
+  assert.ok(JS.includes('data-dd-nao-saiu-pop') && JS.includes('fecharNaoSaiu();'), 'fecha ao clicar fora');
+  assert.ok(!JS.slice(JS.indexOf('function naoSaiu'), JS.indexOf('function outroNumero')).includes('private === false'));
 });

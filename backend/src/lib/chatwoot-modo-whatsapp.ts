@@ -259,10 +259,11 @@ const REGRAS: string[] = [
   // SÓ enquanto o nosso está visível (se o nosso não couber na linha ou estiver desligado, o ícone volta e o acesso aos modelos nunca some). Escondido ele continua clicável pelo nosso.
   `${R} .reply-box:has([data-dd-atalhos]:not([hidden]) [data-dd-modelos]:not([hidden])) [data-dd-wa-modelo-nativo]{display:none}`,
   // ── SIMPLES para a secretária (pedido da Suzanne, 07/12: «informação demais pra secretária»; queixas C4 campo demais e C5 não sabem usar) ──────
-  // menu: quem é ATENDENTE (papel `agent` do Chatwoot; o JS marca `data-dd-wa-simples`) vê só «Conversas» e «Sofia» (Cuidar da Sofia: ensinar e testar),
+  // menu ENXUTO (07/12, «deixar apenas conversas + sofia»): TODOS (atendente e administradora) veem só «Conversas» e «Sofia»; a administradora traz o resto de volta com
+  // «Mostrar tudo (gestão)» (marca `data-dd-wa-tudo`: botão da gaveta ou Ctrl+Alt+G). O ☰ e o avatar/perfil ficam fora de `nav>ul>li`. Antes: quem é ATENDENTE (papel `agent` do Chatwoot; o JS marca `data-dd-wa-simples`) vê só «Conversas» e «Sofia» (Cuidar da Sofia: ensinar e testar),
   // escolha da Suzanne em 07/12 («Hoje» também sai); administradora vê tudo como antes. Pela ESTRUTURA (o ícone do grupo de conversas e a marca
   // `data-ia-menu` do menu.js), não pelo texto: Chatwoot noutro idioma não deixa o menu vazio
-  `${R}[data-dd-wa-simples] ${BARRA} nav>ul>li:not(:has(.i-lucide-message-circle)):not([data-ia-menu]):not(:has([data-ia-menu])){display:none!important}`,
+  `${R}:not([data-dd-wa-tudo]) ${BARRA} nav>ul>li:not(:has(.i-lucide-message-circle)):not([data-ia-menu]):not(:has([data-ia-menu])){display:none!important}`,
   // gaveta do contato ENXUTA para todo mundo: o JS marca `data-dd-wa-extra` em Atributos do contato, Anexos, Participantes, Time, Prioridade, Funil,
   // Etapa do tratamento, «Mostrar todos os campos» e nos «Indisponível»; apagar e mesclar contato também saem. Nada é apagado: só sai da tela.
   // A administradora tem «Mostrar tudo» no fim da gaveta (marca `data-dd-wa-tudo` no <html>, só neste carregamento da página)
@@ -383,14 +384,24 @@ const REGRAS: string[] = [
   `${R} .conversations-list [data-dd-esp][data-dd-cor="vermelho"]::after{background:var(--dd-wa-esp-vermelho-f);color:var(--dd-wa-esp-vermelho)}`,
   // ── FILTROS em botões grandes acima da lista (pedido da Suzanne, 07/12: «pense nelas como crianças de 5 anos»; prévia aprovada) ─────────────
   // linha: Todas · Responder · Novos · Quentes · «＋ Avançado» (abre uma grade com as outras pastas). Cada botão só ABRE uma pasta que já existe na conta.
-  `${R} [data-dd-filtros]{flex-shrink:0;height:auto!important;padding:8px 12px;border-bottom:1px solid var(--dd-wa-linha)}`,
-  `${R} [data-dd-filtros-linha]{display:flex;flex-wrap:wrap;gap:6px}`,
-  `${R} [data-dd-filtros-grade]{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}`,
+  `${R} [data-dd-filtros]{flex-shrink:0;height:auto!important;padding:12px 16px 14px;border-bottom:1px solid var(--dd-wa-linha)}`,
+  `${R} [data-dd-filtros-linha]{display:flex;flex-wrap:wrap;gap:10px 8px}`,
+  `${R} [data-dd-filtros-grade]{display:grid;grid-template-columns:1fr 1fr;gap:10px 8px;margin-top:10px}`,
   `${R} [data-dd-filtros-grade][hidden]{display:none}`,
-  `${R} [data-dd-filtros] a,${R} [data-dd-filtros] button{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;height:36px;padding:0 12px;border:1px solid var(--dd-wa-linha);border-radius:9999px;background:var(--dd-wa-lista);color:var(--dd-wa-texto);font:600 14px/1 var(--dd-wa-fonte);text-decoration:none;cursor:pointer;white-space:nowrap}`,
-  `${R} [data-dd-filtros-grade] a{height:40px;border-radius:10px;white-space:normal}`,
-  `${R} [data-dd-filtros] [aria-current="page"],${R} [data-dd-filtros] button[aria-expanded="true"],${R} [data-dd-filtros] button[data-dd-filtros-ativo]{background:var(--dd-wa-verde-claro);border-color:var(--dd-wa-verde-texto);color:var(--dd-wa-verde-texto)}`,
+  // ícones Phosphor fill embutidos (a Suzanne reprovou emoji, traço e 3D em 07/12), cinza claro como os filtros do próprio WhatsApp; ativo em verde claro
+  `${R} [data-dd-filtros] a,${R} [data-dd-filtros] button{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;height:34px;gap:7px;padding:0 14px 0 11px;border:0;border-radius:9999px;background:#f0f2f5;color:#54656f;font:500 14px/1 var(--dd-wa-fonte);text-decoration:none;cursor:pointer;white-space:nowrap}`,
+  `${R} [data-dd-filtros-grade] a{border-radius:10px;white-space:normal}`,
+  `${R} [data-dd-filtros] svg{flex:none;width:18px;height:18px}`,
+  `${R} [data-dd-filtros] button[data-dd-filtros-mais]{padding:0 16px}`,
+  `${R} [data-dd-filtros] [aria-current="page"],${R} [data-dd-filtros] button[aria-expanded="true"],${R} [data-dd-filtros] button[data-dd-filtros-ativo]{background:#d9fdd3;color:#008069;font-weight:600}`,
   `${R} [data-dd-filtros] a:focus-visible,${R} [data-dd-filtros] button:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
+  // ── MENSAGEM QUE NÃO SAIU (07/12, «igual ao WhatsApp»): só um círculo vermelho «!» à esquerda do balão (o JS marca `data-dd-nao-saiu`); nada de faixa, contorno ou texto ──
+  `${R} .message-bubble-container{margin-bottom:10px!important}`,
+  `${R} .message-bubble-container[data-dd-nao-saiu]::before{content:"!";display:flex;align-items:center;justify-content:center;flex:none;align-self:center;width:22px;height:22px;margin-right:10px;border-radius:9999px;background:#ea0038;color:#fff;font:700 14px/1 var(--dd-wa-fonte);cursor:pointer}`,
+  `${R} [data-dd-nao-saiu-pop]{position:fixed;z-index:9030;width:260px;max-width:calc(100vw - 24px);padding:12px;border-radius:10px;background:#fff;color:var(--dd-wa-texto);box-shadow:0 4px 18px rgba(11,20,26,.25);font:400 14px/20px var(--dd-wa-fonte)}`,
+  `${R} [data-dd-nao-saiu-pop][hidden]{display:none}`,
+  `${R} [data-dd-nao-saiu-pop] button{display:block;width:100%;min-height:40px;margin-top:10px;padding:8px 12px;border:0;border-radius:9999px;background:#00a884;color:#fff;font:600 14px/18px var(--dd-wa-fonte);cursor:pointer}`,
+  `${R} [data-dd-nao-saiu-pop] button:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
   // a secretária não edita nem apaga pasta (lápis e lixeira do cabeçalho da pasta); a administradora continua vendo
   `${R}[data-dd-wa-simples] .conversations-list-wrap button:has(.i-lucide-trash-2),${R}[data-dd-wa-simples] .conversations-list-wrap button:has(.i-lucide-pen-line){display:none!important}`,
   // ── QUAL NÚMERO (pedido da Suzanne, 07/12; prévia aprovada): só com 2+ números de envio na conta (senão nada aparece: tela limpa) ───────────────
@@ -629,6 +640,7 @@ const MODO_JS = String.raw`(function(){
     var fl = document.querySelectorAll('[data-dd-filtros]'); for (var f = 0; f < fl.length; f++) if (fl[f].parentNode) fl[f].parentNode.removeChild(fl[f]);
     filtrosAssin = null;
     try { limparNumeros(); } catch (e) {}
+    try { limparNaoSaiu(); } catch (e) {}
     try { limparBarra(); } catch (e) {}
     try { limparEnxuto(); } catch (e) {}
   }
@@ -859,10 +871,33 @@ const MODO_JS = String.raw`(function(){
   // ── FILTROS: botões grandes acima da lista que abrem as pastas da conta (customViews do Chatwoot, só LEITURA) ────────────────────────────
   // a pasta é achada pelo NOME sem o prefixo («🔥 Quentes», «7 · Pagou antecipado» → «Quentes», «Pagou antecipado»); com dois nomes iguais vale a ÚLTIMA (as com emoji,
   // mais novas, já filtram só abertas). Pasta que não existe = botão não aparece (falha aberto). Navegar = o mesmo router do Chatwoot.
-  var FILTROS_PRINC = [['🙋', 'Responder', 'Esperando humano'], ['🆕', 'Novos', 'Novos leads'], ['🔥', 'Quentes', 'Quentes']];
-  var FILTROS_AVANC = [['📅', 'Agendados', 'Agendados'], ['❌', 'Faltaram', 'Faltaram'], ['✅', 'Vieram na consulta', 'Compareceram (fechar tratamento)'], ['🔁', 'Ver depois', 'Ficou de ver depois'],
-    ['😶', 'Sem resposta', 'Sem resposta'], ['🚨', 'Urgentes', 'Urgentes'], ['💰', 'Pagou antecipado', 'Pagou antecipado'], ['🛟', 'Resgate', 'Resgate'],
-    ['🗓️', 'Retorno 2 meses', 'Retorno 2 meses'], ['💤', 'Perdidos', 'Perdidos']];
+  // ícones: Phosphor Icons 2.1.1, estilo FILL (https://phosphoricons.com, licença MIT, Copyright Phosphor Icons), paths EMBUTIDOS (sem CDN), viewBox 256, currentColor.
+  var ICO = {
+    todas: ['M232.07,186.76a80,80,0,0,0-62.5-114.17A80,80,0,1,0,23.93,138.76l-7.27,24.71a16,16,0,0,0,19.87,19.87l24.71-7.27a80.39,80.39,0,0,0,25.18,7.35,80,80,0,0,0,108.34,40.65l24.71,7.27a16,16,0,0,0,19.87-19.86Zm-16.25,1.47L224,216l-27.76-8.17a8,8,0,0,0-6,.63,64.05,64.05,0,0,1-85.87-24.88A79.93,79.93,0,0,0,174.7,89.71a64,64,0,0,1,41.75,92.48A8,8,0,0,0,215.82,188.23Z'],
+    responder: ['M232,200a8,8,0,0,1-16,0,88.1,88.1,0,0,0-88-88H88v40a8,8,0,0,1-13.66,5.66l-48-48a8,8,0,0,1,0-11.32l48-48A8,8,0,0,1,88,56V96h40A104.11,104.11,0,0,1,232,200Z'],
+    novos: ['M208,144a15.78,15.78,0,0,1-10.42,14.94L146,178l-19,51.62a15.92,15.92,0,0,1-29.88,0L78,178l-51.62-19a15.92,15.92,0,0,1,0-29.88L78,110l19-51.62a15.92,15.92,0,0,1,29.88,0L146,110l51.62,19A15.78,15.78,0,0,1,208,144ZM152,48h16V64a8,8,0,0,0,16,0V48h16a8,8,0,0,0,0-16H184V16a8,8,0,0,0-16,0V32H152a8,8,0,0,0,0,16Zm88,32h-8V72a8,8,0,0,0-16,0v8h-8a8,8,0,0,0,0,16h8v8a8,8,0,0,0,16,0V96h8a8,8,0,0,0,0-16Z'],
+    quentes: ['M143.38,17.85a8,8,0,0,0-12.63,3.41l-22,60.41L84.59,58.26a8,8,0,0,0-11.93.89C51,87.53,40,116.08,40,144a88,88,0,0,0,176,0C216,84.55,165.21,36,143.38,17.85Zm40.51,135.49a57.6,57.6,0,0,1-46.56,46.55A7.65,7.65,0,0,1,136,200a8,8,0,0,1-1.32-15.89c16.57-2.79,30.63-16.85,33.44-33.45a8,8,0,0,1,15.78,2.68Z'],
+    agendados: ['M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM169.66,133.66l-48,48a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L116,164.69l42.34-42.35a8,8,0,0,1,11.32,11.32ZM48,80V48H72v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24V80Z'],
+    faltaram: ['M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM157.66,170.34a8,8,0,0,1-11.32,11.32L128,163.31l-18.34,18.35a8,8,0,0,1-11.32-11.32L116.69,152,98.34,133.66a8,8,0,0,1,11.32-11.32L128,140.69l18.34-18.35a8,8,0,0,1,11.32,11.32L139.31,152ZM208,80H48V48H72v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24Z'],
+    vieram: ['M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm45.66,85.66-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35a8,8,0,0,1,11.32,11.32Z'],
+    depois: ['M208,96a12,12,0,1,1,12,12A12,12,0,0,1,208,96ZM196,72a12,12,0,1,0-12-12A12,12,0,0,0,196,72Zm28.66,56a8,8,0,0,0-8.63,7.31A88.12,88.12,0,1,1,120.66,40,8,8,0,0,0,119.34,24,104.12,104.12,0,1,0,232,136.66,8,8,0,0,0,224.66,128ZM128,56a72,72,0,1,1-72,72A72.08,72.08,0,0,1,128,56Zm-8,72a8,8,0,0,0,8,8h48a8,8,0,0,0,0-16H136V80a8,8,0,0,0-16,0Zm40-80a12,12,0,1,0-12-12A12,12,0,0,0,160,48Z'],
+    semresposta: ['M232,56V184a15.93,15.93,0,0,1-4.82,11.42,4,4,0,0,1-5.68-.25L86.52,46.69a4,4,0,0,1,3-6.69H216A16,16,0,0,1,232,56ZM53.92,34.62A8,8,0,0,0,40,40h0A16,16,0,0,0,24,56V184a16,16,0,0,0,16,16h60.43l13.68,23.94a16,16,0,0,0,27.78,0L155.57,200h27.07l19.44,21.38a8,8,0,1,0,11.84-10.76Z'],
+    urgentes: ['M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM120,104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm8,88a12,12,0,1,1,12-12A12,12,0,0,1,128,192Z'],
+    pagou: ['M168,128a40,40,0,1,1-40-40A40,40,0,0,1,168,128Zm80-64V192a8,8,0,0,1-8,8H16a8,8,0,0,1-8-8V64a8,8,0,0,1,8-8H240A8,8,0,0,1,248,64Zm-16,46.35A56.78,56.78,0,0,1,193.65,72H62.35A56.78,56.78,0,0,1,24,110.35v35.3A56.78,56.78,0,0,1,62.35,184h131.3A56.78,56.78,0,0,1,232,145.65Z'],
+    resgate: ['M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24ZM96,128a32,32,0,1,1,32,32A32,32,0,0,1,96,128Zm88.28-67.6L155.79,88.9a47.84,47.84,0,0,0-55.58,0L71.72,60.4a87.83,87.83,0,0,1,112.56,0ZM71.72,195.6l28.49-28.5a47.84,47.84,0,0,0,55.58,0l28.49,28.5a87.83,87.83,0,0,1-112.56,0Z'],
+    retorno: ['M224,128a96,96,0,0,1-94.71,96H128A95.38,95.38,0,0,1,62.1,197.8a8,8,0,0,1,11-11.63A80,80,0,1,0,71.43,71.39a3.07,3.07,0,0,1-.26.25L60.63,81.29l17,17A8,8,0,0,1,72,112H24a8,8,0,0,1-8-8V56A8,8,0,0,1,29.66,50.3L49.31,70,60.25,60A96,96,0,0,1,224,128Z'],
+    perdidos: ['M224,48H32A16,16,0,0,0,16,64V88a16,16,0,0,0,16,16v88a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V104a16,16,0,0,0,16-16V64A16,16,0,0,0,224,48Zm-72,96H104a8,8,0,0,1,0-16h48a8,8,0,0,1,0,16Zm72-56H32V64H224V88Z']
+  };
+  function icone(nome){
+    var NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), f = ICO[nome] || [];
+    svg.setAttribute('viewBox', '0 0 256 256'); svg.setAttribute('width', '18'); svg.setAttribute('height', '18'); svg.setAttribute('fill', 'currentColor'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
+    f.forEach(function(d){ var e = document.createElementNS(NS, 'path'); e.setAttribute('d', d); svg.appendChild(e); });
+    return svg;
+  }
+  var FILTROS_PRINC = [['responder', 'Responder', 'Esperando humano'], ['novos', 'Novos', 'Novos leads'], ['quentes', 'Quentes', 'Quentes']];
+  var FILTROS_AVANC = [['agendados', 'Agendados', 'Agendados'], ['faltaram', 'Faltaram', 'Faltaram'], ['vieram', 'Vieram na consulta', 'Compareceram (fechar tratamento)'], ['depois', 'Ver depois', 'Ficou de ver depois'],
+    ['semresposta', 'Sem resposta', 'Sem resposta'], ['urgentes', 'Urgentes', 'Urgentes'], ['pagou', 'Pagou antecipado', 'Pagou antecipado'], ['resgate', 'Resgate', 'Resgate'],
+    ['retorno', 'Retorno 2 meses', 'Retorno 2 meses'], ['perdidos', 'Perdidos', 'Perdidos']];
   var filtrosAssin = null;
   function nomePasta(n){ return String(n || '').replace(/^[^A-Za-zÀ-ÿ]+/, '').trim(); }
   function pastas(){ var s = loja(), g = s && s.getters, v = g && g['customViews/getConversationCustomViews']; return Array.isArray(v) ? v : []; }
@@ -871,9 +906,9 @@ const MODO_JS = String.raw`(function(){
     try { var app = document.getElementById('app'), r = app && app.__vue_app__ && app.__vue_app__.config.globalProperties.$router; if (r) { r.push(url); return; } } catch (e) {}
     location.href = url;
   }
-  function botaoFiltro(emoji, rotulo, url, id){
+  function botaoFiltro(ico, rotulo, url, id){
     var a = document.createElement('a'); a.href = url; a.setAttribute('data-dd-filtro-nome', rotulo); if (id) a.setAttribute('data-dd-filtro-id', String(id)); else a.setAttribute('data-dd-filtro-todas', '1');
-    var e = document.createElement('span'); e.setAttribute('aria-hidden', 'true'); e.textContent = emoji; a.appendChild(e); a.appendChild(document.createTextNode(rotulo));
+    if (ico) a.appendChild(icone(ico)); a.appendChild(document.createTextNode(rotulo));
     a.addEventListener('click', function(ev){ if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button) return; ev.preventDefault(); var gr = a.closest('[data-dd-filtros]'), g2 = gr && gr.querySelector('[data-dd-filtros-grade]'); if (g2 && g2.contains(a)) abrirAvancado(gr, false); irPara(url); });
     return a;
   }
@@ -883,7 +918,7 @@ const MODO_JS = String.raw`(function(){
     var linha = document.createElement('div'); linha.setAttribute('data-dd-filtros-linha', '1');
     var grade = document.createElement('div'); grade.setAttribute('data-dd-filtros-grade', '1'); grade.hidden = true; grade.id = 'dd-filtros-grade';
     var base = '/app/accounts/' + conta;
-    linha.appendChild(botaoFiltro('💬', 'Todas', base + '/dashboard', null));
+    linha.appendChild(botaoFiltro('todas', 'Todas', base + '/dashboard', null));
     FILTROS_PRINC.forEach(function(f){ var p = acharPasta(vs, f[2]); if (p) linha.appendChild(botaoFiltro(f[0], f[1], base + '/custom_view/' + p.id, p.id)); });
     FILTROS_AVANC.forEach(function(f){ var p = acharPasta(vs, f[2]); if (p) grade.appendChild(botaoFiltro(f[0], f[1], base + '/custom_view/' + p.id, p.id)); });
     if (grade.children.length) {
@@ -1012,6 +1047,70 @@ const MODO_JS = String.raw`(function(){
       for (var i = 0; i < nomes.length; i++) if (t.indexOf(nomes[i]) === 0 && t.length < nomes[i].length + 40) { e.setAttribute('data-dd-via-oculta', '1'); return; }
     });
   }
+  // ── MENSAGEM QUE NÃO SAIU: saída (message_type 1), não privada, SEM source_id (a Meta/Kapso devolve um quando entrega), com mais de 60 s. Só LEITURA do estado ──
+  // marca o balão (data-dd-nao-saiu); o CSS desenha o «!» vermelho. O toque no «!» abre um balão pequeno; reenviar NÃO envia sozinho: copia o texto e abre a «Nova conversa» no outro número.
+  var NAO_SAIU = 'data-dd-nao-saiu', popNaoSaiu = null;
+  function naoSaiu(m, agoraMs){
+    if (!m || m.message_type !== 1 || m.private === true || m.private === 'true') return false;
+    if (m.source_id !== undefined && m.source_id !== null && String(m.source_id) !== '') return false;
+    var t = Number(m.created_at); if (!t) return false;
+    return agoraMs - t * 1000 > 60000;
+  }
+  function marcarNaoSaiu(){
+    var chat = conversa(), cs = document.querySelectorAll('.message-bubble-container[data-message-id]');
+    var porId = {}; if (chat && chat.messages) for (var k = 0; k < chat.messages.length; k++) porId[chat.messages[k].id] = chat.messages[k];
+    var agora = Date.now(), ns = numerosDeEnvio();
+    // só em conversa de um número de envio (Instagram, Facebook e caixas de teste não entram na regra)
+    var valeCaixa = !!chat && ns.some(function(n){ return n.cx.id === chat.inbox_id; });
+    for (var i = 0; i < cs.length; i++) {
+      var c = cs[i], m = porId[c.getAttribute('data-message-id')], sim = valeCaixa && naoSaiu(m, agora);
+      if (sim) { if (!c.hasAttribute(NAO_SAIU)) c.setAttribute(NAO_SAIU, '1'); }
+      else if (c.hasAttribute(NAO_SAIU)) c.removeAttribute(NAO_SAIU);
+    }
+  }
+  function outroNumero(){
+    var chat = conversa(), ns = numerosDeEnvio(), outro = null;
+    ns.forEach(function(n){ if (chat && n.cx.id !== chat.inbox_id && (!outro || (n.tipo === 'clinica' && outro.tipo !== 'clinica'))) outro = n; });
+    return outro;
+  }
+  function fecharNaoSaiu(){ if (popNaoSaiu) popNaoSaiu.hidden = true; }
+  function abrirNaoSaiu(c, x, y){
+    var chat = conversa(), id = c.getAttribute('data-message-id'), m = null;
+    if (chat && chat.messages) for (var k = 0; k < chat.messages.length; k++) if (String(chat.messages[k].id) === id) m = chat.messages[k];
+    var outro = outroNumero();
+    if (!popNaoSaiu) { popNaoSaiu = document.createElement('div'); popNaoSaiu.setAttribute('data-dd-nao-saiu-pop', '1'); popNaoSaiu.setAttribute('role', 'dialog'); popNaoSaiu.setAttribute('aria-label', 'Mensagem não enviada'); document.body.appendChild(popNaoSaiu); }
+    while (popNaoSaiu.firstChild) popNaoSaiu.removeChild(popNaoSaiu.firstChild);
+    var p = document.createElement('div'); p.textContent = 'Esta mensagem não foi enviada.'; popNaoSaiu.appendChild(p);
+    if (outro) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = 'Reenviar pelo ' + outro.rotulo;
+      b.addEventListener('click', function(){
+        var texto = m && m.content ? String(m.content) : '';
+        try { if (texto && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(texto); } catch (e) {}
+        fecharNaoSaiu(); abrirNovaConversa(outro.cx);
+      });
+      popNaoSaiu.appendChild(b);
+      var d = document.createElement('div'); d.textContent = 'O texto é copiado: cole e envie.'; d.style.cssText = 'margin-top:6px;font-size:12px;color:#54656f'; popNaoSaiu.appendChild(d);
+    }
+    var w = window.innerWidth || 360;
+    popNaoSaiu.style.left = Math.max(12, Math.min(x, w - 272)) + 'px'; popNaoSaiu.style.top = Math.max(12, y + 12) + 'px'; popNaoSaiu.hidden = false;
+  }
+  // delegado e no capture: o «!» é um ::before do balão, então o alvo do toque é o próprio balão, à esquerda do seu 1º filho
+  function cliqueNaoSaiu(e){
+    try {
+      if (!ligado()) return;
+      var t = e.target, pop = popNaoSaiu;
+      if (pop && !pop.hidden && !(t && t.closest && t.closest('[data-dd-nao-saiu-pop]'))) fecharNaoSaiu();
+      var c = t && t.closest && t.closest('.message-bubble-container[' + NAO_SAIU + ']'); if (!c || t !== c) return;
+      var f = c.firstElementChild, r = f && f.getBoundingClientRect && f.getBoundingClientRect();
+      if (r && e.clientX >= r.left) return;
+      e.preventDefault(); e.stopPropagation(); abrirNaoSaiu(c, e.clientX, e.clientY);
+    } catch (x) {}
+  }
+  function limparNaoSaiu(){
+    var l = document.querySelectorAll('[' + NAO_SAIU + ']'); for (var i = 0; i < l.length; i++) l[i].removeAttribute(NAO_SAIU);
+    if (popNaoSaiu && popNaoSaiu.parentNode) popNaoSaiu.parentNode.removeChild(popNaoSaiu); popNaoSaiu = null;
+  }
+
   function atualizarNumeros(){
     var ns = numerosDeEnvio();
     if (ns.length >= 2) marcarNumerosNaLista(ns); else limparEtiquetas();
@@ -1587,6 +1686,7 @@ const MODO_JS = String.raw`(function(){
         if (menuAberto()) { if (!algoAberto()) { var ativo = document.activeElement, dentro = ativo && ativo.closest && ativo.closest(BARRA); menu(false); e.stopPropagation(); if (dentro && menuBtn && menuBtn.focus) menuBtn.focus(); } }
         else if (gavetaAberta() && !algoAberto()) gaveta(false);
       }
+      else if (e.ctrlKey && e.altKey && !e.shiftKey && (e.code === 'KeyG' || k === 'g' || k === 'G')) { if (papel() === 'administrator') { e.preventDefault(); var h = document.documentElement; if (h.hasAttribute(TUDO)) h.removeAttribute(TUDO); else h.setAttribute(TUDO, '1'); } }
       else if (e.ctrlKey && e.altKey && !e.shiftKey && (e.code === 'KeyP' || k === 'p' || k === 'P')) { e.preventDefault(); gaveta(!gavetaAberta()); }
     } catch (x) {}
   }
@@ -1611,6 +1711,7 @@ const MODO_JS = String.raw`(function(){
       try { marcarAviso24(); } catch (e) {}
       try { atualizarFiltros(); } catch (e) {}
       try { atualizarNumeros(); } catch (e) {}
+      try { marcarNaoSaiu(); } catch (e) {}
       try { marcarNomes(); } catch (e) {}
       try { atualizarMenu(); } catch (e) {}
       try { marcarNotas(); } catch (e) {}
@@ -1629,6 +1730,7 @@ const MODO_JS = String.raw`(function(){
   try {
     document.addEventListener('keydown', tecladoEnxuto, true); // antes do «teclado»: o Esc da janela de tarefas e o Enter da nota são dela
     document.addEventListener('keydown', teclado, true);
+    document.addEventListener('click', cliqueNaoSaiu, true);
     document.addEventListener('click', clicou, true);
     document.addEventListener('click', cliqueEnxuto, true);
     document.addEventListener('mouseover', sobreIcone, true);
