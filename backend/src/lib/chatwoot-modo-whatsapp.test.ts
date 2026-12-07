@@ -411,7 +411,43 @@ test('«ir para o fim»: um botão no <body>; some perto do fim, aparece longe; 
   passar(n);
   assert.equal(botao.hidden, true);
   assert.equal(botao.firstChild!.textContent, '');
-  assert.equal(n.body.filhos.length, 1, 'um só botão, nunca duplica');
+  assert.equal(n.body.filhos.filter((b) => b.getAttribute('data-dd-wa-fim') === '1').length, 1, 'um só botão, nunca duplica');
+});
+
+test('«⤢ Ampliar»: um botão no <body>; liga data-dd-wa-amplo (vira «✍️ Responder») e desliga; trocar de conversa volta ao normal; celular não tem; nada é gravado', () => {
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], painel: { scrollHeight: 2000, scrollTop: 1500, clientHeight: 500 } });
+  rodar(JS, n);
+  const botoes = () => n.body.filhos.filter((b) => b.getAttribute('data-dd-wa-amplo-btn') === '1');
+  const b = botoes()[0]!;
+  assert.ok(b, 'o botão nasce com a conversa aberta');
+  assert.equal(b.hidden, false);
+  assert.equal(b.textContent, '⤢ Ampliar');
+  assert.equal(b.getAttribute('aria-pressed'), 'false');
+  b.click();
+  assert.equal(n.attrs.get('data-dd-wa-amplo'), '1');
+  assert.equal(b.textContent, '✍️ Responder');
+  assert.equal(b.getAttribute('aria-pressed'), 'true');
+  b.click();
+  assert.equal(n.attrs.has('data-dd-wa-amplo'), false, 'o mesmo botão devolve a caixa de resposta');
+  b.click();
+  n.chat.id = 99; // a pessoa abriu outra conversa
+  passar(n);
+  assert.equal(n.attrs.has('data-dd-wa-amplo'), false, 'trocar de conversa sempre volta ao normal');
+  passar(n);
+  assert.equal(botoes().length, 1, 'nunca duplica');
+  assert.equal(n.despachos.length, 0, 'nada é gravado no Chatwoot');
+
+  const cel = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], painel: { scrollHeight: 2000, scrollTop: 1500, clientHeight: 500 }, larguraTela: 360 });
+  rodar(JS, cel);
+  assert.equal(cel.body.filhos.filter((x) => x.getAttribute('data-dd-wa-amplo-btn') === '1' && !x.hidden).length, 0, 'celular: sem o botão');
+});
+
+test('CSS da conversa ampla: «Caixa de Entrada» sai do menu (só o item), faixa da pausa fina, aviso de 24 h só some com a caixa de resposta na tela, modo amplo esconde faixas e caixa', () => {
+  assert.ok(CSS_MODO_WHATSAPP.includes('aside:has(~main) nav li:has(>a[href$="/inbox-view"]){display:none!important}'));
+  assert.ok(CSS_MODO_WHATSAPP.includes('[data-dd-pausar="ativa"] .dd-sub:not(.dd-ok):not(.dd-erro){display:none}'), 'só a frase de ajuda da faixa verde some; resultado e erro ficam');
+  assert.ok(CSS_MODO_WHATSAPP.includes('.conversation-details-wrap:has(.reply-box) .woot-banner.alert{display:none}'));
+  const regraAmplo = CSS_MODO_WHATSAPP.split('\n').find((l) => l.includes('[data-dd-wa-amplo] .resizable-editor-wrapper'))!;
+  for (const alvo of ['[data-dd-pausar]', '[data-dd-sofia-barra]', '.woot-banner', '.resizable-editor-wrapper']) assert.ok(regraAmplo.includes(alvo), alvo);
 });
 
 // ── layout EXPANDIDO da lista e rótulo do botão de enviar ───────────────────────────────────────────────────────────────────────

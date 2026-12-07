@@ -223,6 +223,29 @@ const REGRAS: string[] = [
   `${R} [data-dd-wa-fim] span:empty{display:none}`,
   // ── o painel do contato vira gaveta por cima da conversa (a conversa não encolhe) ──────────────────────────────────────────
   `${R} .conversation-details-wrap~div.fixed,${R} .conversation-details-wrap~div[class*="transition-transform"]{position:fixed!important;top:0;right:0;height:100%;width:min(380px,100vw)!important;min-width:0!important;max-width:100vw;z-index:60;box-shadow:-14px 0 36px rgba(16,24,40,.18)}`,
+  // ── conversa mais AMPLA (pedido da Suzanne, 07/12/2026: «muito compacta a parte de mensagens») ─────────────────────────────────────────────
+  // «Caixa de Entrada» (a lista de AVISOS do Chatwoot, rota inbox_view) sai do menu: as conversas ficam em «Conversas». Só esconde o item; a rota e os avisos seguem.
+  `${R} ${BARRA} nav li:has(>a[href$="/inbox-view"]){display:none!important}`,
+  // faixa «Pausar a Sofia» (chatwoot-botao-pausar) em UMA linha fina: título + botão menor; com a Sofia respondendo (ativa) a frase de ajuda some (o botão já diz o que faz);
+  // nos outros estados (pausada, calada, confirmar) e nos resultados (dd-ok/dd-erro) a frase fica, numa linha própria e menor, porque ali ela informa
+  `${R} [data-dd-pausar]{padding:6px 12px 6px 14px;gap:6px 12px;border-left-width:4px}`,
+  `${R} [data-dd-pausar] .dd-txt{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:12px;flex-basis:200px}`,
+  `${R} [data-dd-pausar] .dd-tit{font-size:14px;line-height:20px}`,
+  `${R} [data-dd-pausar] .dd-sub{flex-basis:100%;margin-top:0;font-size:12px;line-height:16px}`,
+  `${R} [data-dd-pausar="ativa"] .dd-sub:not(.dd-ok):not(.dd-erro){display:none}`,
+  `${R} [data-dd-pausar] button.dd-link{padding:0;margin:0;font-size:12px}`,
+  `${R} [data-dd-pausar] .dd-bts button{min-height:32px;padding:4px 14px;border-radius:8px;font-size:13px}`,
+  // o aviso vermelho da janela de 24 h (Banner «alert» do MessagesView) repete o que a caixa de resposta já diz: sai do topo enquanto a caixa de resposta existe
+  `${R} .conversation-details-wrap:has(.reply-box) .woot-banner.alert{display:none}`,
+  // caixa de resposta BAIXA enquanto está vazia e sem foco (o Chatwoot começa em 120 px e só cresce); ao clicar nela volta ao tamanho dele e cresce ao digitar
+  `${R} .resizable-editor-wrapper:not(:focus-within):has(.ProseMirror>p.empty-node:only-child) .resizable-editor-body{height:44px}`,
+  // «⤢ Ampliar»: o JS liga `data-dd-wa-amplo` no <html> e a conversa fica só com as mensagens (sem faixas e sem caixa de resposta) até clicar em «✍️ Responder»;
+  // trocar de conversa sempre volta ao normal (ninguém cai numa conversa sem a caixa de resposta)
+  `${R}[data-dd-wa-amplo] [data-dd-pausar],${R}[data-dd-wa-amplo] [data-dd-sofia-barra],${R}[data-dd-wa-amplo] .conversation-details-wrap .woot-banner,${R}[data-dd-wa-amplo] .resizable-editor-wrapper{display:none!important}`,
+  `${R} [data-dd-wa-amplo-btn]{position:fixed;z-index:55;height:32px;padding:0 14px;border:1px solid var(--dd-wa-linha);border-radius:9999px;background:var(--dd-wa-lista);color:var(--dd-wa-texto);font:600 13px/30px var(--dd-wa-fonte);box-shadow:0 1px 3px rgba(11,20,26,.2);cursor:pointer;white-space:nowrap}`,
+  `${R} [data-dd-wa-amplo-btn][hidden]{display:none}`,
+  `${R} [data-dd-wa-amplo-btn]:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
+  `${R}[data-dd-wa-amplo] [data-dd-wa-amplo-btn]{transform:translateX(-50%);background:var(--dd-wa-verde-texto);border-color:var(--dd-wa-verde-texto);color:var(--dd-wa-verde-claro)}`,
 ];
 
 export const CSS_MODO_WHATSAPP = REGRAS.join('\n');
@@ -355,6 +378,8 @@ const MODO_JS = String.raw`(function(){
     for (var i = 0; i < a.length; i++) { a[i].removeAttribute('data-dd-dia'); a[i].removeAttribute('data-dd-hora'); a[i].removeAttribute('data-dd-enviar'); a[i].removeAttribute('data-dd-m'); }
     assinatura = null;
     if (botao) botao.hidden = true;
+    if (btnAmplo) btnAmplo.hidden = true;
+    document.documentElement.removeAttribute(AMPLO);
     try { limparBarra(); } catch (e) {}
   }
 
@@ -473,6 +498,36 @@ const MODO_JS = String.raw`(function(){
     botao.hidden = longe <= 240;
   }
 
+  // ── «⤢ Ampliar» (só computador): um botão no <body>, fora da árvore do Vue. Ligado, o <html> ganha data-dd-wa-amplo e o CSS esconde as faixas e a caixa de resposta;
+  // o mesmo botão vira «✍️ Responder» embaixo, no meio, e devolve tudo (com o cursor já na caixa). Trocar de conversa sempre volta ao normal. Nada é gravado.
+  var AMPLO = 'data-dd-wa-amplo', btnAmplo = null, amploConversa = null;
+  function criarAmplo(){
+    var b = document.createElement('button'); b.type = 'button'; b.hidden = true;
+    b.setAttribute('data-dd-wa-amplo-btn', '1');
+    b.addEventListener('click', function(){ try { amplo(!document.documentElement.hasAttribute(AMPLO)); } catch (e) {} });
+    document.body.appendChild(b); return b;
+  }
+  function amplo(ligar){
+    var html = document.documentElement;
+    if (ligar) html.setAttribute(AMPLO, '1'); else html.removeAttribute(AMPLO);
+    atualizarAmplo();
+    if (!ligar && typeof setTimeout === 'function') setTimeout(function(){ try { var ed = document.querySelector('.reply-box .ProseMirror'); if (ed && ed.focus) ed.focus(); } catch (e) {} }, 60);
+  }
+  function atualizarAmplo(){
+    var html = document.documentElement, p = document.querySelector('.conversation-panel'), chat = conversa(), cid = chat ? chat.id : null;
+    if (cid !== amploConversa) { amploConversa = cid; html.removeAttribute(AMPLO); }
+    if (!p || !desktop()) { if (btnAmplo) btnAmplo.hidden = true; html.removeAttribute(AMPLO); return; }
+    if (!btnAmplo) btnAmplo = criarAmplo();
+    var on = html.hasAttribute(AMPLO), r = p.getBoundingClientRect(), b = btnAmplo;
+    var rotulo = on ? '✍️ Responder' : '⤢ Ampliar';
+    if (b.textContent !== rotulo) b.textContent = rotulo;
+    b.setAttribute('aria-label', on ? 'Voltar a caixa de resposta' : 'Ampliar as mensagens (esconde as faixas e a caixa de resposta)');
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    if (on) { b.style.right = ''; b.style.left = Math.round(r.left + r.width / 2) + 'px'; b.style.top = Math.round(r.bottom - 52) + 'px'; }
+    else { b.style.left = ''; b.style.right = Math.round(window.innerWidth - r.right + 16) + 'px'; b.style.top = Math.round(r.top + 10) + 'px'; }
+    b.hidden = false;
+  }
+
   // ── atalhos (só computador): Esc fecha a gaveta; Ctrl+Alt+P alterna a gaveta; Enter envia pelo botão «Enviar» do Chatwoot (com o modo ligado, ≥ 768 px) ──
   function enviarComEnter(e){
     var t = e.target, ed = t && t.closest && t.closest('.ProseMirror'), caixa = ed && ed.closest('.reply-box');
@@ -524,6 +579,7 @@ const MODO_JS = String.raw`(function(){
       try { marcarMensagens(); } catch (e) {}
       try { marcarEnviar(); } catch (e) {}
       try { atualizarFim(); } catch (e) {}
+      try { atualizarAmplo(); } catch (e) {}
       try { marcarNomes(); } catch (e) {}
       try { atualizarMenu(); } catch (e) {}
     } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} }
