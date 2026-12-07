@@ -82,8 +82,8 @@ const BAL = `${R} .left-bubble,${R} .right-bubble`;
  */
 const REGRAS: string[] = [
   // ── paleta (medida): claro; o escuro (a classe `dark` fica no <body> do Chatwoot, não no <html>) só troca as variáveis ────────────────────────────────────────────────────────────────
-  `${R}{--dd-wa-verde:#1DAA61;--dd-wa-verde-claro:#D9FDD3;--dd-wa-verde-texto:#15603E;--dd-wa-hover:rgba(194,189,184,.15);--dd-wa-trilho:#F7F5F3;--dd-wa-lista:#fff;--dd-wa-texto:#0A0A0A;--dd-wa-texto2:rgba(0,0,0,.6);--dd-wa-chat:#EAEBEB;--dd-wa-linha:rgba(0,0,0,.2);--dd-wa-in:#fff;--dd-wa-out:#D9FDD3;--dd-wa-pilula:rgba(255,255,255,.9);--dd-wa-nao-lida-texto:#fff;--dd-wa-borda:rgba(0,0,0,.08);--dd-wa-fonte:"Helvetica Neue",Helvetica,Arial,sans-serif;--dd-wa-foco:#0F7A43;--dd-wa-nota-fundo:#FFF5D6;--dd-wa-nota-texto:#6B5B2E}`,
-  `${R} body.dark{--dd-wa-verde:#21C063;--dd-wa-verde-claro:#103529;--dd-wa-verde-texto:#D9FDD3;--dd-wa-hover:rgba(255,255,255,.1);--dd-wa-trilho:#1D1F1F;--dd-wa-lista:#161717;--dd-wa-texto:#FAFAFA;--dd-wa-texto2:rgba(255,255,255,.6);--dd-wa-chat:#0A0A0A;--dd-wa-linha:rgba(255,255,255,.1);--dd-wa-in:#242626;--dd-wa-out:#103529;--dd-wa-pilula:#1D1F1F;--dd-wa-nao-lida-texto:#0A0A0A;--dd-wa-borda:rgba(255,255,255,.08);--dd-wa-foco:#21C063;--dd-wa-nota-fundo:rgba(245,166,35,.18);--dd-wa-nota-texto:#F3DFA8}`,
+  `${R}{--dd-wa-verde:#1DAA61;--dd-wa-verde-claro:#D9FDD3;--dd-wa-verde-texto:#15603E;--dd-wa-hover:rgba(194,189,184,.15);--dd-wa-trilho:#F7F5F3;--dd-wa-lista:#fff;--dd-wa-texto:#0A0A0A;--dd-wa-texto2:rgba(0,0,0,.6);--dd-wa-chat:#EAEBEB;--dd-wa-linha:rgba(0,0,0,.2);--dd-wa-in:#fff;--dd-wa-out:#D9FDD3;--dd-wa-pilula:rgba(255,255,255,.9);--dd-wa-nao-lida-texto:#fff;--dd-wa-borda:rgba(0,0,0,.08);--dd-wa-fonte:"Helvetica Neue",Helvetica,Arial,sans-serif;--dd-wa-foco:#0F7A43;--dd-wa-nota-fundo:#FFF5D6;--dd-wa-nota-texto:#6B5B2E;--dd-wa-citacao:rgba(11,20,26,.05)}`,
+  `${R} body.dark{--dd-wa-verde:#21C063;--dd-wa-verde-claro:#103529;--dd-wa-verde-texto:#D9FDD3;--dd-wa-hover:rgba(255,255,255,.1);--dd-wa-trilho:#1D1F1F;--dd-wa-lista:#161717;--dd-wa-texto:#FAFAFA;--dd-wa-texto2:rgba(255,255,255,.6);--dd-wa-chat:#0A0A0A;--dd-wa-linha:rgba(255,255,255,.1);--dd-wa-in:#242626;--dd-wa-out:#103529;--dd-wa-pilula:#1D1F1F;--dd-wa-nao-lida-texto:#0A0A0A;--dd-wa-borda:rgba(255,255,255,.08);--dd-wa-foco:#21C063;--dd-wa-nota-fundo:rgba(245,166,35,.18);--dd-wa-nota-texto:#F3DFA8;--dd-wa-citacao:rgba(255,255,255,.08)}`,
   // ── trilho de ícones: 64 px, botões redondos de 40 (só telas de computador; no celular vale o menu do Chatwoot) ───────────────
   '@media (min-width:768px){',
   // SEM `margin` na transição: o flex-basis troca 64→224 na hora e a margem de -160 px animada fazia a LISTA pular (225 px e voltar) a cada clique no ☰; nem `flex-basis`
@@ -208,6 +208,12 @@ const REGRAS: string[] = [
   `${R} .left-bubble .prose-bubble>p:last-child,${R} .right-bubble .prose-bubble>p:last-child{margin-bottom:0}`,
   `${R} .left-bubble>div:first-child,${R} .right-bubble>div:first-child{flex:1 1 auto;min-width:0}`,
   `${R} .left-bubble>div:not(:first-child),${R} .right-bubble>div:not(:first-child){margin:0 0 -3px auto!important;font-size:12px;line-height:16px;flex:0 0 auto;padding-top:0;color:var(--dd-wa-texto2)}`,
+  // RESPOSTA COM CITAÇÃO (07/12, «tá meio quebrado»): o 1º filho do balão é o bloco citado (div.cursor-pointer.rounded-lg). Com o balão em linha, a citação ficava
+  // ao lado e o texto (2º filho) pegava o estilo da hora. Igual ao WhatsApp: citação em cima, largura toda, barra verde à esquerda; o texto embaixo, tamanho normal.
+  `${R} :is(.left-bubble,.right-bubble):has(>div.cursor-pointer.rounded-lg:first-child){flex-wrap:wrap!important}`,
+  `${R} :is(.left-bubble,.right-bubble)>div.cursor-pointer.rounded-lg:first-child{flex:0 0 100%!important;margin:0 0 4px!important;padding:5px 8px!important;border-left:4px solid #06cf9c;border-radius:7.5px!important;background:var(--dd-wa-citacao)!important;color:var(--dd-wa-texto2);font-size:13px;line-height:18px}`,
+  `${R} :is(.left-bubble,.right-bubble):has(>div.cursor-pointer.rounded-lg:first-child)>div:nth-child(2){flex:1 1 auto!important;margin:0!important;font-size:14px!important;line-height:20px!important;color:var(--dd-wa-texto)!important;min-width:0;overflow-wrap:anywhere}`,
+  `${R} :is(.left-bubble,.right-bubble)>div.cursor-pointer.rounded-lg:first-child .prose-bubble{font-size:13px!important;line-height:18px!important;color:var(--dd-wa-texto2)!important}`,
   // a hora do balão vira só HH:MM (o JS grava `data-dd-hora`); sem o atributo vale o texto do Chatwoot
   `${R} time[data-dd-hora]{font-size:0}`,
   `${R} time[data-dd-hora]::after{content:attr(data-dd-hora);font-size:12px;line-height:16px;color:var(--dd-wa-texto2)}`,
@@ -398,10 +404,15 @@ const REGRAS: string[] = [
   `${R} [data-dd-wa-aviso-assin]{display:none!important}`,
   // ── MENSAGEM QUE NÃO SAIU (07/12, «igual ao WhatsApp»): só um círculo vermelho «!» à esquerda do balão (o JS marca `data-dd-nao-saiu`); nada de faixa, contorno ou texto ──
   `${R} .message-bubble-container{margin-bottom:10px!important}`,
-  `${R} .message-bubble-container[data-dd-nao-saiu]::before{content:"!";display:flex;align-items:center;justify-content:center;flex:none;align-self:center;width:22px;height:22px;margin-right:10px;border-radius:9999px;background:#ea0038;color:#fff;font:700 14px/1 var(--dd-wa-fonte);cursor:pointer}`,
-  `${R} [data-dd-nao-saiu-pop]{position:fixed;z-index:9030;width:260px;max-width:calc(100vw - 24px);padding:12px;border-radius:10px;background:#fff;color:var(--dd-wa-texto);box-shadow:0 4px 18px rgba(11,20,26,.25);font:400 14px/20px var(--dd-wa-fonte)}`,
+  // o «!» é um <span data-dd-nao-saiu-bolha> injetado pelo JS como 1º filho do contêiner (o ::before do contêiner é do rótulo «quem respondeu» e o ::after, da pílula do dia). Área de toque de 32 px; o círculo vermelho de 22 px é o ::before do próprio span
+  `${R} .message-bubble-container[data-dd-nao-saiu]{align-items:center}`,
+  `${R} .message-bubble-container>.left-bubble,${R} .message-bubble-container>.right-bubble{min-width:0}`,
+  `${R} [data-dd-nao-saiu-bolha]{display:flex;align-items:center;justify-content:center;flex:none;align-self:center;width:32px;height:32px;margin-right:4px;cursor:pointer;-webkit-tap-highlight-color:transparent}`,
+  `${R} [data-dd-nao-saiu-bolha]::before{content:"!";display:flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:9999px;background:#ea0038;color:#fff;font:700 14px/1 var(--dd-wa-fonte)}`,
+  `${R} [data-dd-nao-saiu-bolha]:focus-visible{outline:2px solid var(--dd-wa-foco);border-radius:9999px}`,
+  `${R} [data-dd-nao-saiu-pop]{position:fixed;z-index:9030;box-sizing:border-box;width:260px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);overflow:auto;padding:12px;border-radius:10px;background:#fff;color:var(--dd-wa-texto);box-shadow:0 4px 18px rgba(11,20,26,.25);font:400 14px/20px var(--dd-wa-fonte)}`,
   `${R} [data-dd-nao-saiu-pop][hidden]{display:none}`,
-  `${R} [data-dd-nao-saiu-pop] button{display:block;width:100%;min-height:40px;margin-top:10px;padding:8px 12px;border:0;border-radius:9999px;background:#00a884;color:#fff;font:600 14px/18px var(--dd-wa-fonte);cursor:pointer}`,
+  `${R} [data-dd-nao-saiu-pop] button{display:block;width:100%;min-height:44px;margin-top:10px;padding:8px 12px;border:0;border-radius:9999px;background:#00a884;color:#fff;font:600 14px/18px var(--dd-wa-fonte);cursor:pointer}`,
   `${R} [data-dd-nao-saiu-pop] button:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
   // a secretária não edita nem apaga pasta (lápis e lixeira do cabeçalho da pasta); a administradora continua vendo
   `${R}[data-dd-wa-simples] .conversations-list-wrap button:has(.i-lucide-trash-2),${R}[data-dd-wa-simples] .conversations-list-wrap button:has(.i-lucide-pen-line){display:none!important}`,
@@ -634,7 +645,7 @@ const MODO_JS = String.raw`(function(){
     if (botao) botao.hidden = true;
     if (btnAmplo) btnAmplo.hidden = true;
     document.documentElement.removeAttribute(AMPLO);
-    document.documentElement.removeAttribute(SIMPLES); document.documentElement.removeAttribute(TUDO);
+    document.documentElement.removeAttribute(SIMPLES); document.documentElement.removeAttribute(TUDO); tudoRestaurado = false;
     var ex = document.querySelectorAll('[data-dd-wa-extra]'); for (var k = 0; k < ex.length; k++) ex[k].removeAttribute('data-dd-wa-extra');
     var nossos = document.querySelectorAll('[data-dd-wa-ligar],[data-dd-wa-tudo-btn]'); for (var q = 0; q < nossos.length; q++) if (nossos[q].parentNode) nossos[q].parentNode.removeChild(nossos[q]);
     var av = document.querySelectorAll('[data-dd-wa-aviso24]'); for (var w = 0; w < av.length; w++) av[w].removeAttribute('data-dd-wa-aviso24');
@@ -808,7 +819,21 @@ const MODO_JS = String.raw`(function(){
   var LINHAS_EXTRA = ['Time atribuído', 'Prioridade'];
   var CAMPOS_EXTRA = ['Funil', 'Etapa do tratamento'];
   function papel(){ var s = loja(), g = s && s.getters; return (g && g.getCurrentRole) || null; }
+  // «Mostrar tudo (gestão)» lembra a escolha da administradora neste navegador (localStorage); só ela, e nada é gravado no Chatwoot
+  var TUDO_CHAVE = 'dd-wa-tudo', tudoRestaurado = false;
+  function alternarTudo(){
+    var h = document.documentElement, on = !h.hasAttribute(TUDO);
+    if (on) h.setAttribute(TUDO, '1'); else h.removeAttribute(TUDO);
+    tudoRestaurado = true;
+    try { if (on) localStorage.setItem(TUDO_CHAVE, '1'); else localStorage.removeItem(TUDO_CHAVE); } catch (e) {}
+  }
+  function restaurarTudo(){
+    if (tudoRestaurado || papel() !== 'administrator') return;
+    tudoRestaurado = true;
+    try { if (localStorage.getItem(TUDO_CHAVE) === '1') document.documentElement.setAttribute(TUDO, '1'); } catch (e) {}
+  }
   function marcarSimples(){
+    restaurarTudo();
     var html = document.documentElement, sim = papel() === 'agent';
     if (sim) { if (html.getAttribute(SIMPLES) !== '1') html.setAttribute(SIMPLES, '1'); }
     else if (html.hasAttribute(SIMPLES)) html.removeAttribute(SIMPLES);
@@ -830,11 +855,15 @@ const MODO_JS = String.raw`(function(){
   // então vale o texto em português (outro idioma = nada some, falha aberto). Sobe até o último pai com o MESMO texto, sem nunca marcar a caixa de resposta inteira.
   function marcarAvisoAssinatura(){
     var velhas = document.querySelectorAll('[data-dd-wa-aviso-assin]'); for (var v = 0; v < velhas.length; v++) velhas[v].removeAttribute('data-dd-wa-aviso-assin');
+    var RE = /^A assinatura da mensagem n[aã]o est[aá] configurada/;
     cadaUm(document, '.reply-box *', function(e, t){
-      if (e.children && e.children.length) return;
-      if (!/^A assinatura da mensagem n[aã]o est[aá] configurada/.test(t)) return;
+      if (!RE.test(t) || e.classList.contains('reply-box')) return;
+      // vale o elemento MAIS FUNDO cujo texto começa com a frase: no Chatwoot 4.19.1 é um <p> com um <Button> dentro (o texto do <p> inclui o do botão)
+      for (var c = 0; c < e.children.length; c++) if (RE.test(txt(e.children[c]))) return;
       var alvo = e;
-      while (alvo.parentElement && !alvo.parentElement.classList.contains('reply-box') && txt(alvo.parentElement) === t) alvo = alvo.parentElement;
+      // NUNCA sobe para um pai que contém o editor: com o editor vazio o texto do pai (.reply-box__top) é igual ao do aviso e o campo de digitar sumia junto
+      while (alvo.parentElement && !alvo.parentElement.classList.contains('reply-box') && !alvo.parentElement.querySelector('[contenteditable],.ProseMirror,textarea,input') && txt(alvo.parentElement) === t) alvo = alvo.parentElement;
+      if (alvo.querySelector('[contenteditable],.ProseMirror,textarea,input')) return;
       alvo.setAttribute('data-dd-wa-aviso-assin', '1');
     });
   }
@@ -861,7 +890,7 @@ const MODO_JS = String.raw`(function(){
     if (!b) {
       if (!admin) return;
       b = document.createElement('button'); b.type = 'button'; b.setAttribute('data-dd-wa-tudo-btn', '1');
-      b.addEventListener('click', function(){ var h = document.documentElement; if (h.hasAttribute(TUDO)) h.removeAttribute(TUDO); else h.setAttribute(TUDO, '1'); rotuloTudo(b); });
+      b.addEventListener('click', function(){ alternarTudo(); rotuloTudo(b); });
       lista.appendChild(b);
     }
     b.hidden = !admin; rotuloTudo(b);
@@ -1062,23 +1091,39 @@ const MODO_JS = String.raw`(function(){
   }
   // ── MENSAGEM QUE NÃO SAIU: saída (message_type 1), não privada, SEM source_id (a Meta/Kapso devolve um quando entrega), com mais de 60 s. Só LEITURA do estado ──
   // marca o balão (data-dd-nao-saiu); o CSS desenha o «!» vermelho. O toque no «!» abre um balão pequeno; reenviar NÃO envia sozinho: copia o texto e abre a «Nova conversa» no outro número.
-  var NAO_SAIU = 'data-dd-nao-saiu', popNaoSaiu = null;
-  function naoSaiu(m, agoraMs){
+  var NAO_SAIU = 'data-dd-nao-saiu', BOLHA = 'data-dd-nao-saiu-bolha', popNaoSaiu = null, popChat = null;
+  // «oficial»: o critério «sem source_id» só vale em caixa do canal oficial (Kapso/Whatsapp); a Evolution («Não oficial») nunca devolve source_id e marcaria TODA mensagem.
+  // status «failed» (falha de janela de 24 h etc.) vale em qualquer caixa.
+  function naoSaiu(m, agoraMs, oficial){
     if (!m || m.message_type !== 1 || m.private === true || m.private === 'true') return false;
+    if (m.status === 'failed' || m.status === 3) return true;
+    if (!oficial) return false;
     if (m.source_id !== undefined && m.source_id !== null && String(m.source_id) !== '') return false;
     var t = Number(m.created_at); if (!t) return false;
     return agoraMs - t * 1000 > 60000;
   }
+  function oficialDaCaixa(chat, ns){
+    for (var i = 0; i < ns.length; i++) if (ns[i].cx.id === chat.inbox_id) return ns[i].tipo !== 'naooficial';
+    return false;
+  }
   function marcarNaoSaiu(){
     var chat = conversa(), cs = document.querySelectorAll('.message-bubble-container[data-message-id]');
+    if (popNaoSaiu && !popNaoSaiu.hidden && (!chat || chat.id !== popChat)) fecharNaoSaiu();
     var porId = {}; if (chat && chat.messages) for (var k = 0; k < chat.messages.length; k++) porId[chat.messages[k].id] = chat.messages[k];
-    var agora = Date.now(), ns = numerosDeEnvio();
-    // só em conversa de um número de envio (Instagram, Facebook e caixas de teste não entram na regra)
-    var valeCaixa = !!chat && ns.some(function(n){ return n.cx.id === chat.inbox_id; });
+    var agora = Date.now(), oficial = !!chat && oficialDaCaixa(chat, numerosDeEnvio());
     for (var i = 0; i < cs.length; i++) {
-      var c = cs[i], m = porId[c.getAttribute('data-message-id')], sim = valeCaixa && naoSaiu(m, agora);
-      if (sim) { if (!c.hasAttribute(NAO_SAIU)) c.setAttribute(NAO_SAIU, '1'); }
-      else if (c.hasAttribute(NAO_SAIU)) c.removeAttribute(NAO_SAIU);
+      var c = cs[i], m = porId[c.getAttribute('data-message-id')], sim = !!chat && naoSaiu(m, agora, oficial), b = null;
+      for (var f = c.firstElementChild; f; f = f.nextElementSibling) if (f.hasAttribute(BOLHA)) { b = f; break; }
+      if (sim) {
+        if (!c.hasAttribute(NAO_SAIU)) c.setAttribute(NAO_SAIU, '1');
+        if (!b) {
+          b = document.createElement('span'); b.setAttribute(BOLHA, '1'); b.setAttribute('role', 'button'); b.setAttribute('tabindex', '0'); b.setAttribute('aria-label', 'Mensagem não enviada: ver opções');
+          c.insertBefore(b, c.firstChild);
+        }
+      } else {
+        if (c.hasAttribute(NAO_SAIU)) c.removeAttribute(NAO_SAIU);
+        if (b && b.parentNode) b.parentNode.removeChild(b);
+      }
     }
   }
   function outroNumero(){
@@ -1086,17 +1131,20 @@ const MODO_JS = String.raw`(function(){
     ns.forEach(function(n){ if (chat && n.cx.id !== chat.inbox_id && (!outro || (n.tipo === 'clinica' && outro.tipo !== 'clinica'))) outro = n; });
     return outro;
   }
-  function fecharNaoSaiu(){ if (popNaoSaiu) popNaoSaiu.hidden = true; }
+  function fecharNaoSaiu(){ if (popNaoSaiu) popNaoSaiu.hidden = true; popChat = null; }
   function abrirNaoSaiu(c, x, y){
     var chat = conversa(), id = c.getAttribute('data-message-id'), m = null;
     if (chat && chat.messages) for (var k = 0; k < chat.messages.length; k++) if (String(chat.messages[k].id) === id) m = chat.messages[k];
-    var outro = outroNumero();
+    var outro = outroNumero(), chatId = chat ? chat.id : null; popChat = chatId;
     if (!popNaoSaiu) { popNaoSaiu = document.createElement('div'); popNaoSaiu.setAttribute('data-dd-nao-saiu-pop', '1'); popNaoSaiu.setAttribute('role', 'dialog'); popNaoSaiu.setAttribute('aria-label', 'Mensagem não enviada'); document.body.appendChild(popNaoSaiu); }
     while (popNaoSaiu.firstChild) popNaoSaiu.removeChild(popNaoSaiu.firstChild);
     var p = document.createElement('div'); p.textContent = 'Esta mensagem não foi enviada.'; popNaoSaiu.appendChild(p);
     if (outro) {
       var b = document.createElement('button'); b.type = 'button'; b.textContent = 'Reenviar pelo ' + outro.rotulo;
       b.addEventListener('click', function(){
+        // LGPD: o texto e a «Nova conversa» são desta conversa; se a atendente já trocou de conversa, nada é copiado nem aberto
+        var atual = conversa();
+        if (!atual || atual.id !== chatId || popChat !== chatId) { fecharNaoSaiu(); return; }
         var texto = m && m.content ? String(m.content) : '';
         try { if (texto && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(texto); } catch (e) {}
         fecharNaoSaiu(); abrirNovaConversa(outro.cx);
@@ -1105,23 +1153,25 @@ const MODO_JS = String.raw`(function(){
       var d = document.createElement('div'); d.textContent = 'O texto é copiado: cole e envie.'; d.style.cssText = 'margin-top:6px;font-size:12px;color:#54656f'; popNaoSaiu.appendChild(d);
     }
     var w = window.innerWidth || 360;
-    popNaoSaiu.style.left = Math.max(12, Math.min(x, w - 272)) + 'px'; popNaoSaiu.style.top = Math.max(12, y + 12) + 'px'; popNaoSaiu.hidden = false;
+    var h = window.innerHeight || 640;
+    popNaoSaiu.hidden = false;
+    var larg = Math.min(260, w - 24), alt = popNaoSaiu.offsetHeight || 150;
+    popNaoSaiu.style.left = Math.max(12, Math.min(x, w - larg - 12)) + 'px'; popNaoSaiu.style.top = Math.max(12, Math.min(y + 12, h - alt - 12)) + 'px';
   }
-  // delegado e no capture: o «!» é um ::before do balão, então o alvo do toque é o próprio balão, à esquerda do seu 1º filho
+  // delegado e no capture: o alvo do toque é o <span> do «!» (1º filho do contêiner do balão)
   function cliqueNaoSaiu(e){
     try {
       if (!ligado()) return;
       var t = e.target, pop = popNaoSaiu;
       if (pop && !pop.hidden && !(t && t.closest && t.closest('[data-dd-nao-saiu-pop]'))) fecharNaoSaiu();
-      var c = t && t.closest && t.closest('.message-bubble-container[' + NAO_SAIU + ']'); if (!c || t !== c) return;
-      var f = c.firstElementChild, r = f && f.getBoundingClientRect && f.getBoundingClientRect();
-      if (r && e.clientX >= r.left) return;
+      var bo = t && t.closest && t.closest('[' + BOLHA + ']'), c = bo && bo.closest && bo.closest('.message-bubble-container'); if (!c) return;
       e.preventDefault(); e.stopPropagation(); abrirNaoSaiu(c, e.clientX, e.clientY);
     } catch (x) {}
   }
   function limparNaoSaiu(){
     var l = document.querySelectorAll('[' + NAO_SAIU + ']'); for (var i = 0; i < l.length; i++) l[i].removeAttribute(NAO_SAIU);
-    if (popNaoSaiu && popNaoSaiu.parentNode) popNaoSaiu.parentNode.removeChild(popNaoSaiu); popNaoSaiu = null;
+    var bl = document.querySelectorAll('[' + BOLHA + ']'); for (var q = 0; q < bl.length; q++) if (bl[q].parentNode) bl[q].parentNode.removeChild(bl[q]);
+    if (popNaoSaiu && popNaoSaiu.parentNode) popNaoSaiu.parentNode.removeChild(popNaoSaiu); popNaoSaiu = null; popChat = null;
   }
 
   function atualizarNumeros(){
@@ -1222,6 +1272,8 @@ const MODO_JS = String.raw`(function(){
   function tecladoEnxuto(e){
     try {
       if (!ligado() || e.isComposing) return;
+      if (e.key === 'Escape' && popNaoSaiu && !popNaoSaiu.hidden) { e.preventDefault(); e.stopImmediatePropagation(); fecharNaoSaiu(); return; }
+      if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey && e.target && e.target.hasAttribute && e.target.hasAttribute(BOLHA)) { var bc = e.target.closest('.message-bubble-container'), br = e.target.getBoundingClientRect(); if (bc) { e.preventDefault(); e.stopImmediatePropagation(); abrirNaoSaiu(bc, br.left, br.top); return; } }
       if (e.key === 'Escape' && etapaAberta()) { e.preventDefault(); e.stopImmediatePropagation(); fecharEtapa(true); return; }
       if (e.key === 'Escape' && modalAberto()) { e.preventDefault(); e.stopImmediatePropagation(); fecharModal(); return; }
       if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey && e.target && e.target.matches && e.target.matches(NOTA)) { e.preventDefault(); e.stopImmediatePropagation(); alternarNota(e.target); }
@@ -1699,7 +1751,7 @@ const MODO_JS = String.raw`(function(){
         if (menuAberto()) { if (!algoAberto()) { var ativo = document.activeElement, dentro = ativo && ativo.closest && ativo.closest(BARRA); menu(false); e.stopPropagation(); if (dentro && menuBtn && menuBtn.focus) menuBtn.focus(); } }
         else if (gavetaAberta() && !algoAberto()) gaveta(false);
       }
-      else if (e.ctrlKey && e.altKey && !e.shiftKey && (e.code === 'KeyG' || k === 'g' || k === 'G')) { if (papel() === 'administrator') { e.preventDefault(); var h = document.documentElement; if (h.hasAttribute(TUDO)) h.removeAttribute(TUDO); else h.setAttribute(TUDO, '1'); } }
+      else if (e.ctrlKey && e.altKey && !e.shiftKey && (e.code === 'KeyG' || k === 'g' || k === 'G')) { if (papel() === 'administrator') { e.preventDefault(); alternarTudo(); } }
       else if (e.ctrlKey && e.altKey && !e.shiftKey && (e.code === 'KeyP' || k === 'p' || k === 'P')) { e.preventDefault(); gaveta(!gavetaAberta()); }
     } catch (x) {}
   }

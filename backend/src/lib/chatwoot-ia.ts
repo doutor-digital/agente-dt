@@ -32,6 +32,7 @@ import { aplicarResolucao, eventoDeResolucao, portasDoResolver, type PortasDoRes
 import { aplicarReferralDoKapso, mensagemParaConsultar, type ReferralDoKapso } from './kapso-referral.js';
 import { etiquetarAnuncio, falaParaFormulario, portasDaOrigem, portasDoFormulario, preencherFormulario, preencherOrigem, type PortasDaOrigem, type PortasDoFormulario } from './chatwoot-origem.js';
 import { noConviteDoCrm } from './chatwoot-convite-whatsapp.js';
+import { noAvisoDeConteudo } from './crm-avisos-conteudo/gancho.js';
 import { notaDoAnuncio, portasDaNota, type PortasDaNota } from './chatwoot-anuncio.js';
 import { transcribeAudio } from '../services/transcription.service.js';
 import { registrarEventoDaSofia, registrarRespostaDaSofia, ultimaFalaDoPaciente, type EventoDaSofia } from './sofia-avaliacoes.js';
@@ -1198,6 +1199,8 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
   // com o link do WhatsApp da clínica (não é a Sofia; essas caixas nem estão no mapa de caixas) e, no WhatsApp, o texto pronto do convite marca a origem.
   // Evento que não é nosso volta na hora; chave desligada não lê nem escreve nada. Nunca lança.
   void noConviteDoCrm(req.body, conta);
+  // AVISOS DO CRM PELO CONTEÚDO (chaves chatwoot-aviso-*, crm-avisos-conteudo/): desmarcar, comprovante, exame e «Perdido voltou a escrever» → grupo de WhatsApp + nota. Nunca lança.
+  void noAvisoDeConteudo(req.body, conta);
   // o texto pronto do formulário do site (sem referral): Origem «Formulário» + etiqueta, só em campo vazio (chatwoot-origem.ts). Também escreve etiquetas da conversa,
   // então o «Sofia atendendo» espera por ela junto com o anúncio.
   // DEPOIS do anúncio (em fila, nunca junto): o anúncio grava «Meta Ads» e a etiqueta `anuncio` — o formulário relê o contato e não troca; e as duas regravam a lista de etiquetas
