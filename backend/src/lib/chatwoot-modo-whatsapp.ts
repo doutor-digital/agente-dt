@@ -855,7 +855,9 @@ const MODO_JS = String.raw`(function(){
       // vale o elemento MAIS FUNDO cujo texto começa com a frase: no Chatwoot 4.19.1 é um <p> com um <Button> dentro (o texto do <p> inclui o do botão)
       for (var c = 0; c < e.children.length; c++) if (RE.test(txt(e.children[c]))) return;
       var alvo = e;
-      while (alvo.parentElement && !alvo.parentElement.classList.contains('reply-box') && txt(alvo.parentElement) === t) alvo = alvo.parentElement;
+      // NUNCA sobe para um pai que contém o editor: com o editor vazio o texto do pai (.reply-box__top) é igual ao do aviso e o campo de digitar sumia junto
+      while (alvo.parentElement && !alvo.parentElement.classList.contains('reply-box') && !alvo.parentElement.querySelector('[contenteditable],.ProseMirror,textarea,input') && txt(alvo.parentElement) === t) alvo = alvo.parentElement;
+      if (alvo.querySelector('[contenteditable],.ProseMirror,textarea,input')) return;
       alvo.setAttribute('data-dd-wa-aviso-assin', '1');
     });
   }

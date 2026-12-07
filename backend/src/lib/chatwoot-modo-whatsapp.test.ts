@@ -2333,6 +2333,26 @@ test('AVISO DA ASSINATURA: estrutura real do 4.19.1 (<p> com <Button> dentro) é
   assert.equal(outro.hasAttribute('data-dd-wa-aviso-assin'), false);
 });
 
+test('AVISO DA ASSINATURA: nunca esconde o pai que tem o editor (.reply-box__top com editor vazio tem o mesmo texto do aviso)', () => {
+  const ED = '[contenteditable],.ProseMirror,textarea,input';
+  const AV = 'A assinatura da mensagem não está configurada. Configurar agora';
+  const caixa = Object.assign(new No('div'), { classList: { contains: (c: string) => c === 'reply-box' }, parentElement: null, textContent: AV });
+  const editor = Object.assign(new No('div'), { classList: { contains: () => false }, textContent: '', children: [] as No[] });
+  const top = Object.assign(new No('div'), { classList: { contains: () => false }, textContent: AV });
+  const raiz = Object.assign(new No('div'), { classList: { contains: () => false }, textContent: AV });
+  const botao = Object.assign(new No('button'), { classList: { contains: () => false }, textContent: 'Configurar agora', children: [] as No[] });
+  const p = Object.assign(new No('p'), { classList: { contains: () => false }, textContent: AV, children: [botao] });
+  (botao as unknown as { parentElement: No }).parentElement = p; (p as unknown as { parentElement: No }).parentElement = raiz;
+  (raiz as unknown as { parentElement: No }).parentElement = top; (editor as unknown as { parentElement: No }).parentElement = top;
+  (top as unknown as { parentElement: No }).parentElement = caixa;
+  raiz.children = [p]; top.children = [editor, raiz]; caixa.children = [top];
+  top.props[ED] = editor; caixa.props[ED] = editor;
+  const n = navegador({ path: '/app/accounts/4/conversations/3', replyDesc: [caixa, top, editor, raiz, p, botao] });
+  rodar(JS, n);
+  assert.equal(top.hasAttribute('data-dd-wa-aviso-assin'), false, 'o pai com o editor NUNCA some');
+  assert.ok(raiz.hasAttribute('data-dd-wa-aviso-assin') || p.hasAttribute('data-dd-wa-aviso-assin'), 'o aviso some');
+});
+
 test('MOSTRAR TUDO (gestão): a administradora guarda a escolha no localStorage (botão e Ctrl+Alt+G); só ela; sair do modo limpa a marca', () => {
   const n = navegador({ path: '/app/accounts/4/conversations/3' });
   rodar(JS, n);
