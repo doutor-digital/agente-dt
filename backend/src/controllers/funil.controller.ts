@@ -49,6 +49,7 @@ import { TELAS_CSS, TELAS_JS } from '../lib/chatwoot-telas-ui.js';
 import { instanteNoFuso, searchTreatments } from '../services/spine.service.js';
 import { arquivoComEtapa, CAIXAS_HISTORICO, CAIXAS_REGUA, CAMPO_PARTIDA, ehArquivo } from '../lib/chatwoot-regua.js';
 import { assistenteJs } from '../lib/chatwoot-assistente-ui.js';
+import { botaoPausarJs } from '../lib/chatwoot-botao-pausar.js';
 import { FUNIL_FRESCO_MS, FUNIL_VELHO_MS, lerPaginasCruas, MemoriaDeLeitura, semArquivo, type Arquivo, type LeituraCrua } from '../lib/funil-leitura.js';
 import { guiaJs, guiaDaEtapaLigado } from '../lib/chatwoot-guia-etapas.js';
 import { contasSemAntecipado } from '../lib/guia-sem-antecipado.js';
@@ -1795,11 +1796,14 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const cartao = cartaoEnxutoJs(process.env, contasDoGuiaSemAntecipado); // as mesmas contas sem antecipado do guia (banco)
   // o modelo do WhatsApp com os parâmetros preenchidos (mandado à mão): só preenche as caixinhas vazias, nunca envia; falhou, o resto segue
   const modelo = modeloPreenchidoJs(agente);
+  // o botão «Pausar a Sofia» na conversa: pausa/devolve pelos mesmos endpoints do painel da assistente; só visual até o clique; ligado por padrão (CHATWOOT_BOTAO_PAUSAR=0 desliga)
+  const pausar = botaoPausarJs(origem);
   // a barra lateral por papel (Hoje no topo; a atendente com a barra enxuta e o contador na pasta «A Sofia passou para mim»): só visual, só lê; vazia sem CHATWOOT_BARRA_POR_PAPEL=1
+  // (por último: o teste dela exige que o bloco da barra seja o fim do arquivo)
   const barra = barraPorPapelJs();
   // o «modo WhatsApp» (2 colunas: lista + conversa; painel do contato em gaveta): só visual, por conta; vazio sem CHATWOOT_MODO_WHATSAPP_CONTAS
   const modoWhatsapp = modoWhatsappJs();
-  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, barra, modoWhatsapp].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
+  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, barra, modoWhatsapp].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
   return `${MENU_JS.split('__AGENTE__').join(origem)}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
 }
 
@@ -1833,8 +1837,8 @@ const MENU_JS = String.raw`(function(){
     { id: 'funil', marca: 'data-funil-menu', nome: 'Funil', hash: '#funil', param: '' },
     // «Tarefas» (18/11): mensagem agendada, ligação com lembrete e lembrete simples para as meninas (a mesma tela abre como aba dentro da conversa)
     { id: 'tarefas', marca: 'data-tarefas-menu', nome: 'Tarefas', hash: '#tarefas', param: '', url: '/funil/tarefas' },
-    // «Agente»: a equipe cuida da própria Sofia (avaliações, regras, teste, pausadas) e pede à Doutor Digital o que é de código (13/11)
-    { id: 'ia', marca: 'data-ia-menu', nome: 'Agente', hash: '#agente', param: '', url: '/funil/agente' },
+    // «Cuidar da Sofia» (antes «Agente», 04/12): a equipe cuida da própria Sofia (pausar e religar a clínica toda, avaliações, regras, teste, pausadas) e pede à Doutor Digital o que é de código (13/11). O nome diz o que a recepção faz ali; a marca data-ia-menu e o endereço não mudam
+    { id: 'ia', marca: 'data-ia-menu', nome: 'Cuidar da Sofia', hash: '#agente', param: '', url: '/funil/agente' },
     // «Robôs» (14/11): os robôs da régua por unidade — ver, ligar/desligar, mudar tempo e modelo (só administrador) e o que foi enviado
     { id: 'robos', marca: 'data-robos-menu', nome: 'Robôs', hash: '#robos', param: '', url: '/funil/robos' },
     // «Disparos» (16/11): filtrar a lista, escolher um modelo aprovado do WhatsApp, prévia, envio em ondas e relatório — o «Broadcast» do CRM

@@ -27,18 +27,20 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // Renovado de propósito (perf/menu-js): o freio das passadas do menu, do selo da Sofia e da barra agora deixa passar JÁ a primeira mudança depois de uma pausa
 // (antes esperava 300–400 ms); só o texto desses três freios mudou, o conteúdo do resto do arquivo é o mesmo.
 // Renovado de propósito (feat/crm-tela-metricas, 02/12): entrou o item «Métricas» (só gestão, dentro de «Hoje») na lista de telas do menu; o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/crm-pausar-clinica, 04/12): o item «Agente» do menu virou «Cuidar da Sofia» (o nome e o comentário da lista de telas, e «Vai para…» / «Aparece em… Cuidar da Sofia › Para revisar» na assistente; +9 bytes por troca); o resto do arquivo é o mesmo.
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 119913, '7da5b7ef11359e1a7fc3c6082dcd87ae13f5ec1e7e752ee1174ab6ede0bb5b6a'],
-  [[3, 7], 119919, '85b074753942f334a34b6cea31e952e7cfb29102930c5c0d1297032c4f22b751'],
+  [[], 120088, 'c9d3cd06edf1122de3a7bba14d8690270eef222016e02069314f0522b4e5ba4d'],
+  [[3, 7], 120094, '1fd0ab459625d628e08563f889946fecf007d19d8042381828a8bded4123e866'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 
 test('SEM a chave o menu.js sai BYTE A BYTE igual ao de main (tamanho e SHA-256); «0», vazio, «true» e «2» também não ligam', () => {
   const salvo = process.env.CHATWOOT_BARRA_POR_PAPEL;
   // as chaves de OUTROS blocos do menu.js mudam o arquivo: o teste mede com todas no padrão
-  const outras = ['CHATWOOT_SELO_SOFIA', 'CHATWOOT_ATALHOS', 'CHATWOOT_RESOLVER_OBRIGATORIO'];
+  const outras = ['CHATWOOT_SELO_SOFIA', 'CHATWOOT_ATALHOS', 'CHATWOOT_RESOLVER_OBRIGATORIO', 'CHATWOOT_BOTAO_PAUSAR'];
   const guardadas = outras.map((k) => [k, process.env[k]] as const);
   for (const k of outras) delete process.env[k];
+  process.env.CHATWOOT_BOTAO_PAUSAR = '0'; // o botão «Pausar a Sofia» nasce ligado (04/12): o hash de main é o do menu.js SEM ele; o bloco novo tem teste próprio
   try {
     for (const v of [undefined, '', '0', 'true', '2', ' ']) {
       if (v === undefined) delete process.env.CHATWOOT_BARRA_POR_PAPEL;
@@ -53,7 +55,10 @@ test('SEM a chave o menu.js sai BYTE A BYTE igual ao de main (tamanho e SHA-256)
   } finally {
     if (salvo === undefined) delete process.env.CHATWOOT_BARRA_POR_PAPEL;
     else process.env.CHATWOOT_BARRA_POR_PAPEL = salvo;
-    for (const [k, v] of guardadas) if (v !== undefined) process.env[k] = v;
+    for (const [k, v] of guardadas) {
+      if (v !== undefined) process.env[k] = v;
+      else delete process.env[k];
+    }
   }
   assert.equal(barraPorPapelLigada({}), false);
   assert.equal(barraPorPapelLigada({ CHATWOOT_BARRA_POR_PAPEL: '1' }), true);
