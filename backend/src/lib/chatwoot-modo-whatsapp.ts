@@ -305,11 +305,16 @@ const REGRAS: string[] = [
   `${R} [data-dd-num="clinica"] [data-dd-num-ico],${R} [data-dd-via] button[data-dd-via-tipo="clinica"] [data-dd-num-ico]{color:#00a884}`,
   `${R} [data-dd-num="anuncios"] [data-dd-num-ico],${R} [data-dd-via] button[data-dd-via-tipo="anuncios"] [data-dd-num-ico]{color:#2563eb}`,
   `${R} [data-dd-num="naooficial"] [data-dd-num-ico],${R} [data-dd-via] button[data-dd-via-tipo="naooficial"] [data-dd-num-ico]{color:#ea580c}`,
+  // na LISTA o número é só texto cinza («Clínica · 5883»), sem selo colorido (prévia aprovada em 07/12); o ícone acompanha o cinza. O «Enviar por» (abaixo) mantém as cores
+  `${R} .conversations-list-wrap [data-dd-num]{background:none!important;padding:0!important;height:auto!important;color:var(--dd-wa-texto2)!important;font-weight:500!important;border:0!important;box-shadow:none!important}`,
+  `${R} .conversations-list-wrap [data-dd-num] [data-dd-num-ico]{color:var(--dd-wa-texto2)!important}`,
   // «Enviar por:» acima da caixa de resposta: o número da conversa fica marcado; tocar em OUTRO abre a «Nova conversa» do Chatwoot já com aquele número
-  `${R} [data-dd-via]{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 12px;border-top:1px solid var(--dd-wa-linha);background:var(--dd-wa-lista);color:var(--dd-wa-texto2);font:600 13px/18px var(--dd-wa-fonte)}`,
+  // COMPACTO (prévia aprovada em 07/12): uma linha miúda, sem borda; o número escolhido fica em verde, os outros são só texto (alvo de toque de 24 px, o mínimo da WCAG 2.2)
+  `${R} [data-dd-via]{display:flex;align-items:center;gap:2px;flex-wrap:wrap;padding:2px 12px;border:0;background:var(--dd-wa-lista);color:var(--dd-wa-texto2);font:500 12px/18px var(--dd-wa-fonte)}`,
   `${R} [data-dd-via][hidden]{display:none}`,
-  `${R} [data-dd-via] button{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 12px;border:1px solid var(--dd-wa-linha);border-radius:9999px;background:var(--dd-wa-lista);color:var(--dd-wa-texto);font:600 13px/1 var(--dd-wa-fonte);cursor:pointer;white-space:nowrap}`,
-  `${R} [data-dd-via] button[aria-pressed="true"]{cursor:default;background:var(--dd-wa-verde-claro);border-color:var(--dd-wa-verde-texto);color:var(--dd-wa-verde-texto)}`,
+  `${R} [data-dd-via] button{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border:0;border-radius:9999px;background:transparent;color:var(--dd-wa-texto2);font:500 12px/1 var(--dd-wa-fonte);cursor:pointer;white-space:nowrap}`,
+  `${R} [data-dd-via] button:hover{background:var(--dd-wa-hover)}`,
+  `${R} [data-dd-via] button[aria-pressed="true"]{cursor:default;background:var(--dd-wa-verde-claro);color:var(--dd-wa-verde-texto);font-weight:600}`,
   `${R} [data-dd-via] button:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
   `${R}[data-dd-wa-amplo] [data-dd-via]{display:none!important}`,
   // na lista «Via» da Nova conversa, a atendente não vê as caixas que não enviam (Treinamento, Antigo desligado): o JS marca, o CSS esconde
@@ -323,9 +328,11 @@ const REGRAS: string[] = [
   `${R} [data-bubble-name="unsupported"]>p:first-of-type:not(:only-of-type)::after{content:"Abra esta conversa no WhatsApp Business para ler.";display:block;font-size:12px;line-height:16px;font-weight:400;margin-top:1px;color:var(--dd-wa-texto2)}`,
   `${R} [data-bubble-name="unsupported"]>p:first-of-type:not(:only-of-type)~p{display:none!important}`,
   // hora FORA do balão de áudio, vídeo e imagem (o balão é flex em linha e o player ocupa 100%: a hora saía à direita e, nas enviadas, era cortada): nesses balões a coluna manda e a hora fica
-  // embaixo, à direita, DENTRO do balão. Balão só de texto não tem <audio>/<video>/<img> e não muda.
+  // embaixo, à direita, DENTRO do balão. Balão só de texto não tem <audio>/<video>/<img> e não muda. Versão FINAL (prévia aprovada em 07/12): no áudio sai a moldura `div.p-2` do player
+  // (borda e fundo próprios que cobriam a hora) e a hora fica ABAIXO do player, sem sobrepor.
   `${R} :is(.left-bubble,.right-bubble):has(audio,video,img){display:flex!important;flex-direction:column!important;align-items:stretch!important}`,
-  `${R} :is(.left-bubble,.right-bubble):has(audio,video,img)>div.text-xs{align-self:flex-end!important;height:14px!important;min-height:0!important;line-height:14px!important;font-size:11px!important;margin:-7px 12px 4px 0!important;position:static!important;float:none!important}`,
+  `${R} :is(.left-bubble,.right-bubble):has(audio)>div.p-2{border:0!important;background:transparent!important;box-shadow:none!important;padding:4px 6px 0!important}`,
+  `${R} :is(.left-bubble,.right-bubble):has(audio,video,img)>div.text-xs{align-self:flex-end!important;height:14px!important;min-height:0!important;line-height:14px!important;font-size:11px!important;margin:0 12px 6px 0!important;position:static!important;float:none!important}`,
   `${R} :is(.left-bubble,.right-bubble):has(audio,video,img)>div.text-xs *{line-height:14px!important}`,
   // 2) «Atribuído a…»: pílula verde; as outras linhas de sistema não mudam
   `${R} [data-bubble-name="activity"][content^="Atribuído a"]{background:var(--dd-wa-verde-claro)!important;color:var(--dd-wa-verde-texto)!important;font-weight:600;border:1px solid rgba(29,170,97,.35);padding:5px 14px!important;box-shadow:0 1px .5px rgba(11,20,26,.08)}`,

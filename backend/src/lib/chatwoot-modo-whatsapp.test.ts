@@ -1373,10 +1373,13 @@ test('CRM enxuto: faixa da Sofia numa linha só (~39 px), título com reticênci
   assert.ok(CSS_MODO_WHATSAPP.includes('[data-dd-aberto]') && !CSS_MODO_WHATSAPP.includes('::after{content:"  ▾'), 'não há mais o texto «ver detalhes» desenhado por CSS (era um ouvinte global na prévia)');
 });
 
-test('CRM enxuto: caixa de escrever mais baixa («Enviar por» 4px 12px e chips de 28 px; Responder/Mensagem Privada 38 px; rodapé 4px 12px 6px)', () => {
+test('CRM enxuto: caixa de escrever mais baixa («Enviar por» compacto: 2px 12px e botões de 24 px, o escolhido em verde; Responder/Mensagem Privada 38 px; rodapé 4px 12px 6px)', () => {
   const via = regra('html[data-dd-wa] [data-dd-via]{')[0]!;
-  assert.ok(via.includes('padding:4px 12px'));
-  assert.ok(regra('html[data-dd-wa] [data-dd-via] button{')[0]!.includes('height:28px'));
+  assert.ok(via.includes('padding:2px 12px') && via.includes('gap:2px') && via.includes('border:0'));
+  const bt = regra('html[data-dd-wa] [data-dd-via] button{')[0]!;
+  assert.ok(bt.includes('height:24px') && bt.includes('border:0') && bt.includes('background:transparent'), 'alvo de toque de 24 px (WCAG 2.2), sem borda');
+  const on = regra('html[data-dd-wa] [data-dd-via] button[aria-pressed="true"]{')[0]!;
+  assert.ok(on.includes('background:var(--dd-wa-verde-claro)') && on.includes('color:var(--dd-wa-verde-texto)'), 'o número escolhido fica em verde');
   assert.ok(regra('html[data-dd-wa] .reply-box>div:first-child{')[0]!.includes('height:38px!important'));
   assert.ok(regra('html[data-dd-wa] .reply-box>div:last-child{')[0]!.includes('padding:4px 12px 6px!important'));
 });
@@ -1417,7 +1420,11 @@ test('CRM enxuto: o Esc de dentro do iframe das tarefas também fecha a janela, 
 test('CRM enxuto: a hora fica DENTRO do balão de áudio/vídeo/imagem (coluna, hora embaixo à direita); balão só de texto não é pego', () => {
   const B = 'html[data-dd-wa] :is(.left-bubble,.right-bubble):has(audio,video,img)';
   assert.ok(regra(B + '{').some((l) => l.includes('flex-direction:column!important') && l.includes('align-items:stretch!important')));
-  assert.ok(regra(B + '>div.text-xs{').some((l) => l.includes('align-self:flex-end!important') && l.includes('margin:-7px 12px 4px 0!important') && l.includes('float:none!important')));
+  assert.ok(regra(B + '>div.text-xs{').some((l) => l.includes('align-self:flex-end!important') && l.includes('margin:0 12px 6px 0!important') && l.includes('float:none!important')));
+  // versão final da prévia: no ÁUDIO sai a moldura `div.p-2` (borda/fundo próprios), e a hora fica abaixo do player sem sobrepor
+  const moldura = regra('html[data-dd-wa] :is(.left-bubble,.right-bubble):has(audio)>div.p-2{');
+  assert.equal(moldura.length, 1);
+  assert.ok(moldura[0]!.includes('border:0!important') && moldura[0]!.includes('background:transparent!important') && moldura[0]!.includes('box-shadow:none!important') && moldura[0]!.includes('padding:4px 6px 0!important'));
   assert.ok(regra(B + '>div.text-xs *{').length === 1);
   // toda regra da hora exige mídia no balão (o balão de texto continua o flex em linha de antes)
   for (const l of linhasCss.filter((x) => x.includes('div.text-xs'))) assert.ok(l.includes(':has(audio,video,img)'), l.slice(0, 100));
@@ -1428,4 +1435,14 @@ test('CRM enxuto: a janela das tarefas fica acima das mensagens e abaixo do menu
   assert.ok(regra('#dd-modal-fundo{')[0]!.includes('z-index:59'));
   assert.ok(regra('.dashboard-app--container{')[0]!.includes('z-index:60'));
   assert.ok(regra('#dd-modal-x{')[0]!.includes('z-index:61'));
+});
+
+test('CRM enxuto: na LISTA o número da clínica é texto cinza («Clínica · 5883»), sem selo colorido; o «Enviar por» segue com as cores do número', () => {
+  const lista = regra('html[data-dd-wa] .conversations-list-wrap [data-dd-num]{');
+  assert.equal(lista.length, 1);
+  assert.ok(lista[0]!.includes('background:none!important') && lista[0]!.includes('padding:0!important') && lista[0]!.includes('color:var(--dd-wa-texto2)!important'), 'cinza do tema (contraste ≥ 4,5:1 nos dois temas), não um cinza fixo');
+  assert.ok(regra('html[data-dd-wa] .conversations-list-wrap [data-dd-num] [data-dd-num-ico]{').length === 1, 'o ícone acompanha o cinza');
+  // só na lista: as cores por tipo (verde/azul/laranja) seguem existindo para o «Enviar por»
+  assert.ok(regra('html[data-dd-wa] [data-dd-via] button[data-dd-via-tipo="clinica"] [data-dd-num-ico]').length >= 1);
+  assert.ok(!linhasCss.some((l) => l.startsWith('html[data-dd-wa] [data-dd-num]{') && l.includes('background:none')), 'a regra do cinza não vale fora da lista');
 });
