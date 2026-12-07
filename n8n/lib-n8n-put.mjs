@@ -28,10 +28,22 @@ export async function aplicarNoN8n(fluxos, { fetchImpl = fetch, base = process.e
     }
   }
 
+  // lê o estado de um fluxo sem nunca lançar: rede caída ou HTTP ruim viram "{}" (estado desconhecido)
+  const lerEstado = async (id) => {
+    try {
+      const g = await fetchImpl(`${base}/workflows/${id}`, { headers: cab });
+      return g.ok ? await g.json().catch(() => ({})) : {};
+    } catch { return {}; }
+  };
+  const motivo = (e) => String((e && e.message) || e).slice(0, 120);
+
   // 1) nada foi editado no n8n desde a exportação? e quem estava ativo?
   const antes = new Map();
   for (const { original } of fluxos) {
-    const r = await fetchImpl(`${base}/workflows/${original.id}`, { headers: cab });
+    let r;
+    try { r = await fetchImpl(`${base}/workflows/${original.id}`, { headers: cab }); } catch (e) {
+      throw new Error(`GET ${rotulo(original)}: falha de rede (${motivo(e)}). Nada foi aplicado.`);
+    }
     if (!r.ok) throw new Error(`GET ${original.id}: HTTP ${r.status}. Nada foi aplicado.`);
     const vivo = await r.json();
     if (!vivo.updatedAt || vivo.updatedAt !== original.updatedAt) {
@@ -48,34 +60,44 @@ export async function aplicarNoN8n(fluxos, { fetchImpl = fetch, base = process.e
   // 2) só então os PUT, um fluxo por vez, cada um devolvido ao estado de antes
   const feitos = [];
   const ja = () => `já aplicados: ${feitos.join(', ') || 'nenhum'}`;
+  const situacao = (novo, agora) => `antes: active=${antes.get(novo.id)}; agora: active=${agora.active}, updatedAt=${agora.updatedAt}`;
   for (const { novo } of fluxos) {
     const settings = Object.fromEntries(Object.entries(novo.settings || {}).filter(([k]) => SETTINGS_ACEITAS.includes(k)));
     const perdidas = Object.keys(novo.settings || {}).filter((k) => !SETTINGS_ACEITAS.includes(k));
     if (perdidas.length) aviso(`${rotulo(novo)}: a API pública não aceita estas settings e elas voltam ao padrão: ${perdidas.join(', ')}. Confira no n8n depois.`);
-    const r = await fetchImpl(`${base}/workflows/${novo.id}`, {
-      method: 'PUT', headers: cab,
-      body: JSON.stringify({ name: novo.name, nodes: novo.nodes, connections: novo.connections, settings }),
-    });
+    let r;
+    try {
+      r = await fetchImpl(`${base}/workflows/${novo.id}`, {
+        method: 'PUT', headers: cab,
+        body: JSON.stringify({ name: novo.name, nodes: novo.nodes, connections: novo.connections, settings }),
+      });
+    } catch (e) {
+      // a rede caiu no meio: o PUT pode ter chegado ao n8n e o fluxo pode ter sido salvo, ativado ou parado
+      const agora = await lerEstado(novo.id);
+      throw new Error(`${rotulo(novo)}: falha de rede no PUT (${motivo(e)}). O PUT PODE ter chegado ao n8n (${situacao(novo, agora)}). Confira este fluxo no n8n antes de repetir. ${ja()}`);
+    }
     if (!r.ok) {
       // o PUT pode ter salvo o fluxo e falhado na reativação do webhook: diga em que pé ficou
-      const g = await fetchImpl(`${base}/workflows/${novo.id}`, { headers: cab }).catch(() => null);
-      const agora = g && g.ok ? await g.json().catch(() => ({})) : {};
-      throw new Error(`PUT ${novo.id}: HTTP ${r.status}. O fluxo PODE ter sido salvo e estar parado (antes: active=${antes.get(novo.id)}; agora: active=${agora.active}, updatedAt=${agora.updatedAt}). Confira no n8n. ${ja()}`);
+      const agora = await lerEstado(novo.id);
+      throw new Error(`${rotulo(novo)}: PUT HTTP ${r.status}. O fluxo PODE ter sido salvo e estar parado (${situacao(novo, agora)}). Confira no n8n. ${ja()}`);
     }
     feitos.push(novo.id); // o PUT já gravou: daqui em diante qualquer erro precisa listar este fluxo em "já aplicados"
     const resposta = await r.json().catch(() => ({}));
     let ativoAgora = resposta.active;
-    if (typeof ativoAgora !== 'boolean') {
-      try {
-        const g = await fetchImpl(`${base}/workflows/${novo.id}`, { headers: cab });
-        ativoAgora = g.ok ? (await g.json()).active : undefined;
-      } catch { ativoAgora = undefined; }
-    }
+    if (typeof ativoAgora !== 'boolean') ativoAgora = (await lerEstado(novo.id)).active;
     const estavaAtivo = antes.get(novo.id);
     if (!estavaAtivo && ativoAgora !== false) {
-      const d = await fetchImpl(`${base}/workflows/${novo.id}/deactivate`, { method: 'POST', headers: cab });
-      const resp = d.ok ? await d.json().catch(() => ({})) : {};
-      if (!d.ok || resp.active !== false) throw new Error(`${rotulo(novo)}: estava PARADO, o PUT o reativou e não consegui parar de novo (HTTP ${d.status}). Pare à mão no n8n agora. ${ja()}`);
+      let resp = {};
+      let status = 'rede';
+      try {
+        const d = await fetchImpl(`${base}/workflows/${novo.id}/deactivate`, { method: 'POST', headers: cab });
+        status = d.status;
+        resp = d.ok ? await d.json().catch(() => ({})) : {};
+      } catch (e) { status = `falha de rede: ${motivo(e)}`; }
+      if (resp.active !== false) {
+        const agora = await lerEstado(novo.id);
+        throw new Error(`${rotulo(novo)}: estava PARADO, o PUT o reativou e não consegui parar de novo (${status}; ${situacao(novo, agora)}). Pare à mão no n8n agora. ${ja()}`);
+      }
     } else if (estavaAtivo && ativoAgora !== true) {
       throw new Error(`${rotulo(novo)}: estava ATIVO e ${ativoAgora === false ? 'ficou parado' : 'não consegui confirmar o estado'} depois do PUT. Confira e ative à mão no n8n agora. ${ja()}`);
     }

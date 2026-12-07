@@ -74,7 +74,7 @@ try {
             method: 'GET', url, qs: { fields: campos }, headers: { Authorization: 'Bearer ' + token }, json: true, timeout: 10000,
           });
           if (r && r.id) { achou = r; break; }
-        } catch (e) { ultimoErro = String(e.httpCode || e.statusCode || e.code || e.name || 'erro').slice(0, 40); /* esse token também não enxerga: tenta o próximo; só o TIPO do erro vai ao log (a mensagem pode ter a URL) */ }
+        } catch (e) { ultimoErro = String((e && e.response && e.response.status) || (e && e.cause && e.cause.response && e.cause.response.status) || (e && e.httpCode) || (e && e.statusCode) || (e && e.code) || (e && e.name) || 'erro').slice(0, 40); /* esse token também não enxerga: tenta o próximo; só o TIPO do erro vai ao log (a mensagem pode ter a URL) */ }
       }
       jaVistos.set(url, achou);
     }
@@ -145,7 +145,7 @@ async function principal(argv) {
   const arg = (nome) => { const i = argv.indexOf(nome); return i >= 0 ? argv[i + 1] : null; };
   const entrada = arg('--entrada');
   const saida = arg('--saida');
-  if (!entrada || !saida) throw new Error('uso: node reserva-ads.mjs --entrada <pasta> --saida <pasta> [--put [--incluir-parados]]');
+  if (!entrada || !saida) throw new Error('uso: node reserva-ads.mjs --entrada <pasta> --saida <pasta> [--so <id>] [--put [--incluir-parados]]');
   if (resolve(entrada) === resolve(saida)) throw new Error('--entrada e --saida precisam ser pastas DIFERENTES (a entrada é o backup/rollback)');
   // 1) gera e valida TODOS em memória; só depois escreve. Um fluxo estranho aborta sem deixar pasta parcial.
   const fluxos = [];
@@ -156,9 +156,15 @@ async function principal(argv) {
     vistos.add(original.id);
     fluxos.push({ arquivo: f, original, novo: aplicarReservaAds(original) });
   }
+  const so = arg('--so');
+  if (so) {
+    if (!Object.hasOwn(FLUXOS_PERMITIDOS, so)) throw new Error(`--so ${so}: não é um dos 17 ids permitidos`);
+    if (!vistos.has(so)) throw new Error(`--so ${so}: esse fluxo não está na pasta de entrada`);
+    fluxos.splice(0, fluxos.length, ...fluxos.filter((f) => f.original.id === so));
+  }
   if (argv.includes('--incluir-parados') && !argv.includes('--put')) throw new Error('--incluir-parados só faz sentido com --put');
   if (argv.includes('--put') && !fluxos.length) throw new Error('--put com a pasta de entrada vazia: exporte os fluxos antes. Nada foi aplicado.');
-  const faltam = Object.entries(FLUXOS_PERMITIDOS).filter(([id]) => !vistos.has(id)).map(([, n]) => n);
+  const faltam = so ? [] : Object.entries(FLUXOS_PERMITIDOS).filter(([id]) => !vistos.has(id)).map(([, n]) => n);
   if (faltam.length) console.log(`aviso: ${faltam.length} dos 17 não estão na entrada (${faltam.join(', ')})`);
   mkdirSync(saida, { recursive: true });
   for (const { arquivo, original, novo } of fluxos) {

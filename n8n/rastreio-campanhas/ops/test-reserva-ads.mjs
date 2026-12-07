@@ -2,7 +2,9 @@
 // Roda o CÓDIGO REAL dos nós (Config, reserva, Normalizar) com o Graph simulado.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { aplicarReservaAds, FLUXOS_PERMITIDOS, NO_GRAPH, NO_RESERVA } from './reserva-ads.mjs';
@@ -215,7 +217,10 @@ test('nó de reserva: qualquer exceção inesperada devolve o lote INTACTO (não
   const quebrado = async () => rodar(codigoDe(corrigido, NO_RESERVA), { cfg: null, contexto: [], entradas, http: async () => ANUNCIO });
   const saida = await quebrado();
   assert.deepEqual(saida.map((x) => x.json.id ?? 'erro'), ['9', 'erro', '8']);
-  assert.ok(saida.every((x) => /não rodou|Config|null|Cannot/.test(x.json.reservaErro) || x.json.reservaErro));
+  // cfg nulo: o motivo é o TypeError real do acesso a cfg.tokenAds, o mesmo em todos os itens
+  const motivos = new Set(saida.map((x) => x.json.reservaErro));
+  assert.equal(motivos.size, 1);
+  assert.match([...motivos][0], /^Cannot read propert(y|ies) of null.*tokenAds/);
   assert.equal(saida[1].json.error, ERRO.json.error); // o erro original continua lá
 });
 
@@ -273,4 +278,63 @@ test('aplicarNoN8n: avisa as settings que a API pública descarta; GET de confir
     return { ok: true, status: 200, json: async () => ({ id: 'canaa', updatedAt: '2026-12-01', active: true }) };
   };
   await assert.rejects(aplicarNoN8n([par(f)], { ...OPC, fetchImpl, aviso: () => {} }), /não consegui confirmar o estado.*já aplicados: canaa/);
+});
+
+test('rede cai no 2º PUT de 3: o erro nomeia o fluxo, lista o já aplicado e diz em que pé ele ficou (repro do sênior)', async () => {
+  const { aplicarNoN8n } = await import('../../lib-n8n-put.mjs');
+  const fluxos = ['a', 'b', 'c'].map((id) => fluxo(id, 'u' + id, true));
+  let puts = 0;
+  const fetchImpl = async (url, o = {}) => {
+    if (o.method === 'PUT') { puts += 1; if (puts === 2) throw new TypeError('fetch failed'); return { ok: true, status: 200, json: async () => ({ active: true }) }; }
+    const id = url.split('/').pop();
+    return { ok: true, status: 200, json: async () => ({ ...fluxos.find((f) => f.id === id), updatedAt: 'u' + id }) };
+  };
+  await assert.rejects(aplicarNoN8n(fluxos.map((f) => par(f, 'u' + f.id)), { ...OPC, fetchImpl, aviso: () => {} }), (e) => {
+    assert.match(e.message, /b \(b\)/);
+    assert.match(e.message, /falha de rede no PUT \(fetch failed\)/);
+    assert.match(e.message, /PODE ter chegado ao n8n \(antes: active=true; agora: active=true, updatedAt=ub\)/);
+    assert.match(e.message, /já aplicados: a$/);
+    return true;
+  });
+  assert.equal(puts, 2); // não tentou o 3º
+});
+
+test('rede cai no /deactivate de fluxo parado, e também no GET da 1ª fase: mensagens com o nome do fluxo e o estado', async () => {
+  const { aplicarNoN8n } = await import('../../lib-n8n-put.mjs');
+  const f = fluxo('serra', '2026-12-01', false);
+  const n8n = n8nFalso([f]);
+  const fetchImpl = async (url, o = {}) => { if (url.endsWith('/deactivate')) throw new TypeError('fetch failed'); return n8n.fetchImpl(url, o); };
+  await assert.rejects(aplicarNoN8n([par(f)], { ...OPC, fetchImpl, incluirParados: true }), (e) => {
+    assert.match(e.message, /serra \(serra\): estava PARADO.*falha de rede: fetch failed.*antes: active=false; agora: active=true.*Pare à mão.*já aplicados: serra/);
+    return true;
+  });
+  const g = fluxo('g', '2026-12-01', true);
+  await assert.rejects(aplicarNoN8n([par(g)], { ...OPC, fetchImpl: async () => { throw new TypeError('fetch failed'); } }), /GET g \(g\): falha de rede \(fetch failed\)\. Nada foi aplicado/);
+});
+
+test('erro do Graph com response.status (400/190) vai ao log como número, sem URL nem token', async () => {
+  const linhas = [];
+  const antes = console.log;
+  console.log = (...a) => linhas.push(a.join(' '));
+  try {
+    const http = async () => { const e = new Error('Request failed https://graph.facebook.com/x?access_token=SEGREDO'); e.response = { status: 400 }; throw e; };
+    const saida = await rodar(codigoDe(corrigido, NO_RESERVA), { cfg: configDe(corrigido), contexto: [ctx(U(7))], entradas: [ERRO], http });
+    assert.equal(saida[0], ERRO);
+  } finally { console.log = antes; }
+  assert.equal(linhas.length, 1);
+  assert.match(linhas[0], /último erro: 400\)/);
+  assert.ok(!/SEGREDO|graph\.facebook/.test(linhas[0]));
+});
+
+test('CLI --so <id>: gera/aplica só um fluxo; id fora da lista ou ausente da pasta é recusado', () => {
+  const raiz = mkdtempSync(resolve(tmpdir(), 'reserva-so-'));
+  const entrada = resolve(raiz, 'exp'); mkdirSync(entrada);
+  for (const id of ['2bBAZljomcdn72n5', 'kyUteT0dasgmOWfd']) writeFileSync(resolve(entrada, `${id}.json`), JSON.stringify({ ...fixture, id }));
+  const cli = (...args) => execFileSync(process.execPath, [resolve(aqui, 'reserva-ads.mjs'), ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const saida = resolve(raiz, 'novo');
+  cli('--entrada', entrada, '--saida', saida, '--so', 'kyUteT0dasgmOWfd');
+  assert.deepEqual(readdirSync(saida), ['kyUteT0dasgmOWfd.json']);
+  for (const [so, re] of [['2p7jyjdK5bu4J3iX', /não é um dos 17/], ['byDObl5viTi7f0Su', /não está na pasta/]]) {
+    assert.throws(() => cli('--entrada', entrada, '--saida', resolve(raiz, 'x-' + so), '--so', so), (e) => re.test(String(e.stderr)));
+  }
 });
