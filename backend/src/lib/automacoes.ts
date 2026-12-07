@@ -20,7 +20,6 @@
  * `resumo-diario-ia-worker.ts`; vazio = seco, que só registra o texto no log) e `SUPORTE_MENU=desligado|seco|ligado`
  * (menu de suporte da equipe no WhatsApp, `suporte-menu.ts`; vazio = desligado; seco não envia nem grava nada).
  */
-
 /** O que a automação faz de pior, quando erra. É isso que decide se a tela pede confirmação. */
 export type Risco =
   /** Move cartão de etapa sozinho — o erro aparece no funil e no relatório. */
@@ -68,6 +67,8 @@ export interface Automacao {
   arquivo: string;
   /** Unidades que o CÓDIGO recusa, mesmo com `*` ou linha gravada: a tela mostra «fora» e o estado vale «desligado». */
   foraDasUnidades?: readonly string[];
+  /** A automação SÓ existe nestas unidades (piloto): em qualquer outra a tela mostra «fora» (lista fechada, não depende do que o banco carregou depois). */
+  soNasUnidades?: readonly string[];
 }
 
 /** Caxias e Petrópolis ficam fora das chaves de faltas (pedido do João, 27/11/2026). */
@@ -1969,6 +1970,22 @@ export const AUTOMACOES: readonly Automacao[] = [
     exigeSecoAntes: true,
     quandoVazio: 'seco',
     arquivo: 'src/lib/chatwoot-ia.ts',
+  },
+  // ── UM CÉREBRO SÓ (piloto Parauapebas) ──────────────────────────────────────────────────────
+  {
+    id: 'chatwoot-um-cerebro',
+    chave: 'CHATWOOT_UM_CEREBRO_SLUGS',
+    nome: 'Um cérebro só: portão único das mensagens automáticas (Chatwoot)',
+    oQueFaz:
+      'Antes de a régua, as retomadas, o encerramento, as rotinas ou o aviso de espera falarem com o paciente, o portão lê a conversa de verdade (última fala do paciente, da equipe — inclusive o celular —, da Sofia e dos robôs, a pausa), a agenda da franquia e o que o sistema já mandou, e decide MANDAR, ADAPTAR (a Sofia escreve uma continuação que lê o histórico, ou um template coerente) ou CALAR. Nada de «encerrado» com consulta marcada, com a Sofia conversando, com a pausa humana ou com o paciente falando por último; nenhum robô fala por cima de outro que falou há menos de 6 h sem resposta. Lembretes de consulta também passam, mas NUNCA deixam de sair: na janela de 24 h a Sofia continua a conversa trazendo data, hora e endereço (senão vai o pronto); fora dela espera 6 h e manda o template; a menos de 2 h da consulta vai o pronto.',
+    pegadinha:
+      'NASCE DESLIGADA e SÓ EXISTE NA PARAUAPEBAS (as outras mostram «fora»). «Só no papel»: o portão roda para cada envio que ia sair e REGISTRA a decisão em `chatwoot_regua_disparo` (regra `cerebro:<regra>`; o envio segue igual; o texto que a Sofia adaptaria é gerado, até 3 por ciclo — gasta modelo). Ligada: aplica; sem texto da Sofia (desligada, falha, teto do ciclo) o texto pronto NÃO sai e a mensagem espera o próximo ciclo. Depende da régua e, para adaptar, da Sofia do CRM LIGADA. Compare com `tsx src/scripts/um-cerebro-relatorio.ts` antes de ligar. A etapa do cartão NÃO é trocada nesta fase: só se registra a divergência etapa × estado real. A resposta da Sofia a quem volta de «Perdido» (`chatwoot-sofia-resgate`) não passa por aqui: o paciente falou por último e ela já lê o histórico.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-um-cerebro.ts',
+    soNasUnidades: ['doutor-hernia-parauapebas'],
   },
   {
     id: 'extensao-whatsapp',

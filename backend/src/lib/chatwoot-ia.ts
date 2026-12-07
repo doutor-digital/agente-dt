@@ -26,6 +26,7 @@ import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { chamar, contaChatwootDoAmbiente, contasDoChatwoot, contextoDoAmbiente, donaDaConta, ehContaDoAmbiente, tokenParaChaveDaConta, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { configDaUnidade, contaDaCaixa, contaDaUnidade, unidadeDaCaixa } from './chatwoot-unidades.js';
 import { CAIXAS_REGUA } from './chatwoot-regua.js';
+import { FERRAMENTAS_QUE_GRAVAM } from './chatwoot-um-cerebro.js';
 import { aplicarEtiqueta, eventoDeEtiqueta, portasDaPonte, type PortasDaPonte } from './chatwoot-etiquetas.js';
 import { ETIQUETA_PAUSA, eventoDePausa, eventoDeReativacao, pausar, portaDaPausaDoChatwoot, reativar, type PortaDaPausa } from './chatwoot-pausa.js';
 import { aplicarResolucao, eventoDeResolucao, portasDoResolver, type PortasDoResolver } from './chatwoot-resolver.js';
@@ -220,7 +221,7 @@ export interface PortasDaIa {
    * Nunca lança (franquia fora do ar = null, a Sofia segue). Opcional: os testes que não tratam disso não precisam.
    */
   tratamentoNaFranquia?(unit: Unit, telefone: string): Promise<string | null>;
-  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida }): Promise<ResultadoDaSofia | null>;
+  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string }): Promise<ResultadoDaSofia | null>;
   agendar(fn: () => void, ms: number): unknown;
   cancelar(t: unknown): void;
   hoje(): string;
@@ -572,8 +573,7 @@ export function assinaturaDaConversa(mensagens: any[]): string {
   return `${publicas.length}|${ultima?.id ?? ultima?.content ?? ''}`;
 }
 
-/** Ferramentas que gravam na franquia ou no Asaas: se a rodada as usou, descartar a resposta deixa a equipe com trabalho a conferir. */
-const FERRAMENTAS_QUE_GRAVAM = new Set(['cadastrar_paciente', 'agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'gerar_sinal_pix']);
+/** Ferramentas que gravam na franquia ou no Asaas: se a rodada as usou, descartar a resposta deixa a equipe com trabalho a conferir. (lista em chatwoot-um-cerebro.ts) */
 
 export async function rodarSofia(m: MensagemDoPaciente, p: PortasDaIa, mem: MemoriaDaIa): Promise<Desfecho> {
   const modo = p.estado(m.slug);

@@ -28,6 +28,8 @@ import { ajustesDaUnidade, bancoDosRobos, SEM_AJUSTES, type AjustesDaUnidade } f
 import { precosDaConsulta } from '../agent/prompt-composer.js';
 import { unidadeSemAntecipado, type FlagsDePagamento } from '../agent/pagamento-da-unidade.js';
 import { chaveDoTelefone } from './chatwoot-lida.js';
+import { passarPeloPortao, categoriaDaRegra, MAX_ADAPTACOES_POR_CICLO, ID_UM_CEREBRO, type PortaDoCerebro } from './chatwoot-um-cerebro.js';
+import { portaDoCerebro } from './chatwoot-um-cerebro-real.js';
 import { enviarPelaEvolution } from './alerta-whatsapp.js';
 import { enviarTelegram } from './telegram.js';
 import { fatosDoBanco } from './chatwoot-rotinas-dados.js';
@@ -46,6 +48,7 @@ import {
   decidirEtiquetaCelular,
   ehArquivo,
   decidirRegua,
+  renderizar,
   ETIQUETA_CELULAR,
   IDIOMA_TEMPLATE,
   janelaDe24hAberta,
@@ -85,6 +88,30 @@ const PRIMEIRA_VARREDURA_MS = 150_000;
 /** 25 conversas por página. */
 const MAX_PAGINAS = 200;
 export const MAX_MENSAGENS_POR_CICLO = 60;
+/** Depois que a Sofia não deu texto para uma mensagem (o portão pediu), espera isto antes de pedir de novo. */
+export const ESPERA_DO_TEXTO_DA_SOFIA_MS = 30 * 60_000;
+/** Conversa calada pelo portão: só é relida depois disto. */
+export const RELEITURA_DA_CALADA_MS = 20 * 60_000;
+export const MAX_LEITURAS_DO_CEREBRO_POR_CICLO = 20;
+const esperaDoCerebro = new Map<string, number>();
+export const _esquecerEsperaDoCerebro = (): void => esperaDoCerebro.clear();
+/** A rua (1º trecho do endereço) que o lembrete adaptado pela Sofia tem de citar. */
+function ruaDaUnidade(slug: string): string[] {
+  const rua = configDaUnidade(slug)?.dadosModelos?.endereco?.split(',')[0]?.trim();
+  return rua ? [rua] : [];
+}
+/** O template de reengajamento (o mesmo do `followup-48h`): o que o portão `chatwoot-um-cerebro` manda no lugar do de encerramento quando a conversa ainda está quente. */
+export const MODELO_DO_REENGAJAMENTO = 'parau_lead_reengajamento_48h';
+
+/** O reengajamento no lugar de outro modelo, SE está aprovado na Meta e a conversa tem todos os campos; null = não dá (a mensagem espera o próximo ciclo). */
+export async function reengajamentoNoLugar(c: ConversaRegua, u: DadosDaUnidade, aprovados: () => Promise<ReadonlyMap<string, number | null>>): Promise<{ template: EnvioTemplate; texto: string } | null> {
+  const r = renderizar(MODELO_DO_REENGAJAMENTO, c, u);
+  if (r.texto === null || !r.variaveis || r.faltando.length) return null;
+  const nome = nomeDoModeloNaMeta(MODELO_DO_REENGAJAMENTO, u.prefixoModelos);
+  const n = (await aprovados()).get(nome);
+  if (n === undefined || (n !== null && n !== r.variaveis.length)) return null;
+  return { template: { nome, idioma: IDIOMA_TEMPLATE, variaveis: r.variaveis }, texto: r.texto };
+}
 export const MAX_ETIQUETAS_POR_CICLO = 100;
 /** Sufixo da regra quando o que se registra é «template ainda não aprovado» (a nota sai uma vez por chave; o envio continua possível). */
 export const SUFIXO_SEM_TEMPLATE = '!template';
@@ -190,6 +217,11 @@ export interface DepsDoCiclo {
    * Sem ela, tudo de fábrica. Se LANÇAR, o ciclo da caixa não roda (nunca mandar achando que está ligado o que foi desligado).
    */
   ajustes?: (slug: string) => Promise<AjustesDaUnidade>;
+  /**
+   * `chatwoot-um-cerebro`: o portão único por onde TODA mensagem a paciente passa antes de sair (decide mandar / adaptar / calar pelo estado REAL da conversa).
+   * Sem ele (ou desligado), o envio é o de sempre. No seco só registra a decisão; no ligado aplica.
+   */
+  cerebro?: PortaDoCerebro;
 }
 
 /**
@@ -528,6 +560,9 @@ export function chatDoChatwoot(ctx: ContextoChatwoot): Chat {
 // ── o ciclo ────────────────────────────────────────────────────────────────────────────────────────
 
 export interface ResumoDoCiclo {
+  /** `chatwoot-um-cerebro` (ligado): mensagens que o portão calou / trocou */
+  cerebroCalou: number;
+  cerebroAdaptou: number;
   conversas: number;
   truncada: boolean;
   disparos: number;
@@ -720,7 +755,7 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       return null;
     });
   }
-  const resumo: ResumoDoCiclo = { conversas: conversas.length, truncada, disparos: 0, faltando: 0, perdidas: {}, etiquetas: 0, falhas: 0, primeiraVez, noKommo: 0, comTemplate: 0, semTemplate: 0, desligados: 0, noTeto: 0 };
+  const resumo: ResumoDoCiclo = { conversas: conversas.length, truncada, disparos: 0, faltando: 0, perdidas: {}, etiquetas: 0, falhas: 0, primeiraVez, noKommo: 0, comTemplate: 0, semTemplate: 0, desligados: 0, noTeto: 0, cerebroCalou: 0, cerebroAdaptou: 0 };
   const mudancas: Array<Mudanca & { conversationId: number }> = [];
   if (primeiraVez) mudancas.push({ conversationId: 0, tipo: 'criar', campo: CAMPO_PARTIDA, valor: '1', desde: agora, inicial: true });
   const pendentes: Array<{ c: ConversaRegua; vistos: ReadonlyMap<string, Visto> }> = [];
@@ -734,6 +769,8 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
 
   let mensagens = 0;
   let etiquetas = 0;
+  let leiturasDoCerebro = 0;
+  let adaptacoesDoCiclo = 0; // o portão pede texto à Sofia (um modelo de linguagem por pedido): teto por ciclo
   // uma consulta ao Kommo por conversa por ciclo (só das que vão falar com o paciente)
   const noKommo = new Map<number, Promise<{ leadId: number } | null>>();
   const cartaoAtivo = (c: ConversaRegua) => {
@@ -961,13 +998,71 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
             }
           }
         }
-        const novo = await armazem.registrar({ caixa, conversationId: c.id, regra, chave: d.chave, modo, texto: template ? `[template ${template.nome}] ${texto}` : texto });
+        // UM CÉREBRO SÓ: antes de falar com o paciente, o portão confere o estado REAL (conversa, agenda, o que o sistema já mandou). Só o envio real passa por ele
+        // (régua ligada, mensagem ao paciente). SECO: registra o que faria e o envio segue igual. LIGADO: aplica (calar / texto da Sofia / template coerente).
+        let textoDoCerebro = false;
+        let coberturaDoReengajamento = false;
+        const chaveDoCerebro = `${caixa}|${c.id}|${d.regra}|${d.chave}`;
+        // a Sofia não deu texto (passou para a equipe, falhou): não pede de novo a cada ciclo (um modelo de linguagem por pedido) — espera `ESPERA_DO_TEXTO_DA_SOFIA_MS`
+        if (deps.cerebro && deps.cerebro.estado === 'ligado' && modo === 'ligado' && (esperaDoCerebro.get(chaveDoCerebro) ?? 0) > agora.getTime()) continue;
+        const porta = deps.cerebro;
+        const vaiAoPortao = !!porta && porta.estado !== 'desligado' && modo === 'ligado' && !faltou && !d.interna && !seguradaNoKommo && !semTemplate;
+        // teto de leituras da conversa por ciclo (2 chamadas ao Chatwoot cada): o excedente fica para o próximo ciclo (a regra expira só horas depois)
+        // (lembrete de consulta fica FORA do teto: nunca espera por causa de outras conversas — o prazo dele é curto; ele nem conta nas leituras)
+        const ehLembrete = categoriaDaRegra(d.regra, d.texto) === 'lembrete';
+        if (vaiAoPortao && !ehLembrete && porta!.estado === 'ligado' && leiturasDoCerebro >= MAX_LEITURAS_DO_CEREBRO_POR_CICLO) continue;
+        if (vaiAoPortao && porta) {
+          if (!ehLembrete) leiturasDoCerebro++;
+          const r = await passarPeloPortao(porta, { caixa, conversa: c.id, regra: d.regra, chave: d.chave, texto: d.texto, foraDaJanela: !!template, obrigatorios: ruaDaUnidade(slug), prazoAte: d.limite ?? null, gastarAdaptacao: () => adaptacoesDoCiclo++ < MAX_ADAPTACOES_POR_CICLO });
+          if (r && r.modo === 'ligado') {
+            const v = r.veredito;
+            if (v.tipo === 'calar') {
+              resumo.cerebroCalou++;
+              // calada: só relê depois de `RELEITURA_DA_CALADA_MS` (não relê 2× a conversa a cada ciclo por 12 h)
+              if (esperaDoCerebro.size > 5_000) esperaDoCerebro.clear();
+              esperaDoCerebro.set(chaveDoCerebro, agora.getTime() + RELEITURA_DA_CALADA_MS);
+              continue;
+            }
+            if (v.tipo === 'adaptar' && v.via === 'sofia') {
+              // sem texto da Sofia (desligada, falhou, quis passar para a equipe, teto do ciclo) o texto pronto NÃO sai: espera o próximo ciclo
+              // lembrete de consulta NUNCA deixa de sair: sem o texto da Sofia (ou sem os dados dele) vai o pronto
+              if (!r.textoNovo && v.semTexto === 'pronto') {
+                // segue com o texto pronto
+              } else if (!r.textoNovo) {
+                resumo.cerebroCalou++;
+                if (esperaDoCerebro.size > 5_000) esperaDoCerebro.clear();
+                esperaDoCerebro.set(chaveDoCerebro, agora.getTime() + ESPERA_DO_TEXTO_DA_SOFIA_MS);
+                continue;
+              } else {
+                texto = r.textoNovo!;
+                template = undefined;
+                textoDoCerebro = true;
+                resumo.cerebroAdaptou++;
+              }
+            } else if (v.tipo === 'adaptar' && v.via === 'template') {
+              // o reengajamento no lugar do encerramento respeita o que a clínica desligou («Robôs») e a etiqueta que segura a régua
+              const novo = ajustes.desligados.has('followup-48h') || c.etiquetas.includes('sem-follow-up') ? null : await reengajamentoNoLugar(c, unidade, aprovados).catch(() => null);
+              if (!novo) {
+                resumo.cerebroCalou++;
+                if (esperaDoCerebro.size > 5_000) esperaDoCerebro.clear();
+                esperaDoCerebro.set(chaveDoCerebro, agora.getTime() + RELEITURA_DA_CALADA_MS);
+                continue;
+              }
+              template = novo.template;
+              texto = novo.texto;
+              resumo.cerebroAdaptou++;
+              coberturaDoReengajamento = true; // gravada DEPOIS que o envio der certo
+            }
+          }
+        }
+        const novo = await armazem.registrar({ caixa, conversationId: c.id, regra, chave: d.chave, modo, texto: template ? `[template ${template.nome}] ${texto}` : textoDoCerebro ? `[${ID_UM_CEREBRO}] ${texto}` : texto });
         if (!novo) continue;
         if (comTeto && !seguradaNoKommo && !semTemplate) enviadasHoje.set(idAutomacao!, (enviadasHoje.get(idAutomacao!) ?? 0) + 1);
         // a mensagem cita os outros horários do mesmo dia: o lembrete deles seria a MESMA mensagem outra vez, então a regra também é dada como feita para eles
+        // (e só quando o texto é o PRONTO: o que a Sofia escreve no lugar dele não cita os outros horários, então eles ainda podem ter o seu lembrete)
         // (só quando a mensagem é a de verdade: a nota de «falta campo»/«sem template»/«no Kommo» não avisou ninguém de nada)
         const cobertas: string[] = []; // só as que ESTA chamada registrou (as que já existiam são de outra mensagem e ficam)
-        if (d.cobre && !faltou && !semTemplate && !seguradaNoKommo && !d.interna) {
+        if (d.cobre && !faltou && !semTemplate && !seguradaNoKommo && !d.interna && !textoDoCerebro) {
           for (const ch of d.cobre) {
             try {
               if (await armazem.registrar({ caixa, conversationId: c.id, regra, chave: ch, modo: 'coberto', texto: `coberto pela mensagem de ${d.chave}` })) cobertas.push(ch);
@@ -982,6 +1077,8 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
         if (!soRegistro) mensagens++;
         try {
           if (!soRegistro) await deps.chat.mensagem(c.id, texto, privada, template);
+          // o reengajamento saiu no lugar do encerramento: a regra dele não manda o mesmo recado de novo (só depois de o envio dar certo)
+          if (coberturaDoReengajamento) await armazem.registrar({ caixa, conversationId: c.id, regra: 'followup-48h', chave: d.chave, modo: 'coberto', texto: `coberto pelo reengajamento mandado no lugar de ${d.regra}` }).catch(() => false);
           if (faltou) resumo.faltando++;
           else if (seguradaNoKommo) resumo.noKommo++;
           else if (semTemplate) resumo.semTemplate++;
@@ -997,6 +1094,10 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
           if (modo === 'seco' || semTemplate || (status !== undefined && status >= 400 && status < 500)) {
             await armazem.desfazer(c.id, regra, d.chave, caixa).catch(() => undefined);
             for (const ch of cobertas) await armazem.desfazer(c.id, regra, ch, caixa).catch(() => undefined);
+          }
+          // reengajamento mandado no lugar do encerramento e o envio ficou SEM RESPOSTA (5xx/timeout: pode ter ido): a cobertura vale mesmo assim, senão o paciente recebe os dois
+          if (coberturaDoReengajamento && modo === 'ligado' && !semTemplate && !(status !== undefined && status >= 400 && status < 500)) {
+            await armazem.registrar({ caixa, conversationId: c.id, regra: 'followup-48h', chave: d.chave, modo: 'coberto', texto: `coberto pelo reengajamento mandado no lugar de ${d.regra} (envio sem resposta)` }).catch(() => false);
           }
           logger.warn({ err: String(err), caixa, conversa: c.id, regra: d.regra, modo, template: template?.nome }, `${ID_REGUA}: não consegui ${privada ? 'deixar a nota' : 'mandar a mensagem'}`);
           continue;
@@ -1115,7 +1216,7 @@ async function varrer(ctx: ContextoChatwoot): Promise<void> {
         const aniversariantes = unit.spineEnabled && unit.spineToken ? (s: string, conversas: ConversaRegua[], agora: Date) => aniversariantesDaFranquia(depsDaFranquia(unit), s, conversas, agora) : undefined;
         const ctxDaCaixa = contextoDaCaixa(ctx, Number(caixaTxt));
         const pediuSair = ctxDaCaixa ? (cv: ConversaRegua) => ultimoPedidoDeSaidaDoContato(ctxDaCaixa, cv.id, cv.contatoId ?? null, 3) : undefined;
-        await cicloDaCaixa({ ...deps, chat, kommo, aniversariantes, pediuSair, avisarGerente: avisoDaGerente(slug) ?? avisoDaGerenteDoBanco(slug, Number(caixaTxt), conta) }, Number(caixaTxt), slug, modo, unidade, new Date());
+        await cicloDaCaixa({ ...deps, chat, kommo, aniversariantes, pediuSair, cerebro: ctxDaCaixa ? portaDoCerebro({ slug, caixa: Number(caixaTxt), ctx: ctxDaCaixa, robos: () => robosDaContaDaRegua(ctxDaCaixa) }) : undefined, avisarGerente: avisoDaGerente(slug) ?? avisoDaGerenteDoBanco(slug, Number(caixaTxt), conta) }, Number(caixaTxt), slug, modo, unidade, new Date());
       } catch (err) {
         logger.warn({ err: String(err), slug }, `${ID_REGUA}: ciclo falhou — tento no próximo`);
       }
