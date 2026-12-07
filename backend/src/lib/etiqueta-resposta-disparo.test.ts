@@ -42,8 +42,6 @@ interface Cenario {
   mensagensDesdeOEnvio?: number;
   /** o Kommo responde OK ao gravar mas não grava (nome com caixa diferente) */
   kommoIgnoraAGravacao?: boolean;
-  /** o Kommo responde OK ao tirar mas não tira */
-  kommoIgnoraARemocao?: boolean;
   /** cada chamada ao Kommo demora (ms): faz duas mensagens quase juntas se atropelarem se não houver fila */
   atrasoMs?: number;
 }
@@ -62,24 +60,27 @@ function montar(c: Cenario = {}) {
       return { kommoLeadId: LEAD_DA_LISTA, enviadoEm: new Date(AGORA.getTime() - (c.enviadoHaHoras ?? 1) * 3_600_000), ...(c.destinatario ?? {}) };
     },
     mensagensDoPacienteDesde: async () => c.mensagensDesdeOEnvio ?? 1,
-    kommo: () => ({
+    kommo: () => {
+      const k = {
       tagsDoLead: async (id: number) => {
         if (c.atrasoMs) await new Promise((r) => setTimeout(r, c.atrasoMs));
         if (c.falhaNoKommo || c.falhaNoCartao === id) throw new Error('kommo fora');
         // depois de gravar, o cartão mostra o que foi gravado (como o Kommo faz)
-        const tiradas = c.kommoIgnoraARemocao ? [] : tirou.filter((t) => t.leadId === id).map((t) => t.tag);
-        const base = [...(c.tags?.[id] ?? [])].filter((n) => !tiradas.includes(n));
+        const base = [...(c.tags?.[id] ?? [])];
         return [...base, ...(c.kommoIgnoraAGravacao ? [] : gravou.filter((g) => g.leadId === id).map((g) => g.tag))];
       },
       addTag: async ({ leadId, tag }: { leadId: number; tag?: string }) => {
         if (c.atrasoMs) await new Promise((r) => setTimeout(r, c.atrasoMs));
         gravou.push({ leadId, tag: tag! });
       },
-      removeTag: async (leadId: number, tag: string) => {
-        tirou.push({ leadId, tag });
-      },
       buscarEtiquetas: async (texto: string) => (c.contaTem ?? []).filter((n) => n.toLowerCase().includes(texto.toLowerCase().slice(0, 4))).map((name, i) => ({ id: i + 1, name })),
-    }),
+      };
+      // `removeTag` NÃO faz parte do que a automação pode usar (fora do tipo `KommoDaResposta`). Está aqui, fora do tipo, só para o teste pegar quem voltar a chamá-lo.
+      (k as Record<string, unknown>).removeTag = async (leadId: number, tag: string) => {
+        tirou.push({ leadId, tag });
+      };
+      return k;
+    },
     simular: (_u, _a, s) => void simulou.push(s),
   };
   return { deps, gravou, tirou, simulou, consultas };
@@ -219,27 +220,28 @@ test('«Número errado» só na primeira mensagem depois do envio ou nas primeir
   assert.equal(await rodar('Quero saber mais', botao.deps), 'etiquetou');
 });
 
-test('o que vence: clique no botão = é gente, em QUALQUER ordem', async () => {
+test('o que vence: clique no botão = é gente — a automação só ACRESCENTA, nunca tira etiqueta (a montagem dá a precedência)', async () => {
   // saudação automática DEPOIS do clique: não põe «Número errado»
   const clicouAntes = montar({ tags: { [LEAD_DA_CONVERSA]: ['Respondeu disparo'] } });
   assert.equal(await rodar(AUTOMATICA, clicouAntes.deps), 'conflito');
   assert.deepEqual([clicouAntes.gravou, clicouAntes.tirou], [[], []]);
-  // clique DEPOIS da saudação: põe «Respondeu disparo» e TIRA o «Número errado» dos dois cartões (pelo nome que o cartão tem)
+  // clique DEPOIS da saudação (ou de um «número errado» posto à mão): põe «Respondeu disparo» nos dois cartões e NÃO tira o «número errado»
   const clicouDepois = montar({ contaTem: ['número errado'], tags: { [LEAD_DA_CONVERSA]: ['número errado'], [LEAD_DA_LISTA]: ['número errado'] } });
   assert.equal(await rodar('Quero saber mais', clicouDepois.deps), 'etiquetou');
   assert.deepEqual(clicouDepois.gravou.map((g) => [g.leadId, g.tag]), [[LEAD_DA_CONVERSA, 'Respondeu disparo'], [LEAD_DA_LISTA, 'Respondeu disparo']]);
-  assert.deepEqual(clicouDepois.tirou.map((g) => [g.leadId, g.tag]), [[LEAD_DA_CONVERSA, 'número errado'], [LEAD_DA_LISTA, 'número errado']]);
-  // quem já tem «Respondeu disparo» e «Número errado»: só tira o errado
+  assert.deepEqual(clicouDepois.tirou, [], 'a automação não tira a etiqueta da equipe');
+  // quem já tem as duas: nada a fazer, nada tirado
   const sobrou = montar({ tags: { [LEAD_DA_CONVERSA]: ['Respondeu disparo', 'Número errado'], [LEAD_DA_LISTA]: ['Respondeu disparo'] } });
-  assert.equal(await rodar('Quero saber mais', sobrou.deps), 'etiquetou');
-  assert.deepEqual([sobrou.gravou, sobrou.tirou.map((t) => t.leadId)], [[], [LEAD_DA_CONVERSA]]);
+  assert.equal(await rodar('Quero saber mais', sobrou.deps), 'ja-tem');
+  assert.deepEqual([sobrou.gravou, sobrou.tirou], [[], []]);
 });
 
-test('só no papel: o que tiraria também é só anotado, nada vai ao Kommo', async () => {
+test('só no papel: com «Número errado» posto à mão, o clique só anota que etiquetaria «Respondeu disparo» — não anota nem faz remoção', async () => {
   const { deps, gravou, tirou, simulou } = montar({ estado: 'seco', tags: { [LEAD_DA_CONVERSA]: ['Número errado'] } });
   assert.equal(await rodar('Quero saber mais', deps), 'seco');
   assert.deepEqual([gravou, tirou], [[], []]);
-  assert.ok(simulou.some((s) => s.acao === 'etiquetaria' && s.alvo === 'sem Número errado' && /TIRARIA/.test(s.motivo ?? '')));
+  assert.ok(simulou.length > 0 && simulou.every((x) => x.acao === 'etiquetaria' && x.alvo === 'Respondeu disparo'));
+  assert.ok(!simulou.some((x) => /TIRARIA|sem /.test(`${x.alvo} ${x.motivo}`)));
 });
 
 test('o Kommo responde OK mas a etiqueta não está no cartão: o resultado é ERRO, nunca «etiquetou»', async () => {
@@ -248,22 +250,19 @@ test('o Kommo responde OK mas a etiqueta não está no cartão: o resultado é E
   assert.ok(gravou.length > 0, 'tentou gravar');
   const botao = montar({ kommoIgnoraAGravacao: true });
   assert.equal(await rodar('Quero saber mais', botao.deps), 'erro');
-  // tirar o «Número errado» e o Kommo não tirar: também erro
-  const naoTirou = montar({ kommoIgnoraARemocao: true, tags: { [LEAD_DA_LISTA]: ['Número errado'] } });
-  assert.equal(await rodar('Quero saber mais', naoTirou.deps), 'erro');
 });
 
-test('saudação e clique quase juntos (webhooks separados): o cartão NUNCA fica com as duas etiquetas, em qualquer ordem de chegada', async () => {
+test('saudação e clique quase juntos (webhooks separados): o clique sempre fica gravado, nada é tirado, e a saudação depois do clique não grava', async () => {
   for (const ordem of ['saudacao-primeiro', 'clique-primeiro'] as const) {
     const { deps, gravou, tirou } = montar({ atrasoMs: 5, contaTem: ['número errado'] });
     const chamadas = ordem === 'saudacao-primeiro' ? [AUTOMATICA, 'Quero saber mais'] : ['Quero saber mais', AUTOMATICA];
     await Promise.all(chamadas.map((t) => rodar(t, deps)));
-    // estado final de cada cartão = o que foi gravado menos o que foi tirado
+    assert.deepEqual(tirou, [], `${ordem}: a automação nunca tira etiqueta`);
     for (const id of [LEAD_DA_CONVERSA, LEAD_DA_LISTA]) {
       const final = gravou.filter((g) => g.leadId === id).map((g) => g.tag);
-      for (const t of tirou.filter((x) => x.leadId === id)) final.splice(final.indexOf(t.tag), 1);
-      assert.ok(!(final.includes('Respondeu disparo') && final.includes('número errado')), `${ordem}: cartão ${id} ficou com as duas: ${final.join(' + ')}`);
       assert.ok(final.includes('Respondeu disparo'), `${ordem}: o clique vence`);
+      // clique primeiro: a saudação vê «Respondeu disparo» e não grava «número errado». Saudação primeiro: as duas ficam e a montagem dá a precedência ao clique.
+      assert.equal(final.includes('número errado'), ordem === 'saudacao-primeiro', `${ordem}: cartão ${id} ficou com ${final.join(' + ')}`);
     }
   }
 });

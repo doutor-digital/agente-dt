@@ -1,6 +1,6 @@
 /**
- * A leitura da resposta a um disparo. As falas são as REAIS dos 63 que responderam aos disparos da Magalhães até 07/12/2026 (sem telefone),
- * mais as do paciente que a leitura NÃO pode pegar: etiqueta errada tira gente real da lista.
+ * A leitura da resposta a um disparo. As mensagens automáticas são 12 reais vistas nas ondas da Magalhães até 07/12/2026 (sem telefone), mais os casos
+ * de gente que a leitura NÃO pode pegar (escritos à mão, não colhidos em produção): etiqueta errada tira gente real da lista.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -86,4 +86,50 @@ test('botão que RECUSA não é «Respondeu disparo»', () => {
 test('gente que começa negando não é a frase pronta de uma empresa', () => {
   for (const t of ['Não, você entrou em contato com a pessoa errada, estamos fechados pra isso', 'Não agradeço o contato, para de mandar']) assert.equal(lerRespostaDeDisparo(t), null, t);
   assert.equal(lerRespostaDeDisparo('Climed agradece o seu contato, como podemos ajudar?'), 'automatica');
+});
+
+test('falas de GENTE que repetem pedaço de frase de empresa NÃO viram «Número errado»', () => {
+  const gente = [
+    'Bom dia, para agilizar o atendimento segue meu CPF e meu endereço',
+    'Para agilizar o atendimento preciso saber o valor',
+    'Boa tarde, para agilizar seu atendimento segue o CPF',
+    'Minha mãe agradece o contato',
+    'Meu pai agradece o seu contato, ele já faleceu',
+    'Ela agradece o contato, mas não precisa',
+    'Oi, você entrou em contato com a filha dela',
+    'Boa tarde! Você entrou em contato com o meu marido',
+    'Você entrou em contato com o número da minha mãe',
+    'Esta é uma mensagem automática?',
+    'Esta é uma mensagem automática??',
+    'Esta é uma mensagem automática, certo?',
+    'É mensagem automática? Não precisa responder?',
+    'Já estamos fechados com outro advogado',
+    'Estamos fechados com outro escritório, obrigado',
+    'Estamos fechados com a empresa X desde março',
+    'Escolha 1 horário pra mim',
+    'Escolha 1 horário pra mim, qualquer um serve',
+    'Pode escolher 1 horário pra mim?',
+    'Escolha o número do processo que o senhor quiser',
+    'Digite 1 horário para mim, por favor',
+  ];
+  for (const t of gente) assert.equal(lerRespostaDeDisparo(t), null, t);
+});
+
+test('a forma da EMPRESA dessas mesmas frases segue lida como automática', () => {
+  const empresa = [
+    'Olá! 👋 Você entrou em contato com o *Carijó Assados*. Como posso ajudar?',
+    'Bom dia! Você entrou em contato com a Clínica Modelo',
+    'Modelo Estética agradece seu contato. Como podemos ajudar?',
+    'Para agilizar seu atendimento, digite: *CPF do assinante*',
+    'Para agilizar o atendimento, por favor informe seu CPF',
+    'Esta é uma mensagem automática. Como podemos ajudar?',
+    'Esta é uma mensagem automática.',
+    'Estamos fechados no momento, voltamos amanhã',
+    'Estamos fechados hoje. Retornamos segunda',
+    'Estamos fechados.',
+    'Digite 1 para falar com o financeiro',
+    'Selecione 2 - segunda via do boleto',
+    'Escolha 3 pra suporte técnico',
+  ];
+  for (const t of empresa) assert.equal(lerRespostaDeDisparo(t), 'automatica', t);
 });

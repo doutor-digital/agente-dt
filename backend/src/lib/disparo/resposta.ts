@@ -10,8 +10,10 @@
  *  - `botao`: a pessoa tocou num botão que quer conversar («Quero saber mais», «Sim, quero uma análise»): é a que a equipe liga no mesmo dia.
  *
  * O lado seguro do erro é NÃO etiquetar: etiqueta errada em «Número errado» tira uma pessoa real da lista, e em «Respondeu disparo» manda a equipe
- * ligar para quem não pediu. Por isso as duas listas são FECHADAS e escritas a partir de respostas reais (07/12/2026: 63 pessoas que responderam
- * aos disparos da Magalhães, 12 delas mensagem automática), e uma resposta de gente («Quem é?», «Boa tarde», «Olá, vim pelo site…») nunca casa.
+ * ligar para quem não pediu. Por isso as duas listas são FECHADAS e escritas a partir de mensagens automáticas reais de empresas (12 vistas nas ondas de
+ * 07/12/2026), e uma resposta de gente («Quem é?», «Boa tarde», «Olá, vim pelo site…») nunca casa. Além de ancorar cada frase na forma que a empresa escreve,
+ * toda mensagem com voz de gente («minha mãe», «filha dela», «pra mim», «mas…») é descartada antes de olhar as frases (`VOZ_DE_GENTE`). Não há medição de
+ * acerto sobre o universo das respostas: só os casos de `resposta.test.ts`.
  * Botão que RECUSA («Não é comigo», «Agora não») não é «Respondeu disparo»: ninguém liga para quem disse que não.
  */
 
@@ -28,26 +30,42 @@ function limpar(texto: string): string {
     .trim();
 }
 
+/** Cumprimento no começo da mensagem (a empresa abre com «Olá!»). */
+const ABRE_SAUDACAO = '(?:oi|ola|bom dia|boa tarde|boa noite|tudo bem|[^a-z0-9])*'; // inclui emoji e pontuação entre as palavras
+
 /**
  * Frases que só uma EMPRESA escreve. Cada uma foi vista numa resposta real; nenhuma é coisa que um paciente diga.
  * Antes de aumentar a lista, ponha no teste a fala de gente que ela NÃO pode pegar.
  */
 const FRASES_DE_EMPRESA: readonly RegExp[] = [
-  /\bagradece (?:o |seu |o seu )?contato\b/, // «Climed agradece o seu contato, como podemos ajudar?»
+  // «<Empresa> agradece seu contato»: a empresa fala com VOCÊ («seu»). «Minha mãe agradece o contato» é gente falando de outra pessoa.
+  /\bagradece (?:seu|o seu) contato\b/, // «Climed agradece o seu contato, como podemos ajudar?»
   /\bagradecemos (?:por entrar em contato|o (?:seu )?contato|pelo (?:seu )?contato)\b/, // «Agradecemos por entrar em contato com a TOLEDO FIBRA»
-  /\bvoce entrou em contato com\b/, // «Você entrou em contato com o Carijó Assados»
+  // só na abertura da mensagem, depois de cumprimento: «Oi, você entrou em contato com a filha dela» passa por aqui e cai na trava de parentesco
+  new RegExp(`^${ABRE_SAUDACAO}voce entrou em contato com (?:a |o |as |os )?[a-z0-9]`), // «Você entrou em contato com o Carijó Assados»
   /\bseja (?:muito )?bem[- ]?vind[oa]s?(?: ?\(a\))? (?:a|ao|as|aos|na|no) /, // «Seja bem-vindo (a) à Equipe Psicossocial…», «Seja bem vindo a Assistência…»
   /\bseja (?:muito )?bem[- ]?vind[oa]s?\b.*\bpara agilizar\b/,
   /\bnosso horario de (?:atendimento|funcionamento)\b/,
   /\bnossos horarios de (?:atendimento|funcionamento)\b/,
-  /\bpara agilizar (?:o |seu |o seu )?atendimento\b/, // «Para agilizar seu atendimento, digite: CPF do assinante»
-  // só a forma que a EMPRESA escreve: «Isso é uma mensagem automática?» é pergunta de gente e não casa
-  /\besta e uma mensagem automatica\b/,
-  /\bmensagem automatica\b.*\bnao (?:responda|precisa responder)\b/,
-  /\bestamos fechados\b/,
-  /\b(?:digite|selecione|escolha) (?:a opcao )?(?:\d|o numero)\b/, // menu numérico de empresa
+  // «Para agilizar seu atendimento, DIGITE: CPF do assinante»: a empresa PEDE algo. «Para agilizar o atendimento segue meu CPF» é gente mandando o dado.
+  /\bpara agilizar (?:o |seu |o seu )?atendimento,? (?:por favor,? )?(?:digite|informe|selecione|escolha)\b/,
+  // só a forma que a EMPRESA escreve: «Esta é uma mensagem automática?» (a pergunta, até o fim da frase) é de gente e não casa
+  /\besta e uma mensagem automatica\b(?![^.!]*\?)/,
+  /\bmensagem automatica\b[^?]*\bnao (?:responda|precisa responder)\b/,
+  // «Estamos fechados no momento / hoje / até as 8h»: aviso de horário. «Já estamos fechados com outro advogado» é gente que já contratou.
+  /\bestamos fechados\b(?:[ ,.!]*$| (?:no momento|neste momento|nesse momento|agora|hoje|por hoje|ate |das |aos |de segunda|de domingo|no feriado|no fim de semana|para (?:o )?(?:almoco|feriado|balanco)))/,
+  // menu numérico: o número vem seguido do «para/pra/:/-» da opção («Digite 1 para o financeiro»). «Escolha 1 horário pra mim» é gente.
+  /\b(?:digite|selecione|escolha|tecle|pressione) (?:a opcao |opcao )?\d+ ?(?:para|pra|p\/|-|:|=|\)|se|caso)(?= )/,
+  /\b(?:digite|selecione|escolha) o numero (?:da|de) opcao\b/,
   /\bem breve (?:um|uma) (?:atendente|membro da nossa equipe|consultor)\b/,
 ];
+
+/**
+ * Sinal de que quem escreve é GENTE falando de si ou da família («minha mãe», «filha dela», «pra mim», «mas…»): nenhuma frase de empresa vale
+ * numa mensagem assim. Uma empresa não fala da própria mãe nem pede «pra mim». O lado seguro do erro é não etiquetar.
+ */
+const VOZ_DE_GENTE =
+  /\b(?:minha|meu|meus|minhas|mim|comigo|dela|dele|mae|pai|filha|filho|esposa|marido|irma|irmao|avo|avos|tia|tio|neta|neto|sogra|sogro|prima|primo|mas)\b/;
 
 /**
  * A PESSOA avisando que o número não é dela («Foi engano mesmo, perdão pelo incômodo», «número errado»). Só vale se a mensagem INTEIRA for isso
@@ -74,7 +92,7 @@ export function lerRespostaDeDisparo(texto: string | null | undefined): LeituraD
   if (BOTOES_DE_INTERESSE.includes(t.replace(/[.!]+$/, ''))) return 'botao';
   // gente que começa negando («Não, você entrou em contato com a pessoa errada…») não é a frase pronta de uma empresa
   if (/^nao\b/.test(t)) return null;
-  if (FRASES_DE_EMPRESA.some((r) => r.test(t))) return 'automatica';
+  if (!VOZ_DE_GENTE.test(t) && FRASES_DE_EMPRESA.some((r) => r.test(t))) return 'automatica';
   // aviso da pessoa: pergunta («?») ou qualquer «não» na mensagem tira da leitura, antes de olhar a frase
   if (!t.includes('?') && !/\bnao\b/.test(t) && AVISOS_DE_ENGANO.test(t)) return 'automatica';
   return null;

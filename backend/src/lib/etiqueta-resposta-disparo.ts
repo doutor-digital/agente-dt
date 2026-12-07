@@ -9,9 +9,10 @@
  * do Kommo (o disparo saiu do cartão da lista, o paciente responde e o Kommo abre outro), então a etiqueta vai nos DOIS: no cartão da conversa e
  * no cartão da lista que originou o envio, e é o da lista que a próxima montagem lê.
  *
- * O que ela NUNCA faz: mexer em etapa ou campo, mandar mensagem, apagar cartão ou contato, guardar o texto da pessoa. A ÚNICA etiqueta que ela tira é
- * o «Número errado» de quem TOCOU NO BOTÃO (clique no botão = é gente, vale em qualquer ordem: ver `REGRA_DO_QUE_VENCE`). «Número errado» só entra na
- * primeira mensagem depois do envio ou nas primeiras horas dele (`HORAS_DA_AUTOMATICA`). Resultado `etiquetou` só quando a releitura do cartão mostra
+ * O que ela NUNCA faz: mexer em etapa ou campo, mandar mensagem, apagar cartão ou contato, guardar o texto da pessoa e TIRAR etiqueta (só acrescenta:
+ * um «Número errado» posto à mão pela equipe é decisão de gente e a automação não desfaz; quem toca no botão ganha «Respondeu disparo», e a montagem da
+ * onda dá precedência a ele — ver `REGRA_DO_QUE_VENCE`). «Número errado» só entra na primeira mensagem depois do envio ou nas primeiras horas dele
+ * (`HORAS_DA_AUTOMATICA`). Resultado `etiquetou` só quando a releitura do cartão mostra
  * a etiqueta; se o Kommo respondeu OK e ela não está lá, o resultado é `erro`.
  *
  * Nasce DESLIGADA (chave `ETIQUETA_RESPOSTA_DISPARO_SLUGS`) e só tem regra para a Magalhães. Em «só no papel» decide e registra na tela de
@@ -45,7 +46,7 @@ export const estadoDaEtiquetaDeResposta = (slug: string, raw: string | undefined
   estadoDaAutomacao(slug, ID_ETIQUETA_RESPOSTA_DISPARO, raw);
 
 export type UnidadeDaResposta = Pick<Unit, 'id' | 'slug'> & Parameters<typeof createKommoClient>[0];
-export type KommoDaResposta = Pick<KommoClient, 'tagsDoLead' | 'addTag' | 'removeTag' | 'buscarEtiquetas'>;
+export type KommoDaResposta = Pick<KommoClient, 'tagsDoLead' | 'addTag' | 'buscarEtiquetas'>;
 
 /** Quem recebeu o disparo: o cartão da lista (se houver) para a etiqueta ir nos dois. */
 export interface Destinatario {
@@ -119,7 +120,8 @@ export const HORAS_DA_AUTOMATICA = 6;
 /**
  * O que vence quando as duas leituras aparecem para a mesma pessoa, em QUALQUER ordem: **o clique no botão vence**. Quem toca no botão é gente.
  *  - saudação automática DEPOIS do clique: não põe «Número errado» (`conflito`);
- *  - clique DEPOIS da saudação: põe «Respondeu disparo» e TIRA o «Número errado» dos dois cartões.
+ *  - clique DEPOIS da saudação: põe «Respondeu disparo» e NÃO tira o «Número errado» (a automação só acrescenta). Quem monta a lista da próxima onda
+ *    dá a precedência: telefone com «Respondeu disparo» em qualquer cartão não é excluído por «Número errado» (`chavesDeNumeroErradoDaConta`, `publico.ts`).
  */
 export const REGRA_DO_QUE_VENCE = 'clique no botão = é gente';
 
@@ -221,26 +223,6 @@ async function aplicar(
             else {
               falhou = true;
               logger.error({ unit: unit.slug, leadId: id, etiqueta }, `${ID_ETIQUETA_RESPOSTA_DISPARO}: o Kommo respondeu OK mas a etiqueta NÃO está no cartão (nome diferente do que a conta guarda?)`);
-            }
-          }
-        }
-        // clique no botão vence a saudação automática: tira o «Número errado» que já estava (pelo nome que o cartão tem).
-        // Vale também para um «Número errado» posto À MÃO: quem tocou no botão de um disparo é gente, então a marca de
-        // gente prevalece (decisão registrada em REGRA_DO_QUE_VENCE; teste: «o que vence: clique no botão = é gente, em QUALQUER ordem»).
-        // Cartões de OUTRA lista com o mesmo telefone não são tocados aqui: a montagem tira o número da exclusão se ele tem «Respondeu disparo» em qualquer cartão.
-        if (leitura === 'botao') {
-          const erradas = nomes.filter((n) => chaveDoNome(n) === chaveDoNome(regra.numeroErrado));
-          for (const nome of erradas) {
-            if (seco) {
-              deps.simular(unit, ID_ETIQUETA_RESPOSTA_DISPARO, { leadId: id, acao: 'etiquetaria', alvo: `sem ${nome}`, motivo: 'TIRARIA a etiqueta «' + nome + '»: tocou no botão, é gente, não é número errado' });
-              simulou = true;
-            } else {
-              await kommo.removeTag(id, nome);
-              mexeu = true;
-              if (tem(await kommo.tagsDoLead(id), nome)) {
-                falhou = true;
-                logger.error({ unit: unit.slug, leadId: id, etiqueta: nome }, `${ID_ETIQUETA_RESPOSTA_DISPARO}: não consegui tirar «Número errado» de quem tocou no botão`);
-              }
             }
           }
         }

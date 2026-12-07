@@ -3,7 +3,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chavesDeNumeroErrado, chavesDeNumeroErradoDaConta, temNumeroErrado, ETIQUETA_RESPONDEU_DISPARO, type DepsDosNumerosErrados } from './disparo/publico.js';
+import { chavesDeNumeroErrado, chavesDeNumeroErradoDaConta, numerosErradosOuDoLote, temNumeroErrado, ETIQUETA_RESPONDEU_DISPARO, type DepsDosNumerosErrados } from './disparo/publico.js';
 import { REGRAS_DE_RESPOSTA } from './etiqueta-resposta-disparo.js';
 import type { Candidato } from './disparo/regras.js';
 import { chaveDaPessoa } from './disparo/regras.js';
@@ -53,4 +53,25 @@ test('conta sem a etiqueta: só vale o que a lista traz (nada a mais é excluíd
 test('o nome de «Respondeu disparo» que a automação grava é o que a montagem lê', () => {
   const regra = REGRAS_DE_RESPOSTA['magalhaes-advocacia']!;
   assert.equal(regra.respondeu.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase(), ETIQUETA_RESPONDEU_DISPARO);
+});
+
+test('a busca do «número errado» na conta falha no Kommo: a montagem NÃO cancela, exclui só pelo lote e avisa', async () => {
+  const quebrada: DepsDosNumerosErrados = {
+    nomesDaEtiqueta: async () => {
+      throw new Error('Kommo 429');
+    },
+    cartoesComEtiqueta: async () => [],
+  };
+  const avisos: string[] = [];
+  const chaves = await numerosErradosOuDoLote([{ ...cand(1, MARIA), numeroErrado: true }, cand(2, JOAO)], quebrada, (err) => avisos.push(String(err)));
+  assert.deepEqual([...chaves], [chaveDaPessoa('5563991021043')], 'só o cartão do lote com a etiqueta fica de fora');
+  assert.equal(avisos.length, 1);
+  assert.match(avisos[0]!, /429/);
+});
+
+test('a busca na conta funciona: o resultado é o de sempre, sem aviso', async () => {
+  const avisos: unknown[] = [];
+  const chaves = await numerosErradosOuDoLote([cand(1, MARIA), cand(2, JOAO)], contaCom({ 'número errado': [cand(900, MARIA)] }), (e) => avisos.push(e));
+  assert.deepEqual([...chaves], [chaveDaPessoa('5563991021043')]);
+  assert.deepEqual(avisos, []);
 });

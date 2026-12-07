@@ -6,6 +6,7 @@
  */
 import type { Unit } from '@prisma/client';
 import { prisma } from '../prisma.js';
+import { logger } from '../logger.js';
 import { createKommoClient, type KommoLead } from '../../services/kommo.service.js';
 import { grupoDaUnidade, pularCartao } from '../crm-compartilhado.js';
 import { conferenciaDaUnidade, usaRegraDeCliente } from './conferencia.js';
@@ -57,6 +58,24 @@ export async function chavesDeNumeroErradoDaConta(candidatos: Candidato[], deps:
     for (const c of await deps.cartoesComEtiqueta(nome)) for (const k of chavesDosCartoes([c])) errados.delete(k);
   }
   return errados;
+}
+
+/**
+ * A exclusão por «número errado» é uma trava a MAIS: se a busca dela no Kommo falhar (429, 5xx, etiqueta sumida), a montagem NÃO pode morrer por isso
+ * (um erro aqui cancelava a onda inteira em `concluirMontagem`). Cai para o que o lote já traz (os cartões desta lista com a etiqueta) e avisa no log.
+ * A etiqueta vale para TODAS as unidades da montagem, sem chave: quem não usa «número errado» tem a busca vazia e nada muda.
+ */
+export async function numerosErradosOuDoLote(
+  candidatos: Candidato[],
+  deps: DepsDosNumerosErrados,
+  avisar: (err: unknown) => void = () => undefined,
+): Promise<Set<string>> {
+  try {
+    return await chavesDeNumeroErradoDaConta(candidatos, deps);
+  } catch (err) {
+    avisar(err);
+    return chavesDeNumeroErrado(candidatos);
+  }
 }
 
 const depsDaConta = (unit: Unit): DepsDosNumerosErrados => ({
@@ -201,7 +220,8 @@ export async function lerPublico(unit: Unit, etiqueta: string, campanhaId: strin
     candidatos,
     foraDoKommoDividido,
     pediramSair: new Set([...sairamNasConversas, ...(await chavesQueSairamAntes(unit.id))]),
-    numerosErrados: await chavesDeNumeroErradoDaConta(candidatos, depsDaConta(unit)),
+    numerosErrados: await numerosErradosOuDoLote(candidatos, depsDaConta(unit), (err) =>
+      logger.warn({ unit: unit.slug, err: String(err) }, 'disparo: não consegui buscar os «número errado» da conta no Kommo — excluo só pelos cartões desta lista (a onda segue)')),
     jaNaCampanha: await chavesJaNaCampanha(campanhaId, unit.id),
     franquia: conferenciaDaUnidade(unit),
     conferirCartoesRepetidos: usaRegraDeCliente(unit),
