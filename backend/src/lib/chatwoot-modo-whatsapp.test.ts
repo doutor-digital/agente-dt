@@ -103,16 +103,26 @@ test('SEM a chave o menu.js sai BYTE A BYTE igual ao que sai sem o módulo; COM 
   assert.ok(com.includes(seloSofiaJs().slice(0, 80)), 'o selo da Sofia segue no arquivo');
 });
 
+// separa seletores por vírgula SÓ fora de parênteses (`:is(a,b)` e `:has(a,b)` têm vírgula por dentro)
+const separarSeletores = (s: string): string[] => {
+  const r: string[] = []; let d = 0, ini = 0;
+  for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '(') d++; else if (c === ')') d--; else if (c === ',' && d === 0) { r.push(s.slice(ini, i)); ini = i + 1; } }
+  r.push(s.slice(ini)); return r;
+};
+
 test('o CSS: toda regra é escopada em html[data-dd-wa] (sem o atributo nada muda), sem imagem/URL/fonte externa, sem marca de terceiros', () => {
   const linhas = CSS_MODO_WHATSAPP.split('\n').filter(Boolean);
   assert.ok(linhas.length > 20);
   for (const l of linhas) {
     if (l.startsWith('@media') || l === '}') continue;
-    const seletores = l.slice(0, l.indexOf('{')).split(',');
+    const seletores = separarSeletores(l.slice(0, l.indexOf('{')));
     for (const s of seletores) assert.ok(s.trim().startsWith('html[data-dd-wa]'), `regra fora do escopo: ${s}`);
   }
-  assert.ok(!/url\(|@import|@font-face|https?:\/\//i.test(CSS_MODO_WHATSAPP), 'nada externo');
-  assert.ok(!/whatsapp|clinicpro|#25D366|#128C7E|#075E54/i.test(CSS_MODO_WHATSAPP.replace(/data-dd-wa/g, '')), 'sem o nome nem as cores da marca; só a paleta medida (tokens.json)');
+  // o único `url(` é o ícone «list-checks» do botão Tarefas, EMBUTIDO (data:image/svg+xml): sem endereço, sem rede. O `xmlns` do SVG é um nome, não uma requisição
+  const semIcone = CSS_MODO_WHATSAPP.replace(/url\("data:image\/svg\+xml;utf8,[^")]*"\)/g, '');
+  assert.ok(!/url\(|@import|@font-face|https?:\/\//i.test(semIcone), 'nada externo');
+  // o texto «Abra esta conversa no WhatsApp Business para ler.» é o nome do aplicativo da clínica, dito ao usuário (não é marca do modo)
+  assert.ok(!/whatsapp|clinicpro|#25D366|#128C7E|#075E54/i.test(CSS_MODO_WHATSAPP.replace(/data-dd-wa/g, '').replace('Abra esta conversa no WhatsApp Business para ler.', '')), 'sem o nome nem as cores da marca; só a paleta medida (tokens.json)');
   assert.ok(!/@font-face|font-display/i.test(CSS_MODO_WHATSAPP), 'a fonte deles não é baixada nem servida: só a pilha em texto');
   assert.ok(CSS_MODO_WHATSAPP.includes('--dd-wa-fonte:"Helvetica Neue",Helvetica,Arial,sans-serif'), 'a pilha de fontes de sistema');
   assert.ok(!/roboto/i.test(CSS_MODO_WHATSAPP), 'decisão do João: sem Roboto na pilha');
@@ -360,7 +370,7 @@ test('só roda na janela de cima (não dentro de iframe) e só uma vez por pági
   rodar(JS, n);
   rodar(JS, n);
   assert.equal(n.intervalos.length, 1, 'a segunda execução na mesma página não duplica a checagem');
-  assert.equal(n.escutasDoc.keydown?.length, 1);
+  assert.equal(n.escutasDoc.keydown?.length, 2, 'teclado: o da nota/janela de tarefas e o de sempre');
 });
 
 // ── separador por dia e hora HH:MM ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -480,7 +490,7 @@ test('CSS SIMPLES: menu do atendente só com «Conversas» e «Sofia» (pela est
 
 test('CSS da conversa ampla: «Caixa de Entrada» sai do menu (só o item), faixa da pausa fina, aviso de 24 h só some com a caixa de resposta na tela, modo amplo esconde faixas e caixa', () => {
   assert.ok(CSS_MODO_WHATSAPP.includes('aside:has(~main) nav li:has(>a[href$="/inbox-view"]){display:none!important}'));
-  assert.ok(CSS_MODO_WHATSAPP.includes('[data-dd-pausar="ativa"] .dd-sub:not(.dd-ok):not(.dd-erro){display:none}'), 'só a frase de ajuda da faixa verde some; resultado e erro ficam');
+  assert.ok(CSS_MODO_WHATSAPP.includes('[data-dd-pausar]:not([data-dd-aberto]) .dd-sub:not(.dd-ok):not(.dd-erro):not(.dd-fixa)'), 'só a frase de ajuda some até abrir; resultado, erro e «Um instante…» ficam');
   assert.ok(CSS_MODO_WHATSAPP.includes('.conversation-details-wrap:has(.reply-box) .woot-banner.alert[data-dd-wa-aviso24]{display:none}'), 'só o aviso de 24 h some');
   assert.ok(!CSS_MODO_WHATSAPP.includes('.woot-banner.alert{display:none}'), 'outro aviso vermelho fica');
   const re24 = /(^|\D)24\s*h/i;
@@ -664,7 +674,7 @@ test('Esc fecha a gaveta (se aberta); Ctrl+Alt+P abre e fecha; nada disso grava 
 test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas são teclado, clique, mouse/foco (dica) e rolagem; a única escrita é a gaveta (objeto COMPLETO); o Enter só clica o botão dele', () => {
   assert.ok(!/fetch\(|XMLHttpRequest|sendBeacon|WebSocket|innerHTML|eval\(|document\.write|\.value\s*=|insertText|execCommand/.test(JS));
   const escutas = [...JS.matchAll(/document\.addEventListener\('(\w+)'/g)].map((m) => m[1]);
-  assert.deepEqual(escutas, ['keydown', 'click', 'mouseover', 'mouseout', 'focusin', 'focusout', 'scroll'], 'escutas: teclado, clique (barra), mouse/foco (só a dica do ícone) e rolagem');
+  assert.deepEqual(escutas, ['keydown', 'keydown', 'click', 'click', 'mouseover', 'mouseout', 'focusin', 'focusout', 'scroll'], 'escutas: teclado (nota/janela de tarefas e atalhos), clique (barra, nota, janela de tarefas), mouse/foco (só a dica do ícone) e rolagem');
   const escritas = JS.match(/\.dispatch\([^;]*;/g) ?? [];
   assert.equal(escritas.length, 1, 'um só ponto de escrita no código');
   assert.ok(escritas[0]!.includes("'updateUISettings'") && escritas[0]!.includes('Object.assign({}, ui, { is_contact_sidebar_open: aberta })'), 'vai o objeto completo, só com a chave da gaveta mudada');
@@ -1104,7 +1114,7 @@ test('CABEÇALHO: o seletor casa com o cabeçalho real (o que tem .actions--cont
   assert.deepEqual([{ marcas: [], temAcoes: false }].map(casa), [false], 'estado vazio (só a ilustração): não casa');
   // mesmo com o selo E a faixa de pausa por cima, as faixas mantêm o estilo delas: nenhuma regra do modo as alcança
   const regras = CSS_MODO_WHATSAPP.split('\n').filter((l) => l.includes('.conversation-details-wrap>div'));
-  for (const l of regras) assert.ok(!/first-child(?!:not|\))/.test(l.replace(/>div:only-child>div:first-child/g, '')), `regra escolhe filho por posição: ${l.slice(0, 120)}`);
+  for (const l of regras) assert.ok(!/first-child(?!:not|\))/.test(l.replace(/>div:only-child>div:first-child/g, '').replace(/>div\.border-b\.h-10 li:first-child/g, '')), `regra escolhe filho por posição: ${l.slice(0, 120)}`);
 });
 
 // ── a barra aberta fica POR CIMA das telas do menu.js (Hoje, Funil, Tarefas…); foco, Esc e dica ──────────────────────────────────────────────────────────────────────────────────
@@ -1261,4 +1271,161 @@ test('anel de foco com contraste ≥ 3:1 (WCAG 1.4.11) contra o trilho, nos dois
   assert.ok(razao(v(/--dd-wa-foco:(#[0-9A-Fa-f]{6})/, claro), '#0B122B') >= 3);
   assert.ok(razao(v(/--dd-wa-foco:(#[0-9A-Fa-f]{6})/, escuro), '#0B122B') >= 3);
   assert.ok(!/outline:2px solid var\(--dd-wa-verde\)/.test(CSS_MODO_WHATSAPP), 'nenhum anel usa o verde de marca (2,75:1 no claro)');
+});
+
+
+// ── CRM ENXUTO (prévia aprovada pelo João em 07/12/2026) ───────────────────────────────────────────────────────────────────────────────────────
+const linhasCss = CSS_MODO_WHATSAPP.split('\n');
+const regra = (trecho: string) => linhasCss.filter((l) => l.includes(trecho));
+const NOTA = '.right-bubble[class~="bg-n-solid-amber"]';
+
+test('CRM enxuto: toda regra nova começa em html[data-dd-wa] (sem o atributo nada muda) e o JS novo só roda com o modo ligado na conta', () => {
+  const novas = [':has(audio,video,img)', 'unsupported', 'content^="Atribuído a"', NOTA, '.reply-box>div', 'dashboard-app--container', 'dd-modal-', 'div.border-b.h-10', 'data-dd-aberto', 'dd-ver'];
+  let achou = 0;
+  for (const l of linhasCss) {
+    if (!novas.some((t) => l.includes(t))) continue;
+    achou++;
+    for (const sel of separarSeletores(l.slice(0, l.indexOf('{')))) assert.ok(sel.trim().startsWith('html[data-dd-wa]'), `regra nova fora do escopo: ${sel}`);
+  }
+  assert.ok(achou >= 33, `as regras novas estão no CSS (${achou})`);
+  // o JS novo é do mesmo bloco (modo ligado só nas contas da chave) e só entra se a chave existir
+  assert.equal(modoWhatsappJs({} as NodeJS.ProcessEnv), '');
+  for (const nome of ['function marcarNotas', 'function atualizarModal', 'function cliqueEnxuto', 'function tecladoEnxuto']) assert.ok(JS.includes(nome), nome);
+  assert.ok(JS.includes('if (!ligado()) return;'), 'clique e teclado novos só valem com o modo ligado');
+});
+
+test('CRM enxuto: «Conteúdo da mensagem indisponível» vira «📱 Mensagem só no celular»; o balão de uma linha (Facebook/Instagram) não é pego', () => {
+  const U = 'html[data-dd-wa] [data-bubble-name="unsupported"]';
+  const alvo = U + '>p:first-of-type:not(:only-of-type)';
+  assert.ok(regra(U + '{').some((l) => l.includes('border:0!important') && l.includes('background:var(--dd-wa-in)!important')), 'balão branco igual aos outros, sem borda tracejada');
+  assert.ok(regra(alvo + '::before').some((l) => l.includes('📱 Mensagem só no celular') && l.includes('font-style:italic')));
+  assert.ok(regra(alvo + '::after').some((l) => l.includes('Abra esta conversa no WhatsApp Business para ler.') && l.includes('font-size:12px')));
+  assert.ok(regra(alvo + '~p{display:none!important}').length === 1, 'os outros 2 parágrafos (explicação e link da Meta) somem');
+  // o balão do modo é flex: o 1º parágrafo cresce e a hora fica à direita (não 3 colunas)
+  assert.ok(regra(alvo + '{').some((l) => l.includes('flex:1 1 auto') && l.includes('min-width:0')), 'o parágrafo que sobra ocupa a linha e a hora fica à direita');
+  // nenhuma regra de texto atinge o parágrafo único do balão de uma linha
+  for (const l of regra('[data-bubble-name="unsupported"]>p')) assert.ok(l.includes(':first-of-type:not(:only-of-type)'), l.slice(0, 120));
+});
+
+test('CRM enxuto: «Atribuído a…» vira pílula verde só nessa linha de sistema', () => {
+  const l = regra('[data-bubble-name="activity"][content^="Atribuído a"]{')[0]!;
+  assert.ok(l, 'regra existe');
+  assert.ok(l.includes('background:var(--dd-wa-verde-claro)!important') && l.includes('color:var(--dd-wa-verde-texto)!important') && l.includes('font-weight:600') && l.includes('border:1px solid rgba(29,170,97,.35)'));
+  assert.ok(regra('[content^="Atribuído a"]>span::before').some((x) => x.includes('content:"👤 "')));
+  assert.equal(regra('[data-bubble-name="activity"]').filter((x) => !x.includes('content^="Atribuído a"')).length, 0, 'as outras linhas de sistema não mudam');
+});
+
+test('CRM enxuto: a nota privada pega o token EXATO bg-n-solid-amber (nunca bg-n-solid-amber/70 do balão indisponível) e vira uma linha centralizada, sem rótulo e sem hora', () => {
+  const todas = linhasCss.filter((l) => l.includes('bg-n-solid-amber'));
+  assert.ok(todas.length >= 8);
+  for (const l of todas) assert.ok(l.includes('[class~="bg-n-solid-amber"]') && !/bg-n-solid-amber[^"\]]/.test(l.replace('[class~="bg-n-solid-amber"]', '')), `só o token exato: ${l.slice(0, 100)}`);
+  assert.ok(!CSS_MODO_WHATSAPP.includes('bg-n-solid-amber/') && !CSS_MODO_WHATSAPP.includes('class*="bg-n-solid-amber'), 'nada de prefixo nem barra: o balão indisponível usa /70');
+  const cont = 'html[data-dd-wa] .message-bubble-container:has(' + NOTA + ')';
+  assert.ok(regra(cont + '{').some((l) => l.includes('justify-content:center!important') && l.includes('margin-top:8px!important') && l.includes('margin-bottom:8px!important')));
+  assert.ok(regra(cont + '>div:first-child{').some((l) => l.includes('margin:0 auto!important')), 'só o 1º filho é centrado: o .context-menu-wrap irmão quebra o centro');
+  assert.ok(!regra('.context-menu-wrap').some((l) => l.includes('bg-n-solid-amber')));
+  const n = 'html[data-dd-wa] ' + NOTA;
+  assert.ok(regra(n + '{').some((l) => l.includes('max-width:560px!important') && l.includes('text-align:left!important') && l.includes('background:var(--dd-wa-nota-fundo)!important')));
+  assert.ok(regra(n + ' .prose-bubble{').some((l) => l.includes('font-size:12.5px!important')));
+  assert.ok(regra(n + ' .prose-bubble>p:first-child::before').some((l) => l.includes('content:"🔒 "')), 'o cadeado só no 1º parágrafo');
+  assert.ok(!regra('p::before').some((l) => l.includes('🔒') && !l.includes('>p:first-child::before')), 'não em cada parágrafo');
+  assert.ok(regra(n + '>div:last-child:not(:first-child)').some((l) => l.includes('display:none!important')), 'sem hora (e nunca esconde o texto se for o único filho)');
+});
+
+test('CRM enxuto: nota fechada mostra 2 linhas; clicar (ou Enter/Espaço) alterna data-dd-nota-aberta, com aria-expanded, sem pegar link nem botão', () => {
+  const n = 'html[data-dd-wa] ' + NOTA;
+  assert.ok(regra(n + ':not([data-dd-nota-aberta]) .prose-bubble{').some((l) => l.includes('-webkit-line-clamp:2') && l.includes('display:-webkit-box!important') && l.includes('overflow:hidden')));
+  assert.ok(regra(n + ':not([data-dd-nota-aberta]) .prose-bubble>p{').some((l) => l.includes('display:inline')));
+  assert.ok(regra(n + ':focus-visible').length === 1, 'foco visível (WCAG 2.4.7)');
+  for (const t of ['data-dd-nota-aberta', "setAttribute('role', 'button')", "setAttribute('tabindex', '0')", "'aria-expanded'", "t.closest('a,button')"]) assert.ok(JS.includes(t), t);
+  assert.ok(JS.includes("(e.key === 'Enter' || e.key === ' ')"), 'Enter e Espaço no teclado');
+  assert.ok(JS.includes('window.getSelection'), 'arrastar para copiar o texto não abre nem fecha');
+  assert.equal((JS.match(/document\.addEventListener\('click'/g) ?? []).length, 2, 'delegação: um único ouvinte de clique para todas as notas (não um por nota)');
+  // sair do modo devolve a nota como estava
+  assert.ok(JS.includes("removeAttribute('role')") && JS.includes('limparEnxuto();'));
+});
+
+test('CRM enxuto: nota no tema escuro fica legível (âmbar translúcido + texto claro) e no claro tem contraste ≥ 4,5:1', () => {
+  const claro = linhasCss.find((l) => l.startsWith('html[data-dd-wa]{--dd-wa-verde'))!;
+  const escuro = linhasCss.find((l) => l.startsWith('html[data-dd-wa] body.dark{'))!;
+  assert.ok(/--dd-wa-nota-fundo:#FFF5D6;--dd-wa-nota-texto:#6B5B2E/.test(claro));
+  assert.ok(/--dd-wa-nota-fundo:rgba\(245,166,35,\.18\);--dd-wa-nota-texto:#F3DFA8/.test(escuro), 'âmbar translúcido com texto claro no escuro');
+  const lum = (hex: string) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!; };
+  const razao = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05); };
+  assert.ok(razao('#6B5B2E', '#FFF5D6') >= 4.5, 'claro');
+  // escuro: o âmbar a 18% sobre o fundo da conversa (#0A0A0A) dá ~#2F2007; o texto precisa de 4,5:1 contra isso
+  const mistura = (f: number, base: number, topo: number) => Math.round(base * (1 - f) + topo * f);
+  const fundo = '#' + [mistura(.18, 10, 245), mistura(.18, 10, 166), mistura(.18, 10, 35)].map((v) => v.toString(16).padStart(2, '0')).join('');
+  assert.ok(razao('#F3DFA8', fundo) >= 4.5, 'escuro: ' + fundo);
+});
+
+test('CRM enxuto: faixa da Sofia numa linha só (~39 px), título com reticências, frase escondida até abrir e botão mais baixo (26 px) na mesma linha', () => {
+  const P = 'html[data-dd-wa] [data-dd-pausar]';
+  assert.ok(regra(P + '{').some((l) => l.includes('flex-wrap:nowrap') && l.includes('padding:3px 8px 3px 12px')));
+  assert.ok(regra(P + ' .dd-tit{').some((l) => l.includes('white-space:nowrap') && l.includes('text-overflow:ellipsis') && l.includes('overflow:hidden')));
+  assert.ok(regra(P + ' .dd-bts button{').some((l) => l.includes('height:26px')));
+  assert.ok(regra(P + ' .dd-bts{').some((l) => l.includes('flex-wrap:nowrap')), 'o botão fica sempre na mesma linha');
+  assert.ok(regra('html[data-dd-wa] [data-dd-pausar="confirmar"] .dd-tit').some((l) => l.includes('white-space:normal')), 'a pergunta «Pausar?» é lida inteira');
+  assert.ok(regra(P + ' button.dd-ver{').some((l) => l.includes('min-height:24px')), 'alvo de toque ≥ 24 px (WCAG 2.5.8)');
+  // o título e o botão «ver detalhes» são feitos no chatwoot-botao-pausar (botão de verdade com aria-expanded) e o atributo que os liga é o mesmo nos dois arquivos
+  const pausar = readFileSync(new URL('./chatwoot-botao-pausar.ts', import.meta.url), 'utf8');
+  assert.ok(pausar.includes("setAttribute('aria-expanded'") && pausar.includes("setAttribute('data-dd-aberto', '1')") && pausar.includes("className = 'dd-ver'"), 'o aviso tem o botão com aria-expanded');
+  assert.ok(CSS_MODO_WHATSAPP.includes('[data-dd-aberto]') && !CSS_MODO_WHATSAPP.includes('::after{content:"  ▾'), 'não há mais o texto «ver detalhes» desenhado por CSS (era um ouvinte global na prévia)');
+});
+
+test('CRM enxuto: caixa de escrever mais baixa («Enviar por» 4px 12px e chips de 28 px; Responder/Mensagem Privada 38 px; rodapé 4px 12px 6px)', () => {
+  const via = regra('html[data-dd-wa] [data-dd-via]{')[0]!;
+  assert.ok(via.includes('padding:4px 12px'));
+  assert.ok(regra('html[data-dd-wa] [data-dd-via] button{')[0]!.includes('height:28px'));
+  assert.ok(regra('html[data-dd-wa] .reply-box>div:first-child{')[0]!.includes('height:38px!important'));
+  assert.ok(regra('html[data-dd-wa] .reply-box>div:last-child{')[0]!.includes('padding:4px 12px 6px!important'));
+});
+
+test('CRM enxuto: as abas «Mensagens | Tarefas» viram o botão «Tarefas» (ícone desenhado, sem emoji) e o painel do Dashboard App abre como JANELA que fecha no ✕, no fundo e no Esc', () => {
+  const A = 'html[data-dd-wa] .conversation-details-wrap>div.border-b.h-10';
+  assert.ok(regra(A + '{').some((l) => l.includes('position:absolute!important') && l.includes('top:calc(var(--dd-wa-cab-topo,0px) + 14px)') && l.includes('right:180px')));
+  // a faixa roxa do selo entra antes do cabeçalho e o empurra: o botão acompanha o topo REAL do cabeçalho (o JS grava --dd-wa-cab-topo) e o botão do contato é do topo das mensagens
+  assert.ok(JS.includes('function marcarTopoCabecalho') && JS.includes("setProperty('--dd-wa-cab-topo', v)") && JS.includes("removeProperty('--dd-wa-cab-topo')"));
+  assert.ok(regra('.conversation-details-wrap>div.h-full.min-h-0>div.absolute:has(.i-ph-user-bold){top:8px!important}').length === 1 && regra('.conversation-details-wrap>div.h-full.min-h-0{position:relative}').length === 1);
+  assert.ok(JS.includes("ub = u && u.closest ? u.closest('div.absolute') : null") && JS.includes('window.innerWidth - ur.left + 8'), '«Ampliar» fica à esquerda do botão do contato, na mesma linha');
+  assert.ok(regra(A + ' li:first-child{').some((l) => l.includes('display:none!important')), 'o «Mensagens» some');
+  assert.ok(regra(A + ' li a{').some((l) => l.includes('border-radius:9999px')), 'o «Tarefas» vira pílula');
+  const ic = regra(A + ' li a::before')[0]!;
+  assert.ok(ic.includes('-webkit-mask:url("data:image/svg+xml') && ic.includes('background:var(--dd-wa-verde)') && !ic.includes('📋'), 'ícone list-checks do Lucide pintado de verde por máscara, sem emoji');
+  assert.ok(regra(A + ' li a:focus-visible').length === 1);
+  // a janela vale para QUALQUER Dashboard App (o seletor é o painel, não a aba «Tarefas»)
+  const jan = regra('.dashboard-app--container{')[0]!;
+  assert.ok(jan.startsWith('html[data-dd-wa] .conversation-details-wrap>.dashboard-app--container{'));
+  for (const t of ['position:fixed!important', 'left:50%!important', 'width:min(920px,86vw)!important', 'height:min(560px,80vh)!important', 'border-radius:14px', 'box-shadow:0 12px 40px']) assert.ok(jan.includes(t), t);
+  assert.ok(regra('.conversation-details-wrap:has(>.dashboard-app--container)>div.h-full.min-h-0{display:flex!important}').length === 1, 'as mensagens seguem atrás (o Vue usa v-show)');
+  assert.ok(!linhasCss.some((l) => l.includes('dashboard-app--container') && /Tarefas|li a/.test(l.slice(0, l.indexOf('{')))), 'o modal não depende do nome da aba');
+  assert.ok(regra('#dd-modal-fundo{')[0]!.startsWith('html[data-dd-wa] #dd-modal-fundo{') && regra('#dd-modal-x{')[0]!.startsWith('html[data-dd-wa] #dd-modal-x{'));
+  // o fundo e o ✕ são nós do menu.js; fechar = clicar na aba «Mensagens» (escondida), em qualquer das 3 formas
+  for (const t of ["f.id = 'dd-modal-fundo'", "x.id = 'dd-modal-x'", "x.textContent = '✕'", "'Fechar as tarefas (Esc)'", 'ABA_MENSAGENS', "a.click()", "t.id === 'dd-modal-fundo' || t.closest('#dd-modal-x')", "e.key === 'Escape' && modalAberto()"]) assert.ok(JS.includes(t), t);
+  assert.ok(!JS.includes('new MutationObserver'), 'sem observador novo: o laço de 1 s que já existia cuida (mais uma checagem barata)');
+  assert.equal((JS.match(/setInterval\(/g) ?? []).length, 1, 'continua um único laço');
+});
+
+test('CRM enxuto: o Esc de dentro do iframe das tarefas também fecha a janela, mas só se o aviso vier do iframe do próprio painel; «aberto» = painel à vista (o Chatwoot o esconde com v-show)', () => {
+  assert.ok(JS.includes("d.event !== 'dd:fechar-janela'") && JS.includes('l[i].contentWindow === e.source'), 'confere quem mandou: o iframe do painel aberto');
+  assert.ok(JS.includes("window.addEventListener('message', avisoDoPainel, false)"));
+  assert.ok(JS.includes('getClientRects().length > 0'), 'painel escondido por display:none não conta como aberto');
+  const pagina = readFileSync(new URL('./tarefas-pagina.ts', import.meta.url), 'utf8');
+  assert.ok(pagina.includes("postMessage({ event: 'dd:fechar-janela' }, CW)") && pagina.includes("ev.key === 'Escape' && !ev.defaultPrevented && !MENU"), 'a página avisa o pai (na origem do Chatwoot), só como aba da conversa');
+});
+
+test('CRM enxuto: a hora fica DENTRO do balão de áudio/vídeo/imagem (coluna, hora embaixo à direita); balão só de texto não é pego', () => {
+  const B = 'html[data-dd-wa] :is(.left-bubble,.right-bubble):has(audio,video,img)';
+  assert.ok(regra(B + '{').some((l) => l.includes('flex-direction:column!important') && l.includes('align-items:stretch!important')));
+  assert.ok(regra(B + '>div.text-xs{').some((l) => l.includes('align-self:flex-end!important') && l.includes('margin:-7px 12px 4px 0!important') && l.includes('float:none!important')));
+  assert.ok(regra(B + '>div.text-xs *{').length === 1);
+  // toda regra da hora exige mídia no balão (o balão de texto continua o flex em linha de antes)
+  for (const l of linhasCss.filter((x) => x.includes('div.text-xs'))) assert.ok(l.includes(':has(audio,video,img)'), l.slice(0, 100));
+  assert.ok(regra('{display:flex;flex-wrap:nowrap;align-items:flex-end;column-gap:4px').length === 1, 'o balão de texto segue como era');
+});
+
+test('CRM enxuto: a janela das tarefas fica acima das mensagens e abaixo do menu.js (z-index 59/60/61)', () => {
+  assert.ok(regra('#dd-modal-fundo{')[0]!.includes('z-index:59'));
+  assert.ok(regra('.dashboard-app--container{')[0]!.includes('z-index:60'));
+  assert.ok(regra('#dd-modal-x{')[0]!.includes('z-index:61'));
 });

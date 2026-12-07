@@ -257,6 +257,7 @@ class No {
   setAttribute(k: string, v: string) { this.attrs.set(k, String(v)); }
   getAttribute(k: string) { return this.attrs.get(k) ?? null; }
   hasAttribute(k: string) { return this.attrs.has(k); }
+  removeAttribute(k: string) { this.attrs.delete(k); }
   appendChild(n: No) { return this.insertBefore(n, null); }
   insertBefore(n: No, ref: No | null) {
     n.remove();
@@ -337,7 +338,8 @@ async function rodarFaixa(tela: ReturnType<typeof conversaAberta>, estado: Recor
   }
   return tela.wrap.querySelector(':scope > [data-dd-pausar]');
 }
-const botoesDa = (faixa: No) => faixa.todos().filter((n) => n.tag === 'button').map((b) => b.textContent);
+// o «▾ ver detalhes» (dd-ver) não é um botão de ação: fica de fora desta lista
+const botoesDa = (faixa: No) => faixa.todos().filter((n) => n.tag === 'button' && !n.className.split(' ').includes('dd-ver')).map((b) => b.textContent);
 
 test('MODO WHATSAPP × faixa: com o modo ligado o seletor do cabeçalho NÃO casa com a faixa nem com o selo e casa com o cabeçalho de verdade', async () => {
   const antes = process.env.CHATWOOT_MODO_WHATSAPP_CONTAS;
@@ -412,4 +414,38 @@ test('faixa CINZA por decisão GRAVADA (Kommo, franquia, teto) oferece «Pausar 
   // já pausada à mão E calada por decisão gravada: «Devolver», não «Pausar»
   const pausada = await rodarFaixa(conversaAberta(), { pausada: true, por: 'Maria', sofia: true, calada: { motivo: 'kommo', ate: null, desde } });
   assert.deepEqual(botoesDa(pausada!), ['Devolver para a Sofia']);
+});
+
+// ── «▾ ver detalhes» ↔ «▴ fechar» (CRM enxuto, 07/12/2026) ────────────────────────────────────────────────────────────────────────────────
+test('«ver detalhes» é um botão de verdade: aria-expanded, alterna data-dd-aberto na faixa e só existe quando há uma frase de ajuda a revelar', async () => {
+  const faixa = await rodarFaixa(conversaAberta(), { pausada: false, sofia: true, calada: null });
+  const ver = faixa!.todos().find((n) => n.tag === 'button' && n.className.split(' ').includes('dd-ver'))!;
+  assert.ok(ver, 'a faixa verde tem a frase de ajuda e portanto o botão');
+  assert.equal(ver.type, 'button');
+  assert.equal(ver.textContent, '▾ ver detalhes');
+  assert.equal(ver.getAttribute('aria-expanded'), 'false');
+  assert.equal(faixa!.hasAttribute('data-dd-aberto'), false, 'começa fechada');
+  // vem logo depois do título e antes da frase de ajuda, e a frase é a que o botão controla
+  const txt = faixa!.todos().find((n) => n.className === 'dd-txt')!;
+  assert.deepEqual(txt.filhos.map((n) => n.className), ['dd-tit', 'dd-ver', 'dd-sub']);
+  assert.equal(ver.getAttribute('aria-controls'), txt.filhos[2]!.id);
+  (ver.onclick as () => void)();
+  assert.equal(faixa!.getAttribute('data-dd-aberto'), '1');
+  assert.equal(ver.getAttribute('aria-expanded'), 'true');
+  assert.equal(ver.textContent, '▴ fechar');
+  (ver.onclick as () => void)();
+  assert.equal(faixa!.hasAttribute('data-dd-aberto'), false);
+  assert.equal(ver.getAttribute('aria-expanded'), 'false');
+  assert.equal(ver.textContent, '▾ ver detalhes');
+  // sem frase de ajuda (faixa cinza por regra viva, sem pausa à mão) não há o que revelar: sem botão
+  const cinza = await rodarFaixa(conversaAberta(), { pausada: false, sofia: true, calada: { motivo: 'em-tratamento', ate: null } });
+  assert.equal(cinza!.todos().some((n) => n.className.split(' ').includes('dd-ver')), false);
+});
+
+test('«ver detalhes» é só do modo WhatsApp: nas outras telas o botão fica escondido por CSS e a frase de ajuda aparece sempre', () => {
+  const js = botaoPausarJs(ORIGEM, {});
+  assert.ok(js.includes("button.dd-ver{display:none}"), 'escondido por padrão');
+  assert.ok(!js.includes('data-dd-aberto{'), 'o CSS que esconde a frase de ajuda mora no modo WhatsApp (escopado em html[data-dd-wa]), não aqui');
+  assert.ok(js.includes("ver.onclick") && !js.includes('addEventListener(\'click\'') , 'sem escuta global de clique: o botão tem o próprio onclick');
+  assert.ok(!/[`]|\$\{/.test(js), 'sem crase nem interpolação dentro do String.raw');
 });
