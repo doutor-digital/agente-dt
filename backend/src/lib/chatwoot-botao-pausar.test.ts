@@ -290,6 +290,7 @@ function conversaAberta(antes: No[] = []) {
   const raiz = new No('html');
   const wrap = new No('div', 'conversation-details-wrap');
   const cabecalho = new No('div', 'cabecalho-de-verdade');
+  cabecalho.appendChild(new No('div', 'actions--container')); // resolver, mais ações: o que o modo WhatsApp usa para reconhecer o cabeçalho
   const painel = new No('div', 'conversation-panel');
   for (const n of [...antes, cabecalho, painel]) wrap.appendChild(n);
   raiz.appendChild(wrap);
@@ -338,7 +339,7 @@ async function rodarFaixa(tela: ReturnType<typeof conversaAberta>, estado: Recor
 }
 const botoesDa = (faixa: No) => faixa.todos().filter((n) => n.tag === 'button').map((b) => b.textContent);
 
-test('MODO WHATSAPP × faixa: com o modo ligado o seletor do cabeçalho NÃO casa com a faixa (ela entra depois do cabeçalho de verdade) e o cabeçalho segue sendo o 1º filho', async () => {
+test('MODO WHATSAPP × faixa: com o modo ligado o seletor do cabeçalho NÃO casa com a faixa nem com o selo e casa com o cabeçalho de verdade', async () => {
   const antes = process.env.CHATWOOT_MODO_WHATSAPP_CONTAS;
   let menu: string;
   try {
@@ -350,10 +351,11 @@ test('MODO WHATSAPP × faixa: com o modo ligado o seletor do cabeçalho NÃO cas
   }
   assert.ok(menu.includes('data-dd-wa'), 'o modo WhatsApp está no menu.js desta rodada');
   assert.ok(menu.includes(botaoPausarJs(ORIGEM, {})), 'o bloco da faixa que o teste roda é o mesmo que vai no menu.js');
-  // o seletor de cabeçalho do modo, como está na main (se o modo passar a mirar o cabeçalho de outro jeito, a checagem estrutural abaixo continua valendo)
-  const SELETOR_DO_CABECALHO = '.conversation-details-wrap>div:first-child:not(:last-child)';
-  assert.ok(menu.includes(SELETOR_DO_CABECALHO), 'o modo ainda mira o cabeçalho como 1º filho (se isto falhar o modo mudou de forma: revise este teste; a checagem estrutural abaixo vale para qualquer seletor por posição)');
-  const casaComOCabecalhoDoModo = (n: No) => n.tag === 'div' && n.pai!.className.split(' ').includes('conversation-details-wrap') && n.pai!.filhos[0] === n && n.pai!.filhos.length > 1;
+  // o seletor de cabeçalho do modo, como está na main desde o #610: o filho direto da coluna que CONTÉM `.actions--container`, fora as barras do selo e da faixa. Se o modo mudar de novo, este teste avisa
+  const SELETOR_DO_CABECALHO = '.conversation-details-wrap>div:has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar])';
+  assert.ok(menu.includes(SELETOR_DO_CABECALHO), 'o modo mira o cabeçalho pelo `.actions--container` (se isto falhar o modo mudou de forma: revise este teste)');
+  const casaComOCabecalhoDoModo = (n: No) =>
+    n.tag === 'div' && n.pai!.className.split(' ').includes('conversation-details-wrap') && !!n.querySelector('.actions--container') && !n.hasAttribute('data-dd-sofia-barra') && !n.hasAttribute('data-dd-pausar');
   // só com o selo da Sofia no topo também: o cabeçalho de verdade é o primeiro filho que não é uma barra nossa
   for (const barraDoSelo of [false, true]) {
     const selo = new No('div');
@@ -365,12 +367,13 @@ test('MODO WHATSAPP × faixa: com o modo ligado o seletor do cabeçalho NÃO cas
     const ordem = tela.wrap.filhos.map((f) => (f === faixa ? 'faixa' : f === tela.cabecalho ? 'cabecalho' : f === tela.painel ? 'painel' : 'selo'));
     assert.deepEqual(ordem, barraDoSelo ? ['selo', 'cabecalho', 'faixa', 'painel'] : ['cabecalho', 'faixa', 'painel']);
     if (!barraDoSelo) {
-      assert.equal(tela.wrap.filhos[0], tela.cabecalho, 'o cabeçalho de verdade continua sendo o 1º filho da conversa (é a ele que o modo dá o estilo de 64 px)');
+      assert.equal(tela.wrap.filhos[0], tela.cabecalho, 'o cabeçalho de verdade continua sendo o 1º filho da conversa');
       assert.equal(casaComOCabecalhoDoModo(faixa!), false, 'o seletor de cabeçalho do modo não casa com a faixa');
       assert.equal(casaComOCabecalhoDoModo(tela.cabecalho), true, 'e casa com o cabeçalho de verdade');
     } else {
-      // com o selo da Sofia no topo a faixa também fica depois do cabeçalho e o seletor do modo não casa com ela. (O selo, esse sim, se recoloca como 1º filho a cada passada —
-      // chatwoot-selo-sofia.ts — e o seletor do modo casaria com ELE: é do modo/selo, fora desta faixa; fica anotado no PR.)
+      // com o selo da Sofia no topo a faixa também fica depois do cabeçalho e o seletor do modo não casa com ela; nem o selo casa (o #610 o exclui pelo atributo), e o cabeçalho segue casando
+      assert.equal(casaComOCabecalhoDoModo(selo), false, 'o selo no topo também não é tratado como cabeçalho');
+      assert.equal(casaComOCabecalhoDoModo(tela.cabecalho), true, 'o cabeçalho de verdade segue casando, mesmo com o selo antes dele');
       assert.notEqual(tela.wrap.filhos[0], faixa, 'com o selo no topo a faixa também não é o 1º filho');
       assert.equal(casaComOCabecalhoDoModo(faixa!), false, 'o seletor de cabeçalho do modo não casa com a faixa nem com o selo no topo');
     }
