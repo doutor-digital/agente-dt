@@ -456,21 +456,31 @@ test('SIMPLES: atendente (papel agent) ganha data-dd-wa-simples (menu só «Conv
   assert.equal(fora.attrs.has('data-dd-wa-simples'), false, 'conta fora da lista: nada');
 });
 
-test('CSS SIMPLES: menu do atendente só com «Conversas»; gaveta esconde o marcado (salvo «Mostrar tudo»), apagar e mesclar contato; textos do Chatwoot em português', () => {
-  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa][data-dd-wa-simples] aside:has(~main) nav>ul>li:not(:has(>a[data-dd-wa-nome="Conversas"])){display:none!important}'));
+test('CSS SIMPLES: menu do atendente só com «Conversas» e «Sofia» (pela estrutura, não pelo texto); gaveta esconde o marcado (salvo «Mostrar tudo»), apagar e mesclar SÓ na fileira do contato; Macros fica', () => {
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa][data-dd-wa-simples] aside:has(~main) nav>ul>li:not(:has(.i-lucide-message-circle)):not([data-ia-menu]):not(:has([data-ia-menu])){display:none!important}'));
+  assert.ok(!CSS_MODO_WHATSAPP.includes('data-dd-wa-nome="Conversas"'), 'o menu não depende do texto «Conversas»');
   assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa]:not([data-dd-wa-tudo]) [data-dd-wa-extra]{display:none!important}'));
-  assert.ok(CSS_MODO_WHATSAPP.includes('button:has(.i-ph-trash)') && CSS_MODO_WHATSAPP.includes('button:has(.i-ph-arrows-merge)'), 'apagar e mesclar contato saem da gaveta');
-  for (const t of ['Macros', 'Atributos do contato', 'Anexos', 'Participantes da conversa', 'Time atribuído', 'Prioridade', 'Funil', 'Etapa do tratamento']) assert.ok(JS.includes("'" + t + "'"), t);
-  for (const fica of ['Notas do contato', 'Conversas anteriores', 'Etiquetas']) assert.ok(!JS.includes("'" + fica + "'"), 'fica na gaveta: ' + fica);
+  assert.ok(CSS_MODO_WHATSAPP.includes('div:has(>button .i-ph-chat-circle-dots)>button:has(.i-ph-trash)') && CSS_MODO_WHATSAPP.includes('div:has(>button .i-ph-chat-circle-dots)>button:has(.i-ph-arrows-merge)'), 'apagar e mesclar só na fileira do contato');
+  assert.ok(!/\.conversation-details-wrap~div button:has\(\.i-ph-trash\)/.test(CSS_MODO_WHATSAPP), 'a lixeira das notas e de limpar campo fica');
+  for (const t of ['Atributos do contato', 'Anexos', 'Participantes da conversa', 'Time atribuído', 'Prioridade', 'Funil', 'Etapa do tratamento']) assert.ok(JS.includes("'" + t + "'"), t);
+  for (const fica of ['Macros', 'Notas do contato', 'Conversas anteriores', 'Etiquetas']) assert.ok(!JS.includes("'" + fica + "'"), 'fica na gaveta: ' + fica);
+  assert.ok(JS.includes('velhas[v].removeAttribute(EXTRA)'), 'as marcas da gaveta são refeitas a cada passada (linha reaproveitada pelo Vue)');
+  assert.ok(JS.includes("document.querySelectorAll('[data-dd-wa-ligar],[data-dd-wa-tudo-btn]')"), 'sair do modo tira os botões nossos da gaveta');
 });
 
 test('CSS da conversa ampla: «Caixa de Entrada» sai do menu (só o item), faixa da pausa fina, aviso de 24 h só some com a caixa de resposta na tela, modo amplo esconde faixas e caixa', () => {
   assert.ok(CSS_MODO_WHATSAPP.includes('aside:has(~main) nav li:has(>a[href$="/inbox-view"]){display:none!important}'));
   assert.ok(CSS_MODO_WHATSAPP.includes('[data-dd-pausar="ativa"] .dd-sub:not(.dd-ok):not(.dd-erro){display:none}'), 'só a frase de ajuda da faixa verde some; resultado e erro ficam');
-  assert.ok(CSS_MODO_WHATSAPP.includes('.conversation-details-wrap:has(.reply-box) .woot-banner.alert{display:none}'));
+  assert.ok(CSS_MODO_WHATSAPP.includes('.conversation-details-wrap:has(.reply-box) .woot-banner.alert[data-dd-wa-aviso24]{display:none}'), 'só o aviso de 24 h some');
+  assert.ok(!CSS_MODO_WHATSAPP.includes('.woot-banner.alert{display:none}'), 'outro aviso vermelho fica');
+  const re24 = /(^|\D)24\s*h/i;
+  assert.ok(re24.test('Você só pode responder usando uma mensagem de modelo devido à restrição da janela de 24 horas'));
+  assert.ok(re24.test('due to the 24 hour message window restriction'));
+  assert.ok(!re24.test('Esta caixa de entrada está desconectada') && !re24.test('124 horas'));
+  assert.ok(JS.includes('/(^|\\D)24\\s*h/i'), 'a regex testada é a do JS');
   assert.ok(CSS_MODO_WHATSAPP.includes(".reply-box:has([data-dd-atalhos]:not([hidden]) [data-dd-modelos]:not([hidden])) [data-dd-wa-modelo-nativo]{display:none}"), "ícone nativo de modelos só some com o nosso «📋» visível");
-  const regraAmplo = CSS_MODO_WHATSAPP.split('\n').find((l) => l.includes('[data-dd-wa-amplo] .resizable-editor-wrapper'))!;
-  for (const alvo of ['[data-dd-pausar]', '[data-dd-sofia-barra]', '.woot-banner', '.resizable-editor-wrapper']) assert.ok(regraAmplo.includes(alvo), alvo);
+  const regraAmplo = CSS_MODO_WHATSAPP.split('\n').find((l) => l.includes('[data-dd-wa-amplo] .reply-box{'))!;
+  for (const alvo of ['[data-dd-pausar]', '[data-dd-sofia-barra]', '.woot-banner', '.reply-box']) assert.ok(regraAmplo.includes(alvo), alvo + ' (a caixa de resposta INTEIRA some: nada de enviar rascunho escondido)');
 });
 
 // ── layout EXPANDIDO da lista e rótulo do botão de enviar ───────────────────────────────────────────────────────────────────────

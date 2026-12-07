@@ -28,9 +28,11 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // (antes esperava 300–400 ms); só o texto desses três freios mudou, o conteúdo do resto do arquivo é o mesmo.
 // Renovado de propósito (feat/crm-tela-metricas, 02/12): entrou o item «Métricas» (só gestão, dentro de «Hoje») na lista de telas do menu; o resto do arquivo é o mesmo.
 // Renovado de propósito (feat/crm-pausar-clinica, 04/12): o item «Agente» do menu virou «Cuidar da Sofia» (o nome e o comentário da lista de telas, e «Vai para…» / «Aparece em… Cuidar da Sofia › Para revisar» na assistente; +9 bytes por troca); o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/chatwoot-conversa-ampla, 07/12): o cartão «O que fazer agora» (chatwoot-guia-etapas, CSS_CARTAO) mostra só a aula — pedido da
+// Suzanne, vale para todas as contas; só esse CSS mudou (+392 bytes), o resto do arquivo é o mesmo.
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 120088, 'c9d3cd06edf1122de3a7bba14d8690270eef222016e02069314f0522b4e5ba4d'],
-  [[3, 7], 120094, '1fd0ab459625d628e08563f889946fecf007d19d8042381828a8bded4123e866'],
+  [[], 120480, 'dac78598b3fda317b1da805ce1d3456d23f2c730dc0c535107c911e79e311ba5'],
+  [[3, 7], 120486, 'c6f5423e2e0373eb24824617829db1069830aba51f0d7e963b7840a701f51533'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 

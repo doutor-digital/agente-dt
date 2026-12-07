@@ -236,7 +236,8 @@ const REGRAS: string[] = [
   `${R} [data-dd-pausar] button.dd-link{padding:0;margin:0;font-size:12px}`,
   `${R} [data-dd-pausar] .dd-bts button{min-height:32px;padding:4px 14px;border-radius:8px;font-size:13px}`,
   // o aviso vermelho da janela de 24 h (Banner «alert» do MessagesView) repete o que a caixa de resposta já diz: sai do topo enquanto a caixa de resposta existe
-  `${R} .conversation-details-wrap:has(.reply-box) .woot-banner.alert{display:none}`,
+  // SÓ ele: o JS marca `data-dd-wa-aviso24` no banner cujo texto fala de 24 h; outro aviso vermelho (caixa desconectada etc.) continua na tela
+  `${R} .conversation-details-wrap:has(.reply-box) .woot-banner.alert[data-dd-wa-aviso24]{display:none}`,
   // caixa de resposta BAIXA enquanto está vazia e sem foco (o Chatwoot começa em 120 px e só cresce); ao clicar nela volta ao tamanho dele e cresce ao digitar
   // (medido no 4.19.1: na caixa do WhatsApp a altura do Chatwoot fica no `.resizable-editor-split`, com o corpo em height:auto; nas outras, no `.resizable-editor-body` — por isso os dois, com !important para vencer o clamp() dele)
   `${R} .resizable-editor-wrapper:not(:focus-within):has(.ProseMirror>p.empty-node:only-child) .resizable-editor-body,${R} .resizable-editor-wrapper:not(:focus-within):has(.ProseMirror>p.empty-node:only-child) .resizable-editor-split{height:48px!important}`,
@@ -244,21 +245,25 @@ const REGRAS: string[] = [
   // SÓ enquanto o nosso está visível (se o nosso não couber na linha ou estiver desligado, o ícone volta e o acesso aos modelos nunca some). Escondido ele continua clicável pelo nosso.
   `${R} .reply-box:has([data-dd-atalhos]:not([hidden]) [data-dd-modelos]:not([hidden])) [data-dd-wa-modelo-nativo]{display:none}`,
   // ── SIMPLES para a secretária (pedido da Suzanne, 07/12: «informação demais pra secretária»; queixas C4 campo demais e C5 não sabem usar) ──────
-  // menu: quem é ATENDENTE (papel `agent` do Chatwoot; o JS marca `data-dd-wa-simples`) vê só «Conversas»; administradora vê tudo como antes
-  `${R}[data-dd-wa-simples] ${BARRA} nav>ul>li:not(:has(>a[data-dd-wa-nome="Conversas"])){display:none!important}`,
-  // gaveta do contato ENXUTA para todo mundo: o JS marca `data-dd-wa-extra` em Macros, Atributos do contato, Anexos, Participantes, Time, Prioridade, Funil,
+  // menu: quem é ATENDENTE (papel `agent` do Chatwoot; o JS marca `data-dd-wa-simples`) vê só «Conversas» e «Sofia» (Cuidar da Sofia: ensinar e testar),
+  // escolha da Suzanne em 07/12 («Hoje» também sai); administradora vê tudo como antes. Pela ESTRUTURA (o ícone do grupo de conversas e a marca
+  // `data-ia-menu` do menu.js), não pelo texto: Chatwoot noutro idioma não deixa o menu vazio
+  `${R}[data-dd-wa-simples] ${BARRA} nav>ul>li:not(:has(.i-lucide-message-circle)):not([data-ia-menu]):not(:has([data-ia-menu])){display:none!important}`,
+  // gaveta do contato ENXUTA para todo mundo: o JS marca `data-dd-wa-extra` em Atributos do contato, Anexos, Participantes, Time, Prioridade, Funil,
   // Etapa do tratamento, «Mostrar todos os campos» e nos «Indisponível»; apagar e mesclar contato também saem. Nada é apagado: só sai da tela.
   // A administradora tem «Mostrar tudo» no fim da gaveta (marca `data-dd-wa-tudo` no <html>, só neste carregamento da página)
   `${R}:not([data-dd-wa-tudo]) [data-dd-wa-extra]{display:none!important}`,
-  `${R}:not([data-dd-wa-tudo]) .conversation-details-wrap~div button:has(.i-ph-trash),${R}:not([data-dd-wa-tudo]) .conversation-details-wrap~div button:has(.i-ph-arrows-merge){display:none!important}`,
+  // apagar e mesclar SÓ na fileira de botões do contato (a do «conversar»): a lixeira das notas e a de limpar campo ficam
+  `${R}:not([data-dd-wa-tudo]) .conversation-details-wrap~div div:has(>button .i-ph-chat-circle-dots)>button:has(.i-ph-trash),${R}:not([data-dd-wa-tudo]) .conversation-details-wrap~div div:has(>button .i-ph-chat-circle-dots)>button:has(.i-ph-arrows-merge){display:none!important}`,
   `${R} [data-dd-wa-tudo-btn]{display:block;width:100%;margin:8px 0 0;padding:8px;border:0;background:none;color:var(--dd-wa-texto2);font:500 13px/18px var(--dd-wa-fonte);text-decoration:underline;cursor:pointer}`,
   `${R} [data-dd-wa-tudo-btn][hidden]{display:none}`,
   // «📞 Ligar» na fileira de botões do contato: leva à aba «Tarefas» da conversa, onde já está o bloco de ligar (copiar número, ligar pelo computador, QR, atendeu/não atendeu)
   `${R} [data-dd-wa-ligar]{height:32px;padding:0 12px;border:1px solid var(--dd-wa-verde-texto);border-radius:8px;background:var(--dd-wa-verde-claro);color:var(--dd-wa-verde-texto);font:600 13px/30px var(--dd-wa-fonte);cursor:pointer;white-space:nowrap}`,
   `${R} [data-dd-wa-ligar]:focus-visible,${R} [data-dd-wa-tudo-btn]:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
   // «⤢ Ampliar»: o JS liga `data-dd-wa-amplo` no <html> e a conversa fica só com as mensagens (sem faixas e sem caixa de resposta) até clicar em «✍️ Responder»;
-  // trocar de conversa sempre volta ao normal (ninguém cai numa conversa sem a caixa de resposta)
-  `${R}[data-dd-wa-amplo] [data-dd-pausar],${R}[data-dd-wa-amplo] [data-dd-sofia-barra],${R}[data-dd-wa-amplo] .conversation-details-wrap .woot-banner,${R}[data-dd-wa-amplo] .resizable-editor-wrapper{display:none!important}`,
+  // trocar de conversa sempre volta ao normal (ninguém cai numa conversa sem a caixa de resposta). Some a caixa de resposta INTEIRA (anexo, ⚡, 📋 e «Enviar»
+  // junto): nada de mandar um rascunho que não está à vista
+  `${R}[data-dd-wa-amplo] [data-dd-pausar],${R}[data-dd-wa-amplo] [data-dd-sofia-barra],${R}[data-dd-wa-amplo] .conversation-details-wrap .woot-banner,${R}[data-dd-wa-amplo] .reply-box{display:none!important}`,
   `${R} [data-dd-wa-amplo-btn]{position:fixed;z-index:55;height:32px;padding:0 14px;border:1px solid var(--dd-wa-linha);border-radius:9999px;background:var(--dd-wa-lista);color:var(--dd-wa-texto);font:600 13px/30px var(--dd-wa-fonte);box-shadow:0 1px 3px rgba(11,20,26,.2);cursor:pointer;white-space:nowrap}`,
   `${R} [data-dd-wa-amplo-btn][hidden]{display:none}`,
   `${R} [data-dd-wa-amplo-btn]:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
@@ -399,6 +404,8 @@ const MODO_JS = String.raw`(function(){
     document.documentElement.removeAttribute(AMPLO);
     document.documentElement.removeAttribute(SIMPLES); document.documentElement.removeAttribute(TUDO);
     var ex = document.querySelectorAll('[data-dd-wa-extra]'); for (var k = 0; k < ex.length; k++) ex[k].removeAttribute('data-dd-wa-extra');
+    var nossos = document.querySelectorAll('[data-dd-wa-ligar],[data-dd-wa-tudo-btn]'); for (var q = 0; q < nossos.length; q++) if (nossos[q].parentNode) nossos[q].parentNode.removeChild(nossos[q]);
+    var av = document.querySelectorAll('[data-dd-wa-aviso24]'); for (var w = 0; w < av.length; w++) av[w].removeAttribute('data-dd-wa-aviso24');
     try { limparBarra(); } catch (e) {}
   }
 
@@ -550,7 +557,8 @@ const MODO_JS = String.raw`(function(){
   // ── SIMPLES para a secretária: menu só «Conversas» (papel agent), gaveta enxuta (marca data-dd-wa-extra), «Mostrar tudo» da administradora e «📞 Ligar» ──
   // só marca atributos e põe 2 botões nossos na gaveta (recriados se o Vue os tirar). Os textos são os do Chatwoot 4.19.1 em português: texto diferente = nada some (falha aberto).
   var SIMPLES = 'data-dd-wa-simples', EXTRA = 'data-dd-wa-extra', TUDO = 'data-dd-wa-tudo';
-  var SECOES_EXTRA = ['Macros', 'Atributos do contato', 'Anexos', 'Participantes da conversa'];
+  // «Macros» FICA: são os botões «Perdido: …», «Faltou», «Assumir conversa» da decisão de 12/11 (o senior achou 14 na conta 1)
+  var SECOES_EXTRA = ['Atributos do contato', 'Anexos', 'Participantes da conversa'];
   var LINHAS_EXTRA = ['Time atribuído', 'Prioridade'];
   var CAMPOS_EXTRA = ['Funil', 'Etapa do tratamento'];
   function papel(){ var s = loja(), g = s && s.getters; return (g && g.getCurrentRole) || null; }
@@ -564,9 +572,19 @@ const MODO_JS = String.raw`(function(){
   function cadaUm(raiz, sel, fn){ var l = raiz.querySelectorAll(sel); for (var i = 0; i < l.length; i++) fn(l[i], txt(l[i])); }
   // o botão nativo de modelos (ícone na caixa de resposta) ganha uma marca; o CSS só o esconde com o nosso «📋» visível
   function marcarModeloNativo(){ cadaUm(document, '.reply-box button', function(b){ if (!b.hasAttribute('data-dd-modelos') && b.querySelector('.i-ph-whatsapp-logo') && !b.hasAttribute('data-dd-wa-modelo-nativo')) b.setAttribute('data-dd-wa-modelo-nativo', '1'); }); }
+  // o banner vermelho da janela de 24 h ganha uma marca (o CSS só esconde ESTE aviso); refeita a cada passada
+  function marcarAviso24(){
+    cadaUm(document, '.conversation-details-wrap .woot-banner.alert', function(b, t){
+      var e = /(^|\D)24\s*h/i.test(t);
+      if (e && !b.hasAttribute('data-dd-wa-aviso24')) b.setAttribute('data-dd-wa-aviso24', '1');
+      else if (!e && b.hasAttribute('data-dd-wa-aviso24')) b.removeAttribute('data-dd-wa-aviso24');
+    });
+  }
   function marcarGaveta(){
     var g = document.querySelector('.conversation-details-wrap~div.fixed,.conversation-details-wrap~div[class*="transition-transform"]');
     if (!g || !g.closest) return;
+    // as marcas são REFEITAS a cada passada: o Vue reaproveita linhas entre contatos, e uma marca velha esconderia o telefone de outro contato
+    var velhas = g.querySelectorAll('[' + EXTRA + ']'); for (var v = 0; v < velhas.length; v++) velhas[v].removeAttribute(EXTRA);
     cadaUm(g, 'h5', function(e, t){ if (SECOES_EXTRA.indexOf(t) >= 0) marcarExtra(e.closest('.px-2.pb-8>.flex.flex-col>div')); });
     // a linha de Time/Prioridade é o PAI do .overflow-auto (o rótulo fica num, a caixa de escolha no outro; medido no 4.19.1)
     cadaUm(g, '.conversation--actions span', function(e, t){ if (LINHAS_EXTRA.indexOf(t) >= 0) { var o = e.closest('.overflow-auto'); marcarExtra(o && o.parentElement); } });
@@ -660,6 +678,7 @@ const MODO_JS = String.raw`(function(){
       try { marcarSimples(); } catch (e) {}
       try { marcarGaveta(); } catch (e) {}
       try { marcarModeloNativo(); } catch (e) {}
+      try { marcarAviso24(); } catch (e) {}
       try { marcarNomes(); } catch (e) {}
       try { atualizarMenu(); } catch (e) {}
     } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} }
