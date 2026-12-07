@@ -8,7 +8,8 @@
  * (hash de 32 hex com 10–11 dígitos seguidos vira "telefone" em ~6% dos casos).
  */
 import type { Auditar } from '../franquia-mcp/ferramentas.js';
-import { mascararArgumentos, mascararErro } from '../lib/integracoes/mascaras.js';
+import { ehChaveSecreta, mascararArgumentos, mascararErro } from '../lib/integracoes/mascaras.js';
+import { MASCARA, mascararTexto as mascararUrlECabecalho } from '../lib/log-sem-segredo.js';
 import { randomUUID } from 'node:crypto';
 import { ErroDeEntrada } from '../franquia-mcp/travas.js';
 import { EVENTO_CLIENTE, EVENTO_COBRANCA, EVENTO_OPERACAO, FALHA_DO_BANCO, JANELA_LIVRO_MS, Livro, type Lancamento, type Porteiro, type TipoDeLancamento } from './asaas-limites.js';
@@ -19,9 +20,50 @@ import { EVENTO_CLIENTE, EVENTO_COBRANCA, EVENTO_OPERACAO, FALHA_DO_BANCO, JANEL
  */
 export const EVENTOS_INTERNOS: ReadonlySet<string> = new Set([EVENTO_COBRANCA, EVENTO_CLIENTE, EVENTO_OPERACAO]);
 
-/** Os argumentos como vão ao banco: evento interno intacto, o resto pela máscara. */
+/** O que `ehChaveSecreta` não pega (`api_key`, `accessToken2`, `Authorization`…), comparado sem caixa, acento nem separador. */
+const CAMPO_DE_CREDENCIAL =
+  /senha|password|passwd|passphrase|passcode|segredo|secret|token|(?:api|private|access|signing|encryption|hmac|auth|master|service)key|chave(?:de)?(?:api|secreta|privada)|credencia|credential|authorization|authconfig|basicauth|bearer|cookie|jwt/;
+/** Não é credencial: `login` diz de QUEM era o acesso alterado (a auditoria precisa dele) e "secretaria" só parece "secret". */
+const NAO_E_CREDENCIAL = /login|secret[aá]r(?:i[ao]s?|y)/gi;
+
+function campoDeCredencial(campo: string): boolean {
+  const nome = campo.normalize('NFC').replace(NAO_E_CREDENCIAL, '');
+  return ehChaveSecreta(nome) || CAMPO_DE_CREDENCIAL.test(nome.normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, ''));
+}
+
+/** Texto: `?token=…` e `Bearer …` somem; se for um JSON escrito como texto, os campos dele seguem a mesma regra. */
+function ocultarEmTexto(s: string): string {
+  if (/^\s*[{[]/.test(s)) {
+    try {
+      const lido: unknown = JSON.parse(s);
+      const limpo = JSON.stringify(ocultarCredenciais(lido));
+      return limpo === JSON.stringify(lido) ? s : limpo; // sem segredo, o texto fica exatamente como veio
+    } catch {
+      // não é JSON: segue como texto comum
+    }
+  }
+  return mascararUrlECabecalho(s);
+}
+
+/**
+ * Cópia sem o valor dos campos de credencial, em qualquer profundidade (objeto ou lista dentro de um campo desses some inteiro).
+ * Vazio e verdadeiro/falso ficam: dizem se havia valor, não qual. O original, que a ferramenta executa, não é tocado.
+ */
+function ocultarCredenciais(v: unknown): unknown {
+  if (typeof v === 'string') return ocultarEmTexto(v);
+  if (Array.isArray(v)) return v.map(ocultarCredenciais);
+  if (!v || typeof v !== 'object') return v;
+  return Object.fromEntries(
+    Object.entries(v).map(([campo, x]) => {
+      const semValor = x === null || x === undefined || x === '' || typeof x === 'boolean';
+      return [campo, !semValor && campoDeCredencial(campo) ? MASCARA : ocultarCredenciais(x)];
+    }),
+  );
+}
+
+/** Os argumentos como vão ao banco: evento interno intacto; no resto, some o valor dos campos de credencial e o texto passa pela máscara. */
 export function argumentosDaAuditoria(ferramenta: string, argumentos: unknown): unknown {
-  return EVENTOS_INTERNOS.has(ferramenta) ? argumentos : mascararArgumentos(argumentos);
+  return EVENTOS_INTERNOS.has(ferramenta) ? argumentos : mascararArgumentos(ocultarCredenciais(argumentos));
 }
 
 export interface GravadorDeAuditoria {
