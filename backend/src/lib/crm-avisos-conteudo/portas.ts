@@ -18,6 +18,8 @@ import { logger } from '../logger.js';
 import { USUARIO_ROBO } from '../chatwoot-pausa.js';
 import { ehMensagemDeEspera } from '../crm-demora/marca.js';
 import { chamar, contextoDaCaixa, contextoDoAmbiente, donaDaConta, ehContaDoAmbiente, type ContextoChatwoot } from '../../mcp-remoto/chatwoot.js';
+import type { ConsultaReal } from '../chatwoot-horario-combinado.js';
+import type { ConversaLida } from '../chatwoot-porta.js';
 import { AUTOMACAO_DO_AVISO, consultaDePeDoAtributo } from './regras.js';
 import { ENV_DO_AVISO, SUFIXO_FILA, type PortasDoAviso, type UnidadeDoAviso } from './aviso.js';
 import type { PortasDaFila } from './fila.js';
@@ -40,6 +42,37 @@ export function contextoDaContaDoEvento(conta: number): ContextoChatwoot | null 
   return ehContaDoAmbiente(conta) ? base : (donaDaConta(base, conta)?.ctx ?? null);
 }
 
+/**
+ * A próxima consulta de pé + se deu para CONFERIR. `conferido: false` = a franquia não respondeu (erro, timeout, sem cadastro com o telefone) e a conversa também não
+ * guarda consulta: «não sei» NÃO é «nenhuma» (a fila espera o próximo ciclo em vez de dispensar). `[]` da franquia é «nenhuma» de verdade (conferido: true).
+ */
+export async function conferirConsulta(u: UnidadeDoAviso, lida: ConversaLida, agora: Date): Promise<{ consulta: ConsultaReal | null; conferido: boolean }> {
+  const agoraLocal = diaEHoraNoFuso(agora.toISOString(), u.fuso);
+  // o que o CRM guardou na conversa só vale se a consulta AINDA é de pé (dia e hora), nunca a de hoje de manhã que já aconteceu
+  const doAtributo = consultaDePeDoAtributo(consultaDosAtributos(lida.attrs, agoraLocal?.dia ?? ''), agoraLocal);
+  const consultaFranquia = !!(u.unit.spineEnabled && u.unit.spineToken && lida.telefone);
+  let franquia: ConsultaReal[] | null = null;
+  if (consultaFranquia) {
+    franquia = await consultasReaisDoPaciente(
+      {
+        async buscarPorNome(nome) {
+          const r = await SpineService.searchClients(u.unit, nome);
+          return r.ok && r.data ? r.data.clients : null;
+        },
+        async agendamentos(idClient) {
+          const det = await SpineService.getClient(u.unit, idClient);
+          return det.ok ? (det.data?.client?.schedules ?? []).map((s) => ({ idStatus: s.idStatus ?? null, dateAttendanceUtc: s.dateAttendanceUtc ?? null })) : null;
+        },
+      },
+      { nome: lida.nome, telefone: lida.telefone ?? '', fuso: u.fuso, agora },
+    ).catch(() => null);
+  }
+  // a franquia, quando respondeu, é a verdade (inclusive «nenhuma»); o que o CRM guardou só vale se a franquia não deu para conferir
+  if (franquia) return { consulta: franquia[0] ?? null, conferido: true };
+  if (doAtributo) return { consulta: doAtributo, conferido: true };
+  return { consulta: null, conferido: !consultaFranquia };
+}
+
 export function portasReaisDoAviso(ctx: ContextoChatwoot): PortasDoAviso {
   const chat = portaDoChatwoot(ctx);
   return {
@@ -48,27 +81,7 @@ export function portasReaisDoAviso(ctx: ContextoChatwoot): PortasDoAviso {
     unidade: unidadeEmMemoria,
     conversa: (id) => chat.conversa(id),
     async consultaFutura(u, lida, agora) {
-      const agoraLocal = diaEHoraNoFuso(agora.toISOString(), u.fuso);
-      // o que o CRM guardou na conversa só vale se a consulta AINDA é de pé (dia e hora), nunca a de hoje de manhã que já aconteceu
-      const doAtributo = consultaDePeDoAtributo(consultaDosAtributos(lida.attrs, agoraLocal?.dia ?? ''), agoraLocal);
-      let franquia = null;
-      if (u.unit.spineEnabled && u.unit.spineToken && lida.telefone) {
-        franquia = await consultasReaisDoPaciente(
-          {
-            async buscarPorNome(nome) {
-              const r = await SpineService.searchClients(u.unit, nome);
-              return r.ok && r.data ? r.data.clients : null;
-            },
-            async agendamentos(idClient) {
-              const det = await SpineService.getClient(u.unit, idClient);
-              return det.ok ? (det.data?.client?.schedules ?? []).map((s) => ({ idStatus: s.idStatus ?? null, dateAttendanceUtc: s.dateAttendanceUtc ?? null })) : null;
-            },
-          },
-          { nome: lida.nome, telefone: lida.telefone, fuso: u.fuso, agora },
-        ).catch(() => null);
-      }
-      // a franquia, quando respondeu, é a verdade (inclusive «nenhuma»); o que o CRM guardou só vale se a franquia não deu para conferir
-      return (franquia ?? (doAtributo ? [doAtributo] : []))[0] ?? null;
+      return (await conferirConsulta(u, lida, agora)).consulta;
     },
     async ler(u, anexo, { comValor }) {
       const d = await describeImage(u.unit, anexo.url, { marcarExameDeImagem: true, estruturarComprovante: comValor });
@@ -168,11 +181,13 @@ export function portasReaisDaFila(): PortasDaFila {
         if (!lida) return null;
         const etapa = aviso === 'perdido-voltou' ? String(lida.attrs.etapa ?? '').trim() : null;
         let consulta: string | null = null;
+        let consultaConferida = true;
         if (aviso === 'desmarcar') {
-          const c = await real.consultaFutura(u, lida, new Date());
-          consulta = c ? `consulta-${c.dia}T${c.hora}` : null;
+          const c = await conferirConsulta(u, lida, new Date());
+          consulta = c.consulta ? `consulta-${c.consulta.dia}T${c.consulta.hora}` : null;
+          consultaConferida = c.conferido;
         }
-        return { resolvida: String(conversa.status) === 'resolved', equipeRespondeu, etapa, consulta };
+        return { resolvida: String(conversa.status) === 'resolved', equipeRespondeu, etapa, consulta, consultaConferida };
       } catch (err) {
         logger.warn({ conversa: i.conversationId, err: String(err) }, 'crm-avisos-conteudo (fila): não consegui reler a conversa');
         return null;

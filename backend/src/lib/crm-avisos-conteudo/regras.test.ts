@@ -129,3 +129,23 @@ test('bloqueio 3: o rótulo da consulta é feito com o dia de HOJE na hora do en
   assert.match(textoDoGrupo(U, d, 'L', '2026-11-19'), /consulta hoje 14h30/);
   assert.match(textoDoGrupo(U, d, 'L', '2026-11-17'), /consulta 19\/11 14h30/);
 });
+
+test('bloqueio A: pedidos reais de desmarcar (frase longa, «tenho que», «teria como», «precisava») avisam; agradecimento e particípio não', () => {
+  for (const t of [
+    'tenho que desmarcar a consulta de amanhã',
+    'meu filho ficou doente, tenho que cancelar minha consulta amanhã',
+    'infelizmente terei que cancelar minha consulta de amanhã',
+    'teria como remarcar minha consulta?',
+    'seria possível remarcar minha consulta para a semana que vem?',
+    'é possível reagendar minha consulta de amanhã?',
+    'Bom dia, precisava remarcar minha consulta de amanhã',
+  ]) assert.equal(querDesmarcar(t), true, t);
+  for (const t of ['obrigada por remarcar', 'obrigado por remarcar a minha consulta', 'valeu por reagendar', 'a consulta foi remarcada, obrigada']) assert.equal(querDesmarcar(t), false, t);
+});
+
+test('bloqueio B: a negativa não vence pagamento já feito («paguei, mas não tenho o comprovante» avisa)', () => {
+  for (const t of ['paguei, mas não tenho o comprovante', 'fiz o pix agora, vou te mandar o comprovante', 'já paguei, amanhã eu mando o print']) assert.equal(textoDeComprovante(t, false), true, t);
+  assert.equal(textoDeComprovante('segue, não esqueci do comprovante', true), true);
+  // e as negativas puras continuam fora
+  for (const t of ['ainda não paguei', 'ainda não fiz o pix', 'não tenho o comprovante ainda', 'quando eu pagar mando o comprovante']) assert.equal(textoDeComprovante(t, false), false, t);
+});

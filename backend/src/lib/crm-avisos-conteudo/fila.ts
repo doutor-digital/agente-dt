@@ -1,7 +1,7 @@
 /**
  * A FILA dos avisos que caíram fora do horário (20h–8h da unidade): o WhatsApp ao grupo fica GUARDADO e sai no 1º ciclo depois das 8h, em ordem de chegada,
  * uma vez só. Sem worker novo: quem chama é o ciclo do `crm-demora` (a cada 5 min no máximo), e a fila é a própria tabela `chatwoot_regua_disparo`
- * (linha `aviso-x-fila`, modo `pendente` → `enviado` | `dispensado` | `incerto` | `falhou`; o texto do grupo fica na linha). Só o ligado enfileira.
+ * (linha `aviso-x-fila`, modo `pendente` → `enviado` | `dispensado` | `incerto` | `falhou`; a linha guarda os DADOS do aviso em JSON, sem o texto pronto e sem a fala do paciente). Só o ligado enfileira.
  *
  * Antes de mandar, relê a conversa: se já foi RESOLVIDA, se alguém da equipe RESPONDEU depois do evento, se a conversa já saiu de PERDIDO
  * (perdido-voltou) ou se a consulta não está mais de pé (desmarcar), o aviso perdeu o sentido e a linha vira `dispensado`. O texto é REMONTADO no envio
@@ -40,9 +40,9 @@ export interface PortasDaFila {
   grupo(slug: string): string | null;
   /**
    * o que a conversa é AGORA; null = não deu para conferir (tenta no próximo ciclo).
-   * `etapa` (perdido-voltou): o papel da etapa agora. `consulta` (desmarcar): a chave `consulta-diaThora` da consulta de pé agora, null = nenhuma (ou não deu para conferir).
+   * `etapa` (perdido-voltou): o papel da etapa agora. `consulta` (desmarcar): a chave `consulta-diaThora` da consulta de pé agora, null = nenhuma. `consultaConferida: false` = a franquia não respondeu (erro/timeout): «não sei» ≠ «nenhuma», o item ESPERA o próximo ciclo.
    */
-  situacao(i: ItemDaFila, aviso: Aviso, u: UnidadeDoAviso): Promise<{ resolvida: boolean; equipeRespondeu: boolean; etapa: string | null; consulta: string | null } | null>;
+  situacao(i: ItemDaFila, aviso: Aviso, u: UnidadeDoAviso): Promise<{ resolvida: boolean; equipeRespondeu: boolean; etapa: string | null; consulta: string | null; consultaConferida: boolean } | null>;
   enviadoRecente(l: { caixa: number; conversationId: number; regra: string }, desde: Date): Promise<boolean>;
   registrar(l: { caixa: number; conversationId: number; regra: string; chave: string; modo: string; texto: string }): Promise<boolean>;
   desfazer(l: { caixa: number; conversationId: number; regra: string; chave: string }): Promise<void>;
@@ -140,6 +140,10 @@ export async function despacharFila(p: PortasDaFila, mem: MemoriaDoAviso, caixas
       // o aviso diz respeito a um FATO: se ele mudou desde a madrugada, o aviso perdeu o sentido (e na dúvida não manda)
       if (aviso === 'perdido-voltou' && sit.etapa !== ETAPA_PERDIDO) {
         await dispensar(i, 'a conversa já saiu de PERDIDO');
+        continue;
+      }
+      if (aviso === 'desmarcar' && !sit.consultaConferida) {
+        r.esperando++; // a franquia não respondeu: não dispensa (nem manda) sem saber
         continue;
       }
       if (aviso === 'desmarcar' && sit.consulta !== i.chave) {

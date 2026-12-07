@@ -499,3 +499,33 @@ test('nit: a mensagem só conta como tratada depois de ler a conversa (leitura q
   assert.deepEqual(await A.avisarPeloConteudo(m, ruim, mem, CAIXAS), []);
   assert.deepEqual(tipos(await rodar(m)), ['desmarcar:enviado'], 'o reenvio ainda avisa');
 });
+
+// ── os bloqueios do sênior (#639) ────────────────────────────────────────────────────────────────
+
+test('nit: SECO grava o texto do grupo SEM a fala do paciente (a linha do seco não vira cópia da conversa)', async () => {
+  estados.desmarcar = 'seco';
+  await rodar(msg('infelizmente terei que cancelar minha consulta de amanhã'));
+  const zapSeco = linhas.find((l) => l.regra === 'aviso-desmarcar~seco')!;
+  assert.ok(zapSeco.texto.startsWith('mandaria ao grupo: Doutor Digital ·'));
+  assert.ok(!zapSeco.texto.includes('terei que'), 'sem a fala');
+});
+
+test('nit: se a trava de 18 h não pôde ser conferida (banco), o WhatsApp NÃO sai — falhou; a nota já ficou', async () => {
+  estados['perdido-voltou'] = 'ligado';
+  lida.attrs.etapa = 'Perdido';
+  const p = portas();
+  p.enviadoRecente = async () => {
+    throw new Error('banco fora');
+  };
+  const r = await A.avisarPeloConteudo(msg('oi'), p, mem, CAIXAS);
+  assert.deepEqual(tipos(r), ['perdido-voltou:falhou']);
+  assert.deepEqual([zaps.length, notas.length], [0, 1]);
+});
+
+test('nit: dois webhooks IGUAIS ao mesmo tempo (antes de a leitura da conversa voltar) tratam a mensagem uma vez só', async () => {
+  estados.desmarcar = 'ligado';
+  const m = msg('quero desmarcar', { id: 999 });
+  const [a, b] = await Promise.all([rodar(m), rodar(m)]);
+  assert.equal(a.length + b.length, 1);
+  assert.equal(zaps.length, 1);
+});

@@ -226,8 +226,11 @@ async function agir(c: Contexto, aviso: Aviso, chave: string, d: DadosDoTexto): 
 
   // 2. o WhatsApp do grupo
   // avisos de «dia»: no máximo 1 por conversa a cada 18 h (o da madrugada que foi para a fila e o das 8h30 não saem os dois); desmarcar tem a consulta como chave
-  if (!seco && aviso !== 'desmarcar' && (await p.enviadoRecente({ caixa: ev.caixa, conversationId: ev.conversa, regra }, new Date(c.agora.getTime() - JANELA_DO_DIA_MS)).catch(() => false))) {
-    return { aviso, tipo: 'ja-tinha' };
+  if (!seco && aviso !== 'desmarcar') {
+    // trava que não deu para conferir (banco): NÃO manda — melhor perder o WhatsApp que repetir (a nota já ficou)
+    const recente = await p.enviadoRecente({ caixa: ev.caixa, conversationId: ev.conversa, regra }, new Date(c.agora.getTime() - JANELA_DO_DIA_MS)).catch(() => null);
+    if (recente === null) return { aviso, tipo: 'falhou', motivo: 'banco (trava de 18 h)' };
+    if (recente) return { aviso, tipo: 'ja-tinha' };
   }
   const env = p.env ?? process.env;
   const grupo = p.grupo(ev.slug);
@@ -250,7 +253,7 @@ async function agir(c: Contexto, aviso: Aviso, chave: string, d: DadosDoTexto): 
     logger.warn({ unit: ev.slug, conversa: ev.conversa, aviso, teto: TETO_DE_WHATSAPP_POR_HORA }, `${ID_AVISO}: teto de WhatsApp por hora atingido — o aviso fica só na nota`);
     return { aviso, tipo: 'so-nota', motivo: 'teto por hora', texto };
   }
-  const zapNovo = await p.registrar({ ...base, regra: `${regra}${sufixo}`, modo, texto: seco ? `mandaria ao grupo: ${corpo}` : texto }).catch((err) => {
+  const zapNovo = await p.registrar({ ...base, regra: `${regra}${sufixo}`, modo, texto: seco ? `mandaria ao grupo: ${texto}` : texto }).catch((err) => {
     logger.warn({ unit: ev.slug, conversa: ev.conversa, aviso, err: msgDoErro(err) }, `${ID_AVISO}: não consegui gravar a linha do WhatsApp — não mando`);
     return null;
   });
@@ -395,10 +398,21 @@ export async function avisarPeloConteudo(corpo: any, p: PortasDoAviso, mem: Memo
     });
     if (!candidatos.length) return [];
 
-    const [u, lida] = await Promise.all([p.unidade(ev.slug), p.conversa(ev.conversa)]);
-    if (!u || !lida) return []; // a leitura falhou: a mensagem NÃO conta como tratada (o reenvio do webhook ainda pode avisar)
+    // dedupe em memória ANTES do await (dois webhooks iguais ao mesmo tempo não passam os dois); se a leitura falhar, solta a marca: o reenvio ainda pode avisar
     if (mem.mensagens.size > 5000) mem.mensagens.clear();
     mem.mensagens.add(chaveMsg);
+    let u: UnidadeDoAviso | null;
+    let lida: ConversaLida | null;
+    try {
+      [u, lida] = await Promise.all([p.unidade(ev.slug), p.conversa(ev.conversa)]);
+    } catch (err) {
+      mem.mensagens.delete(chaveMsg);
+      throw err;
+    }
+    if (!u || !lida) {
+      mem.mensagens.delete(chaveMsg);
+      return [];
+    }
     if (lida.grupo || lida.interno || lida.etiquetas.some((e) => e.trim().toLowerCase() === 'historico')) return [];
     const c: Contexto = { ev, u, lida, agora, hoje: diaNoFuso(agora, u.fuso), p, mem };
 

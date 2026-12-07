@@ -467,7 +467,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     oQueFaz:
       'Paciente manda foto ou PDF que a leitura de imagem reconhece como comprovante, ou escreve «comprovante», «paguei», «transferi», «fiz o pix»: o grupo recebe «💰 Carlos mandou comprovante (R$ 50)» + «Confira no extrato antes de confirmar» + o link, e a conversa ganha a nota.',
     pegadinha:
-      'O valor «(R$ …)» só aparece quando a leitura do recibo em campos veio e o recibo parece genuíno; senão o aviso sai sem valor. O aviso NÃO confirma pagamento: a equipe confere no extrato. Anexo sem legenda é lido pela visão (uma leitura por mensagem com anexo, só em unidade com a chave em seco ou ligada). Texto solto só conta com verbo de pagamento feito («paguei», «fiz o pix»): «qual é o pix?», «ainda não paguei», «comprovante de comparecimento» e «quando eu pagar mando» não avisam; se a leitura da imagem diz «outro», a palavra solta da legenda não vale. Uma vez por conversa por dia. NASCE DESLIGADO NA REDE; o que vale para as quatro chaves de aviso pelo conteúdo está no comentário do código (grupo CRM_DEMORA_GRUPOS, 8h–20h, só o primeiro nome, uma vez por episódio).',
+      'O valor «(R$ …)» só aparece quando a leitura do recibo em campos veio e o recibo parece genuíno; senão o aviso sai sem valor. O aviso NÃO confirma pagamento: a equipe confere no extrato. Anexo sem legenda é lido pela visão (uma leitura por mensagem com anexo, só em unidade com a chave em seco ou ligada). Texto solto só conta com verbo de pagamento feito («paguei», «fiz o pix»): «qual é o pix?», «ainda não paguei», «comprovante de comparecimento» e «quando eu pagar mando» não avisam; se a leitura da imagem diz «outro», a palavra solta da legenda não vale. No máximo 1 por conversa a cada 18 h (e o mesmo dia civil conta uma vez só). NASCE DESLIGADO NA REDE; o que vale para as quatro chaves de aviso pelo conteúdo está no comentário do código (grupo CRM_DEMORA_GRUPOS, 8h–20h, só o primeiro nome, uma vez por episódio).',
     risco: 'manda-mensagem',
     temSeco: true,
     exigeSecoAntes: true,
@@ -481,7 +481,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     oQueFaz:
       'Paciente manda foto ou PDF de raio-X, ressonância, tomografia, ultrassom ou laudo (reconhecido pela leitura de imagem, ou dito na legenda ou no nome do arquivo): o grupo recebe «🩻 Maria mandou exame (1 foto)» + «Confira na conversa» + o link, e a conversa ganha a nota.',
     pegadinha:
-      'Nenhum caminho do CRM anexa o exame no cadastro da franquia hoje, então a 2ª linha é sempre «Confira na conversa» (nunca afirma «já está no cadastro»). O aviso não leva o conteúdo do exame (LGPD). NÃO pausa a Sofia (diferente da chave do Kommo exame-de-imagem-pausa-alerta). Uma vez por conversa por dia. NASCE DESLIGADO NA REDE; o que vale para as quatro chaves de aviso pelo conteúdo está no comentário do código (grupo CRM_DEMORA_GRUPOS, 8h–20h, só o primeiro nome, uma vez por episódio).',
+      'Nenhum caminho do CRM anexa o exame no cadastro da franquia hoje, então a 2ª linha é sempre «Confira na conversa» (nunca afirma «já está no cadastro»). O aviso não leva o conteúdo do exame (LGPD). NÃO pausa a Sofia (diferente da chave do Kommo exame-de-imagem-pausa-alerta). No máximo 1 por conversa a cada 18 h (e o mesmo dia civil conta uma vez só). NASCE DESLIGADO NA REDE; o que vale para as quatro chaves de aviso pelo conteúdo está no comentário do código (grupo CRM_DEMORA_GRUPOS, 8h–20h, só o primeiro nome, uma vez por episódio).',
     risco: 'manda-mensagem',
     temSeco: true,
     exigeSecoAntes: true,
