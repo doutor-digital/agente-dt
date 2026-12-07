@@ -2374,3 +2374,9 @@ test('RESPOSTA COM CITAÇÃO: citação em cima (largura toda, barra verde) e o 
   assert.ok(CSS_MODO_WHATSAPP.includes('>div.cursor-pointer.rounded-lg:first-child{flex:0 0 100%!important'), 'a citação ocupa a largura toda');
   assert.ok(CSS_MODO_WHATSAPP.includes(':has(>div.cursor-pointer.rounded-lg:first-child)>div:nth-child(2){flex:1 1 auto!important;margin:0!important;font-size:14px!important'), 'o texto da resposta não herda o estilo da hora');
 });
+
+test('CITAÇÃO: texto citado menor e cinza (mira o .prose-bubble) e fundo por variável (claro e escuro)', () => {
+  assert.ok(CSS_MODO_WHATSAPP.includes('>div.cursor-pointer.rounded-lg:first-child .prose-bubble{font-size:13px!important'), 'o 14px da regra geral do prose-bubble não vence');
+  assert.ok(CSS_MODO_WHATSAPP.includes('background:var(--dd-wa-citacao)!important'), 'sem cor fixa');
+  assert.ok(CSS_MODO_WHATSAPP.includes('--dd-wa-citacao:rgba(11,20,26,.05)') && CSS_MODO_WHATSAPP.includes('--dd-wa-citacao:rgba(255,255,255,.08)'), 'um valor no claro e outro no escuro');
+});
