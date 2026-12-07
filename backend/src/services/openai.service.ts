@@ -1,4 +1,5 @@
 import { ChatOpenAI, type ChatOpenAICallOptions } from '@langchain/openai';
+import { emSimulacao, somarCustoDaSimulacao } from '../simulacao/contexto.js';
 import { ChatAnthropic } from '@langchain/anthropic';
 import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
 import { Prisma } from '@prisma/client';
@@ -310,7 +311,10 @@ export interface RecordLlmCallParams {
   responseBody?: unknown;
 }
 
-export async function recordLlmCall(p: RecordLlmCallParams): Promise<void> {
+export async function recordLlmCall(pedido: RecordLlmCallParams): Promise<void> {
+  // Simulador da clínica: o custo do teste fica registrado na unidade (é dinheiro de verdade), mas sem `traceId` — o trace da simulação
+  // não existe no banco — e com o provedor marcado, para a conta separar teste de atendimento.
+  const p = emSimulacao() ? { ...pedido, traceId: null, provider: `simulador:${pedido.provider ?? 'openai'}` } : pedido;
   const promptTokens = p.promptTokens ?? 0;
   const completionTokens = p.completionTokens ?? 0;
   const totalTokens = p.totalTokens ?? promptTokens + completionTokens;
@@ -322,6 +326,7 @@ export async function recordLlmCall(p: RecordLlmCallParams): Promise<void> {
     p.cacheWrite5mTokens ?? 0,
     p.cacheWrite1hTokens ?? 0,
   );
+  if (emSimulacao()) somarCustoDaSimulacao(costUsd);
 
   try {
     await prisma.llmCall.create({

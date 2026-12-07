@@ -30,8 +30,6 @@ export interface FatosDoTurno {
   sinalGerado?: { valorReais: number | null };
   /** O que o modelo declarou ao encerrar com a ferramenta `responder` (PR 3, chave `resposta-estruturada`). */
   resposta?: RespostaEstruturada;
-  /** Reservado ao PR 4 (etapa da conversa). */
-  etapa?: string;
 }
 
 /** Junta os fatos do MESMO turno; fatos de outro turno são substituídos. */
@@ -53,6 +51,17 @@ export function horariosDoResultado(resultado: string): string[] {
   const m = HORARIOS_CONFIRMADOS.exec(resultado.trim());
   if (!m) return [];
   return [...m[2].matchAll(/\b(\d{1,2}):(\d{2})\b/g)].map((h) => `${m[1]} ${h[1].padStart(2, '0')}:${h[2]}`);
+}
+
+/** A consulta já foi marcada em turno ANTERIOR do thread (a última marcação/cancelamento decide): o «Consulta marcada…» da ferramenta é prova. */
+export function marcadaEmTurnoAnterior(resultados: readonly string[]): boolean {
+  let marcada = false;
+  for (const r of resultados) {
+    const t = String(r ?? '').trim();
+    if (RESPOSTA_QUE_MARCA.test(t)) marcada = true;
+    else if (/^Consulta de .+ cancelada/.test(t)) marcada = false;
+  }
+  return marcada;
 }
 
 const SINAL_GERADO = /^(?:Link de pagamento do sinal de R\$\s*([\d.,]+)|Pix do sinal de R\$\s*([\d.,]+) gerado)/;
@@ -129,6 +138,8 @@ export function gravarFatosDasFerramentas(tools: DynamicStructuredTool[], record
           messages: [new ToolMessage({ content: resultado, name: tool.name, tool_call_id: chamada.id })],
           fatosDoTurno: { traceId: recorder.traceId, ...fatos },
           flowVersion: FLOW_VERSION_ATUAL,
+          // o carimbo da consulta (PR 4): é por ele que a conversa sabe, dias depois, que a lista de horários envelheceu
+          ...(fatos.horariosOferecidos?.length ? { consultaDeHorarios: { em: new Date().toISOString(), horarios: fatos.horariosOferecidos, traceId: recorder.traceId } } : {}),
         },
       }) as never;
     };

@@ -6,20 +6,20 @@
  * que a ferramenta devolveu neste turno ou antes, o que o paciente/equipe disse, ou a configuração da unidade que o modelo leu no prompt.
  * Citação sem origem é invenção. Convênio é diferente: a unidade não tem lista estruturada, então só se REGISTRA (nunca barra).
  *
- * Motivos que BARRAM (volta ao agente, no máximo uma vez): marcacao-sem-crm, horario-fora-da-consulta, preco-divergente, endereco-divergente.
+ * Motivos que BARRAM (volta ao agente, no máximo uma vez): marcacao-sem-crm, horario-fora-da-consulta, horario-vencido (só com `etapa-no-estado`), preco-divergente, endereco-divergente.
  * Só REGISTRAM: convenio-sem-lista (a unidade não tem lista) e sem-proximo-passo (passa a barrar com a etapa da conversa, PR 4).
  */
 import { reservaSemMarcar, blocoDaConsulta, marcasDoQuando } from './reserva-sem-marcar.js';
-import { RESPOSTA_QUE_MARCA } from '../lib/comprovante-pix.js';
 import { avaliarChamadaFinal } from './cta-final.js';
 import { afirmaConfirmacao } from './confirmacao-so-com-crm.js';
 import { normalizar } from '../lib/prometeu-sem-marcar.js';
-import { horariosDoResultado, type FatosDoTurno } from './fatos-do-turno.js';
+import { horariosDoResultado, marcadaEmTurnoAnterior, type FatosDoTurno } from './fatos-do-turno.js';
 import type { RespostaEstruturada } from './responder-tool.js';
 
 export type MotivoDaValidacao =
   | 'marcacao-sem-crm'
   | 'horario-fora-da-consulta'
+  | 'horario-vencido'
   | 'sem-proximo-passo'
   | 'preco-divergente'
   | 'endereco-divergente'
@@ -59,6 +59,8 @@ export interface EntradaDaValidacao {
     conveniosAceitos?: readonly string[] | null;
   };
   pacienteEncerrou?: boolean;
+  /** «HH:MM» que só existem numa consulta de agenda VENCIDA (chave `etapa-no-estado`, etapa-da-conversa.ts); ausente = regra desligada. */
+  horariosVencidos?: readonly string[];
   /** O que o modelo declarou em `responder` (chave `resposta-estruturada`); só vale se `texto` for a própria `mensagem` (nenhuma trava a reescreveu). */
   resposta?: RespostaEstruturada | null;
   /** O modelo pausou a IA neste turno (passou à equipe): a resposta é aviso de passagem, sem pergunta de venda nem horário de consulta. */
@@ -66,17 +68,6 @@ export interface EntradaDaValidacao {
 }
 
 // ── marcação sem consulta no CRM ────────────────────────────────────────────────────────────────────────────────────────
-/** A consulta já foi marcada em turno ANTERIOR do thread (a última marcação/cancelamento decide): o «Consulta marcada…» da ferramenta é prova. */
-function marcadaEmTurnoAnterior(resultados: readonly string[]): boolean {
-  let marcada = false;
-  for (const r of resultados) {
-    const t = String(r ?? '').trim();
-    if (RESPOSTA_QUE_MARCA.test(t)) marcada = true;
-    else if (/^Consulta de .+ cancelada/.test(t)) marcada = false;
-  }
-  return marcada;
-}
-
 function checarMarcacao(e: EntradaDaValidacao): Achado | null {
   const marcouAgora = !!e.fatos?.marcouNoCrm || marcadaEmTurnoAnterior(e.resultadosDeFerramentas);
   const consultasValidas: string[] = [];
@@ -173,7 +164,9 @@ function checarDeclaracoes(e: EntradaDaValidacao): Achado[] {
       motivo: 'passa-sem-pausar',
       detalhe: 'declarou passaAEquipe=true mas pausar_ia não foi chamada neste turno (a conversa não passou à equipe de verdade)',
       barra: true,
-      instrucao: 'Você declarou que a conversa passa à equipe, mas a IA não foi pausada. Chame pausar_ia (com o motivo) antes de responder.',
+      instrucao:
+        'Você declarou que a conversa passa à equipe, mas a IA não foi pausada. Se ela passa de verdade, chame pausar_ia (com o motivo) antes de responder. ' +
+        'Se NÃO passa de verdade (a pergunta é sua de responder, ou a equipe só vai conferir algo depois), não diga que passa: reescreva a resposta sem prometer que a equipe vai chamar nem assumir a conversa, e declare passaAEquipe=false.',
     });
   }
   return out;
@@ -247,6 +240,30 @@ function checarHorarios(e: EntradaDaValidacao): Achado | null {
     instrucao:
       `A resposta anterior citou o(s) horário(s) ${orfas.slice(0, 3).join(', ')}, que NÃO vieram da consulta à agenda. Ofereça SÓ horários devolvidos por ` +
       'consultar_horarios; se ainda não consultou para essa data, consulte agora e use a lista real.',
+  };
+}
+
+/**
+ * «Horário velho re-oferecido»: o paciente volta dias depois e a Sofia repete como válido o horário da consulta de antes. O horário está no
+ * histórico (a regra acima o aceita), mas a lista venceu: só vale o que a consulta NESTE turno devolveu.
+ */
+function checarHorarioVencido(e: EntradaDaValidacao): Achado | null {
+  // as horas citadas saem de `horasEm` em «H:MM» (sem zero à esquerda); as da consulta vêm em «HH:MM»
+  const semZero = (h: string) => `${Number(h.slice(0, h.indexOf(':')))}${h.slice(h.indexOf(':'))}`;
+  const vencidos = new Set((e.horariosVencidos ?? []).map(semZero));
+  if (vencidos.size === 0) return null;
+  const citadas = horasCitadasComoOferta(e.texto, true);
+  if (citadas.size === 0) return null;
+  const frescas = new Set((e.fatos?.horariosOferecidos ?? []).map((h) => semZero(h.slice(11, 16))));
+  const velhas = [...citadas].filter((h) => vencidos.has(h) && !frescas.has(h));
+  if (velhas.length === 0) return null;
+  return {
+    motivo: 'horario-vencido',
+    detalhe: `cita horário de uma consulta à agenda vencida, sem consultar de novo: ${velhas.slice(0, 3).join(', ')}`,
+    barra: true,
+    instrucao:
+      `A resposta anterior citou o(s) horário(s) ${velhas.slice(0, 3).join(', ')}, que vêm de uma consulta à agenda de mais de 12 horas atrás: a vaga pode ter sido ocupada. ` +
+      'Chame consultar_horarios agora e ofereça SÓ o que a consulta nova devolver (se o horário antigo ainda estiver lá, pode citá-lo).',
   };
 }
 
@@ -411,7 +428,7 @@ function checarConvenio(e: EntradaDaValidacao): Achado | null {
 export function validarResposta(e: EntradaDaValidacao): Achado[] {
   const texto = String(e.texto ?? '').trim();
   if (!texto) return [];
-  const regras = [checarMarcacao, checarHorarios, checarPreco, checarEndereco, checarConvenio, checarProximoPasso];
+  const regras = [checarMarcacao, checarHorarios, checarHorarioVencido, checarPreco, checarEndereco, checarConvenio, checarProximoPasso];
   const out: Achado[] = [];
   for (const regra of regras) {
     try {

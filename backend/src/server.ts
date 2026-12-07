@@ -104,6 +104,11 @@ import { startChatwootAgendaWorker } from './lib/chatwoot-agenda.js';
 import { retomarVigiasDoRegistro } from './lib/chatwoot-ia.js';
 import { startChatwootDuplicadosWorker, stopChatwootDuplicadosWorker } from './lib/chatwoot-duplicados.js';
 import { startChatwootCapiWorker, stopChatwootCapiWorker } from './lib/chatwoot-capi.js';
+import { origemDaExtensaoPermitida } from './lib/extensao-origem.js';
+import { instalarGuardaDeRede } from './simulacao/guarda-de-rede.js';
+
+// Simulador da clínica: dentro de uma simulação nenhuma chamada de rede que ESCREVE sai do processo (fora dela a guarda é transparente).
+instalarGuardaDeRede();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -149,6 +154,10 @@ async function main(): Promise<void> {
       // Central do João (extensão do Chrome): chama do service worker, sem precisar de CORS; liberar só evita o WARN a cada minuto
       if (req.path.startsWith('/api/public/central/') && ORIGEM_EXTENSAO.test(origin)) {
         return cb(null, { origin: true, credentials: false, allowedHeaders: ['Content-Type', 'X-Central-Chave'], methods: ['POST', 'OPTIONS'] });
+      }
+      // Extensão «Doutor Digital no WhatsApp Web»: só a origem com o id da lista EXTENSAO_IDS (fecha por padrão). Token no cabeçalho, sem cookie.
+      if (req.path.startsWith('/api/extensao/') && origemDaExtensaoPermitida(origin)) {
+        return cb(null, { origin: true, credentials: false, allowedHeaders: ['Content-Type', 'Authorization'], methods: ['GET', 'POST', 'DELETE', 'OPTIONS'] });
       }
       if (req.path.startsWith('/api/public/widget/') && ORIGEM_EXTENSAO.test(origin)) {
         // DELETE: a fase 2 retoma a Sofia num paciente (`DELETE …/ponte/pausa`); a fase 3 tira etiqueta (`DELETE …/ponte/etiquetas`)

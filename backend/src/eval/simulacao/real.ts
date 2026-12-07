@@ -11,6 +11,7 @@ import { kommoDeMentira, recorderSilencioso, textoDaResposta } from '../runner.j
 import { tokensDaResposta, type Medidor } from './custo.js';
 import { criarClassificador, type Classificar } from '../classificador-marcacao.js';
 import type { Dependencias } from './simulador.js';
+import { blocoDaEtapaNaSimulacao } from './etapa-na-simulacao.js';
 
 /**
  * Liga o laço do simulador aos modelos de verdade. Mesmas garantias de `eval/runner.ts`: o prompt sai do compositor da
@@ -41,6 +42,7 @@ export async function dependenciasReais(
   // SIM_RESPOSTA_ESTRUTURADA=1: a mesma ferramenta `responder` e a mesma extração do grafo de produção (agent/responder-tool.ts) — para comparar a taxa de
   // marcação COM e SEM ela na mesma persona/modelo. Sem a variável nada muda.
   const estruturada = process.env.SIM_RESPOSTA_ESTRUTURADA === '1';
+  const comEtapa = process.env.SIM_ETAPA === '1';
   if (estruturada) tools.push(criarFerramentaResponder());
 
   // A simulação gasta A CHAVE DA SIMULAÇÃO (OPENAI_API_KEY do ambiente), nunca a de uma clínica: com `SIM_UNIDADE=<slug real>` a unidade
@@ -55,14 +57,18 @@ export async function dependenciasReais(
   const modeloPaciente = createChatModel(unidadeParaOsModelos, { model: cfg.modeloDoPaciente, temperature: 0.7, maxTokens: 200 }) as unknown as Invocavel;
 
   return {
-    montarSistema: async (ultimaDoPaciente, primeiroTurno) =>
+    remontarNaVolta: comEtapa,
+    montarSistema: async (ultimaDoPaciente, primeiroTurno, contexto) =>
       new SystemMessage(
         (await composeSystemPromptForUnit({
           unit,
           agentConfigPrompt: cfg.playbook ?? unit.systemPrompt,
           userMessage: ultimaDoPaciente,
           isFirstTurn: primeiroTurno,
-        })) + (estruturada ? `\n\n${INSTRUCAO_RESPONDER}` : ''),
+        })) +
+          (estruturada ? `\n\n${INSTRUCAO_RESPONDER}` : '') +
+          // SIM_ETAPA=1: o bloco da etapa da conversa (PR 4, chave `etapa-no-estado`) no FIM do prompt, como na produção
+          (comEtapa && contexto ? `\n\n${blocoDaEtapaNaSimulacao(contexto.turnos, contexto.dias, contexto.chamadasDoTurno)}` : ''),
       ),
     sofia: async (mensagens) => {
       const r = await sofiaComTools.invoke(mensagens);

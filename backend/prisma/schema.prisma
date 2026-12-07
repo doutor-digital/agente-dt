@@ -562,6 +562,8 @@ model Unit {
   whatsappLigPacientes  WhatsappLigacaoPaciente[]
 
   @@map("units")
+
+  extensaoTokens ExtensaoToken[]
 }
 
 // ============================================================================
@@ -3706,4 +3708,30 @@ model InstagramOauthUsado {
   criadoEm DateTime @default(now()) @map("criado_em")
 
   @@map("instagram_oauth_usado")
+}
+
+/// Token da extensão «Doutor Digital no WhatsApp Web» (painel lateral do Chrome). Um por pessoa e por instalação; o texto do token
+/// NUNCA é gravado, só o SHA-256. Revogável (`revogado_em`) e com validade (`expira_em`). O token vale para UMA unidade (`unit_id`): é o que
+/// impede a recepção de uma clínica de ver paciente de outra. Não guarda nome de paciente nem telefone.
+model ExtensaoToken {
+  id          String    @id @default(cuid())
+  tokenHash   String    @unique @map("token_hash")
+  unitId      String    @map("unit_id")
+  /// quem entrou: «chatwoot» (login do CRM da clínica) ou «painel» (usuário do painel)
+  origem      String
+  /// id do agente no Chatwoot (só origem «chatwoot»); com ele a pausa fica no nome de quem clicou
+  agenteId    Int?      @map("agente_id")
+  /// e-mail de quem entrou (para a administração saber de quem é o token)
+  email       String
+  nome        String?
+  criadoEm    DateTime  @default(now()) @map("criado_em")
+  expiraEm    DateTime  @map("expira_em")
+  ultimoUsoEm DateTime? @map("ultimo_uso_em")
+  revogadoEm  DateTime? @map("revogado_em")
+
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@index([unitId])
+  @@index([email])
+  @@map("extensao_tokens")
 }

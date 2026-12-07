@@ -752,3 +752,15 @@ test('conversa NÃO importada da Kommo segue igual: a etiqueta historico (Paraua
   await t.ciclo('ligado', min(20));
   assert.deepEqual(idsEnviados(t), ['chatwoot-61-AddToCart']);
 });
+
+test('DOIS ESCRITORES: a linha capi:Purchase que o botão da extensão reivindicou (modo «botao») fecha o evento — o ciclo NÃO manda o 2º Purchase', async () => {
+  const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' }), bruta(11, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE, 11: { ctwaClid: 'c11', anuncio: '11' } } });
+  await t.ciclo('ligado', T0);
+  // o botão «Agendou» (Purchase) mandou a conversa 10 e deixou a linha do CRM
+  t.linhas.push({ caixa: CAIXA, conversationId: 10, regra: 'capi:Purchase', chave: 'v1', modo: 'botao', texto: '{}', criadoEm: min(5) });
+  t.estado.conversas = [bruta(10, { etapa: 'Fechou', fechou_tratamento: 'sim' }), bruta(11, { etapa: 'Fechou', fechou_tratamento: 'sim' })];
+  await t.ciclo('ligado', min(10));
+  assert.deepEqual(t.enviados.map((e) => e.evento.event_id), ['chatwoot-11-Purchase'], 'só a conversa 11 sai');
+  await t.ciclo('ligado', min(20));
+  assert.equal(t.enviados.length, 1);
+});

@@ -243,6 +243,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/cutucada-apos-equipe-worker.ts',
   },
   {
+    id: 'ja-e-paciente',
+    chave: 'JA_E_PACIENTE_SLUGS',
+    nome: 'Quem já é paciente não recebe mensagem de lead',
+    oQueFaz:
+      'Uma lista só de «quem não recebe mensagem automática de lead»: o paciente cuja consulta já foi feita (cartão: Atendido/Compareceu), que fechou tratamento, está em tratamento, tem sessão marcada, foi avaliado nos últimos 60 dias (ou teve consulta passada ainda sem baixa) ou teve alta com sessão nos últimos 180 dias (franquia) não recebe a cutucada depois da equipe, o degrau da escada do follow-up (inclusive a cobrança de Pix) nem a reabertura pós-handoff da Sofia. Em «Só no papel», anota na tela «pularia (motivo)» e tudo segue como hoje.',
+    pegadinha:
+      'NASCE DESLIGADA e exige «Só no papel» antes. Falta já baixada como falta NÃO conta (quem faltou continua alvo da régua de falta); consulta atendida ou tratamento fechado no cartão há mais de 60/180 dias também não (volta com dor nova = lead) e consulta futura sozinha também não (a escada de Pix existe para quem acabou de marcar). No follow-up e na reabertura só o CARTÃO é lido (de graça: situação da consulta, compareceu, tratamento fechado); a franquia entra na cutucada, que já a consulta. NÃO cobre as réguas da rotina diária (esquecidos, ex-lead), que têm a conferência própria da franquia, nem a resposta da Sofia a quem escreve num cartão novo (outra chave). Quando bloqueia o follow-up, a conversa leva o motivo «paciente: …» e a escada não volta sozinha. NUNCA liga em Caxias e Petrópolis (recusado em código, mesmo com `*`).',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/ja-e-paciente.ts',
+    foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
+  },
+  {
     id: 'nao-paciente-manual',
     chave: 'NAO_PACIENTE_MANUAL_SLUGS',
     nome: 'Não-paciente marcado pela equipe (funcionário, currículo)',
@@ -633,6 +648,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/campos-sdr.ts',
   },
   {
+    id: 'consulta-pelo-telefone',
+    chave: 'CONSULTA_PELO_TELEFONE_SLUGS',
+    nome: 'Sofia acha a consulta pelo telefone',
+    oQueFaz:
+      'Quando o cartão é NOVO e VAZIO (nada diz que a pessoa já agendou nem que é paciente) mas o telefone do WhatsApp já tem cadastro de PACIENTE na franquia (índice de telefones), a Sofia passa a saber que EXISTE cadastro com esse número ANTES de responder. Resolve «não encontrei nenhuma consulta marcada em seu nome» quando a consulta está no nome de outra pessoa ou o cartão ainda não foi vinculado: ela deixa de negar, pergunta «em nome de quem está a consulta?» e cria uma TAREFA para a equipe confirmar o horário certinho. Em «Só no papel», faz a leitura e anota no log o que acharia, sem mudar o prompt.',
+    pegadinha:
+      'O telefone sozinho NÃO prova de quem é o cadastro: o índice guarda UM cadastro por telefone (mãe e filha no mesmo WhatsApp aparecem como um só) e casa só pelos 8 últimos dígitos, sem DDD. Por isso o bloco (etiqueta própria `<cadastro_pelo_telefone>`, que nenhuma trava de saída lê como prova de consulta ou tratamento) diz só que EXISTE cadastro, e NUNCA traz dia, hora, fisioterapeuta, nome nem valor, nem diz se é consulta, tratamento ou atendimento (seria dado de saúde de outra pessoa). A Sofia pergunta de quem é e chama criar_tarefa (é a tarefa que aciona a equipe; resumir_lead_para_sdr só posta nota no Kommo e ninguém vê na hora); os botões «Confirmar presença» e «Preciso remarcar» seguem a mesma regra enquanto o bloco existir. Se quem escreve quer uma consulta NOVA, o fluxo normal segue, e o bloco não pausa a IA. Só entra com cartão novo e vazio: cartão agendado ou de paciente já tem o bloco da etapa. Só LÊ (não grava nem carimba nada no cartão). Telefone fora do índice ou ficha que não veio = a Sofia fica como hoje. Franquia lenta ou fora: a busca tem teto de 3 s (a Sofia espera por ela antes de responder); estourou o teto cheio ou falhou, a Sofia responde SEM o bloco naquela mensagem e a falha fica 3 min em cache para as mensagens seguintes do mesmo cartão não esperarem de novo (teto curto de um turno não grava falha). Uma leitura a mais da franquia por conversa (cache de acerto de 10 min) e só quando o telefone É de paciente no índice local. NUNCA liga em Caxias e Petrópolis (recusado em código, mesmo com `*`).',
+    risco: 'comportamento',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/services/paciente-na-franquia.ts',
+    foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
+  },
+  {
     id: 'tipo-lead-chegada',
     chave: 'TIPO_LEAD_CHEGADA_SLUGS',
     nome: '⬢ Tipo de lead na chegada do lead',
@@ -657,6 +686,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     temSeco: true,
     quandoVazio: 'desligado',
     arquivo: 'src/lib/campos-sdr.ts',
+  },
+  {
+    id: 'pergunta-cidade',
+    chave: 'PERGUNTA_CIDADE_SLUGS',
+    nome: 'Sofia pergunta a cidade cedo e avisa se é longe',
+    oQueFaz:
+      'A Sofia pergunta a cidade (ou o bairro, em cidade grande) logo depois do nome e da queixa, antes de falar de horário, endereço ou sinal. Quem mora em outra cidade ouve, com naturalidade, onde a clínica fica (o endereço cadastrado da unidade) e escolhe: seguir aqui ou procurar uma unidade mais perto. Só cita outra unidade quando ela está na lista da rede (com o contato copiado do cadastro); cidade fora da lista vira tarefa para a equipe confirmar a mais próxima.',
+    pegadinha:
+      'Só muda o texto do prompt (bloco «ONDE O PACIENTE MORA» no fim da lista da rede, só em clínica Doutor Hérnia). Não grava nada novo: a cidade segue indo para o cartão pela captura de campos de sempre. NÃO inventa distância nem endereço de outra unidade. Se o prompt PRÓPRIO da unidade manda algo diferente para quem é de outra cidade (Petrópolis: «Duque de Caxias: NÃO indique outra unidade»), confira o prompt da unidade antes de ligar: as duas instruções convivem no mesmo prompt. NUNCA liga em Caxias e Petrópolis (recusado em código, mesmo com `*`).',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/rede-doutor-hernia.ts',
+    foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
   },
   {
     id: 'valor-consulta',
@@ -1104,6 +1147,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/agent/responder-tool.ts',
   },
   {
+    id: 'etapa-no-estado',
+    chave: 'ETAPA_NO_ESTADO_SLUGS',
+    nome: 'A Sofia sabe em que etapa a conversa está (calculada pelo código) e não oferece horário vencido',
+    oQueFaz:
+      'Antes de cada resposta um passo SEM modelo calcula a etapa do atendimento (acolher, qualificar, oferecer, confirmar, pagar, agendado, paciente, pós-consulta) a partir do cartão, da consulta da franquia e do que as ferramentas provaram, e grava no estado do thread. O fim do prompt ganha um bloco curto da etapa e duas trocas de exemplo (escolhidas por regra fixa, sem busca por semelhança). Consequências: a Sofia não escreve dia/horário sem ter consultado a agenda; se o paciente volta mais de 12 horas depois, os horários da consulta antiga não valem e ela consulta de novo; agendar_consulta só marca com a agenda fresca e o aceite do paciente. Com «Conferir a resposta antes de enviar» ligada, citar horário que só existe numa consulta vencida volta ao agente uma vez.',
+    pegadinha:
+      'SEM «só no papel»: nasce DESLIGADA e vale na hora em que liga (desligar volta ao de antes em até 30 s). O bloco e os exemplos entram só no FIM do prompt (o prefixo cacheado e a lista de ferramentas não mudam). O passo «🧭 etapa: X (motivo)» aparece no histórico de toda execução, e «🧭 agendar_consulta recusado pela etapa» quando a trava age: é o que se vigia nas primeiras horas (taxa de «Consulta marcada» da unidade contra a semana anterior). Thread antigo segue igual (os campos novos são opcionais; sem carimbo da consulta a idade é desconhecida e nada vence). A recusa de agendar é a mesma de quem adia a confirmação: a Sofia corrige na própria volta.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/etapa-da-conversa.ts',
+  },
+  {
     id: 'erro-passa-a-equipe',
     chave: 'ERRO_PASSA_A_EQUIPE_SLUGS',
     nome: 'Se a IA cair, a conversa vai para a equipe (em vez de pedir ao paciente que repita)',
@@ -1221,6 +1277,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     temSeco: false,
     quandoVazio: 'desligado',
     arquivo: 'src/controllers/aprendizados.controller.ts',
+  },
+  {
+    id: 'simulador-fiel',
+    chave: 'SIMULADOR_FIEL_SLUGS',
+    nome: 'A conversa de teste da página /aprendizados usa a Sofia de verdade (simulador da clínica)',
+    oQueFaz:
+      'A aba «Conversar com a Sofia» deixa de rodar o laço de teste antigo (agenda fictícia, ferramentas de mentira) e passa a rodar o MESMO grafo do atendimento daquela unidade: as chaves ligadas nela, os guardrails, o validar-antes-de-enviar, a etapa da conversa e as reescritas. A clínica vê o que o paciente receberia (texto final já reescrito, botões, se iria em áudio) e o que a Sofia fez (etapa, ferramentas, reescritas). A agenda é a REAL da unidade, só em leitura: horário que não existe aparece. Nada vai para o Kommo, a franquia, o Asaas, o WhatsApp nem o Telegram.',
+    pegadinha:
+      'Só vale para unidades com a chave «aprendizados-pela-unidade» ligada; desligada, a aba volta ao teste antigo. Cada resposta de teste custa o mesmo que uma resposta real (a Sofia pode chamar o modelo várias vezes: reescritas, validar) e entra em llm_calls como «simulador:<provedor>»; o teto de respostas por dia da unidade continua valendo. O paciente de teste é sempre novo: a busca de paciente nunca traz um cadastro de verdade. Não cobre o que acontece ANTES do grafo na produção (conversa pausada, horário de expediente, mídia e a transcrição do áudio do paciente; a caixa «Esta fala é um áudio» só liga a regra de responder em áudio, a fala continua sendo o texto digitado). A consulta de horários lê a grade real, mas SEM a conferência com a franquia que o atendimento faz (a sondagem marca e desmarca na franquia, e o teste não pode): pode oferecer um horário que a franquia recusaria ao marcar (o aviso vai na resposta). O custo do teste entra em llm_calls e, portanto, na soma do teto mensal da conta. O áudio é só a marcação: nenhuma voz é gerada. Não tem «só no papel».',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/simulacao/turno.ts',
   },
   {
     id: 'nome-na-hora-de-marcar',
@@ -1749,6 +1818,33 @@ export const AUTOMACOES: readonly Automacao[] = [
     exigeSecoAntes: true,
     quandoVazio: 'seco',
     arquivo: 'src/lib/chatwoot-ia.ts',
+  },
+  {
+    id: 'extensao-whatsapp',
+    chave: 'EXTENSAO_WHATSAPP_SLUGS',
+    nome: 'Extensão «Doutor Digital no WhatsApp Web»',
+    oQueFaz:
+      'Libera o painel lateral da extensão do Chrome para a recepção da unidade: ao lado da conversa aberta no WhatsApp Web mostra o cartão do paciente (lead novo ou paciente, etapa no CRM, avaliação e sessões na franquia, se a IA está ativa) e tem os botões «Pausar IA nesta conversa» e «Religar IA». Desligada, ninguém da unidade consegue entrar e as sessões abertas caem na hora.',
+    pegadinha:
+      'A extensão NUNCA envia mensagem, nunca clica nem digita no WhatsApp e nunca lê o texto das mensagens nem a lista de conversas (risco de banimento do número): só diz qual conversa está aberta. A única escrita é a pausa/religar da IA, a MESMA etiqueta «ia-pausada» do CRM, em conversa da própria unidade. O login é o do CRM da clínica (token próprio, 7 dias, revogável em /api/extensao/tokens). Só unidade do CRM novo (Chatwoot): unidade do Kommo ainda não tem o cartão. Precisa de EXTENSAO_IDS no servidor (o id fixo da extensão) para o navegador aceitar a origem.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/controllers/extensao.controller.ts',
+  },
+  {
+    id: 'capi-whatsapp',
+    chave: 'CAPI_WHATSAPP_SLUGS',
+    nome: 'Sinal para o anúncio pelos botões da extensão (CAPI)',
+    oQueFaz:
+      'Quando a recepção aperta «Lead qualificado» ou «Agendou» no painel da extensão do WhatsApp Web, manda UM evento para a Meta (Conversions API for Business Messaging: LeadSubmitted e Purchase) ligado ao anúncio de onde a conversa veio (ctwa_clid), no lugar da etiqueta Lead/Pago que a agência pede que a clínica ponha à mão no app. «Só no papel» não chama a Meta nem para descobrir o dataset: registra e loga «enviaria evento X para a conversa Y (anúncio Z)».',
+    pegadinha:
+      'Só conversa de anúncio «Clique para o WhatsApp» com ctwa_clid guardado (Parauapebas: o servidor guarda o do Kapso); lead orgânico não gera evento e o botão não grava nada. UM evento por conversa e botão (a Meta não deduplica este caminho; tempo esgotado sem resposta fica «incerto» e não repete). Unidade que já etiqueta à mão: marque etiquetaManual na CAPI_WHATSAPP_CONFIG (JSON por unidade: datasetId, eventoLead, eventoAgendou, valor, etiquetaManual, conviveComChatwootCapi) para não contar em dobro. ATENÇÃO, DOIS ESCRITORES: o chatwoot-capi já manda AddToCart/InitiateCheckout/Purchase quando a etapa muda; o botão «Agendou» (Purchase, como pede a agência) NÃO envia enquanto o chatwoot-capi estiver ativo na unidade, a menos que a configuração tenha conviveComChatwootCapi:true. Convivendo, os dois dividem a MESMA linha capi:<Evento> e sai UM evento por conversa, de quem gravar primeiro: se o botão manda o Purchase antes, o «Fechou tratamento» (valor fixo do chatwoot-capi) NÃO manda o seu depois; se o chatwoot-capi mandou antes, o botão responde «já enviado». Os dois botões não podem ter o mesmo evento (a configuração é recusada). Se a Meta RECUSA o evento (código do anúncio inválido), o botão fica «recusado» e não oferece nova tentativa; token/dataset recusado espera 5 min. Purchase exige valor na configuração. Usa o mesmo token de anúncios da unidade (META_ADS_TOKEN_<SUFIXO>). Não mexe em etapa nem escreve no CRM.',
+    risco: 'manda-dado-externo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/capi-whatsapp.ts',
   },
 ] as const;
 

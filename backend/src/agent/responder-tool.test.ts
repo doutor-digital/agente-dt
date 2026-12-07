@@ -196,3 +196,13 @@ test('FIAÇÃO: todas as refeitas (reserva sem marcar, pergunta final, nome/perg
   assert.equal(g.match(/desembrulhar\(/g)?.length, 4, 'refazerComInstrucao + reserva sem marcar + pergunta final + nome/pergunta repetida');
   assert.match(g, /const desembrulhar = \(m: AIMessage\): AIMessage => \{\n\s+if \(!respostaEstruturadaLigada\) return m;/, 'chave desligada: a refeita segue como veio');
 });
+
+test('passa-sem-pausar: a correção oferece as DUAS saídas — pausar_ia se passa de verdade, ou não dizer que passa', () => {
+  const passa = { ...ok, mensagem: 'A equipe vai te chamar em breve!', perguntaFinal: undefined, horarioCitado: undefined, passaAEquipe: true };
+  const achado = validarResposta(base(passa)).find((a) => a.motivo === 'passa-sem-pausar');
+  assert.ok(achado?.barra);
+  assert.match(achado!.instrucao, /chame pausar_ia/, 'a saída de sempre continua');
+  assert.match(achado!.instrucao, /NÃO passa de verdade/, 'e agora existe a saída de não prometer o que não acontece');
+  assert.match(achado!.instrucao, /não diga que passa/);
+  assert.match(achado!.instrucao, /passaAEquipe=false/);
+});

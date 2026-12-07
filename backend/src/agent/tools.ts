@@ -136,6 +136,11 @@ export interface BuildToolsArgs {
    * (eval, aquecimento de cache) `atualizar_titulo_lead` não confere de onde o nome veio.
    */
   evidenciaDoNome?: { obter: () => string[] };
+  /**
+   * Simulador da clínica: `consultar_horarios` lê só a grade (a sondagem que marca e desmarca na franquia, de verdade, não roda) e
+   * `buscar_paciente` não grava o vínculo lead↔paciente. O mesmo «seco» que o Chatwoot já usa.
+   */
+  seco?: boolean;
 }
 
 /**
@@ -171,6 +176,7 @@ export function buildTools({
   leadFieldRules = [],
   unit,
   evidenciaDoNome,
+  seco,
 }: BuildToolsArgs) {
   const desc = (name: string) => descriptionOverrides[name] || DEFAULT_TOOL_DESCRIPTIONS[name];
 
@@ -1529,7 +1535,7 @@ export function buildTools({
   ];
   if (resumir_lead_para_sdr) nativeTools.push(resumir_lead_para_sdr);
 
-  const agendaTools = unit ? buildAgendaTools({ unit, recorder, kommo, estado: agenda }) : [];
+  const agendaTools = unit ? buildAgendaTools({ unit, recorder, kommo, estado: agenda, semSondagem: seco, semGravar: seco }) : [];
 
   // Fecha a ponte: agora `pausar_ia` consegue consultar a agenda por conta própria.
   const consultarHorarios = agendaTools.find((t) => t.name === 'consultar_horarios');

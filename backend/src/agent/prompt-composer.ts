@@ -56,8 +56,12 @@ import {
 import {
   nadaADizer,
   pacienteNaFranquia,
+  pacienteNaFranquiaPeloTelefone,
+  estadoConsultaPeloTelefone,
   type PacienteNaFranquia,
 } from '../services/paciente-na-franquia.js';
+import { agendarIndice } from '../lib/franquia-indice-telefones.js';
+import { TIMEOUT_FRANQUIA_MS } from '../lib/paciente-em-tratamento.js';
 import { avisoDeCartaoDuplicado } from '../services/cadastro-duplicado.js';
 import { renderAnuncioDeOrigem } from './anuncio-de-origem.js';
 import { renderOfertaDaCampanha, type OfertaVigente } from './oferta-da-campanha.js';
@@ -381,7 +385,7 @@ function renderLanguage(lang: string | null | undefined, opts: { semOutroIdioma?
   const map: Record<string, string> = {
     // A configuração diz o idioma PADRÃO da clínica; quem escreve em outro idioma recebe a resposta NELE (queixa «idioma errado»; Promptfoo de 03/12:
     // paciente em espanhol, Sofia em português porque o prompt mandava «português do Brasil»). Preço, endereço e nomes não mudam.
-    'pt-BR': 'Idioma: português do Brasil. Use "você", evite "tu/vós". Se o paciente escrever uma MENSAGEM de verdade em OUTRO idioma (espanhol, inglês…), responda NESSE idioma em TODAS as falas, também ao listar horários e ao confirmar o agendamento (as ferramentas devolvem português: traduza). Texto automático de anúncio («Hello! Can I get more info on this?»), saudação solta ou palavra isolada em outro idioma NÃO conta: siga em português. Se o paciente voltar ao português, volte também. Valores, endereço e nomes da clínica continuam os mesmos.',
+    'pt-BR': 'Idioma: português do Brasil. Use "você", evite "tu/vós". Se o paciente escrever uma MENSAGEM de verdade em OUTRO idioma (espanhol, inglês…), responda NESSE idioma em TODAS as falas, também ao listar horários e ao confirmar o agendamento (as ferramentas devolvem português: traduza). Texto automático de anúncio («Hello! Can I get more info on this?»), saudação solta ou palavra isolada em outro idioma NÃO conta: siga em português. Se o paciente voltar ao português, volte também. ÁUDIO nunca muda o idioma: a transcrição ("[áudio do cliente]: …") é forçada em português, então se ela sair em outra língua, em palavras soltas ou sem sentido é ERRO DA TRANSCRIÇÃO, não idioma do paciente — siga em português e, se não entendeu, peça em português, em uma frase, que ele repita ou escreva. Só TEXTO digitado em outro idioma muda o idioma. Valores, endereço e nomes da clínica continuam os mesmos.',
     'en-US': 'Language: respond in English (US). Adapt tone naturally.',
     'es-ES': 'Idioma: responde en español. Adapta el tono naturalmente.',
     'fr-FR': 'Langue: réponds en français. Adapte le ton naturellement.',
@@ -2125,6 +2129,8 @@ export interface ComposeInput {
   consulta?: ConsultaReconciliada | null;
   /** O que a franquia sabe do paciente quando a consulta foi marcada por humano (sem vínculo da Sofia). */
   pacienteFranquia?: PacienteNaFranquia | null;
+  /** Chave `consulta-pelo-telefone`: cadastro achado SÓ pelo telefone (cartão novo e vazio). Bloco à parte, de etiqueta própria: nada que leia `<consulta_do_paciente>` o enxerga. */
+  cadastroPeloTelefone?: PacienteNaFranquia | null;
   estadoEtapa?: EstadoEtapaLead | null;
   /** A fala deste turno. Usada para as regras que dependem do que ele acabou de dizer. */
   userMessage?: string;
@@ -2146,17 +2152,40 @@ export interface ComposeInput {
 }
 
 /**
+ * "bom dia" até 11:59, "boa tarde" das 12:00 às 17:59, "boa noite" dali em diante — mesmo corte usado em
+ * `renderFirstTurnBoost` e no roteiro que a Dra. Luana (Salto) mandou para a recepção em 03/12/2026.
+ */
+function cumprimentoDaHora(hora: number): string {
+  if (hora < 12) return 'bom dia';
+  if (hora < 18) return 'boa tarde';
+  return 'boa noite';
+}
+
+/**
  * «Agora: quinta-feira 19/11, 14:44 (horário da clínica).» — a hora que o papel da unidade manda usar («bom dia/boa tarde»,
  * nome da atendente por turno). Muda a cada minuto, então SÓ pode ir no bloco do turno, depois do ponto de cache; o prompt do
  * sistema cacheado nunca a vê. Vazio quando a unidade não pediu (todas, até alguém ligar `hora-no-turno`).
+ *
+ * Medido em Salto (sandbox, 05/12/2026, 11h5x BRT): SEM esta chave ligada, a IA chutou "boa noite" numa rodada e
+ * "boa tarde" na outra — nos dois casos era "bom dia". Dizer só a hora ("14:44") e deixar o modelo calcular o turno de
+ * cabeça falhou; agora o próprio texto já diz qual cumprimento usar, e manda não copiar o do paciente quando ele erra
+ * (fuso diferente do dele, mensagem de madrugada, ou só engano).
  */
 export function renderAgoraNoTurno(input: Pick<ComposeInput, 'unit' | 'horaNoTurno' | 'agora'>): string {
   if (!input.horaNoTurno) return '';
+  const agora = input.agora ?? new Date();
+  const tz = fusoDaUnidade(input.unit);
+  const hora = Number(agoraLocalISO(tz, agora).slice(11, 13));
+  const cumprimento = Number.isNaN(hora) ? null : cumprimentoDaHora(hora);
   return xmlBlock(
     'agora',
-    `${renderAgoraDoTurno(input.agora ?? new Date(), fusoDaUnidade(input.unit))}\n` +
+    `${renderAgoraDoTurno(agora, tz)}\n` +
       'O NOME da atendente segue o turno em que a conversa COMEÇOU (se você já se apresentou, mantenha o nome que usou). ' +
-      'O CUMPRIMENTO (bom dia, boa tarde, boa noite) é sempre pela hora de agora.',
+      'O CUMPRIMENTO (bom dia, boa tarde, boa noite) é sempre pela hora de agora' +
+      (cumprimento ? `: agora é "${cumprimento}"` : '') +
+      '.\n' +
+      '- NÃO copie o cumprimento que o paciente usou: se ele escrever "bom dia" de madrugada, de outro fuso ou só por ' +
+      'engano, responda com o cumprimento certo para a hora de agora, nunca com o dele.',
   );
 }
 
@@ -2388,6 +2417,35 @@ export function renderPacienteNaFranquia(p: PacienteNaFranquia | null | undefine
     linhas.push('- Se ele quiser mudar o horário, isso é REMARCAR — nunca marque uma segunda consulta.');
   }
   return xmlBlock('consulta_do_paciente', linhas.join('\n'));
+}
+
+/**
+ * Chave `consulta-pelo-telefone`: o telefone deste WhatsApp casa com um cadastro de PACIENTE da franquia, mas o cartão não diz nada. O casamento é só pelos
+ * 8 últimos dígitos (sem DDD) e família divide WhatsApp: o cadastro pode ser de OUTRA pessoa, então o bloco diz apenas que EXISTE cadastro — nada de
+ * consulta, tratamento, atendimento, data, hora, fisioterapeuta, nome nem valor (dado de saúde de outra pessoa). A etiqueta é PRÓPRIA (nunca
+ * `<consulta_do_paciente>`): nenhuma trava de saída (comprovante, taxa, reserva sem marcar, validar, revisora) lê este bloco como prova de consulta.
+ * Caso que motivou: Petrópolis, lead 5979131, 16/11/2026 («olhei aqui e não encontrei nenhuma consulta marcada em seu nome», com a consulta no nome do Sérgio).
+ */
+export function renderCadastroPeloTelefone(p: PacienteNaFranquia | null | undefined): string {
+  if (!p) return '';
+  return xmlBlock('cadastro_pelo_telefone', [
+    'Lido AGORA no sistema da clínica, pelo TELEFONE deste WhatsApp: existe cadastro de paciente na clínica com este telefone (pode ser de outra pessoa da família).',
+    '',
+    'REGRAS (este bloco NÃO traz dia, hora, fisioterapeuta, nome nem valores: você não os tem, então NÃO os cite nem os invente):',
+    '- NUNCA diga que "não encontrou consulta" nem que "não encontrou cadastro": existe cadastro com este número.',
+    '- Se o paciente perguntar do horário ou da consulta (confirmar, remarcar, dúvida de dia ou hora): PRIMEIRO pergunte "em nome de quem está a consulta?"; depois diga que a equipe da clínica confirma o horário certinho e chame criar_tarefa({ text: "Confirmar a consulta com o paciente, em nome de <nome que ele disse>", deadlineMinutes: 60 }). A tarefa é o que aciona a equipe: sem ela ninguém fica sabendo.',
+    '- Os botões «Confirmar presença» e «Preciso remarcar» seguem ESTA regra, não a de cliques de botão: não chame confirmar_presenca, consultar_horarios nem remarcar_consulta (o cadastro pode não ser dele); pergunte em nome de quem está e crie a mesma tarefa.',
+    '- Pode ser outra pessoa da família: se quem escreve quer marcar uma consulta NOVA para si, siga o fluxo normal de agendamento, como se este bloco não existisse.',
+    '- NÃO chame pausar_ia só por causa deste bloco.',
+  ].join('\n'));
+}
+
+/**
+ * A busca pelo telefone só cabe no cartão NOVO e VAZIO: sem consulta no cartão, sem o que a busca por nome achou e sem o cartão dizer «agendado/paciente»
+ * (com o cartão agendado ou em tratamento o bloco da etapa já manda — nunca agende do zero, pausar_ia — e este brigaria com ele).
+ */
+export function cabeBuscaPeloTelefone(a: { pacienteFranquia: unknown; consulta: unknown; jaAgendadoOuPaciente: boolean | null | undefined }): boolean {
+  return !a.pacienteFranquia && !a.consulta && !a.jaAgendadoOuPaciente;
 }
 
 export function renderConsultaMarcada(
@@ -2752,6 +2810,8 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     if (knBlock) pushVS(knBlock);
     const consultaBlockSingle = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia);
     if (consultaBlockSingle) pushVS(consultaBlockSingle);
+    const telefoneBlockSingle = renderCadastroPeloTelefone(input.cadastroPeloTelefone);
+    if (telefoneBlockSingle) pushVS(telefoneBlockSingle);
     const etapaBlockSingle = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora));
     const cartaoBlockSingle = consultaBlockSingle ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit), input.agora));
     if (cartaoBlockSingle) pushVS(cartaoBlockSingle);
@@ -2871,6 +2931,8 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
 
   const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia);
   if (consultaBlock) pushV(consultaBlock);
+  const telefoneBlock = renderCadastroPeloTelefone(input.cadastroPeloTelefone);
+  if (telefoneBlock) pushV(telefoneBlock);
   const cartaoBlock = consultaBlock ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (cartaoBlock) pushV(cartaoBlock);
   const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora));
@@ -2970,6 +3032,8 @@ export function composeSystemPromptParts(input: ComposeInput): {
   if (knowledgeBlock) dynamic.push(knowledgeBlock);
   const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia);
   if (consultaBlock) dynamic.push(consultaBlock);
+  const telefoneBlock = renderCadastroPeloTelefone(input.cadastroPeloTelefone);
+  if (telefoneBlock) dynamic.push(telefoneBlock);
   const cartaoBlock = consultaBlock ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (cartaoBlock) dynamic.push(cartaoBlock);
   const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora));
@@ -3256,11 +3320,32 @@ async function loadComposeInput(input: {
     (consulta.estado === 'cancelada' ||
       (consulta.estado === 'confirmada' && consultaNoPassado(consulta.quando, agoraLocalISO(fusoDaUnidade(input.unit)))));
   const perguntarAFranquia = consulta ? consultaVencida : !!etapaFinal?.jaAgendadoOuPaciente;
+  const inicioDaFranquia = Date.now();
   const pacienteFranquia =
     input.leadId && input.unit.spineEnabled && perguntarAFranquia
       ? await pacienteNaFranquia(input.unit, input.leadId, [etapaFinal?.tituloDoCartao, contato?.contactName], telefone)
           .catch(() => null)
       : null;
+  // Chave `consulta-pelo-telefone`: cartão novo e vazio de quem JÁ tem cadastro na franquia (a consulta no nome de outro, o WhatsApp de um familiar):
+  // o nome não acha, o cartão não diz nada — o índice de telefones diz. Sem isto a Sofia «olhava» sem consultar e negava a consulta (Petrópolis, 16/11).
+  // A busca por nome (acima) não tem teto próprio: o que ela já gastou sai do teto desta, para a espera total da Sofia ficar em TIMEOUT_FRANQUIA_MS
+  // (franquia lenta: nome demorou → não soma mais 3 s; sobrou menos de 1 s → nem tenta).
+  let cadastroPeloTelefone: PacienteNaFranquia | null = null;
+  const sobrouDoTeto = TIMEOUT_FRANQUIA_MS - (Date.now() - inicioDaFranquia);
+  if (cabeBuscaPeloTelefone({ pacienteFranquia, consulta, jaAgendadoOuPaciente: etapaFinal?.jaAgendadoOuPaciente }) && input.leadId && input.unit.spineEnabled && telefone && sobrouDoTeto >= 1000) {
+    const modo = estadoConsultaPeloTelefone(input.unit.slug);
+    if (modo !== 'desligado') {
+      agendarIndice(input.unit); // o índice só é carregado nas unidades com alguma automação que o usa ligada: esta chave também o pede
+      const busca = pacienteNaFranquiaPeloTelefone(input.unit, input.leadId, telefone, { timeoutMs: sobrouDoTeto }).catch(() => null);
+      if (modo === 'ligado') cadastroPeloTelefone = await busca;
+      else {
+        // «seco» NÃO segura a resposta: a leitura roda por fora (o prompt não muda, então esperar por ela seria latência sem efeito) e só anota no log.
+        void busca.then((achado) => {
+          if (achado) logger.info({ unit: input.unit.slug, leadId: input.leadId }, 'consulta-pelo-telefone (seco): acharia cadastro com este telefone — o prompt segue como hoje');
+        });
+      }
+    }
+  }
 
   return {
     ...input,
@@ -3273,6 +3358,7 @@ async function loadComposeInput(input: {
     leadMemory,
     consulta,
     pacienteFranquia,
+    cadastroPeloTelefone,
     estadoEtapa: etapaFinal,
     lessons,
     telefone,

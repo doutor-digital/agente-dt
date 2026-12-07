@@ -51,9 +51,15 @@ import {
 import { RECUSA_DA_ENTRADA, RESPOSTA_NEUTRA, ecoDoPrompt, pedeOPrompt } from '../lib/conversa-de-teste-trava.js';
 import { esc, unidadePublica } from './pausa.controller.js';
 import { rodarTesteDaSofia } from './playground.controller.js';
+import { rodarSimulacaoDaClinica, type ResultadoDaSimulacao } from '../simulacao/turno.js';
 
 export function ligadaPara(slug: string): boolean {
   return automacaoLigada(slug, CHAVE_APRENDIZADOS, process.env.APRENDIZADOS_PELA_UNIDADE_SLUGS);
+}
+
+/** Chave `simulador-fiel`: a conversa de teste roda o grafo de produção da unidade (simulacao/turno.ts). Desligada, o teste antigo (playground). */
+export function simuladorFielLigadoPara(slug: string): boolean {
+  return automacaoLigada(slug, 'simulador-fiel', process.env.SIMULADOR_FIEL_SLUGS);
 }
 
 /**
@@ -165,13 +171,55 @@ const conversaSchema = z.object({
     .array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(30_000) }))
     .min(1)
     .max(200),
+  /** O paciente de teste «mandou áudio» neste turno: o simulador diz se a resposta iria em áudio (só a marcação, nenhuma voz é gerada). */
+  pacienteMandouAudio: z.boolean().optional(),
+  /** Identifica a conversa de teste (a página gera um ao «Recomeçar»): o simulador a segue por aqui, não pelo texto, que a página corta e troca. */
+  sessaoId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional(),
 });
 
-type RodarTeste = typeof rodarTesteDaSofia;
+/** O que o handler precisa do runner: o antigo e o simulador devolvem este formato (o simulador acrescenta `simulacao`). */
+type RodarTeste = (
+  unit: Unit,
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>,
+  opts: { aoMontarPrompt?: (prompt: string) => void; pacienteMandouAudio?: boolean; sessaoId?: string; sinal?: AbortSignal },
+) => Promise<Awaited<ReturnType<typeof rodarTesteDaSofia>> | Awaited<ReturnType<typeof rodarSimulacaoDaClinica>>>;
+
+const TRECHO_OMITIDO = '(trecho omitido: repetia o texto interno da Sofia)';
+
+/**
+ * O passo a passo do simulador vai inteiro para a página: todo texto que o MODELO escreveu nele (o «antes» de uma reescrita, os argumentos das
+ * ferramentas, o motivo de não enviar) passa pela mesma trava de eco do prompt que a resposta — a reescrita de «vazou o prompt» existe justamente
+ * porque o modelo o recitou, e o «antes» é esse texto. O que a rede recusou (host e caminho de sistemas internos) vai só como «uma chamada que
+ * escreve»; o detalhe fica no log do servidor.
+ */
+export function simulacaoParaAPagina(s: ResultadoDaSimulacao['simulacao'], prompt: string | undefined) {
+  const limpo = (t: string | undefined) => (t === undefined ? t : ecoDoPrompt(t, prompt) ? TRECHO_OMITIDO : t);
+  for (const e of s.efeitosBarrados) if (e.via === 'rede') logger.info({ evento: 'simulador', via: e.via, acao: e.acao }, 'simulador: saída de rede recusada');
+  return {
+    ...s,
+    etapa: s.etapa ? { ...s.etapa, motivo: limpo(s.etapa.motivo) ?? '' } : null,
+    entrega: { ...s.entrega, botoes: s.entrega.botoes.map((b) => limpo(b) ?? ''), naoSairia: s.entrega.naoSairia ? { ...s.entrega.naoSairia, detalhe: limpo(s.entrega.naoSairia.detalhe) } : null },
+    reescritas: s.reescritas.map((p) => ({ ...p, titulo: limpo(p.titulo) ?? '', antes: limpo(p.antes), depois: limpo(p.depois) })),
+    // as ações levam argumentos que o modelo escreveu (data, hora…): mesma trava
+    acoes: s.acoes.map((a) => limpo(a) ?? ''),
+    ferramentas: s.ferramentas.map((f) => ({
+      ferramenta: f.ferramenta,
+      modo: f.modo,
+      aviso: f.aviso,
+      erro: f.erro,
+      argumentos: ecoDoPrompt(JSON.stringify(f.argumentos), prompt) ? { omitido: TRECHO_OMITIDO } : f.argumentos,
+    })),
+    efeitosBarrados: s.efeitosBarrados.map((e) => (e.via === 'rede' ? { via: 'rede', acao: 'uma chamada que escreve em sistema externo' } : e)),
+  };
+}
+
+/** Escolhe o runner pela chave da unidade: com `simulador-fiel` ligada, o grafo de produção; sem ela, o teste antigo, exatamente como era. */
+export const rodarConformeAChave: RodarTeste = (unit, messages, opts) =>
+  simuladorFielLigadoPara(unit.slug) ? rodarSimulacaoDaClinica(unit, messages, opts) : rodarTesteDaSofia(unit, messages, opts);
 
 /**
  * Conversa livre de TESTE com a Sofia (aba "Conversar com a Sofia" da página). Mesmo núcleo da prévia e do playground do
- * painel: ferramentas simuladas, agenda fictícia, nada para Kommo/franquia/Asaas/WhatsApp, e SEM `leadId` (nenhuma leitura
+ * painel (ou, com a chave `simulador-fiel`, o grafo de produção da unidade com o mundo simulado): ferramentas simuladas, nada para Kommo/franquia/Asaas/WhatsApp, e SEM `leadId` (nenhuma leitura
  * de cartão ou de paciente real entra no prompt). O histórico vem do navegador e não é gravado; só o custo da chamada
  * (`llm_calls`, sem trace de conversa) fica, como na prévia. `rodar` entra por parâmetro para o teste provar que o caminho
  * é o do sandbox.
@@ -229,11 +277,14 @@ export function criarConversaHandler(rodar: RodarTeste) {
         prazo = setTimeout(() => ok('prazo'), PRAZO_MS);
       });
       vagaComAChamada = true;
-      const trabalho = (async () => rodar(unit, historico.messages, { aoMontarPrompt: (p) => (promptCompleto = p) }))().finally(liberar);
+      // passou do prazo: a página descarta a fala e o turno, quando terminar, é desfeito (a clínica não viu aquela troca)
+      const abandono = new AbortController();
+      const trabalho = (async () => rodar(unit, historico.messages, { sinal: abandono.signal, aoMontarPrompt: (p) => (promptCompleto = p), ...(parsed.data.pacienteMandouAudio !== undefined ? { pacienteMandouAudio: parsed.data.pacienteMandouAudio } : {}), ...(parsed.data.sessaoId ? { sessaoId: parsed.data.sessaoId } : {}) }))().finally(liberar);
       const r = await Promise.race([trabalho, estourou]);
       if (r === 'prazo') {
         // a chamada pode terminar e custar: não devolve a resposta ao teto
         logger.warn({ unit: unit.slug }, 'aprendizados: a conversa de teste passou do prazo');
+        abandono.abort();
         res.status(504).json({ error: 'A Sofia demorou demais para responder. Espere um pouco e tente de novo (esta resposta pode ter contado no limite de hoje).', restantes: respostasRestantes(unit.slug, tz) });
         return;
       }
@@ -255,9 +306,12 @@ export function criarConversaHandler(rodar: RodarTeste) {
         res.json({ reply: RESPOSTA_NEUTRA, acoes: [], restantes: respostasRestantes(unit.slug, tz) });
         return;
       }
+      const simulacao = 'simulacao' in r ? simulacaoParaAPagina(r.simulacao, promptCompleto) : undefined;
       res.json({
         reply: r.reply,
-        acoes: r.actions.map((a) => descreverAcao(a)),
+        // o simulador já diz em português o que a Sofia fez (e que nada saiu do teste); o laço antigo usa `descreverAcao`
+        acoes: simulacao ? simulacao.acoes : r.actions.map((a) => descreverAcao(a)),
+        ...(simulacao ? { simulacao } : {}),
         restantes: respostasRestantes(unit.slug, tz),
       });
     } catch (err) {
@@ -271,7 +325,7 @@ export function criarConversaHandler(rodar: RodarTeste) {
   };
 }
 
-export const publicAprendizadosConversaHandler = criarConversaHandler(rodarTesteDaSofia);
+export const publicAprendizadosConversaHandler = criarConversaHandler(rodarConformeAChave);
 
 const previaSchema = z.object({
   regra: z.string().max(MAX_CARACTERES * 2),
@@ -606,6 +660,7 @@ body.cw .sw.on{color:#0b5e3b}
   <div id="chat" class="chat" aria-live="polite"></div>
   <div id="msgChat" class="msg" hidden></div>
   <textarea id="fala" rows="2" maxlength="600" aria-label="Fala do paciente" placeholder="Escreva como se fosse o paciente…"></textarea>
+  <label class="sub" style="display:block;margin:6px 0 0;font-size:13px"><input type="checkbox" id="falaAudio"> Esta fala é um <b>áudio</b> do paciente (a Sofia pode responder por áudio, onde a unidade tem a resposta por voz ligada)</label>
   <div class="linha"><button class="main" id="btnEnviar" type="button">Enviar</button><button class="sec" id="btnRecomecar" type="button">Recomeçar</button></div>
   <button class="sec" id="btnRegra" type="button" style="width:100%;margin-top:10px">Transformar isto em regra</button>
   <p class="sub" id="restaChat" style="margin:10px 0 0"></p>
@@ -623,7 +678,10 @@ body.cw .sw.on{color:#0b5e3b}
   var KC='pausa-codigo-'+SLUG, KN='aprendizados-nome-'+SLUG;
   try{ $('codigo').value=localStorage.getItem(KC)||''; $('por').value=localStorage.getItem(KN)||localStorage.getItem('pausa-nome-'+SLUG)||''; }catch(e){}
   var MAX=400, previaDe=null, falasPadrao=[], conv={maxMensagens:40,maxFala:600};
-  var KH='aprendizados-conversa-'+SLUG, KA='aprendizados-aba-'+SLUG, historico=[], aguardando=false;
+  var KH='aprendizados-conversa-'+SLUG, KA='aprendizados-aba-'+SLUG, KS='aprendizados-sessao-'+SLUG, historico=[], aguardando=false, sessaoId='';
+  /* o id vive na ABA (sessionStorage): duas abas da mesma unidade são duas conversas, não dividem o mundo simulado */
+  function novaSessao(){ var id=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():('s'+Date.now().toString(36)+Math.random().toString(36).slice(2,12)); sessaoId=id; try{ sessionStorage.setItem(KS,id); }catch(e){} }
+  try{ sessaoId=sessionStorage.getItem(KS)||''; }catch(e){} if(!/^[A-Za-z0-9-]{8,64}$/.test(sessaoId)) novaSessao();
   try{ var h=JSON.parse(localStorage.getItem(KH)||'[]'); if(Array.isArray(h)) historico=h.filter(function(m){return m && (m.role==='user'||m.role==='assistant') && typeof m.content==='string'}).slice(-40); }catch(e){}
   function aviso(id,txt,ok){ var m=$(id); m.textContent=txt; m.className='msg '+(ok?'ok':'err'); m.hidden=false; }
   function some(id){ $(id).hidden=true; }
@@ -763,7 +821,10 @@ body.cw .sw.on{color:#0b5e3b}
     aguardando=true; $('btnEnviar').disabled=true;
     historico.push({role:'user',content:t}); $('fala').value=''; renderChat(true);
     try{
-      var r=await api('POST','/conversa',{messages:paraEnviar()});
+      var corpo={messages:paraEnviar(),sessaoId:sessaoId};
+      if($('falaAudio').checked) corpo.pacienteMandouAudio=true;
+      var r=await api('POST','/conversa',corpo);
+      $('falaAudio').checked=false;
       historico.push({role:'assistant',content:r.reply,a:r.acoes||[]}); guardar(); aguardando=false; renderChat(); restaConversa(r.restantes);
     }catch(e){
       historico.pop(); $('fala').value=t; aguardando=false; renderChat(); aviso('msgChat',e.message,false);
@@ -774,7 +835,7 @@ body.cw .sw.on{color:#0b5e3b}
   }
   $('btnEnviar').addEventListener('click',enviar);
   $('fala').addEventListener('keydown',function(ev){ if((ev.ctrlKey||ev.metaKey) && ev.key==='Enter'){ ev.preventDefault(); enviar(); } });
-  $('btnRecomecar').addEventListener('click',function(){ if(aguardando) return; historico=[]; guardar(); some('msgChat'); renderChat(); });
+  $('btnRecomecar').addEventListener('click',function(){ if(aguardando) return; historico=[]; novaSessao(); guardar(); some('msgChat'); renderChat(); });
   // bônus: leva a última fala do paciente para a aba de nova regra, já como fala de teste da prévia
   $('btnRegra').addEventListener('click',function(){
     var ult=''; for(var i=historico.length-1;i>=0;i--){ if(historico[i].role==='user'){ ult=historico[i].content; break; } }

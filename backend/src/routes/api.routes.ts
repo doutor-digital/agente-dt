@@ -170,6 +170,7 @@ import {
 } from '../controllers/funil.controller.js';
 import { assistenteModeloPreenchidoHandler, assistenteAvaliarHandler, assistenteRespostasHandler, assistenteEstadoHandler, assistentePausaAcaoHandler, assistentePausaEstadoHandler, assistentePerguntarHandler, assistenteSugerirHandler } from '../controllers/assistente.controller.js';
 import { robosAutomacaoMudarHandler, robosAutomacoesHandler, robosEnviadosHandler, robosHandler, robosMudarHandler } from '../controllers/robos.controller.js';
+import { ligarInfoHandler, ligarRegistrarHandler } from '../controllers/ligar.controller.js';
 import { tarefasBuscarHandler, tarefasCancelarHandler, tarefasConfirmarHandler, tarefasContextoHandler, tarefasCriarHandler, tarefasEditarHandler, tarefasFeitaHandler, tarefasHandler, tarefasModelosHandler, tarefasRecentesHandler, tarefasResultadoHandler, tarefasZapHandler } from '../controllers/tarefas.controller.js';
 import { disparosAjusteHandler, disparosAprovarHandler, disparosCancelarHandler, disparosContarHandler, disparosHandler, disparosMontarHandler, disparosOndaHandler, disparosOpcoesHandler, disparosRelatorioHandler } from '../controllers/disparos.controller.js';
 import { agentePausarHandler, agentePausaVerHandler, agenteReligarHandler } from '../controllers/agente-pausa.controller.js';
@@ -207,6 +208,7 @@ import {
 } from '../controllers/users.controller.js';
 import { KommoService } from '../services/kommo.service.js';
 import { requireAuth, requireSuperAdmin, requireUnitAccess } from '../middleware/auth.js';
+import { extensao } from '../controllers/extensao.controller.js';
 import {
   publicPausarHandler,
   publicRetomarHandler,
@@ -394,6 +396,21 @@ apiRouter.get('/health/ia', saudeIaExternaHandler);
 
 apiRouter.post('/auth/login', loginHandler);
 
+// Extensão «Doutor Digital no WhatsApp Web» (painel lateral do Chrome; 03/12/2026): token próprio por unidade, só a origem da extensão.
+// A extensão NUNCA envia mensagem nem lê o texto das conversas — aqui também não existe rota que envie.
+apiRouter.post('/extensao/login', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().login(req, res));
+apiRouter.post('/extensao/logout', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().logout(req, res));
+apiRouter.get('/extensao/eu', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().eu(req, res));
+apiRouter.post('/extensao/conversa', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().conversa(req, res));
+apiRouter.post('/extensao/saude', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().saude(req, res));
+apiRouter.post('/extensao/sinal', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().sinal(req, res));
+apiRouter.post('/extensao/pausa', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().pausar(req, res));
+apiRouter.delete('/extensao/pausa', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().religar(req, res));
+// administração dos tokens (sessão do painel, super-administrador)
+apiRouter.get('/extensao/tokens', requireAuth, requireSuperAdmin, (req, res) => extensao().listarTokens(req, res));
+apiRouter.delete('/extensao/tokens/:id', requireAuth, requireSuperAdmin, (req, res) => extensao().revogarToken(req, res));
+apiRouter.post('/extensao/revogar', requireAuth, requireSuperAdmin, (req, res) => extensao().revogarDoEmail(req, res));
+
 // Recepção pausa a Sofia pela página /pausa/:slug com o código da unidade (sem sessão).
 apiRouter.get('/public/pausa/:slug', publicStatusHandler);
 apiRouter.post('/public/pausa/:slug', publicPausarHandler);
@@ -453,6 +470,8 @@ apiRouter.get('/public/tarefas/recentes', tarefasRecentesHandler);
 apiRouter.get('/public/tarefas/modelos', tarefasModelosHandler);
 apiRouter.post('/public/tarefas', tarefasCriarHandler);
 apiRouter.post('/public/tarefas/zap', tarefasZapHandler);
+apiRouter.get('/public/tarefas/ligar', ligarInfoHandler);
+apiRouter.post('/public/tarefas/ligacao', ligarRegistrarHandler);
 apiRouter.post('/public/tarefas/:id/editar', tarefasEditarHandler);
 apiRouter.post('/public/tarefas/:id/cancelar', tarefasCancelarHandler);
 apiRouter.post('/public/tarefas/:id/confirmar', tarefasConfirmarHandler);

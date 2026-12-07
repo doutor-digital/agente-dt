@@ -82,3 +82,13 @@ test('as outras consultas da rede ao llm_calls (taxa de erro, saúde externa) ta
     assert.equal(filtradas.length, consultas.length, `${arq}: cada consulta ao llm_calls tem de ignorar o Joaoof`);
   }
 });
+
+test('as chamadas do simulador da clínica (provider simulador:*) não entram em NENHUMA consulta da rede ao llm_calls (alarme de erro, saúde, vigia)', () => {
+  for (const arq of ['vigia-rede-banco.ts', 'taxa-erro-worker.ts', 'saude-externa.ts']) {
+    const fonte = readFileSync(new URL(`./${arq}`, import.meta.url), 'utf8');
+    const consultas = fonte.match(/from llm_calls c/gi) ?? [];
+    const filtradas = fonte.match(/and c\.provider NOT LIKE 'simulador:%'/gi) ?? [];
+    assert.ok(consultas.length > 0, arq);
+    assert.equal(filtradas.length, consultas.length, `${arq}: cada consulta ao llm_calls tem de ignorar o simulador (um teste que erra não é o provedor caindo)`);
+  }
+});
