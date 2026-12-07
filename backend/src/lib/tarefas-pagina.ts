@@ -4,6 +4,9 @@
  * aberta por postMessage (`appContext`) e agenda direto para ela. Mesmo visual da tela Disparos: Inter, os mesmos tokens de cor, claro/escuro pelo navegador,
  * a prévia da mensagem num celular com o WhatsApp.
  *
+ * Na aba da conversa o topo traz o bloco «Ligar» (04/12/2026): o telefone do contato, «Copiar número», o link `tel:` e um QR para o celular da recepção,
+ * e os botões «Atendeu» / «Não atendeu» que somam em `ligacoes` (`controllers/ligar.controller.ts`). Ligar pelo WhatsApp não é possível neste número (coexistência).
+ *
  * A sessão chega do menu do Chatwoot por postMessage (`funil:pede-sessao` → `funil-sessao`, com checagem de origem); a conta vem do `?conta=N` do iframe
  * (só um PEDIDO: o servidor confere). Todo texto que vem do servidor entra por textContent (nunca innerHTML). O JavaScript não usa crase nem `${`, nem
  * `?.`, `??` ou lookbehind (iPhone antigo derruba o script inteiro): a página é um String.raw e só `__ORIGEM_CW__` e `__LOGO_DD__` são trocados.
@@ -11,6 +14,7 @@
 import { LOGO_DD_PNG } from './marca-dd.js';
 import { comContaNaPagina } from './conta-no-navegador.js';
 import { comSalvarNaPagina } from './tarefas-salvar-na-pagina.js';
+import { comCopiarNaPagina } from './ligar-copiar-js.js';
 
 const PAGINA = String.raw`<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -128,12 +132,24 @@ details[open]>summary{margin-bottom:8px}
 .cel-entrada{background:var(--chat);padding:6px 8px 12px;display:flex;gap:6px}
 .cel-entrada span{flex:1;background:var(--rec);color:var(--wa-sub);border-radius:20px;padding:8px 14px;font-size:13px}
 .cel-entrada i{width:36px;height:36px;border-radius:50%;background:var(--wa-top);flex:none}
+.lig{gap:12px}
+.lig-topo{display:flex;gap:10px;align-items:center;min-width:0}
+.lig-tit{display:grid;min-width:0}.lig-tit b{font:700 16px var(--f-head)}.lig-tit .dica{overflow-wrap:anywhere}
+.lig-num{font:700 22px/1.2 var(--f-ui);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;user-select:all}
+.lig-corpo{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center}
+.lig-acoes{display:grid;gap:10px;justify-items:start;min-width:0}
+.lig-qr{display:grid;gap:4px;justify-items:center;flex:none;max-width:100%}
+.lig-qr svg{display:block;width:164px;height:164px;max-width:100%;border:1px solid var(--line);border-radius:10px;background:#fff}
+.lig-res{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:12px}
+.lig-res .linha .bt{flex:1 1 130px}
+a.bt{text-decoration:none}
 @media (max-width:520px){.abas{flex-wrap:nowrap;max-width:100%;overflow-x:auto}.aba{padding:7px 9px;flex:none}body{padding-left:max(12px,env(safe-area-inset-left,0px));padding-right:max(12px,env(safe-area-inset-right,0px))}.card{padding:14px}.topo .un{margin-left:0;width:100%}.barra .dir{margin-left:0;width:100%}.barra .dir .bt{flex:1}.cel-tela{min-height:380px}}
 </style></head><body>
 <div class="topo"><img class="logo" src="__LOGO_DD__" alt="Doutor Digital" width="28" height="28"><b>Tarefas</b>
   <span class="un"><span id="modo" class="pill off" hidden></span><select id="unidadeSel" hidden aria-label="Unidade"></select><span id="unidadeNome"></span></span></div>
 <div id="avisos"></div>
 <div class="palco" id="corpo" hidden>
+  <div id="ligar"></div>
   <div id="faixaModo"></div>
   <div id="faixaConversa"></div>
   <div id="faixaZap"></div>
@@ -149,7 +165,7 @@ details[open]>summary{margin-bottom:8px}
 <div id="toast" class="toast" role="status" hidden></div>
 <script>
 (function(){
-  var CW = __ORIGEM_CW__, S = null, U = null, UNIDADES = [], D = null, ABA = 'hoje', QUEM = 'minhas', CONV = null, SO_CONV = true, FORM = null, tPoll = null, CARREGANDO = null, PAINEL = null;
+  var CW = __ORIGEM_CW__, S = null, U = null, UNIDADES = [], D = null, ABA = 'hoje', QUEM = 'minhas', CONV = null, SO_CONV = true, FORM = null, tPoll = null, CARREGANDO = null, PAINEL = null, LIGAR = null, LIGAR_SEQ = 0;
   var MENU = /[?&]menu=1/.test(location.search);
   var $ = function(id){ return document.getElementById(id); };
   function el(tag, cls, txt){ var e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
@@ -163,6 +179,7 @@ details[open]>summary{margin-bottom:8px}
   // ── servidor (com o login do Chatwoot de quem está usando) ──
   /*__CONTA_JS__*/
   /*__SALVAR_JS__*/
+  /*__COPIAR_JS__*/
   function cab(){ var h = { 'Content-Type': 'application/json' }; if (S) { h['X-CW-Token'] = S.token; h['X-CW-Client'] = S.client; h['X-CW-Uid'] = S.uid; } return h; }
   function pedirSessao(){ try { window.parent.postMessage({ event: 'funil:pede-sessao' }, CW); } catch (e) {} }
   async function api(method, path, body, ms){
@@ -723,6 +740,87 @@ details[open]>summary{margin-bottom:8px}
     dt.appendChild(cx); a.appendChild(dt);
   }
 
+  // ── «Ligar» (só dentro da conversa): o número pronto para o discador e o registro de como foi a ligação ──
+  function qrEmSvg(qr){
+    var ns = 'http://www.w3.org/2000/svg', borda = 4, tudo = qr.lado + borda * 2, s = document.createElementNS(ns, 'svg');
+    s.setAttribute('viewBox', (-borda) + ' ' + (-borda) + ' ' + tudo + ' ' + tudo); s.setAttribute('role', 'img'); s.setAttribute('aria-label', 'QR code: aponte a câmera do celular para abrir o discador com este número');
+    var f = document.createElementNS(ns, 'rect'); f.setAttribute('x', String(-borda)); f.setAttribute('y', String(-borda)); f.setAttribute('width', String(tudo)); f.setAttribute('height', String(tudo)); f.setAttribute('fill', '#fff'); s.appendChild(f);
+    var p = document.createElementNS(ns, 'path'); p.setAttribute('d', qr.caminho); p.setAttribute('fill', '#000'); p.setAttribute('shape-rendering', 'crispEdges'); s.appendChild(p);
+    return s;
+  }
+  async function carregarLigar(slug){
+    if (!CONV || MENU) return;
+    var id = CONV.conversaId, seq = ++LIGAR_SEQ;
+    try {
+      var l = await api('GET', '/api/public/tarefas/ligar?slug=' + enc(slug) + '&conversa=' + id);
+      if (seq !== LIGAR_SEQ || !CONV || CONV.conversaId !== id) return;
+      LIGAR = { slug: slug, dados: l, ocupado: false, erro: '' };
+    } catch (e) {
+      if (seq !== LIGAR_SEQ) return;
+      LIGAR = { slug: slug, dados: null, ocupado: false, erro: e.message };
+    }
+    desenharLigar();
+  }
+  function desenharLigar(){
+    var box = limpar($('ligar'));
+    if (!LIGAR || !CONV || MENU) return;
+    var c = el('section', 'card lig'), topo = el('div', 'lig-topo'), ic = el('span', 'tar-ico lig'), tit = el('div', 'lig-tit'), l = LIGAR.dados;
+    c.setAttribute('aria-label', 'Ligar');
+    ic.appendChild(icone('ligacao')); topo.appendChild(ic);
+    tit.appendChild(el('b', null, 'Ligar')); if (l && l.nome) tit.appendChild(el('span', 'dica', l.nome));
+    topo.appendChild(tit); c.appendChild(topo);
+    if (!l) {
+      c.appendChild(el('p', 'ruim', LIGAR.erro || 'Não consegui carregar o telefone agora.'));
+      var de = el('button', 'bt sec peq', 'Tentar de novo'); de.type = 'button'; de.addEventListener('click', function(){ carregarLigar(LIGAR.slug); });
+      c.appendChild(de); box.appendChild(c); return;
+    }
+    if (!l.telefone) {
+      c.appendChild(el('p', null, 'Este contato não tem um telefone válido cadastrado no CRM: não dá para ligar daqui.'));
+      box.appendChild(c); return;
+    }
+    var fone = l.telefone, corpo = el('div', 'lig-corpo'), ac = el('div', 'lig-acoes');
+    ac.appendChild(el('div', 'lig-num', fone.formatado));
+    var bs = el('div', 'linha');
+    var cp = el('button', 'bt sec', 'Copiar número'); cp.type = 'button';
+    cp.addEventListener('click', function(){ copiarNumero(fone.e164, function(ok){ if (ok) toast('Número copiado.'); else toast('Não consegui copiar: selecione o número na tela e copie.', true); }); });
+    bs.appendChild(cp);
+    if (/^tel:\+\d{8,15}$/.test(fone.tel)) {
+      var a = el('a', 'bt pri'); a.href = fone.tel; a.appendChild(document.createTextNode('Ligar pelo computador')); a.setAttribute('aria-label', 'Ligar para ' + fone.formatado + ' pelo computador');
+      bs.appendChild(a);
+    }
+    ac.appendChild(bs);
+    ac.appendChild(el('p', 'dica', 'Para ligar pelo WhatsApp, use o app no celular da recepção.'));
+    corpo.appendChild(ac);
+    if (l.qr) { var q = el('div', 'lig-qr'); q.appendChild(qrEmSvg(l.qr)); q.appendChild(el('span', 'dica', 'Câmera do celular: abre o discador')); corpo.appendChild(q); }
+    c.appendChild(corpo);
+    var res = el('div', 'lig-res');
+    res.appendChild(el('span', 'rot', 'Depois de ligar, registre:'));
+    var lin = el('div', 'linha');
+    [['atendeu', 'Atendeu'], ['nao_atendeu', 'Não atendeu']].forEach(function(r){
+      var b = el('button', 'bt sec', r[1]); b.type = 'button'; b.disabled = LIGAR.ocupado;
+      b.addEventListener('click', function(){ registrarLigacao(r[0], r[1]); });
+      lin.appendChild(b);
+    });
+    res.appendChild(lin);
+    res.appendChild(el('span', 'dica', l.ligacoes ? ('Ligações registradas nesta conversa: ' + l.ligacoes + '.') : 'Nenhuma ligação registrada nesta conversa ainda.'));
+    c.appendChild(res); box.appendChild(c);
+  }
+  async function registrarLigacao(resultado, rotulo){
+    if (!LIGAR || LIGAR.ocupado || !CONV) return;
+    var slug = LIGAR.slug, id = CONV.conversaId;
+    LIGAR.ocupado = true; desenharLigar();
+    try {
+      var r = await api('POST', '/api/public/tarefas/ligacao', { slug: slug, conversaId: id, resultado: resultado });
+      if (CONV && CONV.conversaId === id && LIGAR) { LIGAR.dados.ligacoes = r.ligacoes; LIGAR.ocupado = false; desenharLigar(); }
+      toast(r.repetida ? 'Esse registro já estava feito.' : ('Registrado: ' + rotulo.toLowerCase() + ' (' + r.ligacoes + 'ª ligação).') + (r.nota === false ? ' A nota na conversa não saiu: avise a Doutor Digital.' : ''), r.nota === false);
+    } catch (e) {
+      if (LIGAR) LIGAR.ocupado = false;
+      // sem status = a resposta se perdeu (o CRM pode ter gravado): relê a contagem verdadeira antes de a pessoa tentar de novo
+      if (!e.status) { toast('Sem resposta do CRM. Conferindo se o registro entrou…', true); await carregarLigar(slug); }
+      else { desenharLigar(); toast(e.message, true); }
+    }
+  }
+
   // ── entrada: sessão do Chatwoot pelo menu, unidade pelas caixas da pessoa ──
   // uma leitura por vez: quem pede enquanto outra voa divide a mesma; com forcar, espera a que voa e lê DE NOVO (depois de salvar, a lista tem de trazer a tarefa nova)
   function carregar(forcar){
@@ -770,7 +868,7 @@ details[open]>summary{margin-bottom:8px}
         var c = await api('GET', '/api/public/tarefas/contexto?slug=' + enc(UNIDADES[i].slug) + '&conversa=' + CONV.conversaId);
         CONV.nome = c.nome;
         if (!U || U.slug !== UNIDADES[i].slug) { if ($('unidadeSel')) $('unidadeSel').value = UNIDADES[i].slug; await escolherUnidade(UNIDADES[i]); }
-        faixaDaConversa(); desenhar();
+        faixaDaConversa(); desenhar(); carregarLigar(UNIDADES[i].slug);
         return;
       } catch (e) { /* esta unidade não é a da conversa */ }
     }
@@ -792,7 +890,7 @@ details[open]>summary{margin-bottom:8px}
       var c = d.data && d.data.conversation, id = c && Number(c.id);
       if (id && (!CONV || CONV.conversaId !== id)) {
         var nome = c.meta && c.meta.sender && c.meta.sender.name ? String(c.meta.sender.name) : '';
-        CONV = { conversaId: id, nome: nome }; SO_CONV = true; fecharForm();
+        CONV = { conversaId: id, nome: nome }; SO_CONV = true; fecharForm(); LIGAR_SEQ++; LIGAR = null; limpar($('ligar'));
         if (U && UNIDADES.length) acharUnidadeDaConversa(); else faixaDaConversa();
         if (D) { faixaDaConversa(); desenhar(); }
       }
@@ -806,5 +904,5 @@ details[open]>summary{margin-bottom:8px}
 
 /** A página. `origemChatwoot` = a origem do Chatwoot (só ela fala com a página por postMessage). */
 export function paginaDasTarefas(origemChatwoot: string): string {
-  return comSalvarNaPagina(comContaNaPagina(PAGINA.split('__ORIGEM_CW__').join(`origemDoPai(${JSON.stringify(origemChatwoot)})`).split('__LOGO_DD__').join(LOGO_DD_PNG)));
+  return comCopiarNaPagina(comSalvarNaPagina(comContaNaPagina(PAGINA.split('__ORIGEM_CW__').join(`origemDoPai(${JSON.stringify(origemChatwoot)})`).split('__LOGO_DD__').join(LOGO_DD_PNG))));
 }

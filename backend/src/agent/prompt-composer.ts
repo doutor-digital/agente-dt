@@ -2152,17 +2152,40 @@ export interface ComposeInput {
 }
 
 /**
+ * "bom dia" até 11:59, "boa tarde" das 12:00 às 17:59, "boa noite" dali em diante — mesmo corte usado em
+ * `renderFirstTurnBoost` e no roteiro que a Dra. Luana (Salto) mandou para a recepção em 03/12/2026.
+ */
+function cumprimentoDaHora(hora: number): string {
+  if (hora < 12) return 'bom dia';
+  if (hora < 18) return 'boa tarde';
+  return 'boa noite';
+}
+
+/**
  * «Agora: quinta-feira 19/11, 14:44 (horário da clínica).» — a hora que o papel da unidade manda usar («bom dia/boa tarde»,
  * nome da atendente por turno). Muda a cada minuto, então SÓ pode ir no bloco do turno, depois do ponto de cache; o prompt do
  * sistema cacheado nunca a vê. Vazio quando a unidade não pediu (todas, até alguém ligar `hora-no-turno`).
+ *
+ * Medido em Salto (sandbox, 05/12/2026, 11h5x BRT): SEM esta chave ligada, a IA chutou "boa noite" numa rodada e
+ * "boa tarde" na outra — nos dois casos era "bom dia". Dizer só a hora ("14:44") e deixar o modelo calcular o turno de
+ * cabeça falhou; agora o próprio texto já diz qual cumprimento usar, e manda não copiar o do paciente quando ele erra
+ * (fuso diferente do dele, mensagem de madrugada, ou só engano).
  */
 export function renderAgoraNoTurno(input: Pick<ComposeInput, 'unit' | 'horaNoTurno' | 'agora'>): string {
   if (!input.horaNoTurno) return '';
+  const agora = input.agora ?? new Date();
+  const tz = fusoDaUnidade(input.unit);
+  const hora = Number(agoraLocalISO(tz, agora).slice(11, 13));
+  const cumprimento = Number.isNaN(hora) ? null : cumprimentoDaHora(hora);
   return xmlBlock(
     'agora',
-    `${renderAgoraDoTurno(input.agora ?? new Date(), fusoDaUnidade(input.unit))}\n` +
+    `${renderAgoraDoTurno(agora, tz)}\n` +
       'O NOME da atendente segue o turno em que a conversa COMEÇOU (se você já se apresentou, mantenha o nome que usou). ' +
-      'O CUMPRIMENTO (bom dia, boa tarde, boa noite) é sempre pela hora de agora.',
+      'O CUMPRIMENTO (bom dia, boa tarde, boa noite) é sempre pela hora de agora' +
+      (cumprimento ? `: agora é "${cumprimento}"` : '') +
+      '.\n' +
+      '- NÃO copie o cumprimento que o paciente usou: se ele escrever "bom dia" de madrugada, de outro fuso ou só por ' +
+      'engano, responda com o cumprimento certo para a hora de agora, nunca com o dele.',
   );
 }
 

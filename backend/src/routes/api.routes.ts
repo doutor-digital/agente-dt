@@ -170,6 +170,7 @@ import {
 } from '../controllers/funil.controller.js';
 import { assistenteModeloPreenchidoHandler, assistenteAvaliarHandler, assistenteRespostasHandler, assistenteEstadoHandler, assistentePausaAcaoHandler, assistentePausaEstadoHandler, assistentePerguntarHandler, assistenteSugerirHandler } from '../controllers/assistente.controller.js';
 import { robosAutomacaoMudarHandler, robosAutomacoesHandler, robosEnviadosHandler, robosHandler, robosMudarHandler } from '../controllers/robos.controller.js';
+import { ligarInfoHandler, ligarRegistrarHandler } from '../controllers/ligar.controller.js';
 import { tarefasBuscarHandler, tarefasCancelarHandler, tarefasConfirmarHandler, tarefasContextoHandler, tarefasCriarHandler, tarefasEditarHandler, tarefasFeitaHandler, tarefasHandler, tarefasModelosHandler, tarefasRecentesHandler, tarefasResultadoHandler, tarefasZapHandler } from '../controllers/tarefas.controller.js';
 import { disparosAjusteHandler, disparosAprovarHandler, disparosCancelarHandler, disparosContarHandler, disparosHandler, disparosMontarHandler, disparosOndaHandler, disparosOpcoesHandler, disparosRelatorioHandler } from '../controllers/disparos.controller.js';
 import { agentePausarHandler, agentePausaVerHandler, agenteReligarHandler } from '../controllers/agente-pausa.controller.js';
@@ -469,6 +470,8 @@ apiRouter.get('/public/tarefas/recentes', tarefasRecentesHandler);
 apiRouter.get('/public/tarefas/modelos', tarefasModelosHandler);
 apiRouter.post('/public/tarefas', tarefasCriarHandler);
 apiRouter.post('/public/tarefas/zap', tarefasZapHandler);
+apiRouter.get('/public/tarefas/ligar', ligarInfoHandler);
+apiRouter.post('/public/tarefas/ligacao', ligarRegistrarHandler);
 apiRouter.post('/public/tarefas/:id/editar', tarefasEditarHandler);
 apiRouter.post('/public/tarefas/:id/cancelar', tarefasCancelarHandler);
 apiRouter.post('/public/tarefas/:id/confirmar', tarefasConfirmarHandler);
