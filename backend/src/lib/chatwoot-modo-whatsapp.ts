@@ -65,6 +65,8 @@ const ABERTA = `${R}[${MENU}] ${BARRA}`;
 const COND = 'html[data-dd-wa]:not([data-dd-wa-exp])';
 const LISTA = `${R} .conversations-list-wrap`;
 const LISTA_C = `${COND} .conversations-list-wrap`;
+// os botões do cabeçalho da lista (filtro, ordenar, recolher; o «voltar» do filtro aplicado): nunca os de dentro dos balões que abrem deles
+const CAB_BTN = [`${LISTA}>div:first-child>div>button`, `${LISTA}>div:first-child>div>div>button`];
 const LINHA = `${COND} .conversations-list .conversation`;
 // o cabeçalho de verdade da conversa (Chatwoot 4.19.1, medido no DOM) é o filho direto da coluna que CONTÉM `.actions--container` (resolver, mais ações) — não «o 1º filho»: a faixa roxa
 // do selo da Sofia (`data-dd-sofia-barra`, chatwoot-selo-sofia) e a faixa «Pausar a Sofia» (`data-dd-pausar`, chatwoot-botao-pausar) entram como 1º filho da conversa e NÃO são cabeçalho;
@@ -132,10 +134,12 @@ const REGRAS: string[] = [
   `${LISTA}{background:var(--dd-wa-lista);border-width:0 1px 0 0;border-style:solid;border-color:var(--dd-wa-borda);font-family:var(--dd-wa-fonte)}`,
   `${LISTA_C}{width:40vw!important;min-width:346px;flex:0 0 auto}`,
   `${LISTA}>div:first-child{height:64px;padding:10px 20px;gap:0}`,
-  `${LISTA}>div:first-child h1{font-size:22px;line-height:28px;font-weight:700;color:var(--dd-wa-verde)}`,
-  `${LISTA}>div:first-child button{width:40px;height:40px;border-radius:9999px;justify-content:center;color:var(--dd-wa-texto)}`,
-  `${LISTA}>div:first-child button:hover{background:var(--dd-wa-hover)}`,
-  `${LISTA}>div:first-child button span[class*="i-lucide"]{width:24px;height:24px}`,
+  `${LISTA}>div:first-child>div>h1{font-size:22px;line-height:28px;font-weight:700;color:var(--dd-wa-verde)}`,
+  // SÓ os botões do próprio cabeçalho (ChatListHeader.vue do 4.19.1): filho direto do grupo, ou do `div.relative` que embrulha o filtro/ordenar. Os balões «Filtrar conversas» e
+  // «Ordenar» moram MAIS FUNDO (div.absolute dentro do div.relative): com `button` solto, o círculo de 40 px pegava os selects e as opções deles («Res», «Per», «Aplicar filtros» num círculo)
+  `${CAB_BTN.join(',')}{width:40px;height:40px;border-radius:9999px;justify-content:center;color:var(--dd-wa-texto)}`,
+  `${CAB_BTN.map((b) => `${b}:hover`).join(',')}{background:var(--dd-wa-hover)}`,
+  `${CAB_BTN.map((b) => `${b} span[class*="i-lucide"]`).join(',')}{width:24px;height:24px}`,
   `${LISTA}>div:first-child>div:last-child{gap:0}`,
   `${LISTA}>div:nth-child(2){height:42px;padding:4px 10px 6px 20px;margin:0;border:0}`,
   `${LISTA}>div:nth-child(2) ul{gap:8px;padding:0;min-width:0}`,
