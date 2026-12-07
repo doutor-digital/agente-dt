@@ -1707,6 +1707,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-duplicados.ts',
   },
   {
+    id: 'chatwoot-rodizio',
+    chave: 'CHATWOOT_RODIZIO_SLUGS',
+    nome: 'Rodízio de conversas pelo turno (CRM)',
+    oQueFaz:
+      'A cada 2 min, dentro do horário da clínica, pega a conversa ABERTA da caixa oficial que está sem dona há mais de 5 min e entrega a quem está no turno, a que tem menos conversas abertas (online ou offline no app não importa). Quem está no turno vem do PONTO (bateu entrada e ainda não saiu; no almoço segue no turno por 90 min) ou, sem ponto, de uma escala fixa. Deixa uma nota privada «Atribuída pelo rodízio do turno». «Só no papel» só anota o que faria (log e histórico da unidade).',
+    pegadinha:
+      'Cobre o buraco da distribuição nativa do Chatwoot, que só atribui a quem está online no app. Nunca mexe em conversa que já tem dona, com a IA pausada ou com a Sofia atendendo, e nunca redistribui as que já existem. Ninguém no turno = não atribui. No máximo 10 por ciclo. Atribuir não muda a pausa da Sofia. Os usuários de sistema (robô, celular da unidade, painel) nunca recebem. A configuração (agentes, caixas, ponto ou escala) fica em CHATWOOT_RODIZIO_CONFIG no servidor. Decisão da Suzanne (07/12): pode ser ligada direto em Parauapebas, sem passar pelo «Só no papel» (por isso não tem exigeSecoAntes).',
+    risco: 'escreve-campo',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-rodizio.ts',
+  },
+  {
     id: 'chatwoot-vigia',
     chave: 'CHATWOOT_VIGIA_SLUGS',
     nome: 'Vigia de caixa parada (lead que não entra no CRM)',
