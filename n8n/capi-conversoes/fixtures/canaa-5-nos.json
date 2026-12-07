@@ -1,0 +1,76 @@
+{
+ "name": "FIXTURE · Canaã (só os 3 nós que o patch toca)",
+ "nodes": [
+  {
+   "name": "Config",
+   "type": "n8n-nodes-base.code",
+   "parameters": {
+    "jsCode": "// ═══ CONFIGURAÇÃO ÚNICA ═══════════════════════════════════════════════════\n// Todo id vive aqui. Id espalhado pelo fluxo é o que faz ninguém ter coragem\n// de mexer depois. Os dois primeiros campos são os únicos que você toca no\n// dia a dia — os outros só mudam se a Kommo ou a conta da Meta mudarem.\n\nconst cfg = {\n  // ── Os dois interruptores de segurança ───────────────────────────────────\n  // Com código preenchido, o evento aparece em Gerenciador de Eventos →\n  // \"Testar eventos\" e NÃO entra na otimização das campanhas. Comece com ele.\n  testEventCode: $env.META_CAPI_TEST_CODE || '',\n  // true = roda o fluxo inteiro, grava no banco e NÃO chama a Meta.\n  dryRun: String($env.META_CAPI_DRY_RUN || 'false').toLowerCase() === 'true',\n\n  // ── Destino na Meta ──────────────────────────────────────────────────────\n  // É o DATASET da conta de WhatsApp, não o pixel. Vem de\n  // GET /772790049203869/dataset. O fluxo anterior mandava para o pixel\n  // 1076495867156119 — a Meta aceita a chamada e a conversão não casa com o\n  // anúncio de CTWA.\n  graphVersion: $env.META_GRAPH_VERSION || 'v21.0',\n  dataset: '980359391255617',\n  wabaId: '772790049203869',\n\n  // ── Kommo (Canaã dos Carajás) ───────────────────────────────────────────────────\n  kommoSubdomain: 'doutorherniacanaa',\n  pipelineId: '13795955',            // funil COMERCIAL\n  unidade: 'canaa',\n\n  // Campos personalizados de LEAD\n  cfCtwaClid: 2445570,               // ⌂ ctwa_clid  (quem grava é o rastreio)\n  cfQualificacao: 2445468,           // ★ Qualificação (Quente/Morno/Frio)\n  enumQuente: 1841320,               // opção \"Quente\"\n  enumMorno: 1841322,                // opção \"Morno\" (também gera Lead, desde 2026-10-30)\n\n  // ── Etapa da Kommo → evento da Meta ──────────────────────────────────────\n  // LeadSubmitted não está neste mapa de propósito: ele exige DUAS condições\n  // (etapa + campo) e é decidido no nó \"Classificar etapa\".\n  statusQualificacao: '106813979',   // EM QUALIFICAÇÃO\n  etapas: {\n    '106813991': 'AddToCart',        // AGENDADO\n    '106814679': 'InitiateCheckout', // COMPARECEU  (consulta realizada)\n    '142':       'Purchase',         // GANHO / CONCLUÍDO\n  },\n\n  // A Meta recusa event_time com mais de 7 dias.\n  janelaDias: 7,\n\n  // Valor de TODO Purchase, em BRL. Modelado, não medido — o porquê está no\n  // comentário do nó \"Montar evento\". Mudar aqui muda a unidade inteira.\n  valorPurchase: 3500,\n  // v2: cadeia de eventos por etapa (backfill) e etapas pré-agendamento onde Quente = Lead — gerado em 2026-09-08\n  cadeia: {\"142\": [\"quente\", \"agendado\", \"compareceu\", \"ganho\"], \"106813991\": [\"quente\", \"agendado\"], \"106814679\": [\"quente\", \"agendado\", \"compareceu\"], \"110469767\": [\"quente\", \"agendado\", \"compareceu\"], \"110846007\": [\"quente\", \"agendado\"]},\n  preAgendado: [\"106446735\",\"106813979\",\"111237827\"],\n\n};\n\n// Marca de onde veio o disparo: o webhook da Kommo traz headers, o relógio não.\nreturn $input.all().map((item) => ({\n  json: { ...item.json, cfg, origem: (item.json && item.json.headers) ? 'kommo' : 'relogio' },\n}));\n"
+   }
+  },
+  {
+   "name": "Classificar etapa",
+   "type": "n8n-nodes-base.code",
+   "parameters": {
+    "jsCode": "// ═══ ETAPA DA KOMMO → EVENTOS DA META (v2, cadeia com backfill) ══════════════════\n// Regra do João (08/09/2026): todo lead QUENTE gera Lead; ao AGENDAR sai Lead (se ainda não\n// saiu) + AddToCart; COMPARECEU = InitiateCheckout; GANHO = Purchase. Nunca em dobro: o\n// event_id é determinístico (evento + lead) e o UNIQUE de capi_envios segura o repetido.\n//\n// O que muda em relação à v1:\n//  1. Lead sai com Quente em QUALQUER etapa pré-agendamento (Incoming, EM QUALIFICAÇÃO,\n//     EM ESPERA) — antes só em EM QUALIFICAÇÃO, e a SDR marca Quente onde o lead estiver.\n//  2. Cada etapa emite a CADEIA inteira até ela (cfg.cadeia, montada por nome de etapa no\n//     script de aplicação): lead que pulou etapa não fica com Purchase sem Lead/AddToCart.\n//  3. Um item de saída por evento (o resto do fluxo já trata lista).\nconst cfg = $('Config').first().json.cfg;\n\nfunction corpo(j) {\n  if (!j) return {};\n  if (typeof j === 'string') { try { return JSON.parse(j); } catch (e) { return {}; } }\n  if (typeof j.data === 'string') { try { return JSON.parse(j.data); } catch (e) { return j; } }\n  return j;\n}\n\nconst NOME = { quente: 'LeadSubmitted', qualificado: 'QualifiedLead', agendado: 'AddToCart', compareceu: 'InitiateCheckout', ganho: 'Purchase' };\nconst agora = Math.floor(Date.now() / 1000);\nconst saida = [];\n\nfor (const item of $input.all()) {\n  const lead = corpo(item.json);\n  if (!lead || !lead.id) continue;\n\n  const campos = new Map();\n  for (const f of (lead.custom_fields_values || [])) campos.set(Number(f.field_id), (f.values || [])[0] || {});\n  const clid = (campos.get(cfg.cfCtwaClid) || {}).value || null;\n  // Desde 2026-10-30 Morno também gera Lead. Mesmo event_id (quente-<lead>), então quem\n  // passa de Morno para Quente não conta duas vezes.\n  const qualif = Number((campos.get(cfg.cfQualificacao) || {}).enum_id);\n  const soQuente = qualif === cfg.enumQuente;\n  const quente = soQuente || (cfg.enumMorno != null && qualif === cfg.enumMorno);\n  const status = String(lead.status_id);\n\n  let eventos = [];\n  if (cfg.cadeia && cfg.cadeia[status]) eventos = [...cfg.cadeia[status]];\n  else if (quente && (cfg.preAgendado || [cfg.statusQualificacao]).includes(status)) eventos = ['quente'];\n  // QualifiedLead (2026-10-30) vem logo depois do Lead na ordem do funil, e evento mais\n  // fundo dispara os anteriores: antes do agendamento sai só com o campo Quente (Morno\n  // fica no Lead); da cadeia em diante sai sempre, mesmo sem o campo preenchido.\n  const temCadeia = !!(cfg.cadeia && cfg.cadeia[status]);\n  if (eventos.includes('quente') && (temCadeia || soQuente)) eventos.splice(eventos.indexOf('quente') + 1, 0, 'qualificado');\n\n  for (const ev of eventos) {\n    saida.push({ json: {\n      event_name: NOME[ev],\n      event_id: ev + '-' + lead.id,\n      event_time: agora,\n      ctwa_clid: clid,\n      kommo_lead_id: String(lead.id),\n      pipeline_id: String(lead.pipeline_id),\n      telefone: null,\n      wamid: null,\n      valor: ev === 'ganho' ? Number(lead.price || 0) : null,\n    }});\n  }\n}\n\nreturn saida;\n"
+   }
+  },
+  {
+   "name": "Montar evento",
+   "type": "n8n-nodes-base.code",
+   "parameters": {
+    "jsCode": "// ═══ MONTA O CORPO E DECIDE SE O EVENTO SAI ═══════════════════════════════\n// Ponto único de montagem: os dois caminhos (relógio e funil) convergem aqui.\n// Duplicar esta lógica seria garantir que as cópias divergissem na primeira\n// correção.\n//\n// Três campos precisam andar JUNTOS para a Meta casar a conversão com o\n// anúncio: action_source 'business_messaging', messaging_channel 'whatsapp' e\n// o ctwa_clid dentro de user_data. Faltando um, o evento é aceito e não\n// atribui nada — e o sintoma engana, porque aparece \"recebido\" no Gerenciador\n// de Eventos com zero atribuição, o que parece funcionamento.\n//\n// O resto do user_data é o que a Meta chama de advanced matching: quanto mais\n// sinal, maior a chance de casar o evento com a pessoa. ctwa_clid e\n// whatsapp_business_account_id vão CRUS (a Meta exige assim); todo dado\n// pessoal vai em SHA-256.\nconst cfg = $('Config').first().json.cfg;\nconst nodeCrypto = (typeof crypto !== 'undefined' && crypto.createHmac) ? crypto : require('crypto');\nconst agora = Math.floor(Date.now() / 1000);\n\nconst sha = (v) => nodeCrypto.createHash('sha256').update(String(v)).digest('hex');\n\n// Normalização exigida pela documentação: minúsculas, sem pontuação, sem\n// acento. \"José da Silva\" e \"jose da silva\" precisam gerar o mesmo hash, senão\n// o casamento simplesmente não acontece.\nfunction limpaNome(v) {\n  return String(v || '')\n    .normalize('NFD').replace(/[\\u0300-\\u036f]/g, '')   // tira acento\n    .toLowerCase()\n    .replace(/[^a-z\\s]/g, ' ')\n    .trim()\n    .replace(/\\s+/g, ' ');\n}\n\n// Telefone: só dígitos, com DDI, sem zeros à esquerda. O que vem de\n// ctwa_eventos já é o wa_id (5599...), que é o número da conta de WhatsApp da\n// pessoa — o identificador com maior chance de casar que existe aqui.\nfunction limpaTelefone(v) {\n  const d = String(v || '').replace(/\\D/g, '').replace(/^0+/, '');\n  return d.length >= 10 ? d : null;\n}\n\nconst saida = [];\n\nfor (const item of $input.all()) {\n  const d = item.json;\n\n  // Filtro de unidade primeiro: conversão de outro funil caindo neste dataset\n  // contamina a otimização das campanhas de Canaã dos Carajás, e o estrago é\n  // silencioso — ninguém vê, a campanha só piora.\n  if (String(d.pipeline_id) !== cfg.pipelineId) {\n    saida.push({ json: { ...d, _aprovado: false, motivo: 'unidade_fora_do_mapa' } });\n    continue;\n  }\n\n  // Sem clique não há o que atribuir. Não é erro: é lead de outra origem, e a\n  // razão entre descartes e envios é a sua taxa de cobertura real.\n  if (!d.ctwa_clid) {\n    saida.push({ json: { ...d, _aprovado: false, motivo: 'sem_ctwa_clid' } });\n    continue;\n  }\n\n  if (agora - Number(d.event_time) > cfg.janelaDias * 86400) {\n    saida.push({ json: { ...d, _aprovado: false, motivo: 'fora_da_janela_7d' } });\n    continue;\n  }\n\n  // ── user_data ────────────────────────────────────────────────────────────\n  const user_data = {\n    ctwa_clid: d.ctwa_clid,\n    whatsapp_business_account_id: cfg.wabaId,\n  };\n  const sinais = ['ctwa_clid'];\n\n  const telefone = limpaTelefone(d.telefone);\n  if (telefone) {\n    user_data.ph = sha(telefone);\n    // external_id dá à Meta uma chave estável para ligar ViewContent,\n    // LeadSubmitted e Purchase da MESMA pessoa. O telefone serve porque é o\n    // único id que existe nos dois lados do funil.\n    user_data.external_id = sha(telefone);\n    user_data.country = sha('br');\n    sinais.push('ph', 'external_id', 'country');\n  }\n\n  const nome = limpaNome(d.nome);\n  if (nome) {\n    const partes = nome.split(' ');\n    user_data.fn = sha(partes[0]);\n    sinais.push('fn');\n    if (partes.length > 1) {\n      user_data.ln = sha(partes[partes.length - 1]);\n      sinais.push('ln');\n    }\n  }\n\n  const evento = {\n    event_name: d.event_name,\n    event_time: Number(d.event_time),\n    action_source: 'business_messaging',\n    messaging_channel: 'whatsapp',\n    event_id: d.event_id,\n    user_data,\n  };\n\n  // Todo Purchase sai com o MESMO valor modelado — decisão do Gabriel em\n  // 31/08/2026. Duas razões: o `price` da Kommo espelha o valor da consulta\n  // (R$ 150–250) e não o do tratamento, subnotificando a receita em 7 a 19x; e\n  // quando o `price` vinha 0 o evento saía sem `currency`, que a Meta recusa\n  // com o subcode 2804010 (\"moeda ausente\"), perdendo a conversão calada.\n  // Ticket único mantém a otimização comparável entre as 8 unidades.\n  if (d.event_name === 'Purchase') {\n    evento.custom_data = { currency: 'BRL', value: cfg.valorPurchase };\n  }\n\n  saida.push({ json: {\n    ...d,\n    _aprovado: true,\n    unidade: cfg.unidade,\n    destino: cfg.dataset,\n    sinais: sinais.join(','),   // vai para o log: dá para medir a qualidade do match\n    corpo: {\n      data: [evento],\n      ...(cfg.testEventCode ? { test_event_code: cfg.testEventCode } : {}),\n    },\n  }});\n}\n\n// O nó Code tem UMA saída só: devolver [aprovados, descartados] faz o n8n ler\n// uma lista de listas e recusar tudo. Sai uma lista marcada, e o IF separa.\nreturn saida;\n"
+   }
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "INSERT INTO capi_descartes (motivo, event_name, kommo_lead_id, telefone, pipeline_id, detalhe)\nVALUES ($1,$2,$3,$4,$5,$6::jsonb);",
+    "options": {
+     "queryReplacement": "={{ [ $json.motivo, $json.event_name || null, $json.kommo_lead_id || null, $json.telefone || null, String($json.pipeline_id || ''), JSON.stringify({ event_id: $json.event_id, wamid: $json.wamid }) ] }}"
+    }
+   },
+   "name": "Registrar descarte",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.5,
+   "position": [
+    1000,
+    200
+   ],
+   "id": "c0000000-0000-4000-8000-000000000012",
+   "credentials": {
+    "postgres": {
+     "id": "y6Q1JmvPL4BodI9u",
+     "name": "Postgres - Rastreio CTWA"
+    }
+   }
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "-- Reserva ANTES de chamar a Meta: o event_id é UNIQUE, então dois webhooks\n-- para o mesmo lead não viram duas conversões. Conversão duplicada infla o\n-- ROAS e envenena a otimização da campanha.\n--\n-- O DO UPDATE devolve a linha de novo quando a tentativa anterior FALHOU, ou\n-- quando ficou pendurada em 'reservado' há mais de uma hora (execução morreu\n-- no meio). 'enviado' nunca é devolvido: o que saiu, saiu uma vez só.\n-- reservado_em NÃO é atualizado de propósito — é o marco da primeira tentativa.\nINSERT INTO capi_envios\n  (event_id, event_name, unidade, pixel_id, ctwa_clid, telefone, kommo_lead_id, wamid, valor, status)\nVALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'reservado')\nON CONFLICT (event_id) DO UPDATE\n   SET status = 'reservado'\n WHERE capi_envios.status = 'falhou'\n    OR capi_envios.status = 'simulado'   -- ensaio seco NAO queima o envio\n    OR (capi_envios.status = 'reservado'\n        AND capi_envios.reservado_em < now() - interval '1 hour')\nRETURNING event_id;",
+    "options": {
+     "queryReplacement": "={{ [ $json.event_id, $json.event_name, $json.unidade, $json.destino, $json.ctwa_clid, $json.telefone || null, $json.kommo_lead_id || null, $json.wamid || null, $json.valor || null ] }}"
+    }
+   },
+   "name": "Reservar envio",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.5,
+   "position": [
+    1000,
+    -100
+   ],
+   "id": "c0000000-0000-4000-8000-000000000013",
+   "credentials": {
+    "postgres": {
+     "id": "y6Q1JmvPL4BodI9u",
+     "name": "Postgres - Rastreio CTWA"
+    }
+   }
+  }
+ ],
+ "connections": {},
+ "settings": {
+  "executionOrder": "v1"
+ }
+}
