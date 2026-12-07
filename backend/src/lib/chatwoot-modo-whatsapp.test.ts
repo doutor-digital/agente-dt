@@ -13,7 +13,7 @@ process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
 process.env.DATABASE_URL ??= 'postgresql://u:p@localhost:5432/x';
 process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
-const { modoWhatsappJs, modoWhatsappContas, modoWhatsappLigado, CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
+const { modoWhatsappJs, caixasSemEnvio, modoWhatsappContas, modoWhatsappLigado, CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
 const { montarMenuJs } = await import('../controllers/funil.controller.js');
 const { seloSofiaJs } = await import('./chatwoot-selo-sofia.js');
 
@@ -121,8 +121,9 @@ test('o CSS: toda regra é escopada em html[data-dd-wa] (sem o atributo nada mud
   // o único `url(` é o ícone «list-checks» do botão Tarefas, EMBUTIDO (data:image/svg+xml): sem endereço, sem rede. O `xmlns` do SVG é um nome, não uma requisição
   const semIcone = CSS_MODO_WHATSAPP.replace(/url\("data:image\/svg\+xml;utf8,[^")]*"\)/g, '');
   assert.ok(!/url\(|@import|@font-face|https?:\/\//i.test(semIcone), 'nada externo');
+  // ÚNICA exceção de cor: a bolinha do contador do «Responder» usa #25d366 por pedido expresso da Suzanne (07/12, prévia aprovada); o resto segue sem a paleta da marca
   // o texto «Abra esta conversa no WhatsApp Business para ler.» é o nome do aplicativo da clínica, dito ao usuário (não é marca do modo)
-  assert.ok(!/whatsapp|clinicpro|#25D366|#128C7E|#075E54/i.test(CSS_MODO_WHATSAPP.replace(/data-dd-wa/g, '').replace('Abra esta conversa no WhatsApp Business para ler.', '')), 'sem o nome nem as cores da marca; só a paleta medida (tokens.json)');
+  assert.ok(!/whatsapp|clinicpro|#25D366|#128C7E|#075E54/i.test(CSS_MODO_WHATSAPP.replace(/data-dd-wa/g, '').replace('Abra esta conversa no WhatsApp Business para ler.', '').replace('background:#25d366;color:#fff', '')), 'sem o nome nem as cores da marca; só a paleta medida (tokens.json)');
   assert.ok(!/@font-face|font-display/i.test(CSS_MODO_WHATSAPP), 'a fonte deles não é baixada nem servida: só a pilha em texto');
   assert.ok(CSS_MODO_WHATSAPP.includes('--dd-wa-fonte:"Helvetica Neue",Helvetica,Arial,sans-serif'), 'a pilha de fontes de sistema');
   assert.ok(!/roboto/i.test(CSS_MODO_WHATSAPP), 'decisão do João: sem Roboto na pilha');
@@ -740,7 +741,7 @@ test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas
   assert.equal((JS.match(/fetch\(/g) ?? []).length, 1, 'um só ponto de rede');
   assert.ok(JS.includes("return fetch('/api/v1/accounts/' + c + '/' + caminho,"));
   const posts = JS.match(/cwApi\('POST'[^;]*;/g) ?? [];
-  assert.ok(posts.length >= 2 && posts.every((x) => x.includes("'/custom_attributes'")), 'só POST em custom_attributes');
+  assert.ok(posts.length >= 2 && posts.every((x) => x.includes("'/custom_attributes'") || x.includes("'conversations/filter?page=1'")), 'só POST em custom_attributes (e a consulta de leitura da pasta, que não grava)');
   assert.ok(!/cwApi\('(PUT|PATCH|DELETE)'/.test(JS) && !/toggle_status|assignments|\/messages|\/labels|\/contacts/.test(JS), 'nunca envia mensagem, resolve, atribui nem mexe em contato/etiqueta');
   const escutas = [...JS.matchAll(/document\.addEventListener\('(\w+)'/g)].map((m) => m[1]);
   assert.deepEqual(escutas, ['keydown', 'keydown', 'click', 'click', 'mouseover', 'mouseout', 'focusin', 'focusout', 'scroll'], 'escutas: teclado (nota/janela de tarefas e atalhos), clique (barra, nota, janela de tarefas), mouse/foco (só a dica do ícone) e rolagem');
@@ -2173,4 +2174,31 @@ test('RELÓGIO na lista: «⏱ 6 min» colorido quando o paciente espera (o wait
 test('pílula do dia ganha do rótulo do robô (`margin-top:22px!important` do chatwoot-rotulo-robo): a margem dela também é !important, senão a data cai por cima do balão anterior', () => {
   assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa] .message-bubble-container[data-dd-dia]{position:relative;margin-top:44px!important}'));
   assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa] .message-bubble-container[data-dd-dia][data-dd-rotulo]{margin-top:64px!important}'));
+});
+
+test('A) CRM_CAIXAS_SEM_ENVIO: ids lidos do servidor (lixo ignorado), entram no JS e a caixa da lista não vira número de envio nem etiqueta; sem a variável a lista é vazia', () => {
+  assert.deepEqual(caixasSemEnvio({ CRM_CAIXAS_SEM_ENVIO: ' 3, 7,x,0,3 ' } as NodeJS.ProcessEnv), [3, 7]);
+  assert.deepEqual(caixasSemEnvio({} as NodeJS.ProcessEnv), []);
+  const com = modoWhatsappJs({ [CHAVE]: '4', CRM_CAIXAS_SEM_ENVIO: '3' });
+  assert.ok(com.includes('SEM_ENVIO = [3]'), 'a lista do servidor chega ao navegador');
+  assert.ok(JS.includes('SEM_ENVIO = []') && !JS.includes('__SEM_ENVIO__'), 'sem a variável: lista vazia e nenhum marcador sobra');
+  assert.ok(JS.includes('SEM_ENVIO.indexOf(cx.id) >= 0 || NAO_ENVIA.test(n)'), 'a caixa da lista não é número de envio');
+  assert.ok(JS.includes('ns.length < 2'), 'sobrou um número só: a barra «Enviar por» fica escondida');
+  assert.doesNotThrow(() => new Function(com));
+});
+
+test('C) contador do «Responder»: bolinha #25d366 (11px bold, min 19px) com o total da pasta «Esperando humano»; só leitura; sem número, sem bolinha; a cada rota/60 s', () => {
+  assert.ok(CSS_MODO_WHATSAPP.includes('min-width:19px') && CSS_MODO_WHATSAPP.includes('background:#25d366;color:#fff;font:700 11px/1'));
+  assert.ok(JS.includes("acharPasta(pastas(), 'Esperando humano')") && JS.includes("cwApi('POST', 'conversations/filter?page=1', p.query)"), 'consulta a pasta pelo filtro nativo');
+  assert.ok(JS.includes('Date.now() - contResp.em < 60000') && JS.includes('rota === contResp.rota'), '60 s e troca de rota');
+  assert.ok(JS.includes('contResp.n = n > 0 ? n : null') && JS.includes('a.removeChild(b)'), 'zero ou erro = sem bolinha');
+  assert.ok(JS.includes('try { contarResponder(); pintarContador(); } catch (e) {}'));
+});
+
+test('B) botão «Respostas prontas»: raio Phosphor fill #e8a400 embutido (sem emoji), rótulo novo, continua abrindo a lista NATIVA de respostas prontas (insere sem enviar)', () => {
+  const fonte = readFileSync(new URL('./chatwoot-assistente-ui.ts', import.meta.url), 'utf8');
+  assert.ok(fonte.includes("botaoAtalho('raio', 'Respostas prontas',"), 'rótulo e ícone novos');
+  assert.ok(fonte.includes("sv.setAttribute('fill', '#e8a400')") && fonte.includes('licença MIT'), 'cor ouro e licença');
+  assert.ok(!fonte.includes("botaoAtalho('⚡'"), 'sem emoji no botão');
+  assert.ok(fonte.includes('abrirProntas(wrap)'), 'abre a lista nativa da conta (editada em Configurações > Respostas prontas)');
 });

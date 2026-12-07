@@ -44,6 +44,12 @@ export function modoWhatsappContas(env: NodeJS.ProcessEnv = process.env): number
   return [...new Set(ids)].sort((a, b) => a - b);
 }
 
+/** Lê `CRM_CAIXAS_SEM_ENVIO` (ex.: "3" ou "3,7"): ids das caixas que NÃO enviam mais (número desligado). Elas não aparecem em «Enviar por» nem nas etiquetas. Vazio = nenhuma. */
+export function caixasSemEnvio(env: NodeJS.ProcessEnv = process.env): number[] {
+  const ids = String(env.CRM_CAIXAS_SEM_ENVIO ?? '').split(',').map((x) => x.trim()).filter((x) => /^[1-9]d{0,9}$/.test(x)).map(Number);
+  return [...new Set(ids)].sort((a, b) => a - b);
+}
+
 export const modoWhatsappLigado = (env: NodeJS.ProcessEnv = process.env): boolean => modoWhatsappContas(env).length > 0;
 
 const R = 'html[data-dd-wa]';
@@ -390,6 +396,7 @@ const REGRAS: string[] = [
   `${R} [data-dd-filtros] a,${R} [data-dd-filtros] button{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;height:36px;padding:0 12px;border:1px solid var(--dd-wa-linha);border-radius:9999px;background:var(--dd-wa-lista);color:var(--dd-wa-texto);font:600 14px/1 var(--dd-wa-fonte);text-decoration:none;cursor:pointer;white-space:nowrap}`,
   `${R} [data-dd-filtros-grade] a{height:40px;border-radius:10px;white-space:normal}`,
   `${R} [data-dd-filtros] [aria-current="page"],${R} [data-dd-filtros] button[aria-expanded="true"],${R} [data-dd-filtros] button[data-dd-filtros-ativo]{background:var(--dd-wa-verde-claro);border-color:var(--dd-wa-verde-texto);color:var(--dd-wa-verde-texto)}`,
+  `${R} [data-dd-filtros] [data-dd-filtro-cont]{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:19px;height:19px;padding:0 5px;border-radius:9999px;background:#25d366;color:#fff;font:700 11px/1 var(--dd-wa-fonte)}`,
   `${R} [data-dd-filtros] a:focus-visible,${R} [data-dd-filtros] button:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
   // a secretária não edita nem apaga pasta (lápis e lixeira do cabeçalho da pasta); a administradora continua vendo
   `${R}[data-dd-wa-simples] .conversations-list-wrap button:has(.i-lucide-trash-2),${R}[data-dd-wa-simples] .conversations-list-wrap button:has(.i-lucide-pen-line){display:none!important}`,
@@ -490,7 +497,7 @@ export const CSS_MODO_WHATSAPP = REGRAS.join('\n');
 // String.raw: o que está aqui é o JavaScript que o navegador recebe. Sem crases nem «${» aqui dentro.
 const MODO_JS = String.raw`(function(){
   if (window.top !== window || window.__modoWhatsappDD) return; window.__modoWhatsappDD = 1;
-  var CONTAS = __CONTAS__, CSS = __CSS__, LOGICA = __LOGICA__;
+  var CONTAS = __CONTAS__, CSS = __CSS__, LOGICA = __LOGICA__, SEM_ENVIO = __SEM_ENVIO__;
   var ATRIBUTO = 'data-dd-wa', ESTILO = 'data-dd-wa-estilo', SAIDA = 'dd:modo-whatsapp';
   var fechou = false, estava = false, botao = null, vistoAte = 0, conversaVista = null;
 
@@ -908,6 +915,27 @@ const MODO_JS = String.raw`(function(){
     if (mais.textContent !== t) mais.textContent = t;
     if (escolhida) mais.setAttribute('data-dd-filtros-ativo', '1'); else mais.removeAttribute('data-dd-filtros-ativo');
   }
+  // ── contador do filtro «Responder»: quantas conversas a pasta «Esperando humano» tem (bolinha verde; sem número, sem bolinha). SÓ LEITURA: a pasta é refeita como
+  // consulta (POST conversations/filter, o mesmo que a tela do Chatwoot faz ao abrir a pasta; não grava nada). Atualiza a cada troca de rota e a cada 60 s.
+  var contResp = { n: null, em: 0, rota: '', pend: false };
+  function contarResponder(){
+    var p = acharPasta(pastas(), 'Esperando humano'), rota = location.pathname;
+    if (!p || !p.query || contResp.pend) return;
+    if (rota === contResp.rota && Date.now() - contResp.em < 60000) return;
+    if (Date.now() - contResp.em < 10000) return;
+    contResp.pend = true; contResp.em = Date.now(); contResp.rota = rota;
+    cwApi('POST', 'conversations/filter?page=1', p.query).then(function(r){
+      var m = r && (r.meta || (r.payload && r.payload.meta)), n = m && Number(m.all_count);
+      contResp.n = n > 0 ? n : null; contResp.pend = false;
+    }, function(){ contResp.n = null; contResp.pend = false; });
+  }
+  function pintarContador(){
+    var a = document.querySelector('[data-dd-filtros] a[data-dd-filtro-nome="Responder"]'); if (!a) return;
+    var b = a.querySelector('[data-dd-filtro-cont]'), n = contResp.n;
+    if (!n) { if (b) a.removeChild(b); return; }
+    if (!b) { b = document.createElement('span'); b.setAttribute('data-dd-filtro-cont', '1'); b.setAttribute('aria-label', 'conversas esperando'); a.appendChild(b); }
+    var t = String(n > 99 ? '99+' : n); if (b.textContent !== t) b.textContent = t;
+  }
   function atualizarFiltros(){
     var wrap = document.querySelector('.conversations-list-wrap'), lista = wrap && wrap.querySelector(':scope>.conversations-list'), conta = contaDaUrl();
     if (!wrap || !lista || conta === null) return;
@@ -928,7 +956,7 @@ const MODO_JS = String.raw`(function(){
   function caixas(){ var s = loja(), g = s && s.getters, v = g && g['inboxes/getInboxes']; return Array.isArray(v) ? v : []; }
   function tipoDaCaixa(cx){
     var n = String(cx.name || '');
-    if (NAO_ENVIA.test(n)) return null;
+    if (SEM_ENVIO.indexOf(cx.id) >= 0 || NAO_ENVIA.test(n)) return null;
     if (cx.channel_type === 'Channel::Whatsapp') return /an[uú]ncio/i.test(n) ? 'anuncios' : 'clinica';
     if (cx.channel_type === 'Channel::Api' && /n[aã]o oficial/i.test(n)) return 'naooficial';
     return null;
@@ -1610,6 +1638,7 @@ const MODO_JS = String.raw`(function(){
       try { marcarModeloNativo(); } catch (e) {}
       try { marcarAviso24(); } catch (e) {}
       try { atualizarFiltros(); } catch (e) {}
+      try { contarResponder(); pintarContador(); } catch (e) {}
       try { atualizarNumeros(); } catch (e) {}
       try { marcarNomes(); } catch (e) {}
       try { atualizarMenu(); } catch (e) {}
@@ -1649,5 +1678,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env): string {
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP)).split('__LOGICA__').join(logicaCrmEnxutoJs());
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
 }

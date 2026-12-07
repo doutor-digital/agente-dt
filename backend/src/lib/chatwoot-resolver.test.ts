@@ -84,9 +84,9 @@ test('janela do menu: parseia, mesma regra, só o botão «Resolver», deixa res
 // estes números mudam junto (o teste diz qual).
 // Renovado de propósito (feat/crm-pausar-clinica, 04/12): «Vai para Agente › Para revisar» virou «Vai para Cuidar da Sofia › Para revisar» e «Aparece em Agente › Para revisar» virou «Aparece em Cuidar da Sofia › Para revisar» (o item do menu mudou de nome); só esses dois textos mudaram (+9 bytes cada).
 const DE_MAIN: Array<[Record<string, string>, number, string]> = [
-  [{}, 37059, '8a25dc585046c24ec4c58f284949ef871b050e604c0f8ae0d9d6abf0e6344104'],
-  [{ CHATWOOT_RESOLVER_OBRIGATORIO: '0' }, 37060, '0f2b7ea3661cb933725a7447eee3977d7bfe3f19f3074668f87cb3d10268541f'],
-  [{ CHATWOOT_ATALHOS: '0' }, 37060, 'a5e6d5330f3fc03a03dc4822ff06267eac799b87abe51cdf6725e4ca8f60c6de'],
+  [{}, 37777, '8430902c0f88aac5bb0a7854836d0799005c4de4c5a0bb17fdf20fa12dacfd4b'],
+  [{ CHATWOOT_RESOLVER_OBRIGATORIO: '0' }, 37778, 'b1fbd077a7e465036312256b6a84b6e3cb421911dd9d213b2d0c7fbdef397c12'],
+  [{ CHATWOOT_ATALHOS: '0' }, 37778, '33f2923bcef49e0fc3edd26beed78ee17e45561bc567274e8c25fa2b71f06f79'],
 ];
 
 test('SEM «lembrete» o JS da janela sai BYTE A BYTE igual ao de main (tamanho e SHA-256); «1» e variável ausente idênticos', async () => {
