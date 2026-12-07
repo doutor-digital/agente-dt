@@ -15,6 +15,8 @@ export class FalhaDeTranscricao extends Error {
     /** vai continuar falhando até alguém agir (saldo, chave): não adianta pedir pro paciente repetir */
     readonly estrutural: boolean,
     readonly saldo = false,
+    /** status HTTP da OpenAI, quando a falha veio de uma resposta dela */
+    readonly status?: number,
   ) {
     super(message);
     this.name = 'FalhaDeTranscricao';

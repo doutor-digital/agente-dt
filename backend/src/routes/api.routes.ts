@@ -1,3 +1,4 @@
+import { cartoesParaJuntarHandler } from '../controllers/cartoes-para-juntar.controller.js';
 import { prisma } from '../lib/prisma.js';
 import { Router } from 'express';
 import { handleKommoWebhook } from '../controllers/webhook.controller.js';
@@ -128,6 +129,13 @@ import {
   getWhatsappTemplatesHandler,
   syncWhatsappCostsHandler,
 } from '../controllers/whatsapp-costs.controller.js';
+import { instagramPostsV1Handler, instagramResumoV1Handler, instagramSerieV1Handler } from '../controllers/metricas-v1-instagram.controller.js';
+import { instagramConectarHandler, instagramRetornoHandler } from '../controllers/metricas-v1-instagram-conectar.controller.js';
+import { fontesV1Handler, rotaV1NaoExiste, whatsappCustosV1Handler, whatsappModelosV1Handler } from '../controllers/metricas-v1.controller.js';
+import { funilV1Handler } from '../controllers/metricas-v1-funil.controller.js';
+import {
+  anunciosAnunciosV1Handler, anunciosCampanhasV1Handler, anunciosContasV1Handler, anunciosEscolherContaV1Handler, anunciosResumoV1Handler, anunciosSerieV1Handler,
+} from '../controllers/metricas-v1-anuncios.controller.js';
 import {
   getPromptPerformanceHandler,
   getConversationEvaluationHandler,
@@ -136,7 +144,44 @@ import {
 } from '../controllers/prompts.controller.js';
 import { loginHandler, logoutHandler, meHandler } from '../controllers/auth.controller.js';
 import { playgroundRunHandler } from '../controllers/playground.controller.js';
+import {
+  publicAprendizadosConversaHandler,
+  publicAprendizadosHandler,
+  publicAprendizadosLigarHandler,
+  publicAprendizadosPreviaHandler,
+  publicAprendizadosSalvarHandler, testarIaPausadasHandler, testarIaUnidadesHandler } from '../controllers/aprendizados.controller.js';
+import {
+  funilCaixasHandler,
+  funilHojeHandler,
+  funilOportunidadesHandler,
+  funilMarketingHandler,
+  funilGestorHandler,
+  funilGestaoHandler,
+  funilCamposHandler,
+  funilConversaHandler,
+  funilMensagemHandler,
+  funilMoverHandler,
+  funilNotaHandler,
+  funilNovoHandler,
+  funilQuadroHandler,
+  funilResponsavelHandler,
+  funilTarefaFeitaHandler,
+  funilTarefaHandler,
+} from '../controllers/funil.controller.js';
+import { assistenteModeloPreenchidoHandler, assistenteAvaliarHandler, assistenteRespostasHandler, assistenteEstadoHandler, assistentePausaAcaoHandler, assistentePausaEstadoHandler, assistentePerguntarHandler, assistenteSugerirHandler } from '../controllers/assistente.controller.js';
+import { robosAutomacaoMudarHandler, robosAutomacoesHandler, robosEnviadosHandler, robosHandler, robosMudarHandler } from '../controllers/robos.controller.js';
+import { ligarInfoHandler, ligarRegistrarHandler } from '../controllers/ligar.controller.js';
+import { tarefasBuscarHandler, tarefasCancelarHandler, tarefasConfirmarHandler, tarefasContextoHandler, tarefasCriarHandler, tarefasEditarHandler, tarefasFeitaHandler, tarefasHandler, tarefasModelosHandler, tarefasRecentesHandler, tarefasResultadoHandler, tarefasZapHandler } from '../controllers/tarefas.controller.js';
+import { disparosAjusteHandler, disparosAprovarHandler, disparosCancelarHandler, disparosContarHandler, disparosHandler, disparosMontarHandler, disparosOndaHandler, disparosOpcoesHandler, disparosRelatorioHandler } from '../controllers/disparos.controller.js';
+import { agentePausarHandler, agentePausaVerHandler, agenteReligarHandler } from '../controllers/agente-pausa.controller.js';
+import { agenteDetalheHandler, agenteNovoPedidoHandler, agentePainelHandler, agentePedidosHandler, agenteRegistroHandler, agenteRevisarHandler } from '../controllers/agente-chatwoot.controller.js';
+import { agenteKommoEstadoHandler, agenteKommoNovoPedidoHandler, agenteKommoPainelHandler, agenteKommoPausadasHandler, agenteKommoPedidosHandler, agenteKommoResultadosHandler } from '../controllers/agente-kommo.controller.js';
+import { centralChamadoFeitoHandler, centralChamadosHandler, centralEstadoHandler, centralGeralHandler, centralPessoaHandler } from '../controllers/central.controller.js';
+import { lidaEvolutionHandler } from '../lib/chatwoot-lida.js';
+import { eventoChatwootHandler } from '../lib/chatwoot-ia.js';
+import { kapsoProxyHandler } from '../controllers/kapso-proxy.controller.js';
 import { saudeIaHandler } from '../controllers/saude-ia.controller.js';
+import { saudeIaExternaHandler } from '../controllers/saude-externa.controller.js';
 import { listChangeLogHandler } from '../controllers/change-log.controller.js';
 import {
   listLessonsHandler,
@@ -163,6 +208,7 @@ import {
 } from '../controllers/users.controller.js';
 import { KommoService } from '../services/kommo.service.js';
 import { requireAuth, requireSuperAdmin, requireUnitAccess } from '../middleware/auth.js';
+import { extensao } from '../controllers/extensao.controller.js';
 import {
   publicPausarHandler,
   publicRetomarHandler,
@@ -193,7 +239,7 @@ import { widgetPassoEntendiHandler, widgetPassosHandler, widgetHorariosHandler, 
   widgetSugestaoMotivoHandler,
   widgetUsarMotivoHandler, widgetNumerosHandler, widgetPacienteHandler, widgetPingHandler, widgetSyncHandler } from '../controllers/widget-franquia.controller.js';
 import { widgetConflitoHandler, widgetEscolherPacienteHandler } from '../controllers/widget-conflito.controller.js';
-import { ponteCartaoHandler, pontePausarHandler, ponteResumoIaHandler, ponteRetomarHandler } from '../controllers/ponte.controller.js';
+import { ponteCartaoHandler, pontePausarHandler, ponteResumoIaHandler, ponteRetomarHandler, pontePassarSofiaHandler, ponteTodosEstadoHandler, ponteTodosHandler } from '../controllers/ponte.controller.js';
 import { copilotoPerguntarHandler, copilotoVozSessaoHandler } from '../controllers/copiloto.controller.js';
 import { ponteContadorHandler, ponteFilaHandler } from '../controllers/ponte-fila.controller.js';
 import { ponteCamposHandler, ponteGuiaHandler, ponteMoverHandler } from '../controllers/ponte-guia.controller.js';
@@ -214,15 +260,32 @@ import {
   chaveDeServicoOuSessao,
 } from '../controllers/cerebro.controller.js';
 import { listarAltaHandler, decidirAltaHandler } from '../controllers/alta.controller.js';
+import { iaApiHandler } from '../controllers/ia-unidade.controller.js';
 import { previaCargaHandler, aplicarCargaHandler } from '../controllers/franquia-carga.controller.js';
 import {
   listarAutomacoesHandler,
   definirAutomacaoHandler,
   limparAutomacaoHandler,
   redeAutomacoesHandler,
+  rodarFaxinaHandler,
   simulacoesHandler,
 } from '../controllers/automacoes.controller.js';
 import { digitandoHandler } from '../controllers/whatsapp-meta.controller.js';
+import { suporteMenuWebhookHandler } from '../controllers/suporte-menu.controller.js';
+import { telegramChamadosWebhookHandler } from '../controllers/suporte-bot-chamados.controller.js';
+import { joaoofTelegramWebhookHandler } from '../controllers/joaoof-telegram.controller.js';
+import {
+  apagarConhecimentoHandler,
+  criarConhecimentoHandler,
+  editarConhecimentoHandler,
+  listarConhecimentoHandler,
+  lerPausaHandler,
+  listarDemandasHandler,
+  mudarPausaHandler,
+  reabrirHandler,
+  resolverHandler,
+} from '../controllers/suporte-painel.controller.js';
+import { mandarParaClaudeHandler, proximaHandler, resultadoHandler } from '../controllers/suporte-claude.controller.js';
 import {
   ligacaoCombinarHandler,
   ligacaoDesligarHandler,
@@ -254,6 +317,28 @@ apiRouter.post('/webhooks/salesbot', handleSalesbotWebhook);
 // Ligação pelo WhatsApp: webhook `calls` da Meta (repassado pelo n8n com X-DD-Token, ou direto com a assinatura).
 apiRouter.get('/webhooks/whatsapp/ligacoes', webhookLigacoesVerifyHandler);
 apiRouter.post('/webhooks/whatsapp/ligacoes', webhookLigacoesHandler);
+// Menu de suporte no WhatsApp (instância analista-dt do Evolution). Também aceita o caminho com o nome do evento, caso o webhook por evento esteja ligado.
+apiRouter.post('/webhooks/suporte-menu', suporteMenuWebhookHandler);
+apiRouter.post('/webhooks/suporte-menu/:evento', suporteMenuWebhookHandler);
+// Comandos /pausar /voltar /status do @ddchamados_bot (Telegram). O segredo vem no cabeçalho X-Telegram-Bot-Api-Secret-Token, nunca na URL.
+apiRouter.post('/webhooks/telegram-chamados', telegramChamadosWebhookHandler);
+// Joaoof (27/11/2026): a volta do João pelo Telegram. Segredo no cabeçalho; sem JOAOOF_TELEGRAM_SEGREDO recusa tudo.
+apiRouter.post('/webhooks/telegram-joaoof', joaoofTelegramWebhookHandler);
+// Painel do suporte (suporte.doutordigitalconsultoria.com): só administrador geral.
+apiRouter.get('/suporte/demandas', requireAuth, requireSuperAdmin, listarDemandasHandler);
+apiRouter.post('/suporte/demandas/:protocolo/resolver', requireAuth, requireSuperAdmin, resolverHandler);
+apiRouter.post('/suporte/demandas/:protocolo/reabrir', requireAuth, requireSuperAdmin, reabrirHandler);
+apiRouter.get('/suporte/conhecimento', requireAuth, requireSuperAdmin, listarConhecimentoHandler);
+apiRouter.post('/suporte/conhecimento', requireAuth, requireSuperAdmin, criarConhecimentoHandler);
+apiRouter.put('/suporte/conhecimento/:id', requireAuth, requireSuperAdmin, editarConhecimentoHandler);
+apiRouter.delete('/suporte/conhecimento/:id', requireAuth, requireSuperAdmin, apagarConhecimentoHandler);
+apiRouter.post('/suporte/demandas/:protocolo/claude', requireAuth, requireSuperAdmin, mandarParaClaudeHandler);
+// Botão Pausar/Retomar do painel (a mesma chave do /pausar do Telegram).
+apiRouter.get('/suporte/pausa', requireAuth, requireSuperAdmin, lerPausaHandler);
+apiRouter.post('/suporte/pausa', requireAuth, requireSuperAdmin, mudarPausaHandler);
+// Trabalhador do agente de suporte (Claude Code na VPS, usuário isolado): só com a chave de serviço SUPORTE_CLAUDE_CHAVE.
+apiRouter.post('/suporte/claude/proxima', proximaHandler);
+apiRouter.post('/suporte/claude/:protocolo/resultado', resultadoHandler);
 
 apiRouter.get('/integrations/:unitSlug/session-stats/:leadId', sessionStatsHandler);
 apiRouter.get('/integrations/sla-report', slaReportHandler);
@@ -306,7 +391,25 @@ apiRouter.get('/health/ready', async (_req, res) => {
   }
 });
 
+/** Saúde da IA para o vigia externo (GitHub Actions): ok/degradado/fora. Fechada sem HEALTH_IA_TOKEN; ver o controller. */
+apiRouter.get('/health/ia', saudeIaExternaHandler);
+
 apiRouter.post('/auth/login', loginHandler);
+
+// Extensão «Doutor Digital no WhatsApp Web» (painel lateral do Chrome; 03/12/2026): token próprio por unidade, só a origem da extensão.
+// A extensão NUNCA envia mensagem nem lê o texto das conversas — aqui também não existe rota que envie.
+apiRouter.post('/extensao/login', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().login(req, res));
+apiRouter.post('/extensao/logout', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().logout(req, res));
+apiRouter.get('/extensao/eu', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().eu(req, res));
+apiRouter.post('/extensao/conversa', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().conversa(req, res));
+apiRouter.post('/extensao/saude', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().saude(req, res));
+apiRouter.post('/extensao/sinal', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().sinal(req, res));
+apiRouter.post('/extensao/pausa', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().pausar(req, res));
+apiRouter.delete('/extensao/pausa', (req, res, next) => extensao().soDaExtensao(req, res, next), (req, res) => extensao().religar(req, res));
+// administração dos tokens (sessão do painel, super-administrador)
+apiRouter.get('/extensao/tokens', requireAuth, requireSuperAdmin, (req, res) => extensao().listarTokens(req, res));
+apiRouter.delete('/extensao/tokens/:id', requireAuth, requireSuperAdmin, (req, res) => extensao().revogarToken(req, res));
+apiRouter.post('/extensao/revogar', requireAuth, requireSuperAdmin, (req, res) => extensao().revogarDoEmail(req, res));
 
 // Recepção pausa a Sofia pela página /pausa/:slug com o código da unidade (sem sessão).
 apiRouter.get('/public/pausa/:slug', publicStatusHandler);
@@ -316,6 +419,101 @@ apiRouter.delete('/public/pausa/:slug', publicRetomarHandler);
 apiRouter.get('/public/pausa/:slug/lead/:leadId', publicLeadStatusHandler);
 apiRouter.post('/public/pausa/:slug/lead/:leadId', publicLeadPausarHandler);
 apiRouter.delete('/public/pausa/:slug/lead/:leadId', publicLeadRetomarHandler);
+
+// A unidade ensina a Sofia pela página /aprendizados/:slug com o código da unidade (sem sessão; chave aprendizados-pela-unidade).
+apiRouter.get('/public/aprendizados/:slug', publicAprendizadosHandler);
+apiRouter.post('/public/aprendizados/:slug', publicAprendizadosSalvarHandler);
+apiRouter.post('/public/aprendizados/:slug/previa', publicAprendizadosPreviaHandler);
+apiRouter.post('/public/aprendizados/:slug/conversa', publicAprendizadosConversaHandler);
+apiRouter.post('/public/aprendizados/:slug/regra/:id', publicAprendizadosLigarHandler);
+// "Testar a IA" no menu do Chatwoot: unidades da atendente e conversas com a IA pausada (login do Chatwoot).
+apiRouter.get('/public/testar-ia/unidades', testarIaUnidadesHandler);
+apiRouter.get('/public/testar-ia/pausadas', testarIaPausadasHandler);
+// tela Agente do Chatwoot (13/11): resumo dos 👍/👎, revisar 👎 e pedidos à Doutor Digital — login do Chatwoot da atendente
+apiRouter.get('/public/agente/painel', agentePainelHandler);
+apiRouter.get('/public/agente/detalhe', agenteDetalheHandler);
+apiRouter.get('/public/agente/pausa', agentePausaVerHandler);
+apiRouter.post('/public/agente/pausa', agentePausarHandler);
+apiRouter.post('/public/agente/pausa/retomar', agenteReligarHandler);
+apiRouter.post('/public/agente/avaliacoes/:id/revisar', agenteRevisarHandler);
+apiRouter.get('/public/agente/pedidos', agentePedidosHandler);
+apiRouter.post('/public/agente/pedidos', agenteNovoPedidoHandler);
+apiRouter.get('/public/agente/registro', agenteRegistroHandler);
+// tela Agente das unidades do Kommo (24/11): página /agente/:slug com o código da unidade (sem sessão). Ensinar/Testar/Pausar/Conferir usam as rotas acima de /pausa, /aprendizados e /ia.
+apiRouter.get('/public/agente-kommo/:slug/estado', agenteKommoEstadoHandler);
+apiRouter.get('/public/agente-kommo/:slug/painel', agenteKommoPainelHandler);
+apiRouter.get('/public/agente-kommo/:slug/pausadas', agenteKommoPausadasHandler);
+apiRouter.get('/public/agente-kommo/:slug/resultados', agenteKommoResultadosHandler);
+apiRouter.get('/public/agente-kommo/:slug/pedidos', agenteKommoPedidosHandler);
+apiRouter.post('/public/agente-kommo/:slug/pedidos', agenteKommoNovoPedidoHandler);
+// tela Robôs do Chatwoot (14/11): lista, enviados e configuração por robô — login do Chatwoot; só administrador altera
+apiRouter.get('/public/robos', robosHandler);
+apiRouter.get('/public/robos/enviados', robosEnviadosHandler);
+apiRouter.get('/public/robos/automacoes', robosAutomacoesHandler);
+apiRouter.post('/public/robos/automacoes/:id', robosAutomacaoMudarHandler);
+apiRouter.post('/public/robos/:regra', robosMudarHandler);
+// tela Disparos do Chatwoot (16/11): filtrar, escolher o modelo aprovado, prévia, aprovar e acompanhar — login do Chatwoot; aprovar só quem a unidade ou a administração autoriza
+apiRouter.get('/public/disparos', disparosHandler);
+apiRouter.get('/public/disparos/opcoes', disparosOpcoesHandler);
+apiRouter.get('/public/disparos/relatorio', disparosRelatorioHandler);
+apiRouter.post('/public/disparos/contar', disparosContarHandler);
+apiRouter.post('/public/disparos/ondas', disparosMontarHandler);
+apiRouter.get('/public/disparos/ondas/:id', disparosOndaHandler);
+apiRouter.post('/public/disparos/ondas/:id/aprovar', disparosAprovarHandler);
+apiRouter.post('/public/disparos/ondas/:id/cancelar', disparosCancelarHandler);
+apiRouter.post('/public/disparos/ajuste', disparosAjusteHandler);
+// tela Tarefas do Chatwoot (18/11): mensagem agendada, ligação e lembrete. Login do Chatwoot; o WhatsApp das meninas só a administração da Doutor Digital cadastra
+apiRouter.get('/public/tarefas', tarefasHandler);
+apiRouter.get('/public/tarefas/buscar', tarefasBuscarHandler);
+apiRouter.get('/public/tarefas/contexto', tarefasContextoHandler);
+apiRouter.get('/public/tarefas/recentes', tarefasRecentesHandler);
+apiRouter.get('/public/tarefas/modelos', tarefasModelosHandler);
+apiRouter.post('/public/tarefas', tarefasCriarHandler);
+apiRouter.post('/public/tarefas/zap', tarefasZapHandler);
+apiRouter.get('/public/tarefas/ligar', ligarInfoHandler);
+apiRouter.post('/public/tarefas/ligacao', ligarRegistrarHandler);
+apiRouter.post('/public/tarefas/:id/editar', tarefasEditarHandler);
+apiRouter.post('/public/tarefas/:id/cancelar', tarefasCancelarHandler);
+apiRouter.post('/public/tarefas/:id/confirmar', tarefasConfirmarHandler);
+apiRouter.post('/public/tarefas/:id/feita', tarefasFeitaHandler);
+apiRouter.post('/public/tarefas/:id/resultado', tarefasResultadoHandler);
+// Funil de etapas do Chatwoot (Dashboard App): chave X-Funil-Chave derivada do token do Chatwoot (sem sessão).
+apiRouter.post('/public/central/estado', centralEstadoHandler);
+apiRouter.post('/public/central/geral', centralGeralHandler);
+apiRouter.post('/public/central/pessoa', centralPessoaHandler);
+// Evolution → Chatwoot: "lida" (✓✓) do que sai pelo celular da unidade. Chave em ?k= (mascarada no log).
+apiRouter.post('/public/evolution/lida', lidaEvolutionHandler);
+// Chatwoot → agente-dt: mensagem nova do paciente (transcrição do áudio + Sofia em seco). Chave em ?k= (mascarada no log).
+apiRouter.post('/public/chatwoot/evento', eventoChatwootHandler);
+// Chatwoot (canal nativo WhatsApp Cloud) → Kapso: troca Bearer por X-API-Key e repassa (kapso-proxy.controller.ts).
+apiRouter.all(/^\/public\/kapso-meta\/(.+)$/, (req, res) => void kapsoProxyHandler(req, res));
+apiRouter.post('/public/central/chamados', centralChamadosHandler);
+apiRouter.post('/public/central/chamados/feito', centralChamadoFeitoHandler);
+apiRouter.get('/public/funil/quadro', funilQuadroHandler);
+apiRouter.get('/public/funil/caixas', funilCaixasHandler);
+apiRouter.get('/public/funil/hoje', funilHojeHandler);
+apiRouter.get('/public/funil/oportunidades', funilOportunidadesHandler);
+apiRouter.get('/public/funil/marketing', funilMarketingHandler);
+apiRouter.get('/public/funil/gestor', funilGestorHandler);
+apiRouter.get('/public/funil/gestao', funilGestaoHandler);
+apiRouter.post('/public/funil/mover', funilMoverHandler);
+apiRouter.get('/public/funil/conversa/:id', funilConversaHandler);
+apiRouter.post('/public/funil/campos', funilCamposHandler);
+apiRouter.post('/public/funil/responsavel', funilResponsavelHandler);
+apiRouter.post('/public/funil/nota', funilNotaHandler);
+apiRouter.post('/public/funil/mensagem', funilMensagemHandler);
+apiRouter.post('/public/funil/tarefa', funilTarefaHandler);
+apiRouter.post('/public/funil/tarefa/:id/feita', funilTarefaFeitaHandler);
+apiRouter.post('/public/funil/novo', funilNovoHandler);
+// Assistente da atendente no Chatwoot (v1: só lê e sugere). Login do Chatwoot da própria pessoa; desligada sem CHATWOOT_ASSISTENTE_SLUGS.
+apiRouter.get('/public/assistente/estado', assistenteEstadoHandler);
+apiRouter.post('/public/assistente/sugerir', assistenteSugerirHandler);
+apiRouter.post('/public/assistente/perguntar', assistentePerguntarHandler);
+apiRouter.get('/public/assistente/pausa', assistentePausaEstadoHandler);
+apiRouter.post('/public/assistente/pausa', assistentePausaAcaoHandler);
+apiRouter.post('/public/assistente/avaliar', assistenteAvaliarHandler);
+apiRouter.get('/public/assistente/respostas', assistenteRespostasHandler);
+apiRouter.post('/public/assistente/modelo-preenchido', assistenteModeloPreenchidoHandler);
 
 // Widgets privados do Kommo (coluna do cartão) leem a agenda da franquia com chave por unidade (sem sessão).
 apiRouter.get('/public/widget/:slug/ping', widgetPingHandler);
@@ -335,6 +533,11 @@ apiRouter.get('/public/widget/:slug/ponte/fila', ponteFilaHandler);
 apiRouter.post('/public/widget/:slug/ponte/pausa', pontePausarHandler);
 apiRouter.delete('/public/widget/:slug/ponte/pausa', ponteRetomarHandler);
 apiRouter.post('/public/widget/:slug/ponte/resumo-ia', ponteResumoIaHandler);
+// "🤖 Passar para a Sofia": o histórico da conversa no WhatsApp Web vira contexto e a Sofia assume este paciente (responde pelo Kommo).
+apiRouter.post('/public/widget/:slug/ponte/passar-sofia', pontePassarSofiaHandler);
+// "Sofia atende todos": fura a janela de horário da IA da unidade até uma hora (máx. 24 h).
+apiRouter.get('/public/widget/:slug/ponte/todos', ponteTodosEstadoHandler);
+apiRouter.post('/public/widget/:slug/ponte/todos', ponteTodosHandler);
 // Copiloto da recepção (v1: só lê, explica e sugere campos — nunca grava). Chave por unidade; só nas unidades de COPILOTO_UNIDADES.
 apiRouter.post('/public/widget/:slug/copiloto/perguntar', copilotoPerguntarHandler);
 // Voz em tempo real: só emite o acesso temporário; o áudio vai do navegador direto para a OpenAI.
@@ -376,6 +579,8 @@ apiRouter.post('/public/widget/:slug/ligacao/chamada/:id/desligar', ligacaoDesli
 // ALTA nunca é automática: o gatilho dela dispara um bot sem nenhuma condição.
 apiRouter.get('/public/alta/:slug', listarAltaHandler);
 apiRouter.post('/public/alta/:slug', decidirAltaHandler);
+// A recepção vê a Sofia e as colunas pela página /ia/:slug (mesmo código da unidade, só leitura).
+apiRouter.get('/public/ia/:slug', iaApiHandler);
 
 // "Digitando…" + tique azul. Quem chama é o n8n do rastreio, que é quem tem o
 // `wamid` do webhook cru da Meta; a decisão de acender fica aqui.
@@ -449,6 +654,27 @@ apiRouter.post('/disparo/ondas/:id/cancelar', chaveDeServicoOuSessao(requireAuth
 apiRouter.get('/integracoes', chaveDeServicoOuSessao(requireAuth, requireSuperAdmin), listarChavesHandler);
 apiRouter.get('/integracoes/painel', requireAuth, requireSuperAdmin, painelIntegracoesHandler);
 apiRouter.put('/integracoes/:slug/:provedor', requireAuth, requireSuperAdmin, salvarChaveHandler);
+
+// API de métricas da Meta (`/api/v1`, SÓ leitura): a autenticação é a sessão do Chatwoot + gestão da conta, conferida DENTRO de cada handler
+// (não é o requireAuth do console). Acima dele de propósito: sem isto o requireAuth responderia 401 de «console» a uma sessão do Chatwoot.
+apiRouter.get('/v1/fontes', fontesV1Handler);
+apiRouter.get('/v1/whatsapp/custos', whatsappCustosV1Handler);
+apiRouter.get('/v1/whatsapp/modelos', whatsappModelosV1Handler);
+apiRouter.get('/v1/anuncios/resumo', anunciosResumoV1Handler);
+apiRouter.get('/v1/anuncios/campanhas', anunciosCampanhasV1Handler);
+apiRouter.get('/v1/anuncios/anuncios', anunciosAnunciosV1Handler);
+apiRouter.get('/v1/anuncios/serie', anunciosSerieV1Handler);
+apiRouter.get('/v1/anuncios/contas', anunciosContasV1Handler);
+apiRouter.get('/v1/funil', funilV1Handler);
+// a ÚNICA escrita de `/v1`: a gestão escolhe a conta de anúncios da clínica (só vale id que o token da clínica enxerga)
+apiRouter.post('/v1/anuncios/conta', anunciosEscolherContaV1Handler);
+apiRouter.get('/v1/instagram/resumo', instagramResumoV1Handler);
+apiRouter.get('/v1/instagram/posts', instagramPostsV1Handler);
+apiRouter.get('/v1/instagram/serie', instagramSerieV1Handler);
+// ligar o alcance: o endereço de autorização (sessão do CRM, só a administradora) e o RETORNO fixo que a Meta chama (sem sessão: vale o `state` assinado e de uso único)
+apiRouter.get('/v1/instagram/conectar', instagramConectarHandler);
+apiRouter.get('/v1/instagram/conectar/retorno', instagramRetornoHandler);
+apiRouter.use('/v1', rotaV1NaoExiste);
 
 apiRouter.use(requireAuth);
 
@@ -532,6 +758,7 @@ apiRouter.get('/reports/errors', reportErrorsHandler);
 apiRouter.get('/reports/whatsapp-cost', reportWhatsappCostHandler);
 
 apiRouter.get('/units/:id/lead-field-rules', requireUnitAccess, listLeadFieldRulesHandler);
+apiRouter.get('/units/:id/cartoes-para-juntar', requireUnitAccess, cartoesParaJuntarHandler);
 apiRouter.get(
   '/units/:id/lead-field-rules/coverage',
   requireUnitAccess,
@@ -583,6 +810,7 @@ apiRouter.post('/units/:id/implantacao/carga', requireSuperAdmin, aplicarCargaHa
 apiRouter.get('/automacoes/rede', requireSuperAdmin, redeAutomacoesHandler);
 apiRouter.get('/units/:id/automacoes', requireSuperAdmin, listarAutomacoesHandler);
 apiRouter.get('/units/:id/automacoes/:automacao/simulacoes', requireSuperAdmin, simulacoesHandler);
+apiRouter.post('/units/:id/automacoes/faxina-do-mes/rodar', requireSuperAdmin, rodarFaxinaHandler);
 apiRouter.put('/units/:id/automacoes/:automacao', requireSuperAdmin, definirAutomacaoHandler);
 apiRouter.delete('/units/:id/automacoes/:automacao', requireSuperAdmin, limparAutomacaoHandler);
 apiRouter.post('/units/:id/spine/cancel-schedule', requireUnitAccess, cancelScheduleHandler);

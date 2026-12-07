@@ -291,6 +291,7 @@ export interface Unit {
   personaCompanyName: string | null;
   personaTone: 'casual' | 'formal' | 'friendly' | null;
   personaGreeting: string | null;
+  personaAgentName?: string | null;
   personaResponseLength: 'curta' | 'normal' | 'detalhada';
   personaLanguage: 'pt-BR' | 'en-US' | 'es-ES' | 'fr-FR';
   personaResponseDelaySec: number;
@@ -615,6 +616,8 @@ export interface MetaIntegrationCard {
   hasAccessToken: boolean;
   webhookUrl: string;
   cost: null | {
+    /** moeda dos valores `...Usd` abaixo (a da WABA); o nome é legado */
+    currency: string;
     monthSpentUsd: number;
     monthVolume: number;
     todayCostUsd: number;
@@ -648,12 +651,14 @@ export interface IntegrationsResponse {
 export interface WhatsappCostsResponse {
   unit: { id: string; slug: string; name: string; wabaId: string | null };
   range: { from: string; to: string };
+  /** `costUsd` (aqui e nas listas abaixo) está na moeda `totals.currency`; o `budget` é sempre em US$ */
   totals: { volume: number; costUsd: number; currency: string; rowsCount: number };
   byCategory: Array<{ pricingCategory: string; volume: number; costUsd: number }>;
   byType: Array<{ pricingType: string; volume: number; costUsd: number }>;
   byCountry: Array<{ country: string; volume: number; costUsd: number }>;
   timeline: Array<{ date: string; volume: number; costUsd: number }>;
   budget: {
+    cambioUsado: number | null;
     monthlyUsd: number;
     spentUsd: number;
     pctUsed: number;
@@ -681,6 +686,8 @@ export interface WhatsappTemplateRow {
 
 export interface WhatsappTemplatesResponse {
   unit: { id: string; slug: string; name: string };
+  /** moeda dos `costUsd` (a da WABA; nome legado) */
+  currency: string;
   range: { from: string; to: string };
   totals: { sent: number; delivered: number; read: number; clicked: number; costUsd: number };
   templates: WhatsappTemplateRow[];
@@ -1159,6 +1166,8 @@ export interface SpineLeadLink {
   agendadoPara?: string | null;
   status: 'ok' | 'falhou' | 'ignorado';
   motivo: string | null;
+  /** De onde veio o vínculo "ok": criado por nós, ou o telefone já era lead/paciente na franquia. `null` se não é "ok". */
+  tipo?: 'criado' | 'lead-ja-existia' | 'paciente-ja-existia' | null;
   tentativas: number;
   createdAt: string;
   updatedAt: string;
@@ -1176,8 +1185,10 @@ export interface SpineConferencia {
 export interface SpineLeadLinksResponse {
   links: SpineLeadLink[];
   total: number;
+  /** Criados por nós hoje (o que já existia na franquia vai em `hojeJaExistiam`). */
   hoje: number;
-  contagem: { ok: number; falhou: number; ignorado: number };
+  hojeJaExistiam?: { lead: number; paciente: number };
+  contagem: { ok: number; falhou: number; ignorado: number; jaExistiam?: { lead: number; paciente: number } };
   conferencia: SpineConferencia;
 }
 
@@ -1215,6 +1226,8 @@ export interface SpineLeadPendente {
   spineIdSchedule?: number | null;
   agendadoPara?: string | null;
   situacao: 'pronto' | 'sem-nome' | 'falhou' | 'enviado';
+  /** Só quando o vínculo é "ok": criado por nós, ou o telefone já era lead/paciente na franquia. */
+  tipo?: 'criado' | 'lead-ja-existia' | 'paciente-ja-existia' | null;
   motivo: string | null;
   tentativas: number;
 }
@@ -1228,7 +1241,7 @@ export interface SpinePendentesResponse {
 export interface SpinePatientPreview {
   ok: boolean;
   motivo?: string;
-  etapa?: 'desligado' | 'sem-lead' | 'ja-cadastrado' | 'nome-incompleto' | 'sem-contato' | 'pronto';
+  etapa?: 'desligado' | 'sem-lead' | 'ja-existe' | 'ja-cadastrado' | 'nome-incompleto' | 'sem-contato' | 'pronto';
   payload?: {
     name: string;
     whatsapp: string | null;

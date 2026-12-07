@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Doutor Digital</title>
+    <link rel="stylesheet" href="painel.css" />
+  </head>
+  <body>
+    <header class="topo">
+      <strong>Doutor Digital</strong>
+      <span id="unidade" class="unidade"></span>
+      <button id="sair" class="link" type="button" hidden>Sair</button>
+    </header>
+
+    <main>
+      <section id="entrar" hidden>
+        <h2>Entrar</h2>
+        <p class="dica">Use o mesmo e-mail e a mesma senha do CRM da clínica.</p>
+        <form id="form-entrar" autocomplete="on">
+          <label>Unidade <input id="f-unidade" required autocomplete="off" placeholder="doutor-hernia-parauapebas" /></label>
+          <label>E-mail <input id="f-email" type="email" required autocomplete="username" /></label>
+          <label>Senha <input id="f-senha" type="password" required autocomplete="current-password" /></label>
+          <button type="submit" class="primario">Entrar</button>
+        </form>
+      </section>
+
+      <section id="aviso" class="aviso" hidden></section>
+
+      <section id="manual" hidden>
+        <label>Telefone do paciente
+          <input id="f-telefone" inputmode="tel" placeholder="(94) 98432-5883" />
+        </label>
+        <button id="buscar" type="button" class="primario">Buscar</button>
+      </section>
+
+      <section id="candidatos" hidden>
+        <h2>Qual é o paciente?</h2>
+        <ul id="lista-candidatos"></ul>
+      </section>
+
+      <section id="cartao" hidden>
+        <h2 id="c-nome"></h2>
+        <p><span id="c-tipo" class="selo"></span> <span id="c-etapa" class="selo secundario"></span></p>
+        <dl id="c-dados"></dl>
+        <p id="c-ia" class="ia"></p>
+        <div class="botoes">
+          <button id="b-pausar" type="button" class="atencao">Pausar IA nesta conversa</button>
+          <button id="b-religar" type="button" hidden>Religar IA</button>
+        </div>
+        <div class="botoes">
+          <button id="b-lead" type="button">Lead qualificado</button>
+          <button id="b-agendou" type="button">Agendou</button>
+        </div>
+        <p id="c-resultado" class="resultado" role="status"></p>
+      </section>
+
+      <section id="sem-cartao" hidden>
+        <p id="sem-cartao-texto"></p>
+      </section>
+    </main>
+
+    <footer>
+      <button id="digitar" type="button" class="link" hidden>Digitar o telefone</button>
+      <span class="nunca">Esta extensão nunca envia mensagem nem lê as suas conversas.</span>
+    </footer>
+
+    <script src="config.js"></script>
+    <script src="api.js"></script>
+    <script src="visao.js"></script>
+    <script src="painel.js"></script>
+  </body>
+</html>

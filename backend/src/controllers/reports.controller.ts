@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { buildCsv, buildPdf, reportFilename, type ReportRow, type ReportSpec } from '../lib/reports.js';
+import { moedaDe, somarPorMoeda } from '../lib/whatsapp-moeda.js';
+import { moedaDaUnidade } from '../lib/whatsapp-moeda-db.js';
 
 const querySchema = z.object({
   format: z.enum(['csv', 'pdf']).default('csv'),
@@ -385,7 +387,7 @@ export async function reportWhatsappCostHandler(req: Request, res: Response): Pr
   const scope = resolveUnitScope(req, parsed.data.unitId);
 
   const aggregates = await prisma.whatsappCostDaily.groupBy({
-    by: ['unitId', 'pricingCategory', 'pricingType', 'country'],
+    by: ['unitId', 'pricingCategory', 'pricingType', 'country', 'currency'],
     where: {
       date: { gte: range.from, lt: range.to },
       ...(scope.unitId ? { unitId: scope.unitId } : {}),
@@ -403,31 +405,47 @@ export async function reportWhatsappCostHandler(req: Request, res: Response): Pr
     : [];
   const unitSlug = new Map(units.map((u) => [u.id, u.slug]));
 
-  const rows: ReportRow[] = aggregates.map((a) => ({
-    unit: unitSlug.get(a.unitId) ?? a.unitId,
-    categoria: a.pricingCategory,
-    tipo: a.pricingType,
-    pais: a.country || '(agregado)',
-    volume: a._sum.volume ?? 0,
-    custo_usd: (a._sum.costUsd?.toNumber() ?? 0).toFixed(6),
-  }));
-  rows.sort((a, b) => Number(b.custo_usd) - Number(a.custo_usd));
+  // Uma WABA é cobrada numa moeda só: vale a da linha mais recente da unidade. Linhas antigas ainda marcadas USD pelo erro do
+  // sync (que assumia dólar) têm o número certo da moeda da WABA; sem isto a mesma unidade sairia em duas moedas.
+  const moedaPorUnidade = new Map<string, string>(
+    await Promise.all(
+      unitIds.map(async (unitId): Promise<[string, string]> => [unitId, await moedaDaUnidade(unitId)]),
+    ),
+  );
+  const juntas = new Map<string, { unit: string; categoria: string; tipo: string; pais: string; volume: number; moeda: string; custo: number }>();
+  for (const a of aggregates) {
+    const unit = unitSlug.get(a.unitId) ?? a.unitId;
+    const moeda = moedaPorUnidade.get(a.unitId) ?? moedaDe(a.currency);
+    const pais = a.country || '(agregado)';
+    const k = [unit, a.pricingCategory, a.pricingType, pais, moeda].join('|');
+    const e = juntas.get(k) ?? { unit, categoria: a.pricingCategory, tipo: a.pricingType, pais, volume: 0, moeda, custo: 0 };
+    e.volume += a._sum.volume ?? 0;
+    e.custo += a._sum.costUsd?.toNumber() ?? 0;
+    juntas.set(k, e);
+  }
+  const rows: ReportRow[] = [...juntas.values()].map((e) => ({ ...e, custo: e.custo.toFixed(6) }));
+  // a coluna `cost_usd` guarda o valor NA MOEDA da WABA: não se ordena nem se soma BRL com USD
+  rows.sort((a, b) => String(a.moeda).localeCompare(String(b.moeda)) || Number(b.custo) - Number(a.custo));
 
   const totalVolume = aggregates.reduce((sum, a) => sum + (a._sum.volume ?? 0), 0);
-  const totalCost = aggregates.reduce((sum, a) => sum + (a._sum.costUsd?.toNumber() ?? 0), 0);
+  const totaisPorMoeda = somarPorMoeda(aggregates, (a) => a._sum.costUsd?.toNumber() ?? 0, (a) => moedaPorUnidade.get(a.unitId) ?? a.currency);
+  const totalTexto = Object.entries(totaisPorMoeda)
+    .map(([m, v]) => `${m === 'USD' ? 'US$' : m === 'BRL' ? 'R$' : m} ${v.toFixed(4)}`)
+    .join(' + ');
 
   const spec: ReportSpec = {
     title: 'Custo WhatsApp (Meta)',
     subtitle: `Período: ${fmtDate(range.from)} → ${fmtDate(
       new Date(range.to.getTime() - 1),
-    )} · ${scope.unitId ? `Unit: ${unitSlug.get(scope.unitId) ?? scope.unitId}` : 'Todas as units'} · ${totalVolume.toLocaleString('pt-BR')} mensagens · $${totalCost.toFixed(4)}`,
+    )} · ${scope.unitId ? `Unit: ${unitSlug.get(scope.unitId) ?? scope.unitId}` : 'Todas as units'} · ${totalVolume.toLocaleString('pt-BR')} mensagens · ${totalTexto || 'US$ 0.0000'}`,
     columns: [
       { key: 'unit', label: 'Unit', width: 1 },
       { key: 'categoria', label: 'Categoria', width: 1.4 },
       { key: 'tipo', label: 'Tipo', width: 1.2 },
       { key: 'pais', label: 'País', width: 0.8 },
       { key: 'volume', label: 'Mensagens', width: 1 },
-      { key: 'custo_usd', label: 'Custo USD', width: 1 },
+      { key: 'moeda', label: 'Moeda', width: 0.6 },
+      { key: 'custo', label: 'Custo (na moeda)', width: 1 },
     ],
     rows,
     footer: `Gerado em ${fmtDateTime(new Date())} · fonte: Meta pricing_analytics`,

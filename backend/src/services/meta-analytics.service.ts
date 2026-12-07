@@ -50,7 +50,10 @@ export interface PricingAnalyticsRow {
 export interface PricingAnalyticsResult {
   rows: PricingAnalyticsRow[];
   totalVolume: number;
+  /** soma na moeda da WABA (`currency`), apesar do nome legado */
   totalCostUsd: number;
+  /** moeda da WABA (ISO 4217) */
+  currency: string;
 }
 
 export interface TemplateAnalyticsRow {
@@ -64,11 +67,14 @@ export interface TemplateAnalyticsRow {
   read: number;
   clicked: number;
   costUsd: number;
-  currency: string;
+  /** `null` = a moeda da WABA não foi resolvida; o custo do template é sempre 0 (a consulta não pede COST), então não importa */
+  currency: string | null;
 }
 
 export interface TemplateAnalyticsResult {
   rows: TemplateAnalyticsRow[];
+  /** `true` = a Meta recusou porque os insights de modelo estão desligados na WABA (código 1/4182004): `rows` vazio NÃO quer dizer «ninguém enviou» */
+  insightsDesligados?: boolean;
 }
 
 export interface MessageTemplate {
@@ -108,10 +114,12 @@ function toStr(v: unknown): string {
 export interface FetchPricingArgs {
   start: number;
   end: number;
+  /** moeda da WABA (de `fetchWabaCurrency`, resolvida UMA vez por unidade pelo chamador): sem ela o custo não se grava */
+  currency: string;
   granularity?: 'HALF_HOUR' | 'DAILY' | 'MONTHLY';
 }
 
-interface PricingDataPoint {
+export interface PricingDataPoint {
   start?: number | string;
   end?: number | string;
   country?: string | null;
@@ -139,18 +147,73 @@ interface PricingRoot {
   }>;
 }
 
-function extractCost(raw: PricingDataPoint['cost']): { amount: number; currency: string } {
-  if (raw === null || raw === undefined) return { amount: 0, currency: 'USD' };
+/**
+ * `currency: null` = a Meta mandou o custo como número puro, sem moeda. NÃO é "USD": é a moeda da própria WABA
+ * (`fetchWabaCurrency`). Assumir USD gravava real como dólar nas WABAs em BRL (Taubaté, Rio Verde, Boituva,
+ * Bebedouro) e inflava o custo ~5,6× em quem convertia pelo câmbio.
+ */
+export function extractCost(raw: PricingDataPoint['cost']): { amount: number; currency: string | null } {
+  if (raw === null || raw === undefined) return { amount: 0, currency: null };
   if (typeof raw === 'number' || typeof raw === 'string') {
-    return { amount: toNum(raw), currency: 'USD' };
+    return { amount: toNum(raw), currency: null };
   }
-  return { amount: toNum(raw.value), currency: raw.currency ?? 'USD' };
+  return { amount: toNum(raw.value), currency: normalizarMoeda(raw.currency) };
 }
 
-function normalizePricingPoint(
+/** ISO 4217 em maiúsculas (3 letras) ou `null`. Nunca inventa moeda. */
+export function normalizarMoeda(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const m = v.trim().toUpperCase();
+  return /^[A-Z]{3}$/.test(m) ? m : null;
+}
+
+const WABA_CURRENCY_TTL_MS = 6 * 60 * 60 * 1000;
+const wabaCurrencyCache = new Map<string, { currency: string; expiresAt: number }>();
+
+/** Só para teste. */
+export function _limparCacheMoedaWaba(): void {
+  wabaCurrencyCache.clear();
+}
+
+/**
+ * Moeda em que a Meta cobra esta WABA: `GET /{waba}?fields=currency`. Uma chamada por WABA a cada 6 h (cache em
+ * memória). Falhou ou veio vazio = ERRO, nunca "USD" por palpite: o chamador não grava custo sem saber a moeda.
+ */
+export async function fetchWabaCurrency(
+  unit: Pick<Unit, 'metaWabaId' | 'metaAccessToken'>,
+): Promise<CallEnvelope<string>> {
+  if (!unitHasAnalyticsCreds(unit)) {
+    return { ok: false, error: 'sem metaWabaId ou metaAccessToken' };
+  }
+  const waba = String(unit.metaWabaId);
+  const hit = wabaCurrencyCache.get(waba);
+  if (hit && hit.expiresAt > Date.now()) return { ok: true, data: hit.currency };
+  try {
+    const res = await axios.get<{ currency?: string }>(`${META_GRAPH_BASE}/${waba}`, {
+      params: { fields: 'currency', access_token: unit.metaAccessToken },
+      timeout: REQUEST_TIMEOUT_MS,
+      validateStatus: () => true,
+    });
+    if (res.status < 200 || res.status >= 300) {
+      const body = res.data as unknown as { error?: MetaErrorBody };
+      return { ok: false, status: res.status, error: body?.error?.message ?? `HTTP ${res.status}`, meta: body?.error };
+    }
+    const currency = normalizarMoeda(res.data?.currency);
+    if (!currency) return { ok: false, status: res.status, error: 'a Meta não informou a moeda da WABA' };
+    wabaCurrencyCache.set(waba, { currency, expiresAt: Date.now() + WABA_CURRENCY_TTL_MS });
+    return { ok: true, status: res.status, data: currency };
+  } catch (err) {
+    const { status, message } = describeAxiosError(err);
+    logger.warn({ err, unitWaba: unit.metaWabaId }, 'fetchWabaCurrency falhou');
+    return { ok: false, status, error: message };
+  }
+}
+
+export function normalizePricingPoint(
   parentStart: number,
   parentEnd: number,
   pt: PricingDataPoint,
+  wabaCurrency: string,
 ): PricingAnalyticsRow {
   const { amount, currency } = extractCost(pt.cost);
   return {
@@ -162,8 +225,9 @@ function normalizePricingPoint(
     phoneNumber: toStr(pt.phone_number),
     tier: toStr(pt.tier),
     volume: toNum(pt.volume),
+    // `costUsd` é o NOME da coluna (legado): o valor está em `currency`, a moeda da WABA.
     costUsd: amount,
-    currency,
+    currency: currency ?? wabaCurrency,
   };
 }
 
@@ -174,6 +238,8 @@ export async function fetchPricingAnalytics(
   if (!unitHasAnalyticsCreds(unit)) {
     return { ok: false, error: 'sem metaWabaId ou metaAccessToken' };
   }
+  const wabaCurrency = normalizarMoeda(args.currency);
+  if (!wabaCurrency) return { ok: false, error: 'moeda da WABA não informada' };
   const granularity = args.granularity ?? 'DAILY';
   const params = {
     start: args.start,
@@ -202,7 +268,7 @@ export async function fetchPricingAnalytics(
       const parentEnd = toNum(bucket.end);
       if (Array.isArray(bucket.data_points) && bucket.data_points.length > 0) {
         for (const pt of bucket.data_points) {
-          rows.push(normalizePricingPoint(parentStart, parentEnd, pt));
+          rows.push(normalizePricingPoint(parentStart, parentEnd, pt, wabaCurrency));
         }
         continue;
       }
@@ -211,14 +277,14 @@ export async function fetchPricingAnalytics(
         || bucket.volume !== undefined
         || bucket.cost !== undefined
       ) {
-        rows.push(normalizePricingPoint(parentStart, parentEnd, bucket as PricingDataPoint));
+        rows.push(normalizePricingPoint(parentStart, parentEnd, bucket as PricingDataPoint, wabaCurrency));
       }
     }
 
     const totalVolume = rows.reduce((s, r) => s + r.volume, 0);
     const totalCostUsd = rows.reduce((s, r) => s + r.costUsd, 0);
 
-    return { ok: true, status: res.status, data: { rows, totalVolume, totalCostUsd } };
+    return { ok: true, status: res.status, data: { rows, totalVolume, totalCostUsd, currency: wabaCurrency } };
   } catch (err) {
     const { status, message } = describeAxiosError(err);
     logger.warn({ err, unitWaba: unit.metaWabaId }, 'fetchPricingAnalytics falhou');
@@ -255,6 +321,8 @@ interface TemplateRoot {
 export interface FetchTemplateAnalyticsArgs {
   start: number;
   end: number;
+  /** moeda da WABA, se já resolvida; opcional: contagens (sent/delivered/read) não dependem de moeda */
+  currency?: string | null;
   granularity?: 'DAILY';
   templateIds: string[];
 }
@@ -264,6 +332,7 @@ function normalizeTemplatePoint(
   parentEnd: number,
   pt: TemplateDataPoint,
   templateMeta: Map<string, MessageTemplate>,
+  wabaCurrency: string | null,
 ): TemplateAnalyticsRow {
   const templateId = toStr(pt.template_id);
   const { amount, currency } = extractCost(pt.cost);
@@ -279,7 +348,7 @@ function normalizeTemplatePoint(
     read: toNum(pt.read),
     clicked: toNum(pt.clicked),
     costUsd: amount,
-    currency,
+    currency: currency ?? wabaCurrency,
   };
 }
 
@@ -294,6 +363,7 @@ export async function fetchTemplateAnalytics(
   if (args.templateIds.length === 0) {
     return { ok: true, data: { rows: [] } };
   }
+  const wabaCurrency = normalizarMoeda(args.currency);
   const granularity = args.granularity ?? 'DAILY';
   const params: Record<string, unknown> = {
     start: args.start,
@@ -316,7 +386,7 @@ export async function fetchTemplateAnalytics(
       const subcode = body?.error?.error_subcode;
 
       if (code === 1 && subcode === 4182004) {
-        return { ok: true, status: res.status, data: { rows: [] } };
+        return { ok: true, status: res.status, data: { rows: [], insightsDesligados: true } };
       }
 
       const errMsg = body?.error?.message ?? `HTTP ${res.status}`;
@@ -345,7 +415,7 @@ export async function fetchTemplateAnalytics(
       const parentEnd = toNum(bucket.end);
       if (Array.isArray(bucket.data_points) && bucket.data_points.length > 0) {
         for (const pt of bucket.data_points) {
-          rows.push(normalizeTemplatePoint(parentStart, parentEnd, pt, templateMeta));
+          rows.push(normalizeTemplatePoint(parentStart, parentEnd, pt, templateMeta, wabaCurrency));
         }
         continue;
       }
@@ -354,7 +424,7 @@ export async function fetchTemplateAnalytics(
         || bucket.sent !== undefined
         || bucket.delivered !== undefined
       ) {
-        rows.push(normalizeTemplatePoint(parentStart, parentEnd, bucket as TemplateDataPoint, templateMeta));
+        rows.push(normalizeTemplatePoint(parentStart, parentEnd, bucket as TemplateDataPoint, templateMeta, wabaCurrency));
       }
     }
 

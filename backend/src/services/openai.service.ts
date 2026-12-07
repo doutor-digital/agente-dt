@@ -1,4 +1,5 @@
 import { ChatOpenAI, type ChatOpenAICallOptions } from '@langchain/openai';
+import { emSimulacao, somarCustoDaSimulacao } from '../simulacao/contexto.js';
 import { ChatAnthropic } from '@langchain/anthropic';
 import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
 import { Prisma } from '@prisma/client';
@@ -212,8 +213,9 @@ export interface RaciocinioAnthropic {
  * - Sonnet 5.5: `disabled` não existe; o equivalente é `{type:'between_tools'}` (só com effort ≤ high, e sem outro
  *   campo). O tipo do LangChain não o declara — vai por `invocationKwargs`, que sobrescreve o `thinking` do payload.
  *   O `adaptive` do construtor só satisfaz o tipo e é descartado.
- * - Opus 5.5: pensa sempre; `thinking` não pode ser `disabled` nem ter budget. `adaptive` equivale a omitir (o LangChain
- *   não deixa omitir: o padrão dele é `disabled`). O controle é o effort, e o padrão da API (medium) é mais caro que
+ * - Opus 5.5: pensa sempre; `thinking` não pode ser `disabled` nem ter budget. `adaptive` é o que a API faz sozinha
+ *   quando `thinking` é omitido (o LangChain ≥ 1.5.1 também omite por padrão; mandamos `adaptive` explícito para o pedido não
+ *   depender desse padrão da biblioteca). O controle é o effort, e o padrão da API (medium) é mais caro que
  *   o "sem pensar" de hoje — sem effort na unidade mandamos `low` para manter o custo.
  * - Haiku 5.5: `disabled` vale com effort ≤ high (os que a unidade pode ter) — mantém o comportamento atual.
  */
@@ -309,7 +311,10 @@ export interface RecordLlmCallParams {
   responseBody?: unknown;
 }
 
-export async function recordLlmCall(p: RecordLlmCallParams): Promise<void> {
+export async function recordLlmCall(pedido: RecordLlmCallParams): Promise<void> {
+  // Simulador da clínica: o custo do teste fica registrado na unidade (é dinheiro de verdade), mas sem `traceId` — o trace da simulação
+  // não existe no banco — e com o provedor marcado, para a conta separar teste de atendimento.
+  const p = emSimulacao() ? { ...pedido, traceId: null, provider: `simulador:${pedido.provider ?? 'openai'}` } : pedido;
   const promptTokens = p.promptTokens ?? 0;
   const completionTokens = p.completionTokens ?? 0;
   const totalTokens = p.totalTokens ?? promptTokens + completionTokens;
@@ -321,6 +326,7 @@ export async function recordLlmCall(p: RecordLlmCallParams): Promise<void> {
     p.cacheWrite5mTokens ?? 0,
     p.cacheWrite1hTokens ?? 0,
   );
+  if (emSimulacao()) somarCustoDaSimulacao(costUsd);
 
   try {
     await prisma.llmCall.create({

@@ -1,4 +1,5 @@
 import express from 'express';
+import { PAGINA_PRIVACIDADE, PAGINA_TERMOS } from './lib/paginas-legais.js';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import path from 'node:path';
@@ -9,10 +10,24 @@ import { prisma } from './lib/prisma.js';
 import { apiRouter } from './routes/api.routes.js';
 import { apagarCofreDeArquivos, ligarConectorRemoto } from './mcp-remoto/producao.js';
 import { paginaPausaHandler } from './controllers/pausa.controller.js';
+import { paginaAprendizadosHandler } from './controllers/aprendizados.controller.js';
+import { ligarNovaClinica, somenteCadastroNoHostDeCadastro } from './controllers/nova-clinica.controller.js';
+import { ligarWebhookPluggy } from './controllers/pluggy-webhook.controller.js';
+import { mascararUrlDoLog } from './lib/mascara-url-log.js';
+import { paginaAgenteHandler } from './controllers/agente-chatwoot.controller.js';
+import { paginaAgenteKommoHandler } from './controllers/agente-kommo.controller.js';
+import { paginaRobosHandler } from './controllers/robos.controller.js';
+import { paginaDisparosHandler } from './controllers/disparos.controller.js';
+import { menuFunilHandler, paginaFunilHandler } from './controllers/funil.controller.js';
+import { corsDoAssistente, paginaAssistenteHandler } from './controllers/assistente.controller.js';
+import { origensDoChatwoot } from './lib/origens-do-chatwoot.js';
 import { paginaAltaHandler } from './controllers/alta.controller.js';
+import { paginaIaHandler } from './controllers/ia-unidade.controller.js';
 import { getCheckpointer } from './agent/graph.js';
 import { ensureDefaultUnit } from './services/units.service.js';
 import { startWhatsappCostScheduler, stopWhatsappCostScheduler } from './lib/whatsapp-cost-scheduler.js';
+import { startInstagramFotoWorker, stopInstagramFotoWorker } from './lib/instagram-foto-worker.js';
+import { startInstagramRenovacaoWorker, stopInstagramRenovacaoWorker } from './lib/instagram-conexao.js';
 import { startDashboardMvRefresher, stopDashboardMvRefresher } from './lib/dashboard-mv-refresher.js';
 import { startFollowUpWorker, stopFollowUpWorker } from './lib/follow-up-worker.js';
 import { startReminderWorker, stopReminderWorker } from './lib/reminder-worker.js';
@@ -25,16 +40,22 @@ import { ROTA_WEBHOOK_KOMMO, parserDoWebhookKommo } from './lib/parser-webhook-k
 import { startAgendamentoPerdidoWorker, stopAgendamentoPerdidoWorker } from './lib/agendamento-perdido-worker.js';
 import { startPrometeuSemMarcarWorker, stopPrometeuSemMarcarWorker } from './lib/prometeu-sem-marcar-worker.js';
 import { startEtiquetasAutoWorker, stopEtiquetasAutoWorker } from './lib/etiquetas-auto-worker.js';
+import { startRotinaExLeadWorker, stopRotinaExLeadWorker } from './lib/rotina-exlead-worker.js';
 import { startTaxaErroWorker, stopTaxaErroWorker } from './lib/taxa-erro-worker.js';
+import { startVigiaRedeWorker, stopVigiaRedeWorker } from './lib/vigia-rede-banco.js';
+import { startVigiaCanaisWorker, stopVigiaCanaisWorker } from './lib/vigia-canais-banco.js';
+import { startRadarErrosWorker, stopRadarErrosWorker } from './lib/radar-erros-banco.js';
 import { startCardValidationWorker, stopCardValidationWorker } from './lib/card-validation-worker.js';
 import { startStaleReplyMonitor } from './lib/stale-reply-monitor.js';
 import { startJudgeWorker, stopJudgeWorker } from './lib/judge-worker.js';
 import { startResultadosWorker, stopResultadosWorker } from './lib/resultados-worker.js';
 import { iniciarAutomacoes } from './lib/automacoes-estado.js';
+import { iniciarConfigChatwoot } from './lib/chatwoot-unidades-banco.js';
 import { iniciarCrmCompartilhado } from './lib/crm-compartilhado.js';
 import { iniciarSupervisorDosWorkers, encerrarSupervisorDosWorkers, estadoDosWorkers } from './lib/worker-lease.js';
 import { agendarRecuperacao, posseDaLideranca } from './lib/recuperar-turnos.js';
-import { ganchosDeRecuperacao } from './controllers/webhook.controller.js';
+import { ganchosDeRecuperacao, iniciarTurnoAdiado } from './controllers/webhook.controller.js';
+import { definirIniciadorDoTurno } from './lib/atendimento-adiado.js';
 import { esperarTurnosDoDesligamento } from './lib/turnos-em-andamento.js';
 import { idsEmVoo } from './lib/agent-coalescer.js';
 import { desligarComGraca, fecharServidor, planoDeDesligamento } from './lib/desligamento.js';
@@ -43,18 +64,51 @@ import { iniciarVigiaDeQualidade, pararVigiaDeQualidade } from './lib/qualidade-
 import { startCacheKeepaliveWorker, stopCacheKeepaliveWorker } from './lib/cache-keepalive-worker.js';
 import { startParadosWorker, stopParadosWorker } from './lib/parados-worker.js';
 import { startMotivoNoCabecalhoWorker, stopMotivoNoCabecalhoWorker } from './lib/motivo-no-cabecalho-worker.js';
+import { startPerdaIaWorker, stopPerdaIaWorker } from './lib/perda-ia-worker.js';
+import { startSinalPixWorker, stopSinalPixWorker } from './lib/sinal-pix-worker.js';
+import { startEntradaAutomaticaWorker, stopEntradaAutomaticaWorker } from './lib/entrada-automatica-worker.js';
+import { startRotinaEtapasWorker, stopRotinaEtapasWorker } from './lib/rotina-etapas-worker.js';
 import { startNaoLidasWorker, stopNaoLidasWorker } from './lib/nao-lidas-worker.js';
+import { startRotinaAniversarioWorker, stopRotinaAniversarioWorker } from './lib/rotina-aniversario-worker.js';
+import { startCutucadaAposEquipeWorker, stopCutucadaAposEquipeWorker } from './lib/cutucada-apos-equipe-worker.js';
 import { startCampanhaWorker, stopCampanhaWorker } from './lib/campanha-worker.js';
 import { startResumoDiarioIaWorker, stopResumoDiarioIaWorker } from './lib/resumo-diario-ia-worker.js';
+import { startSuporteLembreteWorker, stopSuporteLembreteWorker } from './lib/suporte-lembrete-worker.js';
+import { startJoaoofWorker, stopJoaoofWorker } from './joaoof/worker.js';
 import { startDisparoWorker, stopDisparoWorker } from './lib/disparo-worker.js';
+import { startFaxinaDoMesWorker, stopFaxinaDoMesWorker } from './lib/faxina-do-mes-worker.js';
 import { startPreencheCamposWorker, stopPreencheCamposWorker } from './lib/preenche-campos-worker.js';
 import { startBlingRenovacaoWorker, stopBlingRenovacaoWorker } from './lib/bling-renovacao-worker.js';
 import { startFranquiaSyncWorker, stopFranquiaSyncWorker } from './lib/franquia-sync-worker.js';
 import { startFranquiaCalendarioWorker, stopFranquiaCalendarioWorker } from './lib/franquia-calendario-worker.js';
+import { startRecuperacaoAgendaWorker, stopRecuperacaoAgendaWorker } from './lib/recuperacao-agenda-worker.js';
+import { startResgateListaWorker, stopResgateListaWorker } from './lib/resgate-lista-worker.js';
+import { iniciarPurgaDoHistorico, pararPurgaDoHistorico } from './lib/agenda-historico.js';
 import { startUnidadePorCanalWorker, stopUnidadePorCanalWorker } from './lib/unidade-por-canal-worker.js';
 import { startUnidadeNoCartaoWorker, stopUnidadeNoCartaoWorker } from './lib/unidade-no-cartao-worker.js';
+import { startNaoPacienteManualWorker, stopNaoPacienteManualWorker } from './lib/nao-paciente-manual-worker.js';
+import { startConfirmacaoAnaliseWorker, stopConfirmacaoAnaliseWorker } from './lib/confirmacao-analise-worker.js';
 import { startRenomearLeadWorker, stopRenomearLeadWorker } from './lib/renomear-lead-worker.js';
+import { startCartoesParaJuntarWorker, stopCartoesParaJuntarWorker } from './lib/cartoes-para-juntar-worker.js';
+import { startTipoLeadChegadaWorker, stopTipoLeadChegadaWorker } from './lib/tipo-lead-chegada-worker.js';
 import { startLigacaoWhatsappWorker, stopLigacaoWhatsappWorker } from './controllers/ligacao-whatsapp.controller.js';
+import { startChatwootReguaWorker, stopChatwootReguaWorker } from './lib/chatwoot-regua-worker.js';
+import { startVigiaDeCaixa, stopVigiaDeCaixa } from './lib/caixa-vigia.js';
+import { startAgendadosSemPixWorker, stopAgendadosSemPixWorker } from './lib/agendados-sem-pix-worker.js';
+import { contaChatwootDoAmbiente, criarContextoChatwoot } from './mcp-remoto/chatwoot.js';
+import { startCrmTarefasWorker, stopCrmTarefasWorker } from './lib/crm-tarefas-worker.js';
+import { startCrmDemoraWorker, stopCrmDemoraWorker } from './lib/crm-demora-worker.js';
+import { paginaTarefasHandler } from './controllers/tarefas.controller.js';
+import { paginaMetricasHandler } from './controllers/metricas-v1.controller.js';
+import { startChatwootAgendaWorker } from './lib/chatwoot-agenda.js';
+import { retomarVigiasDoRegistro } from './lib/chatwoot-ia.js';
+import { startChatwootDuplicadosWorker, stopChatwootDuplicadosWorker } from './lib/chatwoot-duplicados.js';
+import { startChatwootCapiWorker, stopChatwootCapiWorker } from './lib/chatwoot-capi.js';
+import { origemDaExtensaoPermitida } from './lib/extensao-origem.js';
+import { instalarGuardaDeRede } from './simulacao/guarda-de-rede.js';
+
+// Simulador da clínica: dentro de uma simulação nenhuma chamada de rede que ESCREVE sai do processo (fora dela a guarda é transparente).
+instalarGuardaDeRede();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -68,6 +122,9 @@ interface RawBodyRequest extends express.Request {
 
 async function main(): Promise<void> {
   const app = express();
+
+  // cadastro.doutordigitalconsultoria.com serve SÓ o formulário «nova clínica»: tudo o mais do agente dá 404 nesse host (primeira de todas, antes de CORS e rotas)
+  app.use(somenteCadastroNoHostDeCadastro());
 
   // Widgets privados do Kommo rodam em https://<conta>.kommo.com e chamam SÓ as rotas /api/public/*
   // (agenda da franquia com chave por unidade, pausa com código). Pra elas o CORS libera o Kommo
@@ -88,8 +145,19 @@ async function main(): Promise<void> {
     cors((req, cb) => {
       const origin = req.header('Origin');
       if (!origin) return cb(null, { origin: true, credentials: true });
+      // o botão da assistente (na página do Chatwoot) pergunta se está ligada; antes da regra geral do dashboard, que não libera X-CW-*
+      const doAssistente = corsDoAssistente(req.path, origin, origensDoChatwoot());
+      if (doAssistente) return cb(null, doAssistente);
       if (req.path.startsWith('/api/public/') && (ORIGEM_KOMMO.test(origin) || ORIGEM_DASHBOARD.test(origin))) {
         return cb(null, { origin: true, credentials: false, allowedHeaders: ['Content-Type', 'X-Widget-Key', 'X-Requested-With'], methods: ['GET', 'POST', 'DELETE', 'OPTIONS'] });
+      }
+      // Central do João (extensão do Chrome): chama do service worker, sem precisar de CORS; liberar só evita o WARN a cada minuto
+      if (req.path.startsWith('/api/public/central/') && ORIGEM_EXTENSAO.test(origin)) {
+        return cb(null, { origin: true, credentials: false, allowedHeaders: ['Content-Type', 'X-Central-Chave'], methods: ['POST', 'OPTIONS'] });
+      }
+      // Extensão «Doutor Digital no WhatsApp Web»: só a origem com o id da lista EXTENSAO_IDS (fecha por padrão). Token no cabeçalho, sem cookie.
+      if (req.path.startsWith('/api/extensao/') && origemDaExtensaoPermitida(origin)) {
+        return cb(null, { origin: true, credentials: false, allowedHeaders: ['Content-Type', 'Authorization'], methods: ['GET', 'POST', 'DELETE', 'OPTIONS'] });
       }
       if (req.path.startsWith('/api/public/widget/') && ORIGEM_EXTENSAO.test(origin)) {
         // DELETE: a fase 2 retoma a Sofia num paciente (`DELETE …/ponte/pausa`); a fase 3 tira etiqueta (`DELETE …/ponte/etiquetas`)
@@ -109,6 +177,18 @@ async function main(): Promise<void> {
 
   app.use(cookieParser());
 
+  app.use((req, _res, next) => {
+    // o token do cofre de arquivos e o código do formulário «nova clínica» viajam no caminho: nunca vão para o log
+    logger.debug({ method: req.method, url: mascararUrlDoLog(req.url) }, 'http');
+    next();
+  });
+
+  // Formulário público «nova clínica» (código de uso único). ANTES dos parsers gerais: a rota lê o corpo com teto de 64 KB e conta o limite de taxa antes de ler.
+  ligarNovaClinica(app);
+
+  // Webhook da Pluggy (leitura bancária do conector): assinatura sobre o corpo CRU, então também antes dos parsers gerais. Sem PLUGGY_WEBHOOK_SECRET responde 404.
+  ligarWebhookPluggy(app);
+
   // Webhook do Kommo antes do parser geral: cartões em lote passam de 1000 parâmetros e o geral devolvia 413
   // antes do handler (ver parser-webhook-kommo.ts).
   app.use(ROTA_WEBHOOK_KOMMO, parserDoWebhookKommo());
@@ -126,20 +206,42 @@ async function main(): Promise<void> {
     }),
   );
 
-  app.use((req, _res, next) => {
-    // o token do cofre de arquivos viaja no caminho: nunca vai para o log
-    logger.debug({ method: req.method, url: req.url.replace(/^(\/arquivos\/(?:enviar|baixar)\/)[^/?]+/, '$1[token]') }, 'http');
-    next();
-  });
-
   // Conector remoto do claude.ai (/mcp + OAuth). Desligado sem MCP_URL_PUBLICA no .env.
   await ligarConectorRemoto(app);
 
+  // Termos de Uso e Política de Privacidade do «Doutor Digital Atende» (o Chatwoot aponta TERMS_URL/PRIVACY_URL para cá), 14/11/2026.
+  app.get('/termos', (_req, res) => { res.set('Cache-Control', 'public, max-age=3600').type('html').send(PAGINA_TERMOS); });
+  app.get('/privacidade', (_req, res) => { res.set('Cache-Control', 'public, max-age=3600').type('html').send(PAGINA_PRIVACIDADE); });
   // Página da recepção para pausar a Sofia por um tempo (protegida por código da unidade).
   app.get('/pausa/:slug', paginaPausaHandler);
 
+  // Página da unidade para ensinar a Sofia (aprendizados), com código da unidade e chave por unidade.
+  app.get('/aprendizados/:slug', paginaAprendizadosHandler);
+  // A tela «Agente» do CRM para as unidades do Kommo (24/11): números da Sofia, pausar, ensinar, testar, conferir e pedir ajuste. Mesmo código da unidade.
+  app.get('/agente/:slug', paginaAgenteKommoHandler);
+  // Funil de etapas encaixado no Chatwoot (Dashboard App). A chave vem em ?k= e é mascarada no log abaixo.
+  app.get('/funil', paginaFunilHandler);
+  app.get('/funil/menu.js', menuFunilHandler);
+  // "Agente" (menu do Chatwoot, 13/11): a equipe cuida da própria Sofia — avaliações, regras, teste, pausadas e pedidos à Doutor
+  // Digital. Sob /funil para o menu entregar a sessão. /funil/testar-ia é o endereço antigo (menu.js em cache no navegador).
+  app.get('/funil/agente', paginaAgenteHandler);
+  app.get('/funil/testar-ia', paginaAgenteHandler);
+  // «Robôs» (14/11): os robôs da régua por unidade (ver, ligar/desligar, tempo, modelo, enviados). Mesmo caminho do Agente: o menu entrega a sessão.
+  app.get('/funil/robos', paginaRobosHandler);
+  // «Disparos» (16/11): o «Broadcast» do CRM (filtro, modelo aprovado, prévia, aprovação, envio em ondas). Mesmo caminho das outras telas.
+  app.get('/funil/disparos', paginaDisparosHandler);
+  // «Tarefas» (18/11): mensagem agendada, ligação e lembrete para as meninas. Menu do CRM e aba dentro da conversa (Dashboard App); a página é a mesma.
+  app.get('/funil/tarefas', paginaTarefasHandler);
+  // «Métricas» (02/12): custo do WhatsApp, modelos e situação das fontes da Meta, SÓ para a gestão da conta (a API `/api/v1` é quem recusa os demais). Mesmo caminho das outras telas.
+  app.get('/funil/metricas', paginaMetricasHandler);
+  // Assistente da atendente: a página do painel (iframe do botão que entra pelo menu.js).
+  app.get('/assistente', paginaAssistenteHandler);
+
   // Página da recepção para aprovar alta e marcar quem parou no meio.
   app.get('/alta/:slug', paginaAltaHandler);
+
+  // Página da recepção para ver, no celular, se a Sofia e as colunas do Kommo estão certas (só leitura, mesmo código).
+  app.get('/ia/:slug', paginaIaHandler);
   app.use('/api', apiRouter);
 
   app.use('/docs', express.static(DOCS_DIR, { extensions: ['html'] }));
@@ -186,6 +288,9 @@ async function main(): Promise<void> {
   } catch (err) {
     logger.warn({ err }, 'falha ao carregar as automações — vale o .env até a próxima releitura');
   }
+  // Configuração do CRM por unidade (caixas, gerente, prefixo dos modelos…): antes dos workers do Chatwoot. Nunca lança; sem banco vale a
+  // semente de Parauapebas (o que estava escrito no código).
+  await iniciarConfigChatwoot();
   // Kommo dividido entre duas unidades (Petrópolis + Caxias): carrega antes de qualquer escrita na franquia e
   // registra o carregador da trava de escrita. Não lança: se o banco falhar, a trava tenta de novo na 1ª escrita.
   await iniciarCrmCompartilhado();
@@ -196,9 +301,13 @@ async function main(): Promise<void> {
   // Um líder só. Em 04/09/2026 dois containers rodaram lado a lado por 18 h e
   // cada follow-up saiu duas vezes (148 pacientes). Quem detém o lease no banco
   // roda os workers; o outro processo espera — inclusive na janela do deploy.
+  /** o timer da retomada da vigia «Sofia parou» (sai em `parar`: quem perdeu a liderança não rearma nada) */
+  let retomadaDaVigia: NodeJS.Timeout | null = null;
   await iniciarSupervisorDosWorkers({
     iniciar: () => {
       startWhatsappCostScheduler();
+      startInstagramFotoWorker();
+      startInstagramRenovacaoWorker();
       startDashboardMvRefresher();
       startJudgeWorker();
       startFollowUpWorker();
@@ -211,45 +320,103 @@ async function main(): Promise<void> {
       startAgendamentoPerdidoWorker();
       startPrometeuSemMarcarWorker();
       startEtiquetasAutoWorker();
+      startRotinaExLeadWorker();
       startTaxaErroWorker();
+      startVigiaRedeWorker();
+      startVigiaCanaisWorker();
+      startRadarErrosWorker();
       startCardValidationWorker();
       startResultadosWorker();
       startVozSessaoWorker();
       startCacheKeepaliveWorker();
       startFranquiaSyncWorker();
       startFranquiaCalendarioWorker();
+      startRecuperacaoAgendaWorker();
+      startResgateListaWorker();
+      iniciarPurgaDoHistorico();
       startParadosWorker();
       startMotivoNoCabecalhoWorker();
+      startPerdaIaWorker();
+      startSinalPixWorker();
+      startEntradaAutomaticaWorker();
+      startRotinaEtapasWorker();
       startUnidadePorCanalWorker();
       startUnidadeNoCartaoWorker();
+      startNaoPacienteManualWorker();
+      startConfirmacaoAnaliseWorker();
       startRenomearLeadWorker();
+      startCartoesParaJuntarWorker();
+      startTipoLeadChegadaWorker();
       startLigacaoWhatsappWorker();
       startNaoLidasWorker();
+      startRotinaAniversarioWorker();
+      startCutucadaAposEquipeWorker();
       startCampanhaWorker();
       startResumoDiarioIaWorker();
+      startSuporteLembreteWorker();
+      startJoaoofWorker(); // Joaoof (agente do João): nasce desligado; JOAOOF_LIGADO=seco|ligado
       startDisparoWorker();
+      startFaxinaDoMesWorker();
       startPreencheCamposWorker();
       startBlingRenovacaoWorker();
+      startChatwootReguaWorker();
+      startVigiaDeCaixa(criarContextoChatwoot(contaChatwootDoAmbiente())); // vigia de caixa parada: nasce em seco (chave por unidade)
+      startAgendadosSemPixWorker(); // lista da manhã «agendados sem Pix» (chave por unidade; nasce em seco; sem PLUGGY_ITENS não faz nada)
+      startCrmTarefasWorker();
+      startCrmDemoraWorker();
+      startChatwootAgendaWorker();
+      // o alerta «Sofia parou» guarda os pendentes em memória e um deploy os apaga: 90 s depois de subir, reconstrói do Registro (sofia_evento, 24 h)
+      retomadaDaVigia = setTimeout(() => void retomarVigiasDoRegistro(), 90_000);
+      retomadaDaVigia.unref();
+      startChatwootDuplicadosWorker();
+      startChatwootCapiWorker();
       iniciarVigiaDeQualidade();
     },
     parar: () => {
+      if (retomadaDaVigia) clearTimeout(retomadaDaVigia);
+      retomadaDaVigia = null;
       pararVigiaDeQualidade();
       stopParadosWorker();
       stopMotivoNoCabecalhoWorker();
+      stopPerdaIaWorker();
+      stopSinalPixWorker();
+      stopEntradaAutomaticaWorker();
+      stopRotinaEtapasWorker();
       stopUnidadePorCanalWorker();
       stopUnidadeNoCartaoWorker();
+      stopNaoPacienteManualWorker();
+      stopConfirmacaoAnaliseWorker();
       stopRenomearLeadWorker();
+      stopCartoesParaJuntarWorker();
+      stopTipoLeadChegadaWorker();
       stopLigacaoWhatsappWorker();
       stopNaoLidasWorker();
+      stopRotinaAniversarioWorker();
+      stopCutucadaAposEquipeWorker();
       stopCampanhaWorker();
       stopResumoDiarioIaWorker();
+      stopSuporteLembreteWorker();
+      stopJoaoofWorker();
       stopDisparoWorker();
+      stopFaxinaDoMesWorker();
       stopPreencheCamposWorker();
       stopBlingRenovacaoWorker();
+      stopChatwootReguaWorker();
+      stopVigiaDeCaixa();
+      stopAgendadosSemPixWorker();
+      stopCrmTarefasWorker();
+      stopCrmDemoraWorker();
+      stopChatwootDuplicadosWorker();
+      stopChatwootCapiWorker();
       stopFranquiaSyncWorker();
       stopFranquiaCalendarioWorker();
+      stopRecuperacaoAgendaWorker();
+      stopResgateListaWorker();
+      pararPurgaDoHistorico();
       stopCacheKeepaliveWorker();
       stopWhatsappCostScheduler();
+      stopInstagramFotoWorker();
+      stopInstagramRenovacaoWorker();
       stopDashboardMvRefresher();
       stopJudgeWorker();
       stopFollowUpWorker();
@@ -262,12 +429,19 @@ async function main(): Promise<void> {
       stopAgendamentoPerdidoWorker();
       stopPrometeuSemMarcarWorker();
       stopEtiquetasAutoWorker();
+      stopRotinaExLeadWorker();
       stopTaxaErroWorker();
+      stopVigiaRedeWorker();
+      stopVigiaCanaisWorker();
+      stopRadarErrosWorker();
       stopCardValidationWorker();
       stopResultadosWorker();
       stopVozSessaoWorker();
     },
   });
+
+  // O worker do unidade-por-canal reinicia o turno de quem esperou a unidade do cartão (lib/atendimento-adiado.ts) sem importar o controller.
+  definirIniciadorDoTurno(iniciarTurnoAdiado);
 
   // Refaz o que o deploy matou no meio (lib/recuperar-turnos.ts). Só varre quem é líder do worker_leases em modo `lease`
   // (= o container antigo já drenou e soltou o lease), por 10 min, e só trace nascido perto da posse da liderança.

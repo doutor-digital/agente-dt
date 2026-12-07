@@ -4,8 +4,14 @@ import type { StepKind } from '@prisma/client';
 
 export class TraceRecorder {
   private sequence = 0;
+  private ouvintes: Array<(passo: { kind: StepKind; title: string; payload?: unknown }) => void> = [];
 
   constructor(public readonly traceId: string, public readonly unitId: string | null = null) {}
+
+  /** Quem quiser ver os passos deste turno passar (sem tocar na gravação): usado para pegar o id do agendamento (fatos-do-turno.ts). */
+  ouvir(fn: (passo: { kind: StepKind; title: string; payload?: unknown }) => void): void {
+    this.ouvintes.push(fn);
+  }
 
   async step(args: {
     kind: StepKind;
@@ -14,6 +20,13 @@ export class TraceRecorder {
     latencyMs?: number;
   }): Promise<void> {
     const seq = ++this.sequence;
+    for (const ouvinte of this.ouvintes) {
+      try {
+        ouvinte(args);
+      } catch {
+        // ouvinte nunca derruba a gravação do passo
+      }
+    }
     try {
       await prisma.executionStep.create({
         data: {

@@ -111,3 +111,67 @@ describe('leitor — só leitura', () => {
     assert.equal(w.document.documentElement.outerHTML, antes);
   });
 });
+
+describe('leitor — lerFalas ("Passar para a Sofia")', () => {
+  it('lê os dois lados, na ordem da tela, com a hora do WhatsApp', () => {
+    const r = L.lerFalas(abrir('whatsapp-cus.html'), 60);
+    assert.equal(r.aberta, true);
+    assert.equal(r.chave, '5599900000043@c.us');
+    const pacientes = r.falas.filter((f) => f.de === 'paciente').map((f) => f.texto);
+    assert.deepEqual(pacientes.slice(-2), ['R$ 250,00 no pix?', 'Pode sim']);
+    assert.ok(r.falas.some((f) => f.de === 'equipe'), 'faltou fala da clínica');
+    assert.ok(r.falas.every((f) => f.texto && (f.de === 'paciente' || f.de === 'equipe')));
+    assert.match(r.falas.find((f) => f.texto === 'Pode sim').hora, /^10:07/);
+  });
+
+  it('respeita o teto (fica com as mais recentes)', () => {
+    const r = L.lerFalas(abrir('whatsapp-cus.html'), 2);
+    assert.equal(r.falas.length, 2);
+    assert.equal(r.falas.at(-1).texto, 'Pode sim');
+  });
+
+  it('grupo não passa: lista vazia; sem conversa: aberta false', () => {
+    assert.deepEqual(L.lerFalas(abrir('whatsapp-grupo.html'), 60).falas, []);
+    assert.deepEqual(L.lerFalas(new JSDOM('<html><body></body></html>').window.document, 60), { aberta: false });
+  });
+
+  it('quandoDoPreTexto', () => {
+    assert.equal(L.quandoDoPreTexto('[10:32, 13/10/2026] Maria: '), '10:32, 13/10/2026');
+    assert.equal(L.quandoDoPreTexto('sem colchete'), null);
+  });
+});
+
+describe('leitor — foto de perfil (0.7.0)', () => {
+  it('pega a foto do cabeçalho só quando é do WhatsApp (https)', () => {
+    const doc = abrir('whatsapp-cus.html');
+    assert.equal(L.lerConversa(doc, 5).foto, null);
+    const cab = doc.querySelector('#main header');
+    const img = doc.createElement('img');
+    img.setAttribute('src', 'https://pps.whatsapp.net/v/t61/foto.jpg?oh=1');
+    cab.appendChild(img);
+    assert.equal(L.lerConversa(doc, 5).foto, 'https://pps.whatsapp.net/v/t61/foto.jpg?oh=1');
+    img.setAttribute('src', 'https://exemplo.com/x.jpg');
+    assert.equal(L.lerConversa(doc, 5).foto, null);
+  });
+});
+
+describe('leitor — lerFalas sem data-id (WhatsApp mudou a página)', () => {
+  it('lê pelas bolhas message-in/message-out e pelo pre-texto', () => {
+    const doc = new JSDOM(`<html><body><div id="main"><header><span dir="auto" title="Maria Souza">Maria Souza</span></header>
+      <div class="message-in"><div data-pre-plain-text="[10:00, 13/11/2026] Maria Souza: "><span class="selectable-text">quanto custa?</span></div></div>
+      <div class="message-out"><div data-pre-plain-text="[10:01, 13/11/2026] Clínica: "><span class="selectable-text">R$ 200</span></div></div>
+      <div><div data-pre-plain-text="[10:02, 13/11/2026] Maria Souza: "><span class="selectable-text">tem sábado?</span></div></div>
+    </div></body></html>`).window.document;
+    const r = L.lerFalas(doc, 60);
+    assert.deepEqual(r.falas.map((f) => [f.de, f.texto]), [['paciente', 'quanto custa?'], ['equipe', 'R$ 200'], ['paciente', 'tem sábado?']]);
+    assert.equal(r.diag.blocos, 3);
+  });
+
+  it('sem bloco copiável: cai nas bolhas', () => {
+    const doc = new JSDOM(`<html><body><div id="main"><header><span dir="auto" title="Ana">Ana</span></header>
+      <div class="message-in"><span class="selectable-text">oi</span></div>
+      <div class="message-out"><span class="selectable-text">olá!</span></div>
+    </div></body></html>`).window.document;
+    assert.deepEqual(L.lerFalas(doc, 60).falas.map((f) => [f.de, f.texto]), [['paciente', 'oi'], ['equipe', 'olá!']]);
+  });
+});

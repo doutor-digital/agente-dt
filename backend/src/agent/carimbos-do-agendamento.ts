@@ -222,6 +222,11 @@ export function decidirPagamentoAntecipado(s: {
    * correção (29/10) não pode mais carimbar "Sim" na remarcação; vira "na clínica". Sem escolha nenhuma, nada muda.
    */
   semAntecipado?: boolean;
+  /**
+   * Chave `pix-depois-de-marcar`: o `na_clinica` guardado pode ser o PADRÃO da chave (ninguém perguntou), não uma escolha dele. Então, na
+   * remarcação (sem forma na chamada), ele não derruba um "Sim" que a equipe já pôs no cartão.
+   */
+  preservarSim?: boolean;
 }): DecisaoPagamento {
   if (s.ehRetorno) return { valor: 'Não', porque: 'retorno pós-tratamento' };
   if (s.pagamentoComprovado) return { valor: 'Sim', porque: 'pagamento comprovado antes da reserva' };
@@ -230,7 +235,21 @@ export function decidirPagamentoAntecipado(s: {
   // Só a escolha `pix_antecipado` é neutralizada: sem escolha nenhuma vale o ramo 4 (não apaga o que a equipe gravou no cartão).
   const forma = s.semAntecipado && escolhida === 'pix_antecipado' ? 'na_clinica' : escolhida;
   if (forma === 'pix_antecipado') return { valor: 'Sim', porque: 'paciente escolheu Pix antecipado' };
-  if (forma === 'na_clinica') return { valor: 'Não', porque: 'paciente escolheu pagar na clínica' };
+  // Sinal por Pix (Sofia 2.0): escolher o sinal NÃO é ter pago. A prova do dinheiro é "✓ Consulta pg antecipado", que o worker do sinal
+  // (lib/sinal-pix-worker.ts) marca quando o Asaas confirma o Pix; ESTE campo ("¤", a forma escolhida) o worker não escreve (é ele que dispara
+  // os modelos de WhatsApp com a chave Pix), então fica "Não" e o Valor da Consulta começa no preço do dia — a correção para o preço com sinal
+  // vem do ✓. Se a equipe já pôs "Sim" aqui (recebeu o sinal de outro jeito), remarcar não derruba.
+  if (forma === 'sinal_pix') {
+    return String(s.valorAtual ?? '').trim().toLowerCase() === 'sim'
+      ? { valor: null, porque: 'sinal por Pix: a equipe já pôs Sim; mantém' }
+      : { valor: 'Não', porque: 'sinal por Pix escolhido, ainda não pago: a prova é o ✓ Consulta pg antecipado, marcado quando o Asaas confirma' };
+  }
+  if (forma === 'na_clinica') {
+    if (s.preservarSim && !s.formaPagamento && String(s.valorAtual ?? '').trim().toLowerCase() === 'sim') {
+      return { valor: null, porque: 'na clínica por padrão da chave pix-depois-de-marcar: a equipe já pôs Sim; mantém' };
+    }
+    return { valor: 'Não', porque: 'paciente escolheu pagar na clínica' };
+  }
 
   if (s.valorAtual === undefined) return { valor: null, porque: 'sem escolha registrada e cartão não lido; não mexe' };
   const temValor = s.valorAtual !== null && String(s.valorAtual).trim() !== '';

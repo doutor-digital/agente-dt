@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chaveTelefone, compareceu, cruzarFunil, type LeadDoFunil } from './funil.js';
+import { chaveTelefone, compareceu, cruzarFunil, naoCompareceu, type LeadDoFunil } from './funil.js';
 
 const lead = (id: number, telefone: string | null, extra: Partial<LeadDoFunil> = {}): LeadDoFunil => ({
   id,
@@ -45,7 +45,8 @@ test('funil completo: telefone → paciente → agenda pelo nome → tratamento 
   assert.equal(f.valorDosTratamentos, 1800);
   assert.deepEqual(f.cobertura, { comTelefoneOuVinculo: 3, semTelefoneNemVinculo: 1, semCasamento: 2 });
   assert.deepEqual(f.taxas, { pacientePorLead: 50, agendouPorLead: 50, compareceuPorAgendou: 50, tratamentoPorCompareceu: 100 });
-  assert.deepEqual(f.porOrigem.Site, { leads: 1, viraramPaciente: 0, agendaram: 0, compareceram: 0, fecharamTratamento: 0 });
+  assert.deepEqual(f.porOrigem.Site, { leads: 1, viraramPaciente: 0, agendaram: 0, compareceram: 0, naoCompareceram: 0, fecharamTratamento: 0 });
+  assert.equal(f.naoCompareceram, 1, 'Bruno agendou e faltou');
 });
 
 test('sem telefone, o vínculo do sincronizador casa', () => {
@@ -164,4 +165,47 @@ test('homônimo antigo (fora da lista de pacientes) é pego pela agenda anterior
   });
   assert.equal(f.compareceram, 0);
   assert.equal(f.homonimosSemAgenda, 1);
+});
+
+test('não compareceram: agendou, nenhuma consulta atendida e ao menos uma «Não compareceu» — quem só desmarcou, quem ainda vai vir e quem faltou mas depois veio ficam de fora', () => {
+  assert.equal(naoCompareceu({ nomePaciente: 'x', dia: 'd', status: 'NÃO COMPARECEU', idStatus: 40 }), true);
+  assert.equal(naoCompareceu({ nomePaciente: 'x', dia: 'd', status: 'Não compareceu' }), true);
+  assert.equal(naoCompareceu({ nomePaciente: 'x', dia: 'd', status: 'Atendido', idStatus: 42 }), false);
+  const f = cruzarFunil({
+    leads: [lead(1, '41900000001'), lead(2, '41900000002'), lead(3, '41900000003'), lead(4, '41900000004'), lead(5, '41900000005')],
+    pacientes: [
+      { idClient: 1, nome: 'Faltou Sem Voltar', telefone: '41900000001' },
+      { idClient: 2, nome: 'Faltou e Veio', telefone: '41900000002' },
+      { idClient: 3, nome: 'So Desmarcou', telefone: '41900000003' },
+      { idClient: 4, nome: 'Agendada Pra Frente', telefone: '41900000004' },
+      { idClient: 5, nome: 'Veio Direto', telefone: '41900000005' },
+    ],
+    agenda: [
+      { nomePaciente: 'Faltou Sem Voltar', dia: '2026-09-05', status: 'NÃO COMPARECEU', idStatus: 40 },
+      { nomePaciente: 'Faltou e Veio', dia: '2026-09-05', status: 'NÃO COMPARECEU', idStatus: 40 },
+      { nomePaciente: 'Faltou e Veio', dia: '2026-09-12', status: 'ATENDIDO', idStatus: 42 },
+      { nomePaciente: 'So Desmarcou', dia: '2026-09-06', status: 'DESMARCADO', idStatus: 57 },
+      { nomePaciente: 'Agendada Pra Frente', dia: '2026-09-28', status: 'AGENDADO', idStatus: 37 },
+      { nomePaciente: 'Veio Direto', dia: '2026-09-07', status: 'ATENDIDO', idStatus: 42 },
+    ],
+    tratamentos: [],
+  });
+  assert.equal(f.agendaram, 5);
+  assert.equal(f.compareceram, 2); // quem faltou e voltou conta como compareceu, uma vez só
+  assert.equal(f.naoCompareceram, 1); // só a que faltou e nunca veio
+  assert.equal(f.agendaram - f.compareceram - f.naoCompareceram, 2); // desmarcou + a vir: sem desfecho ainda
+});
+
+test('quem faltou e REMARCOU continua em «não compareceram» (a falta já aconteceu): é a conta do relatorio_funil, e a tela diz isso', () => {
+  const f = cruzarFunil({
+    leads: [lead(1, '41900000001')],
+    pacientes: [{ idClient: 1, nome: 'Faltou e Remarcou', telefone: '41900000001' }],
+    agenda: [
+      { nomePaciente: 'Faltou e Remarcou', dia: '2026-09-05', status: 'NÃO COMPARECEU', idStatus: 40 },
+      { nomePaciente: 'Faltou e Remarcou', dia: '2026-09-28', status: 'AGENDADO', idStatus: 37 },
+    ],
+    tratamentos: [],
+  });
+  assert.equal(f.naoCompareceram, 1);
+  assert.equal(f.compareceram, 0);
 });

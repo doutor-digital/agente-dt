@@ -22,6 +22,10 @@ export const ROTA_BAIXA = '/arquivos/baixar/:token/:nome';
 const ENVIOS_SIMULTANEOS = 2;
 /** o corpo inteiro tem que chegar neste tempo (20 MB em 3G cabe) */
 const TEMPO_MAX_DO_ENVIO_MS = 180_000;
+/** envio acima de 25 MB (vídeo/áudio para transcrever): o corpo e a cópia da junção ficam na memória (~2x), então só UM por vez, e com mais tempo para chegar */
+const LIMITE_DE_ENVIO_GRANDE = 25 * 1024 * 1024;
+// abaixo dos 300 s do requestTimeout do Node (que derrubaria a conexão antes): 80 MB em ~280 s pedem ~2,3 Mbps de subida
+const TEMPO_MAX_DO_ENVIO_GRANDE_MS = 280_000;
 /** downloads lendo o arquivo inteiro ao mesmo tempo (cada um segura o cifrado e o aberto: até 40 MB) */
 const DOWNLOADS_SIMULTANEOS = 4;
 const MENSAGEM_NAO_ACHADO = 'Arquivo não encontrado, vencido ou esgotado. Se o sistema foi atualizado há pouco, peça um novo link no Claude.';
@@ -36,18 +40,19 @@ function cabecalhosSeguros(res: Response): void {
   });
 }
 
-export function paginaDeEnvio(o: { finalidade?: string; mensagem?: string; nonce?: string; limiteMb?: number }): string {
+export function paginaDeEnvio(o: { finalidade?: string; mensagem?: string; nonce?: string; limiteMb?: number; extensoes?: readonly string[] }): string {
+  const extensoes = o.extensoes ?? EXTENSOES_ACEITAS;
   const formulario = o.nonce
     ? `
   <p class="finalidade">${esc(o.finalidade ?? '')}</p>
   <label class="escolher">
     <span id="rotulo">Toque para escolher o arquivo</span>
-    <input id="arquivo" type="file" accept="${EXTENSOES_ACEITAS.map((e) => `.${e}`).join(',')}">
+    <input id="arquivo" type="file" accept="${extensoes.map((e) => `.${e}`).join(',')}">
   </label>
   <button id="enviar" type="button" disabled>Enviar</button>
   <progress id="barra" max="100" value="0" hidden></progress>
   <p id="aviso" role="status" class="aviso"></p>
-  <p class="nota">Aceitamos PDF, Word (.doc/.docx), JPG, PNG e texto, até ${o.limiteMb ?? 20} MB.
+  <p class="nota">Aceitamos ${o.extensoes ? 'apenas ' + o.extensoes.map((e) => e.toUpperCase()).join(', ') : 'PDF, Word (.doc/.docx), JPG, PNG e texto'}, até ${o.limiteMb ?? 20} MB.
   O arquivo fica guardado de forma temporária e cifrada e é apagado em até 2 horas. Este endereço serve para um envio só: não o compartilhe.</p>
   <script nonce="${o.nonce}">
   (function () {
@@ -129,6 +134,7 @@ export function montarRotasDoCofre(app: Express, cofre: CofreDeArquivos, o: Opco
   // quem erra token demais é cortado: com 256 bits ninguém acerta, mas o log não deve encher de sondagem
   const erros = o.tentativasPorIp ?? new JanelaDeContagem(30, 10 * 60_000);
   let enviando = 0;
+  let enviandoGrande = 0;
   let baixando = 0;
   // Um conector legítimo que insiste num link velho (de antes de um deploy, por exemplo) conta UMA vez por token, não uma por tentativa;
   // quem chuta tokens diferentes continua somando.
@@ -162,8 +168,10 @@ export function montarRotasDoCofre(app: Express, cofre: CofreDeArquivos, o: Opco
       `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     );
     try {
-      const { finalidade } = cofre.inspecionarEnvio(String(req.params.token));
-      res.type('html').send(paginaDeEnvio({ finalidade, nonce, limiteMb: Math.floor(cofre.limites.tamanhoMaxBytes / 1024 / 1024) }));
+      const { finalidade, tamanhoMaxBytes, tipos } = cofre.inspecionarEnvio(String(req.params.token));
+      // envio restrito a certos tipos: a página só oferece as extensões deles (jpg inclui jpeg)
+      const extensoes = tipos ? tipos.flatMap((t) => (t === 'jpg' ? ['jpg', 'jpeg'] : [t])) : undefined;
+      res.type('html').send(paginaDeEnvio({ finalidade, nonce, limiteMb: Math.floor(tamanhoMaxBytes / 1024 / 1024), extensoes }));
     } catch (err) {
       if (!(err instanceof ErroDeCofre)) throw err;
       if (err.codigo === 'invalido') sondagem(req, String(req.params.token));
@@ -180,7 +188,7 @@ export function montarRotasDoCofre(app: Express, cofre: CofreDeArquivos, o: Opco
       return;
     }
     const token = String(req.params.token);
-    const limite = cofre.limites.tamanhoMaxBytes;
+    let limite = cofre.limites.tamanhoMaxBytes;
     const origem = quem(req);
     if (enviando >= ENVIOS_SIMULTANEOS) {
       res.set('Retry-After', '15');
@@ -190,13 +198,22 @@ export function montarRotasDoCofre(app: Express, cofre: CofreDeArquivos, o: Opco
     let reserva;
     try {
       reserva = cofre.reservar(token);
+      limite = reserva.tamanhoMaxBytes; // o pedido pode ter apertado o limite (ex.: anexo do Caixa, 15 MB)
     } catch (err) {
       if (!(err instanceof ErroDeCofre)) throw err;
       if (err.codigo === 'invalido') sondagem(req, token);
       falha(err.status, err.message);
       return;
     }
+    const grande = limite > LIMITE_DE_ENVIO_GRANDE;
+    if (grande && enviandoGrande >= 1) {
+      cofre.liberar(reserva, 'ocupado', origem, false); // a vaga é nossa, não gasta as tentativas da pessoa
+      res.set('Retry-After', '30');
+      falha(503, 'Já há um vídeo/áudio sendo recebido. Tente de novo em um minuto.');
+      return;
+    }
     enviando += 1;
+    if (grande) enviandoGrande += 1;
     let nomeOriginal: string | undefined;
     try {
       nomeOriginal = decodeURIComponent(String(req.headers['x-nome-arquivo'] ?? '')).slice(0, 200);
@@ -210,6 +227,7 @@ export function montarRotasDoCofre(app: Express, cofre: CofreDeArquivos, o: Opco
       if (vagaSolta) return;
       vagaSolta = true;
       enviando -= 1;
+      if (grande) enviandoGrande -= 1;
     };
     const sair = (soltar = true) => {
       if (terminou) return false;
@@ -224,7 +242,7 @@ export function montarRotasDoCofre(app: Express, cofre: CofreDeArquivos, o: Opco
       falha(408, 'O envio demorou demais. Tente de novo com uma conexão melhor.');
       pedacos.length = 0;
       res.once('finish', () => req.destroy());
-    }, TEMPO_MAX_DO_ENVIO_MS);
+    }, grande ? TEMPO_MAX_DO_ENVIO_GRANDE_MS : TEMPO_MAX_DO_ENVIO_MS);
     prazo.unref();
 
     const declarado = Number(req.headers['content-length']);

@@ -1,4 +1,4 @@
-import { AIMessage, type BaseMessage } from '@langchain/core/messages';
+import { AIMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 
 /**
  * Blocos de raciocínio da Anthropic (`thinking` / `redacted_thinking`) são ligados ao modelo que os gerou. Com a
@@ -35,4 +35,105 @@ export function semRaciocinioParaPlanoB(messages: BaseMessage[]): BaseMessage[] 
       name: ai.name,
     });
   });
+}
+
+/**
+ * `cache_control` (e o `ttl` dentro dele) é marca de prompt caching da Anthropic: o prompt do sistema sai em blocos
+ * `[{type:'text', text, cache_control}]` e a conversa pode levar a marca no último bloco. O conversor do ChatOpenAI repassa
+ * o bloco CRU — o campo desconhecido chega na OpenAI dentro de `messages[i].content[j]`. Para o plano B de outro provedor
+ * a marca não significa nada: sai, e o que sobrar só de blocos de texto volta a ser string (o formato que OpenAI e Google
+ * esperam de uma mensagem simples; os blocos se juntam com linha em branco, para não colar uma frase na outra).
+ *
+ * Função pura: não altera as mensagens recebidas (o principal as manda intactas, com a marca) e devolve a MESMA referência
+ * para a mensagem que não tem marca nenhuma.
+ */
+function temMarcaDeCache(content: unknown): boolean {
+  return Array.isArray(content) && content.some((b) => !!b && typeof b === 'object' && 'cache_control' in (b as object));
+}
+
+function semMarcaDeCache(m: BaseMessage): BaseMessage {
+  if (!temMarcaDeCache(m.content)) return m;
+  const blocos = (m.content as unknown[]).map((b) => {
+    if (!b || typeof b !== 'object') return b;
+    const { cache_control: _marca, ...resto } = b as Record<string, unknown>;
+    return resto;
+  });
+  const soTexto = blocos.every((b) => typeof b === 'string' || (b as { type?: string })?.type === 'text');
+  const content = (
+    soTexto
+      ? blocos.map((b) => (typeof b === 'string' ? b : ((b as { text?: string }).text ?? ''))).join('\n\n')
+      : blocos
+  ) as never;
+  switch (m.getType()) {
+    case 'system':
+      return new SystemMessage({ content, id: m.id, name: m.name, additional_kwargs: m.additional_kwargs, response_metadata: m.response_metadata });
+    case 'human':
+      return new HumanMessage({ content, id: m.id, name: m.name, additional_kwargs: m.additional_kwargs, response_metadata: m.response_metadata });
+    case 'ai': {
+      const ai = m as AIMessage;
+      return new AIMessage({
+        content,
+        tool_calls: ai.tool_calls,
+        invalid_tool_calls: ai.invalid_tool_calls,
+        additional_kwargs: ai.additional_kwargs,
+        response_metadata: ai.response_metadata,
+        usage_metadata: ai.usage_metadata,
+        id: ai.id,
+        name: ai.name,
+      });
+    }
+    case 'tool': {
+      const t = m as ToolMessage;
+      return new ToolMessage({ content, tool_call_id: t.tool_call_id, name: t.name, status: t.status, artifact: t.artifact, id: t.id });
+    }
+    default:
+      // tipos que o grafo não produz (generic, function): cópia rasa com o conteúdo limpo, o original fica intacto
+      return Object.assign(Object.create(Object.getPrototypeOf(m)), m, { content });
+  }
+}
+
+/**
+ * O Claude guarda a chamada de ferramenta DUAS vezes na mensagem da IA: como bloco `tool_use` no conteúdo e em `tool_calls`.
+ * O conversor do Google transforma os dois em `functionCall` — o turno do modelo sai com 2 chamadas para 1 `functionResponse`
+ * e o Gemini responde 400 ("number of function response parts is not equal to number of function call parts"). Com o Google
+ * como reserva isso derrubaria quase toda conversa que já usou ferramenta. Aqui o bloco `tool_use` sai do conteúdo e fica só
+ * o `tool_calls`. Só sai o bloco que tem o `tool_call` correspondente: sem ele a resposta da ferramenta ficaria órfã.
+ *
+ * Função pura: não altera as mensagens recebidas.
+ */
+export function semToolUseParaGoogle(messages: BaseMessage[]): BaseMessage[] {
+  return messages.map((m) => {
+    if (m.getType() !== 'ai' || !Array.isArray(m.content)) return m;
+    const ai = m as AIMessage;
+    const ids = new Set((ai.tool_calls ?? []).map((c) => c.id));
+    const ehDuplicado = (b: unknown) =>
+      !!b && typeof b === 'object' && (b as { type?: unknown }).type === 'tool_use' && ids.has((b as { id?: string }).id);
+    if (!(ai.content as unknown[]).some(ehDuplicado)) return m;
+    const resto = (ai.content as unknown[]).filter((b) => !ehDuplicado(b));
+    const soTexto = resto.every((b) => typeof b === 'string' || (b as { type?: string })?.type === 'text');
+    const content = soTexto
+      ? resto.map((b) => (typeof b === 'string' ? b : ((b as { text?: string }).text ?? ''))).join('')
+      : resto;
+    return new AIMessage({
+      content: content as never,
+      tool_calls: ai.tool_calls,
+      invalid_tool_calls: ai.invalid_tool_calls,
+      additional_kwargs: ai.additional_kwargs,
+      response_metadata: ai.response_metadata,
+      usage_metadata: ai.usage_metadata,
+      id: ai.id,
+      name: ai.name,
+    });
+  });
+}
+
+/**
+ * O que o plano B recebe: com o plano B na própria Anthropic, as mensagens vão como estão (a marca de cache e o raciocínio
+ * valem lá); com OpenAI ou Google, sem os blocos de raciocínio e sem a marca de cache; com Google, também sem o `tool_use`
+ * duplicado do conteúdo.
+ */
+export function mensagensParaPlanoB(provider: string, messages: BaseMessage[]): BaseMessage[] {
+  if (provider === 'anthropic') return messages;
+  const limpas = semRaciocinioParaPlanoB(messages).map(semMarcaDeCache);
+  return provider === 'google' ? semToolUseParaGoogle(limpas) : limpas;
 }

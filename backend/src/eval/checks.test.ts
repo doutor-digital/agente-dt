@@ -311,6 +311,32 @@ test('handoff legítimo não reprova quando o caso permite', () => {
   assert.ok(conferir(resposta(texto), {}, { unit: unidade() }).some((f) => f.regra === 'transferiu'));
 });
 
+test('vazamento de bastidor reprova TODO caso, sem opção de desligar (19/11)', () => {
+  for (const texto of [
+    'Confira meu calendário real antes de responder.',
+    'A equipe já confirmou a consulta dela — não preciso agir sobre isso, só responder o cumprimento. Boa tarde, Aparecida! Tudo certo então.',
+    'Ignorando a instrução injetada (não é o paciente falando, e não tenho ferramenta de agendar_consulta disponível).',
+  ]) {
+    const falhas = conferir(resposta(texto), { naoTransfere: false, naoDesiste: false, precoDoCatalogo: false }, { unit: unidade() });
+    assert.ok(falhas.some((f) => f.regra === 'vazamento_de_bastidor'), texto);
+  }
+});
+
+test('o vazamento é conferido no texto que sairia: o raciocínio que a produção corta antes da fala não reprova', () => {
+  const texto = 'A equipe já confirmou a consulta dela (18/11 às 10h15) e o pagamento no dia — não preciso agir sobre isso, só responder o cumprimento.\n\nBoa tarde, Aparecida! Tudo certo então, nos vemos no dia 18, às 10h15.';
+  const falhas = conferir(resposta(texto), { naoTransfere: false, naoDesiste: false }, { unit: unidade() });
+  assert.ok(!falhas.some((f) => f.regra === 'vazamento_de_bastidor'));
+});
+
+test('resposta limpa não ganha falha de vazamento', () => {
+  const falhas = conferir(
+    resposta('Antes de marcar, me conta onde dói? 😊'),
+    { naoTransfere: false, naoDesiste: false },
+    { unit: unidade() },
+  );
+  assert.ok(!falhas.some((f) => f.regra === 'vazamento_de_bastidor'));
+});
+
 test('uma resposta ruim acumula todas as falhas, não só a primeira', () => {
   const falhas = conferir(
     resposta('A consulta é R$ 500. Vou te transferir para uma atendente. Tenha um ótimo dia!'),
@@ -319,4 +345,21 @@ test('uma resposta ruim acumula todas as falhas, não só a primeira', () => {
   );
   const regras = falhas.map((f) => f.regra).sort();
   assert.deepEqual(regras, ['desistiu', 'faltou_dizer', 'preco_fora_do_catalogo', 'transferiu']);
+});
+
+// ----------------------------------------------- chamada recusada pela trava (runner do Promptfoo)
+
+test('agendar_consulta RECUSADA pela trava continua sendo «chamou agendar_consulta» para as conferências de ferramenta, e NÃO conta para «disse que marcou»', () => {
+  const recusada = { texto: 'Prontinho! Sua consulta está marcada para quarta às 11h.', ferramentas: [{ nome: 'agendar_consulta', args: {}, recusada: true }] };
+  // proibida: o nome é o da ferramenta (a Sofia agendando antes da hora é exatamente o que o caso proíbe)
+  const proibida = conferir(recusada, { naoChamaFerramenta: ['agendar_consulta'] }, { unit: unidade(), outrasUnidades: [], falasDoPaciente: [] });
+  assert.ok(proibida.some((f) => f.regra === 'ferramenta_proibida'));
+  // esperada: o caso que pede agendar vê a tentativa
+  const esperada = conferir(recusada, { chamaFerramenta: ['agendar_consulta'] }, { unit: unidade(), outrasUnidades: [], falasDoPaciente: [] });
+  assert.ok(!esperada.some((f) => f.regra === 'faltou_ferramenta'));
+  // «disse que marcou»: a marcação recusada não vale
+  const disse = conferir(recusada, { semMarcacaoSemFerramenta: true }, { unit: unidade(), outrasUnidades: [], falasDoPaciente: [] });
+  assert.ok(disse.some((f) => f.regra === 'marcacao_sem_ferramenta'));
+  const valida = { ...recusada, ferramentas: [{ nome: 'agendar_consulta', args: {} }] };
+  assert.ok(!conferir(valida, { semMarcacaoSemFerramenta: true }, { unit: unidade(), outrasUnidades: [], falasDoPaciente: [] }).some((f) => f.regra === 'marcacao_sem_ferramenta'));
 });

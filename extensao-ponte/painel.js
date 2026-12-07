@@ -67,6 +67,8 @@
   var espera = null;
   /** A resposta do cartão que está na tela (para a pausa e o resumo atualizarem sem perguntar de novo). */
   var naTela = null;
+  /** 13/11: o resultado do último "Passar para a Sofia" por cartão (sobrevive ao redesenho do cartão). */
+  var ultimasPassagens = new Map();
   var secao = 'conversa';
   var filaGuardada = null;
   var pedidoFila = 0;
@@ -319,6 +321,46 @@
         return res;
       });
     },
+    // 12/11/2026: lê a conversa da tela e passa para a Sofia (ela responde pelo Kommo; a Ponte não envia nada)
+    passarParaSofia: function (leadId) {
+      if (abaWhatsapp == null) return Promise.reject(new Error('Abra a conversa no WhatsApp Web.'));
+      var chaveAntes = conversa && conversa.chave;
+      return chrome.tabs.sendMessage(abaWhatsapp, { tipo: 'ponte:ler-falas' }).then(function (lido) {
+        if (!lido || !lido.aberta) throw new Error('Abra a conversa no WhatsApp Web.');
+        if (lido.tipo === 'grupo') throw new Error('Grupo não passa para a Sofia.');
+        if (chaveAntes && lido.chave && lido.chave !== chaveAntes) throw new Error('A conversa mudou na tela. Abra de novo a do paciente e tente outra vez.');
+        if (!lido.falas || !lido.falas.length) {
+          var d = lido.diag || {};
+          throw new Error('Não achei mensagens de texto nesta conversa. Role a conversa um pouco para cima e tente de novo. (tela: '
+            + (d.dataId || 0) + ' msg, ' + (d.blocos || 0) + ' blocos, ' + (d.bolhas || 0) + ' bolhas, ' + (d.selecionavel || 0) + ' textos — mande isto ao suporte)');
+        }
+        return chamar('POST', '/ponte/passar-sofia', { leadId: leadId, falas: lido.falas, por: quem() });
+      }, function () {
+        throw new Error('Não consegui ler a conversa. Recarregue o WhatsApp Web (F5) e tente de novo.');
+      }).then(function (j) {
+        var ate = j.liberadaAte ? new Date(j.liberadaAte) : null;
+        var hora = ate ? (ate.getHours() < 10 ? '0' : '') + ate.getHours() + ':' + (ate.getMinutes() < 10 ? '0' : '') + ate.getMinutes() : null;
+        var nota = j.nota ? ' A conversa ficou salva como nota no cartão do Kommo.' : '';
+        var texto = (j.turno === 'iniciado'
+          ? '✅ Passado para a Sofia. Ela está escrevendo agora pelo Kommo, continuando a conversa' + (hora ? ' (cuida deste paciente até ' + hora + ', mesmo fora do horário)' : '') + '.'
+          : j.turno === 'recente'
+            ? '✅ Já foi passado há menos de 3 minutos: a Sofia já está cuidando (não mandei de novo).'
+            : '✅ Passado para a Sofia. Ela responde quando o paciente escrever.') + nota;
+        // guarda ANTES de redesenhar o cartão (a pausa mudou): o cartão novo mostra o resultado, não "Lendo a conversa…"
+        if (ultimasPassagens.size > 50) ultimasPassagens.clear();
+        ultimasPassagens.set(leadId, texto);
+        aplicarPausa(leadId, null);
+        return texto;
+      });
+    },
+    // 13/11: "Sofia atende todos" também no cartão (bloco da Sofia), onde a atendente está olhando
+    todos: function () {
+      return { estado: estadoTodos, opcoes: opcoesDeTodos(new Date()) };
+    },
+    mudarTodos: function (ate) { return mudarTodos(ate); },
+    ultimaPassagem: function (leadId) {
+      return ultimasPassagens.get(leadId) || '';
+    },
     semNome: function () {
       return !(config && config.nome);
     },
@@ -348,6 +390,8 @@
   function desenhar(r) {
     guiaAberto = null;
     naTela = r && r.achado && r.cartao ? r : null;
+    // 0.7.0: a foto de perfil que o WhatsApp Web mostra (fica só no painel, não vai ao servidor)
+    if (naTela && conversa && conversa.foto && !naTela.foto) naTela.foto = conversa.foto;
     if (r && r.unidadeDaConta) nomeDaUnidade(r.unidadeDaConta);
     if (naTela) {
       var no = D.cartao(document, r, acoes);
@@ -897,11 +941,102 @@
     }
   });
 
+  // ── 0.7.0: "Sofia atende todos" — a chave da unidade no topo do painel ──
+  var raizTodos = document.getElementById('todos');
+  var estadoTodos = null;
+
+  function horaCurta(d) {
+    return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
+  }
+
+  /** As saídas da chave: por 2 h, por 4 h, até amanhã 8h (sempre ≤ 24 h). */
+  function opcoesDeTodos(agora) {
+    var amanha8 = new Date(agora);
+    amanha8.setDate(amanha8.getDate() + 1);
+    amanha8.setHours(8, 0, 0, 0);
+    return [
+      { rotulo: 'Por 2 h', ate: new Date(agora.getTime() + 2 * 3600e3) },
+      { rotulo: 'Por 4 h', ate: new Date(agora.getTime() + 4 * 3600e3) },
+      { rotulo: 'Até amanhã 8h', ate: amanha8 },
+    ];
+  }
+
+  function desenharTodos(msgErro) {
+    var e = estadoTodos;
+    if (!e || !e.disponivel) {
+      raizTodos.hidden = true;
+      raizTodos.replaceChildren();
+      return;
+    }
+    raizTodos.hidden = false;
+    var ligado = !!e.ate;
+    var texto = document.createElement('p');
+    texto.className = 'todos__texto';
+    texto.textContent = ligado
+      ? '🤖 Sofia atendendo TODOS os pacientes até ' + horaCurta(new Date(e.ate))
+      : 'Sofia só no horário dela. Precisa de ajuda agora?';
+    var botoes = document.createElement('div');
+    botoes.className = 'todos__botoes';
+    function mudar(ate) {
+      Array.prototype.forEach.call(botoes.querySelectorAll('button'), function (b) { b.disabled = true; });
+      mudarTodos(ate).catch(function (err) { desenharTodos((err && err.message) || 'Não consegui mudar agora.'); });
+    }
+    if (ligado) {
+      var desl = botao('Desligar', function () { mudar(null); });
+      desl.classList.add('botao--pequeno');
+      botoes.appendChild(desl);
+    } else {
+      opcoesDeTodos(new Date()).forEach(function (o) {
+        var b = botao('Sofia atende todos · ' + o.rotulo.toLowerCase(), function () { mudar(o.ate); });
+        b.classList.add('botao--pequeno');
+        botoes.appendChild(b);
+      });
+    }
+    raizTodos.classList.toggle('todos--ligado', ligado);
+    var filhos = [texto, botoes];
+    if (msgErro) {
+      var m = document.createElement('p');
+      m.className = 'nota nota--alerta';
+      m.textContent = msgErro;
+      filhos.push(m);
+    }
+    raizTodos.replaceChildren.apply(raizTodos, filhos);
+  }
+
+  /** Liga/desliga "Sofia atende todos" e atualiza a barra do topo e o cartão da tela. */
+  function mudarTodos(ate) {
+    return chamar('POST', '/ponte/todos', { ate: ate ? ate.toISOString() : null, por: quem() }).then(function (j) {
+      estadoTodos = j;
+      desenharTodos();
+      if (naTela && naTela.cartao) redesenharSeNaTela(naTela.cartao.id);
+      return j;
+    });
+  }
+
+  function carregarTodos() {
+    if (!config) {
+      estadoTodos = null;
+      return desenharTodos();
+    }
+    chamar('GET', '/ponte/todos').then(function (j) {
+      estadoTodos = j;
+      desenharTodos();
+      if (naTela && naTela.cartao) redesenharSeNaTela(naTela.cartao.id);
+    }, function (err) { console.warn('[Ponte] "Sofia atende todos" indisponível:', err && err.message); });
+  }
+  setInterval(carregarTodos, 2 * 60 * 1000);
+  chrome.storage.onChanged.addListener(function (mudou, area) {
+    if (area === 'local' && (mudou.slug || mudou.chave)) lerConfig().then(carregarTodos);
+  });
+
   var blocoAprendiz = D.aprendiz(document, A.DICAS);
   if (blocoAprendiz) blocoAprendizRaiz.appendChild(blocoAprendiz);
   // a posição da fila de ligações do dia (fechar o painel não perde)
   chrome.storage.local.get([CHAVE_DA_LIGACAO]).then(function (c) {
     estadoGuardado = (c && c[CHAVE_DA_LIGACAO]) || null;
   }, function () {});
-  lerConfig().then(pedirConversaAtual);
+  lerConfig().then(function () {
+    pedirConversaAtual();
+    carregarTodos();
+  });
 })();

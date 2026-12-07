@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import type { Unit } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
+import { valorDaConsultaAoAgendar } from '../lib/valor-consulta-agendar.js';
 import { logger } from '../lib/logger.js';
 import type { TraceRecorder } from './trace-recorder.js';
 import type { KommoClient } from '../services/kommo.service.js';
@@ -13,19 +14,23 @@ import { AgendaReconcileService } from '../services/agenda-reconcile.service.js'
 import { registrarTempoAteAgendamento } from '../services/lead-metrics.service.js';
 import { avisoDeConsultaExistente, consultasFuturas } from './consulta-existente.js';
 import { dataDaConfirmacao, dataPorExtenso, feriadoNacional } from '../lib/feriados.js';
-import { marcarConsultaNoTurno } from '../lib/cartao-de-chegada.js';
+import { marcarAgendaMexidaNoTurno, marcarConsultaNoTurno } from '../lib/cartao-de-chegada.js';
 import { CAMPO_FEITO_POR, CAMPO_SITUACAO_CONSULTA, comMarcacaoEmCurso, registrarMarcacaoDaIa } from '../lib/marcacao-da-ia-no-turno.js';
 import { conferirConsultaDePe, type PossivelDuplicado } from '../lib/consulta-em-outro-cadastro.js';
 import { abrirTarefaParaEquipe } from './confirmacao-so-com-crm.js';
 import { fim8 } from '../lib/paciente-existente.js';
-import { fmtBRL, precosDaConsulta } from './prompt-composer.js';
+import { fmtBRL, precosDaConsulta, sinalDaUnidade, type SinalDaUnidade } from './prompt-composer.js';
+import { FECHO_RECUSA_SEM_PAGAMENTO, formaParaOCarimbo, OFERTA_DO_SINAL_FEITA, orientacaoPixDepoisComChave, orientacaoPixDepoisComSinal, orientacaoPixDepoisSemSinal, pixDepoisDeMarcar } from './pix-depois-de-marcar.js';
+import { buildGerarSinalPix, registrarLeadDoSinal } from './sinal-pix-tool.js';
+import { acompanharRemarcacao } from '../lib/sinal-pix.js';
 import { avisarJoao } from '../lib/alerta-whatsapp.js';
 import { avisoLigadoPara, chaveDoAviso, textoDoAviso } from '../lib/aviso-de-agendamento.js';
+import { avisarClinicaMarcou, avisoClinicaAtivo } from '../lib/aviso-clinica-agendamento.js';
 import { comQuemVaiSerAtendido } from '../lib/nome-do-profissional.js';
 import { travaDaAgendaDaIa } from '../lib/crm-compartilhado.js';
 import { CAMPO_ID_CLIENT, ID_AUTOMACAO as AUTOMACAO_1610, estadoCasamentoJornada } from '../lib/casamento-jornada.js';
 import { registrarSimulacao } from '../lib/so-no-papel.js';
-import { pacienteQueJaExiste } from '../services/paciente-existente.js';
+import { leadParaConverter, pacienteQueJaExiste } from '../services/paciente-existente.js';
 import { avisoRecente, marcarAviso } from '../lib/aviso-dedupe.js';
 import { PARA_SEMPRE_MS } from '../lib/conflito-paciente.js';
 import { carimbarQuenteAoAgendar, decidirPagamentoAntecipado, valorDoCampo } from './carimbos-do-agendamento.js';
@@ -104,6 +109,21 @@ interface Contexto {
   kommo?: KommoClient;
   /** Compartilhado com o safety-net do `pausar_ia`. */
   estado?: EstadoAgenda;
+  /**
+   * Conversa do Chatwoot (sem Kommo): o telefone do WhatsApp da conversa ocupa o lugar do telefone do contato do cartão (mesma regra:
+   * o cadastro achado tem de ser de quem escreve ou de um telefone que o paciente informou). Sem isto e sem Kommo, só o telefone que
+   * o modelo escrever confere.
+   */
+  telefoneDaConversa?: string;
+  /**
+   * Sem Kommo não há tarefa nem nota no cartão: é por aqui que a equipe fica sabendo (Chatwoot: etiqueta + nota). `true` = o aviso saiu.
+   * Cobre o cadastro duplicado, a agenda sem conferir, o cadastro recusado e a vaga presa de uma remarcação.
+   */
+  avisoSemKommo?: (motivo: string, detalhe: string) => Promise<boolean>;
+  /** Não probe a franquia (a sondagem marca e desmarca de verdade): só a grade. Para o «seco» do Chatwoot. */
+  semSondagem?: boolean;
+  /** Não grave o vínculo lead↔paciente (`buscar_paciente`). Para o «seco» do Chatwoot. */
+  semGravar?: boolean;
 }
 
 const NOME_AGENDOU = '✓ Agendou';
@@ -222,7 +242,7 @@ async function clienteDeSondagem(unit: Unit): Promise<number | null> {
   return id;
 }
 
-export function buildConsultarHorarios({ unit, recorder, estado, kommo }: Contexto) {
+export function buildConsultarHorarios({ unit, recorder, estado, kommo, semSondagem }: Contexto) {
   return new DynamicStructuredTool({
     name: 'consultar_horarios',
     description:
@@ -281,7 +301,7 @@ export function buildConsultarHorarios({ unit, recorder, estado, kommo }: Contex
 
       const LOOKAHEAD_DIAS = 30;
       const MAX_DIAS_SONDADOS = 3;
-      const sonda = await clienteDeSondagem(fresca);
+      const sonda = semSondagem ? null : await clienteDeSondagem(fresca);
       let diasSondados = 0;
       let outroTurnoNoDiaPedido: string | null = null;
       let cursor = data;
@@ -380,7 +400,7 @@ export function buildConsultarHorarios({ unit, recorder, estado, kommo }: Contex
           fantasmas = r.fantasmas;
           verificado = true;
           oferecer = r.aceitos;
-        } else if (!sonda) {
+        } else if (!sonda && !semSondagem) {
           logger.warn(
             { unit: fresca.slug, data: cursor, livres: livres.length },
             'consultar_horarios: sem paciente de sondagem — horários NÃO confirmados com a franquia',
@@ -435,7 +455,7 @@ export async function telefoneDoLead(
   }
 }
 
-export function buildBuscarPaciente({ unit, recorder, kommo }: Contexto) {
+export function buildBuscarPaciente({ unit, recorder, kommo, telefoneDaConversa, semGravar }: Contexto) {
   return new DynamicStructuredTool({
     name: 'buscar_paciente',
     description:
@@ -505,7 +525,7 @@ export function buildBuscarPaciente({ unit, recorder, kommo }: Contexto) {
       }
 
       const foneInformado = args.telefone ? SpineService.normalizarWhatsapp(args.telefone) : null;
-      const fone = foneInformado ?? (await telefoneDoLead(kommo, args.leadId));
+      const fone = foneInformado ?? (await telefoneDoLead(kommo, args.leadId)) ?? SpineService.normalizarWhatsapp(telefoneDaConversa ?? '') ?? null;
       const alvo = fim8(fone);
       const batem = alvo ? achados.filter((c) => fim8(c.whatsapp) === alvo) : [];
 
@@ -534,7 +554,7 @@ export function buildBuscarPaciente({ unit, recorder, kommo }: Contexto) {
       }
 
       if (batem.length === 1) {
-        await guardarPaciente(fresca.id, args.leadId, batem[0].idClient);
+        if (!semGravar) await guardarPaciente(fresca.id, args.leadId, batem[0].idClient);
 
         // Achar o cadastro não basta: o texto antigo mandava agendar, e a Sofia
         // agendava — inclusive para quem já tinha horário marcado (caso Wilson,
@@ -612,7 +632,7 @@ export function interpretarHorarioEscolhido(
   return { ok: true, quando };
 }
 
-export function buildCadastrarPaciente({ unit, recorder, kommo }: Contexto) {
+export function buildCadastrarPaciente({ unit, recorder, kommo, avisoSemKommo }: Contexto) {
   return new DynamicStructuredTool({
     name: 'cadastrar_paciente',
     description:
@@ -728,7 +748,7 @@ export function buildCadastrarPaciente({ unit, recorder, kommo }: Contexto) {
               title: `cadastrar_paciente RECUSADO: ${motivo}`,
               payload: { nome: args.nome, idsClient: existente.ids, outroNome: existente.outroNome === true },
             });
-            await avisarCadastroRecusado(fresca, kommo, args.leadId, args.nome, existente.ids, existente.outroNome === true);
+            await avisarCadastroRecusado(fresca, kommo, args.leadId, args.nome, existente.ids, existente.outroNome === true, avisoSemKommo);
             return existente.outroNome
               ? 'NÃO cadastrei: este telefone já é de outro paciente da clínica, com outro nome (pode ser alguém da família ' +
                   'usando o mesmo WhatsApp). NÃO agende — diga que a equipe vai confirmar o cadastro e retorna em seguida.'
@@ -767,9 +787,18 @@ export function buildCadastrarPaciente({ unit, recorder, kommo }: Contexto) {
       // quando a unidade tiver essa origem configurada.
       const origem = SpineService.origemDaSofia(fresca);
 
-      if (vinculo?.spineIdLead) {
+      // O lead que o vínculo guarda como SEU (criado por nós para este cartão). O lead que o 1º contato apenas ACHOU pelo telefone nunca está
+      // em `spineIdLead`: o nome do cartão vem do perfil do WhatsApp, e a filha que escreve do aparelho da mãe chega com o nome da mãe. Esse
+      // só é convertido aqui, na hora de agendar, se o nome que o paciente DEU para a consulta bate (nome e sobrenome) com o do lead achado;
+      // senão cria o paciente novo, como sempre foi.
+      const { id: idLeadParaConverter, achadoDescartado } = leadParaConverter(vinculo, args.nome);
+      if (achadoDescartado) {
+        logger.info({ unit: fresca.slug, idLeadAchado: achadoDescartado, leadId: args.leadId }, 'agenda-tools: lead achado pelo telefone NÃO convertido — o nome da consulta não bate com o do lead (ou o lead está sem nome): paciente novo');
+      }
+
+      if (idLeadParaConverter) {
         const c = await SpineService.convertLead(fresca, {
-          idLead: vinculo.spineIdLead,
+          idLead: idLeadParaConverter,
           name: args.nome.trim(),
           idSource: origem,
           whatsapp: fone,
@@ -779,7 +808,7 @@ export function buildCadastrarPaciente({ unit, recorder, kommo }: Contexto) {
           via = 'convert';
         } else {
           logger.warn(
-            { unit: fresca.slug, idLead: vinculo.spineIdLead, erro: c.error },
+            { unit: fresca.slug, idLead: idLeadParaConverter, erro: c.error },
             'agenda-tools: conversão do lead falhou — caindo para cadastro novo',
           );
         }
@@ -790,7 +819,7 @@ export function buildCadastrarPaciente({ unit, recorder, kommo }: Contexto) {
           name: args.nome.trim(),
           whatsapp: fone,
           idSource: origem,
-          idLead: vinculo?.spineIdLead ?? null,
+          idLead: idLeadParaConverter,
           addressCity: args.cidade?.trim().toUpperCase() ?? null,
           addressUf: SpineService.resolverUf(args.uf ?? null),
         });
@@ -809,7 +838,7 @@ export function buildCadastrarPaciente({ unit, recorder, kommo }: Contexto) {
       await recorder.step({
         kind: 'TOOL_RESULT',
         title: `cadastrar_paciente "${args.nome}": ok via ${via} (idClient ${idClient}, origem ${SpineService.nomeDaOrigem(origem)})`,
-        payload: { nome: args.nome, telefone: fone, idClient, via, idLead: vinculo?.spineIdLead ?? null, idSource: origem },
+        payload: { nome: args.nome, telefone: fone, idClient, via, idLead: idLeadParaConverter, idSource: origem },
       });
       await guardarPaciente(fresca.id, args.leadId, idClient);
       return `Cadastrado. idClient ${idClient} — use este número em agendar_consulta.`;
@@ -821,15 +850,16 @@ export function buildCadastrarPaciente({ unit, recorder, kommo }: Contexto) {
  * A Sofia recusou o cadastro por conflito (regra de 16/10, chave ligada): UMA nota no cartão para a equipe saber o que
  * conferir — a Sofia só diz ao paciente que a equipe confirma. Falha de rede não derruba a ferramenta.
  */
-async function avisarCadastroRecusado(unit: Unit, kommo: KommoClient | undefined, leadId: number, nome: string, ids: number[], outroNome: boolean): Promise<void> {
-  if (!kommo) return;
+async function avisarCadastroRecusado(unit: Unit, kommo: KommoClient | undefined, leadId: number, nome: string, ids: number[], outroNome: boolean, avisoSemKommo?: Contexto['avisoSemKommo']): Promise<void> {
+  if (!kommo && !avisoSemKommo) return;
   const chave = `cadastro-recusado:${[...new Set(ids)].sort((a, b) => a - b).join(',')}`;
   try {
     if (await avisoRecente(unit.id, leadId, chave, PARA_SEMPRE_MS)) return;
     const texto = outroNome
       ? `⚠ A Sofia NÃO cadastrou «${nome.trim()}» na franquia nem marcou consulta: o telefone (ou este cartão) é do paciente idClient ${ids.join(', ')}, com outro nome — pode ser alguém da família usando o mesmo WhatsApp. Confira com o paciente: se é outra pessoa, cadastre e marque na franquia; se é o mesmo paciente, marque no cadastro dele.`
       : `⚠ A Sofia NÃO cadastrou «${nome.trim()}» na franquia nem marcou consulta: o telefone é de mais de um paciente (idClient ${ids.join(', ')}). Escolha no widget qual é o paciente deste cartão e marque pela agenda.`;
-    await kommo.addLeadNote(leadId, texto);
+    if (kommo) await kommo.addLeadNote(leadId, texto);
+    else await avisoSemKommo!('cadastro_recusado', texto);
     await marcarAviso(unit.id, leadId, chave);
   } catch (err) {
     logger.warn({ err: String(err), unit: unit.slug, leadId }, 'agenda-tools: não consegui avisar o cadastro recusado no cartão');
@@ -940,6 +970,8 @@ export function buildCancelarConsulta({ unit, recorder }: Contexto) {
         .describe('true SOMENTE depois de o paciente confirmar que quer cancelar.'),
     }),
     func: async (args: { leadId: number; confirmado?: boolean }) => {
+      // handoff-calado (#393): turno que mexe na agenda nunca tem o aviso calado (do lado seguro: marca já na tentativa)
+      if (args.confirmado) marcarAgendaMexidaNoTurno(recorder.traceId);
       const fresca = (await unidadeFresca(unit.id)) ?? unit;
       // Kommo dividido (Petrópolis + Caxias): a agenda pela IA ainda não separa as unidades — não lê nem escreve.
       const contaDividida = await travaDaAgendaDaIa(fresca);
@@ -1088,7 +1120,7 @@ async function consultaParaRemarcar(
 }
 
 export function buildRemarcarConsulta(ctx: Contexto) {
-  const { unit, recorder, kommo } = ctx;
+  const { unit, recorder, kommo, avisoSemKommo } = ctx;
   const agendar = buildAgendarConsulta(ctx);
   return new DynamicStructuredTool({
     name: 'remarcar_consulta',
@@ -1103,6 +1135,8 @@ export function buildRemarcarConsulta(ctx: Contexto) {
       hora: z.string().regex(/^\d{2}:\d{2}$/).describe('Novo horário HH:mm.'),
     }),
     func: async (args: { leadId: number; idClient: number; data: string; hora: string }) => comMarcacaoEmCurso(recorder.traceId, async () => {
+      // handoff-calado (#393): turno que mexe na agenda nunca tem o aviso calado (do lado seguro: marca já na tentativa)
+      marcarAgendaMexidaNoTurno(recorder.traceId);
       const fresca = (await unidadeFresca(unit.id)) ?? unit;
       // Kommo dividido (Petrópolis + Caxias): a agenda pela IA ainda não separa as unidades — não lê nem escreve.
       const contaDividida = await travaDaAgendaDaIa(fresca);
@@ -1190,15 +1224,19 @@ export function buildRemarcarConsulta(ctx: Contexto) {
           idSchedule: desfecho.idSchedule,
           erro: c.ok ? null : c.error ?? null,
         });
-        await kommo
-          ?.createTask({
-            leadId: args.leadId,
-            text: texto,
-            completeAt: Math.floor(Date.now() / 1000) + 60 * 60,
-          })
-          .catch((err) =>
-            logger.warn({ err, leadId: args.leadId }, 'remarcar: falha ao abrir tarefa da vaga presa'),
-          );
+        if (kommo) {
+          await kommo
+            .createTask({
+              leadId: args.leadId,
+              text: texto,
+              completeAt: Math.floor(Date.now() / 1000) + 60 * 60,
+            })
+            .catch((err) =>
+              logger.warn({ err, leadId: args.leadId }, 'remarcar: falha ao abrir tarefa da vaga presa'),
+            );
+        } else if (avisoSemKommo) {
+          await avisoSemKommo('vaga_presa', texto).catch(() => false);
+        }
         void avisarJoao(
           `⚠️ *${fresca.name}* — vaga presa na agenda\n\n${texto}`,
           `vagapresa:${fresca.slug}:${desfecho.idSchedule}`,
@@ -1211,7 +1249,11 @@ export function buildRemarcarConsulta(ctx: Contexto) {
   });
 }
 
-export type FormaPagamento = 'pix_antecipado' | 'na_clinica';
+/**
+ * `sinal_pix` é INTERNO: na unidade com sinal por Pix (Sofia 2.0) o modelo manda `pix_antecipado` (o prompt da Sofia 2.0 usa esse valor) e
+ * a ferramenta o traduz para `sinal_pix` — R$ 50 agora por um Pix gerado pela Sofia + o resto no dia —, que NÃO é pagamento já feito.
+ */
+export type FormaPagamento = 'pix_antecipado' | 'na_clinica' | 'sinal_pix';
 
 /**
  * Porta do agendamento. Nas 60 desistências lidas em 11/09/2026 a IA marcava
@@ -1225,11 +1267,22 @@ export function porQueNaoReservar(args: {
   formaPagamento?: string;
   /** Unidade sem pagamento antecipado (`unidadeSemAntecipado`): só se paga na clínica, então a forma nunca é perguntada. */
   semAntecipado?: boolean;
+  /** Taxa de reserva obrigatória (Boa Vista): a forma é sempre pix_antecipado; nunca perguntar nem dar o botão "Na clínica". */
+  taxaObrigatoria?: boolean;
+  /** Sinal por Pix (Sofia 2.0): a pergunta é "sinal de R$ 50 agora ou tudo no dia", e a resposta chega como `pix_antecipado` (= o sinal, que a ferramenta traduz para `sinal_pix`) ou `na_clinica`. */
+  sinal?: SinalDaUnidade | null;
+  /** Chave `pix-depois-de-marcar`: a forma de pagamento NÃO é pré-requisito (vem depois de marcar); a confirmação do dia continua. */
+  pixDepois?: boolean;
 }): string | null {
   if (args.remarcando) return null;
   const faltaDia = args.diaConfirmado !== true;
   const faltaPagamento =
-    !args.semAntecipado && args.formaPagamento !== 'pix_antecipado' && args.formaPagamento !== 'na_clinica';
+    !args.pixDepois &&
+    !args.semAntecipado &&
+    !args.taxaObrigatoria &&
+    args.formaPagamento !== 'pix_antecipado' &&
+    args.formaPagamento !== 'na_clinica' &&
+    !(args.sinal && args.formaPagamento === 'sinal_pix');
   if (!faltaDia && !faltaPagamento) return null;
   const pendencias: string[] = [];
   if (faltaDia) {
@@ -1238,16 +1291,26 @@ export function porQueNaoReservar(args: {
     );
   }
   if (faltaPagamento) {
-    pendencias.push('perguntar como ele prefere pagar: Pix antecipado (valor antecipado) ou na clínica no dia');
+    pendencias.push(
+      args.sinal
+        ? `perguntar como ele prefere garantir a consulta: sinal de R$ ${fmtBRL(args.sinal.sinal)} agora por Pix (a consulta fica R$ ${fmtBRL(args.sinal.comSinal)}, com R$ ${fmtBRL(args.sinal.restoNoDia)} no dia) ou pagar tudo no dia (R$ ${fmtBRL(args.sinal.noDia)})`
+        : 'perguntar como ele prefere pagar: Pix antecipado (valor antecipado) ou na clínica no dia',
+    );
   }
   // Unidade que só recebe na clínica: sem `formaPagamento`, sem botões e sem pergunta de pagamento.
   const fecho = args.semAntecipado
     ? ' NÃO pergunte nada sobre pagamento: nesta clínica a consulta é paga no dia.'
-    : ' Se a pergunta for só a forma de pagamento, termine a mensagem com a linha [[botoes: Pix antecipado | Na clínica]].';
+    : args.pixDepois
+      ? FECHO_RECUSA_SEM_PAGAMENTO
+      : args.taxaObrigatoria
+      ? ' NÃO pergunte forma de pagamento e NUNCA ofereça pagar na clínica: nesta unidade a taxa de reserva é obrigatória.'
+      : args.sinal
+        ? ` Se a pergunta for só a forma de pagamento, termine a mensagem com a linha [[botoes: Sinal de R$ ${fmtBRL(args.sinal.sinal)} | Pagar no dia]]. Formas: pix_antecipado (= o sinal) ou na_clinica (tudo no dia).`
+        : ' Se a pergunta for só a forma de pagamento, termine a mensagem com a linha [[botoes: Pix antecipado | Na clínica]].';
   return (
     `Consulta NÃO marcada ainda. Antes de reservar falta: ${pendencias.map((p, i) => `${i + 1}) ${p}`).join('; ')}. ` +
     'Pergunte isso em UMA mensagem curta e chame agendar_consulta de novo com diaConfirmado=true' +
-    (args.semAntecipado ? '.' : ' e formaPagamento preenchido.') +
+    (args.semAntecipado || args.taxaObrigatoria || args.pixDepois ? '.' : ' e formaPagamento preenchido.') +
     fecho
   );
 }
@@ -1281,6 +1344,10 @@ export function orientacaoDePagamento(
   unit?: Pick<Unit, 'pixKey' | 'pixHolder' | 'sourceProdutos' | 'systemPrompt'> & FlagsDePagamento,
   /** A decisão de quem chama (o handler decide uma vez por turno, com a mesma unidade da porta); padrão: lê a unidade. */
   semAntecipado: boolean = unidadeSemAntecipado(unit),
+  /** Sinal por Pix (Sofia 2.0): decidido uma vez por turno, como `semAntecipado`; padrão lê a unidade. */
+  sinal: SinalDaUnidade | null = unit ? sinalDaUnidade(unit) : null,
+  /** Chave `pix-depois-de-marcar`: a forma não foi perguntada (`forma` ausente) — a oferta do sinal vem DEPOIS de marcar. */
+  pixDepois: boolean = false,
 ): string {
   // Unidade que só recebe no dia: qualquer forma (ou nenhuma, na remarcação) vira "paga na clínica". Nunca chave, nunca valor antecipado.
   if (semAntecipado) {
@@ -1289,6 +1356,31 @@ export function orientacaoDePagamento(
       'NÃO envie chave Pix, NÃO fale em pagar antes da consulta nem em desconto. ' +
       'Na mensagem de confirmação a forma de pagamento já vai DENTRO da linha ✨ Valor: não repita esta frase num parágrafo à parte.'
     );
+  }
+  // Chave `pix-depois-de-marcar`, forma não perguntada: com sinal, oferta única do sinal; sem sinal, só marca e vale pagar na clínica.
+  if (pixDepois && !forma) {
+    if (sinal) return orientacaoPixDepoisComSinal(sinal);
+    // sem sinal: com chave Pix fixa e os dois preços, a oferta do antecipado vem depois de marcar; sem isso, só marca e vale na clínica
+    const precos = unit ? precosDaConsulta(unit) : null;
+    const chave = unit?.pixKey?.trim();
+    return precos && chave ? orientacaoPixDepoisComChave(precos, chave, unit?.pixHolder?.trim()) : orientacaoPixDepoisSemSinal();
+  }
+  // Sofia 2.0: nesta unidade NUNCA a chave fixa nem "a equipe envia a chave": o Pix do sinal é o link de gerar_sinal_pix.
+  if (sinal) {
+    if (forma === 'sinal_pix') {
+      return (
+        ' Ele escolheu o SINAL: chame gerar_sinal_pix AGORA, antes de escrever a confirmação, e use o link que ela devolver. ' +
+        `Na confirmação diga que a consulta fica R$ ${fmtBRL(sinal.comSinal)}: R$ ${fmtBRL(sinal.sinal)} de sinal pelo Pix agora (o código do Pix copia e cola vai numa mensagem separada) + R$ ${fmtBRL(sinal.restoNoDia)} no dia. ` +
+        'NUNCA envie chave Pix nem diga que a equipe envia a chave; NÃO peça comprovante. Se a ferramenta não gerar o link, siga o que ela mandar.'
+      );
+    }
+    if (forma === 'na_clinica') {
+      return (
+        ` Ele escolheu PAGAR TUDO NO DIA: R$ ${fmtBRL(sinal.noDia)} na clínica. NÃO gere Pix, NÃO mencione sinal nem chave Pix, e omita da confirmação o parágrafo do Pix. ` +
+        'Se ele quiser o sinal depois (consulta por R$ ' + fmtBRL(sinal.comSinal) + '), aí sim chame gerar_sinal_pix.'
+      );
+    }
+    return '';
   }
   if (forma === 'pix_antecipado') {
     const chave = unit?.pixKey?.trim();
@@ -1326,19 +1418,46 @@ export function orientacaoDePagamento(
   return '';
 }
 
-export function buildAgendarConsulta({ unit, recorder, kommo }: Contexto) {
+export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa, avisoSemKommo }: Contexto) {
   // Decidido uma vez por turno, com a unidade do contexto: descrição, esquema e porta enxergam a mesma coisa. De propósito NÃO
   // vem de `fresca`: se a porta pedisse `formaPagamento` e o esquema já não o tivesse, a recusa se repetiria até o fim do turno.
   const semAntecipado = unidadeSemAntecipado(unit);
+  // Taxa de reserva obrigatória (Boa Vista): não existe "na clínica" — a forma é sempre pix_antecipado e a Sofia não pergunta.
+  const taxaObrigatoria = !semAntecipado && !!unit?.spineBookingRequiresPayment;
+  // Sinal por Pix (Sofia 2.0): a pergunta vira "sinal de R$ 50 agora ou tudo no dia"; decidido aqui, uma vez por turno, como as duas acima.
+  const sinal = sinalDaUnidade(unit);
+  // Chave `pix-depois-de-marcar`: a forma de pagamento deixa de ser pré-requisito (a confirmação do dia continua). Decidido aqui, uma vez
+  // por turno, como as três acima — a descrição, o esquema e a porta enxergam a mesma coisa.
+  const pixDepois = pixDepoisDeMarcar(unit, { semAntecipado, taxaObrigatoria });
   return new DynamicStructuredTool({
     name: 'agendar_consulta',
-    description: semAntecipado
+    description: pixDepois
+      ? 'Marca a consulta no sistema da clínica. Só use DEPOIS de consultar_horarios, ' +
+        'de o paciente escolher um horário da lista, de ele confirmar que CONSEGUE ir ' +
+        'nesse dia, e com o idClient obtido em buscar_paciente. Sem diaConfirmado=true a tool recusa. ' +
+        'NÃO pergunte a forma de pagamento antes de marcar: ela vem DEPOIS (a resposta desta tool diz o que fazer). ' +
+        'Se a tool recusar, NÃO tente outro horário por conta própria: explique ao paciente e ofereça consultar de novo.'
+      : sinal
+      ? 'Marca a consulta no sistema da clínica. Só use DEPOIS de consultar_horarios, ' +
+        'de o paciente escolher um horário da lista, de ele confirmar que CONSEGUE ir ' +
+        `nesse dia e de escolher como garantir a consulta (sinal de R$ ${fmtBRL(sinal.sinal)} agora por Pix, ou pagar tudo no dia), ` +
+        'e com o idClient obtido em buscar_paciente. Sem diaConfirmado=true e ' +
+        'formaPagamento a tool recusa. Se escolheu o sinal, chame gerar_sinal_pix logo depois de marcar. ' +
+        'Se a tool recusar, NÃO tente outro horário por conta própria: explique ao paciente e ofereça consultar de novo.'
+      : semAntecipado
       ? 'Marca a consulta no sistema da clínica. Só use DEPOIS de consultar_horarios, ' +
         'de o paciente escolher um horário da lista, de ele confirmar que CONSEGUE ir ' +
         'nesse dia, e com o idClient obtido em buscar_paciente. Sem diaConfirmado=true ' +
         'a tool recusa. Esta clínica recebe a consulta no dia, na clínica: NÃO pergunte ' +
         'nem fale de forma de pagamento. Se a tool recusar, NÃO tente outro horário por ' +
         'conta própria: explique ao paciente e ofereça consultar de novo.'
+      : taxaObrigatoria
+      ? 'Marca a consulta no sistema da clínica. Só use DEPOIS de consultar_horarios, ' +
+        'de o paciente escolher um horário da lista, de ele confirmar que CONSEGUE ir ' +
+        'nesse dia e de o COMPROVANTE da taxa de reserva estar na conversa (a tool confere), ' +
+        'e com o idClient obtido em buscar_paciente. Nesta unidade a taxa é OBRIGATÓRIA: NÃO pergunte ' +
+        'forma de pagamento e NUNCA ofereça pagar na clínica. Sem diaConfirmado=true a tool recusa. ' +
+        'Se a tool recusar, NÃO tente outro horário por conta própria: diga ao paciente só o que ela mandar.'
       : 'Marca a consulta no sistema da clínica. Só use DEPOIS de consultar_horarios, ' +
         'de o paciente escolher um horário da lista, de ele confirmar que CONSEGUE ir ' +
         'nesse dia e de escolher a forma de pagamento (Pix antecipado ou na clínica), ' +
@@ -1374,8 +1493,15 @@ export function buildAgendarConsulta({ unit, recorder, kommo }: Contexto) {
               .enum(['pix_antecipado', 'na_clinica'])
               .optional()
               .describe(
-                'Como o paciente disse que prefere pagar: pix_antecipado (paga antes, valor antecipado) ' +
-                'ou na_clinica (paga no dia). Pergunte antes de marcar.',
+                taxaObrigatoria
+                  ? 'Nesta unidade a taxa de reserva é obrigatória: é sempre pix_antecipado (o sistema preenche). NÃO pergunte.'
+                  : pixDepois
+                    ? 'Deixe VAZIO. Só preencha se o paciente, POR CONTA PRÓPRIA e antes de você perguntar, disser que quer pagar antes por Pix (pix_antecipado) ou que paga no dia (na_clinica). NÃO pergunte antes de marcar.'
+                  : sinal
+                    ? `Como o paciente prefere garantir a consulta: pix_antecipado (= o SINAL de R$ ${fmtBRL(sinal.sinal)} agora por Pix; a consulta fica R$ ${fmtBRL(sinal.comSinal)}) ` +
+                      `ou na_clinica (paga tudo no dia, R$ ${fmtBRL(sinal.noDia)}). Pergunte antes de marcar.`
+                    : 'Como o paciente disse que prefere pagar: pix_antecipado (paga antes, valor antecipado) ' +
+                      'ou na_clinica (paga no dia). Pergunte antes de marcar.',
               ),
           }),
       idCategory: z
@@ -1425,12 +1551,26 @@ export function buildAgendarConsulta({ unit, recorder, kommo }: Contexto) {
       // Unidade sem pagamento antecipado: a forma é "na clínica", implícita — vale mesmo se o modelo mandar outra.
       // (Remarcação não passa pela porta de pagamento e não grava a escolha.)
       if (semAntecipado && !args.remarcando) args = { ...args, formaPagamento: 'na_clinica' };
+      if (taxaObrigatoria && !args.remarcando) args = { ...args, formaPagamento: 'pix_antecipado' };
+      // Sinal por Pix (Sofia 2.0): aqui "pix_antecipado" é o SINAL (R$ 50 agora, o resto no dia), não o Pix inteiro já pago. Por dentro vira
+      // `sinal_pix`: o carimbo do cartão fica "Não" até o Asaas confirmar, a conversa guarda a escolha e a régua da chave fixa não roda.
+      if (sinal && !args.remarcando && args.formaPagamento === 'pix_antecipado') args = { ...args, formaPagamento: 'sinal_pix' };
+      // Chave `pix-depois-de-marcar`, forma não dita pelo paciente: SEM sinal, vale pagar na clínica e isso fica gravado (senão a régua AGENDADO
+      // cobraria Pix de quem nunca escolheu). COM sinal, nada é gravado: a oferta vem depois de marcar e o Pix do sinal segue disponível.
+      // Um `na_clinica` que já está na conversa é de uma marcação ANTERIOR (a conversa não guarda quando foi gravado): não vale para esta e não bloqueia a
+      // oferta do sinal. A forma que conta é a DITA agora (capturada abaixo) ou, sem ela, o padrão da chave.
+      const formaDitaAgora = args.formaPagamento;
+      const formaNaoDita = pixDepois && !args.remarcando && !args.formaPagamento;
+      // Sem sinal: COM chave Pix fixa e os dois preços, a oferta do antecipado vem depois de marcar (e o marcador da oferta é gravado, como no sinal);
+      // SEM chave ou sem preços não há o que oferecer: vale na clínica, e isso fica gravado (senão a régua cobraria Pix de quem nunca escolheu).
+      const ofertaDoAntecipado = !sinal && !!unit.pixKey?.trim() && !!precosDaConsulta(unit);
+      if (formaNaoDita && !sinal && !ofertaDoAntecipado) args = { ...args, formaPagamento: 'na_clinica' };
 
-      const pendencia = porQueNaoReservar({ ...args, semAntecipado });
+      const pendencia = porQueNaoReservar({ ...args, semAntecipado, taxaObrigatoria, sinal, pixDepois });
       if (pendencia) {
         await recorder.step({
           kind: 'ERROR',
-          title: semAntecipado
+          title: semAntecipado || pixDepois
             ? 'agendar_consulta recusado — faltou confirmar o dia'
             : 'agendar_consulta recusado — faltou confirmar o dia ou a forma de pagamento',
           payload: { data: args.data, hora: args.hora, diaConfirmado: args.diaConfirmado ?? null, formaPagamento: args.formaPagamento ?? null },
@@ -1484,7 +1624,7 @@ export function buildAgendarConsulta({ unit, recorder, kommo }: Contexto) {
       let leituraDoCadastro: Awaited<ReturnType<typeof SpineService.getClient>> | null = null;
       const lerCadastro = async () =>
         (leituraDoCadastro ??= await SpineService.getClient(fresca, args.idClient).catch((err: unknown) => ({ ok: false as const, error: String(err) })));
-      const foneLead = await telefoneDoLead(kommo, args.leadId);
+      const foneLead = (await telefoneDoLead(kommo, args.leadId)) ?? (telefoneDaConversa ? SpineService.normalizarWhatsapp(telefoneDaConversa) : null);
       const foneInformado = args.telefone ? SpineService.normalizarWhatsapp(args.telefone) : null;
       // O telefone do cadastro tem de ser o deste paciente (o do cartão ou o que ele informou); se não for, o cadastro é de outra pessoa.
       const aceitos = [fim8(foneLead), fim8(foneInformado)].filter((x): x is string => x !== null);
@@ -1496,6 +1636,8 @@ export function buildAgendarConsulta({ unit, recorder, kommo }: Contexto) {
       // responde ao paciente não pode prometer retorno da equipe. «Repetida» vale como saiu: já está na mão da equipe.
       const avisarEquipe = async (motivo: 'cadastro_duplicado' | 'agenda_sem_conferir', detalhe: string, chaveExtra?: string): Promise<boolean> => {
         if (!kommo || !args.leadId) {
+          // conversa do Chatwoot: o aviso vira etiqueta + nota lá (a chave extra, o horário, entra no texto)
+          if (!kommo && avisoSemKommo) return avisoSemKommo(motivo, chaveExtra ? `${detalhe} (horário ${chaveExtra})` : detalhe).catch(() => false);
           logger.warn({ unit: fresca.slug, leadId: args.leadId ?? null, motivo }, 'agendar_consulta: sem cartão/Kommo para abrir a tarefa da equipe');
           return false;
         }
@@ -1728,6 +1870,24 @@ export function buildAgendarConsulta({ unit, recorder, kommo }: Contexto) {
         payload: { ...args, idSchedule: r.data?.idSchedule, especialista },
       });
 
+      // Aviso à RECEPÇÃO (grupo de WhatsApp da unidade) no instante em que a consulta é gravada na franquia — chave
+      // aviso-clinica-agendamento (nasce desligada). Sem esperar e sem lançar: falha no WhatsApp nunca derruba o agendamento.
+      if (avisoClinicaAtivo(fresca.slug)) {
+        void avisarClinicaMarcou({
+          unit: fresca,
+          leadId: args.leadId,
+          idClient: args.idClient,
+          nome: paciente?.name,
+          // a franquia não devolveu um nome de gente: tenta o do cartão do Kommo antes de «paciente (sem nome)»
+          nomeDoCartao: kommo && args.leadId ? () => kommo.getLead(args.leadId!).then((l) => l?.name ?? null) : undefined,
+          data: args.data,
+          hora: args.hora,
+          idCategory: args.idCategory,
+          remarcando: args.remarcando,
+          idSchedule: r.data?.idSchedule ?? null,
+        }).catch(() => undefined);
+      }
+
       if (args.leadId) {
         await prisma.spineLeadLink
           .upsert({
@@ -1743,6 +1903,12 @@ export function buildAgendarConsulta({ unit, recorder, kommo }: Contexto) {
           })
           .catch((err) => logger.warn({ err, leadId: args.leadId }, 'agenda: falha ao gravar vínculo após agendar'));
         AgendaReconcileService.esqueceConsulta(fresca.id, args.leadId);
+        // Sofia 2.0: remarcar não é consulta nova — o sinal (pendente ou pago) acompanha a data nova. Só nas unidades com sinal.
+        if (sinal && args.remarcando) {
+          await acompanharRemarcacao(fresca, args.leadId, `${args.data}T${args.hora}`).catch((err) =>
+            logger.warn({ err: String(err), leadId: args.leadId }, 'sinal-pix: não consegui mover o sinal para a consulta remarcada'),
+          );
+        }
       }
 
       if (kommo && args.leadId) {
@@ -1759,7 +1925,9 @@ export function buildAgendarConsulta({ unit, recorder, kommo }: Contexto) {
           // "¤ Pagamento antecipado" sai do sinal real (forma escolhida / pagamento comprovado),
           // não mais "Sim" fixo — 06/10/2026, lead 28088906 pagava no dia e ficou Sim.
           const idPagamento = idDe(NOME_PAGAMENTO_ANTECIPADO);
-          const escolhaSalva = args.formaPagamento
+          // Chave `pix-depois-de-marcar` com sinal e a forma NÃO dita: a escolha guardada na conversa é de uma marcação ANTERIOR e não vale
+          // para esta (carimbaria "¤ Pagamento antecipado" com a decisão velha); ela é limpa mais abaixo.
+          const escolhaSalva = args.formaPagamento || formaNaoDita
             ? null
             : await prisma.conversation
                 .findFirst({ where: { unitId: fresca.id, leadId: String(args.leadId) }, select: { pagamentoEscolhido: true } })
@@ -1768,14 +1936,22 @@ export function buildAgendarConsulta({ unit, recorder, kommo }: Contexto) {
           const pagamento = decidirPagamentoAntecipado({
             // Unidade sem antecipado: uma escolha `pix_antecipado` gravada na conversa ANTES da correção (#166) não vale mais.
             semAntecipado,
+            preservarSim: pixDepois,
             ehRetorno,
             // Chegou até aqui numa unidade com taxa de reserva = o grafo liberou pelo comprovante da taxa lido na conversa
             // (a conferência do dinheiro continua sendo da equipe, que ganha a tarefa no mesmo turno).
             pagamentoComprovado: Boolean(fresca.spineBookingRequiresPayment) && !args.remarcando,
-            formaPagamento: args.formaPagamento,
-            escolhaSalva,
+            // Só a forma DITA agora entra como `formaPagamento`. O `na_clinica` PADRÃO da chave (unidade sem sinal) entra como `escolhaSalva`: assim
+            // `preservarSim` mantém o "Sim" que a equipe pôs no cartão, em vez de carimbar "Não" por cima.
+            ...formaParaOCarimbo({ pixDepois, formaDitaAgora, formaFinal: args.formaPagamento, escolhaSalva }),
             valorAtual: leadAtual ? valorDoCampo(leadAtual, idPagamento) : undefined,
           });
+
+          // ¤ Valor da Consulta ANTES de a forma de pagamento: o modelo "consulta prepagamento" do Kommo lê este campo assim que a forma vira
+          // Sim. Só unidade com preço antecipado nas fontes e com a chave `valor-consulta` ligada/seca; falhar aqui não derruba o agendamento.
+          await valorDaConsultaAoAgendar({
+            unit: fresca, kommo, leadId: args.leadId!, leadAtual, data: args.data, hora: args.hora, pagamento: pagamento.valor, ehRetorno, ehAvaliacao: (args.idCategory ?? 1) === 1,
+          }).catch((err) => logger.warn({ err, leadId: args.leadId, unit: unit.slug }, 'valor-consulta: falhou ao agendar — a varredura da franquia tenta de novo'));
 
           const carimbos: Array<{ campo: string; id: number | null; fn: (id: number) => Promise<void> }> = [
             { campo: NOME_AGENDOU, id: idDe(NOME_AGENDOU), fn: (id) => kommo.setLeadCustomFieldValue(args.leadId!, id, 'select', 'Sim') },
@@ -1886,6 +2062,16 @@ export function buildAgendarConsulta({ unit, recorder, kommo }: Contexto) {
             data: { pagamentoEscolhido: args.formaPagamento },
           })
           .catch(() => undefined);
+      } else if (formaNaoDita && args.leadId) {
+        // Chave `pix-depois-de-marcar` com sinal: marca a OFERTA (prova de que ela saiu) e troca a escolha de uma marcação ANTERIOR (`sinal_pix`,
+        // `pix_antecipado` ou `na_clinica`), que não vale para esta. Aqui a forma NÃO foi dita agora, então qualquer escolha guardada é velha —
+        // inclusive um `na_clinica`: se ficasse, a troca do `gerar_sinal_pix` não casaria e a pessoa sumiria da lista «agendados sem Pix» (sênior, 28/11).
+        await prisma.conversation
+          .updateMany({
+            where: { unitId: fresca.id, leadId: String(args.leadId) },
+            data: { pagamentoEscolhido: OFERTA_DO_SINAL_FEITA },
+          })
+          .catch(() => undefined);
       }
 
       // Aviso no WhatsApp do João, nas unidades da lista. Nos primeiros dias de
@@ -1905,7 +2091,8 @@ export function buildAgendarConsulta({ unit, recorder, kommo }: Contexto) {
               dia: dataPorExtenso(args.data),
               hora: args.hora,
               especialista,
-              formaPagamento: args.formaPagamento,
+              // Chave `pix-depois-de-marcar`: o aviso diz o que ELE escolheu, não o padrão da ferramenta ("na clínica" que ninguém escolheu).
+              formaPagamento: pixDepois ? formaDitaAgora : args.formaPagamento,
               remarcando: args.remarcando,
             }),
             chaveDoAviso(fresca.slug, args.leadId, args.data, args.hora),
@@ -1923,7 +2110,9 @@ export function buildAgendarConsulta({ unit, recorder, kommo }: Contexto) {
       const quemEQuando = semAntecipado
         ? `${especialista ? ` (Profissional: ${especialista} — só se o paciente perguntar; NÃO entra na confirmação.)` : ''}${linhaProntaDaData(args.data, semAntecipado)}`
         : `${especialista ? ` Atendimento com ${especialista}.` : ''} Confirme ao paciente com EXATAMENTE este dia da semana e data.`;
-      return `Consulta marcada para ${dataPorExtenso(args.data)} às ${args.hora}.${quemEQuando}${args.pagoPorComprovante && !args.remarcando ? '' : orientacaoDePagamento(args.formaPagamento, fresca, semAntecipado)}`;
+      // Quem escolheu o sinal chama gerar_sinal_pix em seguida, sem argumentos: o cartão é este.
+      if (sinal && args.formaPagamento === 'sinal_pix' && args.leadId && !args.remarcando) registrarLeadDoSinal(recorder.traceId, args.leadId);
+      return `Consulta marcada para ${dataPorExtenso(args.data)} às ${args.hora}.${quemEQuando}${args.pagoPorComprovante && !args.remarcando ? '' : orientacaoDePagamento(formaNaoDita ? undefined : args.formaPagamento, fresca, semAntecipado, sinal, formaNaoDita)}`;
     }),
   });
 }
@@ -1935,6 +2124,8 @@ export function buildAgendaTools(ctx: Contexto): DynamicStructuredTool[] {
     buildBuscarPaciente(ctx),
     buildCadastrarPaciente(ctx),
     buildAgendarConsulta(ctx),
+    // Sofia 2.0: só existe para a unidade com sinal por Pix; nas demais a lista é a de sempre.
+    ...(sinalDaUnidade(ctx.unit) ? [buildGerarSinalPix(ctx)] : []),
     buildRemarcarConsulta(ctx),
     buildCancelarConsulta(ctx),
     buildConfirmarPresenca(ctx),

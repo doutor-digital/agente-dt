@@ -1,6 +1,8 @@
+import { interpretarExpediente } from '../lib/expediente.js';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { USD_BRL } from '../lib/cambio.js';
+import { somarPorMoeda, totalEmBrl } from '../lib/whatsapp-moeda.js';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { semListaDeTeste } from '../lib/etiquetas-auto.js';
@@ -9,6 +11,7 @@ import { getWidgetConnection } from '../lib/widget-connection-monitor.js';
 import { painelDaUnidade } from '../services/painel-unidade.service.js';
 import { createKommoClient, KommoApiError } from '../services/kommo.service.js';
 import { funilDaIA } from '../services/funil-da-ia.service.js';
+import { pipelineIntentsSchema } from '../lib/pipeline-intents-schema.js';
 import {
   colunasEditaveisDaUnit,
   createUnit,
@@ -154,6 +157,7 @@ const unitInputBase = {
   personaCompanyName: z.string().max(200).nullable().optional(),
   personaTone: z.enum(['casual', 'formal', 'friendly']).nullable().optional(),
   personaGreeting: z.string().max(500).nullable().optional(),
+  personaAgentName: z.string().trim().max(40).nullable().optional(),
   personaResponseLength: z.enum(['curta', 'normal', 'detalhada']).optional(),
   personaLanguage: z.enum(['pt-BR', 'en-US', 'es-ES', 'fr-FR']).optional(),
   personaResponseDelaySec: z.coerce.number().int().min(0).max(30).optional(),
@@ -169,7 +173,8 @@ const unitInputBase = {
   qualificationColdTag: z.string().max(50).optional(),
   handoffEnabled: z.boolean().optional(),
   handoffKeywords: z.array(z.string().min(1).max(50)).max(50).optional(),
-  pipelineIntents: z.record(z.string(), z.coerce.number().int().positive()).nullable().optional(),
+  // chave → id (inteiro positivo); só `origem_por_texto` aceita lista (ver lib/pipeline-intents-schema.ts)
+  pipelineIntents: pipelineIntentsSchema.nullable().optional(),
   contactCollectionEnabled: z.boolean().optional(),
   contactCollectionAfterTurns: z.coerce.number().int().min(1).max(20).optional(),
   welcomeCouponEnabled: z.boolean().optional(),
@@ -198,6 +203,18 @@ const unitInputBase = {
     )
     .optional(),
   outOfHoursMessage: z.string().max(1000).nullable().optional(),
+  // Expediente da clínica (a IA atende o resto): {"mon":{"start":"06:30","end":"18:00"},...}. Mesma validação da leitura.
+  businessHoursExpediente: z
+    .unknown()
+    .refine(
+      (v) => {
+        if (v === undefined || v === null) return true;
+        const r = interpretarExpediente(v);
+        return r.ok && r.expediente !== null;
+      },
+      { message: 'expediente inválido: use {"mon":{"start":"06:30","end":"18:00"},...} com dias sun..sat e HH:MM, fim depois do início' },
+    )
+    .optional(),
   followUpEnabled: z.boolean().optional(),
   followUpAfterHours: z.coerce.number().int().min(1).max(720).optional(),
   followUpMessage: z.string().max(500).nullable().optional(),
@@ -369,7 +386,7 @@ export async function cloneUnitHandler(req: Request, res: Response): Promise<voi
 
     const newName = `${source.name} (cópia)`.slice(0, 120);
 
-    const { id: _id, slug: _slug, name: _name, createdAt: _c, updatedAt: _u, pipelineIntents, spineDayHours, businessHoursByDay, spineStaffPorTurno, ...rest } = source;
+    const { id: _id, slug: _slug, name: _name, createdAt: _c, updatedAt: _u, pipelineIntents, spineDayHours, businessHoursByDay, businessHoursExpediente, spineStaffPorTurno, ...rest } = source;
     const cloned = await prisma.unit.create({
       data: {
         ...rest,
@@ -379,6 +396,8 @@ export async function cloneUnitHandler(req: Request, res: Response): Promise<voi
         spineDayHours: spineDayHours === null ? Prisma.DbNull : (spineDayHours as Prisma.InputJsonValue),
         businessHoursByDay:
           businessHoursByDay === null ? Prisma.DbNull : (businessHoursByDay as Prisma.InputJsonValue),
+        businessHoursExpediente:
+          businessHoursExpediente === null ? Prisma.DbNull : (businessHoursExpediente as Prisma.InputJsonValue),
         spineStaffPorTurno:
           spineStaffPorTurno === null ? Prisma.DbNull : (spineStaffPorTurno as Prisma.InputJsonValue),
       },
@@ -777,10 +796,15 @@ export async function dashboardHandler(req: Request, res: Response): Promise<voi
   const aiScheduledRate = uniqueLeads > 0 ? aiScheduledPeriod / uniqueLeads : 0;
 
   const [whatsappCostRow, hotQueueRows] = await Promise.all([
-    prisma.$queryRaw<Array<{ cost_usd: Prisma.Decimal; volume: bigint }>>`
+    // `cost_usd` guarda o valor NA MOEDA da WABA (BRL em Taubaté, Rio Verde, Boituva, Bebedouro): tratar como dólar e
+    // multiplicar pelo câmbio inflava essas unidades ~5,6×. A moeda da WABA é a da linha mais recente (linhas antigas
+    // ainda marcadas USD pelo erro de antes têm o mesmo número, só o rótulo estava errado).
+    prisma.$queryRaw<Array<{ cost_usd: Prisma.Decimal; volume: bigint; currency: string | null }>>`
       SELECT
         COALESCE(SUM(cost_usd), 0)::numeric(14, 6) AS cost_usd,
-        COALESCE(SUM(volume),   0)::bigint         AS volume
+        COALESCE(SUM(volume),   0)::bigint         AS volume,
+        (SELECT currency FROM whatsapp_cost_daily
+          WHERE unit_id = ${id} ORDER BY date DESC, synced_at DESC LIMIT 1) AS currency
       FROM whatsapp_cost_daily
       WHERE unit_id = ${id}
         AND date >= ${periodStart}::date
@@ -810,12 +834,14 @@ export async function dashboardHandler(req: Request, res: Response): Promise<voi
     `,
   ]);
 
-  const whatsappCostUsd = Number(whatsappCostRow[0]?.cost_usd ?? 0);
   const whatsappMsgVolume = Number(whatsappCostRow[0]?.volume ?? 0);
 
   const usdToBrl = USD_BRL;
   const llmCostBrl = totalCost * usdToBrl;
-  const whatsappCostBrl = whatsappCostUsd * usdToBrl;
+  const whatsappCostBrl = totalEmBrl(
+    somarPorMoeda(whatsappCostRow, (r) => r.cost_usd, (r) => r.currency),
+    usdToBrl,
+  ).brl;
   const totalCostBrl = llmCostBrl + whatsappCostBrl;
 
   const avgTicketBrl = unit.avgTicketBrl != null ? Number(unit.avgTicketBrl) : null;

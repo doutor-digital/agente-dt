@@ -21,27 +21,52 @@
  * O estado fica na memória (processo único: `replicas: 1`). Reinício = os envios em curso somem e a pessoa pede de novo.
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
 import { chmod, mkdir, open, readdir, readFile, stat, unlink, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 
-export type TipoDeArquivo = 'pdf' | 'doc' | 'docx' | 'jpg' | 'png' | 'txt';
+export type TipoDeArquivo = 'pdf' | 'doc' | 'docx' | 'xlsx' | 'jpg' | 'png' | 'txt' | 'csv' | 'ofx' | 'mp4' | 'mov' | 'm4a' | 'mp3' | 'wav';
 
 export const TIPOS: Record<TipoDeArquivo, { ext: string; mime: string; legivel: string }> = {
   pdf: { ext: 'pdf', mime: 'application/pdf', legivel: 'PDF' },
   doc: { ext: 'doc', mime: 'application/msword', legivel: 'Word (.doc)' },
   docx: { ext: 'docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', legivel: 'Word (.docx)' },
+  xlsx: { ext: 'xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', legivel: 'Excel (.xlsx)' },
   jpg: { ext: 'jpg', mime: 'image/jpeg', legivel: 'imagem JPEG' },
   png: { ext: 'png', mime: 'image/png', legivel: 'imagem PNG' },
   txt: { ext: 'txt', mime: 'text/plain; charset=utf-8', legivel: 'texto (.txt)' },
+  csv: { ext: 'csv', mime: 'text/plain; charset=utf-8', legivel: 'planilha CSV (.csv)' },
+  ofx: { ext: 'ofx', mime: 'text/plain; charset=utf-8', legivel: 'extrato OFX (.ofx)' },
+  mp4: { ext: 'mp4', mime: 'video/mp4', legivel: 'vídeo MP4' },
+  mov: { ext: 'mov', mime: 'video/quicktime', legivel: 'vídeo MOV' },
+  m4a: { ext: 'm4a', mime: 'audio/mp4', legivel: 'áudio M4A' },
+  mp3: { ext: 'mp3', mime: 'audio/mpeg', legivel: 'áudio MP3' },
+  wav: { ext: 'wav', mime: 'audio/wav', legivel: 'áudio WAV' },
 };
 
+/** vídeo e áudio: só entram num envio que PEDE esses tipos em `tipos` (transcrição de áudio de câmera) e têm um teto de tamanho próprio */
+export const TIPOS_DE_MIDIA: readonly TipoDeArquivo[] = ['mp4', 'mov', 'm4a', 'mp3', 'wav'];
+const ehMidia = (t: TipoDeArquivo) => TIPOS_DE_MIDIA.includes(t);
+/** .mp4, .mov e .m4a são o mesmo contêiner (ISO/QuickTime): a marca interna varia de câmera para câmera, então a extensão entre eles não é conferida */
+const FAMILIA_ISO: readonly TipoDeArquivo[] = ['mp4', 'mov', 'm4a'];
+
 /** extensão que a pessoa pode ter escrito → o tipo que o conteúdo tem de ter */
-const TIPO_DA_EXTENSAO: Record<string, TipoDeArquivo> = { pdf: 'pdf', doc: 'doc', docx: 'docx', jpg: 'jpg', jpeg: 'jpg', png: 'png', txt: 'txt' };
-export const EXTENSOES_ACEITAS = Object.keys(TIPO_DA_EXTENSAO);
+const TIPO_DA_EXTENSAO: Record<string, TipoDeArquivo> = {
+  pdf: 'pdf', doc: 'doc', docx: 'docx', xlsx: 'xlsx', jpg: 'jpg', jpeg: 'jpg', png: 'png', txt: 'txt', csv: 'csv', ofx: 'ofx',
+  mp4: 'mp4', mov: 'mov', m4a: 'm4a', mp3: 'mp3', wav: 'wav',
+};
+const TODAS_AS_EXTENSOES = Object.keys(TIPO_DA_EXTENSAO);
+/** tipos que só entram quando o pedido os lista em `tipos`: o envio comum (ClickSign etc.) não os aceita */
+const SO_POR_PEDIDO: readonly TipoDeArquivo[] = ['xlsx', 'csv', 'ofx'];
+/** o que o envio COMUM aceita (a planilha .xlsx, CSV, OFX e vídeo/áudio só entram quando o pedido os lista em `tipos`) */
+export const EXTENSOES_ACEITAS = TODAS_AS_EXTENSOES.filter((e) => !SO_POR_PEDIDO.includes(TIPO_DA_EXTENSAO[e]!) && !ehMidia(TIPO_DA_EXTENSAO[e]!));
 
 export const LIMITES_PADRAO = {
   /** tamanho máximo do arquivo */
   tamanhoMaxBytes: 20 * 1024 * 1024,
+  /** teto de um envio que pede SÓ vídeo/áudio (transcrição de câmera); os outros tipos não ganham nada com isto */
+  tamanhoMaxMidiaBytes: 80 * 1024 * 1024,
   /** quanto tempo o link de envio vale */
   envioValeMs: 30 * 60_000,
   /** teto de segurança: nada fica mais que isso, mesmo que ninguém peça link */
@@ -98,13 +123,14 @@ const comeca = (b: Buffer, ...bytes: number[]) => b.length >= bytes.length && by
  * O tipo que o CONTEÚDO tem, ou null. Não é antivírus: confere que o arquivo é o que diz ser.
  *  - PDF: "%PDF-" no começo.  JPEG: FF D8 FF.  PNG: assinatura de 8 bytes.
  *  - .doc: contêiner OLE2 COM o fluxo "WordDocument" (o mesmo contêiner serve .xls, .ppt e .msi) e SEM projeto de macro (_VBA_PROJECT).
- *  - .docx: ZIP com "[Content_Types].xml" e "word/" (não aceita .zip/.jar/.xlsx renomeados) e sem macro (vbaProject.bin).
+ *  - .docx: ZIP com "[Content_Types].xml" e "word/" (não aceita .zip/.jar renomeados) e sem macro (vbaProject.bin).
+ *  - .xlsx: ZIP com "[Content_Types].xml" e "xl/workbook.xml", sem macro. Só entra num envio que PEDE xlsx em `tipos` (anexo de documento ao sistema); o envio comum (ClickSign) não aceita.
  *  - texto: sem byte de controle nenhum além de tab, quebras de linha e form feed (executável tem NUL logo no começo), e que, depois de
  *    tirar o BOM UTF-8 e qualquer quantidade de espaços/quebras de linha do começo, não comece como marcação (`<`: HTML/SVG/XML)
  *    nem como script (`#!`). Texto só entra com a extensão .txt (ou sem extensão): ver `validarArquivo`. O download sai como
  *    text/plain com `nosniff`.
  */
-export function detectarTipo(b: Buffer): TipoDeArquivo | null {
+export function detectarTipo(b: Buffer, permitirOfx = true): TipoDeArquivo | null {
   if (comeca(b, 0x25, 0x50, 0x44, 0x46, 0x2d)) return 'pdf';
   if (comeca(b, 0xff, 0xd8, 0xff)) return 'jpg';
   if (comeca(b, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'png';
@@ -112,10 +138,55 @@ export function detectarTipo(b: Buffer): TipoDeArquivo | null {
     return b.includes(Buffer.from('WordDocument', 'utf16le')) && !b.includes(Buffer.from('_VBA_PROJECT', 'utf16le')) ? 'doc' : null;
   }
   if (comeca(b, 0x50, 0x4b, 0x03, 0x04)) {
-    return b.includes('[Content_Types].xml') && b.includes('word/') && !b.includes('vbaProject.bin') ? 'docx' : null;
+    if (!b.includes('[Content_Types].xml') || b.includes('vbaProject.bin')) return null;
+    // as duas marcas ao mesmo tempo = não dá para dizer o que é: recusa
+    const palavra = b.includes('word/');
+    const planilha = b.includes('xl/workbook.xml');
+    if (palavra && !planilha) return 'docx';
+    return planilha && !palavra ? 'xlsx' : null;
   }
+  const midia = detectarMidia(b);
+  if (midia) return midia;
+  if (permitirOfx && ehOfx(b)) return 'ofx';
   if (b.length > 0 && ehTexto(b) && !comecaComoMarcacaoOuScript(b)) return 'txt';
   return null;
+}
+
+/**
+ * Vídeo/áudio pelos bytes iniciais (não é antivírus nem prova que toca; quem decodifica é o ffmpeg):
+ *  - contêiner ISO/QuickTime: "ftyp" no byte 4 (marca "qt  " = mov, "M4A "/"M4B " = m4a, o resto = mp4) ou, em .mov antigo, um primeiro átomo moov/mdat/wide;
+ *  - WAV: "RIFF" + "WAVE";  MP3: "ID3" ou o quadro de sincronia (FF Ex, com versão e camada válidas).
+ */
+function detectarMidia(b: Buffer): TipoDeArquivo | null {
+  if (b.length >= 12 && b.toString('latin1', 4, 8) === 'ftyp') {
+    const marca = b.toString('latin1', 8, 12);
+    if (marca === 'qt  ') return 'mov';
+    return marca === 'M4A ' || marca === 'M4B ' ? 'm4a' : 'mp4';
+  }
+  if (b.length >= 12 && ['moov', 'mdat', 'wide'].includes(b.toString('latin1', 4, 8))) {
+    const tam = b.readUInt32BE(0); // tamanho do primeiro átomo: 0 (até o fim), 1 (estendido) ou 8..tamanho do arquivo; texto qualquer não cai aqui
+    if (tam === 0 || tam === 1 || (tam >= 8 && tam <= b.length)) return 'mov';
+  }
+  if (b.length >= 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WAVE') return 'wav';
+  // cabeçalho ID3v2: "ID3", versão 2 a 4, revisão < FF, tamanho em 4 bytes de 7 bits ("ID3456..." de um texto não passa)
+  if (comeca(b, 0x49, 0x44, 0x33) && b.length >= 10 && b[3]! >= 2 && b[3]! <= 4 && b[4]! < 0xff && [6, 7, 8, 9].every((i) => b[i]! < 0x80)) return 'mp3';
+  if (b.length >= 4 && b[0] === 0xff && (b[1]! & 0xe0) === 0xe0 && (b[1]! & 0x18) !== 0x08 && (b[1]! & 0x06) !== 0) return 'mp3';
+  return null;
+}
+
+/**
+ * Extrato OFX (o relatório que a InfinitePay e os bancos exportam): texto puro que começa por `OFXHEADER:` (v1, SGML) ou por `<?xml` e tem `<OFX>` logo
+ * no começo (v2). Só passa se for texto sem byte de controle, não tiver DOCTYPE/ENTITY (nada de entidade externa) nem `<script`. Nada o interpreta como
+ * XML ou HTML: o importador só lê as marcas que conhece, e o arquivo nunca é servido de volta (o envio tem destino, e download de envio com destino é recusado).
+ */
+function ehOfx(b: Buffer): boolean {
+  if (b.length === 0 || b.length > 20 * 1024 * 1024 || !ehTexto(b)) return false;
+  const cabeca = b.toString('latin1', 0, Math.min(b.length, 4096)).replace(/^\u00ef\u00bb\u00bf/, '').trimStart();
+  const v1 = /^OFXHEADER:\s*\d+/.test(cabeca) && /<OFX>/i.test(cabeca);
+  const v2 = /^<\?xml[^>]*\?>/.test(cabeca) && /<OFX>/i.test(cabeca);
+  if (!v1 && !v2) return false;
+  const tudo = b.toString('latin1');
+  return !/<!DOCTYPE|<!ENTITY|<script/i.test(tudo);
 }
 
 /** O primeiro conteúdo de verdade (depois do BOM UTF-8 e de espaços/quebras de linha, sem limite de quantidade) é `<` ou `#!`? */
@@ -145,7 +216,7 @@ function ehTexto(b: Buffer): boolean {
 export function nomeSeguro(bruto: string | undefined, tipo: TipoDeArquivo): string {
   let base = (bruto ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '');
   base = base.split(/[\\/]/).pop() ?? '';
-  base = base.replace(new RegExp(`\\.(${EXTENSOES_ACEITAS.join('|')})$`, 'i'), '');
+  base = base.replace(new RegExp(`\\.(${TODAS_AS_EXTENSOES.join('|')})$`, 'i'), '');
   base = base
     .replace(/[^A-Za-z0-9._-]+/g, '-')
     .replace(/\.{2,}/g, '.')
@@ -156,7 +227,7 @@ export function nomeSeguro(bruto: string | undefined, tipo: TipoDeArquivo): stri
 }
 
 /** Confere nome + conteúdo. Devolve o tipo e o nome a guardar, ou lança a razão da recusa (em português, para a pessoa). */
-export function validarArquivo(nomeOriginal: string | undefined, conteudo: Buffer, tamanhoMax: number): { tipo: TipoDeArquivo; nome: string } {
+export function validarArquivo(nomeOriginal: string | undefined, conteudo: Buffer, tamanhoMax: number, permitirOfx = true): { tipo: TipoDeArquivo; nome: string } {
   if (conteudo.length === 0) throw new ErroDeCofre('tipo', 'O arquivo está vazio.', 400);
   if (conteudo.length > tamanhoMax) throw new ErroDeCofre('tamanho', `O arquivo passa do limite de ${Math.floor(tamanhoMax / 1024 / 1024)} MB.`, 413);
   const ultimo = (nomeOriginal ?? '').split(/[\\/]/).pop() ?? '';
@@ -165,7 +236,9 @@ export function validarArquivo(nomeOriginal: string | undefined, conteudo: Buffe
   const depois = ponto > 0 ? ultimo.slice(ponto + 1).toLowerCase() : '';
   const ext = /^[a-z][a-z0-9]{1,4}$/.test(depois) ? depois : '';
   const extConhecida = Object.hasOwn(TIPO_DA_EXTENSAO, ext);
-  const tipo = detectarTipo(conteudo);
+  let tipo = detectarTipo(conteudo, permitirOfx);
+  // CSV é texto: o conteúdo não o distingue de um .txt, então só a extensão .csv (e texto de verdade por baixo) o faz CSV
+  if (tipo === 'txt' && ext === 'csv') tipo = 'csv';
   if (!tipo) {
     if (ext && !extConhecida) {
       throw new ErroDeCofre('tipo', `Arquivo .${ext.slice(0, 10)} não é aceito. Aceitamos: ${EXTENSOES_ACEITAS.map((e) => `.${e}`).join(' ')}.`, 415);
@@ -183,7 +256,8 @@ export function validarArquivo(nomeOriginal: string | undefined, conteudo: Buffe
   }
   // "Contrato.final" com PDF de verdade dentro: manda o conteúdo (a extensão guardada é a do tipo detectado). Só uma extensão
   // CONHECIDA que não combina com o conteúdo é recusada ("contrato.pdf" que é texto/executável).
-  if (ext && extConhecida && TIPO_DA_EXTENSAO[ext] !== tipo) {
+  const mesmaFamilia = FAMILIA_ISO.includes(tipo) && FAMILIA_ISO.includes(TIPO_DA_EXTENSAO[ext]!);
+  if (ext && extConhecida && TIPO_DA_EXTENSAO[ext] !== tipo && !mesmaFamilia) {
     throw new ErroDeCofre('tipo', `O arquivo diz ser .${ext}, mas o conteúdo é ${TIPOS[tipo].legivel}. Salve de novo no formato certo.`, 415);
   }
   return { tipo, nome: nomeSeguro(ultimo, tipo) };
@@ -222,17 +296,38 @@ interface Envio {
   criadoEm: number;
   /** teto duro: depois disto nada resta */
   apagarEm: number;
+  /** até quando o link de envio vale (cada pedido pode pedir menos que o padrão) */
+  venceEm: number;
+  /** só estes tipos entram neste envio (sem lista, todos os aceitos) */
+  tipos?: readonly TipoDeArquivo[];
+  /** tamanho máximo DESTE envio (nunca acima do limite geral) */
+  tamanhoMax: number;
+  /** para onde o arquivo vai depois (ex.: um lançamento do Caixa); fica preso ao envio e só quem o pediu lê */
+  destino?: Readonly<Record<string, string>>;
+  /** alguém está entregando este arquivo agora (`abrir` sem `soltar`): uma segunda entrega ao mesmo tempo é recusada */
+  emUso?: boolean;
   tokenHash: string;
   estado: 'aguardando' | 'enviando' | 'recebido' | 'apagado';
   recusas: number;
   usadoEm?: number;
   apagadoEm?: number;
-  arquivo?: { nome: string; tipo: TipoDeArquivo; tamanho: number; recebidoEm: number; chave: Buffer; caminho: string };
+  arquivo?: { nome: string; tipo: TipoDeArquivo; tamanho: number; recebidoEm: number; chave: Buffer; caminho: string; sha256: string };
   links: Link[];
 }
 
 export interface Reserva {
   readonly envioId: string;
+  /** o limite de tamanho deste envio (o PUT corta antes de ler o corpo inteiro) */
+  readonly tamanhoMaxBytes: number;
+}
+
+/** O que um pedido de envio pode apertar em relação ao padrão (nunca afrouxar). */
+export interface OpcoesDoEnvio {
+  /** validade do link de envio; o padrão é o do cofre e esse é o teto */
+  validoMs?: number;
+  tipos?: readonly TipoDeArquivo[];
+  tamanhoMaxBytes?: number;
+  destino?: Readonly<Record<string, string>>;
 }
 
 export interface VisaoDoEnvio {
@@ -241,7 +336,7 @@ export interface VisaoDoEnvio {
   finalidade: string;
   envioValeAte: number | null;
   apagaAte: number;
-  arquivo?: { nome: string; tipo: string; tamanhoBytes: number; recebidoEm: number };
+  arquivo?: { nome: string; tipo: string; tamanhoBytes: number; recebidoEm: number; sha256: string };
   links: Array<{ expiraEm: number; baixadas: number; maximo: number; ativo: boolean }>;
 }
 
@@ -295,7 +390,7 @@ export class CofreDeArquivos {
 
   // ── pedido de envio ──────────────────────────────────────────────────────────────────────────────────────────
 
-  pedirEnvio(a: { userId: string; finalidade: string }): { id: string; token: string; validoAte: number } {
+  pedirEnvio(a: { userId: string; finalidade: string } & OpcoesDoEnvio): { id: string; token: string; validoAte: number; tamanhoMaxBytes: number } {
     this.varrerMemoria();
     const vivos = [...this.envios.values()].filter((e) => e.dono === a.userId && e.estado !== 'apagado').length;
     if (vivos >= this.limites.ativosPorUsuario) {
@@ -305,12 +400,21 @@ export class CofreDeArquivos {
     const id = randomBytes(16).toString('hex');
     const token = novoToken();
     const tokenHash = sha256(token);
+    const validoMs = Math.min(Math.max(a.validoMs ?? this.limites.envioValeMs, 60_000), this.limites.envioValeMs);
+    // o teto maior vale só para o envio que pede EXCLUSIVAMENTE vídeo/áudio; qualquer outro tipo na lista volta ao teto comum
+    const soMidia = Boolean(a.tipos && a.tipos.length > 0 && a.tipos.every(ehMidia));
+    const teto = soMidia ? this.limites.tamanhoMaxMidiaBytes : this.limites.tamanhoMaxBytes;
+    const tamanhoMax = Math.min(a.tamanhoMaxBytes ?? teto, teto);
     this.envios.set(id, {
       id,
       dono: a.userId,
       finalidade: a.finalidade,
       criadoEm: t,
       apagarEm: t + this.limites.ttlDeSegurancaMs,
+      venceEm: t + validoMs,
+      tamanhoMax,
+      ...(a.tipos ? { tipos: [...a.tipos] } : {}),
+      ...(a.destino ? { destino: { ...a.destino } } : {}),
       tokenHash,
       estado: 'aguardando',
       recusas: 0,
@@ -318,12 +422,13 @@ export class CofreDeArquivos {
     });
     this.porTokenDeEnvio.set(tokenHash, id);
     this.auditar({ evento: 'upload_pedido', envio: id, userId: a.userId });
-    return { id, token, validoAte: t + this.limites.envioValeMs };
+    return { id, token, validoAte: t + validoMs, tamanhoMaxBytes: tamanhoMax };
   }
 
   /** O que a página de envio precisa saber. Não gasta o link. */
-  inspecionarEnvio(token: string): { finalidade: string } {
-    return { finalidade: this.envioDoToken(token).finalidade };
+  inspecionarEnvio(token: string): { finalidade: string; tamanhoMaxBytes: number; tipos: readonly TipoDeArquivo[] | undefined } {
+    const e = this.envioDoToken(token);
+    return { finalidade: e.finalidade, tamanhoMaxBytes: e.tamanhoMax, tipos: e.tipos };
   }
 
   private envioDoToken(token: string): Envio {
@@ -333,7 +438,7 @@ export class CofreDeArquivos {
     if (!e) throw new ErroDeCofre('invalido', 'Este link de envio não existe ou já foi apagado. Se o sistema foi atualizado há pouco, os envios em andamento se perdem: peça um novo link no Claude.', 404);
     if (e.estado === 'apagado') throw new ErroDeCofre('expirado', 'Este link de envio venceu ou foi encerrado. Peça um novo no Claude.', 410);
     if (e.estado === 'recebido' || e.usadoEm) throw new ErroDeCofre('usado', 'Este link de envio já foi usado. Peça um novo no Claude.', 410);
-    if (this.agora() >= e.criadoEm + this.limites.envioValeMs) throw new ErroDeCofre('expirado', 'Este link de envio venceu. Peça um novo no Claude.', 410);
+    if (this.agora() >= e.venceEm) throw new ErroDeCofre('expirado', 'Este link de envio venceu. Peça um novo no Claude.', 410);
     return e;
   }
 
@@ -344,10 +449,12 @@ export class CofreDeArquivos {
     const e = this.envioDoToken(token);
     if (e.estado === 'enviando') throw new ErroDeCofre('ocupado', 'Já há um envio em andamento neste link.', 409);
     // o teto conta o que está guardado MAIS o que os envios em andamento ainda podem trazer (cada um até o tamanho máximo)
-    const emAndamento = [...this.envios.values()].filter((x) => x.estado === 'enviando').length;
-    if (this.bytesGuardados() + (emAndamento + 1) * this.limites.tamanhoMaxBytes > this.limites.espacoTotalMaxBytes) throw new ErroDeCofre('cheio', 'O cofre está cheio no momento. Tente de novo em alguns minutos.', 503);
+    // (cada envio reserva o seu próprio máximo, nunca menos que o teto comum: vídeo de 80 MB não passa despercebido)
+    const reservaDe = (x: Envio) => Math.max(x.tamanhoMax, this.limites.tamanhoMaxBytes);
+    const reservado = [...this.envios.values()].filter((x) => x.estado === 'enviando').reduce((n, x) => n + reservaDe(x), 0);
+    if (this.bytesGuardados() + reservado + reservaDe(e) > this.limites.espacoTotalMaxBytes) throw new ErroDeCofre('cheio', 'O cofre está cheio no momento. Tente de novo em alguns minutos.', 503);
     e.estado = 'enviando';
-    return { envioId: e.id };
+    return { envioId: e.id, tamanhoMaxBytes: e.tamanhoMax };
   }
 
   /** O envio não chegou a ser guardado (cortou, passou do tamanho): o link continua valendo, até `recusasMax` falhas. */
@@ -370,7 +477,16 @@ export class CofreDeArquivos {
     if (!e || e.estado !== 'enviando') throw new ErroDeCofre('estado', 'Este envio não está mais aberto.', 409);
     let caminho: string | undefined;
     try {
-      const { tipo, nome } = validarArquivo(nomeOriginal, conteudo, this.limites.tamanhoMaxBytes);
+      // o OFX só é reconhecido como tal no envio que o pede: nos demais o arquivo é tratado como sempre foi (texto .txt aceito, XML recusado)
+      const { tipo, nome } = validarArquivo(nomeOriginal, conteudo, e.tamanhoMax, Boolean(e.tipos?.includes('ofx')));
+      if (e.tipos && !e.tipos.includes(tipo)) {
+        throw new ErroDeCofre('tipo', `Para este envio só aceitamos ${e.tipos.map((x) => TIPOS[x].legivel).join(', ')}. Este arquivo é ${TIPOS[tipo].legivel}.`, 415);
+      }
+      // planilha (xlsx), CSV e extrato OFX só entram quando o pedido os lista em `tipos`; o envio comum não os aceita
+      if (!e.tipos && SO_POR_PEDIDO.includes(tipo)) throw new ErroDeCofre('tipo', `Arquivo ${TIPOS[tipo].legivel} não é aceito neste envio. Aceitamos: PDF, Word, JPG, PNG ou texto.`, 415);
+      // vídeo/áudio também: só no envio que o pede (arquivo_pedir_upload com midia=true)
+      if (!e.tipos && ehMidia(tipo)) throw new ErroDeCofre('tipo', `Vídeo e áudio não são aceitos neste envio (este é ${TIPOS[tipo].legivel}). Se é para transcrever, peça o link de novo com arquivo_pedir_upload usando midia=true.`, 415);
+      const sha256Hex = createHash('sha256').update(conteudo).digest('hex');
       await this.garantirPasta();
       if (this.encerrado) throw new ErroDeCofre('estado', 'O sistema está sendo atualizado. Peça um novo link no Claude em um minuto.', 503);
       const chave = randomBytes(32);
@@ -397,7 +513,7 @@ export class CofreDeArquivos {
         await unlink(caminho).catch(() => undefined);
         throw new ErroDeCofre('estado', 'Este envio não está mais aberto.', 409);
       }
-      e.arquivo = { nome, tipo, tamanho: conteudo.length, recebidoEm: this.agora(), chave, caminho };
+      e.arquivo = { nome, tipo, tamanho: conteudo.length, recebidoEm: this.agora(), chave, caminho, sha256: sha256Hex };
       e.estado = 'recebido';
       e.usadoEm = this.agora();
       this.auditar({ evento: 'upload_recebido', envio: e.id, userId: e.dono, detalhe: { tipo, tamanho: conteudo.length } }, req);
@@ -427,15 +543,94 @@ export class CofreDeArquivos {
       id: e.id,
       estado: e.estado === 'apagado' ? 'apagado' : e.arquivo ? 'recebido' : 'aguardando_envio',
       finalidade: e.finalidade,
-      envioValeAte: e.estado === 'aguardando' || e.estado === 'enviando' ? e.criadoEm + this.limites.envioValeMs : null,
+      envioValeAte: e.estado === 'aguardando' || e.estado === 'enviando' ? e.venceEm : null,
       apagaAte: e.apagarEm,
-      ...(e.arquivo && e.estado !== 'apagado' ? { arquivo: { nome: e.arquivo.nome, tipo: TIPOS[e.arquivo.tipo].mime, tamanhoBytes: e.arquivo.tamanho, recebidoEm: e.arquivo.recebidoEm } } : {}),
+      ...(e.arquivo && e.estado !== 'apagado' ? { arquivo: { nome: e.arquivo.nome, tipo: TIPOS[e.arquivo.tipo].mime, tamanhoBytes: e.arquivo.tamanho, recebidoEm: e.arquivo.recebidoEm, sha256: e.arquivo.sha256 } } : {}),
       links: e.links.map((l) => ({ expiraEm: l.expiraEm, baixadas: l.baixadas, maximo: l.max, ativo: t < l.expiraEm && l.baixadas < l.max })),
     };
   }
 
+  /**
+   * Quem pediu o envio lê o arquivo recebido (para o conector entregá-lo a um sistema nosso, sem passar por link). Devolve o destino
+   * guardado no pedido. Não apaga: quem usou apaga (`apagar`) depois que o outro lado confirmou.
+   */
+  async abrir(userId: string, id: string): Promise<{ nome: string; tipo: TipoDeArquivo; mime: string; tamanho: number; destino: Readonly<Record<string, string>> | undefined; conteudo: Buffer }> {
+    const e = this.doDono(userId, id);
+    if (e.estado === 'apagado') throw new ErroDeCofre('estado', 'O arquivo já foi apagado. Peça um novo envio.', 409);
+    if (e.estado !== 'recebido' || !e.arquivo) throw new ErroDeCofre('estado', 'O arquivo ainda não chegou: peça à pessoa que abra o link de envio e envie o arquivo.', 409);
+    // marca ANTES de qualquer await: duas chamadas ao mesmo tempo (retry, paralelo) não entregam o mesmo arquivo duas vezes
+    if (e.emUso) throw new ErroDeCofre('ocupado', 'Este arquivo já está sendo entregue agora. Espere o resultado antes de repetir.', 409);
+    e.emUso = true;
+    const a = e.arquivo;
+    try {
+      return { nome: a.nome, tipo: a.tipo, mime: TIPOS[a.tipo].mime, tamanho: a.tamanho, destino: e.destino, conteudo: await this.lerCifrado(e, a) };
+    } catch {
+      e.emUso = false;
+      throw new ErroDeCofre('estado', 'Não consegui ler o arquivo guardado (sumiu ou o sistema foi atualizado). Peça um novo envio.', 409);
+    }
+  }
+
+  /** Quem abriu e NÃO apagou (a entrega ficou incerta) devolve o arquivo para uma nova tentativa. */
+  soltar(userId: string, id: string): void {
+    const e = this.envios.get(id);
+    if (e && e.dono === userId) e.emUso = false;
+  }
+
+  /** O destino que o pedido guardou, sem tocar no arquivo (para a ferramenta conferir antes de gastar). */
+  destinoDe(userId: string, id: string): Readonly<Record<string, string>> | undefined {
+    return this.doDono(userId, id).destino;
+  }
+
+  /**
+   * Decifra o arquivo para um caminho em disco, em fluxo (sem trazer o arquivo inteiro para a memória: vídeo de 80 MB) e conferindo o SHA-256
+   * guardado na chegada. Quem pediu apaga o destino depois. Uma exportação por vez por envio. Não apaga o envio.
+   */
+  async exportarParaArquivo(userId: string, id: string, destino: string): Promise<{ nome: string; tipo: TipoDeArquivo; tamanho: number; sha256: string; destinoDoEnvio: Readonly<Record<string, string>> | undefined }> {
+    const e = this.doDono(userId, id);
+    if (e.estado === 'apagado') throw new ErroDeCofre('estado', 'O arquivo já foi apagado. Peça um novo envio.', 409);
+    if (e.estado !== 'recebido' || !e.arquivo) throw new ErroDeCofre('estado', 'O arquivo ainda não chegou: peça à pessoa que abra o link de envio e envie o arquivo.', 409);
+    if (e.emUso) throw new ErroDeCofre('ocupado', 'Este arquivo já está em uso agora. Espere o resultado antes de repetir.', 409);
+    e.emUso = true;
+    const a = e.arquivo;
+    const chave = Buffer.from(a.chave); // cópia: se o envio for apagado no meio da leitura, a chave original é zerada
+    try {
+      const f = await open(a.caminho, 'r');
+      const cabeca = Buffer.alloc(28);
+      try {
+        await f.read(cabeca, 0, 28, 0);
+      } finally {
+        await f.close();
+      }
+      const dec = createDecipheriv('aes-256-gcm', chave, cabeca.subarray(0, 12));
+      dec.setAAD(Buffer.from(e.id));
+      dec.setAuthTag(cabeca.subarray(12, 28));
+      const hash = createHash('sha256');
+      await pipeline(
+        createReadStream(a.caminho, { start: 28 }),
+        dec,
+        async function* (fonte: AsyncIterable<Buffer>) {
+          for await (const pedaco of fonte) {
+            hash.update(pedaco);
+            yield pedaco;
+          }
+        },
+        createWriteStream(destino, { flags: 'wx', mode: 0o600 }),
+      );
+      const sha256 = hash.digest('hex');
+      if (sha256 !== a.sha256) throw new Error('sha256 diferente do da chegada');
+      return { nome: a.nome, tipo: a.tipo, tamanho: a.tamanho, sha256, destinoDoEnvio: e.destino };
+    } catch (err) {
+      this.o.log?.warn({ err, envio: e.id }, 'cofre: exportarParaArquivo falhou (disco, arquivo sumiu ou conteúdo alterado)');
+      throw new ErroDeCofre('estado', 'Não consegui ler o arquivo guardado (sumiu, foi alterado, o disco do servidor falhou ou o sistema foi atualizado). Peça um novo envio.', 409);
+    } finally {
+      chave.fill(0);
+      e.emUso = false;
+    }
+  }
+
   gerarLink(userId: string, id: string, minutos: number | undefined): { token: string; nome: string; expiraEm: number; baixadasMax: number } {
     const e = this.doDono(userId, id);
+    if (e.destino) throw new ErroDeCofre('estado', 'Este arquivo é de um anexo de lançamento do Caixa e só segue para o sistema (sistemas_anexar_envio); não gero link de download dele.', 409);
     if (e.estado !== 'recebido' || !e.arquivo) {
       throw new ErroDeCofre('estado', e.estado === 'apagado' ? 'O arquivo já foi apagado. Peça um novo envio.' : 'O arquivo ainda não chegou. Espere a pessoa enviar (arquivo_ver_envio).', 409);
     }
@@ -550,7 +745,7 @@ export class CofreDeArquivos {
       }
       if (t >= e.apagarEm) this.apagarEnvio(e, 'teto-de-seguranca');
       else if (e.estado === 'recebido' && e.links.length > 0 && e.links.every((l) => t >= l.expiraEm)) this.apagarEnvio(e, 'link-expirou');
-      else if ((e.estado === 'aguardando') && t >= e.criadoEm + this.limites.envioValeMs && !e.usadoEm) {
+      else if ((e.estado === 'aguardando') && t >= e.venceEm && !e.usadoEm) {
         // ninguém enviou a tempo: não há arquivo; fecha o pedido
         this.apagarEnvio(e, 'envio-venceu');
       }

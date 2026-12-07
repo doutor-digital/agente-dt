@@ -31,24 +31,20 @@ import { registrarSimulacao, type Simulacao } from './so-no-papel.js';
 import { etapaPermitida, precisaDoFunil, type FunisDaConta } from './etapa-permitida.js';
 import { etapaCalada, sofiaCaladaLiberada } from './sofia-calada.js';
 import { esquemaDaUnidade } from './kommo-schema.js';
-import { AUTOMACAO_PAUSA_EQUIPE, DEPS_PAUSA_EQUIPE_PADRAO, estadoDaPausaPelaEquipe, falasHumanasDaEquipe, nomeDoAutor } from './pausa-equipe.js';
+import { AUTOMACAO_PAUSA_EQUIPE, DEPS_PAUSA_EQUIPE_PADRAO, VOLTA_PADRAO_MIN, estadoDaPausaPelaEquipe, falasHumanasDaEquipe, minutosDaVolta, nomeDoAutor } from './pausa-equipe.js';
 import { encerrarPausaDaEquipe, pausasAbertas, type DesfechoDaPausa, type PausaAberta } from './pausa-equipe-registro.js';
 import { createKommoClient } from '../services/kommo.service.js';
 import { getPausedStagesGlobalSet } from '../services/actions.service.js';
 import type { MensagemOficial } from '../services/kommo-talks.service.js';
 
-export const VOLTA_PADRAO_MIN = 60;
 /** Pausa aberta há mais que isto sem poder voltar (etapa fechada, chave desligada…) deixa de ser candidata. */
 export const VALIDADE_DA_PAUSA_MS = 14 * 24 * 3600_000;
 /** O Kommo carimba o evento da nossa própria marcação com o relógio dele: folga antes de contar "alguém mexeu". */
 export const FOLGA_DA_MARCACAO_MS = 120_000;
 const SWEEP_MS = 5 * 60_000;
 
-/** `PAUSA_EQUIPE_VOLTA_MIN`: minutos sem fala da equipe para a Sofia voltar. Inválido ou ≤ 0 = 60. */
-export function minutosDaVolta(env: NodeJS.ProcessEnv = process.env): number {
-  const n = Number(env.PAUSA_EQUIPE_VOLTA_MIN);
-  return Number.isFinite(n) && n > 0 ? n : VOLTA_PADRAO_MIN;
-}
+// `VOLTA_PADRAO_MIN` e `minutosDaVolta` moram em pausa-equipe.ts: a porta usa a MESMA janela para decidir se a fala da equipe ainda pausa.
+export { VOLTA_PADRAO_MIN, minutosDaVolta };
 
 // ── parte pura ──────────────────────────────────────────────────────────────────────────────────
 
@@ -252,6 +248,12 @@ export async function avaliarPausaAberta(linha: PausaAberta, deps: DepsDaVolta):
   if (emPausa(unit, agora)) return 'unidade_pausada';
   // A última fala nunca é mais velha que a que provocou a pausa: se esta ainda não fez 1 h, nada a ler.
   if (agora.getTime() - linha.falaEm.getTime() < minutos * 60_000) return 'cedo';
+  // A pausa também segura 1 h a partir de quando NASCEU (Timbó, 10/11/2026). Ela só nasce quando o paciente volta a
+  // escrever — às vezes horas depois da fala da equipe pelo celular. Contando só da fala, a volta desfazia a pausa
+  // em 0–3 min e a Sofia respondia por cima da conversa que a equipe conduzia (16 de 86 pausas em 8 dias; lead
+  // 5633928: a Camily falou às 09:35 do dia 9, a paciente respondeu às 10:07 do dia 10, a pausa durou 2 min e a
+  // Sofia mandou 6 mensagens). Assim a equipe tem 1 h para responder ao que o paciente acabou de mandar.
+  if (agora.getTime() - linha.pausadoEm.getTime() < minutos * 60_000) return 'cedo';
 
   const doRegistro: UltimaFala = { em: linha.falaEm, autorNome: linha.falaAutor ?? '' };
   let msgs: MensagemOficial[];

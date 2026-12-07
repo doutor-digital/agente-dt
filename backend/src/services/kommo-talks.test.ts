@@ -11,7 +11,7 @@ import {
   filtroDeEnvios,
   contaComoEnvioDaSofia,
 } from './kommo-talks.service.js';
-import { selecionarItens, JANELA_DO_TURNO_MS, temMidiaSemArquivo } from '../lib/conversa-oficial.js';
+import { audiosPerdidos, blocoDaConversaOficial, selecionarItens, JANELA_AUDIO_PERDIDO_MS, JANELA_DO_TURNO_MS, temMidiaSemArquivo } from '../lib/conversa-oficial.js';
 
 const t0 = 1_789_222_000; // segundos
 const raw = (over: Partial<Parameters<typeof normalizar>[0][number]> & { id: string }) => ({
@@ -76,6 +76,111 @@ test('selecionarItens: áudio do turno que o webhook não trouxe (WhatsApp Lite)
   assert.deepEqual(selecionarItens(msgs, aviso, agora).map((m) => m.id), []);
 });
 
+// ---------------------------------------------------------------- WhatsApp Lite: o áudio que chega depois do aviso (Mossoró, 09/11/2026)
+
+const AVISO = 'Você recebeu uma mensagem de mídia (ID da mensagem: AC5FBE1D8C7FD104AC191A07E4A05ADE. Aguarde o carregamento ou a visualização da mídia no seu aplicativo móvel';
+const sofia = (id: string, s: number) => raw({ id, created_at: s, type: 'outgoing', author: { type: 'bot', name: 'Salesbot' }, text: 'Entendi! onde dói?' });
+const voz = (id: string, s: number, link: string | null = 'https://x/lite.ogg') => raw({ id, created_at: s, attachment: link ? { type: 'voice', link } : { type: 'voice' } });
+
+function cenario(o: { leituras: Array<ReturnType<typeof normalizar>>; historico?: { avisoNaJanela: boolean; jaTranscritos: Set<string> } }) {
+  const passos: Array<{ kind: string; title: string }> = [];
+  const esperas: number[] = [];
+  const transcritos: string[] = [];
+  let leitura = 0;
+  const args = {
+    unit: { id: 'u1', slug: 'doutor-hernia-mossoro', spineTimezone: 'America/Fortaleza' } as any,
+    leadId: 6478775,
+    recorder: { step: async (s: any) => { passos.push(s); } } as any,
+    ler: async () => o.leituras[Math.min(++leitura, o.leituras.length - 1)]!,
+    msgs: o.leituras[0],
+    dormir: async (ms: number) => { esperas.push(ms); },
+    esperas: [4_000, 6_000, 8_000],
+    historico: async () => o.historico ?? { avisoNaJanela: false, jaTranscritos: new Set<string>() },
+    transcrever: async (link: string) => { transcritos.push(link); return { text: 'tenho dor na lombar há dois anos' }; },
+    registrar: async () => {},
+  };
+  return { args, passos, esperas, transcritos, leituras: () => leitura };
+}
+
+test('Lite: o aviso chega antes do arquivo — espera, relê e transcreve o áudio quando ele carrega', async () => {
+  const s = Math.floor(Date.now() / 1000);
+  const semLink = normalizar([raw({ id: 't', created_at: s - 30, text: 'Sim' }), voz('v', s - 2, null)]);
+  const comLink = normalizar([raw({ id: 't', created_at: s - 30, text: 'Sim' }), voz('v', s - 2)]);
+  const c = cenario({ leituras: [semLink, semLink, comLink] });
+  const bloco = await blocoDaConversaOficial({ ...c.args, humanMessage: `Sim\n${AVISO}`, nenhumAudioNoWebhook: true });
+  assert.deepEqual(c.esperas, [4_000, 6_000], 'esperou até o áudio aparecer, e parou');
+  assert.deepEqual(c.transcritos, ['https://x/lite.ogg']);
+  assert.match(bloco, /\[áudio transcrito\] "tenho dor na lombar há dois anos"/);
+  assert.ok(c.passos.some((p) => /carregou no Kommo depois de 10 s/.test(p.title)));
+});
+
+test('6ª rodada: transcrição VAZIA ("sem fala") conta como lida em saida.transcritos; falha ESTRUTURAL marca saida.falhaEstrutural', async () => {
+  const s = Math.floor(Date.now() / 1000);
+  const comLink = normalizar([voz('v', s - 2)]);
+  const mudo = cenario({ leituras: [comLink] });
+  const saidaMudo: { msgs: any; transcritos?: Set<string>; falhaEstrutural?: boolean } = { msgs: null };
+  await blocoDaConversaOficial({ ...mudo.args, transcrever: async () => ({ text: '' }), humanMessage: AVISO, nenhumAudioNoWebhook: true, saida: saidaMudo });
+  assert.equal(saidaMudo.transcritos?.size, 1, 'a transcrição respondeu (vazia): é "sem fala", não "não lido"');
+  assert.equal(saidaMudo.falhaEstrutural, undefined);
+
+  const { FalhaDeTranscricao } = await import('../lib/falha-de-audio.js');
+  const falha = cenario({ leituras: [comLink] });
+  const saidaFalha: { msgs: any; transcritos?: Set<string>; falhaEstrutural?: boolean } = { msgs: null };
+  await blocoDaConversaOficial({
+    ...falha.args,
+    transcrever: async () => { throw new FalhaDeTranscricao('sem saldo', true, true); },
+    humanMessage: AVISO,
+    nenhumAudioNoWebhook: true,
+    saida: saidaFalha,
+  });
+  assert.equal(saidaFalha.transcritos?.size, 0, 'falhou: não lido');
+  assert.equal(saidaFalha.falhaEstrutural, true);
+});
+
+test('Lite: o áudio não carrega a tempo — espera as 3 vezes, segue sem e registra o motivo', async () => {
+  const s = Math.floor(Date.now() / 1000);
+  const semLink = normalizar([voz('v', s - 2, null)]);
+  const c = cenario({ leituras: [semLink] });
+  const bloco = await blocoDaConversaOficial({ ...c.args, humanMessage: AVISO, nenhumAudioNoWebhook: true });
+  assert.deepEqual(c.esperas, [4_000, 6_000, 8_000]);
+  assert.equal(c.transcritos.length, 0);
+  assert.equal(bloco, '');
+  assert.ok(c.passos.some((p) => p.kind === 'ERROR' && /não carregou no Kommo em 18 s/.test(p.title)));
+});
+
+test('sem o aviso de mídia (ou com o áudio vindo pelo webhook) não espera nada', async () => {
+  const s = Math.floor(Date.now() / 1000);
+  const semLink = normalizar([voz('v', s - 2, null)]);
+  for (const [msg, nenhum] of [['bom dia', true], [AVISO, false]] as const) {
+    const c = cenario({ leituras: [semLink] });
+    await blocoDaConversaOficial({ ...c.args, humanMessage: msg, nenhumAudioNoWebhook: nenhum });
+    assert.deepEqual(c.esperas, [], `${msg.slice(0, 10)} / ${nenhum}`);
+  }
+});
+
+test('Lite: o áudio que a Sofia respondeu sem ouvir volta no turno seguinte, com o aviso de não pedir de novo', async () => {
+  const s = Math.floor(Date.now() / 1000);
+  // 07:32 áudio, 07:32 Sofia respondeu sem ele, 07:33 "Pode ser em áudio" (turno atual)
+  const msgs = normalizar([voz('v', s - 40), sofia('s1', s - 38), raw({ id: 'p', created_at: s - 2, text: 'Pode ser em áudio' })]);
+  const c = cenario({ leituras: [msgs], historico: { avisoNaJanela: true, jaTranscritos: new Set() } });
+  const bloco = await blocoDaConversaOficial({ ...c.args, humanMessage: 'Pode ser em áudio', nenhumAudioNoWebhook: true });
+  assert.deepEqual(c.esperas, [], 'sem aviso neste turno: não espera');
+  assert.deepEqual(c.transcritos, ['https://x/lite.ogg']);
+  assert.match(bloco, /\[áudio transcrito\] "tenho dor na lombar há dois anos"/);
+  assert.match(bloco, /respondeu sem ouvi-lo[\s\S]*NÃO peça de novo[\s\S]*<\/conversa_oficial>$/);
+  assert.ok(c.passos.some((p) => /não tinha ouvido: 1 recuperado/.test(p.title)));
+});
+
+test('audiosPerdidos: só com o aviso na janela, só o que nunca foi transcrito, só dentro da janela, só antes da última fala da Sofia', () => {
+  const s = Math.floor(Date.now() / 1000);
+  const agora = s * 1000;
+  const velho = Math.floor((agora - JANELA_AUDIO_PERDIDO_MS - 60_000) / 1000);
+  const msgs = normalizar([voz('antigo', velho), voz('a', s - 120), voz('b', s - 100), sofia('s1', s - 90), voz('depois', s - 10)]);
+  assert.deepEqual(audiosPerdidos(msgs, agora, { avisoNaJanela: false, jaTranscritos: new Set() }), [], 'API oficial: o webhook já trouxe o áudio');
+  assert.deepEqual(audiosPerdidos(msgs, agora, { avisoNaJanela: true, jaTranscritos: new Set() }).map((m) => m.id), ['a', 'b']);
+  assert.deepEqual(audiosPerdidos(msgs, agora, { avisoNaJanela: true, jaTranscritos: new Set(['a']) }).map((m) => m.id), ['b']);
+});
+
 test('renderConversaOficial: com equipe no meio, manda não repetir nem se reapresentar', () => {
   const msgs = normalizar([
     raw({ id: 'b', created_at: t0 + 20, type: 'outgoing', author: { type: 'internal', name: 'Néia' }, text: 'Tem quinta 10h' }),
@@ -119,7 +224,32 @@ test('decidirCobranca: equipe falou por último ou paciente respondeu depois →
 
 test('classificarAutor: o app WhatsApp Business é a EQUIPE, mesmo marcado como robô pelo Kommo', () => {
   assert.equal(classificarAutor({ type: 'outgoing', author: { type: 'bot', name: 'WhatsApp Business' } }), 'equipe');
+  // Caxias, lead 3526512, 18/11/2026: a Jéssica pelo celular com o Lite saía como 'sofia' e a Sofia falava por cima dela
+  assert.equal(classificarAutor({ type: 'outgoing', author: { type: 'bot', name: 'WhatsApp Lite' } }), 'equipe');
+  assert.equal(classificarAutor({ type: 'outgoing', author: { type: 'bot', name: ' whatsapp lite ' } }), 'equipe');
   assert.equal(classificarAutor({ type: 'outgoing', author: { type: 'bot', name: 'Salesbot' } }), 'sofia');
+});
+
+test('Lite: a ausência automática e o aviso «messageContextInfo» não viram «Equipe» no prompt nem «equipe falou por último» na régua', () => {
+  const lite = { type: 'bot', name: 'WhatsApp Lite' };
+  const msgs = normalizar([
+    raw({ id: '1', created_at: t0, type: 'outgoing', author: { type: 'bot', name: 'Salesbot' }, text: 'Oi! Aqui é a Sofia', delivery_status: 'seen' }),
+    raw({ id: '2', created_at: t0 + 30, text: 'qual o valor?' }),
+    raw({ id: '3', created_at: t0 + 34, type: 'outgoing', author: lite, text: 'Agradecemos o seu contato! Nosso atendimento é de segunda a sexta de 07:30 às 19:30.' }),
+    raw({ id: '4', created_at: t0 + 40, type: 'outgoing', author: lite, text: "'messageContextInfo' is not yet supported. Use your device to view this message." }),
+  ]);
+  // prompt: a Sofia não é avisada de que «a equipe humana já falou»
+  assert.deepEqual(selecionarItens(msgs, 'qual o valor?', (t0 + 400) * 1000).map((m) => m.id), []);
+  // régua: a última saída continua sendo a da Sofia e a equipe não falou
+  const estado = estadoDeLeitura(msgs);
+  assert.equal(estado.equipeFalouPorUltimo, false);
+  assert.equal(estado.ultimaSaida?.autor, 'sofia');
+  // já a fala humana pelo Lite entra no prompt e vale como «equipe falou por último»
+  const humana = normalizar([
+    raw({ id: '1', created_at: t0, type: 'outgoing', author: lite, text: 'Poderia por gentileza me enviar seu nome completo ?' }),
+  ]);
+  assert.deepEqual(selecionarItens(humana, 'x', (t0 + 400) * 1000).map((m) => m.id), ['1']);
+  assert.equal(estadoDeLeitura(humana).equipeFalouPorUltimo, true);
 });
 
 test('normalizar marca a sessão "Doutor Digital" (pode ser a Sofia em voz ou a equipe); robô não', () => {
@@ -183,4 +313,87 @@ test('envios da Sofia no modo estrito: só mensagem da IA COM traceId (resposta 
   assert.equal(contaComoEnvioDaSofia({ autor: 'equipe' }, true), false);
   assert.equal(contaComoEnvioDaSofia({ via: 'chat_cartao' }, true), false);
   assert.equal(contaComoEnvioDaSofia({ origem: 'confirmacao_d1' }, true), false);
+});
+
+// ---------------------------------------------------------------- WhatsApp Lite: o aviso de mídia pode ser a FOTO do comprovante (Boa Vista, 21/11/2026)
+
+const foto = (id: string, s: number, link: string | null = 'https://x/comprovante.jpg') => raw({ id, created_at: s, attachment: link ? { type: 'picture', link } : { type: 'picture' } });
+
+test('Lite + unidade com taxa: a foto ganha link — para de esperar e devolve a conversa relida para o servidor ler a imagem', async () => {
+  const s = Math.floor(Date.now() / 1000);
+  const semLink = normalizar([foto('f', s - 2, null)]);
+  const comLink = normalizar([foto('f', s - 2)]);
+  const c = cenario({ leituras: [semLink, semLink, comLink] });
+  const saida: { msgs: ReturnType<typeof normalizar> | null } = { msgs: null };
+  await blocoDaConversaOficial({ ...c.args, humanMessage: AVISO, nenhumAudioNoWebhook: true, esperarImagem: true, saida });
+  assert.deepEqual(c.esperas, [4_000, 6_000], 'esperou a foto aparecer, e parou');
+  assert.equal(saida.msgs?.[0]?.anexo?.link, 'https://x/comprovante.jpg', 'a conversa relida depois da espera, com o link');
+  assert.ok(c.passos.some((p) => /carregou no Kommo depois de 10 s/.test(p.title)));
+});
+
+test('Lite + unidade com taxa: a foto não carrega — espera as 3 vezes e registra o motivo (como o áudio)', async () => {
+  const s = Math.floor(Date.now() / 1000);
+  const c = cenario({ leituras: [normalizar([foto('f', s - 2, null)])] });
+  await blocoDaConversaOficial({ ...c.args, humanMessage: AVISO, nenhumAudioNoWebhook: true, esperarImagem: true });
+  assert.deepEqual(c.esperas, [4_000, 6_000, 8_000]);
+  assert.ok(c.passos.some((p) => p.kind === 'ERROR' && /não carregou no Kommo em 18 s/.test(p.title)));
+});
+
+test('foto já pronta no primeiro olhar: não espera nada', async () => {
+  const s = Math.floor(Date.now() / 1000);
+  const c = cenario({ leituras: [normalizar([foto('f', s - 2)])] });
+  await blocoDaConversaOficial({ ...c.args, humanMessage: AVISO, nenhumAudioNoWebhook: true, esperarImagem: true });
+  assert.deepEqual(c.esperas, []);
+});
+
+test('unidade SEM taxa (esperarImagem desligado): a foto não encurta a espera do áudio', async () => {
+  const s = Math.floor(Date.now() / 1000);
+  const c = cenario({ leituras: [normalizar([foto('f', s - 2)])] });
+  await blocoDaConversaOficial({ ...c.args, humanMessage: AVISO, nenhumAudioNoWebhook: true });
+  assert.deepEqual(c.esperas, [4_000, 6_000, 8_000]);
+});
+
+test('foto antiga (fora do turno) não encurta a espera do áudio que acabou de chegar', async () => {
+  const s = Math.floor(Date.now() / 1000);
+  const c = cenario({ leituras: [normalizar([foto('velha', s - 600), voz('v', s - 2, null)])] });
+  await blocoDaConversaOficial({ ...c.args, humanMessage: AVISO, nenhumAudioNoWebhook: true, esperarImagem: true });
+  assert.deepEqual(c.esperas, [4_000, 6_000, 8_000]);
+});
+
+test('foto recente JÁ carregada não encerra a espera de um áudio que ainda não chegou (e a espera termina quando os dois estão prontos)', async () => {
+  const s = Math.floor(Date.now() / 1000);
+  const fotoPronta = foto('f', s - 20);
+  const c = cenario({ leituras: [normalizar([fotoPronta, voz('v', s - 2, null)]), normalizar([fotoPronta, voz('v', s - 2, null)]), normalizar([fotoPronta, voz('v', s - 2)])] });
+  await blocoDaConversaOficial({ ...c.args, humanMessage: AVISO, nenhumAudioNoWebhook: true, esperarImagem: true });
+  assert.deepEqual(c.esperas, [4_000, 6_000], 'esperou o áudio, mesmo com a foto pronta, e parou quando o áudio carregou');
+  assert.deepEqual(c.transcritos, ['https://x/lite.ogg']);
+});
+
+test('duas fotos, uma ainda carregando: espera pela segunda', async () => {
+  const s = Math.floor(Date.now() / 1000);
+  const c = cenario({ leituras: [normalizar([foto('a', s - 20), foto('b', s - 2, null)]), normalizar([foto('a', s - 20), foto('b', s - 2)])] });
+  await blocoDaConversaOficial({ ...c.args, humanMessage: AVISO, nenhumAudioNoWebhook: true, esperarImagem: true });
+  assert.deepEqual(c.esperas, [4_000]);
+});
+
+test('foto já carregada + áudio que o Kommo ainda nem listou (2 avisos): espera o áudio', async () => {
+  const s = Math.floor(Date.now() / 1000);
+  const fotoPronta = foto('f', s - 20);
+  const c = cenario({ leituras: [normalizar([fotoPronta]), normalizar([fotoPronta]), normalizar([fotoPronta, voz('v', s - 1)])] });
+  await blocoDaConversaOficial({ ...c.args, humanMessage: `${AVISO}\n${AVISO}`, nenhumAudioNoWebhook: true, esperarImagem: true });
+  assert.deepEqual(c.esperas, [4_000, 6_000]);
+  assert.deepEqual(c.transcritos, ['https://x/lite.ogg']);
+});
+
+test('foto que o webhook JÁ leu + áudio ainda não listado (1 aviso): a foto não cobre o aviso — espera o áudio', async () => {
+  const s = Math.floor(Date.now() / 1000);
+  const fotoPronta = foto('f', s - 20);
+  const c = cenario({ leituras: [normalizar([fotoPronta]), normalizar([fotoPronta, voz('v', s - 1)])] });
+  await blocoDaConversaOficial({ ...c.args, humanMessage: AVISO, nenhumAudioNoWebhook: true, esperarImagem: true, midiaJaLidaNoWebhook: 1 });
+  assert.deepEqual(c.esperas, [4_000]);
+  assert.deepEqual(c.transcritos, ['https://x/lite.ogg']);
+  // sem o aviso de que o webhook leu, a foto cobre o aviso e não espera (é a foto do aviso)
+  const c2 = cenario({ leituras: [normalizar([fotoPronta])] });
+  await blocoDaConversaOficial({ ...c2.args, humanMessage: AVISO, nenhumAudioNoWebhook: true, esperarImagem: true });
+  assert.deepEqual(c2.esperas, []);
 });

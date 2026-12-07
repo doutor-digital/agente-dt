@@ -81,7 +81,7 @@ function temasDe(pergunta: string): Set<string> {
   return new Set(TEMAS.filter(([, re]) => re.test(pergunta)).map(([t]) => t));
 }
 
-function perguntasDe(texto: string): string[] {
+export function perguntasDe(texto: string): string[] {
   return texto
     .split(/(?<=[?!.])\s+|\n+/)
     .map((f) => f.trim())
@@ -430,6 +430,24 @@ export function ferramentasDoTurno(mensagens: BaseMessage[]): string[] {
     }
   }
   return nomes;
+}
+
+/**
+ * `marcar_nao_paciente` deu certo (ou em parte) neste turno? ERRO e RECUSADO NÃO contam: nada foi marcado, o turno segue as regras de sempre. Quem escreve é candidato a vaga e a resposta é a UMA frase de
+ * agradecimento, sem pergunta no fim — o juiz da "pergunta final" (cta-final) não pode reescrevê-la em venda de consulta.
+ * RECUSADO/ERRO = é paciente: o turno segue as regras de sempre, inclusive a pergunta final.
+ */
+export function marcouCandidatoNoTurno(mensagens: BaseMessage[]): boolean {
+  for (let i = mensagens.length - 1; i >= 0; i--) {
+    const m = mensagens[i];
+    const tipo = m.getType();
+    if (tipo === 'human') break;
+    if (tipo === 'tool' && (m as unknown as { name?: string }).name === 'marcar_nao_paciente') {
+      const conteudo = typeof m.content === 'string' ? m.content : JSON.stringify(m.content);
+      if (/^(OK|PARCIAL)\b/.test(conteudo.trim())) return true;
+    }
+  }
+  return false;
 }
 
 export const INSTRUCAO_REFAZER_SEM_NOME =

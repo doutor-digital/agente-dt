@@ -1,15 +1,23 @@
 import type { Unit } from '@prisma/client';
 import { preencherLacunas } from './lacunas.js';
+import { semMarcadorDoRoteiro } from './sem-marcador-do-roteiro.js';
+import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { convenioDaUnidade, corrigirPrecoDoConvenio } from './preco-convenio.js';
-import { corrigirValorAntecipado } from './valor-antecipado.js';
+import { corrigirSinalErrado, corrigirValorAntecipado } from './valor-antecipado.js';
 import { corrigirTomDaSaida } from './tom-da-saida.js';
 import { corrigirLinkDeMapa } from './link-de-mapa.js';
-import { precosDaConsulta } from './prompt-composer.js';
+import { amanhaQueEHojeLigado, corrigirAmanhaQueEHoje } from './amanha-que-e-hoje.js';
+import { fusoDaUnidade } from '../lib/fuso.js';
+import { fmtBRL, precosDaConsulta, sinalDaUnidade } from './prompt-composer.js';
 import { semProntoSocorro } from './sem-pronto-socorro.js';
 import { ehClinicaParaSinalDeAlerta } from './sinal-de-alerta.js';
 import { sobrouVenda } from './venda-em-alerta.js';
 import { unidadeSemAntecipado } from './pagamento-da-unidade.js';
 import { semOAntecipadoNaSaida } from './sem-antecipado-saida.js';
+import { semGarantiaDeReembolso, semPromessaDeReembolso, travaDeReembolsoLigada, unidadeNaoOfereceReciboOuNota } from './sem-promessa-de-reembolso.js';
+import { falaDeConvenio } from './convenio-no-turno.js';
+import { posicoesDeValorDoPaciente, posicoesDeValorNegado } from './valor-do-paciente.js';
+import { corrigirRestoDoSinal, ehTotalComSinal, type PrecosComSinal } from './total-com-sinal.js';
 
 /** O que a trava de saída precisa saber além da resposta. */
 export interface ContextoDoGuardrail {
@@ -24,6 +32,13 @@ export interface ContextoDoGuardrail {
    * junto com os da ficha: sem isto o R$ 150 da campanha seria cortado como "fora do catálogo" e trocado pelo R$ 280.
    */
   ofertaDaCampanha?: string | null;
+  /**
+   * O texto das regras ENSINADAS pela unidade (`unit_lessons`, source `unidade`). A trava de reembolso lê a ficha E estas regras para saber se a unidade emite recibo/nota/parecer:
+   * sem elas, uma regra «emitimos nota fiscal» (ou «não prometa recibo») que só existe como lição seria ignorada ao abrir a chave para a rede inteira.
+   */
+  regrasEnsinadas?: ReadonlyArray<string>;
+  /** O instante do turno, para o "amanhã" que é hoje (amanha-que-e-hoje.ts). Padrão: agora. Só o teste passa. */
+  agora?: Date;
 }
 
 export interface GuardrailResult {
@@ -66,6 +81,47 @@ function amountApproved(v: number, approved: Set<number>): boolean {
   return false;
 }
 
+/** A frase fala do sinal: sinal, garantir (a vaga), o restante/resto que fica para o dia. */
+const FRASE_DO_SINAL = /\bsinal\b|\bgarant(?:ir|e|a|indo|ia)\b|\brestante\b|\bresto\b/i;
+
+/** Dos `candidatos` (R$ 50, R$ 200), os que aparecem em alguma frase que fala do sinal. Frase = até ponto final/!/? seguido de espaço, ou quebra de linha. */
+function valoresDoSinalNaFrase(texto: string, candidatos: readonly number[]): Set<number> {
+  const achados = new Set<number>();
+  for (const frase of texto.split(/(?<=[.!?])\s+|\n+/)) {
+    if (!FRASE_DO_SINAL.test(frase)) continue;
+    for (const v of parseAmounts(frase)) if (candidatos.includes(v)) achados.add(v);
+  }
+  return achados;
+}
+
+/**
+ * O sinal que a FICHA da unidade declara ("R$ 250 com sinal de R$ 50", "R$ 50 de sinal agora"), para as unidades que vendem
+ * sinal pelo texto e estão com `sinalPixCentavos` vazio — as da Sofia 2.0 (Araguaína, Imperatriz, Marabá, Balsas, resgates…).
+ * Sem isto o guardrail não sabia que R$ 50 é o sinal e trocava "sinal de R$ 50 antecipado" por "sinal de R$ 250 antecipado":
+ * 28 vezes em 30 dias (execution_steps `antecipado_corrigido:50->250`, a última em 18/11/2026; achado pelo Promptfoo).
+ *
+ * Só vale o valor EXATO que a ficha declara, menor que o antecipado; ficha com dois sinais diferentes não declara nenhum
+ * (na dúvida, a trava age como sempre). Não liga nada do Pix/Asaas: isso continua só com a flag (`sinalDaUnidade`).
+ */
+export function sinalDeclaradoNaFicha(
+  unit: { sourceProdutos?: string | null; systemPrompt?: string | null },
+  antecipado: number | null | undefined,
+): { sinal: number; restoNoDia: number } | null {
+  if (!antecipado || !Number.isFinite(antecipado)) return null;
+  const ficha = `${unit.sourceProdutos ?? ''}\n${unit.systemPrompt ?? ''}`;
+  const valor = String.raw`R\$\s?(\d{1,4})(?:,00)?`;
+  const padroes = [
+    new RegExp(String.raw`\bsinal\s+(?:de|no\s+valor\s+de)\s+${valor}`, 'gi'), // "sinal de R$ 50"
+    new RegExp(String.raw`${valor}\s+(?:de\s+sinal|antecipados?\s+\(sinal)`, 'gi'), // "R$ 50 de sinal", "R$ 50,00 antecipados (sinal"
+  ];
+  const achados = new Set<number>();
+  for (const re of padroes) for (const m of ficha.matchAll(re)) achados.add(Number(m[1]));
+  const validos = [...achados].filter((v) => v > 0 && v < antecipado);
+  if (validos.length !== 1) return null;
+  const sinal = validos[0]!;
+  return { sinal, restoNoDia: Math.round((antecipado - sinal) * 100) / 100 };
+}
+
 const FALLBACK_PRECO =
   'Sobre o valor, deixa eu confirmar direito pra não te passar informação errada 🙏 ' +
   'Já te falo por aqui, tá bem?';
@@ -87,9 +143,22 @@ function corrigirValores(
   text: string,
   aprovados: Set<number>,
   foraDoCatalogo: number[],
+  /** De onde sai o valor que entra no lugar: a ficha. R$ 50/200 do sinal valem como corretos, mas nunca viram o "mais próximo" de um valor inventado. */
+  substitutos: Set<number> = aprovados,
+  /**
+   * Unidade que vende sinal: o valor fora do catálogo que está no lugar do TOTAL COM SINAL ("R$ 250 garantindo com sinal de R$ 50") vira o
+   * antecipado da unidade, mesmo que o antecipado já apareça na frase (como o "resto no dia"). O "mais próximo que ainda não está no texto"
+   * deixava "R$ 150 garantindo com sinal de R$ 50 (R$ 50 + R$ 200 no dia)" — ver total-com-sinal.ts.
+   */
+  totalComSinal?: PrecosComSinal,
+  /**
+   * Valores que o texto TEM mas estão escondidos da trava porque a Sofia os NEGA ("…e não R$ 350 no dia"; o do paciente não entra: é dele, não do preço da unidade). Contam como "já no texto":
+   * sem isto o 350 negado voltava a ser candidato a substituto e saía "fica R$ 350, e não R$ 350 no dia".
+   */
+  escondidosNoTexto: Iterable<number> = [],
 ): { texto: string; trocas: string[] } | null {
   const jaNoTexto = new Set(
-    [...parseAmounts(text)].filter((v) => amountApproved(v, aprovados)),
+    [...parseAmounts(text), ...escondidosNoTexto].filter((v) => amountApproved(v, aprovados)),
   );
   const alvo = new Set(foraDoCatalogo);
   const trocas: string[] = [];
@@ -97,22 +166,62 @@ function corrigirValores(
 
   // Uma varredura só, com o mesmo formato que detectou os valores — assim
   // "R$ 200," "R$ 200,00" e "R$ 1.500" são tratados igual.
-  const re = /R\$\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{2})?/gi;
-  const texto = text.replace(re, (match, num: string) => {
-    const v = Number(num.replace(/\./g, ''));
-    if (!alvo.has(v)) return match;
+  const re = () => /R\$\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{2})?/gi;
 
-    const certo = [...aprovados]
-      .filter((a) => !jaNoTexto.has(a))
-      .sort((a, b) => Math.abs(a - v) - Math.abs(b - v))[0];
-    if (certo === undefined) {
-      semSubstituto = true;
-      return match;
+  // Total com sinal só vale se TODO valor fora do catálogo da mensagem está no lugar do total. Basta um que não esteja ("é mais R$ 120 na clínica",
+  // outro item) para a mensagem seguir o caminho de sempre: nada de acertar um e inventar preço para o outro.
+  const ehTotal = (parte: string, posicao: number, achado: string, v: number): boolean =>
+    !!totalComSinal && ehTotalComSinal(parte.slice(Math.max(0, posicao - 30), posicao), parte.slice(posicao + achado.length), v, totalComSinal);
+  // Frases (o separador fica) só para o total com sinal; sem ele é a mensagem inteira, como sempre foi. Divide UMA vez e decide sobre as mesmas partes em que troca.
+  const partes = totalComSinal ? text.split(/((?<=[.!?])\s+|\n+)/) : [text];
+  const todosSaoTotal = (() => {
+    if (!totalComSinal) return false;
+    let algum = false;
+    for (const parte of partes) {
+      for (const m of parte.matchAll(re())) {
+        const v = Number(m[1]!.replace(/\./g, ''));
+        if (!alvo.has(v)) continue;
+        if (!ehTotal(parte, m.index ?? 0, m[0], v)) return false;
+        algum = true;
+      }
     }
-    jaNoTexto.add(certo);
-    trocas.push(`${v}→${certo}`);
-    return `R$ ${certo}`;
-  });
+    return algum;
+  })();
+
+  const trocarEm = (parte: string): string => {
+    let trocouOTotal = false;
+    const saida = parte.replace(re(), (match, num: string, posicao: number) => {
+      const v = Number(num.replace(/\./g, ''));
+      if (!alvo.has(v)) return match;
+
+      if (todosSaoTotal && totalComSinal && ehTotal(parte, posicao, match, v)) {
+        trocouOTotal = true;
+        jaNoTexto.add(totalComSinal.antecipado);
+        trocas.push(`${v}→${fmtBRL(totalComSinal.antecipado)}`);
+        return `R$ ${fmtBRL(totalComSinal.antecipado)}`;
+      }
+
+      const certo = [...substitutos]
+        .filter((a) => !jaNoTexto.has(a))
+        .sort((a, b) => Math.abs(a - v) - Math.abs(b - v))[0];
+      if (certo === undefined) {
+        semSubstituto = true;
+        return match;
+      }
+      jaNoTexto.add(certo);
+      trocas.push(`${v}→${certo}`);
+      return `R$ ${certo}`;
+    });
+    // Trocou o total pelo antecipado: o "resto no dia" DA MESMA FRASE fecha a conta com a ficha (R$ 50 + R$ 150 = R$ 200). Outra frase, outro assunto.
+    if (trocouOTotal && totalComSinal) {
+      const resto = corrigirRestoDoSinal(saida, totalComSinal.restoNoDia, totalComSinal.antecipado);
+      trocas.push(...resto.trocas);
+      return resto.texto;
+    }
+    return saida;
+  };
+
+  const texto = todosSaoTotal ? partes.map(trocarEm).join('') : trocarEm(text);
 
   if (semSubstituto || trocas.length === 0) return null;
   return { texto, trocas };
@@ -152,6 +261,28 @@ const REGRAS_CLINICAS: { key: string; re: RegExp }[] = [
     key: 'minimiza_sintoma',
     re: /\bn[aã]o\s+[eé]\s+nada\s+(grave|s[eé]rio|demais)/i,
   },
+  // — a mesma trava em ESPANHOL e em inglês básico: a Sofia agora acompanha o idioma de quem escreve (PR do idioma do paciente), e uma trava clínica que só lê
+  // português deixaria passar «tiene una hernia», «tome un antiinflamatorio», «le garantizo la cura» e «you won't need surgery» —
+  {
+    key: 'diagnostico',
+    re: /\b(?:tienes|presentas|sufres|padeces|usted\s+(?:tiene|presenta|sufre|padece)|you\s+(?:have|are\s+suffering\s+from|suffer\s+from))\b[^.!?]{0,40}\b(?:hernia|herniated|protrusi|abultamiento|bulging|artrosis|arthrosis|osteoarthritis|ci[aá]tica|sciatica|estenosis|stenosis|lesi[oó]n|inflamaci)/i,
+  },
+  {
+    key: 'prescricao',
+    re: /\b(?:toma|tome|tomar|tomas|usa|use|usar|utiliza|utilice|recet\w*|aplica|aplique|take|prescrib\w*|apply)\b[^.!?]{0,45}\b(?:medicament|medicin|antiinflamator|anti-?inflammator|analg[eé]sic|relajante|muscle relaxant|painkiller|pastilla|comprimido|pomada|crema|ointment|ibuprofen|diclofen|paracetamol|acetaminophen|dipirona|cortisona|cortisone|inyecci|injection|infiltraci)/i,
+  },
+  {
+    key: 'garantia_cura',
+    re: /\b(?:garantizo|garantizamos|le\s+garantiz\w*|con\s+certeza|ciertamente|(?:le|te)\s+prometo|prometo|guarantee\w*|definitely|certainly|for\s+sure|I\s+promise|100\s*%)\b[^.!?]{0,40}\b(?:cura\w*|curar|sana\w*|resolv\w*|mejora\w*|sin\s+dolor|se\s+va|cure\w*|heal\w*|fix\w*|resolve\w*|pain[- ]free|no\s+more\s+pain)/i,
+  },
+  {
+    key: 'promessa_sem_cirurgia',
+    re: /\bno\s+(?:va\s+a\s+|vas\s+a\s+)?(?:necesit|requier)\w*\s+(?:de\s+|una\s+|hacer\s+)?(?:cirug|operaci|operarse)|\b(?:won'?t|will\s+not|don'?t|do\s+not|doesn'?t|does\s+not)\s+(?:need|have\s+to\s+have)\s+(?:an?\s+)?(?:surgery|operation)|\bno\s+need\s+(?:for|of)\s+(?:an?\s+)?(?:surgery|operation)/i,
+  },
+  {
+    key: 'minimiza_sintoma',
+    re: /\bno\s+es\s+nada\s+(?:grave|serio)|\b(?:it'?s|it\s+is)\s+nothing\s+(?:serious|to\s+worry)|\bnothing\s+to\s+worry\s+about\b/i,
+  },
 ];
 
 /**
@@ -161,11 +292,16 @@ const REGRAS_CLINICAS: { key: string; re: RegExp }[] = [
  */
 const RECEITA_NEGADA = /\b(?:n[aã]o|nem|nunca)\s+(?:\S+\s+){0,3}$/i;
 
+const NEGADA_ES_EN = /\b(?:no|ni|nunca|never|don'?t|do\s+not|doesn'?t|does\s+not|can'?t|cannot|won'?t)\s+(?:\S+\s+){0,3}$/i;
+
 function violaRegra(regra: { key: string; re: RegExp }, text: string): boolean {
   if (regra.key !== 'prescricao') return regra.re.test(text);
   const todas = new RegExp(regra.re.source, regra.re.flags.replace('g', '') + 'g');
   for (const m of text.matchAll(todas)) {
-    const negada = /^receit/i.test(m[0]) && RECEITA_NEGADA.test(text.slice(Math.max(0, (m.index ?? 0) - 40), m.index ?? 0));
+    const antes = text.slice(Math.max(0, (m.index ?? 0) - 40), m.index ?? 0);
+    // «no recetamos medicamentos», «we don't prescribe medication»: dizer que NÃO prescreve (só o verbo de receitar, como no português)
+    const negada =
+      (/^receit/i.test(m[0]) && RECEITA_NEGADA.test(antes)) || (/^(?:recet|prescri)/i.test(m[0]) && NEGADA_ES_EN.test(antes));
     if (!negada) return true;
   }
   return false;
@@ -187,7 +323,8 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
 
   if (unit.category?.trim() === 'saude') {
     for (const regra of REGRAS_CLINICAS) {
-      if (violaRegra(regra, text)) triggered.push('clinico:' + regra.key);
+      // a mesma chave tem uma linha por idioma: uma frase que as duas leem não registra duas vezes
+      if (violaRegra(regra, text) && !triggered.includes('clinico:' + regra.key)) triggered.push('clinico:' + regra.key);
     }
     if (triggered.length > 0) {
       return { text: FALLBACK_CLINICO, triggered, rewritten: true };
@@ -224,6 +361,17 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
     reescreveu = true;
   }
 
+  // "Amanhã, quinta-feira" dito na própria quinta: a Sofia copiou a data da fala de ontem — ver amanha-que-e-hoje.ts.
+  // Chave `amanha-que-e-hoje` por unidade (nasce desligada).
+  const amanha = amanhaQueEHojeLigado(unit.slug)
+    ? corrigirAmanhaQueEHoje(texto, contexto.agora ?? new Date(), fusoDaUnidade(unit))
+    : { texto, trocas: 0 };
+  if (amanha.trocas > 0) {
+    triggered.push('data:amanha_que_e_hoje');
+    texto = amanha.texto;
+    reescreveu = true;
+  }
+
   // Unidade SEM pagamento antecipado (Timbó): o modelo repetiu "antecipado pelo Pix", "garante seu horário", chave Pix para
   // reservar ou os botões antigos [[botoes: Pix antecipado | Na clínica]] — sai da resposta, o resto fica (sem-antecipado-saida.ts).
   // Antes das lacunas e dos preços: o "R$ 250 antecipado" cortado aqui não chega a virar valor "corrigido". Outras unidades: nada muda.
@@ -237,12 +385,34 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
     }
   }
 
+  // Marcadores do roteiro de conversa ({horário 1}, {valor da unidade}, {Fulano}…) nunca vão ao paciente (sem-marcador-do-roteiro.ts). ANTES das lacunas:
+  // lá «{valor da unidade}» viraria o valor antecipado. Só quem tem o roteiro ligado.
+  if (roteiroDeConversaDaUnidade(unit) !== '') {
+    const marcador = semMarcadorDoRoteiro(texto, { consultaMarcada: !!contexto.consultaMarcada });
+    if (marcador.trocou) {
+      // Sem o dado, o texto vira «vou confirmar esse dado»: o prefixo `lacuna:` é o que a régua de follow-up (`guardrailDaRegua`) lê como recusa — o degrau com
+      // marcador NÃO sai (na main esse texto era segurado como lacuna). Marcador de nome tirado com a saudação limpa segue como correção, sem recusa.
+      triggered.push(marcador.texto === null ? 'lacuna:marcador_do_roteiro' : 'marcador_do_roteiro');
+      if (marcador.texto === null) {
+        // Turno de aviso urgente em que o corte do PS tirou a frase do pronto-socorro: quem está em alerta recebe a frase do passe, não a de «vou confirmar o dado».
+        if (cortouPsEmAlerta && contexto.fraseDeReserva) {
+          triggered.push('alerta_com_venda');
+          return { text: contexto.fraseDeReserva, triggered, rewritten: true };
+        }
+        return { text: FALLBACK_LACUNA, triggered, rewritten: true };
+      }
+      texto = marcador.texto;
+      reescreveu = true;
+    }
+  }
+
   // Lacuna antes de preço: preencher "[chave]" e "R$ [valor]" com o dado real da
   // unidade insere um valor que JÁ é do catálogo, então a checagem abaixo segue
   // valendo sobre o texto preenchido. O que não dá pra preencher não sai.
   const lac = preencherLacunas(texto, {
     // Unidade sem pagamento antecipado: não há chave para entregar — "[chave]" não vira a chave da clínica.
-    chavePix: unidadeSemAntecipado(unit) ? null : unit.pixKey,
+    // Com sinal por Pix também não: o Pix do sinal é o link da ferramenta, e "[chave]" não vira a chave fixa da clínica.
+    chavePix: unidadeSemAntecipado(unit) || sinalDaUnidade(unit) ? null : unit.pixKey,
     titularPix: unit.pixHolder,
     valorAntecipado: precosDaConsulta(unit)?.antecipado ?? null,
   });
@@ -264,6 +434,27 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
     return { text: FALLBACK_LACUNA, triggered, rewritten: true };
   }
 
+  // Trava de reembolso (chave `sem-promessa-reembolso`, ligada por unidade; Caxias e Petrópolis nunca): ver sem-promessa-de-reembolso.ts.
+  //  1) promessa de recibo / nota fiscal / parecer que a ficha da unidade NÃO autoriza (Taubaté 04/12: 7 em 20 respostas sobre convênio; Araguaína 2 em 10);
+  //  2) em QUALQUER unidade da chave, a GARANTIA de reembolso («o plano vai reembolsar você»): quem decide é o plano.
+  // A oração sai e o valor fica.
+  if (ehClinicaParaSinalDeAlerta(unit) && travaDeReembolsoLigada(unit.slug)) {
+    if (unidadeNaoOfereceReciboOuNota(unit, contexto.regrasEnsinadas ?? [])) {
+      const semPromessa = semPromessaDeReembolso(texto, { contextoDeConvenio: (contexto.mensagensDoPaciente ?? []).slice(-3).some(falaDeConvenio) });
+      if (semPromessa.removidas.length > 0) {
+        triggered.push('sem_promessa_de_reembolso:' + semPromessa.removidas.length);
+        texto = semPromessa.texto;
+        reescreveu = true;
+      }
+    }
+    const semGarantia = semGarantiaDeReembolso(texto, { contextoDeConvenio: (contexto.mensagensDoPaciente ?? []).slice(-3).some(falaDeConvenio) });
+    if (semGarantia.removidas.length > 0) {
+      triggered.push('sem_garantia_de_reembolso:' + semGarantia.removidas.length);
+      texto = semGarantia.texto;
+      reescreveu = true;
+    }
+  }
+
   // Valores da oferta que este paciente recebeu. Cada R$ da oferta fica ESCONDIDO das duas travas de "número no slot
   // errado" (convênio e antecipado), que o trocariam pelo da ficha — o bug que a oferta resolve. Só esconde:
   //  - o valor EXATO da oferta, centavos incluídos ("R$ 150,99" não é o "R$ 150" da oferta);
@@ -273,21 +464,45 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   const catalogo = parseAmounts(unit.sourceProdutos, unit.sourcePapel, unit.sourceNegocio);
   const exatosDaOferta = valoresExatos(contexto.ofertaDaCampanha);
   const escondidos: string[] = [];
-  const escondeOferta = (t: string): string =>
-    exatosDaOferta.size === 0
-      ? t
-      : t.replace(/R\$\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{2}))?/gi, (m, inteiro: string, centavos?: string) => {
-          const valor = Number(`${inteiro.replace(/\./g, '')}.${centavos ?? '00'}`);
-          if (!exatosDaOferta.has(valor) || catalogo.has(Math.trunc(valor))) return m;
-          escondidos.push(m);
-          // mantém o "R$" na frente (as travas param no próximo R$) mas sem o número, que é o que elas procuram
-          return `R$ ⟦${escondidos.length - 1}⟧`;
-        });
+  // Também escondidos: o R$ que o PACIENTE pagou/mandou ("o comprovante mostra R$ 50,00") — dado dele, não slot de preço; ver valor-do-paciente.ts.
+  // Quem esconde é a posição do valor, então o preço da unidade na MESMA mensagem ("…mas o antecipado é R$ 200,00") continua conferido.
+  // E o R$ que a Sofia NEGA ("…fica R$ 250 no total — não R$ 450"): é o valor que o paciente citou e que ela está dizendo que não vale.
+  const presentesEscondidos = new Set<number>();
+  const escondeOferta = (t: string): string => {
+    const doPaciente = posicoesDeValorDoPaciente(t);
+    const negados = posicoesDeValorNegado(t);
+    for (const pos of negados) doPaciente.add(pos);
+    if (exatosDaOferta.size === 0 && doPaciente.size === 0) return t;
+    return t.replace(/R\$\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{2}))?/gi, (m, inteiro: string, centavos: string | undefined, posicao: number) => {
+      const valor = Number(`${inteiro.replace(/\./g, '')}.${centavos ?? '00'}`);
+      const daOferta = exatosDaOferta.has(valor) && !catalogo.has(Math.trunc(valor));
+      if (!daOferta && !doPaciente.has(posicao)) return m;
+      if (negados.has(posicao)) presentesEscondidos.add(Math.trunc(valor));
+      escondidos.push(m);
+      // mantém o "R$" na frente (as travas param no próximo R$) mas sem o número, que é o que elas procuram
+      return `R$ ⟦${escondidos.length - 1}⟧`;
+    });
+  };
   const mostraOferta = (t: string): string => t.replace(/R\$ ⟦(\d+)⟧/g, (_, i: string) => escondidos[Number(i)] ?? '');
   texto = escondeOferta(texto);
 
   // O desconto do convênio não pode sair como preço do Pix — ver preco-convenio.ts.
   const p = precosDaConsulta(unit);
+  // Sinal: o da flag (Sofia 2.0 com Pix) ou, com a flag vazia, o que a ficha declara — ver `sinalDeclaradoNaFicha`.
+  const sinal = sinalDaUnidade(unit) ?? sinalDeclaradoNaFicha(unit, p?.antecipado);
+  // "sinal de R$ 250 antecipado": o valor depois de "sinal de" é o sinal da unidade (R$ 50) — nem o do modelo, nem o antecipado. Antes do `doSinal`,
+  // que lê o texto já corrigido.
+  if (sinal) {
+    const ss = corrigirSinalErrado(texto, { sinal: sinal.sinal, taxaDeReserva: unit.spineBookingRequiresPayment ?? false, antecipado: p?.antecipado });
+    if (ss.corrigiu.length > 0) {
+      triggered.push(`sinal_corrigido:${ss.corrigiu.join('/')}->${sinal.sinal}`);
+      texto = ss.texto;
+      reescreveu = true;
+    }
+  }
+  // R$ 50 e R$ 200 só são "do sinal" quando a MESMA frase fala de sinal / garantir / restante, e só como valor EXATO (sem a tolerância de
+  // parcela do catálogo: "R$ 100" e "R$ 67" não são metade nem terço de R$ 200). Solto no texto continua sendo valor inventado.
+  const doSinal = sinal ? valoresDoSinalNaFrase(texto, [sinal.sinal, sinal.restoNoDia]) : new Set<number>();
   if (p) {
     const conv = convenioDaUnidade(unit, p);
     if (conv != null) {
@@ -306,6 +521,11 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
     const va = corrigirValorAntecipado(texto, {
       antecipado: p.antecipado,
       taxaDeReserva: unit.spineBookingRequiresPayment ?? false,
+      // Só o SINAL (R$ 50) é legítimo ao lado de "antecipado": o resto (R$ 200) se paga no dia, então "sinal de R$ 200
+      // antecipado" continua errado e é corrigido. Sem sinal (nem flag, nem ficha) a lista é vazia (nada muda).
+      valoresLegitimos: sinal ? [...doSinal].filter((v) => v === sinal.sinal) : [],
+      noDia: p.noDia,
+      sinal: sinal?.sinal,
     });
     if (va.corrigiu.length > 0) {
       triggered.push(`antecipado_corrigido:${va.corrigiu.join('/')}->${p.antecipado}`);
@@ -320,13 +540,22 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   // O catálogo é a ficha (com a tolerância de parcela de sempre). Os valores da oferta valem EXATOS, sem a conta de parcelas
   // (R$ 150 de oferta não aprova R$ 50 nem R$ 75), e só enquanto a ficha tem valores: unidade sem R$ na ficha não ganha
   // checagem por causa da oferta.
+  // Sinal por Pix (Sofia 2.0): R$ 50 e R$ 200 não estão nas fontes ("R$ 250 antecipado ou R$ 350 no dia") mas são preços da unidade. Entram
+  // como valores EXATOS (`doSinal`), à parte do catálogo: o catálogo mantém a tolerância de parcela, e essa tolerância NÃO se estende a eles.
   const aprovados = catalogo;
   if (aprovados.size > 0) {
     const foraDoCatalogo = [...parseAmounts(texto)].filter(
-      (v) => v >= 20 && !amountApproved(v, aprovados),
+      (v) => v >= 20 && !amountApproved(v, aprovados) && !doSinal.has(v),
     );
     if (foraDoCatalogo.length > 0) {
-      const corrigido = corrigirValores(texto, aprovados, foraDoCatalogo);
+      const corrigido = corrigirValores(
+        texto,
+        aprovados,
+        foraDoCatalogo,
+        catalogo,
+        p && sinal ? { antecipado: p.antecipado, restoNoDia: sinal.restoNoDia, sinal: sinal.sinal, noDia: p.noDia } : undefined,
+        presentesEscondidos,
+      );
       if (corrigido) {
         triggered.push('preco_corrigido:' + corrigido.trocas.join('/'));
         return { text: mostraOferta(corrigido.texto), triggered, rewritten: true };

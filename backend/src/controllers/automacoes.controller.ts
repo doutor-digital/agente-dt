@@ -10,9 +10,12 @@ import type { Request, Response } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { automacaoPorId } from '../lib/automacoes.js';
+import { rodadaSecaLimpa } from '../lib/franquia-calendario-worker.js';
+import { iniciarFaxinaSobDemanda } from '../lib/faxina-do-mes-worker.js';
 import { ACOES_SIMULADAS, resumirSimulacoes } from '../lib/so-no-papel.js';
 import {
   ehEstado,
+  gravarEstadoDaAutomacao,
   invalidarAutomacoes,
   panoramaDaUnidade,
   recarregarAutomacoes,
@@ -63,17 +66,21 @@ export async function definirAutomacaoHandler(req: Request, res: Response): Prom
     res.status(404).json({ erro: 'unidade não encontrada' });
     return;
   }
+  if (estado === 'ligado' && catalogo.exigeSecoAntes) {
+    const hoje = panoramaDaUnidade(unit.slug).find((a) => a.id === idAutomacao)?.estado;
+    if (hoje !== 'seco' && hoje !== 'ligado') {
+      res.status(400).json({ erro: `"${catalogo.nome}" só liga depois de rodar em "Só no papel": ponha em "Só no papel", espere uma rodada e confira o log antes` });
+      return;
+    }
+    // não basta ter clicado em "Só no papel": a última varredura da unidade tem de ter sido seca e SEM erro (tipo achado, agenda lida)
+    if (hoje === 'seco' && idAutomacao === 'franquia-calendario' && !rodadaSecaLimpa(unit.slug)) {
+      res.status(400).json({ erro: `"${catalogo.nome}": ainda não houve uma rodada em "Só no papel" sem erro nesta unidade. Espere a próxima rodada (o intervalo é FRANQUIA_CALENDARIO_INTERVALO_MIN, 15 min por padrão) e confira o log "franquia-calendario: varredura concluída"` });
+      return;
+    }
+  }
 
   const quem = (req as { user?: { email?: string } }).user?.email ?? null;
-  await prisma.unitAutomacao.upsert({
-    where: { unitId_automacao: { unitId: unit.id, automacao: idAutomacao } },
-    create: { unitId: unit.id, automacao: idAutomacao, estado, atualizadoPor: quem },
-    update: { estado, atualizadoPor: quem },
-  });
-
-  // Vale já na próxima pergunta, sem esperar os 30 s do cache — é o que faz a tela parecer instantânea.
-  invalidarAutomacoes();
-  await recarregarAutomacoes();
+  await gravarEstadoDaAutomacao(unit, idAutomacao, estado, quem);
 
   logger.warn(
     { unit: unit.slug, automacao: idAutomacao, estado, risco: catalogo.risco, por: quem },
@@ -173,3 +180,30 @@ export async function simulacoesHandler(req: Request, res: Response): Promise<vo
   });
 }
 
+
+/**
+ * POST /units/:id/automacoes/faxina-do-mes/rodar — roda a Faxina do mês desta unidade AGORA (fora do dia 1), no estado que a
+ * tela deu a ela (só no papel não grava nada). Responde na hora; o relatório chega no Telegram do João.
+ * Corpo opcional: `{ "telegram": false }` roda sem mandar a mensagem (o relatório fica no log).
+ */
+export async function rodarFaxinaHandler(req: Request, res: Response): Promise<void> {
+  const unit = await prisma.unit.findUnique({ where: { id: String(req.params.id) }, select: { id: true, slug: true, name: true } });
+  if (!unit) {
+    res.status(404).json({ erro: 'unidade não encontrada' });
+    return;
+  }
+  await recarregarAutomacoes(); // o estado que a tela acabou de gravar, não o de até 30 s atrás
+  const telegram = (req.body as { telegram?: unknown } | undefined)?.telegram !== false;
+  const r = await iniciarFaxinaSobDemanda(unit.slug, { telegram });
+  logger.warn({ unit: unit.slug, ...r, por: (req as { user?: { email?: string } }).user?.email ?? null }, 'faxina do mês sob demanda');
+  if (!r.iniciado) {
+    res.status(r.status ?? 409).json({ erro: r.motivo });
+    return;
+  }
+  res.status(202).json({
+    ok: true,
+    unidade: unit.slug,
+    modo: r.modo,
+    mensagem: r.modo === 'seco' ? 'Rodando em só no papel: nada é gravado no Kommo. O relatório chega no Telegram.' : 'Rodando de verdade. O relatório chega no Telegram.',
+  });
+}

@@ -16,6 +16,7 @@ import { conferirModeloNaMeta, definicaoParaAUnidade, impressaoDaOnda, podeAprov
 import { problemaNoModelo, triar } from './regras.js';
 import { freiosDoAmbiente } from './freios.js';
 import { contarSairam } from './saidas.js';
+import { exigeNomeNaTriagem, unidadeConfere } from './conferencia.js';
 import { recusaDaRetomada } from './retomada.js';
 
 export type ResultadoDeAcao<T> = { ok: true; dados: T } | { ok: false; status: number; erro: string };
@@ -45,7 +46,7 @@ export async function abrirOnda(args: { campanha: string; unidade: string; etiqu
   const unit = await prisma.unit.findUnique({ where: { slug: args.unidade } });
   if (!unit || !unit.isActive) return falha(404, 'unidade não encontrada');
   if (!credenciaisDaUnidade(unit)) return falha(422, 'a unidade não tem phone number id e token da Meta cadastrados');
-  if (!unit.spineToken) return falha(422, 'a unidade não tem a franquia ligada: sem ela não dá para tirar quem tem consulta ou tratamento');
+  if (!unidadeConfere(unit)) return falha(422, 'a unidade não tem a franquia ligada nem a regra de cliente (DISPARO_REGRA_CLIENTE): sem uma delas não dá para tirar quem já é paciente ou cliente');
   if (!unit.kommoSubdomain || !unit.kommoAccessToken) return falha(422, 'a unidade não tem Kommo configurado');
 
   const def = definicaoParaAUnidade(campanha, unit.slug);
@@ -89,14 +90,14 @@ export async function abrirOnda(args: { campanha: string; unidade: string; etiqu
  */
 export async function concluirMontagem(ondaId: string, ler: (unit: Unit, etiqueta: string, campanhaId: string) => Promise<PublicoLido> = lerPublico): Promise<void> {
   const onda = await prisma.disparoOnda.findUnique({ where: { id: ondaId }, include: { unit: true } });
-  if (!onda || onda.estado !== 'montando') return;
+  if (!onda || onda.estado !== 'montando' || onda.origem === 'chatwoot') return; // a lista de uma onda do CRM é montada por `chatwoot/onda.ts`
   const unit: Unit = onda.unit;
   // Enquanto este processo está montando, dá uma batida por minuto: o vigia só dá a montagem como morta quando as batidas param.
   const batida = setInterval(() => void prisma.disparoOnda.updateMany({ where: { id: ondaId, estado: 'montando' }, data: { atualizadoEm: new Date() } }).catch(() => undefined), BATIDA_DA_MONTAGEM_MS);
   batida.unref();
   try {
-    const { candidatos, foraDoKommoDividido, jaNaCampanha, pediramSair, franquia } = await ler(unit, onda.etiqueta, onda.campanhaId);
-    const { elegiveis, fora } = await triar(candidatos, { jaNaCampanha, pediramSair, franquia });
+    const { candidatos, foraDoKommoDividido, jaNaCampanha, pediramSair, franquia, conferirCartoesRepetidos } = await ler(unit, onda.etiqueta, onda.campanhaId);
+    const { elegiveis, fora } = await triar(candidatos, { jaNaCampanha, pediramSair, franquia, conferirCartoesRepetidos, exigeNome: exigeNomeNaTriagem(unit, definicaoDaOnda(onda).variaveis) });
 
     // Linhas de ondas canceladas que nunca enviaram nada voltam para esta; o resto é criado.
     const reaproveitadas = await reaproveitarDeOndaCancelada(onda.campanhaId, unit.id, ondaId, elegiveis);
@@ -144,6 +145,7 @@ export async function aprovarOnda(
   if (!podeAprovar(args.por)) return falha(403, 'este usuário não está em DISPARO_APROVADORES');
   const onda = await prisma.disparoOnda.findUnique({ where: { id: ondaId }, include: { unit: true } });
   if (!onda) return falha(404, 'onda não encontrada');
+  if (onda.origem === 'chatwoot') return falha(409, 'esta onda é do CRM (tela «Disparos»): ela se aprova por lá, com as regras de lá');
   if (onda.estado !== 'montada') return falha(409, `a onda está "${onda.estado}"; só se aprova uma onda montada`);
 
   const pessoas = await prisma.disparoDestinatario.findMany({ where: { ondaId, estado: 'pendente' }, select: { chave: true, nome: true } });
@@ -192,6 +194,7 @@ export async function retomarOnda(
   if (!podeAprovar(args.por)) return falha(403, 'este usuário não está em DISPARO_APROVADORES');
   const onda = await prisma.disparoOnda.findUnique({ where: { id: ondaId }, include: { unit: true } });
   if (!onda) return falha(404, 'onda não encontrada');
+  if (onda.origem === 'chatwoot') return falha(409, 'esta onda é do CRM (tela «Disparos»): o console não a retoma');
   const sairam = await contar(onda.campanhaId, onda.unitId);
   const recusa = recusaDaRetomada({ aprovador: true, estado: onda.estado, pausaCausa: onda.pausaCausa, aprovadaEm: onda.aprovadaEm, validadeDias: freiosDoAmbiente().validadeDias, agora: agora(), sairamAgora: sairam, sairamVisto: args.sairam });
   if (recusa) return falha(recusa.status, recusa.erro);

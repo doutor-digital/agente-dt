@@ -3,7 +3,6 @@ import { z } from 'zod';
 import {
   AIMessage,
   HumanMessage,
-  SystemMessage,
   ToolMessage,
   type BaseMessage,
 } from '@langchain/core/messages';
@@ -11,10 +10,11 @@ import { DynamicStructuredTool } from '@langchain/core/tools';
 import { z as zod } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { getActiveConfig } from '../agent/config.js';
-import { composeSystemPromptForUnit } from '../agent/prompt-composer.js';
+import { composeSystemPromptEmPartesForUnit, sinalDaUnidade } from '../agent/prompt-composer.js';
+import { sistemaComCache, ttlDoPromptDeTeste } from '../lib/system-com-cache.js';
 import { leadFieldRuleDescription, leadFieldRuleSchema } from '../agent/tools.js';
 import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.js';
-import type { LeadFieldRule } from '@prisma/client';
+import type { LeadFieldRule, Unit } from '@prisma/client';
 import {
   calculateCost,
   createChatModel,
@@ -23,6 +23,7 @@ import {
 } from '../services/openai.service.js';
 import { logger } from '../lib/logger.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
+import { textoDe } from '../agent/nome-na-resposta.js';
 
 const SANDBOX_LEAD_ID = 999_000_001;
 
@@ -33,9 +34,16 @@ const messageSchema = z.object({
 
 const runSchema = z.object({
   messages: z.array(messageSchema).min(1).max(40),
+  /**
+   * Texto-base SÓ PARA ESTE TESTE (nada é gravado). Vira a base do prompt desta chamada em qualquer unidade: entra no
+   * lugar de `units.system_prompt` E o prompt do AgentConfig sai, como se o piloto `prompt-da-unidade` estivesse ligado
+   * (sem isso, fora do piloto, o AgentConfig venceria e o teste rodaria outro texto calado — ver `escolherBase`).
+   * Só SUPER_ADMIN. Serve para testar um prompt novo antes de publicar (Sofia 2.0).
+   */
+  unitSystemPrompt: z.string().min(1).max(60_000).optional(),
 });
 
-interface SandboxAction {
+export interface SandboxAction {
   tool: string;
   args: Record<string, unknown>;
   result: string;
@@ -64,7 +72,12 @@ type TimelineEvent =
 interface AIMessageLike {
   content: unknown;
   tool_calls?: Array<{ id?: string; name: string; args?: Record<string, unknown> }>;
-  usage_metadata?: { input_tokens?: number; output_tokens?: number; total_tokens?: number };
+  usage_metadata?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    total_tokens?: number;
+    input_token_details?: { cache_read?: number; cache_creation?: number };
+  };
   response_metadata?: { tokenUsage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number } };
 }
 
@@ -90,6 +103,8 @@ function buildSandboxTools(opts: {
   onCall: (a: SandboxAction) => void;
   leadFieldRules: LeadFieldRule[];
   tz: string;
+  /** a unidade usa o sinal por Pix (`sinalDaUnidade`): só então o sandbox ganha `gerar_sinal_pix`, como em produção */
+  comSinal?: boolean;
 }) {
   const aplicar_tag = new DynamicStructuredTool({
     name: 'aplicar_tag',
@@ -255,6 +270,18 @@ function buildSandboxTools(opts: {
     },
   });
 
+  // Sofia 2.0 (sinal por Pix): em produção só existe na unidade com sinal e cria um link no Asaas; aqui devolve um link de exemplo, sem chamar o Asaas.
+  const gerar_sinal_pix = new DynamicStructuredTool({
+    name: 'gerar_sinal_pix',
+    description: 'Gera o Pix do sinal (link do Asaas) depois de agendar_consulta (sandbox: link de exemplo, nada é criado).',
+    schema: zod.object({ leadId: zod.number().int().positive().optional() }),
+    func: async ({ leadId }) => {
+      const result = '[SANDBOX] gerar_sinal_pix → Pix do sinal gerado. Envie ao paciente ESTE link, copiado exatamente: https://www.asaas.com/c/exemplo-sandbox — link de exemplo, nada foi criado.';
+      opts.onCall({ tool: 'gerar_sinal_pix', args: { leadId: leadId ?? null }, result });
+      return result;
+    },
+  });
+
   const remarcar_consulta = new DynamicStructuredTool({
     name: 'remarcar_consulta',
     description: 'Move a consulta do paciente para outro horário (sandbox: simulado).',
@@ -315,6 +342,7 @@ function buildSandboxTools(opts: {
     buscar_paciente,
     cadastrar_paciente,
     agendar_consulta,
+    ...(opts.comSinal ? [gerar_sinal_pix] : []),
     remarcar_consulta,
     cancelar_consulta,
     resumir_lead_para_sdr,
@@ -322,67 +350,111 @@ function buildSandboxTools(opts: {
   ];
 }
 
-export async function playgroundRunHandler(req: Request, res: Response): Promise<void> {
-  const unitId = String(req.params.id ?? '');
-  const parsed = runSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'invalid_input', issues: parsed.error.flatten() });
-    return;
-  }
+export type ResultadoDoTeste =
+  | {
+      ok: true;
+      reply: string;
+      actions: SandboxAction[];
+      timeline: TimelineEvent[];
+      meta: {
+        base: 'teste' | 'vivo';
+        model: string;
+        iterations: number;
+        totalLatencyMs: number;
+        tokens: { prompt: number; completion: number; total: number } | null;
+        costUsd: number | null;
+      };
+    }
+  | { ok: false; status: number; error: string; message?: string };
 
-  const unit = await prisma.unit.findUnique({ where: { id: unitId } });
-  if (!unit) {
-    res.status(404).json({ error: 'unit_not_found' });
-    return;
-  }
+/**
+ * Um turno da Sofia em sandbox (tools simuladas, nada gravado). Serve ao playground do painel e à prévia da página
+ * `/aprendizados/:slug`. `promptDeTeste` troca o texto-base (o chamador confere que é super admin);
+ * `aprendizadosExtras` soma regras ao bloco `<aprendizados>` só nesta chamada.
+ */
+export async function rodarTesteDaSofia(
+  unitDoBanco: Unit,
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>,
+  opts: {
+    promptDeTeste?: string;
+    aprendizadosExtras?: string[];
+    /** Recebe o texto COMPLETO do prompt desta chamada, logo antes da 1ª chamada ao modelo: a conversa pública da página usa para barrar eco do prompt na resposta. */
+    aoMontarPrompt?: (promptCompleto: string) => void;
+    /**
+     * Quem chama monta as ferramentas (o Chatwoot usa as REAIS, ou simuladas por ele). Sem isto, valem as do sandbox, todas simuladas.
+     * Recebe quem registra as ações (aparecem em `actions`/`timeline`). Este módulo não importa nada de produção: a escolha é de fora.
+     */
+    ferramentas?: (base: { onCall: (a: SandboxAction) => void; tz: string }) => DynamicStructuredTool[];
+    /** Troca o aviso de «modo sandbox» que fecha o prompt (a conversa real do Chatwoot diz o que é de verdade e o que não é). */
+    preambulo?: string;
+    /** Voltas de ferramenta antes de desistir (padrão 5). */
+    maxVoltas?: number;
+    /**
+     * O que o compositor do prompt usa para escolher o que entra (busca na base de conhecimento pela última fala, reforço de
+     * "primeira resposta"), quando as `messages` não são a conversa de verdade (a assistente da atendente manda uma instrução fixa).
+     */
+    contextoDoPrompt?: { userMessage?: string; isFirstTurn?: boolean };
+  } = {},
+): Promise<ResultadoDoTeste> {
+  const promptDeTeste = opts.promptDeTeste;
+  // prompt de teste: vale só para esta chamada, a unidade no banco não muda
+  const unit = promptDeTeste ? { ...unitDoBanco, systemPrompt: promptDeTeste } : unitDoBanco;
   const useAnthropic = unit.llmProvider === 'anthropic' && !!unit.anthropicApiKey;
   const useGoogle = unit.llmProvider === 'google' && !!unit.googleApiKey;
   if (!useAnthropic && !useGoogle && !resolveOpenAIApiKey(unit)) {
-    res.status(400).json({ error: 'openai_not_configured' });
-    return;
+    return { ok: false, status: 400, error: 'openai_not_configured' };
   }
 
   const config = await getActiveConfig(unit.id);
 
-  const lastUser = [...parsed.data.messages].reverse().find((m) => m.role === 'user');
-  const userCount = parsed.data.messages.filter((m) => m.role === 'user').length;
-  const assistantCount = parsed.data.messages.filter((m) => m.role === 'assistant').length;
+  const lastUser = [...messages].reverse().find((m) => m.role === 'user');
+  const userCount = messages.filter((m) => m.role === 'user').length;
+  const assistantCount = messages.filter((m) => m.role === 'assistant').length;
   const isFirstTurn = userCount === 1 && assistantCount === 0;
-  const systemPrompt = await composeSystemPromptForUnit({
+  const partesDoPrompt = await composeSystemPromptEmPartesForUnit({
     unit,
-    agentConfigPrompt: config.systemPrompt,
-    userMessage: lastUser?.content,
-    isFirstTurn,
-    excludeLeadFieldRules: false,
+    // com prompt de teste, o do AgentConfig sai: assim o teste é a base em qualquer unidade (dentro ou fora do piloto)
+    agentConfigPrompt: promptDeTeste ? undefined : config.systemPrompt,
+    userMessage: opts.contextoDoPrompt?.userMessage ?? lastUser?.content,
+    isFirstTurn: opts.contextoDoPrompt?.isFirstTurn ?? isFirstTurn,
+    // com ferramentas de fora, as de campo do Kommo não existem: o prompt não manda chamá-las
+    excludeLeadFieldRules: !!opts.ferramentas,
+    aprendizadosExtras: opts.aprendizadosExtras,
   });
-
   const sandboxPreamble = `# CONTEXTO DE TESTE
 Você está rodando em MODO SANDBOX. O leadId atual é ${SANDBOX_LEAD_ID}. Trate
 como uma conversa real e use as tools normalmente quando fizer sentido — elas
 não vão alterar o CRM, mas suas chamadas serão mostradas como decisões pro
 operador revisar.`;
-  const fullSystem = `${systemPrompt}\n\n${sandboxPreamble}`;
+  // O texto é o de sempre (`prompt\n\npreâmbulo`); só ganhou a marca do cache da Anthropic no fim da parte que não muda entre
+  // conversas. O que muda por conversa (base de conhecimento da fala, o preâmbulo com o telefone) vem depois dela. Prompt de teste
+  // (digitado na hora, ninguém o reaproveita) fica no cache curto: a gravação de 1 h custa o dobro.
+  const restoDoSistema = `\n\n${[partesDoPrompt.resto, opts.preambulo ?? sandboxPreamble].filter(Boolean).join('\n\n')}`;
+  const fullSystem = `${partesDoPrompt.estavel}${restoDoSistema}`;
 
   const actions: SandboxAction[] = [];
   const timeline: TimelineEvent[] = [];
   if (lastUser) {
     timeline.push({ kind: 'user_message', ts: Date.now(), content: lastUser.content });
   }
-  const leadFieldRules = await listEnabledLeadFieldRules(unit.id);
-  const tools = buildSandboxTools({
-    leadFieldRules,
-    tz: fusoDaUnidade(unit),
-    onCall: (a) => {
-      actions.push(a);
-      timeline.push({
-        kind: 'tool_call',
-        ts: Date.now(),
-        tool: a.tool,
-        args: a.args,
-        result: a.result,
+  const registrarChamada = (a: SandboxAction) => {
+    actions.push(a);
+    timeline.push({
+      kind: 'tool_call',
+      ts: Date.now(),
+      tool: a.tool,
+      args: a.args,
+      result: a.result,
+    });
+  };
+  const tools = opts.ferramentas
+    ? opts.ferramentas({ onCall: registrarChamada, tz: fusoDaUnidade(unit) })
+    : buildSandboxTools({
+        leadFieldRules: await listEnabledLeadFieldRules(unit.id, unit.slug),
+        tz: fusoDaUnidade(unit),
+        comSinal: sinalDaUnidade(unit) !== null,
+        onCall: registrarChamada,
       });
-    },
-  });
 
   const modelName = useAnthropic
     ? unit.anthropicModel || 'claude-opus-4-8'
@@ -398,13 +470,19 @@ operador revisar.`;
     baseModel as unknown as { bindTools: (t: unknown[]) => unknown }
   ).bindTools(tools) as unknown as Parameters<typeof invokeChatModel>[0]['model'];
 
-  const history: BaseMessage[] = [new SystemMessage(fullSystem)];
-  for (const m of parsed.data.messages) {
+  // Cache de 1 h só para o prompt que se repete (o do Chatwoot). Prompt de teste e prévia com regras extras (`aprendizadosExtras` entram
+  // nos aprendizados, dentro do estável) são um prefixo novo a cada chamada: a gravação de 1 h custa o dobro e ninguém a lê.
+  const ttlDoSistema = ttlDoPromptDeTeste({ promptDeTeste, aprendizadosExtras: opts.aprendizadosExtras });
+  const history: BaseMessage[] = [sistemaComCache(unit, { estavel: partesDoPrompt.estavel, resto: restoDoSistema }, { ttl: ttlDoSistema })];
+  for (const m of messages) {
     if (m.role === 'user') history.push(new HumanMessage(m.content));
     else history.push(new AIMessage(m.content));
   }
 
-  const MAX_ITERS = 5;
+  // O modelo é chamado a partir daqui: erro antes (regras de campo, criação do modelo) não custou nada, e quem chamou pode devolver a cota.
+  opts.aoMontarPrompt?.(fullSystem);
+
+  const MAX_ITERS = opts.maxVoltas ?? 5;
   let finalReply = '';
   let iterations = 0;
   let totalPromptTokens = 0;
@@ -426,7 +504,19 @@ operador revisar.`;
       iterations++;
 
       const usage = extractUsage(ai);
-      const costUsd = usage ? calculateCost(modelName, usage.prompt, usage.completion) : undefined;
+      // O custo conta o cache: leitura a 10% e gravação a 1,25x (5 min) ou 2x (1 h), como o registro em llm_calls.
+      const detalheDoCache = ai.usage_metadata?.input_token_details;
+      const gravado = detalheDoCache?.cache_creation ?? 0;
+      const costUsd = usage
+        ? calculateCost(
+            modelName,
+            usage.prompt,
+            usage.completion,
+            detalheDoCache?.cache_read ?? 0,
+            ttlDoSistema === '5m' ? gravado : 0,
+            ttlDoSistema === '1h' ? gravado : 0,
+          )
+        : undefined;
       if (usage) {
         totalPromptTokens += usage.prompt;
         totalCompletionTokens += usage.completion;
@@ -447,7 +537,7 @@ operador revisar.`;
       const toolCalls = ai.tool_calls ?? [];
 
       if (toolCalls.length === 0) {
-        finalReply = typeof ai.content === 'string' ? ai.content : JSON.stringify(ai.content);
+        finalReply = textoDe(ai.content);
         timeline.push({ kind: 'assistant_message', ts: Date.now(), content: finalReply });
         break;
       }
@@ -464,23 +554,33 @@ operador revisar.`;
           continue;
         }
         const invoker = tool as unknown as { invoke: (args: unknown) => Promise<string> };
-        const result = await invoker.invoke(tc.args ?? {});
+        // ferramenta real que lança (banco, rede) não derruba o turno: o modelo recebe o erro e responde sem prometer o que não fez
+        const result = await invoker.invoke(tc.args ?? {}).catch((err: unknown) => {
+          logger.warn({ err: String(err), tool: tc.name, unitId: unit.id }, 'playground: a ferramenta lançou');
+          return `ERRO: a ferramenta ${tc.name} falhou (${String(err).slice(0, 200)}). NÃO diga que deu certo; diga que vai verificar e já retorna.`;
+        });
         history.push(new ToolMessage({ tool_call_id: tc.id ?? '', content: result }));
       }
     }
 
+    if (!finalReply && opts.ferramentas) {
+      // quem monta as ferramentas manda a resposta ao paciente de verdade: texto de depuração nunca vai no lugar dela
+      return { ok: false, status: 502, error: 'sem_resposta_final', message: `o modelo não escreveu a resposta em ${MAX_ITERS} voltas` };
+    }
     if (!finalReply) {
-      finalReply =
-        '(A IA esgotou o limite de 5 chamadas de tool sem responder em texto. Verifique o prompt.)';
+      finalReply = `(A IA esgotou o limite de ${MAX_ITERS} chamadas de tool sem responder em texto. Verifique o prompt.)`;
       timeline.push({ kind: 'assistant_message', ts: Date.now(), content: finalReply });
     }
 
     const totalLatencyMs = Math.round(performance.now() - turnStart);
-    res.json({
+    return {
+      ok: true,
       reply: finalReply,
       actions,
       timeline,
       meta: {
+        /** 'teste' = o texto-base desta chamada foi o `unitSystemPrompt` recebido; 'vivo' = o de produção */
+        base: promptDeTeste ? 'teste' : 'vivo',
         model: modelName,
         iterations,
         totalLatencyMs,
@@ -494,10 +594,39 @@ operador revisar.`;
             : null,
         costUsd: totalCostUsd > 0 ? Math.round(totalCostUsd * 1_000_000) / 1_000_000 : null,
       },
-    });
+    };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    logger.error({ err, unitId }, 'playground falhou');
-    res.status(500).json({ error: 'playground_failed', message: msg });
+    logger.error({ err, unitId: unit.id }, 'playground falhou');
+    return { ok: false, status: 500, error: 'playground_failed', message: msg };
   }
+}
+
+
+export async function playgroundRunHandler(req: Request, res: Response): Promise<void> {
+  const unitId = String(req.params.id ?? '');
+  const parsed = runSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'invalid_input', issues: parsed.error.flatten() });
+    return;
+  }
+
+  const promptDeTeste = parsed.data.unitSystemPrompt;
+  // troca as instruções inteiras e roda na chave do modelo da clínica: só o super admin
+  if (promptDeTeste && req.user?.role !== 'SUPER_ADMIN') {
+    res.status(403).json({ error: 'prompt_de_teste_so_admin' });
+    return;
+  }
+  const unitDoBanco = await prisma.unit.findUnique({ where: { id: unitId } });
+  if (!unitDoBanco) {
+    res.status(404).json({ error: 'unit_not_found' });
+    return;
+  }
+  const r = await rodarTesteDaSofia(unitDoBanco, parsed.data.messages, { promptDeTeste });
+  if (!r.ok) {
+    res.status(r.status).json(r.message ? { error: r.error, message: r.message } : { error: r.error });
+    return;
+  }
+  const { ok: _ok, ...corpo } = r;
+  res.json(corpo);
 }

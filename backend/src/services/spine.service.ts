@@ -76,6 +76,8 @@ export interface SpineSchedule {
   requiresManualValidation: boolean;
   /** Quem mexeu por último no agendamento na franquia. Enquanto está AGENDADO e ninguém deu baixa, é quem marcou. */
   modifiedBy?: string | null;
+  /** Quando mexeram por último (ISO UTC). Enquanto está AGENDADO e ninguém deu baixa, é quando marcaram (a franquia não dá a data de criação). */
+  modifiedUtc?: string | null;
 }
 
 export interface SpineResult<T> {
@@ -192,6 +194,7 @@ function normalize(raw: SpineRawSchedule, tz: string): SpineSchedule {
     idStatus,
     statusName: raw.statusName ?? null,
     modifiedBy: raw.modifiedBy?.trim() || null,
+    modifiedUtc: raw.modified ?? null,
     clientName: raw.clientName ?? null,
     categoryName: raw.categoryName ?? null,
     physicalTherapist: raw.physicalTherapist ?? null,
@@ -326,6 +329,8 @@ export interface SpineClient {
   idClient: number | null;
   name: string | null;
   whatsapp: string | null;
+  /** quando foi cadastrado lá (ISO, UTC), se a franquia disse */
+  created?: string;
 }
 
 export async function searchClients(
@@ -337,12 +342,13 @@ export async function searchClients(
   if (!http) return { ok: false, error: 'unidade sem token da API Spine' };
   try {
     const { data } = await http.post<{
-      data?: { data?: Array<{ idClient?: number; name?: string; whatsapp?: string }> };
+      data?: { data?: Array<{ idClient?: number; name?: string; whatsapp?: string; created?: string }> };
     }>('/api/clients/search', { name, pagination: { page: 1, rowsPerPage: Math.min(100, Math.max(1, rowsPerPage)) } });
     const clients = (data?.data?.data ?? []).map((c) => ({
       idClient: c.idClient ?? null,
       name: c.name ?? null,
       whatsapp: c.whatsapp ?? null,
+      ...(typeof c.created === 'string' && c.created ? { created: c.created } : {}),
     }));
     return { ok: true, data: { clients } };
   } catch (err) {
@@ -871,6 +877,69 @@ export async function searchLeads(
   }
 }
 
+/** Um cadastro da franquia visto só pelo telefone: o que o índice de telefones (`franquia-indice-telefones.ts`) precisa. */
+export interface SpineItemTelefone {
+  /** idClient (paciente) ou idLead */
+  id: number | null;
+  whatsapp: string | null;
+  /** quando foi cadastrado lá (como a franquia devolve: ISO em UTC); null se não disse */
+  created: string | null;
+}
+
+export interface SpinePaginaTelefones {
+  itens: SpineItemTelefone[];
+  totalPages: number | null;
+  total: number | null;
+}
+
+/**
+ * UMA página de pacientes (`/api/clients/search`, sem filtro: a franquia devolve do mais ANTIGO ao mais novo, 100 por página)
+ * ou de leads (`/api/leads/search`, janela de datas de no máximo 100 dias). A franquia ignora filtro de telefone, então o
+ * índice lê tudo, página a página, e guarda do nosso lado. Quem chama decide teto e pausa; aqui é uma chamada só.
+ */
+export async function paginaDeTelefones(
+  unit: SpineUnit,
+  e: { tipo: 'paciente' } | { tipo: 'lead'; initialDate: string; endDate: string },
+  page: number,
+): Promise<SpineResult<SpinePaginaTelefones>> {
+  const http = client(unit);
+  if (!http) return { ok: false, error: 'unidade sem token da API Spine' };
+  const paciente = e.tipo === 'paciente';
+  try {
+    const { data } = await http.post<{
+      data?: {
+        data?: Array<Record<string, unknown>>;
+        totalPages?: number;
+        total?: number;
+      };
+    }>(
+      paciente ? '/api/clients/search' : '/api/leads/search',
+      { ...(paciente ? {} : { initialDate: e.initialDate, endDate: e.endDate }), pagination: { page, rowsPerPage: 100 } },
+    );
+    const corpo = data?.data;
+    const itens = (corpo?.data ?? []).map((r) => {
+      const id = Number(paciente ? r.idClient : r.idLead);
+      return {
+        id: Number.isInteger(id) && id > 0 ? id : null,
+        whatsapp: typeof r.whatsapp === 'string' ? r.whatsapp : null,
+        created: typeof r.created === 'string' && r.created ? r.created : null,
+      };
+    });
+    const totalPages = Number(corpo?.totalPages);
+    const total = Number(corpo?.total);
+    return {
+      ok: true,
+      data: {
+        itens,
+        totalPages: Number.isFinite(totalPages) && totalPages > 0 ? totalPages : null,
+        total: Number.isFinite(total) && total >= 0 ? total : null,
+      },
+    };
+  } catch (err) {
+    return { ok: false, ...describe(err) };
+  }
+}
+
 export async function ping(unit: SpineUnit): Promise<SpineResult<{ total: number }>> {
   const http = client(unit);
   if (!http) return { ok: false, error: 'unidade sem token da API Spine' };
@@ -974,6 +1043,35 @@ export async function searchTreatments(
   }
 }
 
+/** Uma origem da franquia (`GET /api/general/sources`, guia §10.6). */
+export interface SpineOrigem {
+  idSource: number;
+  name: string;
+}
+
+/**
+ * As origens que ESTA franquia cadastrou (só leitura). Serve para conferir, antes de o lead sair, que a origem "IA SOFIA"
+ * (`units.spine_ia_source_id`) existe lá — o id é da franquia, não nosso. Lista que não vem no formato esperado é erro (nunca "lista vazia").
+ */
+export async function listarOrigens(unit: SpineUnit): Promise<SpineResult<{ origens: SpineOrigem[] }>> {
+  const http = client(unit);
+  if (!http) return { ok: false, error: 'unidade sem token da API Spine' };
+  try {
+    const { data } = await http.get<unknown>('/api/general/sources');
+    const bruto = data as { data?: unknown } | unknown[] | null | undefined;
+    const lista = Array.isArray(bruto) ? bruto : Array.isArray((bruto as { data?: unknown } | null | undefined)?.data) ? ((bruto as { data: unknown[] }).data) : null;
+    if (!lista) return { ok: false, error: 'a franquia devolveu a lista de origens num formato inesperado' };
+    const origens: SpineOrigem[] = [];
+    for (const r of lista as Array<Record<string, unknown>>) {
+      const id = Number(r?.idSource);
+      if (Number.isInteger(id) && id > 0 && typeof r?.name === 'string') origens.push({ idSource: id, name: r.name });
+    }
+    return { ok: true, data: { origens } };
+  } catch (err) {
+    return { ok: false, ...describe(err) };
+  }
+}
+
 export const SpineService = {
   searchTreatments,
   createLead,
@@ -989,6 +1087,7 @@ export const SpineService = {
   convertLead,
   confirmSchedule,
   biLeadsSources,
+  listarOrigens,
   instanteNoFuso,
   localParaUtcIso,
   searchSchedules,

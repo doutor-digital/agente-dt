@@ -168,6 +168,66 @@ export async function grupoDaUnidade(unitId: string): Promise<GrupoDoCrm | null>
   return grupoDe(unitId, await membrosAtuais());
 }
 
+export interface LinhaDaContaParaDesfeita {
+  unitId: string;
+  ativo: boolean;
+  /** O subdomínio do Kommo da unidade da linha. */
+  subdominio: string | null;
+}
+
+/**
+ * Puro. A conta `contaUnitId` deixou de ser dividida? Só quando TODAS as linhas dela estão desativadas E há ao menos uma
+ * irmã com o Kommo PRÓPRIO (subdomínio preenchido e diferente do da conta). `ativo=false` sozinho também é o jeito de pausar
+ * ou reverter a divisão com o Kommo ainda compartilhado — nesse caso as irmãs seguem sem Kommo e o campo vazio continua
+ * recusando (revisão do próprio diff, 01/12/2026). Sem irmã, sem linha ou com linha ativa: false.
+ */
+export function contaSemDivisao(contaUnitId: string, subdominioDaConta: string | null, linhas: LinhaDaContaParaDesfeita[]): boolean {
+  const donaDeSi = subdominioDaConta?.trim().toLowerCase() || null;
+  if (!donaDeSi || linhas.length === 0 || linhas.some((l) => l.ativo)) return false;
+  const irmas = linhas.filter((l) => l.unitId !== contaUnitId);
+  if (irmas.length === 0) return false;
+  return irmas.every((l) => {
+    const proprio = l.subdominio?.trim().toLowerCase() || null;
+    return proprio !== null && proprio !== donaDeSi;
+  });
+}
+
+const VALIDADE_DESFEITA_MS = 30_000;
+const cacheDesfeita = new Map<string, { em: number; valor: boolean }>();
+
+/** Só para teste. */
+export function _zerarDivisaoDesfeitaParaTeste(): void {
+  cacheDesfeita.clear();
+}
+
+/**
+ * A divisão desta unidade foi DESFEITA de propósito? (Petrópolis × Caxias, 12/11/2026: as linhas de `unit_crm_compartilhado`
+ * passaram a `ativo=false` e Caxias ganhou o Kommo próprio.) Então o Kommo dela é só dela e cartão sem unidade de
+ * atendimento é dela, não de ninguém. Regra em `contaSemDivisao`. Lê o banco no máximo a cada 30 s por unidade; falha de leitura
+ * é false (o lado seguro: vale a trava de sempre) e não fica no cache.
+ */
+export async function divisaoDesfeita(unit: Pick<Unit, 'id' | 'kommoSubdomain'>): Promise<boolean> {
+  const agora = Date.now();
+  const guardado = cacheDesfeita.get(unit.id);
+  if (guardado && agora - guardado.em < VALIDADE_DESFEITA_MS) return guardado.valor;
+  try {
+    const rows = await prisma.unitCrmCompartilhado.findMany({
+      where: { contaUnitId: unit.id },
+      select: { unitId: true, ativo: true, unit: { select: { kommoSubdomain: true } } },
+    });
+    const valor = contaSemDivisao(
+      unit.id,
+      unit.kommoSubdomain ?? null,
+      rows.map((r) => ({ unitId: r.unitId, ativo: r.ativo, subdominio: r.unit.kommoSubdomain })),
+    );
+    cacheDesfeita.set(unit.id, { em: agora, valor });
+    return valor;
+  } catch (err) {
+    logger.warn({ unitId: unit.id, err: String(err) }, 'crm-compartilhado: falhei ao ler se a divisão foi desfeita — vale a trava de sempre');
+    return false;
+  }
+}
+
 /** De quem é este cartão, do ponto de vista desta unidade. */
 export async function cartaoDaUnidade(unitId: string, lead: Pick<KommoLead, 'custom_fields_values'>): Promise<Veredicto> {
   const grupo = await grupoDaUnidade(unitId);

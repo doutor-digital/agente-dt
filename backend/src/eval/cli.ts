@@ -1,4 +1,5 @@
-import { BANCO } from './banco.js';
+import { BANCO as BANCO_FIXO } from './banco.js';
+import { carregarCasosLocaisSePedido } from './voltar-no-tempo/dourado.js';
 import { rodarBanco, type ResultadoDoCaso } from './runner.js';
 
 /**
@@ -10,9 +11,13 @@ import { rodarBanco, type ResultadoDoCaso } from './runner.js';
  *   npm run eval -- --unidade doutor-hernia-porto uma unidade só
  *   npm run eval -- --json                        saída para script
  *   npm run eval -- --prompt-da-unidade           usa o playbook escrito na unidade
+ *   npm run eval -- --casos-locais                inclui os casos dourados de ~/.vnt-casos (fala de paciente anonimizada que vai ao provedor do modelo; também VNT_CASOS=1)
  *
  * Sai com código 1 se algum caso reprovar, para poder travar um deploy.
  */
+
+// o banco fixo; os casos dourados de `voltar-no-tempo` (~/.vnt-casos, fora do repositório público) só entram com --casos-locais ou VNT_CASOS=1
+const BANCO = [...BANCO_FIXO, ...carregarCasosLocaisSePedido()];
 
 const argv = process.argv.slice(2);
 const opt = (nome: string): string | undefined => {

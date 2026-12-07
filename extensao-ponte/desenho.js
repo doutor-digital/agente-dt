@@ -128,9 +128,19 @@
     return (p[0].charAt(0) + (p.length > 1 ? p[p.length - 1].charAt(0) : '')).toUpperCase();
   }
 
-  function avatar(doc, nome, classe) {
+  function avatar(doc, nome, classe, foto) {
     var a = el(doc, 'span', { classe: 'avatar' + (classe ? ' ' + classe : '') }, iniciais(nome));
     a.setAttribute('aria-hidden', 'true');
+    // 0.7.0: com a foto do WhatsApp Web, ela cobre as iniciais; se não carregar, ficam as iniciais
+    if (foto && /^https:\/\/[a-z0-9.-]+\.(whatsapp\.net|whatsapp\.com)\//i.test(foto)) {
+      var img = el(doc, 'img', { classe: 'avatar__foto' });
+      img.setAttribute('alt', '');
+      img.setAttribute('referrerpolicy', 'no-referrer');
+      img.addEventListener('error', function () { img.remove(); });
+      img.setAttribute('src', foto);
+      a.classList.add('avatar--foto');
+      a.appendChild(img);
+    }
     return a;
   }
 
@@ -206,7 +216,7 @@
     if (c.fechado) selos.appendChild(el(doc, 'span', { classe: 'chip chip--fechado' }, 'fechado'));
     return el(doc, 'header', { classe: 'paciente', dados: { bloco: 'paciente' } },
       el(doc, 'div', { classe: 'paciente__topo' },
-        avatar(doc, c.nome),
+        avatar(doc, c.nome, null, r.foto),
         el(doc, 'div', { classe: 'paciente__quem' },
           el(doc, 'h1', { classe: 'cartao__nome' }, c.nome || 'Cartão ' + c.id),
           c.telefone ? el(doc, 'p', { classe: 'paciente__telefone', dados: { papel: 'telefone' } }, ic(doc, 'telefone'), c.telefone) : null)),
@@ -816,6 +826,49 @@
         el(doc, 'p', { classe: 'faixa__regra' }, 'Confira se é a mesma pessoa antes de juntar. Fica o que veio do anúncio; o outro é juntado (Mesclar) no Kommo, nunca apagado.')));
   }
 
+  /** 12/11/2026: "Passar para a Sofia" — a Sofia lê a conversa da tela e continua daqui (responde pelo Kommo). */
+  function blocoDaPassagem(doc, r, acoes) {
+    if (!acoes || !acoes.passarParaSofia) return null;
+    var c = r.cartao;
+    var msg = el(doc, 'p', { classe: 'nota', dados: { papel: 'msg-passar' } }, (acoes.ultimaPassagem && acoes.ultimaPassagem(c.id)) || '');
+    var b = botaoAcao(doc, 'Passar para a Sofia', 'passar-sofia', { icone: 'robo' });
+    b.classList.add('botao--primario');
+    b.addEventListener('click', function () {
+      if (b.disabled) return;
+      b.disabled = true;
+      msg.textContent = 'Lendo a conversa e passando para a Sofia…';
+      Promise.resolve()
+        .then(function () { return acoes.passarParaSofia(c.id); })
+        .then(function (t) { b.disabled = false; msg.textContent = t || 'Passado para a Sofia.'; },
+          function (e) { b.disabled = false; msg.textContent = (e && e.message) || 'Não consegui passar agora.'; });
+    });
+    return el(doc, 'div', { classe: 'passar', dados: { bloco: 'passar' } },
+      el(doc, 'p', { classe: 'nota' }, 'A Sofia lê esta conversa e continua daqui, respondendo pelo Kommo. Nada é enviado por esta tela.'),
+      b, msg);
+  }
+
+  /** 13/11: "Sofia atende TODOS os pacientes" no cartão — a mesma chave da barra do topo. */
+  function blocoDeTodos(doc, acoes) {
+    if (!acoes || !acoes.todos || !acoes.mudarTodos) return null;
+    var t = acoes.todos();
+    if (!t || !t.estado || !t.estado.disponivel) return null;
+    var msg = el(doc, 'p', { classe: 'nota nota--alerta', dados: { papel: 'msg-todos' } });
+    var ligado = !!t.estado.ate;
+    var ate = ligado ? new Date(t.estado.ate) : null;
+    var texto = ligado
+      ? 'A Sofia está atendendo TODOS os pacientes até ' + (ate.getHours() < 10 ? '0' : '') + ate.getHours() + ':' + (ate.getMinutes() < 10 ? '0' : '') + ate.getMinutes() + '.'
+      : 'Sofia atender TODOS os pacientes (não só este), mesmo fora do horário dela:';
+    var botoes = el(doc, 'div', { classe: 'todos__botoes' });
+    function ligar(b, quando) {
+      aoClicar(b, msg, function () { return acoes.mudarTodos(quando); });
+      botoes.appendChild(b);
+    }
+    if (ligado) ligar(botaoAcao(doc, 'Desligar (volta ao horário dela)', 'todos-desligar', { icone: 'pausa' }), null);
+    else t.opcoes.forEach(function (o) { ligar(botaoAcao(doc, o.rotulo, 'todos-ligar', { icone: 'robo' }), o.ate); });
+    return el(doc, 'div', { classe: 'todos todos--cartao' + (ligado ? ' todos--ligado' : ''), dados: { bloco: 'todos' } },
+      el(doc, 'p', { classe: 'todos__texto' }, texto), botoes, msg);
+  }
+
   /**
    * A Sofia neste cartão: o estado (ativa, pausada e por quê) e "Pausar a Sofia neste paciente". Some quando a unidade
    * não tem a IA (`r.sofiaNaUnidade === false`).
@@ -830,6 +883,8 @@
         rotulo(doc, 'robo', 'Sofia (IA)'),
         sofia.pausada ? pilula(doc, 'Pausada', 'atencao', 'pausa') : pilula(doc, 'Ativa', 'bom')),
       el(doc, 'p', { classe: 'sofia__estado', dados: { papel: 'estado-sofia' } }, 'Sofia ' + texto),
+      blocoDaPassagem(doc, r, acoes),
+      blocoDeTodos(doc, acoes),
       blocoDaPausa(doc, r, acoes));
   }
 
