@@ -10,6 +10,7 @@ import { cadastrarLeadDoTurno, estadoCadastroTodoLead, primeiroContatoRodaSemGru
 import { agendarCapturaSilenciosa } from '../lib/captura-silenciosa.js';
 import { aplicarOrigemPorTexto } from '../lib/origem-texto-pronto.js';
 import { aplicarEtiquetaDeInteresse, ehFalaDoPaciente } from '../lib/etiqueta-interesse.js';
+import { aplicarEtiquetaDeResposta } from '../lib/etiqueta-resposta-disparo.js';
 import { deixaMarcaDeCalada, marcarCartaoCalado, type PedidoDeTurno } from '../lib/atendimento-adiado.js';
 import { logger } from '../lib/logger.js';
 import { buildAgentGraph, buildThreadId } from '../agent/graph.js';
@@ -858,6 +859,9 @@ export async function handleKommoWebhook(req: Request, res: Response): Promise<v
     // mensagem recebida do paciente conta, nunca texto do painel ou da Ponte. Nunca lança e nunca segura a resposta; `comTurnoEmAndamento` faz o
     // desligamento do deploy esperar (o id da mensagem já foi reservado: ninguém refaria).
     if (ehFalaDoPaciente(incomingMsg)) void comTurnoEmAndamento(() => aplicarEtiquetaDeInteresse({ unit, leadId, texto: ctx.humanMessage }));
+    // Etiqueta da resposta a um disparo («Respondeu disparo» no botão, «Número errado» na mensagem automática de empresa; chave `etiqueta-resposta-disparo`).
+    // Mesmo lugar e mesmo cuidado da de interesse: só fala do paciente, nunca lança, nunca segura a resposta.
+    if (ehFalaDoPaciente(incomingMsg)) void comTurnoEmAndamento(() => aplicarEtiquetaDeResposta({ unit, leadId, texto: ctx.humanMessage }));
     // "esse é o número dele": o celular do paciente vira contato deste cartão (TELEFONE_FAMILIAR_SLUGS); nunca segura a resposta
     void telefoneDeFamiliarNoCartao(unit, { kommo: createKommoClient(unit), leadId, conversationId: conv.id, remetente: ctx.contactName }).catch((err) =>
       logger.warn({ err: String(err), traceId: trace.id, leadId, unit: unit.slug }, 'telefone-de-familiar: falha (ignorada)'),

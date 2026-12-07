@@ -6,10 +6,86 @@
  */
 import type { Unit } from '@prisma/client';
 import { prisma } from '../prisma.js';
+import { logger } from '../logger.js';
 import { createKommoClient, type KommoLead } from '../../services/kommo.service.js';
 import { grupoDaUnidade, pularCartao } from '../crm-compartilhado.js';
 import { conferenciaDaUnidade, usaRegraDeCliente } from './conferencia.js';
 import { chaveDaPessoa, pediuParaSair, telefoneWhatsapp, type Candidato, type ContextoDoPublico } from './regras.js';
+
+/** «Número errado» como o Kommo compara: sem maiúscula nem acento (a conta da Magalhães guarda «número errado»). */
+export const ETIQUETA_NUMERO_ERRADO = 'numero errado';
+const chaveDaEtiqueta = (nome: unknown): string => (typeof nome === 'string' ? nome.trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase() : '');
+
+/** O cartão tem a etiqueta «número errado» (qualquer caixa ou acento)? */
+export const temNumeroErrado = (tags: ReadonlyArray<{ name?: unknown }> | undefined): boolean => (tags ?? []).some((t) => chaveDaEtiqueta(t.name) === ETIQUETA_NUMERO_ERRADO);
+
+/** Chaves de telefone dos candidatos cujo cartão tem «número errado». */
+export function chavesDeNumeroErrado(candidatos: Candidato[]): Set<string> {
+  const chaves = new Set<string>();
+  for (const c of candidatos) {
+    const tel = c.numeroErrado ? telefoneWhatsapp(c.telefoneBruto) : null;
+    if (tel) chaves.add(chaveDaPessoa(tel));
+  }
+  return chaves;
+}
+
+/** «Respondeu disparo» como o Kommo compara. Quem tem esta marca em QUALQUER cartão é gente: ela vence o «número errado» (clique no botão = é gente). */
+export const ETIQUETA_RESPONDEU_DISPARO = 'respondeu disparo';
+
+/** As chaves de telefone dos cartões dados, com ou sem a etiqueta (quem chama já filtrou por ela). */
+const chavesDosCartoes = (cartoes: Candidato[]): Set<string> => chavesDeNumeroErrado(cartoes.map((c) => ({ ...c, numeroErrado: true })));
+
+export interface DepsDosNumerosErrados {
+  /** os nomes COMO A CONTA GUARDA que valem como a etiqueta (a busca do Kommo é por texto, sem acento nem caixa) */
+  nomesDaEtiqueta: (chave: string) => Promise<string[]>;
+  cartoesComEtiqueta: (nome: string) => Promise<Candidato[]>;
+}
+
+/**
+ * Os telefones que a montagem NÃO deve usar por «número errado»: os de TODOS os cartões da conta com a etiqueta (não só os da lista desta onda: a
+ * resposta cai num cartão novo e o mesmo telefone pode estar em outra lista), MENOS os que também têm «Respondeu disparo» em algum cartão
+ * (clique no botão = é gente, vale até sobre um «número errado» posto à mão). Erra para o lado de ENVIAR a uma pessoa a mais, nunca para o de tirar gente.
+ * O índice de busca do Kommo atrasa alguns minutos: uma marca de agora pode só entrar na onda seguinte.
+ */
+export async function chavesDeNumeroErradoDaConta(candidatos: Candidato[], deps: DepsDosNumerosErrados): Promise<Set<string>> {
+  const doLote = chavesDeNumeroErrado(candidatos);
+  const errados = new Set(doLote);
+  for (const nome of await deps.nomesDaEtiqueta(ETIQUETA_NUMERO_ERRADO)) {
+    for (const c of await deps.cartoesComEtiqueta(nome)) for (const k of chavesDosCartoes([c])) errados.add(k);
+  }
+  if (errados.size === 0) return errados;
+  for (const nome of await deps.nomesDaEtiqueta(ETIQUETA_RESPONDEU_DISPARO)) {
+    for (const c of await deps.cartoesComEtiqueta(nome)) for (const k of chavesDosCartoes([c])) errados.delete(k);
+  }
+  return errados;
+}
+
+/**
+ * A exclusão por «número errado» é uma trava a MAIS: se a busca dela no Kommo falhar (429, 5xx, etiqueta sumida), a montagem NÃO pode morrer por isso
+ * (um erro aqui cancelava a onda inteira em `concluirMontagem`). Cai para o que o lote já traz (os cartões desta lista com a etiqueta) e avisa no log.
+ * A etiqueta vale para TODAS as unidades da montagem, sem chave: quem não usa «número errado» tem a busca vazia e nada muda.
+ */
+export async function numerosErradosOuDoLote(
+  candidatos: Candidato[],
+  deps: DepsDosNumerosErrados,
+  avisar: (err: unknown) => void = () => undefined,
+): Promise<Set<string>> {
+  try {
+    return await chavesDeNumeroErradoDaConta(candidatos, deps);
+  } catch (err) {
+    avisar(err);
+    return chavesDeNumeroErrado(candidatos);
+  }
+}
+
+const depsDaConta = (unit: Unit): DepsDosNumerosErrados => ({
+  nomesDaEtiqueta: async (chave) => {
+    const palavra = chave.split(' ').pop() ?? chave;
+    const nomes = (await createKommoClient(unit).buscarEtiquetas(palavra)).map((t) => t.name);
+    return [...new Set(nomes.filter((n): n is string => typeof n === 'string' && chaveDaEtiqueta(n) === chave))];
+  },
+  cartoesComEtiqueta: async (nome) => (await candidatosDaEtiqueta(unit, nome)).candidatos,
+});
 
 /** Os cartões com a etiqueta, com o nome e o telefone do contato principal. */
 export async function candidatosDaEtiqueta(unit: Unit, etiqueta: string): Promise<{ candidatos: Candidato[]; foraDoKommoDividido: number }> {
@@ -30,7 +106,7 @@ export async function candidatosDaEtiqueta(unit: Unit, etiqueta: string): Promis
   const contatos = await kommo.contatosBasicos([...contatoDoCartao.values()]);
   const candidatos = nossos.map((l): Candidato => {
     const c = contatos.get(contatoDoCartao.get(l.id) ?? -1);
-    return { leadId: l.id, nome: c?.nome ?? null, telefoneBruto: c?.telefone ?? null };
+    return { leadId: l.id, nome: c?.nome ?? null, telefoneBruto: c?.telefone ?? null, numeroErrado: temNumeroErrado(l._embedded?.tags) };
   });
   return { candidatos, foraDoKommoDividido: (resumo.deOutraUnidade ?? 0) + (resumo.semUnidade ?? 0) };
 }
@@ -144,6 +220,8 @@ export async function lerPublico(unit: Unit, etiqueta: string, campanhaId: strin
     candidatos,
     foraDoKommoDividido,
     pediramSair: new Set([...sairamNasConversas, ...(await chavesQueSairamAntes(unit.id))]),
+    numerosErrados: await numerosErradosOuDoLote(candidatos, depsDaConta(unit), (err) =>
+      logger.warn({ unit: unit.slug, err: String(err) }, 'disparo: não consegui buscar os «número errado» da conta no Kommo — excluo só pelos cartões desta lista (a onda segue)')),
     jaNaCampanha: await chavesJaNaCampanha(campanhaId, unit.id),
     franquia: conferenciaDaUnidade(unit),
     conferirCartoesRepetidos: usaRegraDeCliente(unit),

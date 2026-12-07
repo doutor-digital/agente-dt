@@ -19,6 +19,7 @@ export type MotivoDeExclusao =
   | 'repetido-na-lista'
   | 'ja-na-campanha'
   | 'pediu-sair'
+  | 'numero-errado'
   | 'consulta-futura'
   | 'tratamento-aberto'
   | 'ja-cliente'
@@ -46,6 +47,7 @@ export const ROTULO_DA_EXCLUSAO: Record<MotivoDeExclusao, string> = {
   'repetido-na-lista': 'mesmo telefone mais de uma vez na lista',
   'ja-na-campanha': 'já está nesta campanha (não manda duas vezes)',
   'pediu-sair': 'pediu para sair (SAIR)',
+  'numero-errado': 'cartão marcado «número errado» (mensagem automática de empresa ou engano)',
   'consulta-futura': 'tem consulta marcada na franquia',
   'tratamento-aberto': 'tem tratamento aberto na franquia',
   'ja-cliente': 'já é cliente (está em funil ou etapa de cliente no Kommo)',
@@ -119,6 +121,8 @@ export function primeiroNomeSeguro(nome: string | null | undefined): string | nu
 
 export interface Candidato {
   leadId: number | null;
+  /** o cartão tem a etiqueta «número errado» (a automação da resposta ao disparo, ou a equipe à mão) */
+  numeroErrado?: boolean;
   /** nome do CONTATO (não o título do cartão, que a SDR enche de data e origem) */
   nome: string | null;
   telefoneBruto: string | null;
@@ -142,6 +146,9 @@ export interface ContextoDoPublico {
   jaNaCampanha: ReadonlySet<string>;
   /** chaves de quem pediu SAIR (aqui ou em qualquer conversa) */
   pediramSair: ReadonlySet<string>;
+  /** chaves de telefone marcadas «número errado» em algum cartão DA CONTA (não só da lista desta onda), menos as que têm «Respondeu disparo»: a pessoa sai mesmo que o outro cartão do mesmo número não tenha a etiqueta */
+  /** Opcional DE PROPÓSITO: só o caminho Kommo (`lerPublico`) preenche; o Chatwoot (`chatwoot/publico.ts`) não tem essa etiqueta e fica de fora. */
+  numerosErrados?: ReadonlySet<string>;
   /** a franquia, por candidato já elegível até aqui */
   franquia: (c: Elegivel) => SituacaoNaFranquia | Promise<SituacaoNaFranquia>;
   /**
@@ -217,6 +224,10 @@ export async function triar(candidatos: Candidato[], ctx: ContextoDoPublico): Pr
     }
     if (ctx.pediramSair.has(chave)) {
       nega('pediu-sair');
+      continue;
+    }
+    if (ctx.numerosErrados?.has(chave)) {
+      nega('numero-errado');
       continue;
     }
     // Sem variável de nome no modelo o nome nem é usado: fica vazio em vez de excluir a pessoa.

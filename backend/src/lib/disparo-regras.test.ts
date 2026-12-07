@@ -159,3 +159,18 @@ test('texto: variáveis na ordem, e o modelo precisa casar com o que a campanha 
   assert.match(problemaNoModelo('Oi {{1}}', ['cpf']) ?? '', /desconhecida/);
   assert.match(problemaNoModelo('  ', []) ?? '', /sem texto/);
 });
+
+test('triar: cartão marcado «número errado» sai da lista, e o outro cartão do MESMO número também', async () => {
+  const lista: Candidato[] = [
+    { ...cand(1, 'Maria Souza', '(63) 99102-1043'), numeroErrado: true },
+    cand(2, 'Maria Souza', '(63) 99102-1043'), // outro cartão do mesmo número, sem a etiqueta
+    cand(3, 'João Lima', '(63) 98888-0002'),
+  ];
+  const numerosErrados = new Set([chaveDaPessoa('5563991021043')]);
+  const r = await triar(lista, { ...livre, numerosErrados });
+  assert.deepEqual(r.elegiveis.map((e) => e.leadId), [3]);
+  assert.equal(r.fora['numero-errado'], 1, 'a pessoa é contada uma vez; o 2º cartão cai como repetido');
+  // sem a marca a lista é a de sempre
+  const sem = await triar(lista, livre);
+  assert.deepEqual(sem.elegiveis.map((e) => e.leadId), [1, 3]);
+});
