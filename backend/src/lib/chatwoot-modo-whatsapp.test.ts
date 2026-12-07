@@ -483,6 +483,22 @@ test('CSS da conversa ampla: «Caixa de Entrada» sai do menu (só o item), faix
   for (const alvo of ['[data-dd-pausar]', '[data-dd-sofia-barra]', '.woot-banner', '.reply-box']) assert.ok(regraAmplo.includes(alvo), alvo + ' (a caixa de resposta INTEIRA some: nada de enviar rascunho escondido)');
 });
 
+test('FILTROS: botões grandes acima da lista (Todas, Responder, Novos, Quentes, ＋ Avançado) que só ABREM pastas que já existem; nada é gravado; lápis e lixeira da pasta somem só para a atendente', () => {
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa] [data-dd-filtros]{flex-shrink:0;height:auto!important'), 'a linha não é espremida pela lista (bug visto na prévia)');
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa] [data-dd-filtros-grade][hidden]{display:none}'), 'o ＋ Avançado começa fechado');
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa][data-dd-wa-simples] .conversations-list-wrap button:has(.i-lucide-trash-2)'), 'lixeira da pasta só some para a atendente');
+  for (const p of ['Esperando humano', 'Novos leads', 'Quentes', 'Agendados', 'Faltaram', 'Compareceram (fechar tratamento)', 'Ficou de ver depois', 'Sem resposta', 'Urgentes', 'Pagou antecipado', 'Resgate', 'Retorno 2 meses', 'Perdidos']) assert.ok(JS.includes("'" + p + "'"), 'pasta ' + p);
+  assert.ok(JS.includes("'＋ Avançado'") && JS.includes("'Todas'"));
+  assert.ok(JS.includes("'/custom_view/'") && JS.includes('r.push(url)'), 'navega pelo router do Chatwoot');
+  assert.ok(JS.includes('try { atualizarFiltros(); } catch (e) {}'), 'entra na passada, protegido');
+  // o nome da pasta sem o prefixo (emoji ou «7 · »): a mesma regex do JS
+  const nome = (n: string) => n.replace(/^[^A-Za-zÀ-ÿ]+/, '').trim();
+  assert.equal(nome('🔥 Quentes'), 'Quentes');
+  assert.equal(nome('7 · Pagou antecipado'), 'Pagou antecipado');
+  assert.equal(nome('✅ Compareceram (fechar tratamento)'), 'Compareceram (fechar tratamento)');
+  assert.ok(JS.includes('[^A-Za-zÀ-ÿ]+'), 'a regex testada é a do JS');
+});
+
 // ── layout EXPANDIDO da lista e rótulo do botão de enviar ───────────────────────────────────────────────────────────────────────
 test('layout expandido da lista (preferência do usuário): o JS só LÊ e marca o <html>; ao voltar para condensado a marca sai; sem gravar nada', () => {
   const exp = navegador({ path: '/app/accounts/4/conversations', layout: 'expanded' });

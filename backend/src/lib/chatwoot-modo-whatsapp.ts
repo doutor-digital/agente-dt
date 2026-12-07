@@ -268,6 +268,18 @@ const REGRAS: string[] = [
   `${R} [data-dd-wa-amplo-btn][hidden]{display:none}`,
   `${R} [data-dd-wa-amplo-btn]:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
   `${R}[data-dd-wa-amplo] [data-dd-wa-amplo-btn]{transform:translateX(-50%);background:var(--dd-wa-verde-texto);border-color:var(--dd-wa-verde-texto);color:var(--dd-wa-verde-claro)}`,
+  // ── FILTROS em botões grandes acima da lista (pedido da Suzanne, 07/12: «pense nelas como crianças de 5 anos»; prévia aprovada) ─────────────
+  // linha: Todas · Responder · Novos · Quentes · «＋ Avançado» (abre uma grade com as outras pastas). Cada botão só ABRE uma pasta que já existe na conta.
+  `${R} [data-dd-filtros]{flex-shrink:0;height:auto!important;padding:8px 12px;border-bottom:1px solid var(--dd-wa-linha)}`,
+  `${R} [data-dd-filtros-linha]{display:flex;flex-wrap:wrap;gap:6px}`,
+  `${R} [data-dd-filtros-grade]{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}`,
+  `${R} [data-dd-filtros-grade][hidden]{display:none}`,
+  `${R} [data-dd-filtros] a,${R} [data-dd-filtros] button{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;height:36px;padding:0 12px;border:1px solid var(--dd-wa-linha);border-radius:9999px;background:var(--dd-wa-lista);color:var(--dd-wa-texto);font:600 14px/1 var(--dd-wa-fonte);text-decoration:none;cursor:pointer;white-space:nowrap}`,
+  `${R} [data-dd-filtros-grade] a{height:40px;border-radius:10px;white-space:normal}`,
+  `${R} [data-dd-filtros] [aria-current="page"],${R} [data-dd-filtros] button[aria-expanded="true"],${R} [data-dd-filtros] button[data-dd-filtros-ativo]{background:var(--dd-wa-verde-claro);border-color:var(--dd-wa-verde-texto);color:var(--dd-wa-verde-texto)}`,
+  `${R} [data-dd-filtros] a:focus-visible,${R} [data-dd-filtros] button:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
+  // a secretária não edita nem apaga pasta (lápis e lixeira do cabeçalho da pasta); a administradora continua vendo
+  `${R}[data-dd-wa-simples] .conversations-list-wrap button:has(.i-lucide-trash-2),${R}[data-dd-wa-simples] .conversations-list-wrap button:has(.i-lucide-pen-line){display:none!important}`,
 ];
 
 export const CSS_MODO_WHATSAPP = REGRAS.join('\n');
@@ -406,6 +418,8 @@ const MODO_JS = String.raw`(function(){
     var ex = document.querySelectorAll('[data-dd-wa-extra]'); for (var k = 0; k < ex.length; k++) ex[k].removeAttribute('data-dd-wa-extra');
     var nossos = document.querySelectorAll('[data-dd-wa-ligar],[data-dd-wa-tudo-btn]'); for (var q = 0; q < nossos.length; q++) if (nossos[q].parentNode) nossos[q].parentNode.removeChild(nossos[q]);
     var av = document.querySelectorAll('[data-dd-wa-aviso24]'); for (var w = 0; w < av.length; w++) av[w].removeAttribute('data-dd-wa-aviso24');
+    var fl = document.querySelectorAll('[data-dd-filtros]'); for (var f = 0; f < fl.length; f++) if (fl[f].parentNode) fl[f].parentNode.removeChild(fl[f]);
+    filtrosAssin = null;
     try { limparBarra(); } catch (e) {}
   }
 
@@ -623,6 +637,69 @@ const MODO_JS = String.raw`(function(){
     linha.appendChild(b);
   }
 
+  // ── FILTROS: botões grandes acima da lista que abrem as pastas da conta (customViews do Chatwoot, só LEITURA) ────────────────────────────
+  // a pasta é achada pelo NOME sem o prefixo («🔥 Quentes», «7 · Pagou antecipado» → «Quentes», «Pagou antecipado»); com dois nomes iguais vale a ÚLTIMA (as com emoji,
+  // mais novas, já filtram só abertas). Pasta que não existe = botão não aparece (falha aberto). Navegar = o mesmo router do Chatwoot.
+  var FILTROS_PRINC = [['🙋', 'Responder', 'Esperando humano'], ['🆕', 'Novos', 'Novos leads'], ['🔥', 'Quentes', 'Quentes']];
+  var FILTROS_AVANC = [['📅', 'Agendados', 'Agendados'], ['❌', 'Faltaram', 'Faltaram'], ['✅', 'Vieram na consulta', 'Compareceram (fechar tratamento)'], ['🔁', 'Ver depois', 'Ficou de ver depois'],
+    ['😶', 'Sem resposta', 'Sem resposta'], ['🚨', 'Urgentes', 'Urgentes'], ['💰', 'Pagou antecipado', 'Pagou antecipado'], ['🛟', 'Resgate', 'Resgate'],
+    ['🗓️', 'Retorno 2 meses', 'Retorno 2 meses'], ['💤', 'Perdidos', 'Perdidos']];
+  var filtrosAssin = null;
+  function nomePasta(n){ return String(n || '').replace(/^[^A-Za-zÀ-ÿ]+/, '').trim(); }
+  function pastas(){ var s = loja(), g = s && s.getters, v = g && g['customViews/getConversationCustomViews']; return Array.isArray(v) ? v : []; }
+  function acharPasta(vs, nome){ var achou = null; for (var i = 0; i < vs.length; i++) if (nomePasta(vs[i].name) === nome) achou = vs[i]; return achou; }
+  function irPara(url){
+    try { var app = document.getElementById('app'), r = app && app.__vue_app__ && app.__vue_app__.config.globalProperties.$router; if (r) { r.push(url); return; } } catch (e) {}
+    location.href = url;
+  }
+  function botaoFiltro(emoji, rotulo, url, id){
+    var a = document.createElement('a'); a.href = url; a.setAttribute('data-dd-filtro-nome', rotulo); if (id) a.setAttribute('data-dd-filtro-id', String(id)); else a.setAttribute('data-dd-filtro-todas', '1');
+    var e = document.createElement('span'); e.setAttribute('aria-hidden', 'true'); e.textContent = emoji; a.appendChild(e); a.appendChild(document.createTextNode(rotulo));
+    a.addEventListener('click', function(ev){ if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button) return; ev.preventDefault(); var gr = a.closest('[data-dd-filtros]'), g2 = gr && gr.querySelector('[data-dd-filtros-grade]'); if (g2 && g2.contains(a)) abrirAvancado(gr, false); irPara(url); });
+    return a;
+  }
+  function abrirAvancado(caixa, abrir){ var g = caixa.querySelector('[data-dd-filtros-grade]'), b = caixa.querySelector('[data-dd-filtros-mais]'); if (!g || !b) return; g.hidden = !abrir; b.setAttribute('aria-expanded', abrir ? 'true' : 'false'); }
+  function montarFiltros(conta, vs){
+    var caixa = document.createElement('div'); caixa.setAttribute('data-dd-filtros', '1'); caixa.setAttribute('role', 'navigation'); caixa.setAttribute('aria-label', 'Filtros das conversas');
+    var linha = document.createElement('div'); linha.setAttribute('data-dd-filtros-linha', '1');
+    var grade = document.createElement('div'); grade.setAttribute('data-dd-filtros-grade', '1'); grade.hidden = true; grade.id = 'dd-filtros-grade';
+    var base = '/app/accounts/' + conta;
+    linha.appendChild(botaoFiltro('💬', 'Todas', base + '/dashboard', null));
+    FILTROS_PRINC.forEach(function(f){ var p = acharPasta(vs, f[2]); if (p) linha.appendChild(botaoFiltro(f[0], f[1], base + '/custom_view/' + p.id, p.id)); });
+    FILTROS_AVANC.forEach(function(f){ var p = acharPasta(vs, f[2]); if (p) grade.appendChild(botaoFiltro(f[0], f[1], base + '/custom_view/' + p.id, p.id)); });
+    if (grade.children.length) {
+      var mais = document.createElement('button'); mais.type = 'button'; mais.setAttribute('data-dd-filtros-mais', '1'); mais.setAttribute('aria-expanded', 'false'); mais.setAttribute('aria-controls', 'dd-filtros-grade');
+      mais.textContent = '＋ Avançado';
+      mais.addEventListener('click', function(){ abrirAvancado(caixa, grade.hidden); });
+      linha.appendChild(mais); caixa.appendChild(linha); caixa.appendChild(grade);
+    } else caixa.appendChild(linha);
+    return caixa;
+  }
+  function marcarFiltroAtivo(caixa){
+    var p = location.pathname, m = p.match(/\/custom_view\/(\d+)(?:\/|$)/), ativa = m ? m[1] : null;
+    var todas = !ativa && /\/accounts\/\d+\/(dashboard|conversations)(?:\/|$)/.test(p);
+    var l = caixa.querySelectorAll('a'), escolhida = null;
+    for (var i = 0; i < l.length; i++) {
+      var a = l[i], on = a.hasAttribute('data-dd-filtro-todas') ? todas : a.getAttribute('data-dd-filtro-id') === ativa;
+      if (on) { if (a.getAttribute('aria-current') !== 'page') a.setAttribute('aria-current', 'page'); if (a.parentElement && a.parentElement.hasAttribute('data-dd-filtros-grade')) escolhida = a; }
+      else if (a.hasAttribute('aria-current')) a.removeAttribute('aria-current');
+    }
+    var mais = caixa.querySelector('[data-dd-filtros-mais]'); if (!mais) return;
+    var t = escolhida ? '＋ Avançado: ' + escolhida.getAttribute('data-dd-filtro-nome') : '＋ Avançado';
+    if (mais.textContent !== t) mais.textContent = t;
+    if (escolhida) mais.setAttribute('data-dd-filtros-ativo', '1'); else mais.removeAttribute('data-dd-filtros-ativo');
+  }
+  function atualizarFiltros(){
+    var wrap = document.querySelector('.conversations-list-wrap'), lista = wrap && wrap.querySelector(':scope>.conversations-list'), conta = contaDaUrl();
+    if (!wrap || !lista || conta === null) return;
+    var vs = pastas(), assin = conta + '|' + vs.map(function(v){ return v.id + ':' + v.name; }).join(',');
+    var caixa = wrap.querySelector(':scope>[data-dd-filtros]');
+    if (caixa && assin !== filtrosAssin) { caixa.parentNode.removeChild(caixa); caixa = null; }
+    if (!caixa) { caixa = montarFiltros(conta, vs); filtrosAssin = assin; }
+    if (caixa.nextElementSibling !== lista) wrap.insertBefore(caixa, lista);
+    marcarFiltroAtivo(caixa);
+  }
+
   // ── atalhos (só computador): Esc fecha a gaveta; Ctrl+Alt+P alterna a gaveta; Enter envia pelo botão «Enviar» do Chatwoot (com o modo ligado, ≥ 768 px) ──
   function enviarComEnter(e){
     var t = e.target, ed = t && t.closest && t.closest('.ProseMirror'), caixa = ed && ed.closest('.reply-box');
@@ -679,6 +756,7 @@ const MODO_JS = String.raw`(function(){
       try { marcarGaveta(); } catch (e) {}
       try { marcarModeloNativo(); } catch (e) {}
       try { marcarAviso24(); } catch (e) {}
+      try { atualizarFiltros(); } catch (e) {}
       try { marcarNomes(); } catch (e) {}
       try { atualizarMenu(); } catch (e) {}
     } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} }
