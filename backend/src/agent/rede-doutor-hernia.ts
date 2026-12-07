@@ -77,9 +77,17 @@ type UnidadeParaDH = Pick<Unit, 'slug' | 'name' | 'personaCompanyName' | 'kommoS
   professionalTitle?: string | null;
 };
 
-/** O tratamento da unidade para quem atende, já aparado; `null` quando não há (NULL, '' ou só espaços). */
+/**
+ * O tratamento de quem atende, pronto para entrar no prompt: espaços colapsados (inclusive quebra de linha) e sem aspas, que fechariam a citação onde ele
+ * entra. `null` quando não há (NULL, undefined, '' ou só espaços). É O ÚNICO lugar que limpa o campo: prompt, cartão e ferramenta de agenda usam esta função.
+ */
+export function tratamentoDeQuemAtende(bruto: string | null | undefined): string | null {
+  return (bruto ?? '').replace(/["“”]/g, '').replace(/\s+/g, ' ').trim() || null;
+}
+
+/** O tratamento da unidade para quem atende (ver `tratamentoDeQuemAtende`). */
 export function tratamentoDaUnidade(unit: Pick<UnidadeParaDH, 'professionalTitle'> | null | undefined): string | null {
-  return unit?.professionalTitle?.trim() || null;
+  return tratamentoDeQuemAtende(unit?.professionalTitle);
 }
 
 /** O nome da IA numa clínica Doutor Hérnia: o da unidade, se cadastrado, ou "Sofia". Sempre sem "Dra."/"Doutora". */

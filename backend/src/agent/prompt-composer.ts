@@ -93,6 +93,8 @@ import {
   ehDoutorHernia,
   renderDoutorHernia,
   renderDoutorHerniaCurto,
+  tratamentoDaUnidade,
+  tratamentoDeQuemAtende,
   semDraSofia,
   nomeDaIaDH,
   type UnidadeDaRede,
@@ -620,7 +622,7 @@ export function renderRulesGlobal(unit?: FlagsDePagamento & { category?: string 
   // vazio/NULL preserva a regra padrão ("fisioterapeuta") nas outras unidades. Chamar de
   // MÉDICO ou "consulta médica" segue proibido mesmo com o override — risco de conselho,
   // não de nomenclatura.
-  const tratamentoProfissional = unit?.professionalTitle?.trim() || null;
+  const tratamentoProfissional = tratamentoDeQuemAtende(unit?.professionalTitle);
   const regraProfissional = tratamentoProfissional
     ? `- PROFISSIONAL: sempre chame quem atende de "${tratamentoProfissional}" — sem citar o nome da
   pessoa. Nunca chame de médico, nem a consulta de consulta médica.`
@@ -1049,7 +1051,7 @@ function renderAgenda(unit: Unit): string {
   O sinal é SEMPRE o link que a ferramenta gerar_sinal_pix devolveu: NUNCA envie chave Pix nem escreva que a equipe envia a chave.`
       : `- O valor menor é o ANTECIPADO (pago antes da consulta); o maior é o valor no dia.\n  NUNCA escreva "à vista". Não arredonde nem ofereça desconto.`;
 
-  const tratamentoProfissionalAgenda = unit.professionalTitle?.trim() || null;
+  const tratamentoProfissionalAgenda = tratamentoDeQuemAtende(unit.professionalTitle);
   // «Atendimento com»: sem tratamento da unidade, a tool devolve «a fisioterapeuta Fulana» e é isso que se copia (texto de
   // sempre). Com tratamento (Salto), a linha leva o tratamento — sem o nome, e sem a palavra «fisioterapeuta» que a tool traria.
   const linhaAtendimentoCom = tratamentoProfissionalAgenda
@@ -2421,7 +2423,7 @@ function rotuloCategoria(categoria: string | null): string {
  * O caso que originou: Taubaté, 06/10/2026, a Sofia pediu a um paciente que já tinha sido atendido e
  * fechado tratamento que confirmasse "amanhã, 06/10, às 7h", horário que só existia no histórico.
  */
-export function renderPacienteNaFranquia(p: PacienteNaFranquia | null | undefined): string {
+export function renderPacienteNaFranquia(p: PacienteNaFranquia | null | undefined, tratamento: string | null = null): string {
   if (!p || nadaADizer(p)) return '';
   const jaE = p.emTratamento || !!p.ultimaConsultaAtendida;
   const linhas: string[] = ['Lido AGORA no sistema da clínica (foi a equipe que marcou, não você):'];
@@ -2430,7 +2432,9 @@ export function renderPacienteNaFranquia(p: PacienteNaFranquia | null | undefine
     linhas.push(`- Já foi atendido: ${rotuloCategoria(p.ultimaConsultaAtendida.categoria)} em ${porExtenso(p.ultimaConsultaAtendida.quando)}.`);
   }
   if (p.proximo) {
-    const com = p.proximo.especialista ? `, com ${p.proximo.especialista}` : '';
+    // unidade com tratamento próprio (Salto): o bloco não pode trazer «fisioterapeuta Fulana» contra o que o resto do prompt manda
+    const quem = tratamento ?? p.proximo.especialista;
+    const com = quem ? `, com ${quem}` : '';
     linhas.push(`- Próximo agendamento: ${rotuloCategoria(p.proximo.categoria)} em **${porExtenso(p.proximo.quando)}**${com}.`);
   } else {
     linhas.push('- Não há nenhum agendamento futuro marcado.');
@@ -2487,14 +2491,15 @@ export function renderConsultaMarcada(
   c: ConsultaReconciliada | null | undefined,
   agoraLocal?: string,
   pacienteFranquia?: PacienteNaFranquia | null,
+  tratamento: string | null = null,
 ): string {
-  if (!c) return renderPacienteNaFranquia(pacienteFranquia);
+  if (!c) return renderPacienteNaFranquia(pacienteFranquia, tratamento);
 
   // A consulta que a Sofia marcou já passou ou caiu, mas a franquia sabe mais (atendido, em tratamento,
   // sessão marcada pela recepção): vale o que a franquia diz agora, não "a data passou, ofereça outra".
   const vencida =
     c.estado === 'cancelada' || (!!agoraLocal && c.estado === 'confirmada' && consultaNoPassado(c.quando, agoraLocal));
-  if (vencida && !nadaADizer(pacienteFranquia ?? null)) return renderPacienteNaFranquia(pacienteFranquia);
+  if (vencida && !nadaADizer(pacienteFranquia ?? null)) return renderPacienteNaFranquia(pacienteFranquia, tratamento);
 
   // Antes de qualquer outra coisa: a data já passou? Em 21/09/2026 a IA disse a uma paciente
   // "sua vaga de sexta, 18/09 às 16h está reservada" — três dias DEPOIS da consulta. Quem lê isso
@@ -2546,7 +2551,7 @@ export function renderConsultaMarcada(
 
   return xmlBlock('consulta_do_paciente', [
     `Consulta CONFIRMADA agora no sistema da clínica: **${porExtenso(c.quando)}**` +
-      (c.especialista ? ` — com ${c.especialista}.` : '.'),
+      ((tratamento ?? c.especialista) ? ` — com ${tratamento ?? c.especialista}.` : '.'),
     '',
     'Este é o único horário válido. Se em algum ponto DESTA conversa você disse',
     'outro dia ou outra hora, aquilo está DESATUALIZADO: a recepção remarcou pelo',
@@ -2843,7 +2848,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     marcarSingle();
     const knBlock = renderKnowledge(knowledge);
     if (knBlock) pushVS(knBlock);
-    const consultaBlockSingle = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia);
+    const consultaBlockSingle = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia, tratamentoDaUnidade(unit));
     if (consultaBlockSingle) pushVS(consultaBlockSingle);
     const telefoneBlockSingle = renderCadastroPeloTelefone(input.cadastroPeloTelefone);
     if (telefoneBlockSingle) pushVS(telefoneBlockSingle);
@@ -2964,7 +2969,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   const flaggedBlock = renderFlaggedExamples(flaggedExamples);
   if (flaggedBlock) blocks.push(flaggedBlock);
 
-  const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia);
+  const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia, tratamentoDaUnidade(unit));
   if (consultaBlock) pushV(consultaBlock);
   const telefoneBlock = renderCadastroPeloTelefone(input.cadastroPeloTelefone);
   if (telefoneBlock) pushV(telefoneBlock);
@@ -3072,7 +3077,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   }
   const knowledgeBlock = renderKnowledge(knowledge);
   if (knowledgeBlock) dynamic.push(knowledgeBlock);
-  const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia);
+  const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia, tratamentoDaUnidade(unit));
   if (consultaBlock) dynamic.push(consultaBlock);
   const telefoneBlock = renderCadastroPeloTelefone(input.cadastroPeloTelefone);
   if (telefoneBlock) dynamic.push(telefoneBlock);

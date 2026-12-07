@@ -27,6 +27,7 @@ import { avisarJoao } from '../lib/alerta-whatsapp.js';
 import { avisoLigadoPara, chaveDoAviso, textoDoAviso } from '../lib/aviso-de-agendamento.js';
 import { avisarClinicaMarcou, avisoClinicaAtivo } from '../lib/aviso-clinica-agendamento.js';
 import { comQuemVaiSerAtendido } from '../lib/nome-do-profissional.js';
+import { tratamentoDeQuemAtende } from './rede-doutor-hernia.js';
 import { travaDaAgendaDaIa } from '../lib/crm-compartilhado.js';
 import { CAMPO_ID_CLIENT, ID_AUTOMACAO as AUTOMACAO_1610, estadoCasamentoJornada } from '../lib/casamento-jornada.js';
 import { registrarSimulacao } from '../lib/so-no-papel.js';
@@ -1697,9 +1698,10 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
               payload: { ...args, idSchedule: s.idSchedule, quando, idClientDaConsulta: naClinica.idClient, cadastrosDuplicados: conf.duplicados },
             });
             const pedido = `${args.data}T${args.hora}` === quando;
+            const quemDaConsultaNaClinica = s.physicalTherapist ? quemAtendeNaTool(fresca.professionalTitle, comQuemVaiSerAtendido(s.physicalTherapist)) : null;
             return (
               `RECUSADO: este paciente já tem consulta marcada na clínica em ${porExtenso(quando)}` +
-              (s.physicalTherapist ? ` (${quemAtendeNaTool(fresca.professionalTitle, comQuemVaiSerAtendido(s.physicalTherapist))})` : '') +
+              (quemDaConsultaNaClinica ? ` (${quemDaConsultaNaClinica})` : '') +
               '. Esse é o horário válido — a equipe marcou direto no sistema. NÃO marque outra e NÃO ofereça outro dia. ' +
               (pedido
                 ? 'É exatamente o horário que ele pediu: está marcado. Apenas CONFIRME a ele esse dia e hora; NÃO diga que o horário foi ocupado ou que não está disponível. '
@@ -2108,7 +2110,7 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
       // Unidade sem antecipado: a confirmação não cita o profissional nem o ano, e a data vem pronta — o retorno não pode mandar o
       // contrário ("Atendimento com…", "este dia da semana e data" por extenso, com ano). Outras unidades: o texto de sempre.
       const quemEQuando = semAntecipado
-        ? `${especialista ? ` (Profissional: ${especialista} — só se o paciente perguntar; NÃO entra na confirmação.)` : ''}${linhaProntaDaData(args.data, semAntecipado)}`
+        ? `${especialista ? ` (Profissional: ${quemAtendeNaTool(fresca.professionalTitle, especialista)} — só se o paciente perguntar; NÃO entra na confirmação.)` : ''}${linhaProntaDaData(args.data, semAntecipado)}`
         : `${atendimentoCom(fresca.professionalTitle, especialista)} Confirme ao paciente com EXATAMENTE este dia da semana e data.`;
       // Quem escolheu o sinal chama gerar_sinal_pix em seguida, sem argumentos: o cartão é este.
       if (sinal && args.formaPagamento === 'sinal_pix' && args.leadId && !args.remarcando) registrarLeadDoSinal(recorder.traceId, args.leadId);
@@ -2124,7 +2126,7 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
  * de sempre, `especialista`, byte a byte.
  */
 export function quemAtendeNaTool(professionalTitle: string | null | undefined, especialista: string | null): string | null {
-  return professionalTitle?.trim() || especialista;
+  return tratamentoDeQuemAtende(professionalTitle) ?? especialista;
 }
 
 /** A frase « Atendimento com X.» do retorno do agendamento (com o espaço na frente), ou '' se não há quem citar. */
