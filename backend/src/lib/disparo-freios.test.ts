@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FREIOS_PADRAO, avisosDoAmbiente, dentroDaJanela, falhasSeguidasDemais, freiosDaUnidade, freiosDoAmbiente, passouDoLimiteDeSair, slugsComFreioProprio, tetoPorDiaDaUnidade, vagas } from './disparo/freios.js';
+import { FREIOS_PADRAO, avisosDoAmbiente, dentroDaJanela, falhasSeguidasDemais, freiosDaUnidade, freiosDoAmbiente, passouDoLimiteDeSair, slugsComFreioProprio, tetoPorDiaDaUnidade, textoDosDias, vagas } from './disparo/freios.js';
 
 const SP = 'America/Sao_Paulo';
 // 2026-10-21 é uma quarta-feira; 12:00Z = 09:00 em São Paulo.
@@ -253,4 +253,48 @@ test('teto por hora por unidade: ilegível ou fora de 1..1000 é IGNORADO (cai n
   assert.equal(freiosDaUnidade('a', amb({ DISPARO_TETO_HORA_POR_UNIDADE: 'a=1000' })).tetoPorHora, 1000);
   assert.equal(freiosDaUnidade('a', amb({ DISPARO_TETO_HORA: '12', DISPARO_TETO_HORA_POR_UNIDADE: 'a=80' })).tetoPorHora, 80, 'a da unidade vence o global');
   assert.equal(freiosDaUnidade('b', amb({ DISPARO_TETO_HORA: '12', DISPARO_TETO_HORA_POR_UNIDADE: 'a=80' })).tetoPorHora, 12);
+});
+
+// ── dias da semana POR UNIDADE (DISPARO_DIAS_POR_UNIDADE): a Magalhães manda de segunda a quinta ───────────────────
+
+test('dias por unidade: seg-qui manda segunda a quinta e recusa sexta, sábado e domingo; as outras unidades seguem segunda a sexta', () => {
+  const env = amb({ DISPARO_DIAS_POR_UNIDADE: `${MAG}=seg-qui` });
+  const mag = freiosDaUnidade(MAG, env);
+  assert.deepEqual(mag.diasDaSemana, ['seg', 'ter', 'qua', 'qui']);
+  const dia = (d: number) => new Date(Date.UTC(2026, 11, d, 13)); // 10h em SP; 07/12/2026 é segunda
+  assert.equal(dentroDaJanela(dia(7), SP, mag).ok, true, 'segunda');
+  assert.equal(dentroDaJanela(dia(10), SP, mag).ok, true, 'quinta');
+  assert.deepEqual(dentroDaJanela(dia(11), SP, mag), { ok: false, motivo: 'sex não é dia de envio desta unidade' }, 'sexta');
+  assert.deepEqual(dentroDaJanela(dia(12), SP, mag), { ok: false, motivo: 'sábado' });
+  assert.deepEqual(dentroDaJanela(dia(13), SP, mag), { ok: false, motivo: 'domingo' });
+  // a outra unidade não muda: sexta continua valendo
+  const outra = freiosDaUnidade('doutor-hernia-canaa', env);
+  assert.equal(outra.diasDaSemana, null);
+  assert.equal(dentroDaJanela(dia(11), SP, outra).ok, true);
+  assert.deepEqual(freiosDaUnidade('doutor-hernia-canaa', env), freiosDaUnidade('doutor-hernia-canaa', amb({})));
+  assert.deepEqual(avisosDoAmbiente(env), []);
+  assert.deepEqual(slugsComFreioProprio(env), [MAG]);
+});
+
+test('dias por unidade: feriado nacional continua de fora mesmo num dia permitido', () => {
+  const mag = freiosDaUnidade(MAG, amb({ DISPARO_DIAS_POR_UNIDADE: `${MAG}=seg-qui` }));
+  const feriado = new Date(Date.UTC(2026, 9, 12, 15)); // seg 12/10 — Nossa Senhora Aparecida
+  assert.deepEqual(dentroDaJanela(feriado, SP, mag), { ok: false, motivo: 'feriado' });
+});
+
+test('dias por unidade: um dia só, sábado sem acento e lixo (que volta ao padrão, com aviso)', () => {
+  assert.deepEqual(freiosDaUnidade('a', amb({ DISPARO_DIAS_POR_UNIDADE: 'a=qua' })).diasDaSemana, ['qua']);
+  assert.deepEqual(freiosDaUnidade('a', amb({ DISPARO_DIAS_POR_UNIDADE: 'a=sex-sab' })).diasDaSemana, ['sex', 'sáb']);
+  for (const ruim of ['a=qui-seg', 'a=segunda', 'a=seg-xyz', 'a=', 'a=1-4']) {
+    const env = amb({ DISPARO_DIAS_POR_UNIDADE: ruim });
+    assert.equal(freiosDaUnidade('a', env).diasDaSemana, null, ruim);
+    assert.match(avisosDoAmbiente(env)[0]!, /DISPARO_DIAS_POR_UNIDADE.*não vale/, ruim);
+  }
+});
+
+test('textoDosDias: o padrão não muda e os dias da unidade aparecem escritos', () => {
+  assert.equal(textoDosDias(FREIOS_PADRAO), ', segunda a sexta, sem feriado nacional');
+  assert.equal(textoDosDias({ soDiasUteis: false, diasDaSemana: null }), '');
+  assert.equal(textoDosDias(freiosDaUnidade(MAG, amb({ DISPARO_DIAS_POR_UNIDADE: `${MAG}=seg-qui` }))), ', segunda a quinta, sem feriado nacional');
+  assert.equal(textoDosDias({ soDiasUteis: true, diasDaSemana: ['qua'] }), ', quarta, sem feriado nacional');
 });
