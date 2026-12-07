@@ -56,7 +56,7 @@ try {
   const saida = [];
   const URL_DO_GRAPH = /^https:[/][/]graph[.]facebook[.]com[/]v[0-9]+[.][0-9]+[/][0-9]+$/; // só consulta anúncio por id numérico: o token da rede não vai a outro caminho (sem barra invertida: este texto vive dentro de um template literal)
   const limite = Date.now() + 60000; // prazo total do nó: passou disso, devolve o que falta como veio
-  let ultimoErro = null;
+  const errosPorToken = [];
 
   for (let i = 0; i < entradas.length; i++) {
     const g = entradas[i].json || {};
@@ -68,20 +68,23 @@ try {
     let achou = jaVistos.get(url);
     if (achou === undefined) {
       achou = null;
-      for (const token of reservas) {
+      for (const [k, token] of reservas.entries()) {
         try {
           const r = await this.helpers.httpRequest({
             method: 'GET', url, qs: { fields: campos }, headers: { Authorization: 'Bearer ' + token }, json: true, timeout: 10000,
           });
           if (r && r.id) { achou = r; break; }
-        } catch (e) { ultimoErro = String((e && e.response && e.response.status) || (e && e.cause && e.cause.response && e.cause.response.status) || (e && e.httpCode) || (e && e.statusCode) || (e && e.code) || (e && e.name) || 'erro').slice(0, 40); /* esse token também não enxerga: tenta o próximo; só o TIPO do erro vai ao log (a mensagem pode ter a URL) */ }
+        } catch (e) {
+          // esse token também não enxerga: tenta o próximo. No log vai só o TIPO do erro de CADA token (a mensagem pode ter a URL)
+          errosPorToken.push('reserva' + (k + 1) + '=' + String((e && e.response && e.response.status) || (e && e.cause && e.cause.response && e.cause.response.status) || (e && e.httpCode) || (e && e.statusCode) || (e && e.code) || (e && e.name) || 'erro').slice(0, 40));
+        }
       }
       jaVistos.set(url, achou);
     }
     saida.push(achou ? { json: achou } : entradas[i]);
   }
 
-  if (ultimoErro) console.log('reserva-ads: nenhum token de reserva serviu para algum anúncio (último erro: ' + ultimoErro + ')');
+  if (errosPorToken.length) console.log('reserva-ads: nenhum token de reserva serviu para algum anúncio (erros: ' + errosPorToken.slice(0, 6).join(', ') + ')');
   return saida;
 } catch (e) {
   // qualquer falha inesperada (Config, contexto, env, helper ausente): devolve o lote INTACTO, como se este nó não existisse.
@@ -147,21 +150,20 @@ async function principal(argv) {
   const saida = arg('--saida');
   if (!entrada || !saida) throw new Error('uso: node reserva-ads.mjs --entrada <pasta> --saida <pasta> [--so <id>] [--put [--incluir-parados]]');
   if (resolve(entrada) === resolve(saida)) throw new Error('--entrada e --saida precisam ser pastas DIFERENTES (a entrada é o backup/rollback)');
-  // 1) gera e valida TODOS em memória; só depois escreve. Um fluxo estranho aborta sem deixar pasta parcial.
-  const fluxos = [];
-  const vistos = new Set();
-  for (const f of readdirSync(entrada).filter((x) => x.endsWith('.json'))) {
-    const original = JSON.parse(readFileSync(resolve(entrada, f), 'utf8'));
-    if (vistos.has(original.id)) throw new Error(`${f}: fluxo ${original.id} repetido na pasta de entrada`);
-    vistos.add(original.id);
-    fluxos.push({ arquivo: f, original, novo: aplicarReservaAds(original) });
+  for (const f of ['--so', '--entrada', '--saida']) {
+    if (argv.includes(f) && (!arg(f) || arg(f).startsWith('--'))) throw new Error(`${f} precisa de um valor`);
   }
+  // 1) lê tudo, aplica --so (isola o fluxo ANTES do patch) e valida o resto em memória; só depois escreve
   const so = arg('--so');
-  if (so) {
-    if (!Object.hasOwn(FLUXOS_PERMITIDOS, so)) throw new Error(`--so ${so}: não é um dos 17 ids permitidos`);
-    if (!vistos.has(so)) throw new Error(`--so ${so}: esse fluxo não está na pasta de entrada`);
-    fluxos.splice(0, fluxos.length, ...fluxos.filter((f) => f.original.id === so));
+  if (so && !Object.hasOwn(FLUXOS_PERMITIDOS, so)) throw new Error(`--so ${so}: não é um dos 17 ids permitidos`);
+  const lidos = readdirSync(entrada).filter((x) => x.endsWith('.json')).map((f) => ({ arquivo: f, original: JSON.parse(readFileSync(resolve(entrada, f), 'utf8')) }));
+  const vistos = new Set();
+  for (const { arquivo, original } of lidos) {
+    if (vistos.has(original.id)) throw new Error(`${arquivo}: fluxo ${original.id} repetido na pasta de entrada`);
+    vistos.add(original.id);
   }
+  if (so && !vistos.has(so)) throw new Error(`--so ${so}: esse fluxo não está na pasta de entrada`);
+  const fluxos = lidos.filter(({ original }) => !so || original.id === so).map(({ arquivo, original }) => ({ arquivo, original, novo: aplicarReservaAds(original) }));
   if (argv.includes('--incluir-parados') && !argv.includes('--put')) throw new Error('--incluir-parados só faz sentido com --put');
   if (argv.includes('--put') && !fluxos.length) throw new Error('--put com a pasta de entrada vazia: exporte os fluxos antes. Nada foi aplicado.');
   const faltam = so ? [] : Object.entries(FLUXOS_PERMITIDOS).filter(([id]) => !vistos.has(id)).map(([, n]) => n);

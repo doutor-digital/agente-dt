@@ -19,6 +19,8 @@ const SETTINGS_ACEITAS = ['saveExecutionProgress', 'saveManualExecutions', 'save
 export async function aplicarNoN8n(fluxos, { fetchImpl = fetch, base = process.env.N8N_API_URL, chave = process.env.N8N_API_KEY, incluirParados = false, aviso = console.warn } = {}) {
   if (!base || !chave) throw new Error('--put exige N8N_API_URL e N8N_API_KEY');
   const cab = { 'X-N8N-API-KEY': chave, 'Content-Type': 'application/json' };
+  // todo pedido tem prazo: conexão pendurada vira erro (e cai nos catch que dizem o que já foi aplicado), não trava o lote
+  const pedir = (url, opcoes = {}) => fetchImpl(url, { ...opcoes, signal: AbortSignal.timeout(30000) });
   const rotulo = (w) => `${w.name || w.id} (${w.id})`;
 
   // 0) a exportação precisa carregar o updatedAt: sem ele a conferência de edição concorrente não existe
@@ -28,12 +30,12 @@ export async function aplicarNoN8n(fluxos, { fetchImpl = fetch, base = process.e
     }
   }
 
-  // lê o estado de um fluxo sem nunca lançar: rede caída ou HTTP ruim viram "{}" (estado desconhecido)
+  // lê o estado de um fluxo sem nunca lançar: rede caída, HTTP ruim ou corpo que não é JSON viram null (estado DESCONHECIDO)
   const lerEstado = async (id) => {
     try {
-      const g = await fetchImpl(`${base}/workflows/${id}`, { headers: cab });
-      return g.ok ? await g.json().catch(() => ({})) : {};
-    } catch { return {}; }
+      const g = await pedir(`${base}/workflows/${id}`, { headers: cab });
+      return g.ok ? await g.json() : null;
+    } catch { return null; }
   };
   const motivo = (e) => String((e && e.message) || e).slice(0, 120);
 
@@ -41,11 +43,11 @@ export async function aplicarNoN8n(fluxos, { fetchImpl = fetch, base = process.e
   const antes = new Map();
   for (const { original } of fluxos) {
     let r;
-    try { r = await fetchImpl(`${base}/workflows/${original.id}`, { headers: cab }); } catch (e) {
+    try { r = await pedir(`${base}/workflows/${original.id}`, { headers: cab }); } catch (e) {
       throw new Error(`GET ${rotulo(original)}: falha de rede (${motivo(e)}). Nada foi aplicado.`);
     }
     if (!r.ok) throw new Error(`GET ${original.id}: HTTP ${r.status}. Nada foi aplicado.`);
-    const vivo = await r.json();
+    const vivo = await r.json().catch(() => { throw new Error(`GET ${rotulo(original)}: a resposta não é JSON. Nada foi aplicado.`); });
     if (!vivo.updatedAt || vivo.updatedAt !== original.updatedAt) {
       throw new Error(`${rotulo(original)}: editado no n8n depois da exportação (${original.updatedAt} → ${vivo.updatedAt}); exporte de novo. Nada foi aplicado.`);
     }
@@ -60,14 +62,16 @@ export async function aplicarNoN8n(fluxos, { fetchImpl = fetch, base = process.e
   // 2) só então os PUT, um fluxo por vez, cada um devolvido ao estado de antes
   const feitos = [];
   const ja = () => `já aplicados: ${feitos.join(', ') || 'nenhum'}`;
-  const situacao = (novo, agora) => `antes: active=${antes.get(novo.id)}; agora: active=${agora.active}, updatedAt=${agora.updatedAt}`;
+  const situacao = (novo, agora) => (agora
+    ? `antes: active=${antes.get(novo.id)}; agora: active=${agora.active}, updatedAt=${agora.updatedAt}`
+    : `antes: active=${antes.get(novo.id)}; estado ATUAL DESCONHECIDO (não consegui ler o n8n)`);
   for (const { novo } of fluxos) {
     const settings = Object.fromEntries(Object.entries(novo.settings || {}).filter(([k]) => SETTINGS_ACEITAS.includes(k)));
     const perdidas = Object.keys(novo.settings || {}).filter((k) => !SETTINGS_ACEITAS.includes(k));
     if (perdidas.length) aviso(`${rotulo(novo)}: a API pública não aceita estas settings e elas voltam ao padrão: ${perdidas.join(', ')}. Confira no n8n depois.`);
     let r;
     try {
-      r = await fetchImpl(`${base}/workflows/${novo.id}`, {
+      r = await pedir(`${base}/workflows/${novo.id}`, {
         method: 'PUT', headers: cab,
         body: JSON.stringify({ name: novo.name, nodes: novo.nodes, connections: novo.connections, settings }),
       });
@@ -84,13 +88,13 @@ export async function aplicarNoN8n(fluxos, { fetchImpl = fetch, base = process.e
     feitos.push(novo.id); // o PUT já gravou: daqui em diante qualquer erro precisa listar este fluxo em "já aplicados"
     const resposta = await r.json().catch(() => ({}));
     let ativoAgora = resposta.active;
-    if (typeof ativoAgora !== 'boolean') ativoAgora = (await lerEstado(novo.id)).active;
+    if (typeof ativoAgora !== 'boolean') ativoAgora = ((await lerEstado(novo.id)) || {}).active;
     const estavaAtivo = antes.get(novo.id);
     if (!estavaAtivo && ativoAgora !== false) {
       let resp = {};
       let status = 'rede';
       try {
-        const d = await fetchImpl(`${base}/workflows/${novo.id}/deactivate`, { method: 'POST', headers: cab });
+        const d = await pedir(`${base}/workflows/${novo.id}/deactivate`, { method: 'POST', headers: cab });
         status = d.status;
         resp = d.ok ? await d.json().catch(() => ({})) : {};
       } catch (e) { status = `falha de rede: ${motivo(e)}`; }

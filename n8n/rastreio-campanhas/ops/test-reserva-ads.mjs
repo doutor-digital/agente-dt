@@ -322,7 +322,7 @@ test('erro do Graph com response.status (400/190) vai ao log como número, sem U
     assert.equal(saida[0], ERRO);
   } finally { console.log = antes; }
   assert.equal(linhas.length, 1);
-  assert.match(linhas[0], /último erro: 400\)/);
+  assert.match(linhas[0], /erros: reserva1=400, reserva2=400\)/);
   assert.ok(!/SEGREDO|graph\.facebook/.test(linhas[0]));
 });
 
@@ -334,7 +334,32 @@ test('CLI --so <id>: gera/aplica só um fluxo; id fora da lista ou ausente da pa
   const saida = resolve(raiz, 'novo');
   cli('--entrada', entrada, '--saida', saida, '--so', 'kyUteT0dasgmOWfd');
   assert.deepEqual(readdirSync(saida), ['kyUteT0dasgmOWfd.json']);
+  // --so isola o fluxo ANTES do patch: um arquivo estranho na pasta não impede aplicar o escolhido
+  writeFileSync(resolve(entrada, 'estranho.json'), JSON.stringify({ ...fixture, id: 'VeNPwjuOIYgbapdV', name: 'DD · Rastreio CTWA · Petrópolis' }));
+  cli('--entrada', entrada, '--saida', resolve(raiz, 'novo2'), '--so', '2bBAZljomcdn72n5');
+  assert.deepEqual(readdirSync(resolve(raiz, 'novo2')), ['2bBAZljomcdn72n5.json']);
+  assert.throws(() => cli('--entrada', entrada, '--saida', resolve(raiz, 'novo3')), (e) => /fora da lista fechada/.test(String(e.stderr))); // sem --so a pasta inteira precisa passar
+  // flag sem valor nunca vira "aplica tudo"
+  for (const args of [['--so'], ['--so', '--put']]) {
+    assert.throws(() => cli('--entrada', entrada, '--saida', resolve(raiz, 'nx'), ...args), (e) => /--so precisa de um valor/.test(String(e.stderr)));
+  }
   for (const [so, re] of [['2p7jyjdK5bu4J3iX', /não é um dos 17/], ['byDObl5viTi7f0Su', /não está na pasta/]]) {
     assert.throws(() => cli('--entrada', entrada, '--saida', resolve(raiz, 'x-' + so), '--so', so), (e) => re.test(String(e.stderr)));
   }
+});
+
+test('estado desconhecido aparece como DESCONHECIDO (não "active=undefined"); GET com corpo que não é JSON cita o fluxo; todo pedido leva signal de prazo', async () => {
+  const { aplicarNoN8n } = await import('../../lib-n8n-put.mjs');
+  const f = fluxo('imperatriz', '2026-12-01', true);
+  let sinais = 0;
+  const fetchImpl = async (url, o = {}) => {
+    if (o.signal) sinais += 1;
+    if (o.method === 'PUT') throw new TypeError('fetch failed');
+    if (sinais > 1) throw new TypeError('fetch failed'); // a leitura de diagnóstico também cai
+    return { ok: true, status: 200, json: async () => ({ id: 'imperatriz', updatedAt: '2026-12-01', active: true }) };
+  };
+  await assert.rejects(aplicarNoN8n([par(f)], { ...OPC, fetchImpl, aviso: () => {} }), /estado ATUAL DESCONHECIDO/);
+  assert.ok(sinais >= 3);
+  const html = async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token <'); } });
+  await assert.rejects(aplicarNoN8n([par(f)], { ...OPC, fetchImpl: html }), /GET imperatriz \(imperatriz\): a resposta não é JSON\. Nada foi aplicado/);
 });
