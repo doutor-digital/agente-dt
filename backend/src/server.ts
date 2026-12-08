@@ -94,6 +94,7 @@ import { startCartoesParaJuntarWorker, stopCartoesParaJuntarWorker } from './lib
 import { startTipoLeadChegadaWorker, stopTipoLeadChegadaWorker } from './lib/tipo-lead-chegada-worker.js';
 import { startLigacaoWhatsappWorker, stopLigacaoWhatsappWorker } from './controllers/ligacao-whatsapp.controller.js';
 import { startChatwootReguaWorker, stopChatwootReguaWorker } from './lib/chatwoot-regua-worker.js';
+import { startRevisaoDiariaWorker, stopRevisaoDiariaWorker } from './lib/revisao-diaria-worker.js';
 import { startVigiaDeCaixa, stopVigiaDeCaixa } from './lib/caixa-vigia.js';
 import { startAgendadosSemPixWorker, stopAgendadosSemPixWorker } from './lib/agendados-sem-pix-worker.js';
 import { contaChatwootDoAmbiente, criarContextoChatwoot } from './mcp-remoto/chatwoot.js';
@@ -372,6 +373,7 @@ async function main(): Promise<void> {
       startPreencheCamposWorker();
       startBlingRenovacaoWorker();
       startChatwootReguaWorker();
+      startRevisaoDiariaWorker(); // sinais de erro + revisão das 7h: nasce desligada (CHATWOOT_SINAIS_SLUGS), só Parauapebas, só lê
       startVigiaDeCaixa(criarContextoChatwoot(contaChatwootDoAmbiente())); // vigia de caixa parada: nasce em seco (chave por unidade)
       startAgendadosSemPixWorker(); // lista da manhã «agendados sem Pix» (chave por unidade; nasce em seco; sem PLUGGY_ITENS não faz nada)
       startCrmTarefasWorker();
@@ -416,6 +418,7 @@ async function main(): Promise<void> {
       stopPreencheCamposWorker();
       stopBlingRenovacaoWorker();
       stopChatwootReguaWorker();
+      stopRevisaoDiariaWorker();
       stopVigiaDeCaixa();
       stopAgendadosSemPixWorker();
       stopCrmTarefasWorker();

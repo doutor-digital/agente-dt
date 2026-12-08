@@ -136,14 +136,19 @@ export async function kapsoProxyHandler(req: Request, res: Response, deps: { fet
   const t = setTimeout(() => ctrl.abort(), LIMITE_MS);
   try {
     let r: globalThis.Response | undefined;
-    for (const url of urls) {
+    for (const [i, url] of urls.entries()) {
       r = await (deps.fetch ?? fetch)(url, {
         method: metodo,
         headers: { 'X-API-Key': chave, ...(comCorpo ? { 'Content-Type': 'application/json' } : {}) },
         body: comCorpo ? JSON.stringify(req.body) : undefined,
         signal: ctrl.signal,
       });
-      if (r.status !== 404) break;
+      // 404 = número sem configuração no Kapso; 400 = «Object with ID … does not exist» — a mídia é de OUTRO número
+      // (medido 08/12/2026: áudio do 0153 pedido com o 5883 dava 400, o laço parava ali e o áudio entrava VAZIO no Chatwoot).
+      // Nos dois casos, tenta o próximo número; o último responde como vier.
+      const tentaOutro = ehMidia && (r.status === 404 || r.status === 400) && i < urls.length - 1;
+      if (!tentaOutro) break;
+      await r.body?.cancel().catch(() => undefined);
     }
     if (!r) throw new Error('sem resposta');
     const tipo = r.headers.get('content-type') ?? '';

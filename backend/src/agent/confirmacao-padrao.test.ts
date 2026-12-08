@@ -367,8 +367,8 @@ test('PROMESSA: «Agendado ✔» escrito pelo modelo SEM marcar nada é promessa
   assert.ok(reservaSemMarcar(sem, { marcouAgora: false, consultasValidas: ['2026-11-18T09:00'] }), 'há consulta, mas de OUTRO dia/hora: barra');
   assert.equal(reservaSemMarcar(sem, { marcouAgora: false, consultasValidas: ['2026-11-17T15:00'] }), null, 'a consulta que existe é exatamente esta');
   // o molde da unidade com outra primeira linha também vale
-  assert.ok(reservaSemMarcar('Reservado!\nAvaliação: 17 de novembro às 15h', { marcouAgora: false, primeiraLinhaDoModelo: 'Reservado!' }));
-  assert.equal(reservaSemMarcar('Reservado!\nAvaliação: 17 de novembro às 15h', { marcouAgora: false }), null, 'sem o molde da unidade, só «Agendado ✔» vale');
+  assert.ok(reservaSemMarcar('Reservado!\nTudo certo com o seu horário.', { marcouAgora: false, primeiraLinhaDoModelo: 'Reservado!' }));
+  assert.equal(reservaSemMarcar('Reservado!\nTudo certo com o seu horário.', { marcouAgora: false }), null, 'sem o molde da unidade, só «Agendado ✔» (e a linha «Avaliação: dia às hora») vale');
   // 3) a validação antes de enviar (Tatuí a tem ligada)
   const achados = validarResposta({
     texto: sem,
