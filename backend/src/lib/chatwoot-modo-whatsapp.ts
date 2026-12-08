@@ -33,6 +33,7 @@
  * Dependências do Chatwoot 4.19.1 (o que quebra se atualizar): ver os seletores em CSS_MODO_WHATSAPP e o JS; todos falham «aberto» (sem efeito, nunca sem tela).
  */
 
+import { CSS_LOTE3, logicaLote3Js } from './chatwoot-aparencia-lote3.js';
 import { logicaCrmEnxutoJs } from './chatwoot-crm-enxuto-logica.js';
 import { CSS_APARENCIA_WA, logicaAparenciaJs } from './chatwoot-aparencia-wa.js';
 
@@ -536,6 +537,67 @@ const MODO_JS = String.raw`(function(){
   function desktop(){ return !!(window.matchMedia && window.matchMedia('(min-width:768px)').matches); }
   function enterLigado(){ return ligado() && desktop(); }
 
+  // ── LOTE 3 da aparência «WhatsApp Web» (só com a escolha ligada: html[data-dd-wap]): áudio do Android, «Rascunho:», Arquivar e data flutuante ───────────────
+  // Só marca atributos nos nós do Chatwoot; cria 1 div de transcrição por balão de áudio e 1 nó para a data flutuante. Nenhuma escrita no Chatwoot. Tudo some quando a escolha volta a «Atual».
+  __LOTE3__
+  var l3Ativo = false, pillDF = null, pillAte = 0;
+  function wapLigado(){ return document.documentElement.hasAttribute('data-dd-wap'); }
+  function duracaoAudios(){
+    var ts = document.querySelectorAll('[data-bubble-name=audio] .skip-context-menu > div > .tabular-nums');
+    for (var i = 0; i < ts.length; i++) { var d = L3.duracaoDe(ts[i].textContent); if (d) { if (ts[i].getAttribute('data-wap-dur') !== d) ts[i].setAttribute('data-wap-dur', d); } else if (ts[i].hasAttribute('data-wap-dur')) ts[i].removeAttribute('data-wap-dur'); }
+  }
+  // a nota «Transcrição do áudio» (vem logo depois do balão) passa para DENTRO do balão do áudio e a nota some; sem texto ou com a marca do dia, a nota fica como está
+  function transcricaoNoBalao(){
+    var ns = document.querySelectorAll('ul.conversation-panel > .message-bubble-container');
+    for (var i = 0; i < ns.length; i++) {
+      var n = ns[i]; if (n.hasAttribute('data-wap-tr-nota') || n.hasAttribute('data-dd-dia')) continue;
+      var tx = String(n.textContent || ''); if (!/Transcrição do áudio/i.test(tx) || n.querySelector('audio')) continue;
+      var a = n.previousElementSibling; for (var k = 0; k < 5 && a && !a.querySelector('audio'); k++) a = a.previousElementSibling;
+      var bolha = a && a.querySelector('audio') && a.querySelector('.left-bubble, .right-bubble'); if (!bolha) continue;
+      var pr = n.querySelector('.prose'), texto = L3.textoDaTranscricao(pr ? pr.textContent : tx); if (!texto) continue;
+      if (!bolha.querySelector('[data-wap-tr]')) { var d = document.createElement('div'); d.setAttribute('data-wap-tr', ''); d.textContent = texto; bolha.appendChild(d); }
+      n.setAttribute('data-wap-tr-nota', '');
+    }
+  }
+  function rascunhosNaLista(){
+    var rs; try { rs = L3.rascunhosDe(localStorage.getItem('draftMessages')); } catch (e) { rs = {}; }
+    var s = loja(), cs = (s && s.getters && s.getters.getAllConversations) || [], porNome = {}, i;
+    for (i = 0; i < cs.length; i++) { var nm = String(((cs[i].meta || {}).sender || {}).name || '').replace(/^\s+|\s+$/g, '').toLowerCase(); if (nm && !porNome[nm]) porNome[nm] = cs[i]; }
+    var linhas = document.querySelectorAll('.conversations-list .relative.flex.items-start');
+    for (i = 0; i < linhas.length; i++) {
+      var pv = linhas[i].querySelector('div.leading-6'); if (!pv) continue;
+      var h = linhas[i].querySelector('h4'), c = h && porNome[String(h.textContent || '').replace(/^\s+|\s+$/g, '').toLowerCase()], t = c && rs[c.id];
+      if (t) { if (pv.getAttribute('data-wap-rasc') !== t) pv.setAttribute('data-wap-rasc', t); } else if (pv.hasAttribute('data-wap-rasc')) pv.removeAttribute('data-wap-rasc');
+    }
+  }
+  function rotuloResolver(){
+    var ras = document.querySelectorAll('.resolve-actions');
+    for (var i = 0; i < ras.length; i++) {
+      var sp = ras[i].querySelector('button span.truncate'), r = L3.rotuloArquivar(sp ? sp.textContent : '');
+      if (r) { if (ras[i].getAttribute('data-wap-arq') !== r) ras[i].setAttribute('data-wap-arq', r); } else if (ras[i].hasAttribute('data-wap-arq')) ras[i].removeAttribute('data-wap-arq');
+    }
+  }
+  // data flutuante: chamada pelo ouvinte de rolagem que já existe; some sozinha na próxima passada depois de ~1,3 s (sem timer)
+  function dataFlutuante(sc){
+    if (!wapLigado() || !sc || !sc.getBoundingClientRect) return;
+    var r = sc.getBoundingClientRect(), rot = null, cs = sc.querySelectorAll('[data-dd-dia]');
+    for (var i = 0; i < cs.length; i++) { if (cs[i].getBoundingClientRect().top <= r.top + 40) rot = cs[i].getAttribute('data-dd-dia'); else break; }
+    if (!pillDF) { pillDF = document.createElement('div'); pillDF.setAttribute('data-wap-dataflut', ''); document.body.appendChild(pillDF); }
+    if (!rot) { pillDF.removeAttribute('data-on'); pillAte = 0; return; }
+    pillDF.textContent = rot; pillDF.style.left = Math.round(r.left + r.width / 2) + 'px'; pillDF.style.top = Math.round(r.top + 10) + 'px'; pillDF.setAttribute('data-on', ''); pillAte = Date.now() + 1300;
+  }
+  function limparLote3(){
+    var ts = document.querySelectorAll('[data-wap-tr]'); for (var i = 0; i < ts.length; i++) if (ts[i].parentNode) ts[i].parentNode.removeChild(ts[i]);
+    var as = document.querySelectorAll('[data-wap-tr-nota],[data-wap-rasc],[data-wap-arq],[data-wap-dur]');
+    for (var k = 0; k < as.length; k++) { as[k].removeAttribute('data-wap-tr-nota'); as[k].removeAttribute('data-wap-rasc'); as[k].removeAttribute('data-wap-arq'); as[k].removeAttribute('data-wap-dur'); }
+    if (pillDF && pillDF.parentNode) pillDF.parentNode.removeChild(pillDF); pillDF = null; pillAte = 0;
+  }
+  function atualizarLote3(){
+    if (!wapLigado()) { if (l3Ativo) { l3Ativo = false; limparLote3(); } return; }
+    l3Ativo = true;
+    duracaoAudios(); transcricaoNoBalao(); rascunhosNaLista(); rotuloResolver();
+    if (pillDF && pillAte && Date.now() > pillAte) { pillDF.removeAttribute('data-on'); pillAte = 0; }
+  }
   function garantirEstilo(){
     if (document.querySelector('style[' + ESTILO + ']')) return;
     var st = document.createElement('style'); st.setAttribute(ESTILO, '1'); st.textContent = CSS;
@@ -2264,7 +2326,8 @@ const MODO_JS = String.raw`(function(){
       try { relogioNaLista(); } catch (e) {}
       try { instalarApp(); } catch (e) {}
       try { atualizarAparencia(); } catch (e) {}
-    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} }
+      try { atualizarLote3(); } catch (e) {}
+    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} }
     estava = on;
   }
   try {
@@ -2277,7 +2340,7 @@ const MODO_JS = String.raw`(function(){
     document.addEventListener('mouseout', esconderDica, true);
     document.addEventListener('focusin', focoNoIcone, true);
     document.addEventListener('focusout', focoSaiu, true);
-    document.addEventListener('scroll', function(e){ var a = e.target; if (ligado() && a && a.classList && a.classList.contains('conversation-panel')) { try { atualizarFim(); } catch (x) {} } }, { capture: true, passive: true });
+    document.addEventListener('scroll', function(e){ var a = e.target; if (ligado() && a && a.classList && a.classList.contains('conversation-panel')) { try { atualizarFim(); } catch (x) {} try { dataFlutuante(a); } catch (x) {} } }, { capture: true, passive: true });
   } catch (e) {}
   try { if (window.addEventListener) window.addEventListener('message', avisoDoPainel, false); } catch (e) {}
   try { if (window.addEventListener) { window.addEventListener('beforeinstallprompt', antesDeInstalar, false); window.addEventListener('appinstalled', depoisDeInstalar, false); } } catch (e) {}
@@ -2292,5 +2355,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__AGENTE__').join(seguro(agente));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__AGENTE__').join(seguro(agente));
 }
