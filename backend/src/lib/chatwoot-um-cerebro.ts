@@ -432,7 +432,19 @@ export interface ResultadoDoPortao {
  * Passou de `MAX_RECUSAS_POR_CHAVE`, o portão para de gastar o modelo nessa mensagem: o lembrete segue com o pronto, a retomada espera sem pedir texto.
  */
 export const MAX_RECUSAS_POR_CHAVE = 2;
-const recusasPorChave = new Map<string, number>();
+/** a contagem vale 24 h: depois disso a Sofia pode tentar de novo (o dado da agenda pode ter mudado) */
+export const VALIDADE_DAS_RECUSAS_MS = 24 * 3_600_000;
+const recusasPorChave = new Map<string, { n: number; ate: number }>();
+/** quantas recusas valem agora para esta chave (a vencida é esquecida) */
+function recusasVigentes(k: string, agora: number): number {
+  const r = recusasPorChave.get(k);
+  if (!r) return 0;
+  if (r.ate <= agora) {
+    recusasPorChave.delete(k);
+    return 0;
+  }
+  return r.n;
+}
 const chaveDaRecusa = (a: { caixa: number; conversa: number; regra: string; chave: string }): string => `${a.caixa}|${a.conversa}|${a.regra}|${a.chave}`;
 /** Só para teste. */
 export const esquecerRecusas = (): void => recusasPorChave.clear();
@@ -471,7 +483,7 @@ export async function passarPeloPortao(porta: PortaDoCerebro, a: { caixa: number
   let textoNovo: string | null = null;
   if (v.tipo === 'adaptar' && v.via === 'sofia') {
     const kRecusa = chaveDaRecusa(a);
-    const desistiu = (recusasPorChave.get(kRecusa) ?? 0) >= MAX_RECUSAS_POR_CHAVE;
+    const desistiu = recusasVigentes(kRecusa, Date.now()) >= MAX_RECUSAS_POR_CHAVE;
     if (desistiu) recusa = rotuloDaRecusa('sofia-recusada-2-vezes');
     const cabe = desistiu ? false : a.gastarAdaptacao ? a.gastarAdaptacao() : true;
     textoNovo = cabe ? await porta.continuar(a.conversa, v.pedido).catch(() => null) : null;
@@ -487,8 +499,12 @@ export async function passarPeloPortao(porta: PortaDoCerebro, a: { caixa: number
         textoNovo = null;
       }
       if (recusa) {
-        if (recusasPorChave.size > 5000) recusasPorChave.clear();
-        recusasPorChave.set(kRecusa, (recusasPorChave.get(kRecusa) ?? 0) + 1);
+        // o SECO não conta: ele roda a Sofia de mentira, e as recusas dele não podem fazer o LIGADO desistir antes de tentar
+        if (modo === 'ligado') {
+          if (recusasPorChave.size > 5000) recusasPorChave.clear();
+          const agora = Date.now();
+          recusasPorChave.set(kRecusa, { n: recusasVigentes(kRecusa, agora) + 1, ate: agora + VALIDADE_DAS_RECUSAS_MS });
+        }
       } else {
         recusasPorChave.delete(kRecusa);
       }

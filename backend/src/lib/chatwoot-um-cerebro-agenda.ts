@@ -76,7 +76,12 @@ function comparar(a: { regra: string; alvo: { data: string; hora: string | null 
     const faltou = noHorario.find((s) => situacaoDoChatwoot(s) === 'Não compareceu');
     const outra = noHorario.map(veio).find((c) => c && c.situacao !== 'Não compareceu' && c.situacao !== 'Remarcado');
     if (!faltou && noHorario.some((x) => situacaoDoChatwoot(x) === 'Remarcado')) return { tipo: 'sem-confirmar', detalhe: 'o registro da falta está Remarcado: a franquia pode ter movido o horário' };
-    if (!faltou && outra) return { tipo: 'mudou', detalhe: `a franquia agora diz ${curto(outra)} para a consulta que o campo dá como falta`, consulta: outra };
+    // Só ATENDIDO ou DESMARCADO provam mudança. A clínica aperta «Não veio» no CRM (`chatwoot-crm-enxuto-logica`, outro escritor do mesmo campo) e a
+    // franquia pode seguir com AGENDADO/CONFIRMADO num horário que já passou: isso é a franquia atrasada, não o paciente que apareceu. Todo o resto: sem-confirmar.
+    if (!faltou && outra) {
+      if (outra.situacao === 'Atendido' || outra.situacao === 'Desmarcado') return { tipo: 'mudou', detalhe: `a franquia agora diz ${curto(outra)} para a consulta que o campo dá como falta`, consulta: outra };
+      return { tipo: 'sem-confirmar', detalhe: `a franquia ainda diz ${curto(outra)} num horário que já passou: pode ser só o «Não veio» do CRM que ela não recebeu` };
+    }
     // (`sessao-falta` hoje não chega aqui: a chave `faltou-sessao@…` traz o dia da MUDANÇA do campo, `alvoDaMensagem` devolve null e a conferência diz «nao-se-aplica»; a ressalva fica por defesa)
     // «já tem outra consulta marcada» só vale para a falta de CONSULTA (avaliação). Na falta de SESSÃO o paciente em tratamento já tem as próximas marcadas (o normal de um pacote): isso não é remarcar
     const nova = a.regra.startsWith('sessao-falta') ? undefined : dePeDepois.map(veio).find((c): c is ConsultaDaFranquia => !!c && (c.data > dia.iso || (c.data === dia.iso && (c.hora ?? '') > (horaCampo ?? ''))));
@@ -217,6 +222,8 @@ export function criarConferidor(portas: PortasDaFranquia, opcoes: { teto?: numbe
             continue;
           }
           if (f.length === 1 && mesmoTelefone(f[0]!, fone)) donos.push(n);
+          // o cadastro tem MAIS de um WhatsApp e um deles é o desta conversa (cadastro duplicado, mãe no mesmo número): não dá para dizer quem é o dono
+          else if (f.length > 1 && f.some((x) => mesmoTelefone(x, fone))) nomeDoDiaSemResposta = true;
         }
         if (!donos.length) return { tipo: 'sem-confirmar', detalhe: semSaber ? `não consultei o cadastro de ${semSaber} nome(s) da agenda (teto de ${teto} chamadas ou franquia fora)` : 'ninguém na agenda da janela tem este telefone' };
         const lista = agenda.schedules.filter((s) => donos.includes(normalizar(s.clientName)));

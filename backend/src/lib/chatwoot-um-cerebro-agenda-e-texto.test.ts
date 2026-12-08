@@ -545,3 +545,45 @@ test('endereço cadastrado com abreviação («R. das Flores», «Trav.», «Av.
   assert.equal(recusarTexto('Fica na Avenida Brasil, 5.', com('Av. Brasil, 5')), null);
   assert.equal(recusarTexto('Fica na Rua Outra, 100.', com('R. das Flores, 100, Centro'))?.motivo, 'endereco-outro', 'rua diferente continua recusada');
 });
+
+// ── sondas L e M do sênior (3ª rodada) ───────────────────────────────────────────────────────────────────────
+
+test('SONDA M: na falta, só ATENDIDO ou DESMARCADO provam mudança; AGENDADO/CONFIRMADO no horário que já passou é a franquia atrasada (o «Não veio» do CRM)', () => {
+  for (const regra of ['falta-48h', 'falta-mesmo-dia']) {
+    const f = (status: string) => compararComAFranquia({ regra, alvo: { data: '2026-12-05', hora: '10:00' }, hoje: '2026-12-07', lista: [agendamento({ dia: '2026-12-05', hora: '10:00', status })] });
+    assert.equal(f('AGENDADO').tipo, 'sem-confirmar', `${regra} AGENDADO`);
+    assert.equal(f('CONFIRMADO').tipo, 'sem-confirmar', `${regra} CONFIRMADO`);
+    assert.equal(f('ATENDIDO').tipo, 'mudou', `${regra} ATENDIDO`);
+    assert.equal(f('DESMARCADO').tipo, 'mudou', `${regra} DESMARCADO`);
+    assert.equal(f('NAO COMPARECEU').tipo, 'confere', `${regra} a falta que a franquia também tem`);
+  }
+  // e com outra consulta de pé no futuro (paciente em tratamento): o horário velho ainda AGENDADO também não cala
+  const comFutura = [agendamento({ dia: '2026-12-05', hora: '10:00', status: 'AGENDADO' }), agendamento({ dia: '2026-12-12', hora: '10:00', status: 'AGENDADO', idSchedule: 2 })];
+  assert.equal(compararComAFranquia({ regra: 'falta-48h', alvo: { data: '2026-12-05', hora: '10:00' }, hoje: '2026-12-07', lista: comFutura }).tipo, 'sem-confirmar');
+});
+
+test('SONDA L: o cadastro da dona tem DOIS WhatsApp (um é o da conversa) e a mãe no mesmo telefone tem consulta em outro dia: incompleta, não «mudou»', async () => {
+  const agenda = [agendamento({ dia: '2026-12-08', hora: '14:30', nome: 'Filha Teste' }), agendamento({ dia: '2026-12-15', hora: '09:00', nome: 'Mae Teste', idSchedule: 2 })];
+  const clientes: Cadastro[] = [{ idClient: 1, name: 'Filha Teste', whatsapp: FONE }, { idClient: 3, name: 'Filha Teste', whatsapp: '5594988887777' }, { idClient: 2, name: 'Mae Teste', whatsapp: FONE }];
+  const r = await criarConferidor(franquiaFalsa({ agenda, clientes }).portas, semPausa).conferir(pedido());
+  assert.equal(r.tipo, 'sem-confirmar');
+});
+
+test('recusas por chave: o SECO não conta e a contagem vence em 24 h', async (t) => {
+  const agora = new Date('2026-12-07T15:00:00Z');
+  const e: EstadoReal = { ...estadoDoLembrete(), agora, linhas: [L('paciente', new Date(agora.getTime() - 20 * H)), L('humano', new Date(agora.getTime() - 19 * H))], attrs: { etapa: 'Perdido' } };
+  const f = portaFalsa(e, { sofia: 'Oi! Surgiu uma vaga amanhã às 15h para você, posso reservar?' });
+  const a = { caixa: 3, conversa: 7, regra: 'followup-48h', chave: 'f1', texto: 'Oi, tudo bem?', foraDaJanela: false };
+  // 5 recusas em SECO não fazem o LIGADO desistir
+  const seco = { ...f.porta, estado: 'seco' as const };
+  for (let i = 0; i < 5; i++) await passarPeloPortao(seco, a);
+  assert.equal(f.pedidos.length, 5);
+  assert.equal((await passarPeloPortao(f.porta, a))?.recusa, 'texto-recusado:promessa-de-vaga', 'o ligado ainda tenta (as do seco não contaram)');
+  assert.equal((await passarPeloPortao(f.porta, a))?.recusa, 'texto-recusado:promessa-de-vaga');
+  assert.equal((await passarPeloPortao(f.porta, a))?.recusa, 'texto-recusado:sofia-recusada-2-vezes');
+  // 24 h depois a contagem vence e a Sofia volta a ser chamada
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 25 * H });
+  const antes = f.pedidos.length;
+  assert.equal((await passarPeloPortao(f.porta, a))?.recusa, 'texto-recusado:promessa-de-vaga');
+  assert.equal(f.pedidos.length, antes + 1);
+});
