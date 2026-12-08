@@ -11,6 +11,7 @@
  *
  * O CORTE é por CONTATO, não por conversa: só vale o que veio ANTES da 1ª mensagem NATIVA do contato em qualquer conversa das caixas da unidade (um paciente que volta depois abre
  * outra conversa, e o que está nativa na anterior não pode voltar como «antigo»). Cada conversa lê as 100 mais antigas (`messages?after=0`, medido em produção: bate com o mínimo do banco).
+ * Limite: só se enxergam as conversas do MESMO contato do Chatwoot que a pessoa pode ver (contato duplicado, com e sem o 9º dígito, não é juntado).
  * `primeira` é a 1ª mensagem da conversa ABERTA (a âncora): a tela só põe o histórico quando ela já está na tela (o Chatwoot carrega as antigas aos poucos).
  */
 import type { Request, Response } from 'express';
@@ -136,14 +137,18 @@ export async function historicoConversaHandler(req: Request, res: Response): Pro
       return;
     }
     let corte: number | null = atual?.corte ?? null;
-    for (const outra of await outrasConversas(a, contato, conversa, portaDoHistorico.caixasDaUnidade(unidade))) {
-      const p = await primeiraDaConversa(a, conta, outra);
-      if (p === 'incerta') {
-        res.json(vazio);
-        return;
-      }
-      if (p && (corte === null || p.corte < corte)) corte = p.corte;
-    }
+    // as conversas anteriores em paralelo; uma que o Chatwoot não mostra a esta pessoa (403/404: apagada, outra caixa) ou só de atividade não entra na conta; falha de verdade (429/5xx/rede) vira 502
+    const anteriores = await outrasConversas(a, contato, conversa, portaDoHistorico.caixasDaUnidade(unidade));
+    const lidas = await Promise.all(
+      anteriores.map((id) =>
+        primeiraDaConversa(a, conta, id).catch((e) => {
+          const status = (e as { status?: number })?.status;
+          if (status === 403 || status === 404) return null;
+          throw e;
+        }),
+      ),
+    );
+    for (const p of lidas) if (p && p !== 'incerta' && (corte === null || p.corte < corte)) corte = p.corte;
     const m = montarHistorico(linhas, corte === null ? null : new Date(corte * 1000));
     res.json({ mensagens: m.itens, primeira: atual?.primeira ?? null, corte, truncado: m.truncado });
   } catch (e) {

@@ -45,7 +45,14 @@ for a in "$@"; do
   esac
 done
 [ -n "$MODO" ] || { echo "diga o que fazer: --tabela, --seco ou --gravar"; exit 2; }
-if [ "$MODO" = "--gravar" ] && [[ "$EXTRA" != *"--ate-kapso="* || "$EXTRA" != *"--ate-sofia="* ]]; then echo "RECUSO: --gravar exige o corte de cada fonte (--ate-kapso=<número>=<instante> para CADA número e --ate-sofia=<instante>; ver o cabeçalho): sem isso entrariam mensagens que já são nativas."; exit 2; fi
+if [ "$MODO" = "--gravar" ]; then
+  FONTES="kapso,sofia"; [[ "$EXTRA" =~ --fontes=([a-z,]+) ]] && FONTES="${BASH_REMATCH[1]}"
+  FALTA=""
+  [[ ",$FONTES," == *",kapso,"* && "$EXTRA" != *"--ate-kapso="* ]] && FALTA+=" --ate-kapso=<número>=<instante> (CADA número)"
+  [[ ",$FONTES," == *",sofia,"* && "$EXTRA" != *"--ate-sofia="* ]] && FALTA+=" --ate-sofia=<instante>"
+  [[ ",$FONTES," == *",kommo,"* && "$EXTRA" != *"--ate-kommo="* ]] && FALTA+=" --ate-kommo=<instante>"
+  [ -z "$FALTA" ] || { echo "RECUSO: --gravar exige o corte de cada fonte usada; falta:$FALTA (ver o cabeçalho): sem isso entrariam mensagens que já são nativas."; exit 2; }
+fi
 
 AGENTE="A=\$(docker ps --filter 'name=ddagent_agent' --format '{{.CreatedAt}}|{{.ID}}' | sort -r | head -1 | cut -d'|' -f2); [ -n \"\$A\" ] || { echo 'ERRO: não achei o contêiner ddagent_agent'; exit 1; }"
 

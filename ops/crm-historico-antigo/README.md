@@ -9,7 +9,7 @@ A tela nasce **DESLIGADA** (com a tabela vazia, ligada gastaria uma leitura por 
 1. Conferir a tabela e medir os cortes: `bash ops/historico-antigo-crm-joao.sh --cortes` (1ª mensagem nativa de cada caixa, só leitura).
 2. `bash ops/historico-antigo-crm-joao.sh --seco $CORTES` (conta, não grava).
 3. `bash ops/historico-antigo-crm-joao.sh --gravar $CORTES`, com os cortes POR FONTE (o `--gravar` recusa sem eles; **não existe um instante único**), medidos em 08/12/2026:
-   - 5883 (Kapso `1212928641906230`, caixa 3): `2026-05-18T11:53:41Z` — a caixa 3 já tem as mensagens do 5883 desde 18/05, então pelo corte **nada** do 5883 entra (tudo é nativo).
+   - 5883 (Kapso `1212928641906230`, caixa 3): `2026-05-18T11:53:41Z` — a 1ª mensagem nativa da caixa 3 é de 18/05 e o Kapso do 5883 só tem mensagens de 18/05 em diante: o seco mediu **0** do 5883 a importar (19.492 lidas, todas no corte ou depois). O corte só descarta o que veio NELE ou depois: confira esse zero no `--seco` antes do `--gravar`. Não foi conferido telefone a telefone que todo paciente do 5883 tem conversa na caixa 3.
    - 0153 (Kapso `1143581958837087`, caixa 10): `2026-12-07T15:52:56Z` — a caixa 10 nasceu nesse instante; o que veio antes é histórico.
    - Sofia: `2026-12-07T15:52:56Z`. Kommo (quando houver token): o mesmo.
    - `CORTES="--ate-kapso=1212928641906230=2026-05-18T11:53:41Z,1143581958837087=2026-12-07T15:52:56Z --ate-sofia=2026-12-07T15:52:56Z"`

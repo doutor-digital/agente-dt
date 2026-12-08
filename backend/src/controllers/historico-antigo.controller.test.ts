@@ -14,7 +14,7 @@ process.env.KOMMO_SUBDOMAIN ??= 'teste';
 process.env.KOMMO_ACCESS_TOKEN ??= 'token-de-teste-123';
 process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
 
-const cw = { conversa: {} as Record<string, unknown>, mensagens: [] as unknown[], conversasDoContato: [] as unknown[], mensagensPorConversa: {} as Record<number, unknown[]>, consultasDoContato: 0, metodos: [] as string[], consultasDeMensagens: 0, conversaStatus: 200, mensagensStatus: 200 };
+const cw = { conversa: {} as Record<string, unknown>, mensagens: [] as unknown[], conversasDoContato: [] as unknown[], mensagensPorConversa: {} as Record<number, unknown[]>, statusPorConversa: {} as Record<number, number>, consultasDoContato: 0, metodos: [] as string[], consultasDeMensagens: 0, conversaStatus: 200, mensagensStatus: 200 };
 globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
   const u = String(url);
   const headers = (init?.headers ?? {}) as Record<string, string>;
@@ -31,7 +31,7 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
     if (conv[2] === '/messages') {
       cw.consultasDeMensagens++;
       assert.match(u, /after=0/, 'o corte pede as mais antigas');
-      return new Response(JSON.stringify({ payload: cw.mensagensPorConversa[Number(conv[1])] ?? cw.mensagens }), { status: cw.mensagensStatus });
+      return new Response(JSON.stringify({ payload: cw.mensagensPorConversa[Number(conv[1])] ?? cw.mensagens }), { status: cw.statusPorConversa[Number(conv[1])] ?? cw.mensagensStatus });
     }
     return new Response(JSON.stringify(cw.conversa), { status: cw.conversaStatus });
   }
@@ -62,6 +62,7 @@ function preparar(c: Record<string, unknown> = conversa(), linhas = [linha('a', 
   cw.metodos = [];
   cw.conversasDoContato = [];
   cw.mensagensPorConversa = {};
+  cw.statusPorConversa = {};
   cw.consultasDoContato = 0;
   cw.consultasDeMensagens = 0;
   cw.conversaStatus = 200;
@@ -252,11 +253,19 @@ test('contato com 1 conversa só: o corte é o da própria conversa (igual a ant
   assert.deepEqual(r.corpo.mensagens.map((m: { texto: string }) => m.texto), ['t-a', 't-b']);
 });
 
-test('a conversa anterior do contato falha ao ler: 502 (nunca um corte inventado)', async () => {
+test('a conversa anterior falha de verdade (500): 502, nunca um corte inventado; se o Chatwoot não a mostra a esta pessoa (404), ela não entra na conta e o histórico continua', async () => {
   preparar();
   cw.conversasDoContato = [{ id: 20, inbox_id: 3 }];
-  cw.mensagensStatus = 500;
+  cw.statusPorConversa = { 20: 500 };
   const r = resp();
   await historicoConversaHandler(req({ conversa: '31' }), asRes(r));
   assert.equal(r.codigo, 502);
+  preparar();
+  cw.conversasDoContato = [{ id: 20, inbox_id: 3 }];
+  cw.statusPorConversa = { 20: 404 };
+  const r2 = resp();
+  await historicoConversaHandler(req({ conversa: '31' }), asRes(r2));
+  assert.equal(r2.codigo, 200);
+  assert.equal(r2.corpo.corte, CORTE);
+  assert.deepEqual(r2.corpo.mensagens.map((m: { texto: string }) => m.texto), ['t-a', 't-b']);
 });

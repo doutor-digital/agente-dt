@@ -1,5 +1,5 @@
 -- Histórico antigo do paciente no CRM novo (08/12/2026). Só CRIA uma tabela nova; não toca em nada existente.
--- Roda no deploy (`prisma migrate deploy` no boot do contêiner); `IF NOT EXISTS` deixa repetir sem efeito. Nunca migrate dev/reset (o banco tem drift).
+-- Aplicar à mão (o banco tem drift: nunca migrate dev/reset): db execute + migrate resolve --applied.
 CREATE TABLE IF NOT EXISTS "chatwoot_historico_antigo" (
   "id" TEXT NOT NULL,
   "conta_id" INTEGER NOT NULL,
