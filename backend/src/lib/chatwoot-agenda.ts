@@ -221,6 +221,17 @@ export function whatsDoCadastro(clientes: Array<{ name: string | null; whatsapp:
 // ── o worker ───────────────────────────────────────────────────────────────────────────────────────
 
 const cacheNome = new Map<string, { fones: string[]; ate: number }>();
+/**
+ * O cache «nome (normalizado) → WhatsApp do cadastro» (6 h) é um só: o portão `chatwoot-um-cerebro` lê (e preenche) o MESMO, para achar a pessoa pelo telefone sem
+ * repetir as buscas que esta automação já fez.
+ */
+export function fonesDoNomeEmCache(slug: string, nomeNormalizado: string): string[] | undefined {
+  const c = cacheNome.get(`${slug}:${nomeNormalizado}`);
+  return c && c.ate > Date.now() ? c.fones : undefined;
+}
+export function guardarFonesDoNome(slug: string, nomeNormalizado: string, fones: string[]): void {
+  cacheNome.set(`${slug}:${nomeNormalizado}`, { fones, ate: Date.now() + VALIDADE_NOME_MS });
+}
 const notasFeitas = new Set<string>();
 const seguradasLogadas = new Set<string>();
 

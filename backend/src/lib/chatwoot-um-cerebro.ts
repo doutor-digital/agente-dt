@@ -11,6 +11,13 @@
  *   2. a agenda da franquia (`data_consulta`/`situacao_consulta`, gravados pela `chatwoot-agenda` a cada 15 min a partir da franquia);
  *   3. o que o próprio sistema registrou (`chatwoot_regua_disparo`: o que já foi mandado, p. ex. o reengajamento).
  *
+ * Duas travas a mais (PR «agenda e texto»):
+ *   - AGENDA RELIDA: antes de MANDAR/ADAPTAR qualquer mensagem que fala de consulta, a agenda DAQUELE paciente é relida na franquia na hora (`chatwoot-um-cerebro-agenda.ts`,
+ *     a mesma porta da `chatwoot-agenda`). Consulta que mudou (outra data/hora, cancelada, faltou, remarcada) = CALA, motivo `agenda-mudou`. Franquia sem resposta = segue com o
+ *     campo e registra `agenda-sem-confirmar` (lembrete nunca deixa de sair).
+ *   - TEXTO CONFERIDO: o que a Sofia escreve passa por `recusarTexto` (`chatwoot-um-cerebro-texto.ts`) contra a agenda relida e os dados da unidade; recusado = vai o pronto
+ *     (lembrete) ou espera (retomada), registro `texto-recusado:<motivo>`.
+ *
  * SECO: decide e REGISTRA (`chatwoot_regua_disparo`, regra `cerebro:<regra>`), sem mudar o envio. LIGADO: aplica.
  * LEMBRETES de consulta (véspera, dia, preparo, sessão) também passam (decisão da Suzanne, 07/12), mas NUNCA deixam de sair: se nós falamos há < N h e o
  * paciente não respondeu, dentro da janela de 24 h a Sofia escreve uma continuação que TRAZ data, hora e endereço (se não trouxer, vai o lembrete pronto); fora da
@@ -21,6 +28,7 @@ import { ETIQUETA_PAUSA } from './chatwoot-pausa.js';
 import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
 import { janelaDe24hAberta, lerData, lerHora, SITUACOES_DE_CONSULTA_DE_PE, diaEmBelem } from './chatwoot-regua.js';
 import type { Estado } from './automacoes-estado.js';
+import { consultaParaTexto, podeFalarDeVaga, recusarTexto, rotuloDaRecusa, type FatosDoTexto } from './chatwoot-um-cerebro-texto.js';
 
 export const ID_UM_CEREBRO = 'chatwoot-um-cerebro';
 /** Só esta unidade tem o portão (o resto da rede nem lê a chave). */
@@ -63,6 +71,50 @@ export function categoriaDaRegra(regra: string, texto?: string | null): Categori
   return 'retomada';
 }
 
+/** As regras que FALAM de uma consulta marcada: lembrete (véspera, dia, preparo, sessão), cobrança do sinal e «faltou». */
+const FALAM_DE_CONSULTA = /^(consulta-|sessao-dia|sessao-falta|falta-|prepagamento)/;
+export const falaDeConsulta = (regra: string): boolean => FALAM_DE_CONSULTA.test(regra);
+
+/**
+ * A consulta de que a MENSAGEM fala: a data (e a hora) que a própria régua pôs na chave do disparo (`2026-12-08T14:30`, `faltou@2026-12-08T14:30`, `faltou-sessao@2026-12-08`),
+ * porque a régua monta a mensagem por ela (a `sessao-dia` de «Em tratamento» usa a próxima sessão, não a `data_consulta`); sem data na chave (o `prepagamento` leva o instante da
+ * etapa) vale o campo `data_consulta`/`hora_consulta`. null = a conversa não tem consulta legível.
+ */
+export function alvoDaMensagem(chave: string, attrs: Readonly<Record<string, unknown>>): { data: string; hora: string | null } | null {
+  const da = /(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}))?$/.exec(chave);
+  const data = lerData(da?.[1] ?? attrs.data_consulta);
+  if (!data) return null;
+  if (da) return { data: data.iso, hora: da[2] ?? null };
+  const h = lerHora(attrs.hora_consulta);
+  return { data: data.iso, hora: h ? `${String(h.hh).padStart(2, '0')}:${String(h.mm).padStart(2, '0')}` : null };
+}
+
+/** A consulta como a FRANQUIA a tem agora (relida na hora). */
+export interface ConsultaDaFranquia {
+  data: string;
+  hora: string | null;
+  situacao: string;
+}
+
+export type Conferencia =
+  /** a franquia diz o mesmo que o campo */
+  | { tipo: 'confere'; consulta: ConsultaDaFranquia }
+  /** a franquia mostra OUTRA coisa (há prova): a mensagem não sai */
+  | { tipo: 'mudou'; detalhe: string; consulta: ConsultaDaFranquia | null }
+  /** não deu para confirmar (franquia fora, cadastro não achado, ambíguo, teto): segue com o dado do campo */
+  | { tipo: 'sem-confirmar'; detalhe: string }
+  /** a conversa nem tem consulta marcada no campo: nada a conferir */
+  | { tipo: 'nao-se-aplica' };
+
+export interface PedidoDeConferencia {
+  regra: string;
+  /** a consulta de que a mensagem fala (`alvoDaMensagem`) */
+  alvo: { data: string; hora: string | null } | null;
+  attrs: Readonly<Record<string, unknown>>;
+  contato: { nome: string; telefone: string | null } | null;
+  agora: Date;
+}
+
 // ── 2. o estado REAL da conversa ──────────────────────────────────────────────────────────────────
 
 export interface LinhaDaConversa {
@@ -81,6 +133,8 @@ export interface EstadoReal {
   attrs: Readonly<Record<string, unknown>>;
   /** o reengajamento (`followup-48h`) já foi mandado nesta conversa (do banco: `chatwoot_regua_disparo`) */
   reengajamentoMandado: boolean;
+  /** quem é o contato na conversa (nome do WhatsApp e telefone): é com isto que a agenda é relida na franquia */
+  contato?: { nome: string; telefone: string | null } | null;
 }
 
 /** Mensagens cruas do Chatwoot → linhas (a MESMA classificação do aviso de espera e da régua: o eco do celular é equipe; a Sofia e os robôs, não). */
@@ -147,6 +201,7 @@ export type MotivoDeCalar =
   | 'sofia-ativa-24h'
   | 'encerramento-cedo'
   | 'lembrete-espera'
+  | 'agenda-mudou'
   | 'sem-leitura';
 
 export type Veredito =
@@ -307,9 +362,34 @@ export interface LinhaDoRegistro {
 }
 
 /** `texto` do registro: JSON curto e sem identidade (o texto original do envio fica na linha da própria régua). */
-export function linhaDoRegistro(a: { caixa: number; conversa: number; regra: string; chave: string; modo: 'seco' | 'ligado'; v: Veredito; textoNovo?: string | null; divergencia?: Divergencia | null }): LinhaDoRegistro {
+export function linhaDoRegistro(a: {
+  caixa: number;
+  conversa: number;
+  regra: string;
+  chave: string;
+  modo: 'seco' | 'ligado';
+  v: Veredito;
+  textoNovo?: string | null;
+  divergencia?: Divergencia | null;
+  /** `texto-recusado:<motivo>` quando o texto da Sofia foi recusado */
+  recusa?: string | null;
+  /** avisos que não mudam a decisão (`agenda-sem-confirmar`) */
+  ressalvas?: readonly string[];
+  /** a consulta como a franquia a tem (relida na hora) */
+  agenda?: ConsultaDaFranquia | null;
+}): LinhaDoRegistro {
   const { v } = a;
-  const corpo: Record<string, unknown> = { v: v.tipo, motivo: v.motivo, ...(v.tipo === 'calar' ? { detalhe: v.detalhe } : {}), ...(v.tipo === 'adaptar' && v.via === 'template' ? { trocarPor: v.trocarPor } : {}), ...(a.textoNovo ? { novo: a.textoNovo.slice(0, 600) } : {}), ...(a.divergencia ? { etapa: a.divergencia } : {}) };
+  const corpo: Record<string, unknown> = {
+    v: v.tipo,
+    motivo: v.motivo,
+    ...(v.tipo === 'calar' ? { detalhe: v.detalhe } : {}),
+    ...(v.tipo === 'adaptar' && v.via === 'template' ? { trocarPor: v.trocarPor } : {}),
+    ...(a.textoNovo ? { novo: a.textoNovo.slice(0, 600) } : {}),
+    ...(a.divergencia ? { etapa: a.divergencia } : {}),
+    ...(a.recusa ? { recusa: a.recusa } : {}),
+    ...(a.ressalvas?.length ? { ressalvas: [...a.ressalvas] } : {}),
+    ...(a.agenda ? { agenda: a.agenda } : {}),
+  };
   return { caixa: a.caixa, conversationId: a.conversa, regra: `${PREFIXO_DO_REGISTRO}${a.regra}`, chave: a.chave, modo: a.modo, texto: JSON.stringify(corpo) };
 }
 
@@ -324,6 +404,10 @@ export interface PortaDoCerebro {
   continuar(conversa: number, pedido: string): Promise<string | null>;
   gravar(l: LinhaDoRegistro): Promise<void>;
   sofiaPodeContinuar: boolean;
+  /** relê a agenda DESTE paciente na franquia agora e compara com o campo da conversa; ausente = não confere (os testes antigos e as unidades sem franquia) */
+  conferirAgenda?(p: PedidoDeConferencia): Promise<Conferencia>;
+  /** os dados da unidade para conferir o texto da Sofia (endereço, mapa, valores, cidades das outras unidades); ausente = só a conferência antiga */
+  fatosDaUnidade?: FatosDoTexto['unidade'];
 }
 
 export interface ResultadoDoPortao {
@@ -331,6 +415,10 @@ export interface ResultadoDoPortao {
   veredito: Veredito;
   /** a mensagem que a Sofia escreveu (adaptar via sofia) */
   textoNovo: string | null;
+  /** `texto-recusado:<motivo>`: a Sofia escreveu e o texto NÃO passou na conferência (quem chama manda o pronto ou espera) */
+  recusa?: string | null;
+  /** avisos que não mudam a decisão (`agenda-sem-confirmar`) */
+  ressalvas?: readonly string[];
 }
 
 /**
@@ -348,17 +436,63 @@ export async function passarPeloPortao(porta: PortaDoCerebro, a: { caixa: number
     const v: Veredito = { tipo: 'calar', motivo: 'sem-leitura', detalhe: 'não consegui ler a conversa agora' };
     return { modo, veredito: v, textoNovo: null };
   }
-  const v = decidir({ regra: a.regra, texto: a.texto, foraDaJanela: a.foraDaJanela, sofiaPodeContinuar: porta.sofiaPodeContinuar, obrigatorios: a.obrigatorios, prazoAte: a.prazoAte }, estado);
+  let v = decidir({ regra: a.regra, texto: a.texto, foraDaJanela: a.foraDaJanela, sofiaPodeContinuar: porta.sofiaPodeContinuar, obrigatorios: a.obrigatorios, prazoAte: a.prazoAte }, estado);
+  const ressalvas: string[] = [];
+  const alvo = alvoDaMensagem(a.chave, estado.attrs);
+  let agendaAgora: ConsultaDaFranquia | null = null;
+  let recusa: string | null = null;
+
+  // AGENDA RELIDA: a mensagem que fala de consulta e VAI sair (mandar, ou a Sofia adaptando) confere a franquia na hora. Só calar com prova; sem resposta segue com o campo.
+  const vaiSair = v.tipo === 'mandar' || (v.tipo === 'adaptar' && v.via === 'sofia');
+  if (vaiSair && porta.conferirAgenda && falaDeConsulta(a.regra)) {
+    const c: Conferencia = await porta.conferirAgenda({ regra: a.regra, alvo, attrs: estado.attrs, contato: estado.contato ?? null, agora: estado.agora }).catch(() => ({ tipo: 'sem-confirmar', detalhe: 'erro ao reler a agenda' }) as Conferencia);
+    if (c.tipo === 'mudou') {
+      v = { tipo: 'calar', motivo: 'agenda-mudou', detalhe: c.detalhe };
+      agendaAgora = c.consulta;
+    } else if (c.tipo === 'confere') {
+      agendaAgora = c.consulta;
+    } else if (c.tipo === 'sem-confirmar') {
+      ressalvas.push('agenda-sem-confirmar');
+    }
+  }
+
   let textoNovo: string | null = null;
   if (v.tipo === 'adaptar' && v.via === 'sofia') {
     const cabe = a.gastarAdaptacao ? a.gastarAdaptacao() : true;
     textoNovo = cabe ? await porta.continuar(a.conversa, v.pedido).catch(() => null) : null;
-    // lembrete: a continuação TEM de trazer data, hora e endereço; senão não vale (vai o pronto)
-    if (textoNovo && v.semTexto === 'pronto' && !temOsDadosDoLembrete(textoNovo, estado.attrs, v.obrigatorios, estado.agora)) textoNovo = null;
+    if (textoNovo) {
+      // o que a Sofia escreveu é conferido contra o dado estruturado: a consulta como a franquia a tem AGORA (ou, sem ela, como o campo) e os dados da unidade
+      const recusado = conferirOTexto(textoNovo, { regra: a.regra, textoPronto: a.texto, estado, alvo: agendaAgora ?? alvo, unidade: porta.fatosDaUnidade });
+      if (recusado) {
+        recusa = rotuloDaRecusa(recusado);
+        textoNovo = null;
+      } else if (v.semTexto === 'pronto' && !temOsDadosDoLembrete(textoNovo, atributosDaConsulta(estado.attrs, agendaAgora ?? alvo), v.obrigatorios, estado.agora)) {
+        // lembrete: a continuação TEM de trazer data, hora e endereço; senão não vale (vai o pronto)
+        recusa = rotuloDaRecusa('sem-os-dados-do-lembrete');
+        textoNovo = null;
+      }
+    }
+    // retomada/encerramento recusados: não há pronto para mandar — o worker cai no ramo «sem texto da Sofia» (espera e pede de novo); o registro leva `recusa`
   }
   const divergencia = divergenciaDaEtapa(estado);
-  await porta.gravar(linhaDoRegistro({ caixa: a.caixa, conversa: a.conversa, regra: a.regra, chave: a.chave, modo, v, textoNovo, divergencia })).catch(() => undefined);
-  return { modo, veredito: v, textoNovo };
+  await porta.gravar(linhaDoRegistro({ caixa: a.caixa, conversa: a.conversa, regra: a.regra, chave: a.chave, modo, v, textoNovo, divergencia, recusa, ressalvas, agenda: agendaAgora })).catch(() => undefined);
+  return { modo, veredito: v, textoNovo, recusa, ressalvas };
+}
+
+/** Os atributos da conversa com a consulta DA MENSAGEM (a da franquia relida, ou a da chave do disparo): é com ela que se confere o que a Sofia escreveu. */
+function atributosDaConsulta(attrs: Readonly<Record<string, unknown>>, alvo: { data: string; hora: string | null } | null): Readonly<Record<string, unknown>> {
+  return alvo ? { ...attrs, data_consulta: alvo.data, hora_consulta: alvo.hora ?? attrs.hora_consulta } : attrs;
+}
+
+function conferirOTexto(
+  texto: string,
+  a: { regra: string; textoPronto: string | null; estado: EstadoReal; alvo: { data: string; hora: string | null } | null; unidade: FatosDoTexto['unidade'] | undefined },
+): string | null {
+  if (!a.unidade) return null; // sem os dados da unidade (testes antigos, unidade sem cadastro): só a conferência de sempre
+  // a mensagem é sobre uma consulta quando a regra fala de consulta; senão (retomada) qualquer data/hora concreta é invenção
+  const consulta = falaDeConsulta(a.regra) && a.alvo ? consultaParaTexto(a.alvo.data, a.alvo.hora) : null;
+  const r = recusarTexto(texto, { agora: a.estado.agora, consulta, unidade: a.unidade, podeFalarDeVaga: podeFalarDeVaga(a.regra), textoPronto: a.textoPronto });
+  return r ? r.motivo : null;
 }
 
 /** Ferramentas que gravam na franquia ou no Asaas (a Sofia em seco «finge» chamá-las). Fonte única: chatwoot-ia.ts usa a mesma lista. */

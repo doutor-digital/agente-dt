@@ -9,7 +9,9 @@ import { chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { conversaLidaDoChatwoot } from './chatwoot-porta.js';
 import { tokenDoRobo } from './chatwoot-sofia-bot.js';
 import { falasDaConversa, portasReais, type PortasDaIa } from './chatwoot-ia.js';
-import { ID_UM_CEREBRO, UNIDADES_DO_PILOTO, linhasDaConversa, textoUtilDaContinuacao, type LinhaDoRegistro, type PortaDoCerebro } from './chatwoot-um-cerebro.js';
+import { ID_UM_CEREBRO, UNIDADES_DO_PILOTO, linhasDaConversa, textoUtilDaContinuacao, type Conferencia, type LinhaDoRegistro, type PedidoDeConferencia, type PortaDoCerebro } from './chatwoot-um-cerebro.js';
+import { criarConferidor, portasDaFranquia, type ConferidorDaAgenda } from './chatwoot-um-cerebro-agenda.js';
+import { configDaUnidade, unidadesConfiguradas } from './chatwoot-unidades.js';
 
 /** O estado do portão numa unidade: fora do piloto é SEMPRE desligado (a tela mostra «fora», o código também recusa). */
 export function estadoDoPortao(slug: string, env: NodeJS.ProcessEnv = process.env): Estado {
@@ -26,15 +28,43 @@ export interface PortaReal {
   ctx: ContextoChatwoot;
   /** os usuários do Chatwoot que são o robô nesta conta (injetado pelo worker da régua: evita import circular) */
   robos: () => Promise<ReadonlySet<number>>;
+  /** os valores em reais que existem nos dados da unidade (o antecipado): o texto da Sofia só pode citar estes */
+  valores?: readonly number[];
+}
+
+/** Os dados da unidade com que o texto da Sofia é conferido (`unit_chatwoot.dados_modelos` e as cidades das OUTRAS unidades da rede). */
+export function fatosDaUnidade(slug: string, valores: readonly number[] = []): NonNullable<PortaDoCerebro['fatosDaUnidade']> {
+  const dados = configDaUnidade(slug)?.dadosModelos;
+  return {
+    endereco: dados?.endereco?.trim() || null,
+    mapa: dados?.mapa?.trim() || null,
+    outrasCidades: unidadesConfiguradas()
+      .filter((u) => u.slug !== slug)
+      .map((u) => u.dadosModelos?.cidade?.trim() ?? '')
+      .filter(Boolean),
+    valores,
+  };
 }
 
 export function portaDoCerebro(p: PortaReal): PortaDoCerebro {
   const estado = estadoDoPortao(p.slug);
   const sofiaLigada = estadoDaAutomacao(p.slug, 'chatwoot-ia', process.env.CHATWOOT_IA_SLUGS) === 'ligado';
   let portas: PortasDaIa | null = null;
+  // a agenda da franquia relida na hora: um conferidor por ciclo da régua (o teto de chamadas e o cache curto moram nele)
+  let conferidor: Promise<ConferidorDaAgenda | null> | null = null;
+  const conferidorDaUnidade = (): Promise<ConferidorDaAgenda | null> =>
+    (conferidor ??= prisma.unit
+      .findUnique({ where: { slug: p.slug } })
+      .then((u) => (u?.spineToken ? criarConferidor(portasDaFranquia(u, p.slug)) : null))
+      .catch(() => null));
   return {
     estado,
     sofiaPodeContinuar: sofiaLigada,
+    fatosDaUnidade: fatosDaUnidade(p.slug, p.valores),
+    async conferirAgenda(pedido: PedidoDeConferencia): Promise<Conferencia> {
+      const c = await conferidorDaUnidade();
+      return c ? c.conferir(pedido) : { tipo: 'sem-confirmar', detalhe: 'unidade sem franquia ligada' };
+    },
     async ler(conversa) {
       const [bruta, msgs, robos] = await Promise.all([
         chamar(p.ctx, 'GET', `conversations/${conversa}`) as Promise<unknown>,
@@ -52,6 +82,7 @@ export function portaDoCerebro(p: PortaReal): PortaDoCerebro {
         etiquetas: lida.etiquetas,
         attrs: lida.attrs,
         reengajamentoMandado: reengajamento !== null,
+        contato: { nome: lida.nome, telefone: lida.telefone },
       };
     },
     async continuar(conversa, pedido) {
