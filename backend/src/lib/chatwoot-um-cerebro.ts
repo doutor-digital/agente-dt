@@ -369,8 +369,9 @@ export const FERRAMENTAS_QUE_GRAVAM: ReadonlySet<string> = new Set(['cadastrar_p
  * Outras ações não contam: o mover_etapa automático («Sofia qualifica», resgate) é gravado em toda conversa sem etapa ou em «Novo lead», até em seco;
  * descartar por ele fazia a retomada nunca sair e a Sofia ser chamada a cada ciclo.
  */
-export function textoUtilDaContinuacao(r: { resposta: string; semResposta?: boolean; passouParaEquipe: boolean; precoSegurado?: unknown; acoes: readonly unknown[] } | null): string | null {
-  if (!r || r.semResposta || r.passouParaEquipe || r.precoSegurado || (r.acoes as readonly { tool?: unknown }[]).some((x) => typeof x?.tool === 'string' && FERRAMENTAS_QUE_GRAVAM.has(x.tool))) return null;
+export function textoUtilDaContinuacao(r: { resposta: string; semResposta?: boolean; passouParaEquipe: boolean; precoSegurado?: unknown; naoPaciente?: unknown; acoes: readonly unknown[] } | null): string | null {
+  // `naoPaciente` preenchido: a conversa seria marcada e a «continuação» é só a frase fixa do fornecedor — NUNCA sai como acompanhamento (defesa; a ferramenta nem é oferecida numa continuação)
+  if (!r || r.semResposta || r.passouParaEquipe || r.precoSegurado || r.naoPaciente || (r.acoes as readonly { tool?: unknown }[]).some((x) => typeof x?.tool === 'string' && FERRAMENTAS_QUE_GRAVAM.has(x.tool))) return null;
   const texto = r.resposta.trim();
   return texto.length >= 8 ? texto : null;
 }

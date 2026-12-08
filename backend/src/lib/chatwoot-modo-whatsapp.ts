@@ -35,13 +35,30 @@
 
 import { logicaCrmEnxutoJs } from './chatwoot-crm-enxuto-logica.js';
 import { CSS_APARENCIA_WA, logicaAparenciaJs } from './chatwoot-aparencia-wa.js';
-import { ETIQUETA_NAO_PACIENTE, PERFIL_DO_TIPO, TIPOS_NAO_PACIENTE } from './nao-paciente-tipos.js';
+import { ETIQUETA_NAO_PACIENTE, PERFIL_DO_TIPO, TIPOS_NAO_PACIENTE, tiposNaoPacienteLigado } from './nao-paciente-tipos.js';
+import { contaDaUnidade, unidadesConfiguradas } from './chatwoot-unidades.js';
 
 /** O que o menu «Etapa ▾ → Não é paciente» precisa saber do servidor: a etiqueta geral e, por tipo, a etiqueta e os motivos (uma fonte só: nao-paciente-tipos.ts). */
 export function naoPacienteParaATela(): { etiqueta: string; tipos: Record<string, { etiqueta: string; motivos: readonly string[] }> } {
   const tipos: Record<string, { etiqueta: string; motivos: readonly string[] }> = {};
   for (const t of TIPOS_NAO_PACIENTE) tipos[t] = { etiqueta: PERFIL_DO_TIPO[t].etiquetaChatwoot, motivos: PERFIL_DO_TIPO[t].motivosChatwoot };
   return { etiqueta: ETIQUETA_NAO_PACIENTE, tipos };
+}
+
+/**
+ * As contas do Chatwoot onde o menu «Etapa ▾ → Não é paciente» APARECE: as de unidades com a chave `nao-paciente-tipos` ligada (lista fechada no código: Caxias e Petrópolis nunca).
+ * Sem a chave o menu fica como era antes (sem a opção) — a chave é por unidade e o menu é por conta, então a conta entra se ALGUMA unidade dela tem a chave ligada.
+ * `contaDoAmbiente` = `CHATWOOT_CONTA_ID`, a conta das unidades configuradas com `contaId` nulo (Parauapebas).
+ */
+export function contasComNaoPaciente(contaDoAmbiente: number | null): number[] {
+  const ids = new Set<number>();
+  for (const c of unidadesConfiguradas()) {
+    if (!tiposNaoPacienteLigado(c.slug)) continue;
+    const conta = contaDaUnidade(c.slug);
+    const id = conta === null ? contaDoAmbiente : conta;
+    if (typeof id === 'number' && Number.isInteger(id) && id > 0) ids.add(id);
+  }
+  return [...ids].sort((a, b) => a - b);
 }
 
 /** Lê `CHATWOOT_MODO_WHATSAPP_CONTAS`: ids inteiros positivos, únicos; lixo é ignorado. Vazio = desligado. */
@@ -1394,7 +1411,7 @@ const MODO_JS = String.raw`(function(){
     { ic: '✖', rot: 'Perdido', grava: 'Perdido', iguais: ['Perdido', 'Frio'], dica: 'pergunta só o motivo' }
   ];
   // «Não é paciente»: as etiquetas e os motivos vêm do servidor (nao-paciente-tipos.ts), o texto da tela é daqui. «resolve» = a conversa sai da lista aberta; fornecedor fica aberta: a gestão precisa ler
-  var NP = __NAOPACIENTE__;
+  var NP = __NAOPACIENTE__, NP_CONTAS = __NPCONTAS__; // NP_CONTAS: as contas onde a chave «nao-paciente-tipos» está ligada (sem ela, nem o item do menu)
   // as mesmas etapas de quem já é paciente do servidor (chatwoot-nao-paciente.ts): marcar «não é paciente» aí pede confirmação
   var ETAPAS_DE_PACIENTE = ['Agendado', 'Confirmado', 'Compareceu', 'Pós-consulta', 'Fechou'], npPendente = null;
   var TIPOS_NP = [
@@ -1568,7 +1585,7 @@ const MODO_JS = String.raw`(function(){
       b.addEventListener('click', function(){ escolherEtapa(x.grava); }); m.appendChild(b);
     });
     // a marca «não é paciente» leva a conversa a «Perdido»: só aparece onde o CRM tem essa etapa
-    if (!validas || validas.indexOf('Perdido') >= 0) {
+    if (NP_CONTAS.indexOf(contaDaUrl()) >= 0 && (!validas || validas.indexOf('Perdido') >= 0)) {
       var np = item('Não é paciente', 'candidato, equipe ou fornecedor', '🚫'); np.setAttribute('data-nao-paciente', '1'); if (salvando) np.disabled = true;
       np.addEventListener('click', function(){ etapaVista = 'tipo'; desenharMenu(); }); m.appendChild(np);
     }
@@ -2351,10 +2368,10 @@ const MODO_JS = String.raw`(function(){
 })();`.split('__NAOPACIENTE__').join(JSON.stringify(naoPacienteParaATela()).replace(/</g, '\\u003c')); // o que o «Não é paciente» precisa saber (não depende do ambiente)
 
 /** O JavaScript do modo WhatsApp, pronto para ir no `menu.js`; VAZIO sem `CHATWOOT_MODO_WHATSAPP_CONTAS` (o menu.js então não muda um byte). */
-export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''): string {
+export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = '', contasNaoPaciente: readonly number[] = []): string {
   const contas = modoWhatsappContas(env);
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__AGENTE__').join(seguro(agente));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__AGENTE__').join(seguro(agente)).split('__NPCONTAS__').join(seguro([...contasNaoPaciente]));
 }

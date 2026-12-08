@@ -184,6 +184,18 @@ test('conta SEM a opção: não grava outro motivo no lugar, loga, e ainda tira 
   assert.match(textoParaOModelo(r), /não conte isso ao candidato/);
 });
 
+test('fornecedor e equipe em conta SEM a opção do motivo: marcação COMPLETA (aviso no log, nada de PARCIAL/ERROR no registro); só o candidato exige o motivo', async () => {
+  conta = { campo: true, opcoes: [{ id: 11, value: 'Sem interesse' }] };
+  for (const tipo of ['fornecedor', 'equipe'] as const) {
+    const r = await marcar({ tipo });
+    assert.equal(r.motivo, 'sem_opcao', tipo);
+    assert.equal(r.desfecho, 'feito', `${tipo}: etiqueta, PERDIDO e pausa feitos, só a opção do motivo não existe na conta`);
+    assert.equal(r.movido, true, tipo);
+    assert.match(textoParaOModelo(r), /^OK/, tipo);
+    assert.ok(avisos.some((a) => /não tem a opção/.test(a)), `${tipo}: segue avisando no log`);
+  }
+});
+
 test('conta SEM o campo do motivo: não grava nada de motivo e loga', async () => {
   conta = { campo: false, opcoes: null };
   const r = await marcar();

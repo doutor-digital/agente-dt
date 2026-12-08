@@ -21,7 +21,9 @@ import { blocoDaConversaOficial } from '../lib/conversa-oficial.js';
 import { entregarAnexosDoTurno, lerAnexosDoTurno } from '../lib/anexos-do-turno.js';
 import { neutralizarMarcasDoSistema } from '../lib/comprovante-pix.js';
 import { detectarVazamento, explicarVazamento } from '../services/vazamento.js';
-import { respostaDoSalesbot } from '../lib/resposta-do-salesbot.js';
+import { motivoDeCalarNoSalesbot, respostaDeFalhaDoSalesbot, respostaDoSalesbot } from '../lib/resposta-do-salesbot.js';
+import { naoPacienteDoTurno } from '../lib/nao-paciente-do-turno.js';
+import { portaPacienteEmTratamento } from '../lib/paciente-em-tratamento-porta.js';
 import { tiposNaoPacienteLigado } from '../lib/nao-paciente-tipos.js';
 
 const payloadSchema = z
@@ -151,6 +153,20 @@ export async function handleSalesbotWebhook(req: Request, res: Response): Promis
     return;
   }
 
+  // Colaborador do RH ou telefone que a equipe já marcou como não-paciente (só onde a chave `nao-paciente-tipos` está ligada): a Sofia não responde, como no webhook.
+  // O Salesbot não passava por esta porta. Nunca derruba o atendimento (falhou = segue como sempre).
+  if (tiposNaoPacienteLigado(unit.slug)) {
+    const calar = await portaPacienteEmTratamento({ unit, leadId: Number(leadId), contactId: parsed.data.contact_id ?? parsed.data.contactId ?? null, humanMessage: message }).catch(() => null);
+    const motivoDeCalar = motivoDeCalarNoSalesbot(calar, true);
+    if (motivoDeCalar) {
+      const totalLatency = Math.round(performance.now() - requestStart);
+      await recorder.step({ kind: 'COMPLETED', title: `Sofia calada — ${motivoDeCalar === 'equipe_rh' ? 'colaborador da casa (RH)' : 'não-paciente marcado pela equipe'}`, payload: { leadId, motivo: motivoDeCalar, detalhe: calar?.decisao.calar ? calar.decisao.detalhe : null, reason: 'calar_paciente_em_tratamento' }, latencyMs: totalLatency });
+      await recorder.finalize({ status: 'SUCCESS', latencyMs: totalLatency, iaDecision: '__paciente_em_tratamento__' });
+      res.json({ ok: true, paused: true, reply: '', traceId: trace.id, unit: unit.slug });
+      return;
+    }
+  }
+
   // Mesma porta do webhook: a equipe falou com o paciente (inclusive pelo celular) → a Sofia não responde.
   const inicioDoTurno = Date.now();
   const porta = await portaDaEquipe({ unit, leadId: Number(leadId), recorder }).catch(() => ({ pausou: false, msgs: null }));
@@ -172,8 +188,43 @@ export async function handleSalesbotWebhook(req: Request, res: Response): Promis
   const textoDoPaciente = unit.spineBookingRequiresPayment ? neutralizarMarcasDoSistema(message) : message;
   const humanMessage = `${anexosLidos ? `${anexosLidos}\n\n` : ''}${currentTimeTag()} ${textoDoPaciente}`;
 
+  res.json(
+    await rodarTurnoDoSalesbot({ unit, leadId, trace, conv, recorder, message, humanMessage, msgsOficiais, leiturasParaEntregar, inicioDoTurno, requestStart }),
+  );
+}
+
+/** O que o turno do Salesbot precisa de fora (banco, Kommo, o grafo). Os reais por padrão; o teste troca o grafo por um de mentira. */
+export interface DepsDoTurnoDoSalesbot {
+  construirGrafo: typeof buildAgentGraph;
+  blocoOficial: typeof blocoDaConversaOficial;
+  entregarAnexos: typeof entregarAnexosDoTurno;
+  travar: typeof travaAntesDeEnviar;
+  guardar: typeof addMessage;
+}
+const DEPS_REAIS: DepsDoTurnoDoSalesbot = { construirGrafo: buildAgentGraph, blocoOficial: blocoDaConversaOficial, entregarAnexos: entregarAnexosDoTurno, travar: travaAntesDeEnviar, guardar: addMessage };
+
+export interface PedidoDoTurnoDoSalesbot {
+  unit: Unit;
+  leadId: string;
+  trace: { id: string };
+  conv: { id: Parameters<typeof addMessage>[0]['conversationId'] };
+  recorder: TraceRecorder;
+  message: string;
+  humanMessage: string;
+  msgsOficiais: Parameters<typeof blocoDaConversaOficial>[0]['msgs'];
+  leiturasParaEntregar: Parameters<typeof entregarAnexosDoTurno>[0];
+  inicioDoTurno: number;
+  requestStart: number;
+}
+
+/**
+ * Roda o grafo e decide o que o Salesbot responde (o corpo do JSON). Nunca lança: o grafo que falha vira a resposta de falha (`respostaDeFalhaDoSalesbot`: nada para quem o turno
+ * marcou como equipe/fornecedor). Separado do handler para o teste exercer o `catch` e a decisão com um grafo de mentira.
+ */
+export async function rodarTurnoDoSalesbot(p: PedidoDoTurnoDoSalesbot, deps: DepsDoTurnoDoSalesbot = DEPS_REAIS): Promise<Record<string, unknown>> {
+  const { unit, leadId, trace, recorder, message, humanMessage, msgsOficiais, leiturasParaEntregar, inicioDoTurno, requestStart } = p;
   try {
-    const graph = await buildAgentGraph(recorder, unit, Number(leadId));
+    const graph = await deps.construirGrafo(recorder, unit, Number(leadId));
     const threadId = buildThreadId(unit.slug, leadId);
 
     // A conversa como o WhatsApp a vê (rota oficial): a resposta da SDR e a mensagem do
@@ -193,7 +244,7 @@ export async function handleSalesbotWebhook(req: Request, res: Response): Promis
     // Custo: o bloco volta vazio quando não há nada novo desde a última fala dela, e quando vem
     // entra no HumanMessage — cauda dinâmica, não estoura o prefixo em cache. Uma falha aqui
     // nunca segura o atendimento.
-    const blocoOficial = await blocoDaConversaOficial({
+    const blocoOficial = await deps.blocoOficial({
       unit,
       leadId: Number(leadId),
       humanMessage: message,
@@ -224,7 +275,7 @@ export async function handleSalesbotWebhook(req: Request, res: Response): Promis
     ));
 
     // O turno deu certo: os comprovantes que ele carregava já estão na conversa e não precisam ser entregues de novo.
-    await entregarAnexosDoTurno(leiturasParaEntregar, Number(leadId));
+    await deps.entregarAnexos(leiturasParaEntregar, Number(leadId));
 
     // Sem travessão na origem (#397): o mesmo texto vai ao paciente, à trava e ao registro de entrega.
     const decisao = semTravessao((result.decision ?? '').trim());
@@ -246,7 +297,7 @@ export async function handleSalesbotWebhook(req: Request, res: Response): Promis
     const pronta = respostaDoSalesbot({ decisao, vazou: !!vazou, mensagensDoTurno: (result.messages ?? []) as BaseMessage[], tiposLigado: tiposNaoPacienteLigado(unit.slug) });
     // Pausaram o cartão (ou a equipe escreveu) enquanto o modelo pensava: a resposta não sai.
     const travou = pronta
-      ? await travaAntesDeEnviar({
+      ? await deps.travar({
           unit,
           leadId: Number(leadId),
           inicioDoTurno,
@@ -273,8 +324,8 @@ export async function handleSalesbotWebhook(req: Request, res: Response): Promis
     });
 
     if (reply) {
-      await addMessage({
-        conversationId: conv.id,
+      await deps.guardar({
+        conversationId: p.conv.id,
         traceId: trace.id,
         role: 'assistant',
         content: reply,
@@ -282,8 +333,8 @@ export async function handleSalesbotWebhook(req: Request, res: Response): Promis
       });
     }
 
-    res.json({ ok: true, reply, traceId: trace.id, unit: unit.slug });
     logger.info({ traceId: trace.id, leadId, ms: totalLatency, unit: unit.slug }, 'salesbot concluído');
+    return { ok: true, reply, traceId: trace.id, unit: unit.slug };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const totalLatency = Math.round(performance.now() - requestStart);
@@ -300,11 +351,13 @@ export async function handleSalesbotWebhook(req: Request, res: Response): Promis
     });
     logger.error({ err, traceId: trace.id, leadId, unit: unit.slug }, 'salesbot falhou');
 
-    res.status(200).json({
-      ok: false,
-      reply: 'Recebi sua mensagem 💚 Vou pedir pra Maria Eduarda te atender de manhã, tá?',
+    // o erro veio DEPOIS de marcar o contato como equipe/fornecedor (chave ligada)? Então nada sai: nem a desculpa ao funcionário, nem uma 2ª frase ao fornecedor (`respostaDeFalhaDoSalesbot`)
+    const reply = respostaDeFalhaDoSalesbot({ tiposLigado: tiposNaoPacienteLigado(unit.slug), tipoMarcado: naoPacienteDoTurno(trace.id) });
+    return {
+      ok: reply === '', // calado de propósito = ok (como o lead pausado); a desculpa de sempre segue com ok:false
+      reply,
       traceId: trace.id,
       error: msg,
-    });
+    };
   }
 }

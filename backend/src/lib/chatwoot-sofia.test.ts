@@ -101,7 +101,7 @@ function ferramenta(nome: string, recebidos: Array<Record<string, unknown>>, dev
   });
 }
 
-function montar(modo: ModoDaSofia, o: { etapa?: string; chat?: ReturnType<typeof chatFalso>; sinal?: boolean; agendarDevolve?: string; grade?: DepsDasFerramentas['grade']; consulta?: DepsDasFerramentas['consulta'] } = {}) {
+function montar(modo: ModoDaSofia, o: { etapa?: string; chat?: ReturnType<typeof chatFalso>; sinal?: boolean; agendarDevolve?: string; grade?: DepsDasFerramentas['grade']; consulta?: DepsDasFerramentas['consulta']; continuacao?: boolean } = {}) {
   const chat = o.chat ?? chatFalso();
   const recebidos: Record<string, Array<Record<string, unknown>>> = { consultar_horarios: [], buscar_paciente: [], cadastrar_paciente: [], agendar_consulta: [], remarcar_consulta: [], cancelar_consulta: [], gerar_sinal_pix: [] };
   const contextos: Array<Record<string, unknown>> = [];
@@ -133,7 +133,7 @@ function montar(modo: ModoDaSofia, o: { etapa?: string; chat?: ReturnType<typeof
   const acoes: SandboxAction[] = [];
   const estado: EstadoDaRodada = { etapa: o.etapa ?? '', agendou: null, passouParaEquipe: false };
   const recorder = new RastroEmMemoria(`cw-${CONVERSA}-t`, 'u-parau');
-  const tools = montarFerramentas({ unit: unidade(), modo, conversa: CONVERSA, telefone: '+5594999990000', chat: chat.chat, recorder, estado, onCall: (a) => acoes.push(a), deps });
+  const tools = montarFerramentas({ unit: unidade(), modo, conversa: CONVERSA, telefone: '+5594999990000', chat: chat.chat, recorder, estado, onCall: (a) => acoes.push(a), deps, continuacao: o.continuacao });
   const por = (nome: string) => {
     const t = tools.find((x) => x.name === nome);
     assert.ok(t, `ferramenta ${nome} não montada`);
@@ -561,6 +561,32 @@ test('a rodada: fornecedor responde a frase FIXA mesmo que o modelo escreva outr
   } finally {
     gancho();
   }
+});
+
+test('CONTINUAÇÃO da régua: a ferramenta marcar_nao_paciente NÃO é oferecida (nem citada no prompt), mesmo com a chave ligada; fora da continuação segue oferecida', async () => {
+  await comChaveDosTipos('doutor-hernia-parauapebas', async () => {
+    assert.equal(montar('ligado', { continuacao: true }).tools.some((t: { name: string }) => t.name === 'marcar_nao_paciente'), false, 'continuação: sem a ferramenta');
+    assert.equal(montar('ligado', { continuacao: false }).tools.some((t: { name: string }) => t.name === 'marcar_nao_paciente'), true, 'resposta ao paciente: com a ferramenta');
+    const ver = async (continuacao: string | undefined) => {
+      const visto = { tools: [] as string[], preambulo: '' };
+      const rodarTeste = async (_u: Unit, _f: unknown, opts: any) => {
+        visto.tools = (opts.ferramentas({ onCall: () => undefined, tz: 'America/Belem' }) as DynamicStructuredTool[]).map((t) => t.name);
+        visto.preambulo = opts.preambulo;
+        return { ok: true as const, reply: 'Oi, tudo bem? Passando para saber se ainda posso ajudar.', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
+      };
+      await rodarSofiaDoChatwoot(
+        { unit: unidade(), falas: [{ role: 'user', content: 'oi' }], conversa: CONVERSA, modo: 'seco', lida: lida({ attrs: { etapa: 'Novo lead' } }), chat: chatFalso().chat, continuacao },
+        { rodarTeste: rodarTeste as never, ferramentas: ferramentasFalsas() },
+      );
+      return visto;
+    };
+    const cont = await ver('retome a conversa com uma pergunta curta');
+    assert.equal(cont.tools.includes('marcar_nao_paciente'), false);
+    assert.doesNotMatch(cont.preambulo, /marcar_nao_paciente/);
+    const normal = await ver(undefined);
+    assert.equal(normal.tools.includes('marcar_nao_paciente'), true);
+    assert.match(normal.preambulo, /marcar_nao_paciente/);
+  });
 });
 
 test('a rodada de um PACIENTE comum (sem chamar a ferramenta) não muda nada: naoPaciente nulo e a resposta do modelo', async () => {

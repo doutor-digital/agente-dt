@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AIMessage, HumanMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
-import { RESPOSTA_DE_RESERVA_DO_SALESBOT, respostaDoSalesbot } from './resposta-do-salesbot.js';
+import { RESPOSTA_DE_FALHA_DO_SALESBOT, RESPOSTA_DE_RESERVA_DO_SALESBOT, motivoDeCalarNoSalesbot, respostaDeFalhaDoSalesbot, respostaDoSalesbot } from './resposta-do-salesbot.js';
 import { FRASE_FORNECEDOR } from './nao-paciente-tipos.js';
 
 const turno = (tipo: 'curriculo' | 'fornecedor' | 'equipe' | null, resultado = 'OK') => {
@@ -57,9 +57,23 @@ test('resposta barrada por vazamento de bastidor: nada, em qualquer caso', () =>
   assert.equal(respostaDoSalesbot({ ...base, vazou: true, decisao: FRASE_FORNECEDOR, mensagensDoTurno: turno('fornecedor') }), '');
 });
 
-test('o controller do Salesbot USA a decisão acima (e não tem mais o texto de reserva solto)', async () => {
-  const { readFileSync } = await import('node:fs');
-  const fonte = readFileSync(new URL('../controllers/salesbot.controller.ts', import.meta.url), 'utf8');
-  assert.match(fonte, /respostaDoSalesbot\(\{/);
-  assert.doesNotMatch(fonte, /decisao \|\| 'Recebi sua mensagem/, 'a reserva só sai por respostaDoSalesbot');
+test('catch do Salesbot: equipe ou fornecedor marcado no turno + chave ligada = nada; candidato, sem marca ou chave desligada = a frase de sempre', () => {
+  for (const tipo of ['equipe', 'fornecedor'] as const) {
+    assert.equal(respostaDeFalhaDoSalesbot({ tiposLigado: true, tipoMarcado: tipo }), '', tipo);
+    assert.equal(respostaDeFalhaDoSalesbot({ tiposLigado: false, tipoMarcado: tipo }), RESPOSTA_DE_FALHA_DO_SALESBOT, `${tipo} sem a chave: como antes`);
+  }
+  assert.equal(respostaDeFalhaDoSalesbot({ tiposLigado: true, tipoMarcado: 'curriculo' }), RESPOSTA_DE_FALHA_DO_SALESBOT);
+  assert.equal(respostaDeFalhaDoSalesbot({ tiposLigado: true, tipoMarcado: null }), RESPOSTA_DE_FALHA_DO_SALESBOT);
+});
+
+test('porta no Salesbot: RH e telefone já marcado calam SÓ com a chave ligada e porta no estado ligado; número interno, paciente em tratamento, seco e erro da porta seguem como antes', () => {
+  const calar = (motivo: string, estado = 'ligado') => ({ estado, decisao: { calar: true, motivo, detalhe: 'x' } }) as never;
+  assert.equal(motivoDeCalarNoSalesbot(calar('equipe_rh'), true), 'equipe_rh');
+  assert.equal(motivoDeCalarNoSalesbot(calar('nao_paciente'), true), 'nao_paciente');
+  assert.equal(motivoDeCalarNoSalesbot(calar('equipe_rh'), false), null, 'sem a chave: igual a hoje');
+  assert.equal(motivoDeCalarNoSalesbot(calar('numero_interno'), true), null);
+  assert.equal(motivoDeCalarNoSalesbot(calar('paciente_em_tratamento'), true), null);
+  assert.equal(motivoDeCalarNoSalesbot(calar('equipe_rh', 'seco'), true), null, 'só no papel não cala');
+  assert.equal(motivoDeCalarNoSalesbot({ estado: 'ligado', decisao: { calar: false } } as never, true), null);
+  assert.equal(motivoDeCalarNoSalesbot(null, true), null, 'a porta falhou: a Sofia segue como sempre');
 });

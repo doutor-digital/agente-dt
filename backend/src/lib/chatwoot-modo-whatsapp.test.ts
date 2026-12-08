@@ -394,7 +394,7 @@ function navegador(opts: {
 function rodar(codigo: string, n: ReturnType<typeof navegador>) {
   vm.runInNewContext(codigo, n.ctx);
 }
-const JS = modoWhatsappJs({ [CHAVE]: '4,9' });
+const JS = modoWhatsappJs({ [CHAVE]: '4,9' }, '', [4]); // a conta 4 tem a chave `nao-paciente-tipos` ligada (o item «Não é paciente» só existe onde ela está)
 const passar = (n: ReturnType<typeof navegador>) => n.intervalos.forEach((f) => f());
 
 test('conta da lista: liga (atributo no <html> + um <style>); conta fora da lista e página sem conta: nada', () => {
@@ -2113,6 +2113,20 @@ test('NÃO É PACIENTE: o item não aparece se a conta não tem a etapa «Perdid
   rodar(JS, n);
   etapaNo(n).firstChild!.click(); await esperar();
   assert.equal(itens(n).some((x) => x.hasAttribute('data-nao-paciente')), false);
+});
+
+test('NÃO É PACIENTE: com a chave `nao-paciente-tipos` DESLIGADA na conta o menu Etapa fica como era (sem o item); só aparece nas contas da lista', async () => {
+  const itensDoMenu = async (js: string, conta: number) => {
+    const srv = servidorNp({ etapa: 'Novo lead' });
+    const n = navegador({ path: `/app/accounts/${conta}/conversations/3`, mensagens: [], area: true, aba: true, atributos: { etapa: 'Novo lead' }, fetch: srv.fetchFalso, cookie: COOKIE_CW, timers: true });
+    rodar(js, n);
+    etapaNo(n).firstChild!.click();
+    await esperar();
+    return itens(n).map(rotuloDe);
+  };
+  assert.deepEqual(await itensDoMenu(modoWhatsappJs({ [CHAVE]: '4,9' }), 4), ['Agendou', 'Veio', 'Fechou', 'Perdido'], 'sem nenhuma conta com a chave: sem o item');
+  assert.deepEqual(await itensDoMenu(modoWhatsappJs({ [CHAVE]: '4,9' }, '', [9]), 4), ['Agendou', 'Veio', 'Fechou', 'Perdido'], 'a chave está ligada na conta 9, não na 4: a 4 fica sem o item');
+  assert.ok((await itensDoMenu(modoWhatsappJs({ [CHAVE]: '4,9' }, '', [4]), 4)).includes('Não é paciente'), 'ligada na conta 4: o item aparece');
 });
 
 test('ETAPA (CSS): botão de 34 px à esquerda do «Tarefas» pelas variáveis, menu com itens de 44 px, foco visível, barra de desfazer escura com 8 s e sem animar para quem pede menos movimento', () => {

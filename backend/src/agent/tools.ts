@@ -44,6 +44,7 @@ import {
 } from './sinal-de-alerta.js';
 import { avisoRecente, marcarAviso } from '../lib/aviso-dedupe.js';
 import { marcarNaoPaciente, textoParaOModelo } from '../lib/nao-paciente.js';
+import { lembrarNaoPacienteDoTurno } from '../lib/nao-paciente-do-turno.js';
 import { tiposDaUnidade, tiposNaoPacienteLigado, type TipoNaoPaciente } from '../lib/nao-paciente-tipos.js';
 
 /** No Kommo, 142 e 143 existem em TODO funil: ganho e perdido. */
@@ -1527,6 +1528,8 @@ export function buildTools({
       if (!unit) return 'ERRO: unidade ausente — nada foi marcado.';
       if (tipo !== 'curriculo' && !tiposNaoPacienteLigado(unit.slug)) return `RECUSADO: o tipo «${tipo}» não vale nesta unidade — nada foi marcado. Siga o atendimento normal.`;
       const r = await marcarNaoPaciente({ unit, kommo, leadId, tipo, pausedFieldId });
+      // lembrado por turno: se o grafo lançar erro depois, o catch do Salesbot não manda a frase de desculpa a equipe/fornecedor (lib/nao-paciente-do-turno.ts)
+      if (r.desfecho === 'feito' || r.desfecho === 'ja_estava' || r.desfecho === 'parcial') lembrarNaoPacienteDoTurno(recorder.traceId, tipo);
       await recorder.step({
         kind: r.desfecho === 'recusado' ? 'TOOL_RESULT' : r.desfecho === 'parcial' || r.desfecho === 'erro' ? 'ERROR' : 'KOMMO_ACTION',
         title:

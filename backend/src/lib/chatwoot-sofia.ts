@@ -349,6 +349,8 @@ export interface PedidoDasFerramentas {
   soComSim?: Estado;
   /** o relógio (só o teste fixa): a data de hoje na unidade — para «amanhã/hoje» da fala do paciente e para a consulta do «Resumo» */
   agora?: () => Date;
+  /** é uma CONTINUAÇÃO pedida pelo sistema (régua), não resposta ao paciente: `marcar_nao_paciente` NÃO é oferecida (a marca só é gravada por quem envia a resposta ao paciente; numa continuação a frase do fornecedor sairia sem marcar a conversa) */
+  continuacao?: boolean;
 }
 
 const sem = (args: unknown): Record<string, unknown> => {
@@ -573,7 +575,7 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
 
   // «NÃO É PACIENTE» (chatwoot-nao-paciente.ts): só onde a chave `nao-paciente-tipos` está ligada (3 pilotas + Parauapebas). A ferramenta CONFERE (não é paciente) e
   // ANOTA o tipo; quem grava etiqueta/etapa é o envio da resposta, DEPOIS dela sair — gravar antes calaria a Sofia no meio do turno e a frase do fornecedor seria descartada.
-  const comNaoPaciente = tiposNaoPacienteLigado(unit.slug);
+  const comNaoPaciente = tiposNaoPacienteLigado(unit.slug) && !p.continuacao;
   const marcar_nao_paciente = new DynamicStructuredTool({
     name: 'marcar_nao_paciente',
     description:
@@ -757,6 +759,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
         estado,
         falas: p.falas,
         soComSim: deps.soComSim,
+        continuacao: !!p.continuacao,
         agora: deps.agora ?? p.agora,
         onCall: (a) => {
           feitas.push(a);
@@ -765,7 +768,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
         deps: deps.ferramentas,
       }),
     // o «VOLTOU a escrever… reconheça» é só da 1ª rodada (a conversa ainda em «Perdido»); em «Resgate» a Sofia já o acolheu e não repete
-    preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao, naoPaciente: tiposNaoPacienteLigado(p.unit.slug) }),
+    preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao, naoPaciente: tiposNaoPacienteLigado(p.unit.slug) && !p.continuacao }),
     maxVoltas: 8,
   });
   if (!r.ok) {

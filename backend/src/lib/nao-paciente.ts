@@ -321,7 +321,10 @@ async function marcarNaoPacienteDoTipo(p: PedidoNaoPaciente): Promise<ResultadoN
   }
 
   logger.info({ ...base, etiquetas, pausada, motivo, movido, falhas }, 'nao-paciente: não-paciente tratado');
-  const completo = etiquetas && pausada && (movido || jaEstaFechado) && (motivo === 'gravado' || motivo === 'mantido_da_equipe') && falhas.length === 0;
+  // fornecedor e equipe NÃO têm motivo próprio em toda conta (o motivo «Não é paciente (…)» é o do candidato): conta sem o campo/opção = marcação COMPLETA com aviso (já no log),
+  // não «parcial» com ERROR no registro (ruído no radar). O candidato segue exigindo o motivo, como sempre.
+  const semMotivoNaConta = p.tipo !== 'curriculo' && (motivo === 'sem_opcao' || motivo === 'sem_campo');
+  const completo = etiquetas && pausada && (movido || jaEstaFechado) && (motivo === 'gravado' || motivo === 'mantido_da_equipe' || semMotivoNaConta) && falhas.length === 0;
   return { desfecho: completo ? 'feito' : 'parcial', etiquetas, pausada, motivo, movido, emPerdido: movido || jaEstaFechado, falhas };
 }
 

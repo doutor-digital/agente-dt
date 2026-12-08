@@ -575,6 +575,9 @@ test('bloqueio 3: a Sofia que chamou ferramenta que GRAVA (agendar, remarcar, ca
   assert.equal(textoUtilDaContinuacao({ ...ok, acoes: [mover, { tool: 'agendar_consulta' }] }), null, 'mover + ferramenta que grava: descarta');
   assert.equal(textoUtilDaContinuacao({ ...ok, passouParaEquipe: true }), null);
   assert.equal(textoUtilDaContinuacao({ ...ok, precoSegurado: {} }), null);
+  // defesa: se o turno marcou «não é paciente» (a frase fixa do fornecedor, ou nada), NUNCA vira mensagem de acompanhamento
+  for (const tipo of ['fornecedor', 'equipe', 'curriculo']) assert.equal(textoUtilDaContinuacao({ ...ok, resposta: 'Obrigada pelo contato! Vou passar para a gestão da clínica.', naoPaciente: tipo }), null, tipo);
+  assert.equal(textoUtilDaContinuacao({ ...ok, naoPaciente: null }), ok.resposta, 'naoPaciente nulo não atrapalha');
   assert.equal(textoUtilDaContinuacao(null), null);
 });
 
