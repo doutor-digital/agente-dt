@@ -157,9 +157,11 @@ export async function handleSalesbotWebhook(req: Request, res: Response): Promis
   // O Salesbot não passava por esta porta. Nunca derruba o atendimento (falhou = segue como sempre).
   if (tiposNaoPacienteLigado(unit.slug)) {
     // modo «só equipe» (sem franquia) e com teto de 3 s: a chamada do Salesbot do Kommo tem timeout curto; estourou = a Sofia segue como sempre
+    // `estourou`: passou o teto, a Sofia responde, e a porta (que segue rodando por trás) não pode mais deixar a nota «a Sofia não responde» no cartão
+    let estourou = false;
     const calar = await Promise.race([
-      portaPacienteEmTratamento({ unit, leadId: Number(leadId), contactId: parsed.data.contact_id ?? parsed.data.contactId ?? null, humanMessage: message, soEquipe: true }).catch(() => null),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 3_000).unref()),
+      portaPacienteEmTratamento({ unit, leadId: Number(leadId), contactId: parsed.data.contact_id ?? parsed.data.contactId ?? null, humanMessage: message, soEquipe: true, desistiu: () => estourou }).catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => { estourou = true; resolve(null); }, 3_000).unref()),
     ]);
     const motivoDeCalar = motivoDeCalarNoSalesbot(calar, true);
     if (motivoDeCalar) {

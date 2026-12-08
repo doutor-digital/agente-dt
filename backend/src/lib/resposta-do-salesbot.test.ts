@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AIMessage, HumanMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
-import { RESPOSTA_DE_FALHA_DO_SALESBOT, RESPOSTA_DE_RESERVA_DO_SALESBOT, motivoDeCalarNoSalesbot, respostaDeFalhaDoSalesbot, respostaDoSalesbot } from './resposta-do-salesbot.js';
+import { decisaoComNaoPaciente, RESPOSTA_DE_FALHA_DO_SALESBOT, RESPOSTA_DE_RESERVA_DO_SALESBOT, motivoDeCalarNoSalesbot, respostaDeFalhaDoSalesbot, respostaDoSalesbot } from './resposta-do-salesbot.js';
 import { FRASE_FORNECEDOR } from './nao-paciente-tipos.js';
 
 const turno = (tipo: 'curriculo' | 'fornecedor' | 'equipe' | null, resultado = 'OK') => {
@@ -76,4 +76,30 @@ test('porta no Salesbot: RH, telefone já marcado e número interno calam SÓ co
   assert.equal(motivoDeCalarNoSalesbot(calar('equipe_rh', 'seco'), true), null, 'só no papel não cala');
   assert.equal(motivoDeCalarNoSalesbot({ estado: 'ligado', decisao: { calar: false } } as never, true), null);
   assert.equal(motivoDeCalarNoSalesbot(null, true), null, 'a porta falhou: a Sofia segue como sempre');
+});
+
+// A QUEDA do modelo depois da marcação (webhook): os 3 retornos do grafo (`respostaIndisponivel`, teto de gasto, `errorHandler` do nó) acrescentam o texto de «instabilidade»
+// DEPOIS da ferramenta e devolvem `decision` com ele, antes da troca por tipo. O webhook corrige na saída (`decisaoComNaoPaciente`).
+const INSTABILIDADE = 'Tive uma instabilidade aqui e já te respondo, tá? 🙏';
+const TETO = 'Vou pedir para a equipe continuar este atendimento com você.';
+const QUEDAS: Array<[string, string]> = [
+  ['modelo fora (respostaIndisponivel)', INSTABILIDADE],
+  ['teto de gasto do turno', TETO],
+  ['errorHandler do nó (retentativas esgotadas)', INSTABILIDADE],
+];
+for (const [nome, texto] of QUEDAS) {
+  test(`queda do modelo depois da marcação — ${nome}: equipe = nada; fornecedor = a frase fixa no lugar do texto de queda`, () => {
+    const msgs = (tipo: 'equipe' | 'fornecedor') => [...turno(tipo).slice(0, -1), new AIMessage(texto)];
+    assert.equal(decisaoComNaoPaciente({ decisao: texto, mensagensDoTurno: msgs('equipe'), tiposLigado: true }), '');
+    assert.equal(decisaoComNaoPaciente({ decisao: texto, mensagensDoTurno: msgs('fornecedor'), tiposLigado: true }), FRASE_FORNECEDOR);
+  });
+}
+
+test('queda do modelo SEM marca, candidato, ou chave desligada: o texto de queda segue como era; caminho normal é idempotente', () => {
+  const base = [...turno(null).slice(0, -1), new AIMessage(INSTABILIDADE)];
+  assert.equal(decisaoComNaoPaciente({ decisao: INSTABILIDADE, mensagensDoTurno: base, tiposLigado: true }), INSTABILIDADE);
+  assert.equal(decisaoComNaoPaciente({ decisao: INSTABILIDADE, mensagensDoTurno: [...turno('curriculo').slice(0, -1), new AIMessage(INSTABILIDADE)], tiposLigado: true }), INSTABILIDADE);
+  assert.equal(decisaoComNaoPaciente({ decisao: INSTABILIDADE, mensagensDoTurno: [...turno('equipe').slice(0, -1), new AIMessage(INSTABILIDADE)], tiposLigado: false }), INSTABILIDADE);
+  assert.equal(decisaoComNaoPaciente({ decisao: FRASE_FORNECEDOR, mensagensDoTurno: turno('fornecedor'), tiposLigado: true }), FRASE_FORNECEDOR);
+  assert.equal(decisaoComNaoPaciente({ decisao: '', mensagensDoTurno: turno('equipe'), tiposLigado: true }), '');
 });

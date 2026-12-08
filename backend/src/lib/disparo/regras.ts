@@ -20,6 +20,7 @@ export type MotivoDeExclusao =
   | 'ja-na-campanha'
   | 'pediu-sair'
   | 'numero-errado'
+  | 'nao-paciente'
   | 'consulta-futura'
   | 'tratamento-aberto'
   | 'ja-cliente'
@@ -48,6 +49,7 @@ export const ROTULO_DA_EXCLUSAO: Record<MotivoDeExclusao, string> = {
   'ja-na-campanha': 'já está nesta campanha (não manda duas vezes)',
   'pediu-sair': 'pediu para sair (SAIR)',
   'numero-errado': 'cartão marcado «número errado» (mensagem automática de empresa ou engano)',
+  'nao-paciente': 'cartão marcado como não-paciente (currículo, fornecedor ou equipe) ou «não contatar» (NO_FOLLOW_UP)',
   'consulta-futura': 'tem consulta marcada na franquia',
   'tratamento-aberto': 'tem tratamento aberto na franquia',
   'ja-cliente': 'já é cliente (está em funil ou etapa de cliente no Kommo)',
@@ -123,6 +125,8 @@ export interface Candidato {
   leadId: number | null;
   /** o cartão tem a etiqueta «número errado» (a automação da resposta ao disparo, ou a equipe à mão) */
   numeroErrado?: boolean;
+  /** o cartão tem a etiqueta de não-paciente (currículo, fornecedor, equipe) ou a de «não contatar» (NO_FOLLOW_UP): quem pediu para parar ou não é paciente nunca recebe disparo */
+  naoPaciente?: boolean;
   /** nome do CONTATO (não o título do cartão, que a SDR enche de data e origem) */
   nome: string | null;
   telefoneBruto: string | null;
@@ -191,6 +195,11 @@ export async function triar(candidatos: Candidato[], ctx: ContextoDoPublico): Pr
   const vistos = new Set<string>();
   const elegiveis: Elegivel[] = [];
   const porChave = new Map<string, Elegivel>();
+  const marcadas = new Set<string>();
+  for (const c of candidatos) {
+    const tel = c.naoPaciente ? telefoneWhatsapp(c.telefoneBruto) : null;
+    if (tel) marcadas.add(chaveDaPessoa(tel));
+  }
 
   for (const c of candidatos) {
     if (!(c.telefoneBruto ?? '').replace(/\D/g, '')) {
@@ -203,6 +212,11 @@ export async function triar(candidatos: Candidato[], ctx: ContextoDoPublico): Pr
       continue;
     }
     const chave = chaveDaPessoa(telefone);
+    // O TELEFONE é de não-paciente (currículo, fornecedor, equipe) ou pediu para parar: vale também para o outro cartão do mesmo número, que pode vir antes na lista.
+    if (marcadas.has(chave)) {
+      nega('nao-paciente');
+      continue;
+    }
     if (vistos.has(chave)) {
       nega('repetido-na-lista');
       const mantido = porChave.get(chave);

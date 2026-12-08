@@ -10,6 +10,8 @@ import { logger } from '../logger.js';
 import { createKommoClient, type KommoLead } from '../../services/kommo.service.js';
 import { grupoDaUnidade, pularCartao } from '../crm-compartilhado.js';
 import { conferenciaDaUnidade, usaRegraDeCliente } from './conferencia.js';
+import { PERFIL_DO_TIPO, TIPOS_NAO_PACIENTE } from '../nao-paciente-tipos.js';
+import { ETIQUETAS_DE_NAO_CONTATAR } from '../sofia-fecha-quente-morno.js';
 import { chaveDaPessoa, pediuParaSair, telefoneWhatsapp, type Candidato, type ContextoDoPublico } from './regras.js';
 
 /** «Número errado» como o Kommo compara: sem maiúscula nem acento (a conta da Magalhães guarda «número errado»). */
@@ -18,6 +20,15 @@ const chaveDaEtiqueta = (nome: unknown): string => (typeof nome === 'string' ? n
 
 /** O cartão tem a etiqueta «número errado» (qualquer caixa ou acento)? */
 export const temNumeroErrado = (tags: ReadonlyArray<{ name?: unknown }> | undefined): boolean => (tags ?? []).some((t) => chaveDaEtiqueta(t.name) === ETIQUETA_NUMERO_ERRADO);
+
+/**
+ * O cartão está marcado como não-paciente (CURRÍCULO, FORNECEDOR, EQUIPE) ou com a etiqueta de «não contatar» (NO_FOLLOW_UP, NAO_PERTURBAR, opt-out)?
+ * Vale para qualquer unidade, com a chave `nao-paciente-tipos` ligada ou não: a etiqueta é fato do cartão, e quem pediu para parar não recebe disparo.
+ */
+export const temMarcaDeNaoPaciente = (tags: ReadonlyArray<{ name?: unknown }> | undefined): boolean => {
+  const marcas = new Set([...TIPOS_NAO_PACIENTE.map((t) => PERFIL_DO_TIPO[t].etiquetaKommo), ...ETIQUETAS_DE_NAO_CONTATAR].map(chaveDaEtiqueta));
+  return (tags ?? []).some((t) => marcas.has(chaveDaEtiqueta(t.name)));
+};
 
 /** Chaves de telefone dos candidatos cujo cartão tem «número errado». */
 export function chavesDeNumeroErrado(candidatos: Candidato[]): Set<string> {
@@ -106,7 +117,7 @@ export async function candidatosDaEtiqueta(unit: Unit, etiqueta: string): Promis
   const contatos = await kommo.contatosBasicos([...contatoDoCartao.values()]);
   const candidatos = nossos.map((l): Candidato => {
     const c = contatos.get(contatoDoCartao.get(l.id) ?? -1);
-    return { leadId: l.id, nome: c?.nome ?? null, telefoneBruto: c?.telefone ?? null, numeroErrado: temNumeroErrado(l._embedded?.tags) };
+    return { leadId: l.id, nome: c?.nome ?? null, telefoneBruto: c?.telefone ?? null, numeroErrado: temNumeroErrado(l._embedded?.tags), naoPaciente: temMarcaDeNaoPaciente(l._embedded?.tags) };
   });
   return { candidatos, foraDoKommoDividido: (resumo.deOutraUnidade ?? 0) + (resumo.semUnidade ?? 0) };
 }

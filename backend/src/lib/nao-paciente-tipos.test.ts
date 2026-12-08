@@ -10,6 +10,7 @@ import {
   FRASE_FORNECEDOR,
   ID_NAO_PACIENTE_TIPOS,
   PERFIL_DO_TIPO,
+  temEtiquetaDeTipoNaoPaciente,
   PREFIXO_PARADA_NAO_PACIENTE,
   TIPOS_NAO_PACIENTE,
   UNIDADES_DOS_TIPOS_NAO_PACIENTE,
@@ -95,4 +96,10 @@ test('histórico do modelo: fornecedor = a frase fixa; equipe = marcador (nunca 
   assert.equal(textoDoHistoricoDoNaoPaciente('equipe', ''), MARCADOR_DE_HISTORICO_SEM_RESPOSTA);
   assert.ok(MARCADOR_DE_HISTORICO_SEM_RESPOSTA.length > 0);
   assert.equal(textoDoHistoricoDoNaoPaciente('curriculo', 'Obrigada pelo interesse!'), 'Obrigada pelo interesse!');
+});
+
+test('temEtiquetaDeTipoNaoPaciente: currículo, fornecedor e equipe (qualquer caixa e acento); «não contatar» e etiqueta comum não', () => {
+  for (const n of ['CURRÍCULO', 'curriculo', 'Fornecedor', ' EQUIPE ']) assert.equal(temEtiquetaDeTipoNaoPaciente([n]), true, n);
+  assert.equal(temEtiquetaDeTipoNaoPaciente(['NO_FOLLOW_UP', 'Quente', undefined, null]), false);
+  assert.equal(temEtiquetaDeTipoNaoPaciente([]), false);
 });

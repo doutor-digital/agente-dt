@@ -3,6 +3,7 @@ import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 import { ehFeriadoNacionalAgora } from './feriados.js';
 import { emPausa } from './pausa-unidade.js';
+import { temEtiquetaDeTipoNaoPaciente, tiposNaoPacienteLigado } from './nao-paciente-tipos.js';
 import { createKommoClient } from '../services/kommo.service.js';
 import { estadoEtapaDoLead } from '../services/lead-stage.service.js';
 import { leadPausadoPorJanela } from './pausa-lead.js';
@@ -131,6 +132,14 @@ async function reativarUnidade(unit: Unit): Promise<void> {
       if (temEtiquetaDePrioridade((lead?._embedded?.tags ?? []).map((t) => t.name))) {
         await encerrar(conv.id);
         logger.info({ unit: unit.slug, leadId }, 'reativação: cartão com 🔴 PRIORIDADE (sinal de alerta) — não religa a IA');
+        continue;
+      }
+
+      // Cartão marcado como não-paciente (currículo, fornecedor, equipe) NUNCA é reaberto: a marca não grava `handoffAt`, mas um handoff ANTERIOR do mesmo cartão ainda estaria na fila. Só onde a chave
+      // `nao-paciente-tipos` está ligada (nas outras o worker age como sempre).
+      if (tiposNaoPacienteLigado(unit.slug) && temEtiquetaDeTipoNaoPaciente((lead?._embedded?.tags ?? []).map((t) => t.name))) {
+        await encerrar(conv.id);
+        logger.info({ unit: unit.slug, leadId }, 'reativação: cartão marcado como não-paciente — não reabre');
         continue;
       }
 

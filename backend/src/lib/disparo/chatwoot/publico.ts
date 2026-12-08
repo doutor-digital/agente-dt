@@ -10,7 +10,7 @@ import { conversaLidaDoChatwoot } from '../../chatwoot-porta.js';
 import { papeisDosAtributos, type MapaDeEtapas } from '../../chatwoot-etapas.js';
 import { quemFalaPorTelefone } from '../../chatwoot-regua-worker.js';
 import { chaveDaPessoa, rotuloDaExclusao, telefoneWhatsapp, triar, type Candidato, type Elegivel, type MotivoDeExclusao, type SituacaoNaFranquia } from '../regras.js';
-import { ETIQUETA_SEM_FOLLOW_UP, passaNoFiltro, precisaResolverInteracao, type ConversaDoPublico, type Filtro } from './filtro.js';
+import { ETIQUETA_SEM_FOLLOW_UP, ehNaoPaciente, passaNoFiltro, precisaResolverInteracao, type ConversaDoPublico, type Filtro } from './filtro.js';
 
 /** Motivos que são do CRM (os outros são os de `MotivoDeExclusao`, os mesmos do Kommo). */
 export type MotivoDoCrm = 'acima-do-maximo' | 'nao-e-paciente' | 'sem-follow-up' | 'interno' | 'outra-conversa' | 'recebeu-disparo-recente' | 'sair-indisponivel';
@@ -173,6 +173,7 @@ export async function calcularPublico(filtro: Filtro, deps: DepsDoPublico, opcoe
   for (const c of noFiltro) {
     if (!(quem.get(c.id)?.fala ?? true)) nega('outra-conversa');
     else if (c.etiquetas.some((e) => e.trim().toLowerCase() === ETIQUETA_SEM_FOLLOW_UP)) nega('sem-follow-up');
+    else if (ehNaoPaciente(c.etiquetas)) nega('marcada-nao-paciente');
     else if (c.interno) nega('interno');
     else {
       const tel = telefoneWhatsapp(c.telefone);

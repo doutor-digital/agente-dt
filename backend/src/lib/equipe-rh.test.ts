@@ -9,6 +9,7 @@ import {
   VALIDADE_MS,
   _esquecerEquipeParaTeste,
   equipeDoRhConhecida,
+  chaveComDdd,
   ehEquipeNaLista,
   lerEquipeDoRh,
   montarListaDaEquipe,
@@ -163,4 +164,28 @@ test('telefone sem 8 dígitos nem chega ao RH', async () => {
   const r = await telefoneDaEquipeDoRh(TAUBATE, '12345', { ligada: true, leitor: async () => { chamou++; return montarListaDaEquipe([]); } });
   assert.equal(r, false);
   assert.equal(chamou, 0);
+});
+
+test('o DDD conta: o MESMO final em outro DDD NÃO é a equipe (a rede toda é lida junto; só os 8 dígitos calavam paciente de outro estado)', () => {
+  const l = montarListaDaEquipe(linhas);
+  assert.equal(ehEquipeNaLista(l, TAUBATE, '5511900001111'), true, 'o da equipe');
+  assert.equal(ehEquipeNaLista(l, TAUBATE, '5563900001111'), false, 'mesmos 8 dígitos, DDD 63');
+  assert.equal(ehEquipeNaLista(l, TAUBATE, '5563900003333'), false);
+  // a empresa da rede vale em toda unidade, mas também com o DDD dela
+  assert.equal(ehEquipeNaLista(l, ARAGUAINA, '5511933335555'), true, 'rede, DDD certo');
+  assert.equal(ehEquipeNaLista(l, ARAGUAINA, '5594933335555'), false, 'rede, DDD de outro lugar');
+});
+
+test('chaveComDdd: +55, máscara, 0 na frente e nono dígito dão a mesma chave; sem DDD (8 ou 9 dígitos) não há chave', () => {
+  const k = chaveComDdd('1100001111');
+  assert.equal(k, '1100001111');
+  for (const t of ['5511900001111', '+55 (11) 9 0000-1111', '011900001111', '11900001111', '551100001111']) assert.equal(chaveComDdd(t), k, t);
+  for (const t of ['900001111', '00001111', '', null, undefined, '123', '5511900001111999']) assert.equal(chaveComDdd(t), null, String(t));
+});
+
+test('telefone do RH sem DDD não entra na lista (só conta no log), e ninguém é calado por ele', () => {
+  const l = montarListaDaEquipe([{ telefone: '90000-1111', status: 'ativo', slug: TAUBATE, unidade: 'Taubaté' }]);
+  assert.equal(l.total, 0);
+  assert.equal(l.semDdd, 1);
+  assert.equal(ehEquipeNaLista(l, TAUBATE, '5511900001111'), false);
 });

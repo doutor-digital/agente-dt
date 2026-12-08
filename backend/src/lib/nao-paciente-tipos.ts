@@ -112,3 +112,13 @@ export const MOTIVO_EQUIPE_RH = 'equipe-rh';
 
 /** Etiquetas do Chatwoot: a geral (cala a Sofia, tira da régua e das métricas de lead) e uma por tipo. */
 export const ETIQUETA_NAO_PACIENTE = 'nao-paciente';
+
+/** Sem acento nem caixa, como o Kommo compara etiqueta. */
+const semAcentoNemCaixa = (t: unknown): string => (typeof t === 'string' ? t.trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase() : '');
+
+/** O cartão carrega a etiqueta de algum tipo de não-paciente (CURRÍCULO, FORNECEDOR, EQUIPE)? Só olha o TIPO: a de «não contatar» é de quem pediu para parar, e é outra regra. */
+export function temEtiquetaDeTipoNaoPaciente(nomes: Iterable<unknown>): boolean {
+  const tipos = new Set(TIPOS_NAO_PACIENTE.map((t) => semAcentoNemCaixa(PERFIL_DO_TIPO[t].etiquetaKommo)));
+  for (const n of nomes) if (tipos.has(semAcentoNemCaixa(n))) return true;
+  return false;
+}

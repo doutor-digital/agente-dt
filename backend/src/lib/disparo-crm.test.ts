@@ -166,6 +166,22 @@ test('público: cada exclusão automática sai com o seu motivo, e a contagem fe
   assert.equal(r.parcial, false);
 });
 
+test('público: quem a Sofia marcou como não-paciente (nao-paciente, curriculo, fornecedor, equipe) NUNCA entra, mesmo em «Perdido»', async () => {
+  const lista = [cru(1), cru(2, { labels: ['nao-paciente', 'fornecedor'] }), cru(3, { labels: ['curriculo'] }), cru(4, { labels: ['Fornecedor'] }), cru(5, { labels: ['equipe'] }), cru(6, { labels: ['nao-paciente'] })];
+  const r = await calcularPublico(FILTRO, depsDoPublico(lista), { completo: true });
+  assert.deepEqual(r.elegiveis.map((e) => e.conversaId), [1]);
+  assert.equal(r.fora['marcada-nao-paciente'], 5);
+});
+
+test('reconferir: a marca de não-paciente que chegou depois da montagem descarta a pessoa (candidato, fornecedor, equipe)', async () => {
+  const bom = (labels: string[]) => cru(1, { id: 101, labels }, { phone_number: fone(1) });
+  for (const etiqueta of ['nao-paciente', 'curriculo', 'fornecedor', 'equipe']) {
+    const v = await portoDoCrm({ conversa: () => bom([etiqueta]) }).porto.reconferir!(destino(1));
+    assert.equal(v?.tipo, 'barrou', etiqueta);
+    assert.match((v as { motivo: string }).motivo, /não-paciente/, etiqueta);
+  }
+});
+
 test('público: a contagem rápida (completo:false) NÃO lê mensagens nem a franquia, e diz que é parcial', async () => {
   const d = depsDoPublico([cru(1), cru(2), cru(3)]);
   const r = await calcularPublico(FILTRO, d, { completo: false });

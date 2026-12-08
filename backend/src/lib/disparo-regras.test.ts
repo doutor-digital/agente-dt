@@ -11,6 +11,7 @@ import {
   type Candidato,
   type ContextoDoPublico,
 } from './disparo/regras.js';
+import { temMarcaDeNaoPaciente } from './disparo/publico.js';
 
 const cand = (leadId: number, nome: string | null, tel: string | null): Candidato => ({ leadId, nome, telefoneBruto: tel });
 const livre: ContextoDoPublico = { jaNaCampanha: new Set(), pediramSair: new Set(), franquia: () => 'livre' };
@@ -173,4 +174,28 @@ test('triar: cartão marcado «número errado» sai da lista, e o outro cartão 
   // sem a marca a lista é a de sempre
   const sem = await triar(lista, livre);
   assert.deepEqual(sem.elegiveis.map((e) => e.leadId), [1, 3]);
+});
+
+test('triar: cartão marcado como não-paciente (currículo, fornecedor, equipe) ou «não contatar» sai da lista, e o outro cartão do MESMO número também', async () => {
+  const lista: Candidato[] = [
+    cand(1, 'Maria Souza', '(63) 99102-1043'), // o outro cartão do número vem ANTES na lista
+    { ...cand(2, 'Maria Souza', '(63) 99102-1043'), naoPaciente: true },
+    { ...cand(3, 'Empresa Lima', '(63) 98888-0002'), naoPaciente: true },
+    cand(4, 'João Lima', '(63) 98888-0004'),
+  ];
+  const r = await triar(lista, livre);
+  assert.deepEqual(r.elegiveis.map((e) => e.leadId), [4]);
+  assert.equal(r.fora['nao-paciente'], 3);
+  assert.equal(r.fora['repetido-na-lista'], undefined, 'não cai como repetido: o motivo real é a marca');
+  // sem a marca a lista é a de sempre
+  const sem = await triar(lista.map((c) => ({ ...c, naoPaciente: false })), livre);
+  assert.deepEqual(sem.elegiveis.map((e) => e.leadId), [1, 3, 4]);
+});
+
+test('temMarcaDeNaoPaciente: as 3 etiquetas de tipo e as de «não contatar» valem, em qualquer caixa e acento; etiqueta comum não', () => {
+  for (const nome of ['CURRÍCULO', 'curriculo', 'Fornecedor', ' EQUIPE ', 'NO_FOLLOW_UP', 'NAO_PERTURBAR', 'Fluxo · Opt-out WhatsApp']) {
+    assert.equal(temMarcaDeNaoPaciente([{ name: nome }]), true, nome);
+  }
+  assert.equal(temMarcaDeNaoPaciente([{ name: 'Respondeu disparo' }, { name: 'Facebook' }]), false);
+  assert.equal(temMarcaDeNaoPaciente(undefined), false);
 });

@@ -45,7 +45,7 @@ import {
 import { avisoRecente, marcarAviso } from '../lib/aviso-dedupe.js';
 import { marcarNaoPaciente, textoParaOModelo } from '../lib/nao-paciente.js';
 import { lembrarNaoPacienteDoTurno } from '../lib/nao-paciente-do-turno.js';
-import { tiposDaUnidade, tiposNaoPacienteLigado, type TipoNaoPaciente } from '../lib/nao-paciente-tipos.js';
+import { PERFIL_DO_TIPO, tiposDaUnidade, tiposNaoPacienteLigado, type TipoNaoPaciente } from '../lib/nao-paciente-tipos.js';
 
 /** No Kommo, 142 e 143 existem em TODO funil: ganho e perdido. */
 /** Motivo de pausa com cara de sinal de alerta, além de CONDICAO_SINAL_DE_ALERTA — só para a origem da pausa (#393). */
@@ -1534,10 +1534,10 @@ export function buildTools({
         kind: r.desfecho === 'recusado' ? 'TOOL_RESULT' : r.desfecho === 'parcial' || r.desfecho === 'erro' ? 'ERROR' : 'KOMMO_ACTION',
         title:
           r.desfecho === 'recusado'
-            ? `Não marcado como candidato: ${r.recusa}`
+            ? `Não marcado como ${PERFIL_DO_TIPO[tipo].rotulo.toLowerCase()} (${tipo}): ${r.recusa}`
             : r.desfecho === 'erro'
-              ? `Candidato (${tipo}) NÃO marcado: não consegui ler o cartão no Kommo (${r.falhas.join('; ')})`
-              : `Candidato (${tipo}) ${r.desfecho === 'ja_estava' ? 'já estava marcado' : r.desfecho === 'feito' ? 'marcado' : 'marcado em parte'}: ` +
+              ? `${PERFIL_DO_TIPO[tipo].rotulo} (${tipo}) NÃO marcado: não consegui ler o cartão no Kommo (${r.falhas.join('; ')})`
+              : `${PERFIL_DO_TIPO[tipo].rotulo} (${tipo}) ${r.desfecho === 'ja_estava' ? 'já estava marcado' : r.desfecho === 'feito' ? 'marcado' : 'marcado em parte'}: ` +
               `etiqueta ${r.etiquetas ? 'sim' : 'NÃO'}, motivo ${r.motivo}, PERDIDO ${r.movido ? 'sim' : 'não'}, IA ${r.pausada ? 'pausada' : 'NÃO pausada'}` +
               (r.falhas.length ? ` — falhas: ${r.falhas.join('; ')}` : ''),
         payload: { leadId, tipo, ...r },

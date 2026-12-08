@@ -3,6 +3,8 @@ import { semTravessao } from '../lib/sem-travessao.js';
 import type { Request, Response } from 'express';
 import { HumanMessage } from '@langchain/core/messages';
 import type { BaseMessage } from '@langchain/core/messages';
+import { decisaoComNaoPaciente } from '../lib/resposta-do-salesbot.js';
+import { tiposNaoPacienteLigado } from '../lib/nao-paciente-tipos.js';
 import type { Conversation, Unit } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { ferramentasChamadas } from '../lib/cadastro-na-franquia.js';
@@ -2127,7 +2129,9 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     // canal não permitir). Daqui em diante `reply` é o texto limpo que o paciente vê.
     // Sem travessão NA ORIGEM (#397): trava, envio, botões, widget e a conferência de entrega usam o MESMO texto —
     // senão a fala da Sofia não bate com o que chegou ao paciente e é lida como fala da equipe.
-    const replyBruto = semTravessao((result.decision ?? '').toString().trim());
+    // equipe/fornecedor marcado neste turno: equipe = nada, fornecedor = a frase fixa — também quando o modelo caiu depois da marcação (a queda devolve «instabilidade» antes da troca por tipo do grafo)
+    const decisaoDoGrafo = decisaoComNaoPaciente({ decisao: (result.decision ?? '').toString(), mensagensDoTurno: (result.messages ?? []) as BaseMessage[], tiposLigado: tiposNaoPacienteLigado(unit.slug) });
+    const replyBruto = semTravessao(decisaoDoGrafo.trim());
     const { texto: reply, botoes } = extrairBotoes(replyBruto);
 
     const respostaSemPalavra = reply.length > 0 && !temPalavra(reply);

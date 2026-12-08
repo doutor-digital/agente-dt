@@ -53,7 +53,7 @@ export function _esquecerSemIndicioParaTeste(): void {
 }
 
 /** `null` = chave desligada, ou nada a decidir (falha ao ler o cartão): a Sofia segue como sempre. */
-export async function portaPacienteEmTratamento(args: { unit: Unit; leadId: number; contactId: string | null; humanMessage: string; /** só o teste troca o Kommo */ cliente?: KommoClient; /** o Salesbot: só a parte «equipe / já marcado» (nunca a franquia nem «paciente em tratamento»), mesmo com a `calar-paciente-em-tratamento` ligada; exige a chave dos tipos */ soEquipe?: boolean }): Promise<ResultadoDaPorta | null> {
+export async function portaPacienteEmTratamento(args: { unit: Unit; leadId: number; contactId: string | null; humanMessage: string; /** só o teste troca o Kommo */ cliente?: KommoClient; /** o Salesbot: só a parte «equipe / já marcado» (nunca a franquia nem «paciente em tratamento»), mesmo com a `calar-paciente-em-tratamento` ligada; exige a chave dos tipos */ soEquipe?: boolean; /** o chamador já desistiu de esperar (o teto de 3 s do Salesbot) e a Sofia vai responder: a porta NÃO deixa a nota «a Sofia não responde», que seria mentira */ desistiu?: () => boolean }): Promise<ResultadoDaPorta | null> {
   const { unit, leadId, contactId, humanMessage } = args;
   const estadoDaChave = calarPacienteEstado(unit.slug);
   // A chave `nao-paciente-tipos` (3 pilotas + Parauapebas) liga SÓ a parte «equipe / não-paciente já marcado» desta porta, mesmo com a
@@ -65,6 +65,8 @@ export async function portaPacienteEmTratamento(args: { unit: Unit; leadId: numb
   try {
     const chaveCache = `${unit.id}:${leadId}`;
     if (soEquipe && (semIndicio.get(chaveCache) ?? 0) > Date.now()) return null;
+    // CUSTO (documentado): com o RH fora do ar `conferiuTudo` fica falso e nada vira «sem indício»: cada mensagem paga getLead + telefone do contato (2 chamadas ao Kommo) até o RH voltar. É o preço de não
+    // guardar como certeza um «não é da equipe» que foi só falta de resposta; o teto de 3 s do Salesbot e a lista velha em memória (que segue valendo) limitam o estrago.
     const kommo = args.cliente ?? createKommoClient(unit);
     const lead = await kommo.getLead(leadId);
     let funil: string | null = null;
@@ -116,7 +118,7 @@ export async function portaPacienteEmTratamento(args: { unit: Unit; leadId: numb
         : decidir({ ...base, sinal });
 
     let anotou = false;
-    if (decisao.calar && estado === 'ligado') {
+    if (decisao.calar && estado === 'ligado' && !args.desistiu?.()) {
       const regra =
         decisao.motivo === 'numero_interno'
           ? REGRA_NOTA_INTERNO
@@ -135,6 +137,7 @@ export async function portaPacienteEmTratamento(args: { unit: Unit; leadId: numb
                 ? notaNaoPaciente(humanMessage)
                 : notaPacienteEmTratamento(humanMessage);
         try {
+          if (args.desistiu?.()) return { estado, decisao, sinal, anotou: false };
           const nota = await kommo.addLeadNote(leadId, texto);
           if (nota?.id) {
             await marcarAviso(unit.id, leadId, regra);

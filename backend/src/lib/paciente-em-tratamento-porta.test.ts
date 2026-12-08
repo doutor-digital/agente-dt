@@ -228,3 +228,16 @@ test('modo «só equipe» forçado (o Salesbot): com a chave de tratamento LIGAD
     delete process.env.CALAR_PACIENTE_EM_TRATAMENTO_SLUGS;
   }
 });
+
+test('Salesbot estourou o teto de 3 s e a Sofia vai responder: a porta que segue por trás NÃO deixa a nota «a Sofia não responde»', async () => {
+  const notas: string[] = [];
+  const r = await portaPacienteEmTratamento({ unit: unit('doutor-hernia-taubate'), leadId: 5, contactId: '9', humanMessage: 'oi, posso folgar sexta?', cliente: kommoFalso(notas, 0), soEquipe: true, desistiu: () => true });
+  assert.ok(r);
+  assert.equal(r!.decisao.calar, true, 'a decisão existe, mas ninguém mais a escuta');
+  assert.equal(r!.anotou, false);
+  assert.equal(notas.length, 0, 'nenhuma nota no cartão');
+  // sem o teto estourado a nota sai como sempre
+  const notas2: string[] = [];
+  await portaPacienteEmTratamento({ unit: unit('doutor-hernia-taubate'), leadId: 5, contactId: '9', humanMessage: 'oi', cliente: kommoFalso(notas2, 0), soEquipe: true, desistiu: () => false });
+  assert.equal(notas2.length, 1);
+});

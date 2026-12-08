@@ -23,7 +23,7 @@ import { caixaWhatsappOficial, conferirModeloDaOnda, type CaixaOficial, type Con
 import { idDaMensagem, ultimoPedidoDeSaidaDoContato } from './mensagens.js';
 import { etapasDoContexto } from '../../chatwoot-etapas.js';
 import { conversaDoPublico, situacaoPeloCrm, DIAS_SEM_REPETIR_DISPARO } from './publico.js';
-import { ETIQUETA_SEM_FOLLOW_UP } from './filtro.js';
+import { ETIQUETA_SEM_FOLLOW_UP, ehNaoPaciente } from './filtro.js';
 import { prisma } from '../../prisma.js';
 import { precoDeReservaBrl } from './custo.js';
 
@@ -240,6 +240,7 @@ export function portoChatwoot(deps: DepsDoPortoChatwoot): Porto & { ocupouAUnida
         const tel = telefoneWhatsapp(conv.telefone);
         if (!tel || chaveDaPessoa(tel) !== d.chave) return { tipo: 'barrou', estado: 'descartado', motivo: 'o telefone da conversa mudou desde que a lista foi montada' };
         if (conv.etiquetas.some((e) => e.trim().toLowerCase() === ETIQUETA_SEM_FOLLOW_UP)) return { tipo: 'barrou', estado: 'descartado', motivo: 'ganhou a etiqueta sem-follow-up depois da montagem' };
+        if (ehNaoPaciente(conv.etiquetas)) return { tipo: 'barrou', estado: 'descartado', motivo: 'ganhou a marca de não-paciente (candidato, fornecedor ou equipe) depois da montagem' };
         if (conv.interno) return { tipo: 'barrou', estado: 'descartado', motivo: 'contato interno' };
         if (!u.spineToken) {
           const s = situacaoPeloCrm(conv.attrs, etapasDoContexto(ctx));

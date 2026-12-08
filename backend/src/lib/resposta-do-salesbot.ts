@@ -31,6 +31,17 @@ export function respostaDeFalhaDoSalesbot(a: { tiposLigado: boolean; tipoMarcado
 
 export const RESPOSTA_DE_RESERVA_DO_SALESBOT = 'Recebi sua mensagem, tô só verificando com a equipe um instante 🙏';
 
+/**
+ * O que o grafo decidiu, CORRIGIDO pelo tipo que o turno marcou: equipe = nada, fornecedor = a frase fixa (só com a chave `nao-paciente-tipos` ligada). A troca por tipo do próprio
+ * grafo (`agent/graph.ts`, perto do guardrail) só vale no caminho normal da resposta; a QUEDA do modelo (`respostaIndisponivel`, o teto de gasto e o `errorHandler` do nó) devolve o
+ * texto de «instabilidade» ANTES dela, e o funcionário (ou o fornecedor, no lugar da frase fixa) o receberia. Quem envia (webhook e Salesbot) passa por aqui, na saída.
+ * Idempotente: no caminho normal devolve o mesmo texto.
+ */
+export function decisaoComNaoPaciente(a: { decisao: string; mensagensDoTurno: BaseMessage[]; tiposLigado: boolean }): string {
+  const tipo = a.tiposLigado ? naoPacienteMarcadoNoTurno(a.mensagensDoTurno) : null;
+  return tipo === 'equipe' || tipo === 'fornecedor' ? textoDoNaoPaciente(tipo, a.decisao) : a.decisao;
+}
+
 export function respostaDoSalesbot(a: {
   /** `result.decision` já sem travessão e aparada */
   decisao: string;

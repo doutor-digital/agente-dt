@@ -7,6 +7,7 @@
  */
 import { z } from 'zod';
 import type { ConversaRegua } from '../../chatwoot-regua.js';
+import { ETIQUETA_NAO_PACIENTE, PERFIL_DO_TIPO } from '../../nao-paciente-tipos.js';
 
 const etiqueta = z.string().trim().min(1).max(60);
 /** Chave de atributo de conversa do Chatwoot: minúsculas, dígitos e `_` (é como o Chatwoot as define). */
@@ -84,3 +85,13 @@ export function resumoDoFiltro(f: Filtro): string {
 
 /** Etiquetas e atributos que SEMPRE tiram a conversa do público (a equipe não escolhe): o que o robô já respeita. */
 export const ETIQUETA_SEM_FOLLOW_UP = 'sem-follow-up';
+
+/**
+ * Quem a Sofia marcou como NÃO-PACIENTE (candidato a vaga, fornecedor ou equipe) NUNCA entra num disparo: a marcação põe a conversa em «Perdido», que é justamente o público do
+ * resgate, e a etiqueta `nao-paciente` (mais a do tipo) é o que a distingue de um paciente perdido. Também as etiquetas antigas de currículo. Vale em toda caixa, com a chave
+ * `nao-paciente-tipos` ligada ou não (a etiqueta pode vir da marcação à mão da equipe).
+ */
+const ETIQUETAS_DE_NAO_PACIENTE: ReadonlySet<string> = new Set([ETIQUETA_NAO_PACIENTE, 'curriculo', 'currículo', ...Object.values(PERFIL_DO_TIPO).map((p) => p.etiquetaChatwoot)].map((e) => e.toLowerCase()));
+export function ehNaoPaciente(etiquetas: readonly string[]): boolean {
+  return etiquetas.some((e) => ETIQUETAS_DE_NAO_PACIENTE.has(e.trim().toLowerCase()));
+}
