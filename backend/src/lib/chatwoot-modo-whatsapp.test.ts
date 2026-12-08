@@ -16,6 +16,7 @@ process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
 const { CSS_LOTE3 } = await import('./chatwoot-aparencia-lote3.js');
 const { CSS_MIDIA } = await import('./chatwoot-aparencia-midia.js');
+const { CSS_TEMA } = await import('./chatwoot-aparencia-tema.js');
 const { modoWhatsappJs, modoWhatsappContas, modoWhatsappLigado, CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
 const { montarMenuJs } = await import('../controllers/funil.controller.js');
 const { seloSofiaJs } = await import('./chatwoot-selo-sofia.js');
@@ -404,7 +405,7 @@ test('conta da lista: liga (atributo no <html> + um <style>); conta fora da list
   rodar(JS, dentro);
   assert.equal(dentro.attrs.get('data-dd-wa'), '1');
   assert.equal(dentro.estilos.length, 1);
-  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA, 'o <style> é o do modo + o da aparência + o do lote 3 + o da midia (inertes sem data-dd-wap)');
+  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_TEMA, 'o <style> é o do modo + o da aparência + o do lote 3 + o da mídia + o do tema escuro (inertes sem data-dd-wap)');
 
   const fora = navegador({ path: '/app/accounts/5/conversations/1' }); // 5 não está em «4,9» (nem 49/94: o id é comparado inteiro)
   rodar(JS, fora);
