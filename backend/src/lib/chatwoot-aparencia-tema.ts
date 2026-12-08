@@ -22,11 +22,12 @@ ${P} [data-wap-tema] .tseg button{border:0;background:transparent;color:inherit;
 ${P} aside .n-dropdown-body [data-wap-tema] .tseg button[data-on]{background:#008069!important;color:#fff!important}
 ${D}{--wa-in:#202c33;--wa-out:#005c4b;--wa-txt:#e9edef;--wa-sub:#8696a0;--wa-cinza:#202c33;--wa-ic:#aebac1;--wa-linha:#222d34;--wa-borda:#2a3942;--wa-verde:#00a884;--wa-verde-esc:#00a884;color-scheme:dark}
 ${D} body,${D} #app,${D} .conversations-list-wrap,${D} .conversations-list,${D} .conversation-details-wrap,${D} section > div.max-w-sm.fixed,${D} section > div.max-w-sm.fixed .list-group,${D} [data-wap-nav]{background:#111b21!important;color:#e9edef!important}
-${D} aside,${D} [data-wap-canais]{background:#202c33!important;border-color:#222d34!important}
+${D} aside:has(~ main),${D} [data-wap-canais]{background:#202c33!important;border-color:#222d34!important}
 ${D} [data-wap-canais] *{color:#aebac1!important}
 ${D} .conversations-list-wrap > div,${D} .conversations-list-wrap h1{background:#111b21!important;border-color:#222d34!important}
 ${D} .conversations-list-wrap h1{color:#e9edef!important}
-${D} ${LIN},${D} ${LIN} *{background-color:transparent!important;border-color:#222d34!important}
+${D} ${LIN}{background-color:transparent!important;border-color:#222d34!important}
+${D} ${LIN} *{border-color:#222d34!important}
 ${D} ${LIN}:hover,${D} ${LIN}.active{background:#2a3942!important}
 ${D} .conversations-list h4{color:#e9edef!important}
 ${D} .conversations-list .leading-6,${D} .conversations-list .leading-6 *{color:#8696a0!important}
@@ -34,11 +35,13 @@ ${D} [data-wap-busca],${D} .conversations-list-wrap input{background:#202c33!imp
 ${D} [data-wap-cab],${D} .conversation-details-wrap > div.border-b,${D} [data-wap-pesq]{background:#202c33!important;border-color:#222d34!important;color:#e9edef!important}
 ${D} [data-wap-cab] *{color:#e9edef}
 ${D} [data-wap-cab] [data-wap-sofia] .st,${D} [data-wap-cab] .text-n-slate-11{color:#8696a0!important}
-${D} ul.conversation-panel{background-color:#0b141a!important;background-image:none!important}
+${D} :has(> ul.conversation-panel),${D} ul.conversation-panel{background-color:#0b141a!important;background-image:none!important}
 ${D} .left-bubble{background:#202c33!important;color:#e9edef!important}
 ${D} .right-bubble:not([class~="bg-n-solid-amber"]){background:#005c4b!important;color:#e9edef!important}
 ${D} .right-bubble[class~="bg-n-solid-amber"]{background:#3b3320!important;color:#e9d9a6!important}
-${D} :is(.left-bubble,.right-bubble) .prose,${D} :is(.left-bubble,.right-bubble) .prose *{color:#e9edef!important}
+${D} :is(.left-bubble,.right-bubble):not([class~="bg-n-solid-amber"]) .prose,${D} :is(.left-bubble,.right-bubble):not([class~="bg-n-solid-amber"]) .prose *:not(a){color:#e9edef!important}
+${D} .right-bubble[class~="bg-n-solid-amber"] .prose,${D} .right-bubble[class~="bg-n-solid-amber"] .prose *:not(a){color:#e9d9a6!important}
+${D} :is(.left-bubble,.right-bubble) .prose a{color:#8dd9f7!important}
 ${D} :is(.left-bubble,.right-bubble) > div.text-xs,${D} :is(.left-bubble,.right-bubble) > div.text-xs *{color:#8696a0!important}
 ${D} [data-wap-tr]{color:#e9edef!important}
 ${D} [data-bubble-name=audio] .skip-context-menu > div > button:first-child,${D} [data-bubble-name=audio] .skip-context-menu > div > button:first-child span{color:#d1d7db!important}
@@ -63,6 +66,8 @@ ${D} [data-wap-galeria] .abas button[data-on]{color:#00a884;border-bottom-color:
 ${D} [data-wap-galeria] .top .vt{background-image:${VOLTA('#e9edef')}}
 ${D} [data-wap-galeria] .li .ic{background-color:#202c33}
 ${D} [data-wap-galeria] :is(.mes,.li small,.vazio){color:#8696a0}
+${D} [data-wap-galeria] .parcial{background:#182229;color:#aebac1}
+${D} [data-wap-galeria] .q{background-color:#202c33}
 ${D} [data-wap-pesq] button[data-a=fecha]{background-image:${VOLTA('#e9edef')}}
 ${D} [data-wap-pesq] button[data-a=sobe]{background-image:${svg("<path d='m18 15-6-6-6 6'/>", '#aebac1')}}
 ${D} [data-wap-pesq] button[data-a=desce]{background-image:${svg("<path d='m6 9 6 6 6-6'/>", '#aebac1')}}
@@ -98,6 +103,7 @@ ${D} [data-wap-midia] .t b{color:#00a884!important}
 ${D} .text-n-slate-9{color:#8696a0!important}
 ${D} .conversations-list .relative.flex.items-start:not(:hover){background:transparent!important}
 ${D} .conversations-list .relative.flex.items-start:hover{background:#2a3942!important}
+${D} .conversations-list .active .relative.flex.items-start,${D} ${LIN}.active{background:#2a3942!important}
 ${D} [data-wap-pesq] .pill{background:#2a3942}
 ${D} [data-wap-pesq] input{color:#e9edef!important}
 `.trim();
