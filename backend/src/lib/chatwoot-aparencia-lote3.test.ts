@@ -284,6 +284,38 @@ test('LOTE 3 DOM — o áudio que a CLÍNICA mandou não ganha transcrição e n
   assert.equal(d.tr(4)!.textContent, 'outra'); assert.equal(d.tr(2), null);
 });
 
+test('LOTE 3 DOM — trocar de conversa não faz a transcrição piscar: com os balões antigos na tela e a loja já na conversa nova (ou ainda vazia), nada é mexido', () => {
+  const c = cena([audio(1), nota(2, 'oi')]);
+  c.passar(); assert.ok(c.tr(1)); assert.equal(c.escondida(2), true);
+  const d = c.tr(1)!;
+  // a loja passa para outra conversa (ids que a tela ainda não tem)
+  c.ctx.CHAT = { id: 2, messages: [audio(91), nota(92, 'outra')] }; c.passar();
+  assert.equal(c.tr(1), d, 'o texto do balão continua o mesmo nó (não foi tirado nem refeito)'); assert.equal(c.escondida(2), true);
+  // a loja ainda carregando (sem mensagens): idem
+  c.ctx.CHAT = { id: 2, messages: [] }; c.passar();
+  assert.equal(c.tr(1), d); assert.equal(c.escondida(2), true);
+});
+
+test('LOTE 3 DOM — data flutuante: a rolagem do próprio Chatwoot (abrir a conversa, mensagem nova no fim) não mostra a data; a da pessoa mostra', () => {
+  const c = cena([audio(1)]);
+  const dia = { getAttribute: () => 'ONTEM', getBoundingClientRect: () => ({ top: 0 }) };
+  const sc = (topo: number) => ({ getBoundingClientRect: () => ({ top: 0, left: 0, width: 300 }), querySelectorAll: () => [dia], scrollHeight: 1000, clientHeight: 400, scrollTop: topo });
+  const ligada = () => vm.runInContext('!!(pillDF && pillDF.hasAttribute("data-on"))', c.ctx);
+  const rolar = (topo: number) => { c.ctx.SC = sc(topo); vm.runInContext('dataFlutuante(SC)', c.ctx); };
+  rolar(600); assert.equal(ligada(), false, 'logo ao abrir a conversa o Chatwoot rola sozinho até o fim');
+  vm.runInContext('dfDesde = 0', c.ctx);
+  rolar(600); assert.equal(ligada(), false, 'segue no fim (mensagem nova): não é a pessoa rolando');
+  rolar(200); assert.equal(ligada(), true, 'a pessoa subiu: mostra a data');
+  vm.runInContext('pillDF.removeAttribute("data-on")', c.ctx);
+  c.ctx.CHAT = { id: 5, messages: [] }; rolar(200); assert.equal(ligada(), false, 'conversa nova: de novo o 1,5 s de silêncio');
+});
+
+test('LOTE 3 — «Arquivar»: o CSS e o JS usam o MESMO seletor do botão (o 1º botão, filho direto do span.truncate)', () => {
+  const sel = 'button:first-of-type > span.truncate';
+  assert.ok(GLUE_LOTE3_JS.includes(`querySelector('${sel}')`));
+  assert.ok(CSS_LOTE3.includes(`[data-wap-arq] ${sel}{`) && CSS_LOTE3.includes(`[data-wap-arq] ${sel}::after`));
+});
+
 test('LOTE 3 DOM — voltar a «Atual» desfaz: o texto sai do balão, a nota volta e os atributos somem', () => {
   const c = cena([audio(1), nota(2, 'oi')], { linhas: ['Fulano'], conversas: [{ id: 7, nome: 'Fulano' }], rascunhos: { 'draft-7-REPLY': 'olá' } });
   c.passar(); assert.ok(c.tr(1)); assert.equal(c.linhas[0]!.pv.getAttribute('data-wap-rasc'), 'olá');

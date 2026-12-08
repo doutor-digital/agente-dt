@@ -1793,7 +1793,7 @@ const MODO_JS = String.raw`(function(){
     var g = APAR.agrupar(caixas());
     if (c !== 'zap') { if (g[c] && g[c].length) irRota(base + '/inbox/' + g[c][0]); return; }
     var p = pastaZap();
-    if (p) { irRota(base + '/custom_view/' + p.id); consertarPasta(p, g.zap); return; }
+    if (p) { var abrir = function(){ irRota(base + '/custom_view/' + p.id); }, feito = consertarPasta(p, g.zap); if (feito) feito.then(abrir); else abrir(); return; }
     if (criandoPasta || !g.zap.length) return;
     criandoPasta = true;
     cwApi('POST', 'custom_filters', APAR.pasta(g.zap)).then(function(nova){
@@ -1804,11 +1804,13 @@ const MODO_JS = String.raw`(function(){
   // a pasta «WhatsApp» de antes levava a caixa de Treinamento no filtro: na abertura tira só esse id (a ÚNICA alteração, na pasta da própria pessoa, no formato que nós criamos; só dá por
   // vista quando o PATCH deu certo, ou quando não há o que mexer)
   var pastasVistas = {}, consertandoPasta = false;
+  // devolve uma promessa que se resolve quando já dá para abrir a pasta (a pasta é consertada ANTES de abrir); sem a lista de caixas carregada não dá para saber qual é a Treinamento: não conta como vista
   function consertarPasta(p, zap){
-    if (!p || pastasVistas[p.id] || consertandoPasta) return;
-    var corpo = APAR.pastaSemTreinamento(p, caixas(), zap); if (!corpo) { pastasVistas[p.id] = true; return; }
+    if (!p || pastasVistas[p.id] || consertandoPasta) return null;
+    var cx = caixas(); if (!cx.length) return null;
+    var corpo = APAR.pastaSemTreinamento(p, cx, zap); if (!corpo) { pastasVistas[p.id] = true; return null; }
     consertandoPasta = true;
-    cwApi('PATCH', 'custom_filters/' + p.id, corpo).then(function(){ pastasVistas[p.id] = true; return relerPastas(); }).catch(function(){}).then(function(){ consertandoPasta = false; });
+    return cwApi('PATCH', 'custom_filters/' + p.id, corpo).then(function(){ pastasVistas[p.id] = true; return relerPastas(); }).catch(function(){}).then(function(){ consertandoPasta = false; });
   }
   // a bolinha verde de «não lidas» de cada canal: UMA leitura (a 1ª página das conversas abertas) a cada 20 s, só com o menu fechado e a aparência ligada. Sem timer: o laço de 1 s confere a hora
   function contarNaoLidas(){

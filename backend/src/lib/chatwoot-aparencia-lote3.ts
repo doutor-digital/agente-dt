@@ -158,7 +158,7 @@ export const LOGICA_LOTE3_JS = String.raw`
  * cria 1 div de transcrição por balão de áudio e 1 nó para a data flutuante; escreve ao DOM só quando o valor muda; nenhuma escrita no Chatwoot.
  */
 export const GLUE_LOTE3_JS = String.raw`
-  var l3Ativo = false, pillDF = null, pillAte = 0;
+  var l3Ativo = false, pillDF = null, pillAte = 0, dfConv = 0, dfDesde = 0, dfNoFim = false;
   function duracaoAudios(){
     var ts = document.querySelectorAll('[data-bubble-name=audio] .skip-context-menu > div > .tabular-nums');
     for (var i = 0; i < ts.length; i++) { var d = L3.duracaoDe(ts[i].textContent); if (d) { if (ts[i].getAttribute('data-wap-dur') !== d) ts[i].setAttribute('data-wap-dur', d); } else if (ts[i].hasAttribute('data-wap-dur')) ts[i].removeAttribute('data-wap-dur'); }
@@ -183,6 +183,9 @@ export const GLUE_LOTE3_JS = String.raw`
   function transcricaoNoBalao(){
     var chat = conversa(), cs = document.querySelectorAll('.message-bubble-container[data-message-id]'), porId = {}, i;
     if (chat && chat.messages) for (i = 0; i < chat.messages.length; i++) porId[chat.messages[i].id] = chat.messages[i];
+    // trocando de conversa a tela ainda tem os balões da anterior e a loja já tem as da nova (ou ainda nenhuma): nenhum balão se resolve, e então não se mexe em nada (senão o texto some e volta)
+    var achadas = 0; for (i = 0; i < cs.length; i++) if (porId[cs[i].getAttribute('data-message-id')]) achadas++;
+    if (cs.length && !achadas) return;
     var seq = [], info = {};
     for (i = 0; i < cs.length; i++) {
       var id = cs[i].getAttribute('data-message-id'), m = porId[id];
@@ -223,13 +226,18 @@ export const GLUE_LOTE3_JS = String.raw`
   function rotuloResolver(){
     var ras = document.querySelectorAll('.resolve-actions');
     for (var i = 0; i < ras.length; i++) {
-      var sp = ras[i].querySelector('button span.truncate'), r = L3.rotuloArquivar(sp ? sp.textContent : '');
+      var sp = ras[i].querySelector('button:first-of-type > span.truncate'), r = L3.rotuloArquivar(sp ? sp.textContent : '');
       if (r) { if (ras[i].getAttribute('data-wap-arq') !== r) ras[i].setAttribute('data-wap-arq', r); } else if (ras[i].hasAttribute('data-wap-arq')) ras[i].removeAttribute('data-wap-arq');
     }
   }
   // data flutuante: chamada pelo ouvinte de rolagem que já existe; some sozinha na próxima passada depois de ~1,3 s (sem timer)
   function dataFlutuante(sc){
     if (!visualWap() || !sc || !sc.getBoundingClientRect) return;
+    // rolagem que o próprio Chatwoot faz (abrir a conversa, acompanhar mensagem nova no fim) não é a pessoa rolando: não mostra a data
+    var chat = conversa(), cid = chat ? chat.id : 0, noFim = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 8, seguiu = noFim && dfNoFim;
+    if (cid !== dfConv) { dfConv = cid; dfDesde = Date.now(); }
+    dfNoFim = noFim;
+    if (Date.now() - dfDesde < 1500 || seguiu) return;
     var r = sc.getBoundingClientRect(), rot = null, cs = sc.querySelectorAll('[data-dd-dia]');
     for (var i = 0; i < cs.length; i++) { if (cs[i].getBoundingClientRect().top <= r.top + 40) rot = cs[i].getAttribute('data-dd-dia'); else break; }
     if (!pillDF) { pillDF = document.createElement('div'); pillDF.setAttribute('data-wap-dataflut', ''); document.body.appendChild(pillDF); }

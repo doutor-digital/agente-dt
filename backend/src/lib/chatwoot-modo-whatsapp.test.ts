@@ -2756,14 +2756,15 @@ test('CANAIS: WhatsApp abre a pasta «WhatsApp» que já existe (sem rede); se N
   assert.deepEqual(semSessao.n.rotas, []); assert.equal(semSessao.chamadas.length, 0);
 });
 
-test('CANAIS: a pasta «WhatsApp» de antes (com a Treinamento no filtro) é consertada UMA vez, só tirando o id da Treinamento, e abre sem esperar; pasta sem Treinamento não é tocada', async () => {
+test('CANAIS: a pasta «WhatsApp» de antes (com a Treinamento no filtro) é consertada UMA vez, só tirando o id da Treinamento, e só abre depois de consertar; pasta sem Treinamento não é tocada', async () => {
   const caixas = [...CX_CAIXAS, { id: 9, name: '🎬 Treinamento', channel_type: 'Channel::Api' }];
   const q = (values: number[]) => ({ payload: [{ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values, query_operator: null, custom_attribute_type: '' }] });
   const velha = cenaCanais({ caixas, pastas: [{ id: 12, name: '📱 WhatsApp', query: q([1, 2, 9]) }] });
   rodar(JS, velha.n);
   clicar(velha.canal('zap')); clicar(velha.canal('zap'));
-  assert.deepEqual(velha.n.rotas, ['/app/accounts/4/custom_view/12', '/app/accounts/4/custom_view/12'], 'abre na hora');
+  assert.deepEqual(velha.n.rotas, ['/app/accounts/4/custom_view/12'], 'o 2º clique (conserto em andamento) abre na hora; o 1º só abre DEPOIS de consertar a pasta');
   await esperar();
+  assert.deepEqual(velha.n.rotas, ['/app/accounts/4/custom_view/12', '/app/accounts/4/custom_view/12'], 'o 1º abre quando o conserto terminou');
   const patches = velha.chamadas.filter((x) => x.metodo === 'PATCH');
   assert.equal(patches.length, 1, 'uma vez só');
   assert.ok(patches[0]!.url.endsWith('/api/v1/accounts/4/custom_filters/12'));
@@ -2793,6 +2794,24 @@ test('CANAIS: o conserto da pasta só vale como feito DEPOIS de dar certo (falho
   const patches = chamadas.filter((x) => x.metodo === 'PATCH');
   assert.equal(patches.length, 2, 'falhou na 1ª, deu certo na 2ª e parou');
   assert.deepEqual((patches[1]!.corpo as { custom_filter: { query: { payload: Array<{ values: number[] }> } } }).custom_filter.query.payload[0]!.values, [1, 2], 'a pasta só de Treinamento passa a ter as caixas de WhatsApp da clínica');
+});
+
+test('CANAIS: sem a lista de caixas carregada a pasta NÃO conta como vista (senão a Treinamento ficava para sempre); carregou, o próximo clique conserta antes de abrir', async () => {
+  const todas = [...CX_CAIXAS, { id: 9, name: '🎬 Treinamento', channel_type: 'Channel::Api' }];
+  const q = (values: number[]) => ({ payload: [{ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values, query_operator: null, custom_attribute_type: '' }] });
+  const caixas = [...todas];
+  const c = cenaCanais({ caixas, pastas: [{ id: 12, name: '📱 WhatsApp', query: q([1, 2, 9]) }] });
+  rodar(JS, c.n);
+  caixas.length = 0; // a lista de caixas ainda não chegou
+  clicar(c.canal('zap')); await esperar();
+  assert.equal(c.chamadas.filter((x) => x.metodo === 'PATCH').length, 0, 'sem a lista não dá para saber qual caixa é a Treinamento');
+  assert.deepEqual(c.n.rotas, ['/app/accounts/4/custom_view/12'], 'abre mesmo assim');
+  caixas.push(...todas); // a lista chegou
+  clicar(c.canal('zap'));
+  assert.equal(c.n.rotas.length, 1, 'ainda não abriu: está consertando a pasta');
+  await esperar();
+  assert.equal(c.chamadas.filter((x) => x.metodo === 'PATCH').length, 1, 'agora conserta');
+  assert.equal(c.n.rotas.length, 2, 'e abre depois do conserto');
 });
 
 test('CANAIS: quem só tem a caixa de Treinamento (agente das gravações) continua com o ícone WhatsApp no trilho e na barra do celular; com outras caixas a Treinamento não conta', () => {
