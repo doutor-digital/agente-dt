@@ -5,6 +5,11 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 
+// RELÓGIO FIXO (meio-dia em Brasília de HOJE): os cenários falam em «horas atrás» e em «hoje/amanhã». Com o relógio real, entre 00:00 e ~04:00 de Brasília «60 min atrás» /
+// «4 h atrás» caem no DIA ANTERIOR e o teste quebrava (o main ficou vermelho e o deploy foi pulado na madrugada de 08/12/2026). Só o `Date` é congelado; timers seguem reais.
+const HOJE_EM_BRASILIA = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+mock.timers.enable({ apis: ['Date'], now: new Date(`${HOJE_EM_BRASILIA}T15:00:00.000Z`) });
+
 // ── estado do cenário ───────────────────────────────────────────────────────────────────────────────
 type Msg = { h: number; tipo: 'in' | 'out'; texto: string; autor?: string };
 interface Cenario {
