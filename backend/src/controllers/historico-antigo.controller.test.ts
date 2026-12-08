@@ -244,6 +244,24 @@ test('CORTE POR CONTATO: o paciente com 2 conversas não recebe como «antigo» 
   assert.equal(cw.consultasDoContato, 1);
 });
 
+test('conversa ANTERIOR «incerta» (100 mensagens, nenhuma de conversa): vazio — o corte ficaria tarde demais e repetiria mensagem', async () => {
+  preparar();
+  cw.conversasDoContato = [{ id: 31, inbox_id: 3 }, { id: 20, inbox_id: 3 }];
+  cw.mensagensPorConversa = { 20: Array.from({ length: 100 }, (_, i) => nativa(i + 1, CORTE - 5000 + i, 2)) }; // só atividade: não dá para saber onde a conversa 20 começa
+  const r = resp();
+  await historicoConversaHandler(req({ conversa: '31' }), asRes(r));
+  assert.equal(r.codigo, 200);
+  assert.deepEqual(r.corpo.mensagens, [], 'sem histórico, não com um corte tardio que repete');
+  assert.equal(r.corpo.corte, null);
+  // com duas anteriores, uma boa e uma incerta, também vazio (a incerta pode ser a mais antiga)
+  preparar();
+  cw.conversasDoContato = [{ id: 31, inbox_id: 3 }, { id: 20, inbox_id: 3 }, { id: 21, inbox_id: 3 }];
+  cw.mensagensPorConversa = { 20: [nativa(500, CORTE - 3600), nativa(501, CORTE - 3601)], 21: Array.from({ length: 100 }, (_, i) => nativa(i + 1000, CORTE - 9000 + i, 2)) };
+  const r2 = resp();
+  await historicoConversaHandler(req({ conversa: '31' }), asRes(r2));
+  assert.deepEqual(r2.corpo.mensagens, []);
+});
+
 test('contato com 1 conversa só: o corte é o da própria conversa (igual a antes)', async () => {
   preparar();
   cw.conversasDoContato = [{ id: 31, inbox_id: 3 }];

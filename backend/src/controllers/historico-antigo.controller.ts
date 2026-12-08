@@ -148,6 +148,11 @@ export async function historicoConversaHandler(req: Request, res: Response): Pro
         }),
       ),
     );
+    // uma conversa ANTERIOR «incerta» (100 mensagens e nenhuma de conversa) tem começo desconhecido: o corte ficaria tarde demais e repetiria mensagem. Mesma regra da conversa aberta: melhor sem histórico que repetido
+    if (lidas.includes('incerta')) {
+      res.json(vazio);
+      return;
+    }
     for (const p of lidas) if (p && p !== 'incerta' && (corte === null || p.corte < corte)) corte = p.corte;
     const m = montarHistorico(linhas, corte === null ? null : new Date(corte * 1000));
     res.json({ mensagens: m.itens, primeira: atual?.primeira ?? null, corte, truncado: m.truncado });
