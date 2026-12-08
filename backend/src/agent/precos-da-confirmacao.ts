@@ -26,7 +26,7 @@ export interface PrecosDaFonte {
 }
 
 const VALOR = /R\$[\s\u00a0]*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?/g;
-const ANTECIPADO = /antecipad|\bpag(?:ando|ar|ue|a|os?)\s+antes\b|\bantes\s+d[ae]\s+consulta/i;
+const ANTECIPADO = /antecip(?:ad|ar)|\bpag(?:ando|ar|ue|a|os?)\s+antes\b|\bantes\s+d[ae]\s+consulta/i;
 const NO_DIA = /\bno\s+dia\b|\bna\s+cl[ií]nica\b|\bno\s+ato\b|\bna\s+hora\b|\bpresencial\b|\bno\s+local\b/i;
 const CONVENIADO = /conv[eê]ni|plano\s+de\s+sa[uú]de/i;
 /** «sem (o desconto do) pagamento antecipado», «não é antecipado»: negar a forma não é dizer que o valor é dela. */
@@ -41,6 +41,8 @@ function emReais(inteiro: string, centavos: string | undefined): number {
   return Number(`${inteiro.replace(/\./g, '')}.${(centavos ?? '0').padEnd(2, '0')}`);
 }
 
+const temPista = (t: string): boolean => ANTECIPADO.test(t) || NO_DIA.test(t) || CONVENIADO.test(t);
+
 /** Um único valor distinto → ele; nenhum ou ambíguo (duas fichas diferentes) → null. */
 function unico(valores: Set<number>): number | null {
   return valores.size === 1 ? [...valores][0] : null;
@@ -52,14 +54,27 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
   const conv = new Set<number>();
   for (const frase of String(fontes ?? '').split(FIM_DE_FRASE)) {
     const achados = [...frase.matchAll(VALOR)];
-    if (OUTRO_PRODUTO.test(frase) && !DA_AVALIACAO.test(frase)) continue;
     achados.forEach((m, i) => {
       const valor = emReais(m[1], m[2]);
       if (!(valor > 0)) return;
       const ini = m.index ?? 0;
       const fim = ini + m[0].length;
-      const depois = frase.slice(fim, achados[i + 1]?.index ?? fim + 90).replace(ANTECIPADO_NEGADO, ' ');
-      const antesDele = frase.slice(0, ini).replace(ANTECIPADO_NEGADO, ' ');
+      // Cada valor lê só o que é DELE: depois do valor anterior até o próximo (com próximo valor, a vírgula fecha a cláusula — o «no dia» de
+      // «Antecipado R$ 200, no dia R$ 250» é rótulo do 250, não do 200).
+      const desde = i > 0 ? (achados[i - 1].index ?? 0) + achados[i - 1][0].length : 0;
+      let depoisBruto = frase.slice(fim, achados[i + 1]?.index ?? fim + 90);
+      if (achados[i + 1]) {
+        // Só quando o PRÓXIMO valor não traz rótulo próprio depois dele (aí o rótulo antes dele é dele); se ele traz («R$ 250, pagando no dia, ou R$ 200 se
+        // antecipar»), o que há entre os dois é deste.
+        const depoisDoProximo = frase.slice((achados[i + 1].index ?? 0) + achados[i + 1][0].length, achados[i + 2]?.index ?? undefined);
+        const virgula = depoisBruto.search(/[,;]/);
+        if (virgula >= 0 && !temPista(depoisDoProximo)) depoisBruto = depoisBruto.slice(0, virgula);
+      }
+      const depois = depoisBruto.replace(ANTECIPADO_NEGADO, ' ');
+      const antesDele = frase.slice(desde, ini).replace(ANTECIPADO_NEGADO, ' ');
+      // Preço de OUTRO produto («sessão avulsa R$ 150 no dia») não é o da avaliação — só esse valor sai, não a frase inteira.
+      const doProduto = `${antesDele} ${frase.slice(fim, achados[i + 1]?.index ?? fim + 90).split(/[,;]/)[0]}`;
+      if (OUTRO_PRODUTO.test(doProduto) && !DA_AVALIACAO.test(doProduto)) return;
       if (CONVENIADO.test(depois)) return void conv.add(valor);
       // A pista MAIS PRÓXIMA do valor manda: «R$ 250 pagando no dia (sem o desconto do pagamento antecipado)» é do dia.
       const pa = depois.search(ANTECIPADO);
