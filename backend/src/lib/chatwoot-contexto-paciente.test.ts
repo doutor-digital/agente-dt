@@ -482,3 +482,29 @@ test('rodada: contexto DESLIGADO não chama nada; LIGADO espera e entrega', asyn
   await rodarSofia(M, lig.p, novaMemoriaDaIa());
   assert.equal(lig.pedidos[0]!.contexto, '# bloco');
 });
+
+test('rodada: o seco não empilha — mensagens seguidas da MESMA conversa não disparam outro cálculo enquanto o primeiro não terminou; conversas demais ao mesmo tempo também são limitadas', async () => {
+  const soltar: Array<() => void> = [];
+  let chamadas = 0;
+  const nova = () => {
+    const r = portasDaRodada(undefined);
+    r.p.estadoDoContexto = () => 'seco';
+    r.p.contextoDoPaciente = () => {
+      chamadas++;
+      return new Promise<string | null>((resolve) => soltar.push(() => resolve(null)));
+    };
+    return r;
+  };
+  for (let i = 0; i < 3; i++) await rodarSofia(M, nova().p, novaMemoriaDaIa()); // a mesma conversa 12, três mensagens seguidas
+  assert.equal(chamadas, 1, 'um cálculo só por conversa');
+  const outras = await Promise.all([21, 22, 23, 24, 25, 26].map((c) => rodarSofia({ ...M, conversa: c }, nova().p, novaMemoriaDaIa())));
+  assert.equal(outras.length, 6);
+  assert.ok(chamadas <= 4, `no máximo 4 cálculos ao mesmo tempo (foram ${chamadas})`);
+  for (const s of soltar) s();
+  await new Promise((res) => setImmediate(res));
+  // terminou: a conversa volta a poder calcular
+  const antes = chamadas;
+  await rodarSofia(M, nova().p, novaMemoriaDaIa());
+  assert.equal(chamadas, antes + 1);
+  soltar.at(-1)!();
+});

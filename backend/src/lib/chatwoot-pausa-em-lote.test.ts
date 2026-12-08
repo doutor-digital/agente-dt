@@ -63,6 +63,9 @@ test('pausa em lote: só aberta/pendente; já pausada fica como está; simular s
   assert.ok(w.chamadas.every((c) => c.startsWith('conversa ')), 'simular: só leituras');
   const real = await emLote([1, 2, 3, 4, 5], (id) => pausarSemMensagem(id, POR, w.p));
   assert.deepEqual(real.map((r) => r.resultado), ['pausou', 'pausou', 'ignorada', 'ignorada', 'ja-pausada']);
+  // uma rodada que caiu no meio: a conversa que o script já pausou volta como «nossa» (para o estado), a de outra pessoa não
+  const outra = await emLote([1, 5], (id) => pausarSemMensagem(id, POR, w.p));
+  assert.deepEqual(outra.map((r) => r.resultado), ['ja-pausada-nossa', 'ja-pausada']);
   assert.equal(w.estado[5]!.attrs[ATRIBUTO_PAUSADA_POR], 'Ana', 'a pausa de outra pessoa não é tocada');
   assert.deepEqual(w.estado[3]!.etiquetas, []);
 });
@@ -91,4 +94,14 @@ test('desfazer: tira SÓ a pausa que o script pôs; a de outro motivo, a que já
   assert.ok(!(ATRIBUTO_PAUSADA_POR in w.estado[1]!.attrs) && !('ia_pausada_em' in w.estado[1]!.attrs));
   assert.deepEqual(w.estado[3]!.etiquetas, [ETIQUETA_PAUSA], 'a pausa da Ana continua');
   assert.ok(!w.chamadas.some((c) => c.startsWith('nota')), 'sem nota');
+});
+
+test('pausa em lote: se os atributos não gravam, a etiqueta volta (nunca fica pausa sem a marca de quem pôs) e o erro é devolvido', async () => {
+  const w = mundo({ 1: { etiquetas: ['vip'] } });
+  w.p.atributos = async () => {
+    throw new Error('Chatwoot 503');
+  };
+  const r = await emLote([1], (id) => pausarSemMensagem(id, POR, w.p));
+  assert.equal(r[0]!.resultado, 'falhou');
+  assert.deepEqual(w.estado[1]!.etiquetas, ['vip'], 'a etiqueta ia-pausada foi tirada de volta');
 });

@@ -376,6 +376,15 @@ test('o script: o robô só liga DEPOIS de conferir o servidor e de pausar quem 
   const o2 = ['begin; $conferir commit;" ro', 'bot_chatwoot tirar', 'pausa_em_lote despausar', 'delete from unit_chatwoot_caixa'].map((t) => desfazer.indexOf(t));
   assert.ok(o2.every((i) => i > 0), `todos os passos estão no desfazer(): ${o2.join(',')}`);
   assert.deepEqual([...o2].sort((a, b) => a - b), o2, 'a ordem é: conferir o banco, tirar o robô, tirar as pausas do script, descadastrar');
+  // o estado das pausas é gravado ANTES de olhar as falhas (o que já foi pausado precisa estar no arquivo mesmo se uma conversa falhar)
+  assert.ok(robo.indexOf('estado guardado em') > 0 && robo.indexOf('estado guardado em') < robo.indexOf('não puderam ser pausadas'));
+  // o desfazer só descadastra se TODAS as pausas foram tiradas, e guarda o arquivo de estado enquanto houver falha
+  assert.ok(desfazer.indexOf('NÃO foi descadastrada') > 0 && desfazer.indexOf('NÃO foi descadastrada') < desfazer.indexOf('delete from unit_chatwoot_caixa'));
+  // a conferência do servidor testa TODOS os arquivos (um `&&` escapado dentro de aspas simples viraria argumento e só o primeiro grep valeria)
+  assert.ok(!script.includes('\\&'), 'sem «&» escapado');
+  assert.match(script, /grep -q automacaoNaCaixa dist\/lib\/chatwoot-unidades\.js && grep -q listasDasCaixas dist\/lib\/chatwoot-unidades\.js && grep -q pausarSemMensagem dist\/lib\/chatwoot-pausa\.js/);
+  // a ordem dos ids do log (JS) e a do script têm de ser a mesma: ordem de bytes
+  assert.match(script, /LC_ALL=C sort/);
   // nenhuma mensagem: o script nunca cria mensagem no Chatwoot
   assert.ok(!/conversations\/\$?\{?[a-z0-9_]*\}?\/messages/.test(script) && !/rails\s+runner/.test(script), 'nem pela API de mensagens nem pelo rails');
   assert.match(script, /\$MARCA_PAUSA|MARCA_PAUSA=/, 'a pausa do script leva marca própria');

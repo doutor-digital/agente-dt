@@ -752,6 +752,10 @@ export const DESFECHOS_DO_REGISTRO: ReadonlySet<Desfecho> = new Set<Desfecho>([
   'preco-segurado',
 ]);
 
+/** Cálculos do contexto em «só no papel» em andamento (conversa → …): uma por conversa, poucas ao mesmo tempo. */
+const contextoEmSeco = new Set<number>();
+const LIMITE_CONTEXTO_EM_SECO = 4;
+
 async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem: MemoriaDaIa, modo: ModoDaSofia, info: InfoDaRodada = {}): Promise<Desfecho> {
   const chaveDia = `${m.slug}|${p.hoje()}`;
   // o painel do Agente conta daqui; falhar ao gravar não atrapalha o paciente
@@ -888,7 +892,13 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
       contexto = await p.contextoDoPaciente(pedidoDoContexto).catch(() => null);
     } else if (estadoDoContexto === 'seco') {
       // SÓ NO PAPEL: o cálculo roda ao lado, sem esperar (custaria até 8 s e ~20 leituras do Chatwoot em TODA resposta); o resultado é jogado fora e a falha só vai ao log
-      void (async () => p.contextoDoPaciente!(pedidoDoContexto))().catch((err) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_CONTEXTO}: o cálculo do «só no papel» falhou (a resposta não esperou por ele)`));
+      // uma por conversa e no máximo LIMITE_CONTEXTO_EM_SECO ao mesmo tempo: uma rajada de mensagens não vira uma rajada de ~20 leituras cada no Chatwoot
+      if (!contextoEmSeco.has(m.conversa) && contextoEmSeco.size < LIMITE_CONTEXTO_EM_SECO) {
+        contextoEmSeco.add(m.conversa);
+        void (async () => p.contextoDoPaciente!(pedidoDoContexto))()
+          .catch((err) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_CONTEXTO}: o cálculo do «só no papel» falhou (a resposta não esperou por ele)`))
+          .finally(() => contextoEmSeco.delete(m.conversa));
+      }
     }
     // desligado: não chama nada
   }
