@@ -368,6 +368,15 @@ export async function registrarAvisoEmSeco(
   return linha;
 }
 
+/**
+ * O estado do alerta «Sofia parou» PARA ESTA CAIXA: caixa com lista de automações que não tem o alerta = desligado. Caixa 0 = caixa DESCONHECIDA (a retomada do
+ * boot rearma a vigia só com a unidade e a conversa, sem caixa): aí não há filtro por caixa, vale o estado da unidade — senão o alerta ficaria mudo depois de todo
+ * deploy, em todas as unidades.
+ */
+export function estadoDoAlertaNaCaixa(caixa: number, slug: string, estadoDaUnidade: (slug: string) => 'desligado' | 'seco' | 'ligado'): 'desligado' | 'seco' | 'ligado' {
+  return caixa === 0 || automacaoNaCaixa(caixa, 'chatwoot-sofia-parou') ? estadoDaUnidade(slug) : 'desligado';
+}
+
 export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string | null } = {}): PortasDaIa {
   const chat: PortaDoChatwoot = portaDoChatwoot(ctx);
   // Sofia como ROBÔ do Chatwoot (chatwoot-sofia-bot.ts): só com CHATWOOT_SOFIA_COMO_BOT=1 + CHATWOOT_SOFIA_BOT_TOKEN; senão, null
@@ -470,7 +479,7 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
         vigiando.delete(m.conversa);
         void conferirSofiaParou(m, desfecho, {
           // caixa com lista de automações que não tem o alerta «Sofia parou»: não avisa a equipe por ela
-          estado: (slug) => (automacaoNaCaixa(m.caixa, 'chatwoot-sofia-parou') ? estadoDoAlerta(slug) : 'desligado'),
+          estado: (slug) => estadoDoAlertaNaCaixa(m.caixa, slug, estadoDoAlerta),
           estadoDaSofia: (slug) => estadoDaAutomacao(slug, ID_IA, process.env.CHATWOOT_IA_SLUGS),
           unidade: (slug) => prisma.unit.findUnique({ where: { slug } }),
           mensagens: async (conversa) => {

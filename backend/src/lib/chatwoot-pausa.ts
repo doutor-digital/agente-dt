@@ -201,12 +201,12 @@ async function reativarAgora(conversa: number, quem: string | null, p: PortaDaPa
 /**
  * Pausa a IA numa conversa EXATAMENTE como `pausar` (etiqueta `ia-pausada` + atributos `ia_pausada_por` e `ia_pausada_em`), mas SEM nota, sem atribuir e sem
  * mensagem de qualquer tipo: só etiqueta e atributos. `por` identifica quem pôs (o script grava um nome fixo, para o desfazer reconhecer o que é dele).
- * Só conversa ABERTA ou PENDENTE; já pausada fica como está (quem pausou antes continua sendo o dono da pausa). `simular`: só lê, não grava nada.
+ * Só conversa ABERTA, PENDENTE ou ADIADA (a adiada volta sozinha para «aberta» e a Sofia responderia); já pausada fica como está (quem pausou antes continua sendo o dono da pausa). `simular`: só lê, não grava nada.
  * Lança se, depois de gravar, a etiqueta não está lá (a pausa que não pegou não pode passar por feita).
  */
 export async function pausarSemMensagem(conversa: number, por: string, p: PortaDaPausa, opcoes: { simular?: boolean } = {}): Promise<'pausou' | 'ja-pausada' | 'ja-pausada-nossa' | 'ignorada'> {
   const c = await p.conversa(conversa);
-  if (c.status !== 'open' && c.status !== 'pending') return 'ignorada';
+  if (c.status !== 'open' && c.status !== 'pending' && c.status !== 'snoozed') return 'ignorada';
   // já pausada: se foi ESTE `por` que pausou (uma rodada anterior que caiu no meio), o script precisa saber para guardar no estado; se foi outra pessoa, não é nossa
   if (c.etiquetas.includes(ETIQUETA_PAUSA)) return c.attrs[ATRIBUTO_PAUSADA_POR] === por ? 'ja-pausada-nossa' : 'ja-pausada';
   if (opcoes.simular) return 'pausou';
@@ -231,9 +231,10 @@ export async function despausarSemMensagem(conversa: number, por: string, p: Por
   const c = await p.conversa(conversa);
   if (!c.etiquetas.includes(ETIQUETA_PAUSA)) return 'nao-estava-pausada';
   if (c.attrs[ATRIBUTO_PAUSADA_POR] !== por) return 'nao-era-nossa';
-  await p.etiquetas(conversa, c.etiquetas.filter((e) => e !== ETIQUETA_PAUSA));
+  // os atributos saem ANTES da etiqueta: se algo falhar no meio, a etiqueta (que é o que cala a Sofia) segue lá COM a marca, e o desfazer reconhece e tenta de novo
   const { ia_pausada_por: _por, ia_pausada_em: _em, ...resto } = c.attrs;
   await p.atributos(conversa, resto);
+  await p.etiquetas(conversa, c.etiquetas.filter((e) => e !== ETIQUETA_PAUSA));
   return 'reativou';
 }
 

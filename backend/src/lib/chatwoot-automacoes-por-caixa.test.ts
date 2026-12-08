@@ -361,25 +361,38 @@ test('portasReais.estadoDoContexto: caixa com lista sem o contexto = desligado; 
   }
 });
 
-test('o script: o robô só liga DEPOIS de conferir o servidor e de pausar quem já tem gente atendendo; o desfazer confere o banco ANTES de tirar o robô', () => {
+test('o script: pausa ANTES do cadastro, espera o servidor, pausa de novo e só então o robô; o desfazer é o contrário (descadastra, espera o servidor largar, só então solta as pausas)', () => {
   const script = readFileSync(join(process.cwd(), '..', 'ops', 'sofia-0153-joao.sh'), 'utf8');
   const corpo = (nome: string) => {
     const ini = script.indexOf(`\n${nome}() {`);
     assert.ok(ini > 0, `${nome} existe`);
     return script.slice(ini, script.indexOf('\n}\n', ini));
   };
-  const robo = corpo('robo');
-  const ordem = ['servidor_carregou_a_caixa ||', 'conversas_com_gente', 'pausa_em_lote pausar', 'bot_chatwoot ligar'].map((t) => robo.indexOf(t));
-  assert.ok(ordem.every((i) => i > 0), `todos os passos estão no robo(): ${ordem.join(',')}`);
-  assert.deepEqual([...ordem].sort((a, b) => a - b), ordem, 'a ordem é: servidor carregou, listar, pausar, ligar o robô');
-  const desfazer = corpo('desfazer');
-  const o2 = ['begin; $conferir commit;" ro', 'bot_chatwoot tirar', 'pausa_em_lote despausar', 'delete from unit_chatwoot_caixa'].map((t) => desfazer.indexOf(t));
-  assert.ok(o2.every((i) => i > 0), `todos os passos estão no desfazer(): ${o2.join(',')}`);
-  assert.deepEqual([...o2].sort((a, b) => a - b), o2, 'a ordem é: conferir o banco, tirar o robô, tirar as pausas do script, descadastrar');
-  // o estado das pausas é gravado ANTES de olhar as falhas (o que já foi pausado precisa estar no arquivo mesmo se uma conversa falhar)
-  assert.ok(robo.indexOf('estado guardado em') > 0 && robo.indexOf('estado guardado em') < robo.indexOf('não puderam ser pausadas'));
-  // o desfazer só descadastra se TODAS as pausas foram tiradas, e guarda o arquivo de estado enquanto houver falha
-  assert.ok(desfazer.indexOf('NÃO foi descadastrada') > 0 && desfazer.indexOf('NÃO foi descadastrada') < desfazer.indexOf('delete from unit_chatwoot_caixa'));
+  const emOrdem = (trecho: string, passos: string[], rotulo: string) => {
+    const pos = passos.map((t) => trecho.indexOf(t));
+    assert.ok(pos.every((i) => i > 0), `${rotulo}: todos os passos existem (${pos.join(',')}) ${passos.join(' | ')}`);
+    assert.deepEqual([...pos].sort((a, b) => a - b), pos, `${rotulo}: ordem errada`);
+  };
+  // a Sofia responde quando a LINHA da caixa entra no banco e o servidor a relê, não quando o robô liga
+  emOrdem(corpo('aplicar'), ['pausar_quem_tem_gente "antes do cadastro"', 'sql_agente "$sql"', '\n  robo'], 'aplicar: pausar → cadastrar → robo()');
+  emOrdem(corpo('robo'), ['esperar_ate servidor_carregou_a_caixa', 'pausar_quem_tem_gente "depois da releitura"', 'bot_chatwoot ligar'], 'robo: esperar o servidor → pausar de novo → robô');
+  emOrdem(corpo('desfazer'), ['begin; $conferir commit;" ro', 'bot_chatwoot tirar', 'delete from unit_chatwoot_caixa', 'esperar_ate servidor_sem_a_caixa', 'soltar_pausas_do_script'], 'desfazer: banco → robô → descadastrar → servidor largar → pausas');
+  assert.ok(corpo('soltar_pausas_do_script').includes('pausa_em_lote despausar'));
+  // aplicar que parou antes do cadastro: a saída existe e recusa se a caixa existir
+  assert.ok(corpo('soltar_pausas_sem_caixa').includes('RECUSO: a caixa $CAIXA está cadastrada'));
+  // o estado das pausas é gravado ANTES de olhar as falhas
+  const pausar = corpo('pausar_quem_tem_gente');
+  emOrdem(pausar, ['estado guardado em', 'não puderam ser pausadas'], 'estado antes das falhas');
+  // o desfazer não solta pausa com o servidor ainda de posse da caixa, e a retomada é possível
+  assert.ok(script.includes('PAUSAS FORAM MANTIDAS') && script.includes('ja-descadastrada'));
+  // --sem-robo deixaria a Sofia ligada (pela linha da caixa) sem pausar ninguém: a opção não existe mais, e não há espera cega
+  assert.match(script, /--sem-robo\) echo "RECUSO/);
+  assert.ok(!/sleep "\$ESPERA_RELEITURA"/.test(script));
+  // o eco do celular: em produção content_attributes é `json` gravado como TEXTO json; sem desembrulhar, external_echo dá NULL sempre (49 conversas, não 23)
+  assert.match(script, /json_typeof\(m\.content_attributes\) = 'string' then \(m\.content_attributes #>> '\{\}'\)::jsonb else m\.content_attributes::jsonb end\) ->> 'external_echo' = 'true'/);
+  assert.match(script, /c\.status in \(0, 2, 3\)/, 'abertas, pendentes e adiadas');
+  // o modo que só lê
+  assert.match(script, /ACAO === "simular"|ACAO === \\?"simular\\?"/);
   // a conferência do servidor testa TODOS os arquivos (um `&&` escapado dentro de aspas simples viraria argumento e só o primeiro grep valeria)
   assert.ok(!script.includes('\\&'), 'sem «&» escapado');
   assert.match(script, /grep -q automacaoNaCaixa dist\/lib\/chatwoot-unidades\.js && grep -q listasDasCaixas dist\/lib\/chatwoot-unidades\.js && grep -q pausarSemMensagem dist\/lib\/chatwoot-pausa\.js/);

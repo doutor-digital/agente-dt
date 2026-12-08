@@ -50,7 +50,7 @@ test('pausa em lote: etiqueta + atributos NO MESMO formato de `pausar`, sem nota
   assert.deepEqual(a.estado[1]!.etiquetas, b.estado[2]!.etiquetas);
 });
 
-test('pausa em lote: só aberta/pendente; já pausada fica como está; simular só lê', async () => {
+test('pausa em lote: só aberta/pendente/adiada (resolvida não); já pausada fica como está; simular só lê', async () => {
   const w = mundo({
     1: { status: 'open' },
     2: { status: 'pending' },
@@ -59,15 +59,16 @@ test('pausa em lote: só aberta/pendente; já pausada fica como está; simular s
     5: { etiquetas: [ETIQUETA_PAUSA], attrs: { [ATRIBUTO_PAUSADA_POR]: 'Ana' } },
   });
   const sim = await emLote([1, 2, 3, 4, 5], (id) => pausarSemMensagem(id, POR, w.p, { simular: true }));
-  assert.deepEqual(sim.map((r) => r.resultado), ['pausou', 'pausou', 'ignorada', 'ignorada', 'ja-pausada']);
+  assert.deepEqual(sim.map((r) => r.resultado), ['pausou', 'pausou', 'ignorada', 'pausou', 'ja-pausada']);
   assert.ok(w.chamadas.every((c) => c.startsWith('conversa ')), 'simular: só leituras');
   const real = await emLote([1, 2, 3, 4, 5], (id) => pausarSemMensagem(id, POR, w.p));
-  assert.deepEqual(real.map((r) => r.resultado), ['pausou', 'pausou', 'ignorada', 'ignorada', 'ja-pausada']);
+  assert.deepEqual(real.map((r) => r.resultado), ['pausou', 'pausou', 'ignorada', 'pausou', 'ja-pausada']);
   // uma rodada que caiu no meio: a conversa que o script já pausou volta como «nossa» (para o estado), a de outra pessoa não
   const outra = await emLote([1, 5], (id) => pausarSemMensagem(id, POR, w.p));
   assert.deepEqual(outra.map((r) => r.resultado), ['ja-pausada-nossa', 'ja-pausada']);
   assert.equal(w.estado[5]!.attrs[ATRIBUTO_PAUSADA_POR], 'Ana', 'a pausa de outra pessoa não é tocada');
-  assert.deepEqual(w.estado[3]!.etiquetas, []);
+  assert.deepEqual(w.estado[3]!.etiquetas, [], 'a resolvida não é tocada');
+  assert.deepEqual(w.estado[4]!.etiquetas, [ETIQUETA_PAUSA], 'a adiada volta sozinha para «aberta»: também pausa');
 });
 
 test('pausa em lote: a falha de uma conversa não impede as outras, e é devolvida', async () => {
@@ -104,4 +105,16 @@ test('pausa em lote: se os atributos não gravam, a etiqueta volta (nunca fica p
   const r = await emLote([1], (id) => pausarSemMensagem(id, POR, w.p));
   assert.equal(r[0]!.resultado, 'falhou');
   assert.deepEqual(w.estado[1]!.etiquetas, ['vip'], 'a etiqueta ia-pausada foi tirada de volta');
+});
+
+test('desfazer: os atributos saem ANTES da etiqueta (se cair no meio, a etiqueta segue com a marca e dá para tentar de novo)', async () => {
+  const w = mundo({ 1: {} });
+  await pausarSemMensagem(1, POR, w.p);
+  const ordem: string[] = [];
+  const etiquetas = w.p.etiquetas;
+  const atributos = w.p.atributos;
+  w.p.etiquetas = async (id, l) => (ordem.push('etiquetas'), etiquetas(id, l));
+  w.p.atributos = async (id, a) => (ordem.push('atributos'), atributos(id, a));
+  await despausarSemMensagem(1, POR, w.p);
+  assert.deepEqual(ordem, ['atributos', 'etiquetas']);
 });

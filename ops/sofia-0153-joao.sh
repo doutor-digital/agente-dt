@@ -3,14 +3,19 @@
 # Roda no COMPUTADOR DO JOÃO (faz o ssh sozinho). Não imprime telefone de paciente, nome nem segredo.
 #
 #   bash ops/sofia-0153-joao.sh medir                      # 1º: SÓ LEITURA — o que existe hoje, e quais automações rodariam na caixa 10 ANTES e DEPOIS do aplicar
-#   bash ops/sofia-0153-joao.sh aplicar                    # cadastra a caixa 10 (número + WABA do 0153) SÓ com a Sofia + o contexto, espera a releitura e liga a Sofia (agent_bot 1)
+#   bash ops/sofia-0153-joao.sh aplicar                    # 1) PAUSA quem já tem gente atendendo, 2) cadastra a caixa 10 (número + WABA do 0153) SÓ com a Sofia + o contexto,
+#                                                          # 3) espera o servidor carregar, 4) pausa de novo quem foi atendido no meio, 5) liga o robô (só visual)
 #   bash ops/sofia-0153-joao.sh aplicar --contexto=seco    # idem + liga em SECO a chave «contexto por paciente» (chatwoot-contexto-paciente)
 #   bash ops/sofia-0153-joao.sh aplicar --contexto=ligado  # idem, mas ligada de verdade (a Sofia passa a receber o contexto)
 #   bash ops/sofia-0153-joao.sh aplicar --com chatwoot-capi  # ACRESCENTA uma automação por nome à caixa 10 (pode repetir; nomes aceitos abaixo)
 #   bash ops/sofia-0153-joao.sh aplicar --so-conferir      # roda as pré-condições do aplicar em transação SOMENTE LEITURA (não grava nada)
-#   bash ops/sofia-0153-joao.sh aplicar --sem-robo         # só cadastra a caixa (a Sofia NÃO é ligada; liga depois com «robo»)
-#   bash ops/sofia-0153-joao.sh robo                       # confere que o servidor carregou a caixa, PAUSA as conversas com gente atendendo (sem mensagem) e só então liga a Sofia
-#   bash ops/sofia-0153-joao.sh desfazer --confirmo        # confere o banco, tira a Sofia, tira SÓ as pausas que o script pôs (arquivo de estado), descadastra a caixa e devolve a chave do contexto
+#   bash ops/sofia-0153-joao.sh robo                       # retoma do passo 3 (caixa já cadastrada): espera o servidor carregar, pausa de novo e liga o robô
+#   bash ops/sofia-0153-joao.sh soltar-pausas --confirmo   # só se o aplicar parou ANTES do cadastro: solta as pausas que o script pôs (recusa se a caixa 10 existe)
+#   bash ops/sofia-0153-joao.sh desfazer --confirmo        # confere o banco, tira o robô, DESCADASTRA a caixa, espera o servidor largá-la e SÓ ENTÃO tira as pausas que o script pôs
+#
+# ORDEM (por que): a Sofia começa a responder quando a LINHA da caixa 10 entra no banco e o servidor a relê (até 60 s depois), NÃO quando o robô liga: o webhook da conta vale
+# para todas as caixas e o servidor só olha a lista da caixa. Por isso as conversas com gente atendendo são pausadas ANTES do cadastro (e de novo depois da releitura, para
+# pegar quem foi atendido no meio) e o robô é só a parte visual. O desfazer é o contrário: tira a caixa, espera o servidor largá-la e só então solta as pausas.
 #
 # O QUE RODA NA CAIXA 10: só o que está na lista da caixa (coluna `automacoes` de unit_chatwoot_caixa). Por padrão: chatwoot-ia (a Sofia atende, pausa quando a
 # equipe responde, reativa ao resolver) e chatwoot-contexto-paciente (memória por paciente). Régua, rotinas de ex-lead/esquecidos/aniversário, demora, alertas,
@@ -36,7 +41,7 @@ CAIXA=10
 NUMERO_KAPSO="1143581958837087"   # phone_number_id do Kapso do 0153
 WABA="3564213513728686"           # a WABA do 0153 (a do 5883 é outra: 2146287749563217)
 BOT=1                             # o robô «Sofia» da conta 1 do Chatwoot (o mesmo da caixa 3)
-ESPERA_RELEITURA=80               # a API relê as caixas do banco de 60 em 60 s
+ESPERA_MAX_RELEITURA=240          # a API relê as caixas do banco de 60 em 60 s; o script espera o log do servidor por até isto
 MARCA_PAUSA="sofia-0153-joao.sh"  # o «ia_pausada_por» das pausas que ESTE script põe: é por ele que o desfazer reconhece o que é seu
 ESTADO_PAUSAS="${ESTADO_PAUSAS:-$HOME/.local/state/sofia-0153/pausas-caixa10.txt}"   # uma linha «conversa=ID em=DATA» por pausa que o script pôs
 
@@ -56,12 +61,12 @@ acrescentar() { # valida o nome contra a lista de permitidas e acrescenta (sem d
 }
 
 ACAO="${1:-}"; shift || true
-CONTEXTO=""; SEM_ROBO=0; CONFIRMO=0; SO_CONFERIR=0
+CONTEXTO=""; CONFIRMO=0; SO_CONFERIR=0
 while [ $# -gt 0 ]; do
   a="$1"; shift
   case "$a" in
     --contexto=seco|--contexto=ligado) CONTEXTO="${a#--contexto=}" ;;
-    --sem-robo) SEM_ROBO=1 ;;
+    --sem-robo) echo "RECUSO: --sem-robo não existe mais. A Sofia começa a responder quando a caixa $CAIXA entra no banco, com ou sem o robô; cadastrar sem pausar quem já tem gente atendendo a poria no meio do atendimento."; exit 2 ;;
     --confirmo) CONFIRMO=1 ;;
     --so-conferir) SO_CONFERIR=1 ;;
     --com=*) acrescentar "${a#--com=}" ;;
@@ -138,28 +143,74 @@ servidor_carregou_a_caixa() {
   [ "${1:-0}" -gt 0 ] && [ "${2:-1}" = 0 ]
 }
 
-# As conversas ABERTAS ou PENDENTES da caixa $CAIXA em que gente já respondeu (mensagem pública de saída de uma PESSOA — usuário do Chatwoot que não é o
+# O inverso: o ÚLTIMO log «caixas com lista de automações carregadas» de CADA contêiner já NÃO traz a caixa $CAIXA (o servidor largou a caixa depois do DELETE). 0 = todos largaram.
+servidor_sem_a_caixa() {
+  local r
+  r=$(ssh_vps "N=0; F=0; for A in \$(docker ps -qf name=ddagent_agent); do N=\$((N+1)); U=\$(docker logs \$A 2>&1 | grep 'caixas com lista de automa' | tail -1); [ -n \"\$U\" ] && ! printf '%s' \"\$U\" | grep -qF '\"$CAIXA\":[' || F=\$((F+1)); done; echo \$N \$F") || return 2
+  set -- $r
+  [ "${1:-0}" -gt 0 ] && [ "${2:-1}" = 0 ]
+}
+
+# Repete «$@» a cada 15 s até dar certo ou passar ESPERA_MAX_RELEITURA (o servidor relê o banco de 60 em 60 s). 0 = deu certo.
+esperar_ate() {
+  local t=0
+  while [ "$t" -lt "$ESPERA_MAX_RELEITURA" ]; do
+    "$@" && return 0
+    sleep 15; t=$((t + 15))
+  done
+  "$@"
+}
+
+# As conversas ABERTAS, PENDENTES ou ADIADAS da caixa $CAIXA em que gente já respondeu (mensagem pública de saída de uma PESSOA — usuário do Chatwoot que não é o
 # robô (id 2) — ou o eco do celular da clínica, que o `chatwoot-pausa` também trata como a equipe respondendo). Só leitura. Saída: «conversa|pessoa|celular|ja_pausada».
+# ATENÇÃO: em produção `messages.content_attributes` é `json` e o Chatwoot o grava como TEXTO json (json_typeof = string): sem desembrulhar, `external_echo` dá NULL sempre
+# e as conversas respondidas só pelo celular ficam de fora (medido: 49 conversas, não 23).
 conversas_com_gente() {
   sql_chatwoot "
 select display_id, pessoa, celular, ja_pausada from (
   select c.display_id,
          exists (select 1 from messages m where m.conversation_id = c.id and m.message_type = 1 and m.private = false and m.sender_type = 'User' and m.sender_id <> 2) as pessoa,
-         exists (select 1 from messages m where m.conversation_id = c.id and m.message_type = 1 and m.private = false and m.sender_id is null
-                   and coalesce((m.content_attributes::text)::jsonb ->> 'external_echo', '') = 'true') as celular,
+         exists (select 1 from messages m where m.conversation_id = c.id and m.message_type = 1 and m.private = false
+                   and (case when json_typeof(m.content_attributes) = 'string' then (m.content_attributes #>> '{}')::jsonb else m.content_attributes::jsonb end) ->> 'external_echo' = 'true') as celular,
          exists (select 1 from taggings tg join tags t on t.id = tg.tag_id
                   where tg.taggable_type = 'Conversation' and tg.taggable_id = c.id and tg.context = 'labels' and t.name = 'ia-pausada') as ja_pausada
-    from conversations c where c.inbox_id = $CAIXA and c.status in (0, 2)
+    from conversations c where c.inbox_id = $CAIXA and c.status in (0, 2, 3)
 ) x where pessoa or celular order by display_id;" puro
 }
 
 resumo_das_conversas_com_gente() { # $1 = a saída de conversas_com_gente
   printf '%s\n' "$1" | awk -F'|' -v cx="$CAIXA" 'NF >= 4 { t++; if ($2 == "t") p++; if ($3 == "t") c++; if ($4 == "t") j++ }
-    END { printf "%d conversa(s) aberta(s)/pendente(s) da caixa %s com resposta de gente (por pessoa no Chatwoot: %d; pelo celular da clínica: %d); já com ia-pausada: %d; A PAUSAR AGORA: %d\n", t, cx, p, c, j, t - j }'
+    END { printf "%d conversa(s) aberta(s)/pendente(s)/adiada(s) da caixa %s com resposta de gente (por pessoa no Chatwoot: %d; pelo celular da clínica: %d); já com ia-pausada: %d; A PAUSAR AGORA: %d\n", t, cx, p, c, j, t - j }'
+}
+
+# LISTA e PAUSA as conversas com gente atendendo (o passo que roda ANTES do cadastro e de novo DEPOIS dele). $1 = rótulo para o texto. Só etiqueta + atributos, nada de mensagem.
+# O que o script pausou vai para o arquivo de estado (gravado ANTES de olhar as falhas). Qualquer falha: exit 1 (nada mais acontece).
+pausar_quem_tem_gente() {
+  local gente ids saida falhas pausadas c
+  echo "-- $1: pausando as conversas com gente atendendo (sem mensagem nenhuma)"
+  gente=$(conversas_com_gente) || { echo "RECUSO: não consegui listar as conversas da caixa $CAIXA no Chatwoot."; exit 1; }
+  resumo_das_conversas_com_gente "$gente"
+  ids=$(printf '%s\n' "$gente" | awk -F'|' 'NF >= 4 { printf "%s%s", (n++ ? "," : ""), $1 }')
+  if [ -z "$ids" ]; then echo "   nenhuma conversa para pausar"; return 0; fi
+  saida=$(pausa_em_lote pausar "$ids") || { echo "$saida"; echo "RECUSO: a pausa falhou."; exit 1; }
+  printf '%s\n' "$saida" | awk '$1 == "RESULTADO" { c[$3]++ } END { for (k in c) printf "   %s: %d\n", k, c[k] }'
+  # o estado é gravado ANTES de olhar as falhas: o que o script já pausou (agora, ou numa rodada anterior que caiu no meio) tem de estar no arquivo, senão o desfazer não o acha
+  pausadas=$(printf '%s\n' "$saida" | awk '$1 == "RESULTADO" && ($3 == "pausou" || $3 == "ja-pausada-nossa") { print $2 }')
+  if [ -n "$pausadas" ]; then
+    mkdir -p "$(dirname "$ESTADO_PAUSAS")"
+    umask 077
+    while read -r c; do
+      [ -n "$c" ] || continue
+      grep -q "^conversa=$c " "$ESTADO_PAUSAS" 2>/dev/null || echo "conversa=$c em=$(date -u +%FT%TZ)" >> "$ESTADO_PAUSAS"
+    done <<< "$pausadas"
+    echo "   estado guardado em $ESTADO_PAUSAS (o desfazer tira SÓ estas pausas)"
+  fi
+  falhas=$(printf '%s\n' "$saida" | awk '$1 == "RESULTADO" && $3 == "falhou"' | wc -l)
+  if [ "$falhas" != "0" ]; then printf '%s\n' "$saida" | awk '$1 == "RESULTADO" && $3 == "falhou"'; echo "RECUSO: $falhas conversa(s) não puderam ser pausadas. Rode de novo (as já pausadas são puladas)."; exit 1; fi
 }
 
 # Põe `ia-pausada` (etiqueta + ia_pausada_por + ia_pausada_em, o MESMO formato do `chatwoot-pausa`) nas conversas dadas, SEM nota, sem atribuição e sem mensagem
-# nenhuma (só etiqueta e atributos). Roda DENTRO do contêiner do agente, com o código do próprio servidor. $1 = pausar | despausar; $2 = ids separados por vírgula.
+# nenhuma (só etiqueta e atributos). Roda DENTRO do contêiner do agente, com o código do próprio servidor. $1 = pausar | simular (só lê) | despausar; $2 = ids separados por vírgula.
 # Saída: uma linha «RESULTADO <conversa> <resultado>» por conversa.
 pausa_em_lote() {
   local js b64
@@ -169,7 +220,7 @@ const P = await import(base + "/lib/chatwoot-pausa.js");
 const porta = P.portaDaPausaDoChatwoot(criarContextoChatwoot(contaChatwootDoAmbiente(process.env)));
 const ids = (process.env.CONVERSAS || "").split(",").filter(Boolean).map(Number);
 const por = process.env.POR;
-const fazer = process.env.ACAO === "despausar" ? (id) => P.despausarSemMensagem(id, por, porta) : (id) => P.pausarSemMensagem(id, por, porta);
+const fazer = process.env.ACAO === "despausar" ? (id) => P.despausarSemMensagem(id, por, porta) : (id) => P.pausarSemMensagem(id, por, porta, { simular: process.env.ACAO === "simular" });
 for (const x of await P.emLote(ids, fazer)) console.log("RESULTADO", x.conversa, x.resultado, x.erro || "");'
   b64=$(printf '%s' "$js" | base64 -w0)
   ssh_vps "A=\$(docker ps --filter 'name=ddagent_agent' --format '{{.CreatedAt}}|{{.ID}}' | sort -r | head -1 | cut -d'|' -f2); [ -n \"\$A\" ] || { echo 'ERRO: não achei o contêiner ddagent_agent'; exit 1; }; docker exec -e ACAO=$1 -e CONVERSAS=$2 -e POR=$MARCA_PAUSA \$A node --input-type=module -e \"\$(echo $b64 | base64 -d)\""
@@ -233,13 +284,15 @@ select inbox_id as caixa, status, count(*) as conversas from conversations where
   if servidor_le_a_lista; then echo "OK: todos os contêineres do agente têm a versão que lê a lista."; else echo "NAO: algum contêiner do agente ainda é a versão SEM a lista (deploy do PR pendente ou em andamento): o aplicar recusa."; fi
   cat <<EOF
 
-== O que o «aplicar» faria (nada disto foi feito agora) ==
-  • grava a caixa $CAIXA em unit_chatwoot_caixa: tipo cloud, número $NUMERO_KAPSO, WABA $WABA, sem prefixo próprio (vale o parau_ da unidade),
-    e a lista de automações $LISTA_JSON (SÓ elas rodam nessa caixa; régua, rotinas, alertas, vigia, demora, tarefas, disparos e agenda ficam de fora);
-  • (backup das linhas de antes em tabelas backup_*_20261208; uma linha no histórico da unidade);
-  • espera ${ESPERA_RELEITURA} s (a API relê as caixas de 60 em 60 s), CONFERE no log que o servidor carregou a caixa $CAIXA com a lista (senão aborta),
-    PAUSA (etiqueta ia-pausada + atributos, sem mensagem nenhuma) as conversas abertas/pendentes em que gente já respondeu, guarda quais no arquivo de estado
-    e só então liga o robô $BOT (Sofia) na caixa $CAIXA;
+== O que o «aplicar» faria (nada disto foi feito agora), NESTA ORDEM ==
+  1. PAUSA (etiqueta ia-pausada + atributos, sem mensagem nenhuma) as conversas abertas/pendentes/adiadas da caixa $CAIXA em que gente já respondeu (quantas: ver «4b»),
+     e guarda quais no arquivo de estado. É ANTES do cadastro porque a Sofia passa a responder quando a linha da caixa entra no banco e o servidor a relê, não quando o robô liga;
+  2. grava a caixa $CAIXA em unit_chatwoot_caixa: tipo cloud, número $NUMERO_KAPSO, WABA $WABA, sem prefixo próprio (vale o parau_ da unidade),
+     e a lista de automações $LISTA_JSON (SÓ elas rodam nessa caixa; régua, rotinas, alertas, vigia, demora, tarefas, disparos e agenda ficam de fora);
+     (backup das linhas de antes em tabelas backup_*_20261208; uma linha no histórico da unidade);
+  3. espera (até ${ESPERA_MAX_RELEITURA} s) o log do servidor mostrar a caixa $CAIXA carregada com a lista (senão aborta);
+  4. PAUSA DE NOVO quem foi atendido por gente no meio;
+  5. liga o robô $BOT (Sofia) na caixa $CAIXA: só a parte visual;
   • com --contexto=seco|ligado, grava também a chave chatwoot-contexto-paciente (sem a opção, ela fica como está: DESLIGADA, e o contexto não roda);
   • com --com <nome>, acrescenta uma automação à lista (confira a tabela «DEPOIS» acima);
   • NÃO manda mensagem a ninguém.
@@ -304,19 +357,24 @@ commit;
     if numero_na_lista; then echo "LISTA DO KAPSO: OK"; else echo "LISTA DO KAPSO: FALHOU — KAPSO_PHONE_NUMBER_IDS não tem o número do 0153"; fi
     if servidor_le_a_lista; then echo "SERVIDOR LÊ A LISTA POR CAIXA: OK"; else echo "SERVIDOR LÊ A LISTA POR CAIXA: FALHOU — algum contêiner ainda é a versão antiga (o aplicar recusa)"; fi
     echo "LISTA QUE SERIA GRAVADA NA CAIXA $CAIXA: $LISTA_JSON (só estas rodam nela)"
-    echo "PAUSA ANTES DO ROBÔ (nada é gravado agora): $(resumo_das_conversas_com_gente "$(conversas_com_gente)")"
+    local gente ids
+    gente=$(conversas_com_gente)
+    echo "PAUSA ANTES DO CADASTRO (nada é gravado agora): $(resumo_das_conversas_com_gente "$gente")"
+    ids=$(printf '%s\n' "$gente" | awk -F'|' 'NF >= 4 { printf "%s%s", (n++ ? "," : ""), $1 }')
+    if [ -n "$ids" ] && servidor_le_a_lista; then
+      echo "SIMULAÇÃO PELA API DO CHATWOOT (só GET): $(pausa_em_lote simular "$ids" | awk '$1 == "RESULTADO" { c[$3]++ } END { for (k in c) printf "%s=%d ", k, c[k] }')"
+    fi
     return 0
   fi
   numero_na_lista || { echo "RECUSO: KAPSO_PHONE_NUMBER_IDS está preenchida no contêiner e NÃO tem $NUMERO_KAPSO: a mídia (áudio, foto) do 0153 não passaria. Ponha o número na variável do serviço e rode de novo."; exit 1; }
   servidor_le_a_lista || { echo "RECUSO: nem todo contêiner do agente em execução tem a versão que lê a lista de automações da caixa (deploy do PR pendente ou em andamento). Com um servidor antigo a caixa $CAIXA rodaria TODAS as automações de Parauapebas. Espere o deploy terminar e rode de novo."; exit 1; }
-  echo "== aplicar: cadastrando a caixa $CAIXA só com: ${LISTA[*]} =="
-  sql_agente "$sql"
-  if [ "$SEM_ROBO" = 1 ]; then
-    echo "== --sem-robo: a Sofia NÃO foi ligada na caixa $CAIXA. Quando quiser: bash ops/sofia-0153-joao.sh robo =="
-    return 0
-  fi
-  echo "== esperando ${ESPERA_RELEITURA} s para a API reconhecer a caixa $CAIXA (relê de 60 em 60 s) =="
-  sleep "$ESPERA_RELEITURA"
+  # (a) PAUSAR antes de a caixa existir para o servidor: ela só passa a responder quando a linha entra no banco e é relida, e quem já tem gente atendendo não pode ser pego no meio
+  echo "== aplicar 1/5: pausando quem já tem gente atendendo, ANTES do cadastro =="
+  pausar_quem_tem_gente "antes do cadastro"
+  # (b) o cadastro
+  echo "== aplicar 2/5: cadastrando a caixa $CAIXA só com: ${LISTA[*]} =="
+  sql_agente "$sql" || { echo "RECUSO: o cadastro FALHOU (nada foi gravado no banco: é uma transação). As conversas pausadas no passo 1 CONTINUAM pausadas (estado em $ESTADO_PAUSAS). Corrija o motivo acima e rode «aplicar» de novo (as já pausadas são puladas); se desistir, «bash ops/sofia-0153-joao.sh soltar-pausas --confirmo»."; exit 1; }
+  # (c)(d)(e) esperar o servidor, pausar de novo (quem foi atendido no meio) e o robô
   robo
 }
 
@@ -324,48 +382,58 @@ robo() {
   echo "== robô Sofia ($BOT) na caixa $CAIXA =="
   local n
   n=$(sql_agente "select count(*) from unit_chatwoot_caixa where caixa_id = $CAIXA and unit_id = $SQL_UNIDADE;" ro | sed -n '3p' | tr -d ' ')
-  [ "$n" = "1" ] || { echo "RECUSO: a caixa $CAIXA não está cadastrada em Parauapebas (rode «aplicar --sem-robo» antes)."; exit 1; }
-  # 1) o servidor precisa JÁ TER CARREGADO a caixa com a lista (releitura de 60 s): ligar o robô antes disso é deixar a Sofia numa caixa que o servidor ainda trata
-  #    como desconhecida (sem pausa automática quando a equipe responde, sem a lista). Aborta sem ligar.
-  servidor_carregou_a_caixa || { echo "RECUSO: o servidor ainda NÃO carregou a caixa $CAIXA com a lista ${LISTA_JSON} (o ÚLTIMO log «caixas com lista de automações carregadas» de algum contêiner não mostra \"$CAIXA\" com essa lista: ou a releitura de 60 s ainda não passou, ou o banco não está como o aplicar deixou). Espere 2 minutos e rode «bash ops/sofia-0153-joao.sh robo» de novo; se persistir, confira a linha da caixa no banco; o robô NÃO foi ligado."; exit 1; }
-  echo "servidor: a caixa $CAIXA já está carregada com a lista ${LISTA_JSON}"
-  # 2) PAUSAR as conversas que já têm gente atendendo ANTES de ligar a Sofia (ela entraria no meio de um atendimento humano: o `eventoDePausa` só vale daqui para a frente).
-  #    Só etiqueta + atributos (o mesmo formato do chatwoot-pausa): NENHUMA mensagem, nota ou atribuição. O que o script pôs fica no arquivo de estado, para o desfazer.
-  echo "-- pausando as conversas com gente atendendo (sem mensagem nenhuma)"
-  local gente ids saida falhas pausadas
-  gente=$(conversas_com_gente) || { echo "RECUSO: não consegui listar as conversas da caixa $CAIXA no Chatwoot; o robô NÃO foi ligado."; exit 1; }
-  resumo_das_conversas_com_gente "$gente"
-  ids=$(printf '%s\n' "$gente" | awk -F'|' 'NF >= 4 { printf "%s%s", (n++ ? "," : ""), $1 }')
-  if [ -n "$ids" ]; then
-    servidor_le_a_lista || { echo "RECUSO: o contêiner do agente ainda não tem o código da pausa em lote (deploy pendente); o robô NÃO foi ligado."; exit 1; }
-    saida=$(pausa_em_lote pausar "$ids") || { echo "$saida"; echo "RECUSO: a pausa falhou; o robô NÃO foi ligado."; exit 1; }
-    printf '%s\n' "$saida" | awk '$1 == "RESULTADO" { c[$3]++ } END { for (k in c) printf "   %s: %d\n", k, c[k] }'
-    # o estado é gravado ANTES de olhar as falhas: o que o script já pausou (agora, ou numa rodada anterior que caiu no meio) tem de estar no arquivo, senão o desfazer não o acha
-    pausadas=$(printf '%s\n' "$saida" | awk '$1 == "RESULTADO" && ($3 == "pausou" || $3 == "ja-pausada-nossa") { print $2 }')
-    if [ -n "$pausadas" ]; then
-      mkdir -p "$(dirname "$ESTADO_PAUSAS")"
-      umask 077
-      while read -r c; do
-        [ -n "$c" ] || continue
-        grep -q "^conversa=$c " "$ESTADO_PAUSAS" 2>/dev/null || echo "conversa=$c em=$(date -u +%FT%TZ)" >> "$ESTADO_PAUSAS"
-      done <<< "$pausadas"
-      echo "   estado guardado em $ESTADO_PAUSAS (o desfazer tira SÓ estas pausas)"
-    fi
-    falhas=$(printf '%s\n' "$saida" | awk '$1 == "RESULTADO" && $3 == "falhou"' | wc -l)
-    if [ "$falhas" != "0" ]; then printf '%s\n' "$saida" | awk '$1 == "RESULTADO" && $3 == "falhou"'; echo "RECUSO: $falhas conversa(s) não puderam ser pausadas; o robô NÃO foi ligado. Rode «robo» de novo (as já pausadas são puladas)."; exit 1; fi
-  else
-    echo "   nenhuma conversa para pausar"
-  fi
-  # 3) agora sim, o robô
+  [ "$n" = "1" ] || { echo "RECUSO: a caixa $CAIXA não está cadastrada em Parauapebas (rode «aplicar»)."; exit 1; }
+  # (c) o servidor precisa JÁ TER CARREGADO a caixa com a lista (releitura de 60 s): é a partir daí que a Sofia responde nela
+  echo "== 3/5: esperando o servidor carregar a caixa $CAIXA com a lista (relê o banco de 60 em 60 s; até ${ESPERA_MAX_RELEITURA} s) =="
+  esperar_ate servidor_carregou_a_caixa || { echo "RECUSO: o servidor ainda NÃO carregou a caixa $CAIXA com a lista ${LISTA_JSON} (o ÚLTIMO log «caixas com lista de automações carregadas» de algum contêiner não mostra \"$CAIXA\" com essa lista: ou a releitura ainda não passou, ou o banco não está como o aplicar deixou). A caixa está cadastrada e as conversas com gente já foram pausadas; rode «bash ops/sofia-0153-joao.sh robo» de novo; o robô NÃO foi ligado."; exit 1; }
+  echo "   o servidor já tem a caixa $CAIXA com a lista ${LISTA_JSON}"
+  # (d) PAUSAR DE NOVO: quem foi atendido por gente entre a primeira pausa e agora (a pausa automática do servidor só vale depois que ele carregou a caixa)
+  echo "== 4/5: pausando de novo quem foi atendido no meio =="
+  pausar_quem_tem_gente "depois da releitura"
+  # (e) o robô é só a parte visual (a Sofia já responde pela caixa cadastrada)
+  echo "== 5/5: robô =="
   echo "antes:"; bot_chatwoot ler
   bot_chatwoot ligar
   echo "depois:"; bot_chatwoot ler
   echo "Prova que falta (depois): a 1ª mensagem real no 0153 respondida pela Sofia — veja a conversa no CRM; este script não manda mensagem."
 }
 
+# Tira as pausas que ESTE script pôs (e só elas): as do arquivo de estado que ainda carregam a marca do script; sem o arquivo, acha pela marca no Chatwoot.
+# Só depois que o servidor largou a caixa (ou se ela nunca foi cadastrada): quem chama garante.
+soltar_pausas_do_script() {
+  echo "== tirando as pausas que o script pôs (só as do arquivo de estado) =="
+  local ids saida falhas
+  ids=""
+  if [ -s "$ESTADO_PAUSAS" ]; then
+    ids=$(sed -n 's/^conversa=\([0-9]*\) .*/\1/p' "$ESTADO_PAUSAS" | sort -un | paste -sd, -)
+  else
+    # sem o arquivo (outro computador, outro $HOME): as pausas do script se reconhecem pela MARCA no atributo; só leitura para achar, e o código só desfaz a que tem a marca
+    echo "   sem arquivo de estado ($ESTADO_PAUSAS): procurando no Chatwoot as conversas com ia_pausada_por = $MARCA_PAUSA"
+    ids=$(sql_chatwoot "select display_id from conversations where inbox_id = $CAIXA and status in (0, 2, 3) and custom_attributes ->> 'ia_pausada_por' = '$MARCA_PAUSA' order by 1;" puro | paste -sd, -)
+  fi
+  if [ -n "$ids" ]; then
+    saida=$(pausa_em_lote despausar "$ids") || { echo "$saida"; echo "RECUSO: não consegui tirar as pausas; o arquivo de estado foi mantido. Rode o desfazer de novo."; exit 1; }
+    printf '%s\n' "$saida" | awk '$1 == "RESULTADO" { c[$3]++ } END { for (k in c) printf "   %s: %d\n", k, c[k] }'
+    falhas=$(printf '%s\n' "$saida" | awk '$1 == "RESULTADO" && $3 == "falhou"' | wc -l)
+    if [ "$falhas" != "0" ]; then printf '%s\n' "$saida" | awk '$1 == "RESULTADO" && $3 == "falhou"'; echo "RECUSO: $falhas pausa(s) não puderam ser tiradas; o arquivo de estado foi mantido. Rode o desfazer de novo."; exit 1; fi
+    if [ -s "$ESTADO_PAUSAS" ]; then mv "$ESTADO_PAUSAS" "$ESTADO_PAUSAS.desfeito-$(date -u +%Y%m%dT%H%M%SZ)"; echo "   (o arquivo de estado foi renomeado, não apagado)"; fi   # guardado, não apagado
+  else
+    echo "   nenhuma pausa do script para tirar"
+  fi
+}
+
+# Solta as pausas do script quando o aplicar parou ANTES de cadastrar a caixa (a Sofia nunca respondeu nelas): recusa se a caixa $CAIXA existe no banco.
+soltar_pausas_sem_caixa() {
+  [ "$CONFIRMO" = 1 ] || { echo "RECUSO: soltar as pausas devolve a Sofia a conversas que gente já atendeu (se a caixa existir). Rode com --confirmo."; exit 1; }
+  local n
+  n=$(sql_agente "select count(*) from unit_chatwoot_caixa where caixa_id = $CAIXA;" ro | sed -n '3p' | tr -d ' ')
+  [ "$n" = "0" ] || { echo "RECUSO: a caixa $CAIXA está cadastrada: use o «desfazer» (ele descadastra, espera o servidor largar a caixa e só então solta as pausas)."; exit 1; }
+  soltar_pausas_do_script
+}
+
 desfazer() {
   [ "$CONFIRMO" = 1 ] || { echo "RECUSO: o desfazer descadastra a caixa $CAIXA. Rode com --confirmo depois de ler o «medir»."; exit 1; }
-  local conferir
+  local conferir situacao
   conferir="
 do \$\$
 begin
@@ -374,41 +442,28 @@ begin
     raise exception 'a caixa $CAIXA não está como o aplicar a deixou (número/WABA diferentes): confira à mão; nada foi alterado';
   end if;
 end \$\$;"
-  # 1) O BANCO PRIMEIRO, em transação somente leitura: se o que o aplicar deixou não está como esperado, para AQUI, antes de tirar o robô de ninguém.
-  echo "== desfazer 1/4: conferindo o banco (somente leitura) =="
-  ERRO_TMP=$(mktemp)
-  if ! sql_agente "begin; $conferir commit;" ro >/dev/null 2>"$ERRO_TMP"; then
-    echo "RECUSO: $(grep -m1 'ERROR' "$ERRO_TMP" | sed 's/^ERROR: *//'). Nada foi alterado (o robô continua ligado)."
-    rm -f "$ERRO_TMP"; exit 1
-  fi
-  rm -f "$ERRO_TMP"
-  echo "   ok: a caixa $CAIXA está como o aplicar a deixou"
-  # 2) o robô
-  echo "== desfazer 2/4: tirando a Sofia da caixa $CAIXA =="
+  # 1) O BANCO PRIMEIRO, em transação somente leitura. Três situações: a caixa está como o aplicar deixou (caminho normal); já foi descadastrada por um desfazer que parou
+  #    no meio (retoma do passo 4); ou está diferente (para AQUI, sem tirar o robô de ninguém).
+  echo "== desfazer 1/5: conferindo o banco (somente leitura) =="
+  situacao=$(sql_agente "select case when exists (select 1 from unit_chatwoot_caixa where caixa_id = $CAIXA and kapso_phone_number_id = '$NUMERO_KAPSO' and waba_id = '$WABA') then 'como-o-aplicar-deixou'
+       when not exists (select 1 from unit_chatwoot_caixa where caixa_id = $CAIXA) and exists (select 1 from information_schema.tables where table_name = 'backup_caixa_0153_20261208') then 'ja-descadastrada'
+       else 'diferente' end as situacao;" ro | sed -n '3p' | tr -d ' ')
+  case "$situacao" in
+    como-o-aplicar-deixou) ERRO_TMP=$(mktemp)
+      if ! sql_agente "begin; $conferir commit;" ro >/dev/null 2>"$ERRO_TMP"; then
+        echo "RECUSO: $(grep -m1 'ERROR' "$ERRO_TMP" | sed 's/^ERROR: *//'). Nada foi alterado (o robô continua ligado)."; rm -f "$ERRO_TMP"; exit 1
+      fi
+      rm -f "$ERRO_TMP"; echo "   ok: a caixa $CAIXA está como o aplicar a deixou" ;;
+    ja-descadastrada) echo "   a caixa $CAIXA já foi descadastrada (um desfazer anterior parou depois do passo 3): retomando do passo 4" ;;
+    *) echo "RECUSO: a caixa $CAIXA não está como o aplicar a deixou (ou não há backup): confira à mão. Nada foi alterado (o robô continua ligado)."; exit 1 ;;
+  esac
+  # 2) o robô (a parte visual: pode sair antes)
+  echo "== desfazer 2/5: tirando o robô Sofia da caixa $CAIXA =="
   bot_chatwoot tirar
-  # 3) as pausas que ESTE script pôs (e só elas): as do arquivo de estado que ainda carregam a marca do script
-  echo "== desfazer 3/4: tirando as pausas que o script pôs (só as do arquivo de estado) =="
-  local ids saida falhas
-  ids=""
-  if [ -s "$ESTADO_PAUSAS" ]; then
-    ids=$(sed -n 's/^conversa=\([0-9]*\) .*/\1/p' "$ESTADO_PAUSAS" | sort -un | paste -sd, -)
-  else
-    # sem o arquivo (outro computador, outro $HOME): as pausas do script se reconhecem pela MARCA no atributo; só leitura para achar, e o código só desfaz a que tem a marca
-    echo "   sem arquivo de estado ($ESTADO_PAUSAS): procurando no Chatwoot as conversas com ia_pausada_por = $MARCA_PAUSA"
-    ids=$(sql_chatwoot "select display_id from conversations where inbox_id = $CAIXA and status in (0, 2) and custom_attributes ->> 'ia_pausada_por' = '$MARCA_PAUSA' order by 1;" puro | paste -sd, -)
-  fi
-  if [ -n "$ids" ]; then
-    saida=$(pausa_em_lote despausar "$ids") || { echo "$saida"; echo "RECUSO: não consegui tirar as pausas; a caixa NÃO foi descadastrada e o arquivo de estado foi mantido. Rode o desfazer de novo."; exit 1; }
-    printf '%s\n' "$saida" | awk '$1 == "RESULTADO" { c[$3]++ } END { for (k in c) printf "   %s: %d\n", k, c[k] }'
-    falhas=$(printf '%s\n' "$saida" | awk '$1 == "RESULTADO" && $3 == "falhou"' | wc -l)
-    if [ "$falhas" != "0" ]; then printf '%s\n' "$saida" | awk '$1 == "RESULTADO" && $3 == "falhou"'; echo "RECUSO: $falhas pausa(s) não puderam ser tiradas; a caixa NÃO foi descadastrada e o arquivo de estado foi mantido. Rode o desfazer de novo."; exit 1; fi
-    if [ -s "$ESTADO_PAUSAS" ]; then mv "$ESTADO_PAUSAS" "$ESTADO_PAUSAS.desfeito-$(date -u +%Y%m%dT%H%M%SZ)"; echo "   (o arquivo de estado foi renomeado, não apagado)"; fi   # guardado, não apagado
-  else
-    echo "   nenhuma pausa do script para tirar"
-  fi
-  # 4) o banco
-  echo "== desfazer 4/4: descadastrando a caixa $CAIXA e devolvendo a chave do contexto =="
-  sql_agente "
+  # 3) DESCADASTRAR a caixa PRIMEIRO: a Sofia responde pela linha da caixa; as pausas só podem sair depois que o servidor largar a caixa
+  if [ "$situacao" = "como-o-aplicar-deixou" ]; then
+    echo "== desfazer 3/5: descadastrando a caixa $CAIXA e devolvendo a chave do contexto =="
+    sql_agente "
 begin;
 $conferir
 delete from unit_chatwoot_caixa where caixa_id = $CAIXA and kapso_phone_number_id = '$NUMERO_KAPSO' and waba_id = '$WABA';
@@ -422,6 +477,16 @@ values (gen_random_uuid()::text, $SQL_UNIDADE, 'config', 'Caixa $CAIXA (0153) de
 select caixa_id, tipo from unit_chatwoot_caixa where unit_id = $SQL_UNIDADE order by caixa_id;
 commit;
 "
+  else
+    echo "== desfazer 3/5: (a caixa já estava descadastrada) =="
+  fi
+  # 4) esperar o servidor LARGAR a caixa (o log «caixas com lista» sem a $CAIXA): enquanto ele a tem, a Sofia responde por ela e as pausas precisam continuar
+  echo "== desfazer 4/5: esperando o servidor largar a caixa $CAIXA (relê o banco de 60 em 60 s; até ${ESPERA_MAX_RELEITURA} s) =="
+  esperar_ate servidor_sem_a_caixa || { echo "RECUSO: o servidor ainda mostra a caixa $CAIXA carregada. A caixa JÁ foi descadastrada, o robô já saiu e as PAUSAS FORAM MANTIDAS (soltá-las agora deixaria a Sofia responder no meio de atendimento humano). Rode o desfazer de novo em 2 minutos: ele retoma daqui."; exit 1; }
+  echo "   o servidor já largou a caixa $CAIXA"
+  # 5) agora sim as pausas que ESTE script pôs (e só elas): as do arquivo de estado que ainda carregam a marca do script
+  echo "== desfazer 5/5 =="
+  soltar_pausas_do_script
   echo "== feito. As tabelas backup_*_0153_20261208 ficam (não apago nada sem você pedir). =="
 }
 
@@ -430,5 +495,6 @@ case "$ACAO" in
   aplicar) aplicar ;;
   robo) robo ;;
   desfazer) desfazer ;;
-  *) echo "uso: bash ops/sofia-0153-joao.sh medir | aplicar [--contexto=seco|ligado] [--sem-robo] | robo | desfazer --confirmo"; exit 2 ;;
+  soltar-pausas) soltar_pausas_sem_caixa ;;
+  *) echo "uso: bash ops/sofia-0153-joao.sh medir | aplicar [--contexto=seco|ligado] [--com <automação>] [--so-conferir] | robo | desfazer --confirmo | soltar-pausas --confirmo"; exit 2 ;;
 esac

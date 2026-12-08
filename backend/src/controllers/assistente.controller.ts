@@ -27,7 +27,7 @@ import { CAIXAS_REGUA } from '../lib/chatwoot-regua.js';
 import { dadosDaUnidadeDaRegua } from '../lib/chatwoot-regua-worker.js';
 import { preencherModelo, type Preenchimento } from '../lib/modelo-preenchido.js';
 import { modeloPreenchidoLigado } from '../lib/chatwoot-modelo-preenchido-ui.js';
-import { unidadesDaConta } from '../lib/chatwoot-unidades.js';
+import { unidadeDaCaixa, unidadesDaConta } from '../lib/chatwoot-unidades.js';
 import { diaEmBelem } from '../lib/chatwoot-hoje.js';
 import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
 import { gradeDoDia, hojeLocal } from '../agent/agenda-tools.js';
@@ -669,7 +669,8 @@ export async function preenchimentoDaConversa(
 ): Promise<Preenchimento> {
   // a unidade é a da CAIXA; sem caixa mapeada, só vale quando a conta tem UMA unidade (com duas, qualquer escolha seria palpite)
   const daConta = p.conta !== undefined ? unidadesDaConta(p.conta) : [];
-  const slug = (p.caixa ? CAIXAS_REGUA[p.caixa] : undefined) ?? (daConta.length === 1 ? daConta[0] : undefined);
+  // `unidadeDaCaixa` (e não `CAIXAS_REGUA`): a caixa com lista de automações (o 0153) fica fora da régua, mas a clínica dela é conhecida — sem isso, numa conta com 2 unidades o modelo sairia vazio
+  const slug = (p.caixa ? unidadeDaCaixa(p.caixa) : undefined) ?? (daConta.length === 1 ? daConta[0] : undefined);
   const unit = slug ? await deps.unidade(slug) : null;
   if (!slug || !unit) return { origem: 'nenhuma', valores: {} };
   const c = { id: p.lida.id, nome: p.lida.nome, etiquetas: p.lida.etiquetas, attrs: p.lida.attrs, criadaEm: new Date(0), atendente: p.atendente?.trim() || null, ultima: null };
