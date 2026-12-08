@@ -30,9 +30,9 @@ const ANTECIPADO = /antecip(?:ad|ar)|\bpag(?:ando|ar|ue|a|os?)\s+antes\b|\bantes
 const NO_DIA = /\bno\s+dia\b|\bna\s+cl[ií]nica\b|\bno\s+ato\b|\bna\s+hora\b|\bpresencial\b|\bno\s+local\b/i;
 const CONVENIADO = /conv[eê]ni|plano\s+de\s+sa[uú]de/i;
 /** «sem (o desconto do) pagamento antecipado», «não é antecipado»: negar a forma não é dizer que o valor é dela. */
-const ANTECIPADO_NEGADO = /\b(?:sem|nem|n[aã]o)\s+(?:(?!e\s|com\s)[^\s,.;:()]+\s+){0,5}?antecipad\w*/gi;
+const ANTECIPADO_NEGADO = /\b(?:sem|nem|n[aã]o)\s+(?:(?!e\s|com\s)[^\s,.;:()]+\s+){0,5}?antecip\w*/gi;
 /** Preço de OUTRO produto («sessão avulsa R$ 150 no dia», pacote, exame) não é o da avaliação — a menos que a frase também fale dela. */
-const OUTRO_PRODUTO = /\bsess[aã]o\b|\bsess[oõ]es\b|\bpacote\b|\bretorno\b|\bexame\b|\bultrassom\b|\bondas?\s+de\s+choque\b|\bmensalidade\b/i;
+const OUTRO_PRODUTO = /\bsess[aã]o\b|\bsess[oõ]es\b|\bpacote\b|\bretorno\b|\bexame\b(?!\s+f[ií]sico)|\bultrassom\b|\bondas?\s+de\s+choque\b|\bmensalidade\b/i;
 const DA_AVALIACAO = /avalia[cç][aã]o/i;
 /** O ponto que fecha a frase — não o de «1.250,00» nem o de «ex.:» dentro de colchetes de ficha. */
 const FIM_DE_FRASE = /\n|;|(?<!\d)\.(?!\d)|(?<=,\d{1,2}|R\$[\s\u00a0]*[\d.]*\d)\.(?=\s|$)/;
@@ -40,8 +40,6 @@ const FIM_DE_FRASE = /\n|;|(?<!\d)\.(?!\d)|(?<=,\d{1,2}|R\$[\s\u00a0]*[\d.]*\d)\
 function emReais(inteiro: string, centavos: string | undefined): number {
   return Number(`${inteiro.replace(/\./g, '')}.${(centavos ?? '0').padEnd(2, '0')}`);
 }
-
-const temPista = (t: string): boolean => ANTECIPADO.test(t) || NO_DIA.test(t) || CONVENIADO.test(t);
 
 /** Um único valor distinto → ele; nenhum ou ambíguo (duas fichas diferentes) → null. */
 function unico(valores: Set<number>): number | null {
@@ -54,40 +52,55 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
   const conv = new Set<number>();
   for (const frase of String(fontes ?? '').split(FIM_DE_FRASE)) {
     const achados = [...frase.matchAll(VALOR)];
-    achados.forEach((m, i) => {
+    // O produto da frase PASSA para os valores seguintes («Sessão: R$ 150 no dia, R$ 120 antecipado» — o 120 também é da sessão), até a frase falar da avaliação.
+    let deOutroProduto = false;
+    for (let i = 0; i < achados.length; i++) {
+      const m = achados[i];
       const valor = emReais(m[1], m[2]);
-      if (!(valor > 0)) return;
       const ini = m.index ?? 0;
       const fim = ini + m[0].length;
-      // Cada valor lê só o que é DELE: depois do valor anterior até o próximo (com próximo valor, a vírgula fecha a cláusula — o «no dia» de
-      // «Antecipado R$ 200, no dia R$ 250» é rótulo do 250, não do 200).
-      const desde = i > 0 ? (achados[i - 1].index ?? 0) + achados[i - 1][0].length : 0;
-      let depoisBruto = frase.slice(fim, achados[i + 1]?.index ?? fim + 90);
-      if (achados[i + 1]) {
-        // Só quando o PRÓXIMO valor não traz rótulo próprio depois dele (aí o rótulo antes dele é dele); se ele traz («R$ 250, pagando no dia, ou R$ 200 se
-        // antecipar»), o que há entre os dois é deste.
-        const depoisDoProximo = frase.slice((achados[i + 1].index ?? 0) + achados[i + 1][0].length, achados[i + 2]?.index ?? undefined);
-        const virgula = depoisBruto.search(/[,;]/);
-        if (virgula >= 0 && !temPista(depoisDoProximo)) depoisBruto = depoisBruto.slice(0, virgula);
-      }
+      const proximo = achados[i + 1];
+      // O que há entre este valor e o próximo, repartido na ÚLTIMA vírgula: até ela é rótulo DESTE valor («R$ 250, pagando no dia, ou R$ 200»);
+      // depois dela, colado ao próximo, é rótulo DELE («Antecipado R$ 200, no dia R$ 250»). Sem vírgula entre os dois, tudo é deste valor.
+      const entre = frase.slice(fim, proximo ? proximo.index : fim + 90);
+      const k = proximo ? entre.search(/[,;][^,;]*$/) : -1;
+      const depoisBruto = k >= 0 ? entre.slice(0, k) : entre;
+      const anterior = achados[i - 1];
+      // Rótulo antes do valor: o 1º valor lê a frase desde o começo; os demais só o pedaço colado a eles (depois da última vírgula). Valor SEM
+      // rótulo próprio fica vazio — nunca herda o do vizinho.
+      const entreAnterior = anterior ? frase.slice((anterior.index ?? 0) + anterior[0].length, ini) : '';
+      const antesBruto = anterior ? (entreAnterior.lastIndexOf(',') >= 0 ? entreAnterior.slice(entreAnterior.lastIndexOf(',') + 1) : '') : frase.slice(0, ini);
       const depois = depoisBruto.replace(ANTECIPADO_NEGADO, ' ');
-      const antesDele = frase.slice(desde, ini).replace(ANTECIPADO_NEGADO, ' ');
-      // Preço de OUTRO produto («sessão avulsa R$ 150 no dia») não é o da avaliação — só esse valor sai, não a frase inteira.
-      const doProduto = `${antesDele} ${frase.slice(fim, achados[i + 1]?.index ?? fim + 90).split(/[,;]/)[0]}`;
-      if (OUTRO_PRODUTO.test(doProduto) && !DA_AVALIACAO.test(doProduto)) return;
-      if (CONVENIADO.test(depois)) return void conv.add(valor);
+      const antesDele = antesBruto.replace(ANTECIPADO_NEGADO, ' ');
+      // Preço de OUTRO produto não é o da avaliação (só o rótulo ANTES do valor diz qual é o produto: «(já inclui a 1ª sessão)» depois dele não conta).
+      if (DA_AVALIACAO.test(antesBruto) || DA_AVALIACAO.test(depoisBruto)) deOutroProduto = false;
+      else if (OUTRO_PRODUTO.test(antesBruto) || /\bpor\s+sess[aã]o\b/i.test(depoisBruto)) deOutroProduto = true;
+      if (!(valor > 0) || deOutroProduto) continue;
+      if (CONVENIADO.test(depois)) {
+        conv.add(valor);
+        continue;
+      }
       // A pista MAIS PRÓXIMA do valor manda: «R$ 250 pagando no dia (sem o desconto do pagamento antecipado)» é do dia.
       const pa = depois.search(ANTECIPADO);
       const pd = depois.search(NO_DIA);
-      if (pa >= 0 && (pd < 0 || pa < pd)) return void antes.add(valor);
-      if (pd >= 0) return void dia.add(valor);
-      if (CONVENIADO.test(antesDele.slice(-60))) return void conv.add(valor);
-      // Sem pista logo depois do valor («…fica R$ 200,00, pagos por Pix»): vale o que a frase diz ANTES — só se diz UMA coisa.
+      if (pa >= 0 && (pd < 0 || pa < pd)) {
+        antes.add(valor);
+        continue;
+      }
+      if (pd >= 0) {
+        dia.add(valor);
+        continue;
+      }
+      if (CONVENIADO.test(antesDele.slice(-60))) {
+        conv.add(valor);
+        continue;
+      }
+      // Sem pista logo depois do valor («…fica R$ 200,00, pagos por Pix»): vale o que o rótulo ANTES diz — só se diz UMA coisa.
       const a = ANTECIPADO.test(antesDele);
       const d = NO_DIA.test(antesDele);
       if (a && !d) antes.add(valor);
       else if (d && !a) dia.add(valor);
-    });
+    }
   }
   return {
     noDia: unico(dia),

@@ -11,6 +11,7 @@ import { validarResposta } from './validar-resposta.js';
 import { detectarPromessa } from '../lib/prometeu-sem-marcar.js';
 import { detectarVazamento } from '../services/vazamento.js';
 import { aplicarConfirmacaoNaSaida } from './confirmacao-padrao.js';
+import { abrirTarefaParaEquipe } from './confirmacao-so-com-crm.js';
 
 const BLOCO = 'Agendado ✔\nAvaliação: *17 de novembro às 15h*\nValor: 250$\nEndereço: Rua Capitão Lisboa, 475 - Centro - Tatuí\n\nEnviaremos uma mensagem de confirmação do seu horário, obrigada!';
 const LINHA = 'Agendado ✔';
@@ -113,4 +114,60 @@ test('review: molde distintivo que começa com «Perfeito!»; «Avaliação:» s
   assert.equal(reservaSemMarcar(semData, { marcouAgora: false, consultasValidas: ['2026-11-17T15:00'] }), null, 'o endereço não vira data citada');
   const aviso = aplicarConfirmacaoNaSaida('Agendado ✅ para amanhã, mas procure um pronto-socorro se piorar', BLOCO, true);
   assert.match(aviso.texto, /procure um pronto-socorro se piorar/);
+});
+
+test('TAREFA da equipe (confirmacao_sem_marcar): só CONFERIR — a IA segue ligada e marca sozinha, então a equipe NÃO marca na hora (consulta em dobro)', async () => {
+  const tarefas: Array<Record<string, unknown>> = [];
+  const kommo = { getLead: async () => ({ name: 'Maria', responsible_user_id: 7 }), createTask: async (a: Record<string, unknown>) => (tarefas.push(a), { id: 9 }) };
+  const dedupe = { avisoRecente: async () => false, marcarAviso: async () => undefined };
+  const r = await abrirTarefaParaEquipe({
+    slug: 'doutor-hernia-salto', unitId: 'u', leadId: 1, kommo: kommo as never, recorder: { step: async () => undefined } as never,
+    motivo: 'confirmacao_sem_marcar', dedupe: dedupe as never, agora: () => 1_000_000_000_000,
+  });
+  assert.equal(r, 'criada');
+  const texto = String(tarefas[0].text);
+  assert.match(texto, /^CONFERIR MARCAÇÃO · doutor-hernia-salto · Maria/);
+  assert.match(texto, /NÃO marque agora/);
+  assert.match(texto, /se a IA já marcou, nada a fazer/);
+  assert.match(texto, /se em 1 h não houver consulta marcada, marque/);
+  assert.match(texto, /segue ligada e marca sozinha/);
+  assert.doesNotMatch(texto, /marcar na franquia e confirmar a ele em até 1 h/, 'o texto antigo mandava marcar direto');
+});
+
+test('PREÇOS (sênior #660): as 4 frases que davam valor ERRADO agora dão vazio ou o certo — nunca o preço de outra forma', async () => {
+  const { precosDaFonte, valorDaConfirmacao } = await import('./precos-da-confirmacao.js');
+  const v = (t: string) => ({ clinica: valorDaConfirmacao(t, 'na_clinica', undefined), pix: valorDaConfirmacao(t, 'pix_antecipado', undefined) });
+  // «R$ 200, pagando antecipado via Pix, ou R$ 250»: o Pix é 200; o 250 não tem rótulo → vazio (antes: Pix saía 250)
+  assert.deepEqual(v('Avaliação: R$ 200, pagando antecipado via Pix, ou R$ 250.'), { clinica: null, pix: 200 });
+  // «R$ 250, pagando no dia, ou R$ 200 no Pix»: a clínica é 250; o 200 não tem rótulo → vazio (antes: clínica saía 200)
+  assert.deepEqual(v('Avaliação: R$ 250, pagando no dia, ou R$ 200 no Pix.'), { clinica: 250, pix: null });
+  // o produto da frase passa para o valor seguinte (antes: Pix saía 120, preço da sessão)
+  assert.deepEqual(v('Sessão de fisioterapia: R$ 150 no dia, R$ 120 antecipado.'), { clinica: null, pix: null });
+  assert.deepEqual(v('Sessão: R$ 150 no dia, R$ 120 antecipado.'), { clinica: null, pix: null });
+  // «antecipar» também é negado (antes: Pix saía 250)
+  assert.deepEqual(v('Avaliação R$ 250, sem precisar antecipar.'), { clinica: null, pix: null });
+  // o que precisa seguir certo
+  assert.deepEqual(v('Antecipado R$ 200, no dia R$ 250.'), { clinica: 250, pix: 200 });
+  assert.deepEqual(v('Avaliação R$ 250, pagando no dia, ou R$ 200 se antecipar.'), { clinica: 250, pix: 200 });
+  assert.deepEqual(v('R$ 250 no dia, R$ 200 antecipado.'), { clinica: 250, pix: 200 });
+  assert.deepEqual(v('Consulta com exame físico R$ 250,00 pagando no dia.'), { clinica: 250, pix: null });
+  assert.deepEqual(v('R$ 250,00 no dia (já inclui a 1ª sessão).'), { clinica: 250, pix: null });
+  // os valores de produção
+  const { PRECOS_SALTO, PRECOS_TATUI } = await import('./fixtures/precos-salto-tatui.js');
+  const salto = precosDaFonte(PRECOS_SALTO);
+  assert.deepEqual([salto.noDia, salto.antecipado, salto.conveniado], [250, 200, 150]);
+  const tatui = precosDaFonte(PRECOS_TATUI);
+  assert.deepEqual([tatui.noDia, tatui.antecipado, tatui.conveniado], [250, 200, null]);
+});
+
+test('NITS: «Rua 7 de Setembro» numa promessa comum não é a data 7/9; «Pronto ✅» como 1ª linha do molde é reconhecido', () => {
+  assert.deepEqual([...datasCitadas('Sua consulta está confirmada para terça às 15h, na Rua 7 de Setembro, 100.')], []);
+  assert.deepEqual([...datasCitadas('Av. 15 de Novembro, 10 — 17 de novembro às 15h')], ['17/11']);
+  const promessa = 'Sua consulta está confirmada para terça às 15h, na Rua 7 de Setembro, 100.';
+  assert.equal(reservaSemMarcar(promessa, { marcouAgora: false, consultasValidas: ['Consulta: 17/11/2026 às 15:00'] }), null, 'é a consulta que existe');
+  assert.equal(detectarPromessa('Pronto ✅\nAvaliação: *17 de novembro às 15h*\nValor: 250$')?.forma, 'confirmacao-padronizada');
+  assert.ok(reservaSemMarcar('Pronto ✅\nTe espero lá!', { marcouAgora: false, primeiraLinhaDoModelo: 'Pronto ✅' }), '1ª linha «Pronto ✅» do molde da unidade');
+  assert.ok(reservaSemMarcar('Feito ✅\nTe espero lá!', { marcouAgora: false, primeiraLinhaDoModelo: 'Feito ✅' }), '1ª linha curta mas com o símbolo de confirmado');
+  assert.equal(reservaSemMarcar('Ok!\nTe espero lá!', { marcouAgora: false, primeiraLinhaDoModelo: 'Ok!' }), null);
+  assert.ok(reservaSemMarcar('Pronto ✔️\nTe espero lá!', { marcouAgora: false, primeiraLinhaDoModelo: 'Pronto ✅' }), 'com outro símbolo');
 });
