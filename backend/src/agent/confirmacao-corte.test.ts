@@ -126,6 +126,7 @@ test('TAREFA da equipe (confirmacao_sem_marcar): só CONFERIR — a IA segue lig
   });
   assert.equal(r, 'criada');
   const texto = String(tarefas[0].text);
+  assert.equal(tarefas[0].completeAt, 1_000_000_000 + 3600, 'o «em 1 h» do texto é o prazo da tarefa');
   assert.match(texto, /^CONFERIR MARCAÇÃO · doutor-hernia-salto · Maria/);
   assert.match(texto, /NÃO marque agora/);
   assert.match(texto, /se a IA já marcou, nada a fazer/);
@@ -147,6 +148,12 @@ test('PREÇOS (sênior #660): as 4 frases que davam valor ERRADO agora dão vazi
   // «antecipar» também é negado (antes: Pix saía 250)
   assert.deepEqual(v('Avaliação R$ 250, sem precisar antecipar.'), { clinica: null, pix: null });
   // o que precisa seguir certo
+  // sem vírgula: o rótulo colado a cada valor decide («e», «ou», «/»)
+  assert.deepEqual(v('Pix antecipado R$ 200 e no dia R$ 250.'), { clinica: 250, pix: 200 });
+  assert.deepEqual(v('No dia R$ 250 e antecipado R$ 200.'), { clinica: 250, pix: 200 });
+  assert.deepEqual(v('No dia R$ 250 ou antecipado R$ 200.'), { clinica: 250, pix: 200 });
+  assert.deepEqual(v('R$ 250 no dia / R$ 200 antecipado.'), { clinica: 250, pix: 200 });
+  assert.deepEqual(v('R$ 250 no dia e R$ 200 antecipado.'), { clinica: 250, pix: 200 });
   assert.deepEqual(v('Antecipado R$ 200, no dia R$ 250.'), { clinica: 250, pix: 200 });
   assert.deepEqual(v('Avaliação R$ 250, pagando no dia, ou R$ 200 se antecipar.'), { clinica: 250, pix: 200 });
   assert.deepEqual(v('R$ 250 no dia, R$ 200 antecipado.'), { clinica: 250, pix: 200 });
@@ -170,4 +177,15 @@ test('NITS: «Rua 7 de Setembro» numa promessa comum não é a data 7/9; «Pron
   assert.ok(reservaSemMarcar('Feito ✅\nTe espero lá!', { marcouAgora: false, primeiraLinhaDoModelo: 'Feito ✅' }), '1ª linha curta mas com o símbolo de confirmado');
   assert.equal(reservaSemMarcar('Ok!\nTe espero lá!', { marcouAgora: false, primeiraLinhaDoModelo: 'Ok!' }), null);
   assert.ok(reservaSemMarcar('Pronto ✔️\nTe espero lá!', { marcouAgora: false, primeiraLinhaDoModelo: 'Pronto ✅' }), 'com outro símbolo');
+});
+
+test('CAMINHO REAL (valorDaMarcacao, com a reserva do leitor antigo): as frases do sênior não voltam com valor de outra forma', async () => {
+  const { valorDaMarcacao } = await import('./agenda-tools.js');
+  const v = (t: string) => {
+    const u = { sourceProdutos: t, systemPrompt: '', acceptsAdvancePayment: true } as never;
+    return { clinica: valorDaMarcacao(u, 'na_clinica', undefined), pix: valorDaMarcacao(u, 'pix_antecipado', undefined) };
+  };
+  assert.deepEqual(v('Sessão de fisioterapia: R$ 150 no dia, R$ 120 antecipado.'), { clinica: null, pix: null }, 'antes a reserva devolvia 150 e 120 (preço da sessão)');
+  assert.deepEqual(v('Avaliação: R$ 200, pagando antecipado via Pix, ou R$ 250.'), { clinica: null, pix: 200 });
+  assert.deepEqual(v('Avaliação R$ 250, sem precisar antecipar.'), { clinica: null, pix: null });
 });

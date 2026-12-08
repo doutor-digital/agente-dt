@@ -23,6 +23,8 @@ export interface PrecosDaFonte {
   conveniado: number | null;
   /** Achou preços DIFERENTES para a mesma forma (duas fichas): o valor é desconhecido — e não vale cair para outro leitor, que chutaria um. */
   ambiguo: { noDia: boolean; antecipado: boolean };
+  /** Quantos «R$ N» o leitor viu. Visto e deixado vazio de propósito (sem rótulo, outro produto) ≠ não visto: só no segundo caso a reserva pode entrar. */
+  leu: number;
 }
 
 const VALOR = /R\$[\s\u00a0]*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?/g;
@@ -37,6 +39,13 @@ const DA_AVALIACAO = /avalia[cç][aã]o/i;
 /** O ponto que fecha a frase — não o de «1.250,00» nem o de «ex.:» dentro de colchetes de ficha. */
 const FIM_DE_FRASE = /\n|;|(?<!\d)\.(?!\d)|(?<=,\d{1,2}|R\$[\s\u00a0]*[\d.]*\d)\.(?=\s|$)/;
 
+/** O último separador entre dois valores: vírgula, «;», «/», « e » ou « ou » — onde acaba o rótulo de um e começa o do outro. */
+function ultimoSeparador(t: string): { ini: number; fim: number } | null {
+  let achado: { ini: number; fim: number } | null = null;
+  for (const m of t.matchAll(/[,;/]|\s(?:e|ou)\s/g)) achado = { ini: m.index ?? 0, fim: (m.index ?? 0) + m[0].length };
+  return achado;
+}
+
 function emReais(inteiro: string, centavos: string | undefined): number {
   return Number(`${inteiro.replace(/\./g, '')}.${(centavos ?? '0').padEnd(2, '0')}`);
 }
@@ -50,6 +59,7 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
   const dia = new Set<number>();
   const antes = new Set<number>();
   const conv = new Set<number>();
+  let leu = 0;
   for (const frase of String(fontes ?? '').split(FIM_DE_FRASE)) {
     const achados = [...frase.matchAll(VALOR)];
     // O produto da frase PASSA para os valores seguintes («Sessão: R$ 150 no dia, R$ 120 antecipado» — o 120 também é da sessão), até a frase falar da avaliação.
@@ -57,19 +67,21 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
     for (let i = 0; i < achados.length; i++) {
       const m = achados[i];
       const valor = emReais(m[1], m[2]);
+      if (valor > 0) leu++;
       const ini = m.index ?? 0;
       const fim = ini + m[0].length;
       const proximo = achados[i + 1];
-      // O que há entre este valor e o próximo, repartido na ÚLTIMA vírgula: até ela é rótulo DESTE valor («R$ 250, pagando no dia, ou R$ 200»);
-      // depois dela, colado ao próximo, é rótulo DELE («Antecipado R$ 200, no dia R$ 250»). Sem vírgula entre os dois, tudo é deste valor.
+      // O que há entre este valor e o próximo, repartido no ÚLTIMO separador (vírgula, «e», «ou», «/»): até ela é rótulo DESTE valor («R$ 250, pagando no dia, ou R$ 200»);
+      // depois dela, colado ao próximo, é rótulo DELE («Antecipado R$ 200, no dia R$ 250»). Sem separador entre os dois, tudo é deste valor.
       const entre = frase.slice(fim, proximo ? proximo.index : fim + 90);
-      const k = proximo ? entre.search(/[,;][^,;]*$/) : -1;
-      const depoisBruto = k >= 0 ? entre.slice(0, k) : entre;
+      const sep = proximo ? ultimoSeparador(entre) : null;
+      const depoisBruto = sep ? entre.slice(0, sep.ini) : entre;
       const anterior = achados[i - 1];
       // Rótulo antes do valor: o 1º valor lê a frase desde o começo; os demais só o pedaço colado a eles (depois da última vírgula). Valor SEM
       // rótulo próprio fica vazio — nunca herda o do vizinho.
       const entreAnterior = anterior ? frase.slice((anterior.index ?? 0) + anterior[0].length, ini) : '';
-      const antesBruto = anterior ? (entreAnterior.lastIndexOf(',') >= 0 ? entreAnterior.slice(entreAnterior.lastIndexOf(',') + 1) : '') : frase.slice(0, ini);
+      const sepAntes = anterior ? ultimoSeparador(entreAnterior) : null;
+      const antesBruto = anterior ? (sepAntes ? entreAnterior.slice(sepAntes.fim) : '') : frase.slice(0, ini);
       const depois = depoisBruto.replace(ANTECIPADO_NEGADO, ' ');
       const antesDele = antesBruto.replace(ANTECIPADO_NEGADO, ' ');
       // Preço de OUTRO produto não é o da avaliação (só o rótulo ANTES do valor diz qual é o produto: «(já inclui a 1ª sessão)» depois dele não conta).
@@ -107,6 +119,7 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
     antecipado: unico(antes),
     conveniado: unico(conv),
     ambiguo: { noDia: dia.size > 1, antecipado: antes.size > 1 },
+    leu,
   };
 }
 
@@ -126,8 +139,10 @@ export function valorDaConfirmacao(
 ): number | null {
   const lidos = precosDaFonte(fontes);
   // Ambíguo ≠ ausente: com dois preços diferentes para a forma, o leitor reserva chutaria um deles — o valor fica desconhecido.
-  const noDia = lidos.noDia ?? (lidos.ambiguo.noDia ? null : (fallback?.noDia ?? null));
-  const antecipado = lidos.antecipado ?? (lidos.ambiguo.antecipado ? null : (fallback?.antecipado ?? null));
+  // A reserva (leitor antigo) só entra onde este leitor NÃO viu preço nenhum: onde viu e deixou vazio de propósito, ela chutaria o valor de outro produto/forma.
+  const reserva = lidos.leu === 0 ? fallback : undefined;
+  const noDia = lidos.noDia ?? (lidos.ambiguo.noDia ? null : (reserva?.noDia ?? null));
+  const antecipado = lidos.antecipado ?? (lidos.ambiguo.antecipado ? null : (reserva?.antecipado ?? null));
   const esperado = forma === 'pix_antecipado' ? antecipado : noDia;
   if (typeof informado === 'number' && informado > 0) {
     if (lidos.conveniado !== null && igual(informado, lidos.conveniado)) return lidos.conveniado; // a exceção marcada nas fontes
