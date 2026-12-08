@@ -181,6 +181,12 @@ test('o fio: a chave HORA_NO_TURNO_SLUGS vira horaNoTurno, e o grafo fixa UMA ho
   const composer = fonte('./prompt-composer.ts');
   assert.match(composer, /horaNoTurno: automacaoLigada\(input\.unit\.slug, 'hora-no-turno', process\.env\.HORA_NO_TURNO_SLUGS\)/);
   const grafo = fonte('./graph.ts');
-  assert.match(grafo, /const agoraDoTurno = new Date\(\);\n\n  const agentNode/, 'fixada fora do nó: ele roda de novo a cada volta de ferramenta');
+  // Entre a hora e o nó só podem vir comentários, linhas em branco e outras declarações do MESMO nível (2 espaços): o #668
+  // fixou ali também o `isFirstTurnCalculado`, pela mesma razão. O que não pode é a hora ir para DENTRO do nó.
+  assert.match(
+    grafo,
+    /\n  const agoraDoTurno = new Date\(\);\n(?:  (?:\/\/|let |const )[^\n]*\n|\n)*  const agentNode = async/,
+    'fixada fora do nó: ele roda de novo a cada volta de ferramenta',
+  );
   assert.equal(grafo.match(/agora: agoraDoTurno,/g)?.length, 3, 'caminho Anthropic, caminho de texto único e o guardrail principal (amanhã-que-é-hoje)');
 });
