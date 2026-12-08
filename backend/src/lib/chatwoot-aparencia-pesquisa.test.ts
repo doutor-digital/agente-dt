@@ -67,7 +67,7 @@ test('PESQUISA JS gerado: entra no modo, só roda com html[data-dd-wap] e não u
   assert.ok(!js.includes('__PESQUISA__'));
   assert.ok(js.includes('function atualizarPesquisa()') && js.includes('function limparPesquisa()') && js.includes('function pesquisaTeclado(e)'));
   assert.ok(GLUE_PESQUISA_JS.includes('if (!visualWap()) { if (psAtivo) { psAtivo = false; limparPesquisa(); } return; }'));
-  const bloco = js.slice(js.indexOf('var LP = (function(){'), js.indexOf('function garantirEstilo()'));
+  const bloco = js.slice(js.indexOf('var LP = (function(){'), js.indexOf(GLUE_PESQUISA_JS) + GLUE_PESQUISA_JS.length); // só o bloco desta fatia (cada fatia tem o seu; os vizinhos têm regras diferentes)
   assert.ok(bloco.length > 4000);
   assert.equal((bloco.match(/setTimeout\(/g) ?? []).length, 1, 'um só timer: a espera de ~150 ms depois da última tecla'); assert.equal((bloco.match(/clearTimeout\(/g) ?? []).length, 1);
   assert.ok(/, 150\);/.test(bloco), 'espera de 150 ms');
