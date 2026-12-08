@@ -496,3 +496,26 @@ test('APARÊNCIA lógica (celular): o telefone no jeito do Android e o reconheci
   assert.equal(L.ehIos('Mozilla/5.0 (Linux; Android 14; Poco C85) Chrome/131', 'Linux armv8l', 5), false);
   assert.equal(L.ehIos(undefined, undefined, undefined), false);
 });
+
+test('APARÊNCIA caixa de escrever (celular): o clipe fecha o canto direito da pílula, e o botão de modelo, quando vem depois dele, é quem fecha', () => {
+  const css = CSS_APARENCIA_WA, ini = css.indexOf('(1) no celular o último bloco'), fim = css.indexOf('(2) abas');
+  assert.ok(ini > 0 && fim > ini);
+  const bloco = css.slice(ini, fim);
+  assert.ok(bloco.includes('@media (max-width:767px){'), 'só no celular (no computador o campo é quem fecha o canto)');
+  const regrasBloco = bloco.split('\n').filter((l) => l.startsWith(P));
+  const clipe = regrasBloco.find((l) => l.includes('.file-uploads{'))!, comModelo = regrasBloco.find((l) => l.includes('~ [data-dd-wa-modelo-nativo]'))!;
+  assert.ok(clipe.includes('border-radius:0 24px 24px 0!important'), 'canto direito redondo no clipe');
+  assert.ok(clipe.includes(':not(:has(.reply-box__top .cursor-not-allowed))'), 'fora da janela de 24 h (lá o clipe nem aparece)');
+  assert.ok(comModelo.includes('border-radius:0!important') && comModelo.includes('padding-right:0!important'), 'com o botão de modelo depois dele, o clipe fica reto');
+  // mais específica que a regra antiga que deixava o clipe com raio 0 (.left-wrap > * = fundo branco e raio 0)
+  assert.ok(css.indexOf(clipe) > css.indexOf('.left-wrap > *{grid-row:2!important;background:#fff!important;border-radius:0!important'), 'vem depois da regra de raio 0');
+});
+
+test('APARÊNCIA caixa de escrever: a aba ativa «Responder | Nota» leva o fundo branco no próprio texto (largura sempre a do texto), e o marcador medido pelo Chatwoot some', () => {
+  const l = regras.filter((x) => x.includes('> button:has(> div.absolute[style*="--translate-x'));
+  assert.equal(l.length, 1);
+  const c = corpo(l[0]!); assert.ok(c.includes('background:var(--wa-in)'), 'fundo da aba ativa');
+  const sel = seletores(l[0]!); assert.ok(sel.includes('> div:first-child') && sel.includes('> div:nth-child(2)'), 'primeira aba quando o deslocamento é 0; segunda quando não é');
+  assert.ok(sel.includes('[style*="--translate-x: 0px"]') && sel.includes(':not([style*="--translate-x: 0px"])'));
+  assert.ok(regras.some((x) => seletores(x).includes('> button > div.absolute') && corpo(x).includes('display:none!important')), 'o marcador some');
+});
