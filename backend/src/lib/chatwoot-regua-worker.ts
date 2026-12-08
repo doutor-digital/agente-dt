@@ -1194,6 +1194,7 @@ export function dadosDaUnidadeDaRegua(unit: Parameters<typeof precosDaConsulta>[
     nome: unit.name,
     pixKey: unit.pixKey,
     valorAntecipado: precosDaConsulta(unit)?.antecipado ?? null,
+    valorNoDia: precosDaConsulta(unit)?.noDia ?? null,
     // textos e prefixo dos modelos DESTA unidade (configuração por unidade); Parauapebas: idênticos aos de sempre
     textos: textosDoSlug(slug),
     prefixoModelos: configDaUnidade(slug)?.prefixoModelos,
@@ -1235,7 +1236,7 @@ async function varrer(ctx: ContextoChatwoot): Promise<void> {
         const aniversariantes = unit.spineEnabled && unit.spineToken ? (s: string, conversas: ConversaRegua[], agora: Date) => aniversariantesDaFranquia(depsDaFranquia(unit), s, conversas, agora) : undefined;
         const ctxDaCaixa = contextoDaCaixa(ctx, Number(caixaTxt));
         const pediuSair = ctxDaCaixa ? (cv: ConversaRegua) => ultimoPedidoDeSaidaDoContato(ctxDaCaixa, cv.id, cv.contatoId ?? null, 3) : undefined;
-        await cicloDaCaixa({ ...deps, chat, kommo, aniversariantes, pediuSair, cerebro: ctxDaCaixa ? portaDoCerebro({ slug, caixa: Number(caixaTxt), ctx: ctxDaCaixa, robos: () => robosDaContaDaRegua(ctxDaCaixa) }) : undefined, avisarGerente: avisoDaGerente(slug) ?? avisoDaGerenteDoBanco(slug, Number(caixaTxt), conta) }, Number(caixaTxt), slug, modo, unidade, new Date());
+        await cicloDaCaixa({ ...deps, chat, kommo, aniversariantes, pediuSair, cerebro: ctxDaCaixa ? portaDoCerebro({ slug, caixa: Number(caixaTxt), ctx: ctxDaCaixa, robos: () => robosDaContaDaRegua(ctxDaCaixa), valores: [unidade.valorAntecipado, unidade.valorNoDia].filter((v): v is number => typeof v === 'number') }) : undefined, avisarGerente: avisoDaGerente(slug) ?? avisoDaGerenteDoBanco(slug, Number(caixaTxt), conta) }, Number(caixaTxt), slug, modo, unidade, new Date());
       } catch (err) {
         logger.warn({ err: String(err), slug }, `${ID_REGUA}: ciclo falhou — tento no próximo`);
       }

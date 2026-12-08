@@ -251,6 +251,8 @@ export interface DadosDaUnidade {
   pixKey: string | null;
   /** valor da consulta com pagamento antecipado, em reais */
   valorAntecipado: number | null;
+  /** valor da consulta paga no dia, em reais (o portão `chatwoot-um-cerebro` só deixa a Sofia citar os valores que estão nos dados da unidade) */
+  valorNoDia?: number | null;
   /** os textos dos modelos COM os dados desta unidade (`textosDoSlug`); sem isto vale `TEXTOS_PARAU` (Parauapebas, como sempre) */
   textos?: Readonly<Record<string, string>>;
   /** prefixo dos modelos desta unidade na Meta ("parau_"); sem isto o nome na Meta é o nome base */
