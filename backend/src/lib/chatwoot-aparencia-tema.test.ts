@@ -132,19 +132,28 @@ const regras = (css: string) => css.split('\n').filter((l) => l && !l.startsWith
 // o que fica branco de propósito no escuro também (ícone em máscara, botão de enviar, bolinha da chave, número sobre o verde)
 const BRANCO_DE_PROPOSITO = [/\[data-dd-enviar\]/, /button\[type=submit\]/, /\.sw::after/, /\[data-n\]::after/, /::before\{?$/, /:disabled::before/];
 
-test('TEMA contraste: todo fundo branco do visual claro (#fff) tem a sua regra escura sob [data-wap-escuro]', () => {
+const { CSS_LOTE3 } = await import('./chatwoot-aparencia-lote3.js');
+const { CSS_MIDIA } = await import('./chatwoot-aparencia-midia.js');
+// fundos claros fixos (hex), não variáveis: #fff, #ffffff, #f0f2f5 (cinza da caixa), #f5f6f6 e #e9edef (passar o mouse), #e3eefb (papel de parede)
+const FUNDO_CLARO = /(^|;)background(-color)?:(#fff|#ffffff|#f0f2f5|#f5f6f6|#e9edef|#e3eefb)(?![0-9a-f])/i;
+// miniaturas que mostram a foto por cima (o fundo só aparece enquanto ela não carrega) e o que é branco de propósito ficam de fora
+const CLARO_DE_PROPOSITO = [...BRANCO_DE_PROPOSITO, /\.mes\b/];
+
+test('TEMA contraste: todo fundo claro fixo (#fff, #f0f2f5…) da aparência, do lote 3 e da mídia tem a sua regra escura sob [data-wap-escuro]', () => {
   const escuras = new Set(regras(CSS_TEMA).flatMap((r) => r.sel));
   const faltam: string[] = [];
-  for (const r of regras(CSS_APARENCIA_WA)) {
-    if (!/(^|;)background(-color)?:#fff\b/.test(r.decl)) continue;
-    for (const s of r.sel) {
-      if (!s.startsWith(P + ' ')) continue;
-      if (BRANCO_DE_PROPOSITO.some((re) => re.test(s))) continue;
-      const esperado = D + s.slice(P.length);
-      if (!escuras.has(esperado)) faltam.push(s.slice(P.length).trim());
+  for (const [nome, css] of [['aparência', CSS_APARENCIA_WA], ['lote 3', CSS_LOTE3], ['mídia', CSS_MIDIA]] as const) {
+    for (const r of regras(css)) {
+      if (!FUNDO_CLARO.test(r.decl)) continue;
+      for (const s of r.sel) {
+        if (!s.startsWith(P + ' ')) continue;
+        if (CLARO_DE_PROPOSITO.some((re) => re.test(s))) continue;
+        const esperado = D + s.slice(P.length);
+        if (!escuras.has(esperado)) faltam.push(`${nome}: ${s.slice(P.length).trim()}`);
+      }
     }
   }
-  assert.deepEqual(faltam, [], 'fundo #fff sem o escuro correspondente (o texto claro ficaria branco sobre branco)');
+  assert.deepEqual(faltam, [], 'fundo claro sem o escuro correspondente (o texto claro ficaria claro sobre claro)');
 });
 
 test('TEMA contraste: os fundos brancos que a lista de baixo cobre têm texto claro no escuro (e nada fica cinza-claro sobre claro)', () => {
@@ -162,4 +171,30 @@ test('TEMA as variáveis --dd-wa-* do modo viram no escuro do tema (html[data-wa
   const linhas = CSS_MODO_WHATSAPP.split('\n').filter((l) => l.startsWith('html[data-dd-wa] body.dark'));
   assert.ok(linhas.length >= 2);
   for (const l of linhas) assert.ok(l.startsWith('html[data-dd-wa] body.dark,html[data-dd-wa][data-wap-escuro] body{'), l.slice(0, 80));
+});
+
+test('TEMA a conversa aberta mantém o destaque no escuro (a regra de «não passar o mouse» não a apaga) e a bolinha/etiqueta/avatar da linha não perdem o fundo', () => {
+  const css = CSS_TEMA.split('\n');
+  const iNao = css.findIndex((l) => l.includes(':not(:hover){background:transparent!important}')), iAtiva = css.findIndex((l) => l.includes(`${D} .conversations-list .active .relative.flex.items-start`));
+  assert.ok(iNao >= 0 && iAtiva > iNao, 'a regra da conversa aberta vem DEPOIS da que apaga o fundo (mesmo peso: vale a última)');
+  assert.ok(css[iAtiva]!.includes(`${D} .conversations-list .relative.flex.items-start.active`) && css[iAtiva]!.includes('background:#2a3942!important'));
+  // o fundo transparente vale só para a própria linha: nunca para os filhos (apagava a bolinha vermelha da etiqueta e o círculo azul do avatar)
+  assert.ok(!/\.conversations-list \.relative\.flex\.items-start \*\{[^}]*background/.test(CSS_TEMA), 'nenhum «linha *» mexe no fundo dos filhos');
+  assert.ok(CSS_TEMA.includes(`${D} .conversations-list .relative.flex.items-start{background-color:transparent!important`));
+});
+
+test('TEMA o aside pintado é só o menu da conta (aside:has(~ main)), nunca o do Captain; texto das mensagens não apaga o âmbar das notas nem a cor dos links', () => {
+  assert.ok(CSS_TEMA.includes(`${D} aside:has(~ main),`) && !/\n\$\{D\} aside,/.test(`\n${CSS_TEMA}`) && !CSS_TEMA.includes(`${D} aside,`));
+  const l = CSS_TEMA.split('\n');
+  const geral = l.find((x) => x.includes('.prose *:not(a){color:#e9edef!important}'))!; assert.ok(geral.includes(':not([class~="bg-n-solid-amber"])'), 'o texto geral não pega a nota âmbar');
+  assert.ok(l.some((x) => x.includes('bg-n-solid-amber"] .prose *:not(a){color:#e9d9a6!important}')), 'a nota interna mantém o âmbar');
+  assert.ok(l.some((x) => x.includes('.prose a{color:#8dd9f7!important}')), 'o link tem a própria cor, legível sobre o verde escuro');
+});
+
+test('TEMA o modo lê as variáveis CLARAS do <html> sem a nossa classe «dark» (senão gravaria cores escuras como claras)', () => {
+  const js = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1' } as NodeJS.ProcessEnv);
+  const f = js.slice(js.indexOf('function variaveisClaras(){'), js.indexOf('function garantirClaro()'));
+  assert.ok(f.includes("h.hasAttribute('data-wap-escuro') && h.classList.contains('dark')"));
+  const ant = f.indexOf("h.classList.remove('dark')"), ler = f.indexOf('cs.getPropertyValue(n)'), dep = f.indexOf("h.classList.add('dark')");
+  assert.ok(ant > 0 && ler > ant && dep > ler, 'tira a classe, lê, e a devolve');
 });
