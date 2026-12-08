@@ -77,10 +77,12 @@ export const falaDeConsulta = (regra: string): boolean => FALAM_DE_CONSULTA.test
 
 /**
  * A consulta de que a MENSAGEM fala: a data (e a hora) que a própria régua pôs na chave do disparo (`2026-12-08T14:30`, `faltou@2026-12-08T14:30`, `faltou-sessao@2026-12-08`),
- * porque a régua monta a mensagem por ela (a `sessao-dia` de «Em tratamento» usa a próxima sessão, não a `data_consulta`); sem data na chave (o `prepagamento` leva o instante da
+ * porque a régua monta a mensagem por ela (a `sessao-dia` de «Em tratamento» usa a próxima sessão, não a `data_consulta`); `faltou-sessao@…` NÃO tem consulta (o dia é o da mudança do campo): null; sem data na chave (o `prepagamento` leva o instante da
  * etapa) vale o campo `data_consulta`/`hora_consulta`. null = a conversa não tem consulta legível.
  */
 export function alvoDaMensagem(chave: string, attrs: Readonly<Record<string, unknown>>): { data: string; hora: string | null } | null {
+  // `faltou-sessao@AAAA-MM-DD` leva o dia em que a equipe mudou o campo (`compareceu_ultima_sessao`), NÃO o dia da sessão (`chatwoot-regua.ts`): conferir a agenda por ele é conferir o dia errado
+  if (chave.startsWith('faltou-sessao@')) return null;
   const da = /(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}))?$/.exec(chave);
   const data = lerData(da?.[1] ?? attrs.data_consulta);
   if (!data) return null;
@@ -425,6 +427,16 @@ export interface ResultadoDoPortao {
  * Passa um envio pelo portão. `null` = portão desligado: o envio segue como sempre. No SECO o resultado só vai para o registro; quem chama NÃO o aplica.
  * No LIGADO quem chama aplica: mandar = segue; calar = não manda e NÃO registra (a régua tenta de novo no próximo ciclo, dentro do prazo da regra); adaptar = manda `textoNovo` / o template trocado.
  */
+/**
+ * Quantas vezes a Sofia teve o texto RECUSADO para a mesma mensagem (caixa, conversa, regra, chave). Em memória: um reinício zera, e o pior que acontece é mais 2 tentativas.
+ * Passou de `MAX_RECUSAS_POR_CHAVE`, o portão para de gastar o modelo nessa mensagem: o lembrete segue com o pronto, a retomada espera sem pedir texto.
+ */
+export const MAX_RECUSAS_POR_CHAVE = 2;
+const recusasPorChave = new Map<string, number>();
+const chaveDaRecusa = (a: { caixa: number; conversa: number; regra: string; chave: string }): string => `${a.caixa}|${a.conversa}|${a.regra}|${a.chave}`;
+/** Só para teste. */
+export const esquecerRecusas = (): void => recusasPorChave.clear();
+
 export async function passarPeloPortao(porta: PortaDoCerebro, a: { caixa: number; conversa: number; regra: string; chave: string; texto: string | null; foraDaJanela: boolean; obrigatorios?: readonly string[]; prazoAte?: Date | null; gastarAdaptacao?: () => boolean }): Promise<ResultadoDoPortao | null> {
   if (porta.estado === 'desligado') return null;
   const modo: 'seco' | 'ligado' = porta.estado === 'ligado' ? 'ligado' : 'seco';
@@ -458,7 +470,10 @@ export async function passarPeloPortao(porta: PortaDoCerebro, a: { caixa: number
 
   let textoNovo: string | null = null;
   if (v.tipo === 'adaptar' && v.via === 'sofia') {
-    const cabe = a.gastarAdaptacao ? a.gastarAdaptacao() : true;
+    const kRecusa = chaveDaRecusa(a);
+    const desistiu = (recusasPorChave.get(kRecusa) ?? 0) >= MAX_RECUSAS_POR_CHAVE;
+    if (desistiu) recusa = rotuloDaRecusa('sofia-recusada-2-vezes');
+    const cabe = desistiu ? false : a.gastarAdaptacao ? a.gastarAdaptacao() : true;
     textoNovo = cabe ? await porta.continuar(a.conversa, v.pedido).catch(() => null) : null;
     if (textoNovo) {
       // o que a Sofia escreveu é conferido contra o dado estruturado: a consulta como a franquia a tem AGORA (ou, sem ela, como o campo) e os dados da unidade
@@ -470,6 +485,12 @@ export async function passarPeloPortao(porta: PortaDoCerebro, a: { caixa: number
         // lembrete: a continuação TEM de trazer data, hora e endereço; senão não vale (vai o pronto)
         recusa = rotuloDaRecusa('sem-os-dados-do-lembrete');
         textoNovo = null;
+      }
+      if (recusa) {
+        if (recusasPorChave.size > 5000) recusasPorChave.clear();
+        recusasPorChave.set(kRecusa, (recusasPorChave.get(kRecusa) ?? 0) + 1);
+      } else {
+        recusasPorChave.delete(kRecusa);
       }
     }
     // retomada/encerramento recusados: não há pronto para mandar — o worker cai no ramo «sem texto da Sofia» (espera e pede de novo); o registro leva `recusa`

@@ -87,7 +87,7 @@ export function totais(r: readonly LinhaDoRelatorio[]): Record<string, number> {
     t[k] = (t[k] ?? 0) + 1;
     // o que a conferência nova pegou, em chave própria (a mesma linha também conta na de cima)
     if (l.recusa) t[l.recusa] = (t[l.recusa] ?? 0) + 1;
-    for (const r of l.ressalvas) t[r] = (t[r] ?? 0) + 1;
+    for (const ressalva of l.ressalvas) t[ressalva] = (t[ressalva] ?? 0) + 1;
   }
   return t;
 }

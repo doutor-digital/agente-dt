@@ -2,12 +2,14 @@
  * `chatwoot-um-cerebro`: a agenda RELIDA na franquia (erro 1) e a conferência do TEXTO que a Sofia escreve (erro 2). Sem banco e sem rede: franquia e Sofia falsas.
  * Os casos de texto vêm de situações reais, anonimizadas (nenhum nome, telefone ou endereço de paciente). 2026-12-07 é segunda; 2026-12-08 é terça; Belém é UTC-3.
  */
-import { test } from 'node:test';
+import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SpineSchedule } from '../services/spine.service.js';
-import { alvoDaMensagem, falaDeConsulta, passarPeloPortao, type Conferencia, type EstadoReal, type LinhaDaConversa, type PortaDoCerebro } from './chatwoot-um-cerebro.js';
+import { alvoDaMensagem, esquecerRecusas, falaDeConsulta, passarPeloPortao, type Conferencia, type EstadoReal, type LinhaDaConversa, type PortaDoCerebro } from './chatwoot-um-cerebro.js';
 import { compararComAFranquia, criarConferidor, MAX_CHAMADAS_POR_CICLO, type PortasDaFranquia } from './chatwoot-um-cerebro-agenda.js';
 import { consultaParaTexto, podeFalarDeVaga, recusarTexto, valoresCitados, type FatosDoTexto } from './chatwoot-um-cerebro-texto.js';
+
+beforeEach(() => esquecerRecusas()); // o contador de recusas por chave é do módulo: cada teste começa do zero
 
 const H = 3600_000;
 const AGORA = new Date('2026-12-07T17:30:00Z'); // 14:30 de segunda em Belém; a consulta é amanhã (terça 08/12) às 14:30
@@ -160,11 +162,11 @@ test('«Remarcado» no mesmo dia e hora é ambíguo (a franquia pode mudar a dat
   assert.equal(comparar([agendamento({ dia: '2026-12-08', hora: '14:30', status: 'REMARCADO' }), agendamento({ dia: '2026-12-10', hora: '09:00', idSchedule: 2 })]).tipo, 'sem-confirmar');
 });
 
-test('lista da franquia INCOMPLETA (mais páginas que o teto): a ausência do registro não cala o lembrete; só a prova direta cala', () => {
+test('lista da franquia INCOMPLETA (mais páginas que o teto): nada cala o lembrete, nem a ausência nem a prova direta', () => {
   const outraConsulta = agendamento({ dia: '2026-12-07', hora: '09:00', idSchedule: 2 });
   assert.equal(compararComAFranquia({ regra: 'consulta-vespera', alvo: ALVO, lista: [outraConsulta], hoje: '2026-12-07' }).tipo, 'mudou', 'lista completa: ele só tem outra consulta, a do campo sumiu');
   assert.equal(compararComAFranquia({ regra: 'consulta-vespera', alvo: ALVO, lista: [outraConsulta], hoje: '2026-12-07', incompleta: true }).tipo, 'sem-confirmar');
-  assert.equal(compararComAFranquia({ regra: 'consulta-vespera', alvo: ALVO, lista: [agendamento({ dia: '2026-12-08', hora: '14:30', status: 'DESMARCADO' })], hoje: '2026-12-07', incompleta: true }).tipo, 'mudou', 'prova direta vale mesmo incompleta');
+  assert.equal(compararComAFranquia({ regra: 'consulta-vespera', alvo: ALVO, lista: [agendamento({ dia: '2026-12-08', hora: '14:30', status: 'DESMARCADO' })], hoje: '2026-12-07', incompleta: true }).tipo, 'sem-confirmar', 'incompleta nunca cala (o sênior, #661): o registro que falta pode ser o que prova o contrário');
 });
 
 test('sem prova não há agenda-mudou: lista vazia, ou só registro passado sem nada nesse dia, é sem-confirmar', () => {
@@ -183,7 +185,7 @@ test('«faltou»: vale enquanto segue como falta; se ele já foi atendido ou já
 test('alvoDaMensagem: a chave do disparo manda (sessão do «Em tratamento»); sem data na chave vale o campo; regras que falam de consulta', () => {
   assert.deepEqual(alvoDaMensagem('2026-12-10T09:00', { data_consulta: '2026-12-08', hora_consulta: '14:30' }), { data: '2026-12-10', hora: '09:00' });
   assert.deepEqual(alvoDaMensagem('faltou@2026-12-08T14:30', {}), { data: '2026-12-08', hora: '14:30' });
-  assert.deepEqual(alvoDaMensagem('faltou-sessao@2026-12-08', { hora_consulta: '14:30' }), { data: '2026-12-08', hora: null }, 'a falta da sessão leva só o dia');
+  assert.equal(alvoDaMensagem('faltou-sessao@2026-12-08', { data_consulta: '2026-12-08', hora_consulta: '14:30' }), null, 'a chave da falta da sessão leva o dia em que a EQUIPE mudou o campo, não o da sessão: não se confere a agenda por ele');
   assert.deepEqual(alvoDaMensagem('agendado@2026-12-04T17:54:00.000Z', { data_consulta: '2026-12-08', hora_consulta: '14h30' }), { data: '2026-12-08', hora: '14:30' });
   assert.equal(alvoDaMensagem('k', {}), null);
   for (const r of ['consulta-vespera', 'consulta-dia', 'consulta-preparo', 'sessao-dia', 'sessao-falta', 'falta-mesmo-dia', 'falta-48h', 'prepagamento', 'prepagamento-pendente']) assert.equal(falaDeConsulta(r), true, r);
@@ -382,9 +384,9 @@ test('portão: lembrete com o dia da semana errado, o endereço de outra unidade
     ['Sua consulta é amanhã, 08/12, às 14:30, na Rua C, 455-A. Mapa: https://maps.exemplo.com/x', 'texto-recusado:link-de-fora'],
     ['Sua consulta é amanhã, 08/12, às 14:30, na Rua C, 455-A. Tenho uma vaga mais cedo, quer?', 'texto-recusado:promessa-de-vaga'],
   ];
-  for (const [texto, motivo] of casos) {
+  for (const [i, [texto, motivo]] of casos.entries()) {
     const f = portaFalsa(estadoDoLembrete(), { sofia: texto, agenda: { tipo: 'confere', consulta: { data: '2026-12-08', hora: '14:30', situacao: 'Agendado' } } });
-    const r = (await passarPeloPortao(f.porta, VESPERA))!;
+    const r = (await passarPeloPortao(f.porta, { ...VESPERA, conversa: 100 + i }))!; // conversa diferente: o contador de recusas é por mensagem
     assert.equal(r.recusa, motivo, texto);
     assert.equal(r.textoNovo, null, texto);
   }
@@ -406,4 +408,120 @@ test('portão: sem os dados da unidade a conferência nova não age (os testes e
   const r = (await passarPeloPortao(f.porta, VESPERA))!;
   assert.match(r.textoNovo ?? '', /14:30/);
   assert.equal(r.recusa ?? null, null);
+});
+
+// ── as sondas do sênior (#661 reprovado) ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('SONDA 1: falta de SESSÃO de quem tem as próximas sessões marcadas (o normal de um pacote) NÃO é «agenda mudou»', () => {
+  const lista = [agendamento({ dia: '2026-12-08', hora: '14:00', status: 'NAO COMPARECEU' }), agendamento({ dia: '2026-12-10', hora: '14:00', idSchedule: 2 }), agendamento({ dia: '2026-12-12', hora: '14:00', idSchedule: 3 })];
+  const c = compararComAFranquia({ regra: 'sessao-falta', alvo: { data: '2026-12-08', hora: null }, hoje: '2026-12-08', lista });
+  assert.equal(c.tipo, 'confere');
+  // a falta de CONSULTA (avaliação) segue calando quando ele já marcou outra
+  assert.equal(compararComAFranquia({ regra: 'falta-48h', alvo: { data: '2026-12-08', hora: '14:00' }, hoje: '2026-12-08', lista }).tipo, 'mudou');
+  // e a falta de sessão já atendida (ele veio depois, no mesmo horário) continua sendo prova
+  assert.equal(compararComAFranquia({ regra: 'sessao-falta', alvo: { data: '2026-12-08', hora: '14:00' }, hoje: '2026-12-08', lista: [agendamento({ dia: '2026-12-08', hora: '14:00', status: 'ATENDIDO' })] }).tipo, 'mudou');
+});
+
+test('SONDA 2: a chave `faltou-sessao@` é o dia em que a equipe mexeu no campo; o portão não confere a agenda por ele (nem calar)', async () => {
+  assert.equal(alvoDaMensagem('faltou-sessao@2026-12-08', { data_consulta: '2026-12-01', hora_consulta: '10:00' }), null);
+  const pedidos: Array<{ alvo: unknown }> = [];
+  const { porta } = portaFalsa(estadoDoLembrete(), { sofia: undefined as unknown as null });
+  porta.conferirAgenda = async (p) => {
+    pedidos.push(p);
+    return p.alvo ? ({ tipo: 'mudou', detalhe: 'x', consulta: null } as Conferencia) : { tipo: 'nao-se-aplica' };
+  };
+  const r = await passarPeloPortao(porta, { caixa: 3, conversa: 1, regra: 'sessao-falta', chave: 'faltou-sessao@2026-12-08', texto: 'Oi, sentimos sua falta hoje.', foraDaJanela: false });
+  assert.ok(r && !(r.veredito.tipo === 'calar' && r.veredito.motivo === 'agenda-mudou'));
+  assert.equal(pedidos[0]!.alvo, null);
+});
+
+test('SONDA 3: sessao-dia do campo da equipe (15:00) e franquia 15:10: NÃO cala por ausência; só com prova direta (mesmo dia e hora desmarcados/atendidos)', () => {
+  const alvo = { data: '2026-12-09', hora: '15:00' };
+  const lista = [agendamento({ dia: '2026-12-09', hora: '15:10' }), agendamento({ dia: '2026-12-11', hora: '15:10', idSchedule: 2 })];
+  assert.equal(compararComAFranquia({ regra: 'sessao-dia', alvo, lista, hoje: '2026-12-08' }).tipo, 'sem-confirmar');
+  assert.equal(compararComAFranquia({ regra: 'sessao-dia', alvo, lista: [agendamento({ dia: '2026-12-09', hora: '15:00', status: 'DESMARCADO' }), ...lista], hoje: '2026-12-08' }).tipo, 'mudou', 'prova direta: o mesmo horário foi desmarcado');
+  assert.equal(compararComAFranquia({ regra: 'sessao-dia', alvo, lista: [agendamento({ dia: '2026-12-09', hora: '15:00' })], hoje: '2026-12-08' }).tipo, 'confere');
+  // o lembrete de véspera/consulta (chave da agenda, não do campo) segue calando por ausência
+  assert.equal(compararComAFranquia({ regra: 'consulta-vespera', alvo, lista, hoje: '2026-12-08' }).tipo, 'mudou');
+});
+
+test('SONDA 4: mãe e filha no mesmo telefone, o cadastro de um nome do dia sem resposta: lista incompleta, NÃO cala', async () => {
+  const filha = agendamento({ dia: '2026-12-08', hora: '14:30', nome: 'Filha Teste' });
+  const mae = agendamento({ dia: '2026-12-15', hora: '09:00', nome: 'Mae Teste', idSchedule: 2 });
+  const portas: PortasDaFranquia = {
+    agenda: async () => ({ ok: true, data: { schedules: [filha, mae] } }),
+    clientes: async () => ({ ok: false, error: 'timeout' }),
+    hoje: () => '2026-12-07',
+    fonesEmCache: (n) => (n === 'mae teste' ? [FONE] : undefined),
+  };
+  const c = await criarConferidor(portas, semPausa).conferir(pedido());
+  assert.equal(c.tipo, 'sem-confirmar');
+  // com a filha lida (cadastro com outro telefone), a lista é completa e o portão volta a poder calar
+  const portas2: PortasDaFranquia = { ...portas, fonesEmCache: (n) => (n === 'mae teste' ? [FONE] : n === 'filha teste' ? ['5594900000000'] : undefined) };
+  assert.equal((await criarConferidor(portas2, semPausa).conferir(pedido())).tipo, 'mudou');
+});
+
+test('busca de cadastro que FALHOU não se repete e 3 falhas seguidas param as buscas: uma conferência com a franquia fora não gasta o teto de 25', async () => {
+  const nomes = Array.from({ length: 20 }, (_, i) => agendamento({ dia: '2026-12-08', hora: '14:30', nome: `Pessoa ${i} Teste`, idSchedule: i + 1 }));
+  let buscas = 0;
+  const portas: PortasDaFranquia = {
+    agenda: async () => ({ ok: true, data: { schedules: nomes } }),
+    clientes: async () => {
+      buscas++;
+      return { ok: false, error: 'timeout' };
+    },
+    hoje: () => '2026-12-07',
+  };
+  const conf = criarConferidor(portas, semPausa);
+  assert.equal((await conf.conferir(pedido())).tipo, 'sem-confirmar');
+  assert.equal(buscas, 3, 'parou nas 3 falhas seguidas');
+  assert.equal((await conf.conferir(pedido())).tipo, 'sem-confirmar');
+  assert.equal(buscas, 3, 'a 2ª conferência não tenta de novo dentro do minuto');
+  assert.ok(conf.chamadasGastas() <= 4);
+});
+
+test('SONDA D: o link do mapa com «?g_st=iw», com «**» colado (markdown) ou com ponto final não é link de fora; outro lugar continua sendo', () => {
+  const mapa = 'https://share.google/LzWt0AQhG4HWTpWOq';
+  const base = 'Amanhã, 08/12, às 14:30 na Rua C, 455-A. Mapa: ';
+  for (const l of [`${mapa}**`, `**${mapa}**`, `${mapa}?g_st=iw`, `${mapa}.`, `(${mapa})`, `${mapa}/`]) assert.equal(recusarTexto(base + l, fatos()), null, l);
+  assert.equal(recusarTexto(`${base}https://share.google/OutroLugar`, fatos())?.motivo, 'link-de-fora');
+  // mapa cadastrado COM consulta (?q=): a consulta é o lugar, então outra consulta é outro lugar
+  const u = { ...UNIDADE, mapa: 'https://www.google.com/maps?q=-6.06,-49.9' };
+  assert.equal(recusarTexto(`${base}https://www.google.com/maps?q=-6.06,-49.9`, fatos({ unidade: u })), null);
+  assert.equal(recusarTexto(`${base}https://www.google.com/maps?q=-1.0,-2.0`, fatos({ unidade: u }))?.motivo, 'link-de-fora');
+});
+
+test('SONDA D: «a sessão dura 1h», «sessões de 1h», «cerca de 1h30» são duração, não horário; a hora errada continua recusada', () => {
+  const base = 'Amanhã, 08/12, às 14:30 na Rua C, 455-A. ';
+  for (const d of ['A sessão dura 1h.', 'As sessões de 1h são individuais.', 'Leva cerca de 1h30 no total.', 'Cada sessão tem 1h de duração.']) assert.equal(recusarTexto(base + d, fatos()), null, d);
+  assert.equal(recusarTexto('Amanhã, 08/12, às 15:30 na Rua C, 455-A. A sessão dura 1h.', fatos())?.motivo, 'hora-errada');
+});
+
+test('SONDA D: «Avenida dos Carajás» como ponto de referência não é endereço de outra unidade; endereço novo sem referência continua sendo', () => {
+  const base = 'Amanhã, 08/12, às 14:30 na Rua C, 455-A';
+  assert.equal(recusarTexto(`${base} (de frente à Avenida dos Carajás).`, fatos()), null);
+  assert.equal(recusarTexto(`${base}, perto da Rua Maranhão.`, fatos()), null);
+  assert.equal(recusarTexto('Amanhã, 08/12, às 14:30 na Avenida dos Carajás, 100.', fatos())?.motivo, 'endereco-outro');
+});
+
+test('SONDA D: «Rua 7 de Setembro» (nome de rua) não é data; a data de verdade em 7 de setembro continua conferida', () => {
+  const u = { ...UNIDADE, endereco: 'Rua 7 de Setembro, 455, Centro, Parauapebas/PA' };
+  assert.equal(recusarTexto('Amanhã, 08/12, às 14:30 na Rua 7 de Setembro, 455.', fatos({ unidade: u })), null);
+  assert.equal(recusarTexto('Sua consulta é dia 7 de setembro às 14:30.', fatos({ unidade: u }))?.motivo, 'data-errada');
+});
+
+test('retomada recusada 2 vezes na MESMA chave: a Sofia deixa de ser chamada para ela; chave nova volta a pedir', async () => {
+  const agora = new Date('2026-12-07T15:00:00Z');
+  const e: EstadoReal = { ...estadoDoLembrete(), agora, linhas: [L('paciente', new Date(agora.getTime() - 20 * H)), L('humano', new Date(agora.getTime() - 19 * H))], attrs: { etapa: 'Perdido' } };
+  const f = portaFalsa(e, { sofia: 'Oi! Surgiu uma vaga amanhã às 15h para você, posso reservar?' });
+  const a = { caixa: 3, conversa: 7, regra: 'followup-48h', chave: 'f1', texto: 'Oi, tudo bem?', foraDaJanela: false };
+  for (let i = 0; i < 2; i++) assert.equal((await passarPeloPortao(f.porta, a))?.recusa, 'texto-recusado:promessa-de-vaga');
+  assert.equal(f.pedidos.length, 2);
+  const r3 = await passarPeloPortao(f.porta, a);
+  assert.equal(f.pedidos.length, 2, 'a 3ª vez nem pede à Sofia');
+  assert.equal(r3?.recusa, 'texto-recusado:sofia-recusada-2-vezes');
+  assert.equal(r3?.textoNovo, null);
+  assert.ok(r3?.veredito.tipo === 'adaptar' && r3.veredito.via === 'sofia' && r3.veredito.semTexto === 'esperar');
+  await passarPeloPortao(f.porta, { ...a, chave: 'f2' });
+  assert.equal(f.pedidos.length, 3, 'outra mensagem (chave nova) volta a pedir');
 });

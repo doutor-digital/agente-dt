@@ -83,7 +83,8 @@ function mencoesDeData(texto: string): MencaoDeData[] {
   }
   // «dia 15» (sem mês)
   for (const mt of t.matchAll(/\bdia\s+(\d{1,2})\b(?!\s*(?:\/|h\b|:|de\b))/g)) saida.push({ d: Number(mt[1]), m: null, y: null, de: mt.index!, ate: mt.index! + mt[0].length });
-  return saida;
+  // «Rua 7 de Setembro», «Avenida 15 de Novembro», «Praça 21 de Abril»: nome de rua, não data
+  return saida.filter((m) => !/\b(rua|av\.?|avenida|travessa|alameda|rodovia|praca|estrada|largo|beco)\s+$/.test(t.slice(Math.max(0, m.de - 14), m.de)));
 }
 
 interface MencaoDeHora {
@@ -91,11 +92,23 @@ interface MencaoDeHora {
   mm: number;
 }
 
+/** «a sessão dura 1h», «cerca de 1h», «sessões de 1h», «1h de duração»: é quanto tempo, não que horas. */
+function ehDuracao(t: string, de: number, tamanho: number): boolean {
+  const antes = t.slice(Math.max(0, de - 30), de);
+  const depois = t.slice(de + tamanho, de + tamanho + 18);
+  return (
+    /\b(dura|duram|durara|duracao|durante|leva|levam|levara|aproximadamente|cerca de|em media|em torno de)\b[^.!?]*$/.test(antes) ||
+    /\b(sessao|sessoes|atendimento|consulta|avaliacao)\s+(?:de|com)\s+$/.test(antes) ||
+    /^\s*(?:de\s+(?:duracao|sessao|atendimento)|cada|por\s+(?:sessao|atendimento)|no\s+total)/.test(depois)
+  );
+}
+
 function mencoesDeHora(texto: string): MencaoDeHora[] {
   const t = sem(texto);
   const saida: MencaoDeHora[] = [];
   // 14:30 · 14h · 14h30 · 14 h (duração como «24 h» fica de fora: só 0–23 e «h» não seguido de letra)
   for (const mt of t.matchAll(/(?<![\d:/.,])([01]?\d|2[0-3])(?:\s*:\s*([0-5]\d)(?![\d])|\s*h\s*([0-5]\d)?(?![a-z\d]))/g)) {
+    if (ehDuracao(t, mt.index!, mt[0].length)) continue;
     saida.push({ hh: Number(mt[1]), mm: Number(mt[2] ?? mt[3] ?? 0) });
   }
   // «às 14 horas»
@@ -170,6 +183,8 @@ function conferirEndereco(texto: string, f: FatosDoTexto, achados: Set<MotivoDeR
   for (const mt of t.matchAll(/\b(rua|av\.?|avenida|travessa|alameda|rodovia|praca|estrada)\s+(?:(?:d[aeo]s?)\s+)?([a-z0-9]+)/g)) {
     const tipo = TIPOS_DE_VIA[mt[1]!.replace(/\.$/, '')] ?? mt[1]!;
     const nome = mt[2]!;
+    // «de frente à Avenida dos Carajás», «perto da Rua X»: ponto de referência, não o endereço da unidade
+    if (/\b(perto|proximo|prox|de frente|em frente|ao lado|esquina|referencia|atras|cruzamento|saindo|depois|apos|na altura)\b[^.!?\n]{0,30}$/.test(t.slice(Math.max(0, mt.index! - 40), mt.index!))) continue;
     if (!enderecoNorm || !new RegExp(`\\b${tipo}\\s+(?:d[aeo]s?\\s+)?${nome}\\b`).test(enderecoNorm.replace(/\bav\b/g, 'avenida'))) achados.add('endereco-outro');
   }
   // CEP
@@ -218,14 +233,19 @@ function conferirVaga(texto: string, f: FatosDoTexto, achados: Set<MotivoDeRecus
   if (PROMESSA_DE_VAGA.some((r) => r.test(t)) || (!f.consulta && PROMESSA_DE_HORARIO.some((r) => r.test(t)))) achados.add('promessa-de-vaga');
 }
 
-const semBarraFinal = (u: string): string => u.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[\s.,;:!?)\]]+$/, '').replace(/\/+$/, '');
+/** Sem protocolo, sem «www.», sem pontuação nem marcação colada no fim («**», «_», aspas, «)») e sem barra final. */
+const semBarraFinal = (u: string): string => u.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[\s.,;:!?)\]*_'"`>]+$/, '').replace(/\/+$/, '');
+/** O mesmo link sem o que vem depois de «?» ou «#» (`?g_st=iw`, rastreio): quem escreve o mapa curto sem a consulta não está citando outro lugar. */
+const semConsulta = (u: string): string => u.replace(/[?#].*$/, '').replace(/\/+$/, '');
 
 function conferirLinks(texto: string, f: FatosDoTexto, achados: Set<MotivoDeRecusa>): void {
   const mapa = f.unidade.mapa ? semBarraFinal(f.unidade.mapa) : null;
   const permitidos = new Set([...(mapa ? [mapa] : []), ...[...(f.textoPronto ?? '').matchAll(/https?:\/\/\S+/gi)].map((m) => semBarraFinal(m[0]))]);
   // com endereço http(s):// ou «www.» ou domínio solto conhecido (wa.me, share.google, maps.app.goo.gl, bit.ly, …)
   const achados1 = [...texto.matchAll(/(?:https?:\/\/|www\.)\S+|\b(?:wa\.me|maps\.app\.goo\.gl|goo\.gl|bit\.ly|share\.google|g\.page|instagram\.com|linktr\.ee)\/?\S*/gi)].map((m) => semBarraFinal(m[0]));
-  if (achados1.some((u) => !permitidos.has(u))) achados.add('link-de-fora');
+  // com `?…` só vale se o link SEM a consulta for o permitido E o permitido não tiver consulta própria (o `?q=` de um link do Google Maps É o lugar)
+  const ok = (u: string): boolean => permitidos.has(u) || (/[?#]/.test(u) && permitidos.has(semConsulta(u)));
+  if (achados1.some((u) => !ok(u))) achados.add('link-de-fora');
 }
 
 /** O texto da Sofia afirma algo que o dado estruturado não sustenta? null = pode seguir. */

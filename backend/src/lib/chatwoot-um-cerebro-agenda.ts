@@ -27,17 +27,21 @@ export const MAX_CHAMADAS_POR_CICLO = 25;
 /** A janela relida: de 3 dias atrás (a falta de 48 h) a 14 dias à frente (como a `chatwoot-agenda`). */
 export const DIAS_PARA_TRAS = 3;
 export const DIAS_PARA_FRENTE = 14;
+/** Quanto tempo uma busca de cadastro que falhou (e a franquia depois de 3 falhas seguidas) fica sem ser repetida. */
+export const VALIDADE_DA_FALHA_MS = 60_000;
+export const FALHAS_PARA_PARAR = 3;
 /** pausa entre duas buscas de cadastro na franquia (a `chatwoot-agenda` usa 250 ms) */
 export const PAUSA_ENTRE_BUSCAS_MS = 200;
 
 /** As que dizem «você faltou»: valem só enquanto a consulta SEGUE como falta e o paciente não remarcou. */
 const DE_FALTA = /^(falta-|sessao-falta)/;
-
 /**
- * Consulta de pé: só Agendado e Confirmado (a MESMA lista de `agendamentoQueVale`). «Remarcado» NÃO entra: o repositório tem duas leituras (a franquia muda a data no próprio
- * registro e o paciente vem naquela data, ou o registro remarcado é o horário velho) e a conferência não sabe qual vale — um registro Remarcado no dia e hora do campo
- * dá `sem-confirmar` (nem confirma, nem cala): a mensagem segue como antes do portão.
+ * A sessão de quem está em tratamento é do CAMPO que a equipe mantém (`proxima_sessao`/`hora_sessao`: a régua o prefere à agenda, `chatwoot-regua.ts`) e a franquia pode
+ * ter o mesmo horário um pouco diferente (15:00 no campo, 15:10 na franquia). Para estas só há CALAR com prova DIRETA: o mesmo dia e hora, e a franquia diz que aquele horário foi desmarcado ou já
+ * foi atendido. «Não achei o horário, mas ele tem outro» não é prova: o lembrete segue.
  */
+const SO_COM_PROVA_DIRETA = /^sessao-dia/;
+
 const DE_PE: ReadonlySet<string> = new Set(['Agendado', 'Confirmado']);
 const horaDe = (t: string | null | undefined): string | null => (t && /^\d{2}:\d{2}/.test(t) ? t.slice(0, 5) : null);
 const veio = (s: SpineSchedule): ConsultaDaFranquia | null => (s.dayLocal ? { data: s.dayLocal, hora: horaDe(s.timeLocal), situacao: situacaoDoChatwoot(s) } : null);
@@ -47,7 +51,14 @@ const curto = (c: ConsultaDaFranquia): string => `${c.data}${c.hora ? ` ${c.hora
  * PURA: o campo da conversa × os agendamentos DESTA pessoa na franquia (já filtrados por quem ela é). Só dá `mudou` com prova.
  * `lista` vazia nunca prova nada (pode ser nome escrito de outro jeito na agenda): `sem-confirmar`.
  */
-export function compararComAFranquia(a: { regra: string; alvo: { data: string; hora: string | null } | null; lista: readonly SpineSchedule[]; hoje: string; /** a franquia tinha mais páginas que o teto: AUSÊNCIA de um registro não prova nada */ incompleta?: boolean }): Conferencia {
+export function compararComAFranquia(a: { regra: string; alvo: { data: string; hora: string | null } | null; lista: readonly SpineSchedule[]; hoje: string; /** a lista pode estar incompleta (a franquia tinha mais páginas que o teto, ou um nome da agenda do dia ficou sem cadastro lido): NUNCA cala, só confirma */ incompleta?: boolean }): Conferencia {
+  const r = comparar(a);
+  // lista incompleta: o registro que falta pode ser exatamente o que prova o contrário. Confirmar vale; calar não.
+  if (a.incompleta && r.tipo === 'mudou') return { tipo: 'sem-confirmar', detalhe: `lista incompleta (${r.detalhe}); sem prova inteira, o lembrete segue` };
+  return r;
+}
+
+function comparar(a: { regra: string; alvo: { data: string; hora: string | null } | null; lista: readonly SpineSchedule[]; hoje: string; incompleta?: boolean }): Conferencia {
   const dia = a.alvo ? lerData(a.alvo.data) : null;
   if (!dia) return { tipo: 'nao-se-aplica' };
   const horaCampo = a.alvo!.hora;
@@ -62,7 +73,8 @@ export function compararComAFranquia(a: { regra: string; alvo: { data: string; h
     const outra = noHorario.map(veio).find((c) => c && c.situacao !== 'Não compareceu' && c.situacao !== 'Remarcado');
     if (!faltou && noHorario.some((x) => situacaoDoChatwoot(x) === 'Remarcado')) return { tipo: 'sem-confirmar', detalhe: 'o registro da falta está Remarcado: a franquia pode ter movido o horário' };
     if (!faltou && outra) return { tipo: 'mudou', detalhe: `a franquia agora diz ${curto(outra)} para a consulta que o campo dá como falta`, consulta: outra };
-    const nova = a.incompleta ? undefined : dePeDepois.map(veio).find((c): c is ConsultaDaFranquia => !!c && (c.data > dia.iso || (c.data === dia.iso && (c.hora ?? '') > (horaCampo ?? ''))));
+    // «já tem outra consulta marcada» só vale para a falta de CONSULTA (avaliação). Na falta de SESSÃO o paciente em tratamento já tem as próximas marcadas (o normal de um pacote): isso não é remarcar
+    const nova = a.regra.startsWith('sessao-falta') ? undefined : dePeDepois.map(veio).find((c): c is ConsultaDaFranquia => !!c && (c.data > dia.iso || (c.data === dia.iso && (c.hora ?? '') > (horaCampo ?? ''))));
     if (nova) return { tipo: 'mudou', detalhe: `o paciente já tem outra consulta marcada (${curto(nova)})`, consulta: nova };
     if (faltou) return { tipo: 'confere', consulta: veio(faltou)! };
     return { tipo: 'sem-confirmar', detalhe: 'a franquia não tem agendamento nesse dia e horário' };
@@ -74,9 +86,8 @@ export function compararComAFranquia(a: { regra: string; alvo: { data: string; h
   if (noHorario.some((x) => situacaoDoChatwoot(x) === 'Remarcado')) return { tipo: 'sem-confirmar', detalhe: 'o registro da consulta está Remarcado: a franquia pode ter movido o horário' };
   const outroEstado = noHorario.map(veio).find((c): c is ConsultaDaFranquia => !!c);
   if (outroEstado) return { tipo: 'mudou', detalhe: `a consulta do campo (${dia.iso}${horaCampo ? ` ${horaCampo}` : ''}) agora está ${outroEstado.situacao} na franquia`, consulta: outroEstado };
-  // nada nesse dia/hora, mas ele tem consulta de pé em outro (a mais próxima): remarcou
-  // (lista incompleta: o registro do campo pode estar nas páginas que não li — sem prova direta, não cala)
-  const nova = a.incompleta ? undefined : dePeDepois.map(veio).filter((c): c is ConsultaDaFranquia => !!c).sort((x, y) => `${x.data} ${x.hora ?? ''}`.localeCompare(`${y.data} ${y.hora ?? ''}`))[0];
+  // nada nesse dia/hora, mas ele tem consulta de pé em outro (a mais próxima): remarcou. Só para quem NÃO tem o horário no campo da equipe (`SO_COM_PROVA_DIRETA`)
+  const nova = SO_COM_PROVA_DIRETA.test(a.regra) ? undefined : dePeDepois.map(veio).filter((c): c is ConsultaDaFranquia => !!c).sort((x, y) => `${x.data} ${x.hora ?? ''}`.localeCompare(`${y.data} ${y.hora ?? ''}`))[0];
   if (nova) return { tipo: 'mudou', detalhe: `a consulta do campo não está mais na franquia; ele tem ${curto(nova)}`, consulta: nova };
   // só passado/cancelado e nada nesse dia: sem prova do que houve
   return { tipo: 'sem-confirmar', detalhe: 'a franquia não tem agendamento desta pessoa nesse dia e horário' };
@@ -122,6 +133,10 @@ export function criarConferidor(portas: PortasDaFranquia, opcoes: { teto?: numbe
   let chamadas = 0;
   const agendas = new Map<string, Guardado<{ schedules: SpineSchedule[]; truncada: boolean } | null>>();
   const fones = new Map<string, string[]>();
+  /** busca de cadastro que FALHOU: não se repete até `ate` (uma franquia fora não pode gastar o teto inteiro tentando o mesmo nome, nem 25 nomes diferentes) */
+  const falhou = new Map<string, number>();
+  let falhasSeguidas = 0;
+  let franquiaForaAte = 0;
 
   const gastar = (): boolean => {
     if (chamadas >= teto) return false;
@@ -143,10 +158,18 @@ export function criarConferidor(portas: PortasDaFranquia, opcoes: { teto?: numbe
   async function fonesDoNome(norm: string, original: string): Promise<string[] | undefined> {
     const guardados = fones.get(norm) ?? portas.fonesEmCache?.(norm);
     if (guardados) return guardados;
+    const agora = relogio();
+    if ((falhou.get(norm) ?? 0) > agora || franquiaForaAte > agora) return undefined;
     if (!gastar()) return undefined;
     const r = await portas.clientes(original).catch(() => null);
     await (opcoes.pausa ?? ((ms: number) => new Promise<void>((ok) => setTimeout(ok, ms))))(PAUSA_ENTRE_BUSCAS_MS); // a mesma folga da `chatwoot-agenda` entre buscas de cadastro
-    if (!r?.ok || !r.data) return undefined;
+    if (!r?.ok || !r.data) {
+      falhou.set(norm, relogio() + VALIDADE_DA_FALHA_MS);
+      // 3 falhas seguidas: a franquia está fora — as buscas seguintes esperam, em vez de gastar o teto de chamadas do ciclo
+      if (++falhasSeguidas >= FALHAS_PARA_PARAR) franquiaForaAte = relogio() + VALIDADE_DA_FALHA_MS;
+      return undefined;
+    }
+    falhasSeguidas = 0;
     const lidos = whatsDoCadastro(r.data.clients, original);
     fones.set(norm, lidos);
     portas.guardarFones?.(norm, lidos);
@@ -177,19 +200,22 @@ export function criarConferidor(portas: PortasDaFranquia, opcoes: { teto?: numbe
         const ordem = [...nomes.entries()].sort((x, y) => Number(y[1].doDia) - Number(x[1].doDia));
         const donos: string[] = [];
         let semSaber = 0;
+        /** algum nome da agenda do DIA da consulta ficou sem cadastro lido: o dono do telefone pode ser ele (mãe e filha no mesmo telefone), então a lista está incompleta */
+        let nomeDoDiaSemResposta = false;
         for (const [n, { original, doDia }] of ordem) {
           // achado o dono, só os nomes do DIA da consulta ainda importam (telefone dividido entre duas pessoas); os outros não gastam chamada da franquia
           if (donos.length && !doDia) break;
           const f = await fonesDoNome(n, original);
           if (!f) {
             semSaber++;
+            if (doDia) nomeDoDiaSemResposta = true;
             continue;
           }
           if (f.length === 1 && mesmoTelefone(f[0]!, fone)) donos.push(n);
         }
         if (!donos.length) return { tipo: 'sem-confirmar', detalhe: semSaber ? `não consultei o cadastro de ${semSaber} nome(s) da agenda (teto de ${teto} chamadas ou franquia fora)` : 'ninguém na agenda da janela tem este telefone' };
         const lista = agenda.schedules.filter((s) => donos.includes(normalizar(s.clientName)));
-        return compararComAFranquia({ regra: p.regra, alvo: p.alvo, lista, hoje, incompleta: agenda.truncada });
+        return compararComAFranquia({ regra: p.regra, alvo: p.alvo, lista, hoje, incompleta: agenda.truncada || nomeDoDiaSemResposta });
       } catch (err) {
         logger.warn({ err: String(err) }, 'chatwoot-um-cerebro: não consegui reler a agenda — segue com o campo');
         return { tipo: 'sem-confirmar', detalhe: 'erro ao reler a agenda' };
