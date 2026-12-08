@@ -64,6 +64,8 @@ export function modeloDaConfirmacao(
   if (!modelo || !modelo.includes('{data}') || !modelo.includes('{hora}')) return null;
   const marcadores = [...modelo.matchAll(/\{([^{}\n]*)\}/g)].map((x) => x[1]);
   if (marcadores.some((x) => !(MARCADORES_DO_MODELO as readonly string[]).includes(x))) return null;
+  // Sem valor confiável a LINHA do {valor} sai: se ela também carregasse o dia ou a hora, a confirmação perderia os dois.
+  if (modelo.split('\n').some((l) => l.includes('{valor}') && (l.includes('{data}') || l.includes('{hora}')))) return null;
   return modelo;
 }
 
@@ -110,6 +112,11 @@ export function registrarConfirmacaoDoTurno(traceId: string, dados: DadosDaConfi
   const agora = Date.now();
   for (const [k, v] of doTurno) if (agora - v.em > TTL_MS) doTurno.delete(k);
   doTurno.set(traceId, { em: agora, dados });
+}
+
+/** Cancelou ou remarcou neste turno: o que foi marcado antes nele já não vale — o grafo não pode mandar o dia/hora velho. */
+export function esquecerConfirmacaoDoTurno(traceId: string): void {
+  doTurno.delete(traceId);
 }
 
 /** Lê sem consumir: o grafo pode passar pelo nó de resposta mais de uma vez no mesmo turno (volta do `validar`). */

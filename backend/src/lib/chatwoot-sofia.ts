@@ -823,7 +823,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
     resposta,
     acoes,
     pix: ligado ? (pixDoSinalDoTurno(recorder.traceId) ?? null) : null,
-    cartao: ligado && consultaMarcadaNoTurno(recorder.traceId) ? legendaDoCartao(p.unit) : null,
+    cartao: ligado && consultaMarcadaNoTurno(recorder.traceId) ? legendaDoCartao(p.unit, recorder.traceId) : null,
     passouParaEquipe: estado.passouParaEquipe,
     motivoDaPassagem: estado.motivoDaPassagem ?? null,
     agendou: ligado ? estado.agendou : null,

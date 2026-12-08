@@ -39,7 +39,7 @@ import { carimboDaConsulta } from './horario-oferecido.js';
 import { agoraLocalISO } from './consulta-que-passou.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { PAGAMENTO_NO_DIA, unidadeSemAntecipado, valorDaConsultaNoDia, type FlagsDePagamento } from './pagamento-da-unidade.js';
-import { modeloDaConfirmacao, registrarConfirmacaoDoTurno } from './confirmacao-padrao.js';
+import { esquecerConfirmacaoDoTurno, modeloDaConfirmacao, montarConfirmacao, registrarConfirmacaoDoTurno } from './confirmacao-padrao.js';
 import { apagarDoCache, medidorDoCache } from '../lib/cache-agenda.js';
 import {
   agendamentoDeuCerto,
@@ -973,7 +973,10 @@ export function buildCancelarConsulta({ unit, recorder }: Contexto) {
     }),
     func: async (args: { leadId: number; confirmado?: boolean }) => {
       // handoff-calado (#393): turno que mexe na agenda nunca tem o aviso calado (do lado seguro: marca já na tentativa)
-      if (args.confirmado) marcarAgendaMexidaNoTurno(recorder.traceId);
+      if (args.confirmado) {
+        marcarAgendaMexidaNoTurno(recorder.traceId);
+        esquecerConfirmacaoDoTurno(recorder.traceId);
+      }
       const fresca = (await unidadeFresca(unit.id)) ?? unit;
       // Kommo dividido (Petrópolis + Caxias): a agenda pela IA ainda não separa as unidades — não lê nem escreve.
       const contaDividida = await travaDaAgendaDaIa(fresca);
@@ -1139,6 +1142,7 @@ export function buildRemarcarConsulta(ctx: Contexto) {
     func: async (args: { leadId: number; idClient: number; data: string; hora: string }) => comMarcacaoEmCurso(recorder.traceId, async () => {
       // handoff-calado (#393): turno que mexe na agenda nunca tem o aviso calado (do lado seguro: marca já na tentativa)
       marcarAgendaMexidaNoTurno(recorder.traceId);
+      esquecerConfirmacaoDoTurno(recorder.traceId); // o que foi marcado antes neste turno já não vale (confirmacao-padrao.ts)
       const fresca = (await unidadeFresca(unit.id)) ?? unit;
       // Kommo dividido (Petrópolis + Caxias): a agenda pela IA ainda não separa as unidades — não lê nem escreve.
       const contaDividida = await travaDaAgendaDaIa(fresca);
@@ -2149,7 +2153,7 @@ export const AVISO_DA_CONFIRMACAO_PADRAO =
 /** Todo número escrito depois de «R$» nas fontes da unidade (produtos e prompt), em reais: «R$ 1.250,50» → 1250.5. */
 function valoresEscritosNasFontes(fontes: string): Set<number> {
   const achados = new Set<number>();
-  for (const m of fontes.matchAll(/R\$\s?(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?/g)) {
+  for (const m of fontes.matchAll(/R\$[\s\u00a0]*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?/g)) {
     achados.add(Number(`${m[1].replace(/\./g, '')}.${(m[2] ?? '0').padEnd(2, '0')}`));
   }
   return achados;
@@ -2157,7 +2161,7 @@ function valoresEscritosNasFontes(fontes: string): Set<number> {
 
 /**
  * O valor da avaliação que vai na confirmação padronizada. NUNCA inventado:
- *  1. o `valorCombinado` que o modelo passou vale SÓ se o mesmo número está escrito («R$») nas fontes da unidade;
+ *  1. o `valorCombinado` que o modelo passou vale SÓ se o mesmo número está escrito («R$») nas fontes da unidade; se não está, null (nunca o do dia no lugar);
  *  2. senão, o da forma de pagamento: antecipado (pix_antecipado), no dia (na_clinica ou forma não dita), lidos das fontes;
  *  3. unidade que só recebe no dia: o valor da consulta nas fontes (`valorDaConsultaNoDia`);
  *  4. nada achado: null — a linha do valor SAI da mensagem (melhor sem o valor que com um valor errado).
@@ -2168,8 +2172,10 @@ export function valorDaMarcacao(
   valorCombinado: number | undefined,
 ): number | null {
   const fontes = [unit.sourceProdutos, unit.systemPrompt].filter(Boolean).join('\n');
-  if (typeof valorCombinado === 'number' && valorCombinado > 0 && valoresEscritosNasFontes(fontes).has(Math.round(valorCombinado * 100) / 100)) {
-    return valorCombinado;
+  if (typeof valorCombinado === 'number' && valorCombinado > 0) {
+    // O modelo disse que combinou ESTE valor: se ele não está escrito nas fontes não dá para confiar nele — e mostrar OUTRO valor
+    // (o do dia) seria afirmar por escrito um preço que o paciente não aceitou. Sem confiança, a linha do valor sai.
+    return valoresEscritosNasFontes(fontes).has(Math.round(valorCombinado * 100) / 100) ? valorCombinado : null;
   }
   const p = precosDaConsulta(unit);
   if (p) return forma === 'pix_antecipado' ? p.antecipado : p.noDia;
@@ -2187,8 +2193,16 @@ async function guardarConfirmacaoPadrao(
   args: { data: string; hora: string; idCategory?: number; remarcando?: boolean; formaPagamento?: FormaPagamento; valorCombinado?: number },
   recorder: TraceRecorder,
 ): Promise<boolean> {
-  if (!modeloDaConfirmacao(unit) || args.remarcando || (args.idCategory ?? 1) !== 1) return false;
+  const modelo = modeloDaConfirmacao(unit);
+  if (!modelo) return false;
+  // remarcação e sessão não usam o modelo — e o que um agendar anterior deixou neste turno já não vale
+  if (args.remarcando || (args.idCategory ?? 1) !== 1) {
+    esquecerConfirmacaoDoTurno(recorder.traceId);
+    return false;
+  }
   const valorReais = valorDaMarcacao(unit, args.formaPagamento, args.valorCombinado);
+  // Só promete ao modelo «o sistema monta» se a montagem é possível: senão a confirmação segue como sempre (e o modelo escreve dia e hora).
+  if (!montarConfirmacao(modelo, { data: args.data, hora: args.hora, valorReais })) return false;
   registrarConfirmacaoDoTurno(recorder.traceId, { data: args.data, hora: args.hora, valorReais });
   await recorder.step({
     kind: 'THINKING',

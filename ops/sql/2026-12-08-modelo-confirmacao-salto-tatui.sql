@@ -40,6 +40,11 @@ begin
   end if;
 end $$;
 
+-- 1b) SÓ MOSTRA (não aborta): com o modelo, a confirmação NÃO leva a chave Pix, mesmo onde o paciente escolheu o Pix antecipado — é o que a Dra. Luana pediu
+--     («sem Pix»). Se `accepts_advance_payment` = true e há `pix_key`, a oferta do antecipado deixa de sair NA confirmação: confirme com o João antes de rodar.
+select slug, accepts_advance_payment, (coalesce(pix_key, '') <> '') as tem_chave_pix, sinal_pix_centavos
+from units where slug in ('doutor-hernia-salto', 'doutor-hernia-tatui') order by slug;
+
 -- 2) Backup do valor de antes (falha se a tabela já existe: não sobrescreve backup antigo).
 create table backup_confirmation_template_20261208 as
   select id as unit_id, slug, confirmation_template, now() as salvo_em

@@ -25,6 +25,7 @@ import {
   confirmacaoDoTurno,
   confirmacaoPadraoDoTurno,
   diaEMesDaConfirmacao,
+  esquecerConfirmacaoDoTurno,
   horaDaConfirmacaoPadrao,
   modeloDaConfirmacao,
   montarConfirmacao,
@@ -83,7 +84,7 @@ test('sem valor confiável a LINHA do valor sai (nunca um número inventado); da
 test('modelo inutilizável é ignorado: sem {data}/{hora}, marcador desconhecido, vazio, sinal por Pix, taxa de reserva', () => {
   assert.equal(modeloDaConfirmacao({ confirmationTemplate: MODELO_TATUI }), MODELO_TATUI);
   assert.equal(modeloDaConfirmacao({ confirmationTemplate: `\r\n${MODELO_TATUI.replace(/\n/g, '\r\n')}\r\n` }), MODELO_TATUI, 'CRLF e bordas normalizados');
-  for (const t of [null, undefined, '', '   ', 'Agendado ✔ {data}', 'Às {hora}', 'Agendado {data} {hora} com {profissional}', '{data} {hora} {}']) {
+  for (const t of [null, undefined, '', '   ', 'Agendado ✔ {data}', 'Às {hora}', 'Agendado {data} {hora} com {profissional}', '{data} {hora} {}', 'Avaliação: {data} às {hora} — {valor}$']) {
     assert.equal(modeloDaConfirmacao({ confirmationTemplate: t }), null, String(t));
   }
   assert.equal(modeloDaConfirmacao(null), null);
@@ -209,7 +210,8 @@ test('o valor COMBINADO (antecipado, escrito nas fontes) vai na mensagem; um val
   traceId = `trace-${++traceN}`;
   const hora2 = await primeiroHorario(atual);
   await agendar(atual).func({ idClient: 9, data: DIA, hora: hora2, diaConfirmado: true, formaPagamento: 'na_clinica', valorCombinado: 99999, leadId: 1 });
-  assert.equal(confirmacaoDoTurno(traceId)?.valorReais, 350, 'valor inventado não vale: cai no da forma de pagamento');
+  assert.equal(confirmacaoDoTurno(traceId)?.valorReais, null, 'valor que ninguém escreveu nas fontes não vale — e o do dia NÃO entra no lugar dele: a linha sai');
+  assert.ok(!/Valor/.test(confirmacaoPadraoDoTurno(atual, traceId) ?? 'Valor'), 'sem a linha do valor');
 });
 
 test('valorDaMarcacao: nunca inventa — informado só se escrito nas fontes; senão a forma; senão o valor do dia; senão null', () => {
@@ -218,7 +220,8 @@ test('valorDaMarcacao: nunca inventa — informado só se escrito nas fontes; se
   assert.equal(valorDaMarcacao(u, 'pix_antecipado', undefined), 250);
   assert.equal(valorDaMarcacao(u, undefined, undefined), 350, 'forma não dita = valor do dia');
   assert.equal(valorDaMarcacao(u, 'na_clinica', 250), 250, 'combinado e escrito nas fontes');
-  assert.equal(valorDaMarcacao(u, 'na_clinica', 180), 350, '180 não está em lugar nenhum das fontes');
+  assert.equal(valorDaMarcacao(u, 'na_clinica', 180), null, '180 não está em lugar nenhum das fontes: nada de pôr o valor do dia no lugar');
+  assert.equal(valorDaMarcacao(unidade({ sourceProdutos: 'Avaliação: R$\u00a0200 hoje.' }), undefined, 200), 200, 'espaço não separável depois do R$');
   const soDia = unidade({ acceptsAdvancePayment: false, sourceProdutos: 'Consulta: R$ 1.250,50 no dia.' });
   assert.equal(valorDaMarcacao(soDia, undefined, 1250.5), 1250.5);
   assert.equal(valorDaMarcacao(soDia, undefined, undefined), 1250.5);
@@ -230,6 +233,7 @@ test('remarcar e sessão NÃO usam o modelo (a avaliação é o que o modelo diz
   const hora = await primeiroHorario(atual);
   const sessao = await agendar(atual).func({ idClient: 9, data: DIA, hora, diaConfirmado: true, formaPagamento: 'na_clinica', idCategory: 2, leadId: 1 });
   assert.equal(confirmacaoDoTurno(traceId), null, 'sessão (idCategory ≠ 1) não registra');
+  assert.ok(legendaDoCartao({ clinicAddress: 'Rua X, 10', clinicMapUrl: 'https://maps.app.goo.gl/abc', confirmationTemplate: MODELO_TATUI }, traceId), 'e o cartão de chegada continua saindo');
   assert.match(sessao, /Confirme ao paciente com EXATAMENTE este dia da semana e data\./);
   assert.ok(!sessao.includes(AVISO_DA_CONFIRMACAO_PADRAO));
 });
@@ -255,8 +259,9 @@ test('prompt: com modelo, a confirmação é SÓ o modelo; o formato de sempre s
   const p = composeSystemPrompt({ unit: unidade() });
   assert.match(p, /QUANDO A AVALIAÇÃO FOR MARCADA COM SUCESSO, a confirmação tem UM modelo fixo/);
   assert.ok(p.includes('Agendado ✔\nAvaliação: *{dia e mês por extenso — ex.: 17 de novembro} às {hora — ex.: 15h ou 15h30}*\nValor: {valor combinado com o paciente — ex.: 250}$\nEndereço: Rua Capitão Lisboa, 475 - Centro - Tatuí'));
-  assert.doesNotMatch(p, /✅ Agendamento confirmado, \{primeiro nome\}!/);
-  assert.doesNotMatch(p, /⭐ Atendimento com/);
+  // o formato de sempre fica SÓ para remarcação e sessão (o código só troca a marcação nova da avaliação)
+  assert.match(p, /QUANDO UMA REMARCAÇÃO OU SESSÃO FOR MARCADA COM SUCESSO \(nunca a avaliação nova/);
+  assert.doesNotMatch(p, /QUANDO A CONSULTA FOR MARCADA COM SUCESSO, mande EXATAMENTE/);
 });
 
 test('REGRESSÃO — sem modelo (ou modelo inutilizável): o prompt é o de sempre, e o cartão de chegada continua saindo', () => {
@@ -277,14 +282,20 @@ test('REGRESSÃO — sem modelo (ou modelo inutilizável): o prompt é o de semp
   assert.equal(legendaDoCartao({ ...endereco }), legendaDoCartao({ ...endereco, confirmationTemplate: null }));
 });
 
-test('com modelo o cartão de chegada (foto + endereço + «chega 15 minutos antes») NÃO sai: seria «algo além disto»', () => {
-  assert.equal(legendaDoCartao({ clinicAddress: 'Rua X, 10', clinicMapUrl: 'https://maps.app.goo.gl/abc', confirmationTemplate: MODELO_TATUI }), null);
+test('com modelo USADO neste turno o cartão de chegada (foto + endereço + «chega 15 minutos antes») NÃO sai: seria «algo além disto»', () => {
+  const u = { clinicAddress: 'Rua X, 10', clinicMapUrl: 'https://maps.app.goo.gl/abc', confirmationTemplate: MODELO_TATUI };
+  assert.ok(legendaDoCartao(u, 'turno-sem-modelo'), 'turno em que o modelo não foi usado (remarcação, sessão): o cartão de sempre');
+  registrarConfirmacaoDoTurno('turno-do-cartao', { data: '2026-11-17', hora: '15:00', valorReais: 250 });
+  assert.equal(legendaDoCartao(u, 'turno-do-cartao'), null);
+  esquecerConfirmacaoDoTurno('turno-do-cartao');
+  assert.ok(legendaDoCartao(u, 'turno-do-cartao'), 'cancelou/remarcou depois: a marcação do turno foi esquecida');
 });
 
 test('ligação no código: o grafo (Kommo) e a Sofia do Chatwoot trocam a resposta pelo modelo', () => {
   const graph = readFileSync(new URL('./graph.ts', import.meta.url), 'utf8');
   assert.match(graph, /const confirmacaoFixa = confirmacaoPadraoDoTurno\(unit, recorder\.traceId\);/);
   assert.match(graph, /response\.content = confirmacaoFixa;\s+guard\.text = confirmacaoFixa;/);
+  assert.match(graph, /!passouPorSinal && !respostaFixa && !candidatoNoTurno/, 'aviso urgente e recados fixos do código não são trocados');
   const chatwoot = readFileSync(new URL('../lib/chatwoot-sofia.ts', import.meta.url), 'utf8');
   assert.match(chatwoot, /confirmacaoPadraoDoTurno\(p\.unit, recorder\.traceId\) \?\?/);
 });

@@ -2107,7 +2107,8 @@ export async function buildAgentGraph(
       // Modelo fixo de confirmação da unidade (Salto, Tatuí): marcou a avaliação neste turno → a resposta INTEIRA é o modelo, montado pelo código com o
       // dia, a hora e o valor que a ferramenta gravou. Fica depois do guardrail e de todas as reescritas: nada mexe nele. Unidade sem modelo: null, nada muda.
       const confirmacaoFixa = confirmacaoPadraoDoTurno(unit, recorder.traceId);
-      if (confirmacaoFixa && confirmacaoFixa !== guard.text) {
+      // Turno de aviso urgente (`passouPorSinal`) e respostas fixas do código (comprovante, mídia sem leitura, candidato) NÃO são trocados: o aviso de segurança vem antes.
+      if (confirmacaoFixa && confirmacaoFixa !== guard.text && !passouPorSinal && !respostaFixa && !candidatoNoTurno) {
         await recorder.step({
           kind: 'THINKING',
           title: '📝 Confirmação padronizada da unidade: o texto do modelo de linguagem foi trocado pelo modelo fixo',
