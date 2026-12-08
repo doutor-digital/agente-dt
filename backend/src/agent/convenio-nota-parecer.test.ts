@@ -1,0 +1,224 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Unit, UnitLesson } from '@prisma/client';
+import { aplicarGuardrail } from './guardrail.js';
+import { composeSystemPromptParts } from './prompt-composer.js';
+import { avisoDeConvenioParaOTurno, convenioDoTurno, convenioNotaParecerLigado, documentosDaFrase, regraEnsinadaAutorizaNotaEParecer } from './convenio-nota-parecer.js';
+import { semCondicaoDePergunta } from './convenio-no-turno.js';
+import { AUTOMACOES, verificarCatalogo } from '../lib/automacoes.js';
+import { _esquecerOBancoParaTeste, estadoDaAutomacao } from '../lib/automacoes-estado.js';
+
+// Fixtures inventadas: nada de paciente nem de texto real de conversa.
+const SLUG = 'doutor-hernia-teste';
+const REGRA_CONVENIO =
+  'Convênio / plano de saúde: a clínica NÃO atende pelo plano (o atendimento é particular), mas quem TEM convênio paga a consulta por R$ 200. Quando o paciente perguntar se atende convênio, responda direto nas duas partes. Depois siga a conversa normalmente.';
+const REGRA_CONVENIO_COM_NOTA = `${REGRA_CONVENIO} Com a consulta de R$ 200 a clínica emite nota fiscal e parecer fisioterapêutico, que o paciente pode apresentar ao plano para pedir reembolso, conforme as regras do plano. Nunca garanta que o plano vai reembolsar.`;
+// o roteiro como está na unidade piloto hoje: emite, mas só «se perguntarem»
+const ROTEIRO_SE_PERGUNTAREM =
+  'Convênio → responda direto: "não atendemos pelo plano, mas para quem tem convênio a consulta sai por R$ 200". Se perguntarem de recibo ou reembolso: com convênio a consulta sai por R$ 200 e a clínica emite nota fiscal e parecer fisioterapêutico, que o paciente pode apresentar ao plano para pedir reembolso, conforme as regras do convênio. Nunca garanta que o plano vai reembolsar.';
+const ROTEIRO_PROIBE = 'Convênio → responda direto. Não prometa recibo, nota fiscal nem parecer para reembolso do plano.';
+
+const lesson = (content: string, source = 'unidade', enabled = true): UnitLesson =>
+  ({ id: 'l', unitId: 'u', content, source, enabled, createdAt: new Date(), updatedAt: new Date() }) as unknown as UnitLesson;
+
+function unidade(over: Partial<Unit> = {}): Unit {
+  return {
+    id: `u-${SLUG}`,
+    slug: SLUG,
+    name: SLUG,
+    category: 'saude',
+    personaEmojis: [],
+    handoffKeywords: [],
+    collectNameEnabled: true,
+    spineEnabled: true,
+    systemPrompt: ROTEIRO_SE_PERGUNTAREM,
+    sourceProdutos: 'Consulta: R$ 350 no dia, ou R$ 250 antecipado. Convênio: R$ 200.',
+    sourcePapel: null,
+    sourceNegocio: null,
+    ...over,
+  } as unknown as Unit;
+}
+
+function comChaves<T>(chaves: Record<string, string | undefined>, fn: () => T): T {
+  const antes: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(chaves)) {
+    antes[k] = process.env[k];
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  _esquecerOBancoParaTeste();
+  try {
+    return fn();
+  } finally {
+    for (const [k, v] of Object.entries(antes)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    _esquecerOBancoParaTeste();
+  }
+}
+const TRAVA = { SEM_PROMESSA_REEMBOLSO_SLUGS: SLUG };
+const LIGADAS = { SEM_PROMESSA_REEMBOLSO_SLUGS: SLUG, CONVENIO_NOTA_PARECER_SLUGS: SLUG };
+const FALA = 'Vocês atendem convênio?';
+
+const dinamico = (u: Unit, lessons: UnitLesson[], chaves: Record<string, string | undefined>, userMessage = FALA): string =>
+  comChaves(chaves, () => composeSystemPromptParts({ unit: u, lessons, userMessage }).dynamic);
+
+// ── a chave ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('a chave existe no catálogo, nasce DESLIGADA e Caxias/Petrópolis nunca a ligam', () => {
+  const a = AUTOMACOES.find((x) => x.id === 'convenio-nota-parecer');
+  assert.ok(a, 'automação cadastrada');
+  assert.equal(a.chave, 'CONVENIO_NOTA_PARECER_SLUGS');
+  assert.equal(a.quandoVazio, 'desligado');
+  assert.deepEqual(verificarCatalogo(), []);
+  comChaves({ CONVENIO_NOTA_PARECER_SLUGS: undefined }, () => {
+    assert.equal(convenioNotaParecerLigado(SLUG), false);
+    assert.equal(estadoDaAutomacao(SLUG, 'convenio-nota-parecer', undefined), 'desligado');
+  });
+  comChaves({ CONVENIO_NOTA_PARECER_SLUGS: '*' }, () => {
+    assert.equal(convenioNotaParecerLigado(SLUG), true);
+    assert.equal(convenioNotaParecerLigado('doutor-hernia-caxias'), false);
+    assert.equal(convenioNotaParecerLigado('doutor-hernia-petropolis'), false);
+  });
+});
+
+// ── o bloco do turno ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('chave DESLIGADA: o bloco do turno continua mandando calar nota fiscal e parecer até o paciente perguntar (o prompt de hoje)', () => {
+  const d = dinamico(unidade(), [lesson(REGRA_CONVENIO)], TRAVA);
+  assert.match(d, /<convenio_neste_turno>/);
+  assert.match(d, /Recibo, nota fiscal e parecer: só se ele perguntar/);
+  assert.doesNotMatch(d, /sem esperar ele perguntar/);
+});
+
+test('chave LIGADA + a ficha diz que emite: o bloco manda citar nota fiscal e parecer JÁ na primeira resposta, sem a condição «se perguntarem», e sem prometer reembolso', () => {
+  const d = dinamico(unidade(), [lesson(REGRA_CONVENIO)], LIGADAS);
+  assert.match(d, /Já nesta primeira resposta sobre convênio|aqui vale JÁ: nesta primeira resposta sobre convênio/);
+  assert.match(d, /COM nota fiscal e parecer/);
+  assert.match(d, /sem esperar ele perguntar de recibo ou reembolso/);
+  assert.match(d, /NUNCA prometa nem garanta que o plano vai reembolsar/);
+  assert.doesNotMatch(d, /Recibo, nota fiscal e parecer: só se ele perguntar/);
+  // a frase copiada da ficha chega sem o «Se perguntarem de recibo ou reembolso:» que mandaria esperar
+  assert.doesNotMatch(d, /diz: «Se perguntarem/);
+  assert.match(d, /diz: «com convênio a consulta sai por R\$ 200 e a clínica emite nota fiscal e parecer fisioterapêutico/);
+});
+
+test('chave LIGADA + só a regra ensinada diz que emite (a ficha não): o bloco também manda citar', () => {
+  const u = unidade({ systemPrompt: 'Atendimento de WhatsApp.' });
+  const d = dinamico(u, [lesson(REGRA_CONVENIO_COM_NOTA)], LIGADAS);
+  assert.match(d, /COM nota fiscal e parecer/);
+  assert.match(d, /sem esperar ele perguntar/);
+});
+
+test('chave LIGADA mas NINGUÉM diz que a unidade emite: nada de documento no bloco (nunca inventa)', () => {
+  const u = unidade({ systemPrompt: 'Atendimento de WhatsApp.' });
+  const d = dinamico(u, [lesson(REGRA_CONVENIO)], LIGADAS);
+  assert.match(d, /Não acrescente nada que a regra não diga: nada de recibo, nota fiscal, parecer nem reembolso/);
+  assert.doesNotMatch(d, /sem esperar ele perguntar/);
+});
+
+test('chave LIGADA mas o paciente JÁ perguntou de recibo/reembolso: segue a resposta de sempre (com o que a ficha diz)', () => {
+  const d = dinamico(unidade(), [lesson(REGRA_CONVENIO)], LIGADAS, 'atende convênio? e dá nota fiscal pra reembolso?');
+  assert.match(d, /Ele perguntou de recibo\/nota\/reembolso, e a ficha da unidade diz/);
+});
+
+test('chave LIGADA, mas sem a trava de reembolso na unidade: nenhum bloco (a chave não liga o bloco sozinha)', () => {
+  const d = dinamico(unidade(), [lesson(REGRA_CONVENIO)], { SEM_PROMESSA_REEMBOLSO_SLUGS: undefined, CONVENIO_NOTA_PARECER_SLUGS: SLUG });
+  assert.doesNotMatch(d, /convenio_neste_turno/);
+});
+
+test('convenioDoTurno e documentosDaFrase: citar só o que a frase cita; recibo sozinho não é nota nem parecer', () => {
+  assert.deepEqual(documentosDaFrase('a clínica emite nota fiscal e parecer'), ['nota fiscal', 'parecer']);
+  assert.deepEqual(documentosDaFrase('emitimos recibo'), []);
+  assert.deepEqual(documentosDaFrase('emitimos nota fiscal'), ['nota fiscal']);
+  assert.deepEqual(documentosDaFrase(null), []);
+  comChaves({ CONVENIO_NOTA_PARECER_SLUGS: SLUG }, () => {
+    assert.equal(convenioDoTurno(unidade({ systemPrompt: 'Emitimos recibo.' }), []).citarNaPrimeira, false);
+    assert.equal(convenioDoTurno(unidade(), []).citarNaPrimeira, true);
+  });
+  comChaves({ CONVENIO_NOTA_PARECER_SLUGS: undefined }, () => {
+    assert.equal(convenioDoTurno(unidade(), []).citarNaPrimeira, false);
+  });
+  assert.equal(semCondicaoDePergunta('Se perguntarem de recibo ou reembolso: com convênio sai por R$ 200.'), 'com convênio sai por R$ 200.');
+  assert.equal(semCondicaoDePergunta('Com convênio a consulta sai por R$ 200.'), 'Com convênio a consulta sai por R$ 200.');
+});
+
+// ── a trava de saída ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+const RESPOSTA = 'Aqui não atendemos pelo plano, mas para quem tem convênio a consulta sai por R$ 200, com nota fiscal e parecer fisioterapêutico, que você pode usar para pedir reembolso ao seu plano. Me conta: onde dói?';
+
+test('trava de saída, chave DESLIGADA: ficha que PROÍBE corta «nota fiscal e parecer» e deixa o valor (como hoje)', () => {
+  const u = unidade({ systemPrompt: ROTEIRO_PROIBE });
+  const r = comChaves(TRAVA, () => aplicarGuardrail(RESPOSTA, u, { mensagensDoPaciente: [FALA], regrasEnsinadas: [REGRA_CONVENIO_COM_NOTA] }));
+  assert.doesNotMatch(r.text, /nota fiscal|parecer/);
+  assert.match(r.text, /R\$ 200/);
+  assert.ok(r.triggered.some((t) => t.startsWith('sem_promessa_de_reembolso')));
+});
+
+test('trava de saída, chave LIGADA + regra ensinada que diz que emite: «nota fiscal e parecer» fica, mesmo com uma linha antiga do roteiro proibindo', () => {
+  const u = unidade({ systemPrompt: ROTEIRO_PROIBE });
+  const r = comChaves(LIGADAS, () => aplicarGuardrail(RESPOSTA, u, { mensagensDoPaciente: [FALA], regrasEnsinadas: [REGRA_CONVENIO_COM_NOTA] }));
+  assert.equal(r.text, RESPOSTA);
+  assert.deepEqual(r.triggered, []);
+});
+
+test('trava de saída, chave LIGADA mas a regra ensinada NÃO diz que emite: a trava segue cortando (a chave não libera por conta própria)', () => {
+  const u = unidade({ systemPrompt: ROTEIRO_PROIBE });
+  const r = comChaves(LIGADAS, () => aplicarGuardrail(RESPOSTA, u, { mensagensDoPaciente: [FALA], regrasEnsinadas: [REGRA_CONVENIO] }));
+  assert.doesNotMatch(r.text, /nota fiscal|parecer/);
+});
+
+test('trava de saída, chave LIGADA: a GARANTIA de reembolso continua saindo (o plano decide, não a clínica)', () => {
+  const u = unidade();
+  const garantia = 'A consulta de convênio sai por R$ 200, com nota fiscal e parecer. O seu plano vai reembolsar você depois. Me conta: onde dói?';
+  const r = comChaves(LIGADAS, () => aplicarGuardrail(garantia, u, { mensagensDoPaciente: [FALA], regrasEnsinadas: [REGRA_CONVENIO_COM_NOTA] }));
+  assert.match(r.text, /nota fiscal e parecer/);
+  assert.doesNotMatch(r.text, /vai reembolsar/);
+  assert.ok(r.triggered.some((t) => t.startsWith('sem_garantia_de_reembolso')));
+});
+
+test('regraEnsinadaAutorizaNotaEParecer: só com a chave ligada e só com regra que cita nota fiscal/parecer', () => {
+  comChaves({ CONVENIO_NOTA_PARECER_SLUGS: SLUG }, () => {
+    assert.equal(regraEnsinadaAutorizaNotaEParecer(SLUG, [REGRA_CONVENIO_COM_NOTA]), true);
+    assert.equal(regraEnsinadaAutorizaNotaEParecer(SLUG, [REGRA_CONVENIO]), false);
+    assert.equal(regraEnsinadaAutorizaNotaEParecer(SLUG, ['Emitimos recibo do pagamento.']), false);
+    assert.equal(regraEnsinadaAutorizaNotaEParecer(SLUG, ['Não prometa nota fiscal nem parecer.']), false);
+    assert.equal(regraEnsinadaAutorizaNotaEParecer(SLUG, []), false);
+  });
+  comChaves({ CONVENIO_NOTA_PARECER_SLUGS: undefined }, () => {
+    assert.equal(regraEnsinadaAutorizaNotaEParecer(SLUG, [REGRA_CONVENIO_COM_NOTA]), false);
+  });
+});
+
+test('a frase que o script de ops/sql grava na regra de convênio é reconhecida como «a unidade emite» (senão a chave ligada não faria nada)', () => {
+  const frase =
+    'Já na PRIMEIRA resposta sobre convênio, diga também que a clínica emite nota fiscal e parecer fisioterapêutico dessa consulta, documentos que o paciente pode apresentar ao plano para pedir reembolso, conforme as regras do plano, sem esperar ele perguntar de recibo. Nunca garanta que o plano vai reembolsar.';
+  const regra = REGRA_CONVENIO.replace('Depois siga a conversa normalmente.', `${frase} Depois siga a conversa normalmente.`);
+  comChaves({ CONVENIO_NOTA_PARECER_SLUGS: SLUG }, () => {
+    assert.equal(regraEnsinadaAutorizaNotaEParecer(SLUG, [regra]), true);
+    const c = convenioDoTurno(unidade({ systemPrompt: ROTEIRO_PROIBE } as Partial<Unit>), [lesson(regra)]);
+    assert.equal(c.citarNaPrimeira, true);
+  });
+});
+
+test('chave LIGADA, mas a Sofia JÁ citou nota fiscal e parecer antes: não é mais a «primeira resposta», o bloco volta ao de sempre', () => {
+  const historico = [
+    { papel: 'paciente' as const, texto: FALA },
+    { papel: 'ia' as const, texto: 'Aqui é particular, mas a consulta sai por R$ 200, com nota fiscal e parecer fisioterapêutico, para o plano.' },
+    { papel: 'paciente' as const, texto: 'meu convênio é outro, e aí?' },
+  ];
+  const sem = comChaves(LIGADAS, () => avisoDeConvenioParaOTurno(unidade(), [lesson(REGRA_CONVENIO)], 'meu convênio é outro, e aí?', historico));
+  assert.doesNotMatch(sem, /primeira resposta sobre convênio/);
+  const com = comChaves(LIGADAS, () => avisoDeConvenioParaOTurno(unidade(), [lesson(REGRA_CONVENIO)], 'meu convênio é outro, e aí?', []));
+  assert.match(com, /primeira resposta sobre convênio/);
+});
+
+test('trava de saída, chave LIGADA: a regra libera nota fiscal e parecer, mas promessa de RECIBO (que o roteiro proíbe) segue saindo', () => {
+  const u = unidade({ systemPrompt: ROTEIRO_PROIBE });
+  const r = comChaves(LIGADAS, () =>
+    aplicarGuardrail('A consulta sai por R$ 200 e emitimos recibo e nota fiscal, para você pedir reembolso ao plano. Me conta: onde dói?', u, { mensagensDoPaciente: [FALA], regrasEnsinadas: [REGRA_CONVENIO_COM_NOTA] }),
+  );
+  assert.doesNotMatch(r.text, /recibo/);
+  assert.ok(r.triggered.some((t) => t.startsWith('sem_promessa_de_reembolso')));
+});

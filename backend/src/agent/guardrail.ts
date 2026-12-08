@@ -16,6 +16,8 @@ import { unidadeSemAntecipado } from './pagamento-da-unidade.js';
 import { semOAntecipadoNaSaida } from './sem-antecipado-saida.js';
 import { semGarantiaDeReembolso, semPromessaDeReembolso, travaDeReembolsoLigada, unidadeNaoOfereceReciboOuNota } from './sem-promessa-de-reembolso.js';
 import { falaDeConvenio } from './convenio-no-turno.js';
+import { regraEnsinadaAutorizaNotaEParecer } from './convenio-nota-parecer.js';
+import { semRestoDeMarcacao } from './resto-de-marcacao.js';
 import { posicoesDeValorDoPaciente, posicoesDeValorNegado } from './valor-do-paciente.js';
 import { corrigirRestoDoSinal, ehTotalComSinal, type PrecosComSinal } from './total-com-sinal.js';
 
@@ -317,8 +319,13 @@ const FALLBACK_SEM_PRONTO_SOCORRO = 'Entendi, obrigada por me contar 🙏 Me con
 export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoGuardrail = {}): GuardrailResult {
   if (!text || !text.trim()) return { text, triggered: [], rewritten: false };
   const triggered: string[] = [];
-  let texto = text;
   let reescreveu = false;
+  // Resto de marcação de ferramenta dentro do texto («</parameter> <parameter name="afirmaMarcacao">false»): é só limpeza, sempre ligada (resto-de-marcacao.ts).
+  // Se SÓ havia marcação (nada para o paciente), o texto fica como veio: quem barra isso é o detector de vazamento do grafo (`detectarVazamento`), não uma frase inventada aqui.
+  const limpo = semRestoDeMarcacao(text);
+  const limpouMarcacao = limpo.limpou && !!limpo.texto.trim();
+  if (limpouMarcacao) text = limpo.texto;
+  let texto = text;
   let cortouPsEmAlerta = false;
 
   if (unit.category?.trim() === 'saude') {
@@ -329,6 +336,11 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
     if (triggered.length > 0) {
       return { text: FALLBACK_CLINICO, triggered, rewritten: true };
     }
+  }
+  // (depois do bloco clínico: o rastro desta limpeza não pode contar como «regra clínica violada»)
+  if (limpouMarcacao) {
+    triggered.push('resto_de_marcacao');
+    reescreveu = true;
   }
 
   // Pronto-socorro e opinião sobre médico/cirurgia: a frase sai, o resto da mensagem fica (decisão de 26/10) —
@@ -439,7 +451,12 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   //  2) em QUALQUER unidade da chave, a GARANTIA de reembolso («o plano vai reembolsar você»): quem decide é o plano.
   // A oração sai e o valor fica.
   if (ehClinicaParaSinalDeAlerta(unit) && travaDeReembolsoLigada(unit.slug)) {
-    if (unidadeNaoOfereceReciboOuNota(unit, contexto.regrasEnsinadas ?? [])) {
+    // Chave `convenio-nota-parecer`: uma regra ensinada pela unidade diz que ela emite nota fiscal/parecer → «R$ 200 com nota fiscal e parecer» não é promessa que ela não oferece,
+    // mesmo com uma linha antiga do roteiro dizendo o contrário. A garantia de reembolso (abaixo) continua saindo.
+    const regrasDaUnidade = contexto.regrasEnsinadas ?? [];
+    // A regra ensinada autoriza NOTA FISCAL e PARECER; promessa de RECIBO (que a ficha proíbe) segue sob a trava mesmo com a chave ligada.
+    const autorizada = regraEnsinadaAutorizaNotaEParecer(unit.slug, regrasDaUnidade) && !/\brecibos?\b/i.test(texto);
+    if (unidadeNaoOfereceReciboOuNota(unit, regrasDaUnidade) && !autorizada) {
       const semPromessa = semPromessaDeReembolso(texto, { contextoDeConvenio: (contexto.mensagensDoPaciente ?? []).slice(-3).some(falaDeConvenio) });
       if (semPromessa.removidas.length > 0) {
         triggered.push('sem_promessa_de_reembolso:' + semPromessa.removidas.length);

@@ -1,0 +1,79 @@
+/**
+ * Convênio com nota fiscal e parecer JÁ NA PRIMEIRA resposta (pedido da clínica de Taubaté, 08/12/2026).
+ *
+ * A clínica quer o contrário do que a Sofia fazia: ao falar de convênio, dizer «R$ 200, com nota fiscal e parecer, para você pedir o reembolso ao seu plano» sem esperar o
+ * paciente perguntar de recibo (e sem prometer que o plano reembolsa). Medido em produção desde 04/12: 0 de 6 primeiras respostas sobre convênio citavam nota fiscal ou parecer.
+ * Três camadas mandavam calar: o bloco `<convenio_neste_turno>` («só se ele perguntar»), a regra e o roteiro da unidade («se perguntarem de recibo ou reembolso»), e a trava de saída
+ * (`unidadeNaoOfereceReciboOuNota`) quando alguma linha da ficha proíbe.
+ *
+ * Esta chave (`convenio-nota-parecer`, por unidade, nasce DESLIGADA) mexe nas duas camadas que são código:
+ *   1. o bloco do turno manda citar os documentos que a unidade emite já na primeira resposta (convenio-no-turno.ts);
+ *   2. a trava de saída não corta «nota fiscal e parecer» quando uma regra ENSINADA pela unidade diz que ela emite (guardrail.ts). A GARANTIA de reembolso («o plano vai reembolsar»)
+ *      continua sendo cortada em toda unidade (sem-promessa-de-reembolso.ts).
+ * As camadas que são DADO (regra ensinada e roteiro da unidade) não são tocadas por código: ver ops/sql/2026-12-08-taubate-convenio-nota-parecer.sql.
+ *
+ * Só vale onde a trava `sem-promessa-reembolso` também está ligada (é ela que monta o bloco do turno e roda a trava de saída). Caxias e Petrópolis nunca.
+ */
+import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
+import { UNIDADES_SEM_TRAVA_DE_REEMBOLSO } from '../lib/automacoes.js';
+import { avisoDeConvenioDoTurno, regrasDeConvenioDaUnidade } from './convenio-no-turno.js';
+import { fraseDaFichaQueEmite, fraseDeRegraQueEmite, travaDeReembolsoLigada } from './sem-promessa-de-reembolso.js';
+import type { UnitLesson } from '@prisma/client';
+import type { Fala } from './repeticao.js';
+
+export const ID_CONVENIO_NOTA_PARECER = 'convenio-nota-parecer';
+
+/** A chave está ligada nesta unidade? (`CONVENIO_NOTA_PARECER_SLUGS` ou a tela; Caxias e Petrópolis nunca.) */
+export function convenioNotaParecerLigado(slug: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!slug || UNIDADES_SEM_TRAVA_DE_REEMBOLSO.includes(slug)) return false;
+  return estadoDaAutomacao(slug, ID_CONVENIO_NOTA_PARECER, env.CONVENIO_NOTA_PARECER_SLUGS) === 'ligado';
+}
+
+/** Dos documentos que a frase da unidade cita, os que valem para citar já na primeira resposta (recibo fica de fora: é do pagamento). */
+export function documentosDaFrase(frase: string | null | undefined): string[] {
+  const f = frase ?? '';
+  const docs: string[] = [];
+  if (/nota\s+fiscal/i.test(f)) docs.push('nota fiscal');
+  if (/parecer/i.test(f)) docs.push('parecer');
+  return docs;
+}
+
+export interface ConvenioDoTurno {
+  /** A frase da ficha ou da regra ensinada que diz que a unidade emite (null = nenhuma diz). */
+  frase: string | null;
+  /** Citar nota fiscal/parecer já na primeira resposta sobre convênio. */
+  citarNaPrimeira: boolean;
+}
+
+/**
+ * O que o bloco `<convenio_neste_turno>` precisa saber da unidade. Chave desligada: a mesma frase de antes (`fraseDaFichaQueEmite`) e `citarNaPrimeira` falso — o prompt é idêntico.
+ * Chave ligada: a frase pode vir também de uma regra ensinada de convênio, e só manda citar se ela cita nota fiscal ou parecer.
+ */
+export function convenioDoTurno(unit: Parameters<typeof fraseDaFichaQueEmite>[0] & { slug: string }, lessons: ReadonlyArray<Pick<UnitLesson, 'content' | 'source' | 'enabled'>>): ConvenioDoTurno {
+  if (!convenioNotaParecerLigado(unit.slug)) return { frase: fraseDaFichaQueEmite(unit), citarNaPrimeira: false };
+  const frase = fraseDaFichaQueEmite(unit) ?? fraseDeRegraQueEmite(regrasDeConvenioDaUnidade(lessons));
+  return { frase, citarNaPrimeira: documentosDaFrase(frase).length > 0 };
+}
+
+/**
+ * Uma regra ENSINADA pela unidade diz que ela emite nota fiscal/parecer, e a chave está ligada? Então a trava de saída não trata «nota fiscal e parecer» como promessa que a unidade
+ * não oferece — mesmo que alguma linha antiga do roteiro diga o contrário (a regra ensinada é a palavra mais recente; o roteiro se corrige pelos dados).
+ */
+export function regraEnsinadaAutorizaNotaEParecer(slug: string | null | undefined, regrasEnsinadas: ReadonlyArray<string>, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!convenioNotaParecerLigado(slug, env)) return false;
+  return documentosDaFrase(fraseDeRegraQueEmite(regrasEnsinadas)).length > 0;
+}
+
+/** O bloco `<convenio_neste_turno>` da unidade neste turno ('' = nada): só onde a trava de reembolso está ligada; a chave desta página só muda o texto sobre nota fiscal e parecer. */
+export function avisoDeConvenioParaOTurno(
+  unit: Parameters<typeof convenioDoTurno>[0],
+  lessons: ReadonlyArray<Pick<UnitLesson, 'content' | 'source' | 'enabled'>>,
+  falaDoPaciente: string | null | undefined,
+  /** As falas até aqui: se a Sofia JÁ citou nota fiscal/parecer, não é mais a «primeira resposta» e o bloco volta ao de sempre (sem repetir o discurso a cada fala de convênio). */
+  historico: ReadonlyArray<Fala> = [],
+): string {
+  if (!travaDeReembolsoLigada(unit.slug)) return '';
+  const c = convenioDoTurno(unit, lessons);
+  const jaCitou = historico.some((f) => f.papel === 'ia' && /nota\s+fiscal|parecer\s+fisio/i.test(f.texto));
+  return avisoDeConvenioDoTurno(falaDoPaciente, lessons, c.frase, { citarNaPrimeira: c.citarNaPrimeira && !jaCitou });
+}

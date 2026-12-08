@@ -31,6 +31,10 @@ export function regrasDeConvenioDaUnidade(lessons: ReadonlyArray<Pick<UnitLesson
     .filter(Boolean);
 }
 
+/** «Se perguntarem de recibo ou reembolso: a consulta sai por R$ 200 e a clínica emite nota fiscal…» → sem a condição, para a frase copiada não mandar esperar a pergunta. */
+const CONDICAO_DE_PERGUNTA = /^\s*(?:se|quando|caso)\s+(?:o\s+paciente\s+)?(?:perguntar(?:em)?|pedir(?:em)?|falar(?:em)?|quiser(?:em)?)\b[^:.\n]{0,80}:\s*/i;
+export const semCondicaoDePergunta = (frase: string): string => frase.replace(CONDICAO_DE_PERGUNTA, '');
+
 /** O corpo do bloco `<convenio_neste_turno>` ('' = nada a avisar neste turno). */
 const FALA_DE_DOCUMENTO = /reembols|ressarc|nota\s+fiscal|\bnota\b|recibo|parecer|comprovante/i;
 
@@ -39,6 +43,8 @@ export function avisoDeConvenioDoTurno(
   lessons: ReadonlyArray<Pick<UnitLesson, 'content' | 'source' | 'enabled'>>,
   /** A frase da ficha/roteiro da unidade que diz que ela emite recibo/nota/parecer (`fraseDaFichaQueEmite`), ou null/'' se a ficha não diz. */
   fraseDaFichaQueEmite: string | null = null,
+  /** Chave `convenio-nota-parecer` (convenio-nota-parecer.ts): citar nota fiscal e parecer já na primeira resposta, sem esperar a pergunta. Sem ela, o bloco é o de sempre. */
+  opcoes: { citarNaPrimeira?: boolean } = {},
 ): string {
   if (!falaDeConvenio(falaDoPaciente)) return '';
   const regras = regrasDeConvenioDaUnidade(lessons);
@@ -48,11 +54,13 @@ export function avisoDeConvenioDoTurno(
     ? 'Não acrescente nada que a regra não diga: nada de recibo, nota fiscal, parecer nem reembolso, a menos que a regra OU a ficha da unidade digam que ela emite.'
     : perguntouDeDocumento
       ? `Ele perguntou de recibo/nota/reembolso, e a ficha da unidade diz: «${fraseDaFichaQueEmite}». Responda COM isso, nas palavras da ficha e sem mandar «confirmar com a equipe»; não cite documento que ela não cita. NUNCA garanta que o plano vai reembolsar (quem decide é o plano).`
-      : 'Recibo, nota fiscal e parecer: só se ele perguntar, e então com o que a ficha da unidade diz que ela emite; NUNCA garanta que o plano vai reembolsar (quem decide é o plano).';
+      : opcoes.citarNaPrimeira
+        ? `Nota fiscal e parecer: a unidade emite, e a ficha diz: «${semCondicaoDePergunta(fraseDaFichaQueEmite)}». Mesmo que a ficha diga «se perguntarem», aqui vale JÁ: nesta primeira resposta sobre convênio, JUNTO do valor, diga que a consulta sai por esse valor COM nota fiscal e parecer, nas palavras da ficha, para ele apresentar ao plano e pedir o reembolso, conforme as regras do plano — sem esperar ele perguntar de recibo ou reembolso. NUNCA prometa nem garanta que o plano vai reembolsar (quem decide é o plano) e não cite documento que a ficha não cita.`
+        : 'Recibo, nota fiscal e parecer: só se ele perguntar, e então com o que a ficha da unidade diz que ela emite; NUNCA garanta que o plano vai reembolsar (quem decide é o plano).';
   return [
     'O paciente falou de convênio/plano de saúde NESTE turno, e a unidade já ensinou o que responder (regra da unidade, copiada abaixo):',
     ...regras.map((r) => `- ${travarProntoSocorroPorLinha(r)}${travaDaRegraDeSinalDeAlerta(r)}`),
-    'ORDEM: esta regra vale mais que «qualificar antes do preço», que «não emende o valor» e que «onde dói» primeiro. Responda NESTA mensagem TUDO o que a regra pede (se ela traz duas partes, como «não atendemos pelo plano» e «para quem tem convênio sai por R$ X», dê as DUAS), com as palavras e os números dela e sem inventar nada além. DEPOIS faça o que a própria regra da unidade mandar (por exemplo, oferecer horários); se ela não mandar nada, termine com UMA pergunta sobre a dor (se este prompt tem <roteiro_de_conversa> e a regra não manda nada, siga o roteiro da objeção de convênio: o valor e DUAS opções de horário). Responder só «é particular» e perguntar onde dói NÃO cumpre a regra.',
+    `ORDEM: esta regra vale mais que «qualificar antes do preço», que «não emende o valor» e que «onde dói» primeiro. Responda NESTA mensagem TUDO o que a regra pede (se ela traz duas partes, como «não atendemos pelo plano» e «para quem tem convênio sai por R$ X», dê as DUAS), com as palavras e os números dela e sem inventar nada além${opcoes.citarNaPrimeira && fraseDaFichaQueEmite ? ' (a não ser o que a linha de nota fiscal e parecer, mais abaixo, mandar acrescentar)' : ''}. DEPOIS faça o que a própria regra da unidade mandar (por exemplo, oferecer horários); se ela não mandar nada, termine com UMA pergunta sobre a dor (se este prompt tem <roteiro_de_conversa> e a regra não manda nada, siga o roteiro da objeção de convênio: o valor e DUAS opções de horário). Responder só «é particular» e perguntar onde dói NÃO cumpre a regra.`,
     documento,
   ].join('\n');
 }

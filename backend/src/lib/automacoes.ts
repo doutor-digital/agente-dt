@@ -2044,6 +2044,46 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/agent/sem-promessa-de-reembolso.ts',
     foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
   },
+  {
+    id: 'convenio-nota-parecer',
+    chave: 'CONVENIO_NOTA_PARECER_SLUGS',
+    nome: 'Convênio: citar nota fiscal e parecer já na primeira resposta',
+    oQueFaz:
+      'Quando o paciente fala de convênio e a ficha ou uma regra ensinada da unidade diz que ela emite nota fiscal e parecer, a Sofia cita os dois JUNTO do valor já na primeira resposta («R$ 200, com nota fiscal e parecer, para você pedir o reembolso ao seu plano, conforme as regras dele»), sem esperar o paciente perguntar de recibo. Pedido da clínica de Taubaté (08/12/2026): medido desde 04/12, 0 de 6 primeiras respostas sobre convênio citavam nota fiscal ou parecer.',
+    pegadinha:
+      'Só tem efeito onde a trava `sem-promessa-reembolso` também está ligada (é ela que monta o bloco do turno). Faz DUAS coisas em código: o bloco <convenio_neste_turno> manda citar os documentos, e a trava de saída não corta «nota fiscal e parecer» quando uma regra ENSINADA da unidade diz que ela emite. NUNCA libera a promessa de que o plano reembolsa: «o plano vai reembolsar você» continua saindo em toda unidade. Não muda a regra nem o roteiro da unidade: se eles mandam esperar a pergunta («se perguntarem de recibo»), o texto precisa ser ajustado também (ops/sql/2026-12-08-taubate-convenio-nota-parecer.sql), senão o modelo recebe duas ordens. Caxias e Petrópolis nunca. Sem modo seco.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/convenio-nota-parecer.ts',
+    foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
+  },
+  {
+    id: 'explicar-consulta-ao-marcar',
+    chave: 'EXPLICAR_CONSULTA_AO_MARCAR_SLUGS',
+    nome: 'Explicar a consulta quando o paciente aceita o horário',
+    oQueFaz:
+      'Quando o paciente ACEITA um horário que a Sofia acabou de oferecer e a conversa ainda não explicou como é a consulta, a Sofia explica em 1 ou 2 frases junto do passo seguinte (pedir o nome/telefone ou confirmar), usando o texto «COMO É A CONSULTA» cadastrado na ficha da unidade. Hoje esse texto só sai quando o paciente pergunta: 0 de 3 casos reais de Taubaté explicaram a consulta antes de marcar.',
+    pegadinha:
+      'Precisa do texto «COMO É A CONSULTA» na ficha (produtos, negócio ou roteiro); unidade sem ele nada muda. A conferência «a conversa já explicou?» é em código (trechos de 3 palavras em comum com o texto da ficha nas falas da Sofia), não um pedido ao modelo: «na consulta o especialista vai entender a causa» NÃO conta como explicação. Aceite = fala curta, sem pergunta nem recusa, logo depois de a Sofia oferecer horário. Vira um bloco <explicar_consulta> no fim do prompt do turno; sem modo seco.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/explicar-consulta.ts',
+  },
+  {
+    id: 'frase-repetida',
+    chave: 'FRASE_REPETIDA_SLUGS',
+    nome: 'Frase que a Sofia já disse não volta igual',
+    oQueFaz:
+      'Depois que o modelo escreve, compara cada frase com as últimas 6 falas da própria Sofia. Frase quase igual (80% das palavras em comum) = repetida: pede ao modelo para refazer UMA vez sem ela; se a refeita não serve ou repete de novo, a frase sai do texto. O caso real é o fecho «Posso seguir e marcar a consulta pra terça, 10h ou 16h?» voltando depois de outras trocas.',
+    pegadinha:
+      'Nunca age em: turno que marcou/confirmou consulta, frase com valor em R$, endereço, link, telefone/chave Pix, consulta que ele já tem ou aviso de urgência, botões, frase curta (menos de 6 palavras), e AFIRMAÇÕES quando o paciente fez uma pergunta neste turno (só as perguntas da Sofia são conferidas). Se tudo na resposta era repetido, sai como veio. Roda depois das travas de nome e de pergunta respondida e nunca em resposta fixa do código. A refeita passa pelas mesmas conferências de horário e vazamento das outras refeitas; custa UMA chamada ao modelo só nos turnos em que há repetição. Sem modo seco.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/frase-repetida.ts',
+  },
 ] as const;
 
 const PORCHAVE = new Map(AUTOMACOES.map((a) => [a.chave, a]));

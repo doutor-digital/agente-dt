@@ -28,8 +28,9 @@ import { analisarRepeticao, pararDePedirNome, renderRepeticao, type Fala } from 
 import { jaRespondidas, perguntaJaRespondidaLigada, renderJaRespondido, rotulosRespondidos } from './pergunta-respondida.js';
 import { renderPrecoDasSessoes, renderPrecoInsistido } from './preco-insistido.js';
 import { renderRajada, textoSemResposta } from './rajada.js';
-import { avisoDeConvenioDoTurno } from './convenio-no-turno.js';
-import { fraseDaFichaQueEmite, travaDeReembolsoLigada } from './sem-promessa-de-reembolso.js';
+import { avisoDeConvenioParaOTurno } from './convenio-nota-parecer.js';
+import { avisoDeExplicarConsulta, explicarConsultaLigado } from './explicar-consulta.js';
+import { travaDeReembolsoLigada } from './sem-promessa-de-reembolso.js';
 import { blocoAtendePeloPlano } from './atende-pelo-plano.js';
 import { renderPacienteEncerrou } from './paciente-encerrou.js';
 import { pixDepoisDeMarcar } from './pix-depois-de-marcar.js';
@@ -2273,6 +2274,7 @@ function blocosDoHistorico(
   unit: Unit,
   historico: Fala[] | undefined,
   fatos?: Record<string, unknown> | null,
+  agora?: Date,
 ): { semPedirNome: boolean; jaRespondidos: string[]; blocos: string[] } {
   if (!historico || historico.length === 0) return { semPedirNome: false, jaRespondidos: [], blocos: [] };
   const repeticao = analisarRepeticao(historico);
@@ -2317,6 +2319,11 @@ function blocosDoHistorico(
   if (pergunta) blocos.push(pergunta);
   const emTratamento = clinica ? renderFalaDePaciente(historico) : '';
   if (emTratamento) blocos.push(emTratamento);
+  // Aceitou um horário e a conversa ainda não explicou a consulta: a Sofia explica em 1–2 frases junto do passo seguinte (explicar-consulta.ts; chave por unidade, nasce desligada).
+  if (explicarConsultaLigado(unit.slug)) {
+    const explicar = avisoDeExplicarConsulta(unit, historico, agoraLocalISO(fusoDaUnidade(unit), agora));
+    if (explicar) blocos.push(xmlBlock('explicar_consulta', explicar));
+  }
   return { semPedirNome: pararDePedirNome(repeticao), jaRespondidos: rotulosRespondidos(respondidas), blocos };
 }
 
@@ -2848,7 +2855,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   } = input;
 
   const customBase = escolherBase(unit, agentConfigPrompt);
-  const doHistorico = blocosDoHistorico(unit, input.historico, leadMemory?.facts as Record<string, unknown> | null | undefined);
+  const doHistorico = blocosDoHistorico(unit, input.historico, leadMemory?.facts as Record<string, unknown> | null | undefined, input.agora);
 
   if (unit.singlePromptMode) {
     const single: string[] = [];
@@ -3023,7 +3030,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   if (ofertaBlock) pushV(ofertaBlock);
   // Fala de convênio/plano + regra ensinada pela unidade sobre convênio: a regra volta junto da fala (convenio-no-turno.ts). É o mesmo
   // aviso do caminho cacheável/dinâmico (composeSystemPromptParts), para o sandbox e o grafo dizerem a mesma coisa.
-  const convenioNoTurno = travaDeReembolsoLigada(unit.slug) ? avisoDeConvenioDoTurno(textoSemResposta(input.historico) ?? input.userMessage, lessons, fraseDaFichaQueEmite(unit)) : '';
+  const convenioNoTurno = avisoDeConvenioParaOTurno(unit, lessons, textoSemResposta(input.historico) ?? input.userMessage, input.historico);
   if (convenioNoTurno) pushV(xmlBlock('convenio_neste_turno', convenioNoTurno));
   // A hora vai NO FIM, junto do que é do turno: o cache por prefixo (OpenAI) vale até o primeiro byte que muda, e a hora muda a
   // cada minuto — no meio do texto ela jogaria fora as ações, regras, modelos, rede e base de conhecimento que vêm depois.
@@ -3063,7 +3070,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   } = input;
 
   const customBase = escolherBase(unit, agentConfigPrompt);
-  const doHistorico = blocosDoHistorico(unit, input.historico, leadMemory?.facts as Record<string, unknown> | null | undefined);
+  const doHistorico = blocosDoHistorico(unit, input.historico, leadMemory?.facts as Record<string, unknown> | null | undefined, input.agora);
 
   // Estes três mudam POR UNIDADE, não por paciente: o calendário vira uma vez
   // por dia (renderCalendario recebe a data sem hora, de propósito), o endereço
@@ -3091,7 +3098,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   const soCumprimento = renderSoCumprimento(textoSemResposta(input.historico) ?? userMessage, isFirstTurn);
   if (soCumprimento) dynamic.push(soCumprimento);
   // Fala de convênio/plano + regra ensinada pela unidade sobre convênio: a regra volta, inteira, junto da fala (convenio-no-turno.ts).
-  const convenioNoTurno = travaDeReembolsoLigada(unit.slug) ? avisoDeConvenioDoTurno(textoSemResposta(input.historico) ?? userMessage, lessons, fraseDaFichaQueEmite(unit)) : '';
+  const convenioNoTurno = avisoDeConvenioParaOTurno(unit, lessons, textoSemResposta(input.historico) ?? userMessage, input.historico);
   if (convenioNoTurno) dynamic.push(xmlBlock('convenio_neste_turno', convenioNoTurno));
   const memoryBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (memoryBlock) dynamic.push(memoryBlock);
