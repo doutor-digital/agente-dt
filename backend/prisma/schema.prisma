@@ -2933,6 +2933,61 @@ model ChatwootReguaDisparo {
   @@map("chatwoot_regua_disparo")
 }
 
+/// Sinal de erro (08/12/2026): o paciente respondeu a uma mensagem AUTOMÁTICA (Sofia, régua, portão, rotina) em até 48 h com algo que
+/// indica que a mensagem estava errada («já fui», «quem é?», «não marquei nada», «parem»…). Um registro por resposta do paciente.
+/// `status`: novo → confirmado | descartado (quem lê decide; confirmado vira caso de teste do portão: GET /api/sinais-de-erro/casos-de-teste).
+/// Guarda texto de conversa de paciente: mesmo cuidado de `chatwoot_regua_disparo.texto` (só o time lê, nunca vai a repositório).
+model ChatwootSinalDeErro {
+  id              Int      @id @default(autoincrement())
+  caixa           Int
+  conversationId  Int      @map("conversation_id")
+  /// id da mensagem do paciente no Chatwoot (por conta, como `conversation_id`)
+  respostaId      Int      @map("resposta_id")
+  respostaEm      DateTime @map("resposta_em")
+  textoResposta   String   @map("texto_resposta")
+  categorias      String[]
+  automaticaId    Int      @map("automatica_id")
+  /// "sofia" | "robo" (régua, portão, rotina)
+  automaticaPapel String   @map("automatica_papel")
+  /// a regra da régua que gerou a mensagem (`chatwoot_regua_disparo.regra`) ou null quando não se acha
+  regra           String?
+  textoAutomatico String   @map("texto_automatico")
+  minutosDepois   Int      @map("minutos_depois")
+  status          String   @default("novo")
+  criadoEm        DateTime @default(now()) @map("criado_em")
+  atualizadoEm    DateTime @default(now()) @updatedAt @map("atualizado_em")
+
+  @@unique([caixa, conversationId, respostaId])
+  @@index([caixa, respostaEm])
+  @@index([status, criadoEm])
+  @@map("chatwoot_sinal_de_erro")
+}
+
+/// Revisão diária (08/12/2026): às 7h de Belém uma amostra das mensagens automáticas de ONTEM passa por um juiz (modelo) que lê a conversa
+/// antes e depois. `veredito` = "ok" | "suspeita"; `motivos` ⊂ {fora-de-contexto, dado-nao-bate, repetida, tom-errado}. Nunca vai a grupo,
+/// clínica ou paciente: só o WhatsApp do João, atrás de chave (`REVISAO_DIARIA_WHATSAPP`).
+model ChatwootRevisaoDiaria {
+  id              Int      @id @default(autoincrement())
+  /// AAAA-MM-DD (dia de ontem em Belém)
+  dia             String
+  caixa           Int
+  conversationId  Int      @map("conversation_id")
+  mensagemId      Int      @map("mensagem_id")
+  mensagemEm      DateTime @map("mensagem_em")
+  papel           String
+  regra           String?
+  textoAutomatico String   @map("texto_automatico")
+  veredito        String
+  motivos         String[]
+  explicacao      String   @default("")
+  status          String   @default("novo")
+  criadoEm        DateTime @default(now()) @map("criado_em")
+
+  @@unique([caixa, conversationId, mensagemId])
+  @@index([dia, veredito])
+  @@map("chatwoot_revisao_diaria")
+}
+
 /// Central do João (fase 1b): menções e não lidas do WhatsApp Web PESSOAL do João que a extensão viu na LISTA de conversas (nunca
 /// abre conversa). Um chamado ABERTO por conversa (índice único parcial na migration); sinais seguintes anexam o trecho. Sem
 /// telefone: `chave_conversa` é HMAC do nome; dígitos longos do trecho e do nome viram "…1234" (`central-chamados.ts`).
