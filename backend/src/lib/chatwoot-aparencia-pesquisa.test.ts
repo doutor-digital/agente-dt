@@ -16,6 +16,7 @@ const { modoWhatsappJs } = await import('./chatwoot-modo-whatsapp.js');
 type Trecho = { ini: number; fim: number };
 const L = new Function(`return (function(){${LOGICA_PESQUISA_JS}})()`)() as {
   tira(t: unknown): string; semAcento(s: unknown): string; acharTrechos(t: unknown, q: unknown): Trecho[]; volta(i: number, n: number): number; rotuloAchado(i: number, n: number, tem: boolean): string;
+  ondeCai(p: Array<{ ini: number; len: number; real: boolean }>, ini: number, fim: number): { a: number; ao: number; b: number; bo: number } | null;
 };
 
 test('PESQUISA sem acento e sem caixa: «avaliacao» acha «AVALIAÇÃO», e os índices são os do texto ORIGINAL', () => {
@@ -68,9 +69,12 @@ test('PESQUISA JS gerado: entra no modo, só roda com html[data-dd-wap] e não u
   assert.ok(GLUE_PESQUISA_JS.includes('if (!visualWap()) { if (psAtivo) { psAtivo = false; limparPesquisa(); } return; }'));
   const bloco = js.slice(js.indexOf('var LP = (function(){'), js.indexOf('function garantirEstilo()'));
   assert.ok(bloco.length > 4000);
-  for (const proibido of ['MutationObserver', 'setTimeout', 'setInterval', 'innerHTML', 'insertAdjacentHTML', 'outerHTML', 'eval(', 'document.addEventListener', 'new Function', '`', '${', '.dispatch(', 'XMLHttpRequest', 'sendBeacon', 'localStorage', 'dispatchEvent', 'fetch(', 'axios']) assert.ok(!bloco.includes(proibido), `proibido: ${proibido}`);
+  assert.equal((bloco.match(/setTimeout\(/g) ?? []).length, 1, 'um só timer: a espera de ~150 ms depois da última tecla'); assert.equal((bloco.match(/clearTimeout\(/g) ?? []).length, 1);
+  assert.ok(/, 150\);/.test(bloco), 'espera de 150 ms');
+  for (const proibido of ['MutationObserver', 'setInterval', 'innerHTML', 'insertAdjacentHTML', 'outerHTML', 'eval(', 'document.addEventListener', 'new Function', '`', '${', '.dispatch(', 'XMLHttpRequest', 'sendBeacon', 'localStorage', 'dispatchEvent', 'fetch(', 'axios']) assert.ok(!bloco.includes(proibido), `proibido: ${proibido}`);
   assert.deepEqual([...bloco.matchAll(/(\w+(?:\.\w+)*)\.(?:post|put|patch|delete)\(/g)].map((m) => m[1]), ['window.CSS.highlights', 'window.CSS.highlights'], 'os únicos «delete» são do destaque (CSS.highlights), nunca de rede');
-  assert.deepEqual([...bloco.matchAll(/(\w+)\.click\(\)/g)].map((m) => m[1]), ['f'], 'o único clique: «Fechar» da tela do contato no celular, para a pesquisa aparecer na conversa');
+  assert.deepEqual([...bloco.matchAll(/(\w+)\.click\(\)/g)].map((m) => m[1]), ['f'], 'o único clique: o «x» da tela do contato no celular, para a pesquisa aparecer na conversa');
+  assert.ok(bloco.includes("button:has(.i-lucide-x)") && !bloco.includes('[aria-label=Fechar]'), 'o botão de fechar da tela do contato é achado pelo ícone, não pelo texto (que muda de idioma)');
   assert.doesNotThrow(() => new Function(js.replace(/^\s*<script[^>]*>|<\/script>\s*$/g, '')), 'sintaxe do JS gerado');
 });
 
@@ -79,10 +83,12 @@ type Ouvinte = (ev: Evento) => void;
 interface Evento { target: El; key?: string; shiftKey?: boolean; preventDefault(): void; stopPropagation(): void; stopImmediatePropagation(): void; tratado?: boolean }
 class El {
   attrs = new Map<string, string>(); filhos: El[] = []; parentNode: El | null = null; style: Record<string, string> = {}; className = ''; type = ''; value = ''; title = ''; placeholder = '';
-  textos: Array<{ nodeValue: string; parentElement: El }> = []; private _t = ''; ouvintes: Record<string, Ouvinte[]> = {}; focado = 0; rolou = 0;
+  textos: Array<{ nodeValue: string; parentElement: El }> = []; oculto = false; private _t = ''; ouvintes: Record<string, Ouvinte[]> = {}; focado = 0; rolou = 0;
   constructor(public tagName = 'div') {}
   get tag() { return this.tagName.toLowerCase(); }
   get parentElement() { return this.parentNode; }
+  get childElementCount() { return this.filhos.length; }
+  getClientRects() { for (let n: El | null = this; n; n = n.parentNode) if (n.oculto) return []; return [{}]; }
   get textContent(): string { return this.filhos.length ? this.filhos.map((f) => f.textContent).join('') : this._t; }
   set textContent(v: string) { this._t = v; this.filhos = []; }
   setAttribute(k: string, v: string) { this.attrs.set(k, String(v)); } getAttribute(k: string) { return this.attrs.get(k) ?? null; }
@@ -96,6 +102,9 @@ class El {
   emitir(t: string, extra: Partial<Evento> = {}) { const ev: Evento = { target: this, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {}, ...extra }; (this.ouvintes[t] ?? []).forEach((f) => f(ev)); }
   click() { this.emitir('click'); }
   casaSimples(c: string): boolean {
+    const h = /:has\(([^)]+)\)$/.exec(c);
+    if (h) { const base = c.slice(0, h.index); return this.casaSimples(base || '*') && this.desc().some((d) => d.casaSimples(h[1]!)); }
+    if (c === '*') return true;
     const m = /^([a-z0-9]*)((?:\.[\w-]+)*)((?:\[[\w-]+(?:=[^\]]*)?\])*)$/.exec(c); if (!m) return false;
     if (m[1] && m[1] !== this.tag) return false;
     for (const k of (m[2] ?? '').split('.').filter(Boolean)) if (!this.className.split(/\s+/).includes(k)) return false;
@@ -115,30 +124,38 @@ class El {
   closest(sel: string): El | null { for (let n: El | null = this; n; n = n.parentNode) for (const alt of sel.split(',')) { const comps = this.comps(alt); if (n.casa(comps, comps.length - 1)) return n; } return null; }
 }
 const el = (tag: string, cls = '', attrs: Record<string, string> = {}, filhos: El[] = []): El => { const e = new El(tag); e.className = cls; for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); filhos.forEach((f) => e.appendChild(f)); return e; };
-const balao = (...textos: string[]) => { const p = el('div', 'prose'); textos.forEach((t) => p.textos.push({ nodeValue: t, parentElement: p })); return p; };
+const balao = (...textos: string[]) => { const p = el('div', 'prose'); p.textContent = textos.join(''); textos.forEach((t) => p.textos.push({ nodeValue: t, parentElement: p })); return p; };
+// balão com texto partido em vários nós (negrito, vários parágrafos): cada parte diz o elemento onde o texto mora
+const balaoMisto = (...partes: Array<[string, string]>) => { const p = el('div', 'prose'); const pais = new Map<string, El>(); for (const [tag, t] of partes) { let e = pais.get(tag); if (!e) { e = el(tag.replace(/#\d+$/, '')); p.appendChild(e); pais.set(tag, e); } p.textos.push({ nodeValue: t, parentElement: e }); } return p; };
 
-function cena(opts: { textos?: string[][]; largura?: 'desktop' | 'celular' } = {}) {
+function cena(opts: { textos?: string[][]; largura?: 'desktop' | 'celular'; comContato?: boolean } = {}) {
   const raiz = el('div'), wrap = el('div', 'conversation-details-wrap'); raiz.appendChild(wrap);
   const acoes = el('div', 'actions--container'), linhaAcoes = el('div', '', {}, [acoes]), cab = el('div', '', { 'data-wap-cab': '' }, [linhaAcoes]); wrap.appendChild(cab);
   const painel = el('ul', 'conversation-panel'); (opts.textos ?? []).forEach((t) => painel.appendChild(balao(...t))); wrap.appendChild(painel);
   const campo = el('textarea'); wrap.appendChild(campo);
-  const destaques = new Map<string, unknown>(), apagados: string[] = [];
-  const document = { body: el('body'), documentElement: el('html'), querySelector: (s: string) => raiz.querySelector(s), querySelectorAll: (s: string) => raiz.querySelectorAll(s), createElement: (t: string) => new El(t),
+  let contato: El | null = null, fechouContato = 0;
+  if (opts.comContato) { const secao = el('section'), pn = el('div', 'max-w-sm fixed'), cab2 = el('div', 'h-12 border-b'), x = el('button', '', {}, [el('span', 'i-lucide-x')]); x.addEventListener('click', () => { fechouContato++; pn.oculto = true; }); cab2.appendChild(x); pn.appendChild(cab2); secao.appendChild(pn); raiz.appendChild(secao); contato = pn; }
+  const destaques = new Map<string, unknown>(), apagados: string[] = [], setados: string[] = [];
+  const fila: Array<{ em: number; f: () => void; id: number }> = []; let agora = 0, ids = 0;
+  const document = { body: el('body'), documentElement: el('html'), activeElement: null as El | null, querySelector: (s: string) => raiz.querySelector(s), querySelectorAll: (s: string) => raiz.querySelectorAll(s), createElement: (t: string) => new El(t),
     createTreeWalker: (r: El) => { const ns = r.textos.slice(); return { nextNode: () => ns.shift() ?? null }; } };
-  class Range { nodo: unknown; i = 0; f = 0; get startContainer() { return this.nodo as { parentElement: El }; } setStart(n: { nodeValue: string }, i: number) { if (i < 0 || i > n.nodeValue.length) throw new Error('IndexSizeError'); this.nodo = n; this.i = i; } setEnd(n: { nodeValue: string }, f: number) { if (f < 0 || f > n.nodeValue.length) throw new Error('IndexSizeError'); this.f = f; } }
+  class Range { nodo: unknown; fimNodo: unknown; i = 0; f = 0; get startContainer() { return this.nodo as { parentElement: El }; } setStart(n: { nodeValue: string }, i: number) { if (i < 0 || i > n.nodeValue.length) throw new Error('IndexSizeError'); this.nodo = n; this.i = i; } setEnd(n: { nodeValue: string }, f: number) { if (f < 0 || f > n.nodeValue.length) throw new Error('IndexSizeError'); this.fimNodo = n; this.f = f; } }
   class Highlight { itens: Range[] = []; add(r: Range) { this.itens.push(r); } }
   const ctx: Record<string, unknown> = {
-    document, location: { pathname: '/app/accounts/1/conversations/5' }, window: { CSS: { highlights: { set: (k: string, v: unknown) => destaques.set(k, v), delete: (k: string) => { apagados.push(k); destaques.delete(k); } } } },
+    document, location: { pathname: '/app/accounts/1/conversations/5' }, window: { CSS: { highlights: { set: (k: string, v: unknown) => { setados.push(k); destaques.set(k, v); }, delete: (k: string) => { apagados.push(k); destaques.delete(k); } } } },
     NodeFilter: { SHOW_TEXT: 4 }, Range, Highlight, String, Number, Object, Array, Math, RegExp, LIGADO: true, DESKTOP: opts.largura !== 'celular',
+    setTimeout: (f: () => void, ms: number) => { const id = ++ids; fila.push({ em: agora + ms, f, id }); return id; },
+    clearTimeout: (id: number) => { const i = fila.findIndex((x) => x.id === id); if (i >= 0) fila.splice(i, 1); },
   };
   vm.createContext(ctx);
   vm.runInContext(`function visualWap(){ return LIGADO; } function desktop(){ return DESKTOP; }
     var LP = (function(){${LOGICA_PESQUISA_JS}})();${GLUE_PESQUISA_JS}`, ctx);
   const passar = () => vm.runInContext('atualizarPesquisa()', ctx);
   const barra = () => raiz.querySelector('[data-wap-pesq]'), lupa = () => raiz.querySelector('[data-wap-lupa]');
-  const digitar = (q: string) => { const i = barra()!.querySelector('input')!; i.value = q; i.emitir('input'); };
+  const avancar = (ms: number) => { agora += ms; for (;;) { const i = fila.findIndex((x) => x.em <= agora); if (i < 0) break; const [t] = fila.splice(i, 1); t!.f(); } };
+  const digitar = (q: string, esperar = true) => { const i = barra()!.querySelector('input')!; i.value = q; i.emitir('input'); if (esperar) avancar(150); };
   const tecla = (key: string, alvo?: El) => { const ev: Evento = { target: alvo ?? campo, key, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() { ev.tratado = true; } }; const r = (vm.runInContext('pesquisaTeclado', ctx) as (e: Evento) => boolean)(ev); return { r, ev }; };
-  return { ctx, raiz, wrap, painel, campo, destaques, apagados, passar, barra, lupa, digitar, tecla, abrir() { passar(); lupa()!.click(); return barra()!; } };
+  return { ctx, raiz, wrap, painel, campo, destaques, apagados, setados, fila, avancar, contato: () => contato, fechouContato: () => fechouContato, document, passar, barra, lupa, digitar, tecla, abrir() { passar(); lupa()!.click(); return barra()!; } };
 }
 
 test('PESQUISA DOM — a lupa abre a pílula com o campo focado; digitar destaca todos os achados (sem acento e sem caixa) e o contador mostra o último', () => {
@@ -186,4 +203,65 @@ test('PESQUISA no modo: «Atual» limpa a pesquisa (limparAparencia) e o teclado
   assert.ok(te.indexOf('pesquisaTeclado(e)') > 0 && te.indexOf('pesquisaTeclado(e)') < te.indexOf("e.key === 'Escape' && popNaoSaiu"));
   const ps = js.slice(js.indexOf('function passar(){'));
   assert.ok(ps.includes('atualizarPesquisa()') && ps.includes('limparPesquisa()'));
+});
+
+test('PESQUISA trechos em nós de verdade: o achado que cruza nós vira começo e fim certos; a quebra entre blocos nunca é achada', () => {
+  const partes = [{ ini: 0, len: 5, real: true }, { ini: 5, len: 3, real: true }, { ini: 8, len: 8, real: true }];
+  assert.deepEqual(L.ondeCai(partes, 0, 8), { a: 0, ao: 0, b: 1, bo: 3 }, 'avali + ação');
+  assert.deepEqual(L.ondeCai(partes, 2, 4), { a: 0, ao: 2, b: 0, bo: 4 }); assert.deepEqual(L.ondeCai(partes, 5, 8), { a: 1, ao: 0, b: 1, bo: 3 });
+  assert.deepEqual(L.ondeCai(partes, 3, 12), { a: 0, ao: 3, b: 2, bo: 4 });
+  const quebra = [{ ini: 0, len: 2, real: true }, { ini: 2, len: 1, real: false }, { ini: 3, len: 2, real: true }];
+  assert.equal(L.ondeCai(quebra, 2, 3), null, 'a quebra não é achado'); assert.equal(L.ondeCai(quebra, 9, 12), null); assert.equal(L.ondeCai([], 0, 1), null);
+});
+
+test('PESQUISA DOM — não acha texto escondido: a nota de transcrição que a bolha esconde e os registros escondidos pelo modo (sem caixa na tela)', () => {
+  const c = cena({ textos: [['quero a avaliação'], ['transcrição: avaliação marcada'], ['outra avaliação']] });
+  c.painel.filhos[1]!.oculto = true; // a nota que o lote 3 esconde
+  c.painel.filhos[2]!.filhos.length; (c.painel.filhos[2]!.parentNode as El).oculto = false;
+  const b = c.abrir(); c.digitar('avaliacao');
+  assert.equal(b.querySelector('small')!.textContent, '2 de 2', 'o achado invisível não conta');
+  assert.equal((c.destaques.get('wap-achou') as { itens: unknown[] }).itens.length, 2);
+  // um nó escondido só por dentro (o elemento do texto sem caixa) também fica de fora
+  const d = cena({ textos: [['sem nada aqui']] }); const filho = el('span'); filho.oculto = true; d.painel.filhos[0]!.appendChild(filho);
+  d.painel.filhos[0]!.textos.push({ nodeValue: 'avaliação escondida', parentElement: filho });
+  d.abrir(); d.digitar('avaliacao'); assert.equal(d.barra()!.querySelector('small')!.textContent, 'nada');
+});
+
+test('PESQUISA DOM — espera ~150 ms depois da última tecla: 5 teclas, uma só busca; Enter busca na hora; campo vazio limpa na hora', () => {
+  const c = cena({ textos: [['avaliação marcada']] }); const b = c.abrir();
+  for (const q of ['a', 'av', 'ava', 'aval', 'avali']) { c.digitar(q, false); c.avancar(100); }
+  assert.equal(c.setados.filter((k) => k === 'wap-achou').length, 0, 'enquanto digita (menos de 150 ms entre as teclas) nada é buscado');
+  c.avancar(150); assert.equal(c.setados.filter((k) => k === 'wap-achou').length, 1, 'uma só busca no fim'); assert.equal(b.querySelector('small')!.textContent, '1 de 1');
+  c.digitar('av', false); b.querySelector('input')!.emitir('keydown', { key: 'Enter' } as never); assert.equal(c.setados.filter((k) => k === 'wap-achou').length, 2, 'Enter busca já'); assert.equal(c.fila.length, 0, 'a espera foi cancelada');
+  c.digitar('avali', false); c.digitar('', false); assert.equal(b.querySelector('small')!.textContent, '', 'vazio limpa na hora'); assert.equal(c.fila.length, 0);
+  c.digitar('ava', false); c.tecla('Escape', b.querySelector('input')!); assert.equal(c.fila.length, 0, 'fechar cancela a espera');
+});
+
+test('PESQUISA DOM — chegou mensagem com a pesquisa aberta: os resultados se atualizam, no mesmo achado e sem rolar a tela; sem mudança nada é refeito', () => {
+  const c = cena({ textos: [['avaliação um'], ['avaliação dois']] }); const b = c.abrir(); c.digitar('avaliacao');
+  assert.equal(b.querySelector('small')!.textContent, '2 de 2'); b.querySelector('[data-a=sobe]')!.click(); assert.equal(b.querySelector('small')!.textContent, '1 de 2');
+  const sets = c.setados.length; c.passar(); c.passar(); assert.equal(c.setados.length, sets, 'nada mudou: não busca de novo');
+  const rolou = (c.destaques.get('wap-atual') as { itens: Array<{ nodo: { parentElement: El } }> }).itens[0]!.nodo.parentElement.rolou;
+  c.painel.appendChild(balao('e a avaliação três')); c.passar();
+  assert.equal(b.querySelector('small')!.textContent, '1 de 3', 'achou a nova e ficou no mesmo');
+  assert.equal((c.destaques.get('wap-achou') as { itens: unknown[] }).itens.length, 3);
+  assert.equal((c.destaques.get('wap-atual') as { itens: Array<{ nodo: { parentElement: El } }> }).itens[0]!.nodo.parentElement.rolou, rolou, 'sem rolar a tela');
+  c.digitar('ava', false); c.painel.appendChild(balao('avaliação quatro')); c.passar(); assert.equal(b.querySelector('small')!.textContent, '1 de 3', 'digitando (espera pendente) não refaz por fora');
+});
+
+test('PESQUISA DOM — palavra partida por negrito acha inteira; texto de parágrafos diferentes não se junta', () => {
+  const c = cena(); c.painel.appendChild(balaoMisto(['span', 'quero a avali'], ['b', 'ação'], ['span#2', ' marcada']));
+  c.painel.appendChild(balaoMisto(['p', 'termina em ab'], ['p#2', 'cd começa']));
+  const b = c.abrir(); c.digitar('avaliacao'); assert.equal(b.querySelector('small')!.textContent, '1 de 1');
+  const r = (c.destaques.get('wap-achou') as { itens: Array<{ nodo: { nodeValue: string }; fimNodo: { nodeValue: string }; i: number; f: number }> }).itens[0]!;
+  assert.equal(r.nodo.nodeValue, 'quero a avali'); assert.equal(r.i, 8); assert.equal(r.fimNodo.nodeValue, 'ação'); assert.equal(r.f, 4, 'o trecho começa num nó e termina no outro');
+  c.digitar('abcd'); assert.equal(b.querySelector('small')!.textContent, 'nada', 'fim de um parágrafo + começo do outro não é um achado');
+  c.digitar('ab'); assert.equal(b.querySelector('small')!.textContent, '1 de 1'); c.digitar('cd c'); assert.equal(b.querySelector('small')!.textContent, '1 de 1');
+});
+
+test('PESQUISA DOM — fechar devolve o foco a quem abriu; no celular o «x» da tela do contato é achado pelo ícone (não pelo texto) e só no celular', () => {
+  const c = cena({ textos: [['olá']] }); c.document.activeElement = c.campo; const b = c.abrir(); assert.equal(c.campo.focado, 0);
+  c.tecla('Escape', b.querySelector('input')!); assert.equal(c.campo.focado, 1, 'o foco volta ao campo de escrever');
+  const d = cena({ textos: [['olá']], largura: 'celular', comContato: true }); d.abrir(); assert.equal(d.fechouContato(), 1, 'no celular fecha a tela do contato para a pesquisa aparecer');
+  const e = cena({ textos: [['olá']], comContato: true }); e.abrir(); assert.equal(e.fechouContato(), 0, 'no computador não fecha nada');
 });

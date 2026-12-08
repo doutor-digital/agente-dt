@@ -58,9 +58,17 @@ export const LOGICA_PESQUISA_JS = String.raw`
     }
     return out;
   }
+  // um trecho do texto JUNTO de um balão (que pode vir partido em vários nós, como «avali<b>ação</b>») vira começo e fim em nós de verdade.
+  // partes: [{ ini, len, real }] na ordem do texto (real = false é uma quebra posta entre blocos, que nunca é achada). Devolve { a, ao, b, bo } (índice da parte e posição dentro dela) ou null.
+  function ondeCai(partes, ini, fim){
+    var a = -1, b = -1, i, p;
+    for (i = 0; i < partes.length; i++) { p = partes[i]; if (p.real && a < 0 && ini >= p.ini && ini < p.ini + p.len) a = i; if (p.real && fim > p.ini && fim <= p.ini + p.len) b = i; }
+    if (a < 0 || b < 0 || b < a) return null;
+    return { a: a, ao: ini - partes[a].ini, b: b, bo: fim - partes[b].ini };
+  }
   function volta(i, n){ return n > 0 ? ((i % n) + n) % n : -1; }
   function rotuloAchado(i, n, tem){ return n > 0 ? (i + 1) + ' de ' + n : (tem ? 'nada' : ''); }
-  return { tira: tira, semAcento: semAcento, acharTrechos: acharTrechos, volta: volta, rotuloAchado: rotuloAchado };
+  return { tira: tira, semAcento: semAcento, acharTrechos: acharTrechos, ondeCai: ondeCai, volta: volta, rotuloAchado: rotuloAchado };
 `;
 
 /**
@@ -69,41 +77,68 @@ export const LOGICA_PESQUISA_JS = String.raw`
  */
 export const GLUE_PESQUISA_JS = String.raw`
   // ── PESQUISA NA CONVERSA da aparência «WhatsApp Web»: lupa, pílula, setas e destaque pela CSS Custom Highlight API ──
-  var psAtivo = false, pq = { achados: [], atual: -1, conv: null };
+  var psAtivo = false, pq = { achados: [], atual: -1, conv: null, t: null, sig: '', foco: null };
   function psNo(tag, cls, texto){ var e = document.createElement(tag); if (cls) e.className = cls; if (texto != null) e.textContent = texto; return e; }
   function psFlag(e, a, on){ if (e.hasAttribute(a) !== !!on) { if (on) e.setAttribute(a, ''); else e.removeAttribute(a); } }
   function psTira(e){ if (e && e.parentNode) e.parentNode.removeChild(e); }
   function psTodos(sel, f){ var ns = document.querySelectorAll(sel); for (var i = 0; i < ns.length; i++) f(ns[i]); }
   function psConvId(){ var m = String(location.pathname).match(/\/conversations\/(\d+)/); return m ? Number(m[1]) : null; }
+  // só conta o que aparece de verdade na tela: a nota de transcrição que a bolha esconde e os registros escondidos pelo modo não têm caixa (getClientRects vazio) e nunca são achados
+  function psVisivel(e){ return !!e && !!e.getClientRects && e.getClientRects().length > 0; }
+  var PS_BLOCO = 'p,li,div,pre,blockquote,h1,h2,h3,h4,h5,h6,td,tr';
+  // os textos visíveis de um balão, em ordem, juntos num texto só (a palavra partida por negrito continua inteira); entre blocos diferentes entra uma quebra
+  function psPartes(raiz){
+    var partes = [], txt = '', w = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT), nd, antes = null;
+    while ((nd = w.nextNode())) {
+      var pe = nd.parentElement; if (!pe || !psVisivel(pe)) continue;
+      var v = String(nd.nodeValue == null ? '' : nd.nodeValue); if (!v) continue;
+      var bl = pe.closest ? pe.closest(PS_BLOCO) : null;
+      if (partes.length && bl !== antes) { partes.push({ nd: null, ini: txt.length, len: 1, real: false }); txt += '\n'; }
+      partes.push({ nd: nd, ini: txt.length, len: v.length, real: true }); txt += v; antes = bl;
+    }
+    return { partes: partes, txt: txt };
+  }
+  // muda quando chega (ou muda) uma mensagem: com a pesquisa aberta, o laço de 1 s refaz a busca
+  function psAssinatura(){ var u = document.querySelector('ul.conversation-panel'); return u ? (u.childElementCount + ':' + String(u.textContent || '').length) : ''; }
   function psLimpaBusca(){ try { window.CSS.highlights.delete('wap-achou'); window.CSS.highlights.delete('wap-atual'); } catch (e) {} pq.achados = []; pq.atual = -1; }
-  function psVai(i){
+  function psVai(i, semRolar){
     var bar = document.querySelector('[data-wap-pesq]'), cont = bar && bar.querySelector('small'), inp = bar && bar.querySelector('input'), tem = !!(inp && LP.tira(inp.value));
     if (!pq.achados.length) { if (cont) cont.textContent = LP.rotuloAchado(0, 0, tem); return; }
     pq.atual = LP.volta(i, pq.achados.length);
     try { var h = new Highlight(); h.add(pq.achados[pq.atual]); window.CSS.highlights.set('wap-atual', h); } catch (e) {}
-    var el = pq.achados[pq.atual].startContainer.parentElement; if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    var el = pq.achados[pq.atual].startContainer.parentElement; if (el && el.scrollIntoView && !semRolar) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     if (cont) cont.textContent = LP.rotuloAchado(pq.atual, pq.achados.length, tem);
   }
-  function psBusca(q){
-    psLimpaBusca();
+  function psBusca(q, manter){
+    var velho = pq.atual; psLimpaBusca(); pq.sig = psAssinatura();
     var bar = document.querySelector('[data-wap-pesq]'); if (!bar) return;
     var cont = bar.querySelector('small'), qq = LP.tira(q); psFlag(bar, 'data-tem', !!LP.semAcento(qq));
     if (!LP.semAcento(qq)) { if (cont) cont.textContent = ''; return; }
     var lista = document.querySelectorAll('ul.conversation-panel .prose, ul.conversation-panel [data-wap-tr]');
     for (var i = 0; i < lista.length; i++) {
-      var w = document.createTreeWalker(lista[i], NodeFilter.SHOW_TEXT), nd;
-      while ((nd = w.nextNode())) {
-        var ts = LP.acharTrechos(nd.nodeValue, qq);
-        for (var k = 0; k < ts.length; k++) { try { var r = new Range(); r.setStart(nd, ts[k].ini); r.setEnd(nd, ts[k].fim); pq.achados.push(r); } catch (e) {} } // um trecho que não cabe no nó é pulado, nunca derruba a busca
+      if (!psVisivel(lista[i])) continue;
+      var pt = psPartes(lista[i]); if (!pt.txt) continue;
+      var ts = LP.acharTrechos(pt.txt, qq);
+      for (var k = 0; k < ts.length; k++) {
+        var o = LP.ondeCai(pt.partes, ts[k].ini, ts[k].fim); if (!o) continue;
+        try { var r = new Range(); r.setStart(pt.partes[o.a].nd, o.ao); r.setEnd(pt.partes[o.b].nd, o.bo); pq.achados.push(r); } catch (e) {} // um trecho que não cabe no nó é pulado, nunca derruba a busca
       }
     }
     try { var h = new Highlight(); for (var j = 0; j < pq.achados.length; j++) h.add(pq.achados[j]); window.CSS.highlights.set('wap-achou', h); } catch (e) {}
-    psVai(pq.achados.length - 1);
+    if (manter && velho >= 0 && pq.achados.length) psVai(Math.min(velho, pq.achados.length - 1), true); // mensagem nova com a pesquisa aberta: fica no mesmo achado, sem rolar a tela
+    else psVai(pq.achados.length - 1);
   }
-  function psFechaPesquisa(){ psLimpaBusca(); psTodos('[data-wap-pesq]', psTira); }
+  function psParaEspera(){ if (pq.t) { clearTimeout(pq.t); pq.t = null; } }
+  function psFechaPesquisa(){
+    psParaEspera(); psLimpaBusca();
+    var tinha = document.querySelector('[data-wap-pesq]'); psTodos('[data-wap-pesq]', psTira);
+    var f = pq.foco; pq.foco = null; if (tinha && f && f.focus && f.parentNode) { try { f.focus(); } catch (e) {} } // devolve o foco a quem abriu a pesquisa
+  }
   function psAbrePesquisa(){
     var wrap = document.querySelector('.conversation-details-wrap'); if (!wrap) return;
-    var f = document.querySelector('section > div.max-w-sm.fixed button[aria-label=Fechar]'); if (f && !desktop() && f.click) f.click();
+    if (!document.querySelector('[data-wap-pesq]')) pq.foco = document.activeElement || null;
+    // no celular a tela do contato cobre a conversa: o «x» dela (pelo ícone, não pelo texto, que muda de idioma) a fecha. O Chatwoot grava essa preferência do painel no perfil de quem usa
+    var f = document.querySelector('section > div.max-w-sm.fixed .h-12.border-b button:has(.i-lucide-x)'); if (f && !desktop() && f.click) f.click();
     var bar = wrap.querySelector('[data-wap-pesq]');
     if (!bar) {
       bar = psNo('div'); bar.setAttribute('data-wap-pesq', '');
@@ -114,8 +149,9 @@ export const GLUE_PESQUISA_JS = String.raw`
       desce.type = 'button'; desce.setAttribute('data-a', 'desce'); desce.title = 'Próximo'; desce.setAttribute('aria-label', 'Próximo resultado');
       cont.setAttribute('role', 'status');
       pill.appendChild(fecha); pill.appendChild(inp); pill.appendChild(cont); pill.appendChild(sobe); pill.appendChild(desce); bar.appendChild(pill);
-      inp.addEventListener('input', function(){ psBusca(inp.value); });
-      inp.addEventListener('keydown', function(e){ if (e.key === 'Enter') psVai(pq.atual + (e.shiftKey ? 1 : -1)); });
+      // espera ~150 ms depois da última tecla antes de buscar (conversa grande trava a cada tecla); campo vazio limpa na hora
+      inp.addEventListener('input', function(){ psParaEspera(); if (!LP.semAcento(LP.tira(inp.value))) { psBusca(inp.value); return; } pq.t = setTimeout(function(){ pq.t = null; psBusca(inp.value); }, 150); });
+      inp.addEventListener('keydown', function(e){ if (e.key === 'Enter') { if (pq.t) { psParaEspera(); psBusca(inp.value); return; } psVai(pq.atual + (e.shiftKey ? 1 : -1)); } });
       fecha.addEventListener('click', psFechaPesquisa);
       sobe.addEventListener('click', function(){ psVai(pq.atual - 1); });
       desce.addEventListener('click', function(){ psVai(pq.atual + 1); });
@@ -151,6 +187,10 @@ export const GLUE_PESQUISA_JS = String.raw`
     psAtivo = true;
     try { psLupa(); } catch (e) {}
     var id = psConvId(); if (id !== pq.conv) { pq.conv = id; try { psFechaPesquisa(); } catch (e) {} }
+    try { // pesquisa aberta e chegou mensagem (ou a transcrição entrou no balão): refaz a busca sem esperar a próxima tecla
+      var bar = document.querySelector('[data-wap-pesq]'), inp = bar && bar.querySelector('input');
+      if (inp && !pq.t && LP.semAcento(LP.tira(inp.value)) && psAssinatura() !== pq.sig) psBusca(inp.value, true);
+    } catch (e) {}
   }
 `;
 
