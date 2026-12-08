@@ -59,8 +59,9 @@ function preparar(c: Record<string, unknown> = conversa(), linhas = [linha('a', 
   cw.conversaStatus = 200;
   cw.mensagensStatus = 200;
   consultas = [];
-  portaDoHistorico.linhas = async (conta, chave) => {
-    consultas.push([conta, chave]);
+  portaDoHistorico.unidadeDaCaixa = (caixa) => (caixa === 3 ? 'clinica-a' : undefined);
+  portaDoHistorico.linhas = async (conta, unidade, chave) => {
+    consultas.push([conta, `${unidade}/${chave}`]);
     return linhas;
   };
 }
@@ -101,7 +102,7 @@ test('o telefone vem da CONVERSA (chave da conta + telefone), e um telefone no p
   const r = resp();
   await historicoConversaHandler(req({ conversa: '31', telefone: '5599888887777', fone: '5599888887777' }), asRes(r));
   assert.equal(r.codigo, 200);
-  assert.deepEqual(consultas, [[1, '5511999990001']]);
+  assert.deepEqual(consultas, [[1, 'clinica-a/5511999990001']]);
 });
 
 test('devolve só o que veio ANTES da 1ª mensagem do Atende, sem telefone nem id, sem cache e só leitura (nenhuma escrita no Chatwoot)', async () => {
@@ -188,4 +189,26 @@ test('primeiraMensagem: ignora atividade e lixo; desempata pelo menor id', () =>
   assert.equal(primeiraMensagem(undefined), null);
   assert.equal(primeiraMensagem([nativa(1, 100, 2)]), null);
   assert.deepEqual(primeiraMensagem([nativa(5, 200), nativa(3, 100), nativa(2, 100, 3), nativa(1, 50, 2), { id: 'x' }]), { corte: 100, primeira: 2 });
+});
+
+test('caixa de nenhuma unidade (ex.: treinamento): vazio, e o banco nem é consultado (o histórico é da clínica que o importou, não da conta toda)', async () => {
+  preparar({ ...conversa(), inbox_id: 99 });
+  const r = resp();
+  await historicoConversaHandler(req({ conversa: '31' }), asRes(r));
+  assert.equal(r.codigo, 200);
+  assert.deepEqual(r.corpo.mensagens, []);
+  assert.deepEqual(consultas, []);
+});
+
+test('conversa ainda sem mensagem: o «sem corte» não fica guardado (a 1ª mensagem chega logo)', async () => {
+  preparar();
+  cw.mensagens = [];
+  const r = resp();
+  await historicoConversaHandler(req({ conversa: '31' }), asRes(r));
+  assert.equal(r.codigo, 200);
+  cw.mensagens = [nativa(900, CORTE + 60), nativa(901, CORTE)];
+  const r2 = resp();
+  await historicoConversaHandler(req({ conversa: '31' }), asRes(r2));
+  assert.equal(r2.corpo.corte, CORTE, 'a 2ª leitura refaz o corte em vez de repetir o vazio guardado');
+  assert.equal(cw.consultasDeMensagens, 2);
 });

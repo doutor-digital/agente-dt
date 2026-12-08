@@ -58,6 +58,7 @@ ja_formatados = 0
 sem_valor = 0
 invalidos = 0
 bak = MODO == 'aplicar' ? File.open(BACKUP, 'a') : nil
+bak&.sync = true # cada linha de backup vai ao disco ANTES do update do contato
 escopo.find_each(batch_size: 500) do |c|
   vistos += 1
   atual = c.custom_attributes || {}

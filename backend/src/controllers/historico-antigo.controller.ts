@@ -5,7 +5,8 @@
  * É dado de saúde, então o acesso é o MESMO do botão «Pausar a Sofia» e da assistente (X-CW-Token/Client/Uid, o login do Chatwoot da própria pessoa):
  *  1. o login é conferido no `/profile` do Chatwoot e a pessoa tem de ser MEMBRO da conta pedida (senão 401/403, e a mesma resposta para conta que não existe);
  *  2. a conversa é lida COM O LOGIN DELA: se o Chatwoot não a mostra para ela (outra caixa, outra conta, não existe), 404 — só se alcança o histórico de quem ela já vê no CRM;
- *  3. o telefone vem da conversa lida (nunca do pedido) e a tabela é pesquisada pela conta + o telefone: nunca se chega ao histórico de outra conta.
+ *  3. o telefone vem da conversa lida (nunca do pedido) e a tabela é pesquisada pela conta + a UNIDADE dona da caixa da conversa + o telefone: nunca se chega ao histórico de outra
+ *     conta nem de outra clínica da mesma conta (caixa que nenhuma unidade tem = sem histórico).
  * A resposta não leva telefone nem id de fonte: só `{ em, autor, tipo, texto }` por mensagem.
  *
  * O CORTE (só o que veio ANTES da 1ª mensagem da conversa no Atende) usa a mais antiga das mensagens do Chatwoot: `messages?after=0` devolve as 100 mais antigas (medido em produção:
@@ -15,6 +16,7 @@ import type { Request, Response } from 'express';
 import { logger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { chamar } from '../mcp-remoto/chatwoot.js';
+import { unidadeDaCaixa } from '../lib/chatwoot-unidades.js';
 import { chaveDoFoneHistorico, montarHistorico, type LinhaDoHistorico, type FonteDoHistorico, type AutorDoHistorico, type TipoDoHistorico } from '../lib/chatwoot-historico-antigo.js';
 import { leituraComLogin } from './assistente.controller.js';
 import { sessaoDaAtendente } from './funil.controller.js';
@@ -24,14 +26,19 @@ export const historicoAntigoLigado = (env: NodeJS.ProcessEnv = process.env): boo
 
 /** Onde as linhas moram (um objeto para o teste trocar). */
 export const portaDoHistorico = {
-  async linhas(contaId: number, foneChave: string): Promise<LinhaDoHistorico[]> {
+  /** A unidade dona da caixa da conversa: o histórico é da CLÍNICA que o importou, não da conta inteira (várias unidades dividem a conta 1 do Chatwoot). */
+  unidadeDaCaixa(caixa: number): string | undefined {
+    return Number.isInteger(caixa) ? unidadeDaCaixa(caixa) : undefined;
+  },
+  async linhas(contaId: number, unidade: string, foneChave: string): Promise<LinhaDoHistorico[]> {
+    // as MAIS NOVAS primeiro (as mais próximas do corte são as que importam); volta em ordem de data
     const r = await prisma.chatwootHistoricoAntigo.findMany({
-      where: { contaId, foneChave },
+      where: { contaId, unidade, foneChave },
       select: { fonte: true, idExterno: true, foneChave: true, enviadaEm: true, autor: true, tipo: true, texto: true, detalhe: true },
-      orderBy: { enviadaEm: 'asc' },
+      orderBy: { enviadaEm: 'desc' },
       take: 20_000,
     });
-    return r.map((x) => ({ ...x, fonte: x.fonte as FonteDoHistorico, autor: x.autor as AutorDoHistorico, tipo: x.tipo as TipoDoHistorico }));
+    return r.reverse().map((x) => ({ ...x, fonte: x.fonte as FonteDoHistorico, autor: x.autor as AutorDoHistorico, tipo: x.tipo as TipoDoHistorico }));
   },
 };
 
@@ -100,8 +107,13 @@ export async function historicoConversaHandler(req: Request, res: Response): Pro
     res.json(vazio); // Instagram, Messenger, contato sem telefone: não há como casar o paciente
     return;
   }
+  const unidade = portaDoHistorico.unidadeDaCaixa(Number((bruta as { inbox_id?: unknown } | null)?.inbox_id));
+  if (!unidade) {
+    res.json(vazio); // caixa de nenhuma unidade (ex.: de treinamento): sem dono do histórico, sem histórico
+    return;
+  }
   try {
-    const linhas = await portaDoHistorico.linhas(conta, chave);
+    const linhas = await portaDoHistorico.linhas(conta, unidade, chave);
     if (!linhas.length) {
       res.json(vazio);
       return;
@@ -118,8 +130,11 @@ export async function historicoConversaHandler(req: Request, res: Response): Pro
         return;
       }
       c = { ate: Date.now() + CORTE_VALE_MS, corte: p?.corte ?? null, primeira: p?.primeira ?? null };
-      if (cortes.size > 2000) cortes.clear();
-      cortes.set(k, c);
+      if (p) {
+        // conversa ainda sem mensagem: o corte não existe ainda e a 1ª mensagem chega logo; guardar o «sem corte» mostraria o histórico sem corte por 5 min
+        if (cortes.size > 2000) cortes.clear();
+        cortes.set(k, c);
+      }
     }
     const m = montarHistorico(linhas, c.corte === null ? null : new Date(c.corte * 1000));
     res.json({ mensagens: m.itens, primeira: c.primeira, corte: c.corte, truncado: m.truncado });

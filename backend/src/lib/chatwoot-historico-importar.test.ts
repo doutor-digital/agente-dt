@@ -101,3 +101,12 @@ test('Kommo: com conversa, grava no telefone do cartão', async () => {
   assert.equal(r.telefones, 1);
   assert.equal(r.semConversa, 0);
 });
+
+test('--ate: só entra o que foi enviado ANTES da entrada da unidade no Atende (o resto já é nativo e voltaria repetido)', async () => {
+  const porta = portaKapsoDePaginas({ '111': [[msg('a'), msg('b')]] });
+  const antes = await importarKapso({ contaId: 1, unidade: 'u', gravador: null, porta, numeros: ['111'], ate: new Date(1790000000 * 1000) });
+  assert.equal(antes.importaveis, 0);
+  assert.deepEqual(antes.descartadas, { depois_do_corte: 2 });
+  const depois = await importarKapso({ contaId: 1, unidade: 'u', gravador: null, porta, numeros: ['111'], ate: new Date(1790000001 * 1000) });
+  assert.equal(depois.importaveis, 2);
+});

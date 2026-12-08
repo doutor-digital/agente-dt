@@ -5,10 +5,11 @@
 #
 #   bash ops/historico-antigo-crm-joao.sh --tabela            # 1º (uma vez): cria a tabela (CREATE IF NOT EXISTS; repetir é seguro)
 #   bash ops/historico-antigo-crm-joao.sh --seco              # 2º: lê e CONTA, sem gravar
-#   bash ops/historico-antigo-crm-joao.sh --gravar            # 3º: importa (idempotente: repetir só acrescenta o novo)
+#   bash ops/historico-antigo-crm-joao.sh --gravar --ate=2026-12-08T00:00:00Z   # 3º: importa (idempotente: repetir só acrescenta o novo)
+#       --ate = o instante em que a unidade ENTROU no Atende (a mais antiga mensagem da conta no Chatwoot): só entra o que foi enviado antes dele. OBRIGATÓRIO no --gravar.
 #   Kommo (só depois do token novo, com permissão de chats; o arquivo de cartões fica na VPS, ver o cabeçalho de historico-antigo-importar.ts):
 #   bash ops/historico-antigo-crm-joao.sh --seco --fontes=kommo --leads=/tmp/leads.jsonl --limite-leads=50
-#   opções: --fontes=kapso,sofia (padrão)  --leads=<arquivo no contêiner>  --limite-leads=N
+#   opções: --fontes=kapso,sofia (padrão)  --leads=<arquivo no contêiner>  --limite-leads=N  --ate=AAAA-MM-DDTHH:MM:SSZ
 #   variáveis: CONTA (1), UNIDADE (doutor-hernia-parauapebas), KAPSO_NUMEROS (os dois números de Parauapebas), SOFIA_UNIDADES, VPS, CHAVE_SSH
 # Pré-requisito do --seco/--gravar: o deploy do PR já ter subido (o script recusa, dizendo o motivo, se o contêiner não tiver o arquivo) e a tabela criada.
 set -euo pipefail
@@ -27,13 +28,14 @@ MODO=""; EXTRA=""
 for a in "$@"; do
   case "$a" in
     --tabela|--seco|--gravar) [ -z "$MODO" ] || { echo "use só um de --tabela, --seco, --gravar"; exit 2; }; MODO="$a" ;;
-    --fontes=*|--leads=*|--limite-leads=*)
-      [[ "$a" =~ ^--fontes=(kapso|sofia|kommo)(,(kapso|sofia|kommo))*$ || "$a" =~ ^--leads=/[A-Za-z0-9._/-]{1,100}$ || "$a" =~ ^--limite-leads=[0-9]{1,6}$ ]] || { echo "opção inválida: $a"; exit 2; }
+    --fontes=*|--leads=*|--limite-leads=*|--ate=*)
+      [[ "$a" =~ ^--fontes=(kapso|sofia|kommo)(,(kapso|sofia|kommo))*$ || "$a" =~ ^--leads=/[A-Za-z0-9._/-]{1,100}$ || "$a" =~ ^--limite-leads=[0-9]{1,6}$ || "$a" =~ ^--ate=20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { echo "opção inválida: $a"; exit 2; }
       EXTRA+=" $(printf '%q' "$a")" ;;
-    *) echo "opção inválida: $a (use --tabela, --seco ou --gravar; opcionais --fontes= --leads= --limite-leads=)"; exit 2 ;;
+    *) echo "opção inválida: $a (use --tabela, --seco ou --gravar; opcionais --fontes= --leads= --limite-leads= --ate=)"; exit 2 ;;
   esac
 done
 [ -n "$MODO" ] || { echo "diga o que fazer: --tabela, --seco ou --gravar"; exit 2; }
+if [ "$MODO" = "--gravar" ] && [[ "$EXTRA" != *"--ate="* ]]; then echo "RECUSO: --gravar exige --ate=<instante em que a unidade entrou no Atende> (sem isso entrariam mensagens que já são nativas)."; exit 2; fi
 
 AGENTE="A=\$(docker ps --filter 'name=ddagent_agent' --format '{{.CreatedAt}}|{{.ID}}' | sort -r | head -1 | cut -d'|' -f2); [ -n \"\$A\" ] || { echo 'ERRO: não achei o contêiner ddagent_agent'; exit 1; }"
 
