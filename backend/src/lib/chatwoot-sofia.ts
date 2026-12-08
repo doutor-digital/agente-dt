@@ -772,6 +772,9 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
     logger.warn({ conversa: p.conversa, erro: r.error, mensagem: 'message' in r ? r.message : undefined }, 'chatwoot-sofia: a rodada falhou');
     // as ferramentas podem já ter gravado (consulta marcada, Pix gerado) antes de o modelo falhar: quem chama precisa saber, para avisar a equipe
     if (!feitas.length) return null;
+    // LIMITE CONHECIDO: se o modelo falha DEPOIS de `marcar_nao_paciente` (tipo fornecedor), a conversa é marcada e a Sofia cala sem a frase fixa — o fornecedor não recebe o
+    // «vou passar para a gestão». A nota da marcação já mostra «não respondeu e parou» e a gestão lê a conversa. Não se manda a frase aqui: a rodada falhou e o texto do código
+    // só sai junto da marcação conferida pelo envio (chatwoot-ia.ts).
     return {
       resposta: '',
       acoes: feitas.map((a) => ({ tool: a.tool, args: a.args })),

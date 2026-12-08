@@ -8,6 +8,7 @@ import { decidirTrava, turnoDoComprovante } from '../agent/confirmacao-so-com-cr
 import { buildTools } from '../agent/tools.js';
 import type { TraceRecorder } from '../agent/trace-recorder.js';
 import { env } from '../lib/env.js';
+import { comChavesDoCaso } from './chaves-do-caso.js';
 import { prisma } from '../lib/prisma.js';
 import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.js';
 import { createChatModel } from '../services/openai.service.js';
@@ -183,6 +184,14 @@ export function modeloDaUnidade(
 }
 
 export async function rodarCaso(
+  caso: Caso,
+  ctx: { outrasUnidades: OutraUnidade[]; promptDaUnidade?: boolean; classificar?: Classificar },
+): Promise<ResultadoDoCaso> {
+  // chaves por unidade que o caso exige (ex.: `nao-paciente-tipos`): ligadas só durante o caso
+  return comChavesDoCaso(caso, () => rodarCasoComAsChaves(caso, ctx));
+}
+
+async function rodarCasoComAsChaves(
   caso: Caso,
   ctx: { outrasUnidades: OutraUnidade[]; promptDaUnidade?: boolean; classificar?: Classificar },
 ): Promise<ResultadoDoCaso> {

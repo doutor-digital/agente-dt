@@ -1,7 +1,9 @@
 import { limiteDeRecursao } from '../agent/validar-antes-de-enviar.js';
 import { semTravessao } from '../lib/sem-travessao.js';
 import type { Request, Response } from 'express';
-import { HumanMessage } from '@langchain/core/messages';
+import { HumanMessage, type BaseMessage } from '@langchain/core/messages';
+import { respostaDoSalesbot } from '../lib/resposta-do-salesbot.js';
+import { tiposNaoPacienteLigado } from '../lib/nao-paciente-tipos.js';
 import type { Unit } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
@@ -240,9 +242,8 @@ export async function handleSalesbotWebhook(req: Request, res: Response): Promis
         payload: { leadId, tipo: vazou.tipo, trecho: vazou.trecho, reply: decisao },
       });
     }
-    const pronta = vazou
-      ? ''
-      : decisao || 'Recebi sua mensagem, tô só verificando com a equipe um instante 🙏';
+    // o que sai: ver `respostaDoSalesbot` (equipe marcada = nada, nem a reserva; fornecedor = a frase fixa e só ela)
+    const pronta = respostaDoSalesbot({ decisao, vazou: !!vazou, mensagensDoTurno: (result.messages ?? []) as BaseMessage[], tiposLigado: tiposNaoPacienteLigado(unit.slug) });
     // Pausaram o cartão (ou a equipe escreveu) enquanto o modelo pensava: a resposta não sai.
     const travou = pronta
       ? await travaAntesDeEnviar({

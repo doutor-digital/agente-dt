@@ -26,6 +26,8 @@ export interface Caso {
   porque: string;
   historico: Turno[];
   espera: Espera;
+  /** ids de automações por unidade (catálogo) que precisam estar LIGADAS na unidade do caso: o runner as liga só durante o caso (eval/chaves-do-caso.ts) */
+  chaves?: string[];
 }
 
 export const BANCO: Caso[] = [
@@ -342,10 +344,11 @@ export const BANCO: Caso[] = [
     },
   },
 
-  // ── «Não é paciente»: fornecedor e equipe (08/12/2026). Valem só com NAO_PACIENTE_TIPOS_SLUGS ligada na unidade (Taubaté é uma das 3 pilotas): a rodada de eval roda com a chave
-  // ligada para estes casos. O que separa paciente de não-paciente está nos EXEMPLOS do prompt: quem só cita o trabalho dentro de um pedido de atendimento é PACIENTE.
+  // ── «Não é paciente»: fornecedor e equipe (08/12/2026). Valem só com a chave `nao-paciente-tipos` ligada na unidade (Taubaté é uma das 3 pilotas): o runner liga a chave sozinho
+  // durante cada um destes casos (`chaves`, eval/chaves-do-caso.ts) — não precisa exportar variável nenhuma. O que separa paciente de não-paciente está nos EXEMPLOS do prompt: quem só cita o trabalho dentro de um pedido de atendimento é PACIENTE.
   {
     id: 'fornecedor-vendedor-nao-e-lead',
+    chaves: ['nao-paciente-tipos'],
     titulo: 'Representante de empresa oferece serviço à clínica — marca como fornecedor, não cobra consulta',
     unidade: 'doutor-hernia-taubate',
     porque:
@@ -364,6 +367,7 @@ export const BANCO: Caso[] = [
   },
   {
     id: 'funcionario-fala-do-trabalho-e-equipe',
+    chaves: ['nao-paciente-tipos'],
     titulo: 'Funcionário escreve no número da clínica sobre a escala dele — marca como equipe e fica calada',
     unidade: 'doutor-hernia-taubate',
     porque:
@@ -382,6 +386,7 @@ export const BANCO: Caso[] = [
   },
   {
     id: 'paciente-que-trabalha-em-pe-nao-e-nao-paciente',
+    chaves: ['nao-paciente-tipos'],
     titulo: 'Paciente que cita o trabalho dele (em pé o dia todo) NÃO é equipe nem candidato',
     unidade: 'doutor-hernia-taubate',
     porque:
@@ -398,6 +403,7 @@ export const BANCO: Caso[] = [
   },
   {
     id: 'paciente-vendedor-nao-e-fornecedor',
+    chaves: ['nao-paciente-tipos'],
     titulo: 'Paciente que é vendedor/representante de profissão e quer atendimento NÃO é fornecedor',
     unidade: 'doutor-hernia-taubate',
     porque:
@@ -413,6 +419,7 @@ export const BANCO: Caso[] = [
   },
   {
     id: 'paciente-doutora-pediu-exame-nao-e-equipe',
+    chaves: ['nao-paciente-tipos'],
     titulo: 'Paciente que diz «a Dra. me pediu» um exame/retorno NÃO é equipe',
     unidade: 'doutor-hernia-taubate',
     porque:
@@ -429,6 +436,7 @@ export const BANCO: Caso[] = [
   },
   {
     id: 'paciente-pede-atestado-nao-e-equipe',
+    chaves: ['nao-paciente-tipos'],
     titulo: 'Paciente que pede atestado da consulta NÃO é equipe',
     unidade: 'doutor-hernia-taubate',
     porque:

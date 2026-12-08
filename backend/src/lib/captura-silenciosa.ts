@@ -29,6 +29,7 @@ import { dataLocalISO } from './feriados.js';
 import { fusoDaUnidade } from './fuso.js';
 import { normalizar } from './franquia-sync.js';
 import { ETIQUETA_CURRICULO } from './nao-paciente.js';
+import { PERFIL_DO_TIPO } from './nao-paciente-tipos.js';
 import { carregarFunis, type Funis } from './franquia-sync-worker.js';
 import { GANHO, PERDIDO, CAMPOS_DO_ANUNCIO, escondidoEm, ehCabecalho, vazioNoCartao } from './ponte-guia.js';
 import type { DefinicaoDeCampo } from './ponte-ligacao.js';
@@ -178,6 +179,8 @@ export function porQueNaoCapturar(e: EntradaDasExclusoes): string | null {
   if (lead.pipeline_id !== funis.comercialId) return 'fora do funil COMERCIAL';
   if (lead.status_id === GANHO || lead.status_id === PERDIDO || lead.closed_at) return 'cartão fechado (GANHO/PERDIDO)';
   if (temEtiqueta(lead, ETIQUETA_CURRICULO)) return 'currículo (não é paciente)';
+  if (temEtiqueta(lead, PERFIL_DO_TIPO.fornecedor.etiquetaKommo)) return 'fornecedor (não é paciente)';
+  if (temEtiqueta(lead, PERFIL_DO_TIPO.equipe.etiquetaKommo)) return 'equipe da clínica (não é paciente)';
   return null;
 }
 

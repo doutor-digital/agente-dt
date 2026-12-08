@@ -223,6 +223,8 @@ test('exclusões: TRATAMENTO, fora do COMERCIAL, fechado e currículo', () => {
   assert.match(porQueNaoCapturar({ lead: lead({ status_id: 143 }), funis }) ?? '', /fechado/);
   assert.match(porQueNaoCapturar({ lead: lead({ closed_at: 1760000000 }), funis }) ?? '', /fechado/);
   assert.match(porQueNaoCapturar({ lead: lead({ _embedded: { tags: [{ id: 1, name: 'CURRÍCULO' }], contacts: [] } }), funis }) ?? '', /currículo/);
+  assert.match(porQueNaoCapturar({ lead: lead({ _embedded: { tags: [{ id: 2, name: 'FORNECEDOR' }], contacts: [] } }), funis }) ?? '', /fornecedor/);
+  assert.match(porQueNaoCapturar({ lead: lead({ _embedded: { tags: [{ id: 3, name: 'EQUIPE' }], contacts: [] } }), funis }) ?? '', /equipe/);
   assert.equal(porQueNaoCapturar({ lead: lead(), funis }), null);
 });
 
