@@ -3,12 +3,12 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AIMessage, HumanMessage, ToolMessage } from '@langchain/core/messages';
+import { AIMessage, HumanMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import { RESPOSTA_DE_RESERVA_DO_SALESBOT, respostaDoSalesbot } from './resposta-do-salesbot.js';
 import { FRASE_FORNECEDOR } from './nao-paciente-tipos.js';
 
 const turno = (tipo: 'curriculo' | 'fornecedor' | 'equipe' | null, resultado = 'OK') => {
-  const msgs = [new HumanMessage('mensagem do contato'), new AIMessage({ content: '', tool_calls: tipo ? [{ id: 't1', name: 'marcar_nao_paciente', args: { tipo } }] : [] })];
+  const msgs: BaseMessage[] = [new HumanMessage('mensagem do contato'), new AIMessage({ content: '', tool_calls: tipo ? [{ id: 't1', name: 'marcar_nao_paciente', args: { tipo } }] : [] })];
   if (tipo) msgs.push(new ToolMessage({ content: `${resultado} [tipo:${tipo}] — conversa marcada`, name: 'marcar_nao_paciente', tool_call_id: 't1' }));
   msgs.push(new AIMessage('texto final do modelo'));
   return msgs;

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { comChavesDoCaso } from './chaves-do-caso.js';
 import { BANCO } from './banco.js';
 import { tiposNaoPacienteLigado } from '../lib/nao-paciente-tipos.js';
+import { _esquecerOBancoParaTeste, _semearParaTeste } from '../lib/automacoes-estado.js';
 
 const VAR = 'NAO_PACIENTE_TIPOS_SLUGS';
 
@@ -62,4 +63,23 @@ test('os 6 casos de «não é paciente» do banco pedem a chave e são de Taubat
   const ids = BANCO.filter((c) => c.chaves?.includes('nao-paciente-tipos')).map((c) => c.id);
   assert.equal(ids.length, 6);
   for (const c of BANCO.filter((c) => c.chaves)) assert.equal(c.unidade, 'doutor-hernia-taubate');
+});
+
+test('estado GRAVADO na tela vence a variável: se a unidade do caso tem «desligado» gravado, o caso falha claro em vez de rodar com o recurso desligado', async () => {
+  try {
+    _semearParaTeste([{ slug: 'doutor-hernia-taubate', automacao: 'nao-paciente-tipos', estado: 'desligado' }]);
+    let rodou = false;
+    await assert.rejects(
+      () => comChavesDoCaso({ unidade: 'doutor-hernia-taubate', chaves: ['nao-paciente-tipos'] }, async () => { rodou = true; }),
+      /desligado.*vence a variável/,
+    );
+    assert.equal(rodou, false);
+    assert.equal(process.env[VAR], undefined, 'falhou antes de mexer na variável');
+    // linha «ligado» gravada: roda normal
+    _semearParaTeste([{ slug: 'doutor-hernia-taubate', automacao: 'nao-paciente-tipos', estado: 'ligado' }]);
+    await comChavesDoCaso({ unidade: 'doutor-hernia-taubate', chaves: ['nao-paciente-tipos'] }, async () => { rodou = true; });
+    assert.equal(rodou, true);
+  } finally {
+    _esquecerOBancoParaTeste();
+  }
 });

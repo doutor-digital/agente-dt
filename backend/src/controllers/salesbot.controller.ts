@@ -2,8 +2,6 @@ import { limiteDeRecursao } from '../agent/validar-antes-de-enviar.js';
 import { semTravessao } from '../lib/sem-travessao.js';
 import type { Request, Response } from 'express';
 import { HumanMessage, type BaseMessage } from '@langchain/core/messages';
-import { respostaDoSalesbot } from '../lib/resposta-do-salesbot.js';
-import { tiposNaoPacienteLigado } from '../lib/nao-paciente-tipos.js';
 import type { Unit } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
@@ -23,6 +21,8 @@ import { blocoDaConversaOficial } from '../lib/conversa-oficial.js';
 import { entregarAnexosDoTurno, lerAnexosDoTurno } from '../lib/anexos-do-turno.js';
 import { neutralizarMarcasDoSistema } from '../lib/comprovante-pix.js';
 import { detectarVazamento, explicarVazamento } from '../services/vazamento.js';
+import { respostaDoSalesbot } from '../lib/resposta-do-salesbot.js';
+import { tiposNaoPacienteLigado } from '../lib/nao-paciente-tipos.js';
 
 const payloadSchema = z
   .object({

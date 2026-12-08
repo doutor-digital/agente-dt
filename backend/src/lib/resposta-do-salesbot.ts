@@ -14,7 +14,7 @@
  */
 import type { BaseMessage } from '@langchain/core/messages';
 import { naoPacienteMarcadoNoTurno } from '../agent/repeticao.js';
-import { FRASE_FORNECEDOR } from './nao-paciente-tipos.js';
+import { textoDoNaoPaciente } from './nao-paciente-tipos.js';
 
 export const RESPOSTA_DE_RESERVA_DO_SALESBOT = 'Recebi sua mensagem, tô só verificando com a equipe um instante 🙏';
 
@@ -30,8 +30,9 @@ export function respostaDoSalesbot(a: {
 }): string {
   if (a.vazou) return '';
   const tipo = a.tiposLigado ? naoPacienteMarcadoNoTurno(a.mensagensDoTurno) : null;
-  if (tipo === 'equipe') return '';
-  if (tipo === 'fornecedor') return FRASE_FORNECEDOR;
-  if (tipo === 'curriculo') return a.decisao;
+  // O texto por tipo vem do MESMO lugar que o grafo usa (`PERFIL_DO_TIPO`): fornecedor = a frase fixa (mesmo se o grafo não a trouxe), equipe = nada, candidato = o do modelo.
+  if (tipo === 'fornecedor' || tipo === 'equipe') return textoDoNaoPaciente(tipo, a.decisao);
+  // Candidato (currículo): vale o texto do modelo; vazio NÃO vira a reserva. Sem a chave isso fica como era antes (a reserva), para não mexer em unidade fora do piloto.
+  if (tipo === 'curriculo') return textoDoNaoPaciente(tipo, a.decisao);
   return a.decisao || RESPOSTA_DE_RESERVA_DO_SALESBOT;
 }
