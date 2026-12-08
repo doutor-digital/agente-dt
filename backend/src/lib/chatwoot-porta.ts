@@ -20,6 +20,8 @@ export interface ConversaLida {
    * tem o atributo `interno` marcado. A Sofia não responde.
    */
   interno: boolean;
+  /** o contato do Chatwoot (id) dono da conversa: o contexto do paciente parte dele. Ausente = o Chatwoot não disse. */
+  contatoId?: number;
 }
 
 // ── etiquetas: UMA gravação por vez por conversa ───────────────────────────────────────────────────────────────────
@@ -102,6 +104,7 @@ export function conversaLidaDoChatwoot(raw: any, mapa?: MapaDeEtapas | null): Co
     etiquetas,
     grupo,
     interno: etiquetas.some((e) => e.trim().toLowerCase() === 'interno') || ehSim(sender.custom_attributes?.interno),
+    ...(Number.isInteger(Number(sender.id)) && Number(sender.id) > 0 ? { contatoId: Number(sender.id) } : {}),
   };
 }
 
