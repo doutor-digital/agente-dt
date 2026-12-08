@@ -537,3 +537,57 @@ test('GET: com a Sofia DESLIGADA na clínica não consulta a última decisão (a
     terminar();
   }
 });
+
+// ── caixa 10 (o 0153): fica FORA de CAIXAS_REGUA (só tem a Sofia e o contexto), mas é onde a equipe precisa pausar/reativar a Sofia ──────────────
+const U = await import('../lib/chatwoot-unidades.js');
+const comCaixa10 = (automacoes: string[]) =>
+  U.aplicarConfigs([{ ...U.SEMENTE_PARAUAPEBAS, contaId: 1, caixas: [...U.SEMENTE_PARAUAPEBAS.caixas, { id: 10, tipo: 'cloud', kapsoPhoneNumberId: '5550001112223334', wabaId: '7770001112223334', automacoes }] }]);
+const naCaixa10 = (o: Parameters<typeof conversa>[0] = {}) => ({ ...conversa(o), inbox_id: 10 });
+
+test('caixa 10 (com lista que traz a Sofia): o ESTADO da pausa responde 200, não 422', async () => {
+  comCaixa10(['chatwoot-ia', 'chatwoot-contexto-paciente']);
+  preparar(naCaixa10({ labels: ['ia-pausada'], attrs: { ia_pausada_por: 'sofia-0153-joao.sh' } }));
+  try {
+    assert.equal(U.CAIXAS_REGUA[10], undefined, 'premissa: a caixa 10 não está em CAIXAS_REGUA');
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.codigo, 200, JSON.stringify(r.corpo));
+    assert.equal(r.corpo.pausada, true);
+  } finally {
+    terminar();
+    U.aplicarConfigs([U.SEMENTE_PARAUAPEBAS]);
+  }
+});
+
+test('caixa 10: «Reativar IA» e «Pausar IA (eu assumo)» funcionam (a equipe reativa as conversas que o script pausou)', async () => {
+  comCaixa10(['chatwoot-ia', 'chatwoot-contexto-paciente']);
+  try {
+    preparar(naCaixa10({ labels: ['ia-pausada'], attrs: { ia_pausada_por: 'sofia-0153-joao.sh' } }));
+    const a = resp();
+    await assistentePausaAcaoHandler(req({ body: { conversa: 31, acao: 'reativar' } }), asRes(a));
+    assert.equal(a.codigo, 200, JSON.stringify(a.corpo));
+    assert.equal(a.corpo.feito, 'reativou');
+    assert.ok(cw.escritas.includes('/labels'));
+    terminar();
+    preparar(naCaixa10());
+    const b = resp();
+    await assistentePausaAcaoHandler(req({ body: { conversa: 31, acao: 'pausar' } }), asRes(b));
+    assert.equal(b.codigo, 200, JSON.stringify(b.corpo));
+  } finally {
+    terminar();
+    U.aplicarConfigs([U.SEMENTE_PARAUAPEBAS]);
+  }
+});
+
+test('caixa com lista SEM a Sofia (ou caixa que ninguém conhece): continua 422 «não é de uma caixa com IA»', async () => {
+  comCaixa10(['chatwoot-capi']);
+  preparar(naCaixa10());
+  try {
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.codigo, 422);
+  } finally {
+    terminar();
+    U.aplicarConfigs([U.SEMENTE_PARAUAPEBAS]);
+  }
+});

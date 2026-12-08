@@ -251,11 +251,9 @@ export function aplicarConfigs(lista: readonly ConfigChatwootUnidade[]): void {
       const liberadas = Array.isArray(cx.automacoes) ? new Set(cx.automacoes.map(String)) : null;
       if (liberadas) listaDaCaixa[cx.id] = liberadas;
       else caixasRegua[cx.id] = c.slug;
-      // gerente e meta de agendamentos são da UNIDADE: a caixa com lista (o 0153) não os herda, senão o painel «Hoje» somaria a meta duas vezes
-      if (!liberadas) {
-        if (c.gerenteId) gerenteDaCaixa[cx.id] = c.gerenteId;
-        if (c.metaAgendamentosDia) metaPorCaixa[cx.id] = c.metaAgendamentosDia;
-      }
+      // a gerente da unidade vale em toda caixa (é para ela que a Sofia passa a conversa quando não há atendente); a META de agendamentos é da UNIDADE: a caixa com lista (o 0153) não a herda, senão o painel «Hoje» somaria a meta duas vezes
+      if (c.gerenteId) gerenteDaCaixa[cx.id] = c.gerenteId;
+      if (!liberadas && c.metaAgendamentosDia) metaPorCaixa[cx.id] = c.metaAgendamentosDia;
       if (cx.tipo === 'cloud') {
         if (!liberadas) caixasCloud.add(cx.id);
         // a WABA da CAIXA (o 0153 é de outra WABA que o 5883): o CAPI desta caixa sai por ela, nunca pela da unidade

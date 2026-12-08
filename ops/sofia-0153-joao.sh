@@ -151,12 +151,12 @@ servidor_sem_a_caixa() {
   [ "${1:-0}" -gt 0 ] && [ "${2:-1}" = 0 ]
 }
 
-# Repete «$@» a cada 15 s até dar certo ou passar ESPERA_MAX_RELEITURA (o servidor relê o banco de 60 em 60 s). 0 = deu certo.
+# Repete «$@» a cada 5 s até dar certo ou passar ESPERA_MAX_RELEITURA (o servidor relê o banco de 60 em 60 s). 0 = deu certo.
 esperar_ate() {
   local t=0
   while [ "$t" -lt "$ESPERA_MAX_RELEITURA" ]; do
     "$@" && return 0
-    sleep 15; t=$((t + 15))
+    sleep 5; t=$((t + 5))
   done
   "$@"
 }

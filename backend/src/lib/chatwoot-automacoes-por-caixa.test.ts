@@ -320,14 +320,14 @@ test('o script só aplica com o servidor já lendo a lista (todos os contêinere
   assert.match(script, /grep -q automacaoNaCaixa dist\/lib\/chatwoot-unidades\.js/);
 });
 
-test('gerente e meta são da unidade: a caixa 10 com lista NÃO os herda (o painel «Hoje» não soma a meta duas vezes); as outras caixas seguem como sempre', () => {
+test('a caixa 10 com lista herda a GERENTE da unidade (a passagem para a equipe tem destino) mas NÃO a meta (o painel «Hoje» não soma duas vezes); as outras caixas seguem como sempre', () => {
   aplicarConfigs([SEMENTE_PARAUAPEBAS]);
   const antes = { gerente: { ...GERENTE_DA_CAIXA }, meta: { ...META_AGENDAMENTOS_POR_CAIXA } };
   assert.ok(antes.gerente[3] && antes.meta[3], 'a semente dá gerente e meta às caixas de sempre');
   aplicarConfigs([comLista(SO_SOFIA)]);
-  assert.equal(GERENTE_DA_CAIXA[10], undefined);
+  assert.equal(GERENTE_DA_CAIXA[10], antes.gerente[3], 'a gerente da unidade vale também na caixa 10');
   assert.equal(META_AGENDAMENTOS_POR_CAIXA[10], undefined);
-  assert.deepEqual({ ...GERENTE_DA_CAIXA }, antes.gerente, 'as caixas sem lista: iguais');
+  assert.deepEqual({ ...GERENTE_DA_CAIXA, 10: undefined }, { ...antes.gerente, 10: undefined }, 'as caixas sem lista: iguais');
   assert.deepEqual({ ...META_AGENDAMENTOS_POR_CAIXA }, antes.meta);
   // sem lista (NULL), a caixa 10 seria como a 3: herda
   aplicarConfigs([comLista(null)]);
@@ -406,4 +406,17 @@ test('o script: pausa ANTES do cadastro, espera o servidor, pausa de novo e só 
   // nenhuma mensagem: o script nunca cria mensagem no Chatwoot
   assert.ok(!/conversations\/\$?\{?[a-z0-9_]*\}?\/messages/.test(script) && !/rails\s+runner/.test(script), 'nem pela API de mensagens nem pelo rails');
   assert.match(script, /\$MARCA_PAUSA|MARCA_PAUSA=/, 'a pausa do script leva marca própria');
+});
+
+// ── alerta «Sofia parou»: a retomada do boot rearma a vigia com caixa 0 (desconhecida) ───────────────────────────────────────────────────────────
+test('estadoDoAlertaNaCaixa: caixa 0 (desconhecida) segue o estado da unidade; caixa 3 também; caixa 10 com lista SEM o alerta = desligado', async () => {
+  const { estadoDoAlertaNaCaixa } = await import('./chatwoot-ia.js');
+  aplicarConfigs([comLista(SO_SOFIA)]);
+  const ligado = () => 'ligado' as const;
+  assert.equal(estadoDoAlertaNaCaixa(0, SLUG, ligado), 'ligado', 'caixa 0: sem filtro (senão o alerta ficava mudo em TODAS as unidades depois de cada deploy)');
+  assert.equal(estadoDoAlertaNaCaixa(0, SLUG, () => 'seco'), 'seco');
+  assert.equal(estadoDoAlertaNaCaixa(3, SLUG, ligado), 'ligado');
+  assert.equal(estadoDoAlertaNaCaixa(10, SLUG, ligado), 'desligado', 'caixa 10 com lista sem chatwoot-sofia-parou: o alerta não vale');
+  aplicarConfigs([comLista([...SO_SOFIA, 'chatwoot-sofia-parou'])]);
+  assert.equal(estadoDoAlertaNaCaixa(10, SLUG, ligado), 'ligado', 'com o alerta na lista, vale o estado da unidade');
 });

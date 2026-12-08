@@ -27,7 +27,7 @@ import { CAIXAS_REGUA } from '../lib/chatwoot-regua.js';
 import { dadosDaUnidadeDaRegua } from '../lib/chatwoot-regua-worker.js';
 import { preencherModelo, type Preenchimento } from '../lib/modelo-preenchido.js';
 import { modeloPreenchidoLigado } from '../lib/chatwoot-modelo-preenchido-ui.js';
-import { unidadeDaCaixa, unidadesDaConta } from '../lib/chatwoot-unidades.js';
+import { caixasDaAutomacao, unidadeDaCaixa, unidadesDaConta } from '../lib/chatwoot-unidades.js';
 import { diaEmBelem } from '../lib/chatwoot-hoje.js';
 import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
 import { gradeDoDia, hojeLocal } from '../agent/agenda-tools.js';
@@ -456,7 +456,8 @@ async function conversaDaAtendente(req: Request, res: Response, idBruto: unknown
   const leitura = leituraComLogin(a.c, a.sessao);
   try {
     const lido = await leitura.conversa(conversa);
-    const daCaixa = lido.caixa ? CAIXAS_REGUA[lido.caixa] : undefined;
+    // a pausa vale em toda caixa em que a Sofia RODA: as da régua e a que tem lista com `chatwoot-ia` (o 0153, caixa 10, fica fora de CAIXAS_REGUA; sem isto «Pausar IA»/«Reativar IA»/estado respondiam 422 justo onde a equipe precisa reativar)
+    const daCaixa = lido.caixa ? (CAIXAS_REGUA[lido.caixa] ?? caixasDaAutomacao('chatwoot-ia')[lido.caixa]) : undefined;
     if (!daCaixa) {
       res.status(422).json({ error: 'esta conversa não é de uma caixa com IA' });
       return null;
