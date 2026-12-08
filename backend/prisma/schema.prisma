@@ -290,6 +290,12 @@ model Unit {
   /// sempre, mesmo com o override (é risco de conselho, não de nomenclatura).
   /// Nasceu de pedido da Dra. Luana (Salto, 05/12/2026), só para aquela unidade.
   professionalTitle  String? @map("professional_title")
+  /// MODELO FIXO DA MENSAGEM DE CONFIRMAÇÃO DO AGENDAMENTO — por unidade. Texto com os marcadores {data} («17 de novembro»),
+  /// {hora} («15h» ou «15h30») e {valor} («250»). NULL = a confirmação de sempre (o texto do modelo de linguagem, como hoje).
+  /// Preenchido: quando a Sofia marca a avaliação, o CÓDIGO monta a mensagem a partir do modelo e do que a ferramenta
+  /// agendar_consulta gravou — a resposta do modelo de linguagem é trocada por ela (ver agent/confirmacao-padrao.ts).
+  /// Nasceu de pedido da Dra. Luana (Salto e Tatuí, 07/12/2026): «padronizada, alterando somente dia, mês, hora e valor».
+  confirmationTemplate String? @map("confirmation_template")
   /// Fuso IANA da clínica. Offset fixo no código quebraria em unidade de
   /// Manaus (UTC-4) ou Rio Branco (UTC-5) — e quebraria em silêncio: o
   /// horário pareceria plausível e o paciente chegaria na hora errada.

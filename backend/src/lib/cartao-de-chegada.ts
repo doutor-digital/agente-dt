@@ -13,6 +13,7 @@ import { logger } from './logger.js';
 import type { TraceRecorder } from '../agent/trace-recorder.js';
 import { chatSemSessao, enviarMensagemDeChat, SessaoWebMorta } from '../services/kommo-chat.service.js';
 import { PASSO_SESSAO_MORTA } from './sessao-web-freio.js';
+import { modeloDaConfirmacao } from '../agent/confirmacao-padrao.js';
 
 const marcados = new Map<string, number>();
 const TTL_MS = 10 * 60_000;
@@ -44,7 +45,10 @@ export function agendaMexidaNoTurno(traceId: string): boolean {
   return em !== undefined && Date.now() - em <= TTL_MS;
 }
 
-export function legendaDoCartao(unit: Pick<Unit, 'clinicAddress' | 'clinicMapUrl'>): string | null {
+export function legendaDoCartao(unit: Pick<Unit, 'clinicAddress' | 'clinicMapUrl'> & { confirmationTemplate?: string | null }): string | null {
+  // Unidade com modelo fixo de confirmação (Salto, Tatuí): a mensagem do agendamento é SÓ o modelo — «sem nada além disto». O cartão (foto,
+  // endereço, mapa, «chega 15 minutos antes») seria uma segunda mensagem; o endereço já vai no próprio modelo. Sem modelo: o de sempre.
+  if (modeloDaConfirmacao(unit)) return null;
   const endereco = (unit.clinicAddress ?? '').trim();
   const mapa = (unit.clinicMapUrl ?? '').trim();
   if (!endereco && !mapa) return null;

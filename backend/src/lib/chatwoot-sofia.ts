@@ -54,6 +54,7 @@ import { pixDepoisDeMarcar } from '../agent/pix-depois-de-marcar.js';
 import { travaDaAgendaDaIa } from './crm-compartilhado.js';
 import { dataLocalISO, dataPorExtenso, feriadoNacional } from './feriados.js';
 import { consultaMarcadaNoTurno, legendaDoCartao } from './cartao-de-chegada.js';
+import { confirmacaoPadraoDoTurno } from '../agent/confirmacao-padrao.js';
 import { extrairBotoes } from './botoes.js';
 import { SpineService } from '../services/spine.service.js';
 import { AgendaReconcileService } from '../services/agenda-reconcile.service.js';
@@ -759,11 +760,14 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
       else registrarSimulacao(p.unit, ID_PRECO_UNICO, { leadId: leadDaConversaChatwoot(p.conversa), acao: 'pularia', alvo: 'mensagem', valor: textoDosValores(fora), motivo: 'valor fora da configuração de preços da unidade' });
     }
   }
-  const resposta = aplicarGuardrail(semBotoes, p.unit, {
-    mensagensDoPaciente: p.falas.filter((f) => f.role === 'user').map((f) => f.content),
-    consultaMarcada: !!estado.agendou,
-    regrasEnsinadas: await regrasEnsinadasParaATrava(p.unit),
-  }).text.trim();
+  // Unidade com modelo fixo de confirmação: marcou neste turno (a ferramenta real grava, no ligado) → a mensagem é SÓ o modelo, montado pelo código.
+  const resposta =
+    confirmacaoPadraoDoTurno(p.unit, recorder.traceId) ??
+    aplicarGuardrail(semBotoes, p.unit, {
+      mensagensDoPaciente: p.falas.filter((f) => f.role === 'user').map((f) => f.content),
+      consultaMarcada: !!estado.agendou,
+      regrasEnsinadas: await regrasEnsinadasParaATrava(p.unit),
+    }).text.trim();
 
   // primeira resposta: a conversa deixa de ser «Novo lead» (etapa só vira o que a Sofia sabe; quem já passou disso fica onde está)
   if (!estado.passouParaEquipe && !estado.agendou && (estado.etapa === '' || estado.etapa === 'Novo lead')) {
