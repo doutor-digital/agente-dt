@@ -1,0 +1,91 @@
+/**
+ * O valor que vai na confirmação padronizada (`confirmacao-padrao.ts`): SEGUE A FORMA DE PAGAMENTO.
+ *
+ * O #643 aceitava como «combinado» qualquer número com «R$» nas fontes da unidade. Com o texto REAL de Salto e Tatuí isso errava:
+ *  - Pix antecipado e nada informado → saía 250 (o leitor antigo não entende «pagando antes»); o certo é 200;
+ *  - pagar na clínica com 200 informado → saía «200$», e o paciente paga 250 no dia (a ficha de Tatuí proíbe: «o paciente não pode achar
+ *    que a consulta custa R$ 200,00 em qualquer caso»).
+ *
+ * Regra agora:
+ *  - na clínica (ou forma não dita) → o valor DO DIA; Pix antecipado → o valor ANTECIPADO;
+ *  - o valor que o modelo informa só vale se bate com o da forma, ou se é o valor de CONVENIADO (a exceção marcada nas fontes:
+ *    «R$ 150,00 para conveniados» em Salto). Qualquer outro → null, e a linha do valor SAI (nunca outro preço no lugar);
+ *  - preço que as fontes não trazem → null (nunca chute).
+ *
+ * Os preços são lidos das fontes da unidade, frase a frase: cada «R$ N» é do dia, antecipado ou de conveniado conforme o que vem
+ * logo depois dele («pagando no dia», «pagando antes», «para conveniados») ou, na falta, o que a frase diz antes dele.
+ * Função PURA (sem banco, sem importar o composer).
+ */
+
+export interface PrecosDaFonte {
+  noDia: number | null;
+  antecipado: number | null;
+  conveniado: number | null;
+}
+
+const VALOR = /R\$[\s\u00a0]*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?/g;
+const ANTECIPADO = /antecipad|\bpag(?:ando|ar|ue|a|os?)\s+antes\b|\bantes\s+d[ae]\s+consulta/i;
+const NO_DIA = /\bno\s+dia\b|\bna\s+cl[ií]nica\b|\bno\s+ato\b|\bna\s+hora\b|\bpresencial\b|\bno\s+local\b/i;
+const CONVENIADO = /conveni|plano\s+de\s+sa[uú]de/i;
+/** O ponto que fecha a frase — não o de «1.250,00» nem o de «ex.:» dentro de colchetes de ficha. */
+const FIM_DE_FRASE = /\n|;|(?<!\d)\.(?!\d)/;
+
+function emReais(inteiro: string, centavos: string | undefined): number {
+  return Number(`${inteiro.replace(/\./g, '')}.${(centavos ?? '0').padEnd(2, '0')}`);
+}
+
+/** Um único valor distinto → ele; nenhum ou ambíguo (duas fichas diferentes) → null. */
+function unico(valores: Set<number>): number | null {
+  return valores.size === 1 ? [...valores][0] : null;
+}
+
+export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte {
+  const dia = new Set<number>();
+  const antes = new Set<number>();
+  const conv = new Set<number>();
+  for (const frase of String(fontes ?? '').split(FIM_DE_FRASE)) {
+    const achados = [...frase.matchAll(VALOR)];
+    achados.forEach((m, i) => {
+      const valor = emReais(m[1], m[2]);
+      if (!(valor > 0)) return;
+      const ini = m.index ?? 0;
+      const fim = ini + m[0].length;
+      const depois = frase.slice(fim, achados[i + 1]?.index ?? fim + 90);
+      const antesDele = frase.slice(0, ini);
+      if (CONVENIADO.test(depois) || CONVENIADO.test(antesDele.slice(-60))) return void conv.add(valor);
+      if (ANTECIPADO.test(depois)) return void antes.add(valor);
+      if (NO_DIA.test(depois)) return void dia.add(valor);
+      // Sem pista logo depois do valor («…fica R$ 200,00, pagos por Pix»): vale o que a frase diz ANTES — só se diz UMA coisa.
+      const a = ANTECIPADO.test(antesDele);
+      const d = NO_DIA.test(antesDele);
+      if (a && !d) antes.add(valor);
+      else if (d && !a) dia.add(valor);
+    });
+  }
+  return { noDia: unico(dia), antecipado: unico(antes), conveniado: unico(conv) };
+}
+
+export type FormaDoValor = 'pix_antecipado' | 'na_clinica' | 'sinal_pix' | undefined;
+
+const igual = (a: number, b: number): boolean => Math.round(a * 100) === Math.round(b * 100);
+
+/**
+ * O valor da confirmação. `fallback`: preços que um leitor mais antigo achou, para fontes escritas de outro jeito (só entram onde
+ * este leitor não achou nada). `informado`: o `valorCombinado` que o modelo passou à ferramenta.
+ */
+export function valorDaConfirmacao(
+  fontes: string | null | undefined,
+  forma: FormaDoValor,
+  informado: number | undefined,
+  fallback?: { noDia?: number | null; antecipado?: number | null },
+): number | null {
+  const lidos = precosDaFonte(fontes);
+  const noDia = lidos.noDia ?? fallback?.noDia ?? null;
+  const antecipado = lidos.antecipado ?? fallback?.antecipado ?? null;
+  const esperado = forma === 'pix_antecipado' ? antecipado : noDia;
+  if (typeof informado === 'number' && informado > 0) {
+    if (lidos.conveniado !== null && igual(informado, lidos.conveniado)) return lidos.conveniado; // a exceção marcada nas fontes
+    return esperado !== null && igual(informado, esperado) ? esperado : null;
+  }
+  return esperado;
+}

@@ -54,7 +54,7 @@ import { pixDepoisDeMarcar } from '../agent/pix-depois-de-marcar.js';
 import { travaDaAgendaDaIa } from './crm-compartilhado.js';
 import { dataLocalISO, dataPorExtenso, feriadoNacional } from './feriados.js';
 import { consultaMarcadaNoTurno, legendaDoCartao } from './cartao-de-chegada.js';
-import { confirmacaoPadraoDoTurno } from '../agent/confirmacao-padrao.js';
+import { marcarConfirmacaoAplicada, mensagemPadronizadaDoTurno } from '../agent/confirmacao-padrao.js';
 import { extrairBotoes } from './botoes.js';
 import { SpineService } from '../services/spine.service.js';
 import { AgendaReconcileService } from '../services/agenda-reconcile.service.js';
@@ -760,14 +760,17 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
       else registrarSimulacao(p.unit, ID_PRECO_UNICO, { leadId: leadDaConversaChatwoot(p.conversa), acao: 'pularia', alvo: 'mensagem', valor: textoDosValores(fora), motivo: 'valor fora da configuração de preços da unidade' });
     }
   }
-  // Unidade com modelo fixo de confirmação: marcou neste turno (a ferramenta real grava, no ligado) → a mensagem é SÓ o modelo, montado pelo código.
+  // Unidade com modelo fixo de confirmação: a ferramenta real (no ligado) montou a mensagem neste turno → a resposta é SÓ ela. Passagem para a equipe feita no mesmo
+  // turno (`passouParaEquipe`) manda: a resposta é o recado da passagem, e o cartão de chegada sai como sempre.
+  const mensagemPadrao = estado.passouParaEquipe ? null : mensagemPadronizadaDoTurno(recorder.traceId);
+  if (mensagemPadrao) marcarConfirmacaoAplicada(recorder.traceId);
   const resposta =
-    confirmacaoPadraoDoTurno(p.unit, recorder.traceId) ??
-    aplicarGuardrail(semBotoes, p.unit, {
+    mensagemPadrao ??
+    (aplicarGuardrail(semBotoes, p.unit, {
       mensagensDoPaciente: p.falas.filter((f) => f.role === 'user').map((f) => f.content),
       consultaMarcada: !!estado.agendou,
       regrasEnsinadas: await regrasEnsinadasParaATrava(p.unit),
-    }).text.trim();
+    }).text.trim());
 
   // primeira resposta: a conversa deixa de ser «Novo lead» (etapa só vira o que a Sofia sabe; quem já passou disso fica onde está)
   if (!estado.passouParaEquipe && !estado.agendou && (estado.etapa === '' || estado.etapa === 'Novo lead')) {

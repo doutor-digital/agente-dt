@@ -7,10 +7,12 @@
  * Por que o CÓDIGO monta, e não o modelo de linguagem: o modelo reescreve («Agendado com a doutora…»), acrescenta e esquece. Aqui o
  * texto da unidade é um molde com três marcadores e a data, a hora e o valor saem do que a ferramenta `agendar_consulta` GRAVOU
  * (nunca do que o modelo escreveu). Fluxo:
- *   1. `agendar_consulta` deu certo → `registrarConfirmacaoDoTurno(traceId, { data, hora, valorReais })`;
- *   2. o grafo, no fim do turno, pergunta `confirmacaoPadraoDoTurno(unit, traceId)`: se a unidade tem molde E houve marcação neste
- *      turno, a resposta inteira é trocada pela mensagem montada;
- *   3. o cartão de chegada (foto + endereço + «chega 15 minutos antes») NÃO sai: é «algo além disto» (`legendaDoCartao`).
+ *   1. `agendar_consulta` deu certo → a PRÓPRIA FERRAMENTA monta a mensagem (com o molde que leu do banco) e a devolve ao modelo,
+ *      mandando copiá-la exatamente (`registrarConfirmacaoDoTurno`);
+ *   2. o grafo, no fim do turno, é só a REDE DE SEGURANÇA (`aplicarConfirmacaoNaSaida`): se o modelo não copiou, a resposta é trocada pela
+ *      mensagem — ou, no turno de aviso urgente, a mensagem é anexada depois do aviso. Não consulta a unidade do cache: a decisão já foi da ferramenta;
+ *   3. o cartão de chegada (foto + endereço + «chega 15 minutos antes») só deixa de sair se a mensagem de fato foi ao paciente
+ *      (`confirmacaoAplicadaNoTurno`): é «algo além disto» SÓ quando o modelo já leva o endereço.
  *
  * Sem molde (NULL, vazio, ou sem {data}/{hora}, ou com marcador desconhecido): `modeloDaConfirmacao` devolve null e TUDO segue
  * como antes — é a garantia de que as outras unidades não mudam.
@@ -102,33 +104,64 @@ export function modeloParaOPrompt(modelo: string): string {
     .replace(/\{valor\}/g, '{valor combinado com o paciente — ex.: 250}');
 }
 
-// ── o que a ferramenta gravou neste turno ────────────────────────────────────────────────────────────────
+// ── o que a ferramenta montou neste turno ───────────────────────────────────────────────────────────────────
 
-const doTurno = new Map<string, { em: number; dados: DadosDaConfirmacao }>();
+interface DoTurno {
+  em: number;
+  /** A mensagem JÁ MONTADA pela ferramenta, com o modelo que ELA leu do banco: o grafo não depende do cache da unidade (30 s). */
+  mensagem: string;
+  /** A resposta que vai ao paciente É a mensagem (trocada, anexada ou o modelo já a copiou): só então o cartão de chegada some. */
+  aplicada: boolean;
+}
+const doTurno = new Map<string, DoTurno>();
 const TTL_MS = 10 * 60_000;
 
-/** `agendar_consulta` marcou (não remarcou): guarda o que o paciente vai ler. Marcar de novo no mesmo turno substitui. */
-export function registrarConfirmacaoDoTurno(traceId: string, dados: DadosDaConfirmacao): void {
+/** `agendar_consulta` marcou (não remarcou) e montou a mensagem: guarda-a. Marcar de novo no mesmo turno substitui. */
+export function registrarConfirmacaoDoTurno(traceId: string, mensagem: string): void {
   const agora = Date.now();
   for (const [k, v] of doTurno) if (agora - v.em > TTL_MS) doTurno.delete(k);
-  doTurno.set(traceId, { em: agora, dados });
+  doTurno.set(traceId, { em: agora, mensagem, aplicada: false });
 }
 
-/** Cancelou ou remarcou neste turno: o que foi marcado antes nele já não vale — o grafo não pode mandar o dia/hora velho. */
+/** Cancelou ou remarcou COM SUCESSO neste turno: o que foi marcado antes nele já não vale — o grafo não pode mandar o dia/hora velho. */
 export function esquecerConfirmacaoDoTurno(traceId: string): void {
   doTurno.delete(traceId);
 }
 
-/** Lê sem consumir: o grafo pode passar pelo nó de resposta mais de uma vez no mesmo turno (volta do `validar`). */
-export function confirmacaoDoTurno(traceId: string): DadosDaConfirmacao | null {
+/** A mensagem montada neste turno, ou null. Lê sem consumir: o grafo pode passar pelo nó de resposta mais de uma vez no mesmo turno. */
+export function mensagemPadronizadaDoTurno(traceId: string): string | null {
   const g = doTurno.get(traceId);
-  return g && Date.now() - g.em <= TTL_MS ? g.dados : null;
+  return g && Date.now() - g.em <= TTL_MS ? g.mensagem : null;
 }
 
-/** A mensagem final do turno, ou null (unidade sem molde, ou nada foi marcado neste turno). */
-export function confirmacaoPadraoDoTurno(unit: FlagsDePagamento & { confirmationTemplate?: string | null }, traceId: string): string | null {
-  const modelo = modeloDaConfirmacao(unit);
-  if (!modelo) return null;
-  const dados = confirmacaoDoTurno(traceId);
-  return dados ? montarConfirmacao(modelo, dados) : null;
+/** A resposta ao paciente passou a ser (ou já era) a mensagem montada. */
+export function marcarConfirmacaoAplicada(traceId: string): void {
+  const g = doTurno.get(traceId);
+  if (g) g.aplicada = true;
+}
+
+/** O cartão de chegada só some se a confirmação padronizada de fato foi para o paciente neste turno. */
+export function confirmacaoAplicadaNoTurno(traceId: string): boolean {
+  const g = doTurno.get(traceId);
+  return !!g && g.aplicada && Date.now() - g.em <= TTL_MS;
+}
+
+export interface SaidaDaConfirmacao {
+  texto: string;
+  /** A mensagem montada está no texto que vai ao paciente. */
+  aplicada: boolean;
+  como: 'ja-estava' | 'trocada' | 'anexada';
+}
+
+/**
+ * O texto final do turno que marcou a avaliação numa unidade com modelo. A ferramenta já mandou o modelo copiar a mensagem; aqui é a REDE DE SEGURANÇA:
+ *  - o texto já traz a mensagem (o modelo copiou): fica como está;
+ *  - turno comum: a resposta inteira é trocada pela mensagem;
+ *  - turno de AVISO URGENTE (`urgente`): o aviso de segurança do modelo vem primeiro e NÃO é apagado, e a mensagem vai logo depois — o paciente
+ *    com sinal de alerta que marcou recebe o aviso E o dia, a hora e o endereço.
+ */
+export function aplicarConfirmacaoNaSaida(textoAtual: string, mensagem: string, urgente: boolean): SaidaDaConfirmacao {
+  if (textoAtual.includes(mensagem)) return { texto: textoAtual, aplicada: true, como: 'ja-estava' };
+  if (urgente && textoAtual.trim()) return { texto: `${textoAtual.trim()}\n\n${mensagem}`, aplicada: true, como: 'anexada' };
+  return { texto: mensagem, aplicada: true, como: 'trocada' };
 }
