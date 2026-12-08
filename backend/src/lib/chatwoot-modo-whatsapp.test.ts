@@ -3230,6 +3230,12 @@ test('CELULAR: o botão de enviar vazio é o microfone (toque clica o microfone 
   e = evt(); c.n.disparar('click', { target: b1, ...e.ev });
   assert.deepEqual([b1.clicks, b2.clicks], [0, 1], 'o número escolhido troca para o outro'); assert.equal(e.r.parou, 1);
   c.n.disparar('click', { target: b2, ...evt().ev }); assert.equal(b1.clicks, 0, 'só o chip do número escolhido troca');
+  // com 3 números o toque passa para o PRÓXIMO, em roda (o último volta ao primeiro): nenhum número fica inalcançável no celular
+  const t1 = dom('button', '', [], { 'aria-pressed': 'false' }), t2 = dom('button', '', [], { 'aria-pressed': 'false' }), t3 = dom('button', '', [], { 'aria-pressed': 'true' });
+  c.raiz.appendChild(dom('div', '', [t1, t2, t3], { 'data-dd-via': '' }));
+  c.n.disparar('click', { target: t3, ...evt().ev }); assert.deepEqual([t1.clicks, t2.clicks, t3.clicks], [1, 0, 0], 'o 3º volta ao 1º');
+  t3.setAttribute('aria-pressed', 'false'); t1.setAttribute('aria-pressed', 'true'); c.n.disparar('click', { target: t1, ...evt().ev }); assert.deepEqual([t1.clicks, t2.clicks, t3.clicks], [1, 1, 0], 'o 1º passa ao 2º');
+  t1.setAttribute('aria-pressed', 'false'); t2.setAttribute('aria-pressed', 'true'); c.n.disparar('click', { target: t2, ...evt().ev }); assert.deepEqual([t1.clicks, t2.clicks, t3.clicks], [1, 1, 1], 'o 2º passa ao 3º');
   // «Atual»: nada
   const a = cenaCanais({ storage: {} }); celular(a.n);
   const sub2 = Object.assign(dom('button', '', [], { type: 'submit' }), { disabled: true }), mic2 = dom('button', '', [dom('span', 'i-ph-microphone')]);
@@ -3303,13 +3309,20 @@ test('APP INSTALÁVEL: o link do manifesto troca para o do servidor (com a orige
   };
   const JSA = modoWhatsappJs({ [CHAVE]: '4,9' }, 'https://agente.exemplo.test');
   const ap = (r: ReturnType<typeof montar>) => navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], ap: { menu: [], lista: dom('div', 'conversations-list-wrap', [dom('div')]), bolhas: [], raiz: r.raiz, nativa: dom('a') } });
-  const r = montar(); const n = ap(r);
-  rodar(JSA, n); passar(n);
+  // «Atual» (o padrão): nada muda — manifesto, ícone da Apple e título ficam os do Chatwoot
+  const rA = montar(); const nA = ap(rA); rodar(JSA, nA); passar(nA); passar(nA);
+  assert.equal(rA.lk.getAttribute('href'), '/manifest.json'); assert.equal(rA.ic.getAttribute('href'), '/a.png'); assert.equal(rA.ic.getAttribute('sizes'), '180x180'); assert.equal(rA.mt.getAttribute('content'), 'Chatwoot');
+  // «WhatsApp Web»: aí sim
+  const r = montar(); const n = ap(r); n.storage['dd-aparencia'] = 'wa';
+  rodar(JSA, n); passar(n); passar(n);
   assert.equal(r.lk.getAttribute('href'), 'https://agente.exemplo.test/funil/app.webmanifest?o=' + encodeURIComponent('https://atendimento.exemplo.test'));
   assert.equal(r.lk.getAttribute('crossorigin'), 'anonymous');
   assert.equal(r.ic.getAttribute('href'), 'https://agente.exemplo.test/funil/app-icone/180.png'); assert.equal(r.ic.hasAttribute('sizes'), false);
   assert.equal(r.mt.getAttribute('content'), 'DD Atende');
   r.lk.setAttribute('href', 'x'); passar(n); assert.equal(r.lk.getAttribute('href'), 'x', 'só uma vez por carga');
+  // de volta para «Atual»: tudo volta ao que o Chatwoot tinha
+  n.storage['dd-aparencia'] = 'atual'; passar(n);
+  assert.equal(r.lk.hasAttribute('crossorigin'), false); assert.equal(r.ic.getAttribute('href'), '/a.png'); assert.equal(r.ic.getAttribute('sizes'), '180x180'); assert.equal(r.mt.getAttribute('content'), 'Chatwoot');
   // sem o endereço do servidor (chamada antiga) e fora da conta do modo: nada
   const r2 = montar(); const n2 = ap(r2); rodar(modoWhatsappJs({ [CHAVE]: '4,9' }), n2); passar(n2);
   assert.equal(r2.lk.getAttribute('href'), '/manifest.json');
@@ -3319,13 +3332,18 @@ test('APP INSTALÁVEL: o link do manifesto troca para o do servidor (com a orige
 
 test('APP INSTALÁVEL: o item «Instalar no celular» entra no menu do perfil depois da chave Aparência — Android guarda o evento e abre o convite; iPhone mostra o aviso; já instalado ou sem suporte, não aparece', async () => {
   const escutasWin: Record<string, (e: unknown) => void> = {};
-  const cena = (win: Record<string, unknown> = {}) => {
-    const c = cenaAparencia({ storage: { 'dd-aparencia': 'atual' } });
+  const cena = (win: Record<string, unknown> = {}, escolha = 'wa') => {
+    const c = cenaAparencia({ storage: { 'dd-aparencia': escolha } });
     Object.assign(c.n.ctx.window as Record<string, unknown>, { addEventListener: (t: string, f: (e: unknown) => void) => { escutasWin[t] = f; } }, win);
     rodar(JS, c.n);
     return c;
   };
   const rotulos = (c: ReturnType<typeof cenaAparencia>) => c.menu.filhos.map((f) => f.hasAttribute('data-wap-menu') ? 'chave' : f.hasAttribute('data-wap-instalar') ? 'instalar' : f.textContent);
+  // «Atual»: o evento NÃO é guardado nem suprimido (o aviso do Chrome segue como sempre) e o item não entra, nem no iPhone
+  const atualN = cena({ navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1' } }, 'atual'); const ea = evt();
+  escutasWin.beforeinstallprompt!({ ...ea.ev, prompt: () => {}, userChoice: Promise.resolve({ outcome: 'dismissed' }) });
+  assert.equal(ea.r.prevenido, 0, 'em «Atual» o evento do Chrome não é mexido'); passar(atualN.n);
+  assert.deepEqual(rotulos(atualN), ['Alterar Tema', 'chave', 'Sair'], 'em «Atual» o item não aparece');
   // sem evento e fora do iPhone (ou sem suporte): o item não aparece
   const nada = cena(); passar(nada.n);
   assert.deepEqual(rotulos(nada), ['Alterar Tema', 'chave', 'Sair']);
@@ -3367,6 +3385,8 @@ test('CELULAR: o código novo não observa o DOM, não usa timer, não monta HTM
   assert.ok(!bloco.includes('`'), 'sem crase dentro do String.raw');
   assert.equal((bloco.match(/window\.addEventListener\(/g) ?? []).length, 0, 'os ouvintes da janela ficam na linha dos ouvintes do modo');
   assert.ok(JS.includes("window.addEventListener('beforeinstallprompt', antesDeInstalar, false)") && JS.includes("window.addEventListener('appinstalled', depoisDeInstalar, false)"));
-  assert.ok(JS.includes('if (visualWap() && (gravarAudioDoEnviar(e, t) || abrirContatoDoCelular(e, t) || trocarViaDoCelular(e, t))) return;'), 'os 3 toques entram no cliqueEnxuto, só com a aparência ligada');
+  assert.ok(JS.includes('if (visualWap()) {') && JS.includes('tratado = gravarAudioDoEnviar(e, t)') && JS.includes('tratado = abrirContatoDoCelular(e, t)') && JS.includes('tratado = trocarViaDoCelular(e, t)'), 'os 3 toques entram no cliqueEnxuto, só com a aparência ligada');
+  assert.equal((JS.match(/try \{ tratado = (gravarAudioDoEnviar|abrirContatoDoCelular|trocarViaDoCelular)\(e, t\); \} catch \(x\) \{\}/g) ?? []).length, 3, 'cada toque novo tem o próprio try: um erro num não derruba os outros nem o resto do clique');
   assert.equal((JS.match(/document\.addEventListener\('click'/g) ?? []).length, 3, 'o número de ouvintes de clique do documento não mudou');
+  assert.ok(JS.includes('if (contando || document.hidden || Date.now() - contouEm < 20000) return;'), 'aba escondida não consulta as conversas a cada 20 s');
 });
