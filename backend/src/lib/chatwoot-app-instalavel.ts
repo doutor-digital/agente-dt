@@ -2,7 +2,7 @@
  * O «Doutor Digital Atende» como APLICATIVO instalável (PWA) no celular e no computador (pedido do João, 08/12/2026: «e que seja baixável»).
  *
  * O Chatwoot serve `/manifest.json` com o nome «Chatwoot», tema azul e sem ícone de 512 px: instalado, vira «Chatwoot». Sem mexer no Traefik nem no container, o `menu.js`
- * (bloco do modo WhatsApp) troca o `href` do `<link rel="manifest">` para o endereço abaixo; o manifesto sai DAQUI, com CORS aberto (é público: nome, cores e ícones, nada de
+ * (bloco do modo WhatsApp) troca o `href` do `<link rel="manifest">` para o endereço abaixo; o manifesto sai DAQUI, com CORS só para as origens do Chatwoot (é público: nome, cores e ícones, nada de
  * dado de ninguém), e o endereço de partida é sempre o do PRÓPRIO Chatwoot de quem pediu (`?o=<origem>`), porque o Chrome ignora `start_url` de outra origem.
  *
  * Só aceita origem que o servidor conhece (a de produção, a do Chatwoot principal e a de cada clínica cadastrada); qualquer outra volta para a de produção. Ícones: o logo DD (logo-dd.png)
@@ -48,10 +48,10 @@ export function manifestoApp(origem: string): Record<string, unknown> {
   };
 }
 
-/** `GET /funil/app.webmanifest?o=<origem do Chatwoot>` — público (cores, nome e ícones), com CORS aberto: o navegador o busca sem cookie, de outra origem. */
+/** `GET /funil/app.webmanifest?o=<origem do Chatwoot>` — público (cores, nome e ícones); o navegador o busca sem cookie, de outra origem: o CORS só vale para as origens do Chatwoot (`corsDoApp`). */
 export function manifestoAppHandler(req: Request, res: Response): void {
   const origem = origemDoApp(req.query['o']);
-  res.set({ 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+  res.set({ 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' }); // o CORS (só as origens do Chatwoot) vem do cors() do server.ts
   res.type('application/manifest+json').send(JSON.stringify(manifestoApp(origem)));
 }
 
@@ -59,6 +59,15 @@ export function manifestoAppHandler(req: Request, res: Response): void {
 export function iconeAppHandler(req: Request, res: Response): void {
   const b64 = Object.prototype.hasOwnProperty.call(ICONES_APP, String(req.params['nome'])) ? ICONES_APP[String(req.params['nome'])] : undefined;
   if (!b64) { res.status(404).type('text/plain').send('sem esse icone'); return; }
-  res.set({ 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+  res.set({ 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
   res.type('image/png').send(Buffer.from(b64, 'base64'));
+}
+
+/** O CORS do manifesto e dos ícones: só as origens do Chatwoot (a principal e a de cada clínica); qualquer outra volta `null` e cai na regra geral do servidor. Sem cookie. */
+export function corsDoApp(path: string, origem: string, chatwoot: string | readonly string[] | undefined): { origin: true; credentials: false; methods: string[] } | null {
+  if (path !== '/funil/app.webmanifest' && !path.startsWith('/funil/app-icone/')) return null;
+  const aceitas = (Array.isArray(chatwoot) ? chatwoot : chatwoot ? [chatwoot] : []).flatMap((u: string) => {
+    try { return [new URL(u).origin]; } catch { return []; }
+  });
+  return aceitas.includes(origem) ? { origin: true, credentials: false, methods: ['GET', 'HEAD', 'OPTIONS'] } : null;
 }
