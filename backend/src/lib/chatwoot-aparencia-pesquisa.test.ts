@@ -143,7 +143,7 @@ function cena(opts: { textos?: string[][]; largura?: 'desktop' | 'celular'; comC
   class Highlight { itens: Range[] = []; add(r: Range) { this.itens.push(r); } }
   const ctx: Record<string, unknown> = {
     document, location: { pathname: '/app/accounts/1/conversations/5' }, window: { CSS: { highlights: { set: (k: string, v: unknown) => { setados.push(k); destaques.set(k, v); }, delete: (k: string) => { apagados.push(k); destaques.delete(k); } } } },
-    NodeFilter: { SHOW_TEXT: 4 }, Range, Highlight, String, Number, Object, Array, Math, RegExp, LIGADO: true, DESKTOP: opts.largura !== 'celular',
+    NodeFilter: { SHOW_TEXT: 4, SHOW_ELEMENT: 1 }, Range, Highlight, String, Number, Object, Array, Math, RegExp, LIGADO: true, DESKTOP: opts.largura !== 'celular',
     setTimeout: (f: () => void, ms: number) => { const id = ++ids; fila.push({ em: agora + ms, f, id }); return id; },
     clearTimeout: (id: number) => { const i = fila.findIndex((x) => x.id === id); if (i >= 0) fila.splice(i, 1); },
   };
@@ -264,4 +264,45 @@ test('PESQUISA DOM — fechar devolve o foco a quem abriu; no celular o «x» da
   c.tecla('Escape', b.querySelector('input')!); assert.equal(c.campo.focado, 1, 'o foco volta ao campo de escrever');
   const d = cena({ textos: [['olá']], largura: 'celular', comContato: true }); d.abrir(); assert.equal(d.fechouContato(), 1, 'no celular fecha a tela do contato para a pesquisa aparecer');
   const e = cena({ textos: [['olá']], comContato: true }); e.abrir(); assert.equal(e.fechouContato(), 0, 'no computador não fecha nada');
+});
+
+test('PESQUISA foco: trocar de conversa com a pesquisa aberta NÃO puxa o foco para quem abriu a pesquisa (a atendente já está digitando); só voltar (botão) ou Esc devolvem', () => {
+  const c = cena({ textos: [['olá'], ['oi']] });
+  c.passar(); const lupa = c.lupa()!;
+  c.document.activeElement = lupa; lupa.click(); // Chrome: o botão clicado fica com o foco → pq.foco = lupa
+  c.digitar('ol');
+  const antesLupa = lupa.focado;
+  c.campo.focus(); c.document.activeElement = c.campo; // a atendente clica outra conversa e começa a escrever no campo de resposta
+  (c.ctx.location as { pathname: string }).pathname = '/app/accounts/1/conversations/6'; c.passar(); // o laço de 1 s passa
+  assert.equal(c.barra(), null, 'a pesquisa da conversa anterior fecha');
+  assert.equal(lupa.focado, antesLupa, 'o foco não foi puxado do campo de escrever para a lupa');
+  // a limpeza do modo (voltar a «Atual») também não mexe no foco
+  const d = cena({ textos: [['olá']] }); d.passar(); const lupaD = d.lupa()!;
+  d.document.activeElement = lupaD; lupaD.click(); d.digitar('ol'); const antesD = lupaD.focado;
+  d.ctx.LIGADO = false; d.passar();
+  assert.equal(d.barra(), null); assert.equal(lupaD.focado, antesD, 'limpar o modo não devolve foco');
+  // quem fecha por vontade própria (botão de voltar) ganha o foco de volta
+  const e = cena({ textos: [['olá']] }); e.passar(); const lupaE = e.lupa()!;
+  e.document.activeElement = lupaE; lupaE.click(); e.digitar('ol'); const antesE = lupaE.focado;
+  e.barra()!.querySelector('[data-a=fecha]')!.click();
+  assert.equal(e.barra(), null); assert.equal(lupaE.focado, antesE + 1, 'o botão de voltar devolve o foco a quem abriu');
+});
+
+test('PESQUISA DOM — Enter durante a composição (IME/teclado do celular, keyCode 229) NÃO busca nem anda de achado; Enter normal segue igual', () => {
+  const c = cena({ textos: [['avaliação marcada']] }); const b = c.abrir(); c.digitar('avaliacao');
+  const inp = b.querySelector('input')!, antes = c.setados.length, cont = b.querySelector('small')!.textContent;
+  inp.emitir('keydown', { key: 'Enter', isComposing: true } as never);
+  inp.emitir('keydown', { key: 'Enter', keyCode: 229 } as never);
+  assert.equal(c.setados.length, antes, 'não refez a busca'); assert.equal(b.querySelector('small')!.textContent, cont, 'não andou de achado');
+  c.digitar('av', false); inp.emitir('keydown', { key: 'Enter' } as never);
+  assert.ok(c.setados.length > antes, 'Enter normal busca já');
+});
+
+test('PESQUISA DOM — <br> dentro do balão vale como espaço: «olá<br>mundo» acha «ola mundo», nunca «olamundo»', () => {
+  const c = cena(); const p = el('div', 'prose');
+  p.textContent = 'olámundo';
+  p.textos.push({ nodeValue: 'olá', parentElement: p }, { nodeType: 1, nodeName: 'BR', parentElement: p } as never, { nodeValue: 'mundo', parentElement: p });
+  c.painel.appendChild(p);
+  const b = c.abrir(); c.digitar('ola mundo'); assert.equal(b.querySelector('small')!.textContent, '1 de 1', 'a quebra de linha é um espaço');
+  c.digitar('olamundo'); assert.equal(b.querySelector('small')!.textContent, 'nada', 'sem o <br> virar espaço, as duas palavras não se colam');
 });

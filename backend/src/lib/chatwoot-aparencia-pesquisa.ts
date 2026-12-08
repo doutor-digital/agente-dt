@@ -88,8 +88,10 @@ export const GLUE_PESQUISA_JS = String.raw`
   var PS_BLOCO = 'p,li,div,pre,blockquote,h1,h2,h3,h4,h5,h6,td,tr';
   // os textos visíveis de um balão, em ordem, juntos num texto só (a palavra partida por negrito continua inteira); entre blocos diferentes entra uma quebra
   function psPartes(raiz){
-    var partes = [], txt = '', w = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT), nd, antes = null;
+    var partes = [], txt = '', w = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT), nd, antes = null;
     while ((nd = w.nextNode())) {
+      // <br> (quebra de linha dentro do mesmo balão) vale como espaço: «olá<br>mundo» acha «olá mundo» e nunca «olámundo»; é uma quebra, não texto (nunca é achada)
+      if (nd.nodeType === 1) { if (nd.nodeName === 'BR' && psVisivel(nd.parentElement) && partes.length) { partes.push({ nd: null, ini: txt.length, len: 1, real: false }); txt += ' '; } continue; }
       var pe = nd.parentElement; if (!pe || !psVisivel(pe)) continue;
       var v = String(nd.nodeValue == null ? '' : nd.nodeValue); if (!v) continue;
       var bl = pe.closest ? pe.closest(PS_BLOCO) : null;
@@ -129,10 +131,12 @@ export const GLUE_PESQUISA_JS = String.raw`
     else psVai(pq.achados.length - 1);
   }
   function psParaEspera(){ if (pq.t) { clearTimeout(pq.t); pq.t = null; } }
-  function psFechaPesquisa(){
+  // devolverFoco: SÓ quando a própria pessoa fecha (botão de voltar ou Esc). Na troca de conversa e na limpeza do modo o foco NÃO volta: a atendente já pode estar
+  // digitando a resposta no campo e puxar o foco para a lupa lhe tira o texto (e o Enter reabriria a pesquisa)
+  function psFechaPesquisa(devolverFoco){
     psParaEspera(); psLimpaBusca();
     var tinha = document.querySelector('[data-wap-pesq]'); psTodos('[data-wap-pesq]', psTira);
-    var f = pq.foco; pq.foco = null; if (tinha && f && f.focus && f.parentNode) { try { f.focus(); } catch (e) {} } // devolve o foco a quem abriu a pesquisa
+    var f = pq.foco; pq.foco = null; if (devolverFoco === true && tinha && f && f.focus && f.parentNode) { try { f.focus(); } catch (e) {} } // devolve o foco a quem abriu a pesquisa
   }
   function psAbrePesquisa(){
     var wrap = document.querySelector('.conversation-details-wrap'); if (!wrap) return;
@@ -151,8 +155,8 @@ export const GLUE_PESQUISA_JS = String.raw`
       pill.appendChild(fecha); pill.appendChild(inp); pill.appendChild(cont); pill.appendChild(sobe); pill.appendChild(desce); bar.appendChild(pill);
       // espera ~150 ms depois da última tecla antes de buscar (conversa grande trava a cada tecla); campo vazio limpa na hora
       inp.addEventListener('input', function(){ psParaEspera(); if (!LP.semAcento(LP.tira(inp.value))) { psBusca(inp.value); return; } pq.t = setTimeout(function(){ pq.t = null; psBusca(inp.value); }, 150); });
-      inp.addEventListener('keydown', function(e){ if (e.key === 'Enter') { if (pq.t) { psParaEspera(); psBusca(inp.value); return; } psVai(pq.atual + (e.shiftKey ? 1 : -1)); } });
-      fecha.addEventListener('click', psFechaPesquisa);
+      inp.addEventListener('keydown', function(e){ if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { if (pq.t) { psParaEspera(); psBusca(inp.value); return; } psVai(pq.atual + (e.shiftKey ? 1 : -1)); } });
+      fecha.addEventListener('click', function(){ psFechaPesquisa(true); });
       sobe.addEventListener('click', function(){ psVai(pq.atual - 1); });
       desce.addEventListener('click', function(){ psVai(pq.atual + 1); });
       wrap.appendChild(bar);
@@ -174,19 +178,19 @@ export const GLUE_PESQUISA_JS = String.raw`
     if (!visualWap() || e.key !== 'Escape') return false;
     var bar = document.querySelector('[data-wap-pesq]'), t = e.target;
     if (!bar || !t || !t.closest || !t.closest('[data-wap-pesq]')) return false;
-    e.preventDefault(); e.stopImmediatePropagation(); psFechaPesquisa(); return true;
+    e.preventDefault(); e.stopImmediatePropagation(); psFechaPesquisa(true); return true;
   }
 
   // ── o laço (1 s): liga, mantém e desfaz ──
   function limparPesquisa(){
-    psFechaPesquisa(); psTodos('[data-wap-lupa],[data-wap-bt=pesq]', psTira);
+    psFechaPesquisa(false); psTodos('[data-wap-lupa],[data-wap-bt=pesq]', psTira);
     pq.conv = null;
   }
   function atualizarPesquisa(){
     if (!visualWap()) { if (psAtivo) { psAtivo = false; limparPesquisa(); } return; }
     psAtivo = true;
     try { psLupa(); } catch (e) {}
-    var id = psConvId(); if (id !== pq.conv) { pq.conv = id; try { psFechaPesquisa(); } catch (e) {} }
+    var id = psConvId(); if (id !== pq.conv) { pq.conv = id; try { psFechaPesquisa(false); } catch (e) {} }
     try { // pesquisa aberta e chegou mensagem (ou a transcrição entrou no balão): refaz a busca sem esperar a próxima tecla
       var bar = document.querySelector('[data-wap-pesq]'), inp = bar && bar.querySelector('input');
       if (inp && !pq.t && LP.semAcento(LP.tira(inp.value)) && psAssinatura() !== pq.sig) psBusca(inp.value, true);
