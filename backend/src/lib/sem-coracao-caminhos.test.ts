@@ -95,7 +95,13 @@ test('os dois caminhos de entrada leem a conversa oficial do Kommo', () => {
   for (const arq of ['../controllers/webhook.controller.ts', '../controllers/salesbot.controller.ts']) {
     const src = arquivo(arq);
     assert.match(src, /import \{ blocoDaConversaOficial \}/, `${arq} não importa blocoDaConversaOficial`);
-    assert.match(src, /await blocoDaConversaOficial\(/, `${arq} não chama blocoDaConversaOficial`);
+    // o Salesbot chama por uma costura injetável (`deps.blocoOficial`, para o teste do turno usar um grafo de mentira); o que vale é que a costura REAL é a `blocoDaConversaOficial`
+    if (arq.includes('salesbot')) {
+      assert.match(src, /await deps\.blocoOficial\(/, `${arq} não chama o bloco da conversa oficial`);
+      assert.match(src, /blocoOficial: blocoDaConversaOficial\b/, `${arq}: a costura real do bloco deixou de ser blocoDaConversaOficial`);
+    } else {
+      assert.match(src, /await blocoDaConversaOficial\(/, `${arq} não chama blocoDaConversaOficial`);
+    }
     // O bloco tem de chegar ao modelo, não só ser calculado e jogado fora.
     assert.match(
       src,
