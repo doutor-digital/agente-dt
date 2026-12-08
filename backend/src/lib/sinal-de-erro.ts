@@ -279,7 +279,7 @@ function mascararNomeQueAbreAFrase(texto: string): string {
   });
 }
 
-/** «Entendi, Rosária!» / «Obrigada, Maria Souza.»: interjeição ou despedida, vírgula e um nome com maiúscula. */
+/** «Entendi, Fulana!» / «Obrigada, Fulana de Tal.»: interjeição ou despedida, vírgula e um nome com maiúscula. */
 function mascararNomeDepoisDeInterjeicao(texto: string): string {
   const re = /(?<![\p{L}])(entendi|entendido|entendo|compreendo|perfeito|certo|claro|combinado|[óo]timo|excelente|obrigad[oa]|imagina|beleza|show|ok|sim|n[aã]o|pois|tranquil[oa]|lamento|sinto muito|desculpa|desculpe|parab[eé]ns|pronto|tudo bem|que bom|com certeza|por favor|at[eé] logo|at[eé] amanh[aã]|abra[cç]os?|tchau|bom saber|ah|opa)(\s*[,!]\s*)(\p{Lu}[\p{L}'’-]*(?:[ \t]+(?:d[aeo]s?[ \t]+)?\p{Lu}[\p{L}'’-]*){0,3})(?=[\s*_]*(?:[!?.,;:—–-]|$))/giu;
   return texto.replace(re, (todo, pal: string, sep: string, nome: string) => {

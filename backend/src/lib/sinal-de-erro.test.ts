@@ -153,7 +153,7 @@ test('mascararDados: nenhum nome vaza nos formatos que a revisão do sênior ach
     ['Fala com a Ana Paula, mãe do Lucas Gabriel', ['Ana', 'Paula', 'Lucas', 'Gabriel']],
     ['Oi, tudo bem?\nMaria, sua sessão é amanhã.', ['Maria']],
     ['Olá, Álvaro! Sua consulta', ['Álvaro']],
-    ['Entendi, Rosária — uma semana de dor incomoda.', ['Rosária']],
+    ['Entendi, Beltrana — isto é só um texto de teste.', ['Beltrana']],
     ['Obrigada, Maria Souza! Até amanhã', ['Maria', 'Souza']],
     ['Olá, Bem-vindo(a) à clínica', []],
   ];

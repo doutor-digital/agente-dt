@@ -368,7 +368,8 @@ export async function passoDaRevisao(deps: DepsDaRevisao, o: { agora: Date; unid
   }
   // o juiz não respondeu NENHUMA (chave vencida, cota, modelo que não existe): isso não é «nenhum erro provável». Falha o passo, o worker solta o lease e
   // tenta de novo; a mensagem «✅ Nenhum erro» nunca sai por causa de um juiz mudo.
-  if (amostra.length > 0 && gravar.length === 0 && semVeredito === amostra.length) {
+  // (com revisões do mesmo dia já gravadas por uma tentativa anterior NÃO lança: devolve o resumo INCOMPLETA com as suspeitas que já existem)
+  if (amostra.length > 0 && gravar.length === 0 && semVeredito === amostra.length && anteriores.length === 0) {
     throw new Error(`o juiz não respondeu em nenhuma das ${amostra.length} mensagens`);
   }
   if (gravar.length) await deps.gravarRevisoes(dia, gravar);

@@ -270,7 +270,7 @@ test('ligado com o zap ligado: revisa e manda UM resumo ao João', async () => {
   assert.equal(out.desfecho, 'revisada-e-enviada');
   assert.equal(r.enviados.length, 1);
   // o mesmo lease duas vezes: curto enquanto o passo roda, 36 h depois de o dia estar feito
-  assert.deepEqual(r.leases, ['revisao-diaria:2026-12-08:doutor-hernia-parauapebas', 'revisao-diaria:2026-12-08:doutor-hernia-parauapebas']);
+  assert.deepEqual(r.leases, ['revisao-diaria:2026-12-08:doutor-hernia-parauapebas:3', 'revisao-diaria:2026-12-08:doutor-hernia-parauapebas:3']);
 });
 
 test('SECO: revisa e grava, mas NÃO manda nada (nem com a chave do zap ligada)', async () => {
@@ -466,4 +466,61 @@ test('worker: o lease passou para outro processo DURANTE o passo: não manda o r
   const out = await passoDaUnidade(r.d, U);
   assert.equal(out.desfecho, 'sem-lease');
   assert.equal(r.enviados.length, 0);
+});
+
+// ── Parauapebas tem DUAS caixas (2 quase parada, 3 a real): tudo é por unidade E caixa ────────────────────────
+
+test('duas caixas na mesma unidade: o lease, o «resolvido» e as falhas são por caixa — a caixa 3 (a real) é lida mesmo depois da 2', async () => {
+  const leases = new Map<string, number>();
+  const lidas: Record<number, number> = { 2: 0, 3: 0 };
+  const enviados: string[] = [];
+  const conversas3 = conversasDeSofia(4);
+  const d: DepsDoRelogio = {
+    agora: () => new Date('2026-12-08T10:00:00.000Z'),
+    unidades: () => [{ slug: 'doutor-hernia-parauapebas', caixa: 2 }, { slug: 'doutor-hernia-parauapebas', caixa: 3 }],
+    estado: () => 'ligado',
+    depsDaCaixa: (_s, caixa) => {
+      const w = mundo({ conversas: caixa === 3 ? conversas3 : [] });
+      const lerOriginal = w.deps.lerConversas;
+      w.deps.lerConversas = async (o) => { lidas[caixa]++; return lerOriginal(o); };
+      return w.deps;
+    },
+    reivindicar: async (nome, ttl) => { leases.set(nome, ttl); return 'minha'; },
+    liberar: async (nome) => void leases.delete(nome),
+    enviarAoJoao: async (t) => { enviados.push(t); return true; },
+    zapLigado: () => true,
+  };
+  await talvezRevisar(d);
+  assert.deepEqual(lidas, { 2: 1, 3: 1 }, 'as duas caixas foram lidas');
+  assert.deepEqual([...leases.keys()].sort(), ['revisao-diaria:2026-12-08:doutor-hernia-parauapebas:2', 'revisao-diaria:2026-12-08:doutor-hernia-parauapebas:3']);
+  assert.equal(enviados.length, 1, 'só a caixa que tem conversa manda resumo; a vazia não manda um «✅» por ela');
+  assert.ok(enviados[0].includes('caixa 3'), enviados[0]);
+  await talvezRevisar(d);
+  assert.deepEqual(lidas, { 2: 1, 3: 1 }, 'as duas já estão resolvidas: não repete');
+});
+
+test('juiz mudo na 2ª tentativa com revisões do dia já gravadas: devolve INCOMPLETA com as suspeitas que já existem, não lança', async () => {
+  const { deps } = mundo({ conversas: conversasDeSofia(3), julgar: () => { throw new Error('401'); } });
+  deps.revisoesDoDia = async () => [
+    { conversationId: 900, regra: 'consulta-vespera', veredito: 'suspeita', motivos: ['repetida'] },
+    ...Array.from({ length: 2 }, (_, i) => ({ conversationId: 901 + i, regra: 'sofia', veredito: 'ok', motivos: [] as string[] })),
+  ];
+  const r = await passoDaRevisao(deps, { agora: SETE_E_MEIA, unidade: 'parauapebas' });
+  assert.equal(r.revisadas, 3);
+  assert.equal(r.semVeredito, 3);
+  assert.equal(r.incompleta, true);
+  assert.ok(r.texto.includes('INCOMPLETA') && r.texto.includes('https://crm.exemplo/c/900') && !r.texto.includes('✅'), r.texto);
+  // sem nada gravado antes, o juiz mudo continua falhando o passo
+  const sem = mundo({ conversas: conversasDeSofia(3), julgar: () => { throw new Error('401'); } });
+  await assert.rejects(passoDaRevisao(sem.deps, { agora: SETE_E_MEIA, unidade: 'parauapebas' }), /o juiz não respondeu/);
+});
+
+test('renovação do lease com erro de banco: tenta de novo e o resumo sai', async () => {
+  const r = relogio();
+  let n = 0;
+  const original = r.d.reivindicar;
+  r.d.reivindicar = async (nome, ttl) => (++n === 2 ? 'erro' : original(nome, ttl));
+  const out = await passoDaUnidade(r.d, U);
+  assert.equal(n, 3, '1 do passo + a renovação com erro + 1 nova tentativa');
+  assert.equal(out.desfecho, 'revisada-e-enviada');
 });
