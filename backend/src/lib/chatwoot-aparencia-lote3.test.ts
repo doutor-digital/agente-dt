@@ -228,6 +228,14 @@ test('LOTE 3 DOM — transcrição: só a nota PRIVADA «Transcrição do áudio
   assert.equal(d.tr(1), null); assert.equal(d.escondida(2), false);
 });
 
+test('LOTE 3 DOM — o áudio que a CLÍNICA mandou não ganha transcrição e não atrapalha o casamento do áudio do paciente', () => {
+  const clinica: M = { id: 2, message_type: 1, content: '', attachments: [{ file_type: 'audio' }] };
+  const c = cena([audio(1), clinica, nota(3, 'fala do paciente')]); c.passar();
+  assert.equal(c.tr(1)!.textContent, 'fala do paciente'); assert.equal(c.tr(2), null, 'o áudio da clínica fica sem texto'); assert.equal(c.escondida(3), true);
+  const d = cena([clinica, audio(4), nota(5, 'outra')]); d.passar();
+  assert.equal(d.tr(4)!.textContent, 'outra'); assert.equal(d.tr(2), null);
+});
+
 test('LOTE 3 DOM — voltar a «Atual» desfaz: o texto sai do balão, a nota volta e os atributos somem', () => {
   const c = cena([audio(1), nota(2, 'oi')], { linhas: ['Fulano'], conversas: [{ id: 7, nome: 'Fulano' }], rascunhos: { 'draft-7-REPLY': 'olá' } });
   c.passar(); assert.ok(c.tr(1)); assert.equal(c.linhas[0]!.pv.getAttribute('data-wap-rasc'), 'olá');

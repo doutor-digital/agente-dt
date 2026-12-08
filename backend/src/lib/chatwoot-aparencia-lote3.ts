@@ -141,10 +141,16 @@ export const GLUE_LOTE3_JS = String.raw`
     var ts = document.querySelectorAll('[data-bubble-name=audio] .skip-context-menu > div > .tabular-nums');
     for (var i = 0; i < ts.length; i++) { var d = L3.duracaoDe(ts[i].textContent); if (d) { if (ts[i].getAttribute('data-wap-dur') !== d) ts[i].setAttribute('data-wap-dur', d); } else if (ts[i].hasAttribute('data-wap-dur')) ts[i].removeAttribute('data-wap-dur'); }
   }
+  // só o áudio que o PACIENTE manda (message_type 0) é transcrito; o áudio da clínica não ganha nota e por isso não entra na conta (é pulado)
   function ehAudioMsg(m){
-    if (!m || m.private) return false;
+    if (!m || m.private || m.message_type !== 0) return false;
     var as = m.attachments; if (!as || !as.length) return false;
     for (var i = 0; i < as.length; i++) if (String(as[i] && as[i].file_type) === 'audio') return true;
+    return false;
+  }
+  function temAnexoAudio(m){
+    var as = m && m.attachments; if (!as || !as.length) return false;
+    for (var i = 0; i < as.length; i++) if (as[i] && String(as[i].file_type) === 'audio') return true;
     return false;
   }
   function ehNotaTranscricao(m){ return !!m && m.private === true && /Transcrição do áudio/i.test(String(m.content || '')); }
@@ -156,7 +162,7 @@ export const GLUE_LOTE3_JS = String.raw`
     var seq = [], info = {};
     for (i = 0; i < cs.length; i++) {
       var id = cs[i].getAttribute('data-message-id'), m = porId[id];
-      if (m && m.message_type === 2) continue;
+      if (m && (m.message_type === 2 || (m.message_type === 1 && !m.private && temAnexoAudio(m)))) continue; // atividade e áudio da própria clínica: não contam
       var t = ehAudioMsg(m) ? 'a' : ehNotaTranscricao(m) ? 'n' : 'o';
       seq.push({ id: id, t: t }); info[id] = { c: cs[i], m: m };
     }
