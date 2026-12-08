@@ -100,7 +100,7 @@ test('MÍDIA JS gerado: entra no modo, só roda com html[data-dd-wap] e não usa
   assert.ok(!js.includes('__MIDIA__'), 'o marcador foi substituído');
   assert.ok(js.includes('function atualizarMidia()') && js.includes('function limparMidia()') && js.includes('function midiaTeclado(e)'));
   assert.ok(GLUE_MIDIA_JS.includes('if (!visualWap()) { if (mdAtivo) { mdAtivo = false; limparMidia(); } return; }'), 'sem a escolha «WhatsApp Web» desfaz e sai');
-  const bloco = js.slice(js.indexOf('var LM = (function(){'), js.indexOf('function garantirEstilo()'));
+  const bloco = js.slice(js.indexOf('var LM = (function(){'), js.indexOf(GLUE_MIDIA_JS) + GLUE_MIDIA_JS.length); // só o bloco desta fatia (cada fatia tem o seu; os vizinhos têm regras diferentes)
   assert.ok(bloco.length > 10000, 'o bloco inteiro foi achado');
   for (const proibido of ['MutationObserver', 'setTimeout', 'setInterval', 'innerHTML', 'insertAdjacentHTML', 'outerHTML', 'eval(', 'document.addEventListener', 'new Function', '`', '${', '.dispatch(', 'XMLHttpRequest', 'sendBeacon', 'localStorage', 'dispatchEvent']) assert.ok(!bloco.includes(proibido), `proibido: ${proibido}`);
   assert.ok(!/\bfetch\(/.test(bloco), 'nada de fetch: a única leitura de rede é o GET de anexos pelo axios do próprio Chatwoot');

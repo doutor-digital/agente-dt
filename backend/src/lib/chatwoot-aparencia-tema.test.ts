@@ -39,7 +39,7 @@ test('TEMA JS gerado: entra no modo, só roda com html[data-dd-wap], guarda só 
   assert.ok(!js.includes('__TEMA__'));
   assert.ok(js.includes('function atualizarTema()') && js.includes('function limparTema()'));
   assert.ok(GLUE_TEMA_JS.includes('if (!visualWap()) { if (tmAtivo) { tmAtivo = false; limparTema(); } return; }'));
-  const bloco = js.slice(js.indexOf('var LT = (function(){'), js.indexOf('function garantirEstilo()'));
+  const bloco = js.slice(js.indexOf('var LT = (function(){'), js.indexOf(GLUE_TEMA_JS) + GLUE_TEMA_JS.length); // só o bloco desta fatia (cada fatia tem o seu; os vizinhos têm regras diferentes)
   assert.ok(bloco.length > 2000);
   for (const proibido of ['MutationObserver', 'setTimeout', 'setInterval', 'innerHTML', 'insertAdjacentHTML', 'outerHTML', 'eval(', 'document.addEventListener', 'new Function', '`', '${', '.dispatch(', 'XMLHttpRequest', 'sendBeacon', 'fetch(', 'axios', 'dispatchEvent', '.click()']) assert.ok(!bloco.includes(proibido), `proibido: ${proibido}`);
   assert.deepEqual([...bloco.matchAll(/localStorage\.(\w+)\('([^']+)'/g)].map((m) => `${m[1]} ${m[2]}`), ['getItem dd-wap-tema', 'setItem dd-wap-tema'], 'o único dado guardado é o tema');
