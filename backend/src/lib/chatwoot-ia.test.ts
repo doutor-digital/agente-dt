@@ -5,6 +5,8 @@
  */
 import { textoDaEspera } from './crm-demora/marca.js';
 import { test } from 'node:test';
+import { _definirEquipeParaTeste, _esquecerEquipeParaTeste, montarListaDaEquipe } from './equipe-rh.js';
+import { motivoDaDecisao } from './chatwoot-sofia-responde.js';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 import type { Estado } from './automacoes-estado.js';
@@ -306,6 +308,61 @@ test('NÃO-PACIENTE: se a frase não sair (Chatwoot recusou), a conversa é marc
   };
   assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'nao-paciente');
   assert.equal(f.marcas.length, 1);
+});
+
+function comMarcaRecusada(a: ReturnType<typeof portas>) {
+  a.p.marcarNaoPaciente = async () => ({ desfecho: 'recusado', etiquetas: false, etapa: false, motivo: null, falhas: [], recusa: 'a conversa tem consulta marcada' });
+}
+
+test('NÃO-PACIENTE recusado (virou paciente) e NADA saiu: a rodada é «sem-texto», NUNCA «enviada»; o texto do modelo para não-paciente não vai a quem é paciente', async () => {
+  // equipe: o modelo não escreve nada; a recusa na hora de gravar não pode virar «enviada»
+  const a = portas({ estado: 'ligado', sofia: { resposta: '', semResposta: true, naoPaciente: 'equipe' } });
+  comMarcaRecusada(a);
+  assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'sem-texto');
+  assert.deepEqual(a.publicas, []);
+  assert.match(a.notas[0]!.texto, /marcação foi RECUSADA/);
+  assert.deepEqual(a.encerradas, [12], 'ninguém respondeu: a etiqueta «Sofia atendendo» sai e a equipe vê');
+  // fornecedor ou candidato que virou paciente ANTES de a frase sair: a frase não vai, a marcação nem é tentada, e o desfecho diz a verdade
+  for (const tipo of ['fornecedor', 'curriculo'] as const) {
+    const b = portas({ estado: 'ligado', sofia: { resposta: tipo === 'fornecedor' ? FRASE_DO_FORNECEDOR : 'Obrigada pelo interesse! O recrutamento é com a equipe.', naoPaciente: tipo } });
+    const fb = comMarcaFalsa(b);
+    b.p.recusaDeNaoPaciente = async () => 'a conversa tem consulta marcada';
+    assert.equal(await rodarSofia(M, b.p, novaMemoriaDaIa()), 'sem-texto', tipo);
+    assert.deepEqual(b.publicas, [], `${tipo}: nada vai ao paciente`);
+    assert.deepEqual(fb.marcas, [], `${tipo}: nada é marcado`);
+    assert.match(b.notas[0]!.texto, /marcação foi RECUSADA/);
+  }
+  // corrida: a conferência de antes passou, a da gravação recusou — a frase já tinha saído, e a nota diz isso
+  const d = portas({ estado: 'ligado', sofia: { resposta: FRASE_DO_FORNECEDOR, naoPaciente: 'fornecedor' } });
+  comMarcaRecusada(d);
+  assert.equal(await rodarSofia(M, d.p, novaMemoriaDaIa()), 'enviada');
+  assert.equal(d.publicas.length, 1);
+  assert.match(d.notas[0]!.texto, /A resposta já tinha saído/);
+});
+
+test('telefone de colaborador do RH: a Sofia fica calada com motivo PRÓPRIO («equipe-rh») e deixa UMA nota (não «paciente da franquia»)', async () => {
+  const antes = process.env.NAO_PACIENTE_TIPOS_SLUGS;
+  process.env.NAO_PACIENTE_TIPOS_SLUGS = 'doutor-hernia-parauapebas';
+  _definirEquipeParaTeste(montarListaDaEquipe([{ telefone: '(94) 99999-0000', status: 'ativo', slug: 'doutor-hernia-parauapebas', unidade: 'Parauapebas' }]));
+  try {
+    const a = portas({ estado: 'ligado' });
+    const mem = novaMemoriaDaIa();
+    const ev: Array<{ nome?: string | null; detalhe?: string | null }> = [];
+    a.p.registrarEvento = async (e) => {
+      ev.push(e);
+    };
+    assert.equal(await rodarSofia(M, a.p, mem), 'calada');
+    assert.deepEqual(ev.map((e) => [e.nome, e.detalhe]), [['calada', 'equipe-rh']]);
+    assert.equal(await rodarSofia(M, a.p, mem), 'calada');
+    assert.equal(a.sofias.length, 0);
+    assert.equal(a.notas.length, 1, 'uma nota só, não uma por mensagem');
+    assert.match(a.notas[0]!.texto, /colaborador da casa/);
+    assert.equal(motivoDaDecisao({ nome: 'calada', detalhe: 'equipe-rh' }), 'equipe-rh');
+  } finally {
+    _esquecerEquipeParaTeste();
+    if (antes === undefined) delete process.env.NAO_PACIENTE_TIPOS_SLUGS;
+    else process.env.NAO_PACIENTE_TIPOS_SLUGS = antes;
+  }
 });
 
 test('NÃO-PACIENTE no SECO: não envia, não marca, nada escrito além da nota privada', async () => {

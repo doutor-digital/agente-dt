@@ -10,11 +10,15 @@ import { ETIQUETAS_DE_NAO_CONTATAR } from './sofia-fecha-quente-morno.js';
 import { diaDaRetomada, retomarEmDoCartao } from './espera-retomada.js';
 import { CAMPO, TAG_SEM_REGUA, nomesDoCampo } from './parados.js';
 import { ETIQUETA_CURRICULO } from './nao-paciente.js';
+import { PERFIL_DO_TIPO } from './nao-paciente-tipos.js';
 
 export const PERDIDO = 143;
 
-/** Etiquetas de quem já foi tratado (currículo, não contatar): o cartão fica como está. */
-const ETIQUETAS_QUE_SEGURAM = [TAG_SEM_REGUA, ...ETIQUETAS_DE_NAO_CONTATAR, ETIQUETA_CURRICULO].map(normalizarNome);
+/** As etiquetas dos tipos novos de não-paciente (FORNECEDOR, EQUIPE): o cartão já foi tratado pelo robô do tipo. */
+const ETIQUETAS_NAO_PACIENTE_NOVAS = [PERFIL_DO_TIPO.fornecedor.etiquetaKommo, PERFIL_DO_TIPO.equipe.etiquetaKommo].map(normalizarNome);
+
+/** Etiquetas de quem já foi tratado (currículo, fornecedor, equipe, não contatar): o cartão fica como está. */
+const ETIQUETAS_QUE_SEGURAM = [TAG_SEM_REGUA, ...ETIQUETAS_DE_NAO_CONTATAR, ETIQUETA_CURRICULO].map(normalizarNome).concat(ETIQUETAS_NAO_PACIENTE_NOVAS);
 
 function temEtiqueta(lead: Pick<KommoLead, '_embedded'>, alvos: readonly string[]): boolean {
   return (lead._embedded?.tags ?? []).some((t) => alvos.includes(normalizarNome(t.name ?? '')));
@@ -78,5 +82,7 @@ export function porQueNaoPreencherMotivo(
   if (valorDe(lead, NOMES_NAO_FECHAMENTO)) return 'tem ⊘ Motivo de não fechamento: já consultou, não é caso de não agendamento';
   if (consultaJaOcorreu(lead)) return 'a consulta já aconteceu';
   if (temEtiqueta(lead, [normalizarNome(ETIQUETA_CURRICULO)])) return 'currículo: o motivo é o do robô de currículo';
+  // fornecedor/equipe: o motivo (quando a conta tem a opção) já foi gravado pela marcação, e quando NÃO tem, o robô não inventa outro no lugar
+  if (temEtiqueta(lead, ETIQUETAS_NAO_PACIENTE_NOVAS)) return 'fornecedor/equipe: o motivo é o da marcação de não-paciente (nunca outro no lugar)';
   return null;
 }

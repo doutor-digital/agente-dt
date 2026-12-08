@@ -90,7 +90,10 @@ const ETIQUETAS_RESERVADAS = new Set(['confirmar-retorno', 'retomada', 'reativac
   // «anuncio» = veio de anúncio COMPROVADO pelo Kapso (chatwoot-origem.ts); palpite da Sofia ("vi o anúncio") misturaria a pasta
   'anuncio',
   // «Sofia atendendo» é um SINAL do servidor (chatwoot-sofia-atendendo.ts): se o modelo pudesse pôr, mentiria numa conversa já passada à equipe
-  'sofia-atendendo']);
+  'sofia-atendendo',
+  // «Não é paciente» CALA a conversa para sempre (motivoDeNaoResponder): só entra por `marcar_nao_paciente` (com a chave da unidade e a recusa de paciente), nunca por aplicar_tag
+  ETIQUETA_NAO_PACIENTE,
+  ...Object.values(PERFIL_DO_TIPO).map((p) => p.etiquetaChatwoot)]);
 
 /**
  * A Sofia deve ficar calada? Contato interno, conversa já passada para a equipe, paciente em tratamento (o funil de tratamento é humano)

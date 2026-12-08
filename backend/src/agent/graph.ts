@@ -1,4 +1,4 @@
-import { textoDoNaoPaciente, tiposNaoPacienteLigado } from '../lib/nao-paciente-tipos.js';
+import { textoDoHistoricoDoNaoPaciente, textoDoNaoPaciente, tiposNaoPacienteLigado } from '../lib/nao-paciente-tipos.js';
 import { AIMessage, type BaseMessage, HumanMessage, RemoveMessage, SystemMessage } from '@langchain/core/messages';
 import type { OpcoesDoGrafo } from '../simulacao/ambiente.js';
 import { emSimulacao } from '../simulacao/contexto.js';
@@ -2155,8 +2155,9 @@ export async function buildAgentGraph(
       const naoPacienteDoTurno = tiposNaoPacienteLigado(unit.slug) ? naoPacienteMarcadoNoTurno(nonSystemMessages) : null;
       if (naoPacienteDoTurno === 'fornecedor' || naoPacienteDoTurno === 'equipe') {
         decisaoFinal = textoDoNaoPaciente(naoPacienteDoTurno, guard.text);
-        // a frase que o paciente RECEBE é a que fica no histórico (quem confere a entrega e quem relê a conversa vê a mesma); para equipe nada sai e o texto do modelo fica (mensagem vazia no histórico quebra o modelo)
-        if (naoPacienteDoTurno === 'fornecedor') response.content = decisaoFinal;
+        // o que o contato RECEBE é o que fica no histórico (quem confere a entrega e quem relê a conversa vê o mesmo); para equipe nada sai e o histórico guarda um marcador
+        // (mensagem vazia quebra o modelo; o texto que ele escreveu e que NÃO foi enviado seria mentira no histórico)
+        response.content = textoDoHistoricoDoNaoPaciente(naoPacienteDoTurno, guard.text);
         textoDoCodigo = true;
         await recorder.step({
           kind: 'THINKING',

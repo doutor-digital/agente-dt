@@ -10,15 +10,26 @@ import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 import type { KommoClient } from '../services/kommo.service.js';
 import { _definirEquipeParaTeste, _esquecerEquipeParaTeste, montarListaDaEquipe } from './equipe-rh.js';
-import { portaPacienteEmTratamento } from './paciente-em-tratamento-porta.js';
+import { _esquecerSemIndicioParaTeste, portaPacienteEmTratamento } from './paciente-em-tratamento-porta.js';
+import { limparCacheEsquema } from './kommo-schema.js';
 
 logger.warn = (() => undefined) as never;
 logger.info = (() => undefined) as never;
 
 const unit = (slug: string) => ({ id: 'u1', slug }) as unknown as Unit;
-const kommoFalso = (notas: string[] = []) =>
+let chamadasAoKommo = 0;
+/** `statusId`: 100 = «Novo» no funil Comercial; 200 = «Em sessão» no funil Tratamento; 0 = esquema não consultado. */
+const kommoFalso = (notas: string[] = [], statusId = 0) =>
   ({
-    getLead: async (id: number) => ({ id, pipeline_id: 0, status_id: 0, _embedded: { contacts: [{ id: 9, is_main: true }] } }),
+    listLeadCustomFields: async () => ({ _embedded: { custom_fields: [] } }),
+    listPipelines: async () => [
+      { id: 10, name: 'Funil Comercial', statuses: [{ id: 100, name: 'Novo' }] },
+      { id: 20, name: 'Tratamento', statuses: [{ id: 200, name: 'Em sessão' }] },
+    ],
+    getLead: async (id: number) => {
+      chamadasAoKommo++;
+      return { id, pipeline_id: statusId === 100 ? 10 : statusId === 200 ? 20 : 0, status_id: statusId, _embedded: { contacts: [{ id: 9, is_main: true }] } };
+    },
     getContactPhone: async () => '+5511900001111',
     addLeadNote: async (_id: number, t: string) => {
       notas.push(t);
@@ -28,13 +39,25 @@ const kommoFalso = (notas: string[] = []) =>
 
 let franquiaConsultada = 0;
 let marcado = false;
+let idClientNaFranquia = false;
+let filtroDaMarca: Record<string, unknown> | null = null;
 const delegado = (prisma as any);
 const originais = { link: delegado.spineLeadLink, conv: delegado.conversation, alerta: delegado.cardAlert };
 beforeEach(() => {
   franquiaConsultada = 0;
   marcado = false;
-  delegado.spineLeadLink = { findFirst: async () => { franquiaConsultada++; return null; }, findUnique: async () => null };
-  delegado.conversation = { findFirst: async () => (marcado ? { id: 'c1' } : null) };
+  idClientNaFranquia = false;
+  filtroDaMarca = null;
+  chamadasAoKommo = 0;
+  _esquecerSemIndicioParaTeste();
+  limparCacheEsquema();
+  delegado.spineLeadLink = { findFirst: async () => (idClientNaFranquia ? { id: 'l1' } : null), findUnique: async () => null };
+  delegado.conversation = {
+    findFirst: async (a: { where: Record<string, unknown> }) => {
+      filtroDaMarca = a.where;
+      return marcado ? { id: 'c1' } : null;
+    },
+  };
   delegado.cardAlert = { findUnique: async () => null, upsert: async () => ({}), create: async () => ({}) };
   _esquecerEquipeParaTeste();
   _definirEquipeParaTeste(montarListaDaEquipe([{ telefone: '(11) 90000-1111', status: 'ativo', slug: 'doutor-hernia-taubate', unidade: 'Taubaté' }]));
@@ -48,7 +71,7 @@ after(() => {
   delete process.env.NAO_PACIENTE_TIPOS_SLUGS;
 });
 
-const rodar = (slug: string, notas: string[] = []) => portaPacienteEmTratamento({ unit: unit(slug), leadId: 5, contactId: '9', humanMessage: 'oi, posso folgar sexta?', cliente: kommoFalso(notas) });
+const rodar = (slug: string, notas: string[] = [], statusId = 0) => portaPacienteEmTratamento({ unit: unit(slug), leadId: 5, contactId: '9', humanMessage: 'oi, posso folgar sexta?', cliente: kommoFalso(notas, statusId) });
 
 test('telefone de colaborador ativo do RH da unidade: a Sofia CALA (número interno) e deixa a nota', async () => {
   const notas: string[] = [];
@@ -73,6 +96,7 @@ test('telefone que NÃO é da equipe: a Sofia segue, e a franquia não é consul
 test('colaborador de OUTRA unidade não cala esta; o desligado também não', async () => {
   _definirEquipeParaTeste(montarListaDaEquipe([{ telefone: '(11) 90000-1111', status: 'ativo', slug: 'doutor-hernia-araguaina', unidade: 'Araguaína' }]));
   assert.equal((await rodar('doutor-hernia-taubate'))!.decisao.calar, false);
+  _esquecerSemIndicioParaTeste();
   _definirEquipeParaTeste(montarListaDaEquipe([{ telefone: '(11) 90000-1111', status: 'desligado', slug: 'doutor-hernia-taubate', unidade: 'Taubaté' }]));
   assert.equal((await rodar('doutor-hernia-taubate'))!.decisao.calar, false);
 });
@@ -92,4 +116,58 @@ test('sem a chave (ou em Caxias, mesmo com «*»): a porta devolve null e nem ch
   process.env.NAO_PACIENTE_TIPOS_SLUGS = '*';
   assert.equal(await rodar('doutor-hernia-caxias'), null);
   assert.equal(await rodar('doutor-hernia-petropolis'), null);
+});
+
+test('ex-candidato que VOLTA como paciente: a marca vale só por 45 dias (a consulta leva o prazo) e o cartão com idClient nunca é calado por ela', async () => {
+  _definirEquipeParaTeste(montarListaDaEquipe([]));
+  marcado = true;
+  assert.equal((await rodar('doutor-hernia-taubate'))!.decisao.calar, true, 'marca dentro do prazo: cala');
+  const corte = (filtroDaMarca!.lastMessageAt as { gte: Date }).gte;
+  const dias = (Date.now() - corte.getTime()) / 86_400_000;
+  assert.ok(dias > 44.9 && dias < 45.1, `o prazo é de 45 dias (foi ${dias})`);
+  // marca expirada = a consulta não acha nada (o banco filtra pelo prazo): a Sofia atende
+  marcado = false;
+  _esquecerSemIndicioParaTeste();
+  assert.equal((await rodar('doutor-hernia-taubate'))!.decisao.calar, false, 'marca vencida: a Sofia atende o ex-candidato');
+  // paciente vence: dentro do prazo, mas o cartão já tem idClient na franquia
+  marcado = true;
+  idClientNaFranquia = true;
+  _esquecerSemIndicioParaTeste();
+  const r = await rodar('doutor-hernia-taubate');
+  assert.equal(r!.decisao.calar, false);
+  assert.equal(r!.decisao.motivo, 'ja_tem_idclient');
+});
+
+test('paciente vence: cartão fora do funil COMERCIAL (tratamento) não é calado pela marca do telefone; no COMERCIAL cala', async () => {
+  _definirEquipeParaTeste(montarListaDaEquipe([]));
+  marcado = true;
+  const emTratamento = await rodar('doutor-hernia-taubate', [], 200);
+  assert.equal(emTratamento!.decisao.calar, false, 'em Tratamento a marca nem é consultada');
+  assert.equal(filtroDaMarca, null);
+  _esquecerSemIndicioParaTeste();
+  assert.equal((await rodar('doutor-hernia-taubate', [], 100))!.decisao.calar, true, 'no Comercial a marca vale');
+});
+
+test('volume: quem já foi conferido e não é da equipe nem marcado não volta ao Kommo a cada mensagem (10 min); um calar nunca fica em cache', async () => {
+  _definirEquipeParaTeste(montarListaDaEquipe([]));
+  await rodar('doutor-hernia-taubate');
+  const depoisDaPrimeira = chamadasAoKommo;
+  assert.ok(depoisDaPrimeira >= 1);
+  assert.equal(await rodar('doutor-hernia-taubate'), null);
+  assert.equal(chamadasAoKommo, depoisDaPrimeira, 'a 2ª mensagem não chama o Kommo');
+  _esquecerSemIndicioParaTeste();
+  marcado = true;
+  assert.equal((await rodar('doutor-hernia-taubate'))!.decisao.calar, true);
+  assert.equal((await rodar('doutor-hernia-taubate'))!.decisao.calar, true, 'calar não é cacheado: a conferência repete');
+});
+
+test('volume: conferência que FALHOU (banco da marca, telefone ilegível) não vira «nada a fazer» por 10 min', async () => {
+  _definirEquipeParaTeste(montarListaDaEquipe([]));
+  delegado.conversation = { findFirst: async () => { throw new Error('banco fora'); } };
+  assert.equal((await rodar('doutor-hernia-taubate'))!.decisao.calar, false);
+  const depois = chamadasAoKommo;
+  // o banco voltou e o telefone está marcado: a 2ª mensagem TEM de conferir de novo (não pode estar em cache)
+  delegado.conversation = { findFirst: async () => ({ id: 'c1' }) };
+  assert.equal((await rodar('doutor-hernia-taubate'))!.decisao.calar, true);
+  assert.ok(chamadasAoKommo > depois, 'voltou ao Kommo');
 });

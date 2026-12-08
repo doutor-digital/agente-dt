@@ -81,6 +81,7 @@ const PAUSAR_JS = String.raw`(function(){
       case 'kommo': return 'A Sofia não responde este paciente: ele está sendo atendido pelo Kommo — a equipe precisa responder.';
       case 'kommo-indisponivel': return 'A Sofia não respondeu este paciente porque não conseguiu conferir o cadastro dele no Kommo — a equipe precisa responder.';
       case 'teto': return 'A Sofia já respondeu o máximo de mensagens que ela pode por dia nesta clínica — a equipe precisa responder.';
+      case 'equipe-rh': return 'A Sofia não responde esta conversa: o telefone é de um colaborador da casa (cadastro do RH) — a equipe atende.';
       case 'franquia': return 'A Sofia não respondeu este paciente porque o cadastro da clínica indica que ele já é paciente (ou não deu para conferir) — a equipe precisa responder.';
       case 'fora-do-horario': return 'A Sofia está fora do horário dela agora — a equipe atende.';
       case 'sem-telefone': return 'A Sofia não responde este paciente: falta o telefone dele no cadastro — a equipe atende.';

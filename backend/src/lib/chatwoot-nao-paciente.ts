@@ -76,12 +76,15 @@ export async function recusaDeNaoPacienteNoChatwoot(a: {
   tipo: TipoNaoPaciente;
   lida: Pick<ConversaLida, 'attrs'>;
   vinculo?: () => Promise<'paciente' | 'nenhum' | 'erro'>;
+  /** só recusa quando HÁ prova de que é paciente; não conseguir conferir (erro) não recusa — usado ANTES de mandar a frase, onde «não sei» segue o fluxo de antes */
+  soSePaciente?: boolean;
 }): Promise<string | null> {
   const perfil = PERFIL_DO_TIPO[a.tipo];
   const paciente = porQueEPaciente(a.lida);
   if (paciente) return `${paciente}. É paciente, não «${perfil.rotulo}». Siga o atendimento normal.`;
   const vinculo = await (a.vinculo ?? (() => vinculoComAFranquia(a.unitId, a.conversa)))();
   if (vinculo === 'paciente') return 'esta conversa tem vínculo de paciente na franquia. Não marque; siga o atendimento normal.';
+  if (vinculo === 'erro' && a.soSePaciente) return null;
   if (vinculo === 'erro') return 'não consegui conferir se é paciente agora e NADA foi marcado. Siga o atendimento normal.';
   return null;
 }

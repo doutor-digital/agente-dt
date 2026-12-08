@@ -58,9 +58,9 @@ import { chaveDoAviso, textoDoAviso } from './aviso-de-agendamento.js';
 import { fusoDaUnidade } from './fuso.js';
 import { hojeDaUnidade, resumoDaPassagem } from './chatwoot-resumo-passagem.js';
 import { diaDoTetoDaSofia } from './chatwoot-sofia-responde.js';
-import { ETIQUETA_NAO_PACIENTE, type TipoNaoPaciente } from './nao-paciente-tipos.js';
+import { ETIQUETA_NAO_PACIENTE, MOTIVO_EQUIPE_RH, type TipoNaoPaciente } from './nao-paciente-tipos.js';
 import { telefoneDaEquipeDoRh } from './equipe-rh.js';
-import { marcarNaoPacienteNoChatwoot, type ResultadoNaoPacienteChatwoot } from './chatwoot-nao-paciente.js';
+import { marcarNaoPacienteNoChatwoot, recusaDeNaoPacienteNoChatwoot, type ResultadoNaoPacienteChatwoot } from './chatwoot-nao-paciente.js';
 import { ETAPAS_PROTEGIDAS, gravarEtapaDoResgate, motivoDeNaoResponder, passarParaEquipeNoChatwoot, rodarSofiaDoChatwoot, type Fala, type ModoDaSofia, type ResultadoDaSofia } from './chatwoot-sofia.js';
 
 export type { Fala };
@@ -236,6 +236,8 @@ export interface PortasDaIa {
   gravarEtapa?(conversa: number, etapa: string, opcoes?: { semFollowUp?: boolean }): Promise<void>;
   /** grava a marca «não é paciente» (etiquetas, etapa «Perdido», nota) DEPOIS de a resposta sair; nunca lança; opcional: os testes que não tratam disso não precisam */
   marcarNaoPaciente?(conversa: number, tipo: TipoNaoPaciente, lida: ConversaLida, unit: Unit): Promise<ResultadoNaoPacienteChatwoot>;
+  /** confere ANTES de a frase sair se a conversa virou de paciente (consulta marcada, funil Tratamento, vínculo na franquia): devolve o porquê ou null; nunca lança; opcional */
+  recusaDeNaoPaciente?(conversa: number, tipo: TipoNaoPaciente, lida: ConversaLida, unit: Unit): Promise<string | null>;
   /** só com o robô ligado: tira a conversa de «Pendentes» (a Sofia não respondeu; a equipe precisa ver) */
   abrirParaEquipe?(conversa: number): Promise<void>;
   /**
@@ -388,6 +390,7 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
     // a marca diz que a etapa «Resgate» desta conversa é da Sofia (a que a equipe move à mão não leva o prompt de resgate); «Perdido» de volta a desfaz
     gravarEtapa: (conversa, etapa, opcoes) => gravarEtapaDoResgate(chat, conversa, etapa, opcoes),
     marcarNaoPaciente: (conversa, tipo, lida, unit) => marcarNaoPacienteNoChatwoot(chat, { unitId: unit.id, conversa, tipo, lida }),
+    recusaDeNaoPaciente: (conversa, tipo, lida, unit) => recusaDeNaoPacienteNoChatwoot({ unitId: unit.id, conversa, tipo, lida, soSePaciente: true }),
     vigiarSofiaParou: (m, desfecho, retomada) => {
       // chave desta unidade desligada: nem arma o relógio (o padrão do catálogo é «só no papel», então quem não mexeu em nada ainda anota)
       if (estadoDoAlerta(m.slug) === 'desligado') return;
@@ -731,7 +734,12 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   // colaborador da casa (RH/Caixa): a equipe escrevendo no número da clínica nunca é lead. Só onde a chave `nao-paciente-tipos` está ligada; RH fora do ar = a Sofia segue
   if (await telefoneDaEquipeDoRh(m.slug, lida.telefone)) {
     logger.info({ conversa: m.conversa }, `${ID_IA}: o telefone é de um colaborador (RH) — a Sofia fica calada`);
-    info.motivo = 'telefone de colaborador (RH)';
+    info.motivo = MOTIVO_EQUIPE_RH;
+    const aviso = `${m.conversa}|rh`;
+    if (!mem.avisosDoKommo.has(aviso)) {
+      mem.avisosDoKommo.add(aviso);
+      await p.nota(m.conversa, `${modo === 'seco' ? '🧪 [SECO] ' : '⏸ '}Sofia NÃO responde aqui: o telefone é de um colaborador da casa (cadastro do RH da unidade). Se for engano (a pessoa também é paciente), a equipe atende esta conversa à mão.`).catch(() => undefined);
+    }
     return 'calada';
   }
 
@@ -869,7 +877,9 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     const tipo = r.naoPaciente;
     info.motivo = `não é paciente (${tipo})`;
     let saiu = false;
-    if (r.resposta && !r.semResposta) {
+    // a frase fixa («vou passar para a gestão») NUNCA vai a quem já é paciente: confere antes de mandar. Se não deu para conferir, o fluxo é o de antes (a marcação confere de novo)
+    const recusaAntes = r.resposta && !r.semResposta ? await (p.recusaDeNaoPaciente?.(m.conversa, tipo, agoraLida ?? lida, unit) ?? Promise.resolve(null)).catch(() => null) : null;
+    if (r.resposta && !r.semResposta && !recusaAntes) {
       try {
         const enviada = await p.publica(m.conversa, r.resposta);
         saiu = true;
@@ -883,15 +893,24 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
         logger.warn({ err: String(err), conversa: m.conversa, tipo }, `${ID_IA}: não consegui mandar a resposta ao contato não-paciente`);
       }
     }
-    const marca = await p.marcarNaoPaciente?.(m.conversa, tipo, agoraLida ?? lida, unit).catch((err: unknown) => {
+    const marca = recusaAntes
+      ? ({ desfecho: 'recusado', etiquetas: false, etapa: false, motivo: null, falhas: [], recusa: recusaAntes } as ResultadoNaoPacienteChatwoot)
+      : await p.marcarNaoPaciente?.(m.conversa, tipo, agoraLida ?? lida, unit).catch((err: unknown) => {
       logger.error({ err: String(err), conversa: m.conversa, tipo }, `${ID_IA}: não consegui marcar a conversa como não-paciente`);
       return null;
     });
-    // a marcação RECUSOU (a conversa virou de paciente enquanto a Sofia pensava: consulta marcada, vínculo na franquia): nada foi escrito e a Sofia segue atendendo; a equipe é avisada
+    // a marcação RECUSOU (a conversa virou de paciente enquanto a Sofia pensava: consulta marcada, vínculo na franquia): nada foi escrito e a equipe é avisada.
+    // O que sair daqui tem de refletir o que aconteceu: se NADA saiu para o contato, a rodada termina como «sem-texto» — nunca como «enviada».
     if (marca?.desfecho === 'recusado') {
       await p.nota(m.conversa, `⚠ A Sofia reconheceu «${tipo}» (não é paciente) mas a marcação foi RECUSADA: ${marca.recusa ?? 'a conversa é de paciente'}${saiu ? ' A resposta já tinha saído.' : ''} Nada foi marcado; confira a conversa.`).catch(() => undefined);
-      info.motivo = `não é paciente (${tipo}) — marcação recusada`;
-      return 'enviada';
+      if (saiu) {
+        info.motivo = `não é paciente (${tipo}) — marcação recusada`;
+        return 'enviada';
+      }
+      // NADA saiu e a conversa é de paciente: o texto que o modelo escreveu foi para um NÃO-paciente (agradecimento de candidato, «vou passar para a gestão»…) e NÃO serve a quem é paciente.
+      // A rodada termina como «sem-texto» (equipe vê a conversa em Abertas, a etiqueta «Sofia atendendo» sai, o alerta «Sofia parou» confere) e a próxima mensagem do paciente roda a Sofia de novo, já como paciente.
+      info.motivo = `não é paciente (${tipo}) — marcação recusada e nada foi enviado`;
+      return 'sem-texto';
     }
     if (!marca || marca.desfecho === 'parcial') {
       await p.nota(m.conversa, `⚠ A Sofia reconheceu «${tipo}» (não é paciente) mas a marcação ficou incompleta${marca?.falhas.length ? ` (${marca.falhas.join('; ')})` : ''}. Ponha a etiqueta ${ETIQUETA_NAO_PACIENTE} e a etapa «Perdido» à mão.`).catch(() => undefined);

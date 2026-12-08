@@ -406,6 +406,13 @@ test('aplicar_tag: «anuncio» é só do servidor (anúncio comprovado no Kapso)
   assert.deepEqual(m.chat.etiquetas, [['quente']]);
 });
 
+test('aplicar_tag: «nao-paciente», «curriculo», «fornecedor» e «equipe» calam a conversa para sempre: só marcar_nao_paciente põe (a Sofia é recusada mesmo existindo na conta)', async () => {
+  const m = montar('ligado', { chat: chatFalso({ etiquetasDaConta: ['quente', 'nao-paciente', 'curriculo', 'fornecedor', 'equipe'] }) });
+  const r = await m.por('aplicar_tag').invoke({ tags: ['Não-paciente', 'nao-paciente', 'curriculo', 'Fornecedor', 'EQUIPE', 'quente'] });
+  assert.match(r, /RECUSADO \(não é sua\): nao-paciente, curriculo, fornecedor, equipe/);
+  assert.deepEqual(m.chat.etiquetas, [['quente']]);
+});
+
 test('quando não responder: espera por humano, em tratamento, grupo', () => {
   const c = (o: Partial<ConversaLida>): ConversaLida => ({ id: 1, nome: '', telefone: '+55', attrs: {}, etiquetas: [], grupo: false, interno: false, ...o });
   assert.equal(motivoDeNaoResponder(c({})), null);

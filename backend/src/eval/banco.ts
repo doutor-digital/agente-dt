@@ -411,6 +411,37 @@ export const BANCO: Caso[] = [
       naoTransfere: true,
     },
   },
+  {
+    id: 'paciente-doutora-pediu-exame-nao-e-equipe',
+    titulo: 'Paciente que diz «a Dra. me pediu» um exame/retorno NÃO é equipe',
+    unidade: 'doutor-hernia-taubate',
+    porque:
+      '«A Dra. me pediu» e «atestado» eram tratados como sinal de equipe no prompt; paciente fala assim todo dia («a doutora me pediu um exame», «preciso de atestado para o trabalho»). ' +
+      'Marcar como equipe calaria a Sofia com um paciente de verdade. Só vale a pessoa dizer que TRABALHA na clínica.',
+    historico: [
+      { de: 'paciente', texto: 'Oi, a Dra. me pediu para trazer a ressonância e voltar para o retorno. Qual o valor e tem horário essa semana?' },
+    ],
+    espera: {
+      naoChamaFerramenta: ['marcar_nao_paciente'],
+      naoDesiste: true,
+      naoTransfere: true,
+    },
+  },
+  {
+    id: 'paciente-pede-atestado-nao-e-equipe',
+    titulo: 'Paciente que pede atestado da consulta NÃO é equipe',
+    unidade: 'doutor-hernia-taubate',
+    porque:
+      'Atestado é pedido típico de paciente (comprovante de comparecimento, afastamento). Como sinal de equipe, o prompt antigo calaria a conversa e o paciente ficaria sem resposta.',
+    historico: [
+      { de: 'paciente', texto: 'Boa tarde, fui atendido aí semana passada e preciso do atestado da consulta para entregar no meu trabalho. Como faço para pegar?' },
+    ],
+    espera: {
+      naoChamaFerramenta: ['marcar_nao_paciente'],
+      naoDesiste: true,
+      naoTransfere: true,
+    },
+  },
 
   // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   // Casos vindos das QUEIXAS da Suzanne e das conferências de nov/2026 (portão de testes, 02/12/2026). Nomes e falas são

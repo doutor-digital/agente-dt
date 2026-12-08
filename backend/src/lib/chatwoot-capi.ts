@@ -474,6 +474,9 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
           visto = linha;
         }
         if (visto.modo === 'inicial') continue; // já era assim antes de o worker passar a olhar
+        // marcada DEPOIS de a entrada ter sido anotada como «novo» (Purchase/atendido pendente de uma conversa que já avançava): também não sai. Fica sem linha de resolução de propósito:
+        // se a marca for tirada por engano, o evento pendente volta a valer
+        if (naoPaciente) continue;
 
         // 2) o clique de anúncio (lido uma vez por conversa e guardado)
         if (clique === undefined) {

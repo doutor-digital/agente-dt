@@ -1998,6 +1998,31 @@ test('NÃO É PACIENTE (candidato): etiquetas ANTES da etapa, motivo «Currícul
   assert.equal(desfazerNo(n).firstChild!.filhos[0]!.textContent, 'Não é paciente: ');
 });
 
+test('NÃO É PACIENTE numa conversa em etapa de PACIENTE (Agendado, Fechou…): pede confirmação antes; «Voltar» não grava nada; «Marcar mesmo assim» marca', async () => {
+  for (const etapa of ['Agendado', 'Fechou']) {
+    const { n, srv } = montarNp({ etapa });
+    etapaNo(n).firstChild!.click(); await esperar();
+    itemNp(n).click(); await esperar();
+    itens(n)[1]!.click(); await esperar(); // Equipe
+    assert.equal(srv.chamadas.filter((c) => c.metodo === 'POST').length, 0, `${etapa}: ainda não gravou`);
+    assert.deepEqual(itens(n).map(rotuloDe), ['Marcar mesmo assim', '← Voltar']);
+    assert.equal(itens(n)[0]!.getAttribute('data-confirmar-np'), 'equipe');
+    itens(n)[1]!.click(); await esperar(); // Voltar: de volta aos 3 tipos
+    assert.deepEqual(itens(n).slice(0, 3).map((x) => x.getAttribute('data-tipo-np')), ['curriculo', 'equipe', 'fornecedor']);
+    assert.equal(srv.chamadas.filter((c) => c.metodo === 'POST').length, 0, `${etapa}: voltar não grava`);
+    itens(n)[1]!.click(); await esperar();
+    itens(n)[0]!.click(); await esperar(); // Marcar mesmo assim
+    assert.deepEqual(srv.estado.etiquetas, ['nao-paciente', 'equipe'], etapa);
+    assert.equal(srv.estado.atributos.etapa, 'Perdido');
+  }
+  // controle: etapa de lead marca direto (sem confirmar)
+  const c = montarNp({ etapa: 'Sofia qualifica' });
+  etapaNo(c.n).firstChild!.click(); await esperar();
+  itemNp(c.n).click(); await esperar();
+  itens(c.n)[1]!.click(); await esperar();
+  assert.deepEqual(c.srv.estado.etiquetas, ['nao-paciente', 'equipe']);
+});
+
 test('NÃO É PACIENTE (fornecedor): a conversa FICA aberta — a gestão precisa ler; etiqueta «fornecedor» e motivo da conta', async () => {
   const { n, srv } = montarNp({ etapa: 'Novo lead' });
   etapaNo(n).firstChild!.click(); await esperar();

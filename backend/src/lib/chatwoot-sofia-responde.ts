@@ -21,6 +21,7 @@ import type { ConversaLida } from './chatwoot-porta.js';
 import { ETIQUETA_PAUSA } from './chatwoot-pausa.js';
 import { motivoDeNaoResponder } from './chatwoot-sofia.js';
 import type { Desfecho } from './chatwoot-ia.js';
+import { MOTIVO_EQUIPE_RH } from './nao-paciente-tipos.js';
 import { emPausa } from './pausa-unidade.js';
 import { foraDoHorarioDaIa } from './chatwoot-horario-da-ia.js';
 
@@ -39,6 +40,8 @@ export type MotivoDaSofiaCalada =
   | 'kommo-indisponivel'
   | 'teto'
   | 'franquia'
+  // o telefone é de colaborador do RH (a decisão `calada` com detalhe `equipe-rh`); a faixa não consulta o RH, então também vem da última decisão
+  | 'equipe-rh'
   | 'outro';
 
 export interface SofiaCalada {
@@ -122,6 +125,7 @@ export function motivoDaDecisao(d: Pick<DecisaoGravada, 'nome' | 'detalhe'> | nu
   if (!d?.nome) return null;
   const direto = (DO_DESFECHO as Readonly<Record<string, MotivoDaSofiaCalada | undefined>>)[d.nome];
   if (direto) return direto;
+  if (d.nome === 'calada' && d.detalhe === MOTIVO_EQUIPE_RH) return 'equipe-rh';
   if (d.nome === 'calada' && d.detalhe && !CODIGOS_DA_CONVERSA.has(d.detalhe)) return 'franquia';
   return null;
 }

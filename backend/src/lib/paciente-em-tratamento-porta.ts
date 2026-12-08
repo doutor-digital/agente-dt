@@ -11,9 +11,9 @@ import { contatoPrincipal } from './kommo-lead-util.js';
 import { avisoRecente, marcarAviso } from './aviso-dedupe.js';
 import { agendarIndice } from './franquia-indice-telefones.js';
 import { ehNumeroInterno, lerNumerosInternos } from './numeros-internos.js';
-import { naoPacienteManualLigada, telefoneMarcadoNaoPaciente } from './nao-paciente-manual.js';
+import { VALIDADE_DA_MARCA_DIAS, naoPacienteManualLigada, telefoneMarcadoNaoPaciente } from './nao-paciente-manual.js';
 import { tiposNaoPacienteLigado } from './nao-paciente-tipos.js';
-import { telefoneDaEquipeDoRh } from './equipe-rh.js';
+import { equipeDoRhConhecida, telefoneDaEquipeDoRh } from './equipe-rh.js';
 import {
   calarPacienteEstado,
   consultarFranquia,
@@ -39,6 +39,17 @@ export interface ResultadoDaPorta {
   anotou: boolean;
 }
 
+/**
+ * VOLUME: com SÓ a chave `nao-paciente-tipos` ligada a porta rodaria em TODA mensagem (2 chamadas ao Kommo + consultas ao banco). Quem já foi conferido e não é da
+ * equipe nem marcado fica anotado por alguns minutos: a mesma conversa não repete a conferência a cada mensagem. Só vale no modo «só equipe» (a porta de
+ * tratamento, quando ligada, segue como sempre) e só guarda o «nada a fazer» — um calar nunca fica em cache. Memória do processo; reiniciar zera.
+ */
+const SEM_INDICIO_MS = 10 * 60_000;
+const semIndicio = new Map<string, number>();
+export function _esquecerSemIndicioParaTeste(): void {
+  semIndicio.clear();
+}
+
 /** `null` = chave desligada, ou nada a decidir (falha ao ler o cartão): a Sofia segue como sempre. */
 export async function portaPacienteEmTratamento(args: { unit: Unit; leadId: number; contactId: string | null; humanMessage: string; /** só o teste troca o Kommo */ cliente?: KommoClient }): Promise<ResultadoDaPorta | null> {
   const { unit, leadId, contactId, humanMessage } = args;
@@ -49,6 +60,8 @@ export async function portaPacienteEmTratamento(args: { unit: Unit; leadId: numb
   if (estadoDaChave === 'desligado' && !soEquipe) return null;
   const estado: Exclude<Estado, 'desligado'> = estadoDaChave === 'desligado' ? 'ligado' : estadoDaChave;
   try {
+    const chaveCache = `${unit.id}:${leadId}`;
+    if (soEquipe && (semIndicio.get(chaveCache) ?? 0) > Date.now()) return null;
     const kommo = args.cliente ?? createKommoClient(unit);
     const lead = await kommo.getLead(leadId);
     let funil: string | null = null;
@@ -65,11 +78,18 @@ export async function portaPacienteEmTratamento(args: { unit: Unit; leadId: numb
 
     // interno = a lista escrita à mão (`NUMEROS_INTERNOS`) OU um colaborador ativo do RH (equipe-rh.ts; só onde a chave dos tipos está ligada)
     const interno = !!telefone && (ehNumeroInterno(telefone) || (await telefoneDaEquipeDoRh(unit.slug, telefone)));
-    // telefone que a equipe já marcou como não-paciente nesta unidade (automação nao-paciente-manual): motivo e nota próprios
-    const naoPaciente = !interno && !!telefone && (await telefoneMarcadoNaoPaciente(unit, telefone));
-    const temIdClient = interno
-      ? false
-      : !!(await prisma.spineLeadLink.findFirst({ where: { unitId: unit.id, kommoLeadId: leadId, spineIdClient: { not: null } }, select: { id: true } }));
+    // telefone que a equipe já marcou como não-paciente nesta unidade (automação nao-paciente-manual + chave dos tipos): motivo e nota próprios.
+    // A marca é do TELEFONE, mas PACIENTE VENCE: cartão com idClient, ou fora do funil COMERCIAL (tratamento, pós-consulta), nunca é calado por ela —
+    // e ela só vale por `VALIDADE_DA_MARCA_DIAS` (ex-candidato que volta com dor lombar é lead de novo).
+    const funilForaDoComercial = funil !== null && !ehFunilComercial(funil);
+    let conferiuTudo = !!telefone && equipeDoRhConhecida(); // telefone lido e lista do RH na mão: «não é da equipe» é resposta, não silêncio
+    const marcado = !interno && !funilForaDoComercial && !!telefone && (await telefoneMarcadoNaoPaciente(unit, telefone, { validadeDias: VALIDADE_DA_MARCA_DIAS, aoFalhar: () => (conferiuTudo = false) }));
+    // só é preciso saber do idClient se há algo a calar (interno/marcado) ou se a porta de tratamento vai consultar a franquia
+    const temIdClient =
+      interno || (soEquipe && !marcado)
+        ? false
+        : !!(await prisma.spineLeadLink.findFirst({ where: { unitId: unit.id, kommoLeadId: leadId, spineIdClient: { not: null } }, select: { id: true } }));
+    const naoPaciente = marcado && !temIdClient;
     const base = { interno, temIdClient, funil };
     let sinal: SinalDaFranquia | null = null;
     if (!naoPaciente && !soEquipe && precisaConsultarFranquia(base)) {
@@ -101,6 +121,11 @@ export async function portaPacienteEmTratamento(args: { unit: Unit; leadId: numb
           logger.warn({ err: String(err), unit: unit.slug, leadId }, 'paciente-em-tratamento: falha ao deixar a nota (segue calada)');
         }
       }
+    }
+    // só guarda o «nada a fazer» quando TODA conferência respondeu (telefone lido, RH conhecido, banco ok): falha de uma delas não vira certeza por 10 min
+    if (soEquipe && !decisao.calar && conferiuTudo) {
+      if (semIndicio.size > 5000) semIndicio.clear();
+      semIndicio.set(chaveCache, Date.now() + SEM_INDICIO_MS);
     }
     return { estado, decisao, sinal, anotou };
   } catch (err) {

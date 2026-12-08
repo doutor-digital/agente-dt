@@ -56,22 +56,38 @@ export function naoPacienteManualLigada(slug: string): boolean {
 }
 
 /**
+ * Por quantos dias a marca de «não é paciente» CALA a Sofia numa conversa NOVA do mesmo telefone. Passado isso, quem volta (o ex-candidato que agora tem dor
+ * lombar) é atendido como lead; se continuar sendo fornecedor/candidato, a Sofia marca de novo. As marcas antigas de currículo (anteriores a esta regra) ficam de fora.
+ * LIMITE conhecido: a data é `lastMessageAt` (não há coluna da data da marca) e o webhook a renova a cada mensagem do MESMO lead; então o prazo vale para quem volta em
+ * um cartão NOVO (o caso de sempre: o Kommo abre cartão novo quando o antigo está em PERDIDO), e quem volta escrevendo no cartão marcado continua calado por ele.
+ */
+export const VALIDADE_DA_MARCA_DIAS = 45;
+
+/**
  * Este TELEFONE já foi marcado como não-paciente nesta unidade (funcionário, candidato)? Pelos últimos 8 dígitos, numa conversa
  * com a parada de follow-up de não-paciente. Só responde `true` onde a automação está LIGADA; falha de banco = `false` (segue
  * como antes, nunca cala por erro).
  */
-export async function telefoneMarcadoNaoPaciente(unit: { id: string; slug: string }, telefone: string | null | undefined): Promise<boolean> {
+export async function telefoneMarcadoNaoPaciente(unit: { id: string; slug: string }, telefone: string | null | undefined, opcoes: { validadeDias?: number; agora?: Date; /** chamada quando o banco falhou: o `false` devolvido é «não sei», não «não» */ aoFalhar?: () => void } = {}): Promise<boolean> {
   // a memória também vale onde a chave dos tipos novos (fornecedor, equipe) está LIGADA: a Sofia que marcou o telefone é quem precisa ouvi-lo na próxima vez
   if (!naoPacienteManualLigada(unit.slug) && !tiposNaoPacienteLigado(unit.slug)) return false;
   const fim = ultimos8(telefone);
   if (!fim) return false;
   try {
     const c = await prisma.conversation.findFirst({
-      where: { unitId: unit.id, followUpStoppedReason: { startsWith: PREFIXO_PARADA_NAO_PACIENTE }, phone: { endsWith: fim } },
+      where: {
+        unitId: unit.id,
+        followUpStoppedReason: { startsWith: PREFIXO_PARADA_NAO_PACIENTE },
+        phone: { endsWith: fim },
+        // validade: a marca vale enquanto a conversa marcada esteve ativa; `lastMessageAt` é a data da última mensagem dela (depois de marcada a conversa fica
+        // muda, então é uma boa aproximação de «quando foi marcado»). Sem `validadeDias` = para sempre (o comportamento de antes, usado pela cutucada e pela reabertura).
+        ...(opcoes.validadeDias ? { lastMessageAt: { gte: new Date((opcoes.agora ?? new Date()).getTime() - opcoes.validadeDias * 86_400_000) } } : {}),
+      },
       select: { id: true },
     });
     return !!c;
   } catch {
+    opcoes.aoFalhar?.();
     return false;
   }
 }

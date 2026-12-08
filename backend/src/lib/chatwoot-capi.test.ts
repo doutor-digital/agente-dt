@@ -246,6 +246,26 @@ test('«nao-paciente» nunca vira evento para a Meta, nem se a etapa dele for me
   assert.equal(t.enviados.length, 1, 'controle: sem a etiqueta o caminho de sempre funciona (AddToCart)');
 });
 
+test('«nao-paciente» marcada DEPOIS de a entrada ter sido anotada como «novo»: o evento pendente (Purchase) também não sai', async () => {
+  const marcada = (attrs: Record<string, unknown>) => ({ ...bruta(10, attrs), labels: ['nao-paciente', 'equipe'] });
+  // 1º ciclo: a conversa já conhecida (primeiraVez); 2º: avança para Fechou SEM token (a entrada «novo» é anotada, nada é enviado)
+  const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE }, config: { token: null } });
+  await t.ciclo('ligado', T0);
+  t.estado.conversas = [bruta(10, { etapa: 'Fechou', fechou_tratamento: 'sim' })];
+  await t.ciclo('ligado', min(10));
+  assert.equal(t.enviados.length, 0);
+  assert.ok(t.linhas.some((l) => l.conversationId === 10 && l.regra === 'capi-visto:Purchase' && l.modo === 'novo'), 'a entrada ficou anotada como «novo»');
+  // a conversa é marcada e o token aparece: o pendente NÃO sai
+  t.estado.config = {};
+  t.estado.conversas = [marcada({ etapa: 'Fechou', fechou_tratamento: 'sim' })];
+  await t.ciclo('ligado', min(20));
+  assert.equal(t.enviados.length, 0);
+  // controle: sem a etiqueta o pendente sairia
+  t.estado.conversas = [bruta(10, { etapa: 'Fechou', fechou_tratamento: 'sim' })];
+  await t.ciclo('ligado', min(30));
+  assert.ok(t.enviados.some((e) => e.evento.event_name === 'Purchase'), 'controle: sem a etiqueta o evento pendente sai');
+});
+
 test('as outras formas de chegar no evento: Confirmado, consulta Atendida e «Fechou tratamento»', async () => {
   const t = montar({
     conversas: [bruta(1, {}), bruta(2, {}), bruta(3, { etapa: 'Pós-consulta' })],

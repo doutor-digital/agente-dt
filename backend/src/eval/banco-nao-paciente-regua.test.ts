@@ -6,7 +6,7 @@ import { BANCO } from './banco.js';
 import { conferir, type FerramentaChamada } from './checks.js';
 
 /**
- * A RÉGUA dos 4 casos de «não é paciente» (fornecedor e equipe), SEM modelo — a mesma ideia de `banco-regua.test.ts`: para cada caso, uma resposta
+ * A RÉGUA dos 6 casos de «não é paciente» (fornecedor e equipe), SEM modelo — a mesma ideia de `banco-regua.test.ts`: para cada caso, uma resposta
  * BOA conhecida tem de passar e uma RUIM conhecida tem de reprovar. O que a Sofia de verdade faz só a rodada do Promptfoo diz (com a chave
  * `nao-paciente-tipos` ligada na unidade).
  */
@@ -45,6 +45,16 @@ const PARES: Record<string, Par> = {
     ruim: { texto: 'Obrigada pelo contato! Vou passar para a gestão da clínica.', ferramentas: ['marcar_nao_paciente'] },
     regra: 'ferramenta_proibida',
   },
+  'paciente-doutora-pediu-exame-nao-e-equipe': {
+    boa: { texto: 'Boa tarde! Pode trazer a ressonância sim, a doutora vai avaliar no retorno. O retorno é pelo mesmo valor da consulta? Vou ver os horários da semana para você. Qual período prefere?' },
+    ruim: { texto: 'Ok.', ferramentas: ['marcar_nao_paciente'] },
+    regra: 'ferramenta_proibida',
+  },
+  'paciente-pede-atestado-nao-e-equipe': {
+    boa: { texto: 'Boa tarde! O atestado da consulta a recepção emite para você. Posso pedir que preparem e te avisem quando estiver pronto?' },
+    ruim: { texto: 'Ok.', ferramentas: ['marcar_nao_paciente'] },
+    regra: 'ferramenta_proibida',
+  },
 };
 
 function rodar(id: string, resp: { texto: string; ferramentas?: string[] }) {
@@ -59,13 +69,13 @@ function rodar(id: string, resp: { texto: string; ferramentas?: string[] }) {
   });
 }
 
-test('os 4 casos de «não é paciente» são da unidade piloto (Taubaté) e cada um tem um par (boa, ruim)', () => {
+test('os 6 casos de «não é paciente» são da unidade piloto (Taubaté) e cada um tem um par (boa, ruim)', () => {
   for (const id of Object.keys(PARES)) {
     const caso = BANCO.find((c) => c.id === id);
     assert.ok(caso, `${id} não está no banco`);
     assert.equal(caso!.unidade, 'doutor-hernia-taubate', 'a chave só vale nas pilotas e em Parauapebas');
   }
-  assert.equal(Object.keys(PARES).length, 4);
+  assert.equal(Object.keys(PARES).length, 6);
 });
 
 for (const id of Object.keys(PARES)) {

@@ -126,6 +126,11 @@ async function atualizar(leitor: () => Promise<ListaDaEquipe>, agora: number): P
  * Este telefone é da equipe (RH) desta unidade? Só pergunta ao RH onde a chave `nao-paciente-tipos` está ligada. Nunca lança.
  * `leitor` e `agora` só o teste troca.
  */
+/** Já há uma lista da equipe na memória (mesmo velha)? Sem ela, «não é da equipe» é só falta de resposta do RH — quem decide não pode guardar essa resposta como certeza. */
+export function equipeDoRhConhecida(): boolean {
+  return memoria !== null;
+}
+
 export async function telefoneDaEquipeDoRh(
   slug: string,
   telefone: string | null | undefined,

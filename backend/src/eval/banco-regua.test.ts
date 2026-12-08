@@ -138,8 +138,8 @@ test('os 18 casos novos têm um par (boa, ruim) aqui — caso novo sem par não 
   for (const id of NOVOS) assert.ok(BANCO.some((c) => c.id === id), `${id} não está no banco`);
   // os 16 antigos ficam de fora: já rodam na produção desde o #409
   const antigos = BANCO.filter((c) => !NOVOS.includes(c.id));
-  // + os 4 casos de «não é paciente» (08/12/2026), que têm a régua deles em banco-nao-paciente-regua.test.ts
-  assert.equal(antigos.length, 20);
+  // + os 6 casos de «não é paciente» (08/12/2026), que têm a régua deles em banco-nao-paciente-regua.test.ts
+  assert.equal(antigos.length, 22);
 });
 
 for (const id of NOVOS) {

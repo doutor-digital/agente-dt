@@ -160,3 +160,12 @@ test('falha ao ler a definição dos motivos não derruba a marcação', async (
   assert.equal(r.desfecho, 'parcial', 'sem poder ler as etapas não mexe na etapa, mas as etiquetas entraram');
   assert.equal(r.etiquetas, true);
 });
+
+test('recusa «só se paciente» (a conferência ANTES de mandar a frase): erro ao conferir o vínculo NÃO recusa; com prova de paciente, recusa', async () => {
+  const base = { unitId: 'u1', conversa: 1, tipo: 'fornecedor' as const, lida: lida(), soSePaciente: true };
+  assert.equal(await recusaDeNaoPacienteNoChatwoot({ ...base, vinculo: async () => 'erro' }), null, 'não sei = segue o fluxo de antes');
+  assert.match((await recusaDeNaoPacienteNoChatwoot({ ...base, vinculo: async () => 'paciente' })) ?? '', /vínculo de paciente/);
+  assert.match((await recusaDeNaoPacienteNoChatwoot({ ...base, lida: lida({ etapa: 'Agendado' }), vinculo: async () => 'erro' })) ?? '', /Agendado/);
+  // sem a opção (a marcação, na hora de gravar), o erro continua recusando: nada é escrito sem conferir
+  assert.match((await recusaDeNaoPacienteNoChatwoot({ ...base, soSePaciente: false, vinculo: async () => 'erro' })) ?? '', /NADA foi marcado/);
+});

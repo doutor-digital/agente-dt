@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MOTIVO_PARADA_NAO_PACIENTE, OPCAO_NAO_PACIENTE, etapaDeReentrada, planoNaoPaciente, telefoneMarcadoNaoPaciente } from './nao-paciente-manual.js';
+import { MOTIVO_PARADA_NAO_PACIENTE, OPCAO_NAO_PACIENTE, VALIDADE_DA_MARCA_DIAS, etapaDeReentrada, planoNaoPaciente, telefoneMarcadoNaoPaciente } from './nao-paciente-manual.js';
 
 test('os textos copiados batem com os de nao-paciente.ts (a marca da Sofia e a da equipe são a mesma)', () => {
   // lido do arquivo (importar nao-paciente.ts puxa a validação do .env): a marca da Sofia e a da equipe precisam ser a MESMA
@@ -43,6 +43,31 @@ test('telefoneMarcadoNaoPaciente: com a chave desligada não consulta nada e nã
     assert.equal(await telefoneMarcadoNaoPaciente({ id: 'u-nao-existe', slug: 'unidade-sem-chave' }, '+5524988646467'), false);
   } finally {
     if (antes !== undefined) process.env.NAO_PACIENTE_MANUAL_SLUGS = antes;
+  }
+});
+
+test('telefoneMarcadoNaoPaciente: com `validadeDias` só vale a marca de conversa que esteve ativa dentro do prazo (ex-candidato que volta); sem prazo, para sempre', async () => {
+  const { prisma } = await import('./prisma.js');
+  const delegado = (prisma as any).conversation;
+  const original = delegado.findFirst;
+  const filtros: Array<Record<string, unknown>> = [];
+  delegado.findFirst = async (a: { where: Record<string, unknown> }) => {
+    filtros.push(a.where);
+    return null;
+  };
+  const antes = process.env.NAO_PACIENTE_MANUAL_SLUGS;
+  process.env.NAO_PACIENTE_MANUAL_SLUGS = 'unidade-x';
+  try {
+    const agora = new Date('2026-12-08T12:00:00Z');
+    await telefoneMarcadoNaoPaciente({ id: 'u1', slug: 'unidade-x' }, '+55 11 90000-1111');
+    assert.equal('lastMessageAt' in filtros[0]!, false, 'sem prazo = o comportamento de antes (cutucada, reabertura)');
+    await telefoneMarcadoNaoPaciente({ id: 'u1', slug: 'unidade-x' }, '+55 11 90000-1111', { validadeDias: VALIDADE_DA_MARCA_DIAS, agora });
+    const corte = (filtros[1]!.lastMessageAt as { gte: Date }).gte;
+    assert.equal(corte.toISOString(), new Date(agora.getTime() - VALIDADE_DA_MARCA_DIAS * 86_400_000).toISOString());
+  } finally {
+    delegado.findFirst = original;
+    if (antes === undefined) delete process.env.NAO_PACIENTE_MANUAL_SLUGS;
+    else process.env.NAO_PACIENTE_MANUAL_SLUGS = antes;
   }
 });
 

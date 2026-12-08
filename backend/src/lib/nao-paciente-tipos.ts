@@ -95,8 +95,20 @@ export function textoDoNaoPaciente(tipo: TipoNaoPaciente, doModelo: string): str
   return fixo === null ? '' : fixo === 'modelo' ? doModelo : fixo;
 }
 
+/** O que fica no HISTÓRICO do modelo quando o tipo não manda texto (equipe): uma mensagem vazia quebra o modelo, e o texto que ele escreveu NÃO foi enviado — este marcador diz a verdade. */
+export const MARCADOR_DE_HISTORICO_SEM_RESPOSTA = '(sem resposta ao contato: é da equipe da clínica)';
+
+/** O texto que entra no histórico do modelo no lugar da fala dele: o que o contato de fato recebeu (fornecedor = a frase; equipe = o marcador; candidato = a fala do modelo). */
+export function textoDoHistoricoDoNaoPaciente(tipo: TipoNaoPaciente, doModelo: string): string {
+  const enviado = textoDoNaoPaciente(tipo, doModelo);
+  return enviado === '' ? MARCADOR_DE_HISTORICO_SEM_RESPOSTA : enviado;
+}
+
 /** Toda marca de telefone «não é paciente» começa assim (a de currículo é a mais antiga, com o texto completo). */
 export const PREFIXO_PARADA_NAO_PACIENTE = 'não é paciente';
+
+/** O `detalhe` da decisão «calada» quando o telefone é de colaborador do RH (a faixa da conversa e o Registro leem este código). */
+export const MOTIVO_EQUIPE_RH = 'equipe-rh';
 
 /** Etiquetas do Chatwoot: a geral (cala a Sofia, tira da régua e das métricas de lead) e uma por tipo. */
 export const ETIQUETA_NAO_PACIENTE = 'nao-paciente';

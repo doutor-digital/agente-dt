@@ -86,3 +86,11 @@ test('motivo-perdido-ia: janela de 24 h, carência de 10 min, funil e etapa cert
   assert.match(porQueNaoPreencherMotivo({ ...PERDIDO_BASE, ...cartao([campo('✓ Situação da consulta', 'Atendido')]) }, o) ?? '', /consulta já aconteceu/);
   assert.match(porQueNaoPreencherMotivo({ ...PERDIDO_BASE, ...cartao([], ['CURRÍCULO']) }, o) ?? '', /currículo/);
 });
+
+test('fornecedor/equipe (etiqueta FORNECEDOR / EQUIPE): o motivo-perdido-ia não preenche motivo no lugar da marcação, e a perda-ia não pega o cartão', () => {
+  for (const tag of ['EQUIPE', 'FORNECEDOR', 'equipe']) {
+    assert.match(porQueNaoPreencherMotivo({ ...PERDIDO_BASE, ...cartao([], [tag]) }, o) ?? '', /fornecedor\/equipe/, tag);
+    assert.match(porQueOCartaoFica(cartao([], [tag]), ctx) ?? '', /etiqueta/, tag);
+  }
+  assert.equal(porQueNaoPreencherMotivo({ ...PERDIDO_BASE, ...cartao([], ['Meta-Ads']) }, o), null, 'controle: outra etiqueta segue o caminho de sempre');
+});

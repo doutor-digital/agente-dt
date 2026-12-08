@@ -16,6 +16,8 @@ import {
   ehTipoNaoPaciente,
   tiposDaUnidade,
   tiposNaoPacienteLigado,
+  MARCADOR_DE_HISTORICO_SEM_RESPOSTA,
+  textoDoHistoricoDoNaoPaciente,
 } from './nao-paciente-tipos.js';
 
 const PILOTAS = ['doutor-hernia-araguaina', 'doutor-hernia-boa-vista', 'doutor-hernia-taubate', 'doutor-hernia-parauapebas'];
@@ -85,4 +87,12 @@ test('o texto depois de marcar é decidido pelo CÓDIGO: fornecedor = frase fixa
   assert.equal(textoDoNaoPaciente('fornecedor', 'Claro! Qual o melhor horário para sua consulta?'), FRASE_FORNECEDOR);
   assert.equal(textoDoNaoPaciente('equipe', 'Oi! Posso ajudar com a sua folga!'), '', 'vazio: o webhook só envia se houver texto');
   assert.equal(textoDoNaoPaciente('curriculo', 'Obrigada pelo contato!'), 'Obrigada pelo contato!');
+});
+
+test('histórico do modelo: fornecedor = a frase fixa; equipe = marcador (nunca o texto não enviado, nunca vazio); candidato = a fala do modelo', () => {
+  assert.equal(textoDoHistoricoDoNaoPaciente('fornecedor', 'qualquer coisa'), FRASE_FORNECEDOR);
+  assert.equal(textoDoHistoricoDoNaoPaciente('equipe', 'Ok, pode vir amanhã!'), MARCADOR_DE_HISTORICO_SEM_RESPOSTA);
+  assert.equal(textoDoHistoricoDoNaoPaciente('equipe', ''), MARCADOR_DE_HISTORICO_SEM_RESPOSTA);
+  assert.ok(MARCADOR_DE_HISTORICO_SEM_RESPOSTA.length > 0);
+  assert.equal(textoDoHistoricoDoNaoPaciente('curriculo', 'Obrigada pelo interesse!'), 'Obrigada pelo interesse!');
 });

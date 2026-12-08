@@ -1395,6 +1395,8 @@ const MODO_JS = String.raw`(function(){
   ];
   // «Não é paciente»: as etiquetas e os motivos vêm do servidor (nao-paciente-tipos.ts), o texto da tela é daqui. «resolve» = a conversa sai da lista aberta; fornecedor fica aberta: a gestão precisa ler
   var NP = __NAOPACIENTE__;
+  // as mesmas etapas de quem já é paciente do servidor (chatwoot-nao-paciente.ts): marcar «não é paciente» aí pede confirmação
+  var ETAPAS_DE_PACIENTE = ['Agendado', 'Confirmado', 'Compareceu', 'Pós-consulta', 'Fechou'], npPendente = null;
   var TIPOS_NP = [
     { tipo: 'curriculo', rot: 'Candidato a vaga', dica: 'currículo, quer trabalhar aqui', ic: '📄', resolve: true },
     { tipo: 'equipe', rot: 'Equipe da clínica', dica: 'funcionário ou prestador', ic: '👥', resolve: true },
@@ -1509,7 +1511,7 @@ const MODO_JS = String.raw`(function(){
     if (!etapaRaiz) return;
     var m = etapaRaiz.lastChild, ab = etapaRaiz.firstChild; if (m) m.hidden = true;
     if (ab) { ab.setAttribute('aria-expanded', 'false'); if (foco && ab.focus) ab.focus(); }
-    etapaVista = 'menu';
+    etapaVista = 'menu'; npPendente = null;
   }
   function item(rotulo, dica, ic){
     var b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitem');
@@ -1539,9 +1541,21 @@ const MODO_JS = String.raw`(function(){
       m.appendChild(titulo('Quem é esta pessoa?'));
       TIPOS_NP.forEach(function(t){
         var b = item(t.rot, t.dica, t.ic); b.setAttribute('data-tipo-np', t.tipo); if (salvando) b.disabled = true;
-        b.addEventListener('click', function(){ confirmarNaoPaciente(t); }); m.appendChild(b);
+        b.addEventListener('click', function(){
+          // etapa de quem tem consulta marcada ou já passou por ela: pede confirmação antes (palpite não vira dado permanente: marcar um paciente cala a Sofia e tira da régua)
+          if (ETAPAS_DE_PACIENTE.indexOf(atual) >= 0) { npPendente = t; etapaVista = 'confirmar-np'; desenharMenu(); return; }
+          confirmarNaoPaciente(t);
+        }); m.appendChild(b);
       });
       var v2 = item('← Voltar', '', ''); v2.className = 'voltar'; v2.addEventListener('click', function(){ etapaVista = 'menu'; desenharMenu(); }); m.appendChild(v2);
+      return;
+    }
+    if (etapaVista === 'confirmar-np' && npPendente) {
+      var tp = npPendente;
+      m.appendChild(titulo('Esta conversa está em «' + atual + '»: parece ser de paciente.'));
+      var sim = item('Marcar mesmo assim', tp.rot + ' — a Sofia para e a régua sai', '🚫'); sim.setAttribute('data-confirmar-np', tp.tipo);
+      sim.addEventListener('click', function(){ confirmarNaoPaciente(tp); }); m.appendChild(sim);
+      var v3 = item('← Voltar', '', ''); v3.className = 'voltar'; v3.addEventListener('click', function(){ etapaVista = 'tipo'; desenharMenu(); }); m.appendChild(v3);
       return;
     }
     m.appendChild(titulo('Mudar a etapa'));
