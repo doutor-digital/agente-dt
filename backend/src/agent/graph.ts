@@ -168,7 +168,7 @@ import {
   PERGUNTA_NEUTRA,
   promptTemConsulta,
   reservaSemMarcar,
-  semOTrecho,
+  decidirSaidaDaPromessa,
 } from './reserva-sem-marcar.js';
 import { ehSemNome, ehTituloPadrao } from '../lib/titulo-padrao.js';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
@@ -1739,24 +1739,33 @@ export async function buildAgentGraph(
         const textoRefeito = refeita ? aiTextFromContent(refeita.content).trim() : '';
         const semPromessa = (t: string) =>
           !reservaSemMarcar(t, { marcouAgora: false, consultasValidas, primeiraLinhaDoModelo: linhaDoModelo }) && !(desmarcada && afirmaConfirmacao(t, { estrito: true }));
-        let saida: 'refeita' | 'cortada' | 'neutra';
-        const cortado = desmarcada ? null : semOTrecho(textoFinal, promessa.trecho);
-        if (textoRefeito && semPromessa(textoRefeito) && !detectarVazamento(textoRefeito)) {
-          saida = 'refeita';
-          textoFinal = textoRefeito;
+        const decisao = decidirSaidaDaPromessa({ textoFinal, promessa, textoRefeito, desmarcada, semPromessa, vazou: (t) => !!detectarVazamento(t) });
+        const saida: 'refeita' | 'cortada' | 'neutra' = decisao.saida;
+        if (decisao.saida === 'refeita') {
+          textoFinal = decisao.texto;
           adotar(refeita);
-        } else if (cortado && semPromessa(cortado)) {
-          saida = 'cortada';
-          textoFinal = cortado;
+        } else if (decisao.saida === 'cortada') {
+          textoFinal = decisao.texto;
           soltarDeclaracao();
         } else {
           // Nem a refeita nem o corte tiraram a promessa: a original NÃO sai (achado do Codex, 19/10).
-          saida = 'neutra';
           textoFinal = desmarcada ? RECADO_DESMARCADA : PERGUNTA_NEUTRA;
           respostaFixa = true;
           soltarDeclaracao();
         }
         response.content = textoFinal;
+        // Confirmação padronizada escrita sem marcar e que NÃO deu para refazer: a pergunta neutra é a saída, e a equipe é avisada (o paciente pode ter
+        // pedido horário e ficou sem consulta marcada; a mensagem falsa não saiu, então nenhum outro vigia a enxerga).
+        if (promessa.forma === 'confirmacao-padronizada' && saida === 'neutra' && kommoClient && state.leadId) {
+          await abrirTarefaParaEquipe({
+            slug: unit.slug,
+            unitId: unit.id,
+            leadId: Number(state.leadId),
+            kommo: kommoClient,
+            recorder,
+            motivo: 'confirmacao_sem_marcar',
+          });
+        }
         // Tarefa quando a resposta final cita a equipe/recepção/clínica (o recado fixo cita): sem adivinhar "promessa" pelo texto.
         if (desmarcada && (saida === 'neutra' || citaEquipe(textoFinal)) && kommoClient && state.leadId) {
           await abrirTarefaParaEquipe({

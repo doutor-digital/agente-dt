@@ -183,7 +183,9 @@ export function aplicarConfirmacaoNaSaida(textoAtual: string, mensagem: string, 
     // A mensagem certa vai depois, uma vez só.
     const alvo = comparavel(mensagem.split('\n')[0]);
     const linhas = semCerca.split('\n');
-    const corte = alvo ? linhas.findIndex((l) => comparavel(l) === alvo) : -1;
+    // «Agendado ✅» / «Agendado ✓» (o modelo troca o símbolo) é a mesma linha de abertura.
+    const abertura = (l: string) => (alvo !== '' && comparavel(l) === alvo) || (/^agendad[oa]\s*[✔✅✓☑]/u.test(comparavel(l)) && /^agendad[oa]\s*[✔✅✓☑]/u.test(alvo));
+    const corte = alvo ? linhas.findIndex(abertura) : -1;
     const daMensagem = new Set(mensagem.split('\n').map(comparavel).filter(Boolean));
     const rotulos = new Set(mensagem.split('\n').map((l) => /^([^:\n]{2,25}):/.exec(l.trim())?.[1]?.toLowerCase()).filter(Boolean));
     const rotuloDe = (l: string) => /^[\s*_]*([^:\n]{2,25}):/.exec(l)?.[1]?.trim().toLowerCase();

@@ -52,14 +52,23 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
   const conv = new Set<number>();
   for (const frase of String(fontes ?? '').split(FIM_DE_FRASE)) {
     const achados = [...frase.matchAll(VALOR)];
-    if (OUTRO_PRODUTO.test(frase) && !DA_AVALIACAO.test(frase)) continue;
     achados.forEach((m, i) => {
       const valor = emReais(m[1], m[2]);
       if (!(valor > 0)) return;
       const ini = m.index ?? 0;
       const fim = ini + m[0].length;
-      const depois = frase.slice(fim, achados[i + 1]?.index ?? fim + 90).replace(ANTECIPADO_NEGADO, ' ');
-      const antesDele = frase.slice(0, ini).replace(ANTECIPADO_NEGADO, ' ');
+      // Cada valor lê só o que é DELE: depois do valor anterior até o próximo (com próximo valor, a vírgula fecha a cláusula — o «no dia» de
+      // «Antecipado R$ 200, no dia R$ 250» é rótulo do 250, não do 200).
+      const desde = i > 0 ? (achados[i - 1].index ?? 0) + achados[i - 1][0].length : 0;
+      let depoisBruto = frase.slice(fim, achados[i + 1]?.index ?? fim + 90);
+      if (achados[i + 1]) {
+        const virgula = depoisBruto.search(/[,;]/);
+        if (virgula >= 0) depoisBruto = depoisBruto.slice(0, virgula);
+      }
+      const depois = depoisBruto.replace(ANTECIPADO_NEGADO, ' ');
+      const antesDele = frase.slice(desde, ini).replace(ANTECIPADO_NEGADO, ' ');
+      // Preço de OUTRO produto («sessão avulsa R$ 150 no dia») não é o da avaliação — só esse valor sai, não a frase inteira.
+      if (OUTRO_PRODUTO.test(`${antesDele} ${depois}`) && !DA_AVALIACAO.test(`${antesDele} ${depois}`)) return;
       if (CONVENIADO.test(depois)) return void conv.add(valor);
       // A pista MAIS PRÓXIMA do valor manda: «R$ 250 pagando no dia (sem o desconto do pagamento antecipado)» é do dia.
       const pa = depois.search(ANTECIPADO);
