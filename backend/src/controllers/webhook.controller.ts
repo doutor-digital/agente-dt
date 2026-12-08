@@ -21,6 +21,8 @@ import { createKommoClient, isLeadPaused, temPalavra } from '../services/kommo.s
 import { leadPausadoPorJanela } from '../lib/pausa-lead.js';
 import { MOTIVO_HANDOFF_CALADO, portaDaEquipe, travaAntesDeEnviar } from '../lib/pausa-equipe.js';
 import { segurarRespostaAtropelada } from '../lib/pausa-propria.js';
+import { conferirNoInstanteDoEnvio } from '../lib/atropelada-no-envio.js';
+import { turnoTemPixPendente } from '../agent/sinal-pix-tool.js';
 import { devoAvisar, esquecerAviso } from '../lib/paciente-insiste.js';
 import { avisoRecente, marcarAviso } from '../lib/aviso-dedupe.js';
 import { recusaDoFunilTratamento } from '../lib/guarda-funil-tratamento.js';
@@ -2174,7 +2176,7 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     // deixar o próximo turno — que já está na fila do coalescer — responder as
     // duas de uma vez, sabendo pelo <entrega_falhou> o que ficou sem sair.
     // Exceção: se a própria Sofia pausou neste turno, o próximo será pulado — a resposta é o último aviso e sai.
-    const segurada =
+    let segurada =
       isChatMessage && !!reply && podeEnviar && segurarRespostaAtropelada(unit, leadId, inicioDoTurno, temPendentes(unit.slug, leadId));
     if (segurada) {
       marcarNaoEntregue(unit.id, leadId, reply, Date.now(), 'atropelada');
@@ -2220,7 +2222,20 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     let travaDoEnvio = vaiEnviar ? await conferirTrava() : null;
     if (travaDoEnvio) await finishWidgetSilently();
 
+    // Chave `resposta-atropelada-no-envio` (lib/atropelada-no-envio.ts): a conferência de acima vale no começo da espera; esta vale no INSTANTE do envio.
+    const conferirAtropelada = (momento: 'antes_do_envio' | 'depois_do_audio') =>
+      conferirNoInstanteDoEnvio({
+        unit, leadId, inicioDoTurno, momento, reply, recorder,
+        mensagemId: idDaUltimaResposta(result.messages),
+        turnoComEscrita: marcouConsultaNoTurno || agendaMexidaNoTurno(traceId) || turnoTemPixPendente(traceId),
+      });
+
     if (vaiEnviar && !travaDoEnvio) envio: {
+      if (await conferirAtropelada('antes_do_envio')) {
+        segurada = true;
+        await finishWidgetSilently();
+        break envio;
+      }
       const conv = await upsertConversation({
         unitId: unit.id,
         leadId: String(leadId),
@@ -2274,6 +2289,12 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
         if (vozPreparada && !voz) {
           travaDoEnvio = await conferirTrava(depsDaTravaDepoisDoAudio(envioDaVozEm, reply));
           if (travaDoEnvio) break envio;
+        }
+        // Ninguém foi enviado ainda (nem botões nem voz): o texto vai sair agora; a espera do áudio também é janela para o paciente escrever.
+        if (!comBotoes && !voz && (await conferirAtropelada('depois_do_audio'))) {
+          segurada = true;
+          await finishWidgetSilently();
+          break envio;
         }
         if (comBotoes) {
           sendResult = comBotoes;

@@ -2044,6 +2044,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/agent/sem-promessa-de-reembolso.ts',
     foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
   },
+  {
+    id: 'resposta-atropelada-no-envio',
+    chave: 'RESPOSTA_ATROPELADA_ENVIO_SLUGS',
+    nome: 'Resposta velha não sai depois de o paciente escrever de novo (conferência no instante do envio)',
+    oQueFaz:
+      'Hoje a Sofia confere se o paciente mandou outra mensagem ANTES da espera de digitação e do intervalo mínimo entre respostas; quem escreve depois disso recebe a resposta velha e, em seguida, a nova (794 respostas em 30 dias, medido em 08/12/2026). Com a chave ligada a conferência é refeita no instante do envio: a resposta velha é segurada (o mesmo «⏭ Resposta segurada» de sempre) e o turno seguinte responde as duas mensagens de uma vez.',
+    pegadinha:
+      'NASCE DESLIGADA; comece em «Só no papel»: o histórico da execução mostra «🧪 resposta-atropelada-no-envio (só no papel): seguraria» com quantos segundos a mensagem nova chegou antes do envio, e o paciente recebe a resposta de sempre. Turno que MARCOU, REMARCOU ou CANCELOU consulta, ou gerou Pix do sinal, NUNCA é segurado aqui (a confirmação, o cartão de chegada e o código do Pix saem na mesma etapa do envio e não são refeitos pelo turno seguinte): registra «🧷 não segurada: turno com escrita» e envia como hoje. A resposta segurada vive só na memória do processo (como a «Resposta segurada» de sempre): se o turno seguinte for pulado (pausa, fora do horário) ou o serviço reiniciar, ela não é entregue. Só vale no caminho do Kommo (webhook).',
+    risco: 'comportamento',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/atropelada-no-envio.ts',
+  },
 ] as const;
 
 const PORCHAVE = new Map(AUTOMACOES.map((a) => [a.chave, a]));
