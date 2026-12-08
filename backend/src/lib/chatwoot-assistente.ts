@@ -19,7 +19,7 @@ import type { Unit } from '@prisma/client';
 import { extrairBotoes } from './botoes.js';
 import { aplicarGuardrail } from '../agent/guardrail.js';
 import { dataPorExtenso, feriadoNacional } from './feriados.js';
-import { PREFIXO_TRANSCRICAO } from './chatwoot-ia.js';
+import { transcricoesPorAudio } from './chatwoot-ia.js';
 import type { rodarTesteDaSofia } from '../controllers/playground.controller.js';
 
 /** Chamadas ao modelo por pessoa por dia (sugerir + perguntar). Em memória: reiniciar o servidor zera, aceito. */
@@ -47,17 +47,7 @@ const aparar = (t: string): string => (t.length > MAX_TEXTO_MENSAGEM ? `${t.slic
  */
 export function linhasDaConversa(payload: unknown, max = MAX_MENSAGENS_LIDAS): LinhaDaConversa[] {
   const lista: any[] = Array.isArray(payload) ? payload : Array.isArray((payload as any)?.payload) ? (payload as any).payload : [];
-  const transcricoes = new Map<number, string>();
-  lista.forEach((m, i) => {
-    const t = typeof m?.content === 'string' ? m.content : '';
-    if (m?.private !== true || !t.startsWith(PREFIXO_TRANSCRICAO)) return;
-    for (let j = i - 1; j >= 0; j--) {
-      if (Number(lista[j]?.message_type) === 0 && temAudio(lista[j])) {
-        if (!transcricoes.has(j)) transcricoes.set(j, t.replace(/^🎙️ Transcrição do áudio[^\n]*\n+/, '').replace(/^«|»$/g, '').trim());
-        break;
-      }
-    }
-  });
+  const transcricoes = transcricoesPorAudio(lista);
   const linhas: LinhaDaConversa[] = [];
   lista.forEach((m, i) => {
     if (m?.private === true) return;

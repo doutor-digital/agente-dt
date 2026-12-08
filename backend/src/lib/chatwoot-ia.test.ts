@@ -18,6 +18,7 @@ import {
   chaveDoEventoConfere,
   ESPERA_SOFIA_MS,
   falasDaConversa,
+  transcricoesPorAudio,
   mensagemDoPaciente,
   notaDaSofia,
   notaDaTranscricao,
@@ -109,6 +110,8 @@ function portas(
     /** as leituras seguintes (a conversa mudando enquanto a Sofia pensa) */
     depois?: any[];
     falhaTranscricao?: boolean;
+    /** a nota com `marca` falha com este erro (`status` = o que o Chatwoot respondeu; sem `status` = tempo esgotado/rede); sem marca passa */
+    falhaNotaComMarca?: { status?: number };
     lida?: Partial<ConversaLida> | null;
     /** a conversa como está DEPOIS de a Sofia pensar (a equipe pode ter assumido sem escrever nada) */
     lidaDepois?: Partial<ConversaLida>;
@@ -121,6 +124,8 @@ function portas(
   } = {},
 ) {
   const notas: Array<{ conversa: number; texto: string; marca?: Record<string, unknown> }> = [];
+  /** cada chamada de `nota` (com marca = true), inclusive as que falharam */
+  const tentativasDeNota: boolean[] = [];
   const publicas: Array<{ conversa: number; texto: string }> = [];
   const agendados: Array<{ fn: () => void; ms: number; cancelado: boolean }> = [];
   const sofias: Array<{ falas: Fala[]; modo: string }> = [];
@@ -136,6 +141,8 @@ function portas(
     unidade: async () => ({ slug: 'doutor-hernia-parauapebas', ...o.unidade }) as Unit,
     mensagens: async () => (leituras++ > 0 && o.depois ? o.depois : (o.mensagens ?? [msg(0, 'oi, quanto custa?')])),
     nota: async (conversa, texto, marca) => {
+      tentativasDeNota.push(Boolean(marca));
+      if (marca && o.falhaNotaComMarca) throw Object.assign(new Error('falhou'), o.falhaNotaComMarca.status === undefined ? {} : { status: o.falhaNotaComMarca.status });
       notas.push({ conversa, texto, ...(marca ? { marca } : {}) });
     },
     publica: async (conversa, texto) => {
@@ -174,7 +181,7 @@ function portas(
     },
     encerrarAtendimento: async (conversa) => void encerradas.push(conversa),
   };
-  return { p, notas, publicas, agendados, sofias, kommo, equipe, encerradas, comecadas };
+  return { p, notas, tentativasDeNota, publicas, agendados, sofias, kommo, equipe, encerradas, comecadas };
 }
 
 const M = { conversa: 12, caixa: 2, slug: 'doutor-hernia-parauapebas', audios: [] as string[] };
@@ -211,6 +218,110 @@ test('transcrição: a nota leva o id do áudio (content_attributes) só quando 
   const sem = portas();
   await aoChegar({ ...M, audios: ['https://x/a.ogg'] }, sem.p, novaMemoriaDaIa());
   assert.equal(sem.notas[0]!.marca, undefined);
+});
+
+test('transcrição: se o Chatwoot RESPONDEU e recusou a nota com a marca (4xx), repete a mesma chamada SEM a marca (a nota não se perde)', async () => {
+  for (const status of [400, 422, 499]) {
+    const a = portas({ falhaNotaComMarca: { status } });
+    await aoChegar({ ...M, audios: ['https://x/a.ogg'], mensagem: 5521 }, a.p, novaMemoriaDaIa());
+    assert.deepEqual(a.tentativasDeNota, [true, false], `status ${status}: 1ª com marca, 2ª sem`);
+    assert.equal(a.notas.length, 1);
+    assert.equal(a.notas[0]!.texto, notaDaTranscricao('dor no joelho'));
+    assert.equal(a.notas[0]!.marca, undefined);
+    assert.equal(a.agendados.length, 1, 'a Sofia segue');
+  }
+});
+
+test('transcrição: sem resposta do Chatwoot (tempo esgotado, rede) ou com erro dele (5xx) NÃO repete: a nota provavelmente já existe e repetir a duplicaria', async () => {
+  for (const falha of [{}, { status: 500 }, { status: 503 }, { status: 302 }]) {
+    const a = portas({ falhaNotaComMarca: falha });
+    await aoChegar({ ...M, audios: ['https://x/a.ogg'], mensagem: 5521 }, a.p, novaMemoriaDaIa());
+    assert.deepEqual(a.tentativasDeNota, [true], `${JSON.stringify(falha)}: exatamente 1 POST`);
+    assert.equal(a.notas.length, 0);
+    assert.equal(a.agendados.length, 1, 'a Sofia segue mesmo assim');
+  }
+  // sem marca (nota antiga, sem id da mensagem) uma falha também não repete
+  const b = portas({ falhaNotaComMarca: { status: 400 } });
+  await aoChegar({ ...M, audios: ['https://x/a.ogg'] }, b.p, novaMemoriaDaIa());
+  assert.deepEqual(b.tentativasDeNota, [false]); assert.equal(b.notas.length, 1);
+});
+
+const AUDIO = { attachments: [{ file_type: 'audio' }] };
+const nota = (texto: string, de?: number) => msg(1, notaDaTranscricao(texto), { private: true, ...(de ? { content_attributes: { [MARCA_TRANSCRICAO]: de } } : {}) });
+
+/** A regra que a main usa hoje (copiada do commit 5a6bb719): a nota vale para o áudio do paciente anterior mais perto; a 1ª nota vence */
+function transcricoesDeHoje(mensagens: any[]): Map<number, string> {
+  const transcricoes = new Map<number, string>();
+  for (let i = 0; i < mensagens.length; i++) {
+    const m = mensagens[i];
+    const t = typeof m?.content === 'string' ? m.content : '';
+    if (m?.private === true && t.startsWith('🎙️ Transcrição do áudio')) {
+      for (let j = i - 1; j >= 0; j--) {
+        if (Number(mensagens[j]?.message_type) === 0 && Array.isArray(mensagens[j]?.attachments) && mensagens[j].attachments.some((a: any) => String(a?.file_type) === 'audio')) {
+          if (!transcricoes.has(j)) transcricoes.set(j, t.replace(/^🎙️ Transcrição do áudio[^\n]*\n+/, '').replace(/^«|»$/g, '').trim());
+          break;
+        }
+      }
+    }
+  }
+  return transcricoes;
+}
+
+test('transcrição: conversa só com notas ANTIGAS (sem chave) lê exatamente como hoje — casos escritos à mão', () => {
+  const a = (id: number) => msg(0, '', { id, ...AUDIO });
+  const casos: Record<string, any[]> = {
+    'um áudio e a nota': [a(1), nota('um')],
+    'áudio anterior sem nota (o caso que perdia texto)': [a(1), msg(0, 'oi'), a(2), nota('do segundo')],
+    'nota antiga duplicada (o caso que perdia texto)': [a(1), nota('primeira'), nota('repetida')],
+    'áudio, texto do paciente, nota': [a(1), msg(0, 'e tem mais'), nota('texto do áudio')],
+    'resposta da clínica no meio': [a(1), msg(1, 'um momento'), nota('x')],
+    'áudio da clínica no meio': [a(1), msg(1, '', { id: 9, ...AUDIO }), nota('x')],
+    'atividade no meio': [a(1), msg(2, 'Atribuído a Fulana'), nota('x')],
+    'dois áudios e as notas (sem chave)': [a(1), a(2), nota('A'), nota('B')],
+    'nota sem áudio antes': [nota('órfã'), a(1), nota('minha')],
+    'nota privada comum no meio': [a(1), msg(1, 'combinar com a gerente', { private: true }), nota('x')],
+  };
+  for (const [nome, m] of Object.entries(casos)) {
+    assert.deepEqual([...transcricoesPorAudio(m).entries()], [...transcricoesDeHoje(m).entries()], nome);
+  }
+  // os 2 casos em que a regra «conservadora» antiga perdia texto: continuam lendo como hoje
+  assert.deepEqual(falasDaConversa([a(1), msg(0, 'oi'), a(2), nota('do segundo')]), [{ role: 'user', content: '[áudio]\noi\ndo segundo' }]);
+  assert.deepEqual(falasDaConversa([a(1), nota('primeira'), nota('repetida')]), [{ role: 'user', content: 'primeira' }]);
+});
+
+test('transcrição: conversa só com notas ANTIGAS lê exatamente como hoje — 3000 conversas sorteadas (mesma semente sempre)', () => {
+  let x = 12345;
+  const sorteia = (n: number) => { x = (x * 1103515245 + 12345) & 0x7fffffff; return x % n; };
+  for (let k = 0; k < 3000; k++) {
+    const m: any[] = [];
+    for (let i = 0, n = 1 + sorteia(9); i < n; i++) {
+      const t = sorteia(8);
+      if (t === 0 || t === 1) m.push(msg(0, '', { id: 100 + i, ...AUDIO }));
+      else if (t === 2) m.push(msg(0, 'texto do paciente'));
+      else if (t === 3) m.push(msg(1, 'resposta da clínica'));
+      else if (t === 4) m.push(msg(1, '', { id: 100 + i, ...AUDIO }));
+      else if (t === 5) m.push(msg(2, 'Atribuído a Fulana'));
+      else if (t === 6) m.push(nota(`nota ${i}`));
+      else m.push(msg(1, 'nota interna', { private: true }));
+    }
+    assert.deepEqual([...transcricoesPorAudio(m).entries()], [...transcricoesDeHoje(m).entries()], JSON.stringify(m.map((q) => [q.message_type, q.private ? 'p' : '', q.attachments ? 'a' : '', String(q.content).slice(0, 4)])));
+  }
+});
+
+test('falas: com a chave cada áudio fica com o SEU texto, mesmo com as notas fora de ordem (o defeito dos dois áudios seguidos)', () => {
+  const m = [msg(0, '', { id: 1, ...AUDIO }), msg(0, '', { id: 2, ...AUDIO }), nota('texto do B', 2), nota('texto do A', 1)];
+  assert.deepEqual(falasDaConversa(m), [{ role: 'user', content: 'texto do A\ntexto do B' }]);
+  // histórico cortado: o áudio A ficou fora da lista; a nota do A (com chave) NÃO vira o texto do B
+  const cortado = [msg(0, '', { id: 2, ...AUDIO }), nota('texto do A', 1), nota('texto do B', 2)];
+  assert.deepEqual(falasDaConversa(cortado), [{ role: 'user', content: 'texto do B' }]);
+  assert.deepEqual(falasDaConversa([msg(0, '', { id: 2, ...AUDIO }), nota('texto do A', 1)]), [{ role: 'user', content: '[áudio]' }], 'nota de um áudio que não está na lista não vale para outro');
+});
+
+test('falas: misturando chave e notas antigas — o áudio já casado por id fica de fora da regra de hoje; áudio da clínica nunca entra', () => {
+  const misto = [msg(0, '', { id: 1, ...AUDIO }), msg(0, '', { id: 2, ...AUDIO }), nota('do A', 1), nota('antiga do B')];
+  assert.deepEqual([...transcricoesPorAudio(misto).entries()].sort(), [[0, 'do A'], [1, 'antiga do B']]);
+  const m = [msg(1, '', { id: 9, ...AUDIO }), msg(0, '', { id: 1, ...AUDIO }), nota('faz seis meses')];
+  assert.deepEqual([...transcricoesPorAudio(m).entries()], [[1, 'faz seis meses']]);
 });
 
 test('Sofia: 60 s depois da ÚLTIMA fala (cada fala nova reagenda); deixa a nota', async () => {

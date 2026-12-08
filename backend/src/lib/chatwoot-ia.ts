@@ -129,20 +129,7 @@ export function mensagemDoPaciente(corpo: any, caixas: Readonly<Record<number, s
  * Junta falas seguidas do mesmo lado. Devolve null se a última fala não é do paciente (a equipe já respondeu).
  */
 export function falasDaConversa(mensagens: any[], max = MAX_MENSAGENS_LIDAS): Fala[] | null {
-  const transcricoes = new Map<number, string>();
-  for (let i = 0; i < mensagens.length; i++) {
-    const m = mensagens[i];
-    const t = typeof m?.content === 'string' ? m.content : '';
-    if (m?.private === true && t.startsWith(PREFIXO_TRANSCRICAO)) {
-      // a nota de transcrição vale para o áudio anterior mais perto
-      for (let j = i - 1; j >= 0; j--) {
-        if (Number(mensagens[j]?.message_type) === 0 && temAudio(mensagens[j])) {
-          if (!transcricoes.has(j)) transcricoes.set(j, textoDaTranscricao(t));
-          break;
-        }
-      }
-    }
-  }
+  const transcricoes = transcricoesPorAudio(mensagens);
   const falas: Fala[] = [];
   mensagens.forEach((m, i) => {
     const tipo = Number(m?.message_type);
@@ -163,6 +150,50 @@ export function falasDaConversa(mensagens: any[], max = MAX_MENSAGENS_LIDAS): Fa
   let corte = falas.slice(-max);
   while (corte.length && corte[0]!.role !== 'user') corte = corte.slice(1);
   return corte.length ? corte : null;
+}
+
+/**
+ * Que texto vale para cada áudio do paciente (índice da mensagem → texto), a partir das notas de transcrição.
+ * 1) Nota com `content_attributes.dd_transcricao_de` (id do áudio): vale para aquele áudio, esteja onde estiver na lista (e a nota de um áudio que não está na lista não vale para outro).
+ * 2) Nota SEM a chave (as antigas): a regra de sempre — vale para o áudio do paciente anterior mais perto; a 1ª nota vence; nota a mais é ignorada.
+ *    Só pula os áudios que já casaram por id, então uma conversa só com notas antigas lê exatamente como lia antes.
+ * Áudio da clínica (message_type 1) nunca entra.
+ */
+export function transcricoesPorAudio(mensagens: any[]): Map<number, string> {
+  const out = new Map<number, string>();
+  const doPaciente = (m: any) => Number(m?.message_type) === 0 && temAudio(m);
+  const marcaDe = (m: any): number => {
+    const id = Number(m?.content_attributes?.[MARCA_TRANSCRICAO]);
+    return Number.isInteger(id) && id > 0 ? id : 0;
+  };
+  // 1) pela chave
+  const porId = new Map<number, string>();
+  mensagens.forEach((m) => {
+    const t = typeof m?.content === 'string' ? m.content : '';
+    if (m?.private !== true || !t.startsWith(PREFIXO_TRANSCRICAO)) return;
+    const id = marcaDe(m);
+    if (id && !porId.has(id)) porId.set(id, textoDaTranscricao(t));
+  });
+  const casadoPorId = new Set<number>();
+  mensagens.forEach((m, i) => {
+    const id = Number(m?.id);
+    if (doPaciente(m) && Number.isInteger(id) && porId.has(id)) {
+      out.set(i, porId.get(id)!);
+      casadoPorId.add(i);
+    }
+  });
+  // 2) sem a chave (notas antigas): a regra de sempre — a nota vale para o áudio do paciente anterior mais perto (só pulando os que já casaram por id);
+  //    a 1ª nota vence e uma nota a mais é ignorada
+  mensagens.forEach((m, i) => {
+    const t = typeof m?.content === 'string' ? m.content : '';
+    if (m?.private !== true || !t.startsWith(PREFIXO_TRANSCRICAO) || marcaDe(m)) return;
+    for (let j = i - 1; j >= 0; j--) {
+      if (!doPaciente(mensagens[j]) || casadoPorId.has(j)) continue;
+      if (!out.has(j)) out.set(j, textoDaTranscricao(t));
+      break;
+    }
+  });
+  return out;
 }
 
 const temAudio = (m: any) => Array.isArray(m?.attachments) && m.attachments.some((a: any) => String(a?.file_type) === 'audio');
@@ -530,7 +561,18 @@ export async function aoChegar(m: MensagemDoPaciente, p: PortasDaIa, mem: Memori
           const texto = await p.transcrever(unit, url);
           // a nota leva o id do áudio (content_attributes.dd_transcricao_de) só quando a mensagem tem UM áudio: com mais de um não há como dizer qual é qual
           const marca = m.mensagem && m.audios.length === 1 ? { [MARCA_TRANSCRICAO]: m.mensagem } : undefined;
-          if (texto.trim()) await p.nota(m.conversa, notaDaTranscricao(texto), marca);
+          if (texto.trim()) {
+            try {
+              await p.nota(m.conversa, notaDaTranscricao(texto), marca);
+            } catch (err) {
+              // a chave nova não pode custar a nota: se o Chatwoot RESPONDEU e recusou (4xx), repete a mesma chamada sem ela (a transcrição não se refaz).
+              // Sem resposta (tempo esgotado, rede) ou com erro dele (5xx) a nota provavelmente já existe: repetir a duplicaria, e é o que já era antes da marca
+              const status = Number((err as { status?: unknown } | null)?.status);
+              if (!marca || !(status >= 400 && status <= 499)) throw err;
+              logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: o Chatwoot recusou a nota com a marca; repetindo sem a marca`);
+              await p.nota(m.conversa, notaDaTranscricao(texto));
+            }
+          }
         } catch (err) {
           logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui transcrever o áudio`);
         }
