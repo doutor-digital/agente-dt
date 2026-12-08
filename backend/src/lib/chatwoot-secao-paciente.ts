@@ -19,7 +19,7 @@
  */
 import { resumoDaAgenda, type ConsultaResumo } from './widget-agenda.js';
 import { SPINE_STATUS, type SpineClientDetail, type SpineSchedule } from '../services/spine.service.js';
-import { mesmoTelefoneCompleto } from './ponte-duplicados.js';
+import { mesmoTelefoneCompleto, telefoneCompleto } from './ponte-duplicados.js';
 
 // ── tipos das portas ─────────────────────────────────────────────────────────────────────
 
@@ -240,7 +240,7 @@ export interface RegistroDaSecao {
   /** só em `achou`: a busca por nome confirmou o cadastro (a checagem de «mais de uma pessoa neste telefone» foi feita de verdade) */
   conferido?: boolean;
   /** só em `achou` */
-  caixa?: 'ok' | 'timeout' | 'erro';
+  caixaLeitura?: 'ok' | 'timeout' | 'erro';
 }
 
 /** `timeout` (o teto de `comTimeout`) ou `erro`: só a classe, nunca a mensagem (ela pode trazer URL com nome). */
@@ -249,7 +249,10 @@ export function causaDoErro(e: unknown): 'timeout' | 'erro' {
 }
 
 const AVISO_NOME_DIFERENTE = 'O nome do cadastro é diferente do nome desta conversa. Confira se é a mesma pessoa.';
-const AVISO_PODE_TER_MAIS = 'Este telefone pode estar em mais de um cadastro na clínica e não deu para conferir pelo nome desta conversa. Confirme o nome com a pessoa antes de usar estes dados.';
+const AVISO_NOME_INUTILIZAVEL = 'O nome desta conversa não é um nome de verdade, então não deu para conferir se este telefone tem mais de um cadastro na clínica. Confirme o nome com a pessoa antes de usar estes dados.';
+const AVISO_NAO_CONFIRMOU = 'Este telefone pode estar em mais de um cadastro na clínica e a busca pelo nome desta conversa não confirmou. Confirme o nome com a pessoa antes de usar estes dados.';
+/** Quantos cadastros a busca por nome pede à franquia. Lista que chegou cheia pode ter ficado sem o segundo cadastro: não vale como checagem. */
+export const LIMITE_DA_BUSCA_POR_NOME = 30;
 
 const CAIXA_INDISPONIVEL: Linha[] = [{ rotulo: 'Pagamentos', texto: 'Não consegui ler agora. Tente de novo daqui a pouco.', tom: 'atencao' }];
 
@@ -351,7 +354,10 @@ export async function montarSecaoPaciente(deps: DepsDaSecao, e: EntradaDaSecao):
     for (const x of achados) if (x.whatsapp && mesmo(x.whatsapp, tel) && !nomes.has(x.idClient)) nomes.set(x.idClient, x.nome);
   }
 
-  if (nomes.size === 0) return fim({ estado: 'nao_paciente' }, 'telefone_do_cadastro_difere'); // o telefone do cadastro não é o desta conversa
+  if (nomes.size === 0) {
+    // o telefone do cadastro não é o desta conversa (o motivo separa «sem número» e «sem DDD», que não provam nada, de «número de outra pessoa»)
+    return fim({ estado: 'nao_paciente' }, !ficha.whatsapp ? 'cadastro_sem_telefone' : !telefoneCompleto(ficha.whatsapp) ? 'cadastro_sem_ddd' : 'telefone_do_cadastro_difere');
+  }
   if (nomes.size > 1) {
     const lista = [...new Set([...nomes.values()].map((n) => (n ?? 'Cadastro sem nome').trim()))].slice(0, 6);
     return fim({ estado: 'varios', nomes: lista }, 'varios_cadastros');
@@ -372,19 +378,20 @@ export async function montarSecaoPaciente(deps: DepsDaSecao, e: EntradaDaSecao):
   }
 
   // a checagem de «mais de uma pessoa neste telefone» só vale quando a busca por nome rodou E trouxe de volta este mesmo cadastro com o telefone inteiro igual
-  const conferido = buscaPorNome && (achados ?? []).some((x) => x.idClient === alvo!.idClient && !!x.whatsapp && mesmo(x.whatsapp, tel));
+  // (lista que chegou no limite pode ter ficado sem o segundo cadastro: nome comum, como «Maria», não confirma nada)
+  const conferido = buscaPorNome && (achados ?? []).length < LIMITE_DA_BUSCA_POR_NOME && (achados ?? []).some((x) => x.idClient === alvo!.idClient && !!x.whatsapp && mesmo(x.whatsapp, tel));
 
   const agora = (deps.agora ?? (() => new Date()))();
   const linhas = linhasDaFicha(alvo, agora, e.fuso);
   let pagamentos: { estado: 'ok' | 'indisponivel'; linhas: Linha[] };
-  let caixa: NonNullable<RegistroDaSecao['caixa']> = 'ok';
+  let caixaLeitura: NonNullable<RegistroDaSecao['caixaLeitura']> = 'ok';
   try {
     pagamentos = { estado: 'ok', linhas: linhasDoCaixa(await deps.caixa.doPaciente(alvo.idClient)) };
   } catch (err) {
-    caixa = causaDoErro(err);
+    caixaLeitura = causaDoErro(err);
     pagamentos = { estado: 'indisponivel', linhas: CAIXA_INDISPONIVEL };
   }
   const avisoNome = buscaPorNome && alvo.name && !nomesParecidos(e.nomeDoContato, alvo.name) ? AVISO_NOME_DIFERENTE : null;
-  const aviso = [avisoNome, conferido ? null : AVISO_PODE_TER_MAIS].filter(Boolean).join(' ') || null;
-  return fim({ estado: 'achou', nome: alvo.name?.trim() || 'Paciente sem nome no cadastro', aviso, linhas, pagamentos }, conferido ? 'achado_conferido' : buscaPorNome ? 'achado_busca_nao_confirmou' : 'achado_nome_inutilizavel', { conferido, caixa });
+  const aviso = [avisoNome, conferido ? null : buscaPorNome ? AVISO_NAO_CONFIRMOU : AVISO_NOME_INUTILIZAVEL].filter(Boolean).join(' ') || null;
+  return fim({ estado: 'achou', nome: alvo.name?.trim() || 'Paciente sem nome no cadastro', aviso, linhas, pagamentos }, conferido ? 'achado_conferido' : buscaPorNome ? 'achado_busca_nao_confirmou' : 'achado_nome_inutilizavel', { conferido, caixaLeitura });
 }

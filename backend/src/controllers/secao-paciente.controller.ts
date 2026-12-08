@@ -18,7 +18,7 @@ import { comTimeout } from '../lib/com-timeout.js';
 import { chaveDoTelefone, consultarIndice } from '../lib/franquia-indice-telefones.js';
 import { entradaDoIndice } from '../lib/paciente-em-tratamento.js';
 import { SpineService, searchClients } from '../services/spine.service.js';
-import { causaDoErro, montarSecaoPaciente, type PortaDaFranquia, type RegistroDaSecao, type SecaoPaciente } from '../lib/chatwoot-secao-paciente.js';
+import { LIMITE_DA_BUSCA_POR_NOME, causaDoErro, montarSecaoPaciente, type PortaDaFranquia, type RegistroDaSecao, type SecaoPaciente } from '../lib/chatwoot-secao-paciente.js';
 import { contasDaSecaoPaciente } from '../lib/chatwoot-secao-paciente-ui.js';
 import { caixaDoRh, consultaDoRhDoPainel } from '../lib/chatwoot-secao-paciente-rh.js';
 import { leituraComLogin } from './assistente.controller.js';
@@ -71,7 +71,7 @@ export function franquiaDaUnidade(unit: UnidadeLida): PortaDaFranquia {
       return c && c.idClient ? { idClient: c.idClient, name: c.name, whatsapp: c.whatsapp, schedules: c.schedules, treatments: c.treatments } : null;
     },
     async porNome(nome) {
-      const r = await comTimeout(searchClients(unit, nome, 30), TETO_MS);
+      const r = await comTimeout(searchClients(unit, nome, LIMITE_DA_BUSCA_POR_NOME), TETO_MS);
       if (!r.ok) return null;
       return (r.data?.clients ?? []).filter((c) => c.idClient).map((c) => ({ idClient: Number(c.idClient), nome: c.name, whatsapp: c.whatsapp }));
     },
@@ -89,9 +89,9 @@ export async function lerSecao(unit: UnidadeLida, telefone: string | null, nomeD
 }
 
 /** Uma linha de log por resposta: estado + motivo (+ de onde veio). Sem telefone, nome nem id de paciente; `unidade` é o slug da clínica. */
-function registrarResposta(unidade: string, estado: SecaoPaciente['estado'], motivo: string, origem: 'leitura' | 'cache', extra: Partial<RegistroDaSecao> = {}): void {
+function registrarResposta(unidade: string, estado: SecaoPaciente['estado'], motivo: string, origem: 'leitura' | 'junto' | 'cache', extra: Partial<RegistroDaSecao> = {}): void {
   try {
-    logger.info({ unidade, estado, motivo, origem, ...(extra.conferido === undefined ? {} : { conferido: extra.conferido }), ...(extra.caixa ? { caixa: extra.caixa } : {}) }, LOG_RESPOSTA);
+    logger.info({ unidade, estado, motivo, origem, ...(extra.conferido === undefined ? {} : { conferido: extra.conferido }), ...(extra.caixaLeitura ? { caixa: extra.caixaLeitura } : {}) }, LOG_RESPOSTA);
   } catch {
     // o log nunca derruba a resposta
   }
@@ -161,6 +161,8 @@ export async function secaoDaConversaHandler(req: Request, res: Response): Promi
   }
   try {
     let p = emVoo.get(chave);
+    // quem chega com a leitura da mesma conversa já em andamento espera por ela (e a linha de log diz «junto», para a leitura não contar duas vezes)
+    const criador = !p;
     if (!p) {
       p = portaDaSecao
         .ler(slug, telefone, nome)
@@ -175,7 +177,7 @@ export async function secaoDaConversaHandler(req: Request, res: Response): Promi
     }
     const r = await p;
     const reg = registros.get(r);
-    registrarResposta(slug, r.estado, reg?.motivo ?? 'sem_registro', 'leitura', reg);
+    registrarResposta(slug, r.estado, reg?.motivo ?? 'sem_registro', criador ? 'leitura' : 'junto', reg);
     // só o que deu certo fica guardado: «não consegui ler» é tentado de novo no próximo pedido
     if (r.estado !== 'indisponivel') {
       if (guardadas.size > 500) guardadas.clear();

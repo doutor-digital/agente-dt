@@ -21,6 +21,7 @@ const {
   nomesParecidos,
   mesmoNumero,
   causaDoErro,
+  LIMITE_DA_BUSCA_POR_NOME,
 } = await import('./chatwoot-secao-paciente.js');
 type Ficha = import('./chatwoot-secao-paciente.js').FichaDaFranquia;
 type Porta = import('./chatwoot-secao-paciente.js').PortaDaFranquia;
@@ -265,7 +266,7 @@ test('a checagem de «duas pessoas» não foi feita (nome inutilizável) ou não
   for (const nome of ['Lead 23', '🦋', null]) {
     const { deps, r } = portas();
     const s = achou(await montarSecaoPaciente(deps, entrada({ nomeDoContato: nome })));
-    assert.match(s.aviso!, /pode estar em mais de um cadastro/, String(nome));
+    assert.match(s.aviso!, /não deu para conferir se este telefone tem mais de um cadastro/, String(nome));
     assert.match(s.aviso!, /Confirme o nome com a pessoa antes de usar estes dados/);
     assert.equal(r.log[0]!.motivo, 'achado_nome_inutilizavel');
     assert.equal(r.log[0]!.conferido, false);
@@ -277,6 +278,13 @@ test('a checagem de «duas pessoas» não foi feita (nome inutilizável) ou não
     assert.match(s.aviso!, /pode estar em mais de um cadastro/);
     assert.equal(r.log[0]!.motivo, 'achado_busca_nao_confirmou');
   }
+  // a busca chegou CHEIA (no limite pedido): o segundo cadastro pode ter ficado de fora, então também não confirma
+  const cheia = Array.from({ length: LIMITE_DA_BUSCA_POR_NOME }, (_, i) => ({ idClient: i === 0 ? 501 : 9000 + i, nome: i === 0 ? 'Bia das Flores Cardoso' : `Outra ${i}`, whatsapp: i === 0 ? '5591988880001' : '5591900000000' }));
+  const { deps: dcheia, r: rcheia } = portas({ porNome: cheia });
+  assert.match(achou(await montarSecaoPaciente(dcheia, entrada())).aviso!, /pode estar em mais de um cadastro/);
+  assert.equal(rcheia.log[0]!.motivo, 'achado_busca_nao_confirmou');
+  const { deps: dquase } = portas({ porNome: cheia.slice(0, LIMITE_DA_BUSCA_POR_NOME - 1) });
+  assert.equal(achou(await montarSecaoPaciente(dquase, entrada())).aviso, null);
   // nome diferente do cadastro: os dois avisos juntos
   const { deps: dd } = portas({ porNome: [] });
   const sd = achou(await montarSecaoPaciente(dd, entrada({ nomeDoContato: 'Rita Lopes' })));
@@ -286,7 +294,7 @@ test('a checagem de «duas pessoas» não foi feita (nome inutilizável) ou não
   const { deps: dc, r: rc } = portas();
   const sc = achou(await montarSecaoPaciente(dc, entrada()));
   assert.equal(sc.aviso, null);
-  assert.deepEqual(rc.log, [{ estado: 'achou', motivo: 'achado_conferido', conferido: true, caixa: 'ok' }]);
+  assert.deepEqual(rc.log, [{ estado: 'achou', motivo: 'achado_conferido', conferido: true, caixaLeitura: 'ok' }]);
 });
 
 test('o índice aponta para outro cadastro (mesmo final) mas a busca por nome acha o certo: lê a ficha do certo', async () => {
@@ -358,8 +366,10 @@ test('o log leva só estado e motivo (e a causa do Caixa): nunca telefone, nome 
     [{ fichas: { 501: null } }, {}, { estado: 'indisponivel', motivo: 'ficha_nao_veio' }],
     [{ fichas: { 501: 'erro' } }, {}, { estado: 'indisponivel', motivo: 'ficha_erro' }],
     [{ fichas: { 501: ficha({ whatsapp: '5511988880001' }) }, porNome: [] }, {}, { estado: 'nao_paciente', motivo: 'telefone_do_cadastro_difere' }],
+    [{ fichas: { 501: ficha({ whatsapp: null }) }, porNome: [] }, {}, { estado: 'nao_paciente', motivo: 'cadastro_sem_telefone' }],
+    [{ fichas: { 501: ficha({ whatsapp: '988880001' }) }, porNome: [] }, {}, { estado: 'nao_paciente', motivo: 'cadastro_sem_ddd' }],
     [{ porNome: [{ idClient: 501, nome: 'Bia das Flores Cardoso', whatsapp: '5591988880001' }, { idClient: 777, nome: 'Lia Cardoso', whatsapp: '5591988880001' }] }, {}, { estado: 'varios', motivo: 'varios_cadastros' }],
-    [{ caixa: 'erro' }, {}, { estado: 'achou', motivo: 'achado_conferido', conferido: true, caixa: 'erro' }],
+    [{ caixa: 'erro' }, {}, { estado: 'achou', motivo: 'achado_conferido', conferido: true, caixaLeitura: 'erro' }],
   ];
   for (const [o, , esperado] of casos) {
     const { deps, r } = portas(o);

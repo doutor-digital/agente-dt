@@ -217,3 +217,27 @@ test('o motivo vem do módulo de regras (lerSecao → handler): unidade sem fran
   }
   assert.deepEqual(linhas, [{ unidade: 'clinica-a', estado: 'sem_franquia', motivo: 'unidade_sem_franquia', origem: 'leitura' }]);
 });
+
+test('dois pedidos juntos da mesma conversa: UMA leitura e duas linhas de log (a 2ª diz «junto»)', async () => {
+  const linhas: Array<Record<string, unknown>> = [];
+  const espiao = mock.method(logger, 'info', (o: Record<string, unknown>) => { linhas.push(o); });
+  try {
+    preparar();
+    let solta!: () => void;
+    const espera = new Promise<void>((ok) => { solta = ok; });
+    portaDaSecao.ler = async (slug, telefone, nome) => {
+      leituras.push([slug, telefone, nome]);
+      await espera;
+      return resultado as never;
+    };
+    const a = secaoDaConversaHandler(req({ conversa: '31' }), asRes(resp()));
+    const b = secaoDaConversaHandler(req({ conversa: '31' }), asRes(resp()));
+    await new Promise((ok) => setTimeout(ok, 50));
+    solta();
+    await Promise.all([a, b]);
+  } finally {
+    espiao.mock.restore();
+  }
+  assert.equal(leituras.length, 1);
+  assert.deepEqual(linhas.map((l) => l.origem).sort(), ['junto', 'leitura']);
+});
