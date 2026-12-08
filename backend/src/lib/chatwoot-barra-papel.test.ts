@@ -33,9 +33,10 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // Renovado de propósito (feat/crm-relatorios-painel, 08/12): entrou o item «Relatórios» (só administradora, só nas contas de CHATWOOT_RELATORIOS_CONTAS) na lista de telas do menu
 // e as 2 funções que o escondem (`permitido`, `semX`); sem a chave o item nunca aparece e o resto do arquivo é o mesmo.
 // Renovado de propósito (feat/crm-ux-2, 08/12): o atalho «Respostas prontas» da assistente (chatwoot-assistente-ui) ganhou o ícone do raio em SVG embutido no lugar do emoji ⚡ (+718 bytes); o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/crm-ux-2, 08/12, 2ª rodada): o comentário «⚡ Mensagens prontas» virou «Respostas prontas» (−2 caracteres).
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 122505, '0e928ee3465d761c8a378f3c52f33cccd3cf2538cc6ec39d304afef5f71c969d'],
-  [[3, 7], 122511, '466e7f4802074c48dbdcea37584da39230b8bbfbff5433d85a9c1fd7b63650b6'],
+  [[], 122503, '8d29783005423a8c5aaf3454bb32aaffd212291f84ac0f8ec3900d10850c0b3b'],
+  [[3, 7], 122509, 'da2302d7e26ca78eb5c51d9b893e4875527b3e1f2f4dc4e3026ac5618941a70a'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 

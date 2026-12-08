@@ -218,7 +218,7 @@ class NoDom extends No {
   }
 }
 function navegador(opts: {
-  replyDesc?: No[]; path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
+  replyDesc?: No[]; viaBotoes?: No[]; path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
   mensagens?: Msg[]; caixaTopo?: number; ap?: { menu?: NoDom[]; lista?: NoDom; bolhas?: NoDom[]; wrap?: NoDom; nativa?: NoDom; raf?: Array<() => void>; raiz?: NoDom; achar?: Record<string, NoDom>; folhas?: Array<{ cssRules: Array<{ selectorText?: string; style: string[] }> }>; cores?: Record<string, string> }; pastasCw?: Array<{ id: number; name: string; query?: unknown }>; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; area?: boolean; aba?: boolean; atributos?: Record<string, unknown>; fetch?: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<unknown>; cookie?: string; timers?: boolean; larguraConversa?: number; aviso?: { modo: string; tit?: string; sub?: string; feedback?: boolean }; cabecalho?: boolean; caixa?: { texto?: string; privada?: boolean; semEditor?: boolean }; todas?: unknown[]; spans?: Array<{ texto: string; cartao: string }>; nomeContato?: string; waiting_since?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string; caixas?: Array<{ id: number; name: string; channel_type: string }>;
 }) {
   const attrs = new Map<string, string>();
@@ -351,6 +351,8 @@ function navegador(opts: {
       if (sel === '[data-dd-passo-on]') return avisoNo && avisoNo.hasAttribute('data-dd-passo-on') ? [avisoNo] : [];
       if (sel === '[data-dd-auto]') return containers.filter((c) => c.hasAttribute('data-dd-auto'));
       if (sel === '.reply-box *') return opts.replyDesc ?? [];
+      if (sel === '[data-popover-content] button') return opts.viaBotoes ?? []; // a lista «Via» do balão «Nova conversa»
+      if (sel === '[data-dd-via-oculta]') return (opts.viaBotoes ?? []).filter((e) => e.hasAttribute('data-dd-via-oculta'));
       if (sel === '.reply-box button[type="submit"]') return enviar ? [enviar] : [];
       if (sel === ITEM) return opts.itens ?? [];
       if (sel === '[data-dd-wa-nome]') return (opts.itens ?? []).filter((e) => e.hasAttribute('data-dd-wa-nome'));
@@ -3324,4 +3326,35 @@ test('B) botão «Respostas prontas»: raio Phosphor fill #e8a400 embutido (sem 
   assert.ok(fonte.includes("sv.setAttribute('fill', '#e8a400')") && fonte.includes('licença MIT'), 'cor ouro e licença');
   assert.ok(!fonte.includes("botaoAtalho('⚡'"), 'sem emoji no botão');
   assert.ok(fonte.includes('abrirProntas(wrap)'), 'abre a lista nativa da conta (editada em Configurações > Respostas prontas)');
+});
+
+test('NÃO SAIU: a caixa listada em CRM_CAIXAS_SEM_ENVIO segue sendo canal OFICIAL — a decisão é pelo tipo do canal, não pela lista «Enviar por» (não perde o «!» nem o «Reenviar pelo»)', () => {
+  const agora = Math.round(Date.now() / 1000);
+  const msgs: Msg[] = [{ id: 1, created_at: agora - 120, message_type: 1, source_id: null }, { id: 2, created_at: agora - 120, message_type: 1, source_id: 'wamid.X' }];
+  const marcas = (js: string, caixas: Array<{ id: number; name: string; channel_type: string }>) => {
+    const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: msgs, caixas });
+    rodar(js, n);
+    return n.containers.map((c) => c.hasAttribute('data-dd-nao-saiu'));
+  };
+  const SEM = modoWhatsappJs({ [CHAVE]: '4', CRM_CAIXAS_SEM_ENVIO: '1' });
+  assert.deepEqual(marcas(SEM, CAIXAS_2), [true, false], 'caixa 1 (WhatsApp oficial) está na lista dos sem envio e MESMO ASSIM marca a mensagem sem wamid');
+  assert.deepEqual(marcas(JS, CAIXAS_2), [true, false], 'sem a variável, o mesmo');
+  // o que não é canal oficial segue sem o critério do wamid
+  assert.deepEqual(marcas(modoWhatsappJs({ [CHAVE]: '4', CRM_CAIXAS_SEM_ENVIO: '5' }), CAIXAS_EVO), [false, false], 'Evolution («Não oficial», canal API) listada ou não: nunca marca só por falta de wamid');
+  assert.deepEqual(marcas(SEM, [{ id: 1, name: 'doutorherniaparauapebas', channel_type: 'Channel::Instagram' }]), [false, false], 'Instagram: nunca');
+});
+
+test('QUAL NÚMERO: a lista «Via» da «Nova conversa» também esconde as caixas de CRM_CAIXAS_SEM_ENVIO (não só as de nome Treinamento/desligado/histórico); sem a variável, só as de nome', () => {
+  const botao = (t: string) => { const b = new No('button'); b.textContent = t; return b; };
+  const lista = () => [botao('Clínica 5883'), botao('Anúncios 1111'), botao('Treinamento (vídeos)'), botao('Instagram doutorherniaparauapebas')];
+  const caixas = [...CAIXAS_2, { id: 7, name: 'Treinamento', channel_type: 'Channel::Api' }, { id: 9, name: 'Instagram doutorherniaparauapebas', channel_type: 'Channel::Instagram' }];
+  const ocultos = (js: string) => {
+    const bs = lista();
+    const n = navegador({ path: '/app/accounts/4/conversations/3', caixas, viaBotoes: bs });
+    rodar(js, n);
+    return bs.map((b) => b.hasAttribute('data-dd-via-oculta'));
+  };
+  assert.deepEqual(ocultos(JS), [false, false, true, false], 'sem a variável: só a de nome Treinamento');
+  assert.deepEqual(ocultos(modoWhatsappJs({ [CHAVE]: '4', CRM_CAIXAS_SEM_ENVIO: '9' })), [false, false, true, true], 'a caixa 9 listada some da lista «Via»');
+  assert.deepEqual(ocultos(modoWhatsappJs({ [CHAVE]: '4', CRM_CAIXAS_SEM_ENVIO: '2' })), [false, true, true, false], 'a caixa 2 (Anúncios) listada some, a 1 fica');
 });

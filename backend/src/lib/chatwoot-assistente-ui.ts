@@ -260,7 +260,7 @@ const BOTAO_JS = String.raw`(function(){
   }
 
   // ── atalhos com NOME na caixa de resposta (João, 13/11/2026: "pras meninas saberem e clicarem, sem quebrar o front") ──
-  // Só acionam o que o Chatwoot já tem: «⚡ Mensagens prontas» digita "/" no editor (abre a lista nativa de respostas prontas, com
+  // Só acionam o que o Chatwoot já tem: «Respostas prontas» digita "/" no editor (abre a lista nativa de respostas prontas, com
   // busca e troca de {{contact.first_name}}); «📋 Modelos do WhatsApp» clica no botão nativo de modelos. Regras (revisão do sênior):
   //  - nunca empurra o «Enviar»: mede a sobra da linha a cada segundo — com nome se couber, só o ícone se não, e some se nem isso;
   //  - «⚡» só em «Responder» com o editor livre (nota privada não tem resposta pronta; janela de 24 h fechada não tem editor);
@@ -522,7 +522,7 @@ const LEMBRETE = {
 
 export function assistenteJs(env: NodeJS.ProcessEnv = process.env): string {
   const lembrete = String(env.CHATWOOT_RESOLVER_OBRIGATORIO ?? '').trim().toLowerCase() === 'lembrete';
-  // CHATWOOT_ATALHOS=0 desliga os atalhos «⚡ Mensagens prontas» / «📋 Modelos do WhatsApp» sem novo deploy de código
+  // CHATWOOT_ATALHOS=0 desliga os atalhos «Respostas prontas» / «📋 Modelos do WhatsApp» sem novo deploy de código
   return BOTAO_JS.split('__ATALHOS__').join(String(env.CHATWOOT_ATALHOS !== '0'))
     // CHATWOOT_RESOLVER_OBRIGATORIO=0 desliga a janela de campos obrigatórios ao «Resolver»
     .split('__OBRIGATORIOS__').join(String(env.CHATWOOT_RESOLVER_OBRIGATORIO !== '0'))

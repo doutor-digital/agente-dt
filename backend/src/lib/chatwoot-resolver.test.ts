@@ -83,10 +83,11 @@ test('janela do menu: parseia, mesma regra, só o botão «Resolver», deixa res
 // Sem a variável nova, o menu.js tem de sair BYTE A BYTE igual: é o que diz que Parauapebas não mudou. Se alguém mexer DE PROPÓSITO no JS da assistente,
 // estes números mudam junto (o teste diz qual).
 // Renovado de propósito (feat/crm-pausar-clinica, 04/12): «Vai para Agente › Para revisar» virou «Vai para Cuidar da Sofia › Para revisar» e «Aparece em Agente › Para revisar» virou «Aparece em Cuidar da Sofia › Para revisar» (o item do menu mudou de nome); só esses dois textos mudaram (+9 bytes cada).
+// Renovado de propósito (feat/crm-ux-2, 08/12): o comentário «⚡ Mensagens prontas» virou «Respostas prontas» (−2 caracteres); o resto do arquivo é o mesmo.
 const DE_MAIN: Array<[Record<string, string>, number, string]> = [
-  [{}, 37777, '8430902c0f88aac5bb0a7854836d0799005c4de4c5a0bb17fdf20fa12dacfd4b'],
-  [{ CHATWOOT_RESOLVER_OBRIGATORIO: '0' }, 37778, 'b1fbd077a7e465036312256b6a84b6e3cb421911dd9d213b2d0c7fbdef397c12'],
-  [{ CHATWOOT_ATALHOS: '0' }, 37778, '33f2923bcef49e0fc3edd26beed78ee17e45561bc567274e8c25fa2b71f06f79'],
+  [{}, 37775, 'ae878c9ca63431bfc0a4c97587c1f184d9cddefffe5e6f934bf9519fbc0b81d5'],
+  [{ CHATWOOT_RESOLVER_OBRIGATORIO: '0' }, 37776, '9def53f29765727b602c7e57db95c70d9fe30a4c73cbc7035f1f18ee2d50dfad'],
+  [{ CHATWOOT_ATALHOS: '0' }, 37776, 'e741a51a8e67ffe73cf035cd0bf5e1498150a63eb033de6195b870d088c9e371'],
 ];
 
 test('SEM «lembrete» o JS da janela sai BYTE A BYTE igual ao de main (tamanho e SHA-256); «1» e variável ausente idênticos', async () => {

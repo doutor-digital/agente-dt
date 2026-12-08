@@ -1016,6 +1016,8 @@ const MODO_JS = String.raw`(function(){
   function contarResponder(){
     var p = acharPasta(pastas(), 'Esperando humano'), rota = location.pathname;
     if (!p || !p.query || contResp.pend) return;
+    if (document.hidden) return; // aba escondida não consulta (mesma regra do contador de não lidas)
+    if (!document.querySelector('[data-dd-filtros] a[data-dd-filtro-nome="Responder"]')) return; // sem o botão «Responder» na tela, ninguém vê o número
     if (rota === contResp.rota && Date.now() - contResp.em < 60000) return;
     if (Date.now() - contResp.em < 10000) return;
     contResp.pend = true; contResp.em = Date.now(); contResp.rota = rota;
@@ -1129,7 +1131,7 @@ const MODO_JS = String.raw`(function(){
   // SÓ dentro do balão da Nova conversa, e refeitas a cada passada (filtros, menus e o resto da tela nunca são tocados)
   function marcarViaOculta(){
     var velhas = document.querySelectorAll('[data-dd-via-oculta]'); for (var v = 0; v < velhas.length; v++) velhas[v].removeAttribute('data-dd-via-oculta');
-    var nomes = []; caixas().forEach(function(cx){ var n = String(cx.name || '').trim(); if (n && NAO_ENVIA.test(n)) nomes.push(n); });
+    var nomes = []; caixas().forEach(function(cx){ var n = String(cx.name || '').trim(); if (n && (NAO_ENVIA.test(n) || SEM_ENVIO.indexOf(cx.id) >= 0)) nomes.push(n); });
     if (!nomes.length) return;
     cadaUm(document, BALAO + ' button', function(e, t){
       for (var i = 0; i < nomes.length; i++) if (t.indexOf(nomes[i]) === 0 && t.length < nomes[i].length + 40) { e.setAttribute('data-dd-via-oculta', '1'); return; }
@@ -1148,15 +1150,17 @@ const MODO_JS = String.raw`(function(){
     var t = Number(m.created_at); if (!t) return false;
     return agoraMs - t * 1000 > 60000;
   }
-  function oficialDaCaixa(chat, ns){
-    for (var i = 0; i < ns.length; i++) if (ns[i].cx.id === chat.inbox_id) return ns[i].tipo !== 'naooficial';
+  // pelo TIPO do canal (WhatsApp oficial), não pela lista de números de envio: a caixa de CRM_CAIXAS_SEM_ENVIO sai da lista «Enviar por», mas segue sendo canal oficial — e perderia o «!» e o «Reenviar pelo»
+  function oficialDaCaixa(chat){
+    var cs = caixas();
+    for (var i = 0; i < cs.length; i++) if (cs[i].id === chat.inbox_id) return cs[i].channel_type === 'Channel::Whatsapp';
     return false;
   }
   function marcarNaoSaiu(){
     var chat = conversa(), cs = document.querySelectorAll('.message-bubble-container[data-message-id]');
     if (popNaoSaiu && !popNaoSaiu.hidden && (!chat || chat.id !== popChat)) fecharNaoSaiu();
     var porId = {}; if (chat && chat.messages) for (var k = 0; k < chat.messages.length; k++) porId[chat.messages[k].id] = chat.messages[k];
-    var agora = Date.now(), oficial = !!chat && oficialDaCaixa(chat, numerosDeEnvio());
+    var agora = Date.now(), oficial = !!chat && oficialDaCaixa(chat);
     for (var i = 0; i < cs.length; i++) {
       var c = cs[i], m = porId[c.getAttribute('data-message-id')], sim = !!chat && naoSaiu(m, agora, oficial), b = null;
       for (var f = c.firstElementChild; f; f = f.nextElementSibling) if (f.hasAttribute(BOLHA)) { b = f; break; }
