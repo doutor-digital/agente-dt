@@ -36,6 +36,8 @@ import { fatosDoBanco } from './chatwoot-rotinas-dados.js';
 import { aniversariantesDaFranquia, type DepsDoAniversario } from './chatwoot-aniversario.js';
 import { fichaDoPaciente, searchClients } from '../services/spine.service.js';
 import { createKommoClientSemFreio } from '../services/kommo.service.js';
+import { mudarEtiquetas } from './chatwoot-porta.js';
+import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
 import { chamar, contaChatwootDoAmbiente, contextoDaCaixa, criarContextoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { paginasDaCaixa } from './chatwoot-caixa-lista.js';
 import {
@@ -171,6 +173,11 @@ export interface Chat {
    */
   templatesAprovados(caixa: number): Promise<ReadonlyMap<string, number | null>>;
   etiquetas(conversationId: number, etiquetas: string[]): Promise<void>;
+  /**
+   * Soma e/ou tira etiquetas relendo a lista na fila de gravações da conversa (o mesmo caminho da Sofia, do anúncio e do formulário): não regrava uma lista
+   * velha, então não desfaz o que outro acabou de pôr. Opcional: sem ela (testes) vale `etiquetas` com a lista inteira.
+   */
+  mudarEtiquetas?(conversationId: number, somar: readonly string[], tirar: readonly string[]): Promise<void>;
   /** grava os atributos da conversa (o Chatwoot SUBSTITUI o objeto inteiro: mandar todos) */
   atributos(conversationId: number, attrs: Record<string, unknown>): Promise<void>;
   prioridade(conversationId: number, prioridade: 'urgent' | 'high' | 'medium' | 'low'): Promise<void>;
@@ -544,6 +551,7 @@ export function chatDoChatwoot(ctx: ContextoChatwoot): Chat {
       // o Chatwoot SUBSTITUI a lista inteira: quem chama manda a lista completa
       await chamar(ctx, 'POST', `conversations/${conversationId}/labels`, { corpo: { labels: etiquetas } });
     },
+    mudarEtiquetas: (conversationId, somar, tirar) => mudarEtiquetas(ctx, conversationId, somar, tirar),
     async atributos(conversationId, attrs) {
       // `attrs` é a conversa INTEIRA com `etapa` em papel (conversaDoChatwoot): volta para o nome da conta, e o que a conta não conhece fica como veio
       await chamar(ctx, 'POST', `conversations/${conversationId}/custom_attributes`, { corpo: { custom_attributes: atributosParaGravar(etapasDoContexto(ctx), attrs, true) } });
@@ -677,9 +685,20 @@ export async function executarInterna(
     return;
   }
   const etiqueta = acao === 'sem-resposta' ? 'sem-resposta' : 'pendente-de-revisao';
-  if (!c.etiquetas.includes(etiqueta)) {
-    c.etiquetas = [...c.etiquetas, etiqueta];
-    await chat.etiquetas(c.id, c.etiquetas);
+  // «Perdido» por falta de resposta ENCERRA o atendimento da Sofia: a etiqueta `sofia-atendendo` (o sinal da faixa «Sofia atendendo») sai no mesmo passo
+  // que `sem-resposta` entra. Só ela: as outras etiquetas ficam, e a Sofia não é pausada nem reativada (se o paciente voltar, a própria Sofia etiqueta de novo).
+  const tirar = acao === 'sem-resposta' ? [ETIQUETA_SOFIA_ATENDENDO] : [];
+  if (chat.mudarEtiquetas && tirar.length) {
+    // uma só gravação, relendo a lista dentro da fila da conversa
+    await chat.mudarEtiquetas(c.id, [etiqueta], tirar);
+    c.etiquetas = [...c.etiquetas.filter((e) => !tirar.includes(e)), ...(c.etiquetas.includes(etiqueta) ? [] : [etiqueta])];
+  } else {
+    const lista = c.etiquetas.filter((e) => !tirar.includes(e));
+    if (!lista.includes(etiqueta)) lista.push(etiqueta);
+    if (lista.length !== c.etiquetas.length || lista.some((e, i) => e !== c.etiquetas[i])) {
+      c.etiquetas = lista;
+      await chat.etiquetas(c.id, c.etiquetas);
+    }
   }
   if (acao === 'sem-resposta') {
     c.attrs = { ...c.attrs, motivo_nao_agendamento: 'Não interagiu', etapa: 'Perdido' };

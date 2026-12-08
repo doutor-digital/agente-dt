@@ -80,6 +80,8 @@ function chatFalso(
     ultimaDoPaciente?: Date | null;
     /** templates aprovados na caixa (lista de nomes, ou nome → quantos {{n}} o corpo tem na Meta); um Error = não deu para ler */
     aprovados?: string[] | Record<string, number | null> | Error;
+    /** a porta de somar/tirar etiquetas pela fila da conversa (a de produção); sem ela, vale a lista inteira em `etiquetas` */
+    comMudarEtiquetas?: boolean;
   } = {},
 ) {
   const mensagens: Array<{ id: number; texto: string; privada: boolean; template?: EnvioTemplate }> = [];
@@ -90,6 +92,7 @@ function chatFalso(
   const prioridades: Array<{ id: number; p: string }> = [];
   const atribuicoes: Array<{ id: number; agente: number }> = [];
   const buscasDaUltima: number[] = [];
+  const mudancas: Array<{ id: number; somar: readonly string[]; tirar: readonly string[] }> = [];
   const chat: Chat = {
     async atribuir(id, agente) {
       atribuicoes.push({ id, agente });
@@ -127,8 +130,15 @@ function chatFalso(
     async etiquetas(id, lista) {
       etiquetas.push({ id, lista });
     },
+    ...(o.comMudarEtiquetas
+      ? {
+          async mudarEtiquetas(id: number, somar: readonly string[], tirar: readonly string[]) {
+            mudancas.push({ id, somar, tirar });
+          },
+        }
+      : {}),
   };
-  return { chat, mensagens, etiquetas, atributos, prioridades, atribuicoes, buscasDaUltima, buscasDoPaciente, leituras: () => leiturasDeTemplates };
+  return { chat, mudancas, mensagens, etiquetas, atributos, prioridades, atribuicoes, buscasDaUltima, buscasDoPaciente, leituras: () => leiturasDeTemplates };
 }
 
 const deps = (armazem: Armazem, chat: Chat): DepsDoCiclo => ({ armazem, chat, pausa: async () => undefined });
@@ -398,6 +408,36 @@ test('interna ligada: nota PRIVADA (nunca ao paciente) + etiqueta, motivo e etap
   assert.ok(mensagens[0]!.texto.startsWith('🤖 Régua «sem-resposta-24h»:'));
   assert.deepEqual(etiquetas.at(-1)!.lista, ['morno', 'sem-resposta']);
   assert.deepEqual(atributos[0]!.attrs, { etapa: 'Perdido', qualificacao: 'Morno', unidade: 'x', motivo_nao_agendamento: 'Não interagiu' });
+});
+
+test('interna ligada «sem-resposta»: a sofia-atendendo sai no MESMO passo em que «sem-resposta» entra (uma gravação pela fila da conversa, sem lista inteira)', async () => {
+  const { armazem } = armazemFalso();
+  const { chat, mudancas, atributos, etiquetas } = chatFalso(() => [bruta(6, { attrs: { etapa: 'Sofia qualifica', qualificacao: 'Morno' }, labels: ['morno', 'sofia-atendendo'], ultima: { tipo: 1, autor: 2 } })], { comMudarEtiquetas: true });
+  await cicloDaCaixa(deps(armazem, chat), 2, 'doutor-hernia-parauapebas', 'ligado', U, new Date('2026-11-16T10:30:00Z'));
+  await cicloDaCaixa(deps(armazem, chat), 2, 'doutor-hernia-parauapebas', 'ligado', U, DEPOIS_DE_24H);
+  assert.equal(atributos[0]!.attrs.etapa, 'Perdido');
+  assert.deepEqual(mudancas, [{ id: 6, somar: ['sem-resposta'], tirar: ['sofia-atendendo'] }], 'soma só «sem-resposta» e tira só a etiqueta de estado, uma vez');
+  assert.equal(etiquetas.length, 0, 'nenhuma lista inteira regravada');
+});
+
+test('interna ligada «sem-resposta» sem a porta de uma etiqueta: a lista final perde só a sofia-atendendo', async () => {
+  const { armazem } = armazemFalso();
+  const { chat, etiquetas } = chatFalso(() => [bruta(6, { attrs: { etapa: 'Sofia qualifica' }, labels: ['morno', 'sofia-atendendo', 'sem-resposta'], ultima: { tipo: 1, autor: 2 } })]);
+  await cicloDaCaixa(deps(armazem, chat), 2, 'doutor-hernia-parauapebas', 'ligado', U, new Date('2026-11-16T10:30:00Z'));
+  await cicloDaCaixa(deps(armazem, chat), 2, 'doutor-hernia-parauapebas', 'ligado', U, DEPOIS_DE_24H);
+  assert.deepEqual(etiquetas.at(-1)!.lista, ['morno', 'sem-resposta']);
+});
+
+test('interna «sem-resposta»: em seco nada é gravado (mesmo com a etiqueta); ligado, a gravação pela fila é sempre «soma sem-resposta, tira sofia-atendendo» (sem a etiqueta, o tirar não muda nada lá)', async () => {
+  for (const [modo, labels] of [['ligado', ['morno']], ['seco', ['morno', 'sofia-atendendo']]] as const) {
+    const { armazem } = armazemFalso();
+    const { chat, mudancas, etiquetas } = chatFalso(() => [bruta(6, { attrs: { etapa: 'Sofia qualifica' }, labels: [...labels], ultima: { tipo: 1, autor: 2 } })], { comMudarEtiquetas: true });
+    await cicloDaCaixa(deps(armazem, chat), 2, 'doutor-hernia-parauapebas', modo, U, new Date('2026-11-16T10:30:00Z'));
+    await cicloDaCaixa(deps(armazem, chat), 2, 'doutor-hernia-parauapebas', modo, U, DEPOIS_DE_24H);
+    // a fila relê a lista e só grava se algo mudou: sem a etiqueta o «tirar» é um no-op lá dentro (aqui só se confere o pedido); em seco nada é gravado
+    if (modo === 'seco') assert.deepEqual([mudancas.length, etiquetas.length], [0, 0]);
+    else assert.deepEqual(mudancas, [{ id: 6, somar: ['sem-resposta'], tirar: ['sofia-atendendo'] }]);
+  }
 });
 
 test('interna: quente parado 3 h ligado sobe a prioridade para urgente', async () => {
