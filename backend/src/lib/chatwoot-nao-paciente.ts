@@ -91,11 +91,10 @@ export async function recusaDeNaoPacienteNoChatwoot(a: {
 
 /**
  * Marca a conversa. Nunca lança. `unitId` + `lida` = o que a Sofia já leu; `vinculo` só o teste troca (sem banco).
- * `resposta`: o que a Sofia disse (ou null) — só vai para a nota.
  */
 export async function marcarNaoPacienteNoChatwoot(
   chat: PortaDoChatwoot,
-  a: { unitId: string; conversa: number; tipo: TipoNaoPaciente; lida: Pick<ConversaLida, 'attrs' | 'etiquetas'>; vinculo?: () => Promise<'paciente' | 'nenhum' | 'erro'> },
+  a: { unitId: string; conversa: number; tipo: TipoNaoPaciente; lida: Pick<ConversaLida, 'attrs' | 'etiquetas'>; vinculo?: () => Promise<'paciente' | 'nenhum' | 'erro'>; /** a frase saiu de fato? `false` = nada foi enviado (a nota não pode dizer que respondeu); ausente = não se sabe */ respondeu?: boolean },
 ): Promise<ResultadoNaoPacienteChatwoot> {
   const { conversa, tipo } = a;
   const perfil = PERFIL_DO_TIPO[tipo];
@@ -142,7 +141,7 @@ export async function marcarNaoPacienteNoChatwoot(
   // 3. nota privada (fornecedor: menciona quem está com a conversa — a Sofia prometeu «passar para a gestão»)
   const resumo =
     `🚫 Não é paciente — ${perfil.rotulo}. ` +
-    `${perfil.resposta === null ? 'A Sofia não respondeu e parou.' : 'A Sofia respondeu uma vez e parou.'} ` +
+    `${perfil.resposta === null || a.respondeu === false ? 'A Sofia não respondeu e parou.' : a.respondeu === true ? 'A Sofia respondeu uma vez e parou.' : 'A Sofia responde no máximo uma vez e para.'} ` +
     `Etiquetas ${ETIQUETA_NAO_PACIENTE} + ${perfil.etiquetaChatwoot}${etiquetas ? '' : ' (NÃO entraram)'} · ` +
     `${etapa ? 'etapa «Perdido»' : 'etapa NÃO mudou'}${motivo ? ` · motivo «${motivo}»` : ''}. ` +
     `Se for engano: tire a etiqueta ${ETIQUETA_NAO_PACIENTE} e escolha a etapa certa — a Sofia volta a responder.`;

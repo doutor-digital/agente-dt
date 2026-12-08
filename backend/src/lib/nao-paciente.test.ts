@@ -221,6 +221,15 @@ test('cartão no funil TRATAMENTO ou em GANHO é paciente: RECUSADO', async () =
   assert.deepEqual(escritas, []);
 });
 
+test('a recusa fala do TIPO certo: fornecedor/equipe não ouvem «não é candidato»', async () => {
+  cartao = cartaoNovo({ pipeline_id: 200, status_id: 2 });
+  for (const [tipo, rotulo] of [['fornecedor', 'Fornecedor'], ['equipe', 'Funcionário'], ['curriculo', 'Candidato']] as const) {
+    const texto = textoParaOModelo(await marcar({ tipo }));
+    assert.match(texto, new RegExp(`Não é «${rotulo}`), tipo);
+    assert.doesNotMatch(texto, /Não é candidato/, tipo);
+  }
+});
+
 test('não consegui ler o cartão: não escreve nada e o modelo ouve ERRO, não RECUSADO', async () => {
   const antes = kommo.getLead;
   (kommo as unknown as { getLead: () => Promise<never> }).getLead = async () => {

@@ -235,7 +235,7 @@ export interface PortasDaIa {
   /** grava a etapa da conversa (o resgate de «Perdido» → «Resgate», depois de a resposta sair); opcional: os testes que não tratam disso não precisam */
   gravarEtapa?(conversa: number, etapa: string, opcoes?: { semFollowUp?: boolean }): Promise<void>;
   /** grava a marca «não é paciente» (etiquetas, etapa «Perdido», nota) DEPOIS de a resposta sair; nunca lança; opcional: os testes que não tratam disso não precisam */
-  marcarNaoPaciente?(conversa: number, tipo: TipoNaoPaciente, lida: ConversaLida, unit: Unit): Promise<ResultadoNaoPacienteChatwoot>;
+  marcarNaoPaciente?(conversa: number, tipo: TipoNaoPaciente, lida: ConversaLida, unit: Unit, respondeu?: boolean): Promise<ResultadoNaoPacienteChatwoot>;
   /** confere ANTES de a frase sair se a conversa virou de paciente (consulta marcada, funil Tratamento, vínculo na franquia): devolve o porquê ou null; nunca lança; opcional */
   recusaDeNaoPaciente?(conversa: number, tipo: TipoNaoPaciente, lida: ConversaLida, unit: Unit): Promise<string | null>;
   /** só com o robô ligado: tira a conversa de «Pendentes» (a Sofia não respondeu; a equipe precisa ver) */
@@ -389,7 +389,7 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
     atendimentoAtivo,
     // a marca diz que a etapa «Resgate» desta conversa é da Sofia (a que a equipe move à mão não leva o prompt de resgate); «Perdido» de volta a desfaz
     gravarEtapa: (conversa, etapa, opcoes) => gravarEtapaDoResgate(chat, conversa, etapa, opcoes),
-    marcarNaoPaciente: (conversa, tipo, lida, unit) => marcarNaoPacienteNoChatwoot(chat, { unitId: unit.id, conversa, tipo, lida }),
+    marcarNaoPaciente: (conversa, tipo, lida, unit, respondeu) => marcarNaoPacienteNoChatwoot(chat, { unitId: unit.id, conversa, tipo, lida, respondeu }),
     recusaDeNaoPaciente: (conversa, tipo, lida, unit) => recusaDeNaoPacienteNoChatwoot({ unitId: unit.id, conversa, tipo, lida, soSePaciente: true }),
     vigiarSofiaParou: (m, desfecho, retomada) => {
       // chave desta unidade desligada: nem arma o relógio (o padrão do catálogo é «só no papel», então quem não mexeu em nada ainda anota)
@@ -895,7 +895,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     }
     const marca = recusaAntes
       ? ({ desfecho: 'recusado', etiquetas: false, etapa: false, motivo: null, falhas: [], recusa: recusaAntes } as ResultadoNaoPacienteChatwoot)
-      : await p.marcarNaoPaciente?.(m.conversa, tipo, agoraLida ?? lida, unit).catch((err: unknown) => {
+      : await p.marcarNaoPaciente?.(m.conversa, tipo, agoraLida ?? lida, unit, saiu).catch((err: unknown) => {
       logger.error({ err: String(err), conversa: m.conversa, tipo }, `${ID_IA}: não consegui marcar a conversa como não-paciente`);
       return null;
     });

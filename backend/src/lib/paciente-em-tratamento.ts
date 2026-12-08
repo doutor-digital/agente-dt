@@ -73,7 +73,7 @@ export type SinalDaFranquia =
 
 export type Decisao =
   | { calar: false; motivo: 'segue' | 'ja_tem_idclient' | 'fora_do_comercial' | 'franquia_sem_resposta' }
-  | { calar: true; motivo: 'numero_interno' | 'paciente_em_tratamento' | 'nao_paciente'; detalhe: string };
+  | { calar: true; motivo: 'numero_interno' | 'equipe_rh' | 'paciente_em_tratamento' | 'nao_paciente'; detalhe: string };
 
 export interface EntradaDaDecisao {
   interno: boolean;
@@ -206,6 +206,13 @@ export function notaNaoPaciente(mensagem: string): string {
     `🤫 Este telefone foi marcado como NÃO-PACIENTE (funcionário/currículo) num cartão desta unidade — a Sofia não responde.` +
     `${t ? ` Disse: "${t.slice(0, 140)}${t.length > 140 ? '…' : ''}"` : ''} Se for paciente, avise a Doutor Digital para desmarcar.`
   );
+}
+
+/** O telefone é de um colaborador ATIVO do RH/Caixa da unidade (chave `nao-paciente-tipos`), não da lista `NUMEROS_INTERNOS`: rótulo e nota próprios. */
+export const REGRA_NOTA_EQUIPE_RH = 'equipe-rh';
+export function notaEquipeRh(mensagem: string): string {
+  const t = mensagem.replace(/\s+/g, ' ').trim();
+  return `🤫 Telefone de colaborador da casa (cadastro do RH da unidade) — a Sofia não responde.${t ? ` Disse: "${t.slice(0, 140)}${t.length > 140 ? '…' : ''}"` : ''} Se a pessoa também for paciente, a equipe atende à mão.`;
 }
 
 export function notaNumeroInterno(mensagem: string): string {

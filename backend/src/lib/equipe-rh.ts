@@ -94,12 +94,13 @@ export async function lerEquipeDoRh(troca?: () => Promise<ReadonlyArray<LinhaDoR
   return montarListaDaEquipe(Array.isArray(r?.linhas) ? r.linhas : []);
 }
 
-let memoria: { lista: ListaDaEquipe; em: number } | null = null;
+/** `conhecida` = a lista veio do RH de verdade; falso = é a lista VAZIA de reserva (o RH nunca respondeu): nada cala, mas também não vira certeza de «não é da equipe». */
+let memoria: { lista: ListaDaEquipe; em: number; conhecida: boolean } | null = null;
 let lendo: Promise<void> | null = null;
 
 /** Só o teste: põe uma lista pronta na memória (como se o RH tivesse acabado de responder). */
 export function _definirEquipeParaTeste(lista: ListaDaEquipe, agora: number = Date.now()): void {
-  memoria = { lista, em: agora };
+  memoria = { lista, em: agora, conhecida: true };
 }
 
 /** Só o teste: esquece a memória. */
@@ -111,26 +112,26 @@ export function _esquecerEquipeParaTeste(): void {
 async function atualizar(leitor: () => Promise<ListaDaEquipe>, agora: number): Promise<void> {
   try {
     const lista = await leitor();
-    memoria = { lista, em: agora };
+    memoria = { lista, em: agora, conhecida: true };
     logger.info({ telefones: lista.total, unidades: lista.porUnidade.size, rede: lista.rede.size }, 'equipe-rh: lista da equipe atualizada pelo RH');
   } catch (err) {
     // sem RH não se cala ninguém por erro: a lista que já estava na memória (mesmo velha) segue valendo; sem nenhuma, vale uma lista VAZIA. Nos dois casos só se tenta o RH
     // de novo daqui a ESPERA_APOS_FALHA_MS (não deixa cada turno esperar o RH).
     logger.warn({ err: String(err) }, 'equipe-rh: não consegui ler o RH — a Sofia segue como sempre');
     const lista = memoria?.lista ?? { porUnidade: new Map<string, Set<string>>(), rede: new Set<string>(), total: 0 };
-    memoria = { lista, em: agora - (VALIDADE_MS - ESPERA_APOS_FALHA_MS) };
+    memoria = { lista, em: agora - (VALIDADE_MS - ESPERA_APOS_FALHA_MS), conhecida: memoria?.conhecida ?? false };
   }
+}
+
+/** O RH já respondeu alguma vez (a lista, mesmo velha, é de verdade)? Se não, «não é da equipe» é só falta de resposta do RH — quem decide não pode guardar isso como certeza. */
+export function equipeDoRhConhecida(): boolean {
+  return memoria?.conhecida === true;
 }
 
 /**
  * Este telefone é da equipe (RH) desta unidade? Só pergunta ao RH onde a chave `nao-paciente-tipos` está ligada. Nunca lança.
  * `leitor` e `agora` só o teste troca.
  */
-/** Já há uma lista da equipe na memória (mesmo velha)? Sem ela, «não é da equipe» é só falta de resposta do RH — quem decide não pode guardar essa resposta como certeza. */
-export function equipeDoRhConhecida(): boolean {
-  return memoria !== null;
-}
-
 export async function telefoneDaEquipeDoRh(
   slug: string,
   telefone: string | null | undefined,

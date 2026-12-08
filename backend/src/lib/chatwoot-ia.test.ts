@@ -306,8 +306,12 @@ test('NÃO-PACIENTE: se a frase não sair (Chatwoot recusou), a conversa é marc
   a.p.publica = async () => {
     throw new Error('Chatwoot 500');
   };
+  const respondeuVisto: Array<boolean | undefined> = [];
+  const marcar = a.p.marcarNaoPaciente!;
+  a.p.marcarNaoPaciente = (c, t, l, u, respondeu) => (respondeuVisto.push(respondeu), marcar(c, t, l, u, respondeu));
   assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'nao-paciente');
   assert.equal(f.marcas.length, 1);
+  assert.deepEqual(respondeuVisto, [false], 'a marcação sabe que a frase NÃO saiu (a nota não pode dizer que respondeu)');
 });
 
 function comMarcaRecusada(a: ReturnType<typeof portas>) {

@@ -169,3 +169,17 @@ test('recusa «só se paciente» (a conferência ANTES de mandar a frase): erro 
   // sem a opção (a marcação, na hora de gravar), o erro continua recusando: nada é escrito sem conferir
   assert.match((await recusaDeNaoPacienteNoChatwoot({ ...base, soSePaciente: false, vinculo: async () => 'erro' })) ?? '', /NADA foi marcado/);
 });
+
+test('a nota diz a verdade sobre a resposta: nada saiu = «não respondeu»; saiu = «respondeu uma vez»; não se sabe = «no máximo uma vez»', async () => {
+  const dizer = async (respondeu?: boolean) => {
+    const a = porta();
+    await marcarNacoes(a, respondeu);
+    return a.notas[0]!;
+  };
+  async function marcarNacoes(a: ReturnType<typeof porta>, respondeu?: boolean) {
+    return marcarNaoPacienteNoChatwoot(a.p, { ...base, tipo: 'fornecedor', lida: lida({ etapa: 'Novo lead' }), vinculo: nenhum, respondeu });
+  }
+  assert.match(await dizer(false), /A Sofia não respondeu e parou/);
+  assert.match(await dizer(true), /A Sofia respondeu uma vez e parou/);
+  assert.match(await dizer(undefined), /responde no máximo uma vez e para/);
+});

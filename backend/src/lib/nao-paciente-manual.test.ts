@@ -100,3 +100,31 @@ test('telefoneMarcadoNaoPaciente: a chave dos tipos (fornecedor, equipe) também
     else process.env.NAO_PACIENTE_TIPOS_SLUGS = antesTipos;
   }
 });
+
+test('chave dos tipos DESLIGADA: só a marca de currículo (texto exato, como era) cala; com a chave LIGADA, qualquer «não é paciente (…)»', async () => {
+  const { prisma } = await import('./prisma.js');
+  const delegado = (prisma as any).conversation;
+  const original = delegado.findFirst;
+  const filtros: Array<Record<string, unknown>> = [];
+  delegado.findFirst = async (a: { where: Record<string, unknown> }) => {
+    filtros.push(a.where);
+    return null;
+  };
+  const antesManual = process.env.NAO_PACIENTE_MANUAL_SLUGS;
+  const antesTipos = process.env.NAO_PACIENTE_TIPOS_SLUGS;
+  try {
+    process.env.NAO_PACIENTE_MANUAL_SLUGS = 'doutor-hernia-taubate';
+    delete process.env.NAO_PACIENTE_TIPOS_SLUGS;
+    await telefoneMarcadoNaoPaciente({ id: 'u1', slug: 'doutor-hernia-taubate' }, '+55 11 90000-1111');
+    assert.equal(filtros[0]!.followUpStoppedReason, MOTIVO_PARADA_NAO_PACIENTE, 'sem a chave: a marca exata de currículo, como antes');
+    process.env.NAO_PACIENTE_TIPOS_SLUGS = 'doutor-hernia-taubate';
+    await telefoneMarcadoNaoPaciente({ id: 'u1', slug: 'doutor-hernia-taubate' }, '+55 11 90000-1111');
+    assert.deepEqual(filtros[1]!.followUpStoppedReason, { startsWith: 'não é paciente' }, 'com a chave: currículo, fornecedor e equipe');
+  } finally {
+    delegado.findFirst = original;
+    if (antesManual === undefined) delete process.env.NAO_PACIENTE_MANUAL_SLUGS;
+    else process.env.NAO_PACIENTE_MANUAL_SLUGS = antesManual;
+    if (antesTipos === undefined) delete process.env.NAO_PACIENTE_TIPOS_SLUGS;
+    else process.env.NAO_PACIENTE_TIPOS_SLUGS = antesTipos;
+  }
+});

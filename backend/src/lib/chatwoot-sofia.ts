@@ -91,9 +91,10 @@ const ETIQUETAS_RESERVADAS = new Set(['confirmar-retorno', 'retomada', 'reativac
   'anuncio',
   // «Sofia atendendo» é um SINAL do servidor (chatwoot-sofia-atendendo.ts): se o modelo pudesse pôr, mentiria numa conversa já passada à equipe
   'sofia-atendendo',
-  // «Não é paciente» CALA a conversa para sempre (motivoDeNaoResponder): só entra por `marcar_nao_paciente` (com a chave da unidade e a recusa de paciente), nunca por aplicar_tag
-  ETIQUETA_NAO_PACIENTE,
-  ...Object.values(PERFIL_DO_TIPO).map((p) => p.etiquetaChatwoot)]);
+  // «Não é paciente» CALA a conversa para sempre (motivoDeNaoResponder): só entra por `marcar_nao_paciente` (com a recusa de paciente), nunca por aplicar_tag. Vale em toda conta
+  ETIQUETA_NAO_PACIENTE]);
+/** As etiquetas de tipo (curriculo, fornecedor, equipe): reservadas SÓ onde a chave `nao-paciente-tipos` está ligada. Sem a chave a Sofia segue podendo etiquetar `curriculo`, como hoje. */
+const ETIQUETAS_DOS_TIPOS: ReadonlySet<string> = new Set(Object.values(PERFIL_DO_TIPO).map((perfil) => perfil.etiquetaChatwoot));
 
 /**
  * A Sofia deve ficar calada? Contato interno, conversa já passada para a equipe, paciente em tratamento (o funil de tratamento é humano)
@@ -518,12 +519,13 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
     func: async ({ tag, tags }: { tag?: string; tags?: string[] }) => {
       const pedidas = [...new Set([...(tag ? [tag] : []), ...(tags ?? [])].map(etiquetaNormalizada).filter(Boolean))];
       if (!pedidas.length) return 'Nenhuma etiqueta informada.';
-      const reservadas = pedidas.filter((t) => ETIQUETAS_RESERVADAS.has(t));
+      const reservada = (t: string) => ETIQUETAS_RESERVADAS.has(t) || (ETIQUETAS_DOS_TIPOS.has(t) && tiposNaoPacienteLigado(unit.slug));
+      const reservadas = pedidas.filter(reservada);
       const daConta = await chat.etiquetasDaConta();
       const existentes = new Set(daConta.map(etiquetaNormalizada));
       const nomes = new Map(daConta.map((e) => [etiquetaNormalizada(e), e]));
-      const validas = pedidas.filter((t) => existentes.has(t) && !ETIQUETAS_RESERVADAS.has(t));
-      const inexistentes = pedidas.filter((t) => !existentes.has(t) && !ETIQUETAS_RESERVADAS.has(t));
+      const validas = pedidas.filter((t) => existentes.has(t) && !reservada(t));
+      const inexistentes = pedidas.filter((t) => !existentes.has(t) && !reservada(t));
       if (validas.length && !seco) await chat.adicionarEtiquetas(conversa, validas.map((t) => nomes.get(t) ?? t));
       return (
         (validas.length ? `${seco ? '[SECO] ' : ''}Etiqueta(s) aplicada(s): ${validas.join(', ')}. ` : '') +

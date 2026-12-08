@@ -147,7 +147,7 @@ async function marcarNaoPacienteDoTipo(p: PedidoNaoPaciente): Promise<ResultadoN
   const tratamento = pipes.find((x) => normalizarNome(x.name) === normalizarNome('TRATAMENTO')) ?? null;
   if (tratamento && cartao.pipeline_id === tratamento.id) {
     logger.info({ ...base }, 'nao-paciente: o cartão está no funil TRATAMENTO — é paciente, recusei');
-    return recusar('este cartão está no funil TRATAMENTO: é paciente (ou ex-paciente). Não é candidato; siga o atendimento normal.');
+    return recusar(`este cartão está no funil TRATAMENTO: é paciente (ou ex-paciente). Não é «${perfil.rotulo}»; siga o atendimento normal.`);
   }
   if (comercial && cartao.pipeline_id !== comercial.id) {
     // RESGATE, pós-venda, qualquer outro funil: a gente não sabe se é paciente recuperado. Só o COMERCIAL é terreno de candidato.
@@ -156,14 +156,14 @@ async function marcarNaoPacienteDoTipo(p: PedidoNaoPaciente): Promise<ResultadoN
   }
   if (cartao.status_id === GANHO) {
     logger.info({ ...base }, 'nao-paciente: o cartão está em GANHO — é paciente, recusei');
-    return recusar('este cartão está em GANHO (já fechou tratamento): é paciente. Não é candidato; siga o atendimento normal.');
+    return recusar(`este cartão está em GANHO (já fechou tratamento): é paciente. Não é «${perfil.rotulo}»; siga o atendimento normal.`);
   }
   // Tudo que mostra que a pessoa JÁ É (ou está virando) paciente segura a ferramenta — inclusive Quente/Morno (sem `semTemperatura`):
   // o erro caro é mandar paciente para PERDIDO com a IA calada; o barato é a Sofia atender um candidato como paciente.
   const trava = travaDaPerdaAutomatica(cartao, agora);
   if (trava) {
     logger.info({ ...base, trava: trava.motivo }, 'nao-paciente: o cartão tem consulta, pagamento ou temperatura — é paciente, recusei');
-    return recusar(`este cartão está com «${trava.motivo}»: é paciente, não candidato. Não marque; siga o atendimento normal.`);
+    return recusar(`este cartão está com «${trava.motivo}»: é paciente, não «${perfil.rotulo}». Não marque; siga o atendimento normal.`);
   }
   if (consultaJaOcorreu(cartao)) {
     logger.info({ ...base }, 'nao-paciente: a consulta deste cartão já aconteceu (atendido/não compareceu) — é paciente, recusei');
@@ -299,7 +299,7 @@ async function marcarNaoPacienteDoTipo(p: PedidoNaoPaciente): Promise<ResultadoN
 
   // 6. Rastro no cartão para a equipe; e tarefa se o cartão ficou no funil de pacientes.
   const resumo = [
-    `Não é paciente — ${perfil.rotulo} (${p.tipo}): ${perfil.resposta === null ? 'a Sofia não respondeu e parou' : 'a Sofia respondeu uma vez e parou'}. Etiqueta ${perfil.etiquetaKommo}${etiquetas ? '' : ' (NÃO entrou)'}`,
+    `Não é paciente — ${perfil.rotulo} (${p.tipo}): ${perfil.resposta === null ? 'a Sofia não responde e para' : 'a Sofia responde no máximo uma vez e para'}. Etiqueta ${perfil.etiquetaKommo}${etiquetas ? '' : ' (NÃO entrou)'}`,
     motivo === 'gravado'
       ? `motivo «${opcaoDoMotivo}»`
       : motivo === 'mantido_da_equipe'

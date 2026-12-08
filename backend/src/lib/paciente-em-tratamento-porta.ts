@@ -19,10 +19,12 @@ import {
   consultarFranquia,
   decidir,
   notaNaoPaciente,
+  notaEquipeRh,
   notaNumeroInterno,
   notaPacienteEmTratamento,
   ehFunilComercial,
   precisaConsultarFranquia,
+  REGRA_NOTA_EQUIPE_RH,
   REGRA_NOTA_INTERNO,
   REGRA_NOTA_NAO_PACIENTE,
   REGRA_NOTA_PACIENTE,
@@ -77,19 +79,28 @@ export async function portaPacienteEmTratamento(args: { unit: Unit; leadId: numb
     const telefone = idContato ? await kommo.getContactPhone(idContato).catch(() => null) : null;
 
     // interno = a lista escrita à mão (`NUMEROS_INTERNOS`) OU um colaborador ativo do RH (equipe-rh.ts; só onde a chave dos tipos está ligada)
-    const interno = !!telefone && (ehNumeroInterno(telefone) || (await telefoneDaEquipeDoRh(unit.slug, telefone)));
+    const daListaInterna = !!telefone && ehNumeroInterno(telefone);
+    const doRh = !daListaInterna && !!telefone && (await telefoneDaEquipeDoRh(unit.slug, telefone));
+    const interno = daListaInterna || doRh;
+    // O que é NOVO (prazo de `VALIDADE_DA_MARCA_DIAS` e «paciente vence») vale SÓ onde a chave `nao-paciente-tipos` está ligada. Só com a `nao-paciente-manual`, a porta age
+    // exatamente como antes: a marca que a equipe pôs à mão (funcionário de Petrópolis, currículo) vale para sempre e não olha idClient nem funil.
+    const regraNova = tiposNaoPacienteLigado(unit.slug);
     // telefone que a equipe já marcou como não-paciente nesta unidade (automação nao-paciente-manual + chave dos tipos): motivo e nota próprios.
-    // A marca é do TELEFONE, mas PACIENTE VENCE: cartão com idClient, ou fora do funil COMERCIAL (tratamento, pós-consulta), nunca é calado por ela —
-    // e ela só vale por `VALIDADE_DA_MARCA_DIAS` (ex-candidato que volta com dor lombar é lead de novo).
-    const funilForaDoComercial = funil !== null && !ehFunilComercial(funil);
+    // Com a chave nova: PACIENTE VENCE (cartão com idClient, ou fora do funil COMERCIAL — tratamento, pós-consulta — nunca é calado pela marca) e a marca vale por
+    // `VALIDADE_DA_MARCA_DIAS` (ex-candidato que volta com dor lombar é lead de novo).
+    const funilForaDoComercial = regraNova && funil !== null && !ehFunilComercial(funil);
     let conferiuTudo = !!telefone && equipeDoRhConhecida(); // telefone lido e lista do RH na mão: «não é da equipe» é resposta, não silêncio
-    const marcado = !interno && !funilForaDoComercial && !!telefone && (await telefoneMarcadoNaoPaciente(unit, telefone, { validadeDias: VALIDADE_DA_MARCA_DIAS, aoFalhar: () => (conferiuTudo = false) }));
+    const marcado =
+      !interno &&
+      !funilForaDoComercial &&
+      !!telefone &&
+      (await telefoneMarcadoNaoPaciente(unit, telefone, regraNova ? { validadeDias: VALIDADE_DA_MARCA_DIAS, aoFalhar: () => (conferiuTudo = false) } : {}));
     // só é preciso saber do idClient se há algo a calar (interno/marcado) ou se a porta de tratamento vai consultar a franquia
     const temIdClient =
       interno || (soEquipe && !marcado)
         ? false
         : !!(await prisma.spineLeadLink.findFirst({ where: { unitId: unit.id, kommoLeadId: leadId, spineIdClient: { not: null } }, select: { id: true } }));
-    const naoPaciente = marcado && !temIdClient;
+    const naoPaciente = marcado && !(regraNova && temIdClient);
     const base = { interno, temIdClient, funil };
     let sinal: SinalDaFranquia | null = null;
     if (!naoPaciente && !soEquipe && precisaConsultarFranquia(base)) {
@@ -99,18 +110,29 @@ export async function portaPacienteEmTratamento(args: { unit: Unit; leadId: numb
     }
     const decisao: Decisao = naoPaciente
       ? { calar: true, motivo: 'nao_paciente', detalhe: 'telefone marcado como não-paciente (funcionário/currículo) nesta unidade' }
-      : decidir({ ...base, sinal });
+      : doRh
+        ? { calar: true, motivo: 'equipe_rh', detalhe: 'telefone de colaborador ativo do RH desta unidade' }
+        : decidir({ ...base, sinal });
 
     let anotou = false;
     if (decisao.calar && estado === 'ligado') {
-      const regra = decisao.motivo === 'numero_interno' ? REGRA_NOTA_INTERNO : decisao.motivo === 'nao_paciente' ? REGRA_NOTA_NAO_PACIENTE : REGRA_NOTA_PACIENTE;
+      const regra =
+        decisao.motivo === 'numero_interno'
+          ? REGRA_NOTA_INTERNO
+          : decisao.motivo === 'equipe_rh'
+            ? REGRA_NOTA_EQUIPE_RH
+            : decisao.motivo === 'nao_paciente'
+              ? REGRA_NOTA_NAO_PACIENTE
+              : REGRA_NOTA_PACIENTE;
       if (!(await avisoRecente(unit.id, leadId, regra))) {
         const texto =
           decisao.motivo === 'numero_interno'
             ? notaNumeroInterno(humanMessage)
-            : decisao.motivo === 'nao_paciente'
-              ? notaNaoPaciente(humanMessage)
-              : notaPacienteEmTratamento(humanMessage);
+            : decisao.motivo === 'equipe_rh'
+              ? notaEquipeRh(humanMessage)
+              : decisao.motivo === 'nao_paciente'
+                ? notaNaoPaciente(humanMessage)
+                : notaPacienteEmTratamento(humanMessage);
         try {
           const nota = await kommo.addLeadNote(leadId, texto);
           if (nota?.id) {

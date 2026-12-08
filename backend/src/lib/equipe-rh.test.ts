@@ -8,6 +8,7 @@ import {
   ESPERA_APOS_FALHA_MS,
   VALIDADE_MS,
   _esquecerEquipeParaTeste,
+  equipeDoRhConhecida,
   ehEquipeNaLista,
   lerEquipeDoRh,
   montarListaDaEquipe,
@@ -105,6 +106,30 @@ test('RH fora do ar: NINGUÉM é calado por erro, e não espera o RH a cada mens
   t += ESPERA_APOS_FALHA_MS + 1;
   assert.equal(await telefoneDaEquipeDoRh(TAUBATE, '5511900001111', o), false);
   assert.equal(chamou, 2, 'passada a espera, tenta de novo');
+});
+
+test('«lista conhecida» só depois de o RH responder DE VERDADE: falha na 1ª leitura deixa lista vazia mas NÃO conhecida; a lista velha continua conhecida', async () => {
+  assert.equal(equipeDoRhConhecida(), false, 'nada lido ainda');
+  let t = 7_000_000;
+  let falha = true;
+  const leitor = async () => {
+    if (falha) throw new Error('RH fora do ar');
+    return montarListaDaEquipe(linhas);
+  };
+  const o = { ligada: true, leitor, agora: () => t };
+  assert.equal(await telefoneDaEquipeDoRh(TAUBATE, '5511900001111', o), false);
+  assert.equal(equipeDoRhConhecida(), false, 'a lista vazia de reserva não é «o RH disse que não é da equipe»');
+  falha = false;
+  t += ESPERA_APOS_FALHA_MS + 1;
+  assert.equal(await telefoneDaEquipeDoRh(TAUBATE, '5511900001111', o), false, 'a lista nova chega por trás; esta rodada ainda usa a vazia');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(equipeDoRhConhecida(), true, 'o RH respondeu');
+  assert.equal(await telefoneDaEquipeDoRh(TAUBATE, '5511900001111', o), true);
+  falha = true;
+  t += VALIDADE_MS + 1;
+  await telefoneDaEquipeDoRh(TAUBATE, '5511900001111', o);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(equipeDoRhConhecida(), true, 'RH cai depois de já ter lista: a velha segue conhecida');
 });
 
 test('RH cai DEPOIS de já ter uma lista: a lista velha segue valendo (não apaga a equipe) e a rodada não espera o RH', async () => {

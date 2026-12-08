@@ -406,11 +406,23 @@ test('aplicar_tag: «anuncio» é só do servidor (anúncio comprovado no Kapso)
   assert.deepEqual(m.chat.etiquetas, [['quente']]);
 });
 
-test('aplicar_tag: «nao-paciente», «curriculo», «fornecedor» e «equipe» calam a conversa para sempre: só marcar_nao_paciente põe (a Sofia é recusada mesmo existindo na conta)', async () => {
-  const m = montar('ligado', { chat: chatFalso({ etiquetasDaConta: ['quente', 'nao-paciente', 'curriculo', 'fornecedor', 'equipe'] }) });
-  const r = await m.por('aplicar_tag').invoke({ tags: ['Não-paciente', 'nao-paciente', 'curriculo', 'Fornecedor', 'EQUIPE', 'quente'] });
-  assert.match(r, /RECUSADO \(não é sua\): nao-paciente, curriculo, fornecedor, equipe/);
-  assert.deepEqual(m.chat.etiquetas, [['quente']]);
+test('aplicar_tag: «nao-paciente» é reservada em toda conta; «curriculo», «fornecedor» e «equipe» só onde a chave dos tipos está LIGADA (sem a chave, como hoje)', async () => {
+  const conta = ['quente', 'nao-paciente', 'curriculo', 'fornecedor', 'equipe'];
+  // chave LIGADA (Parauapebas): as quatro calam a conversa para sempre — só marcar_nao_paciente as põe
+  await comChaveDosTipos('doutor-hernia-parauapebas', async () => {
+    const m = montar('ligado', { chat: chatFalso({ etiquetasDaConta: conta }) });
+    const r = await m.por('aplicar_tag').invoke({ tags: ['Não-paciente', 'nao-paciente', 'curriculo', 'Fornecedor', 'EQUIPE', 'quente'] });
+    assert.match(r, /RECUSADO \(não é sua\): nao-paciente, curriculo, fornecedor, equipe/);
+    assert.deepEqual(m.chat.etiquetas, [['quente']]);
+  });
+  // chave DESLIGADA: só «nao-paciente» é recusada; a Sofia segue podendo etiquetar «curriculo» (e as outras) como sempre
+  await comChaveDosTipos(undefined, async () => {
+    const m = montar('ligado', { chat: chatFalso({ etiquetasDaConta: conta }) });
+    const r = await m.por('aplicar_tag').invoke({ tags: ['nao-paciente', 'curriculo', 'fornecedor', 'equipe', 'quente'] });
+    assert.match(r, /RECUSADO \(não é sua\): nao-paciente\.$/);
+    assert.match(r, /aplicada\(s\): curriculo, fornecedor, equipe, quente/);
+    assert.deepEqual(m.chat.etiquetas, [['curriculo', 'fornecedor', 'equipe', 'quente']]);
+  });
 });
 
 test('quando não responder: espera por humano, em tratamento, grupo', () => {

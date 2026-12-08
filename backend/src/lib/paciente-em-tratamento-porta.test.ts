@@ -78,11 +78,12 @@ test('telefone de colaborador ativo do RH da unidade: a Sofia CALA (número inte
   const r = await rodar('doutor-hernia-taubate', notas);
   assert.ok(r);
   assert.equal(r!.decisao.calar, true);
-  assert.equal(r!.decisao.motivo, 'numero_interno');
+  assert.equal(r!.decisao.motivo, 'equipe_rh', 'rótulo próprio: não é NUMEROS_INTERNOS');
   assert.equal(r!.estado, 'ligado');
   assert.equal(r!.sinal, null, 'a franquia NÃO é consultada');
   assert.equal(notas.length, 1);
-  assert.match(notas[0]!, /Número interno da rede/);
+  assert.match(notas[0]!, /colaborador da casa \(cadastro do RH/);
+  assert.doesNotMatch(notas[0]!, /Número interno da rede/);
 });
 
 test('telefone que NÃO é da equipe: a Sofia segue, e a franquia não é consultada nem «paciente em tratamento» cala (a chave de tratamento está desligada)', async () => {
@@ -170,4 +171,39 @@ test('volume: conferência que FALHOU (banco da marca, telefone ilegível) não 
   delegado.conversation = { findFirst: async () => ({ id: 'c1' }) };
   assert.equal((await rodar('doutor-hernia-taubate'))!.decisao.calar, true);
   assert.ok(chamadasAoKommo > depois, 'voltou ao Kommo');
+});
+
+test('SÓ com a `nao-paciente-manual` ligada (chave dos tipos desligada): a porta age como ANTES — marca de 60 dias cala, idClient e funil não a desfazem', async () => {
+  process.env.NAO_PACIENTE_TIPOS_SLUGS = '';
+  process.env.NAO_PACIENTE_MANUAL_SLUGS = 'doutor-hernia-petropolis';
+  process.env.CALAR_PACIENTE_EM_TRATAMENTO_SLUGS = 'doutor-hernia-petropolis'; // a porta só roda por esta chave (a de hoje); a manual só alimenta a memória do telefone
+  try {
+    _definirEquipeParaTeste(montarListaDaEquipe([]));
+    marcado = true;
+    idClientNaFranquia = true;
+    const r = await rodar('doutor-hernia-petropolis', [], 200); // funil Tratamento + idClient
+    assert.ok(r);
+    assert.equal(r!.decisao.calar, true, 'a marca manual vale para sempre, como antes');
+    assert.equal(r!.decisao.motivo, 'nao_paciente');
+    assert.equal(filtroDaMarca!.lastMessageAt, undefined, 'sem prazo na consulta');
+  } finally {
+    delete process.env.NAO_PACIENTE_MANUAL_SLUGS;
+    delete process.env.CALAR_PACIENTE_EM_TRATAMENTO_SLUGS;
+    process.env.NAO_PACIENTE_TIPOS_SLUGS = 'doutor-hernia-taubate';
+  }
+});
+
+test('com a chave dos tipos LIGADA o prazo (e «paciente vence») valem também para a marca da `nao-paciente-manual`', async () => {
+  process.env.NAO_PACIENTE_MANUAL_SLUGS = 'doutor-hernia-taubate';
+  try {
+    _definirEquipeParaTeste(montarListaDaEquipe([]));
+    marcado = true;
+    await rodar('doutor-hernia-taubate');
+    assert.ok((filtroDaMarca!.lastMessageAt as { gte: Date }).gte instanceof Date, 'o prazo vai na consulta');
+    idClientNaFranquia = true;
+    _esquecerSemIndicioParaTeste();
+    assert.equal((await rodar('doutor-hernia-taubate'))!.decisao.calar, false, 'idClient vence');
+  } finally {
+    delete process.env.NAO_PACIENTE_MANUAL_SLUGS;
+  }
 });

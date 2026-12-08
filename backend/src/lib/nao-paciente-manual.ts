@@ -77,7 +77,9 @@ export async function telefoneMarcadoNaoPaciente(unit: { id: string; slug: strin
     const c = await prisma.conversation.findFirst({
       where: {
         unitId: unit.id,
-        followUpStoppedReason: { startsWith: PREFIXO_PARADA_NAO_PACIENTE },
+        // chave dos tipos ligada: toda marca «não é paciente (…)» (currículo, fornecedor, equipe). Desligada: SÓ a de currículo, exatamente como era — marcas de fornecedor/equipe que a
+        // Sofia gravou com a chave ligada deixam de calar quando ela é desligada (desligar a chave volta ao comportamento de antes)
+        followUpStoppedReason: tiposNaoPacienteLigado(unit.slug) ? { startsWith: PREFIXO_PARADA_NAO_PACIENTE } : MOTIVO_PARADA_NAO_PACIENTE,
         phone: { endsWith: fim },
         // validade: a marca vale enquanto a conversa marcada esteve ativa; `lastMessageAt` é a data da última mensagem dela (depois de marcada a conversa fica
         // muda, então é uma boa aproximação de «quando foi marcado»). Sem `validadeDias` = para sempre (o comportamento de antes, usado pela cutucada e pela reabertura).
