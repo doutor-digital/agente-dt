@@ -406,7 +406,8 @@ export function textoParaOModelo(r: ResultadoNaoPaciente): string {
     return 'ERRO — não consegui conferir o cartão agora e NADA foi marcado (a IA continua ligada). Atenda a mensagem normalmente, com a pergunta final de sempre; se a pessoa escrever de novo, a ferramenta pode ser chamada de novo.';
   }
   const fala = falaDoTipo(tipo);
-  if (r.desfecho === 'feito') return `OK [tipo:${tipo}] — ${quem} marcado: etiqueta, motivo e PERDIDO aplicados, IA pausada e follow-up parado. ${fala}`;
+  const comMotivo = r.motivo === 'gravado' || r.motivo === 'mantido_da_equipe';
+  if (r.desfecho === 'feito') return `OK [tipo:${tipo}] — ${quem} marcado: etiqueta, ${comMotivo ? 'motivo e ' : '(a conta não tem o motivo deste tipo) '}PERDIDO aplicados, IA pausada e follow-up parado. ${fala}`;
   if (r.desfecho === 'ja_estava') return `OK [tipo:${tipo}] — este cartão já estava marcado como ${quem}; a IA segue pausada. ${fala}`;
   const faltou = [
     !r.etiquetas && 'a etiqueta',

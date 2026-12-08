@@ -66,12 +66,12 @@ test('catch do Salesbot: equipe ou fornecedor marcado no turno + chave ligada = 
   assert.equal(respostaDeFalhaDoSalesbot({ tiposLigado: true, tipoMarcado: null }), RESPOSTA_DE_FALHA_DO_SALESBOT);
 });
 
-test('porta no Salesbot: RH e telefone já marcado calam SÓ com a chave ligada e porta no estado ligado; número interno, paciente em tratamento, seco e erro da porta seguem como antes', () => {
+test('porta no Salesbot: RH, telefone já marcado e número interno calam SÓ com a chave ligada e porta no estado ligado; paciente em tratamento, seco e erro da porta seguem como antes', () => {
   const calar = (motivo: string, estado = 'ligado') => ({ estado, decisao: { calar: true, motivo, detalhe: 'x' } }) as never;
   assert.equal(motivoDeCalarNoSalesbot(calar('equipe_rh'), true), 'equipe_rh');
   assert.equal(motivoDeCalarNoSalesbot(calar('nao_paciente'), true), 'nao_paciente');
   assert.equal(motivoDeCalarNoSalesbot(calar('equipe_rh'), false), null, 'sem a chave: igual a hoje');
-  assert.equal(motivoDeCalarNoSalesbot(calar('numero_interno'), true), null);
+  assert.equal(motivoDeCalarNoSalesbot(calar('numero_interno'), true), 'numero_interno');
   assert.equal(motivoDeCalarNoSalesbot(calar('paciente_em_tratamento'), true), null);
   assert.equal(motivoDeCalarNoSalesbot(calar('equipe_rh', 'seco'), true), null, 'só no papel não cala');
   assert.equal(motivoDeCalarNoSalesbot({ estado: 'ligado', decisao: { calar: false } } as never, true), null);

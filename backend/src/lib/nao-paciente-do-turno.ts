@@ -7,6 +7,7 @@
  */
 import type { TipoNaoPaciente } from './nao-paciente-tipos.js';
 
+/** Memória do processo, como `cartao-de-chegada.ts`: o catch só enxerga a marca se o MESMO processo rodou a ferramenta (uma instância; reinício no meio do turno perde a marca e a desculpa de sempre sai). */
 const TTL_MS = 10 * 60_000;
 const marcados = new Map<string, { tipo: TipoNaoPaciente; em: number }>();
 

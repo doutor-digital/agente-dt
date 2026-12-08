@@ -53,14 +53,15 @@ export function _esquecerSemIndicioParaTeste(): void {
 }
 
 /** `null` = chave desligada, ou nada a decidir (falha ao ler o cartão): a Sofia segue como sempre. */
-export async function portaPacienteEmTratamento(args: { unit: Unit; leadId: number; contactId: string | null; humanMessage: string; /** só o teste troca o Kommo */ cliente?: KommoClient }): Promise<ResultadoDaPorta | null> {
+export async function portaPacienteEmTratamento(args: { unit: Unit; leadId: number; contactId: string | null; humanMessage: string; /** só o teste troca o Kommo */ cliente?: KommoClient; /** o Salesbot: só a parte «equipe / já marcado» (nunca a franquia nem «paciente em tratamento»), mesmo com a `calar-paciente-em-tratamento` ligada; exige a chave dos tipos */ soEquipe?: boolean }): Promise<ResultadoDaPorta | null> {
   const { unit, leadId, contactId, humanMessage } = args;
   const estadoDaChave = calarPacienteEstado(unit.slug);
   // A chave `nao-paciente-tipos` (3 pilotas + Parauapebas) liga SÓ a parte «equipe / não-paciente já marcado» desta porta, mesmo com a
   // `calar-paciente-em-tratamento` desligada: aí a franquia NÃO é consultada e «paciente em tratamento» não cala ninguém (a regra de hoje).
-  const soEquipe = estadoDaChave === 'desligado' && tiposNaoPacienteLigado(unit.slug);
+  if (args.soEquipe && !tiposNaoPacienteLigado(unit.slug)) return null;
+  const soEquipe = (estadoDaChave === 'desligado' || args.soEquipe === true) && tiposNaoPacienteLigado(unit.slug);
   if (estadoDaChave === 'desligado' && !soEquipe) return null;
-  const estado: Exclude<Estado, 'desligado'> = estadoDaChave === 'desligado' ? 'ligado' : estadoDaChave;
+  const estado: Exclude<Estado, 'desligado'> = soEquipe || estadoDaChave === 'desligado' ? 'ligado' : estadoDaChave;
   try {
     const chaveCache = `${unit.id}:${leadId}`;
     if (soEquipe && (semIndicio.get(chaveCache) ?? 0) > Date.now()) return null;

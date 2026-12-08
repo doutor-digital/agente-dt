@@ -51,11 +51,12 @@ export function respostaDoSalesbot(a: {
 }
 
 /**
- * A PORTA da Sofia (`paciente-em-tratamento-porta.ts`: telefone de colaborador do RH, telefone que a equipe já marcou como não-paciente) existia só no webhook; o Salesbot (Boa Vista,
- * Taubaté e outras) não a consultava e a Sofia respondia ao funcionário na 1ª mensagem. Aqui, onde a chave `nao-paciente-tipos` está ligada, essas DUAS decisões calam o turno também no
- * Salesbot. Devolve o motivo (para o registro) ou null. Número interno e «paciente em tratamento» ficam como estavam no Salesbot (não consultava): só o que esta chave trouxe.
+ * A PORTA da Sofia (`paciente-em-tratamento-porta.ts`: telefone de colaborador do RH, telefone que a equipe já marcou como não-paciente, número interno) existia só no webhook; o Salesbot
+ * (Boa Vista, Taubaté e outras) não a consultava e a Sofia respondia ao funcionário na 1ª mensagem. Aqui, onde a chave `nao-paciente-tipos` está ligada, a porta roda no modo «só equipe»
+ * (sem franquia, sem «paciente em tratamento») e estas decisões calam o turno também no Salesbot. Devolve o motivo (para o registro) ou null.
  */
-export function motivoDeCalarNoSalesbot(porta: Pick<ResultadoDaPorta, 'estado' | 'decisao'> | null, tiposLigado: boolean): 'equipe_rh' | 'nao_paciente' | null {
+export function motivoDeCalarNoSalesbot(porta: Pick<ResultadoDaPorta, 'estado' | 'decisao'> | null, tiposLigado: boolean): 'equipe_rh' | 'nao_paciente' | 'numero_interno' | null {
   if (!tiposLigado || !porta || porta.estado !== 'ligado' || !porta.decisao.calar) return null;
-  return porta.decisao.motivo === 'equipe_rh' || porta.decisao.motivo === 'nao_paciente' ? porta.decisao.motivo : null;
+  const m = porta.decisao.motivo;
+  return m === 'equipe_rh' || m === 'nao_paciente' || m === 'numero_interno' ? m : null;
 }

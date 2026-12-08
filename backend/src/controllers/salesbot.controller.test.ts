@@ -94,7 +94,8 @@ test('o GRAFO LANÇA erro DEPOIS de marcar equipe: o catch não manda a desculpa
   lembrarNaoPacienteDoTurno(t.traceId, 'equipe');
   const r = await t.rodar();
   assert.equal(r.reply, '');
-  assert.equal(r.ok, true, 'calado de propósito, como o lead pausado');
+  assert.equal(r.ok, false, 'o grafo falhou: o registro e o retorno seguem dizendo isso');
+  assert.equal(r.silencioso, true, 'mas não sai texto nenhum');
   assert.equal(r.error, 'modelo caiu', 'o erro segue no retorno e no registro');
   assert.deepEqual(t.guardadas, []);
 });

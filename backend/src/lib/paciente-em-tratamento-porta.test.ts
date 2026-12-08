@@ -207,3 +207,24 @@ test('com a chave dos tipos LIGADA o prazo (e «paciente vence») valem também 
     delete process.env.NAO_PACIENTE_MANUAL_SLUGS;
   }
 });
+
+test('modo «só equipe» forçado (o Salesbot): com a chave de tratamento LIGADA a franquia continua sem ser consultada, e o RH cala; sem a chave dos tipos a porta nem roda', async () => {
+  process.env.CALAR_PACIENTE_EM_TRATAMENTO_SLUGS = 'doutor-hernia-taubate';
+  try {
+    const comRh = await portaPacienteEmTratamento({ unit: unit('doutor-hernia-taubate'), leadId: 5, contactId: '9', humanMessage: 'oi', cliente: kommoFalso([], 100), soEquipe: true });
+    assert.equal(comRh!.decisao.calar, true);
+    assert.equal(comRh!.decisao.motivo, 'equipe_rh');
+    assert.equal(comRh!.estado, 'ligado');
+    assert.equal(comRh!.sinal, null);
+    _esquecerSemIndicioParaTeste();
+    _definirEquipeParaTeste(montarListaDaEquipe([{ telefone: '11 98888-7777', status: 'ativo', slug: 'doutor-hernia-taubate', unidade: 'Taubaté' }]));
+    const semRh = await portaPacienteEmTratamento({ unit: unit('doutor-hernia-taubate'), leadId: 5, contactId: '9', humanMessage: 'oi', cliente: kommoFalso([], 100), soEquipe: true });
+    assert.equal(semRh!.decisao.calar, false);
+    assert.equal(semRh!.sinal, null, 'paciente em tratamento NÃO é decidido neste modo');
+    assert.equal(franquiaConsultada, 0);
+    delete process.env.NAO_PACIENTE_TIPOS_SLUGS;
+    assert.equal(await portaPacienteEmTratamento({ unit: unit('doutor-hernia-taubate'), leadId: 5, contactId: '9', humanMessage: 'oi', cliente: kommoFalso([], 100), soEquipe: true }), null);
+  } finally {
+    delete process.env.CALAR_PACIENTE_EM_TRATAMENTO_SLUGS;
+  }
+});

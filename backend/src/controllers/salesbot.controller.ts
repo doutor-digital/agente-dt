@@ -156,7 +156,11 @@ export async function handleSalesbotWebhook(req: Request, res: Response): Promis
   // Colaborador do RH ou telefone que a equipe já marcou como não-paciente (só onde a chave `nao-paciente-tipos` está ligada): a Sofia não responde, como no webhook.
   // O Salesbot não passava por esta porta. Nunca derruba o atendimento (falhou = segue como sempre).
   if (tiposNaoPacienteLigado(unit.slug)) {
-    const calar = await portaPacienteEmTratamento({ unit, leadId: Number(leadId), contactId: parsed.data.contact_id ?? parsed.data.contactId ?? null, humanMessage: message }).catch(() => null);
+    // modo «só equipe» (sem franquia) e com teto de 3 s: a chamada do Salesbot do Kommo tem timeout curto; estourou = a Sofia segue como sempre
+    const calar = await Promise.race([
+      portaPacienteEmTratamento({ unit, leadId: Number(leadId), contactId: parsed.data.contact_id ?? parsed.data.contactId ?? null, humanMessage: message, soEquipe: true }).catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 3_000).unref()),
+    ]);
     const motivoDeCalar = motivoDeCalarNoSalesbot(calar, true);
     if (motivoDeCalar) {
       const totalLatency = Math.round(performance.now() - requestStart);
@@ -354,8 +358,9 @@ export async function rodarTurnoDoSalesbot(p: PedidoDoTurnoDoSalesbot, deps: Dep
     // o erro veio DEPOIS de marcar o contato como equipe/fornecedor (chave ligada)? Então nada sai: nem a desculpa ao funcionário, nem uma 2ª frase ao fornecedor (`respostaDeFalhaDoSalesbot`)
     const reply = respostaDeFalhaDoSalesbot({ tiposLigado: tiposNaoPacienteLigado(unit.slug), tipoMarcado: naoPacienteDoTurno(trace.id) });
     return {
-      ok: reply === '', // calado de propósito = ok (como o lead pausado); a desculpa de sempre segue com ok:false
+      ok: false, // o grafo falhou (o registro do turno está FAILED); `silencioso` diz que de propósito não sai texto nenhum
       reply,
+      ...(reply === '' ? { silencioso: true } : {}),
       traceId: trace.id,
       error: msg,
     };
