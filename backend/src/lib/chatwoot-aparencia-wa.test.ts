@@ -27,7 +27,7 @@ function vmLogica() {
   // eslint-disable-next-line @typescript-eslint/no-implied-eval
   return new Function('return ' + logicaAparenciaJs())() as {
     escolha(v: unknown): string; rabos(i: Array<{ dir: string; dia?: boolean }>): boolean[];
-    canal(t: unknown): string; agrupar(c: unknown): { zap: number[]; ig: number[]; fb: number[] }; pastaSemTreinamento(p: unknown, c: unknown): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } } | null; pasta(ids: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } };
+    canal(t: unknown): string; agrupar(c: unknown): { zap: number[]; ig: number[]; fb: number[] }; pastaSemTreinamento(p: unknown, c: unknown, zap?: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } } | null; pasta(ids: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } };
     fonePt(t: unknown): string; ehIos(ua: unknown, plat: unknown, toques: unknown): boolean;
     fechado(l: unknown): boolean; naoLidas(l: unknown, g: unknown): { zap: number; ig: number; fb: number }; ehIA(r: unknown): boolean; rotuloN(n: number): string; resumoNota(t: unknown): string; ativo(c: string, caminho: string, pastaId: number | null, ids: number[]): boolean; claroCss(p: Array<[string, unknown]>): string;
     ICONES: Record<string, Array<[string, Record<string, string>]>>; NOMES: Record<string, string>; DICAS: Record<string, string>;
@@ -274,19 +274,29 @@ test('APARÊNCIA lógica (canais): Instagram e Facebook pelo tipo da caixa, o re
   assert.deepEqual(p.query.payload, [{ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values: [4, 7], query_operator: null, custom_attribute_type: '' }]);
 });
 
-test('APARÊNCIA lógica (pasta antiga): a «WhatsApp» criada antes de a Treinamento sair do filtro perde SÓ o id da Treinamento; sem o que tirar, ou só com ela, não mexe', () => {
+test('APARÊNCIA lógica (pasta antiga): a «WhatsApp» criada antes de a Treinamento sair do filtro perde SÓ o id da Treinamento; só mexe em pasta do formato que nós criamos', () => {
   const cx = [{ id: 1, name: 'Clínica', channel_type: 'Channel::Whatsapp' }, { id: 5, name: '🎬 Treinamento', channel_type: 'Channel::Api' }];
-  const filtro = (values: number[]) => ({ id: 9, name: '📱 WhatsApp', query: { payload: [{ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values, query_operator: null, custom_attribute_type: '' }] } });
-  const r = L.pastaSemTreinamento(filtro([1, 5]), cx)!;
+  const cond = (values: number[], extra: Record<string, unknown> = {}) => ({ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values, query_operator: null, custom_attribute_type: '', ...extra });
+  const filtro = (values: number[]) => ({ id: 9, name: '📱 WhatsApp', query: { payload: [cond(values)] } });
+  const r = L.pastaSemTreinamento(filtro([1, 5]), cx, [1])!;
   assert.equal(r.custom_filter.name, '📱 WhatsApp'); assert.equal(r.custom_filter.filter_type, 'conversation');
-  assert.deepEqual(r.custom_filter.query.payload[0]!.values, [1]);
-  assert.equal(r.custom_filter.query.payload[0]!.attribute_key, 'inbox_id');
-  assert.equal(L.pastaSemTreinamento(filtro([1]), cx), null, 'nada a tirar');
-  assert.equal(L.pastaSemTreinamento(filtro([5]), cx), null, 'só a Treinamento: a pessoa que só tem essa caixa fica com a pasta');
-  assert.equal(L.pastaSemTreinamento(filtro([1, 5]), []), null, 'sem a lista das caixas não adivinha');
+  assert.deepEqual(r.custom_filter.query.payload, [cond([1])]);
+  assert.equal(L.pastaSemTreinamento(filtro([1]), cx, [1]), null, 'nada a tirar');
+  assert.equal(L.pastaSemTreinamento(filtro([1, 5]), [], [1]), null, 'sem a lista das caixas não adivinha');
   assert.equal(L.pastaSemTreinamento({ id: 1 }, cx), null); assert.equal(L.pastaSemTreinamento(null, cx), null);
-  const orig = filtro([1, 5]); L.pastaSemTreinamento(orig, cx);
+  const orig = filtro([1, 5]); L.pastaSemTreinamento(orig, cx, [1]);
   assert.deepEqual(orig.query.payload[0]!.values, [1, 5], 'não altera o objeto do Chatwoot (o estado dele)');
+  // só o formato que nós criamos: 1 condição, inbox_id, «igual a», sem outra
+  const mais = { id: 9, name: 'WhatsApp', query: { payload: [cond([1, 5]), { attribute_key: 'status', attribute_model: 'standard', filter_operator: 'equal_to', values: ['open'], query_operator: null }] } };
+  assert.equal(L.pastaSemTreinamento(mais, cx, [1]), null, 'pasta que a pessoa mexeu (2 condições) não é tocada');
+  assert.equal(L.pastaSemTreinamento({ id: 9, name: 'x', query: { payload: [cond([1, 5], { filter_operator: 'not_equal_to' })] } }, cx, [1]), null);
+  assert.equal(L.pastaSemTreinamento({ id: 9, name: 'x', query: { payload: [cond([1, 5], { attribute_key: 'status' })] } }, cx, [1]), null);
+  assert.equal(L.pastaSemTreinamento({ id: 9, name: 'x', query: { payload: [cond([1, 5], { query_operator: 'and' })] } }, cx, [1]), null);
+  // pasta SÓ de Treinamento: quem ganhou caixa de clínica passa a ter a pasta das caixas dela; quem segue só com a Treinamento fica como está
+  assert.deepEqual(L.pastaSemTreinamento(filtro([5]), cx, [1, 7])!.custom_filter.query.payload[0]!.values, [1, 7], 'ganhou caixa de clínica: a pasta deixa de ser só de Treinamento');
+  assert.equal(L.pastaSemTreinamento(filtro([5]), cx, []), null, 'segue só com a Treinamento');
+  assert.equal(L.pastaSemTreinamento(filtro([5]), cx, [5]), null, 'a Treinamento nunca entra como «clínica»');
+  assert.equal(L.pastaSemTreinamento(filtro([5]), cx), null);
 });
 
 test('APARÊNCIA lógica (trilho): fechado = menos de 100 px; o canal ativo é o da rota (a pasta ou a caixa), sem confundir /inbox/1 com /inbox/12', () => {

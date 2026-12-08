@@ -79,18 +79,26 @@ ${P} [data-wap-dataflut][data-on]{opacity:1}
  * Funções puras do lote 3 (testadas com `new Function`; no navegador entram no MESMO bloco do modo):
  *  - duracaoDe(texto): «0:03 / 0:07» -> «0:07» (parado) ou o tempo que corre (tocando); vazio enquanto o navegador ainda não sabe a duração (0:00);
  *  - textoDaTranscricao(nota): o que está entre « e » depois de «Transcrição do áudio:» (a hora que o paciente falou, «às 14:30», fica);
- *  - casarTranscricoes(msgs): quem é a transcrição de quem. A nota nasce DEPOIS dos áudios, na ordem deles (áudio A, áudio B, nota A, nota B),
- *    e não carrega o id do áudio. Só casa quando não há dúvida: num trecho de áudios e notas seguidos, todo áudio tem de ter a sua nota (sobrou áudio
- *    sem nota = não dá para saber de quem é cada uma: NENHUMA do trecho casa e as notas ficam visíveis, que é o certo na dúvida); nota sem áudio antes dela é de áudio mais antigo e só fica de fora;
+ *  - casarTranscricoes(msgs): quem é a transcrição de quem. Cada webhook transcreve o seu áudio sozinho, então a ordem das notas NÃO é a dos áudios.
+ *    Nota NOVA leva o id do áudio (`content_attributes.dd_transcricao_de`): casa por id, sem dúvida (e a de um áudio que não está na tela não casa com outro).
+ *    Nota ANTIGA (sem id) só casa quando não há dúvida: no trecho de áudios e notas seguidos, a cada nota há UM só áudio
+ *    esperando (áudio no fim do trecho que ainda espera a sua nota não atrapalha); senão nenhuma nota antiga do trecho casa e todas ficam visíveis (que é o certo na dúvida);
+ *  - duracaoDe aceita também horas («1:02:03 / 1:05:00»);
  *  - rascunhosDe(json): { idDaConversa: 'texto limpo (até 120)' } só das caixas «Responder» (draft-<id>-REPLY);
  *  - rotuloArquivar(texto): 'arq' para «Resolver…», 'des' para «Reabrir…», '' para o resto.
  */
 export const LOGICA_LOTE3_JS = String.raw`
+  function segundosDe(t){
+    var p = String(t).split(':'), n = 0;
+    for (var i = 0; i < p.length; i++) n = n * 60 + Number(p[i]);
+    return n;
+  }
   function duracaoDe(texto){
-    var m = String(texto || '').match(/(\d+):(\d+)\s*\/\s*(\d+):(\d+)/); if (!m) return '';
-    var pos = Number(m[1]) * 60 + Number(m[2]), tot = Number(m[3]) * 60 + Number(m[4]), v = pos > 0 ? pos : tot;
+    var m = String(texto || '').match(/(\d+(?::\d+){1,2})\s*\/\s*(\d+(?::\d+){1,2})/); if (!m) return '';
+    var pos = segundosDe(m[1]), tot = segundosDe(m[2]), v = pos > 0 ? pos : tot;
     if (!(v > 0)) return '';
-    return Math.floor(v / 60) + ':' + ('0' + (v % 60)).slice(-2);
+    var h = Math.floor(v / 3600), mi = Math.floor((v % 3600) / 60), se = v % 60;
+    return h > 0 ? h + ':' + ('0' + mi).slice(-2) + ':' + ('0' + se).slice(-2) : mi + ':' + ('0' + se).slice(-2);
   }
   function textoDaTranscricao(nota){
     var s = String(nota || ''), i = s.search(/Transcrição do áudio:?/i); if (i < 0) return '';
@@ -99,18 +107,32 @@ export const LOGICA_LOTE3_JS = String.raw`
     if (a >= 0 && z > a) return r.slice(a + 1, z).replace(/^\s+|\s+$/g, '');
     return r.replace(/^[\s"]+|[\s"]+$/g, '');
   }
-  // msgs: [{ id, t }] na ordem da tela; t = 'a' áudio, 'n' nota de transcrição, 'o' qualquer outra coisa (quebra o trecho). Devolve [{ nota, audio }]
+  // msgs: [{ id, t, de }] na ordem da tela; t = 'a' áudio, 'n' nota de transcrição, 'o' qualquer outra coisa (quebra o trecho); de = id do áudio que a nota declara (notas novas), '' nas antigas.
+  // Devolve [{ nota, audio }].
   function casarTranscricoes(msgs){
-    var pares = [], i = 0, n = (msgs || []).length;
-    while (i < n) {
-      if (msgs[i].t === 'o') { i++; continue; }
-      var fila = [], achados = [];
-      while (i < n && msgs[i].t !== 'o') {
-        // a nota sem áudio esperando é de um áudio que não está na tela (mais antigo): fica como está e não atrapalha os outros
-        if (msgs[i].t === 'a') fila.push(msgs[i].id); else if (fila.length) achados.push({ nota: msgs[i].id, audio: fila.shift() });
+    var l = msgs || [], pares = [], porId = {}, i;
+    for (i = 0; i < l.length; i++) if (l[i].t === 'a') porId[l[i].id] = true;
+    // 1) nota NOVA: leva o id do áudio, casa sem dúvida (e a nota de um áudio que não está na tela não casa com nenhum outro)
+    var usadoA = {}, tiraN = {};
+    for (i = 0; i < l.length; i++) {
+      if (l[i].t !== 'n' || !l[i].de) continue;
+      tiraN[l[i].id] = true;
+      if (porId[l[i].de] && !usadoA[l[i].de]) { usadoA[l[i].de] = true; pares.push({ nota: l[i].id, audio: l[i].de }); }
+    }
+    // 2) nota ANTIGA (sem id): só casa quando não há dúvida. No trecho de áudios e notas seguidos, a cada nota tem de haver
+    // exatamente UM áudio esperando (áudio no fim, ainda sem nota, não atrapalha); senão NENHUMA nota antiga do trecho casa (e fica visível)
+    var rest = [];
+    for (i = 0; i < l.length; i++) if (!(l[i].t === 'n' && tiraN[l[i].id]) && !(l[i].t === 'a' && usadoA[l[i].id])) rest.push(l[i]);
+    i = 0;
+    while (i < rest.length) {
+      if (rest[i].t === 'o') { i++; continue; }
+      var fila = [], achados = [], notas = 0, ok = true;
+      while (i < rest.length && rest[i].t !== 'o') {
+        if (rest[i].t === 'a') fila.push(rest[i].id);
+        else { notas++; if (fila.length === 1) achados.push({ nota: rest[i].id, audio: fila.shift() }); else ok = false; }
         i++;
       }
-      if (!fila.length) for (var k = 0; k < achados.length; k++) pares.push(achados[k]);
+      if (ok && notas === achados.length) for (var k = 0; k < achados.length; k++) pares.push(achados[k]); // áudio que ainda espera a nota (no fim do trecho) não atrapalha
     }
     return pares;
   }
@@ -153,7 +175,9 @@ export const GLUE_LOTE3_JS = String.raw`
     for (var i = 0; i < as.length; i++) if (as[i] && String(as[i].file_type) === 'audio') return true;
     return false;
   }
-  function ehNotaTranscricao(m){ return !!m && m.private === true && /Transcrição do áudio/i.test(String(m.content || '')); }
+  // só a nota privada que COMEÇA com «🎙️ Transcrição do áudio:» (o emoji pode vir sem o seletor de variação)
+  function ehNotaTranscricao(m){ return !!m && m.private === true && /^\s*\uD83C\uDF99\uFE0F?\s*Transcrição do áudio:/.test(String(m.content || '')); }
+  function audioDaNota(m){ var ca = m && m.content_attributes, v = ca && ca.dd_transcricao_de; return v ? String(v) : ''; }
   // a nota privada «Transcrição do áudio» passa para DENTRO do balão do áudio dela. O casamento vem do store (ordem na tela), nunca do texto da tela:
   // só some a nota que entrou num balão; na dúvida a nota continua visível.
   function transcricaoNoBalao(){
@@ -164,10 +188,11 @@ export const GLUE_LOTE3_JS = String.raw`
       var id = cs[i].getAttribute('data-message-id'), m = porId[id];
       if (m && (m.message_type === 2 || (m.message_type === 1 && !m.private && temAnexoAudio(m)))) continue; // atividade e áudio da própria clínica: não contam
       var t = ehAudioMsg(m) ? 'a' : ehNotaTranscricao(m) ? 'n' : 'o';
-      seq.push({ id: id, t: t }); info[id] = { c: cs[i], m: m };
+      seq.push({ id: id, t: t, de: t === 'n' ? audioDaNota(m) : '' }); info[id] = { c: cs[i], m: m };
     }
     var pares = L3.casarTranscricoes(seq), notaDe = {}, p;
-    for (p = 0; p < pares.length; p++) { var tx = L3.textoDaTranscricao(info[pares[p].nota].m.content); if (tx) notaDe[pares[p].audio] = { nota: pares[p].nota, texto: tx }; }
+    // a nota que é a 1ª do dia carrega o selo do dia no mesmo item: esconder a nota esconderia o selo, então ela fica visível (e o texto não vai para o balão)
+    for (p = 0; p < pares.length; p++) { var nt = info[pares[p].nota]; if (nt.c.hasAttribute('data-dd-dia')) continue; var tx = L3.textoDaTranscricao(nt.m.content); if (tx) notaDe[pares[p].audio] = { nota: pares[p].nota, texto: tx }; }
     var escondidas = {};
     for (i = 0; i < cs.length; i++) {
       var c = cs[i], cid = c.getAttribute('data-message-id'), bolha = c.querySelector('.left-bubble') || c.querySelector('.right-bubble'), d = bolha && bolha.querySelector('[data-wap-tr]'), w = notaDe[cid];

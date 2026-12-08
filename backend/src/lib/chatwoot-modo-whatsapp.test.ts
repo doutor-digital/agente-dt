@@ -2776,6 +2776,25 @@ test('CANAIS: a pasta «WhatsApp» de antes (com a Treinamento no filtro) é con
   assert.equal(boa.chamadas.filter((x) => x.metodo !== 'GET').length, 0, 'sem Treinamento no filtro: nenhuma escrita');
 });
 
+test('CANAIS: o conserto da pasta só vale como feito DEPOIS de dar certo (falhou = tenta no próximo clique); pasta só de Treinamento de quem ganhou caixa de clínica passa a ter as caixas dela', async () => {
+  const caixas = [...CX_CAIXAS, { id: 9, name: '🎬 Treinamento', channel_type: 'Channel::Api' }];
+  const q = (values: number[]) => ({ payload: [{ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values, query_operator: null, custom_attribute_type: '' }] });
+  const chamadas: Array<{ metodo: string; url: string; corpo: unknown }> = [];
+  let falhar = true;
+  const f = ((url: string, init: { method?: string; body?: string }) => {
+    const metodo = init.method ?? 'GET'; chamadas.push({ metodo, url, corpo: init.body ? JSON.parse(init.body) : null });
+    if (metodo === 'PATCH' && falhar) return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) });
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ id: 12 }) });
+  }) as never;
+  const c = cenaCanais({ caixas, pastas: [{ id: 12, name: 'WhatsApp', query: q([9]) }], fetch: f });
+  rodar(JS, c.n);
+  clicar(c.canal('zap')); await esperar();
+  falhar = false; clicar(c.canal('zap')); await esperar(); clicar(c.canal('zap')); await esperar();
+  const patches = chamadas.filter((x) => x.metodo === 'PATCH');
+  assert.equal(patches.length, 2, 'falhou na 1ª, deu certo na 2ª e parou');
+  assert.deepEqual((patches[1]!.corpo as { custom_filter: { query: { payload: Array<{ values: number[] }> } } }).custom_filter.query.payload[0]!.values, [1, 2], 'a pasta só de Treinamento passa a ter as caixas de WhatsApp da clínica');
+});
+
 test('CANAIS: quem só tem a caixa de Treinamento (agente das gravações) continua com o ícone WhatsApp no trilho e na barra do celular; com outras caixas a Treinamento não conta', () => {
   const so = cenaCanais({ caixas: [{ id: 9, name: '🎬 Treinamento', channel_type: 'Channel::Api' }] });
   rodar(JS, so.n);

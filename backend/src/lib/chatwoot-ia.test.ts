@@ -27,6 +27,7 @@ import {
   rodarSofia,
   registrarAvisoEmSeco,
   TETO_SOFIA_POR_DIA,
+  MARCA_TRANSCRICAO,
   type Fala,
   type PortasDaIa,
 } from './chatwoot-ia.js';
@@ -119,7 +120,7 @@ function portas(
     unidade?: Partial<Unit>;
   } = {},
 ) {
-  const notas: Array<{ conversa: number; texto: string }> = [];
+  const notas: Array<{ conversa: number; texto: string; marca?: Record<string, unknown> }> = [];
   const publicas: Array<{ conversa: number; texto: string }> = [];
   const agendados: Array<{ fn: () => void; ms: number; cancelado: boolean }> = [];
   const sofias: Array<{ falas: Fala[]; modo: string }> = [];
@@ -134,8 +135,8 @@ function portas(
     estado: () => o.estado ?? 'seco',
     unidade: async () => ({ slug: 'doutor-hernia-parauapebas', ...o.unidade }) as Unit,
     mensagens: async () => (leituras++ > 0 && o.depois ? o.depois : (o.mensagens ?? [msg(0, 'oi, quanto custa?')])),
-    nota: async (conversa, texto) => {
-      notas.push({ conversa, texto });
+    nota: async (conversa, texto, marca) => {
+      notas.push({ conversa, texto, ...(marca ? { marca } : {}) });
     },
     publica: async (conversa, texto) => {
       publicas.push({ conversa, texto });
@@ -194,6 +195,22 @@ test('áudio vira nota de transcrição na hora; falha de transcrição não der
   await aoChegar({ ...M, audios: ['https://x/a.ogg'] }, b.p, novaMemoriaDaIa());
   assert.equal(b.notas.length, 0);
   assert.equal(b.agendados.length, 1);
+});
+
+test('transcrição: a nota leva o id do áudio (content_attributes) só quando a mensagem tem UM áudio e o id é conhecido', async () => {
+  const m = mensagemDoPaciente(evento({ id: 5521, attachments: [{ file_type: 'audio', data_url: 'https://x/a.ogg' }] }))!;
+  assert.equal(m.mensagem, 5521);
+  assert.equal(mensagemDoPaciente(evento({ id: 'x' }))!.mensagem, undefined);
+  const a = portas();
+  await aoChegar({ ...M, audios: ['https://x/a.ogg'], mensagem: 5521 }, a.p, novaMemoriaDaIa());
+  assert.deepEqual(a.notas[0]!.marca, { [MARCA_TRANSCRICAO]: 5521 });
+  assert.equal(MARCA_TRANSCRICAO, 'dd_transcricao_de');
+  const dois = portas();
+  await aoChegar({ ...M, audios: ['https://x/a.ogg', 'https://x/b.ogg'], mensagem: 5521 }, dois.p, novaMemoriaDaIa());
+  assert.equal(dois.notas[0]!.marca, undefined, 'dois áudios na mesma mensagem: não dá para dizer qual é qual');
+  const sem = portas();
+  await aoChegar({ ...M, audios: ['https://x/a.ogg'] }, sem.p, novaMemoriaDaIa());
+  assert.equal(sem.notas[0]!.marca, undefined);
 });
 
 test('Sofia: 60 s depois da ÚLTIMA fala (cada fala nova reagenda); deixa a nota', async () => {

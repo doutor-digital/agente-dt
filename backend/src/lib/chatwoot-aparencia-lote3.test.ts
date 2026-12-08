@@ -13,7 +13,7 @@ const { CSS_LOTE3, LOGICA_LOTE3_JS, GLUE_LOTE3_JS } = await import('./chatwoot-a
 const { modoWhatsappJs } = await import('./chatwoot-modo-whatsapp.js');
 
 type Par = { nota: string; audio: string };
-type L3 = { duracaoDe(t: string): string; textoDaTranscricao(t: string): string; casarTranscricoes(m: Array<{ id: string; t: string }>): Par[]; rascunhosDe(j: string | null): Record<string, string>; rotuloArquivar(t: string): string };
+type L3 = { duracaoDe(t: string): string; textoDaTranscricao(t: string): string; casarTranscricoes(m: Array<{ id: string; t: string; de?: string }>): Par[]; rascunhosDe(j: string | null): Record<string, string>; rotuloArquivar(t: string): string };
 const L = new Function(LOGICA_LOTE3_JS)() as L3;
 
 test('LOTE 3 duração do áudio: parado mostra o total, tocando mostra o tempo que corre', () => {
@@ -23,6 +23,10 @@ test('LOTE 3 duração do áudio: parado mostra o total, tocando mostra o tempo 
   assert.equal(L.duracaoDe('2:09 / 10:00'), '2:09');
   assert.equal(L.duracaoDe('sem tempo'), '');
   assert.equal(L.duracaoDe('0:00 / 0:00'), '', 'duração ainda desconhecida: nada a mostrar');
+  // áudio com horas (gravação longa)
+  assert.equal(L.duracaoDe('0:00 / 1:02:03'), '1:02:03'); assert.equal(L.duracaoDe('00:00:00 / 01:05:09'), '1:05:09');
+  assert.equal(L.duracaoDe('0:01:05 / 1:02:03'), '0:01:05'.replace('0:01:05', '1:05'), 'tocando com horas no total: o tempo que corre sem zeros à toa');
+  assert.equal(L.duracaoDe('1:00:00 / 1:30:00'), '1:00:00');
 });
 
 test('LOTE 3 transcrição: o que está entre « e » — a hora que o paciente falou fica, a hora do balão fora das aspas não entra', () => {
@@ -38,19 +42,37 @@ test('LOTE 3 transcrição: o que está entre « e » — a hora que o paciente 
   assert.equal(L.textoDaTranscricao('🎙️ Transcrição do áudio:\n«»'), '', 'vazio não vira balão');
 });
 
-test('LOTE 3 casamento: áudio A, áudio B, nota A, nota B casam na ordem; faltou uma nota, nota antes do áudio ou outra mensagem no meio = ninguém casa (a nota fica visível)', () => {
+test('LOTE 3 casamento SEM id (notas antigas): só casa quando não há dúvida — um áudio esperando a cada nota; fora de ordem, histórico cortado ou mensagem no meio = nada casa', () => {
   const m = (...ts: string[]) => ts.map((t, i) => ({ id: `${t}${i}`, t }));
   assert.deepEqual(L.casarTranscricoes(m('a', 'n')), [{ nota: 'n1', audio: 'a0' }]);
-  assert.deepEqual(L.casarTranscricoes(m('a', 'a', 'n', 'n')), [{ nota: 'n2', audio: 'a0' }, { nota: 'n3', audio: 'a1' }], 'A, B, nota A, nota B');
   assert.deepEqual(L.casarTranscricoes(m('a', 'n', 'a', 'n')), [{ nota: 'n1', audio: 'a0' }, { nota: 'n3', audio: 'a2' }], 'A, nota A, B, nota B');
+  assert.deepEqual(L.casarTranscricoes(m('a', 'a', 'n', 'n')), [], 'dois áudios esperando: a ordem das notas não é garantida (cada webhook transcreve sozinho)');
   assert.deepEqual(L.casarTranscricoes(m('a', 'a', 'n')), [], 'a nota do segundo ainda não veio: não dá para saber de quem é');
-  assert.deepEqual(L.casarTranscricoes(m('n', 'a')), [], 'nota antes do áudio, e o áudio sem nota: nada casa');
-  assert.deepEqual(L.casarTranscricoes(m('n', 'a', 'n')), [{ nota: 'n2', audio: 'a1' }], 'a nota de um áudio mais antigo (fora da tela) só fica de fora');
-  assert.deepEqual(L.casarTranscricoes(m('a', 'n', 'n')), [{ nota: 'n1', audio: 'a0' }], 'a 2ª nota não tem áudio nenhum antes dela');
+  assert.deepEqual(L.casarTranscricoes(m('a', 'n', 'a')), [{ nota: 'n1', audio: 'a0' }], 'o áudio novo no fim, ainda sem nota, não desfaz o que está certo');
+  assert.deepEqual(L.casarTranscricoes(m('n', 'a')), [], 'nota antes do áudio');
   assert.deepEqual(L.casarTranscricoes(m('a', 'o', 'n')), [], 'outra mensagem no meio quebra o trecho');
   assert.deepEqual(L.casarTranscricoes(m('a', 'n', 'o', 'a', 'a', 'n')), [{ nota: 'n1', audio: 'a0' }], 'o trecho de depois (2 áudios, 1 nota) fica sem casar');
   assert.deepEqual(L.casarTranscricoes(m('o', 'a', 'n', 'o', 'a', 'n', 'o')), [{ nota: 'n2', audio: 'a1' }, { nota: 'n5', audio: 'a4' }], 'trechos separados casam cada um');
+  // histórico cortado: o áudio A ficou na página antiga; na tela só B, nota A, nota B
+  assert.deepEqual(L.casarTranscricoes(m('a', 'n', 'n')), [], 'duas notas para um áudio: B NÃO recebe o texto de A');
+  assert.deepEqual(L.casarTranscricoes(m('n', 'a', 'n')), [], 'nota de áudio mais antigo antes: sem como saber, nada casa');
   assert.deepEqual(L.casarTranscricoes(m('a', 'a')), []); assert.deepEqual(L.casarTranscricoes(m('n')), []); assert.deepEqual(L.casarTranscricoes([]), []);
+});
+
+test('LOTE 3 casamento COM id (notas novas): fora de ordem, histórico cortado e mistura com notas antigas', () => {
+  const a = (id: string) => ({ id, t: 'a' }), n = (id: string, de = '') => ({ id, t: 'n', de });
+  // cenário 1 do sênior: áudio A, áudio B, nota B, nota A (cada webhook transcreve sozinho)
+  assert.deepEqual(L.casarTranscricoes([a('A'), a('B'), n('nB', 'B'), n('nA', 'A')]).sort((x, y) => x.nota.localeCompare(y.nota)), [{ nota: 'nA', audio: 'A' }, { nota: 'nB', audio: 'B' }]);
+  assert.deepEqual(L.casarTranscricoes([a('A'), a('B'), n('nA', 'A'), n('nB', 'B')]).length, 2, 'e na ordem também');
+  // cenário 2 do sênior: o áudio A ficou na página antiga; na tela B, nota A, nota B
+  assert.deepEqual(L.casarTranscricoes([a('B'), n('nA', 'A'), n('nB', 'B')]), [{ nota: 'nB', audio: 'B' }], 'B recebe a SUA; a nota de A fica de fora (visível)');
+  // nota nova de um áudio que não está na tela nunca casa com outro áudio
+  assert.deepEqual(L.casarTranscricoes([a('B'), n('nA', 'A')]), []);
+  // mistura: nota nova por id e nota antiga resolvida pela regra «um áudio esperando»
+  assert.deepEqual(L.casarTranscricoes([a('A'), a('B'), n('nB', 'B'), n('antiga')]), [{ nota: 'nB', audio: 'B' }, { nota: 'antiga', audio: 'A' }], 'tirados os casados por id, sobra um áudio para a nota antiga');
+  assert.deepEqual(L.casarTranscricoes([a('A'), a('B'), n('nB', 'B'), n('antiga1'), n('antiga2')]), [{ nota: 'nB', audio: 'B' }], 'duas antigas para um áudio: dúvida');
+  // duas notas dizendo ser do mesmo áudio: só a primeira casa
+  assert.deepEqual(L.casarTranscricoes([a('A'), n('n1', 'A'), n('n2', 'A')]), [{ nota: 'n1', audio: 'A' }]);
 });
 
 test('LOTE 3 rascunho: só caixas «Responder» (draft-<id>-REPLY), texto limpo e curto; JSON ruim não quebra', () => {
@@ -148,9 +170,9 @@ class El {
   querySelector(sel: string): El | null { return this.querySelectorAll(sel)[0] ?? null; }
 }
 const el = (tag: string, cls = '', attrs: Record<string, string> = {}, filhos: El[] = [], texto = ''): El => { const e = new El(tag, cls); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); filhos.forEach((f) => e.appendChild(f)); if (texto) e.textContent = texto; return e; };
-type M = { id: number; private?: boolean; message_type?: number; content?: string; attachments?: Array<{ file_type: string }> };
+type M = { id: number; private?: boolean; message_type?: number; content?: string; attachments?: Array<{ file_type: string }>; content_attributes?: Record<string, unknown> };
 const audio = (id: number): M => ({ id, message_type: 0, content: '', attachments: [{ file_type: 'audio' }] });
-const nota = (id: number, texto: string): M => ({ id, message_type: 1, private: true, content: `🎙️ Transcrição do áudio:\n«${texto}»` });
+const nota = (id: number, texto: string, de?: number): M => ({ id, message_type: 1, private: true, content: `🎙️ Transcrição do áudio:\n«${texto}»`, ...(de ? { content_attributes: { dd_transcricao_de: de } } : {}) });
 const texto = (id: number, t: string): M => ({ id, message_type: 0, content: t });
 
 function cena(msgs: M[], opts: { conversas?: Array<{ id: number; nome: string }>; linhas?: string[]; rascunhos?: Record<string, string> } = {}) {
@@ -184,8 +206,9 @@ function cena(msgs: M[], opts: { conversas?: Array<{ id: number; nome: string }>
   return { ctx, raiz, painel, cont, store, linhas, passar, tr, escondida, montar, liga: (v: boolean) => { ctx.LIGADO = v; } };
 }
 
-test('LOTE 3 DOM — transcrição: dois áudios seguidos e depois as duas notas: cada texto vai para o SEU áudio e as duas notas somem (a ordem normal do sistema)', () => {
-  const c = cena([audio(1), audio(2), nota(3, 'texto do primeiro'), nota(4, 'texto do segundo')]);
+test('LOTE 3 DOM — transcrição NOVA (com o id do áudio): fora de ordem, cada texto vai para o SEU áudio e as notas somem', () => {
+  // áudio A, áudio B, nota B, nota A: cada webhook transcreve sozinho
+  const c = cena([audio(1), audio(2), nota(3, 'texto do segundo', 2), nota(4, 'texto do primeiro', 1)]);
   c.passar();
   assert.equal(c.tr(1)!.textContent, 'texto do primeiro'); assert.equal(c.tr(2)!.textContent, 'texto do segundo');
   assert.deepEqual([3, 4].map(c.escondida), [true, true]);
@@ -194,9 +217,20 @@ test('LOTE 3 DOM — transcrição: dois áudios seguidos e depois as duas notas
   const antes = [c.tr(1)!, c.tr(2)!].map((d) => (d as El).escritas); c.passar();
   assert.deepEqual([c.tr(1)!, c.tr(2)!].map((d) => (d as El).escritas), antes, 'só escreve quando muda');
   assert.equal(c.cont.get(1)!.querySelector('.left-bubble')!.querySelectorAll('[data-wap-tr]').length, 1, 'um texto por balão');
-  // intercalado também casa
-  const d = cena([audio(1), nota(2, 'um'), audio(3), nota(4, 'dois')]); d.passar();
-  assert.equal(d.tr(1)!.textContent, 'um'); assert.equal(d.tr(3)!.textContent, 'dois'); assert.deepEqual([2, 4].map(d.escondida), [true, true]);
+  // histórico cortado: o áudio A ficou na página antiga; na tela B, nota de A, nota de B
+  const h = cena([audio(2), nota(3, 'de A (fora da tela)', 1), nota(4, 'de B', 2)]); h.passar();
+  assert.equal(h.tr(2)!.textContent, 'de B', 'B recebe a SUA transcrição'); assert.equal(h.escondida(3), false, 'a nota do áudio que não está na tela fica visível'); assert.equal(h.escondida(4), true);
+});
+
+test('LOTE 3 DOM — transcrição ANTIGA (sem id): só casa quando não há dúvida; fora de ordem e histórico cortado deixam as notas visíveis e os balões sem texto', () => {
+  const casa = cena([audio(1), nota(2, 'um'), audio(3), nota(4, 'dois')]); casa.passar();
+  assert.equal(casa.tr(1)!.textContent, 'um'); assert.equal(casa.tr(3)!.textContent, 'dois'); assert.deepEqual([2, 4].map(casa.escondida), [true, true]);
+  // sem id e dois áudios esperando: a ordem das notas não é garantida
+  const dois = cena([audio(1), audio(2), nota(3, 'a'), nota(4, 'b')]); dois.passar();
+  assert.deepEqual([1, 2].map((i) => dois.tr(i)), [null, null]); assert.deepEqual([3, 4].map(dois.escondida), [false, false]);
+  // histórico cortado: B, nota A, nota B
+  const cortado = cena([audio(2), nota(3, 'de A'), nota(4, 'de B')]); cortado.passar();
+  assert.equal(cortado.tr(2), null, 'B NÃO recebe o texto de A'); assert.deepEqual([3, 4].map(cortado.escondida), [false, false]);
 });
 
 test('LOTE 3 DOM — transcrição: na dúvida a nota FICA visível e nenhum balão ganha texto errado (falta a nota de um dos áudios; nota sem áudio; mensagem no meio)', () => {
@@ -205,13 +239,27 @@ test('LOTE 3 DOM — transcrição: na dúvida a nota FICA visível e nenhum bal
   const meio = cena([audio(1), texto(2, 'oi'), nota(3, 'x')]); meio.passar();
   assert.equal(meio.tr(1), null); assert.equal(meio.escondida(3), false);
   const solta = cena([nota(1, 'sem áudio')]); solta.passar(); assert.equal(solta.escondida(1), false);
-  // quando a nota que faltava chega, passa a casar certo (e a nota do 1º não vira texto do 2º)
-  const c = cena([audio(1), audio(2), nota(3, 'primeiro')]); c.passar(); assert.equal(c.escondida(3), false);
-  c.store.messages.push(nota(4, 'segundo')); c.montar(c.store.messages[3] as M); c.passar();
-  assert.equal(c.tr(1)!.textContent, 'primeiro'); assert.equal(c.tr(2)!.textContent, 'segundo'); assert.deepEqual([3, 4].map(c.escondida), [true, true]);
-  // e se o casamento deixa de ser certo (chegou outro áudio), tudo volta como estava: sem texto no balão e com a nota visível
+  // se o casamento deixa de ser certo (chegou outro áudio), tudo volta como estava: sem texto no balão e com a nota visível
+  const c = cena([audio(1), nota(2, 'um')]); c.passar(); assert.equal(c.escondida(2), true);
+  c.store.messages.push(audio(3)); c.montar(c.store.messages[2] as M); c.store.messages.push(nota(4, 'dois')); c.montar(c.store.messages[3] as M);
+  c.passar();
+  assert.equal(c.tr(3)!.textContent, 'dois', 'a sequência A, nota A, B, nota B segue certa');
   c.store.messages.push(audio(5)); c.montar(c.store.messages[4] as M); c.passar();
-  assert.equal(c.tr(1), null); assert.equal(c.tr(2), null); assert.deepEqual([3, 4].map(c.escondida), [false, false]);
+  assert.equal(c.tr(1)!.textContent, 'um', 'o áudio novo no fim não desfaz o que já estava certo');
+});
+
+test('LOTE 3 DOM — a 1ª nota do dia leva o selo do dia junto: não some (e o texto não vai para o balão)', () => {
+  const c = cena([audio(1), nota(2, 'oi', 1), audio(3), nota(4, 'dois', 3)]);
+  c.cont.get(2)!.setAttribute('data-dd-dia', 'Hoje'); c.passar();
+  assert.equal(c.escondida(2), false, 'o selo do dia fica'); assert.equal(c.tr(1), null);
+  assert.equal(c.tr(3)!.textContent, 'dois'); assert.equal(c.escondida(4), true, 'as outras seguem normais');
+});
+
+test('LOTE 3 DOM — só nota que COMEÇA com «🎙️ Transcrição do áudio:» conta (sem o seletor do emoji também)', () => {
+  const c = cena([audio(1), { id: 2, message_type: 1, private: true, content: 'recado: 🎙️ Transcrição do áudio: «x»', content_attributes: { dd_transcricao_de: 1 } }]); c.passar();
+  assert.equal(c.tr(1), null); assert.equal(c.escondida(2), false);
+  const d = cena([audio(1), { id: 2, message_type: 1, private: true, content: '\u{1F399} Transcrição do áudio:\n«sem seletor»', content_attributes: { dd_transcricao_de: 1 } }]); d.passar();
+  assert.equal(d.tr(1)!.textContent, 'sem seletor');
 });
 
 test('LOTE 3 DOM — transcrição: só a nota PRIVADA «Transcrição do áudio» é escondida; o paciente que escreve essas palavras NUNCA some, e a hora falada fica inteira', () => {

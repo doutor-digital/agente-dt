@@ -497,22 +497,20 @@ export const LOGICA_APARENCIA_JS = String.raw`(function(){
     if (!o.zap.length && !o.ig.length && !o.fb.length) for (var k = 0; k < tr.length; k++) o[canal(tr[k].channel_type)].push(tr[k].id);
     return o;
   }
-  // a pasta «WhatsApp» criada antes de a caixa de Treinamento sair do filtro ainda a leva: devolve o corpo do conserto (sem os ids de Treinamento) ou null se não há o que tirar
-  // (e null também quando só restaria a Treinamento: a pessoa que só tem essa caixa continua com a pasta que tem)
-  function pastaSemTreinamento(p, caixas){
+  // a pasta «WhatsApp» criada antes de a caixa de Treinamento sair do filtro ainda a leva: devolve o corpo do conserto ou null quando não há o que (ou não se deve) mexer.
+  // Só mexe em pasta no formato que NÓS criamos (1 condição: inbox_id, «igual a», sem outra condição). Tira só os ids de Treinamento; se sobrar nada (a pasta era só de Treinamento)
+  // e a pessoa JÁ tem caixa de WhatsApp de clínica (zap), a pasta passa a ter essas caixas; se ela segue só com a Treinamento, a pasta fica como está.
+  function pastaSemTreinamento(p, caixas, zap){
     var cx = Array.isArray(caixas) ? caixas : [], tr = {}, i;
     for (i = 0; i < cx.length; i++) if (cx[i] && /treinamento/i.test(String(cx[i].name || ''))) tr[cx[i].id] = 1;
-    var pl = p && p.query && p.query.payload; if (!Array.isArray(pl)) return null;
-    var novo = [], mudou = false;
-    for (i = 0; i < pl.length; i++) {
-      var f = pl[i];
-      if (f && f.attribute_key === 'inbox_id' && Array.isArray(f.values)) {
-        var vs = f.values.filter(function(v){ return !tr[v]; });
-        if (vs.length !== f.values.length) { if (!vs.length) return null; var g = {}; for (var k in f) g[k] = f[k]; g.values = vs; f = g; mudou = true; }
-      }
-      novo.push(f);
-    }
-    return mudou ? { custom_filter: { name: p.name, filter_type: 'conversation', query: { payload: novo } } } : null;
+    var pl = p && p.query && p.query.payload; if (!Array.isArray(pl) || pl.length !== 1) return null;
+    var f = pl[0];
+    if (!f || f.attribute_key !== 'inbox_id' || f.filter_operator !== 'equal_to' || f.query_operator !== null || !Array.isArray(f.values)) return null;
+    var vs = f.values.filter(function(v){ return !tr[v]; });
+    if (vs.length === f.values.length) return null;
+    if (!vs.length) { vs = (Array.isArray(zap) ? zap : []).filter(function(v){ return !tr[v]; }); if (!vs.length) return null; }
+    var g = {}; for (var k in f) g[k] = f[k]; g.values = vs;
+    return { custom_filter: { name: p.name, filter_type: 'conversation', query: { payload: [g] } } };
   }
   function pasta(ids){
     return { custom_filter: { name: 'WhatsApp', filter_type: 'conversation', query: { payload: [{ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values: ids, query_operator: null, custom_attribute_type: '' }] } } };
