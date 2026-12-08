@@ -347,6 +347,13 @@ ${P} .reply-box:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap > *{he
 ${P} .reply-box:not(:has(.reply-box__top .cursor-not-allowed)) > .reply-box__top{padding-top:0!important;padding-bottom:0!important;min-height:48px!important}
 ${P} .reply-box:not(:has(.reply-box__top .cursor-not-allowed)) > .reply-box__top .input{min-height:48px!important;display:flex!important;align-items:center!important}
 ${P} .reply-box:not(:has(.reply-box__top .cursor-not-allowed)) .right-wrap{align-items:center!important}
+/* responder uma mensagem: a citação «Respondendo a» fica em cima, largura toda; texto e ícones na linha de baixo */
+${P} .reply-box__top:has(> .reply-editor){flex-wrap:wrap!important;align-items:stretch!important;row-gap:2px;padding-top:6px!important}
+${P} .reply-box__top > .reply-editor{flex:0 0 100%!important;width:100%!important;order:-1;margin:0!important;background:#f0f2f5!important;border-left:4px solid #06cf9c!important;border-radius:8px!important;padding:6px 4px 6px 10px!important;color:#54656f!important}
+${P} .reply-box__top:has(> .reply-editor) > .input{flex:1 1 100%!important}
+${P} .reply-box:has(.reply-box__top > .reply-editor) .left-wrap > *{align-self:end!important;height:48px!important;min-height:48px!important;align-items:center!important;padding-top:0!important;padding-bottom:0!important;margin-bottom:0!important}
+${P} .reply-box:has(.reply-box__top > .reply-editor) .left-wrap > .file-uploads{display:flex!important}
+${P} .reply-box:has(.reply-box__top > .reply-editor) .right-wrap{align-self:end!important;height:48px!important;align-items:center!important}
 ${P} :is([data-dd-enviar],.reply-box .right-wrap button[type=submit]){opacity:1!important}
 ${P} .reply-box__top .input:not(.cursor-not-allowed) .ProseMirror p.empty-node::before{content:"Mensagem"!important}
 /* lista como o app */
