@@ -8,11 +8,11 @@ import { precosDaFonte, valorDaConfirmacao } from './precos-da-confirmacao.js';
 import { PRECOS_SALTO, PRECOS_TATUI } from './fixtures/precos-salto-tatui.js';
 
 test('lê os três preços do texto real de Salto: 250 no dia, 200 antecipado, 150 de conveniado', () => {
-  assert.deepEqual(precosDaFonte(PRECOS_SALTO), { noDia: 250, antecipado: 200, conveniado: 150 });
+  assert.deepEqual(precosDaFonte(PRECOS_SALTO), { noDia: 250, antecipado: 200, conveniado: 150, ambiguo: { noDia: false, antecipado: false } });
 });
 
 test('lê os preços do texto real de Tatuí: 250 no dia, 200 antecipado, sem conveniado — a frase «não pode achar que custa R$ 200,00» não conta', () => {
-  assert.deepEqual(precosDaFonte(PRECOS_TATUI), { noDia: 250, antecipado: 200, conveniado: null });
+  assert.deepEqual(precosDaFonte(PRECOS_TATUI), { noDia: 250, antecipado: 200, conveniado: null, ambiguo: { noDia: false, antecipado: false } });
 });
 
 for (const [nome, fontes] of [['Salto', PRECOS_SALTO], ['Tatuí', PRECOS_TATUI]] as const) {
@@ -45,10 +45,26 @@ test('preço que as fontes não trazem: null (nunca chute) — e a reserva só e
   assert.equal(valorDaConfirmacao(PRECOS_SALTO, 'na_clinica', undefined, { noDia: 999 }), 250, 'o que o leitor achou vence a reserva');
 });
 
-test('formatos: milhar, NBSP depois do R$, centavos', () => {
-  assert.deepEqual(precosDaFonte('Avaliação: R$ 1.250,50 pagando no dia. R$ 1.000 antecipado.'), { noDia: 1250.5, antecipado: 1000, conveniado: null });
+test('formatos: milhar, NBSP depois do R$, centavos, ponto dentro de «ex.:»', () => {
+  const ok = { noDia: 1250.5, antecipado: 1000, conveniado: null, ambiguo: { noDia: false, antecipado: false } };
+  assert.deepEqual(precosDaFonte('Avaliação: R$ 1.250,50 pagando no dia. R$ 1.000 antecipado.'), ok);
+  assert.deepEqual(precosDaFonte('Avaliação: R$ 1.250,50 pagando no dia; R$ 1.000 antecipado.'), ok, 'NBSP depois do R$ e «;» fechando a frase');
+  assert.equal(precosDaFonte('Avaliação (ex.: consulta inicial) R$ 250 pagando no dia.').noDia, 250, 'o ponto de «ex.:» não corta a frase');
 });
 
-test('dois preços diferentes para a mesma coisa = ambíguo = null (a equipe resolve)', () => {
-  assert.equal(precosDaFonte('R$ 250,00 pagando no dia.\nR$ 300,00 pagando no dia.').noDia, null);
+test('dois preços diferentes para a mesma coisa = ambíguo = null (a equipe resolve) — e NÃO cai na reserva, que chutaria um deles', () => {
+  const dois = 'R$ 250,00 pagando no dia.\nR$ 300,00 pagando no dia.\nR$ 200,00 antecipado.';
+  const p = precosDaFonte(dois);
+  assert.equal(p.noDia, null);
+  assert.equal(p.ambiguo.noDia, true);
+  assert.equal(valorDaConfirmacao(dois, 'na_clinica', undefined, { noDia: 250 }), null, 'a reserva não desfaz a ambiguidade');
+  assert.equal(valorDaConfirmacao(dois, 'pix_antecipado', undefined, { antecipado: 999 }), 200, 'o antecipado segue certo');
+});
+
+test('a pista MAIS PRÓXIMA do valor manda (frase que cita a outra forma depois) e conveniado de uma cláusula não contamina a seguinte', () => {
+  assert.equal(precosDaFonte('R$ 250,00 pagando no dia (sem o desconto do pagamento antecipado).').noDia, 250);
+  assert.equal(precosDaFonte('R$ 250,00 pagando no dia (sem o desconto do pagamento antecipado).').antecipado, null);
+  const c = precosDaFonte('Conveniado paga R$ 150,00 para conveniados, particular R$ 250,00 pagando no dia.');
+  assert.equal(c.noDia, 250);
+  assert.equal(c.conveniado, 150);
 });

@@ -155,13 +155,24 @@ export interface SaidaDaConfirmacao {
 
 /**
  * O texto final do turno que marcou a avaliação numa unidade com modelo. A ferramenta já mandou o modelo copiar a mensagem; aqui é a REDE DE SEGURANÇA:
- *  - o texto já traz a mensagem (o modelo copiou): fica como está;
+ *  - o texto É a mensagem (o modelo copiou, sem nada antes nem depois): fica como está; com as linhas «---» ou frases em volta, é trocado;
  *  - turno comum: a resposta inteira é trocada pela mensagem;
  *  - turno de AVISO URGENTE (`urgente`): o aviso de segurança do modelo vem primeiro e NÃO é apagado, e a mensagem vai logo depois — o paciente
  *    com sinal de alerta que marcou recebe o aviso E o dia, a hora e o endereço.
  */
 export function aplicarConfirmacaoNaSaida(textoAtual: string, mensagem: string, urgente: boolean): SaidaDaConfirmacao {
-  if (textoAtual.includes(mensagem)) return { texto: textoAtual, aplicada: true, como: 'ja-estava' };
-  if (urgente && textoAtual.trim()) return { texto: `${textoAtual.trim()}\n\n${mensagem}`, aplicada: true, como: 'anexada' };
+  // As linhas «---» são o cercado que a ferramenta usa para o modelo copiar; se ele as copiou junto, não podem chegar ao paciente.
+  const semCerca = textoAtual
+    .split('\n')
+    .filter((l) => l.trim() !== '---')
+    .join('\n')
+    .trim();
+  if (textoAtual.trim() === mensagem.trim()) return { texto: textoAtual, aplicada: true, como: 'ja-estava' };
+  if (urgente) {
+    // O aviso do modelo fica; a mensagem vai depois dele, uma vez só (sem a cópia que o modelo possa ter feito no meio do texto).
+    const aviso = semCerca.split(mensagem.trim()).join('').replace(/\n{3,}/g, '\n\n').trim();
+    if (aviso) return { texto: `${aviso}\n\n${mensagem}`, aplicada: true, como: 'anexada' };
+  }
+  // Turno comum (ou nada além da cópia): a resposta é SÓ a mensagem — nada antes nem depois dela (resumo, profissional, chave Pix).
   return { texto: mensagem, aplicada: true, como: 'trocada' };
 }

@@ -21,6 +21,8 @@ export interface PrecosDaFonte {
   noDia: number | null;
   antecipado: number | null;
   conveniado: number | null;
+  /** Achou preços DIFERENTES para a mesma forma (duas fichas): o valor é desconhecido — e não vale cair para outro leitor, que chutaria um. */
+  ambiguo: { noDia: boolean; antecipado: boolean };
 }
 
 const VALOR = /R\$[\s\u00a0]*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?/g;
@@ -52,9 +54,13 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
       const fim = ini + m[0].length;
       const depois = frase.slice(fim, achados[i + 1]?.index ?? fim + 90);
       const antesDele = frase.slice(0, ini);
-      if (CONVENIADO.test(depois) || CONVENIADO.test(antesDele.slice(-60))) return void conv.add(valor);
-      if (ANTECIPADO.test(depois)) return void antes.add(valor);
-      if (NO_DIA.test(depois)) return void dia.add(valor);
+      if (CONVENIADO.test(depois)) return void conv.add(valor);
+      // A pista MAIS PRÓXIMA do valor manda: «R$ 250 pagando no dia (sem o desconto do pagamento antecipado)» é do dia.
+      const pa = depois.search(ANTECIPADO);
+      const pd = depois.search(NO_DIA);
+      if (pa >= 0 && (pd < 0 || pa < pd)) return void antes.add(valor);
+      if (pd >= 0) return void dia.add(valor);
+      if (CONVENIADO.test(antesDele.slice(-60))) return void conv.add(valor);
       // Sem pista logo depois do valor («…fica R$ 200,00, pagos por Pix»): vale o que a frase diz ANTES — só se diz UMA coisa.
       const a = ANTECIPADO.test(antesDele);
       const d = NO_DIA.test(antesDele);
@@ -62,7 +68,12 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
       else if (d && !a) dia.add(valor);
     });
   }
-  return { noDia: unico(dia), antecipado: unico(antes), conveniado: unico(conv) };
+  return {
+    noDia: unico(dia),
+    antecipado: unico(antes),
+    conveniado: unico(conv),
+    ambiguo: { noDia: dia.size > 1, antecipado: antes.size > 1 },
+  };
 }
 
 export type FormaDoValor = 'pix_antecipado' | 'na_clinica' | 'sinal_pix' | undefined;
@@ -80,8 +91,9 @@ export function valorDaConfirmacao(
   fallback?: { noDia?: number | null; antecipado?: number | null },
 ): number | null {
   const lidos = precosDaFonte(fontes);
-  const noDia = lidos.noDia ?? fallback?.noDia ?? null;
-  const antecipado = lidos.antecipado ?? fallback?.antecipado ?? null;
+  // Ambíguo ≠ ausente: com dois preços diferentes para a forma, o leitor reserva chutaria um deles — o valor fica desconhecido.
+  const noDia = lidos.noDia ?? (lidos.ambiguo.noDia ? null : (fallback?.noDia ?? null));
+  const antecipado = lidos.antecipado ?? (lidos.ambiguo.antecipado ? null : (fallback?.antecipado ?? null));
   const esperado = forma === 'pix_antecipado' ? antecipado : noDia;
   if (typeof informado === 'number' && informado > 0) {
     if (lidos.conveniado !== null && igual(informado, lidos.conveniado)) return lidos.conveniado; // a exceção marcada nas fontes

@@ -2109,7 +2109,7 @@ export async function buildAgentGraph(
       // foi da ferramenta (que leu o banco), não da `unit` em cache: sem mensagem registrada neste turno nada muda. Recados fixos do código (comprovante, mídia sem
       // leitura, candidato) não são trocados — e aí o cartão de chegada sai como sempre, porque a mensagem NÃO foi ao paciente.
       const mensagemPadrao = mensagemPadronizadaDoTurno(recorder.traceId);
-      if (mensagemPadrao && !respostaFixa && !candidatoNoTurno) {
+      if (mensagemPadrao && !respostaFixa && !candidatoNoTurno && response.content !== FALLBACK_LOOP_GUARDRAIL) {
         const saida = aplicarConfirmacaoNaSaida(guard.text, mensagemPadrao, passouPorSinal);
         marcarConfirmacaoAplicada(recorder.traceId);
         if (saida.como !== 'ja-estava') {

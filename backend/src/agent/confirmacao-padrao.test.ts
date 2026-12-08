@@ -294,7 +294,14 @@ test('o parâmetro valorCombinado só existe na ferramenta de unidade com modelo
 test('REDE DE SEGURANÇA: modelo copiou → fica; não copiou → troca; AVISO URGENTE → o aviso fica e a mensagem vai DEPOIS (data, hora e endereço chegam)', () => {
   const m = msgDe('250', '2026-11-17', '15:00');
   assert.deepEqual(aplicarConfirmacaoNaSaida(m, m, false), { texto: m, aplicada: true, como: 'ja-estava' });
-  assert.deepEqual(aplicarConfirmacaoNaSaida(`Show!\n${m}`, m, true), { texto: `Show!\n${m}`, aplicada: true, como: 'ja-estava' }, 'urgente + já copiou: não duplica');
+  assert.deepEqual(aplicarConfirmacaoNaSaida(`Show!\n${m}`, m, true), { texto: `Show!\n\n${m}`, aplicada: true, como: 'anexada' }, 'urgente + já copiou: a mensagem aparece UMA vez');
+  // Cópia com sobra em volta (resumo, profissional, chave Pix) ou com o cercado «---» não passa: a resposta vira só a mensagem.
+  const comSobra = aplicarConfirmacaoNaSaida(`Perfeito! Seu profissional será X.\n${m}\nA chave Pix é 123.`, m, false);
+  assert.deepEqual(comSobra, { texto: m, aplicada: true, como: 'trocada' });
+  assert.deepEqual(aplicarConfirmacaoNaSaida(`---\n${m}\n---`, m, false), { texto: m, aplicada: true, como: 'trocada' }, 'o cercado «---» não chega ao paciente');
+  const urgCerca = aplicarConfirmacaoNaSaida(`Procure o pronto-socorro.\n---\n${m}\n---`, m, true);
+  assert.equal(urgCerca.texto, `Procure o pronto-socorro.\n\n${m}`);
+  assert.equal(urgCerca.texto.split(m).length - 1, 1);
   assert.deepEqual(aplicarConfirmacaoNaSaida('Agendado ✔', m, false), { texto: m, aplicada: true, como: 'trocada' }, 'o caso do sênior: só «Agendado ✔»');
   const aviso = 'Pelo que você descreveu, procure um pronto-socorro agora.';
   const urgente = aplicarConfirmacaoNaSaida(aviso, m, true);
@@ -343,7 +350,7 @@ test('REGRESSÃO — sem modelo (ou modelo inutilizável): o prompt é o de semp
 test('ligação no código: o grafo (Kommo) e a Sofia do Chatwoot usam a mensagem registrada; passagem à equipe e recado fixo não são trocados', () => {
   const graph = readFileSync(new URL('./graph.ts', import.meta.url), 'utf8');
   assert.match(graph, /const mensagemPadrao = mensagemPadronizadaDoTurno\(recorder\.traceId\);/);
-  assert.match(graph, /if \(mensagemPadrao && !respostaFixa && !candidatoNoTurno\)/);
+  assert.match(graph, /if \(mensagemPadrao && !respostaFixa && !candidatoNoTurno && response\.content !== FALLBACK_LOOP_GUARDRAIL\)/);
   assert.match(graph, /aplicarConfirmacaoNaSaida\(guard\.text, mensagemPadrao, passouPorSinal\)/);
   assert.match(graph, /guard\.text = saida\.texto;/);
   const chatwoot = readFileSync(new URL('../lib/chatwoot-sofia.ts', import.meta.url), 'utf8');
