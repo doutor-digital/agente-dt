@@ -378,6 +378,11 @@ test('o script: pausa ANTES do cadastro, espera o servidor, pausa de novo e só 
   emOrdem(corpo('robo'), ['esperar_ate servidor_carregou_a_caixa', 'pausar_quem_tem_gente "depois da releitura"', 'bot_chatwoot ligar'], 'robo: esperar o servidor → pausar de novo → robô');
   emOrdem(corpo('desfazer'), ['begin; $conferir commit;" ro', 'bot_chatwoot tirar', 'delete from unit_chatwoot_caixa', 'esperar_ate servidor_sem_a_caixa', 'soltar_pausas_do_script'], 'desfazer: banco → robô → descadastrar → servidor largar → pausas');
   assert.ok(corpo('soltar_pausas_do_script').includes('pausa_em_lote despausar'));
+  // as pré-condições do banco vêm ANTES da primeira pausa; a lista que o `robo` espera é a do BANCO; o servidor precisa ter o código novo (snoozed)
+  emOrdem(corpo('aplicar'), ['sql_agente "begin; $pre commit;" ro >/dev/null 2>"$ERRO_TMP"', 'pausar_quem_tem_gente "antes do cadastro"'], 'aplicar: pré-condições do banco → pausar');
+  const roboCorpo = corpo('robo');
+  assert.ok(roboCorpo.includes('jsonb_array_elements_text') && roboCorpo.indexOf('jsonb_array_elements_text') < roboCorpo.indexOf('esperar_ate servidor_carregou_a_caixa'), 'o robo lê a lista do banco');
+  assert.ok(script.includes('grep -q snoozed dist/lib/chatwoot-pausa.js'));
   // aplicar que parou antes do cadastro: a saída existe e recusa se a caixa existir
   assert.ok(corpo('soltar_pausas_sem_caixa').includes('RECUSO: a caixa $CAIXA está cadastrada'));
   // o estado das pausas é gravado ANTES de olhar as falhas

@@ -118,3 +118,19 @@ test('desfazer: os atributos saem ANTES da etiqueta (se cair no meio, a etiqueta
   await despausarSemMensagem(1, POR, w.p);
   assert.deepEqual(ordem, ['atributos', 'etiquetas']);
 });
+
+test('desfazer: se a etiqueta não sai, a marca VOLTA (a etiqueta nunca fica sem dono) e o erro é devolvido; na segunda tentativa a conversa ainda é reconhecida como do script', async () => {
+  const w = mundo({ 1: {} });
+  await pausarSemMensagem(1, POR, w.p);
+  const etiquetas = w.p.etiquetas;
+  w.p.etiquetas = async () => {
+    throw new Error('Chatwoot 429');
+  };
+  const r = await emLote([1], (id) => despausarSemMensagem(id, POR, w.p));
+  assert.equal(r[0]!.resultado, 'falhou');
+  assert.equal(w.estado[1]!.attrs[ATRIBUTO_PAUSADA_POR], POR, 'a marca voltou');
+  assert.deepEqual(w.estado[1]!.etiquetas, [ETIQUETA_PAUSA]);
+  w.p.etiquetas = etiquetas;
+  assert.equal(await despausarSemMensagem(1, POR, w.p), 'reativou', 'a segunda tentativa a reconhece e solta');
+  assert.deepEqual(w.estado[1]!.etiquetas, []);
+});

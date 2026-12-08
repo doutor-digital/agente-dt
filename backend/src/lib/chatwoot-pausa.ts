@@ -231,10 +231,16 @@ export async function despausarSemMensagem(conversa: number, por: string, p: Por
   const c = await p.conversa(conversa);
   if (!c.etiquetas.includes(ETIQUETA_PAUSA)) return 'nao-estava-pausada';
   if (c.attrs[ATRIBUTO_PAUSADA_POR] !== por) return 'nao-era-nossa';
-  // os atributos saem ANTES da etiqueta: se algo falhar no meio, a etiqueta (que é o que cala a Sofia) segue lá COM a marca, e o desfazer reconhece e tenta de novo
+  // os atributos saem ANTES da etiqueta (enquanto `ia_pausada_por` existe a conversa ESTÁ pausada): se a etiqueta não sair, a marca volta, para a etiqueta nunca ficar sem dono
+  // (uma etiqueta sem marca não seria reconhecida pelo desfazer e a Sofia ficaria calada ali para sempre)
   const { ia_pausada_por: _por, ia_pausada_em: _em, ...resto } = c.attrs;
   await p.atributos(conversa, resto);
-  await p.etiquetas(conversa, c.etiquetas.filter((e) => e !== ETIQUETA_PAUSA));
+  try {
+    await p.etiquetas(conversa, c.etiquetas.filter((e) => e !== ETIQUETA_PAUSA));
+  } catch (err) {
+    await p.atributos(conversa, c.attrs).catch(() => undefined);
+    throw err;
+  }
   return 'reativou';
 }
 
