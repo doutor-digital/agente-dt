@@ -39,6 +39,7 @@ import { consumirNaoEntregueDetalhe, renderEntregaFalha } from './entrega-falha.
 import { dataLocalISO, dataPorExtenso, ehFeriadoNacional, renderAgoraDoTurno, renderCalendario } from '../lib/feriados.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { semNomeDeProfissional } from '../lib/nome-do-profissional.js';
+import { modeloDaConfirmacao, modeloParaOPrompt } from './confirmacao-padrao.js';
 import {
   agoraLocalISO,
   avisoDeConsultaQuePassou,
@@ -1109,18 +1110,9 @@ Qualquer dúvida, é só chamar. Até breve!`;
   FISIOTERAPEUTA. Se o paciente citar "o médico", ele está falando de outro
   profissional, fora daqui — aí tudo bem usar a palavra.`;
 
-  const confirmacao = `
-CANCELAR E REMARCAR:
-- UM PACIENTE TEM NO MÁXIMO UMA CONSULTA. Se ele já tem e pede outro horário,
-  isso é REMARCAR (remarcar_consulta), nunca marcar uma segunda.
-- Para desmarcar, chame cancelar_consulta SEM confirmado. Ela devolve a
-  pergunta; faça a pergunta ao paciente e espere a resposta. Só chame de novo
-  com confirmado=true se ele disser que quer mesmo cancelar.
-- Se ele hesitar ou disser que só quer mudar o dia, NÃO cancele — remarque.
-- Depois de cancelar, pergunte se quer remarcar. Consulta desmarcada e paciente
-  sem próximo passo é paciente perdido.${oferecerNovoHorario(unit.slug) === 'ligado' ? blocoOfertaDeRemarcar() : ''}
-
-QUANDO A CONSULTA FOR MARCADA COM SUCESSO, mande EXATAMENTE este formato — é o
+  // Modelo fixo da unidade (`units.confirmation_template`, confirmacao-padrao.ts): a confirmação é SÓ ele. Sem modelo: o bloco de sempre, palavra por palavra.
+  const modeloFixo = modeloDaConfirmacao(unit);
+  const marcadaComSucessoDeSempre = `QUANDO A CONSULTA FOR MARCADA COM SUCESSO, mande EXATAMENTE este formato — é o
 momento em que o paciente vai reler pra conferir, então precisa ser blocado e
 não um parágrafo corrido:
 
@@ -1135,6 +1127,40 @@ ${regraDeEmojis}${regraNuncaMedico}
   confirmado sai da mensagem — o paciente pergunta, e a equipe responde certo.
 ${regraDoValor}
 - O dia da semana vem da ferramenta ou do bloco <calendario> — nunca de cabeça.`;
+  const marcadaComSucesso = modeloFixo
+    ? `QUANDO A AVALIAÇÃO FOR MARCADA COM SUCESSO, a confirmação tem UM modelo fixo desta clínica (pedido da clínica). O sistema monta a mensagem sozinho com o dia,
+a hora e o valor da marcação; se for você a escrever, é EXATAMENTE isto, trocando só o que está entre chaves:
+
+${modeloParaOPrompt(modeloFixo)}
+
+REGRAS DESTA MENSAGEM:
+- Só depois de a tool confirmar. Nunca antes, nunca "vou marcar".
+- Mande SÓ o modelo: nenhuma frase antes ou depois, nada de resumo da conversa, nome ou tratamento do profissional, Pix, chave, "Atendimento com",
+  "chegue 15 minutos antes" nem endereço além do que já está no modelo.
+- Mude somente o dia e o mês, a hora e o valor. O resto é copiado letra por letra, com os mesmos símbolos e as mesmas quebras de linha.
+- O valor é o COMBINADO com o paciente nesta conversa: passe-o em valorCombinado ao chamar agendar_consulta (só um valor que está escrito nas
+  fontes da unidade). NUNCA invente valor.
+- Não use nenhum emoji além dos que já estão no modelo.
+- O dia da semana vem da ferramenta ou do bloco <calendario> — nunca de cabeça.
+
+${marcadaComSucessoDeSempre.replace(
+        'QUANDO A CONSULTA FOR MARCADA COM SUCESSO, mande EXATAMENTE este formato',
+        'QUANDO UMA REMARCAÇÃO OU SESSÃO FOR MARCADA COM SUCESSO (nunca a avaliação nova, que usa o modelo acima), mande EXATAMENTE este formato',
+      )}`
+    : marcadaComSucessoDeSempre;
+
+  const confirmacao = `
+CANCELAR E REMARCAR:
+- UM PACIENTE TEM NO MÁXIMO UMA CONSULTA. Se ele já tem e pede outro horário,
+  isso é REMARCAR (remarcar_consulta), nunca marcar uma segunda.
+- Para desmarcar, chame cancelar_consulta SEM confirmado. Ela devolve a
+  pergunta; faça a pergunta ao paciente e espere a resposta. Só chame de novo
+  com confirmado=true se ele disser que quer mesmo cancelar.
+- Se ele hesitar ou disser que só quer mudar o dia, NÃO cancele — remarque.
+- Depois de cancelar, pergunte se quer remarcar. Consulta desmarcada e paciente
+  sem próximo passo é paciente perdido.${oferecerNovoHorario(unit.slug) === 'ligado' ? blocoOfertaDeRemarcar() : ''}
+
+${marcadaComSucesso}`;
 
   return xmlBlock(
     'agendamento',

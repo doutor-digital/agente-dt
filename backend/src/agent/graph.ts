@@ -82,6 +82,7 @@ import {
 } from './horario-oferecido.js';
 import { empurraHorario, pacienteEncerrou, semEmpurrarHorario } from './paciente-encerrou.js';
 import { falaDoPacienteNoTurno, instrucaoSemObjecao, objecaoInventada, semASonda } from './objecao-inventada.js';
+import { confirmacaoPadraoDoTurno } from './confirmacao-padrao.js';
 import { adiouConfirmacao, confirmacaoAdiadaEstado, travarAgendamentoAdiado, type TurnoDaConfirmacao } from './confirmacao-adiada.js';
 
 const FALLBACK_LOOP_GUARDRAIL =
@@ -2101,6 +2102,21 @@ export async function buildAgentGraph(
             payload: { original: textoFinal, reescrito: guard.text, motivos: guard.triggered },
           });
         }
+      }
+
+      // Modelo fixo de confirmação da unidade (Salto, Tatuí): marcou a avaliação neste turno → a resposta INTEIRA é o modelo, montado pelo código com o
+      // dia, a hora e o valor que a ferramenta gravou. Fica depois do guardrail e de todas as reescritas: nada mexe nele. Unidade sem modelo: null, nada muda.
+      const confirmacaoFixa = confirmacaoPadraoDoTurno(unit, recorder.traceId);
+      // Turno de aviso urgente (`passouPorSinal`) e respostas fixas do código (comprovante, mídia sem leitura, candidato) NÃO são trocados: o aviso de segurança vem antes.
+      if (confirmacaoFixa && confirmacaoFixa !== guard.text && !passouPorSinal && !respostaFixa && !candidatoNoTurno) {
+        await recorder.step({
+          kind: 'THINKING',
+          title: '📝 Confirmação padronizada da unidade: o texto do modelo de linguagem foi trocado pelo modelo fixo',
+          payload: { original: guard.text, final: confirmacaoFixa },
+        });
+        textoDoCodigo = true;
+        response.content = confirmacaoFixa;
+        guard.text = confirmacaoFixa;
       }
 
       if (kommoClient && unit.collectNameEnabled && userMessage && state.leadId) {
