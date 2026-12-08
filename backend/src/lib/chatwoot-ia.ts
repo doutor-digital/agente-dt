@@ -24,7 +24,7 @@ import { logger } from './logger.js';
 import { prisma } from './prisma.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { chamar, contaChatwootDoAmbiente, contasDoChatwoot, contextoDoAmbiente, donaDaConta, ehContaDoAmbiente, tokenParaChaveDaConta, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
-import { configDaUnidade, contaDaCaixa, contaDaUnidade, unidadeDaCaixa } from './chatwoot-unidades.js';
+import { automacaoNaCaixa, caixasCloudDaAutomacao, caixasDaAutomacao, configDaUnidade, contaDaCaixa, contaDaUnidade, unidadeDaCaixa } from './chatwoot-unidades.js';
 import { CAIXAS_REGUA } from './chatwoot-regua.js';
 import { FERRAMENTAS_QUE_GRAVAM } from './chatwoot-um-cerebro.js';
 import { aplicarEtiqueta, eventoDeEtiqueta, portasDaPonte, type PortasDaPonte } from './chatwoot-etiquetas.js';
@@ -106,7 +106,8 @@ export interface MensagemDoPaciente {
 }
 
 /** Corpo do webhook do Chatwoot → mensagem do paciente numa caixa do mapa, ou null. */
-export function mensagemDoPaciente(corpo: any, caixas: Readonly<Record<number, string>> = CAIXAS_REGUA): MensagemDoPaciente | null {
+// o padrão são as caixas em que a SOFIA atende: toda caixa sem lista de automações (as de sempre) + as que listam `chatwoot-ia` (o 0153)
+export function mensagemDoPaciente(corpo: any, caixas: Readonly<Record<number, string>> = caixasDaAutomacao(ID_IA)): MensagemDoPaciente | null {
   if (corpo?.event !== 'message_created') return null;
   const tipo = corpo?.message_type;
   if (!(tipo === 'incoming' || tipo === 0)) return null;
@@ -264,12 +265,12 @@ export interface PortasDaIa {
    * `chatwoot-contexto-paciente` desligada devolve null sem chamar nada; em «só no papel» calcula e registra os números mas devolve null. Opcional: os testes
    * que não tratam disso não precisam.
    */
-  contextoDoPaciente?(a: { slug: string; conversa: number; lida: ConversaLida; mensagens: any[] }): Promise<string | null>;
+  contextoDoPaciente?(a: { slug: string; caixa: number; conversa: number; lida: ConversaLida; mensagens: any[] }): Promise<string | null>;
   agendar(fn: () => void, ms: number): unknown;
   cancelar(t: unknown): void;
   hoje(): string;
   /** a Sofia marcou uma consulta (só no ligado): o aviso no WhatsApp do João, se a automação «chatwoot-aviso-agendamento» está ligada (no papel, só uma linha de registro no banco: nenhuma nota na conversa) */
-  avisarAgendamento?(a: { slug: string; unidade: string; conversa: number; paciente: string | null; data: string; hora: string }): Promise<void>;
+  avisarAgendamento?(a: { slug: string; caixa: number; unidade: string; conversa: number; paciente: string | null; data: string; hora: string }): Promise<void>;
   /** o instante de agora (horário da clínica, feriado); opcional: o teste fixa, o real usa o relógio */
   agora?(): Date;
   /** grava a etapa da conversa (o resgate de «Perdido» → «Resgate», depois de a resposta sair); opcional: os testes que não tratam disso não precisam */
@@ -377,6 +378,8 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
     estado: (slug) => estadoDaAutomacao(slug, ID_IA, process.env.CHATWOOT_IA_SLUGS),
     unidade: (slug) => prisma.unit.findUnique({ where: { slug } }),
     async avisarAgendamento(a) {
+      // caixa com lista de automações que não tem o aviso: a Sofia marca, mas o grupo da clínica não é avisado por ela
+      if (!automacaoNaCaixa(a.caixa, 'chatwoot-aviso-agendamento')) return;
       const e = estadoDaAutomacao(a.slug, 'chatwoot-aviso-agendamento', process.env.CHATWOOT_AVISO_AGENDAMENTO_SLUGS);
       if (e === 'desligado') return;
       const texto = textoDoAviso({ unidade: a.unidade, paciente: a.paciente, dia: dataPorExtenso(a.data), hora: a.hora });
@@ -395,6 +398,8 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
     // sem o robô, a Sofia sai pelo usuário conector: marca a publicação (content_attributes) para o CRM rotular «✨ Sofia (IA)» e não «modelo automático»
     publica: (conversa, texto) => (robo ? robo.publica(conversa, texto) : chat.publica(conversa, texto, { dd_sofia: true })),
     async contextoDoPaciente(a) {
+      // caixa com lista de automações que não tem o contexto: nem lê o Chatwoot
+      if (!automacaoNaCaixa(a.caixa, ID_CONTEXTO)) return null;
       const estado = estadoDaAutomacao(a.slug, ID_CONTEXTO, process.env.CHATWOOT_CONTEXTO_PACIENTE_SLUGS);
       if (estado === 'desligado') return null;
       const r = await contextoDoPaciente(portaDoContexto, {
@@ -453,7 +458,8 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       const t = setTimeout(() => {
         vigiando.delete(m.conversa);
         void conferirSofiaParou(m, desfecho, {
-          estado: (slug) => estadoDoAlerta(slug),
+          // caixa com lista de automações que não tem o alerta «Sofia parou»: não avisa a equipe por ela
+          estado: (slug) => (automacaoNaCaixa(m.caixa, 'chatwoot-sofia-parou') ? estadoDoAlerta(slug) : 'desligado'),
           estadoDaSofia: (slug) => estadoDaAutomacao(slug, ID_IA, process.env.CHATWOOT_IA_SLUGS),
           unidade: (slug) => prisma.unit.findUnique({ where: { slug } }),
           mensagens: async (conversa) => {
@@ -863,7 +869,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   if (feitas >= TETO_SOFIA_POR_DIA) return 'teto';
   mem.rodadas.set(chaveDia, feitas + 1);
   // o que ela já sabe deste paciente (outras conversas do mesmo contato, cadastro antigo): só lê, só com a chave ligada, e nunca atrapalha a rodada
-  const contexto = p.contextoDoPaciente ? await p.contextoDoPaciente({ slug: m.slug, conversa: m.conversa, lida, mensagens }).catch(() => null) : null;
+  const contexto = p.contextoDoPaciente ? await p.contextoDoPaciente({ slug: m.slug, caixa: m.caixa, conversa: m.conversa, lida, mensagens }).catch(() => null) : null;
   const r = await p.sofia(unit, falas, { conversa: m.conversa, modo, lida, ...(contexto ? { contexto } : {}) });
   if (!r) {
     // o paciente ficaria sem resposta e sem aviso: no ligado a equipe é avisada (no seco o erro já está no log)
@@ -878,7 +884,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   // o que ela FEZ conta agora (a resposta pode ser descartada logo abaixo): consulta marcada na franquia, passagem para a equipe
   if (r.agendou) {
     await evento('marcou', { nome: lida.nome || null, detalhe: `${r.agendou.data}T${r.agendou.hora}` });
-    await p.avisarAgendamento?.({ slug: m.slug, unidade: unit.name, conversa: m.conversa, paciente: lida.nome || null, data: r.agendou.data, hora: r.agendou.hora }).catch((err) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: o aviso do agendamento não saiu`));
+    await p.avisarAgendamento?.({ slug: m.slug, caixa: m.caixa, unidade: unit.name, conversa: m.conversa, paciente: lida.nome || null, data: r.agendou.data, hora: r.agendou.hora }).catch((err) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: o aviso do agendamento não saiu`));
   } else if (!r.passouParaEquipe && r.acoes.some((a) => a.tool === 'consultar_horarios')) {
     // ofereceu horários e não marcou: é o que o alerta de «agendamento perdido» vigia (só o ligado grava)
     await evento('ofereceu');
@@ -1175,7 +1181,7 @@ export function aoAcharReferral(r: EstadoDaConta | null): (m: { conversa: number
     if (!r) return { etiqueta: 'sem-estado', nota: 'sem-estado', origem: 'sem-estado' };
     // etiqueta «anuncio» na conversa (informação: vale com a origem desligada) — chatwoot-origem.ts
     const etiquetou = await etiquetarAnuncio(m.conversa, ref, (c, e) => r.chat.adicionarEtiquetas(c, e));
-    const slug = CAIXAS_REGUA[m.caixa];
+    const slug = caixasDaAutomacao('chatwoot-origem')[m.caixa]; // só nas caixas em que a origem roda (sem lista: todas; com lista: se `chatwoot-origem` está nela)
     // juntas (nenhuma das duas lança): a origem é dado e não espera o download/envio da imagem da nota
     const [nota, origem] = await Promise.all([
       // o «cartão» do anúncio (título, texto, imagem, link) numa nota interna, só na 1ª vez — chatwoot-anuncio.ts
@@ -1262,7 +1268,7 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
   }
   if (etq) return;
   // o código do anúncio: o referral que o Chatwoot já traz na mensagem, ou (sem ele) o que o Kapso diz — guarda e aplica (kapso-referral.ts)
-  const consultar = mensagemParaConsultar(req.body);
+  const consultar = mensagemParaConsultar(req.body, caixasCloudDaAutomacao('chatwoot-origem'));
   let anuncioPronto: Promise<unknown> = Promise.resolve();
   if (consultar) {
     const r = estadoDoReceptor(conta);

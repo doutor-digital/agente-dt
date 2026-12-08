@@ -418,7 +418,7 @@ test('portasReais: chave desligada não chama o Chatwoot; só no papel lê e NÃ
     return corpo({ payload: [] });
   }) as unknown as typeof fetch;
   const porta = portasReais(criarContextoChatwoot(contaChatwootDoAmbiente(ENV), { fetch: f }), { tokenRobo: null });
-  const pedido = { slug: SLUG, conversa: 12, lida: lida(), mensagens: [] };
+  const pedido = { slug: SLUG, caixa: 3, conversa: 12, lida: lida(), mensagens: [] };
   const salvo = process.env.CHATWOOT_CONTEXTO_PACIENTE_SLUGS;
   try {
     delete process.env.CHATWOOT_CONTEXTO_PACIENTE_SLUGS;

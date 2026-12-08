@@ -2,22 +2,27 @@
 # Põe a SOFIA para atender o número novo do Doutor Digital Atende (o 0153 — caixa 10 «WhatsApp anúncios · 94 8442-0153», conta 1 do CRM, Parauapebas).
 # Roda no COMPUTADOR DO JOÃO (faz o ssh sozinho). Não imprime telefone de paciente, nome nem segredo.
 #
-#   bash ops/sofia-0153-joao.sh medir                      # 1º: SÓ LEITURA — o que existe hoje e o que o «aplicar» mudaria
-#   bash ops/sofia-0153-joao.sh aplicar --aceito-automacoes  # cadastra a caixa 10 (número + WABA do 0153), espera a releitura e liga a Sofia (agent_bot 1)
+#   bash ops/sofia-0153-joao.sh medir                      # 1º: SÓ LEITURA — o que existe hoje, e quais automações rodariam na caixa 10 ANTES e DEPOIS do aplicar
+#   bash ops/sofia-0153-joao.sh aplicar                    # cadastra a caixa 10 (número + WABA do 0153) SÓ com a Sofia + o contexto, espera a releitura e liga a Sofia (agent_bot 1)
 #   bash ops/sofia-0153-joao.sh aplicar --contexto=seco    # idem + liga em SECO a chave «contexto por paciente» (chatwoot-contexto-paciente)
 #   bash ops/sofia-0153-joao.sh aplicar --contexto=ligado  # idem, mas ligada de verdade (a Sofia passa a receber o contexto)
+#   bash ops/sofia-0153-joao.sh aplicar --com chatwoot-capi  # ACRESCENTA uma automação por nome à caixa 10 (pode repetir; nomes aceitos abaixo)
 #   bash ops/sofia-0153-joao.sh aplicar --so-conferir      # roda as pré-condições do aplicar em transação SOMENTE LEITURA (não grava nada)
 #   bash ops/sofia-0153-joao.sh aplicar --sem-robo         # só cadastra a caixa (a Sofia NÃO é ligada; liga depois com «robo»)
 #   bash ops/sofia-0153-joao.sh robo                       # só liga a Sofia na caixa 10 (se a caixa já foi cadastrada)
 #   bash ops/sofia-0153-joao.sh desfazer --confirmo        # tira a Sofia da caixa 10, descadastra a caixa e devolve a chave do contexto ao que era
 #
+# O QUE RODA NA CAIXA 10: só o que está na lista da caixa (coluna `automacoes` de unit_chatwoot_caixa). Por padrão: chatwoot-ia (a Sofia atende, pausa quando a
+# equipe responde, reativa ao resolver) e chatwoot-contexto-paciente (memória por paciente). Régua, rotinas de ex-lead/esquecidos/aniversário, demora, alertas,
+# tarefas, vigia, disparos e agenda NÃO rodam na caixa 10 e não há como listá-los aqui. Nomes que o `--com` aceita (e só eles):
+#   chatwoot-capi (conversões para a Meta pela WABA do 0153), chatwoot-origem (anúncio de origem do lead), chatwoot-sofia-parou (alerta «Sofia parou»),
+#   chatwoot-aviso-agendamento (aviso de agendamento no cartão), chatwoot-ia, chatwoot-contexto-paciente.
+#   Cada automação listada só roda se a chave da UNIDADE também está ligada (o `medir` mostra os dois lados).
+#
 # ANTES de aplicar:
-#   1) o PR «feat(sofia): número próprio por caixa + contexto por paciente» tem de estar MESCLADO e DEPLOYADO (o deploy roda a migration que cria as 3 colunas
+#   1) o PR «feat(sofia): número próprio por caixa + contexto por paciente» tem de estar MESCLADO e DEPLOYADO (o deploy roda a migration que cria as 4 colunas
 #      da caixa: `prisma migrate deploy`). Antes disso o `aplicar` RECUSA e nada é alterado.
-#   2) leia o «medir»: cadastrar a caixa 10 NÃO liga só a Sofia. Toda automação de Parauapebas que está «ligado» (régua, rotinas de ex-lead / esquecidos /
-#      aniversário, demora, alerta, tarefas, CAPI…) passa a valer também para a caixa 10. Hoje a régua nem tem modelo com o nome exato na caixa 10
-#      (nesse caso ela PULA e deixa uma nota, nunca manda por outro número), mas as rotinas de texto livre dentro da janela de 24 h passam a falar por lá.
-#      Por isso o `aplicar` EXIGE `--aceito-automacoes` (quem roda confirma que leu o `medir` e aceita isso). Se não quiser, não aplique: avise o João.
+#   2) leia o «medir». Se o servidor ainda não tem a versão que lê a lista, NÃO aplique: uma caixa sem lista roda tudo (é por isso que a coluna é gravada junto).
 # Repetir é seguro: o `aplicar` recusa se a caixa 10 já está cadastrada; o `desfazer` recusa se não achar o que o `aplicar` deixou.
 # Variáveis: VPS (padrão root@89.116.214.130), CHAVE_SSH (padrão ~/.ssh/doutordigital_vps).
 set -euo pipefail
@@ -34,18 +39,35 @@ ESPERA_RELEITURA=80               # a API relê as caixas do banco de 60 em 60 s
 [[ "$VPS" =~ ^[A-Za-z0-9._@-]+$ ]] || { echo "VPS inválida: $VPS"; exit 2; }
 [ -r "$CHAVE" ] || { echo "RECUSO: não achei a chave ssh em $CHAVE. Este comando roda no computador do João (que tem a chave da VPS), não aqui."; exit 1; }
 
+# Automações que a lista da caixa consegue ligar (a MESMA lista de AUTOMACOES_POR_CAIXA em backend/src/lib/chatwoot-unidades.ts; um teste confere as duas).
+PERMITIDAS=(chatwoot-ia chatwoot-contexto-paciente chatwoot-sofia-parou chatwoot-aviso-agendamento chatwoot-capi chatwoot-origem)
+LISTA=(chatwoot-ia chatwoot-contexto-paciente)   # o padrão da caixa 10: só a Sofia e o contexto
+
+acrescentar() { # valida o nome contra a lista de permitidas e acrescenta (sem duplicar)
+  local n="$1" p ok=0 x
+  for p in "${PERMITIDAS[@]}"; do [ "$p" = "$n" ] && ok=1; done
+  [ "$ok" = 1 ] || { echo "RECUSO: «$n» não está entre as automações que a caixa aceita: ${PERMITIDAS[*]}"; exit 2; }
+  for x in "${LISTA[@]}"; do [ "$x" = "$n" ] && return 0; done
+  LISTA+=("$n")
+}
+
 ACAO="${1:-}"; shift || true
-CONTEXTO=""; SEM_ROBO=0; CONFIRMO=0; SO_CONFERIR=0; ACEITO_AUTOMACOES=0
-for a in "$@"; do
+CONTEXTO=""; SEM_ROBO=0; CONFIRMO=0; SO_CONFERIR=0
+while [ $# -gt 0 ]; do
+  a="$1"; shift
   case "$a" in
     --contexto=seco|--contexto=ligado) CONTEXTO="${a#--contexto=}" ;;
     --sem-robo) SEM_ROBO=1 ;;
     --confirmo) CONFIRMO=1 ;;
     --so-conferir) SO_CONFERIR=1 ;;
-    --aceito-automacoes) ACEITO_AUTOMACOES=1 ;;
+    --com=*) acrescentar "${a#--com=}" ;;
+    --com) [ $# -gt 0 ] || { echo "--com pede o nome da automação"; exit 2; }; acrescentar "$1"; shift ;;
     *) echo "opção inválida: $a"; exit 2 ;;
   esac
 done
+# a lista como jsonb e como linhas de «values» (os nomes já foram validados contra PERMITIDAS: só letras minúsculas, dígitos e hífen)
+LISTA_JSON="[$(printf '"%s",' "${LISTA[@]}" | sed 's/,$//')]"
+LISTA_VALUES="$(printf "('%s')," "${LISTA[@]}" | sed 's/,$//')"
 
 ssh_vps() { ssh -i "$CHAVE" -o ConnectTimeout=15 -o BatchMode=yes "$VPS" "$1"; }
 
@@ -97,14 +119,31 @@ SQL_UNIDADE="(select id from units where slug = '$SLUG')"
 medir() {
   echo "== 1) Banco do agente: a configuração do CRM de Parauapebas (só leitura) =="
   sql_agente "
-select 'migration das 3 colunas por caixa rodou?' as item,
-       case when (select count(*) from information_schema.columns where table_name = 'unit_chatwoot_caixa' and column_name in ('kapso_phone_number_id','waba_id','prefixo_modelos')) = 3 then 'SIM' else 'NAO (o aplicar vai recusar: falta o deploy do PR)' end as valor;
+select 'migration das 4 colunas por caixa rodou?' as item,
+       case when (select count(*) from information_schema.columns where table_name = 'unit_chatwoot_caixa' and column_name in ('kapso_phone_number_id','waba_id','prefixo_modelos','automacoes')) = 4 then 'SIM' else 'NAO (o aplicar vai recusar: falta o deploy do PR)' end as valor;
 select 'número e WABA da UNIDADE (a caixa 3)' as item, kapso_phone_number_id, waba_id, prefixo_modelos from unit_chatwoot where unit_id = $SQL_UNIDADE;
 select 'caixas cadastradas' as item, to_jsonb(c) - 'unit_id' as linha from unit_chatwoot_caixa c where c.unit_id = $SQL_UNIDADE order by c.caixa_id;
 select 'chave do contexto por paciente' as item, coalesce((select estado from unit_automacoes where unit_id = $SQL_UNIDADE and automacao = 'chatwoot-contexto-paciente'), '(sem linha = desligada)') as estado;
-select 'automações chatwoot-* LIGADAS em Parauapebas (valem para a caixa 10 depois do aplicar)' as item, count(*) as qtd
+select 'automações chatwoot-* LIGADAS em Parauapebas (valeriam para a caixa 10 SE ela fosse cadastrada sem lista, como as caixas 2 e 3)' as item, count(*) as qtd
   from unit_automacoes where unit_id = $SQL_UNIDADE and automacao like 'chatwoot-%' and estado = 'ligado';
 select automacao, estado from unit_automacoes where unit_id = $SQL_UNIDADE and automacao like 'chatwoot-%' and estado <> 'desligado' order by 1;
+" ro
+  echo
+  echo "== 1b) QUAIS AUTOMAÇÕES RODARIAM NA CAIXA $CAIXA =="
+  echo "-- ANTES (hoje): a caixa $CAIXA está cadastrada no servidor?"
+  sql_agente "select case when exists (select 1 from unit_chatwoot_caixa where caixa_id = $CAIXA) then 'cadastrada: confira a linha acima' else 'NAO cadastrada: nenhuma automação do servidor enxerga a caixa $CAIXA (nem a Sofia): 0 rodando' end as hoje;" ro
+  echo "-- DEPOIS do aplicar (lista gravada na caixa: $LISTA_JSON; chave do contexto: ${CONTEXTO:-como está hoje}):"
+  sql_agente "
+with lista(id) as (values $LISTA_VALUES)
+select l.id as automacao,
+       coalesce(case when l.id = 'chatwoot-contexto-paciente' and '$CONTEXTO' <> '' then '$CONTEXTO' end, a.estado, 'desligado') as chave_da_unidade,
+       case coalesce(case when l.id = 'chatwoot-contexto-paciente' and '$CONTEXTO' <> '' then '$CONTEXTO' end, a.estado, 'desligado')
+            when 'ligado' then 'RODA na caixa $CAIXA'
+            when 'seco' then 'roda em SECO (calcula e registra; nada é enviado)'
+            else 'na lista, mas a chave da unidade está DESLIGADA: não roda' end as na_caixa_$CAIXA
+  from lista l left join unit_automacoes a on a.unit_id = $SQL_UNIDADE and a.automacao = l.id order by l.id;
+select 'todas as outras automações chatwoot-* ligadas na unidade (' || count(*) || ') NAO rodam na caixa $CAIXA: ficam fora da lista' as fora_da_lista
+  from unit_automacoes a where a.unit_id = $SQL_UNIDADE and a.automacao like 'chatwoot-%' and a.estado = 'ligado' and a.automacao not in (select id from (values $LISTA_VALUES) v(id));
 " ro
   echo
   echo "== 2) Chatwoot: a caixa $CAIXA e a caixa 3 (só leitura) =="
@@ -128,14 +167,13 @@ select inbox_id as caixa, status, count(*) as conversas from conversations where
   cat <<EOF
 
 == O que o «aplicar» faria (nada disto foi feito agora) ==
-  • grava a caixa $CAIXA em unit_chatwoot_caixa: tipo cloud, número $NUMERO_KAPSO, WABA $WABA, sem prefixo próprio (vale o parau_ da unidade);
+  • grava a caixa $CAIXA em unit_chatwoot_caixa: tipo cloud, número $NUMERO_KAPSO, WABA $WABA, sem prefixo próprio (vale o parau_ da unidade),
+    e a lista de automações $LISTA_JSON (SÓ elas rodam nessa caixa; régua, rotinas, alertas, vigia, demora, tarefas, disparos e agenda ficam de fora);
   • (backup das linhas de antes em tabelas backup_*_20261208; uma linha no histórico da unidade);
   • espera ${ESPERA_RELEITURA} s (a API relê as caixas de 60 em 60 s) e liga o robô $BOT (Sofia) na caixa $CAIXA;
-  • com --contexto=seco|ligado, grava também a chave chatwoot-contexto-paciente (sem a opção, ela fica DESLIGADA);
+  • com --contexto=seco|ligado, grava também a chave chatwoot-contexto-paciente (sem a opção, ela fica como está: DESLIGADA, e o contexto não roda);
+  • com --com <nome>, acrescenta uma automação à lista (confira a tabela «DEPOIS» acima);
   • NÃO manda mensagem a ninguém.
-  ATENÇÃO — leia a linha «automações chatwoot-* LIGADAS»: todas passam a valer para a caixa $CAIXA. A régua, quando a janela de 24 h está fechada, só
-  manda por modelo com o NOME EXATO aprovado na caixa; se não houver, pula e deixa uma nota privada (a conferência «comecam_com_parau» acima mostra
-  que os modelos da caixa $CAIXA têm sufixo no nome, então hoje todos seriam pulados).
 EOF
 }
 
@@ -152,8 +190,8 @@ insert into unit_automacoes (id, unit_id, automacao, estado, atualizado_por, cri
   pre="-- 1) Pré-condições. Qualquer falha dá RAISE e NADA é alterado.
 do \$\$
 begin
-  if (select count(*) from information_schema.columns where table_name = 'unit_chatwoot_caixa' and column_name in ('kapso_phone_number_id','waba_id','prefixo_modelos')) <> 3 then
-    raise exception 'as 3 colunas por caixa não existem: o deploy do PR (que roda a migration) ainda não aconteceu; nada foi alterado';
+  if (select count(*) from information_schema.columns where table_name = 'unit_chatwoot_caixa' and column_name in ('kapso_phone_number_id','waba_id','prefixo_modelos','automacoes')) <> 4 then
+    raise exception 'as 4 colunas por caixa (número, WABA, prefixo e lista de automações) não existem: o deploy do PR (que roda a migration) ainda não aconteceu; nada foi alterado';
   end if;
   if $SQL_UNIDADE is null then raise exception 'unidade $SLUG não encontrada'; end if;
   if not exists (select 1 from unit_chatwoot where unit_id = $SQL_UNIDADE) then raise exception 'Parauapebas não tem linha em unit_chatwoot'; end if;
@@ -171,19 +209,20 @@ create table backup_caixa_0153_20261208 as select c.*, now() as salvo_em from un
 create table backup_contexto_0153_20261208 as select a.*, now() as salvo_em from unit_automacoes a where a.unit_id = $SQL_UNIDADE and a.automacao = 'chatwoot-contexto-paciente';
 
 -- 3) A caixa 10 como WhatsApp oficial (cloud) de Parauapebas, com o número e a WABA PRÓPRIOS do 0153.
-insert into unit_chatwoot_caixa (caixa_id, unit_id, tipo, kapso_phone_number_id, waba_id)
-values ($CAIXA, $SQL_UNIDADE, 'cloud', '$NUMERO_KAPSO', '$WABA');
+-- A LISTA de automações da caixa vai gravada JUNTO: sem ela a caixa rodaria tudo o que a unidade tem ligado (régua, rotinas, alertas...).
+insert into unit_chatwoot_caixa (caixa_id, unit_id, tipo, kapso_phone_number_id, waba_id, automacoes)
+values ($CAIXA, $SQL_UNIDADE, 'cloud', '$NUMERO_KAPSO', '$WABA', '$LISTA_JSON'::jsonb);
 $contexto_sql
 
 -- 4) Uma linha no histórico da unidade.
 insert into unit_change_log (id, unit_id, category, summary, details, author, created_at)
 values (gen_random_uuid()::text, $SQL_UNIDADE, 'config',
-  'Caixa $CAIXA (WhatsApp anúncios, 94 8442-0153) cadastrada com número e WABA próprios: a Sofia passa a atender por ela',
-  'Backup do antes: backup_caixa_0153_20261208 e backup_contexto_0153_20261208. Desfazer: bash ops/sofia-0153-joao.sh desfazer --confirmo. Chave do contexto por paciente: ${CONTEXTO:-desligada}.',
+  'Caixa $CAIXA (WhatsApp anúncios, 94 8442-0153) cadastrada com número e WABA próprios: a Sofia passa a atender por ela; só as automações da lista rodam nela',
+  'Lista de automações da caixa: $LISTA_JSON. Backup do antes: backup_caixa_0153_20261208 e backup_contexto_0153_20261208. Desfazer: bash ops/sofia-0153-joao.sh desfazer --confirmo. Chave do contexto por paciente: ${CONTEXTO:-como estava}.',
   'claude (pedido do João, 08/12/2026)', now());
 
 -- 5) Prova.
-select caixa_id, tipo, kapso_phone_number_id, waba_id, prefixo_modelos from unit_chatwoot_caixa where unit_id = $SQL_UNIDADE order by caixa_id;
+select caixa_id, tipo, kapso_phone_number_id, waba_id, prefixo_modelos, automacoes from unit_chatwoot_caixa where unit_id = $SQL_UNIDADE order by caixa_id;
 select automacao, estado from unit_automacoes where unit_id = $SQL_UNIDADE and automacao = 'chatwoot-contexto-paciente';
 
 commit;
@@ -194,16 +233,11 @@ commit;
     if sql_agente "begin; $pre commit;" ro >/dev/null 2>"$ERRO_TMP"; then echo "PRÉ-CONDIÇÕES DO BANCO: OK (a migration rodou, a caixa $CAIXA ainda não existe, não há backup antigo)"; else echo "PRÉ-CONDIÇÕES DO BANCO: FALHOU — $(grep -m1 'ERROR' "$ERRO_TMP" | sed 's/^ERROR: *//')"; fi
     rm -f "$ERRO_TMP"
     if numero_na_lista; then echo "LISTA DO KAPSO: OK"; else echo "LISTA DO KAPSO: FALHOU — KAPSO_PHONE_NUMBER_IDS não tem o número do 0153"; fi
-    [ "$(sql_agente "select count(*) from unit_automacoes where unit_id = $SQL_UNIDADE and automacao like 'chatwoot-%' and estado = 'ligado';" ro | sed -n '3p' | tr -d ' ')" -gt 0 ] && echo "AUTOMAÇÕES: há chatwoot-* ligadas em Parauapebas; o aplicar exige --aceito-automacoes (leia o «medir»)"
+    echo "LISTA QUE SERIA GRAVADA NA CAIXA $CAIXA: $LISTA_JSON (só estas rodam nela)"
     return 0
   fi
-  if [ "$ACEITO_AUTOMACOES" != 1 ]; then
-    echo "RECUSO: cadastrar a caixa $CAIXA liga para ela TODAS as automações chatwoot-* que estão «ligado» em Parauapebas (régua, rotinas de ex-lead/esquecidos/aniversário, demora, alertas, CAPI…)."
-    echo "        Leia o «medir» e, se for isso mesmo, rode de novo com --aceito-automacoes."
-    exit 1
-  fi
   numero_na_lista || { echo "RECUSO: KAPSO_PHONE_NUMBER_IDS está preenchida no contêiner e NÃO tem $NUMERO_KAPSO: a mídia e o referral do 0153 não passariam. Ponha o número na variável do serviço e rode de novo."; exit 1; }
-  echo "== aplicar: cadastrando a caixa $CAIXA =="
+  echo "== aplicar: cadastrando a caixa $CAIXA só com: ${LISTA[*]} =="
   sql_agente "$sql"
   if [ "$SEM_ROBO" = 1 ]; then
     echo "== --sem-robo: a Sofia NÃO foi ligada na caixa $CAIXA. Quando quiser: bash ops/sofia-0153-joao.sh robo =="

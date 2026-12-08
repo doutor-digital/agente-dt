@@ -15,8 +15,7 @@
  */
 import { logger } from './logger.js';
 import { chamar, type ContextoChatwoot, type SessaoDoChatwoot } from '../mcp-remoto/chatwoot.js';
-import { CAIXAS_REGUA } from './chatwoot-regua.js';
-import { ehUsuarioCelular } from './chatwoot-unidades.js';
+import { caixasDaAutomacao, ehUsuarioCelular } from './chatwoot-unidades.js';
 import { ehMensagemDeEspera } from './crm-demora/marca.js';
 
 export const ETIQUETA_PAUSA = 'ia-pausada';
@@ -41,7 +40,8 @@ const numero = (v: unknown): number | null => {
 };
 
 /** `message_created` de saída feita por gente (Chatwoot ou celular), pública, numa caixa do mapa → pausa; senão null. */
-export function eventoDePausa(corpo: any, caixas: Readonly<Record<number, string>> = CAIXAS_REGUA): EventoDePausa | null {
+// o pausar/reativar acompanha a SOFIA: vale nas caixas em que ela atende (`chatwoot-ia`), e nas outras nem se pausa o que ela nunca falou
+export function eventoDePausa(corpo: any, caixas: Readonly<Record<number, string>> = caixasDaAutomacao('chatwoot-ia')): EventoDePausa | null {
   if (corpo?.event !== 'message_created') return null;
   const tipo = corpo?.message_type;
   if (!(tipo === 'outgoing' || tipo === 1)) return null;
@@ -85,7 +85,7 @@ export function virouResolvida(corpo: any): boolean {
  * Incidente de 30/11/2026 (conversa 104): a pausa gravava a etiqueta, o aviso «resolved + ia-pausada» voltava, a pausa era desfeita no mesmo segundo
  * (duas vezes: etiqueta e atributo) e a Sofia atendeu paciente com a sessão marcada.
  */
-export function eventoDeReativacao(corpo: any, caixas: Readonly<Record<number, string>> = CAIXAS_REGUA): { conversa: number } | null {
+export function eventoDeReativacao(corpo: any, caixas: Readonly<Record<number, string>> = caixasDaAutomacao('chatwoot-ia')): { conversa: number } | null {
   if (corpo?.event !== 'conversation_updated' && corpo?.event !== 'conversation_status_changed') return null;
   if (!virouResolvida(corpo)) return null;
   const conversa = numero(corpo?.id);

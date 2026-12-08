@@ -2046,6 +2046,9 @@ model UnitChatwootCaixa {
   wabaId String? @map("waba_id")
   /// Prefixo dos modelos NESTA caixa (opcional, ex.: "parau_"): os modelos moram na WABA da caixa. Vazio = o da unidade.
   prefixoModelos String? @map("prefixo_modelos")
+  /// AUTOMAÇÕES DESTA CAIXA (opcional, JSON: lista de ids do catálogo). NULL = todas as automações da unidade valem na caixa (as caixas de sempre). Lista = SÓ as listadas.
+  /// É jsonb e não TEXT[] de propósito: o Prisma não distingue NULL de lista VAZIA numa lista escalar, e «vazia» e «sem restrição» são coisas opostas aqui.
+  automacoes Json? @map("automacoes")
 
   config UnitChatwoot @relation(fields: [unitId], references: [unitId], onDelete: Cascade)
 

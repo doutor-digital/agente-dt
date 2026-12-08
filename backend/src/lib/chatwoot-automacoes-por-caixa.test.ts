@@ -1,0 +1,268 @@
+/**
+ * Automações POR CAIXA. A caixa nova (o 0153) nasce SÓ com a Sofia e o contexto por paciente: régua, rotinas, alertas, CAPI, vigia, demora, tarefas, avisos,
+ * disparos e agenda não rodam nela — nem em «só no papel». As caixas de sempre (sem lista) ficam IGUAIS. Números e ids abaixo são inventados.
+ */
+import { test, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  aplicarConfigs,
+  AUTOMACOES_POR_CAIXA,
+  automacaoNaCaixa,
+  automacoesDaCaixa,
+  caixasCloudDaAutomacao,
+  caixasDaAutomacao,
+  CAIXAS_CAPI,
+  CAIXAS_CLOUD,
+  CAIXAS_REGUA,
+  configDaLinha,
+  numerosDoKapsoConfigurados,
+  SEMENTE_PARAUAPEBAS,
+  type ConfigChatwootUnidade,
+  type LinhaDoBanco,
+} from './chatwoot-unidades.js';
+import { AUTOMACOES } from './automacoes.js';
+import { mensagemDoPaciente } from './chatwoot-ia.js';
+import { ETIQUETA_PAUSA, eventoDePausa, eventoDeReativacao } from './chatwoot-pausa.js';
+import { ETIQUETA_SOFIA_ATENDENDO, eventoDeAtendimento } from './chatwoot-sofia-atendendo.js';
+import { mensagemParaConsultar } from './kapso-referral.js';
+
+const SLUG = SEMENTE_PARAUAPEBAS.slug;
+const NUMERO_ANUNCIOS = '5550001112223334';
+const WABA_ANUNCIOS = '7770001112223334';
+
+const comLista = (automacoes: readonly string[] | null): ConfigChatwootUnidade => ({
+  ...SEMENTE_PARAUAPEBAS,
+  caixas: [...SEMENTE_PARAUAPEBAS.caixas, { id: 10, tipo: 'cloud', kapsoPhoneNumberId: NUMERO_ANUNCIOS, wabaId: WABA_ANUNCIOS, ...(automacoes ? { automacoes } : {}) }],
+});
+const SO_SOFIA = ['chatwoot-ia', 'chatwoot-contexto-paciente'] as const;
+
+afterEach(() => aplicarConfigs([SEMENTE_PARAUAPEBAS]));
+
+const copia = () => ({ regua: { ...CAIXAS_REGUA } as Record<number, string>, cloud: [...CAIXAS_CLOUD].sort((a, b) => a - b), capi: JSON.parse(JSON.stringify(CAIXAS_CAPI)) as Record<number, unknown> });
+
+test('sem lista: as caixas 2, 3 e 4 ficam IGUAIS, byte a byte (com ou sem a caixa 10 ao lado)', () => {
+  aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  const antes = copia();
+  assert.equal(JSON.stringify(antes.regua), JSON.stringify({ 2: SLUG, 3: SLUG }));
+  assert.deepEqual(antes.cloud, [3]);
+  // o mapa por automação das caixas sem lista é EXATAMENTE o mapa de sempre, para qualquer automação
+  for (const id of ['chatwoot-regua', 'chatwoot-ia', 'chatwoot-capi', 'qualquer-coisa']) assert.deepEqual(caixasDaAutomacao(id), antes.regua, id);
+  assert.deepEqual([...caixasCloudDaAutomacao('chatwoot-origem')], [3]);
+  assert.equal(automacaoNaCaixa(3, 'chatwoot-regua'), true, 'caixa 3 (NULL) roda tudo');
+  assert.equal(automacaoNaCaixa(2, 'chatwoot-demora'), true);
+  assert.equal(automacaoNaCaixa(4, 'chatwoot-regua'), false, 'histórico não fala com paciente');
+  assert.equal(automacaoNaCaixa(999, 'chatwoot-ia'), false, 'caixa de ninguém');
+  assert.equal(automacoesDaCaixa(3), null);
+
+  aplicarConfigs([comLista(SO_SOFIA)]);
+  const depois = copia();
+  for (const caixa of [2, 3]) {
+    assert.equal(depois.regua[caixa], antes.regua[caixa], `régua ${caixa}`);
+    assert.deepEqual(depois.capi[caixa], antes.capi[caixa], `capi ${caixa}`);
+  }
+  assert.ok(depois.cloud.includes(3));
+});
+
+test('caixa 10 com a lista {Sofia, contexto}: fora de régua, rotinas, alertas, CAPI, vigia, demora, tarefas, avisos, disparos e agenda', () => {
+  aplicarConfigs([comLista(SO_SOFIA)]);
+  // os mapas que TODOS os workers e telas leem não têm a caixa 10
+  assert.equal(CAIXAS_REGUA[10], undefined, 'régua, rotinas, alertas, vigia, demora, tarefas, agenda, disparos, avisos');
+  assert.equal(CAIXAS_CLOUD.has(10), false);
+  assert.equal(CAIXAS_CAPI[10], undefined, 'CAPI');
+  // a Sofia e o contexto, sim
+  assert.equal(caixasDaAutomacao('chatwoot-ia')[10], SLUG);
+  assert.equal(automacaoNaCaixa(10, 'chatwoot-contexto-paciente'), true);
+  // NENHUMA outra automação do catálogo roda na caixa 10
+  const rodam = AUTOMACOES.map((a) => a.id).filter((id) => automacaoNaCaixa(10, id));
+  assert.deepEqual(rodam.sort(), [...SO_SOFIA].sort());
+  assert.deepEqual(automacoesDaCaixa(10), [...SO_SOFIA]);
+  // o número do 0153 segue na lista da mídia e do referral (a Sofia precisa ler o áudio do paciente): ser «restrita» não tira o número
+  assert.ok(numerosDoKapsoConfigurados().includes(NUMERO_ANUNCIOS));
+});
+
+test('a lista só liga o que está nela: --com chatwoot-capi põe a caixa no CAPI (WABA própria) e em mais nada', () => {
+  aplicarConfigs([comLista([...SO_SOFIA, 'chatwoot-capi'])]);
+  assert.deepEqual(CAIXAS_CAPI[10], { slug: SLUG, waba: WABA_ANUNCIOS, propria: true });
+  assert.equal(CAIXAS_REGUA[10], undefined);
+  assert.equal(CAIXAS_CLOUD.has(10), false);
+  assert.deepEqual(caixasDaAutomacao('chatwoot-regua')[10], undefined);
+  // id fora de AUTOMACOES_POR_CAIXA na lista não liga nada (o ponto de entrada não olha a lista)
+  aplicarConfigs([comLista([...SO_SOFIA, 'chatwoot-regua'])]);
+  assert.equal(CAIXAS_REGUA[10], undefined, 'régua não está entre as que a lista consegue ligar');
+  assert.ok(!(AUTOMACOES_POR_CAIXA as readonly string[]).includes('chatwoot-regua'));
+});
+
+test('as automações que a lista consegue ligar existem no catálogo', () => {
+  const ids = new Set(AUTOMACOES.map((a) => a.id));
+  for (const id of AUTOMACOES_POR_CAIXA) assert.ok(ids.has(id), `${id} não está no catálogo`);
+});
+
+test('lista vazia = nada roda na caixa (nem a Sofia); coluna NULL = tudo roda', () => {
+  aplicarConfigs([comLista([])]);
+  assert.deepEqual(rodamNa(10), []);
+  aplicarConfigs([comLista(null)]);
+  assert.equal(CAIXAS_REGUA[10], SLUG, 'sem lista, a caixa 10 seria como a 3: TUDO roda (é por isso que o script grava a lista)');
+  assert.ok(rodamNa(10).length === AUTOMACOES.length);
+});
+const rodamNa = (caixa: number) => AUTOMACOES.map((a) => a.id).filter((id) => automacaoNaCaixa(caixa, id));
+
+test('do banco: coluna NULL não muda nada; lista vira lista; lixo na lista é descartado (nunca derruba a unidade)', () => {
+  const base = { ...SEMENTE_PARAUAPEBAS, unitId: 'u1', unit: { slug: SLUG } } as unknown as LinhaDoBanco;
+  const l: LinhaDoBanco = {
+    ...base,
+    caixas: [
+      { caixaId: 3, tipo: 'cloud', instanciaEvolution: null, automacoes: null },
+      { caixaId: 10, tipo: 'cloud', instanciaEvolution: null, automacoes: ['chatwoot-ia', ' chatwoot-contexto-paciente ', 'chatwoot-ia', 'X Y', '', '../../etc'] as string[] },
+      { caixaId: 11, tipo: 'cloud', instanciaEvolution: null },
+    ],
+  };
+  const c = configDaLinha(l);
+  assert.deepEqual(c.caixas[0], { id: 3, tipo: 'cloud', instanciaEvolution: null }, 'NULL: idêntica à de antes (sem a chave)');
+  assert.deepEqual(c.caixas[1]!.automacoes, ['chatwoot-ia', 'chatwoot-contexto-paciente']);
+  assert.ok(!('automacoes' in c.caixas[2]!));
+});
+
+// ── os pontos de entrada da Sofia respeitam a lista ───────────────────────────────────────────────
+
+const msg = (caixa: number) => ({ event: 'message_created', message_type: 'incoming', private: false, id: 77, conversation: { id: 500, inbox_id: caixa }, sender: { id: 9 } });
+
+test('a Sofia atende na caixa 10 SÓ se a lista tem chatwoot-ia; na 3 atende sempre', () => {
+  aplicarConfigs([comLista(SO_SOFIA)]);
+  assert.equal(mensagemDoPaciente(msg(10))?.slug, SLUG);
+  assert.equal(mensagemDoPaciente(msg(3))?.slug, SLUG);
+  aplicarConfigs([comLista(['chatwoot-contexto-paciente'])]);
+  assert.equal(mensagemDoPaciente(msg(10)), null, 'sem chatwoot-ia na lista a Sofia não atende');
+  assert.equal(mensagemDoPaciente(msg(3))?.slug, SLUG);
+});
+
+test('pausar quando a equipe responde, reativar ao resolver e «Sofia atendendo» acompanham a Sofia na caixa 10', () => {
+  const resposta = (caixa: number) => ({ event: 'message_created', message_type: 'outgoing', private: false, conversation: { id: 500, inbox_id: caixa }, sender: { id: 11, type: 'user', name: 'Ana' } });
+  const resolvida = (caixa: number) => ({ event: 'conversation_updated', status: 'resolved', id: 500, inbox_id: caixa, labels: [ETIQUETA_PAUSA], changed_attributes: [{ status: { previous_value: 'open', current_value: 'resolved' } }] });
+  const atendendo = (caixa: number) => ({ event: 'conversation_updated', status: 'open', id: 500, inbox_id: caixa, labels: [ETIQUETA_SOFIA_ATENDENDO] });
+  aplicarConfigs([comLista(SO_SOFIA)]);
+  assert.equal(eventoDePausa(resposta(10))?.conversa, 500);
+  assert.equal(eventoDeReativacao(resolvida(10))?.conversa, 500);
+  assert.equal(eventoDeAtendimento(atendendo(10), undefined, { recolherSempre: true })?.conversa, 500);
+  // sem a Sofia na lista, nada disso acontece na caixa 10 (e a 3 não muda)
+  aplicarConfigs([comLista(['chatwoot-capi'])]);
+  assert.equal(eventoDePausa(resposta(10)), null);
+  assert.equal(eventoDeReativacao(resolvida(10)), null);
+  assert.equal(eventoDeAtendimento(atendendo(10), undefined, { recolherSempre: true }), null);
+  assert.equal(eventoDePausa(resposta(3))?.conversa, 500);
+});
+
+test('anúncio/origem (referral do Kapso) na caixa 10 só com chatwoot-origem na lista', () => {
+  const corpo = { event: 'message_created', message_type: 'incoming', private: false, source_id: 'wamid.ABCDEFGHIJKLMNOP', conversation: { id: 500, inbox_id: 10 }, sender: { id: 9 } };
+  aplicarConfigs([comLista(SO_SOFIA)]);
+  assert.equal(mensagemParaConsultar(corpo, caixasCloudDaAutomacao('chatwoot-origem')), null);
+  aplicarConfigs([comLista([...SO_SOFIA, 'chatwoot-origem'])]);
+  assert.equal(mensagemParaConsultar(corpo, caixasCloudDaAutomacao('chatwoot-origem'))?.caixa, 10);
+});
+
+// ── os workers que varrem caixas ───────────────────────────────────────────────────────────────
+
+test('o CAPI e a agenda varrem as caixas do mapa: a 10 (só Sofia) não é varrida; a 3 continua', async () => {
+  const { criarContextoChatwoot, contaChatwootDoAmbiente } = await import('../mcp-remoto/chatwoot.js');
+  const { _semearParaTeste, _esquecerOBancoParaTeste } = await import('./automacoes-estado.js');
+  const { varrerCapi } = await import('./chatwoot-capi.js');
+  const { varrerAgenda } = await import('./chatwoot-agenda.js');
+  const ENV = { CHATWOOT_API_TOKEN: 'tk-do-ambiente', CHATWOOT_CONTA_ID: '1', CHATWOOT_URL: 'https://crm.exemplo.test' } as NodeJS.ProcessEnv;
+  const ctx = criarContextoChatwoot(contaChatwootDoAmbiente(ENV));
+  try {
+    _semearParaTeste([
+      { slug: SLUG, automacao: 'chatwoot-capi', estado: 'ligado' },
+      { slug: SLUG, automacao: 'chatwoot-agenda', estado: 'ligado' },
+    ]);
+    aplicarConfigs([comLista(SO_SOFIA)]);
+    const caixasCapi: number[] = [];
+    await varrerCapi(ctx, { armazem: {} as never, meta: {} as never, tokens: new Map(), e: ENV, ciclo: (async (_d: unknown, caixa: number) => void caixasCapi.push(caixa)) as never });
+    assert.deepEqual(caixasCapi, [3]);
+    const caixasAgenda: number[] = [];
+    await varrerAgenda(ctx, (async (_c: unknown, caixa: number) => void caixasAgenda.push(caixa)) as never, { ...ENV, CHATWOOT_AGENDA_SLUGS: SLUG });
+    assert.deepEqual(caixasAgenda.sort((a, b) => a - b), [2, 3]);
+    // com o CAPI listado, a 10 entra no CAPI (e continua fora da agenda)
+    aplicarConfigs([comLista([...SO_SOFIA, 'chatwoot-capi'])]);
+    caixasCapi.length = 0;
+    caixasAgenda.length = 0;
+    await varrerCapi(ctx, { armazem: {} as never, meta: {} as never, tokens: new Map(), e: ENV, ciclo: (async (_d: unknown, caixa: number) => void caixasCapi.push(caixa)) as never });
+    await varrerAgenda(ctx, (async (_c: unknown, caixa: number) => void caixasAgenda.push(caixa)) as never, { ...ENV, CHATWOOT_AGENDA_SLUGS: SLUG });
+    assert.deepEqual(caixasCapi.sort((a, b) => a - b), [3, 10]);
+    assert.deepEqual(caixasAgenda.sort((a, b) => a - b), [2, 3]);
+  } finally {
+    _esquecerOBancoParaTeste();
+  }
+});
+
+// ── a trava de auditoria: ninguém passa a varrer caixas sem decidir como a lista vale ──────────────────
+
+/**
+ * Todo arquivo que lê `CAIXAS_REGUA`, `CAIXAS_CLOUD` ou `CAIXAS_CAPI` está aqui, CONFERIDO: a caixa com lista de automações fica FORA desses mapas (default: não roda);
+ * só entra nos pontos que pedem `caixasDaAutomacao(<id>)`/`automacaoNaCaixa`. Se este teste falhar porque apareceu um arquivo novo, ele varre caixas: decida se a caixa
+ * restrita deve (ou não) entrar nele e ponha o arquivo aqui. Se falhar porque um arquivo SUMIU da lista, atualize-a.
+ */
+const CONFERIDOS = [
+  // fora da caixa com lista (os mapas não a trazem): workers e robôs
+  'lib/caixa-vigia-envio.ts', // aviso de envio parado
+  'lib/caixa-vigia.ts', // vigia
+  'lib/chatwoot-agenda.ts', // agenda
+  'lib/chatwoot-capi.ts', // CAPI: CAIXAS_CAPI só traz a caixa com lista se `chatwoot-capi` está nela
+  'lib/chatwoot-convite-whatsapp.ts', // convite ao WhatsApp / origem do texto pronto
+  'lib/chatwoot-etiquetas.ts', // botão «Perdido»
+  'lib/chatwoot-regua-worker.ts', // régua, rotinas, alertas internos
+  'lib/chatwoot-resolver.ts', // resolver sem etapa
+  'lib/crm-avisos-conteudo/aviso.ts', // avisos pelo conteúdo
+  'lib/crm-avisos-conteudo/fila.ts',
+  'lib/crm-demora-worker.ts', // demora, menção
+  'lib/crm-tarefas/ciclo.ts', // tarefas
+  'lib/disparo/chatwoot/onda.ts', // disparos
+  'lib/disparo/chatwoot/porto.ts',
+  'lib/robos-estado.ts', // tela «Robôs»
+  // telas e extensão (a pessoa abre a conversa; não é robô): a caixa com lista não aparece nelas até listar
+  'controllers/aprendizados.controller.ts',
+  'controllers/assistente.controller.ts',
+  'controllers/disparos.controller.ts',
+  'controllers/extensao.controller.ts',
+  'controllers/funil.controller.ts',
+  'controllers/robos.controller.ts',
+  'controllers/tarefas.controller.ts',
+  // pontos de entrada que PEDEM a lista (a Sofia e o que a acompanha)
+  'lib/chatwoot-ia.ts', // caixasDaAutomacao / automacaoNaCaixa; o formulário segue nos mapas (não é a Sofia)
+  'lib/kapso-referral.ts', // o webhook passa caixasCloudDaAutomacao('chatwoot-origem')
+  // scripts de manutenção rodados à mão
+  'scripts/preencher-campos-crm.ts',
+  'scripts/previa-regua.ts',
+  'scripts/referral-do-crm-retroativo.ts',
+  'scripts/sofia-aberta-retroativo.ts',
+  // definição e reexportação
+  'lib/chatwoot-regua.ts',
+  'lib/chatwoot-unidades.ts',
+];
+
+function arquivos(dir: string, saida: string[] = []): string[] {
+  for (const nome of readdirSync(dir)) {
+    const p = join(dir, nome);
+    if (statSync(p).isDirectory()) arquivos(p, saida);
+    else if (p.endsWith('.ts') && !p.endsWith('.test.ts')) saida.push(p);
+  }
+  return saida;
+}
+
+test('auditoria: a lista de arquivos que varrem as caixas é a conferida (arquivo novo = decidir como a lista vale nele)', () => {
+  const raiz = join(process.cwd(), 'src');
+  const achados = arquivos(raiz)
+    .filter((p) => /\b(CAIXAS_REGUA|CAIXAS_CLOUD|CAIXAS_CAPI)\b/.test(readFileSync(p, 'utf8')))
+    .map((p) => p.slice(raiz.length + 1).split('\\').join('/'))
+    .sort();
+  assert.deepEqual(achados, [...CONFERIDOS].sort());
+});
+
+test('o script do João aceita exatamente as automações que a lista da caixa consegue ligar, e grava a lista junto da caixa', () => {
+  const script = readFileSync(join(process.cwd(), '..', 'ops', 'sofia-0153-joao.sh'), 'utf8');
+  const permitidas = /^PERMITIDAS=\(([^)]*)\)/m.exec(script)?.[1]?.trim().split(/\s+/).sort();
+  assert.deepEqual(permitidas, [...AUTOMACOES_POR_CAIXA].sort());
+  assert.match(script, /^LISTA=\(chatwoot-ia chatwoot-contexto-paciente\)/m, 'o padrão da caixa 10: só a Sofia e o contexto');
+  assert.match(script, /insert into unit_chatwoot_caixa \([^)]*automacoes\)\s*values \([^)]*'\$LISTA_JSON'::jsonb\)/, 'a lista é gravada no MESMO insert da caixa');
+  assert.ok(!script.includes('--aceito-automacoes'), 'o aplicar padrão não exige mais aceite de automações');
+});
