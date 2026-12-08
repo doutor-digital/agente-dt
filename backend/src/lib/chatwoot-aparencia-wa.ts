@@ -221,6 +221,16 @@ ${P} :is([data-dd-enviar],.reply-box .right-wrap button[type=submit]){font-size:
 ${P} .reply-box__top .resizable-editor-split,${P} .reply-box__top .editor-mount,${P} .reply-box__top .ProseMirror-menubar-wrapper,${P} .reply-box__top > div{height:auto!important;min-height:0!important}
 ${P} .reply-box__top .ProseMirror{flex:0 0 auto!important}
 ${P} .reply-box__top .ProseMirror p{margin:0!important}
+${P} .reply-box__top .ProseMirror p + p{margin-top:8px!important}
+/* responder uma mensagem: a citação «Respondendo a» fica em cima, largura toda; texto e ícones na linha de baixo */
+${P} .reply-box__top:has(> .reply-editor){flex-wrap:wrap!important;align-items:stretch!important;row-gap:2px;padding-top:6px!important}
+${P} .reply-box__top > .reply-editor{flex:0 0 100%!important;width:100%!important;order:-1;margin:0!important;background:#f0f2f5!important;border-left:4px solid #06cf9c!important;border-radius:8px!important;padding:6px 4px 6px 10px!important;color:#54656f!important}
+${P} .reply-box__top:has(> .reply-editor) > .input{flex:1 1 100%!important}
+@media (min-width:768px){
+${P} .reply-box:has(.reply-box__top > .reply-editor) .left-wrap > *{align-self:end!important;height:48px!important;min-height:48px!important;align-items:center!important;padding-top:0!important;padding-bottom:0!important;margin-bottom:0!important}
+${P} .reply-box:has(.reply-box__top > .reply-editor) .left-wrap > .file-uploads{display:flex!important}
+${P} .reply-box:has(.reply-box__top > .reply-editor) .right-wrap{align-self:end!important;height:48px!important;align-items:center!important}
+}
 /* celular: pílula + enviar numa linha, ícones embaixo */
 @media (max-width:767px){
 ${P} .reply-box{grid-template-columns:minmax(0,1fr) auto!important;padding:4px 8px 8px!important}
@@ -347,13 +357,9 @@ ${P} .reply-box:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap > *{he
 ${P} .reply-box:not(:has(.reply-box__top .cursor-not-allowed)) > .reply-box__top{padding-top:0!important;padding-bottom:0!important;min-height:48px!important}
 ${P} .reply-box:not(:has(.reply-box__top .cursor-not-allowed)) > .reply-box__top .input{min-height:48px!important;display:flex!important;align-items:center!important}
 ${P} .reply-box:not(:has(.reply-box__top .cursor-not-allowed)) .right-wrap{align-items:center!important}
-/* responder uma mensagem: a citação «Respondendo a» fica em cima, largura toda; texto e ícones na linha de baixo */
-${P} .reply-box__top:has(> .reply-editor){flex-wrap:wrap!important;align-items:stretch!important;row-gap:2px;padding-top:6px!important}
-${P} .reply-box__top > .reply-editor{flex:0 0 100%!important;width:100%!important;order:-1;margin:0!important;background:#f0f2f5!important;border-left:4px solid #06cf9c!important;border-radius:8px!important;padding:6px 4px 6px 10px!important;color:#54656f!important}
-${P} .reply-box__top:has(> .reply-editor) > .input{flex:1 1 100%!important}
-${P} .reply-box:has(.reply-box__top > .reply-editor) .left-wrap > *{align-self:end!important;height:48px!important;min-height:48px!important;align-items:center!important;padding-top:0!important;padding-bottom:0!important;margin-bottom:0!important}
-${P} .reply-box:has(.reply-box__top > .reply-editor) .left-wrap > .file-uploads{display:flex!important}
-${P} .reply-box:has(.reply-box__top > .reply-editor) .right-wrap{align-self:end!important;height:48px!important;align-items:center!important}
+${P} .reply-box:not(:has(.reply-box__top .cursor-not-allowed)) > .reply-box__top:has(> .reply-editor){padding-top:6px!important}
+${P} .reply-box:not(:has(.reply-box__top .cursor-not-allowed)):has(.reply-box__top > .reply-editor) .left-wrap > *{align-items:flex-end!important}
+${P} .reply-box:not(:has(.reply-box__top .cursor-not-allowed)):has(.reply-box__top > .reply-editor) .right-wrap{align-items:flex-end!important}
 ${P} :is([data-dd-enviar],.reply-box .right-wrap button[type=submit]){opacity:1!important}
 ${P} .reply-box__top .input:not(.cursor-not-allowed) .ProseMirror p.empty-node::before{content:"Mensagem"!important}
 /* lista como o app */

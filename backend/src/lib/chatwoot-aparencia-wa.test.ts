@@ -496,3 +496,38 @@ test('APARÊNCIA lógica (celular): o telefone no jeito do Android e o reconheci
   assert.equal(L.ehIos('Mozilla/5.0 (Linux; Android 14; Poco C85) Chrome/131', 'Linux armv8l', 5), false);
   assert.equal(L.ehIos(undefined, undefined, undefined), false);
 });
+
+test('APARÊNCIA CSS (rodapé): pílula de 1 linha sem margem no <p>, parágrafos colados com respiro; «Respondendo a» em cima do texto em QUALQUER largura e os ícones presos na linha do texto (computador e celular, cada um no seu @media)', () => {
+  // em qual @media cada linha do CSS cai (null = fora de @media). Uma linha «@media … { … }» inteira não abre bloco.
+  const ondeEsta = new Map<string, string | null>();
+  let bloco: string | null = null;
+  for (const l of CSS_APARENCIA_WA.split('\n')) {
+    if (l.startsWith('@media') && l.trim().endsWith('{')) { bloco = l.slice(0, l.indexOf('{')).trim(); continue; }
+    if (l === '}') { bloco = null; continue; }
+    ondeEsta.set(l, bloco);
+  }
+  const achar = (trecho: string) => [...ondeEsta.entries()].filter(([l]) => l.includes(trecho));
+  const uma = (trecho: string) => { const a = achar(trecho); assert.equal(a.length, 1, `uma regra com ${trecho}`); return a[0]; };
+
+  assert.equal(uma(`${P} .reply-box__top .ProseMirror p{margin:0!important}`)[1], null, 'a pílula de 44 px vale no computador');
+  assert.match(uma('.ProseMirror p + p{')[0], /margin-top:8px/);
+  for (const t of [`${P} .reply-box__top:has(> .reply-editor){`, `${P} .reply-box__top > .reply-editor{`, `${P} .reply-box__top:has(> .reply-editor) > .input{`]) {
+    assert.equal(uma(t)[1], null, `${t} vale em qualquer largura (não pode cair no bloco do celular)`);
+  }
+  const [citacao] = uma(`${P} .reply-box__top > .reply-editor{`);
+  assert.match(citacao, /flex:0 0 100%!important/);
+  assert.match(citacao, /order:-1/);
+  assert.match(uma(`${P} .reply-box__top:has(> .reply-editor){`)[0], /flex-wrap:wrap!important/);
+  // computador: ícones e enviar com 48 px no pé da pílula
+  const pc = achar('.reply-box:has(.reply-box__top > .reply-editor) ');
+  assert.equal(pc.length, 3);
+  for (const [l, b] of pc) assert.equal(b, '@media (min-width:768px)', l.slice(0, 80));
+  assert.match(pc.find(([l]) => l.includes('.left-wrap > *{'))![0], /align-self:end!important;height:48px/);
+  // celular: a :has() junto do :not() do bloco do celular, senão perde para o align-items:center de lá
+  const cel = achar(':not(:has(.reply-box__top .cursor-not-allowed)):has(.reply-box__top > .reply-editor)');
+  assert.equal(cel.length, 2);
+  for (const [l, b] of cel) { assert.equal(b, '@media (max-width:767px)'); assert.match(l, /align-items:flex-end!important/); }
+  const ordem = CSS_APARENCIA_WA.indexOf.bind(CSS_APARENCIA_WA);
+  assert.ok(ordem(cel[0][0]) > ordem('.left-wrap > *{height:auto!important;min-height:48px!important;align-items:center!important'), 'a do celular vem depois da que centraliza');
+  assert.equal(uma('> .reply-box__top:has(> .reply-editor){padding-top:6px')[1], '@media (max-width:767px)');
+});
