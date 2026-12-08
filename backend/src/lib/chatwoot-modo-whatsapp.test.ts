@@ -2039,6 +2039,15 @@ test('NÃO É PACIENTE: DESFAZER reabre, tira SÓ as etiquetas que ele pôs e de
   assert.equal(srv.estado.status, 'open');
   assert.equal(srv.estado.atributos.etapa, 'Novo lead');
   assert.ok(!('motivo_nao_agendamento' in srv.estado.atributos), 'o motivo que ele pôs sai também');
+  // conversa que estava «pendente» volta pendente, não «aberta»
+  const p2 = montarNp({ etapa: 'Novo lead' });
+  p2.srv.estado.status = 'pending';
+  etapaNo(p2.n).firstChild!.click(); await esperar();
+  itemNp(p2.n).click(); await esperar();
+  itens(p2.n)[1]!.click(); await esperar();
+  assert.equal(p2.srv.estado.status, 'resolved');
+  desfazerNo(p2.n).filhos[1]!.click(); await esperar();
+  assert.equal(p2.srv.estado.status, 'pending', 'volta ao status de ANTES');
   assert.equal(avisoNo(n).textContent, 'Desfeito.');
 });
 

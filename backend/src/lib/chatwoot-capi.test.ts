@@ -231,10 +231,18 @@ test('«nao-paciente» nunca vira evento para a Meta, nem se a etapa dele for me
   }
   assert.equal(t.enviados.length, 0);
   assert.deepEqual(t.buscasDeClique, [], 'nem lê o clique do anúncio');
-  assert.equal(t.linhas.filter((l) => l.conversationId === 10).length, 0, 'e não deixa nenhuma linha dela: se a marca sair, a conversa começa do zero');
-  // controle: a MESMA conversa sem a etiqueta manda
-  t.estado.conversas = [marcada({ etapa: 'Agendado' }, [])];
+  assert.ok(t.linhas.filter((l) => l.conversationId === 10 && l.regra.startsWith('capi:')).length === 0, 'e não grava nenhum resultado de envio dela');
+  assert.ok(t.linhas.filter((l) => l.conversationId === 10 && l.regra.startsWith('capi-visto:')).every((l) => l.modo === 'inicial'), 'a entrada é anotada como «inicial»');
+  // a marca sai por engano: o que ela já tinha alcançado (Agendado, Compareceu, Purchase) NÃO vira conversão nova de hoje
+  t.estado.conversas = [marcada({ etapa: 'Fechou', fechou_tratamento: 'sim' }, [])];
+  await t.ciclo('ligado', min(55));
+  assert.equal(t.enviados.length, 0, 'sem a etiqueta, o que já tinha sido visto é «inicial» e não sai');
+  // controle: uma conversa SEM a etiqueta segue o caminho de sempre (AddToCart ao entrar em Agendado)
+  t.estado.cliques[11] = CLIQUE;
+  t.estado.conversas = [bruta(11, { etapa: 'Novo lead' })];
   await t.ciclo('ligado', min(60));
+  t.estado.conversas = [bruta(11, { etapa: 'Agendado' })];
+  await t.ciclo('ligado', min(70));
   assert.equal(t.enviados.length, 1, 'controle: sem a etiqueta o caminho de sempre funciona (AddToCart)');
 });
 

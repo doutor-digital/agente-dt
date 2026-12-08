@@ -59,6 +59,7 @@ import { fusoDaUnidade } from './fuso.js';
 import { hojeDaUnidade, resumoDaPassagem } from './chatwoot-resumo-passagem.js';
 import { diaDoTetoDaSofia } from './chatwoot-sofia-responde.js';
 import { ETIQUETA_NAO_PACIENTE, type TipoNaoPaciente } from './nao-paciente-tipos.js';
+import { telefoneDaEquipeDoRh } from './equipe-rh.js';
 import { marcarNaoPacienteNoChatwoot, type ResultadoNaoPacienteChatwoot } from './chatwoot-nao-paciente.js';
 import { ETAPAS_PROTEGIDAS, gravarEtapaDoResgate, motivoDeNaoResponder, passarParaEquipeNoChatwoot, rodarSofiaDoChatwoot, type Fala, type ModoDaSofia, type ResultadoDaSofia } from './chatwoot-sofia.js';
 
@@ -727,6 +728,12 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     logger.warn({ conversa: m.conversa }, `${ID_IA}: conversa sem telefone — a Sofia não responde`);
     return 'sem-telefone';
   }
+  // colaborador da casa (RH/Caixa): a equipe escrevendo no número da clínica nunca é lead. Só onde a chave `nao-paciente-tipos` está ligada; RH fora do ar = a Sofia segue
+  if (await telefoneDaEquipeDoRh(m.slug, lida.telefone)) {
+    logger.info({ conversa: m.conversa }, `${ID_IA}: o telefone é de um colaborador (RH) — a Sofia fica calada`);
+    info.motivo = 'telefone de colaborador (RH)';
+    return 'calada';
+  }
 
   // cartão ATIVO no Kommo da unidade: quem atende é o Kommo (decisão 31). Se não deu para conferir, não responde (melhor calar que duplicar).
   let cartao: { leadId: number } | null;
@@ -876,10 +883,16 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
         logger.warn({ err: String(err), conversa: m.conversa, tipo }, `${ID_IA}: não consegui mandar a resposta ao contato não-paciente`);
       }
     }
-    const marca = await p.marcarNaoPaciente?.(m.conversa, tipo, lida, unit).catch((err: unknown) => {
+    const marca = await p.marcarNaoPaciente?.(m.conversa, tipo, agoraLida ?? lida, unit).catch((err: unknown) => {
       logger.error({ err: String(err), conversa: m.conversa, tipo }, `${ID_IA}: não consegui marcar a conversa como não-paciente`);
       return null;
     });
+    // a marcação RECUSOU (a conversa virou de paciente enquanto a Sofia pensava: consulta marcada, vínculo na franquia): nada foi escrito e a Sofia segue atendendo; a equipe é avisada
+    if (marca?.desfecho === 'recusado') {
+      await p.nota(m.conversa, `⚠ A Sofia reconheceu «${tipo}» (não é paciente) mas a marcação foi RECUSADA: ${marca.recusa ?? 'a conversa é de paciente'}${saiu ? ' A resposta já tinha saído.' : ''} Nada foi marcado; confira a conversa.`).catch(() => undefined);
+      info.motivo = `não é paciente (${tipo}) — marcação recusada`;
+      return 'enviada';
+    }
     if (!marca || marca.desfecho === 'parcial') {
       await p.nota(m.conversa, `⚠ A Sofia reconheceu «${tipo}» (não é paciente) mas a marcação ficou incompleta${marca?.falhas.length ? ` (${marca.falhas.join('; ')})` : ''}. Ponha a etiqueta ${ETIQUETA_NAO_PACIENTE} e a etapa «Perdido» à mão.`).catch(() => undefined);
     }

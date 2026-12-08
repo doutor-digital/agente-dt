@@ -452,8 +452,9 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
     armazem.registrar({ caixa, conversationId, regra, chave, modo: modoDaLinha, texto, criadoEm: agora });
 
   for (const c of conversas) {
-    // «não é paciente» (candidato, fornecedor, equipe) nunca vira evento para a Meta, nem se a etapa dele for mexida à mão
-    if (c.etiquetas.includes(ETIQUETA_NAO_PACIENTE)) continue;
+    // «não é paciente» (candidato, fornecedor, equipe) nunca vira evento para a Meta, nem se a etapa dele for mexida à mão. A entrada continua sendo ANOTADA (como «inicial»): se a
+    // marca sair por engano, o que a conversa já tinha alcançado não vira conversão nova com a data de hoje
+    const naoPaciente = c.etiquetas.includes(ETIQUETA_NAO_PACIENTE);
     const eventos = eventosAlcancados(c.attrs);
     if (!eventos.length) continue;
     const minhas = porConversa.get(c.id) ?? new Map<string, LinhaCapi>();
@@ -467,7 +468,7 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
         // (`kommoCapiInicial`): os eventos que o estado importado já alcançava são «inicial» para sempre; o que a conversa alcançar DEPOIS (a equipe marca Agendado) é conversão nova e vale
         let visto = minhas.get(chaveDe(`capi-visto:${evento}`, 'v1'));
         if (!visto) {
-          const linha: LinhaCapi = { conversationId: c.id, regra: `capi-visto:${evento}`, chave: 'v1', modo: primeiraVez || (c.kommoCapiInicial ? c.kommoCapiInicial.includes(evento) : c.etiquetas.includes('historico')) ? 'inicial' : 'novo', texto: '', criadoEm: agora };
+          const linha: LinhaCapi = { conversationId: c.id, regra: `capi-visto:${evento}`, chave: 'v1', modo: naoPaciente || primeiraVez || (c.kommoCapiInicial ? c.kommoCapiInicial.includes(evento) : c.etiquetas.includes('historico')) ? 'inicial' : 'novo', texto: '', criadoEm: agora };
           if (!(await armazem.registrar({ caixa, ...linha }))) continue; // outra cópia do servidor acabou de ver
           minhas.set(chaveDe(linha.regra, linha.chave), linha);
           visto = linha;

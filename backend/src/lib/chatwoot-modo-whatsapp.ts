@@ -1591,11 +1591,12 @@ const MODO_JS = String.raw`(function(){
   // Cada passo vale por si; o que falha avisa e o «Desfazer» desfaz só o que de fato foi feito. Nunca envia mensagem.
   function marcarNaoPaciente(chat, t){
     if (salvando || !chat) return Promise.resolve(false);
-    var id = chat.id, perfil = (NP.tipos && NP.tipos[t.tipo]) || {}, feito = { etq: [], etqFeitas: false, attrs: null, resolveu: false }, falhou = false;
+    var id = chat.id, perfil = (NP.tipos && NP.tipos[t.tipo]) || {}, feito = { etq: [], etqFeitas: false, attrs: null, resolveu: false, statusAntes: 'open' }, falhou = false;
     salvando = true; atualizarEtapa();
     return carregarDefs().then(null, function(){ return null; }).then(function(){
       return cwApi('GET', 'conversations/' + id);
     }).then(function(c){
+      feito.statusAntes = c && typeof c.status === 'string' && c.status !== 'resolved' ? c.status : 'open';
       var atuais = Array.isArray(c && c.labels) ? c.labels.map(String) : [], novas = atuais.slice(), quer = [NP.etiqueta, perfil.etiqueta || t.tipo], postas = [], i;
       for (i = 0; i < quer.length; i++) if (novas.indexOf(quer[i]) < 0) { novas.push(quer[i]); postas.push(quer[i]); }
       var atrs = copiaAtributos(c), motivos = opcoesDe('motivo_nao_agendamento') || [], motivo = null, ms = perfil.motivos || [];
@@ -1618,7 +1619,7 @@ const MODO_JS = String.raw`(function(){
     });
   }
   function desfazerNaoPaciente(id, feito){
-    var passo = feito.resolveu ? cwApi('POST', 'conversations/' + id + '/toggle_status', { status: 'open' }) : Promise.resolve(null);
+    var passo = feito.resolveu ? cwApi('POST', 'conversations/' + id + '/toggle_status', { status: feito.statusAntes || 'open' }) : Promise.resolve(null);
     return passo.then(function(){ return cwApi('GET', 'conversations/' + id); }).then(function(c){
       var ps = [];
       if (feito.etq.length) { var l = (Array.isArray(c && c.labels) ? c.labels.map(String) : []).filter(function(e){ return feito.etq.indexOf(e) < 0; }); ps.push(cwApi('POST', 'conversations/' + id + '/labels', { labels: l })); }

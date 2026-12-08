@@ -26,23 +26,26 @@ const linhas: LinhaDoRh[] = [
   { telefone: '', status: 'ativo', slug: TAUBATE, unidade: 'Taubaté' },
   { telefone: '123', status: 'ativo', slug: TAUBATE, unidade: 'Taubaté' },
   { telefone: '11 92222-6666', status: 'afastado', slug: TAUBATE, unidade: 'Taubaté' },
+  { telefone: '11 96666-7777', status: 'prestador', slug: TAUBATE, unidade: 'Taubaté' },
   { telefone: null, status: 'ativo', slug: TAUBATE, unidade: 'Taubaté' },
 ];
 
 beforeEach(() => _esquecerEquipeParaTeste());
 
-test('monta a lista: só quem é da casa (ativo, prestador, afastado) e tem telefone de verdade; a empresa da rede vale em toda unidade', () => {
+test('monta a lista: só quem trabalha na casa agora (ativo, prestador) e tem telefone de verdade; a empresa da rede vale em toda unidade', () => {
   const l = montarListaDaEquipe(linhas);
-  assert.equal(l.total, 5, 'ativo de Taubaté, ativo de Araguaína, unidade sem CRM, rede, afastado de Taubaté (a sem CRM conta, mas não está em nenhuma unidade do CRM)');
+  assert.equal(l.total, 5, 'ativo de Taubaté, ativo de Araguaína, unidade sem CRM, rede, prestador de Taubaté (a sem CRM conta, mas não está em nenhuma unidade do CRM)');
   assert.equal([...l.porUnidade.values()].reduce((n, c) => n + c.size, 0) + l.rede.size, 4, 'e só 4 podem de fato calar alguém');
-  assert.equal(l.porUnidade.get(TAUBATE)?.size, 2);
+  assert.equal(l.porUnidade.get(TAUBATE)?.size, 2, 'o ativo e o prestador');
   assert.equal(l.porUnidade.get(ARAGUAINA)?.size, 1);
   assert.equal(l.rede.size, 1);
   assert.equal(EMPRESA_DA_REDE, 'doutor digital');
 });
 
-test('o desligado NÃO é equipe; telefone vazio ou curto demais não entra', () => {
+test('o desligado e o AFASTADO não são equipe (afastado pode escrever como paciente); telefone vazio ou curto demais não entra', () => {
   const l = montarListaDaEquipe(linhas);
+  assert.equal(ehEquipeNaLista(l, TAUBATE, '5511922226666'), false, 'afastado');
+  assert.equal(ehEquipeNaLista(l, TAUBATE, '5511966667777'), true, 'prestador');
   assert.equal(ehEquipeNaLista(l, TAUBATE, '5511955553333'), false, 'desligado');
   assert.equal(ehEquipeNaLista(l, TAUBATE, ''), false);
   assert.equal(ehEquipeNaLista(l, TAUBATE, null), false);
@@ -102,6 +105,32 @@ test('RH fora do ar: NINGUÉM é calado por erro, e não espera o RH a cada mens
   t += ESPERA_APOS_FALHA_MS + 1;
   assert.equal(await telefoneDaEquipeDoRh(TAUBATE, '5511900001111', o), false);
   assert.equal(chamou, 2, 'passada a espera, tenta de novo');
+});
+
+test('RH cai DEPOIS de já ter uma lista: a lista velha segue valendo (não apaga a equipe) e a rodada não espera o RH', async () => {
+  let t = 9_000_000;
+  let falha = false;
+  let chamou = 0;
+  const leitor = async () => {
+    chamou++;
+    if (falha) throw new Error('RH fora do ar');
+    return montarListaDaEquipe(linhas);
+  };
+  const o = { ligada: true, leitor, agora: () => t };
+  assert.equal(await telefoneDaEquipeDoRh(TAUBATE, '5511900001111', o), true);
+  falha = true;
+  t += VALIDADE_MS + 1; // a lista venceu e o RH está fora
+  assert.equal(await telefoneDaEquipeDoRh(TAUBATE, '5511900001111', o), true, 'responde com a lista velha na hora');
+  await new Promise((r) => setImmediate(r)); // a leitura por trás falha
+  assert.equal(await telefoneDaEquipeDoRh(TAUBATE, '5511900001111', o), true, 'e a lista velha continua depois da falha');
+  const depoisDaFalha = chamou;
+  assert.equal(await telefoneDaEquipeDoRh(TAUBATE, '5511900001111', o), true);
+  assert.equal(chamou, depoisDaFalha, 'sem tentar o RH de novo antes da espera');
+  t += ESPERA_APOS_FALHA_MS + 1;
+  falha = false;
+  assert.equal(await telefoneDaEquipeDoRh(TAUBATE, '5511900001111', o), true);
+  await new Promise((r) => setImmediate(r));
+  assert.ok(chamou > depoisDaFalha, 'passada a espera, o RH é lido de novo');
 });
 
 test('telefone sem 8 dígitos nem chega ao RH', async () => {
