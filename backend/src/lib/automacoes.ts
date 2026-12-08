@@ -1654,6 +1654,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-preco-unico.ts',
   },
   {
+    id: 'chatwoot-contexto-paciente',
+    chave: 'CHATWOOT_CONTEXTO_PACIENTE_SLUGS',
+    nome: 'Sofia do CRM lembra do paciente (cadastro antigo e outras conversas)',
+    oQueFaz:
+      'Antes de responder, a Sofia recebe um bloco curto sobre o MESMO paciente: o que o cadastro antigo (Kommo) guardou (etapa, funil, motivo de não agendar, tratamento indicado), as últimas falas dele nas outras conversas da conta (outro WhatsApp da clínica, Instagram, Facebook, histórico) e, se a conversa é longa, um resumo do começo. Ela deixa de recomeçar do zero e de repetir pergunta que ele já respondeu.',
+    pegadinha:
+      'NASCE DESLIGADA. «Só no papel» calcula o bloco e registra no log só os números (contatos, conversas, falas, caracteres: nunca o conteúdo), mas NÃO o entrega à Sofia; ligada, entrega e muda o que ela diz. O mesmo paciente = o mesmo contato do CRM ou o mesmo telefone (com e sem o 9), NUNCA o mesmo nome. Perfil de Instagram/Facebook só entra se já for o mesmo contato (ninguém os juntou = não se adivinha). Sem IA e sem custo de modelo: no máximo ~1.800 caracteres e, no pior caso, uns 20 pedidos de LEITURA ao CRM por rodada (em paralelo quando dá), 8 s no total (passou, a Sofia segue sem o bloco). Só entram conversas e cadastros DA PRÓPRIA unidade (nunca de outra clínica da mesma conta). Vale para TODAS as caixas da unidade com a Sofia.',
+    risco: 'comportamento',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-contexto-paciente.ts',
+  },
+  {
     id: 'chatwoot-sofia-parou',
     chave: 'CHATWOOT_SOFIA_PAROU_SLUGS',
     nome: 'Alerta «Sofia parou» no WhatsApp da recepção',

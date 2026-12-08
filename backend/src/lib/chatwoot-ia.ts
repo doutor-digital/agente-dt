@@ -51,6 +51,7 @@ import { dataPorExtenso } from './feriados.js';
 import { conferirSofiaParou, DESFECHOS_QUE_PARAM, estadoDoAlerta, minutosDoAlerta, retomarDoRegistro, type EventoDoRegistro } from './chatwoot-sofia-parou.js';
 import type { CartaoNoKommo } from './chatwoot-cartao-kommo.js';
 import { portaDoChatwoot, type ConversaLida, type PortaDoChatwoot } from './chatwoot-porta.js';
+import { contextoDoPaciente, ID_CONTEXTO, portaDoContextoNoChatwoot } from './chatwoot-contexto-paciente.js';
 import { combinadoPelaEquipe, consultaDosAtributos, consultasReaisDoPaciente, diaEHoraNoFuso, divergenciaDoCombinado, idsDaIntegracao, type ConsultaReal } from './chatwoot-horario-combinado.js';
 import { SpineService } from '../services/spine.service.js';
 import { avisarJoao } from './alerta-whatsapp.js';
@@ -257,7 +258,13 @@ export interface PortasDaIa {
    * Nunca lança (franquia fora do ar = null, a Sofia segue). Opcional: os testes que não tratam disso não precisam.
    */
   tratamentoNaFranquia?(unit: Unit, telefone: string): Promise<string | null>;
-  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string }): Promise<ResultadoDaSofia | null>;
+  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string; contexto?: string | null }): Promise<ResultadoDaSofia | null>;
+  /**
+   * O bloco «o que o sistema já sabe deste paciente» (cadastro antigo + outras conversas do MESMO contato/telefone), ou null. Só LÊ; nunca lança. Com a chave
+   * `chatwoot-contexto-paciente` desligada devolve null sem chamar nada; em «só no papel» calcula e registra os números mas devolve null. Opcional: os testes
+   * que não tratam disso não precisam.
+   */
+  contextoDoPaciente?(a: { slug: string; conversa: number; lida: ConversaLida; mensagens: any[] }): Promise<string | null>;
   agendar(fn: () => void, ms: number): unknown;
   cancelar(t: unknown): void;
   hoje(): string;
@@ -364,6 +371,8 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
   // a porta existe sempre: com o recurso desligado ela só serve para TIRAR a etiqueta que um deploy/ligação anterior deixou (abrir não faz nada)
   const atendimento = portaDoAtendimento(ctx, (conversa) => (robo ? robo.abrirParaEquipe(conversa) : Promise.resolve()));
   const vigiando = new Map<number, NodeJS.Timeout>();
+  // UMA porta de leitura do contexto por conjunto de portas (o cache do nome dos canais vive nela: refeita a cada mensagem, buscaria as caixas toda vez)
+  const portaDoContexto = portaDoContextoNoChatwoot(ctx);
   return {
     estado: (slug) => estadoDaAutomacao(slug, ID_IA, process.env.CHATWOOT_IA_SLUGS),
     unidade: (slug) => prisma.unit.findUnique({ where: { slug } }),
@@ -385,6 +394,21 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
     nota: (conversa, texto, marca) => chat.nota(conversa, texto, marca),
     // sem o robô, a Sofia sai pelo usuário conector: marca a publicação (content_attributes) para o CRM rotular «✨ Sofia (IA)» e não «modelo automático»
     publica: (conversa, texto) => (robo ? robo.publica(conversa, texto) : chat.publica(conversa, texto, { dd_sofia: true })),
+    async contextoDoPaciente(a) {
+      const estado = estadoDaAutomacao(a.slug, ID_CONTEXTO, process.env.CHATWOOT_CONTEXTO_PACIENTE_SLUGS);
+      if (estado === 'desligado') return null;
+      const r = await contextoDoPaciente(portaDoContexto, {
+        conversa: a.conversa,
+        contatoId: a.lida.contatoId ?? null,
+        telefone: a.lida.telefone,
+        mensagensAtuais: a.mensagens,
+        // o Chatwoot da conta guarda caixas de mais de uma unidade: só as DESTA entram no contexto da Sofia
+        daUnidade: { slug: a.slug, caixa: (caixa) => unidadeDaCaixa(caixa) === a.slug },
+      });
+      // só números no log: o conteúdo das falas do paciente nunca vai para o log
+      logger.info({ conversa: a.conversa, unit: a.slug, modo: estado, ...r.medida }, `${ID_CONTEXTO}: ${estado === 'ligado' ? 'entregue à Sofia' : 'só no papel (não entregue)'}`);
+      return estado === 'ligado' ? r.bloco : null;
+    },
     registrarResposta: (r) => registrarRespostaDaSofia(r),
     registrarEvento: (e) => registrarEventoDaSofia(e),
     async agendaReal(unit, lida) {
@@ -838,7 +862,9 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   const feitas = mem.rodadas.get(chaveDia) ?? 0;
   if (feitas >= TETO_SOFIA_POR_DIA) return 'teto';
   mem.rodadas.set(chaveDia, feitas + 1);
-  const r = await p.sofia(unit, falas, { conversa: m.conversa, modo, lida });
+  // o que ela já sabe deste paciente (outras conversas do mesmo contato, cadastro antigo): só lê, só com a chave ligada, e nunca atrapalha a rodada
+  const contexto = p.contextoDoPaciente ? await p.contextoDoPaciente({ slug: m.slug, conversa: m.conversa, lida, mensagens }).catch(() => null) : null;
+  const r = await p.sofia(unit, falas, { conversa: m.conversa, modo, lida, ...(contexto ? { contexto } : {}) });
   if (!r) {
     // o paciente ficaria sem resposta e sem aviso: no ligado a equipe é avisada (no seco o erro já está no log)
     if (modo === 'ligado') await p.nota(m.conversa, '⚠ A Sofia não conseguiu responder agora (falha do modelo ou das ferramentas). A mensagem do paciente está sem resposta: responda por aqui.').catch(() => undefined);
