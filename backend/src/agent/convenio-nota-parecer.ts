@@ -62,16 +62,26 @@ export const regraEnsinadaAutorizaNotaEParecer = (slug: string | null | undefine
   documentosQueARegraAutoriza(slug, regrasEnsinadas, env).length > 0;
 
 const CITA_NOTA = /\bnotas?\s+fisca(?:l|is)|\bnfs?-?e?\b/i;
-const CITA_PARECER = /\bparecer(?:es)?\s+(?:fisioterap\p{L}*|t[ée]cnic\p{L}*|m[ée]dic\p{L}*|escrit\p{L}*)|\b(?:e|com|o|um|seu|este|esse|de|do)\s+parecer(?:es)?\b/iu;
+const CITA_PARECER = /\bparecer(?:es)?\s+(?:fisioterap\p{L}*|t[ée]cnic\p{L}*|m[ée]dic\p{L}*|escrit\p{L}*)|\b(?:e|com|o|um|seu|este|esse|de|do)\s+parecer(?:es)?(?![\p{L}])/iu;
 const CITA_RECIBO = /\brecibos?\b/i;
+/** Recibo do PAGAMENTO («depois do Pix te mando o recibo») não é promessa de documento para o plano: a trava normal também o deixa passar. */
+const CONTEXTO_DO_PLANO = /nota\s+fiscal|parecer|reembols|ressarc|(?<![\p{L}\p{N}])plano|conv[êe]nio/iu;
 
-/** O texto cita algum documento (recibo, nota fiscal, parecer) que a regra NÃO autorizou? Se sim, a trava de saída segue valendo para ele. */
+/**
+ * O texto cita, em alguma FRASE, um documento (recibo, nota fiscal, parecer) que a regra NÃO autorizou? Se sim, a trava de saída segue valendo. Recibo só conta na frase que fala de
+ * plano/reembolso/nota/parecer; «te envio o recibo do Pix» fica de fora.
+ */
 export function citaDocumentoNaoAutorizado(texto: string, autorizados: ReadonlyArray<string>): boolean {
-  if (CITA_RECIBO.test(texto)) return true;
-  if (CITA_NOTA.test(texto) && !autorizados.includes('nota fiscal')) return true;
-  if (CITA_PARECER.test(texto) && !autorizados.includes('parecer')) return true;
+  for (const frase of texto.split(/(?<=[.!?])\s+|\n+/)) {
+    if (CITA_RECIBO.test(frase) && CONTEXTO_DO_PLANO.test(frase)) return true;
+    if (CITA_NOTA.test(frase) && !autorizados.includes('nota fiscal')) return true;
+    if (CITA_PARECER.test(frase) && !autorizados.includes('parecer')) return true;
+  }
   return false;
 }
+
+/** A Sofia já citou nota fiscal ou parecer nesta conversa? (Os mesmos reconhecedores da trava de saída.) */
+const jaCitouDocumento = (historico: ReadonlyArray<Fala>): boolean => historico.some((f) => f.papel === 'ia' && (CITA_NOTA.test(f.texto) || CITA_PARECER.test(f.texto)));
 
 /** O bloco `<convenio_neste_turno>` da unidade neste turno ('' = nada): só onde a trava de reembolso está ligada; a chave desta página só muda o texto sobre nota fiscal e parecer. */
 export function avisoDeConvenioParaOTurno(
@@ -83,6 +93,5 @@ export function avisoDeConvenioParaOTurno(
 ): string {
   if (!travaDeReembolsoLigada(unit.slug)) return '';
   const c = convenioDoTurno(unit, lessons);
-  const jaCitou = historico.some((f) => f.papel === 'ia' && /nota\s+fiscal|parecer\s+fisio/i.test(f.texto));
-  return avisoDeConvenioDoTurno(falaDoPaciente, lessons, c.frase, { citarNaPrimeira: c.citarNaPrimeira && !jaCitou });
+  return avisoDeConvenioDoTurno(falaDoPaciente, lessons, c.frase, { citarNaPrimeira: c.citarNaPrimeira && !jaCitouDocumento(historico) });
 }

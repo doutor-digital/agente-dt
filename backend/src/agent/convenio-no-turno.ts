@@ -40,7 +40,7 @@ export function documentosDaFrase(frase: string | null | undefined): string[] {
   const f = frase ?? '';
   const docs: string[] = [];
   if (/nota\s+fiscal/i.test(f)) docs.push('nota fiscal');
-  if (/parecer/i.test(f)) docs.push('parecer');
+  if (/(?<![\p{L}])parecer(?:es)?(?![\p{L}])/iu.test(f)) docs.push('parecer');
   return docs;
 }
 const juntar = (docs: string[]): string => docs.join(' e ');

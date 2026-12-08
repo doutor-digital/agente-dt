@@ -135,7 +135,7 @@ export function semAsFrases(texto: string, repetidas: ReadonlyArray<string>): st
   const ficam = pedacos.filter((p) => !repetidas.includes(p.frase.trim()));
   if (ficam.length === pedacos.length) return texto;
   // a oferta de horários saiu: os botões com os mesmos horários ficariam soltos
-  const tirouHorario = repetidas.some((f) => /\d{1,2}\s*(?:h|:)\d{0,2}/i.test(f));
+  const tirouHorario = repetidas.some((f) => /(?<![\d/])\d{1,2}\s*(?:h\d{0,2}(?![\p{L}])|:\d{2})/iu.test(f)); // hora de relógio («10h», «9h30», «14:00»), não «2 horas»
   const semBotoes = tirouHorario ? ficam.filter((p) => !BOTOES.test(p.frase)) : ficam;
   const final = juntarFrases(semBotoes);
   // sobrou só botões, ou uma frase solta sem conteúdo («Que bom!»): não é resposta — fica o texto como veio

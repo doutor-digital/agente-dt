@@ -125,7 +125,8 @@ test('o aviso: respondeu ao horário + unidade tem o texto + conversa não expli
   assert.match(aviso, /1 ou 2 frases curtas/);
   assert.match(aviso, /não faça uma segunda mensagem/);
   assert.doesNotMatch(aviso, /ACEITOU|acabou de ACEITAR/, 'o código não afirma que ele aceitou');
-  assert.match(aviso, /Se ele NÃO aceitou[^.]*ignore este aviso/);
+  assert.match(aviso, /INCLUA a explicação da consulta/);
+  assert.match(aviso, /Única exceção: se[^.]*NÃO escolheu o horário[^.]*ignore este aviso/);
   // já explicou
   const jaExplicou = conversa(['i', EXPLICACAO], ['p', 'Ok'], ['i', OFERTA], ['p', 'Pode ser as 9']);
   assert.equal(avisoDeExplicarConsulta(u, jaExplicou, AGORA_LOCAL), '');
@@ -167,4 +168,23 @@ test('textoDaConsultaDaUnidade: a instrução na linha do rótulo não faz o tex
   assert.equal(textoDaConsultaDaUnidade({ sourceProdutos: semTexto }), null);
   // frase corrida que só começa com as mesmas palavras não é rótulo
   assert.equal(textoDaConsultaDaUnidade({ systemPrompt: 'Como é a consulta? Explique com calma, em duas frases curtas, o que o paciente vai encontrar quando chegar na clínica.' }), null);
+});
+
+test('a explicação curta (1–2 frases) conta como «já explicou»; e o bloco não volta a cada novo «pode ser»', () => {
+  const texto = textoDaConsultaDaUnidade({ sourceProdutos: FICHA })!;
+  const resumo = 'No primeiro encontro o fisioterapeuta ouve a história da sua dor com calma e faz testes de movimento e de força na coluna.';
+  assert.equal(conversaJaExplicouAConsulta(conversa(['i', resumo]), texto), true);
+  // acabou de explicar na mensagem de aceite; o paciente aceita de novo («pode ser») e a explicação NÃO é repetida, mesmo que a fala fosse parafraseada demais para o texto
+  const parafraseada = 'A primeira consulta é uma conversa com o profissional e alguns testes; no fim ele te mostra o que achou.';
+  const aviso = (...f: Array<['p' | 'i', string]>) => avisoDeExplicarConsulta(unidade(), conversa(...f), AGORA_LOCAL);
+  assert.notEqual(aviso(['i', OFERTA], ['p', 'Pode ser as 9']), '');
+  assert.equal(aviso(['i', OFERTA], ['p', 'Pode ser as 9'], ['i', `${parafraseada} Posso confirmar as 9h?`], ['p', 'pode ser']), '', 'o aceite anterior já teve o bloco');
+});
+
+test('dia da semana e turno só valem no aceite se a própria oferta os cita', () => {
+  const aceita = (oferta: string, fala: string) => pacienteAceitouHorario(conversa(['i', oferta], ['p', fala]), AGORA_LOCAL);
+  const dois = 'Tenho terça-feira, 03/11, às 10h ou quinta-feira, 05/11, às 16h. Qual fica melhor pra você?';
+  assert.equal(aceita(dois, 'pode ser quarta'), false);
+  assert.equal(aceita(dois, 'pode ser quinta'), true);
+  assert.equal(aceita(dois, 'sim, de manhã'), false);
 });

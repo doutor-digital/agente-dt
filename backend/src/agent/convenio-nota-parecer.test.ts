@@ -263,3 +263,20 @@ test('citaDocumentoNaoAutorizado: recibo nunca é autorizado; nota fiscal e pare
   assert.equal(citaDocumentoNaoAutorizado('Emitimos recibo e nota fiscal.', ['nota fiscal', 'parecer']), true);
   assert.equal(citaDocumentoNaoAutorizado('Pode parecer caro, mas vale a pena.', []), false);
 });
+
+test('«comparecer» não é «parecer»; recibo do PAGAMENTO na mesma resposta não derruba a liberação da nota fiscal', () => {
+  assert.deepEqual(documentosDaFrase('A clínica emite nota fiscal; o paciente deve comparecer 10 min antes.'), ['nota fiscal']);
+  assert.deepEqual(documentosDaFrase('Emitimos nota fiscal e parecer fisioterapêutico.'), ['nota fiscal', 'parecer']);
+  assert.equal(citaDocumentoNaoAutorizado('A consulta sai por R$ 200 com nota fiscal e parecer. Depois do Pix eu te envio o recibo.', ['nota fiscal', 'parecer']), false);
+  assert.equal(citaDocumentoNaoAutorizado('Emitimos recibo para o seu plano pedir reembolso.', ['nota fiscal', 'parecer']), true);
+});
+
+test('o bloco volta ao de sempre quando a Sofia já citou «parecer técnico» (só o parecer, sem nota)', () => {
+  const historico = [
+    { papel: 'paciente' as const, texto: FALA },
+    { papel: 'ia' as const, texto: 'A consulta sai por R$ 200, com parecer técnico, para o seu plano.' },
+    { papel: 'paciente' as const, texto: 'e o convênio de outra pessoa?' },
+  ];
+  const aviso = comChaves(LIGADAS, () => avisoDeConvenioParaOTurno(unidade(), [lesson(REGRA_CONVENIO)], 'e o convênio de outra pessoa?', historico));
+  assert.doesNotMatch(aviso, /vale JÁ/);
+});

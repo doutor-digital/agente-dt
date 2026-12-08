@@ -88,6 +88,7 @@ const trigramas = (s: string): Set<string> => {
  */
 export const TRIGRAMAS_MINIMOS = 5;
 export const PROPORCAO_MINIMA = 0.15;
+export const PROPORCAO_DA_FALA = 0.25;
 
 /**
  * A Sofia já escreveu a explicação nesta conversa? Mede pelo que ELA disse (falas `ia`), uma fala por vez: a fala divide com o texto da unidade pelo menos TRIGRAMAS_MINIMOS trechos
@@ -101,7 +102,8 @@ export function conversaJaExplicouAConsulta(historico: ReadonlyArray<Fala>, text
     .some((f) => {
       let em = 0;
       for (const t of trigramas(f.texto)) if (alvo.has(t)) em++;
-      return em >= TRIGRAMAS_MINIMOS && em / alvo.size >= PROPORCAO_MINIMA;
+      // a explicação de 1–2 frases (que o bloco pede) é curta: vale pela proporção do texto da unidade OU por ser, na maior parte, o texto dele
+      return em >= TRIGRAMAS_MINIMOS && (em / alvo.size >= PROPORCAO_MINIMA || em / Math.max(1, trigramas(f.texto).size) >= PROPORCAO_DA_FALA);
     });
 }
 
@@ -112,7 +114,9 @@ export function conversaJaExplicouAConsulta(historico: ReadonlyArray<Fala>, text
  * fora desta lista («vou ver com meu marido», «certo, obrigado», «mas só às 15h») NÃO é aceite: na dúvida, o aviso não entra e a Sofia responde o que ele disse.
  */
 const DECIDE = new Set(['sim', 'pode', 'quero', 'fechado', 'fechada', 'combinado', 'combinada', 'confirmo', 'topo', 'bora', 'vamos', 'isso', 'esse', 'essa', 'primeiro', 'primeira', 'segundo', 'ultimo', 'ultima', 'marcar', 'marca', 'agendar', 'agenda', 'reservar', 'reserva', 'ok', 'okay', 'beleza', 'perfeito']);
-const NEUTRAS = new Set(['ser', 'ta', 'o', 'a', 'as', 'os', 'h', 'hora', 'horas', 'horario', 'mesmo', 'por', 'favor', 'obrigado', 'obrigada', 'pra', 'para', 'de', 'e', 'entao', 'claro', 'manha', 'tarde', 'da', 'das', 'do', 'dos', 'no', 'na', 'em', 'dia', 'hoje', 'amanha', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'segunda', 'fica', 'melhor', 'pra', 'mim']);
+const NEUTRAS = new Set(['ser', 'ta', 'o', 'a', 'as', 'os', 'h', 'hora', 'horas', 'horario', 'mesmo', 'por', 'favor', 'obrigado', 'obrigada', 'pra', 'para', 'de', 'e', 'entao', 'claro', 'da', 'das', 'do', 'dos', 'no', 'na', 'em', 'dia', 'fica', 'melhor', 'mim']);
+/** Dia da semana e turno só valem se a PRÓPRIA oferta os cita («pode ser quarta» a uma oferta de terça e quinta não é aceite). */
+const DA_OFERTA = new Set(['hoje', 'amanha', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'segunda', 'manha', 'tarde']);
 /** Ao que a Sofia perguntou por último: só vale «sim» solto se a pergunta era sobre o horário/marcar. */
 const PERGUNTA_DO_HORARIO = /hor[áa]rio|reserv|marc(?:ar|o|amos)|agend|fech|qual\s+(?:fica|prefere|melhor|desses)|\bpode\s+ser\b|combina|encaix|seguir|\d{1,2}\s*(?:h|:)|op[çc][ãa]o|qual\s+dos?|prefere/i;
 /** A última fala da Sofia já é a confirmação de uma consulta marcada, não uma oferta. */
@@ -155,9 +159,24 @@ export function pacienteAceitouHorario(historico: ReadonlyArray<Fala>, agoraLoca
       if (!horas.has(String(Number(w))) && !horas.has(w)) return false; // número que não é um dos horários oferecidos: outra proposta
       decide = true;
     } else if (DECIDE.has(w)) decide = true;
-    else if (!NEUTRAS.has(w)) return false;
+    else if (DA_OFERTA.has(w)) {
+      if (!palavrasDe(oferta.texto).includes(w)) return false;
+    } else if (!NEUTRAS.has(w)) return false;
   }
   return decide;
+}
+
+/** Algum turno ANTERIOR do paciente (não o de agora) já foi um aceite de horário? Então o bloco já entrou naquele turno e a explicação já teve a vez dela. */
+function jaTeveAceiteAntes(historico: ReadonlyArray<Fala>, agoraLocal: string): boolean {
+  let fim = historico.length - 1;
+  while (fim >= 0 && historico[fim]!.papel !== 'paciente') fim--;
+  let ini = fim;
+  while (ini - 1 >= 0 && historico[ini - 1]!.papel === 'paciente') ini--;
+  for (let k = 0; k < ini; k++) {
+    const ultimaDaRajada = historico[k]!.papel === 'paciente' && historico[k + 1]?.papel === 'ia';
+    if (ultimaDaRajada && pacienteAceitouHorario(historico.slice(0, k + 1), agoraLocal)) return true;
+  }
+  return false;
 }
 
 // ── o bloco do turno ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -173,10 +192,12 @@ export function avisoDeExplicarConsulta(
   if (!texto) return '';
   if (!pacienteAceitouHorario(historico, agoraLocal)) return '';
   if (conversaJaExplicouAConsulta(historico, texto)) return '';
+  if (jaTeveAceiteAntes(historico, agoraLocal)) return ''; // o bloco já teve a vez no aceite anterior: não explica de novo a cada «pode ser»
   return [
-    'O paciente respondeu ao horário que você ofereceu, e esta conversa AINDA NÃO explicou como é a consulta.',
-    'Se a fala dele ESCOLHE ou aceita um dos horários, na mensagem que você vai escrever agora (a que pede o que falta para marcar ou confirma o horário) explique a consulta em 1 ou 2 frases curtas, só com o que o texto da unidade abaixo diz. Se ele NÃO aceitou (pediu outro horário, perguntou outra coisa, ficou de ver com alguém), ignore este aviso e responda o que ele disse:',
+    'A fala do paciente foi lida como a ESCOLHA de um horário que você ofereceu, e esta conversa AINDA NÃO explicou como é a consulta.',
+    'Por isso, na mensagem que você vai escrever agora (a que pede o que falta para marcar ou confirma o horário), INCLUA a explicação da consulta em 1 ou 2 frases curtas, só com o que o texto da unidade abaixo diz:',
     ...texto.split('\n').map((l) => `> ${l}`),
     'Regras: junte a explicação ao passo de agora (não faça uma segunda mensagem, não faça lista, não cole o texto inteiro); não invente nada além do texto; não mude o que a mensagem precisa trazer (o pedido do que falta, ou o dia, a hora e o endereço da confirmação).',
+    'Única exceção: se, relendo a fala dele, ele claramente NÃO escolheu o horário (pediu outro, perguntou outra coisa, ficou de ver com alguém), ignore este aviso e responda o que ele disse.',
   ].join('\n');
 }

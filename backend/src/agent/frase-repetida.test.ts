@@ -262,3 +262,9 @@ test('a chave nunca liga em Caxias nem em Petrópolis', () => {
     assert.equal(fraseRepetidaLigada('doutor-hernia-teste'), true);
   });
 });
+
+test('só some o botão de horário quando a frase cortada tinha hora de RELÓGIO («10h», «9h30»), não «2 horas»', () => {
+  const duracao = 'A sessão dura cerca de 2 horas no total, com tempo para tirar dúvidas.';
+  const resposta = `${duracao} Quer ver os horários de sexta?\n[[botoes: Sex 8h | Sex 15h]]`;
+  assert.match(semAsFrases(resposta, [duracao]), /\[\[botoes: Sex 8h \| Sex 15h\]\]/);
+});
