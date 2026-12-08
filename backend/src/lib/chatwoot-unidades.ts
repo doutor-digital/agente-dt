@@ -27,6 +27,13 @@ export interface CaixaConfig {
   tipo: TipoDeCaixa;
   /** instância do Evolution que alimenta a caixa (só `evolution`) */
   instanciaEvolution?: string | null;
+  /**
+   * NÚMERO, WABA e PREFIXO PRÓPRIOS da caixa (opcionais). Uma caixa pode ter número de OUTRA WABA que o da unidade (o 0153 de anúncios de Parauapebas):
+   * então a régua, os modelos, o CAPI e a consulta ao Kapso usam o dela. Vazio/ausente = vale o da unidade (o comportamento de sempre).
+   */
+  kapsoPhoneNumberId?: string | null;
+  wabaId?: string | null;
+  prefixoModelos?: string | null;
 }
 
 /** Os dados que entram NO TEXTO dos modelos do WhatsApp (ficam gravados no corpo aprovado na Meta). */
@@ -115,6 +122,11 @@ export function problemasDaConfig(c: ConfigChatwootUnidade): string[] {
   if (c.dadosModelos?.mapa && !/^https:\/\/\S+$/.test(c.dadosModelos.mapa)) p.push('dados dos modelos: o mapa precisa ser um link https');
   if (c.kapsoPhoneNumberId && !/^\d{5,25}$/.test(c.kapsoPhoneNumberId)) p.push('número do Kapso (phone_number_id) inválido');
   if (c.wabaId && !/^\d{5,25}$/.test(c.wabaId)) p.push('WABA inválida');
+  for (const cx of c.caixas) {
+    if (cx.kapsoPhoneNumberId && !/^\d{5,25}$/.test(cx.kapsoPhoneNumberId)) p.push(`caixa ${cx.id}: número do Kapso (phone_number_id) inválido`);
+    if (cx.wabaId && !/^\d{5,25}$/.test(cx.wabaId)) p.push(`caixa ${cx.id}: WABA inválida`);
+    if (cx.prefixoModelos && !/^[a-z][a-z0-9]{1,15}_$/.test(cx.prefixoModelos)) p.push(`caixa ${cx.id}: prefixo dos modelos inválido (${cx.prefixoModelos})`);
+  }
   return p;
 }
 
@@ -156,7 +168,9 @@ const caixasHistorico: Set<number> = new Set();
 const gerenteDaCaixa: Record<number, number> = {};
 const metaPorCaixa: Record<number, number> = {};
 const instanciaCaixa: Record<string, number> = {};
-const caixasCapi: Record<number, { slug: string; waba: string }> = {};
+const caixasCapi: Record<number, { slug: string; waba: string; propria?: true }> = {};
+/** caixa → o que é PRÓPRIO dela (só as caixas que têm algum valor próprio): número do Kapso, WABA, prefixo dos modelos */
+const proprioDaCaixa: Record<number, { numero: string | null; waba: string | null; prefixo: string | null }> = {};
 const usuariosCelular: Set<number> = new Set();
 /** caixa → unidade dona (TODAS as caixas, inclusive as de histórico): quem diz de que conta é a caixa. */
 const donoDaCaixa: Record<number, string> = {};
@@ -174,7 +188,8 @@ export const META_AGENDAMENTOS_POR_CAIXA: Readonly<Record<number, number>> = met
 /** instância do Evolution → caixa do Chatwoot. */
 export const INSTANCIA_CAIXA: Readonly<Record<string, number>> = instanciaCaixa;
 /** caixa (só oficial) → unidade e a WABA da caixa. */
-export const CAIXAS_CAPI: Readonly<Record<number, { slug: string; waba: string }>> = caixasCapi;
+export const CAIXAS_CAPI: Readonly<Record<number, { slug: string; waba: string; propria?: true }>> = caixasCapi;
+// `propria`: a WABA é DESTA caixa e não a da unidade — o dataset que a unidade guarda em META_DATASET_ID_<SUFIXO> é o da outra WABA e NÃO vale para ela
 
 let configs: ReadonlyMap<string, ConfigChatwootUnidade> = new Map();
 
@@ -192,6 +207,7 @@ export function aplicarConfigs(lista: readonly ConfigChatwootUnidade[]): void {
   esvaziar(metaPorCaixa);
   esvaziar(instanciaCaixa);
   esvaziar(caixasCapi);
+  esvaziar(proprioDaCaixa);
   esvaziar(donoDaCaixa);
   caixasCloud.clear();
   caixasHistorico.clear();
@@ -202,6 +218,7 @@ export function aplicarConfigs(lista: readonly ConfigChatwootUnidade[]): void {
     if (c.usuarioCelularId) usuariosCelular.add(c.usuarioCelularId);
     for (const cx of c.caixas) {
       donoDaCaixa[cx.id] = c.slug;
+      if (cx.kapsoPhoneNumberId || cx.wabaId || cx.prefixoModelos) proprioDaCaixa[cx.id] = { numero: cx.kapsoPhoneNumberId ?? null, waba: cx.wabaId ?? null, prefixo: cx.prefixoModelos ?? null };
       if (cx.tipo === 'historico') {
         caixasHistorico.add(cx.id);
         continue;
@@ -211,7 +228,9 @@ export function aplicarConfigs(lista: readonly ConfigChatwootUnidade[]): void {
       if (c.metaAgendamentosDia) metaPorCaixa[cx.id] = c.metaAgendamentosDia;
       if (cx.tipo === 'cloud') {
         caixasCloud.add(cx.id);
-        if (c.wabaId) caixasCapi[cx.id] = { slug: c.slug, waba: c.wabaId };
+        // a WABA da CAIXA (o 0153 é de outra WABA que o 5883): o CAPI desta caixa sai por ela, nunca pela da unidade
+        const waba = cx.wabaId ?? c.wabaId;
+        if (waba) caixasCapi[cx.id] = { slug: c.slug, waba, ...(cx.wabaId && cx.wabaId !== c.wabaId ? { propria: true as const } : {}) };
       }
       if (cx.tipo === 'evolution' && cx.instanciaEvolution) instanciaCaixa[cx.instanciaEvolution] = cx.id;
     }
@@ -358,10 +377,42 @@ export function sufixoEnvDaUnidade(slug: string): string {
   return slug.replace(/^doutor-hernia-/, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_');
 }
 
-/** Os `phone_number_id` do Kapso de todas as unidades configuradas (sem repetir). */
+/**
+ * O `phone_number_id` do Kapso DA CAIXA: o próprio dela, ou o da unidade dona quando a caixa não tem número próprio. null = caixa que não é WhatsApp Cloud
+ * (Evolution, histórico, Instagram…), de nenhuma unidade configurada, ou sem número em lugar nenhum. Nunca cai no número de OUTRA unidade.
+ */
+export function numeroDaCaixa(caixa: number): string | null {
+  const slug = donoDaCaixa[caixa];
+  if (!slug) return null;
+  const cfg = configs.get(slug);
+  if (cfg?.caixas.find((x) => x.id === caixa)?.tipo !== 'cloud') return null;
+  return proprioDaCaixa[caixa]?.numero ?? cfg.kapsoPhoneNumberId ?? null;
+}
+
+/** A WABA DA CAIXA (a própria, ou a da unidade). null = a caixa não tem. */
+export function wabaDaCaixa(caixa: number): string | null {
+  const slug = donoDaCaixa[caixa];
+  if (!slug) return null;
+  return proprioDaCaixa[caixa]?.waba ?? configs.get(slug)?.wabaId ?? null;
+}
+
+/** O prefixo dos modelos NESTA caixa (o próprio, ou o da unidade). undefined = caixa de nenhuma unidade configurada. */
+export function prefixoDaCaixa(caixa: number): string | undefined {
+  const slug = donoDaCaixa[caixa];
+  if (!slug) return undefined;
+  return proprioDaCaixa[caixa]?.prefixo ?? configs.get(slug)?.prefixoModelos;
+}
+
+/** Os `phone_number_id` do Kapso de todas as unidades configuradas E das caixas com número próprio (sem repetir). */
 export function numerosDoKapsoConfigurados(): string[] {
   const l: string[] = [];
-  for (const c of configs.values()) if (c.kapsoPhoneNumberId && !l.includes(c.kapsoPhoneNumberId)) l.push(c.kapsoPhoneNumberId);
+  const somar = (n: string | null | undefined) => {
+    if (n && !l.includes(n)) l.push(n);
+  };
+  for (const c of configs.values()) {
+    somar(c.kapsoPhoneNumberId);
+    for (const cx of c.caixas) if (cx.tipo === 'cloud') somar(cx.kapsoPhoneNumberId);
+  }
   return l;
 }
 
@@ -395,7 +446,8 @@ export type LinhaDoBanco = {
   envSufixo: string;
   dadosModelos: unknown;
   unit: { slug: string };
-  caixas: Array<{ caixaId: number; tipo: string; instanciaEvolution: string | null }>;
+  /** `kapsoPhoneNumberId`/`wabaId`/`prefixoModelos`: colunas novas da caixa (linha lida antes delas existirem vem sem o campo) */
+  caixas: Array<{ caixaId: number; tipo: string; instanciaEvolution: string | null; kapsoPhoneNumberId?: string | null; wabaId?: string | null; prefixoModelos?: string | null }>;
 };
 
 export function configDaLinha(l: LinhaDoBanco): ConfigChatwootUnidade {
@@ -420,7 +472,15 @@ export function configDaLinha(l: LinhaDoBanco): ConfigChatwootUnidade {
       ...(d.valorConsulta ? { valorConsulta: String(d.valorConsulta) } : {}),
       ...(d.valorComSinal ? { valorComSinal: String(d.valorComSinal) } : {}),
     },
-    caixas: l.caixas.map((x) => ({ id: x.caixaId, tipo: x.tipo as TipoDeCaixa, instanciaEvolution: x.instanciaEvolution })),
+    caixas: l.caixas.map((x) => ({
+      id: x.caixaId,
+      tipo: x.tipo as TipoDeCaixa,
+      instanciaEvolution: x.instanciaEvolution,
+      // só entram os valores próprios que existem: a caixa sem eles continua IGUAL ao que sempre foi (deepEqual dos testes antigos)
+      ...(x.kapsoPhoneNumberId ? { kapsoPhoneNumberId: x.kapsoPhoneNumberId } : {}),
+      ...(x.wabaId ? { wabaId: x.wabaId } : {}),
+      ...(x.prefixoModelos ? { prefixoModelos: x.prefixoModelos } : {}),
+    })),
   };
 }
 

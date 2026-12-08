@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { logger } from './logger.js';
 import { automacaoPorId, verificarCatalogo } from './automacoes.js';
 import { CAIXAS_REGUA } from './chatwoot-regua.js';
+import { aplicarConfigs, SEMENTE_PARAUAPEBAS } from './chatwoot-unidades.js';
 import { criarContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import {
   _limparAvisosParaTeste,
@@ -189,6 +190,30 @@ test('clique: a 1ª mensagem RECEBIDA com referral; mensagem enviada ou sem ctwa
 });
 
 // ── o ciclo ─────────────────────────────────────────────────────────────────────────────────────────
+
+test('caixa de WABA PRÓPRIA (o 0153): não usa o dataset que a unidade guarda no ambiente — pede o da WABA dela e manda o evento para ele', async () => {
+  const WABA_ANUNCIOS = '7770001112223334';
+  aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: [...SEMENTE_PARAUAPEBAS.caixas, { id: 10, tipo: 'cloud', wabaId: WABA_ANUNCIOS }] }]);
+  try {
+    const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE }, config: { datasetId: 'DS-DA-UNIDADE' }, dataset: 'DS-DO-ANUNCIO' });
+    await cicloDoCapi(t.deps, 10, SLUG, WABA_ANUNCIOS, 'ligado', T0);
+    t.estado.conversas = [bruta(10, { etapa: 'Agendado' })];
+    await cicloDoCapi(t.deps, 10, SLUG, WABA_ANUNCIOS, 'ligado', min(10));
+    assert.deepEqual(t.datasets, [WABA_ANUNCIOS], 'perguntou à Meta o dataset da WABA da caixa');
+    assert.equal(t.enviados.length, 1);
+    assert.equal(t.enviados[0]!.dataset, 'DS-DO-ANUNCIO', 'nunca o dataset da WABA do 5883');
+    assert.equal(t.enviados[0]!.evento.user_data.whatsapp_business_account_id, WABA_ANUNCIOS);
+    // controle: a caixa da UNIDADE (WABA da unidade) segue usando o dataset do ambiente, como sempre
+    const c = montar({ conversas: [bruta(11, { etapa: 'Novo lead' })], cliques: { 11: CLIQUE }, config: { datasetId: 'DS-DA-UNIDADE' } });
+    await c.ciclo('ligado', T0);
+    c.estado.conversas = [bruta(11, { etapa: 'Agendado' })];
+    await c.ciclo('ligado', min(10));
+    assert.deepEqual(c.datasets, []);
+    assert.equal(c.enviados[0]!.dataset, 'DS-DA-UNIDADE');
+  } finally {
+    aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  }
+});
 
 test('cada evento sai quando a conversa ENTRA na etapa: Agendado → AddToCart, Compareceu → InitiateCheckout, Fechou → Purchase', async () => {
   const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE } });

@@ -55,7 +55,7 @@ async function main(): Promise<void> {
   const r = await previaDaCaixa(
     { armazem: armazemDoBanco(), chat: chatDoChatwoot(ctx), ...(argumento('sem-kommo') === undefined ? { kommo: kommoDaRegua(unit) } : {}) },
     Number(caixa),
-    dadosDaUnidadeDaRegua(unit, slug),
+    dadosDaUnidadeDaRegua(unit, slug, Number(caixa)),
     agora,
     horas,
     ajustes,

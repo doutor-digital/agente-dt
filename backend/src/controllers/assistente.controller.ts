@@ -671,5 +671,5 @@ export async function preenchimentoDaConversa(
   const unit = slug ? await deps.unidade(slug) : null;
   if (!slug || !unit) return { origem: 'nenhuma', valores: {} };
   const c = { id: p.lida.id, nome: p.lida.nome, etiquetas: p.lida.etiquetas, attrs: p.lida.attrs, criadaEm: new Date(0), atendente: p.atendente?.trim() || null, ultima: null };
-  return preencherModelo({ modelo: p.modelo, corpo: p.corpo }, c, dadosDaUnidadeDaRegua(unit, slug), p.agora);
+  return preencherModelo({ modelo: p.modelo, corpo: p.corpo }, c, dadosDaUnidadeDaRegua(unit, slug, p.caixa), p.agora);
 }

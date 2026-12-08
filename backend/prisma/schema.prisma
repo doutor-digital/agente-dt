@@ -2039,6 +2039,13 @@ model UnitChatwootCaixa {
   tipo               String
   /// Instância do Evolution que alimenta esta caixa (só tipo "evolution").
   instanciaEvolution String? @map("instancia_evolution")
+  /// NÚMERO PRÓPRIO DA CAIXA (opcional): o phone_number_id do Kapso desta caixa quando ela NÃO é o número da unidade (ex.: o 0153 de anúncios, de outra WABA).
+  /// Vazio = vale o da unidade (`unit_chatwoot.kapso_phone_number_id`), que é o comportamento de sempre.
+  kapsoPhoneNumberId String? @map("kapso_phone_number_id")
+  /// WABA PRÓPRIA da caixa (opcional): o CAPI e os modelos desta caixa saem por ela. Vazio = a da unidade.
+  wabaId String? @map("waba_id")
+  /// Prefixo dos modelos NESTA caixa (opcional, ex.: "parau_"): os modelos moram na WABA da caixa. Vazio = o da unidade.
+  prefixoModelos String? @map("prefixo_modelos")
 
   config UnitChatwoot @relation(fields: [unitId], references: [unitId], onDelete: Cascade)
 
