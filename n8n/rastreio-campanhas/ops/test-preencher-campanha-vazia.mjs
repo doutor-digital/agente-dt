@@ -1,22 +1,24 @@
 // node --test n8n/rastreio-campanhas/ops/test-preencher-campanha-vazia.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { montarPreenchimento, candidatos, lerLeads, CHAVES } from './preencher-campanha-vazia.mjs';
+import { readFileSync } from 'node:fs';
+import { montarPreenchimento, candidatos, lerLeads, executar, CHAVES } from './preencher-campanha-vazia.mjs';
 
-const ids = { anuncioId: 1, campanha: 2, conjunto: 3, anuncio: 4, utmCampaign: 5, utmContent: 6, utmTerm: 7 };
+const ids = { anuncioId: 1, campanha: 2, conjunto: 3, anuncio: 4 };
 const cartao = (campos) => ({ id: 99, custom_fields_values: Object.entries(campos).map(([k, v]) => ({ field_id: ids[k], values: [{ value: v }] })) });
 const ANUNCIOS = { 111: { name: 'AD05', campaign: { id: 'c', name: '🎯 BALSAS | LEADS' }, adset: { id: 's', name: 'ABERTO' } }, 222: null };
 
-test('preenche os 6 campos do nome quando o cartão tem só o ID do anúncio', () => {
+test('preenche os 3 campos de nome quando o cartão tem só o ID do anúncio (UTM fica de fora)', () => {
   const d = montarPreenchimento(cartao({ anuncioId: '111' }), ids, ANUNCIOS);
-  assert.deepEqual(d.campos, CHAVES);
+  assert.deepEqual(d.campos, ['campanha', 'conjunto', 'anuncio']);
+  assert.deepEqual(CHAVES, ['campanha', 'conjunto', 'anuncio']);
   assert.deepEqual(d.patch.custom_fields_values.find((f) => f.field_id === ids.campanha), { field_id: 2, values: [{ value: '🎯 BALSAS | LEADS' }] });
-  assert.deepEqual(d.patch.custom_fields_values.find((f) => f.field_id === ids.utmTerm).values, [{ value: 'ABERTO' }]);
+  assert.deepEqual(d.patch.custom_fields_values.find((f) => f.field_id === ids.conjunto).values, [{ value: 'ABERTO' }]);
 });
 
 test('first-touch: campo que já tem valor nunca entra no PATCH', () => {
-  const d = montarPreenchimento(cartao({ anuncioId: '111', utmContent: 'ja-tinha', utmTerm: 'x' }), ids, ANUNCIOS);
-  assert.deepEqual(d.campos, ['campanha', 'conjunto', 'anuncio', 'utmCampaign']);
+  const d = montarPreenchimento(cartao({ anuncioId: '111', anuncio: 'ja-tinha' }), ids, ANUNCIOS);
+  assert.deepEqual(d.campos, ['campanha', 'conjunto']);
 });
 
 test('cartão que já tem campanha, sem ID de anúncio, ou anúncio não resolvido: não escreve nada', () => {
@@ -43,7 +45,54 @@ test('lerLeads só faz GET, pagina e manda o token no header', async () => {
   assert.ok(chamadas.every((c) => c.metodo === 'GET' && c.auth === 'Bearer tok' && !c.url.includes('tok')));
 });
 
-test('o modo padrão é SECO: sem --gravar o CLI não faz PATCH (recusa unidade fora das 3 e exige arquivo de token)', async () => {
+// Kommo de mentira: 2 cartões candidatos (um com campo já preenchido desde a leitura) e 1 que não é candidato.
+function kommoFalso({ cartoes, depois = {} }) {
+  const chamadas = [];
+  const fetchImpl = async (url, o = {}) => {
+    const metodo = o.method || 'GET';
+    chamadas.push({ metodo, url, corpo: o.body ? JSON.parse(o.body) : null });
+    const m = url.match(/\/leads\/(\d+)$/);
+    if (metodo === 'PATCH') return { ok: true, status: 200, json: async () => ({}) };
+    if (m) return { ok: true, status: 200, json: async () => depois[m[1]] || cartoes.find((c) => String(c.id) === m[1]) };
+    return { ok: true, status: 200, json: async () => ({ _embedded: { leads: cartoes } }) };
+  };
+  return { fetchImpl, chamadas };
+}
+const IDS_BALSAS = JSON.parse(readFileSync(new URL('./campos-por-unidade.json', import.meta.url), 'utf8')).balsas;
+const cartaoBalsas = (id, campos) => ({ id, custom_fields_values: Object.entries(campos).map(([k, v]) => ({ field_id: IDS_BALSAS[k], values: [{ value: v }] })) });
+const CARTOES = [cartaoBalsas(1, { anuncioId: '111' }), cartaoBalsas(2, { anuncioId: '111' }), cartaoBalsas(3, { origemTipo: 'Org-WhatsApp' })];
+
+test('SECO (padrão): lê, conta o que escreveria e faz ZERO PATCH', async () => {
+  const k = kommoFalso({ cartoes: CARTOES });
+  const linhas = [];
+  const r = await executar({ slug: 'balsas', token: 'tok', anuncios: ANUNCIOS, fetchImpl: k.fetchImpl, log: (l) => linhas.push(l), esperaMs: 0 });
+  assert.equal(r.preencheria, 2);
+  assert.equal(r.camposTotal, 6);
+  assert.equal(r.gravados, 0);
+  assert.ok(k.chamadas.every((c) => c.metodo === 'GET'));
+  assert.ok(linhas.some((l) => l.startsWith('gravaria lead 1')));
+});
+
+test('--gravar: relê o cartão antes do PATCH, 1 PATCH por cartão, só campo vazio; cartão que mudou no meio é pulado', async () => {
+  // entre a leitura em lote e o PATCH, o fluxo preencheu a campanha do cartão 2
+  const k = kommoFalso({ cartoes: CARTOES, depois: { 2: cartaoBalsas(2, { anuncioId: '111', campanha: 'do fluxo' }) } });
+  const r = await executar({ slug: 'balsas', token: 'tok', anuncios: ANUNCIOS, gravando: true, fetchImpl: k.fetchImpl, log: () => {}, esperaMs: 0 });
+  const patches = k.chamadas.filter((c) => c.metodo === 'PATCH');
+  assert.equal(patches.length, 1);
+  assert.match(patches[0].url, /\/leads\/1$/);
+  assert.deepEqual(patches[0].corpo.custom_fields_values.map((f) => f.field_id), [IDS_BALSAS.campanha, IDS_BALSAS.conjunto, IDS_BALSAS.anuncio]);
+  assert.equal(r.gravados, 1);
+  assert.equal(r.pulados['já tem campanha (mudou desde a leitura)'], 1);
+});
+
+test('lerLeads tenta de novo em 429 e não perde as páginas já lidas', async () => {
+  let n = 0;
+  const fetchImpl = async () => { n += 1; return n === 1 ? { ok: false, status: 429 } : { ok: true, status: 200, json: async () => ({ _embedded: { leads: [{ id: 1 }] } }) }; };
+  assert.equal((await lerLeads({ subdominio: 'x', token: 't', desdeUnix: 1, fetchImpl, esperaMs: 0 })).length, 1);
+  assert.equal(n, 2);
+});
+
+test('CLI recusa unidade fora das 3, exige arquivo de token e rejeita --gravar=1', async () => {
   const { execFileSync } = await import('node:child_process');
   const cli = (...a) => execFileSync(process.execPath, [new URL('./preencher-campanha-vazia.mjs', import.meta.url).pathname, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   assert.throws(() => cli('--unidade', 'maraba', '--token-arquivo', '/x'), (e) => /precisa ser uma de/.test(String(e.stderr)));

@@ -25,8 +25,12 @@ const aqui = dirname(fileURLToPath(import.meta.url));
 
 /** Só estas unidades entram (as 3 do pedido da Suzanne de 08/12). Outra unidade: recusa. */
 export const UNIDADES_PERMITIDAS = Object.freeze(['imperatriz', 'acailandia', 'balsas']);
-/** Campos do nome que o rastreio gravaria, com a mesma derivação do fluxo (utm = nome da campanha/anúncio/conjunto). */
-export const CHAVES = ['campanha', 'conjunto', 'anuncio', 'utmCampaign', 'utmContent', 'utmTerm'];
+/**
+ * Só os 3 campos de NOME. As UTMs (utm_campaign/content/term) ficam de fora de propósito: o fluxo as tira da URL do clique, depois do
+ * `url_tags` do criativo e só por último do nome; este script não lê o `url_tags`, então gravaria um valor que o fluxo não gravaria, e o
+ * first-touch impediria de corrigir depois.
+ */
+export const CHAVES = ['campanha', 'conjunto', 'anuncio'];
 
 const valorDe = (lead, fieldId) => {
   for (const f of lead.custom_fields_values || []) {
@@ -53,9 +57,6 @@ export function montarPreenchimento(lead, ids, anuncios) {
     campanha: ad.campaign.name,
     conjunto: ad.adset?.name,
     anuncio: ad.name,
-    utmCampaign: ad.campaign.name,
-    utmContent: ad.name,
-    utmTerm: ad.adset?.name,
   };
   const campos = [];
   const custom = [];
@@ -71,10 +72,19 @@ export function montarPreenchimento(lead, ids, anuncios) {
 /** Cartões candidatos: ID do anúncio preenchido e campanha vazia. */
 export const candidatos = (leads, ids) => leads.filter((l) => valorDe(l, ids.anuncioId) && !valorDe(l, ids.campanha));
 
+/** GET com até 4 tentativas em 429/5xx (o Kommo limita ~7 req/s). Só leitura. */
+async function getComRetry(url, token, fetchImpl, esperaMs) {
+  for (let t = 1; ; t++) {
+    const r = await fetchImpl(url, { headers: { Authorization: `Bearer ${token}` } });
+    if ((r.status === 429 || r.status >= 500) && t < 4) { await new Promise((s) => setTimeout(s, Math.max(esperaMs, 1) * 10 * t)); continue; }
+    return r;
+  }
+}
+
 export async function lerLeads({ subdominio, token, desdeUnix, fetchImpl = fetch, esperaMs = 160 }) {
   const leads = [];
   for (let page = 1; ; page++) {
-    const r = await fetchImpl(`https://${subdominio}.kommo.com/api/v4/leads?filter[created_at][from]=${desdeUnix}&limit=250&page=${page}&order[created_at]=asc`, { headers: { Authorization: `Bearer ${token}` } });
+    const r = await getComRetry(`https://${subdominio}.kommo.com/api/v4/leads?filter[created_at][from]=${desdeUnix}&limit=250&page=${page}&order[created_at]=asc`, token, fetchImpl, esperaMs);
     if (r.status === 204) break;
     if (!r.ok) throw new Error(`Kommo GET leads página ${page}: HTTP ${r.status}`);
     const L = (await r.json())?._embedded?.leads || [];
@@ -94,44 +104,61 @@ async function gravar({ subdominio, token, leadId, patch, fetchImpl = fetch }) {
 
 const FLAGS = new Set(['--unidade', '--token-arquivo', '--anuncios', '--desde', '--listar-anuncios', '--gravar']);
 
+/** Núcleo do CLI, com a rede injetável (os testes usam um Kommo de mentira). Devolve o resumo. */
+export async function executar({ slug, token, desde = '2026-12-01', anuncios, gravando = false, listar = false, fetchImpl = fetch, log = console.log, esperaMs = 160 }) {
+  if (!UNIDADES_PERMITIDAS.includes(slug)) throw new Error(`--unidade precisa ser uma de: ${UNIDADES_PERMITIDAS.join(', ')}`);
+  const un = UNIDADES.find((u) => u.slug === slug);
+  const ids = JSON.parse(readFileSync(resolve(aqui, 'campos-por-unidade.json'), 'utf8'))[slug];
+  const desdeUnix = Math.floor(new Date(`${desde}T00:00:00-03:00`).getTime() / 1000);
+  if (!Number.isFinite(desdeUnix)) throw new Error('--desde inválido (AAAA-MM-DD)');
+  const leads = await lerLeads({ subdominio: un.subdominio, token, desdeUnix, fetchImpl, esperaMs });
+  const cand = candidatos(leads, ids);
+  if (listar) {
+    log([...new Set(cand.map((l) => String(valorDe(l, ids.anuncioId))))].sort().join(','));
+    return null;
+  }
+  const resumo = { unidade: slug, desde, modo: gravando ? 'GRAVAR' : 'SECO (nada é escrito)', leadsNoPeriodo: leads.length, candidatos: cand.length, preencheria: 0, camposTotal: 0, pulados: {}, gravados: 0, falhas: 0 };
+  const pula = (motivo) => { resumo.pulados[motivo] = (resumo.pulados[motivo] || 0) + 1; };
+  for (const l of cand) {
+    let lead = l;
+    let d = montarPreenchimento(lead, ids, anuncios);
+    if (!d.patch) { pula(d.motivo); continue; }
+    if (gravando) {
+      // o fluxo pode ter escrito neste cartão desde a leitura em lote: relê e recalcula imediatamente antes do PATCH
+      const r = await getComRetry(`https://${un.subdominio}.kommo.com/api/v4/leads/${l.id}`, token, fetchImpl, esperaMs);
+      if (!r.ok) { resumo.falhas += 1; log(`FALHA releitura do lead ${l.id}: HTTP ${r.status}`); continue; }
+      lead = await r.json();
+      d = montarPreenchimento(lead, ids, anuncios);
+      if (!d.patch) { pula(`${d.motivo} (mudou desde a leitura)`); continue; }
+    }
+    resumo.preencheria += 1;
+    resumo.camposTotal += d.campos.length;
+    log(`${gravando ? 'GRAVA ' : 'gravaria'} lead ${l.id}: ${d.campos.join(', ')} | campanha = ${anuncios[String(valorDe(lead, ids.anuncioId))].campaign.name}`);
+    if (gravando) {
+      try { await gravar({ subdominio: un.subdominio, token, leadId: l.id, patch: d.patch, fetchImpl }); resumo.gravados += 1; } catch (e) { resumo.falhas += 1; log(`FALHA ${e.message}`); }
+      await new Promise((s) => setTimeout(s, esperaMs + 90)); // um cartão por vez: o Kommo tem corrida entre PATCHes concorrentes
+    }
+  }
+  log(JSON.stringify(resumo));
+  return resumo;
+}
+
 async function principal(argv) {
   for (const a of argv.filter((x) => x.startsWith('--'))) if (!FLAGS.has(a)) throw new Error(`argumento desconhecido: ${a} (use --flag valor, sem "=")`);
   const arg = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : null; };
   const slug = arg('--unidade');
   if (!UNIDADES_PERMITIDAS.includes(slug)) throw new Error(`--unidade precisa ser uma de: ${UNIDADES_PERMITIDAS.join(', ')}`);
-  const un = UNIDADES.find((u) => u.slug === slug);
-  const ids = JSON.parse(readFileSync(resolve(aqui, 'campos-por-unidade.json'), 'utf8'))[slug];
   const arqToken = arg('--token-arquivo');
   if (!arqToken) throw new Error('--token-arquivo é obrigatório (o token nunca vai na linha de comando)');
   const token = readFileSync(arqToken, 'utf8').match(/eyJ[\w\-.]+/)?.[0];
   if (!token) throw new Error('não achei um token no arquivo');
-  const desde = arg('--desde') || '2026-12-01';
-  const desdeUnix = Math.floor(new Date(`${desde}T00:00:00-03:00`).getTime() / 1000);
-  if (!Number.isFinite(desdeUnix)) throw new Error('--desde inválido (AAAA-MM-DD)');
-
-  const leads = await lerLeads({ subdominio: un.subdominio, token, desdeUnix });
-  const cand = candidatos(leads, ids);
-  if (argv.includes('--listar-anuncios')) {
-    console.log([...new Set(cand.map((l) => String(valorDe(l, ids.anuncioId))))].sort().join(','));
-    return;
+  const listar = argv.includes('--listar-anuncios');
+  let anuncios = null;
+  if (!listar) {
+    if (!arg('--anuncios')) throw new Error('falta --anuncios <json> (ou use --listar-anuncios)');
+    anuncios = JSON.parse(readFileSync(arg('--anuncios'), 'utf8'));
   }
-  const arqAnuncios = arg('--anuncios');
-  if (!arqAnuncios) throw new Error('falta --anuncios <json> (ou use --listar-anuncios)');
-  const anuncios = JSON.parse(readFileSync(arqAnuncios, 'utf8'));
-  const gravando = argv.includes('--gravar');
-  const resumo = { unidade: slug, desde, modo: gravando ? 'GRAVAR' : 'SECO (nada é escrito)', leadsNoPeriodo: leads.length, candidatos: cand.length, preencheria: 0, camposTotal: 0, pulados: {}, gravados: 0, falhas: 0 };
-  for (const l of cand) {
-    const d = montarPreenchimento(l, ids, anuncios);
-    if (!d.patch) { resumo.pulados[d.motivo] = (resumo.pulados[d.motivo] || 0) + 1; continue; }
-    resumo.preencheria += 1;
-    resumo.camposTotal += d.campos.length;
-    console.log(`${gravando ? 'GRAVA ' : 'gravaria'} lead ${l.id}: ${d.campos.join(', ')} | campanha = ${anuncios[String(valorDe(l, ids.anuncioId))].campaign.name}`);
-    if (gravando) {
-      try { await gravar({ subdominio: un.subdominio, token, leadId: l.id, patch: d.patch }); resumo.gravados += 1; } catch (e) { resumo.falhas += 1; console.log(`FALHA ${e.message}`); }
-      await new Promise((s) => setTimeout(s, 250)); // um cartão por vez: o Kommo tem corrida entre PATCHes concorrentes
-    }
-  }
-  console.log(JSON.stringify(resumo));
+  await executar({ slug, token, desde: arg('--desde') || undefined, anuncios, gravando: argv.includes('--gravar'), listar });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

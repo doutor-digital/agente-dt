@@ -47,7 +47,7 @@ não aceita (`binaryMode`, `callerPolicy`...): elas voltam ao padrão, confira d
 ## Preencher os cartões que já ficaram em branco
 
 O nó só vale para o clique seguinte. Para os cartões de 01/12 em diante (Imperatriz 41, Açailândia 19, Balsas 13 em 08/12), `preencher-campanha-vazia.mjs`. **Padrão = seco**: só GET, conta e lista o que escreveria.
-Escolhe o anúncio pelo ID que está **no cartão** (não pelo log: num clique #2 o cartão guarda o anúncio do 1º clique), só preenche campo vazio, um cartão por vez, e só nas 3 unidades.
+Escolhe o anúncio pelo ID que está **no cartão** (não pelo log: num clique #2 o cartão guarda o anúncio do 1º clique), só preenche campo vazio (campanha, conjunto e anúncio; as UTMs ficam fora porque o fluxo as tira da URL/`url_tags` do criativo), relê o cartão antes de cada PATCH, um cartão por vez, e só nas 3 unidades.
 
 ```bash
 D=~/Kommo-Integracao/_replicacao  # token_<unidade>.txt
