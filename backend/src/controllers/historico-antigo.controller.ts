@@ -9,26 +9,32 @@
  *     conta nem de outra clínica da mesma conta (caixa que nenhuma unidade tem = sem histórico).
  * A resposta não leva telefone nem id de fonte: só `{ em, autor, tipo, texto }` por mensagem.
  *
- * O CORTE (só o que veio ANTES da 1ª mensagem da conversa no Atende) usa a mais antiga das mensagens do Chatwoot: `messages?after=0` devolve as 100 mais antigas (medido em produção:
- * bate com o mínimo do banco). `primeira` é o id dela: a tela só põe o histórico quando essa mensagem já está na tela (o Chatwoot carrega as antigas aos poucos).
+ * O CORTE é por CONTATO, não por conversa: só vale o que veio ANTES da 1ª mensagem NATIVA do contato em qualquer conversa das caixas da unidade (um paciente que volta depois abre
+ * outra conversa, e o que está nativa na anterior não pode voltar como «antigo»). Cada conversa lê as 100 mais antigas (`messages?after=0`, medido em produção: bate com o mínimo do banco).
+ * `primeira` é a 1ª mensagem da conversa ABERTA (a âncora): a tela só põe o histórico quando ela já está na tela (o Chatwoot carrega as antigas aos poucos).
  */
 import type { Request, Response } from 'express';
 import { logger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { chamar } from '../mcp-remoto/chatwoot.js';
-import { unidadeDaCaixa } from '../lib/chatwoot-unidades.js';
+import { configDaUnidade, unidadeDaCaixa } from '../lib/chatwoot-unidades.js';
+import { historicoAntigoJsLigado } from '../lib/chatwoot-historico-antigo-ui.js';
 import { chaveDoFoneHistorico, montarHistorico, type LinhaDoHistorico, type FonteDoHistorico, type AutorDoHistorico, type TipoDoHistorico } from '../lib/chatwoot-historico-antigo.js';
 import { leituraComLogin } from './assistente.controller.js';
 import { sessaoDaAtendente } from './funil.controller.js';
 
-/** Ligado por padrão (a tabela vazia não mostra nada); `CHATWOOT_HISTORICO_ANTIGO=0` desliga a tela e a rota. */
-export const historicoAntigoLigado = (env: NodeJS.ProcessEnv = process.env): boolean => String(env.CHATWOOT_HISTORICO_ANTIGO ?? '').trim() !== '0';
+/** DESLIGADO por padrão (a tabela nasce vazia); só `CHATWOOT_HISTORICO_ANTIGO=1` liga a tela e a rota. É a MESMA função da tela (uma chave só). */
+export const historicoAntigoLigado = historicoAntigoJsLigado;
 
 /** Onde as linhas moram (um objeto para o teste trocar). */
 export const portaDoHistorico = {
   /** A unidade dona da caixa da conversa: o histórico é da CLÍNICA que o importou, não da conta inteira (várias unidades dividem a conta 1 do Chatwoot). */
   unidadeDaCaixa(caixa: number): string | undefined {
     return Number.isInteger(caixa) ? unidadeDaCaixa(caixa) : undefined;
+  },
+  /** As caixas da unidade onde há conversa NATIVA (a caixa «histórico» só guarda o que foi importado: não é onde o paciente conversa). */
+  caixasDaUnidade(unidade: string): number[] {
+    return (configDaUnidade(unidade)?.caixas ?? []).filter((c) => c.tipo !== 'historico').map((c) => c.id);
   },
   async linhas(contaId: number, unidade: string, foneChave: string): Promise<LinhaDoHistorico[]> {
     // as MAIS NOVAS primeiro (as mais próximas do corte são as que importam); volta em ordem de data
@@ -42,9 +48,13 @@ export const portaDoHistorico = {
   },
 };
 
-// A 1ª mensagem de uma conversa não muda: guarda por 5 min (a tela troca de conversa o tempo todo). Falha nunca é guardada.
+// A 1ª mensagem de uma conversa não muda: guarda por 5 min (a tela troca de conversa o tempo todo). Falha nunca é guardada; conversa ainda sem mensagem também não
+// (a 1ª chega logo e o «sem corte» ficaria valendo por 5 min).
 const CORTE_VALE_MS = 5 * 60_000;
-const cortes = new Map<string, { ate: number; corte: number | null; primeira: number | null }>();
+type Primeira = { corte: number; primeira: number } | 'incerta';
+const cortes = new Map<string, { ate: number; v: Primeira | null }>();
+/** No máximo estas conversas ANTERIORES do mesmo contato são lidas para achar o corte (as mais antigas; um paciente com mais que isso é raríssimo). */
+const MAX_CONVERSAS_DO_CONTATO = 10;
 
 const CANAIS_COM_TELEFONE = new Set(['Channel::Whatsapp', 'Channel::Api']);
 
@@ -112,34 +122,61 @@ export async function historicoConversaHandler(req: Request, res: Response): Pro
     res.json(vazio); // caixa de nenhuma unidade (ex.: de treinamento): sem dono do histórico, sem histórico
     return;
   }
+  const contato = Number((bruta as { meta?: { sender?: { id?: unknown } } } | null)?.meta?.sender?.id);
   try {
     const linhas = await portaDoHistorico.linhas(conta, unidade, chave);
     if (!linhas.length) {
       res.json(vazio);
       return;
     }
-    const k = `${conta}/${conversa}`;
-    let c = cortes.get(k);
-    if (!c || c.ate < Date.now()) {
-      // as 100 mais antigas da conversa (o Chatwoot ordena por hora); falha de leitura = 502 (melhor sem histórico que com histórico repetido)
-      const r = (await chamar(a.c, 'GET', `conversations/${conversa}/messages`, { sessao: a.sessao, query: { after: '0' } })) as { payload?: unknown } | null;
-      const p = primeiraMensagem(r?.payload);
-      // 100 mensagens e nenhuma de conversa entre elas: não dá para saber onde a conversa começa — melhor sem histórico que repetido
-      if (!p && Array.isArray(r?.payload) && r!.payload.length >= 100) {
+    // a conversa aberta (âncora da tela) e as OUTRAS conversas do mesmo contato nas caixas da unidade: o corte é a mais antiga mensagem nativa entre todas
+    const atual = await primeiraDaConversa(a, conta, conversa);
+    if (atual === 'incerta') {
+      res.json(vazio); // 100 mensagens e nenhuma de conversa: não dá para saber onde começa — melhor sem histórico que repetido
+      return;
+    }
+    let corte: number | null = atual?.corte ?? null;
+    for (const outra of await outrasConversas(a, contato, conversa, portaDoHistorico.caixasDaUnidade(unidade))) {
+      const p = await primeiraDaConversa(a, conta, outra);
+      if (p === 'incerta') {
         res.json(vazio);
         return;
       }
-      c = { ate: Date.now() + CORTE_VALE_MS, corte: p?.corte ?? null, primeira: p?.primeira ?? null };
-      if (p) {
-        // conversa ainda sem mensagem: o corte não existe ainda e a 1ª mensagem chega logo; guardar o «sem corte» mostraria o histórico sem corte por 5 min
-        if (cortes.size > 2000) cortes.clear();
-        cortes.set(k, c);
-      }
+      if (p && (corte === null || p.corte < corte)) corte = p.corte;
     }
-    const m = montarHistorico(linhas, c.corte === null ? null : new Date(c.corte * 1000));
-    res.json({ mensagens: m.itens, primeira: c.primeira, corte: c.corte, truncado: m.truncado });
+    const m = montarHistorico(linhas, corte === null ? null : new Date(corte * 1000));
+    res.json({ mensagens: m.itens, primeira: atual?.primeira ?? null, corte, truncado: m.truncado });
   } catch (e) {
     logger.warn({ err: String(e), conversa }, 'historico antigo: não consegui montar');
     res.status(502).json({ error: 'não consegui ler o histórico agora' });
   }
+}
+
+type Acesso = NonNullable<Awaited<ReturnType<typeof sessaoDaAtendente>>>;
+
+/** A 1ª mensagem NATIVA de uma conversa (as 100 mais antigas; o Chatwoot ordena por hora). `null` = ainda sem mensagem; `'incerta'` = 100 mensagens sem nenhuma de conversa. Falha de leitura LANÇA. */
+async function primeiraDaConversa(a: Acesso, conta: number, conversa: number): Promise<Primeira | null> {
+  const k = `${conta}/${conversa}`;
+  const guardada = cortes.get(k);
+  if (guardada && guardada.ate >= Date.now()) return guardada.v;
+  const r = (await chamar(a.c, 'GET', `conversations/${conversa}/messages`, { sessao: a.sessao, query: { after: '0' } })) as { payload?: unknown } | null;
+  const p = primeiraMensagem(r?.payload);
+  const v: Primeira | null = p ?? (Array.isArray(r?.payload) && r!.payload.length >= 100 ? 'incerta' : null);
+  if (v !== null) {
+    if (cortes.size > 2000) cortes.clear();
+    cortes.set(k, { ate: Date.now() + CORTE_VALE_MS, v });
+  }
+  return v;
+}
+
+/** Os ids das OUTRAS conversas do contato nas caixas da unidade (as mais antigas primeiro). Sem id de contato, nenhuma (o corte fica só com a conversa aberta). */
+async function outrasConversas(a: Acesso, contato: number, atual: number, caixas: readonly number[]): Promise<number[]> {
+  if (!Number.isInteger(contato) || contato <= 0 || !caixas.length) return [];
+  const r = (await chamar(a.c, 'GET', `contacts/${contato}/conversations`, { sessao: a.sessao })) as { payload?: unknown } | null;
+  const lista = Array.isArray(r?.payload) ? (r!.payload as Array<{ id?: unknown; inbox_id?: unknown }>) : [];
+  return lista
+    .filter((c) => Number.isInteger(Number(c?.id)) && Number(c.id) !== atual && caixas.includes(Number(c.inbox_id)))
+    .map((c) => Number(c.id))
+    .sort((x, y) => x - y)
+    .slice(0, MAX_CONVERSAS_DO_CONTATO);
 }

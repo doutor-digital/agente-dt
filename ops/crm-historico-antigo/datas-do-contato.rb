@@ -9,7 +9,7 @@ require 'json'
 require 'time'
 ACC = 1
 MODO = (ENV['MODO'] || 'seco')
-BACKUP = ENV['BACKUP'] || '/root/migracao-parauapebas/backup-datas-contato.jsonl'
+BACKUP = ENV['BACKUP'] || '/root/migracao-parauapebas/backup-datas-contato-20261208.jsonl'
 abort("MODO invalido: #{MODO}") unless %w[seco aplicar restaurar].include?(MODO)
 
 # Data só do dia (a Kommo guarda a meia-noite do dia: 03:00 UTC = 00:00 em Belém, ou 00:00 UTC): o dia é o dia UTC do valor

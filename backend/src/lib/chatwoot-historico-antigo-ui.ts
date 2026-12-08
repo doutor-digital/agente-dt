@@ -13,10 +13,10 @@
  *  - a lista NÃO pula: se a conversa estava rolada no fim (como abre), continua no fim; se não, o que a pessoa lia fica onde estava;
  *  - o Vue re-renderiza: a cada passada (no máximo uma a cada 400 ms) o bloco é reposto se sumiu e tirado ao trocar de conversa; um cache por conversa evita pedir de novo (30 min);
  *  - as duas aparências («Atual» e «WhatsApp Web», claro e escuro): as cores vêm das variáveis de cada uma, com um padrão para o Chatwoot puro.
- * Chave: LIGADO por padrão; `CHATWOOT_HISTORICO_ANTIGO=0` tira o bloco do `menu.js` (e a rota responde 404). Bloco INDEPENDENTE (`;try{ … }catch(e){}`).
+ * Chave: DESLIGADO por padrão (a tabela nasce vazia: ligado, cada conversa aberta gastaria 1 leitura à toa); só `CHATWOOT_HISTORICO_ANTIGO=1` põe o bloco no `menu.js` (e a rota responde 404 sem ela). Bloco INDEPENDENTE (`;try{ … }catch(e){}`).
  */
 
-export const historicoAntigoJsLigado = (env: NodeJS.ProcessEnv = process.env): boolean => String(env.CHATWOOT_HISTORICO_ANTIGO ?? '').trim() !== '0';
+export const historicoAntigoJsLigado = (env: NodeJS.ProcessEnv = process.env): boolean => String(env.CHATWOOT_HISTORICO_ANTIGO ?? '').trim() === '1';
 
 // String.raw: o que está aqui é o JavaScript que o navegador recebe. Sem crases nem «${» aqui dentro.
 const HISTORICO_JS = String.raw`(function(){
@@ -140,7 +140,7 @@ const HISTORICO_JS = String.raw`(function(){
   agendar();
 })();`;
 
-/** O JavaScript do histórico antigo, pronto para ir no `menu.js`; vazio só com `CHATWOOT_HISTORICO_ANTIGO=0`. `agente` = a origem do servidor, já em JSON. */
+/** O JavaScript do histórico antigo, pronto para ir no `menu.js`; vazio sem `CHATWOOT_HISTORICO_ANTIGO=1`. `agente` = a origem do servidor, já em JSON. */
 export function historicoAntigoJs(agente: string, env: NodeJS.ProcessEnv = process.env): string {
   if (!historicoAntigoJsLigado(env)) return '';
   return HISTORICO_JS.split('__AGENTE__').join(agente);
