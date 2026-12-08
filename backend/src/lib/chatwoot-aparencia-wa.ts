@@ -487,9 +487,32 @@ export const LOGICA_APARENCIA_JS = String.raw`(function(){
   }
   function canal(tipo){ return tipo === 'Channel::Instagram' ? 'ig' : tipo === 'Channel::FacebookPage' ? 'fb' : 'zap'; }
   function agrupar(caixas){
-    var o = { zap: [], ig: [], fb: [] }, l = Array.isArray(caixas) ? caixas : [];
-    for (var i = 0; i < l.length; i++) { var c = l[i]; if (c && c.id !== undefined && c.id !== null && !/treinamento/i.test(String(c.name || ''))) o[canal(c.channel_type)].push(c.id); } // a caixa de Treinamento não é conversa de paciente: fora da pasta «WhatsApp» e do trilho
+    var o = { zap: [], ig: [], fb: [] }, l = Array.isArray(caixas) ? caixas : [], tr = [];
+    for (var i = 0; i < l.length; i++) {
+      var c = l[i]; if (!c || c.id === undefined || c.id === null) continue;
+      if (/treinamento/i.test(String(c.name || ''))) { tr.push(c); continue; } // a caixa de Treinamento não é conversa de paciente: fora da pasta «WhatsApp» e do trilho
+      o[canal(c.channel_type)].push(c.id);
+    }
+    // quem só tem a caixa de Treinamento (as gravações de treino) não pode ficar sem ícone nenhum no trilho: nesse caso ela entra
+    if (!o.zap.length && !o.ig.length && !o.fb.length) for (var k = 0; k < tr.length; k++) o[canal(tr[k].channel_type)].push(tr[k].id);
     return o;
+  }
+  // a pasta «WhatsApp» criada antes de a caixa de Treinamento sair do filtro ainda a leva: devolve o corpo do conserto (sem os ids de Treinamento) ou null se não há o que tirar
+  // (e null também quando só restaria a Treinamento: a pessoa que só tem essa caixa continua com a pasta que tem)
+  function pastaSemTreinamento(p, caixas){
+    var cx = Array.isArray(caixas) ? caixas : [], tr = {}, i;
+    for (i = 0; i < cx.length; i++) if (cx[i] && /treinamento/i.test(String(cx[i].name || ''))) tr[cx[i].id] = 1;
+    var pl = p && p.query && p.query.payload; if (!Array.isArray(pl)) return null;
+    var novo = [], mudou = false;
+    for (i = 0; i < pl.length; i++) {
+      var f = pl[i];
+      if (f && f.attribute_key === 'inbox_id' && Array.isArray(f.values)) {
+        var vs = f.values.filter(function(v){ return !tr[v]; });
+        if (vs.length !== f.values.length) { if (!vs.length) return null; var g = {}; for (var k in f) g[k] = f[k]; g.values = vs; f = g; mudou = true; }
+      }
+      novo.push(f);
+    }
+    return mudou ? { custom_filter: { name: p.name, filter_type: 'conversation', query: { payload: novo } } } : null;
   }
   function pasta(ids){
     return { custom_filter: { name: 'WhatsApp', filter_type: 'conversation', query: { payload: [{ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values: ids, query_operator: null, custom_attribute_type: '' }] } } };
@@ -547,7 +570,7 @@ export const LOGICA_APARENCIA_JS = String.raw`(function(){
   };
   var NOMES = { zap: 'WhatsApp', ig: 'Instagram', fb: 'Facebook', ia: 'Sofia' };
   var DICAS = { zap: 'Conversas do WhatsApp', ig: 'Mensagens do Instagram', fb: 'Mensagens do Facebook', ia: 'Sofia, a IA da clínica' };
-  return { ehIos: ehIos, fonePt: fonePt, escolha: escolha, rabos: rabos, canal: canal, agrupar: agrupar, pasta: pasta, fechado: fechado, ativo: ativo, claroCss: claroCss, naoLidas: naoLidas, rotuloN: rotuloN, resumoNota: resumoNota, ehIA: ehIA, ICONES: ICONES, NOMES: NOMES, DICAS: DICAS };
+  return { ehIos: ehIos, fonePt: fonePt, escolha: escolha, rabos: rabos, canal: canal, agrupar: agrupar, pastaSemTreinamento: pastaSemTreinamento, pasta: pasta, fechado: fechado, ativo: ativo, claroCss: claroCss, naoLidas: naoLidas, rotuloN: rotuloN, resumoNota: resumoNota, ehIA: ehIA, ICONES: ICONES, NOMES: NOMES, DICAS: DICAS };
 })()`;
 
 export function logicaAparenciaJs(): string { return LOGICA_APARENCIA_JS; }

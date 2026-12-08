@@ -17,6 +17,7 @@ const LIN = '.conversations-list .relative.flex.items-start';
 const svg = (d: string, cor = '#54656f', w = 2) =>
   `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='${cor}' stroke-width='${w}' stroke-linecap='round' stroke-linejoin='round'>${d}</svg>`)}")`;
 const ARQ = "<rect width='20' height='5' x='2' y='3' rx='1'/><path d='M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8'/><path d='M10 12h4'/>";
+const DESARQ = "<rect width='20' height='5' x='2' y='3' rx='1'/><path d='M4 8v11a2 2 0 0 0 2 2h2'/><path d='M20 8v11a2 2 0 0 1-2 2h-2'/><path d='m9 15 3-3 3 3'/><path d='M12 12v9'/>";
 const MIC = `url("data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='#1daa61' d='M12 15a3.5 3.5 0 0 0 3.5-3.5v-6a3.5 3.5 0 1 0-7 0v6A3.5 3.5 0 0 0 12 15zm6.5-3.5a.9.9 0 1 0-1.8 0 4.7 4.7 0 0 1-9.4 0 .9.9 0 1 0-1.8 0 6.5 6.5 0 0 0 5.6 6.4V20H9.6a.9.9 0 1 0 0 1.8h4.8a.9.9 0 1 0 0-1.8h-1.5v-2.1a6.5 6.5 0 0 0 5.6-6.4z'/></svg>")}")`;
 const PESSOA = `url("data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='8' r='4.2' fill='#fff'/><path fill='#fff' d='M3.5 21c.6-4.6 4.2-7.3 8.5-7.3s7.9 2.7 8.5 7.3z'/></svg>")}")`;
 const ONDA = (() => {
@@ -29,12 +30,19 @@ const ONDA = (() => {
 export const CSS_LOTE3 = `
 /* a lista não estoura a tela no celular (20 px a mais hoje) */
 @media (max-width:767px){ ${P} .conversations-list-wrap{min-width:0!important;max-width:100vw!important} }
-/* Arquivar no lugar de Resolver */
+/* Arquivar / Desarquivar no lugar de Resolver / Reabrir: o texto aparece (no computador dentro do botão, no celular embaixo do ícone) e «desarquivar» tem o ícone próprio (caixa com seta para cima) */
 ${P} .resolve-actions[data-wap-arq] button:first-of-type > span.truncate{font-size:0!important}
 ${P} .resolve-actions[data-wap-arq] button:first-of-type > span.truncate::after{font-size:14px;content:"Arquivar"}
 ${P} .resolve-actions[data-wap-arq=des] button:first-of-type > span.truncate::after{content:"Desarquivar"}
 ${P} .resolve-actions[data-wap-arq] button:first-of-type::before{content:"";width:16px;height:16px;flex:none;background:currentColor;-webkit-mask:${svg(ARQ, 'black')} center/16px no-repeat;mask:${svg(ARQ, 'black')} center/16px no-repeat}
-@media (max-width:767px){ ${P} [data-wap-cab] .resolve-actions[data-wap-arq] button:first-of-type::before{width:22px!important;height:22px!important;background:#54656f!important;-webkit-mask:${svg(ARQ, 'black', 2)} center/22px no-repeat!important;mask:${svg(ARQ, 'black', 2)} center/22px no-repeat!important} }
+${P} .resolve-actions[data-wap-arq=des] button:first-of-type::before{-webkit-mask:${svg(DESARQ, 'black')} center/16px no-repeat;mask:${svg(DESARQ, 'black')} center/16px no-repeat}
+@media (max-width:767px){
+${P} [data-wap-cab] .resolve-actions[data-wap-arq] button:first-of-type{flex-direction:column!important;gap:1px!important;height:44px!important;min-width:44px!important;padding:2px 4px!important}
+${P} [data-wap-cab] .resolve-actions[data-wap-arq] button:first-of-type::before{width:22px!important;height:22px!important;background:#54656f!important;-webkit-mask:${svg(ARQ, 'black', 2)} center/22px no-repeat!important;mask:${svg(ARQ, 'black', 2)} center/22px no-repeat!important}
+${P} [data-wap-cab] .resolve-actions[data-wap-arq=des] button:first-of-type::before{-webkit-mask:${svg(DESARQ, 'black', 2)} center/22px no-repeat!important;mask:${svg(DESARQ, 'black', 2)} center/22px no-repeat!important}
+${P} [data-wap-cab] .resolve-actions[data-wap-arq] button:first-of-type::after{content:"Arquivar";font:500 10px/1 ${F};color:#54656f;white-space:nowrap}
+${P} [data-wap-cab] .resolve-actions[data-wap-arq=des] button:first-of-type::after{content:"Desarquivar"}
+}
 /* áudio igual ao WhatsApp: foto com microfone, ▶, onda, duração embaixo e o texto transcrito solto no balão */
 ${P} [data-wap-tr-nota]{display:none!important}
 ${P} [data-bubble-name=audio]{position:relative!important;min-width:min(330px,82vw)!important;padding:6px 8px 6px 6px!important;row-gap:0!important}
@@ -70,7 +78,10 @@ ${P} [data-wap-dataflut][data-on]{opacity:1}
 /**
  * Funções puras do lote 3 (testadas com `new Function`; no navegador entram no MESMO bloco do modo):
  *  - duracaoDe(texto): «0:03 / 0:07» -> «0:07» (parado) ou o tempo que corre (tocando); vazio enquanto o navegador ainda não sabe a duração (0:00);
- *  - textoDaTranscricao(textoDaNota): o que vem depois de «Transcrição do áudio:», sem aspas, sem a hora no fim;
+ *  - textoDaTranscricao(nota): o que está entre « e » depois de «Transcrição do áudio:» (a hora que o paciente falou, «às 14:30», fica);
+ *  - casarTranscricoes(msgs): quem é a transcrição de quem. A nota nasce DEPOIS dos áudios, na ordem deles (áudio A, áudio B, nota A, nota B),
+ *    e não carrega o id do áudio. Só casa quando não há dúvida: num trecho de áudios e notas seguidos, todo áudio tem de ter a sua nota (sobrou áudio
+ *    sem nota = não dá para saber de quem é cada uma: NENHUMA do trecho casa e as notas ficam visíveis, que é o certo na dúvida); nota sem áudio antes dela é de áudio mais antigo e só fica de fora;
  *  - rascunhosDe(json): { idDaConversa: 'texto limpo (até 120)' } só das caixas «Responder» (draft-<id>-REPLY);
  *  - rotuloArquivar(texto): 'arq' para «Resolver…», 'des' para «Reabrir…», '' para o resto.
  */
@@ -82,8 +93,26 @@ export const LOGICA_LOTE3_JS = String.raw`
     return Math.floor(v / 60) + ':' + ('0' + (v % 60)).slice(-2);
   }
   function textoDaTranscricao(nota){
-    var partes = String(nota || '').split(/Transcrição do áudio:?/i);
-    return String(partes[1] || '').replace(/[«»"]/g, '').replace(/\s*(?:[A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M|\d{1,2}:\d{2})\s*$/, '').replace(/^\s+|\s+$/g, '');
+    var s = String(nota || ''), i = s.search(/Transcrição do áudio:?/i); if (i < 0) return '';
+    var r = s.slice(i).replace(/^Transcrição do áudio:?/i, ''), a = r.indexOf('«'), z = r.lastIndexOf('»');
+    // dentro das aspas tudo é fala do paciente (inclusive «amanhã às 14:30»); fora delas não há o que cortar
+    if (a >= 0 && z > a) return r.slice(a + 1, z).replace(/^\s+|\s+$/g, '');
+    return r.replace(/^[\s"]+|[\s"]+$/g, '');
+  }
+  // msgs: [{ id, t }] na ordem da tela; t = 'a' áudio, 'n' nota de transcrição, 'o' qualquer outra coisa (quebra o trecho). Devolve [{ nota, audio }]
+  function casarTranscricoes(msgs){
+    var pares = [], i = 0, n = (msgs || []).length;
+    while (i < n) {
+      if (msgs[i].t === 'o') { i++; continue; }
+      var fila = [], achados = [];
+      while (i < n && msgs[i].t !== 'o') {
+        // a nota sem áudio esperando é de um áudio que não está na tela (mais antigo): fica como está e não atrapalha os outros
+        if (msgs[i].t === 'a') fila.push(msgs[i].id); else if (fila.length) achados.push({ nota: msgs[i].id, audio: fila.shift() });
+        i++;
+      }
+      if (!fila.length) for (var k = 0; k < achados.length; k++) pares.push(achados[k]);
+    }
+    return pares;
   }
   function rascunhosDe(json){
     var o = {}; var d; try { d = JSON.parse(json || '{}'); } catch (e) { return o; }
@@ -99,8 +128,100 @@ export const LOGICA_LOTE3_JS = String.raw`
     var t = String(texto || '').replace(/^\s+|\s+$/g, '');
     return /^Resolver/.test(t) ? 'arq' : /^Reabrir/.test(t) ? 'des' : '';
   }
-  return { duracaoDe: duracaoDe, textoDaTranscricao: textoDaTranscricao, rascunhosDe: rascunhosDe, rotuloArquivar: rotuloArquivar };
+  return { duracaoDe: duracaoDe, textoDaTranscricao: textoDaTranscricao, casarTranscricoes: casarTranscricoes, rascunhosDe: rascunhosDe, rotuloArquivar: rotuloArquivar };
 `;
 
-/** Cola o lote 3 dentro do JS do modo: a lógica pura vira `var L3 = (function(){ ... })();` e o que usa o DOM fica em MODO_JS. */
-export const logicaLote3Js = () => `var L3 = (function(){${LOGICA_LOTE3_JS}})();`;
+/**
+ * A parte do lote 3 que toca a tela (vai no MESMO bloco do modo; usa `loja`, `conversa` e `visualWap` do bloco). Só marca atributos nos nós do Chatwoot,
+ * cria 1 div de transcrição por balão de áudio e 1 nó para a data flutuante; escreve ao DOM só quando o valor muda; nenhuma escrita no Chatwoot.
+ */
+export const GLUE_LOTE3_JS = String.raw`
+  var l3Ativo = false, pillDF = null, pillAte = 0;
+  function duracaoAudios(){
+    var ts = document.querySelectorAll('[data-bubble-name=audio] .skip-context-menu > div > .tabular-nums');
+    for (var i = 0; i < ts.length; i++) { var d = L3.duracaoDe(ts[i].textContent); if (d) { if (ts[i].getAttribute('data-wap-dur') !== d) ts[i].setAttribute('data-wap-dur', d); } else if (ts[i].hasAttribute('data-wap-dur')) ts[i].removeAttribute('data-wap-dur'); }
+  }
+  function ehAudioMsg(m){
+    if (!m || m.private) return false;
+    var as = m.attachments; if (!as || !as.length) return false;
+    for (var i = 0; i < as.length; i++) if (String(as[i] && as[i].file_type) === 'audio') return true;
+    return false;
+  }
+  function ehNotaTranscricao(m){ return !!m && m.private === true && /Transcrição do áudio/i.test(String(m.content || '')); }
+  // a nota privada «Transcrição do áudio» passa para DENTRO do balão do áudio dela. O casamento vem do store (ordem na tela), nunca do texto da tela:
+  // só some a nota que entrou num balão; na dúvida a nota continua visível.
+  function transcricaoNoBalao(){
+    var chat = conversa(), cs = document.querySelectorAll('.message-bubble-container[data-message-id]'), porId = {}, i;
+    if (chat && chat.messages) for (i = 0; i < chat.messages.length; i++) porId[chat.messages[i].id] = chat.messages[i];
+    var seq = [], info = {};
+    for (i = 0; i < cs.length; i++) {
+      var id = cs[i].getAttribute('data-message-id'), m = porId[id];
+      if (m && m.message_type === 2) continue;
+      var t = ehAudioMsg(m) ? 'a' : ehNotaTranscricao(m) ? 'n' : 'o';
+      seq.push({ id: id, t: t }); info[id] = { c: cs[i], m: m };
+    }
+    var pares = L3.casarTranscricoes(seq), notaDe = {}, p;
+    for (p = 0; p < pares.length; p++) { var tx = L3.textoDaTranscricao(info[pares[p].nota].m.content); if (tx) notaDe[pares[p].audio] = { nota: pares[p].nota, texto: tx }; }
+    var escondidas = {};
+    for (i = 0; i < cs.length; i++) {
+      var c = cs[i], cid = c.getAttribute('data-message-id'), bolha = c.querySelector('.left-bubble') || c.querySelector('.right-bubble'), d = bolha && bolha.querySelector('[data-wap-tr]'), w = notaDe[cid];
+      if (!bolha) continue;
+      if (w && ehAudioMsg(info[cid] && info[cid].m)) {
+        if (!d) { d = document.createElement('div'); d.setAttribute('data-wap-tr', ''); d.textContent = w.texto; bolha.appendChild(d); }
+        else if (d.textContent !== w.texto) d.textContent = w.texto;
+        escondidas[w.nota] = true;
+      } else if (d && d.parentNode) d.parentNode.removeChild(d);
+    }
+    for (i = 0; i < cs.length; i++) {
+      var tem = cs[i].hasAttribute('data-wap-tr-nota'), quer = !!escondidas[cs[i].getAttribute('data-message-id')];
+      if (quer && !tem) cs[i].setAttribute('data-wap-tr-nota', ''); else if (!quer && tem) cs[i].removeAttribute('data-wap-tr-nota');
+    }
+  }
+  // «Rascunho:» só na linha que tem CERTEZA de ser daquela conversa: dois contatos com o mesmo nome = nenhum dos dois recebe o rascunho do outro
+  function rascunhosNaLista(){
+    var rs; try { rs = L3.rascunhosDe(localStorage.getItem('draftMessages')); } catch (e) { rs = {}; }
+    var s = loja(), cs = (s && s.getters && s.getters.getAllConversations) || [], porNome = {}, i;
+    for (i = 0; i < cs.length; i++) { var nm = String(((cs[i].meta || {}).sender || {}).name || '').replace(/^\s+|\s+$/g, '').toLowerCase(); if (nm) porNome[nm] = porNome[nm] ? 'dup' : cs[i]; }
+    var linhas = document.querySelectorAll('.conversations-list .relative.flex.items-start');
+    for (i = 0; i < linhas.length; i++) {
+      var pv = linhas[i].querySelector('div.leading-6'); if (!pv) continue;
+      var h = linhas[i].querySelector('h4'), c = h && porNome[String(h.textContent || '').replace(/^\s+|\s+$/g, '').toLowerCase()], t = c && c !== 'dup' && rs[c.id];
+      if (t) { if (pv.getAttribute('data-wap-rasc') !== t) pv.setAttribute('data-wap-rasc', t); } else if (pv.hasAttribute('data-wap-rasc')) pv.removeAttribute('data-wap-rasc');
+    }
+  }
+  function rotuloResolver(){
+    var ras = document.querySelectorAll('.resolve-actions');
+    for (var i = 0; i < ras.length; i++) {
+      var sp = ras[i].querySelector('button span.truncate'), r = L3.rotuloArquivar(sp ? sp.textContent : '');
+      if (r) { if (ras[i].getAttribute('data-wap-arq') !== r) ras[i].setAttribute('data-wap-arq', r); } else if (ras[i].hasAttribute('data-wap-arq')) ras[i].removeAttribute('data-wap-arq');
+    }
+  }
+  // data flutuante: chamada pelo ouvinte de rolagem que já existe; some sozinha na próxima passada depois de ~1,3 s (sem timer)
+  function dataFlutuante(sc){
+    if (!visualWap() || !sc || !sc.getBoundingClientRect) return;
+    var r = sc.getBoundingClientRect(), rot = null, cs = sc.querySelectorAll('[data-dd-dia]');
+    for (var i = 0; i < cs.length; i++) { if (cs[i].getBoundingClientRect().top <= r.top + 40) rot = cs[i].getAttribute('data-dd-dia'); else break; }
+    if (!pillDF) { pillDF = document.createElement('div'); pillDF.setAttribute('data-wap-dataflut', ''); document.body.appendChild(pillDF); }
+    if (!rot) { pillDF.removeAttribute('data-on'); pillAte = 0; return; }
+    var esq = Math.round(r.left + r.width / 2) + 'px', topo = Math.round(r.top + 10) + 'px';
+    if (pillDF.textContent !== rot) pillDF.textContent = rot;
+    if (pillDF.style.left !== esq) pillDF.style.left = esq;
+    if (pillDF.style.top !== topo) pillDF.style.top = topo;
+    pillDF.setAttribute('data-on', ''); pillAte = Date.now() + 1300;
+  }
+  function limparLote3(){
+    var ts = document.querySelectorAll('[data-wap-tr]'); for (var i = 0; i < ts.length; i++) if (ts[i].parentNode) ts[i].parentNode.removeChild(ts[i]);
+    var as = document.querySelectorAll('[data-wap-tr-nota],[data-wap-rasc],[data-wap-arq],[data-wap-dur]');
+    for (var k = 0; k < as.length; k++) { as[k].removeAttribute('data-wap-tr-nota'); as[k].removeAttribute('data-wap-rasc'); as[k].removeAttribute('data-wap-arq'); as[k].removeAttribute('data-wap-dur'); }
+    if (pillDF && pillDF.parentNode) pillDF.parentNode.removeChild(pillDF); pillDF = null; pillAte = 0;
+  }
+  function atualizarLote3(){
+    if (!visualWap()) { if (l3Ativo) { l3Ativo = false; limparLote3(); } return; }
+    l3Ativo = true;
+    duracaoAudios(); transcricaoNoBalao(); rascunhosNaLista(); rotuloResolver();
+    if (pillDF && pillAte && Date.now() > pillAte) { pillDF.removeAttribute('data-on'); pillAte = 0; }
+  }
+`;
+
+/** Cola o lote 3 dentro do JS do modo: a lógica pura vira `var L3 = (function(){ ... })();` e a parte que usa a tela vem logo depois. */
+export const logicaLote3Js = () => `var L3 = (function(){${LOGICA_LOTE3_JS}})();${GLUE_LOTE3_JS}`;

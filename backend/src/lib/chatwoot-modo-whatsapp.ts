@@ -509,7 +509,7 @@ const REGRAS: string[] = [
   `${R} #dd-modal-fundo{position:fixed;inset:0;background:rgba(11,20,26,.45);z-index:59}`,
   `${R} #dd-modal-x{position:fixed;z-index:61;top:max(6px,calc(7vh - 40px));left:calc(50% + min(460px,43vw) - 34px);width:34px;height:34px;padding:0;border-radius:50%;border:0;background:var(--dd-wa-lista);color:var(--dd-wa-texto);box-shadow:0 1px 4px rgba(0,0,0,.25);cursor:pointer;font-size:16px;line-height:34px;text-align:center}`,
   `${R} #dd-modal-x:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
-  // pedido do João (08/12): sem o botão azul redondo «Assistente» nos dois visuais (Atual e WhatsApp Web). Só o botão flutuante (e o painel que ele abriria) some da tela;
+  // pedido do João (08/12): sem o botão azul redondo «Assistente» no visual «WhatsApp Web» (em «Atual» ele continua). Só o botão flutuante (e o painel que ele abriria) some da tela;
   // a lógica do servidor, o 👍/👎 das respostas da Sofia e os atalhos da caixa seguem como estavam (chatwoot-assistente-ui.ts não muda)
   `${R}[data-dd-wap] [data-assistente-botao],${R}[data-dd-wap] [data-assistente-painel]{display:none!important}`,
 ];
@@ -538,66 +538,8 @@ const MODO_JS = String.raw`(function(){
   function enterLigado(){ return ligado() && desktop(); }
 
   // ── LOTE 3 da aparência «WhatsApp Web» (só com a escolha ligada: html[data-dd-wap]): áudio do Android, «Rascunho:», Arquivar e data flutuante ───────────────
-  // Só marca atributos nos nós do Chatwoot; cria 1 div de transcrição por balão de áudio e 1 nó para a data flutuante. Nenhuma escrita no Chatwoot. Tudo some quando a escolha volta a «Atual».
+  // O código mora em chatwoot-aparencia-lote3.ts (GLUE_LOTE3_JS). Só marca atributos nos nós do Chatwoot; nenhuma escrita no Chatwoot. Tudo some quando a escolha volta a «Atual».
   __LOTE3__
-  var l3Ativo = false, pillDF = null, pillAte = 0;
-  function wapLigado(){ return document.documentElement.hasAttribute('data-dd-wap'); }
-  function duracaoAudios(){
-    var ts = document.querySelectorAll('[data-bubble-name=audio] .skip-context-menu > div > .tabular-nums');
-    for (var i = 0; i < ts.length; i++) { var d = L3.duracaoDe(ts[i].textContent); if (d) { if (ts[i].getAttribute('data-wap-dur') !== d) ts[i].setAttribute('data-wap-dur', d); } else if (ts[i].hasAttribute('data-wap-dur')) ts[i].removeAttribute('data-wap-dur'); }
-  }
-  // a nota «Transcrição do áudio» (vem logo depois do balão) passa para DENTRO do balão do áudio e a nota some; sem texto ou com a marca do dia, a nota fica como está
-  function transcricaoNoBalao(){
-    var ns = document.querySelectorAll('ul.conversation-panel > .message-bubble-container');
-    for (var i = 0; i < ns.length; i++) {
-      var n = ns[i]; if (n.hasAttribute('data-wap-tr-nota') || n.hasAttribute('data-dd-dia')) continue;
-      var tx = String(n.textContent || ''); if (!/Transcrição do áudio/i.test(tx) || n.querySelector('audio')) continue;
-      var a = n.previousElementSibling; for (var k = 0; k < 5 && a && !a.querySelector('audio'); k++) a = a.previousElementSibling;
-      var bolha = a && a.querySelector('audio') && a.querySelector('.left-bubble, .right-bubble'); if (!bolha) continue;
-      var pr = n.querySelector('.prose'), texto = L3.textoDaTranscricao(pr ? pr.textContent : tx); if (!texto) continue;
-      if (!bolha.querySelector('[data-wap-tr]')) { var d = document.createElement('div'); d.setAttribute('data-wap-tr', ''); d.textContent = texto; bolha.appendChild(d); }
-      n.setAttribute('data-wap-tr-nota', '');
-    }
-  }
-  function rascunhosNaLista(){
-    var rs; try { rs = L3.rascunhosDe(localStorage.getItem('draftMessages')); } catch (e) { rs = {}; }
-    var s = loja(), cs = (s && s.getters && s.getters.getAllConversations) || [], porNome = {}, i;
-    for (i = 0; i < cs.length; i++) { var nm = String(((cs[i].meta || {}).sender || {}).name || '').replace(/^\s+|\s+$/g, '').toLowerCase(); if (nm && !porNome[nm]) porNome[nm] = cs[i]; }
-    var linhas = document.querySelectorAll('.conversations-list .relative.flex.items-start');
-    for (i = 0; i < linhas.length; i++) {
-      var pv = linhas[i].querySelector('div.leading-6'); if (!pv) continue;
-      var h = linhas[i].querySelector('h4'), c = h && porNome[String(h.textContent || '').replace(/^\s+|\s+$/g, '').toLowerCase()], t = c && rs[c.id];
-      if (t) { if (pv.getAttribute('data-wap-rasc') !== t) pv.setAttribute('data-wap-rasc', t); } else if (pv.hasAttribute('data-wap-rasc')) pv.removeAttribute('data-wap-rasc');
-    }
-  }
-  function rotuloResolver(){
-    var ras = document.querySelectorAll('.resolve-actions');
-    for (var i = 0; i < ras.length; i++) {
-      var sp = ras[i].querySelector('button span.truncate'), r = L3.rotuloArquivar(sp ? sp.textContent : '');
-      if (r) { if (ras[i].getAttribute('data-wap-arq') !== r) ras[i].setAttribute('data-wap-arq', r); } else if (ras[i].hasAttribute('data-wap-arq')) ras[i].removeAttribute('data-wap-arq');
-    }
-  }
-  // data flutuante: chamada pelo ouvinte de rolagem que já existe; some sozinha na próxima passada depois de ~1,3 s (sem timer)
-  function dataFlutuante(sc){
-    if (!wapLigado() || !sc || !sc.getBoundingClientRect) return;
-    var r = sc.getBoundingClientRect(), rot = null, cs = sc.querySelectorAll('[data-dd-dia]');
-    for (var i = 0; i < cs.length; i++) { if (cs[i].getBoundingClientRect().top <= r.top + 40) rot = cs[i].getAttribute('data-dd-dia'); else break; }
-    if (!pillDF) { pillDF = document.createElement('div'); pillDF.setAttribute('data-wap-dataflut', ''); document.body.appendChild(pillDF); }
-    if (!rot) { pillDF.removeAttribute('data-on'); pillAte = 0; return; }
-    pillDF.textContent = rot; pillDF.style.left = Math.round(r.left + r.width / 2) + 'px'; pillDF.style.top = Math.round(r.top + 10) + 'px'; pillDF.setAttribute('data-on', ''); pillAte = Date.now() + 1300;
-  }
-  function limparLote3(){
-    var ts = document.querySelectorAll('[data-wap-tr]'); for (var i = 0; i < ts.length; i++) if (ts[i].parentNode) ts[i].parentNode.removeChild(ts[i]);
-    var as = document.querySelectorAll('[data-wap-tr-nota],[data-wap-rasc],[data-wap-arq],[data-wap-dur]');
-    for (var k = 0; k < as.length; k++) { as[k].removeAttribute('data-wap-tr-nota'); as[k].removeAttribute('data-wap-rasc'); as[k].removeAttribute('data-wap-arq'); as[k].removeAttribute('data-wap-dur'); }
-    if (pillDF && pillDF.parentNode) pillDF.parentNode.removeChild(pillDF); pillDF = null; pillAte = 0;
-  }
-  function atualizarLote3(){
-    if (!wapLigado()) { if (l3Ativo) { l3Ativo = false; limparLote3(); } return; }
-    l3Ativo = true;
-    duracaoAudios(); transcricaoNoBalao(); rascunhosNaLista(); rotuloResolver();
-    if (pillDF && pillAte && Date.now() > pillAte) { pillDF.removeAttribute('data-on'); pillAte = 0; }
-  }
   function garantirEstilo(){
     if (document.querySelector('style[' + ESTILO + ']')) return;
     var st = document.createElement('style'); st.setAttribute(ESTILO, '1'); st.textContent = CSS;
@@ -1851,14 +1793,21 @@ const MODO_JS = String.raw`(function(){
     var g = APAR.agrupar(caixas());
     if (c !== 'zap') { if (g[c] && g[c].length) irRota(base + '/inbox/' + g[c][0]); return; }
     var p = pastaZap();
-    if (p) { irRota(base + '/custom_view/' + p.id); return; }
+    if (p) { irRota(base + '/custom_view/' + p.id); consertarPasta(p); return; }
     if (criandoPasta || !g.zap.length) return;
     criandoPasta = true;
     cwApi('POST', 'custom_filters', APAR.pasta(g.zap)).then(function(nova){
-      var s = loja(), lendo = null;
-      try { lendo = s && s.dispatch ? s.dispatch('customViews/get', 'conversation') : null; } catch (e) {}
-      return Promise.resolve(lendo).catch(function(){}).then(function(){ if (nova && nova.id) irRota(base + '/custom_view/' + nova.id); });
+      return Promise.resolve(relerPastas()).catch(function(){}).then(function(){ if (nova && nova.id) irRota(base + '/custom_view/' + nova.id); });
     }).catch(function(){}).then(function(){ criandoPasta = false; });
+  }
+  function relerPastas(){ var s = loja(); try { return s && s.dispatch ? s.dispatch('customViews/get', 'conversation') : null; } catch (e) { return null; } }
+  // a pasta «WhatsApp» de antes levava a caixa de Treinamento no filtro: na 1ª abertura tira só esse id (a ÚNICA alteração, na pasta da própria pessoa; uma vez por pasta e por carregamento da tela)
+  var pastasVistas = {}, consertandoPasta = false;
+  function consertarPasta(p){
+    if (!p || pastasVistas[p.id] || consertandoPasta) return;
+    var corpo = APAR.pastaSemTreinamento(p, caixas()); pastasVistas[p.id] = true; if (!corpo) return;
+    consertandoPasta = true;
+    cwApi('PATCH', 'custom_filters/' + p.id, corpo).then(function(){ return relerPastas(); }).catch(function(){}).then(function(){ consertandoPasta = false; });
   }
   // a bolinha verde de «não lidas» de cada canal: UMA leitura (a 1ª página das conversas abertas) a cada 20 s, só com o menu fechado e a aparência ligada. Sem timer: o laço de 1 s confere a hora
   function contarNaoLidas(){
@@ -2199,6 +2148,7 @@ const MODO_JS = String.raw`(function(){
     limparCanais();
     tarefasDesde = 0;
     desfazerApp();
+    if (l3Ativo) { l3Ativo = false; limparLote3(); }
     var cs2 = document.querySelectorAll('[' + WAP_BT + '],[' + WAP_CT + ']'); for (var w = 0; w < cs2.length; w++) if (cs2[w].parentNode) cs2[w].parentNode.removeChild(cs2[w]);
   }
   // o item «Aparência» do menu do perfil: [Atual | WhatsApp Web]; o clique grava a escolha e aplica na hora SEM fechar o menu
@@ -2324,8 +2274,8 @@ const MODO_JS = String.raw`(function(){
       try { atualizarPasso(); } catch (e) {}
       try { if (desfBarra && !desfBarra.hidden) posicionarDesfazer(); } catch (e) {}
       try { relogioNaLista(); } catch (e) {}
+      try { atualizarAparencia(); } catch (e) {} // ANTES do app: é ela que liga o data-dd-wap de que o app precisa (senão a troca do manifesto atrasa 1 s)
       try { instalarApp(); } catch (e) {}
-      try { atualizarAparencia(); } catch (e) {}
       try { atualizarLote3(); } catch (e) {}
     } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} }
     estava = on;

@@ -27,7 +27,7 @@ function vmLogica() {
   // eslint-disable-next-line @typescript-eslint/no-implied-eval
   return new Function('return ' + logicaAparenciaJs())() as {
     escolha(v: unknown): string; rabos(i: Array<{ dir: string; dia?: boolean }>): boolean[];
-    canal(t: unknown): string; agrupar(c: unknown): { zap: number[]; ig: number[]; fb: number[] }; pasta(ids: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } };
+    canal(t: unknown): string; agrupar(c: unknown): { zap: number[]; ig: number[]; fb: number[] }; pastaSemTreinamento(p: unknown, c: unknown): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } } | null; pasta(ids: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } };
     fonePt(t: unknown): string; ehIos(ua: unknown, plat: unknown, toques: unknown): boolean;
     fechado(l: unknown): boolean; naoLidas(l: unknown, g: unknown): { zap: number; ig: number; fb: number }; ehIA(r: unknown): boolean; rotuloN(n: number): string; resumoNota(t: unknown): string; ativo(c: string, caminho: string, pastaId: number | null, ids: number[]): boolean; claroCss(p: Array<[string, unknown]>): string;
     ICONES: Record<string, Array<[string, Record<string, string>]>>; NOMES: Record<string, string>; DICAS: Record<string, string>;
@@ -264,11 +264,29 @@ test('APARÊNCIA lógica (canais): Instagram e Facebook pelo tipo da caixa, o re
   const g = L.agrupar([{ id: 1, channel_type: 'Channel::Whatsapp' }, { id: 2, channel_type: 'Channel::Api' }, { id: 3, channel_type: 'Channel::Instagram' }, { id: 0, channel_type: 'Channel::Whatsapp' }, { channel_type: 'Channel::Api' }, null]);
   assert.deepEqual(g, { zap: [1, 2, 0], ig: [3], fb: [] });
   assert.deepEqual(L.agrupar([{ id: 1, name: 'Clínica', channel_type: 'Channel::Whatsapp' }, { id: 5, name: '🎬 Treinamento', channel_type: 'Channel::Api' }, { id: 6, name: 'treinamento antigo', channel_type: 'Channel::Whatsapp' }]), { zap: [1], ig: [], fb: [] }, 'a caixa de Treinamento fica fora da pasta WhatsApp');
+  // quem só tem a caixa de Treinamento (gravações de treino) NÃO fica sem ícone no trilho: sem outra caixa, ela entra no grupo do canal dela
+  assert.deepEqual(L.agrupar([{ id: 5, name: '🎬 Treinamento', channel_type: 'Channel::Api' }]), { zap: [5], ig: [], fb: [] }, 'só Treinamento: segue com o ícone');
+  assert.deepEqual(L.agrupar([{ id: 5, name: 'Treinamento', channel_type: 'Channel::Api' }, { id: 3, name: 'Insta', channel_type: 'Channel::Instagram' }]), { zap: [], ig: [3], fb: [] }, 'com outra caixa a Treinamento continua fora');
   assert.deepEqual(L.agrupar(undefined), { zap: [], ig: [], fb: [] });
   assert.deepEqual(L.agrupar('x'), { zap: [], ig: [], fb: [] });
   const p = L.pasta([4, 7]).custom_filter;
   assert.equal(p.name, 'WhatsApp'); assert.equal(p.filter_type, 'conversation');
   assert.deepEqual(p.query.payload, [{ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values: [4, 7], query_operator: null, custom_attribute_type: '' }]);
+});
+
+test('APARÊNCIA lógica (pasta antiga): a «WhatsApp» criada antes de a Treinamento sair do filtro perde SÓ o id da Treinamento; sem o que tirar, ou só com ela, não mexe', () => {
+  const cx = [{ id: 1, name: 'Clínica', channel_type: 'Channel::Whatsapp' }, { id: 5, name: '🎬 Treinamento', channel_type: 'Channel::Api' }];
+  const filtro = (values: number[]) => ({ id: 9, name: '📱 WhatsApp', query: { payload: [{ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values, query_operator: null, custom_attribute_type: '' }] } });
+  const r = L.pastaSemTreinamento(filtro([1, 5]), cx)!;
+  assert.equal(r.custom_filter.name, '📱 WhatsApp'); assert.equal(r.custom_filter.filter_type, 'conversation');
+  assert.deepEqual(r.custom_filter.query.payload[0]!.values, [1]);
+  assert.equal(r.custom_filter.query.payload[0]!.attribute_key, 'inbox_id');
+  assert.equal(L.pastaSemTreinamento(filtro([1]), cx), null, 'nada a tirar');
+  assert.equal(L.pastaSemTreinamento(filtro([5]), cx), null, 'só a Treinamento: a pessoa que só tem essa caixa fica com a pasta');
+  assert.equal(L.pastaSemTreinamento(filtro([1, 5]), []), null, 'sem a lista das caixas não adivinha');
+  assert.equal(L.pastaSemTreinamento({ id: 1 }, cx), null); assert.equal(L.pastaSemTreinamento(null, cx), null);
+  const orig = filtro([1, 5]); L.pastaSemTreinamento(orig, cx);
+  assert.deepEqual(orig.query.payload[0]!.values, [1, 5], 'não altera o objeto do Chatwoot (o estado dele)');
 });
 
 test('APARÊNCIA lógica (trilho): fechado = menos de 100 px; o canal ativo é o da rota (a pasta ou a caixa), sem confundir /inbox/1 com /inbox/12', () => {

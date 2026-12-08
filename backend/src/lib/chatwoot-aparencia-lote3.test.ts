@@ -1,6 +1,7 @@
 // Lote 3 da aparência «WhatsApp Web»: funções puras (áudio, rascunho, arquivar), CSS escopado e o JS gerado sem as construções proibidas no modo.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 
 process.env.KOMMO_SUBDOMAIN ??= 'teste';
 process.env.KOMMO_ACCESS_TOKEN ??= 'token-de-teste-123';
@@ -8,10 +9,11 @@ process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
 process.env.DATABASE_URL ??= 'postgresql://u:p@localhost:5432/x';
 process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
-const { CSS_LOTE3, LOGICA_LOTE3_JS } = await import('./chatwoot-aparencia-lote3.js');
+const { CSS_LOTE3, LOGICA_LOTE3_JS, GLUE_LOTE3_JS } = await import('./chatwoot-aparencia-lote3.js');
 const { modoWhatsappJs } = await import('./chatwoot-modo-whatsapp.js');
 
-type L3 = { duracaoDe(t: string): string; textoDaTranscricao(t: string): string; rascunhosDe(j: string | null): Record<string, string>; rotuloArquivar(t: string): string };
+type Par = { nota: string; audio: string };
+type L3 = { duracaoDe(t: string): string; textoDaTranscricao(t: string): string; casarTranscricoes(m: Array<{ id: string; t: string }>): Par[]; rascunhosDe(j: string | null): Record<string, string>; rotuloArquivar(t: string): string };
 const L = new Function(LOGICA_LOTE3_JS)() as L3;
 
 test('LOTE 3 duração do áudio: parado mostra o total, tocando mostra o tempo que corre', () => {
@@ -23,12 +25,32 @@ test('LOTE 3 duração do áudio: parado mostra o total, tocando mostra o tempo 
   assert.equal(L.duracaoDe('0:00 / 0:00'), '', 'duração ainda desconhecida: nada a mostrar');
 });
 
-test('LOTE 3 transcrição: só o texto depois de «Transcrição do áudio:», sem aspas e sem a hora no fim', () => {
+test('LOTE 3 transcrição: o que está entre « e » — a hora que o paciente falou fica, a hora do balão fora das aspas não entra', () => {
   assert.equal(L.textoDaTranscricao('🔒 🎙️ Transcrição do áudio:\n«Tá bom, fico no aguardo.»'), 'Tá bom, fico no aguardo.');
-  assert.equal(L.textoDaTranscricao('Transcrição do áudio: «Bom dia» 13:44'), 'Bom dia');
+  assert.equal(L.textoDaTranscricao('🎙️ Transcrição do áudio:\n«Pode ser amanhã às 14:30»'), 'Pode ser amanhã às 14:30', 'a hora DENTRO das aspas é do paciente');
+  assert.equal(L.textoDaTranscricao('🎙️ Transcrição do áudio:\n«amanhã às 14:30»'), 'amanhã às 14:30');
+  assert.equal(L.textoDaTranscricao('Transcrição do áudio: «Bom dia» 13:44'), 'Bom dia', 'a hora de fora das aspas não entra');
   assert.equal(L.textoDaTranscricao('Transcrição do áudio: «Bom dia» Dec 8, 1:44 PM'), 'Bom dia');
+  assert.equal(L.textoDaTranscricao('Transcrição do áudio: «às 9:00 e depois «ok» e às 10:15»'), 'às 9:00 e depois «ok» e às 10:15', 'aspas internas ficam');
+  assert.equal(L.textoDaTranscricao('Transcrição do áudio: sem aspas às 14:30'), 'sem aspas às 14:30', 'sem aspas não há o que cortar');
   assert.equal(L.textoDaTranscricao('outra nota qualquer'), '');
   assert.equal(L.textoDaTranscricao(''), '');
+  assert.equal(L.textoDaTranscricao('🎙️ Transcrição do áudio:\n«»'), '', 'vazio não vira balão');
+});
+
+test('LOTE 3 casamento: áudio A, áudio B, nota A, nota B casam na ordem; faltou uma nota, nota antes do áudio ou outra mensagem no meio = ninguém casa (a nota fica visível)', () => {
+  const m = (...ts: string[]) => ts.map((t, i) => ({ id: `${t}${i}`, t }));
+  assert.deepEqual(L.casarTranscricoes(m('a', 'n')), [{ nota: 'n1', audio: 'a0' }]);
+  assert.deepEqual(L.casarTranscricoes(m('a', 'a', 'n', 'n')), [{ nota: 'n2', audio: 'a0' }, { nota: 'n3', audio: 'a1' }], 'A, B, nota A, nota B');
+  assert.deepEqual(L.casarTranscricoes(m('a', 'n', 'a', 'n')), [{ nota: 'n1', audio: 'a0' }, { nota: 'n3', audio: 'a2' }], 'A, nota A, B, nota B');
+  assert.deepEqual(L.casarTranscricoes(m('a', 'a', 'n')), [], 'a nota do segundo ainda não veio: não dá para saber de quem é');
+  assert.deepEqual(L.casarTranscricoes(m('n', 'a')), [], 'nota antes do áudio, e o áudio sem nota: nada casa');
+  assert.deepEqual(L.casarTranscricoes(m('n', 'a', 'n')), [{ nota: 'n2', audio: 'a1' }], 'a nota de um áudio mais antigo (fora da tela) só fica de fora');
+  assert.deepEqual(L.casarTranscricoes(m('a', 'n', 'n')), [{ nota: 'n1', audio: 'a0' }], 'a 2ª nota não tem áudio nenhum antes dela');
+  assert.deepEqual(L.casarTranscricoes(m('a', 'o', 'n')), [], 'outra mensagem no meio quebra o trecho');
+  assert.deepEqual(L.casarTranscricoes(m('a', 'n', 'o', 'a', 'a', 'n')), [{ nota: 'n1', audio: 'a0' }], 'o trecho de depois (2 áudios, 1 nota) fica sem casar');
+  assert.deepEqual(L.casarTranscricoes(m('o', 'a', 'n', 'o', 'a', 'n', 'o')), [{ nota: 'n2', audio: 'a1' }, { nota: 'n5', audio: 'a4' }], 'trechos separados casam cada um');
+  assert.deepEqual(L.casarTranscricoes(m('a', 'a')), []); assert.deepEqual(L.casarTranscricoes(m('n')), []); assert.deepEqual(L.casarTranscricoes([]), []);
 });
 
 test('LOTE 3 rascunho: só caixas «Responder» (draft-<id>-REPLY), texto limpo e curto; JSON ruim não quebra', () => {
@@ -54,7 +76,7 @@ test('LOTE 3 CSS: tudo escopado na escolha «WhatsApp Web», sem barra invertida
   const P = 'html[data-dd-wap][data-dd-wa]';
   assert.ok(!CSS_LOTE3.includes('\\'), 'sem barra invertida (derruba a regra no template literal)');
   assert.ok(!/url\((?!"data:image\/svg\+xml,)/.test(CSS_LOTE3), 'só imagens data: embutidas');
-  const linhas = CSS_LOTE3.split('\n').filter((l) => l && !l.startsWith('/*'));
+  const linhas = CSS_LOTE3.split('\n').filter((l) => l && !l.startsWith('/*') && l !== '}' && !/^@media[^{]*\{$/.test(l));
   for (const l of linhas) {
     const corpoMedia = /^@media[^{]*\{ (.*) \}$/.exec(l);
     const regra = corpoMedia ? corpoMedia[1]! : l;
@@ -65,14 +87,170 @@ test('LOTE 3 CSS: tudo escopado na escolha «WhatsApp Web», sem barra invertida
   assert.ok(CSS_LOTE3.includes('content:"Arquivar"') && CSS_LOTE3.includes('content:"Desarquivar"'));
   assert.ok(CSS_LOTE3.includes('content:attr(data-wap-dur)'), 'duração embaixo do áudio');
   assert.ok(!CSS_LOTE3.includes('data-wap-escuro'), 'o tema escuro é do lote 4');
+  // «Arquivar»/«Desarquivar» tem de APARECER no celular: o CSS do topo esconde os FILHOS do botão (`button > *`), então o texto vai no ::after do próprio botão; desarquivar tem ícone próprio
+  const cel = CSS_LOTE3.slice(CSS_LOTE3.indexOf('@media (max-width:767px){\n'));
+  assert.ok(cel.includes('[data-wap-arq] button:first-of-type::after{content:"Arquivar"') && cel.includes('[data-wap-arq=des] button:first-of-type::after{content:"Desarquivar"'), 'o rótulo no celular fica no ::after do botão');
+  assert.ok(!/button\s*>\s*\*[^}]*content:"(Des)?arquivar/i.test(cel), 'e não num filho que o outro CSS esconde');
+  const mascara = (re: RegExp) => CSS_LOTE3.split('\n').filter((l) => re.test(l)).map((l) => /mask:(url\("[^"]+"\))/.exec(l)![1]);
+  const [mArq, mDes] = [mascara(/\.resolve-actions\[data-wap-arq\] button:first-of-type::before\{/)[0], mascara(/\.resolve-actions\[data-wap-arq=des\] button:first-of-type::before\{/)[0]];
+  assert.ok(mArq && mDes && mArq !== mDes, 'o ícone de reabrir é outro (caixa com seta para cima)');
+  assert.ok(decodeURIComponent(mDes!).includes("m9 15 3-3 3 3"), 'seta para cima');
 });
 
 test('LOTE 3 JS gerado: entra no modo, só mexe com html[data-dd-wap], desfaz ao voltar a «Atual» e não usa o que o modo proíbe', () => {
   const js = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1' } as NodeJS.ProcessEnv);
-  assert.ok(js.includes('function atualizarLote3()') && js.includes('function limparLote3()') && js.includes("hasAttribute('data-dd-wap')"));
+  assert.ok(js.includes('function atualizarLote3()') && js.includes('function limparLote3()') && GLUE_LOTE3_JS.includes('if (!visualWap())'), 'liga só com html[data-dd-wap] (visualWap)');
+  assert.ok(!js.includes('wapLigado'), 'uma checagem só, a visualWap');
   assert.ok(!js.includes('__LOTE3__'), 'o marcador foi substituído');
   const bloco = js.slice(js.indexOf('var L3 = (function(){'), js.indexOf('function atualizarLote3()') + 700);
+  assert.ok(bloco.includes('function transcricaoNoBalao()'));
   for (const proibido of ['MutationObserver', 'setTimeout', 'setInterval', 'innerHTML', 'eval(', 'document.addEventListener', '`']) assert.ok(!bloco.includes(proibido), `proibido: ${proibido}`);
   assert.ok(!/\.(post|put|patch|delete)\(/.test(bloco), 'nenhuma escrita no Chatwoot');
   assert.doesNotThrow(() => new Function(js.replace(/^\s*<script[^>]*>|<\/script>\s*$/g, '')), 'sintaxe do JS gerado');
+});
+
+
+// ── a parte que usa a tela, num DOM de mentira (itens da reprova do #651: transcrição no áudio certo, «Rascunho:» na conversa certa, nota só some quando entrou no balão) ──
+class El {
+  attrs = new Map<string, string>(); filhos: El[] = []; parentNode: El | null = null; style: Record<string, string> = {}; escritas = 0;
+  private _t = '';
+  constructor(public tag = 'div', public className = '') {}
+  get textContent(): string { return this.filhos.length ? this.filhos.map((f) => f.textContent).join('') : this._t; }
+  set textContent(v: string) { this._t = v; this.escritas++; }
+  setAttribute(k: string, v: string) { this.attrs.set(k, String(v)); } getAttribute(k: string) { return this.attrs.get(k) ?? null; }
+  hasAttribute(k: string) { return this.attrs.has(k); } removeAttribute(k: string) { this.attrs.delete(k); }
+  appendChild(e: El) { this.filhos.push(e); e.parentNode = this; return e; }
+  removeChild(e: El) { this.filhos.splice(this.filhos.indexOf(e), 1); e.parentNode = null; return e; }
+  desc(): El[] { return this.filhos.flatMap((f) => [f, ...f.desc()]); }
+  casaSimples(c: string): boolean {
+    const m = /^([a-z0-9]*)((?:\.[\w-]+)*)((?:\[[\w-]+(?:=[^\]]*)?\])*)$/.exec(c); if (!m) return false;
+    if (m[1] && m[1] !== this.tag) return false;
+    for (const k of (m[2] ?? '').split('.').filter(Boolean)) if (!this.className.split(/\s+/).includes(k)) return false;
+    for (const a of (m[3] ?? '').matchAll(/\[([\w-]+)(?:=([^\]]*))?\]/g)) { const v = this.attrs.get(a[1]!); if (v === undefined || (a[2] !== undefined && v !== a[2])) return false; }
+    return true;
+  }
+  casa(comps: Array<{ c: string; rel: string }>, i: number): boolean {
+    if (!this.casaSimples(comps[i]!.c)) return false;
+    if (i === 0) return true;
+    if (comps[i]!.rel === '>') return !!this.parentNode && this.parentNode.casa(comps, i - 1);
+    for (let p = this.parentNode; p; p = p.parentNode) if (p.casa(comps, i - 1)) return true;
+    return false;
+  }
+  querySelectorAll(sel: string): El[] {
+    const out = new Set<El>();
+    for (const alt of sel.split(',')) {
+      const toks = alt.trim().replace(/\s*>\s*/g, ' > ').split(/\s+/).filter(Boolean), comps: Array<{ c: string; rel: string }> = [];
+      for (let k = 0; k < toks.length; k++) { if (toks[k] === '>') continue; comps.push({ c: toks[k]!, rel: toks[k - 1] === '>' ? '>' : ' ' }); }
+      for (const e of this.desc()) if (e.casa(comps, comps.length - 1)) out.add(e);
+    }
+    return [...out];
+  }
+  querySelector(sel: string): El | null { return this.querySelectorAll(sel)[0] ?? null; }
+}
+const el = (tag: string, cls = '', attrs: Record<string, string> = {}, filhos: El[] = [], texto = ''): El => { const e = new El(tag, cls); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); filhos.forEach((f) => e.appendChild(f)); if (texto) e.textContent = texto; return e; };
+type M = { id: number; private?: boolean; message_type?: number; content?: string; attachments?: Array<{ file_type: string }> };
+const audio = (id: number): M => ({ id, message_type: 0, content: '', attachments: [{ file_type: 'audio' }] });
+const nota = (id: number, texto: string): M => ({ id, message_type: 1, private: true, content: `🎙️ Transcrição do áudio:\n«${texto}»` });
+const texto = (id: number, t: string): M => ({ id, message_type: 0, content: t });
+
+function cena(msgs: M[], opts: { conversas?: Array<{ id: number; nome: string }>; linhas?: string[]; rascunhos?: Record<string, string> } = {}) {
+  const raiz = el('div');
+  const painel = el('ul', 'conversation-panel'); raiz.appendChild(painel);
+  const cont = new Map<number, El>();
+  const montar = (m: M) => {
+    const bolha = el('div', 'left-bubble', m.attachments ? { 'data-bubble-name': 'audio' } : {});
+    const c = el('div', 'message-bubble-container', { 'data-message-id': String(m.id) }, [bolha]);
+    if (m.private) bolha.appendChild(el('div', 'prose', {}, [], m.content ?? ''));
+    painel.appendChild(c); cont.set(m.id, c);
+  };
+  msgs.forEach(montar);
+  const lista = el('div', 'conversations-list');
+  const linhas = (opts.linhas ?? []).map((nome) => { const pv = el('div', 'leading-6'); const l = el('div', 'relative flex items-start', {}, [el('h4', '', {}, [], nome), pv]); lista.appendChild(l); return { l, pv }; });
+  raiz.appendChild(lista);
+  const store = { messages: msgs as unknown[] };
+  const conversas = (opts.conversas ?? []).map((c) => ({ id: c.id, meta: { sender: { name: c.nome } } }));
+  const ctx: Record<string, unknown> = {
+    document: { querySelectorAll: (s: string) => raiz.querySelectorAll(s), createElement: (t: string) => new El(t), documentElement: el('html'), body: el('body') },
+    localStorage: { getItem: (k: string) => (k === 'draftMessages' ? JSON.stringify(opts.rascunhos ?? {}) : null) },
+    Date, JSON, Math, Number, String, Object, Array, RegExp, Error,
+    STORE: { getters: { getAllConversations: conversas } }, CHAT: { id: 1, messages: store.messages }, LIGADO: true,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(`function visualWap(){ return LIGADO; } function conversa(){ return CHAT; } function loja(){ return STORE; }
+    var L3 = (function(){${LOGICA_LOTE3_JS}})();${GLUE_LOTE3_JS}`, ctx);
+  const passar = () => vm.runInContext('atualizarLote3()', ctx);
+  const tr = (id: number) => cont.get(id)!.querySelector('.left-bubble')!.querySelector('[data-wap-tr]');
+  const escondida = (id: number) => cont.get(id)!.hasAttribute('data-wap-tr-nota');
+  return { ctx, raiz, painel, cont, store, linhas, passar, tr, escondida, montar, liga: (v: boolean) => { ctx.LIGADO = v; } };
+}
+
+test('LOTE 3 DOM — transcrição: dois áudios seguidos e depois as duas notas: cada texto vai para o SEU áudio e as duas notas somem (a ordem normal do sistema)', () => {
+  const c = cena([audio(1), audio(2), nota(3, 'texto do primeiro'), nota(4, 'texto do segundo')]);
+  c.passar();
+  assert.equal(c.tr(1)!.textContent, 'texto do primeiro'); assert.equal(c.tr(2)!.textContent, 'texto do segundo');
+  assert.deepEqual([3, 4].map(c.escondida), [true, true]);
+  assert.deepEqual([1, 2].map(c.escondida), [false, false], 'só as notas somem');
+  // a 2ª passada não escreve de novo (sem custo nem piscar)
+  const antes = [c.tr(1)!, c.tr(2)!].map((d) => (d as El).escritas); c.passar();
+  assert.deepEqual([c.tr(1)!, c.tr(2)!].map((d) => (d as El).escritas), antes, 'só escreve quando muda');
+  assert.equal(c.cont.get(1)!.querySelector('.left-bubble')!.querySelectorAll('[data-wap-tr]').length, 1, 'um texto por balão');
+  // intercalado também casa
+  const d = cena([audio(1), nota(2, 'um'), audio(3), nota(4, 'dois')]); d.passar();
+  assert.equal(d.tr(1)!.textContent, 'um'); assert.equal(d.tr(3)!.textContent, 'dois'); assert.deepEqual([2, 4].map(d.escondida), [true, true]);
+});
+
+test('LOTE 3 DOM — transcrição: na dúvida a nota FICA visível e nenhum balão ganha texto errado (falta a nota de um dos áudios; nota sem áudio; mensagem no meio)', () => {
+  const falta = cena([audio(1), audio(2), nota(3, 'de qual?')]); falta.passar();
+  assert.equal(falta.tr(1), null); assert.equal(falta.tr(2), null); assert.equal(falta.escondida(3), false, 'a nota segue na conversa');
+  const meio = cena([audio(1), texto(2, 'oi'), nota(3, 'x')]); meio.passar();
+  assert.equal(meio.tr(1), null); assert.equal(meio.escondida(3), false);
+  const solta = cena([nota(1, 'sem áudio')]); solta.passar(); assert.equal(solta.escondida(1), false);
+  // quando a nota que faltava chega, passa a casar certo (e a nota do 1º não vira texto do 2º)
+  const c = cena([audio(1), audio(2), nota(3, 'primeiro')]); c.passar(); assert.equal(c.escondida(3), false);
+  c.store.messages.push(nota(4, 'segundo')); c.montar(c.store.messages[3] as M); c.passar();
+  assert.equal(c.tr(1)!.textContent, 'primeiro'); assert.equal(c.tr(2)!.textContent, 'segundo'); assert.deepEqual([3, 4].map(c.escondida), [true, true]);
+  // e se o casamento deixa de ser certo (chegou outro áudio), tudo volta como estava: sem texto no balão e com a nota visível
+  c.store.messages.push(audio(5)); c.montar(c.store.messages[4] as M); c.passar();
+  assert.equal(c.tr(1), null); assert.equal(c.tr(2), null); assert.deepEqual([3, 4].map(c.escondida), [false, false]);
+});
+
+test('LOTE 3 DOM — transcrição: só a nota PRIVADA «Transcrição do áudio» é escondida; o paciente que escreve essas palavras NUNCA some, e a hora falada fica inteira', () => {
+  const c = cena([audio(1), nota(2, 'marcado para amanhã às 14:30'), texto(3, 'Transcrição do áudio: «oi»'), { id: 4, message_type: 1, private: true, content: 'nota da equipe: Transcrição do áudio ficou ruim' }]);
+  c.passar();
+  assert.equal(c.tr(1)!.textContent, 'marcado para amanhã às 14:30');
+  assert.equal(c.escondida(2), true);
+  assert.equal(c.escondida(3), false, 'mensagem do paciente com as mesmas palavras: fica');
+  assert.equal(c.tr(3), null);
+  // nota privada que menciona a expressão mas não tem as aspas da transcrição e não casa com áudio: fica
+  assert.equal(c.escondida(4), false);
+  // mensagem NÃO privada do tipo 1 (nossa) com o prefixo também não é nota: fica
+  const d = cena([audio(1), { id: 2, message_type: 1, private: false, content: '🎙️ Transcrição do áudio:\n«ola»' }]); d.passar();
+  assert.equal(d.tr(1), null); assert.equal(d.escondida(2), false);
+});
+
+test('LOTE 3 DOM — voltar a «Atual» desfaz: o texto sai do balão, a nota volta e os atributos somem', () => {
+  const c = cena([audio(1), nota(2, 'oi')], { linhas: ['Fulano'], conversas: [{ id: 7, nome: 'Fulano' }], rascunhos: { 'draft-7-REPLY': 'olá' } });
+  c.passar(); assert.ok(c.tr(1)); assert.equal(c.linhas[0]!.pv.getAttribute('data-wap-rasc'), 'olá');
+  c.liga(false); c.passar();
+  assert.equal(c.tr(1), null); assert.equal(c.escondida(2), false); assert.equal(c.linhas[0]!.pv.hasAttribute('data-wap-rasc'), false);
+});
+
+test('LOTE 3 DOM — «Rascunho:» só na conversa certa: dois contatos com o mesmo nome = nenhum recebe; nome único recebe só o dele', () => {
+  const dup = cena([], { linhas: ['Maria Souza', 'Maria Souza'], conversas: [{ id: 10, nome: 'Maria Souza' }, { id: 11, nome: 'Maria Souza' }], rascunhos: { 'draft-10-REPLY': 'rascunho da 10' } });
+  dup.passar();
+  assert.deepEqual(dup.linhas.map((l) => l.pv.hasAttribute('data-wap-rasc')), [false, false], 'não dá para saber de qual é: nenhuma mostra');
+  const ok = cena([], { linhas: ['Maria Souza', 'João Lima'], conversas: [{ id: 10, nome: 'Maria Souza' }, { id: 12, nome: 'João Lima' }], rascunhos: { 'draft-12-REPLY': '  *olá* tudo bem  ' } });
+  ok.passar();
+  assert.deepEqual(ok.linhas.map((l) => l.pv.getAttribute('data-wap-rasc')), [null, 'olá tudo bem'], 'só a do João');
+  // o nome com caixa/espaço diferente casa; o rascunho apagado tira a marca
+  const mix = cena([], { linhas: ['  maria souza '], conversas: [{ id: 10, nome: 'Maria Souza' }], rascunhos: { 'draft-10-REPLY': 'x' } }); mix.passar();
+  assert.equal(mix.linhas[0]!.pv.getAttribute('data-wap-rasc'), 'x');
+});
+
+test('LOTE 3 no modo: «Atual» limpa também o lote 3 (limparAparencia), a aparência liga ANTES do app instalável e a Treinamento só tem o texto certo no comentário', () => {
+  const js = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1' } as NodeJS.ProcessEnv);
+  const la = js.slice(js.indexOf('function limparAparencia(){'), js.indexOf('// o item «Aparência» do menu do perfil'));
+  assert.ok(la.includes('limparLote3()'), 'voltar a «Atual» pela chave limpa o lote 3 na hora');
+  const ps = js.slice(js.indexOf('function passar(){'));
+  assert.ok(ps.indexOf('atualizarAparencia();') < ps.indexOf('instalarApp();'), 'o data-dd-wap vem antes do app (senão o manifesto atrasa 1 s)');
 });
