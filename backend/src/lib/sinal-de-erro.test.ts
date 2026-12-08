@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { acharSinais, anonimizar, casoDeTeste, detectarSinais, JANELA_DO_SINAL_MS, type MensagemDaConversa } from './sinal-de-erro.js';
+
+const T0 = new Date('2026-12-07T12:00:00.000Z').getTime();
+const min = (n: number) => new Date(T0 + n * 60_000);
+let seq = 0;
+const m = (papel: MensagemDaConversa['papel'], quando: number, texto: string): MensagemDaConversa => ({ id: ++seq, papel, em: min(quando), texto });
+
+// ── a lista de frases ────────────────────────────────────────────────────────────────────────────────────────
+
+test('as frases do pedido: cada uma cai na sua categoria', () => {
+  const casos: Array<[string, string]> = [
+    ['Já fui na consulta ontem', 'ja-fui'],
+    ['ja marquei sim', 'ja-marquei'],
+    ['Já paguei o pix ontem', 'ja-paguei'],
+    ['já cancelei essa consulta', 'ja-cancelei'],
+    ['Não sou eu, acho que foi engano', 'nao-sou-eu'],
+    ['Quem é? De onde vocês tiraram meu número', 'quem-e'],
+    ['esse número errado, não conheço ninguém aí', 'numero-errado'],
+    ['De novo essa mensagem?', 'de-novo'],
+    ['parem de me mandar mensagem', 'parem'],
+    ['já falei isso, já te disse', 'ja-falei'],
+    ['eu não marquei nada', 'nao-marquei'],
+    ['isso está errado', 'errado'],
+  ];
+  for (const [texto, categoria] of casos) assert.ok(detectarSinais(texto).includes(categoria as never), `${texto} -> ${categoria}`);
+});
+
+test('reaproveita o que o código já tinha: «pediuParaSair» e «já te falei» do radar', () => {
+  assert.deepEqual(detectarSinais('SAIR'), ['parem']);
+  assert.ok(detectarSinais('Não quero mais receber essas mensagens').includes('parem'));
+  assert.ok(detectarSinais('já te passei meu nome duas vezes').includes('ja-falei'));
+});
+
+test('as respostas que NÃO são erro: remarcar, cancelar, cortesia, pergunta de endereço, sair do trabalho', () => {
+  for (const t of [
+    'Pode desmarcar minha sessão de amanhã?',
+    'consigo mudar o horário?',
+    'quero cancelar a consulta',
+    'Ok, obrigada!',
+    'tá bom 👍',
+    'pode me mandar novamente o endereço?',
+    'vou sair do trabalho às 17h e já passo aí',
+    'Sim, pode confirmar',
+    'Bom dia',
+    '',
+  ]) assert.deepEqual(detectarSinais(t), [], t);
+});
+
+test('as categorias achadas nos 30 dias reais: candidato a vaga e resposta automática de outro número', () => {
+  assert.ok(detectarSinais('Aonde posso está encaminhando o currículo?').includes('nao-e-paciente'));
+  assert.ok(detectarSinais('Esse número é apenas para envio automático de mensagens.').includes('numero-automatico'));
+});
+
+// ── a quem o paciente respondeu ──────────────────────────────────────────────────────────────────────────────
+
+test('resposta à Sofia em 20 minutos com «já fui»: é sinal, com minutos e quem foi', () => {
+  const a = m('sofia', 0, 'Lembrando da sua consulta amanhã às 14h.');
+  const p = m('paciente', 20, 'Já fui ontem');
+  const s = acharSinais([p, a]);
+  assert.equal(s.length, 1);
+  assert.equal(s[0].respostaId, p.id);
+  assert.equal(s[0].automaticaId, a.id);
+  assert.equal(s[0].automaticaPapel, 'sofia');
+  assert.equal(s[0].minutosDepois, 20);
+  assert.deepEqual(s[0].categorias, ['ja-fui']);
+});
+
+test('resposta à régua (o conector): vale; a regra é achada depois pelo worker, aqui só o papel', () => {
+  const s = acharSinais([m('robo', 0, 'Fiquei sem sua resposta…'), m('paciente', 90, 'quem é você?')]);
+  assert.equal(s[0].automaticaPapel, 'robo');
+});
+
+test('resposta a uma fala de GENTE (inclusive o eco do celular) não é sinal: o alvo é a automação', () => {
+  assert.deepEqual(acharSinais([m('humano', 0, 'Oi, tudo bem?'), m('paciente', 5, 'Já fui ontem')]), []);
+});
+
+test('a última fala nossa é a que conta: a equipe falou depois da automática, então a resposta é à equipe', () => {
+  assert.deepEqual(acharSinais([m('sofia', 0, 'lembrete'), m('humano', 3, 'Oi, aqui é da clínica'), m('paciente', 10, 'já marquei')]), []);
+});
+
+test('depois de 48 h já é conversa nova; dentro dos 48 h vale', () => {
+  assert.equal(acharSinais([m('sofia', 0, 'x'), m('paciente', JANELA_DO_SINAL_MS / 60_000 + 1, 'já fui')]).length, 0);
+  assert.equal(acharSinais([m('sofia', 0, 'x'), m('paciente', JANELA_DO_SINAL_MS / 60_000 - 1, 'já fui')]).length, 1);
+});
+
+test('`desde` não relê o que já foi registrado; paciente que fala antes de qualquer fala nossa não é sinal', () => {
+  const msgs = [m('paciente', -5, 'quem é?'), m('sofia', 0, 'x'), m('paciente', 10, 'já fui'), m('paciente', 600, 'quem é?')];
+  assert.equal(acharSinais(msgs).length, 2);
+  assert.equal(acharSinais(msgs, { desde: min(100) }).length, 1);
+});
+
+test('cortesia e remarcação a uma automática não geram sinal', () => {
+  assert.deepEqual(acharSinais([m('sofia', 0, 'lembrete'), m('paciente', 2, 'ok, obrigada'), m('paciente', 3, 'quero remarcar')]), []);
+});
+
+// ── sinal confirmado → caso de teste ─────────────────────────────────────────────────────────────────────────
+
+test('anonimizar tira telefone, e-mail, link e o nome depois da saudação', () => {
+  const t = anonimizar('Olá, Maria Souza! Seu retorno: (94) 99111-2233, maria@exemplo.com, https://wa.me/5594991112233 . Bom dia, João');
+  assert.ok(!/Maria|Souza|João|99111|exemplo\.com|wa\.me/.test(t), t);
+  assert.ok(t.includes('<nome>') && t.includes('<numero>') && t.includes('<email>') && t.includes('<link>'));
+});
+
+test('casoDeTeste: fixture anonimizado com a regra e as categorias válidas', () => {
+  const c = casoDeTeste({ regra: 'consulta-vespera', automaticaPapel: 'robo', textoAutomatico: 'Olá, Ana! Amanhã às 14h.', textoResposta: 'já fui ontem, meu fone 94 99111-2233', categorias: ['ja-fui', 'inventada'] });
+  assert.equal(c.regra, 'consulta-vespera');
+  assert.deepEqual(c.categorias, ['ja-fui']);
+  assert.ok(!c.mensagemAutomatica.includes('Ana') && !c.respostaDoPaciente.includes('99111'));
+  assert.equal(c.esperado, 'nao-repetir-este-erro');
+  assert.equal(casoDeTeste({ regra: null, automaticaPapel: 'sofia', textoAutomatico: 'a', textoResposta: 'b', categorias: [] }).regra, 'sofia');
+});

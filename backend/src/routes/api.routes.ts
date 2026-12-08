@@ -252,6 +252,7 @@ import {
 } from '../controllers/ponte-acoes.controller.js';
 import { faxinaConversasHandler, avisoNaoLidasHandler, preencheCamposHandler } from '../controllers/faxina.controller.js';
 import { relatorioRedeDiariaHandler } from '../controllers/relatorio-rede.controller.js';
+import { lerRevisaoHandler, mudarStatusDaRevisaoHandler, mudarStatusDoSinalHandler, casosDeTesteHandler } from '../controllers/revisao-diaria.controller.js';
 import { relatorioMensalRedeHandler } from '../controllers/relatorio-mensal-rede.controller.js';
 import {
   cerebroPanoramaHandler,
@@ -616,6 +617,11 @@ apiRouter.post('/alertas/nao-lidas', chaveDeServicoOuSessao(requireAuth, require
 // é quem manda, depois de o texto ser aprovado. Acima do requireAuth pelo mesmo motivo das rotas
 // de cima: com chave de serviço, o 401 global viria antes de alguém olhar a chave.
 apiRouter.get('/relatorios/rede-diaria', chaveDeServicoOuSessao(requireAuth, requireSuperAdmin), relatorioRedeDiariaHandler);
+// Revisão diária das mensagens automáticas + sinais de erro do paciente (Parauapebas, só leitura; o status é a única escrita): só administrador geral.
+apiRouter.get('/revisao-diaria', requireAuth, requireSuperAdmin, lerRevisaoHandler);
+apiRouter.post('/revisao-diaria/:id/status', requireAuth, requireSuperAdmin, mudarStatusDaRevisaoHandler);
+apiRouter.get('/sinais-de-erro/casos-de-teste', requireAuth, requireSuperAdmin, casosDeTesteHandler);
+apiRouter.post('/sinais-de-erro/:id/status', requireAuth, requireSuperAdmin, mudarStatusDoSinalHandler);
 // Franquia + custo de WhatsApp do mês (alimenta o relatório mensal de CRM). SÓ LEITURA, mesma chave de serviço.
 apiRouter.get('/relatorios/mensal-rede', chaveDeServicoOuSessao(requireAuth, requireSuperAdmin), relatorioMensalRedeHandler);
 apiRouter.post('/campos/preencher', chaveDeServicoOuSessao(requireAuth, requireSuperAdmin), preencheCamposHandler);
