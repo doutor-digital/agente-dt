@@ -196,6 +196,17 @@ test('fornecedor e equipe em conta SEM a opção do motivo: marcação COMPLETA 
   }
 });
 
+test('PARCIAL de fornecedor/equipe numa conta sem a opção do motivo: o texto ao modelo NÃO cita o motivo (que nunca existirá), só o que de fato falhou', () => {
+  const base = { etiquetas: true, pausada: false, motivo: 'sem_opcao', movido: true, emPerdido: true, falhas: [], desfecho: 'parcial' } as unknown as ResultadoNaoPaciente;
+  for (const tipo of ['fornecedor', 'equipe']) {
+    const t = textoParaOModelo({ ...base, tipo } as ResultadoNaoPaciente);
+    assert.match(t, /faltou: a pausa da IA/, tipo);
+    assert.doesNotMatch(t, /o motivo/, tipo);
+  }
+  const curriculo = textoParaOModelo({ ...base, tipo: 'curriculo' } as ResultadoNaoPaciente);
+  assert.match(curriculo, /o motivo/, 'o candidato segue exigindo o motivo');
+});
+
 test('conta SEM o campo do motivo: não grava nada de motivo e loga', async () => {
   conta = { campo: false, opcoes: null };
   const r = await marcar();

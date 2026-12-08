@@ -241,3 +241,17 @@ test('Salesbot estourou o teto de 3 s e a Sofia vai responder: a porta que segue
   await portaPacienteEmTratamento({ unit: unit('doutor-hernia-taubate'), leadId: 5, contactId: '9', humanMessage: 'oi', cliente: kommoFalso(notas2, 0), soEquipe: true, desistiu: () => false });
   assert.equal(notas2.length, 1);
 });
+
+test('paciente vence também do RH: colaborador ativo que tem idClient na franquia, ou está no funil Tratamento, é atendido; sem isso a equipe segue calada', async () => {
+  const notas: string[] = [];
+  idClientNaFranquia = true;
+  const comId = await rodar('doutor-hernia-taubate', notas);
+  assert.equal(comId!.decisao.calar, false, 'a fisioterapeuta que também é paciente (idClient) é atendida');
+  assert.equal(notas.length, 0, 'e nenhuma nota «a Sofia não responde» fica no cartão');
+  idClientNaFranquia = false;
+  _esquecerSemIndicioParaTeste();
+  const emTratamento = await rodar('doutor-hernia-taubate', notas, 200);
+  assert.equal(emTratamento!.decisao.calar, false, 'funil Tratamento: paciente');
+  _esquecerSemIndicioParaTeste();
+  assert.equal((await rodar('doutor-hernia-taubate', [], 100))!.decisao.motivo, 'equipe_rh', 'no COMERCIAL e sem vínculo: é a equipe');
+});

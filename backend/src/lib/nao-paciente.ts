@@ -297,6 +297,9 @@ async function marcarNaoPacienteDoTipo(p: PedidoNaoPaciente): Promise<ResultadoN
     }
   }
 
+  // fornecedor e equipe NÃO têm motivo próprio em toda conta (o motivo «Não é paciente (…)» é o do candidato): conta sem o campo/opção = marcação COMPLETA com aviso (já no log),
+  // não «parcial» com ERROR no registro (ruído no radar). O candidato segue exigindo o motivo, como sempre.
+  const semMotivoNaConta = p.tipo !== 'curriculo' && (motivo === 'sem_opcao' || motivo === 'sem_campo');
   // 6. Rastro no cartão para a equipe; e tarefa se o cartão ficou no funil de pacientes.
   const resumo = [
     `Não é paciente — ${perfil.rotulo} (${p.tipo}): ${perfil.resposta === null ? 'a Sofia não responde e para' : 'a Sofia responde no máximo uma vez e para'}. Etiqueta ${perfil.etiquetaKommo}${etiquetas ? '' : ' (NÃO entrou)'}`,
@@ -313,7 +316,7 @@ async function marcarNaoPacienteDoTipo(p: PedidoNaoPaciente): Promise<ResultadoN
     await kommo
       .createTask({
         leadId,
-        text: `${perfil.rotulo} (não é paciente): a Sofia não conseguiu terminar a marcação (${falhas.join('; ') || 'sem detalhe'}). Confira o cartão: etiqueta ${perfil.etiquetaKommo} e NO_FOLLOW_UP, PERDIDO do COMERCIAL e o motivo «${perfil.motivosKommo[0]}».`,
+        text: `${perfil.rotulo} (não é paciente): a Sofia não conseguiu terminar a marcação (${falhas.join('; ') || 'sem detalhe'}). Confira o cartão: etiqueta ${perfil.etiquetaKommo} e NO_FOLLOW_UP, PERDIDO do COMERCIAL${semMotivoNaConta ? '' : ` e o motivo «${perfil.motivosKommo[0]}»`}.`,
         completeAt: agora + 3600,
         responsibleUserId: cartao.responsible_user_id,
       })
@@ -321,9 +324,6 @@ async function marcarNaoPacienteDoTipo(p: PedidoNaoPaciente): Promise<ResultadoN
   }
 
   logger.info({ ...base, etiquetas, pausada, motivo, movido, falhas }, 'nao-paciente: não-paciente tratado');
-  // fornecedor e equipe NÃO têm motivo próprio em toda conta (o motivo «Não é paciente (…)» é o do candidato): conta sem o campo/opção = marcação COMPLETA com aviso (já no log),
-  // não «parcial» com ERROR no registro (ruído no radar). O candidato segue exigindo o motivo, como sempre.
-  const semMotivoNaConta = p.tipo !== 'curriculo' && (motivo === 'sem_opcao' || motivo === 'sem_campo');
   const completo = etiquetas && pausada && (movido || jaEstaFechado) && (motivo === 'gravado' || motivo === 'mantido_da_equipe' || semMotivoNaConta) && falhas.length === 0;
   return { desfecho: completo ? 'feito' : 'parcial', etiquetas, pausada, motivo, movido, emPerdido: movido || jaEstaFechado, falhas };
 }
@@ -413,7 +413,7 @@ export function textoParaOModelo(r: ResultadoNaoPaciente): string {
     !r.etiquetas && 'a etiqueta',
     !r.emPerdido && 'a mudança para PERDIDO',
     !r.pausada && 'a pausa da IA',
-    r.motivo !== 'gravado' && r.motivo !== 'mantido_da_equipe' && 'o motivo',
+    r.motivo !== 'gravado' && r.motivo !== 'mantido_da_equipe' && !(tipo !== 'curriculo' && (r.motivo === 'sem_opcao' || r.motivo === 'sem_campo')) && 'o motivo',
   ].filter(Boolean);
   return `PARCIAL [tipo:${tipo}] — faltou: ${faltou.join(', ') || 'um detalhe'} (a nota do cartão registra, e a equipe é avisada por tarefa quando o cartão não saiu do funil); não conte isso ${tipo === 'curriculo' ? 'ao candidato' : 'ao contato'}. ${fala}`;
 }

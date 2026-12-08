@@ -99,12 +99,15 @@ export async function portaPacienteEmTratamento(args: { unit: Unit; leadId: numb
       !!telefone &&
       (await telefoneMarcadoNaoPaciente(unit, telefone, regraNova ? { validadeDias: VALIDADE_DA_MARCA_DIAS, aoFalhar: () => (conferiuTudo = false) } : {}));
     // só é preciso saber do idClient se há algo a calar (interno/marcado) ou se a porta de tratamento vai consultar a franquia
+    // O colaborador do RH TAMBÉM perde para o paciente (mesma regra da marca): quem é da equipe E tem idClient na franquia, ou está num funil fora do COMERCIAL (tratamento), é atendido. Só o
+    // número da lista escrita à mão (`NUMEROS_INTERNOS`: números da rede, não pessoas de RH) segue calando sempre, como era.
     const temIdClient =
-      interno || (soEquipe && !marcado)
+      daListaInterna || (soEquipe && !marcado && !doRh)
         ? false
         : !!(await prisma.spineLeadLink.findFirst({ where: { unitId: unit.id, kommoLeadId: leadId, spineIdClient: { not: null } }, select: { id: true } }));
     const naoPaciente = marcado && !(regraNova && temIdClient);
-    const base = { interno, temIdClient, funil };
+    const equipeRh = doRh && !(regraNova && (temIdClient || funilForaDoComercial));
+    const base = { interno: daListaInterna || equipeRh, temIdClient, funil };
     let sinal: SinalDaFranquia | null = null;
     if (!naoPaciente && !soEquipe && precisaConsultarFranquia(base)) {
       // o índice de telefones da franquia precisa existir para a pergunta ter resposta; é idempotente (1 carga por dia)
@@ -113,7 +116,7 @@ export async function portaPacienteEmTratamento(args: { unit: Unit; leadId: numb
     }
     const decisao: Decisao = naoPaciente
       ? { calar: true, motivo: 'nao_paciente', detalhe: 'telefone marcado como não-paciente (funcionário/currículo) nesta unidade' }
-      : doRh
+      : equipeRh
         ? { calar: true, motivo: 'equipe_rh', detalhe: 'telefone de colaborador ativo do RH desta unidade' }
         : decidir({ ...base, sinal });
 
