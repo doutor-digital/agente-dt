@@ -220,6 +220,7 @@ ${P} .resizable-editor-wrapper .reply-box .reply-box__top .ProseMirror.resizable
 ${P} :is([data-dd-enviar],.reply-box .right-wrap button[type=submit]){font-size:0!important;color:transparent!important}
 ${P} .reply-box__top .resizable-editor-split,${P} .reply-box__top .editor-mount,${P} .reply-box__top .ProseMirror-menubar-wrapper,${P} .reply-box__top > div{height:auto!important;min-height:0!important}
 ${P} .reply-box__top .ProseMirror{flex:0 0 auto!important}
+${P} .reply-box__top .ProseMirror p{margin:0!important}
 /* celular: pílula + enviar numa linha, ícones embaixo */
 @media (max-width:767px){
 ${P} .reply-box{grid-template-columns:minmax(0,1fr) auto!important;padding:4px 8px 8px!important}
