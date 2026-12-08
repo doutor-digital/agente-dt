@@ -37,10 +37,10 @@ function resp() {
 }
 const req = (query: Record<string, string>, login: Record<string, string> = BOM) => ({ body: {}, query, params: {}, ip: '1.1.1.1', get: (n: string) => login[n.toLowerCase()] }) as unknown as Request;
 const asRes = (r: ReturnType<typeof resp>) => r as unknown as Response;
-const conversa = (canal = 'Channel::Whatsapp', telefone: string | null = '+5591988880001', inbox = 3) => ({ id: 31, inbox_id: inbox, status: 'open', labels: [], custom_attributes: {}, meta: { channel: canal, sender: { name: 'Maria Souza', phone_number: telefone } } });
+const conversa = (canal = 'Channel::Whatsapp', telefone: string | null = '+5591988880001', inbox = 3) => ({ id: 31, inbox_id: inbox, status: 'open', labels: [], custom_attributes: {}, meta: { channel: canal, sender: { name: 'Bia Cardoso', phone_number: telefone } } });
 
 let leituras: Array<[string, string, string | null]> = [];
-let resultado: unknown = { estado: 'achou', nome: 'Maria Souza', aviso: null, linhas: [], pagamentos: { estado: 'ok', linhas: [] } };
+let resultado: unknown = { estado: 'achou', nome: 'Bia Cardoso', aviso: null, linhas: [], pagamentos: { estado: 'ok', linhas: [] } };
 function preparar(c: Record<string, unknown> = conversa(), contas: string | null = '1') {
   _esquecerSessoesConferidas();
   _esquecerSecoes();
@@ -50,7 +50,7 @@ function preparar(c: Record<string, unknown> = conversa(), contas: string | null
   cw.metodos = [];
   cw.conversaStatus = 200;
   leituras = [];
-  resultado = { estado: 'achou', nome: 'Maria Souza', aviso: null, linhas: [], pagamentos: { estado: 'ok', linhas: [] } };
+  resultado = { estado: 'achou', nome: 'Bia Cardoso', aviso: null, linhas: [], pagamentos: { estado: 'ok', linhas: [] } };
   portaDaSecao.unidadeDaCaixa = (caixa) => (caixa === 3 ? 'clinica-a' : undefined);
   portaDaSecao.ler = async (slug, telefone, nome) => {
     leituras.push([slug, telefone, nome]);
@@ -102,7 +102,7 @@ test('o telefone e o nome vêm da CONVERSA e a clínica é a dona da caixa; tele
   const r = resp();
   await secaoDaConversaHandler(req({ conversa: '31', telefone: '5599888887777', slug: 'outra-clinica' }), asRes(r));
   assert.equal(r.codigo, 200);
-  assert.deepEqual(leituras, [['clinica-a', '+5591988880001', 'Maria Souza']]);
+  assert.deepEqual(leituras, [['clinica-a', '+5591988880001', 'Bia Cardoso']]);
   assert.equal(r.cab['Cache-Control'], 'private, no-store');
 });
 

@@ -53,7 +53,7 @@ function agenda(idStatus: number, dia: string, hora: string, extra: Record<strin
 function ficha(extra: Partial<Ficha> = {}): Ficha {
   return {
     idClient: 501,
-    name: 'Maria das Dores Souza',
+    name: 'Bia das Flores Cardoso',
     whatsapp: '5591988880001',
     schedules: [agenda(42, '2026-12-01', '08:00'), agenda(42, '2026-12-04', '08:00'), agenda(40, '2026-12-05', '08:00'), agenda(38, '2026-12-10', '08:30')],
     treatments: [{ idTreatment: 9, idStatus: 45, statusName: 'EM ANDAMENTO', typeName: 'PROTOCOLO 03 MESES, LOMBAR' }],
@@ -98,7 +98,7 @@ function portas(o: { achado?: Awaited<ReturnType<Porta['porTelefone']>>; fichas?
   return { deps: { franquia, caixa, agora: () => AGORA }, r };
 }
 
-const entrada = (extra: Record<string, unknown> = {}) => ({ telefone: TEL, nomeDoContato: 'Maria Souza', fuso: FUSO, ...extra });
+const entrada = (extra: Record<string, unknown> = {}) => ({ telefone: TEL, nomeDoContato: 'Bia Cardoso', fuso: FUSO, ...extra });
 const achou = (s: Secao) => {
   assert.equal(s.estado, 'achou', JSON.stringify(s));
   return s as Extract<Secao, { estado: 'achou' }>;
@@ -108,7 +108,7 @@ const textoDe = (s: Extract<Secao, { estado: 'achou' }>, rotulo: string) => s.li
 test('telefone achado: próximo atendimento, último, tratamento, sessões e pagamentos, tudo em palavras da recepção', async () => {
   const { deps } = portas();
   const s = achou(await montarSecaoPaciente(deps, entrada()));
-  assert.equal(s.nome, 'Maria das Dores Souza');
+  assert.equal(s.nome, 'Bia das Flores Cardoso');
   assert.equal(s.aviso, null);
   assert.equal(textoDe(s, 'Próximo atendimento'), 'Sessão · qui 10/12 às 08:30 · Confirmado');
   assert.equal(textoDe(s, 'Último atendimento'), 'Sessão · sáb 05/12 às 08:00 · Faltou'); // a falta de 05/12 é o mais recente que passou
@@ -207,19 +207,19 @@ test('o nono dígito não atrapalha: o mesmo celular com e sem o 9 é a mesma pe
 // ── nome repetido ─────────────────────────────────────────────────────────────────────────
 
 test('dois cadastros com o MESMO telefone (mãe e filha): mostra só os NOMES e nenhum dado', async () => {
-  const { deps, r } = portas({ porNome: [{ idClient: 501, nome: 'Maria das Dores Souza', whatsapp: '5591988880001' }, { idClient: 777, nome: 'Ana Souza', whatsapp: '+55 91 98888-0001' }] });
+  const { deps, r } = portas({ porNome: [{ idClient: 501, nome: 'Bia das Flores Cardoso', whatsapp: '5591988880001' }, { idClient: 777, nome: 'Lia Cardoso', whatsapp: '+55 91 98888-0001' }] });
   const s = await montarSecaoPaciente(deps, entrada());
-  assert.deepEqual(s, { estado: 'varios', nomes: ['Maria das Dores Souza', 'Ana Souza'] });
+  assert.deepEqual(s, { estado: 'varios', nomes: ['Bia das Flores Cardoso', 'Lia Cardoso'] });
   assert.deepEqual(r.caixa, [], 'nenhum pagamento de ninguém quando há dúvida');
 });
 
 test('homônimo com OUTRO telefone não conta como segundo cadastro', async () => {
-  const { deps } = portas({ porNome: [{ idClient: 501, nome: 'Maria das Dores Souza', whatsapp: '5591988880001' }, { idClient: 888, nome: 'Maria Souza', whatsapp: '5591977770000' }] });
+  const { deps } = portas({ porNome: [{ idClient: 501, nome: 'Bia das Flores Cardoso', whatsapp: '5591988880001' }, { idClient: 888, nome: 'Bia Cardoso', whatsapp: '5591977770000' }] });
   achou(await montarSecaoPaciente(deps, entrada()));
 });
 
 test('o mesmo cadastro vindo do índice e da busca por nome conta UMA vez', async () => {
-  const { deps } = portas({ porNome: [{ idClient: 501, nome: 'Maria das Dores Souza', whatsapp: '5591988880001' }] });
+  const { deps } = portas({ porNome: [{ idClient: 501, nome: 'Bia das Flores Cardoso', whatsapp: '5591988880001' }] });
   achou(await montarSecaoPaciente(deps, entrada()));
 });
 
@@ -232,24 +232,24 @@ test('a busca por nome falhando não derruba a seção (o telefone já provou o 
 
 test('o índice aponta para outro cadastro (mesmo final) mas a busca por nome acha o certo: lê a ficha do certo', async () => {
   const { deps, r } = portas({
-    fichas: { 501: ficha({ whatsapp: '5511988880001', name: 'Outra Pessoa' }), 777: ficha({ idClient: 777, name: 'Ana Souza' }) },
-    porNome: [{ idClient: 777, nome: 'Ana Souza', whatsapp: '5591988880001' }],
+    fichas: { 501: ficha({ whatsapp: '5511988880001', name: 'Outra Pessoa' }), 777: ficha({ idClient: 777, name: 'Lia Cardoso' }) },
+    porNome: [{ idClient: 777, nome: 'Lia Cardoso', whatsapp: '5591988880001' }],
   });
-  const s = achou(await montarSecaoPaciente(deps, entrada({ nomeDoContato: 'Ana Souza' })));
-  assert.equal(s.nome, 'Ana Souza');
+  const s = achou(await montarSecaoPaciente(deps, entrada({ nomeDoContato: 'Lia Cardoso' })));
+  assert.equal(s.nome, 'Lia Cardoso');
   assert.deepEqual(r.fichas, [501, 777]);
   assert.deepEqual(r.caixa, [777]);
 });
 
 test('nome da conversa diferente do cadastro: avisa («confira»), mas não esconde o dado', async () => {
   const { deps } = portas();
-  const s = achou(await montarSecaoPaciente(deps, entrada({ nomeDoContato: 'Joana Pereira' })));
+  const s = achou(await montarSecaoPaciente(deps, entrada({ nomeDoContato: 'Rita Lopes' })));
   assert.match(s.aviso!, /nome do cadastro é diferente/);
   assert.ok(s.linhas.length >= 4);
 });
 
 test('nome parecido (uma palavra em comum, com ou sem acento) não gera aviso; nome que não é nome também não', async () => {
-  for (const nome of ['Maria', 'maria DAS dores', 'Mária Lúcia', 'Dona Souza']) {
+  for (const nome of ['Bia', 'bia DAS flores', 'Bía Prado', 'Dona Cardoso']) {
     const { deps } = portas();
     assert.equal(achou(await montarSecaoPaciente(deps, entrada({ nomeDoContato: nome }))).aviso, null, nome);
   }
@@ -262,14 +262,14 @@ test('nome parecido (uma palavra em comum, com ou sem acento) não gera aviso; n
 });
 
 test('o nome vai para a franquia sem acento, emoji nem sinal (a franquia dá erro 500 com caractere fora do ASCII)', async () => {
-  assert.equal(nomeParaBusca('Maria 🦋 Lúcia 21/09/26'), 'Maria Lucia');
+  assert.equal(nomeParaBusca('Ana 🌻 Teixeira 03/03/26'), 'Ana Teixeira');
   assert.equal(nomeParaBusca("  José   D'Ávila "), 'Jose D Avila');
   const { deps, r } = portas();
-  await montarSecaoPaciente(deps, entrada({ nomeDoContato: 'Maria Lúcia 🦋' }));
-  assert.deepEqual(r.nomes, ['Maria Lucia']);
+  await montarSecaoPaciente(deps, entrada({ nomeDoContato: 'Ana Teixeira 🌻' }));
+  assert.deepEqual(r.nomes, ['Ana Teixeira']);
   assert.equal(nomeUsavel('Lead 23'), false);
-  assert.equal(nomesParecidos('Dona Maria', 'Maria Souza'), true);
-  assert.equal(nomesParecidos('Joana', 'Maria Souza'), false);
+  assert.equal(nomesParecidos('Dona Bia', 'Bia Cardoso'), true);
+  assert.equal(nomesParecidos('Rita', 'Bia Cardoso'), false);
 });
 
 // ── franquia e Caixa fora do ar ───────────────────────────────────────────────────────────
@@ -315,14 +315,14 @@ test('pagamentos: até 3, data dd/mm, valor, forma e motivo; só o 1º leva o t�
     pagamentos: [
       { data: '2026-11-10', valor: 1400, forma: 'dinheiro', categoria: 'recebimento_tratamento' },
       { data: '2026-10-01', valor: 100, forma: 'pix', categoria: 'consulta' },
-      { data: '2026-09-21', valor: 200, forma: 'cartao_x', categoria: 'outra_sai' },
-      { data: '2026-09-01', valor: 1, forma: 'pix', categoria: 'consulta' },
+      { data: '2026-03-03', valor: 200, forma: 'cartao_x', categoria: 'outra_sai' },
+      { data: '2026-03-01', valor: 1, forma: 'pix', categoria: 'consulta' },
     ],
     abertos: { quantidade: 0, vencidos: 0, valor: 0 },
   });
   assert.deepEqual(linhas.map((l) => l.rotulo), ['Últimos pagamentos', '', '', 'Boletos em aberto']);
   assert.equal(linhas[0]!.texto, '10/11 · R$ 1.400,00 · Dinheiro · Parcela do tratamento');
-  assert.equal(linhas[2]!.texto, '21/09 · R$ 200,00 · cartao_x');
+  assert.equal(linhas[2]!.texto, '03/03 · R$ 200,00 · cartao_x');
 });
 
 test('boletos em aberto aparecem em destaque, com os vencidos; sem eles diz «Nenhum»; sem pagamento diz isso em palavras', () => {

@@ -207,7 +207,7 @@ export function nomeUsavel(nome: string | null | undefined): boolean {
   return t.length >= 1 && t.join('').length >= 3;
 }
 
-/** Os dois nomes têm alguma palavra em comum? (um nome só do WhatsApp, «Dona Maria», casa com «Maria Souza») */
+/** Os dois nomes têm alguma palavra em comum? (um nome só do WhatsApp, «Dona Bia», casa com «Bia Cardoso») */
 export function nomesParecidos(a: string | null | undefined, b: string | null | undefined): boolean {
   const x = new Set(palavrasDoNome(a));
   return palavrasDoNome(b).some((t) => x.has(t));
