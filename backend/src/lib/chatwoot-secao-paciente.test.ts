@@ -19,11 +19,14 @@ const {
   nomeParaBusca,
   nomeUsavel,
   nomesParecidos,
+  mesmoNumero,
+  causaDoErro,
 } = await import('./chatwoot-secao-paciente.js');
 type Ficha = import('./chatwoot-secao-paciente.js').FichaDaFranquia;
 type Porta = import('./chatwoot-secao-paciente.js').PortaDaFranquia;
 type CaixaPorta = import('./chatwoot-secao-paciente.js').PortaDoCaixa;
 type Secao = import('./chatwoot-secao-paciente.js').SecaoPaciente;
+type Registro1 = import('./chatwoot-secao-paciente.js').RegistroDaSecao;
 
 const FUSO = 'America/Belem';
 const AGORA = new Date('2026-12-08T15:00:00Z'); // terça, 12:00 em Belém
@@ -66,10 +69,11 @@ interface Registro {
   fichas: number[];
   nomes: string[];
   caixa: number[];
+  log: Registro1[];
 }
 
-function portas(o: { achado?: Awaited<ReturnType<Porta['porTelefone']>>; fichas?: Record<number, Ficha | null | 'erro'>; porNome?: Awaited<ReturnType<Porta['porNome']>> | 'erro'; caixa?: 'erro' | Awaited<ReturnType<CaixaPorta['doPaciente']>>; conectada?: boolean } = {}) {
-  const r: Registro = { telefones: [], fichas: [], nomes: [], caixa: [] };
+function portas(o: { achado?: Awaited<ReturnType<Porta['porTelefone']>>; fichas?: Record<number, Ficha | null | 'erro'>; porNome?: Awaited<ReturnType<Porta['porNome']>> | 'erro' | 'tempo'; caixa?: 'erro' | Awaited<ReturnType<CaixaPorta['doPaciente']>>; conectada?: boolean } = {}) {
+  const r: Registro = { telefones: [], fichas: [], nomes: [], caixa: [], log: [] };
   const franquia: Porta = {
     conectada: () => o.conectada ?? true,
     porTelefone: async (t) => {
@@ -85,7 +89,9 @@ function portas(o: { achado?: Awaited<ReturnType<Porta['porTelefone']>>; fichas?
     porNome: async (n) => {
       r.nomes.push(n);
       if (o.porNome === 'erro') throw new Error('500');
-      return o.porNome ?? [];
+      if (o.porNome === 'tempo') throw new Error('timeout de 6000 ms');
+      // por padrão a busca por nome traz de volta o cadastro do índice (a checagem de «duas pessoas» foi feita e confirmou)
+      return o.porNome === undefined ? [{ idClient: 501, nome: 'Bia das Flores Cardoso', whatsapp: '5591988880001' }] : o.porNome;
     },
   };
   const caixa: CaixaPorta = {
@@ -95,7 +101,7 @@ function portas(o: { achado?: Awaited<ReturnType<Porta['porTelefone']>>; fichas?
       return o.caixa ?? { pagamentos: [{ data: '2026-11-20', valor: 150, forma: 'pix', categoria: 'recebimento_tratamento' }], abertos: { quantidade: 0, vencidos: 0, valor: 0 } };
     },
   };
-  return { deps: { franquia, caixa, agora: () => AGORA }, r };
+  return { deps: { franquia, caixa, agora: () => AGORA, registrar: (x: Registro1) => r.log.push(x) }, r };
 }
 
 const entrada = (extra: Record<string, unknown> = {}) => ({ telefone: TEL, nomeDoContato: 'Bia Cardoso', fuso: FUSO, ...extra });
@@ -173,7 +179,7 @@ test('sem telefone na conversa: nada é perguntado a ninguém', async () => {
   const { deps, r } = portas();
   assert.deepEqual(await montarSecaoPaciente(deps, entrada({ telefone: null })), { estado: 'sem_telefone' });
   assert.deepEqual(await montarSecaoPaciente(deps, entrada({ telefone: '12345' })), { estado: 'sem_telefone' });
-  assert.deepEqual(r, { telefones: [], fichas: [], nomes: [], caixa: [] });
+  assert.deepEqual([r.telefones, r.fichas, r.nomes, r.caixa], [[], [], [], []]);
 });
 
 test('unidade sem franquia conectada: «sem_franquia» e nenhuma consulta', async () => {
@@ -204,6 +210,22 @@ test('o nono dígito não atrapalha: o mesmo celular com e sem o 9 é a mesma pe
   achou(await montarSecaoPaciente(deps, entrada({ telefone: '+55 91 98888-0001' })));
 });
 
+test('cadastro salvo SEM o 55 («91988880001», «(91) 98888-0001», «9188880001») é a mesma pessoa; DDD diferente sem o 55 não é', async () => {
+  for (const whatsapp of ['91988880001', '(91) 98888-0001', '9188880001', '+55 (91) 98888-0001', '5591988880001', '559188880001']) {
+    const { deps } = portas({ fichas: { 501: ficha({ whatsapp }) }, porNome: [{ idClient: 501, nome: 'Bia das Flores Cardoso', whatsapp }] });
+    achou(await montarSecaoPaciente(deps, entrada()));
+  }
+  // a conversa também pode vir sem o 55
+  const { deps } = portas({ fichas: { 501: ficha({ whatsapp: '91988880001' }) }, porNome: [{ idClient: 501, nome: 'Bia das Flores Cardoso', whatsapp: '91988880001' }] });
+  achou(await montarSecaoPaciente(deps, entrada({ telefone: '91988880001' })));
+  for (const whatsapp of ['11988880001', '(11) 98888-0001', '1188880001']) {
+    const { deps: d } = portas({ fichas: { 501: ficha({ whatsapp }) }, porNome: [] });
+    assert.deepEqual(await montarSecaoPaciente(d, entrada({ nomeDoContato: 'Bia Cardoso' })), { estado: 'nao_paciente' }, whatsapp);
+  }
+  assert.equal(mesmoNumero('91988880001', '+5591988880001'), true);
+  assert.equal(mesmoNumero('88880001', '+5591988880001'), false, 'sem DDD não prova nada');
+});
+
 // ── nome repetido ─────────────────────────────────────────────────────────────────────────
 
 test('dois cadastros com o MESMO telefone (mãe e filha): mostra só os NOMES e nenhum dado', async () => {
@@ -223,11 +245,48 @@ test('o mesmo cadastro vindo do índice e da busca por nome conta UMA vez', asyn
   achou(await montarSecaoPaciente(deps, entrada()));
 });
 
-test('a busca por nome falhando não derruba a seção (o telefone já provou o cadastro)', async () => {
-  const { deps } = portas({ porNome: 'erro' });
-  achou(await montarSecaoPaciente(deps, entrada()));
-  const { deps: d2 } = portas({ porNome: null });
-  achou(await montarSecaoPaciente(d2, entrada()));
+test('a busca por nome FALHANDO (erro, tempo ou sem resposta) = «não consegui ler»: nunca «não é paciente» e nunca dado sem a checagem de duas pessoas', async () => {
+  for (const [porNome, motivo] of [['erro', 'busca_nome_erro'], ['tempo', 'busca_nome_timeout'], [null, 'busca_nome_sem_resposta']] as const) {
+    const { deps, r } = portas({ porNome });
+    assert.deepEqual(await montarSecaoPaciente(deps, entrada()), { estado: 'indisponivel' }, String(porNome));
+    assert.deepEqual(r.caixa, [], 'nenhum pagamento de ninguém sem a checagem');
+    assert.deepEqual(r.log, [{ estado: 'indisponivel', motivo }]);
+    // o cadastro do índice com OUTRO telefone: antes virava «não é paciente»; com a busca fora do ar não dá para dizer
+    const { deps: d2 } = portas({ porNome, fichas: { 501: ficha({ whatsapp: '5511988880001' }) } });
+    assert.deepEqual(await montarSecaoPaciente(d2, entrada()), { estado: 'indisponivel' }, `${porNome} (outro telefone)`);
+  }
+  // sem nome usável a busca nem é tentada: continua achando (com aviso, ver abaixo)
+  const { deps: d3, r: r3 } = portas({ porNome: 'erro' });
+  achou(await montarSecaoPaciente(d3, entrada({ nomeDoContato: 'Lead 23' })));
+  assert.deepEqual(r3.nomes, []);
+});
+
+test('a checagem de «duas pessoas» não foi feita (nome inutilizável) ou não confirmou o cadastro: o dado aparece COM AVISO para confirmar o nome; confirmada, sem aviso', async () => {
+  for (const nome of ['Lead 23', '🦋', null]) {
+    const { deps, r } = portas();
+    const s = achou(await montarSecaoPaciente(deps, entrada({ nomeDoContato: nome })));
+    assert.match(s.aviso!, /pode estar em mais de um cadastro/, String(nome));
+    assert.match(s.aviso!, /Confirme o nome com a pessoa antes de usar estes dados/);
+    assert.equal(r.log[0]!.motivo, 'achado_nome_inutilizavel');
+    assert.equal(r.log[0]!.conferido, false);
+  }
+  // nome de verdade, mas a busca não trouxe de volta o cadastro do índice (a franquia não confirma): também avisa
+  for (const porNome of [[], [{ idClient: 888, nome: 'Bia Cardoso', whatsapp: '5591977770000' }]]) {
+    const { deps, r } = portas({ porNome });
+    const s = achou(await montarSecaoPaciente(deps, entrada()));
+    assert.match(s.aviso!, /pode estar em mais de um cadastro/);
+    assert.equal(r.log[0]!.motivo, 'achado_busca_nao_confirmou');
+  }
+  // nome diferente do cadastro: os dois avisos juntos
+  const { deps: dd } = portas({ porNome: [] });
+  const sd = achou(await montarSecaoPaciente(dd, entrada({ nomeDoContato: 'Rita Lopes' })));
+  assert.match(sd.aviso!, /nome do cadastro é diferente/);
+  assert.match(sd.aviso!, /pode estar em mais de um cadastro/);
+  // confirmada pela busca (o cadastro voltou com o telefone inteiro): sem aviso
+  const { deps: dc, r: rc } = portas();
+  const sc = achou(await montarSecaoPaciente(dc, entrada()));
+  assert.equal(sc.aviso, null);
+  assert.deepEqual(rc.log, [{ estado: 'achou', motivo: 'achado_conferido', conferido: true, caixa: 'ok' }]);
 });
 
 test('o índice aponta para outro cadastro (mesmo final) mas a busca por nome acha o certo: lê a ficha do certo', async () => {
@@ -256,7 +315,7 @@ test('nome parecido (uma palavra em comum, com ou sem acento) não gera aviso; n
   for (const nome of ['Lead 23', '🦋', '+55 91 98888-0001', null, '']) {
     const { deps, r } = portas();
     const s = achou(await montarSecaoPaciente(deps, entrada({ nomeDoContato: nome })));
-    assert.equal(s.aviso, null, String(nome));
+    assert.doesNotMatch(s.aviso ?? '', /nome do cadastro é diferente/, String(nome)); // sem nome de verdade não há «nome diferente» (o aviso de «confirmar o nome» é outro, ver o teste dele)
     assert.deepEqual(r.nomes, [], `«${nome}» não vai para a busca da franquia`);
   }
 });
@@ -288,6 +347,35 @@ test('Caixa fora do ar: a franquia aparece, só o bloco dos pagamentos diz «nã
   assert.equal(textoDe(s, 'Tratamento'), 'PROTOCOLO 03 MESES, LOMBAR · em andamento');
   assert.equal(s.pagamentos.estado, 'indisponivel');
   assert.match(s.pagamentos.linhas[0]!.texto, /Não consegui ler agora/);
+});
+
+test('o log leva só estado e motivo (e a causa do Caixa): nunca telefone, nome nem id; uma chamada por leitura', async () => {
+  const casos: Array<[Parameters<typeof portas>[0], Partial<Record<string, unknown>>, Registro1]> = [
+    [{ conectada: false }, {}, { estado: 'sem_franquia', motivo: 'unidade_sem_franquia' }],
+    [{ achado: { tipo: 'nao_paciente' } }, {}, { estado: 'nao_paciente', motivo: 'indice_sem_paciente' }],
+    [{ achado: { tipo: 'indisponivel', motivo: 'velho_ou_vazio' } }, {}, { estado: 'indisponivel', motivo: 'indice_velho_ou_vazio' }],
+    [{ achado: { tipo: 'indisponivel' } }, {}, { estado: 'indisponivel', motivo: 'indice_indisponivel' }],
+    [{ fichas: { 501: null } }, {}, { estado: 'indisponivel', motivo: 'ficha_nao_veio' }],
+    [{ fichas: { 501: 'erro' } }, {}, { estado: 'indisponivel', motivo: 'ficha_erro' }],
+    [{ fichas: { 501: ficha({ whatsapp: '5511988880001' }) }, porNome: [] }, {}, { estado: 'nao_paciente', motivo: 'telefone_do_cadastro_difere' }],
+    [{ porNome: [{ idClient: 501, nome: 'Bia das Flores Cardoso', whatsapp: '5591988880001' }, { idClient: 777, nome: 'Lia Cardoso', whatsapp: '5591988880001' }] }, {}, { estado: 'varios', motivo: 'varios_cadastros' }],
+    [{ caixa: 'erro' }, {}, { estado: 'achou', motivo: 'achado_conferido', conferido: true, caixa: 'erro' }],
+  ];
+  for (const [o, , esperado] of casos) {
+    const { deps, r } = portas(o);
+    await montarSecaoPaciente(deps, entrada());
+    assert.deepEqual(r.log, [esperado], JSON.stringify(o));
+    const texto = JSON.stringify(r.log);
+    assert.ok(!/8888|Bia|Cardoso|Lia|501|777/.test(texto), 'o log não leva telefone, nome nem id');
+  }
+  const { deps, r } = portas();
+  await montarSecaoPaciente(deps, entrada({ telefone: null }));
+  assert.deepEqual(r.log, [{ estado: 'sem_telefone', motivo: 'telefone_curto_ou_ausente' }]);
+  // o registro que falha nunca derruba a resposta
+  const { deps: d2 } = portas();
+  achou(await montarSecaoPaciente({ ...d2, registrar: () => { throw new Error('log fora do ar'); } }, entrada()));
+  assert.equal(causaDoErro(new Error('timeout de 6000 ms')), 'timeout');
+  assert.equal(causaDoErro(new Error('GET /clients?name=Fulana deu 500')), 'erro');
 });
 
 test('o Caixa é perguntado pelo ID do cadastro da franquia, nunca pelo nome nem pelo telefone', async () => {

@@ -1814,7 +1814,6 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   // «Relatórios» (08/12): as contas do CRM com a tela ligada (CHATWOOT_RELATORIOS_CONTAS; vazia = o item nunca aparece). Só ids inteiros: nada do ambiente além disto vai neste arquivo público
   const contasRel = JSON.stringify(contasDosRelatorios(process.env));
   return `${MENU_JS.split('__AGENTE__').join(origem).split('__CONTAS_REL__').join(contasRel)}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
-
 }
 
 // String.raw: o que está aqui é o JavaScript que o navegador recebe (as barras das expressões regulares ficam como estão).

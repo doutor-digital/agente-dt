@@ -12,20 +12,24 @@
  *  - o bloco entra UMA vez, antes da «Mídia, links e docs» (ou antes da lista de seções), e é reposto se o Vue o apagar; trocou de conversa, o da anterior sai na hora;
  *  - um cache por conversa (5 min) evita pedir de novo; erro mostra «Não consegui ler agora» com o botão «Tentar de novo» (nunca recarrega sozinho em laço: tenta de novo em 2 min);
  *  - estados: lendo, não é paciente, vários cadastros (só os nomes), indisponível. Sem telefone (Instagram) e caixa sem clínica: o bloco não aparece.
- * Chave: o bloco SÓ entra no `menu.js` quando `CHATWOOT_SECAO_PACIENTE_CONTAS` tem alguma conta (o servidor também recusa a conta que não está na lista). Bloco INDEPENDENTE (`;try{ … }catch(e){}`).
+ * Chave: o bloco SÓ entra no `menu.js` quando `CHATWOOT_SECAO_PACIENTE_CONTAS` tem alguma conta, e a lista de contas vai dentro do script: o `menu.js` é de TODAS as contas, e conta fora da lista nunca pede nem desenha nada
+ * (o servidor também recusa a conta que não está na lista). Bloco INDEPENDENTE (`;try{ … }catch(e){}`).
  */
+
+/** As contas do Chatwoot com a seção ligada (`CHATWOOT_SECAO_PACIENTE_CONTAS`): ids inteiros positivos, únicos; lixo é ignorado. Vazio/ausente (padrão) = desligada em todas. A MESMA lista vale para a tela e para a rota. */
+export function contasDaSecaoPaciente(env: NodeJS.ProcessEnv = process.env): number[] {
+  return [...new Set(String(env.CHATWOOT_SECAO_PACIENTE_CONTAS ?? '').split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n > 0))];
+}
 
 /** Só entra no `menu.js` com ao menos uma conta na chave (padrão: vazio = nada muda, nem um byte). */
 export function secaoPacienteLigada(env: NodeJS.ProcessEnv = process.env): boolean {
-  return String(env.CHATWOOT_SECAO_PACIENTE_CONTAS ?? '')
-    .split(',')
-    .some((s) => Number.isInteger(Number(s.trim())) && Number(s.trim()) > 0);
+  return contasDaSecaoPaciente(env).length > 0;
 }
 
 // String.raw: o que está aqui é o JavaScript que o navegador recebe. Sem crases nem «${» aqui dentro.
 const PACIENTE_JS = String.raw`(function(){
   if (window.top !== window || window.__secaoPacienteDD) return; window.__secaoPacienteDD = 1;
-  var AGENTE = __AGENTE__, MARCA = 'data-dd-paciente', ESTILO = 'data-dd-paciente-estilo';
+  var AGENTE = __AGENTE__, CONTAS = __CONTAS__, MARCA = 'data-dd-paciente', ESTILO = 'data-dd-paciente-estilo';
   var VALE_MS = 5 * 60000, RETRY_MS = 120000;
   var guarda = {}; // 'conta/conversa' -> { estado: 'lendo' | 'pronto' | 'erro', j, em, retry }
   var espera = null, chaveDoBloco = null;
@@ -36,7 +40,7 @@ const PACIENTE_JS = String.raw`(function(){
   }
   function contaDaUrl(){ var m = location.pathname.match(/\/accounts\/(\d+)/); return m ? m[1] : null; }
   function conversaDaUrl(){ var m = location.pathname.match(/\/conversations\/(\d+)/); return m ? Number(m[1]) : null; }
-  function ligado(){ return document.documentElement.hasAttribute('data-dd-wap'); }
+  function ligado(){ var c = contaDaUrl(); return document.documentElement.hasAttribute('data-dd-wap') && c !== null && CONTAS.indexOf(Number(c)) >= 0; }
 
   function css(){
     var R = 'html[data-dd-wap] [' + MARCA + ']';
@@ -119,7 +123,7 @@ const PACIENTE_JS = String.raw`(function(){
     espera = null;
     if (!ligado()) { tirar(); return; }
     var id = /\/app\/accounts\//.test(location.pathname) ? conversaDaUrl() : null, conta = contaDaUrl(), s = sessao();
-    var lista = document.querySelector('.list-group');
+    var lista = document.querySelector('section > div.max-w-sm.fixed .list-group');
     if (!id || !conta || !s || !lista || !lista.parentElement) { tirar(); return; }
     var chave = conta + '/' + id;
     if (chaveDoBloco !== null && chaveDoBloco !== chave) tirar(); // outra conversa: o bloco da anterior não vale
@@ -151,13 +155,14 @@ const PACIENTE_JS = String.raw`(function(){
   agendar();
 })();`;
 
-/** O JavaScript da seção «Paciente», pronto para ir no `menu.js`; vazio sem `CHATWOOT_SECAO_PACIENTE_CONTAS`. `agente` = a origem do servidor, já em JSON. */
+/** O JavaScript da seção «Paciente», pronto para ir no `menu.js`; vazio sem `CHATWOOT_SECAO_PACIENTE_CONTAS`. `agente` = a origem do servidor, já em JSON. A lista de contas vai DENTRO do script: conta fora dela não pede nem desenha nada. */
 export function secaoPacienteJs(agente: string, env: NodeJS.ProcessEnv = process.env): string {
-  if (!secaoPacienteLigada(env)) return '';
-  return PACIENTE_JS.split('__AGENTE__').join(agente);
+  const contas = contasDaSecaoPaciente(env);
+  if (contas.length === 0) return '';
+  return _secaoPacienteJsSemChave(agente, contas);
 }
 
-/** Só para a prévia e os testes: o script sem olhar a chave. */
-export function _secaoPacienteJsSemChave(agente: string): string {
-  return PACIENTE_JS.split('__AGENTE__').join(agente);
+/** Só para a prévia e os testes: o script sem olhar a chave (as contas entram por parâmetro). */
+export function _secaoPacienteJsSemChave(agente: string, contas: readonly number[] = [1]): string {
+  return PACIENTE_JS.split('__AGENTE__').join(agente).split('__CONTAS__').join(JSON.stringify(contas));
 }

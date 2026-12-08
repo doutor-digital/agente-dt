@@ -8,16 +8,18 @@
  * REGRAS (cada uma tem teste):
  *  - a chave é o TELEFONE da conversa, nunca o nome. O índice da franquia acha o cadastro pelos 8 últimos dígitos; antes de mostrar qualquer dado, o telefone INTEIRO
  *    do cadastro (DDI+DDD+8 dígitos) tem de bater com o da conversa — senão é «não achei» (palpite não vira dado);
- *  - nunca junta duas pessoas: achado o paciente pelo telefone, a busca por NOME do contato na franquia procura outro cadastro com o MESMO telefone (mãe e filha no mesmo
- *    WhatsApp); com mais de um, devolve só os NOMES (`varios`) e nenhum dado. O índice guarda um cadastro por telefone, então esta checagem é a que pega o segundo;
+ *  - dois cadastros no mesmo telefone (mãe e filha no mesmo WhatsApp): o índice guarda UM cadastro por telefone, então só a busca por NOME do contato na franquia pode achar o segundo.
+ *    Achou mais de um com o telefone inteiro igual: devolve só os NOMES (`varios`) e nenhum dado. A busca só vale se o nome da conversa é um nome de verdade E a busca confirma o
+ *    cadastro do índice; sem isso o dado aparece COM AVISO («este telefone pode estar em mais de um cadastro, confirme o nome»). Busca que falha = `indisponivel`, nunca «não é paciente»;
  *  - nome do cadastro diferente do nome da conversa = aviso («confira se é a mesma pessoa»), sem esconder o dado;
  *  - franquia fora do ar = «não consegui ler agora» (nunca «não é paciente»); Caixa fora do ar derruba só o bloco dos pagamentos;
  *  - o Caixa só entra pelo id do cadastro da franquia (`crm_id`): lançamento só com o NOME do paciente não é ligado a ninguém;
  *  - a franquia NÃO diz de quantas sessões é o tratamento: mostra só as feitas/marcadas/faltas (e o nome do protocolo, que muitas vezes traz «03 MESES»);
- *  - nada é gravado em lugar nenhum; nada de telefone, nome ou CPF no log.
+ *  - nada é gravado em lugar nenhum; nada de telefone, nome, CPF nem id de paciente no log: `registrar` recebe só o estado e o MOTIVO (um código fixo), para contar em produção.
  */
 import { resumoDaAgenda, type ConsultaResumo } from './widget-agenda.js';
 import { SPINE_STATUS, type SpineClientDetail, type SpineSchedule } from '../services/spine.service.js';
+import { mesmoTelefoneCompleto } from './ponte-duplicados.js';
 
 // ── tipos das portas ─────────────────────────────────────────────────────────────────────
 
@@ -29,7 +31,8 @@ export interface FichaDaFranquia {
   treatments: SpineClientDetail['treatments'];
 }
 
-export type AchadoNoIndice = { tipo: 'paciente'; idClient: number } | { tipo: 'nao_paciente' } | { tipo: 'indisponivel' };
+/** `motivo` (só em `indisponivel`): código fixo para o log, sem dado de ninguém. */
+export type AchadoNoIndice = { tipo: 'paciente'; idClient: number } | { tipo: 'nao_paciente' } | { tipo: 'indisponivel'; motivo?: string };
 
 export interface PortaDaFranquia {
   /** a franquia está conectada nesta unidade? */
@@ -227,13 +230,26 @@ export interface MesmoTelefone {
   (a: string, b: string): boolean;
 }
 
-/** Mesmo número? DDI+DDD e os 8 últimos dígitos (o mesmo critério da casa; injetado para este módulo não puxar o Chatwoot). */
-export const mesmoNumero: MesmoTelefone = (a, b) => {
-  const x = a.replace(/\D/g, '');
-  const y = b.replace(/\D/g, '');
-  if (x.length < 10 || y.length < 10) return false;
-  return x.slice(0, 4) === y.slice(0, 4) && x.slice(-8) === y.slice(-8);
-};
+/** Mesmo número? O critério da Ponte (`mesmoTelefoneCompleto`): os dois com DDD, mesmo DDD e mesmos 8 últimos dígitos; com ou sem o 55, com ou sem o nono dígito. Cadastro salvo sem o 55 também vale. */
+export const mesmoNumero: MesmoTelefone = (a, b) => mesmoTelefoneCompleto(a, b);
+
+/** Por que a leitura terminou assim: código fixo (nunca telefone, nome nem id), para o log contar em produção. */
+export interface RegistroDaSecao {
+  estado: SecaoPaciente['estado'];
+  motivo: string;
+  /** só em `achou`: a busca por nome confirmou o cadastro (a checagem de «mais de uma pessoa neste telefone» foi feita de verdade) */
+  conferido?: boolean;
+  /** só em `achou` */
+  caixa?: 'ok' | 'timeout' | 'erro';
+}
+
+/** `timeout` (o teto de `comTimeout`) ou `erro`: só a classe, nunca a mensagem (ela pode trazer URL com nome). */
+export function causaDoErro(e: unknown): 'timeout' | 'erro' {
+  return e instanceof Error && /^timeout de \d+ ms$/.test(e.message) ? 'timeout' : 'erro';
+}
+
+const AVISO_NOME_DIFERENTE = 'O nome do cadastro é diferente do nome desta conversa. Confira se é a mesma pessoa.';
+const AVISO_PODE_TER_MAIS = 'Este telefone pode estar em mais de um cadastro na clínica e não deu para conferir pelo nome desta conversa. Confirme o nome com a pessoa antes de usar estes dados.';
 
 const CAIXA_INDISPONIVEL: Linha[] = [{ rotulo: 'Pagamentos', texto: 'Não consegui ler agora. Tente de novo daqui a pouco.', tom: 'atencao' }];
 
@@ -282,25 +298,35 @@ export interface DepsDaSecao {
   agora?: () => Date;
   /** só para teste: troca a comparação de telefone */
   mesmo?: MesmoTelefone;
+  /** chamada UMA vez por leitura, com o estado e o motivo (para o log); uma falha aqui nunca derruba a resposta */
+  registrar?: (r: RegistroDaSecao) => void;
 }
 
 export async function montarSecaoPaciente(deps: DepsDaSecao, e: EntradaDaSecao): Promise<SecaoPaciente> {
   const mesmo = deps.mesmo ?? mesmoNumero;
+  const fim = <T extends SecaoPaciente>(s: T, motivo: string, extra: Partial<RegistroDaSecao> = {}): T => {
+    try {
+      deps.registrar?.({ estado: s.estado, motivo, ...extra });
+    } catch {
+      // o log nunca derruba a resposta
+    }
+    return s;
+  };
   const tel = String(e.telefone ?? '').replace(/[^\d]/g, '');
-  if (tel.length < 10) return { estado: 'sem_telefone' };
-  if (!deps.franquia.conectada()) return { estado: 'sem_franquia' };
+  if (tel.length < 10) return fim({ estado: 'sem_telefone' }, 'telefone_curto_ou_ausente');
+  if (!deps.franquia.conectada()) return fim({ estado: 'sem_franquia' }, 'unidade_sem_franquia');
 
   const achado = await deps.franquia.porTelefone(tel);
-  if (achado.tipo === 'indisponivel') return { estado: 'indisponivel' };
-  if (achado.tipo === 'nao_paciente') return { estado: 'nao_paciente' };
+  if (achado.tipo === 'indisponivel') return fim({ estado: 'indisponivel' }, achado.motivo ? `indice_${achado.motivo}` : 'indice_indisponivel');
+  if (achado.tipo === 'nao_paciente') return fim({ estado: 'nao_paciente' }, 'indice_sem_paciente');
 
   let ficha: FichaDaFranquia | null;
   try {
     ficha = await deps.franquia.ficha(achado.idClient);
-  } catch {
-    return { estado: 'indisponivel' };
+  } catch (err) {
+    return fim({ estado: 'indisponivel' }, `ficha_${causaDoErro(err)}`);
   }
-  if (!ficha) return { estado: 'indisponivel' };
+  if (!ficha) return fim({ estado: 'indisponivel' }, 'ficha_nao_veio');
 
   const fichas = new Map<number, FichaDaFranquia>();
   // o índice usa só 8 dígitos: confere o telefone INTEIRO antes de mostrar qualquer dado
@@ -310,42 +336,55 @@ export async function montarSecaoPaciente(deps: DepsDaSecao, e: EntradaDaSecao):
   // outro cadastro com o MESMO telefone (mãe e filha no mesmo WhatsApp): só a busca por nome acha o segundo
   const nomes = new Map<number, string | null>();
   if (casa) nomes.set(ficha.idClient, ficha.name);
-  if (nomeUsavel(e.nomeDoContato)) {
-    let achados: Awaited<ReturnType<PortaDaFranquia['porNome']>> = null;
+  const buscaPorNome = nomeUsavel(e.nomeDoContato);
+  let achados: Awaited<ReturnType<PortaDaFranquia['porNome']>> = null;
+  if (buscaPorNome) {
+    let causa = 'sem_resposta';
     try {
       achados = await deps.franquia.porNome(nomeParaBusca(e.nomeDoContato));
-    } catch {
+    } catch (err) {
       achados = null;
+      causa = causaDoErro(err);
     }
-    for (const x of achados ?? []) if (x.whatsapp && mesmo(x.whatsapp, tel) && !nomes.has(x.idClient)) nomes.set(x.idClient, x.nome);
+    // a busca é a ÚNICA checagem de «duas pessoas neste telefone»: sem ela, nem «não é paciente» nem dado — «não consegui ler» (e não fica guardado)
+    if (achados === null) return fim({ estado: 'indisponivel' }, `busca_nome_${causa}`);
+    for (const x of achados) if (x.whatsapp && mesmo(x.whatsapp, tel) && !nomes.has(x.idClient)) nomes.set(x.idClient, x.nome);
   }
 
-  if (nomes.size === 0) return { estado: 'nao_paciente' }; // o telefone do cadastro não é o desta conversa
+  if (nomes.size === 0) return fim({ estado: 'nao_paciente' }, 'telefone_do_cadastro_difere'); // o telefone do cadastro não é o desta conversa
   if (nomes.size > 1) {
     const lista = [...new Set([...nomes.values()].map((n) => (n ?? 'Cadastro sem nome').trim()))].slice(0, 6);
-    return { estado: 'varios', nomes: lista };
+    return fim({ estado: 'varios', nomes: lista }, 'varios_cadastros');
   }
 
   const [idUnico] = [...nomes.keys()];
   let alvo = fichas.get(idUnico!);
   if (!alvo) {
     // veio só pela busca por nome (o índice apontou para outro cadastro com o mesmo final de telefone): lê a ficha dele
+    let causa = 'nao_veio';
     try {
       alvo = (await deps.franquia.ficha(idUnico!)) ?? undefined;
-    } catch {
+    } catch (err) {
       alvo = undefined;
+      causa = causaDoErro(err);
     }
-    if (!alvo) return { estado: 'indisponivel' };
+    if (!alvo) return fim({ estado: 'indisponivel' }, `ficha_do_achado_por_nome_${causa}`);
   }
+
+  // a checagem de «mais de uma pessoa neste telefone» só vale quando a busca por nome rodou E trouxe de volta este mesmo cadastro com o telefone inteiro igual
+  const conferido = buscaPorNome && (achados ?? []).some((x) => x.idClient === alvo!.idClient && !!x.whatsapp && mesmo(x.whatsapp, tel));
 
   const agora = (deps.agora ?? (() => new Date()))();
   const linhas = linhasDaFicha(alvo, agora, e.fuso);
   let pagamentos: { estado: 'ok' | 'indisponivel'; linhas: Linha[] };
+  let caixa: NonNullable<RegistroDaSecao['caixa']> = 'ok';
   try {
     pagamentos = { estado: 'ok', linhas: linhasDoCaixa(await deps.caixa.doPaciente(alvo.idClient)) };
-  } catch {
+  } catch (err) {
+    caixa = causaDoErro(err);
     pagamentos = { estado: 'indisponivel', linhas: CAIXA_INDISPONIVEL };
   }
-  const aviso = nomeUsavel(e.nomeDoContato) && alvo.name && !nomesParecidos(e.nomeDoContato, alvo.name) ? 'O nome do cadastro é diferente do nome desta conversa. Confira se é a mesma pessoa.' : null;
-  return { estado: 'achou', nome: alvo.name?.trim() || 'Paciente sem nome no cadastro', aviso, linhas, pagamentos };
+  const avisoNome = buscaPorNome && alvo.name && !nomesParecidos(e.nomeDoContato, alvo.name) ? AVISO_NOME_DIFERENTE : null;
+  const aviso = [avisoNome, conferido ? null : AVISO_PODE_TER_MAIS].filter(Boolean).join(' ') || null;
+  return fim({ estado: 'achou', nome: alvo.name?.trim() || 'Paciente sem nome no cadastro', aviso, linhas, pagamentos }, conferido ? 'achado_conferido' : buscaPorNome ? 'achado_busca_nao_confirmou' : 'achado_nome_inutilizavel', { conferido, caixa });
 }

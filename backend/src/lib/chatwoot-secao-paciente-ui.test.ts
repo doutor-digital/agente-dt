@@ -11,7 +11,7 @@ process.env.KOMMO_ACCESS_TOKEN ??= 'token-falso-de-teste';
 process.env.OPENAI_API_KEY ??= 'sk-falso-de-teste-123';
 process.env.SESSION_JWT_SECRET ??= 'segredo-falso-de-teste-com-tamanho-suficiente-123456';
 
-const { secaoPacienteJs, secaoPacienteLigada, _secaoPacienteJsSemChave } = await import('./chatwoot-secao-paciente-ui.js');
+const { secaoPacienteJs, secaoPacienteLigada, contasDaSecaoPaciente, _secaoPacienteJsSemChave } = await import('./chatwoot-secao-paciente-ui.js');
 const AGENTE = JSON.stringify('https://agente.exemplo.test');
 
 test('sem a chave o bloco NÃO existe (o menu.js não muda um byte); com conta na chave, existe', () => {
@@ -27,6 +27,83 @@ test('o JavaScript PARSEIA, e a origem do servidor entra já em JSON', () => {
   assert.doesNotThrow(() => new vm.Script(js));
   assert.ok(js.includes('"https://agente.exemplo.test"'));
   assert.ok(!js.includes('__AGENTE__'));
+  assert.ok(!js.includes('__CONTAS__'));
+});
+
+test('as contas da chave vão DENTRO do script (o menu.js é de todas as contas): ids inteiros positivos, únicos; lixo é ignorado', () => {
+  assert.deepEqual(contasDaSecaoPaciente({ CHATWOOT_SECAO_PACIENTE_CONTAS: '1, 7,x,7,-3' } as NodeJS.ProcessEnv), [1, 7]);
+  const js = secaoPacienteJs(AGENTE, { CHATWOOT_SECAO_PACIENTE_CONTAS: '1, 7,x,7' } as NodeJS.ProcessEnv);
+  assert.match(js, /CONTAS = \[1,7\]/);
+  assert.match(js, /CONTAS\.indexOf\(Number\(c\)\) >= 0/);
+  assert.ok(!js.includes('__CONTAS__'));
+});
+
+test('o bloco procura a lista dentro do painel do contato (section > div.max-w-sm.fixed), nunca um .list-group solto da tela', () => {
+  const js = _secaoPacienteJsSemChave(AGENTE);
+  assert.ok(js.includes("document.querySelector('section > div.max-w-sm.fixed .list-group')"));
+  assert.ok(!js.includes("querySelector('.list-group')"));
+});
+
+/** Roda o script num «navegador» de mentira, já na aparência «WhatsApp Web», na página `caminho`; devolve o que ele pediu e o que desenhou. */
+function navegadorDeMentira(caminho: string, contas: number[]) {
+  const pedidos: string[] = [];
+  const agendados: Array<() => void> = [];
+  const el = (): any => {
+    const e: any = { filhos: [] as any[], attrs: {} as Record<string, string>, className: '', textContent: '', scrollHeight: 0, clientHeight: 0, scrollTop: 0, parentElement: null };
+    e.setAttribute = (k: string, v: string) => { e.attrs[k] = v; };
+    e.getAttribute = (k: string) => (k in e.attrs ? e.attrs[k] : null);
+    e.appendChild = (f: any) => { e.filhos.push(f); f.parentElement = e; return f; };
+    e.addEventListener = () => {};
+    e.remove = () => { if (e.parentElement) e.parentElement.filhos = e.parentElement.filhos.filter((x: any) => x !== e); e.parentElement = null; };
+    e.querySelector = (sel: string) => (sel.startsWith(':scope > [data-dd-paciente]') ? (e.filhos.find((f: any) => f.attrs['data-dd-paciente'] !== undefined) ?? null) : null);
+    e.insertBefore = (n: any) => { e.filhos.push(n); n.parentElement = e; };
+    return e;
+  };
+  const pai = el();
+  const lista = el();
+  pai.appendChild(lista);
+  const documento: any = {
+    cookie: 'cw_d_session_info=' + encodeURIComponent(JSON.stringify({ 'access-token': 't', client: 'c', uid: 'u' })),
+    visibilityState: 'visible',
+    body: el(),
+    head: el(),
+    documentElement: Object.assign(el(), { hasAttribute: (n: string) => n === 'data-dd-wap' }),
+    createElement: () => el(),
+    querySelector: (sel: string) => (sel === 'section > div.max-w-sm.fixed .list-group' ? lista : null),
+    addEventListener: () => {},
+  };
+  const janela: any = {};
+  janela.top = janela;
+  const contexto: any = {
+    window: janela,
+    document: documento,
+    location: { pathname: caminho },
+    fetch: (url: string) => { pedidos.push(String(url)); return new Promise(() => {}); },
+    MutationObserver: class { observe() {} },
+    setTimeout: (f: () => void) => { agendados.push(f); return 1; },
+    setInterval: () => 1,
+    Date,
+    Object,
+    JSON,
+    Number,
+    decodeURIComponent,
+    Error,
+  };
+  vm.runInNewContext(_secaoPacienteJsSemChave(AGENTE, contas), contexto);
+  for (let i = 0; i < 5 && agendados.length; i++) agendados.splice(0).forEach((f) => f());
+  return { pedidos, desenhou: () => pai.filhos.some((f: any) => f.attrs['data-dd-paciente'] !== undefined) };
+}
+
+test('conta FORA da lista: nenhum pedido ao servidor e nenhum cartão; conta da lista: pede UMA vez e desenha', () => {
+  const fora = navegadorDeMentira('/app/accounts/2/conversations/31', [1]);
+  assert.deepEqual(fora.pedidos, []);
+  assert.equal(fora.desenhou(), false);
+  const dentro = navegadorDeMentira('/app/accounts/1/conversations/31', [1]);
+  assert.equal(dentro.pedidos.length, 1);
+  assert.match(dentro.pedidos[0]!, /\/api\/public\/paciente\/conversa\?conversa=31&conta=1$/);
+  assert.equal(dentro.desenhou(), true);
+  const sem = navegadorDeMentira('/app/accounts/12/conversations/31', [1, 2]);
+  assert.deepEqual(sem.pedidos, [], '12 não é 1 nem 2');
 });
 
 test('só aparece na aparência «WhatsApp Web»: a CSS é toda sob html[data-dd-wap] e o script confere o atributo antes de pedir ou desenhar qualquer coisa', () => {

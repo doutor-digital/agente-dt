@@ -2,7 +2,7 @@
  * `GET /api/public/paciente/conversa`: só quem é do CRM, de uma conta com a seção ligada, e vê a conversa recebe a seção; o telefone vem da conversa (nunca do pedido);
  * a clínica é a dona da caixa; nada vai ao Chatwoot além de leitura. Dado INVENTADO; o Chatwoot e a franquia são falsos.
  */
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Request, Response } from 'express';
 
@@ -28,6 +28,7 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
 }) as typeof fetch;
 
 const { secaoDaConversaHandler, portaDaSecao, _esquecerSecoes, contasDaSecaoPaciente } = await import('./secao-paciente.controller.js');
+const { logger } = await import('../lib/logger.js');
 const { _esquecerSessoesConferidas } = await import('../lib/chatwoot-sessao.js');
 
 const BOM = { 'x-cw-token': 'bom', 'x-cw-client': 'c', 'x-cw-uid': 'ana@dd.com' };
@@ -151,4 +152,68 @@ test('só LEITURA: nenhuma escrita no Chatwoot (só GET)', async () => {
   await secaoDaConversaHandler(req({ conversa: '31' }), asRes(resp()));
   assert.ok(cw.metodos.length > 0);
   assert.deepEqual([...new Set(cw.metodos)], ['GET']);
+});
+
+test('chave vazia: 404 «desligado» ANTES de conferir o login (nem chama o Chatwoot)', async () => {
+  preparar(conversa(), '');
+  const r = resp();
+  await secaoDaConversaHandler(req({ conversa: '31' }), asRes(r));
+  assert.equal(r.codigo, 404);
+  assert.deepEqual(r.corpo, { error: 'desligado' });
+  assert.deepEqual(cw.metodos, [], 'nenhuma chamada ao Chatwoot sem a chave');
+});
+
+test('log: UMA linha por resposta com estado e motivo, e nunca telefone, nome nem id de paciente', async () => {
+  const linhas: Array<[Record<string, unknown>, string]> = [];
+  const espiao = mock.method(logger, 'info', (o: Record<string, unknown>, msg: string) => { linhas.push([o, msg]); });
+  const avisos = mock.method(logger, 'warn', (o: Record<string, unknown>, msg: string) => { linhas.push([o, msg]); });
+  try {
+    preparar();
+    await secaoDaConversaHandler(req({ conversa: '31' }), asRes(resp())); // leitura (a porta falsa não traz registro)
+    await secaoDaConversaHandler(req({ conversa: '31' }), asRes(resp())); // cache
+    preparar(conversa('Channel::Instagram'));
+    await secaoDaConversaHandler(req({ conversa: '31' }), asRes(resp()));
+    preparar(conversa('Channel::Whatsapp', '+5591988880001', 99));
+    await secaoDaConversaHandler(req({ conversa: '31' }), asRes(resp()));
+    preparar();
+    portaDaSecao.ler = async () => null;
+    await secaoDaConversaHandler(req({ conversa: '31' }), asRes(resp()));
+    preparar();
+    resultado = new Error('GET /clients?name=Bia%20Cardoso&whatsapp=5591988880001 deu 500');
+    await secaoDaConversaHandler(req({ conversa: '31' }), asRes(resp()));
+  } finally {
+    espiao.mock.restore();
+    avisos.mock.restore();
+  }
+  const secao = linhas.filter(([, m]) => m === 'secao paciente: resposta');
+  assert.deepEqual(
+    secao.map(([o]) => [o.estado, o.motivo, o.origem]),
+    [
+      ['achou', 'sem_registro', 'leitura'],
+      ['achou', 'sem_registro', 'cache'],
+      ['sem_telefone', 'canal_sem_telefone', 'leitura'],
+      ['sem_franquia', 'caixa_sem_clinica', 'leitura'],
+      ['sem_franquia', 'unidade_inativa_ou_inexistente', 'leitura'],
+      ['indisponivel', 'erro_inesperado_erro', 'leitura'],
+    ],
+  );
+  const tudo = JSON.stringify(linhas);
+  assert.ok(!/8888|Bia|Cardoso|31"/.test(tudo.replace(/"conversa":31/g, '')), 'o log não leva telefone nem nome (nem a mensagem do erro)');
+});
+
+test('o motivo vem do módulo de regras (lerSecao → handler): unidade sem franquia conectada', async () => {
+  const { lerSecao } = await import('./secao-paciente.controller.js');
+  const unit = { id: 'u1', slug: 'clinica-a', spineEnabled: false, spineToken: null, timezone: 'America/Belem' } as never;
+  const linhas: Array<Record<string, unknown>> = [];
+  const espiao = mock.method(logger, 'info', (o: Record<string, unknown>) => { linhas.push(o); });
+  try {
+    preparar();
+    portaDaSecao.ler = async (_slug, telefone, nome) => lerSecao(unit, telefone, nome);
+    const r = resp();
+    await secaoDaConversaHandler(req({ conversa: '31' }), asRes(r));
+    assert.deepEqual(r.corpo, { estado: 'sem_franquia' });
+  } finally {
+    espiao.mock.restore();
+  }
+  assert.deepEqual(linhas, [{ unidade: 'clinica-a', estado: 'sem_franquia', motivo: 'unidade_sem_franquia', origem: 'leitura' }]);
 });

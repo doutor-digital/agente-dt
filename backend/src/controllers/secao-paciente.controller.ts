@@ -18,15 +18,14 @@ import { comTimeout } from '../lib/com-timeout.js';
 import { chaveDoTelefone, consultarIndice } from '../lib/franquia-indice-telefones.js';
 import { entradaDoIndice } from '../lib/paciente-em-tratamento.js';
 import { SpineService, searchClients } from '../services/spine.service.js';
-import { montarSecaoPaciente, type PortaDaFranquia, type SecaoPaciente } from '../lib/chatwoot-secao-paciente.js';
+import { causaDoErro, montarSecaoPaciente, type PortaDaFranquia, type RegistroDaSecao, type SecaoPaciente } from '../lib/chatwoot-secao-paciente.js';
+import { contasDaSecaoPaciente } from '../lib/chatwoot-secao-paciente-ui.js';
 import { caixaDoRh, consultaDoRhDoPainel } from '../lib/chatwoot-secao-paciente-rh.js';
 import { leituraComLogin } from './assistente.controller.js';
 import { sessaoDaAtendente } from './funil.controller.js';
 
-/** As contas do Chatwoot com a seção ligada. Vazio/ausente (padrão) = desligada em todas. */
-export function contasDaSecaoPaciente(env: NodeJS.ProcessEnv = process.env): number[] {
-  return [...new Set(String(env.CHATWOOT_SECAO_PACIENTE_CONTAS ?? '').split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n > 0))];
-}
+/** As contas do Chatwoot com a seção ligada (a MESMA lista que a tela leva dentro do script). Vazio/ausente (padrão) = desligada em todas. */
+export { contasDaSecaoPaciente };
 
 const CANAIS_COM_TELEFONE = new Set(['Channel::Whatsapp', 'Channel::Api']);
 /** Teto de tempo de cada leitura da franquia (o índice é do nosso banco; a ficha leva ~0,2 s). */
@@ -35,6 +34,10 @@ const TETO_MS = 6_000;
 const VALE_MS = 60_000;
 const guardadas = new Map<string, { ate: number; r: SecaoPaciente }>();
 const emVoo = new Map<string, Promise<SecaoPaciente>>();
+/** Por que cada resposta saiu como saiu (estado + motivo, sem dado de ninguém): preenchido por `lerSecao`, lido pelo handler para a linha de log. */
+const registros = new WeakMap<object, RegistroDaSecao>();
+/** A mensagem de log (fixa): uma linha por resposta da seção, com `estado` e `motivo`, para contar em produção. NUNCA telefone, nome nem id de paciente. */
+export const LOG_RESPOSTA = 'secao paciente: resposta';
 
 /** Só para teste. */
 export function _esquecerSecoes(): void {
@@ -50,16 +53,16 @@ export function franquiaDaUnidade(unit: UnidadeLida): PortaDaFranquia {
     conectada: () => !!unit.spineEnabled && !!unit.spineToken,
     async porTelefone(telefone) {
       const chave = chaveDoTelefone(telefone);
-      if (!chave) return { tipo: 'indisponivel' };
+      if (!chave) return { tipo: 'indisponivel', motivo: 'telefone_sem_chave' };
       try {
         const r = await comTimeout(consultarIndice(unit.id, chave), TETO_MS);
         const i = entradaDoIndice(r.entradas);
         if (i.tipo === 'paciente') return i;
-        if (i.tipo === 'indisponivel') return { tipo: 'indisponivel' };
+        if (i.tipo === 'indisponivel') return { tipo: 'indisponivel', motivo: 'paciente_sem_id' };
         // «não é paciente» só vale com o índice FRESCO: vazio ou vencido não prova nada
-        return r.fresco ? { tipo: 'nao_paciente' } : { tipo: 'indisponivel' };
-      } catch {
-        return { tipo: 'indisponivel' };
+        return r.fresco ? { tipo: 'nao_paciente' } : { tipo: 'indisponivel', motivo: 'velho_ou_vazio' };
+      } catch (err) {
+        return { tipo: 'indisponivel', motivo: causaDoErro(err) };
       }
     },
     async ficha(idClient) {
@@ -76,10 +79,22 @@ export function franquiaDaUnidade(unit: UnidadeLida): PortaDaFranquia {
 }
 
 export async function lerSecao(unit: UnidadeLida, telefone: string | null, nomeDoContato: string | null): Promise<SecaoPaciente> {
-  return montarSecaoPaciente(
-    { franquia: franquiaDaUnidade(unit), caixa: caixaDoRh(consultaDoRhDoPainel, unit.slug) },
+  let registro: RegistroDaSecao | undefined;
+  const r = await montarSecaoPaciente(
+    { franquia: franquiaDaUnidade(unit), caixa: caixaDoRh(consultaDoRhDoPainel, unit.slug), registrar: (x) => { registro = x; } },
     { telefone, nomeDoContato, fuso: fusoDaUnidade(unit) },
   );
+  if (registro) registros.set(r, registro);
+  return r;
+}
+
+/** Uma linha de log por resposta: estado + motivo (+ de onde veio). Sem telefone, nome nem id de paciente; `unidade` é o slug da clínica. */
+function registrarResposta(unidade: string, estado: SecaoPaciente['estado'], motivo: string, origem: 'leitura' | 'cache', extra: Partial<RegistroDaSecao> = {}): void {
+  try {
+    logger.info({ unidade, estado, motivo, origem, ...(extra.conferido === undefined ? {} : { conferido: extra.conferido }), ...(extra.caixa ? { caixa: extra.caixa } : {}) }, LOG_RESPOSTA);
+  } catch {
+    // o log nunca derruba a resposta
+  }
 }
 
 /** Onde a rota busca o mundo (um objeto para o teste trocar). */
@@ -97,6 +112,11 @@ export const portaDaSecao = {
 
 export async function secaoDaConversaHandler(req: Request, res: Response): Promise<void> {
   res.setHeader('Cache-Control', 'private, no-store');
+  // sem nenhuma conta na chave: 404 antes de gastar a conferência do login (a tela nem existe no menu.js nesse caso)
+  if (contasDaSecaoPaciente().length === 0) {
+    res.status(404).json({ error: 'desligado' });
+    return;
+  }
   const a = await sessaoDaAtendente(req, res);
   if (!a) return;
   const conta = a.c.conta?.conta;
@@ -122,26 +142,40 @@ export async function secaoDaConversaHandler(req: Request, res: Response): Promi
   const nome = typeof bruta?.meta?.sender?.name === 'string' ? bruta.meta.sender.name : null;
   const slug = portaDaSecao.unidadeDaCaixa(Number(bruta?.inbox_id));
   if (!telefone) {
+    registrarResposta(slug ?? 'sem_clinica', 'sem_telefone', 'canal_sem_telefone', 'leitura');
     res.json({ estado: 'sem_telefone' } satisfies SecaoPaciente); // Instagram, Messenger, contato sem telefone
     return;
   }
   if (!slug) {
+    registrarResposta('sem_clinica', 'sem_franquia', 'caixa_sem_clinica', 'leitura');
     res.json({ estado: 'sem_franquia' } satisfies SecaoPaciente); // caixa de nenhuma clínica (ex.: Treinamento)
     return;
   }
   const chave = `${conta}/${conversa}/${telefone.replace(/\D/g, '')}`;
   const g = guardadas.get(chave);
   if (g && g.ate > Date.now()) {
+    const reg = registros.get(g.r);
+    registrarResposta(slug, g.r.estado, reg?.motivo ?? 'sem_registro', 'cache', reg);
     res.json(g.r);
     return;
   }
   try {
     let p = emVoo.get(chave);
     if (!p) {
-      p = portaDaSecao.ler(slug, telefone, nome).then((r) => r ?? ({ estado: 'sem_franquia' } satisfies SecaoPaciente)).finally(() => emVoo.delete(chave));
+      p = portaDaSecao
+        .ler(slug, telefone, nome)
+        .then((r) => {
+          if (r) return r;
+          const fora = { estado: 'sem_franquia' } satisfies SecaoPaciente;
+          registros.set(fora, { estado: 'sem_franquia', motivo: 'unidade_inativa_ou_inexistente' });
+          return fora as SecaoPaciente;
+        })
+        .finally(() => emVoo.delete(chave));
       emVoo.set(chave, p);
     }
     const r = await p;
+    const reg = registros.get(r);
+    registrarResposta(slug, r.estado, reg?.motivo ?? 'sem_registro', 'leitura', reg);
     // só o que deu certo fica guardado: «não consegui ler» é tentado de novo no próximo pedido
     if (r.estado !== 'indisponivel') {
       if (guardadas.size > 500) guardadas.clear();
@@ -149,7 +183,8 @@ export async function secaoDaConversaHandler(req: Request, res: Response): Promi
     }
     res.json(r);
   } catch (e) {
-    logger.warn({ err: String(e), unidade: slug }, 'secao paciente: não consegui montar');
+    // só a classe do erro: a mensagem pode trazer a URL da franquia com nome de paciente
+    logger.warn({ unidade: slug, estado: 'indisponivel', motivo: `erro_inesperado_${causaDoErro(e)}`, origem: 'leitura' }, LOG_RESPOSTA);
     res.json({ estado: 'indisponivel' } satisfies SecaoPaciente);
   }
 }
