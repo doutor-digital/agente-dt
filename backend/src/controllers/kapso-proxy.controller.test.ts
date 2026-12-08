@@ -137,6 +137,54 @@ test('URL de mídia: acrescenta o número, tenta o próximo no 404 e entrega o d
   }
 });
 
+test('URL de mídia de OUTRO número: o 400 «does not exist» do 1º número não para o laço (08/12/2026, áudio do 0153 vazio)', async () => {
+  const chamadas: string[] = [];
+  const f = (async (url: string) => {
+    chamadas.push(url);
+    if (url.endsWith('phone_number_id=1212928641906230')) {
+      return new Response(JSON.stringify({ error: { message: "Unsupported get request. Object with ID '9990001112223334' does not exist" } }), { status: 400, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({ id: '9990001112223334', url: META, mime_type: 'audio/ogg', download_url: DL }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as unknown as typeof fetch;
+  const antes = process.env.KAPSO_PHONE_NUMBER_IDS;
+  process.env.KAPSO_PHONE_NUMBER_IDS = '1212928641906230,1143581958837087';
+  try {
+    const res = resFalso();
+    await kapsoProxyHandler(reqFalso({ metodo: 'GET', caminho: 'v13.0/9990001112223334', auth: `Bearer ${CHAVE}` }), res, { fetch: f });
+    assert.deepEqual(chamadas, [
+      'https://api.kapso.ai/meta/whatsapp/v13.0/9990001112223334?phone_number_id=1212928641906230',
+      'https://api.kapso.ai/meta/whatsapp/v13.0/9990001112223334?phone_number_id=1143581958837087',
+    ]);
+    assert.equal(res.statusCode, 200);
+    assert.equal((res.corpo as any).url, DL);
+  } finally {
+    if (antes === undefined) delete process.env.KAPSO_PHONE_NUMBER_IDS;
+    else process.env.KAPSO_PHONE_NUMBER_IDS = antes;
+  }
+});
+
+test('URL de mídia: 400 em TODOS os números devolve o 400 do último; 400 fora de mídia não tenta de novo', async () => {
+  const chamadas: string[] = [];
+  const f = (async (url: string) => {
+    chamadas.push(url);
+    return new Response(JSON.stringify({ error: { message: 'does not exist' } }), { status: 400, headers: { 'content-type': 'application/json' } });
+  }) as unknown as typeof fetch;
+  const antes = process.env.KAPSO_PHONE_NUMBER_IDS;
+  process.env.KAPSO_PHONE_NUMBER_IDS = '111111,222222';
+  try {
+    const res = resFalso();
+    await kapsoProxyHandler(reqFalso({ metodo: 'GET', caminho: 'v13.0/9990001112223334', auth: `Bearer ${CHAVE}` }), res, { fetch: f });
+    assert.equal(chamadas.length, 2);
+    assert.equal(res.statusCode, 400);
+    chamadas.length = 0;
+    await kapsoProxyHandler(reqFalso({ metodo: 'POST', caminho: 'v13.0/1143581958837087/messages', auth: `Bearer ${CHAVE}`, corpo: { to: '5594', type: 'text' } }), resFalso(), { fetch: f });
+    assert.equal(chamadas.length, 1);
+  } finally {
+    if (antes === undefined) delete process.env.KAPSO_PHONE_NUMBER_IDS;
+    else process.env.KAPSO_PHONE_NUMBER_IDS = antes;
+  }
+});
+
 test('URL de mídia que já traz o número: não mexe na query; outros GET não ganham número', async () => {
   const chamadas: string[] = [];
   const f = (async (url: string) => {
