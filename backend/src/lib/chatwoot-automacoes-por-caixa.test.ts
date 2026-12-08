@@ -219,6 +219,7 @@ const CONFERIDOS = [
   'lib/disparo/chatwoot/onda.ts', // disparos
   'lib/disparo/chatwoot/porto.ts',
   'lib/robos-estado.ts', // tela «Robôs»
+  'lib/revisao-diaria-worker.ts', // revisão diária das mensagens automáticas (#665, piloto, desligada): lê só as caixas dos mapas; a caixa com lista fica sem revisão
   // telas e extensão (a pessoa abre a conversa; não é robô): a caixa com lista não aparece nelas até listar
   'controllers/aprendizados.controller.ts',
   'controllers/assistente.controller.ts',
