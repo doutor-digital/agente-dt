@@ -65,6 +65,7 @@ import {
   type JaRespondida,
 } from './pergunta-respondida.js';
 import { cortarAberturaMetanarrativa, detectarVazamento, explicarVazamento, pedidoAoReescritor, SISTEMA_REESCRITOR_BASTIDOR } from '../services/vazamento.js';
+import { semRestoDeMarcacao } from './resto-de-marcacao.js';
 import { agoraLocalISO } from './consulta-que-passou.js';
 import {
   consultasDaAgenda,
@@ -2097,6 +2098,18 @@ export async function buildAgentGraph(
       const semDra = semDraSofiaNaDH(textoFinal, unit, rede);
       if (semDra !== textoFinal) {
         textoFinal = semDra;
+        response.content = textoFinal;
+      }
+      // Resto de marcação de ferramenta colado na fala («…tempo?</parameter> <parameter name="afirmaMarcacao">false»): só LIMPA, sempre, ANTES do guardrail — o texto limpo segue pelo caminho
+      // normal (validação, guardrail) em vez de virar «texto reescrito pelo código». Se só havia marcação (nada para o paciente) não mexe: o detector de vazamento é quem barra (resto-de-marcacao.ts).
+      const semResto = semRestoDeMarcacao(textoFinal);
+      if (semResto.limpou && semResto.texto.trim()) {
+        await recorder.step({
+          kind: 'THINKING',
+          title: '🧹 Resto de marcação de ferramenta saiu do texto',
+          payload: { original: textoFinal, final: semResto.texto },
+        });
+        textoFinal = semResto.texto;
         response.content = textoFinal;
       }
       // Turno de aviso urgente: se o corte do pronto-socorro levar a resposta inteira, sai a frase do passe (não a de reserva).
