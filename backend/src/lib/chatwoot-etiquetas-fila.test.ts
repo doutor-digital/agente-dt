@@ -131,3 +131,15 @@ test('a origem NÃO mudou (equipe escolheu «Formulário» à mão, ou origem de
   await aoAcharReferral(post.r as never)(M, { ...REF, tipo: 'post' }, false);
   assert.deepEqual(post.f.tirou, []);
 });
+
+test('nota privada: sem marca vai como sempre; com marca leva content_attributes (a transcrição carrega o id do áudio)', async () => {
+  const corpos: unknown[] = [];
+  const f = (async (url: string, o: { method?: string; body?: string } = {}) => {
+    if ((o.method ?? 'GET') === 'POST' && new URL(url).pathname.endsWith('/conversations/5/messages')) corpos.push(JSON.parse(o.body ?? '{}'));
+    return { ok: true, status: 200, text: async () => '{}' } as Response;
+  }) as unknown as typeof fetch;
+  const chat = portaDoChatwoot(criarContextoChatwoot({ url: 'https://crm.exemplo.test', conta: 1, token: 'tk' }, { fetch: f }));
+  await chat.nota(5, 'oi');
+  await chat.nota(5, '🎙️ Transcrição do áudio:\n«x»', { dd_transcricao_de: 77 });
+  assert.deepEqual(corpos, [{ content: 'oi', message_type: 'outgoing', private: true }, { content: '🎙️ Transcrição do áudio:\n«x»', message_type: 'outgoing', private: true, content_attributes: { dd_transcricao_de: 77 } }]);
+});
