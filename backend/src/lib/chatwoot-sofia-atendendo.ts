@@ -22,7 +22,7 @@ import { chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { conversaLidaDoChatwoot, mudarEtiquetas, type ConversaLida } from './chatwoot-porta.js';
 import { motivoDeNaoResponder } from './chatwoot-sofia.js';
 import { ATRIBUTO_PAUSADA_POR, ETIQUETA_PAUSA } from './chatwoot-pausa.js';
-import { CAIXAS_REGUA } from './chatwoot-regua.js';
+import { caixasDaAutomacao } from './chatwoot-unidades.js';
 
 export const ETIQUETA_SOFIA_ATENDENDO = 'sofia-atendendo';
 export const DESCRICAO_SOFIA_ATENDENDO = 'A Sofia (IA) está atendendo esta conversa';
@@ -131,7 +131,7 @@ export const conferirAtendimento = (conversa: number, p: PortaDoAtendimento): Pr
  * `conversation_updated` de conversa de caixa do mapa que TEM a etiqueta e já mostra que a Sofia saiu (resolvida, pausada, esperando humano,
  * interno) → conferir; senão null. Com `recolherSempre` (recurso desligado) basta ter a etiqueta. A leitura fresca decide (o aviso pode estar velho); sem a etiqueta no aviso nada é lido.
  */
-export function eventoDeAtendimento(corpo: any, caixas: Readonly<Record<number, string>> = CAIXAS_REGUA, o: { recolherSempre?: boolean } = {}): { conversa: number } | null {
+export function eventoDeAtendimento(corpo: any, caixas: Readonly<Record<number, string>> = caixasDaAutomacao('chatwoot-ia'), o: { recolherSempre?: boolean } = {}): { conversa: number } | null {
   if (corpo?.event !== 'conversation_updated' && corpo?.event !== 'conversation_status_changed') return null;
   const conversa = Number(corpo?.id);
   const caixa = Number(corpo?.inbox_id);

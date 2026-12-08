@@ -6,11 +6,12 @@
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 import { aplicarEtapasDasContas, problemasDoMapa } from './chatwoot-etapas.js';
-import { aplicarConfigs, aplicarDominios, configDaLinha, linhasInertasSemConflito, mesclarComSemente, type LinhaDoBanco } from './chatwoot-unidades.js';
+import { aplicarConfigs, aplicarDominios, configDaLinha, listasDasCaixas, linhasInertasSemConflito, mesclarComSemente, type LinhaDoBanco } from './chatwoot-unidades.js';
 
 const avisados = new Set<string>();
 let carregando: Promise<void> | null = null;
 let ultimoErro: string | null = null;
+let ultimasListas: string | null = null;
 const RELEITURA_MS = 60_000;
 
 /** Relê o banco. Nunca lança: banco fora do ar mantém o que já estava carregado (a semente, no primeiro boot). */
@@ -29,6 +30,14 @@ export async function recarregarConfigChatwoot(): Promise<void> {
         logger.warn({ slug }, `chatwoot-unidades: ${msg}`);
       });
       aplicarConfigs(lista);
+      // o que cada caixa COM lista roda, no log quando muda (e uma vez no boot): é por aqui que o `aplicar` do script prova que o servidor já carregou a caixa
+      // nova com a lista antes de ligar o robô. Só ids de automação e números de caixa: nada de paciente.
+      const listas = listasDasCaixas();
+      const assinatura = JSON.stringify(listas);
+      if (assinatura !== ultimasListas) {
+        ultimasListas = assinatura;
+        logger.info({ caixasComLista: listas }, 'chatwoot-unidades: caixas com lista de automações carregadas');
+      }
       // o ENDEREÇO da linha inerte (sem caixa) entra nas origens aceitas; não torna a config válida. Só as inertes SEM conflito: a linha que o próprio sistema
       // descartou acima (prefixo ou caixa repetidos, ou inválida por outro motivo) NÃO vira origem confiável
       aplicarDominios(linhasInertasSemConflito(linhas, lista));
