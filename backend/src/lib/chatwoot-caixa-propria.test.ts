@@ -102,7 +102,7 @@ test('dadosDaUnidadeDaRegua: com a caixa, o prefixo é o dela; sem a caixa ou se
   assert.equal(dadosDaUnidadeDaRegua(unit, SLUG, 10).prefixoModelos, 'anun_');
   assert.equal(dadosDaUnidadeDaRegua(unit, SLUG, 3).prefixoModelos, 'parau_');
   assert.equal(dadosDaUnidadeDaRegua(unit, SLUG, 11).prefixoModelos, 'parau_');
-  assert.equal(dadosDaUnidadeDaRegua(unit, SLUG).prefixoModelos, 'parau_');
+  assert.equal(dadosDaUnidadeDaRegua(unit, SLUG, null).prefixoModelos, 'parau_');
   assert.equal(nomeDoModeloNaMeta('parau_consulta_lembrete_vespera', dadosDaUnidadeDaRegua(unit, SLUG, 10).prefixoModelos), 'anun_consulta_lembrete_vespera');
 });
 

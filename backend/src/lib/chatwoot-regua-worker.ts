@@ -1189,7 +1189,7 @@ export function chatDaCaixa(ctx: ContextoChatwoot, caixa: number): Chat | null {
  * O que a régua precisa saber da unidade (nome, Pix, valor antecipado, textos e prefixo dos modelos DESTA unidade). Uma função só: o ciclo da régua e o
  * preenchimento do modelo mandado à mão pela atendente usam a MESMA montagem, para nunca divergirem.
  */
-export function dadosDaUnidadeDaRegua(unit: Parameters<typeof precosDaConsulta>[0] & { name: string; pixKey: string | null } & FlagsDePagamento, slug: string, caixa?: number | null): DadosDaUnidade {
+export function dadosDaUnidadeDaRegua(unit: Parameters<typeof precosDaConsulta>[0] & { name: string; pixKey: string | null } & FlagsDePagamento, slug: string, caixa: number | null): DadosDaUnidade {
   return {
     nome: unit.name,
     pixKey: unit.pixKey,
