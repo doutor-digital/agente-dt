@@ -437,3 +437,33 @@ test('envDoZap: sem a variável, o ambiente é o mesmo; com ela, só a URL (e a 
   assert.equal(b.EVOLUTION_ALERT_VALUE, 'k2');
   assert.equal(base.EVOLUTION_ALERT_URL, 'http://evo/message/sendText/relatorios', 'o ambiente original não é mexido');
 });
+
+test('conversas que NÃO foram lidas: o resumo não diz «✅ Nenhum erro» e a tentativa fica incompleta', async () => {
+  const t = textoDoResumo({ dia: '2026-12-07', unidade: 'parauapebas', revisadas: 3, semVeredito: 0, suspeitas: [], sinais: [], naoLidas: 12 });
+  assert.ok(!t.includes('✅') && t.includes('INCOMPLETA') && t.includes('12 conversas ativas não foram lidas'), t);
+  const { deps } = mundo();
+  deps.conversasNaoLidas = () => 5;
+  const r = await passoDaRevisao(deps, { agora: SETE_E_MEIA, unidade: 'parauapebas' });
+  assert.equal(r.naoLidas, 5);
+  assert.equal(r.incompleta, true);
+  assert.ok(!r.texto.includes('✅') || r.texto.includes('INCOMPLETA'));
+});
+
+test('segunda tentativa do dia: o teto de 60 inclui o que a primeira já gravou (não gasta mais que o prometido)', async () => {
+  const conversas = conversasDeSofia(100);
+  const { deps, pedidos } = mundo({ conversas });
+  deps.revisoesDoDia = async () => Array.from({ length: 40 }, (_, i) => ({ conversationId: 900 + i, regra: 'sofia', veredito: 'ok', motivos: [] }));
+  const r = await passoDaRevisao(deps, { agora: SETE_E_MEIA, unidade: 'parauapebas' });
+  assert.equal(pedidos.length, 20, '60 do dia − 40 já gravadas = 20 chamadas ao juiz');
+  assert.equal(r.revisadas, 60);
+});
+
+test('worker: o lease passou para outro processo DURANTE o passo: não manda o resumo (ele manda)', async () => {
+  const r = relogio();
+  let chamada = 0;
+  const original = r.d.reivindicar;
+  r.d.reivindicar = async (nome, ttl) => (++chamada === 1 ? original(nome, ttl) : 'de-outro');
+  const out = await passoDaUnidade(r.d, U);
+  assert.equal(out.desfecho, 'sem-lease');
+  assert.equal(r.enviados.length, 0);
+});

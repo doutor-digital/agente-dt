@@ -17,7 +17,7 @@ test('modelo de raciocínio (o1/o3/o4-mini, gpt-5…): NÃO manda temperature ne
     const c = corpoDoPedido(m, 's', 'u');
     assert.equal('temperature' in c, false, m);
     assert.equal('max_tokens' in c, false, m);
-    assert.equal(c.max_completion_tokens, 2000, m);
+    assert.equal(c.max_completion_tokens, 4000, m);
   }
 });
 
@@ -32,7 +32,7 @@ test('chamarOpenAi manda o corpo certo à API (fetch falso) e devolve o texto', 
     const r = await chamarOpenAi('chave-de-teste', 'o3-mini')({ system: 's', user: 'u' });
     assert.equal(r.texto, '{"ok":true}');
     assert.equal('temperature' in corpo, false);
-    assert.equal(corpo.max_completion_tokens, 2000);
+    assert.equal(corpo.max_completion_tokens, 4000);
   } finally {
     globalThis.fetch = original;
   }

@@ -174,6 +174,11 @@ test('mascararDados: não mascara demais o que o caso de teste precisa mostrar (
   assert.equal(anonimizar, mascararDados, 'o nome antigo continua exportado');
 });
 
+test('mascararDados: telefone COLADO a uma data não escapa («2026-12-08 11999998888»)', () => {
+  assert.equal(mascararDados('em 2026-12-08 11999998888 ok'), 'em 2026-12-08 <numero> ok');
+  assert.equal(mascararDados('sua consulta é 2026-12-10 14:00'), 'sua consulta é 2026-12-10 14:00');
+});
+
 test('casoDeTeste e o endpoint não prometem anonimato: o aviso exige leitura humana', () => {
   // a promessa é «mascarado por regra»; a palavra «anonimizado» não pode voltar a aparecer no que o endpoint devolve
   const fonte = readFileSync(new URL('../controllers/revisao-diaria.controller.ts', import.meta.url), 'utf8');

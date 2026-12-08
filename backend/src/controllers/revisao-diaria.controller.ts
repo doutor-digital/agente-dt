@@ -95,12 +95,17 @@ export async function mudarStatusDaRevisaoHandler(req: Request, res: Response): 
     res.status(400).json({ error: 'pedido_invalido', status: STATUS_VALIDOS });
     return;
   }
-  const r = await prisma.chatwootRevisaoDiaria.updateMany({ where: { id }, data: { status } });
-  if (r.count === 0) {
-    res.status(404).json({ error: 'nao_encontrado' });
-    return;
+  try {
+    const r = await prisma.chatwootRevisaoDiaria.updateMany({ where: { id }, data: { status } });
+    if (r.count === 0) {
+      res.status(404).json({ error: 'nao_encontrado' });
+      return;
+    }
+    res.json({ ok: true, id, status });
+  } catch (err) {
+    logger.error({ err: String(err), id }, 'revisao-diaria: falha ao mudar o status de a revisão');
+    res.status(500).json({ error: 'falha_ao_gravar' });
   }
-  res.json({ ok: true, id, status });
 }
 
 export async function mudarStatusDoSinalHandler(req: Request, res: Response): Promise<void> {
@@ -110,12 +115,17 @@ export async function mudarStatusDoSinalHandler(req: Request, res: Response): Pr
     res.status(400).json({ error: 'pedido_invalido', status: STATUS_VALIDOS });
     return;
   }
-  const r = await prisma.chatwootSinalDeErro.updateMany({ where: { id }, data: { status } });
-  if (r.count === 0) {
-    res.status(404).json({ error: 'nao_encontrado' });
-    return;
+  try {
+    const r = await prisma.chatwootSinalDeErro.updateMany({ where: { id }, data: { status } });
+    if (r.count === 0) {
+      res.status(404).json({ error: 'nao_encontrado' });
+      return;
+    }
+    res.json({ ok: true, id, status });
+  } catch (err) {
+    logger.error({ err: String(err), id }, 'revisao-diaria: falha ao mudar o status de o sinal');
+    res.status(500).json({ error: 'falha_ao_gravar' });
   }
-  res.json({ ok: true, id, status });
 }
 
 /** Os sinais confirmados, no formato de caso de teste do portão (mascarado, com revisão humana obrigatória). Cada um vira um teste: «esta mensagem nunca mais sai assim». */

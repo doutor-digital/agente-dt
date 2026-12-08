@@ -199,6 +199,8 @@ export interface DadosDoResumo {
   semVeredito: number;
   suspeitas: CasoDoResumo[];
   sinais: CasoDoResumo[];
+  /** conversas ativas que NÃO foram lidas (passou do teto de conversas ou a leitura falhou): o que não foi lido pode ser o erro */
+  naoLidas?: number;
 }
 
 const dataCurta = (dia: string) => dia.split('-').reverse().slice(0, 2).join('/');
@@ -216,8 +218,14 @@ export function revisaoIncompleta(revisadas: number, semVeredito: number): boole
  * com mais de 20% das mensagens sem veredito o texto diz «INCOMPLETA» e nunca leva o ✅ (1 lida e 59 sem veredito não é «nenhum erro»).
  */
 export function textoDoResumo(d: DadosDoResumo): string {
-  const incompleta = revisaoIncompleta(d.revisadas, d.semVeredito);
-  const cabecalhoIncompleto = `Revisão de ontem (${dataCurta(d.dia)}) INCOMPLETA · ${d.unidade}: o juiz não respondeu em ${d.semVeredito} de ${d.revisadas + d.semVeredito} mensagens. Isto NÃO quer dizer que ontem não teve erro.`;
+  const juizIncompleto = revisaoIncompleta(d.revisadas, d.semVeredito);
+  const naoLidas = d.naoLidas ?? 0;
+  const incompleta = juizIncompleto || naoLidas > 0;
+  const porques = [
+    juizIncompleto ? `o juiz não respondeu em ${d.semVeredito} de ${d.revisadas + d.semVeredito} mensagens` : '',
+    naoLidas > 0 ? `${naoLidas} conversas ativas não foram lidas` : '',
+  ].filter(Boolean);
+  const cabecalhoIncompleto = `Revisão de ontem (${dataCurta(d.dia)}) INCOMPLETA · ${d.unidade}: ${porques.join('; ')}. Isto NÃO quer dizer que ontem não teve erro.`;
   if (d.suspeitas.length === 0 && d.sinais.length === 0) {
     if (incompleta) return cabecalhoIncompleto;
     const nota = d.revisadas === 0 ? 'nenhuma mensagem automática para revisar' : `${d.revisadas} mensagens revisadas${d.semVeredito ? `, ${d.semVeredito} sem veredito` : ''}`;
@@ -265,6 +273,8 @@ export interface DepsDaRevisao {
   linkDaConversa(conversationId: number): string | null;
   /** só a revisão que ainda não foi feita; ids já revisados (mesmo dia ou outro) não gastam o modelo de novo */
   jaRevisadas(conversationIds: number[]): Promise<Set<string>>;
+  /** depois de `lerConversas`: quantas conversas ativas ficaram sem leitura (teto de conversas, erro de leitura). Opcional; sem ela, conta 0. */
+  conversasNaoLidas?(): number;
   /**
    * o que já foi revisado e gravado PARA ESTE DIA (uma tentativa anterior que ficou incompleta): entra na contagem e na lista do resumo, senão a
    * segunda tentativa «esqueceria» as suspeitas da primeira. Opcional: sem ela, o resumo só conta esta passada.
@@ -282,6 +292,8 @@ export interface ResultadoDoPasso {
   sinaisNovos: number;
   /** mais de 20% sem veredito: o resumo diz «INCOMPLETA» e o worker tenta de novo antes de dar o dia por feito */
   incompleta: boolean;
+  /** conversas ativas que ficaram sem leitura (entra em `incompleta`) */
+  naoLidas: number;
   texto: string;
 }
 
@@ -327,12 +339,12 @@ export async function passoDaRevisao(deps: DepsDaRevisao, o: { agora: Date; unid
   }
   const feitas = await deps.jaRevisadas([...new Set(candidatas.map((c) => c.conversationId))]);
   const pendentes = candidatas.filter((c) => !feitas.has(`${c.conversationId}:${c.mensagemId}`));
-  const amostra = amostrar(pendentes, dia);
+  // tentativa anterior do mesmo dia (incompleta): o que ela gravou conta no teto de 60 do dia, entra na contagem e na lista do resumo desta
+  const anteriores = deps.revisoesDoDia ? await deps.revisoesDoDia(dia) : [];
+  const amostra = amostrar(pendentes, dia, Math.max(0, TETO_DA_AMOSTRA - anteriores.length));
 
   const porConversa = new Map(conversas.map((c) => [c.id, c]));
   const suspeitas: CasoDoResumo[] = [];
-  // tentativa anterior do mesmo dia (incompleta): as suspeitas e a contagem dela entram no resumo desta
-  const anteriores = deps.revisoesDoDia ? await deps.revisoesDoDia(dia) : [];
   for (const r of anteriores) {
     if (r.veredito === 'suspeita') suspeitas.push({ link: deps.linkDaConversa(r.conversationId), rotulo: `${rotuloDoMotivo(r.motivos)}${r.regra && r.regra !== 'sofia' ? ` (${r.regra})` : ''}` });
   }
@@ -363,7 +375,8 @@ export async function passoDaRevisao(deps: DepsDaRevisao, o: { agora: Date; unid
 
   const sinaisDoResumo: CasoDoResumo[] = sinaisDeOntem.map((s) => ({ link: deps.linkDaConversa(s.conversationId), rotulo: rotuloDoSinal(s.categorias) }));
   const revisadasNoDia = anteriores.length + gravar.length;
-  const dados: DadosDoResumo = { dia, unidade: o.unidade, revisadas: revisadasNoDia, semVeredito, suspeitas, sinais: sinaisDoResumo };
+  const naoLidas = deps.conversasNaoLidas?.() ?? 0;
+  const dados: DadosDoResumo = { dia, unidade: o.unidade, revisadas: revisadasNoDia, semVeredito, suspeitas, sinais: sinaisDoResumo, naoLidas };
   return {
     dia,
     conversasLidas: conversas.length,
@@ -372,7 +385,8 @@ export async function passoDaRevisao(deps: DepsDaRevisao, o: { agora: Date; unid
     semVeredito,
     suspeitas: suspeitas.length,
     sinaisNovos,
-    incompleta: revisaoIncompleta(revisadasNoDia, semVeredito),
+    incompleta: revisaoIncompleta(revisadasNoDia, semVeredito) || naoLidas > 0,
+    naoLidas,
     texto: textoDoResumo(dados),
   };
 }

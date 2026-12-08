@@ -128,6 +128,8 @@ async function mensagensDaConversa(ctx: ContextoChatwoot, conversa: number, robo
 /** As portas reais de UMA caixa. `regras` é preenchido na leitura (a decisão da régua mais próxima da hora da mensagem). */
 export function depsReaisDaCaixa(p: { slug: string; caixa: number; ctx: ContextoChatwoot }): DepsDaRevisao {
   const regras = new Map<number, Array<{ em: number; regra: string }>>();
+  /** conversas ativas que a última leitura NÃO leu (teto ou erro): o resumo não pode dizer «✅» com elas de fora */
+  let naoLidas = 0;
   const modelo = modeloDoJuiz();
   const chamarModelo = chamarOpenAi(env.OPENAI_API_KEY, modelo);
   return {
@@ -137,6 +139,11 @@ export function depsReaisDaCaixa(p: { slug: string; caixa: number; ctx: Contexto
         .flat()
         .map((c) => c as { id?: unknown; last_activity_at?: unknown; timestamp?: unknown; custom_attributes?: Record<string, unknown> })
         .filter((c) => Number.isInteger(Number(c.id)) && epoch(c.last_activity_at ?? c.timestamp) * 1000 >= ativasDesde.getTime());
+      // listagem VAZIA numa caixa de atendimento não é «dia sem conversa»: é leitura que falhou (Chatwoot fora, resposta nula). Falha o passo, que tenta de novo.
+      if (lidas.paginas.flat().length === 0) throw new Error('a listagem de conversas do Chatwoot veio vazia');
+      naoLidas = Math.max(0, ativas.length - MAX_CONVERSAS);
+      // a listagem parou no teto de páginas E tudo o que ela trouxe ainda é ativo desde ontem: há conversa ativa depois do corte (conta ao menos 1)
+      if (lidas.truncada && ativas.length === lidas.paginas.flat().length) naoLidas += 1;
       if (lidas.truncada || ativas.length > MAX_CONVERSAS) {
         logger.warn({ lidas: lidas.paginas.flat().length, ativas: ativas.length, teto: MAX_CONVERSAS, truncada: lidas.truncada }, 'revisao-diaria: mais conversas ativas que o teto — as de atividade mais antiga ficam de fora hoje');
       }
@@ -162,12 +169,14 @@ export function depsReaisDaCaixa(p: { slug: string; caixa: number; ctx: Contexto
           const txt = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
           saida.push({ id, mensagens, fatos: { data_consulta: txt(ca.data_consulta), hora_consulta: txt(ca.hora_consulta), situacao_consulta: txt(ca.situacao_consulta) } });
         } catch (err) {
+          naoLidas += 1;
           logger.warn({ err: String(err), conversa: id }, 'revisao-diaria: não consegui ler a conversa — pulo');
         }
         await pausa(PAUSA_ENTRE_LEITURAS_MS);
       }
       return saida;
     },
+    conversasNaoLidas: () => naoLidas,
     regraDaMensagem(conversationId, em) {
       return regraMaisProxima(regras.get(conversationId), em.getTime());
     },
@@ -269,7 +278,12 @@ export async function passoDaUnidade(d: DepsDoRelogio, u: { slug: string; caixa:
     return { desfecho: 'incompleta', resultado };
   }
   // o dia está feito: segura-o por 36 h (o lease do passo era curto de propósito)
-  await d.reivindicar(nome, TTL_DO_LEASE_MS);
+  const renovado = await d.reivindicar(nome, TTL_DO_LEASE_MS);
+  // o passo passou dos 45 min e outro processo assumiu o lease vencido: ele manda o resumo, este não manda um segundo
+  if (renovado === 'de-outro') {
+    logger.warn({ slug: u.slug }, 'revisao-diaria: o lease do dia passou para outro processo durante o passo — não envio o resumo');
+    return { desfecho: 'sem-lease', resultado };
+  }
   if (modo === 'ligado' && d.zapLigado()) {
     const ok = await d.enviarAoJoao(resultado.texto).catch(() => false);
     if (!ok) logger.warn({ slug: u.slug }, 'revisao-diaria: o resumo não saiu pelo WhatsApp do João (Joaoof/WhatsApp desligado ou sem destino) — fica só na tela');

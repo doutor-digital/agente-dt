@@ -303,7 +303,12 @@ export function mascararDados(texto: string): string {
     // telefone: 8+ dígitos com separadores, MENOS data (2026-12-08, 08/12/2026): a data errada é justamente o que o caso de teste precisa mostrar
     .replace(/\+?\d[\d\s().-]{6,}\d/g, (m) => {
       const t = m.trim();
-      if (/^\d{4}-\d{2}-\d{2}/.test(t) || /^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/.test(t)) return m;
+      const data = /^\d{4}-\d{2}-\d{2}/.exec(t) ?? /^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/.exec(t);
+      if (data) {
+        // a data fica; o que vier COLADO depois dela («2026-12-08 11999998888») ainda pode ser telefone
+        const resto = t.slice(data[0].length);
+        return resto.replace(/\D/g, '').length >= 8 ? `${data[0]} <numero>` : m;
+      }
       return m.replace(/\D/g, '').length >= 8 ? '<numero>' : m;
     });
   return mascararNomeQueAbreAFrase(mascararNomeDepoisDeInterjeicao(mascararNomesPorGatilho(base)));

@@ -9,7 +9,7 @@ export const ehModeloDeRaciocinio = (modelo: string): boolean => /^(o\d|gpt-5)/i
 /** O corpo do pedido; separado para o teste ver o que vai à API sem rede. */
 export function corpoDoPedido(modelo: string, system: string, user: string): Record<string, unknown> {
   const base = { model: modelo, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] };
-  return ehModeloDeRaciocinio(modelo) ? { ...base, max_completion_tokens: 2000 } : { ...base, temperature: 0.2, max_tokens: 600 };
+  return ehModeloDeRaciocinio(modelo) ? { ...base, max_completion_tokens: 4000 } : { ...base, temperature: 0.2, max_tokens: 600 };
 }
 
 export function chamarOpenAi(chave: string, modelo: string = MODELO_PADRAO_DO_COPILOTO): ChamarModelo {
