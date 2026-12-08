@@ -89,12 +89,18 @@ export const LOGICA_MIDIA_JS = String.raw`
   function urlHttp(u){ var s = String(u == null ? '' : u).replace(/^\s+|\s+$/g, ''); return /^https?:\/\/[^\s"<>]+$/i.test(s) ? s : ''; }
   function ehVisual(a){ return !!a && (a.file_type === 'image' || a.file_type === 'video'); }
   function ehAudio(a){ return !!a && a.file_type === 'audio'; }
-  function ehDocumento(a){ return !!a && !ehVisual(a) && !ehAudio(a); }
-  function extDe(a){ var e = (a && a.extension) || String((a && a.data_url) || '').split('?')[0].split('.').pop() || 'doc'; return String(e).slice(0, 4).toUpperCase(); }
+  // só o que o Chatwoot marca como arquivo é documento: localização, contato e «fallback» não viram «Documento DOC»
+  function ehDocumento(a){ return !!a && a.file_type === 'file'; }
+  // a extensão vem do campo extension ou do fim do caminho do arquivo (só se parecer extensão); sem ela, vazio: ninguém inventa «DOC» nem pedaço de endereço
+  function extDe(a){
+    var e = String((a && a.extension) || '').replace(/^\./, '');
+    if (!e) { var seg = String((a && a.data_url) || '').split(/[?#]/)[0].split('/').pop() || '', m = seg.match(/\.([A-Za-z0-9]{1,5})$/); e = m ? m[1] : ''; }
+    return /^[A-Za-z0-9]{1,5}$/.test(e) ? e.toUpperCase() : '';
+  }
   // quais anexos aparecem no cartão do contato (índices da lista): fotos/vídeos e docs; só áudio na conversa = os áudios
   function indicesDoCartao(lista){
     var vis = [], docs = [], aud = [], i;
-    for (i = 0; i < lista.length; i++) { if (ehVisual(lista[i])) vis.push(i); else if (ehAudio(lista[i])) aud.push(i); else docs.push(i); }
+    for (i = 0; i < lista.length; i++) { if (ehVisual(lista[i])) vis.push(i); else if (ehAudio(lista[i])) aud.push(i); else if (ehDocumento(lista[i])) docs.push(i); }
     var q = vis.concat(docs); if (!q.length) q = aud;
     return q.slice(0, 4);
   }
@@ -120,7 +126,8 @@ export const LOGICA_MIDIA_JS = String.raw`
     return DIAS[d.getDay()] + ' ' + dd + '/' + mm;
   }
   function horaDe(tsSeg){ var d = new Date(Number(tsSeg || 0) * 1000), h = String(d.getHours()), m = String(d.getMinutes()); return (h.length < 2 ? '0' + h : h) + ':' + (m.length < 2 ? '0' + m : m); }
-  function kbTexto(n){ n = Number(n) || 0; if (!n) return ''; if (n > 1048576) return (n / 1048576).toFixed(1).replace('.', ',') + ' MB'; return Math.max(1, Math.round(n / 1024)) + ' kB'; }
+  // 1 MB aparece como «1 MB», nunca «1024 kB»: o corte é pelo número de kB já arredondado
+  function kbTexto(n){ n = Number(n) || 0; if (!n) return ''; var kb = Math.max(1, Math.round(n / 1024)); if (kb >= 1024) return (n / 1048576).toFixed(1).replace('.', ',').replace(/,0$/, '') + ' MB'; return kb + ' kB'; }
   function quemDe(a){ var s = (a && a.sender) || {}; if (s.type === 'contact' || s.contact_type) return 'Paciente'; return String(s.name || 'Clínica').split(' ')[0]; }
   // grupos de itens vizinhos com o mesmo rótulo (por mês): [{ k: 'Este mês', ids: [0, 1, 2] }]
   function agrupar(lista, rotulo){
@@ -132,15 +139,25 @@ export const LOGICA_MIDIA_JS = String.raw`
   function linksDe(msgs){
     var out = [];
     for (var i = 0; i < msgs.length; i++) {
-      var m = msgs[i]; if (m.private) continue;
+      var m = msgs[i]; if (!m || m.private || m.message_type === 2) continue; // nota privada e atividade («Fulano resolveu a conversa») não têm link do paciente
       var us = String(m.content || '').match(/https?:\/\/[^\s<>()"']+/g) || [];
       for (var j = 0; j < us.length; j++) { var u = urlHttp(us[j].replace(/[.,;!?]+$/, '')); if (u) out.push({ url: u, created_at: m.created_at, quem: m.message_type === 0 ? 'Paciente' : 'Clínica' }); }
     }
     return out.reverse();
   }
   function volta(i, n){ return n > 0 ? ((i % n) + n) % n : -1; }
+  // o que o visor recebe: se o item clicado é foto ou vídeo, só as fotos e vídeos (com o índice convertido para essa sublista); qualquer outro item abre sozinho, sem setas
+  function sublistaVisor(lista, i){
+    var a = lista[i]; if (!a) return { lista: [], i: 0 };
+    if (!ehVisual(a)) return { lista: [a], i: 0 };
+    var v = [], k = 0;
+    for (var j = 0; j < lista.length; j++) { if (ehVisual(lista[j])) { if (j === i) k = v.length; v.push(lista[j]); } }
+    return { lista: v, i: k };
+  }
+  // com 1 item as setas não fazem nada: devolve o mesmo índice
+  function passoVisor(i, n, d){ return n < 2 ? i : volta(i + d, n); }
   function rotuloVisor(i, n){ return n > 1 ? (i + 1) + ' de ' + n : ''; }
-  return { urlHttp: urlHttp, ehVisual: ehVisual, ehAudio: ehAudio, ehDocumento: ehDocumento, extDe: extDe, indicesDoCartao: indicesDoCartao, lerAnexos: lerAnexos, avisoParcial: avisoParcial, mesRotulo: mesRotulo, diaRotulo: diaRotulo, horaDe: horaDe, kbTexto: kbTexto, quemDe: quemDe, agrupar: agrupar, linksDe: linksDe, volta: volta, rotuloVisor: rotuloVisor };
+  return { urlHttp: urlHttp, ehVisual: ehVisual, ehAudio: ehAudio, ehDocumento: ehDocumento, extDe: extDe, indicesDoCartao: indicesDoCartao, lerAnexos: lerAnexos, avisoParcial: avisoParcial, mesRotulo: mesRotulo, diaRotulo: diaRotulo, horaDe: horaDe, kbTexto: kbTexto, quemDe: quemDe, agrupar: agrupar, linksDe: linksDe, volta: volta, rotuloVisor: rotuloVisor, sublistaVisor: sublistaVisor, passoVisor: passoVisor };
 `;
 
 /**
@@ -165,20 +182,21 @@ export const GLUE_MIDIA_JS = String.raw`
 
   // GET de leitura dos anexos da conversa: só com a aba visível (o laço de 1 s nunca pede com a aba escondida)
   function mdAnexos(id){
-    if (md.pedindo[id] || document.hidden) return;
+    var p = md.pedindo[id]; if ((p && Date.now() - p.t < 20000) || document.hidden) return; // pedido pendurado há mais de 20 s não segura o cartão: um novo pedido vale no lugar dele
     var ax = window.axios, conta = mdConta(); if (!ax || !ax.get || !conta) { md.anexos[id] = []; md.totais[id] = 0; md.em[id] = Date.now(); return; }
-    md.pedindo[id] = true;
-    ax.get('/api/v1/accounts/' + conta + '/conversations/' + id + '/attachments').then(function(r){
+    var tk = { t: Date.now() }; md.pedindo[id] = tk;
+    ax.get('/api/v1/accounts/' + conta + '/conversations/' + id + '/attachments', { timeout: 15000 }).then(function(r){
+      if (md.pedindo[id] !== tk) return; // resposta de um pedido que já foi trocado
       var d = LM.lerAnexos(r && r.data); // já vem do mais novo para o mais antigo: não se inverte
-      md.anexos[id] = d.lista; md.totais[id] = d.total; md.em[id] = Date.now(); md.pedindo[id] = false;
-    }).catch(function(){ if (!md.anexos[id]) { md.anexos[id] = []; md.totais[id] = 0; } md.em[id] = Date.now(); md.pedindo[id] = false; });
+      md.anexos[id] = d.lista; md.totais[id] = d.total; md.em[id] = Date.now(); md.pedindo[id] = null;
+    }).catch(function(){ if (md.pedindo[id] !== tk) return; if (!md.anexos[id]) { md.anexos[id] = []; md.totais[id] = 0; } md.em[id] = Date.now(); md.pedindo[id] = null; });
   }
   function mdTile(a, i){
     var t = a.file_type === 'image' ? 'image' : a.file_type === 'video' ? 'video' : a.file_type === 'audio' ? 'audio' : 'doc', e = mdNo('a');
     e.setAttribute('data-i', String(i)); e.setAttribute('data-tipo', t); mdBotao(e);
     if (t === 'image') mdFundo(e, a);
     else if (t === 'audio') { e.appendChild(document.createTextNode('♪')); e.appendChild(mdNo('span', '', 'áudio')); }
-    else if (t === 'doc') { e.appendChild(document.createTextNode('📄')); e.appendChild(mdNo('span', '', LM.extDe(a))); }
+    else if (t === 'doc') { e.appendChild(document.createTextNode('📄')); e.appendChild(mdNo('span', '', LM.extDe(a) || 'arquivo')); }
     return e;
   }
   function mdMidia(){
@@ -188,7 +206,7 @@ export const GLUE_MIDIA_JS = String.raw`
     var dado = md.anexos[id];
     if (dado === undefined) { mdAnexos(id); return; }
     if (Date.now() - (md.em[id] || 0) > 60000) mdAnexos(id); // atualiza de tempos em tempos (só com a aba visível, dentro do mdAnexos)
-    var chave = dado.length + ':' + md.totais[id];
+    var chave = dado.length + ':' + md.totais[id] + ':' + (dado.length ? String(dado[0].id) + ':' + String(dado[dado.length - 1].id) : ''); // muda quando a lista muda, mesmo com o mesmo tamanho
     if (el && el.getAttribute('data-n') !== chave) { mdTira(el); el = null; }
     if (el || !dado.length) return;
     var q = LM.indicesDoCartao(dado); if (!q.length) return;
@@ -197,8 +215,9 @@ export const GLUE_MIDIA_JS = String.raw`
     var g = mdNo('div', 'g'); for (var k = 0; k < q.length; k++) g.appendChild(mdTile(dado[q[k]], q[k])); el.appendChild(g);
     el.addEventListener('click', function(ev){
       var al = ev.target && ev.target.closest ? ev.target.closest('a[data-i]') : null;
-      if (al) { ev.preventDefault(); ev.stopPropagation(); mdVisor(dado, Number(al.getAttribute('data-i'))); return; }
-      if (ev.target && ev.target.closest && ev.target.closest('[data-a=tudo]')) { ev.preventDefault(); ev.stopPropagation(); mdGaleria(dado, md.totais[id]); }
+      var atual = md.anexos[id] || dado; // sempre a lista de agora, não a da hora em que o cartão foi criado
+      if (al) { ev.preventDefault(); ev.stopPropagation(); mdAbreVisor(atual, Number(al.getAttribute('data-i'))); return; }
+      if (ev.target && ev.target.closest && ev.target.closest('[data-a=tudo]')) { ev.preventDefault(); ev.stopPropagation(); mdGaleria(atual, md.totais[id]); }
     });
     var ct = pn.querySelector('[data-wap-ct]'); if (ct && ct.parentNode) ct.parentNode.insertBefore(el, ct); else if (cab.parentNode) cab.parentNode.insertBefore(el, cab.nextSibling);
   }
@@ -210,6 +229,8 @@ export const GLUE_MIDIA_JS = String.raw`
     for (var i = 0; i < vs.length; i++) { mdPausaMidia(vs[i]); mdTira(vs[i]); }
     var f = md.foco; md.foco = null; if (f && f.focus && f.parentNode) { try { f.focus(); } catch (e) {} }
   }
+  // o visor só passa fotos e vídeos (o índice clicado é convertido); outro tipo abre sozinho
+  function mdAbreVisor(lista, i0){ var s = LM.sublistaVisor(lista, i0); if (s.lista.length) mdVisor(s.lista, s.i); }
   function mdVisor(lista, i0){
     mdFechaVisor(); mdParaSom();
     md.foco = document.activeElement || null;
@@ -224,15 +245,15 @@ export const GLUE_MIDIA_JS = String.raw`
       var m;
       if (!u) m = mdNo('div', 'nao', 'Arquivo indisponível');
       else if (a.file_type === 'image') { m = mdNo('img'); m.src = u; m.alt = ''; }
-      else if (a.file_type === 'video') { m = mdNo('video'); m.src = u; m.controls = true; m.autoplay = true; m.playsInline = true; }
-      else if (a.file_type === 'audio') { m = mdNo('audio'); m.src = u; m.controls = true; m.autoplay = true; }
-      else { m = mdNo('a', 'doc', '📄 Abrir documento (' + LM.extDe(a) + ')'); m.href = u; m.target = '_blank'; m.rel = 'noopener'; }
+      else if (a.file_type === 'video') { m = mdNo('video'); m.src = u; m.controls = true; m.playsInline = true; }  // nada toca sozinho: quem decide é quem está olhando
+      else if (a.file_type === 'audio') { m = mdNo('audio'); m.src = u; m.controls = true; }
+      else { m = mdNo('a', 'doc', '📄 Abrir documento' + (LM.extDe(a) ? ' (' + LM.extDe(a) + ')' : '')); m.href = u; m.target = '_blank'; m.rel = 'noopener'; }
       c.appendChild(m); n.textContent = LM.rotuloVisor(i, lista.length);
       if (u) dl.href = u; else dl.removeAttribute('href');
     }
     x.addEventListener('click', mdFechaVisor);
-    ant.addEventListener('click', function(){ mostra(i + 1); }); // a lista vem do mais novo para o mais antigo: «anterior» é o mais antigo
-    prox.addEventListener('click', function(){ mostra(i - 1); });
+    ant.addEventListener('click', function(){ if (lista.length > 1) mostra(LM.passoVisor(i, lista.length, 1)); }); // a lista vem do mais novo para o mais antigo: «anterior» é o mais antigo
+    prox.addEventListener('click', function(){ if (lista.length > 1) mostra(LM.passoVisor(i, lista.length, -1)); }); // com 1 item não faz nada (não recomeça o vídeo)
     mdRaiz().appendChild(v); mostra(i); x.focus();
   }
   // o som da galeria: pára ao trocar de aba, ao abrir o visor, ao fechar a galeria e quando a galeria some da tela por qualquer outro motivo
@@ -251,8 +272,9 @@ export const GLUE_MIDIA_JS = String.raw`
     var agora = Date.now(), abas = mdNo('div', 'abas'), corpo = mdNo('div', 'corpo'), vis = [], aud = [], docs = [], i, parcial = LM.avisoParcial(lista.length, total);
     abas.setAttribute('role', 'tablist');
     [['m', 'Mídia'], ['a', 'Áudios'], ['d', 'Docs'], ['l', 'Links']].forEach(function(x){ var b = mdNo('button', '', x[1]); b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('data-aba', x[0]); b.setAttribute('aria-selected', x[0] === aba ? 'true' : 'false'); mdFlag(b, 'data-on', x[0] === aba); abas.appendChild(b); });
-    for (i = 0; i < lista.length; i++) { if (LM.ehVisual(lista[i])) vis.push(i); else if (LM.ehAudio(lista[i])) aud.push(i); else docs.push(i); }
+    for (i = 0; i < lista.length; i++) { if (LM.ehVisual(lista[i])) vis.push(i); else if (LM.ehAudio(lista[i])) aud.push(i); else if (LM.ehDocumento(lista[i])) docs.push(i); }
     if (parcial && aba !== 'l') corpo.appendChild(mdNo('div', 'parcial', parcial));
+    if (aba === 'l') corpo.appendChild(mdNo('div', 'parcial', 'Só aparecem os links das mensagens já carregadas nesta conversa; avisos do sistema ficam de fora.'));
     function vazio(t){ corpo.appendChild(mdNo('div', 'vazio', t)); }
     function porMes(ids, desenha){
       var g = LM.agrupar(ids.map(function(k){ return lista[k]; }), function(a){ return LM.mesRotulo(a.created_at, agora); });
@@ -268,7 +290,7 @@ export const GLUE_MIDIA_JS = String.raw`
       if (!docs.length) vazio('Nenhum documento nesta conversa');
       docs.forEach(function(k){
         var a = lista[k], d = mdNo('div', 'li'), ic = mdNo('span', 'ic'), tx = mdNo('div', 'tx'); d.setAttribute('data-i', String(k)); ic.setAttribute('data-t', 'doc');
-        tx.appendChild(mdNo('b', '', 'Documento ' + LM.extDe(a))); tx.appendChild(mdNo('small', '', LM.quemDe(a) + ' · ' + LM.diaRotulo(a.created_at, agora) + (a.file_size ? ' · ' + LM.kbTexto(a.file_size) : '')));
+        tx.appendChild(mdNo('b', '', 'Documento' + (LM.extDe(a) ? ' ' + LM.extDe(a) : ''))); tx.appendChild(mdNo('small', '', LM.quemDe(a) + ' · ' + LM.diaRotulo(a.created_at, agora) + (a.file_size ? ' · ' + LM.kbTexto(a.file_size) : '')));
         d.appendChild(ic); d.appendChild(tx); corpo.appendChild(d);
       });
     } else {
@@ -299,7 +321,7 @@ export const GLUE_MIDIA_JS = String.raw`
         var au = new Audio(u), p = au.play(); if (p && p.catch) p.catch(function(){});
         tc.setAttribute('data-tocando', ''); au.addEventListener('ended', mdParaSom); md.somAtual = { a: au, b: tc }; return;
       }
-      var it = t.closest('[data-i]'); if (it && !t.closest('a.li')) { ev.preventDefault(); mdParaSom(); mdVisor(lista, Number(it.getAttribute('data-i'))); }
+      var it = t.closest('[data-i]'); if (it && !t.closest('a.li')) { ev.preventDefault(); mdParaSom(); mdAbreVisor(lista, Number(it.getAttribute('data-i'))); }
     });
     mdGaleriaRender(miolo, lista, total, links, 'm'); mdRaiz().appendChild(g); vt.focus();
   }

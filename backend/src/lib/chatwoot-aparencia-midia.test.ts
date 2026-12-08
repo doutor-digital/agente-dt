@@ -20,13 +20,35 @@ const L = new Function(`return (function(){${LOGICA_MIDIA_JS}})()`)() as {
   urlHttp(u: unknown): string; extDe(a: Anexo): string; indicesDoCartao(l: Anexo[]): number[]; lerAnexos(c: unknown): { lista: Anexo[]; total: number }; avisoParcial(n: number, t: number): string;
   mesRotulo(ts: number, agora: number): string; diaRotulo(ts: number, agora: number): string; horaDe(ts: number): string; kbTexto(n: number): string; quemDe(a: Anexo): string;
   agrupar(l: unknown[], f: (x: never) => string): Array<{ k: string; ids: number[] }>; linksDe(m: Msg[]): Array<{ url: string; quem: string }>; volta(i: number, n: number): number; rotuloVisor(i: number, n: number): string;
+  sublistaVisor(l: Anexo[], i: number): { lista: Anexo[]; i: number }; passoVisor(i: number, n: number, d: number): number; ehDocumento(a: Anexo): boolean;
 };
 
 test('MÍDIA tipos e cartão: fotos/vídeos e docs primeiro (no máximo 4); só áudio na conversa mostra os áudios; extensão pelo arquivo', () => {
   const img: Anexo = { file_type: 'image' }, vid: Anexo = { file_type: 'video' }, aud: Anexo = { file_type: 'audio' }, pdf: Anexo = { file_type: 'file', data_url: 'https://x/y/laudo.pdf?a=1' };
   assert.deepEqual(L.indicesDoCartao([img, aud, pdf, vid, img, img, img]), [0, 3, 4, 5]);
   assert.deepEqual(L.indicesDoCartao([img, pdf]), [0, 1]); assert.deepEqual(L.indicesDoCartao([aud, aud]), [0, 1]); assert.deepEqual(L.indicesDoCartao([]), []);
-  assert.equal(L.extDe(pdf), 'PDF'); assert.equal(L.extDe({ extension: 'docx' }), 'DOCX'); assert.equal(L.extDe({}), 'DOC');
+  assert.equal(L.extDe(pdf), 'PDF'); assert.equal(L.extDe({ extension: 'docx' }), 'DOCX'); assert.equal(L.extDe({}), '');
+});
+
+test('MÍDIA documento só é o que o Chatwoot marca como arquivo; extensão não inventa «DOC» nem pedaço de endereço', () => {
+  for (const t of ['location', 'contact', 'fallback', 'share', 'story_mention', 'image', 'audio', 'video', undefined]) assert.equal(L.ehDocumento({ file_type: t }), false, String(t));
+  assert.equal(L.ehDocumento({ file_type: 'file' }), true);
+  assert.deepEqual(L.indicesDoCartao([{ file_type: 'location' }, { file_type: 'contact' }, { file_type: 'fallback' }]), [], 'localização/contato/fallback não aparecem no cartão');
+  assert.deepEqual(L.indicesDoCartao([{ file_type: 'location' }, { file_type: 'file', extension: 'pdf' }]), [1]);
+  // sem `extension` e sem ponto no fim do caminho: sem extensão (antes virava pedaço do endereço, como «BR/R»)
+  assert.equal(L.extDe({ file_type: 'file', data_url: 'https://x.test/rails/active_storage/blobs/redirect/abc/BR/R' }), '');
+  assert.equal(L.extDe({ file_type: 'file', data_url: 'https://x.test/a.b/arquivo' }), '');
+  assert.equal(L.extDe({ file_type: 'file', data_url: 'https://x.test/a/laudo.PDF#x' }), 'PDF');
+  assert.equal(L.extDe({ file_type: 'file', extension: '.xlsx' }), 'XLSX'); assert.equal(L.extDe({ file_type: 'file', extension: 'BR/R' }), '');
+});
+
+test('MÍDIA o visor só recebe fotos e vídeos: o índice clicado vira o da sublista; outro tipo abre sozinho; com 1 item as setas não andam', () => {
+  const lista: Anexo[] = [{ file_type: 'audio' }, { file_type: 'image', data_url: 'a' }, { file_type: 'file' }, { file_type: 'video', data_url: 'b' }, { file_type: 'image', data_url: 'c' }];
+  const s3 = L.sublistaVisor(lista, 4); assert.deepEqual(s3.lista.map((a) => a.data_url), ['a', 'b', 'c']); assert.equal(s3.i, 2);
+  assert.equal(L.sublistaVisor(lista, 1).i, 0); assert.equal(L.sublistaVisor(lista, 3).i, 1);
+  assert.deepEqual(L.sublistaVisor(lista, 0), { lista: [lista[0]], i: 0 }); assert.deepEqual(L.sublistaVisor(lista, 2), { lista: [lista[2]], i: 0 });
+  assert.deepEqual(L.sublistaVisor(lista, 99), { lista: [], i: 0 });
+  assert.equal(L.passoVisor(0, 1, 1), 0); assert.equal(L.passoVisor(0, 1, -1), 0); assert.equal(L.passoVisor(0, 3, -1), 2); assert.equal(L.passoVisor(2, 3, 1), 0);
 });
 
 test('MÍDIA resposta do Chatwoot: a ordem vem pronta (mais novo primeiro) e o total vem de meta.total_count, nunca do tamanho da página', () => {
@@ -40,7 +62,7 @@ test('MÍDIA resposta do Chatwoot: a ordem vem pronta (mais novo primeiro) e o t
 test('MÍDIA só http(s): javascript:, data:, blob: e lixo não passam; os links da conversa vêm do mais novo ao mais antigo, sem pontuação e sem nota privada', () => {
   assert.equal(L.urlHttp('https://a.com/x.png?y=1'), 'https://a.com/x.png?y=1'); assert.equal(L.urlHttp(' HTTP://a.com '), 'HTTP://a.com');
   for (const ruim of ['javascript:alert(1)', 'data:text/html,<script>', 'blob:https://a.com/1', '//a.com/x', 'ftp://a.com', 'https://a.com/"onerror=x', '', null, undefined, 'https://a b']) assert.equal(L.urlHttp(ruim), '', String(ruim));
-  const ms: Msg[] = [{ id: 1, message_type: 0, content: 'veja https://a.com/x, e http://b.org.', created_at: 1 }, { id: 2, message_type: 1, content: 'ok https://c.net/y', created_at: 2 }, { id: 3, message_type: 1, private: true, content: 'https://interno.com', created_at: 3 }];
+  const ms: Msg[] = [{ id: 1, message_type: 0, content: 'veja https://a.com/x, e http://b.org.', created_at: 1 }, { id: 2, message_type: 1, content: 'ok https://c.net/y', created_at: 2 }, { id: 3, message_type: 1, private: true, content: 'https://interno.com', created_at: 3 }, { id: 4, message_type: 2, content: 'Conversa resolvida https://aviso.sistema/z', created_at: 4 }];
   assert.deepEqual(L.linksDe(ms).map((l) => [l.url, l.quem]), [['https://c.net/y', 'Clínica'], ['http://b.org', 'Paciente'], ['https://a.com/x', 'Paciente']]);
 });
 
@@ -50,7 +72,7 @@ test('MÍDIA rótulos: mês, dia, hora, tamanho, remetente, grupos por mês e co
   assert.equal(L.mesRotulo(ts(2026, 11, 2), agora), 'Este mês'); assert.equal(L.mesRotulo(ts(2026, 9, 20), agora), 'Outubro'); assert.equal(L.mesRotulo(ts(2025, 2, 1), agora), 'Março de 2025');
   assert.equal(L.diaRotulo(ts(2026, 11, 8), agora), 'Hoje'); assert.equal(L.diaRotulo(ts(2026, 11, 7), agora), 'Ontem');
   assert.equal(L.horaDe(ts(2026, 11, 8)), '10:05');
-  assert.equal(L.kbTexto(0), ''); assert.equal(L.kbTexto(100), '1 kB'); assert.equal(L.kbTexto(2048), '2 kB'); assert.equal(L.kbTexto(1572864), '1,5 MB');
+  assert.equal(L.kbTexto(0), ''); assert.equal(L.kbTexto(100), '1 kB'); assert.equal(L.kbTexto(2048), '2 kB'); assert.equal(L.kbTexto(1572864), '1,5 MB'); assert.equal(L.kbTexto(1048576), '1 MB'); assert.equal(L.kbTexto(1048575), '1 MB', 'nunca «1024 kB»'); assert.equal(L.kbTexto(1048064), '1 MB'); assert.equal(L.kbTexto(1047000), '1022 kB'); assert.equal(L.kbTexto(2097152), '2 MB');
   assert.equal(L.quemDe({ sender: { type: 'contact' } }), 'Paciente'); assert.equal(L.quemDe({ sender: { name: 'Ana Souza' } }), 'Ana'); assert.equal(L.quemDe({}), 'Clínica');
   assert.deepEqual(L.agrupar(['a', 'a', 'b', 'a'], (x) => String(x)), [{ k: 'a', ids: [0, 1] }, { k: 'b', ids: [2] }, { k: 'a', ids: [3] }]);
   assert.equal(L.volta(-1, 5), 4); assert.equal(L.volta(5, 5), 0); assert.equal(L.volta(2, 0), -1);
@@ -133,7 +155,8 @@ class El {
 const el = (tag: string, cls = '', attrs: Record<string, string> = {}, filhos: El[] = []): El => { const e = new El(tag); e.className = cls; for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); filhos.forEach((f) => e.appendChild(f)); return e; };
 
 const atraso = () => new Promise((r) => setImmediate(r));
-function cena(opts: { anexos?: unknown; msgs?: unknown[]; hidden?: boolean; comContato?: boolean; semAxios?: boolean } = {}) {
+function cena(opts: { anexos?: unknown; msgs?: unknown[]; hidden?: boolean; comContato?: boolean; semAxios?: boolean; penduraPrimeiro?: boolean } = {}) {
+  const est = { anexos: opts.anexos, pendura: !!opts.penduraPrimeiro }; const opcoes: unknown[] = [];
   const raiz = el('div');
   const secao = el('section'); const painel = el('div', 'max-w-sm fixed'); const cab = el('div', '', { 'channel-type': 'Channel::Api' }); painel.appendChild(cab); secao.appendChild(painel);
   if (opts.comContato !== false) raiz.appendChild(secao);
@@ -143,7 +166,7 @@ function cena(opts: { anexos?: unknown; msgs?: unknown[]; hidden?: boolean; comC
   raiz.appendChild(document.body);
   const ctx: Record<string, unknown> = {
     document, location: { pathname: '/app/accounts/1/conversations/5' }, Date, Number, String, Object, Array, Math, RegExp, Promise, Audio, isFinite,
-    window: { axios: opts.semAxios ? undefined : { get: (u: string) => { gets.push(u); return Promise.resolve({ data: opts.anexos }); } } },
+    window: { axios: opts.semAxios ? undefined : { get: (u: string, o?: unknown) => { gets.push(u); opcoes.push(o); if (est.pendura) { est.pendura = false; return new Promise(() => {}); } return Promise.resolve({ data: est.anexos }); } } },
     LIGADO: true, CHAT: { id: 5, messages: opts.msgs ?? [] },
   };
   vm.createContext(ctx);
@@ -154,7 +177,7 @@ function cena(opts: { anexos?: unknown; msgs?: unknown[]; hidden?: boolean; comC
   const ler = <T>(c: string) => vm.runInContext(c, ctx) as T;
   const cartao = () => raiz.querySelector('[data-wap-midia]'), visor = () => raiz.querySelector('[data-wap-visor]'), galeria = () => raiz.querySelector('[data-wap-galeria]');
   const tecla = (key: string, alvo?: El) => { const ev: Evento = { target: alvo ?? document.body, key, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() { ev.tratado = true; } } as Evento; const r = vm.runInContext('midiaTeclado', ctx) as (e: Evento) => boolean; return { r: r(ev), ev }; };
-  return { ctx, raiz, document, painel, gets, audios, passar, ler, cartao, visor, galeria, tecla, async carregar() { passar(); await atraso(); await atraso(); passar(); } };
+  return { est, opcoes, ctx, raiz, document, painel, gets, audios, passar, ler, cartao, visor, galeria, tecla, async carregar() { passar(); await atraso(); await atraso(); passar(); } };
 }
 const img = (id: number, url = 'https://x.test/a.jpg', extra: Anexo = {}): Anexo => ({ file_type: 'image', data_url: url, thumb_url: url, message_id: id, created_at: 1765200000 - id, ...extra });
 
@@ -269,4 +292,76 @@ test('MÍDIA no modo: «Atual» limpa também a mídia (limparAparencia) e o tec
   assert.ok(te.indexOf('midiaTeclado(e)') > 0 && te.indexOf('midiaTeclado(e)') < te.indexOf("e.key === 'Escape' && popNaoSaiu"), 'visor e galeria tratam o Esc antes do resto');
   const ps = js.slice(js.indexOf('function passar(){'));
   assert.ok(ps.includes('atualizarMidia()') && ps.includes('limparMidia()'), 'o laço liga e desfaz');
+});
+
+test('MÍDIA DOM — o visor só passa fotos e vídeos (← → nunca caem num áudio ou documento), o contador conta só eles e nada toca sozinho', async () => {
+  const aud: Anexo = { file_type: 'audio', data_url: 'https://x.test/a.ogg', message_id: 50, created_at: 1765200000 }, doc: Anexo = { file_type: 'file', data_url: 'https://x.test/l.pdf', extension: 'pdf', message_id: 51, created_at: 1765200000 };
+  const vid: Anexo = { file_type: 'video', data_url: 'https://x.test/v.mp4', message_id: 52, created_at: 1765200000 };
+  const c = cena({ anexos: { payload: [img(5, 'https://x.test/5.jpg'), aud, doc, vid, img(4, 'https://x.test/4.jpg')], meta: { total_count: 100 } } });
+  await c.carregar();
+  const card = c.cartao()!, tiles = card.querySelectorAll('a'); assert.deepEqual(tiles.map((a) => a.getAttribute('data-i')), ['0', '3', '4', '2']);
+  card.clique(tiles[2]!); // a foto de índice 4 (a última foto) vira o índice 2 de 3
+  let v = c.visor()!; assert.equal(v.querySelector('.n')!.textContent, '3 de 3', 'o contador conta só fotos e vídeos, não os 100 anexos'); assert.equal(v.querySelector('img')!.src, 'https://x.test/4.jpg');
+  assert.equal(v.hasAttribute('data-um'), false);
+  const vistos: string[] = [];
+  for (let k = 0; k < 7; k++) { c.tecla('ArrowRight'); v = c.visor()!; vistos.push(v.querySelector('img')?.src || v.querySelector('video')?.src || 'OUTRO'); assert.equal(v.querySelector('audio'), null, 'nunca um áudio no visor'); assert.equal(v.querySelector('.doc'), null, 'nunca «Abrir documento» no visor de fotos'); }
+  assert.ok(!vistos.includes('OUTRO')); assert.deepEqual([...new Set(vistos)].sort(), ['https://x.test/4.jpg', 'https://x.test/5.jpg', 'https://x.test/v.mp4']);
+  for (let k = 0; k < 5; k++) { c.tecla('ArrowLeft'); assert.equal(c.visor()!.querySelector('audio'), null); }
+  // nada toca sozinho: nem o vídeo, nem o áudio
+  c.tecla('Escape'); card.clique(tiles[1]!); assert.equal(c.visor()!.querySelector('video')!.autoplay, false, 'vídeo não toca sozinho'); assert.equal(c.visor()!.querySelector('video')!.controls, true);
+  c.tecla('Escape');
+  // o visor aberto pela galeria (aba Mídia) também usa a sublista
+  card.clique(card.querySelector('b')!); const g = c.galeria()!; const qs = g.querySelectorAll('button.q'); assert.equal(qs.length, 3);
+  g.clique(qs[2]!); assert.equal(c.visor()!.querySelector('.n')!.textContent, '3 de 3'); c.tecla('Escape');
+});
+
+test('MÍDIA DOM — áudio e documento abrem sozinhos no visor, sem setas, sem autoplay; só áudio na conversa também não toca sozinho', async () => {
+  const aud: Anexo = { file_type: 'audio', data_url: 'https://x.test/a.ogg', message_id: 50, created_at: 1765200000 }, doc: Anexo = { file_type: 'file', data_url: 'https://x.test/arquivo', message_id: 51, created_at: 1765200000 };
+  const c = cena({ anexos: { payload: [img(5), doc, aud] } });
+  await c.carregar(); const card = c.cartao()!;
+  card.clique(card.querySelectorAll('a')[1]!); let v = c.visor()!; assert.equal(v.hasAttribute('data-um'), true, 'sozinho: sem setas'); assert.equal(v.querySelector('.n')!.textContent, ''); assert.match(v.querySelector('.doc')!.textContent, /Abrir documento$/, 'sem extensão conhecida não inventa «DOC»'); c.tecla('Escape');
+  const so = cena({ anexos: { payload: [aud, { ...aud, message_id: 51, data_url: 'https://x.test/b.ogg' }] } }); await so.carregar();
+  so.cartao()!.clique(so.cartao()!.querySelectorAll('a')[0]!); v = so.visor()!; assert.equal(v.querySelector('audio')!.autoplay, false, 'o áudio do paciente não toca sozinho'); assert.equal(v.hasAttribute('data-um'), true);
+  assert.equal(v.querySelector('audio')!.controls, true);
+});
+
+test('MÍDIA DOM — com 1 item no visor as setas não fazem nada (o vídeo não recomeça do zero)', async () => {
+  const c = cena({ anexos: { payload: [{ file_type: 'video', data_url: 'https://x.test/v.mp4', thumb_url: 'https://x.test/v.jpg', message_id: 1, created_at: 1765200000 }] } });
+  await c.carregar(); c.cartao()!.clique(c.cartao()!.querySelectorAll('a')[0]!);
+  const v = c.visor()!, antes = v.querySelector('video')!, pausas = antes.pausou;
+  assert.equal(c.tecla('ArrowRight').r, true, 'a tecla é do visor (não anda a conversa por baixo)'); c.tecla('ArrowLeft');
+  v.querySelector('button[data-a=prox]')!.click(); v.querySelector('button[data-a=ant]')!.click();
+  assert.equal(v.querySelector('video'), antes, 'o mesmo elemento: o vídeo não foi recriado'); assert.equal(antes.pausou, pausas, 'nem pausado nem recomeçado');
+});
+
+test('MÍDIA DOM — localização, contato e fallback não viram «Documento»; a aba Links avisa o que mostra e deixa de fora os avisos do sistema', async () => {
+  const c = cena({ anexos: { payload: [{ file_type: 'location', message_id: 1, created_at: 1765200000 }, { file_type: 'contact', message_id: 2, created_at: 1765200000 }, { file_type: 'fallback', message_id: 3, created_at: 1765200000 }, { file_type: 'file', data_url: 'https://x.test/BR/R', message_id: 4, created_at: 1765200000 }] },
+    msgs: [{ id: 1, message_type: 0, content: 'https://a.test/ok', created_at: 1765200000 }, { id: 2, message_type: 2, content: 'Fulano resolveu https://sistema.test/aviso', created_at: 1765200001 }] });
+  await c.carregar(); const card = c.cartao()!;
+  assert.equal(card.querySelectorAll('a').length, 1, 'só o arquivo aparece no cartão'); assert.equal(card.querySelectorAll('a')[0]!.textContent.includes('DOC'), false);
+  card.clique(card.querySelector('b')!); const g = c.galeria()!; g.clique(g.querySelector('[data-aba=d]')!);
+  assert.deepEqual(g.querySelectorAll('.li b').map((b) => b.textContent), ['Documento'], 'um só, sem «DOC» nem pedaço de endereço');
+  g.clique(g.querySelector('[data-aba=l]')!);
+  assert.match(g.textContent, /mensagens já carregadas/); assert.deepEqual(g.querySelectorAll('a.li').map((a) => a.href), ['https://a.test/ok']);
+});
+
+test('MÍDIA DOM — GET pendurado não trava o cartão: o pedido leva timeout e, passados 20 s, um novo pedido vale no lugar; a resposta velha é ignorada', async () => {
+  const c = cena({ anexos: { payload: [img(2), img(1)] }, penduraPrimeiro: true });
+  c.passar(); await atraso(); assert.equal(c.gets.length, 1); assert.equal((c.opcoes[0] as { timeout: number }).timeout, 15000);
+  c.passar(); c.passar(); assert.equal(c.gets.length, 1, 'enquanto o pedido está dentro dos 20 s não pede outro');
+  const t0 = Date.now(); c.ctx.Date = class extends Date { static override now() { return t0 + 25000; } };
+  c.passar(); await atraso(); await atraso(); c.passar();
+  assert.equal(c.gets.length, 2, 'pedido pendurado há mais de 20 s: pede de novo'); assert.ok(c.cartao(), 'o cartão aparece');
+});
+
+test('MÍDIA DOM — o cartão usa a lista de agora: mudou a lista (mesmo tamanho) o cartão se refaz; o clique abre o item atual', async () => {
+  const c = cena({ anexos: { payload: [img(2, 'https://x.test/2.jpg'), img(1, 'https://x.test/1.jpg')] } });
+  await c.carregar(); const velho = c.cartao()!;
+  c.est.anexos = { payload: [{ ...img(9, 'https://x.test/9.jpg'), id: 90 }, { ...img(8, 'https://x.test/8.jpg'), id: 80 }] };
+  c.ler('md.em[5] = 0'); c.passar(); await atraso(); await atraso(); c.passar();
+  const novo = c.cartao()!; assert.notEqual(novo, velho, 'mesma quantidade, outros anexos: o cartão é refeito');
+  novo.clique(novo.querySelectorAll('a')[0]!); assert.equal(c.visor()!.querySelector('img')!.src, 'https://x.test/9.jpg'); c.tecla('Escape');
+  // mesmo que o cartão não tenha sido refeito, o clique lê a lista de agora
+  c.ler("md.anexos[5] = [{ file_type: 'image', data_url: 'https://x.test/z.jpg', thumb_url: 'https://x.test/z.jpg', id: 90 }, { file_type: 'image', data_url: 'https://x.test/y.jpg', id: 80 }]");
+  novo.clique(novo.querySelectorAll('a')[0]!); assert.equal(c.visor()!.querySelector('img')!.src, 'https://x.test/z.jpg');
 });

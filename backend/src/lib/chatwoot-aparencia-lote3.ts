@@ -164,17 +164,16 @@ export const GLUE_LOTE3_JS = String.raw`
     for (var i = 0; i < ts.length; i++) { var d = L3.duracaoDe(ts[i].textContent); if (d) { if (ts[i].getAttribute('data-wap-dur') !== d) ts[i].setAttribute('data-wap-dur', d); } else if (ts[i].hasAttribute('data-wap-dur')) ts[i].removeAttribute('data-wap-dur'); }
   }
   // só o áudio que o PACIENTE manda (message_type 0) é transcrito; o áudio da clínica não ganha nota e por isso não entra na conta (é pulado)
-  function ehAudioMsg(m){
-    if (!m || m.private || m.message_type !== 0) return false;
-    var as = m.attachments; if (!as || !as.length) return false;
-    for (var i = 0; i < as.length; i++) if (String(as[i] && as[i].file_type) === 'audio') return true;
-    return false;
-  }
   function temAnexoAudio(m){
     var as = m && m.attachments; if (!as || !as.length) return false;
     for (var i = 0; i < as.length; i++) if (as[i] && String(as[i].file_type) === 'audio') return true;
     return false;
   }
+  function ehAudioMsg(m){ return !!m && !m.private && m.message_type === 0 && temAnexoAudio(m); }
+  // fora da conta do casamento: atividade e áudio da própria clínica (não ganham nota). Usado pela bolha e pela galeria de mídia
+  function foraDaConta(m){ return !!m && (m.message_type === 2 || (m.message_type === 1 && !m.private && temAnexoAudio(m))); }
+  // 'a' = áudio do paciente, 'n' = nota «Transcrição do áudio», 'o' = outra
+  function tipoNaConta(m){ return ehAudioMsg(m) ? 'a' : ehNotaTranscricao(m) ? 'n' : 'o'; }
   // só a nota privada que COMEÇA com «🎙️ Transcrição do áudio:» (o emoji pode vir sem o seletor de variação)
   function ehNotaTranscricao(m){ return !!m && m.private === true && /^\s*\uD83C\uDF99\uFE0F?\s*Transcrição do áudio:/.test(String(m.content || '')); }
   function audioDaNota(m){ var ca = m && m.content_attributes, v = ca && ca.dd_transcricao_de; return v ? String(v) : ''; }
@@ -182,8 +181,8 @@ export const GLUE_LOTE3_JS = String.raw`
   function transcricaoDoAudio(msgs, audioId){
     var seq = [], porId = {}, i;
     for (i = 0; i < msgs.length; i++) {
-      var m = msgs[i]; if (!m || m.message_type === 2 || (m.message_type === 1 && !m.private && temAnexoAudio(m))) continue; // atividade e áudio da clínica não contam
-      var t = ehAudioMsg(m) ? 'a' : ehNotaTranscricao(m) ? 'n' : 'o', id = String(m.id);
+      var m = msgs[i]; if (!m || foraDaConta(m)) continue;
+      var t = tipoNaConta(m), id = String(m.id);
       seq.push({ id: id, t: t, de: t === 'n' ? audioDaNota(m) : '' }); porId[id] = m;
     }
     var pares = L3.casarTranscricoes(seq);
@@ -198,8 +197,8 @@ export const GLUE_LOTE3_JS = String.raw`
     var seq = [], info = {};
     for (i = 0; i < cs.length; i++) {
       var id = cs[i].getAttribute('data-message-id'), m = porId[id];
-      if (m && (m.message_type === 2 || (m.message_type === 1 && !m.private && temAnexoAudio(m)))) continue; // atividade e áudio da própria clínica: não contam
-      var t = ehAudioMsg(m) ? 'a' : ehNotaTranscricao(m) ? 'n' : 'o';
+      if (foraDaConta(m)) continue;
+      var t = tipoNaConta(m);
       seq.push({ id: id, t: t, de: t === 'n' ? audioDaNota(m) : '' }); info[id] = { c: cs[i], m: m };
     }
     var pares = L3.casarTranscricoes(seq), notaDe = {}, p;
