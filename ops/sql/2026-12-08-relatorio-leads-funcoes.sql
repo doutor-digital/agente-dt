@@ -14,6 +14,10 @@
 -- depois mostra em Belém). Só `AT TIME ZONE 'America/Belem'` trataria o valor como hora de Belém e SOMARIA 3 h (em 07/12/2026 deu 29 leads em vez de 37).
 -- O filtro por dia usa os limites do dia de Belém convertidos para UTC (usa o índice de `created_at`).
 
+-- as colunas desta função mudaram durante a revisão (kommo_criado_em virou texto, criada_em saiu): se uma versão anterior já foi aplicada, o CREATE OR REPLACE
+-- recusaria trocar o tipo de retorno. O DROP é só desta função (e dá para repetir o arquivo quantas vezes for preciso); o GRANT no fim devolve a permissão.
+DROP FUNCTION IF EXISTS public.relatorio_leads(integer, date, date);
+
 CREATE OR REPLACE FUNCTION public.relatorio_leads(p_conta integer, p_de date, p_ate date)
  RETURNS TABLE(
    id integer,

@@ -58,9 +58,12 @@ export const MAX_DIAS = 400;
 export function ehRetorno(l: Pick<LinhaBruta, 'anterior' | 'kommo' | 'kommoCriadoEm' | 't'>): boolean {
   if (l.anterior) return true;
   if (!l.kommo) return false;
-  if (typeof l.kommoCriadoEm !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(l.kommoCriadoEm)) return true;
-  // `t` = 'AAAA-MM-DD HH:MM' em Belém, o mesmo fuso do dia do Kommo: texto ISO compara na ordem do calendário
-  return l.kommoCriadoEm < l.t.slice(0, 10);
+  // data que não existe no calendário (31/02) ou fora do formato = sem data legível: vale o marcador
+  const diaKommo = diaValido(l.kommoCriadoEm);
+  if (diaKommo === null) return true;
+  // `t` = 'AAAA-MM-DD HH:MM' em Belém; o dia do Kommo é tomado no mesmo fuso (o Kommo da clínica é de Belém/Araguaia: ±1 h do mesmo dia), texto ISO compara na ordem do calendário.
+  // Quem chega às 23:55 e vira a meia-noite conta como retorno (a data do Kommo traz só o dia): erro conhecido e raro
+  return diaKommo < l.t.slice(0, 10);
 }
 
 /** A caixa que recebe o tráfego dos anúncios é a que leva «anúncio(s)» no nome. */

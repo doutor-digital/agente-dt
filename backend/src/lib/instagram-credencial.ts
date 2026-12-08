@@ -47,7 +47,7 @@ export type CredencialInstagram =
 
 let leitorDoAmbiente: LeitorDoCrm | null | undefined;
 let leitorForcado: LeitorDoCrm | null | undefined;
-let fecharLeitor: (() => Promise<void>) | null = null;
+const fechadoresDoLeitor: Array<() => Promise<void>> = [];
 
 /** Só para teste: troca o leitor do CRM por um falso (`null` = leitura desligada; `undefined` = volta ao do ambiente). */
 export function _usarLeitorDoCrm(l: LeitorDoCrm | null | undefined): void {
@@ -66,7 +66,7 @@ export function leitorDoCrmDoAmbiente(e: NodeJS.ProcessEnv = process.env): Leito
   if (!u.searchParams.has('connection_limit')) u.searchParams.set('connection_limit', '2');
   if (!u.searchParams.has('connect_timeout')) u.searchParams.set('connect_timeout', '5');
   const cliente = new PrismaClient({ datasourceUrl: u.toString(), log: ['error'] });
-  fecharLeitor = () => cliente.$disconnect();
+  fechadoresDoLeitor.push(() => cliente.$disconnect());
   leitorDoAmbiente = {
     async canaisDaConta(conta) {
       const linhas = await cliente.$queryRaw<Array<{ instagram_id: string | null; access_token: string | null; expires_at: Date | null }>>`
@@ -106,10 +106,8 @@ export function _esquecerLeitorDoCrm(): void {
 
 /** Só para teste: fecha as conexões do leitor real (antes de o teste apagar o banco) e o esquece. */
 export async function _fecharLeitorDoCrm(): Promise<void> {
-  const f = fecharLeitor;
-  fecharLeitor = null;
   _esquecerLeitorDoCrm();
-  await f?.();
+  await Promise.all(fechadoresDoLeitor.splice(0).map((f) => f().catch(() => undefined)));
 }
 
 const VALE_MS = 10 * 60_000;

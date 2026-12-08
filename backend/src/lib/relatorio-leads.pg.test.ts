@@ -76,6 +76,9 @@ test('relatorio_leads contra Postgres real: fuso nas bordas do dia, canais fora,
   await dono.$executeRawUnsafe(`SET TIME ZONE 'UTC'`);
   for (const c of ESQUEMA) await dono.$executeRawUnsafe(c);
   for (const c of DADOS) await dono.$executeRawUnsafe(c);
+  // uma versão ANTERIOR da função (outro tipo de retorno) já aplicada: o arquivo troca por cima sem erro, e repetir o arquivo também funciona
+  await dono.$executeRawUnsafe(`CREATE FUNCTION public.relatorio_leads(p_conta integer, p_de date, p_ate date) RETURNS TABLE(id integer, kommo_criado_em bigint, criada_em bigint) LANGUAGE sql AS 'SELECT 1, 2::bigint, 3::bigint'`);
+  for (const c of comandos(SQL)) await dono.$executeRawUnsafe(c);
   for (const c of comandos(SQL)) await dono.$executeRawUnsafe(c);
 
   // o leitor REAL do agente (Prisma + as funções), com o usuário só-leitura

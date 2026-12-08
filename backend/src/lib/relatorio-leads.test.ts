@@ -63,6 +63,9 @@ test('a conversa anterior vale mesmo quando o Kommo diz que o lead é de agora',
 test('uma data do Kommo que não é AAAA-MM-DD não derruba a regra (vale o marcador)', () => {
   assert.equal(ehRetorno(bruta({ kommo: true, kommoCriadoEm: '28/05/2026' })), true);
   assert.equal(ehRetorno(bruta({ kommo: true, kommoCriadoEm: 'lixo' })), true);
+  assert.equal(ehRetorno(bruta({ kommo: true, kommoCriadoEm: '2026-12-31', t: '2027-01-02 10:00' })), true);
+  assert.equal(ehRetorno(bruta({ kommo: true, kommoCriadoEm: '2026-02-31', t: '2026-12-07 10:00' })), true, '31/02 não existe: vale o marcador, não uma comparação de texto');
+  assert.equal(ehRetorno(bruta({ kommo: true, kommoCriadoEm: '2026-02-31', t: '2026-02-20 10:00' })), true, 'mesmo com a conversa ANTES do «31/02»: sem data legível = retorno');
 });
 
 // ── a linha que a tela recebe ───────────────────────────────────────────────────────────────────────
@@ -166,7 +169,8 @@ test('SQL, CANAIS: só WhatsApp, Instagram e Facebook (canal API = treinamento, 
 
 test('SQL, SÓ LEITURA: nada de INSERT/UPDATE/DELETE/DROP/TRUNCATE/ALTER dentro das funções; só o usuário de leitura executa; sem telefone nem e-mail nas colunas', () => {
   assert.ok(!/\b(INSERT|UPDATE|DELETE|TRUNCATE|ALTER)\b/i.test(SQL_SEM_COMENTARIO.replace(/CREATE OR REPLACE/g, '')));
-  assert.ok(!/DROP\s/i.test(SQL_SEM_COMENTARIO));
+  // o único DROP é o da própria função (a assinatura mudou durante a revisão); nenhum DROP de tabela, índice, papel ou dado
+  assert.ok(!/DROP\s/i.test(SQL_SEM_COMENTARIO.replace(/DROP FUNCTION IF EXISTS public\.relatorio_leads\(integer, date, date\);/i, '')));
   assert.match(SQL_SEM_COMENTARIO, /REVOKE ALL ON FUNCTION public\.relatorio_leads\(integer, date, date\) FROM PUBLIC/);
   assert.match(SQL_SEM_COMENTARIO, /GRANT EXECUTE ON FUNCTION public\.relatorio_leads\(integer, date, date\) TO agente_metricas_leitura/);
   assert.ok(!/phone_number|\bemail\b|identifier/i.test(SQL_SEM_COMENTARIO), 'a leitura não toca telefone nem e-mail');

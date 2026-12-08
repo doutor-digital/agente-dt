@@ -182,7 +182,14 @@ button,input,select{font-family:inherit}
     else txt = corpo && typeof corpo.error === 'string' ? corpo.error : 'Não consegui carregar os relatórios agora. Tente de novo em instantes.';
     var e = new Error(txt); e.status = status; return e;
   }
+  // 429 (muitas leituras ao mesmo tempo no servidor): espera 2 s e tenta UMA vez de novo antes de mostrar erro
   function pegar(de, ate){
+    return pegarUma(de, ate).catch(function(e){
+      if (e && e.status === 429) return new Promise(function(ok){ setTimeout(ok, 2000); }).then(function(){ return pegarUma(de, ate); });
+      throw e;
+    });
+  }
+  function pegarUma(de, ate){
     var k = (S ? S.uid : '') + '|' + CONTA_Q + '|' + de + '|' + ate;
     var c = CACHE[k]; if (c && Date.now() - c.t < VALE_MS) return Promise.resolve(c.d);
     if (PEDINDO[k]) return PEDINDO[k];

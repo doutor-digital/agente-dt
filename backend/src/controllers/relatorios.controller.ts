@@ -42,7 +42,7 @@ interface Resposta {
   linhas: LinhaDoRelatorio[];
 }
 
-const guardado = new Map<string, { ate: number; v: Promise<Resposta> }>();
+const guardado = new Map<string, { ate: number; v: Promise<Resposta>; lendo: boolean }>();
 
 let leitorForcado: LeitorDoCrm | null | undefined;
 let agoraForcado: (() => number) | undefined;
@@ -111,12 +111,20 @@ export async function relatoriosLeadsHandler(req: Request, res: Response): Promi
         return;
       }
       lendo++;
+      const entrada = { ate: agora() + VALE_MS, v: undefined as unknown as Promise<Resposta>, lendo: true };
       v = ler(l, conta, p.de, p.ate, hoje).finally(() => {
         lendo--;
+        entrada.lendo = false;
       });
-      for (const [k, x] of guardado) if (x.ate <= agora()) guardado.delete(k);
-      while (guardado.size >= MAX_GUARDADOS) guardado.delete(guardado.keys().next().value as string);
-      guardado.set(chave, { ate: agora() + VALE_MS, v });
+      entrada.v = v;
+      // sai o que venceu; passou do teto, sai o mais antigo JÁ PRONTO (leitura em andamento nunca é despejada: o pedido igual ainda a reaproveita)
+      for (const [k, x] of guardado) if (!x.lendo && x.ate <= agora()) guardado.delete(k);
+      while (guardado.size >= MAX_GUARDADOS) {
+        const velha = [...guardado].find(([, x]) => !x.lendo)?.[0];
+        if (velha === undefined) break;
+        guardado.delete(velha);
+      }
+      guardado.set(chave, entrada);
       // falha NÃO fica guardada: o próximo pedido tenta de novo
       v.catch(() => {
         if (guardado.get(chave)?.v === v) guardado.delete(chave);
