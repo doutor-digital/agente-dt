@@ -58,6 +58,8 @@ import { chaveDoAviso, textoDoAviso } from './aviso-de-agendamento.js';
 import { fusoDaUnidade } from './fuso.js';
 import { hojeDaUnidade, resumoDaPassagem } from './chatwoot-resumo-passagem.js';
 import { diaDoTetoDaSofia } from './chatwoot-sofia-responde.js';
+import { ETIQUETA_NAO_PACIENTE, type TipoNaoPaciente } from './nao-paciente-tipos.js';
+import { marcarNaoPacienteNoChatwoot, type ResultadoNaoPacienteChatwoot } from './chatwoot-nao-paciente.js';
 import { ETAPAS_PROTEGIDAS, gravarEtapaDoResgate, motivoDeNaoResponder, passarParaEquipeNoChatwoot, rodarSofiaDoChatwoot, type Fala, type ModoDaSofia, type ResultadoDaSofia } from './chatwoot-sofia.js';
 
 export type { Fala };
@@ -231,6 +233,8 @@ export interface PortasDaIa {
   agora?(): Date;
   /** grava a etapa da conversa (o resgate de «Perdido» → «Resgate», depois de a resposta sair); opcional: os testes que não tratam disso não precisam */
   gravarEtapa?(conversa: number, etapa: string, opcoes?: { semFollowUp?: boolean }): Promise<void>;
+  /** grava a marca «não é paciente» (etiquetas, etapa «Perdido», nota) DEPOIS de a resposta sair; nunca lança; opcional: os testes que não tratam disso não precisam */
+  marcarNaoPaciente?(conversa: number, tipo: TipoNaoPaciente, lida: ConversaLida, unit: Unit): Promise<ResultadoNaoPacienteChatwoot>;
   /** só com o robô ligado: tira a conversa de «Pendentes» (a Sofia não respondeu; a equipe precisa ver) */
   abrirParaEquipe?(conversa: number): Promise<void>;
   /**
@@ -382,6 +386,7 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
     atendimentoAtivo,
     // a marca diz que a etapa «Resgate» desta conversa é da Sofia (a que a equipe move à mão não leva o prompt de resgate); «Perdido» de volta a desfaz
     gravarEtapa: (conversa, etapa, opcoes) => gravarEtapaDoResgate(chat, conversa, etapa, opcoes),
+    marcarNaoPaciente: (conversa, tipo, lida, unit) => marcarNaoPacienteNoChatwoot(chat, { unitId: unit.id, conversa, tipo, lida }),
     vigiarSofiaParou: (m, desfecho, retomada) => {
       // chave desta unidade desligada: nem arma o relógio (o padrão do catálogo é «só no papel», então quem não mexeu em nada ainda anota)
       if (estadoDoAlerta(m.slug) === 'desligado') return;
@@ -561,7 +566,9 @@ export type Desfecho =
   | 'kommo-indisponivel'
   | 'pausada-pela-unidade'
   | 'fora-do-horario'
-  | 'preco-segurado';
+  | 'preco-segurado'
+  // `marcar_nao_paciente` deu certo: a conversa foi marcada (candidato, fornecedor ou equipe) e a Sofia parou nela
+  | 'nao-paciente';
 
 /**
  * A «assinatura» das mensagens PÚBLICAS da conversa: quantas são e qual é a última (pelo id do Chatwoot; sem id, pelo texto).
@@ -635,6 +642,8 @@ export const DESFECHOS_QUE_ENCERRAM: ReadonlySet<Desfecho> = new Set<Desfecho>([
   'fora-do-horario',
   // a mensagem foi segurada (valor fora da tabela) e a conversa foi para a equipe
   'preco-segurado',
+  // marcada como não-paciente: a Sofia não volta nesta conversa
+  'nao-paciente',
   // a última fala pública é nossa: a equipe respondeu (a pausa já teria tirado a etiqueta; se ela falhou, é aqui que sai) — se fosse a Sofia
   // mesma de outra cópia do servidor, a próxima mensagem do paciente repõe
   'equipe-respondeu',
@@ -660,6 +669,7 @@ export const DESFECHOS_DO_REGISTRO: ReadonlySet<Desfecho> = new Set<Desfecho>([
   'kommo-indisponivel',
   'pausada-pela-unidade',
   'preco-segurado',
+  'nao-paciente',
 ]);
 
 async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem: MemoriaDaIa, modo: ModoDaSofia, info: InfoDaRodada = {}): Promise<Desfecho> {
@@ -845,6 +855,36 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     logger.info({ conversa: m.conversa, gravou }, `${ID_IA}: o horário da IA acabou enquanto a Sofia pensava — resposta descartada`);
     if (gravou) await p.nota(m.conversa, alerta('o horário da Sofia acabou enquanto ela pensava')).catch(() => undefined);
     return 'fora-do-horario';
+  }
+  // NÃO-PACIENTE (candidato, fornecedor, equipe): a ferramenta já conferiu que não é paciente. A resposta já vem decidida pelo código (fornecedor = frase fixa; equipe = nada;
+  // candidato = a frase do modelo). Ela sai PRIMEIRO e só depois a conversa é marcada (a etiqueta cala a Sofia: gravar antes a faria descartar a própria resposta).
+  if (r.naoPaciente) {
+    const tipo = r.naoPaciente;
+    info.motivo = `não é paciente (${tipo})`;
+    let saiu = false;
+    if (r.resposta && !r.semResposta) {
+      try {
+        const enviada = await p.publica(m.conversa, r.resposta);
+        saiu = true;
+        if (enviada?.usuario) mem.usuariosDaIntegracao.add(enviada.usuario);
+        if (enviada?.mensagem && p.registrarResposta)
+          await p
+            .registrarResposta({ mensagem: enviada.mensagem, conversa: m.conversa, slug: m.slug, texto: r.resposta, fala: ultimaFalaDoPaciente(falas) })
+            .catch((err) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui guardar a resposta para a avaliação`));
+      } catch (err) {
+        // a frase não saiu: a conversa é marcada do mesmo jeito (quem escreve não é paciente); a equipe vê pela nota
+        logger.warn({ err: String(err), conversa: m.conversa, tipo }, `${ID_IA}: não consegui mandar a resposta ao contato não-paciente`);
+      }
+    }
+    const marca = await p.marcarNaoPaciente?.(m.conversa, tipo, lida, unit).catch((err: unknown) => {
+      logger.error({ err: String(err), conversa: m.conversa, tipo }, `${ID_IA}: não consegui marcar a conversa como não-paciente`);
+      return null;
+    });
+    if (!marca || marca.desfecho === 'parcial') {
+      await p.nota(m.conversa, `⚠ A Sofia reconheceu «${tipo}» (não é paciente) mas a marcação ficou incompleta${marca?.falhas.length ? ` (${marca.falhas.join('; ')})` : ''}. Ponha a etiqueta ${ETIQUETA_NAO_PACIENTE} e a etapa «Perdido» à mão.`).catch(() => undefined);
+    }
+    info.motivo = `não é paciente (${tipo}) — ${saiu ? 'respondeu a frase' : 'sem resposta'}`;
+    return 'nao-paciente';
   }
   // PREÇO ÚNICO (ligado): a fala trazia valor que não é da unidade. NÃO sai: o paciente recebe só o aviso de que a equipe confere, a conversa vai
   // para a equipe e a nota privada traz o que a Sofia ia dizer (e o que ela já fez, se gravou algo). O Pix e o endereço, que vêm das ferramentas e

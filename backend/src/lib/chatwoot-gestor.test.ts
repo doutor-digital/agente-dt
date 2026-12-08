@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  criadaNaJanela,
   chaveDoNumero,
   credenciaisDeAnuncio,
   diasDoPeriodo,
@@ -46,6 +47,17 @@ function conv(id: number, o: Record<string, any> = {}) {
     ...o,
   };
 }
+
+// ── «não é paciente» fora da coorte de leads ───────────────────────────────────────────────────────────────────────────────────────────────
+test('coorte de leads: conversa com a etiqueta «nao-paciente» (candidato, fornecedor, equipe) NÃO conta; sem a etiqueta, conta', () => {
+  const janela = { inicioMs: Date.parse('2026-11-13T00:00:00Z'), fimMs: Date.parse('2026-11-14T00:00:00Z') } as Parameters<typeof criadaNaJanela>[1];
+  assert.equal(criadaNaJanela(conv(1), janela), true, 'controle');
+  assert.equal(criadaNaJanela(conv(2, { labels: ['nao-paciente'] }), janela), false);
+  assert.equal(criadaNaJanela(conv(3, { labels: ['anuncio', 'nao-paciente', 'fornecedor'] }), janela), false);
+  assert.equal(criadaNaJanela(conv(4, { labels: ['fornecedor'] }), janela), true, 'o tipo sozinho não tira: a marca é a etiqueta geral');
+  assert.equal(criadaNaJanela(conv(5, { labels: ['curriculo'] }), janela), true, 'regressão: o comportamento antigo do currículo não muda');
+  assert.equal(criadaNaJanela(conv(6, { created_at: s('2026-11-10T10:00:00Z') }), janela), false, 'fora da janela continua fora');
+});
 
 // ── permissão ──────────────────────────────────────────────────────────────────
 

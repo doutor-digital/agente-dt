@@ -17,6 +17,7 @@
  *    sem cancelados); sem franquia, soma do `valor_fechado` das conversas. Retorno = faturado ÷ investido. CAC = investido ÷ pacientes
  *    que fecharam. Custo por consulta = investido ÷ consultas agendadas (dos leads do período).
  */
+import { ETIQUETA_NAO_PACIENTE } from './nao-paciente-tipos.js';
 import { createHash } from 'node:crypto';
 import { sufixoEnvDaUnidade } from './chatwoot-unidades.js';
 import { nomeParaGravar, type MapaDeEtapas } from './chatwoot-etapas.js';
@@ -257,8 +258,12 @@ export function leadDaConversa(c: any, ref: Referral | null): LeadAnalisado {
   };
 }
 
-/** Conversa criada dentro da janela. */
+/**
+ * Conversa criada dentro da janela = a coorte de LEADS. Quem a Sofia marcou como «não é paciente» (candidato, fornecedor, equipe: etiqueta `nao-paciente`) não é lead e fica de fora
+ * de tudo que sai desta coorte (cartões, qualificação, campanhas, comparação com o período anterior).
+ */
 export const criadaNaJanela = (c: any, p: JanelaDoPeriodo) => {
+  if (etiquetasDe(c).includes(ETIQUETA_NAO_PACIENTE)) return false;
   const t = Number(c?.created_at) * 1000;
   return Number.isFinite(t) && t >= p.inicioMs && t <= p.fimMs;
 };

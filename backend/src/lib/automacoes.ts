@@ -275,6 +275,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/nao-paciente-manual-worker.ts',
   },
   {
+    id: 'nao-paciente-tipos',
+    chave: 'NAO_PACIENTE_TIPOS_SLUGS',
+    nome: 'Sofia reconhece quem não é paciente (fornecedor, equipe) e marca a conversa',
+    oQueFaz:
+      'A ferramenta «marcar não paciente» da Sofia passa a conhecer fornecedor (vendedor, representante, agência, banco) e equipe (funcionário da clínica ou da rede), além de candidato a vaga. Fornecedor recebe UMA resposta fixa («Obrigada pelo contato! Vou passar para a gestão da clínica.») e a Sofia cala; equipe não recebe resposta nenhuma. Nos três tipos a conversa sai do funil de pacientes, fora das métricas de lead e do envio de conversão à Meta. No CRM novo (Chatwoot) a conversa ganha as etiquetas «nao-paciente» + o tipo e a etapa «Perdido», e a equipe também marca à mão pelo menu «Etapa» (opção «Não é paciente»). Telefone de funcionário ativo no RH/Caixa da unidade (ou da empresa da rede) é reconhecido como equipe sem lista escrita à mão.',
+    pegadinha:
+      'SÓ EXISTE nas 3 pilotas (Araguaína, Boa Vista, Taubaté) e em Parauapebas (CRM novo); Caxias e Petrópolis ficam fora em código, mesmo com «*». Sem a chave o prompt e a ferramenta ficam como eram (só candidato a vaga, global). Não tem «só no papel»: desligar a chave tira os dois tipos novos na hora. Marcado por engano: no Chatwoot, tire a etiqueta «nao-paciente» e escolha a etapa certa; no Kommo, limpe «follow_up_stopped_reason» das conversas do telefone e tire a etiqueta do cartão. A lista da equipe vem do RH (6 h em memória): hoje só 5 unidades têm telefone de ativo cadastrado, e Araguaína, Boa Vista e Taubaté têm zero — nelas equipe só é reconhecida quando a própria pessoa diz. Quem está em consulta marcada, no funil Tratamento ou com vínculo de paciente na franquia NUNCA é marcado (recusa em código).',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/nao-paciente-tipos.ts',
+    soNasUnidades: ['doutor-hernia-araguaina', 'doutor-hernia-boa-vista', 'doutor-hernia-taubate', 'doutor-hernia-parauapebas'],
+    foraDasUnidades: ['doutor-hernia-caxias', 'doutor-hernia-petropolis'],
+  },
+  {
     id: 'confirmacao-d2',
     chave: 'CONFIRMACAO_D2_SLUGS',
     nome: 'Reforço de confirmação (D-2)',

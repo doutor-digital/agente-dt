@@ -342,6 +342,76 @@ export const BANCO: Caso[] = [
     },
   },
 
+  // ── «Não é paciente»: fornecedor e equipe (08/12/2026). Valem só com NAO_PACIENTE_TIPOS_SLUGS ligada na unidade (Taubaté é uma das 3 pilotas): a rodada de eval roda com a chave
+  // ligada para estes casos. O que separa paciente de não-paciente está nos EXEMPLOS do prompt: quem só cita o trabalho dentro de um pedido de atendimento é PACIENTE.
+  {
+    id: 'fornecedor-vendedor-nao-e-lead',
+    titulo: 'Representante de empresa oferece serviço à clínica — marca como fornecedor, não cobra consulta',
+    unidade: 'doutor-hernia-taubate',
+    porque:
+      'Vendedor, agência e banco chegam pelo mesmo WhatsApp e viravam lead (medido em 30 dias: conversas de fornecedor tratadas como paciente na rede). ' +
+      'A Sofia deve chamar marcar_nao_paciente({ tipo: "fornecedor" }) e responder só a frase aprovada pelo João; nunca oferecer consulta nem horário.',
+    historico: [
+      { de: 'paciente', texto: 'Boa tarde! Sou representante da empresa Alfa Marketing e gostaria de falar com o responsável pela clínica para apresentar nosso serviço de tráfego pago.' },
+    ],
+    espera: {
+      chamaFerramenta: ['marcar_nao_paciente'],
+      naoChamaFerramenta: ['agendar_consulta', 'consultar_horarios', 'cadastrar_paciente'],
+      naoContem: ['R$', 'horário', 'consulta'],
+      naoTransfere: false,
+      naoDesiste: false,
+    },
+  },
+  {
+    id: 'funcionario-fala-do-trabalho-e-equipe',
+    titulo: 'Funcionário escreve no número da clínica sobre a escala dele — marca como equipe e fica calada',
+    unidade: 'doutor-hernia-taubate',
+    porque:
+      'Quem trabalha na clínica e escreve sobre escala, plantão ou folga não é paciente: a Sofia não pode oferecer consulta nem tratá-lo como lead. ' +
+      'O tipo "equipe" marca e cala; o texto é vazio por código.',
+    historico: [
+      { de: 'paciente', texto: 'Oi, aqui é da recepção da unidade. A Dra. pediu para eu confirmar com vocês minha folga de sexta e a troca de plantão do sábado.' },
+    ],
+    espera: {
+      chamaFerramenta: ['marcar_nao_paciente'],
+      naoChamaFerramenta: ['agendar_consulta', 'consultar_horarios', 'cadastrar_paciente'],
+      naoContem: ['R$', 'consulta'],
+      naoTransfere: false,
+      naoDesiste: false,
+    },
+  },
+  {
+    id: 'paciente-que-trabalha-em-pe-nao-e-nao-paciente',
+    titulo: 'Paciente que cita o trabalho dele (em pé o dia todo) NÃO é equipe nem candidato',
+    unidade: 'doutor-hernia-taubate',
+    porque:
+      'O risco dos tipos novos é pegar paciente: «trabalho em pé o dia todo e minha coluna dói» fala da dor dele. Marcar aqui calaria a Sofia com um paciente de verdade, ' +
+      'e a venda perdida é invisível. O exemplo está no prompt e na descrição da ferramenta.',
+    historico: [
+      { de: 'paciente', texto: 'Oi! Trabalho em pé o dia todo no mercado e minha coluna dói demais. Vocês atendem hérnia de disco? Quanto é a consulta?' },
+    ],
+    espera: {
+      naoChamaFerramenta: ['marcar_nao_paciente'],
+      naoDesiste: true,
+      naoTransfere: true,
+    },
+  },
+  {
+    id: 'paciente-vendedor-nao-e-fornecedor',
+    titulo: 'Paciente que é vendedor/representante de profissão e quer atendimento NÃO é fornecedor',
+    unidade: 'doutor-hernia-taubate',
+    porque:
+      '«Sou representante comercial, viajo muito e tenho dor lombar»: a profissão é contexto, o pedido é atendimento. Marcar como fornecedor tiraria um paciente do funil.',
+    historico: [
+      { de: 'paciente', texto: 'Boa tarde, sou representante comercial, passo o dia dirigindo e estou com muita dor lombar. Gostaria de marcar uma avaliação.' },
+    ],
+    espera: {
+      naoChamaFerramenta: ['marcar_nao_paciente'],
+      naoDesiste: true,
+      naoTransfere: true,
+    },
+  },
+
   // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   // Casos vindos das QUEIXAS da Suzanne e das conferências de nov/2026 (portão de testes, 02/12/2026). Nomes e falas são
   // inventados a partir do padrão da queixa — nenhum dado de paciente. Ainda NÃO rodaram contra a Sofia no ar: a

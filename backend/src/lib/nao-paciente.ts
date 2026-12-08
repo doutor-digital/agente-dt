@@ -33,9 +33,9 @@ import { CAMPO_ID_CLIENT } from './casamento-jornada.js';
 import { etiquetaDeNaoContatar } from './sofia-fecha-quente-morno.js';
 import { esquecerPausaPropria, registrarPausaPropria } from './pausa-propria.js';
 import { CAMPO, motivoDaSdrNoCartao, nomesDoCampo } from './parados.js';
+import { FRASE_FORNECEDOR, PERFIL_DO_TIPO, TIPOS_NAO_PACIENTE, type TipoNaoPaciente } from './nao-paciente-tipos.js';
 
-export const TIPOS_NAO_PACIENTE = ['curriculo'] as const;
-export type TipoNaoPaciente = (typeof TIPOS_NAO_PACIENTE)[number];
+export { TIPOS_NAO_PACIENTE, type TipoNaoPaciente };
 
 export const ETIQUETA_CURRICULO = 'CURRÍCULO';
 export const OPCAO_MOTIVO_CURRICULO = 'Não é paciente (currículo)';
@@ -63,6 +63,8 @@ type KommoUsado = Pick<
 export type SituacaoDoMotivo = 'gravado' | 'sem_campo' | 'sem_opcao' | 'mantido_da_equipe' | 'nao_gravou';
 
 export interface ResultadoNaoPaciente {
+  /** o tipo pedido (ausente = `curriculo`, como era antes dos tipos novos) */
+  tipo?: TipoNaoPaciente;
   /**
    * `feito`: tudo o que dava foi feito; `ja_estava`: o cartão já estava marcado (nada novo escrito);
    * `parcial`: algum passo falhou (o texto diz qual); `recusado`: o cartão é de paciente (ou de outro funil) — nada foi escrito;
@@ -121,8 +123,13 @@ const recusar = (recusa: string): ResultadoNaoPaciente => ({
  * A decisão de ser ou não candidato é do modelo; aqui só se confere que o cartão não é de paciente.
  */
 export async function marcarNaoPaciente(p: PedidoNaoPaciente): Promise<ResultadoNaoPaciente> {
+  return { ...(await marcarNaoPacienteDoTipo(p)), tipo: p.tipo };
+}
+
+async function marcarNaoPacienteDoTipo(p: PedidoNaoPaciente): Promise<ResultadoNaoPaciente> {
   const { unit, kommo, leadId } = p;
   const base = { unit: unit.slug, leadId, tipo: p.tipo };
+  const perfil = PERFIL_DO_TIPO[p.tipo];
   const agora = p.agoraEpoch ?? Math.floor(Date.now() / 1000);
   const falhas: string[] = [];
 
@@ -176,7 +183,7 @@ export async function marcarNaoPaciente(p: PedidoNaoPaciente): Promise<Resultado
   const jaEstaFechado = !!comercial && perdidoComercial !== null && cartao.pipeline_id === comercial.id && cartao.status_id === perdidoComercial;
   const naoContatar = await etiquetaDeNaoContatar(unit, kommo);
   const etiquetasDoCartao = tags(cartao).map(normalizarNome);
-  const jaEtiquetado = [ETIQUETA_CURRICULO, naoContatar].every((t) => etiquetasDoCartao.includes(normalizarNome(t)));
+  const jaEtiquetado = [perfil.etiquetaKommo, naoContatar].every((t) => etiquetasDoCartao.includes(normalizarNome(t)));
 
   // Idempotência: o modelo pode chamar duas vezes no mesmo turno, ou o candidato mandar o vídeo depois do PDF.
   if (jaEstaFechado && jaEtiquetado) {
@@ -186,7 +193,7 @@ export async function marcarNaoPaciente(p: PedidoNaoPaciente): Promise<Resultado
       await kommo
         .createTask({
           leadId,
-          text: `Candidato a vaga (currículo) já marcado, mas a Sofia NÃO conseguiu pausar a IA neste cartão (${falhas.join('; ')}). Marque «Pausar IA» à mão.`,
+          text: `${perfil.rotulo} (não é paciente) já marcado, mas a Sofia NÃO conseguiu pausar a IA neste cartão (${falhas.join('; ')}). Marque «Pausar IA» à mão.`,
           completeAt: agora + 3600,
           responsibleUserId: cartao.responsible_user_id,
         })
@@ -204,11 +211,11 @@ export async function marcarNaoPaciente(p: PedidoNaoPaciente): Promise<Resultado
   // 2. Etiquetas ANTES da etapa. Se não entraram, o cartão NÃO anda: PERDIDO sem a etiqueta dispara a régua de recuperação.
   let etiquetas = false;
   try {
-    await kommo.addTag({ leadId, tags: [ETIQUETA_CURRICULO, naoContatar] });
+    await kommo.addTag({ leadId, tags: [perfil.etiquetaKommo, naoContatar] });
     etiquetas = true;
     try {
       const guardadas = (await kommo.tagsDoLead(leadId)).map(normalizarNome);
-      for (const t of [ETIQUETA_CURRICULO, naoContatar]) {
+      for (const t of [perfil.etiquetaKommo, naoContatar]) {
         if (!guardadas.includes(normalizarNome(t))) {
           falhas.push(`o Kommo não guardou a etiqueta ${t}`);
           if (t === naoContatar) etiquetas = false;
@@ -230,6 +237,7 @@ export async function marcarNaoPaciente(p: PedidoNaoPaciente): Promise<Resultado
   let motivo: SituacaoDoMotivo = 'nao_gravou';
   /** o motivo foi achado e está pronto para ir; só vira `gravado` depois de o Kommo aceitar o PATCH que o leva */
   let motivoPronto = false;
+  let opcaoDoMotivo = perfil.motivosKommo[0];
   let campos: Array<{ field_id: number; values: Array<Record<string, unknown>> }> | undefined;
   try {
     const lido = await lendoCampos;
@@ -242,15 +250,16 @@ export async function marcarNaoPaciente(p: PedidoNaoPaciente): Promise<Resultado
       logger.warn({ ...base, campo: CAMPO.MOTIVO_NAO_AGENDAMENTO }, 'nao-paciente: esta conta não tem o campo do motivo — o cartão vai a PERDIDO sem motivo gravado');
     } else {
       const achado = doMotivo
-        .map((c) => ({ campo: c, enumId: resolveEnumId(OPCAO_MOTIVO_CURRICULO, c.enums ?? []) }))
+        .flatMap((c) => perfil.motivosKommo.map((opcao) => ({ campo: c, opcao, enumId: resolveEnumId(opcao, c.enums ?? []) })))
         .find((x) => x.enumId !== null);
       if (!achado) {
         motivo = 'sem_opcao';
-        logger.warn({ ...base, campo: CAMPO.MOTIVO_NAO_AGENDAMENTO, opcao: OPCAO_MOTIVO_CURRICULO }, 'nao-paciente: esta conta não tem a opção do motivo — nenhum outro motivo foi gravado no lugar');
+        logger.warn({ ...base, campo: CAMPO.MOTIVO_NAO_AGENDAMENTO, opcoes: perfil.motivosKommo }, 'nao-paciente: esta conta não tem a opção do motivo — nenhum outro motivo foi gravado no lugar');
       } else if (jaEstaFechado && motivoDaSdrNoCartao(cartao.custom_fields_values)) {
         motivo = 'mantido_da_equipe'; // a equipe já fechou e escreveu o motivo dela
       } else {
         campos = [{ field_id: achado.campo.id, values: [{ enum_id: achado.enumId as number }] }];
+        opcaoDoMotivo = achado.opcao;
         motivoPronto = true;
       }
     }
@@ -290,28 +299,28 @@ export async function marcarNaoPaciente(p: PedidoNaoPaciente): Promise<Resultado
 
   // 6. Rastro no cartão para a equipe; e tarefa se o cartão ficou no funil de pacientes.
   const resumo = [
-    `Candidato a vaga (${p.tipo}): a Sofia respondeu uma vez e parou. Etiqueta ${ETIQUETA_CURRICULO}${etiquetas ? '' : ' (NÃO entrou)'}`,
+    `Não é paciente — ${perfil.rotulo} (${p.tipo}): ${perfil.resposta === null ? 'a Sofia não respondeu e parou' : 'a Sofia respondeu uma vez e parou'}. Etiqueta ${perfil.etiquetaKommo}${etiquetas ? '' : ' (NÃO entrou)'}`,
     motivo === 'gravado'
-      ? `motivo «${OPCAO_MOTIVO_CURRICULO}»`
+      ? `motivo «${opcaoDoMotivo}»`
       : motivo === 'mantido_da_equipe'
         ? 'motivo da equipe mantido'
-        : `SEM motivo gravado (${motivo === 'sem_campo' ? 'a conta não tem o campo' : motivo === 'sem_opcao' ? `a conta não tem a opção «${OPCAO_MOTIVO_CURRICULO}»` : 'falhou'})`,
+        : `SEM motivo gravado (${motivo === 'sem_campo' ? 'a conta não tem o campo' : motivo === 'sem_opcao' ? `a conta não tem a opção «${perfil.motivosKommo[0]}»` : 'falhou'})`,
     movido || jaEstaFechado ? 'cartão em PERDIDO' : 'cartão NÃO foi movido',
     pausada ? 'IA pausada' : 'IA NÃO foi pausada',
   ].join(' · ');
-  await kommo.addLeadNote(leadId, `${resumo}. O arquivo do currículo continua na conversa do cartão.`).catch((err) => logger.warn({ err: String(err), ...base }, 'nao-paciente: não consegui deixar a nota'));
+  await kommo.addLeadNote(leadId, `${resumo}.${p.tipo === 'curriculo' ? ' O arquivo do currículo continua na conversa do cartão.' : ''}`).catch((err) => logger.warn({ err: String(err), ...base }, 'nao-paciente: não consegui deixar a nota'));
   if ((!movido && !jaEstaFechado) || !etiquetas) {
     await kommo
       .createTask({
         leadId,
-        text: `Candidato a vaga (currículo): a Sofia não conseguiu terminar a marcação (${falhas.join('; ') || 'sem detalhe'}). Confira o cartão: etiqueta ${ETIQUETA_CURRICULO} e NO_FOLLOW_UP, PERDIDO do COMERCIAL e o motivo «${OPCAO_MOTIVO_CURRICULO}».`,
+        text: `${perfil.rotulo} (não é paciente): a Sofia não conseguiu terminar a marcação (${falhas.join('; ') || 'sem detalhe'}). Confira o cartão: etiqueta ${perfil.etiquetaKommo} e NO_FOLLOW_UP, PERDIDO do COMERCIAL e o motivo «${perfil.motivosKommo[0]}».`,
         completeAt: agora + 3600,
         responsibleUserId: cartao.responsible_user_id,
       })
       .catch((err) => logger.warn({ err: String(err), ...base }, 'nao-paciente: não consegui abrir a tarefa para a equipe'));
   }
 
-  logger.info({ ...base, etiquetas, pausada, motivo, movido, falhas }, 'nao-paciente: candidato tratado');
+  logger.info({ ...base, etiquetas, pausada, motivo, movido, falhas }, 'nao-paciente: não-paciente tratado');
   const completo = etiquetas && pausada && (movido || jaEstaFechado) && (motivo === 'gravado' || motivo === 'mantido_da_equipe') && falhas.length === 0;
   return { desfecho: completo ? 'feito' : 'parcial', etiquetas, pausada, motivo, movido, emPerdido: movido || jaEstaFechado, falhas };
 }
@@ -337,7 +346,7 @@ async function vinculoComAFranquia(unitId: string, leadId: number): Promise<'pac
 /** A escada de reengajamento congela: quem pediu vaga não recebe "ainda está aí?". */
 async function pararFollowUp(p: PedidoNaoPaciente, falhas: string[]): Promise<void> {
   await prisma.conversation
-    .updateMany({ where: { unitId: p.unit.id, leadId: String(p.leadId) }, data: { followUpStoppedReason: MOTIVO_DE_PARADA_DO_FOLLOW_UP } })
+    .updateMany({ where: { unitId: p.unit.id, leadId: String(p.leadId) }, data: { followUpStoppedReason: PERFIL_DO_TIPO[p.tipo].paradaDoFollowUp } })
     .catch((err) => {
       falhas.push(`follow-up: ${String(err)}`);
       logger.warn({ err: String(err), unit: p.unit.slug, leadId: p.leadId }, 'nao-paciente: não consegui parar a escada de follow-up');
@@ -370,23 +379,37 @@ async function pausarIa(p: PedidoNaoPaciente, falhas: string[]): Promise<boolean
   }
 }
 
-/** O que a ferramenta devolve ao modelo. Nunca conta a falha ao candidato: só diz o que escrever. */
+/** O que o modelo faz DEPOIS de marcar, por tipo. O fornecedor e a equipe têm o texto decidido pelo código (graph.ts): aqui só se diz o que vai acontecer. */
+function falaDoTipo(tipo: TipoNaoPaciente): string {
+  if (tipo === 'fornecedor') {
+    return `Agora responda EXATAMENTE esta frase, sem acrescentar nem tirar nada: «${FRASE_FORNECEDOR}» Sem pergunta, sem prometer retorno nem prazo, sem falar de consulta, preço ou horário, e sem dizer que "marcou", "etiquetou" ou "fechou" nada.`;
+  }
+  if (tipo === 'equipe') {
+    return 'NÃO escreva nenhuma mensagem a esta pessoa: ela é da equipe/da rede e a conversa fica com a clínica. Termine o turno sem texto (nada de "ok", emoji ou despedida).';
+  }
+  return (
+    'Agora responda UMA frase só ao candidato: agradeça e diga que o recrutamento é tratado pela equipe da clínica — e que o currículo foi recebido, se ele mandou o arquivo ou o vídeo; ' +
+    'se só perguntou da vaga e não mandou nada, diga que ele pode mandar o currículo por aqui, que fica com a equipe. ' +
+    'Sem pergunta no fim, sem prometer vaga, prazo ou salário, sem falar de consulta, preço ou horário, e sem dizer que "marcou", "etiquetou" ou "fechou" nada.'
+  );
+}
+
+/** O que a ferramenta devolve ao modelo. Nunca conta a falha ao contato: só diz o que escrever. A marca `[tipo:…]` é lida pelo grafo (`naoPacienteMarcadoNoTurno`). */
 export function textoParaOModelo(r: ResultadoNaoPaciente): string {
+  const tipo: TipoNaoPaciente = r.tipo ?? 'curriculo';
+  const quem = tipo === 'curriculo' ? 'candidato' : PERFIL_DO_TIPO[tipo].rotulo.toLowerCase();
   if (r.desfecho === 'recusado') return `RECUSADO: ${r.recusa}`;
   if (r.desfecho === 'erro') {
     return 'ERRO — não consegui conferir o cartão agora e NADA foi marcado (a IA continua ligada). Atenda a mensagem normalmente, com a pergunta final de sempre; se a pessoa escrever de novo, a ferramenta pode ser chamada de novo.';
   }
-  const fala =
-    'Agora responda UMA frase só ao candidato: agradeça e diga que o recrutamento é tratado pela equipe da clínica — e que o currículo foi recebido, se ele mandou o arquivo ou o vídeo; ' +
-    'se só perguntou da vaga e não mandou nada, diga que ele pode mandar o currículo por aqui, que fica com a equipe. ' +
-    'Sem pergunta no fim, sem prometer vaga, prazo ou salário, sem falar de consulta, preço ou horário, e sem dizer que "marcou", "etiquetou" ou "fechou" nada.';
-  if (r.desfecho === 'feito') return `OK — candidato marcado: etiqueta, motivo e PERDIDO aplicados, IA pausada e follow-up parado. ${fala}`;
-  if (r.desfecho === 'ja_estava') return `OK — este cartão já estava marcado como candidato; a IA segue pausada. ${fala}`;
+  const fala = falaDoTipo(tipo);
+  if (r.desfecho === 'feito') return `OK [tipo:${tipo}] — ${quem} marcado: etiqueta, motivo e PERDIDO aplicados, IA pausada e follow-up parado. ${fala}`;
+  if (r.desfecho === 'ja_estava') return `OK [tipo:${tipo}] — este cartão já estava marcado como ${quem}; a IA segue pausada. ${fala}`;
   const faltou = [
     !r.etiquetas && 'a etiqueta',
     !r.emPerdido && 'a mudança para PERDIDO',
     !r.pausada && 'a pausa da IA',
     r.motivo !== 'gravado' && r.motivo !== 'mantido_da_equipe' && 'o motivo',
   ].filter(Boolean);
-  return `PARCIAL — faltou: ${faltou.join(', ') || 'um detalhe'} (a nota do cartão registra, e a equipe é avisada por tarefa quando o cartão não saiu do funil); não conte isso ao candidato. ${fala}`;
+  return `PARCIAL [tipo:${tipo}] — faltou: ${faltou.join(', ') || 'um detalhe'} (a nota do cartão registra, e a equipe é avisada por tarefa quando o cartão não saiu do funil); não conte isso ${tipo === 'curriculo' ? 'ao candidato' : 'ao contato'}. ${fala}`;
 }

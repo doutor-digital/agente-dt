@@ -1,0 +1,112 @@
+/**
+ * A lista da equipe que se preenche sozinha (RH/Caixa). Todos os telefones e nomes aqui são INVENTADOS; nenhum número real mora no código.
+ */
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  EMPRESA_DA_REDE,
+  ESPERA_APOS_FALHA_MS,
+  VALIDADE_MS,
+  _esquecerEquipeParaTeste,
+  ehEquipeNaLista,
+  lerEquipeDoRh,
+  montarListaDaEquipe,
+  telefoneDaEquipeDoRh,
+  type LinhaDoRh,
+} from './equipe-rh.js';
+
+const TAUBATE = 'doutor-hernia-taubate';
+const ARAGUAINA = 'doutor-hernia-araguaina';
+const linhas: LinhaDoRh[] = [
+  { telefone: '(11) 90000-1111', status: 'ativo', slug: TAUBATE, unidade: 'Taubaté' },
+  { telefone: '+55 63 98000-2222', status: 'Ativo', slug: ARAGUAINA, unidade: 'Araguaína' },
+  { telefone: '11 95555-3333', status: 'desligado', slug: TAUBATE, unidade: 'Taubaté' },
+  { telefone: '11 94444-4444', status: 'ativo', slug: null, unidade: 'Unidade sem CRM' },
+  { telefone: '11 93333-5555', status: 'ativo', slug: null, unidade: 'Doutor Digital' },
+  { telefone: '', status: 'ativo', slug: TAUBATE, unidade: 'Taubaté' },
+  { telefone: '123', status: 'ativo', slug: TAUBATE, unidade: 'Taubaté' },
+  { telefone: '11 92222-6666', status: 'afastado', slug: TAUBATE, unidade: 'Taubaté' },
+  { telefone: null, status: 'ativo', slug: TAUBATE, unidade: 'Taubaté' },
+];
+
+beforeEach(() => _esquecerEquipeParaTeste());
+
+test('monta a lista: só quem é da casa (ativo, prestador, afastado) e tem telefone de verdade; a empresa da rede vale em toda unidade', () => {
+  const l = montarListaDaEquipe(linhas);
+  assert.equal(l.total, 5, 'ativo de Taubaté, ativo de Araguaína, unidade sem CRM, rede, afastado de Taubaté (a sem CRM conta, mas não está em nenhuma unidade do CRM)');
+  assert.equal([...l.porUnidade.values()].reduce((n, c) => n + c.size, 0) + l.rede.size, 4, 'e só 4 podem de fato calar alguém');
+  assert.equal(l.porUnidade.get(TAUBATE)?.size, 2);
+  assert.equal(l.porUnidade.get(ARAGUAINA)?.size, 1);
+  assert.equal(l.rede.size, 1);
+  assert.equal(EMPRESA_DA_REDE, 'doutor digital');
+});
+
+test('o desligado NÃO é equipe; telefone vazio ou curto demais não entra', () => {
+  const l = montarListaDaEquipe(linhas);
+  assert.equal(ehEquipeNaLista(l, TAUBATE, '5511955553333'), false, 'desligado');
+  assert.equal(ehEquipeNaLista(l, TAUBATE, ''), false);
+  assert.equal(ehEquipeNaLista(l, TAUBATE, null), false);
+  assert.equal(ehEquipeNaLista(l, TAUBATE, '123'), false);
+});
+
+test('compara pelos últimos 8 dígitos: +55 e nono dígito não atrapalham', () => {
+  const l = montarListaDaEquipe(linhas);
+  assert.equal(ehEquipeNaLista(l, TAUBATE, '5511900001111'), true, 'com 55');
+  assert.equal(ehEquipeNaLista(l, TAUBATE, '+55 (11) 9 0000-1111'), true, 'formatado');
+  assert.equal(ehEquipeNaLista(l, TAUBATE, '1100001111'), true, 'sem o nono dígito');
+  assert.equal(ehEquipeNaLista(l, TAUBATE, '5511900001112'), false, 'outro número');
+});
+
+test('equipe de uma unidade NÃO vale na outra; a da rede vale em todas', () => {
+  const l = montarListaDaEquipe(linhas);
+  assert.equal(ehEquipeNaLista(l, ARAGUAINA, '5511900001111'), false, 'é de Taubaté');
+  assert.equal(ehEquipeNaLista(l, ARAGUAINA, '5563980002222'), true);
+  assert.equal(ehEquipeNaLista(l, TAUBATE, '5563980002222'), false);
+  assert.equal(ehEquipeNaLista(l, ARAGUAINA, '5511933335555'), true, 'rede');
+  assert.equal(ehEquipeNaLista(l, 'doutor-hernia-boa-vista', '5511933335555'), true, 'rede em qualquer unidade');
+});
+
+test('lerEquipeDoRh usa a leitura trocada do teste (sem rede)', async () => {
+  const l = await lerEquipeDoRh(async () => linhas);
+  assert.equal(l.total, 5);
+});
+
+test('sem a chave dos tipos ligada nem pergunta ao RH', async () => {
+  let chamou = 0;
+  const r = await telefoneDaEquipeDoRh(TAUBATE, '5511900001111', { ligada: false, leitor: async () => { chamou++; return montarListaDaEquipe(linhas); } });
+  assert.equal(r, false);
+  assert.equal(chamou, 0);
+});
+
+test('ligada: reconhece a equipe e guarda a lista em memória (uma leitura só dentro da validade)', async () => {
+  let chamou = 0;
+  const leitor = async () => { chamou++; return montarListaDaEquipe(linhas); };
+  let t = 1_000_000;
+  const o = { ligada: true, leitor, agora: () => t };
+  assert.equal(await telefoneDaEquipeDoRh(TAUBATE, '5511900001111', o), true);
+  assert.equal(await telefoneDaEquipeDoRh(TAUBATE, '5511977770000', o), false);
+  assert.equal(chamou, 1, 'memória');
+  t += VALIDADE_MS + 1;
+  assert.equal(await telefoneDaEquipeDoRh(TAUBATE, '5511900001111', o), true);
+  assert.equal(chamou, 2, 'venceu: lê de novo');
+});
+
+test('RH fora do ar: NINGUÉM é calado por erro, e não espera o RH a cada mensagem', async () => {
+  let chamou = 0;
+  const leitor = async (): Promise<never> => { chamou++; throw new Error('RH fora do ar'); };
+  let t = 5_000_000;
+  const o = { ligada: true, leitor, agora: () => t };
+  assert.equal(await telefoneDaEquipeDoRh(TAUBATE, '5511900001111', o), false);
+  assert.equal(await telefoneDaEquipeDoRh(TAUBATE, '5511900001111', o), false);
+  assert.equal(chamou, 1, 'depois da falha, uma lista vazia vale por um tempo');
+  t += ESPERA_APOS_FALHA_MS + 1;
+  assert.equal(await telefoneDaEquipeDoRh(TAUBATE, '5511900001111', o), false);
+  assert.equal(chamou, 2, 'passada a espera, tenta de novo');
+});
+
+test('telefone sem 8 dígitos nem chega ao RH', async () => {
+  let chamou = 0;
+  const r = await telefoneDaEquipeDoRh(TAUBATE, '12345', { ligada: true, leitor: async () => { chamou++; return montarListaDaEquipe([]); } });
+  assert.equal(r, false);
+  assert.equal(chamou, 0);
+});

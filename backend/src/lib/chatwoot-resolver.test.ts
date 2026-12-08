@@ -22,6 +22,18 @@ const conv = (o: { status?: string; attrs?: Record<string, unknown>; labels?: st
   custom_attributes: o.attrs ?? {},
 });
 
+test('«nao-paciente»: resolver NÃO cobra campo (a pessoa nunca foi lead), e sem a etiqueta cobra como sempre', () => {
+  const semCampos = { status: 'resolved', attrs: {} };
+  assert.equal(eventoDeResolucao(conv(semCampos), CAIXAS)!.acao, 'por', 'controle: sem a etiqueta a falta é cobrada');
+  for (const labels of [['nao-paciente'], ['nao-paciente', 'equipe']]) {
+    assert.equal(eventoDeResolucao(conv({ ...semCampos, labels }), CAIXAS)!.acao, null, labels.join());
+    // «Perdido» sem motivo (a equipe não tem o motivo na conta) também passa
+    assert.equal(eventoDeResolucao(conv({ status: 'resolved', attrs: { etapa: 'Perdido' }, labels }), CAIXAS)!.acao, null);
+  }
+  // já tinha a falta-etapa e depois virou não-paciente: a etiqueta de falta sai sozinha
+  assert.equal(eventoDeResolucao(conv({ ...semCampos, labels: ['falta-etapa', 'nao-paciente'] }), CAIXAS)!.acao, 'tirar');
+});
+
 test('regra: etapa sempre; Perdido pede motivo; Fechou pede valor > 0', () => {
   assert.deepEqual(camposFaltandoAoResolver({}), ['etapa']);
   assert.deepEqual(camposFaltandoAoResolver({ etapa: 'Agendado' }), []);

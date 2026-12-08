@@ -450,6 +450,25 @@ export function marcouCandidatoNoTurno(mensagens: BaseMessage[]): boolean {
   return false;
 }
 
+/**
+ * QUAL tipo `marcar_nao_paciente` marcou neste turno (OK ou PARCIAL; RECUSADO e ERRO não contam), ou null. O resultado da ferramenta leva `[tipo:xxx]`
+ * (nao-paciente.ts). Quem usa é o grafo, para o texto de `fornecedor` (frase fixa) e de `equipe` (nada) sair do CÓDIGO e não do modelo.
+ */
+export function naoPacienteMarcadoNoTurno(mensagens: BaseMessage[]): 'curriculo' | 'fornecedor' | 'equipe' | null {
+  for (let i = mensagens.length - 1; i >= 0; i--) {
+    const m = mensagens[i];
+    const tipo = m.getType();
+    if (tipo === 'human') break;
+    if (tipo === 'tool' && (m as unknown as { name?: string }).name === 'marcar_nao_paciente') {
+      const conteudo = typeof m.content === 'string' ? m.content : JSON.stringify(m.content);
+      if (!/^(OK|PARCIAL)\b/.test(conteudo.trim())) continue;
+      const t = /\[tipo:(curriculo|fornecedor|equipe)\]/.exec(conteudo)?.[1];
+      return (t as 'curriculo' | 'fornecedor' | 'equipe' | undefined) ?? 'curriculo';
+    }
+  }
+  return null;
+}
+
 export const INSTRUCAO_REFAZER_SEM_NOME =
   '[instrução interna, não é fala do paciente] Você já pediu o nome 2 vezes nesta conversa e ele não deu. ' +
   'Reescreva a MESMA resposta SEM pedir o nome (nem "como posso te chamar", nem "qual seu nome"): mantenha o resto, ' +

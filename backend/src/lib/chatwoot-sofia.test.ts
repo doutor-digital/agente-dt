@@ -32,6 +32,7 @@ import { RastroEmMemoria } from './chatwoot-sofia.js';
 import { guardarPixDoTurno } from '../agent/sinal-pix-tool.js';
 import { marcarConsultaNoTurno } from './cartao-de-chegada.js';
 import type { SandboxAction } from '../controllers/playground.controller.js';
+import { prisma } from './prisma.js';
 
 const CONVERSA = 77;
 const LEAD = BASE_LEAD_CHATWOOT + CONVERSA;
@@ -412,6 +413,147 @@ test('quando não responder: espera por humano, em tratamento, grupo', () => {
   assert.equal(motivoDeNaoResponder(c({ etiquetas: ['esperando-humano'] })), 'esperando-humano');
   assert.equal(motivoDeNaoResponder(c({ attrs: { funil: 'Tratamento' } })), 'em-tratamento');
   assert.equal(motivoDeNaoResponder(c({ grupo: true })), 'grupo');
+});
+
+test('«nao-paciente»: a etiqueta cala a Sofia na conversa (candidato, fornecedor, equipe), e sem a etiqueta ela atende', () => {
+  const c = (o: Partial<ConversaLida>): ConversaLida => ({ id: 1, nome: '', telefone: '+55', attrs: {}, etiquetas: [], grupo: false, interno: false, ...o });
+  assert.equal(motivoDeNaoResponder(c({ etiquetas: ['nao-paciente', 'fornecedor'] })), 'nao-paciente');
+  assert.equal(motivoDeNaoResponder(c({ etiquetas: ['nao-paciente'], attrs: { etapa: 'Perdido' } })), 'nao-paciente');
+  assert.equal(motivoDeNaoResponder(c({ etiquetas: ['fornecedor'] })), null, 'o tipo sozinho não cala: a marca é a etiqueta geral');
+  assert.equal(motivoDeNaoResponder(c({ etiquetas: ['curriculo'] })), null, 'regressão: a etiqueta antiga continua como era');
+});
+
+// ── «não é paciente»: a ferramenta só confere e anota; quem grava é o envio da resposta ──────────────────────────────────────────────────────
+function comChaveDosTipos<T>(valor: string | undefined, fn: () => Promise<T>): Promise<T> {
+  const antes = process.env.NAO_PACIENTE_TIPOS_SLUGS;
+  if (valor === undefined) delete process.env.NAO_PACIENTE_TIPOS_SLUGS;
+  else process.env.NAO_PACIENTE_TIPOS_SLUGS = valor;
+  return fn().finally(() => {
+    if (antes === undefined) delete process.env.NAO_PACIENTE_TIPOS_SLUGS;
+    else process.env.NAO_PACIENTE_TIPOS_SLUGS = antes;
+  });
+}
+/** troca a leitura do vínculo com a franquia (sem banco) e devolve a função que restaura */
+const trocarVinculo = (fn: () => Promise<unknown>) => {
+  const delegado = (prisma as any).spineLeadLink;
+  const original = delegado.findUnique;
+  delegado.findUnique = fn;
+  return () => {
+    delegado.findUnique = original;
+  };
+};
+const semVinculo = () => trocarVinculo(async () => null);
+
+test('marcar_nao_paciente: sem a chave a ferramenta NEM EXISTE no canal (como era)', async () => {
+  await comChaveDosTipos(undefined, async () => {
+    const m = montar('ligado');
+    assert.equal(
+      m.tools.some((t: { name: string }) => t.name === 'marcar_nao_paciente'),
+      false,
+    );
+  });
+});
+
+test('marcar_nao_paciente: com a chave, anota o tipo e NÃO escreve nada (quem grava é o envio, depois da resposta)', async () => {
+  const gancho = semVinculo();
+  try {
+    await comChaveDosTipos('doutor-hernia-parauapebas', async () => {
+      const chat = chatFalso();
+      chat.chat.conversa = async () => lida({ attrs: { etapa: 'Novo lead' } });
+      const m = montar('ligado', { chat });
+      const r = await m.por('marcar_nao_paciente').invoke({ tipo: 'fornecedor' });
+      assert.match(r, /^OK \[tipo:fornecedor\]/);
+      assert.ok(r.includes('Obrigada pelo contato! Vou passar para a gestão da clínica.'));
+      assert.equal(m.estado.naoPaciente, 'fornecedor');
+      assert.equal(chat.escreveu(), 0, 'a ferramenta não grava: gravar antes calaria a Sofia no meio do turno');
+      const eq = await m.por('marcar_nao_paciente').invoke({ tipo: 'equipe' });
+      assert.match(eq, /NÃO escreva nenhuma mensagem/);
+      assert.equal(m.estado.naoPaciente, 'equipe');
+    });
+  } finally {
+    gancho();
+  }
+});
+
+test('marcar_nao_paciente: RECUSA quem tem consulta marcada ou está em tratamento (nada anotado)', async () => {
+  const gancho = semVinculo();
+  try {
+    await comChaveDosTipos('doutor-hernia-parauapebas', async () => {
+      for (const attrs of [{ etapa: 'Agendado' }, { funil: 'Tratamento' }, { data_consulta: '2026-12-10' }]) {
+        const chat = chatFalso();
+        chat.chat.conversa = async () => lida({ attrs });
+        const m = montar('ligado', { chat });
+        const r = await m.por('marcar_nao_paciente').invoke({ tipo: 'equipe' });
+        assert.match(r, /^RECUSADO/, JSON.stringify(attrs));
+        assert.equal(m.estado.naoPaciente ?? null, null);
+      }
+    });
+  } finally {
+    gancho();
+  }
+});
+
+test('marcar_nao_paciente: vínculo de paciente na franquia = RECUSADO; franquia sem responder = não marca', async () => {
+  await comChaveDosTipos('doutor-hernia-parauapebas', async () => {
+    const chat = chatFalso();
+    chat.chat.conversa = async () => lida();
+    for (const [quem, esperado] of [
+      [async () => ({ spineIdClient: 99, spineIdSchedule: null }), /vínculo de paciente/],
+      [async () => { throw new Error('banco fora'); }, /NADA foi marcado/],
+    ] as const) {
+      const g = trocarVinculo(quem as never);
+      try {
+        const m = montar('ligado', { chat });
+        const r = await m.por('marcar_nao_paciente').invoke({ tipo: 'fornecedor' });
+        assert.match(r, esperado);
+        assert.equal(m.estado.naoPaciente ?? null, null);
+      } finally {
+        g();
+      }
+    }
+  });
+});
+
+test('a rodada: fornecedor responde a frase FIXA mesmo que o modelo escreva outra coisa; equipe responde NADA; candidato segue com a frase do modelo', async () => {
+  const gancho = semVinculo();
+  try {
+    await comChaveDosTipos('doutor-hernia-parauapebas', async () => {
+      const rodar = async (tipo: string, fala: string, falaDoModelo: string) => {
+        const chat = chatFalso();
+        chat.chat.conversa = async () => lida({ attrs: { etapa: 'Novo lead' } });
+        const r = await rodarSofiaDoChatwoot(
+          { unit: unidade(), falas: [{ role: 'user', content: fala }], conversa: CONVERSA, modo: 'ligado', lida: lida({ attrs: { etapa: 'Novo lead' } }), chat: chat.chat },
+          depsDaRodada([['marcar_nao_paciente', { tipo }]], falaDoModelo, ferramentasFalsas()),
+        );
+        return { r: r!, chat };
+      };
+      const f = await rodar('fornecedor', 'Sou representante da empresa X, posso falar com o responsável?', 'Claro! Qual o melhor horário para a sua consulta?');
+      assert.equal(f.r.resposta, 'Obrigada pelo contato! Vou passar para a gestão da clínica.');
+      assert.equal(f.r.naoPaciente, 'fornecedor');
+      assert.equal(f.r.precoSegurado ?? null, null);
+      assert.deepEqual(f.chat.gravados, [], 'sem «Sofia qualifica» nem nada: quem grava a marca é o envio');
+      const e = await rodar('equipe', 'Oi, sou da recepção, posso folgar sexta?', 'Claro, posso ajudar!');
+      assert.equal(e.r.resposta, '');
+      assert.equal(e.r.naoPaciente, 'equipe');
+      const c = await rodar('curriculo', 'Vocês estão contratando?', 'Obrigada pelo contato! O recrutamento é com a equipe da clínica.');
+      assert.equal(c.r.resposta, 'Obrigada pelo contato! O recrutamento é com a equipe da clínica.');
+      assert.equal(c.r.naoPaciente, 'curriculo');
+    });
+  } finally {
+    gancho();
+  }
+});
+
+test('a rodada de um PACIENTE comum (sem chamar a ferramenta) não muda nada: naoPaciente nulo e a resposta do modelo', async () => {
+  await comChaveDosTipos('doutor-hernia-parauapebas', async () => {
+    const chat = chatFalso();
+    const r = await rodarSofiaDoChatwoot(
+      { unit: unidade(), falas: [{ role: 'user', content: 'trabalho em pé o dia todo e minha coluna dói' }], conversa: CONVERSA, modo: 'ligado', lida: lida({ attrs: { etapa: 'Novo lead' } }), chat: chat.chat },
+      depsDaRodada([], 'Sinto muito! Há quanto tempo sente essa dor?', ferramentasFalsas()),
+    );
+    assert.equal(r!.naoPaciente, null);
+    assert.equal(r!.resposta, 'Sinto muito! Há quanto tempo sente essa dor?');
+  });
 });
 
 function lida(o: Partial<ConversaLida> = {}): ConversaLida {

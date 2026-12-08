@@ -1,0 +1,140 @@
+/**
+ * A EQUIPE QUE SE PREENCHE SOZINHA (08/12/2026): os telefones dos funcionários vêm do RH/Caixa, não de uma lista escrita à mão.
+ *
+ * MEDIDO EM PRODUÇÃO (08/12/2026) antes de escrever isto:
+ *  - RH/Caixa (`rh_docs`, col `colaboradores`): 88 colaboradores, 52 com status «ativo» (+ 1 prestador e 1 afastado), 81 com telefone no cadastro; mas só 19
+ *    telefones de ATIVOS, em 5 unidades (Araguaína, Boa Vista e Taubaté: zero). É a ÚNICA fonte com telefone por unidade.
+ *  - Convênia (`convenia_*`): uma conta só (a empresa Doutor Digital), 8 ativos, 7 com telefone — as mesmas pessoas que já estão no RH (`na_convenia`).
+ *    Não é por clínica: não entra aqui.
+ *  - Agentes do Chatwoot: 9, sem campo de telefone nenhum. Não servem.
+ *
+ * Por isso a fonte é o RH e a regra é: o telefone de um colaborador ATIVO da unidade (a unidade do RH é ligada à do CRM por `crm_slug`) ou da empresa
+ * da rede (Doutor Digital: vale em toda unidade) é «equipe». Comparação pelos ÚLTIMOS 8 DÍGITOS (a mesma de `NUMEROS_INTERNOS`): sobrevive ao +55 e ao nono dígito.
+ *
+ * NENHUM NÚMERO MORA NO CÓDIGO: a lista é lida do RH (pela chave de integração `sistemas`, que o servidor já tem), fica só em MEMÓRIA por
+ * `VALIDADE_MS` e nunca vai a log. Falha ao ler = lista vazia = a Sofia segue como sempre (nunca cala por erro). Só vale onde a chave
+ * `nao-paciente-tipos` está ligada.
+ */
+import { logger } from './logger.js';
+import { contasComChave } from './integracoes/chaves.js';
+import { lerConfigSistemas, sistemasChamar } from './integracoes/sistemas.js';
+import { ultimos8 } from './numeros-internos.js';
+import { tiposNaoPacienteLigado } from './nao-paciente-tipos.js';
+
+/** De quanto em quanto tempo a lista é relida. O RH muda por dia, não por minuto. */
+export const VALIDADE_MS = 6 * 3600_000;
+/** O nome da empresa da rede no RH: a equipe dela escreve para qualquer clínica. */
+/** Depois de uma falha, quanto tempo até tentar o RH de novo. */
+export const ESPERA_APOS_FALHA_MS = 10 * 60_000;
+export const EMPRESA_DA_REDE = 'doutor digital';
+
+/** As situações do RH em que a pessoa ainda é da casa. */
+const SITUACOES_DA_CASA = new Set(['ativo', 'prestador', 'afastado']);
+
+export interface LinhaDoRh {
+  telefone: string | null | undefined;
+  status: string | null | undefined;
+  /** `crm_slug` da unidade do colaborador no RH (null = unidade sem ligação com o CRM) */
+  slug: string | null | undefined;
+  /** nome da unidade/empresa no RH */
+  unidade: string | null | undefined;
+}
+
+export interface ListaDaEquipe {
+  /** últimos 8 dígitos por slug da unidade */
+  porUnidade: Map<string, Set<string>>;
+  /** a empresa da rede: vale em toda unidade */
+  rede: Set<string>;
+  /** quantos telefones de ativos entraram (só contagem, para o log) */
+  total: number;
+}
+
+const semAcento = (t: string): string => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+
+/** Puro: as linhas do RH → a lista por unidade. Quem não está na casa (desligado, cancelado) ou não tem 8 dígitos de telefone fica de fora. */
+export function montarListaDaEquipe(linhas: ReadonlyArray<LinhaDoRh>): ListaDaEquipe {
+  const lista: ListaDaEquipe = { porUnidade: new Map(), rede: new Set(), total: 0 };
+  for (const l of linhas) {
+    if (!SITUACOES_DA_CASA.has(semAcento(String(l.status ?? '')))) continue;
+    const fim = ultimos8(l.telefone);
+    if (!fim) continue;
+    lista.total++;
+    if (semAcento(String(l.unidade ?? '')) === EMPRESA_DA_REDE) lista.rede.add(fim);
+    else if (l.slug) {
+      const s = lista.porUnidade.get(l.slug) ?? new Set<string>();
+      s.add(fim);
+      lista.porUnidade.set(l.slug, s);
+    }
+  }
+  return lista;
+}
+
+/** Puro: este telefone é de alguém da casa nesta unidade (ou da empresa da rede)? */
+export function ehEquipeNaLista(lista: ListaDaEquipe, slug: string, telefone: string | null | undefined): boolean {
+  const fim = ultimos8(telefone);
+  if (!fim) return false;
+  return lista.rede.has(fim) || (lista.porUnidade.get(slug)?.has(fim) ?? false);
+}
+
+const SQL_DA_EQUIPE =
+  "select c.data->>'telefone' as telefone, c.data->>'status' as status, u.data->>'crm_slug' as slug, u.data->>'nome' as unidade " +
+  "from rh_docs c left join rh_docs u on u.col = 'unidades' and u.id::text = c.data->>'unidade_id' " +
+  "where c.col = 'colaboradores' and c.data->>'telefone' is not null";
+
+/** A leitura de verdade (RH/Caixa). Lança se o RH não responder. `troca` só o teste usa. */
+export async function lerEquipeDoRh(troca?: () => Promise<ReadonlyArray<LinhaDoRh>>): Promise<ListaDaEquipe> {
+  if (troca) return montarListaDaEquipe(await troca());
+  const contas = await contasComChave('sistemas');
+  const conta = contas[0];
+  if (!conta) throw new Error('sem chave de integração «sistemas» (RH/Caixa)');
+  const cfg = lerConfigSistemas(conta.chave);
+  const r = (await sistemasChamar(cfg, 'POST', '/admin/v1/consulta', { corpo: { sql: SQL_DA_EQUIPE }, quem: 'sofia-nao-paciente', timeoutMs: 8_000 })) as { linhas?: LinhaDoRh[] };
+  return montarListaDaEquipe(Array.isArray(r?.linhas) ? r.linhas : []);
+}
+
+let memoria: { lista: ListaDaEquipe; em: number } | null = null;
+let lendo: Promise<void> | null = null;
+
+/** Só o teste: põe uma lista pronta na memória (como se o RH tivesse acabado de responder). */
+export function _definirEquipeParaTeste(lista: ListaDaEquipe, agora: number = Date.now()): void {
+  memoria = { lista, em: agora };
+}
+
+/** Só o teste: esquece a memória. */
+export function _esquecerEquipeParaTeste(): void {
+  memoria = null;
+  lendo = null;
+}
+
+async function atualizar(leitor: () => Promise<ListaDaEquipe>, agora: number): Promise<void> {
+  try {
+    const lista = await leitor();
+    memoria = { lista, em: agora };
+    logger.info({ telefones: lista.total, unidades: lista.porUnidade.size, rede: lista.rede.size }, 'equipe-rh: lista da equipe atualizada pelo RH');
+  } catch (err) {
+    // sem RH não se cala ninguém: a lista velha (se houver) segue valendo; sem nenhuma, vale uma lista VAZIA por 10 min (não deixa cada turno esperar o RH de novo)
+    logger.warn({ err: String(err) }, 'equipe-rh: não consegui ler o RH — a Sofia segue como sempre');
+    if (!memoria || agora - memoria.em > VALIDADE_MS) memoria = { lista: { porUnidade: new Map(), rede: new Set(), total: 0 }, em: agora - (VALIDADE_MS - ESPERA_APOS_FALHA_MS) };
+  }
+}
+
+/**
+ * Este telefone é da equipe (RH) desta unidade? Só pergunta ao RH onde a chave `nao-paciente-tipos` está ligada. Nunca lança.
+ * `leitor` e `agora` só o teste troca.
+ */
+export async function telefoneDaEquipeDoRh(
+  slug: string,
+  telefone: string | null | undefined,
+  o: { leitor?: () => Promise<ListaDaEquipe>; agora?: () => number; ligada?: boolean } = {},
+): Promise<boolean> {
+  if (!(o.ligada ?? tiposNaoPacienteLigado(slug))) return false;
+  if (!ultimos8(telefone)) return false;
+  const agora = (o.agora ?? Date.now)();
+  if (!memoria || agora - memoria.em > VALIDADE_MS) {
+    lendo ??= atualizar(o.leitor ?? (() => lerEquipeDoRh()), agora).finally(() => {
+      lendo = null;
+    });
+    await lendo;
+  }
+  return memoria ? ehEquipeNaLista(memoria.lista, slug, telefone) : false;
+}

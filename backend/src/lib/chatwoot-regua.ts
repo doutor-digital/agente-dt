@@ -14,6 +14,7 @@
  *  - NUNCA REPETE: a `chave` amarra a ocorrência (a consulta, o `desde` da etapa…). Remarcou → chave nova → avisa de novo.
  *  - Campo faltando no texto → não manda; o seco deixa UMA nota dizendo o que falta (por chave).
  */
+import { ETIQUETA_NAO_PACIENTE } from './nao-paciente-tipos.js';
 import { TEXTOS_PARAU } from './chatwoot-regua-textos.js';
 import { detectarPromessa } from './prometeu-sem-marcar.js';
 import { pediuParaSair } from './campanha/metricas.js';
@@ -747,7 +748,8 @@ const SITUACOES_DE_PE = new Set(['', 'Agendado', 'Confirmado', 'Remarcado']);
 const MOTIVOS_DE_PERDA_ENCERRADA = new Set(['outra cidade', 'clicou por engano', 'outra patologia', 'plano de saúde', 'sem interesse', 'bandeira vermelha', 'assinou contrato']);
 /** Etapas em que o paciente já está marcado, atendido ou fechado: a reativação de «Em espera» não vale. */
 const ETAPAS_COM_PACIENTE_ANDANDO = new Set(['Agendado', 'Confirmado', 'Compareceu', 'Pós-consulta', 'Fechou']);
-const ETIQUETAS_QUE_ENCERRAM_O_CONTATO = ['curriculo', 'currículo', 'fora-do-escopo', 'nao-perturbar', 'não-perturbar'];
+// `nao-paciente` = a marca da Sofia (candidato, fornecedor ou equipe; ver nao-paciente-tipos.ts): quem não é paciente não recebe follow-up, retomada nem parabéns
+const ETIQUETAS_QUE_ENCERRAM_O_CONTATO = ['curriculo', 'currículo', ETIQUETA_NAO_PACIENTE, 'fora-do-escopo', 'nao-perturbar', 'não-perturbar'];
 const PEDE_RESPOSTA = /\b(oi|ol[aá]|bom dia|boa tarde|boa noite|sim|n[aã]o)\b/i;
 /** Agradecimento sem pergunta («ok», «obrigada 🙏»): ninguém precisa responder. */
 const soAgradecimento = (t: string): boolean => t.trim() !== '' && ehEncerramento(t) && !PEDE_RESPOSTA.test(t);

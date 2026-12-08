@@ -239,6 +239,83 @@ test('LIGADO: manda a resposta como mensagem PÚBLICA, o Pix e o endereço em me
   assert.equal(notaDoLigado([]), null);
 });
 
+// ── «não é paciente»: a resposta sai PRIMEIRO, a marca (etiqueta/etapa) DEPOIS ──────────────────────────────────────────────────────────────
+const FRASE_DO_FORNECEDOR = 'Obrigada pelo contato! Vou passar para a gestão da clínica.';
+function comMarcaFalsa(a: ReturnType<typeof portas>, o: { falha?: boolean; parcial?: boolean } = {}) {
+  const ordem: string[] = [];
+  const marcas: Array<{ conversa: number; tipo: string }> = [];
+  const publicaOriginal = a.p.publica;
+  a.p.publica = async (c: number, t: string) => {
+    ordem.push('publica');
+    return publicaOriginal(c, t);
+  };
+  a.p.marcarNaoPaciente = async (conversa, tipo) => {
+    ordem.push('marca');
+    marcas.push({ conversa, tipo });
+    if (o.falha) throw new Error('chatwoot fora');
+    return { desfecho: o.parcial ? 'parcial' : 'feito', etiquetas: true, etapa: !o.parcial, motivo: null, falhas: o.parcial ? ['etapa: 500'] : [] };
+  };
+  return { ordem, marcas };
+}
+
+test('NÃO-PACIENTE (fornecedor), LIGADO: manda a frase fixa e SÓ DEPOIS marca a conversa; o desfecho encerra a Sofia na conversa', async () => {
+  const a = portas({ estado: 'ligado', sofia: { resposta: FRASE_DO_FORNECEDOR, naoPaciente: 'fornecedor' } });
+  const f = comMarcaFalsa(a);
+  assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'nao-paciente');
+  assert.deepEqual(a.publicas.map((x) => x.texto), [FRASE_DO_FORNECEDOR]);
+  assert.deepEqual(f.ordem, ['publica', 'marca'], 'marcar antes calaria a Sofia no meio e a frase seria descartada');
+  assert.deepEqual(f.marcas, [{ conversa: 12, tipo: 'fornecedor' }]);
+  assert.equal(a.notas.length, 0, 'marca completa: sem nota de aviso (a nota da marca é da própria marcação)');
+  assert.deepEqual(a.encerradas, [12], 'a etiqueta «Sofia atendendo» sai');
+});
+
+test('NÃO-PACIENTE (equipe), LIGADO: NADA é enviado, só a marca', async () => {
+  const a = portas({ estado: 'ligado', sofia: { resposta: '', semResposta: true, naoPaciente: 'equipe' } });
+  const f = comMarcaFalsa(a);
+  assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'nao-paciente');
+  assert.deepEqual(a.publicas, []);
+  assert.deepEqual(f.ordem, ['marca']);
+  assert.equal(f.marcas[0]!.tipo, 'equipe');
+});
+
+test('NÃO-PACIENTE (candidato): a frase do modelo sai e a conversa é marcada', async () => {
+  const a = portas({ estado: 'ligado', sofia: { resposta: 'Obrigada! O recrutamento é com a equipe da clínica.', naoPaciente: 'curriculo' } });
+  const f = comMarcaFalsa(a);
+  assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'nao-paciente');
+  assert.deepEqual(a.publicas.map((x) => x.texto), ['Obrigada! O recrutamento é com a equipe da clínica.']);
+  assert.deepEqual(f.marcas, [{ conversa: 12, tipo: 'curriculo' }]);
+});
+
+test('NÃO-PACIENTE: marcação que falha ou fica PARCIAL deixa nota para a equipe pôr à mão (a resposta já saiu)', async () => {
+  for (const o of [{ falha: true }, { parcial: true }]) {
+    const a = portas({ estado: 'ligado', sofia: { resposta: FRASE_DO_FORNECEDOR, naoPaciente: 'fornecedor' } });
+    comMarcaFalsa(a, o);
+    assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'nao-paciente');
+    assert.equal(a.publicas.length, 1);
+    assert.equal(a.notas.length, 1, JSON.stringify(o));
+    assert.match(a.notas[0]!.texto, /marcação ficou incompleta/);
+    assert.match(a.notas[0]!.texto, /nao-paciente/);
+  }
+});
+
+test('NÃO-PACIENTE: se a frase não sair (Chatwoot recusou), a conversa é marcada do mesmo jeito', async () => {
+  const a = portas({ estado: 'ligado', sofia: { resposta: FRASE_DO_FORNECEDOR, naoPaciente: 'fornecedor' } });
+  const f = comMarcaFalsa(a);
+  a.p.publica = async () => {
+    throw new Error('Chatwoot 500');
+  };
+  assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'nao-paciente');
+  assert.equal(f.marcas.length, 1);
+});
+
+test('NÃO-PACIENTE no SECO: não envia, não marca, nada escrito além da nota privada', async () => {
+  const a = portas({ estado: 'seco', sofia: { resposta: FRASE_DO_FORNECEDOR, naoPaciente: 'fornecedor' } });
+  const f = comMarcaFalsa(a);
+  await rodarSofia(M, a.p, novaMemoriaDaIa());
+  assert.deepEqual(a.publicas, []);
+  assert.deepEqual(f.marcas, [], 'o seco nunca marca');
+});
+
 test('LIGADO: se o paciente escreveu de novo enquanto a Sofia pensava, a resposta é descartada (a próxima rodada responde)', async () => {
   const a = portas({ estado: 'ligado', depois: [msg(0, 'oi, quanto custa?'), msg(0, 'e tem desconto?')] });
   assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'mudou');

@@ -1,3 +1,4 @@
+import { textoDoNaoPaciente, tiposNaoPacienteLigado } from '../lib/nao-paciente-tipos.js';
 import { AIMessage, type BaseMessage, HumanMessage, RemoveMessage, SystemMessage } from '@langchain/core/messages';
 import type { OpcoesDoGrafo } from '../simulacao/ambiente.js';
 import { emSimulacao } from '../simulacao/contexto.js';
@@ -52,6 +53,7 @@ import {
   INSTRUCAO_REFAZER_SEM_NOME,
   pararDePedirNome,
   marcouCandidatoNoTurno,
+  naoPacienteMarcadoNoTurno,
   pedeNome,
   travaDaResposta,
 } from './repeticao.js';
@@ -2147,11 +2149,25 @@ export async function buildAgentGraph(
         }
       }
 
+      // NÃO-PACIENTE marcado neste turno (fornecedor/equipe): o texto sai do CÓDIGO, nunca do modelo. Fornecedor = a frase fixa aprovada pelo João;
+      // equipe = nada (decision vazia: o webhook não envia). O tipo `curriculo` segue com a frase do modelo, como sempre. Só vale onde a chave está ligada.
+      let decisaoFinal = guard.text;
+      const naoPacienteDoTurno = tiposNaoPacienteLigado(unit.slug) ? naoPacienteMarcadoNoTurno(nonSystemMessages) : null;
+      if (naoPacienteDoTurno === 'fornecedor' || naoPacienteDoTurno === 'equipe') {
+        decisaoFinal = textoDoNaoPaciente(naoPacienteDoTurno, guard.text);
+        textoDoCodigo = true;
+        await recorder.step({
+          kind: 'THINKING',
+          title: naoPacienteDoTurno === 'fornecedor' ? '🚫 Fornecedor marcado — saiu a frase fixa (texto do código)' : '🚫 Equipe marcada — a Sofia não responde (texto vazio, por código)',
+          payload: { tipo: naoPacienteDoTurno, original: guard.text, final: decisaoFinal },
+        });
+      }
+
       // resposta do modelo (não do passe de alerta nem texto fixo do código): o `validar` pode conferir
       paraValidar.pular = respostaFixa || passouPorSinal || textoDoCodigo;
       return {
         messages: [response],
-        decision: guard.text,
+        decision: decisaoFinal,
         // o que o modelo declarou em `responder`: o `validar` só o usa se o texto final ainda for a própria mensagem
         // Sempre que a chave está ligada: a declaração desta volta SUBSTITUI a da volta anterior do mesmo turno (volta do `validar` em texto puro,
         // ou texto trocado por uma trava, não pode herdar a declaração da resposta que saiu) — `resposta: undefined` apaga no `mesclarFatos`.

@@ -118,3 +118,128 @@ test('a ferramenta está no DEFAULT_TOOLS do console (liga/desliga por unidade) 
   assert.equal(t.description, DEFAULT_TOOL_DESCRIPTIONS.marcar_nao_paciente, 'cópia diferente sobrescreveria a de tools.ts e levaria as travas de "quando NÃO usar"');
   assert.match(t.description, /trabalho em laboratório/);
 });
+
+// ── fornecedor e equipe (08/12/2026): só onde a chave `nao-paciente-tipos` está ligada ──────────────────────────────────────────────────────────
+const PILOTA = { ...unit, slug: 'doutor-hernia-taubate' } as unknown as Unit;
+const CAXIAS = { ...unit, slug: 'doutor-hernia-caxias' } as unknown as Unit;
+const invocar = (t: unknown, a: unknown) => (t as { invoke: (a: unknown) => Promise<unknown> }).invoke(a);
+
+async function comChave<T>(valor: string | undefined, fn: () => Promise<T> | T): Promise<T> {
+  const antes = process.env.NAO_PACIENTE_TIPOS_SLUGS;
+  if (valor === undefined) delete process.env.NAO_PACIENTE_TIPOS_SLUGS;
+  else process.env.NAO_PACIENTE_TIPOS_SLUGS = valor;
+  try {
+    return await fn();
+  } finally {
+    if (antes === undefined) delete process.env.NAO_PACIENTE_TIPOS_SLUGS;
+    else process.env.NAO_PACIENTE_TIPOS_SLUGS = antes;
+  }
+}
+
+test('SEM a chave: o esquema e a descrição ficam como eram (só «curriculo»); fornecedor/equipe nem passam pelo esquema', async () => {
+  await comChave(undefined, async () => {
+    const t = buildTools({ recorder, kommo, pausedFieldId: 5, unit: PILOTA }).find((x) => x.name === 'marcar_nao_paciente')!;
+    const { DEFAULT_TOOL_DESCRIPTIONS } = await import('./tools.js');
+    assert.equal(t.description, DEFAULT_TOOL_DESCRIPTIONS.marcar_nao_paciente, 'a descrição de antes, byte a byte');
+    await assert.rejects(() => invocar(t, { leadId: 42, tipo: 'fornecedor' }));
+    await assert.rejects(() => invocar(t, { leadId: 42, tipo: 'equipe' }));
+  });
+});
+
+test('COM a chave numa pilota: fornecedor marca com etiqueta FORNECEDOR e a ferramenta manda a frase fixa; equipe marca e manda NÃO responder', async () => {
+  await comChave('doutor-hernia-taubate', async () => {
+    const paradas: string[] = [];
+    const etiquetasPostas: string[][] = [];
+    const conv = (prisma as unknown as { conversation: { updateMany: (a: { data: { followUpStoppedReason: string } }) => Promise<{ count: number }> } }).conversation;
+    const antes = conv.updateMany;
+    conv.updateMany = async (a) => {
+      paradas.push(a.data.followUpStoppedReason);
+      return { count: 1 };
+    };
+    const k = { ...kommo, addTag: async (a: { tags: string[] }) => void etiquetasPostas.push(a.tags), tagsDoLead: async () => ['FORNECEDOR', 'EQUIPE', 'NO_FOLLOW_UP'] } as unknown as KommoClient;
+    try {
+      const t = buildTools({ recorder, kommo: k, pausedFieldId: 5, unit: PILOTA }).find((x) => x.name === 'marcar_nao_paciente')!;
+      assert.match(t.description, /fornecedor/);
+      assert.match(t.description, /trabalho em pé o dia todo e minha coluna dói/, 'o exemplo de PACIENTE está na descrição');
+      movido = null;
+      const f = String(await invocar(t, { leadId: 42, tipo: 'fornecedor' }));
+      // a conta de mentira só tem a opção de motivo do currículo: o motivo NÃO é gravado em lugar nenhum (PARCIAL) — nunca o de currículo no lugar
+      assert.match(f, /^(OK|PARCIAL) \[tipo:fornecedor\]/);
+      assert.equal((movido as { campos?: unknown } | null)?.campos, undefined, 'não grava o motivo «currículo» no cartão de fornecedor');
+      assert.ok(f.includes('Obrigada pelo contato! Vou passar para a gestão da clínica.'));
+      assert.deepEqual(etiquetasPostas[0], ['FORNECEDOR', 'NO_FOLLOW_UP']);
+      assert.deepEqual(paradas, ['não é paciente (fornecedor)']);
+      const e = String(await invocar(t, { leadId: 43, tipo: 'equipe' }));
+      assert.match(e, /^(OK|PARCIAL) \[tipo:equipe\]/);
+      assert.match(e, /NÃO escreva/);
+      assert.deepEqual(etiquetasPostas[1], ['EQUIPE', 'NO_FOLLOW_UP']);
+      assert.deepEqual(paradas, ['não é paciente (fornecedor)', 'não é paciente (equipe)']);
+    } finally {
+      conv.updateMany = antes;
+    }
+  });
+});
+
+test('COM a chave, mas em Caxias (ou unidade fora da lista): a ferramenta só conhece «curriculo», nem com «*»', async () => {
+  await comChave('*', async () => {
+    const t = buildTools({ recorder, kommo, pausedFieldId: 5, unit: CAXIAS }).find((x) => x.name === 'marcar_nao_paciente')!;
+    await assert.rejects(() => invocar(t, { leadId: 42, tipo: 'fornecedor' }));
+    const ok = String(await invocar(t, { leadId: 42, tipo: 'curriculo' }));
+    assert.match(ok, /^OK/);
+    assert.ok(!renderNaoPaciente(CAXIAS).includes('FORNECEDOR, VENDEDOR'), 'o prompt de Caxias não ganha nada');
+  });
+});
+
+test('o RECUSADO vale para os tipos novos: cartão com consulta futura não vira fornecedor nem equipe', async () => {
+  await comChave('doutor-hernia-taubate', async () => {
+    const futuro = { ...kommo, getLead: async (id: number) => ({ id, name: 'Joana', status_id: 1, pipeline_id: 100, _embedded: { tags: [{ name: 'Quente' }] }, custom_fields_values: [] }) } as unknown as KommoClient;
+    escritas = [];
+    const t = buildTools({ recorder, kommo: futuro, pausedFieldId: 5, unit: PILOTA }).find((x) => x.name === 'marcar_nao_paciente')!;
+    for (const tipo of ['fornecedor', 'equipe']) {
+      const r = String(await invocar(t, { leadId: 42, tipo }));
+      assert.match(r, /^RECUSADO/, tipo);
+    }
+    assert.deepEqual(escritas, [], 'nada foi escrito');
+  });
+});
+
+test('o prompt: sem a chave é byte a byte o de antes; com a chave ganha fornecedor/equipe E os exemplos que separam paciente de não-paciente', async () => {
+  const antes = renderNaoPaciente();
+  assert.equal(renderNaoPaciente(PILOTA), antes, 'sem a chave (env vazio) a pilota não muda um byte');
+  await comChave('doutor-hernia-taubate', () => {
+    const com = renderNaoPaciente(PILOTA);
+    assert.notEqual(com, antes);
+    assert.match(com, /marcar_nao_paciente\(\{ tipo: "fornecedor" \}\)/);
+    assert.match(com, /marcar_nao_paciente\(\{ tipo: "equipe" \}\)/);
+    assert.ok(com.includes('Obrigada pelo contato! Vou passar para a gestão da clínica.'), 'a frase exata que o João aprovou');
+    // os exemplos: representante/vendedor = fornecedor; trabalho citado dentro de um pedido de atendimento = PACIENTE
+    assert.match(com, /sou representante da empresa X/);
+    assert.match(com, /O QUE É PACIENTE \(nunca chame a ferramenta\)/);
+    assert.match(com, /trabalho em pé o dia todo e minha coluna dói/);
+    assert.match(com, /sou vendedor e vivo dirigindo, tenho hérnia de disco/);
+    // o candidato a vaga continua no começo, com a regra de sempre
+    assert.match(com, /CANDIDATO A VAGA/);
+    assert.match(com, /marcar_nao_paciente\(\{ tipo: "curriculo" \}\)/);
+    assert.ok(!/Fornecedor, agência, propaganda e funcionário da clínica NÃO são tratados por esta regra/.test(com));
+    // nos 3 modos de prompt a regra chega
+    for (const u of [PILOTA, { ...PILOTA, singlePromptMode: true, systemPrompt: 'Prompt à mão.' } as unknown as Unit]) {
+      assert.match(composeSystemPrompt({ unit: u }), /FORNECEDOR, VENDEDOR/);
+      assert.match(composeSystemPromptParts({ unit: u }).cacheable, /FORNECEDOR, VENDEDOR/);
+    }
+    assert.match(composeFlattenedPrompt({ unit: PILOTA }), /FORNECEDOR, VENDEDOR/);
+  });
+});
+
+test('o tipo marcado NO TURNO: fornecedor, equipe e candidato; RECUSADO, ERRO e turno velho não contam', async () => {
+  const { HumanMessage, AIMessage, ToolMessage } = await import('@langchain/core/messages');
+  const { naoPacienteMarcadoNoTurno } = await import('./repeticao.js');
+  const tool = (content: string) => new ToolMessage({ content, tool_call_id: 'c1', name: 'marcar_nao_paciente' });
+  const turno = (content: string) => [new HumanMessage('oi'), new AIMessage({ content: '', tool_calls: [{ id: 'c1', name: 'marcar_nao_paciente', args: {} }] }), tool(content)];
+  assert.equal(naoPacienteMarcadoNoTurno(turno('OK [tipo:fornecedor] — conversa marcada')), 'fornecedor');
+  assert.equal(naoPacienteMarcadoNoTurno(turno('PARCIAL [tipo:equipe] — a equipe termina à mão')), 'equipe');
+  assert.equal(naoPacienteMarcadoNoTurno(turno('OK [tipo:curriculo] — candidato')), 'curriculo');
+  assert.equal(naoPacienteMarcadoNoTurno(turno('OK — candidato marcado')), 'curriculo', 'o texto antigo, sem tipo, é currículo');
+  assert.equal(naoPacienteMarcadoNoTurno(turno('RECUSADO: tem consulta')), null);
+  assert.equal(naoPacienteMarcadoNoTurno(turno('ERRO — nada foi marcado')), null);
+  assert.equal(naoPacienteMarcadoNoTurno([...turno('OK [tipo:equipe] — x'), new AIMessage('ok'), new HumanMessage('e a consulta?')]), null, 'turno anterior');
+});

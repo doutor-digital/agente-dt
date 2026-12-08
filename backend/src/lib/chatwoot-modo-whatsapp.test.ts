@@ -805,14 +805,17 @@ test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas
   // o único «escrever» na tela é o texto de confirmação NA CAIXA (execCommand insertText, uma vez, só com a caixa vazia); nunca clica em enviar por conta própria além do Enter da pessoa
   assert.equal((JS.match(/execCommand\(/g) ?? []).length, 1);
   assert.ok(JS.includes("document.execCommand('insertText', false, texto)"));
-  // a ÚNICA rede é o cwApi (API do próprio Chatwoot, mesmo endereço, sessão da pessoa) e as ÚNICAS escritas são custom_attributes da conversa (etapa, motivo, «não veio»)
+  // a ÚNICA rede é o cwApi (API do próprio Chatwoot, mesmo endereço, sessão da pessoa). As escritas são: custom_attributes da conversa (etapa, motivo, «não veio») e, SÓ no «Não é paciente»
+  // (menu Etapa), as etiquetas da conversa e tirá-la da lista aberta (toggle_status resolved/open: o Desfazer reabre)
   assert.equal((JS.match(/fetch\(/g) ?? []).length, 1, 'um só ponto de rede');
   assert.ok(JS.includes("return fetch('/api/v1/accounts/' + c + '/' + caminho,"));
   const posts = JS.match(/cwApi\('POST'[^;]*;/g) ?? [];
   const pastaPosts = posts.filter((x) => x.includes("'custom_filters'"));
   assert.equal(pastaPosts.length, 1, 'a única escrita nova: criar a pasta «WhatsApp» do canal (só a aparência WhatsApp Web, só se ela não existe)');
-  assert.ok(posts.length >= 3 && posts.every((x) => x.includes("'/custom_attributes'") || x.includes("'custom_filters'")), 'só POST em custom_attributes e na pasta');
-  assert.ok(!/cwApi\('(PUT|PATCH|DELETE)'/.test(JS) && !/toggle_status|assignments|\/messages|\/labels|\/contacts/.test(JS), 'nunca envia mensagem, resolve, atribui nem mexe em contato/etiqueta');
+  assert.ok(posts.length >= 3 && posts.every((x) => /'\/(custom_attributes|labels|toggle_status)'/.test(x) || x.includes("'custom_filters'")), 'só POST em custom_attributes, na pasta e (só no «Não é paciente») em labels e toggle_status');
+  assert.ok(!/cwApi\('(PUT|PATCH|DELETE)'/.test(JS) && !/assignments|\/messages|\/contacts/.test(JS), 'nunca envia mensagem, atribui nem mexe em contato');
+  assert.equal((JS.match(/toggle_status/g) ?? []).length, 2, 'resolver e reabrir (o Desfazer), só no «Não é paciente»');
+  assert.equal((JS.match(/\/labels'/g) ?? []).length, 2, 'pôr as etiquetas e tirá-las (o Desfazer), só no «Não é paciente»');
   const escutas = [...JS.matchAll(/document\.addEventListener\('(\w+)'/g)].map((m) => m[1]);
   assert.deepEqual(escutas, ['keydown', 'keydown', 'click', 'click', 'click', 'mouseover', 'mouseout', 'focusin', 'focusout', 'scroll'], 'escutas: teclado (nota/janela de tarefas e atalhos), clique (barra, nota, janela de tarefas, «!» da mensagem que não saiu), mouse/foco (só a dica do ícone) e rolagem');
   const escritas = JS.match(/\.dispatch\([^;]*;/g) ?? [];
@@ -1806,7 +1809,7 @@ test('ETAPA: «Veio» grava só custom_attributes.etapa = Compareceu pela API, c
   etapaNo(n).firstChild!.click();
   await esperar();
   assert.equal(etapaNo(n).firstChild!.getAttribute('aria-expanded'), 'true');
-  assert.deepEqual(itens(n).map(rotuloDe), ['Agendou', 'Veio', 'Fechou', 'Perdido'], 'só as etapas que o CRM tem (Compareceu, Agendado, Fechou, Perdido existem nas opções)');
+  assert.deepEqual(itens(n).map(rotuloDe), ['Agendou', 'Veio', 'Fechou', 'Perdido', 'Não é paciente'], 'só as etapas que o CRM tem (Compareceu, Agendado, Fechou, Perdido existem nas opções) e, no fim, «Não é paciente»');
   assert.equal(itens(n)[0]!.hasAttribute('data-on'), true, 'a atual vem marcada');
   itens(n)[1]!.click();
   await esperar();
@@ -1927,6 +1930,155 @@ test('ETAPA: Esc fecha o menu (e devolve o foco ao botão); clicar fora também;
   passar(n);
   assert.equal(etapaNo(n).lastChild!.hidden, true, 'trocou de conversa: o menu fecha');
   assert.equal(srv.chamadas.filter((c) => c.metodo === 'POST').length, 0);
+});
+
+// ── «Não é paciente» no menu Etapa: etiquetas, etapa «Perdido» (+ motivo da conta), sai da lista aberta; Desfazer volta tudo ──────────────────────────────
+function servidorNp(atributos: Record<string, unknown>, etiquetas: string[] = [], falhar?: (c: Chamada) => number | null) {
+  const chamadas: Chamada[] = [];
+  const estado = { atributos: { ...atributos }, etiquetas: [...etiquetas], status: 'open' };
+  const defs = [
+    { attribute_key: 'etapa', attribute_values: ['Novo lead', 'Agendado', 'Compareceu', 'Fechou', 'Perdido'] },
+    { attribute_key: 'motivo_nao_agendamento', attribute_values: ['Preço', 'Currículo', 'Fornecedor/propaganda'] },
+  ];
+  const fetchFalso = (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => {
+    const c: Chamada = { url, metodo: init.method ?? 'GET', cabecalhos: init.headers ?? {}, corpo: init.body ? JSON.parse(init.body) : null };
+    chamadas.push(c);
+    const erro = falhar?.(c);
+    const resp = (status: number, json: unknown) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(json) });
+    if (erro) return resp(erro, {});
+    if (url.includes('/custom_attribute_definitions')) return resp(200, defs);
+    if (c.metodo === 'GET') return resp(200, { id: 3, custom_attributes: { ...estado.atributos }, labels: [...estado.etiquetas], status: estado.status });
+    if (url.endsWith('/conversations/3/custom_attributes')) { estado.atributos = { ...(c.corpo as { custom_attributes: Record<string, unknown> }).custom_attributes }; return resp(200, {}); }
+    if (url.endsWith('/conversations/3/labels')) { estado.etiquetas = [...(c.corpo as { labels: string[] }).labels]; return resp(200, { payload: estado.etiquetas }); }
+    if (url.endsWith('/conversations/3/toggle_status')) { estado.status = (c.corpo as { status: string }).status; return resp(200, {}); }
+    return resp(404, {});
+  };
+  return { chamadas, estado, fetchFalso };
+}
+function montarNp(atributos: Record<string, unknown>, etiquetas: string[] = [], falhar?: (c: Chamada) => number | null) {
+  const srv = servidorNp(atributos, etiquetas, falhar);
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aba: true, atributos, fetch: srv.fetchFalso, cookie: COOKIE_CW, timers: true });
+  rodar(JS, n);
+  return { n, srv };
+}
+const itemNp = (n: ReturnType<typeof navegador>) => itens(n).find((x) => x.hasAttribute('data-nao-paciente'))!;
+
+test('NÃO É PACIENTE: o item fica no fim do menu Etapa (sem botão novo) e abre «Quem é esta pessoa?» com 3 tipos e «Voltar»', async () => {
+  const { n, srv } = montarNp({ etapa: 'Novo lead' });
+  etapaNo(n).firstChild!.click();
+  await esperar();
+  assert.equal(rotuloDe(itemNp(n)), 'Não é paciente');
+  assert.equal(itens(n).at(-1), itemNp(n), 'no fim');
+  assert.equal(n.body.filhos.filter((b) => b.getAttribute('data-dd-wa-etapa') === '1').length, 1, 'continua um botão só');
+  itemNp(n).click();
+  await esperar();
+  assert.deepEqual(itens(n).map(rotuloDe), ['Candidato a vaga', 'Equipe da clínica', 'Fornecedor ou vendedor', '← Voltar']);
+  assert.deepEqual(itens(n).slice(0, 3).map((x) => x.getAttribute('data-tipo-np')), ['curriculo', 'equipe', 'fornecedor']);
+  itens(n)[3]!.click();
+  await esperar();
+  assert.equal(rotuloDe(itens(n)[0]!), 'Agendou', 'Voltar leva ao menu de etapas');
+  assert.equal(srv.chamadas.filter((c) => c.metodo === 'POST').length, 0, 'abrir e voltar não grava nada');
+});
+
+test('NÃO É PACIENTE (candidato): etiquetas ANTES da etapa, motivo «Currículo», e a conversa sai da lista aberta; as outras etiquetas e atributos ficam', async () => {
+  const { n, srv } = montarNp({ etapa: 'Novo lead', qualificacao: 'Morno' }, ['anuncio']);
+  etapaNo(n).firstChild!.click(); await esperar();
+  itemNp(n).click(); await esperar();
+  itens(n)[0]!.click(); await esperar();
+  const posts = srv.chamadas.filter((c) => c.metodo === 'POST');
+  assert.deepEqual(posts.map((c) => c.url.replace('/api/v1/accounts/4/conversations/3', '')), ['/labels', '/custom_attributes', '/toggle_status'], 'a ordem: etiquetas, etapa, resolver');
+  assert.deepEqual(posts[0]!.corpo, { labels: ['anuncio', 'nao-paciente', 'curriculo'] }, 'a lista COMPLETA: o Chatwoot troca tudo');
+  assert.deepEqual(posts[1]!.corpo, { custom_attributes: { etapa: 'Perdido', qualificacao: 'Morno', motivo_nao_agendamento: 'Currículo' } });
+  assert.deepEqual(posts[2]!.corpo, { status: 'resolved' });
+  assert.equal(posts[0]!.cabecalhos['access-token'], 'tk', 'a sessão da própria pessoa');
+  assert.deepEqual(srv.estado.etiquetas, ['anuncio', 'nao-paciente', 'curriculo']);
+  assert.equal(srv.estado.status, 'resolved');
+  assert.equal(etapaNo(n).firstChild!.filhos[1]!.textContent, ': Perdido');
+  assert.equal(desfazerNo(n).hidden, false);
+  assert.equal(desfazerNo(n).firstChild!.filhos[0]!.textContent, 'Não é paciente: ');
+});
+
+test('NÃO É PACIENTE (fornecedor): a conversa FICA aberta — a gestão precisa ler; etiqueta «fornecedor» e motivo da conta', async () => {
+  const { n, srv } = montarNp({ etapa: 'Novo lead' });
+  etapaNo(n).firstChild!.click(); await esperar();
+  itemNp(n).click(); await esperar();
+  itens(n)[2]!.click(); await esperar();
+  assert.deepEqual(srv.estado.etiquetas, ['nao-paciente', 'fornecedor']);
+  assert.equal(srv.estado.atributos.motivo_nao_agendamento, 'Fornecedor/propaganda');
+  assert.equal(srv.estado.status, 'open', 'fornecedor não sai da lista');
+  assert.equal(srv.chamadas.filter((c) => c.url.endsWith('/toggle_status')).length, 0);
+});
+
+test('NÃO É PACIENTE (equipe): a conta ainda não tem o motivo «Equipe» → vai a «Perdido» sem motivo (nada inventado) e sai da lista', async () => {
+  const { n, srv } = montarNp({ etapa: 'Novo lead' });
+  etapaNo(n).firstChild!.click(); await esperar();
+  itemNp(n).click(); await esperar();
+  itens(n)[1]!.click(); await esperar();
+  assert.deepEqual(srv.estado.etiquetas, ['nao-paciente', 'equipe']);
+  assert.deepEqual(srv.estado.atributos, { etapa: 'Perdido' });
+  assert.equal(srv.estado.status, 'resolved');
+});
+
+test('NÃO É PACIENTE: o motivo que a atendente já tinha posto não é trocado', async () => {
+  const { n, srv } = montarNp({ etapa: 'Frio', motivo_nao_agendamento: 'Preço' });
+  etapaNo(n).firstChild!.click(); await esperar();
+  itemNp(n).click(); await esperar();
+  itens(n)[0]!.click(); await esperar();
+  assert.equal(srv.estado.atributos.motivo_nao_agendamento, 'Preço');
+  assert.equal(srv.estado.atributos.etapa, 'Perdido');
+});
+
+test('NÃO É PACIENTE: DESFAZER reabre, tira SÓ as etiquetas que ele pôs e devolve a etapa de antes (sem apagar o que mudou no meio)', async () => {
+  const { n, srv } = montarNp({ etapa: 'Novo lead' }, ['anuncio']);
+  etapaNo(n).firstChild!.click(); await esperar();
+  itemNp(n).click(); await esperar();
+  itens(n)[0]!.click(); await esperar();
+  srv.estado.etiquetas.push('quente'); // alguém etiquetou no meio
+  desfazerNo(n).filhos[1]!.click(); await esperar();
+  assert.deepEqual(srv.estado.etiquetas, ['anuncio', 'quente']);
+  assert.equal(srv.estado.status, 'open');
+  assert.equal(srv.estado.atributos.etapa, 'Novo lead');
+  assert.ok(!('motivo_nao_agendamento' in srv.estado.atributos), 'o motivo que ele pôs sai também');
+  assert.equal(avisoNo(n).textContent, 'Desfeito.');
+});
+
+test('NÃO É PACIENTE: se já tinha a etiqueta «nao-paciente» o Desfazer não a tira', async () => {
+  const { n, srv } = montarNp({ etapa: 'Novo lead' }, ['nao-paciente']);
+  etapaNo(n).firstChild!.click(); await esperar();
+  itemNp(n).click(); await esperar();
+  itens(n)[1]!.click(); await esperar();
+  desfazerNo(n).filhos[1]!.click(); await esperar();
+  assert.deepEqual(srv.estado.etiquetas, ['nao-paciente'], 'só o «equipe» sai: o resto já era dela');
+});
+
+test('NÃO É PACIENTE: falha nas etiquetas = NADA mexe (a etapa não anda sem a etiqueta) e avisa', async () => {
+  const { n, srv } = montarNp({ etapa: 'Novo lead' }, [], (c) => (c.url.endsWith('/labels') && c.metodo === 'POST' ? 500 : null));
+  etapaNo(n).firstChild!.click(); await esperar();
+  itemNp(n).click(); await esperar();
+  itens(n)[0]!.click(); await esperar();
+  assert.equal(srv.chamadas.filter((c) => c.metodo === 'POST' && !c.url.endsWith('/labels')).length, 0, 'sem etapa nem resolver');
+  assert.deepEqual(srv.estado.atributos, { etapa: 'Novo lead' });
+  assert.match(avisoNo(n).textContent, /Não consegui gravar agora/);
+  assert.equal(desfazerNo(n)?.hidden ?? true, true, 'nada a desfazer');
+});
+
+test('NÃO É PACIENTE: falha ao resolver avisa, mantém a marca e o Desfazer desfaz o que foi feito', async () => {
+  const { n, srv } = montarNp({ etapa: 'Novo lead' }, [], (c) => (c.url.endsWith('/toggle_status') ? 500 : null));
+  etapaNo(n).firstChild!.click(); await esperar();
+  itemNp(n).click(); await esperar();
+  itens(n)[0]!.click(); await esperar();
+  assert.deepEqual(srv.estado.etiquetas, ['nao-paciente', 'curriculo']);
+  assert.match(avisoNo(n).textContent, /não consegui tirar a conversa da lista/);
+  assert.equal(desfazerNo(n).hidden, false);
+});
+
+test('NÃO É PACIENTE: o item não aparece se a conta não tem a etapa «Perdido»', async () => {
+  const srv = servidorNp({ etapa: 'Novo lead' });
+  const f = (url: string, init: any) => (url.includes('/custom_attribute_definitions') ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve([{ attribute_key: 'etapa', attribute_values: ['Novo lead', 'Agendado'] }]) }) : srv.fetchFalso(url, init));
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aba: true, atributos: { etapa: 'Novo lead' }, fetch: f, cookie: COOKIE_CW, timers: true });
+  rodar(JS, n);
+  etapaNo(n).firstChild!.click(); await esperar();
+  assert.equal(itens(n).some((x) => x.hasAttribute('data-nao-paciente')), false);
 });
 
 test('ETAPA (CSS): botão de 34 px à esquerda do «Tarefas» pelas variáveis, menu com itens de 44 px, foco visível, barra de desfazer escura com 8 s e sem animar para quem pede menos movimento', () => {

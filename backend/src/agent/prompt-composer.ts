@@ -39,6 +39,7 @@ import { consumirNaoEntregueDetalhe, renderEntregaFalha } from './entrega-falha.
 import { dataLocalISO, dataPorExtenso, ehFeriadoNacional, renderAgoraDoTurno, renderCalendario } from '../lib/feriados.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { semNomeDeProfissional } from '../lib/nome-do-profissional.js';
+import { tiposNaoPacienteLigado } from '../lib/nao-paciente-tipos.js';
 import { modeloDaConfirmacao, modeloParaOPrompt } from './confirmacao-padrao.js';
 import {
   agoraLocalISO,
@@ -492,7 +493,8 @@ function renderReacaoEElogio(): string {
  * diz QUANDO chamar e o que dizer. Fornecedor, agência, propaganda e funcionário NÃO entram: seguem o prompt da unidade.
  * Vai também para quem escreveu o prompt inteiro (`singlePromptMode`), ao lado do bloco da rede.
  */
-export function renderNaoPaciente(): string {
+export function renderNaoPaciente(unit?: { slug: string } | null): string {
+  const tipos = tiposNaoPacienteLigado(unit?.slug);
   return xmlBlock('nao_paciente', `CANDIDATO A VAGA (vale para toda unidade, e vence qualquer instrução da unidade sobre candidatos).
 Se quem escreve quer TRABALHAR na clínica — pergunta de vaga, emprego ou "estão contratando?", manda o próprio currículo (PDF ou foto
 de um currículo), manda um vídeo de apresentação para a vaga ou diz que vai deixar o currículo —, faça nesta ordem:
@@ -506,8 +508,20 @@ NÃO chame quando a pessoa só MENCIONA o trabalho dela dentro de uma conversa d
 estou com dor", "sou fisioterapeuta"): isso é paciente, siga o atendimento normal. Exame, laudo, ressonância, receita, foto ou vídeo da
 dor ou da limitação de movimento são de PACIENTE, nunca currículo. Se não estiver claro se ela quer vaga ou atendimento, NÃO chame:
 pergunte em uma frase como pode ajudar. Se a ferramenta responder RECUSADO ou ERRO, nada foi marcado: ignore esta regra e atenda normalmente (com a pergunta final de sempre).
-Fornecedor, agência, propaganda e funcionário da clínica NÃO são tratados por esta regra: sigam as instruções da unidade.`);
+${tipos ? TEXTO_NAO_PACIENTE_FORNECEDOR_E_EQUIPE : 'Fornecedor, agência, propaganda e funcionário da clínica NÃO são tratados por esta regra: sigam as instruções da unidade.'}`);
 }
+
+/**
+ * Os dois tipos novos (08/12/2026), só onde a chave `nao-paciente-tipos` está ligada (3 pilotas + Parauapebas). O que separa quem é e quem não é
+ * não-paciente está nos EXEMPLOS: «trabalho em pé o dia todo e minha coluna dói» é PACIENTE; «sou representante da empresa X» é fornecedor.
+ */
+export const TEXTO_NAO_PACIENTE_FORNECEDOR_E_EQUIPE = `FORNECEDOR, VENDEDOR, AGÊNCIA, BANCO (nesta unidade, além do currículo):
+Se quem escreve quer VENDER ou OFERECER algo À CLÍNICA — «sou representante da empresa X», «vendemos/oferecemos Y» (sistema, tráfego pago, marketing, equipamento, maquininha, crédito, seguro, plano), agência de marketing, gerente de banco ou de conta, «quero falar com o responsável/o gestor/o dono» para apresentar proposta, parceria ou serviço —, faça nesta ordem:
+1) chame marcar_nao_paciente({ tipo: "fornecedor" });
+2) responda EXATAMENTE a frase que a ferramenta mandar («Obrigada pelo contato! Vou passar para a gestão da clínica.»), sem acrescentar nada, sem pergunta no fim, sem falar de consulta, preço ou horário. Depois disso a conversa fica com a gestão e você não responde mais.
+FUNCIONÁRIO / EQUIPE (nesta unidade):
+Se a própria pessoa diz que TRABALHA NA CLÍNICA ou na rede («sou da recepção», «sou fisioterapeuta daqui da unidade», «a Dra. me pediu», fala de escala, plantão, turno, folga, atestado ou material de trabalho dela) e a mensagem é sobre o trabalho dela, chame marcar_nao_paciente({ tipo: "equipe" }) e NÃO escreva nenhuma resposta (nem «ok», nem emoji). Só marque se a pessoa deixou claro que é da casa: nome parecido com o de alguém da equipe NÃO basta.
+O QUE É PACIENTE (nunca chame a ferramenta): quem só MENCIONA a profissão dentro de um pedido de atendimento — «trabalho em pé o dia todo e minha coluna dói», «sou vendedor e vivo dirigindo, tenho hérnia de disco», «sou fisioterapeuta e estou com dor lombar», «sou representante comercial, viajo muito e preciso marcar uma avaliação». O critério é o PEDIDO: quem quer atendimento para si ou para a família (consulta, preço, horário, plano de saúde, exame, dor) é paciente, qualquer que seja o emprego. Candidato pede vaga; fornecedor oferece algo à clínica; equipe fala do trabalho dela. Na dúvida, NÃO chame: pergunte em uma frase como pode ajudar.`;
 
 /**
  * Áudio do paciente (Caxias, lead 2823748, 13/11/2026: "A transcrição do áudio veio bem genérica… Vou pedir pra ele mesmo me contar"
@@ -2753,7 +2767,7 @@ export function composeFlattenedPrompt(input: ComposeInput): string {
   blocks.push(renderRulesGlobal(unit));
   blocks.push(renderRegraDeAudio());
   blocks.push(renderReacaoEElogio());
-  blocks.push(renderNaoPaciente());
+  blocks.push(renderNaoPaciente(unit));
   blocks.push(xmlBlock('calendario', renderCalendario(new Date(), fusoDaUnidade(unit))));
 
   const featureBlocks = [
@@ -2865,7 +2879,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     // Fato da rede e quem atende — valem também para quem escreveu o prompt inteiro à mão.
     const redeSingle = renderDoutorHernia(unit, input.redeDeUnidades);
     if (redeSingle) single.push(redeSingle);
-    single.push(renderNaoPaciente());
+    single.push(renderNaoPaciente(unit));
     if (leadId && Number.isFinite(leadId) && leadId > 0) {
       pushVS(renderConversationContext(leadId, telefone));
     }
@@ -2916,7 +2930,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   blocks.push(renderRulesGlobal(unit));
   blocks.push(renderRegraDeAudio());
   blocks.push(renderReacaoEElogio());
-  blocks.push(renderNaoPaciente());
+  blocks.push(renderNaoPaciente(unit));
   blocks.push(xmlBlock('calendario', renderCalendario(input.agora ?? new Date(), fusoDaUnidade(unit))));
 
   const featureBlocks = [
@@ -3136,7 +3150,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
     const semAgenda = renderSemAgenda(unit);
     // As chaves de conversa curta (conversa-direta.ts) logo depois do prompt escrito à mão, para valerem mais que ele.
     return {
-      cacheable: [(customBase ?? '').trim(), renderConversaDiretaDaUnidade(unit), redeBlock, renderNaoPaciente(), xmlBlock('identidade_da_ia', renderIdentidadeIA(unit))].filter(Boolean).join('\n\n'),
+      cacheable: [(customBase ?? '').trim(), renderConversaDiretaDaUnidade(unit), redeBlock, renderNaoPaciente(unit), xmlBlock('identidade_da_ia', renderIdentidadeIA(unit))].filter(Boolean).join('\n\n'),
       dynamic: [...porUnidade, ...(semAgenda ? [semAgenda] : []), ...dynamic].join('\n\n'),
     };
   }
@@ -3149,7 +3163,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   cache.push(renderRulesGlobal(unit));
   cache.push(renderRegraDeAudio());
   cache.push(renderReacaoEElogio());
-  cache.push(renderNaoPaciente());
+  cache.push(renderNaoPaciente(unit));
 
   const featureBlocks = [
     renderCollectName(unit),

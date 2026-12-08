@@ -67,6 +67,8 @@ import { registrarSimulacao } from './so-no-papel.js';
 import { fusoDaUnidade } from './fuso.js';
 import { ID_PRECO_UNICO, textoDosValores, valoresForaDaConfiguracao } from './chatwoot-preco-unico.js';
 import type { SandboxAction, rodarTesteDaSofia } from '../controllers/playground.controller.js';
+import { ETIQUETA_NAO_PACIENTE, FRASE_FORNECEDOR, PERFIL_DO_TIPO, TIPOS_NAO_PACIENTE, textoDoNaoPaciente, tiposNaoPacienteLigado, type TipoNaoPaciente } from './nao-paciente-tipos.js';
+import { recusaDeNaoPacienteNoChatwoot } from './chatwoot-nao-paciente.js';
 
 export type { ConversaLida, PortaDoChatwoot };
 
@@ -98,6 +100,8 @@ export function motivoDeNaoResponder(c: ConversaLida): string | null {
   if (c.grupo) return 'grupo';
   // a equipe falando com o número da unidade («libera», «acabando»): etiqueta `interno` na conversa ou atributo `interno` no contato
   if (c.interno) return 'interno';
+  // marcada como «não é paciente» (candidato, fornecedor, equipe) pela Sofia ou pela atendente: a Sofia não volta nesta conversa (chatwoot-nao-paciente.ts)
+  if (c.etiquetas.includes(ETIQUETA_NAO_PACIENTE)) return 'nao-paciente';
   if (texto(c.attrs.etapa) === 'Esperando humano' || c.etiquetas.includes(ETIQUETA_HUMANO)) return 'esperando-humano';
   // pausa da IA nesta conversa (uma pessoa assumiu, ou respondeu pelo celular): fica calada até reativar ou resolver
   if (c.etiquetas.includes(ETIQUETA_PAUSA)) return 'ia-pausada';
@@ -321,6 +325,8 @@ export interface EstadoDaRodada {
   motivoDaPassagem?: CodigoDoMotivo | null;
   /** o modelo mexeu na etapa nesta rodada (`mover_etapa`): o resgate automático não passa por cima do que ele decidiu */
   etapaMexida?: boolean;
+  /** `marcar_nao_paciente` deu certo neste turno: o tipo. Quem envia a resposta grava a marca DEPOIS dela (como o resgate), nunca a ferramenta */
+  naoPaciente?: TipoNaoPaciente | null;
 }
 
 export interface PedidoDasFerramentas {
@@ -560,6 +566,33 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
     },
   });
 
+  // «NÃO É PACIENTE» (chatwoot-nao-paciente.ts): só onde a chave `nao-paciente-tipos` está ligada (3 pilotas + Parauapebas). A ferramenta CONFERE (não é paciente) e
+  // ANOTA o tipo; quem grava etiqueta/etapa é o envio da resposta, DEPOIS dela sair — gravar antes calaria a Sofia no meio do turno e a frase do fornecedor seria descartada.
+  const comNaoPaciente = tiposNaoPacienteLigado(unit.slug);
+  const marcar_nao_paciente = new DynamicStructuredTool({
+    name: 'marcar_nao_paciente',
+    description:
+      'Tira do funil de pacientes quem NÃO é paciente. "curriculo": quer trabalhar na clínica (perguntou de vaga ou mandou currículo). "fornecedor": vendedor, representante, agência ou banco oferecendo produto/serviço À clínica — você responde a frase que esta ferramenta mandar. ' +
+      '"equipe": funcionário ou prestador da própria clínica/rede falando do trabalho dele — você NÃO responde nada. Depois de marcar a Sofia para de responder nesta conversa. ' +
+      'NUNCA para quem só MENCIONA o trabalho dentro de um pedido de atendimento («trabalho em pé o dia todo e minha coluna dói» é paciente). Na dúvida, não chame.',
+    schema: z.object({ tipo: z.enum(TIPOS_NAO_PACIENTE) }),
+    func: async ({ tipo }: { tipo: TipoNaoPaciente }) => {
+      const lida = await chat.conversa(conversa).catch(() => null);
+      if (!lida) return 'ERRO — não consegui conferir a conversa agora e NADA foi marcado. Atenda normalmente, com a pergunta final de sempre.';
+      const recusa = await recusaDeNaoPacienteNoChatwoot({ unitId: unit.id, conversa, tipo, lida });
+      if (recusa) return `RECUSADO: ${recusa}`;
+      estado.naoPaciente = tipo;
+      const r = PERFIL_DO_TIPO[tipo].resposta;
+      const fala =
+        r === null
+          ? 'NÃO escreva nenhuma mensagem a esta pessoa: termine o turno sem texto.'
+          : r === 'modelo'
+            ? 'Agora responda UMA frase só ao candidato: agradeça e diga que o recrutamento é tratado pela equipe da clínica (e que o currículo foi recebido, se ele mandou o arquivo). Sem pergunta no fim, sem prometer vaga, prazo ou salário, sem falar de consulta, preço ou horário.'
+            : `Agora responda EXATAMENTE esta frase, sem acrescentar nada: «${FRASE_FORNECEDOR}»`;
+      return `${seco ? '[SECO] ' : ''}OK [tipo:${tipo}] — conversa marcada como não-paciente (${PERFIL_DO_TIPO[tipo].rotulo}); a Sofia não responde mais nela. ${fala}`;
+    },
+  });
+
   const pausar_ia = new DynamicStructuredTool({
     name: 'pausar_ia',
     description:
@@ -618,7 +651,7 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
       return res;
     };
   }
-  const nativas = [aplicar_tag, mover_etapa, registrar_qualificacao, pausar_ia];
+  const nativas = [aplicar_tag, mover_etapa, registrar_qualificacao, ...(comNaoPaciente ? [marcar_nao_paciente] : []), pausar_ia];
   for (const t of nativas) {
     const interno = t.func.bind(t);
     t.func = async (args: unknown, ...resto: unknown[]) => {
@@ -632,11 +665,11 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
 
 // ── a rodada ───────────────────────────────────────────────────────────────────────────────────────
 
-export function preambuloDoChatwoot(a: { modo: ModoDaSofia; unitNome: string; telefone: string | null; resgate?: { motivo: string } | null; continuacao?: string | null }): string {
+export function preambuloDoChatwoot(a: { modo: ModoDaSofia; unitNome: string; telefone: string | null; resgate?: { motivo: string } | null; continuacao?: string | null; naoPaciente?: boolean }): string {
   return `# CONTEXTO DESTE ATENDIMENTO
 Você está respondendo uma conversa REAL de WhatsApp da ${a.unitNome}, que chegou pelo Chatwoot. Aqui NÃO existe Kommo, cartão nem leadId: não cite nada disso ao paciente.
 ${a.telefone ? `O telefone do paciente (o WhatsApp desta conversa) é ${a.telefone}: use este em buscar_paciente e cadastrar_paciente, a menos que ele diga outro.` : ''}
-Ferramentas deste canal: consultar_horarios, buscar_paciente, cadastrar_paciente, agendar_consulta, remarcar_consulta, cancelar_consulta, gerar_sinal_pix (se a unidade usa sinal), aplicar_tag, mover_etapa, registrar_qualificacao e pausar_ia. Não existem ferramentas de campos do cartão nem de título do lead: o que o paciente contar (queixa, cidade…) fica só na conversa.
+Ferramentas deste canal: consultar_horarios, buscar_paciente, cadastrar_paciente, agendar_consulta, remarcar_consulta, cancelar_consulta, gerar_sinal_pix (se a unidade usa sinal), aplicar_tag, mover_etapa, registrar_qualificacao${a.naoPaciente ? ', marcar_nao_paciente' : ''} e pausar_ia. Não existem ferramentas de campos do cartão nem de título do lead: o que o paciente contar (queixa, cidade…) fica só na conversa.
 - Não escreva a linha [[botoes: …]]: aqui não há botões. Ofereça as opções no próprio texto, em frase curta.
 - A etapa «Agendado» e a data da consulta são gravadas sozinhas quando agendar_consulta dá certo. Para passar o paciente à equipe use pausar_ia.
 ${a.resgate ? `- RESGATE: esta conversa foi dada como «Perdido»${a.resgate.motivo ? ` (motivo registrado: ${a.resgate.motivo})` : ''} e o paciente VOLTOU a escrever. Não recomece do zero nem repita a abertura: leia a conversa, reconheça que ele voltou e retome de onde parou, sem cobrar nem lembrar que ele sumiu. Se ele disser que não quer, respeite e encerre sem insistir. Se ele quer marcar, conduza normalmente.\n` : ''}${a.continuacao ? '- Esta é uma mensagem que o SISTEMA vai enviar ao paciente depois de você escrever: devolva só o texto dela, sem ferramentas que gravam.' : a.modo === 'seco' ? '- MODO DE OBSERVAÇÃO: as ferramentas que gravam estão simuladas; a sua mensagem NÃO chega ao paciente. Aja exatamente como agiria de verdade.' : '- Sua mensagem vai direto ao paciente, e as ferramentas gravam de verdade.'}${a.continuacao ? `
@@ -678,6 +711,8 @@ export interface ResultadoDaSofia {
   resgatar?: boolean;
   /** só no LIGADO: a conversa que a Sofia pôs em «Resgate» e o paciente recusou de vez volta para «Perdido» DEPOIS de a resposta sair (quem envia grava) */
   devolverAPerdido?: boolean;
+  /** `marcar_nao_paciente` deu certo: o tipo. A resposta já vem decidida (fornecedor = frase fixa, equipe = vazia); quem envia grava a marca DEPOIS dela */
+  naoPaciente?: TipoNaoPaciente | null;
 }
 
 export interface DepsDaRodada {
@@ -725,7 +760,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
         deps: deps.ferramentas,
       }),
     // o «VOLTOU a escrever… reconheça» é só da 1ª rodada (a conversa ainda em «Perdido»); em «Resgate» a Sofia já o acolheu e não repete
-    preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao }),
+    preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao, naoPaciente: tiposNaoPacienteLigado(p.unit.slug) }),
     maxVoltas: 8,
   });
   if (!r.ok) {
@@ -742,6 +777,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
       agendou: p.modo === 'ligado' ? estado.agendou : null,
       etapa: estado.etapa,
       semResposta: true,
+      naoPaciente: estado.naoPaciente ?? null,
     };
   }
   const acoes = r.actions.map((a) => ({ tool: a.tool, args: a.args }));
@@ -764,7 +800,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
   // turno (`passouParaEquipe`) manda: a resposta é o recado da passagem, e o cartão de chegada sai como sempre.
   const mensagemPadrao = estado.passouParaEquipe ? null : mensagemPadronizadaDoTurno(recorder.traceId);
   if (mensagemPadrao) marcarConfirmacaoAplicada(recorder.traceId);
-  const resposta =
+  const respostaDoModelo =
     mensagemPadrao ??
     (aplicarGuardrail(semBotoes, p.unit, {
       mensagensDoPaciente: p.falas.filter((f) => f.role === 'user').map((f) => f.content),
@@ -772,8 +808,12 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
       regrasEnsinadas: await regrasEnsinadasParaATrava(p.unit),
     }).text.trim());
 
+  // NÃO-PACIENTE marcado neste turno: o texto sai do CÓDIGO (fornecedor = a frase fixa aprovada; equipe = nada). O candidato a vaga segue com a frase do modelo.
+  const naoPaciente = estado.naoPaciente ?? null;
+  const resposta = naoPaciente ? textoDoNaoPaciente(naoPaciente, respostaDoModelo) : respostaDoModelo;
+
   // primeira resposta: a conversa deixa de ser «Novo lead» (etapa só vira o que a Sofia sabe; quem já passou disso fica onde está)
-  if (!estado.passouParaEquipe && !estado.agendou && (estado.etapa === '' || estado.etapa === 'Novo lead')) {
+  if (!estado.passouParaEquipe && !estado.agendou && !estado.naoPaciente && (estado.etapa === '' || estado.etapa === 'Novo lead')) {
     try {
       if ((await p.chat.valoresDoAtributo('etapa')).includes('Sofia qualifica')) {
         if (p.modo === 'ligado') {
@@ -831,8 +871,9 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
     motivoDaPassagem: estado.motivoDaPassagem ?? null,
     agendou: ligado ? estado.agendou : null,
     etapa: estado.etapa,
-    precoSegurado,
+    precoSegurado: naoPaciente ? null : precoSegurado,
     resgatar,
     devolverAPerdido,
+    naoPaciente,
   };
 }

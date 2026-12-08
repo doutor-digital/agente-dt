@@ -43,7 +43,8 @@ import {
   textoTelegramSinalDeAlerta,
 } from './sinal-de-alerta.js';
 import { avisoRecente, marcarAviso } from '../lib/aviso-dedupe.js';
-import { TIPOS_NAO_PACIENTE, marcarNaoPaciente, textoParaOModelo } from '../lib/nao-paciente.js';
+import { marcarNaoPaciente, textoParaOModelo } from '../lib/nao-paciente.js';
+import { tiposDaUnidade, tiposNaoPacienteLigado, type TipoNaoPaciente } from '../lib/nao-paciente-tipos.js';
 
 /** No Kommo, 142 e 143 existem em TODO funil: ganho e perdido. */
 /** Motivo de pausa com cara de sinal de alerta, além de CONDICAO_SINAL_DE_ALERTA — só para a origem da pausa (#393). */
@@ -123,6 +124,16 @@ export const DEFAULT_TOOL_DESCRIPTIONS: Record<string, string> = {
     'dele ("trabalho em laboratório", "sou enfermeira") dentro de uma conversa de paciente, nem para fornecedor, propaganda ou ' +
     'funcionário. Depois de chamar, responda UMA frase de agradecimento (o recrutamento é com a equipe da clínica; currículo recebido, se ele mandou o arquivo).',
 };
+
+/** A descrição da ferramenta onde a chave `nao-paciente-tipos` está ligada (3 pilotas + Parauapebas): os 3 tipos e o que NÃO é não-paciente. */
+export const DESCRICAO_NAO_PACIENTE_COM_TIPOS =
+  'Tira do funil de pacientes quem NÃO é paciente. Três tipos: "curriculo" (a pessoa quer trabalhar na clínica: perguntou de vaga/emprego ou mandou currículo, ' +
+  'vídeo de apresentação ou arquivo de candidatura), "fornecedor" (vendedor, representante, agência, banco ou propaganda que oferece produto ou serviço À clínica; ' +
+  'responda a frase que a ferramenta mandar) e "equipe" (funcionário ou prestador da própria clínica/rede, que escreve no número dela para tratar de trabalho; ' +
+  'a ferramenta manda NÃO responder). O sistema etiqueta o cartão, registra o motivo, move para PERDIDO, pausa a IA e para o follow-up — tudo de uma vez. ' +
+  'NÃO use para quem só MENCIONA o trabalho dele ("trabalho em pé o dia todo e minha coluna dói", "trabalho em laboratório", "sou enfermeira") dentro de uma ' +
+  'conversa de paciente: isso é PACIENTE. Também não use para quem pergunta preço, horário ou plano de saúde para si ou para a família, nem se houver dúvida: ' +
+  'na dúvida, pergunte em uma frase como pode ajudar e NÃO chame.';
 
 export interface BuildToolsArgs {
   recorder: TraceRecorder;
@@ -1486,22 +1497,35 @@ export function buildTools({
     buildLeadFieldRuleTool({ rule, kommo, recorder, tz: fusoDaUnidade(unit), unit }),
   );
 
+  // `fornecedor` e `equipe` só existem onde a chave `nao-paciente-tipos` está ligada (3 pilotas + Parauapebas); nas outras unidades o esquema e a
+  // descrição são exatamente os de antes (só `curriculo`) e o modelo nem sabe dos outros dois.
+  const tiposNaoPaciente = tiposDaUnidade(unit?.slug);
+  const comTiposNovos = tiposNaoPaciente.length > 1;
   const marcarNaoPacienteSchema = z.object({
     leadId: z.number().int().positive().describe('ID numérico do lead no Kommo.'),
-    tipo: z.enum(TIPOS_NAO_PACIENTE).describe('"curriculo" = candidato a vaga: perguntou de emprego ou mandou currículo/vídeo de apresentação.'),
+    tipo: z
+      .enum(tiposNaoPaciente as unknown as [string, ...string[]])
+      .describe(
+        comTiposNovos
+          ? '"curriculo" = candidato a vaga (perguntou de emprego ou mandou currículo/vídeo de apresentação). "fornecedor" = vendedor, representante, agência, banco ou propaganda oferecendo produto/serviço À clínica. "equipe" = funcionário ou prestador da própria clínica/rede escrevendo no número dela.'
+          : '"curriculo" = candidato a vaga: perguntou de emprego ou mandou currículo/vídeo de apresentação.',
+      ),
   });
   const marcar_nao_paciente = new DynamicStructuredTool({
     name: 'marcar_nao_paciente',
-    description: desc('marcar_nao_paciente'),
+    // a config da unidade costuma trazer a descrição PADRÃO copiada (config.ts): só uma descrição editada à mão vence a dos tipos novos
+    description: comTiposNovos && (!descriptionOverrides.marcar_nao_paciente || descriptionOverrides.marcar_nao_paciente === DEFAULT_TOOL_DESCRIPTIONS.marcar_nao_paciente) ? DESCRICAO_NAO_PACIENTE_COM_TIPOS : desc('marcar_nao_paciente'),
     schema: marcarNaoPacienteSchema,
-    func: async ({ leadId, tipo }) => {
+    func: async ({ leadId, tipo: tipoPedido }) => {
+      const tipo = tipoPedido as TipoNaoPaciente;
       const t0 = performance.now();
       await recorder.step({
         kind: 'TOOL_CALL',
-        title: `Decisão: lead ${leadId} não é paciente (${tipo})`,
-        payload: { leadId, tipo },
+        title: `Decisão: lead ${leadId} não é paciente (${tipoPedido})`,
+        payload: { leadId, tipo: tipoPedido },
       });
       if (!unit) return 'ERRO: unidade ausente — nada foi marcado.';
+      if (tipo !== 'curriculo' && !tiposNaoPacienteLigado(unit.slug)) return `RECUSADO: o tipo «${tipo}» não vale nesta unidade — nada foi marcado. Siga o atendimento normal.`;
       const r = await marcarNaoPaciente({ unit, kommo, leadId, tipo, pausedFieldId });
       await recorder.step({
         kind: r.desfecho === 'recusado' ? 'TOOL_RESULT' : r.desfecho === 'parcial' || r.desfecho === 'erro' ? 'ERROR' : 'KOMMO_ACTION',

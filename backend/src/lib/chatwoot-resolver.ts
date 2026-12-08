@@ -8,6 +8,7 @@
  *  - quando os campos ficam completos (alguém preencheu depois) → tira a etiqueta.
  * Conversa do histórico unificado (`historico`) fica de fora. A regra é a MESMA da janela (`camposFaltandoAoResolver`).
  */
+import { ETIQUETA_NAO_PACIENTE } from './nao-paciente-tipos.js';
 import { logger } from './logger.js';
 import { chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { CAIXAS_REGUA, historicoSilencia } from './chatwoot-regua.js';
@@ -45,7 +46,8 @@ export function eventoDeResolucao(corpo: any, caixas: Readonly<Record<number, st
   // histórico em silêncio: conversa antiga que ninguém mexeu. A da Kommo em que o paciente voltou já não é (ver `historicoSilencia`)
   if (historicoSilencia(corpo)) return null;
   const tem = etiquetas.includes(ETIQUETA_FALTA);
-  const falta = camposFaltandoAoResolver(corpo?.custom_attributes, etapasDaCaixa(Number(corpo?.inbox_id)));
+  // quem a Sofia marcou como não-paciente (candidato, fornecedor, equipe) não tem funil a completar: resolver não cobra campo
+  const falta = etiquetas.includes(ETIQUETA_NAO_PACIENTE) ? [] : camposFaltandoAoResolver(corpo?.custom_attributes, etapasDaCaixa(Number(corpo?.inbox_id)));
   const resolvida = String(corpo?.status ?? '') === 'resolved';
   let acao: EventoDeResolucao['acao'] = null;
   if (resolvida && falta.length && !tem) acao = 'por';

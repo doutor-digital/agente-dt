@@ -28,6 +28,10 @@ export const ETIQUETAS_DO_CODIGO: readonly string[] = [
   'urgente',
   'conferir-pagamento',
   'curriculo',
+  // «não é paciente» (nao-paciente-tipos.ts): a geral cala a Sofia e tira da régua/métricas; as outras dizem o tipo
+  'nao-paciente',
+  'fornecedor',
+  'equipe',
   'reclamacao',
   // etiquetas de FLUXO que a régua e a SDR automática leem (chatwoot-regua: ETIQUETAS_OBSERVADAS; chatwoot-gestor: frio/morno)
   'boas-vindas',

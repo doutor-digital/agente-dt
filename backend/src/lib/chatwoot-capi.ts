@@ -26,6 +26,7 @@
  * Dataset e token: o dataset é o da WABA da caixa (`GET /{WABA}/dataset`, o mesmo que o rastreio do Kommo usa) ou
  * `META_DATASET_ID_<UNIDADE>`; o token é `META_ADS_TOKEN_<UNIDADE>` (o mesmo do rastreio no n8n) ou `META_CAPI_TOKEN_<UNIDADE>`.
  */
+import { ETIQUETA_NAO_PACIENTE } from './nao-paciente-tipos.js';
 import { createHash } from 'node:crypto';
 import { logger } from './logger.js';
 import { prisma } from './prisma.js';
@@ -451,6 +452,8 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
     armazem.registrar({ caixa, conversationId, regra, chave, modo: modoDaLinha, texto, criadoEm: agora });
 
   for (const c of conversas) {
+    // «não é paciente» (candidato, fornecedor, equipe) nunca vira evento para a Meta, nem se a etapa dele for mexida à mão
+    if (c.etiquetas.includes(ETIQUETA_NAO_PACIENTE)) continue;
     const eventos = eventosAlcancados(c.attrs);
     if (!eventos.length) continue;
     const minhas = porConversa.get(c.id) ?? new Map<string, LinhaCapi>();

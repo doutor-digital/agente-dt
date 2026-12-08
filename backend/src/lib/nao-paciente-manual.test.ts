@@ -45,3 +45,33 @@ test('telefoneMarcadoNaoPaciente: com a chave desligada não consulta nada e nã
     if (antes !== undefined) process.env.NAO_PACIENTE_MANUAL_SLUGS = antes;
   }
 });
+
+test('telefoneMarcadoNaoPaciente: a chave dos tipos (fornecedor, equipe) também liga a memória do telefone — mas só nas unidades da lista fechada', async () => {
+  const { prisma } = await import('./prisma.js');
+  const delegado = (prisma as any).conversation;
+  const original = delegado.findFirst;
+  const consultas: Array<{ where: { unitId: string; followUpStoppedReason: { startsWith: string }; phone: { endsWith: string } } }> = [];
+  delegado.findFirst = async (a: (typeof consultas)[number]) => {
+    consultas.push(a);
+    return { id: 'c1' };
+  };
+  const antesManual = process.env.NAO_PACIENTE_MANUAL_SLUGS;
+  const antesTipos = process.env.NAO_PACIENTE_TIPOS_SLUGS;
+  delete process.env.NAO_PACIENTE_MANUAL_SLUGS;
+  try {
+    process.env.NAO_PACIENTE_TIPOS_SLUGS = 'doutor-hernia-taubate';
+    assert.equal(await telefoneMarcadoNaoPaciente({ id: 'u1', slug: 'doutor-hernia-taubate' }, '+55 11 90000-1111'), true);
+    assert.equal(consultas.length, 1);
+    assert.equal(consultas[0]!.where.followUpStoppedReason.startsWith, 'não é paciente', 'cobre currículo, fornecedor e equipe');
+    assert.equal(consultas[0]!.where.phone.endsWith, '00001111', 'os últimos 8 dígitos');
+    assert.equal(await telefoneMarcadoNaoPaciente({ id: 'u2', slug: 'doutor-hernia-araguaina' }, '+55 11 90000-1111'), false, 'a chave só liga na unidade dela');
+    process.env.NAO_PACIENTE_TIPOS_SLUGS = '*';
+    assert.equal(await telefoneMarcadoNaoPaciente({ id: 'u3', slug: 'doutor-hernia-caxias' }, '+55 11 90000-1111'), false, 'Caxias nunca');
+    assert.equal(consultas.length, 1, 'e nem consultou o banco');
+  } finally {
+    delegado.findFirst = original;
+    if (antesManual !== undefined) process.env.NAO_PACIENTE_MANUAL_SLUGS = antesManual;
+    if (antesTipos === undefined) delete process.env.NAO_PACIENTE_TIPOS_SLUGS;
+    else process.env.NAO_PACIENTE_TIPOS_SLUGS = antesTipos;
+  }
+});

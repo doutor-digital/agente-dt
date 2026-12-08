@@ -1121,6 +1121,18 @@ test('ex-lead 30/60/90: quem nunca agendou, PERDIDO (entrada vista) ou EM ESPERA
   assert.deepEqual(espera.map((x) => x.quando.slice(0, 10)), ['2026-11-16', '2026-12-16', '2027-01-15']);
 });
 
+test('«nao-paciente» (candidato, fornecedor, equipe) encerra o contato: nem ex-lead, nem esquecido, nem aniversário, nem follow-up — e sem a etiqueta o ex-lead segue valendo', () => {
+  const v = { etapa: visto('Perdido', '2026-10-01T12:00:00Z') };
+  const exLead = (c: ConversaRegua) => varrerRotina(c, '2026-10-01T12:10:00Z', '2027-01-20T12:00:00Z', v).filter((x) => ['rotina-reativacao', 'exlead-60', 'exlead-90'].includes(x.regra));
+  assert.equal(exLead(conv({ attrs: { etapa: 'Perdido' } })).length, 3, 'controle: sem a etiqueta a escada sai');
+  for (const etiquetas of [['nao-paciente'], ['nao-paciente', 'fornecedor'], ['nao-paciente', 'equipe'], ['NAO-PACIENTE']]) {
+    assert.deepEqual(exLead(conv({ attrs: { etapa: 'Perdido', motivo_nao_agendamento: 'Fornecedor/propaganda' }, etiquetas })), [], etiquetas.join());
+    assert.deepEqual(exLead(conv({ attrs: { etapa: 'Perdido' }, etiquetas })), [], `${etiquetas.join()} sem motivo`);
+  }
+  const agoraDeAnos = Z('2026-11-17T12:30:00Z');
+  assert.deepEqual(regras(decidirRegua({ ...conv({ etiquetas: ['nao-paciente'] }), aniversarioEm: '2026-11-17' }, { vistos: new Map(), feitos: new Set() }, agoraDeAnos, U)), [], 'nem parabéns');
+});
+
 test('ex-lead: NÃO manda para quem já teve consulta, sem-follow-up, IA pausada, motivo de perda encerrado, currículo, resposta ou o estoque sem entrada além do 1º degrau', () => {
   const v = { etapa: visto('Perdido', '2026-10-01T12:00:00Z') };
   const todos = (c: ConversaRegua, vv = v) => varrerRotina(c, '2026-10-01T12:10:00Z', '2027-01-20T12:00:00Z', vv).filter((x) => ['rotina-reativacao', 'exlead-60', 'exlead-90'].includes(x.regra));

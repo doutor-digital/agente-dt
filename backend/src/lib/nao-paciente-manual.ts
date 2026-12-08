@@ -23,6 +23,7 @@ import { prisma } from './prisma.js';
 import { normalizarNome } from './kommo-schema.js';
 import { ultimos8 } from './numeros-internos.js';
 import { automacaoLigada } from './automacoes-estado.js';
+import { PREFIXO_PARADA_NAO_PACIENTE, tiposNaoPacienteLigado } from './nao-paciente-tipos.js';
 
 export const ID_NAO_PACIENTE_MANUAL = 'nao-paciente-manual';
 /** O mesmo texto de `nao-paciente.ts` (MOTIVO_DE_PARADA_DO_FOLLOW_UP / OPCAO_MOTIVO_CURRICULO): copiado para este módulo ficar leve. */
@@ -60,12 +61,13 @@ export function naoPacienteManualLigada(slug: string): boolean {
  * como antes, nunca cala por erro).
  */
 export async function telefoneMarcadoNaoPaciente(unit: { id: string; slug: string }, telefone: string | null | undefined): Promise<boolean> {
-  if (!naoPacienteManualLigada(unit.slug)) return false;
+  // a memória também vale onde a chave dos tipos novos (fornecedor, equipe) está LIGADA: a Sofia que marcou o telefone é quem precisa ouvi-lo na próxima vez
+  if (!naoPacienteManualLigada(unit.slug) && !tiposNaoPacienteLigado(unit.slug)) return false;
   const fim = ultimos8(telefone);
   if (!fim) return false;
   try {
     const c = await prisma.conversation.findFirst({
-      where: { unitId: unit.id, followUpStoppedReason: MOTIVO_PARADA_NAO_PACIENTE, phone: { endsWith: fim } },
+      where: { unitId: unit.id, followUpStoppedReason: { startsWith: PREFIXO_PARADA_NAO_PACIENTE }, phone: { endsWith: fim } },
       select: { id: true },
     });
     return !!c;

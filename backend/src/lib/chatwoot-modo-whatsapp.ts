@@ -35,6 +35,14 @@
 
 import { logicaCrmEnxutoJs } from './chatwoot-crm-enxuto-logica.js';
 import { CSS_APARENCIA_WA, logicaAparenciaJs } from './chatwoot-aparencia-wa.js';
+import { ETIQUETA_NAO_PACIENTE, PERFIL_DO_TIPO, TIPOS_NAO_PACIENTE } from './nao-paciente-tipos.js';
+
+/** O que o menu «Etapa ▾ → Não é paciente» precisa saber do servidor: a etiqueta geral e, por tipo, a etiqueta e os motivos (uma fonte só: nao-paciente-tipos.ts). */
+export function naoPacienteParaATela(): { etiqueta: string; tipos: Record<string, { etiqueta: string; motivos: readonly string[] }> } {
+  const tipos: Record<string, { etiqueta: string; motivos: readonly string[] }> = {};
+  for (const t of TIPOS_NAO_PACIENTE) tipos[t] = { etiqueta: PERFIL_DO_TIPO[t].etiquetaChatwoot, motivos: PERFIL_DO_TIPO[t].motivosChatwoot };
+  return { etiqueta: ETIQUETA_NAO_PACIENTE, tipos };
+}
 
 /** Lê `CHATWOOT_MODO_WHATSAPP_CONTAS`: ids inteiros positivos, únicos; lixo é ignorado. Vazio = desligado. */
 export function modoWhatsappContas(env: NodeJS.ProcessEnv = process.env): number[] {
@@ -327,6 +335,8 @@ const REGRAS: string[] = [
   `${R} [data-dd-wa-etapa]>.menu small{display:block;color:var(--dd-wa-texto2);font-size:12px;font-weight:400}`,
   `${R} [data-dd-wa-etapa]>.menu .tit{padding:6px 10px 4px;color:var(--dd-wa-texto2);font:600 12px/16px var(--dd-wa-fonte)}`,
   `${R} [data-dd-wa-etapa]>.menu button.voltar{min-height:36px;color:var(--dd-wa-texto2)}`,
+  // «Não é paciente» fica no fim do menu, separado das etapas por uma linha
+  `${R} [data-dd-wa-etapa]>.menu button[data-nao-paciente]{margin-top:4px;border-top:1px solid var(--dd-wa-linha);border-radius:0 0 8px 8px}`,
   `${R} [data-dd-wa-etapa] button:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
   // aviso rápido (erro que ensina a sair, «Desfeito») e a barra de DESFAZER: 8 s com a barrinha andando; sem animação para quem pede menos movimento
   `${R} [data-dd-wa-aviso]{position:fixed;left:50%;bottom:76px;transform:translateX(-50%);z-index:70;max-width:min(520px,calc(100vw - 24px));padding:8px 14px;border-radius:10px;background:#111b21;color:#fff;font:500 13px/1.4 var(--dd-wa-fonte);box-shadow:0 6px 20px rgba(0,0,0,.25)}`,
@@ -1376,12 +1386,19 @@ const MODO_JS = String.raw`(function(){
 
   // ── ETAPA: um botão só, à esquerda do «Tarefas»; grava no Chatwoot com a sessão da PRÓPRIA pessoa e sempre oferece DESFAZER por 8 s ──────────────────────────────────────────────────
   // As únicas escritas deste bloco: POST conversations/ID/custom_attributes (o Chatwoot TROCA o objeto inteiro, por isso lê a conversa de novo, junta e manda tudo) — na etapa, no motivo da perda e no «Não veio».
-  // Nunca envia mensagem, nunca resolve nem atribui a conversa. Lê a etapa de custom_attributes.etapa; os motivos, das opções do atributo motivo_nao_agendamento no próprio CRM (nada inventado).
+  // Nunca envia mensagem nem atribui a conversa; a ÚNICA exceção que mexe em etiqueta e status é «Não é paciente» (abaixo), que também tira a conversa da lista aberta. Lê a etapa de custom_attributes.etapa; os motivos, das opções do atributo motivo_nao_agendamento no próprio CRM (nada inventado).
   var ETAPAS = [
     { ic: '📅', rot: 'Agendou', grava: 'Agendado', iguais: ['Agendado', 'Confirmado'], dica: 'marcou a avaliação' },
     { ic: '✅', rot: 'Veio', grava: 'Compareceu', iguais: ['Compareceu'], dica: 'compareceu à avaliação' },
     { ic: '💰', rot: 'Fechou', grava: 'Fechou', iguais: ['Fechou'], dica: 'fechou o tratamento' },
     { ic: '✖', rot: 'Perdido', grava: 'Perdido', iguais: ['Perdido', 'Frio'], dica: 'pergunta só o motivo' }
+  ];
+  // «Não é paciente»: as etiquetas e os motivos vêm do servidor (nao-paciente-tipos.ts), o texto da tela é daqui. «resolve» = a conversa sai da lista aberta; fornecedor fica aberta: a gestão precisa ler
+  var NP = __NAOPACIENTE__;
+  var TIPOS_NP = [
+    { tipo: 'curriculo', rot: 'Candidato a vaga', dica: 'currículo, quer trabalhar aqui', ic: '📄', resolve: true },
+    { tipo: 'equipe', rot: 'Equipe da clínica', dica: 'funcionário ou prestador', ic: '👥', resolve: true },
+    { tipo: 'fornecedor', rot: 'Fornecedor ou vendedor', dica: 'oferece serviço, produto ou propaganda', ic: '🏷', resolve: false }
   ];
   var etapaRaiz = null, etapaVista = 'menu', etapaChat = null, salvando = false, defsCw = null, defsEm = 0, defsPend = null, defsErro = false, sobre = {};
   var desfBarra = null, desfTempo = null, desfFn = null, avisoNo = null, avisoTempo = null;
@@ -1518,6 +1535,15 @@ const MODO_JS = String.raw`(function(){
       var v = item('← Voltar', '', ''); v.className = 'voltar'; v.addEventListener('click', function(){ etapaVista = 'menu'; desenharMenu(); }); m.appendChild(v);
       return;
     }
+    if (etapaVista === 'tipo') {
+      m.appendChild(titulo('Quem é esta pessoa?'));
+      TIPOS_NP.forEach(function(t){
+        var b = item(t.rot, t.dica, t.ic); b.setAttribute('data-tipo-np', t.tipo); if (salvando) b.disabled = true;
+        b.addEventListener('click', function(){ confirmarNaoPaciente(t); }); m.appendChild(b);
+      });
+      var v2 = item('← Voltar', '', ''); v2.className = 'voltar'; v2.addEventListener('click', function(){ etapaVista = 'menu'; desenharMenu(); }); m.appendChild(v2);
+      return;
+    }
     m.appendChild(titulo('Mudar a etapa'));
     var validas = opcoesDe('etapa'); // com as opções do CRM na mão, só aparece o que existe nele; sem elas (falha ao ler), aparecem todas
     ETAPAS.forEach(function(x){
@@ -1527,6 +1553,11 @@ const MODO_JS = String.raw`(function(){
       if (salvando) b.disabled = true;
       b.addEventListener('click', function(){ escolherEtapa(x.grava); }); m.appendChild(b);
     });
+    // a marca «não é paciente» leva a conversa a «Perdido»: só aparece onde o CRM tem essa etapa
+    if (!validas || validas.indexOf('Perdido') >= 0) {
+      var np = item('Não é paciente', 'candidato, equipe ou fornecedor', '🚫'); np.setAttribute('data-nao-paciente', '1'); if (salvando) np.disabled = true;
+      np.addEventListener('click', function(){ etapaVista = 'tipo'; desenharMenu(); }); m.appendChild(np);
+    }
   }
   function abrirEtapa(){
     var chat = conversa(); if (!chat || !etapaRaiz || salvando) return;
@@ -1550,6 +1581,50 @@ const MODO_JS = String.raw`(function(){
     var chat = conversa(); if (!chat || chat.id !== etapaChat) { fecharEtapa(false); return; }
     fecharEtapa(true);
     gravarAtributos(chat, { etapa: 'Perdido', motivo_nao_agendamento: motivo }, 'Etapa:', 'Perdido');
+  }
+  function confirmarNaoPaciente(t){
+    var chat = conversa(); if (!chat || chat.id !== etapaChat) { fecharEtapa(false); return; }
+    fecharEtapa(true);
+    marcarNaoPaciente(chat, t);
+  }
+  // NÃO É PACIENTE, na ordem que o servidor também usa: 1) etiquetas (antes de tudo: a régua e a Sofia leem a etiqueta), 2) etapa «Perdido» (+ motivo, se a conta tem a opção), 3) tira da lista aberta.
+  // Cada passo vale por si; o que falha avisa e o «Desfazer» desfaz só o que de fato foi feito. Nunca envia mensagem.
+  function marcarNaoPaciente(chat, t){
+    if (salvando || !chat) return Promise.resolve(false);
+    var id = chat.id, perfil = (NP.tipos && NP.tipos[t.tipo]) || {}, feito = { etq: [], etqFeitas: false, attrs: null, resolveu: false }, falhou = false;
+    salvando = true; atualizarEtapa();
+    return carregarDefs().then(null, function(){ return null; }).then(function(){
+      return cwApi('GET', 'conversations/' + id);
+    }).then(function(c){
+      var atuais = Array.isArray(c && c.labels) ? c.labels.map(String) : [], novas = atuais.slice(), quer = [NP.etiqueta, perfil.etiqueta || t.tipo], postas = [], i;
+      for (i = 0; i < quer.length; i++) if (novas.indexOf(quer[i]) < 0) { novas.push(quer[i]); postas.push(quer[i]); }
+      var atrs = copiaAtributos(c), motivos = opcoesDe('motivo_nao_agendamento') || [], motivo = null, ms = perfil.motivos || [];
+      for (i = 0; i < ms.length; i++) if (!motivo && motivos.indexOf(ms[i]) >= 0) motivo = ms[i];
+      var mudar = { etapa: 'Perdido' };
+      if (motivo && !atrs.motivo_nao_agendamento) mudar.motivo_nao_agendamento = motivo;
+      return cwApi('POST', 'conversations/' + id + '/labels', { labels: novas }).then(function(){
+        feito.etq = postas; feito.etqFeitas = true;
+        var antes = {}, novo = copiaAtributos(c), k;
+        for (k in mudar) if (Object.prototype.hasOwnProperty.call(mudar, k)) { antes[k] = Object.prototype.hasOwnProperty.call(atrs, k) ? atrs[k] : undefined; novo[k] = mudar[k]; }
+        return cwApi('POST', 'conversations/' + id + '/custom_attributes', { custom_attributes: novo }).then(function(){ feito.attrs = antes; marcarSobre(id, mudar); });
+      }).then(null, function(e){ falhou = true; try { mostrarAviso(feito.etqFeitas ? 'Marquei só em parte: ' + porQueFalhou(e) : porQueFalhou(e)); } catch (x) {} });
+    }).then(function(){
+      if (falhou || !t.resolve) return;
+      return cwApi('POST', 'conversations/' + id + '/toggle_status', { status: 'resolved' }).then(function(){ feito.resolveu = true; }, function(){ try { mostrarAviso('Marquei, mas não consegui tirar a conversa da lista. Resolva à mão.'); } catch (x) {} });
+    }).then(null, function(e){ falhou = true; try { mostrarAviso(porQueFalhou(e)); } catch (x) {} }).then(function(){
+      salvando = false; try { atualizarEtapa(); } catch (x) {}
+      if (feito.etqFeitas || feito.attrs) { try { mostrarDesfazer('Não é paciente:', t.rot, function(){ desfazerNaoPaciente(id, feito); }); } catch (x) {} }
+      return !falhou;
+    });
+  }
+  function desfazerNaoPaciente(id, feito){
+    var passo = feito.resolveu ? cwApi('POST', 'conversations/' + id + '/toggle_status', { status: 'open' }) : Promise.resolve(null);
+    return passo.then(function(){ return cwApi('GET', 'conversations/' + id); }).then(function(c){
+      var ps = [];
+      if (feito.etq.length) { var l = (Array.isArray(c && c.labels) ? c.labels.map(String) : []).filter(function(e){ return feito.etq.indexOf(e) < 0; }); ps.push(cwApi('POST', 'conversations/' + id + '/labels', { labels: l })); }
+      if (feito.attrs) { var novo = copiaAtributos(c), k; for (k in feito.attrs) if (Object.prototype.hasOwnProperty.call(feito.attrs, k)) { if (feito.attrs[k] === undefined) delete novo[k]; else novo[k] = feito.attrs[k]; } ps.push(cwApi('POST', 'conversations/' + id + '/custom_attributes', { custom_attributes: novo })); }
+      return Promise.all(ps);
+    }).then(function(){ try { if (feito.attrs) marcarSobre(id, feito.attrs); atualizarEtapa(); mostrarAviso('Desfeito.'); } catch (e) {} }, function(){ try { mostrarAviso('Não consegui desfazer agora. Tire a etiqueta «' + NP.etiqueta + '» e escolha a etapa de novo.'); } catch (x) {} });
   }
   function criarEtapa(){
     var r = document.createElement('div'); r.setAttribute('data-dd-wa-etapa', '1'); r.hidden = true;
@@ -2258,7 +2333,7 @@ const MODO_JS = String.raw`(function(){
   // uma checagem barata por segundo (endereço, um atributo e as marcas das mensagens): nada de observar o DOM inteiro do Chatwoot
   setInterval(passar, 1000);
   passar();
-})();`;
+})();`.split('__NAOPACIENTE__').join(JSON.stringify(naoPacienteParaATela()).replace(/</g, '\\u003c')); // o que o «Não é paciente» precisa saber (não depende do ambiente)
 
 /** O JavaScript do modo WhatsApp, pronto para ir no `menu.js`; VAZIO sem `CHATWOOT_MODO_WHATSAPP_CONTAS` (o menu.js então não muda um byte). */
 export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''): string {

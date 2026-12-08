@@ -221,6 +221,23 @@ test('cada evento sai quando a conversa ENTRA na etapa: Agendado → AddToCart, 
   assert.deepEqual(t.buscasDeClique, [10]);
 });
 
+test('«nao-paciente» nunca vira evento para a Meta, nem se a etapa dele for mexida à mão para Agendado/Fechou; o clique nem é lido', async () => {
+  const marcada = (attrs: Record<string, unknown>, labels = ['nao-paciente', 'fornecedor']) => ({ ...bruta(10, attrs), labels });
+  const t = montar({ conversas: [marcada({ etapa: 'Novo lead' })], cliques: { 10: CLIQUE } });
+  await t.ciclo('ligado', T0);
+  for (const [i, attrs] of [{ etapa: 'Agendado' }, { etapa: 'Compareceu' }, { etapa: 'Fechou', fechou_tratamento: 'sim' }].entries()) {
+    t.estado.conversas = [marcada(attrs)];
+    await t.ciclo('ligado', min(10 + i * 10));
+  }
+  assert.equal(t.enviados.length, 0);
+  assert.deepEqual(t.buscasDeClique, [], 'nem lê o clique do anúncio');
+  assert.equal(t.linhas.filter((l) => l.conversationId === 10).length, 0, 'e não deixa nenhuma linha dela: se a marca sair, a conversa começa do zero');
+  // controle: a MESMA conversa sem a etiqueta manda
+  t.estado.conversas = [marcada({ etapa: 'Agendado' }, [])];
+  await t.ciclo('ligado', min(60));
+  assert.equal(t.enviados.length, 1, 'controle: sem a etiqueta o caminho de sempre funciona (AddToCart)');
+});
+
 test('as outras formas de chegar no evento: Confirmado, consulta Atendida e «Fechou tratamento»', async () => {
   const t = montar({
     conversas: [bruta(1, {}), bruta(2, {}), bruta(3, { etapa: 'Pós-consulta' })],
