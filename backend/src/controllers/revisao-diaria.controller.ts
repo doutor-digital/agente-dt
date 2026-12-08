@@ -5,10 +5,10 @@
  *        → as revisões do dia (padrão: ontem em Belém) e os sinais do paciente do mesmo dia, cada um com o link da conversa no CRM.
  *   POST /api/revisao-diaria/:id/status      { status }   → marca a revisão como confirmada/descartada (quem leu decide)
  *   POST /api/sinais-de-erro/:id/status      { status }   → o mesmo para o sinal do paciente
- *   GET  /api/sinais-de-erro/casos-de-teste              → os sinais CONFIRMADOS, anonimizados, no formato de caso de teste do portão
+ *   GET  /api/sinais-de-erro/casos-de-teste              → os sinais CONFIRMADOS, mascarados, no formato de caso de teste do portão
  *
  * NÃO escreve no Chatwoot, não manda mensagem a ninguém. O único efeito é o `status` da linha. O texto de conversa de paciente fica atrás do
- * administrador geral; o «caso de teste» passa por `anonimizar` e mesmo assim precisa de leitura humana antes de ir para o repositório.
+ * administrador geral; o «caso de teste» passa por `mascararDados` (sem garantia de anonimato) e precisa de leitura humana antes de ir para o repositório.
  */
 import type { Request, Response } from 'express';
 import { prisma } from '../lib/prisma.js';
@@ -118,12 +118,13 @@ export async function mudarStatusDoSinalHandler(req: Request, res: Response): Pr
   res.json({ ok: true, id, status });
 }
 
-/** Os sinais confirmados, no formato de caso de teste do portão (anonimizado). Cada um vira um teste: «esta mensagem nunca mais sai assim». */
+/** Os sinais confirmados, no formato de caso de teste do portão (mascarado, com revisão humana obrigatória). Cada um vira um teste: «esta mensagem nunca mais sai assim». */
 export async function casosDeTesteHandler(_req: Request, res: Response): Promise<void> {
   try {
     const confirmados = await prisma.chatwootSinalDeErro.findMany({ where: { status: 'confirmado' }, orderBy: { respostaEm: 'asc' }, take: 500 });
     res.json({
-      aviso: 'Anonimizado por regra (telefone, e-mail, link e nome depois da saudação). Leia cada caso antes de levar ao repositório: nome no meio da frase escapa.',
+      revisaoHumanaObrigatoria: true,
+      aviso: 'Mascarado por regra (telefone, e-mail, link e nome depois de saudação, gatilho ou vírgula), SEM garantia de anonimato: nome no meio da frase escapa. Leia cada caso inteiro antes de levar ao repositório (ele é público).',
       casos: confirmados.map((s) => casoDeTeste(s)),
     });
   } catch (err) {

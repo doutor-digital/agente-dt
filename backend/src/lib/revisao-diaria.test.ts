@@ -8,13 +8,14 @@ import {
   montarPedidoDoJuiz,
   ontemEmBelem,
   passoDaRevisao,
+  revisaoIncompleta,
   textoDoResumo,
   TETO_DA_AMOSTRA,
   type Candidata,
   type ConversaLida,
   type DepsDaRevisao,
 } from './revisao-diaria.js';
-import { passoDaUnidade, estadoDaRevisao, modeloDoJuiz, zapDaRevisaoLigado, type DepsDoRelogio } from './revisao-diaria-worker.js';
+import { passoDaUnidade, estadoDaRevisao, modeloDoJuiz, zapDaRevisaoLigado, regraMaisProxima, envDoZap, talvezRevisar, type DepsDoRelogio } from './revisao-diaria-worker.js';
 import type { MensagemDaConversa } from './sinal-de-erro.js';
 
 // 08/12 10:30 UTC = 07:30 em Belém; «ontem» = 07/12
@@ -211,7 +212,7 @@ test('o juiz MUDO (chave vencida, cota, 404): o passo FALHA, não vira «Nenhum 
   assert.equal(gravadas.revisoes.length, 0);
   // e se a mensagem chegasse a ser montada, ela nunca diz «✅»
   const t = textoDoResumo({ dia: '2026-12-07', unidade: 'parauapebas', revisadas: 0, semVeredito: 5, suspeitas: [], sinais: [] });
-  assert.ok(!t.includes('✅') && t.includes('incompleta'));
+  assert.ok(!t.includes('✅') && t.includes('INCOMPLETA'));
 });
 
 test('o pedido da conversa só pede conversas ATIVAS desde o começo de ontem, mas lê as mensagens 48 h para trás', async () => {
@@ -235,19 +236,21 @@ test('a resposta de hoje cedo (00:20) a uma automática de ontem 23:50: prioriza
 
 // ── o relógio ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-function relogio(o: { estado?: 'desligado' | 'seco' | 'ligado'; zap?: boolean; lease?: 'minha' | 'de-outro' | 'erro'; agora?: Date; passoFalha?: boolean; enviou?: boolean } = {}) {
+function relogio(o: { estado?: 'desligado' | 'seco' | 'ligado'; zap?: boolean; lease?: 'minha' | 'de-outro' | 'erro'; agora?: Date; passoFalha?: boolean; enviou?: boolean; mundo?: Parameters<typeof mundo>[0] } = {}) {
   const enviados: string[] = [];
   const leases: string[] = [];
   const liberados: string[] = [];
-  const w = mundo();
+  const ttls: number[] = [];
+  const w = mundo(o.mundo);
   if (o.passoFalha) w.deps.lerConversas = async () => { throw new Error('Chatwoot fora'); };
   const d: DepsDoRelogio = {
     agora: () => o.agora ?? SETE_E_MEIA,
     unidades: () => [{ slug: 'doutor-hernia-parauapebas', caixa: 3 }],
     estado: () => o.estado ?? 'ligado',
     depsDaCaixa: () => w.deps,
-    reivindicar: async (nome) => {
+    reivindicar: async (nome, ttl) => {
       leases.push(nome);
+      ttls.push(ttl);
       return o.lease ?? 'minha';
     },
     liberar: async (nome) => void liberados.push(nome),
@@ -257,7 +260,7 @@ function relogio(o: { estado?: 'desligado' | 'seco' | 'ligado'; zap?: boolean; l
     },
     zapLigado: () => o.zap ?? true,
   };
-  return { d, enviados, leases, liberados, w };
+  return { d, enviados, leases, liberados, ttls, w };
 }
 const U = { slug: 'doutor-hernia-parauapebas', caixa: 3 };
 
@@ -266,7 +269,8 @@ test('ligado com o zap ligado: revisa e manda UM resumo ao João', async () => {
   const out = await passoDaUnidade(r.d, U);
   assert.equal(out.desfecho, 'revisada-e-enviada');
   assert.equal(r.enviados.length, 1);
-  assert.deepEqual(r.leases, ['revisao-diaria:2026-12-08:doutor-hernia-parauapebas']);
+  // o mesmo lease duas vezes: curto enquanto o passo roda, 36 h depois de o dia estar feito
+  assert.deepEqual(r.leases, ['revisao-diaria:2026-12-08:doutor-hernia-parauapebas', 'revisao-diaria:2026-12-08:doutor-hernia-parauapebas']);
 });
 
 test('SECO: revisa e grava, mas NÃO manda nada (nem com a chave do zap ligada)', async () => {
@@ -329,4 +333,107 @@ test('o modelo do juiz: o da rede, e «claude-…» não vai à API da OpenAI', 
   assert.equal(modeloDoJuiz({ JUDGE_MODEL: 'gemini-2.0-flash' } as NodeJS.ProcessEnv), 'gpt-4o-mini');
   assert.equal(modeloDoJuiz({ JUDGE_MODEL: 'o3-mini' } as NodeJS.ProcessEnv), 'o3-mini');
   assert.equal(modeloDoJuiz({ REVISAO_DIARIA_MODELO: 'gpt-4.1', JUDGE_MODEL: 'x' } as NodeJS.ProcessEnv), 'gpt-4.1');
+});
+
+// ── a revisão INCOMPLETA (1 lida e 59 sem veredito não é «nenhum erro») ───────────────────────────────────────
+
+test('1 revisada e 59 sem veredito: o resumo NUNCA diz «✅ Nenhum erro» — diz INCOMPLETA e o tamanho do buraco', () => {
+  const t = textoDoResumo({ dia: '2026-12-07', unidade: 'parauapebas', revisadas: 1, semVeredito: 59, suspeitas: [], sinais: [] });
+  assert.ok(!t.includes('✅') && !t.includes('Nenhum erro provável'), t);
+  assert.ok(t.includes('INCOMPLETA') && t.includes('59 de 60'), t);
+  // com casos achados também avisa, e lista o que achou
+  const c = textoDoResumo({ dia: '2026-12-07', unidade: 'parauapebas', revisadas: 10, semVeredito: 50, suspeitas: [{ link: 'https://crm.exemplo/c/1', rotulo: 'repetida' }], sinais: [] });
+  assert.ok(c.includes('INCOMPLETA') && c.includes('1. repetida — https://crm.exemplo/c/1'), c);
+});
+
+test('o limite é 20%: 12 de 60 ainda vale; 13 de 60 não', () => {
+  assert.equal(revisaoIncompleta(48, 12), false);
+  assert.equal(revisaoIncompleta(47, 13), true);
+  assert.equal(revisaoIncompleta(60, 0), false);
+  assert.ok(textoDoResumo({ dia: '2026-12-07', unidade: 'p', revisadas: 48, semVeredito: 12, suspeitas: [], sinais: [] }).startsWith('✅'));
+  assert.ok(!textoDoResumo({ dia: '2026-12-07', unidade: 'p', revisadas: 47, semVeredito: 13, suspeitas: [], sinais: [] }).includes('✅'));
+});
+
+function conversasDeSofia(n: number): ConversaLida[] {
+  return Array.from({ length: n }, (_, i) => ({ id: 500 + i, fatos: {}, mensagens: [m('sofia', ontem(9, i % 60), `mensagem ${i}`)] }));
+}
+
+test('o passo com o juiz respondendo 1 de 10: marca incompleta e o texto diz INCOMPLETA', async () => {
+  let n = 0;
+  const { deps } = mundo({ conversas: conversasDeSofia(10), julgar: () => { if (++n === 1) return '{"veredito":"ok","motivos":[],"explicacao":""}'; throw new Error('timeout'); } });
+  const r = await passoDaRevisao(deps, { agora: SETE_E_MEIA, unidade: 'parauapebas' });
+  assert.equal(r.revisadas, 1);
+  assert.equal(r.semVeredito, 9);
+  assert.equal(r.incompleta, true);
+  assert.ok(!r.texto.includes('✅') && r.texto.includes('INCOMPLETA'));
+});
+
+test('a segunda tentativa do dia soma o que a primeira já tinha revisado (suspeitas incluídas) e não repete o juiz nelas', async () => {
+  const { deps, pedidos } = mundo({ conversas: conversasDeSofia(5), jaFeitas: ['500:101', '501:102'] });
+  deps.revisoesDoDia = async () => [{ conversationId: 500, regra: 'sofia', veredito: 'suspeita', motivos: ['repetida'] }, { conversationId: 501, regra: 'sofia', veredito: 'ok', motivos: [] }];
+  const r = await passoDaRevisao(deps, { agora: SETE_E_MEIA, unidade: 'parauapebas' });
+  assert.equal(r.revisadas, 2 + pedidos.length, 'as 2 de antes + as desta passada');
+  assert.equal(r.suspeitas, 1);
+  assert.ok(r.texto.includes('https://crm.exemplo/c/500'));
+});
+
+test('worker: revisão incompleta fora da última tentativa SOLTA o lease, não manda zap e não dá o dia por feito', async () => {
+  let n = 0;
+  const r = relogio({ mundo: { conversas: conversasDeSofia(10), julgar: () => { if (++n === 1) return '{"veredito":"ok","motivos":[],"explicacao":""}'; throw new Error('timeout'); } } });
+  const out = await passoDaUnidade(r.d, U);
+  assert.equal(out.desfecho, 'incompleta');
+  assert.equal(r.enviados.length, 0);
+  assert.deepEqual(r.liberados, r.leases.slice(0, 1));
+});
+
+test('worker: na ÚLTIMA tentativa o resumo sai mesmo, dizendo INCOMPLETA, e o lease sobe para 36 h', async () => {
+  let n = 0;
+  const r = relogio({ mundo: { conversas: conversasDeSofia(10), julgar: () => { if (++n === 1) return '{"veredito":"ok","motivos":[],"explicacao":""}'; throw new Error('timeout'); } } });
+  const out = await passoDaUnidade(r.d, U, { ultimaTentativa: true });
+  assert.equal(out.desfecho, 'revisada-e-enviada');
+  assert.equal(r.enviados.length, 1);
+  assert.ok(r.enviados[0].includes('INCOMPLETA') && !r.enviados[0].includes('✅'));
+  assert.ok(r.ttls[0] <= 60 * 60_000, 'o passo roda com lease curto');
+  assert.equal(r.ttls[r.ttls.length - 1], 36 * 3_600_000, 'e só depois de terminar o dia é segurado por 36 h');
+});
+
+// ── o lease preso a dono morto ────────────────────────────────────────────────────────────────────────────────
+
+test('o lease do passo é CURTO (dono morto no meio do passo não segura o dia por 36 h)', async () => {
+  const r = relogio();
+  await passoDaUnidade(r.d, U);
+  assert.ok(r.ttls[0] <= 60 * 60_000, `ttl do passo: ${r.ttls[0]}`);
+  assert.equal(r.ttls.length, 2, 'reivindica curto, termina e renova para 36 h');
+  assert.equal(r.ttls[1], 36 * 3_600_000);
+});
+
+test('«sem-lease» NÃO resolve o dia: se o dono morreu, o passo seguinte (lease vencido) retoma', async () => {
+  const r = relogio({ lease: 'de-outro', agora: new Date('2026-12-20T10:30:00.000Z') });
+  await talvezRevisar(r.d);
+  await talvezRevisar(r.d);
+  assert.equal(r.leases.length, 2, 'tentou de novo no segundo passo, não deu o dia por resolvido');
+});
+
+// ── regra mais próxima: o registro do portão não entra ────────────────────────────────────────────────────────
+
+test('regraMaisProxima ignora «cerebro:<regra>» (o registro do portão, gravado na mesma tabela, mais perto no tempo)', () => {
+  const t = Date.parse('2026-12-07T13:00:00.000Z');
+  const lista = [{ em: t - 90_000, regra: 'consulta-vespera' }, { em: t - 1_000, regra: 'cerebro:consulta-vespera' }];
+  assert.equal(regraMaisProxima(lista, t), 'consulta-vespera');
+  assert.equal(regraMaisProxima([{ em: t, regra: 'cerebro:x' }], t), null, 'só o registro do portão: não há regra');
+  assert.equal(regraMaisProxima([{ em: t - 500_000, regra: 'consulta-vespera' }], t), null, 'fora da folga de 2 min');
+  assert.equal(regraMaisProxima(undefined, t), null);
+});
+
+// ── a instância do zap é variável ─────────────────────────────────────────────────────────────────────────────
+
+test('envDoZap: sem a variável, o ambiente é o mesmo; com ela, só a URL (e a chave, se dada) desta revisão muda', () => {
+  const base = { EVOLUTION_ALERT_URL: 'http://evo/message/sendText/relatorios', EVOLUTION_ALERT_VALUE: 'k1' } as NodeJS.ProcessEnv;
+  assert.equal(envDoZap(base), base);
+  const a = envDoZap({ ...base, REVISAO_DIARIA_EVOLUTION_URL: 'http://evo/message/sendText/9103' });
+  assert.equal(a.EVOLUTION_ALERT_URL, 'http://evo/message/sendText/9103');
+  assert.equal(a.EVOLUTION_ALERT_VALUE, 'k1');
+  const b = envDoZap({ ...base, REVISAO_DIARIA_EVOLUTION_URL: 'http://evo/message/sendText/9103', REVISAO_DIARIA_EVOLUTION_VALUE: 'k2' });
+  assert.equal(b.EVOLUTION_ALERT_VALUE, 'k2');
+  assert.equal(base.EVOLUTION_ALERT_URL, 'http://evo/message/sendText/relatorios', 'o ambiente original não é mexido');
 });

@@ -7,8 +7,15 @@
  *             liga o zap). O envio usa o MESMO caminho dos avisos do Joaoof (`joaoof/whatsapp-joao.ts`: só o número do João, nunca grupo, e só com
  *             `JOAOOF_LIGADO` e `JOAOOF_WHATSAPP` ligados). Sem eles, o resumo fica só na tela.
  *
- * Uma vez por dia: entre 7h e 12h de Belém, com um lease por dia e unidade (`revisao-diaria:AAAA-MM-DD:<slug>`, 36 h). Se o passo falha antes de
- * mandar, o lease é solto e o próximo passo (10 min) tenta de novo; depois de mandar, não repete nunca (no máximo um resumo por dia).
+ * Uma vez por dia: entre 7h e 12h de Belém, com um lease por dia e unidade (`revisao-diaria:AAAA-MM-DD:<slug>`). O lease do PASSO é curto (45 min):
+ * se o processo morre no meio (deploy, reinício), o dono morto não segura o dia por 36 h — o próximo passo (10 min) retoma quando ele vence. Só depois
+ * de o passo terminar o lease é renovado para 36 h (o dia está feito). Se o passo falha antes de mandar, o lease é solto e o próximo passo tenta de
+ * novo; se o juiz deixou mais de 20% das mensagens sem veredito (revisão INCOMPLETA), solta o lease e tenta de novo (até 3 vezes no dia, só as
+ * mensagens que faltam) e só na última manda o resumo, que diz «INCOMPLETA». Depois de mandar, não repete nunca (no máximo um resumo por dia).
+ *
+ * POR QUAL NÚMERO SAI O ZAP: pelo caminho do Joaoof (`joaoof/whatsapp-joao.ts` → `EVOLUTION_ALERT_URL`). Em produção isso hoje é a instância
+ * «Suzanne - Relatorios», NÃO o 9103. Quem decide a instância é o João: `REVISAO_DIARIA_EVOLUTION_URL` (opcional, e `_VALUE` se a chave for outra) troca
+ * só a instância desta revisão, sem mexer nos avisos do Joaoof; sem elas nada muda.
  *
  * Só LÊ o Chatwoot (listar conversas e mensagens, com o freio de fundo `baixa`). Não escreve em conversa, cartão, etiqueta nem etapa.
  */
@@ -39,6 +46,9 @@ export const ID_SINAIS = 'chatwoot-sinais-de-erro';
 /** Só o piloto: o catálogo (`automacoes.ts`) também diz `soNasUnidades`, mas aqui é a trava de verdade. */
 export const UNIDADES_DA_REVISAO: readonly string[] = ['doutor-hernia-parauapebas'];
 const PASSO_MS = 10 * 60_000;
+/** o lease enquanto o passo roda: curto, para o dono morto não segurar o dia */
+const TTL_DO_PASSO_MS = 45 * 60_000;
+/** o lease depois de o dia estar feito */
 const TTL_DO_LEASE_MS = 36 * 3_600_000;
 /** Teto de conversas lidas por passo e de páginas da listagem (25 por página): a revisão não pode virar a maior consumidora do Chatwoot. */
 export const MAX_CONVERSAS = 400;
@@ -48,6 +58,21 @@ const PAUSA_ENTRE_LEITURAS_MS = 120;
 /** o conector grava o disparo e manda a mensagem quase juntos; passou disso, não é a mesma */
 const FOLGA_DA_REGRA_MS = 120_000;
 const MODELO_PADRAO = 'gpt-4o-mini';
+
+/**
+ * A regra da régua cuja decisão está mais perto (até `FOLGA_DA_REGRA_MS`) da hora da mensagem. Ignora o registro do PORTÃO (`cerebro:<regra>`, o
+ * `chatwoot-um-cerebro` grava na mesma tabela a decisão dele): ele não é a mensagem que o paciente recebeu e, mais perto no tempo, roubaria a regra.
+ */
+export function regraMaisProxima(lista: ReadonlyArray<{ em: number; regra: string }> | undefined, emMs: number): string | null {
+  if (!lista) return null;
+  let melhor: { d: number; regra: string } | null = null;
+  for (const r of lista) {
+    if (r.regra.startsWith('cerebro:')) continue;
+    const d = Math.abs(r.em - emMs);
+    if (d <= FOLGA_DA_REGRA_MS && (!melhor || d < melhor.d)) melhor = { d, regra: r.regra };
+  }
+  return melhor?.regra ?? null;
+}
 
 export function estadoDaRevisao(slug: string, e: NodeJS.ProcessEnv = process.env): Estado {
   if (!UNIDADES_DA_REVISAO.includes(slug)) return 'desligado';
@@ -118,7 +143,7 @@ export function depsReaisDaCaixa(p: { slug: string; caixa: number; ctx: Contexto
       ativas.splice(MAX_CONVERSAS);
       // a decisão da régua de cada mensagem do conector: uma consulta só para a caixa inteira
       const disparos = await prisma.chatwootReguaDisparo.findMany({
-        where: { caixa: p.caixa, modo: 'ligado', criadoEm: { gte: new Date(mensagensDesde.getTime() - 3_600_000) } },
+        where: { caixa: p.caixa, modo: 'ligado', criadoEm: { gte: new Date(mensagensDesde.getTime() - 3_600_000) }, NOT: { regra: { startsWith: 'cerebro:' } } },
         select: { conversationId: true, regra: true, criadoEm: true },
       });
       for (const d of disparos) {
@@ -144,14 +169,7 @@ export function depsReaisDaCaixa(p: { slug: string; caixa: number; ctx: Contexto
       return saida;
     },
     regraDaMensagem(conversationId, em) {
-      const lista = regras.get(conversationId);
-      if (!lista) return null;
-      let melhor: { d: number; regra: string } | null = null;
-      for (const r of lista) {
-        const d = Math.abs(r.em - em.getTime());
-        if (d <= FOLGA_DA_REGRA_MS && (!melhor || d < melhor.d)) melhor = { d, regra: r.regra };
-      }
-      return melhor?.regra ?? null;
+      return regraMaisProxima(regras.get(conversationId), em.getTime());
     },
     async julgar(pedido) {
       return (await chamarModelo({ system: pedido.system, user: pedido.user })).texto;
@@ -197,6 +215,10 @@ export function depsReaisDaCaixa(p: { slug: string; caixa: number; ctx: Contexto
       const c = p.ctx.conta;
       return c ? `${c.url}/app/accounts/${c.conta}/conversations/${conversationId}` : null;
     },
+    async revisoesDoDia(dia) {
+      const linhas = await prisma.chatwootRevisaoDiaria.findMany({ where: { caixa: p.caixa, dia }, select: { conversationId: true, regra: true, veredito: true, motivos: true } });
+      return linhas.map((l) => ({ conversationId: l.conversationId, regra: l.regra, veredito: l.veredito, motivos: l.motivos }));
+    },
     async jaRevisadas(ids) {
       if (ids.length === 0) return new Set();
       const feitas = await prisma.chatwootRevisaoDiaria.findMany({ where: { caixa: p.caixa, conversationId: { in: ids } }, select: { conversationId: true, mensagemId: true } });
@@ -216,10 +238,10 @@ export interface DepsDoRelogio {
   zapLigado: () => boolean;
 }
 
-export type DesfechoDaUnidade = 'fora-da-hora' | 'desligado' | 'sem-lease' | 'lease-com-erro' | 'revisada' | 'revisada-e-enviada' | 'falhou';
+export type DesfechoDaUnidade = 'fora-da-hora' | 'desligado' | 'sem-lease' | 'lease-com-erro' | 'revisada' | 'revisada-e-enviada' | 'incompleta' | 'falhou';
 
 /** Um passo do relógio para uma unidade. Exportado e com as portas injetadas para o teste. */
-export async function passoDaUnidade(d: DepsDoRelogio, u: { slug: string; caixa: number }): Promise<{ desfecho: DesfechoDaUnidade; resultado?: ResultadoDoPasso }> {
+export async function passoDaUnidade(d: DepsDoRelogio, u: { slug: string; caixa: number }, o: { ultimaTentativa?: boolean } = {}): Promise<{ desfecho: DesfechoDaUnidade; resultado?: ResultadoDoPasso }> {
   const agora = d.agora();
   if (!estaNaHoraDaRevisao(agora)) return { desfecho: 'fora-da-hora' };
   const modo = d.estado(u.slug);
@@ -227,7 +249,7 @@ export async function passoDaUnidade(d: DepsDoRelogio, u: { slug: string; caixa:
   const deps = d.depsDaCaixa(u.slug, u.caixa);
   if (!deps) return { desfecho: 'falhou' };
   const nome = `revisao-diaria:${hojeEmBelem(agora)}:${u.slug}`;
-  const lease = await d.reivindicar(nome, TTL_DO_LEASE_MS);
+  const lease = await d.reivindicar(nome, TTL_DO_PASSO_MS);
   // 'de-outro' = outro processo cuida do dia; 'erro' = o banco falhou agora: NÃO é «resolvido», o próximo passo (10 min) tenta de novo
   if (lease === 'erro') return { desfecho: 'lease-com-erro' };
   if (lease !== 'minha') return { desfecho: 'sem-lease' };
@@ -239,6 +261,15 @@ export async function passoDaUnidade(d: DepsDoRelogio, u: { slug: string; caixa:
     await d.liberar(nome);
     return { desfecho: 'falhou' };
   }
+  // o juiz deixou mais de 20% sem veredito: ainda não dá para dizer «sem erro». Solta o lease e o próximo passo refaz SÓ o que falta; na última
+  // tentativa do dia o resumo sai mesmo, dizendo «INCOMPLETA»
+  if (resultado.incompleta && !o.ultimaTentativa) {
+    logger.warn({ slug: u.slug, revisadas: resultado.revisadas, semVeredito: resultado.semVeredito }, 'revisao-diaria: revisão incompleta (juiz sem resposta em mais de 20%) — solto o lease e tento de novo');
+    await d.liberar(nome);
+    return { desfecho: 'incompleta', resultado };
+  }
+  // o dia está feito: segura-o por 36 h (o lease do passo era curto de propósito)
+  await d.reivindicar(nome, TTL_DO_LEASE_MS);
   if (modo === 'ligado' && d.zapLigado()) {
     const ok = await d.enviarAoJoao(resultado.texto).catch(() => false);
     if (!ok) logger.warn({ slug: u.slug }, 'revisao-diaria: o resumo não saiu pelo WhatsApp do João (Joaoof/WhatsApp desligado ou sem destino) — fica só na tela');
@@ -254,6 +285,18 @@ const resolvido = new Map<string, string>();
 /** `unidade|dia` → quantas vezes o passo falhou hoje (3 e desiste até amanhã: um erro fixo não pode gastar o modelo o dia todo) */
 const falhas = new Map<string, number>();
 const MAX_FALHAS_POR_DIA = 3;
+const semLeaseAvisado = new Set<string>();
+
+/**
+ * O ambiente que o envio enxerga: igual ao do processo, com a URL da instância trocada se `REVISAO_DIARIA_EVOLUTION_URL` estiver definida (e a chave
+ * dela, `REVISAO_DIARIA_EVOLUTION_VALUE`, se a instância nova não usar a mesma). Sem as variáveis, devolve o ambiente como está.
+ */
+export function envDoZap(e: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const url = String(e.REVISAO_DIARIA_EVOLUTION_URL ?? '').trim();
+  if (!url) return e;
+  const valor = String(e.REVISAO_DIARIA_EVOLUTION_VALUE ?? '').trim();
+  return { ...e, EVOLUTION_ALERT_URL: url, ...(valor ? { EVOLUTION_ALERT_VALUE: valor } : {}) };
+}
 
 function relogioReal(): DepsDoRelogio {
   const ctx = contextoDoAmbiente();
@@ -271,7 +314,8 @@ function relogioReal(): DepsDoRelogio {
     reivindicar: (nome, ttl) => reivindicarLease(nome, undefined, ttl),
     liberar: (nome) => liberarLease(nome),
     // o MESMO caminho dos avisos do Joaoof; o Telegram fica de fora (o pedido é o WhatsApp do João)
-    enviarAoJoao: (texto) => enviarPelosCanais(texto, { telegram: async () => false }),
+    // a instância do zap pode ser trocada só para esta revisão (`REVISAO_DIARIA_EVOLUTION_URL`); sem ela, o mesmo caminho dos avisos do Joaoof
+    enviarAoJoao: (texto) => enviarPelosCanais(texto, { telegram: async () => false, env: envDoZap() }),
     zapLigado: () => zapDaRevisaoLigado(),
   };
 }
@@ -285,9 +329,16 @@ export async function talvezRevisar(d: DepsDoRelogio = relogioReal()): Promise<v
       if (resolvido.get(u.slug) === hoje) continue;
       const chaveDaFalha = `${u.slug}|${hoje}`;
       if ((falhas.get(chaveDaFalha) ?? 0) >= MAX_FALHAS_POR_DIA) continue;
-      const r = await passoDaUnidade(d, u);
-      if (r.desfecho === 'falhou') falhas.set(chaveDaFalha, (falhas.get(chaveDaFalha) ?? 0) + 1);
-      if (r.desfecho === 'revisada' || r.desfecho === 'revisada-e-enviada' || r.desfecho === 'sem-lease') resolvido.set(u.slug, hoje);
+      const tentativas = falhas.get(chaveDaFalha) ?? 0;
+      const r = await passoDaUnidade(d, u, { ultimaTentativa: tentativas >= MAX_FALHAS_POR_DIA - 1 });
+      if (r.desfecho === 'falhou' || r.desfecho === 'incompleta') falhas.set(chaveDaFalha, tentativas + 1);
+      // «sem-lease» NÃO é «resolvido»: o dono do lease pode ter morrido no meio do passo, e o lease dele vence em 45 min — o próximo passo retoma
+      if (r.desfecho === 'sem-lease' && !semLeaseAvisado.has(chaveDaFalha)) {
+        semLeaseAvisado.add(chaveDaFalha);
+        logger.info({ slug: u.slug }, 'revisao-diaria: o lease do dia é de outro processo — espero (se ele morreu, assumo quando vencer)');
+      }
+      if (r.desfecho === 'revisada' || r.desfecho === 'revisada-e-enviada') resolvido.set(u.slug, hoje);
+      if (r.desfecho === 'falhou' && tentativas + 1 >= MAX_FALHAS_POR_DIA) logger.error({ slug: u.slug }, 'revisao-diaria: o passo falhou 3 vezes hoje — desisto até amanhã (nada foi enviado)');
       if (r.resultado) logger.info({ slug: u.slug, desfecho: r.desfecho, ...{ ...r.resultado, texto: undefined } }, 'revisao-diaria: passo concluído');
     }
   } catch (err) {

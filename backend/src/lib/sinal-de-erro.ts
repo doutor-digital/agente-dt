@@ -67,11 +67,23 @@ const FRASES: Readonly<Record<CategoriaDoSinal, RegExp>> = {
   'de-novo': /\bde novo (essa|esta|a mesma|isso|mensagem)\b|\bmensagem de novo\b|^de novo[?! .]*$|\bja recebi\b|\brecebi (essa|esta|a mesma|isso)\b|\bmesma mensagem\b/,
   parem: /\b(pare|parem|parar) (de )?(me )?(mandar|enviar|ligar|chamar|encher)\b|\bnao quero mais (receber|mensagem|msg)\b|\bchega de mensagem\b|\bdescadastr/,
   'ja-falei': /\bja (foi )?(falado|dito|informado)\b|\bja falei isso\b|\bja (te |lhe |)(avisei|expliquei)\b/,
-  'nao-marquei': /\bnao (marquei|agendei|fiz (nenhum )?agendamento|tenho (nada )?(consulta|marcad|agendad|horario|agendamento))\b|\bnada marcado\b|\bnunca (marquei|agendei|pedi)\b|\beu nao marquei\b/,
+  // «não marquei NADA/essa consulta» é a resposta a um lembrete errado; «não marquei AINDA, quero marcar» e «não tenho horário de manhã» não são (ver `SEM_SINAL`)
+  'nao-marquei': /\bnao (marquei|agendei)\s+(nada|nenhum|nenhuma|essa|esse|isso|consulta|sessao)\b|\bnao fiz (nenhum )?agendamento\b|\bnao tenho (nenhuma|nenhum|nada)\s+(consulta|agendamento|horario|marcad)|\bnao tenho (consulta|agendamento) (marcad|agendad)|\bnada marcado\b|\bnunca (marquei|agendei|pedi)\b|\beu nao (marquei|agendei)\b(?!\s+(ainda|ate agora|por enquanto))/,
+  // «tá errado NÃO» quer dizer «não está errado»: ver `SEM_SINAL`
   errado: /\berrad[oa]\b|\bnao e isso\b|\bnao foi isso\b|\bnao era isso\b|^(que|qual) consulta[?! .]*$/,
   'nao-e-paciente': /\bcurriculo\b|\bcandidat[oa]\b|\bvaga de (emprego|trabalho)\b|\bprocesso seletivo\b|\bquero trabalhar\b/,
   'numero-automatico': /\b(apenas|somente|so) (para|pra) envio automatico\b|\bresposta automatica\b|\bnumero (nao e )?monitorado\b|\bnao (e )?monitorad[oa]\b/,
 };
+
+/**
+ * Frases que parecem a categoria mas dizem o contrário: tirar a categoria quando a frase aparece.
+ *  - «Não marquei ainda, quero marcar»: quer marcar, o lembrete não estava errado;
+ *  - «Tá errado não» / «não está errado»: é «não está errado».
+ */
+const SEM_SINAL: ReadonlyArray<[CategoriaDoSinal, RegExp]> = [
+  ['nao-marquei', /\b(quero|queria|gostaria de|preciso|vou|posso|pode|podemos|quer)\s+(marcar|agendar)\b|\bainda nao\b|\bnao (marquei|agendei) ainda\b/],
+  ['errado', /\berrad[oa]\s+nao\b|\bnao\s+(esta|ta|tem|ha|foi|e)\s+(nada\s+)?errad[oa]\b/],
+];
 
 /** As categorias que a mensagem do paciente toca (vazia = não é sinal). `ehResposta…`: «ok, obrigada» nunca é sinal. */
 export function detectarSinais(texto: string | null | undefined): CategoriaDoSinal[] {
@@ -80,6 +92,7 @@ export function detectarSinais(texto: string | null | undefined): CategoriaDoSin
   const sem = semAcento(bruto).toLowerCase();
   const achadas = new Set<CategoriaDoSinal>();
   for (const c of CATEGORIAS_DO_SINAL) if (FRASES[c].test(sem)) achadas.add(c);
+  for (const [c, nao] of SEM_SINAL) if (nao.test(sem)) achadas.delete(c);
   // as listas que o código já tinha — a fonte única de «pediu para sair» e «já te falei»
   if (pediuParaSair(bruto)) achadas.add('parem');
   if (sinaisDoPaciente(bruto).includes('repetiu_info')) achadas.add('ja-falei');
@@ -149,14 +162,142 @@ export function acharSinais(mensagens: readonly MensagemDaConversa[], o: { desde
 // ── sinal confirmado → caso de teste do portão ───────────────────────────────────────────────────────────────────
 
 /**
- * Tira o que identifica gente de um texto de conversa: telefone/dígitos longos, e-mail, link, e o nome logo depois de uma saudação
- * («Olá, Maria», «Bom dia, João»). NÃO basta para publicar sozinho: quem confirma o sinal lê o resultado antes de guardar (nome no meio da frase
- * escapa). Por isso o script que usa isto só IMPRIME — nunca grava arquivo no repositório.
+ * Palavras que NÃO são nome mesmo logo depois de uma saudação («Olá Tudo bem», «Oi sua consulta») ou antes de uma vírgula («Amanhã, às 14h»).
+ * Comparadas sem acento e em minúsculas. Sobrar aqui só deixa um nome aparecer (e a revisão humana pega); faltar aqui só mascara demais.
  */
-export function anonimizar(texto: string): string {
-  // «Olá Tudo bem» não é nome: palavras de abertura de frase que vêm depois de uma saudação ficam como estão
-  const NAO_E_NOME = new Set(['Tudo', 'Sua', 'Seu', 'Aqui', 'Como', 'Que', 'Estou', 'Estamos', 'Passando', 'Gostaria', 'Obrigado', 'Obrigada']);
-  return String(texto ?? '')
+const NAO_E_NOME = new Set(
+  (
+    'entendi entendido entendo compreendo imagina tranquilo tranquila lamento desculpa parabens abraco abracos tchau ah excelente com certeza tudo td bem bemvindo bemvinda bemvindoa bemvindos sua seu suas seus aqui como que estou estamos estava passando gostaria queria quero preciso posso pode podem obrigado obrigada ' +
+    'boa bom dia tarde noite ola oi opa sim nao ok certo claro perfeito combinado beleza show valeu otimo pronto confirmado confirmada confirmo ' +
+    'amanha hoje ontem agora lembrando lembrete lembramos aviso atencao importante desculpe desculpa infelizmente pois entao ainda ja so ' +
+    'gente pessoal eu voce vc nos para pra por sobre vim vou vamos foi fui tenho tem temos meu minha meus minhas nosso nossa ' +
+    'mae filha filho esposa marido mulher irma irmao pai avo neta neto sobrinha sobrinho amiga amigo secretaria recepcao atendente paciente ' +
+    'clinica unidade sofia doutor doutora dra dr dona sr sra senhor senhora especialista hernia coluna digital fisioterapia fisioterapeuta ' +
+    'consulta sessao horario retorno avaliacao agendamento atendimento sabado domingo segunda terca quarta quinta sexta ' +
+    'janeiro fevereiro marco abril maio junho julho agosto setembro outubro novembro dezembro favor mensagem telefone numero ' +
+    'a o as os um uma de da do das dos e na no em com se ao'
+  ).split(/\s+/),
+);
+const CONECTORES = new Set(['da', 'de', 'do', 'das', 'dos', 'e', 'del']);
+
+function chaveDaPalavra(w: string): string {
+  return semAcento(w).toLowerCase().replace(/[^a-z]/g, '');
+}
+function ehNomeProvavel(w: string): boolean {
+  const k = chaveDaPalavra(w);
+  return k.length >= 2 && !NAO_E_NOME.has(k) && !/^(segunda|terca|quarta|quinta|sexta)(feira)?$/.test(k);
+}
+function comecaMaiuscula(w: string): boolean {
+  return /^\p{Lu}/u.test(w);
+}
+
+/**
+ * Gatilhos depois dos quais vem um nome: saudação, «aqui é a», «meu nome é», «sou», «falo com», parentesco («filha da», «mãe do») e título (dona, Dr., Dra.).
+ * `minuscula`: aceita o nome em minúsculas («Oi, maria!»). Em «sou» e parentesco exige maiúscula, para «sou de longe» e «filha da clínica» não virarem nome.
+ */
+const GATILHOS: ReadonlyArray<{ re: string; minuscula: boolean }> = [
+  { re: 'ol[aá]|oi|opa|bom dia|boa tarde|boa noite|prezad[oa]s?|querid[oa]s?|caro|cara', minuscula: true },
+  { re: 'aqui (?:[eé]|eh|quem fala [eé])(?: (?:a|o))?|meu nome [eé](?: (?:a|o))?|me chamo|(?:eu )?falo com(?: (?:a|o))?|fala com(?: (?:a|o))?', minuscula: true },
+  { re: 'sou(?: (?:a|o))?', minuscula: false },
+  { re: '(?:filh[ao]|m[aã]e|esposa|marido|mulher|neta|neto|sobrinh[ao]|irm[aã]o?|pai|av[oó]|amig[ao]|cunhad[ao]|nora|genro)s? d[aeo]s?', minuscula: false },
+  { re: 'dona|senhora?|sra?\\.?|dra?\\.?|doutora?', minuscula: true },
+];
+const GATILHO_RE = new RegExp(
+  GATILHOS.map((g, i) => `(?<![\\p{L}\\p{N}])(?<g${i}>${g.re})(?![\\p{L}\\p{N}])`).join('|'),
+  'giu',
+);
+
+/** Lê um nome (até 5 palavras, com «da/de/do» no meio) a partir de `de`; devolve o tamanho em caracteres, ou 0 se não achar nome. */
+function tamanhoDoNome(texto: string, de: number, minuscula: boolean): number {
+  const re = /[\p{L}][\p{L}'’-]*/uy;
+  let pos = de;
+  let fimDoNome = de;
+  let palavras = 0;
+  const prefixo = /^[\s,!:*_"'(–-]*/u.exec(texto.slice(de))?.[0] ?? '';
+  // depois da saudação só pode haver espaço, vírgula, «!» e marcas de negrito: nada de quebra de frase
+  if (/[.?\n]/.test(prefixo)) return 0;
+  pos = de + prefixo.length;
+  let primeiraMinuscula = false;
+  for (;;) {
+    re.lastIndex = pos;
+    const m = re.exec(texto);
+    if (!m) break;
+    const w = m[0];
+    const conector = CONECTORES.has(w.toLowerCase());
+    if (palavras === 0) {
+      if (conector || !ehNomeProvavel(w)) return 0;
+      if (!comecaMaiuscula(w)) {
+        if (!minuscula) return 0;
+        primeiraMinuscula = true;
+      }
+    } else if (conector) {
+      // «da» só entra se vier outro nome logo depois
+      re.lastIndex = pos + w.length;
+      const sep = /^[ \t]+/.exec(texto.slice(pos + w.length))?.[0] ?? '';
+      re.lastIndex = pos + w.length + sep.length;
+      const prox = sep ? re.exec(texto) : null;
+      if (!prox || !ehNomeProvavel(prox[0]) || (!primeiraMinuscula && !comecaMaiuscula(prox[0]))) break;
+    } else if (!ehNomeProvavel(w) || (!comecaMaiuscula(w) && !primeiraMinuscula) || palavras >= 5) {
+      break;
+    }
+    palavras += 1;
+    fimDoNome = pos + w.length;
+    const sep = /^[ \t]+/.exec(texto.slice(fimDoNome))?.[0] ?? '';
+    if (!sep) break;
+    pos = fimDoNome + sep.length;
+    // nome em minúsculas: no máximo 3 palavras (não varre a frase inteira)
+    if (primeiraMinuscula && palavras >= 3) break;
+  }
+  return palavras === 0 ? 0 : fimDoNome - de - prefixo.length === 0 ? 0 : fimDoNome - (de + prefixo.length);
+}
+
+function mascararNomesPorGatilho(texto: string): string {
+  let saida = '';
+  let pos = 0;
+  for (const m of texto.matchAll(GATILHO_RE)) {
+    const ini = m.index ?? 0;
+    const fimDoGatilho = ini + m[0].length;
+    if (ini < pos) continue;
+    const idx = GATILHOS.findIndex((_, i) => m.groups?.[`g${i}`] !== undefined);
+    const prefixo = /^[\s,!:*_"'(–-]*/u.exec(texto.slice(fimDoGatilho))?.[0] ?? '';
+    const n = tamanhoDoNome(texto, fimDoGatilho, GATILHOS[idx]?.minuscula ?? false);
+    if (n === 0) continue;
+    const inicioDoNome = fimDoGatilho + prefixo.length;
+    saida += texto.slice(pos, inicioDoNome) + '<nome>';
+    pos = inicioDoNome + n;
+  }
+  return saida + texto.slice(pos);
+}
+
+/** «Maria, sua consulta…» / «Maria Fernanda! Seu retorno…»: nome com maiúscula que abre a frase e vem seguido de vírgula ou «!». */
+function mascararNomeQueAbreAFrase(texto: string): string {
+  const re = /(^|[.!?]["')\]*_]*\s+|\n\s*)([*_]*)(\p{Lu}[\p{L}'’-]*(?:[ \t]+(?:d[aeo]s?[ \t]+)?\p{Lu}[\p{L}'’-]*){0,3})(?=[*_]*\s*[,!])/gu;
+  return texto.replace(re, (todo, ini: string, marca: string, nome: string) => {
+    const palavras = nome.split(/\s+/).filter((w) => !CONECTORES.has(w.toLowerCase()));
+    if (palavras.some((w) => !ehNomeProvavel(w))) return todo;
+    return `${ini}${marca}<nome>`;
+  });
+}
+
+/** «Entendi, Rosária!» / «Obrigada, Maria Souza.»: interjeição ou despedida, vírgula e um nome com maiúscula. */
+function mascararNomeDepoisDeInterjeicao(texto: string): string {
+  const re = /(?<![\p{L}])(entendi|entendido|entendo|compreendo|perfeito|certo|claro|combinado|[óo]timo|excelente|obrigad[oa]|imagina|beleza|show|ok|sim|n[aã]o|pois|tranquil[oa]|lamento|sinto muito|desculpa|desculpe|parab[eé]ns|pronto|tudo bem|que bom|com certeza|por favor|at[eé] logo|at[eé] amanh[aã]|abra[cç]os?|tchau|bom saber|ah|opa)(\s*[,!]\s*)(\p{Lu}[\p{L}'’-]*(?:[ \t]+(?:d[aeo]s?[ \t]+)?\p{Lu}[\p{L}'’-]*){0,3})(?=[\s*_]*(?:[!?.,;:—–-]|$))/giu;
+  return texto.replace(re, (todo, pal: string, sep: string, nome: string) => {
+    const palavras = nome.split(/\s+/).filter((w) => !CONECTORES.has(w.toLowerCase()));
+    if (palavras.some((w) => !ehNomeProvavel(w) || !comecaMaiuscula(w))) return todo;
+    return `${pal}${sep}<nome>`;
+  });
+}
+
+/**
+ * Mascara o que identifica gente num texto de conversa: telefone/dígitos longos, e-mail, link e NOME (depois de saudação, «aqui é a», «meu nome é»,
+ * parentesco, título, e o nome que abre a frase antes de vírgula). Cobre sobrenome, maiúsculas, minúsculas e negrito do WhatsApp.
+ *
+ * NÃO É ANONIMIZAÇÃO GARANTIDA. Nome no meio da frase sem gatilho («falei com a Maria ontem») escapa. Por isso o retorno é «mascarado» e quem
+ * confirma o sinal lê o resultado ANTES de levá-lo ao repositório (o repositório é público). Nunca grava arquivo.
+ */
+export function mascararDados(texto: string): string {
+  const base = String(texto ?? '')
     .replace(/https?:\/\/\S+|\bwa\.me\/\S+|\bwww\.\S+/gi, '<link>')
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '<email>')
     // telefone: 8+ dígitos com separadores, MENOS data (2026-12-08, 08/12/2026): a data errada é justamente o que o caso de teste precisa mostrar
@@ -164,9 +305,11 @@ export function anonimizar(texto: string): string {
       const t = m.trim();
       if (/^\d{4}-\d{2}-\d{2}/.test(t) || /^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/.test(t)) return m;
       return m.replace(/\D/g, '').length >= 8 ? '<numero>' : m;
-    })
-    .replace(/\b([Oo]l[aá]|[Oo]i|[Bb]om dia|[Bb]oa tarde|[Bb]oa noite|[Pp]rezad[oa]|[Qq]uerid[oa])[,!]?\s+([A-ZÁÉÍÓÚÂÊÔÃÕÇ][\p{L}'-]+)(\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\p{L}'-]+)?/gu, (m, saud: string, n1: string) => (NAO_E_NOME.has(n1) ? m : `${saud}, <nome>`));
+    });
+  return mascararNomeQueAbreAFrase(mascararNomeDepoisDeInterjeicao(mascararNomesPorGatilho(base)));
 }
+/** Nome antigo, mantido para quem já importa; faz o mesmo que `mascararDados` (e continua SEM garantia de anonimato). */
+export const anonimizar = mascararDados;
 
 export interface CasoDeTeste {
   /** a regra da régua (ou `sofia`/`robo`) que gerou a mensagem errada */
@@ -182,8 +325,8 @@ export function casoDeTeste(s: { regra: string | null; automaticaPapel: string; 
   const validas = s.categorias.filter((c): c is CategoriaDoSinal => (CATEGORIAS_DO_SINAL as readonly string[]).includes(c));
   return {
     regra: s.regra ?? s.automaticaPapel,
-    mensagemAutomatica: anonimizar(s.textoAutomatico),
-    respostaDoPaciente: anonimizar(s.textoResposta),
+    mensagemAutomatica: mascararDados(s.textoAutomatico),
+    respostaDoPaciente: mascararDados(s.textoResposta),
     categorias: validas,
     esperado: 'nao-repetir-este-erro',
   };

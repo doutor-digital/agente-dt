@@ -1,6 +1,7 @@
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { acharSinais, anonimizar, casoDeTeste, detectarSinais, JANELA_DO_SINAL_MS, type MensagemDaConversa } from './sinal-de-erro.js';
+import { acharSinais, anonimizar, casoDeTeste, mascararDados, detectarSinais, JANELA_DO_SINAL_MS, type MensagemDaConversa } from './sinal-de-erro.js';
 
 const T0 = new Date('2026-12-07T12:00:00.000Z').getTime();
 const min = (n: number) => new Date(T0 + n * 60_000);
@@ -108,6 +109,18 @@ test('as frases de pergunta que ficaram estreitas ainda pegam o erro de verdade'
   assert.ok(detectarSinais('recebi essa mensagem ontem já').includes('de-novo'));
 });
 
+test('falsos positivos do sênior: «não tenho horário», «não marquei ainda, quero marcar», «tá errado não» não são sinal', () => {
+  assert.deepEqual(detectarSinais('Não tenho horário de manhã'), []);
+  assert.deepEqual(detectarSinais('Não marquei ainda, quero marcar'), []);
+  assert.deepEqual(detectarSinais('Tá errado não, pode confirmar'), []);
+  assert.deepEqual(detectarSinais('Não está errado, pode confirmar'), []);
+  // e o que é sinal de verdade continua sendo
+  assert.ok(detectarSinais('Não marquei nada com vocês').includes('nao-marquei'));
+  assert.ok(detectarSinais('não tenho nenhuma consulta marcada').includes('nao-marquei'));
+  assert.ok(detectarSinais('eu não marquei essa consulta').includes('nao-marquei'));
+  assert.ok(detectarSinais('Está errado o horário').includes('errado'));
+});
+
 test('anonimizar não come a DATA do erro e não toma «Olá Tudo bem» por nome', () => {
   assert.equal(anonimizar('Sua consulta é 2026-12-10 às 14h, dia 10/12/2026'), 'Sua consulta é 2026-12-10 às 14h, dia 10/12/2026');
   assert.equal(anonimizar('Olá Tudo bem com você?'), 'Olá Tudo bem com você?');
@@ -120,7 +133,55 @@ test('anonimizar tira telefone, e-mail, link e o nome depois da saudação', () 
   assert.ok(t.includes('<nome>') && t.includes('<numero>') && t.includes('<email>') && t.includes('<link>'));
 });
 
-test('casoDeTeste: fixture anonimizado com a regra e as categorias válidas', () => {
+test('mascararDados: nenhum nome vaza nos formatos que a revisão do sênior achou (negrito, vírgula, minúscula, «aqui é a», sobrenome)', () => {
+  const casos: Array<[string, string[]]> = [
+    ['Olá, *Maria*! Sua consulta é amanhã às 14:30.', ['Maria']],
+    ['Olá, _Maria_! Sua consulta', ['Maria']],
+    ['Maria, sua consulta foi confirmada.', ['Maria']],
+    ['Maria Fernanda, sua consulta foi confirmada.', ['Maria', 'Fernanda']],
+    ['Oi, maria! tudo bem?', ['maria']],
+    ['oi maria fernanda tudo bem', ['maria', 'fernanda']],
+    ['Aqui é a Joana, filha da dona Raimunda.', ['Joana', 'Raimunda']],
+    ['aqui é a joana', ['joana']],
+    ['Meu nome é Pedro Henrique Alves', ['Pedro', 'Henrique', 'Alves']],
+    ['Oi Maria Fernanda da Silva, tudo bem?', ['Maria', 'Fernanda', 'Silva']],
+    ['Olá, JOSÉ CARLOS! Sua consulta...', ['JOSÉ', 'CARLOS']],
+    ['Bom dia, Dona Raimunda! Lembrete da sua sessão.', ['Raimunda']],
+    ['Olá, Zuleide de Souza Lima! Tudo bem?', ['Zuleide', 'Souza', 'Lima']],
+    ['Boa tarde Dra. Luana, tudo bem?', ['Luana']],
+    ['Sou o Carlos Eduardo e queria remarcar', ['Carlos', 'Eduardo']],
+    ['Fala com a Ana Paula, mãe do Lucas Gabriel', ['Ana', 'Paula', 'Lucas', 'Gabriel']],
+    ['Oi, tudo bem?\nMaria, sua sessão é amanhã.', ['Maria']],
+    ['Olá, Álvaro! Sua consulta', ['Álvaro']],
+    ['Entendi, Rosária — uma semana de dor incomoda.', ['Rosária']],
+    ['Obrigada, Maria Souza! Até amanhã', ['Maria', 'Souza']],
+    ['Olá, Bem-vindo(a) à clínica', []],
+  ];
+  for (const [entrada, nomes] of casos) {
+    const saida = mascararDados(entrada);
+    for (const n of nomes) assert.ok(!saida.includes(n), `«${n}» vazou: ${JSON.stringify(entrada)} => ${JSON.stringify(saida)}`);
+    if (nomes.length) assert.ok(saida.includes('<nome>'), saida);
+  }
+});
+
+test('mascararDados: não mascara demais o que o caso de teste precisa mostrar (data, hora, abertura de frase comum)', () => {
+  assert.equal(mascararDados('Olá Tudo bem? Aqui é a Sofia.'), 'Olá Tudo bem? Aqui é a Sofia.');
+  assert.equal(mascararDados('Amanhã, às 14h, tem sessão.'), 'Amanhã, às 14h, tem sessão.');
+  assert.equal(mascararDados('Quarta-feira, dia 10, às 14:30.'), 'Quarta-feira, dia 10, às 14:30.');
+  assert.equal(mascararDados('Sim! Combinado, obrigada.'), 'Sim! Combinado, obrigada.');
+  assert.equal(mascararDados('Sou de longe, não consigo ir.'), 'Sou de longe, não consigo ir.');
+  assert.equal(mascararDados('Bom dia, sua consulta é 2026-12-10 às 14h.'), 'Bom dia, sua consulta é 2026-12-10 às 14h.');
+  assert.equal(anonimizar, mascararDados, 'o nome antigo continua exportado');
+});
+
+test('casoDeTeste e o endpoint não prometem anonimato: o aviso exige leitura humana', () => {
+  // a promessa é «mascarado por regra»; a palavra «anonimizado» não pode voltar a aparecer no que o endpoint devolve
+  const fonte = readFileSync(new URL('../controllers/revisao-diaria.controller.ts', import.meta.url), 'utf8');
+  assert.ok(/revisaoHumanaObrigatoria:\s*true/.test(fonte));
+  assert.ok(!/aviso:\s*'Anonimizado/.test(fonte));
+});
+
+test('casoDeTeste: fixture mascarado com a regra e as categorias válidas', () => {
   const c = casoDeTeste({ regra: 'consulta-vespera', automaticaPapel: 'robo', textoAutomatico: 'Olá, Ana! Amanhã às 14h.', textoResposta: 'já fui ontem, meu fone 94 99111-2233', categorias: ['ja-fui', 'inventada'] });
   assert.equal(c.regra, 'consulta-vespera');
   assert.deepEqual(c.categorias, ['ja-fui']);
