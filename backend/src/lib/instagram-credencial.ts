@@ -47,6 +47,7 @@ export type CredencialInstagram =
 
 let leitorDoAmbiente: LeitorDoCrm | null | undefined;
 let leitorForcado: LeitorDoCrm | null | undefined;
+let fecharLeitor: (() => Promise<void>) | null = null;
 
 /** Só para teste: troca o leitor do CRM por um falso (`null` = leitura desligada; `undefined` = volta ao do ambiente). */
 export function _usarLeitorDoCrm(l: LeitorDoCrm | null | undefined): void {
@@ -65,6 +66,7 @@ export function leitorDoCrmDoAmbiente(e: NodeJS.ProcessEnv = process.env): Leito
   if (!u.searchParams.has('connection_limit')) u.searchParams.set('connection_limit', '2');
   if (!u.searchParams.has('connect_timeout')) u.searchParams.set('connect_timeout', '5');
   const cliente = new PrismaClient({ datasourceUrl: u.toString(), log: ['error'] });
+  fecharLeitor = () => cliente.$disconnect();
   leitorDoAmbiente = {
     async canaisDaConta(conta) {
       const linhas = await cliente.$queryRaw<Array<{ instagram_id: string | null; access_token: string | null; expires_at: Date | null }>>`
@@ -80,12 +82,12 @@ export function leitorDoCrmDoAmbiente(e: NodeJS.ProcessEnv = process.env): Leito
     },
     async leadsDaConta(conta, de, ate) {
       const linhas = await cliente.$queryRaw<
-        Array<{ id: number; t: string; u: string; nome: string | null; canal_id: number; canal_tipo: string; canal_nome: string | null; etapa: string | null; atendente: string | null; anuncio: boolean | null; kommo: boolean | null; kommo_criado_em: bigint | number | null; criada_em: bigint | number; anterior: boolean | null }>
-      >`SELECT id, t, u, nome, canal_id, canal_tipo, canal_nome, etapa, atendente, anuncio, kommo, kommo_criado_em, criada_em, anterior FROM relatorio_leads(${conta}::integer, ${de}::date, ${ate}::date)`;
+        Array<{ id: number; t: string; u: string; nome: string | null; canal_id: number; canal_tipo: string; canal_nome: string | null; etapa: string | null; atendente: string | null; anuncio: boolean | null; kommo: boolean | null; kommo_criado_em: string | null; anterior: boolean | null }>
+      >`SELECT id, t, u, nome, canal_id, canal_tipo, canal_nome, etapa, atendente, anuncio, kommo, kommo_criado_em, anterior FROM relatorio_leads(${conta}::integer, ${de}::date, ${ate}::date)`;
       return linhas.map((l) => ({
         id: Number(l.id), t: String(l.t), u: String(l.u), nome: l.nome ?? '', canalId: Number(l.canal_id), canalTipo: String(l.canal_tipo), canalNome: l.canal_nome ?? '',
         etapa: l.etapa ?? null, atendente: l.atendente ?? null, anuncio: l.anuncio === true, kommo: l.kommo === true,
-        kommoCriadoEm: l.kommo_criado_em === null ? null : Number(l.kommo_criado_em), criadaEm: Number(l.criada_em), anterior: l.anterior === true,
+        kommoCriadoEm: l.kommo_criado_em === null ? null : String(l.kommo_criado_em), anterior: l.anterior === true,
       }));
     },
     async inicioDaConta(conta) {
@@ -100,6 +102,14 @@ export function leitorDoCrmDoAmbiente(e: NodeJS.ProcessEnv = process.env): Leito
 export function _esquecerLeitorDoCrm(): void {
   leitorDoAmbiente = undefined;
   guardado.clear();
+}
+
+/** Só para teste: fecha as conexões do leitor real (antes de o teste apagar o banco) e o esquece. */
+export async function _fecharLeitorDoCrm(): Promise<void> {
+  const f = fecharLeitor;
+  fecharLeitor = null;
+  _esquecerLeitorDoCrm();
+  await f?.();
 }
 
 const VALE_MS = 10 * 60_000;

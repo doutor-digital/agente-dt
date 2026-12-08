@@ -30,9 +30,11 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // Renovado de propósito (feat/crm-pausar-clinica, 04/12): o item «Agente» do menu virou «Cuidar da Sofia» (o nome e o comentário da lista de telas, e «Vai para…» / «Aparece em… Cuidar da Sofia › Para revisar» na assistente; +9 bytes por troca); o resto do arquivo é o mesmo.
 // Renovado de propósito (feat/chatwoot-conversa-ampla, 07/12): o cartão «O que fazer agora» (chatwoot-guia-etapas, CSS_CARTAO) mostra só a aula — pedido da
 // Suzanne, vale para todas as contas; só esse CSS mudou (+392 bytes), o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/crm-relatorios-painel, 08/12): entrou o item «Relatórios» (só administradora, só nas contas de CHATWOOT_RELATORIOS_CONTAS) na lista de telas do menu
+// e as 2 funções que o escondem (`permitido`, `semX`); sem a chave o item nunca aparece e o resto do arquivo é o mesmo.
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 120480, 'dac78598b3fda317b1da805ce1d3456d23f2c730dc0c535107c911e79e311ba5'],
-  [[3, 7], 120486, 'c6f5423e2e0373eb24824617829db1069830aba51f0d7e963b7840a701f51533'],
+  [[], 121787, 'c4bc8d90a8367419462b76c375e1139fecd44467b88c6a90c736e959e98ab5ee'],
+  [[3, 7], 121793, '2d6f02d59de9c9f77c02e409346510dda2bbcd8fe3984479bef2d0be527ec534'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 

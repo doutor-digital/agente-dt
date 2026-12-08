@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
-  JANELA_KOMMO_S,
   MAX_DIAS,
   contasDosRelatorios,
   diaValido,
@@ -21,10 +20,9 @@ import {
   type LinhaBruta,
 } from './relatorio-leads.js';
 
-const CRIADA = 1_796_600_000; // um instante qualquer, em segundos
 const bruta = (o: Partial<LinhaBruta> = {}): LinhaBruta => ({
   id: 1, t: '2026-12-07 21:24', u: '2026-12-08 08:22', nome: 'Maria Teste', canalId: 3, canalTipo: 'Channel::Whatsapp', canalNome: 'WhatsApp oficial · 11 1111-1111',
-  etapa: null, atendente: null, anuncio: false, kommo: false, kommoCriadoEm: null, criadaEm: CRIADA, anterior: false, ...o,
+  etapa: null, atendente: null, anuncio: false, kommo: false, kommoCriadoEm: null, anterior: false, ...o,
 });
 
 // ── lead novo × retorno ─────────────────────────────────────────────────────────────────────────────
@@ -37,16 +35,21 @@ test('contato com conversa mais antiga na conta é RETORNO', () => {
   assert.equal(ehRetorno(bruta({ anterior: true })), true);
 });
 
-test('paciente antigo do Kommo (lead criado muito antes da conversa) é RETORNO', () => {
-  assert.equal(ehRetorno(bruta({ kommo: true, kommoCriadoEm: CRIADA - 30 * 86400 })), true);
-  assert.equal(ehRetorno(bruta({ kommo: true, kommoCriadoEm: CRIADA - JANELA_KOMMO_S - 1 })), true);
+test('paciente antigo do Kommo (lead criado num dia ANTERIOR ao da conversa) é RETORNO', () => {
+  assert.equal(ehRetorno(bruta({ kommo: true, kommoCriadoEm: '2026-05-28' })), true);
+  // o dia anterior já conta: a data do Kommo traz só o dia, não a hora
+  assert.equal(ehRetorno(bruta({ kommo: true, kommoCriadoEm: '2026-12-06' })), true);
 });
 
-test('lead que nasceu no Kommo minutos antes da conversa (o MESMO primeiro contato) continua NOVO: a migração só pôs o marcador depois', () => {
-  assert.equal(ehRetorno(bruta({ kommo: true, kommoCriadoEm: CRIADA - 600 })), false);
-  assert.equal(ehRetorno(bruta({ kommo: true, kommoCriadoEm: CRIADA - JANELA_KOMMO_S })), false);
-  // criado no Kommo DEPOIS da conversa também é o mesmo contato
-  assert.equal(ehRetorno(bruta({ kommo: true, kommoCriadoEm: CRIADA + 300 })), false);
+test('lead que nasceu no Kommo NO MESMO DIA da conversa (o MESMO primeiro contato) continua NOVO: a migração só pôs o marcador depois', () => {
+  assert.equal(ehRetorno(bruta({ kommo: true, kommoCriadoEm: '2026-12-07' })), false);
+  // criado no Kommo DEPOIS do dia da conversa também é o mesmo contato
+  assert.equal(ehRetorno(bruta({ kommo: true, kommoCriadoEm: '2026-12-08' })), false);
+});
+
+test('o dia vem do fuso de Belém: conversa às 00:05 de 08/12 com lead do Kommo de 07/12 é retorno; às 23:55 de 07/12 é novo', () => {
+  assert.equal(ehRetorno(bruta({ t: '2026-12-08 00:05', kommo: true, kommoCriadoEm: '2026-12-07' })), true);
+  assert.equal(ehRetorno(bruta({ t: '2026-12-07 23:55', kommo: true, kommoCriadoEm: '2026-12-07' })), false);
 });
 
 test('marcado como do Kommo mas sem a data de criação: vale o marcador (retorno)', () => {
@@ -54,11 +57,12 @@ test('marcado como do Kommo mas sem a data de criação: vale o marcador (retorn
 });
 
 test('a conversa anterior vale mesmo quando o Kommo diz que o lead é de agora', () => {
-  assert.equal(ehRetorno(bruta({ anterior: true, kommo: true, kommoCriadoEm: CRIADA - 60 })), true);
+  assert.equal(ehRetorno(bruta({ anterior: true, kommo: true, kommoCriadoEm: '2026-12-07' })), true);
 });
 
-test('uma data do Kommo que não é número não derruba a regra (vale o marcador)', () => {
-  assert.equal(ehRetorno(bruta({ kommo: true, kommoCriadoEm: Number.NaN })), true);
+test('uma data do Kommo que não é AAAA-MM-DD não derruba a regra (vale o marcador)', () => {
+  assert.equal(ehRetorno(bruta({ kommo: true, kommoCriadoEm: '28/05/2026' })), true);
+  assert.equal(ehRetorno(bruta({ kommo: true, kommoCriadoEm: 'lixo' })), true);
 });
 
 // ── a linha que a tela recebe ───────────────────────────────────────────────────────────────────────
@@ -89,7 +93,7 @@ test('etapa e atendente vazios viram «Sem etapa» e «Sem atendente»; nome vaz
 });
 
 test('a linha tem exatamente os campos da prévia aprovada (id,t,u,n,c,o,e,a) mais r, e NENHUM telefone ou e-mail', () => {
-  const l = montarLinha(bruta({ kommo: true, kommoCriadoEm: CRIADA - 40 * 86400 }));
+  const l = montarLinha(bruta({ kommo: true, kommoCriadoEm: '2026-10-28' }));
   assert.deepEqual(Object.keys(l).sort(), ['a', 'c', 'e', 'id', 'n', 'o', 'r', 't', 'u']);
   assert.equal(l.r, true);
 });
@@ -110,7 +114,8 @@ test('dia válido é só AAAA-MM-DD que existe', () => {
 test('período: de depois de ate troca os dois; o que passa de hoje vira hoje; datas ruins são erro', () => {
   assert.deepEqual(resolverPeriodo('2026-12-07', '2026-12-01', '2026-12-08'), { ok: true, de: '2026-12-01', ate: '2026-12-07' });
   assert.deepEqual(resolverPeriodo('2026-12-01', '2027-01-30', '2026-12-08'), { ok: true, de: '2026-12-01', ate: '2026-12-08' });
-  assert.deepEqual(resolverPeriodo('2030-01-01', '2030-02-01', '2026-12-08'), { ok: true, de: '2026-12-08', ate: '2026-12-08' });
+  assert.equal(resolverPeriodo('2030-01-01', '2030-02-01', '2026-12-08').ok, false, 'período inteiro no futuro: erro, não os dados de hoje');
+  assert.deepEqual(resolverPeriodo('2026-12-08', '2030-02-01', '2026-12-08'), { ok: true, de: '2026-12-08', ate: '2026-12-08' });
   assert.equal(resolverPeriodo('lixo', '2026-12-01', '2026-12-08').ok, false);
   assert.equal(resolverPeriodo(undefined, undefined, '2026-12-08').ok, false);
 });

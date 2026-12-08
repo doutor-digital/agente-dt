@@ -11,13 +11,10 @@
  * «Lead NOVO» x «RETORNO» (regra de 08/12, pedido do João): lead novo é quem NUNCA conversou antes. É RETORNO:
  *  - o contato já tinha outra conversa mais antiga na conta; ou
  *  - é paciente antigo trazido do Kommo (`kommo_lead_id` no contato, ou a etiqueta `kommo-…` da migração de 08/12: 15.605 contatos de Parauapebas) E o lead
- *    nasceu no Kommo ANTES da conversa — com folga de 24 h (`JANELA_KOMMO_S`). Sem a folga, quem chegou por anúncio no dia 07 (lead criado no Kommo
- *    minutos antes da conversa nascer aqui) era contado como «retorno» só porque a migração do dia 08 colocou o marcador do Kommo nele: medido em 07/12,
- *    4 dos 37. O lead do Kommo sem data de criação vale pelo marcador (retorno).
+ *    nasceu no Kommo num DIA ANTERIOR ao da conversa. A data vem do contato (`custom_attributes.kommo_criado_em`, texto `DD/MM/AAAA` — só o dia, sem hora; o SQL a
+ *    entrega como `AAAA-MM-DD`). Sem esta comparação, quem chegou por anúncio no dia 07 (lead criado no Kommo no mesmo dia) era contado como «retorno» só porque a
+ *    migração do dia 08 colocou o marcador do Kommo nele. O lead do Kommo sem data legível vale pelo marcador (retorno).
  */
-
-/** Folga entre o lead nascer no Kommo e a conversa nascer aqui: abaixo disto os dois são o MESMO primeiro contato (lead novo). */
-export const JANELA_KOMMO_S = 24 * 3600;
 
 /** O que a função do banco devolve, já com os nomes de campo em camelCase. */
 export interface LinhaBruta {
@@ -32,8 +29,8 @@ export interface LinhaBruta {
   atendente: string | null;
   anuncio: boolean;
   kommo: boolean;
-  kommoCriadoEm: number | null;
-  criadaEm: number;
+  /** dia (Belém) em que o lead nasceu no Kommo, `AAAA-MM-DD`; null = o contato não traz a data (ou ela não é legível) */
+  kommoCriadoEm: string | null;
   anterior: boolean;
 }
 
@@ -58,11 +55,12 @@ export const MAX_LINHAS = 20_000;
 export const MAX_DIAS = 400;
 
 /** Retorno = quem já era conhecido. Ver o cabeçalho do arquivo. */
-export function ehRetorno(l: Pick<LinhaBruta, 'anterior' | 'kommo' | 'kommoCriadoEm' | 'criadaEm'>): boolean {
+export function ehRetorno(l: Pick<LinhaBruta, 'anterior' | 'kommo' | 'kommoCriadoEm' | 't'>): boolean {
   if (l.anterior) return true;
   if (!l.kommo) return false;
-  if (l.kommoCriadoEm === null || !Number.isFinite(l.kommoCriadoEm)) return true;
-  return l.kommoCriadoEm < l.criadaEm - JANELA_KOMMO_S;
+  if (typeof l.kommoCriadoEm !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(l.kommoCriadoEm)) return true;
+  // `t` = 'AAAA-MM-DD HH:MM' em Belém, o mesmo fuso do dia do Kommo: texto ISO compara na ordem do calendário
+  return l.kommoCriadoEm < l.t.slice(0, 10);
 }
 
 /** A caixa que recebe o tráfego dos anúncios é a que leva «anúncio(s)» no nome. */
@@ -115,16 +113,16 @@ const diasEntre = (de: string, ate: string): number => Math.round((Date.parse(`$
 export type PeriodoPedido = { ok: true; de: string; ate: string } | { ok: false; erro: string };
 
 /**
- * `de` e `ate` livres: inválido = erro; `de` depois de `ate` troca os dois de lugar; o que passa de hoje vira hoje; mais de 400 dias = erro (a tela
- * pede o período e o anterior em duas chamadas).
+ * `de` e `ate` livres: inválido = erro; `de` depois de `ate` troca os dois de lugar; só o `ate` no futuro vira hoje; período INTEIRO no futuro = erro (não
+ * devolve os dados de hoje sob um intervalo que a pessoa não pediu); mais de 400 dias = erro (a tela pede o período e o anterior em duas chamadas).
  */
 export function resolverPeriodo(deBruto: unknown, ateBruto: unknown, hoje: string): PeriodoPedido {
   let de = diaValido(deBruto);
   let ate = diaValido(ateBruto);
   if (!de || !ate) return { ok: false, erro: 'datas inválidas (use AAAA-MM-DD)' };
   if (de > ate) [de, ate] = [ate, de];
+  if (de > hoje) return { ok: false, erro: 'o período começa depois de hoje' };
   if (ate > hoje) ate = hoje;
-  if (de > hoje) de = hoje;
   if (diasEntre(de, ate) > MAX_DIAS) return { ok: false, erro: `o intervalo passa de ${MAX_DIAS} dias` };
   return { ok: true, de, ate };
 }

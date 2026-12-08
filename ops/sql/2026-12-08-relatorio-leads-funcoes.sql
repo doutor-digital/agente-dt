@@ -27,9 +27,8 @@ CREATE OR REPLACE FUNCTION public.relatorio_leads(p_conta integer, p_de date, p_
    atendente text,
    anuncio boolean,        -- conversa com a etiqueta «anuncio»
    kommo boolean,          -- contato trazido do Kommo (kommo_lead_id no contato ou etiqueta kommo-*)
-   kommo_criado_em bigint, -- quando o lead nasceu no Kommo (segundos desde 1970), se o contato traz
-   criada_em bigint,       -- quando a conversa nasceu (segundos desde 1970, UTC)
-   anterior boolean        -- o contato já tinha OUTRA conversa mais antiga na conta
+   kommo_criado_em text,   -- dia em que o lead nasceu no Kommo, 'YYYY-MM-DD' (no contato vem como texto 'DD/MM/AAAA', só o dia); NULL se não traz ou não é uma data legível
+   anterior boolean        -- o contato já tinha OUTRA conversa mais antiga na conta, em QUALQUER caixa (inclui o histórico antigo importado em caixa API: quem já conversou antes é retorno)
  )
  LANGUAGE sql
  STABLE SECURITY DEFINER
@@ -49,8 +48,8 @@ AS $function$
          (k.custom_attributes ? 'kommo_lead_id')
            OR EXISTS (SELECT 1 FROM taggings g JOIN tags tg ON tg.id = g.tag_id
                        WHERE g.taggable_type = 'Contact' AND g.taggable_id = k.id AND g.context = 'labels' AND tg.name LIKE 'kommo-%'),
-         CASE WHEN k.custom_attributes->>'kommo_criado_em' ~ '^[0-9]{9,11}$' THEN (k.custom_attributes->>'kommo_criado_em')::bigint END,
-         extract(epoch FROM c.created_at)::bigint,
+         CASE WHEN k.custom_attributes->>'kommo_criado_em' ~ '^(0[1-9]|[12][0-9]|3[01])/(0[1-9]|1[0-2])/[0-9]{4}$'
+              THEN substr(k.custom_attributes->>'kommo_criado_em', 7, 4) || '-' || substr(k.custom_attributes->>'kommo_criado_em', 4, 2) || '-' || substr(k.custom_attributes->>'kommo_criado_em', 1, 2) END,
          EXISTS (SELECT 1 FROM conversations p
                   WHERE p.account_id = c.account_id AND p.contact_id = c.contact_id AND p.id <> c.id
                     AND (p.created_at, p.id) < (c.created_at, c.id))

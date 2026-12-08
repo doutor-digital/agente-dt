@@ -53,7 +53,7 @@ const pedido = (login: string | null, query: Record<string, string> = {}) => {
 
 const bruta = (id: number, o: Partial<LinhaBruta> = {}): LinhaBruta => ({
   id, t: '2026-12-07 21:24', u: '2026-12-08 08:22', nome: `Paciente ${id}`, canalId: 3, canalTipo: 'Channel::Whatsapp', canalNome: 'WhatsApp oficial · 11 1111-5883',
-  etapa: null, atendente: null, anuncio: false, kommo: false, kommoCriadoEm: null, criadaEm: CRIADA, anterior: false, ...o,
+  etapa: null, atendente: null, anuncio: false, kommo: false, kommoCriadoEm: null, anterior: false, ...o,
 });
 const pedidosAoBanco: Array<[number, string, string]> = [];
 let linhasDoBanco: LinhaBruta[] = [];
@@ -74,7 +74,7 @@ beforeEach(() => {
   _usarNoRelatorio({ leitor: leitorFalso, agora: () => AGORA });
   process.env.CHATWOOT_RELATORIOS_CONTAS = '1';
   pedidosAoBanco.length = 0;
-  linhasDoBanco = [bruta(10, { atendente: 'Bia Atendente', etapa: 'Agendado' }), bruta(11, { kommo: true, kommoCriadoEm: CRIADA - 40 * 86400 })];
+  linhasDoBanco = [bruta(10, { atendente: 'Bia Atendente', etapa: 'Agendado' }), bruta(11, { kommo: true, kommoCriadoEm: '2026-10-28' })];
   inicioDoBanco = '2023-05-22';
   falhaDoBanco = false;
 });
@@ -157,6 +157,51 @@ test('o mesmo pedido repetido dentro de 1 minuto não volta ao banco', async () 
   assert.equal(pedidosAoBanco.length, 1);
   await relatoriosLeadsHandler(pedido('admin', { de: '2026-12-06', ate: '2026-12-07' }), asRes(resp()));
   assert.equal(pedidosAoBanco.length, 2);
+});
+
+test('401, 403 e 400 também saem com Cache-Control: no-store (nada de erro guardado por navegador ou proxy)', async () => {
+  const sem = resp();
+  await relatoriosLeadsHandler(pedido(null, { de: '2026-12-07', ate: '2026-12-07' }), asRes(sem));
+  assert.equal(sem.codigo, 401);
+  assert.equal(sem.cab['Cache-Control'], 'no-store');
+  const ag = resp();
+  await relatoriosLeadsHandler(pedido('agente', { de: '2026-12-07', ate: '2026-12-07' }), asRes(ag));
+  assert.equal(ag.cab['Cache-Control'], 'no-store');
+  const futuro = resp();
+  await relatoriosLeadsHandler(pedido('admin', { de: '2027-01-01', ate: '2027-01-31' }), asRes(futuro));
+  assert.equal(futuro.codigo, 400, 'período inteiro no futuro não vira «hoje»');
+  assert.equal(futuro.cab['Cache-Control'], 'no-store');
+});
+
+test('leituras demais ao mesmo tempo: a 4ª recebe 429 com Retry-After e as outras terminam', async () => {
+  const soltar: Array<() => void> = [];
+  const lento: LeitorDoCrm = {
+    canaisDaConta: async () => [],
+    leadsDaConta: () => new Promise<LinhaBruta[]>((ok) => soltar.push(() => ok([]))),
+    inicioDaConta: async () => null,
+  };
+  _usarNoRelatorio({ leitor: lento, agora: () => AGORA });
+  const abertas = [1, 2, 3].map((d) => {
+    const r = resp();
+    return { r, p: relatoriosLeadsHandler(pedido('admin', { de: `2026-11-0${d}`, ate: `2026-11-0${d}` }), asRes(r)) };
+  });
+  await new Promise((ok) => setImmediate(ok));
+  await new Promise((ok) => setImmediate(ok));
+  const quarta = resp();
+  await relatoriosLeadsHandler(pedido('admin', { de: '2026-11-09', ate: '2026-11-09' }), asRes(quarta));
+  assert.equal(quarta.codigo, 429);
+  assert.equal(quarta.cab['Retry-After'], '5');
+  soltar.forEach((f) => f());
+  await Promise.all(abertas.map((x) => x.p));
+  assert.ok(abertas.every((x) => x.r.codigo === 200));
+  // liberou: a próxima passa
+  const depois = resp();
+  const p = relatoriosLeadsHandler(pedido('admin', { de: '2026-11-10', ate: '2026-11-10' }), asRes(depois));
+  await new Promise((ok) => setImmediate(ok));
+  await new Promise((ok) => setImmediate(ok));
+  soltar.forEach((f) => f());
+  await p;
+  assert.equal(depois.codigo, 200);
 });
 
 test('passou de 20.000 linhas: corta e avisa `truncado`', async () => {

@@ -388,7 +388,7 @@ button,input,select{font-family:inherit}
       // o período anterior só entra se começa DEPOIS (ou no mesmo dia) da 1ª conversa da conta: comparar com o que não existia engana
       var cabe = a.primeira && pIni >= a.primeira;
       var pb = cabe ? pegar(pIni, pFim).catch(function(){ return null; }) : Promise.resolve(null);
-      return pb.then(function(b){ if (token !== GERACAO) return; D.a = a; D.b = b; pinta(); });
+      return pb.then(function(b){ if (token !== GERACAO) return; D.a = a; D.b = (b && !b.truncado) ? b : null; pinta(); });  // anterior cortado em 20 mil linhas = sem comparação (contaria a menos)
     }).catch(function(e){
       if (token !== GERACAO) return;
       D.erro = e && e.message ? e.message : 'Não consegui carregar os relatórios agora.';

@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { PrismaClient } from '@prisma/client';
-import { _esquecerLeitorDoCrm, leitorDoCrmDoAmbiente } from './instagram-credencial.js';
+import { _esquecerLeitorDoCrm, _fecharLeitorDoCrm, leitorDoCrmDoAmbiente } from './instagram-credencial.js';
 import { montarLinha } from './relatorio-leads.js';
 
 const base = process.env.DATABASE_URL ?? '';
@@ -37,8 +37,8 @@ const ESQUEMA = [
 const DADOS = [
   `INSERT INTO inboxes VALUES (3,1,'WhatsApp oficial · 11 1111-5883','Channel::Whatsapp'),(10,1,'WhatsApp anúncios · 11 2222-0153','Channel::Whatsapp'),(7,1,'conta_ig','Channel::Instagram'),(8,1,'Pagina','Channel::FacebookPage'),(5,1,'Treinamento','Channel::Api'),(2,1,'Desligado','Channel::Api'),(20,2,'Outra clínica','Channel::Whatsapp')`,
   `INSERT INTO users VALUES (4,'Bia Atendente')`,
-  // contatos: 1 novo; 2 antigo do Kommo; 3 do Kommo que nasceu minutos antes da conversa; 4 já conversou antes; 5/6 só para as bordas; 9 de outra conta
-  `INSERT INTO contacts VALUES (1,1,'Novo Um',default),(2,1,'Antigo Kommo','{"kommo_lead_id":"900","kommo_criado_em":"1788998400"}'),(3,1,'Kommo De Agora','{"kommo_lead_id":"901","kommo_criado_em":"1796658600"}'),(4,1,'Voltou',default),(5,1,'Borda Meia Noite',default),(6,1,'Borda Ontem',default),(7,1,'Instagram',default),(8,1,'Treino',default),(9,2,'Outra Conta',default)`,
+  // contatos: 1 novo; 2 antigo do Kommo; 3 do Kommo que nasceu NO MESMO DIA da conversa (data como o Kommo grava: DD/MM/AAAA); 4 já conversou antes; 5/6 só para as bordas; 9 de outra conta
+  `INSERT INTO contacts VALUES (1,1,'Novo Um',default),(2,1,'Antigo Kommo','{"kommo_lead_id":"900","kommo_criado_em":"09/09/2026"}'),(3,1,'Kommo De Agora','{"kommo_lead_id":"901","kommo_criado_em":"07/12/2026"}'),(4,1,'Voltou',default),(5,1,'Borda Meia Noite','{"kommo_lead_id":"902","kommo_criado_em":"31/02/xx"}'),(6,1,'Borda Ontem',default),(7,1,'Instagram',default),(8,1,'Treino',default),(9,2,'Outra Conta',default)`,
   // 07/12 em Belém = de 2026-12-07 03:00 UTC até 2026-12-08 02:59:59 UTC
   `INSERT INTO conversations (id,account_id,inbox_id,contact_id,assignee_id,created_at,last_activity_at,custom_attributes) VALUES
     (1,1,3,1,NULL,'2026-12-08 02:59:59','2026-12-08 11:00:00','{}'),
@@ -65,7 +65,7 @@ test('relatorio_leads contra Postgres real: fuso nas bordas do dia, canais fora,
   let leitorPrisma: PrismaClient | null = null;
   t.after(async () => {
     await leitorPrisma?.$disconnect();
-    _esquecerLeitorDoCrm();
+    await _fecharLeitorDoCrm();
     await dono.$disconnect();
     await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS ${nome} WITH (FORCE)`);
     await admin.$executeRawUnsafe(`DROP ROLE IF EXISTS agente_metricas_leitura`);
@@ -103,8 +103,10 @@ test('relatorio_leads contra Postgres real: fuso nas bordas do dia, canais fora,
   const linhas = Object.fromEntries(dia.map((l) => [l.id, montarLinha(l)]));
   assert.equal(linhas[1]!.r, false, 'contato novo');
   assert.equal(linhas[3]!.r, false, 'Instagram novo');
-  assert.equal(linhas[5]!.r, true, 'paciente antigo do Kommo (lead de 2026-09, conversa em 12/2026)');
-  assert.equal(linhas[6]!.r, false, 'lead do Kommo que nasceu 10 minutos antes da conversa: mesmo primeiro contato');
+  assert.equal(linhas[5]!.r, true, 'paciente antigo do Kommo (lead de 09/09/2026, conversa em 12/2026)');
+  assert.equal(dia.find((l) => l.id === 6)!.kommoCriadoEm, '2026-12-07', 'DD/MM/AAAA do contato vira AAAA-MM-DD');
+  assert.equal(dia.find((l) => l.id === 5)!.kommoCriadoEm, '2026-09-09');
+  assert.equal(linhas[6]!.r, false, 'lead do Kommo que nasceu no mesmo dia da conversa: mesmo primeiro contato');
   assert.equal(linhas[8]!.r, true, 'o contato já tinha a conversa 7');
   assert.equal(linhas[7], undefined);
   assert.equal(linhas[5]!.e, 'Agendado');
@@ -116,6 +118,8 @@ test('relatorio_leads contra Postgres real: fuso nas bordas do dia, canais fora,
   assert.equal(linhas[6]!.o, 'Anúncio', 'caixa de anúncios');
   const c2 = (await leitor.leadsDaConta!(1, '2026-12-08', '2026-12-08'))[0]!;
   assert.equal(montarLinha(c2).o, 'Anúncio', 'etiqueta «anuncio»');
+  assert.equal(c2.kommoCriadoEm, null, 'data do Kommo ilegível (31/02/xx) vira nula, sem derrubar a função');
+  assert.equal(montarLinha(c2).r, true, 'marcado como do Kommo e sem data legível: vale o marcador');
 
   assert.equal(await leitor.inicioDaConta!(1), '2026-12-01', 'a conversa mais antiga das caixas que contam (a de canal API não conta)');
   assert.equal(await leitor.inicioDaConta!(99), null);

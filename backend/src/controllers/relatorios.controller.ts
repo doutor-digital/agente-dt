@@ -23,7 +23,11 @@ import { sessaoDaAtendente } from './funil.controller.js';
 
 /** O mesmo pedido repetido (outra aba, outra pessoa da gestão) dentro deste prazo não volta ao banco. */
 const VALE_MS = 60_000;
-const MAX_GUARDADOS = 60;
+/** Respostas guardadas (cada uma pode ter até 20 mil linhas): poucas, e as vencidas saem a cada escrita. */
+const MAX_GUARDADOS = 12;
+/** Leituras ao mesmo tempo no Postgres do CRM (que também atende a recepção): passou disto, 429 e a tela tenta de novo. */
+const MAX_LENDO = 3;
+let lendo = 0;
 
 interface Resposta {
   conta: number;
@@ -65,9 +69,10 @@ async function ler(l: LeitorDoCrm, conta: number, de: string, ate: string, hoje:
 }
 
 export async function relatoriosLeadsHandler(req: Request, res: Response): Promise<void> {
+  // antes da sessão: o 400, o 401 e o 403 também não podem ficar guardados por navegador ou proxy
+  res.set('Cache-Control', 'no-store');
   const a = await sessaoDaAtendente(req, res);
   if (!a) return;
-  res.set('Cache-Control', 'no-store');
   // o papel é o do perfil do Chatwoot NESTA conta; atendente (e qualquer outro papel) nunca passa
   if (a.papel !== 'administrator') {
     res.status(403).json({ error: 'só a administradora da conta vê os relatórios' });
@@ -100,8 +105,17 @@ export async function relatoriosLeadsHandler(req: Request, res: Response): Promi
     let v: Promise<Resposta>;
     if (g && g.ate > agora()) v = g.v;
     else {
-      v = ler(l, conta, p.de, p.ate, hoje);
-      if (guardado.size >= MAX_GUARDADOS) guardado.clear();
+      if (lendo >= MAX_LENDO) {
+        res.set('Retry-After', '5');
+        res.status(429).json({ error: 'muitas leituras ao mesmo tempo — tente de novo em instantes', codigo: 'muitas_leituras' });
+        return;
+      }
+      lendo++;
+      v = ler(l, conta, p.de, p.ate, hoje).finally(() => {
+        lendo--;
+      });
+      for (const [k, x] of guardado) if (x.ate <= agora()) guardado.delete(k);
+      while (guardado.size >= MAX_GUARDADOS) guardado.delete(guardado.keys().next().value as string);
       guardado.set(chave, { ate: agora() + VALE_MS, v });
       // falha NÃO fica guardada: o próximo pedido tenta de novo
       v.catch(() => {

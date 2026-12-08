@@ -1906,7 +1906,8 @@ const MENU_JS = String.raw`(function(){
       if (t && t.gestao && gestao === null) return;
       reaberto = true;
       if (!v || !t) return;
-      if (!visivel(t)) { lembrar(false); return; }
+      if (t.gestao && gestao !== true) { lembrar(false); return; }
+      if (!permitido(t)) { lembrar(false); return; }
       if (/\/app\/accounts\//.test(location.pathname) && sessao()) abrir(null, t.id);
     } catch (e) { reaberto = true; }
   }
@@ -1914,7 +1915,8 @@ const MENU_JS = String.raw`(function(){
   function abrir(ev, id){
     if (ev) { ev.preventDefault(); ev.stopPropagation(); }
     var t = achar(typeof id === 'string' ? id : 'funil') || achar('funil');
-    if (!visivel(t)) return;
+    if (t.gestao && gestao !== true) return;
+    if (!permitido(t)) return;
     lembrar(t.id);
     // a conta em que a pessoa está (…/app/accounts/<N>/…): é só o PEDIDO; o servidor confere se ela é membro dessa conta
     var cm = location.pathname.match(/\/accounts\/(\d+)/), pc = cm ? '&conta=' + cm[1] : '';
@@ -2036,17 +2038,18 @@ const MENU_JS = String.raw`(function(){
     depois.parentNode.insertBefore(novo, depois.nextSibling);
     return novo;
   }
-  // admin: só o papel «administrator» (nunca o gestor da lista de e-mails) E só nas contas ligadas (CONTAS_REL; vazia = nunca)
-  function visivel(t){ if (t.admin && !(papel === 'administrator' && CONTAS_REL.indexOf(Number(contaDaUrlDoMenu())) >= 0)) return false; return !t.gestao || gestao === true; }
+  function visivel(t){ return !t.gestao || gestao === true; }
+  // «Relatórios» (admin): além da gestão, só o papel «administrator» (nunca o gestor da lista de e-mails) E só nas contas ligadas (CONTAS_REL; vazia = nunca)
+  function permitido(t){ return visivel(t) && (!t.admin || (papel === 'administrator' && CONTAS_REL.indexOf(Number(contaDaUrlDoMenu())) >= 0)); }
   // Contatos → Hoje → (Oportunidades → Marketing → Gestor, submenu de Hoje; os dois últimos só gestão) → Funil
   function por(){
-    if (!TELAS.some(function(t){ return visivel(t) && !document.querySelector('[' + t.marca + ']'); })) return true;
+    if (!TELAS.some(function(t){ return permitido(t) && !document.querySelector('[' + t.marca + ']'); })) return true;
     var a = document.querySelector('aside a[href*="/contacts"], nav a[href*="/contacts"]');
     if (!a) return false;
     var base = a.closest('li') || a, anterior = base;
     TELAS.forEach(function(t){
       var ja = document.querySelector('[' + t.marca + ']');
-      if (!visivel(t)) { if (ja) ja.remove(); return; }
+      if (!permitido(t)) { if (ja) ja.remove(); return; }
       anterior = ja || item(base, anterior, t);
     });
     var reserva = document.querySelector('[data-funil-botao]'); if (reserva) reserva.remove();
