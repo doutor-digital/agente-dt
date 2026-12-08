@@ -58,8 +58,8 @@ export interface PortaDoChatwoot {
   adicionarEtiquetas(id: number, etiquetas: string[]): Promise<void>;
   /** Tira etiquetas (e só elas) da lista que a conversa tem AGORA; sem a etiqueta, não grava nada. */
   removerEtiquetas?(id: number, etiquetas: string[]): Promise<void>;
-  /** Nota PRIVADA. */
-  nota(id: number, texto: string): Promise<void>;
+  /** Nota PRIVADA. `marca` vai em content_attributes (ex.: a transcrição leva o id do áudio a que pertence). */
+  nota(id: number, texto: string, marca?: Record<string, unknown>): Promise<void>;
   /** Mensagem PÚBLICA: chega ao paciente. Devolve o usuário do Chatwoot que a enviou (o da integração) e o id da mensagem, se a resposta disser. */
   publica(id: number, texto: string, marca?: Record<string, unknown>): Promise<{ usuario: number | null; mensagem?: number | null }>;
   /** Os valores válidos de um atributo de lista (definição viva do Chatwoot); [] = não é lista ou não deu para ler. */
@@ -129,8 +129,8 @@ export function portaDoChatwoot(ctx: ContextoChatwoot): PortaDoChatwoot {
     },
     adicionarEtiquetas: (id, etiquetas) => mudarEtiquetas(ctx, id, etiquetas),
     removerEtiquetas: (id, etiquetas) => mudarEtiquetas(ctx, id, [], etiquetas),
-    async nota(id, t) {
-      await chamar(ctx, 'POST', `conversations/${id}/messages`, { corpo: { content: t, message_type: 'outgoing', private: true } });
+    async nota(id, t, marca) {
+      await chamar(ctx, 'POST', `conversations/${id}/messages`, { corpo: { content: t, message_type: 'outgoing', private: true, ...(marca ? { content_attributes: marca } : {}) } });
     },
     async publica(id, t, marca) {
       // `marca` vai em content_attributes (o CRM lê para rotular o balão: «✨ Sofia (IA)» mesmo quando sai pelo usuário conector)

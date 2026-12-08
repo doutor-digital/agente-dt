@@ -14,6 +14,7 @@ process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
 process.env.DATABASE_URL ??= 'postgresql://u:p@localhost:5432/x';
 process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
+const { CSS_LOTE3 } = await import('./chatwoot-aparencia-lote3.js');
 const { modoWhatsappJs, modoWhatsappContas, modoWhatsappLigado, CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
 const { montarMenuJs } = await import('../controllers/funil.controller.js');
 const { seloSofiaJs } = await import('./chatwoot-selo-sofia.js');
@@ -215,7 +216,7 @@ class NoDom extends No {
 }
 function navegador(opts: {
   replyDesc?: No[]; path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
-  mensagens?: Msg[]; caixaTopo?: number; ap?: { menu?: NoDom[]; lista?: NoDom; bolhas?: NoDom[]; wrap?: NoDom; nativa?: NoDom; raf?: Array<() => void>; raiz?: NoDom; achar?: Record<string, NoDom>; folhas?: Array<{ cssRules: Array<{ selectorText?: string; style: string[] }> }>; cores?: Record<string, string> }; pastasCw?: Array<{ id: number; name: string }>; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; area?: boolean; aba?: boolean; atributos?: Record<string, unknown>; fetch?: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<unknown>; cookie?: string; timers?: boolean; larguraConversa?: number; aviso?: { modo: string; tit?: string; sub?: string; feedback?: boolean }; cabecalho?: boolean; caixa?: { texto?: string; privada?: boolean; semEditor?: boolean }; todas?: unknown[]; spans?: Array<{ texto: string; cartao: string }>; nomeContato?: string; waiting_since?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string; caixas?: Array<{ id: number; name: string; channel_type: string }>;
+  mensagens?: Msg[]; caixaTopo?: number; ap?: { menu?: NoDom[]; lista?: NoDom; bolhas?: NoDom[]; wrap?: NoDom; nativa?: NoDom; raf?: Array<() => void>; raiz?: NoDom; achar?: Record<string, NoDom>; folhas?: Array<{ cssRules: Array<{ selectorText?: string; style: string[] }> }>; cores?: Record<string, string> }; pastasCw?: Array<{ id: number; name: string; query?: unknown }>; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; area?: boolean; aba?: boolean; atributos?: Record<string, unknown>; fetch?: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<unknown>; cookie?: string; timers?: boolean; larguraConversa?: number; aviso?: { modo: string; tit?: string; sub?: string; feedback?: boolean }; cabecalho?: boolean; caixa?: { texto?: string; privada?: boolean; semEditor?: boolean }; todas?: unknown[]; spans?: Array<{ texto: string; cartao: string }>; nomeContato?: string; waiting_since?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string; caixas?: Array<{ id: number; name: string; channel_type: string }>;
 }) {
   const attrs = new Map<string, string>();
   const estilos: Array<{ textContent: string; attrs: Map<string, string> }> = [];
@@ -402,7 +403,7 @@ test('conta da lista: liga (atributo no <html> + um <style>); conta fora da list
   rodar(JS, dentro);
   assert.equal(dentro.attrs.get('data-dd-wa'), '1');
   assert.equal(dentro.estilos.length, 1);
-  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA, 'o <style> é o do modo + o da aparência (inerte sem data-dd-wap)');
+  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3, 'o <style> é o do modo + o da aparência + o do lote 3 (inertes sem data-dd-wap)');
 
   const fora = navegador({ path: '/app/accounts/5/conversations/1' }); // 5 não está em «4,9» (nem 49/94: o id é comparado inteiro)
   rodar(JS, fora);
@@ -812,7 +813,10 @@ test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas
   const pastaPosts = posts.filter((x) => x.includes("'custom_filters'"));
   assert.equal(pastaPosts.length, 1, 'a única escrita nova: criar a pasta «WhatsApp» do canal (só a aparência WhatsApp Web, só se ela não existe)');
   assert.ok(posts.length >= 3 && posts.every((x) => x.includes("'/custom_attributes'") || x.includes("'custom_filters'")), 'só POST em custom_attributes e na pasta');
-  assert.ok(!/cwApi\('(PUT|PATCH|DELETE)'/.test(JS) && !/toggle_status|assignments|\/messages|\/labels|\/contacts/.test(JS), 'nunca envia mensagem, resolve, atribui nem mexe em contato/etiqueta');
+  const patches = JS.match(/cwApi\('PATCH'[^;]*;/g) ?? [];
+  assert.equal(patches.length, 1, 'a única alteração: tirar a caixa de Treinamento da pasta «WhatsApp» da própria pessoa');
+  assert.ok(patches[0]!.includes("'custom_filters/' + p.id"), 'só em custom_filters/<id>');
+  assert.ok(!/cwApi\('(PUT|DELETE)'/.test(JS) && !/toggle_status|assignments|\/messages|\/labels|\/contacts/.test(JS), 'nunca envia mensagem, resolve, atribui nem mexe em contato/etiqueta');
   const escutas = [...JS.matchAll(/document\.addEventListener\('(\w+)'/g)].map((m) => m[1]);
   assert.deepEqual(escutas, ['keydown', 'keydown', 'click', 'click', 'click', 'mouseover', 'mouseout', 'focusin', 'focusout', 'scroll'], 'escutas: teclado (nota/janela de tarefas e atalhos), clique (barra, nota, janela de tarefas, «!» da mensagem que não saiu), mouse/foco (só a dica do ícone) e rolagem');
   const escritas = JS.match(/\.dispatch\([^;]*;/g) ?? [];
@@ -2623,7 +2627,7 @@ const CX_CAIXAS = [
 const attr = (n: No, c: string) => n.getAttribute(c);
 // uma tela de mentira com o menu lateral (Conversas + Sofia), a caixa de escrever e a lista com linhas; o estado do Chatwoot (caixas, pastas, conversas) vem por parâmetro
 function cenaCanais(extra: {
-  path?: string; storage?: Record<string, string>; caixas?: typeof CX_CAIXAS; pastas?: Array<{ id: number; name: string }>; largura?: number; semAgente?: boolean; fetch?: ReturnType<typeof servidor>['fetchFalso'];
+  path?: string; storage?: Record<string, string>; caixas?: typeof CX_CAIXAS; pastas?: Array<{ id: number; name: string; query?: unknown }>; largura?: number; semAgente?: boolean; fetch?: ReturnType<typeof servidor>['fetchFalso'];
   linhas?: string[]; todas?: unknown[]; folhas?: Array<{ cssRules: Array<{ selectorText?: string; style: string[] }> }>; cores?: Record<string, string>; foraDas24?: boolean; semCookie?: boolean;
 } = {}) {
   const dash = dom('a', '', [], { href: '/app/accounts/4/dashboard' }), agente = dom('a', '', [], { href: '#agente' });
@@ -2644,6 +2648,7 @@ function cenaCanais(extra: {
     chamadas.push({ url, metodo, corpo: init.body ? JSON.parse(init.body) : null });
     const resp = (json: unknown) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(json) });
     if (metodo === 'POST' && url.endsWith('/custom_filters')) return resp({ id: 77, name: 'WhatsApp' });
+    if (metodo === 'PATCH' && /\/custom_filters\/\d+$/.test(url)) return resp({ id: 12, name: 'WhatsApp' });
     if (url.includes('/conversations?status=open')) return resp(respostas.conversas ?? { data: { payload: [] } });
     return srv.fetchFalso(url, init);
   });
@@ -2749,6 +2754,54 @@ test('CANAIS: WhatsApp abre a pasta «WhatsApp» que já existe (sem rede); se N
   rodar(JS, semSessao.n);
   clicar(semSessao.canal('zap')); await esperar();
   assert.deepEqual(semSessao.n.rotas, []); assert.equal(semSessao.chamadas.length, 0);
+});
+
+test('CANAIS: a pasta «WhatsApp» de antes (com a Treinamento no filtro) é consertada UMA vez, só tirando o id da Treinamento, e abre sem esperar; pasta sem Treinamento não é tocada', async () => {
+  const caixas = [...CX_CAIXAS, { id: 9, name: '🎬 Treinamento', channel_type: 'Channel::Api' }];
+  const q = (values: number[]) => ({ payload: [{ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values, query_operator: null, custom_attribute_type: '' }] });
+  const velha = cenaCanais({ caixas, pastas: [{ id: 12, name: '📱 WhatsApp', query: q([1, 2, 9]) }] });
+  rodar(JS, velha.n);
+  clicar(velha.canal('zap')); clicar(velha.canal('zap'));
+  assert.deepEqual(velha.n.rotas, ['/app/accounts/4/custom_view/12', '/app/accounts/4/custom_view/12'], 'abre na hora');
+  await esperar();
+  const patches = velha.chamadas.filter((x) => x.metodo === 'PATCH');
+  assert.equal(patches.length, 1, 'uma vez só');
+  assert.ok(patches[0]!.url.endsWith('/api/v1/accounts/4/custom_filters/12'));
+  const pl = (patches[0]!.corpo as { custom_filter: { name: string; query: { payload: Array<{ values: number[] }> } } }).custom_filter;
+  assert.deepEqual(pl.query.payload[0]!.values, [1, 2], 'sem o 9 (Treinamento)'); assert.equal(pl.name, '📱 WhatsApp');
+  assert.deepEqual(velha.n.despachos.map((d) => d.acao), ['customViews/get'], 'relê as pastas');
+  assert.equal(velha.chamadas.filter((x) => x.metodo === 'POST').length, 0, 'não cria outra pasta');
+  const boa = cenaCanais({ caixas, pastas: [{ id: 12, name: 'WhatsApp', query: q([1, 2]) }] });
+  rodar(JS, boa.n); clicar(boa.canal('zap')); await esperar();
+  assert.equal(boa.chamadas.filter((x) => x.metodo !== 'GET').length, 0, 'sem Treinamento no filtro: nenhuma escrita');
+});
+
+test('CANAIS: o conserto da pasta só vale como feito DEPOIS de dar certo (falhou = tenta no próximo clique); pasta só de Treinamento de quem ganhou caixa de clínica passa a ter as caixas dela', async () => {
+  const caixas = [...CX_CAIXAS, { id: 9, name: '🎬 Treinamento', channel_type: 'Channel::Api' }];
+  const q = (values: number[]) => ({ payload: [{ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values, query_operator: null, custom_attribute_type: '' }] });
+  const chamadas: Array<{ metodo: string; url: string; corpo: unknown }> = [];
+  let falhar = true;
+  const f = ((url: string, init: { method?: string; body?: string }) => {
+    const metodo = init.method ?? 'GET'; chamadas.push({ metodo, url, corpo: init.body ? JSON.parse(init.body) : null });
+    if (metodo === 'PATCH' && falhar) return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) });
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ id: 12 }) });
+  }) as never;
+  const c = cenaCanais({ caixas, pastas: [{ id: 12, name: 'WhatsApp', query: q([9]) }], fetch: f });
+  rodar(JS, c.n);
+  clicar(c.canal('zap')); await esperar();
+  falhar = false; clicar(c.canal('zap')); await esperar(); clicar(c.canal('zap')); await esperar();
+  const patches = chamadas.filter((x) => x.metodo === 'PATCH');
+  assert.equal(patches.length, 2, 'falhou na 1ª, deu certo na 2ª e parou');
+  assert.deepEqual((patches[1]!.corpo as { custom_filter: { query: { payload: Array<{ values: number[] }> } } }).custom_filter.query.payload[0]!.values, [1, 2], 'a pasta só de Treinamento passa a ter as caixas de WhatsApp da clínica');
+});
+
+test('CANAIS: quem só tem a caixa de Treinamento (agente das gravações) continua com o ícone WhatsApp no trilho e na barra do celular; com outras caixas a Treinamento não conta', () => {
+  const so = cenaCanais({ caixas: [{ id: 9, name: '🎬 Treinamento', channel_type: 'Channel::Api' }] });
+  rodar(JS, so.n);
+  assert.deepEqual(so.cx()!.filhos.map((a) => attr(a, 'data-c')), ['zap', 'ia'], 'o ícone WhatsApp segue lá');
+  const com = cenaCanais({ caixas: [{ id: 9, name: '🎬 Treinamento', channel_type: 'Channel::Api' }, { id: 3, name: 'Insta', channel_type: 'Channel::Instagram' }] });
+  rodar(JS, com.n);
+  assert.deepEqual(com.cx()!.filhos.map((a) => attr(a, 'data-c')), ['ig', 'ia'], 'com outra caixa, só ela');
 });
 
 test('CANAIS: a bolinha verde conta CONVERSAS não lidas por canal (1 leitura a cada 20 s, só com o menu fechado); passou o tempo, lê de novo; menu aberto não lê', async () => {
@@ -2861,13 +2914,13 @@ test('PRÉVIA DA LISTA: o resumo da IA («Sofia respondeu», «Sofia voltou a at
   assert.deepEqual(c.previas.map((x) => [x.pv.hasAttribute('data-wap-ult'), x.pv.hasAttribute('data-wap-ultia')]), [[false, false], [false, false], [false, false], [false, false]]);
 });
 
-test('CANAIS + MENU CLARO + PRÉVIA: o código novo só lê o estado do Chatwoot, não observa o DOM, não usa timer nem HTML injetado; as únicas escritas são criar a pasta «WhatsApp» e relê-las', () => {
+test('CANAIS + MENU CLARO + PRÉVIA: o código novo só lê o estado do Chatwoot, não observa o DOM, não usa timer nem HTML injetado; as únicas escritas são criar a pasta «WhatsApp», tirar a Treinamento dela e relê-las', () => {
   const a = JS.indexOf('// ── CANAIS NO TRILHO'), b = JS.indexOf('// ── APARÊNCIA «WhatsApp Web»');
   const bloco = JS.slice(a, b);
   assert.ok(a > 0 && b > a);
   assert.ok(!/MutationObserver|setTimeout|setInterval|innerHTML|insertAdjacentHTML|XMLHttpRequest|eval\(|\.value\s*=|localStorage|document\.addEventListener/.test(bloco));
   assert.ok(!/\bfetch\(/.test(bloco), 'a rede é só o cwApi (a API do próprio Chatwoot, com a sessão da pessoa)');
-  assert.deepEqual([...bloco.matchAll(/cwApi\('(\w+)', '([^']+)'/g)].map((m) => m[1] + ' ' + m[2]), ['POST custom_filters', 'GET conversations?status=open&assignee_type=all&page=1']);
+  assert.deepEqual([...bloco.matchAll(/cwApi\('(\w+)', '([^']+)'/g)].map((m) => m[1] + ' ' + m[2]), ['POST custom_filters', 'PATCH custom_filters/', 'GET conversations?status=open&assignee_type=all&page=1']);
   assert.deepEqual([...bloco.matchAll(/\.dispatch\(([^)]*)\)/g)].map((m) => m[1]), ["'customViews/get', 'conversation'"]);
   assert.ok(!/\/messages/.test(JS.slice(a)), 'a prévia da nota nunca busca mensagem');
   assert.ok(!bloco.includes('`') && !bloco.includes('${'), 'sem crase nem interpolação dentro do String.raw');

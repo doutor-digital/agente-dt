@@ -148,10 +148,10 @@ async function main(): Promise<void> {
     cors((req, cb) => {
       const origin = req.header('Origin');
       if (!origin) return cb(null, { origin: true, credentials: true });
-      // o botão da assistente (na página do Chatwoot) pergunta se está ligada; antes da regra geral do dashboard, que não libera X-CW-*
       // o manifesto e os ícones do app instalável: só as origens do Chatwoot (nada de «*»)
       const doApp = corsDoApp(req.path, origin, origensDoChatwoot());
       if (doApp) return cb(null, doApp);
+      // o botão da assistente (na página do Chatwoot) pergunta se está ligada; antes da regra geral do dashboard, que não libera X-CW-*
       const doAssistente = corsDoAssistente(req.path, origin, origensDoChatwoot());
       if (doAssistente) return cb(null, doAssistente);
       if (req.path.startsWith('/api/public/') && (ORIGEM_KOMMO.test(origin) || ORIGEM_DASHBOARD.test(origin))) {

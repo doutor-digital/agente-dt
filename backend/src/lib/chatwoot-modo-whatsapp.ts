@@ -33,6 +33,7 @@
  * Dependências do Chatwoot 4.19.1 (o que quebra se atualizar): ver os seletores em CSS_MODO_WHATSAPP e o JS; todos falham «aberto» (sem efeito, nunca sem tela).
  */
 
+import { CSS_LOTE3, logicaLote3Js } from './chatwoot-aparencia-lote3.js';
 import { logicaCrmEnxutoJs } from './chatwoot-crm-enxuto-logica.js';
 import { CSS_APARENCIA_WA, logicaAparenciaJs } from './chatwoot-aparencia-wa.js';
 
@@ -508,7 +509,7 @@ const REGRAS: string[] = [
   `${R} #dd-modal-fundo{position:fixed;inset:0;background:rgba(11,20,26,.45);z-index:59}`,
   `${R} #dd-modal-x{position:fixed;z-index:61;top:max(6px,calc(7vh - 40px));left:calc(50% + min(460px,43vw) - 34px);width:34px;height:34px;padding:0;border-radius:50%;border:0;background:var(--dd-wa-lista);color:var(--dd-wa-texto);box-shadow:0 1px 4px rgba(0,0,0,.25);cursor:pointer;font-size:16px;line-height:34px;text-align:center}`,
   `${R} #dd-modal-x:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
-  // pedido do João (08/12): sem o botão azul redondo «Assistente» nos dois visuais (Atual e WhatsApp Web). Só o botão flutuante (e o painel que ele abriria) some da tela;
+  // pedido do João (08/12): sem o botão azul redondo «Assistente» no visual «WhatsApp Web» (em «Atual» ele continua). Só o botão flutuante (e o painel que ele abriria) some da tela;
   // a lógica do servidor, o 👍/👎 das respostas da Sofia e os atalhos da caixa seguem como estavam (chatwoot-assistente-ui.ts não muda)
   `${R}[data-dd-wap] [data-assistente-botao],${R}[data-dd-wap] [data-assistente-painel]{display:none!important}`,
 ];
@@ -536,6 +537,9 @@ const MODO_JS = String.raw`(function(){
   function desktop(){ return !!(window.matchMedia && window.matchMedia('(min-width:768px)').matches); }
   function enterLigado(){ return ligado() && desktop(); }
 
+  // ── LOTE 3 da aparência «WhatsApp Web» (só com a escolha ligada: html[data-dd-wap]): áudio do Android, «Rascunho:», Arquivar e data flutuante ───────────────
+  // O código mora em chatwoot-aparencia-lote3.ts (GLUE_LOTE3_JS). Só marca atributos nos nós do Chatwoot; nenhuma escrita no Chatwoot. Tudo some quando a escolha volta a «Atual».
+  __LOTE3__
   function garantirEstilo(){
     if (document.querySelector('style[' + ESTILO + ']')) return;
     var st = document.createElement('style'); st.setAttribute(ESTILO, '1'); st.textContent = CSS;
@@ -1789,14 +1793,22 @@ const MODO_JS = String.raw`(function(){
     var g = APAR.agrupar(caixas());
     if (c !== 'zap') { if (g[c] && g[c].length) irRota(base + '/inbox/' + g[c][0]); return; }
     var p = pastaZap();
-    if (p) { irRota(base + '/custom_view/' + p.id); return; }
+    if (p) { irRota(base + '/custom_view/' + p.id); consertarPasta(p, g.zap); return; }
     if (criandoPasta || !g.zap.length) return;
     criandoPasta = true;
     cwApi('POST', 'custom_filters', APAR.pasta(g.zap)).then(function(nova){
-      var s = loja(), lendo = null;
-      try { lendo = s && s.dispatch ? s.dispatch('customViews/get', 'conversation') : null; } catch (e) {}
-      return Promise.resolve(lendo).catch(function(){}).then(function(){ if (nova && nova.id) irRota(base + '/custom_view/' + nova.id); });
+      return Promise.resolve(relerPastas()).catch(function(){}).then(function(){ if (nova && nova.id) irRota(base + '/custom_view/' + nova.id); });
     }).catch(function(){}).then(function(){ criandoPasta = false; });
+  }
+  function relerPastas(){ var s = loja(); try { return s && s.dispatch ? s.dispatch('customViews/get', 'conversation') : null; } catch (e) { return null; } }
+  // a pasta «WhatsApp» de antes levava a caixa de Treinamento no filtro: na abertura tira só esse id (a ÚNICA alteração, na pasta da própria pessoa, no formato que nós criamos; só dá por
+  // vista quando o PATCH deu certo, ou quando não há o que mexer)
+  var pastasVistas = {}, consertandoPasta = false;
+  function consertarPasta(p, zap){
+    if (!p || pastasVistas[p.id] || consertandoPasta) return;
+    var corpo = APAR.pastaSemTreinamento(p, caixas(), zap); if (!corpo) { pastasVistas[p.id] = true; return; }
+    consertandoPasta = true;
+    cwApi('PATCH', 'custom_filters/' + p.id, corpo).then(function(){ pastasVistas[p.id] = true; return relerPastas(); }).catch(function(){}).then(function(){ consertandoPasta = false; });
   }
   // a bolinha verde de «não lidas» de cada canal: UMA leitura (a 1ª página das conversas abertas) a cada 20 s, só com o menu fechado e a aparência ligada. Sem timer: o laço de 1 s confere a hora
   function contarNaoLidas(){
@@ -2137,6 +2149,7 @@ const MODO_JS = String.raw`(function(){
     limparCanais();
     tarefasDesde = 0;
     desfazerApp();
+    if (l3Ativo) { l3Ativo = false; limparLote3(); }
     var cs2 = document.querySelectorAll('[' + WAP_BT + '],[' + WAP_CT + ']'); for (var w = 0; w < cs2.length; w++) if (cs2[w].parentNode) cs2[w].parentNode.removeChild(cs2[w]);
   }
   // o item «Aparência» do menu do perfil: [Atual | WhatsApp Web]; o clique grava a escolha e aplica na hora SEM fechar o menu
@@ -2262,9 +2275,10 @@ const MODO_JS = String.raw`(function(){
       try { atualizarPasso(); } catch (e) {}
       try { if (desfBarra && !desfBarra.hidden) posicionarDesfazer(); } catch (e) {}
       try { relogioNaLista(); } catch (e) {}
+      try { atualizarAparencia(); } catch (e) {} // ANTES do app: é ela que liga o data-dd-wap de que o app precisa (senão a troca do manifesto atrasa 1 s)
       try { instalarApp(); } catch (e) {}
-      try { atualizarAparencia(); } catch (e) {}
-    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} }
+      try { atualizarLote3(); } catch (e) {}
+    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} }
     estava = on;
   }
   try {
@@ -2277,7 +2291,7 @@ const MODO_JS = String.raw`(function(){
     document.addEventListener('mouseout', esconderDica, true);
     document.addEventListener('focusin', focoNoIcone, true);
     document.addEventListener('focusout', focoSaiu, true);
-    document.addEventListener('scroll', function(e){ var a = e.target; if (ligado() && a && a.classList && a.classList.contains('conversation-panel')) { try { atualizarFim(); } catch (x) {} } }, { capture: true, passive: true });
+    document.addEventListener('scroll', function(e){ var a = e.target; if (ligado() && a && a.classList && a.classList.contains('conversation-panel')) { try { atualizarFim(); } catch (x) {} try { dataFlutuante(a); } catch (x) {} } }, { capture: true, passive: true });
   } catch (e) {}
   try { if (window.addEventListener) window.addEventListener('message', avisoDoPainel, false); } catch (e) {}
   try { if (window.addEventListener) { window.addEventListener('beforeinstallprompt', antesDeInstalar, false); window.addEventListener('appinstalled', depoisDeInstalar, false); } } catch (e) {}
@@ -2292,5 +2306,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__AGENTE__').join(seguro(agente));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__AGENTE__').join(seguro(agente));
 }
