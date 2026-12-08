@@ -212,6 +212,8 @@ export function criarConferidor(portas: PortasDaFranquia, opcoes: { teto?: numbe
         let semSaber = 0;
         /** algum nome da agenda do DIA da consulta ficou sem cadastro lido: o dono do telefone pode ser ele (mãe e filha no mesmo telefone), então a lista está incompleta */
         let nomeDoDiaSemResposta = false;
+        /** um nome do dia tem mais de um WhatsApp e um é o desta conversa: não dá para dizer quem é o dono */
+        let ambiguo = false;
         for (const [n, { original, doDia }] of ordem) {
           // achado o dono, só os nomes do DIA da consulta ainda importam (telefone dividido entre duas pessoas); os outros não gastam chamada da franquia
           if (donos.length && !doDia) break;
@@ -223,9 +225,12 @@ export function criarConferidor(portas: PortasDaFranquia, opcoes: { teto?: numbe
           }
           if (f.length === 1 && mesmoTelefone(f[0]!, fone)) donos.push(n);
           // o cadastro tem MAIS de um WhatsApp e um deles é o desta conversa (cadastro duplicado, mãe no mesmo número): não dá para dizer quem é o dono
-          else if (f.length > 1 && f.some((x) => mesmoTelefone(x, fone))) nomeDoDiaSemResposta = true;
+          else if (doDia && f.length > 1 && f.some((x) => mesmoTelefone(x, fone))) {
+            nomeDoDiaSemResposta = true;
+            ambiguo = true;
+          }
         }
-        if (!donos.length) return { tipo: 'sem-confirmar', detalhe: semSaber ? `não consultei o cadastro de ${semSaber} nome(s) da agenda (teto de ${teto} chamadas ou franquia fora)` : 'ninguém na agenda da janela tem este telefone' };
+        if (!donos.length) return { tipo: 'sem-confirmar', detalhe: ambiguo ? 'um nome da agenda do dia tem mais de um WhatsApp no cadastro e um deles é o desta conversa: não dá para dizer quem é o dono' : semSaber ? `não consultei o cadastro de ${semSaber} nome(s) da agenda (teto de ${teto} chamadas ou franquia fora)` : 'ninguém na agenda da janela tem este telefone' };
         const lista = agenda.schedules.filter((s) => donos.includes(normalizar(s.clientName)));
         return compararComAFranquia({ regra: p.regra, alvo: p.alvo, lista, hoje, incompleta: agenda.truncada || nomeDoDiaSemResposta });
       } catch (err) {

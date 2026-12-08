@@ -493,7 +493,8 @@ export async function passarPeloPortao(porta: PortaDoCerebro, a: { caixa: number
       if (recusado) {
         recusa = rotuloDaRecusa(recusado);
         textoNovo = null;
-      } else if (v.semTexto === 'pronto' && !temOsDadosDoLembrete(textoNovo, atributosDaConsulta(estado.attrs, agendaAgora ?? alvo), v.obrigatorios, estado.agora)) {
+      } else if (v.semTexto === 'pronto' && !a.regra.startsWith('sessao-falta') && !temOsDadosDoLembrete(textoNovo, atributosDaConsulta(estado.attrs, agendaAgora ?? alvo), v.obrigatorios, estado.agora)) {
+        // (a falta de SESSÃO fica de fora: sem a data da sessão perdida na chave não há como conferir data/hora, então o texto da Sofia não cita nenhuma e não se exige)
         // lembrete: a continuação TEM de trazer data, hora e endereço; senão não vale (vai o pronto)
         recusa = rotuloDaRecusa('sem-os-dados-do-lembrete');
         textoNovo = null;
@@ -501,8 +502,11 @@ export async function passarPeloPortao(porta: PortaDoCerebro, a: { caixa: number
       if (recusa) {
         // o SECO não conta: ele roda a Sofia de mentira, e as recusas dele não podem fazer o LIGADO desistir antes de tentar
         if (modo === 'ligado') {
-          if (recusasPorChave.size > 5000) recusasPorChave.clear();
           const agora = Date.now();
+          if (recusasPorChave.size > 5000) {
+            for (const [k, r] of recusasPorChave) if (r.ate <= agora) recusasPorChave.delete(k);
+            if (recusasPorChave.size > 5000) recusasPorChave.clear();
+          }
           recusasPorChave.set(kRecusa, { n: recusasVigentes(kRecusa, agora) + 1, ate: agora + VALIDADE_DAS_RECUSAS_MS });
         }
       } else {

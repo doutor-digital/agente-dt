@@ -587,3 +587,26 @@ test('recusas por chave: o SECO não conta e a contagem vence em 24 h', async (t
   assert.equal((await passarPeloPortao(f.porta, a))?.recusa, 'texto-recusado:promessa-de-vaga');
   assert.equal(f.pedidos.length, antes + 1);
 });
+
+test('sessao-falta: a Sofia pode escrever o texto sem data (a conferência de data não tem de onde tirar a da sessão) e o texto com data cai no pronto', async () => {
+  const agora = new Date('2026-12-07T15:00:00Z');
+  const e: EstadoReal = { ...estadoDoLembrete(), agora, attrs: { etapa: 'Em tratamento', situacao_consulta: 'Não compareceu' } };
+  const a = { caixa: 3, conversa: 8, regra: 'sessao-falta', chave: 'faltou-sessao@2026-12-07', texto: 'Sentimos sua falta na sessão. Quer remarcar?', foraDaJanela: false };
+  const sem = portaFalsa(e, { sofia: 'Oi! Senti sua falta na sessão. Quer que eu veja um novo horário para você?' });
+  const r1 = await passarPeloPortao(sem.porta, a);
+  assert.equal(r1?.veredito.tipo, 'adaptar');
+  assert.equal(r1?.recusa ?? null, null, 'sem data no texto: não recusa nem exige dados do lembrete');
+  assert.ok(r1?.textoNovo, 'e o texto da Sofia é o que sai');
+  const com = portaFalsa(e, { sofia: 'Oi! Sua sessão era hoje, 07/12, às 14:30. Quer remarcar?' });
+  const r2 = await passarPeloPortao(com.porta, a);
+  assert.equal(r2?.veredito.tipo, 'adaptar');
+  assert.equal(r2?.textoNovo, null, 'com data que não dá para conferir: recusa e vai o pronto');
+});
+
+test('cadastro com 2 WhatsApp só marca «incompleta» para nome do DIA da consulta', async () => {
+  // a dona (outro dia) tem 2 WhatsApp, um é o da conversa; a consulta do campo é de outra pessoa do mesmo telefone: não é ambíguo para o dia
+  const agenda = [agendamento({ dia: '2026-12-08', hora: '14:30', nome: 'Mae Teste' }), agendamento({ dia: '2026-12-15', hora: '09:00', nome: 'Filha Teste', idSchedule: 2 })];
+  const clientes: Cadastro[] = [{ idClient: 1, name: 'Mae Teste', whatsapp: FONE }, { idClient: 2, name: 'Filha Teste', whatsapp: FONE }, { idClient: 3, name: 'Filha Teste', whatsapp: '5594988887777' }];
+  const r = await criarConferidor(franquiaFalsa({ agenda, clientes }).portas, semPausa).conferir(pedido());
+  assert.equal(r.tipo, 'confere');
+});
