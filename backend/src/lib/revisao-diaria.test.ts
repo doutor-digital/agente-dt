@@ -524,3 +524,30 @@ test('renovação do lease com erro de banco: tenta de novo e o resumo sai', asy
   assert.equal(n, 3, '1 do passo + a renovação com erro + 1 nova tentativa');
   assert.equal(out.desfecho, 'revisada-e-enviada');
 });
+
+test('as 3 tentativas do dia são espaçadas (30 min): uma queda de 20 min não as gasta todas', async () => {
+  let agora = Date.parse('2026-12-08T10:00:00.000Z'); // 07:00 em Belém
+  const enviados: string[] = [];
+  let lidas = 0;
+  const d: DepsDoRelogio = {
+    agora: () => new Date(agora),
+    unidades: () => [{ slug: 'doutor-hernia-parauapebas', caixa: 7 }],
+    estado: () => 'ligado',
+    depsDaCaixa: () => {
+      const w = mundo({ julgar: () => { throw new Error('429'); } });
+      const lerOriginal = w.deps.lerConversas;
+      w.deps.lerConversas = async (o) => { lidas++; return lerOriginal(o); };
+      return w.deps;
+    },
+    reivindicar: async () => 'minha',
+    liberar: async () => undefined,
+    enviarAoJoao: async (t) => { enviados.push(t); return true; },
+    zapLigado: () => true,
+  };
+  for (let i = 0; i < 4; i++) { await talvezRevisar(d); agora += 10 * 60_000; } // 07:00, 07:10, 07:20, 07:30
+  assert.equal(lidas, 2, 'só 07:00 e 07:30 tentaram; 07:10 e 07:20 esperaram');
+  for (let i = 0; i < 8; i++) { await talvezRevisar(d); agora += 10 * 60_000; } // até 08:50
+  assert.equal(lidas, 3, 'a 3ª tentativa às 08:00 e depois desiste (não repete)');
+  assert.equal(enviados.length, 1, 'e avisa o João que a revisão NÃO rodou, em vez de calar');
+  assert.ok(enviados[0].includes('NÃO rodou') && enviados[0].includes('caixa 7'), enviados[0]);
+});

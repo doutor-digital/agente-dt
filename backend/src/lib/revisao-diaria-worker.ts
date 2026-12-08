@@ -7,7 +7,7 @@
  *             liga o zap). O envio usa o MESMO caminho dos avisos do Joaoof (`joaoof/whatsapp-joao.ts`: só o número do João, nunca grupo, e só com
  *             `JOAOOF_LIGADO` e `JOAOOF_WHATSAPP` ligados). Sem eles, o resumo fica só na tela.
  *
- * Uma vez por dia: entre 7h e 12h de Belém, com um lease por dia e unidade (`revisao-diaria:AAAA-MM-DD:<slug>`). O lease do PASSO é curto (45 min):
+ * Uma vez por dia: entre 7h e 12h de Belém, com um lease por dia, unidade E caixa (`revisao-diaria:AAAA-MM-DD:<slug>:<caixa>`; Parauapebas tem a caixa 2 e a 3). O lease do PASSO é curto (45 min):
  * se o processo morre no meio (deploy, reinício), o dono morto não segura o dia por 36 h — o próximo passo (10 min) retoma quando ele vence. Só depois
  * de o passo terminar o lease é renovado para 36 h (o dia está feito). Se o passo falha antes de mandar, o lease é solto e o próximo passo tenta de
  * novo; se o juiz deixou mais de 20% das mensagens sem veredito (revisão INCOMPLETA), solta o lease e tenta de novo (até 3 vezes no dia, só as
@@ -249,10 +249,10 @@ export interface DepsDoRelogio {
 
 export type DesfechoDaUnidade = 'fora-da-hora' | 'desligado' | 'sem-lease' | 'lease-com-erro' | 'revisada' | 'revisada-e-enviada' | 'incompleta' | 'falhou';
 
-/** Um passo do relógio para uma unidade. Exportado e com as portas injetadas para o teste. */
 /** A unidade pode ter MAIS DE UMA caixa (Parauapebas: a 2 de Evolution quase parada e a 3 de Cloud, a real). Tudo do passo é por unidade E caixa. */
 export const chaveDaCaixa = (u: { slug: string; caixa: number }): string => `${u.slug}:${u.caixa}`;
 
+/** Um passo do relógio para uma unidade e caixa. Exportado e com as portas injetadas para o teste. */
 export async function passoDaUnidade(d: DepsDoRelogio, u: { slug: string; caixa: number }, o: { ultimaTentativa?: boolean; haOutrasCaixas?: boolean } = {}): Promise<{ desfecho: DesfechoDaUnidade; resultado?: ResultadoDoPasso }> {
   const agora = d.agora();
   if (!estaNaHoraDaRevisao(agora)) return { desfecho: 'fora-da-hora' };
@@ -269,14 +269,14 @@ export async function passoDaUnidade(d: DepsDoRelogio, u: { slug: string; caixa:
   try {
     resultado = await passoDaRevisao(deps, { agora, unidade: `${u.slug.replace(/^doutor-hernia-/, '').replace(/-/g, ' ')} · caixa ${u.caixa}` });
   } catch (err) {
-    logger.error({ err: String(err), slug: u.slug }, 'revisao-diaria: o passo falhou antes de terminar — libero o lease e tento no próximo');
+    logger.error({ err: String(err), slug: u.slug, caixa: u.caixa }, 'revisao-diaria: o passo falhou antes de terminar — libero o lease e tento no próximo');
     await d.liberar(nome);
     return { desfecho: 'falhou' };
   }
   // o juiz deixou mais de 20% sem veredito: ainda não dá para dizer «sem erro». Solta o lease e o próximo passo refaz SÓ o que falta; na última
   // tentativa do dia o resumo sai mesmo, dizendo «INCOMPLETA»
   if (resultado.incompleta && !o.ultimaTentativa) {
-    logger.warn({ slug: u.slug, revisadas: resultado.revisadas, semVeredito: resultado.semVeredito }, 'revisao-diaria: revisão incompleta (juiz sem resposta em mais de 20%) — solto o lease e tento de novo');
+    logger.warn({ slug: u.slug, caixa: u.caixa, revisadas: resultado.revisadas, semVeredito: resultado.semVeredito }, 'revisao-diaria: revisão incompleta (juiz sem resposta em mais de 20%) — solto o lease e tento de novo');
     await d.liberar(nome);
     return { desfecho: 'incompleta', resultado };
   }
@@ -287,7 +287,7 @@ export async function passoDaUnidade(d: DepsDoRelogio, u: { slug: string; caixa:
   if (renovado === 'erro') logger.error({ slug: u.slug, caixa: u.caixa }, 'revisao-diaria: não consegui renovar o lease do dia (banco) — mando o resumo mesmo assim');
   // o passo passou dos 45 min e outro processo assumiu o lease vencido: ele manda o resumo, este não manda um segundo
   if (renovado === 'de-outro') {
-    logger.warn({ slug: u.slug }, 'revisao-diaria: o lease do dia passou para outro processo durante o passo — não envio o resumo');
+    logger.warn({ slug: u.slug, caixa: u.caixa }, 'revisao-diaria: o lease do dia passou para outro processo durante o passo — não envio o resumo');
     return { desfecho: 'sem-lease', resultado };
   }
   // a caixa SEM NADA (0 conversas lidas, 0 mensagens, 0 sinais) quando a unidade tem outra caixa: não manda um «✅» vazio por ela, a caixa real fala por si
@@ -297,7 +297,7 @@ export async function passoDaUnidade(d: DepsDoRelogio, u: { slug: string; caixa:
   }
   if (modo === 'ligado' && d.zapLigado()) {
     const ok = await d.enviarAoJoao(resultado.texto).catch(() => false);
-    if (!ok) logger.warn({ slug: u.slug }, 'revisao-diaria: o resumo não saiu pelo WhatsApp do João (Joaoof/WhatsApp desligado ou sem destino) — fica só na tela');
+    if (!ok) logger.warn({ slug: u.slug, caixa: u.caixa }, 'revisao-diaria: o resumo não saiu pelo WhatsApp do João (Joaoof/WhatsApp desligado ou sem destino) — fica só na tela');
     return { desfecho: ok ? 'revisada-e-enviada' : 'revisada', resultado };
   }
   return { desfecho: 'revisada', resultado };
@@ -311,6 +311,9 @@ const resolvido = new Map<string, string>();
 const falhas = new Map<string, number>();
 const MAX_FALHAS_POR_DIA = 3;
 const semLeaseAvisado = new Set<string>();
+/** `unidade:caixa` → só tenta de novo depois deste instante (as 3 tentativas do dia não podem se esgotar em 20 min por uma indisponibilidade passageira) */
+const esperarAte = new Map<string, number>();
+export const ESPERA_ENTRE_TENTATIVAS_MS = 30 * 60_000;
 
 /**
  * O ambiente que o envio enxerga: igual ao do processo, com a URL da instância trocada se `REVISAO_DIARIA_EVOLUTION_URL` estiver definida (e a chave
@@ -355,16 +358,26 @@ export async function talvezRevisar(d: DepsDoRelogio = relogioReal()): Promise<v
       if (resolvido.get(caixaKey) === hoje) continue;
       const chaveDaFalha = `${caixaKey}|${hoje}`;
       if ((falhas.get(chaveDaFalha) ?? 0) >= MAX_FALHAS_POR_DIA) continue;
+      if ((esperarAte.get(chaveDaFalha) ?? 0) > d.agora().getTime()) continue;
       const tentativas = falhas.get(chaveDaFalha) ?? 0;
       const r = await passoDaUnidade(d, u, { ultimaTentativa: tentativas >= MAX_FALHAS_POR_DIA - 1, haOutrasCaixas: d.unidades().filter((x) => x.slug === u.slug).length > 1 });
-      if (r.desfecho === 'falhou' || r.desfecho === 'incompleta') falhas.set(chaveDaFalha, tentativas + 1);
+      if (r.desfecho === 'falhou' || r.desfecho === 'incompleta') {
+        falhas.set(chaveDaFalha, tentativas + 1);
+        esperarAte.set(chaveDaFalha, d.agora().getTime() + ESPERA_ENTRE_TENTATIVAS_MS);
+      }
       // «sem-lease» NÃO é «resolvido»: o dono do lease pode ter morrido no meio do passo, e o lease dele vence em 45 min — o próximo passo retoma
       if (r.desfecho === 'sem-lease' && !semLeaseAvisado.has(chaveDaFalha)) {
         semLeaseAvisado.add(chaveDaFalha);
         logger.info({ slug: u.slug, caixa: u.caixa }, 'revisao-diaria: o lease do dia é de outro processo — espero (se ele morreu, assumo quando vencer)');
       }
       if (r.desfecho === 'revisada' || r.desfecho === 'revisada-e-enviada') resolvido.set(caixaKey, hoje);
-      if (r.desfecho === 'falhou' && tentativas + 1 >= MAX_FALHAS_POR_DIA) logger.error({ slug: u.slug }, 'revisao-diaria: o passo falhou 3 vezes hoje — desisto até amanhã (nada foi enviado)');
+      if (r.desfecho === 'falhou' && tentativas + 1 >= MAX_FALHAS_POR_DIA) {
+        logger.error({ slug: u.slug, caixa: u.caixa }, 'revisao-diaria: o passo falhou 3 vezes hoje — desisto até amanhã');
+        // o silêncio não pode parecer «dia limpo»: avisa o João (só se a revisão está ligada e o zap também)
+        if (d.estado(u.slug) === 'ligado' && d.zapLigado()) {
+          await d.enviarAoJoao(`A revisão de ontem NÃO rodou (${u.slug.replace(/^doutor-hernia-/, '').replace(/-/g, ' ')} · caixa ${u.caixa}): o passo falhou 3 vezes hoje. Isto NÃO quer dizer que ontem não teve erro. Olhe o log do servidor.`).catch(() => false);
+        }
+      }
       if (r.resultado) logger.info({ slug: u.slug, desfecho: r.desfecho, ...{ ...r.resultado, texto: undefined } }, 'revisao-diaria: passo concluído');
     }
   } catch (err) {
