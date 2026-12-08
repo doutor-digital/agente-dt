@@ -55,6 +55,7 @@ import { FUNIL_FRESCO_MS, FUNIL_VELHO_MS, lerPaginasCruas, MemoriaDeLeitura, sem
 import { guiaJs, guiaDaEtapaLigado } from '../lib/chatwoot-guia-etapas.js';
 import { contasSemAntecipado } from '../lib/guia-sem-antecipado.js';
 import { servirMenuJs } from '../lib/menu-js-servir.js';
+import { contasDosRelatorios } from '../lib/relatorio-leads.js';
 import { seloSofiaJs } from '../lib/chatwoot-selo-sofia.js';
 import { barraPorPapelJs } from '../lib/chatwoot-barra-papel.js';
 import { modoWhatsappJs } from '../lib/chatwoot-modo-whatsapp.js';
@@ -1800,7 +1801,7 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const modelo = modeloPreenchidoJs(agente);
   // o botão «Pausar a Sofia» na conversa: pausa/devolve pelos mesmos endpoints do painel da assistente; só visual até o clique; ligado por padrão (CHATWOOT_BOTAO_PAUSAR=0 desliga)
   const pausar = botaoPausarJs(origem);
-  // o histórico antigo do paciente (mensagens de antes do CRM novo) acima das mensagens da conversa: só lê, com o login de quem abriu; ligado por padrão (CHATWOOT_HISTORICO_ANTIGO=0 desliga)
+  // o histórico antigo do paciente (mensagens de antes do CRM novo) acima das mensagens da conversa: só lê, com o login de quem abriu; DESLIGADO por padrão (só CHATWOOT_HISTORICO_ANTIGO=1 liga)
   const historico = historicoAntigoJs(origem);
   // a barra lateral por papel (Hoje no topo; a atendente com a barra enxuta e o contador na pasta «A Sofia passou para mim»): só visual, só lê; vazia sem CHATWOOT_BARRA_POR_PAPEL=1
   // (por último: o teste dela exige que o bloco da barra seja o fim do arquivo)
@@ -1810,13 +1811,16 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   // a seção «Paciente» nos dados do contato (franquia + Caixa, só leitura, só na aparência «WhatsApp Web»): vazia sem CHATWOOT_SECAO_PACIENTE_CONTAS
   const secaoPaciente = secaoPacienteJs(origem);
   const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, barra, modoWhatsapp, secaoPaciente].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
-  return `${MENU_JS.split('__AGENTE__').join(origem)}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
+  // «Relatórios» (08/12): as contas do CRM com a tela ligada (CHATWOOT_RELATORIOS_CONTAS; vazia = o item nunca aparece). Só ids inteiros: nada do ambiente além disto vai neste arquivo público
+  const contasRel = JSON.stringify(contasDosRelatorios(process.env));
+  return `${MENU_JS.split('__AGENTE__').join(origem).split('__CONTAS_REL__').join(contasRel)}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
+
 }
 
 // String.raw: o que está aqui é o JavaScript que o navegador recebe (as barras das expressões regulares ficam como estão).
 const MENU_JS = String.raw`(function(){
   if (window.__funilMenu) return; window.__funilMenu = 1;
-  var AGENTE = __AGENTE__, cam = null, fr = null;
+  var AGENTE = __AGENTE__, cam = null, fr = null, CONTAS_REL = __CONTAS_REL__;
   function sessao(){
     var m = document.cookie.match(/(?:^|; )cw_d_session_info=([^;]*)/); if (!m) return null;
     try { var j = JSON.parse(decodeURIComponent(m[1])); return j['access-token'] && j.client && j.uid ? { token: j['access-token'], client: j.client, uid: j.uid } : null; } catch (e) { return null; }
@@ -1848,7 +1852,10 @@ const MENU_JS = String.raw`(function(){
     // «Robôs» (14/11): os robôs da régua por unidade — ver, ligar/desligar, mudar tempo e modelo (só administrador) e o que foi enviado
     { id: 'robos', marca: 'data-robos-menu', nome: 'Robôs', hash: '#robos', param: '', url: '/funil/robos' },
     // «Disparos» (16/11): filtrar a lista, escolher um modelo aprovado do WhatsApp, prévia, envio em ondas e relatório — o «Broadcast» do CRM
-    { id: 'disparos', marca: 'data-disparos-menu', nome: 'Disparos', hash: '#disparos', param: '', url: '/funil/disparos' }
+    { id: 'disparos', marca: 'data-disparos-menu', nome: 'Disparos', hash: '#disparos', param: '', url: '/funil/disparos' },
+    // «Relatórios» (08/12): leads novos, de onde vieram, agendaram/compareceram/fecharam. SÓ o ADMINISTRADOR da conta (admin: o gestor da lista NÃO), e só nas contas de CHATWOOT_RELATORIOS_CONTAS.
+    // A tela tem o botão «Fechar» dela (semX: o «✕» do menu fica escondido). O servidor confere o papel de novo a cada pedido de dado (403).
+    { id: 'relatorios', marca: 'data-relatorios-menu', nome: 'Relatórios', hash: '#relatorios', param: '', url: '/funil/relatorios', gestao: true, admin: true, semX: true }
   ];
   // o grupo Hoje aberto/fechado fica lembrado neste navegador (padrão: aberto)
   var GRUPO_HOJE = 'menu:hoje-fechado';
@@ -1907,6 +1914,7 @@ const MENU_JS = String.raw`(function(){
       reaberto = true;
       if (!v || !t) return;
       if (t.gestao && gestao !== true) { lembrar(false); return; }
+      if (!permitido(t)) { lembrar(false); return; }
       if (/\/app\/accounts\//.test(location.pathname) && sessao()) abrir(null, t.id);
     } catch (e) { reaberto = true; }
   }
@@ -1915,6 +1923,7 @@ const MENU_JS = String.raw`(function(){
     if (ev) { ev.preventDefault(); ev.stopPropagation(); }
     var t = achar(typeof id === 'string' ? id : 'funil') || achar('funil');
     if (t.gestao && gestao !== true) return;
+    if (!permitido(t)) return;
     lembrar(t.id);
     // a conta em que a pessoa está (…/app/accounts/<N>/…): é só o PEDIDO; o servidor confere se ela é membro dessa conta
     var cm = location.pathname.match(/\/accounts\/(\d+)/), pc = cm ? '&conta=' + cm[1] : '';
@@ -1933,6 +1942,8 @@ const MENU_JS = String.raw`(function(){
       fr.style.cssText = 'flex:1;border:0;width:100%;height:100%';
       cam.appendChild(fr); cam.appendChild(x); document.body.appendChild(cam);
     }
+    // a tela que traz o botão «Fechar» dela (Relatórios) esconde o «✕» do menu; as outras mostram
+    var xm = cam.querySelector('button'); if (xm) xm.style.display = t.semX ? 'none' : '';
     ajustar(); marcar(t.id);
   }
   window.addEventListener('resize', ajustar);
@@ -1988,6 +1999,8 @@ const MENU_JS = String.raw`(function(){
   ICONES.disparos = '<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4Z"/>';
   // Tarefas: o quadrado com o visto (a lista do que fazer hoje)
   ICONES.tarefas = '<path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>';
+  // Relatórios: o eixo com três barras (a mesma família do Marketing)
+  ICONES.relatorios = '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>';
   ICONES.ia = '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>';
   var SEL_ICONE = 'svg, [class^="i-"], [class*=" i-"]';
   function trocarIcone(base, novo, qual){
@@ -2033,15 +2046,17 @@ const MENU_JS = String.raw`(function(){
     return novo;
   }
   function visivel(t){ return !t.gestao || gestao === true; }
+  // «Relatórios» (admin): além da gestão, só o papel «administrator» (nunca o gestor da lista de e-mails) E só nas contas ligadas (CONTAS_REL; vazia = nunca)
+  function permitido(t){ return visivel(t) && (!t.admin || (papel === 'administrator' && CONTAS_REL.indexOf(Number(contaDaUrlDoMenu())) >= 0)); }
   // Contatos → Hoje → (Oportunidades → Marketing → Gestor, submenu de Hoje; os dois últimos só gestão) → Funil
   function por(){
-    if (!TELAS.some(function(t){ return visivel(t) && !document.querySelector('[' + t.marca + ']'); })) return true;
+    if (!TELAS.some(function(t){ return permitido(t) && !document.querySelector('[' + t.marca + ']'); })) return true;
     var a = document.querySelector('aside a[href*="/contacts"], nav a[href*="/contacts"]');
     if (!a) return false;
     var base = a.closest('li') || a, anterior = base;
     TELAS.forEach(function(t){
       var ja = document.querySelector('[' + t.marca + ']');
-      if (!visivel(t)) { if (ja) ja.remove(); return; }
+      if (!permitido(t)) { if (ja) ja.remove(); return; }
       anterior = ja || item(base, anterior, t);
     });
     var reserva = document.querySelector('[data-funil-botao]'); if (reserva) reserva.remove();

@@ -49,6 +49,12 @@ export function modoWhatsappContas(env: NodeJS.ProcessEnv = process.env): number
   return [...new Set(ids)].sort((a, b) => a - b);
 }
 
+/** Lê `CRM_CAIXAS_SEM_ENVIO` (ex.: "3" ou "3,7"): ids das caixas que NÃO enviam mais (número desligado). Elas não aparecem em «Enviar por» nem nas etiquetas. Vazio = nenhuma. */
+export function caixasSemEnvio(env: NodeJS.ProcessEnv = process.env): number[] {
+  const ids = String(env.CRM_CAIXAS_SEM_ENVIO ?? '').split(',').map((x) => x.trim()).filter((x) => /^[1-9]\d{0,9}$/.test(x)).map(Number);
+  return [...new Set(ids)].sort((a, b) => a - b);
+}
+
 export const modoWhatsappLigado = (env: NodeJS.ProcessEnv = process.env): boolean => modoWhatsappContas(env).length > 0;
 
 const R = 'html[data-dd-wa]';
@@ -274,7 +280,8 @@ const REGRAS: string[] = [
   // «Mostrar tudo (gestão)» (marca `data-dd-wa-tudo`: botão da gaveta ou Ctrl+Alt+G). O ☰ e o avatar/perfil ficam fora de `nav>ul>li`. Antes: quem é ATENDENTE (papel `agent` do Chatwoot; o JS marca `data-dd-wa-simples`) vê só «Conversas» e «Sofia» (Cuidar da Sofia: ensinar e testar),
   // escolha da Suzanne em 07/12 («Hoje» também sai); administradora vê tudo como antes. Pela ESTRUTURA (o ícone do grupo de conversas e a marca
   // `data-ia-menu` do menu.js), não pelo texto: Chatwoot noutro idioma não deixa o menu vazio
-  `${R}:not([data-dd-wa-tudo]) ${BARRA} nav>ul>li:not(:has(.i-lucide-message-circle)):not([data-ia-menu]):not(:has([data-ia-menu])){display:none!important}`,
+  // «Relatórios» (08/12) é a 3ª exceção: o menu.js só cria o item (`data-relatorios-menu`) para a ADMINISTRADORA das contas ligadas (CHATWOOT_RELATORIOS_CONTAS); a atendente nunca o tem no menu
+  `${R}:not([data-dd-wa-tudo]) ${BARRA} nav>ul>li:not(:has(.i-lucide-message-circle)):not([data-ia-menu]):not(:has([data-ia-menu])):not([data-relatorios-menu]):not(:has([data-relatorios-menu])){display:none!important}`,
   // gaveta do contato ENXUTA para todo mundo: o JS marca `data-dd-wa-extra` em Atributos do contato, Anexos, Participantes, Time, Prioridade, Funil,
   // Etapa do tratamento, «Mostrar todos os campos» e nos «Indisponível»; apagar e mesclar contato também saem. Nada é apagado: só sai da tela.
   // A administradora tem «Mostrar tudo» no fim da gaveta (marca `data-dd-wa-tudo` no <html>, só neste carregamento da página)
@@ -405,6 +412,7 @@ const REGRAS: string[] = [
   `${R} [data-dd-filtros] svg{flex:none;width:18px;height:18px}`,
   `${R} [data-dd-filtros] button[data-dd-filtros-mais]{padding:0 16px}`,
   `${R} [data-dd-filtros] [aria-current="page"],${R} [data-dd-filtros] button[aria-expanded="true"],${R} [data-dd-filtros] button[data-dd-filtros-ativo]{background:#d9fdd3;color:#008069;font-weight:600}`,
+  `${R} [data-dd-filtros] [data-dd-filtro-cont]{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:19px;height:19px;padding:0 5px;border-radius:9999px;background:#25d366;color:#fff;font:700 11px/1 var(--dd-wa-fonte)}`,
   `${R} [data-dd-filtros] a:focus-visible,${R} [data-dd-filtros] button:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
   `${R} [data-dd-wa-aviso-assin]{display:none!important}`,
   // ── MENSAGEM QUE NÃO SAIU (07/12, «igual ao WhatsApp»): só um círculo vermelho «!» à esquerda do balão (o JS marca `data-dd-nao-saiu`); nada de faixa, contorno ou texto ──
@@ -521,7 +529,7 @@ export const CSS_MODO_WHATSAPP = REGRAS.join('\n');
 // String.raw: o que está aqui é o JavaScript que o navegador recebe. Sem crases nem «${» aqui dentro.
 const MODO_JS = String.raw`(function(){
   if (window.top !== window || window.__modoWhatsappDD) return; window.__modoWhatsappDD = 1;
-  var CONTAS = __CONTAS__, CSS = __CSS__, LOGICA = __LOGICA__, APAR = __APAR__, AGENTE = __AGENTE__;
+  var CONTAS = __CONTAS__, CSS = __CSS__, LOGICA = __LOGICA__, APAR = __APAR__, AGENTE = __AGENTE__, SEM_ENVIO = __SEM_ENVIO__;
   var ATRIBUTO = 'data-dd-wa', ESTILO = 'data-dd-wa-estilo', SAIDA = 'dd:modo-whatsapp';
   var fechou = false, estava = false, botao = null, vistoAte = 0, conversaVista = null;
 
@@ -1002,6 +1010,29 @@ const MODO_JS = String.raw`(function(){
     if (mais.textContent !== t) mais.textContent = t;
     if (escolhida) mais.setAttribute('data-dd-filtros-ativo', '1'); else mais.removeAttribute('data-dd-filtros-ativo');
   }
+  // ── contador do filtro «Responder»: quantas conversas a pasta «Esperando humano» tem (bolinha verde; sem número, sem bolinha). SÓ LEITURA: a pasta é refeita como
+  // consulta (POST conversations/filter, o mesmo que a tela do Chatwoot faz ao abrir a pasta; não grava nada). Atualiza a cada troca de rota e a cada 60 s.
+  var contResp = { n: null, em: 0, rota: '', pend: false };
+  function contarResponder(){
+    var p = acharPasta(pastas(), 'Esperando humano'), rota = location.pathname;
+    if (!p || !p.query || contResp.pend) return;
+    if (document.hidden) return; // aba escondida não consulta (mesma regra do contador de não lidas)
+    if (!document.querySelector('[data-dd-filtros] a[data-dd-filtro-nome="Responder"]')) return; // sem o botão «Responder» na tela, ninguém vê o número
+    if (rota === contResp.rota && Date.now() - contResp.em < 60000) return;
+    if (Date.now() - contResp.em < 10000) return;
+    contResp.pend = true; contResp.em = Date.now(); contResp.rota = rota;
+    cwApi('POST', 'conversations/filter?page=1', p.query).then(function(r){
+      var m = r && (r.meta || (r.payload && r.payload.meta)), n = m && Number(m.all_count);
+      contResp.n = n > 0 ? n : null; contResp.pend = false;
+    }, function(){ contResp.n = null; contResp.pend = false; });
+  }
+  function pintarContador(){
+    var a = document.querySelector('[data-dd-filtros] a[data-dd-filtro-nome="Responder"]'); if (!a) return;
+    var b = a.querySelector('[data-dd-filtro-cont]'), n = contResp.n;
+    if (!n) { if (b) a.removeChild(b); return; }
+    if (!b) { b = document.createElement('span'); b.setAttribute('data-dd-filtro-cont', '1'); b.setAttribute('aria-label', 'conversas esperando'); a.appendChild(b); }
+    var t = String(n > 99 ? '99+' : n); if (b.textContent !== t) b.textContent = t;
+  }
   function atualizarFiltros(){
     var wrap = document.querySelector('.conversations-list-wrap'), lista = wrap && wrap.querySelector(':scope>.conversations-list'), conta = contaDaUrl();
     if (!wrap || !lista || conta === null) return;
@@ -1022,7 +1053,7 @@ const MODO_JS = String.raw`(function(){
   function caixas(){ var s = loja(), g = s && s.getters, v = g && g['inboxes/getInboxes']; return Array.isArray(v) ? v : []; }
   function tipoDaCaixa(cx){
     var n = String(cx.name || '');
-    if (NAO_ENVIA.test(n)) return null;
+    if (SEM_ENVIO.indexOf(cx.id) >= 0 || NAO_ENVIA.test(n)) return null;
     if (cx.channel_type === 'Channel::Whatsapp') return /an[uú]ncio/i.test(n) ? 'anuncios' : 'clinica';
     if (cx.channel_type === 'Channel::Api' && /n[aã]o oficial/i.test(n)) return 'naooficial';
     return null;
@@ -1100,7 +1131,7 @@ const MODO_JS = String.raw`(function(){
   // SÓ dentro do balão da Nova conversa, e refeitas a cada passada (filtros, menus e o resto da tela nunca são tocados)
   function marcarViaOculta(){
     var velhas = document.querySelectorAll('[data-dd-via-oculta]'); for (var v = 0; v < velhas.length; v++) velhas[v].removeAttribute('data-dd-via-oculta');
-    var nomes = []; caixas().forEach(function(cx){ var n = String(cx.name || '').trim(); if (n && NAO_ENVIA.test(n)) nomes.push(n); });
+    var nomes = []; caixas().forEach(function(cx){ var n = String(cx.name || '').trim(); if (n && (NAO_ENVIA.test(n) || SEM_ENVIO.indexOf(cx.id) >= 0)) nomes.push(n); });
     if (!nomes.length) return;
     cadaUm(document, BALAO + ' button', function(e, t){
       for (var i = 0; i < nomes.length; i++) if (t.indexOf(nomes[i]) === 0 && t.length < nomes[i].length + 40) { e.setAttribute('data-dd-via-oculta', '1'); return; }
@@ -1119,15 +1150,17 @@ const MODO_JS = String.raw`(function(){
     var t = Number(m.created_at); if (!t) return false;
     return agoraMs - t * 1000 > 60000;
   }
-  function oficialDaCaixa(chat, ns){
-    for (var i = 0; i < ns.length; i++) if (ns[i].cx.id === chat.inbox_id) return ns[i].tipo !== 'naooficial';
+  // pelo TIPO do canal (WhatsApp oficial), não pela lista de números de envio: a caixa de CRM_CAIXAS_SEM_ENVIO sai da lista «Enviar por», mas segue sendo canal oficial — e perderia o «!» e o «Reenviar pelo»
+  function oficialDaCaixa(chat){
+    var cs = caixas();
+    for (var i = 0; i < cs.length; i++) if (cs[i].id === chat.inbox_id) return cs[i].channel_type === 'Channel::Whatsapp';
     return false;
   }
   function marcarNaoSaiu(){
     var chat = conversa(), cs = document.querySelectorAll('.message-bubble-container[data-message-id]');
     if (popNaoSaiu && !popNaoSaiu.hidden && (!chat || chat.id !== popChat)) fecharNaoSaiu();
     var porId = {}; if (chat && chat.messages) for (var k = 0; k < chat.messages.length; k++) porId[chat.messages[k].id] = chat.messages[k];
-    var agora = Date.now(), oficial = !!chat && oficialDaCaixa(chat, numerosDeEnvio());
+    var agora = Date.now(), oficial = !!chat && oficialDaCaixa(chat);
     for (var i = 0; i < cs.length; i++) {
       var c = cs[i], m = porId[c.getAttribute('data-message-id')], sim = !!chat && naoSaiu(m, agora, oficial), b = null;
       for (var f = c.firstElementChild; f; f = f.nextElementSibling) if (f.hasAttribute(BOLHA)) { b = f; break; }
@@ -2285,6 +2318,7 @@ const MODO_JS = String.raw`(function(){
       try { marcarAviso24(); } catch (e) {}
       try { marcarAvisoAssinatura(); } catch (e) {}
       try { atualizarFiltros(); } catch (e) {}
+      try { contarResponder(); pintarContador(); } catch (e) {}
       try { atualizarNumeros(); } catch (e) {}
       try { marcarNaoSaiu(); } catch (e) {}
       try { marcarNomes(); } catch (e) {}
@@ -2332,5 +2366,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_TEMA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__TEMA__').join(logicaTemaJs()).split('__AGENTE__').join(seguro(agente));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_TEMA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__TEMA__').join(logicaTemaJs()).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
 }

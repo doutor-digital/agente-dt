@@ -168,6 +168,7 @@ import {
   funilTarefaFeitaHandler,
   funilTarefaHandler,
 } from '../controllers/funil.controller.js';
+import { relatoriosLeadsHandler } from '../controllers/relatorios.controller.js';
 import { assistenteModeloPreenchidoHandler, assistenteAvaliarHandler, assistenteRespostasHandler, assistenteEstadoHandler, assistentePausaAcaoHandler, assistentePausaEstadoHandler, assistentePerguntarHandler, assistenteSugerirHandler } from '../controllers/assistente.controller.js';
 import { historicoConversaHandler } from '../controllers/historico-antigo.controller.js';
 import { secaoDaConversaHandler } from '../controllers/secao-paciente.controller.js';
@@ -517,6 +518,8 @@ apiRouter.post('/public/assistente/pausa', assistentePausaAcaoHandler);
 apiRouter.post('/public/assistente/avaliar', assistenteAvaliarHandler);
 apiRouter.get('/public/assistente/respostas', assistenteRespostasHandler);
 apiRouter.post('/public/assistente/modelo-preenchido', assistenteModeloPreenchidoHandler);
+// Tela «Relatórios» do CRM: SÓ a administradora da conta (papel conferido no servidor), só nas contas de CHATWOOT_RELATORIOS_CONTAS. Só leitura.
+apiRouter.get('/public/relatorios/leads', relatoriosLeadsHandler);
 // O histórico antigo do paciente (mensagens de antes do CRM novo) acima da conversa: só leitura, login do Chatwoot de quem abriu a conversa.
 apiRouter.get('/public/historico/conversa', historicoConversaHandler);
 apiRouter.get('/public/paciente/conversa', secaoDaConversaHandler);

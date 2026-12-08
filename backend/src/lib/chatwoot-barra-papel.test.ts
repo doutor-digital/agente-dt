@@ -30,9 +30,13 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // Renovado de propósito (feat/crm-pausar-clinica, 04/12): o item «Agente» do menu virou «Cuidar da Sofia» (o nome e o comentário da lista de telas, e «Vai para…» / «Aparece em… Cuidar da Sofia › Para revisar» na assistente; +9 bytes por troca); o resto do arquivo é o mesmo.
 // Renovado de propósito (feat/chatwoot-conversa-ampla, 07/12): o cartão «O que fazer agora» (chatwoot-guia-etapas, CSS_CARTAO) mostra só a aula — pedido da
 // Suzanne, vale para todas as contas; só esse CSS mudou (+392 bytes), o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/crm-relatorios-painel, 08/12): entrou o item «Relatórios» (só administradora, só nas contas de CHATWOOT_RELATORIOS_CONTAS) na lista de telas do menu
+// e as 2 funções que o escondem (`permitido`, `semX`); sem a chave o item nunca aparece e o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/crm-ux-2, 08/12): o atalho «Respostas prontas» da assistente (chatwoot-assistente-ui) ganhou o ícone do raio em SVG embutido no lugar do emoji ⚡ (+718 bytes); o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/crm-ux-2, 08/12, 2ª rodada): o comentário «⚡ Mensagens prontas» virou «Respostas prontas» (−2 caracteres).
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 120480, 'dac78598b3fda317b1da805ce1d3456d23f2c730dc0c535107c911e79e311ba5'],
-  [[3, 7], 120486, 'c6f5423e2e0373eb24824617829db1069830aba51f0d7e963b7840a701f51533'],
+  [[], 122503, '8d29783005423a8c5aaf3454bb32aaffd212291f84ac0f8ec3900d10850c0b3b'],
+  [[3, 7], 122509, 'da2302d7e26ca78eb5c51d9b893e4875527b3e1f2f4dc4e3026ac5618941a70a'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 
@@ -42,7 +46,6 @@ test('SEM a chave o menu.js sai BYTE A BYTE igual ao de main (tamanho e SHA-256)
   const outras = ['CHATWOOT_SELO_SOFIA', 'CHATWOOT_ATALHOS', 'CHATWOOT_RESOLVER_OBRIGATORIO', 'CHATWOOT_BOTAO_PAUSAR', 'CHATWOOT_HISTORICO_ANTIGO'];
   const guardadas = outras.map((k) => [k, process.env[k]] as const);
   for (const k of outras) delete process.env[k];
-  process.env.CHATWOOT_HISTORICO_ANTIGO = '0'; // o histórico antigo (08/12) também nasce ligado: o hash de main é o do menu.js SEM ele; o bloco novo tem teste próprio
   process.env.CHATWOOT_BOTAO_PAUSAR = '0'; // o botão «Pausar a Sofia» nasce ligado (04/12): o hash de main é o do menu.js SEM ele; o bloco novo tem teste próprio
   try {
     for (const v of [undefined, '', '0', 'true', '2', ' ']) {

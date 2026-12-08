@@ -102,11 +102,27 @@ test('Kommo: com conversa, grava no telefone do cartão', async () => {
   assert.equal(r.semConversa, 0);
 });
 
-test('--ate: só entra o que foi enviado ANTES da entrada da unidade no Atende (o resto já é nativo e voltaria repetido)', async () => {
-  const porta = portaKapsoDePaginas({ '111': [[msg('a'), msg('b')]] });
-  const antes = await importarKapso({ contaId: 1, unidade: 'u', gravador: null, porta, numeros: ['111'], ate: new Date(1790000000 * 1000) });
-  assert.equal(antes.importaveis, 0);
-  assert.deepEqual(antes.descartadas, { depois_do_corte: 2 });
-  const depois = await importarKapso({ contaId: 1, unidade: 'u', gravador: null, porta, numeros: ['111'], ate: new Date(1790000001 * 1000) });
-  assert.equal(depois.importaveis, 2);
+test('corte POR FONTE: cada número do Kapso e a Sofia têm o seu; o que foi enviado nele ou depois já é nativo e não entra', async () => {
+  const porta = portaKapsoDePaginas({ '111': [[msg('a'), msg('b')]], '222': [[msg('c'), msg('d')]] });
+  const T = 1790000000;
+  // 111 corta antes das mensagens (nada entra); 222 corta depois (tudo entra): o mesmo instante NÃO vale para os dois
+  const r = await importarKapso({ contaId: 1, unidade: 'u', gravador: null, porta, numeros: ['111', '222'], atePorNumero: { '111': new Date(T * 1000), '222': new Date((T + 1) * 1000) } });
+  assert.equal(r.importaveis, 2);
+  assert.deepEqual(r.descartadas, { depois_do_corte: 2 });
+  const sem = await importarKapso({ contaId: 1, unidade: 'u', gravador: null, porta, numeros: ['111', '222'] });
+  assert.equal(sem.importaveis, 4, 'sem corte (só em seco) entra tudo');
+});
+
+test('corte da Sofia é só dela: mensagens depois do corte não entram e as de antes entram', async () => {
+  const porta: PortaSofia = {
+    async mensagens() {
+      return [
+        { id: '1', role: 'user', content: 'a', createdAt: new Date('2026-11-20T10:00:00Z'), phone: '5511999990001', leadId: '1' },
+        { id: '2', role: 'assistant', content: 'b', createdAt: new Date('2026-12-07T16:00:00Z'), phone: '5511999990001', leadId: '1' },
+      ];
+    },
+  };
+  const r = await importarSofia({ contaId: 1, unidade: 'u', gravador: null, porta, slugs: ['u'], ate: new Date('2026-12-07T15:52:56Z') });
+  assert.equal(r.importaveis, 1);
+  assert.deepEqual(r.descartadas, { depois_do_corte: 1 });
 });
