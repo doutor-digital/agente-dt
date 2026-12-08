@@ -35,6 +35,7 @@
 
 import { CSS_LOTE3, logicaLote3Js } from './chatwoot-aparencia-lote3.js';
 import { CSS_MIDIA, logicaMidiaJs } from './chatwoot-aparencia-midia.js';
+import { CSS_PC, logicaPcJs } from './chatwoot-aparencia-pc.js';
 import { CSS_TEMA, logicaTemaJs } from './chatwoot-aparencia-tema.js';
 import { logicaCrmEnxutoJs } from './chatwoot-crm-enxuto-logica.js';
 import { CSS_APARENCIA_WA, logicaAparenciaJs } from './chatwoot-aparencia-wa.js';
@@ -546,6 +547,7 @@ const MODO_JS = String.raw`(function(){
   // ── MÍDIA da aparência «WhatsApp Web»: cartão na tela do contato, visor e galeria. O código mora em chatwoot-aparencia-midia.ts; só leitura (um GET de anexos) ──
   __MIDIA__
   // ── TEMA ESCURO da aparência «WhatsApp Web»: a chave Claro | Escuro no menu do perfil. O código mora em chatwoot-aparencia-tema.ts; só guarda a escolha neste navegador ──
+  __PC__
   __TEMA__
   function garantirEstilo(){
     if (document.querySelector('style[' + ESTILO + ']')) return;
@@ -1316,7 +1318,7 @@ const MODO_JS = String.raw`(function(){
     if (btnReg) btnReg.hidden = true; if (btnResp) btnResp.hidden = true;
     if (areaObs) { try { areaObs.disconnect(); } catch (e) {} obsArea = null; }
     if (etapaRaiz) { fecharEtapa(false); etapaRaiz.hidden = true; }
-    document.documentElement.removeAttribute('data-dd-wa-cab-linha'); reservarCabecalho();
+    document.documentElement.removeAttribute('data-dd-wa-cab-linha'); document.documentElement.removeAttribute('data-dd-wa-cab-compacto'); reservarCabecalho();
     esconderDesfazer(); if (avisoNo) avisoNo.hidden = true;
     var ch = document.querySelector('[' + CONSULTA + ']'); if (ch && ch.parentNode) ch.parentNode.removeChild(ch);
     var ps = document.querySelector('[' + PASSO + ']'); if (ps && ps.parentNode) ps.parentNode.removeChild(ps);
@@ -1586,9 +1588,12 @@ const MODO_JS = String.raw`(function(){
   function marcarCabecalhoLinha(){
     var w = document.querySelector('.conversation-details-wrap'), html = document.documentElement; if (!w) return;
     var lw = w.getBoundingClientRect().width; if (!(lw > 0)) return;
-    var xl = !!(window.matchMedia && window.matchMedia('(min-width:1280px)').matches), linha = !xl || lw < 860;
+    // computador (≥ 768 px): o cabeçalho fica numa linha só e os botões sobem com a conversa a partir de 400 px; até 800 px de conversa os rótulos viram ícones (marca data-dd-wa-cab-compacto)
+    var comp = !!(window.matchMedia && window.matchMedia('(min-width:768px)').matches), linha = !comp || lw < 400, compacto = !linha && lw < 800;
     if (linha) { if (html.getAttribute('data-dd-wa-cab-linha') !== '1') html.setAttribute('data-dd-wa-cab-linha', '1'); }
     else if (html.hasAttribute('data-dd-wa-cab-linha')) html.removeAttribute('data-dd-wa-cab-linha');
+    if (compacto) { if (html.getAttribute('data-dd-wa-cab-compacto') !== '1') html.setAttribute('data-dd-wa-cab-compacto', '1'); }
+    else if (html.hasAttribute('data-dd-wa-cab-compacto')) html.removeAttribute('data-dd-wa-cab-compacto');
   }
   function reservarCabecalho(){
     var w = document.querySelector('.conversation-details-wrap'), html = document.documentElement; if (!w || !w.style) return;
@@ -2173,6 +2178,7 @@ const MODO_JS = String.raw`(function(){
     desfazerApp();
     if (l3Ativo) { l3Ativo = false; limparLote3(); }
     if (mdAtivo) { mdAtivo = false; limparMidia(); }
+    if (pcAtivo) { pcAtivo = false; limparPc(); }
     if (tmAtivo) { tmAtivo = false; limparTema(); }
     var cs2 = document.querySelectorAll('[' + WAP_BT + '],[' + WAP_CT + ']'); for (var w = 0; w < cs2.length; w++) if (cs2[w].parentNode) cs2[w].parentNode.removeChild(cs2[w]);
   }
@@ -2303,8 +2309,9 @@ const MODO_JS = String.raw`(function(){
       try { instalarApp(); } catch (e) {}
       try { atualizarLote3(); } catch (e) {}
       try { atualizarMidia(); } catch (e) {}
+      try { atualizarPc(); } catch (e) {}
       try { atualizarTema(); } catch (e) {}
-    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (tmAtivo) { tmAtivo = false; limparTema(); } } catch (e) {} }
+    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (pcAtivo) { pcAtivo = false; limparPc(); } } catch (e) {} try { if (tmAtivo) { tmAtivo = false; limparTema(); } } catch (e) {} }
     estava = on;
   }
   try {
@@ -2332,5 +2339,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_TEMA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__TEMA__').join(logicaTemaJs()).split('__AGENTE__').join(seguro(agente));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__AGENTE__').join(seguro(agente));
 }

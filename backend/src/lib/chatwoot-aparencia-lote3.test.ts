@@ -114,7 +114,7 @@ test('LOTE 3 CSS: tudo escopado na escolha «WhatsApp Web», sem barra invertida
   assert.ok(cel.includes('[data-wap-arq] button:first-of-type::after{content:"Arquivar"') && cel.includes('[data-wap-arq=des] button:first-of-type::after{content:"Desarquivar"'), 'o rótulo no celular fica no ::after do botão');
   assert.ok(!/button\s*>\s*\*[^}]*content:"(Des)?arquivar/i.test(cel), 'e não num filho que o outro CSS esconde');
   const mascara = (re: RegExp) => CSS_LOTE3.split('\n').filter((l) => re.test(l)).map((l) => /mask:(url\("[^"]+"\))/.exec(l)![1]);
-  const [mArq, mDes] = [mascara(/\.resolve-actions\[data-wap-arq\] button:first-of-type::before\{/)[0], mascara(/\.resolve-actions\[data-wap-arq=des\] button:first-of-type::before\{/)[0]];
+  const [mArq, mDes] = [mascara(/\.resolve-actions\[data-wap-arq\] > div > button:first-of-type::before\{/)[0], mascara(/\.resolve-actions\[data-wap-arq=des\] > div > button:first-of-type::before\{/)[0]];
   assert.ok(mArq && mDes && mArq !== mDes, 'o ícone de reabrir é outro (caixa com seta para cima)');
   assert.ok(decodeURIComponent(mDes!).includes("m9 15 3-3 3 3"), 'seta para cima');
 });
@@ -310,10 +310,12 @@ test('LOTE 3 DOM — data flutuante: a rolagem do próprio Chatwoot (abrir a con
   c.ctx.CHAT = { id: 5, messages: [] }; rolar(200); assert.equal(ligada(), false, 'conversa nova: de novo o 1,5 s de silêncio');
 });
 
-test('LOTE 3 — «Arquivar»: o CSS e o JS usam o MESMO seletor do botão (o 1º botão, filho direto do span.truncate)', () => {
+test('LOTE 3 — «Arquivar»: o CSS e o JS usam o MESMO botão (o 1º botão, filho direto do span.truncate) e o CSS só vale para o botão principal, nunca para os itens «Adiar» / «Deixar pendente» do menu ⌄', () => {
   const sel = 'button:first-of-type > span.truncate';
   assert.ok(GLUE_LOTE3_JS.includes(`querySelector('${sel}')`));
-  assert.ok(CSS_LOTE3.includes(`[data-wap-arq] ${sel}{`) && CSS_LOTE3.includes(`[data-wap-arq] ${sel}::after`));
+  // no CSS o botão é filho direto da caixa do botão (`.resolve-actions > div > button`); os itens do menu ficam dentro de ul > li e não casam
+  assert.ok(CSS_LOTE3.includes(`[data-wap-arq] > div > ${sel}{`) && CSS_LOTE3.includes(`[data-wap-arq] > div > ${sel}::after`));
+  assert.ok(!/\.resolve-actions\[data-wap-arq(=des)?\] button:first-of-type > span\.truncate/.test(CSS_LOTE3), 'o rótulo não pode pegar os itens do menu (os dois viravam «Arquivar»)');
 });
 
 test('LOTE 3 DOM — voltar a «Atual» desfaz: o texto sai do balão, a nota volta e os atributos somem', () => {

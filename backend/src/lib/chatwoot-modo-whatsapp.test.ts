@@ -16,6 +16,7 @@ process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
 const { CSS_LOTE3 } = await import('./chatwoot-aparencia-lote3.js');
 const { CSS_MIDIA } = await import('./chatwoot-aparencia-midia.js');
+const { CSS_PC } = await import('./chatwoot-aparencia-pc.js');
 const { CSS_TEMA } = await import('./chatwoot-aparencia-tema.js');
 const { modoWhatsappJs, modoWhatsappContas, modoWhatsappLigado, CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
 const { montarMenuJs } = await import('../controllers/funil.controller.js');
@@ -405,7 +406,7 @@ test('conta da lista: liga (atributo no <html> + um <style>); conta fora da list
   rodar(JS, dentro);
   assert.equal(dentro.attrs.get('data-dd-wa'), '1');
   assert.equal(dentro.estilos.length, 1);
-  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_TEMA, 'o <style> é o do modo + o da aparência + o do lote 3 + o da mídia + o do tema escuro (inertes sem data-dd-wap)');
+  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA, 'o <style> é o do modo + o da aparência + o do lote 3 + o da mídia + o da varredura do computador + o do tema escuro (inertes sem data-dd-wap)');
 
   const fora = navegador({ path: '/app/accounts/5/conversations/1' }); // 5 não está em «4,9» (nem 49/94: o id é comparado inteiro)
   rodar(JS, fora);
@@ -1779,15 +1780,21 @@ test('ETAPA: o botão «Etapa: Agendado ▾» fica à esquerda do «Tarefas» (o
   assert.equal(etapaNo(nA).hidden, true);
 });
 
-test('«Tarefas» e «Etapa»: SOBEM para a linha do nome só com folga (conversa ≥ 860 px e janela ≥ 1280 px); senão ficam numa fileira própria (LINHA), sem cobrir o nome; e no SOBE o nome ganha reserva para terminar em reticências', () => {
-  const marca = (larguraConversa: number, larguraTela: number) => { const { n } = montarEtapa({ etapa: 'Agendado' }, { larguraConversa, larguraTela }); return { n, linha: n.attrs.has('data-dd-wa-cab-linha') }; };
+test('«Tarefas» e «Etapa»: no computador (≥ 768 px) SOBEM para a linha do nome com a conversa a partir de 400 px (até 800 px viram só ícone); só o celular e conversa menor que 400 px ficam numa fileira própria (LINHA), sem cobrir o nome; e no SOBE o nome ganha reserva para terminar em reticências', () => {
+  const marca = (larguraConversa: number, larguraTela: number) => { const { n } = montarEtapa({ etapa: 'Agendado' }, { larguraConversa, larguraTela }); return { n, linha: n.attrs.has('data-dd-wa-cab-linha'), compacto: n.attrs.has('data-dd-wa-cab-compacto') }; };
   assert.equal(marca(891, 1366).linha, false, '1366 px: a conversa tem 891 px → SOBE');
-  assert.equal(marca(860, 1366).linha, false, 'a borda: 860 px ainda sobe');
-  assert.equal(marca(859, 1366).linha, true, 'um pixel a menos: LINHA');
-  assert.equal(marca(704, 1280).linha, true, '1280 px: a conversa tem 704 px → LINHA');
-  assert.equal(marca(900, 1100).linha, true, 'janela < 1280 px: o cabeçalho do Chatwoot empilha em 2 linhas → LINHA mesmo com conversa larga');
-  assert.equal(marca(358, 768).linha, true, 'tablet');
+  assert.equal(marca(891, 1366).compacto, false, 'com 891 px os rótulos aparecem');
+  assert.equal(marca(800, 1366).compacto, false, 'a borda: 800 px ainda tem rótulo');
+  assert.equal(marca(799, 1366).compacto, true, 'um pixel a menos: só ícone');
+  assert.equal(marca(704, 1280).linha, false, '1280 px: a conversa tem 704 px → SOBE (antes ia para uma 2ª linha)');
+  assert.equal(marca(704, 1280).compacto, true);
+  assert.equal(marca(527, 975).linha, false, '975 px: a conversa tem 527 px → numa linha só, em ícones');
+  assert.equal(marca(900, 1100).linha, false, 'janela de 1100 px: o cabeçalho do computador fica numa linha');
+  assert.equal(marca(400, 1440).linha, false, 'a borda: 400 px ainda sobe');
+  assert.equal(marca(399, 1440).linha, true, 'um pixel a menos: LINHA');
+  assert.equal(marca(358, 768).linha, true, 'tablet de 768 px: a conversa tem 358 px < 400 → LINHA');
   assert.equal(marca(390, 390).linha, true, 'celular');
+  assert.equal(marca(390, 390).compacto, false, 'no celular a marca de ícone não vale (o celular tem o próprio cabeçalho)');
   // a marca vai e volta com a janela (1 s): encolheu a conversa → LINHA; voltou → SOBE
   const { n } = montarEtapa({ etapa: 'Agendado' }, { larguraConversa: 900, larguraTela: 1440 });
   assert.equal(n.attrs.has('data-dd-wa-cab-linha'), false);
@@ -1795,7 +1802,7 @@ test('«Tarefas» e «Etapa»: SOBEM para a linha do nome só com folga (convers
   etapaNo(n).getBoundingClientRect = () => ({ left: 997, top: 14, right: 1079, bottom: 48, width: 82, height: 34 });
   passar(n);
   assert.equal(n.varsWrap.get('--dd-wa-cab-reserva'), String(1199 - 997 + 8) + 'px');
-  const linhaMode = montarEtapa({ etapa: 'Agendado' }, { larguraConversa: 700, larguraTela: 1440 });
+  const linhaMode = montarEtapa({ etapa: 'Agendado' }, { larguraConversa: 350, larguraTela: 1440 });
   etapaNo(linhaMode.n).getBoundingClientRect = () => ({ left: 120, top: 165, right: 200, bottom: 199, width: 80, height: 34 });
   passar(linhaMode.n);
   assert.equal(linhaMode.n.attrs.get('data-dd-wa-cab-linha'), '1');

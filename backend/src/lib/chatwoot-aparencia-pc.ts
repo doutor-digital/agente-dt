@@ -1,0 +1,177 @@
+/**
+ * Varredura do COMPUTADOR na aparência «WhatsApp Web» (08/12/2026, pedido do João: «tem muita coisa quebrada no front, principalmente no PC»).
+ * Só vale com `html[data-dd-wap][data-dd-wa]` (a escolha «WhatsApp Web» ligada); sem ela nada muda.
+ *
+ *  1. caixa de resposta NÃO cresce quando perde o foco (o modo prendia o editor vazio em 48 px: 45 → 64 px a cada clique fora);
+ *  2. painel do contato = 3ª coluna que EMPURRA a conversa (como o WhatsApp Web) a partir de 1100 px; abaixo disso segue gaveta;
+ *  3. lista com largura de app (346–440 px) e cabeçalho de UMA linha em qualquer largura do computador;
+ *  4. menu ⋮ por cima dos botões flutuantes e sem cortar o texto;
+ *  5. (o conserto do menu «Arquivar ⌄» está no lote 3: só o botão principal ganha o rótulo)
+ *  6. nota privada tem cara de nota (âmbar, «Nota interna — só a equipe vê»);
+ *  7. aviso quando «Responder» está bloqueado (fora do prazo): «Mais de 24 h sem resposta: só modelo ou nota interna»;
+ *  8. seletor de emoji em português e dentro da coluna da conversa;
+ *  9. atributos do Kommo no painel do contato: rótulo legível («Criado em») e data dd/mm/aaaa quando vem número (10 ou 13 dígitos);
+ * 11. «Aplicar / Limpar / Adicionar filtro» com cara de botão;
+ * 13. sem a bolinha «•» solta no título do cabeçalho.
+ *
+ * Só leitura do Chatwoot: o JS marca atributos `data-pc-*` e o CSS mostra o texto novo (`::after{content:attr(...)}`); nenhum texto do Vue é reescrito.
+ * Sem observador, timer, ouvinte novo no documento nem innerHTML.
+ */
+const P = 'html[data-dd-wap][data-dd-wa]';
+const D = `${P}[data-wap-escuro]`;
+const FONTE = '"Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif';
+
+export const CSS_PC = `
+/* 1. a caixa de resposta fica do mesmo tamanho com ou sem foco (o modo prendia o editor vazio sem foco em 48 px) */
+${P} .resizable-editor-wrapper:not(:focus-within):has(.ProseMirror>p.empty-node:only-child) :is(.resizable-editor-body,.resizable-editor-split){height:auto!important}
+
+/* 1b. o texto fica no centro da pílula (no celular a pílula tem 48 px e o texto ficava colado em cima, 10 px acima do centro dos ícones) */
+${P} .reply-box__top .editor-mount,${P} .reply-box__top .ProseMirror-menubar-wrapper{justify-content:center}
+
+/* 2. painel do contato: 3ª coluna que empurra a conversa (WhatsApp Web). Abaixo de 1100 px continua gaveta por cima */
+@media (min-width:1100px){
+${P} .conversation-details-wrap~div.fixed,${P} .conversation-details-wrap~div[class*="transition-transform"]{position:static!important;flex:0 0 360px;width:360px!important;min-width:360px!important;max-width:360px!important;height:auto!important;box-shadow:none!important;border-left:1px solid #d1d7db}
+}
+
+/* 3. lista com largura de app: 30 % da janela, entre 384 e 440 px (576 px em 1920 comia a conversa) */
+@media (min-width:768px){
+${P}:not([data-dd-wa-exp]) .conversations-list-wrap{width:clamp(384px,30vw,440px)!important;min-width:384px!important}
+}
+
+/* 3b. cabeçalho numa linha só no computador: abaixo de 1280 px o Chatwoot o empilha em 2 linhas (nome em cima, «Arquivar» embaixo) */
+@media (min-width:768px) and (max-width:1279px){
+${P} .conversation-details-wrap>div:has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar]){flex-direction:row!important;align-items:center!important;height:64px!important;min-height:64px!important;gap:8px!important}
+${P} .conversation-details-wrap>div:has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar])>div:first-child{width:auto!important;flex:1 1 0!important;min-width:0!important}
+${P} .conversation-details-wrap>div:has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar])>div:nth-child(2){flex:none!important;width:auto!important;justify-content:flex-end!important}
+}
+/* 3c. conversa estreita (até 800 px: janela pequena ou painel do contato aberto): «Arquivar», «Tarefas» e o valor da etapa viram só o ícone/rótulo curto */
+${P}[data-dd-wa-cab-compacto] .resolve-actions[data-wap-arq] > div > button:first-of-type > span.truncate{display:none!important}
+${P}[data-dd-wa-cab-compacto] .resolve-actions[data-wap-arq] > div > button:first-of-type{padding-inline:10px!important}
+${P}[data-dd-wa-cab-compacto] .conversation-details-wrap>div.border-b.h-10 li a{font-size:0!important;gap:0!important;padding:0 10px!important}
+${P}[data-dd-wa-cab-compacto] .conversation-details-wrap>div.border-b.h-10 li a *{font-size:0!important}
+${P}[data-dd-wa-cab-compacto] .conversation-details-wrap>div.border-b.h-10 li a [class*="i-"]{font-size:16px!important}
+${P}[data-dd-wa-cab-compacto] [data-dd-wa-etapa]>button.abre .v{display:none}
+${P}[data-dd-wa-cab-compacto]:not([data-dd-wa-cab-linha]) .conversation-details-wrap>div.border-b.h-10{right:136px!important}
+
+/* 4. menu ⋮ do cabeçalho: por cima dos botões flutuantes e sem cortar «Enviar transcrição» */
+${P} .conversation-details-wrap .relative.group > div.absolute.z-50{z-index:70!important;width:max-content!important;max-width:min(320px,calc(100vw - 24px))}
+${P} .conversation-details-wrap .relative.group > div.absolute.z-50 button{white-space:nowrap}
+
+/* 6. nota interna: âmbar e com texto próprio, para não confundir com uma resposta ao paciente */
+${P} .reply-box.is-private .reply-box__top,${P} .reply-box.is-private:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap > *{background:#fff3c4!important}
+${P} .reply-box.is-private .reply-box__top .input:not(.cursor-not-allowed) .ProseMirror p.empty-node::before{content:"Nota interna — só a equipe vê"!important;color:#6b5a13!important}
+${D} .reply-box.is-private .reply-box__top,${D} .reply-box.is-private:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap > *{background:#3b3419!important}
+${D} .reply-box.is-private .reply-box__top .input:not(.cursor-not-allowed) .ProseMirror p.empty-node::before{color:#d9c77a!important}
+
+/* 7. «Responder» bloqueado: o motivo fica escrito ao lado das abas */
+${P} .reply-box > div:first-child > button[disabled] + div{flex:1 1 auto;min-width:0;margin:0 8px!important}
+${P} .reply-box > div:first-child > button[disabled] + div::after{content:"Mais de 24 h sem resposta: só modelo ou nota interna";display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font:500 12.5px/1.3 ${FONTE};color:#54656f}
+${D} .reply-box > div:first-child > button[disabled] + div::after{color:#aebac1}
+
+/* 8. seletor de emoji dentro da coluna da conversa (a grade do rodapé o esticava até a lista) */
+${P} .reply-box .left-wrap > .emoji-dialog{width:22rem!important;max-width:calc(100vw - 24px);height:auto!important;align-self:auto!important;padding:0!important;background:var(--wa-fundo-emoji,#fff)!important;border-radius:16px!important}
+${D} .reply-box .left-wrap > .emoji-dialog{background:#202c33!important}
+
+/* 9. atributos do Kommo no painel do contato: rótulo e valor legíveis (o texto original fica, só sem aparecer) */
+${P} [data-pc-rotulo]{font-size:0!important}
+${P} [data-pc-rotulo]::after{content:attr(data-pc-rotulo);font-size:14px;font-weight:500}
+${P} [data-pc-valor]{font-size:0!important}
+${P} [data-pc-valor]::after{content:attr(data-pc-valor);font-size:14px}
+
+/* 10. «Respondendo a»: a citação fica em cima, na largura toda; texto e ícones na linha de baixo, no mesmo centro (a citação ao lado do texto empurrava tudo) */
+${P} .reply-box__top .ProseMirror p + p{margin-top:8px!important}
+${P} .reply-box__top:has(> .reply-editor){flex-wrap:wrap!important;align-items:stretch!important;row-gap:2px;padding-top:6px!important}
+${P} .reply-box__top > .reply-editor{flex:0 0 100%!important;width:100%!important;order:-1;margin:0!important;background:#f0f2f5!important;border-left:4px solid #06cf9c!important;border-radius:8px!important;padding:6px 4px 6px 10px!important;color:#54656f!important}
+${D} .reply-box__top > .reply-editor{background:#111b21!important;color:#aebac1!important}
+${P} .reply-box__top:has(> .reply-editor) > .input{flex:1 1 100%!important}
+/* computador: ícones e «enviar» ficam a 24 px da borda de baixo (padding-bottom de 4 px da .left-wrap + botão de 40 px); a linha do texto da citação tem 32 px + 8 px do preenchimento = o mesmo centro */
+@media not all and (max-width:767px){
+${P} .reply-box__top:has(> .reply-editor) > .input{min-height:32px!important;display:block!important;box-sizing:border-box!important;padding-block:4.5px!important}
+}
+/* celular com citação: a pílula tem a citação em cima e o texto embaixo; os ícones da esquerda e o enviar ficam no centro da linha do texto (±4 px), não da pílula inteira */
+@media (max-width:767px){
+${P} .reply-box:not(:has(.reply-box__top .cursor-not-allowed)) > .reply-box__top:has(> .reply-editor){padding-top:6px!important}
+${P} .reply-box:not(:has(.reply-box__top .cursor-not-allowed)):has(.reply-box__top > .reply-editor) .left-wrap > :first-child{align-items:flex-end!important;padding-bottom:17px!important}
+${P} .reply-box:not(:has(.reply-box__top .cursor-not-allowed)):has(.reply-box__top > .reply-editor) .left-wrap > :is(.file-uploads,[data-dd-wa-modelo-nativo]){display:flex!important;align-items:flex-end!important;padding-bottom:4px!important}
+${P} .reply-box:not(:has(.reply-box__top .cursor-not-allowed)):has(.reply-box__top > .reply-editor) .right-wrap{align-items:flex-end!important}
+}
+
+/* 11. filtro da lista: os botões do popup têm cara de botão (a regra dos ícones do topo os deixava transparentes) */
+${P} .conversations-list-wrap div.z-40.overflow-visible button.bg-n-brand{background:#008069!important;color:#fff!important;font-weight:500}
+${P} .conversations-list-wrap div.z-40.overflow-visible button.bg-n-brand:hover{background:#006e5a!important}
+${P} .conversations-list-wrap div.z-40.overflow-visible button[class*="bg-n-slate-9/10"]{background:#f0f2f5!important;color:#111b21!important}
+${P} .conversations-list-wrap div.z-40.overflow-visible button[class*="text-n-blue-11"]{color:#008069!important;font-weight:500}
+${D} .conversations-list-wrap div.z-40.overflow-visible button[class*="bg-n-slate-9/10"]{background:#2a3942!important;color:#e9edef!important}
+${D} .conversations-list-wrap div.z-40.overflow-visible button[class*="text-n-blue-11"]{color:#00a884!important}
+
+/* 8b. categorias do emoji em português (o texto original fica, sem aparecer) */
+${P} .emoji-dialog h5[data-pc-cat]{font-size:0!important}
+${P} .emoji-dialog h5[data-pc-cat]::after{content:attr(data-pc-cat);font-size:11px;letter-spacing:.04em;text-transform:uppercase}
+
+/* 13. sem a bolinha solta do título («#938 •» some inteiro) */
+${P} .conversation--header--actions > button:first-child + span{display:none!important}
+`.trim();
+
+/** Funções puras (testadas com `new Function`; no navegador entram no MESMO bloco do modo, como `LP`). */
+export const LOGICA_PC_JS = String.raw`
+  // «Kommo: criado_em» → «Criado em»; «Kommo: no de mensagens trocadas» → «Nº de mensagens trocadas»; fora do padrão «Kommo: …» devolve ''
+  function rotuloDe(txt){
+    var t = String(txt == null ? '' : txt).replace(/^\s+|\s+$/g, '');
+    var m = /^Kommo:\s*(.+)$/i.exec(t); if (!m) return '';
+    var r = m[1].replace(/_/g, ' ').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
+    r = r.replace(/^no de /i, 'nº de ').replace(/^id /i, 'ID ').replace(/ qtd$/i, ' (qtd)');
+    return r.charAt(0).toUpperCase() + r.slice(1);
+  }
+  function dois(n){ return (n < 10 ? '0' : '') + n; }
+  // número de 10 dígitos = segundos; 13 = milissegundos (de 2001 a 2286). Qualquer outra coisa (inclusive «28/05/2026») não é mexida: devolve ''
+  function dataDe(txt){
+    var t = String(txt == null ? '' : txt).replace(/^\s+|\s+$/g, '');
+    if (!/^\d{10}$|^\d{13}$/.test(t)) return '';
+    var ms = t.length === 13 ? Number(t) : Number(t) * 1000;
+    // o horário do Brasil (UTC-3, sem horário de verão desde 2019): a data não pode mudar conforme o fuso do computador
+    var b = new Date(ms - 3 * 3600 * 1000);
+    return dois(b.getUTCDate()) + '/' + dois(b.getUTCMonth() + 1) + '/' + b.getUTCFullYear();
+  }
+  // categorias do seletor de emoji (o Chatwoot as manda em inglês)
+  var CATEGORIAS = { 'smileys & emotion': 'Carinhas e emoções', 'people & body': 'Pessoas e corpo', 'animals & nature': 'Animais e natureza', 'food & drink': 'Comidas e bebidas', 'travel & places': 'Viagens e lugares', 'activities': 'Atividades', 'objects': 'Objetos', 'symbols': 'Símbolos', 'flags': 'Bandeiras', 'frequently used': 'Mais usados', 'recent': 'Recentes', 'search results': 'Resultados' };
+  function categoriaDe(txt){
+    var t = String(txt == null ? '' : txt).replace(/^\s+|\s+$/g, '').toLowerCase();
+    return Object.prototype.hasOwnProperty.call(CATEGORIAS, t) ? CATEGORIAS[t] : '';
+  }
+  return { rotuloDe: rotuloDe, dataDe: dataDe, categoriaDe: categoriaDe };
+`;
+
+/**
+ * A cola com o DOM. Entra no MESMO bloco do modo (`__PC__`), por isso usa `visualWap()`. Só marca atributos `data-pc-*` (o CSS escreve o texto novo) e os remove quando a
+ * aparência desliga; nenhum texto do Chatwoot é alterado, nenhuma escrita, nenhum observador, nenhum timer, nenhum ouvinte novo no documento, nada de innerHTML.
+ */
+export const GLUE_PC_JS = String.raw`
+  var pcAtivo = false;
+  function pcMarca(e, a, v){ if (v) { if (e.getAttribute(a) !== v) e.setAttribute(a, v); } else if (e.hasAttribute(a)) e.removeAttribute(a); }
+  function pcTodos(sel, f){ var ns = document.querySelectorAll(sel); for (var i = 0; i < ns.length; i++) f(ns[i]); }
+  // cada linha de atributo do painel do contato é um grid: [rótulo (span.font-medium)] [valor (span.text-sm)]
+  function pcAtributos(){
+    pcTodos('div.group\\/attribute', function(linha){
+      var r = linha.querySelector('span.font-medium'), v = linha.querySelector('span.min-w-0.text-sm');
+      if (r) { var novo = LP.rotuloDe(r.textContent); pcMarca(r, 'data-pc-rotulo', novo); if (novo) r.setAttribute('title', String(r.textContent).replace(/^\s+|\s+$/g, '')); }
+      if (v) pcMarca(v, 'data-pc-valor', LP.dataDe(v.textContent));
+    });
+  }
+  function pcEmoji(){
+    pcTodos('.emoji-dialog h5', function(h){ pcMarca(h, 'data-pc-cat', LP.categoriaDe(h.textContent)); });
+  }
+  function limparPc(){
+    pcTodos('[data-pc-rotulo]', function(e){ e.removeAttribute('data-pc-rotulo'); });
+    pcTodos('[data-pc-valor]', function(e){ e.removeAttribute('data-pc-valor'); });
+    pcTodos('[data-pc-cat]', function(e){ e.removeAttribute('data-pc-cat'); });
+  }
+  function atualizarPc(){
+    if (!visualWap()) { if (pcAtivo) { pcAtivo = false; limparPc(); } return; }
+    pcAtivo = true;
+    try { pcAtributos(); } catch (e) {}
+    try { pcEmoji(); } catch (e) {}
+  }
+`;
+
+/** O que entra no `menu.js` no lugar de `__PC__`: as funções puras (`LP`) e a cola com o DOM. */
+export const logicaPcJs = () => `var LP = (function(){${LOGICA_PC_JS}})();\n${GLUE_PC_JS}`;
