@@ -74,3 +74,12 @@ test('entra no menu.js só com a chave, como bloco independente (try/catch)', as
     else process.env.CHATWOOT_SECAO_PACIENTE_CONTAS = antes;
   }
 });
+
+test('o navegador da clínica consegue chamar a rota (CORS só para a origem do CRM, só GET, só os cabeçalhos do login)', async () => {
+  const { corsDoAssistente } = await import('../controllers/assistente.controller.js');
+  const c = corsDoAssistente('/api/public/paciente/conversa', 'https://crm.exemplo.test', ['https://crm.exemplo.test']);
+  assert.deepEqual(c?.methods, ['GET', 'OPTIONS']);
+  assert.deepEqual(c?.allowedHeaders, ['X-CW-Token', 'X-CW-Client', 'X-CW-Uid']);
+  assert.equal(c?.credentials, false);
+  assert.equal(corsDoAssistente('/api/public/paciente/conversa', 'https://outro.exemplo.test', ['https://crm.exemplo.test']), null);
+});
