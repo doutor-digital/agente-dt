@@ -50,6 +50,7 @@ import { instanteNoFuso, searchTreatments } from '../services/spine.service.js';
 import { arquivoComEtapa, CAIXAS_HISTORICO, CAIXAS_REGUA, CAMPO_PARTIDA, ehArquivo } from '../lib/chatwoot-regua.js';
 import { assistenteJs } from '../lib/chatwoot-assistente-ui.js';
 import { botaoPausarJs } from '../lib/chatwoot-botao-pausar.js';
+import { historicoAntigoJs } from '../lib/chatwoot-historico-antigo-ui.js';
 import { FUNIL_FRESCO_MS, FUNIL_VELHO_MS, lerPaginasCruas, MemoriaDeLeitura, semArquivo, type Arquivo, type LeituraCrua } from '../lib/funil-leitura.js';
 import { guiaJs, guiaDaEtapaLigado } from '../lib/chatwoot-guia-etapas.js';
 import { contasSemAntecipado } from '../lib/guia-sem-antecipado.js';
@@ -1798,12 +1799,14 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const modelo = modeloPreenchidoJs(agente);
   // o botão «Pausar a Sofia» na conversa: pausa/devolve pelos mesmos endpoints do painel da assistente; só visual até o clique; ligado por padrão (CHATWOOT_BOTAO_PAUSAR=0 desliga)
   const pausar = botaoPausarJs(origem);
+  // o histórico antigo do paciente (mensagens de antes do CRM novo) acima das mensagens da conversa: só lê, com o login de quem abriu; ligado por padrão (CHATWOOT_HISTORICO_ANTIGO=0 desliga)
+  const historico = historicoAntigoJs(origem);
   // a barra lateral por papel (Hoje no topo; a atendente com a barra enxuta e o contador na pasta «A Sofia passou para mim»): só visual, só lê; vazia sem CHATWOOT_BARRA_POR_PAPEL=1
   // (por último: o teste dela exige que o bloco da barra seja o fim do arquivo)
   const barra = barraPorPapelJs();
   // o «modo WhatsApp» (2 colunas: lista + conversa; painel do contato em gaveta): só visual, por conta; vazio sem CHATWOOT_MODO_WHATSAPP_CONTAS
   const modoWhatsapp = modoWhatsappJs(process.env, agente);
-  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, barra, modoWhatsapp].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
+  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, barra, modoWhatsapp].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
   return `${MENU_JS.split('__AGENTE__').join(origem)}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
 }
 

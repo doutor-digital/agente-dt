@@ -1,0 +1,191 @@
+/**
+ * `GET /api/public/historico/conversa`: só quem é do CRM e vê a conversa recebe o histórico; o telefone vem da conversa (nunca do pedido); o corte é a 1ª mensagem do Atende;
+ * nada vai ao Chatwoot (só leitura). Dado INVENTADO; o Chatwoot e o banco são falsos.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Request, Response } from 'express';
+
+process.env.CHATWOOT_API_TOKEN = 'token-da-conta';
+process.env.CHATWOOT_CONTA_ID = '1';
+process.env.CHATWOOT_URL = 'https://chatwoot.exemplo.test';
+process.env.KOMMO_SUBDOMAIN ??= 'teste';
+process.env.KOMMO_ACCESS_TOKEN ??= 'token-de-teste-123';
+process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
+
+const cw = { conversa: {} as Record<string, unknown>, mensagens: [] as unknown[], metodos: [] as string[], consultasDeMensagens: 0, conversaStatus: 200, mensagensStatus: 200 };
+globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+  const u = String(url);
+  const headers = (init?.headers ?? {}) as Record<string, string>;
+  cw.metodos.push(init?.method ?? 'GET');
+  if (u.endsWith('/api/v1/profile')) {
+    return headers['access-token'] === 'bom' ? new Response(JSON.stringify({ id: 7, name: 'Ana', email: 'ana@dd.com', accounts: [{ id: 1, role: 'agent' }] }), { status: 200 }) : new Response('{}', { status: 401 });
+  }
+  const conv = u.match(/\/conversations\/(\d+)(\/[a-z_]+)?(\?|$)/);
+  if (conv) {
+    if (conv[2] === '/messages') {
+      cw.consultasDeMensagens++;
+      assert.match(u, /after=0/, 'o corte pede as mais antigas');
+      return new Response(JSON.stringify({ payload: cw.mensagens }), { status: cw.mensagensStatus });
+    }
+    return new Response(JSON.stringify(cw.conversa), { status: cw.conversaStatus });
+  }
+  return new Response(JSON.stringify({ payload: [] }), { status: 200 });
+}) as typeof fetch;
+
+const { historicoConversaHandler, portaDoHistorico, primeiraMensagem, _esquecerCortes, historicoAntigoLigado } = await import('./historico-antigo.controller.js');
+const { _esquecerSessoesConferidas } = await import('../lib/chatwoot-sessao.js');
+
+const BOM = { 'x-cw-token': 'bom', 'x-cw-client': 'c', 'x-cw-uid': 'ana@dd.com' };
+function resp() {
+  const r = { codigo: 200, corpo: undefined as any, cab: {} as Record<string, string>, status(n: number) { r.codigo = n; return r; }, json(c: unknown) { r.corpo = c; return r; }, setHeader(k: string, v: string) { r.cab[k] = v; return r; }, type() { return r; }, set() { return r; }, send(c: unknown) { r.corpo = c; return r; } };
+  return r;
+}
+const req = (query: Record<string, string>, login: Record<string, string> = BOM) => ({ body: {}, query, params: {}, ip: '1.1.1.1', get: (n: string) => login[n.toLowerCase()] }) as unknown as Request;
+const asRes = (r: ReturnType<typeof resp>) => r as unknown as Response;
+const conversa = (canal = 'Channel::Whatsapp', telefone: string | null = '+5511999990001') => ({ id: 31, inbox_id: 3, status: 'open', labels: [], custom_attributes: {}, additional_attributes: {}, meta: { channel: canal, sender: { name: 'Maria', phone_number: telefone } } });
+const nativa = (id: number, quando: number, tipo = 0) => ({ id, created_at: quando, message_type: tipo });
+
+const linha = (id: string, horas: number, extra: object = {}) => ({ fonte: 'kapso' as const, idExterno: id, foneChave: '5511999990001', enviadaEm: new Date(Date.UTC(2026, 10, 1) + horas * 3600_000), autor: 'paciente' as const, tipo: 'texto' as const, texto: `t-${id}`, detalhe: null, ...extra });
+const CORTE = Math.floor((Date.UTC(2026, 10, 1) + 10 * 3600_000) / 1000); // 10 h depois da base
+let consultas: Array<[number, string]> = [];
+function preparar(c: Record<string, unknown> = conversa(), linhas = [linha('a', 1), linha('b', 2, { autor: 'equipe' }), linha('c', 12)]) {
+  _esquecerSessoesConferidas();
+  _esquecerCortes();
+  cw.conversa = c;
+  cw.mensagens = [nativa(900, CORTE + 60), nativa(901, CORTE), nativa(902, CORTE - 1, 2)];
+  cw.metodos = [];
+  cw.consultasDeMensagens = 0;
+  cw.conversaStatus = 200;
+  cw.mensagensStatus = 200;
+  consultas = [];
+  portaDoHistorico.linhas = async (conta, chave) => {
+    consultas.push([conta, chave]);
+    return linhas;
+  };
+}
+
+test('sem o login do CRM: 401, e nada é consultado no banco', async () => {
+  preparar();
+  const r = resp();
+  await historicoConversaHandler(req({ conversa: '31' }, {}), asRes(r));
+  assert.equal(r.codigo, 401);
+  assert.deepEqual(consultas, []);
+});
+
+test('login que o Chatwoot recusa: 401; conta de que a pessoa não é membro: 403', async () => {
+  preparar();
+  const r = resp();
+  await historicoConversaHandler(req({ conversa: '31' }, { ...BOM, 'x-cw-token': 'ruim' }), asRes(r));
+  assert.equal(r.codigo, 401);
+  const r2 = resp();
+  await historicoConversaHandler(req({ conversa: '31', conta: '2' }), asRes(r2));
+  assert.ok([400, 403].includes(r2.codigo), String(r2.codigo));
+  assert.deepEqual(consultas, []);
+});
+
+test('conversa que o Chatwoot não mostra para a pessoa: 404, e o banco nem é consultado', async () => {
+  preparar();
+  cw.conversaStatus = 404;
+  const r = resp();
+  await historicoConversaHandler(req({ conversa: '31' }), asRes(r));
+  assert.equal(r.codigo, 404);
+  assert.deepEqual(consultas, []);
+  const r2 = resp();
+  await historicoConversaHandler(req({ conversa: 'abc' }), asRes(r2));
+  assert.equal(r2.codigo, 400);
+});
+
+test('o telefone vem da CONVERSA (chave da conta + telefone), e um telefone no pedido é ignorado', async () => {
+  preparar();
+  const r = resp();
+  await historicoConversaHandler(req({ conversa: '31', telefone: '5599888887777', fone: '5599888887777' }), asRes(r));
+  assert.equal(r.codigo, 200);
+  assert.deepEqual(consultas, [[1, '5511999990001']]);
+});
+
+test('devolve só o que veio ANTES da 1ª mensagem do Atende, sem telefone nem id, sem cache e só leitura (nenhuma escrita no Chatwoot)', async () => {
+  preparar();
+  const r = resp();
+  await historicoConversaHandler(req({ conversa: '31' }), asRes(r));
+  assert.equal(r.codigo, 200);
+  assert.deepEqual(r.corpo.mensagens.map((m: { texto: string }) => m.texto), ['t-a', 't-b'], 'a «c» (12 h) é depois do corte de 10 h');
+  assert.equal(r.corpo.primeira, 901, 'a 1ª mensagem de conversa (a de atividade, tipo 2, não conta)');
+  assert.equal(r.corpo.corte, CORTE);
+  assert.match(r.cab['Cache-Control'] ?? '', /no-store/);
+  assert.ok(!JSON.stringify(r.corpo).includes('5511'), 'sem telefone na resposta');
+  assert.ok(cw.metodos.every((m) => m === 'GET'), 'só GET no Chatwoot');
+  // a 2ª abertura da mesma conversa não pergunta de novo as mensagens
+  const r2 = resp();
+  await historicoConversaHandler(req({ conversa: '31' }), asRes(r2));
+  assert.equal(cw.consultasDeMensagens, 1);
+});
+
+test('Instagram, Messenger e contato sem telefone: vazio (e o banco não é consultado)', async () => {
+  for (const c of [conversa('Channel::Instagram'), conversa('Channel::FacebookPage'), conversa('Channel::Whatsapp', null), conversa('Channel::Whatsapp', 'abc')]) {
+    preparar(c);
+    const r = resp();
+    await historicoConversaHandler(req({ conversa: '31' }), asRes(r));
+    assert.equal(r.codigo, 200);
+    assert.deepEqual(r.corpo.mensagens, []);
+    assert.deepEqual(consultas, []);
+  }
+});
+
+test('sem histórico na tabela: vazio, sem gastar a consulta das mensagens do Chatwoot', async () => {
+  preparar(conversa(), []);
+  const r = resp();
+  await historicoConversaHandler(req({ conversa: '31' }), asRes(r));
+  assert.deepEqual(r.corpo.mensagens, []);
+  assert.equal(cw.consultasDeMensagens, 0);
+});
+
+test('conversa sem nenhuma mensagem de conversa ainda: sem corte, entra tudo; 100 só de atividade: vazio (não dá para saber o começo)', async () => {
+  preparar();
+  cw.mensagens = [];
+  const r = resp();
+  await historicoConversaHandler(req({ conversa: '31' }), asRes(r));
+  assert.equal(r.corpo.mensagens.length, 3);
+  assert.equal(r.corpo.primeira, null);
+  preparar();
+  cw.mensagens = Array.from({ length: 100 }, (_, i) => nativa(i + 1, CORTE + i, 2));
+  const r2 = resp();
+  await historicoConversaHandler(req({ conversa: '31' }), asRes(r2));
+  assert.deepEqual(r2.corpo.mensagens, []);
+});
+
+test('falha ao ler o banco ou as mensagens do Chatwoot: 502 (melhor sem histórico que com repetido), nunca um corte inventado', async () => {
+  preparar();
+  portaDoHistorico.linhas = async () => {
+    throw new Error('tabela não existe');
+  };
+  const r = resp();
+  await historicoConversaHandler(req({ conversa: '31' }), asRes(r));
+  assert.equal(r.codigo, 502);
+  preparar();
+  cw.mensagensStatus = 500;
+  const r2 = resp();
+  await historicoConversaHandler(req({ conversa: '31' }), asRes(r2));
+  assert.equal(r2.codigo, 502);
+});
+
+test('desligado com CHATWOOT_HISTORICO_ANTIGO=0: 404; ligado por padrão', async () => {
+  assert.equal(historicoAntigoLigado({}), true);
+  assert.equal(historicoAntigoLigado({ CHATWOOT_HISTORICO_ANTIGO: '0' }), false);
+  process.env.CHATWOOT_HISTORICO_ANTIGO = '0';
+  try {
+    preparar();
+    const r = resp();
+    await historicoConversaHandler(req({ conversa: '31' }), asRes(r));
+    assert.equal(r.codigo, 404);
+    assert.deepEqual(consultas, []);
+  } finally {
+    delete process.env.CHATWOOT_HISTORICO_ANTIGO;
+  }
+});
+
+test('primeiraMensagem: ignora atividade e lixo; desempata pelo menor id', () => {
+  assert.equal(primeiraMensagem(undefined), null);
+  assert.equal(primeiraMensagem([nativa(1, 100, 2)]), null);
+  assert.deepEqual(primeiraMensagem([nativa(5, 200), nativa(3, 100), nativa(2, 100, 3), nativa(1, 50, 2), { id: 'x' }]), { corte: 100, primeira: 2 });
+});
