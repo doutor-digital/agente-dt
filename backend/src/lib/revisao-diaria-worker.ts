@@ -43,6 +43,7 @@ const TTL_DO_LEASE_MS = 36 * 3_600_000;
 /** Teto de conversas lidas por passo e de páginas da listagem (25 por página): a revisão não pode virar a maior consumidora do Chatwoot. */
 export const MAX_CONVERSAS = 400;
 const MAX_PAGINAS = 20;
+const MAX_PAGINAS_DE_MENSAGENS = 6;
 const PAUSA_ENTRE_LEITURAS_MS = 120;
 /** o conector grava o disparo e manda a mensagem quase juntos; passou disso, não é a mesma */
 const FOLGA_DA_REGRA_MS = 120_000;
@@ -59,10 +60,11 @@ export function zapDaRevisaoLigado(e: NodeJS.ProcessEnv = process.env): boolean 
   return v === 'ligado' || v === '1' || v === 'true' || v === 'sim';
 }
 
-/** O modelo do juiz: o `JUDGE_MODEL` da rede, mas «claude-…» não existe na API da OpenAI (mesma regra de `escolherJuiz`). */
+/** O modelo do juiz: o `JUDGE_MODEL` da rede, desde que seja um modelo da OpenAI (esta revisão chama a API da OpenAI). */
 export function modeloDoJuiz(e: NodeJS.ProcessEnv = process.env): string {
   const m = String(e.REVISAO_DIARIA_MODELO ?? e.JUDGE_MODEL ?? '').trim();
-  return m && !m.startsWith('claude') ? m : MODELO_PADRAO;
+  // só nomes da OpenAI (gpt-…, o1/o3…, chatgpt-…): «claude-…», «gemini-…» na API deles é 404 e deixaria o juiz mudo o dia inteiro
+  return /^(gpt-|chatgpt-|o\d)/i.test(m) ? m : MODELO_PADRAO;
 }
 
 const pausa = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -71,11 +73,11 @@ const epoch = (v: unknown): number => {
   return Number.isFinite(n) ? n : 0;
 };
 
-/** As mensagens públicas de uma conversa, classificadas (quem é quem), em ordem de tempo. Até 2 páginas de 20: o suficiente para 48 h normais. */
+/** As mensagens públicas de uma conversa, classificadas (quem é quem), em ordem de tempo, para trás até `desdeSeg`. Até 6 páginas de 20; bateu no teto, avisa no log. */
 async function mensagensDaConversa(ctx: ContextoChatwoot, conversa: number, robos: ReadonlySet<number>, conectorEhSofia: boolean, desdeSeg: number): Promise<MensagemDaConversa[]> {
   const cruas: unknown[] = [];
   let antes: number | null = null;
-  for (let pagina = 0; pagina < 2; pagina++) {
+  for (let pagina = 0; pagina < MAX_PAGINAS_DE_MENSAGENS; pagina++) {
     const r = (await chamar(ctx, 'GET', `conversations/${conversa}/messages`, { query: antes ? { before: String(antes) } : {}, baixa: true, origem: 'revisao-diaria' })) as { payload?: unknown[] } | null;
     const lote = Array.isArray(r?.payload) ? r.payload : [];
     if (lote.length === 0) break;
@@ -83,6 +85,7 @@ async function mensagensDaConversa(ctx: ContextoChatwoot, conversa: number, robo
     const maisAntiga = Math.min(...lote.map((m) => epoch((m as { created_at?: unknown }).created_at)).filter((x) => x > 0));
     antes = Math.min(...lote.map((m) => Number((m as { id?: unknown }).id)).filter((x) => Number.isFinite(x)));
     if (!Number.isFinite(maisAntiga) || maisAntiga <= desdeSeg || !Number.isFinite(antes)) break;
+    if (pagina === MAX_PAGINAS_DE_MENSAGENS - 1) logger.warn({ conversa }, 'revisao-diaria: a conversa tem mais mensagens que o teto de leitura — as mais antigas ficam de fora');
   }
   const saida: MensagemDaConversa[] = [];
   const vistos = new Set<number>();
@@ -103,16 +106,19 @@ export function depsReaisDaCaixa(p: { slug: string; caixa: number; ctx: Contexto
   const modelo = modeloDoJuiz();
   const chamarModelo = chamarOpenAi(env.OPENAI_API_KEY, modelo);
   return {
-    async lerConversas(desde) {
+    async lerConversas({ ativasDesde, mensagensDesde }) {
       const lidas = await paginasDaCaixa(p.ctx, p.caixa, { maxPaginas: MAX_PAGINAS, validadeMs: 5 * 60_000, origem: 'revisao-diaria' });
       const ativas = lidas.paginas
         .flat()
         .map((c) => c as { id?: unknown; last_activity_at?: unknown; timestamp?: unknown; custom_attributes?: Record<string, unknown> })
-        .filter((c) => Number.isInteger(Number(c.id)) && epoch(c.last_activity_at ?? c.timestamp) * 1000 >= desde.getTime())
-        .slice(0, MAX_CONVERSAS);
+        .filter((c) => Number.isInteger(Number(c.id)) && epoch(c.last_activity_at ?? c.timestamp) * 1000 >= ativasDesde.getTime());
+      if (lidas.truncada || ativas.length > MAX_CONVERSAS) {
+        logger.warn({ lidas: lidas.paginas.flat().length, ativas: ativas.length, teto: MAX_CONVERSAS, truncada: lidas.truncada }, 'revisao-diaria: mais conversas ativas que o teto — as de atividade mais antiga ficam de fora hoje');
+      }
+      ativas.splice(MAX_CONVERSAS);
       // a decisão da régua de cada mensagem do conector: uma consulta só para a caixa inteira
       const disparos = await prisma.chatwootReguaDisparo.findMany({
-        where: { caixa: p.caixa, modo: 'ligado', criadoEm: { gte: new Date(desde.getTime() - 3_600_000) } },
+        where: { caixa: p.caixa, modo: 'ligado', criadoEm: { gte: new Date(mensagensDesde.getTime() - 3_600_000) } },
         select: { conversationId: true, regra: true, criadoEm: true },
       });
       for (const d of disparos) {
@@ -126,7 +132,7 @@ export function depsReaisDaCaixa(p: { slug: string; caixa: number; ctx: Contexto
       for (const c of ativas) {
         const id = Number(c.id);
         try {
-          const mensagens = await mensagensDaConversa(p.ctx, id, robos, conectorEhSofia, Math.floor(desde.getTime() / 1000));
+          const mensagens = await mensagensDaConversa(p.ctx, id, robos, conectorEhSofia, Math.floor(mensagensDesde.getTime() / 1000));
           const ca = c.custom_attributes ?? {};
           const txt = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
           saida.push({ id, mensagens, fatos: { data_consulta: txt(ca.data_consulta), hora_consulta: txt(ca.hora_consulta), situacao_consulta: txt(ca.situacao_consulta) } });
@@ -210,7 +216,7 @@ export interface DepsDoRelogio {
   zapLigado: () => boolean;
 }
 
-export type DesfechoDaUnidade = 'fora-da-hora' | 'desligado' | 'sem-lease' | 'revisada' | 'revisada-e-enviada' | 'falhou';
+export type DesfechoDaUnidade = 'fora-da-hora' | 'desligado' | 'sem-lease' | 'lease-com-erro' | 'revisada' | 'revisada-e-enviada' | 'falhou';
 
 /** Um passo do relógio para uma unidade. Exportado e com as portas injetadas para o teste. */
 export async function passoDaUnidade(d: DepsDoRelogio, u: { slug: string; caixa: number }): Promise<{ desfecho: DesfechoDaUnidade; resultado?: ResultadoDoPasso }> {
@@ -221,7 +227,10 @@ export async function passoDaUnidade(d: DepsDoRelogio, u: { slug: string; caixa:
   const deps = d.depsDaCaixa(u.slug, u.caixa);
   if (!deps) return { desfecho: 'falhou' };
   const nome = `revisao-diaria:${hojeEmBelem(agora)}:${u.slug}`;
-  if ((await d.reivindicar(nome, TTL_DO_LEASE_MS)) !== 'minha') return { desfecho: 'sem-lease' };
+  const lease = await d.reivindicar(nome, TTL_DO_LEASE_MS);
+  // 'de-outro' = outro processo cuida do dia; 'erro' = o banco falhou agora: NÃO é «resolvido», o próximo passo (10 min) tenta de novo
+  if (lease === 'erro') return { desfecho: 'lease-com-erro' };
+  if (lease !== 'minha') return { desfecho: 'sem-lease' };
   let resultado: ResultadoDoPasso;
   try {
     resultado = await passoDaRevisao(deps, { agora, unidade: u.slug.replace(/^doutor-hernia-/, '').replace(/-/g, ' ') });

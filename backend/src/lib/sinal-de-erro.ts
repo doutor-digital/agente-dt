@@ -3,7 +3,7 @@
  * mostra que a mensagem estava errada: «já fui», «já marquei», «quem é?», «não marquei nada», «parem», «de novo?»…
  *
  * É o jeito mais barato de achar erro em HORAS, antes de a clínica reclamar: o paciente é o primeiro a perceber. Aqui só a parte PURA (sem rede,
- * sem banco): a lista de frases e a regra de «a quem ele respondeu». Quem lê o Chatwoot e grava é `sinal-de-erro-worker.ts`.
+ * sem banco): a lista de frases e a regra de «a quem ele respondeu». Quem lê o Chatwoot e grava é `revisao-diaria-worker.ts`.
  *
  * O que NÃO é sinal de erro (de propósito): pedir para remarcar ou cancelar («desmarca minha sessão», «consigo mudar o horário»), «ok, obrigada»,
  * e qualquer resposta a uma fala de GENTE (a equipe, inclusive o eco do celular da unidade): o alvo aqui é a automação, não a atendente.
@@ -62,13 +62,13 @@ const FRASES: Readonly<Record<CategoriaDoSinal, RegExp>> = {
   'ja-paguei': /\bja (paguei|fiz o pix|fiz pix|transferi|mandei o comprovante|enviei o comprovante|efetuei|quitei)\b|\bpix (ja )?(feito|enviado)\b/,
   'ja-cancelei': /\bja (cancelei|desmarquei|cancelaram|desmarcaram)\b|\bcancelei (a|minha|essa|aquela)\b/,
   'nao-sou-eu': /\bnao sou (eu|a |o |ela|ele)\b|\bpessoa errada\b|\bengano\b|\bnao e comigo\b|\bnao conheco\b|\bnao tenho (esse|nenhum) (cadastro|contato)\b/,
-  'quem-e': /\bquem (e|eh|sao|fala|esta falando|e voce|e vc|ta falando)\b|\bcom quem (falo|eu falo|estou falando)\b|\bquem (te|lhe|vcs|voces) (deu|passou)\b/,
+  'quem-e': /\bquem (e|eh) (voce|vc|ai|esse|essa|isso)\b|\bquem (esta|ta) (falando|ai)\b|\bcom quem (falo|eu falo|estou falando)\b|\bquem (te|lhe|vcs|voces) (deu|passou)\b|^quem (e|eh|fala|sao)[?!.,]/,
   'numero-errado': /\bnumero errado\b|\bnumero (nao|n) (e|eh)\b|\bwhatsapp errado\b|\b(este|esse) numero nao\b/,
-  'de-novo': /\bde novo\b|\bja recebi\b|\brecebi (essa|esta|a mesma|isso)\b|\bmesma mensagem\b/,
+  'de-novo': /\bde novo (essa|esta|a mesma|isso|mensagem)\b|\bmensagem de novo\b|^de novo[?! .]*$|\bja recebi\b|\brecebi (essa|esta|a mesma|isso)\b|\bmesma mensagem\b/,
   parem: /\b(pare|parem|parar) (de )?(me )?(mandar|enviar|ligar|chamar|encher)\b|\bnao quero mais (receber|mensagem|msg)\b|\bchega de mensagem\b|\bdescadastr/,
   'ja-falei': /\bja (foi )?(falado|dito|informado)\b|\bja falei isso\b|\bja (te |lhe |)(avisei|expliquei)\b/,
   'nao-marquei': /\bnao (marquei|agendei|fiz (nenhum )?agendamento|tenho (nada )?(consulta|marcad|agendad|horario|agendamento))\b|\bnada marcado\b|\bnunca (marquei|agendei|pedi)\b|\beu nao marquei\b/,
-  errado: /\berrad[oa]\b|\bnao e isso\b|\bnao foi isso\b|\bnao era isso\b|\bque consulta\b|\bque horario\b|\bqual consulta\b/,
+  errado: /\berrad[oa]\b|\bnao e isso\b|\bnao foi isso\b|\bnao era isso\b|^(que|qual) consulta[?! .]*$/,
   'nao-e-paciente': /\bcurriculo\b|\bcandidat[oa]\b|\bvaga de (emprego|trabalho)\b|\bprocesso seletivo\b|\bquero trabalhar\b/,
   'numero-automatico': /\b(apenas|somente|so) (para|pra) envio automatico\b|\bresposta automatica\b|\bnumero (nao e )?monitorado\b|\bnao (e )?monitorad[oa]\b/,
 };
@@ -154,11 +154,18 @@ export function acharSinais(mensagens: readonly MensagemDaConversa[], o: { desde
  * escapa). Por isso o script que usa isto só IMPRIME — nunca grava arquivo no repositório.
  */
 export function anonimizar(texto: string): string {
+  // «Olá Tudo bem» não é nome: palavras de abertura de frase que vêm depois de uma saudação ficam como estão
+  const NAO_E_NOME = new Set(['Tudo', 'Sua', 'Seu', 'Aqui', 'Como', 'Que', 'Estou', 'Estamos', 'Passando', 'Gostaria', 'Obrigado', 'Obrigada']);
   return String(texto ?? '')
     .replace(/https?:\/\/\S+|\bwa\.me\/\S+|\bwww\.\S+/gi, '<link>')
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '<email>')
-    .replace(/\+?\d[\d\s().-]{7,}\d/g, '<numero>')
-    .replace(/\b([Oo]l[aá]|[Oo]i|[Bb]om dia|[Bb]oa tarde|[Bb]oa noite|[Pp]rezad[oa]|[Qq]uerid[oa])[,!]?\s+([A-ZÁÉÍÓÚÂÊÔÃÕÇ][\p{L}'-]+)(\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\p{L}'-]+)?/gu, '$1, <nome>');
+    // telefone: 8+ dígitos com separadores, MENOS data (2026-12-08, 08/12/2026): a data errada é justamente o que o caso de teste precisa mostrar
+    .replace(/\+?\d[\d\s().-]{6,}\d/g, (m) => {
+      const t = m.trim();
+      if (/^\d{4}-\d{2}-\d{2}/.test(t) || /^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/.test(t)) return m;
+      return m.replace(/\D/g, '').length >= 8 ? '<numero>' : m;
+    })
+    .replace(/\b([Oo]l[aá]|[Oo]i|[Bb]om dia|[Bb]oa tarde|[Bb]oa noite|[Pp]rezad[oa]|[Qq]uerid[oa])[,!]?\s+([A-ZÁÉÍÓÚÂÊÔÃÕÇ][\p{L}'-]+)(\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\p{L}'-]+)?/gu, (m, saud: string, n1: string) => (NAO_E_NOME.has(n1) ? m : `${saud}, <nome>`));
 }
 
 export interface CasoDeTeste {

@@ -2935,7 +2935,7 @@ model ChatwootReguaDisparo {
 
 /// Sinal de erro (08/12/2026): o paciente respondeu a uma mensagem AUTOMÁTICA (Sofia, régua, portão, rotina) em até 48 h com algo que
 /// indica que a mensagem estava errada («já fui», «quem é?», «não marquei nada», «parem»…). Um registro por resposta do paciente.
-/// `status`: novo → confirmado | descartado (quem lê decide; confirmado vira caso de teste do portão, ver `sinais-para-teste.ts`).
+/// `status`: novo → confirmado | descartado (quem lê decide; confirmado vira caso de teste do portão: GET /api/sinais-de-erro/casos-de-teste).
 /// Guarda texto de conversa de paciente: mesmo cuidado de `chatwoot_regua_disparo.texto` (só o time lê, nunca vai a repositório).
 model ChatwootSinalDeErro {
   id              Int      @id @default(autoincrement())

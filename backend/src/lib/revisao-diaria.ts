@@ -128,6 +128,7 @@ export const SISTEMA_DO_JUIZ = [
   '- dado-nao-bate: data, hora, dia da semana, valor ou endereço que contradiz os FATOS ou o que a própria conversa diz;',
   '- repetida: repete o que acabou de ser dito/mandado, sem o paciente ter pedido;',
   '- tom-errado: tom frio, pressionando, ou alegre demais para o que o paciente disse (dor, queixa, luto, irritação).',
+  'Os FATOS são o estado do cartão HOJE: a consulta pode ter sido remarcada, cancelada ou atendida DEPOIS da mensagem. Não use o fato novo contra uma mensagem que estava certa quando foi enviada; use a própria conversa.',
   'Na dúvida, "ok". Mensagem de modelo curta e educada, mesmo genérica, é "ok". Não critique estilo.',
   'Responda SOMENTE um JSON: {"veredito":"ok"|"suspeita","motivos":[…só os motivos acima…],"explicacao":"uma frase curta, sem nomes nem telefones"}.',
 ].join('\n');
@@ -148,7 +149,7 @@ export function montarPedidoDoJuiz(alvo: Candidata, conversa: readonly MensagemD
     .filter(([, v]) => typeof v === 'string' && v.trim())
     .map(([k, v]) => `- ${k}: ${String(v).trim()}`);
   const user = [
-    `FATOS DO CARTÃO (do CRM; podem faltar):\n${fatosTxt.length ? fatosTxt.join('\n') : '- (nenhum)'}`,
+    `FATOS DO CARTÃO (estado de HOJE, do CRM; podem faltar):\n${fatosTxt.length ? fatosTxt.join('\n') : '- (nenhum)'}`,
     `ANTES:\n${antes.length ? antes.map((m) => linha(m)).join('\n') : '(início da conversa)'}`,
     `MENSAGEM REVISADA (enviada em ${alvo.em.toISOString()}, regra ${alvo.regra ?? alvo.papel}):\n${linha({ id: alvo.mensagemId, papel: alvo.papel, em: alvo.em, texto: alvo.texto }, '>>> ')}`,
     `DEPOIS:\n${depois.length ? depois.map((m) => linha(m)).join('\n') : '(nada depois)'}`,
@@ -204,6 +205,9 @@ const dataCurta = (dia: string) => dia.split('-').reverse().slice(0, 2).join('/'
 
 /** 1 linha por caso, com o link da conversa no CRM e o motivo. Sem nada no dia: «✅ Nenhum erro provável ontem». */
 export function textoDoResumo(d: DadosDoResumo): string {
+  if (d.suspeitas.length === 0 && d.sinais.length === 0 && d.revisadas === 0 && d.semVeredito > 0) {
+    return `Revisão de ontem (${dataCurta(d.dia)}) incompleta: o juiz não respondeu em ${d.semVeredito} mensagens. Nada foi concluído.`;
+  }
   if (d.suspeitas.length === 0 && d.sinais.length === 0) {
     const nota = d.revisadas === 0 ? 'nenhuma mensagem automática para revisar' : `${d.revisadas} mensagens revisadas${d.semVeredito ? `, ${d.semVeredito} sem veredito` : ''}`;
     return `✅ Nenhum erro provável ontem\n(${nota} · ${d.unidade})`;
@@ -236,8 +240,11 @@ export interface ConversaLida {
 }
 
 export interface DepsDaRevisao {
-  /** as conversas da caixa com atividade desde `desde` (já lidas, classificadas) */
-  lerConversas(desde: Date): Promise<ConversaLida[]>;
+  /**
+   * as conversas da caixa com atividade desde `ativasDesde` (o começo de ontem: só elas podem ter mensagem ou resposta de ontem), com as
+   * mensagens lidas para trás até `mensagensDesde` (48 h antes: a automática de anteontem a que o paciente respondeu ontem)
+   */
+  lerConversas(o: { ativasDesde: Date; mensagensDesde: Date }): Promise<ConversaLida[]>;
   /** a regra da régua que gerou esta mensagem do conector (`chatwoot_regua_disparo`); null = não se acha */
   regraDaMensagem(conversationId: number, em: Date): string | null;
   /** o texto cru que o modelo devolveu (pode lançar) */
@@ -266,20 +273,23 @@ export interface ResultadoDoPasso {
  */
 export async function passoDaRevisao(deps: DepsDaRevisao, o: { agora: Date; unidade: string }): Promise<ResultadoDoPasso> {
   const { dia, de, ate } = ontemEmBelem(o.agora);
-  // 48 h para trás do começo de ontem: a resposta do paciente de ontem pode ser a uma automática de anteontem
-  const conversas = await deps.lerConversas(new Date(de.getTime() - 48 * 3_600_000));
+  // só as conversas com atividade desde o começo de ontem podem ter mensagem ou resposta de ontem; as mensagens são lidas 48 h para trás
+  // (a resposta de ontem pode ser a uma automática de anteontem)
+  const conversas = await deps.lerConversas({ ativasDesde: de, mensagensDesde: new Date(de.getTime() - 48 * 3_600_000) });
 
+  // Os sinais são procurados até AGORA (a resposta das 00:20 a uma automática das 23:50 de ontem entra na prioridade da amostra de hoje), mas o
+  // resumo de hoje lista só os de ONTEM: o de hoje cedo aparece amanhã, uma vez só (a gravação é idempotente).
   const sinais: Array<SinalDeErro & { conversationId: number; regra: string | null }> = [];
   const comSinal = new Set<string>();
   for (const c of conversas) {
     for (const s of acharSinais(c.mensagens, { desde: de })) {
-      if (s.respostaEm.getTime() >= ate.getTime()) continue;
       const regra = s.automaticaPapel === 'robo' ? deps.regraDaMensagem(c.id, s.automaticaEm) : 'sofia';
       sinais.push({ ...s, conversationId: c.id, regra });
       comSinal.add(`${c.id}:${s.automaticaId}`);
     }
   }
   const sinaisNovos = sinais.length ? await deps.gravarSinais(sinais) : 0;
+  const sinaisDeOntem = sinais.filter((s) => s.respostaEm.getTime() < ate.getTime());
 
   const candidatas: Candidata[] = [];
   for (const c of conversas) {
@@ -321,9 +331,14 @@ export async function passoDaRevisao(deps: DepsDaRevisao, o: { agora: Date; unid
     gravar.push({ conversationId: a.conversationId, mensagemId: a.mensagemId, mensagemEm: a.em, papel: a.papel, regra: a.regra, texto: a.texto, v });
     if (v.veredito === 'suspeita') suspeitas.push({ link: deps.linkDaConversa(a.conversationId), rotulo: `${rotuloDoMotivo(v.motivos)}${a.regra && a.regra !== 'sofia' ? ` (${a.regra})` : ''}` });
   }
+  // o juiz não respondeu NENHUMA (chave vencida, cota, modelo que não existe): isso não é «nenhum erro provável». Falha o passo, o worker solta o lease e
+  // tenta de novo; a mensagem «✅ Nenhum erro» nunca sai por causa de um juiz mudo.
+  if (amostra.length > 0 && gravar.length === 0 && semVeredito === amostra.length) {
+    throw new Error(`o juiz não respondeu em nenhuma das ${amostra.length} mensagens`);
+  }
   if (gravar.length) await deps.gravarRevisoes(dia, gravar);
 
-  const sinaisDoResumo: CasoDoResumo[] = sinais.map((s) => ({ link: deps.linkDaConversa(s.conversationId), rotulo: rotuloDoSinal(s.categorias) }));
+  const sinaisDoResumo: CasoDoResumo[] = sinaisDeOntem.map((s) => ({ link: deps.linkDaConversa(s.conversationId), rotulo: rotuloDoSinal(s.categorias) }));
   const dados: DadosDoResumo = { dia, unidade: o.unidade, revisadas: gravar.length, semVeredito, suspeitas, sinais: sinaisDoResumo };
   return {
     dia,

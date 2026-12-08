@@ -42,6 +42,9 @@ test('as respostas que NÃO são erro: remarcar, cancelar, cortesia, pergunta de
     'tá bom 👍',
     'pode me mandar novamente o endereço?',
     'vou sair do trabalho às 17h e já passo aí',
+    'Quem é a doutora que vai me atender?',
+    'Que horário vocês têm?',
+    'posso marcar de novo para a semana que vem?',
     'Sim, pode confirmar',
     'Bom dia',
     '',
@@ -96,6 +99,20 @@ test('cortesia e remarcação a uma automática não geram sinal', () => {
 });
 
 // ── sinal confirmado → caso de teste ─────────────────────────────────────────────────────────────────────────
+
+test('as frases de pergunta que ficaram estreitas ainda pegam o erro de verdade', () => {
+  assert.ok(detectarSinais('Quem está falando comigo?').includes('quem-e'));
+  assert.ok(detectarSinais('quem é você?').includes('quem-e'));
+  assert.ok(detectarSinais('Que consulta?').includes('errado'));
+  assert.ok(detectarSinais('de novo?').includes('de-novo'));
+  assert.ok(detectarSinais('recebi essa mensagem ontem já').includes('de-novo'));
+});
+
+test('anonimizar não come a DATA do erro e não toma «Olá Tudo bem» por nome', () => {
+  assert.equal(anonimizar('Sua consulta é 2026-12-10 às 14h, dia 10/12/2026'), 'Sua consulta é 2026-12-10 às 14h, dia 10/12/2026');
+  assert.equal(anonimizar('Olá Tudo bem com você?'), 'Olá Tudo bem com você?');
+  assert.ok(anonimizar('fone 94991112233').includes('<numero>'));
+});
 
 test('anonimizar tira telefone, e-mail, link e o nome depois da saudação', () => {
   const t = anonimizar('Olá, Maria Souza! Seu retorno: (94) 99111-2233, maria@exemplo.com, https://wa.me/5594991112233 . Bom dia, João');

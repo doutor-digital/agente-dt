@@ -205,6 +205,34 @@ test('dia sem nenhuma mensagem automática: a frase do ✅ e nada gravado', asyn
   assert.equal(gravadas.revisoes.length, 0);
 });
 
+test('o juiz MUDO (chave vencida, cota, 404): o passo FALHA, não vira «Nenhum erro provável»', async () => {
+  const { deps, gravadas } = mundo({ julgar: () => { throw new Error('401'); } });
+  await assert.rejects(passoDaRevisao(deps, { agora: SETE_E_MEIA, unidade: 'parauapebas' }), /o juiz não respondeu/);
+  assert.equal(gravadas.revisoes.length, 0);
+  // e se a mensagem chegasse a ser montada, ela nunca diz «✅»
+  const t = textoDoResumo({ dia: '2026-12-07', unidade: 'parauapebas', revisadas: 0, semVeredito: 5, suspeitas: [], sinais: [] });
+  assert.ok(!t.includes('✅') && t.includes('incompleta'));
+});
+
+test('o pedido da conversa só pede conversas ATIVAS desde o começo de ontem, mas lê as mensagens 48 h para trás', async () => {
+  const w = mundo();
+  let visto: { ativasDesde: Date; mensagensDesde: Date } | null = null;
+  const lerOriginal = w.deps.lerConversas;
+  w.deps.lerConversas = async (o) => { visto = o; return lerOriginal(o); };
+  await passoDaRevisao(w.deps, { agora: SETE_E_MEIA, unidade: 'parauapebas' });
+  assert.equal(visto!.ativasDesde.toISOString(), '2026-12-07T03:00:00.000Z');
+  assert.equal(visto!.mensagensDesde.toISOString(), '2026-12-05T03:00:00.000Z');
+});
+
+test('a resposta de hoje cedo (00:20) a uma automática de ontem 23:50: prioriza a mensagem, mas só entra no resumo de AMANHÃ', async () => {
+  const alvo = m('robo', ontem(23, 50), 'Lembrando da sua consulta de amanhã.');
+  const resp = m('paciente', new Date('2026-12-08T03:20:00.000Z'), 'quem é você?');
+  const { deps, gravadas } = mundo({ conversas: [{ id: 9, fatos: {}, mensagens: [alvo, resp] }] });
+  const r = await passoDaRevisao(deps, { agora: SETE_E_MEIA, unidade: 'parauapebas' });
+  assert.equal(gravadas.sinais.length, 1, 'o sinal já é gravado (idempotente)');
+  assert.ok(!r.texto.includes('diz que'), 'mas não aparece no resumo de hoje');
+});
+
 // ── o relógio ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 function relogio(o: { estado?: 'desligado' | 'seco' | 'ligado'; zap?: boolean; lease?: 'minha' | 'de-outro' | 'erro'; agora?: Date; passoFalha?: boolean; enviou?: boolean } = {}) {
@@ -268,7 +296,7 @@ test('lease de outro processo: não revisa nem manda (um resumo por dia)', async
   const r = relogio({ lease: 'de-outro' });
   assert.equal((await passoDaUnidade(r.d, U)).desfecho, 'sem-lease');
   assert.equal(r.enviados.length, 0);
-  assert.equal((await passoDaUnidade(relogio({ lease: 'erro' }).d, U)).desfecho, 'sem-lease');
+  assert.equal((await passoDaUnidade(relogio({ lease: 'erro' }).d, U)).desfecho, 'lease-com-erro', 'erro do banco NÃO é «resolvido»: o próximo passo tenta de novo');
 });
 
 test('o passo falha antes de terminar: solta o lease para o próximo passo tentar, e nada é enviado', async () => {
@@ -298,5 +326,7 @@ test('o modelo do juiz: o da rede, e «claude-…» não vai à API da OpenAI', 
   assert.equal(modeloDoJuiz({} as NodeJS.ProcessEnv), 'gpt-4o-mini');
   assert.equal(modeloDoJuiz({ JUDGE_MODEL: 'gpt-4.1-mini' } as NodeJS.ProcessEnv), 'gpt-4.1-mini');
   assert.equal(modeloDoJuiz({ JUDGE_MODEL: 'claude-haiku-5-5' } as NodeJS.ProcessEnv), 'gpt-4o-mini');
+  assert.equal(modeloDoJuiz({ JUDGE_MODEL: 'gemini-2.0-flash' } as NodeJS.ProcessEnv), 'gpt-4o-mini');
+  assert.equal(modeloDoJuiz({ JUDGE_MODEL: 'o3-mini' } as NodeJS.ProcessEnv), 'o3-mini');
   assert.equal(modeloDoJuiz({ REVISAO_DIARIA_MODELO: 'gpt-4.1', JUDGE_MODEL: 'x' } as NodeJS.ProcessEnv), 'gpt-4.1');
 });
