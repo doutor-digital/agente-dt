@@ -40,7 +40,7 @@ test('texto vazio ou ausente passa (quem decide enviar vazio é outra regra, com
 
 test('as três barreiras de entrega usam a porta única e não chamam o detector direto', () => {
   const raiz = new URL('..', import.meta.url).pathname;
-  for (const f of ['controllers/webhook.controller.ts', 'controllers/salesbot.controller.ts', 'agent/follow-up.ts']) {
+  for (const f of ['controllers/webhook.controller.ts', 'controllers/salesbot.controller.ts', 'agent/follow-up.ts', 'simulacao/entrega.ts']) {
     const src = readFileSync(raiz + f, 'utf8');
     assert.match(src, /verificarSaida\(/, f);
     assert.doesNotMatch(src, /detectarVazamento\(/, `${f} chama o detector direto`);

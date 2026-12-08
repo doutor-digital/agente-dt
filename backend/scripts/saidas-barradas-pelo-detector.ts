@@ -9,6 +9,7 @@
  *        pnpm exec tsx scripts/saidas-barradas-pelo-detector.ts /caminho/seguro/linhas.jsonl [--desde AAAA-MM-DD] [--falhar-se-houver]
  *
  * `--desde`: só conta respostas a partir desse dia. `--falhar-se-houver`: código de saída 2 se algum caso for achado (para alarme diário).
+ * Código 3 = medição inválida (arquivo vazio, ou linhas quebradas): NÃO é «zero casos».
  * O dia vem do `created_at` do banco, sem converter fuso.
  */
 import { readFileSync } from 'node:fs';
@@ -26,15 +27,26 @@ if (!arquivo || (desdeI >= 0 && !/^\d{4}-\d{2}-\d{2}$/.test(desde ?? ''))) {
 }
 
 const linhas: LinhaEntregue[] = [];
+let ignoradas = 0;
+let lidas = 0;
 for (const l of readFileSync(arquivo, 'utf8').split('\n')) {
-  if (!l.startsWith('{')) continue; // cabeçalho e rodapé do psql
+  const t = l.trim();
+  if (!t.startsWith('{')) continue; // cabeçalho e rodapé do psql
   try {
-    const r = JSON.parse(l) as LinhaEntregue;
-    if (desde && String(r.at).slice(0, 10) < desde) continue;
+    const r = JSON.parse(t) as LinhaEntregue;
+    if (typeof r.c !== 'string' || typeof r.at !== 'string' || typeof r.slug !== 'string') throw new Error('linha sem os campos esperados');
+    lidas++;
+    if (desde && r.at.slice(0, 10) < desde) continue;
     linhas.push(r);
   } catch {
-    // linha quebrada: ignora (o total de avaliadas mostra o que entrou)
+    ignoradas++;
   }
+}
+
+// Falha ALTO: arquivo vazio ou quebrado nunca pode ser lido como «0 casos» (o alarme diário ficaria cego).
+if (ignoradas > 0 || lidas === 0) {
+  console.error(`medição inválida: ${lidas} linhas lidas, ${ignoradas} linhas com JSON quebrado ou sem os campos esperados — nada foi medido`);
+  process.exit(3);
 }
 
 const m = medirSaidasBarradas(linhas);

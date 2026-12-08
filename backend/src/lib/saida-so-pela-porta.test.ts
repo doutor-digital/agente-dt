@@ -31,12 +31,13 @@ const rel = (p: string) => relative(SRC, p).split('\\').join('/');
 const TODOS = new Map(arquivos(SRC).map((p) => [rel(p), readFileSync(p, 'utf8')] as const));
 
 /** tira comentários de linha e de bloco para não achar «sendChatReply» numa explicação */
-const semComentarios = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+const semComentarios = (s: string) => s.replace(/(^|\s)\/\*[\s\S]*?\*\//g, '$1').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 
 /** onde o código ENVIA texto ao paciente */
-const ENVIA = /\b(?:sendChatReply|runSalesbot)\s*\(|\bMetaService\.sendText\s*\(|\bres\.json\(\s*\{\s*ok:\s*true,\s*reply\b/;
+const ENVIA =
+  /\b(?:sendChatReply|runSalesbot|enviarMensagemDeChat|enviarNotaDeVoz|deliver)\s*\(|\bMetaService\.sendText\s*\(|\bres\.json\(\s*\{\s*ok:\s*true,\s*reply\b/;
 /** definem a função de envio (não são «sítios de envio») */
-const DEFINEM_O_ENVIO = new Set(['services/kommo.service.ts', 'services/meta.service.ts']);
+const DEFINEM_O_ENVIO = new Set(['services/kommo.service.ts', 'services/kommo-chat.service.ts', 'services/meta.service.ts']);
 
 /** módulos que chamam o modelo de linguagem */
 const CHAMA_MODELO = /\b(?:invokeChatModel|createChatModel)\b|new Chat(?:Anthropic|OpenAI|GoogleGenerativeAI)\b/;
@@ -56,6 +57,7 @@ const MODELO_NA_ORIGEM: Record<string, { origem: string; garantia: RegExp }> = {
 };
 /** texto de código: modelo fixo de confirmação, régua de lembrete, Pix, convite, resposta ao lembrete, áudio/botões de um texto que o webhook já verificou */
 const TEXTO_FIXO = [
+  'lib/cartao-de-chegada.ts',
   'lib/confirmacao-d1.ts',
   'lib/convite-whatsapp.ts',
   'lib/pix-do-sinal-envio.ts',
@@ -137,4 +139,27 @@ test('o detector de sítios enxerga os envios conhecidos (a busca não ficou ceg
     assert.ok(ENVIA.test(semComentarios(TODOS.get(r) ?? '')), r);
   }
   assert.ok(MODULOS_DE_MODELO.has('agent/graph.ts') && MODULOS_DE_MODELO.has('agent/follow-up.ts'));
+});
+
+/** quem ainda chama `detectarVazamento` direto, e por quê. Arquivo novo fora desta lista falha: use `verificarSaida`. */
+const DETECTOR_DIRETO_PERMITIDO: Record<string, string> = {
+  'services/vazamento.ts': 'define o detector',
+  'lib/verificar-saida.ts': 'a porta única',
+  'agent/graph.ts': 'checagens de «a refeita serve?» dentro do grafo — 6 sítios de refeita (reescritor de bastidor, horário, reserva, pergunta final, repetição, frase repetida do #672) + a 1ª trava; migram em PR próprio (um PR por vez em graph.ts)',
+  'eval/checks.ts': 'avaliação offline',
+  'eval/simulacao/medidas.ts': 'avaliação offline',
+};
+
+test('o detector só é chamado direto onde há motivo declarado (as barreiras de saída usam verificarSaida)', () => {
+  const diretos = [...TODOS].filter(([r, s]) => /\bdetectarVazamento\(/.test(semComentarios(s))).map(([r]) => r).sort();
+  assert.deepEqual(
+    diretos.filter((r) => !(r in DETECTOR_DIRETO_PERMITIDO)),
+    [],
+    'chame verificarSaida (lib/verificar-saida.ts) em vez de detectarVazamento, ou declare o motivo em DETECTOR_DIRETO_PERMITIDO',
+  );
+  assert.deepEqual(
+    Object.keys(DETECTOR_DIRETO_PERMITIDO).filter((r) => !diretos.includes(r)),
+    [],
+    'a exceção não chama mais o detector direto: tire-a da lista (migração concluída)',
+  );
 });

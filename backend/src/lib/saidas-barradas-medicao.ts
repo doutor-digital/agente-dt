@@ -6,8 +6,10 @@
 import { verificarSaida } from './verificar-saida.js';
 
 export interface LinhaEntregue {
-  /** id da execução (trace) que gerou a resposta */
-  trace: string;
+  /** id da execução (trace) que gerou a resposta; null na régua, reativação e cutucada (gravadas sem execução) */
+  trace?: string | null;
+  /** id da mensagem — usado quando não há execução */
+  msg?: string | null;
   slug: string;
   /** quando a resposta foi gravada, no formato do banco (AAAA-MM-DDTHH:MM:SS…) */
   at: string;
@@ -40,7 +42,7 @@ export function medirSaidasBarradas(linhas: readonly LinhaEntregue[]): MedicaoDa
     const chave = `${dia}|${l.slug}|${v.tipo}`;
     const g = grupos.get(chave) ?? { dia, unidade: l.slug, regra: v.tipo, n: 0, traces: [] };
     g.n++;
-    g.traces.push(l.trace);
+    g.traces.push(l.trace ?? (l.msg ? `msg:${l.msg}` : '?'));
     grupos.set(chave, g);
   }
   const ordenados = [...grupos.values()].sort((a, b) => b.dia.localeCompare(a.dia) || a.unidade.localeCompare(b.unidade) || a.regra.localeCompare(b.regra));
@@ -51,7 +53,7 @@ export function medirSaidasBarradas(linhas: readonly LinhaEntregue[]): MedicaoDa
 export function relatorioDasSaidasBarradas(m: MedicaoDasSaidas): string {
   const linhas = [`mensagens avaliadas: ${m.avaliadas}`, `entregues que a verificação de hoje barraria: ${m.barradas}`];
   if (m.grupos.length > 0) {
-    linhas.push('', 'dia        | unidade | regra | n | execuções');
+    linhas.push('', 'dia        | unidade | regra | n | execuções (ou msg:id quando não há)');
     for (const g of m.grupos) linhas.push(`${g.dia} | ${g.unidade} | ${g.regra} | ${g.n} | ${g.traces.join(',')}`);
   }
   return linhas.join('\n');
