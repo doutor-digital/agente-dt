@@ -34,6 +34,7 @@
  */
 
 import { CSS_LOTE3, logicaLote3Js } from './chatwoot-aparencia-lote3.js';
+import { CSS_MIDIA, logicaMidiaJs } from './chatwoot-aparencia-midia.js';
 import { logicaCrmEnxutoJs } from './chatwoot-crm-enxuto-logica.js';
 import { CSS_APARENCIA_WA, logicaAparenciaJs } from './chatwoot-aparencia-wa.js';
 
@@ -540,6 +541,9 @@ const MODO_JS = String.raw`(function(){
   // ── LOTE 3 da aparência «WhatsApp Web» (só com a escolha ligada: html[data-dd-wap]): áudio do Android, «Rascunho:», Arquivar e data flutuante ───────────────
   // O código mora em chatwoot-aparencia-lote3.ts (GLUE_LOTE3_JS). Só marca atributos nos nós do Chatwoot; nenhuma escrita no Chatwoot. Tudo some quando a escolha volta a «Atual».
   __LOTE3__
+
+  // ── MÍDIA da aparência «WhatsApp Web»: cartão na tela do contato, visor e galeria. O código mora em chatwoot-aparencia-midia.ts; só leitura (um GET de anexos) ──
+  __MIDIA__
   function garantirEstilo(){
     if (document.querySelector('style[' + ESTILO + ']')) return;
     var st = document.createElement('style'); st.setAttribute(ESTILO, '1'); st.textContent = CSS;
@@ -1291,6 +1295,7 @@ const MODO_JS = String.raw`(function(){
   function tecladoEnxuto(e){
     try {
       if (!ligado() || e.isComposing) return;
+      if (midiaTeclado(e)) return; // visor e galeria da aparência «WhatsApp Web»
       if (e.key === 'Escape' && popNaoSaiu && !popNaoSaiu.hidden) { e.preventDefault(); e.stopImmediatePropagation(); fecharNaoSaiu(); return; }
       if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey && e.target && e.target.hasAttribute && e.target.hasAttribute(BOLHA)) { var bc = e.target.closest('.message-bubble-container'), br = e.target.getBoundingClientRect(); if (bc) { e.preventDefault(); e.stopImmediatePropagation(); abrirNaoSaiu(bc, br.left, br.top); return; } }
       if (e.key === 'Escape' && etapaAberta()) { e.preventDefault(); e.stopImmediatePropagation(); fecharEtapa(true); return; }
@@ -2160,6 +2165,7 @@ const MODO_JS = String.raw`(function(){
     tarefasDesde = 0;
     desfazerApp();
     if (l3Ativo) { l3Ativo = false; limparLote3(); }
+    if (mdAtivo) { mdAtivo = false; limparMidia(); }
     var cs2 = document.querySelectorAll('[' + WAP_BT + '],[' + WAP_CT + ']'); for (var w = 0; w < cs2.length; w++) if (cs2[w].parentNode) cs2[w].parentNode.removeChild(cs2[w]);
   }
   // o item «Aparência» do menu do perfil: [Atual | WhatsApp Web]; o clique grava a escolha e aplica na hora SEM fechar o menu
@@ -2288,7 +2294,8 @@ const MODO_JS = String.raw`(function(){
       try { atualizarAparencia(); } catch (e) {} // ANTES do app: é ela que liga o data-dd-wap de que o app precisa (senão a troca do manifesto atrasa 1 s)
       try { instalarApp(); } catch (e) {}
       try { atualizarLote3(); } catch (e) {}
-    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} }
+      try { atualizarMidia(); } catch (e) {}
+    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} }
     estava = on;
   }
   try {
@@ -2316,5 +2323,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__AGENTE__').join(seguro(agente));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__AGENTE__').join(seguro(agente));
 }
