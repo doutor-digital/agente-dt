@@ -343,6 +343,14 @@ test('TURNO URGENTE: a versão do próprio modelo para a confirmação não sai 
   // sem a linha do molde, mas com linhas de confirmação/valor/Pix soltas: saem
   const solto = aplicarConfirmacaoNaSaida(`${aviso}\nAvaliação: 17/11 às 15h\nValor: 200$\nA chave Pix é 123.`, m, true);
   assert.equal(solto.texto, `${aviso}\n\n${m}`);
+  // o aviso escrito DEPOIS da confirmação do modelo (ou com «Pix» no meio da frase) não se perde
+  const aposta = aplicarConfirmacaoNaSaida(`Agendado ✔\nAvaliação: *17 de novembro às 15h*\nValor: 200$\n\n${aviso}`, m, true);
+  assert.equal(aposta.texto, `${aviso}\n\n${m}`);
+  const comPix = 'Se a dor piorar, vá ao pronto-socorro — não precisa pagar nada agora, a chave Pix só vale depois.';
+  assert.equal(aplicarConfirmacaoNaSaida(`${comPix}\nAgendado ✔`, m, true).texto, `${comPix}\n\n${m}`);
+  assert.equal(aplicarConfirmacaoNaSaida(comPix, m, true).texto, `${comPix}\n\n${m}`, 'sem a linha do molde, uma frase de aviso que cita Pix no meio fica');
+  // molde que começa vazio não corta o aviso na primeira linha em branco
+  assert.equal(aplicarConfirmacaoNaSaida(`${aviso}\n\nOutra frase do aviso.`, `\nAgendado ✔`, true).texto, `${aviso}\n\nOutra frase do aviso.\n\n\nAgendado ✔`);
   // só a confirmação do modelo, sem aviso nenhum: vira só a mensagem certa
   assert.deepEqual(aplicarConfirmacaoNaSaida(comValorErrado.replace(`${aviso}\n\n`, ''), m, true), { texto: m, aplicada: true, como: 'trocada' });
 });

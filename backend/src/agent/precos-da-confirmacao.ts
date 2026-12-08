@@ -30,12 +30,12 @@ const ANTECIPADO = /antecipad|\bpag(?:ando|ar|ue|a|os?)\s+antes\b|\bantes\s+d[ae
 const NO_DIA = /\bno\s+dia\b|\bna\s+cl[ií]nica\b|\bno\s+ato\b|\bna\s+hora\b|\bpresencial\b|\bno\s+local\b/i;
 const CONVENIADO = /conv[eê]ni|plano\s+de\s+sa[uú]de/i;
 /** «sem (o desconto do) pagamento antecipado», «não é antecipado»: negar a forma não é dizer que o valor é dela. */
-const ANTECIPADO_NEGADO = /\b(?:sem|nem|n[aã]o)\s+(?:[^\s,.;:()]+\s+){0,5}?antecipad\w*/gi;
+const ANTECIPADO_NEGADO = /\b(?:sem|nem|n[aã]o)\s+(?:(?!e\s|com\s)[^\s,.;:()]+\s+){0,5}?antecipad\w*/gi;
 /** Preço de OUTRO produto («sessão avulsa R$ 150 no dia», pacote, exame) não é o da avaliação — a menos que a frase também fale dela. */
 const OUTRO_PRODUTO = /\bsess[aã]o\b|\bsess[oõ]es\b|\bpacote\b|\bretorno\b|\bexame\b|\bultrassom\b|\bondas?\s+de\s+choque\b|\bmensalidade\b/i;
-const DA_AVALIACAO = /avalia[cç][aã]o|\bconsulta\b/i;
+const DA_AVALIACAO = /avalia[cç][aã]o/i;
 /** O ponto que fecha a frase — não o de «1.250,00» nem o de «ex.:» dentro de colchetes de ficha. */
-const FIM_DE_FRASE = /\n|;|(?<!\d)\.(?!\d)|(?<=\d)\.(?=\s|$)/;
+const FIM_DE_FRASE = /\n|;|(?<!\d)\.(?!\d)|(?<=,\d{1,2}|R\$[\s\u00a0]*[\d.]*\d)\.(?=\s|$)/;
 
 function emReais(inteiro: string, centavos: string | undefined): number {
   return Number(`${inteiro.replace(/\./g, '')}.${(centavos ?? '0').padEnd(2, '0')}`);

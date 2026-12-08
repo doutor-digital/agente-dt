@@ -153,6 +153,9 @@ export interface SaidaDaConfirmacao {
   como: 'ja-estava' | 'trocada' | 'anexada';
 }
 
+/** Linha que é o aviso de segurança (pronto-socorro, urgência), para não perdê-lo quando o modelo o escreve DEPOIS da confirmação. */
+const ALERTA_DE_URGENCIA = /pronto[- ]?socorro|urg[eê]ncia|emerg[eê]ncia|\bsamu\b|\b192\b|\bupa\b|hospital|procure (?:um |o )?(?:atendimento|m[eé]dico)/i;
+
 /** Linha para comparar: sem seletor de emoji, sem negrito/itálico do WhatsApp, sem espaço duplicado, sem caixa. */
 function comparavel(l: string): string {
   return l.replace(/[\uFE0E\uFE0F*_]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -174,19 +177,23 @@ export function aplicarConfirmacaoNaSaida(textoAtual: string, mensagem: string, 
     .trim();
   if (textoAtual.trim() === mensagem.trim()) return { texto: textoAtual, aplicada: true, como: 'ja-estava' };
   if (urgente) {
-    // O aviso do modelo fica; a versão do modelo para a confirmação NÃO (ela sairia em dobro, e com o dia/hora/valor que ele inventou):
-    // vale só o que vem ANTES da 1ª linha do molde («Agendado ✔»); sem essa linha, saem as linhas que são da confirmação (rótulos do molde,
-    // valor, Pix, chave). A mensagem certa vai depois, uma vez só.
+    // O aviso do modelo fica; a versão do modelo para a confirmação NÃO (ela sairia em dobro, e com o dia/hora/valor que ele inventou). Vale o que
+    // vem ANTES da 1ª linha do molde («Agendado ✔»); depois dela só ficam as linhas que são de aviso de urgência (o modelo pode fechar com o
+    // «procure um pronto-socorro»). Sem a linha do molde, saem as linhas que são da confirmação (as do molde, os rótulos «Valor:», «Endereço:», o Pix).
+    // A mensagem certa vai depois, uma vez só.
     const alvo = comparavel(mensagem.split('\n')[0]);
     const linhas = semCerca.split('\n');
-    const corte = linhas.findIndex((l) => comparavel(l) === alvo);
+    const corte = alvo ? linhas.findIndex((l) => comparavel(l) === alvo) : -1;
+    const daMensagem = new Set(mensagem.split('\n').map(comparavel).filter(Boolean));
     const rotulos = new Set(mensagem.split('\n').map((l) => /^([^:\n]{2,25}):/.exec(l.trim())?.[1]?.toLowerCase()).filter(Boolean));
-    const ehDaConfirmacao = (l: string) => {
-      const rotulo = /^[\s*_]*([^:\n]{2,25}):/.exec(l)?.[1]?.trim().toLowerCase();
-      return (!!rotulo && rotulos.has(rotulo)) || /\bpix\b|\bchave\b|R\$|\d\s*\$/i.test(l);
-    };
-    const antes = corte >= 0 ? linhas.slice(0, corte) : linhas.filter((l) => l.trim() !== mensagem.trim() && !ehDaConfirmacao(l));
-    const aviso = antes.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    const rotuloDe = (l: string) => /^[\s*_]*([^:\n]{2,25}):/.exec(l)?.[1]?.trim().toLowerCase();
+    const ehDaConfirmacao = (l: string) =>
+      daMensagem.has(comparavel(l)) || rotulos.has(rotuloDe(l) ?? '') || /^[\s*_]*(?:a\s+)?(?:chave\s+)?pix\b/i.test(l);
+    const mantidas =
+      corte >= 0
+        ? linhas.filter((l, k) => k < corte || (k > corte && ALERTA_DE_URGENCIA.test(l) && !ehDaConfirmacao(l)))
+        : linhas.filter((l) => !ehDaConfirmacao(l));
+    const aviso = mantidas.join('\n').replace(/\n{3,}/g, '\n\n').trim();
     if (aviso) return { texto: `${aviso}\n\n${mensagem}`, aplicada: true, como: 'anexada' };
   }
   // Turno comum (ou nada além da cópia): a resposta é SÓ a mensagem — nada antes nem depois dela (resumo, profissional, chave Pix).

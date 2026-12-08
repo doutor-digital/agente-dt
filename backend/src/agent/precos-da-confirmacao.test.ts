@@ -86,3 +86,11 @@ test('nits do review: «sem pagamento antecipado», «R$ 250,00.» no fim da fra
   assert.equal(comSessao.ambiguo.noDia, false);
   assert.equal(precosDaFonte('A consulta de avaliação e a sessão custam R$ 250,00 no dia.').noDia, 250, 'a frase que também fala da avaliação conta');
 });
+
+test('nits do 2º review: «sem fila e com pagamento antecipado», «consulta de retorno», «dia 10.» não quebram a leitura', () => {
+  assert.equal(precosDaFonte('Sem fila e com pagamento antecipado R$ 200,00.').antecipado, 200, 'o «sem» é de outro assunto');
+  const retorno = precosDaFonte('- R$ 250,00 pagando no dia.\n- Retorno: consulta de retorno R$ 100,00 no dia.');
+  assert.equal(retorno.noDia, 250);
+  assert.equal(retorno.ambiguo.noDia, false);
+  assert.equal(precosDaFonte('Valores a partir do dia 10. R$ 200 antecipado e R$ 250 no dia.').antecipado, 200);
+});
