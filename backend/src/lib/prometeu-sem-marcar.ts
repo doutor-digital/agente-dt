@@ -308,7 +308,7 @@ function linhaNormalizada(l: string): string {
 }
 
 /** Abertura genérica («Olá!», «Perfeito!»): se fosse a 1ª linha do molde de uma unidade, qualquer saudação viraria «promessa». */
-const ABERTURA_GENERICA = /^(?:ol[aá]|oi|bom dia|boa tarde|boa noite|obrigad[oa]|tudo bem|certo|ok|perfeito|combinado)\b/i;
+const ABERTURA_GENERICA = /^(?:ol[aá]|oi|bom dia|boa tarde|boa noite|obrigad[oa]|tudo bem|certo|ok|perfeito|combinado)[\s!.,😊]*$/iu;
 /** A linha do dia e da hora no formato da confirmação padronizada: «Avaliação: *17 de novembro às 15h*». Mesmo sem a 1ª linha, é o bloco inteiro. */
 const LINHA_DA_DATA = /^[\s*_]*avalia[cç][aã]o\s*:\s*[*_]*\s*\d{1,2}\s+de\s+\p{L}+\s+[àa]s\s+\d{1,2}h/iu;
 
@@ -324,9 +324,11 @@ function confirmacaoPadronizadaEscrita(texto: string, primeiraLinhaDoModelo?: st
   if (doModelo.length >= 8 && !ABERTURA_GENERICA.test(doModelo) && !/[{}]/.test(doModelo)) alvos.add(doModelo);
   const linhas = texto.split('\n');
   const i = linhas.findIndex((l) => alvos.has(linhaNormalizada(l)));
-  const d = linhas.findIndex((l) => LINHA_DA_DATA.test(l));
+  // a linha do dia só vale com o resto do bloco (valor ou endereço): um lembrete ou uma oferta com «Avaliação: dia às hora» solta não é confirmação
+  const temBloco = linhas.some((l) => /^[\s*_]*(?:endere[cç]o|valor)\s*:/i.test(l));
+  const d = temBloco ? linhas.findIndex((l) => LINHA_DA_DATA.test(l)) : -1;
   if (i < 0 && d < 0) return null;
-  const quando = d >= 0 ? linhas[d].replace(/[*_]/g, '').replace(/\s+/g, ' ').trim() : linhas.slice(i + 1).join(' ').replace(/\s+/g, ' ').trim();
+  const quando = d >= 0 ? linhas[d].replace(/[*_]/g, '').replace(/\s+/g, ' ').trim() : linhas.slice(i + 1).filter((l) => !/^[\s*_]*endere[cç]o\s*:/i.test(l)).join(' ').replace(/\s+/g, ' ').trim();
   return { trecho: linhas[i >= 0 ? i : d].trim(), forma: 'confirmacao-padronizada', quando: quando || null };
 }
 

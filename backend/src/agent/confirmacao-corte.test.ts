@@ -1,5 +1,5 @@
 /**
- * O caminho do CORTE da trava «prometeu sem marcar» (graph.ts) com a confirmação padronizada — EXECUTADO, não conferido por regex no código-fonte.
+ * O caminho do CORTE da trava «prometeu sem marcar» (graph.ts) com a confirmação padronizada — a decisão é EXECUTADA (função pura); só a ligação dela ao grafo é conferida no código-fonte (último teste).
  * Medido pelo sênior no #647: o corte tirava só a 1ª linha («Agendado ✔») e o resto do bloco FALSO ia ao paciente; depois disso nenhuma trava o pegava.
  * Corte é a saída de 104 das 251 correções em 90 dias (41%).
  */
@@ -84,7 +84,7 @@ test('NITS: molde com 1ª linha genérica («Olá!») não vira promessa; «Agen
 });
 
 test('TURNO URGENTE: «Agendado ✅» (símbolo trocado pelo modelo) não sobra no texto', () => {
-  const m = BLOCO.replace('17 de novembro às 15h', '17 de novembro às 15h');
+  const m = BLOCO;
   const aviso = 'Procure um pronto-socorro agora.';
   const a = aplicarConfirmacaoNaSaida(`${aviso}\nAgendado ✅\nAvaliação: 17/11 às 15h\nValor: 200$`, m, true);
   assert.equal(a.texto, `${aviso}\n\n${m}`);
@@ -103,4 +103,14 @@ test('ligação no código: o grafo usa a decisão pura e avisa a equipe quando 
   assert.match(graph, /const decisao = decidirSaidaDaPromessa\(\{ textoFinal, promessa, textoRefeito, desmarcada, semPromessa,/);
   assert.match(graph, /promessa\.forma === 'confirmacao-padronizada' && saida === 'neutra'[\s\S]{0,300}motivo: 'confirmacao_sem_marcar'/);
   assert.doesNotMatch(graph, /semOTrecho\(textoFinal, promessa\.trecho\)/, 'o corte direto saiu do grafo');
+});
+
+test('review: molde distintivo que começa com «Perfeito!»; «Avaliação:» solta (lembrete) não é confirmação; «Rua 7 de Setembro» não é data; «Agendado ✅ … PS» não some', () => {
+  assert.ok(reservaSemMarcar('Perfeito! Sua avaliação está agendada ✔', { marcouAgora: false, primeiraLinhaDoModelo: 'Perfeito! Sua avaliação está agendada ✔' }));
+  assert.equal(reservaSemMarcar('Perfeito!', { marcouAgora: false, primeiraLinhaDoModelo: 'Perfeito!' }), null, 'a saudação sozinha como 1ª linha não conta');
+  assert.equal(detectarPromessa('Lembrete:\nAvaliação: 17 de novembro às 15h'), null, 'sem o resto do bloco');
+  const semData = 'Agendado ✔\nEndereço: Rua 7 de Setembro, 100';
+  assert.equal(reservaSemMarcar(semData, { marcouAgora: false, consultasValidas: ['2026-11-17T15:00'] }), null, 'o endereço não vira data citada');
+  const aviso = aplicarConfirmacaoNaSaida('Agendado ✅ para amanhã, mas procure um pronto-socorro se piorar', BLOCO, true);
+  assert.match(aviso.texto, /procure um pronto-socorro se piorar/);
 });

@@ -112,3 +112,9 @@ test('frase com «sessão»: só o valor da sessão sai, o da avaliação na mes
   assert.equal(p.noDia, 250);
   assert.equal(p.ambiguo.noDia, false);
 });
+
+test('vírgula: «R$ 250, pagando no dia, ou R$ 200 se antecipar» — o rótulo entre os valores é do primeiro quando o segundo tem o seu', () => {
+  const p = precosDaFonte('Avaliação R$ 250, pagando no dia, ou R$ 200 se antecipar.');
+  assert.equal(p.noDia, 250);
+  assert.equal(p.antecipado, 200);
+});

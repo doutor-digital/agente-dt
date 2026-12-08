@@ -1756,7 +1756,7 @@ export async function buildAgentGraph(
         response.content = textoFinal;
         // Confirmação padronizada escrita sem marcar e que NÃO deu para refazer: a pergunta neutra é a saída, e a equipe é avisada (o paciente pode ter
         // pedido horário e ficou sem consulta marcada; a mensagem falsa não saiu, então nenhum outro vigia a enxerga).
-        if (promessa.forma === 'confirmacao-padronizada' && saida === 'neutra' && kommoClient && state.leadId) {
+        if (promessa.forma === 'confirmacao-padronizada' && saida === 'neutra' && !desmarcada && kommoClient && state.leadId) {
           await abrirTarefaParaEquipe({
             slug: unit.slug,
             unitId: unit.id,
