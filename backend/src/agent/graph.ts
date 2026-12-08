@@ -82,7 +82,7 @@ import {
 } from './horario-oferecido.js';
 import { empurraHorario, pacienteEncerrou, semEmpurrarHorario } from './paciente-encerrou.js';
 import { falaDoPacienteNoTurno, instrucaoSemObjecao, objecaoInventada, semASonda } from './objecao-inventada.js';
-import { aplicarConfirmacaoNaSaida, marcarConfirmacaoAplicada, mensagemPadronizadaDoTurno } from './confirmacao-padrao.js';
+import { aplicarConfirmacaoNaSaida, marcarConfirmacaoAplicada, mensagemPadronizadaDoTurno, modeloDaConfirmacao } from './confirmacao-padrao.js';
 import { adiouConfirmacao, confirmacaoAdiadaEstado, travarAgendamentoAdiado, type TurnoDaConfirmacao } from './confirmacao-adiada.js';
 
 const FALLBACK_LOOP_GUARDRAIL =
@@ -1685,12 +1685,13 @@ export async function buildAgentGraph(
       }
 
       const consultasValidas = promptTemConsulta(promptDoTurno) ? [blocoConsulta] : [];
-      let promessa = reservaSemMarcar(textoFinal, { marcouAgora, consultasValidas });
+      const linhaDoModelo = modeloDaConfirmacao(unit)?.split('\n')[0] ?? null;
+      let promessa = reservaSemMarcar(textoFinal, { marcouAgora, consultasValidas, primeiraLinhaDoModelo: linhaDoModelo });
       if (promessa && state.leadId) {
         const doVinculo = await lerVinculo();
         // a mesma prova vale para conferir a reescrita lá embaixo (4º achado do Codex)
         if (doVinculo) consultasValidas.push(doVinculo);
-        if (doVinculo) promessa = reservaSemMarcar(textoFinal, { marcouAgora, consultasValidas });
+        if (doVinculo) promessa = reservaSemMarcar(textoFinal, { marcouAgora, consultasValidas, primeiraLinhaDoModelo: linhaDoModelo });
       }
       // Consulta desmarcada no CRM e a resposta a trata como de pé (Balsas #28858838, 22/10): entra na mesma trava, com
       // uma instrução própria (a IA só marca se o paciente pediu horário NOVO) e, sem saída limpa, o recado fixo.
@@ -1737,7 +1738,7 @@ export async function buildAgentGraph(
         }
         const textoRefeito = refeita ? aiTextFromContent(refeita.content).trim() : '';
         const semPromessa = (t: string) =>
-          !reservaSemMarcar(t, { marcouAgora: false, consultasValidas }) && !(desmarcada && afirmaConfirmacao(t, { estrito: true }));
+          !reservaSemMarcar(t, { marcouAgora: false, consultasValidas, primeiraLinhaDoModelo: linhaDoModelo }) && !(desmarcada && afirmaConfirmacao(t, { estrito: true }));
         let saida: 'refeita' | 'cortada' | 'neutra';
         const cortado = desmarcada ? null : semOTrecho(textoFinal, promessa.trecho);
         if (textoRefeito && semPromessa(textoRefeito) && !detectarVazamento(textoRefeito)) {
@@ -2197,6 +2198,7 @@ export async function buildAgentGraph(
         fontesDoEndereco: [unit.sourceProdutos, unit.systemPrompt],
         sinal: sinalDaUnidade(unit),
         conveniosAceitos: null,
+        primeiraLinhaDoModelo: modeloDaConfirmacao(unit)?.split('\n')[0] ?? null,
       },
       pacienteEncerrou: paraValidar.pacienteEncerrou,
       // Horários que só existem numa consulta VENCIDA (etapa-no-estado): citá-los sem consultar de novo neste turno é o «horário velho re-oferecido»

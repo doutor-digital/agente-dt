@@ -153,6 +153,11 @@ export interface SaidaDaConfirmacao {
   como: 'ja-estava' | 'trocada' | 'anexada';
 }
 
+/** Linha para comparar: sem seletor de emoji, sem negrito/itálico do WhatsApp, sem espaço duplicado, sem caixa. */
+function comparavel(l: string): string {
+  return l.replace(/[\uFE0E\uFE0F*_]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
 /**
  * O texto final do turno que marcou a avaliação numa unidade com modelo. A ferramenta já mandou o modelo copiar a mensagem; aqui é a REDE DE SEGURANÇA:
  *  - o texto É a mensagem (o modelo copiou, sem nada antes nem depois): fica como está; com as linhas «---» ou frases em volta, é trocado;
@@ -169,8 +174,19 @@ export function aplicarConfirmacaoNaSaida(textoAtual: string, mensagem: string, 
     .trim();
   if (textoAtual.trim() === mensagem.trim()) return { texto: textoAtual, aplicada: true, como: 'ja-estava' };
   if (urgente) {
-    // O aviso do modelo fica; a mensagem vai depois dele, uma vez só (sem a cópia que o modelo possa ter feito no meio do texto).
-    const aviso = semCerca.split(mensagem.trim()).join('').replace(/\n{3,}/g, '\n\n').trim();
+    // O aviso do modelo fica; a versão do modelo para a confirmação NÃO (ela sairia em dobro, e com o dia/hora/valor que ele inventou):
+    // vale só o que vem ANTES da 1ª linha do molde («Agendado ✔»); sem essa linha, saem as linhas que são da confirmação (rótulos do molde,
+    // valor, Pix, chave). A mensagem certa vai depois, uma vez só.
+    const alvo = comparavel(mensagem.split('\n')[0]);
+    const linhas = semCerca.split('\n');
+    const corte = linhas.findIndex((l) => comparavel(l) === alvo);
+    const rotulos = new Set(mensagem.split('\n').map((l) => /^([^:\n]{2,25}):/.exec(l.trim())?.[1]?.toLowerCase()).filter(Boolean));
+    const ehDaConfirmacao = (l: string) => {
+      const rotulo = /^[\s*_]*([^:\n]{2,25}):/.exec(l)?.[1]?.trim().toLowerCase();
+      return (!!rotulo && rotulos.has(rotulo)) || /\bpix\b|\bchave\b|R\$|\d\s*\$/i.test(l);
+    };
+    const antes = corte >= 0 ? linhas.slice(0, corte) : linhas.filter((l) => l.trim() !== mensagem.trim() && !ehDaConfirmacao(l));
+    const aviso = antes.join('\n').replace(/\n{3,}/g, '\n\n').trim();
     if (aviso) return { texto: `${aviso}\n\n${mensagem}`, aplicada: true, como: 'anexada' };
   }
   // Turno comum (ou nada além da cópia): a resposta é SÓ a mensagem — nada antes nem depois dela (resumo, profissional, chave Pix).

@@ -2187,7 +2187,9 @@ async function guardarConfirmacaoPadrao(
   args: { data: string; hora: string; idCategory?: number; remarcando?: boolean; formaPagamento?: FormaPagamento; valorCombinado?: number },
   recorder: TraceRecorder,
 ): Promise<string | null> {
-  if (args.remarcando) esquecerConfirmacaoDoTurno(recorder.traceId); // chegou aqui = a nova marcação deu certo
+  // Chegou aqui = a marcação deu certo. Remarcação ou SESSÃO (idCategory ≠ 1) marcada depois da avaliação no mesmo turno: a mensagem guardada da avaliação
+  // já não é tudo o que o paciente precisa ouvir (a resposta fala também da sessão) — apaga, e o modelo escreve o que ficou combinado.
+  if (args.remarcando || (args.idCategory ?? 1) !== 1) esquecerConfirmacaoDoTurno(recorder.traceId);
   const modelo = modeloDaConfirmacao(unit);
   if (!modelo || args.remarcando || (args.idCategory ?? 1) !== 1) return null;
   const valorReais = valorDaMarcacao(unit, args.formaPagamento, args.valorCombinado);

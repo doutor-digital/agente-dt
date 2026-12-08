@@ -299,9 +299,35 @@ export function afirma(trecho: string, seguinte: string | null): string | null {
   return null;
 }
 
+/** A 1ª linha da confirmação padronizada das unidades com modelo fixo (Salto, Tatuí). */
+export const LINHA_PADRAO_DA_CONFIRMACAO = 'Agendado ✔';
+
+/** Para comparar linhas de confirmação: sem seletor de emoji (✔ e ✔️ são o mesmo), sem espaço duplicado, sem caixa. */
+function linhaNormalizada(l: string): string {
+  return l.replace(/[\uFE0E\uFE0F]/g, '').replace(/[*_]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/**
+ * A confirmação padronizada («Agendado ✔ / Avaliação: … / Endereço: …») é um texto que só a ferramenta de marcação autoriza. Escrita pelo modelo sem
+ * marcar nada, é a promessa mais completa que existe (dia, hora, endereço) e as outras formas não a reconhecem. `primeiraLinhaDoModelo` = a 1ª linha do
+ * modelo da unidade (se diferir do padrão); «Agendado ✔» vale sempre.
+ */
+function confirmacaoPadronizadaEscrita(texto: string, primeiraLinhaDoModelo?: string | null): Promessa | null {
+  const alvos = new Set([linhaNormalizada(LINHA_PADRAO_DA_CONFIRMACAO)]);
+  const doModelo = linhaNormalizada(String(primeiraLinhaDoModelo ?? ''));
+  if (doModelo && !/[{}]/.test(doModelo)) alvos.add(doModelo);
+  const linhas = texto.split('\n');
+  const i = linhas.findIndex((l) => alvos.has(linhaNormalizada(l)));
+  if (i < 0) return null;
+  // o dia e a hora que ela cita seguem como «quando»: com uma consulta que existe, só passa se for a MESMA
+  return { trecho: linhas[i].trim(), forma: 'confirmacao-padronizada', quando: linhas.slice(i + 1).join(' ').replace(/\s+/g, ' ').trim() || null };
+}
+
 /** A primeira afirmação de consulta marcada na mensagem, ou null. */
-export function detectarPromessa(texto: string | null | undefined): Promessa | null {
+export function detectarPromessa(texto: string | null | undefined, opcoes: { primeiraLinhaDoModelo?: string | null } = {}): Promessa | null {
   if (!texto) return null;
+  const escrita = confirmacaoPadronizadaEscrita(texto, opcoes.primeiraLinhaDoModelo);
+  if (escrita) return escrita;
   const ts = trechos(texto);
   for (let i = 0; i < ts.length; i++) {
     const seguinte = ts[i + 1] ?? null;

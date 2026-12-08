@@ -68,3 +68,21 @@ test('a pista MAIS PRÓXIMA do valor manda (frase que cita a outra forma depois)
   assert.equal(c.noDia, 250);
   assert.equal(c.conveniado, 150);
 });
+
+test('nits do review: «sem pagamento antecipado», «R$ 250,00.» no fim da frase, «convênio» com acento, preço de OUTRO produto', () => {
+  const sem = precosDaFonte('R$ 250,00 pagando no dia (sem o desconto do pagamento antecipado).');
+  assert.equal(sem.noDia, 250);
+  assert.equal(sem.antecipado, null, '«sem pagamento antecipado» não é antecipado');
+  assert.equal(precosDaFonte('Sem pagamento antecipado: R$ 250,00 na clínica.').antecipado, null);
+  // o ponto de fecho logo depois dos centavos não cola a frase seguinte
+  const fim = precosDaFonte('Avaliação R$ 250,00. Pagando antecipado R$ 200,00.');
+  assert.equal(fim.antecipado, 200);
+  assert.equal(fim.noDia, null, 'o 250 é de uma frase sem forma dita; o 200 de outra, antecipada');
+  assert.equal(precosDaFonte('Avaliação na clínica R$ 250,00. Antecipado: R$ 200,00.').noDia, 250);
+  assert.equal(precosDaFonte('Para quem tem convênio, R$ 150,00.').conveniado, 150, 'convênio com acento');
+  // preço de outro produto com «no dia» não deixa o valor da avaliação ambíguo
+  const comSessao = precosDaFonte('- R$ 250,00 pagando no dia, na clínica.\n- Sessão avulsa: R$ 150,00 no dia.\n- Pacote de 10 sessões R$ 1.500,00 na clínica.');
+  assert.equal(comSessao.noDia, 250);
+  assert.equal(comSessao.ambiguo.noDia, false);
+  assert.equal(precosDaFonte('A consulta de avaliação e a sessão custam R$ 250,00 no dia.').noDia, 250, 'a frase que também fala da avaliação conta');
+});

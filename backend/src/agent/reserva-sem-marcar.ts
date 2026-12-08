@@ -86,9 +86,9 @@ export function blocoDaConsulta(prompt: string | null | undefined): string {
  */
 export function reservaSemMarcar(
   texto: string | null | undefined,
-  evidencias: { marcouAgora: boolean; consultasValidas?: ReadonlyArray<string> },
+  evidencias: { marcouAgora: boolean; consultasValidas?: ReadonlyArray<string>; primeiraLinhaDoModelo?: string | null },
 ): Promessa | null {
-  const p = detectarPromessa(texto) ?? reservaAfirmada(texto);
+  const p = detectarPromessa(texto, { primeiraLinhaDoModelo: evidencias.primeiraLinhaDoModelo }) ?? reservaAfirmada(texto);
   if (!p || evidencias.marcouAgora) return null;
   const validas = (evidencias.consultasValidas ?? []).filter((t) => t && t.trim());
   if (validas.length === 0) return p;
