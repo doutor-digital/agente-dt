@@ -16,7 +16,8 @@
  *  - o turno chamou ferramenta que CONFIRMA algo ao paciente (marcar, remarcar, cancelar, confirmar presença, cadastrar, gerar Pix): a confirmação, o cartão de chegada
  *    e o código do Pix saem na mesma etapa do envio e são do TURNO (marcas por `traceId`); o turno seguinte não os refaz;
  *  - a própria Sofia pausou neste turno (o turno seguinte seria pulado: `segurarRespostaAtropelada`);
- *  - uma nota de voz foi ACEITA pelo Kommo e só faltou a confirmação (`audioIncerto`): o paciente pode ter ouvido, e segurar o texto diria «ele não leu nada»;
+ *  - depois de uma TENTATIVA de nota de voz (`audioTentado`): «voz nula» não distingue «não saiu» de «o Kommo aceitou e não confirmou» (o paciente pode ter ouvido, e segurar
+ *    o texto diria «ele não leu nada»). Por isso a conferência «depois do áudio» só REGISTRA, nunca segura;
  *  - a unidade não tem a rede de segurança ligada (`alerta-sem-resposta`): a resposta segurada vive só na memória e depende de o turno seguinte enviar
  *    algo; se ele for pulado (pausa, fora do horário) ou falhar, só o alerta de «paciente sem resposta» avisa a recepção;
  *  - já foram `MAX_SEGURADAS_SEGUIDAS` respostas seguradas seguidas a este paciente (a janela agora vai além de 30 s: quem digita devagar não fica sem resposta).
@@ -121,8 +122,8 @@ export interface EntradaDaDecisao {
   chegadaDaPendente: number | null;
   /** O turno chamou ferramenta que confirma algo (marcar, remarcar, cancelar, Pix…) ou deixou marca de agenda/Pix. */
   turnoComEscrita: boolean;
-  /** O Kommo aceitou uma nota de voz e a entrega não foi confirmada: o paciente pode ter ouvido a resposta. */
-  audioIncerto?: boolean;
+  /** Houve tentativa de nota de voz que não foi confirmada: não dá para saber se o paciente ouviu a resposta. */
+  audioTentado?: boolean;
   /** A unidade tem o alerta de «paciente sem resposta» ligado (a rede de segurança da resposta segurada). */
   redeDeSeguranca?: boolean;
   /** Quantas respostas seguradas seguidas este paciente já tem (o teto é `MAX_SEGURADAS_SEGUIDAS`). */
@@ -151,8 +152,8 @@ export function decidirNoEnvio(a: EntradaDaDecisao): DecisaoNoEnvio {
   if (a.turnoComEscrita) {
     return naoSegura('turno_com_escrita', `o turno confirmou algo ao paciente (agenda ou Pix): a resposta sai agora, como sempre (chegou mensagem nova há ${Math.round(atrasoMs / 1000)} s)`);
   }
-  if (a.audioIncerto) {
-    return naoSegura('audio_incerto', 'o áudio foi aceito pelo Kommo e a entrega não foi confirmada (o paciente pode ter ouvido): o texto sai como sempre');
+  if (a.audioTentado) {
+    return naoSegura('audio_tentado', 'houve tentativa de áudio sem entrega confirmada (não dá para saber se o paciente ouviu): o texto sai como sempre');
   }
   if (a.estado === 'seco') {
     return {
@@ -194,7 +195,7 @@ export interface ConferenciaNoEnvio {
   /** Lidos só depois de a chave ser conferida (com a chave desligada não se toca em nada do turno). */
   mensagemId: () => string | null;
   turnoComEscrita: () => boolean;
-  audioIncerto?: boolean;
+  audioTentado?: boolean;
   recorder: { step(p: { kind: 'THINKING'; title: string; payload?: unknown }): Promise<unknown> };
   /** Um por turno, compartilhado entre as duas conferências: o passo é gravado uma vez só (a contagem do seco não infla) e o teto vale para o turno todo. */
   registro?: { gravou: boolean; liberadaPeloTeto?: boolean };
@@ -228,31 +229,38 @@ export async function conferirNoInstanteDoEnvio(c: ConferenciaNoEnvio): Promise<
       inicioDoTurno: c.inicioDoTurno,
       chegadaDaPendente: chegada,
       turnoComEscrita: chegada === null ? false : c.turnoComEscrita(),
-      audioIncerto: c.audioIncerto,
+      audioTentado: c.audioTentado,
       redeDeSeguranca: c.redeDeSeguranca ?? estadoDoAlertaSemResposta(c.unit.slug) === 'ligado',
       seguidasAntes: seguradasSeguidas(c.unit.id, c.leadId, agora),
       reply: c.reply,
       mensagemId,
       agora,
     });
-    if (estado === 'ligado') {
-      if (d.acao === 'segurar') anotarSegurada(c.unit.id, c.leadId, agora);
-      else if (d.liberadaPeloTeto) seguidas.delete(chaveDoLead(c.unit.id, c.leadId)); // o teto liberou e a resposta sai: a sequência recomeça
-      else if (!d.passo) seguidas.delete(chaveDoLead(c.unit.id, c.leadId)); // saiu sem mensagem nova na fila: a sequência acaba
-    }
-    if (d.liberadaPeloTeto && c.registro) c.registro.liberadaPeloTeto = true;
     if (d.acao === 'segurar') {
+      // O passo vem ANTES de a resposta ficar presa: é dele que a recuperação do start restaura a resposta se o processo morrer. Se ele não gravar, NÃO segura.
+      await c.recorder.step(d.passo!);
+      if (c.registro) c.registro.gravou = true;
+      anotarSegurada(c.unit.id, c.leadId, agora);
       marcarNaoEntregue(c.unit.id, c.leadId, c.reply, Date.now(), 'atropelada');
       guardarRespostaSegurada(c.unit.id, c.leadId, mensagemId);
+      return true;
+    }
+    if (estado === 'ligado') {
+      if (d.liberadaPeloTeto) {
+        seguidas.delete(chaveDoLead(c.unit.id, c.leadId)); // o teto liberou e a resposta sai: a sequência recomeça
+        if (c.registro) c.registro.liberadaPeloTeto = true;
+      } else if (!d.passo) {
+        seguidas.delete(chaveDoLead(c.unit.id, c.leadId)); // saiu sem mensagem nova na fila: a sequência acaba
+      }
     }
   } catch (err) {
     // Chave nova de comportamento: nenhuma falha aqui pode custar a resposta ao paciente — segue enviando, como sem a chave.
     logger.warn({ err: String(err), leadId: c.leadId, unit: c.unit.slug }, 'resposta-atropelada-no-envio: a conferência falhou — a resposta segue para o envio');
     return false;
   }
-  if (d.passo && !(c.registro?.gravou && d.acao === 'enviar')) {
+  if (d.passo && !c.registro?.gravou) {
     if (c.registro) c.registro.gravou = true;
     await c.recorder.step(d.passo).catch(() => undefined);
   }
-  return d.acao === 'segurar';
+  return false;
 }

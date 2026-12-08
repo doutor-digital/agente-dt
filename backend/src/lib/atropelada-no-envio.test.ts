@@ -21,6 +21,7 @@ import { _sairDoDesligamento, chegadaDaPrimeiraPendente, drenarCoalescer, schedu
 import { consumirNaoEntregueDetalhe, limparNaoEntregues, respostasSeguradas } from '../agent/entrega-falha.js';
 import { guardarPixDoTurno, pixDoSinalDoTurno, turnoTemPixPendente } from '../agent/sinal-pix-tool.js';
 import { automacaoPorId, verificarCatalogo } from './automacoes.js';
+import { _limparReplyGap, devolverReplyGap, enforceReplyGap } from './reply-gate.js';
 import { SO_NO_KOMMO } from './robos-automacoes.js';
 
 const unit = { id: 'u1', slug: 'doutor-hernia-teste', kommoSubdomain: 'testedoutorhernia' };
@@ -229,9 +230,9 @@ function conferencia(o: Partial<Parameters<typeof conferirNoInstanteDoEnvio>[0]>
 
 test('áudio aceito pelo Kommo sem confirmação: NUNCA segura (o paciente pode ter ouvido); só registra', async () => {
   const passos: Array<{ title: string; payload?: unknown }> = [];
-  assert.equal(await conferencia({ audioIncerto: true, momento: 'depois_do_audio', passos }), false);
+  assert.equal(await conferencia({ audioTentado: true, momento: 'depois_do_audio', passos }), false);
   assert.ok(passos[0].title.startsWith(TITULO_NAO_SEGURADA));
-  assert.equal((passos[0].payload as { motivo: string }).motivo, 'audio_incerto');
+  assert.equal((passos[0].payload as { motivo: string }).motivo, 'audio_tentado');
   assert.equal(consumirNaoEntregueDetalhe(unit.id, 777), null);
 });
 
@@ -322,6 +323,37 @@ test('ferramentas do TURNO: só o que veio depois da última fala do paciente; a
   }
   assert.equal(turnoConfirmouAlgo([humana, ia('registrar_campo')]), false);
   assert.equal(turnoConfirmouAlgo(undefined), false);
+});
+
+test('se o passo não grava, NÃO segura (a recuperação do start depende dele): a resposta sai e nada fica preso', async () => {
+  const seguro = await conferencia({
+    recorder: {
+      step: async () => {
+        throw new Error('banco fora');
+      },
+    },
+  });
+  assert.equal(seguro, false);
+  assert.equal(consumirNaoEntregueDetalhe(unit.id, 777), null);
+  assert.deepEqual(respostasSeguradas(unit.id, 777), []);
+  // e a tentativa que falhou não conta para o teto
+  assert.equal(await conferencia({}), true);
+  assert.equal(await conferencia({}), true);
+});
+
+test('resposta segurada devolve a vaga do intervalo mínimo: o turno seguinte não espera por quem não saiu', async () => {
+  _limparReplyGap();
+  const t0 = Date.now();
+  await enforceReplyGap('u-gap', 1, 30); // reserva: a próxima só em t0+30 s
+  devolverReplyGap('u-gap', 1, 30);
+  const t1 = Date.now();
+  await enforceReplyGap('u-gap', 1, 30); // sem a devolução esperaria ~30 s
+  assert.ok(Date.now() - t1 < 1_000, 'o 2º turno não esperou');
+  assert.ok(t1 - t0 < 1_000);
+  // sem reserva nenhuma, devolver é inofensivo; gap 0 também
+  devolverReplyGap('u-nunca', 9, 30);
+  devolverReplyGap('u-gap', 1, 0);
+  _limparReplyGap();
 });
 
 // ── a fila de verdade: mensagem nova durante a espera de digitação, o intervalo mínimo e depois do áudio ──────
@@ -422,6 +454,7 @@ test('no controller a conferência vem DEPOIS da espera, do intervalo mínimo e 
   const inicio = i('let segurada =');
   const espera = i('personaResponseDelaySec ?? 0', inicio);
   const intervalo = i('await enforceReplyGap(', inicio);
+  assert.ok(i('devolverReplyGap(unit.id, leadId', inicio) > i("await conferirAtropelada('antes_do_envio')", inicio), 'a vaga volta quando segura');
   const trava = i('let travaDoEnvio = vaiEnviar', inicio);
   const antes = i("await conferirAtropelada('antes_do_envio')");
   const botoes = i('await tentarBotoes({', antes);

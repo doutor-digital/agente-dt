@@ -11,6 +11,23 @@ function prune(now: number): void {
   }
 }
 
+/**
+ * Devolve a vaga que `enforceReplyGap` reservou quando a resposta NÃO saiu (foi segurada): sem isto o turno seguinte, que responde as duas mensagens,
+ * esperaria de novo o intervalo por uma resposta que nunca foi enviada.
+ */
+export function devolverReplyGap(unitId: string, leadId: number | string, gapSec: number): void {
+  if (!gapSec || gapSec <= 0) return;
+  const key = `${unitId}:${leadId}`;
+  const atual = nextAllowedAt.get(key);
+  if (atual === undefined) return;
+  nextAllowedAt.set(key, Math.max(Date.now(), atual - gapSec * 1000));
+}
+
+/** Só para teste. */
+export function _limparReplyGap(): void {
+  nextAllowedAt.clear();
+}
+
 export async function enforceReplyGap(
   unitId: string,
   leadId: number | string,
