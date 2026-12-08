@@ -7,8 +7,13 @@ Conserta cartão com `⌂ ID do anúncio` preenchido e campanha, conjunto e anú
 anúncios da Araguaína) volta `400 … missing permissions`; o token do Bebedouro está com a sessão invalidada desde 27/11. O fluxo grava só o ID do
 anúncio e termina em "sucesso", por isso o log de falhas fica em 0.
 
-**Conserto.** Um nó novo entre o Graph e o "Normalizar atribuicao": só age no item que voltou com erro **e** é anúncio; tenta `META_ADS_TOKEN_REDE`
-e `META_ADS_TOKEN` (lidos de `$env` dentro do nó, nunca no `cfg`), com o token no header e nunca na URL. Se nenhum servir, devolve o item como hoje.
+**Conserto.** Um nó novo entre o Graph e o "Normalizar atribuicao": só age no item que voltou com erro **e** é anúncio; tenta `META_ADS_TOKEN_REDE`,
+`META_ADS_TOKEN_ARAGUAINA` e `META_ADS_TOKEN` (lidos de `$env` dentro do nó, nunca no `cfg`), com o token no header e nunca na URL. Se nenhum servir, devolve o item como hoje.
+
+**Correção de 08/12 (medida nos serviços do n8n).** A 1ª versão (#617) dependia de `META_ADS_TOKEN_REDE`, que **não existe** em nenhum dos 3 serviços, e de `META_ADS_TOKEN`, que
+responde 401 «session has been invalidated»: o nó teria rodado sem resolver nenhum anúncio. Testando cada `META_ADS_TOKEN*` contra os ids `…0119`, **só `META_ADS_TOKEN_ARAGUAINA`**
+lê (conta de anúncios 322310479981163, campanhas «CAMPEÕES DA REDE» e «LEADS» das outras unidades). Por isso ele entrou na lista de reserva: **não precisa criar env nem reiniciar o n8n**.
+Na semana 01–08/12, 20 de 46 ids sem nome resolvem assim (100% dos de Imperatriz, Açailândia e Balsas); Bebedouro (token vencido, sem env própria), Boituva (`…0016`) e Rio Verde (`…0604`) **não**.
 
 O fluxo de rastreio já divergiu do gerador (`build-unidades.mjs`), por isso é um **patch sobre a exportação viva**. Regerar uma unidade com o
 gerador e dar PUT apaga o conserto: rode o patch de novo depois.
@@ -26,9 +31,8 @@ PATH=~/.nvm/versions/node/v22.23.5/bin:$PATH node --test n8n/rastreio-campanhas/
    O arquivo precisa ter `updatedAt`: o de `producao/` do repositório não tem e é recusado. Guarde essa pasta, ela é o backup e o rollback.
 2. Gerar, sem enviar nada: `node n8n/rastreio-campanhas/ops/reserva-ads.mjs --entrada ~/rastreio-exp --saida ~/rastreio-novo`.
    Recusa qualquer id fora da lista (Caxias, Petrópolis, Trauma, Magalhães e fluxo novo) e qualquer fluxo que não case as âncoras. É idempotente.
-3. Criar a env `META_ADS_TOKEN_REDE` nos 3 serviços do n8n, sem imprimir o valor, com o token do usuário que enxerga a conta de anúncios da
-   Araguaína: `docker service update --env-add META_ADS_TOKEN_REDE="$TOKEN" n8n_n8n_editor` (e `_worker`, `_webhook`).
-   Isso faz **rolling restart** dos 3 serviços: fora do horário de pico (webhook em voo pode ser reenviado pela Meta).
+3. (Não é mais necessário desde 08/12.) `META_ADS_TOKEN_ARAGUAINA` já existe nos 3 serviços. Só crie `META_ADS_TOKEN_REDE` se um dia quiser um token dedicado à rede
+   (`docker service update --env-add ...` faz **rolling restart** dos 3 serviços: fora do horário de pico).
 4. `--put` (exige `N8N_API_URL` e `N8N_API_KEY`). Antes do 1º PUT: exige `updatedAt` na exportação, confere que o fluxo não foi editado no n8n
    depois dela e anota o `active` de cada um. Fluxo **parado** é recusado por padrão (o PUT reativa o fluxo e, com o nó nativo de WhatsApp, registra/apaga a
    inscrição de webhook do app na Meta, README do rastreio §10.3/10.4): aplique esses à mão, ou use `--put --incluir-parados` depois de conferir `GET /<app>/subscriptions`;
@@ -39,6 +43,19 @@ PATH=~/.nvm/versions/node/v22.23.5/bin:$PATH node --test n8n/rastreio-campanhas/
 patch tem de ser em dois tempos: primeiro **uma** unidade (exporte só ela para uma pasta à parte), conferir `GET /<app>/subscriptions` antes e depois e um clique real
 chegando em `ctwa_logs`; só então o resto. O watchdog (`ops/ctwa-webhook-watchdog.sh`) repõe a inscrição em até 2 min se ela sumir. O `--put` avisa as `settings` que a API pública
 não aceita (`binaryMode`, `callerPolicy`...): elas voltam ao padrão, confira depois.
+
+## Preencher os cartões que já ficaram em branco
+
+O nó só vale para o clique seguinte. Para os cartões de 01/12 em diante (Imperatriz 41, Açailândia 19, Balsas 13 em 08/12), `preencher-campanha-vazia.mjs`. **Padrão = seco**: só GET, conta e lista o que escreveria.
+Escolhe o anúncio pelo ID que está **no cartão** (não pelo log: num clique #2 o cartão guarda o anúncio do 1º clique), só preenche campo vazio, um cartão por vez, e só nas 3 unidades.
+
+```bash
+D=~/Kommo-Integracao/_replicacao  # token_<unidade>.txt
+node n8n/rastreio-campanhas/ops/preencher-campanha-vazia.mjs --unidade balsas --token-arquivo $D/token_balsas.txt --listar-anuncios   # ids
+docker exec -i <worker do n8n> node - "<ids>" < n8n/rastreio-campanhas/ops/resolver-anuncios-no-container.js > anuncios.json         # token da Araguaína não sai do container
+node n8n/rastreio-campanhas/ops/preencher-campanha-vazia.mjs --unidade balsas --token-arquivo $D/token_balsas.txt --anuncios anuncios.json   # SECO
+# só o João, depois de conferir o seco:  ... --gravar
+```
 
 ## Provar depois (código mesclado não é código provado)
 
