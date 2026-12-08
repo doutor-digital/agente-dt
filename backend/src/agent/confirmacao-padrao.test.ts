@@ -13,7 +13,9 @@ import type { Unit } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { SpineService } from '../services/spine.service.js';
 import type { TraceRecorder } from './trace-recorder.js';
-import { AVISO_DA_CONFIRMACAO_PADRAO, buildAgendarConsulta, buildConsultarHorarios, valorDaMarcacao } from './agenda-tools.js';
+import { AgendaReconcileService } from '../services/agenda-reconcile.service.js';
+import { avisoDaConfirmacaoPadrao, buildAgendarConsulta, buildCancelarConsulta, buildConsultarHorarios } from './agenda-tools.js';
+import { PRECOS_TATUI } from './fixtures/precos-salto-tatui.js';
 import { agoraLocalISO } from './consulta-que-passou.js';
 import { feriadoNacional } from '../lib/feriados.js';
 import { _depsDoCacheParaTeste, depositoNaMemoria } from '../lib/cache-agenda.js';
@@ -22,11 +24,13 @@ import { _semearCrmParaTeste } from '../lib/crm-compartilhado.js';
 import { legendaDoCartao } from '../lib/cartao-de-chegada.js';
 import { composeSystemPrompt } from './prompt-composer.js';
 import {
-  confirmacaoDoTurno,
-  confirmacaoPadraoDoTurno,
+  aplicarConfirmacaoNaSaida,
+  confirmacaoAplicadaNoTurno,
   diaEMesDaConfirmacao,
   esquecerConfirmacaoDoTurno,
   horaDaConfirmacaoPadrao,
+  marcarConfirmacaoAplicada,
+  mensagemPadronizadaDoTurno,
   modeloDaConfirmacao,
   montarConfirmacao,
   registrarConfirmacaoDoTurno,
@@ -119,7 +123,8 @@ function unidade(over: Record<string, unknown> = {}): Unit {
     pixKey: '12.345.678/0001-90',
     pixHolder: 'Clinica Tatui LTDA',
     clinicAddress: 'Rua Capitão Lisboa, 475 - Centro - Tatuí',
-    sourceProdutos: 'Consulta: R$ 350 no dia, ou R$ 250 com pagamento antecipado.',
+    // o texto de preços REAL de Tatuí (fixtures/precos-salto-tatui.ts): 250 no dia, 200 antecipado
+    sourceProdutos: PRECOS_TATUI,
     sinalPixCentavos: null,
     professionalTitle: null,
     confirmationTemplate: MODELO_TATUI,
@@ -137,7 +142,7 @@ const DIA = diaDeTeste();
 let atual: Unit = unidade();
 Object.defineProperty(prisma, 'unit', { value: { findUnique: async () => atual }, configurable: true });
 Object.defineProperty(prisma, 'spineLeadLink', {
-  value: { findFirst: async () => ({ spineIdClient: 999 }), findUnique: async () => null, upsert: async () => ({}) },
+  value: { findFirst: async () => ({ spineIdClient: 999 }), findUnique: async () => null, upsert: async () => ({}), updateMany: async () => ({ count: 1 }) },
   configurable: true,
 });
 Object.defineProperty(prisma, 'agendaBlock', { value: { findMany: async () => [] }, configurable: true });
@@ -146,8 +151,12 @@ Object.defineProperty(prisma, 'conversation', { value: { updateMany: async () =>
 let seq = 100;
 const spine = SpineService as unknown as Record<string, unknown>;
 spine.searchSchedules = async () => ({ ok: true, data: { schedules: [], total: 0, pages: 1 } });
-spine.createSchedule = async () => ({ ok: true, data: { idSchedule: ++seq } });
-spine.cancelSchedule = async () => ({ ok: true });
+let cancelaDa = true;
+spine.cancelSchedule = async () => (cancelaDa ? { ok: true } : { ok: false, error: 'franquia recusou' });
+let criaDa = true;
+spine.createSchedule = async () => (criaDa ? { ok: true, data: { idSchedule: ++seq } } : { ok: false, error: 'horário ocupado' });
+let temConsulta = false; // só o teste de cancelar tem consulta no cartão; nos de marcar o paciente não tem (senão a ferramenta recusa a 2ª)
+(AgendaReconcileService as unknown as Record<string, unknown>).consultaDoLead = async () => (temConsulta ? { idSchedule: 55, quando: `${DIA}T09:00`, estado: 'confirmada' } : null);
 spine.getClient = async () => ({ ok: true, data: { client: { idClient: 9, name: 'Maria Teste', whatsapp: null, schedules: [] } } });
 
 let traceN = 0;
@@ -164,6 +173,9 @@ const recorder = {
 
 beforeEach(() => {
   traceId = `trace-${++traceN}`;
+  cancelaDa = true;
+  criaDa = true;
+  temConsulta = false;
   passos.length = 0;
   _depsDoCacheParaTeste({ deposito: depositoNaMemoria(), env: {}, registrar: () => undefined });
   _semearCrmParaTeste([]);
@@ -185,57 +197,90 @@ async function primeiroHorario(u: Unit): Promise<string> {
   return h;
 }
 
-test('unidade COM modelo: marcou → a ferramenta grava dia/hora/valor e o retorno manda responder só «Agendado ✔» (sem Pix, sem profissional)', async () => {
+
+const msgDe = (valor: string | null, dia = DIA, hora = '08:00') =>
+  `Agendado ✔\nAvaliação: *${diaEMesDaConfirmacao(dia)} às ${horaDaConfirmacaoPadrao(hora)}*\n${valor ? `Valor: ${valor}$\n` : ''}Endereço: Rua Capitão Lisboa, 475 - Centro - Tatuí\n\nEnviaremos uma mensagem de confirmação do seu horário, obrigada!`;
+
+test('FERRAMENTA: marcou → devolve a mensagem JÁ MONTADA e manda copiar exatamente (sem Pix, sem profissional) — e a registra para o grafo', async () => {
   atual = unidade();
   const hora = await primeiroHorario(atual);
   const r = await agendar(atual).func({ idClient: 9, data: DIA, hora, diaConfirmado: true, formaPagamento: 'na_clinica', leadId: 1 });
+  const esperada = msgDe('250', DIA, hora);
   assert.match(r, /^Consulta marcada para /, 'o início segue o que os vigias leem (RESPOSTA_QUE_MARCA)');
-  assert.ok(r.includes(AVISO_DA_CONFIRMACAO_PADRAO), r);
-  assert.doesNotMatch(r.replace(AVISO_DA_CONFIRMACAO_PADRAO, ''), /Atendimento com|Confirme ao paciente com EXATAMENTE|12\.345\.678|chave|antecipad|Pix/i, 'nada do texto de sempre (o aviso só PROÍBE essas coisas)');
-  assert.deepEqual(confirmacaoDoTurno(traceId), { data: DIA, hora, valorReais: 350 }, 'na clínica = o valor do dia, lido das fontes');
-  const final = confirmacaoPadraoDoTurno(atual, traceId);
-  assert.equal(
-    final,
-    `Agendado ✔\nAvaliação: *${diaEMesDaConfirmacao(DIA)} às ${horaDaConfirmacaoPadrao(hora)}*\nValor: 350$\nEndereço: Rua Capitão Lisboa, 475 - Centro - Tatuí\n\nEnviaremos uma mensagem de confirmação do seu horário, obrigada!`,
-  );
+  assert.ok(r.includes(avisoDaConfirmacaoPadrao(esperada)), r);
+  assert.ok(r.includes(`---\n${esperada}\n---`), 'a mensagem inteira vai no retorno, para o modelo copiar');
+  assert.doesNotMatch(r, /Atendimento com|Confirme ao paciente com EXATAMENTE|12\.345\.678/i, 'nada do texto de sempre');
+  assert.equal(mensagemPadronizadaDoTurno(traceId), esperada);
 });
 
-test('o valor COMBINADO (antecipado, escrito nas fontes) vai na mensagem; um valor que ninguém escreveu nas fontes é ignorado', async () => {
+test('FERRAMENTA, texto de preços REAL de Tatuí: o valor segue a forma — Pix antecipado = 200, na clínica = 250, na clínica com 200 informado = linha do valor SAI', async () => {
   atual = unidade();
   const hora = await primeiroHorario(atual);
-  await agendar(atual).func({ idClient: 9, data: DIA, hora, diaConfirmado: true, formaPagamento: 'pix_antecipado', valorCombinado: 250, leadId: 1 });
-  assert.equal(confirmacaoDoTurno(traceId)?.valorReais, 250);
-  assert.match(confirmacaoPadraoDoTurno(atual, traceId) ?? '', /\nValor: 250\$\n/);
+  await agendar(atual).func({ idClient: 9, data: DIA, hora, diaConfirmado: true, formaPagamento: 'pix_antecipado', leadId: 1 });
+  assert.equal(mensagemPadronizadaDoTurno(traceId), msgDe('200', DIA, hora), 'antecipado sem valor informado: 200 (o #643 mandava 250)');
 
   traceId = `trace-${++traceN}`;
   const hora2 = await primeiroHorario(atual);
-  await agendar(atual).func({ idClient: 9, data: DIA, hora: hora2, diaConfirmado: true, formaPagamento: 'na_clinica', valorCombinado: 99999, leadId: 1 });
-  assert.equal(confirmacaoDoTurno(traceId)?.valorReais, null, 'valor que ninguém escreveu nas fontes não vale — e o do dia NÃO entra no lugar dele: a linha sai');
-  assert.ok(!/Valor/.test(confirmacaoPadraoDoTurno(atual, traceId) ?? 'Valor'), 'sem a linha do valor');
+  await agendar(atual).func({ idClient: 9, data: DIA, hora: hora2, diaConfirmado: true, formaPagamento: 'na_clinica', valorCombinado: 200, leadId: 1 });
+  assert.equal(mensagemPadronizadaDoTurno(traceId), msgDe(null, DIA, hora2), 'na clínica com 200 informado: o paciente paga 250 — nunca «200$»');
+
+  traceId = `trace-${++traceN}`;
+  const hora3 = await primeiroHorario(atual);
+  await agendar(atual).func({ idClient: 9, data: DIA, hora: hora3, diaConfirmado: true, formaPagamento: 'pix_antecipado', valorCombinado: 200, leadId: 1 });
+  assert.equal(mensagemPadronizadaDoTurno(traceId), msgDe('200', DIA, hora3));
 });
 
-test('valorDaMarcacao: nunca inventa — informado só se escrito nas fontes; senão a forma; senão o valor do dia; senão null', () => {
-  const u = unidade();
-  assert.equal(valorDaMarcacao(u, 'na_clinica', undefined), 350);
-  assert.equal(valorDaMarcacao(u, 'pix_antecipado', undefined), 250);
-  assert.equal(valorDaMarcacao(u, undefined, undefined), 350, 'forma não dita = valor do dia');
-  assert.equal(valorDaMarcacao(u, 'na_clinica', 250), 250, 'combinado e escrito nas fontes');
-  assert.equal(valorDaMarcacao(u, 'na_clinica', 180), null, '180 não está em lugar nenhum das fontes: nada de pôr o valor do dia no lugar');
-  assert.equal(valorDaMarcacao(unidade({ sourceProdutos: 'Avaliação: R$\u00a0200 hoje.' }), undefined, 200), 200, 'espaço não separável depois do R$');
-  const soDia = unidade({ acceptsAdvancePayment: false, sourceProdutos: 'Consulta: R$ 1.250,50 no dia.' });
-  assert.equal(valorDaMarcacao(soDia, undefined, 1250.5), 1250.5);
-  assert.equal(valorDaMarcacao(soDia, undefined, undefined), 1250.5);
-  assert.equal(valorDaMarcacao(unidade({ sourceProdutos: 'Sem preço aqui.', systemPrompt: 'Nada.' }), 'na_clinica', 250), null);
+test('CACHE DE 30 s: quem decide é a ferramenta (banco fresco), não a unidade em cache — modelo gravado há pouco, grafo ainda sem ele', async () => {
+  atual = unidade(); // o banco JÁ tem o modelo
+  const emCache = unidade({ confirmationTemplate: null }); // o contexto (cache) ainda não
+  const hora = await primeiroHorario(atual);
+  const r = await buildAgendarConsulta({ unit: emCache, recorder }).func(
+    { idClient: 9, data: DIA, hora, diaConfirmado: true, formaPagamento: 'na_clinica', leadId: 1 },
+  ) as unknown as string;
+  assert.ok(r.includes(`---\n${msgDe('250', DIA, hora)}\n---`), 'a ferramenta montou e mandou copiar');
+  assert.equal(mensagemPadronizadaDoTurno(traceId), msgDe('250', DIA, hora), 'o grafo troca/aplica pela mensagem registrada, sem olhar a unidade em cache');
+
+  // o contrário: o banco já tirou o modelo, o cache ainda tem → nada é registrado, a confirmação é a de sempre
+  traceId = `trace-${++traceN}`;
+  atual = unidade({ confirmationTemplate: null });
+  const hora2 = await primeiroHorario(atual);
+  const r2 = await buildAgendarConsulta({ unit: unidade(), recorder }).func(
+    { idClient: 9, data: DIA, hora: hora2, diaConfirmado: true, formaPagamento: 'na_clinica', leadId: 1 },
+  ) as unknown as string;
+  assert.equal(mensagemPadronizadaDoTurno(traceId), null);
+  assert.match(r2, /Confirme ao paciente com EXATAMENTE este dia da semana e data\./);
 });
 
-test('remarcar e sessão NÃO usam o modelo (a avaliação é o que o modelo diz); a ferramenta segue como sempre', async () => {
+test('remarcar e sessão NÃO usam o modelo; remarcar COM SUCESSO apaga a marcação anterior do turno, remarcar que FALHA não apaga', async () => {
   atual = unidade();
   const hora = await primeiroHorario(atual);
-  const sessao = await agendar(atual).func({ idClient: 9, data: DIA, hora, diaConfirmado: true, formaPagamento: 'na_clinica', idCategory: 2, leadId: 1 });
-  assert.equal(confirmacaoDoTurno(traceId), null, 'sessão (idCategory ≠ 1) não registra');
-  assert.ok(legendaDoCartao({ clinicAddress: 'Rua X, 10', clinicMapUrl: 'https://maps.app.goo.gl/abc', confirmationTemplate: MODELO_TATUI }, traceId), 'e o cartão de chegada continua saindo');
+  const base = { idClient: 9, data: DIA, hora, diaConfirmado: true, formaPagamento: 'na_clinica', leadId: 1 };
+  const sessao = await agendar(atual).func({ ...base, idCategory: 2 });
+  assert.equal(mensagemPadronizadaDoTurno(traceId), null, 'sessão (idCategory ≠ 1) não registra');
   assert.match(sessao, /Confirme ao paciente com EXATAMENTE este dia da semana e data\./);
-  assert.ok(!sessao.includes(AVISO_DA_CONFIRMACAO_PADRAO));
+
+  registrarConfirmacaoDoTurno(traceId, 'velha');
+  criaDa = false;
+  await agendar(atual).func({ ...base, remarcando: true });
+  assert.equal(mensagemPadronizadaDoTurno(traceId), 'velha', 'a nova marcação FALHOU: a anterior segue valendo (a antiga continua na agenda)');
+  criaDa = true;
+  await agendar(atual).func({ ...base, remarcando: true });
+  assert.equal(mensagemPadronizadaDoTurno(traceId), null, 'a nova marcação deu certo: o dia velho não pode sair');
+});
+
+test('cancelar: só a pergunta, ou a franquia recusando, NÃO apaga a marcação do turno; cancelamento CONFIRMADO apaga', async () => {
+  atual = unidade();
+  temConsulta = true;
+  const cancelar = () => buildCancelarConsulta({ unit: atual, recorder }) as unknown as Func;
+  registrarConfirmacaoDoTurno(traceId, 'marcada neste turno');
+  assert.match(await cancelar().func({ leadId: 1 }), /AINDA NÃO CANCELEI/);
+  assert.equal(mensagemPadronizadaDoTurno(traceId), 'marcada neste turno', 'só perguntou');
+  cancelaDa = false;
+  assert.match(await cancelar().func({ leadId: 1, confirmado: true }), /Não consegui cancelar/);
+  assert.equal(mensagemPadronizadaDoTurno(traceId), 'marcada neste turno', 'a franquia recusou: a consulta segue marcada');
+  cancelaDa = true;
+  assert.match(await cancelar().func({ leadId: 1, confirmado: true }), /cancelada/);
+  assert.equal(mensagemPadronizadaDoTurno(traceId), null, 'cancelou de verdade: o dia velho não pode sair');
 });
 
 test('o parâmetro valorCombinado só existe na ferramenta de unidade com modelo', () => {
@@ -244,27 +289,52 @@ test('o parâmetro valorCombinado só existe na ferramenta de unidade com modelo
   assert.equal('valorCombinado' in agendar(unidade({ confirmationTemplate: MODELO_TATUI, sinalPixCentavos: 5000 })).schema.shape, false);
 });
 
-test('o grafo só troca a resposta quando houve marcação NESTE turno (traceId), e relê sem consumir', () => {
-  const u = unidade();
-  assert.equal(confirmacaoPadraoDoTurno(u, 'turno-sem-marcacao'), null);
-  registrarConfirmacaoDoTurno('turno-x', { data: '2026-11-17', hora: '15:00', valorReais: 250 });
-  assert.ok(confirmacaoPadraoDoTurno(u, 'turno-x'));
-  assert.equal(confirmacaoPadraoDoTurno(u, 'turno-x'), confirmacaoPadraoDoTurno(u, 'turno-x'), 'idempotente: o nó pode rodar de novo no mesmo turno');
-  assert.equal(confirmacaoPadraoDoTurno(unidade({ confirmationTemplate: null }), 'turno-x'), null, 'outra unidade (sem modelo) nunca recebe');
+// ── (3) a rede de segurança do grafo e o cartão de chegada ─────────────────────────────────────────────────────
+
+test('REDE DE SEGURANÇA: modelo copiou → fica; não copiou → troca; AVISO URGENTE → o aviso fica e a mensagem vai DEPOIS (data, hora e endereço chegam)', () => {
+  const m = msgDe('250', '2026-11-17', '15:00');
+  assert.deepEqual(aplicarConfirmacaoNaSaida(m, m, false), { texto: m, aplicada: true, como: 'ja-estava' });
+  assert.deepEqual(aplicarConfirmacaoNaSaida(`Show!\n${m}`, m, true), { texto: `Show!\n\n${m}`, aplicada: true, como: 'anexada' }, 'urgente + já copiou: a mensagem aparece UMA vez');
+  // Cópia com sobra em volta (resumo, profissional, chave Pix) ou com o cercado «---» não passa: a resposta vira só a mensagem.
+  const comSobra = aplicarConfirmacaoNaSaida(`Perfeito! Seu profissional será X.\n${m}\nA chave Pix é 123.`, m, false);
+  assert.deepEqual(comSobra, { texto: m, aplicada: true, como: 'trocada' });
+  assert.deepEqual(aplicarConfirmacaoNaSaida(`---\n${m}\n---`, m, false), { texto: m, aplicada: true, como: 'trocada' }, 'o cercado «---» não chega ao paciente');
+  const urgCerca = aplicarConfirmacaoNaSaida(`Procure o pronto-socorro.\n---\n${m}\n---`, m, true);
+  assert.equal(urgCerca.texto, `Procure o pronto-socorro.\n\n${m}`);
+  assert.equal(urgCerca.texto.split(m).length - 1, 1);
+  assert.deepEqual(aplicarConfirmacaoNaSaida('Agendado ✔', m, false), { texto: m, aplicada: true, como: 'trocada' }, 'o caso do sênior: só «Agendado ✔»');
+  const aviso = 'Pelo que você descreveu, procure um pronto-socorro agora.';
+  const urgente = aplicarConfirmacaoNaSaida(aviso, m, true);
+  assert.equal(urgente.como, 'anexada');
+  assert.equal(urgente.texto, `${aviso}\n\n${m}`);
+  assert.ok(urgente.texto.startsWith(aviso) && urgente.texto.includes('Endereço: Rua Capitão Lisboa'), 'aviso de segurança primeiro, e a confirmação completa depois');
 });
 
-// ── (3) o prompt, o cartão de chegada e a ligação no grafo ──────────────────────────────────────────────────────
+test('CARTÃO DE CHEGADA: só some se a mensagem padronizada de fato foi ao paciente (rede de segurança aplicada)', () => {
+  const u = { clinicAddress: 'Rua X, 10', clinicMapUrl: 'https://maps.app.goo.gl/abc' };
+  assert.ok(legendaDoCartao(u, 'turno-sem-nada'), 'sem marcação padronizada: cartão como sempre');
+  assert.ok(legendaDoCartao(u), 'sem traceId: como sempre');
+  registrarConfirmacaoDoTurno('turno-cartao', msgDe('250'));
+  assert.equal(confirmacaoAplicadaNoTurno('turno-cartao'), false);
+  assert.ok(legendaDoCartao(u, 'turno-cartao'), 'registrada mas a troca NÃO aconteceu (aviso urgente sem copiar, recado fixo, passagem à equipe): o cartão SAI');
+  marcarConfirmacaoAplicada('turno-cartao');
+  assert.equal(legendaDoCartao(u, 'turno-cartao'), null, 'a mensagem foi ao paciente: sem cartão (seria «algo além disto»)');
+  esquecerConfirmacaoDoTurno('turno-cartao');
+  assert.ok(legendaDoCartao(u, 'turno-cartao'), 'cancelou/remarcou depois: cartão de sempre');
+});
 
-test('prompt: com modelo, a confirmação é SÓ o modelo; o formato de sempre sai', () => {
+// ── (4) o prompt e a regressão ─────────────────────────────────────────────────────────────────────────────────
+
+test('prompt: com modelo, a confirmação é SÓ o modelo; o formato de sempre fica só para remarcação e sessão', () => {
   const p = composeSystemPrompt({ unit: unidade() });
   assert.match(p, /QUANDO A AVALIAÇÃO FOR MARCADA COM SUCESSO, a confirmação tem UM modelo fixo/);
   assert.ok(p.includes('Agendado ✔\nAvaliação: *{dia e mês por extenso — ex.: 17 de novembro} às {hora — ex.: 15h ou 15h30}*\nValor: {valor combinado com o paciente — ex.: 250}$\nEndereço: Rua Capitão Lisboa, 475 - Centro - Tatuí'));
-  // o formato de sempre fica SÓ para remarcação e sessão (o código só troca a marcação nova da avaliação)
   assert.match(p, /QUANDO UMA REMARCAÇÃO OU SESSÃO FOR MARCADA COM SUCESSO \(nunca a avaliação nova/);
   assert.doesNotMatch(p, /QUANDO A CONSULTA FOR MARCADA COM SUCESSO, mande EXATAMENTE/);
+  assert.match(p, /valorCombinado[\s\S]*nas\s+fontes da unidade|valorCombinado/);
 });
 
-test('REGRESSÃO — sem modelo (ou modelo inutilizável): o prompt é o de sempre, e o cartão de chegada continua saindo', () => {
+test('REGRESSÃO — sem modelo (ou modelo inutilizável): o prompt é o de sempre', () => {
   const sempre = composeSystemPrompt({ unit: unidade({ confirmationTemplate: null }) });
   assert.match(sempre, /QUANDO A CONSULTA FOR MARCADA COM SUCESSO, mande EXATAMENTE este formato/);
   assert.match(sempre, /✅ Agendamento confirmado, \{primeiro nome\}!/);
@@ -273,31 +343,19 @@ test('REGRESSÃO — sem modelo (ou modelo inutilizável): o prompt é o de semp
     assert.equal(composeSystemPrompt({ unit: unidade({ confirmationTemplate: t }) }), sempre, `modelo inutilizável «${t}» não muda nada`);
   }
   assert.equal(composeSystemPrompt({ unit: unidade({ confirmationTemplate: undefined }) }), sempre);
-  // sinal por Pix e taxa de reserva: o modelo nem vale
   const comSinal = (t: string | null) => composeSystemPrompt({ unit: unidade({ confirmationTemplate: t, sinalPixCentavos: 5000 }) });
-  assert.equal(comSinal(MODELO_TATUI), comSinal(null));
-
-  const endereco = { clinicAddress: 'Rua X, 10', clinicMapUrl: 'https://maps.app.goo.gl/abc' };
-  assert.ok(legendaDoCartao({ ...endereco, confirmationTemplate: null }), 'sem modelo: cartão como sempre');
-  assert.equal(legendaDoCartao({ ...endereco }), legendaDoCartao({ ...endereco, confirmationTemplate: null }));
+  assert.equal(comSinal(MODELO_TATUI), comSinal(null), 'sinal por Pix: o modelo nem vale');
 });
 
-test('com modelo USADO neste turno o cartão de chegada (foto + endereço + «chega 15 minutos antes») NÃO sai: seria «algo além disto»', () => {
-  const u = { clinicAddress: 'Rua X, 10', clinicMapUrl: 'https://maps.app.goo.gl/abc', confirmationTemplate: MODELO_TATUI };
-  assert.ok(legendaDoCartao(u, 'turno-sem-modelo'), 'turno em que o modelo não foi usado (remarcação, sessão): o cartão de sempre');
-  registrarConfirmacaoDoTurno('turno-do-cartao', { data: '2026-11-17', hora: '15:00', valorReais: 250 });
-  assert.equal(legendaDoCartao(u, 'turno-do-cartao'), null);
-  esquecerConfirmacaoDoTurno('turno-do-cartao');
-  assert.ok(legendaDoCartao(u, 'turno-do-cartao'), 'cancelou/remarcou depois: a marcação do turno foi esquecida');
-});
-
-test('ligação no código: o grafo (Kommo) e a Sofia do Chatwoot trocam a resposta pelo modelo', () => {
+test('ligação no código: o grafo (Kommo) e a Sofia do Chatwoot usam a mensagem registrada; passagem à equipe e recado fixo não são trocados', () => {
   const graph = readFileSync(new URL('./graph.ts', import.meta.url), 'utf8');
-  assert.match(graph, /const confirmacaoFixa = confirmacaoPadraoDoTurno\(unit, recorder\.traceId\);/);
-  assert.match(graph, /response\.content = confirmacaoFixa;\s+guard\.text = confirmacaoFixa;/);
-  assert.match(graph, /!passouPorSinal && !respostaFixa && !candidatoNoTurno/, 'aviso urgente e recados fixos do código não são trocados');
+  assert.match(graph, /const mensagemPadrao = mensagemPadronizadaDoTurno\(recorder\.traceId\);/);
+  assert.match(graph, /if \(mensagemPadrao && !respostaFixa && !candidatoNoTurno && response\.content !== FALLBACK_LOOP_GUARDRAIL\)/);
+  assert.match(graph, /aplicarConfirmacaoNaSaida\(guard\.text, mensagemPadrao, passouPorSinal\)/);
+  assert.match(graph, /guard\.text = saida\.texto;/);
   const chatwoot = readFileSync(new URL('../lib/chatwoot-sofia.ts', import.meta.url), 'utf8');
-  assert.match(chatwoot, /confirmacaoPadraoDoTurno\(p\.unit, recorder\.traceId\) \?\?/);
+  assert.match(chatwoot, /estado\.passouParaEquipe \? null : mensagemPadronizadaDoTurno\(recorder\.traceId\)/);
+  assert.match(chatwoot, /legendaDoCartao\(p\.unit, recorder\.traceId\)/);
 });
 
 test('o script SQL (ops/sql) grava os modelos que o teste prova: a mensagem final de Salto e de Tatuí sai no padrão da Dra. Luana', () => {
@@ -312,6 +370,5 @@ test('o script SQL (ops/sql) grava os modelos que o teste prova: a mensagem fina
       msg,
       `Agendado ✔\nAvaliação: *17 de novembro às 15h*\nValor: 250$\nEndereço: ${endereco}\n\nEnviaremos uma mensagem de confirmação do seu horário, obrigada!`,
     );
-    console.log(`\n--- ${slug} ---\n${msg}\n`);
   }
 });

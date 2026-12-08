@@ -13,7 +13,7 @@ import { logger } from './logger.js';
 import type { TraceRecorder } from '../agent/trace-recorder.js';
 import { chatSemSessao, enviarMensagemDeChat, SessaoWebMorta } from '../services/kommo-chat.service.js';
 import { PASSO_SESSAO_MORTA } from './sessao-web-freio.js';
-import { confirmacaoDoTurno, modeloDaConfirmacao } from '../agent/confirmacao-padrao.js';
+import { confirmacaoAplicadaNoTurno } from '../agent/confirmacao-padrao.js';
 
 const marcados = new Map<string, number>();
 const TTL_MS = 10 * 60_000;
@@ -45,14 +45,11 @@ export function agendaMexidaNoTurno(traceId: string): boolean {
   return em !== undefined && Date.now() - em <= TTL_MS;
 }
 
-export function legendaDoCartao(
-  unit: Pick<Unit, 'clinicAddress' | 'clinicMapUrl'> & { confirmationTemplate?: string | null },
-  traceId?: string,
-): string | null {
-  // Unidade com modelo fixo de confirmação (Salto, Tatuí) e a avaliação foi marcada NESTE turno pelo modelo: a mensagem é SÓ o modelo — «sem nada
-  // além disto». O cartão (foto, endereço, mapa, «chega 15 minutos antes») seria uma segunda mensagem; o endereço já vai no próprio modelo.
-  // Remarcação, sessão e unidade sem modelo: o cartão de sempre.
-  if (traceId && modeloDaConfirmacao(unit) && confirmacaoDoTurno(traceId)) return null;
+export function legendaDoCartao(unit: Pick<Unit, 'clinicAddress' | 'clinicMapUrl'>, traceId?: string): string | null {
+  // A confirmação padronizada da unidade (Salto, Tatuí) FOI ao paciente neste turno: ela é SÓ o modelo — «sem nada além disto». O cartão (foto, endereço, mapa,
+  // «chega 15 minutos antes») seria uma segunda mensagem; o endereço já vai no próprio modelo. Só some se a troca de fato aconteceu: turno de aviso urgente sem
+  // a mensagem, recado fixo do código, remarcação, sessão e unidade sem modelo mandam o cartão de sempre.
+  if (traceId && confirmacaoAplicadaNoTurno(traceId)) return null;
   const endereco = (unit.clinicAddress ?? '').trim();
   const mapa = (unit.clinicMapUrl ?? '').trim();
   if (!endereco && !mapa) return null;

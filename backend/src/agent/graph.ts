@@ -82,7 +82,7 @@ import {
 } from './horario-oferecido.js';
 import { empurraHorario, pacienteEncerrou, semEmpurrarHorario } from './paciente-encerrou.js';
 import { falaDoPacienteNoTurno, instrucaoSemObjecao, objecaoInventada, semASonda } from './objecao-inventada.js';
-import { confirmacaoPadraoDoTurno } from './confirmacao-padrao.js';
+import { aplicarConfirmacaoNaSaida, marcarConfirmacaoAplicada, mensagemPadronizadaDoTurno } from './confirmacao-padrao.js';
 import { adiouConfirmacao, confirmacaoAdiadaEstado, travarAgendamentoAdiado, type TurnoDaConfirmacao } from './confirmacao-adiada.js';
 
 const FALLBACK_LOOP_GUARDRAIL =
@@ -2104,19 +2104,27 @@ export async function buildAgentGraph(
         }
       }
 
-      // Modelo fixo de confirmação da unidade (Salto, Tatuí): marcou a avaliação neste turno → a resposta INTEIRA é o modelo, montado pelo código com o
-      // dia, a hora e o valor que a ferramenta gravou. Fica depois do guardrail e de todas as reescritas: nada mexe nele. Unidade sem modelo: null, nada muda.
-      const confirmacaoFixa = confirmacaoPadraoDoTurno(unit, recorder.traceId);
-      // Turno de aviso urgente (`passouPorSinal`) e respostas fixas do código (comprovante, mídia sem leitura, candidato) NÃO são trocados: o aviso de segurança vem antes.
-      if (confirmacaoFixa && confirmacaoFixa !== guard.text && !passouPorSinal && !respostaFixa && !candidatoNoTurno) {
-        await recorder.step({
-          kind: 'THINKING',
-          title: '📝 Confirmação padronizada da unidade: o texto do modelo de linguagem foi trocado pelo modelo fixo',
-          payload: { original: guard.text, final: confirmacaoFixa },
-        });
-        textoDoCodigo = true;
-        response.content = confirmacaoFixa;
-        guard.text = confirmacaoFixa;
+      // Modelo fixo de confirmação da unidade (Salto, Tatuí): REDE DE SEGURANÇA. A ferramenta agendar_consulta já montou a mensagem e mandou o modelo copiá-la;
+      // aqui, se ele não copiou, a resposta é trocada por ela (ou, no turno de aviso urgente, a mensagem vai DEPOIS do aviso, sem apagá-lo). A decisão de haver modelo
+      // foi da ferramenta (que leu o banco), não da `unit` em cache: sem mensagem registrada neste turno nada muda. Recados fixos do código (comprovante, mídia sem
+      // leitura, candidato) não são trocados — e aí o cartão de chegada sai como sempre, porque a mensagem NÃO foi ao paciente.
+      const mensagemPadrao = mensagemPadronizadaDoTurno(recorder.traceId);
+      if (mensagemPadrao && !respostaFixa && !candidatoNoTurno && response.content !== FALLBACK_LOOP_GUARDRAIL) {
+        const saida = aplicarConfirmacaoNaSaida(guard.text, mensagemPadrao, passouPorSinal);
+        marcarConfirmacaoAplicada(recorder.traceId);
+        if (saida.como !== 'ja-estava') {
+          await recorder.step({
+            kind: 'THINKING',
+            title:
+              saida.como === 'anexada'
+                ? '📝 Confirmação padronizada: turno de aviso urgente — o aviso ficou e a mensagem do modelo fixo foi anexada depois'
+                : '📝 Confirmação padronizada da unidade: o texto do modelo de linguagem foi trocado pela mensagem montada',
+            payload: { original: guard.text, final: saida.texto },
+          });
+          textoDoCodigo = true;
+          response.content = saida.texto;
+          guard.text = saida.texto;
+        }
       }
 
       if (kommoClient && unit.collectNameEnabled && userMessage && state.leadId) {
