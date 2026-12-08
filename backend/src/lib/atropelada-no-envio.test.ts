@@ -14,6 +14,7 @@ import {
   turnoConfirmouAlgo,
   turnoMudouEtapa,
   alertaAcordadoNoEnvio,
+  FOLGA_DO_HORARIO_MS,
   FERRAMENTAS_QUE_MUDAM_ETAPA,
   TITULO_SECO_NO_ENVIO,
   TITULO_SEGURADA_NO_ENVIO,
@@ -26,6 +27,7 @@ import { guardarPixDoTurno, pixDoSinalDoTurno, turnoTemPixPendente } from '../ag
 import { automacaoPorId, verificarCatalogo } from './automacoes.js';
 import { _limparReplyGap, devolverReplyGap, enforceReplyGap } from './reply-gate.js';
 import { SO_NO_KOMMO } from './robos-automacoes.js';
+import { ESPERA_MS, SWEEP_MS } from './sem-resposta-worker.js';
 
 const unit = { id: 'u1', slug: 'doutor-hernia-teste', kommoSubdomain: 'testedoutorhernia' };
 const INICIO = 1_000_000;
@@ -366,12 +368,13 @@ const SP = { spineTimezone: 'America/Sao_Paulo' };
 /** Horário de Brasília → instante (ms). 2026-12-09 é quarta-feira, sem feriado. */
 const sp = (hhmm: string, dia = '2026-12-09') => Date.parse(`${dia}T${hhmm}:00-03:00`);
 
-test('rede acordada = agora E daqui a 5 min dentro do horário de atendimento (8h–20h, dias de agenda, sem feriado)', () => {
+test('rede acordada = agora E daqui a 6 min (espera + varredura do alerta) dentro do horário de atendimento (8h–20h, dias de agenda, sem feriado)', () => {
   assert.equal(alertaAcordadoNoEnvio(SP as never, sp('10:00')), true);
   assert.equal(alertaAcordadoNoEnvio(SP as never, sp('08:00')), true, 'abre às 8h');
   assert.equal(alertaAcordadoNoEnvio(SP as never, sp('07:59')), false, 'ainda fechado');
-  assert.equal(alertaAcordadoNoEnvio(SP as never, sp('19:54')), true, 'a 19:59 o alerta ainda roda');
-  assert.equal(alertaAcordadoNoEnvio(SP as never, sp('19:55')), false, 'a folga de 5 min: o alerta que dispararia 20:00 já não roda');
+  assert.equal(alertaAcordadoNoEnvio(SP as never, sp('19:53')), true, 'às 19:59 o alerta ainda roda');
+  assert.equal(alertaAcordadoNoEnvio(SP as never, sp('19:54')), false, 'o alerta espera 5 min e varre a cada 1 min: o que dispararia às 20:00 já não roda');
+  assert.equal(alertaAcordadoNoEnvio(SP as never, sp('19:55')), false);
   assert.equal(alertaAcordadoNoEnvio(SP as never, sp('19:58')), false);
   assert.equal(alertaAcordadoNoEnvio(SP as never, sp('21:30')), false);
   assert.equal(alertaAcordadoNoEnvio(SP as never, sp('10:00', '2026-12-06')), false, 'domingo: fora dos dias de agenda');
@@ -379,8 +382,9 @@ test('rede acordada = agora E daqui a 5 min dentro do horário de atendimento (8
   // o horário da agenda da unidade manda quando é mais curto que 8h–20h
   const ate18 = { ...SP, spineAgendaStart: '09:00', spineAgendaEnd: '18:00' };
   assert.equal(alertaAcordadoNoEnvio(ate18 as never, sp('08:30')), false);
-  assert.equal(alertaAcordadoNoEnvio(ate18 as never, sp('17:54')), true);
-  assert.equal(alertaAcordadoNoEnvio(ate18 as never, sp('17:56')), false);
+  assert.equal(alertaAcordadoNoEnvio(ate18 as never, sp('17:53')), true);
+  assert.equal(alertaAcordadoNoEnvio(ate18 as never, sp('17:54')), false);
+  assert.equal(FOLGA_DO_HORARIO_MS, ESPERA_MS + SWEEP_MS, 'a folga acompanha a espera e a varredura do alerta (não é número solto)');
 });
 
 test('fora do horário do alerta a chave ligada NÃO segura (volta ao comportamento de hoje); dentro, segura', async () => {
@@ -635,4 +639,13 @@ test('no controller a conferência vem DEPOIS da espera, do intervalo mínimo e 
   const depoisDoAudio = i("await conferirAtropelada('depois_do_audio', true)", voz);
   const texto = i('await deliver(reply)', depoisDoAudio);
   assert.ok(voz < depoisDoAudio && depoisDoAudio < texto, 'depois do áudio e antes do texto');
+});
+
+test('a 2ª conferência do turno (depois do áudio) não zera nem soma a contagem que a 1ª fez', async () => {
+  const registro = { gravou: false };
+  await conferencia({ estado: 'seco', registro }); // «seguraria»: conta 1
+  await conferencia({ estado: 'seco', registro, momento: 'depois_do_audio', audioTentado: true }); // «audio_tentado»: sai, mas já é o mesmo turno
+  const passos: Array<{ title: string; payload?: unknown }> = [];
+  await conferencia({ estado: 'seco', passos }); // o turno seguinte
+  assert.equal((passos[0].payload as { seguidasAntes: number }).seguidasAntes, 1);
 });

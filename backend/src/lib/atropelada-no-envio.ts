@@ -20,9 +20,9 @@
  *    o texto diria «ele não leu nada»). Por isso a conferência «depois do áudio» só REGISTRA, nunca segura;
  *  - o turno MUDA A ETAPA do cartão (handoff automático, `mover_etapa`, `mover_funil`, `fechar_lead`, `marcar_nao_paciente`): a etapa muda na hora, mesmo com a resposta presa, e o turno
  *    seguinte poderia ser pulado pela etapa nova (o paciente ficaria sem resposta);
- *  - a unidade não tem a rede de segurança ligada E acordada (`alerta-sem-resposta` ligado, dentro do horário de atendimento — `dentroDoHorario` agora e daqui a 5 min): a resposta segurada
+ *  - a unidade não tem a rede de segurança ligada E acordada (`alerta-sem-resposta` ligado, dentro do horário de atendimento — `dentroDoHorario` agora e daqui a 6 min): a resposta segurada
  *    vive só na memória e depende de o turno seguinte enviar algo; se ele for pulado (pausa, fora do horário) ou falhar, só o alerta «paciente sem resposta» avisa a recepção — e ele só roda
- *    no horário de atendimento e só dispara 5 min depois da mensagem (medido: 29% das seguradas de 30 dias caíram fora desse horário);
+ *    no horário de atendimento e só dispara 5 min depois da mensagem (varredura de 60 s: até 6 min) (medido: 29% das seguradas de 30 dias caíram fora desse horário; a folga é espera do alerta + varredura = 6 min);
  *  - já foram `MAX_SEGURADAS_SEGUIDAS` respostas seguradas seguidas a este paciente (a janela agora vai além de 30 s: quem digita devagar não fica sem resposta). Qualquer resposta que SAI zera a sequência.
  *
  * O SECO conta como a chave ligada contaria (mesma decisão, mesma contagem de seguidas, em contagem separada da ligada), sem segurar nada: «seguraria» = a chave ligada seguraria.
@@ -33,7 +33,7 @@ import { logger } from './logger.js';
 import { segurarRespostaAtropelada } from './pausa-propria.js';
 import { chegadaDaPrimeiraPendente } from './agent-coalescer.js';
 import { ferramentasChamadas } from './cadastro-na-franquia.js';
-import { estadoDoAlertaSemResposta } from './sem-resposta-worker.js';
+import { ESPERA_MS, estadoDoAlertaSemResposta, SWEEP_MS } from './sem-resposta-worker.js';
 import { dentroDoHorario } from './sla-alert-worker.js';
 import { guardarRespostaSegurada, marcarNaoEntregue } from '../agent/entrega-falha.js';
 
@@ -118,12 +118,16 @@ export function turnoMudouEtapa(mensagens: unknown): boolean {
   return ferramentasDoTurno(mensagens).some((n) => FERRAMENTAS_QUE_MUDAM_ETAPA.has(n));
 }
 
-/** Folga antes de o alerta «paciente sem resposta» fechar: ele só dispara 5 min depois da mensagem, então uma resposta segurada perto das 20h cairia fora do horário. */
-export const FOLGA_DO_HORARIO_MS = 5 * 60_000;
+/**
+ * Folga antes de o alerta «paciente sem resposta» fechar. Ele espera `ESPERA_MS` (5 min) da mensagem e só olha a cada `SWEEP_MS` (60 s), então pode disparar até 6 min depois:
+ * uma resposta segurada às 19:54:50 só seria alertada em ~20:00:10, já fora do horário. (O pedido do sênior era 5 min; os 60 s da varredura entram porque o review achou o furo.)
+ */
+export const FOLGA_DO_HORARIO_MS = ESPERA_MS + SWEEP_MS;
 
-/** O alerta «paciente sem resposta» ainda estaria acordado daqui a 5 min? (agora E agora+5 min dentro do horário de atendimento da unidade) */
-export function alertaAcordadoNoEnvio(unit: Parameters<typeof dentroDoHorario>[0], agora: number): boolean {
-  return dentroDoHorario(unit, new Date(agora)) && dentroDoHorario(unit, new Date(agora + FOLGA_DO_HORARIO_MS));
+/** O alerta «paciente sem resposta» ainda estaria acordado quando ele pudesse disparar? (agora E agora+folga dentro do horário de atendimento da unidade) */
+export function alertaAcordadoNoEnvio(unit: Partial<Pick<Unit, 'spineTimezone' | 'spineAgendaDays' | 'spineAgendaStart' | 'spineAgendaEnd'>>, agora: number): boolean {
+  // `dentroDoHorario` lê só estes quatro campos (ausentes valem o padrão 8h–20h, segunda a sexta).
+  return dentroDoHorario(unit as Unit, new Date(agora)) && dentroDoHorario(unit as Unit, new Date(agora + FOLGA_DO_HORARIO_MS));
 }
 
 export interface PassoDoEnvio {
@@ -198,7 +202,7 @@ export function decidirNoEnvio(a: EntradaDaDecisao): DecisaoNoEnvio {
     return naoSegura('sem_rede_de_seguranca', 'a unidade não tem o alerta «paciente sem resposta» ligado: se o turno seguinte não enviar nada, ninguém seria avisado');
   }
   if (!a.noHorarioDoAlerta) {
-    return naoSegura('fora_do_horario_do_alerta', 'fora do horário do alerta «paciente sem resposta» (ou a menos de 5 min de ele fechar): se o turno seguinte não enviar nada, ninguém seria avisado');
+    return naoSegura('fora_do_horario_do_alerta', 'fora do horário do alerta «paciente sem resposta» (ou a menos de 6 min de ele fechar): se o turno seguinte não enviar nada, ninguém seria avisado');
   }
   if ((a.seguidasAntes ?? 0) >= MAX_SEGURADAS_SEGUIDAS) {
     return {
@@ -244,7 +248,7 @@ export interface ConferenciaNoEnvio {
   audioTentado?: boolean;
   recorder: { step(p: { kind: 'THINKING'; title: string; payload?: unknown }): Promise<unknown> };
   /** Um por turno, compartilhado entre as duas conferências: o passo é gravado uma vez só (a contagem do seco não infla), a contagem de seguidas só mexe uma vez e o teto vale para o turno todo. */
-  registro?: { gravou: boolean; liberadaPeloTeto?: boolean };
+  registro?: { gravou: boolean; liberadaPeloTeto?: boolean; contou?: boolean };
   /** Trocáveis no teste. */
   estado?: Estado;
   redeDeSeguranca?: boolean;
@@ -280,14 +284,15 @@ export async function conferirNoInstanteDoEnvio(c: ConferenciaNoEnvio): Promise<
       audioTentado: c.audioTentado,
       // Rede = o alerta ligado E acordado (horário de atendimento, com folga de 5 min antes de fechar). Só se lê com mensagem nova na fila.
       redeDeSeguranca: chegada === null ? false : c.redeDeSeguranca ?? estadoDoAlertaSemResposta(c.unit.slug) === 'ligado',
-      noHorarioDoAlerta: chegada === null ? false : c.noHorarioDoAlerta ?? alertaAcordadoNoEnvio(c.unit as Unit, agora),
+      noHorarioDoAlerta: chegada === null ? false : c.noHorarioDoAlerta ?? alertaAcordadoNoEnvio(c.unit, agora),
       seguidasAntes: seguradasSeguidas(estado, c.unit.id, c.leadId, agora),
       reply: c.reply,
       mensagemId,
       agora,
     });
-    // A contagem de seguidas mexe uma vez por turno (na 1ª conferência que gravou); vale para a chave ligada E para o seco (cada uma na sua conta).
-    const contaDoTurno = !c.registro?.gravou;
+    // A contagem de seguidas mexe uma vez por turno (na 1ª conferência do turno; sem `registro` cada chamada conta); vale para a chave ligada E para o seco (cada uma na sua conta).
+    const contaDoTurno = !c.registro?.contou;
+    if (c.registro) c.registro.contou = true;
     if (d.acao === 'segurar') {
       // O passo vem ANTES de a resposta ficar presa: é dele que a recuperação do start restaura a resposta se o processo morrer. Se ele não gravar, NÃO segura.
       await c.recorder.step(d.passo!);

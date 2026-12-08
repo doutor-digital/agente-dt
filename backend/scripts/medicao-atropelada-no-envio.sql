@@ -24,14 +24,14 @@ from d join units u on u.id=d.unit_id group by 1 order by 3 desc;
 select (select slug from units where id=t.unit_id) slug,
  count(*) filter (where s.title like '🧪 resposta-atropelada-no-envio%') seguraria,
  percentile_cont(0.5) within group (order by (s.payload->>'atrasoMs')::numeric) filter (where s.title like '🧪 resposta-atropelada-no-envio%') mediana_ms,
- count(*) filter (where s.title like '🧷 Resposta NÃO segurada no envio%') nao_seguraria
+ count(*) filter (where s.title like '🧷 Resposta NÃO segurada no envio%' and s.payload->>'estado'='seco') nao_seguraria_seco
 from execution_steps s join execution_traces t on t.id=s.trace_id
 where s.created_at>=now() at time zone 'utc' - interval '7 days'
   and (s.title like '🧪 resposta-atropelada-no-envio%' or s.title like '🧷 Resposta NÃO segurada no envio%')
 group by 1 order by 2 desc;
 
 -- 3) Motivos de «não segurada» e as respostas seguradas (antigas + no envio), com a chave ligada ou no papel.
-select left(title, 38) tipo, payload->>'estado' estado, payload->>'motivo' motivo, count(*)
+select case when title like '⏭%' then 'segurada' else 'nao_segurada' end tipo, payload->>'estado' estado, payload->>'motivo' motivo, count(*)
 from execution_steps
 where created_at>=now() at time zone 'utc' - interval '7 days'
   and (title like '⏭ Resposta segurada%' or title like '🧷 Resposta NÃO segurada no envio%')
@@ -40,7 +40,9 @@ group by 1,2,3 order by 4 desc;
 -- 4) CADA «seguraria» do seco cruzado com «o turno seguinte entregou em até 10 min?».
 --    Turno seguinte = o próximo trace do MESMO cartão (unit_id pode ser nulo: compara com `is not distinct from`).
 --    entregou_10min = false  => com a chave ligada o paciente ficaria sem resposta (é o número que decide se dá para ligar).
---    prox_status/prox_decisao separam «a equipe assumiu / a Sofia pausou» (prox_pulado) de «a Sofia calou» (prox_sem_envio sem pulo).
+--    prox_status/prox_decisao separam «a equipe assumiu / a Sofia pausou» (prox_pulado) de «a Sofia calou».
+--    O «próximo trace» do cartão pode ser outro tipo de execução (régua, cutucada): por isso `qualquer_entrega_10min` olha QUALQUER resposta entregue
+--    ao cartão no período, sem depender de qual trace foi (o número mais seguro para decidir; a diferença entre os dois mostra o viés).
 with sg as (
   select s.id step_id, s.created_at seguraria_em, t.id trace_id, t.unit_id, t.lead_id, t.created_at trace_em,
          (s.payload->>'atrasoMs')::numeric atraso_ms, (s.payload->>'seguidasAntes')::int seguidas_antes
@@ -62,7 +64,11 @@ select (select slug from units where id=seg.unit_id) slug, seg.lead_id, seg.segu
  exists (select 1 from execution_steps e where e.trace_id=seg.prox_trace
           and ((e.title like 'Resposta entregue ao paciente via%' and strpos(e.title,'lead_note')=0) or e.title like '🔊 Resposta enviada em áudio%')
           and e.created_at < seg.seguraria_em + interval '10 minutes') entregou_10min,
- exists (select 1 from execution_steps e where e.trace_id=seg.prox_trace and (e.title ilike '%pulad%' or e.title ilike '%pausad%')) prox_pulado
+ exists (select 1 from execution_steps e where e.trace_id=seg.prox_trace and (e.title ilike '%pulad%' or e.title ilike '%pausad%')) prox_pulado,
+ exists (select 1 from execution_steps e join execution_traces t3 on t3.id=e.trace_id
+          where t3.lead_id=seg.lead_id and t3.unit_id is not distinct from seg.unit_id
+            and ((e.title like 'Resposta entregue ao paciente via%' and strpos(e.title,'lead_note')=0) or e.title like '🔊 Resposta enviada em áudio%')
+            and e.trace_id<>seg.trace_id and e.created_at>seg.seguraria_em and e.created_at<seg.seguraria_em + interval '10 minutes') qualquer_entrega_10min
 from seg order by seg.seguraria_em;
 
 -- 4b) O mesmo, resumido por unidade (quantos «seguraria» teriam ficado sem resposta em 10 min e por quê).
@@ -83,14 +89,19 @@ with sg as (
    exists (select 1 from execution_steps e where e.trace_id=seg.prox_trace
             and ((e.title like 'Resposta entregue ao paciente via%' and strpos(e.title,'lead_note')=0) or e.title like '🔊 Resposta enviada em áudio%')
             and e.created_at < seg.seguraria_em + interval '10 minutes') entregou,
-   exists (select 1 from execution_steps e where e.trace_id=seg.prox_trace and (e.title ilike '%pulad%' or e.title ilike '%pausad%')) pulado
+   exists (select 1 from execution_steps e where e.trace_id=seg.prox_trace and (e.title ilike '%pulad%' or e.title ilike '%pausad%')) pulado,
+   exists (select 1 from execution_steps e join execution_traces t3 on t3.id=e.trace_id
+            where t3.lead_id=seg.lead_id and t3.unit_id is not distinct from seg.unit_id
+              and ((e.title like 'Resposta entregue ao paciente via%' and strpos(e.title,'lead_note')=0) or e.title like '🔊 Resposta enviada em áudio%')
+              and e.trace_id<>seg.trace_id and e.created_at>seg.seguraria_em and e.created_at<seg.seguraria_em + interval '10 minutes') qualquer
   from seg
 )
 select (select slug from units where id=r.unit_id) slug, count(*) seguraria,
  count(*) filter (where prox_trace is null) sem_proximo_turno,
  count(*) filter (where prox_trace is not null and entregou) seguinte_entregou_10min,
  count(*) filter (where prox_trace is not null and not entregou and pulado) seguinte_pulado,
- count(*) filter (where prox_trace is not null and not entregou and not pulado) seguinte_calou
+ count(*) filter (where prox_trace is not null and not entregou and not pulado) seguinte_calou,
+ count(*) filter (where not qualquer) sem_nenhuma_entrega_10min
 from r group by 1 order by 2 desc;
 
 -- 5) Silêncio com a chave LIGADA (a falha que não pode acontecer): resposta segurada no envio sem nenhuma resposta entregue ao paciente depois, em 10 min.
