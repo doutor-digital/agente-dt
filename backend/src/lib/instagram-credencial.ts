@@ -10,6 +10,7 @@
  * O token nunca é logado nem devolvido: quem chama só o repassa para `instagram-graph.ts`, que o manda no cabeçalho Authorization.
  */
 import { PrismaClient } from '@prisma/client';
+import type { LinhaBruta } from './relatorio-leads.js';
 
 export interface CanalInstagram {
   instagramId: string;
@@ -34,6 +35,10 @@ export interface LeitorDoCrm {
   canaisDaConta(conta: number): Promise<CanalInstagram[]>;
   /** Os modelos enviados pelo CRM da conta entre `desde` (inclusive) e `ate` (exclusive), em UTC: pela função `metricas_modelos_dia` (só agregados, nunca texto nem telefone). */
   modelosDaConta?(conta: number, desde: Date, ate: Date): Promise<LinhaDeModeloDoCrm[]>;
+  /** Tela «Relatórios»: as conversas que nasceram entre os DIAS `de` e `ate` (inclusive, dia de Belém, `YYYY-MM-DD`), pela função `relatorio_leads` (SÓ leitura; mais velha que 20.001 linhas é cortada). */
+  leadsDaConta?(conta: number, de: string, ate: string): Promise<LinhaBruta[]>;
+  /** O dia (Belém, `YYYY-MM-DD`) da conversa mais antiga das caixas que contam; `null` = a conta não tem conversa. Pela função `relatorio_leads_inicio`. */
+  inicioDaConta?(conta: number): Promise<string | null>;
 }
 
 export type CredencialInstagram =
@@ -72,6 +77,20 @@ export function leitorDoCrmDoAmbiente(e: NodeJS.ProcessEnv = process.env): Leito
       const linhas = await cliente.$queryRaw<Array<{ dia: Date; modelo: string | null; idioma: string | null; status: number | null; saiu: boolean | null; n: bigint | number }>>`
         SELECT dia, modelo, idioma, status, saiu, n FROM metricas_modelos_dia(${conta}::integer, ${desde}::timestamp, ${ate}::timestamp)`;
       return linhas.filter((l) => !!l.modelo && l.status !== null).map((l) => ({ dia: l.dia.toISOString().slice(0, 10), modelo: String(l.modelo), idioma: l.idioma ?? '', status: Number(l.status), saiu: l.saiu !== false, n: Number(l.n) }));
+    },
+    async leadsDaConta(conta, de, ate) {
+      const linhas = await cliente.$queryRaw<
+        Array<{ id: number; t: string; u: string; nome: string | null; canal_id: number; canal_tipo: string; canal_nome: string | null; etapa: string | null; atendente: string | null; anuncio: boolean | null; kommo: boolean | null; kommo_criado_em: bigint | number | null; criada_em: bigint | number; anterior: boolean | null }>
+      >`SELECT id, t, u, nome, canal_id, canal_tipo, canal_nome, etapa, atendente, anuncio, kommo, kommo_criado_em, criada_em, anterior FROM relatorio_leads(${conta}::integer, ${de}::date, ${ate}::date)`;
+      return linhas.map((l) => ({
+        id: Number(l.id), t: String(l.t), u: String(l.u), nome: l.nome ?? '', canalId: Number(l.canal_id), canalTipo: String(l.canal_tipo), canalNome: l.canal_nome ?? '',
+        etapa: l.etapa ?? null, atendente: l.atendente ?? null, anuncio: l.anuncio === true, kommo: l.kommo === true,
+        kommoCriadoEm: l.kommo_criado_em === null ? null : Number(l.kommo_criado_em), criadaEm: Number(l.criada_em), anterior: l.anterior === true,
+      }));
+    },
+    async inicioDaConta(conta) {
+      const r = await cliente.$queryRaw<Array<{ d: string | null }>>`SELECT relatorio_leads_inicio(${conta}::integer) AS d`;
+      return r[0]?.d ?? null;
     },
   };
   return leitorDoAmbiente;
