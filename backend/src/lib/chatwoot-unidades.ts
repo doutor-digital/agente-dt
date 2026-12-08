@@ -251,8 +251,11 @@ export function aplicarConfigs(lista: readonly ConfigChatwootUnidade[]): void {
       const liberadas = Array.isArray(cx.automacoes) ? new Set(cx.automacoes.map(String)) : null;
       if (liberadas) listaDaCaixa[cx.id] = liberadas;
       else caixasRegua[cx.id] = c.slug;
-      if (c.gerenteId) gerenteDaCaixa[cx.id] = c.gerenteId;
-      if (c.metaAgendamentosDia) metaPorCaixa[cx.id] = c.metaAgendamentosDia;
+      // gerente e meta de agendamentos são da UNIDADE: a caixa com lista (o 0153) não os herda, senão o painel «Hoje» somaria a meta duas vezes
+      if (!liberadas) {
+        if (c.gerenteId) gerenteDaCaixa[cx.id] = c.gerenteId;
+        if (c.metaAgendamentosDia) metaPorCaixa[cx.id] = c.metaAgendamentosDia;
+      }
       if (cx.tipo === 'cloud') {
         if (!liberadas) caixasCloud.add(cx.id);
         // a WABA da CAIXA (o 0153 é de outra WABA que o 5883): o CAPI desta caixa sai por ela, nunca pela da unidade
@@ -304,6 +307,13 @@ export function automacaoNaCaixa(caixa: number, id: string): boolean {
   if (!caixasTodas[caixa]) return false;
   const lista = listaDaCaixa[caixa];
   return !lista || lista.has(id);
+}
+
+/** As caixas COM lista de automações e o que cada uma roda (ids em ordem): o que o servidor tem carregado agora. É o que o log de «caixas carregadas» e o `aplicar` do script conferem. */
+export function listasDasCaixas(): Record<number, string[]> {
+  const o: Record<number, string[]> = {};
+  for (const [cx, l] of Object.entries(listaDaCaixa)) o[Number(cx)] = [...l].sort();
+  return o;
 }
 
 /** A lista de automações da caixa; null = a caixa roda tudo (sem lista). */

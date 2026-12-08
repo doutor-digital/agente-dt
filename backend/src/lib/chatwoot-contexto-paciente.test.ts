@@ -439,3 +439,46 @@ test('portasReais: chave desligada não chama o Chatwoot; só no papel lê e NÃ
     else process.env.CHATWOOT_CONTEXTO_PACIENTE_SLUGS = salvo;
   }
 });
+
+// ── o «só no papel» nunca atrasa a resposta; desligado não chama nada ────────────────────────────
+
+test('rodada: contexto em SECO não espera (um cálculo lento não atrasa a Sofia), joga o resultado fora e só loga a falha', async () => {
+  let soltar!: (v: string) => void;
+  let chamou = 0;
+  const r = portasDaRodada(undefined);
+  r.p.estadoDoContexto = () => 'seco';
+  r.p.contextoDoPaciente = (_a) => {
+    chamou++;
+    return new Promise<string | null>((resolve) => {
+      soltar = resolve; // só termina quando o teste mandar: um `await` na rodada travaria aqui
+    });
+  };
+  const desfecho = await Promise.race([rodarSofia(M, r.p, novaMemoriaDaIa()), new Promise<string>((res) => setTimeout(() => res('TRAVOU: esperou o contexto'), 2000))]);
+  assert.equal(desfecho, 'nota', 'a rodada terminou sem esperar o cálculo lento');
+  assert.equal(chamou, 1, 'o cálculo foi disparado (para medir o «só no papel»)');
+  assert.ok(!('contexto' in r.pedidos[0]!), 'o resultado do seco nunca chega à Sofia');
+  soltar('# bloco que o seco calculou e ninguém usa'); // termina depois: jogado fora, sem erro
+  await new Promise((res) => setImmediate(res));
+});
+
+test('rodada: contexto em SECO que lança (ou rejeita) não derruba nem atrasa a resposta', async () => {
+  for (const falha of [() => Promise.reject(new Error('Chatwoot caiu')), () => { throw new Error('síncrono'); }]) {
+    const r = portasDaRodada(undefined);
+    r.p.estadoDoContexto = () => 'seco';
+    r.p.contextoDoPaciente = falha as never;
+    assert.equal(await rodarSofia(M, r.p, novaMemoriaDaIa()), 'nota');
+    assert.ok(!('contexto' in r.pedidos[0]!));
+  }
+});
+
+test('rodada: contexto DESLIGADO não chama nada; LIGADO espera e entrega', async () => {
+  const desl = portasDaRodada(async () => 'x');
+  desl.p.estadoDoContexto = () => 'desligado';
+  await rodarSofia(M, desl.p, novaMemoriaDaIa());
+  assert.equal(desl.chamadas.length, 0, 'desligado: zero chamadas');
+  assert.ok(!('contexto' in desl.pedidos[0]!));
+  const lig = portasDaRodada(async () => '# bloco');
+  lig.p.estadoDoContexto = () => 'ligado';
+  await rodarSofia(M, lig.p, novaMemoriaDaIa());
+  assert.equal(lig.pedidos[0]!.contexto, '# bloco');
+});

@@ -2,7 +2,7 @@
  * CONTEXTO POR PACIENTE para a Sofia do CRM (pedido do João, 08/12/2026: «os bots não têm contexto, memória; muitas clínicas reclamaram»).
  *
  * Hoje a Sofia lê só as mensagens da conversa em que o paciente acabou de escrever. Quem já falou com a clínica por outro canal (o 5883, o
- * Instagram, o Facebook, o histórico antigo) ou veio do cadastro antigo do Kommo (etapa, motivo de não agendar, tratamento indicado) era tratado como
+ * histórico antigo; Instagram e Facebook só entrariam se houvesse caixa cadastrada para a unidade, e hoje não há) ou veio do cadastro antigo do Kommo (etapa, motivo de não agendar, tratamento indicado) era tratado como
  * desconhecido: a Sofia repetia a abertura e as perguntas. Aqui monta-se um BLOCO CURTO, entregue no preâmbulo da rodada, com:
  *  - o que o cadastro antigo guardou (etapa, funil, quando o cartão foi criado, motivo de não agendar/fechar, tratamento indicado, qualificação);
  *  - as últimas falas do MESMO contato nas OUTRAS conversas da conta (outras caixas, conversas antigas);

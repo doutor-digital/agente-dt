@@ -17,6 +17,9 @@ import {
   CAIXAS_CLOUD,
   CAIXAS_REGUA,
   configDaLinha,
+  GERENTE_DA_CAIXA,
+  listasDasCaixas,
+  META_AGENDAMENTOS_POR_CAIXA,
   numerosDoKapsoConfigurados,
   SEMENTE_PARAUAPEBAS,
   type ConfigChatwootUnidade,
@@ -315,4 +318,65 @@ test('o script só aplica com o servidor já lendo a lista (todos os contêinere
   const script = readFileSync(join(process.cwd(), '..', 'ops', 'sofia-0153-joao.sh'), 'utf8');
   assert.match(script, /servidor_le_a_lista \|\| \{ echo "RECUSO/);
   assert.match(script, /grep -q automacaoNaCaixa dist\/lib\/chatwoot-unidades\.js/);
+});
+
+test('gerente e meta são da unidade: a caixa 10 com lista NÃO os herda (o painel «Hoje» não soma a meta duas vezes); as outras caixas seguem como sempre', () => {
+  aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  const antes = { gerente: { ...GERENTE_DA_CAIXA }, meta: { ...META_AGENDAMENTOS_POR_CAIXA } };
+  assert.ok(antes.gerente[3] && antes.meta[3], 'a semente dá gerente e meta às caixas de sempre');
+  aplicarConfigs([comLista(SO_SOFIA)]);
+  assert.equal(GERENTE_DA_CAIXA[10], undefined);
+  assert.equal(META_AGENDAMENTOS_POR_CAIXA[10], undefined);
+  assert.deepEqual({ ...GERENTE_DA_CAIXA }, antes.gerente, 'as caixas sem lista: iguais');
+  assert.deepEqual({ ...META_AGENDAMENTOS_POR_CAIXA }, antes.meta);
+  // sem lista (NULL), a caixa 10 seria como a 3: herda
+  aplicarConfigs([comLista(null)]);
+  assert.ok(GERENTE_DA_CAIXA[10] && META_AGENDAMENTOS_POR_CAIXA[10]);
+});
+
+test('listasDasCaixas: só as caixas com lista, ids em ordem (é o que o log «caixas com lista» e o `aplicar` do script conferem)', () => {
+  aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  assert.deepEqual(listasDasCaixas(), {});
+  aplicarConfigs([comLista(['chatwoot-ia', 'chatwoot-contexto-paciente'])]);
+  assert.deepEqual(listasDasCaixas(), { 10: ['chatwoot-contexto-paciente', 'chatwoot-ia'] });
+});
+
+test('portasReais.estadoDoContexto: caixa com lista sem o contexto = desligado; com ele, o estado da chave da unidade', async () => {
+  const { portasReais } = await import('./chatwoot-ia.js');
+  const { criarContextoChatwoot, contaChatwootDoAmbiente } = await import('../mcp-remoto/chatwoot.js');
+  const { _semearParaTeste, _esquecerOBancoParaTeste } = await import('./automacoes-estado.js');
+  const ENV = { CHATWOOT_API_TOKEN: 'tk-do-ambiente', CHATWOOT_CONTA_ID: '1', CHATWOOT_URL: 'https://crm.exemplo.test' } as NodeJS.ProcessEnv;
+  const porta = portasReais(criarContextoChatwoot(contaChatwootDoAmbiente(ENV)), { tokenRobo: null });
+  try {
+    _semearParaTeste([{ slug: SLUG, automacao: 'chatwoot-contexto-paciente', estado: 'seco' }]);
+    aplicarConfigs([comLista(['chatwoot-ia'])]);
+    assert.equal(porta.estadoDoContexto!({ slug: SLUG, caixa: 10 }), 'desligado', 'a lista da caixa não tem o contexto');
+    assert.equal(porta.estadoDoContexto!({ slug: SLUG, caixa: 3 }), 'seco');
+    aplicarConfigs([comLista(SO_SOFIA)]);
+    assert.equal(porta.estadoDoContexto!({ slug: SLUG, caixa: 10 }), 'seco');
+    _semearParaTeste([{ slug: SLUG, automacao: 'chatwoot-contexto-paciente', estado: 'ligado' }]);
+    assert.equal(porta.estadoDoContexto!({ slug: SLUG, caixa: 10 }), 'ligado');
+  } finally {
+    _esquecerOBancoParaTeste();
+  }
+});
+
+test('o script: o robô só liga DEPOIS de conferir o servidor e de pausar quem já tem gente atendendo; o desfazer confere o banco ANTES de tirar o robô', () => {
+  const script = readFileSync(join(process.cwd(), '..', 'ops', 'sofia-0153-joao.sh'), 'utf8');
+  const corpo = (nome: string) => {
+    const ini = script.indexOf(`\n${nome}() {`);
+    assert.ok(ini > 0, `${nome} existe`);
+    return script.slice(ini, script.indexOf('\n}\n', ini));
+  };
+  const robo = corpo('robo');
+  const ordem = ['servidor_carregou_a_caixa ||', 'conversas_com_gente', 'pausa_em_lote pausar', 'bot_chatwoot ligar'].map((t) => robo.indexOf(t));
+  assert.ok(ordem.every((i) => i > 0), `todos os passos estão no robo(): ${ordem.join(',')}`);
+  assert.deepEqual([...ordem].sort((a, b) => a - b), ordem, 'a ordem é: servidor carregou, listar, pausar, ligar o robô');
+  const desfazer = corpo('desfazer');
+  const o2 = ['begin; $conferir commit;" ro', 'bot_chatwoot tirar', 'pausa_em_lote despausar', 'delete from unit_chatwoot_caixa'].map((t) => desfazer.indexOf(t));
+  assert.ok(o2.every((i) => i > 0), `todos os passos estão no desfazer(): ${o2.join(',')}`);
+  assert.deepEqual([...o2].sort((a, b) => a - b), o2, 'a ordem é: conferir o banco, tirar o robô, tirar as pausas do script, descadastrar');
+  // nenhuma mensagem: o script nunca cria mensagem no Chatwoot
+  assert.ok(!/conversations\/\$?\{?[a-z0-9_]*\}?\/messages/.test(script) && !/rails\s+runner/.test(script), 'nem pela API de mensagens nem pelo rails');
+  assert.match(script, /\$MARCA_PAUSA|MARCA_PAUSA=/, 'a pausa do script leva marca própria');
 });

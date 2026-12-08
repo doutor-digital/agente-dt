@@ -266,6 +266,12 @@ export interface PortasDaIa {
    * que não tratam disso não precisam.
    */
   contextoDoPaciente?(a: { slug: string; caixa: number; conversa: number; lida: ConversaLida; mensagens: any[] }): Promise<string | null>;
+  /**
+   * Em que estado está o contexto por paciente PARA ESTA CAIXA (síncrono, não lê nada): `desligado` = a rodada nem chama `contextoDoPaciente`; `seco` = a rodada
+   * dispara o cálculo SEM esperar (o resultado é jogado fora; só números no log), para que o «só no papel» nunca atrase a resposta; `ligado` = a rodada espera o
+   * bloco (teto de 8 s dentro do próprio cálculo). Ausente: vale `ligado` (as portas de teste que só trazem `contextoDoPaciente`).
+   */
+  estadoDoContexto?(a: { slug: string; caixa: number }): 'desligado' | 'seco' | 'ligado';
   agendar(fn: () => void, ms: number): unknown;
   cancelar(t: unknown): void;
   hoje(): string;
@@ -398,6 +404,10 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
     nota: (conversa, texto, marca) => chat.nota(conversa, texto, marca),
     // sem o robô, a Sofia sai pelo usuário conector: marca a publicação (content_attributes) para o CRM rotular «✨ Sofia (IA)» e não «modelo automático»
     publica: (conversa, texto) => (robo ? robo.publica(conversa, texto) : chat.publica(conversa, texto, { dd_sofia: true })),
+    estadoDoContexto(a) {
+      // caixa com lista de automações que não tem o contexto: desligado (nem lê o Chatwoot)
+      return automacaoNaCaixa(a.caixa, ID_CONTEXTO) ? estadoDaAutomacao(a.slug, ID_CONTEXTO, process.env.CHATWOOT_CONTEXTO_PACIENTE_SLUGS) : 'desligado';
+    },
     async contextoDoPaciente(a) {
       // caixa com lista de automações que não tem o contexto: nem lê o Chatwoot
       if (!automacaoNaCaixa(a.caixa, ID_CONTEXTO)) return null;
@@ -870,7 +880,18 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   if (feitas >= TETO_SOFIA_POR_DIA) return 'teto';
   mem.rodadas.set(chaveDia, feitas + 1);
   // o que ela já sabe deste paciente (outras conversas do mesmo contato, cadastro antigo): só lê, só com a chave ligada, e nunca atrapalha a rodada
-  const contexto = p.contextoDoPaciente ? await p.contextoDoPaciente({ slug: m.slug, caixa: m.caixa, conversa: m.conversa, lida, mensagens }).catch(() => null) : null;
+  let contexto: string | null = null;
+  if (p.contextoDoPaciente) {
+    const pedidoDoContexto = { slug: m.slug, caixa: m.caixa, conversa: m.conversa, lida, mensagens };
+    const estadoDoContexto = p.estadoDoContexto ? p.estadoDoContexto({ slug: m.slug, caixa: m.caixa }) : 'ligado';
+    if (estadoDoContexto === 'ligado') {
+      contexto = await p.contextoDoPaciente(pedidoDoContexto).catch(() => null);
+    } else if (estadoDoContexto === 'seco') {
+      // SÓ NO PAPEL: o cálculo roda ao lado, sem esperar (custaria até 8 s e ~20 leituras do Chatwoot em TODA resposta); o resultado é jogado fora e a falha só vai ao log
+      void (async () => p.contextoDoPaciente!(pedidoDoContexto))().catch((err) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_CONTEXTO}: o cálculo do «só no papel» falhou (a resposta não esperou por ele)`));
+    }
+    // desligado: não chama nada
+  }
   const r = await p.sofia(unit, falas, { conversa: m.conversa, modo, lida, ...(contexto ? { contexto } : {}) });
   if (!r) {
     // o paciente ficaria sem resposta e sem aviso: no ligado a equipe é avisada (no seco o erro já está no log)
