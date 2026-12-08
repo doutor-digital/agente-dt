@@ -154,22 +154,25 @@ export function falasDaConversa(mensagens: any[], max = MAX_MENSAGENS_LIDAS): Fa
 
 /**
  * Que texto vale para cada áudio do paciente (índice da mensagem → texto), a partir das notas de transcrição.
- * 1) Nota com `content_attributes.dd_transcricao_de` (id do áudio): vale para aquele áudio, esteja onde estiver na lista.
- * 2) Nota SEM a chave (antigas): só vale quando há UM áudio esperando por ela. Com dois ou mais áudios esperando não há como
- *    saber qual é qual — nenhum recebe texto (fica «[áudio]»): melhor sem texto do que o texto de outro áudio.
- *    Nota a mais do que áudios (histórico cortado) desfaz o par feito pela nota anterior.
+ * 1) Nota com `content_attributes.dd_transcricao_de` (id do áudio): vale para aquele áudio, esteja onde estiver na lista (e a nota de um áudio que não está na lista não vale para outro).
+ * 2) Nota SEM a chave (as antigas): a regra de sempre — vale para o áudio do paciente anterior mais perto; a 1ª nota vence; nota a mais é ignorada.
+ *    Só pula os áudios que já casaram por id, então uma conversa só com notas antigas lê exatamente como lia antes.
  * Áudio da clínica (message_type 1) nunca entra.
  */
 export function transcricoesPorAudio(mensagens: any[]): Map<number, string> {
   const out = new Map<number, string>();
   const doPaciente = (m: any) => Number(m?.message_type) === 0 && temAudio(m);
+  const marcaDe = (m: any): number => {
+    const id = Number(m?.content_attributes?.[MARCA_TRANSCRICAO]);
+    return Number.isInteger(id) && id > 0 ? id : 0;
+  };
   // 1) pela chave
   const porId = new Map<number, string>();
   mensagens.forEach((m) => {
     const t = typeof m?.content === 'string' ? m.content : '';
     if (m?.private !== true || !t.startsWith(PREFIXO_TRANSCRICAO)) return;
-    const id = Number(m?.content_attributes?.[MARCA_TRANSCRICAO]);
-    if (Number.isInteger(id) && id > 0 && !porId.has(id)) porId.set(id, textoDaTranscricao(t));
+    const id = marcaDe(m);
+    if (id && !porId.has(id)) porId.set(id, textoDaTranscricao(t));
   });
   const casadoPorId = new Set<number>();
   mensagens.forEach((m, i) => {
@@ -179,29 +182,15 @@ export function transcricoesPorAudio(mensagens: any[]): Map<number, string> {
       casadoPorId.add(i);
     }
   });
-  // 2) sem a chave: um áudio esperando = um par; mais de um = ninguém
-  let fila: number[] = [];
-  let ultimoPar: number | null = null;
+  // 2) sem a chave (notas antigas): a regra de sempre — a nota vale para o áudio do paciente anterior mais perto (só pulando os que já casaram por id);
+  //    a 1ª nota vence e uma nota a mais é ignorada
   mensagens.forEach((m, i) => {
-    if (doPaciente(m)) {
-      if (!casadoPorId.has(i)) fila.push(i);
-      ultimoPar = null;
-      return;
-    }
     const t = typeof m?.content === 'string' ? m.content : '';
-    if (m?.private !== true || !t.startsWith(PREFIXO_TRANSCRICAO)) return;
-    if (Number.isInteger(Number(m?.content_attributes?.[MARCA_TRANSCRICAO])) && Number(m?.content_attributes?.[MARCA_TRANSCRICAO]) > 0) return;
-    if (fila.length === 1) {
-      out.set(fila[0]!, textoDaTranscricao(t));
-      ultimoPar = fila[0]!;
-      fila = [];
-    } else if (fila.length > 1) {
-      fila = [];
-      ultimoPar = null;
-    } else if (ultimoPar !== null) {
-      // duas notas para um áudio só: a primeira provavelmente era de um áudio que não está na lista
-      out.delete(ultimoPar);
-      ultimoPar = null;
+    if (m?.private !== true || !t.startsWith(PREFIXO_TRANSCRICAO) || marcaDe(m)) return;
+    for (let j = i - 1; j >= 0; j--) {
+      if (!doPaciente(mensagens[j]) || casadoPorId.has(j)) continue;
+      if (!out.has(j)) out.set(j, textoDaTranscricao(t));
+      break;
     }
   });
   return out;
@@ -576,9 +565,11 @@ export async function aoChegar(m: MensagemDoPaciente, p: PortasDaIa, mem: Memori
             try {
               await p.nota(m.conversa, notaDaTranscricao(texto), marca);
             } catch (err) {
-              // a chave nova não pode custar a nota: repete a mesma chamada sem ela (a transcrição não se refaz)
-              if (!marca) throw err;
-              logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: a nota com a marca falhou; repetindo sem a marca`);
+              // a chave nova não pode custar a nota: se o Chatwoot RESPONDEU e recusou (4xx), repete a mesma chamada sem ela (a transcrição não se refaz).
+              // Sem resposta (tempo esgotado, rede) ou com erro dele (5xx) a nota provavelmente já existe: repetir a duplicaria, e é o que já era antes da marca
+              const status = Number((err as { status?: unknown } | null)?.status);
+              if (!marca || !(status >= 400 && status <= 499)) throw err;
+              logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: o Chatwoot recusou a nota com a marca; repetindo sem a marca`);
               await p.nota(m.conversa, notaDaTranscricao(texto));
             }
           }

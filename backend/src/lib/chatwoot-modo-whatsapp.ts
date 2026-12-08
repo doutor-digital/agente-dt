@@ -1793,7 +1793,15 @@ const MODO_JS = String.raw`(function(){
     var g = APAR.agrupar(caixas());
     if (c !== 'zap') { if (g[c] && g[c].length) irRota(base + '/inbox/' + g[c][0]); return; }
     var p = pastaZap();
-    if (p) { var abrir = function(){ irRota(base + '/custom_view/' + p.id); }, feito = consertarPasta(p, g.zap); if (feito) feito.then(abrir); else abrir(); return; }
+    if (p) {
+      // a pasta é consertada ANTES de abrir, mas o clique nunca espera mais que ~1,5 s (a rede pode demorar): abre quando o conserto termina ou passa o prazo, o que vier primeiro,
+      // e só se a rota não mudou desde o clique (a pessoa pode ter ido para outro lugar enquanto isso)
+      var rota0 = location.pathname, aberta = false;
+      var abrir = function(){ if (aberta) return; aberta = true; if (location.pathname !== rota0) return; irRota(base + '/custom_view/' + p.id); };
+      var feito = consertarPasta(p, g.zap);
+      if (feito) { feito.then(abrir); if (typeof setTimeout === 'function') setTimeout(abrir, 1500); } else abrir();
+      return;
+    }
     if (criandoPasta || !g.zap.length) return;
     criandoPasta = true;
     cwApi('POST', 'custom_filters', APAR.pasta(g.zap)).then(function(nova){
@@ -1803,14 +1811,14 @@ const MODO_JS = String.raw`(function(){
   function relerPastas(){ var s = loja(); try { return s && s.dispatch ? s.dispatch('customViews/get', 'conversation') : null; } catch (e) { return null; } }
   // a pasta «WhatsApp» de antes levava a caixa de Treinamento no filtro: na abertura tira só esse id (a ÚNICA alteração, na pasta da própria pessoa, no formato que nós criamos; só dá por
   // vista quando o PATCH deu certo, ou quando não há o que mexer)
-  var pastasVistas = {}, consertandoPasta = false;
+  var pastasVistas = {}, consertandoPasta = 0; // consertandoPasta = a hora em que o PATCH saiu (0 = nenhum): uma chamada que nunca volta não trava os próximos cliques depois de 10 s
   // devolve uma promessa que se resolve quando já dá para abrir a pasta (a pasta é consertada ANTES de abrir); sem a lista de caixas carregada não dá para saber qual é a Treinamento: não conta como vista
   function consertarPasta(p, zap){
-    if (!p || pastasVistas[p.id] || consertandoPasta) return null;
+    if (!p || pastasVistas[p.id] || (consertandoPasta && Date.now() - consertandoPasta < 10000)) return null;
     var cx = caixas(); if (!cx.length) return null;
     var corpo = APAR.pastaSemTreinamento(p, cx, zap); if (!corpo) { pastasVistas[p.id] = true; return null; }
-    consertandoPasta = true;
-    return cwApi('PATCH', 'custom_filters/' + p.id, corpo).then(function(){ pastasVistas[p.id] = true; return relerPastas(); }).catch(function(){}).then(function(){ consertandoPasta = false; });
+    consertandoPasta = Date.now();
+    return cwApi('PATCH', 'custom_filters/' + p.id, corpo).then(function(){ pastasVistas[p.id] = true; return relerPastas(); }).catch(function(){}).then(function(){ consertandoPasta = 0; });
   }
   // a bolinha verde de «não lidas» de cada canal: UMA leitura (a 1ª página das conversas abertas) a cada 20 s, só com o menu fechado e a aparência ligada. Sem timer: o laço de 1 s confere a hora
   function contarNaoLidas(){

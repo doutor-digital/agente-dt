@@ -65,13 +65,12 @@ test('conversa: só o que o paciente vê, de quem é cada fala, áudio pela tran
   assert.deepEqual(linhasDaConversa(null), []);
 });
 
-test('conversa: dois áudios seguidos e notas sem a chave não trocam o texto; com a chave, cada um fica com o seu', () => {
+test('conversa: com a chave cada áudio fica com o seu texto (mesmo fora de ordem); sem a chave vale a regra de sempre (áudio anterior mais perto)', () => {
   const audio = (id: number) => m(0, '', { id, attachments: [{ file_type: 'audio' }] });
-  const sem = [audio(1), audio(2), m(1, notaDaTranscricao('texto do A'), { private: true }), m(1, notaDaTranscricao('texto do B'), { private: true })];
-  assert.deepEqual(linhasDaConversa(sem).map((l) => l.texto), ['[áudio]', '[áudio]']);
-  const nota = (t: string, de: number) => m(1, notaDaTranscricao(t), { private: true, content_attributes: { dd_transcricao_de: de } });
-  const com = [audio(1), audio(2), nota('texto do B', 2), nota('texto do A', 1)];
-  assert.deepEqual(linhasDaConversa(com).map((l) => l.texto), ['[áudio] texto do A', '[áudio] texto do B']);
+  const nota = (t: string, de?: number) => m(1, notaDaTranscricao(t), { private: true, ...(de ? { content_attributes: { dd_transcricao_de: de } } : {}) });
+  assert.deepEqual(linhasDaConversa([audio(1), audio(2), nota('texto do B', 2), nota('texto do A', 1)]).map((l) => l.texto), ['[áudio] texto do A', '[áudio] texto do B']);
+  assert.deepEqual(linhasDaConversa([audio(1), nota('um'), audio(2), nota('dois')]).map((l) => l.texto), ['[áudio] um', '[áudio] dois']);
+  assert.deepEqual(linhasDaConversa([audio(1), audio(2), nota('A'), nota('B')]).map((l) => l.texto), ['[áudio]', '[áudio] A'], 'antigas: igual a hoje');
 });
 
 test('Central de Ajuda: só artigo publicado; acha pelo título e pelo corpo; sem palavra em comum, nada', () => {

@@ -158,7 +158,7 @@ export const LOGICA_LOTE3_JS = String.raw`
  * cria 1 div de transcrição por balão de áudio e 1 nó para a data flutuante; escreve ao DOM só quando o valor muda; nenhuma escrita no Chatwoot.
  */
 export const GLUE_LOTE3_JS = String.raw`
-  var l3Ativo = false, pillDF = null, pillAte = 0, dfConv = 0, dfDesde = 0, dfNoFim = false;
+  var l3Ativo = false, pillDF = null, pillAte = 0, dfConv = -1, dfDesde = 0, dfNoFim = false;
   function duracaoAudios(){
     var ts = document.querySelectorAll('[data-bubble-name=audio] .skip-context-menu > div > .tabular-nums');
     for (var i = 0; i < ts.length; i++) { var d = L3.duracaoDe(ts[i].textContent); if (d) { if (ts[i].getAttribute('data-wap-dur') !== d) ts[i].setAttribute('data-wap-dur', d); } else if (ts[i].hasAttribute('data-wap-dur')) ts[i].removeAttribute('data-wap-dur'); }
