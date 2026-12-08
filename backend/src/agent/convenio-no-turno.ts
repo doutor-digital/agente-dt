@@ -35,6 +35,16 @@ export function regrasDeConvenioDaUnidade(lessons: ReadonlyArray<Pick<UnitLesson
 const CONDICAO_DE_PERGUNTA = /^\s*(?:se|quando|caso)\s+(?:o\s+paciente\s+)?(?:perguntar(?:em)?|pedir(?:em)?|falar(?:em)?|quiser(?:em)?)\b[^:.\n]{0,80}:\s*/i;
 export const semCondicaoDePergunta = (frase: string): string => frase.replace(CONDICAO_DE_PERGUNTA, '');
 
+/** Dos documentos que a frase da unidade cita, os que valem para citar já na primeira resposta (recibo fica de fora: é do pagamento). Só o que a frase CITA: quem emite só nota fiscal não promete parecer. */
+export function documentosDaFrase(frase: string | null | undefined): string[] {
+  const f = frase ?? '';
+  const docs: string[] = [];
+  if (/nota\s+fiscal/i.test(f)) docs.push('nota fiscal');
+  if (/parecer/i.test(f)) docs.push('parecer');
+  return docs;
+}
+const juntar = (docs: string[]): string => docs.join(' e ');
+
 /** O corpo do bloco `<convenio_neste_turno>` ('' = nada a avisar neste turno). */
 const FALA_DE_DOCUMENTO = /reembols|ressarc|nota\s+fiscal|\bnota\b|recibo|parecer|comprovante/i;
 
@@ -50,17 +60,19 @@ export function avisoDeConvenioDoTurno(
   const regras = regrasDeConvenioDaUnidade(lessons);
   if (regras.length === 0) return '';
   const perguntouDeDocumento = FALA_DE_DOCUMENTO.test(falaDoPaciente ?? '');
+  const docs = documentosDaFrase(fraseDaFichaQueEmite);
+  const citar = !!opcoes.citarNaPrimeira && docs.length > 0;
   const documento = !fraseDaFichaQueEmite
     ? 'Não acrescente nada que a regra não diga: nada de recibo, nota fiscal, parecer nem reembolso, a menos que a regra OU a ficha da unidade digam que ela emite.'
     : perguntouDeDocumento
       ? `Ele perguntou de recibo/nota/reembolso, e a ficha da unidade diz: «${fraseDaFichaQueEmite}». Responda COM isso, nas palavras da ficha e sem mandar «confirmar com a equipe»; não cite documento que ela não cita. NUNCA garanta que o plano vai reembolsar (quem decide é o plano).`
-      : opcoes.citarNaPrimeira
-        ? `Nota fiscal e parecer: a unidade emite, e a ficha diz: «${semCondicaoDePergunta(fraseDaFichaQueEmite)}». Mesmo que a ficha diga «se perguntarem», aqui vale JÁ: nesta primeira resposta sobre convênio, JUNTO do valor, diga que a consulta sai por esse valor COM nota fiscal e parecer, nas palavras da ficha, para ele apresentar ao plano e pedir o reembolso, conforme as regras do plano — sem esperar ele perguntar de recibo ou reembolso. NUNCA prometa nem garanta que o plano vai reembolsar (quem decide é o plano) e não cite documento que a ficha não cita.`
+      : citar
+        ? `${juntar(docs).replace(/^./, (c) => c.toUpperCase())}: a unidade emite, e a ficha diz: «${semCondicaoDePergunta(fraseDaFichaQueEmite)}». Mesmo que a ficha diga «se perguntarem», aqui vale JÁ: nesta primeira resposta sobre convênio, JUNTO do valor, diga que a consulta sai por esse valor COM ${juntar(docs)}, nas palavras da ficha, para ele apresentar ao plano e pedir o reembolso, conforme as regras do plano — sem esperar ele perguntar de recibo ou reembolso. NUNCA prometa nem garanta que o plano vai reembolsar (quem decide é o plano) e não cite documento que a ficha não cita (${docs.length === 1 ? 'só ' + docs[0] + ', nada além' : 'só ' + juntar(docs)}).`
         : 'Recibo, nota fiscal e parecer: só se ele perguntar, e então com o que a ficha da unidade diz que ela emite; NUNCA garanta que o plano vai reembolsar (quem decide é o plano).';
   return [
     'O paciente falou de convênio/plano de saúde NESTE turno, e a unidade já ensinou o que responder (regra da unidade, copiada abaixo):',
     ...regras.map((r) => `- ${travarProntoSocorroPorLinha(r)}${travaDaRegraDeSinalDeAlerta(r)}`),
-    `ORDEM: esta regra vale mais que «qualificar antes do preço», que «não emende o valor» e que «onde dói» primeiro. Responda NESTA mensagem TUDO o que a regra pede (se ela traz duas partes, como «não atendemos pelo plano» e «para quem tem convênio sai por R$ X», dê as DUAS), com as palavras e os números dela e sem inventar nada além${opcoes.citarNaPrimeira && fraseDaFichaQueEmite ? ' (a não ser o que a linha de nota fiscal e parecer, mais abaixo, mandar acrescentar)' : ''}. DEPOIS faça o que a própria regra da unidade mandar (por exemplo, oferecer horários); se ela não mandar nada, termine com UMA pergunta sobre a dor (se este prompt tem <roteiro_de_conversa> e a regra não manda nada, siga o roteiro da objeção de convênio: o valor e DUAS opções de horário). Responder só «é particular» e perguntar onde dói NÃO cumpre a regra.`,
+    `ORDEM: esta regra vale mais que «qualificar antes do preço», que «não emende o valor» e que «onde dói» primeiro. Responda NESTA mensagem TUDO o que a regra pede (se ela traz duas partes, como «não atendemos pelo plano» e «para quem tem convênio sai por R$ X», dê as DUAS), com as palavras e os números dela e sem inventar nada além${citar ? ` (a não ser o que a linha de ${juntar(docs)}, mais abaixo, mandar acrescentar)` : ''}. DEPOIS faça o que a própria regra da unidade mandar (por exemplo, oferecer horários); se ela não mandar nada, termine com UMA pergunta sobre a dor (se este prompt tem <roteiro_de_conversa> e a regra não manda nada, siga o roteiro da objeção de convênio: o valor e DUAS opções de horário). Responder só «é particular» e perguntar onde dói NÃO cumpre a regra.`,
     documento,
   ].join('\n');
 }

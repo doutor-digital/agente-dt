@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import type { Unit, UnitLesson } from '@prisma/client';
 import { aplicarGuardrail } from './guardrail.js';
 import { composeSystemPromptParts } from './prompt-composer.js';
-import { avisoDeConvenioParaOTurno, convenioDoTurno, convenioNotaParecerLigado, documentosDaFrase, regraEnsinadaAutorizaNotaEParecer } from './convenio-nota-parecer.js';
-import { semCondicaoDePergunta } from './convenio-no-turno.js';
+import { avisoDeConvenioParaOTurno, citaDocumentoNaoAutorizado, convenioDoTurno, documentosQueARegraAutoriza, convenioNotaParecerLigado, documentosDaFrase, regraEnsinadaAutorizaNotaEParecer } from './convenio-nota-parecer.js';
+import { avisoDeConvenioDoTurno, semCondicaoDePergunta } from './convenio-no-turno.js';
 import { AUTOMACOES, verificarCatalogo } from '../lib/automacoes.js';
 import { _esquecerOBancoParaTeste, estadoDaAutomacao } from '../lib/automacoes-estado.js';
 
@@ -191,7 +191,7 @@ test('regraEnsinadaAutorizaNotaEParecer: só com a chave ligada e só com regra 
   });
 });
 
-test('a frase que o script de ops/sql grava na regra de convênio é reconhecida como «a unidade emite» (senão a chave ligada não faria nada)', () => {
+test('uma regra que diz «a clínica emite nota fiscal e parecer … dessa consulta» é reconhecida como «a unidade emite» (senão a chave ligada não faria nada)', () => {
   const frase =
     'Já na PRIMEIRA resposta sobre convênio, diga também que a clínica emite nota fiscal e parecer fisioterapêutico dessa consulta, documentos que o paciente pode apresentar ao plano para pedir reembolso, conforme as regras do plano, sem esperar ele perguntar de recibo. Nunca garanta que o plano vai reembolsar.';
   const regra = REGRA_CONVENIO.replace('Depois siga a conversa normalmente.', `${frase} Depois siga a conversa normalmente.`);
@@ -221,4 +221,45 @@ test('trava de saída, chave LIGADA: a regra libera nota fiscal e parecer, mas p
   );
   assert.doesNotMatch(r.text, /recibo/);
   assert.ok(r.triggered.some((t) => t.startsWith('sem_promessa_de_reembolso')));
+});
+
+// ── só os documentos que a unidade cita (#672, achado do sênior) ─────────────────────────────────────────────────────
+
+test('bloco do turno: unidade que só emite NOTA FISCAL manda citar só a nota fiscal — nunca o parecer', () => {
+  const aviso = avisoDeConvenioDoTurno(
+    'vocês atendem pelo meu convênio?',
+    [{ content: 'Convênio: não atendemos pelo plano, para quem tem convênio a consulta sai por R$ 200.', source: 'unidade', enabled: true }],
+    'A clínica emite nota fiscal da consulta.',
+    { citarNaPrimeira: true },
+  );
+  assert.match(aviso, /COM nota fiscal,/);
+  assert.doesNotMatch(aviso, /parecer/i);
+  const soParecer = avisoDeConvenioDoTurno('aceita plano?', [{ content: 'Convênio: não atendemos pelo plano.', source: 'unidade', enabled: true }], 'A clínica emite parecer fisioterapêutico.', { citarNaPrimeira: true });
+  assert.match(soParecer, /COM parecer,/);
+  assert.doesNotMatch(soParecer, /nota fiscal/i);
+  // a frase não cita nenhum dos dois: o pedido de citar não vale (cai no texto de sempre)
+  const nenhum = avisoDeConvenioDoTurno('aceita plano?', [{ content: 'Convênio: não atendemos pelo plano.', source: 'unidade', enabled: true }], 'A clínica emite recibo do pagamento.', { citarNaPrimeira: true });
+  assert.doesNotMatch(nenhum, /vale JÁ/);
+});
+
+test('trava de saída: a regra que só cita NOTA FISCAL libera a nota fiscal, mas o PARECER e o recibo seguem cortados', () => {
+  const u = unidade({ systemPrompt: ROTEIRO_PROIBE });
+  const soNota = 'Convênio: a clínica NÃO atende pelo plano, mas quem tem convênio paga R$ 200. A clínica emite nota fiscal da consulta. Depois siga a conversa normalmente.';
+  assert.deepEqual(documentosQueARegraAutoriza(SLUG, [soNota]), []); // chave desligada: nada autorizado
+  comChaves(LIGADAS, () => {
+    assert.deepEqual(documentosQueARegraAutoriza(SLUG, [soNota]), ['nota fiscal']);
+    const ok = aplicarGuardrail('A consulta sai por R$ 200, com nota fiscal, para você pedir reembolso ao plano. Me conta: onde dói?', u, { mensagensDoPaciente: [FALA], regrasEnsinadas: [soNota] });
+    assert.match(ok.text, /com nota fiscal/);
+    const parecer = aplicarGuardrail('A consulta sai por R$ 200, com nota fiscal e parecer fisioterapêutico, para você pedir reembolso ao plano. Me conta: onde dói?', u, { mensagensDoPaciente: [FALA], regrasEnsinadas: [soNota] });
+    assert.doesNotMatch(parecer.text, /parecer/);
+    assert.ok(parecer.triggered.some((t) => t.startsWith('sem_promessa_de_reembolso')));
+  });
+});
+
+test('citaDocumentoNaoAutorizado: recibo nunca é autorizado; nota fiscal e parecer só se a regra os cita', () => {
+  assert.equal(citaDocumentoNaoAutorizado('Sai com nota fiscal e parecer fisioterapêutico.', ['nota fiscal', 'parecer']), false);
+  assert.equal(citaDocumentoNaoAutorizado('Sai com nota fiscal e parecer fisioterapêutico.', ['nota fiscal']), true);
+  assert.equal(citaDocumentoNaoAutorizado('Sai com nota fiscal.', ['parecer']), true);
+  assert.equal(citaDocumentoNaoAutorizado('Emitimos recibo e nota fiscal.', ['nota fiscal', 'parecer']), true);
+  assert.equal(citaDocumentoNaoAutorizado('Pode parecer caro, mas vale a pena.', []), false);
 });

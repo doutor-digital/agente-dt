@@ -1,5 +1,5 @@
 /**
- * Explicar a consulta quando o paciente ACEITA o horário (Taubaté, 08/12/2026).
+ * Explicar a consulta quando o paciente ACEITA o horário (medido em 08/12/2026).
  *
  * A ficha da unidade tem um texto «COMO É A CONSULTA» que só era usado quando o paciente PERGUNTA («quando o paciente perguntar como é a consulta…»). Quem nunca pergunta marcava sem
  * saber o que vai acontecer nela: 0 de 3 casos reais mediram a explicação antes da confirmação. O momento certo é o do aceite: ele já decidiu vir, a Sofia vai pedir o nome ou confirmar
@@ -13,13 +13,14 @@
  * nasce desligada). Unidade sem o texto, conversa que já explicou, ou fala que não é aceite: bloco vazio, prompt idêntico ao de antes.
  */
 import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
+import { UNIDADES_SEM_TRAVA_DE_REEMBOLSO } from '../lib/automacoes.js';
 import { horariosOferecidos } from './horario-oferecido.js';
 import type { Fala } from './repeticao.js';
 
 export const ID_EXPLICAR_CONSULTA = 'explicar-consulta-ao-marcar';
 
 export function explicarConsultaLigado(slug: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
-  if (!slug) return false;
+  if (!slug || UNIDADES_SEM_TRAVA_DE_REEMBOLSO.includes(slug)) return false; // Caxias e Petrópolis nunca (como as outras chaves de conversa)
   return estadoDaAutomacao(slug, ID_EXPLICAR_CONSULTA, env.EXPLICAR_CONSULTA_AO_MARCAR_SLUGS) === 'ligado';
 }
 
@@ -81,12 +82,16 @@ const trigramas = (s: string): Set<string> => {
   return out;
 };
 
-/** Quantos trechos de 3 palavras a fala da Sofia precisa dividir com o texto da unidade para contar como «a explicação já foi dada». */
-export const TRIGRAMAS_QUE_PROVAM = 3;
+/**
+ * Quanto do texto da unidade a fala da Sofia precisa repetir para contar como «a explicação já foi dada»: pelo menos TRIGRAMAS_MINIMOS trechos de 3 palavras em comum E pelo menos
+ * PROPORCAO_MINIMA dos trechos do texto da unidade (por proporção, não por contagem solta: «Desde quando a dor começou?» divide 3 trechos com o texto e é só uma pergunta).
+ */
+export const TRIGRAMAS_MINIMOS = 5;
+export const PROPORCAO_MINIMA = 0.15;
 
 /**
- * A Sofia já escreveu a explicação nesta conversa? Mede pelo que ELA disse (falas `ia`): se alguma delas divide pelo menos TRIGRAMAS_QUE_PROVAM trechos de 3 palavras com o texto da
- * unidade, a explicação foi dada (com as palavras da ficha ou quase). «Na consulta o especialista vai entender de onde vem a dor» NÃO é a explicação: é promessa vaga.
+ * A Sofia já escreveu a explicação nesta conversa? Mede pelo que ELA disse (falas `ia`), uma fala por vez: a fala divide com o texto da unidade pelo menos TRIGRAMAS_MINIMOS trechos
+ * de 3 palavras e PROPORCAO_MINIMA do texto dela (com as palavras da ficha ou quase). «Na consulta o especialista vai entender de onde vem a dor» NÃO é a explicação: é promessa vaga.
  */
 export function conversaJaExplicouAConsulta(historico: ReadonlyArray<Fala>, textoDaUnidade: string): boolean {
   const alvo = trigramas(textoDaUnidade);
@@ -95,21 +100,34 @@ export function conversaJaExplicouAConsulta(historico: ReadonlyArray<Fala>, text
     .filter((f) => f.papel === 'ia')
     .some((f) => {
       let em = 0;
-      for (const t of trigramas(f.texto)) if (alvo.has(t) && ++em >= TRIGRAMAS_QUE_PROVAM) return true;
-      return false;
+      for (const t of trigramas(f.texto)) if (alvo.has(t)) em++;
+      return em >= TRIGRAMAS_MINIMOS && em / alvo.size >= PROPORCAO_MINIMA;
     });
 }
 
 // ── 3. o paciente aceitou um horário? ────────────────────────────────────────────────────────────────────────────────
 
-/** Fala curta que escolhe/aceita: «pode ser as 9», «12h», «sim», «fechado», «o primeiro», «quero». */
-const ACEITE = /(?<![\p{L}\p{N}])(?:pode(?:\s+ser)?|sim|quero|fechad[oa]|combinad[oa]|ok|beleza|perfeito|certo|vamos|bora|topo|confirmo|esse|essa|o\s+primeiro|o\s+segundo|a\s+primeira|a\s+segunda|[àa]s\s+\d|\d{1,2}\s*(?:h|:)\d{0,2}|\d{1,2}\s+horas?)(?![\p{L}])/iu;
-/** Fala que NÃO aceita: pede outro, recusa, adia. */
-const NAO_ACEITA = /(?<![\p{L}\p{N}])(?:n[aã]o|nenhum|nenhuma|outro|outra|outros|outras|prefiro|depois|semana\s+que\s+vem|mais\s+tarde|talvez)(?![\p{L}])/iu;
+/**
+ * Aceite ESTRITO: a fala do paciente só tem palavras de quem aceita («sim», «pode ser», «às 9», «o primeiro», «fechado, obrigada») e pelo menos uma que decide. Qualquer palavra
+ * fora desta lista («vou ver com meu marido», «certo, obrigado», «mas só às 15h») NÃO é aceite: na dúvida, o aviso não entra e a Sofia responde o que ele disse.
+ */
+const DECIDE = new Set(['sim', 'pode', 'quero', 'fechado', 'fechada', 'combinado', 'combinada', 'confirmo', 'topo', 'bora', 'vamos', 'isso', 'esse', 'essa', 'primeiro', 'primeira', 'segundo', 'ultimo', 'ultima', 'marcar', 'marca', 'agendar', 'agenda', 'reservar', 'reserva', 'ok', 'okay', 'beleza', 'perfeito']);
+const NEUTRAS = new Set(['ser', 'ta', 'o', 'a', 'as', 'os', 'h', 'hora', 'horas', 'horario', 'mesmo', 'por', 'favor', 'obrigado', 'obrigada', 'pra', 'para', 'de', 'e', 'entao', 'claro', 'manha', 'tarde', 'da', 'das', 'do', 'dos', 'no', 'na', 'em', 'dia', 'hoje', 'amanha', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'segunda', 'fica', 'melhor', 'pra', 'mim']);
+/** Ao que a Sofia perguntou por último: só vale «sim» solto se a pergunta era sobre o horário/marcar. */
+const PERGUNTA_DO_HORARIO = /hor[áa]rio|reserv|marc(?:ar|o|amos)|agend|fech|qual\s+(?:fica|prefere|melhor|desses)|\bpode\s+ser\b|combina|encaix|seguir|\d{1,2}\s*(?:h|:)|op[çc][ãa]o|qual\s+dos?|prefere/i;
+/** A última fala da Sofia já é a confirmação de uma consulta marcada, não uma oferta. */
+const JA_CONFIRMADA = /(?:confirmad[ao]|marcad[ao]|agendad[ao]|te\s+esper)/i;
+
+/** A última pergunta (frase com «?») do texto, sem os botões; null se não há. */
+function ultimaPergunta(texto: string): string | null {
+  const frases = texto.replace(/\[\[\s*botoes\s*:[^\]]*\]\]/gi, ' ').split(/(?<=[.!?])\s+|\n+/).map((f) => f.trim()).filter(Boolean);
+  for (let i = frases.length - 1; i >= 0; i--) if (frases[i]!.includes('?')) return frases[i]!;
+  return null;
+}
 
 /**
- * A fala do paciente neste turno (as mensagens dele desde a última da Sofia) aceita um horário que essa última mensagem da Sofia ofereceu? A Sofia precisa ter oferecido horário
- * (`horariosOferecidos` ou os botões), e a fala dele é curta, sem pergunta e sem recusa.
+ * A fala do paciente neste turno (as mensagens dele desde a última da Sofia) ACEITA um horário que essa última mensagem da Sofia ofereceu? A Sofia precisa ter oferecido horário
+ * (e perguntado sobre ele, sem ser uma confirmação), e a fala dele é curta, sem pergunta e SÓ com palavras de aceite; hora que ele cita tem de ser uma das oferecidas.
  */
 export function pacienteAceitouHorario(historico: ReadonlyArray<Fala>, agoraLocal: string): boolean {
   let fim = historico.length - 1;
@@ -119,10 +137,27 @@ export function pacienteAceitouHorario(historico: ReadonlyArray<Fala>, agoraLoca
   while (ini - 1 >= 0 && historico[ini - 1]!.papel === 'paciente') ini--;
   const oferta = ini - 1 >= 0 ? historico[ini - 1] : undefined;
   if (!oferta || oferta.papel !== 'ia') return false;
-  if (!/\[\[\s*botoes\s*:/i.test(oferta.texto) && horariosOferecidos(oferta.texto, agoraLocal).length === 0) return false;
+  const ofertados = horariosOferecidos(oferta.texto, agoraLocal);
+  const botoes = /\[\[\s*botoes\s*:/i.test(oferta.texto);
+  if (!botoes && ofertados.length === 0) return false;
+  if (JA_CONFIRMADA.test(oferta.texto) && ofertados.length === 0) return false;
+  const pergunta = ultimaPergunta(oferta.texto);
+  if (!pergunta && !botoes) return false;
+  if (pergunta && !PERGUNTA_DO_HORARIO.test(pergunta)) return false; // «…Você tem convênio?» → «sim» é resposta a OUTRA pergunta
   const fala = historico.slice(ini, fim + 1).map((f) => f.texto).join(' ').trim();
-  if (!fala || fala.length > 120 || fala.includes('?')) return false;
-  return ACEITE.test(fala) && !NAO_ACEITA.test(fala);
+  if (!fala || fala.length > 60 || fala.includes('?')) return false;
+  const horas = new Set(ofertados.flatMap((o) => [String(Number(o.hora.slice(0, 2))), o.hora.slice(3, 5)]));
+  const palavras = palavrasDe(fala.replace(/(\d{1,2})\s*(?::|h)\s*(\d{2})?/gi, ' $1 h $2 '));
+  if (palavras.length === 0) return false;
+  let decide = false;
+  for (const w of palavras) {
+    if (/^\d+$/.test(w)) {
+      if (!horas.has(String(Number(w))) && !horas.has(w)) return false; // número que não é um dos horários oferecidos: outra proposta
+      decide = true;
+    } else if (DECIDE.has(w)) decide = true;
+    else if (!NEUTRAS.has(w)) return false;
+  }
+  return decide;
 }
 
 // ── o bloco do turno ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -139,8 +174,8 @@ export function avisoDeExplicarConsulta(
   if (!pacienteAceitouHorario(historico, agoraLocal)) return '';
   if (conversaJaExplicouAConsulta(historico, texto)) return '';
   return [
-    'O paciente acabou de ACEITAR um horário e esta conversa AINDA NÃO explicou como é a consulta.',
-    'Na mensagem que você vai escrever agora (a que pede o que falta para marcar ou confirma o horário), explique a consulta em 1 ou 2 frases curtas, só com o que o texto da unidade abaixo diz:',
+    'O paciente respondeu ao horário que você ofereceu, e esta conversa AINDA NÃO explicou como é a consulta.',
+    'Se a fala dele ESCOLHE ou aceita um dos horários, na mensagem que você vai escrever agora (a que pede o que falta para marcar ou confirma o horário) explique a consulta em 1 ou 2 frases curtas, só com o que o texto da unidade abaixo diz. Se ele NÃO aceitou (pediu outro horário, perguntou outra coisa, ficou de ver com alguém), ignore este aviso e responda o que ele disse:',
     ...texto.split('\n').map((l) => `> ${l}`),
     'Regras: junte a explicação ao passo de agora (não faça uma segunda mensagem, não faça lista, não cole o texto inteiro); não invente nada além do texto; não mude o que a mensagem precisa trazer (o pedido do que falta, ou o dia, a hora e o endereço da confirmação).',
   ].join('\n');

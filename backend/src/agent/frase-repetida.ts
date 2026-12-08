@@ -1,5 +1,5 @@
 /**
- * A mesma frase da Sofia voltando igual (Taubaté, 08/12/2026).
+ * A mesma frase da Sofia voltando igual (medido em 08/12/2026).
  *
  * O caso real é o FECHO: «Posso seguir e marcar a consulta pra terça-feira, 10h ou 16h?» escrito duas, três vezes, entre outras trocas, a um paciente que não respondeu a ele.
  * As travas que já existem não pegam isso: `repeticao.ts` só vê o pedido de nome e a MESMA pergunta em sequência (sem resposta no meio); `pergunta-respondida.ts` só trava o tema que o
@@ -19,6 +19,7 @@
  * Atrás da chave `frase-repetida` (por unidade, nasce desligada).
  */
 import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
+import { UNIDADES_SEM_TRAVA_DE_REEMBOLSO } from '../lib/automacoes.js';
 import { juntarFrases } from './horario-oferecido.js';
 import type { Fala } from './repeticao.js';
 import { frasesSemAbreviacao } from './sem-pronto-socorro.js';
@@ -26,7 +27,7 @@ import { frasesSemAbreviacao } from './sem-pronto-socorro.js';
 export const ID_FRASE_REPETIDA = 'frase-repetida';
 
 export function fraseRepetidaLigada(slug: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
-  if (!slug) return false;
+  if (!slug || UNIDADES_SEM_TRAVA_DE_REEMBOLSO.includes(slug)) return false; // Caxias e Petrópolis nunca (como as outras chaves de conversa)
   return estadoDaAutomacao(slug, ID_FRASE_REPETIDA, env.FRASE_REPETIDA_SLUGS) === 'ligado';
 }
 
@@ -34,7 +35,7 @@ export function fraseRepetidaLigada(slug: string | null | undefined, env: NodeJS
 export const ULTIMAS_FALAS_DA_SOFIA = 6;
 /** Palavras em comum / palavras no total (Jaccard) a partir da qual duas frases são «a mesma». As frases do caso real são idênticas (1,0); 0,8 pega a mesma frase com 1–2 palavras trocadas. */
 export const SIMILARIDADE_MINIMA = 0.8;
-/** Frase com menos palavras que isto não conta («Perfeito, Neno!», «Combinado!»). */
+/** Frase com menos palavras que isto não conta («Perfeito, Ana!», «Combinado!»). */
 export const MIN_PALAVRAS = 6;
 
 const semAcento = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -62,9 +63,15 @@ const URGENCIA = /pronto[- ]socorro|\bsamu\b|\b192\b|\b190\b|emerg[êe]ncia|urg[
 const BOTOES = /^\s*\[\[\s*botoes\s*:/i;
 const PEDE_PARA_REPETIR = /(?<![\p{L}])(?:repet(?:e|ir|a)|n[ãa]o\s+entendi|n[ãa]o\s+compreendi|como\s+assim|de\s+novo|outra\s+vez|pode\s+explicar)(?![\p{L}])/iu;
 
+/**
+ * Pedido de dado que a marcação precisa (nome, nascimento, CPF, e-mail, telefone com DDD): o paciente ainda não deu, então pedir de novo NÃO é vício — cortar o pedido deixa a
+ * conversa sem a pergunta que destrava a marcação (e sobra só a resposta paralela). Repetir o pedido de NOME sem parar é assunto de `repeticao.ts`, não daqui.
+ */
+const PEDE_DADO_DA_MARCACAO = /(?<![\p{L}\p{N}_])(?:nome\s+completo|seu\s+nome|(?:o\s+)?seu\s+nome|data\s+de\s+nascimento|nascimento|cpf|e-?mail|telefone|ddd|celular|whatsapp)(?![\p{L}\p{N}_])/iu;
+
 /** A frase volta igual por boa razão (dado que o paciente precisa) e fica de fora da conferência. */
 export function fraseIsenta(frase: string): boolean {
-  return BOTOES.test(frase) || VALOR.test(frase) || ENDERECO.test(frase) || LINK.test(frase) || NUMERO_LONGO.test(frase) || PIX.test(frase) || CONSULTA_QUE_JA_TEM.test(frase) || URGENCIA.test(frase);
+  return PEDE_DADO_DA_MARCACAO.test(frase) || BOTOES.test(frase) || VALOR.test(frase) || ENDERECO.test(frase) || LINK.test(frase) || NUMERO_LONGO.test(frase) || PIX.test(frase) || CONSULTA_QUE_JA_TEM.test(frase) || URGENCIA.test(frase);
 }
 
 /** As frases (sem os botões) de uma fala. */
@@ -131,7 +138,15 @@ export function semAsFrases(texto: string, repetidas: ReadonlyArray<string>): st
   const tirouHorario = repetidas.some((f) => /\d{1,2}\s*(?:h|:)\d{0,2}/i.test(f));
   const semBotoes = tirouHorario ? ficam.filter((p) => !BOTOES.test(p.frase)) : ficam;
   const final = juntarFrases(semBotoes);
-  return /[\p{L}\p{N}]/u.test(final) ? final : texto;
+  // sobrou só botões, ou uma frase solta sem conteúdo («Que bom!»): não é resposta — fica o texto como veio
+  return temConteudoUtil(final) ? final : texto;
+}
+
+/** Palavras (fora os botões) que o texto precisa ter depois do corte para ainda ser uma resposta. */
+export const MIN_PALAVRAS_DEPOIS_DO_CORTE = 5;
+function temConteudoUtil(texto: string): boolean {
+  const semBotoes = frasesSemAbreviacao(texto).filter((p) => !BOTOES.test(p.frase)).map((p) => p.frase).join(' ');
+  return palavrasDe(semBotoes).length >= MIN_PALAVRAS_DEPOIS_DO_CORTE;
 }
 
 /** A instrução que acompanha o pedido de refazer. */

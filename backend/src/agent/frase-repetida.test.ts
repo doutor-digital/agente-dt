@@ -14,7 +14,7 @@ import { AUTOMACOES, verificarCatalogo } from '../lib/automacoes.js';
 import { _esquecerOBancoParaTeste } from '../lib/automacoes-estado.js';
 
 // Fixtures inventadas (nenhuma conversa real).
-const FECHO = 'Posso seguir e marcar a consulta pra terça-feira, 10h ou 16h?';
+const FECHO = 'Quer que eu reserve o atendimento para sexta-feira, às 8h ou às 15h?';
 const conversa = (...falas: Array<['p' | 'i', string]>): Fala[] => falas.map(([q, texto]) => ({ papel: q === 'p' ? 'paciente' : 'ia', texto }));
 
 /** O caso real, sem o texto real: o fecho foi dito, vieram outras trocas, e o modelo escreve o fecho de novo. */
@@ -25,7 +25,7 @@ const COM_FECHO_ANTES = conversa(
   ['i', 'O valor do tratamento só é definido depois da avaliação, conforme o caso. Posso te ajudar com mais alguma dúvida?'],
   ['p', 'Ele é parecido com fisioterapia?'],
 );
-const RESPOSTA_REPETIDA = `Sim, é uma abordagem conservadora, sem cirurgia, que trabalha a causa da dor. ${FECHO}`;
+const RESPOSTA_REPETIDA = `Sim, o método é conservador, sem operação, e trata a origem do problema. ${FECHO}`;
 
 function comChave<T>(valor: string | undefined, fn: () => T): T {
   const antes = process.env.FRASE_REPETIDA_SLUGS;
@@ -53,9 +53,9 @@ test('a chave existe no catálogo e nasce DESLIGADA', () => {
 
 test('similaridade: igual = 1; sem acento/caixa/emoji também; uma palavra trocada passa de 0,8; outra frase não', () => {
   assert.equal(similaridade(FECHO, FECHO), 1);
-  assert.equal(similaridade(FECHO, 'POSSO SEGUIR E MARCAR A CONSULTA PRA TERÇA-FEIRA, 10H OU 16H? 😊'), 1);
-  assert.ok(similaridade(FECHO, 'Posso seguir e marcar a consulta dela pra terça-feira, 10h ou 16h?') >= 0.8);
-  assert.ok(similaridade(FECHO, 'Posso seguir e marcar a consulta pra quarta-feira, 9h ou 11h?') < 0.8, 'horário e dia diferentes não são a mesma oferta');
+  assert.equal(similaridade(FECHO, 'QUER QUE EU RESERVE O ATENDIMENTO PARA SEXTA-FEIRA, ÀS 8H OU ÀS 15H? 😊'), 1);
+  assert.ok(similaridade(FECHO, 'Quer que eu reserve o atendimento dela para sexta-feira, às 8h ou às 15h?') >= 0.8);
+  assert.ok(similaridade(FECHO, 'Quer que eu reserve o atendimento para segunda-feira, às 9h ou às 11h?') < 0.8, 'horário e dia diferentes não são a mesma oferta');
   assert.ok(similaridade(FECHO, 'Me conta há quanto tempo você sente essa dor.') < 0.3);
 });
 
@@ -83,7 +83,7 @@ test('só as últimas ULTIMAS_FALAS_DA_SOFIA falas contam: o fecho dito há muit
 // ── exceções: o que volta igual por boa razão ────────────────────────────────────────────────────────────────────────
 
 test('EXCEÇÃO: turno que marcou/confirmou consulta — a confirmação traz dia, hora, valor e endereço de novo', () => {
-  const confirmacao = 'Sua consulta está confirmada para quarta-feira, 04/11, às 09h, na Rua das Flores, 100. O valor é R$ 250 no Pix. Posso seguir e marcar a consulta pra terça-feira, 10h ou 16h?';
+  const confirmacao = 'Sua consulta está confirmada para quarta-feira, 04/11, às 09h, na Rua das Flores, 100. O valor é R$ 250 no Pix. Quer que eu reserve o atendimento para sexta-feira, às 8h ou às 15h?';
   assert.deepEqual(frasesRepetidas({ texto: confirmacao, falas: COM_FECHO_ANTES, consultaMarcada: true }), []);
   assert.notDeepEqual(frasesRepetidas({ texto: confirmacao, falas: COM_FECHO_ANTES, consultaMarcada: false }), [], 'sem o turno de marcação, o fecho dentro dela seria pego');
 });
@@ -134,8 +134,8 @@ test('EXCEÇÃO: o paciente pede para repetir', () => {
 // ── tirar a frase ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 test('semAsFrases: a frase sai, o resto fica; os botões com os horários saem junto da oferta repetida; tudo repetido → como veio', () => {
-  assert.equal(semAsFrases(RESPOSTA_REPETIDA, [FECHO]), 'Sim, é uma abordagem conservadora, sem cirurgia, que trabalha a causa da dor.');
-  assert.equal(semAsFrases(`${RESPOSTA_REPETIDA}\n[[botoes: Ter 10h | Ter 16h]]`, [FECHO]), 'Sim, é uma abordagem conservadora, sem cirurgia, que trabalha a causa da dor.');
+  assert.equal(semAsFrases(RESPOSTA_REPETIDA, [FECHO]), 'Sim, o método é conservador, sem operação, e trata a origem do problema.');
+  assert.equal(semAsFrases(`${RESPOSTA_REPETIDA}\n[[botoes: Sex 8h | Sex 15h]]`, [FECHO]), 'Sim, o método é conservador, sem operação, e trata a origem do problema.');
   assert.equal(semAsFrases(FECHO, [FECHO]), FECHO, 'se tudo era repetido o texto fica como veio (nunca mensagem vazia)');
   assert.equal(semAsFrases('Qualquer texto.', []), 'Qualquer texto.');
 });
@@ -158,7 +158,7 @@ test('fluxo: a refeita sem a frase vale — UMA chamada só', async () => {
   assert.equal(r.acao, 'refeita');
   assert.equal(r.texto, 'Sim, é conservador e trabalha a causa da dor. Me conta se a dor desce para a perna?');
   assert.equal(instrucoes.length, 1);
-  assert.match(instrucoes[0]!, /Posso seguir e marcar a consulta pra terça-feira/);
+  assert.match(instrucoes[0]!, /Quer que eu reserve o atendimento para sexta-feira/);
   assert.match(instrucoes[0]!, /SEM essas frases/);
 });
 
@@ -174,7 +174,7 @@ test('fluxo: a refeita repete de novo → a frase repetida SAI da refeita', asyn
 });
 
 test('fluxo: a refeita que não serve (falhou, veio vazia ou reprovada pelas travas do turno) → corta a original', async () => {
-  const corte = 'Sim, é uma abordagem conservadora, sem cirurgia, que trabalha a causa da dor.';
+  const corte = 'Sim, o método é conservador, sem operação, e trata a origem do problema.';
   for (const refazer of [async () => null, async () => '   ']) {
     const r = await resolverFraseRepetida({ texto: RESPOSTA_REPETIDA, falas: COM_FECHO_ANTES }, { refazer });
     assert.equal(r.acao, 'cortada');
@@ -196,10 +196,11 @@ test('fluxo: sem modelo (plano B respondendo) corta direto; resposta inteira rep
 test('fluxo: a refeita repete TUDO de novo → «mantida» devolve a ORIGINAL, nunca a refeita; e corta a original se ela tem mais que a frase', async () => {
   const r = await resolverFraseRepetida({ texto: RESPOSTA_REPETIDA, falas: COM_FECHO_ANTES }, { refazer: async () => FECHO });
   assert.equal(r.acao, 'cortada');
-  assert.equal(r.texto, 'Sim, é uma abordagem conservadora, sem cirurgia, que trabalha a causa da dor.');
+  assert.equal(r.texto, 'Sim, o método é conservador, sem operação, e trata a origem do problema.');
+  // sobraria só «Entendi.» (sem conteúdo): não é resposta — sai a original como veio
   const soFecho = await resolverFraseRepetida({ texto: FECHO, falas: COM_FECHO_ANTES }, { refazer: async () => `Entendi. ${FECHO}` });
-  assert.equal(soFecho.acao, 'cortada'); // a refeita tem uma frase nova além do fecho: sai o fecho
-  assert.equal(soFecho.texto, 'Entendi.');
+  assert.equal(soFecho.acao, 'mantida');
+  assert.equal(soFecho.texto, FECHO);
   const tudo = await resolverFraseRepetida({ texto: FECHO, falas: COM_FECHO_ANTES }, { refazer: async () => FECHO });
   assert.equal(tudo.acao, 'mantida');
   assert.equal(tudo.texto, FECHO);
@@ -209,9 +210,55 @@ test('fluxo: a refeita cortada que as travas do turno reprovam não vai — cort
   const vistas: string[] = [];
   const r = await resolverFraseRepetida(
     { texto: RESPOSTA_REPETIDA, falas: COM_FECHO_ANTES },
-    { refazer: async () => `Claro, é bem parecido com fisioterapia. ${FECHO}`, serve: (t) => (vistas.push(t), t.includes('Posso seguir')) }, // a refeita inteira serve; já sem o fecho, não
+    { refazer: async () => `Claro, é bem parecido com fisioterapia. ${FECHO}`, serve: (t) => (vistas.push(t), t.includes('Quer que eu reserve')) }, // a refeita inteira serve; já sem o fecho, não
   );
   assert.equal(r.acao, 'cortada');
-  assert.equal(r.texto, 'Sim, é uma abordagem conservadora, sem cirurgia, que trabalha a causa da dor.');
+  assert.equal(r.texto, 'Sim, o método é conservador, sem operação, e trata a origem do problema.');
   assert.ok(vistas.length >= 2);
+});
+
+// ── os casos do sênior (#672) ───────────────────────────────────────────────────────────────────────────────────────
+
+const PEDIDO_DE_NOME = 'Pra eu reservar a sexta às 8h, me passa seu nome completo, por favor?';
+const FALAS_NOME = conversa(
+  ['i', 'Tenho sexta às 8h ou às 15h. Qual fica melhor?'],
+  ['p', '8h'],
+  ['i', PEDIDO_DE_NOME],
+  ['p', 'vocês aceitam cartão?'],
+);
+
+test('pedido de dado da marcação (nome, nascimento, CPF, e-mail, telefone) NUNCA é frase repetida: cortá-lo trava a marcação', async () => {
+  const texto = `Aceitamos cartão sim! ${PEDIDO_DE_NOME}`;
+  assert.deepEqual(frasesRepetidas({ texto, falas: FALAS_NOME }), []);
+  const r = await resolverFraseRepetida({ texto, falas: FALAS_NOME });
+  assert.equal(r.acao, 'nada');
+  assert.equal(r.texto, texto);
+  for (const pedido of ['Me passa a sua data de nascimento para eu fazer o cadastro, por favor?', 'Qual é o seu CPF para eu concluir o cadastro, por favor?', 'Pode me mandar o seu e-mail para eu enviar a confirmação, por favor?']) {
+    assert.equal(fraseIsenta(pedido), true, pedido);
+  }
+});
+
+test('depois do corte, sobrar só os botões ou uma frase sem conteúdo NUNCA vira a resposta: fica a original', async () => {
+  const oferta = FECHO;
+  const falas = conversa(
+    ['i', `Entendi, a dor atrapalha bastante. ${oferta}`],
+    ['p', 'minha dor é antiga'],
+    ['i', `Isso é comum e dá pra tratar. ${oferta}`],
+    ['p', 'entendi'],
+  );
+  const resposta = `Que bom! ${oferta}\n[[botoes: Sex 8h | Sex 15h]]`;
+  assert.deepEqual(semAsFrases(resposta, [oferta]), resposta, 'sobraria só «Que bom!» (+ botões soltos)');
+  const r = await resolverFraseRepetida({ texto: resposta, falas });
+  assert.equal(r.acao, 'mantida');
+  assert.equal(r.texto, resposta);
+  const soBotoes = `${oferta}\n[[botoes: Sex 8h | Sex 15h]]`;
+  assert.equal(semAsFrases(soBotoes, [oferta]), soBotoes);
+});
+
+test('a chave nunca liga em Caxias nem em Petrópolis', () => {
+  comChave('*', () => {
+    assert.equal(fraseRepetidaLigada('doutor-hernia-caxias'), false);
+    assert.equal(fraseRepetidaLigada('doutor-hernia-petropolis'), false);
+    assert.equal(fraseRepetidaLigada('doutor-hernia-teste'), true);
+  });
 });

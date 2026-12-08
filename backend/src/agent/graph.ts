@@ -2025,6 +2025,7 @@ export async function buildAgentGraph(
                 },
             // a refeita roda DEPOIS das travas do turno e não pode desfazê-las (mesma conferência da refeita da pergunta repetida)
             serve: async (t) =>
+              temasRepetidosNaResposta(t, respondidas).length === 0 &&
               !refeitaTrazHorarioNovo(textoFinal, t, agoraDaUnidade) &&
               !perguntaTurnoSemHorario(t, agoraDaUnidade) &&
               !objecaoInventada(falas, t) &&
