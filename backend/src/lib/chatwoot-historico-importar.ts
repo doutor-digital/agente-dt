@@ -88,18 +88,18 @@ class Coletor {
     private readonly contaId: number,
     private readonly unidade: string,
     private readonly gravador: Gravador | null,
-    private readonly ate: Date | null = null,
   ) {
     this.r = relatorioVazio(fonte);
   }
-  async ver(l: Leitura): Promise<void> {
+  /** `ate` = o corte DESTA fonte (ou deste número): o que foi enviado nele ou depois já é mensagem nativa e não entra. */
+  async ver(l: Leitura, ate: Date | null = null): Promise<void> {
     this.r.lidas++;
     if (!l.ok) {
       this.r.descartadas[l.motivo] = (this.r.descartadas[l.motivo] ?? 0) + 1;
       return;
     }
     const x = l.linha;
-    if (this.ate && x.enviadaEm >= this.ate) {
+    if (ate && x.enviadaEm >= ate) {
       // depois da entrada da unidade no Atende: já é mensagem nativa de alguma conversa (e a tabela é só o que veio ANTES)
       this.r.descartadas.depois_do_corte = (this.r.descartadas.depois_do_corte ?? 0) + 1;
       return;
@@ -132,21 +132,20 @@ export interface OpcoesBase {
   unidade: string;
   /** `null` = seco (lê e conta; não grava) */
   gravador: Gravador | null;
-  /** Só entra o que foi enviado ANTES deste instante (a entrada da unidade no Atende): o que veio depois já é mensagem nativa. `null`/ausente = sem limite (só em seco). */
-  ate?: Date | null;
+
   log?: (t: string) => void;
 }
 
 /** A fonte Kapso: todas as mensagens de cada número da unidade (o que a clínica conversou pelo WhatsApp dela, nos dois lados). */
-export async function importarKapso(o: OpcoesBase & { porta: PortaKapso; numeros: readonly string[] }): Promise<RelatorioDaFonte> {
-  const c = new Coletor('kapso', o.contaId, o.unidade, o.gravador, o.ate ?? null);
+export async function importarKapso(o: OpcoesBase & { porta: PortaKapso; numeros: readonly string[]; atePorNumero?: Readonly<Record<string, Date>> }): Promise<RelatorioDaFonte> {
+  const c = new Coletor('kapso', o.contaId, o.unidade, o.gravador);
   for (const numero of o.numeros) {
     let depois: string | null = null;
     let vistos = new Set<string>();
     for (let pagina = 1; ; pagina++) {
       if (pagina > MAX_PAGINAS) throw new Error(`kapso: passou de ${MAX_PAGINAS} páginas num número — leitura incompleta, não sigo`);
       const p = await o.porta.mensagensDoNumero(numero, depois);
-      for (const m of p.data) await c.ver(linhaDoKapso(m));
+      for (const m of p.data) await c.ver(linhaDoKapso(m), o.atePorNumero?.[numero] ?? null);
       if (!p.proximo || p.proximo === depois || vistos.has(p.proximo)) break; // sem próxima, ou o Kapso repetiu o cursor
       vistos.add(p.proximo);
       depois = p.proximo;
@@ -163,13 +162,13 @@ export interface PortaSofia {
 }
 
 /** A fonte Sofia: o banco do agente (paciente e Sofia; a equipe não está aqui). */
-export async function importarSofia(o: OpcoesBase & { porta: PortaSofia; slugs: readonly string[]; fonePorLead?: ReadonlyMap<string, string> }): Promise<RelatorioDaFonte> {
-  const c = new Coletor('sofia', o.contaId, o.unidade, o.gravador, o.ate ?? null);
+export async function importarSofia(o: OpcoesBase & { porta: PortaSofia; slugs: readonly string[]; fonePorLead?: ReadonlyMap<string, string>; ate?: Date | null }): Promise<RelatorioDaFonte> {
+  const c = new Coletor('sofia', o.contaId, o.unidade, o.gravador);
   let depois: string | null = null;
   for (;;) {
     const lote = await o.porta.mensagens(o.slugs, depois, 2000);
     if (!lote.length) break;
-    for (const m of lote) await c.ver(linhaDaSofia(m, o.fonePorLead));
+    for (const m of lote) await c.ver(linhaDaSofia(m, o.fonePorLead), o.ate ?? null);
     depois = lote[lote.length - 1]!.id;
     if (lote.length < 2000) break;
   }
@@ -190,14 +189,14 @@ export interface PortaKommoDoHistorico {
  * A fonte Kommo (DESLIGADA até o token com permissão de chats): lê a conversa de cada cartão da lista e grava as mensagens no telefone do cartão.
  * `semPermissao` conta quantos cartões a Kommo não entregou (com o token de hoje, todos: 403) — se for TODO mundo, o script avisa que o token não serve.
  */
-export async function importarKommo(o: OpcoesBase & { porta: PortaKommoDoHistorico; leads: readonly LeadDoKommo[]; pausa?: (ms: number) => Promise<void> }): Promise<RelatorioDaFonte & { cartoes: number; semConversa: number }> {
-  const c = new Coletor('kommo', o.contaId, o.unidade, o.gravador, o.ate ?? null);
+export async function importarKommo(o: OpcoesBase & { porta: PortaKommoDoHistorico; leads: readonly LeadDoKommo[]; pausa?: (ms: number) => Promise<void>; ate?: Date | null }): Promise<RelatorioDaFonte & { cartoes: number; semConversa: number }> {
+  const c = new Coletor('kommo', o.contaId, o.unidade, o.gravador);
   let semConversa = 0;
   let feitos = 0;
   for (const lead of o.leads) {
     const msgs = await o.porta.conversa(lead.leadId);
     if (msgs === null) semConversa++;
-    else for (const m of msgs) await c.ver(linhaDoKommo(m, lead.telefone));
+    else for (const m of msgs) await c.ver(linhaDoKommo(m, lead.telefone), o.ate ?? null);
     if (++feitos % 200 === 0) o.log?.(`kommo: ${feitos}/${o.leads.length} cartões…`);
     await o.pausa?.(250);
   }

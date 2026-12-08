@@ -3867,7 +3867,7 @@ model ChatwootHistoricoAntigo {
   detalhe     String? // a origem fina (kapso: history_sync | business_app | cloud_api)
   importadaEm DateTime @default(now()) @map("importada_em")
 
-  @@unique([contaId, fonte, idExterno])
+  @@unique([contaId, unidade, fonte, idExterno])
   @@index([contaId, foneChave, enviadaEm])
   @@map("chatwoot_historico_antigo")
 }
