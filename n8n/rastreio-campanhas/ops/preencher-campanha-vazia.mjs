@@ -72,14 +72,15 @@ export function montarPreenchimento(lead, ids, anuncios) {
 /** Cartões candidatos: ID do anúncio preenchido e campanha vazia. */
 export const candidatos = (leads, ids) => leads.filter((l) => valorDe(l, ids.anuncioId) && !valorDe(l, ids.campanha));
 
-/** GET com até 4 tentativas em 429/5xx (o Kommo limita ~7 req/s). Só leitura. */
-async function getComRetry(url, token, fetchImpl, esperaMs) {
+/** Pedido com até 4 tentativas em 429/5xx, esperando mais a cada vez (o Kommo limita ~7 req/s). Repetir PATCH é seguro: grava os mesmos valores. */
+async function comRetry(url, opcoes, fetchImpl, esperaMs) {
   for (let t = 1; ; t++) {
-    const r = await fetchImpl(url, { headers: { Authorization: `Bearer ${token}` } });
+    const r = await fetchImpl(url, opcoes);
     if ((r.status === 429 || r.status >= 500) && t < 4) { await new Promise((s) => setTimeout(s, Math.max(esperaMs, 1) * 10 * t)); continue; }
     return r;
   }
 }
+const getComRetry = (url, token, fetchImpl, esperaMs) => comRetry(url, { headers: { Authorization: `Bearer ${token}` } }, fetchImpl, esperaMs);
 
 export async function lerLeads({ subdominio, token, desdeUnix, fetchImpl = fetch, esperaMs = 160 }) {
   const leads = [];
@@ -95,10 +96,10 @@ export async function lerLeads({ subdominio, token, desdeUnix, fetchImpl = fetch
   return leads;
 }
 
-async function gravar({ subdominio, token, leadId, patch, fetchImpl = fetch }) {
-  const r = await fetchImpl(`https://${subdominio}.kommo.com/api/v4/leads/${leadId}`, {
+async function gravar({ subdominio, token, leadId, patch, fetchImpl = fetch, esperaMs = 160 }) {
+  const r = await comRetry(`https://${subdominio}.kommo.com/api/v4/leads/${leadId}`, {
     method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(patch),
-  });
+  }, fetchImpl, esperaMs);
   if (!r.ok) throw new Error(`PATCH lead ${leadId}: HTTP ${r.status}`);
 }
 
@@ -125,9 +126,12 @@ export async function executar({ slug, token, desde = '2026-12-01', anuncios, gr
     if (!d.patch) { pula(d.motivo); continue; }
     if (gravando) {
       // o fluxo pode ter escrito neste cartão desde a leitura em lote: relê e recalcula imediatamente antes do PATCH
-      const r = await getComRetry(`https://${un.subdominio}.kommo.com/api/v4/leads/${l.id}`, token, fetchImpl, esperaMs);
-      if (!r.ok) { resumo.falhas += 1; log(`FALHA releitura do lead ${l.id}: HTTP ${r.status}`); continue; }
-      lead = await r.json();
+      // só 200 traz o cartão: 204 (apagado/mesclado), 404 etc. viram «pulado»; erro de rede ou corpo inválido soma em falhas e segue
+      try {
+        const r = await getComRetry(`https://${un.subdominio}.kommo.com/api/v4/leads/${l.id}`, token, fetchImpl, esperaMs);
+        if (r.status !== 200) { pula(`cartão não relido (HTTP ${r.status})`); continue; }
+        lead = await r.json();
+      } catch (e) { resumo.falhas += 1; log(`FALHA releitura do lead ${l.id}: ${String(e && e.message).slice(0, 80)}`); continue; }
       d = montarPreenchimento(lead, ids, anuncios);
       if (!d.patch) { pula(`${d.motivo} (mudou desde a leitura)`); continue; }
     }
@@ -135,7 +139,7 @@ export async function executar({ slug, token, desde = '2026-12-01', anuncios, gr
     resumo.camposTotal += d.campos.length;
     log(`${gravando ? 'GRAVA ' : 'gravaria'} lead ${l.id}: ${d.campos.join(', ')} | campanha = ${anuncios[String(valorDe(lead, ids.anuncioId))].campaign.name}`);
     if (gravando) {
-      try { await gravar({ subdominio: un.subdominio, token, leadId: l.id, patch: d.patch, fetchImpl }); resumo.gravados += 1; } catch (e) { resumo.falhas += 1; log(`FALHA ${e.message}`); }
+      try { await gravar({ subdominio: un.subdominio, token, leadId: l.id, patch: d.patch, fetchImpl, esperaMs }); resumo.gravados += 1; } catch (e) { resumo.falhas += 1; log(`FALHA ${e.message}`); }
       await new Promise((s) => setTimeout(s, esperaMs + 90)); // um cartão por vez: o Kommo tem corrida entre PATCHes concorrentes
     }
   }

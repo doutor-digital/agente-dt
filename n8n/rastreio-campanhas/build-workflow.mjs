@@ -782,7 +782,7 @@ pg('Log — sucesso', [3500, -220],
 
 pg('Log — falha na Kommo', [3280, -60],
   "INSERT INTO ctwa_logs (wamid, telefone, etapa, status, kommo_lead_id, detalhe, payload) VALUES ($1, $2, 'kommo', 'falha', $3, $4, $5::jsonb)",
-  '={{ (() => { const c = $(\'Montar PATCH (first-touch)\').first().json; return [ c.wamid, c.telefone, c.leadId, String(($json.error && ($json.error.message || $json.error.description)) || $json.message || "erro desconhecido").slice(0, 500), JSON.stringify($json) ]; })() }}');
+  '={{ (() => { const c = $(\'Montar PATCH (first-touch)\').first().json; return [ c.wamid, c.telefone, c.leadId, String(($json.error && ($json.error.message || $json.error.description)) || $json.message || "erro desconhecido").slice(0, 500), JSON.stringify($json, (k, v) => (/token|secret|authorization|api_?key|password|senha/i.test(k) ? undefined : v)) ]; })() }}');
 
 http('Alertar falha persistente', [3500, -60], {
   method: 'POST',

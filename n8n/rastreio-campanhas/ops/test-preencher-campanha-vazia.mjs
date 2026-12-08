@@ -99,3 +99,40 @@ test('CLI recusa unidade fora das 3, exige arquivo de token e rejeita --gravar=1
   assert.throws(() => cli('--unidade', 'balsas'), (e) => /--token-arquivo é obrigatório/.test(String(e.stderr)));
   assert.throws(() => cli('--unidade', 'balsas', '--gravar=1', '--token-arquivo', '/x'), (e) => /argumento desconhecido/.test(String(e.stderr)));
 });
+
+test('--gravar: lead apagado (releitura 204) vira «pulado»; erro de rede na releitura soma em falhas; o lote segue e o resumo sai', async () => {
+  const cartoes = [cartaoBalsas(1, { anuncioId: '111' }), cartaoBalsas(2, { anuncioId: '111' }), cartaoBalsas(3, { anuncioId: '111' })];
+  const patches = [];
+  const fetchImpl = async (url, o = {}) => {
+    const m = url.match(/\/leads\/(\d+)$/);
+    if (o.method === 'PATCH') { patches.push(m[1]); return { ok: true, status: 200, json: async () => ({}) }; }
+    if (m && m[1] === '1') return { ok: true, status: 204, json: async () => { throw new SyntaxError('Unexpected end of JSON input'); } }; // apagado
+    if (m && m[1] === '2') throw new TypeError('fetch failed'); // rede
+    if (m) return { ok: true, status: 200, json: async () => cartoes[2] };
+    return { ok: true, status: 200, json: async () => ({ _embedded: { leads: cartoes } }) };
+  };
+  const linhas = [];
+  const r = await executar({ slug: 'balsas', token: 'tok', anuncios: ANUNCIOS, gravando: true, fetchImpl, log: (l) => linhas.push(l), esperaMs: 0 });
+  assert.deepEqual(patches, ['3']);
+  assert.equal(r.gravados, 1);
+  assert.equal(r.falhas, 1);
+  assert.equal(r.pulados['cartão não relido (HTTP 204)'], 1);
+  assert.ok(linhas.at(-1).startsWith('{')); // o resumo foi impresso
+});
+
+test('--gravar: PATCH com 429/5xx tenta de novo; erro definitivo (400) não repete', async () => {
+  const cartoes = [cartaoBalsas(1, { anuncioId: '111' }), cartaoBalsas(2, { anuncioId: '111' })];
+  const respostas = { 1: [429, 503, 200], 2: [400] };
+  const tentativas = { 1: 0, 2: 0 };
+  const fetchImpl = async (url, o = {}) => {
+    const m = url.match(/\/leads\/(\d+)$/);
+    if (o.method === 'PATCH') { const st = respostas[m[1]][Math.min(tentativas[m[1]]++, respostas[m[1]].length - 1)]; return { ok: st === 200, status: st, json: async () => ({}) }; }
+    if (m) return { ok: true, status: 200, json: async () => cartoes.find((c) => String(c.id) === m[1]) };
+    return { ok: true, status: 200, json: async () => ({ _embedded: { leads: cartoes } }) };
+  };
+  const r = await executar({ slug: 'balsas', token: 'tok', anuncios: ANUNCIOS, gravando: true, fetchImpl, log: () => {}, esperaMs: 0 });
+  assert.equal(tentativas[1], 3);
+  assert.equal(tentativas[2], 1);
+  assert.equal(r.gravados, 1);
+  assert.equal(r.falhas, 1);
+});
