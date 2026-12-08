@@ -10,7 +10,8 @@ import type { Unit } from '@prisma/client';
 import { aplicarGuardrail } from './guardrail.js';
 import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
 import { ofertaDoLead } from '../lib/disparo/oferta.js';
-import { detectarVazamento, explicarVazamento } from '../services/vazamento.js';
+import { explicarVazamento } from '../services/vazamento.js';
+import { verificarSaida } from '../lib/verificar-saida.js';
 import { semDiminutivo } from '../lib/sem-diminutivo.js';
 import { semIntimidade } from '../lib/sem-intimidade.js';
 import { nomeEstaNaFonte, semNomeDeProfissional } from '../lib/nome-do-profissional.js';
@@ -173,7 +174,7 @@ export async function tratarTextoDaRegua(
     contato,
   );
   // Bastidor (anotação para a equipe, raciocínio, "o paciente…") nunca sai na régua — ver services/vazamento.ts.
-  const vazou = detectarVazamento(tratado);
+  const vazou = verificarSaida(tratado).vazamento;
   if (vazou) {
     logger.warn(
       { unit: unit.slug, leadId: args.leadId, tipo: vazou.tipo, trecho: vazou.trecho },
