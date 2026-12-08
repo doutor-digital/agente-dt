@@ -57,6 +57,8 @@ export interface EntradaDaValidacao {
     sinal?: { sinal: number; comSinal: number; noDia: number; restoNoDia: number } | null;
     /** Lista estruturada de convênios aceitos; hoje NENHUMA unidade tem (só texto livre). null = sem lista. */
     conveniosAceitos?: readonly string[] | null;
+    /** 1ª linha do modelo fixo de confirmação da unidade (se tiver): escrita sem marcar nada é promessa. */
+    primeiraLinhaDoModelo?: string | null;
   };
   pacienteEncerrou?: boolean;
   /** «HH:MM» que só existem numa consulta de agenda VENCIDA (chave `etapa-no-estado`, etapa-da-conversa.ts); ausente = regra desligada. */
@@ -74,7 +76,7 @@ function checarMarcacao(e: EntradaDaValidacao): Achado | null {
   const bloco = blocoDaConsulta(e.prompt);
   if (bloco) consultasValidas.push(bloco);
   if (e.consultaDoVinculo) consultasValidas.push(e.consultaDoVinculo);
-  const p = reservaSemMarcar(e.texto, { marcouAgora, consultasValidas }) ?? (!marcouAgora && consultasValidas.length === 0 ? afirmaConfirmacaoComHorario(e.texto) : null);
+  const p = reservaSemMarcar(e.texto, { marcouAgora, consultasValidas, primeiraLinhaDoModelo: e.unidade.primeiraLinhaDoModelo }) ?? (!marcouAgora && consultasValidas.length === 0 ? afirmaConfirmacaoComHorario(e.texto) : null);
   if (!p) return null;
   return {
     motivo: 'marcacao-sem-crm',

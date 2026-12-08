@@ -14,6 +14,9 @@ import { prisma } from '../lib/prisma.js';
 import { SpineService } from '../services/spine.service.js';
 import type { TraceRecorder } from './trace-recorder.js';
 import { AgendaReconcileService } from '../services/agenda-reconcile.service.js';
+import { reservaSemMarcar } from './reserva-sem-marcar.js';
+import { validarResposta } from './validar-resposta.js';
+import { detectarPromessa } from '../lib/prometeu-sem-marcar.js';
 import { avisoDaConfirmacaoPadrao, buildAgendarConsulta, buildCancelarConsulta, buildConsultarHorarios } from './agenda-tools.js';
 import { PRECOS_TATUI } from './fixtures/precos-salto-tatui.js';
 import { agoraLocalISO } from './consulta-que-passou.js';
@@ -268,6 +271,20 @@ test('remarcar e sessão NÃO usam o modelo; remarcar COM SUCESSO apaga a marca�
   assert.equal(mensagemPadronizadaDoTurno(traceId), null, 'a nova marcação deu certo: o dia velho não pode sair');
 });
 
+test('SESSÃO marcada DEPOIS da avaliação no mesmo turno apaga a mensagem da avaliação (a resposta fala também da sessão)', async () => {
+  atual = unidade();
+  const hora = await primeiroHorario(atual);
+  const base = { idClient: 9, data: DIA, hora, diaConfirmado: true, formaPagamento: 'na_clinica', leadId: 1 };
+  await agendar(atual).func(base);
+  assert.equal(mensagemPadronizadaDoTurno(traceId), msgDe('250', DIA, hora), 'a avaliação registrou');
+  criaDa = false;
+  await agendar(atual).func({ ...base, idCategory: 2 });
+  assert.equal(mensagemPadronizadaDoTurno(traceId), msgDe('250', DIA, hora), 'a sessão FALHOU: a avaliação segue valendo');
+  criaDa = true;
+  await agendar(atual).func({ ...base, idCategory: 2 });
+  assert.equal(mensagemPadronizadaDoTurno(traceId), null, 'a sessão deu certo: a resposta não pode virar só a mensagem da avaliação');
+});
+
 test('cancelar: só a pergunta, ou a franquia recusando, NÃO apaga a marcação do turno; cancelamento CONFIRMADO apaga', async () => {
   atual = unidade();
   temConsulta = true;
@@ -310,6 +327,60 @@ test('REDE DE SEGURANÇA: modelo copiou → fica; não copiou → troca; AVISO U
   assert.ok(urgente.texto.startsWith(aviso) && urgente.texto.includes('Endereço: Rua Capitão Lisboa'), 'aviso de segurança primeiro, e a confirmação completa depois');
 });
 
+test('TURNO URGENTE: a versão do próprio modelo para a confirmação não sai em dobro nem com valor conflitante', () => {
+  const m = msgDe('250', '2026-11-17', '15:00');
+  const aviso = 'Pelo que você descreveu, procure um pronto-socorro agora.';
+  const conta = (t: string, trecho: string) => t.split(trecho).length - 1;
+  // aviso + «Agendado ✔ … Valor: 200$» escrito pelo modelo (valor errado): sai o aviso e a mensagem CERTA, uma vez só
+  const comValorErrado = `${aviso}\n\nAgendado ✔\nAvaliação: *17 de novembro às 15h*\nValor: 200$\nEndereço: Rua Capitão Lisboa, 475 - Centro - Tatuí`;
+  const a = aplicarConfirmacaoNaSaida(comValorErrado, m, true);
+  assert.equal(a.como, 'anexada');
+  assert.equal(a.texto, `${aviso}\n\n${m}`);
+  assert.equal(conta(a.texto, 'Agendado ✔'), 1);
+  assert.doesNotMatch(a.texto, /200\$/);
+  // «Agendado ✔» sozinho depois do aviso
+  assert.equal(aplicarConfirmacaoNaSaida(`${aviso}\nAgendado ✔`, m, true).texto, `${aviso}\n\n${m}`);
+  // sem a linha do molde, mas com linhas de confirmação/valor/Pix soltas: saem
+  const solto = aplicarConfirmacaoNaSaida(`${aviso}\nAvaliação: 17/11 às 15h\nValor: 200$\nA chave Pix é 123.`, m, true);
+  assert.equal(solto.texto, `${aviso}\n\n${m}`);
+  // o aviso escrito DEPOIS da confirmação do modelo (ou com «Pix» no meio da frase) não se perde
+  const aposta = aplicarConfirmacaoNaSaida(`Agendado ✔\nAvaliação: *17 de novembro às 15h*\nValor: 200$\n\n${aviso}`, m, true);
+  assert.equal(aposta.texto, `${aviso}\n\n${m}`);
+  const comPix = 'Se a dor piorar, vá ao pronto-socorro — não precisa pagar nada agora, a chave Pix só vale depois.';
+  assert.equal(aplicarConfirmacaoNaSaida(`${comPix}\nAgendado ✔`, m, true).texto, `${comPix}\n\n${m}`);
+  assert.equal(aplicarConfirmacaoNaSaida(comPix, m, true).texto, `${comPix}\n\n${m}`, 'sem a linha do molde, uma frase de aviso que cita Pix no meio fica');
+  // molde que começa vazio não corta o aviso na primeira linha em branco
+  assert.equal(aplicarConfirmacaoNaSaida(`${aviso}\n\nOutra frase do aviso.`, `\nAgendado ✔`, true).texto, `${aviso}\n\nOutra frase do aviso.\n\n\nAgendado ✔`);
+  // só a confirmação do modelo, sem aviso nenhum: vira só a mensagem certa
+  assert.deepEqual(aplicarConfirmacaoNaSaida(comValorErrado.replace(`${aviso}\n\n`, ''), m, true), { texto: m, aplicada: true, como: 'trocada' });
+});
+
+test('PROMESSA: «Agendado ✔» escrito pelo modelo SEM marcar nada é promessa nas três travas (reservaSemMarcar do grafo, validarResposta, detectarPromessa)', () => {
+  const sem = `Agendado ✔\nAvaliação: *17 de novembro às 15h*\nValor: 250$\nEndereço: Rua Capitão Lisboa, 475 - Centro - Tatuí\n\nEnviaremos uma mensagem de confirmação do seu horário, obrigada!`;
+  // 1) a função pura que o worker e a régua usam
+  assert.equal(detectarPromessa(sem)?.forma, 'confirmacao-padronizada');
+  assert.equal(detectarPromessa(`${sem}`.replace('Agendado ✔', 'Agendado ✔️'))?.forma, 'confirmacao-padronizada', 'com o seletor de emoji');
+  assert.equal(detectarPromessa('Posso agendar para você. Qual horário prefere?'), null, 'conversa normal não é promessa');
+  // 2) a trava do grafo
+  assert.ok(reservaSemMarcar(sem, { marcouAgora: false, consultasValidas: [] }), 'sem marcação nenhuma: barra');
+  assert.equal(reservaSemMarcar(sem, { marcouAgora: true, consultasValidas: [] }), null, 'agendar_consulta marcou neste turno: é verdade');
+  assert.ok(reservaSemMarcar(sem, { marcouAgora: false, consultasValidas: ['2026-11-18T09:00'] }), 'há consulta, mas de OUTRO dia/hora: barra');
+  assert.equal(reservaSemMarcar(sem, { marcouAgora: false, consultasValidas: ['2026-11-17T15:00'] }), null, 'a consulta que existe é exatamente esta');
+  // o molde da unidade com outra primeira linha também vale
+  assert.ok(reservaSemMarcar('Reservado!\nAvaliação: 17 de novembro às 15h', { marcouAgora: false, primeiraLinhaDoModelo: 'Reservado!' }));
+  assert.equal(reservaSemMarcar('Reservado!\nAvaliação: 17 de novembro às 15h', { marcouAgora: false }), null, 'sem o molde da unidade, só «Agendado ✔» vale');
+  // 3) a validação antes de enviar (Tatuí a tem ligada)
+  const achados = validarResposta({
+    texto: sem,
+    fatos: null,
+    resultadosDeFerramentas: [],
+    falasDeFora: ['quero marcar'],
+    prompt: '',
+    unidade: { clinicAddress: 'Rua Capitão Lisboa, 475 - Centro - Tatuí' },
+  });
+  assert.ok(achados.some((x) => x.motivo === 'marcacao-sem-crm' && x.barra), JSON.stringify(achados.map((x) => x.motivo)));
+});
+
 test('CARTÃO DE CHEGADA: só some se a mensagem padronizada de fato foi ao paciente (rede de segurança aplicada)', () => {
   const u = { clinicAddress: 'Rua X, 10', clinicMapUrl: 'https://maps.app.goo.gl/abc' };
   assert.ok(legendaDoCartao(u, 'turno-sem-nada'), 'sem marcação padronizada: cartão como sempre');
@@ -331,7 +402,7 @@ test('prompt: com modelo, a confirmação é SÓ o modelo; o formato de sempre f
   assert.ok(p.includes('Agendado ✔\nAvaliação: *{dia e mês por extenso — ex.: 17 de novembro} às {hora — ex.: 15h ou 15h30}*\nValor: {valor combinado com o paciente — ex.: 250}$\nEndereço: Rua Capitão Lisboa, 475 - Centro - Tatuí'));
   assert.match(p, /QUANDO UMA REMARCAÇÃO OU SESSÃO FOR MARCADA COM SUCESSO \(nunca a avaliação nova/);
   assert.doesNotMatch(p, /QUANDO A CONSULTA FOR MARCADA COM SUCESSO, mande EXATAMENTE/);
-  assert.match(p, /valorCombinado[\s\S]*nas\s+fontes da unidade|valorCombinado/);
+  assert.match(p, /passe-o em valorCombinado ao chamar agendar_consulta \(só um valor que está escrito nas\s+fontes da unidade\)/);
 });
 
 test('REGRESSÃO — sem modelo (ou modelo inutilizável): o prompt é o de sempre', () => {
@@ -353,6 +424,8 @@ test('ligação no código: o grafo (Kommo) e a Sofia do Chatwoot usam a mensage
   assert.match(graph, /if \(mensagemPadrao && !respostaFixa && !candidatoNoTurno && response\.content !== FALLBACK_LOOP_GUARDRAIL\)/);
   assert.match(graph, /aplicarConfirmacaoNaSaida\(guard\.text, mensagemPadrao, passouPorSinal\)/);
   assert.match(graph, /guard\.text = saida\.texto;/);
+  // a trava de «prometeu sem marcar» do grafo e a validação antes de enviar recebem a 1ª linha do modelo da unidade
+  assert.equal((graph.match(/primeiraLinhaDoModelo/g) ?? []).length >= 4, true, 'nas 3 chamadas de reservaSemMarcar e na entrada de validarResposta');
   const chatwoot = readFileSync(new URL('../lib/chatwoot-sofia.ts', import.meta.url), 'utf8');
   assert.match(chatwoot, /estado\.passouParaEquipe \? null : mensagemPadronizadaDoTurno\(recorder\.traceId\)/);
   assert.match(chatwoot, /legendaDoCartao\(p\.unit, recorder\.traceId\)/);

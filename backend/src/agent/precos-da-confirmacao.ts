@@ -28,9 +28,14 @@ export interface PrecosDaFonte {
 const VALOR = /R\$[\s\u00a0]*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?/g;
 const ANTECIPADO = /antecipad|\bpag(?:ando|ar|ue|a|os?)\s+antes\b|\bantes\s+d[ae]\s+consulta/i;
 const NO_DIA = /\bno\s+dia\b|\bna\s+cl[ií]nica\b|\bno\s+ato\b|\bna\s+hora\b|\bpresencial\b|\bno\s+local\b/i;
-const CONVENIADO = /conveni|plano\s+de\s+sa[uú]de/i;
+const CONVENIADO = /conv[eê]ni|plano\s+de\s+sa[uú]de/i;
+/** «sem (o desconto do) pagamento antecipado», «não é antecipado»: negar a forma não é dizer que o valor é dela. */
+const ANTECIPADO_NEGADO = /\b(?:sem|nem|n[aã]o)\s+(?:(?!e\s|com\s)[^\s,.;:()]+\s+){0,5}?antecipad\w*/gi;
+/** Preço de OUTRO produto («sessão avulsa R$ 150 no dia», pacote, exame) não é o da avaliação — a menos que a frase também fale dela. */
+const OUTRO_PRODUTO = /\bsess[aã]o\b|\bsess[oõ]es\b|\bpacote\b|\bretorno\b|\bexame\b|\bultrassom\b|\bondas?\s+de\s+choque\b|\bmensalidade\b/i;
+const DA_AVALIACAO = /avalia[cç][aã]o/i;
 /** O ponto que fecha a frase — não o de «1.250,00» nem o de «ex.:» dentro de colchetes de ficha. */
-const FIM_DE_FRASE = /\n|;|(?<!\d)\.(?!\d)/;
+const FIM_DE_FRASE = /\n|;|(?<!\d)\.(?!\d)|(?<=,\d{1,2}|R\$[\s\u00a0]*[\d.]*\d)\.(?=\s|$)/;
 
 function emReais(inteiro: string, centavos: string | undefined): number {
   return Number(`${inteiro.replace(/\./g, '')}.${(centavos ?? '0').padEnd(2, '0')}`);
@@ -47,13 +52,14 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
   const conv = new Set<number>();
   for (const frase of String(fontes ?? '').split(FIM_DE_FRASE)) {
     const achados = [...frase.matchAll(VALOR)];
+    if (OUTRO_PRODUTO.test(frase) && !DA_AVALIACAO.test(frase)) continue;
     achados.forEach((m, i) => {
       const valor = emReais(m[1], m[2]);
       if (!(valor > 0)) return;
       const ini = m.index ?? 0;
       const fim = ini + m[0].length;
-      const depois = frase.slice(fim, achados[i + 1]?.index ?? fim + 90);
-      const antesDele = frase.slice(0, ini);
+      const depois = frase.slice(fim, achados[i + 1]?.index ?? fim + 90).replace(ANTECIPADO_NEGADO, ' ');
+      const antesDele = frase.slice(0, ini).replace(ANTECIPADO_NEGADO, ' ');
       if (CONVENIADO.test(depois)) return void conv.add(valor);
       // A pista MAIS PRÓXIMA do valor manda: «R$ 250 pagando no dia (sem o desconto do pagamento antecipado)» é do dia.
       const pa = depois.search(ANTECIPADO);
