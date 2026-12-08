@@ -12,6 +12,9 @@ import {
   TITULO_NAO_SEGURADA,
   ferramentasDoTurno,
   turnoConfirmouAlgo,
+  turnoMudouEtapa,
+  alertaAcordadoNoEnvio,
+  FERRAMENTAS_QUE_MUDAM_ETAPA,
   TITULO_SECO_NO_ENVIO,
   TITULO_SEGURADA_NO_ENVIO,
   type EntradaDaDecisao,
@@ -36,7 +39,9 @@ function entrada(o: Partial<EntradaDaDecisao> = {}): EntradaDaDecisao {
     inicioDoTurno: INICIO,
     chegadaDaPendente: INICIO + 4_000,
     turnoComEscrita: false,
+    turnoMudaEtapa: false,
     redeDeSeguranca: true,
+    noHorarioDoAlerta: true,
     reply: 'Oi! Posso te ajudar com a hérnia de disco.',
     mensagemId: 'msg-1',
     agora: INICIO + 9_500,
@@ -65,6 +70,7 @@ test('chave DESLIGADA: envia, não grava passo e nem olha a fila (comportamento 
     reply: 'oi',
     mensagemId: () => 'm',
     turnoComEscrita: () => false,
+    turnoMudaEtapa: () => false,
     recorder: { step: async (p) => void passos.push(p) },
     estado: 'desligado',
     chegadaDaPendente: () => {
@@ -120,17 +126,24 @@ test('a própria Sofia pausou neste turno: a resposta é o último aviso, sai (o
   assert.deepEqual(decidirNoEnvio(entrada()), { acao: 'enviar', passo: null });
 });
 
-test('tabela completa: só segura com chave ligada + mensagem nova + sem escrita + sem pausa própria', () => {
+test('tabela completa: só segura com chave ligada + mensagem nova + sem escrita + sem etapa + sem pausa própria + rede acordada', () => {
   for (const estado of ['desligado', 'seco', 'ligado'] as const) {
     for (const chegada of [null, INICIO + 100]) {
       for (const escrita of [false, true]) {
-        for (const pausou of [false, true]) {
-          _limparPausasProprias();
-          if (pausou) registrarPausaPropria(unit, 777, INICIO + 2_000);
-          const d = decidirNoEnvio(entrada({ estado, chegadaDaPendente: chegada, turnoComEscrita: escrita }));
-          const devia = estado === 'ligado' && chegada !== null && !escrita && !pausou;
-          assert.equal(d.acao === 'segurar', devia, JSON.stringify({ estado, chegada, escrita, pausou }));
-          if (estado === 'desligado') assert.equal(d.passo, null);
+        for (const etapa of [false, true]) {
+          for (const pausou of [false, true]) {
+            for (const horario of [false, true]) {
+              _limparPausasProprias();
+              if (pausou) registrarPausaPropria(unit, 777, INICIO + 2_000);
+              const d = decidirNoEnvio(entrada({ estado, chegadaDaPendente: chegada, turnoComEscrita: escrita, turnoMudaEtapa: etapa, noHorarioDoAlerta: horario }));
+              const devia = estado === 'ligado' && chegada !== null && !escrita && !etapa && !pausou && horario;
+              assert.equal(d.acao === 'segurar', devia, JSON.stringify({ estado, chegada, escrita, etapa, pausou, horario }));
+              // o seco diz «seguraria» exatamente quando a chave ligada seguraria
+              const deviaSeguraria = estado === 'seco' && chegada !== null && !escrita && !etapa && !pausou && horario;
+              assert.equal(!!d.seguraria, deviaSeguraria, JSON.stringify({ estado, chegada, escrita, etapa, pausou, horario }));
+              if (estado === 'desligado') assert.equal(d.passo, null);
+            }
+          }
         }
       }
     }
@@ -149,9 +162,11 @@ test('ligada: segura de verdade — a resposta fica presa para o próximo turno 
     reply: 'Resposta velha',
     mensagemId: () => 'msg-velha',
     turnoComEscrita: () => false,
+    turnoMudaEtapa: () => false,
     recorder: { step: async (p) => void passos.push(p) },
     estado: 'ligado',
     redeDeSeguranca: true,
+    noHorarioDoAlerta: true,
     chegadaDaPendente: () => Date.now() - 3_000,
   });
   assert.equal(seguro, true);
@@ -172,8 +187,11 @@ test('SECO: nada fica preso e nada é segurado (só o passo)', async () => {
     reply: 'Resposta',
     mensagemId: () => 'm',
     turnoComEscrita: () => false,
+    turnoMudaEtapa: () => false,
     recorder: { step: async (p) => void passos.push(p) },
     estado: 'seco',
+    redeDeSeguranca: true,
+    noHorarioDoAlerta: true,
     chegadaDaPendente: () => Date.now() - 1_000,
   });
   assert.equal(seguro, false);
@@ -196,9 +214,11 @@ test('turno que gerou Pix: a conferência olha sem consumir (o envio do código 
     reply: 'Segue o Pix do sinal',
     mensagemId: () => 'm',
     turnoComEscrita: () => turnoTemPixPendente('trace-pix'),
+    turnoMudaEtapa: () => false,
     recorder: { step: async (p) => void passos.push(p) },
     estado: 'ligado',
     redeDeSeguranca: true,
+    noHorarioDoAlerta: true,
     chegadaDaPendente: () => Date.now() - 1_000,
   });
   assert.equal(seguro, false, 'turno com Pix sai como hoje');
@@ -220,9 +240,11 @@ function conferencia(o: Partial<Parameters<typeof conferirNoInstanteDoEnvio>[0]>
     reply: 'resposta',
     mensagemId: () => 'm',
     turnoComEscrita: () => false,
+    turnoMudaEtapa: () => false,
     recorder: { step: async (p) => void passos.push(p) },
     estado: 'ligado',
     redeDeSeguranca: true,
+    noHorarioDoAlerta: true,
     chegadaDaPendente: () => Date.now() - 2_000,
     ...o,
   });
@@ -252,11 +274,56 @@ test('teto: depois de duas seguradas seguidas a terceira SAI; e quem saiu zera a
   assert.equal(await conferencia({ passos }), false);
 });
 
-test('teto não vale no seco (lá nada é segurado): o seco registra todas', async () => {
-  const passos: Array<{ title: string }> = [];
-  for (let i = 0; i < 4; i++) await conferencia({ estado: 'seco', passos });
-  assert.equal(passos.length, 4);
-  assert.ok(passos.every((p) => p.title.startsWith(TITULO_SECO_NO_ENVIO)));
+test('SECO conta de verdade (bloqueio 3): «seguraria», «seguraria», depois o teto libera como a chave ligada liberaria — sem segurar nada', async () => {
+  const passos: Array<{ title: string; payload?: unknown }> = [];
+  for (let i = 0; i < 5; i++) assert.equal(await conferencia({ estado: 'seco', passos }), false, 'o seco nunca segura');
+  assert.deepEqual(
+    passos.map((p) => (p.payload as { seguidasAntes?: number; motivo?: string }).seguidasAntes),
+    [0, 1, 2, 0, 1],
+    'a contagem do seco acompanha a da chave ligada, e zera quando o teto libera',
+  );
+  assert.ok(passos[0].title.startsWith(TITULO_SECO_NO_ENVIO) && passos[1].title.startsWith(TITULO_SECO_NO_ENVIO));
+  assert.ok(passos[2].title.startsWith(TITULO_NAO_SEGURADA), 'a 3ª não seria segurada: o seco diz isso, não «seguraria»');
+  assert.equal((passos[2].payload as { motivo: string }).motivo, 'teto_de_seguradas_seguidas');
+  assert.ok(passos[3].title.startsWith(TITULO_SECO_NO_ENVIO));
+  assert.equal(consumirNaoEntregueDetalhe(unit.id, 777), null, 'nada ficou preso');
+  assert.deepEqual(respostasSeguradas(unit.id, 777), []);
+});
+
+test('a contagem do seco NÃO vaza para a chave ligada (e vice-versa): trocar de estado recomeça do zero', async () => {
+  const passos: Array<{ title: string; payload?: unknown }> = [];
+  await conferencia({ estado: 'seco', passos });
+  await conferencia({ estado: 'seco', passos });
+  assert.equal(await conferencia({ estado: 'ligado', passos }), true);
+  assert.equal(await conferencia({ estado: 'ligado', passos }), true);
+  assert.equal(await conferencia({ estado: 'ligado', passos }), false, 'só aqui o teto da chave ligada estoura (2 seguradas dela)');
+  assert.equal((passos[4].payload as { motivo: string }).motivo, 'teto_de_seguradas_seguidas');
+});
+
+test('o seco também zera a sequência quando a resposta sai (sem mensagem nova, com escrita, com etapa): igual à chave ligada', async () => {
+  const passos: Array<{ title: string; payload?: unknown }> = [];
+  await conferencia({ estado: 'seco', passos });
+  await conferencia({ estado: 'seco', passos });
+  await conferencia({ estado: 'seco', passos, turnoComEscrita: () => true });
+  await conferencia({ estado: 'seco', passos });
+  assert.equal((passos[3].payload as { seguidasAntes: number }).seguidasAntes, 0);
+});
+
+test('o seco não grava o texto da resposta no passo (não precisa dele)', () => {
+  const d = decidirNoEnvio(entrada({ estado: 'seco' }));
+  assert.equal(d.seguraria, true);
+  assert.equal('reply' in d.passo!.payload, false);
+  assert.ok(!JSON.stringify(d.passo).includes('hérnia de disco'));
+});
+
+test('uma saída no meio da sequência (escrita, etapa, áudio) zera as seguradas seguidas — não só a conferência sem mensagem nova', async () => {
+  assert.equal(await conferencia({}), true);
+  assert.equal(await conferencia({}), true);
+  assert.equal(await conferencia({ turnoComEscrita: () => true }), false, 'saiu com escrita');
+  // sem o zeramento o teto (2) já estaria estourado aqui
+  assert.equal(await conferencia({}), true);
+  assert.equal(await conferencia({}), true);
+  assert.equal(await conferencia({}), false);
 });
 
 test('atraso medido não passa do tempo do turno (pedido velho devolvido pela recuperação do start)', () => {
@@ -282,14 +349,98 @@ test('erro dentro da conferência NUNCA custa a resposta: devolve «não segurou
   assert.equal(consumirNaoEntregueDetalhe(unit.id, 777), null);
 });
 
-test('sem a rede de segurança (alerta «paciente sem resposta» desligado) a chave ligada NÃO segura; o seco avisa que não seguraria', async () => {
+test('sem a rede de segurança (alerta «paciente sem resposta» desligado) a chave ligada NÃO segura; o seco diz que não seguraria', async () => {
   const passos: Array<{ title: string; payload?: unknown }> = [];
   assert.equal(await conferencia({ redeDeSeguranca: false, passos }), false);
   assert.equal((passos[0].payload as { motivo: string }).motivo, 'sem_rede_de_seguranca');
   assert.equal(consumirNaoEntregueDetalhe(unit.id, 777), null);
   const seco: Array<{ title: string; payload?: unknown }> = [];
   await conferencia({ estado: 'seco', redeDeSeguranca: false, passos: seco });
-  assert.equal((seco[0].payload as { redeDeSeguranca: boolean }).redeDeSeguranca, false);
+  assert.ok(seco[0].title.startsWith(TITULO_NAO_SEGURADA) && seco[0].title.includes('só no papel'));
+  assert.equal((seco[0].payload as { motivo: string }).motivo, 'sem_rede_de_seguranca');
+});
+
+// ── bloqueio 1: a rede de segurança só existe no horário do alerta ──────────────────────────────
+
+const SP = { spineTimezone: 'America/Sao_Paulo' };
+/** Horário de Brasília → instante (ms). 2026-12-09 é quarta-feira, sem feriado. */
+const sp = (hhmm: string, dia = '2026-12-09') => Date.parse(`${dia}T${hhmm}:00-03:00`);
+
+test('rede acordada = agora E daqui a 5 min dentro do horário de atendimento (8h–20h, dias de agenda, sem feriado)', () => {
+  assert.equal(alertaAcordadoNoEnvio(SP as never, sp('10:00')), true);
+  assert.equal(alertaAcordadoNoEnvio(SP as never, sp('08:00')), true, 'abre às 8h');
+  assert.equal(alertaAcordadoNoEnvio(SP as never, sp('07:59')), false, 'ainda fechado');
+  assert.equal(alertaAcordadoNoEnvio(SP as never, sp('19:54')), true, 'a 19:59 o alerta ainda roda');
+  assert.equal(alertaAcordadoNoEnvio(SP as never, sp('19:55')), false, 'a folga de 5 min: o alerta que dispararia 20:00 já não roda');
+  assert.equal(alertaAcordadoNoEnvio(SP as never, sp('19:58')), false);
+  assert.equal(alertaAcordadoNoEnvio(SP as never, sp('21:30')), false);
+  assert.equal(alertaAcordadoNoEnvio(SP as never, sp('10:00', '2026-12-06')), false, 'domingo: fora dos dias de agenda');
+  assert.equal(alertaAcordadoNoEnvio(SP as never, sp('10:00', '2026-12-25')), false, 'feriado nacional');
+  // o horário da agenda da unidade manda quando é mais curto que 8h–20h
+  const ate18 = { ...SP, spineAgendaStart: '09:00', spineAgendaEnd: '18:00' };
+  assert.equal(alertaAcordadoNoEnvio(ate18 as never, sp('08:30')), false);
+  assert.equal(alertaAcordadoNoEnvio(ate18 as never, sp('17:54')), true);
+  assert.equal(alertaAcordadoNoEnvio(ate18 as never, sp('17:56')), false);
+});
+
+test('fora do horário do alerta a chave ligada NÃO segura (volta ao comportamento de hoje); dentro, segura', async () => {
+  const d = decidirNoEnvio(entrada({ noHorarioDoAlerta: false }));
+  assert.equal(d.acao, 'enviar');
+  assert.equal(d.passo!.payload.motivo, 'fora_do_horario_do_alerta');
+
+  // o caminho real (sem injetar `noHorarioDoAlerta`): o relógio da conferência decide
+  const fora: Array<{ title: string; payload?: unknown }> = [];
+  assert.equal(await conferencia({ unit: { ...unit, ...SP }, noHorarioDoAlerta: undefined, agora: sp('21:30'), passos: fora }), false);
+  assert.equal((fora[0].payload as { motivo: string }).motivo, 'fora_do_horario_do_alerta');
+  assert.equal(consumirNaoEntregueDetalhe(unit.id, 777), null, 'nada ficou preso fora do horário');
+  const folga: Array<{ title: string; payload?: unknown }> = [];
+  assert.equal(await conferencia({ unit: { ...unit, ...SP }, noHorarioDoAlerta: undefined, agora: sp('19:56'), passos: folga }), false);
+  assert.equal((folga[0].payload as { motivo: string }).motivo, 'fora_do_horario_do_alerta');
+  assert.equal(await conferencia({ unit: { ...unit, ...SP }, noHorarioDoAlerta: undefined, agora: sp('10:00') }), true);
+  // o seco diz o mesmo: «não seguraria» fora do horário
+  const seco: Array<{ title: string; payload?: unknown }> = [];
+  await conferencia({ estado: 'seco', unit: { ...unit, ...SP }, noHorarioDoAlerta: undefined, agora: sp('23:00'), passos: seco });
+  assert.ok(seco[0].title.startsWith(TITULO_NAO_SEGURADA));
+  assert.equal((seco[0].payload as { motivo: string }).motivo, 'fora_do_horario_do_alerta');
+});
+
+// ── bloqueio 2: turno que muda a etapa do cartão não é segurado ─────────────────────────────────
+
+test('as ferramentas que tiram o cartão da etapa liberada: mover etapa/funil, fechar, não-paciente (só as do turno)', () => {
+  const humana = { getType: () => 'human' };
+  const ia = (nome: string) => ({ getType: () => 'ai', tool_calls: [{ name: nome }] });
+  assert.deepEqual([...FERRAMENTAS_QUE_MUDAM_ETAPA].sort(), ['fechar_lead', 'marcar_nao_paciente', 'mover_etapa', 'mover_funil']);
+  for (const nome of FERRAMENTAS_QUE_MUDAM_ETAPA) assert.equal(turnoMudouEtapa([humana, ia(nome)]), true, nome);
+  for (const nome of ['pausar_ia', 'atribuir_responsavel', 'aplicar_tag', 'remover_tag', 'registrar_campo', 'criar_tarefa', 'atualizar_titulo_lead', 'definir_valor_lead', 'consultar_horarios', 'buscar_paciente']) {
+    assert.equal(turnoMudouEtapa([humana, ia(nome)]), false, nome);
+  }
+  assert.equal(turnoMudouEtapa([humana, ia('mover_etapa'), humana, ia('aplicar_tag')]), false, 'a mudança de etapa é de um turno ANTERIOR');
+  assert.equal(turnoMudouEtapa(undefined), false);
+});
+
+test('turno que muda a etapa (ferramenta ou handoff automático): NÃO segura, nem ligada; o seco diz que não seguraria', async () => {
+  const d = decidirNoEnvio(entrada({ turnoMudaEtapa: true }));
+  assert.equal(d.acao, 'enviar');
+  assert.equal(d.passo!.payload.motivo, 'turno_muda_etapa');
+  const passos: Array<{ title: string; payload?: unknown }> = [];
+  assert.equal(await conferencia({ turnoMudaEtapa: () => true, passos }), false);
+  assert.equal((passos[0].payload as { motivo: string }).motivo, 'turno_muda_etapa');
+  assert.equal(consumirNaoEntregueDetalhe(unit.id, 777), null);
+  const seco: Array<{ title: string; payload?: unknown }> = [];
+  await conferencia({ estado: 'seco', turnoMudaEtapa: () => true, passos: seco });
+  assert.ok(seco[0].title.startsWith(TITULO_NAO_SEGURADA));
+});
+
+test('no controller o handoff automático e as ferramentas de etapa chegam à conferência (a mesma condição que move o cartão)', () => {
+  const fonte = readFileSync(fileURLToPath(new URL('../controllers/webhook.controller.ts', import.meta.url)), 'utf8');
+  const k = fonte.indexOf('turnoMudaEtapa: () =>');
+  assert.ok(k >= 0, 'o controller passa turnoMudaEtapa');
+  const trecho = fonte.slice(k, k + 420);
+  assert.match(trecho, /turnoMudouEtapa\(result\.messages\)/);
+  assert.match(trecho, /handoff_scheduling/);
+  assert.match(trecho, /detectedSchedulingIntent\(result\.messages/);
+  // e o handoff automático lá embaixo continua sendo o mesmo que lê estas três coisas
+  assert.match(fonte, /handoffStage && leadId > 0 && \(!travaDoEnvio \|\| avisoCalado\) && detectedSchedulingIntent\(result\.messages/);
 });
 
 test('o teto que liberou a resposta vale para o turno todo: a 2ª conferência não a segura de novo', async () => {
@@ -307,6 +458,7 @@ test('com a chave desligada nada do turno é lido (nem o id da mensagem, nem as 
     estado: 'desligado',
     mensagemId: () => { leu = true; return 'x'; },
     turnoComEscrita: () => { leu = true; return false; },
+    turnoMudaEtapa: () => { leu = true; return false; },
   });
   assert.equal(seguro, false);
   assert.equal(leu, false);
@@ -344,15 +496,28 @@ test('se o passo não grava, NÃO segura (a recuperação do start depende dele)
 test('resposta segurada devolve a vaga do intervalo mínimo: o turno seguinte não espera por quem não saiu', async () => {
   _limparReplyGap();
   const t0 = Date.now();
-  await enforceReplyGap('u-gap', 1, 30); // reserva: a próxima só em t0+30 s
-  devolverReplyGap('u-gap', 1, 30);
+  const reservada = await enforceReplyGap('u-gap', 1, 30); // reserva: a próxima só em t0+30 s
+  devolverReplyGap('u-gap', 1, 30, reservada);
   const t1 = Date.now();
   await enforceReplyGap('u-gap', 1, 30); // sem a devolução esperaria ~30 s
   assert.ok(Date.now() - t1 < 1_000, 'o 2º turno não esperou');
   assert.ok(t1 - t0 < 1_000);
-  // sem reserva nenhuma, devolver é inofensivo; gap 0 também
-  devolverReplyGap('u-nunca', 9, 30);
-  devolverReplyGap('u-gap', 1, 0);
+  // sem reserva nenhuma, devolver é inofensivo; gap 0 e reserva nula também
+  devolverReplyGap('u-nunca', 9, 30, Date.now());
+  devolverReplyGap('u-gap', 1, 0, reservada);
+  devolverReplyGap('u-gap', 1, 30, null);
+  _limparReplyGap();
+});
+
+test('a vaga só volta se a reserva ainda é DESTA resposta: se outro turno reservou depois, a vaga é dele', async () => {
+  _limparReplyGap();
+  const minha = await enforceReplyGap('u-gap2', 1, 1); // minha reserva: agora+1 s
+  const dele = await enforceReplyGap('u-gap2', 1, 1); // outro turno do mesmo paciente: espera 1 s e reserva mais 1 s
+  assert.ok(dele !== null && minha !== null && dele > minha);
+  devolverReplyGap('u-gap2', 1, 1, minha); // a minha reserva já não é a última: não mexe
+  const t = Date.now();
+  await enforceReplyGap('u-gap2', 1, 1);
+  assert.ok(Date.now() - t >= 500, 'a vaga do outro turno foi respeitada (o próximo esperou)');
   _limparReplyGap();
 });
 
@@ -394,9 +559,11 @@ for (const momento of ['durante a espera de digitação (personaResponseDelaySec
         reply: 'resposta à primeira',
         mensagemId: () => 'id-1',
         turnoComEscrita: () => false,
+        turnoMudaEtapa: () => false,
         recorder: { step: async (p) => void passos.push(p) },
         estado: 'ligado',
         redeDeSeguranca: true,
+        noHorarioDoAlerta: true,
       });
       assert.equal(ligada, true);
       assert.equal((passos[0].payload as { momento: string }).momento, m);
@@ -413,8 +580,11 @@ for (const momento of ['durante a espera de digitação (personaResponseDelaySec
         reply: 'resposta à primeira',
         mensagemId: () => 'id-1',
         turnoComEscrita: () => false,
+        turnoMudaEtapa: () => false,
         recorder: { step: async (p) => void passos.push(p) },
         estado: 'seco',
+        redeDeSeguranca: true,
+        noHorarioDoAlerta: true,
       });
       assert.equal(seco, false);
       assert.ok(passos[0].title.startsWith(TITULO_SECO_NO_ENVIO));
@@ -455,6 +625,7 @@ test('no controller a conferência vem DEPOIS da espera, do intervalo mínimo e 
   const espera = i('personaResponseDelaySec ?? 0', inicio);
   const intervalo = i('await enforceReplyGap(', inicio);
   assert.ok(i('devolverReplyGap(unit.id, leadId', inicio) > i("await conferirAtropelada('antes_do_envio')", inicio), 'a vaga volta quando segura');
+  assert.ok(i('vagaDoIntervalo = await enforceReplyGap(', inicio) >= 0 && i('personaMinReplyGapSec ?? 0, vagaDoIntervalo)', inicio) >= 0, 'devolve a reserva desta resposta, não qualquer vaga');
   const trava = i('let travaDoEnvio = vaiEnviar', inicio);
   const antes = i("await conferirAtropelada('antes_do_envio')");
   const botoes = i('await tentarBotoes({', antes);

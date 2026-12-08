@@ -21,7 +21,7 @@ import { createKommoClient, isLeadPaused, temPalavra } from '../services/kommo.s
 import { leadPausadoPorJanela } from '../lib/pausa-lead.js';
 import { MOTIVO_HANDOFF_CALADO, portaDaEquipe, travaAntesDeEnviar } from '../lib/pausa-equipe.js';
 import { segurarRespostaAtropelada } from '../lib/pausa-propria.js';
-import { conferirNoInstanteDoEnvio, turnoConfirmouAlgo } from '../lib/atropelada-no-envio.js';
+import { conferirNoInstanteDoEnvio, turnoConfirmouAlgo, turnoMudouEtapa } from '../lib/atropelada-no-envio.js';
 import { turnoTemPixPendente } from '../agent/sinal-pix-tool.js';
 import { devoAvisar, esquecerAviso } from '../lib/paciente-insiste.js';
 import { avisoRecente, marcarAviso } from '../lib/aviso-dedupe.js';
@@ -2192,12 +2192,13 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     }
 
     const vaiEnviar = isChatMessage && !!reply && podeEnviar && !segurada;
+    let vagaDoIntervalo: number | null = null; // a vaga que `enforceReplyGap` reservou para esta resposta
     if (vaiEnviar) {
       const delaySec = Math.max(0, Math.min(unit.personaResponseDelaySec ?? 0, 30));
       if (delaySec > 0) {
         await new Promise((resolve) => setTimeout(resolve, delaySec * 1000));
       }
-      await enforceReplyGap(unit.id, leadId, unit.personaMinReplyGapSec ?? 0);
+      vagaDoIntervalo = await enforceReplyGap(unit.id, leadId, unit.personaMinReplyGapSec ?? 0);
     }
 
     // Enquanto o modelo pensava (e o "digitando…" esperava), a equipe pode ter pausado o cartão ou
@@ -2230,13 +2231,17 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
         // lidos só com a chave ligada ou no papel (com ela desligada nada do turno é tocado)
         mensagemId: () => idDaUltimaResposta(result.messages),
         turnoComEscrita: () => marcouConsultaNoTurno || agendaMexidaNoTurno(traceId) || turnoTemPixPendente(traceId) || turnoConfirmouAlgo(result.messages),
+        // etapa que muda no turno: ferramenta de etapa/funil/fechar/não-paciente OU o handoff automático de mais abaixo (que move o cartão mesmo com a resposta segurada)
+        turnoMudaEtapa: () =>
+          turnoMudouEtapa(result.messages) ||
+          (!!(unit.pipelineIntents as Record<string, number> | null)?.handoff_scheduling && leadId > 0 && detectedSchedulingIntent(result.messages ?? [])),
       });
 
     if (vaiEnviar && !travaDoEnvio) envio: {
       if (await conferirAtropelada('antes_do_envio')) {
         segurada = true;
         // a vaga do intervalo mínimo foi reservada para esta resposta, que não vai sair: o turno seguinte não espera por ela
-        devolverReplyGap(unit.id, leadId, unit.personaMinReplyGapSec ?? 0);
+        devolverReplyGap(unit.id, leadId, unit.personaMinReplyGapSec ?? 0, vagaDoIntervalo);
         await finishWidgetSilently();
         break envio;
       }

@@ -18,16 +18,23 @@
  *  - a própria Sofia pausou neste turno (o turno seguinte seria pulado: `segurarRespostaAtropelada`);
  *  - depois de uma TENTATIVA de nota de voz (`audioTentado`): «voz nula» não distingue «não saiu» de «o Kommo aceitou e não confirmou» (o paciente pode ter ouvido, e segurar
  *    o texto diria «ele não leu nada»). Por isso a conferência «depois do áudio» só REGISTRA, nunca segura;
- *  - a unidade não tem a rede de segurança ligada (`alerta-sem-resposta`): a resposta segurada vive só na memória e depende de o turno seguinte enviar
- *    algo; se ele for pulado (pausa, fora do horário) ou falhar, só o alerta de «paciente sem resposta» avisa a recepção;
- *  - já foram `MAX_SEGURADAS_SEGUIDAS` respostas seguradas seguidas a este paciente (a janela agora vai além de 30 s: quem digita devagar não fica sem resposta).
+ *  - o turno MUDA A ETAPA do cartão (handoff automático, `mover_etapa`, `mover_funil`, `fechar_lead`, `marcar_nao_paciente`): a etapa muda na hora, mesmo com a resposta presa, e o turno
+ *    seguinte poderia ser pulado pela etapa nova (o paciente ficaria sem resposta);
+ *  - a unidade não tem a rede de segurança ligada E acordada (`alerta-sem-resposta` ligado, dentro do horário de atendimento — `dentroDoHorario` agora e daqui a 5 min): a resposta segurada
+ *    vive só na memória e depende de o turno seguinte enviar algo; se ele for pulado (pausa, fora do horário) ou falhar, só o alerta «paciente sem resposta» avisa a recepção — e ele só roda
+ *    no horário de atendimento e só dispara 5 min depois da mensagem (medido: 29% das seguradas de 30 dias caíram fora desse horário);
+ *  - já foram `MAX_SEGURADAS_SEGUIDAS` respostas seguradas seguidas a este paciente (a janela agora vai além de 30 s: quem digita devagar não fica sem resposta). Qualquer resposta que SAI zera a sequência.
+ *
+ * O SECO conta como a chave ligada contaria (mesma decisão, mesma contagem de seguidas, em contagem separada da ligada), sem segurar nada: «seguraria» = a chave ligada seguraria.
  */
+import type { Unit } from '@prisma/client';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { logger } from './logger.js';
 import { segurarRespostaAtropelada } from './pausa-propria.js';
 import { chegadaDaPrimeiraPendente } from './agent-coalescer.js';
 import { ferramentasChamadas } from './cadastro-na-franquia.js';
 import { estadoDoAlertaSemResposta } from './sem-resposta-worker.js';
+import { dentroDoHorario } from './sla-alert-worker.js';
 import { guardarRespostaSegurada, marcarNaoEntregue } from '../agent/entrega-falha.js';
 
 export const ID_RESPOSTA_ATROPELADA_NO_ENVIO = 'resposta-atropelada-no-envio';
@@ -48,17 +55,18 @@ export const TITULO_NAO_SEGURADA = '🧷 Resposta NÃO segurada no envio';
 export const MAX_SEGURADAS_SEGUIDAS = 2;
 const JANELA_DAS_SEGUIDAS_MS = 10 * 60_000;
 const VARRER_ACIMA_DE = 2_000;
+// Uma contagem por estado: o seco conta como a chave ligada contaria (para dizer se dá para ligar), mas nunca mistura com a contagem de quem está ligado.
 const seguidas = new Map<string, { n: number; em: number }>();
-const chaveDoLead = (unitId: string, leadId: number): string => `${unitId}:${leadId}`;
-function seguradasSeguidas(unitId: string, leadId: number, agora: number): number {
-  const s = seguidas.get(chaveDoLead(unitId, leadId));
+const chaveDoLead = (estado: Estado, unitId: string, leadId: number): string => `${estado}:${unitId}:${leadId}`;
+function seguradasSeguidas(estado: Estado, unitId: string, leadId: number, agora: number): number {
+  const s = seguidas.get(chaveDoLead(estado, unitId, leadId));
   return s && agora - s.em <= JANELA_DAS_SEGUIDAS_MS ? s.n : 0;
 }
-function anotarSegurada(unitId: string, leadId: number, agora: number): void {
+function anotarSegurada(estado: Estado, unitId: string, leadId: number, agora: number): void {
   if (seguidas.size > VARRER_ACIMA_DE) {
     for (const [k, v] of seguidas) if (agora - v.em > JANELA_DAS_SEGUIDAS_MS) seguidas.delete(k);
   }
-  seguidas.set(chaveDoLead(unitId, leadId), { n: seguradasSeguidas(unitId, leadId, agora) + 1, em: agora });
+  seguidas.set(chaveDoLead(estado, unitId, leadId), { n: seguradasSeguidas(estado, unitId, leadId, agora) + 1, em: agora });
 }
 /** Só para teste. */
 export function _limparSeguidas(): void {
@@ -77,6 +85,14 @@ export const FERRAMENTAS_QUE_CONFIRMAM: ReadonlySet<string> = new Set([
   'cadastrar_paciente',
   'gerar_sinal_pix',
 ]);
+
+/**
+ * Ferramentas que TIRAM o cartão da etapa em que a Sofia atende (a etapa liberada): mudar de etapa/funil, fechar (ganho/perdido) e marcar como não-paciente
+ * (que move para PERDIDO). A etapa muda na hora; segurar a resposta deixaria o cartão fora da etapa e o paciente sem resposta — o turno seguinte
+ * seria pulado pela etapa. Conferido em tools.ts (07/12/2026): `pausar_ia` não move etapa (a pausa já é coberta por `segurarRespostaAtropelada`);
+ * `atribuir_responsavel`, tags, tarefa, título, valor e campos não mexem na etapa; as de agenda não movem etapa (o robô da marcação move depois, fora do turno).
+ */
+export const FERRAMENTAS_QUE_MUDAM_ETAPA: ReadonlySet<string> = new Set(['mover_etapa', 'mover_funil', 'fechar_lead', 'marcar_nao_paciente']);
 
 /** As ferramentas chamadas NESTE turno: as mensagens do grafo guardam a conversa toda, então só vale o que vem depois da última fala do paciente. */
 export function ferramentasDoTurno(mensagens: unknown): string[] {
@@ -97,6 +113,19 @@ export function turnoConfirmouAlgo(mensagens: unknown): boolean {
   return ferramentasDoTurno(mensagens).some((n) => FERRAMENTAS_QUE_CONFIRMAM.has(n));
 }
 
+/** O turno chamou alguma ferramenta que muda a etapa do cartão? (O handoff automático do controller é outra via: vem em `turnoMudaEtapa` por conta própria.) */
+export function turnoMudouEtapa(mensagens: unknown): boolean {
+  return ferramentasDoTurno(mensagens).some((n) => FERRAMENTAS_QUE_MUDAM_ETAPA.has(n));
+}
+
+/** Folga antes de o alerta «paciente sem resposta» fechar: ele só dispara 5 min depois da mensagem, então uma resposta segurada perto das 20h cairia fora do horário. */
+export const FOLGA_DO_HORARIO_MS = 5 * 60_000;
+
+/** O alerta «paciente sem resposta» ainda estaria acordado daqui a 5 min? (agora E agora+5 min dentro do horário de atendimento da unidade) */
+export function alertaAcordadoNoEnvio(unit: Parameters<typeof dentroDoHorario>[0], agora: number): boolean {
+  return dentroDoHorario(unit, new Date(agora)) && dentroDoHorario(unit, new Date(agora + FOLGA_DO_HORARIO_MS));
+}
+
 export interface PassoDoEnvio {
   kind: 'THINKING';
   title: string;
@@ -108,6 +137,8 @@ export interface DecisaoNoEnvio {
   passo: PassoDoEnvio | null;
   /** O teto de seguradas seguidas liberou esta resposta: a conferência seguinte do MESMO turno não pode segurá-la de novo. */
   liberadaPeloTeto?: boolean;
+  /** No seco: com a chave ligada esta resposta SERIA segurada (passou por todas as regras, inclusive o teto). */
+  seguraria?: boolean;
 }
 
 export interface EntradaDaDecisao {
@@ -122,10 +153,14 @@ export interface EntradaDaDecisao {
   chegadaDaPendente: number | null;
   /** O turno chamou ferramenta que confirma algo (marcar, remarcar, cancelar, Pix…) ou deixou marca de agenda/Pix. */
   turnoComEscrita: boolean;
+  /** O turno muda a etapa do cartão (ferramenta de etapa/funil/fechar/não-paciente, ou o handoff automático do controller). */
+  turnoMudaEtapa?: boolean;
   /** Houve tentativa de nota de voz que não foi confirmada: não dá para saber se o paciente ouviu a resposta. */
   audioTentado?: boolean;
   /** A unidade tem o alerta de «paciente sem resposta» ligado (a rede de segurança da resposta segurada). */
   redeDeSeguranca?: boolean;
+  /** O alerta só roda no horário de atendimento (8h–20h, dias de agenda, sem feriado) e não alerta mensagem com mais de 65 min: fora dele a rede não existe. Com folga de 5 min antes de fechar. */
+  noHorarioDoAlerta?: boolean;
   /** Quantas respostas seguradas seguidas este paciente já tem (o teto é `MAX_SEGURADAS_SEGUIDAS`). */
   seguidasAntes?: number;
   reply: string;
@@ -144,35 +179,43 @@ export function decidirNoEnvio(a: EntradaDaDecisao): DecisaoNoEnvio {
   // Limitado ao tempo do turno: um pedido velho devolvido à fila pela recuperação do start tem `chegadaDaPendente` de minutos atrás e sujaria a medida.
   const atrasoMs = Math.max(0, Math.min(agora - a.chegadaDaPendente, agora - a.inicioDoTurno));
   const base = { leadId: a.leadId, momento: a.momento, atrasoMs, estado: a.estado };
+  const seco = a.estado === 'seco' ? ' (só no papel)' : '';
   const naoSegura = (motivo: string, texto: string, extra: Record<string, unknown> = {}): DecisaoNoEnvio => ({
     acao: 'enviar',
-    passo: { kind: 'THINKING', title: `${TITULO_NAO_SEGURADA} — ${texto}`, payload: { ...base, motivo, ...extra } },
+    passo: { kind: 'THINKING', title: `${TITULO_NAO_SEGURADA}${seco} — ${texto}`, payload: { ...base, motivo, ...extra } },
   });
 
   if (a.turnoComEscrita) {
     return naoSegura('turno_com_escrita', `o turno confirmou algo ao paciente (agenda ou Pix): a resposta sai agora, como sempre (chegou mensagem nova há ${Math.round(atrasoMs / 1000)} s)`);
   }
+  if (a.turnoMudaEtapa) {
+    return naoSegura('turno_muda_etapa', 'o turno mudou a etapa do cartão (handoff, mover etapa/funil, fechar ou não-paciente): o turno seguinte poderia ser pulado pela etapa nova, a resposta sai agora');
+  }
   if (a.audioTentado) {
     return naoSegura('audio_tentado', 'houve tentativa de áudio sem entrega confirmada (não dá para saber se o paciente ouviu): o texto sai como sempre');
-  }
-  if (a.estado === 'seco') {
-    return {
-      acao: 'enviar',
-      passo: {
-        kind: 'THINKING',
-        title: `${TITULO_SECO_NO_ENVIO}: seguraria — o paciente escreveu há ${Math.round(atrasoMs / 1000)} s e a resposta sai como sempre`,
-        // `redeDeSeguranca` / `seguidasAntes`: com a chave ligada, esta resposta só seria segurada se a rede existir e o teto não tiver estourado.
-        payload: { ...base, reply: a.reply, redeDeSeguranca: !!a.redeDeSeguranca, seguidasAntes: a.seguidasAntes ?? 0 },
-      },
-    };
   }
   if (!a.redeDeSeguranca) {
     return naoSegura('sem_rede_de_seguranca', 'a unidade não tem o alerta «paciente sem resposta» ligado: se o turno seguinte não enviar nada, ninguém seria avisado');
   }
+  if (!a.noHorarioDoAlerta) {
+    return naoSegura('fora_do_horario_do_alerta', 'fora do horário do alerta «paciente sem resposta» (ou a menos de 5 min de ele fechar): se o turno seguinte não enviar nada, ninguém seria avisado');
+  }
   if ((a.seguidasAntes ?? 0) >= MAX_SEGURADAS_SEGUIDAS) {
     return {
-      ...naoSegura('teto_de_seguradas_seguidas', `já foram ${a.seguidasAntes} respostas seguradas seguidas a este paciente: esta sai agora`),
+      ...naoSegura('teto_de_seguradas_seguidas', `já foram ${a.seguidasAntes} respostas seguradas seguidas a este paciente: esta sai agora`, { seguidasAntes: a.seguidasAntes }),
       liberadaPeloTeto: true,
+    };
+  }
+  if (a.estado === 'seco') {
+    // Sem `reply`: o seco não precisa do texto do paciente/da Sofia para nada (a medição cruza por turno, não por texto).
+    return {
+      acao: 'enviar',
+      seguraria: true,
+      passo: {
+        kind: 'THINKING',
+        title: `${TITULO_SECO_NO_ENVIO}: seguraria — o paciente escreveu há ${Math.round(atrasoMs / 1000)} s e a resposta sai como sempre`,
+        payload: { ...base, redeDeSeguranca: true, noHorarioDoAlerta: true, seguidasAntes: a.seguidasAntes ?? 0 },
+      },
     };
   }
   return {
@@ -187,7 +230,8 @@ export function decidirNoEnvio(a: EntradaDaDecisao): DecisaoNoEnvio {
 }
 
 export interface ConferenciaNoEnvio {
-  unit: { id: string; slug: string } & Parameters<typeof segurarRespostaAtropelada>[0];
+  /** A unidade (o horário de atendimento sai dos campos `spine*`; ausentes valem o padrão 8h–20h de segunda a sexta). */
+  unit: { id: string; slug: string } & Parameters<typeof segurarRespostaAtropelada>[0] & Partial<Pick<Unit, 'spineTimezone' | 'spineAgendaDays' | 'spineAgendaStart' | 'spineAgendaEnd'>>;
   leadId: number;
   inicioDoTurno: number;
   momento: MomentoDoEnvio;
@@ -195,13 +239,16 @@ export interface ConferenciaNoEnvio {
   /** Lidos só depois de a chave ser conferida (com a chave desligada não se toca em nada do turno). */
   mensagemId: () => string | null;
   turnoComEscrita: () => boolean;
+  /** O turno muda a etapa do cartão: ferramenta de etapa (ver `turnoMudouEtapa`) OU o handoff automático do controller. */
+  turnoMudaEtapa: () => boolean;
   audioTentado?: boolean;
   recorder: { step(p: { kind: 'THINKING'; title: string; payload?: unknown }): Promise<unknown> };
-  /** Um por turno, compartilhado entre as duas conferências: o passo é gravado uma vez só (a contagem do seco não infla) e o teto vale para o turno todo. */
+  /** Um por turno, compartilhado entre as duas conferências: o passo é gravado uma vez só (a contagem do seco não infla), a contagem de seguidas só mexe uma vez e o teto vale para o turno todo. */
   registro?: { gravou: boolean; liberadaPeloTeto?: boolean };
   /** Trocáveis no teste. */
   estado?: Estado;
   redeDeSeguranca?: boolean;
+  noHorarioDoAlerta?: boolean;
   chegadaDaPendente?: (unitSlug: string, leadId: number) => number | null;
   agora?: number;
 }
@@ -229,30 +276,36 @@ export async function conferirNoInstanteDoEnvio(c: ConferenciaNoEnvio): Promise<
       inicioDoTurno: c.inicioDoTurno,
       chegadaDaPendente: chegada,
       turnoComEscrita: chegada === null ? false : c.turnoComEscrita(),
+      turnoMudaEtapa: chegada === null ? false : c.turnoMudaEtapa(),
       audioTentado: c.audioTentado,
-      redeDeSeguranca: c.redeDeSeguranca ?? estadoDoAlertaSemResposta(c.unit.slug) === 'ligado',
-      seguidasAntes: seguradasSeguidas(c.unit.id, c.leadId, agora),
+      // Rede = o alerta ligado E acordado (horário de atendimento, com folga de 5 min antes de fechar). Só se lê com mensagem nova na fila.
+      redeDeSeguranca: chegada === null ? false : c.redeDeSeguranca ?? estadoDoAlertaSemResposta(c.unit.slug) === 'ligado',
+      noHorarioDoAlerta: chegada === null ? false : c.noHorarioDoAlerta ?? alertaAcordadoNoEnvio(c.unit as Unit, agora),
+      seguidasAntes: seguradasSeguidas(estado, c.unit.id, c.leadId, agora),
       reply: c.reply,
       mensagemId,
       agora,
     });
+    // A contagem de seguidas mexe uma vez por turno (na 1ª conferência que gravou); vale para a chave ligada E para o seco (cada uma na sua conta).
+    const contaDoTurno = !c.registro?.gravou;
     if (d.acao === 'segurar') {
       // O passo vem ANTES de a resposta ficar presa: é dele que a recuperação do start restaura a resposta se o processo morrer. Se ele não gravar, NÃO segura.
       await c.recorder.step(d.passo!);
       if (c.registro) c.registro.gravou = true;
-      anotarSegurada(c.unit.id, c.leadId, agora);
+      anotarSegurada(estado, c.unit.id, c.leadId, agora);
       marcarNaoEntregue(c.unit.id, c.leadId, c.reply, Date.now(), 'atropelada');
       guardarRespostaSegurada(c.unit.id, c.leadId, mensagemId);
       return true;
     }
-    if (estado === 'ligado') {
-      if (d.liberadaPeloTeto) {
-        seguidas.delete(chaveDoLead(c.unit.id, c.leadId)); // o teto liberou e a resposta sai: a sequência recomeça
-        if (c.registro) c.registro.liberadaPeloTeto = true;
-      } else if (!d.passo) {
-        seguidas.delete(chaveDoLead(c.unit.id, c.leadId)); // saiu sem mensagem nova na fila: a sequência acaba
+    if (contaDoTurno) {
+      if (d.seguraria) {
+        anotarSegurada(estado, c.unit.id, c.leadId, agora); // seco: nada é segurado, mas conta como a chave ligada contaria
+      } else {
+        // A resposta sai (por qualquer motivo): a sequência de seguradas seguidas acaba — o teto vale para respostas seguidas SEM nenhuma saída no meio.
+        seguidas.delete(chaveDoLead(estado, c.unit.id, c.leadId));
       }
     }
+    if (d.liberadaPeloTeto && c.registro) c.registro.liberadaPeloTeto = true;
   } catch (err) {
     // Chave nova de comportamento: nenhuma falha aqui pode custar a resposta ao paciente — segue enviando, como sem a chave.
     logger.warn({ err: String(err), leadId: c.leadId, unit: c.unit.slug }, 'resposta-atropelada-no-envio: a conferência falhou — a resposta segue para o envio');
