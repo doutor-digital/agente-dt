@@ -463,7 +463,7 @@ ${P} .reply-box > .reply-box__top{border-radius:24px!important}
  *  - escolha(v): só o valor «wa» liga; qualquer outro (ausente, lixo, «atual») é «Atual»;
  *  - rabos(itens): quais itens recebem o «rabinho» (cantinho do 1º balão de cada sequência). itens = [{dir:'d'|'e'|'c', dia:boolean}]
  *    (d = direita/saída, e = esquerda/entrada, c = centro: aviso, data); o 1º de cada sequência do mesmo lado, ou o 1º do dia, ganha o rabo; item central nunca;
- *  - canal(tipo) / agrupar(caixas): a qual dos 3 ícones do trilho cada caixa pertence (Instagram → ig, Facebook → fb, o resto → zap);
+ *  - canal(tipo) / agrupar(caixas): a qual dos 3 ícones do trilho cada caixa pertence (Instagram → ig, Facebook → fb, o resto → zap); a caixa de Treinamento (pelo nome) não entra em nenhum;
  *  - pasta(ids): o corpo do POST que cria a pasta «WhatsApp» (filtro: caixa de entrada igual a uma das caixas de WhatsApp);
  *  - fechado(largura): o menu lateral está fechado (só o trilho) quando tem menos de 100 px;
  *  - ativo(c, caminho, pastaId, ids): o ícone do canal c é o da tela de agora (a pasta, ou uma das caixas do canal);
@@ -488,7 +488,7 @@ export const LOGICA_APARENCIA_JS = String.raw`(function(){
   function canal(tipo){ return tipo === 'Channel::Instagram' ? 'ig' : tipo === 'Channel::FacebookPage' ? 'fb' : 'zap'; }
   function agrupar(caixas){
     var o = { zap: [], ig: [], fb: [] }, l = Array.isArray(caixas) ? caixas : [];
-    for (var i = 0; i < l.length; i++) { var c = l[i]; if (c && c.id !== undefined && c.id !== null) o[canal(c.channel_type)].push(c.id); }
+    for (var i = 0; i < l.length; i++) { var c = l[i]; if (c && c.id !== undefined && c.id !== null && !/treinamento/i.test(String(c.name || ''))) o[canal(c.channel_type)].push(c.id); } // a caixa de Treinamento não é conversa de paciente: fora da pasta «WhatsApp» e do trilho
     return o;
   }
   function pasta(ids){

@@ -20,7 +20,7 @@ import { paginaRobosHandler } from './controllers/robos.controller.js';
 import { paginaDisparosHandler } from './controllers/disparos.controller.js';
 import { menuFunilHandler, paginaFunilHandler } from './controllers/funil.controller.js';
 import { corsDoAssistente, paginaAssistenteHandler } from './controllers/assistente.controller.js';
-import { iconeAppHandler, manifestoAppHandler } from './lib/chatwoot-app-instalavel.js';
+import { corsDoApp, iconeAppHandler, manifestoAppHandler } from './lib/chatwoot-app-instalavel.js';
 import { origensDoChatwoot } from './lib/origens-do-chatwoot.js';
 import { paginaAltaHandler } from './controllers/alta.controller.js';
 import { paginaIaHandler } from './controllers/ia-unidade.controller.js';
@@ -149,6 +149,9 @@ async function main(): Promise<void> {
       const origin = req.header('Origin');
       if (!origin) return cb(null, { origin: true, credentials: true });
       // o botão da assistente (na página do Chatwoot) pergunta se está ligada; antes da regra geral do dashboard, que não libera X-CW-*
+      // o manifesto e os ícones do app instalável: só as origens do Chatwoot (nada de «*»)
+      const doApp = corsDoApp(req.path, origin, origensDoChatwoot());
+      if (doApp) return cb(null, doApp);
       const doAssistente = corsDoAssistente(req.path, origin, origensDoChatwoot());
       if (doAssistente) return cb(null, doAssistente);
       if (req.path.startsWith('/api/public/') && (ORIGEM_KOMMO.test(origin) || ORIGEM_DASHBOARD.test(origin))) {

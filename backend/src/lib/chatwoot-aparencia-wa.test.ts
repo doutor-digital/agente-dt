@@ -181,13 +181,14 @@ test('APARÊNCIA lógica: escolha() só liga com «wa»; rabos() dá o rabinho a
   assert.equal(LOGICA_APARENCIA_JS, logicaAparenciaJs());
 });
 
-test('ASSISTENTE: o botão azul redondo some nos DOIS visuais (regra sob o modo WhatsApp, fora do escopo do visual novo); a lógica do assistente segue no código e nada do servidor muda', () => {
+test('ASSISTENTE: o botão azul redondo e o painel só somem com o visual «WhatsApp Web» ligado; em «Atual» voltam para todo mundo; a lógica do assistente segue no código e nada do servidor muda', () => {
   const l = CSS_MODO_WHATSAPP.split('\n').find((x) => x.includes('[data-assistente-botao]'))!;
   assert.ok(l, 'a regra existe');
-  assert.ok(seletores(l).split(',').every((s) => s.trim().startsWith('html[data-dd-wa] ')) && !seletores(l).includes('data-dd-wap'), 'vale com «Atual» e com «WhatsApp Web»');
+  assert.ok(seletores(l).split(',').every((s) => s.trim().startsWith('html[data-dd-wa][data-dd-wap] ')), 'só vale com o visual «WhatsApp Web» (data-dd-wap); em «Atual» o botão volta');
+  assert.ok(!CSS_MODO_WHATSAPP.split('\n').some((x) => x.includes('data-assistente') && /^`?html\[data-dd-wa\] /.test(x)), 'nenhuma regra esconde o botão em «Atual»');
   assert.equal(corpo(l), 'display:none!important');
   assert.ok(l.includes('[data-assistente-painel]'), 'o painel que o botão abriria também não aparece sozinho');
-  assert.ok(!CSS_APARENCIA_WA.includes('data-assistente'), 'não depende do visual novo');
+  assert.ok(!CSS_APARENCIA_WA.includes('data-assistente'), 'a regra mora no CSS do modo, não no do visual');
   // só o botão flutuante: o arquivo do assistente não foi apagado nem esvaziado
   const ui = readFileSync(new URL('./chatwoot-assistente-ui.ts', import.meta.url), 'utf8');
   assert.ok(ui.includes("botao.setAttribute('data-assistente-botao', '1')") && ui.includes('function criarBotao()') && ui.includes('/api/public/assistente/estado'));
@@ -262,6 +263,7 @@ test('APARÊNCIA lógica (canais): Instagram e Facebook pelo tipo da caixa, o re
   for (const t of ['Channel::Whatsapp', 'Channel::Api', 'Channel::Email', undefined, null, '']) assert.equal(L.canal(t), 'zap', String(t));
   const g = L.agrupar([{ id: 1, channel_type: 'Channel::Whatsapp' }, { id: 2, channel_type: 'Channel::Api' }, { id: 3, channel_type: 'Channel::Instagram' }, { id: 0, channel_type: 'Channel::Whatsapp' }, { channel_type: 'Channel::Api' }, null]);
   assert.deepEqual(g, { zap: [1, 2, 0], ig: [3], fb: [] });
+  assert.deepEqual(L.agrupar([{ id: 1, name: 'Clínica', channel_type: 'Channel::Whatsapp' }, { id: 5, name: '🎬 Treinamento', channel_type: 'Channel::Api' }, { id: 6, name: 'treinamento antigo', channel_type: 'Channel::Whatsapp' }]), { zap: [1], ig: [], fb: [] }, 'a caixa de Treinamento fica fora da pasta WhatsApp');
   assert.deepEqual(L.agrupar(undefined), { zap: [], ig: [], fb: [] });
   assert.deepEqual(L.agrupar('x'), { zap: [], ig: [], fb: [] });
   const p = L.pasta([4, 7]).custom_filter;

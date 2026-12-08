@@ -510,7 +510,7 @@ const REGRAS: string[] = [
   `${R} #dd-modal-x:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
   // pedido do João (08/12): sem o botão azul redondo «Assistente» nos dois visuais (Atual e WhatsApp Web). Só o botão flutuante (e o painel que ele abriria) some da tela;
   // a lógica do servidor, o 👍/👎 das respostas da Sofia e os atalhos da caixa seguem como estavam (chatwoot-assistente-ui.ts não muda)
-  `${R} [data-assistente-botao],${R} [data-assistente-painel]{display:none!important}`,
+  `${R}[data-dd-wap] [data-assistente-botao],${R}[data-dd-wap] [data-assistente-painel]{display:none!important}`,
 ];
 
 export const CSS_MODO_WHATSAPP = REGRAS.join('\n');
@@ -1266,7 +1266,13 @@ const MODO_JS = String.raw`(function(){
       cliqueAparencia(); // o menu do perfil (a chave «Aparência») é desenhado depois do clique no avatar
       var t = e.target; if (!t || !t.closest) return;
       abrirModeloDaPilula(t);
-      if (visualWap() && (gravarAudioDoEnviar(e, t) || abrirContatoDoCelular(e, t) || trocarViaDoCelular(e, t))) return;
+      if (visualWap()) {
+        var tratado = false;
+        try { tratado = gravarAudioDoEnviar(e, t); } catch (x) {}
+        if (!tratado) try { tratado = abrirContatoDoCelular(e, t); } catch (x) {}
+        if (!tratado) try { tratado = trocarViaDoCelular(e, t); } catch (x) {}
+        if (tratado) return;
+      }
       if (t.id === 'dd-modal-fundo' || t.closest('#dd-modal-x')) { fecharModal(); return; }
       if (etapaAberta() && !t.closest('[data-dd-wa-etapa]')) fecharEtapa(false); // clique fora fecha o menu da etapa
       var n = t.closest(NOTA);
@@ -1794,7 +1800,7 @@ const MODO_JS = String.raw`(function(){
   }
   // a bolinha verde de «não lidas» de cada canal: UMA leitura (a 1ª página das conversas abertas) a cada 20 s, só com o menu fechado e a aparência ligada. Sem timer: o laço de 1 s confere a hora
   function contarNaoLidas(){
-    if (contando || Date.now() - contouEm < 20000) return;
+    if (contando || document.hidden || Date.now() - contouEm < 20000) return; // aba escondida não consulta
     contando = true; contouEm = Date.now();
     cwApi('GET', 'conversations?status=open&assignee_type=all&page=1').then(function(r){
       var lista = r && r.data && r.data.payload;
@@ -1974,7 +1980,9 @@ const MODO_JS = String.raw`(function(){
     var b = t.closest('button'); if (!b || b.getAttribute('aria-pressed') !== 'true') return false;
     var via = b.closest('[data-dd-via]'); if (!via) return false;
     var os = via.querySelectorAll('button');
-    for (var i = 0; i < os.length; i++) if (os[i] !== b) { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); if (os[i].click) os[i].click(); return true; }
+    var at = -1; for (var i = 0; i < os.length; i++) if (os[i] === b) at = i;
+    var prox = os.length > 1 ? os[(at + 1) % os.length] : null; // em roda: com 3 números ou mais o toque passa para o próximo e, no último, volta ao primeiro
+    if (prox && prox !== b) { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); if (prox.click) prox.click(); return true; }
     return false;
   }
   // a tela «Dados do contato» do celular (o painel do contato em tela cheia): o botão «Tarefas» entre Ligar e Editar, a chave «Registros automáticos» e o telefone no jeito do Android.
@@ -2032,22 +2040,39 @@ const MODO_JS = String.raw`(function(){
     var tel = pn.querySelector('[channel-type] a[href^="tel:"] span'), tn = tel && tel.firstChild;
     if (tn && tn.nodeType === 3) { var f = APAR.fonePt(tn.nodeValue); if (f !== tn.nodeValue) tn.nodeValue = f; }
   }
-  // o app instalável: o Chatwoot serve um manifesto de «Chatwoot» azul, sem ícone grande. O link troca para o manifesto do «Doutor Digital Atende» (servido pelo nosso servidor, com CORS), e entram o ícone e o título da Apple.
-  // Roda uma vez por carga, só nas contas do modo WhatsApp (depende do endereço do servidor; sem ele não faz nada)
-  var appFeito = false;
+  // o app instalável: o Chatwoot serve um manifesto de «Chatwoot» azul, sem ícone grande. SÓ com o visual «WhatsApp Web» ligado, o link troca para o manifesto do «Doutor Digital Atende» (servido pelo nosso servidor, com CORS
+  // só para as origens do Chatwoot), e entram o ícone e o título da Apple. Em «Atual» nada muda; ao voltar para «Atual» (limparAparencia) tudo volta ao que o Chatwoot tinha.
+  var appFeito = false, appOrig = null;
   function instalarApp(){
-    if (appFeito || !AGENTE || !document.head || !document.querySelector) return;
+    if (appFeito || !AGENTE || !document.head || !document.querySelector || !visualWap()) return;
     appFeito = true;
+    appOrig = { lk: null, lkNovo: false, hrefLk: null, crossLk: null, ics: [], alNovo: null, mt: null, mtNovo: false, mtTxt: null };
     var url = AGENTE + '/funil/app.webmanifest?o=' + encodeURIComponent(location.origin);
     var lk = document.querySelector('link[rel="manifest"]');
-    if (!lk) { lk = document.createElement('link'); lk.setAttribute('rel', 'manifest'); document.head.appendChild(lk); }
+    if (!lk) { lk = document.createElement('link'); lk.setAttribute('rel', 'manifest'); document.head.appendChild(lk); appOrig.lkNovo = true; }
+    else { appOrig.hrefLk = lk.getAttribute('href'); appOrig.crossLk = lk.getAttribute('crossorigin'); }
+    appOrig.lk = lk;
     lk.setAttribute('crossorigin', 'anonymous'); lk.setAttribute('href', url);
     var ic = AGENTE + '/funil/app-icone/180.png', ts = document.querySelectorAll('link[rel="apple-touch-icon"]');
-    if (ts.length) { for (var i = 0; i < ts.length; i++) { ts[i].setAttribute('href', ic); ts[i].removeAttribute('sizes'); } }
-    else { var al = document.createElement('link'); al.setAttribute('rel', 'apple-touch-icon'); al.setAttribute('href', ic); document.head.appendChild(al); }
+    if (ts.length) { for (var i = 0; i < ts.length; i++) { appOrig.ics.push({ el: ts[i], href: ts[i].getAttribute('href'), sizes: ts[i].getAttribute('sizes') }); ts[i].setAttribute('href', ic); ts[i].removeAttribute('sizes'); } }
+    else { var al = document.createElement('link'); al.setAttribute('rel', 'apple-touch-icon'); al.setAttribute('href', ic); document.head.appendChild(al); appOrig.alNovo = al; }
     var mt = document.querySelector('meta[name="apple-mobile-web-app-title"]');
-    if (!mt) { mt = document.createElement('meta'); mt.setAttribute('name', 'apple-mobile-web-app-title'); document.head.appendChild(mt); }
+    if (!mt) { mt = document.createElement('meta'); mt.setAttribute('name', 'apple-mobile-web-app-title'); document.head.appendChild(mt); appOrig.mtNovo = true; }
+    else appOrig.mtTxt = mt.getAttribute('content');
+    appOrig.mt = mt;
     mt.setAttribute('content', 'DD Atende');
+  }
+  // volta ao manifesto, ao ícone da Apple e ao título que a página tinha antes (e apaga o que nós criamos)
+  function desfazerApp(){
+    if (!appFeito || !appOrig) return;
+    var o = appOrig; appFeito = false; appOrig = null;
+    if (o.lk) {
+      if (o.lkNovo) { if (o.lk.parentNode) o.lk.parentNode.removeChild(o.lk); }
+      else { if (o.hrefLk === null) o.lk.removeAttribute('href'); else o.lk.setAttribute('href', o.hrefLk); if (o.crossLk === null) o.lk.removeAttribute('crossorigin'); else o.lk.setAttribute('crossorigin', o.crossLk); }
+    }
+    for (var i = 0; i < o.ics.length; i++) { var x = o.ics[i]; if (x.href === null) x.el.removeAttribute('href'); else x.el.setAttribute('href', x.href); if (x.sizes !== null) x.el.setAttribute('sizes', x.sizes); }
+    if (o.alNovo && o.alNovo.parentNode) o.alNovo.parentNode.removeChild(o.alNovo);
+    if (o.mt) { if (o.mtNovo) { if (o.mt.parentNode) o.mt.parentNode.removeChild(o.mt); } else if (o.mtTxt === null) o.mt.removeAttribute('content'); else o.mt.setAttribute('content', o.mtTxt); }
   }
 
   // ── APARÊNCIA «WhatsApp Web» (opcional, por navegador; o CSS e as regras puras estão em chatwoot-aparencia-wa.ts) ───────────────────────────────────────────────
@@ -2111,6 +2136,7 @@ const MODO_JS = String.raw`(function(){
     for (var k = 0; k < marcas.length; k++) { marcas[k].removeAttribute(WAP_CAB); marcas[k].removeAttribute(WAP_RABO); marcas[k].removeAttribute(WAP_INICIO); }
     limparCanais();
     tarefasDesde = 0;
+    desfazerApp();
     var cs2 = document.querySelectorAll('[' + WAP_BT + '],[' + WAP_CT + ']'); for (var w = 0; w < cs2.length; w++) if (cs2[w].parentNode) cs2[w].parentNode.removeChild(cs2[w]);
   }
   // o item «Aparência» do menu do perfil: [Atual | WhatsApp Web]; o clique grava a escolha e aplica na hora SEM fechar o menu
@@ -2144,8 +2170,8 @@ const MODO_JS = String.raw`(function(){
   var WAP_INST = 'data-wap-instalar', eventoInstalar = null, instalouAgora = false;
   function jaInstalado(){ try { return !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || (window.navigator && window.navigator.standalone === true) || instalouAgora; } catch (e) { return false; } }
   function noIos(){ var n = window.navigator || {}; return APAR.ehIos(n.userAgent, n.platform, n.maxTouchPoints); }
-  function podeInstalar(){ return !jaInstalado() && (!!eventoInstalar || noIos()); }
-  function antesDeInstalar(e){ if (!ligado()) return; if (e && e.preventDefault) e.preventDefault(); eventoInstalar = e; }
+  function podeInstalar(){ return visualWap() && !jaInstalado() && (!!eventoInstalar || noIos()); }
+  function antesDeInstalar(e){ if (!ligado() || !visualWap()) return; if (e && e.preventDefault) e.preventDefault(); eventoInstalar = e; }
   function depoisDeInstalar(){ instalouAgora = true; eventoInstalar = null; }
   function iconeBaixar(){
     var NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), d = ['M12 3v12', 'M7 11l5 5 5-5', 'M5 21h14'];
