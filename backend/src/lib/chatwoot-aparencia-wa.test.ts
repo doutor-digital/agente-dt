@@ -377,6 +377,14 @@ test('APARÊNCIA CSS (topo da conversa limpo): a faixa roxa some; a faixa «Paus
   assert.ok(!regras.some((l) => /\[data-dd-pausar\][^{]*(button|\.dd-bts)/.test(seletores(l))));
 });
 
+test('APARÊNCIA CSS (não saiu): «Não enviada» em vermelho no lugar do reloginho, só quando o JS marcou data-dd-nao-saiu', () => {
+  const esconde = regras.find((l) => seletores(l).includes('[class*=i-lucide-clock]'))!;
+  assert.ok(esconde && corpo(esconde) === 'display:none!important' && seletores(esconde).includes('[data-dd-nao-saiu][data-dd-nao-saiu]'));
+  const texto = regras.find((l) => seletores(l).includes('div.text-xs::after'))!;
+  assert.ok(texto && corpo(texto).includes('content:"Não enviada"') && corpo(texto).includes('color:#d92d20') && seletores(texto).includes('[data-dd-nao-saiu]'));
+  assert.ok(!regras.some((l) => /i-lucide-clock/.test(seletores(l)) && !seletores(l).includes('data-dd-nao-saiu')), 'o reloginho só some quando a mensagem não saiu');
+});
+
 test('APARÊNCIA CSS (bolha): a bolha é flex em linha — o texto ocupa o que sobra, a hora e o 👍👎 descem para o canto (sem isso o texto fica com ~90 px e quebra palavra por palavra); vale em qualquer largura', () => {
   const quebra = regras.find((l) => seletores(l) === `${P} :is(.left-bubble,.right-bubble)`)!;
   assert.ok(quebra, 'regra da bolha'); assert.equal(corpo(quebra), 'flex-wrap:wrap!important;align-items:flex-end!important;column-gap:6px!important;row-gap:2px!important');
