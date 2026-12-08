@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { existsSync, readFileSync } from 'node:fs';
 import { CSS_APARENCIA_WA } from './chatwoot-aparencia-wa.js';
+import { CSS_LOTE4 } from './chatwoot-aparencia-lote4.js';
 
 process.env.KOMMO_SUBDOMAIN ??= 'teste';
 process.env.KOMMO_ACCESS_TOKEN ??= 'token-de-teste-123';
@@ -402,7 +403,7 @@ test('conta da lista: liga (atributo no <html> + um <style>); conta fora da list
   rodar(JS, dentro);
   assert.equal(dentro.attrs.get('data-dd-wa'), '1');
   assert.equal(dentro.estilos.length, 1);
-  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA, 'o <style> é o do modo + o da aparência (inerte sem data-dd-wap)');
+  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE4, 'o <style> é o do modo + o da aparência + o do lote 4 (inertes sem data-dd-wap)');
 
   const fora = navegador({ path: '/app/accounts/5/conversations/1' }); // 5 não está em «4,9» (nem 49/94: o id é comparado inteiro)
   rodar(JS, fora);
@@ -901,7 +902,9 @@ test('nota privada também envia com Enter, pelo MESMO botão do Chatwoot (que d
   n.apertar({ key: 'Enter', target: e.alvo });
   assert.equal(e.enviar.clicks, 1);
   assert.equal(n.enviar!.getAttribute('data-dd-enviar'), 'Adicionar nota (↵)');
-  assert.ok(!/\/api\/|\.send\(|submit\(\)|requestSubmit|dispatchEvent|new KeyboardEvent/.test(JS.split("'/api/v1/accounts/'").join('')), 'só o clique no botão; nenhum envio próprio nem tecla sintética (a única rota é a API de atributos da etapa)');
+  // (as duas únicas exceções, ambas no lote 4 da aparência e conferidas em chatwoot-aparencia-lote4.test.ts: o «contextmenu» que abre o menu de clique direito do próprio Chatwoot e o Esc que o fecha; nenhuma toca em envio)
+  const semLote4 = JS.split("el.dispatchEvent(new MouseEvent('contextmenu'").join('').split("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape'").join('');
+  assert.ok(!/\/api\/|\.send\(|submit\(\)|requestSubmit|dispatchEvent|new KeyboardEvent/.test(semLote4.split("'/api/v1/accounts/'").join('').split("'/api/v1/accounts/' + conta + '/conversations/' + id + '/attachments'").join('')), 'só o clique no botão; nenhum envio próprio nem tecla sintética (a única rota é a API de atributos da etapa)');
 });
 
 test('foco no campo de busca da lista aberta (respostas prontas, menção, variável) ou em botão (emoji): o Enter não é do modo', () => {
@@ -2606,7 +2609,7 @@ test('APARÊNCIA: a busca em pílula abre a busca NATIVA (clique, Enter e Espaç
 });
 
 test('APARÊNCIA: o JS não observa o DOM, não usa timer novo nem HTML injetado, e só escreve o localStorage dd-aparencia (nada no Chatwoot)', () => {
-  const a = JS.indexOf('// ── APARÊNCIA «WhatsApp Web»'), b = JS.indexOf('function passar(){');
+  const a = JS.indexOf('// ── APARÊNCIA «WhatsApp Web»'), b = JS.indexOf('var L4 = (function(){'); // o lote 4 tem a guarda dele em chatwoot-aparencia-lote4.test.ts
   const bloco = JS.slice(a, b);
   assert.ok(a > 0 && b > a);
   assert.ok(!/MutationObserver|setTimeout|setInterval|innerHTML|insertAdjacentHTML|fetch\(|XMLHttpRequest|\.dispatch\(/.test(bloco));

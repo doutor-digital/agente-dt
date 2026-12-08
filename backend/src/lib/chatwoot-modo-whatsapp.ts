@@ -35,6 +35,7 @@
 
 import { logicaCrmEnxutoJs } from './chatwoot-crm-enxuto-logica.js';
 import { CSS_APARENCIA_WA, logicaAparenciaJs } from './chatwoot-aparencia-wa.js';
+import { CSS_LOTE4, logicaLote4Js } from './chatwoot-aparencia-lote4.js';
 
 /** Lê `CHATWOOT_MODO_WHATSAPP_CONTAS`: ids inteiros positivos, únicos; lixo é ignorado. Vazio = desligado. */
 export function modoWhatsappContas(env: NodeJS.ProcessEnv = process.env): number[] {
@@ -738,7 +739,7 @@ const MODO_JS = String.raw`(function(){
       if (menuAberto() && ligado() && de && de.closest && de.closest(BARRA) && para && para.closest && !para.closest(BARRA) && !para.closest(SOBRE)) menu(false);
     } catch (er) {}
   }
-  function sobreIcone(e){ try { if (!ligado()) return; var alvo = alvoDaDica(e.target); if (alvo) mostrarDica(alvo.el, alvo.nome); else esconderDica(); } catch (er) {} }
+  function sobreIcone(e){ try { if (!ligado()) return; try { sobreBalao(e); } catch (x) {} var alvo = alvoDaDica(e.target); if (alvo) mostrarDica(alvo.el, alvo.nome); else esconderDica(); } catch (er) {} }
   function focoNoIcone(e){ try { if (!ligado()) return; var t = e.target, alvo = alvoDaDica(t); if (alvo && (!t.matches || t.matches(':focus-visible'))) mostrarDica(alvo.el, alvo.nome); else esconderDica(); } catch (er) {} }
   // o clique: ☰ abre/fecha; fora da barra (a camada escura inclusive) fecha; um item que leva a outra tela fecha; abrir/fechar um GRUPO (cabeçalho com sublista, ou botão com aria-expanded) NÃO fecha
   function clicou(e){
@@ -1287,6 +1288,7 @@ const MODO_JS = String.raw`(function(){
   function tecladoEnxuto(e){
     try {
       if (!ligado() || e.isComposing) return;
+      if (l4Teclado(e)) return; // visor, galeria e pesquisa da aparência «WhatsApp Web» (Esc e setas)
       if (e.key === 'Escape' && popNaoSaiu && !popNaoSaiu.hidden) { e.preventDefault(); e.stopImmediatePropagation(); fecharNaoSaiu(); return; }
       if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey && e.target && e.target.hasAttribute && e.target.hasAttribute(BOLHA)) { var bc = e.target.closest('.message-bubble-container'), br = e.target.getBoundingClientRect(); if (bc) { e.preventDefault(); e.stopImmediatePropagation(); abrirNaoSaiu(bc, br.left, br.top); return; } }
       if (e.key === 'Escape' && etapaAberta()) { e.preventDefault(); e.stopImmediatePropagation(); fecharEtapa(true); return; }
@@ -2228,6 +2230,8 @@ const MODO_JS = String.raw`(function(){
     (function volta(){ try { if (menuAparencia()) return; } catch (e) {} if (++n < 20) requestAnimationFrame(volta); })();
   }
 
+  __LOTE4__
+
   function passar(){
     escolhaDaUrl();
     var on = ligado(), html = document.documentElement;
@@ -2264,7 +2268,8 @@ const MODO_JS = String.raw`(function(){
       try { relogioNaLista(); } catch (e) {}
       try { instalarApp(); } catch (e) {}
       try { atualizarAparencia(); } catch (e) {}
-    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} }
+      try { atualizarLote4(); } catch (e) {}
+    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l4Ativo) { l4Ativo = false; l4Limpa(); } } catch (e) {} }
     estava = on;
   }
   try {
@@ -2292,5 +2297,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__AGENTE__').join(seguro(agente));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE4)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE4__').join(logicaLote4Js()).split('__AGENTE__').join(seguro(agente));
 }
