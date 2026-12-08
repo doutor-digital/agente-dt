@@ -1,0 +1,521 @@
+/**
+ * Aparência «WhatsApp Web» do CRM (08/12): o CSS escopado, as armadilhas que já custaram caro na prévia, as regras puras (rabinho) e o botão «Assistente» fora.
+ * O JS que mexe na tela (chave no menu do perfil, busca, marcas) é testado em `chatwoot-modo-whatsapp.test.ts` num navegador de mentira.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { CSS_APARENCIA_WA, LOGICA_APARENCIA_JS, LOGO_DD_BASE64, logicaAparenciaJs } from './chatwoot-aparencia-wa.js';
+import { CSS_MODO_WHATSAPP, modoWhatsappJs } from './chatwoot-modo-whatsapp.js';
+
+const P = 'html[data-dd-wap][data-dd-wa]';
+// as regras do CSS (uma por linha; comentário e fecha-chave de @media de fora)
+const regras = CSS_APARENCIA_WA.split('\n').filter((l) => l && !l.startsWith('/*') && l !== '}');
+const corpo = (l: string) => l.slice(l.indexOf('{') + 1, l.lastIndexOf('}'));
+const seletores = (l: string) => l.slice(0, l.indexOf('{'));
+// «x{» = algum seletor da regra TERMINA em x (o `{` marca o fim); sem «{» = algum seletor contém x. Só regras comuns (não a linha do @media)
+const doSeletor = (trecho: string) => regras.filter((l) => !l.startsWith('@media') && (trecho.endsWith('{') ? separar(seletores(l)).some((s) => s.trim().endsWith(trecho.slice(0, -1))) : seletores(l).includes(trecho)));
+// separa seletores por vírgula SÓ fora de parênteses/colchetes
+const separar = (s: string): string[] => {
+  const r: string[] = []; let d = 0, ini = 0;
+  for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '(' || c === '[') d++; else if (c === ')' || c === ']') d--; else if (c === ',' && d === 0) { r.push(s.slice(ini, i)); ini = i + 1; } }
+  r.push(s.slice(ini)); return r;
+};
+
+const L = vmLogica();
+function vmLogica() {
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval
+  return new Function('return ' + logicaAparenciaJs())() as {
+    escolha(v: unknown): string; rabos(i: Array<{ dir: string; dia?: boolean }>): boolean[];
+    canal(t: unknown): string; agrupar(c: unknown): { zap: number[]; ig: number[]; fb: number[] }; pastaSemTreinamento(p: unknown, c: unknown, zap?: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } } | null; pasta(ids: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } };
+    fonePt(t: unknown): string; ehIos(ua: unknown, plat: unknown, toques: unknown): boolean;
+    fechado(l: unknown): boolean; naoLidas(l: unknown, g: unknown): { zap: number; ig: number; fb: number }; ehIA(r: unknown): boolean; rotuloN(n: number): string; resumoNota(t: unknown): string; ativo(c: string, caminho: string, pastaId: number | null, ids: number[]): boolean; claroCss(p: Array<[string, unknown]>): string;
+    ICONES: Record<string, Array<[string, Record<string, string>]>>; NOMES: Record<string, string>; DICAS: Record<string, string>;
+  };
+}
+
+test('APARÊNCIA CSS: toda regra é escopada em html[data-dd-wap][data-dd-wa] (sem a escolha «WhatsApp Web» ou sem o modo WhatsApp nada muda); as exceções são o esconder da busca e o item do menu', () => {
+  assert.ok(regras.length > 100, 'o visual inteiro está aqui');
+  for (const l of regras) {
+    if (l.startsWith('@media')) continue;
+    for (const s of separar(seletores(l))) {
+      const t = s.trim();
+      const ok = t.startsWith(P) || /^html\[data-dd-wa\] \[data-wap-(busca|menu|instalar)\]/.test(t);
+      assert.ok(ok, `regra fora do escopo: ${t.slice(0, 100)}`);
+    }
+  }
+  // as exceções só falam de elementos NOSSOS (a busca e o item do menu), que só existem pela escolha
+  for (const l of regras) if (!l.startsWith('@media')) for (const s of separar(seletores(l))) if (!s.trim().startsWith(P)) assert.ok(/data-wap-(busca|menu|instalar)/.test(s), s);
+  assert.ok(!/(^|[^\w-])body\{/.test(CSS_APARENCIA_WA.replace(new RegExp(P.replace(/[[\]]/g, '\\$&') + ' body', 'g'), '')), 'nenhum body/html solto');
+});
+
+test('APARÊNCIA CSS: as únicas imagens são EMBUTIDAS (data:), sem endereço, sem fonte externa, sem barra invertida (que quebraria a regra no template literal)', () => {
+  const urls = [...CSS_APARENCIA_WA.matchAll(/url\(([^)]*)\)/g)].map((m) => m[1]!);
+  assert.ok(urls.length >= 4, 'fundo, boneco e a máscara do «enviar»');
+  for (const u of urls) assert.ok(/^"data:image\/svg\+xml[,;]/.test(u), u.slice(0, 40));
+  assert.ok(!/https?:\/\/(?!www\.w3\.org)|@import|@font-face/i.test(decodeURIComponent(CSS_APARENCIA_WA.replace(/%(?![0-9A-F]{2})/gi, ''))), 'nada externo');
+  assert.ok(!CSS_APARENCIA_WA.includes('\\'), 'sem «\\» no CSS: `\\/` em template literal vira «/» e derruba a regra; usa-se [class*="group/avatar"]');
+  assert.ok(CSS_APARENCIA_WA.includes('[class*="group/avatar"]'));
+  assert.ok(!CSS_APARENCIA_WA.includes('group\\/avatar'));
+});
+
+test('APARÊNCIA CSS: o fundo é um ladrilho de 360 px — desenhos de linha azul + a logo DD COLORIDA 5 vezes (30 %), sobre o azul-clarinho #e3eefb', () => {
+  const png = Buffer.from(LOGO_DD_BASE64, 'base64');
+  assert.equal(png.subarray(1, 4).toString(), 'PNG');
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [64, 64]);
+  assert.equal(png.readUInt8(25), 6, 'RGBA: colorida e com transparência (não uma silhueta cinza)');
+  const fundo = doSeletor('ul.conversation-panel{')[0] ?? doSeletor(':has(> ul.conversation-panel)')[0]!;
+  const dados = decodeURIComponent(/data:image\/svg\+xml,([^"]+)/.exec(fundo)![1]!);
+  assert.ok(dados.includes("width='360' height='360' viewBox='0 0 360 360'"), 'o ladrilho tem 360 × 360');
+  assert.ok(dados.includes("<defs><image id='lg' ") && dados.includes('data:image/png;base64,' + LOGO_DD_BASE64), 'a logo entra UMA vez (defs) e é reaproveitada');
+  assert.equal((dados.match(/<use href='#lg'/g) ?? []).length, 5, 'a logo aparece 5 vezes no ladrilho');
+  assert.ok(/<g opacity='\.30'><use /.test(dados), 'opacidade .30');
+  assert.equal((dados.match(/data:image\/png;base64,/g) ?? []).length, 1, 'o PNG não é repetido (o arquivo ficaria 5 vezes maior)');
+  const c = corpo(fundo);
+  assert.ok(c.includes('background-color:#e3eefb!important') && c.includes('background-size:360px 360px!important') && c.includes('background-repeat:repeat!important'), 'azul-clarinho #e3eefb, ladrilho de 360 px');
+  // é a mesma imagem do arquivo do projeto (reduzida), não outra
+  const orig = readFileSync(new URL('../../../frontend/public/logo-dd.png', import.meta.url));
+  assert.equal(orig.subarray(1, 4).toString(), 'PNG');
+  assert.ok(orig.readUInt32BE(16) >= 64 && orig.readUInt32BE(20) >= 64, 'o original é maior; o embutido é a redução');
+});
+
+test('APARÊNCIA CSS (armadilha 1): nada mexe no font-size dos filhos da hora — o modo esconde a data longa com isso', () => {
+  for (const l of regras) {
+    const sel = seletores(l);
+    if (/data-dd-hora|time\b|\.text-xs/.test(sel) && !/\[data-dd-pausar\]/.test(sel)) assert.ok(!/font-size/.test(corpo(l)), `font-size na hora: ${sel.slice(0, 100)}`);
+  }
+  assert.ok(CSS_MODO_WHATSAPP.includes('[data-dd-hora]'), 'o modo segue dono da hora');
+});
+
+test('APARÊNCIA CSS (armadilha 2): a grade do balão fica; só a coluna do avatar some (nada de display:block, e o «!» de falha continua ao lado)', () => {
+  for (const l of regras) {
+    const sel = seletores(l);
+    if (/message-bubble-container|left-bubble|right-bubble/.test(sel) && !/\[data-dd-rotulo\]|\[data-dd-dia\]/.test(sel)) assert.ok(!/display:\s*block/.test(corpo(l)), `display:block em ${sel.slice(0, 100)}`);
+  }
+  const grade = doSeletor('grid-cols-[1fr_24px]')[0]!;
+  assert.ok(corpo(grade).includes('grid-template-columns:1fr 0!important') && corpo(grade).includes('column-gap:0!important'));
+  const avatar = doSeletor('grid-area:avatar')[0]!;
+  assert.ok(corpo(avatar).includes('visibility:hidden'), 'o avatar some sem sair da grade');
+  assert.ok(!/display:\s*none/.test(corpo(avatar)));
+});
+
+test('APARÊNCIA CSS (armadilha 3): o margin-top do rótulo (24 px) e do separador de dia (44 px) é respeitado, inclusive os dois juntos', () => {
+  assert.ok(doSeletor('.message-bubble-container[data-dd-rotulo]{')[0]!.includes('margin-top:24px!important'));
+  assert.ok(doSeletor('.message-bubble-container[data-dd-dia]{')[0]!.includes('margin-top:44px!important'));
+  assert.ok(doSeletor('[data-dd-dia][data-dd-rotulo]{')[0]!.includes('margin-top:64px!important'));
+  // o espaçamento do 1º balão da sequência não vence o rótulo nem o dia
+  const inicio = doSeletor('[data-wap-inicio]')[0]!;
+  assert.ok(seletores(inicio).includes(':not([data-dd-rotulo]):not([data-dd-dia])'));
+});
+
+test('APARÊNCIA CSS (armadilha 4): o trilho claro vence aside.bg-n-background.z-40.dark (o tema azul-marinho do menu do Chatwoot)', () => {
+  const r = doSeletor('aside.bg-n-background.z-40.dark')[0]!;
+  assert.ok(separar(seletores(r)).some((s) => s.trim() === `${P} aside.bg-n-background.z-40.dark`));
+  assert.ok(corpo(r).includes('background:var(--wa-cinza)!important'));
+  assert.ok(CSS_APARENCIA_WA.includes('aside.bg-n-background.dark nav a'), 'os ícones do trilho também ficam legíveis');
+});
+
+test('APARÊNCIA CSS (armadilha 5): o editor começa com 1 linha — a altura vem de .resizable-editor-split (clamp em 7.5rem) e os pais dentro de .reply-box__top a soltam', () => {
+  const solta = doSeletor('.reply-box__top .resizable-editor-split')[0]!;
+  assert.ok(corpo(solta).includes('height:auto!important') && corpo(solta).includes('min-height:0!important'));
+  for (const alvo of ['.editor-mount', '.ProseMirror-menubar-wrapper', '.reply-box__top > div']) assert.ok(seletores(solta).includes(alvo), alvo);
+  const vars = regras.find((l) => l.includes('--editor-height:22px'))!;
+  assert.ok(corpo(vars).includes('--editor-min-allowed:22px!important') && corpo(vars).includes('--editor-max-allowed:170px!important'));
+  assert.ok(CSS_APARENCIA_WA.includes('content:"Digite uma mensagem"'));
+});
+
+test('APARÊNCIA CSS (armadilha 6): nenhum seletor restiliza botão dentro de [data-dd-pausar] — a etiqueta «Sofia respondendo» deformava', () => {
+  for (const l of regras) for (const s of separar(seletores(l))) if (s.includes('[data-dd-pausar]')) {
+    assert.ok(!/button|\ba\b|\[role/.test(s.split('[data-dd-pausar]')[1] ?? ''), `restiliza dentro da faixa: ${s}`);
+  }
+  // e os seletores genéricos de botão do cabeçalho/rodapé não alcançam a faixa (ela não é cabeçalho nem rodapé)
+  assert.ok(!CSS_APARENCIA_WA.includes('[data-dd-pausar] button'));
+  assert.ok(doSeletor('[data-dd-pausar]{')[0]!.includes('background:#fff!important'), 'só a faixa em si fica discreta');
+});
+
+test('APARÊNCIA CSS: o que o João aprovou — lista (título 20 px + respiro v8), busca, chips, boneco, balões, etiqueta, rodapé e celular', () => {
+  // v8 (pedido do João, 08/12): o título da lista não fica mais colado no topo
+  const topo = doSeletor('.conversations-list-wrap > div:first-child{')[0]!;
+  for (const v of ['height:auto!important', 'min-height:68px!important', 'padding:16px 16px 10px 20px!important', 'align-items:center!important']) assert.ok(corpo(topo).includes(v), v);
+  assert.ok(doSeletor('.conversations-list-wrap h1{').some((l) => corpo(l).includes('line-height:28px!important')));
+  assert.ok(doSeletor('.conversations-list-wrap h1{').some((l) => corpo(l).includes('font-size:20px!important')), 'título escuro de 20 px');
+  assert.ok(doSeletor('.conversations-list-wrap{')[0]!.includes('background:#fff!important'), 'lista branca');
+  // busca em pílula: escondida por padrão, só aparece sob o visual WhatsApp
+  assert.ok(regras.includes('html[data-dd-wa] [data-wap-busca]{display:none}'));
+  assert.ok(doSeletor(`${P} [data-wap-busca]{`)[0]!.includes('display:flex'));
+  // chips verdes; linha inteira; boneco cinza quando não há foto; topo cinza
+  assert.ok(doSeletor('li a.text-n-blue-11{')[0]!.includes('background:#d9fdd3!important'));
+  assert.ok(doSeletor('.conversations-list .relative.flex.items-start{').length > 0);
+  assert.ok(doSeletor('span:has(> span.select-none)')[0]!.includes('#dfe5e7') || CSS_APARENCIA_WA.includes('%23dfe5e7'), 'boneco cinza');
+  assert.ok(doSeletor('[data-wap-cab]{')[0]!.includes('background:var(--wa-cinza)!important'), 'topo cinza');
+  // Etapa e Tarefas sem moldura
+  assert.ok(doSeletor('[data-dd-wa-etapa] .abre')[0]!.includes('border:0!important') && doSeletor('[data-dd-wa-etapa] .abre')[0]!.includes('background:transparent!important'));
+  // balões #fff e #d9fdd3 com rabinho; sem negrito nas datas; etiqueta pequena branca em cima do balão
+  assert.ok(doSeletor('.left-bubble{').some((l) => corpo(l).includes('background:var(--wa-in)!important')) && CSS_APARENCIA_WA.includes('--wa-in:#fff') && CSS_APARENCIA_WA.includes('--wa-out:#d9fdd3'));
+  assert.ok(doSeletor('.left-bubble[data-wap-rabo]::after{').some((l) => corpo(l).includes('clip-path:polygon(0 0,100% 0,100% 100%)')) && doSeletor('.right-bubble[data-wap-rabo]::after{').some((l) => corpo(l).includes('clip-path:polygon(0 0,100% 0,0 100%)')), 'o rabinho dos dois lados');
+  assert.ok(doSeletor('[data-dd-rotulo]::before')[0]!.includes('rgba(255,255,255,.92)'), 'etiqueta branca');
+  assert.ok(doSeletor('[data-dd-dia]::after')[0]!.includes('font:400'), 'data sem negrito');
+  // rodapé: ícones dentro da pílula branca, «Digite uma mensagem», Enviar redondo verde
+  assert.ok(doSeletor('.reply-box .left-wrap{').some((l) => corpo(l).includes('background:#fff!important')));
+  assert.ok(doSeletor('.right-wrap button[type=submit]){').some((l) => corpo(l).includes('border-radius:50%!important')));
+  assert.ok(CSS_APARENCIA_WA.includes('--wa-verde:#1daa61'));
+  // celular: a pílula e o Enviar numa linha, os ícones embaixo
+  const i = CSS_APARENCIA_WA.indexOf('@media (max-width:767px){');
+  assert.ok(i > 0);
+  const m = CSS_APARENCIA_WA.slice(i, CSS_APARENCIA_WA.indexOf('\n}', i));
+  assert.ok(m.includes('grid-template-columns:minmax(0,1fr) auto!important') && m.includes('.reply-box .left-wrap{grid-column:1/-1!important;grid-row:3!important'));
+  // menu do perfil claro
+  assert.ok(doSeletor('aside .n-dropdown-body{')[0]!.includes('background:#fff!important'));
+});
+
+test('APARÊNCIA lógica: escolha() só liga com «wa»; rabos() dá o rabinho ao 1º de cada sequência (mesmo lado) e ao 1º do dia, nunca ao aviso central', () => {
+  assert.equal(L.escolha('wa'), 'wa');
+  for (const v of [null, undefined, '', 'atual', 'WA', 'WhatsApp Web', 1, {}]) assert.equal(L.escolha(v), 'atual', String(v));
+  const it = (...d: string[]) => d.map((x) => ({ dir: x[0]!, dia: x.endsWith('*') }));
+  assert.deepEqual(L.rabos(it('e', 'e', 'd', 'd', 'e')), [true, false, true, false, true]);
+  assert.deepEqual(L.rabos(it('e', 'e*', 'e')), [true, true, false], 'o 1º do dia ganha de novo');
+  assert.deepEqual(L.rabos(it('d', 'c', 'd')), [true, false, true], 'depois de um aviso central a sequência recomeça');
+  assert.deepEqual(L.rabos(it('c', 'c')), [false, false]);
+  assert.deepEqual(L.rabos([]), []);
+  assert.deepEqual(L.rabos([{ dir: 'x' }, {} as never]), [false, false], 'lado desconhecido = central');
+  assert.equal(LOGICA_APARENCIA_JS, logicaAparenciaJs());
+});
+
+test('ASSISTENTE: o botão azul redondo e o painel só somem com o visual «WhatsApp Web» ligado; em «Atual» voltam para todo mundo; a lógica do assistente segue no código e nada do servidor muda', () => {
+  const l = CSS_MODO_WHATSAPP.split('\n').find((x) => x.includes('[data-assistente-botao]'))!;
+  assert.ok(l, 'a regra existe');
+  assert.ok(seletores(l).split(',').every((s) => s.trim().startsWith('html[data-dd-wa][data-dd-wap] ')), 'só vale com o visual «WhatsApp Web» (data-dd-wap); em «Atual» o botão volta');
+  assert.ok(!CSS_MODO_WHATSAPP.split('\n').some((x) => x.includes('data-assistente') && /^`?html\[data-dd-wa\] /.test(x)), 'nenhuma regra esconde o botão em «Atual»');
+  assert.equal(corpo(l), 'display:none!important');
+  assert.ok(l.includes('[data-assistente-painel]'), 'o painel que o botão abriria também não aparece sozinho');
+  assert.ok(!CSS_APARENCIA_WA.includes('data-assistente'), 'a regra mora no CSS do modo, não no do visual');
+  // só o botão flutuante: o arquivo do assistente não foi apagado nem esvaziado
+  const ui = readFileSync(new URL('./chatwoot-assistente-ui.ts', import.meta.url), 'utf8');
+  assert.ok(ui.includes("botao.setAttribute('data-assistente-botao', '1')") && ui.includes('function criarBotao()') && ui.includes('/api/public/assistente/estado'));
+});
+
+test('APARÊNCIA: a aparência entra no mesmo <style> e no mesmo bloco do modo WhatsApp; sem a chave do modo o menu.js não ganha nada; o arquivo gerado parseia', () => {
+  assert.equal(modoWhatsappJs({} as NodeJS.ProcessEnv), '', 'sem CHATWOOT_MODO_WHATSAPP_CONTAS: nada, nem a aparência');
+  const js = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1' } as NodeJS.ProcessEnv);
+  assert.ok(js.includes('html[data-dd-wap][data-dd-wa]') && js.includes('dd-aparencia'));
+  assert.ok(!js.includes('__APAR__') && !js.includes('__CSS__') && !js.includes('__LOGICA__') && !js.includes('__CONTAS__'), 'nenhum marcador sobrou');
+  assert.doesNotThrow(() => new Function(js));
+});
+
+// ── a atualização de 08/12: canais no trilho, menu aberto claro, ícone da Sofia, fora das 24 h ─────────────────────────────────────────────────────────────────
+
+test('APARÊNCIA CSS (trilho): redondo só com o menu FECHADO; aberto, cantos de 8 px; o menu aberto fica claro (variáveis do tema claro entram por JS)', () => {
+  assert.ok(regras.includes(`${P} aside[data-wap-fechado] a{border-radius:50%!important}`));
+  assert.ok(regras.includes(`${P} aside:not([data-wap-fechado]) a{border-radius:8px!important}`));
+  assert.ok(!regras.some((l) => l === `${P} aside a{border-radius:50%!important}`), 'o redondo não vale mais o tempo todo');
+  assert.ok(doSeletor('aside.bg-n-background.z-40.dark')[0]!.includes('background:var(--wa-cinza)!important'), 'o fundo claro vence o tema azul-marinho também com o menu aberto');
+});
+
+test('APARÊNCIA CSS (canais): 3 ícones com o nome embaixo, só no menu fechado; o ativo ganha cor; Conversas e Sofia nativos só somem COM os canais na tela; pasta sem editar/apagar', () => {
+  const cx = doSeletor('aside [data-wap-canais]{')[0]!;
+  assert.ok(corpo(cx).includes('flex-direction:column') && corpo(cx).includes('align-self:stretch'));
+  assert.ok(regras.includes(`${P} aside [data-wap-canais][hidden]{display:none!important}`), 'menu aberto: a caixa dos canais fica escondida');
+  assert.ok(doSeletor('a[data-c=zap]{').length && doSeletor('a[data-c=ig]{').length && doSeletor('a[data-c=fb]{').length && doSeletor('a[data-c=ia]{').length);
+  // ícones de linha, cinza e iguais entre si; o ativo ganha uma pílula 52×32 na cor da marca (--wapt fundo, --wapc cor; «--t» colidia com o Chatwoot)
+  const t = doSeletor('[data-wap-canais] a .t{')[0]!;
+  assert.ok(corpo(t).includes('width:52px;height:32px') && corpo(t).includes('color:#54656f!important') && corpo(t).includes('background:transparent'));
+  assert.ok(doSeletor('[data-wap-canais] a[data-on] .t{')[0]!.includes('background:var(--wapt);color:var(--wapc)!important'), 'o canal da tela de agora fica numa pílula da cor da marca');
+  const marcas = { zap: ['#d9fdd3', '#008069'], ig: ['#fce7f1', '#c13584'], fb: ['#e5efff', '#1665d8'], ia: ['#ede9fe', '#6d28d9'] } as const;
+  for (const [c, [fundo, cor]] of Object.entries(marcas)) assert.ok(regras.includes(`${P} aside [data-wap-canais] a[data-c=${c}]{--wapt:${fundo};--wapc:${cor}}`) || regras.some((l) => seletores(l).includes(`a[data-c=${c}]`) && corpo(l).includes(`--wapt:${fundo};--wapc:${cor}`)), c);
+  assert.ok(!CSS_APARENCIA_WA.includes('--t:'), 'a variável «--t» colide com o Chatwoot: o nome é --wapt/--wapc');
+  assert.ok(doSeletor('[data-wap-canais] a .t svg *{')[0]!.includes('stroke:currentColor!important'), 'o tema escuro não pinta o ícone de branco');
+  assert.ok(doSeletor('[data-wap-canais] a .t svg{')[0]!.includes('width:22px!important') && corpo(doSeletor('[data-wap-canais] a .t svg{')[0]!).includes('color:inherit!important'));
+  assert.ok(doSeletor('[data-wap-canais] a b{')[0]!.includes('font:400 11px'), 'nome de 11 px embaixo');
+  assert.ok(doSeletor('[data-wap-canais] a[data-on] b{')[0]!.includes('color:var(--wapc)!important') && corpo(doSeletor('[data-wap-canais] a[data-on] b{')[0]!).includes('font-weight:600!important'), 'o nome do ativo na cor da marca, em 600');
+  assert.ok(regras.some((l) => seletores(l).includes('a[data-c=ia]') && corpo(l).includes('border-top:1px solid var(--wa-borda)!important')), 'linha fina antes da Sofia');
+  const bolinha = doSeletor('.t[data-n]::after{')[0]!;
+  assert.ok(corpo(bolinha).includes('content:attr(data-n)') && corpo(bolinha).includes('background:#25d366'), 'bolinha verde de não lidas');
+  assert.ok(doSeletor('[data-wap-canais] a:focus-visible')[0]!.includes('outline:2px solid'), 'foco visível (teclado)');
+  // o ícone nativo de Conversas e o da Sofia só somem quando a caixa dos canais está dentro do menu fechado: sem canais o acesso NUNCA some
+  const dash = regras.filter((l) => seletores(l).includes('a[href$="/dashboard"]'));
+  const sofia = regras.filter((l) => seletores(l).includes('a[href="#agente"]') && corpo(l).includes('display:none'));
+  assert.equal(dash.length, 1); assert.equal(sofia.length, 1);
+  for (const l of [...dash, ...sofia]) assert.ok(seletores(l).includes('aside[data-wap-fechado]:has([data-wap-canais])'), seletores(l));
+  // a pasta «WhatsApp» é nossa: sem lápis nem lixeira
+  const pen = regras.find((l) => seletores(l).includes('i-lucide-pen-line'))!;
+  assert.ok(seletores(pen).includes('i-lucide-trash-2') && corpo(pen) === 'display:none!important');
+  // o ícone da Sofia no menu aberto: mesmo cinza dos outros
+  assert.ok(regras.some((l) => seletores(l).includes('aside a[href="#agente"] *') && corpo(l) === 'color:#54656f!important'));
+});
+
+test('APARÊNCIA CSS (fora das 24 h): a pílula vira «Escolher modelo» verde-clara, com o aviso novo no lugar do texto; o Enviar some; a pílula inteira é clicável', () => {
+  const tem = ':has(.reply-box__top .cursor-not-allowed)';
+  const botao = regras.find((l) => seletores(l).includes(tem) && seletores(l).endsWith(':is([data-dd-modelos],[data-dd-wa-modelo-nativo])') && corpo(l).includes('background:#d9fdd3!important'))!;
+  assert.ok(botao, 'o botão claro vale para o NOSSO e para o nativo');
+  assert.ok(corpo(botao).includes('color:#008069!important') && corpo(botao).includes('height:36px!important') && corpo(botao).includes('border-radius:18px!important'));
+  assert.ok(regras.some((l) => seletores(l).includes('[data-dd-modelos],[data-dd-wa-modelo-nativo])::after') && corpo(l).includes('content:"Escolher modelo"')), 'o texto vem do ::after (serve ao botão nativo, que só tem ícone)');
+  assert.ok(regras.some((l) => seletores(l).includes('[data-dd-modelos] .r') && corpo(l) === 'display:none!important'), 'o «Modelos» antigo (.r) some, senão o texto dobra');
+  assert.ok(regras.some((l) => seletores(l).includes(':hover') && corpo(l).includes('#c6f5be')));
+  assert.ok(regras.some((l) => seletores(l).includes('.right-wrap') && seletores(l).includes(tem) && corpo(l) === 'display:none!important'), 'sem Enviar');
+  assert.ok(regras.some((l) => seletores(l).endsWith('.reply-box__top{') || (seletores(l).includes(tem) && seletores(l).trim().endsWith('.reply-box__top') && corpo(l).includes('cursor:pointer!important'))));
+  assert.ok(regras.some((l) => seletores(l).includes('.cursor-not-allowed .ProseMirror p.empty-node::before') && corpo(l).includes('content:"O paciente não escreve há mais de 24 h. Para falar com ele, clique aqui e escolha um modelo."!important')));
+  assert.ok(regras.some((l) => seletores(l).includes(tem) && seletores(l).trim().endsWith('.left-wrap') && corpo(l).includes('display:flex!important') && corpo(l).includes('align-items:center!important')));
+});
+
+test('APARÊNCIA lógica (canais): Instagram e Facebook pelo tipo da caixa, o resto é WhatsApp; canal sem caixa fica vazio; a pasta «WhatsApp» filtra as caixas de WhatsApp', () => {
+  assert.equal(L.canal('Channel::Instagram'), 'ig');
+  assert.equal(L.canal('Channel::FacebookPage'), 'fb');
+  for (const t of ['Channel::Whatsapp', 'Channel::Api', 'Channel::Email', undefined, null, '']) assert.equal(L.canal(t), 'zap', String(t));
+  const g = L.agrupar([{ id: 1, channel_type: 'Channel::Whatsapp' }, { id: 2, channel_type: 'Channel::Api' }, { id: 3, channel_type: 'Channel::Instagram' }, { id: 0, channel_type: 'Channel::Whatsapp' }, { channel_type: 'Channel::Api' }, null]);
+  assert.deepEqual(g, { zap: [1, 2, 0], ig: [3], fb: [] });
+  assert.deepEqual(L.agrupar([{ id: 1, name: 'Clínica', channel_type: 'Channel::Whatsapp' }, { id: 5, name: '🎬 Treinamento', channel_type: 'Channel::Api' }, { id: 6, name: 'treinamento antigo', channel_type: 'Channel::Whatsapp' }]), { zap: [1], ig: [], fb: [] }, 'a caixa de Treinamento fica fora da pasta WhatsApp');
+  // quem só tem a caixa de Treinamento (gravações de treino) NÃO fica sem ícone no trilho: sem outra caixa, ela entra no grupo do canal dela
+  assert.deepEqual(L.agrupar([{ id: 5, name: '🎬 Treinamento', channel_type: 'Channel::Api' }]), { zap: [5], ig: [], fb: [] }, 'só Treinamento: segue com o ícone');
+  assert.deepEqual(L.agrupar([{ id: 5, name: 'Treinamento', channel_type: 'Channel::Api' }, { id: 3, name: 'Insta', channel_type: 'Channel::Instagram' }]), { zap: [], ig: [3], fb: [] }, 'com outra caixa a Treinamento continua fora');
+  assert.deepEqual(L.agrupar(undefined), { zap: [], ig: [], fb: [] });
+  assert.deepEqual(L.agrupar('x'), { zap: [], ig: [], fb: [] });
+  const p = L.pasta([4, 7]).custom_filter;
+  assert.equal(p.name, 'WhatsApp'); assert.equal(p.filter_type, 'conversation');
+  assert.deepEqual(p.query.payload, [{ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values: [4, 7], query_operator: null, custom_attribute_type: '' }]);
+});
+
+test('APARÊNCIA lógica (pasta antiga): a «WhatsApp» criada antes de a Treinamento sair do filtro perde SÓ o id da Treinamento; só mexe em pasta do formato que nós criamos', () => {
+  const cx = [{ id: 1, name: 'Clínica', channel_type: 'Channel::Whatsapp' }, { id: 5, name: '🎬 Treinamento', channel_type: 'Channel::Api' }];
+  const cond = (values: number[], extra: Record<string, unknown> = {}) => ({ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values, query_operator: null, custom_attribute_type: '', ...extra });
+  const filtro = (values: number[]) => ({ id: 9, name: '📱 WhatsApp', query: { payload: [cond(values)] } });
+  const r = L.pastaSemTreinamento(filtro([1, 5]), cx, [1])!;
+  assert.equal(r.custom_filter.name, '📱 WhatsApp'); assert.equal(r.custom_filter.filter_type, 'conversation');
+  assert.deepEqual(r.custom_filter.query.payload, [cond([1])]);
+  assert.equal(L.pastaSemTreinamento(filtro([1]), cx, [1]), null, 'nada a tirar');
+  assert.equal(L.pastaSemTreinamento(filtro([1, 5]), [], [1]), null, 'sem a lista das caixas não adivinha');
+  assert.equal(L.pastaSemTreinamento({ id: 1 }, cx), null); assert.equal(L.pastaSemTreinamento(null, cx), null);
+  const orig = filtro([1, 5]); L.pastaSemTreinamento(orig, cx, [1]);
+  assert.deepEqual(orig.query.payload[0]!.values, [1, 5], 'não altera o objeto do Chatwoot (o estado dele)');
+  // só o formato que nós criamos: 1 condição, inbox_id, «igual a», sem outra
+  const mais = { id: 9, name: 'WhatsApp', query: { payload: [cond([1, 5]), { attribute_key: 'status', attribute_model: 'standard', filter_operator: 'equal_to', values: ['open'], query_operator: null }] } };
+  assert.equal(L.pastaSemTreinamento(mais, cx, [1]), null, 'pasta que a pessoa mexeu (2 condições) não é tocada');
+  assert.equal(L.pastaSemTreinamento({ id: 9, name: 'x', query: { payload: [cond([1, 5], { filter_operator: 'not_equal_to' })] } }, cx, [1]), null);
+  assert.equal(L.pastaSemTreinamento({ id: 9, name: 'x', query: { payload: [cond([1, 5], { attribute_key: 'status' })] } }, cx, [1]), null);
+  assert.equal(L.pastaSemTreinamento({ id: 9, name: 'x', query: { payload: [cond([1, 5], { query_operator: 'and' })] } }, cx, [1]), null);
+  // pasta SÓ de Treinamento: quem ganhou caixa de clínica passa a ter a pasta das caixas dela; quem segue só com a Treinamento fica como está
+  assert.deepEqual(L.pastaSemTreinamento(filtro([5]), cx, [1, 7])!.custom_filter.query.payload[0]!.values, [1, 7], 'ganhou caixa de clínica: a pasta deixa de ser só de Treinamento');
+  assert.equal(L.pastaSemTreinamento(filtro([5]), cx, []), null, 'segue só com a Treinamento');
+  assert.equal(L.pastaSemTreinamento(filtro([5]), cx, [5]), null, 'a Treinamento nunca entra como «clínica»');
+  assert.equal(L.pastaSemTreinamento(filtro([5]), cx), null);
+});
+
+test('APARÊNCIA lógica (trilho): fechado = menos de 100 px; o canal ativo é o da rota (a pasta ou a caixa), sem confundir /inbox/1 com /inbox/12', () => {
+  assert.equal(L.fechado(64), true); assert.equal(L.fechado(99), true);
+  for (const v of [100, 288, undefined, null, '64', NaN]) assert.equal(L.fechado(v), false, String(v));
+  assert.equal(L.ativo('zap', '/app/accounts/1/custom_view/5', 5, []), true);
+  assert.equal(L.ativo('zap', '/app/accounts/1/custom_view/55', 5, []), false);
+  assert.equal(L.ativo('zap', '/app/accounts/1/custom_view/5/', 5, []), true);
+  assert.equal(L.ativo('zap', '/app/accounts/1/custom_view/5', null, []), false, 'sem pasta ainda: nenhum ativo');
+  assert.equal(L.ativo('ig', '/app/accounts/1/inbox/3', null, [3]), true);
+  assert.equal(L.ativo('ig', '/app/accounts/1/inbox/3/conversations/9', null, [3]), true);
+  assert.equal(L.ativo('ig', '/app/accounts/1/inbox/31', null, [3]), false);
+  assert.equal(L.ativo('fb', '/app/accounts/1/inbox/3', null, [3]), true);
+  assert.equal(L.ativo('ia', '/app/accounts/1/inbox/3', null, [3]), false, 'a Sofia abre um painel, não é uma rota');
+  assert.equal(L.ativo('zap', '/app/accounts/1/dashboard', 5, [1]), false);
+});
+
+test('APARÊNCIA lógica (menu claro e ícones): as variáveis do tema claro viram UMA regra no escopo do visual; os 4 ícones e nomes estão completos', () => {
+  const r = L.claroCss([['--slate-1', ' 252 252 253 '], ['--vazia', ''], ['--nula', null], ['--slate-12', '32 32 32']]);
+  assert.equal(r, 'html[data-dd-wap][data-dd-wa] aside.bg-n-background.z-40.dark{--slate-1:252 252 253;--slate-12:32 32 32}');
+  assert.equal(L.claroCss([]), '', 'sem variáveis: nenhuma regra');
+  assert.equal(L.claroCss([['--x', '']]), '');
+  assert.ok(r.startsWith(P + ' '), 'escopo do visual: «Atual» não é tocado');
+  assert.deepEqual(Object.keys(L.ICONES).sort(), ['fb', 'ia', 'ig', 'zap']);
+  for (const [c, ds] of Object.entries(L.ICONES)) { assert.ok(ds.length > 0, c); for (const d of ds) assert.ok(['path', 'rect', 'circle'].includes(d[0]) && Object.keys(d[1]).length > 0, c); }
+  assert.deepEqual(L.NOMES, { zap: 'WhatsApp', ig: 'Instagram', fb: 'Facebook', ia: 'Sofia' });
+  assert.deepEqual(Object.keys(L.DICAS).sort(), ['fb', 'ia', 'ig', 'zap']);
+  assert.ok(!LOGICA_APARENCIA_JS.includes('`') && !LOGICA_APARENCIA_JS.includes('${'), 'sem crase nem interpolação: o texto vai dentro de outro String.raw');
+});
+
+test('APARÊNCIA CSS (lista arejada): cartão de 90 px, nome 16 px, mensagem 14 px cinza, a caixa pequena (12 px) embaixo; hora no topo; a prévia da nota vem do atributo data-wap-ult', () => {
+  const L1 = '.conversations-list .relative.flex.items-start';
+  assert.ok(regras.some((l) => seletores(l).trim() === `${P} ${L1}` && corpo(l).includes('min-height:90px!important') && corpo(l).includes('border-bottom:0!important')));
+  const texto = doSeletor('> div.py-3{').find((l) => seletores(l).trim().endsWith('> div.py-3') && corpo(l).includes('flex-direction:column'))!;
+  assert.ok(corpo(texto).includes('padding:13px 0 16px 2px!important') && corpo(texto).includes('min-height:90px'));
+  assert.ok(corpo(doSeletor('> div.py-3 > h4{')[0]!).includes('font-size:16px!important'));
+  assert.ok(corpo(doSeletor('> div.py-3 > div.leading-6{')[0]!).includes('font-size:14px!important'));
+  assert.ok(regras.some((l) => seletores(l).includes('> div.py-3 > div:first-child *') && corpo(l).includes('font-size:12px!important') && corpo(l).includes('color:#8696a0!important')), 'caixa pequena embaixo');
+  assert.ok(corpo(doSeletor('> div.py-3 > div.absolute{')[0]!).includes('top:12px!important'), 'hora e cronômetro no topo à direita');
+  // a divisória some no hover/ativo: a regra do «ativo» TAMBÉM está no escopo (antes tinha «.active» fora do html[...])
+  for (const l of regras) for (const s of separar(seletores(l))) if (s.includes('.active')) assert.ok(s.trim().startsWith(P), s);
+  const ult = regras.filter((l) => seletores(l).includes('[data-wap-ult]'));
+  assert.equal(ult.length, 2);
+  assert.ok(ult.some((l) => corpo(l) === 'display:none!important') && ult.some((l) => corpo(l).includes('content:attr(data-wap-ult)')));
+});
+
+test('APARÊNCIA CSS (selo da Sofia): pílula lilás no canto de baixo à direita, sem o robô, com o selo roxo «IA» como ícone; o cartão não ganha fundo roxo; as linhas de resumo da IA levam o mesmo selo', () => {
+  const card = doSeletor('.conversation[data-dd-sofia]{')[0]!;
+  assert.ok(corpo(card).includes('padding-top:0!important') && corpo(card).includes('background-image:none!important') && corpo(card).includes('box-shadow:inset 3px 0 0 #7c3aed!important'));
+  const pilula = doSeletor('.conversation[data-dd-sofia]::after{')[0]!;
+  for (const v of ['top:auto!important', 'left:auto!important', 'right:15px!important', 'bottom:15px!important', 'border-radius:9px!important', 'font:600 11px/18px', 'color:#6d28d9!important', 'padding-left:29px!important', 'content:"Sofia atendendo"!important']) assert.ok(corpo(pilula).includes(v), v);
+  assert.ok(!corpo(pilula).includes('🤖'), 'sem o emoji');
+  assert.ok(/background:#ede9fe url\("data:image\/svg\+xml,[^"]+"\) no-repeat 5px center\/20px 12px!important/.test(corpo(pilula)), 'selo «IA» de 20 × 12 a 5 px da esquerda');
+  assert.ok(decodeURIComponent(/data:image\/svg\+xml,([^"]+)/.exec(corpo(pilula))![1]!).includes('>IA</text>'), 'o selo escreve «IA»');
+  const linhaIA = regras.find((l) => seletores(l).includes('div.leading-6[data-wap-ultia]::before'))!;
+  assert.ok(corpo(linhaIA).includes('padding-left:25px') && corpo(linhaIA).includes('no-repeat 0 center/20px 12px') && corpo(linhaIA).includes('color:#6d28d9'));
+  assert.ok(!CSS_APARENCIA_WA.includes('🤖'), 'nenhum robô no visual');
+});
+
+test('APARÊNCIA lógica (não lidas e prévia da nota): a bolinha conta por canal (a caixa decide); a nota interna vira um resumo curto, sem buscar mensagem', () => {
+  const g = { zap: [1, 2], ig: [3], fb: [4] };
+  assert.deepEqual(L.naoLidas([{ inbox_id: 1, unread_count: 2 }, { inbox_id: 2, unread_count: 1 }, { inbox_id: 3, unread_count: 5 }, { inbox_id: 4, unread_count: 0 }, { inbox_id: 4, unread_count: 1 }, { inbox_id: 9, unread_count: 1 }, null, { inbox_id: 1 }], g), { zap: 3, ig: 1, fb: 1 }, 'conta CONVERSAS não lidas (não mensagens); caixa desconhecida é WhatsApp');
+  assert.deepEqual(L.naoLidas(undefined, g), { zap: 0, ig: 0, fb: 0 });
+  assert.deepEqual(L.naoLidas([{ inbox_id: 1, unread_count: 1 }], undefined), { zap: 1, ig: 0, fb: 0 });
+  assert.equal(L.rotuloN(7), '7'); assert.equal(L.rotuloN(99), '99'); assert.equal(L.rotuloN(100), '99+');
+  const r = L.resumoNota;
+  assert.equal(r('Agenda da franquia · data=08/12/2026 hora=13:30 situação=Remarcado · tratamento=x'), '📅 Consulta ter 08/12 às 13:30 · Remarcado');
+  assert.equal(r('Agenda da franquia\ndata=09/12/2026\nsituação=Atendido'), '📅 Consulta qua 09/12 · Atendido');
+  assert.equal(r('Agenda da franquia: situação=Atendido'), '📅 Consulta: Atendido');
+  assert.equal(r('Agenda da franquia'), '📅 Consulta atualizada');
+  assert.equal(r('IA reativada pelo gestor'), 'Sofia voltou a atender');
+  assert.equal(r('Sofia respondeu: oi'), 'Sofia respondeu');
+  assert.equal(r('IA pausada nesta conversa'), '⏸ Sofia pausada nesta conversa');
+  assert.equal(r('Sofia NÃO responde mais'), '⏸ Sofia pausada nesta conversa');
+  assert.equal(r('consulta-vespera: NÃO enviei o lembrete'), '🛑 Lembrete da véspera não enviado');
+  assert.equal(r('alerta sem-resposta-3h'), '⏰ Paciente sem resposta há 3 h');
+  assert.equal(r('alerta-sem-resposta'), '⏰ Paciente sem resposta');
+  assert.equal(r('[@Bia] o paciente está esperando'), '🔔 Bia: paciente esperando resposta');
+  assert.equal(r('🤖 Régua: lembrete enviado'), 'Mensagem automática');
+  for (const t of ['IA reativada', 'Sofia respondeu', '🤖 Régua x', 'IA pausada', 'qualquer coisa', 'Agenda da franquia']) assert.ok(!/🤖/.test(r(t)), 'sem robô: ' + t);
+  // o selo «IA» só vai nas linhas cujo resumo veio da IA
+  assert.deepEqual(['Sofia voltou a atender', 'Sofia respondeu', 'Mensagem automática', '⏸ Sofia pausada nesta conversa', '🔒 Nota interna', '📅 Consulta: Atendido', '', undefined].map((x) => L.ehIA(x)), [true, true, true, false, false, false, false, false]);
+  assert.equal(r('qualquer coisa'), '🔒 Nota interna');
+  assert.equal(r(undefined), '🔒 Nota interna');
+  assert.equal(r('consulta-vespera sem a frase'), '🔒 Nota interna', 'a véspera só vale com «NÃO enviei»');
+});
+
+test('APARÊNCIA CSS (topo da conversa limpo): a faixa roxa some; a faixa «Pausar a Sofia» só some com a marca do JS; «Sofia atendendo» em cinza + botão redondo de 24 px na linha do nome, e uma bolinha no rosto', () => {
+  assert.ok(regras.some((l) => seletores(l).trim() === `${P} .conversation-details-wrap > [data-dd-sofia-barra]` && corpo(l) === 'display:none!important'));
+  assert.ok(regras.some((l) => seletores(l).trim() === `${P} .conversation-details-wrap > [data-dd-pausar][data-wap-escondida]` && corpo(l) === 'display:none!important'), 'só com a marca: sem ela a faixa aparece como sempre');
+  assert.ok(!regras.some((l) => /^\S+ \.conversation-details-wrap > \[data-dd-pausar\]\{[^}]*display:none/.test(l)), 'nunca esconde a faixa sem a marca');
+  assert.ok(regras.some((l) => seletores(l).includes('button.truncate:first-of-type') && corpo(l) === 'display:none!important'), 'o «#2730 •» da linha de baixo');
+  const st = doSeletor('[data-wap-sofia] .st{')[0]!;
+  for (const v of ['color:#667781!important', 'font:400 13px/20px', 'background:none!important', 'padding:0!important']) assert.ok(corpo(st).includes(v), v);
+  const ic = doSeletor('[data-wap-sofia] .ic{')[0]!;
+  for (const v of ['width:24px!important', 'height:24px!important', 'border-radius:50%!important', 'background:#ede9fe url("data:image/svg+xml,', 'center/11px 11px!important', 'cursor:pointer!important']) assert.ok(corpo(ic).includes(v), v);
+  assert.ok(decodeURIComponent(/data:image\/svg\+xml,([^"]+)/.exec(corpo(ic))![1]!).includes("stroke='#6d28d9'"), 'pausa lilás');
+  const calada = doSeletor('[data-wap-sofia]:is([data-m=calada],[data-m=pausada]) .ic{')[0]!;
+  assert.equal(corpo(doSeletor('[data-wap-sofia][data-fixo] .ic{')[0]!), 'display:none!important', 'sem botão original (a Sofia não atende este paciente): só o texto, sem o botão redondo');
+  assert.ok(corpo(calada).includes('background:#fff1d6 url("data:image/svg+xml,') && corpo(calada).includes('55% center/11px 11px!important'));
+  assert.ok(decodeURIComponent(/data:image\/svg\+xml,([^"]+)/.exec(corpo(calada))![1]!).includes("fill='#a14b00'"), 'play âmbar');
+  assert.ok(doSeletor('[data-wap-sofia] .ic:focus-visible')[0]!.includes('outline:2px solid'), 'foco visível');
+  // a bolinha no rosto: lilás atendendo, âmbar pausada
+  assert.ok(regras.some((l) => seletores(l).includes('[data-wap-cab][data-wap-sm] [class*="group/avatar"]::after') && corpo(l).includes('background:#7c3aed') && corpo(l).includes('width:13px;height:13px')));
+  assert.ok(regras.some((l) => seletores(l).includes('[data-wap-sm=calada],[data-wap-sm=pausada]) [class*="group/avatar"]::after') && corpo(l) === 'background:#f59e0b'));
+  assert.ok(!CSS_APARENCIA_WA.includes('data-wap-v'), 'a escolha temporária de versões não vai para o produto');
+  // armadilha 6 segue: os botões da faixa original não são restilizados
+  assert.ok(!regras.some((l) => /\[data-dd-pausar\][^{]*(button|\.dd-bts)/.test(seletores(l))));
+});
+
+test('APARÊNCIA CSS (não saiu): «Não enviada» em vermelho no lugar do reloginho, só quando o JS marcou data-dd-nao-saiu', () => {
+  const esconde = regras.find((l) => seletores(l).includes('[class*=i-lucide-clock]'))!;
+  assert.ok(esconde && corpo(esconde) === 'display:none!important' && seletores(esconde).includes('[data-dd-nao-saiu][data-dd-nao-saiu]'));
+  const texto = regras.find((l) => seletores(l).includes('div.text-xs::after'))!;
+  assert.ok(texto && corpo(texto).includes('content:"Não enviada"') && corpo(texto).includes('color:#d92d20') && seletores(texto).includes('[data-dd-nao-saiu]'));
+  assert.ok(!regras.some((l) => /i-lucide-clock/.test(seletores(l)) && !seletores(l).includes('data-dd-nao-saiu')), 'o reloginho só some quando a mensagem não saiu');
+});
+
+test('APARÊNCIA CSS (bolha): a bolha é flex em linha — o texto ocupa o que sobra, a hora e o 👍👎 descem para o canto (sem isso o texto fica com ~90 px e quebra palavra por palavra); vale em qualquer largura', () => {
+  const quebra = regras.find((l) => seletores(l) === `${P} :is(.left-bubble,.right-bubble)`)!;
+  assert.ok(quebra, 'regra da bolha'); assert.equal(corpo(quebra), 'flex-wrap:wrap!important;align-items:flex-end!important;column-gap:6px!important;row-gap:2px!important');
+  assert.equal(corpo(regras.find((l) => seletores(l) === `${P} :is(.left-bubble,.right-bubble) > div.flex-col`)!), 'flex:1 1 auto!important;min-width:0!important;max-width:100%!important');
+  assert.equal(corpo(regras.find((l) => seletores(l) === `${P} :is(.left-bubble,.right-bubble) > div.text-xs`)!), 'margin-left:auto!important;flex:none!important');
+  assert.equal(corpo(regras.find((l) => seletores(l) === `${P} :is(.left-bubble,.right-bubble) > [data-dd-aval]`)!), 'flex:none!important');
+  // continua valendo a armadilha 2: a grade do balão NÃO vira display:block
+  assert.ok(!regras.some((l) => /message-bubble-container/.test(seletores(l)) && /display:block/.test(corpo(l))));
+  // a foto não passa da largura da tela (330 px é o teto do computador)
+  assert.ok(regras.some((l) => seletores(l) === `${P} .left-bubble img,${P} .right-bubble img` && corpo(l) === 'max-width:min(330px,60vw)!important'));
+});
+
+test('APARÊNCIA CSS (celular, até 767 px): topo numa linha, abas/etapa/registros/flutuantes escondidos (a aba só aparece fora de «Mensagens»), rodapé de app, «Mensagem Privada» vira «Nota», lista como o app, barra de baixo', () => {
+  const ini = CSS_APARENCIA_WA.indexOf('/* topo do app: ← foto nome/status … ✓ ⋮ */'); assert.ok(ini > 0);
+  const media = CSS_APARENCIA_WA.slice(CSS_APARENCIA_WA.lastIndexOf('@media (max-width:767px){', ini), CSS_APARENCIA_WA.indexOf('\n}\n', ini) + 3);
+  assert.ok(media.startsWith('@media (max-width:767px){'));
+  const r = (sel: string) => media.split('\n').find((l) => seletores(l) === sel);
+  // topo: uma linha, ✓ só ícone, «Anterior» sai
+  assert.ok(r(`${P} [data-wap-cab]`)!.includes('flex-direction:row!important;flex-wrap:nowrap!important'));
+  assert.ok(r(`${P} [data-wap-cab] > div:first-child > button:first-child`)!.includes('font-size:0!important'), 'o texto «Anterior» sai');
+  assert.ok(r(`${P} [data-wap-cab] .resolve-actions button`)!.includes('font-size:0!important'), 'o ✓ de resolver vira só ícone');
+  assert.ok(r(`${P} [data-wap-cab] .resolve-actions button:not(:first-of-type)`)!.includes('display:none!important'));
+  // abas escondidas; aparecem só quando a aba ativa não é Mensagens; etapa, registros e botão flutuante escondidos
+  assert.equal(corpo(r(`${P} .conversation-details-wrap > div.border-b.h-10`)!), 'display:none!important');
+  assert.equal(seletores(media.split('\n').find((l) => l.includes(':not(:has(li:first-child a.text-n-blue-11))'))!), `${P} .conversation-details-wrap > div.border-b.h-10:not(:has(li:first-child a.text-n-blue-11))`);
+  assert.ok(r(`${P} [data-dd-wa-etapa],${P} [data-dd-wa-reg-btn],${P} div.absolute.top-36:has(> button[class*="!rounded-full"])`)!.includes('display:none!important'));
+  // a lista como o app
+  assert.ok(r(`${P} .conversations-list-wrap h1`)!.includes('color:#1daa61!important;font-size:24px!important'));
+  assert.ok(r(`${P} .conversation div:has(> div > div.label)`)!.includes('display:none!important'), 'etiquetas em cima do nome escondidas');
+  assert.ok(r(`${P} .conversations-list`)!.includes('padding-bottom:84px!important'));
+  // o rodapé: Responder | Nota, e o número escolhido vira chip verde com ⇄
+  assert.ok(r(`${P} .reply-box > div:first-child > button > div:nth-child(2)`)!.includes('font-size:0!important'));
+  assert.ok(r(`${P} .reply-box > div:first-child > button > div:nth-child(2)::after`)!.includes('content:"Nota";font-size:12.5px'), '«Mensagem Privada» vira «Nota» (senão o chip do número encosta no seletor em 360 px)');
+  assert.ok(r(`${P} body [data-dd-via][data-dd-via][role=group]`)!.includes('font-size:0!important') && r(`${P} body [data-dd-via][data-dd-via][role=group]`)!.includes('color:transparent!important'), '«Enviar por:» some (font-size 0 + transparente, seletor forte)');
+  assert.ok(r(`${P} [data-dd-via] button`)!.includes('display:none!important'));
+  assert.ok(r(`${P} [data-dd-via] button[aria-pressed=true]::after`)!.includes('content:"⇄"'));
+  // o composer em grade: 😊 | campo | 📎 | modelo | FAB verde de 48 px; placeholders do celular
+  assert.ok(media.includes('grid-template-columns:auto minmax(0,1fr) auto auto auto!important'));
+  assert.ok(media.includes('width:48px!important;height:48px!important;min-width:48px!important;background:#1daa61!important'));
+  assert.ok(media.includes('content:"Passou de 24 h. Toque e escolha um modelo."!important') && media.includes('content:"Mensagem"!important'));
+  // a barra de baixo aparece no celular e se esconde dentro da conversa
+  assert.equal(corpo(r(`${P} [data-wap-nav]`)!), 'display:flex!important'); assert.equal(corpo(r(`${P} [data-wap-nav][data-dentro]`)!), 'display:none!important');
+  // os botões da tela do contato: Ligar, Tarefas (novo) e Editar; mensagem, mesclar e lixeira escondidos
+  assert.ok(media.includes('[data-wap-bt=tarefas]::after{content:"Tarefas"}') && media.includes('[data-dd-wa-ligar]::after{content:"Ligar"}') && media.includes('button:has(.i-ph-pencil-simple)::after{content:"Editar"}'));
+  assert.ok(media.includes('button:has(.i-ph-chat-circle-dots),') && media.includes('button:has(.i-ph-arrows-merge),') && media.includes('button:has(.i-ph-trash),') && media.includes('button:has(.i-ph-clock-counter-clockwise){display:none!important}'));
+  assert.ok(media.includes('[data-wap-ct][data-on] .sw{background:#1daa61}'));
+  // a tela do contato é tela cheia, com a seta ← no lugar do X (máscara embutida) e o título «Contatos» fora
+  assert.ok(r(`${P} section > div.max-w-sm.fixed`)!.includes('width:100vw!important'));
+  assert.ok(r(`${P} section > div.max-w-sm.fixed .h-12.border-b span.font-medium`)!.includes('display:none!important'));
+  assert.ok(r(`${P} section > div.max-w-sm.fixed .h-12.border-b button[aria-label=Fechar] span`)!.includes('mask-image:url("data:image/svg+xml,'));
+  assert.ok(r(`${P} section > div.max-w-sm.fixed [channel-type] > div > div:first-child span[role=img],${P} section > div.max-w-sm.fixed [channel-type] > div > div:first-child > span`)!.includes('width:120px!important;height:120px!important'), 'foto de 120 px');
+  assert.ok(r(`${P} section > div.max-w-sm.fixed [channel-type] h3`)!.includes('font-size:24px!important'), 'nome em 24 px');
+  assert.ok(r(`${P} section > div.max-w-sm.fixed .list-group [data-draggable] > div.text-sm`)!.includes('background:#fff!important'), 'seções brancas');
+  assert.ok(r(`${P} section > div.max-w-sm.fixed .list-group > div.flex-col`)!.includes('gap:8px!important'), 'separadas por faixas cinza de 8 px');
+});
+
+test('APARÊNCIA CSS (microfone e barra de baixo no computador): enviar desabilitado vira o microfone cinza (toque grava áudio); a barra de baixo fica escondida fora do celular e só entra pelo escopo do visual', () => {
+  const submit = `:is([data-dd-enviar],.reply-box .right-wrap button[type=submit])`;
+  const des = regras.find((l) => seletores(l) === `${P} ${submit}:disabled` && corpo(l).includes("pointer-events"))!;
+  assert.ok(corpo(des).includes('pointer-events:none!important') && corpo(des).includes('background:transparent!important'), 'o clique cai no right-wrap (o ouvinte grava áudio)');
+  assert.ok(regras.some((l) => seletores(l) === `${P} ${submit}:disabled::before` && corpo(l).includes('background:#54656f!important') && corpo(l).includes('M12 14.94c2 0 3.53-1.53')), 'o desenho do microfone');
+  assert.ok(regras.some((l) => seletores(l) === `${P} .reply-box .left-wrap button:has(.i-ph-microphone),${P} .reply-box .left-wrap button:has(.i-ph-signature)` && corpo(l) === 'display:none!important'), 'o microfone e a assinatura de dentro saem');
+  const nav = regras.find((l) => seletores(l) === `${P} [data-wap-nav]` && corpo(l).startsWith('display:none;position:fixed'))!;
+  assert.ok(nav, 'base: escondida fora do celular'); assert.ok(corpo(nav).includes('height:78px') && corpo(nav).includes('z-index:60'));
+  assert.ok(regras.some((l) => seletores(l) === `${P} [data-wap-nav] a[data-on] .t` && corpo(l) === 'background:#d9fdd3;color:#111b21'), 'ativo: pílula verde #d9fdd3');
+  assert.ok(regras.some((l) => seletores(l) === `${P} [data-wap-nav] .t[data-n]::after` && corpo(l).includes('background:#25d366')), 'a bolinha de não lidas');
+  assert.ok(!CSS_APARENCIA_WA.includes('dd-wap-selo') && !CSS_APARENCIA_WA.includes('data-wap-v'), 'o selo e o seletor de versões da prévia não vão');
+});
+
+test('APARÊNCIA lógica (celular): o telefone no jeito do Android e o reconhecimento do iPhone/iPad', () => {
+  assert.equal(L.fonePt('+551155550100'), '+55 11 5555-0100');
+  assert.equal(L.fonePt(' +5511955550100 '), '+55 11 95555-0100');
+  assert.equal(L.fonePt('(11) 5555-0100'), '(11) 5555-0100', 'outra forma fica como veio');
+  assert.equal(L.fonePt(null), '');
+  assert.equal(L.ehIos('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)', 'iPhone', 5), true);
+  assert.equal(L.ehIos('Mozilla/5.0 (iPad; CPU OS 16_0 like Mac OS X)', 'iPad', 5), true);
+  assert.equal(L.ehIos('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'MacIntel', 5), true, 'o iPad novo se diz Macintosh, mas tem toque');
+  assert.equal(L.ehIos('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'MacIntel', 0), false, 'o Mac de verdade não');
+  assert.equal(L.ehIos('Mozilla/5.0 (Linux; Android 14; Poco C85) Chrome/131', 'Linux armv8l', 5), false);
+  assert.equal(L.ehIos(undefined, undefined, undefined), false);
+});
+
+test('APARÊNCIA caixa de escrever (celular): o clipe fecha o canto direito da pílula, e o botão de modelo, quando vem depois dele, é quem fecha', () => {
+  const css = CSS_APARENCIA_WA, ini = css.indexOf('(1) no celular o último bloco'), fim = css.indexOf('(2) abas');
+  assert.ok(ini > 0 && fim > ini);
+  const bloco = css.slice(ini, fim);
+  assert.ok(bloco.includes('@media (max-width:767px){'), 'só no celular (no computador o campo é quem fecha o canto)');
+  const regrasBloco = bloco.split('\n').filter((l) => l.startsWith(P));
+  const clipe = regrasBloco.find((l) => l.includes('.file-uploads{'))!, comModelo = regrasBloco.find((l) => l.includes('~ [data-dd-wa-modelo-nativo]'))!;
+  assert.ok(clipe.includes('border-radius:0 24px 24px 0!important'), 'canto direito redondo no clipe');
+  assert.ok(clipe.includes(':not(:has(.reply-box__top .cursor-not-allowed))'), 'fora da janela de 24 h (lá o clipe nem aparece)');
+  assert.ok(comModelo.includes('border-radius:0!important') && comModelo.includes('padding-right:0!important'), 'com o botão de modelo depois dele, o clipe fica reto');
+  // mais específica que a regra antiga que deixava o clipe com raio 0 (.left-wrap > * = fundo branco e raio 0)
+  assert.ok(css.indexOf(clipe) > css.indexOf('.left-wrap > *{grid-row:2!important;background:#fff!important;border-radius:0!important'), 'vem depois da regra de raio 0');
+});
+
+test('APARÊNCIA caixa de escrever: a aba ativa «Responder | Nota» leva o fundo branco no próprio texto (largura sempre a do texto), e o marcador medido pelo Chatwoot some', () => {
+  const l = regras.filter((x) => x.includes('> button:has(> div.absolute[style*="--translate-x'));
+  assert.equal(l.length, 1);
+  const c = corpo(l[0]!); assert.ok(c.includes('background:var(--wa-in)'), 'fundo da aba ativa');
+  const sel = seletores(l[0]!); assert.ok(sel.includes('> div:first-child') && sel.includes('> div:nth-child(2)'), 'primeira aba quando o deslocamento é 0; segunda quando não é');
+  assert.ok(sel.includes('[style*="--translate-x: 0px"]') && sel.includes(':not([style*="--translate-x: 0px"])'));
+  assert.ok(regras.some((x) => seletores(x).includes('> button > div.absolute') && corpo(x).includes('display:none!important')), 'o marcador some');
+});

@@ -20,6 +20,7 @@ import { paginaRobosHandler } from './controllers/robos.controller.js';
 import { paginaDisparosHandler } from './controllers/disparos.controller.js';
 import { menuFunilHandler, paginaFunilHandler } from './controllers/funil.controller.js';
 import { corsDoAssistente, paginaAssistenteHandler } from './controllers/assistente.controller.js';
+import { corsDoApp, iconeAppHandler, manifestoAppHandler } from './lib/chatwoot-app-instalavel.js';
 import { origensDoChatwoot } from './lib/origens-do-chatwoot.js';
 import { paginaAltaHandler } from './controllers/alta.controller.js';
 import { paginaIaHandler } from './controllers/ia-unidade.controller.js';
@@ -93,6 +94,7 @@ import { startCartoesParaJuntarWorker, stopCartoesParaJuntarWorker } from './lib
 import { startTipoLeadChegadaWorker, stopTipoLeadChegadaWorker } from './lib/tipo-lead-chegada-worker.js';
 import { startLigacaoWhatsappWorker, stopLigacaoWhatsappWorker } from './controllers/ligacao-whatsapp.controller.js';
 import { startChatwootReguaWorker, stopChatwootReguaWorker } from './lib/chatwoot-regua-worker.js';
+import { startRevisaoDiariaWorker, stopRevisaoDiariaWorker } from './lib/revisao-diaria-worker.js';
 import { startVigiaDeCaixa, stopVigiaDeCaixa } from './lib/caixa-vigia.js';
 import { startAgendadosSemPixWorker, stopAgendadosSemPixWorker } from './lib/agendados-sem-pix-worker.js';
 import { contaChatwootDoAmbiente, criarContextoChatwoot } from './mcp-remoto/chatwoot.js';
@@ -103,6 +105,8 @@ import { paginaMetricasHandler } from './controllers/metricas-v1.controller.js';
 import { startChatwootAgendaWorker } from './lib/chatwoot-agenda.js';
 import { retomarVigiasDoRegistro } from './lib/chatwoot-ia.js';
 import { startChatwootDuplicadosWorker, stopChatwootDuplicadosWorker } from './lib/chatwoot-duplicados.js';
+import { startChatwootRodizioWorker, stopChatwootRodizioWorker } from './lib/chatwoot-rodizio.js';
+import { startChatwootPresencaWorker, stopChatwootPresencaWorker } from './lib/chatwoot-presenca.js';
 import { startChatwootCapiWorker, stopChatwootCapiWorker } from './lib/chatwoot-capi.js';
 import { origemDaExtensaoPermitida } from './lib/extensao-origem.js';
 import { instalarGuardaDeRede } from './simulacao/guarda-de-rede.js';
@@ -145,6 +149,9 @@ async function main(): Promise<void> {
     cors((req, cb) => {
       const origin = req.header('Origin');
       if (!origin) return cb(null, { origin: true, credentials: true });
+      // o manifesto e os ícones do app instalável: só as origens do Chatwoot (nada de «*»)
+      const doApp = corsDoApp(req.path, origin, origensDoChatwoot());
+      if (doApp) return cb(null, doApp);
       // o botão da assistente (na página do Chatwoot) pergunta se está ligada; antes da regra geral do dashboard, que não libera X-CW-*
       const doAssistente = corsDoAssistente(req.path, origin, origensDoChatwoot());
       if (doAssistente) return cb(null, doAssistente);
@@ -222,6 +229,9 @@ async function main(): Promise<void> {
   // Funil de etapas encaixado no Chatwoot (Dashboard App). A chave vem em ?k= e é mascarada no log abaixo.
   app.get('/funil', paginaFunilHandler);
   app.get('/funil/menu.js', menuFunilHandler);
+  // O aplicativo instalável («Doutor Digital Atende», 08/12): o menu.js troca o manifesto do Chatwoot por este; público, com CORS aberto (ver lib/chatwoot-app-instalavel.ts).
+  app.get('/funil/app.webmanifest', manifestoAppHandler);
+  app.get('/funil/app-icone/:nome', iconeAppHandler);
   // "Agente" (menu do Chatwoot, 13/11): a equipe cuida da própria Sofia — avaliações, regras, teste, pausadas e pedidos à Doutor
   // Digital. Sob /funil para o menu entregar a sessão. /funil/testar-ia é o endereço antigo (menu.js em cache no navegador).
   app.get('/funil/agente', paginaAgenteHandler);
@@ -360,6 +370,7 @@ async function main(): Promise<void> {
       startPreencheCamposWorker();
       startBlingRenovacaoWorker();
       startChatwootReguaWorker();
+      startRevisaoDiariaWorker(); // sinais de erro + revisão das 7h: nasce desligada (CHATWOOT_SINAIS_SLUGS), só Parauapebas, só lê
       startVigiaDeCaixa(criarContextoChatwoot(contaChatwootDoAmbiente())); // vigia de caixa parada: nasce em seco (chave por unidade)
       startAgendadosSemPixWorker(); // lista da manhã «agendados sem Pix» (chave por unidade; nasce em seco; sem PLUGGY_ITENS não faz nada)
       startCrmTarefasWorker();
@@ -369,6 +380,8 @@ async function main(): Promise<void> {
       retomadaDaVigia = setTimeout(() => void retomarVigiasDoRegistro(), 90_000);
       retomadaDaVigia.unref();
       startChatwootDuplicadosWorker();
+      startChatwootPresencaWorker(); // relógio de presença: usa a configuração do rodízio; destino em CRM_PRESENCA_DESTINO
+      startChatwootRodizioWorker(); // rodízio pelo turno: só roda com CHATWOOT_RODIZIO_CONFIG; estado por unidade na tela de automações
       startChatwootCapiWorker();
       iniciarVigiaDeQualidade();
     },
@@ -402,11 +415,14 @@ async function main(): Promise<void> {
       stopPreencheCamposWorker();
       stopBlingRenovacaoWorker();
       stopChatwootReguaWorker();
+      stopRevisaoDiariaWorker();
       stopVigiaDeCaixa();
       stopAgendadosSemPixWorker();
       stopCrmTarefasWorker();
       stopCrmDemoraWorker();
       stopChatwootDuplicadosWorker();
+      stopChatwootRodizioWorker();
+      stopChatwootPresencaWorker();
       stopChatwootCapiWorker();
       stopFranquiaSyncWorker();
       stopFranquiaCalendarioWorker();

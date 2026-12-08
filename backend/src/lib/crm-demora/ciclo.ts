@@ -27,6 +27,7 @@ import { janelaDeEnvio, nomeCurto, notaComMencao } from '../crm-tarefas/regras.j
 import type { ResultadoDoEnvio } from '../alerta-whatsapp.js';
 import { primeiroNomeSeguro } from '../disparo/regras.js';
 import { ehMensagemDeEspera, textoDaEspera } from './marca.js';
+import { decidir, linhaDoRegistro, linhasDaConversa, type LinhaDoRegistro } from '../chatwoot-um-cerebro.js';
 import { chaveDoEpisodio, decidirDemora, diaNoFuso, duracaoCurta, esperaDaEquipe, mensagensDaConversa, recuarMinutosUteis, type EsperaDaEquipe, type Passo } from './regras.js';
 
 export const ID_CICLO = 'crm-demora';
@@ -96,6 +97,8 @@ export interface MundoDaDemora {
   agora(): Date;
   pausa(ms: number): Promise<void>;
   env?: NodeJS.ProcessEnv;
+  /** `chatwoot-um-cerebro`: o estado do portão nesta caixa e onde registrar a decisão; sem ele (ou desligado) a mensagem de espera sai como sempre */
+  cerebro?(slug: string, caixa: number): { estado: Estado; gravar(l: LinhaDoRegistro): Promise<void> } | null;
 }
 
 /** O que o servidor lembra entre ciclos (só otimização: a verdade é a linha do banco). */
@@ -299,6 +302,18 @@ async function passoEspera(c: Ctx, a: Alvo, e: Estado1, minutos: number): Promis
   if (u.modo === 'ligado' && !cabe(c, 1)) {
     c.resumo.noTeto++;
     return;
+  }
+  // UM CÉREBRO SÓ: a mensagem de espera não sai por cima de outra fala nossa (Sofia, robô) que chegou há pouco depois do paciente. Só o envio real (ligado) passa pelo portão
+  const portao = u.modo === 'ligado' ? mundo.cerebro?.(u.slug, a.caixa.id) : null;
+  if (portao && portao.estado !== 'desligado') {
+    const estadoReal = { agora: c.agora, linhas: linhasDaConversa(e.mensagens, a.robos, u.conectorEhSofia), etiquetas: e.lida.etiquetas, attrs: e.lida.attrs, reengajamentoMandado: false };
+    const v = decidir({ regra: 'demora-espera', texto, foraDaJanela: false, sofiaPodeContinuar: false }, estadoReal);
+    await portao.gravar(linhaDoRegistro({ caixa: a.caixa.id, conversa: id, regra: 'demora-espera', chave: dia, modo: portao.estado === 'ligado' ? 'ligado' : 'seco', v })).catch(() => undefined);
+    if (portao.estado === 'ligado' && v.tipo === 'calar') {
+      adiar(c, a, id, 'demora-espera', dia);
+      contar(c.resumo.barrados, `espera: um cérebro só (${v.motivo})`);
+      return;
+    }
   }
   if (!(await registrar(c, a, id, 'demora-espera', dia, u.modo === 'seco' ? `mandaria ao paciente (espera há ${duracaoCurta(minutos)}): ${texto}` : texto))) return;
   c.resumo.devidos.espera++;

@@ -23,6 +23,9 @@ import { contaDaUnidade } from './chatwoot-unidades.js';
 
 export type Estado = 'ligado' | 'seco' | 'desligado';
 
+/** Os avisos pelo conteúdo da mensagem: nascem DESLIGADOS em toda unidade (lista explícita de ids, nunca por prefixo). */
+const AVISOS_SEM_SECO_DE_FABRICA: ReadonlySet<string> = new Set(['chatwoot-aviso-desmarcar', 'chatwoot-aviso-comprovante', 'chatwoot-aviso-exame', 'chatwoot-aviso-perdido-voltou']);
+
 const ESTADOS: readonly Estado[] = ['ligado', 'seco', 'desligado'];
 
 export function ehEstado(v: unknown): v is Estado {
@@ -126,7 +129,8 @@ export function estadoDoAmbiente(slug: string, raw: string | undefined, id?: str
   if (a?.quandoVazio === 'seco' && a.temSeco) return 'seco';
   // CLÍNICA NOVA (conta própria no Chatwoot): as automações do CRM que têm modo seco nascem em SECO, sem ninguém ter gravado nada — decidem e
   // anotam, não escrevem em ninguém. Unidade sem conta própria (Parauapebas) segue exatamente como antes: desligado.
-  if (id && a?.temSeco && id.startsWith('chatwoot-') && typeof contaDaUnidade(slug) === 'number') return 'seco';
+  // (os quatro avisos pelo conteúdo — `chatwoot-aviso-*` — são a exceção: nascem DESLIGADOS em toda unidade, de conta própria ou não; quem tem `quandoVazio: 'seco'` já saiu acima)
+  if (id && a?.temSeco && id.startsWith('chatwoot-') && !AVISOS_SEM_SECO_DE_FABRICA.has(id) && typeof contaDaUnidade(slug) === 'number') return 'seco';
   return 'desligado';
 }
 
@@ -167,7 +171,7 @@ export interface LinhaDaTela extends Automacao {
   vemDoAmbiente: boolean;
   /** O csv cru da variável, pra conferir contra a VPS sem abrir o Docker. */
   ambiente: string;
-  /** A unidade está FORA desta automação por regra do código (`foraDasUnidades`): estado «desligado», sem como ligar. */
+  /** A unidade está FORA desta automação por regra do código (`foraDasUnidades`, ou `soNasUnidades` sem a unidade): estado «desligado», sem como ligar. */
   fora: boolean;
 }
 
@@ -177,7 +181,7 @@ export function panoramaDaUnidade(slug: string, ambiente: NodeJS.ProcessEnv = pr
     const gravado = estadoGravado(slug, a.id);
     // o calendário tem DUAS listas no .env: na primeira e fora de _APLICAR é "só no papel", não "ligado"
     const doAmbiente = a.chaveAplicar ? estadoDoAmbienteComAplicar(slug, raw, ambiente[a.chaveAplicar]) : estadoDoAmbiente(slug, raw, a.id);
-    const fora = a.foraDasUnidades?.includes(slug) === true;
+    const fora = a.foraDasUnidades?.includes(slug) === true || (a.soNasUnidades !== undefined && !a.soNasUnidades.includes(slug));
     return {
       ...a,
       estado: fora ? 'desligado' : (gravado ?? doAmbiente),

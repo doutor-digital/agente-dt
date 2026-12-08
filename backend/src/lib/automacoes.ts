@@ -20,7 +20,6 @@
  * `resumo-diario-ia-worker.ts`; vazio = seco, que só registra o texto no log) e `SUPORTE_MENU=desligado|seco|ligado`
  * (menu de suporte da equipe no WhatsApp, `suporte-menu.ts`; vazio = desligado; seco não envia nem grava nada).
  */
-
 /** O que a automação faz de pior, quando erra. É isso que decide se a tela pede confirmação. */
 export type Risco =
   /** Move cartão de etapa sozinho — o erro aparece no funil e no relatório. */
@@ -68,6 +67,8 @@ export interface Automacao {
   arquivo: string;
   /** Unidades que o CÓDIGO recusa, mesmo com `*` ou linha gravada: a tela mostra «fora» e o estado vale «desligado». */
   foraDasUnidades?: readonly string[];
+  /** A automação SÓ existe nestas unidades (piloto): em qualquer outra a tela mostra «fora» (lista fechada, não depende do que o banco carregou depois). */
+  soNasUnidades?: readonly string[];
 }
 
 /** Caxias e Petrópolis ficam fora das chaves de faltas (pedido do João, 27/11/2026). */
@@ -436,6 +437,71 @@ export const AUTOMACOES: readonly Automacao[] = [
     exigeSecoAntes: true,
     quandoVazio: 'seco',
     arquivo: 'src/lib/crm-demora/ciclo.ts',
+  },
+  // ── AVISOS PELO CONTEÚDO DA MENSAGEM DO PACIENTE (quatro chaves, bloco contíguo; código em src/lib/crm-avisos-conteudo/) ──
+  // Comum às quatro: NASCEM DESLIGADAS NA REDE (só a Doutor Digital liga, pelo console: a tela Robôs da clínica não as mostra nem muda). Em «só no papel» decidem tudo e só anotam
+  // «mandaria…» no banco (chatwoot_regua_disparo, regra com sufixo ~seco): nada na conversa nem no WhatsApp (ler a imagem e a agenda da franquia são leituras e acontecem também no seco).
+  // O aviso vai ao MESMO grupo do aviso de demora (CRM_DEMORA_GRUPOS), pelo mesmo canal (EVOLUTION_ALERT_*), só com o primeiro nome do paciente e a fala dele SÓ na nota privada (LGPD: nunca no grupo; até 80 caracteres, número
+  // comprido vira «…»); sem grupo configurado o WhatsApp NÃO sai (só a nota). Uma vez por episódio, gravado antes de agir. O WhatsApp só sai de 8h às 20h no fuso da unidade
+  // (CRM_TAREFAS_JANELA muda); fora disso a nota sai na hora e o WhatsApp fica GUARDADO e sai no 1º ciclo depois das 8h, com o texto remontado e só se ainda faz sentido (conversa
+  // não resolvida, equipe não respondeu, etapa ainda PERDIDO / consulta ainda de pé); nos avisos de «dia», no máximo 1 por conversa a cada 18 h. Ignoram grupo de
+  // WhatsApp, contato «interno», etiqueta «historico», caixa de histórico e mensagem com mais de 15 min. Até 20 WhatsApp por unidade por hora. Gatilho: o evento message_created do
+  // Chatwoot (o mesmo receptor da Sofia), na hora, sem varredura.
+  {
+    id: 'chatwoot-aviso-desmarcar',
+    chave: 'CHATWOOT_AVISO_DESMARCAR_SLUGS',
+    nome: 'Aviso ao grupo: paciente quer desmarcar a consulta',
+    oQueFaz:
+      'Paciente com consulta de pé na agenda da franquia escreve «desmarcar», «cancelar», «remarcar», «não vou conseguir ir», «não vou poder»…: o grupo recebe «📅❌ Ana quer DESMARCAR — consulta amanhã 14h30» + «Ligue e ofereça outro horário» + o link da conversa (sem a fala dele), e a conversa ganha a nota com a fala.',
+    pegadinha:
+      'Só avisa quem TEM consulta futura na franquia (a mesma fonte da chatwoot-agenda; sem cadastro com o telefone dele, ou franquia fora do ar, não avisa — se a franquia não responde vale a consulta que o CRM guardou na conversa). Precisa de intenção («quero/preciso/posso desmarcar», «não vou conseguir ir»): «remarcado», «cancelado» e «já reagendei» não avisam; «não quero desmarcar» não conta. Uma vez por consulta. NASCE DESLIGADO NA REDE; o que vale para as quatro chaves de aviso pelo conteúdo está no comentário do código (grupo CRM_DEMORA_GRUPOS, 8h–20h, só o primeiro nome, uma vez por episódio).',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/crm-avisos-conteudo/aviso.ts',
+  },
+  {
+    id: 'chatwoot-aviso-comprovante',
+    chave: 'CHATWOOT_AVISO_COMPROVANTE_SLUGS',
+    nome: 'Aviso ao grupo: paciente mandou o comprovante de pagamento',
+    oQueFaz:
+      'Paciente manda foto ou PDF que a leitura de imagem reconhece como comprovante, ou escreve «comprovante», «paguei», «transferi», «fiz o pix»: o grupo recebe «💰 Carlos mandou comprovante (R$ 50)» + «Confira no extrato antes de confirmar» + o link, e a conversa ganha a nota.',
+    pegadinha:
+      'O valor «(R$ …)» só aparece quando a leitura do recibo em campos veio e o recibo parece genuíno; senão o aviso sai sem valor. O aviso NÃO confirma pagamento: a equipe confere no extrato. Anexo sem legenda é lido pela visão (uma leitura por mensagem com anexo, só em unidade com a chave em seco ou ligada). Texto solto só conta com verbo de pagamento feito («paguei», «fiz o pix»): «qual é o pix?», «ainda não paguei», «comprovante de comparecimento» e «quando eu pagar mando» não avisam; se a leitura da imagem diz «outro», a palavra solta da legenda não vale. No máximo 1 por conversa a cada 18 h (e o mesmo dia civil conta uma vez só). NASCE DESLIGADO NA REDE; o que vale para as quatro chaves de aviso pelo conteúdo está no comentário do código (grupo CRM_DEMORA_GRUPOS, 8h–20h, só o primeiro nome, uma vez por episódio).',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/crm-avisos-conteudo/aviso.ts',
+  },
+  {
+    id: 'chatwoot-aviso-exame',
+    chave: 'CHATWOOT_AVISO_EXAME_SLUGS',
+    nome: 'Aviso ao grupo: paciente mandou exame ou laudo',
+    oQueFaz:
+      'Paciente manda foto ou PDF de raio-X, ressonância, tomografia, ultrassom ou laudo (reconhecido pela leitura de imagem, ou dito na legenda ou no nome do arquivo): o grupo recebe «🩻 Maria mandou exame (1 foto)» + «Confira na conversa» + o link, e a conversa ganha a nota.',
+    pegadinha:
+      'Nenhum caminho do CRM anexa o exame no cadastro da franquia hoje, então a 2ª linha é sempre «Confira na conversa» (nunca afirma «já está no cadastro»). O aviso não leva o conteúdo do exame (LGPD). NÃO pausa a Sofia (diferente da chave do Kommo exame-de-imagem-pausa-alerta). No máximo 1 por conversa a cada 18 h (e o mesmo dia civil conta uma vez só). NASCE DESLIGADO NA REDE; o que vale para as quatro chaves de aviso pelo conteúdo está no comentário do código (grupo CRM_DEMORA_GRUPOS, 8h–20h, só o primeiro nome, uma vez por episódio).',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/crm-avisos-conteudo/aviso.ts',
+  },
+  {
+    id: 'chatwoot-aviso-perdido-voltou',
+    chave: 'CHATWOOT_AVISO_PERDIDO_VOLTOU_SLUGS',
+    nome: 'Aviso ao grupo: paciente em PERDIDO voltou a escrever',
+    oQueFaz:
+      'Conversa cuja etapa é PERDIDO (funil do CRM) recebe mensagem nova do paciente: o grupo recebe «🔁 José voltou a escrever (estava em PERDIDO)» + «Responda: é chance de agendar» + o link (sem a fala dele), e a conversa ganha a nota com a fala.',
+    pegadinha:
+      'NÃO muda a etapa (a equipe decide). Não avisa se o paciente escreve SAIR ou «pare de mandar». No máximo 1 por conversa a cada 18 h: quem insiste vários dias seguidos em PERDIDO gera um aviso por dia, nunca dois na virada da meia-noite. NASCE DESLIGADO NA REDE; o que vale para as quatro chaves de aviso pelo conteúdo está no comentário do código (grupo CRM_DEMORA_GRUPOS, 8h–20h, só o primeiro nome, uma vez por episódio).',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/crm-avisos-conteudo/aviso.ts',
   },
   {
     id: 'aviso-agendamento',
@@ -1643,6 +1709,32 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-duplicados.ts',
   },
   {
+    id: 'chatwoot-rodizio',
+    chave: 'CHATWOOT_RODIZIO_SLUGS',
+    nome: 'Rodízio de conversas pelo turno (CRM)',
+    oQueFaz:
+      'A cada 2 min, dentro do horário da clínica, pega a conversa ABERTA da caixa oficial que está sem dona há mais de 5 min e entrega a quem está no turno, a que tem menos conversas abertas (online ou offline no app não importa). Quem está no turno vem do PONTO (bateu entrada e ainda não saiu; no almoço (2 batidas) segue no turno por 90 min) ou, sem ponto, de uma escala fixa. Deixa uma nota privada «Atribuída pelo rodízio do turno». «Só no papel» só anota o que faria (log e histórico da unidade).',
+    pegadinha:
+      'Cobre o buraco da distribuição nativa do Chatwoot, que só atribui a quem está online no app. Nunca mexe em conversa que já tem dona, com a IA pausada ou com a Sofia atendendo, e nunca redistribui as que já existem. Ninguém no turno = não atribui. No máximo 10 por ciclo. Atribuir não muda a pausa da Sofia. Os usuários de sistema (robô, celular da unidade, painel) nunca recebem. A configuração (agentes, caixas, ponto ou escala) fica em CHATWOOT_RODIZIO_CONFIG no servidor. Decisão da Suzanne (07/12): pode ser ligada direto em Parauapebas, sem passar pelo «Só no papel» (por isso não tem exigeSecoAntes).',
+    risco: 'escreve-campo',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-rodizio.ts',
+  },
+  {
+    id: 'chatwoot-presenca',
+    chave: 'CRM_PRESENCA_SLUGS',
+    nome: 'Relógio de presença no CRM (resumo das 20h e aviso de demora)',
+    oQueFaz:
+      'A cada 2 min, no horário da clínica, anota quem está online no CRM (as meninas, nunca o robô, o celular nem o painel). Manda ao número da Suzanne (nunca ao grupo): na hora, quando alguém passa de 30 min online com paciente esperando resposta (1 aviso por episódio, só o primeiro nome, sem nome, telefone nem texto de paciente); e às 20h um resumo por pessoa: minutos online, minutos offline dentro do turno, conversas atendidas, tempo médio da 1ª resposta e quantas vezes passou de 30 min sem responder. «Só no papel» coleta e só loga o que mandaria.',
+    pegadinha:
+      'Usa a mesma lista de agentes, caixas e turno (ponto ou escala) do rodízio: CHATWOOT_RODIZIO_CONFIG. O destino é CRM_PRESENCA_DESTINO (um número só com dígitos, ou JSON por unidade); sem ele só coleta. «Online» inclui «ocupado». Paciente esperando = conversa aberta cuja última fala é do paciente sem resposta (a resposta da Sofia também zera). Decisão da Suzanne (07/12): nasce ligada nas unidades que estão na configuração do rodízio.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    quandoVazio: 'todas',
+    arquivo: 'src/lib/chatwoot-presenca.ts',
+  },
+  {
     id: 'chatwoot-vigia',
     chave: 'CHATWOOT_VIGIA_SLUGS',
     nome: 'Vigia de caixa parada (lead que não entra no CRM)',
@@ -1654,6 +1746,35 @@ export const AUTOMACOES: readonly Automacao[] = [
     temSeco: true,
     quandoVazio: 'seco',
     arquivo: 'src/lib/caixa-vigia.ts',
+  },
+  // ── AVISOS DO SISTEMA (07/12/2026): dois avisos novos, em bloco; só a Doutor Digital liga (fora da tela Robôs da clínica) ──
+  {
+    id: 'chatwoot-aviso-envio-parado',
+    chave: 'CHATWOOT_AVISO_ENVIO_PARADO_SLUGS',
+    nome: 'Aviso ao João: mensagens automáticas NÃO estão saindo (caixa oficial)',
+    oQueFaz:
+      'Na caixa de WhatsApp OFICIAL (Kapso), avisa no WhatsApp do João quando as mensagens nossas (régua, lembretes, Sofia) ficam «enviadas» sem virar «entregues», ou falham — por exemplo, quando o saldo do Kapso acaba. Texto: «🚫 Mensagens automáticas NÃO estão saindo · N lembretes parados desde ontem 14h · Motivo: saldo do WhatsApp oficial acabou · → Recarregar no Kapso» (sem erro claro: «Motivo: desconhecido — confira o Kapso»). Repete no máximo a cada 6 h enquanto durar e avisa UMA vez quando voltar («✅ Mensagens voltaram a sair»).',
+    pegadinha:
+      'NASCE DESLIGADA. Em «só no papel» decide tudo e só anota «mandaria ao João…» no banco (chatwoot_regua_disparo, regra envio-parado~seco) e no log — nada sai. Só LÊ o CRM (listagem de conversas da caixa). Conta a ÚLTIMA mensagem de cada conversa ativa nos últimos 2 dias que seja nossa, pública (não o eco do celular) e esteja «enviada» há mais de 60 min sem «entregue»/«lida», ou «falhou»; só vale o que veio DEPOIS da última entregue da caixa; dispara com 3 ou mais (celular desligado dá 1 ou 2, não uma fila) ou com 1 que falhou com erro de saldo/pagamento. Vai SÓ ao WhatsApp do João (canal dos alertas, EVOLUTION_ALERT_*), NUNCA ao grupo da clínica. Uma linha no banco por aviso, gravada antes de mandar (conversa 0): reinício ou duas cópias do servidor não repetem; envio que falha é desfeito e tentado de novo em 15 min. O «desde» é o da mensagem parada mais antiga DENTRO da janela de 2 dias. Só caixa oficial (cloud). Roda dentro do worker do vigia de caixa (a cada 15 min; CAIXA_VIGIA=0 desliga os dois).',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/caixa-vigia-envio.ts',
+  },
+  {
+    id: 'chatwoot-aviso-mencao',
+    chave: 'CHATWOOT_AVISO_MENCAO_SLUGS',
+    nome: 'Menção esquecida: «você foi marcada há 1 h e não respondeu»',
+    oQueFaz:
+      'Quando alguém é @mencionada numa nota privada de uma conversa (as notas do robô de demora e as de gente) e, 1 hora ÚTIL depois (só 8h–20h contam), ela não escreveu nada na conversa (nem mensagem, nem nota) e a conversa segue aberta: manda um WhatsApp à pessoa («🔔 Cleia, você foi marcada há 1 h e não respondeu · Conversa de Paula · link»); sem número cadastrado, manda ao grupo da unidade (CRM_DEMORA_GRUPOS); e deixa uma nota privada com @menção de novo. Uma vez por menção.',
+    pegadinha:
+      'NASCE DESLIGADA. Em «só no papel» decide tudo e só anota «mandaria…» no banco (chatwoot_regua_disparo, regra mencao-esquecida~seco): nenhum WhatsApp, nenhuma nota. O número é o de «crm_tarefa_zap» (tela Tarefas), o mesmo dos lembretes de tarefa; sem número e sem grupo, só a nota. Paciente: só o primeiro nome. Menção a EQUIPE (@time) e ao robô não contam. A conta de 1 h pula a noite: menção às 19h30 vale às 8h30. Só avisa entre 8h e 20h do fuso da unidade (CRM_TAREFAS_JANELA muda). Menção com mais de 3 h ÚTEIS não avisa mais (servidor parado, ou fila antiga ao ligar). Duas menções à mesma pessoa na mesma conversa geram dois avisos (um por menção). Até 10 saídas por varredura (a cada 5 min). Roda dentro do worker da demora.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/crm-mencao/ciclo.ts',
   },
   {
     id: 'chatwoot-capi',
@@ -1849,6 +1970,38 @@ export const AUTOMACOES: readonly Automacao[] = [
     exigeSecoAntes: true,
     quandoVazio: 'seco',
     arquivo: 'src/lib/chatwoot-ia.ts',
+  },
+  // ── UM CÉREBRO SÓ (piloto Parauapebas) ──────────────────────────────────────────────────────
+  {
+    id: 'chatwoot-um-cerebro',
+    chave: 'CHATWOOT_UM_CEREBRO_SLUGS',
+    nome: 'Um cérebro só: portão único das mensagens automáticas (Chatwoot)',
+    oQueFaz:
+      'Antes de a régua, as retomadas, o encerramento, as rotinas ou o aviso de espera falarem com o paciente, o portão lê a conversa de verdade (última fala do paciente, da equipe — inclusive o celular —, da Sofia e dos robôs, a pausa), a agenda da franquia e o que o sistema já mandou, e decide MANDAR, ADAPTAR (a Sofia escreve uma continuação que lê o histórico, ou um template coerente) ou CALAR. Nada de «encerrado» com consulta marcada, com a Sofia conversando, com a pausa humana ou com o paciente falando por último; nenhum robô fala por cima de outro que falou há menos de 6 h sem resposta. Lembretes de consulta também passam, mas NUNCA deixam de sair: na janela de 24 h a Sofia continua a conversa trazendo data, hora e endereço (senão vai o pronto); fora dela espera 6 h e manda o template; a menos de 2 h da consulta vai o pronto.',
+    pegadinha:
+      'NASCE DESLIGADA e SÓ EXISTE NA PARAUAPEBAS (as outras mostram «fora»). «Só no papel»: o portão roda para cada envio que ia sair e REGISTRA a decisão em `chatwoot_regua_disparo` (regra `cerebro:<regra>`; o envio segue igual; o texto que a Sofia adaptaria é gerado, até 3 por ciclo — gasta modelo). Ligada: aplica; sem texto da Sofia (desligada, falha, teto do ciclo) o texto pronto NÃO sai e a mensagem espera o próximo ciclo. Depende da régua e, para adaptar, da Sofia do CRM LIGADA. Compare com `tsx src/scripts/um-cerebro-relatorio.ts` antes de ligar. A etapa do cartão NÃO é trocada nesta fase: só se registra a divergência etapa × estado real. A resposta da Sofia a quem volta de «Perdido» (`chatwoot-sofia-resgate`) não passa por aqui: o paciente falou por último e ela já lê o histórico.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-um-cerebro.ts',
+    soNasUnidades: ['doutor-hernia-parauapebas'],
+  },
+  // ── SINAIS DE ERRO E REVISÃO DIÁRIA (piloto Parauapebas) ────────────────────────────────────
+  {
+    id: 'chatwoot-sinais-de-erro',
+    chave: 'CHATWOOT_SINAIS_SLUGS',
+    nome: 'Sinais de erro e revisão diária das mensagens automáticas (Chatwoot)',
+    oQueFaz:
+      'Todo dia às 7h de Belém lê as conversas das últimas 48 h e faz duas coisas SÓ DE LEITURA: (1) registra os «sinais do paciente» — quando ele responde a uma mensagem automática com «já fui», «já marquei», «quem é?», «não marquei nada», «parem»…; (2) passa uma amostra (até 60) das mensagens automáticas de ontem por um juiz (modelo) que marca o que está fora de contexto, com data/hora/valor que não bate, repetido ou com tom errado. Tudo fica no banco e na tela de revisão, com o link da conversa no CRM.',
+    pegadinha:
+      'NASCE DESLIGADA e SÓ EXISTE NA PARAUAPEBAS. Nunca escreve em conversa, cartão, etiqueta nem etapa e NUNCA fala com paciente, clínica ou grupo. «Seco» = lê, julga e grava na tela, sem zap. «Ligado» manda o resumo ao WhatsApp do JOÃO (e só dele), mas só se `REVISAO_DIARIA_WHATSAPP=ligado` E o Joaoof estiver ligado com `JOAOOF_WHATSAPP` — duas chaves a mais de propósito: ligar a revisão não liga o zap. Cada dia gasta até 60 chamadas do modelo.',
+    risco: 'comportamento',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/revisao-diaria-worker.ts',
+    soNasUnidades: ['doutor-hernia-parauapebas'],
   },
   {
     id: 'extensao-whatsapp',

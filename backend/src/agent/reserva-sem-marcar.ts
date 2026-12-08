@@ -60,6 +60,8 @@ export function reservaAfirmada(texto: string | null | undefined): Promessa | nu
   return null;
 }
 
+const MESES_POR_EXTENSO = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+
 /** "20/10", "2026-10-20" → "20/10" (sem zero à esquerda), para comparar a data prometida com a da consulta que existe. */
 export function datasCitadas(texto: string | null | undefined): Set<string> {
   const s = String(texto ?? '');
@@ -67,6 +69,11 @@ export function datasCitadas(texto: string | null | undefined): Set<string> {
   // "2026-10-20T11:30": o T colado não é fronteira de palavra, por isso (?!\d) e não \b no fim
   for (const m of s.matchAll(/\b(\d{4})-(\d{2})-(\d{2})(?!\d)/g)) out.add(`${Number(m[3])}/${Number(m[2])}`);
   for (const m of s.replace(/\b\d{4}-\d{2}-\d{2}(?!\d)/g, ' ').matchAll(/\b(\d{1,2})\/(\d{1,2})\b/g)) out.add(`${Number(m[1])}/${Number(m[2])}`);
+  // «17 de novembro» (a confirmação padronizada escreve assim): a mesma data que 17/11. Sem isso só a HORA era comparada com a consulta que existe.
+  const sem = s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  for (const m of sem.matchAll(/\b(\d{1,2})\s+de\s+(janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b/g)) {
+    out.add(`${Number(m[1])}/${MESES_POR_EXTENSO.indexOf(m[2]) + 1}`);
+  }
   return out;
 }
 
@@ -86,9 +93,9 @@ export function blocoDaConsulta(prompt: string | null | undefined): string {
  */
 export function reservaSemMarcar(
   texto: string | null | undefined,
-  evidencias: { marcouAgora: boolean; consultasValidas?: ReadonlyArray<string> },
+  evidencias: { marcouAgora: boolean; consultasValidas?: ReadonlyArray<string>; primeiraLinhaDoModelo?: string | null },
 ): Promessa | null {
-  const p = detectarPromessa(texto) ?? reservaAfirmada(texto);
+  const p = detectarPromessa(texto, { primeiraLinhaDoModelo: evidencias.primeiraLinhaDoModelo }) ?? reservaAfirmada(texto);
   if (!p || evidencias.marcouAgora) return null;
   const validas = (evidencias.consultasValidas ?? []).filter((t) => t && t.trim());
   if (validas.length === 0) return p;
@@ -182,6 +189,37 @@ export function semOTrecho(texto: string, trecho: string): string | null {
     .replace(/^\s*[—–]\s*/, '');
   const resto = `${antes} ${depois}`.replace(/[ \t]{2,}/g, ' ').replace(/\s+([,.!?])/g, '$1').trim();
   return resto.replace(/[\p{P}\p{S}\s]/gu, '').length >= 10 ? resto : null;
+}
+
+/**
+ * O trecho que sai quando a promessa é tirada do texto, ou null. Na CONFIRMAÇÃO PADRONIZADA o trecho é só a 1ª linha («Agendado ✔»): tirá-la deixaria o
+ * resto do bloco FALSO («Avaliação: 17 de novembro às 15h / Valor / Endereço / Enviaremos uma mensagem…») indo ao paciente — e nenhuma trava o pega depois.
+ * Ali não se corta nunca: ou a refeita serve, ou sai a pergunta neutra.
+ */
+export function cortarPromessa(texto: string, promessa: Pick<Promessa, 'trecho' | 'forma'>): string | null {
+  if (promessa.forma === 'confirmacao-padronizada') return null;
+  return semOTrecho(texto, promessa.trecho);
+}
+
+export type SaidaDaPromessa = { saida: 'refeita'; texto: string } | { saida: 'cortada'; texto: string } | { saida: 'neutra'; texto: null };
+
+/**
+ * O que fazer com a resposta que prometeu sem marcar, depois que a refeita não chamou ferramenta: usa a refeita se ela não promete mais, senão o corte
+ * (nunca na confirmação padronizada), senão a pergunta neutra. Pura, para o teste executar exatamente o caminho que o grafo executa.
+ */
+export function decidirSaidaDaPromessa(a: {
+  textoFinal: string;
+  promessa: Pick<Promessa, 'trecho' | 'forma'>;
+  textoRefeito: string;
+  desmarcada: boolean;
+  /** O texto não promete mais? (reservaSemMarcar + a regra da consulta desmarcada, como no grafo.) */
+  semPromessa: (t: string) => boolean;
+  vazou: (t: string) => boolean;
+}): SaidaDaPromessa {
+  if (a.textoRefeito && a.semPromessa(a.textoRefeito) && !a.vazou(a.textoRefeito)) return { saida: 'refeita', texto: a.textoRefeito };
+  const cortado = a.desmarcada ? null : cortarPromessa(a.textoFinal, a.promessa);
+  if (cortado && a.semPromessa(cortado)) return { saida: 'cortada', texto: cortado };
+  return { saida: 'neutra', texto: null };
 }
 
 /**

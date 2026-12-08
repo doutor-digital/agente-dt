@@ -13,6 +13,7 @@
  *    No celular (< 768 px) segue o menu do próprio Chatwoot;
  *  - a lista (largura 40% até 1300 px, 30% acima, mínimo 346), cabeçalho de 64 px com título verde, abas em «chips», linhas de 72 px com foto redonda de 48 px;
  *  - a conversa: fundo liso, cabeçalho de 64 px, balões com cantinho reto, hora DENTRO do balão (HH:MM), separador por dia («Hoje», «Ontem», dia da semana, data);
+ *  - a aparência «WhatsApp Web» é OPCIONAL (chave dentro do menu do perfil, localStorage `dd-aparencia`, padrão «Atual»): ver `chatwoot-aparencia-wa.ts`;
  *  - claro e escuro (`body.dark`, a classe que o Chatwoot põe no <body>) pelas mesmas variáveis `--dd-wa-*`;
  *  - o painel do contato/campos (a 3ª coluna) vira uma GAVETA: fechado por padrão, abre por cima da conversa pelo ícone do próprio Chatwoot; na primeira vez
  *    em que a tela abre, se o Chatwoot lembrava a gaveta aberta, ela é fechada (uma única vez por carregamento);
@@ -32,7 +33,11 @@
  * Dependências do Chatwoot 4.19.1 (o que quebra se atualizar): ver os seletores em CSS_MODO_WHATSAPP e o JS; todos falham «aberto» (sem efeito, nunca sem tela).
  */
 
+import { CSS_LOTE3, logicaLote3Js } from './chatwoot-aparencia-lote3.js';
+import { CSS_MIDIA, logicaMidiaJs } from './chatwoot-aparencia-midia.js';
+import { CSS_TEMA, logicaTemaJs } from './chatwoot-aparencia-tema.js';
 import { logicaCrmEnxutoJs } from './chatwoot-crm-enxuto-logica.js';
+import { CSS_APARENCIA_WA, logicaAparenciaJs } from './chatwoot-aparencia-wa.js';
 
 /** Lê `CHATWOOT_MODO_WHATSAPP_CONTAS`: ids inteiros positivos, únicos; lixo é ignorado. Vazio = desligado. */
 export function modoWhatsappContas(env: NodeJS.ProcessEnv = process.env): number[] {
@@ -46,7 +51,7 @@ export function modoWhatsappContas(env: NodeJS.ProcessEnv = process.env): number
 
 /** Lê `CRM_CAIXAS_SEM_ENVIO` (ex.: "3" ou "3,7"): ids das caixas que NÃO enviam mais (número desligado). Elas não aparecem em «Enviar por» nem nas etiquetas. Vazio = nenhuma. */
 export function caixasSemEnvio(env: NodeJS.ProcessEnv = process.env): number[] {
-  const ids = String(env.CRM_CAIXAS_SEM_ENVIO ?? '').split(',').map((x) => x.trim()).filter((x) => /^[1-9]d{0,9}$/.test(x)).map(Number);
+  const ids = String(env.CRM_CAIXAS_SEM_ENVIO ?? '').split(',').map((x) => x.trim()).filter((x) => /^[1-9]\d{0,9}$/.test(x)).map(Number);
   return [...new Set(ids)].sort((a, b) => a - b);
 }
 
@@ -88,8 +93,8 @@ const BAL = `${R} .left-bubble,${R} .right-bubble`;
  */
 const REGRAS: string[] = [
   // ── paleta (medida): claro; o escuro (a classe `dark` fica no <body> do Chatwoot, não no <html>) só troca as variáveis ────────────────────────────────────────────────────────────────
-  `${R}{--dd-wa-verde:#1DAA61;--dd-wa-verde-claro:#D9FDD3;--dd-wa-verde-texto:#15603E;--dd-wa-hover:rgba(194,189,184,.15);--dd-wa-trilho:#F7F5F3;--dd-wa-lista:#fff;--dd-wa-texto:#0A0A0A;--dd-wa-texto2:rgba(0,0,0,.6);--dd-wa-chat:#EAEBEB;--dd-wa-linha:rgba(0,0,0,.2);--dd-wa-in:#fff;--dd-wa-out:#D9FDD3;--dd-wa-pilula:rgba(255,255,255,.9);--dd-wa-nao-lida-texto:#fff;--dd-wa-borda:rgba(0,0,0,.08);--dd-wa-fonte:"Helvetica Neue",Helvetica,Arial,sans-serif;--dd-wa-foco:#0F7A43;--dd-wa-nota-fundo:#FFF5D6;--dd-wa-nota-texto:#6B5B2E}`,
-  `${R} body.dark{--dd-wa-verde:#21C063;--dd-wa-verde-claro:#103529;--dd-wa-verde-texto:#D9FDD3;--dd-wa-hover:rgba(255,255,255,.1);--dd-wa-trilho:#1D1F1F;--dd-wa-lista:#161717;--dd-wa-texto:#FAFAFA;--dd-wa-texto2:rgba(255,255,255,.6);--dd-wa-chat:#0A0A0A;--dd-wa-linha:rgba(255,255,255,.1);--dd-wa-in:#242626;--dd-wa-out:#103529;--dd-wa-pilula:#1D1F1F;--dd-wa-nao-lida-texto:#0A0A0A;--dd-wa-borda:rgba(255,255,255,.08);--dd-wa-foco:#21C063;--dd-wa-nota-fundo:rgba(245,166,35,.18);--dd-wa-nota-texto:#F3DFA8}`,
+  `${R}{--dd-wa-verde:#1DAA61;--dd-wa-verde-claro:#D9FDD3;--dd-wa-verde-texto:#15603E;--dd-wa-hover:rgba(194,189,184,.15);--dd-wa-trilho:#F7F5F3;--dd-wa-lista:#fff;--dd-wa-texto:#0A0A0A;--dd-wa-texto2:rgba(0,0,0,.6);--dd-wa-chat:#EAEBEB;--dd-wa-linha:rgba(0,0,0,.2);--dd-wa-in:#fff;--dd-wa-out:#D9FDD3;--dd-wa-pilula:rgba(255,255,255,.9);--dd-wa-nao-lida-texto:#fff;--dd-wa-borda:rgba(0,0,0,.08);--dd-wa-fonte:"Helvetica Neue",Helvetica,Arial,sans-serif;--dd-wa-foco:#0F7A43;--dd-wa-nota-fundo:#FFF5D6;--dd-wa-nota-texto:#6B5B2E;--dd-wa-citacao:rgba(11,20,26,.05)}`,
+  `${R} body.dark,${R}[data-wap-escuro] body{--dd-wa-verde:#21C063;--dd-wa-verde-claro:#103529;--dd-wa-verde-texto:#D9FDD3;--dd-wa-hover:rgba(255,255,255,.1);--dd-wa-trilho:#1D1F1F;--dd-wa-lista:#161717;--dd-wa-texto:#FAFAFA;--dd-wa-texto2:rgba(255,255,255,.6);--dd-wa-chat:#0A0A0A;--dd-wa-linha:rgba(255,255,255,.1);--dd-wa-in:#242626;--dd-wa-out:#103529;--dd-wa-pilula:#1D1F1F;--dd-wa-nao-lida-texto:#0A0A0A;--dd-wa-borda:rgba(255,255,255,.08);--dd-wa-foco:#21C063;--dd-wa-nota-fundo:rgba(245,166,35,.18);--dd-wa-nota-texto:#F3DFA8;--dd-wa-citacao:rgba(255,255,255,.08)}`,
   // ── trilho de ícones: 64 px, botões redondos de 40 (só telas de computador; no celular vale o menu do Chatwoot) ───────────────
   '@media (min-width:768px){',
   // SEM `margin` na transição: o flex-basis troca 64→224 na hora e a margem de -160 px animada fazia a LISTA pular (225 px e voltar) a cada clique no ☰; nem `flex-basis`
@@ -214,6 +219,12 @@ const REGRAS: string[] = [
   `${R} .left-bubble .prose-bubble>p:last-child,${R} .right-bubble .prose-bubble>p:last-child{margin-bottom:0}`,
   `${R} .left-bubble>div:first-child,${R} .right-bubble>div:first-child{flex:1 1 auto;min-width:0}`,
   `${R} .left-bubble>div:not(:first-child),${R} .right-bubble>div:not(:first-child){margin:0 0 -3px auto!important;font-size:12px;line-height:16px;flex:0 0 auto;padding-top:0;color:var(--dd-wa-texto2)}`,
+  // RESPOSTA COM CITAÇÃO (07/12, «tá meio quebrado»): o 1º filho do balão é o bloco citado (div.cursor-pointer.rounded-lg). Com o balão em linha, a citação ficava
+  // ao lado e o texto (2º filho) pegava o estilo da hora. Igual ao WhatsApp: citação em cima, largura toda, barra verde à esquerda; o texto embaixo, tamanho normal.
+  `${R} :is(.left-bubble,.right-bubble):has(>div.cursor-pointer.rounded-lg:first-child){flex-wrap:wrap!important}`,
+  `${R} :is(.left-bubble,.right-bubble)>div.cursor-pointer.rounded-lg:first-child{flex:0 0 100%!important;margin:0 0 4px!important;padding:5px 8px!important;border-left:4px solid #06cf9c;border-radius:7.5px!important;background:var(--dd-wa-citacao)!important;color:var(--dd-wa-texto2);font-size:13px;line-height:18px}`,
+  `${R} :is(.left-bubble,.right-bubble):has(>div.cursor-pointer.rounded-lg:first-child)>div:nth-child(2){flex:1 1 auto!important;margin:0!important;font-size:14px!important;line-height:20px!important;color:var(--dd-wa-texto)!important;min-width:0;overflow-wrap:anywhere}`,
+  `${R} :is(.left-bubble,.right-bubble)>div.cursor-pointer.rounded-lg:first-child .prose-bubble{font-size:13px!important;line-height:18px!important;color:var(--dd-wa-texto2)!important}`,
   // a hora do balão vira só HH:MM (o JS grava `data-dd-hora`); sem o atributo vale o texto do Chatwoot
   `${R} time[data-dd-hora]{font-size:0}`,
   `${R} time[data-dd-hora]::after{content:attr(data-dd-hora);font-size:12px;line-height:16px;color:var(--dd-wa-texto2)}`,
@@ -265,10 +276,11 @@ const REGRAS: string[] = [
   // SÓ enquanto o nosso está visível (se o nosso não couber na linha ou estiver desligado, o ícone volta e o acesso aos modelos nunca some). Escondido ele continua clicável pelo nosso.
   `${R} .reply-box:has([data-dd-atalhos]:not([hidden]) [data-dd-modelos]:not([hidden])) [data-dd-wa-modelo-nativo]{display:none}`,
   // ── SIMPLES para a secretária (pedido da Suzanne, 07/12: «informação demais pra secretária»; queixas C4 campo demais e C5 não sabem usar) ──────
-  // menu: quem é ATENDENTE (papel `agent` do Chatwoot; o JS marca `data-dd-wa-simples`) vê só «Conversas» e «Sofia» (Cuidar da Sofia: ensinar e testar),
+  // menu ENXUTO (07/12, «deixar apenas conversas + sofia»): TODOS (atendente e administradora) veem só «Conversas» e «Sofia»; a administradora traz o resto de volta com
+  // «Mostrar tudo (gestão)» (marca `data-dd-wa-tudo`: botão da gaveta ou Ctrl+Alt+G). O ☰ e o avatar/perfil ficam fora de `nav>ul>li`. Antes: quem é ATENDENTE (papel `agent` do Chatwoot; o JS marca `data-dd-wa-simples`) vê só «Conversas» e «Sofia» (Cuidar da Sofia: ensinar e testar),
   // escolha da Suzanne em 07/12 («Hoje» também sai); administradora vê tudo como antes. Pela ESTRUTURA (o ícone do grupo de conversas e a marca
   // `data-ia-menu` do menu.js), não pelo texto: Chatwoot noutro idioma não deixa o menu vazio
-  `${R}[data-dd-wa-simples] ${BARRA} nav>ul>li:not(:has(.i-lucide-message-circle)):not([data-ia-menu]):not(:has([data-ia-menu])){display:none!important}`,
+  `${R}:not([data-dd-wa-tudo]) ${BARRA} nav>ul>li:not(:has(.i-lucide-message-circle)):not([data-ia-menu]):not(:has([data-ia-menu])){display:none!important}`,
   // gaveta do contato ENXUTA para todo mundo: o JS marca `data-dd-wa-extra` em Atributos do contato, Anexos, Participantes, Time, Prioridade, Funil,
   // Etapa do tratamento, «Mostrar todos os campos» e nos «Indisponível»; apagar e mesclar contato também saem. Nada é apagado: só sai da tela.
   // A administradora tem «Mostrar tudo» no fim da gaveta (marca `data-dd-wa-tudo` no <html>, só neste carregamento da página)
@@ -344,7 +356,7 @@ const REGRAS: string[] = [
   // ── PRÓXIMO PASSO na faixa da Sofia, consulta embaixo do nome e RELÓGIO na lista (prévia aprovada em 07/12) ──────────────────────────────────────────────────────────
   // cores da espera por resposta (verde até 15 min, amarelo até 1 h, vermelho acima): texto com contraste ≥ 4,5:1 sobre o fundo suave, nos dois temas
   `${R}{--dd-wa-esp-verde:#00694f;--dd-wa-esp-verde-f:#e7fce3;--dd-wa-esp-amarelo:#8a4f00;--dd-wa-esp-amarelo-f:#fff4e0;--dd-wa-esp-vermelho:#b3201c;--dd-wa-esp-vermelho-f:#fde8e8}`,
-  `${R} body.dark{--dd-wa-esp-verde:#7ee2a8;--dd-wa-esp-verde-f:rgba(33,192,99,.18);--dd-wa-esp-amarelo:#ffcb6b;--dd-wa-esp-amarelo-f:rgba(245,166,35,.2);--dd-wa-esp-vermelho:#ff9a95;--dd-wa-esp-vermelho-f:rgba(239,68,68,.22)}`,
+  `${R} body.dark,${R}[data-wap-escuro] body{--dd-wa-esp-verde:#7ee2a8;--dd-wa-esp-verde-f:rgba(33,192,99,.18);--dd-wa-esp-amarelo:#ffcb6b;--dd-wa-esp-amarelo-f:rgba(245,166,35,.2);--dd-wa-esp-vermelho:#ff9a95;--dd-wa-esp-vermelho-f:rgba(239,68,68,.22)}`,
   // «📅 seg 07/12 às 19h» na linha de baixo do nome (a mesma de «#47 • WhatsApp oficial…»): nunca encolhe, o número da caixa é quem corta
   `${R} [data-dd-wa-consulta]{flex:none;display:inline-flex;align-items:center;gap:4px;color:var(--dd-wa-verde-texto);font-weight:600;white-space:nowrap}`,
   `${R} [data-dd-wa-consulta]::before{content:"•";margin-inline-end:4px;color:var(--dd-wa-texto2);font-weight:400}`,
@@ -389,15 +401,31 @@ const REGRAS: string[] = [
   `${R} .conversations-list [data-dd-esp][data-dd-cor="vermelho"]::after{background:var(--dd-wa-esp-vermelho-f);color:var(--dd-wa-esp-vermelho)}`,
   // ── FILTROS em botões grandes acima da lista (pedido da Suzanne, 07/12: «pense nelas como crianças de 5 anos»; prévia aprovada) ─────────────
   // linha: Todas · Responder · Novos · Quentes · «＋ Avançado» (abre uma grade com as outras pastas). Cada botão só ABRE uma pasta que já existe na conta.
-  `${R} [data-dd-filtros]{flex-shrink:0;height:auto!important;padding:8px 12px;border-bottom:1px solid var(--dd-wa-linha)}`,
-  `${R} [data-dd-filtros-linha]{display:flex;flex-wrap:wrap;gap:6px}`,
-  `${R} [data-dd-filtros-grade]{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}`,
+  `${R} [data-dd-filtros]{flex-shrink:0;height:auto!important;padding:12px 16px 14px;border-bottom:1px solid var(--dd-wa-linha)}`,
+  `${R} [data-dd-filtros-linha]{display:flex;flex-wrap:wrap;gap:10px 8px}`,
+  `${R} [data-dd-filtros-grade]{display:grid;grid-template-columns:1fr 1fr;gap:10px 8px;margin-top:10px}`,
   `${R} [data-dd-filtros-grade][hidden]{display:none}`,
-  `${R} [data-dd-filtros] a,${R} [data-dd-filtros] button{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;height:36px;padding:0 12px;border:1px solid var(--dd-wa-linha);border-radius:9999px;background:var(--dd-wa-lista);color:var(--dd-wa-texto);font:600 14px/1 var(--dd-wa-fonte);text-decoration:none;cursor:pointer;white-space:nowrap}`,
-  `${R} [data-dd-filtros-grade] a{height:40px;border-radius:10px;white-space:normal}`,
-  `${R} [data-dd-filtros] [aria-current="page"],${R} [data-dd-filtros] button[aria-expanded="true"],${R} [data-dd-filtros] button[data-dd-filtros-ativo]{background:var(--dd-wa-verde-claro);border-color:var(--dd-wa-verde-texto);color:var(--dd-wa-verde-texto)}`,
+  // ícones Phosphor fill embutidos (a Suzanne reprovou emoji, traço e 3D em 07/12), cinza claro como os filtros do próprio WhatsApp; ativo em verde claro
+  `${R} [data-dd-filtros] a,${R} [data-dd-filtros] button{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;height:34px;gap:7px;padding:0 14px 0 11px;border:0;border-radius:9999px;background:#f0f2f5;color:#54656f;font:500 14px/1 var(--dd-wa-fonte);text-decoration:none;cursor:pointer;white-space:nowrap}`,
+  `${R} [data-dd-filtros-grade] a{border-radius:10px;white-space:normal}`,
+  `${R} [data-dd-filtros] svg{flex:none;width:18px;height:18px}`,
+  `${R} [data-dd-filtros] button[data-dd-filtros-mais]{padding:0 16px}`,
+  `${R} [data-dd-filtros] [aria-current="page"],${R} [data-dd-filtros] button[aria-expanded="true"],${R} [data-dd-filtros] button[data-dd-filtros-ativo]{background:#d9fdd3;color:#008069;font-weight:600}`,
   `${R} [data-dd-filtros] [data-dd-filtro-cont]{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:19px;height:19px;padding:0 5px;border-radius:9999px;background:#25d366;color:#fff;font:700 11px/1 var(--dd-wa-fonte)}`,
   `${R} [data-dd-filtros] a:focus-visible,${R} [data-dd-filtros] button:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
+  `${R} [data-dd-wa-aviso-assin]{display:none!important}`,
+  // ── MENSAGEM QUE NÃO SAIU (07/12, «igual ao WhatsApp»): só um círculo vermelho «!» à esquerda do balão (o JS marca `data-dd-nao-saiu`); nada de faixa, contorno ou texto ──
+  `${R} .message-bubble-container{margin-bottom:10px!important}`,
+  // o «!» é um <span data-dd-nao-saiu-bolha> injetado pelo JS como 1º filho do contêiner (o ::before do contêiner é do rótulo «quem respondeu» e o ::after, da pílula do dia). Área de toque de 32 px; o círculo vermelho de 22 px é o ::before do próprio span
+  `${R} .message-bubble-container[data-dd-nao-saiu]{align-items:center}`,
+  `${R} .message-bubble-container>.left-bubble,${R} .message-bubble-container>.right-bubble{min-width:0}`,
+  `${R} [data-dd-nao-saiu-bolha]{display:flex;align-items:center;justify-content:center;flex:none;align-self:center;width:32px;height:32px;margin-right:4px;cursor:pointer;-webkit-tap-highlight-color:transparent}`,
+  `${R} [data-dd-nao-saiu-bolha]::before{content:"!";display:flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:9999px;background:#ea0038;color:#fff;font:700 14px/1 var(--dd-wa-fonte)}`,
+  `${R} [data-dd-nao-saiu-bolha]:focus-visible{outline:2px solid var(--dd-wa-foco);border-radius:9999px}`,
+  `${R} [data-dd-nao-saiu-pop]{position:fixed;z-index:9030;box-sizing:border-box;width:260px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);overflow:auto;padding:12px;border-radius:10px;background:#fff;color:var(--dd-wa-texto);box-shadow:0 4px 18px rgba(11,20,26,.25);font:400 14px/20px var(--dd-wa-fonte)}`,
+  `${R} [data-dd-nao-saiu-pop][hidden]{display:none}`,
+  `${R} [data-dd-nao-saiu-pop] button{display:block;width:100%;min-height:44px;margin-top:10px;padding:8px 12px;border:0;border-radius:9999px;background:#00a884;color:#fff;font:600 14px/18px var(--dd-wa-fonte);cursor:pointer}`,
+  `${R} [data-dd-nao-saiu-pop] button:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
   // a secretária não edita nem apaga pasta (lápis e lixeira do cabeçalho da pasta); a administradora continua vendo
   `${R}[data-dd-wa-simples] .conversations-list-wrap button:has(.i-lucide-trash-2),${R}[data-dd-wa-simples] .conversations-list-wrap button:has(.i-lucide-pen-line){display:none!important}`,
   // ── QUAL NÚMERO (pedido da Suzanne, 07/12; prévia aprovada): só com 2+ números de envio na conta (senão nada aparece: tela limpa) ───────────────
@@ -490,6 +518,9 @@ const REGRAS: string[] = [
   `${R} #dd-modal-fundo{position:fixed;inset:0;background:rgba(11,20,26,.45);z-index:59}`,
   `${R} #dd-modal-x{position:fixed;z-index:61;top:max(6px,calc(7vh - 40px));left:calc(50% + min(460px,43vw) - 34px);width:34px;height:34px;padding:0;border-radius:50%;border:0;background:var(--dd-wa-lista);color:var(--dd-wa-texto);box-shadow:0 1px 4px rgba(0,0,0,.25);cursor:pointer;font-size:16px;line-height:34px;text-align:center}`,
   `${R} #dd-modal-x:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
+  // pedido do João (08/12): sem o botão azul redondo «Assistente» no visual «WhatsApp Web» (em «Atual» ele continua). Só o botão flutuante (e o painel que ele abriria) some da tela;
+  // a lógica do servidor, o 👍/👎 das respostas da Sofia e os atalhos da caixa seguem como estavam (chatwoot-assistente-ui.ts não muda)
+  `${R}[data-dd-wap] [data-assistente-botao],${R}[data-dd-wap] [data-assistente-painel]{display:none!important}`,
 ];
 
 export const CSS_MODO_WHATSAPP = REGRAS.join('\n');
@@ -497,7 +528,7 @@ export const CSS_MODO_WHATSAPP = REGRAS.join('\n');
 // String.raw: o que está aqui é o JavaScript que o navegador recebe. Sem crases nem «${» aqui dentro.
 const MODO_JS = String.raw`(function(){
   if (window.top !== window || window.__modoWhatsappDD) return; window.__modoWhatsappDD = 1;
-  var CONTAS = __CONTAS__, CSS = __CSS__, LOGICA = __LOGICA__, SEM_ENVIO = __SEM_ENVIO__;
+  var CONTAS = __CONTAS__, CSS = __CSS__, LOGICA = __LOGICA__, APAR = __APAR__, AGENTE = __AGENTE__, SEM_ENVIO = __SEM_ENVIO__;
   var ATRIBUTO = 'data-dd-wa', ESTILO = 'data-dd-wa-estilo', SAIDA = 'dd:modo-whatsapp';
   var fechou = false, estava = false, botao = null, vistoAte = 0, conversaVista = null;
 
@@ -515,6 +546,14 @@ const MODO_JS = String.raw`(function(){
   function desktop(){ return !!(window.matchMedia && window.matchMedia('(min-width:768px)').matches); }
   function enterLigado(){ return ligado() && desktop(); }
 
+  // ── LOTE 3 da aparência «WhatsApp Web» (só com a escolha ligada: html[data-dd-wap]): áudio do Android, «Rascunho:», Arquivar e data flutuante ───────────────
+  // O código mora em chatwoot-aparencia-lote3.ts (GLUE_LOTE3_JS). Só marca atributos nos nós do Chatwoot; nenhuma escrita no Chatwoot. Tudo some quando a escolha volta a «Atual».
+  __LOTE3__
+
+  // ── MÍDIA da aparência «WhatsApp Web»: cartão na tela do contato, visor e galeria. O código mora em chatwoot-aparencia-midia.ts; só leitura (um GET de anexos) ──
+  __MIDIA__
+  // ── TEMA ESCURO da aparência «WhatsApp Web»: a chave Claro | Escuro no menu do perfil. O código mora em chatwoot-aparencia-tema.ts; só guarda a escolha neste navegador ──
+  __TEMA__
   function garantirEstilo(){
     if (document.querySelector('style[' + ESTILO + ']')) return;
     var st = document.createElement('style'); st.setAttribute(ESTILO, '1'); st.textContent = CSS;
@@ -629,15 +668,17 @@ const MODO_JS = String.raw`(function(){
     if (botao) botao.hidden = true;
     if (btnAmplo) btnAmplo.hidden = true;
     document.documentElement.removeAttribute(AMPLO);
-    document.documentElement.removeAttribute(SIMPLES); document.documentElement.removeAttribute(TUDO);
+    document.documentElement.removeAttribute(SIMPLES); document.documentElement.removeAttribute(TUDO); tudoRestaurado = false;
     var ex = document.querySelectorAll('[data-dd-wa-extra]'); for (var k = 0; k < ex.length; k++) ex[k].removeAttribute('data-dd-wa-extra');
     var nossos = document.querySelectorAll('[data-dd-wa-ligar],[data-dd-wa-tudo-btn]'); for (var q = 0; q < nossos.length; q++) if (nossos[q].parentNode) nossos[q].parentNode.removeChild(nossos[q]);
     var av = document.querySelectorAll('[data-dd-wa-aviso24]'); for (var w = 0; w < av.length; w++) av[w].removeAttribute('data-dd-wa-aviso24');
     var fl = document.querySelectorAll('[data-dd-filtros]'); for (var f = 0; f < fl.length; f++) if (fl[f].parentNode) fl[f].parentNode.removeChild(fl[f]);
     filtrosAssin = null;
     try { limparNumeros(); } catch (e) {}
+    try { limparNaoSaiu(); } catch (e) {}
     try { limparBarra(); } catch (e) {}
     try { limparEnxuto(); } catch (e) {}
+    try { limparAparencia(); } catch (e) {}
   }
 
   // ── a barra lateral: só abre no CLIQUE do ☰ (como no WhatsApp Web); o mouse ou o teclado parado num ícone mostra só o NOME dele ─────────────
@@ -802,7 +843,21 @@ const MODO_JS = String.raw`(function(){
   var LINHAS_EXTRA = ['Time atribuído', 'Prioridade'];
   var CAMPOS_EXTRA = ['Funil', 'Etapa do tratamento'];
   function papel(){ var s = loja(), g = s && s.getters; return (g && g.getCurrentRole) || null; }
+  // «Mostrar tudo (gestão)» lembra a escolha da administradora neste navegador (localStorage); só ela, e nada é gravado no Chatwoot
+  var TUDO_CHAVE = 'dd-wa-tudo', tudoRestaurado = false;
+  function alternarTudo(){
+    var h = document.documentElement, on = !h.hasAttribute(TUDO);
+    if (on) h.setAttribute(TUDO, '1'); else h.removeAttribute(TUDO);
+    tudoRestaurado = true;
+    try { if (on) localStorage.setItem(TUDO_CHAVE, '1'); else localStorage.removeItem(TUDO_CHAVE); } catch (e) {}
+  }
+  function restaurarTudo(){
+    if (tudoRestaurado || papel() !== 'administrator') return;
+    tudoRestaurado = true;
+    try { if (localStorage.getItem(TUDO_CHAVE) === '1') document.documentElement.setAttribute(TUDO, '1'); } catch (e) {}
+  }
   function marcarSimples(){
+    restaurarTudo();
     var html = document.documentElement, sim = papel() === 'agent';
     if (sim) { if (html.getAttribute(SIMPLES) !== '1') html.setAttribute(SIMPLES, '1'); }
     else if (html.hasAttribute(SIMPLES)) html.removeAttribute(SIMPLES);
@@ -818,6 +873,22 @@ const MODO_JS = String.raw`(function(){
       var e = /(^|\D)24\s*h/i.test(t);
       if (e && !b.hasAttribute('data-dd-wa-aviso24')) b.setAttribute('data-dd-wa-aviso24', '1');
       else if (!e && b.hasAttribute('data-dd-wa-aviso24')) b.removeAttribute('data-dd-wa-aviso24');
+    });
+  }
+  // o aviso do editor «A assinatura da mensagem não está configurada…» (ninguém usa assinatura): ganha marca e o CSS o esconde. Sem classe estável no Chatwoot 4.19.1,
+  // então vale o texto em português (outro idioma = nada some, falha aberto). Sobe até o último pai com o MESMO texto, sem nunca marcar a caixa de resposta inteira.
+  function marcarAvisoAssinatura(){
+    var velhas = document.querySelectorAll('[data-dd-wa-aviso-assin]'); for (var v = 0; v < velhas.length; v++) velhas[v].removeAttribute('data-dd-wa-aviso-assin');
+    var RE = /^A assinatura da mensagem n[aã]o est[aá] configurada/;
+    cadaUm(document, '.reply-box *', function(e, t){
+      if (!RE.test(t) || e.classList.contains('reply-box')) return;
+      // vale o elemento MAIS FUNDO cujo texto começa com a frase: no Chatwoot 4.19.1 é um <p> com um <Button> dentro (o texto do <p> inclui o do botão)
+      for (var c = 0; c < e.children.length; c++) if (RE.test(txt(e.children[c]))) return;
+      var alvo = e;
+      // NUNCA sobe para um pai que contém o editor: com o editor vazio o texto do pai (.reply-box__top) é igual ao do aviso e o campo de digitar sumia junto
+      while (alvo.parentElement && !alvo.parentElement.classList.contains('reply-box') && !alvo.parentElement.querySelector('[contenteditable],.ProseMirror,textarea,input') && txt(alvo.parentElement) === t) alvo = alvo.parentElement;
+      if (alvo.querySelector('[contenteditable],.ProseMirror,textarea,input')) return;
+      alvo.setAttribute('data-dd-wa-aviso-assin', '1');
     });
   }
   function marcarGaveta(){
@@ -843,7 +914,7 @@ const MODO_JS = String.raw`(function(){
     if (!b) {
       if (!admin) return;
       b = document.createElement('button'); b.type = 'button'; b.setAttribute('data-dd-wa-tudo-btn', '1');
-      b.addEventListener('click', function(){ var h = document.documentElement; if (h.hasAttribute(TUDO)) h.removeAttribute(TUDO); else h.setAttribute(TUDO, '1'); rotuloTudo(b); });
+      b.addEventListener('click', function(){ alternarTudo(); rotuloTudo(b); });
       lista.appendChild(b);
     }
     b.hidden = !admin; rotuloTudo(b);
@@ -866,10 +937,33 @@ const MODO_JS = String.raw`(function(){
   // ── FILTROS: botões grandes acima da lista que abrem as pastas da conta (customViews do Chatwoot, só LEITURA) ────────────────────────────
   // a pasta é achada pelo NOME sem o prefixo («🔥 Quentes», «7 · Pagou antecipado» → «Quentes», «Pagou antecipado»); com dois nomes iguais vale a ÚLTIMA (as com emoji,
   // mais novas, já filtram só abertas). Pasta que não existe = botão não aparece (falha aberto). Navegar = o mesmo router do Chatwoot.
-  var FILTROS_PRINC = [['🙋', 'Responder', 'Esperando humano'], ['🆕', 'Novos', 'Novos leads'], ['🔥', 'Quentes', 'Quentes']];
-  var FILTROS_AVANC = [['📅', 'Agendados', 'Agendados'], ['❌', 'Faltaram', 'Faltaram'], ['✅', 'Vieram na consulta', 'Compareceram (fechar tratamento)'], ['🔁', 'Ver depois', 'Ficou de ver depois'],
-    ['😶', 'Sem resposta', 'Sem resposta'], ['🚨', 'Urgentes', 'Urgentes'], ['💰', 'Pagou antecipado', 'Pagou antecipado'], ['🛟', 'Resgate', 'Resgate'],
-    ['🗓️', 'Retorno 2 meses', 'Retorno 2 meses'], ['💤', 'Perdidos', 'Perdidos']];
+  // ícones: Phosphor Icons 2.1.1, estilo FILL (https://phosphoricons.com, licença MIT, Copyright Phosphor Icons), paths EMBUTIDOS (sem CDN), viewBox 256, currentColor.
+  var ICO = {
+    todas: ['M232.07,186.76a80,80,0,0,0-62.5-114.17A80,80,0,1,0,23.93,138.76l-7.27,24.71a16,16,0,0,0,19.87,19.87l24.71-7.27a80.39,80.39,0,0,0,25.18,7.35,80,80,0,0,0,108.34,40.65l24.71,7.27a16,16,0,0,0,19.87-19.86Zm-16.25,1.47L224,216l-27.76-8.17a8,8,0,0,0-6,.63,64.05,64.05,0,0,1-85.87-24.88A79.93,79.93,0,0,0,174.7,89.71a64,64,0,0,1,41.75,92.48A8,8,0,0,0,215.82,188.23Z'],
+    responder: ['M232,200a8,8,0,0,1-16,0,88.1,88.1,0,0,0-88-88H88v40a8,8,0,0,1-13.66,5.66l-48-48a8,8,0,0,1,0-11.32l48-48A8,8,0,0,1,88,56V96h40A104.11,104.11,0,0,1,232,200Z'],
+    novos: ['M208,144a15.78,15.78,0,0,1-10.42,14.94L146,178l-19,51.62a15.92,15.92,0,0,1-29.88,0L78,178l-51.62-19a15.92,15.92,0,0,1,0-29.88L78,110l19-51.62a15.92,15.92,0,0,1,29.88,0L146,110l51.62,19A15.78,15.78,0,0,1,208,144ZM152,48h16V64a8,8,0,0,0,16,0V48h16a8,8,0,0,0,0-16H184V16a8,8,0,0,0-16,0V32H152a8,8,0,0,0,0,16Zm88,32h-8V72a8,8,0,0,0-16,0v8h-8a8,8,0,0,0,0,16h8v8a8,8,0,0,0,16,0V96h8a8,8,0,0,0,0-16Z'],
+    quentes: ['M143.38,17.85a8,8,0,0,0-12.63,3.41l-22,60.41L84.59,58.26a8,8,0,0,0-11.93.89C51,87.53,40,116.08,40,144a88,88,0,0,0,176,0C216,84.55,165.21,36,143.38,17.85Zm40.51,135.49a57.6,57.6,0,0,1-46.56,46.55A7.65,7.65,0,0,1,136,200a8,8,0,0,1-1.32-15.89c16.57-2.79,30.63-16.85,33.44-33.45a8,8,0,0,1,15.78,2.68Z'],
+    agendados: ['M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM169.66,133.66l-48,48a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L116,164.69l42.34-42.35a8,8,0,0,1,11.32,11.32ZM48,80V48H72v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24V80Z'],
+    faltaram: ['M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM157.66,170.34a8,8,0,0,1-11.32,11.32L128,163.31l-18.34,18.35a8,8,0,0,1-11.32-11.32L116.69,152,98.34,133.66a8,8,0,0,1,11.32-11.32L128,140.69l18.34-18.35a8,8,0,0,1,11.32,11.32L139.31,152ZM208,80H48V48H72v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24Z'],
+    vieram: ['M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm45.66,85.66-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35a8,8,0,0,1,11.32,11.32Z'],
+    depois: ['M208,96a12,12,0,1,1,12,12A12,12,0,0,1,208,96ZM196,72a12,12,0,1,0-12-12A12,12,0,0,0,196,72Zm28.66,56a8,8,0,0,0-8.63,7.31A88.12,88.12,0,1,1,120.66,40,8,8,0,0,0,119.34,24,104.12,104.12,0,1,0,232,136.66,8,8,0,0,0,224.66,128ZM128,56a72,72,0,1,1-72,72A72.08,72.08,0,0,1,128,56Zm-8,72a8,8,0,0,0,8,8h48a8,8,0,0,0,0-16H136V80a8,8,0,0,0-16,0Zm40-80a12,12,0,1,0-12-12A12,12,0,0,0,160,48Z'],
+    semresposta: ['M232,56V184a15.93,15.93,0,0,1-4.82,11.42,4,4,0,0,1-5.68-.25L86.52,46.69a4,4,0,0,1,3-6.69H216A16,16,0,0,1,232,56ZM53.92,34.62A8,8,0,0,0,40,40h0A16,16,0,0,0,24,56V184a16,16,0,0,0,16,16h60.43l13.68,23.94a16,16,0,0,0,27.78,0L155.57,200h27.07l19.44,21.38a8,8,0,1,0,11.84-10.76Z'],
+    urgentes: ['M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM120,104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm8,88a12,12,0,1,1,12-12A12,12,0,0,1,128,192Z'],
+    pagou: ['M168,128a40,40,0,1,1-40-40A40,40,0,0,1,168,128Zm80-64V192a8,8,0,0,1-8,8H16a8,8,0,0,1-8-8V64a8,8,0,0,1,8-8H240A8,8,0,0,1,248,64Zm-16,46.35A56.78,56.78,0,0,1,193.65,72H62.35A56.78,56.78,0,0,1,24,110.35v35.3A56.78,56.78,0,0,1,62.35,184h131.3A56.78,56.78,0,0,1,232,145.65Z'],
+    resgate: ['M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24ZM96,128a32,32,0,1,1,32,32A32,32,0,0,1,96,128Zm88.28-67.6L155.79,88.9a47.84,47.84,0,0,0-55.58,0L71.72,60.4a87.83,87.83,0,0,1,112.56,0ZM71.72,195.6l28.49-28.5a47.84,47.84,0,0,0,55.58,0l28.49,28.5a87.83,87.83,0,0,1-112.56,0Z'],
+    retorno: ['M224,128a96,96,0,0,1-94.71,96H128A95.38,95.38,0,0,1,62.1,197.8a8,8,0,0,1,11-11.63A80,80,0,1,0,71.43,71.39a3.07,3.07,0,0,1-.26.25L60.63,81.29l17,17A8,8,0,0,1,72,112H24a8,8,0,0,1-8-8V56A8,8,0,0,1,29.66,50.3L49.31,70,60.25,60A96,96,0,0,1,224,128Z'],
+    perdidos: ['M224,48H32A16,16,0,0,0,16,64V88a16,16,0,0,0,16,16v88a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V104a16,16,0,0,0,16-16V64A16,16,0,0,0,224,48Zm-72,96H104a8,8,0,0,1,0-16h48a8,8,0,0,1,0,16Zm72-56H32V64H224V88Z']
+  };
+  function icone(nome){
+    var NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), f = ICO[nome] || [];
+    svg.setAttribute('viewBox', '0 0 256 256'); svg.setAttribute('width', '18'); svg.setAttribute('height', '18'); svg.setAttribute('fill', 'currentColor'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
+    f.forEach(function(d){ var e = document.createElementNS(NS, 'path'); e.setAttribute('d', d); svg.appendChild(e); });
+    return svg;
+  }
+  var FILTROS_PRINC = [['responder', 'Responder', 'Esperando humano'], ['novos', 'Novos', 'Novos leads'], ['quentes', 'Quentes', 'Quentes']];
+  var FILTROS_AVANC = [['agendados', 'Agendados', 'Agendados'], ['faltaram', 'Faltaram', 'Faltaram'], ['vieram', 'Vieram na consulta', 'Compareceram (fechar tratamento)'], ['depois', 'Ver depois', 'Ficou de ver depois'],
+    ['semresposta', 'Sem resposta', 'Sem resposta'], ['urgentes', 'Urgentes', 'Urgentes'], ['pagou', 'Pagou antecipado', 'Pagou antecipado'], ['resgate', 'Resgate', 'Resgate'],
+    ['retorno', 'Retorno 2 meses', 'Retorno 2 meses'], ['perdidos', 'Perdidos', 'Perdidos']];
   var filtrosAssin = null;
   function nomePasta(n){ return String(n || '').replace(/^[^A-Za-zÀ-ÿ]+/, '').trim(); }
   function pastas(){ var s = loja(), g = s && s.getters, v = g && g['customViews/getConversationCustomViews']; return Array.isArray(v) ? v : []; }
@@ -878,9 +972,9 @@ const MODO_JS = String.raw`(function(){
     try { var app = document.getElementById('app'), r = app && app.__vue_app__ && app.__vue_app__.config.globalProperties.$router; if (r) { r.push(url); return; } } catch (e) {}
     location.href = url;
   }
-  function botaoFiltro(emoji, rotulo, url, id){
+  function botaoFiltro(ico, rotulo, url, id){
     var a = document.createElement('a'); a.href = url; a.setAttribute('data-dd-filtro-nome', rotulo); if (id) a.setAttribute('data-dd-filtro-id', String(id)); else a.setAttribute('data-dd-filtro-todas', '1');
-    var e = document.createElement('span'); e.setAttribute('aria-hidden', 'true'); e.textContent = emoji; a.appendChild(e); a.appendChild(document.createTextNode(rotulo));
+    if (ico) a.appendChild(icone(ico)); a.appendChild(document.createTextNode(rotulo));
     a.addEventListener('click', function(ev){ if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button) return; ev.preventDefault(); var gr = a.closest('[data-dd-filtros]'), g2 = gr && gr.querySelector('[data-dd-filtros-grade]'); if (g2 && g2.contains(a)) abrirAvancado(gr, false); irPara(url); });
     return a;
   }
@@ -890,7 +984,7 @@ const MODO_JS = String.raw`(function(){
     var linha = document.createElement('div'); linha.setAttribute('data-dd-filtros-linha', '1');
     var grade = document.createElement('div'); grade.setAttribute('data-dd-filtros-grade', '1'); grade.hidden = true; grade.id = 'dd-filtros-grade';
     var base = '/app/accounts/' + conta;
-    linha.appendChild(botaoFiltro('💬', 'Todas', base + '/dashboard', null));
+    linha.appendChild(botaoFiltro('todas', 'Todas', base + '/dashboard', null));
     FILTROS_PRINC.forEach(function(f){ var p = acharPasta(vs, f[2]); if (p) linha.appendChild(botaoFiltro(f[0], f[1], base + '/custom_view/' + p.id, p.id)); });
     FILTROS_AVANC.forEach(function(f){ var p = acharPasta(vs, f[2]); if (p) grade.appendChild(botaoFiltro(f[0], f[1], base + '/custom_view/' + p.id, p.id)); });
     if (grade.children.length) {
@@ -1040,6 +1134,91 @@ const MODO_JS = String.raw`(function(){
       for (var i = 0; i < nomes.length; i++) if (t.indexOf(nomes[i]) === 0 && t.length < nomes[i].length + 40) { e.setAttribute('data-dd-via-oculta', '1'); return; }
     });
   }
+  // ── MENSAGEM QUE NÃO SAIU: saída (message_type 1), não privada, SEM source_id (a Meta/Kapso devolve um quando entrega), com mais de 60 s. Só LEITURA do estado ──
+  // marca o balão (data-dd-nao-saiu); o CSS desenha o «!» vermelho. O toque no «!» abre um balão pequeno; reenviar NÃO envia sozinho: copia o texto e abre a «Nova conversa» no outro número.
+  var NAO_SAIU = 'data-dd-nao-saiu', BOLHA = 'data-dd-nao-saiu-bolha', popNaoSaiu = null, popChat = null;
+  // «oficial»: o critério «sem source_id» só vale em caixa do canal oficial (Kapso/Whatsapp); a Evolution («Não oficial») nunca devolve source_id e marcaria TODA mensagem.
+  // status «failed» (falha de janela de 24 h etc.) vale em qualquer caixa.
+  function naoSaiu(m, agoraMs, oficial){
+    if (!m || m.message_type !== 1 || m.private === true || m.private === 'true') return false;
+    if (m.status === 'failed' || m.status === 3) return true;
+    if (!oficial) return false;
+    if (m.source_id !== undefined && m.source_id !== null && String(m.source_id) !== '') return false;
+    var t = Number(m.created_at); if (!t) return false;
+    return agoraMs - t * 1000 > 60000;
+  }
+  function oficialDaCaixa(chat, ns){
+    for (var i = 0; i < ns.length; i++) if (ns[i].cx.id === chat.inbox_id) return ns[i].tipo !== 'naooficial';
+    return false;
+  }
+  function marcarNaoSaiu(){
+    var chat = conversa(), cs = document.querySelectorAll('.message-bubble-container[data-message-id]');
+    if (popNaoSaiu && !popNaoSaiu.hidden && (!chat || chat.id !== popChat)) fecharNaoSaiu();
+    var porId = {}; if (chat && chat.messages) for (var k = 0; k < chat.messages.length; k++) porId[chat.messages[k].id] = chat.messages[k];
+    var agora = Date.now(), oficial = !!chat && oficialDaCaixa(chat, numerosDeEnvio());
+    for (var i = 0; i < cs.length; i++) {
+      var c = cs[i], m = porId[c.getAttribute('data-message-id')], sim = !!chat && naoSaiu(m, agora, oficial), b = null;
+      for (var f = c.firstElementChild; f; f = f.nextElementSibling) if (f.hasAttribute(BOLHA)) { b = f; break; }
+      if (sim) {
+        if (!c.hasAttribute(NAO_SAIU)) c.setAttribute(NAO_SAIU, '1');
+        if (!b) {
+          b = document.createElement('span'); b.setAttribute(BOLHA, '1'); b.setAttribute('role', 'button'); b.setAttribute('tabindex', '0'); b.setAttribute('aria-label', 'Mensagem não enviada: ver opções');
+          c.insertBefore(b, c.firstChild);
+        }
+      } else {
+        if (c.hasAttribute(NAO_SAIU)) c.removeAttribute(NAO_SAIU);
+        if (b && b.parentNode) b.parentNode.removeChild(b);
+      }
+    }
+  }
+  function outroNumero(){
+    var chat = conversa(), ns = numerosDeEnvio(), outro = null;
+    ns.forEach(function(n){ if (chat && n.cx.id !== chat.inbox_id && (!outro || (n.tipo === 'clinica' && outro.tipo !== 'clinica'))) outro = n; });
+    return outro;
+  }
+  function fecharNaoSaiu(){ if (popNaoSaiu) popNaoSaiu.hidden = true; popChat = null; }
+  function abrirNaoSaiu(c, x, y){
+    var chat = conversa(), id = c.getAttribute('data-message-id'), m = null;
+    if (chat && chat.messages) for (var k = 0; k < chat.messages.length; k++) if (String(chat.messages[k].id) === id) m = chat.messages[k];
+    var outro = outroNumero(), chatId = chat ? chat.id : null; popChat = chatId;
+    if (!popNaoSaiu) { popNaoSaiu = document.createElement('div'); popNaoSaiu.setAttribute('data-dd-nao-saiu-pop', '1'); popNaoSaiu.setAttribute('role', 'dialog'); popNaoSaiu.setAttribute('aria-label', 'Mensagem não enviada'); document.body.appendChild(popNaoSaiu); }
+    while (popNaoSaiu.firstChild) popNaoSaiu.removeChild(popNaoSaiu.firstChild);
+    var p = document.createElement('div'); p.textContent = 'Esta mensagem não foi enviada.'; popNaoSaiu.appendChild(p);
+    if (outro) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = 'Reenviar pelo ' + outro.rotulo;
+      b.addEventListener('click', function(){
+        // LGPD: o texto e a «Nova conversa» são desta conversa; se a atendente já trocou de conversa, nada é copiado nem aberto
+        var atual = conversa();
+        if (!atual || atual.id !== chatId || popChat !== chatId) { fecharNaoSaiu(); return; }
+        var texto = m && m.content ? String(m.content) : '';
+        try { if (texto && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(texto); } catch (e) {}
+        fecharNaoSaiu(); abrirNovaConversa(outro.cx);
+      });
+      popNaoSaiu.appendChild(b);
+      var d = document.createElement('div'); d.textContent = 'O texto é copiado: cole e envie.'; d.style.cssText = 'margin-top:6px;font-size:12px;color:#54656f'; popNaoSaiu.appendChild(d);
+    }
+    var w = window.innerWidth || 360;
+    var h = window.innerHeight || 640;
+    popNaoSaiu.hidden = false;
+    var larg = Math.min(260, w - 24), alt = popNaoSaiu.offsetHeight || 150;
+    popNaoSaiu.style.left = Math.max(12, Math.min(x, w - larg - 12)) + 'px'; popNaoSaiu.style.top = Math.max(12, Math.min(y + 12, h - alt - 12)) + 'px';
+  }
+  // delegado e no capture: o alvo do toque é o <span> do «!» (1º filho do contêiner do balão)
+  function cliqueNaoSaiu(e){
+    try {
+      if (!ligado()) return;
+      var t = e.target, pop = popNaoSaiu;
+      if (pop && !pop.hidden && !(t && t.closest && t.closest('[data-dd-nao-saiu-pop]'))) fecharNaoSaiu();
+      var bo = t && t.closest && t.closest('[' + BOLHA + ']'), c = bo && bo.closest && bo.closest('.message-bubble-container'); if (!c) return;
+      e.preventDefault(); e.stopPropagation(); abrirNaoSaiu(c, e.clientX, e.clientY);
+    } catch (x) {}
+  }
+  function limparNaoSaiu(){
+    var l = document.querySelectorAll('[' + NAO_SAIU + ']'); for (var i = 0; i < l.length; i++) l[i].removeAttribute(NAO_SAIU);
+    var bl = document.querySelectorAll('[' + BOLHA + ']'); for (var q = 0; q < bl.length; q++) if (bl[q].parentNode) bl[q].parentNode.removeChild(bl[q]);
+    if (popNaoSaiu && popNaoSaiu.parentNode) popNaoSaiu.parentNode.removeChild(popNaoSaiu); popNaoSaiu = null; popChat = null;
+  }
+
   function atualizarNumeros(){
     var ns = numerosDeEnvio();
     if (ns.length >= 2) marcarNumerosNaLista(ns); else limparEtiquetas();
@@ -1123,7 +1302,16 @@ const MODO_JS = String.raw`(function(){
   function cliqueEnxuto(e){
     try {
       if (!ligado()) return;
+      cliqueAparencia(); // o menu do perfil (a chave «Aparência») é desenhado depois do clique no avatar
       var t = e.target; if (!t || !t.closest) return;
+      abrirModeloDaPilula(t);
+      if (visualWap()) {
+        var tratado = false;
+        try { tratado = gravarAudioDoEnviar(e, t); } catch (x) {}
+        if (!tratado) try { tratado = abrirContatoDoCelular(e, t); } catch (x) {}
+        if (!tratado) try { tratado = trocarViaDoCelular(e, t); } catch (x) {}
+        if (tratado) return;
+      }
       if (t.id === 'dd-modal-fundo' || t.closest('#dd-modal-x')) { fecharModal(); return; }
       if (etapaAberta() && !t.closest('[data-dd-wa-etapa]')) fecharEtapa(false); // clique fora fecha o menu da etapa
       var n = t.closest(NOTA);
@@ -1138,6 +1326,9 @@ const MODO_JS = String.raw`(function(){
   function tecladoEnxuto(e){
     try {
       if (!ligado() || e.isComposing) return;
+      if (midiaTeclado(e)) return; // visor e galeria da aparência «WhatsApp Web»
+      if (e.key === 'Escape' && popNaoSaiu && !popNaoSaiu.hidden) { e.preventDefault(); e.stopImmediatePropagation(); fecharNaoSaiu(); return; }
+      if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey && e.target && e.target.hasAttribute && e.target.hasAttribute(BOLHA)) { var bc = e.target.closest('.message-bubble-container'), br = e.target.getBoundingClientRect(); if (bc) { e.preventDefault(); e.stopImmediatePropagation(); abrirNaoSaiu(bc, br.left, br.top); return; } }
       if (e.key === 'Escape' && etapaAberta()) { e.preventDefault(); e.stopImmediatePropagation(); fecharEtapa(true); return; }
       if (e.key === 'Escape' && modalAberto()) { e.preventDefault(); e.stopImmediatePropagation(); fecharModal(); return; }
       if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey && e.target && e.target.matches && e.target.matches(NOTA)) { e.preventDefault(); e.stopImmediatePropagation(); alternarNota(e.target); }
@@ -1615,8 +1806,491 @@ const MODO_JS = String.raw`(function(){
         if (menuAberto()) { if (!algoAberto()) { var ativo = document.activeElement, dentro = ativo && ativo.closest && ativo.closest(BARRA); menu(false); e.stopPropagation(); if (dentro && menuBtn && menuBtn.focus) menuBtn.focus(); } }
         else if (gavetaAberta() && !algoAberto()) gaveta(false);
       }
+      else if (e.ctrlKey && e.altKey && !e.shiftKey && (e.code === 'KeyG' || k === 'g' || k === 'G')) { if (papel() === 'administrator') { e.preventDefault(); alternarTudo(); } }
       else if (e.ctrlKey && e.altKey && !e.shiftKey && (e.code === 'KeyP' || k === 'p' || k === 'P')) { e.preventDefault(); gaveta(!gavetaAberta()); }
     } catch (x) {}
+  }
+
+  // ── CANAIS NO TRILHO + MENU CLARO (só no visual «WhatsApp Web»; o CSS e as regras puras estão em chatwoot-aparencia-wa.ts) ───────────────────────────────────
+  // Menu fechado = o trilho com 3 ícones e o nome embaixo: WhatsApp, Instagram, Facebook (+ Sofia). A caixa de entrada decide o ícone (Instagram e Facebook pelo tipo; o resto é WhatsApp); canal sem caixa não aparece.
+  // Instagram e Facebook vão para a caixa deles. WhatsApp abre a pasta «WhatsApp» da pessoa (filtro: caixas de WhatsApp); se não existir, ela é CRIADA na hora (POST custom_filters, o único novo ponto
+  // de escrita) e a lista de pastas do Chatwoot é relida. As caixas e as pastas vêm do estado do próprio Chatwoot (nenhuma leitura nova de rede).
+  var WAP_CANAIS = 'data-wap-canais', WAP_NAV = 'data-wap-nav', WAP_FECHADO = 'data-wap-fechado', WAP_CLARO = 'data-wap-claro', WAP_ULT = 'data-wap-ult', WAP_ULT_IA = 'data-wap-ultia', WAP_SOFIA = 'data-wap-sofia', WAP_ESC = 'data-wap-escondida', WAP_SM = 'data-wap-sm', criandoPasta = false, claroTentou = 0, claroOk = false;
+  var naoLidasCanal = { zap: 0, ig: 0, fb: 0 }, contouEm = 0, contando = false;
+  function pastaZap(){ var vs = pastas(), p = null; for (var i = 0; i < vs.length; i++) if (nomePasta(vs[i].name) === 'WhatsApp') p = vs[i]; return p; }
+  function irRota(caminho){
+    var app = document.getElementById('app'), vue = app && app.__vue_app__, gp = vue && vue.config && vue.config.globalProperties, r = gp && gp.$router;
+    if (r && r.push) r.push(caminho); else if (location.assign) location.assign(caminho);
+  }
+  function irCanal(c){
+    var conta = contaDaUrl(); if (conta === null) return;
+    var base = '/app/accounts/' + conta;
+    if (c === 'ia') { var sofia = document.querySelector('aside a[href="#agente"]'); if (sofia && sofia.click) sofia.click(); return; }
+    var g = APAR.agrupar(caixas());
+    if (c !== 'zap') { if (g[c] && g[c].length) irRota(base + '/inbox/' + g[c][0]); return; }
+    var p = pastaZap();
+    if (p) {
+      // a pasta é consertada ANTES de abrir, mas o clique nunca espera mais que ~1,5 s (a rede pode demorar): abre quando o conserto termina ou passa o prazo, o que vier primeiro,
+      // e só se a rota não mudou desde o clique (a pessoa pode ter ido para outro lugar enquanto isso)
+      var rota0 = location.pathname, aberta = false;
+      var abrir = function(){ if (aberta) return; aberta = true; if (location.pathname !== rota0) return; irRota(base + '/custom_view/' + p.id); };
+      var feito = consertarPasta(p, g.zap);
+      if (feito) { feito.then(abrir); if (typeof setTimeout === 'function') setTimeout(abrir, 1500); } else abrir();
+      return;
+    }
+    if (criandoPasta || !g.zap.length) return;
+    criandoPasta = true;
+    cwApi('POST', 'custom_filters', APAR.pasta(g.zap)).then(function(nova){
+      return Promise.resolve(relerPastas()).catch(function(){}).then(function(){ if (nova && nova.id) irRota(base + '/custom_view/' + nova.id); });
+    }).catch(function(){}).then(function(){ criandoPasta = false; });
+  }
+  function relerPastas(){ var s = loja(); try { return s && s.dispatch ? s.dispatch('customViews/get', 'conversation') : null; } catch (e) { return null; } }
+  // a pasta «WhatsApp» de antes levava a caixa de Treinamento no filtro: na abertura tira só esse id (a ÚNICA alteração, na pasta da própria pessoa, no formato que nós criamos; só dá por
+  // vista quando o PATCH deu certo, ou quando não há o que mexer)
+  var pastasVistas = {}, consertandoPasta = 0; // consertandoPasta = a hora em que o PATCH saiu (0 = nenhum): uma chamada que nunca volta não trava os próximos cliques depois de 10 s
+  // devolve uma promessa que se resolve quando já dá para abrir a pasta (a pasta é consertada ANTES de abrir); sem a lista de caixas carregada não dá para saber qual é a Treinamento: não conta como vista
+  function consertarPasta(p, zap){
+    if (!p || pastasVistas[p.id] || (consertandoPasta && Date.now() - consertandoPasta < 10000)) return null;
+    var cx = caixas(); if (!cx.length) return null;
+    var corpo = APAR.pastaSemTreinamento(p, cx, zap); if (!corpo) { pastasVistas[p.id] = true; return null; }
+    consertandoPasta = Date.now();
+    return cwApi('PATCH', 'custom_filters/' + p.id, corpo).then(function(){ pastasVistas[p.id] = true; return relerPastas(); }).catch(function(){}).then(function(){ consertandoPasta = 0; });
+  }
+  // a bolinha verde de «não lidas» de cada canal: UMA leitura (a 1ª página das conversas abertas) a cada 20 s, só com o menu fechado e a aparência ligada. Sem timer: o laço de 1 s confere a hora
+  function contarNaoLidas(){
+    if (contando || document.hidden || Date.now() - contouEm < 20000) return; // aba escondida não consulta
+    contando = true; contouEm = Date.now();
+    cwApi('GET', 'conversations?status=open&assignee_type=all&page=1').then(function(r){
+      var lista = r && r.data && r.data.payload;
+      naoLidasCanal = APAR.naoLidas(lista, APAR.agrupar(caixas()));
+    }).catch(function(){}).then(function(){ contando = false; });
+  }
+  function svgDoCanal(c){
+    var NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), ds = APAR.ICONES[c] || [];
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '1.8');
+    svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
+    ds.forEach(function(d){ var el = document.createElementNS(NS, d[0]); for (var k in d[1]) el.setAttribute(k, d[1][k]); svg.appendChild(el); });
+    return svg;
+  }
+  function criarCanais(ordem, tag, marca){
+    var cx = document.createElement(tag || 'div'); cx.setAttribute(marca || WAP_CANAIS, '1'); cx.setAttribute('data-assin', ordem.join(','));
+    ordem.forEach(function(c){
+      var a = document.createElement('a'); a.setAttribute('data-c', c); a.setAttribute('role', 'link'); a.setAttribute('tabindex', '0'); a.title = APAR.DICAS[c]; a.setAttribute('aria-label', APAR.NOMES[c]);
+      var t = document.createElement('i'); t.className = 't'; t.appendChild(svgDoCanal(c));
+      var nome = document.createElement('b'); nome.textContent = APAR.NOMES[c];
+      a.appendChild(t); a.appendChild(nome);
+      a.addEventListener('click', function(ev){ if (ev && ev.preventDefault) ev.preventDefault(); try { irCanal(c); } catch (e) {} });
+      a.addEventListener('keydown', function(ev){ if (ev && (ev.key === 'Enter' || ev.key === ' ')) { if (ev.preventDefault) ev.preventDefault(); try { irCanal(c); } catch (e) {} } });
+      cx.appendChild(a);
+    });
+    return cx;
+  }
+  function marcarCanais(){
+    var as = document.querySelector('aside.bg-n-background.z-40'); if (!as) return;
+    var fechado = APAR.fechado(as.getBoundingClientRect ? as.getBoundingClientRect().width : 999);
+    if (as.hasAttribute(WAP_FECHADO) !== fechado) { if (fechado) as.setAttribute(WAP_FECHADO, ''); else as.removeAttribute(WAP_FECHADO); }
+    var g = APAR.agrupar(caixas()), ordem = ['zap', 'ig', 'fb'].filter(function(c){ return g[c].length > 0; });
+    var temCanal = ordem.length > 0; if (temCanal && as.querySelector('a[href="#agente"]')) ordem.push('ia');
+    var cx = as.querySelector('[' + WAP_CANAIS + ']'), dash = as.querySelector('a[href$="/dashboard"]');
+    if (cx && (!temCanal || cx.getAttribute('data-assin') !== ordem.join(','))) { if (cx.parentNode) cx.parentNode.removeChild(cx); cx = null; }
+    if (!cx && temCanal && dash) {
+      var li = dash.closest ? dash.closest('li') : null, onde = li || dash;
+      if (onde.parentNode) { cx = criarCanais(ordem); onde.parentNode.insertBefore(cx, onde.nextSibling || null); }
+    }
+    var movel = telaDeCelular();
+    if (fechado || movel) contarNaoLidas(); // a barra de baixo do celular mostra as mesmas bolinhas
+    if (cx) { if (cx.hidden !== !fechado) cx.hidden = !fechado; atualizarCanais(cx, g); }
+    marcarNav(temCanal ? ordem : [], g);
+  }
+  // marca o ativo e a bolinha de não lidas de cada ícone (do trilho e da barra de baixo)
+  function atualizarCanais(cx, g){
+    var p = pastaZap(), pid = p ? p.id : null, as2 = cx.querySelectorAll('a');
+    for (var i = 0; i < as2.length; i++) {
+      var c = as2[i].getAttribute('data-c'), on = APAR.ativo(c, location.pathname, pid, g[c]), n = naoLidasCanal[c] || 0, bola = as2[i].querySelector('.t');
+      if (bola) { var rot = n ? APAR.rotuloN(n) : null; if (bola.getAttribute('data-n') !== rot) { if (rot) bola.setAttribute('data-n', rot); else bola.removeAttribute('data-n'); as2[i].setAttribute('aria-label', APAR.NOMES[c] + (n ? ', ' + n + (n === 1 ? ' conversa não lida' : ' conversas não lidas') : '')); } }
+      if (as2[i].hasAttribute('data-on') !== on) { if (on) as2[i].setAttribute('data-on', ''); else as2[i].removeAttribute('data-on'); }
+    }
+  }
+  function telaDeCelular(){ return typeof window.innerWidth === 'number' && window.innerWidth < 768; }
+  // a barra de baixo do celular (WhatsApp / Instagram / Facebook / Sofia, como no app): os mesmos canais do trilho; fica escondida dentro de uma conversa
+  function marcarNav(ordem, g){
+    var nav = document.querySelector('[' + WAP_NAV + ']');
+    if (nav && (!ordem.length || nav.getAttribute('data-assin') !== ordem.join(','))) { if (nav.parentNode) nav.parentNode.removeChild(nav); nav = null; }
+    if (!nav && ordem.length && document.body) { nav = criarCanais(ordem, 'nav', WAP_NAV); document.body.appendChild(nav); }
+    if (!nav) return;
+    var dentro = /\/conversations\/\d+/.test(location.pathname);
+    if (nav.hasAttribute('data-dentro') !== dentro) { if (dentro) nav.setAttribute('data-dentro', ''); else nav.removeAttribute('data-dentro'); }
+    atualizarCanais(nav, g);
+  }
+  // o menu aberto fica claro: as variáveis do tema CLARO (as que o Chatwoot redefine em «.dark») valem também dentro do menu escuro, só no visual WhatsApp
+  function variaveisClaras(){
+    var nomes = {}, lista = [], folhas = document.styleSheets || [];
+    for (var i = 0; i < folhas.length; i++) {
+      var rs; try { rs = folhas[i].cssRules; } catch (e) { continue; }
+      for (var j = 0; rs && j < rs.length; j++) {
+        var r = rs[j]; if (!r.selectorText || !r.style || !/(^|,)\s*\.dark\s*(,|$)/.test(r.selectorText)) continue;
+        for (var k = 0; k < r.style.length; k++) { var n = r.style[k]; if (n.indexOf('--') === 0 && !nomes[n]) { nomes[n] = 1; lista.push(n); } }
+      }
+    }
+    // as variáveis CLARAS: se o tema escuro nosso pôs a classe «dark» no <html>, ela sai só durante a leitura (senão o «claro» gravado seria o escuro)
+    var h = document.documentElement, nossa = h.hasAttribute('data-wap-escuro') && h.classList.contains('dark');
+    if (nossa) h.classList.remove('dark');
+    var cs = getComputedStyle(h), vs = lista.map(function(n){ return [n, cs.getPropertyValue(n)]; });
+    if (nossa) h.classList.add('dark');
+    return vs;
+  }
+  function garantirClaro(){
+    if (claroOk || claroTentou >= 5) return;
+    claroTentou++;
+    var css = APAR.claroCss(variaveisClaras()); if (!css) return;
+    var st = document.createElement('style'); st.setAttribute(WAP_CLARO, '1'); st.textContent = css;
+    (document.head || document.documentElement).appendChild(st); claroOk = true;
+  }
+  function limparCanais(){
+    var nos = document.querySelectorAll('[' + WAP_CANAIS + '],[' + WAP_NAV + '],[' + WAP_CLARO + ']'); for (var i = 0; i < nos.length; i++) if (nos[i].parentNode) nos[i].parentNode.removeChild(nos[i]);
+    var fs = document.querySelectorAll('[' + WAP_FECHADO + ']'); for (var j = 0; j < fs.length; j++) fs[j].removeAttribute(WAP_FECHADO);
+    var ss = document.querySelectorAll('[' + WAP_SOFIA + ']'); for (var w = 0; w < ss.length; w++) if (ss[w].parentNode) ss[w].parentNode.removeChild(ss[w]);
+    var es = document.querySelectorAll('[' + WAP_ESC + ']'); for (var z = 0; z < es.length; z++) es[z].removeAttribute(WAP_ESC);
+    var sm = document.querySelectorAll('[' + WAP_SM + ']'); for (var y = 0; y < sm.length; y++) sm[y].removeAttribute(WAP_SM);
+    var us = document.querySelectorAll('[' + WAP_ULT + ']'); for (var q = 0; q < us.length; q++) { us[q].removeAttribute(WAP_ULT); us[q].removeAttribute(WAP_ULT_IA); }
+    naoLidasCanal = { zap: 0, ig: 0, fb: 0 }; contouEm = 0;
+    claroOk = false; claroTentou = 0;
+  }
+  // a prévia da lista quando a última coisa da conversa é uma NOTA INTERNA: um resumo curto no lugar do texto técnico (o texto fica no atributo e o CSS o desenha: sobrevive ao re-render do Vue).
+  // A linha é ligada à conversa pelo NOME do contato (a lista não traz o número); com nome repetido não se arrisca: fica a prévia de sempre. Nada é buscado: só o que o estado do Chatwoot já tem
+  function marcarPrevias(){
+    var s = loja(), cs = s && s.getters && s.getters.getAllConversations; if (!Array.isArray(cs)) return;
+    var linhas = document.querySelectorAll('.conversations-list .relative.flex.items-start'); if (!linhas.length) return;
+    var por = {};
+    for (var j = 0; j < cs.length; j++) { var m = cs[j] && cs[j].meta, sn = 'n:' + String((m && m.sender && m.sender.name) || '').trim().toLowerCase(); if (sn !== 'n:') por[sn] = por[sn] ? 'dup' : cs[j]; }
+    for (var i = 0; i < linhas.length; i++) {
+      var h = linhas[i].querySelector('h4'), pv = linhas[i].querySelector('div.leading-6'); if (!h || !pv) continue;
+      var c = por['n:' + txt(h).toLowerCase()], l = c && c !== 'dup' ? c.last_non_activity_message : null;
+      var v = l && l.private ? APAR.resumoNota(l.content) : null;
+      var ia = !!v && APAR.ehIA(v);
+      if (v) { if (pv.getAttribute(WAP_ULT) !== v) pv.setAttribute(WAP_ULT, v); }
+      else if (pv.hasAttribute(WAP_ULT)) pv.removeAttribute(WAP_ULT);
+      if (pv.hasAttribute(WAP_ULT_IA) !== ia) { if (ia) pv.setAttribute(WAP_ULT_IA, ''); else pv.removeAttribute(WAP_ULT_IA); }
+    }
+  }
+  // a Sofia no CABEÇALHO, como o «online» do WhatsApp: o texto «Sofia atendendo» (ou «Sofia pausada») e um botão redondo de 24 px (pausa lilás / play âmbar) entram na linha de baixo do nome, e uma bolinha no rosto (lilás / âmbar) mostra o estado de longe.
+  // A faixa «Pausar a Sofia» (chatwoot-botao-pausar) NÃO é movida nem copiada: quando está tudo em ordem (modo ativa/calada, sem pendência, sem pergunta nem aviso) só fica escondida, e o botão novo CLICA no botão original dela.
+  // Com pendência (próximo passo), no modo «confirmar», ou com pergunta/resultado/erro na faixa, ela continua à vista
+  function filhosEl(n){ var r = [], l = n && n.childNodes ? n.childNodes : []; for (var i = 0; i < l.length; i++) if (l[i] && l[i].hasAttribute) r.push(l[i]); return r; }
+  function linhaDeBaixoDoNome(wc){
+    var cab = wc.querySelector('[' + WAP_CAB + ']'), a = cab ? filhosEl(cab)[0] : null, col = null, fs = filhosEl(a);
+    for (var i = 0; i < fs.length; i++) if (fs[i].classList && fs[i].classList.contains('flex-col')) { col = fs[i]; break; }
+    return col ? (filhosEl(col)[1] || null) : null;
+  }
+  function marcarSofiaCabecalho(){
+    var wc = document.querySelector('.conversation-details-wrap'); if (!wc) return;
+    var fx = null, ws = filhosEl(wc);
+    for (var i = 0; i < ws.length; i++) if (ws[i].hasAttribute('data-dd-pausar')) { fx = ws[i]; break; }
+    var sub = linhaDeBaixoDoNome(wc), modo = fx ? fx.getAttribute('data-dd-pausar') : null;
+    var passo = fx ? fx.querySelector('[data-dd-passo]') : null, btO = fx ? fx.querySelector('.dd-bts button') : null;
+    var nada = !passo || /\|(nada|responder)\|/.test(passo.getAttribute('data-dd-sig') || ''), avisando = !!(fx && fx.querySelector('.dd-sub.dd-ok,.dd-sub.dd-erro,.dd-sub.dd-fixa'));
+    var compacto = !!(fx && sub && nada && !avisando && ((btO && (modo === 'ativa' || modo === 'calada' || modo === 'pausada')) || (!btO && modo === 'calada')));
+    if (fx && fx.hasAttribute(WAP_ESC) !== compacto) { if (compacto) fx.setAttribute(WAP_ESC, ''); else fx.removeAttribute(WAP_ESC); }
+    var pl = wc.querySelector('[' + WAP_SOFIA + ']'), cabW = wc.querySelector('[' + WAP_CAB + ']');
+    if (!compacto) { if (pl && pl.parentNode) pl.parentNode.removeChild(pl); if (cabW && cabW.hasAttribute(WAP_SM)) cabW.removeAttribute(WAP_SM); return; }
+    if (!pl || pl.parentNode !== sub) {
+      if (pl && pl.parentNode) pl.parentNode.removeChild(pl);
+      pl = document.createElement('span'); pl.setAttribute(WAP_SOFIA, '1');
+      var st = document.createElement('span'); st.className = 'st'; var ac = document.createElement('button'); ac.type = 'button'; ac.className = 'ic';
+      ac.addEventListener('click', function(ev){ if (ev && ev.stopPropagation) ev.stopPropagation(); var b = document.querySelector('.conversation-details-wrap > [data-dd-pausar] .dd-bts button'); if (b && b.click) b.click(); });
+      pl.appendChild(st); pl.appendChild(ac); sub.insertBefore(pl, sub.firstChild || null);
+    }
+    if (pl.getAttribute('data-m') !== modo) pl.setAttribute('data-m', modo);
+    var st2 = pl.firstChild, ac2 = pl.lastChild, t1 = !btO ? 'Sofia não atende este paciente' : modo === 'ativa' ? 'Sofia atendendo' : 'Sofia pausada', t2 = modo === 'ativa' ? 'Pausar a Sofia' : (txt(btO) || 'Devolver para a Sofia');
+    if (pl.hasAttribute('data-fixo') === !!btO) { if (btO) pl.removeAttribute('data-fixo'); else pl.setAttribute('data-fixo', ''); } // sem botão (a Sofia não atende este paciente): só o texto, sem o botão redondo
+    if (st2.textContent !== t1) st2.textContent = t1;
+    if (ac2.getAttribute('title') !== t2) { ac2.setAttribute('title', t2); ac2.setAttribute('aria-label', t2); }
+    if (cabW && cabW.getAttribute(WAP_SM) !== modo) cabW.setAttribute(WAP_SM, modo);
+  }
+  // fora das 24 h a pílula inteira vale como o botão «Escolher modelo»: o clique em qualquer parte dela clica no botão de modelos que está visível (nunca envia nada)
+  function abrirModeloDaPilula(t){
+    if (document.documentElement.getAttribute(WAP) !== '1' || !t.closest) return;
+    var topo = t.closest('.reply-box__top'); if (!topo || !topo.querySelector('.cursor-not-allowed')) return;
+    if (t.closest('[data-dd-wa-modelo-nativo],[data-dd-modelos]')) return;
+    var bs = document.querySelectorAll('.reply-box [data-dd-wa-modelo-nativo], .reply-box [data-dd-modelos]');
+    for (var i = 0; i < bs.length; i++) if (bs[i].offsetWidth > 0) { if (bs[i].click) bs[i].click(); return; }
+  }
+
+  // ── CELULAR («WhatsApp Web» ligado, tela < 768 px): o toque que faz o app do celular — tudo no MESMO ouvinte de clique do modo (nenhum ouvinte novo), só com a aparência ligada ──────────
+  // 1) o botão de enviar, vazio, é o microfone: o toque nele clica no microfone original (que o CSS esconde)
+  // 2) tocar na foto ou no nome (no topo) abre os dados do contato; 3) tocar no número de envio troca para o outro número (a barra mostra só o escolhido)
+  function visualWap(){ return document.documentElement.getAttribute(WAP) === '1'; }
+  function gravarAudioDoEnviar(e, t){
+    var rw = t.closest('.right-wrap'); if (!rw || !rw.querySelector || !rw.closest || !rw.closest('.reply-box')) return false;
+    var sb = rw.querySelector('button[type="submit"]'); if (!sb || !sb.disabled) return false;
+    var bs = document.querySelectorAll('.reply-box .left-wrap button');
+    for (var i = 0; i < bs.length; i++) if (bs[i].querySelector && bs[i].querySelector('.i-ph-microphone')) { if (e.preventDefault) e.preventDefault(); if (bs[i].click) bs[i].click(); return true; }
+    return false;
+  }
+  function filhoDireto(pai, no){ var n = no; while (n && n.parentNode !== pai) n = n.parentNode; return n || null; }
+  function abrirContatoDoCelular(e, t){
+    if (!telaDeCelular()) return false;
+    var cab = t.closest('[' + WAP_CAB + ']'); if (!cab) return false;
+    var lado = filhosEl(cab)[0]; if (!lado || filhoDireto(cab, t) !== lado) return false;
+    if (t.closest('button, a, [' + WAP_SOFIA + ']')) return false;
+    var is = document.querySelectorAll('.i-ph-user-bold');
+    for (var i = 0; i < is.length; i++) { var bt = is[i].closest ? is[i].closest('button') : null; if (bt && String(bt.className).indexOf('!rounded-full') >= 0) { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); /* o nome também abre/fecha o painel no Chatwoot: sem parar o toque, os dois cliques se anulam */ if (bt.click) bt.click(); return true; } }
+    return false;
+  }
+  function trocarViaDoCelular(e, t){
+    if (!telaDeCelular()) return false;
+    var b = t.closest('button'); if (!b || b.getAttribute('aria-pressed') !== 'true') return false;
+    var via = b.closest('[data-dd-via]'); if (!via) return false;
+    var os = via.querySelectorAll('button');
+    var at = -1; for (var i = 0; i < os.length; i++) if (os[i] === b) at = i;
+    var prox = os.length > 1 ? os[(at + 1) % os.length] : null; // em roda: com 3 números ou mais o toque passa para o próximo e, no último, volta ao primeiro
+    if (prox && prox !== b) { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); if (prox.click) prox.click(); return true; }
+    return false;
+  }
+  // a tela «Dados do contato» do celular (o painel do contato em tela cheia): o botão «Tarefas» entre Ligar e Editar, a chave «Registros automáticos» e o telefone no jeito do Android.
+  // O botão Tarefas fecha o painel e clica na aba Tarefas da conversa (o clique espera ~250 ms, contados por data, sem timer)
+  var WAP_BT = 'data-wap-bt', WAP_CT = 'data-wap-ct', tarefasDesde = 0;
+  function abaTarefas(){ var l = document.querySelectorAll('.conversation-details-wrap > div.border-b.h-10 li a'); for (var i = 0; i < l.length; i++) if (/Tarefas/.test(txt(l[i]))) return l[i]; return null; }
+  function tentarTarefas(){
+    if (!tarefasDesde) return;
+    var d = Date.now() - tarefasDesde; if (d > 5000) { tarefasDesde = 0; return; }
+    if (d < 250) return;
+    var a = abaTarefas(); if (a) { tarefasDesde = 0; if (a.click) a.click(); }
+  }
+  function irParaTarefas(){
+    tarefasDesde = Date.now();
+    if (typeof requestAnimationFrame !== 'function') return;
+    var n = 0; (function volta(){ try { tentarTarefas(); } catch (x) {} if (tarefasDesde && ++n < 400) requestAnimationFrame(volta); })();
+  }
+  function criarBotaoTarefas(pn){
+    var b = document.createElement('button'); b.type = 'button'; b.setAttribute(WAP_BT, 'tarefas'); b.setAttribute('aria-label', 'Tarefas'); b.title = 'Tarefas';
+    b.addEventListener('click', function(ev){
+      if (ev && ev.preventDefault) ev.preventDefault(); if (ev && ev.stopPropagation) ev.stopPropagation();
+      var f = pn.querySelector('button[aria-label="Fechar"]'); if (f && f.click) f.click();
+      irParaTarefas();
+    });
+    return b;
+  }
+  function criarChaveRegistros(){
+    var ct = document.createElement('div'); ct.setAttribute(WAP_CT, '1');
+    var lb = document.createElement('label'); lb.setAttribute('role', 'switch'); lb.setAttribute('tabindex', '0'); lb.setAttribute('aria-checked', 'false');
+    var ic = document.createElement('i'); ic.setAttribute('aria-hidden', 'true');
+    var nome = document.createElement('b'); nome.appendChild(document.createTextNode('Registros automáticos'));
+    var peq = document.createElement('small'); peq.textContent = 'Agenda, régua e robôs no meio da conversa'; nome.appendChild(peq);
+    var sw = document.createElement('span'); sw.className = 'sw'; sw.setAttribute('aria-hidden', 'true');
+    lb.appendChild(ic); lb.appendChild(nome); lb.appendChild(sw); ct.appendChild(lb);
+    var alterna = function(ev){ if (ev && ev.preventDefault) ev.preventDefault(); var r = document.querySelector('[data-dd-wa-reg-btn]'); if (r && r.click) r.click(); };
+    lb.addEventListener('click', alterna);
+    lb.addEventListener('keydown', function(ev){ if (ev && (ev.key === 'Enter' || ev.key === ' ')) alterna(ev); });
+    return ct;
+  }
+  function marcarContato(){
+    tentarTarefas();
+    var pn = telaDeCelular() ? document.querySelector('section > div.max-w-sm.fixed') : null; if (!pn) return;
+    var ic = pn.querySelector('.i-ph-chat-circle-dots'), linha = ic && ic.closest ? ic.closest('div.w-full') : null;
+    if (linha && !linha.querySelector('[' + WAP_BT + '="tarefas"]')) {
+      var b = criarBotaoTarefas(pn), lg = linha.querySelector('[data-dd-wa-ligar]'), pai = lg && lg.parentNode;
+      if (pai && pai.parentNode === linha) linha.insertBefore(b, pai.nextSibling || null); else linha.appendChild(b);
+    }
+    var rb = document.querySelector('[data-dd-wa-reg-btn]'), ct = pn.querySelector('[' + WAP_CT + ']');
+    if (rb && !ct) { var cab = pn.querySelector('[channel-type]'); if (cab && cab.parentNode) { ct = criarChaveRegistros(); cab.parentNode.insertBefore(ct, cab.nextSibling || null); } }
+    if (ct && rb) {
+      var on = rb.getAttribute('aria-pressed') === 'true';
+      if (ct.hasAttribute('data-on') !== on) { if (on) ct.setAttribute('data-on', ''); else ct.removeAttribute('data-on'); }
+      var lbl = ct.firstChild; if (lbl && lbl.getAttribute && lbl.getAttribute('aria-checked') !== String(on)) lbl.setAttribute('aria-checked', String(on));
+    }
+    var tel = pn.querySelector('[channel-type] a[href^="tel:"] span'), tn = tel && tel.firstChild;
+    if (tn && tn.nodeType === 3) { var f = APAR.fonePt(tn.nodeValue); if (f !== tn.nodeValue) tn.nodeValue = f; }
+  }
+  // o app instalável: o Chatwoot serve um manifesto de «Chatwoot» azul, sem ícone grande. SÓ com o visual «WhatsApp Web» ligado, o link troca para o manifesto do «Doutor Digital Atende» (servido pelo nosso servidor, com CORS
+  // só para as origens do Chatwoot), e entram o ícone e o título da Apple. Em «Atual» nada muda; ao voltar para «Atual» (limparAparencia) tudo volta ao que o Chatwoot tinha.
+  var appFeito = false, appOrig = null;
+  function instalarApp(){
+    if (appFeito || !AGENTE || !document.head || !document.querySelector || !visualWap()) return;
+    appFeito = true;
+    appOrig = { lk: null, lkNovo: false, hrefLk: null, crossLk: null, ics: [], alNovo: null, mt: null, mtNovo: false, mtTxt: null };
+    var url = AGENTE + '/funil/app.webmanifest?o=' + encodeURIComponent(location.origin);
+    var lk = document.querySelector('link[rel="manifest"]');
+    if (!lk) { lk = document.createElement('link'); lk.setAttribute('rel', 'manifest'); document.head.appendChild(lk); appOrig.lkNovo = true; }
+    else { appOrig.hrefLk = lk.getAttribute('href'); appOrig.crossLk = lk.getAttribute('crossorigin'); }
+    appOrig.lk = lk;
+    lk.setAttribute('crossorigin', 'anonymous'); lk.setAttribute('href', url);
+    var ic = AGENTE + '/funil/app-icone/180.png', ts = document.querySelectorAll('link[rel="apple-touch-icon"]');
+    if (ts.length) { for (var i = 0; i < ts.length; i++) { appOrig.ics.push({ el: ts[i], href: ts[i].getAttribute('href'), sizes: ts[i].getAttribute('sizes') }); ts[i].setAttribute('href', ic); ts[i].removeAttribute('sizes'); } }
+    else { var al = document.createElement('link'); al.setAttribute('rel', 'apple-touch-icon'); al.setAttribute('href', ic); document.head.appendChild(al); appOrig.alNovo = al; }
+    var mt = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+    if (!mt) { mt = document.createElement('meta'); mt.setAttribute('name', 'apple-mobile-web-app-title'); document.head.appendChild(mt); appOrig.mtNovo = true; }
+    else appOrig.mtTxt = mt.getAttribute('content');
+    appOrig.mt = mt;
+    mt.setAttribute('content', 'DD Atende');
+  }
+  // volta ao manifesto, ao ícone da Apple e ao título que a página tinha antes (e apaga o que nós criamos)
+  function desfazerApp(){
+    if (!appFeito || !appOrig) return;
+    var o = appOrig; appFeito = false; appOrig = null;
+    if (o.lk) {
+      if (o.lkNovo) { if (o.lk.parentNode) o.lk.parentNode.removeChild(o.lk); }
+      else { if (o.hrefLk === null) o.lk.removeAttribute('href'); else o.lk.setAttribute('href', o.hrefLk); if (o.crossLk === null) o.lk.removeAttribute('crossorigin'); else o.lk.setAttribute('crossorigin', o.crossLk); }
+    }
+    for (var i = 0; i < o.ics.length; i++) { var x = o.ics[i]; if (x.href === null) x.el.removeAttribute('href'); else x.el.setAttribute('href', x.href); if (x.sizes !== null) x.el.setAttribute('sizes', x.sizes); }
+    if (o.alNovo && o.alNovo.parentNode) o.alNovo.parentNode.removeChild(o.alNovo);
+    if (o.mt) { if (o.mtNovo) { if (o.mt.parentNode) o.mt.parentNode.removeChild(o.mt); } else if (o.mtTxt === null) o.mt.removeAttribute('content'); else o.mt.setAttribute('content', o.mtTxt); }
+  }
+
+  // ── APARÊNCIA «WhatsApp Web» (opcional, por navegador; o CSS e as regras puras estão em chatwoot-aparencia-wa.ts) ───────────────────────────────────────────────
+  // A chave «Aparência: Atual | WhatsApp Web» entra DENTRO do menu do perfil (ul.n-dropdown-body), logo depois de «Alterar Tema»; guarda em localStorage «dd-aparencia» (padrão: Atual).
+  // «Atual» = nada é marcado nem inserido na tela. «WhatsApp Web» = o atributo data-dd-wap no <html>, a busca em pílula, o cabeçalho e o rabinho do 1º balão de cada sequência.
+  // Só marcas e 2 nós nossos (a busca e o item do menu); nada é gravado no Chatwoot. O tema escuro do Chatwoot (body.dark) não recebe o visual: ele foi desenhado para fundo claro.
+  var APAR_CHAVE = 'dd-aparencia', WAP = 'data-dd-wap', WAP_BUSCA = 'data-wap-busca', WAP_MENU = 'data-wap-menu', WAP_CAB = 'data-wap-cab', WAP_RABO = 'data-wap-rabo', WAP_INICIO = 'data-wap-inicio';
+  function aparenciaEscolhida(){ try { return APAR.escolha(localStorage.getItem(APAR_CHAVE)); } catch (e) { return 'atual'; } }
+  function guardarAparencia(v){ try { localStorage.setItem(APAR_CHAVE, APAR.escolha(v)); } catch (e) {} }
+  function temaEscuro(){ var b = document.body; return !!(b && b.classList && b.classList.contains('dark')); }
+  function aparenciaLigada(){ return aparenciaEscolhida() === 'wa' && !temaEscuro(); }
+  function lupaWap(){
+    var NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', '20'); svg.setAttribute('height', '20'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
+    p.setAttribute('fill', '#54656f'); p.setAttribute('d', 'M15.9 14.3H15l-.3-.3c1-1.1 1.6-2.7 1.6-4.3 0-3.7-3-6.7-6.7-6.7S3 6 3 9.7s3 6.7 6.7 6.7c1.6 0 3.2-.6 4.3-1.6l.3.3v.8l5.1 5.1 1.5-1.5-5-5.2zm-6.2 0c-2.6 0-4.6-2.1-4.6-4.6s2.1-4.6 4.6-4.6 4.6 2.1 4.6 4.6-2 4.6-4.6 4.6z');
+    svg.appendChild(p); return svg;
+  }
+  // o clique abre a busca NATIVA do Chatwoot (o link «Pesquisar» da barra); só existe no visual WhatsApp
+  function abrirBuscaNativa(){ var a = document.querySelector('aside a[href*="search"]'); if (a && a.click) a.click(); }
+  function criarBuscaWap(){
+    var b = document.createElement('div'); b.setAttribute(WAP_BUSCA, '1'); b.setAttribute('role', 'button'); b.setAttribute('tabindex', '0'); b.setAttribute('aria-label', 'Pesquisar ou começar uma nova conversa');
+    var t = document.createElement('span'); t.textContent = 'Pesquisar ou começar uma nova conversa';
+    b.appendChild(lupaWap()); b.appendChild(t);
+    b.addEventListener('click', abrirBuscaNativa);
+    b.addEventListener('keydown', function(e){ if (e && (e.key === 'Enter' || e.key === ' ')) { if (e.preventDefault) e.preventDefault(); abrirBuscaNativa(); } });
+    return b;
+  }
+  function marcarAparencia(){
+    // o cabeçalho de verdade da conversa (o filho da coluna que tem o nome do contato; a faixa «Pausar a Sofia» não é cabeçalho)
+    var wrap = document.querySelector('.conversation-details-wrap');
+    if (wrap && wrap.childNodes) for (var i = 0; i < wrap.childNodes.length; i++) {
+      var f = wrap.childNodes[i];
+      if (f.hasAttribute && !f.hasAttribute('data-dd-pausar') && f.querySelector && f.querySelector('span.text-sm.font-medium.truncate')) { if (!f.hasAttribute(WAP_CAB)) f.setAttribute(WAP_CAB, ''); break; }
+    }
+    var lw = document.querySelector('.conversations-list-wrap');
+    if (lw && lw.querySelector && !lw.querySelector('[' + WAP_BUSCA + ']')) { var cab = lw.firstElementChild; if (cab) lw.insertBefore(criarBuscaWap(), cab.nextSibling || null); }
+    try { marcarCanais(); } catch (e) {}
+    try { garantirClaro(); } catch (e) {}
+    try { marcarPrevias(); } catch (e) {}
+    try { marcarSofiaCabecalho(); } catch (e) {}
+    try { marcarContato(); } catch (e) {}
+    // rabinho no 1º balão de cada sequência (do mesmo lado) e no 1º do dia
+    var cs = document.querySelectorAll('ul.conversation-panel > .message-bubble-container'), vis = [], itens = [];
+    for (var k = 0; k < cs.length; k++) {
+      var c = cs[k]; if (c.offsetParent === null) continue;
+      var cl = c.classList, dir = cl && cl.contains('justify-end') ? 'd' : cl && cl.contains('justify-start') ? 'e' : 'c';
+      vis.push(c); itens.push({ dir: dir, dia: c.hasAttribute('data-dd-dia') });
+    }
+    var rabos = APAR.rabos(itens);
+    for (var j = 0; j < vis.length; j++) {
+      var cj = vis[j], bal = cj.querySelector ? cj.querySelector('.left-bubble, .right-bubble') : null, novo = rabos[j];
+      if (bal && bal.hasAttribute(WAP_RABO) !== novo) { if (novo) bal.setAttribute(WAP_RABO, ''); else bal.removeAttribute(WAP_RABO); }
+      if (cj.hasAttribute(WAP_INICIO) !== novo) { if (novo) cj.setAttribute(WAP_INICIO, ''); else cj.removeAttribute(WAP_INICIO); }
+    }
+  }
+  function limparAparencia(){
+    var h = document.documentElement; h.removeAttribute(WAP);
+    var nos = document.querySelectorAll('[' + WAP_BUSCA + ']'); for (var i = 0; i < nos.length; i++) if (nos[i].parentNode) nos[i].parentNode.removeChild(nos[i]);
+    var ms = document.querySelectorAll('[' + WAP_MENU + '],[' + WAP_INST + ']'); for (var j = 0; j < ms.length; j++) if (ms[j].parentNode) ms[j].parentNode.removeChild(ms[j]);
+    var marcas = document.querySelectorAll('[' + WAP_CAB + '],[' + WAP_RABO + '],[' + WAP_INICIO + ']');
+    for (var k = 0; k < marcas.length; k++) { marcas[k].removeAttribute(WAP_CAB); marcas[k].removeAttribute(WAP_RABO); marcas[k].removeAttribute(WAP_INICIO); }
+    limparCanais();
+    tarefasDesde = 0;
+    desfazerApp();
+    if (l3Ativo) { l3Ativo = false; limparLote3(); }
+    if (mdAtivo) { mdAtivo = false; limparMidia(); }
+    if (tmAtivo) { tmAtivo = false; limparTema(); }
+    var cs2 = document.querySelectorAll('[' + WAP_BT + '],[' + WAP_CT + ']'); for (var w = 0; w < cs2.length; w++) if (cs2[w].parentNode) cs2[w].parentNode.removeChild(cs2[w]);
+  }
+  // o item «Aparência» do menu do perfil: [Atual | WhatsApp Web]; o clique grava a escolha e aplica na hora SEM fechar o menu
+  function marcarChave(item){
+    var v = aparenciaEscolhida(), bs = item.querySelectorAll ? item.querySelectorAll('.seg button') : [];
+    for (var i = 0; i < bs.length; i++) {
+      var on = bs[i].getAttribute('data-v') === v;
+      if (bs[i].hasAttribute('data-on') !== on) { if (on) bs[i].setAttribute('data-on', ''); else bs[i].removeAttribute('data-on'); }
+      bs[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  }
+  function criarChave(){
+    var li = document.createElement('li'); li.setAttribute(WAP_MENU, '1'); li.className = 'n-dropdown-item'; li.style.listStyle = 'none';
+    var lin = document.createElement('div'); lin.className = 'lin';
+    var ic = document.createElement('span'); ic.className = 'i-ph-whatsapp-logo size-4 text-n-slate-11'; ic.setAttribute('aria-hidden', 'true');
+    var nome = document.createElement('span'); nome.textContent = 'Aparência';
+    var seg = document.createElement('span'); seg.className = 'seg'; seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Aparência');
+    var par = [['atual', 'Atual'], ['wa', 'WhatsApp Web']];
+    par.forEach(function(x){
+      var b = document.createElement('button'); b.type = 'button'; b.setAttribute('data-v', x[0]); b.textContent = x[1];
+      b.addEventListener('click', function(ev){ if (ev && ev.stopPropagation) ev.stopPropagation(); guardarAparencia(x[0]); try { atualizarAparencia(); } catch (e) {} });
+      seg.appendChild(b);
+    });
+    lin.appendChild(ic); lin.appendChild(nome); lin.appendChild(seg); li.appendChild(lin);
+    marcarChave(li);
+    return li;
+  }
+  // «Instalar no celular»: um item DENTRO do menu do perfil, logo depois da chave Aparência (nenhum botão novo na tela).
+  // Android/Chrome: guarda o evento «beforeinstallprompt» e abre o convite de instalação no clique. iPhone/Safari não tem o evento: o item mostra o aviso curto de como adicionar à tela de início.
+  // Já instalado (tela cheia, sem barra do navegador) ou sem suporte: o item não aparece
+  var WAP_INST = 'data-wap-instalar', eventoInstalar = null, instalouAgora = false;
+  function jaInstalado(){ try { return !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || (window.navigator && window.navigator.standalone === true) || instalouAgora; } catch (e) { return false; } }
+  function noIos(){ var n = window.navigator || {}; return APAR.ehIos(n.userAgent, n.platform, n.maxTouchPoints); }
+  function podeInstalar(){ return visualWap() && !jaInstalado() && (!!eventoInstalar || noIos()); }
+  function antesDeInstalar(e){ if (!ligado() || !visualWap()) return; if (e && e.preventDefault) e.preventDefault(); eventoInstalar = e; }
+  function depoisDeInstalar(){ instalouAgora = true; eventoInstalar = null; }
+  function iconeBaixar(){
+    var NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), d = ['M12 3v12', 'M7 11l5 5 5-5', 'M5 21h14'];
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', '16'); svg.setAttribute('height', '16'); svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
+    d.forEach(function(x){ var p = document.createElementNS(NS, 'path'); p.setAttribute('d', x); svg.appendChild(p); });
+    return svg;
+  }
+  function criarItemInstalar(){
+    var li = document.createElement('li'); li.setAttribute(WAP_INST, '1'); li.className = 'n-dropdown-item'; li.style.listStyle = 'none';
+    var b = document.createElement('button'); b.type = 'button'; b.className = 'lin';
+    var t = document.createElement('span'); t.textContent = 'Instalar no celular'; b.appendChild(iconeBaixar()); b.appendChild(t);
+    var aviso = document.createElement('small'); aviso.setAttribute('role', 'status'); aviso.hidden = true; aviso.textContent = 'Toque em Compartilhar ⬆ e depois em "Adicionar à Tela de Início"';
+    b.addEventListener('click', function(ev){
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      var e0 = eventoInstalar;
+      if (e0) {
+        eventoInstalar = null; // o convite só vale uma vez
+        try { e0.prompt(); var r = e0.userChoice; if (r && r.then) r.then(function(x){ if (x && x.outcome === 'accepted') instalouAgora = true; }).catch(function(){}); } catch (x) {}
+      } else aviso.hidden = !aviso.hidden;
+    });
+    li.appendChild(b); li.appendChild(aviso);
+    return li;
+  }
+  function marcarInstalar(ul){
+    var fs = ul.childNodes, it = null, ch = null;
+    for (var k = 0; k < fs.length; k++) { var f = fs[k]; if (f.hasAttribute && f.hasAttribute(WAP_INST)) it = f; else if (f.hasAttribute && f.hasAttribute(WAP_MENU)) ch = f; }
+    var pode = podeInstalar();
+    if (it && !pode) { ul.removeChild(it); return; }
+    if (!it && pode && ch) ul.insertBefore(criarItemInstalar(), ch.nextSibling || null);
+  }
+  // devolve true quando o menu do perfil está na tela com a chave dentro
+  function menuAparencia(){
+    var uls = document.querySelectorAll('ul.n-dropdown-body'), achou = false;
+    for (var i = 0; i < uls.length; i++) {
+      var ul = uls[i], fs = ul.childNodes, tema = null, tem = false;
+      for (var k = 0; k < fs.length; k++) { var f = fs[k]; if (f.hasAttribute && f.hasAttribute(WAP_MENU)) tem = true; else if (!tema && /Alterar Tema/.test(txt(f))) tema = f; }
+      if (tem) { achou = true; for (var q = 0; q < fs.length; q++) if (fs[q].hasAttribute && fs[q].hasAttribute(WAP_MENU)) marcarChave(fs[q]); marcarInstalar(ul); continue; }
+      if (!tema) continue; // outro menu (não é o do perfil)
+      ul.insertBefore(criarChave(), tema.nextSibling || null); achou = true; marcarInstalar(ul);
+    }
+    return achou;
+  }
+  function atualizarAparencia(){
+    var h = document.documentElement, liga = aparenciaLigada();
+    if (liga) { if (h.getAttribute(WAP) !== '1') h.setAttribute(WAP, '1'); marcarAparencia(); }
+    else if (h.hasAttribute(WAP) || document.querySelector('[' + WAP_BUSCA + ']')) limparAparencia();
+    menuAparencia();
+  }
+  // o menu do perfil é desenhado DEPOIS do clique no avatar: confere a cada quadro de tela (até ~330 ms) até a chave entrar; o laço de 1 s também confere. Sem timer, sem observar o DOM do Chatwoot
+  function cliqueAparencia(){
+    if (!ligado() || typeof requestAnimationFrame !== 'function') return;
+    var n = 0;
+    (function volta(){ try { if (menuAparencia()) return; } catch (e) {} if (++n < 20) requestAnimationFrame(volta); })();
   }
 
   function passar(){
@@ -1637,9 +2311,11 @@ const MODO_JS = String.raw`(function(){
       try { marcarGaveta(); } catch (e) {}
       try { marcarModeloNativo(); } catch (e) {}
       try { marcarAviso24(); } catch (e) {}
+      try { marcarAvisoAssinatura(); } catch (e) {}
       try { atualizarFiltros(); } catch (e) {}
       try { contarResponder(); pintarContador(); } catch (e) {}
       try { atualizarNumeros(); } catch (e) {}
+      try { marcarNaoSaiu(); } catch (e) {}
       try { marcarNomes(); } catch (e) {}
       try { atualizarMenu(); } catch (e) {}
       try { marcarNotas(); } catch (e) {}
@@ -1652,31 +2328,38 @@ const MODO_JS = String.raw`(function(){
       try { atualizarPasso(); } catch (e) {}
       try { if (desfBarra && !desfBarra.hidden) posicionarDesfazer(); } catch (e) {}
       try { relogioNaLista(); } catch (e) {}
-    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} }
+      try { atualizarAparencia(); } catch (e) {} // ANTES do app: é ela que liga o data-dd-wap de que o app precisa (senão a troca do manifesto atrasa 1 s)
+      try { instalarApp(); } catch (e) {}
+      try { atualizarLote3(); } catch (e) {}
+      try { atualizarMidia(); } catch (e) {}
+      try { atualizarTema(); } catch (e) {}
+    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (tmAtivo) { tmAtivo = false; limparTema(); } } catch (e) {} }
     estava = on;
   }
   try {
     document.addEventListener('keydown', tecladoEnxuto, true); // antes do «teclado»: o Esc da janela de tarefas e o Enter da nota são dela
     document.addEventListener('keydown', teclado, true);
+    document.addEventListener('click', cliqueNaoSaiu, true);
     document.addEventListener('click', clicou, true);
     document.addEventListener('click', cliqueEnxuto, true);
     document.addEventListener('mouseover', sobreIcone, true);
     document.addEventListener('mouseout', esconderDica, true);
     document.addEventListener('focusin', focoNoIcone, true);
     document.addEventListener('focusout', focoSaiu, true);
-    document.addEventListener('scroll', function(e){ var a = e.target; if (ligado() && a && a.classList && a.classList.contains('conversation-panel')) { try { atualizarFim(); } catch (x) {} } }, { capture: true, passive: true });
+    document.addEventListener('scroll', function(e){ var a = e.target; if (ligado() && a && a.classList && a.classList.contains('conversation-panel')) { try { atualizarFim(); } catch (x) {} try { dataFlutuante(a); } catch (x) {} } }, { capture: true, passive: true });
   } catch (e) {}
   try { if (window.addEventListener) window.addEventListener('message', avisoDoPainel, false); } catch (e) {}
+  try { if (window.addEventListener) { window.addEventListener('beforeinstallprompt', antesDeInstalar, false); window.addEventListener('appinstalled', depoisDeInstalar, false); } } catch (e) {}
   // uma checagem barata por segundo (endereço, um atributo e as marcas das mensagens): nada de observar o DOM inteiro do Chatwoot
   setInterval(passar, 1000);
   passar();
 })();`;
 
 /** O JavaScript do modo WhatsApp, pronto para ir no `menu.js`; VAZIO sem `CHATWOOT_MODO_WHATSAPP_CONTAS` (o menu.js então não muda um byte). */
-export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env): string {
+export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''): string {
   const contas = modoWhatsappContas(env);
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_TEMA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__TEMA__').join(logicaTemaJs()).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
 }

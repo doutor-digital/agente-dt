@@ -82,6 +82,7 @@ import {
 } from './horario-oferecido.js';
 import { empurraHorario, pacienteEncerrou, semEmpurrarHorario } from './paciente-encerrou.js';
 import { falaDoPacienteNoTurno, instrucaoSemObjecao, objecaoInventada, semASonda } from './objecao-inventada.js';
+import { aplicarConfirmacaoNaSaida, marcarConfirmacaoAplicada, mensagemPadronizadaDoTurno, modeloDaConfirmacao } from './confirmacao-padrao.js';
 import { adiouConfirmacao, confirmacaoAdiadaEstado, travarAgendamentoAdiado, type TurnoDaConfirmacao } from './confirmacao-adiada.js';
 
 const FALLBACK_LOOP_GUARDRAIL =
@@ -167,7 +168,7 @@ import {
   PERGUNTA_NEUTRA,
   promptTemConsulta,
   reservaSemMarcar,
-  semOTrecho,
+  decidirSaidaDaPromessa,
 } from './reserva-sem-marcar.js';
 import { ehSemNome, ehTituloPadrao } from '../lib/titulo-padrao.js';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
@@ -187,6 +188,23 @@ export async function getCheckpointer(): Promise<PostgresSaver> {
 
 export function buildThreadId(unitSlug: string, leadId: string | number): string {
   return `unit-${unitSlug}-lead-${leadId}`;
+}
+
+/**
+ * É a PRIMEIRA resposta da IA nesta conversa (ainda sem nenhuma mensagem `ai`)?
+ *
+ * Caso real, conversa cmxe0gm510d1buu012wvd0y04 (+5515997459586, Salto, 08/12): o paciente mandou
+ * "Qual é o custo da consulta particular?" às 22:18 e "Boa noite" às 22:19, as duas ANTES de
+ * qualquer resposta — o debounce as agrupa num turno só. A conta antiga (`humanCount === 1`)
+ * exigia exatamente UMA mensagem humana, então a 2ª mensagem do paciente fazia o turno perder o
+ * `renderFirstTurnBoost` (prompt-composer.ts) — a resposta saía sem saudação nem apresentação,
+ * com cara de continuação de conversa que nunca começou. O que importa é a IA nunca ter falado
+ * ainda, não quantas vezes o paciente falou antes dela.
+ */
+export function isFirstTurnDaConversa(nonSystemMessages: BaseMessage[]): boolean {
+  const aiCount = nonSystemMessages.filter((m) => m.getType() === 'ai').length;
+  const humanCount = nonSystemMessages.filter((m) => m.getType() === 'human').length;
+  return aiCount === 0 && humanCount >= 1;
 }
 
 /** Mensagem do paciente sem a referência à leitura do comprovante (só o código a usa). Qualquer outra mensagem volta como veio. */
@@ -817,6 +835,13 @@ export async function buildAgentGraph(
   // A hora do turno, fixada aqui: o nó roda de novo a cada volta de ferramenta, e a hora por minuto mudaria o bloco do turno
   // (e o cache da conversa que vem depois dele) no meio da resposta. Só entra no prompt de quem ligou `hora-no-turno`.
   const agoraDoTurno = new Date();
+  // isFirstTurn também precisa ser fixado AQUI, pela mesma razão do agoraDoTurno: o nó roda de novo a cada volta de
+  // ferramenta (`.addEdge('tools', 'agent')`), e cada volta empilha no estado a AIMessage da volta anterior (ainda que
+  // ela só tenha chamado ferramenta, sem texto para o paciente). Recalcular isFirstTurn a cada volta faria `aiCount`
+  // virar 1 assim que o 1º turno precisasse de uma ferramenta antes de responder (ex.: "Tem vaga pra amanhã às 14h?"
+  // chama a agenda primeiro) — a resposta que o paciente de fato lê perderia a saudação, reabrindo o CAMINHO A que
+  // este arquivo conserta. Calcula uma vez, na primeira passagem do turno, e vale para todas as voltas dele.
+  let isFirstTurnCalculado: boolean | null = null;
 
   const agentNode = async (state: AgentStateType) => {
     paraValidar.pular = true; // só o caminho de uma resposta do modelo (mais abaixo) libera a conferência
@@ -880,9 +905,8 @@ export async function buildAgentGraph(
       // com sinal, "Quero o Pix" é o link (gerar_sinal_pix troca o marcador); com chave Pix fixa, o aceite grava `pix_antecipado`
       else if (aceiteDeChaveFixa && aceitouOPix(falaDele)) registrarAceiteDoPix('botao');
     }
-    const humanCount = nonSystemMessages.filter((m) => m.getType() === 'human').length;
-    const aiCount = nonSystemMessages.filter((m) => m.getType() === 'ai').length;
-    const isFirstTurn = humanCount === 1 && aiCount === 0;
+    if (isFirstTurnCalculado === null) isFirstTurnCalculado = isFirstTurnDaConversa(nonSystemMessages);
+    const isFirstTurn = isFirstTurnCalculado;
 
     // Teto do MÊS da conta (chefe, 21/09/2026: R$ 300/clínica). Conferido ANTES de montar o prompt,
     // que é caro. O aviso de 80 %/100 % sai dentro de conferirTetoMensal; bloquear só com
@@ -1684,12 +1708,13 @@ export async function buildAgentGraph(
       }
 
       const consultasValidas = promptTemConsulta(promptDoTurno) ? [blocoConsulta] : [];
-      let promessa = reservaSemMarcar(textoFinal, { marcouAgora, consultasValidas });
+      const linhaDoModelo = modeloDaConfirmacao(unit)?.split('\n')[0] ?? null;
+      let promessa = reservaSemMarcar(textoFinal, { marcouAgora, consultasValidas, primeiraLinhaDoModelo: linhaDoModelo });
       if (promessa && state.leadId) {
         const doVinculo = await lerVinculo();
         // a mesma prova vale para conferir a reescrita lá embaixo (4º achado do Codex)
         if (doVinculo) consultasValidas.push(doVinculo);
-        if (doVinculo) promessa = reservaSemMarcar(textoFinal, { marcouAgora, consultasValidas });
+        if (doVinculo) promessa = reservaSemMarcar(textoFinal, { marcouAgora, consultasValidas, primeiraLinhaDoModelo: linhaDoModelo });
       }
       // Consulta desmarcada no CRM e a resposta a trata como de pé (Balsas #28858838, 22/10): entra na mesma trava, com
       // uma instrução própria (a IA só marca se o paciente pediu horário NOVO) e, sem saída limpa, o recado fixo.
@@ -1736,25 +1761,34 @@ export async function buildAgentGraph(
         }
         const textoRefeito = refeita ? aiTextFromContent(refeita.content).trim() : '';
         const semPromessa = (t: string) =>
-          !reservaSemMarcar(t, { marcouAgora: false, consultasValidas }) && !(desmarcada && afirmaConfirmacao(t, { estrito: true }));
-        let saida: 'refeita' | 'cortada' | 'neutra';
-        const cortado = desmarcada ? null : semOTrecho(textoFinal, promessa.trecho);
-        if (textoRefeito && semPromessa(textoRefeito) && !detectarVazamento(textoRefeito)) {
-          saida = 'refeita';
-          textoFinal = textoRefeito;
+          !reservaSemMarcar(t, { marcouAgora: false, consultasValidas, primeiraLinhaDoModelo: linhaDoModelo }) && !(desmarcada && afirmaConfirmacao(t, { estrito: true }));
+        const decisao = decidirSaidaDaPromessa({ textoFinal, promessa, textoRefeito, desmarcada, semPromessa, vazou: (t) => !!detectarVazamento(t) });
+        const saida: 'refeita' | 'cortada' | 'neutra' = decisao.saida;
+        if (decisao.saida === 'refeita') {
+          textoFinal = decisao.texto;
           adotar(refeita);
-        } else if (cortado && semPromessa(cortado)) {
-          saida = 'cortada';
-          textoFinal = cortado;
+        } else if (decisao.saida === 'cortada') {
+          textoFinal = decisao.texto;
           soltarDeclaracao();
         } else {
           // Nem a refeita nem o corte tiraram a promessa: a original NÃO sai (achado do Codex, 19/10).
-          saida = 'neutra';
           textoFinal = desmarcada ? RECADO_DESMARCADA : PERGUNTA_NEUTRA;
           respostaFixa = true;
           soltarDeclaracao();
         }
         response.content = textoFinal;
+        // Confirmação padronizada escrita sem marcar e que NÃO deu para refazer: a pergunta neutra é a saída, e a equipe é avisada (o paciente pode ter
+        // pedido horário e ficou sem consulta marcada; a mensagem falsa não saiu, então nenhum outro vigia a enxerga).
+        if (promessa.forma === 'confirmacao-padronizada' && saida === 'neutra' && !desmarcada && kommoClient && state.leadId) {
+          await abrirTarefaParaEquipe({
+            slug: unit.slug,
+            unitId: unit.id,
+            leadId: Number(state.leadId),
+            kommo: kommoClient,
+            recorder,
+            motivo: 'confirmacao_sem_marcar',
+          });
+        }
         // Tarefa quando a resposta final cita a equipe/recepção/clínica (o recado fixo cita): sem adivinhar "promessa" pelo texto.
         if (desmarcada && (saida === 'neutra' || citaEquipe(textoFinal)) && kommoClient && state.leadId) {
           await abrirTarefaParaEquipe({
@@ -2103,6 +2137,29 @@ export async function buildAgentGraph(
         }
       }
 
+      // Modelo fixo de confirmação da unidade (Salto, Tatuí): REDE DE SEGURANÇA. A ferramenta agendar_consulta já montou a mensagem e mandou o modelo copiá-la;
+      // aqui, se ele não copiou, a resposta é trocada por ela (ou, no turno de aviso urgente, a mensagem vai DEPOIS do aviso, sem apagá-lo). A decisão de haver modelo
+      // foi da ferramenta (que leu o banco), não da `unit` em cache: sem mensagem registrada neste turno nada muda. Recados fixos do código (comprovante, mídia sem
+      // leitura, candidato) não são trocados — e aí o cartão de chegada sai como sempre, porque a mensagem NÃO foi ao paciente.
+      const mensagemPadrao = mensagemPadronizadaDoTurno(recorder.traceId);
+      if (mensagemPadrao && !respostaFixa && !candidatoNoTurno && response.content !== FALLBACK_LOOP_GUARDRAIL) {
+        const saida = aplicarConfirmacaoNaSaida(guard.text, mensagemPadrao, passouPorSinal);
+        marcarConfirmacaoAplicada(recorder.traceId);
+        if (saida.como !== 'ja-estava') {
+          await recorder.step({
+            kind: 'THINKING',
+            title:
+              saida.como === 'anexada'
+                ? '📝 Confirmação padronizada: turno de aviso urgente — o aviso ficou e a mensagem do modelo fixo foi anexada depois'
+                : '📝 Confirmação padronizada da unidade: o texto do modelo de linguagem foi trocado pela mensagem montada',
+            payload: { original: guard.text, final: saida.texto },
+          });
+          textoDoCodigo = true;
+          response.content = saida.texto;
+          guard.text = saida.texto;
+        }
+      }
+
       if (kommoClient && unit.collectNameEnabled && userMessage && state.leadId) {
         const lastAssistant = [...nonSystemMessages].reverse().find((m) => m.getType() === 'ai');
         const lastAssistantText = lastAssistant
@@ -2173,6 +2230,7 @@ export async function buildAgentGraph(
         fontesDoEndereco: [unit.sourceProdutos, unit.systemPrompt],
         sinal: sinalDaUnidade(unit),
         conveniosAceitos: null,
+        primeiraLinhaDoModelo: modeloDaConfirmacao(unit)?.split('\n')[0] ?? null,
       },
       pacienteEncerrou: paraValidar.pacienteEncerrou,
       // Horários que só existem numa consulta VENCIDA (etapa-no-estado): citá-los sem consultar de novo neste turno é o «horário velho re-oferecido»

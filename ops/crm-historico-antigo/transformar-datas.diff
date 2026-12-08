@@ -1,0 +1,33 @@
+25a26,47
+> 
+> # DATAS (08/12/2026): o Kommo manda unix; o painel «Dados do contato» tem de mostrar dd/mm/aaaa (nunca gravar o número cru)
+> import datetime as _dt
+> DIA_UTC=('kommo_data-da-perda','kommo_data-da-consulta','kommo_data-de-fechamento')
+> DIA_BELEM=('kommo_criado_em','kommo_atualizado_em','kommo_data-do-primeiro-contato','kommo_data-de-criacao-lead')
+> DIA_E_HORA=('kommo_data-hora-da-1a-resposta',)
+> def dia_belem(v,hora=False):
+>     try: n=int(str(v).strip())
+>     except Exception: return v
+>     if n<=0: return v
+>     t=_dt.datetime.fromtimestamp(n-3*3600,_dt.timezone.utc)
+>     return t.strftime('%d/%m/%Y %H:%M') if hora else t.strftime('%d/%m/%Y')
+> def dia_utc(v):
+>     try: n=int(str(v).strip())
+>     except Exception: return v
+>     if n<=0: return v
+>     return _dt.datetime.fromtimestamp(n,_dt.timezone.utc).strftime('%d/%m/%Y')
+> def data_do_campo(chave,v):
+>     if chave in DIA_UTC: return dia_utc(v)
+>     if chave in DIA_E_HORA: return dia_belem(v,True)
+>     if chave in DIA_BELEM: return dia_belem(v)
+>     return v
+65c87
+<            'kommo_criado_em':l.get('created_at'),'kommo_atualizado_em':l.get('updated_at')}
+---
+>            'kommo_criado_em':data_do_campo('kommo_criado_em',l.get('created_at')),'kommo_atualizado_em':data_do_campo('kommo_atualizado_em',l.get('updated_at'))}
+70c92,94
+<             if vals: attrs['kommo_'+slug(cfl[cf['field_id']])]=' | '.join(vals)[:500]
+---
+>             if vals:
+>                 _k='kommo_'+slug(cfl[cf['field_id']])
+>                 attrs[_k]=' | '.join(data_do_campo(_k,x) for x in vals)[:500]

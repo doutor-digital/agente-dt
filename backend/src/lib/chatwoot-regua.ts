@@ -251,6 +251,8 @@ export interface DadosDaUnidade {
   pixKey: string | null;
   /** valor da consulta com pagamento antecipado, em reais */
   valorAntecipado: number | null;
+  /** valor da consulta paga no dia, em reais (o portão `chatwoot-um-cerebro` só deixa a Sofia citar os valores que estão nos dados da unidade) */
+  valorNoDia?: number | null;
   /** os textos dos modelos COM os dados desta unidade (`textosDoSlug`); sem isto vale `TEXTOS_PARAU` (Parauapebas, como sempre) */
   textos?: Readonly<Record<string, string>>;
   /** prefixo dos modelos desta unidade na Meta ("parau_"); sem isto o nome na Meta é o nome base */
@@ -301,6 +303,8 @@ export interface Disparo {
   reserva?: { modelo: string; texto: string; variaveis: string[] };
   /** as chaves dos outros horários do dia que o texto já cita (ver `Candidato.cobre`): o worker as registra como feitas junto com esta */
   cobre?: string[];
+  /** até quando a regra ainda vale (depois disso ela expira e não sai mais): o portão `chatwoot-um-cerebro` não faz o lembrete esperar além disto */
+  limite?: Date;
 }
 
 export interface Decisao {
@@ -1319,7 +1323,7 @@ export function decidirRegua(c: ConversaRegua, memoria: Memoria, agora: Date, un
     if (r.faltando.length && memoria.feitos.has(`${k.regra}${SUFIXO_FALTA}|${k.chave}`)) continue;
     const original = k.modeloComPedido && r.texto !== null ? renderizar(k.modeloComPedido, c, unidade, k.momento) : null;
     const reserva = original?.texto != null && original.variaveis ? { reserva: { modelo: k.modeloComPedido!, texto: original.texto, variaveis: original.variaveis } } : {};
-    disparos.push({ regra: k.regra, chave: k.chave, modelo: k.modelo, texto: r.texto, variaveis: r.variaveis, faltando: r.faltando, alvo: k.alvo, ...reserva, ...(k.cobre ? { cobre: k.cobre } : {}) });
+    disparos.push({ regra: k.regra, chave: k.chave, modelo: k.modelo, texto: r.texto, variaveis: r.variaveis, faltando: r.faltando, alvo: k.alvo, limite, ...reserva, ...(k.cobre ? { cobre: k.cobre } : {}) });
   }
   return { disparos, perdidas, ...(seguradas.length ? { seguradas } : {}) };
 }

@@ -31,6 +31,7 @@ import { fusoDaUnidade, offsetMinutosNoFuso, partesNoFuso } from './fuso.js';
 import { CAIXAS_REGUA } from './chatwoot-regua.js';
 import { configDaUnidade, unidadeDaCaixa } from './chatwoot-unidades.js';
 import { contextoDaCaixa, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
+import { varrerEnvioParado } from './caixa-vigia-envio.js';
 
 export const ID_VIGIA = 'chatwoot-vigia';
 export const REGRA_VIGIA = 'vigia-caixa';
@@ -625,6 +626,9 @@ export async function varrer(ctx: ContextoChatwoot, env: NodeJS.ProcessEnv = pro
   if (rodando) return;
   rodando = true;
   try {
+    // o que SAI (mensagens automáticas paradas): outra automação (`chatwoot-aviso-envio-parado`), no mesmo relógio mas SEM esperar por ela (um Chatwoot lento aqui
+    // não atrasa o silêncio e o Kapso); tem a sua própria trava e nunca lança
+    void varrerEnvioParado(ctx, env, undefined, ignoradas(env));
     const chave = (env.KAPSO_API_KEY ?? '').trim();
     const kapso = chave ? kapsoReal(chave) : null;
     const reais = depsReais(ctx, kapso, env);

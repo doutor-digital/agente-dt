@@ -38,7 +38,9 @@ import { carimbarQuenteAoAgendar, decidirPagamentoAntecipado, valorDoCampo } fro
 import { carimboDaConsulta } from './horario-oferecido.js';
 import { agoraLocalISO } from './consulta-que-passou.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
-import { PAGAMENTO_NO_DIA, unidadeSemAntecipado, type FlagsDePagamento } from './pagamento-da-unidade.js';
+import { PAGAMENTO_NO_DIA, unidadeSemAntecipado, valorDaConsultaNoDia, type FlagsDePagamento } from './pagamento-da-unidade.js';
+import { esquecerConfirmacaoDoTurno, modeloDaConfirmacao, montarConfirmacao, registrarConfirmacaoDoTurno } from './confirmacao-padrao.js';
+import { valorDaConfirmacao } from './precos-da-confirmacao.js';
 import { apagarDoCache, medidorDoCache } from '../lib/cache-agenda.js';
 import {
   agendamentoDeuCerto,
@@ -1018,6 +1020,8 @@ export function buildCancelarConsulta({ unit, recorder }: Contexto) {
         })
         .catch((err) => logger.warn({ err, leadId: args.leadId }, 'agenda: falha ao limpar vínculo após cancelar'));
       AgendaReconcileService.esqueceConsulta(fresca.id, args.leadId);
+      // Só agora, com o cancelamento CONFIRMADO pela franquia: a marcação deste turno (confirmacao-padrao.ts) deixou de valer.
+      esquecerConfirmacaoDoTurno(recorder.traceId);
 
       return `Consulta de ${porExtenso(atual.quando)} cancelada. Confirme ao paciente e pergunte se ele quer remarcar para outro dia.`;
     },
@@ -1505,6 +1509,21 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
                       'ou na_clinica (paga no dia). Pergunte antes de marcar.',
               ),
           }),
+      // Unidade com modelo fixo de confirmação (`units.confirmation_template`): o valor que vai na mensagem é o COMBINADO com o paciente.
+      // Nas demais o parâmetro nem existe para o modelo (o zod descarta o que ele escrever) — a ferramenta fica como sempre.
+      ...(modeloDaConfirmacao(unit)
+        ? {
+            valorCombinado: z
+              .number()
+              .positive()
+              .optional()
+              .describe(
+                'Valor da avaliação combinado com o paciente NESTA conversa, em reais (ex.: 250). Tem de bater com a forma de pagamento: ' +
+                  'o valor NO DIA se ele paga na clínica; o valor ANTECIPADO se escolheu Pix antecipado (ou o valor de conveniado, se for o caso). ' +
+                  'Na dúvida deixe vazio (o sistema usa o valor da forma). NUNCA invente.',
+              ),
+          }
+        : {}),
       idCategory: z
         .number()
         .int()
@@ -1543,6 +1562,8 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
        * a vê no schema e o zod descarta o que ele escrever. Muda só o texto devolvido: a chave Pix não é mais mandada a quem já pagou.
        */
       pagoPorComprovante?: boolean;
+      /** Só existe em unidade com modelo fixo de confirmação: o valor combinado (conferido contra as fontes por `valorDaMarcacao`). */
+      valorCombinado?: number;
     }) => comMarcacaoEmCurso(recorder.traceId, async () => {
       const feriado = feriadoNacional(args.data);
       if (feriado) {
@@ -2114,9 +2135,74 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
         : `${atendimentoCom(fresca.professionalTitle, especialista)} Confirme ao paciente com EXATAMENTE este dia da semana e data.`;
       // Quem escolheu o sinal chama gerar_sinal_pix em seguida, sem argumentos: o cartão é este.
       if (sinal && args.formaPagamento === 'sinal_pix' && args.leadId && !args.remarcando) registrarLeadDoSinal(recorder.traceId, args.leadId);
+      // Modelo fixo da unidade (confirmacao-padrao.ts): o código monta a mensagem com o que acabou de ser gravado. O retorno não pode mandar
+      // o contrário (resumo, profissional, chave Pix). Unidade sem modelo: nada disto roda e o retorno é o de sempre, byte a byte.
+      const mensagemPadrao = await guardarConfirmacaoPadrao(fresca, args, recorder);
+      if (mensagemPadrao) return `Consulta marcada para ${dataPorExtenso(args.data)} às ${args.hora}. ${avisoDaConfirmacaoPadrao(mensagemPadrao)}`;
       return `Consulta marcada para ${dataPorExtenso(args.data)} às ${args.hora}.${quemEQuando}${args.pagoPorComprovante && !args.remarcando ? '' : orientacaoDePagamento(formaNaoDita ? undefined : args.formaPagamento, fresca, semAntecipado, sinal, formaNaoDita)}`;
     }),
   });
+}
+
+/**
+ * O que a ferramenta diz ao modelo quando a unidade tem modelo fixo: a mensagem JÁ MONTADA (dia, hora e valor certos, com o modelo lido do
+ * banco agora) e a ordem de copiá-la exatamente. Quem não copia é corrigido pelo grafo (`aplicarConfirmacaoNaSaida`), mas o modelo que copia
+ * já entrega a mensagem completa — inclusive num turno de aviso urgente, em que o grafo não troca o texto.
+ */
+export function avisoDaConfirmacaoPadrao(mensagem: string): string {
+  return (
+    'A confirmação desta clínica tem texto FIXO. Envie ao paciente EXATAMENTE o texto entre as linhas «---», sem mudar uma letra e sem ' +
+    'acrescentar nada (nenhum resumo, profissional, Pix, chave ou frase antes ou depois):\n---\n' +
+    mensagem +
+    '\n---'
+  );
+}
+
+/**
+ * O valor da avaliação que vai na confirmação padronizada: SEGUE A FORMA DE PAGAMENTO (precos-da-confirmacao.ts) — na clínica ou forma não
+ * dita = o valor do dia; Pix antecipado = o valor antecipado. O `valorCombinado` do modelo só vale se bate com a forma ou é o de conveniado;
+ * senão null e a linha do valor sai. `precosDaConsulta` entra só como reserva para fontes escritas de outro jeito.
+ */
+export function valorDaMarcacao(
+  unit: Pick<Unit, 'sourceProdutos' | 'systemPrompt'> & FlagsDePagamento,
+  forma: FormaPagamento | undefined,
+  valorCombinado: number | undefined,
+): number | null {
+  const fontes = [unit.sourceProdutos, unit.systemPrompt].filter(Boolean).join('\n');
+  const p = precosDaConsulta(unit);
+  const noDiaDasFontes = valorDaConsultaNoDia(unit.sourceProdutos);
+  return valorDaConfirmacao(fontes, forma, valorCombinado, {
+    noDia: p?.noDia ?? (noDiaDasFontes ? Number(noDiaDasFontes.replace(',', '.')) : null),
+    antecipado: p?.antecipado ?? null,
+  });
+}
+
+/**
+ * Unidade com modelo fixo e a avaliação acabou de ser MARCADA (não remarcada): monta a mensagem e a guarda para o grafo. Devolve a mensagem, ou null
+ * (sem modelo, sessão, remarcação, ou montagem impossível — e a confirmação segue como sempre). Unidade com sinal/taxa nem tem modelo (`modeloDaConfirmacao`).
+ * Remarcação com sucesso apaga a marcação anterior do turno (a nova consulta existe; o dia velho não pode sair).
+ */
+async function guardarConfirmacaoPadrao(
+  unit: Unit,
+  args: { data: string; hora: string; idCategory?: number; remarcando?: boolean; formaPagamento?: FormaPagamento; valorCombinado?: number },
+  recorder: TraceRecorder,
+): Promise<string | null> {
+  // Chegou aqui = a marcação deu certo. Remarcação ou SESSÃO (idCategory ≠ 1) marcada depois da avaliação no mesmo turno: a mensagem guardada da avaliação
+  // já não é tudo o que o paciente precisa ouvir (a resposta fala também da sessão) — apaga, e o modelo escreve o que ficou combinado.
+  if (args.remarcando || (args.idCategory ?? 1) !== 1) esquecerConfirmacaoDoTurno(recorder.traceId);
+  const modelo = modeloDaConfirmacao(unit);
+  if (!modelo || args.remarcando || (args.idCategory ?? 1) !== 1) return null;
+  const valorReais = valorDaMarcacao(unit, args.formaPagamento, args.valorCombinado);
+  // Só promete ao modelo «copie esta mensagem» se ela existe: senão a confirmação segue como sempre (e o modelo escreve dia e hora).
+  const mensagem = montarConfirmacao(modelo, { data: args.data, hora: args.hora, valorReais });
+  if (!mensagem) return null;
+  registrarConfirmacaoDoTurno(recorder.traceId, mensagem);
+  await recorder.step({
+    kind: 'THINKING',
+    title: valorReais === null ? '📝 Confirmação padronizada: sem valor confiável para esta forma de pagamento — a linha do valor sai' : '📝 Confirmação padronizada da unidade montada pela ferramenta',
+    payload: { data: args.data, hora: args.hora, valorReais, forma: args.formaPagamento ?? null, informado: args.valorCombinado ?? null },
+  });
+  return mensagem;
 }
 
 /**

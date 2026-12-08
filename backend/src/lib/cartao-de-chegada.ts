@@ -13,6 +13,7 @@ import { logger } from './logger.js';
 import type { TraceRecorder } from '../agent/trace-recorder.js';
 import { chatSemSessao, enviarMensagemDeChat, SessaoWebMorta } from '../services/kommo-chat.service.js';
 import { PASSO_SESSAO_MORTA } from './sessao-web-freio.js';
+import { confirmacaoAplicadaNoTurno } from '../agent/confirmacao-padrao.js';
 
 const marcados = new Map<string, number>();
 const TTL_MS = 10 * 60_000;
@@ -44,7 +45,11 @@ export function agendaMexidaNoTurno(traceId: string): boolean {
   return em !== undefined && Date.now() - em <= TTL_MS;
 }
 
-export function legendaDoCartao(unit: Pick<Unit, 'clinicAddress' | 'clinicMapUrl'>): string | null {
+export function legendaDoCartao(unit: Pick<Unit, 'clinicAddress' | 'clinicMapUrl'>, traceId?: string): string | null {
+  // A confirmação padronizada da unidade (Salto, Tatuí) FOI ao paciente neste turno: ela é SÓ o modelo — «sem nada além disto». O cartão (foto, endereço, mapa,
+  // «chega 15 minutos antes») seria uma segunda mensagem; o endereço já vai no próprio modelo. Só some se a troca de fato aconteceu: turno de aviso urgente sem
+  // a mensagem, recado fixo do código, remarcação, sessão e unidade sem modelo mandam o cartão de sempre.
+  if (traceId && confirmacaoAplicadaNoTurno(traceId)) return null;
   const endereco = (unit.clinicAddress ?? '').trim();
   const mapa = (unit.clinicMapUrl ?? '').trim();
   if (!endereco && !mapa) return null;
@@ -71,7 +76,7 @@ export interface EnvioDoCartao {
 export async function enviarCartaoDeChegada(a: EnvioDoCartao): Promise<void> {
   const { unit, leadId, recorder } = a;
   if (a.modoWidget || !a.chatId || !a.authorId) return;
-  const legenda = legendaDoCartao(unit);
+  const legenda = legendaDoCartao(unit, recorder.traceId);
   const anexo =
     unit.clinicPhotoDriveUuid && unit.clinicPhotoDriveVersion
       ? { uuid: unit.clinicPhotoDriveUuid, versionUuid: unit.clinicPhotoDriveVersion, tipo: 'picture' as const }

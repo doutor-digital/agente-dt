@@ -26,12 +26,14 @@ import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { chamar, contaChatwootDoAmbiente, contasDoChatwoot, contextoDoAmbiente, donaDaConta, ehContaDoAmbiente, tokenParaChaveDaConta, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { configDaUnidade, contaDaCaixa, contaDaUnidade, unidadeDaCaixa } from './chatwoot-unidades.js';
 import { CAIXAS_REGUA } from './chatwoot-regua.js';
+import { FERRAMENTAS_QUE_GRAVAM } from './chatwoot-um-cerebro.js';
 import { aplicarEtiqueta, eventoDeEtiqueta, portasDaPonte, type PortasDaPonte } from './chatwoot-etiquetas.js';
 import { ETIQUETA_PAUSA, eventoDePausa, eventoDeReativacao, pausar, portaDaPausaDoChatwoot, reativar, type PortaDaPausa } from './chatwoot-pausa.js';
 import { aplicarResolucao, eventoDeResolucao, portasDoResolver, type PortasDoResolver } from './chatwoot-resolver.js';
 import { aplicarReferralDoKapso, mensagemParaConsultar, type ReferralDoKapso } from './kapso-referral.js';
 import { etiquetarAnuncio, falaParaFormulario, portasDaOrigem, portasDoFormulario, preencherFormulario, preencherOrigem, type PortasDaOrigem, type PortasDoFormulario } from './chatwoot-origem.js';
 import { noConviteDoCrm } from './chatwoot-convite-whatsapp.js';
+import { noAvisoDeConteudo } from './crm-avisos-conteudo/gancho.js';
 import { notaDoAnuncio, portasDaNota, type PortasDaNota } from './chatwoot-anuncio.js';
 import { transcribeAudio } from '../services/transcription.service.js';
 import { registrarEventoDaSofia, registrarRespostaDaSofia, ultimaFalaDoPaciente, type EventoDaSofia } from './sofia-avaliacoes.js';
@@ -98,6 +100,8 @@ export interface MensagemDoPaciente {
   caixa: number;
   slug: string;
   audios: string[];
+  /** id da mensagem do paciente no Chatwoot (o corpo do webhook é a própria mensagem); a nota de transcrição o carrega para a tela casar sem dúvida */
+  mensagem?: number | null;
 }
 
 /** Corpo do webhook do Chatwoot → mensagem do paciente numa caixa do mapa, ou null. */
@@ -115,7 +119,8 @@ export function mensagemDoPaciente(corpo: any, caixas: Readonly<Record<number, s
   if (/@g\.us$/i.test(ident)) return null;
   const anexos: any[] = Array.isArray(corpo?.attachments) ? corpo.attachments : [];
   const audios = anexos.filter((a) => String(a?.file_type) === 'audio' && typeof a?.data_url === 'string').map((a) => String(a.data_url));
-  return { conversa, caixa, slug, audios };
+  const mensagem = Number(corpo?.id);
+  return { conversa, caixa, slug, audios, ...(Number.isInteger(mensagem) && mensagem > 0 ? { mensagem } : {}) };
 }
 
 /**
@@ -124,20 +129,7 @@ export function mensagemDoPaciente(corpo: any, caixas: Readonly<Record<number, s
  * Junta falas seguidas do mesmo lado. Devolve null se a última fala não é do paciente (a equipe já respondeu).
  */
 export function falasDaConversa(mensagens: any[], max = MAX_MENSAGENS_LIDAS): Fala[] | null {
-  const transcricoes = new Map<number, string>();
-  for (let i = 0; i < mensagens.length; i++) {
-    const m = mensagens[i];
-    const t = typeof m?.content === 'string' ? m.content : '';
-    if (m?.private === true && t.startsWith(PREFIXO_TRANSCRICAO)) {
-      // a nota de transcrição vale para o áudio anterior mais perto
-      for (let j = i - 1; j >= 0; j--) {
-        if (Number(mensagens[j]?.message_type) === 0 && temAudio(mensagens[j])) {
-          if (!transcricoes.has(j)) transcricoes.set(j, textoDaTranscricao(t));
-          break;
-        }
-      }
-    }
-  }
+  const transcricoes = transcricoesPorAudio(mensagens);
   const falas: Fala[] = [];
   mensagens.forEach((m, i) => {
     const tipo = Number(m?.message_type);
@@ -160,8 +152,54 @@ export function falasDaConversa(mensagens: any[], max = MAX_MENSAGENS_LIDAS): Fa
   return corte.length ? corte : null;
 }
 
+/**
+ * Que texto vale para cada áudio do paciente (índice da mensagem → texto), a partir das notas de transcrição.
+ * 1) Nota com `content_attributes.dd_transcricao_de` (id do áudio): vale para aquele áudio, esteja onde estiver na lista (e a nota de um áudio que não está na lista não vale para outro).
+ * 2) Nota SEM a chave (as antigas): a regra de sempre — vale para o áudio do paciente anterior mais perto; a 1ª nota vence; nota a mais é ignorada.
+ *    Só pula os áudios que já casaram por id, então uma conversa só com notas antigas lê exatamente como lia antes.
+ * Áudio da clínica (message_type 1) nunca entra.
+ */
+export function transcricoesPorAudio(mensagens: any[]): Map<number, string> {
+  const out = new Map<number, string>();
+  const doPaciente = (m: any) => Number(m?.message_type) === 0 && temAudio(m);
+  const marcaDe = (m: any): number => {
+    const id = Number(m?.content_attributes?.[MARCA_TRANSCRICAO]);
+    return Number.isInteger(id) && id > 0 ? id : 0;
+  };
+  // 1) pela chave
+  const porId = new Map<number, string>();
+  mensagens.forEach((m) => {
+    const t = typeof m?.content === 'string' ? m.content : '';
+    if (m?.private !== true || !t.startsWith(PREFIXO_TRANSCRICAO)) return;
+    const id = marcaDe(m);
+    if (id && !porId.has(id)) porId.set(id, textoDaTranscricao(t));
+  });
+  const casadoPorId = new Set<number>();
+  mensagens.forEach((m, i) => {
+    const id = Number(m?.id);
+    if (doPaciente(m) && Number.isInteger(id) && porId.has(id)) {
+      out.set(i, porId.get(id)!);
+      casadoPorId.add(i);
+    }
+  });
+  // 2) sem a chave (notas antigas): a regra de sempre — a nota vale para o áudio do paciente anterior mais perto (só pulando os que já casaram por id);
+  //    a 1ª nota vence e uma nota a mais é ignorada
+  mensagens.forEach((m, i) => {
+    const t = typeof m?.content === 'string' ? m.content : '';
+    if (m?.private !== true || !t.startsWith(PREFIXO_TRANSCRICAO) || marcaDe(m)) return;
+    for (let j = i - 1; j >= 0; j--) {
+      if (!doPaciente(mensagens[j]) || casadoPorId.has(j)) continue;
+      if (!out.has(j)) out.set(j, textoDaTranscricao(t));
+      break;
+    }
+  });
+  return out;
+}
+
 const temAudio = (m: any) => Array.isArray(m?.attachments) && m.attachments.some((a: any) => String(a?.file_type) === 'audio');
 export const PREFIXO_TRANSCRICAO = '🎙️ Transcrição do áudio';
+/** `content_attributes` da nota de transcrição: o id da mensagem do áudio (a tela do CRM lê em chatwoot-aparencia-lote3.ts) */
+export const MARCA_TRANSCRICAO = 'dd_transcricao_de';
 const textoDaTranscricao = (nota: string) => nota.replace(/^🎙️ Transcrição do áudio[^\n]*\n+/, '').replace(/^«|»$/g, '').trim();
 
 export function notaDaTranscricao(texto: string): string {
@@ -198,7 +236,7 @@ export interface PortasDaIa {
   estado(slug: string): Estado;
   unidade(slug: string): Promise<Unit | null>;
   mensagens(conversa: number): Promise<any[]>;
-  nota(conversa: number, texto: string): Promise<void>;
+  nota(conversa: number, texto: string, marca?: Record<string, unknown>): Promise<void>;
   /** mensagem PÚBLICA (chega ao paciente); devolve o usuário do Chatwoot que a mandou (o da integração) e o id da mensagem, se souber */
   publica(conversa: number, texto: string): Promise<{ usuario: number | null; mensagem?: number | null }>;
   /** guarda a resposta da Sofia (id da mensagem no Chatwoot) para os 👍/👎 do balão; opcional (os testes não precisam) */
@@ -219,7 +257,7 @@ export interface PortasDaIa {
    * Nunca lança (franquia fora do ar = null, a Sofia segue). Opcional: os testes que não tratam disso não precisam.
    */
   tratamentoNaFranquia?(unit: Unit, telefone: string): Promise<string | null>;
-  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida }): Promise<ResultadoDaSofia | null>;
+  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string }): Promise<ResultadoDaSofia | null>;
   agendar(fn: () => void, ms: number): unknown;
   cancelar(t: unknown): void;
   hoje(): string;
@@ -344,7 +382,7 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       const r = (await chamar(ctx, 'GET', `conversations/${conversa}/messages`)) as { payload?: unknown[] } | null;
       return Array.isArray(r?.payload) ? r.payload : [];
     },
-    nota: (conversa, texto) => chat.nota(conversa, texto),
+    nota: (conversa, texto, marca) => chat.nota(conversa, texto, marca),
     // sem o robô, a Sofia sai pelo usuário conector: marca a publicação (content_attributes) para o CRM rotular «✨ Sofia (IA)» e não «modelo automático»
     publica: (conversa, texto) => (robo ? robo.publica(conversa, texto) : chat.publica(conversa, texto, { dd_sofia: true })),
     registrarResposta: (r) => registrarRespostaDaSofia(r),
@@ -521,7 +559,20 @@ export async function aoChegar(m: MensagemDoPaciente, p: PortasDaIa, mem: Memori
       for (const url of m.audios) {
         try {
           const texto = await p.transcrever(unit, url);
-          if (texto.trim()) await p.nota(m.conversa, notaDaTranscricao(texto));
+          // a nota leva o id do áudio (content_attributes.dd_transcricao_de) só quando a mensagem tem UM áudio: com mais de um não há como dizer qual é qual
+          const marca = m.mensagem && m.audios.length === 1 ? { [MARCA_TRANSCRICAO]: m.mensagem } : undefined;
+          if (texto.trim()) {
+            try {
+              await p.nota(m.conversa, notaDaTranscricao(texto), marca);
+            } catch (err) {
+              // a chave nova não pode custar a nota: se o Chatwoot RESPONDEU e recusou (4xx), repete a mesma chamada sem ela (a transcrição não se refaz).
+              // Sem resposta (tempo esgotado, rede) ou com erro dele (5xx) a nota provavelmente já existe: repetir a duplicaria, e é o que já era antes da marca
+              const status = Number((err as { status?: unknown } | null)?.status);
+              if (!marca || !(status >= 400 && status <= 499)) throw err;
+              logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: o Chatwoot recusou a nota com a marca; repetindo sem a marca`);
+              await p.nota(m.conversa, notaDaTranscricao(texto));
+            }
+          }
         } catch (err) {
           logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui transcrever o áudio`);
         }
@@ -571,8 +622,7 @@ export function assinaturaDaConversa(mensagens: any[]): string {
   return `${publicas.length}|${ultima?.id ?? ultima?.content ?? ''}`;
 }
 
-/** Ferramentas que gravam na franquia ou no Asaas: se a rodada as usou, descartar a resposta deixa a equipe com trabalho a conferir. */
-const FERRAMENTAS_QUE_GRAVAM = new Set(['cadastrar_paciente', 'agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'gerar_sinal_pix']);
+/** Ferramentas que gravam na franquia ou no Asaas: se a rodada as usou, descartar a resposta deixa a equipe com trabalho a conferir. (lista em chatwoot-um-cerebro.ts) */
 
 export async function rodarSofia(m: MensagemDoPaciente, p: PortasDaIa, mem: MemoriaDaIa): Promise<Desfecho> {
   const modo = p.estado(m.slug);
@@ -1198,6 +1248,8 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
   // com o link do WhatsApp da clínica (não é a Sofia; essas caixas nem estão no mapa de caixas) e, no WhatsApp, o texto pronto do convite marca a origem.
   // Evento que não é nosso volta na hora; chave desligada não lê nem escreve nada. Nunca lança.
   void noConviteDoCrm(req.body, conta);
+  // AVISOS DO CRM PELO CONTEÚDO (chaves chatwoot-aviso-*, crm-avisos-conteudo/): desmarcar, comprovante, exame e «Perdido voltou a escrever» → grupo de WhatsApp + nota. Nunca lança.
+  void noAvisoDeConteudo(req.body, conta);
   // o texto pronto do formulário do site (sem referral): Origem «Formulário» + etiqueta, só em campo vazio (chatwoot-origem.ts). Também escreve etiquetas da conversa,
   // então o «Sofia atendendo» espera por ela junto com o anúncio.
   // DEPOIS do anúncio (em fila, nunca junto): o anúncio grava «Meta Ads» e a etiqueta `anuncio` — o formulário relê o contato e não troca; e as duas regravam a lista de etiquetas
