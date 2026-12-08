@@ -19,7 +19,7 @@ export const CSS_TEMA = `
 /* a chave «Tema: Claro | Escuro» dentro do item «Aparência» do menu do perfil (as mesmas medidas do «Atual | WhatsApp Web»; em .tseg e não em .seg para a chave de aparência não mexer nesta) */
 ${P} [data-wap-tema] .tseg{margin-left:auto;display:inline-flex;background:rgba(127,127,127,.22);border-radius:14px;padding:2px}
 ${P} [data-wap-tema] .tseg button{border:0;background:transparent;color:inherit;font-size:12.5px;font-weight:500;padding:4px 10px;border-radius:12px;cursor:pointer}
-${P} aside .n-dropdown-body [data-wap-tema] .tseg button[data-on]{background:#1daa61!important;color:#fff!important}
+${P} aside .n-dropdown-body [data-wap-tema] .tseg button[data-on]{background:#008069!important;color:#fff!important}
 ${D}{--wa-in:#202c33;--wa-out:#005c4b;--wa-txt:#e9edef;--wa-sub:#8696a0;--wa-cinza:#202c33;--wa-ic:#aebac1;--wa-linha:#222d34;--wa-borda:#2a3942;--wa-verde:#00a884;--wa-verde-esc:#00a884;color-scheme:dark}
 ${D} body,${D} #app,${D} .conversations-list-wrap,${D} .conversations-list,${D} .conversation-details-wrap,${D} section > div.max-w-sm.fixed,${D} section > div.max-w-sm.fixed .list-group,${D} [data-wap-nav]{background:#111b21!important;color:#e9edef!important}
 ${D} aside,${D} [data-wap-canais]{background:#202c33!important;border-color:#222d34!important}
@@ -76,6 +76,28 @@ ${D} [data-wap-nav] b{color:#aebac1!important}
 ${D} [data-wap-dataflut]{background:#182229!important;color:#8696a0!important}
 ${D} [data-wap-galeria] .tc{background:#103529 ${PLAY_E} 55% center/20px no-repeat}
 ${D} [data-wap-galeria] .tc[data-tocando]{background-color:#1d5a3c;background-image:${PAUSA_E};background-position:center}
+/* cada fundo branco com !important da aparência clara tem aqui o seu escuro (um teste confere a lista): faixa «Pausar a Sofia», registros de atividade, selo do dia, abas da lista, botões ao lado da caixa de resposta e menu do perfil */
+${D} [data-dd-pausar]{background:#202c33!important;border-color:#222d34!important;color:#aebac1!important}
+${D} [data-bubble-name="activity"]{background:#182229!important;color:#aebac1!important;box-shadow:none!important}
+${D} .message-bubble-container[data-dd-dia]::after{background:#182229!important;color:#aebac1!important;box-shadow:none!important}
+${D} .conversations-list-wrap > div.border-b li a{background:#202c33!important;border-color:#2a3942!important;color:#aebac1!important}
+${D} .conversations-list-wrap > div.border-b li a:hover{background:#2a3942!important}
+${D} .conversations-list-wrap > div.border-b li a.text-n-blue-11{background:#103529!important;border-color:#103529!important;color:#d9fdd3!important}
+${D} .reply-box:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap > *{background:#2a3942!important}
+${D} aside .n-dropdown-body{background:#233138!important;border-color:#2a3942!important;color:#e9edef!important;box-shadow:0 2px 10px rgba(0,0,0,.5)!important}
+${D} aside .n-dropdown-body,${D} aside .n-dropdown-body *:not(.seg button[data-on]):not(.tseg button[data-on]){color:#e9edef!important}
+${D} aside .n-dropdown-body .seg,${D} aside .n-dropdown-body .tseg{background:#374248!important}
+${D} aside .n-dropdown-body .seg button[data-on],${D} aside .n-dropdown-body .tseg button[data-on]{background:#008069!important;color:#fff!important}
+${D} aside .n-dropdown-body li button:hover,${D} aside .n-dropdown-body .lin:hover{background:#2a3942!important}
+${D} section > div.max-w-sm.fixed [data-wap-ct],${D} section > div.max-w-sm.fixed .list-group [data-draggable] > div.text-sm > button,${D} section > div.max-w-sm.fixed .list-group [data-draggable] > div.text-sm > div{background:#111b21!important}
+${D} [data-wap-busca]:hover{background:#2a3942}
+${D} .conversations-list-wrap a[data-dd-filtro-todas]{background:#103529!important;color:#d9fdd3!important}
+${D} [data-dd-wa-consulta],${D} [data-wap-cab] > div:first-child > div.flex-col > div:nth-child(2) > [data-wap-sofia] ~ span:not([data-wap-sofia]){color:#8696a0!important}
+${D} [data-wap-dur],${D} .tabular-nums.text-xs{color:#d1d7db!important}
+${D} [data-wap-midia] .t b{color:#00a884!important}
+${D} .text-n-slate-9{color:#8696a0!important}
+${D} .conversations-list .relative.flex.items-start:not(:hover){background:transparent!important}
+${D} .conversations-list .relative.flex.items-start:hover{background:#2a3942!important}
 ${D} [data-wap-pesq] .pill{background:#2a3942}
 ${D} [data-wap-pesq] input{color:#e9edef!important}
 `.trim();

@@ -123,3 +123,43 @@ test('TEMA no modo: «Atual» limpa o tema (limparAparencia e o laço)', () => {
   const ps = js.slice(js.indexOf('function passar(){'));
   assert.ok(ps.includes('atualizarTema()') && ps.includes('limparTema()'));
 });
+
+// ── contraste: cada fundo branco da aparência clara tem o seu escuro; as variáveis do modo também viram no escuro ──
+const { CSS_APARENCIA_WA } = await import('./chatwoot-aparencia-wa.js');
+const { CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
+const P = 'html[data-dd-wap][data-dd-wa]', D = `${P}[data-wap-escuro]`;
+const regras = (css: string) => css.split('\n').filter((l) => l && !l.startsWith('/*') && l.includes('{')).map((l) => ({ sel: topo(l.slice(0, l.indexOf('{'))), decl: l.slice(l.indexOf('{') + 1, l.lastIndexOf('}')) }));
+// o que fica branco de propósito no escuro também (ícone em máscara, botão de enviar, bolinha da chave, número sobre o verde)
+const BRANCO_DE_PROPOSITO = [/\[data-dd-enviar\]/, /button\[type=submit\]/, /\.sw::after/, /\[data-n\]::after/, /::before\{?$/, /:disabled::before/];
+
+test('TEMA contraste: todo fundo branco do visual claro (#fff) tem a sua regra escura sob [data-wap-escuro]', () => {
+  const escuras = new Set(regras(CSS_TEMA).flatMap((r) => r.sel));
+  const faltam: string[] = [];
+  for (const r of regras(CSS_APARENCIA_WA)) {
+    if (!/(^|;)background(-color)?:#fff\b/.test(r.decl)) continue;
+    for (const s of r.sel) {
+      if (!s.startsWith(P + ' ')) continue;
+      if (BRANCO_DE_PROPOSITO.some((re) => re.test(s))) continue;
+      const esperado = D + s.slice(P.length);
+      if (!escuras.has(esperado)) faltam.push(s.slice(P.length).trim());
+    }
+  }
+  assert.deepEqual(faltam, [], 'fundo #fff sem o escuro correspondente (o texto claro ficaria branco sobre branco)');
+});
+
+test('TEMA contraste: os fundos brancos que a lista de baixo cobre têm texto claro no escuro (e nada fica cinza-claro sobre claro)', () => {
+  for (const sel of ['[data-dd-pausar]', '[data-bubble-name="activity"]', '.message-bubble-container[data-dd-dia]::after', '.conversations-list-wrap > div.border-b li a', 'aside .n-dropdown-body']) {
+    const r = regras(CSS_TEMA).find((x) => x.sel.includes(`${D} ${sel}`)); assert.ok(r, sel);
+    const bg = /background:(#[0-9a-f]{6})!important/.exec(r.decl)?.[1]; assert.ok(bg, `${sel}: fundo escuro`);
+    const lum = (h: string) => { const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!; };
+    assert.ok(lum(bg) < 0.05, `${sel}: fundo ${bg} é escuro`);
+    const cor = /(?:^|;)color:(#[0-9a-f]{6})!important/.exec(r.decl)?.[1]; assert.ok(cor, `${sel}: texto`);
+    const razao = (lum(cor) + 0.05) / (lum(bg) + 0.05); assert.ok(razao >= 4.5, `${sel}: contraste ${razao.toFixed(2)}`);
+  }
+});
+
+test('TEMA as variáveis --dd-wa-* do modo viram no escuro do tema (html[data-wap-escuro] body), não só com body.dark', () => {
+  const linhas = CSS_MODO_WHATSAPP.split('\n').filter((l) => l.startsWith('html[data-dd-wa] body.dark'));
+  assert.ok(linhas.length >= 2);
+  for (const l of linhas) assert.ok(l.startsWith('html[data-dd-wa] body.dark,html[data-dd-wa][data-wap-escuro] body{'), l.slice(0, 80));
+});

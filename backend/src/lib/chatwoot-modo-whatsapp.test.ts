@@ -131,7 +131,7 @@ test('o CSS: toda regra é escopada em html[data-dd-wa] (sem o atributo nada mud
   assert.ok(CSS_MODO_WHATSAPP.includes('--dd-wa-fonte:"Helvetica Neue",Helvetica,Arial,sans-serif'), 'a pilha de fontes de sistema');
   assert.ok(!/roboto/i.test(CSS_MODO_WHATSAPP), 'decisão do João: sem Roboto na pilha');
   // o Chatwoot põe a classe `dark` no <body> (não no <html>): o escuro tem de olhar o body
-  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa] body.dark{'), 'tema escuro pelo body.dark');
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa] body.dark,html[data-dd-wa][data-wap-escuro] body{'), 'tema escuro pelo body.dark');
   assert.ok(!/html\[data-dd-wa\]\.dark/.test(CSS_MODO_WHATSAPP), 'nada de html.dark (nunca liga)');
   // só a barra principal vira trilho: toda regra que cita <aside> o faz por `aside:has(~main)` (Captain, automações e painéis laterais também são <aside>)
   for (const l of CSS_MODO_WHATSAPP.split('\n')) for (const m of l.matchAll(/aside(?!:has\(~main\))/g)) assert.fail(`aside solto na regra: ${l.slice(0, 120)}`);
@@ -1413,7 +1413,7 @@ test('anel de foco com contraste ≥ 3:1 (WCAG 1.4.11) contra o trilho, nos dois
   const lum = (hex: string) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!; };
   const razao = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05); };
   const claro = CSS_MODO_WHATSAPP.split('\n').find((l) => l.startsWith('html[data-dd-wa]{--dd-wa-verde'))!;
-  const escuro = CSS_MODO_WHATSAPP.split('\n').find((l) => l.startsWith('html[data-dd-wa] body.dark{'))!;
+  const escuro = CSS_MODO_WHATSAPP.split('\n').find((l) => l.startsWith('html[data-dd-wa] body.dark,html[data-dd-wa][data-wap-escuro] body{'))!;
   assert.ok(razao(v(/--dd-wa-foco:(#[0-9A-Fa-f]{6})/, claro), v(/--dd-wa-trilho:(#[0-9A-Fa-f]{6})/, claro)) >= 3, 'tema claro');
   assert.ok(razao(v(/--dd-wa-foco:(#[0-9A-Fa-f]{6})/, escuro), v(/--dd-wa-trilho:(#[0-9A-Fa-f]{6})/, escuro)) >= 3, 'tema escuro');
   // e também contra o azul-marinho do menu da instância (#0B122B), que fica sob o trilho em qualquer tema
@@ -1496,7 +1496,7 @@ test('CRM enxuto: nota fechada mostra 2 linhas; clicar (ou Enter/Espaço) altern
 
 test('CRM enxuto: nota no tema escuro fica legível (âmbar translúcido + texto claro) e no claro tem contraste ≥ 4,5:1', () => {
   const claro = linhasCss.find((l) => l.startsWith('html[data-dd-wa]{--dd-wa-verde'))!;
-  const escuro = linhasCss.find((l) => l.startsWith('html[data-dd-wa] body.dark{'))!;
+  const escuro = linhasCss.find((l) => l.startsWith('html[data-dd-wa] body.dark,html[data-dd-wa][data-wap-escuro] body{'))!;
   assert.ok(/--dd-wa-nota-fundo:#FFF5D6;--dd-wa-nota-texto:#6B5B2E/.test(claro));
   assert.ok(/--dd-wa-nota-fundo:rgba\(245,166,35,\.18\);--dd-wa-nota-texto:#F3DFA8/.test(escuro), 'âmbar translúcido com texto claro no escuro');
   const lum = (hex: string) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!; };
@@ -2204,7 +2204,7 @@ test('CORES da espera: texto com contraste ≥ 4,5:1 sobre o fundo suave, no cla
     assert.ok(razao(t, f) >= 4.5, `${c} claro ${razao(t, f).toFixed(2)}`);
   }
   // escuro: o fundo suave é translúcido sobre o #161717 da lista; confere sobre o fundo composto aproximado
-  const escuro = CSS_MODO_WHATSAPP.split('\n').find((l) => l.startsWith('html[data-dd-wa] body.dark{--dd-wa-esp-verde'))!;
+  const escuro = CSS_MODO_WHATSAPP.split('\n').find((l) => l.startsWith('html[data-dd-wa] body.dark,html[data-dd-wa][data-wap-escuro] body{--dd-wa-esp-verde'))!;
   const compor = (rgba: string) => { const m = rgba.match(/rgba\((\d+),(\d+),(\d+),([\d.]+)\)/)!; const a = Number(m[4]); const base = [0x16, 0x17, 0x17]; return '#' + [1, 2, 3].map((i, k) => Math.round(Number(m[i]) * a + base[k]! * (1 - a)).toString(16).padStart(2, '0')).join(''); };
   for (const c of ['verde', 'amarelo', 'vermelho']) {
     const t = escuro.match(new RegExp(`--dd-wa-esp-${c}:(#[0-9a-f]{6})`))![1]!, f = escuro.match(new RegExp(`--dd-wa-esp-${c}-f:(rgba\\([^)]*\\))`))![1]!;
