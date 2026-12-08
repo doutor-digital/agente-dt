@@ -27,6 +27,10 @@ export interface LinhaDoRelatorio {
   detalhe: string;
   novo: string | null;
   divergenciaDeEtapa: string | null;
+  /** `texto-recusado:<motivo>`: a Sofia escreveu e o texto não passou na conferência */
+  recusa: string | null;
+  /** `agenda-sem-confirmar`: a franquia não respondeu e a mensagem seguiu com o dado do campo */
+  ressalvas: string[];
   /** seco = só registro; ligado = aplicado */
   modo: string;
 }
@@ -68,6 +72,8 @@ export function relatorio(linhas: readonly LinhaDoBanco[], comTextos = false): L
       detalhe: String(j.detalhe ?? ''),
       novo: comTextos && typeof j.novo === 'string' ? mascarar(j.novo) : null,
       divergenciaDeEtapa: dv,
+      recusa: typeof j.recusa === 'string' ? j.recusa : null,
+      ressalvas: Array.isArray(j.ressalvas) ? j.ressalvas.map(String) : [],
       modo: l.modo,
     });
   }
@@ -79,6 +85,9 @@ export function totais(r: readonly LinhaDoRelatorio[]): Record<string, number> {
   for (const l of r) {
     const k = l.cerebro === 'calaria' || l.cerebro === 'calou' ? `${l.cerebro} (${l.motivo})` : l.cerebro;
     t[k] = (t[k] ?? 0) + 1;
+    // o que a conferência nova pegou, em chave própria (a mesma linha também conta na de cima)
+    if (l.recusa) t[l.recusa] = (t[l.recusa] ?? 0) + 1;
+    for (const ressalva of l.ressalvas) t[ressalva] = (t[ressalva] ?? 0) + 1;
   }
   return t;
 }

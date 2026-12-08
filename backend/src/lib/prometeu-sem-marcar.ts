@@ -302,25 +302,34 @@ export function afirma(trecho: string, seguinte: string | null): string | null {
 /** A 1ª linha da confirmação padronizada das unidades com modelo fixo (Salto, Tatuí). */
 export const LINHA_PADRAO_DA_CONFIRMACAO = 'Agendado ✔';
 
-/** Para comparar linhas de confirmação: sem seletor de emoji (✔ e ✔️ são o mesmo), sem espaço duplicado, sem caixa. */
+/** Para comparar linhas de confirmação: sem seletor de emoji (✔ e ✔️ são o mesmo; ✅ ✓ ☑ também), sem espaço duplicado, sem caixa. */
 function linhaNormalizada(l: string): string {
-  return l.replace(/[\uFE0E\uFE0F]/g, '').replace(/[*_]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return l.replace(/[\uFE0E\uFE0F]/g, '').replace(/[✅✓☑]/gu, '✔').replace(/[*_]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
+
+/** Abertura genérica («Olá!», «Perfeito!»): se fosse a 1ª linha do molde de uma unidade, qualquer saudação viraria «promessa». */
+const ABERTURA_GENERICA = /^(?:ol[aá]|oi|bom dia|boa tarde|boa noite|obrigad[oa]|tudo bem|certo|ok|perfeito|combinado)[\s!.,😊]*$/iu;
+/** A linha do dia e da hora no formato da confirmação padronizada: «Avaliação: *17 de novembro às 15h*». Mesmo sem a 1ª linha, é o bloco inteiro. */
+const LINHA_DA_DATA = /^[\s*_]*avalia[cç][aã]o\s*:\s*[*_]*\s*\d{1,2}\s+de\s+\p{L}+\s+[àa]s\s+\d{1,2}h/iu;
 
 /**
  * A confirmação padronizada («Agendado ✔ / Avaliação: … / Endereço: …») é um texto que só a ferramenta de marcação autoriza. Escrita pelo modelo sem
  * marcar nada, é a promessa mais completa que existe (dia, hora, endereço) e as outras formas não a reconhecem. `primeiraLinhaDoModelo` = a 1ª linha do
- * modelo da unidade (se diferir do padrão); «Agendado ✔» vale sempre.
+ * modelo da unidade (se diferir do padrão e for distintiva — não uma saudação); «Agendado ✔» vale sempre, e a linha «Avaliação: dia às hora» também
+ * (o modelo pode ter tirado só a 1ª linha). O `quando` é a linha do dia e da hora — não o resto da mensagem —, que é o que se compara com a consulta que existe.
  */
 function confirmacaoPadronizadaEscrita(texto: string, primeiraLinhaDoModelo?: string | null): Promessa | null {
   const alvos = new Set([linhaNormalizada(LINHA_PADRAO_DA_CONFIRMACAO)]);
   const doModelo = linhaNormalizada(String(primeiraLinhaDoModelo ?? ''));
-  if (doModelo && !/[{}]/.test(doModelo)) alvos.add(doModelo);
+  if (doModelo.length >= 8 && !ABERTURA_GENERICA.test(doModelo) && !/[{}]/.test(doModelo)) alvos.add(doModelo);
   const linhas = texto.split('\n');
   const i = linhas.findIndex((l) => alvos.has(linhaNormalizada(l)));
-  if (i < 0) return null;
-  // o dia e a hora que ela cita seguem como «quando»: com uma consulta que existe, só passa se for a MESMA
-  return { trecho: linhas[i].trim(), forma: 'confirmacao-padronizada', quando: linhas.slice(i + 1).join(' ').replace(/\s+/g, ' ').trim() || null };
+  // a linha do dia só vale com o resto do bloco (valor ou endereço): um lembrete ou uma oferta com «Avaliação: dia às hora» solta não é confirmação
+  const temBloco = linhas.some((l) => /^[\s*_]*(?:endere[cç]o|valor)\s*:/i.test(l));
+  const d = temBloco ? linhas.findIndex((l) => LINHA_DA_DATA.test(l)) : -1;
+  if (i < 0 && d < 0) return null;
+  const quando = d >= 0 ? linhas[d].replace(/[*_]/g, '').replace(/\s+/g, ' ').trim() : linhas.slice(i + 1).filter((l) => !/^[\s*_]*endere[cç]o\s*:/i.test(l)).join(' ').replace(/\s+/g, ' ').trim();
+  return { trecho: linhas[i >= 0 ? i : d].trim(), forma: 'confirmacao-padronizada', quando: quando || null };
 }
 
 /** A primeira afirmação de consulta marcada na mensagem, ou null. */

@@ -220,6 +220,7 @@ ${P} .resizable-editor-wrapper .reply-box .reply-box__top .ProseMirror.resizable
 ${P} :is([data-dd-enviar],.reply-box .right-wrap button[type=submit]){font-size:0!important;color:transparent!important}
 ${P} .reply-box__top .resizable-editor-split,${P} .reply-box__top .editor-mount,${P} .reply-box__top .ProseMirror-menubar-wrapper,${P} .reply-box__top > div{height:auto!important;min-height:0!important}
 ${P} .reply-box__top .ProseMirror{flex:0 0 auto!important}
+${P} .reply-box__top .ProseMirror p{margin:0!important}
 /* celular: pílula + enviar numa linha, ícones embaixo */
 @media (max-width:767px){
 ${P} .reply-box{grid-template-columns:minmax(0,1fr) auto!important;padding:4px 8px 8px!important}
@@ -456,6 +457,16 @@ ${P} .reply-box > div:first-child{padding:0 4px!important}
 ${P} .reply-box .left-wrap{border-radius:0 0 18px 18px!important;background:transparent!important}
 ${P} .reply-box > .reply-box__top{border-radius:24px!important}
 }
+/* caixa de escrever, conserto urgente. (a altura da pílula no computador, margem do parágrafo do editor, é de outro PR) */
+/* (1) no celular o último bloco branco da pílula (o clipe) fecha o canto direito; se o botão de modelo vier depois dele, é ele que fecha */
+@media (max-width:767px){
+${P} .reply-box:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap > .file-uploads{border-radius:0 24px 24px 0!important;padding-right:6px!important}
+${P} .reply-box:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap > .file-uploads:has(~ [data-dd-wa-modelo-nativo]){border-radius:0!important;padding-right:0!important}
+}
+/* (2) abas «Responder | Nota»: o Chatwoot mede a largura do marcador branco uma vez, e às vezes mede antes do texto assentar (cobria só «Respon»). Sem o marcador: a aba ativa (a que o Chatwoot marca pelo deslocamento) leva o fundo branco e a largura é sempre a do texto */
+${P} .reply-box > div:first-child > button > div.absolute{display:none!important}
+${P} .reply-box > div:first-child > button > div:not(.absolute){height:24px;border-radius:9999px}
+${P} .reply-box > div:first-child > button:has(> div.absolute[style*="--translate-x: 0px"]) > div:first-child,${P} .reply-box > div:first-child > button:has(> div.absolute[style*="--translate-x:"]:not([style*="--translate-x: 0px"])) > div:nth-child(2){background:var(--wa-in);box-shadow:0 1px 2px rgba(11,20,26,.18)}
 `.trim();
 
 /**

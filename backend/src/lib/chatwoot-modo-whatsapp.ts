@@ -35,7 +35,9 @@
 
 import { CSS_LOTE3, logicaLote3Js } from './chatwoot-aparencia-lote3.js';
 import { CSS_MIDIA, logicaMidiaJs } from './chatwoot-aparencia-midia.js';
+import { CSS_TEMA, logicaTemaJs } from './chatwoot-aparencia-tema.js';
 import { CSS_PESQUISA, logicaPesquisaJs } from './chatwoot-aparencia-pesquisa.js';
+
 import { logicaCrmEnxutoJs } from './chatwoot-crm-enxuto-logica.js';
 import { CSS_APARENCIA_WA, logicaAparenciaJs } from './chatwoot-aparencia-wa.js';
 
@@ -88,7 +90,7 @@ const BAL = `${R} .left-bubble,${R} .right-bubble`;
 const REGRAS: string[] = [
   // ── paleta (medida): claro; o escuro (a classe `dark` fica no <body> do Chatwoot, não no <html>) só troca as variáveis ────────────────────────────────────────────────────────────────
   `${R}{--dd-wa-verde:#1DAA61;--dd-wa-verde-claro:#D9FDD3;--dd-wa-verde-texto:#15603E;--dd-wa-hover:rgba(194,189,184,.15);--dd-wa-trilho:#F7F5F3;--dd-wa-lista:#fff;--dd-wa-texto:#0A0A0A;--dd-wa-texto2:rgba(0,0,0,.6);--dd-wa-chat:#EAEBEB;--dd-wa-linha:rgba(0,0,0,.2);--dd-wa-in:#fff;--dd-wa-out:#D9FDD3;--dd-wa-pilula:rgba(255,255,255,.9);--dd-wa-nao-lida-texto:#fff;--dd-wa-borda:rgba(0,0,0,.08);--dd-wa-fonte:"Helvetica Neue",Helvetica,Arial,sans-serif;--dd-wa-foco:#0F7A43;--dd-wa-nota-fundo:#FFF5D6;--dd-wa-nota-texto:#6B5B2E;--dd-wa-citacao:rgba(11,20,26,.05)}`,
-  `${R} body.dark{--dd-wa-verde:#21C063;--dd-wa-verde-claro:#103529;--dd-wa-verde-texto:#D9FDD3;--dd-wa-hover:rgba(255,255,255,.1);--dd-wa-trilho:#1D1F1F;--dd-wa-lista:#161717;--dd-wa-texto:#FAFAFA;--dd-wa-texto2:rgba(255,255,255,.6);--dd-wa-chat:#0A0A0A;--dd-wa-linha:rgba(255,255,255,.1);--dd-wa-in:#242626;--dd-wa-out:#103529;--dd-wa-pilula:#1D1F1F;--dd-wa-nao-lida-texto:#0A0A0A;--dd-wa-borda:rgba(255,255,255,.08);--dd-wa-foco:#21C063;--dd-wa-nota-fundo:rgba(245,166,35,.18);--dd-wa-nota-texto:#F3DFA8;--dd-wa-citacao:rgba(255,255,255,.08)}`,
+  `${R} body.dark,${R}[data-wap-escuro] body{--dd-wa-verde:#21C063;--dd-wa-verde-claro:#103529;--dd-wa-verde-texto:#D9FDD3;--dd-wa-hover:rgba(255,255,255,.1);--dd-wa-trilho:#1D1F1F;--dd-wa-lista:#161717;--dd-wa-texto:#FAFAFA;--dd-wa-texto2:rgba(255,255,255,.6);--dd-wa-chat:#0A0A0A;--dd-wa-linha:rgba(255,255,255,.1);--dd-wa-in:#242626;--dd-wa-out:#103529;--dd-wa-pilula:#1D1F1F;--dd-wa-nao-lida-texto:#0A0A0A;--dd-wa-borda:rgba(255,255,255,.08);--dd-wa-foco:#21C063;--dd-wa-nota-fundo:rgba(245,166,35,.18);--dd-wa-nota-texto:#F3DFA8;--dd-wa-citacao:rgba(255,255,255,.08)}`,
   // ── trilho de ícones: 64 px, botões redondos de 40 (só telas de computador; no celular vale o menu do Chatwoot) ───────────────
   '@media (min-width:768px){',
   // SEM `margin` na transição: o flex-basis troca 64→224 na hora e a margem de -160 px animada fazia a LISTA pular (225 px e voltar) a cada clique no ☰; nem `flex-basis`
@@ -350,7 +352,7 @@ const REGRAS: string[] = [
   // ── PRÓXIMO PASSO na faixa da Sofia, consulta embaixo do nome e RELÓGIO na lista (prévia aprovada em 07/12) ──────────────────────────────────────────────────────────
   // cores da espera por resposta (verde até 15 min, amarelo até 1 h, vermelho acima): texto com contraste ≥ 4,5:1 sobre o fundo suave, nos dois temas
   `${R}{--dd-wa-esp-verde:#00694f;--dd-wa-esp-verde-f:#e7fce3;--dd-wa-esp-amarelo:#8a4f00;--dd-wa-esp-amarelo-f:#fff4e0;--dd-wa-esp-vermelho:#b3201c;--dd-wa-esp-vermelho-f:#fde8e8}`,
-  `${R} body.dark{--dd-wa-esp-verde:#7ee2a8;--dd-wa-esp-verde-f:rgba(33,192,99,.18);--dd-wa-esp-amarelo:#ffcb6b;--dd-wa-esp-amarelo-f:rgba(245,166,35,.2);--dd-wa-esp-vermelho:#ff9a95;--dd-wa-esp-vermelho-f:rgba(239,68,68,.22)}`,
+  `${R} body.dark,${R}[data-wap-escuro] body{--dd-wa-esp-verde:#7ee2a8;--dd-wa-esp-verde-f:rgba(33,192,99,.18);--dd-wa-esp-amarelo:#ffcb6b;--dd-wa-esp-amarelo-f:rgba(245,166,35,.2);--dd-wa-esp-vermelho:#ff9a95;--dd-wa-esp-vermelho-f:rgba(239,68,68,.22)}`,
   // «📅 seg 07/12 às 19h» na linha de baixo do nome (a mesma de «#47 • WhatsApp oficial…»): nunca encolhe, o número da caixa é quem corta
   `${R} [data-dd-wa-consulta]{flex:none;display:inline-flex;align-items:center;gap:4px;color:var(--dd-wa-verde-texto);font-weight:600;white-space:nowrap}`,
   `${R} [data-dd-wa-consulta]::before{content:"•";margin-inline-end:4px;color:var(--dd-wa-texto2);font-weight:400}`,
@@ -545,6 +547,9 @@ const MODO_JS = String.raw`(function(){
 
   // ── MÍDIA da aparência «WhatsApp Web»: cartão na tela do contato, visor e galeria. O código mora em chatwoot-aparencia-midia.ts; só leitura (um GET de anexos) ──
   __MIDIA__
+  // ── TEMA ESCURO da aparência «WhatsApp Web»: a chave Claro | Escuro no menu do perfil. O código mora em chatwoot-aparencia-tema.ts; só guarda a escolha neste navegador ──
+  __TEMA__
+
   // ── PESQUISA NA CONVERSA da aparência «WhatsApp Web»: lupa, pílula e destaque. O código mora em chatwoot-aparencia-pesquisa.ts; só lê o texto já na tela ──
   __PESQUISA__
   function garantirEstilo(){
@@ -1905,8 +1910,12 @@ const MODO_JS = String.raw`(function(){
         for (var k = 0; k < r.style.length; k++) { var n = r.style[k]; if (n.indexOf('--') === 0 && !nomes[n]) { nomes[n] = 1; lista.push(n); } }
       }
     }
-    var cs = getComputedStyle(document.documentElement);
-    return lista.map(function(n){ return [n, cs.getPropertyValue(n)]; });
+    // as variáveis CLARAS: se o tema escuro nosso pôs a classe «dark» no <html>, ela sai só durante a leitura (senão o «claro» gravado seria o escuro)
+    var h = document.documentElement, nossa = h.hasAttribute('data-wap-escuro') && h.classList.contains('dark');
+    if (nossa) h.classList.remove('dark');
+    var cs = getComputedStyle(h), vs = lista.map(function(n){ return [n, cs.getPropertyValue(n)]; });
+    if (nossa) h.classList.add('dark');
+    return vs;
   }
   function garantirClaro(){
     if (claroOk || claroTentou >= 5) return;
@@ -2170,7 +2179,9 @@ const MODO_JS = String.raw`(function(){
     desfazerApp();
     if (l3Ativo) { l3Ativo = false; limparLote3(); }
     if (mdAtivo) { mdAtivo = false; limparMidia(); }
+    if (tmAtivo) { tmAtivo = false; limparTema(); }
     if (psAtivo) { psAtivo = false; limparPesquisa(); }
+
     var cs2 = document.querySelectorAll('[' + WAP_BT + '],[' + WAP_CT + ']'); for (var w = 0; w < cs2.length; w++) if (cs2[w].parentNode) cs2[w].parentNode.removeChild(cs2[w]);
   }
   // o item «Aparência» do menu do perfil: [Atual | WhatsApp Web]; o clique grava a escolha e aplica na hora SEM fechar o menu
@@ -2300,8 +2311,9 @@ const MODO_JS = String.raw`(function(){
       try { instalarApp(); } catch (e) {}
       try { atualizarLote3(); } catch (e) {}
       try { atualizarMidia(); } catch (e) {}
+      try { atualizarTema(); } catch (e) {}
       try { atualizarPesquisa(); } catch (e) {}
-    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (psAtivo) { psAtivo = false; limparPesquisa(); } } catch (e) {} }
+    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (tmAtivo) { tmAtivo = false; limparTema(); } } catch (e) {} try { if (psAtivo) { psAtivo = false; limparPesquisa(); } } catch (e) {} }
     estava = on;
   }
   try {
@@ -2329,5 +2341,6 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PESQUISA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__AGENTE__').join(seguro(agente));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__AGENTE__').join(seguro(agente));
+
 }
