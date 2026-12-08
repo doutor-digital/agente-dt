@@ -3781,3 +3781,28 @@ model ChatwootPresencaEpisodio {
   @@index([slug, passou30Em])
   @@map("chatwoot_presenca_episodio")
 }
+
+// ---------------------------------------------------------------------------
+// Histórico ANTIGO do paciente (08/12/2026): as mensagens de ANTES do CRM novo (Chatwoot «Doutor Digital Atende»), vindas do WhatsApp da clínica (Kapso, history_sync),
+// da Sofia (banco do agente) e, quando o token chegar, do Kommo. SÓ LEITURA para a tela: a conversa do CRM mostra isto acima das mensagens nativas e NUNCA cria mensagem no
+// Chatwoot (message_created dispara webhook e automação). Chave do paciente = o telefone normalizado (`fone_chave`, ver chatwoot-historico-antigo.ts), dentro da conta do Chatwoot.
+// Sem FK de propósito: guarda a conta do Chatwoot e o slug da unidade. Idempotente: (conta, fonte, id_externo) é único.
+// ---------------------------------------------------------------------------
+model ChatwootHistoricoAntigo {
+  id          String   @id @default(cuid())
+  contaId     Int      @map("conta_id")
+  unidade     String
+  foneChave   String   @map("fone_chave")
+  fonte       String // kommo | kapso | sofia
+  idExterno   String   @map("id_externo")
+  enviadaEm   DateTime @map("enviada_em")
+  autor       String // paciente | equipe | sofia
+  tipo        String // texto | audio | arquivo
+  texto       String?
+  detalhe     String? // a origem fina (kapso: history_sync | business_app | cloud_api)
+  importadaEm DateTime @default(now()) @map("importada_em")
+
+  @@unique([contaId, fonte, idExterno])
+  @@index([contaId, foneChave, enviadaEm])
+  @@map("chatwoot_historico_antigo")
+}
