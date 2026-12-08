@@ -294,6 +294,7 @@ ${P} [data-wap-sofia]:is([data-m=calada],[data-m=pausada]) .ic{background:#fff1d
 ${P} [data-wap-sofia] .ic:hover{filter:brightness(.96)!important}
 ${P} [data-wap-sofia][data-fixo]{flex:0 1 auto;min-width:0;max-width:100%}
 ${P} [data-wap-sofia][data-fixo] .st{min-width:0;overflow:hidden;text-overflow:ellipsis}
+${P} [data-wap-sofia][data-fixo] ~ span:not([data-wap-sofia]){flex:0 20 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* mensagem que não saiu: «Não enviada» em vermelho no lugar do reloginho (o «!» vermelho do lado já existe) */
 ${P} [data-dd-nao-saiu][data-dd-nao-saiu] :is(.left-bubble,.right-bubble) > div.text-xs [class*=i-lucide-clock]{display:none!important}
 ${P} [data-dd-nao-saiu] :is(.left-bubble,.right-bubble) > div.text-xs::after{content:"Não enviada";color:#d92d20;font:600 12px/1 "Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif;margin-left:2px}
