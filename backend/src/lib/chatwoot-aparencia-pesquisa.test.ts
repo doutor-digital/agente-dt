@@ -306,3 +306,12 @@ test('PESQUISA DOM — <br> dentro do balão vale como espaço: «olá<br>mundo�
   const b = c.abrir(); c.digitar('ola mundo'); assert.equal(b.querySelector('small')!.textContent, '1 de 1', 'a quebra de linha é um espaço');
   c.digitar('olamundo'); assert.equal(b.querySelector('small')!.textContent, 'nada', 'sem o <br> virar espaço, as duas palavras não se colam');
 });
+
+test('PESQUISA DOM — abrir a pesquisa logo depois de trocar de conversa (antes do laço de 1 s passar) NÃO a fecha na passada seguinte; trocar de conversa de novo fecha', () => {
+  const c = cena({ textos: [['olá']] }); c.passar();
+  (c.ctx.location as { pathname: string }).pathname = '/app/accounts/1/conversations/6'; // trocou de conversa e abriu a pesquisa antes do laço perceber
+  const lupa = c.lupa()!; lupa.click(); const b = c.barra()!; c.digitar('ol'); assert.ok(b); // a lupa já estava na tela: o clique abre SEM o laço ter visto a troca
+  c.passar(); assert.ok(c.barra(), 'a pesquisa recém-aberta segue aberta'); assert.equal(b.querySelector('small')!.textContent, '1 de 1');
+  (c.ctx.location as { pathname: string }).pathname = '/app/accounts/1/conversations/7'; c.passar();
+  assert.equal(c.barra(), null, 'outra troca de conversa fecha');
+});

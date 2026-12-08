@@ -260,7 +260,7 @@ const BOTAO_JS = String.raw`(function(){
   }
 
   // ── atalhos com NOME na caixa de resposta (João, 13/11/2026: "pras meninas saberem e clicarem, sem quebrar o front") ──
-  // Só acionam o que o Chatwoot já tem: «⚡ Mensagens prontas» digita "/" no editor (abre a lista nativa de respostas prontas, com
+  // Só acionam o que o Chatwoot já tem: «Respostas prontas» digita "/" no editor (abre a lista nativa de respostas prontas, com
   // busca e troca de {{contact.first_name}}); «📋 Modelos do WhatsApp» clica no botão nativo de modelos. Regras (revisão do sênior):
   //  - nunca empurra o «Enviar»: mede a sobra da linha a cada segundo — com nome se couber, só o ícone se não, e some se nem isso;
   //  - «⚡» só em «Responder» com o editor livre (nota privada não tem resposta pronta; janela de 24 h fechada não tem editor);
@@ -322,7 +322,14 @@ const BOTAO_JS = String.raw`(function(){
   }
   function botaoAtalho(icone, rotulo, titulo){
     var b = document.createElement('button'); b.type = 'button'; b.title = titulo; b.setAttribute('aria-label', rotulo);
-    var i = document.createElement('span'); i.textContent = icone; i.setAttribute('aria-hidden', 'true');
+    var i = document.createElement('span'); i.setAttribute('aria-hidden', 'true');
+    if (icone === 'raio') {
+      // raio: Phosphor Icons 2.1.1 (lightning, fill), licença MIT, path embutido, ouro #e8a400
+      var NS = 'http://www.w3.org/2000/svg', sv = document.createElementNS(NS, 'svg'), pt = document.createElementNS(NS, 'path');
+      sv.setAttribute('viewBox', '0 0 256 256'); sv.setAttribute('width', '16'); sv.setAttribute('height', '16'); sv.setAttribute('fill', '#e8a400'); sv.setAttribute('aria-hidden', 'true');
+      pt.setAttribute('d', 'M213.85,125.46l-112,120a8,8,0,0,1-13.69-7l14.66-73.33L45.19,143.49a8,8,0,0,1-3-13l112-120a8,8,0,0,1,13.69,7L153.18,90.9l57.63,21.61a8,8,0,0,1,3,12.95Z');
+      sv.appendChild(pt); i.appendChild(sv); i.style.display = 'inline-flex';
+    } else i.textContent = icone;
     var t = document.createElement('span'); t.className = 'r'; t.textContent = rotulo;
     b.appendChild(i); b.appendChild(t); return b;
   }
@@ -347,7 +354,7 @@ const BOTAO_JS = String.raw`(function(){
       if (!box) {
         estiloAtalhos();
         box = document.createElement('span'); box.setAttribute('data-dd-atalhos', '1');
-        var pr = botaoAtalho('⚡', 'Mensagens prontas', 'Abre as respostas prontas da clínica (o mesmo que digitar /)');
+        var pr = botaoAtalho('raio', 'Respostas prontas', 'Abre as respostas prontas da clínica (o mesmo que digitar /)');
         var mo = botaoAtalho('📋', 'Modelos do WhatsApp', 'Modelos aprovados pela Meta — para quando o paciente não fala há mais de 24 h');
         pr.setAttribute('data-dd-prontas', '1'); mo.setAttribute('data-dd-modelos', '1');
         pr.onclick = function(){ abrirProntas(wrap); };
@@ -515,7 +522,7 @@ const LEMBRETE = {
 
 export function assistenteJs(env: NodeJS.ProcessEnv = process.env): string {
   const lembrete = String(env.CHATWOOT_RESOLVER_OBRIGATORIO ?? '').trim().toLowerCase() === 'lembrete';
-  // CHATWOOT_ATALHOS=0 desliga os atalhos «⚡ Mensagens prontas» / «📋 Modelos do WhatsApp» sem novo deploy de código
+  // CHATWOOT_ATALHOS=0 desliga os atalhos «Respostas prontas» / «📋 Modelos do WhatsApp» sem novo deploy de código
   return BOTAO_JS.split('__ATALHOS__').join(String(env.CHATWOOT_ATALHOS !== '0'))
     // CHATWOOT_RESOLVER_OBRIGATORIO=0 desliga a janela de campos obrigatórios ao «Resolver»
     .split('__OBRIGATORIOS__').join(String(env.CHATWOOT_RESOLVER_OBRIGATORIO !== '0'))

@@ -141,6 +141,7 @@ export const GLUE_PESQUISA_JS = String.raw`
   function psAbrePesquisa(){
     var wrap = document.querySelector('.conversation-details-wrap'); if (!wrap) return;
     if (!document.querySelector('[data-wap-pesq]')) pq.foco = document.activeElement || null;
+    pq.conv = psConvId(); // a conversa de quem abriu: o laço de 1 s não fecha a pesquisa recém-aberta só porque ainda não tinha visto a troca de conversa
     // no celular a tela do contato cobre a conversa: o «x» dela (pelo ícone, não pelo texto, que muda de idioma) a fecha. O Chatwoot grava essa preferência do painel no perfil de quem usa
     var f = document.querySelector('section > div.max-w-sm.fixed .h-12.border-b button:has(.i-lucide-x)'); if (f && !desktop() && f.click) f.click();
     var bar = wrap.querySelector('[data-wap-pesq]');

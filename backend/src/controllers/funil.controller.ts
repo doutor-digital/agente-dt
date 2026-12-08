@@ -1800,7 +1800,7 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const modelo = modeloPreenchidoJs(agente);
   // o botão «Pausar a Sofia» na conversa: pausa/devolve pelos mesmos endpoints do painel da assistente; só visual até o clique; ligado por padrão (CHATWOOT_BOTAO_PAUSAR=0 desliga)
   const pausar = botaoPausarJs(origem);
-  // o histórico antigo do paciente (mensagens de antes do CRM novo) acima das mensagens da conversa: só lê, com o login de quem abriu; ligado por padrão (CHATWOOT_HISTORICO_ANTIGO=0 desliga)
+  // o histórico antigo do paciente (mensagens de antes do CRM novo) acima das mensagens da conversa: só lê, com o login de quem abriu; DESLIGADO por padrão (só CHATWOOT_HISTORICO_ANTIGO=1 liga)
   const historico = historicoAntigoJs(origem);
   // a barra lateral por papel (Hoje no topo; a atendente com a barra enxuta e o contador na pasta «A Sofia passou para mim»): só visual, só lê; vazia sem CHATWOOT_BARRA_POR_PAPEL=1
   // (por último: o teste dela exige que o bloco da barra seja o fim do arquivo)
