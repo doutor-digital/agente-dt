@@ -292,6 +292,8 @@ ${P} [data-wap-sofia] .ic{width:24px!important;height:24px!important;margin-left
 ${P} [data-wap-sofia][data-fixo] .ic{display:none!important}
 ${P} [data-wap-sofia]:is([data-m=calada],[data-m=pausada]) .ic{background:#fff1d6 ${play} no-repeat 55% center/11px 11px!important}
 ${P} [data-wap-sofia] .ic:hover{filter:brightness(.96)!important}
+${P} [data-wap-sofia][data-fixo]{flex:0 1 auto;min-width:0;max-width:100%}
+${P} [data-wap-sofia][data-fixo] .st{min-width:0;overflow:hidden;text-overflow:ellipsis}
 ${P} [data-wap-sofia] .ic:focus-visible{outline:2px solid var(--wa-verde-esc);outline-offset:2px}
 ${P} [data-wap-cab] > div:first-child > div.flex-col > div:nth-child(2) > div:has(> span > [class*="i-woot"]){display:none!important}
 ${P} [data-wap-cab] > div:first-child > div.flex-col > div:nth-child(2) > [data-wap-sofia] ~ span:not([data-wap-sofia]){color:#667781!important;font-size:13px!important}
