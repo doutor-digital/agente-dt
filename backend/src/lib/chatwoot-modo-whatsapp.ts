@@ -1904,8 +1904,12 @@ const MODO_JS = String.raw`(function(){
         for (var k = 0; k < r.style.length; k++) { var n = r.style[k]; if (n.indexOf('--') === 0 && !nomes[n]) { nomes[n] = 1; lista.push(n); } }
       }
     }
-    var cs = getComputedStyle(document.documentElement);
-    return lista.map(function(n){ return [n, cs.getPropertyValue(n)]; });
+    // as variáveis CLARAS: se o tema escuro nosso pôs a classe «dark» no <html>, ela sai só durante a leitura (senão o «claro» gravado seria o escuro)
+    var h = document.documentElement, nossa = h.hasAttribute('data-wap-escuro') && h.classList.contains('dark');
+    if (nossa) h.classList.remove('dark');
+    var cs = getComputedStyle(h), vs = lista.map(function(n){ return [n, cs.getPropertyValue(n)]; });
+    if (nossa) h.classList.add('dark');
+    return vs;
   }
   function garantirClaro(){
     if (claroOk || claroTentou >= 5) return;
