@@ -40,7 +40,9 @@ group by 1,2,3 order by 4 desc;
 -- 4) CADA «seguraria» do seco cruzado com «o turno seguinte entregou em até 10 min?».
 --    Turno seguinte = o próximo trace do MESMO cartão (unit_id pode ser nulo: compara com `is not distinct from`).
 --    entregou_10min = false  => com a chave ligada o paciente ficaria sem resposta (é o número que decide se dá para ligar).
---    prox_status/prox_decisao separam «a equipe assumiu / a Sofia pausou» (prox_pulado) de «a Sofia calou».
+--    «Turno seguinte» ignora o trace vazio de mensagem JUNTADA ao turno (`ia_decision` = `__coalesced_into__:…`): ele não é um turno que responde.
+--    prox_pulado lê o `ia_decision` do turno seguinte (marcas `__paused…__`, `__out_of_hours__`, `__stage_…__`, `__abandoned_by_restart__`…: todas começam com `__`),
+--    não o título dos passos. prox_status/prox_decisao separam «a equipe assumiu / a Sofia pausou» (prox_pulado) de «a Sofia calou».
 --    O «próximo trace» do cartão pode ser outro tipo de execução (régua, cutucada): por isso `qualquer_entrega_10min` olha QUALQUER resposta entregue
 --    ao cartão no período, sem depender de qual trace foi (o número mais seguro para decidir; a diferença entre os dois mostra o viés).
 with sg as (
@@ -50,11 +52,13 @@ with sg as (
   where s.created_at>=now() at time zone 'utc' - interval '7 days'
     and s.title like '🧪 resposta-atropelada-no-envio%seguraria%'
 ), seg as (
-  select sg.*, n.id prox_trace, n.created_at prox_em, n.status prox_status, left(n.ia_decision::text, 80) prox_decisao
+  select sg.*, n.id prox_trace, n.created_at prox_em, n.status prox_status, left(n.ia_decision #>> '{}', 80) prox_decisao,
+         starts_with(coalesce(n.ia_decision #>> '{}',''), '__') prox_pulado
   from sg left join lateral (
     select t2.id, t2.created_at, t2.status, t2.ia_decision
     from execution_traces t2
     where t2.lead_id = sg.lead_id and t2.unit_id is not distinct from sg.unit_id and t2.id <> sg.trace_id and t2.created_at > sg.trace_em
+      and not starts_with(coalesce(t2.ia_decision #>> '{}',''), '__coalesced_into__')
     order by t2.created_at limit 1
   ) n on true
 )
@@ -64,7 +68,7 @@ select (select slug from units where id=seg.unit_id) slug, seg.lead_id, seg.segu
  exists (select 1 from execution_steps e where e.trace_id=seg.prox_trace
           and ((e.title like 'Resposta entregue ao paciente via%' and strpos(e.title,'lead_note')=0) or e.title like '🔊 Resposta enviada em áudio%')
           and e.created_at < seg.seguraria_em + interval '10 minutes') entregou_10min,
- exists (select 1 from execution_steps e where e.trace_id=seg.prox_trace and (e.title ilike '%pulad%' or e.title ilike '%pausad%')) prox_pulado,
+ seg.prox_pulado,
  exists (select 1 from execution_steps e join execution_traces t3 on t3.id=e.trace_id
           where t3.lead_id=seg.lead_id and t3.unit_id is not distinct from seg.unit_id
             and ((e.title like 'Resposta entregue ao paciente via%' and strpos(e.title,'lead_note')=0) or e.title like '🔊 Resposta enviada em áudio%')
@@ -78,10 +82,11 @@ with sg as (
   where s.created_at>=now() at time zone 'utc' - interval '7 days'
     and s.title like '🧪 resposta-atropelada-no-envio%seguraria%'
 ), seg as (
-  select sg.*, n.id prox_trace
+  select sg.*, n.id prox_trace, starts_with(coalesce(n.ia_decision #>> '{}',''), '__') prox_pulado
   from sg left join lateral (
-    select t2.id from execution_traces t2
+    select t2.id, t2.ia_decision from execution_traces t2
     where t2.lead_id = sg.lead_id and t2.unit_id is not distinct from sg.unit_id and t2.id <> sg.trace_id and t2.created_at > sg.trace_em
+      and not starts_with(coalesce(t2.ia_decision #>> '{}',''), '__coalesced_into__')
     order by t2.created_at limit 1
   ) n on true
 ), r as (
@@ -89,7 +94,7 @@ with sg as (
    exists (select 1 from execution_steps e where e.trace_id=seg.prox_trace
             and ((e.title like 'Resposta entregue ao paciente via%' and strpos(e.title,'lead_note')=0) or e.title like '🔊 Resposta enviada em áudio%')
             and e.created_at < seg.seguraria_em + interval '10 minutes') entregou,
-   exists (select 1 from execution_steps e where e.trace_id=seg.prox_trace and (e.title ilike '%pulad%' or e.title ilike '%pausad%')) pulado,
+   seg.prox_pulado pulado,
    exists (select 1 from execution_steps e join execution_traces t3 on t3.id=e.trace_id
             where t3.lead_id=seg.lead_id and t3.unit_id is not distinct from seg.unit_id
               and ((e.title like 'Resposta entregue ao paciente via%' and strpos(e.title,'lead_note')=0) or e.title like '🔊 Resposta enviada em áudio%')

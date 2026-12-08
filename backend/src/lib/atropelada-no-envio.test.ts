@@ -28,6 +28,7 @@ import { automacaoPorId, verificarCatalogo } from './automacoes.js';
 import { _limparReplyGap, devolverReplyGap, enforceReplyGap } from './reply-gate.js';
 import { SO_NO_KOMMO } from './robos-automacoes.js';
 import { ESPERA_MS, SWEEP_MS } from './sem-resposta-worker.js';
+import { _esquecerOBancoParaTeste, _semearParaTeste } from './automacoes-estado.js';
 
 const unit = { id: 'u1', slug: 'doutor-hernia-teste', kommoSubdomain: 'testedoutorhernia' };
 const INICIO = 1_000_000;
@@ -648,4 +649,27 @@ test('a 2ª conferência do turno (depois do áudio) não zera nem soma a contag
   const passos: Array<{ title: string; payload?: unknown }> = [];
   await conferencia({ estado: 'seco', passos }); // o turno seguinte
   assert.equal((passos[0].payload as { seguidasAntes: number }).seguidasAntes, 1);
+});
+
+test('alerta «paciente sem resposta» em SECO não conta como rede de segurança (caso de Caxias): a chave ligada NÃO segura; só o alerta LIGADO vale', async () => {
+  const caxias = { ...unit, slug: 'doutor-hernia-caxias' };
+  try {
+    // o alerta só «decide e anota» no seco: não avisa ninguém, então não protege a resposta segurada
+    _semearParaTeste([{ slug: caxias.slug, automacao: 'alerta-sem-resposta', estado: 'seco' }]);
+    const seco: Array<{ title: string; payload?: unknown }> = [];
+    // sem injetar `redeDeSeguranca`: é o estado real do alerta que decide
+    assert.equal(await conferencia({ unit: caxias, redeDeSeguranca: undefined, passos: seco }), false);
+    assert.equal((seco[0].payload as { motivo: string }).motivo, 'sem_rede_de_seguranca');
+    assert.equal(consumirNaoEntregueDetalhe(unit.id, 777), null, 'nada ficou preso');
+
+    // controle: com o alerta LIGADO a mesma conferência segura
+    _semearParaTeste([{ slug: caxias.slug, automacao: 'alerta-sem-resposta', estado: 'ligado' }]);
+    assert.equal(await conferencia({ unit: caxias, redeDeSeguranca: undefined }), true);
+
+    // e desligado também não conta
+    _semearParaTeste([{ slug: caxias.slug, automacao: 'alerta-sem-resposta', estado: 'desligado' }]);
+    assert.equal(await conferencia({ unit: caxias, redeDeSeguranca: undefined }), false);
+  } finally {
+    _esquecerOBancoParaTeste();
+  }
 });
