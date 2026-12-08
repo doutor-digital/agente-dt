@@ -412,6 +412,8 @@ const ROTAS_DO_BOTAO: Readonly<Record<string, readonly string[]>> = {
   '/api/public/assistente/pausa': ['GET', 'POST'],
   '/api/public/assistente/avaliar': ['POST'],
   '/api/public/assistente/modelo-preenchido': ['POST'],
+  // o histórico antigo do paciente acima das mensagens da conversa (só leitura, com o login de quem abriu a conversa)
+  '/api/public/historico/conversa': ['GET'],
 };
 
 /**

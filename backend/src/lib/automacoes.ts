@@ -2000,6 +2000,22 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-um-cerebro.ts',
     soNasUnidades: ['doutor-hernia-parauapebas'],
   },
+  // ── SINAIS DE ERRO E REVISÃO DIÁRIA (piloto Parauapebas) ────────────────────────────────────
+  {
+    id: 'chatwoot-sinais-de-erro',
+    chave: 'CHATWOOT_SINAIS_SLUGS',
+    nome: 'Sinais de erro e revisão diária das mensagens automáticas (Chatwoot)',
+    oQueFaz:
+      'Todo dia às 7h de Belém lê as conversas das últimas 48 h e faz duas coisas SÓ DE LEITURA: (1) registra os «sinais do paciente» — quando ele responde a uma mensagem automática com «já fui», «já marquei», «quem é?», «não marquei nada», «parem»…; (2) passa uma amostra (até 60) das mensagens automáticas de ontem por um juiz (modelo) que marca o que está fora de contexto, com data/hora/valor que não bate, repetido ou com tom errado. Tudo fica no banco e na tela de revisão, com o link da conversa no CRM.',
+    pegadinha:
+      'NASCE DESLIGADA e SÓ EXISTE NA PARAUAPEBAS. Nunca escreve em conversa, cartão, etiqueta nem etapa e NUNCA fala com paciente, clínica ou grupo. «Seco» = lê, julga e grava na tela, sem zap. «Ligado» manda o resumo ao WhatsApp do JOÃO (e só dele), mas só se `REVISAO_DIARIA_WHATSAPP=ligado` E o Joaoof estiver ligado com `JOAOOF_WHATSAPP` — duas chaves a mais de propósito: ligar a revisão não liga o zap. Cada dia gasta até 60 chamadas do modelo.',
+    risco: 'comportamento',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/revisao-diaria-worker.ts',
+    soNasUnidades: ['doutor-hernia-parauapebas'],
+  },
   {
     id: 'extensao-whatsapp',
     chave: 'EXTENSAO_WHATSAPP_SLUGS',
