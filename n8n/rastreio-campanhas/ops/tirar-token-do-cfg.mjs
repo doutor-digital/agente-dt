@@ -14,7 +14,8 @@
  * (`$env.META_ADS_TOKEN_<UNIDADE> || $env.META_ADS_TOKEN || ''`) é lida do próprio Config da unidade: nunca se inventa token de outra.
  *
  * É patch sobre a EXPORTAÇÃO VIVA, como o reserva-ads.mjs. NÃO regerar fluxo com build-unidades.mjs: o gerador tem o «Avaliar busca» antigo.
- * Idempotente. Ordem com o reserva-ads.mjs: tanto faz; se o de reserva for aplicado DEPOIS, rode este de novo.
+ * Idempotente. Ordem com o reserva-ads.mjs: tanto faz (o reserva-ads aceita o Config já limpo); se o de reserva for aplicado DEPOIS deste,
+ * o nó de reserva volta a ler `cfg.tokenAds` (vazio): rode este de novo para ele ler o $env.
  *
  * Uso (só arquivos locais; nada vai ao n8n sem --put, e quem aplica é o João):
  *   node tirar-token-do-cfg.mjs --entrada <pasta com os JSON exportados> --saida <pasta> [--so <id>] [--put [--incluir-parados]]
@@ -35,15 +36,21 @@ export const NO_GRAPH = 'Resolver anuncio (Graph API)';
 export const NO_LOG_FALHA = 'Log — falha na Kommo';
 
 /**
- * Nome de chave que o log de falha NÃO grava. Ancorado: pega `token`, `tokenAds`, `access_token`, `authorization`, `apiKey`, `secret`,
- * `password`, `senha`, e `*_token`/`*_secret`/`token_*`; NÃO pega palavras comuns que só contêm o trecho («secretaria», «tokenizer»).
+ * Nome de chave que o log de falha NÃO grava: `token`, `tokenAds`, `access_token`, `authorization`, `apiKey`/`x-api-key`, `secret`, `password`, `senha`,
+ * `kommoToken`/`webhookSecret` (sufixo), `*_token`, `token_*`; NÃO pega palavras comuns que só contêm o trecho no meio («secretaria», «tokenizer»).
  * Fica como texto porque vai dentro da expressão do n8n.
  */
-export const REGEX_SEGREDO = '/^(token|tokenads|accesstoken|access_token|authorization|api_?key|secret|clientsecret|appsecret|password|senha)$|(^|_)(token|secret)(_|$)/i';
-export const REPLACER_SEM_SEGREDO = `(k, v) => (${REGEX_SEGREDO}.test(k) ? undefined : v)`;
+export const REGEX_SEGREDO = '/^(token|tokenads|accesstoken|access_token|authorization|api[-_]?key|secret|clientsecret|appsecret|password|senha)$|(^|_|-)(token|secret)(_|-|$)|(token|secret|api[-_]?key)$/i';
+/** Segunda camada: valor com cara de token da Meta («EAA...») sai do texto mesmo que a chave tenha outro nome (ex.: URL de erro com access_token=). */
+export const REPLACER_SEM_SEGREDO = `(k, v) => (${REGEX_SEGREDO}.test(k) ? undefined : (typeof v === 'string' ? v.replace(/EAA[A-Za-z0-9]{20,}/g, '[token]') : v))`;
 
 const EXPR_TOKEN = /^(\$env\.META_ADS_TOKEN_[A-Z0-9_]+ \|\| )?\$env\.META_ADS_TOKEN \|\| ''$/;
 const LINHA_TOKEN = /^[ \t]*tokenAds: (.+),[ \t]*$/m;
+/** O comentário que acompanha a linha em todos os fluxos medidos em 08/12; sai junto (não vira comentário solto). */
+const COMENTARIO_ANTIGO = `  // Token de leitura de Ads (ads_read + business_management). Sem ele o nó do
+  // Graph responde erro e a atribuicao fica so com o id do anuncio — foi o que
+  // aconteceu por 712 execucoes, com a credencial apagada e ninguem vendo.
+`;
 
 function no(wf, nome) {
   const n = wf.nodes.find((x) => x.name === nome);
@@ -85,7 +92,10 @@ export function semTokenNoCfg(wf) {
   }
 
   // 2) Config: tokenAds sai do cfg
-  config.parameters.jsCode = config.parameters.jsCode.replace(LINHA_TOKEN, () => '  // tokenAds NÃO fica no cfg: o cfg viaja em todo item e é gravado no histórico de execuções do n8n. O nó do Graph lê o $env direto.');
+  if (linha) {
+    const semComentario = config.parameters.jsCode.replace(COMENTARIO_ANTIGO + linha[0], () => linha[0]);
+    config.parameters.jsCode = semComentario.replace(LINHA_TOKEN, () => '  // tokenAds NÃO fica no cfg: o cfg viaja em todo item e é gravado no histórico de execuções do n8n. O nó do Graph lê o $env direto.');
+  }
   // 3) Graph e qualquer outro nó que lia cfg.tokenAds passam a ler o $env
   pToken.value = `={{ ${expr} }}`;
   for (const n of novo.nodes) {
@@ -126,6 +136,8 @@ async function principal(argv) {
     vistos.add(original.id);
   }
   if (so && !vistos.has(so)) throw new Error(`--so ${so}: esse fluxo não está na pasta de entrada`);
+  const faltam = so ? [] : Object.entries(FLUXOS_PERMITIDOS).filter(([id]) => !vistos.has(id)).map(([, n]) => n);
+  if (faltam.length) console.log(`aviso: ${faltam.length} dos 21 não estão na entrada (${faltam.join(', ')}) — esses continuam com o token no histórico`);
   const fluxos = lidos.filter(({ original }) => !so || original.id === so).map(({ arquivo, original }) => ({ arquivo, original, novo: semTokenNoCfg(original) }));
   if (argv.includes('--incluir-parados') && !argv.includes('--put')) throw new Error('--incluir-parados só faz sentido com --put');
   if (argv.includes('--put') && !fluxos.length) throw new Error('--put com a pasta de entrada vazia: exporte os fluxos antes. Nada foi aplicado.');

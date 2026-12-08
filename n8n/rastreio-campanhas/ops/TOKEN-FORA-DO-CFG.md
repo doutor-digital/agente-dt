@@ -20,14 +20,14 @@ Log — falha na Kommo   -  JSON.stringify($json)
                        +  JSON.stringify($json, (k, v) => (/^(token|tokenads|...)$|(^|_)(token|secret)(_|$)/i.test(k) ? undefined : v))
 ```
 
-Sem quebrar: o valor que o Graph recebe é o mesmo de antes (teste avalia as duas expressões com o mesmo `$env`). O que ficou **fora**: `cfg.alertaUrl` (URL de webhook de alerta) continua no `cfg`.
+Sem quebrar: o valor que o Graph recebe é o mesmo de antes (teste avalia as duas expressões com o mesmo `$env`). O token também sai do texto do log por valor (`EAA…` vira `[token]`). Medido: 0 de 241 execuções do Imperatriz têm `access_token=` na URL, então o Graph não vaza o token pela URL de erro. O que ficou **fora**: `cfg.alertaUrl` (URL de webhook de alerta) continua no `cfg`.
 
 ## O que o João precisa fazer (nada disso foi feito)
 1. Exportar os 21 fluxos com `GET $N8N_API_URL/workflows/<id>` para uma pasta só (precisa de `updatedAt`; é o backup/rollback). **Não use `ops/unidades/*.json` nem `build-unidades.mjs`: têm o «Avaliar busca» antigo e desfariam o conserto de 25/11.**
 2. Gerar sem enviar: `node n8n/rastreio-campanhas/ops/tirar-token-do-cfg.mjs --entrada ~/rastreio-exp --saida ~/rastreio-sem-token`.
-3. Aplicar **fluxo por fluxo**: `--so 4T4HALkkLJtcNAY1 --put` (Imperatriz) → provar → o resto. Petrópolis, Timbó e Taubaté estão PARADOS: só com `--put --incluir-parados` (ou à mão), conferindo as inscrições do app na Meta antes e depois. Se o `reserva-ads.mjs` for aplicado depois deste, rode este de novo.
+3. Aplicar **fluxo por fluxo**: `--so 4T4HALkkLJtcNAY1 --put` (Imperatriz) → provar → o resto. Petrópolis, Timbó e Taubaté estão PARADOS: só com `--put --incluir-parados` (ou à mão), conferindo as inscrições do app na Meta antes e depois. O `reserva-ads.mjs` aceita o fluxo já limpo; se ele for aplicado DEPOIS deste, rode este de novo (o nó de reserva volta a ler `cfg.tokenAds`).
 4. Provar: no 1º evento depois do PUT, `select count(*) from execution_data d join execution_entity e on e.id=d."executionId" where e."workflowId"='<id>' and e."startedAt">'<hora do PUT>' and d.data ~ 'EAA[A-Za-z0-9]{40,}'` (banco `n8n_queue`) deve dar 0, e o nome da campanha continua chegando em `ctwa_logs`.
-5. **Girar o token do Trauma na Meta** (ficou em texto puro em `ctwa_logs`) e, por prudência, os que estiveram no histórico de execuções (os 17 fluxos acima): o histórico antigo só some em até 14 dias, a menos que o João apague as execuções (decisão dele).
+5. **Girar o token do Trauma na Meta é OBRIGATÓRIO** (texto puro em `ctwa_logs`, e o SQL não limpa backup nem WAL) e, por prudência, os que estiveram no histórico de execuções (os 17 fluxos acima): o histórico antigo só some em até 14 dias, a menos que o João apague as execuções (decisão dele).
 6. Rodar `limpar-token-do-log.sql` (contagem antes = 1, depois = 0; aborta se achar mais de 5): `docker exec -i $(docker ps --format "{{.Names}}" | grep ^postgres_postgres) psql -U postgres -d n8n_rastreio -v ON_ERROR_STOP=1 < limpar-token-do-log.sql`.
 
 Teste: `node --test 'n8n/rastreio-campanhas/ops/test-*.mjs'` (Node 22).

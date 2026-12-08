@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { semTokenNoCfg, FLUXOS_PERMITIDOS, NO_GRAPH, NO_LOG_FALHA, REGEX_SEGREDO } from './tirar-token-do-cfg.mjs';
-import { CODIGO_RESERVA, NO_RESERVA } from './reserva-ads.mjs';
+import { CODIGO_RESERVA, NO_RESERVA, aplicarReservaAds } from './reserva-ads.mjs';
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const viva = JSON.parse(readFileSync(resolve(aqui, 'fixtures/imperatriz-3-nos-viva.json'), 'utf8'));
@@ -67,8 +67,8 @@ test('log de falha: o item que falhou carrega o cfg, e o token NÃO vai ao ctwa_
 
 test('o regex pega nomes de segredo e NÃO pega palavras comuns', () => {
   const re = new Function(`return ${REGEX_SEGREDO}`)();
-  for (const k of ['token', 'tokenAds', 'access_token', 'accessToken', 'Authorization', 'apiKey', 'api_key', 'secret', 'META_ADS_TOKEN_TRAUMA', 'kommo_secret', 'password', 'senha']) assert.ok(re.test(k), k);
-  for (const k of ['secretaria', 'tokenizer', 'campanha', 'cfg', 'leadId', 'segredoDeJustica', 'Secretario']) assert.ok(!re.test(k), k);
+  for (const k of ['token', 'tokenAds', 'access_token', 'accessToken', 'Authorization', 'apiKey', 'api_key', 'secret', 'META_ADS_TOKEN_TRAUMA', 'kommo_secret', 'password', 'senha', 'kommoToken', 'refreshToken', 'webhookSecret', 'x-api-key', 'x-token-meta']) assert.ok(re.test(k), k);
+  for (const k of ['secretaria', 'tokenizer', 'campanha', 'cfg', 'leadId', 'segredoDeJustica', 'Secretario', 'secretaria_municipal']) assert.ok(!re.test(k), k);
 });
 
 test('é idempotente e não toca em nenhum outro nó', () => {
@@ -115,4 +115,30 @@ test('CLI: gera só o fluxo de --so; recusa id fora da lista e pasta igual', () 
   assert.throws(() => cli('--entrada', entrada, '--saida', resolve(raiz, 'x'), '--so', 'naoExiste'), (e) => /não é um dos 21/.test(String(e.stderr)));
   assert.throws(() => cli('--entrada', entrada, '--saida', entrada), (e) => /DIFERENTES/.test(String(e.stderr)));
   assert.throws(() => cli('--entrada', entrada, '--saida', resolve(raiz, 'y'), '--so=4T4HALkkLJtcNAY1'), (e) => /argumento desconhecido/.test(String(e.stderr)));
+});
+
+test('valor com cara de token da Meta sai do texto mesmo com chave de outro nome (URL de erro com access_token=)', () => {
+  const dolar = () => ({ first: () => ({ json: { wamid: 'w', telefone: 't', leadId: 1 } }) });
+  const TOKEN_REAL = 'EAABsbCS1iHgBOabcdefghij0123456789ZZ'; // formato real da Meta: só letras e números
+  const falhou = { error: { message: 'x' }, request: { url: `https://graph.facebook.com/v23.0/1?access_token=${TOKEN_REAL}&fields=id` }, ok: 'texto normal' };
+  const [, , , , payload] = avaliar(no(novo, NO_LOG_FALHA).parameters.options.queryReplacement, { env: ENV, json: falhou, dolar });
+  assert.ok(!payload.includes(TOKEN_REAL));
+  assert.match(payload, /access_token=\[token\]&fields=id/);
+  assert.equal(JSON.parse(payload).ok, 'texto normal');
+});
+
+test('o comentário antigo do tokenAds sai junto: o Config não fica com explicação de um campo que não existe', () => {
+  const js = no(novo, 'Config').parameters.jsCode;
+  assert.ok(!js.includes('Token de leitura de Ads'));
+  assert.equal(js.match(/tokenAds/g).length, 1); // só o comentário novo
+});
+
+test('ordem com o reserva-ads.mjs: ele aceita o fluxo já limpo; aplicado depois, rodar este de novo faz o nó de reserva ler o $env', () => {
+  const quatro = JSON.parse(readFileSync(resolve(aqui, 'fixtures/araguaina-4-nos.json'), 'utf8'));
+  quatro.nodes.push(no(viva, NO_LOG_FALHA));
+  const limpo = semTokenNoCfg(quatro);
+  const comReserva = aplicarReservaAds(limpo); // antes lançava «Config sem tokenAds»
+  assert.ok(no(comReserva, NO_RESERVA).parameters.jsCode.includes('cfg.tokenAds'));
+  const final = semTokenNoCfg(comReserva);
+  assert.ok(!no(final, NO_RESERVA).parameters.jsCode.includes('tokenAds'));
 });
