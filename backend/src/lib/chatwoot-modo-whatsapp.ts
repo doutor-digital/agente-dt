@@ -35,6 +35,7 @@
 
 import { CSS_LOTE3, logicaLote3Js } from './chatwoot-aparencia-lote3.js';
 import { CSS_MIDIA, logicaMidiaJs } from './chatwoot-aparencia-midia.js';
+import { CSS_PESQUISA, logicaPesquisaJs } from './chatwoot-aparencia-pesquisa.js';
 import { logicaCrmEnxutoJs } from './chatwoot-crm-enxuto-logica.js';
 import { CSS_APARENCIA_WA, logicaAparenciaJs } from './chatwoot-aparencia-wa.js';
 
@@ -544,6 +545,8 @@ const MODO_JS = String.raw`(function(){
 
   // ── MÍDIA da aparência «WhatsApp Web»: cartão na tela do contato, visor e galeria. O código mora em chatwoot-aparencia-midia.ts; só leitura (um GET de anexos) ──
   __MIDIA__
+  // ── PESQUISA NA CONVERSA da aparência «WhatsApp Web»: lupa, pílula e destaque. O código mora em chatwoot-aparencia-pesquisa.ts; só lê o texto já na tela ──
+  __PESQUISA__
   function garantirEstilo(){
     if (document.querySelector('style[' + ESTILO + ']')) return;
     var st = document.createElement('style'); st.setAttribute(ESTILO, '1'); st.textContent = CSS;
@@ -1296,6 +1299,7 @@ const MODO_JS = String.raw`(function(){
     try {
       if (!ligado() || e.isComposing) return;
       if (midiaTeclado(e)) return; // visor e galeria da aparência «WhatsApp Web»
+      if (pesquisaTeclado(e)) return; // o Esc dentro da pesquisa da aparência «WhatsApp Web»; fora dela o Esc segue para o resto
       if (e.key === 'Escape' && popNaoSaiu && !popNaoSaiu.hidden) { e.preventDefault(); e.stopImmediatePropagation(); fecharNaoSaiu(); return; }
       if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey && e.target && e.target.hasAttribute && e.target.hasAttribute(BOLHA)) { var bc = e.target.closest('.message-bubble-container'), br = e.target.getBoundingClientRect(); if (bc) { e.preventDefault(); e.stopImmediatePropagation(); abrirNaoSaiu(bc, br.left, br.top); return; } }
       if (e.key === 'Escape' && etapaAberta()) { e.preventDefault(); e.stopImmediatePropagation(); fecharEtapa(true); return; }
@@ -2166,6 +2170,7 @@ const MODO_JS = String.raw`(function(){
     desfazerApp();
     if (l3Ativo) { l3Ativo = false; limparLote3(); }
     if (mdAtivo) { mdAtivo = false; limparMidia(); }
+    if (psAtivo) { psAtivo = false; limparPesquisa(); }
     var cs2 = document.querySelectorAll('[' + WAP_BT + '],[' + WAP_CT + ']'); for (var w = 0; w < cs2.length; w++) if (cs2[w].parentNode) cs2[w].parentNode.removeChild(cs2[w]);
   }
   // o item «Aparência» do menu do perfil: [Atual | WhatsApp Web]; o clique grava a escolha e aplica na hora SEM fechar o menu
@@ -2295,7 +2300,8 @@ const MODO_JS = String.raw`(function(){
       try { instalarApp(); } catch (e) {}
       try { atualizarLote3(); } catch (e) {}
       try { atualizarMidia(); } catch (e) {}
-    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} }
+      try { atualizarPesquisa(); } catch (e) {}
+    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (psAtivo) { psAtivo = false; limparPesquisa(); } } catch (e) {} }
     estava = on;
   }
   try {
@@ -2323,5 +2329,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__AGENTE__').join(seguro(agente));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PESQUISA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__AGENTE__').join(seguro(agente));
 }
