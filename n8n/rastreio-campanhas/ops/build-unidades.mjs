@@ -40,9 +40,6 @@ const ORDEM_CAMPOS = [
 
 const clonar = (o) => JSON.parse(JSON.stringify(o));
 
-/** Replacer de JSON.stringify que remove qualquer chave com nome de token/segredo (vai como texto dentro da expressão do n8n). */
-export const REPLACER_SEM_SEGREDO = '(k, v) => (/token|secret|authorization|api_?key|password|senha/i.test(k) ? undefined : v)';
-
 function blocoCampos(ids, slug) {
   const linhas = ORDEM_CAMPOS.map((chave) => {
     const id = ids[chave];
@@ -149,14 +146,6 @@ function gerar(unidade) {
     no.parameters.query = novo;
   }
   if (sqlPatchado < 5) throw new Error(`[${unidade.slug}] só ${sqlPatchado} INSERTs patchados`);
-
-  // 5b. O log de falha NÃO pode gravar segredo. O nó «Log — falha na Kommo» grava `JSON.stringify($json)`, e o $json de um nó
-  //     que falhou carrega o item de entrada inteiro, inclusive `cfg.tokenAds` (achado 08/12: ctwa_logs id 230136, Trauma, token em
-  //     texto puro). O replacer derruba, em qualquer profundidade, toda chave com nome de token/segredo; o resto do payload fica.
-  const logFalha = acharNo('Log — falha na Kommo');
-  const qr = logFalha.parameters?.options?.queryReplacement ?? '';
-  if (!qr.includes('JSON.stringify($json)')) throw new Error(`[${unidade.slug}] âncora do log de falha não encontrada`);
-  logFalha.parameters.options.queryReplacement = qr.replace('JSON.stringify($json)', () => `JSON.stringify($json, ${REPLACER_SEM_SEGREDO})`);
 
   // 6. Nota de topo: o que falta para esta unidade sair do papel.
   const nota = wf.nodes.find((n) => n.type === 'n8n-nodes-base.stickyNote' && /## 1\./.test(n.parameters?.content ?? ''));

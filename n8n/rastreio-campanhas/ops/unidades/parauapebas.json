@@ -643,7 +643,7 @@
         "operation": "executeQuery",
         "query": "INSERT INTO ctwa_logs (unidade, wamid, telefone, etapa, status, kommo_lead_id, detalhe, payload) VALUES ('parauapebas', $1, $2, 'kommo', 'falha', $3, $4, $5::jsonb)",
         "options": {
-          "queryReplacement": "={{ (() => { const c = $('Montar PATCH (first-touch)').first().json; return [ c.wamid, c.telefone, c.leadId, String(($json.error && ($json.error.message || $json.error.description)) || $json.message || \"erro desconhecido\").slice(0, 500), JSON.stringify($json, (k, v) => (/token|secret|authorization|api_?key|password|senha/i.test(k) ? undefined : v)) ]; })() }}"
+          "queryReplacement": "={{ (() => { const c = $('Montar PATCH (first-touch)').first().json; return [ c.wamid, c.telefone, c.leadId, String(($json.error && ($json.error.message || $json.error.description)) || $json.message || \"erro desconhecido\").slice(0, 500), JSON.stringify($json) ]; })() }}"
         }
       },
       "id": "log-falha-na-kommo",
