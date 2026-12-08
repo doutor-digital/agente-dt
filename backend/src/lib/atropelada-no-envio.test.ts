@@ -9,7 +9,9 @@ import {
   atropeladaNoEnvioEstado,
   conferirNoInstanteDoEnvio,
   decidirNoEnvio,
-  TITULO_NAO_SEGURADA_COM_ESCRITA,
+  TITULO_NAO_SEGURADA,
+  ferramentasDoTurno,
+  turnoConfirmouAlgo,
   TITULO_SECO_NO_ENVIO,
   TITULO_SEGURADA_NO_ENVIO,
   type EntradaDaDecisao,
@@ -33,6 +35,7 @@ function entrada(o: Partial<EntradaDaDecisao> = {}): EntradaDaDecisao {
     inicioDoTurno: INICIO,
     chegadaDaPendente: INICIO + 4_000,
     turnoComEscrita: false,
+    redeDeSeguranca: true,
     reply: 'Oi! Posso te ajudar com a hérnia de disco.',
     mensagemId: 'msg-1',
     agora: INICIO + 9_500,
@@ -59,8 +62,8 @@ test('chave DESLIGADA: envia, não grava passo e nem olha a fila (comportamento 
     inicioDoTurno: INICIO,
     momento: 'antes_do_envio',
     reply: 'oi',
-    mensagemId: 'm',
-    turnoComEscrita: false,
+    mensagemId: () => 'm',
+    turnoComEscrita: () => false,
     recorder: { step: async (p) => void passos.push(p) },
     estado: 'desligado',
     chegadaDaPendente: () => {
@@ -106,7 +109,7 @@ test('turno com escrita (marcou/remarcou/cancelou, Pix): NUNCA segura, nem ligad
   for (const estado of ['ligado', 'seco'] as const) {
     const d = decidirNoEnvio(entrada({ estado, turnoComEscrita: true }));
     assert.equal(d.acao, 'enviar');
-    assert.ok(d.passo!.title.startsWith(TITULO_NAO_SEGURADA_COM_ESCRITA));
+    assert.ok(d.passo!.title.startsWith(TITULO_NAO_SEGURADA));
     assert.equal(d.passo!.payload.motivo, 'turno_com_escrita');
   }
 });
@@ -143,10 +146,11 @@ test('ligada: segura de verdade — a resposta fica presa para o próximo turno 
     inicioDoTurno: Date.now() - 20_000,
     momento: 'antes_do_envio',
     reply: 'Resposta velha',
-    mensagemId: 'msg-velha',
-    turnoComEscrita: false,
+    mensagemId: () => 'msg-velha',
+    turnoComEscrita: () => false,
     recorder: { step: async (p) => void passos.push(p) },
     estado: 'ligado',
+    redeDeSeguranca: true,
     chegadaDaPendente: () => Date.now() - 3_000,
   });
   assert.equal(seguro, true);
@@ -165,8 +169,8 @@ test('SECO: nada fica preso e nada é segurado (só o passo)', async () => {
     inicioDoTurno: Date.now() - 20_000,
     momento: 'depois_do_audio',
     reply: 'Resposta',
-    mensagemId: 'm',
-    turnoComEscrita: false,
+    mensagemId: () => 'm',
+    turnoComEscrita: () => false,
     recorder: { step: async (p) => void passos.push(p) },
     estado: 'seco',
     chegadaDaPendente: () => Date.now() - 1_000,
@@ -189,14 +193,15 @@ test('turno que gerou Pix: a conferência olha sem consumir (o envio do código 
     inicioDoTurno: Date.now() - 20_000,
     momento: 'antes_do_envio',
     reply: 'Segue o Pix do sinal',
-    mensagemId: 'm',
-    turnoComEscrita: turnoTemPixPendente('trace-pix'),
+    mensagemId: () => 'm',
+    turnoComEscrita: () => turnoTemPixPendente('trace-pix'),
     recorder: { step: async (p) => void passos.push(p) },
     estado: 'ligado',
+    redeDeSeguranca: true,
     chegadaDaPendente: () => Date.now() - 1_000,
   });
   assert.equal(seguro, false, 'turno com Pix sai como hoje');
-  assert.ok(passos[0].title.startsWith(TITULO_NAO_SEGURADA_COM_ESCRITA));
+  assert.ok(passos[0].title.startsWith(TITULO_NAO_SEGURADA));
   assert.equal(consumirNaoEntregueDetalhe(unit.id, 777), null);
   assert.equal(pixDoSinalDoTurno('trace-pix'), '000201...pix', 'o código continua lá para o envio');
   assert.equal(turnoTemPixPendente('trace-pix'), false);
@@ -212,10 +217,11 @@ function conferencia(o: Partial<Parameters<typeof conferirNoInstanteDoEnvio>[0]>
     inicioDoTurno: Date.now() - 20_000,
     momento: 'antes_do_envio',
     reply: 'resposta',
-    mensagemId: 'm',
-    turnoComEscrita: false,
+    mensagemId: () => 'm',
+    turnoComEscrita: () => false,
     recorder: { step: async (p) => void passos.push(p) },
     estado: 'ligado',
+    redeDeSeguranca: true,
     chegadaDaPendente: () => Date.now() - 2_000,
     ...o,
   });
@@ -224,7 +230,7 @@ function conferencia(o: Partial<Parameters<typeof conferirNoInstanteDoEnvio>[0]>
 test('áudio aceito pelo Kommo sem confirmação: NUNCA segura (o paciente pode ter ouvido); só registra', async () => {
   const passos: Array<{ title: string; payload?: unknown }> = [];
   assert.equal(await conferencia({ audioIncerto: true, momento: 'depois_do_audio', passos }), false);
-  assert.ok(passos[0].title.startsWith(TITULO_NAO_SEGURADA_COM_ESCRITA));
+  assert.ok(passos[0].title.startsWith(TITULO_NAO_SEGURADA));
   assert.equal((passos[0].payload as { motivo: string }).motivo, 'audio_incerto');
   assert.equal(consumirNaoEntregueDetalhe(unit.id, 777), null);
 });
@@ -275,6 +281,49 @@ test('erro dentro da conferência NUNCA custa a resposta: devolve «não segurou
   assert.equal(consumirNaoEntregueDetalhe(unit.id, 777), null);
 });
 
+test('sem a rede de segurança (alerta «paciente sem resposta» desligado) a chave ligada NÃO segura; o seco avisa que não seguraria', async () => {
+  const passos: Array<{ title: string; payload?: unknown }> = [];
+  assert.equal(await conferencia({ redeDeSeguranca: false, passos }), false);
+  assert.equal((passos[0].payload as { motivo: string }).motivo, 'sem_rede_de_seguranca');
+  assert.equal(consumirNaoEntregueDetalhe(unit.id, 777), null);
+  const seco: Array<{ title: string; payload?: unknown }> = [];
+  await conferencia({ estado: 'seco', redeDeSeguranca: false, passos: seco });
+  assert.equal((seco[0].payload as { redeDeSeguranca: boolean }).redeDeSeguranca, false);
+});
+
+test('o teto que liberou a resposta vale para o turno todo: a 2ª conferência não a segura de novo', async () => {
+  const registro = { gravou: false, liberadaPeloTeto: false };
+  await conferencia({});
+  await conferencia({});
+  assert.equal(await conferencia({ registro }), false, '1ª conferência do 3º turno: o teto libera');
+  assert.equal(registro.liberadaPeloTeto, true);
+  assert.equal(await conferencia({ registro, momento: 'depois_do_audio' }), false, '2ª conferência do mesmo turno: continua liberada');
+});
+
+test('com a chave desligada nada do turno é lido (nem o id da mensagem, nem as ferramentas)', async () => {
+  let leu = false;
+  const seguro = await conferencia({
+    estado: 'desligado',
+    mensagemId: () => { leu = true; return 'x'; },
+    turnoComEscrita: () => { leu = true; return false; },
+  });
+  assert.equal(seguro, false);
+  assert.equal(leu, false);
+});
+
+test('ferramentas do TURNO: só o que veio depois da última fala do paciente; as que confirmam algo contam', () => {
+  const humana = { getType: () => 'human' };
+  const ia = (nome: string) => ({ getType: () => 'ai', tool_calls: [{ name: nome }] });
+  const historico = [humana, ia('agendar_consulta'), humana, ia('consultar_horarios')];
+  assert.deepEqual(ferramentasDoTurno(historico), ['consultar_horarios']);
+  assert.equal(turnoConfirmouAlgo(historico), false, 'o agendamento é de um turno ANTERIOR');
+  for (const nome of ['agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'confirmar_presenca', 'cadastrar_paciente', 'gerar_sinal_pix']) {
+    assert.equal(turnoConfirmouAlgo([humana, ia(nome)]), true, nome);
+  }
+  assert.equal(turnoConfirmouAlgo([humana, ia('registrar_campo')]), false);
+  assert.equal(turnoConfirmouAlgo(undefined), false);
+});
+
 // ── a fila de verdade: mensagem nova durante a espera de digitação, o intervalo mínimo e depois do áudio ──────
 
 /** Abre um turno em curso no coalescer (o `run` só termina quando o teste manda) e devolve como fechá-lo. */
@@ -311,10 +360,11 @@ for (const momento of ['durante a espera de digitação (personaResponseDelaySec
         inicioDoTurno: Date.now() - 10_000,
         momento: m,
         reply: 'resposta à primeira',
-        mensagemId: 'id-1',
-        turnoComEscrita: false,
+        mensagemId: () => 'id-1',
+        turnoComEscrita: () => false,
         recorder: { step: async (p) => void passos.push(p) },
         estado: 'ligado',
+        redeDeSeguranca: true,
       });
       assert.equal(ligada, true);
       assert.equal((passos[0].payload as { momento: string }).momento, m);
@@ -329,8 +379,8 @@ for (const momento of ['durante a espera de digitação (personaResponseDelaySec
         inicioDoTurno: Date.now() - 10_000,
         momento: m,
         reply: 'resposta à primeira',
-        mensagemId: 'id-1',
-        turnoComEscrita: false,
+        mensagemId: () => 'id-1',
+        turnoComEscrita: () => false,
         recorder: { step: async (p) => void passos.push(p) },
         estado: 'seco',
       });
@@ -378,7 +428,7 @@ test('no controller a conferência vem DEPOIS da espera, do intervalo mínimo e 
   assert.ok(espera < antes && intervalo < antes && trava < antes, 'conferir só depois de esperar');
   assert.ok(antes < botoes, 'conferir antes de qualquer envio');
   const voz = i('await tentarNotaDeVoz(tentativaDeVoz)', botoes);
-  const depoisDoAudio = i("await conferirAtropelada('depois_do_audio', !!vozPreparada)", voz);
+  const depoisDoAudio = i("await conferirAtropelada('depois_do_audio', true)", voz);
   const texto = i('await deliver(reply)', depoisDoAudio);
   assert.ok(voz < depoisDoAudio && depoisDoAudio < texto, 'depois do áudio e antes do texto');
 });

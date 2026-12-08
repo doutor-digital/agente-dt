@@ -21,7 +21,7 @@ import { createKommoClient, isLeadPaused, temPalavra } from '../services/kommo.s
 import { leadPausadoPorJanela } from '../lib/pausa-lead.js';
 import { MOTIVO_HANDOFF_CALADO, portaDaEquipe, travaAntesDeEnviar } from '../lib/pausa-equipe.js';
 import { segurarRespostaAtropelada } from '../lib/pausa-propria.js';
-import { conferirNoInstanteDoEnvio } from '../lib/atropelada-no-envio.js';
+import { conferirNoInstanteDoEnvio, turnoConfirmouAlgo } from '../lib/atropelada-no-envio.js';
 import { turnoTemPixPendente } from '../agent/sinal-pix-tool.js';
 import { devoAvisar, esquecerAviso } from '../lib/paciente-insiste.js';
 import { avisoRecente, marcarAviso } from '../lib/aviso-dedupe.js';
@@ -2227,8 +2227,9 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     const conferirAtropelada = (momento: 'antes_do_envio' | 'depois_do_audio', audioIncerto = false) =>
       conferirNoInstanteDoEnvio({
         unit, leadId, inicioDoTurno, momento, reply, recorder, audioIncerto, registro: registroAtropelada,
-        mensagemId: idDaUltimaResposta(result.messages),
-        turnoComEscrita: marcouConsultaNoTurno || agendaMexidaNoTurno(traceId) || turnoTemPixPendente(traceId),
+        // lidos só com a chave ligada ou no papel (com ela desligada nada do turno é tocado)
+        mensagemId: () => idDaUltimaResposta(result.messages),
+        turnoComEscrita: () => marcouConsultaNoTurno || agendaMexidaNoTurno(traceId) || turnoTemPixPendente(traceId) || turnoConfirmouAlgo(result.messages),
       });
 
     if (vaiEnviar && !travaDoEnvio) envio: {
@@ -2291,10 +2292,10 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
           travaDoEnvio = await conferirTrava(depsDaTravaDepoisDoAudio(envioDaVozEm, reply));
           if (travaDoEnvio) break envio;
         }
-        // O texto vai sair agora (nem botões nem voz saíram). A espera da voz (TTS, envio e confirmação) também é janela para o paciente escrever. Com áudio
-        // protegido aceito pelo Kommo e sem confirmação o paciente pode ter ouvido: aí a conferência só registra, nunca segura. Sem tentativa de voz
-        // (menos de 1 s desde antes dela) não há janela nova: o passo de antes do envio já valeu.
-        if (!comBotoes && !voz && (!!vozPreparada || Date.now() - envioDaVozEm >= 1_000) && (await conferirAtropelada('depois_do_audio', !!vozPreparada))) {
+        // O texto vai sair agora (nem botões nem voz saíram). A espera da voz (TTS, envio e confirmação) também é janela para o paciente escrever, mas «voz null» não
+        // distingue «não saiu» de «o Kommo aceitou e não confirmou» (o paciente pode ter ouvido): aqui a conferência só REGISTRA (`audioIncerto`), nunca segura.
+        // Sem tentativa de voz (menos de 1 s desde antes dela) não há janela nova: o passo de antes do envio já valeu.
+        if (!comBotoes && !voz && (!!vozPreparada || Date.now() - envioDaVozEm >= 1_000) && (await conferirAtropelada('depois_do_audio', true))) {
           segurada = true;
           await finishWidgetSilently();
           break envio;
