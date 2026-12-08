@@ -46,6 +46,7 @@ const MODULOS_DE_MODELO = new Set([...TODOS].filter(([r, s]) => CHAMA_MODELO.tes
 const MODELO_NA_PORTA: Record<string, RegExp> = {
   'controllers/webhook.controller.ts': /\bkommo\.sendChatReply\(/,
   'controllers/salesbot.controller.ts': /\bres\.json\(\s*\{\s*ok:\s*true,\s*reply\b/,
+  'controllers/meta.controller.ts': /\bMetaService\.sendText\(/,
 };
 /** arquivos que enviam texto escrito por outro módulo (de modelo), e esse módulo chama a porta (ou a função que a chama) lá dentro */
 const MODELO_NA_ORIGEM: Record<string, { origem: string; garantia: RegExp }> = {
@@ -64,10 +65,7 @@ const TEXTO_FIXO = [
   'lib/resposta-em-voz.ts',
   'lib/sinal-confirmacao-paciente.ts',
 ];
-/** hoje SEM a porta, de propósito, até o commit que a coloca (canal Meta: 0 execuções em 30 dias). Sair desta lista = ganhar a porta. */
-const SEM_PORTA_CONHECIDO: string[] = ['controllers/meta.controller.ts'];
-
-const LISTADOS = [...Object.keys(MODELO_NA_PORTA), ...Object.keys(MODELO_NA_ORIGEM), ...TEXTO_FIXO, ...SEM_PORTA_CONHECIDO];
+const LISTADOS = [...Object.keys(MODELO_NA_PORTA), ...Object.keys(MODELO_NA_ORIGEM), ...TEXTO_FIXO];
 
 function importes(r: string): string[] {
   const src = TODOS.get(r) ?? '';
