@@ -441,7 +441,9 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
 
   const cfg = deps.config(slug);
   const avisoToken = `${slug}|sem-token`;
-  let datasetId = cfg.datasetId;
+  // a caixa de WABA PRÓPRIA (o 0153) não usa o dataset que a unidade guarda no ambiente: esse é o da WABA do 5883 — o dela vem da Meta, pela WABA dela
+  let datasetId = CAIXAS_CAPI[caixa]?.propria ? null : cfg.datasetId;
+  const avisoDataset = `${slug}|dataset|${caixa}`; // por CAIXA: o aviso de uma WABA não é apagado pelo sucesso da outra
   let buscas = 0;
   let envios = 0;
   /** configuração faltando ou Meta fora do ar: não manda mais neste ciclo, mas segue anotando as entradas (o horário do evento é o da 1ª vez que vimos) */
@@ -521,16 +523,16 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
           try {
             datasetId = await deps.meta.dataset(waba, cfg.token);
           } catch (err) {
-            avisarUmaVez(`${slug}|dataset`, { slug, caixa, err: String(err) }, `${ID_CAPI}: não consegui o dataset da WABA ${waba} — não mando nada (tento no próximo ciclo)`);
+            avisarUmaVez(avisoDataset, { slug, caixa, err: String(err) }, `${ID_CAPI}: não consegui o dataset da WABA ${waba} — não mando nada (tento no próximo ciclo)`);
             parado = resumo.interrompido = 'sem dataset';
             continue;
           }
           if (!datasetId) {
-            avisarUmaVez(`${slug}|dataset`, { slug, caixa }, `${ID_CAPI}: a WABA ${waba} não tem dataset (crie com POST /{WABA}/dataset ou ponha META_DATASET_ID_${sufixoDaUnidade(slug)}) — não mando nada`);
+            avisarUmaVez(avisoDataset, { slug, caixa }, `${ID_CAPI}: a WABA ${waba} não tem dataset (crie com POST /{WABA}/dataset${CAIXAS_CAPI[caixa]?.propria ? '' : ` ou ponha META_DATASET_ID_${sufixoDaUnidade(slug)}`}) — não mando nada`);
             parado = resumo.interrompido = 'sem dataset';
             continue;
           }
-          limparAviso(`${slug}|dataset`);
+          limparAviso(avisoDataset);
         }
         if (envios >= MAX_ENVIOS_POR_CICLO) {
           parado = resumo.interrompido = 'teto de envios do ciclo';

@@ -27,7 +27,27 @@ export interface CaixaConfig {
   tipo: TipoDeCaixa;
   /** instância do Evolution que alimenta a caixa (só `evolution`) */
   instanciaEvolution?: string | null;
+  /**
+   * NÚMERO, WABA e PREFIXO PRÓPRIOS da caixa (opcionais). Uma caixa pode ter número de OUTRA WABA que o da unidade (o 0153 de anúncios de Parauapebas):
+   * então a régua, os modelos, o CAPI e a consulta ao Kapso usam o dela. Vazio/ausente = vale o da unidade (o comportamento de sempre).
+   */
+  kapsoPhoneNumberId?: string | null;
+  wabaId?: string | null;
+  prefixoModelos?: string | null;
+  /**
+   * AUTOMAÇÕES DESTA CAIXA (opcional). Ausente/null = TODAS as automações da unidade valem na caixa (o comportamento de sempre: as caixas 2, 3 e 4 de
+   * Parauapebas). Uma LISTA = só as automações listadas rodam nela (ids do catálogo, ex.: `chatwoot-ia`, `chatwoot-contexto-paciente`); o resto fica de FORA:
+   * a caixa não entra nos mapas que régua, rotinas, vigia, demora, tarefas, avisos, disparos e agenda leem (`CAIXAS_REGUA`, `CAIXAS_CLOUD`).
+   * Só valem na lista os ids de `AUTOMACOES_POR_CAIXA` (as que têm o ponto de entrada ligado à lista); outro id não faz nada (nunca liga sozinho).
+   */
+  automacoes?: readonly string[] | null;
 }
+
+/**
+ * As automações que PODEM ser listadas numa caixa: as que têm o ponto de entrada conferido e testado contra a lista (`automacaoNaCaixa`/`caixasDaAutomacao`).
+ * A Sofia (`chatwoot-ia`, com o pause/reativar e o «Sofia atendendo» que a acompanham) e o contexto por paciente nascem juntos; as demais entram só se alguém listar.
+ */
+export const AUTOMACOES_POR_CAIXA = ['chatwoot-ia', 'chatwoot-contexto-paciente', 'chatwoot-sofia-parou', 'chatwoot-aviso-agendamento', 'chatwoot-capi', 'chatwoot-origem'] as const;
 
 /** Os dados que entram NO TEXTO dos modelos do WhatsApp (ficam gravados no corpo aprovado na Meta). */
 export interface DadosDosModelos {
@@ -115,6 +135,11 @@ export function problemasDaConfig(c: ConfigChatwootUnidade): string[] {
   if (c.dadosModelos?.mapa && !/^https:\/\/\S+$/.test(c.dadosModelos.mapa)) p.push('dados dos modelos: o mapa precisa ser um link https');
   if (c.kapsoPhoneNumberId && !/^\d{5,25}$/.test(c.kapsoPhoneNumberId)) p.push('número do Kapso (phone_number_id) inválido');
   if (c.wabaId && !/^\d{5,25}$/.test(c.wabaId)) p.push('WABA inválida');
+  for (const cx of c.caixas) {
+    if (cx.kapsoPhoneNumberId && !/^\d{5,25}$/.test(cx.kapsoPhoneNumberId)) p.push(`caixa ${cx.id}: número do Kapso (phone_number_id) inválido`);
+    if (cx.wabaId && !/^\d{5,25}$/.test(cx.wabaId)) p.push(`caixa ${cx.id}: WABA inválida`);
+    if (cx.prefixoModelos && !/^[a-z][a-z0-9]{1,15}_$/.test(cx.prefixoModelos)) p.push(`caixa ${cx.id}: prefixo dos modelos inválido (${cx.prefixoModelos})`);
+  }
   return p;
 }
 
@@ -156,7 +181,14 @@ const caixasHistorico: Set<number> = new Set();
 const gerenteDaCaixa: Record<number, number> = {};
 const metaPorCaixa: Record<number, number> = {};
 const instanciaCaixa: Record<string, number> = {};
-const caixasCapi: Record<number, { slug: string; waba: string }> = {};
+const caixasCapi: Record<number, { slug: string; waba: string; propria?: true }> = {};
+/** caixa → unidade de TODAS as caixas que falam com paciente (cloud/evolution), com ou sem lista de automações: só `caixasDaAutomacao` lê */
+const caixasTodas: Record<number, string> = {};
+const caixasCloudTodas: Set<number> = new Set();
+/** caixa → as automações liberadas nela (SÓ as caixas com lista; a caixa que não está aqui roda tudo, como sempre) */
+const listaDaCaixa: Record<number, ReadonlySet<string>> = {};
+/** caixa → o que é PRÓPRIO dela (só as caixas que têm algum valor próprio): número do Kapso, WABA, prefixo dos modelos */
+const proprioDaCaixa: Record<number, { numero: string | null; waba: string | null; prefixo: string | null }> = {};
 const usuariosCelular: Set<number> = new Set();
 /** caixa → unidade dona (TODAS as caixas, inclusive as de histórico): quem diz de que conta é a caixa. */
 const donoDaCaixa: Record<number, string> = {};
@@ -174,7 +206,8 @@ export const META_AGENDAMENTOS_POR_CAIXA: Readonly<Record<number, number>> = met
 /** instância do Evolution → caixa do Chatwoot. */
 export const INSTANCIA_CAIXA: Readonly<Record<string, number>> = instanciaCaixa;
 /** caixa (só oficial) → unidade e a WABA da caixa. */
-export const CAIXAS_CAPI: Readonly<Record<number, { slug: string; waba: string }>> = caixasCapi;
+export const CAIXAS_CAPI: Readonly<Record<number, { slug: string; waba: string; propria?: true }>> = caixasCapi;
+// `propria`: a WABA é DESTA caixa e não a da unidade — o dataset que a unidade guarda em META_DATASET_ID_<SUFIXO> é o da outra WABA e NÃO vale para ela
 
 let configs: ReadonlyMap<string, ConfigChatwootUnidade> = new Map();
 
@@ -192,6 +225,10 @@ export function aplicarConfigs(lista: readonly ConfigChatwootUnidade[]): void {
   esvaziar(metaPorCaixa);
   esvaziar(instanciaCaixa);
   esvaziar(caixasCapi);
+  esvaziar(caixasTodas);
+  esvaziar(listaDaCaixa);
+  caixasCloudTodas.clear();
+  esvaziar(proprioDaCaixa);
   esvaziar(donoDaCaixa);
   caixasCloud.clear();
   caixasHistorico.clear();
@@ -202,16 +239,26 @@ export function aplicarConfigs(lista: readonly ConfigChatwootUnidade[]): void {
     if (c.usuarioCelularId) usuariosCelular.add(c.usuarioCelularId);
     for (const cx of c.caixas) {
       donoDaCaixa[cx.id] = c.slug;
+      if (cx.kapsoPhoneNumberId || cx.wabaId || cx.prefixoModelos) proprioDaCaixa[cx.id] = { numero: cx.kapsoPhoneNumberId ?? null, waba: cx.wabaId ?? null, prefixo: cx.prefixoModelos ?? null };
       if (cx.tipo === 'historico') {
         caixasHistorico.add(cx.id);
         continue;
       }
-      caixasRegua[cx.id] = c.slug;
+      caixasTodas[cx.id] = c.slug;
+      if (cx.tipo === 'cloud') caixasCloudTodas.add(cx.id);
+      // caixa COM LISTA de automações: fica FORA dos mapas que o resto do sistema lê (régua, rotinas, vigia, demora, tarefas, avisos, disparos, agenda…) — quem precisa
+      // dela (a Sofia, o CAPI, a origem) a pede por `caixasDaAutomacao(<id>)`. Sem lista: tudo como sempre.
+      const liberadas = Array.isArray(cx.automacoes) ? new Set(cx.automacoes.map(String)) : null;
+      if (liberadas) listaDaCaixa[cx.id] = liberadas;
+      else caixasRegua[cx.id] = c.slug;
+      // a gerente da unidade vale em toda caixa (é para ela que a Sofia passa a conversa quando não há atendente); a META de agendamentos é da UNIDADE: a caixa com lista (o 0153) não a herda, senão o painel «Hoje» somaria a meta duas vezes
       if (c.gerenteId) gerenteDaCaixa[cx.id] = c.gerenteId;
-      if (c.metaAgendamentosDia) metaPorCaixa[cx.id] = c.metaAgendamentosDia;
+      if (!liberadas && c.metaAgendamentosDia) metaPorCaixa[cx.id] = c.metaAgendamentosDia;
       if (cx.tipo === 'cloud') {
-        caixasCloud.add(cx.id);
-        if (c.wabaId) caixasCapi[cx.id] = { slug: c.slug, waba: c.wabaId };
+        if (!liberadas) caixasCloud.add(cx.id);
+        // a WABA da CAIXA (o 0153 é de outra WABA que o 5883): o CAPI desta caixa sai por ela, nunca pela da unidade
+        const waba = cx.wabaId ?? c.wabaId;
+        if (waba && (!liberadas || liberadas.has('chatwoot-capi'))) caixasCapi[cx.id] = { slug: c.slug, waba, ...(cx.wabaId && cx.wabaId !== c.wabaId ? { propria: true as const } : {}) };
       }
       if (cx.tipo === 'evolution' && cx.instanciaEvolution) instanciaCaixa[cx.instanciaEvolution] = cx.id;
     }
@@ -248,6 +295,41 @@ export function contaDaUnidade(slug: string): number | null | undefined {
 /** A unidade dona da caixa (qualquer tipo, inclusive histórico), ou `undefined`. */
 export function unidadeDaCaixa(caixa: number): string | undefined {
   return donoDaCaixa[caixa];
+}
+
+/**
+ * Esta automação roda NESTA caixa? Caixa sem lista (as de sempre): sim, toda automação da unidade. Caixa com lista: só as listadas. Caixa que não fala com
+ * paciente (histórico) ou de ninguém: não. O estado da automação na UNIDADE (ligado/seco/desligado) continua mandando: isto só diz se a CAIXA entra.
+ */
+export function automacaoNaCaixa(caixa: number, id: string): boolean {
+  if (!caixasTodas[caixa]) return false;
+  const lista = listaDaCaixa[caixa];
+  return !lista || lista.has(id);
+}
+
+/** As caixas COM lista de automações e o que cada uma roda (ids em ordem): o que o servidor tem carregado agora. É o que o log de «caixas carregadas» e o `aplicar` do script conferem. */
+export function listasDasCaixas(): Record<number, string[]> {
+  const o: Record<number, string[]> = {};
+  for (const [cx, l] of Object.entries(listaDaCaixa)) o[Number(cx)] = [...l].sort();
+  return o;
+}
+
+/** A lista de automações da caixa; null = a caixa roda tudo (sem lista). */
+export function automacoesDaCaixa(caixa: number): readonly string[] | null {
+  const l = listaDaCaixa[caixa];
+  return l ? [...l] : null;
+}
+
+/** caixa → unidade das caixas em que ESTA automação roda (as sem lista, mais as que a listam). É o mapa que o ponto de entrada de uma automação deve ler. */
+export function caixasDaAutomacao(id: string): Readonly<Record<number, string>> {
+  const o: Record<number, string> = {};
+  for (const [c, slug] of Object.entries(caixasTodas)) if (automacaoNaCaixa(Number(c), id)) o[Number(c)] = slug;
+  return o;
+}
+
+/** As caixas de WhatsApp oficial em que ESTA automação roda. */
+export function caixasCloudDaAutomacao(id: string): ReadonlySet<number> {
+  return new Set([...caixasCloudTodas].filter((c) => automacaoNaCaixa(c, id)));
 }
 
 /** A conta da CAIXA (pela unidade dona): número, `null` = a do ambiente, `undefined` = caixa que nenhuma unidade configurada tem (recusar). */
@@ -358,10 +440,42 @@ export function sufixoEnvDaUnidade(slug: string): string {
   return slug.replace(/^doutor-hernia-/, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_');
 }
 
-/** Os `phone_number_id` do Kapso de todas as unidades configuradas (sem repetir). */
+/**
+ * O `phone_number_id` do Kapso DA CAIXA: o próprio dela, ou o da unidade dona quando a caixa não tem número próprio. null = caixa que não é WhatsApp Cloud
+ * (Evolution, histórico, Instagram…), de nenhuma unidade configurada, ou sem número em lugar nenhum. Nunca cai no número de OUTRA unidade.
+ */
+export function numeroDaCaixa(caixa: number): string | null {
+  const slug = donoDaCaixa[caixa];
+  if (!slug) return null;
+  const cfg = configs.get(slug);
+  if (cfg?.caixas.find((x) => x.id === caixa)?.tipo !== 'cloud') return null;
+  return proprioDaCaixa[caixa]?.numero ?? cfg.kapsoPhoneNumberId ?? null;
+}
+
+/** A WABA DA CAIXA (a própria, ou a da unidade). null = a caixa não tem. */
+export function wabaDaCaixa(caixa: number): string | null {
+  const slug = donoDaCaixa[caixa];
+  if (!slug) return null;
+  return proprioDaCaixa[caixa]?.waba ?? configs.get(slug)?.wabaId ?? null;
+}
+
+/** O prefixo dos modelos NESTA caixa (o próprio, ou o da unidade). undefined = caixa de nenhuma unidade configurada. */
+export function prefixoDaCaixa(caixa: number): string | undefined {
+  const slug = donoDaCaixa[caixa];
+  if (!slug) return undefined;
+  return proprioDaCaixa[caixa]?.prefixo ?? configs.get(slug)?.prefixoModelos;
+}
+
+/** Os `phone_number_id` do Kapso de todas as unidades configuradas E das caixas com número próprio (sem repetir). */
 export function numerosDoKapsoConfigurados(): string[] {
   const l: string[] = [];
-  for (const c of configs.values()) if (c.kapsoPhoneNumberId && !l.includes(c.kapsoPhoneNumberId)) l.push(c.kapsoPhoneNumberId);
+  const somar = (n: string | null | undefined) => {
+    if (n && !l.includes(n)) l.push(n);
+  };
+  for (const c of configs.values()) {
+    somar(c.kapsoPhoneNumberId);
+    for (const cx of c.caixas) if (cx.tipo === 'cloud') somar(cx.kapsoPhoneNumberId);
+  }
   return l;
 }
 
@@ -395,7 +509,8 @@ export type LinhaDoBanco = {
   envSufixo: string;
   dadosModelos: unknown;
   unit: { slug: string };
-  caixas: Array<{ caixaId: number; tipo: string; instanciaEvolution: string | null }>;
+  /** `kapsoPhoneNumberId`/`wabaId`/`prefixoModelos`: colunas novas da caixa (linha lida antes delas existirem vem sem o campo) */
+  caixas: Array<{ caixaId: number; tipo: string; instanciaEvolution: string | null; kapsoPhoneNumberId?: string | null; wabaId?: string | null; prefixoModelos?: string | null; automacoes?: string[] | null }>;
 };
 
 export function configDaLinha(l: LinhaDoBanco): ConfigChatwootUnidade {
@@ -420,7 +535,21 @@ export function configDaLinha(l: LinhaDoBanco): ConfigChatwootUnidade {
       ...(d.valorConsulta ? { valorConsulta: String(d.valorConsulta) } : {}),
       ...(d.valorComSinal ? { valorComSinal: String(d.valorComSinal) } : {}),
     },
-    caixas: l.caixas.map((x) => ({ id: x.caixaId, tipo: x.tipo as TipoDeCaixa, instanciaEvolution: x.instanciaEvolution })),
+    caixas: l.caixas.map((x) => ({
+      id: x.caixaId,
+      tipo: x.tipo as TipoDeCaixa,
+      instanciaEvolution: x.instanciaEvolution,
+      // só entram os valores próprios que existem: a caixa sem eles continua IGUAL ao que sempre foi (deepEqual dos testes antigos)
+      ...(x.kapsoPhoneNumberId ? { kapsoPhoneNumberId: x.kapsoPhoneNumberId } : {}),
+      ...(x.wabaId ? { wabaId: x.wabaId } : {}),
+      ...(x.prefixoModelos ? { prefixoModelos: x.prefixoModelos } : {}),
+      // lista de automações da caixa: SÓ a coluna NULL (ou ausente) = sem a chave (a caixa roda tudo, IDÊNTICA à de antes). Qualquer outra coisa é uma lista que alguém
+      // quis pôr: um nome malformado é DESCARTADO e um valor que nem é lista (texto, objeto) vira lista VAZIA (nada roda na caixa). Nunca vira «problema» da configuração
+      // (derrubaria a unidade inteira para a semente) e nunca solta a caixa: lista menor liga MENOS.
+      ...(x.automacoes === null || x.automacoes === undefined
+        ? {}
+        : { automacoes: Array.isArray(x.automacoes) ? [...new Set(x.automacoes.map((a) => String(a).trim()).filter((a) => /^[a-z0-9][a-z0-9-]{1,58}$/.test(a)))] : [] }),
+    })),
   };
 }
 

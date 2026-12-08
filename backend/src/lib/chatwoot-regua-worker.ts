@@ -76,7 +76,7 @@ import {
   type Mudanca,
   type Visto,
 } from './chatwoot-regua.js';
-import { configDaUnidade, nomeDoModeloNaMeta } from './chatwoot-unidades.js';
+import { configDaUnidade, nomeDoModeloNaMeta, prefixoDaCaixa } from './chatwoot-unidades.js';
 import { ultimoPedidoDeSaidaDoContato } from './disparo/chatwoot/mensagens.js';
 import { classificarMensagem } from './crm-demora/regras.js';
 import { USUARIO_ROBO } from './chatwoot-pausa.js';
@@ -1189,7 +1189,7 @@ export function chatDaCaixa(ctx: ContextoChatwoot, caixa: number): Chat | null {
  * O que a régua precisa saber da unidade (nome, Pix, valor antecipado, textos e prefixo dos modelos DESTA unidade). Uma função só: o ciclo da régua e o
  * preenchimento do modelo mandado à mão pela atendente usam a MESMA montagem, para nunca divergirem.
  */
-export function dadosDaUnidadeDaRegua(unit: Parameters<typeof precosDaConsulta>[0] & { name: string; pixKey: string | null } & FlagsDePagamento, slug: string): DadosDaUnidade {
+export function dadosDaUnidadeDaRegua(unit: Parameters<typeof precosDaConsulta>[0] & { name: string; pixKey: string | null } & FlagsDePagamento, slug: string, caixa: number | null): DadosDaUnidade {
   return {
     nome: unit.name,
     pixKey: unit.pixKey,
@@ -1197,7 +1197,8 @@ export function dadosDaUnidadeDaRegua(unit: Parameters<typeof precosDaConsulta>[
     valorNoDia: precosDaConsulta(unit)?.noDia ?? null,
     // textos e prefixo dos modelos DESTA unidade (configuração por unidade); Parauapebas: idênticos aos de sempre
     textos: textosDoSlug(slug),
-    prefixoModelos: configDaUnidade(slug)?.prefixoModelos,
+    // com a caixa, o prefixo é o DELA (os modelos moram na WABA da caixa: o 0153 não é a WABA do 5883); sem ela ou sem prefixo próprio, o da unidade, como sempre
+    prefixoModelos: (caixa ? prefixoDaCaixa(caixa) : undefined) ?? configDaUnidade(slug)?.prefixoModelos,
     // unidade que só recebe no dia: a régua não cobra Pix (nenhuma outra unidade muda: o campo só aparece quando é verdade)
     ...(unidadeSemAntecipado(unit) ? { semAntecipado: true } : {}),
   };
@@ -1225,7 +1226,7 @@ async function varrer(ctx: ContextoChatwoot): Promise<void> {
           logger.warn({ slug }, `${ID_REGUA}: unidade não encontrada`);
           continue;
         }
-        const unidade = dadosDaUnidadeDaRegua(unit, slug);
+        const unidade = dadosDaUnidadeDaRegua(unit, slug, Number(caixaTxt));
         const kommo = kommoDaRegua(unit);
         const chat = chatDaCaixa(ctx, Number(caixaTxt));
         if (!chat) {
