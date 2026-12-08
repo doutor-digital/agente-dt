@@ -44,7 +44,6 @@ test('SEM a chave o menu.js sai BYTE A BYTE igual ao de main (tamanho e SHA-256)
   const outras = ['CHATWOOT_SELO_SOFIA', 'CHATWOOT_ATALHOS', 'CHATWOOT_RESOLVER_OBRIGATORIO', 'CHATWOOT_BOTAO_PAUSAR', 'CHATWOOT_HISTORICO_ANTIGO'];
   const guardadas = outras.map((k) => [k, process.env[k]] as const);
   for (const k of outras) delete process.env[k];
-  process.env.CHATWOOT_HISTORICO_ANTIGO = '0'; // o histórico antigo (08/12) também nasce ligado: o hash de main é o do menu.js SEM ele; o bloco novo tem teste próprio
   process.env.CHATWOOT_BOTAO_PAUSAR = '0'; // o botão «Pausar a Sofia» nasce ligado (04/12): o hash de main é o do menu.js SEM ele; o bloco novo tem teste próprio
   try {
     for (const v of [undefined, '', '0', 'true', '2', ' ']) {

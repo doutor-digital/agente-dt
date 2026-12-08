@@ -12,18 +12,23 @@ const { corsDoAssistente } = await import('../controllers/assistente.controller.
 
 const ORIGEM = JSON.stringify('https://agente.exemplo.test');
 
-test('ligado por padrão; só CHATWOOT_HISTORICO_ANTIGO=0 tira o bloco; o JS parseia e o menu.js inteiro também', () => {
-  for (const v of [undefined, '', '1']) assert.equal(historicoAntigoJsLigado({ CHATWOOT_HISTORICO_ANTIGO: v }), true);
-  assert.equal(historicoAntigoJs(ORIGEM, { CHATWOOT_HISTORICO_ANTIGO: '0' }), '');
-  const js = historicoAntigoJs(ORIGEM, {});
+test('DESLIGADO por padrão (a tabela nasce vazia); só CHATWOOT_HISTORICO_ANTIGO=1 põe o bloco; o JS parseia e o menu.js inteiro também', () => {
+  for (const v of [undefined, '', '0', 'true', '2', ' ']) {
+    assert.equal(historicoAntigoJsLigado({ CHATWOOT_HISTORICO_ANTIGO: v }), false, String(v));
+    assert.equal(historicoAntigoJs(ORIGEM, { CHATWOOT_HISTORICO_ANTIGO: v }), '');
+  }
+  assert.equal(historicoAntigoJsLigado({}), false);
+  assert.equal(historicoAntigoJsLigado({ CHATWOOT_HISTORICO_ANTIGO: '1' }), true);
+  const js = historicoAntigoJs(ORIGEM, { CHATWOOT_HISTORICO_ANTIGO: '1' });
   assert.doesNotThrow(() => new Function(js));
   assert.ok(!js.includes('__AGENTE__'));
-  assert.ok(montarMenuJs('https://agente.exemplo.test').includes('__historicoAntigoDD'));
   const sem = process.env.CHATWOOT_HISTORICO_ANTIGO;
-  process.env.CHATWOOT_HISTORICO_ANTIGO = '0';
+  delete process.env.CHATWOOT_HISTORICO_ANTIGO;
+  assert.ok(!montarMenuJs('https://agente.exemplo.test').includes('__historicoAntigoDD'), 'sem a chave o menu.js não leva o bloco');
+  process.env.CHATWOOT_HISTORICO_ANTIGO = '1';
   try {
     const m = montarMenuJs('https://agente.exemplo.test');
-    assert.ok(!m.includes('__historicoAntigoDD'));
+    assert.ok(m.includes('__historicoAntigoDD'));
     assert.doesNotThrow(() => new Function(m));
   } finally {
     if (sem === undefined) delete process.env.CHATWOOT_HISTORICO_ANTIGO;
@@ -32,7 +37,7 @@ test('ligado por padrão; só CHATWOOT_HISTORICO_ANTIGO=0 tira o bloco; o JS par
 });
 
 test('só lê: um único endereço do servidor, só GET, sem POST/PUT/DELETE; o login vai nos 3 cabeçalhos do CRM', () => {
-  const js = historicoAntigoJs(ORIGEM, {});
+  const js = historicoAntigoJs(ORIGEM, { CHATWOOT_HISTORICO_ANTIGO: '1' });
   const enderecos = js.match(/\/api\/[a-z\/]+/g) ?? [];
   assert.deepEqual([...new Set(enderecos)], ['/api/public/historico/conversa']);
   assert.ok(!/method\s*:/.test(js), 'nenhum method: (fetch é GET)');
@@ -40,13 +45,13 @@ test('só lê: um único endereço do servidor, só GET, sem POST/PUT/DELETE; o 
 });
 
 test('o texto do paciente entra por nó de texto: nada de innerHTML, insertAdjacentHTML nem eval', () => {
-  const js = historicoAntigoJs(ORIGEM, {});
+  const js = historicoAntigoJs(ORIGEM, { CHATWOOT_HISTORICO_ANTIGO: '1' });
   for (const ruim of ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'eval(', 'document.write', 'new Function']) assert.ok(!js.includes(ruim), ruim);
   assert.ok(js.includes('createTextNode') && js.includes('textContent'));
 });
 
 test('a tela: aviso e rótulos aprovados, pílula de data, não pula a lista, entra antes da 1ª mensagem e só com a 1ª já carregada', () => {
-  const js = historicoAntigoJs(ORIGEM, {});
+  const js = historicoAntigoJs(ORIGEM, { CHATWOOT_HISTORICO_ANTIGO: '1' });
   assert.ok(js.includes('🕘 Mensagens de antes do Atende, do WhatsApp da clínica'));
   assert.ok(js.includes('🎤 Áudio') && js.includes('📎 Arquivo'));
   assert.ok(js.includes('#ffeecd') && js.includes('12.5px') && js.includes('7.5px') && js.includes('max-width:min(560px'));
@@ -57,7 +62,7 @@ test('a tela: aviso e rótulos aprovados, pílula de data, não pula a lista, en
 });
 
 test('as duas aparências e o escuro têm cor própria (variáveis do modo WhatsApp e da aparência «WhatsApp Web»)', () => {
-  const js = historicoAntigoJs(ORIGEM, {});
+  const js = historicoAntigoJs(ORIGEM, { CHATWOOT_HISTORICO_ANTIGO: '1' });
   for (const v of ['--dd-wa-in', '--dd-wa-out', '--wa-in', '--wa-out', 'data-wap-escuro', 'html[data-dd-wap][data-dd-wa]']) assert.ok(js.includes(v), v);
 });
 

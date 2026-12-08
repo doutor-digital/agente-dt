@@ -11,8 +11,11 @@
  *   --fontes   kapso, sofia e/ou kommo. A Kommo só entra se pedida de propósito (precisa de token com permissão de chats; ver abaixo).
  *   --leads    arquivo .jsonl com uma linha `{"lead_id": 123, "fone": "+5594…"}` por cartão: serve de telefone para as conversas da Sofia que não o guardaram e é a LISTA de
  *              cartões da Kommo (--fontes=kommo). Dá para gerar do importador de Parauapebas: jq -c '{lead_id: .attrs.kommo_lead_id, fone: .fone}' import.jsonl
- *   --ate=AAAA-MM-DDTHH:MM:SSZ  SÓ entra o que foi enviado ANTES deste instante = a entrada da unidade no Atende (o que veio depois já é mensagem nativa de alguma conversa e
- *              apareceria repetido na 2ª conversa do mesmo paciente). OBRIGATÓRIO com --gravar; em seco é opcional.
+ *   CORTE POR FONTE (o que foi enviado NELE ou depois já é mensagem nativa do Atende e não entra; cada fonte tem o seu instante, NÃO é um valor único):
+ *     --ate-kapso=<phone_number_id>=<AAAA-MM-DDTHH:MM:SSZ>[,<phone_number_id>=<instante>]   um por número do Kapso
+ *     --ate-sofia=<instante>      --ate-kommo=<instante>
+ *   COM --gravar cada fonte e cada número usados EXIGEM o seu corte; em seco são opcionais. Os instantes medidos estão em ops/crm-historico-antigo/README.md.
+ *   (O corte por PACIENTE — a 1ª mensagem nativa dele — é feito na hora de mostrar; estes são o teto de cada fonte.)
  *   --limite-leads=N  (só Kommo) lê só os N primeiros cartões da lista (teste)
  * Linhas começando com `LOG ` são as que o ops/*.sh mostra.
  */
@@ -87,11 +90,25 @@ async function main(): Promise<void> {
   const fontes = lista(arg('fontes') ?? 'kapso,sofia');
   for (const f of fontes) if (!['kapso', 'sofia', 'kommo'].includes(f)) throw new ErroDeUso(`fonte desconhecida: ${f}`);
   const g = GRAVAR ? gravador : null;
-  const ateBruto = arg('ate');
-  const ate = ateBruto ? new Date(ateBruto) : null;
-  if (ate && Number.isNaN(ate.getTime())) throw new ErroDeUso('--ate inválido (use AAAA-MM-DDTHH:MM:SSZ)');
-  if (GRAVAR && !ate) throw new ErroDeUso('--gravar exige --ate=<instante em que a unidade entrou no Atende>');
-  log(`${GRAVAR ? 'IMPORTANDO (grava só em chatwoot_historico_antigo)' : 'CONFERÊNCIA EM SECO (nada é gravado)'} — conta ${contaId}, unidade ${unidade}, fontes ${fontes.join('+')}${ate ? `, até ${ate.toISOString()}` : ''}`);
+  const instante = (nome: string, v: string): Date => {
+    const d = /^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v) ? new Date(v) : new Date(NaN);
+    if (Number.isNaN(d.getTime())) throw new ErroDeUso(`${nome} inválido (use AAAA-MM-DDTHH:MM:SSZ)`);
+    return d;
+  };
+  const atePorNumero: Record<string, Date> = {};
+  for (const par of lista(arg('ate-kapso'))) {
+    const [numero, quando] = par.split('=');
+    if (!/^\d{5,25}$/.test(numero ?? '') || !quando) throw new ErroDeUso('--ate-kapso=<phone_number_id>=<instante>[,…]');
+    atePorNumero[numero!] = instante(`--ate-kapso (${numero})`, quando);
+  }
+  const ateSofia = arg('ate-sofia') ? instante('--ate-sofia', arg('ate-sofia')!) : null;
+  const ateKommo = arg('ate-kommo') ? instante('--ate-kommo', arg('ate-kommo')!) : null;
+  if (GRAVAR) {
+    if (fontes.includes('kapso')) for (const n of lista(arg('kapso-numeros'))) if (!atePorNumero[n]) throw new ErroDeUso(`--gravar exige --ate-kapso=${n}=<instante> (o corte de CADA número)`);
+    if (fontes.includes('sofia') && !ateSofia) throw new ErroDeUso('--gravar exige --ate-sofia=<instante>');
+    if (fontes.includes('kommo') && !ateKommo) throw new ErroDeUso('--gravar exige --ate-kommo=<instante>');
+  }
+  log(`${GRAVAR ? 'IMPORTANDO (grava só em chatwoot_historico_antigo)' : 'CONFERÊNCIA EM SECO (nada é gravado)'} — conta ${contaId}, unidade ${unidade}, fontes ${fontes.join('+')}${Object.keys(atePorNumero).length ? `, cortes kapso: ${Object.entries(atePorNumero).map(([n, d]) => `${n.slice(-4)}=${d.toISOString()}`).join(' ')}` : ''}${ateSofia ? `, sofia até ${ateSofia.toISOString()}` : ''}${ateKommo ? `, kommo até ${ateKommo.toISOString()}` : ''}`);
 
   const arquivoLeads = arg('leads');
   const leads = arquivoLeads ? lerLeads(arquivoLeads) : [];
@@ -102,12 +119,12 @@ async function main(): Promise<void> {
     if (!chave) throw new ErroDeUso('falta KAPSO_API_KEY no ambiente');
     const numeros = lista(arg('kapso-numeros'));
     if (!numeros.length || numeros.some((n) => !/^\d{5,25}$/.test(n))) throw new ErroDeUso('falta --kapso-numeros=<phone_number_id>[,<phone_number_id>] (só dígitos)');
-    mostrar(await importarKapso({ contaId, unidade, gravador: g, ate, porta: portaKapsoHttp(chave), numeros, log }));
+    mostrar(await importarKapso({ contaId, unidade, gravador: g, atePorNumero, porta: portaKapsoHttp(chave), numeros, log }));
   }
   if (fontes.includes('sofia')) {
     const slugs = lista(arg('sofia-unidades') ?? unidade);
     const fonePorLead = new Map(leads.map((l) => [String(l.leadId), l.telefone]));
-    mostrar(await importarSofia({ contaId, unidade, gravador: g, ate, porta: portaSofia, slugs, fonePorLead, log }));
+    mostrar(await importarSofia({ contaId, unidade, gravador: g, ate: ateSofia, porta: portaSofia, slugs, fonePorLead, log }));
   }
   if (fontes.includes('kommo')) {
     if (!leads.length) throw new ErroDeUso('--fontes=kommo precisa de --leads=<arquivo.jsonl>');
@@ -117,7 +134,7 @@ async function main(): Promise<void> {
     const amb = { porta: kommo as unknown as PortaKommo, eventosCapi: () => [], pausa: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), agora: () => new Date(), log } satisfies Ambiente;
     const limite = Number(arg('limite-leads') ?? 0);
     const alvo = limite > 0 ? leads.slice(0, limite) : leads;
-    const r = await importarKommo({ contaId, unidade, gravador: g, ate, leads: alvo, pausa: amb.pausa, log, porta: { conversa: async (leadId) => (await lerConversa(amb, leadId)) } });
+    const r = await importarKommo({ contaId, unidade, gravador: g, ate: ateKommo, leads: alvo, pausa: amb.pausa, log, porta: { conversa: async (leadId) => (await lerConversa(amb, leadId)) } });
     mostrar(r);
     log(`KOMMO cartoes=${r.cartoes} sem_conversa_ou_sem_permissao=${r.semConversa}`);
     if (r.cartoes > 0 && r.semConversa === r.cartoes) log('AVISO a Kommo não entregou conversa de NENHUM cartão: o token provavelmente não tem permissão de chats (403). Nada foi importado desta fonte.');
