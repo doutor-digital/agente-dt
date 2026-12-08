@@ -190,6 +190,23 @@ export function buildThreadId(unitSlug: string, leadId: string | number): string
   return `unit-${unitSlug}-lead-${leadId}`;
 }
 
+/**
+ * É a PRIMEIRA resposta da IA nesta conversa (ainda sem nenhuma mensagem `ai`)?
+ *
+ * Caso real, conversa cmxe0gm510d1buu012wvd0y04 (+5515997459586, Salto, 08/12): o paciente mandou
+ * "Qual é o custo da consulta particular?" às 22:18 e "Boa noite" às 22:19, as duas ANTES de
+ * qualquer resposta — o debounce as agrupa num turno só. A conta antiga (`humanCount === 1`)
+ * exigia exatamente UMA mensagem humana, então a 2ª mensagem do paciente fazia o turno perder o
+ * `renderFirstTurnBoost` (prompt-composer.ts) — a resposta saía sem saudação nem apresentação,
+ * com cara de continuação de conversa que nunca começou. O que importa é a IA nunca ter falado
+ * ainda, não quantas vezes o paciente falou antes dela.
+ */
+export function isFirstTurnDaConversa(nonSystemMessages: BaseMessage[]): boolean {
+  const aiCount = nonSystemMessages.filter((m) => m.getType() === 'ai').length;
+  const humanCount = nonSystemMessages.filter((m) => m.getType() === 'human').length;
+  return aiCount === 0 && humanCount >= 1;
+}
+
 /** Mensagem do paciente sem a referência à leitura do comprovante (só o código a usa). Qualquer outra mensagem volta como veio. */
 function semAReferenciaDoComprovante(m: BaseMessage): BaseMessage {
   if (m.getType() !== 'human' || typeof m.content !== 'string' || !m.content.includes('[comprovante-lido:')) return m;
@@ -818,6 +835,13 @@ export async function buildAgentGraph(
   // A hora do turno, fixada aqui: o nó roda de novo a cada volta de ferramenta, e a hora por minuto mudaria o bloco do turno
   // (e o cache da conversa que vem depois dele) no meio da resposta. Só entra no prompt de quem ligou `hora-no-turno`.
   const agoraDoTurno = new Date();
+  // isFirstTurn também precisa ser fixado AQUI, pela mesma razão do agoraDoTurno: o nó roda de novo a cada volta de
+  // ferramenta (`.addEdge('tools', 'agent')`), e cada volta empilha no estado a AIMessage da volta anterior (ainda que
+  // ela só tenha chamado ferramenta, sem texto para o paciente). Recalcular isFirstTurn a cada volta faria `aiCount`
+  // virar 1 assim que o 1º turno precisasse de uma ferramenta antes de responder (ex.: "Tem vaga pra amanhã às 14h?"
+  // chama a agenda primeiro) — a resposta que o paciente de fato lê perderia a saudação, reabrindo o CAMINHO A que
+  // este arquivo conserta. Calcula uma vez, na primeira passagem do turno, e vale para todas as voltas dele.
+  let isFirstTurnCalculado: boolean | null = null;
 
   const agentNode = async (state: AgentStateType) => {
     paraValidar.pular = true; // só o caminho de uma resposta do modelo (mais abaixo) libera a conferência
@@ -881,9 +905,8 @@ export async function buildAgentGraph(
       // com sinal, "Quero o Pix" é o link (gerar_sinal_pix troca o marcador); com chave Pix fixa, o aceite grava `pix_antecipado`
       else if (aceiteDeChaveFixa && aceitouOPix(falaDele)) registrarAceiteDoPix('botao');
     }
-    const humanCount = nonSystemMessages.filter((m) => m.getType() === 'human').length;
-    const aiCount = nonSystemMessages.filter((m) => m.getType() === 'ai').length;
-    const isFirstTurn = humanCount === 1 && aiCount === 0;
+    if (isFirstTurnCalculado === null) isFirstTurnCalculado = isFirstTurnDaConversa(nonSystemMessages);
+    const isFirstTurn = isFirstTurnCalculado;
 
     // Teto do MÊS da conta (chefe, 21/09/2026: R$ 300/clínica). Conferido ANTES de montar o prompt,
     // que é caro. O aviso de 80 %/100 % sai dentro de conferirTetoMensal; bloquear só com

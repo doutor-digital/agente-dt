@@ -2240,8 +2240,18 @@ export function renderAgoraNoTurno(input: Pick<ComposeInput, 'unit' | 'horaNoTur
  * cortar pedaço de resposta por regex foi o erro que a trava de intimidade cometeu na primeira
  * versão. Mas é instrução CONDICIONAL — vale só no turno em que o caso acontece, e por isso
  * pega muito melhor que uma regra solta na ficha.
+ *
+ * NUNCA no primeiro turno (`isFirstTurn`): a razão de existir deste bloco é não empurrar
+ * negociação numa conversa QUE JÁ ESTAVA ACONTECENDO. Na primeira resposta da conversa não há
+ * negociação para não empurrar — quem manda ali é `primeiro_turno` (saudação + apresentação).
+ * Caso real, conversa cmxevm5e300srpo01mrrclvp5 (+5511914556711, Patrícia S. Fabricio, Salto,
+ * 08/12 15:50 UTC): paciente mandou só "Boa tarde" como PRIMEIRA mensagem; os dois blocos
+ * entravam juntos no prompt e o modelo seguiu o `so_um_cumprimento` ("duas linhas no máximo") —
+ * a resposta saiu "Boa tarde! Estou à disposição por aqui, como posso te ajudar?", sem
+ * apresentação nenhuma da clínica.
  */
-function renderSoCumprimento(userMessage?: string): string {
+function renderSoCumprimento(userMessage: string | undefined, isFirstTurn: boolean): string {
+  if (isFirstTurn) return '';
   if (!userMessage || !ehSoCumprimento(userMessage)) return '';
   return xmlBlock(
     'so_um_cumprimento',
@@ -3077,7 +3087,8 @@ export function composeSystemPromptParts(input: ComposeInput): {
   // Depende da fala DESTE turno, então é dinâmico de verdade: não pode entrar no bloco
   // por unidade, que fica uma hora em cache.
   // A rajada inteira desde a última resposta que ele leu: "dor… boa noite" não é só um cumprimento.
-  const soCumprimento = renderSoCumprimento(textoSemResposta(input.historico) ?? userMessage);
+  // No primeiro turno quem manda é `primeiro_turno` (abaixo) — ver o comentário de renderSoCumprimento.
+  const soCumprimento = renderSoCumprimento(textoSemResposta(input.historico) ?? userMessage, isFirstTurn);
   if (soCumprimento) dynamic.push(soCumprimento);
   // Fala de convênio/plano + regra ensinada pela unidade sobre convênio: a regra volta, inteira, junto da fala (convenio-no-turno.ts).
   const convenioNoTurno = travaDeReembolsoLigada(unit.slug) ? avisoDeConvenioDoTurno(textoSemResposta(input.historico) ?? userMessage, lessons, fraseDaFichaQueEmite(unit)) : '';
