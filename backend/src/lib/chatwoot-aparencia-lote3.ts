@@ -178,6 +178,18 @@ export const GLUE_LOTE3_JS = String.raw`
   // só a nota privada que COMEÇA com «🎙️ Transcrição do áudio:» (o emoji pode vir sem o seletor de variação)
   function ehNotaTranscricao(m){ return !!m && m.private === true && /^\s*\uD83C\uDF99\uFE0F?\s*Transcrição do áudio:/.test(String(m.content || '')); }
   function audioDaNota(m){ var ca = m && m.content_attributes, v = ca && ca.dd_transcricao_de; return v ? String(v) : ''; }
+  // o texto da transcrição de UM áudio (pelo id da mensagem) a partir das mensagens da loja, pelo MESMO casamento da bolha (L3.casarTranscricoes); '' na dúvida. Usado pela galeria de mídia
+  function transcricaoDoAudio(msgs, audioId){
+    var seq = [], porId = {}, i;
+    for (i = 0; i < msgs.length; i++) {
+      var m = msgs[i]; if (!m || m.message_type === 2 || (m.message_type === 1 && !m.private && temAnexoAudio(m))) continue; // atividade e áudio da clínica não contam
+      var t = ehAudioMsg(m) ? 'a' : ehNotaTranscricao(m) ? 'n' : 'o', id = String(m.id);
+      seq.push({ id: id, t: t, de: t === 'n' ? audioDaNota(m) : '' }); porId[id] = m;
+    }
+    var pares = L3.casarTranscricoes(seq);
+    for (i = 0; i < pares.length; i++) if (pares[i].audio === String(audioId)) return L3.textoDaTranscricao(porId[pares[i].nota].content);
+    return '';
+  }
   // a nota privada «Transcrição do áudio» passa para DENTRO do balão do áudio dela. O casamento vem do store (ordem na tela), nunca do texto da tela:
   // só some a nota que entrou num balão; na dúvida a nota continua visível.
   function transcricaoNoBalao(){
