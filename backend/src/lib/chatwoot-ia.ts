@@ -344,11 +344,12 @@ export async function perguntarTratamentoNaFranquia(
 /** `tokenRobo`: o token do robô DESTA conta (undefined = o de Parauapebas, `CHATWOOT_SOFIA_BOT_TOKEN`; null = sem robô; texto = o da clínica de conta própria). */
 /** O aviso de agendamento em SECO: só grava a linha da medição em `chatwoot_regua_disparo` (a caixa é a da unidade); nenhuma nota na conversa. Devolve a linha gravada (ou null). */
 export async function registrarAvisoEmSeco(
-  a: { slug: string; conversa: number; data: string; hora: string },
+  a: { slug: string; conversa: number; data: string; hora: string; caixa: number | null },
   texto: string,
   gravar: (dados: { caixa: number; conversationId: number; regra: string; chave: string; modo: string; texto: string }) => Promise<unknown> = (data) => prisma.chatwootReguaDisparo.create({ data }),
 ): Promise<{ caixa: number; conversationId: number; regra: string; chave: string; modo: string; texto: string } | null> {
-  const caixa = Number(Object.entries(CAIXAS_REGUA).find(([, slug]) => slug === a.slug)?.[0]);
+  // a caixa ONDE a conversa aconteceu; sem ela (null), a primeira caixa da unidade (como sempre foi)
+  const caixa = a.caixa ?? Number(Object.entries(CAIXAS_REGUA).find(([, slug]) => slug === a.slug)?.[0]);
   if (!Number.isInteger(caixa) || caixa <= 0) return null;
   const linha = { caixa, conversationId: a.conversa, regra: 'aviso-agendamento', chave: `${a.data}T${a.hora}`, modo: 'seco', texto: `🧪 [SECO] Aviso que iria para o WhatsApp do João: ${texto}`.slice(0, 1000) };
   try {

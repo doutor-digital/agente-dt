@@ -248,16 +248,16 @@ export function aplicarConfigs(lista: readonly ConfigChatwootUnidade[]): void {
       if (cx.tipo === 'cloud') caixasCloudTodas.add(cx.id);
       // caixa COM LISTA de automações: fica FORA dos mapas que o resto do sistema lê (régua, rotinas, vigia, demora, tarefas, avisos, disparos, agenda…) — quem precisa
       // dela (a Sofia, o CAPI, a origem) a pede por `caixasDaAutomacao(<id>)`. Sem lista: tudo como sempre.
-      const lista = Array.isArray(cx.automacoes) ? new Set(cx.automacoes.map(String)) : null;
-      if (lista) listaDaCaixa[cx.id] = lista;
+      const liberadas = Array.isArray(cx.automacoes) ? new Set(cx.automacoes.map(String)) : null;
+      if (liberadas) listaDaCaixa[cx.id] = liberadas;
       else caixasRegua[cx.id] = c.slug;
       if (c.gerenteId) gerenteDaCaixa[cx.id] = c.gerenteId;
       if (c.metaAgendamentosDia) metaPorCaixa[cx.id] = c.metaAgendamentosDia;
       if (cx.tipo === 'cloud') {
-        if (!lista) caixasCloud.add(cx.id);
+        if (!liberadas) caixasCloud.add(cx.id);
         // a WABA da CAIXA (o 0153 é de outra WABA que o 5883): o CAPI desta caixa sai por ela, nunca pela da unidade
         const waba = cx.wabaId ?? c.wabaId;
-        if (waba && (!lista || lista.has('chatwoot-capi'))) caixasCapi[cx.id] = { slug: c.slug, waba, ...(cx.wabaId && cx.wabaId !== c.wabaId ? { propria: true as const } : {}) };
+        if (waba && (!liberadas || liberadas.has('chatwoot-capi'))) caixasCapi[cx.id] = { slug: c.slug, waba, ...(cx.wabaId && cx.wabaId !== c.wabaId ? { propria: true as const } : {}) };
       }
       if (cx.tipo === 'evolution' && cx.instanciaEvolution) instanciaCaixa[cx.instanciaEvolution] = cx.id;
     }
@@ -535,9 +535,12 @@ export function configDaLinha(l: LinhaDoBanco): ConfigChatwootUnidade {
       ...(x.kapsoPhoneNumberId ? { kapsoPhoneNumberId: x.kapsoPhoneNumberId } : {}),
       ...(x.wabaId ? { wabaId: x.wabaId } : {}),
       ...(x.prefixoModelos ? { prefixoModelos: x.prefixoModelos } : {}),
-      // lista de automações da caixa: coluna NULL = sem a chave (a caixa roda tudo, IDÊNTICA à de antes). Texto malformado é DESCARTADO, nunca vira «problema»
-      // da configuração (um erro de digitação aqui derrubaria a unidade inteira para a semente): a lista fica menor, e lista menor liga MENOS.
-      ...(Array.isArray(x.automacoes) ? { automacoes: [...new Set(x.automacoes.map((a) => String(a).trim()).filter((a) => /^[a-z0-9][a-z0-9-]{1,58}$/.test(a)))] } : {}),
+      // lista de automações da caixa: SÓ a coluna NULL (ou ausente) = sem a chave (a caixa roda tudo, IDÊNTICA à de antes). Qualquer outra coisa é uma lista que alguém
+      // quis pôr: um nome malformado é DESCARTADO e um valor que nem é lista (texto, objeto) vira lista VAZIA (nada roda na caixa). Nunca vira «problema» da configuração
+      // (derrubaria a unidade inteira para a semente) e nunca solta a caixa: lista menor liga MENOS.
+      ...(x.automacoes === null || x.automacoes === undefined
+        ? {}
+        : { automacoes: Array.isArray(x.automacoes) ? [...new Set(x.automacoes.map((a) => String(a).trim()).filter((a) => /^[a-z0-9][a-z0-9-]{1,58}$/.test(a)))] : [] }),
     })),
   };
 }

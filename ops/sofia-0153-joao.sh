@@ -22,7 +22,9 @@
 # ANTES de aplicar:
 #   1) o PR «feat(sofia): número próprio por caixa + contexto por paciente» tem de estar MESCLADO e DEPLOYADO (o deploy roda a migration que cria as 4 colunas
 #      da caixa: `prisma migrate deploy`). Antes disso o `aplicar` RECUSA e nada é alterado.
-#   2) leia o «medir». Se o servidor ainda não tem a versão que lê a lista, NÃO aplique: uma caixa sem lista roda tudo (é por isso que a coluna é gravada junto).
+#   2) leia o «medir». O `aplicar` também RECUSA se algum contêiner do agente ainda é a versão sem a lista (um servidor antigo trataria a caixa 10 como caixa normal e
+#      ela rodaria tudo); a lista é gravada no mesmo insert da caixa.
+#   3) o lead que chega por ANÚNCIO só tem origem/campanha e conversão para a Meta se `chatwoot-origem` e `chatwoot-capi` estiverem na lista (`--com chatwoot-origem --com chatwoot-capi`); o padrão não os liga.
 # Repetir é seguro: o `aplicar` recusa se a caixa 10 já está cadastrada; o `desfazer` recusa se não achar o que o `aplicar` deixou.
 # Variáveis: VPS (padrão root@89.116.214.130), CHAVE_SSH (padrão ~/.ssh/doutordigital_vps).
 set -euo pipefail
@@ -114,6 +116,15 @@ numero_na_lista() { # 0 = pode (lista vazia ou contém o número do 0153)
   [[ ",${l// /,}," == *",$NUMERO_KAPSO,"* ]]
 }
 
+# O servidor em execução JÁ lê a lista de automações da caixa? Confere TODOS os contêineres do agente (um deploy em andamento deixa o velho de pé por alguns
+# minutos). Um servidor antigo trata a caixa com lista como caixa normal: a régua e as rotinas passariam a valer para o 0153. 0 = todos leem.
+servidor_le_a_lista() {
+  local r
+  r=$(ssh_vps "N=0; F=0; for A in \$(docker ps -qf name=ddagent_agent); do N=\$((N+1)); docker exec \$A sh -c 'grep -q automacaoNaCaixa dist/lib/chatwoot-unidades.js' >/dev/null 2>&1 || F=\$((F+1)); done; echo \$N \$F") || return 2
+  set -- $r
+  [ "${1:-0}" -gt 0 ] && [ "${2:-1}" = 0 ]
+}
+
 SQL_UNIDADE="(select id from units where slug = '$SLUG')"
 
 medir() {
@@ -163,7 +174,10 @@ select inbox_id as caixa, status, count(*) as conversas from conversations where
   bot_chatwoot ler || true
   echo
   echo "== 4) KAPSO_PHONE_NUMBER_IDS no contêiner (mídia e referral do 0153 dependem dela) =="
-  if numero_na_lista; then echo "OK: a lista está vazia (vale o das caixas) ou já contém o número do 0153."; else echo "ATENÇÃO: a lista está preenchida e NÃO tem $NUMERO_KAPSO — o aplicar recusa até alguém pôr o número na variável do serviço."; fi
+  if numero_na_lista; then echo "OK: a lista está vazia (vale o das caixas) ou já contém o número do 0153 (preenchida COM o número, ela manda e a caixa 10 segue lendo mídia e referral por ele)."; else echo "ATENÇÃO: a lista está preenchida e NÃO tem $NUMERO_KAPSO — o aplicar recusa até alguém pôr o número na variável do serviço."; fi
+  echo
+  echo "== 5) O servidor em execução já lê a lista de automações por caixa? =="
+  if servidor_le_a_lista; then echo "OK: todos os contêineres do agente têm a versão que lê a lista."; else echo "NAO: algum contêiner do agente ainda é a versão SEM a lista (deploy do PR pendente ou em andamento): o aplicar recusa."; fi
   cat <<EOF
 
 == O que o «aplicar» faria (nada disto foi feito agora) ==
@@ -233,10 +247,12 @@ commit;
     if sql_agente "begin; $pre commit;" ro >/dev/null 2>"$ERRO_TMP"; then echo "PRÉ-CONDIÇÕES DO BANCO: OK (a migration rodou, a caixa $CAIXA ainda não existe, não há backup antigo)"; else echo "PRÉ-CONDIÇÕES DO BANCO: FALHOU — $(grep -m1 'ERROR' "$ERRO_TMP" | sed 's/^ERROR: *//')"; fi
     rm -f "$ERRO_TMP"
     if numero_na_lista; then echo "LISTA DO KAPSO: OK"; else echo "LISTA DO KAPSO: FALHOU — KAPSO_PHONE_NUMBER_IDS não tem o número do 0153"; fi
+    if servidor_le_a_lista; then echo "SERVIDOR LÊ A LISTA POR CAIXA: OK"; else echo "SERVIDOR LÊ A LISTA POR CAIXA: FALHOU — algum contêiner ainda é a versão antiga (o aplicar recusa)"; fi
     echo "LISTA QUE SERIA GRAVADA NA CAIXA $CAIXA: $LISTA_JSON (só estas rodam nela)"
     return 0
   fi
-  numero_na_lista || { echo "RECUSO: KAPSO_PHONE_NUMBER_IDS está preenchida no contêiner e NÃO tem $NUMERO_KAPSO: a mídia e o referral do 0153 não passariam. Ponha o número na variável do serviço e rode de novo."; exit 1; }
+  numero_na_lista || { echo "RECUSO: KAPSO_PHONE_NUMBER_IDS está preenchida no contêiner e NÃO tem $NUMERO_KAPSO: a mídia (áudio, foto) do 0153 não passaria. Ponha o número na variável do serviço e rode de novo."; exit 1; }
+  servidor_le_a_lista || { echo "RECUSO: nem todo contêiner do agente em execução tem a versão que lê a lista de automações da caixa (deploy do PR pendente ou em andamento). Com um servidor antigo a caixa $CAIXA rodaria TODAS as automações de Parauapebas. Espere o deploy terminar e rode de novo."; exit 1; }
   echo "== aplicar: cadastrando a caixa $CAIXA só com: ${LISTA[*]} =="
   sql_agente "$sql"
   if [ "$SEM_ROBO" = 1 ]; then

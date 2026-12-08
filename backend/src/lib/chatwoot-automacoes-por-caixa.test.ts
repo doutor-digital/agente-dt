@@ -266,3 +266,52 @@ test('o script do João aceita exatamente as automações que a lista da caixa c
   assert.match(script, /insert into unit_chatwoot_caixa \([^)]*automacoes\)\s*values \([^)]*'\$LISTA_JSON'::jsonb\)/, 'a lista é gravada no MESMO insert da caixa');
   assert.ok(!script.includes('--aceito-automacoes'), 'o aplicar padrão não exige mais aceite de automações');
 });
+
+test('coluna com valor que NÃO é lista (texto, objeto): a caixa fica SEM automação nenhuma, nunca solta para «roda tudo»; só NULL roda tudo', () => {
+  const base = { ...SEMENTE_PARAUAPEBAS, unitId: 'u1', unit: { slug: SLUG } } as unknown as LinhaDoBanco;
+  for (const lixo of ['chatwoot-ia', { 0: 'chatwoot-ia' }, 7, true]) {
+    const c = configDaLinha({ ...base, caixas: [{ caixaId: 10, tipo: 'cloud', instanciaEvolution: null, automacoes: lixo as never }] });
+    assert.deepEqual(c.caixas[0]!.automacoes, [], `valor ${JSON.stringify(lixo)} vira lista vazia`);
+    aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: [...SEMENTE_PARAUAPEBAS.caixas, c.caixas[0]!] }]);
+    assert.equal(CAIXAS_REGUA[10], undefined);
+    assert.equal(CAIXAS_CLOUD.has(10), false);
+    assert.deepEqual(rodamNa(10), [], 'nem a Sofia');
+  }
+  const nulo = configDaLinha({ ...base, caixas: [{ caixaId: 10, tipo: 'cloud', instanciaEvolution: null, automacoes: null }] });
+  assert.ok(!('automacoes' in nulo.caixas[0]!));
+});
+
+test('o aviso de agendamento em SECO é registrado na caixa ONDE a conversa aconteceu (a 10), não na primeira da unidade', async () => {
+  const { registrarAvisoEmSeco } = await import('./chatwoot-ia.js');
+  aplicarConfigs([comLista(SO_SOFIA)]);
+  const base = { slug: SLUG, conversa: 5, data: '2026-12-10', hora: '09:00' };
+  const linhas: Array<{ caixa: number }> = [];
+  await registrarAvisoEmSeco({ ...base, caixa: 10 }, 'x', async (d) => void linhas.push(d));
+  await registrarAvisoEmSeco({ ...base, caixa: null }, 'x', async (d) => void linhas.push(d));
+  assert.deepEqual(linhas.map((l) => l.caixa), [10, 2], 'com caixa: a dela; sem: a primeira da unidade, como sempre foi');
+});
+
+test('KAPSO_PHONE_NUMBER_IDS DEFINIDA (manda sobre a configuração): a caixa 10 segue lendo mídia e referral pelo número do 0153; sem ele na variável, não consulta e avisa', async () => {
+  const { numerosDoKapso, consultarKapso } = await import('./kapso-referral.js');
+  aplicarConfigs([comLista([...SO_SOFIA, 'chatwoot-origem'])]);
+  const chamadas: string[] = [];
+  const buscar = (async (url: string) => (chamadas.push(url), { ok: true, status: 404, json: async () => ({}) })) as never;
+  const unidade = SEMENTE_PARAUAPEBAS.kapsoPhoneNumberId!;
+  const com = { KAPSO_API_KEY: 'chave-falsa', KAPSO_PHONE_NUMBER_IDS: `${unidade},${NUMERO_ANUNCIOS}` } as NodeJS.ProcessEnv;
+  assert.deepEqual(numerosDoKapso(com), [unidade, NUMERO_ANUNCIOS]);
+  assert.deepEqual(await consultarKapso('wamid.ABCDEFGHIJKLMNOP', 10, com, buscar), { achou: false, ref: null });
+  assert.ok(chamadas[0]!.includes(`/${NUMERO_ANUNCIOS}/messages/`), 'perguntou pelo número do 0153');
+  // a variável sem o número do 0153: a caixa 10 não consulta (e o aviso de «número fora da lista» já existe)
+  chamadas.length = 0;
+  const sem = { KAPSO_API_KEY: 'chave-falsa', KAPSO_PHONE_NUMBER_IDS: unidade } as NodeJS.ProcessEnv;
+  assert.equal(await consultarKapso('wamid.ABCDEFGHIJKLMNOP', 10, sem, buscar), null);
+  assert.equal(chamadas.length, 0);
+  // variável vazia: valem os números das caixas, inclusive o da caixa 10 restrita
+  assert.ok(numerosDoKapso({} as NodeJS.ProcessEnv).includes(NUMERO_ANUNCIOS));
+});
+
+test('o script só aplica com o servidor já lendo a lista (todos os contêineres) e prova isso no medir', () => {
+  const script = readFileSync(join(process.cwd(), '..', 'ops', 'sofia-0153-joao.sh'), 'utf8');
+  assert.match(script, /servidor_le_a_lista \|\| \{ echo "RECUSO/);
+  assert.match(script, /grep -q automacaoNaCaixa dist\/lib\/chatwoot-unidades\.js/);
+});
