@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import {
+  _limparSeguidas,
+  MAX_SEGURADAS_SEGUIDAS,
   atropeladaNoEnvioEstado,
   conferirNoInstanteDoEnvio,
   decidirNoEnvio,
@@ -39,6 +41,7 @@ function entrada(o: Partial<EntradaDaDecisao> = {}): EntradaDaDecisao {
 }
 
 beforeEach(() => {
+  _limparSeguidas();
   _limparPausasProprias();
   limparNaoEntregues();
 });
@@ -199,6 +202,79 @@ test('turno que gerou Pix: a conferência olha sem consumir (o envio do código 
   assert.equal(turnoTemPixPendente('trace-pix'), false);
 });
 
+// ── o que o review achou ─────────────────────────────────────────────────────────────────────
+
+function conferencia(o: Partial<Parameters<typeof conferirNoInstanteDoEnvio>[0]> & { passos?: Array<{ title: string; payload?: unknown }> } = {}) {
+  const passos = o.passos ?? [];
+  return conferirNoInstanteDoEnvio({
+    unit,
+    leadId: 777,
+    inicioDoTurno: Date.now() - 20_000,
+    momento: 'antes_do_envio',
+    reply: 'resposta',
+    mensagemId: 'm',
+    turnoComEscrita: false,
+    recorder: { step: async (p) => void passos.push(p) },
+    estado: 'ligado',
+    chegadaDaPendente: () => Date.now() - 2_000,
+    ...o,
+  });
+}
+
+test('áudio aceito pelo Kommo sem confirmação: NUNCA segura (o paciente pode ter ouvido); só registra', async () => {
+  const passos: Array<{ title: string; payload?: unknown }> = [];
+  assert.equal(await conferencia({ audioIncerto: true, momento: 'depois_do_audio', passos }), false);
+  assert.ok(passos[0].title.startsWith(TITULO_NAO_SEGURADA_COM_ESCRITA));
+  assert.equal((passos[0].payload as { motivo: string }).motivo, 'audio_incerto');
+  assert.equal(consumirNaoEntregueDetalhe(unit.id, 777), null);
+});
+
+test('teto: depois de duas seguradas seguidas a terceira SAI; e quem saiu zera a sequência', async () => {
+  assert.equal(MAX_SEGURADAS_SEGUIDAS, 2);
+  const passos: Array<{ title: string; payload?: unknown }> = [];
+  assert.equal(await conferencia({ passos }), true);
+  assert.equal(await conferencia({ passos }), true);
+  assert.equal(await conferencia({ passos }), false, 'a terceira sai');
+  assert.equal((passos[2].payload as { motivo: string }).motivo, 'teto_de_seguradas_seguidas');
+  // a sequência zerou: volta a segurar
+  assert.equal(await conferencia({ passos }), true);
+  // uma conferência sem mensagem nova (a resposta sai normalmente) também zera
+  assert.equal(await conferencia({ chegadaDaPendente: () => null }), false);
+  assert.equal(await conferencia({ passos }), true);
+  assert.equal(await conferencia({ passos }), true);
+  assert.equal(await conferencia({ passos }), false);
+});
+
+test('teto não vale no seco (lá nada é segurado): o seco registra todas', async () => {
+  const passos: Array<{ title: string }> = [];
+  for (let i = 0; i < 4; i++) await conferencia({ estado: 'seco', passos });
+  assert.equal(passos.length, 4);
+  assert.ok(passos.every((p) => p.title.startsWith(TITULO_SECO_NO_ENVIO)));
+});
+
+test('atraso medido não passa do tempo do turno (pedido velho devolvido pela recuperação do start)', () => {
+  const d = decidirNoEnvio(entrada({ chegadaDaPendente: INICIO - 20 * 60_000, agora: INICIO + 9_000 }));
+  assert.equal(d.passo!.payload.atrasoMs, 9_000);
+});
+
+test('as duas conferências do mesmo turno gravam UM passo só (a contagem do seco não infla)', async () => {
+  const passos: Array<{ title: string }> = [];
+  const registro = { gravou: false };
+  await conferencia({ estado: 'seco', passos, registro });
+  await conferencia({ estado: 'seco', passos, registro, momento: 'depois_do_audio' });
+  assert.equal(passos.length, 1);
+});
+
+test('erro dentro da conferência NUNCA custa a resposta: devolve «não segurou» e segue', async () => {
+  const seguro = await conferencia({
+    chegadaDaPendente: () => {
+      throw new Error('falha de leitura');
+    },
+  });
+  assert.equal(seguro, false);
+  assert.equal(consumirNaoEntregueDetalhe(unit.id, 777), null);
+});
+
 // ── a fila de verdade: mensagem nova durante a espera de digitação, o intervalo mínimo e depois do áudio ──────
 
 /** Abre um turno em curso no coalescer (o `run` só termina quando o teste manda) e devolve como fechá-lo. */
@@ -302,7 +378,7 @@ test('no controller a conferência vem DEPOIS da espera, do intervalo mínimo e 
   assert.ok(espera < antes && intervalo < antes && trava < antes, 'conferir só depois de esperar');
   assert.ok(antes < botoes, 'conferir antes de qualquer envio');
   const voz = i('await tentarNotaDeVoz(tentativaDeVoz)', botoes);
-  const depoisDoAudio = i("await conferirAtropelada('depois_do_audio')", voz);
+  const depoisDoAudio = i("await conferirAtropelada('depois_do_audio', !!vozPreparada)", voz);
   const texto = i('await deliver(reply)', depoisDoAudio);
   assert.ok(voz < depoisDoAudio && depoisDoAudio < texto, 'depois do áudio e antes do texto');
 });

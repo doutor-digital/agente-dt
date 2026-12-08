@@ -2223,9 +2223,10 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     if (travaDoEnvio) await finishWidgetSilently();
 
     // Chave `resposta-atropelada-no-envio` (lib/atropelada-no-envio.ts): a conferência de acima vale no começo da espera; esta vale no INSTANTE do envio.
-    const conferirAtropelada = (momento: 'antes_do_envio' | 'depois_do_audio') =>
+    const registroAtropelada = { gravou: false };
+    const conferirAtropelada = (momento: 'antes_do_envio' | 'depois_do_audio', audioIncerto = false) =>
       conferirNoInstanteDoEnvio({
-        unit, leadId, inicioDoTurno, momento, reply, recorder,
+        unit, leadId, inicioDoTurno, momento, reply, recorder, audioIncerto, registro: registroAtropelada,
         mensagemId: idDaUltimaResposta(result.messages),
         turnoComEscrita: marcouConsultaNoTurno || agendaMexidaNoTurno(traceId) || turnoTemPixPendente(traceId),
       });
@@ -2290,8 +2291,10 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
           travaDoEnvio = await conferirTrava(depsDaTravaDepoisDoAudio(envioDaVozEm, reply));
           if (travaDoEnvio) break envio;
         }
-        // Ninguém foi enviado ainda (nem botões nem voz): o texto vai sair agora; a espera do áudio também é janela para o paciente escrever.
-        if (!comBotoes && !voz && (await conferirAtropelada('depois_do_audio'))) {
+        // O texto vai sair agora (nem botões nem voz saíram). A espera da voz (TTS, envio e confirmação) também é janela para o paciente escrever. Com áudio
+        // protegido aceito pelo Kommo e sem confirmação o paciente pode ter ouvido: aí a conferência só registra, nunca segura. Sem tentativa de voz
+        // (menos de 1 s desde antes dela) não há janela nova: o passo de antes do envio já valeu.
+        if (!comBotoes && !voz && (!!vozPreparada || Date.now() - envioDaVozEm >= 1_000) && (await conferirAtropelada('depois_do_audio', !!vozPreparada))) {
           segurada = true;
           await finishWidgetSilently();
           break envio;
