@@ -1802,7 +1802,7 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   // (por último: o teste dela exige que o bloco da barra seja o fim do arquivo)
   const barra = barraPorPapelJs();
   // o «modo WhatsApp» (2 colunas: lista + conversa; painel do contato em gaveta): só visual, por conta; vazio sem CHATWOOT_MODO_WHATSAPP_CONTAS
-  const modoWhatsapp = modoWhatsappJs();
+  const modoWhatsapp = modoWhatsappJs(process.env, agente);
   const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, barra, modoWhatsapp].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
   return `${MENU_JS.split('__AGENTE__').join(origem)}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
 }

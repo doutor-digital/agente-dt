@@ -20,6 +20,7 @@ import { paginaRobosHandler } from './controllers/robos.controller.js';
 import { paginaDisparosHandler } from './controllers/disparos.controller.js';
 import { menuFunilHandler, paginaFunilHandler } from './controllers/funil.controller.js';
 import { corsDoAssistente, paginaAssistenteHandler } from './controllers/assistente.controller.js';
+import { iconeAppHandler, manifestoAppHandler } from './lib/chatwoot-app-instalavel.js';
 import { origensDoChatwoot } from './lib/origens-do-chatwoot.js';
 import { paginaAltaHandler } from './controllers/alta.controller.js';
 import { paginaIaHandler } from './controllers/ia-unidade.controller.js';
@@ -224,6 +225,9 @@ async function main(): Promise<void> {
   // Funil de etapas encaixado no Chatwoot (Dashboard App). A chave vem em ?k= e é mascarada no log abaixo.
   app.get('/funil', paginaFunilHandler);
   app.get('/funil/menu.js', menuFunilHandler);
+  // O aplicativo instalável («Doutor Digital Atende», 08/12): o menu.js troca o manifesto do Chatwoot por este; público, com CORS aberto (ver lib/chatwoot-app-instalavel.ts).
+  app.get('/funil/app.webmanifest', manifestoAppHandler);
+  app.get('/funil/app-icone/:nome', iconeAppHandler);
   // "Agente" (menu do Chatwoot, 13/11): a equipe cuida da própria Sofia — avaliações, regras, teste, pausadas e pedidos à Doutor
   // Digital. Sob /funil para o menu entregar a sessão. /funil/testar-ia é o endereço antigo (menu.js em cache no navegador).
   app.get('/funil/agente', paginaAgenteHandler);
