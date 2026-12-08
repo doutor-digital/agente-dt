@@ -41,7 +41,8 @@ export function fatosDaUnidade(slug: string, valores: readonly number[] = []): N
     outrasCidades: unidadesConfiguradas()
       .filter((u) => u.slug !== slug)
       .map((u) => u.dadosModelos?.cidade?.trim() ?? '')
-      .filter(Boolean),
+      // a cidade DESTA unidade nunca é «de outra unidade» (duas unidades na mesma cidade, ou o endereço sem a cidade)
+      .filter((c) => c && c.toLowerCase() !== (dados?.cidade?.trim() ?? '').toLowerCase()),
     valores,
   };
 }

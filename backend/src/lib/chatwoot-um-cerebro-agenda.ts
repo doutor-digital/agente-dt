@@ -62,6 +62,10 @@ function comparar(a: { regra: string; alvo: { data: string; hora: string | null 
   const dia = a.alvo ? lerData(a.alvo.data) : null;
   if (!dia) return { tipo: 'nao-se-aplica' };
   const horaCampo = a.alvo!.hora;
+  // a lista cobre só [hoje − 3, hoje + 14]: uma consulta do campo FORA dessa janela não aparece nela mesmo estando intacta, e «não achei» não prova nada
+  if (dia.iso < somarDias(a.hoje, -DIAS_PARA_TRAS) || dia.iso > somarDias(a.hoje, DIAS_PARA_FRENTE)) {
+    return { tipo: 'sem-confirmar', detalhe: 'a data do campo está fora da janela de agenda lida (3 dias para trás, 14 para a frente)' };
+  }
   if (!a.lista.length) return { tipo: 'sem-confirmar', detalhe: 'a franquia não tem agendamento desta pessoa na janela lida' };
   const doDia = a.lista.filter((s) => s.dayLocal === dia.iso);
   const noHorario = doDia.filter((s) => !horaCampo || horaDe(s.timeLocal) === horaCampo);
@@ -73,6 +77,7 @@ function comparar(a: { regra: string; alvo: { data: string; hora: string | null 
     const outra = noHorario.map(veio).find((c) => c && c.situacao !== 'Não compareceu' && c.situacao !== 'Remarcado');
     if (!faltou && noHorario.some((x) => situacaoDoChatwoot(x) === 'Remarcado')) return { tipo: 'sem-confirmar', detalhe: 'o registro da falta está Remarcado: a franquia pode ter movido o horário' };
     if (!faltou && outra) return { tipo: 'mudou', detalhe: `a franquia agora diz ${curto(outra)} para a consulta que o campo dá como falta`, consulta: outra };
+    // (`sessao-falta` hoje não chega aqui: a chave `faltou-sessao@…` traz o dia da MUDANÇA do campo, `alvoDaMensagem` devolve null e a conferência diz «nao-se-aplica»; a ressalva fica por defesa)
     // «já tem outra consulta marcada» só vale para a falta de CONSULTA (avaliação). Na falta de SESSÃO o paciente em tratamento já tem as próximas marcadas (o normal de um pacote): isso não é remarcar
     const nova = a.regra.startsWith('sessao-falta') ? undefined : dePeDepois.map(veio).find((c): c is ConsultaDaFranquia => !!c && (c.data > dia.iso || (c.data === dia.iso && (c.hora ?? '') > (horaCampo ?? ''))));
     if (nova) return { tipo: 'mudou', detalhe: `o paciente já tem outra consulta marcada (${curto(nova)})`, consulta: nova };

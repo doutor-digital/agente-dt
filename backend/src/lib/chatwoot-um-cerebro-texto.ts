@@ -177,7 +177,14 @@ function conferirHoras(texto: string, f: FatosDoTexto, achados: Set<MotivoDeRecu
 const TIPOS_DE_VIA: Readonly<Record<string, string>> = { r: 'rua', rua: 'rua', av: 'avenida', avenida: 'avenida', travessa: 'travessa', tv: 'travessa', alameda: 'alameda', rodovia: 'rodovia', rod: 'rodovia', praca: 'praca', estrada: 'estrada' };
 
 function conferirEndereco(texto: string, f: FatosDoTexto, achados: Set<MotivoDeRecusa>): void {
-  const enderecoNorm = normalizar(f.unidade.endereco ?? '');
+  // o endereço cadastrado usa abreviação («R. das Flores», «Trav.», «Pç.»); o texto da Sofia escreve por extenso: compara os dois por extenso
+  const enderecoNorm = normalizar(f.unidade.endereco ?? '')
+    .replace(/\br\b/g, 'rua')
+    .replace(/\bav\b/g, 'avenida')
+    .replace(/\b(?:tv|trav)\b/g, 'travessa')
+    .replace(/\brod\b/g, 'rodovia')
+    .replace(/\b(?:pc|pca)\b/g, 'praca')
+    .replace(/\bal\b/g, 'alameda');
   const t = sem(texto);
   // rua: «tipo + primeira palavra do nome» (pulando «da/de/do») tem de estar no endereço da unidade
   for (const mt of t.matchAll(/\b(rua|av\.?|avenida|travessa|alameda|rodovia|praca|estrada)\s+(?:(?:d[aeo]s?)\s+)?([a-z0-9]+)/g)) {
@@ -185,7 +192,7 @@ function conferirEndereco(texto: string, f: FatosDoTexto, achados: Set<MotivoDeR
     const nome = mt[2]!;
     // «de frente à Avenida dos Carajás», «perto da Rua X»: ponto de referência, não o endereço da unidade
     if (/\b(perto|proximo|prox|de frente|em frente|ao lado|esquina|referencia|atras|cruzamento|saindo|depois|apos|na altura)\b[^.!?\n]{0,30}$/.test(t.slice(Math.max(0, mt.index! - 40), mt.index!))) continue;
-    if (!enderecoNorm || !new RegExp(`\\b${tipo}\\s+(?:d[aeo]s?\\s+)?${nome}\\b`).test(enderecoNorm.replace(/\bav\b/g, 'avenida'))) achados.add('endereco-outro');
+    if (!enderecoNorm || !new RegExp(`\\b${tipo}\\s+(?:d[aeo]s?\\s+)?${nome}\\b`).test(enderecoNorm)) achados.add('endereco-outro');
   }
   // CEP
   const digitosDoEndereco = (f.unidade.endereco ?? '').replace(/\D/g, '');

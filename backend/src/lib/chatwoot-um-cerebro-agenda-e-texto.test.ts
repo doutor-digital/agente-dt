@@ -525,3 +525,23 @@ test('retomada recusada 2 vezes na MESMA chave: a Sofia deixa de ser chamada par
   await passarPeloPortao(f.porta, { ...a, chave: 'f2' });
   assert.equal(f.pedidos.length, 3, 'outra mensagem (chave nova) volta a pedir');
 });
+
+// ── code-review high (#661, 2ª rodada) ────────────────────────────────────────────────────────────────────────
+
+test('consulta do campo FORA da janela lida (hoje+20) nunca vira «mudou» por «não achei» (cobrança do sinal de quem tem outra consulta em +5)', () => {
+  const alvo = { data: '2026-12-27', hora: '10:00' };
+  const lista = [agendamento({ dia: '2026-12-12', hora: '09:00' })];
+  assert.equal(compararComAFranquia({ regra: 'prepagamento', alvo, lista, hoje: '2026-12-07' }).tipo, 'sem-confirmar');
+  // dentro da janela continua valendo a prova
+  assert.equal(compararComAFranquia({ regra: 'consulta-vespera', alvo: { data: '2026-12-08', hora: '14:30' }, lista, hoje: '2026-12-07' }).tipo, 'mudou');
+  // a falta de mais de 3 dias atrás também não tem prova na janela
+  assert.equal(compararComAFranquia({ regra: 'falta-48h', alvo: { data: '2026-12-01', hora: '14:00' }, lista, hoje: '2026-12-07' }).tipo, 'sem-confirmar');
+});
+
+test('endereço cadastrado com abreviação («R. das Flores», «Trav.», «Av.») aceita o texto por extenso da Sofia', () => {
+  const com = (endereco: string) => fatos({ unidade: { ...UNIDADE, endereco } });
+  assert.equal(recusarTexto('Fica na Rua das Flores, 100.', com('R. das Flores, 100, Centro')), null);
+  assert.equal(recusarTexto('Fica na Travessa Bela, 5.', com('Trav. Bela, 5')), null);
+  assert.equal(recusarTexto('Fica na Avenida Brasil, 5.', com('Av. Brasil, 5')), null);
+  assert.equal(recusarTexto('Fica na Rua Outra, 100.', com('R. das Flores, 100, Centro'))?.motivo, 'endereco-outro', 'rua diferente continua recusada');
+});
