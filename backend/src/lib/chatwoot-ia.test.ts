@@ -702,6 +702,46 @@ test('LIGADO: a equipe assumiu a conversa (etiqueta, marca de interno) enquanto 
   assert.equal(b.notas.length, 0, 'sem ferramenta que gravou, não há o que conferir');
 });
 
+test('RECADO DA PASSAGEM: a própria Sofia passou a conversa nesta rodada → a marca «esperando humano» é dela e o recado ao paciente SAI', async () => {
+  // o que `pausar_ia` deixa na conversa: a etiqueta, a etapa, ou as duas
+  for (const depois of [{ etiquetas: ['esperando-humano'] }, { attrs: { etapa: 'Esperando humano' } }, { etiquetas: ['esperando-humano'], attrs: { etapa: 'Esperando humano' } }]) {
+    const a = portas({ estado: 'ligado', lidaDepois: depois, sofia: { passouParaEquipe: true, motivoDaPassagem: 'convenio', resposta: 'Vou chamar uma colega da equipe para te ajudar.' } });
+    const eventos: string[] = [];
+    a.p.registrarEvento = async (e) => void eventos.push(e.tipo);
+    assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'enviada', JSON.stringify(depois));
+    assert.deepEqual(a.publicas.map((x) => x.texto), ['Vou chamar uma colega da equipe para te ajudar.'], 'o paciente recebe o recado da passagem');
+    assert.deepEqual(eventos.filter((t) => t === 'equipe'), ['equipe'], 'a passagem conta uma vez só');
+    assert.deepEqual(a.encerradas, [12], 'a etiqueta sofia-atendendo sai como antes');
+    assert.equal(a.notas.filter((n) => /NÃO saiu/.test(n.texto)).length, 0, 'sem alerta de resposta perdida');
+  }
+});
+
+test('RECADO DA PASSAGEM: outro motivo de calar continua valendo mesmo quando a Sofia passou (interno, pausa posta por gente, tratamento, alguém escreveu)', async () => {
+  const sofia = { passouParaEquipe: true, resposta: 'Vou chamar uma colega da equipe para te ajudar.' };
+  const casos: Array<Partial<ConversaLida>> = [
+    { etiquetas: ['esperando-humano'], interno: true },
+    { etiquetas: ['esperando-humano', 'ia-pausada'] },
+    { etiquetas: ['esperando-humano'], attrs: { funil: 'Tratamento' } },
+  ];
+  for (const depois of casos) {
+    const a = portas({ estado: 'ligado', lidaDepois: depois, sofia });
+    assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'mudou', JSON.stringify(depois));
+    assert.equal(a.publicas.length, 0, JSON.stringify(depois));
+  }
+  // o paciente (ou a equipe) escreveu enquanto ela pensava: a rodada é descartada antes, como sempre
+  const b = portas({ estado: 'ligado', depois: [msg(0, 'oi, quanto custa?'), msg(0, 'ok')], lidaDepois: { etiquetas: ['esperando-humano'] }, sofia });
+  assert.equal(await rodarSofia(M, b.p, novaMemoriaDaIa()), 'mudou');
+  assert.equal(b.publicas.length, 0);
+});
+
+test('RECADO DA PASSAGEM: quem NÃO passou nesta rodada segue calada com a marca «esperando humano» (foi a equipe que assumiu)', async () => {
+  for (const depois of [{ etiquetas: ['esperando-humano'] }, { attrs: { etapa: 'Esperando humano' } }]) {
+    const a = portas({ estado: 'ligado', lidaDepois: depois, sofia: { passouParaEquipe: false, resposta: 'A consulta é R$ 350.' } });
+    assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'mudou', JSON.stringify(depois));
+    assert.equal(a.publicas.length, 0);
+  }
+});
+
 test('LIGADO: o modelo/ferramentas falharam e nada foi dito ao paciente → a equipe é avisada (o seco só registra no log)', async () => {
   const a = portas({ estado: 'ligado' });
   a.p.sofia = async () => null;
@@ -829,7 +869,8 @@ test('LIGADO: a categoria do motivo da passagem vai no evento «equipe» (detalh
 
 test('LIGADO: passou para a equipe conta mesmo com a resposta descartada; Pix recusado pelo Chatwoot não conta', async () => {
   const eventos: string[] = [];
-  const a = portas({ estado: 'ligado', sofia: { passouParaEquipe: true }, lidaDepois: { etiquetas: ['esperando-humano'] } });
+  // a marca da passagem é dela (não cala mais); o que descarta aqui é a PAUSA posta por gente enquanto ela pensava
+  const a = portas({ estado: 'ligado', sofia: { passouParaEquipe: true }, lidaDepois: { etiquetas: ['esperando-humano', 'ia-pausada'] } });
   const motivos: Array<string | null | undefined> = [];
   a.p.registrarEvento = async (e) => {
     eventos.push(e.tipo);
@@ -927,6 +968,21 @@ test('ROBÔ ligado: rodada em que a Sofia NÃO respondeu tira a conversa de «Pe
   assert.deepEqual(abertas, []);
   // sem o robô (porta ausente): nada muda
   assert.equal(await rodarSofia(M, portas({ estado: 'ligado', lida: { etiquetas: ['esperando-humano'] } }).p, novaMemoriaDaIa()), 'calada');
+});
+
+test('ROBÔ ligado + RECADO DA PASSAGEM: a Sofia respondeu passando a conversa («enviada») → a conversa sai de «Pendentes» mesmo assim', async () => {
+  const abertas: number[] = [];
+  const a = portas({ estado: 'ligado', lidaDepois: { etiquetas: ['esperando-humano'], attrs: { etapa: 'Esperando humano' } }, sofia: { passouParaEquipe: true, resposta: 'Vou chamar uma colega da equipe para te ajudar.' } });
+  a.p.abrirParaEquipe = async (c) => { abertas.push(c); };
+  assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'enviada');
+  assert.deepEqual(a.publicas.map((x) => x.texto), ['Vou chamar uma colega da equipe para te ajudar.']);
+  assert.deepEqual(abertas, [12], 'quem atende dali em diante é a equipe: a conversa passada não fica escondida em «Pendentes»');
+  // a passagem cujo recado NÃO saiu (o modelo não escreveu) também abre, como antes
+  abertas.length = 0;
+  const b = portas({ estado: 'ligado', lidaDepois: { etiquetas: ['esperando-humano'] }, sofia: { passouParaEquipe: true, resposta: '' } });
+  b.p.abrirParaEquipe = async (c) => { abertas.push(c); };
+  assert.equal(await rodarSofia(M, b.p, novaMemoriaDaIa()), 'sem-texto');
+  assert.deepEqual(abertas, [12]);
 });
 
 test('ROBÔ ligado: unidade com a Sofia desligada também abre a conversa', async () => {
