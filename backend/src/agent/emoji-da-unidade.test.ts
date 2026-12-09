@@ -257,8 +257,8 @@ test('fiação: o grafo filtra a resposta final depois da confirmação padroniz
   const iFiltro = g.indexOf('semEmojiDaUnidade(guard.text, unit)');
   assert.ok(iConfirmacao > 0 && iFiltro > iConfirmacao, 'o filtro vem DEPOIS da confirmação padronizada');
   assert.match(g, /decision: guard\.text,/);
-  // a régua escolhe o texto (reescrito pelo guardrail, ou só a saudação trocada pela hora) e o filtro de emoji envolve o que sair, sempre
-  assert.match(lerFonte('./follow-up.ts'), /semEmojiDaUnidade\(guard\.rewritten \|\| guard\.saudacao\?\.trocou \? guard\.text : tratado, unit\)/);
+  // a régua escolhe o texto (reescrito pelo guardrail, ou só a saudação trocada pela hora, ou só o dia da semana trocado pela data) e o filtro de emoji envolve o que sair, sempre
+  assert.match(lerFonte('./follow-up.ts'), /semEmojiDaUnidade\(guard\.rewritten \|\| guard\.saudacao\?\.trocou \|\| guard\.diaDaSemana\?\.decisoes\.some\(\(d\) => d\.trocou\) \? guard\.text : tratado, unit\)/);
   assert.match(lerFonte('../eval/simulacao/real.ts'), /semEmojiDaUnidade\(g\.text, unit\)/);
 });
 
