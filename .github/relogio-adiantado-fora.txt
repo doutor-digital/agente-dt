@@ -1,0 +1,11 @@
+# Arquivos de teste que a ronda do relogio-adiantado.yml NÃO roda quando o relógio é falseado, e o MOTIVO. Um por linha: caminho a partir de backend/,
+# depois `#` e o motivo. Declarado de propósito (nunca em silêncio): o workflow imprime esta lista no resumo de toda rodada com relógio falso.
+# Só entra aqui falha por motivo TÉCNICO do relógio falso, provada; data escrita à mão é bug do teste e fica VERMELHA para alguém consertar.
+#
+# Medido em 09/12/2026 (PR #681): nos relógios «+1 dia» e «01/01 00:10» estes 3 arquivos caem sempre, e um deles diz o porquê com todas as letras
+# («vencimento 33109 min à frente, esperado ~10»: 33109 min = 23 dias = a distância entre o relógio falso e o real). O Postgres que o próprio
+# teste sobe segue com o relógio de VERDADE (o `now()` do banco), enquanto o Node vê o falso: qualquer conta «agora do Node × agora do banco»
+# não fecha. Os testes do Postgres de verdade rodam no testes.yml, com o relógio real.
+src/lib/fuso-janelas.pg.test.ts      # now() do banco é o real, o do Node é o falso
+src/lib/saude-externa.pg.test.ts     # idem (janela de «erro de 2 h atrás» e plano de consulta sobre created_at)
+src/lib/taxa-erro-worker.pg.test.ts  # idem (janela de 30 min contra o banco)
