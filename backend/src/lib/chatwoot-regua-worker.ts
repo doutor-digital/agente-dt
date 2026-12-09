@@ -24,6 +24,7 @@ import { logger } from './logger.js';
 import { prisma } from './prisma.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { automacaoPorId } from './automacoes.js';
+import { estadoDaReguaSemCandidato } from './chatwoot-regua-candidato.js';
 import { ajustesDaUnidade, bancoDosRobos, SEM_AJUSTES, type AjustesDaUnidade } from './robos-estado.js';
 import { precosDaConsulta } from '../agent/prompt-composer.js';
 import { unidadeSemAntecipado, type FlagsDePagamento } from '../agent/pagamento-da-unidade.js';
@@ -589,6 +590,10 @@ export interface ResumoDoCiclo {
   desligados: number;
   /** mensagens a pacientes que ficaram para amanhã porque a rotina já chegou no teto do dia (`tetoDaRotinaPorDia`) */
   noTeto: number;
+  /** retomadas de lead que ficaram sem sair porque a conversa é de candidato a vaga (`chatwoot-regua-sem-candidato` ligada) */
+  candidatoCalado: number;
+  /** retomadas de lead que a chave CALARIA (modo «só no papel»: saíram como sempre) */
+  candidatoCalaria: number;
 }
 
 /**
@@ -716,6 +721,9 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
   const { armazem, chat } = deps;
   // a configuração da tela «Robôs» (lida ANTES de qualquer escrita: se falhar, o ciclo não roda)
   const ajustes = deps.ajustes ? await deps.ajustes(slug) : SEM_AJUSTES;
+  // a chave `chatwoot-regua-sem-candidato`: desligada (ou fora do piloto) o objeto é o MESMO de antes, sem o campo novo
+  const estadoDoCandidato = estadoDaReguaSemCandidato(slug, deps.estadoDaRotina);
+  const ajustesDoCiclo = estadoDoCandidato === 'desligado' ? ajustes.regua : { ...ajustes.regua, calarCandidato: estadoDoCandidato };
   const { conversas, atividades, truncada } = await lerConversas(chat, caixa, agora);
   const quemFala = quemFalaPorTelefone(conversas.map((c) => ({ c, atividade: atividades.get(c.id) ?? 0 })));
 
@@ -774,7 +782,7 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       return null;
     });
   }
-  const resumo: ResumoDoCiclo = { conversas: conversas.length, truncada, disparos: 0, faltando: 0, perdidas: {}, etiquetas: 0, falhas: 0, primeiraVez, noKommo: 0, comTemplate: 0, semTemplate: 0, desligados: 0, noTeto: 0, cerebroCalou: 0, cerebroAdaptou: 0 };
+  const resumo: ResumoDoCiclo = { conversas: conversas.length, truncada, disparos: 0, faltando: 0, perdidas: {}, etiquetas: 0, falhas: 0, primeiraVez, noKommo: 0, comTemplate: 0, semTemplate: 0, desligados: 0, noTeto: 0, candidatoCalado: 0, candidatoCalaria: 0, cerebroCalou: 0, cerebroAdaptou: 0 };
   const mudancas: Array<Mudanca & { conversationId: number }> = [];
   if (primeiraVez) mudancas.push({ conversationId: 0, tipo: 'criar', campo: CAMPO_PARTIDA, valor: '1', desde: agora, inicial: true });
   const pendentes: Array<{ c: ConversaRegua; vistos: ReadonlyMap<string, Visto> }> = [];
@@ -877,10 +885,18 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       const mandados = new Set<string>(mandadosPorConversa.get(c.id) ?? []);
       for (const id of irmas) for (const f of mandadosPorConversa.get(id) ?? []) mandados.add(f);
       const vida = [c.id, ...irmas].reduce((n, id) => n + (reativacoesDaVida?.get(id) ?? 0), 0);
-      const { disparos, perdidas, seguradas } = decidirRegua(c, { vistos, feitos: feitosDaConversa, reativacoes: vida, mandados, feitosEm }, agora, unidade, ajustes.regua);
+      const { disparos, perdidas, seguradas, candidato } = decidirRegua(c, { vistos, feitos: feitosDaConversa, reativacoes: vida, mandados, feitosEm }, agora, unidade, ajustesDoCiclo);
       for (const r of perdidas) resumo.perdidas[r] = (resumo.perdidas[r] ?? 0) + 1;
       // retomada de lead que não saiu porque a conversa tem consulta de pé ou avaliou há pouco: fica no log (quem pôs a etiqueta pergunta por que não saiu)
       if (seguradas) logger.debug({ caixa, conversa: c.id, regras: seguradas }, `${ID_REGUA}: retomada de lead segurada — a conversa tem consulta de pé ou avaliou há pouco`);
+      if (candidato?.calou.length) {
+        resumo.candidatoCalado += candidato.calou.length;
+        logger.debug({ caixa, conversa: c.id, regras: candidato.calou }, `${ID_REGUA}: retomada de lead calada — a conversa é de candidato a vaga (etiqueta curriculo)`);
+      }
+      if (candidato?.calaria.length) {
+        resumo.candidatoCalaria += candidato.calaria.length;
+        logger.info({ caixa, slug, conversa: c.id, regras: candidato.calaria }, `${ID_REGUA}: «só no papel» — calaria a retomada de lead: a conversa é de candidato a vaga (etiqueta curriculo); saiu como sempre`);
+      }
       for (const d of disparos) {
         // robô desligado na tela «Robôs»: nem envia, nem deixa nota, nem registra (se religarem, ainda dentro do prazo, sai)
         if (ajustes.desligados.has(d.regra)) {
