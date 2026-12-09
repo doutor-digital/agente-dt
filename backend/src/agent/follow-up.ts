@@ -8,6 +8,7 @@ import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor
 import { extrairBotoes } from '../lib/botoes.js';
 import type { Unit } from '@prisma/client';
 import { aplicarGuardrail } from './guardrail.js';
+import { registrarDaSaudacao } from './saudacao-pela-hora.js';
 import { semEmojiDaUnidade } from './emoji-da-unidade.js';
 import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
 import { ofertaDoLead } from '../lib/disparo/oferta.js';
@@ -214,8 +215,10 @@ export async function tratarTextoDaRegua(
     );
     return null;
   }
-  // Chave `emoji-da-unidade`: a régua também fala com a unidade que proíbe emoji.
-  return semEmojiDaUnidade(guard.rewritten ? guard.text : tratado, unit).texto;
+  // a troca da saudação pela hora não conta como `rewritten` (guardrail.ts), mas o texto dela vale aqui; anota (códigos e hora, por cartão), no seco e no ligado
+  if (guard.saudacao) registrarDaSaudacao(unit, args.leadId, guard.saudacao);
+  // Chave `emoji-da-unidade`: a régua também fala com a unidade que proíbe emoji (o filtro vem por último, sobre o texto que sai).
+  return semEmojiDaUnidade(guard.rewritten || guard.saudacao?.trocou ? guard.text : tratado, unit).texto;
 }
 
 export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | null> {
