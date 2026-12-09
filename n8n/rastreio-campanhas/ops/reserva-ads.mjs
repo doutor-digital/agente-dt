@@ -112,7 +112,8 @@ export function aplicarReservaAds(wf) {
   }
   const novo = JSON.parse(JSON.stringify(wf));
 
-  if (!/tokenAds:/.test(no(novo, 'Config').parameters.jsCode)) throw new Error('Config sem tokenAds — fluxo diferente do esperado');
+  // aceita o Config já limpo por tirar-token-do-cfg.mjs (o token então vem do $env no nó do Graph)
+  if (!/tokenAds:|tokenAds NÃO fica no cfg/.test(no(novo, 'Config').parameters.jsCode)) throw new Error('Config sem tokenAds — fluxo diferente do esperado');
 
   const graph = no(novo, NO_GRAPH);
   const campos = (graph.parameters.queryParameters.parameters.find((p) => p.name === 'fields') || {}).value;
