@@ -9,8 +9,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AUTOMACOES, automacaoPorId, verificarCatalogo } from './automacoes.js';
 import { conversaDeCandidato, decidirRegua, ETIQUETAS_DE_CANDIDATO, RETOMADAS_DE_LEAD, type AjustesDaRegua, type ConversaRegua, type DadosDaUnidade, type Disparo, type MensagemResumo, type Visto } from './chatwoot-regua.js';
-import { estadoDaReguaSemCandidato, ID_REGUA_SEM_CANDIDATO, UNIDADES_DA_REGUA_SEM_CANDIDATO } from './chatwoot-regua-candidato.js';
+import { ajustesComCandidato, estadoDaReguaSemCandidato, ID_REGUA_SEM_CANDIDATO, UNIDADES_DA_REGUA_SEM_CANDIDATO } from './chatwoot-regua-candidato.js';
 import { motivoDeNaoResponder } from './chatwoot-sofia.js';
+import { previaDaConversa } from './chatwoot-regua-previa.js';
 import { cicloDaCaixa, type Armazem, type Chat, type DepsDoCiclo, type LinhaVista } from './chatwoot-regua-worker.js';
 import type { Mudanca } from './chatwoot-regua.js';
 
@@ -164,7 +165,26 @@ test('catálogo: a chave existe, nasce desligada, só vale na Parauapebas e o ca
   assert.equal(a.quandoVazio, 'desligado');
   assert.equal(a.temSeco, true);
   assert.deepEqual(a.soNasUnidades, ['doutor-hernia-parauapebas']);
+  assert.deepEqual([...UNIDADES_DA_REGUA_SEM_CANDIDATO], [...a.soNasUnidades!], 'a trava do código e a do catálogo são a mesma lista');
   assert.ok(AUTOMACOES.filter((x) => x.id === ID_REGUA_SEM_CANDIDATO).length === 1);
+});
+
+test('ajustesComCandidato: desligada devolve o MESMO objeto (a régua de sempre); «só no papel» e ligada põem o campo; os ajustes da tela «Robôs» seguem junto', () => {
+  const tela: AjustesDaRegua = { tempoMin: new Map([['followup-48h', 60]]) };
+  assert.equal(ajustesComCandidato(tela, 'desligado'), tela);
+  assert.equal(ajustesComCandidato(undefined, 'desligado'), undefined);
+  assert.deepEqual(ajustesComCandidato(tela, 'seco'), { tempoMin: tela.tempoMin, calarCandidato: 'seco' });
+  assert.deepEqual(ajustesComCandidato(undefined, 'ligado'), { calarCandidato: 'ligado' });
+});
+
+test('prévia do dia: com os ajustes do worker (chave ligada) NÃO lista o follow-up do candidato; desligada ou no papel lista como sempre', () => {
+  const candidato = conv({ attrs: PERDIDO, etiquetas: ['curriculo'] });
+  const memoria = { vistos: vistos(emPerdido), feitos: new Set<string>() };
+  const agora = Z('2026-11-18T11:00:00Z');
+  const regrasDaPrevia = (a?: AjustesDaRegua) => previaDaConversa(candidato, memoria, agora, 24, U, a).map((l) => l.regra);
+  assert.deepEqual(regrasDaPrevia(undefined), ['followup-48h']);
+  assert.deepEqual(regrasDaPrevia(ajustesComCandidato(undefined, 'seco')), ['followup-48h']);
+  assert.deepEqual(regrasDaPrevia(ajustesComCandidato(undefined, 'ligado')), []);
 });
 
 // ── (5) o worker: ciclo inteiro com portas falsas ──────────────────────────────────────────
@@ -287,6 +307,18 @@ test('worker, LIGADA: nada sai para o candidato, nada é registrado (a regra seg
   assert.deepEqual(disparos, []);
   assert.ok(resumo.candidatoCalado >= 1);
   assert.equal(resumo.candidatoCalaria, 0);
+});
+
+test('worker, «só no papel» ou ligada: a mesma conversa e regra contam UMA vez, mesmo que a decisão se repita a cada ciclo (e a mensagem de sempre não é duplicada)', async () => {
+  const seco = await ate48h(SLUG, ['curriculo'], 'seco');
+  const outroCiclo = await cicloDaCaixa(seco.deps, 2, SLUG, 'ligado', U, new Date('2026-11-18T12:20:00Z'));
+  assert.equal(outroCiclo.candidatoCalaria, 0, 'já anotada neste worker');
+  assert.equal(seco.mensagens.length, 1, 'o follow-up de sempre saiu uma vez só');
+  const ligada = await ate48h(SLUG, ['curriculo'], 'ligado');
+  assert.equal(ligada.resumo.candidatoCalado, 1);
+  const outro = await cicloDaCaixa(ligada.deps, 2, SLUG, 'ligado', U, new Date('2026-11-18T12:20:00Z'));
+  assert.equal(outro.candidatoCalado, 0, 'o mesmo calado não é contado de novo');
+  assert.deepEqual(ligada.mensagens, []);
 });
 
 test('worker, LIGADA: a mesma conversa SEM a etiqueta recebe o follow-up (a chave não cala paciente)', async () => {

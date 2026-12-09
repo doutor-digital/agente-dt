@@ -24,7 +24,7 @@ import { logger } from './logger.js';
 import { prisma } from './prisma.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { automacaoPorId } from './automacoes.js';
-import { estadoDaReguaSemCandidato } from './chatwoot-regua-candidato.js';
+import { ajustesComCandidato, estadoDaReguaSemCandidato } from './chatwoot-regua-candidato.js';
 import { ajustesDaUnidade, bancoDosRobos, SEM_AJUSTES, type AjustesDaUnidade } from './robos-estado.js';
 import { precosDaConsulta } from '../agent/prompt-composer.js';
 import { unidadeSemAntecipado, type FlagsDePagamento } from '../agent/pagamento-da-unidade.js';
@@ -713,6 +713,17 @@ export async function executarInterna(
 
 const statusDoErro = (e: unknown): number | undefined => (e as { status?: number })?.status;
 
+/** (caixa|conversa|regra) da chave `chatwoot-regua-sem-candidato` já anotados por este worker (as portas do ciclo são o dono; limite para não crescer sem fim) */
+const candidatosNotados = new WeakMap<object, Set<string>>();
+function notarCandidato(dono: object, chave: string): boolean {
+  const vistos = candidatosNotados.get(dono) ?? new Set<string>();
+  candidatosNotados.set(dono, vistos);
+  if (vistos.has(chave)) return false;
+  if (vistos.size > 5_000) vistos.clear();
+  vistos.add(chave);
+  return true;
+}
+
 /**
  * Um ciclo de uma caixa. `modo` nunca é «desligado» aqui. Não lança por causa de UMA conversa: a falha dela vira log e conta em `falhas`.
  * Falha ao LISTAR as conversas aborta o ciclo (a memória não é tocada).
@@ -723,7 +734,7 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
   const ajustes = deps.ajustes ? await deps.ajustes(slug) : SEM_AJUSTES;
   // a chave `chatwoot-regua-sem-candidato`: desligada (ou fora do piloto) o objeto é o MESMO de antes, sem o campo novo
   const estadoDoCandidato = estadoDaReguaSemCandidato(slug, deps.estadoDaRotina);
-  const ajustesDoCiclo = estadoDoCandidato === 'desligado' ? ajustes.regua : { ...ajustes.regua, calarCandidato: estadoDoCandidato };
+  const ajustesDoCiclo = ajustesComCandidato(ajustes.regua, estadoDoCandidato);
   const { conversas, atividades, truncada } = await lerConversas(chat, caixa, agora);
   const quemFala = quemFalaPorTelefone(conversas.map((c) => ({ c, atividade: atividades.get(c.id) ?? 0 })));
 
@@ -889,13 +900,17 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       for (const r of perdidas) resumo.perdidas[r] = (resumo.perdidas[r] ?? 0) + 1;
       // retomada de lead que não saiu porque a conversa tem consulta de pé ou avaliou há pouco: fica no log (quem pôs a etiqueta pergunta por que não saiu)
       if (seguradas) logger.debug({ caixa, conversa: c.id, regras: seguradas }, `${ID_REGUA}: retomada de lead segurada — a conversa tem consulta de pé ou avaliou há pouco`);
-      if (candidato?.calou.length) {
-        resumo.candidatoCalado += candidato.calou.length;
-        logger.debug({ caixa, conversa: c.id, regras: candidato.calou }, `${ID_REGUA}: retomada de lead calada — a conversa é de candidato a vaga (etiqueta curriculo)`);
+      // uma conversa×regra conta uma vez por processo: a decisão se repete a cada ciclo (a chave ligada não registra nada) e, no «só no papel», outra trava (robô desligado, cartão ativo no Kommo, teto) pode segurar o envio
+      const novasDoCandidato = (regras: readonly string[]) => regras.filter((r) => notarCandidato(deps, `${caixa}|${c.id}|${r}`));
+      const caladas = candidato ? novasDoCandidato(candidato.calou) : [];
+      const calariam = candidato ? novasDoCandidato(candidato.calaria) : [];
+      if (caladas.length) {
+        resumo.candidatoCalado += caladas.length;
+        logger.info({ caixa, slug, conversa: c.id, regras: caladas }, `${ID_REGUA}: retomada de lead calada — a conversa é de candidato a vaga (etiqueta curriculo)`);
       }
-      if (candidato?.calaria.length) {
-        resumo.candidatoCalaria += candidato.calaria.length;
-        logger.info({ caixa, slug, conversa: c.id, regras: candidato.calaria }, `${ID_REGUA}: «só no papel» — calaria a retomada de lead: a conversa é de candidato a vaga (etiqueta curriculo); saiu como sempre`);
+      if (calariam.length) {
+        resumo.candidatoCalaria += calariam.length;
+        logger.info({ caixa, slug, conversa: c.id, regras: calariam }, `${ID_REGUA}: «só no papel» — calaria a retomada de lead: a conversa é de candidato a vaga (etiqueta curriculo); a régua segue como sempre (se nenhuma outra trava segurar, sai)`);
       }
       for (const d of disparos) {
         // robô desligado na tela «Robôs»: nem envia, nem deixa nota, nem registra (se religarem, ainda dentro do prazo, sai)
