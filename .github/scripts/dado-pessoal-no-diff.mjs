@@ -115,7 +115,7 @@ export function acharNaLinha(texto) {
     if (!DDDS.has(ddd)) continue;
     const temMascara = /[\s().+-]/.test(inteiro);
     const temCodigoPais = /^\+?55/.test(inteiro) && inteiro.replace(/\D/g, '').length >= 13;
-    // 11 dígitos nus (63991021043) só contam se a linha fala de telefone; com máscara ou com o 55 na frente, sempre
+    // 11 dígitos nus (DDD + 9 + 8 dígitos, sem máscara) só contam se a linha fala de telefone; com máscara ou com o 55 na frente, sempre
     if (!temMascara && !temCodigoPais && !falaDeTelefone) continue;
     const oito = bloco1 + bloco2;
     if (telefoneFicticio(ddd, oito)) continue;

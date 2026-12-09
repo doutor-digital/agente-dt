@@ -77,8 +77,8 @@ test('número comprido (timestamp, id) não vira telefone', () => {
 });
 
 test('e-mail de domínio pessoal é achado; nome de exemplo e domínio de empresa não', () => {
-  assert.deepEqual(acharNaLinha('contato maria.souza82@gmail.com').map((a) => a.tipo), ['email']);
-  assert.deepEqual(acharNaLinha('user@gmail.com'), []);
+  assert.deepEqual(acharNaLinha('contato maria.souza82@gmail.com').map((a) => a.tipo), ['email']); // dado-ficticio
+  assert.deepEqual(acharNaLinha('user@gmail.com'), []); // dado-ficticio
   assert.deepEqual(acharNaLinha('teste@hotmail.com'), []);
   assert.deepEqual(acharNaLinha('suporte@doutordigital.com.br'), []);
   assert.deepEqual(acharNaLinha('noreply@anthropic.com'), []);
@@ -87,7 +87,7 @@ test('e-mail de domínio pessoal é achado; nome de exemplo e domínio de empres
 test('máscara: 2 primeiros e 2 últimos; e-mail mostra 2 letras e o domínio', () => {
   assert.equal(mascarar('cpf', '28471936505'), '28*******05');
   assert.equal(mascarar('telefone', '63948172530'), '63*******30');
-  assert.equal(mascarar('email', 'maria.souza82@gmail.com'), 'ma***@gmail.com');
+  assert.equal(mascarar('email', 'maria.souza82@gmail.com'), 'ma***@gmail.com'); // dado-ficticio
 });
 
 test('o valor achado nunca aparece no achado', () => {
@@ -124,10 +124,10 @@ test('marcador dado-ficticio na linha ou na linha de cima libera', () => {
 
 test('lista de permitidos: valor e caminho', () => {
   const c = cpfDe('284719365');
-  const p = lerPermitidos(`# comentário\ncpf ${comMascara(c)}  # exemplo público\ncaminho docs/**/*.md\nemail Ana.Lima@Gmail.com\n`);
+  const p = lerPermitidos(`# comentário\ncpf ${comMascara(c)}  # exemplo público\ncaminho docs/**/*.md\nemail Ana.Lima@Gmail.com\n`); // dado-ficticio
   assert.deepEqual(analisar(diffDe('src/a.ts', [`x = "${comMascara(c)}"`]), p), []);
   assert.deepEqual(analisar(diffDe('docs/a/b.md', [`x ${comMascara(cpfDe('193846275'))}`]), p), []);
-  assert.deepEqual(analisar(diffDe('src/a.ts', ['ana.lima@gmail.com']), p), []);
+  assert.deepEqual(analisar(diffDe('src/a.ts', ['ana.lima@gmail.com']), p), []); // dado-ficticio
   assert.equal(analisar(diffDe('src/b.ts', [`x ${comMascara(cpfDe('193846275'))}`]), p).length, 1);
 });
 

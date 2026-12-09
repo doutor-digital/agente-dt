@@ -38,6 +38,10 @@ on:
         description: "Um relógio só: hoje, +3d ou um instante COM fuso (2027-01-01T00:10:00-03:00). Vazio = os 9 da ronda."
         required: false
         default: ""
+      ensaio_issue:
+        description: "ENSAIO do caminho da issue: roda o job da issue só lendo (gh issue list) e diz o que faria. NÃO cria issue, comentário nem etiqueta."
+        type: boolean
+        default: false
   pull_request:
     paths:
       - ".github/workflows/relogio-adiantado.yml"
@@ -221,15 +225,20 @@ jobs:
   issue:
     name: abrir ou atualizar a issue
     needs: [matriz, suite]
-    # só na ronda agendada, e só se alguma perna da matriz falhou
-    if: ${{ always() && github.event_name == 'schedule' && needs.suite.result == 'failure' }}
+    # só na ronda agendada, e só se alguma perna da matriz falhou; ou no ENSAIO manual (só leitura, não cria nada)
+    if: ${{ always() && ((github.event_name == 'schedule' && needs.suite.result == 'failure') || (github.event_name == 'workflow_dispatch' && inputs.ensaio_issue)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      # este job NÃO faz checkout (não precisa do código): sem isto o `gh` procura um repositório git no diretório e falha com «not a git repository»
+      GH_REPO: ${{ github.repository }}
     permissions:
       contents: read
       issues: write
     steps:
       - uses: actions/download-artifact@v4
+        # no ensaio pode não haver falha nenhuma (nem artefato); a montagem do texto já tolera pasta vazia
+        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
         with:
           pattern: relogio-*
           path: resultados
@@ -261,7 +270,16 @@ jobs:
       - name: Abrir ou comentar (uma issue só)
         env:
           GH_TOKEN: ${{ github.token }}
+          ENSAIO: ${{ github.event_name == 'workflow_dispatch' && inputs.ensaio_issue }}
         run: |
+          if [ "$ENSAIO" = "true" ]; then
+            # ENSAIO: só LEITURA. Prova que o `gh` funciona sem checkout (GH_REPO) e diz o que faria; nada é criado.
+            ABERTA=$(gh issue list --label relogio-adiantado --state open --limit 1 --json number --jq '.[0].number // empty')
+            if [ -n "$ABERTA" ]; then ACAO="comentaria na issue #$ABERTA"; else ACAO="abriria uma issue nova com a etiqueta relogio-adiantado"; fi
+            echo "ENSAIO: o job $ACAO (texto de $(wc -l < corpo.md) linhas). Nada foi criado."
+            echo "### Ensaio da issue: $ACAO. Nada foi criado." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # a etiqueta é criada se ainda não existir (idempotente); `gh issue create --label` falharia sem ela
           gh label create relogio-adiantado --color B60205 --description "suíte do backend quebra com o relógio adiantado" 2>/dev/null || true
           ABERTA=$(gh issue list --label relogio-adiantado --state open --limit 1 --json number --jq '.[0].number // empty')

@@ -181,7 +181,9 @@ jobs:
 
       - name: Taxa de falha por cenário (só persona, contagem e nome da regra; sem texto de conversa)
         if: always() && steps.chave.outputs.tem == 'sim'
-        run: node .github/scripts/simulacao-taxa.mjs "${{ runner.temp }}/simulacao.json" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          node --test .github/scripts/simulacao-taxa.test.mjs
+          node .github/scripts/simulacao-taxa.mjs "${{ runner.temp }}/simulacao.json" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Guardar as conversas
         if: always() && steps.chave.outputs.tem == 'sim'
