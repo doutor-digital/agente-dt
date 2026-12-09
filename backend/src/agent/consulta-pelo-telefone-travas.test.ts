@@ -38,7 +38,8 @@ const unidade = (): Unit => ({
 async function dois(n: number, schedules: SpineSchedule[], treatments = [] as typeof EM_TRATAMENTO, extra: object = {}) {
   const achado = await achar(n, schedules, treatments);
   assert.ok(achado, 'o cadastro tem de ser achado');
-  const base = { unit: unidade(), leadId: 1, leadMemory: MEMORIA, userMessage: 'quero confirmar minha consulta', ...extra };
+  // `agora` fixo: «consulta que já passou» é decidido pelo relógio do prompt; sem ele o teste vermelhava assim que o cartão (13/11) saía da janela recente.
+  const base = { unit: unidade(), leadId: 1, leadMemory: MEMORIA, userMessage: 'quero confirmar minha consulta', agora: AGORA(), ...extra };
   const sem = composeSystemPromptParts(base);
   const com = composeSystemPromptParts({ ...base, cadastroPeloTelefone: achado });
   return { sem, com, achado };

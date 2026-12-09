@@ -1,0 +1,23 @@
+rules:
+  - id: agente-test-force-exit
+    languages: [generic]
+    severity: ERROR
+    paths:
+      include:
+        - "*.yml"
+        - "*.yaml"
+        - "*.sh"
+        - "*.bash"
+        - "*.mjs"
+        - "*.js"
+        - "*.ts"
+        - "*.json"
+        - "Dockerfile*"
+        - "Makefile"
+    # linha de comentário (`#`, `//`, ` *`) e frase que diz «nunca» não contam: o que importa é o COMANDO
+    pattern-regex: '(?im)^(?!\s*(#|//|\*|/\*))(?!.*(nunca|never|proibid|banid|evite|não use|nao use)).*--test-force-exit'
+    message: >-
+      `--test-force-exit` mata o executor de testes à força e ESCONDE teste que deixa timer, socket ou conexão aberta. Regra da casa: nunca.
+      Se um teste não termina, conserte o timer (unref, ou o `laco-vivo-de-teste.ts`) em vez de forçar a saída.
+    metadata:
+      fato-da-casa: "feedback do João: nunca --test-force-exit (testes.yml, memória feedback_test_force_exit_esconde_testes)"

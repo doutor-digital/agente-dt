@@ -1,18 +1,18 @@
 /**
  * Telefone do paciente mandado por um familiar no chat → vira contato do MESMO cartão (Olímpia, 21/10/2026).
  *
- * Caso Aline × Nilson (Olímpia, leads 5441607 e 5734865): a esposa conversou, marcou a consulta e a equipe
- * preencheu o cartão dela. Em 21/10 09:26 ela mandou, em três mensagens, "Bom dia" / "17991135549" / "Esse é o
+ * Caso real (Olímpia, leads 5441607 e 5734865): a esposa conversou, marcou a consulta e a equipe
+ * preencheu o cartão dela. Em 21/10 09:26 ela mandou, em três mensagens, "Bom dia" / "63999991234" / "Esse é o
  * número dele, se puder mandar msg para ele". A equipe escreveu para o número — que não estava em contato
  * nenhum — e o Kommo abriu um cartão NOVO e vazio. A Sofia tratou o paciente como desconhecido ("Como posso te
  * chamar?") e a negociação ficou partida em dois cartões.
  *
- * O Kommo cola a conversa no contato cujo telefone bate como texto (caso Wilson, cadastro-duplicado.ts). Então,
+ * O Kommo cola a conversa no contato cujo telefone bate como texto (caso real, ver cadastro-duplicado.ts). Então,
  * se o número entra como contato do cartão ANTES de alguém escrever para ele, a conversa dele cai aqui. Grava nos
- * dois formatos, com e sem o nono dígito: no caso Wilson o WhatsApp entregou o número sem o 9 e não casou.
+ * dois formatos, com e sem o nono dígito: no caso real o WhatsApp entregou o número sem o 9 e não casou.
  *
  * Só com o número E uma palavra que diga de quem é ("dele", "do meu marido", "esse é o número"), nas últimas
- * mensagens do paciente — a Aline mandou o número numa mensagem e o "é dele" na seguinte. Telefone solto pode ser
+ * mensagens do paciente — a esposa mandou o número numa mensagem e o "é dele" na seguinte. Telefone solto pode ser
  * da clínica, do trabalho, de outro médico. CPF não entra (dígito verificador e a palavra "CPF" na linha).
  *
  * Atrás da chave `telefone-de-familiar` (TELEFONE_FAMILIAR_SLUGS), que nasce em "só no papel": a tela mostra
@@ -88,7 +88,7 @@ export function normalizarCelular(bruto: string): string | null {
   return `55${ddd}${numero.length === 8 ? `9${numero}` : numero}`;
 }
 
-/** "+55 17 99113-5549" e "+55 17 9113-5549": os dois formatos em que o WhatsApp pode entregar o número. */
+/** "+55 63 99999-1234" e "+55 63 9999-1234": os dois formatos em que o WhatsApp pode entregar o número. */
 export function formatosDoCelular(n: string): string[] {
   const ddd = n.slice(2, 4);
   const num = n.slice(4);
@@ -116,7 +116,7 @@ export function telefoneDeFamiliar(falas: ReadonlyArray<string>): string | null 
   return achados.size === 1 ? [...achados][0] : null;
 }
 
-/** O título do cartão sem a data do fim e sem "Lead #123": "Nilson Nunes da Silva 15/10/2026" → "Nilson Nunes da Silva". */
+/** O título do cartão sem a data do fim e sem "Lead #123": "Fulano de Tal 15/10/2026" → "Fulano de Tal". */
 export function nomeDoTitulo(titulo: string | null | undefined): string | null {
   const t = String(titulo ?? '')
     .replace(/\s*\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\s*$/, '')
@@ -127,7 +127,7 @@ export function nomeDoTitulo(titulo: string | null | undefined): string | null {
 
 /**
  * O nome do contato novo. O título do cartão costuma ser o nome do PACIENTE (a equipe renomeia: no caso da Aline, o
- * título já era "Nilson Nunes da Silva"); se o título é o nome de quem está escrevendo, não serve.
+ * título já era "Fulano de Tal"); se o título é o nome de quem está escrevendo, não serve.
  */
 export function nomeDoContatoNovo(titulo: string | null | undefined, remetente: string | null | undefined): string {
   const doTitulo = nomeDoTitulo(titulo);

@@ -194,7 +194,7 @@ export function buildThreadId(unitSlug: string, leadId: string | number): string
 /**
  * É a PRIMEIRA resposta da IA nesta conversa (ainda sem nenhuma mensagem `ai`)?
  *
- * Caso real, conversa cmxe0gm510d1buu012wvd0y04 (+5515997459586, Salto, 08/12): o paciente mandou
+ * Caso real, conversa cmxe0gm510d1buu012wvd0y04 (Salto, 08/12): o paciente mandou
  * "Qual é o custo da consulta particular?" às 22:18 e "Boa noite" às 22:19, as duas ANTES de
  * qualquer resposta — o debounce as agrupa num turno só. A conta antiga (`humanCount === 1`)
  * exigia exatamente UMA mensagem humana, então a 2ª mensagem do paciente fazia o turno perder o

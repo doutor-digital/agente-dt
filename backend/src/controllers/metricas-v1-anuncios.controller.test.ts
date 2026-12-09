@@ -5,7 +5,7 @@
  *  - plug and play: sem conta definida a tela pede a escolha; a escolha só grava id que o token DA CLÍNICA enxerga; a tabela vale mais que o ambiente;
  *  - nenhum token (nem o id da conta de anúncios, fora da lista de escolha) sai nas respostas, e o token vai só no cabeçalho do Graph.
  */
-import { beforeEach, test } from 'node:test';
+import { afterEach, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { Request, Response } from 'express';
@@ -118,6 +118,15 @@ function semear() {
   };
   for (const [k, v] of Object.entries(falso)) Object.defineProperty(prisma, k, { value: v, configurable: true });
 }
+
+// Relógio fixo em dezembro/2026: «mes_anterior» é novembro e os dados falsos abaixo são de novembro. Sem isto o teste dependia do mês em que roda
+// (em janeiro, «mês anterior» é dezembro). O código lê o relógio de propósito: o período é sempre relativo a hoje.
+beforeEach(() => {
+  mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-02T15:00:00Z') });
+});
+afterEach(() => {
+  mock.timers.reset();
+});
 
 beforeEach(() => {
   U.aplicarConfigs([{ ...U.SEMENTE_PARAUAPEBAS, kapsoPhoneNumberId: null }, cfg(RIO, null, 'RIOVERDE', 21), cfg(SEM_TOKEN, null, 'SEMTOKEN', 22), cfg(OUTRA, 2, 'CONTADOIS', 31)]);

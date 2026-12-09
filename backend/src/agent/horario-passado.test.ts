@@ -156,7 +156,10 @@ test('consultar_horarios devolve a lista com a hora da consulta carimbada', asyn
   Object.defineProperty(prisma, 'unitCrmCompartilhado', { value: { findMany: async () => [] }, configurable: true });
   (SpineService as unknown as Record<string, unknown>).searchSchedules = async () => ({ ok: true, data: { schedules: [] } });
   const recorder = { step: async () => undefined } as unknown as TraceRecorder;
-  const texto = String(await buildConsultarHorarios({ unit: unidade, recorder }).invoke({ data: '2026-12-01' }));
+  // Data relativa ao relógio de verdade: a ferramenta descarta horário que já passou e varre só os próximos dias, então um dia fixo
+  // (antes: 2026-12-01) vira «não encontrei horário livre» quando o calendário anda, e na virada do ano a janela cai em feriado.
+  const daquiA7Dias = new Date(Date.now() + 7 * 86_400_000 - 3 * 3_600_000).toISOString().slice(0, 10); // Araguaína é UTC-3 o ano todo
+  const texto = String(await buildConsultarHorarios({ unit: unidade, recorder }).invoke({ data: daquiA7Dias }));
   assert.match(texto, /Horários CONFIRMADOS/);
   assert.ok(quandoFoiConsultada(texto), `sem carimbo: ${texto}`);
 });

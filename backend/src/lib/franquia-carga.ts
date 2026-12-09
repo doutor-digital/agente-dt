@@ -137,7 +137,7 @@ export interface PlanoDeCarga {
 }
 
 /**
- * Telefone da franquia em E.164. A franquia devolve "(24) 98837-4861"; o Kommo quer "+5524988374861".
+ * Telefone da franquia em E.164. A franquia devolve "(63) 99999-1234"; o Kommo quer "+5563999991234".
  * Devolve `null` para o que não dá pra discar — é o que tira o paciente da carga.
  */
 export function telefoneE164(bruto: string | null | undefined): string | null {

@@ -1,5 +1,5 @@
 /**
- * Caso Aline × Nilson (Olímpia, 21/10/2026, leads 5441607 e 5734865): a esposa mandou o celular do marido no chat
+ * Caso real (Olímpia, 21/10/2026, leads 5441607 e 5734865): a esposa mandou o celular do marido no chat
  * dela; a equipe escreveu para o número e o Kommo abriu um cartão novo e vazio. O número tem de virar contato do
  * cartão dela — só quando a mensagem diz de quem é.
  */
