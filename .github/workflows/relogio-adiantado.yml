@@ -25,6 +25,8 @@ name: relogio-adiantado
 #    gente, olhando a lista de testes que caíram. Nenhum teste é excluído em silêncio;
 #  - não roda Postgres de verdade nem o simulador (só o passo «Suíte inteira» do testes.yml);
 #  - não cobre fuso do usuário nem 29/02: só os relógios acima.
+# Exceção declarada: 3 arquivos `*.pg.test.ts` não rodam com relógio falso (o Postgres que eles sobem segue com o relógio real); a lista e o motivo estão em
+# .github/relogio-adiantado-fora.txt e saem no resumo de toda rodada.
 # O ambiente é o MESMO FALSO do testes.yml (nenhum teste fala com Kommo, OpenAI ou banco de produção). Nenhum secret entra aqui.
 
 on:
@@ -40,6 +42,7 @@ on:
     paths:
       - ".github/workflows/relogio-adiantado.yml"
       - ".github/scripts/relogio-*.mjs"
+      - ".github/relogio-adiantado-fora.txt"
 
 concurrency:
   group: relogio-adiantado-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -159,11 +162,25 @@ jobs:
           mkdir -p "$RUNNER_TEMP/relogio"
           JUNIT="$RUNNER_TEMP/relogio/junit.xml"
           PREFIXO=()
-          if [ -n "$INSTANTE" ]; then PREFIXO=(faketime -f "@$INSTANTE"); fi
+          : > "$RUNNER_TEMP/relogio/fora.lista"
+          if [ -n "$INSTANTE" ]; then
+            PREFIXO=(faketime -f "@$INSTANTE")
+            # os poucos arquivos que NÃO cabem num relógio falso por motivo técnico (.github/relogio-adiantado-fora.txt), declarados no resumo
+            sed 's/#.*//; s/[[:space:]]*$//' "$GITHUB_WORKSPACE/.github/relogio-adiantado-fora.txt" | grep . > "$RUNNER_TEMP/relogio/fora.lista" || true
+            {
+              echo "### Arquivos de teste que NÃO rodaram neste relógio (declarados em \`.github/relogio-adiantado-fora.txt\`)"
+              echo
+              grep . "$GITHUB_WORKSPACE/.github/relogio-adiantado-fora.txt" | grep -v '^#' | sed 's/^\([^ ]*\) *# */- `\1` — /'
+              echo
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          find src -name '*.test.ts' | sort | grep -vxFf "$RUNNER_TEMP/relogio/fora.lista" > "$RUNNER_TEMP/relogio/arquivos.lista" || true
+          echo "Arquivos de teste nesta rodada: $(wc -l < "$RUNNER_TEMP/relogio/arquivos.lista") (fora: $(wc -l < "$RUNNER_TEMP/relogio/fora.lista"))"
+          mapfile -t ARQUIVOS < "$RUNNER_TEMP/relogio/arquivos.lista"
           "${PREFIXO[@]}" pnpm exec tsx --test --test-concurrency=4 \
             --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=junit --test-reporter-destination="$JUNIT" \
-            "src/**/*.test.ts"
+            "${ARQUIVOS[@]}"
 
       - name: Registrar o resultado (quem caiu)
         if: always()

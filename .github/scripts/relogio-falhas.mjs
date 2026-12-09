@@ -18,12 +18,16 @@ export function lerFalhas(xml) {
     const attrs = m[1];
     const corpoBruto = m[2] ?? '';
     if (!/\sfailure="/.test(attrs) && !/<failure\b/.test(corpoBruto)) continue;
+    // teste marcado `todo` (falha CONHECIDA, que não derruba a rodada) ou pulado: o JUnit do Node traz o atributo failure mesmo assim
+    if (/<skipped\b/.test(corpoBruto)) continue;
     const nome = /\bname="([^"]*)"/.exec(attrs);
     // o reporter escapa duas vezes as aspas (&amp;quot;): desescapa até estabilizar
     let titulo = nome ? nome[1] : '(sem título)';
     for (let i = 0; i < 3; i++) titulo = desescapar(titulo);
     const corpo = desescapar(corpoBruto);
-    const arq = /([\w./@-]*src\/[\w./@-]+\.test\.ts)(?::\d+)?/.exec(corpo) || /([\w./@-]+\.test\.ts)/.exec(titulo);
+    // Node 24 grava `file="…/backend/src/x.test.ts"` no testcase; se faltar, cai na primeira linha da pilha que aponta para um *.test.ts
+    const doAtributo = /\sfile="([^"]*)"/.exec(attrs);
+    const arq = (doAtributo && [null, doAtributo[1]]) || /([\w./@-]*src\/[\w./@-]+\.test\.ts)(?::\d+)?/.exec(corpo) || /([\w./@-]+\.test\.ts)/.exec(titulo);
     falhas.push({ arquivo: arq ? arq[1].replace(/^.*?(backend\/)?(src\/)/, '$2') : '(arquivo não identificado)', titulo });
   }
   return falhas;
