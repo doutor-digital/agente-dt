@@ -18,7 +18,6 @@
  */
 const P = 'html[data-dd-wap][data-dd-wa]';
 const D = `${P}[data-wap-escuro]`;
-const FONTE = '"Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif';
 
 export const CSS_PC = `
 /* 1. a caixa de resposta fica do mesmo tamanho com ou sem foco (o modo prendia o editor vazio sem foco em 48 px) */
@@ -68,9 +67,10 @@ ${P} .reply-box.is-private .reply-box__top .input:not(.cursor-not-allowed) .Pros
 ${D} .reply-box.is-private .reply-box__top,${D} .reply-box.is-private:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap > *{background:#3b3419!important}
 ${D} .reply-box.is-private .reply-box__top .input:not(.cursor-not-allowed) .ProseMirror p.empty-node::before{color:#d9c77a!important}
 
-/* 8. seletor de emoji dentro da coluna da conversa: no Chatwoot 4.19.1 ele é filho direto de .reply-box__top (não de .left-wrap) e nasce com left:-20rem / bottom:-2.5rem e sem largura (a grade o esticava a 775 px, de dentro da lista até abaixo da janela). Agora (computador, a partir de 768 px): 22 rem, alinhado à esquerda da pílula e ACIMA dela (medido ao vivo). No celular o do Chatwoot já cabe (208 px dentro da tela): ali não se mexe */
+/* 8. seletor de emoji dentro da coluna da conversa: no Chatwoot 4.19.1 ele é filho direto de .reply-box__top (não de .left-wrap) e nasce com left:-20rem / bottom:-2.5rem e sem largura. .reply-box__top começa ~102 px DENTRO da pílula (depois dos botões de emoji e de anexo) e é quem o ancora: com left:0 a janela nascia 102 px à direita da borda e o max-width:100% a espremia (medido em produção: 151 px a 768 px, 123 px a 1100 px com painel, emojis sobrepostos). Agora, só enquanto a janela está aberta, .reply-box__top deixa de ser a referência (position:static) e quem ancora é a própria .reply-box: left:0 = borda esquerda da pílula, ACIMA dela, largura min(22 rem, pílula), nunca menos de 17 rem (a grade de 10 colunas sobrepõe os emojis abaixo disso). Computador, a partir de 768 px: no celular o do Chatwoot já cabe (208 px dentro da tela) e ali não se mexe */
 @media (min-width:768px){
-${P} .reply-box .emoji-dialog{width:22rem!important;max-width:100%;height:auto!important;left:0!important;right:auto!important;top:auto!important;bottom:calc(100% + 8px)!important;align-self:auto!important;padding:0!important;background:var(--wa-fundo-emoji,#fff)!important;border-radius:16px!important}
+${P} .reply-box__top:has(> .emoji-dialog){position:static!important}
+${P} .reply-box .emoji-dialog{width:22rem!important;max-width:100%;min-width:min(17rem,100%);height:auto!important;left:0!important;right:auto!important;top:auto!important;bottom:calc(100% + 8px)!important;align-self:auto!important;padding:0!important;background:var(--wa-fundo-emoji,#fff)!important;border-radius:16px!important}
 ${D} .reply-box .emoji-dialog{background:#202c33!important}
 }
 
@@ -177,7 +177,18 @@ export const GLUE_PC_JS = String.raw`
   function pcEmoji(){
     pcTodos('.emoji-dialog h5', function(h){ pcMarca(h, 'data-pc-cat', LPC.categoriaDe(h.textContent)); });
   }
+  // «Arquivar» compacto = só o ícone (o texto fica display:none): sem nome acessível. Nome e dica só enquanto compacto; o rótulo vem do que o lote 3 já decidiu (data-wap-arq: arq/des)
+  function pcArquivar(){
+    var compacto = document.documentElement.hasAttribute('data-dd-wa-cab-compacto');
+    pcTodos('.resolve-actions[data-wap-arq]', function(ra){
+      var b = ra.querySelector(':scope > div > button:first-of-type'); if (!b) return;
+      var t = compacto ? (ra.getAttribute('data-wap-arq') === 'des' ? 'Desarquivar' : 'Arquivar') : '';
+      if (t) { pcMarca(b, 'data-pc-arq', t); pcMarca(b, 'aria-label', t); pcMarca(b, 'title', t); }
+      else if (b.hasAttribute('data-pc-arq')) { b.removeAttribute('data-pc-arq'); b.removeAttribute('aria-label'); b.removeAttribute('title'); }
+    });
+  }
   function limparPc(){
+    pcTodos('[data-pc-arq]', function(e){ e.removeAttribute('data-pc-arq'); e.removeAttribute('aria-label'); e.removeAttribute('title'); });
     pcTodos('[data-pc-rotulo]', function(e){ e.removeAttribute('data-pc-rotulo'); });
     pcTodos('[data-pc-titulo]', function(e){ if (e.getAttribute('title') === e.getAttribute('data-pc-titulo')) e.removeAttribute('title'); e.removeAttribute('data-pc-titulo'); });
     pcTodos('[data-pc-valor]', function(e){ e.removeAttribute('data-pc-valor'); });
@@ -188,6 +199,7 @@ export const GLUE_PC_JS = String.raw`
     pcAtivo = true;
     try { pcAtributos(); } catch (e) {}
     try { pcEmoji(); } catch (e) {}
+    try { pcArquivar(); } catch (e) {}
   }
 `;
 
