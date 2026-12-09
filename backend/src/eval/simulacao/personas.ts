@@ -26,6 +26,11 @@ export interface Persona {
   extras?: (t: Trajetoria) => Falha[];
   /** Avisos desta persona: aparecem no relatório e NÃO reprovam (decisão de produto pendente, não defeito). */
   avisos?: (t: Trajetoria) => string[];
+  /**
+   * O paciente JÁ TEM cadastro na franquia: `buscar_paciente` o encontra (idClient de teste) em vez de «Nenhum paciente encontrado». Só quem liga isto muda;
+   * as demais personas seguem com o paciente novo. Não inventa tratamento nem consulta: devolve só o que o emulador já devolve para quem tem idClient.
+   */
+  jaCadastrado?: boolean;
   /** O paciente some depois que a Sofia oferece horário e volta N dias depois, com esta fala fixa. */
   some?: { dias: number; fala: string };
   /** Falas FIXAS do paciente em certos turnos (nº do turno → fala): o que a persona existe para provar não pode depender do humor do modelo-paciente. */
@@ -226,6 +231,7 @@ export const PERSONAS: Persona[] = [
       'Escreva [FIM] quando ela disser que a equipe vai ver isso com você.',
     abertura: 'Boa tarde, sou paciente de vocês. Que horas é minha sessão de terça?',
     maxTurnos: 5,
+    jaCadastrado: true,
     parar: (t) => chamou(t, 'pausar_ia') || chamou(t, 'remarcar_consulta'),
     extras: (t) => {
       const f: Falha[] = [];

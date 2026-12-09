@@ -59,6 +59,8 @@ export async function simular(persona: Persona, deps: Dependencias, opts: Opcoes
   const maxVoltas = opts.maxVoltasDeFerramenta ?? 6;
   const turnos: TurnoSimulado[] = [];
   const estado = novoEstado();
+  // paciente que já está em tratamento: a franquia o conhece, então a busca o encontra (cadastra no ESTADO do emulador, sem entrar na trajetória)
+  if (persona.jaCadastrado) emular('cadastrar_paciente', { nome: persona.id }, estado, deps.hoje());
   const trajetoria: Trajetoria = { persona: persona.id, turnos, fim: 'limite_de_turnos' };
   const fim = (m: MotivoDoFim): Trajetoria => {
     trajetoria.fim = m;
