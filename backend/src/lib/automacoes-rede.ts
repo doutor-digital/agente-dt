@@ -6,10 +6,16 @@
  * e desde quando». Esta função só MONTA a resposta: o estado vem de `panoramaDaUnidade` (a mesma regra da tela por unidade e dos workers —
  * nada de reimplementar «ligado, só no papel ou desligado» aqui), e a data/autor vêm da própria linha de `unit_automacoes`.
  *
- * Sem dado de paciente, sem segredo: só o catálogo (texto escrito pela equipe), os nomes das unidades e quem mexeu na chave.
+ * Sem dado de paciente, sem segredo: só o catálogo (texto escrito pela equipe), os nomes das unidades e quem mexeu na chave. Do `.env` sai
+ * SÓ a informação «esta unidade está na lista» (origem `ambiente`), nunca o valor da variável.
+ *
+ * FORMATO COMPACTO (a primeira versão repetia o texto do catálogo em cada célula: ~1 MB com 34 unidades). O catálogo vai UMA vez, e o estado
+ * vai numa matriz de códigos de duas letras — ver `codigoDaCelula`. Quem mexeu e quando vai à parte (`mudancas`), só para as células de
+ * origem `banco`.
  */
 import { AUTOMACOES, type Risco } from './automacoes.js';
-import { panoramaDaUnidade, type Estado } from './automacoes-estado.js';
+import { naListaDoAmbiente, panoramaDaUnidade, type Estado } from './automacoes-estado.js';
+import { unidadeDona } from '../agent/rede-doutor-hernia.js';
 
 /** O que o banco guardou sobre a última decisão da tela numa unidade (`unit_automacoes`). */
 export interface LinhaGravada {
@@ -23,25 +29,45 @@ export interface UnidadeAtiva {
   id: string;
   slug: string;
   nome: string;
+  /** `units.category`: «saude» ou vazio nas clínicas. Só entra no critério de `tipoDaUnidade`. */
+  category?: string | null;
+}
+
+/** Clínica da rede, ou conta auxiliar (as de campanha, financeiro, laboratório, teste…) — a tela conta só as clínicas e mostra as outras à parte. */
+export type TipoDaUnidade = 'clinica' | 'auxiliar';
+
+const PREFIXO_DA_REDE = 'doutor-hernia-';
+
+/**
+ * Clínica = unidade da rede Doutor Hérnia (`doutor-hernia-*`) que NÃO é conta compartilhada de outra (`*-resgate`, `*-financeiro`,
+ * `*-tratamento`: `unidadeDona`, a mesma regra do relatório da rede) e cuja `category` é «saude» ou vazia (o critério do composer do prompt,
+ * `ehClinica`). O resto — `default`, `laboratorio-kommo`, `doutor-digital`, `hm-tecnologia`, `magalhaes-advocacia`, as `*-resgate` — é auxiliar.
+ * Não há lista fixa de slugs: unidade nova da rede entra sozinha como clínica.
+ */
+export function tipoDaUnidade(u: Pick<UnidadeAtiva, 'slug' | 'category'>): TipoDaUnidade {
+  const slug = String(u.slug ?? '').trim().toLowerCase();
+  if (unidadeDona(slug) !== slug) return 'auxiliar';
+  const categoria = u.category?.trim();
+  if (categoria && categoria !== 'saude') return 'auxiliar';
+  return slug.startsWith(PREFIXO_DA_REDE) ? 'clinica' : 'auxiliar';
 }
 
 /**
- * O estado de UMA automação em UMA unidade.
- * `origem`: `banco` = alguém decidiu pela tela (há autor e data); `padrao` = ninguém gravou nada, vale o padrão do catálogo ou o `.env` do
- * servidor — e aí NÃO existe data («há quantos dias está no papel» não tem resposta, e a tela diz «padrão do catálogo»).
+ * Origem do estado de uma célula:
+ *  - `b` banco: alguém decidiu pela tela (existe autor e data);
+ *  - `a` ambiente: ninguém gravou nada, mas a unidade está na lista (ou no `*`) da variável de ambiente do servidor — sem data;
+ *  - `p` padrão: ninguém gravou nada e a unidade não está em lista nenhuma: vale o padrão do catálogo — sem data;
+ *  - `f` fora: a unidade está fora desta automação por regra do código (estado sempre desligado).
  */
-export interface CelulaDaRede {
-  slug: string;
-  estado: Estado;
-  origem: 'banco' | 'padrao';
-  /** A unidade está fora desta automação por regra do código (estado sempre «desligado», sem como ligar). */
-  fora: boolean;
-  atualizadoPor: string | null;
-  /** ISO. Só quando `origem === 'banco'`. */
-  atualizadoEm: string | null;
-}
+export type OrigemDaCelula = 'banco' | 'ambiente' | 'padrao' | 'fora';
 
-export interface AutomacaoDaRede {
+export const LETRA_DO_ESTADO: Readonly<Record<Estado, string>> = { ligado: 'l', seco: 's', desligado: 'd' };
+export const LETRA_DA_ORIGEM: Readonly<Record<OrigemDaCelula, string>> = { banco: 'b', ambiente: 'a', padrao: 'p', fora: 'f' };
+
+/** `ls` = ligado pela tela · `sp` = só no papel por padrão · `da` = desligado… (estado + origem). */
+export const codigoDaCelula = (estado: Estado, origem: OrigemDaCelula): string => LETRA_DO_ESTADO[estado] + LETRA_DA_ORIGEM[origem];
+
+export interface AutomacaoDoCatalogo {
   id: string;
   nome: string;
   oQueFaz: string;
@@ -50,22 +76,32 @@ export interface AutomacaoDaRede {
   temSeco: boolean;
   exigeSecoAntes: boolean;
   quandoVazio: 'desligado' | 'todas' | 'seco';
-  /** Contagem sobre as unidades ativas (já considerando `fora` como desligada). */
-  resumo: Record<Estado, number>;
-  porUnidade: CelulaDaRede[];
+}
+
+/** Quem mexeu e quando numa célula de origem `banco`: `a` = posição da automação, `u` = posição da unidade. */
+export interface Mudanca {
+  a: number;
+  u: number;
+  por: string | null;
+  /** ISO */
+  em: string;
 }
 
 export interface VisaoDaRede {
   geradoEm: string;
-  unidades: UnidadeAtiva[];
-  automacoes: AutomacaoDaRede[];
+  unidades: Array<{ id: string; slug: string; nome: string; tipo: TipoDaUnidade }>;
+  /** O catálogo, uma vez. */
+  automacoes: AutomacaoDoCatalogo[];
+  /** `estados[i][j]` = código (`codigoDaCelula`) da automação `i` na unidade `j`. */
+  estados: string[][];
+  mudancas: Mudanca[];
 }
 
 const chave = (slug: string, automacao: string) => `${slug}\u0000${automacao}`;
 
 /**
  * `ambiente` existe para o teste fixar as variáveis de ambiente; em produção é o `process.env` do processo (o mesmo que a tela por unidade lê).
- * O mapa de estados gravados vem do cache de `automacoes-estado` — quem chama deve ter chamado `recarregarAutomacoes()` antes.
+ * O mapa de estados gravados vem do cache de `automacoes-estado` — quem chama deve ter chamado `recarregarAutomacoes()` ANTES de ler `linhas`.
  */
 export function montarVisaoDaRede(
   unidades: UnidadeAtiva[],
@@ -74,26 +110,30 @@ export function montarVisaoDaRede(
   ambiente: NodeJS.ProcessEnv = process.env,
 ): VisaoDaRede {
   const gravadas = new Map(linhas.map((l) => [chave(l.slug, l.automacao), l]));
-  // um panorama por unidade (158 linhas cada), e depois transposto: a regra de estado roda uma vez por par unidade × automação
+  // um panorama por unidade (uma linha por automação), e depois transposto: a regra de estado roda uma vez por par unidade × automação
   const panoramas = unidades.map((u) => new Map(panoramaDaUnidade(u.slug, ambiente).map((l) => [l.id, l])));
 
-  const automacoes = AUTOMACOES.map((a): AutomacaoDaRede => {
-    const resumo: Record<Estado, number> = { ligado: 0, seco: 0, desligado: 0 };
-    const porUnidade = unidades.map((u, i): CelulaDaRede => {
-      const linha = panoramas[i]!.get(a.id)!;
-      resumo[linha.estado]++;
-      // sem decisão da tela (ou unidade fora por regra do código) não há data nem autor: o que vale é o catálogo/.env
-      const g = linha.vemDoAmbiente || linha.fora ? undefined : gravadas.get(chave(u.slug, a.id));
-      return {
-        slug: u.slug,
-        estado: linha.estado,
-        origem: linha.vemDoAmbiente || linha.fora ? 'padrao' : 'banco',
-        fora: linha.fora,
-        atualizadoPor: g?.atualizadoPor ?? null,
-        atualizadoEm: g ? g.atualizadoEm.toISOString() : null,
-      };
-    });
-    return {
+  const mudancas: Mudanca[] = [];
+  const estados = AUTOMACOES.map((a, i) =>
+    unidades.map((u, j) => {
+      const linha = panoramas[j]!.get(a.id)!;
+      let origem: OrigemDaCelula;
+      if (linha.fora) origem = 'fora';
+      else if (!linha.vemDoAmbiente) origem = 'banco';
+      // sem decisão da tela: ou a unidade está na lista da variável de ambiente (só isso sai daqui, nunca o valor), ou vale o padrão do catálogo
+      else origem = naListaDoAmbiente(u.slug, linha.ambiente) ? 'ambiente' : 'padrao';
+      if (origem === 'banco') {
+        const g = gravadas.get(chave(u.slug, a.id));
+        if (g) mudancas.push({ a: i, u: j, por: g.atualizadoPor, em: g.atualizadoEm.toISOString() });
+      }
+      return codigoDaCelula(linha.estado, origem);
+    }),
+  );
+
+  return {
+    geradoEm: agora.toISOString(),
+    unidades: unidades.map((u) => ({ id: u.id, slug: u.slug, nome: u.nome, tipo: tipoDaUnidade(u) })),
+    automacoes: AUTOMACOES.map((a) => ({
       id: a.id,
       nome: a.nome,
       oQueFaz: a.oQueFaz,
@@ -102,10 +142,8 @@ export function montarVisaoDaRede(
       temSeco: a.temSeco,
       exigeSecoAntes: a.exigeSecoAntes === true,
       quandoVazio: a.quandoVazio,
-      resumo,
-      porUnidade,
-    };
-  });
-
-  return { geradoEm: agora.toISOString(), unidades, automacoes };
+    })),
+    estados,
+    mudancas,
+  };
 }

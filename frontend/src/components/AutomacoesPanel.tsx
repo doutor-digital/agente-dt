@@ -509,12 +509,14 @@ function AutomacoesDaUnidade() {
 }
 
 /**
- * A aba: «Esta unidade» (a tela de sempre, com os botões) ou «Rede» (a visão das 19 de uma vez, só leitura, só para o administrador geral).
+ * A aba: «Esta unidade» (a tela de sempre, com os botões) ou «Rede» (a visão da rede de uma vez, só leitura, só para o administrador geral).
  * Quem não é administrador geral não vê o alternador e cai direto na tela da unidade.
  */
 export default function AutomacoesPanel() {
   const { user } = useAuth();
-  const [modo, setModo] = useState<'unidade' | 'rede'>('unidade');
+  const { selectedUnitId } = useUnit();
+  // sem unidade escolhida (o administrador geral entrou em «ver todas») a tela por unidade só diria «Escolha uma unidade»: abre direto na rede
+  const [modo, setModo] = useState<'unidade' | 'rede'>(() => (selectedUnitId ? 'unidade' : 'rede'));
   const podeVerRede = user?.role === 'SUPER_ADMIN';
   if (!podeVerRede) return <AutomacoesDaUnidade />;
 
@@ -541,7 +543,7 @@ export default function AutomacoesPanel() {
               </button>
             ))}
           </div>
-          {modo === 'rede' && <span className="hidden text-xs text-zinc-400 sm:inline">todas as unidades ativas</span>}
+          {modo === 'rede' && <span className="hidden text-xs text-zinc-400 sm:inline">as clínicas da rede</span>}
         </div>
       </div>
       {modo === 'unidade' ? <AutomacoesDaUnidade /> : <AutomacoesRede />}

@@ -140,35 +140,26 @@ export interface RedeAutomacoes {
   automacoes: Automacao[];
 }
 
-/** A «Visão da rede»: cada automação com o estado EFETIVO em cada unidade ativa. Espelha `backend/src/lib/automacoes-rede.ts`. */
-export interface CelulaRede {
-  slug: string;
-  estado: EstadoAutomacao;
-  /** `banco` = alguém decidiu pela tela (tem autor e data); `padrao` = vale o padrão do catálogo ou o .env do servidor (não tem data). */
-  origem: 'banco' | 'padrao';
-  /** A unidade está fora desta automação por regra do código (nunca liga). */
-  fora: boolean;
-  atualizadoPor: string | null;
-  atualizadoEm: string | null;
-}
-
-export interface AutomacaoRede {
-  id: string;
-  nome: string;
-  oQueFaz: string;
-  pegadinha: string | null;
-  risco: RiscoAutomacao;
-  temSeco: boolean;
-  exigeSecoAntes: boolean;
-  quandoVazio: 'desligado' | 'todas' | 'seco';
-  resumo: Record<EstadoAutomacao, number>;
-  porUnidade: CelulaRede[];
-}
-
-export interface VisaoDaRede {
+/**
+ * A «Visão da rede», como o servidor manda (formato compacto; `lib/automacoes-rede-logica.ts` decodifica). Espelha `backend/src/lib/automacoes-rede.ts`.
+ * O catálogo vai uma vez; `estados[i][j]` é o código de duas letras (estado + origem) da automação `i` na unidade `j`.
+ */
+export interface VisaoDaRedeBruta {
   geradoEm: string;
-  unidades: Array<{ id: string; slug: string; nome: string }>;
-  automacoes: AutomacaoRede[];
+  unidades: Array<{ id: string; slug: string; nome: string; tipo: 'clinica' | 'auxiliar' }>;
+  automacoes: Array<{
+    id: string;
+    nome: string;
+    oQueFaz: string;
+    pegadinha: string | null;
+    risco: string;
+    temSeco: boolean;
+    exigeSecoAntes: boolean;
+    quandoVazio: 'desligado' | 'todas' | 'seco';
+  }>;
+  estados: string[][];
+  /** Quem mexeu e quando, só nas células de origem «banco»: `a` = posição da automação, `u` = posição da unidade. */
+  mudancas: Array<{ a: number; u: number; por: string | null; em: string }>;
 }
 
 export interface CargaPrevia {
@@ -422,8 +413,8 @@ export const api = {
     );
     return data;
   },
-  async visaoDaRede(): Promise<VisaoDaRede> {
-    const { data } = await http.get<VisaoDaRede>('/automacoes/visao-da-rede');
+  async visaoDaRede(): Promise<VisaoDaRedeBruta> {
+    const { data } = await http.get<VisaoDaRedeBruta>('/automacoes/visao-da-rede');
     return data;
   },
   async automacoesDaRede(): Promise<RedeAutomacoes> {

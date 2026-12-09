@@ -143,17 +143,19 @@ export async function redeAutomacoesHandler(_req: Request, res: Response): Promi
 export async function visaoDaRedeHandler(_req: Request, res: Response): Promise<void> {
   const units = await prisma.unit.findMany({
     where: { isActive: true }, // o mesmo critério de `redeAutomacoesHandler`: só unidade ativa
-    select: { id: true, slug: true, name: true },
+    select: { id: true, slug: true, name: true, category: true },
     orderBy: { name: 'asc' },
   });
+  // ORDEM: primeiro o cache de estados (`recarregarAutomacoes` lê `unit_automacoes`), DEPOIS as linhas de data e autor. Ao contrário, uma gravação
+  // da tela entre as duas leituras mostrava o estado novo com a data velha (ou «banco» sem data).
+  await recarregarAutomacoes(); // o estado de agora, não o de até 30 s atrás
   const linhas = await prisma.unitAutomacao.findMany({
     where: { unit: { isActive: true } },
     select: { automacao: true, atualizadoPor: true, atualizadoEm: true, unit: { select: { slug: true } } },
   });
-  await recarregarAutomacoes(); // o estado de agora, não o de até 30 s atrás
   res.json(
     montarVisaoDaRede(
-      units.map((u) => ({ id: u.id, slug: u.slug, nome: u.name })),
+      units.map((u) => ({ id: u.id, slug: u.slug, nome: u.name, category: u.category })),
       linhas.map((l) => ({ slug: l.unit.slug, automacao: l.automacao, atualizadoPor: l.atualizadoPor, atualizadoEm: l.atualizadoEm })),
     ),
   );
