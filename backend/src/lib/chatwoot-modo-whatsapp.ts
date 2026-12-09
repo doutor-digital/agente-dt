@@ -2346,7 +2346,9 @@ const MODO_JS = String.raw`(function(){
       try { atualizarLote3(); } catch (e) {}
       try { atualizarMidia(); } catch (e) {}
       try { atualizarTema(); } catch (e) {}
-      try { atualizarPesquisa(); } catch (e) {}
+      // a lupa e a medida da barra Etapa/Tarefas nascem aqui, DEPOIS de atualizarEtapa(): quando a medida muda (lupa nova, grupo Resolver/Arquivar mais largo ou mais estreito) o «Tarefas» se move, então a Etapa é refeita na mesma volta
+      // (sem pintura no meio) em vez de ficar 1 s por cima do «Tarefas»
+      try { if (atualizarPesquisa()) atualizarEtapa(); } catch (e) {}
     } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (tmAtivo) { tmAtivo = false; limparTema(); } } catch (e) {} try { if (psAtivo) { psAtivo = false; limparPesquisa(); } } catch (e) {} }
     estava = on;
   }

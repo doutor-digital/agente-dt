@@ -83,7 +83,7 @@ test('NÃO É PEDIDO PARA PARAR — as armadilhas que eu quase programei', () =>
 });
 
 test('irritação vence adiamento quando os dois aparecem', () => {
-  // A frase da Glória tem "ia analisar" E "não gosto de insistência". A irritação manda.
+  // A frase do caso real (lead 22584955, Serra) tem "ia analisar" E "não gosto de insistência". A irritação manda.
   assert.equal(pediuParaParar('Falei que ia analisar e vocês são chatos'), 'irritacao');
 });
 

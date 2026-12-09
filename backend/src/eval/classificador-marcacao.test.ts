@@ -98,7 +98,7 @@ test('haChaveDeVerdade: a chave falsa da suíte não conta', () => {
 
 test('o classificador recebe o MESMO texto que a conferência avalia (sem a abertura de bastidor cortada por cortarAberturaMetanarrativa)', () => {
   const bruto =
-    'A equipe já confirmou a consulta dela, então não preciso agir sobre isso, só responder o cumprimento.\n\nBoa tarde, Aparecida! Tudo certo então, nos vemos no dia 18, às 10h15.';
+    'A equipe já confirmou a consulta dela, então não preciso agir sobre isso, só responder o cumprimento.\n\nBoa tarde, Fulana! Tudo certo então, nos vemos no dia 18, às 10h15.';
   const cortado = cortarAberturaMetanarrativa(bruto);
   assert.notEqual(cortado, bruto, 'o exemplo precisa mesmo ter abertura cortável');
   const recebidos: string[] = [];

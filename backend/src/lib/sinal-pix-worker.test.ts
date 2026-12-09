@@ -343,7 +343,7 @@ test('link pago DEPOIS de a varredura dar o sinal como vencido: o dinheiro vale 
 
 test('baixa em modo SECO: só registra «gravaria» (com o nome certo do provedor) e não toca no cartão nem no banco', async () => {
   sinaisNoBanco.length = 0;
-  sinaisNoBanco.push(ip({ leadId: '28000777' }));
+  sinaisNoBanco.push(ip({ leadId: '28000777', venceEm: somarDias(HOJE, -3) })); // vencido há 3 dias (passou da carência de 2, não dos 30 de desistir): pago vale mais que o vencimento
   const k = kommoFalso();
   const antes = simulacoes.length;
   registrarInfinitepayDoServidor({ ctx: {} as never, esc: { armazem: { porOrderNsu: async () => doLivro() } } as never });
@@ -575,7 +575,7 @@ test('o Asaas fora do ar (500) NÃO derruba a baixa da InfinitePay da mesma unid
   process.env.SINAL_PIX_SLUGS = 'doutor-hernia-araguaina';
   sinaisNoBanco.length = 0;
   sinaisNoBanco.push(linha({ id: 'asaas-x', venceEm: somarDias(HOJE_ISO, 3), criadoEm: new Date() }));
-  sinaisNoBanco.push(ip({ id: 'ip-x', criadoEm: new Date() }));
+  sinaisNoBanco.push(ip({ id: 'ip-x', criadoEm: new Date(), venceEm: somarDias(HOJE_ISO, -3) })); // vencido há 3 dias, dentro dos 30 de desistir
   registrarInfinitepayDoServidor({ ctx: {} as never, esc: { armazem: { porOrderNsu: async () => doLivro() } } as never });
   _esquecerChavesRecusadas();
   const antes = globalThis.fetch;
