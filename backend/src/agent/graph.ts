@@ -55,7 +55,7 @@ import {
   pedeNome,
   travaDaResposta,
 } from './repeticao.js';
-import { analiseDoSeco, fraseRepetidaRegistra } from './frase-repetida.js';
+import { analiseDoSeco, contarUmaVezPorTurno, fraseRepetidaRegistra, similaridade } from './frase-repetida.js';
 import { midiaNaoLidaLigada, respostaDeMidiaNaoLida } from './midia-nao-lida.js';
 import {
   instrucaoRefazerSemPerguntaRepetida,
@@ -2047,33 +2047,6 @@ export async function buildAgentGraph(
         soltarDeclaracao();
       }
 
-      // Frase repetida, SÓ EM SECO (frase-repetida.ts, chave por unidade): a resposta traz uma frase quase igual a uma das últimas falas da própria Sofia. Aqui NADA muda — o texto que
-      // sai é o de sempre e não há chamada extra ao modelo: o passo no rastro diz o motivo e quantas palavras um corte tiraria (sem texto de paciente), para medir antes de cortar.
-      // Mesmos portões da pergunta repetida (nada sobre resposta fixa, passagem à equipe ou turno que marcou). Falha da conferência NUNCA vira falha da resposta.
-      // Fica DEPOIS da mídia fixa e do corte do empurrão de horário (as travas que trocam o texto antes do nome/guardrail): conta a frase que SAI, não a que foi cortada depois. Ainda ficam
-      // depois daqui só o nome fora da agenda, o diminutivo e o guardrail, que mudam palavras soltas (limite conhecido, não frase inteira).
-      if (fraseRepetidaRegistra(unit.slug) && !trava && !passouPorSinal && !candidatoNoTurno && !respostaFixa && !midiaFixa && repetidas.length === 0) {
-        try {
-          const analise = analiseDoSeco({ texto: textoFinal, falas, consultaMarcada: consultaMarcadaNoTurno(doTurno) });
-          if (analise) {
-            await recorder.step({
-              kind: 'THINKING',
-              title: analise.titulo,
-              payload: {
-                seco: true,
-                motivo: analise.motivo,
-                frases: analise.frases,
-                palavrasQueSairiam: analise.palavrasQueSairiam,
-                palavrasNoTotal: analise.palavrasNoTotal,
-                similaridadeMaxima: analise.similaridadeMaxima,
-              },
-            });
-          }
-        } catch (err) {
-          logger.warn({ err, unit: unit.slug }, 'frase repetida (seco): a conferência falhou — a resposta segue como estava');
-        }
-      }
-
       // Chave `pix-depois-de-marcar` (chave Pix fixa): o aceite pelo que a Sofia ENVIA — a resposta final traz a chave Pix da unidade. Vale para o botão e
       // para quem DIGITA ("pode ser no pix", "manda a chave", "pix"…; os botões estão mortos na rede). Não vale no turno que acabou de marcar (a confirmação
       // pode citar a chave sem ele ter escolhido) nem sem o marcador da oferta (gravarAceiteDoPix confere). O link/código do sinal já é tratado por gerar_sinal_pix.
@@ -2185,6 +2158,36 @@ export async function buildAgentGraph(
           textoDoCodigo = true;
           response.content = saida.texto;
           guard.text = saida.texto;
+        }
+      }
+
+      // Frase repetida, SÓ EM SECO (frase-repetida.ts, chave por unidade): a resposta traz uma frase quase igual a uma das últimas falas da própria Sofia. Aqui NADA muda — o texto que
+      // sai é o de sempre e não há chamada extra ao modelo: o passo no rastro diz o motivo e quantas palavras um corte tiraria (sem texto de paciente), para medir antes de cortar.
+      // A análise é feita sobre o TEXTO FINAL, o que de fato vai ao paciente: DEPOIS do guardrail (que pode trocar a resposta inteira por FALLBACK_PRECO, FALLBACK_LACUNA, a frase do passe ou
+      // FALLBACK_LOOP_GUARDRAIL) e da confirmação padronizada. O passo diz se o código trocou a resposta do modelo (`respostaTrocadaPeloCodigo`), para a leitura separar os dois casos.
+      // Conta UMA vez por traceId (o `validar` pode refazer o turno e voltar aqui). Mesmos portões da pergunta repetida (nada sobre resposta fixa, passagem à equipe ou turno que marcou).
+      // Falha da conferência NUNCA vira falha da resposta.
+      if (fraseRepetidaRegistra(unit.slug) && !trava && !passouPorSinal && !candidatoNoTurno && !respostaFixa && !midiaFixa && repetidas.length === 0) {
+        try {
+          const textoQueSai = response.content === FALLBACK_LOOP_GUARDRAIL ? FALLBACK_LOOP_GUARDRAIL : guard.text;
+          const analise = analiseDoSeco({ texto: textoQueSai, falas, consultaMarcada: consultaMarcadaNoTurno(doTurno) });
+          if (analise && contarUmaVezPorTurno(recorder.traceId)) {
+            await recorder.step({
+              kind: 'THINKING',
+              title: analise.titulo,
+              payload: {
+                seco: true,
+                motivo: analise.motivo,
+                frases: analise.frases,
+                palavrasQueSairiam: analise.palavrasQueSairiam,
+                palavrasNoTotal: analise.palavrasNoTotal,
+                similaridadeMaxima: analise.similaridadeMaxima,
+                respostaTrocadaPeloCodigo: similaridade(textoFinal, textoQueSai) < 0.8,
+              },
+            });
+          }
+        } catch (err) {
+          logger.warn({ err, unit: unit.slug }, 'frase repetida (seco): a conferência falhou — a resposta segue como estava');
         }
       }
 

@@ -83,6 +83,30 @@ const PERGUNTOU: Array<[string, string[]]> = [
   ['sênior: me conta como é a consulta', ['me conta como é a consulta']],
   ['sênior: preciso saber o endereço', ['preciso saber o endereço']],
   ['sênior: oi, me diz onde fica', ['oi, me diz onde fica']],
+  // sondas do sênior (5ª rodada): pedidos de informação sem «?» e sem verbo de pergunta
+  ['5ª rodada: gostaria de mais informações', ['gostaria de mais informações']],
+  ['5ª rodada: quero informações sobre o tratamento', ['quero informações sobre o tratamento']],
+  ['5ª rodada: sabe me dizer o valor', ['sabe me dizer o valor']],
+  ['5ª rodada: vocês fazem RPG', ['vocês fazem RPG']],
+  ['5ª rodada: vcs trabalham com pilates', ['vcs trabalham com pilates']],
+  ['5ª rodada: faz infiltração', ['faz infiltração']],
+  ['5ª rodada: e pra quinta', ['e pra quinta']],
+  ['5ª rodada: e quanto fica', ['e quanto fica']],
+  ['5ª rodada: tem horário sábado', ['tem horário sábado']],
+  ['5ª rodada: consulta demora quanto', ['consulta demora quanto']],
+  ['5ª rodada: precisa de encaminhamento', ['precisa de encaminhamento']],
+  ['5ª rodada: mais informações por favor', ['mais informações por favor']],
+  ['5ª rodada: oi, informações', ['oi, informações']],
+  ['5ª rodada: e a localização', ['e a localização']],
+  ['5ª rodada: onde é', ['onde é']],
+  ['5ª rodada: é longe do centro', ['é longe do centro']],
+  ['5ª rodada: aceita unimed', ['aceita unimed']],
+  ['5ª rodada: atende criança', ['atende criança']],
+  ['5ª rodada: tem que pagar antes', ['tem que pagar antes']],
+  ['5ª rodada: qual seria o valor', ['qual seria o valor']],
+  ['5ª rodada: quero saber mais', ['quero saber mais']],
+  ['5ª rodada: me manda o endereço', ['me manda o endereço']],
+  ['5ª rodada: manda o valor', ['manda o valor']],
 ];
 
 /** O paciente NÃO perguntou (aceitou, agradeceu, contou algo): a afirmação repetida é vício e o seco REGISTRA. */
@@ -115,6 +139,21 @@ const NAO_PERGUNTOU: Array<[string, string[]]> = [
   ['sênior: qual nada, tô bem', ['qual nada, tô bem']],
   ['sênior: como falei, terça', ['como falei, terça']],
   ['sênior: o valor é alto, mas tudo bem', ['o valor é alto, mas tudo bem']],
+  // sondas do sênior (5ª rodada): afirmações que parecem pergunta
+  ['5ª rodada: ok', ['ok']],
+  ['5ª rodada: tá bom obrigado', ['tá bom obrigado']],
+  ['5ª rodada: pode ser terça', ['pode ser terça']],
+  ['5ª rodada: quero marcar', ['quero marcar']],
+  ['5ª rodada: quero sim', ['quero sim']],
+  ['5ª rodada: gostaria de marcar', ['gostaria de marcar']],
+  ['5ª rodada: qualquer um', ['qualquer um']],
+  ['5ª rodada: onde eu trabalho não libera', ['onde eu trabalho não libera']],
+  ['5ª rodada: como eu disse, terça', ['como eu disse, terça']],
+  ['5ª rodada: quando der eu aviso', ['quando der eu aviso']],
+  ['5ª rodada: qual é melhor pra mim é terça', ['qual é melhor pra mim é terça']],
+  ['5ª rodada: posso às 10', ['posso às 10']],
+  ['5ª rodada: tenho dor faz tempo', ['tenho dor faz tempo']],
+  ['5ª rodada: certo', ['certo']],
 ];
 
 /** Oferta (pergunta da Sofia) repetida ou com dia/hora diferente. */
@@ -126,6 +165,12 @@ const OFERTAS: CasoDaTabela[] = [
   { nome: 'mesma oferta com a data numérica a mais «terça (09/12)» → registra', texto: 'Posso seguir e marcar a consulta pra terça-feira (09/12), 10h ou 16h?', falas: [ia(`Que bom! ${OFERTA_TERCA}`), pa('pode ser')], espera: true },
   { nome: 'mesma oferta com a data numérica a menos → registra', texto: OFERTA_TERCA, falas: [ia('Que bom! Posso seguir e marcar a consulta pra terça-feira (09/12), 10h ou 16h?'), pa('pode ser')], espera: true },
   { nome: 'datas numéricas diferentes dos dois lados → NÃO registra', texto: 'Posso seguir e marcar a consulta pra terça-feira (16/12), 10h ou 16h?', falas: [ia('Que bom! Posso seguir e marcar a consulta pra terça-feira (09/12), 10h ou 16h?'), pa('pode ser')], espera: false },
+  { nome: '5ª rodada: «9 horas» × «10 horas» é outra hora → NÃO registra', texto: 'Posso seguir e marcar a consulta pra terça-feira, às 10 horas ou às 16 horas?', falas: [ia('Posso seguir e marcar a consulta pra terça-feira, às 9 horas ou às 16 horas?'), pa('pode ser')], espera: false },
+  { nome: '5ª rodada: «10h30min» × «11h30min» é outra hora → NÃO registra', texto: 'Posso seguir e marcar a consulta pra terça-feira, às 11h30min ou às 16h?', falas: [ia('Posso seguir e marcar a consulta pra terça-feira, às 10h30min ou às 16h?'), pa('pode ser')], espera: false },
+  { nome: '5ª rodada: «10hs» × «11hs» é outra hora → NÃO registra', texto: 'Posso seguir e marcar a consulta pra terça-feira, às 11hs ou às 16hs?', falas: [ia('Posso seguir e marcar a consulta pra terça-feira, às 10hs ou às 16hs?'), pa('pode ser')], espera: false },
+  { nome: '5ª rodada: «10 hrs» × «11 hrs» é outra hora → NÃO registra', texto: 'Posso seguir e marcar a consulta pra terça-feira, às 11 hrs ou às 16 hrs?', falas: [ia('Posso seguir e marcar a consulta pra terça-feira, às 10 hrs ou às 16 hrs?'), pa('pode ser')], espera: false },
+  { nome: '5ª rodada: «10h» × «11h» é outra hora → NÃO registra', texto: 'Posso seguir e marcar a consulta pra terça-feira, às 11h ou às 16h?', falas: [ia('Posso seguir e marcar a consulta pra terça-feira, às 10h ou às 16h?'), pa('pode ser')], espera: false },
+  { nome: '5ª rodada: «10h30min» dos dois lados é a mesma hora → registra', texto: 'Posso seguir e marcar a consulta pra terça-feira, às 10h30min ou às 16h?', falas: [ia('Posso seguir e marcar a consulta pra terça-feira, às 10h30min ou às 16h?'), pa('pode ser')], espera: true },
   { nome: 'pergunta repetida mesmo com ele tendo perguntado outra coisa → registra a pergunta', texto: `${FECHO}`, falas: [ia(`Imagino o quanto isso pesa. ${FECHO}`), pa('Quanto custa o tratamento?')], espera: true },
 ];
 

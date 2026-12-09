@@ -26,6 +26,16 @@ import { juntarFrases } from './horario-oferecido.js';
 import { pedeNome, type Fala } from './repeticao.js';
 import { frasesSemAbreviacao } from './sem-pronto-socorro.js';
 
+/** Os turnos (traceId) que já deixaram o passo do seco: o `validar` pode refazer o turno e voltar ao mesmo ponto; cada traceId conta UMA vez. Limitado para não crescer sem fim. */
+const turnosJaContados = new Set<string>();
+export function contarUmaVezPorTurno(traceId: string | null | undefined): boolean {
+  if (!traceId) return true;
+  if (turnosJaContados.has(traceId)) return false;
+  turnosJaContados.add(traceId);
+  if (turnosJaContados.size > 5000) turnosJaContados.delete(turnosJaContados.values().next().value as string);
+  return true;
+}
+
 export const ID_FRASE_REPETIDA = 'frase-repetida';
 
 /** O estado da chave nesta unidade. Caxias e Petrópolis (como as outras chaves de conversa) são sempre `desligado`. */
@@ -90,7 +100,8 @@ export function fraseIsenta(frase: string): boolean {
 // ── dia e hora da oferta ──────────────────────────────────────────────────────────────────────────────────────────
 
 const DIA_DA_SEMANA = /(?<![\p{L}])(segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo|hoje|amanh[ãa])(?:-feira)?(?![\p{L}])/giu;
-const HORA_DE_RELOGIO = /(?<![\d/])(\d{1,2})\s*(?:h(\d{2})?(?![\p{L}\d])|:(\d{2}))/giu;
+/** «10h», «10h30», «10:30», «9 horas», «10 hrs», «10hs», «10h30min», «10 horas e 30 minutos» não: o minuto vem colado ao «h» («10h30min»). */
+const HORA_DE_RELOGIO = /(?<![\d/])(\d{1,2})\s*(?:h(?:oras?|rs?|s)?(?:(\d{2})(?:\s*min(?:utos?)?)?)?(?![\p{L}\d])|:(\d{2}))/giu;
 const DATA_NUMERICA = /(?<![\d/])\d{1,2}\/\d{1,2}(?:\/\d{2,4})?(?![\d/])/g;
 
 /** Os dias, datas e horas que a frase cita, normalizados («terca», «10:00», «04/11»). Duas frases com marcadores diferentes são ofertas diferentes, mesmo com o resto das palavras igual. */
@@ -142,13 +153,18 @@ const SAUDACAO_E_CONECTIVO = new RegExp(String.raw`^(?:(?:${SAUDACAO}|e)(?![\p{L
  * («gostaria de saber o valor», «me explica o tratamento»): não exige palavra interrogativa.
  */
 const PEDIDO_DE_INFORMACAO = new RegExp(
-  String.raw`^(?:me\s+(?:diz|diga|fala|fale|conta|informa|explica|esclarece)|pode\s+me\s+(?:dizer|falar|informar|explicar|contar)|(?:queria|quero|gostaria\s+de|preciso|precisava|precisaria)\s+(?:saber|entender|perguntar|conhecer))(?![\p{L}\p{N}])`,
+  String.raw`^(?:me\s+(?:diz|diga|fala|fale|conta|informa|explica|esclarece)|pode\s+me\s+(?:dizer|falar|informar|explicar|contar)|(?:queria|quero|gostaria\s+de|preciso|precisava|precisaria)\s+(?:d[eao]s?\s+)?(?:mais\s+)?(?:saber|entender|perguntar|conhecer|informa\p{L}*|detalhes|valor|pre[çc]o|endere[çc]o|hor[áa]rios?)|(?:voc[eê]s?\s+)?sabe(?:m)?\s+(?:me\s+)?(?:dizer|informar|falar|explicar)|(?:me\s+)?(?:manda|mande|passa|passe|envia|envie|diz|diga|fala|fale|conta|explica|informa|informe)(?![\p{L}\p{N}])\s+(?:para\s+mim\s+|pra\s+mim\s+)?(?:o|a|os|as|um|uma|mais)?\s*(?:valor|pre[çc]o|endere[çc]o|localiza\p{L}*|hor[áa]rios?|telefone|informa\p{L}*|detalhes))(?![\p{L}\p{N}])`,
   'iu',
 );
 /** O sujeito na frente da pergunta («vocês atendem sábado», «vcs aceitam cartão»). */
+/** A oração é só o ASSUNTO pedido («informações», «mais informações por favor», «e a localização», «e pra quinta», «e quanto fica»): pedido curto, sem verbo. */
+const SO_O_ASSUNTO = /^(?:mais\s+)?(?:informa\p{L}*|localiza\p{L}*|endere[çc]o|valor|pre[çc]o|hor[áa]rios?|telefone|detalhes)(?:\s+por\s+favor)?$/iu;
+const E_PERGUNTA_CURTA = /^e\s+(?!(?:eu|ele|ela|n[óo]s|voc[êe]s?|sim|n[ãa]o|ok|tudo|ent[ãa]o)(?![\p{L}]))(?:(?:o|a|os|as|pra|para|na|no|em|de|do|da)\s+)?\p{L}+(?:\s+\p{L}+)?$/iu;
 const SUJEITO_NA_FRENTE = /^(?:voc[eê]s?|vcs?|a\s+cl[ií]nica|o\s+senhor|a\s+senhora)\s+/iu;
+/** Verbo de «vocês fazem/trabalham com/oferecem…» (depois do sujeito, ou sozinho se não for «faz sim/sentido»). */
+const VERBO_DE_OFERTA = /^(?:faz(?:em)?|trabalha(?:m)?|oferece(?:m)?|realiza(?:m)?|trata(?:m)?|cobra(?:m)?|possui(?:m)?|usa(?:m)?)(?![\p{L}])(?!\s+(?:sim|sentido|diferen[çc]a|efeito))/iu;
 const ABRE_PERGUNTA =
-  /^(?:quanto|quantos|quantas|qual(?!\s+nada)|quais|onde(?!\s+eu\s)|quem\s+(?:vai|[eé]|atende|faz)|quando\s+(?:[eé]|fica|abre|funciona|tem|posso|podemos|d[aá])|por\s+que|o\s+que|que\s+horas|como\s+(?:funciona|[eé]|faz|fazem|fica|posso|marc\p{L}*|agend\p{L}*|fa[çc]o)|aceita(?:m)?|atende(?:m)?|existe|d[aá]\s+(?:pra|para)|tem\s+(?:como|vaga|hor[áa]rio|atendimento|estacionamento|desconto)|posso(?!\s+sim)|precisa(?:m)?\s+(?:de|levar|trazer)|d[óo]i|machuca|[eé]\s+(?:cirurgia|caro|doloroso|perigoso|invasivo|demorado))(?![\p{L}])/iu;
+  /^(?:quanto|quantos|quantas|qual(?!\s+nada|\s+(?:[eé]\s+)?melhor\s+(?:pra|para)\s+(?:mim|eu))|quais|onde(?!\s+eu\s)|quem\s+(?:vai|[eé]|atende|faz)|quando\s+(?:[eé]|fica|abre|funciona|tem|posso|podemos|d[aá])|por\s+que|o\s+que|que\s+horas|como\s+(?:funciona|[eé]|faz|fazem|fica|posso|marc\p{L}*|agend\p{L}*|fa[çc]o)|aceita(?:m)?|atende(?:m)?|existe|d[aá]\s+(?:pra|para)|tem\s+(?:como|vaga|hor[áa]rio|atendimento|estacionamento|desconto)|posso(?!\s+sim|\s+(?:[àa]s?|na|no|em|dia|hoje|amanh|segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo)(?![\p{L}]))|precisa(?:m)?\s+(?:de|levar|trazer)|d[óo]i|machuca|tem\s+que\s+(?:pagar|levar|trazer|ir|fazer|ter|assinar|agendar|marcar|confirmar)|[eé]\s+(?:cirurgia|caro|barato|doloroso|perigoso|invasivo|demorado|longe|perto|r[aá]pido|seguro|dif[ií]cil))(?![\p{L}])/iu;
 /** A palavra interrogativa no FIM da oração («a clínica fica onde», «o tratamento funciona como»). */
 const INTERROGATIVA_NO_FIM = /(?:^|\s)(?:onde|como|quando|quanto|quantos|quantas|qual|quais)\s*$/iu;
 /** «e o valor», «e o endereço» (a oração inteira, com o «e»: «o valor é alto» é afirmação). */
@@ -164,7 +180,15 @@ function oracaoPergunta(oracao: string): boolean {
   const nucleo = o.replace(SAUDACAO_E_CONECTIVO, '');
   if (PEDIDO_DE_INFORMACAO.test(nucleo)) return true;
   const semSujeito = nucleo.replace(SUJEITO_NA_FRENTE, '');
-  return ABRE_PERGUNTA.test(nucleo) || ABRE_PERGUNTA.test(semSujeito) || INTERROGATIVA_NO_FIM.test(nucleo);
+  return (
+    ABRE_PERGUNTA.test(nucleo) ||
+    ABRE_PERGUNTA.test(semSujeito) ||
+    INTERROGATIVA_NO_FIM.test(nucleo) ||
+    SO_O_ASSUNTO.test(nucleo) ||
+    E_PERGUNTA_CURTA.test(o.replace(SO_SAUDACAO, '')) ||
+    (semSujeito !== nucleo && VERBO_DE_OFERTA.test(semSujeito)) ||
+    VERBO_DE_OFERTA.test(nucleo)
+  );
 }
 
 const mensagemPergunta = (mensagem: string): boolean => mensagem.includes('?') || PERGUNTA_DE_SEMPRE.test(mensagem) || mensagem.split(ORACOES).some(oracaoPergunta);
