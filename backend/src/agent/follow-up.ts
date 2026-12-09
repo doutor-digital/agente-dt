@@ -8,6 +8,7 @@ import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor
 import { extrairBotoes } from '../lib/botoes.js';
 import type { Unit } from '@prisma/client';
 import { aplicarGuardrail } from './guardrail.js';
+import { semEmojiDaUnidade } from './emoji-da-unidade.js';
 import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
 import { ofertaDoLead } from '../lib/disparo/oferta.js';
 import { explicarVazamento } from '../services/vazamento.js';
@@ -213,7 +214,8 @@ export async function tratarTextoDaRegua(
     );
     return null;
   }
-  return guard.rewritten ? guard.text : tratado;
+  // Chave `emoji-da-unidade`: a régua também fala com a unidade que proíbe emoji.
+  return semEmojiDaUnidade(guard.rewritten ? guard.text : tratado, unit).texto;
 }
 
 export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | null> {

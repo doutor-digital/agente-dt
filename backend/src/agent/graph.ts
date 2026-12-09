@@ -15,6 +15,7 @@ import { zodToJsonSchema } from 'zod-to-json-schema';
 import { TraceRecorder } from './trace-recorder.js';
 import { getActiveConfig } from './config.js';
 import { composeSystemPromptForUnit, composeSystemPromptPartsForUnit, precosDaConsulta, sinalDaUnidade } from './prompt-composer.js';
+import { analiseSecaDoExplicarConsulta, explicarConsultaLigado, explicarConsultaSeco, promptTemExplicarConsulta } from './explicar-consulta.js';
 import { createKommoClient } from '../services/kommo.service.js';
 import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.js';
 import { createChatModel, invokeChatModel, LlmRecusaError } from '../services/openai.service.js';
@@ -31,11 +32,13 @@ import { pacienteFalouDePs } from './sem-pronto-socorro.js';
 import { SLUG_MAGALHAES } from '../lib/magalhaes.js';
 import { passarPorSinalNoTurno } from './passe-por-sinal.js';
 import { retornoDaEquipe } from '../lib/retorno-da-equipe.js';
+import { simularAlertaDaPassagem } from '../lib/erro-passa-a-equipe-aviso.js';
 import { decidirPorFalhaDoModelo, erroPassaAEquipeEstado, textoQuandoAIANaoRespondeu, type DecisaoPorFalha } from './passa-a-equipe-por-falha.js';
 import { deveTentarDeNovo } from './politica-de-falha.js';
 import { FLOW_VERSION_ATUAL, fatosDoTurnoAtual, gravarFatosDasFerramentas } from './fatos-do-turno.js';
 import { comInstrucaoNoFim, decidirDaValidacao, validarAntesDeEnviarEstado } from './validar-antes-de-enviar.js';
 import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
+import { perfilDeEmojiDaUnidade, semEmojiDaUnidade } from './emoji-da-unidade.js';
 import { calcularEtapa, etapaNoEstadoEstado, podeAgendar, textoDaEtapaNoPrompt, travarAgendamentoPelaEtapa, type MensagemSimples, type ResultadoDaEtapa, type SituacaoDoComprovante } from './etapa-da-conversa.js';
 import { consultaDoLead } from '../services/agenda-reconcile.service.js';
 import { estadoEtapaDoLead } from '../services/lead-stage.service.js';
@@ -520,8 +523,9 @@ async function passarEmFalhaDoModelo(args: {
   const { unit, leadId, tools, kommo, recorder, origem, causa } = args;
   try {
     const ferramenta = tools.find((t) => t.name === 'pausar_ia');
+    const estadoDaPassagem = erroPassaAEquipeEstado(unit.slug);
     const decisao = await decidirPorFalhaDoModelo({
-      estado: erroPassaAEquipeEstado(unit.slug),
+      estado: estadoDaPassagem,
       origem,
       causa,
       textoDeSempre: FALLBACK_INDISPONIVEL,
@@ -537,6 +541,8 @@ async function passarEmFalhaDoModelo(args: {
           : null,
     });
     if (decisao.passo) await recorder.step(decisao.passo);
+    // Passagem só no papel + handoff calado: nada foi pausado, mas é a queda que tocaria o grupo da recepção — registra «mandaria» (nunca manda).
+    simularAlertaDaPassagem({ estadoDaPassagem, handoffCalado: handoffCaladoNaUnidade(unit), unit, leadId });
     return decisao;
   } catch (err) {
     // Isto roda NA HORA da queda: o que falhar aqui não pode derrubar o nó nem tirar o texto de sempre do paciente.
@@ -994,6 +1000,28 @@ export async function buildAgentGraph(
       promptDoTurno = dynamicPrompt;
       systemMessage = new SystemMessage(avisoDeIdioma ? `${dynamicPrompt}\n\n${avisoDeIdioma}` : dynamicPrompt);
     }
+    // Chave `explicar-consulta-ao-marcar`: quando o bloco <explicar_consulta> entrou no prompt, um passo no rastro (sem texto de paciente) para medir quantas vezes entra. NÃO é «só na 1ª chamada do turno»: roda em toda chamada que não vem logo depois de ferramenta (`!meioDoTurno`), então com `validar-antes-de-enviar` ligada e turno sem ferramenta o passo é gravado 2 vezes no mesmo rastro. A medição (seco e ligado) conta RASTROS DISTINTOS, não passos.
+    if (!meioDoTurno && explicarConsultaLigado(unit.slug) && promptTemExplicarConsulta(promptDoTurno)) {
+      await recorder.step({
+        kind: 'THINKING',
+        title: '📖 Explicar a consulta: bloco entrou (paciente escolheu o horário e a conversa ainda não explicou a consulta)',
+        payload: { unidade: unit.slug },
+      });
+    } else if (!meioDoTurno && explicarConsultaSeco(unit.slug)) {
+      // SECO: o prompt NÃO leva o bloco; só um passo diz que ele entraria (motivo e contagem, sem texto de paciente nem da ficha). Falha da conferência nunca vira falha da resposta.
+      try {
+        const seca = analiseSecaDoExplicarConsulta(unit, falas, agoraLocalISO(fusoDaUnidade(unit), agoraDoTurno));
+        if (seca) {
+          await recorder.step({
+            kind: 'THINKING',
+            title: seca.titulo,
+            payload: { seco: true, entraria: true, reconhecedor: seca.reconhecedor, palavrasDoTexto: seca.palavrasDoTexto, unidade: unit.slug },
+          });
+        }
+      } catch (err) {
+        logger.warn({ err, unit: unit.slug }, 'explicar a consulta (seco): a conferência falhou — o prompt segue como estava');
+      }
+    }
     promptDoTurnoParaNome = promptDoTurno;
     sim?.aoMontarPrompt?.(promptDoTurno);
     paraValidar.prompt = promptDoTurno;
@@ -1098,7 +1126,7 @@ export async function buildAgentGraph(
           : unit.spineBookingRequiresPayment
             ? { situacao: 'desconhecida' }
             : { situacao: 'sem_analise' };
-      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId), situacaoDoComprovante, roteiroDeConversaDaUnidade(unit) !== '');
+      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId), situacaoDoComprovante, roteiroDeConversaDaUnidade(unit) !== '', perfilDeEmojiDaUnidade(unit));
       // as listas que o paciente viu e ainda valem: a do estado (já somada por turno) e o que as consultas DESTE turno devolveram
       const listasVistas = [...new Set([...(state.consultaDeHorarios?.horarios ?? []), ...(fatosAgora?.horariosOferecidos ?? [])])];
       // quem já está marcado, é paciente ou já passou tem as próprias travas: a conferência do horário é de quem está negociando
@@ -2190,6 +2218,19 @@ export async function buildAgentGraph(
           response.content = saida.texto;
           guard.text = saida.texto;
         }
+      }
+
+      // Chave `emoji-da-unidade`: a unidade que proíbe emoji só manda os emojis que os textos dela trazem (o ✨ do roteiro fica, o 😊 do modelo sai). Por último, depois da confirmação
+      // padronizada: só o que os textos da unidade trazem (modelo de confirmação, papel) passa inteiro. Não marca `textoDoCodigo`: é só o emoji, a resposta continua sendo a do modelo para o `validar`.
+      const semEmoji = semEmojiDaUnidade(guard.text, unit);
+      if (semEmoji.removidos.length > 0) {
+        await recorder.step({
+          kind: 'THINKING',
+          title: `🧹 Emoji fora do que a unidade autoriza: ${semEmoji.removidos.join(' ')} — tirado da resposta`,
+          payload: { original: guard.text, final: semEmoji.texto },
+        });
+        guard.text = semEmoji.texto;
+        if (response.content !== FALLBACK_LOOP_GUARDRAIL) response.content = semEmoji.texto; // o histórico do grafo também fica sem o emoji que o modelo não deveria copiar depois
       }
 
       // Frase repetida, SÓ EM SECO (frase-repetida.ts, chave por unidade): a resposta traz uma frase quase igual a uma das últimas falas da própria Sofia. Aqui NADA muda — o texto que
