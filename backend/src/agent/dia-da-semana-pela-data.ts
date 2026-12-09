@@ -36,8 +36,9 @@ import { registrarSimulacao } from '../lib/so-no-papel.js';
  * LASTRO (PR de 09/12, depois do QA de 180 dias): a data da frase só vale para a troca se TEM LASTRO na agenda, isto é, se é uma das datas que quem chama recebe em `lastro` (AAAA-MM-DD):
  * (a) a que `consultar_horarios` devolveu NESTE turno ou a da consulta marcada/remarcada neste turno; (b) a da consulta já gravada para o cartão, quando quem chama a tem à mão sem ir buscar
  * (o bloco `<consulta_do_paciente>` do prompt no Kommo, `data_consulta` no CRM novo). Sem lastro NÃO troca (`data_sem_lastro`): se a DATA saiu da cabeça do modelo, trocar o dia leva o paciente ao dia errado.
- * Caso espelho só para medir (nada muda no texto): há lastro, a data da frase não bate com nenhum, mas o DIA da semana da frase bate com o de uma data do lastro («quarta, 08/10» com a agenda em
+ * Caso espelho só para medir (nada muda no texto): há lastro, a data da frase não bate com nenhum, mas o DIA da semana da frase bate com o de uma data do lastro a até 7 dias dela («quarta, 08/10» com a agenda em
  * quarta 07/10): `data_diverge_da_agenda`. Medido em 180 dias: de 10 respostas que a regra trocaria, 9 tinham a data certa e o dia errado, 1 (Taubaté) o dia certo e a data errada, sem ferramenta no turno.
+ * A checagem do lastro é a ÚLTIMA: `data_sem_lastro` conta só o que a regra TROCARIA se houvesse lastro (as outras regras de corte e o artigo vêm antes e mantêm o motivo delas).
  * Quem chama sem lastro à mão (régua, cutucada, sugestão do assistente, eval) passa nada e fica sem troca: é a direção segura, e buscar o lastro ali custaria uma consulta nova ao banco ou ao Kommo.
  *
  * Atrás da chave `dia-da-semana-pela-data` (nasce desligada; SECO antes de ligar). Em seco a resposta NÃO muda.
@@ -247,14 +248,16 @@ export function corrigirDiaDaSemana(texto: string, agora: Date, tz: string, last
       else if (ano.dias < -MAX_PASSADO_DIAS) decisoes.push({ ...dupla, motivo: 'data_no_passado', trocou: false });
       else if (ano.dias > MAX_FUTURO_DIAS) decisoes.push({ ...dupla, motivo: 'data_longe', trocou: false });
       else if ((vezesDaData.get(`${d}/${m}`) ?? 0) > 1) decisoes.push({ ...dupla, motivo: 'data_repetida', trocou: false });
-      else if (!datasDoLastro.has(iso(ano.ano, m, d))) {
-        // sem lastro: a data pode ter saído da cabeça do modelo. Se o DIA escrito é o de alguma data do lastro, é o caso espelho (dia certo, data errada): só se mede.
-        const espelho = [...datasDoLastro].some((l) => nome(diaDaSemana(l)) === escrito);
-        decisoes.push({ ...dupla, motivo: espelho ? 'data_diverge_da_agenda' : 'data_sem_lastro', trocou: false });
-      } else {
+      else {
         const conc = concordarComODia(frase, iniDia, escrito, nome(certo));
         if ('erro' in conc) decisoes.push({ ...dupla, motivo: conc.erro, trocou: false });
-        else {
+        else if (!datasDoLastro.has(iso(ano.ano, m, d))) {
+          // sem lastro (a última checagem, para `data_sem_lastro` contar só o que TROCARIA com lastro): a data pode ter saído da cabeça do modelo. Se o DIA escrito é o de uma data do lastro
+          // a até 7 dias da escrita, é o caso espelho (dia certo, data errada, o erro de digitar a data ao lado): só se mede, nada é trocado nem corrigido.
+          const escritaMs = Date.UTC(ano.ano, m - 1, d);
+          const espelho = [...datasDoLastro].some((l) => nome(diaDaSemana(l)) === escrito && Math.abs(Date.parse(`${l}T00:00:00Z`) - escritaMs) <= 7 * MS_DIA);
+          decisoes.push({ ...dupla, motivo: espelho ? 'data_diverge_da_agenda' : 'data_sem_lastro', trocou: false });
+        } else {
           decisoes.push({ ...dupla, motivo: 'trocado', trocou: true });
           trocas.push({ inicio: desde + conc.inicio, fim: desde + fimDia, novo: conc.antes + naFormaDe(par[1]!, par[2], certo) });
         }

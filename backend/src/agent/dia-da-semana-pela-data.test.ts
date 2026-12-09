@@ -17,7 +17,7 @@ import {
   registrarDoDia,
 } from './dia-da-semana-pela-data.js';
 import { aplicarGuardrail, type ContextoDoGuardrail } from './guardrail.js';
-import { dataDaConsultaGravada, dataDoBlocoDaConsulta, datasDasFerramentas } from './dia-da-semana-lastro.js';
+import { dataDaConsultaGravada, dataDoBlocoDaConsulta, datasDasFerramentas, lastroDoTurno } from './dia-da-semana-lastro.js';
 import { mesmoTexto, validarResposta, type EntradaDaValidacao } from './validar-resposta.js';
 import type { RespostaEstruturada } from './responder-tool.js';
 import { _semearParaTeste } from '../lib/automacoes-estado.js';
@@ -724,11 +724,7 @@ interface CasoDoQA {
   attrs?: Record<string, unknown>;
   esperado: { motivo: string; trocou: boolean; saida: string };
 }
-const lastroDoCaso = (c: CasoDoQA, agora: Date) => [
-  ...datasDasFerramentas(c.ferramentas ?? [], '2026-12-02T12:00'),
-  ...dataDoBlocoDaConsulta(c.prompt),
-  ...dataDaConsultaGravada(c.attrs),
-];
+const lastroDoCaso = (c: CasoDoQA) => lastroDoTurno({ resultados: c.ferramentas ?? [], agoraLocal: '2026-12-02T12:00', prompt: c.prompt, attrs: c.attrs });
 
 const CASOS: CasoDoQA[] = [
   // lastro NO TURNO (4): consultar_horarios, consulta marcada, consulta remarcada
@@ -751,7 +747,7 @@ test('os 10 casos do QA de 180 dias: com lastro troca (7), sem lastro e no espel
   assert.equal(CASOS.length, 10);
   let trocados = 0;
   for (const c of CASOS) {
-    const r = corrigirDiaDaSemana(c.texto, c.agora, SP, lastroDoCaso(c, c.agora));
+    const r = corrigirDiaDaSemana(c.texto, c.agora, SP, lastroDoCaso(c));
     assert.equal(r.texto, c.esperado.saida, c.nome);
     assert.deepEqual(r.decisoes.map((d) => [d.motivo, d.trocou]), [[c.esperado.motivo, c.esperado.trocou]], c.nome);
     if (r.decisoes[0]!.trocou) trocados++;
@@ -786,7 +782,7 @@ test('lastro é por DATA completa: o mesmo dd/mm de outro ano não vale', () => 
   // 05/12/2026 é sábado; o lastro é 05/12/2025 (sexta): outra data
   const r = corrigirDiaDaSemana('Fica sexta, 05/12, às 9h?', DIA_04_12, SP, ['2025-12-05']);
   assert.equal(r.texto, 'Fica sexta, 05/12, às 9h?');
-  assert.deepEqual(r.decisoes.map((d) => d.motivo), ['data_diverge_da_agenda']);
+  assert.deepEqual(r.decisoes.map((d) => d.motivo), ['data_sem_lastro'], 'um ano de distância não é o erro de digitar a data ao lado');
 });
 
 test('as outras regras de corte vêm ANTES do lastro: com lastro e relativa, o motivo segue «relativa»; sem lastro e relativa também', () => {
@@ -871,7 +867,7 @@ test('diaDaSemanaNaDeclaracao: a declaração leva o MESMO lastro; sem ele não 
 
 test('fiação do grafo: o lastro sai dos resultados do turno e do bloco da consulta, vai ao guardrail e à declaração; a régua não passa nada', () => {
   const fonte = readFileSync(new URL('./graph.ts', import.meta.url), 'utf8');
-  assert.match(fonte, /const lastroDoDia = \[\.\.\.datasDasFerramentas\(doTurno, agoraLocalISO\(fusoDaUnidade\(unit\), agoraDoTurno\)\), \.\.\.dataDoBlocoDaConsulta\(promptDoTurno\)\];/);
+  assert.match(fonte, /const lastroDoDia = lastroDoTurno\(\{ resultados: doTurno, agoraLocal: agoraLocalISO\(fusoDaUnidade\(unit\), agoraDoTurno\), prompt: promptDoTurno \}\);/);
   const g = fonte.indexOf('const guardBruto = aplicarGuardrail(');
   assert.ok(g > fonte.indexOf('const lastroDoDia'));
   assert.match(fonte.slice(g, g + 400), /datasComLastro: lastroDoDia,/);
@@ -912,4 +908,40 @@ test('CRM novo: lastro pelo consultar_horarios da rodada, pela consulta marcada 
   // lastro de OUTRO dia: não troca (a agenda diz quarta 09/12 e a frase tem «terça, 10/12», 10/12 é quinta)
   const outroDia = await sofiaComLastro('crm-lastro', 'Fica terça, 10/12, às 11h.', { attrs: { data_consulta: '2026-12-09', situacao_consulta: 'Agendado' } });
   assert.equal(outroDia.resposta, 'Fica terça, 10/12, às 11h.');
+});
+
+test('o espelho só conta com data do lastro A ATÉ 7 DIAS da escrita (dia igual por acaso, três semanas depois, é «sem lastro»)', () => {
+  const agora = new Date('2026-10-05T15:00:00Z');
+  const lastro = ['2026-10-07']; // quarta
+  // «quarta, 08/10»: 08/10 é quinta, a 1 dia do lastro: espelho
+  assert.deepEqual(corrigirDiaDaSemana('Fica quarta, 08/10, às 9h?', agora, SP, lastro).decisoes.map((d) => d.motivo), ['data_diverge_da_agenda']);
+  // «quarta, 29/10»: 29/10 é quinta, a 22 dias: outra data qualquer, não é o erro de digitar a data ao lado
+  assert.deepEqual(corrigirDiaDaSemana('Fica quarta, 29/10, às 9h?', agora, SP, lastro).decisoes.map((d) => d.motivo), ['data_sem_lastro']);
+  // «quarta, 15/10»: 15/10 é quinta, a 8 dias do lastro: já fora
+  assert.deepEqual(corrigirDiaDaSemana('Fica quarta, 15/10, às 9h?', agora, SP, lastro).decisoes.map((d) => d.motivo), ['data_sem_lastro']);
+});
+
+test('a checagem do lastro é a ÚLTIMA: artigo que a regra não reconhece e as outras regras de corte mantêm o motivo delas, com ou sem lastro', () => {
+  for (const lastro of [[], ['2026-12-09']]) {
+    assert.deepEqual(corrigirDiaDaSemana('Vejo nas terça, 09/12, às 11h.', DIA_02_12, SP, lastro).decisoes.map((d) => d.motivo), ['artigo_desconhecido']);
+    assert.deepEqual(corrigirDiaDaSemana('A terça, 09/12: qual horário?', DIA_02_12, SP, lastro).decisoes.map((d) => d.motivo), ['artigo_solto']);
+  }
+});
+
+test('lastroDoTurno: o turno que remarca ou cancela larga a consulta de ANTES (bloco do prompt e cartão); só ficam as datas das ferramentas', () => {
+  const base = { agoraLocal: '2026-12-02T12:00', prompt: consultaDePe('09/12/2026'), attrs: { data_consulta: '2026-12-09', situacao_consulta: 'Agendado' } };
+  assert.deepEqual(lastroDoTurno({ ...base, resultados: [] }).sort(), ['2026-12-09', '2026-12-09'], 'sem remarcar: o bloco e o cartão valem');
+  assert.deepEqual(lastroDoTurno({ ...base, resultados: ['Remarcada de quarta-feira, 09/12/2026 às 11:30 para quinta-feira, 17/12/2026 às 15:30. Confirme.'] }), ['2026-12-17']);
+  assert.deepEqual(lastroDoTurno({ ...base, resultados: ['Consulta remarcada de 09/12/2026 às 11:30 para quinta-feira, 17/12/2026 às 15:30. Confirme.'] }), [], 'o texto do seco do CRM novo: a de antes sai (e a nova não se lê, é o seco)');
+  assert.deepEqual(lastroDoTurno({ ...base, resultados: ['Consulta de 09/12/2026 às 11:30 cancelada.'] }), []);
+  assert.deepEqual(lastroDoTurno({ ...base, resultados: [ferramenta('2026-12-10', 'quinta-feira, 10/12/2026')] }).sort(), ['2026-12-09', '2026-12-09', '2026-12-10'], 'consultar horários não larga a consulta que existe');
+});
+
+test('CRM novo: a rodada que remarcou NÃO deixa a data velha do cartão como lastro', async () => {
+  _semearParaTeste([{ slug: 'crm-remarcou', automacao: ID_AUTOMACAO_DIA_DA_SEMANA, estado: 'ligado' }]);
+  const attrs = { data_consulta: '2026-12-09', situacao_consulta: 'Agendado' };
+  const remarcada = { tool: 'remarcar_consulta', args: {}, result: 'Remarcada de quarta-feira, 09/12/2026 às 11:30 para quinta-feira, 17/12/2026 às 15:30. Confirme.' };
+  // a de antes (09/12) saiu da agenda: «terça, 09/12» não tem mais lastro e fica como está; a nova (17/12) tem
+  assert.equal((await sofiaComLastro('crm-remarcou', TEXTO, { attrs, actions: [remarcada] })).resposta, TEXTO);
+  assert.equal((await sofiaComLastro('crm-remarcou', 'Fica terça, 17/12, às 15h30.', { attrs, actions: [remarcada] })).resposta, 'Fica quinta, 17/12, às 15h30.');
 });

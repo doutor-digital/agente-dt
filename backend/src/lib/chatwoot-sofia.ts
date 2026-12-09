@@ -50,7 +50,7 @@ import { agendamentoDeuCerto } from '../agent/remarcacao.js';
 import { aplicarGuardrail } from '../agent/guardrail.js';
 import { registrarDaSaudacao } from '../agent/saudacao-pela-hora.js';
 import { registrarDoDia } from '../agent/dia-da-semana-pela-data.js';
-import { dataDaConsultaGravada, datasDasFerramentas } from '../agent/dia-da-semana-lastro.js';
+import { lastroDoTurno } from '../agent/dia-da-semana-lastro.js';
 import { agoraLocalISO } from '../agent/consulta-que-passou.js';
 import { precosDaConsulta, sinalDaUnidade } from '../agent/prompt-composer.js';
 import { unidadeSemAntecipado } from '../agent/pagamento-da-unidade.js';
@@ -798,11 +798,8 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
       consultaMarcada: !!estado.agendou,
       regrasEnsinadas: await regrasEnsinadasParaATrava(p.unit),
       agora: (deps.agora ?? p.agora)?.(),
-      // lastro do dia da semana (dia-da-semana-lastro.ts): horários consultados e consulta marcada NESTA rodada (o resultado das ferramentas) e a `data_consulta` já gravada no cartão
-      datasComLastro: [
-        ...datasDasFerramentas(r.actions.map((a) => a.result), agoraLocalISO(fusoDaUnidade(p.unit), (deps.agora ?? p.agora)?.() ?? new Date())),
-        ...dataDaConsultaGravada(p.lida.attrs),
-      ],
+      // lastro do dia da semana (dia-da-semana-lastro.ts): horários consultados e consulta marcada NESTA rodada (o resultado das ferramentas) e a `data_consulta` já gravada no cartão (se a rodada remarcou ou cancelou, a de antes sai)
+      datasComLastro: lastroDoTurno({ resultados: r.actions.map((a) => a.result), agoraLocal: agoraLocalISO(fusoDaUnidade(p.unit), (deps.agora ?? p.agora)?.() ?? new Date()), attrs: p.lida.attrs }),
     });
     // saudação pela hora: anota o par «de → para», a hora local e o código do motivo (nunca o texto), no seco e no ligado (aqui não há rastro por turno); no ligado a troca já está em `g.text`.
     // Não anota quando a mensagem foi SEGURADA pelo preço único (não sai, quem chama avisa a equipe) e, com o CRM em modo de observação (`seco`, a mensagem não chega ao paciente),

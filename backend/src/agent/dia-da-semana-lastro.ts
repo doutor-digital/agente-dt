@@ -1,4 +1,5 @@
 import { lerData, SITUACOES_DE_CONSULTA_DE_PE } from '../lib/chatwoot-regua.js';
+import { RESPOSTA_QUE_MARCA } from '../lib/comprovante-pix.js';
 import { quandoDaMarcacao } from './etapa-da-conversa.js';
 import { horariosDoResultado } from './fatos-do-turno.js';
 import { blocoDaConsulta, promptTemConsulta } from './reserva-sem-marcar.js';
@@ -16,8 +17,8 @@ import { blocoDaConsulta, promptTemConsulta } from './reserva-sem-marcar.js';
  * Tudo puro: nada aqui lê banco, rede nem relógio.
  */
 
-/** «Consulta marcada…» / «Remarcada…» / «A CONSULTA NOVA ESTÁ MARCADA…» (a MESMA frase que o resto do grafo usa para saber que marcou). */
-const MARCOU = /^(?:Consulta marcada para|Remarcada (?:de|para)|A CONSULTA NOVA ESTÁ MARCADA)/;
+/** A consulta que existia ANTES do turno foi remarcada ou cancelada nele: a data velha (do bloco do prompt ou do cartão) não vale mais como lastro. */
+const MUDOU = /^(?:Consulta remarcada de|Remarcada (?:de|para)|A CONSULTA NOVA ESTÁ MARCADA|Consulta de [^\n]{1,80}? cancelada\.)/;
 
 /** O que os resultados das ferramentas DESTE turno sustentam. `agoraLocal` («AAAA-MM-DDTHH:mm», fuso da unidade) só serve à data sem ano que a marcação escreva. */
 export function datasDasFerramentas(resultados: ReadonlyArray<string>, agoraLocal: string): string[] {
@@ -25,7 +26,7 @@ export function datasDasFerramentas(resultados: ReadonlyArray<string>, agoraLoca
   for (const r of resultados) {
     const t = String(r ?? '').trim();
     for (const h of horariosDoResultado(t)) datas.add(h.slice(0, 10));
-    if (MARCOU.test(t)) {
+    if (RESPOSTA_QUE_MARCA.test(t)) {
       const q = quandoDaMarcacao(t, agoraLocal);
       if (q) datas.add(q.slice(0, 10));
     }
@@ -46,4 +47,13 @@ export function dataDaConsultaGravada(attrs: Record<string, unknown> | null | un
   const dia = lerData(attrs?.data_consulta);
   const situacao = typeof attrs?.situacao_consulta === 'string' ? attrs.situacao_consulta.trim() : '';
   return dia && SITUACOES_DE_CONSULTA_DE_PE.has(situacao) ? [dia.iso] : [];
+}
+
+/**
+ * O lastro de UM turno, pronto para o guardrail: o que as ferramentas deste turno sustentam, mais a consulta de pé que o turno já carregava (o bloco do prompt no Kommo, `data_consulta` no CRM novo).
+ * Se o turno remarcou ou cancelou, a consulta de antes sai (a agenda largou aquela data); ficam só as datas das ferramentas.
+ */
+export function lastroDoTurno(p: { resultados: ReadonlyArray<string>; agoraLocal: string; prompt?: string | null; attrs?: Record<string, unknown> | null }): string[] {
+  const mudou = p.resultados.some((r) => MUDOU.test(String(r ?? '').trim()));
+  return [...datasDasFerramentas(p.resultados, p.agoraLocal), ...(mudou ? [] : [...dataDoBlocoDaConsulta(p.prompt), ...dataDaConsultaGravada(p.attrs)])];
 }
