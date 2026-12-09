@@ -30,6 +30,10 @@
  *
  * A PAUSA da unidade só ADIA, e regra da casa é «a Sofia não responde sozinha quando a pausa acaba»: a conversa vista com a unidade pausada (a pausa vale agora, ou valeu em algum momento desde a decisão) é anotada no Registro
  * (`retomada-pausada`, sem rodar nada) e fica de fora até o paciente escrever de novo (uma decisão NOVA, mais nova que a anotação). A anotação está no banco: sobrevive a deploy.
+ * LIMITE DECLARADO: a pausa ENCERRADA À MÃO (`retomar()` em `pausa.controller.ts` zera `pausaDesde` e `pausaAte`) deixa de existir na unidade, e `pausouDesde` não a enxerga. Se nenhuma varredura viu a
+ * conversa durante a pausa, ela é retomada. Isso acontece em três situações: (1) a pausa cai nos ~10 min antes de a conversa virar candidata; (2) a pausa é mais curta que o intervalo entre varreduras;
+ * (3) a pausa cai dentro da janela de 1 h de `ja-conferida`, que roda ANTES da checagem de pausa. Pausa que expira sozinha ou ainda valendo é anotada normalmente. Consertar é gravar outra coisa em `retomar()`
+ * (outro PR); o teste «limite declarado» em `chatwoot-sofia-retomada.test.ts` falha quando isso mudar, para a decisão aparecer.
  *
  * A CHAVE é relida a cada conversa, de novo antes de reservar e de novo depois: só `ligado` roda a rodada e só `seco` anota; `desligado` no meio da varredura pula (`chave-desligada` / `chave-mudou`).
  *
@@ -177,6 +181,7 @@ export function pausadasDoRegistro(eventos: readonly EventoDoRegistro[]): Map<st
 /**
  * A unidade esteve pausada em algum momento entre a decisão (`desde`) e agora? Cobre a pausa que está valendo e a que já acabou antes desta varredura: a regra da casa é «não responde sozinha
  * quando a pausa acaba», e uma pausa que começa e termina entre duas varreduras não pode ser a brecha. Só se vê a última janela gravada na unidade. Puro.
+ * LIMITE: pausa encerrada à mão (`retomar()` zera `pausaDesde` e `pausaAte`) não deixa janela para ver; só a anotação `retomada-pausada`, gravada por quem viu a conversa durante a pausa, segura (ver o topo do arquivo).
  */
 export function pausouDesde(u: { pausaDesde: Date | null; pausaAte: Date | null }, desde: number, agora: number): boolean {
   if (!u.pausaAte || u.pausaAte.getTime() <= desde) return false;

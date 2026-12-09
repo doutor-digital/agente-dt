@@ -922,3 +922,19 @@ test('cartao-no-kommo com OUTRA caixa da unidade na chave (Parauapebas hoje: a 1
   w.rel.t = T0 + 3 * HORA;
   assert.equal((await varrerRetomada(w.deps)).retomadas, 1);
 });
+
+test('LIMITE DECLARADO: pausa encerrada À MÃO antes de qualquer varredura ver a conversa → a conversa é retomada (`retomar()` zera pausaDesde/pausaAte); a que expira sozinha fica de fora', async () => {
+  const T0 = AGORA - 11 * HORA;
+  const decisao = [ev('decisao', 'falhou', 11 * HORA - MIN)];
+  // a recepção pausou das +6 às +8 min e a varredura só enxerga a conversa a partir dos +10 min (candidata com ~8 min de idade)
+  const expirou = mundo({ eventos: [...decisao], unidade: { pausaDesde: new Date(T0 + 6 * MIN), pausaAte: new Date(T0 + 8 * MIN) } as Partial<Unit> });
+  expirou.rel.t = T0 + 10 * MIN;
+  const a = await varrerRetomada(expirou.deps);
+  assert.deepEqual([a.retomadas, expirou.publicas.length, expirou.adiadas.length], [0, 0, 1], 'pausa que expirou sozinha: anotada, 0 envios');
+  esquecerDescartes();
+  // a MESMA pausa encerrada à mão: `retomar()` deixa as duas colunas nulas, e não sobra nada para ver
+  const aMao = mundo({ eventos: [...decisao], unidade: { pausaDesde: null, pausaAte: null } as Partial<Unit> });
+  aMao.rel.t = T0 + 10 * MIN;
+  const b = await varrerRetomada(aMao.deps);
+  assert.deepEqual([b.retomadas, aMao.publicas.length, aMao.adiadas.length], [1, 1, 0], 'limite declarado: a pausa encerrada à mão não deixa rastro; se `retomar()` passar a deixar, este teste deve mudar para 0 envios');
+});
