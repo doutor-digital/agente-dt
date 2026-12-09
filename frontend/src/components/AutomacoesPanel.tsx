@@ -32,6 +32,8 @@ import {
 } from 'react-icons/pi';
 import { api, type AcaoSimulada, type Automacao, type EstadoAutomacao, type RiscoAutomacao, type Simulacoes } from '../lib/api';
 import { useUnit } from '../context/UnitContext';
+import { useAuth } from '../context/AuthContext';
+import { AutomacoesRede } from './AutomacoesRede';
 
 const GRUPOS: Array<{ risco: RiscoAutomacao; titulo: string; explica: string; Icone: typeof PiArrowsLeftRightBold }> = [
   {
@@ -392,7 +394,7 @@ function Linha({
   );
 }
 
-export default function AutomacoesPanel() {
+function AutomacoesDaUnidade() {
   const { selectedUnit: unit } = useUnit();
   const [lista, setLista] = useState<Automacao[]>([]);
   const [carregando, setCarregando] = useState(false);
@@ -502,6 +504,47 @@ export default function AutomacoesPanel() {
           </p>
         )}
     </div>
+    </div>
+  );
+}
+
+/**
+ * A aba: «Esta unidade» (a tela de sempre, com os botões) ou «Rede» (a visão das 19 de uma vez, só leitura, só para o administrador geral).
+ * Quem não é administrador geral não vê o alternador e cai direto na tela da unidade.
+ */
+export default function AutomacoesPanel() {
+  const { user } = useAuth();
+  const [modo, setModo] = useState<'unidade' | 'rede'>('unidade');
+  const podeVerRede = user?.role === 'SUPER_ADMIN';
+  if (!podeVerRede) return <AutomacoesDaUnidade />;
+
+  const opcoes: Array<{ id: 'unidade' | 'rede'; rotulo: string }> = [
+    { id: 'unidade', rotulo: 'Esta unidade' },
+    { id: 'rede', rotulo: 'Rede' },
+  ];
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="shrink-0 border-b border-zinc-800/70 px-4 py-2.5 sm:px-6">
+        <div className="mx-auto flex max-w-4xl items-center gap-3">
+          <div role="group" aria-label="O que ver" className="flex rounded-lg bg-zinc-900/80 p-0.5 ring-1 ring-zinc-800">
+            {opcoes.map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                aria-pressed={modo === o.id}
+                onClick={() => setModo(o.id)}
+                className={`min-h-10 whitespace-nowrap rounded-md px-4 text-sm font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 sm:min-h-9 ${
+                  modo === o.id ? 'bg-zinc-100 text-zinc-900' : 'text-zinc-300 hover:bg-zinc-800/60'
+                }`}
+              >
+                {o.rotulo}
+              </button>
+            ))}
+          </div>
+          {modo === 'rede' && <span className="hidden text-xs text-zinc-400 sm:inline">todas as unidades ativas</span>}
+        </div>
+      </div>
+      {modo === 'unidade' ? <AutomacoesDaUnidade /> : <AutomacoesRede />}
     </div>
   );
 }

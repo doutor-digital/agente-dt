@@ -140,6 +140,37 @@ export interface RedeAutomacoes {
   automacoes: Automacao[];
 }
 
+/** A «Visão da rede»: cada automação com o estado EFETIVO em cada unidade ativa. Espelha `backend/src/lib/automacoes-rede.ts`. */
+export interface CelulaRede {
+  slug: string;
+  estado: EstadoAutomacao;
+  /** `banco` = alguém decidiu pela tela (tem autor e data); `padrao` = vale o padrão do catálogo ou o .env do servidor (não tem data). */
+  origem: 'banco' | 'padrao';
+  /** A unidade está fora desta automação por regra do código (nunca liga). */
+  fora: boolean;
+  atualizadoPor: string | null;
+  atualizadoEm: string | null;
+}
+
+export interface AutomacaoRede {
+  id: string;
+  nome: string;
+  oQueFaz: string;
+  pegadinha: string | null;
+  risco: RiscoAutomacao;
+  temSeco: boolean;
+  exigeSecoAntes: boolean;
+  quandoVazio: 'desligado' | 'todas' | 'seco';
+  resumo: Record<EstadoAutomacao, number>;
+  porUnidade: CelulaRede[];
+}
+
+export interface VisaoDaRede {
+  geradoEm: string;
+  unidades: Array<{ id: string; slug: string; nome: string }>;
+  automacoes: AutomacaoRede[];
+}
+
 export interface CargaPrevia {
   unidade: string;
   pacientesNaFranquia: number;
@@ -389,6 +420,10 @@ export const api = {
     const { data } = await http.delete<{ automacoes: Automacao[] }>(
       `/units/${unitId}/automacoes/${automacao}`,
     );
+    return data;
+  },
+  async visaoDaRede(): Promise<VisaoDaRede> {
+    const { data } = await http.get<VisaoDaRede>('/automacoes/visao-da-rede');
     return data;
   },
   async automacoesDaRede(): Promise<RedeAutomacoes> {

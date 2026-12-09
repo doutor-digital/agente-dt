@@ -271,6 +271,7 @@ import {
   definirAutomacaoHandler,
   limparAutomacaoHandler,
   redeAutomacoesHandler,
+  visaoDaRedeHandler,
   rodarFaxinaHandler,
   simulacoesHandler,
 } from '../controllers/automacoes.controller.js';
@@ -822,6 +823,7 @@ apiRouter.post('/units/:id/implantacao/carga', requireSuperAdmin, aplicarCargaHa
 
 // Automações por unidade. Super admin porque metade delas move cartão.
 apiRouter.get('/automacoes/rede', requireSuperAdmin, redeAutomacoesHandler);
+apiRouter.get('/automacoes/visao-da-rede', requireSuperAdmin, visaoDaRedeHandler);
 apiRouter.get('/units/:id/automacoes', requireSuperAdmin, listarAutomacoesHandler);
 apiRouter.get('/units/:id/automacoes/:automacao/simulacoes', requireSuperAdmin, simulacoesHandler);
 apiRouter.post('/units/:id/automacoes/faxina-do-mes/rodar', requireSuperAdmin, rodarFaxinaHandler);

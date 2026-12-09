@@ -21,6 +21,7 @@ import {
   recarregarAutomacoes,
   type Estado,
 } from '../lib/automacoes-estado.js';
+import { montarVisaoDaRede } from '../lib/automacoes-rede.js';
 
 /** GET /units/:id/automacoes — o catálogo com o estado desta unidade. */
 export async function listarAutomacoesHandler(req: Request, res: Response): Promise<void> {
@@ -132,6 +133,30 @@ export async function redeAutomacoesHandler(_req: Request, res: Response): Promi
     estados: Object.fromEntries(panoramaDaUnidade(u.slug).map((a) => [a.id, a.estado])) as Record<string, Estado>,
   }));
   res.json({ unidades, automacoes: panoramaDaUnidade(units[0]?.slug ?? '') });
+}
+
+/**
+ * GET /automacoes/visao-da-rede — o catálogo inteiro com o estado EFETIVO de cada unidade ativa (e quem mexeu, quando). Só administrador geral
+ * (rota com `requireSuperAdmin`). Somente leitura: não grava nada, não devolve dado de paciente nem segredo. A regra de estado é a de
+ * `panoramaDaUnidade`, a mesma da tela por unidade — ver `lib/automacoes-rede.ts`.
+ */
+export async function visaoDaRedeHandler(_req: Request, res: Response): Promise<void> {
+  const units = await prisma.unit.findMany({
+    where: { isActive: true }, // o mesmo critério de `redeAutomacoesHandler`: só unidade ativa
+    select: { id: true, slug: true, name: true },
+    orderBy: { name: 'asc' },
+  });
+  const linhas = await prisma.unitAutomacao.findMany({
+    where: { unit: { isActive: true } },
+    select: { automacao: true, atualizadoPor: true, atualizadoEm: true, unit: { select: { slug: true } } },
+  });
+  await recarregarAutomacoes(); // o estado de agora, não o de até 30 s atrás
+  res.json(
+    montarVisaoDaRede(
+      units.map((u) => ({ id: u.id, slug: u.slug, nome: u.name })),
+      linhas.map((l) => ({ slug: l.unit.slug, automacao: l.automacao, atualizadoPor: l.atualizadoPor, atualizadoEm: l.atualizadoEm })),
+    ),
+  );
 }
 
 /**
