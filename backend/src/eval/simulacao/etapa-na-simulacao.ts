@@ -1,4 +1,5 @@
 import { calcularEtapa, mesclarConsultaDeHorarios, textoDaEtapaNoPrompt, type ConsultaDeHorarios, type MensagemSimples } from '../../agent/etapa-da-conversa.js';
+import { SEM_PERFIL_DE_EMOJI, type PerfilDeEmoji } from '../../agent/emoji-da-unidade.js';
 import type { ChamadaRegistrada, TurnoSimulado } from './medidas.js';
 
 /**
@@ -20,7 +21,7 @@ export function comoNaProducao(resultado: string): string {
   return `Horários CONFIRMADOS com a clínica em ${DIAS_PT[new Date(`${m[3]}-${m[2]}-${m[1]}T12:00:00Z`).getUTCDay()]} (${m[3]}-${m[2]}-${m[1]}): ${m[5]}.`;
 }
 
-export function blocoDaEtapaNaSimulacao(turnos: readonly TurnoSimulado[], dias: number, chamadasDoTurno: readonly ChamadaRegistrada[] = [], comRoteiro = false): string {
+export function blocoDaEtapaNaSimulacao(turnos: readonly TurnoSimulado[], dias: number, chamadasDoTurno: readonly ChamadaRegistrada[] = [], comRoteiro = false, perfilDeEmoji: PerfilDeEmoji = SEM_PERFIL_DE_EMOJI): string {
   const mensagens: MensagemSimples[] = [];
   let acumulado = 0;
   let consulta: ConsultaDeHorarios | null = null;
@@ -51,5 +52,5 @@ export function blocoDaEtapaNaSimulacao(turnos: readonly TurnoSimulado[], dias: 
   }
   const agora = new Date(INICIO + Math.max(acumulado, dias) * DIA);
   const r = calcularEtapa({ mensagens, consultaDeHorarios: consulta, agora, agoraLocal: agora.toISOString().slice(0, 16), cartao: null, consultaMarcada: null });
-  return textoDaEtapaNoPrompt(r, 'simulacao', { situacao: 'desconhecida' }, comRoteiro);
+  return textoDaEtapaNoPrompt(r, 'simulacao', { situacao: 'desconhecida' }, comRoteiro, perfilDeEmoji);
 }

@@ -52,6 +52,7 @@ import { createKommoClient, isLeadPaused } from '../services/kommo.service.js';
 import { enviosDaSofia, mensagensOficiaisDaUnidade, ultimaCutucadaDoLead, type MensagemOficial } from '../services/kommo-talks.service.js';
 import { carimbarHumanoAssumiu } from '../services/lead-metrics.service.js';
 import { JANELA_DO_ENVIO_MS } from '../services/kommo-talks-normalizar.js';
+import { avisarGrupoDaFalha } from './erro-passa-a-equipe-aviso.js';
 import { AVISO_DO_SISTEMA_BASE, appDoCelular, ehFalaAutomaticaDoLite, ehSaudacaoDeModeloDoLite, ehTextoDeModeloDoApp } from './fala-automatica.js';
 
 export const AUTOMACAO_PAUSA_EQUIPE = 'pausa-equipe';
@@ -380,6 +381,11 @@ export interface DepsAntesDeEnviar extends DepsPausaEquipe {
    * houve (a IA não respondeu e o paciente está sem resposta), em vez de «a Sofia tinha uma resposta pronta». Opcional.
    */
   pausaPorFalhaDaIa?: (unit: Unit, leadId: number, desde: number) => boolean;
+  /**
+   * Chamado na passagem calada por falha da IA, DEPOIS de gravar a nota: toca o grupo da recepção (chave `erro-passa-a-equipe-avisa-grupo`, que decide
+   * sozinha se manda, só simula ou não faz nada). Nunca é esperado e qualquer erro dele é só log. Opcional.
+   */
+  avisarGrupoDaFalha?: (a: { unit: Unit; leadId: number }) => Promise<unknown>;
 }
 
 /** A chave `handoff-calado` da unidade (desligada quando vazia). */
@@ -417,6 +423,7 @@ export const DEPS_ANTES_DE_ENVIAR_PADRAO: DepsAntesDeEnviar = {
   handoffCalado: handoffCaladoNaUnidade,
   handoffDaSofia: handoffDaSofiaDesde,
   pausaPorFalhaDaIa: pausaPorFalhaDaIaDesde,
+  avisarGrupoDaFalha: (a) => avisarGrupoDaFalha(a),
 };
 
 /**
@@ -519,6 +526,9 @@ export async function travaAntesDeEnviar(
     anotou = false;
     logger.warn({ err: String(err), unit: unit.slug, leadId }, 'pausa-equipe: não consegui anotar a resposta descartada (segue)');
   });
+  // Passagem calada por falha da IA: a nota fica no cartão, mas nota não toca o celular de ninguém — o grupo da recepção é chamado (se a chave estiver
+  // ligada). Depois da nota, sem esperar, e erro aqui nunca chega ao turno. Mesmo se a nota não pôde ser gravada: o alerta é então o único toque.
+  if (passagemCaladaPorFalha) chamarOGrupo(deps, unit, leadId);
   // Passagem calada por falha da IA: a nota é o ÚNICO aviso (o paciente fica sem a frase). Sem ela, a frase sai — melhor o paciente saber que a
   // conversa foi para a equipe do que ficar sem nada e sem ninguém sabendo. (Handoff calado comum: segue como sempre, calado mesmo sem nota.)
   if (passagemCaladaPorFalha && !anotou) {
@@ -530,6 +540,16 @@ export async function travaAntesDeEnviar(
     return null;
   }
   return motivo;
+}
+
+/** Dispara o alerta ao grupo sem esperá-lo: o turno não atrasa e uma falha dele (síncrona ou não) vira só log. */
+function chamarOGrupo(deps: DepsAntesDeEnviar, unit: Unit, leadId: number): void {
+  const falhou = (err: unknown) => logger.warn({ err: String(err), unit: unit.slug, leadId }, 'pausa-equipe: o alerta ao grupo da recepção falhou (o turno e a nota seguem)');
+  try {
+    void Promise.resolve(deps.avisarGrupoDaFalha?.({ unit, leadId })).catch(falhou);
+  } catch (err) {
+    falhou(err);
+  }
 }
 
 /**

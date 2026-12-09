@@ -1285,6 +1285,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/agent/passa-a-equipe-por-falha.ts',
   },
   {
+    id: 'erro-passa-a-equipe-avisa-grupo',
+    chave: 'ERRO_PASSA_A_EQUIPE_AVISA_GRUPO_SLUGS',
+    nome: 'Se a IA não responder e a passagem for calada, avisar o grupo de WhatsApp da recepção',
+    oQueFaz:
+      'Com «Se a IA cair, a conversa vai para a equipe» e «Handoff calado» ligados (hoje só Salto), o paciente fica sem resposta e a equipe só tem uma NOTA no cartão, que não toca o celular de ninguém. Esta chave manda UMA mensagem curta ao grupo de WhatsApp da recepção da unidade: «🔔 Paciente aguardando a equipe — nome do cartão — a Sofia passou esta conversa para vocês às HH:MM, o paciente ainda não teve resposta — link do cartão».',
+    pegadinha:
+      'NASCE DESLIGADA; comece em «Só no papel»: a tela «Só no papel» mostra «mandaria» com o texto pronto e nada sai. O «só no papel» também registra quando «Se a IA cair…» está só no papel (a queda de verdade, sem pausar nada), para ver volume e texto ANTES de ligar a passagem. ORDEM PARA LIGAR EM SALTO: esta chave PRIMEIRO (ou junto), depois «Se a IA cair…» — ligar a passagem sem esta chave deixa o paciente sem resposta e a recepção sem toque. USA o mesmo grupo e a mesma instância do «Aviso à recepção quando a Sofia mexe com agendamento» (AVISO_CLINICA_AGENDAMENTO_DESTINOS, JSON slug → grupo, e AVISO_CLINICA_AGENDAMENTO_EVOLUTION_* ou EVOLUTION_ALERT_*): unidade sem destino ali não recebe (diz no log, uma vez). Confirme com a clínica que é mesmo o grupo das secretárias. Só MANDA na passagem CALADA por falha da IA (a mesma que grava a nota «a IA não conseguiu responder»); sem «Handoff calado», em turno que marcou consulta ou com sinal de alerta não manda nem registra. Com a passagem só no papel esta chave NUNCA manda mensagem: só registra «mandaria» na tela, e esse número é um TETO (conta também quedas em que a equipe já atendia ou a pausa não pegaria). No máximo 1 alerta por cartão a cada 2 h (a reativação da IA, 30 min depois, pode cair na mesma falha; a janela vale entre reinícios, pela marca no banco); envio recusado pela Evolution não gasta a janela, e sem resposta (pode ter saído) não repete. Só nome do cartão (primeiro nome; «paciente (sem nome)» se for número ou «Lead #»), hora da passagem no fuso da unidade e link — sem telefone, sem fala do paciente e sem dizer que foi falha técnica. Não espera o envio: o turno e a nota no cartão seguem iguais se o WhatsApp falhar. Só vale nos caminhos do Kommo (webhook e Salesbot), como o handoff calado. Sem teto por unidade: numa queda longa do modelo, cada cartão novo gera um alerta (cada um é um paciente sem resposta de verdade). Alerta enviado deixa uma marca «AVISO À RECEPÇÃO · paciente aguardando a equipe» no histórico de execuções da unidade (é o que conta quantos saíram). O texto mora numa constante só (MODELO_DO_ALERTA).',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/erro-passa-a-equipe-aviso.ts',
+  },
+  {
     id: 'convite-whatsapp',
     chave: 'CONVITE_WHATSAPP_SLUGS',
     nome: 'Convite ao WhatsApp: quem escreve no Instagram/Facebook recebe UM convite com o link da clínica',
@@ -1517,6 +1531,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     temSeco: false,
     quandoVazio: 'desligado',
     arquivo: 'src/agent/amanha-que-e-hoje.ts',
+  },
+  {
+    id: 'emoji-da-unidade',
+    chave: 'EMOJI_DA_UNIDADE_SLUGS',
+    nome: 'Emoji só onde a unidade autoriza',
+    oQueFaz:
+      'Ligada, a unidade NÃO usa emoji: o prompt para de pedir emoji (primeira mensagem, pedido de nome, «como conheceu», exemplos da etapa, paleta) e a resposta final, a régua, o cartão de chegada e a confirmação da véspera perdem todo emoji que NÃO aparece nos textos da própria unidade (papel, produtos, modelo de confirmação…). Se o papel traz a saudação escrita («PRIMEIRA MENSAGEM… palavra por palavra», «1. SAUDAÇÃO — sempre a primeira mensagem»), o bloco genérico de primeira mensagem e os exemplos de acolher não entram. Pedido da Dra. Luana (Salto e Tatuí, 09/12): a 1ª resposta saiu «Bom dia! 😊 Que bom seu interesse!» com o papel dizendo «NÃO use emoji».',
+    pegadinha:
+      'Ligar É a decisão: o código não adivinha pelo papel. Ligue só nas unidades que não usam emoji, uma a uma pela tela, NUNCA com «*». O ✨ que o roteiro da unidade traz fica; o 😊 do modelo sai. Quem quer emoji num texto fixo (confirmação, saudação) deve pôr o emoji NESSE texto: ele é o que autoriza. Fora do filtro: a resposta do MODELO no Chatwoot (chatwoot-sofia, assistente) e no strategy-lab (o cartão de chegada filtra em qualquer canal); o aviso de teto e o texto de «IA fora do ar» (resolverQueda e errorHandler do graph.ts); o sinal Pix (sinal-confirmacao-paciente.ts); e o modelo de lembrete que a PRÓPRIA unidade escreveu (vai como ela escreveu). Sem modo seco.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/emoji-da-unidade.ts',
   },
   {
     id: 'sem-carinha',
@@ -2150,9 +2177,9 @@ export const AUTOMACOES: readonly Automacao[] = [
     oQueFaz:
       'Quando o paciente ACEITA um horário que a Sofia acabou de oferecer e a conversa ainda não explicou como é a consulta, a Sofia explica em 1 ou 2 frases junto do passo seguinte (pedir o nome/telefone ou confirmar), usando o texto «COMO É A CONSULTA» cadastrado na ficha da unidade. Hoje esse texto só sai quando o paciente pergunta: 0 de 3 casos reais medidos numa unidade de piloto explicaram a consulta antes de marcar.',
     pegadinha:
-      'Precisa do texto «COMO É A CONSULTA» na ficha (produtos, negócio ou roteiro); unidade sem ele nada muda. A conferência «a conversa já explicou?» é em código (pelo menos 5 trechos de 3 palavras e 15% do texto da ficha numa mesma fala da Sofia), não um pedido ao modelo: «na consulta o especialista vai entender a causa» NÃO conta. Aceite é ESTRITO: logo depois de a Sofia oferecer horário e perguntar sobre ele, fala curta só com palavras de aceite («sim», «pode ser», «às 9», «o primeiro»); «ok, vou ver com meu marido», «certo, obrigado» e «sim» a outra pergunta NÃO são aceite. O bloco não afirma que ele aceitou: manda ignorar o aviso se ele não aceitou. Vira um bloco <explicar_consulta> no fim do prompt do turno; sem modo seco. Caxias e Petrópolis nunca.',
+      'EXIGE o texto «COMO É A CONSULTA» na ficha (produtos, negócio ou roteiro): unidade sem ele nada muda, e hoje NENHUMA unidade ativa tem esse rótulo (medido em 08/12; só uma unidade já desligada tinha) — antes de ligar, cadastrar o texto. A conferência «a conversa já explicou?» é em código (pelo menos 5 trechos de 3 palavras e 15% do texto da ficha numa mesma fala da Sofia), não um pedido ao modelo. Aceite é ESTRITO: logo depois de a Sofia oferecer horário e perguntar sobre ele, fala curta só com palavras de aceite («sim», «pode ser», «às 9», «o primeiro»); com DOIS OU MAIS horários na oferta, «ok», «sim», «beleza» e «ok obrigada» não escolhem nenhum: só vale a hora, «primeiro/segundo», o dia ou o turno da oferta. «ok, vou ver com meu marido» e «sim» a outra pergunta NÃO são aceite. O texto da ficha nunca é uma linha de outro rótulo («Formas de pagamento: …»): rótulo com a instrução na mesma linha só rende texto se a instrução traz o conteúdo («explique que …») OU se a linha termina em dois-pontos, «abaixo», «a seguir» ou «seguinte» (aí o texto vem das linhas de baixo). LIMITE CONHECIDO: esse fim de linha vence o «explique que …», então «…o resultado sai no dia seguinte» puxa a linha de baixo, que pode ser de outro assunto (a main é mais larga: puxa a linha de baixo sempre que há instrução na linha, sem olhar o fim); a leitura da ficha tem de olhar isso. O bloco não afirma que ele aceitou: manda ignorar o aviso se ele não aceitou. Vira um bloco <explicar_consulta> no fim do prompt do turno e deixa um passo no rastro («📖 Explicar a consulta: bloco entrou»), gravado em toda chamada do modelo que não vem logo depois de uma ferramenta: com `validar-antes-de-enviar` ligada e turno sem ferramenta, o mesmo passo sai 2 vezes no MESMO rastro. Por isso a medição conta RASTROS DISTINTOS, nunca passos. TEM MODO SECO: em «seco» o prompt NÃO leva o bloco e a resposta é a de sempre; só fica o passo «📖 seco: entraria — explicar a consulta» (motivo e contagem de palavras, sem texto de paciente nem da ficha) para medir quantas vezes entraria (mesma regra: pode sair 2 vezes no mesmo rastro; contar rastros distintos). O texto tirado da ficha perde a PRIMEIRA frase (e as seguintes) que tenha palavra de dinheiro (valor, preço, custa, pagamento, investimento, reais, à vista, desconto, taxa…) OU qualquer número que não seja duração (dígito ou por extenso, como «250», «10x», «duzentos»; só vale número seguido de hora(s)/h/min/minuto(s)); abaixo de 60 caracteres vira «sem texto». Isso é regra de código, NÃO garantia: antes de ligar, uma pessoa lê o texto que o código tira da ficha REAL da unidade e confere que não há nenhum número fora de duração nem palavra de dinheiro, GÍRIA incluída («fica uma nota», «cinquentinha», «de graça», «cortesia»: o código NÃO corta isso, só palavra de dinheiro da lista e número fora de duração) (o seco só conta passos, não lê dinheiro). «o último/primeiro» que contradiz dia, turno ou hora da mesma fala não é aceite; botão sem dia, turno ou hora («Confirmar», «Remarcar», «Cancelar») não é opção de horário. «Confirmar» não tem regra própria, nem na pergunta nem na resposta do paciente: vale o que a main já fazia (pergunta com horário, agendamento ou reserva; resposta «sim», «pode», «confirmo»…). «Posso confirmar a consulta?», «Posso confirmar pra você?», o botão «Confirmar» e a fala «pode confirmar» NÃO são aceite, igual à main. RESTO DECLARADO (já é assim na main, a leitura da amostra do seco tem de olhar): por causa de «horário/agend/reserv» na lista de PERGUNTA_DO_HORARIO, o «sim» ainda é aceite em «Antes de confirmar o horário, qual seu e-mail?», «Pra eu confirmar o agendamento, seu nome completo é esse mesmo?», «Posso confirmar a reserva no nome da sua mãe?» e «Você quer que eu confirme o horário ou prefere falar com a recepção?». Caxias e Petrópolis nunca.',
     risco: 'comportamento',
-    temSeco: false,
+    temSeco: true,
     quandoVazio: 'desligado',
     arquivo: 'src/agent/explicar-consulta.ts',
     foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
