@@ -93,12 +93,15 @@ const ETIQUETAS_RESERVADAS = new Set(['confirmar-retorno', 'retomada', 'reativac
 /**
  * A Sofia deve ficar calada? Contato interno, conversa já passada para a equipe, paciente em tratamento (o funil de tratamento é humano)
  * ou grupo. Devolve o motivo, ou null para seguir.
+ *
+ * `semAPassagem`: quem passou a conversa NESTA rodada foi a própria Sofia (`pausar_ia` põe a etiqueta e a etapa «Esperando humano»). Essa marca
+ * não é a equipe assumindo: quem chama com isso quer saber se há OUTRO motivo para calar (grupo, interno, pausa posta por gente, tratamento).
  */
-export function motivoDeNaoResponder(c: ConversaLida): string | null {
+export function motivoDeNaoResponder(c: ConversaLida, o: { semAPassagem?: boolean } = {}): string | null {
   if (c.grupo) return 'grupo';
   // a equipe falando com o número da unidade («libera», «acabando»): etiqueta `interno` na conversa ou atributo `interno` no contato
   if (c.interno) return 'interno';
-  if (texto(c.attrs.etapa) === 'Esperando humano' || c.etiquetas.includes(ETIQUETA_HUMANO)) return 'esperando-humano';
+  if (!o.semAPassagem && (texto(c.attrs.etapa) === 'Esperando humano' || c.etiquetas.includes(ETIQUETA_HUMANO))) return 'esperando-humano';
   // pausa da IA nesta conversa (uma pessoa assumiu, ou respondeu pelo celular): fica calada até reativar ou resolver
   if (c.etiquetas.includes(ETIQUETA_PAUSA)) return 'ia-pausada';
   if (texto(c.attrs.funil) === 'Tratamento' || texto(c.attrs.etapa_tratamento)) return 'em-tratamento';

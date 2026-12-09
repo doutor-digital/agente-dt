@@ -20,6 +20,7 @@ import { telefoneDeFamiliarNoCartao } from '../lib/telefone-de-familiar.js';
 import { blocoDaConversaOficial } from '../lib/conversa-oficial.js';
 import { entregarAnexosDoTurno, lerAnexosDoTurno } from '../lib/anexos-do-turno.js';
 import { neutralizarMarcasDoSistema } from '../lib/comprovante-pix.js';
+import { motivoDoKommo, portaoDeEntrada } from '../lib/webhook-entrada.js';
 import { explicarVazamento } from '../services/vazamento.js';
 import { verificarSaida } from '../lib/verificar-saida.js';
 
@@ -66,6 +67,9 @@ export async function handleSalesbotWebhook(req: Request, res: Response): Promis
     res.status(404).json({ ok: false, error: 'unit_not_found', reply: 'Erro técnico, tente em instantes.' });
     return;
   }
+
+  // Prova de origem (segredo na URL + conta do Kommo, quando o corpo traz) e limite de taxa. Chave por unidade, nasce desligada: webhook-entrada.ts
+  if (!(await portaoDeEntrada(req, res, unit, 'salesbot', motivoDoKommo(req, unit, 'salesbot')))) return;
 
   const parsed = payloadSchema.safeParse(req.body);
   if (!parsed.success) {

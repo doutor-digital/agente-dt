@@ -18,6 +18,8 @@ import {
 } from '../lib/widget-connection-monitor.js';
 import { processAgent, type AgentDeliverFn } from './webhook.controller.js';
 import { garantirTituloPadrao } from '../lib/titulo-padrao.js';
+import { returnUrlDoKommoConfere } from '../lib/return-url-kommo.js';
+import { motivoDoWidget, portaoDeEntrada } from '../lib/webhook-entrada.js';
 import { telefoneDeFamiliarNoCartao } from '../lib/telefone-de-familiar.js';
 import type { Unit } from '@prisma/client';
 
@@ -75,8 +77,16 @@ export async function handleWidgetRequest(req: Request, res: Response): Promise<
     return;
   }
   const { token, data, return_url: returnUrl } = parsed.data;
+  // O cliente do Kommo manda o token da unidade a qualquer URL absoluta: o return_url só pode ser da conta Kommo desta unidade (return-url-kommo.ts)
+  if (!returnUrlDoKommoConfere(returnUrl, unit.kommoSubdomain)) {
+    logger.warn({ unit: unit.slug }, 'widget request com return_url fora da conta Kommo da unidade — recusado');
+    res.status(400).json({ ok: false, error: 'invalid return_url' });
+    return;
+  }
 
   const jwtStatus = verifyWidgetToken(token, unit.kommoWidgetSecret, unit.slug);
+  // JWT ausente/inválido, conta ou lead diferentes e limite de taxa. Chave por unidade, nasce desligada (com ela desligada o código segue permissivo, como antes): webhook-entrada.ts
+  if (!(await portaoDeEntrada(req, res, unit, 'widget', motivoDoWidget(unit, jwtStatus, token, data)))) return;
 
   const message = typeof data?.message === 'string' ? data.message : String(data?.message ?? '');
   const leadId = Number(data?.lead);
