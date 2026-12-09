@@ -34,7 +34,7 @@
 import type { Unit } from '@prisma/client';
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
-import { createKommoClient, type KommoClient, type KommoLead } from '../services/kommo.service.js';
+import { createKommoClient, kommoAtrasoDaFilaMs, type KommoClient, type KommoLead } from '../services/kommo.service.js';
 import { SpineService } from '../services/spine.service.js';
 import { estadoDaAutomacao } from './automacoes-estado.js';
 import { registrarSimulacao } from './so-no-papel.js';
@@ -90,6 +90,12 @@ const FRANQUIA_INDISPONIVEL_VALE_MS = 10 * 60_000;
 /** A consulta à franquia (índice + ficha) não segura a rodada: as consultas são em fila, uma por vez. */
 const TIMEOUT_FRANQUIA_MS = 5000;
 const FALHAS_SEGUIDAS_PARA_PARAR = 3;
+/**
+ * Teto de tempo de UMA conta numa rodada. Sem ele, uma conta lenta (a fila do Kommo é uma só para todas as contas) segura o guarda
+ * `rodando` e as outras contas — e as rodadas seguintes — ficam esperando. Estourou: larga a conta, segue para a próxima, e a conta
+ * volta na rodada seguinte (o robô é idempotente: relê o cartão antes de gravar).
+ */
+const PRAZO_POR_CONTA_MS = 3 * 60_000;
 /** Contato que ainda não veio na leitura depois de tanto tempo é contato apagado/mesclado. */
 const CONTATO_AUSENTE_DESISTE_S = 30 * 60;
 /** Fechado no Kommo: ganho (142) ou perdido (143). O estoque só alcança cartão ABERTO. */
@@ -98,6 +104,8 @@ const FECHADOS = new Set([142, 143]);
 let timer: NodeJS.Timeout | null = null;
 let primeira: NodeJS.Timeout | null = null;
 let rodando = false;
+/** Contas do Kommo cuja varredura ainda não terminou — inclusive a que estourou o prazo e ficou pendurada numa chamada. */
+const contasEmVoo = new Set<string>();
 /** Leads já anunciados em seco neste processo (o log não repete a cada 5 min; a tela já deduplica). */
 const anunciados = new Set<number>();
 const anunciadosSemNome = new Set<number>();
@@ -122,6 +130,7 @@ const franquiaEmCache = new Map<string, { ate: number; valor: NomesNaFranquia }>
 
 /** Só para teste. */
 export function _limparParaTeste(): void {
+  contasEmVoo.clear();
   anunciados.clear();
   anunciadosSemNome.clear();
   semNomeAte.clear();
@@ -171,6 +180,8 @@ export interface ContextoDaConta {
   desde?: string;
   /** pausa entre gravações do estoque (o teste zera) */
   pausaMs?: number;
+  /** o prazo da conta acabou? Conferido entre as etapas e antes de cada gravação: estourou = para a conta e deixa o resto para a próxima rodada */
+  estourou?: () => boolean;
 }
 
 /** O que a consulta à franquia precisa de fora — o de verdade é o banco e a API; o teste entrega um falso. */
@@ -228,9 +239,22 @@ function garantirIndicePadrao(quem: { id: string; slug: string }): void {
     .catch((err) => logger.warn({ err: String(err), unit: quem.slug }, `${ID}: não consegui pedir o índice da franquia`));
 }
 
+/**
+ * A linha que PROVA que a conta foi varrida nesta rodada — inclusive quando não havia nada a fazer. Antes só havia linha quando algum
+ * cartão chegava até o fim da conta; uma rodada em que todos os candidatos estavam de molho (`semNomeParaDar`, por 1 h) ou nem havia
+ * candidato terminava em silêncio e parecia que o robô só varria uma vez por deploy.
+ * `lidos` = leads recentes lidos do Kommo; `ms` = duração da conta; `filaMs` = quanto uma chamada nova esperaria na fila única do Kommo.
+ */
+function anotarVarredura(conta: string, lidos: number, resumo: Resumo | null, comecouEm: number, extra: Record<string, unknown> = {}): void {
+  const vazio: Resumo = { candidatos: 0, gravados: 0, simulados: 0, desligados: 0, jaNomeados: 0, semContato: 0, semNomeParaDar: 0, adiados: 0, foraDaJanela: 0, erros: 0 };
+  logger.info({ conta, lidos, ...(resumo ?? vazio), ms: Date.now() - comecouEm, filaMs: kommoAtrasoDaFilaMs(), ...extra }, `${ID}: varredura`);
+}
+
 /** Uma rodada numa conta do Kommo. Devolve o resumo (ou `null` se não havia nada a fazer). */
 export async function renomearConta(ctx: ContextoDaConta): Promise<Resumo | null> {
   const { unit, membros, kommo, estadoDe: estado, agora } = ctx;
+  const comecouEm = Date.now();
+  const estourou = ctx.estourou ?? (() => false);
   const registrar = ctx.registrar ?? registrarSimulacao;
   if (!algumaChaveAtiva(unit, membros, estado)) return null;
   const rawDesde = ctx.desde ?? process.env.RENOMEAR_LEAD_DESDE;
@@ -289,6 +313,7 @@ export async function renomearConta(ctx: ContextoDaConta): Promise<Resumo | null
   // lista cortada = numeração do dia errada: melhor não fazer nada do que repetir "Lead 2"
   if (truncado) {
     logger.warn({ unit: unit.slug, leads: leads.length }, `${ID}: a lista de leads recentes veio cortada — não renomeei nada nesta rodada`);
+    anotarVarredura(unit.slug, leads.length, null, comecouEm, { truncado: true });
     return null;
   }
 
@@ -307,7 +332,10 @@ export async function renomearConta(ctx: ContextoDaConta): Promise<Resumo | null
     .filter((l) => ehTituloGenerico(l.name, donoDe(l).ampliado) && (l.created_at ?? 0) >= inicioLeitura && (l.created_at ?? 0) <= agora - (ehSemNome(l.name) ? IDADE_MINIMA_S : IDADE_MINIMA_PROVISORIO_S))
     // os de hoje primeiro: o estoque nunca toma a vez (nem as consultas à franquia) de quem acabou de chegar
     .sort((a, b) => Number((a.created_at ?? 0) < agora - JANELA_S) - Number((b.created_at ?? 0) < agora - JANELA_S) || (a.created_at ?? 0) - (b.created_at ?? 0) || a.id - b.id);
-  if (!candidatos.length) return null;
+  if (!candidatos.length) {
+    anotarVarredura(unit.slug, leads.length, null, comecouEm);
+    return null;
+  }
 
   const resumo: Resumo = { candidatos: candidatos.length, gravados: 0, simulados: 0, desligados: 0, jaNomeados: 0, semContato: 0, semNomeParaDar: 0, adiados: 0, foraDaJanela: 0, erros: 0 };
 
@@ -333,7 +361,15 @@ export async function renomearConta(ctx: ContextoDaConta): Promise<Resumo | null
     }
     alvos.push({ lead, dono, estadoDoLead, estoque, ampliado });
   }
-  if (!alvos.length) return resumo;
+  if (!alvos.length) {
+    anotarVarredura(unit.slug, leads.length, resumo, comecouEm);
+    return resumo;
+  }
+  // o prazo da conta acabou na leitura (fila do Kommo lenta): não começa o trabalho caro; a conta volta na rodada seguinte
+  if (estourou()) {
+    anotarVarredura(unit.slug, leads.length, resumo, comecouEm, { estourouPrazo: true });
+    return resumo;
+  }
 
   // o NOME DO CONTATO (perfil do WhatsApp) é o que as SDRs copiam. Se a leitura falhar, lança: não degrada para "Lead".
   const contatos = await kommo.contatosBasicos(alvos.map((a) => contatoPrincipal(a.lead)).filter((n): n is number => n !== null));
@@ -350,10 +386,15 @@ export async function renomearConta(ctx: ContextoDaConta): Promise<Resumo | null
   let tentativas = 0;
   let tentativasEstoque = 0;
   let consultasFranquia = 0;
+  let estourouPrazo = false;
 
   for (const { lead, dono, estadoDoLead, estoque, ampliado } of alvos) {
     // o teto conta só as gravações de verdade (seco, unidade desligada e contato não lido não gastam vaga)
     if (tentativas >= MAX_GRAVACOES_POR_RODADA) break;
+    if (estourou()) {
+      estourouPrazo = true;
+      break;
+    }
     const cid = contatoPrincipal(lead);
     const contatoAusente = cid !== null && !contatos.has(cid);
     if (contatoAusente && !ehSemNome(lead.name)) {
@@ -476,11 +517,11 @@ export async function renomearConta(ctx: ContextoDaConta): Promise<Resumo | null
       }
     }
   }
-  logger.info({ conta: unit.slug, ...resumo }, `${ID}: varredura`);
+  anotarVarredura(unit.slug, leads.length, resumo, comecouEm, estourouPrazo ? { estourouPrazo: true } : {});
   return resumo;
 }
 
-async function varrerConta(daConta: Unit): Promise<void> {
+async function varrerConta(daConta: Unit, prazoAte: number): Promise<void> {
   // Kommo dividido: quem tem as credenciais, o fuso e o rótulo-base é a unidade DONA da conta, não a primeira que apareceu
   const unit = (await contaDoKommo(daConta)) as Unit;
   if (!unit.kommoAccessToken) return;
@@ -488,22 +529,69 @@ async function varrerConta(daConta: Unit): Promise<void> {
   const membros = grupo?.membros ?? null;
   // olha as chaves ANTES de abrir o cliente do Kommo: conta com tudo desligado não custa nada
   if (!algumaChaveAtiva(unit, membros, estadoDe)) return;
-  await renomearConta({ unit, membros, kommo: createKommoClient(unit), estadoDe, agora: Math.floor(Date.now() / 1000), franquia: nomesNaFranquiaPadrao, garantirIndice: garantirIndicePadrao });
+  await renomearConta({ unit, membros, kommo: createKommoClient(unit), estadoDe, agora: Math.floor(Date.now() / 1000), franquia: nomesNaFranquiaPadrao, garantirIndice: garantirIndicePadrao, estourou: () => Date.now() > prazoAte });
+}
+
+export interface ResultadoDaRodada {
+  contas: number;
+  falhas: number;
+  /** contas largadas por terem passado do prazo */
+  estouros: number;
+  /** contas puladas porque a rodada anterior delas ainda estava pendurada (não abre duas leituras da mesma conta) */
+  puladas: number;
+}
+
+
+/**
+ * Uma rodada: UMA varredura por conta do Kommo (a dona tem as credenciais; a irmã, Caxias, não tem e entra pelo grupo). Cada conta tem
+ * teto de tempo e erro dela não derruba as outras: uma conta travada ou lenta não segura as seguintes nem as próximas rodadas.
+ * `executar`, `prazoPorContaMs` e `folgaMs` existem para o teste.
+ */
+export async function varrerContas(
+  units: ReadonlyArray<Unit>,
+  executar: (u: Unit, prazoAte: number) => Promise<void>,
+  prazoPorContaMs: number = PRAZO_POR_CONTA_MS,
+  folgaMs: number = 30_000,
+): Promise<ResultadoDaRodada> {
+  const r: ResultadoDaRodada = { contas: 0, falhas: 0, estouros: 0, puladas: 0 };
+  const vistas = new Set<string>();
+  for (const u of units) {
+    const conta = u.kommoSubdomain?.trim().toLowerCase();
+    if (!conta || !u.kommoAccessToken || vistas.has(conta)) continue;
+    vistas.add(conta);
+    r.contas++;
+    // a rodada que estourou o prazo pode seguir pendurada numa chamada (o `comTimeout` só larga a espera, não cancela): não abre outra
+    // leitura da mesma conta em cima dela — a fila do Kommo é uma só e a conta lenta já está nela
+    if (contasEmVoo.has(conta)) {
+      r.puladas++;
+      logger.warn({ unit: u.slug, conta }, `${ID}: a varredura anterior desta conta ainda não terminou — pulo esta rodada`);
+      continue;
+    }
+    contasEmVoo.add(conta);
+    const prazoAte = Date.now() + prazoPorContaMs;
+    // a folga deixa a própria conta parar sozinha pelo `estourou` (entre uma gravação e outra); o `comTimeout` é a rede de segurança
+    // para a conta que nem chega a conferir (uma chamada presa)
+    const feito = executar(u, prazoAte).finally(() => contasEmVoo.delete(conta));
+    await comTimeout(feito, prazoPorContaMs + folgaMs).catch((err) => {
+      r.falhas++;
+      if (/^Error: timeout de /.test(String(err))) r.estouros++;
+      logger.warn({ err: String(err), unit: u.slug, conta }, `${ID}: varredura falhou`);
+    });
+  }
+  return r;
 }
 
 async function varrer(): Promise<void> {
-  if (rodando) return;
+  if (rodando) {
+    logger.warn(`${ID}: a rodada anterior ainda não terminou — esta fica para a próxima`);
+    return;
+  }
   rodando = true;
+  const comecouEm = Date.now();
   try {
     const units = await prisma.unit.findMany({ where: { isActive: true }, orderBy: { id: 'asc' } });
-    // Uma varredura por CONTA do Kommo (a dona tem as credenciais; a irmã, Caxias, não tem e entra pelo grupo).
-    const vistas = new Set<string>();
-    for (const u of units) {
-      const conta = u.kommoSubdomain?.trim().toLowerCase();
-      if (!conta || !u.kommoAccessToken || vistas.has(conta)) continue;
-      vistas.add(conta);
-      await varrerConta(u).catch((err) => logger.warn({ err: String(err), unit: u.slug }, `${ID}: varredura falhou`));
-    }
+    const r = await varrerContas(units, varrerConta);
+    logger.info({ ...r, ms: Date.now() - comecouEm, filaMs: kommoAtrasoDaFilaMs() }, `${ID}: rodada completa`);
   } finally {
     rodando = false;
   }

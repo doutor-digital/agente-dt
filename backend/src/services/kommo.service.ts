@@ -658,6 +658,14 @@ async function kommoAcquireSlot(): Promise<void> {
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
 }
 
+/**
+ * Quanto uma chamada nova ao Kommo esperaria AGORA na fila única (todas as contas dividem o mesmo relógio de 180 ms). Só leitura:
+ * serve para os logs dizerem se a fila está saturada (centenas de ms = folga; dezenas de segundos = backlog).
+ */
+export function kommoAtrasoDaFilaMs(agora: number = Date.now()): number {
+  return Math.max(0, kommoNextSlot - agora);
+}
+
 /** O corpo do 403 diz que falta escopo/permissão no token (não é bloqueio por excesso de chamadas). */
 export function eh403DeEscopo(corpo: unknown): boolean {
   if (corpo == null) return false;
