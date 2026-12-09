@@ -953,7 +953,11 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   }
   // a equipe pode ter assumido a conversa (etiqueta, etapa, marca de interno) enquanto ela pensava, sem escrever nada
   const agoraLida = await p.conversa(m.conversa).catch(() => null);
-  const calou = agoraLida ? motivoDeNaoResponder(agoraLida) : null;
+  // RECADO DA PASSAGEM: quando foi a própria Sofia que passou a conversa nesta rodada (`pausar_ia`), a marca «esperando humano» é DELA, não da equipe
+  // assumindo. A resposta do turno é o recado da passagem («vou chamar a equipe») e TEM de sair: sem ela o paciente fica no silêncio. Medido em
+  // 09/12/2026 no CRM: 7 passagens em 14 dias, nenhum recado entregue. Qualquer OUTRO motivo (interno, pausa posta por gente, tratamento) segue calando,
+  // e a conversa em que alguém escreveu no meio do caminho já foi descartada acima.
+  const calou = agoraLida ? motivoDeNaoResponder(agoraLida, { semAPassagem: r.passouParaEquipe }) : null;
   if (calou) {
     info.motivo = calou;
     logger.info({ conversa: m.conversa, motivo: calou, gravou }, `${ID_IA}: a conversa passou para a equipe enquanto a Sofia pensava — resposta descartada`);
@@ -1015,11 +1019,15 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   }
   if (!r.resposta || r.semResposta) {
     if (gravou) await p.nota(m.conversa, alerta('o modelo não escreveu a resposta')).catch(() => undefined);
+    // contável no log: a passagem que ficou sem recado porque o modelo não escreveu nada (a equipe já foi avisada pela nota da passagem)
+    if (r.passouParaEquipe) logger.warn({ conversa: m.conversa, motivo: r.motivoDaPassagem ?? null }, `${ID_IA}: passou para a equipe SEM recado ao paciente (o modelo não escreveu a resposta)`);
     return 'sem-texto';
   }
   try {
     const enviada = await p.publica(m.conversa, r.resposta);
     if (enviada?.usuario) mem.usuariosDaIntegracao.add(enviada.usuario);
+    // contável no log: de cada passagem para a equipe, em quantas o paciente recebeu o recado
+    if (r.passouParaEquipe) logger.info({ conversa: m.conversa, motivo: r.motivoDaPassagem ?? null }, `${ID_IA}: recado da passagem entregue ao paciente`);
     // a resposta ganha 👍/👎 no balão do Chatwoot (tela Agente); falhar aqui não atrapalha o paciente
     if (enviada?.mensagem && p.registrarResposta)
       await p
