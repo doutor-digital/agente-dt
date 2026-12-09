@@ -1,0 +1,16 @@
+# Configuração do gitleaks do dados-sensiveis.yml. Usa as regras padrão e acrescenta SÓ o que a calibração em 500 commits (09/12/2026)
+# mostrou ser valor inventado de teste. Segredo de verdade continua barrado.
+title = "agente-dt"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "valores inventados de teste (o ambiente falso da suíte, tokens de fixture)"
+condition = "OR"
+# vale para o SEGREDO achado (não para a linha): precisa conter uma palavra de «isto é falso»
+regexes = ['''(?i)(falso|fake|teste|test|exemplo|example|dummy|ficticio|placeholder|xxxx|segredo-de)''']
+
+[[allowlists]]
+description = "chave PÚBLICA da extensão do Chrome (vai no manifest.json de toda extensão publicada)"
+paths = ['''^extensao-whatsapp/manifest\.json$''']
