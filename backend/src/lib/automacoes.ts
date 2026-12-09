@@ -384,6 +384,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/sem-resposta-worker.ts',
   },
   {
+    id: 'alerta-sem-resposta-grupo',
+    chave: 'ALERTA_SEM_RESPOSTA_GRUPO_SLUGS',
+    nome: 'Alerta no grupo de WhatsApp da recepção: paciente 15 minutos sem resposta',
+    oQueFaz:
+      'Quando uma mensagem do paciente fica 15 minutos sem NENHUMA resposta (nem da equipe, nem da Sofia, nem de robô), em horário de atendimento da unidade, manda UMA mensagem curta ao grupo de WhatsApp da recepção da própria clínica: «🔔 Paciente aguardando resposta — primeiro nome — sem resposta há N min — link do cartão». É o alerta que o «Alerta: paciente sem resposta (Telegram + tarefa no cartão)» faz só para o João, agora para quem pode responder.',
+    pegadinha:
+      'NASCE DESLIGADA; comece em «Só no papel»: a tela «Só no papel» mostra «mandaria» com o texto pronto e «pularia/aviso do teto» quando o teto de 6 por hora seria atingido; nada sai. INDEPENDENTE da chave «Alerta: paciente sem resposta (Telegram + tarefa no cartão)»: não liga nem muda aquela (continua 5 min, Telegram do João e tarefa); com as duas ligadas a equipe vê o grupo E a tarefa. A detecção é a MESMA do worker antigo (conversa oficial do Kommo, qualquer saída encerra a espera, agradecimento «ok/obrigada» não alerta, mensagem de até 60 min, 8h–20h nos dias da agenda, sem feriado), só com 15 min. «Pausar IA» NÃO exclui (igual ao antigo): a pausa tira a Sofia, não põe ninguém para responder; quando a equipe responde, a espera acaba e nada sai. USA o mesmo grupo e a mesma instância do «Aviso à recepção quando a Sofia mexe com agendamento» (AVISO_CLINICA_AGENDAMENTO_DESTINOS, JSON slug → grupo, e AVISO_CLINICA_AGENDAMENTO_EVOLUTION_* ou EVOLUTION_ALERT_*): unidade sem destino ali não recebe (diz no log, uma vez; hoje só Salto e Tatuí têm). Um alerta por espera (a marca fica no banco e vale entre reinícios; novo só depois que alguém responder e o paciente voltar a esperar, ou 12 h). Não duplica o alerta «Paciente aguardando a equipe» da passagem calada («Se a IA não responder e a passagem for calada, avisar o grupo…», quando existir): se esse já tocou o grupo por este cartão nesta espera, este não sai. TETO: no máximo 6 alertas por hora e unidade. O que passa do teto fica sem aviso e é reavaliado a cada minuto: sai quando abrir vaga, se o paciente seguir esperando (e a mensagem tiver menos de ~75 min); o que envelhecer além disso só é coberto pelo AVISO ÚNICO do teto («Vários pacientes aguardando resposta», 1 por hora e unidade, sem nome e sem número). Só nome (primeiro nome do contato; «paciente (sem nome)» se for número), minutos e link — sem telefone e sem a fala do paciente (o Telegram do João leva a última mensagem; o grupo não). Unidade cuja conversa oficial o Kommo recusa (403: Imperatriz e Parauapebas) nunca alerta, como no alerta antigo. Lê a conversa de cada candidata no Kommo uma vez por espera (somando ao que o worker antigo já lê, quando as duas estão ligadas). Envio recusado pela Evolution não grava a marca nem gasta vaga (tenta de novo no minuto seguinte); sem resposta (pode ter saído) não repete.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/sem-resposta-grupo.ts',
+  },
+  {
     id: 'disparo-campanha',
     chave: 'DISPARO_CAMPANHA_SLUGS',
     nome: 'Disparo de campanha pela API oficial',

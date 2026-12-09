@@ -1,0 +1,383 @@
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Unit } from '@prisma/client';
+
+import {
+  ESPERA_GRUPO_MS,
+  MODELO_DO_ALERTA,
+  MODELO_DO_AVISO_DO_TETO,
+  TETO_POR_HORA,
+  _esquecerSemRespostaGrupo,
+  textoDoAlerta,
+  textoDoAvisoDoTeto,
+  verificarUnidadeSemRespostaNoGrupo,
+  type DepsSemRespostaGrupo,
+} from './sem-resposta-grupo.js';
+import { ESPERA_MS, deveAlertar } from './sem-resposta-worker.js';
+import type { MensagemOficial } from '../services/kommo-talks.service.js';
+import type { Simulacao } from './so-no-papel.js';
+import type { ResultadoDoEnvio } from './alerta-whatsapp.js';
+import { _semearParaTeste } from './automacoes-estado.js';
+
+/**
+ * Alerta de «paciente 15 minutos sem resposta» no grupo da recepção. Tudo com dublê: NENHUM envio real, nenhuma gravação no banco, nenhuma leitura
+ * do Kommo. Unidade, grupo, instância e pacientes inventados.
+ */
+
+const GRUPO = '120363000000000000@g.us';
+const ENV: Partial<NodeJS.ProcessEnv> = {
+  AVISO_CLINICA_AGENDAMENTO_DESTINOS: JSON.stringify({ 'clinica-modelo': GRUPO }),
+  AVISO_CLINICA_AGENDAMENTO_EVOLUTION_URL: 'https://evolucao.exemplo/message/sendText/instancia',
+  AVISO_CLINICA_AGENDAMENTO_EVOLUTION_HEADER: 'apikey',
+  AVISO_CLINICA_AGENDAMENTO_EVOLUTION_VALUE: 'segredo',
+};
+const unit = { id: 'u1', slug: 'clinica-modelo', name: 'Clínica Modelo', kommoSubdomain: 'clinicamodelo', kommoAccessToken: 'x' } as unknown as Unit;
+const T0 = new Date('2026-12-09T15:00:00Z'); // 12:00 em São Paulo
+const MIN = 60_000;
+const antes = (min: number, de = T0) => new Date(de.getTime() - min * MIN);
+const FALA_DE_FALHA = /\b(ia\s+caiu|caiu|erro|falha|falhou|instabilidade|bug|t[eé]cnic[ao]|fora\s+do\s+ar|n[ãa]o\s+conseguiu|panes?)\b/i;
+
+const msg = (direcao: 'entrada' | 'saida', em: Date, texto = 'oi, quero agendar'): MensagemOficial => ({
+  id: `${direcao}-${em.getTime()}`,
+  em,
+  direcao,
+  autor: direcao === 'entrada' ? 'paciente' : 'equipe',
+  autorNome: '',
+  texto,
+  anexo: null,
+  status: null,
+});
+
+interface Cartao {
+  leadId: number;
+  nome?: string | null;
+  /** quando o paciente escreveu (min atrás de `agora`) */
+  esperaMin: number;
+  /** a conversa oficial inteira (padrão: só a fala do paciente) */
+  msgs?: MensagemOficial[];
+  texto?: string;
+}
+
+function cenario(o: { cartoes: Cartao[]; estado?: 'ligado' | 'seco'; env?: Partial<NodeJS.ProcessEnv>; horario?: boolean; envio?: ResultadoDoEnvio | 'lanca'; passagem?: number[]; agora?: Date }) {
+  const enviados: Array<{ numero: string; texto: string; url: string }> = [];
+  const simulacoes: Array<{ automacao: string; s: Simulacao }> = [];
+  const marcas = new Map<number, Date>();
+  const leituras: number[] = [];
+  let agora = o.agora ?? T0;
+  let envio = o.envio ?? 'ok';
+  // o instante da fala do paciente fica FIXO quando o cartão entra (avançar o relógio não a empurra para frente)
+  const comEm = (c: Cartao) => ({ ...c, em: antes(c.esperaMin, agora) });
+  const cartoes = o.cartoes.map(comEm);
+  const msgsDe = (c: Cartao & { em: Date }) => c.msgs ?? [msg('entrada', c.em, c.texto)];
+  const deps: DepsSemRespostaGrupo = {
+    agora: () => agora,
+    dentroDoHorario: () => o.horario ?? true,
+    candidatas: async (_u, de, ate) =>
+      cartoes
+        .filter((c) => c.em >= de && c.em <= ate)
+        .map((c) => ({ leadId: c.leadId, contactName: c.nome === undefined ? 'MARIA APARECIDA' : c.nome, ultimaDoPacienteEm: c.em })),
+    oficiais: async (_u, leadId) => {
+      leituras.push(leadId);
+      const c = cartoes.find((x) => x.leadId === leadId)!;
+      if (c.texto === 'LANCA') throw new Error('kommo fora');
+      return msgsDe(c);
+    },
+    alertadoEm: async (_u, leadId) => marcas.get(leadId) ?? null,
+    marcarAlertado: async (_u, leadId, quando) => void marcas.set(leadId, quando),
+    passagemCaladaJaAvisou: async (_u, leadId) => (o.passagem ?? []).includes(leadId),
+    enviar: async (a) => {
+      enviados.push({ numero: a.numero, texto: a.texto, url: a.url });
+      if (envio === 'lanca') throw new Error('rede');
+      return envio;
+    },
+    simular: ((_u: unknown, automacao: string, s: Simulacao) => void simulacoes.push({ automacao, s })) as never,
+    env: o.env ?? ENV,
+  };
+  return {
+    deps,
+    enviados,
+    simulacoes,
+    marcas,
+    leituras,
+    varrer: (estado: 'ligado' | 'seco' = o.estado ?? 'ligado') => verificarUnidadeSemRespostaNoGrupo(unit, estado, deps),
+    avancar: (min: number) => void (agora = new Date(agora.getTime() + min * MIN)),
+    adicionar: (c: Cartao) => void cartoes.push(comEm(c)),
+    trocarEnvio: (e: ResultadoDoEnvio | 'lanca') => void (envio = e),
+  };
+}
+
+beforeEach(() => {
+  _esquecerSemRespostaGrupo();
+  _semearParaTeste([]);
+});
+
+// ── o texto ─────────────────────────────────────────────────────────────────────────────────────────
+
+test('o texto provisório: primeiro nome, minutos e link do cartão — como o João pediu', () => {
+  assert.equal(
+    textoDoAlerta({ nome: 'MARIA APARECIDA DA SILVA', esperaMs: 16 * MIN + 20_000, link: 'https://clinicamodelo.kommo.com/leads/detail/10' }),
+    '🔔 *Paciente aguardando resposta*\nMaria\nSem resposta há 16 min.\nCartão: https://clinicamodelo.kommo.com/leads/detail/10',
+  );
+});
+
+test('os textos NÃO admitem falha técnica nem levam fala do paciente ou telefone', () => {
+  assert.doesNotMatch(MODELO_DO_ALERTA, FALA_DE_FALHA);
+  assert.doesNotMatch(MODELO_DO_AVISO_DO_TETO, FALA_DE_FALHA);
+  assert.doesNotMatch(textoDoAvisoDoTeto(), FALA_DE_FALHA);
+  assert.doesNotMatch(MODELO_DO_ALERTA, /última|mensagem|fala|telefone|whatsapp/i);
+  assert.match('A IA caiu e o paciente ficou sem resposta', FALA_DE_FALHA, 'a prova de que o teste enxerga o problema');
+  for (const nome of ['5511999998888', '+55 (11) 99999-8888', 'Lead #1', null, '']) {
+    const t = textoDoAlerta({ nome, esperaMs: 15 * MIN, link: 'https://x.kommo.com/leads/detail/1' });
+    assert.match(t, /\npaciente \(sem nome\)\n/, String(nome));
+    assert.doesNotMatch(t, /9999|8888/);
+  }
+  assert.doesNotMatch(textoDoAlerta({ nome: 'Maria', esperaMs: 15 * MIN, link: null }), /Cartão:/, 'sem cartão no Kommo a linha some');
+});
+
+test('o aviso do teto não leva nome nem número de pacientes', () => {
+  assert.equal(textoDoAvisoDoTeto(), MODELO_DO_AVISO_DO_TETO.replace('{teto}', String(TETO_POR_HORA)));
+  assert.doesNotMatch(textoDoAvisoDoTeto(), /\{|\}/);
+});
+
+// ── manda quando deve ───────────────────────────────────────────────────────────────────────────────
+
+test('15 minutos sem NENHUMA resposta, em horário de atendimento: UM alerta ao grupo da unidade, com o texto e a marca da espera', async () => {
+  const c = cenario({ cartoes: [{ leadId: 10, esperaMin: 16, texto: 'preciso marcar consulta, meu cpf é 123.456.789-00' }] });
+  const r = await c.varrer();
+  assert.equal(r.enviados, 1);
+  assert.equal(c.enviados.length, 1);
+  assert.equal(c.enviados[0].numero, GRUPO);
+  assert.equal(c.enviados[0].url, ENV.AVISO_CLINICA_AGENDAMENTO_EVOLUTION_URL);
+  assert.equal(c.enviados[0].texto, '🔔 *Paciente aguardando resposta*\nMaria\nSem resposta há 16 min.\nCartão: https://clinicamodelo.kommo.com/leads/detail/10');
+  assert.doesNotMatch(c.enviados[0].texto, /cpf|123\.456|consulta/i, 'a fala do paciente NÃO vai ao grupo');
+  assert.ok(c.marcas.has(10), 'grava a marca da espera');
+  assert.deepEqual(c.simulacoes, []);
+});
+
+test('o mesmo critério do alerta de 5 minutos, com 15: 14 minutos NÃO alerta o grupo; e o padrão do alerta antigo continua 5', async () => {
+  const c = cenario({ cartoes: [{ leadId: 10, esperaMin: 14 }, { leadId: 11, esperaMin: 6 }] });
+  const r = await c.varrer();
+  assert.equal(r.candidatas, 0, '14 e 6 min nem são candidatas');
+  assert.equal(c.enviados.length, 0);
+  // `deveAlertar` parametrizada: sem o 3º argumento é o de sempre (5 min); com 15 min muda só para quem pede
+  const espera = { desde: antes(6), ultimaEm: antes(6) };
+  assert.equal(deveAlertar(espera, T0), true);
+  assert.equal(deveAlertar(espera, T0, ESPERA_GRUPO_MS), false);
+  assert.equal(ESPERA_MS, 5 * MIN);
+});
+
+// ── não manda ───────────────────────────────────────────────────────────────────────────────────────
+
+test('quem respondeu (equipe, Sofia ou robô: qualquer saída) encerra a espera: não alerta', async () => {
+  const c = cenario({
+    cartoes: [
+      { leadId: 10, esperaMin: 20, msgs: [msg('entrada', antes(20)), msg('saida', antes(19), 'Já te respondo!')] },
+      { leadId: 11, esperaMin: 20, msgs: [msg('entrada', antes(30)), msg('saida', antes(25), 'oi'), msg('entrada', antes(20))] },
+    ],
+  });
+  const r = await c.varrer();
+  assert.equal(r.enviados, 1, 'só o 11 voltou a esperar depois da última saída');
+  assert.deepEqual(c.enviados.map((e) => e.texto.includes('/11')), [true]);
+});
+
+test('só agradecimento («ok», «obrigada») não alerta; áudio sem texto alerta', async () => {
+  const c = cenario({ cartoes: [{ leadId: 10, esperaMin: 20, texto: 'ok obrigada 🙏' }, { leadId: 11, esperaMin: 20, texto: '' }] });
+  const r = await c.varrer();
+  assert.equal(c.enviados.length, 1);
+  assert.match(c.enviados[0].texto, /detail\/11/);
+  assert.equal(r.respondidas, 1);
+});
+
+test('fora do horário de atendimento da unidade: não lê nem alerta', async () => {
+  const c = cenario({ cartoes: [{ leadId: 10, esperaMin: 20 }], horario: false });
+  await c.varrer();
+  assert.equal(c.enviados.length, 0);
+  assert.equal(c.leituras.length, 0);
+});
+
+test('chave DESLIGADA: nada (nem lê o Kommo, nem simula)', async () => {
+  const c = cenario({ cartoes: [{ leadId: 10, esperaMin: 20 }] });
+  const r = await verificarUnidadeSemRespostaNoGrupo(unit, 'desligado', c.deps);
+  assert.equal(r.candidatas, 0);
+  assert.equal(c.enviados.length + c.simulacoes.length + c.leituras.length, 0);
+});
+
+test('«SÓ NO PAPEL»: registra «mandaria» por espera, NÃO envia e NÃO grava marca; a mesma espera não vira dois «mandaria»', async () => {
+  const c = cenario({ cartoes: [{ leadId: 10, esperaMin: 20 }, { leadId: 11, esperaMin: 22 }], estado: 'seco' });
+  const r = await c.varrer();
+  assert.equal(r.simulados, 2);
+  assert.equal(c.enviados.length, 0, 'nada sai em seco');
+  assert.equal(c.marcas.size, 0);
+  assert.equal(c.simulacoes.length, 2);
+  for (const s of c.simulacoes) {
+    assert.equal(s.automacao, 'alerta-sem-resposta-grupo');
+    assert.equal(s.s.acao, 'mandaria');
+    assert.match(String(s.s.valor), /Paciente aguardando resposta/);
+  }
+  c.avancar(1);
+  await c.varrer();
+  assert.equal(c.simulacoes.length, 2, 'varredura seguinte, mesma espera: nenhum «mandaria» novo');
+});
+
+test('SEM destino da unidade, ou sem a instância que envia: não manda e nem LÊ o Kommo', async () => {
+  for (const env of [{ ...ENV, AVISO_CLINICA_AGENDAMENTO_DESTINOS: '' }, { ...ENV, AVISO_CLINICA_AGENDAMENTO_DESTINOS: JSON.stringify({ 'outra-clinica': GRUPO }) }, { AVISO_CLINICA_AGENDAMENTO_DESTINOS: ENV.AVISO_CLINICA_AGENDAMENTO_DESTINOS }]) {
+    _esquecerSemRespostaGrupo();
+    const c = cenario({ cartoes: [{ leadId: 10, esperaMin: 20 }], env });
+    await c.varrer();
+    assert.equal(c.enviados.length, 0);
+    assert.equal(c.leituras.length, 0, 'sem para onde mandar não gasta chamada ao Kommo');
+    assert.equal(c.marcas.size, 0);
+  }
+});
+
+test('sem conseguir ler a conversa oficial NÃO se afirma «ninguém respondeu»; um cartão que falha não derruba os outros', async () => {
+  const c = cenario({ cartoes: [{ leadId: 10, esperaMin: 20, texto: 'LANCA' }, { leadId: 11, esperaMin: 20 }] });
+  const r = await c.varrer();
+  assert.equal(r.enviados, 1);
+  assert.match(c.enviados[0].texto, /detail\/11/);
+  const nulo = cenario({ cartoes: [{ leadId: 12, esperaMin: 20 }] });
+  nulo.deps.oficiais = async () => null;
+  await nulo.varrer();
+  assert.equal(nulo.enviados.length, 0);
+});
+
+// ── um por espera ───────────────────────────────────────────────────────────────────────────────────
+
+test('UM alerta por espera: a varredura seguinte (e a depois do reinício, pela marca) não repete', async () => {
+  const c = cenario({ cartoes: [{ leadId: 10, esperaMin: 16 }] });
+  await c.varrer();
+  c.avancar(1);
+  await c.varrer();
+  _esquecerSemRespostaGrupo(); // reinício: a memória some, a marca do banco fica
+  await c.varrer();
+  assert.equal(c.enviados.length, 1);
+});
+
+test('depois que alguém responde e o paciente volta a esperar, a espera nova alerta de novo (a marca da espera velha não cala)', async () => {
+  const T1 = new Date(T0.getTime() + 60 * MIN);
+  // o alerta da espera velha saiu em T0; a equipe respondeu em T0+5; o paciente voltou a escrever em T1-20
+  const c = cenario({
+    agora: T1,
+    cartoes: [{ leadId: 10, esperaMin: 20, msgs: [msg('entrada', antes(76, T1)), msg('saida', new Date(T0.getTime() + 5 * MIN), 'Pois não'), msg('entrada', antes(20, T1))] }],
+  });
+  c.marcas.set(10, T0);
+  await c.varrer();
+  assert.equal(c.enviados.length, 1);
+  // e a mesma espera, ainda sem resposta, com a marca de T0 e NENHUMA saída depois dela, não repete
+  const d = cenario({ agora: T1, cartoes: [{ leadId: 10, esperaMin: 20, msgs: [msg('entrada', antes(76, T1)), msg('entrada', antes(20, T1))] }] });
+  d.marcas.set(10, antes(10, T1));
+  await d.varrer();
+  assert.equal(d.enviados.length, 0);
+});
+
+test('NÃO duplica o alerta de passagem calada (#708): se esse já tocou o grupo por este cartão nesta espera, este não sai', async () => {
+  const c = cenario({ cartoes: [{ leadId: 10, esperaMin: 20 }, { leadId: 11, esperaMin: 20 }], passagem: [10] });
+  const r = await c.varrer();
+  assert.equal(r.cobertosPelaPassagem, 1);
+  assert.equal(c.enviados.length, 1);
+  assert.match(c.enviados[0].texto, /detail\/11/);
+  assert.equal(c.marcas.has(10), false, 'não grava marca do que não mandou');
+  // em «só no papel» também: nenhum «mandaria» para o que o outro alerta já cobriu
+  const s = cenario({ cartoes: [{ leadId: 10, esperaMin: 20 }], passagem: [10], estado: 'seco' });
+  await s.varrer();
+  assert.equal(s.simulacoes.length, 0);
+});
+
+test('Evolution RECUSOU: sem marca e sem gastar vaga do teto — o minuto seguinte tenta de novo', async () => {
+  const c = cenario({ cartoes: [{ leadId: 10, esperaMin: 16 }], envio: 'recusado' });
+  await c.varrer();
+  assert.equal(c.marcas.size, 0);
+  c.trocarEnvio('ok');
+  c.avancar(1);
+  await c.varrer();
+  assert.equal(c.enviados.length, 2);
+  assert.ok(c.marcas.has(10));
+});
+
+test('envio SEM RESPOSTA (pode ter saído): grava a marca e não repete', async () => {
+  const c = cenario({ cartoes: [{ leadId: 10, esperaMin: 16 }], envio: 'incerto' });
+  await c.varrer();
+  c.avancar(1);
+  await c.varrer();
+  assert.equal(c.enviados.length, 1);
+  assert.ok(c.marcas.has(10));
+});
+
+// ── o teto ──────────────────────────────────────────────────────────────────────────────────────────
+
+test(`TETO de ${TETO_POR_HORA} por hora e unidade: o excedente não vira enxurrada; um AVISO ÚNICO diz que há mais gente esperando`, async () => {
+  const cartoes = Array.from({ length: TETO_POR_HORA + 4 }, (_, i) => ({ leadId: 100 + i, esperaMin: 16 }));
+  const c = cenario({ cartoes });
+  const r = await c.varrer();
+  assert.equal(r.enviados, TETO_POR_HORA);
+  assert.equal(r.noTeto, 4);
+  assert.equal(r.avisosDoTeto, 1);
+  const individuais = c.enviados.filter((e) => /Paciente aguardando resposta/.test(e.texto));
+  const avisos = c.enviados.filter((e) => /Vários pacientes/.test(e.texto));
+  assert.equal(individuais.length, TETO_POR_HORA);
+  assert.equal(avisos.length, 1);
+  assert.doesNotMatch(avisos[0].texto, /Maria|detail|\d{3,}/, 'o aviso do teto não leva nome, link nem número de paciente');
+  assert.equal(c.marcas.size, TETO_POR_HORA, 'quem ficou de fora NÃO ganha marca (vai ser reavaliado)');
+  // varreduras seguintes na mesma hora: nem novos alertas, nem outro aviso do teto
+  c.avancar(1);
+  const r2 = await c.varrer();
+  assert.equal(r2.enviados, 0);
+  assert.equal(r2.avisosDoTeto, 0);
+  assert.equal(c.enviados.length, TETO_POR_HORA + 1);
+});
+
+test('o que passou do teto SAI quando abre vaga, se o paciente segue esperando (e a mensagem ainda é recente)', async () => {
+  const cartoes: Cartao[] = Array.from({ length: TETO_POR_HORA }, (_, i) => ({ leadId: 100 + i, esperaMin: 16 }));
+  const c = cenario({ cartoes });
+  await c.varrer(); // gasta as 6 vagas em T0
+  c.avancar(20); // agora = T0+20
+  c.adicionar({ leadId: 200, esperaMin: 25 }); // escreveu em T0-5: espera há 25 min, mas as 6 vagas de T0 seguem gastas
+  const r1 = await c.varrer();
+  assert.equal(r1.noTeto >= 1, true);
+  assert.equal(c.enviados.some((e) => /detail\/200/.test(e.texto)), false);
+  c.avancar(41); // T0+61: as vagas de T0 venceram; o 200 tem 66 min (< 75): sai
+  const r2 = await c.varrer();
+  assert.ok(r2.enviados >= 1);
+  assert.equal(c.enviados.some((e) => /detail\/200/.test(e.texto)), true);
+});
+
+test('o teto é POR UNIDADE: outra unidade não gasta as vagas desta', async () => {
+  const c = cenario({ cartoes: Array.from({ length: TETO_POR_HORA }, (_, i) => ({ leadId: 100 + i, esperaMin: 16 })) });
+  await c.varrer();
+  const outra = { ...unit, id: 'u2', slug: 'outra-clinica' } as unknown as Unit;
+  const deps2 = { ...c.deps, alertadoEm: async () => null, env: { ...ENV, AVISO_CLINICA_AGENDAMENTO_DESTINOS: JSON.stringify({ 'outra-clinica': GRUPO }) } };
+  const r = await verificarUnidadeSemRespostaNoGrupo(outra, 'ligado', deps2);
+  assert.equal(r.noTeto, 0);
+  assert.equal(r.enviados, TETO_POR_HORA);
+});
+
+test('«só no papel» também aplica o teto: o excedente vira «mandaria» do aviso do teto, nada é enviado e o ligado não gasta as vagas do papel', async () => {
+  const c = cenario({ cartoes: Array.from({ length: TETO_POR_HORA + 3 }, (_, i) => ({ leadId: 100 + i, esperaMin: 16 })), estado: 'seco' });
+  const r = await c.varrer();
+  assert.equal(r.simulados, TETO_POR_HORA);
+  assert.equal(r.noTeto, 3);
+  assert.equal(c.enviados.length, 0);
+  assert.equal(c.simulacoes.filter((s) => s.s.alvo === 'aviso do teto por hora').length, 1);
+  // virou «ligado»: as vagas são novas
+  const l = await c.varrer('ligado');
+  assert.equal(l.enviados, TETO_POR_HORA);
+});
+
+// ── o catálogo ──────────────────────────────────────────────────────────────────────────────────────
+
+test('catálogo: chave nova por unidade, nasce desligada, tem «só no papel», exige o seco antes, e NÃO mexe na chave antiga', async () => {
+  const { automacaoPorId } = await import('./automacoes.js');
+  const nova = automacaoPorId('alerta-sem-resposta-grupo');
+  assert.ok(nova);
+  assert.equal(nova.chave, 'ALERTA_SEM_RESPOSTA_GRUPO_SLUGS');
+  assert.equal(nova.quandoVazio, 'desligado');
+  assert.equal(nova.temSeco, true);
+  assert.equal(nova.exigeSecoAntes, true);
+  assert.equal(nova.risco, 'manda-mensagem');
+  assert.match(nova.pegadinha ?? '', /INDEPENDENTE/);
+  const antiga = automacaoPorId('alerta-sem-resposta');
+  assert.ok(antiga);
+  assert.equal(antiga.chave, 'ALERTA_SEM_RESPOSTA_SLUGS');
+  assert.equal(antiga.quandoVazio, 'desligado');
+  assert.equal(antiga.exigeSecoAntes, undefined, 'a antiga segue como era');
+});
