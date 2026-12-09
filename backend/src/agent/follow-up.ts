@@ -8,6 +8,7 @@ import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor
 import { extrairBotoes } from '../lib/botoes.js';
 import type { Unit } from '@prisma/client';
 import { aplicarGuardrail } from './guardrail.js';
+import { registrarDoDia } from './dia-da-semana-pela-data.js';
 import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
 import { ofertaDoLead } from '../lib/disparo/oferta.js';
 import { explicarVazamento } from '../services/vazamento.js';
@@ -213,7 +214,9 @@ export async function tratarTextoDaRegua(
     );
     return null;
   }
-  return guard.rewritten ? guard.text : tratado;
+  // a troca do dia da semana pela data não conta como `rewritten` (guardrail.ts), mas o texto dela vale aqui; anota (par, data e motivo, por cartão), no seco e no ligado
+  for (const d of guard.diaDaSemana?.decisoes ?? []) registrarDoDia(unit, args.leadId, d);
+  return guard.rewritten || guard.diaDaSemana?.decisoes.some((d) => d.trocou) ? guard.text : tratado;
 }
 
 export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | null> {

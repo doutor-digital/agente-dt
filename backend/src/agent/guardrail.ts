@@ -7,6 +7,7 @@ import { corrigirSinalErrado, corrigirValorAntecipado } from './valor-antecipado
 import { corrigirTomDaSaida } from './tom-da-saida.js';
 import { corrigirLinkDeMapa } from './link-de-mapa.js';
 import { amanhaQueEHojeLigado, corrigirAmanhaQueEHoje } from './amanha-que-e-hoje.js';
+import { corrigirDiaDaSemana, diaDaSemanaPelaDataEstado, type DecisaoDoDia } from './dia-da-semana-pela-data.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { fmtBRL, precosDaConsulta, sinalDaUnidade } from './prompt-composer.js';
 import { semProntoSocorro } from './sem-pronto-socorro.js';
@@ -38,7 +39,7 @@ export interface ContextoDoGuardrail {
    * sem elas, uma regra «emitimos nota fiscal» (ou «não prometa recibo») que só existe como lição seria ignorada ao abrir a chave para a rede inteira.
    */
   regrasEnsinadas?: ReadonlyArray<string>;
-  /** O instante do turno, para o "amanhã" que é hoje (amanha-que-e-hoje.ts). Padrão: agora. Só o teste passa. */
+  /** O instante do turno, para o "amanhã" que é hoje (amanha-que-e-hoje.ts) e o ano da data sem ano (dia-da-semana-pela-data.ts). Padrão: agora. O grafo do Kommo passa o instante do início do turno; o CRM novo (em produção não recebe), a régua, a cutucada e a sugestão do assistente usam a hora da chamada. */
   agora?: Date;
 }
 
@@ -61,6 +62,12 @@ export interface GuardrailResult {
   rewritten: boolean;
   /** Só com automação em seco que teria agido neste turno; ausente = nada a registrar. NÃO é motivo de reescrita. */
   seco?: DecisaoSeca[];
+  /**
+   * Só quando a chave `dia-da-semana-pela-data` está em seco ou ligada E o texto traz dia da semana colado a uma data que não batem: uma decisão por par (códigos, o par «de → para» e a data dd/mm; nunca texto).
+   * `trocou` = o `text` já traz o dia certo (só no ligado). NÃO entra em `rewritten` nem em `triggered` de propósito: é uma troca de cosmética, e quem lê `rewritten` trata o texto como texto do código
+   * (o `validar` do grafo pula o turno) e quem lê `triggered.length === 0` (refazer a chamada final) deixaria de refazer. Quem só usa o texto quando `rewritten` (a régua) precisa olhar `trocou`.
+   */
+  diaDaSemana?: { estado: 'seco' | 'ligado'; decisoes: DecisaoDoDia[] };
 }
 
 function parseAmounts(...texts: (string | null | undefined)[]): Set<number> {
@@ -378,6 +385,19 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
     reescreveu = true;
   }
 
+  // «Sexta-feira, 05/12» quando 05/12 é sábado: a data manda e troca o dia da semana — ver dia-da-semana-pela-data.ts. Chave `dia-da-semana-pela-data` (nasce desligada; em seco decide e devolve
+  // as decisões, sem mudar o texto). Não entra em `reescreveu`/`triggered` (ver `GuardrailResult.diaDaSemana`).
+  let diaDaSemana: GuardrailResult['diaDaSemana'];
+  const estadoDoDia = diaDaSemanaPelaDataEstado(unit.slug);
+  if (estadoDoDia !== 'desligado') {
+    const dia = corrigirDiaDaSemana(texto, contexto.agora ?? new Date(), fusoDaUnidade(unit));
+    if (dia.decisoes.length > 0) {
+      const aplica = estadoDoDia === 'ligado';
+      diaDaSemana = { estado: estadoDoDia, decisoes: dia.decisoes.map((d) => ({ ...d, trocou: d.trocou && aplica })) };
+      if (aplica && dia.decisoes.some((d) => d.trocou)) texto = dia.texto;
+    }
+  }
+
   // "Amanhã, quinta-feira" dito na própria quinta: a Sofia copiou a data da fala de ontem — ver amanha-que-e-hoje.ts.
   // Chave `amanha-que-e-hoje` por unidade (nasce desligada).
   const amanha = amanhaQueEHojeLigado(unit.slug)
@@ -595,12 +615,12 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
       );
       if (corrigido) {
         triggered.push('preco_corrigido:' + corrigido.trocas.join('/'));
-        return { text: mostraOferta(corrigido.texto), triggered, rewritten: true, ...(seco.length > 0 ? { seco } : {}) };
+        return { text: mostraOferta(corrigido.texto), triggered, rewritten: true, ...(seco.length > 0 ? { seco } : {}), ...(diaDaSemana ? { diaDaSemana } : {}) };
       }
       triggered.push('preco:' + foraDoCatalogo.join('/'));
       return { text: FALLBACK_PRECO, triggered, rewritten: true, ...(seco.length > 0 ? { seco } : {}) };
     }
   }
 
-  return { text: mostraOferta(texto), triggered, rewritten: reescreveu, ...(seco.length > 0 ? { seco } : {}) };
+  return { text: mostraOferta(texto), triggered, rewritten: reescreveu, ...(seco.length > 0 ? { seco } : {}), ...(diaDaSemana ? { diaDaSemana } : {}) };
 }

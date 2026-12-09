@@ -1505,6 +1505,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/agent/amanha-que-e-hoje.ts',
   },
   {
+    id: 'dia-da-semana-pela-data',
+    chave: 'DIA_DA_SEMANA_PELA_DATA_SLUGS',
+    nome: 'Dia da semana que bate com a data',
+    oQueFaz:
+      'Quando a resposta da Sofia traz um dia da semana colado a uma data dd/mm e os dois não batem no calendário («sexta-feira, 05/12» sendo 05/12 um sábado), troca o dia da semana pelo que o calendário diz para aquela data. A DATA manda: ela nunca muda. Medido em 30 dias até 09/12: 6 mensagens em 2.459 que trazem o par (0,24%), em 2 conversas (Bebedouro e Imperatriz); nos 3 casos com origem identificável a data era a verdadeira.',
+    pegadinha:
+      'Sem oráculo: não confere a agenda. Se a DATA é que estava errada (e o dia certo), a frase fica coerente e errada em vez de contraditória; por isso nasce em seco e a leitura do que ela trocaria é humana. NÃO mexe em: frase com mais de uma data ou mais de um dia da semana («quinta, 10/12 ou sexta, 11/12», «segunda a sexta, 10/12»), frase com hoje/amanhã/depois de amanhã/ontem, «próxima sexta», «sexta que vem», «esta sexta» ou «semana que vem» (a palavra relativa ancora o dia e quem errou pode ser a data), data SEM ano numa frase que fala de contagem (sessão, parcela, etapa, ciclo, dose, vez, número, passo, fase: «terça (3/10)» pode ser a sessão 3 de 10), data que não existe (31/02), data sem ano cuja mais próxima de hoje fica a mais de 150 dias, dia que já bate, dia da semana sozinho, data sozinha. Data sem ano: vale o ano que a deixa mais perto de hoje (05/01 escrito em dezembro é janeiro do ano seguinte). Só pega as formas coladas: «quinta-feira, 10/12», «quinta (10/12)», «quinta 10/12», «quinta, dia 10/12», «10/12 (quinta)», «10/12, quinta», «10/12 é quinta»; dia e data em lugares separados da frase, «dia 10» sem mês e «10 de dezembro» não são lidos. «-feira» só é mantido onde existe (sábado e domingo não têm). A hora de hoje (para o ano) é a do início do turno no Kommo e a da chamada do guardrail no CRM novo, na régua, na cutucada e na sugestão do assistente. A troca NÃO conta como reescrita do código: o `validar` segue conferindo o turno, e a mesma troca vai para a mensagem declarada na ferramenta `responder`, senão a conferência das declarações (passa à equipe sem pausar, marcação, horário) se perderia em mensagem curta. SECO: a resposta NÃO muda; grava em `automacao_simulacoes` só o par «de → para», a data e o código do motivo, um registro por cartão e por data (a última decisão), nunca o texto; no LIGADO grava o mesmo (motivo «trocou») no Kommo, no CRM novo e na régua, e o grafo deixa também um passo no rastro (inclusive quando decide não trocar). Anota o que o guardrail decidiu, mesmo que uma trava posterior da régua ou da cutucada descarte a mensagem. A confirmação padronizada de Salto e Tatuí troca o texto inteiro depois: aí a troca não chega ao paciente e o rastro diz isso. Roda no guardrail: vale no Kommo, na régua/cutucada e no CRM novo (a sugestão para o atendente recebe a troca no ligado, sem registro).',
+    risco: 'comportamento',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/dia-da-semana-pela-data.ts',
+  },
+  {
     id: 'sem-carinha',
     chave: 'SEM_CARINHA_SLUGS',
     nome: 'Sem a carinha ☺',

@@ -20,6 +20,7 @@ import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.
 import { createChatModel, invokeChatModel, LlmRecusaError } from '../services/openai.service.js';
 import { askedForName, capturaRigidaLigada, detectNameDisclosure, looksLikeName, titleCaseName, tituloJaTrazONome } from './name-capture.js';
 import { aplicarGuardrail } from './guardrail.js';
+import { ID_AUTOMACAO_DIA_DA_SEMANA, diaDaSemanaNaDeclaracao, registrarDoDia } from './dia-da-semana-pela-data.js';
 import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
 import { analiseSecaDoConvenio, contarUmaVezPorTurnoDoConvenio, convenioNotaParecerSeco } from './convenio-nota-parecer.js';
 import { textoSemResposta } from './rajada.js';
@@ -2160,6 +2161,16 @@ export async function buildAgentGraph(
         }
       }
 
+      // Dia da semana pela data (dia-da-semana-pela-data.ts): a troca já está em `guard.text` (só no ligado) e NÃO conta como texto do código (`guard.rewritten`), então o `validar` segue
+      // valendo neste turno. Aqui se acerta o histórico (`response.content`, que no rewritten já foi acertado acima) e a DECLARAÇÃO do `responder`: o `validar` só a confere se
+      // `mesmoTexto(declarada, texto que sai)` >= 0,85, e a troca de uma palavra derrubaria isso em mensagem curta (perderia `passa-sem-pausar`).
+      // O rastro e o registro (`automacao_simulacoes`: o par «de → para», a data e o código do motivo, nunca o texto) vêm depois da confirmação padronizada, que pode trocar tudo.
+      const trocouODia = !!guard.diaDaSemana?.decisoes.some((d) => d.trocou);
+      if (trocouODia) {
+        if (!guard.rewritten) response.content = guard.text;
+        respostaEstruturada = diaDaSemanaNaDeclaracao(respostaEstruturada, agoraDoTurno, fusoDaUnidade(unit));
+      }
+
       // Automação em SECO que teria agido no guardrail (hoje só a `convenio-nota-parecer`): um passo por decisão, só motivo e contagem (sem texto de paciente). A resposta já saiu como a da main.
       for (const d of guard.seco ?? []) {
         await recorder.step({
@@ -2173,6 +2184,7 @@ export async function buildAgentGraph(
       // aqui, se ele não copiou, a resposta é trocada por ela (ou, no turno de aviso urgente, a mensagem vai DEPOIS do aviso, sem apagá-lo). A decisão de haver modelo
       // foi da ferramenta (que leu o banco), não da `unit` em cache: sem mensagem registrada neste turno nada muda. Recados fixos do código (comprovante, mídia sem
       // leitura, candidato) não são trocados — e aí o cartão de chegada sai como sempre, porque a mensagem NÃO foi ao paciente.
+      let confirmacaoSubstituiuOTextoDoDia = false;
       const mensagemPadrao = mensagemPadronizadaDoTurno(recorder.traceId);
       if (mensagemPadrao && !respostaFixa && !candidatoNoTurno && response.content !== FALLBACK_LOOP_GUARDRAIL) {
         const saida = aplicarConfirmacaoNaSaida(guard.text, mensagemPadrao, passouPorSinal);
@@ -2187,8 +2199,27 @@ export async function buildAgentGraph(
             payload: { original: guard.text, final: saida.texto },
           });
           textoDoCodigo = true;
+          confirmacaoSubstituiuOTextoDoDia = true;
           response.content = saida.texto;
           guard.text = saida.texto;
+        }
+      }
+
+      // Rastro e registro do dia da semana pela data, já sabendo se a resposta que sai ainda é a que foi trocada (o recado do loop do guardrail e a confirmação padronizada tomam o lugar dela).
+      if (guard.diaDaSemana) {
+        const substituida = trocouODia && (response.content === FALLBACK_LOOP_GUARDRAIL || confirmacaoSubstituiuOTextoDoDia);
+        for (const d of guard.diaDaSemana.decisoes) {
+          if (!(substituida && d.trocou)) registrarDoDia(unit, Number(state.leadId || leadIdDaConversa || 0), d);
+          await recorder.step({
+            kind: 'THINKING',
+            title:
+              substituida && d.trocou
+                ? `📅 Dia da semana trocado pela data, mas a resposta foi substituída depois (${d.de} → ${d.para}, ${d.data})`
+                : d.trocou
+                  ? `📅 Dia da semana trocado pela data (${d.de} → ${d.para}, ${d.data})`
+                  : `📅 Dia da semana não bate com a data ${d.data} (${d.de}, calendário: ${d.para || 'data inválida'}): ${guard.diaDaSemana.estado === 'seco' ? 'só no papel' : 'deixado como está'} (${d.motivo})`,
+            payload: { automacao: ID_AUTOMACAO_DIA_DA_SEMANA, estado: guard.diaDaSemana.estado, de: d.de, para: d.para, data: d.data, motivo: d.motivo, trocou: d.trocou && !substituida },
+          });
         }
       }
 
