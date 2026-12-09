@@ -48,6 +48,7 @@ import { buildGerarSinalPix, pixDoSinalDoTurno, textoDoSinal } from '../agent/si
 import { fixarLeadDaConversa } from '../agent/graph.js';
 import { agendamentoDeuCerto } from '../agent/remarcacao.js';
 import { aplicarGuardrail } from '../agent/guardrail.js';
+import { registrarDaSaudacao } from '../agent/saudacao-pela-hora.js';
 import { precosDaConsulta, sinalDaUnidade } from '../agent/prompt-composer.js';
 import { unidadeSemAntecipado } from '../agent/pagamento-da-unidade.js';
 import { pixDepoisDeMarcar } from '../agent/pix-depois-de-marcar.js';
@@ -786,13 +787,21 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
   // turno (`passouParaEquipe`) manda: a resposta é o recado da passagem, e o cartão de chegada sai como sempre.
   const mensagemPadrao = estado.passouParaEquipe ? null : mensagemPadronizadaDoTurno(recorder.traceId);
   if (mensagemPadrao) marcarConfirmacaoAplicada(recorder.traceId);
-  const resposta =
-    mensagemPadrao ??
-    (aplicarGuardrail(semBotoes, p.unit, {
+  let resposta: string;
+  if (mensagemPadrao) resposta = mensagemPadrao;
+  else {
+    const g = aplicarGuardrail(semBotoes, p.unit, {
       mensagensDoPaciente: p.falas.filter((f) => f.role === 'user').map((f) => f.content),
       consultaMarcada: !!estado.agendou,
       regrasEnsinadas: await regrasEnsinadasParaATrava(p.unit),
-    }).text.trim());
+      agora: (deps.agora ?? p.agora)?.(),
+    });
+    // saudação pela hora: anota o par «de → para», a hora local e o código do motivo (nunca o texto), no seco e no ligado (aqui não há rastro por turno); no ligado a troca já está em `g.text`.
+    // Não anota quando a mensagem foi SEGURADA pelo preço único (não sai, quem chama avisa a equipe) e, com o CRM em modo de observação (`seco`, a mensagem não chega ao paciente),
+    // anota como «trocaria» mesmo com a chave ligada: nunca «trocou» para uma mensagem que ninguém recebeu.
+    if (g.saudacao && !precoSegurado) registrarDaSaudacao(p.unit, leadDaConversaChatwoot(p.conversa), { ...g.saudacao, trocou: g.saudacao.trocou && p.modo === 'ligado' }, deps.simular);
+    resposta = g.text.trim();
+  }
 
   // primeira resposta: a conversa deixa de ser «Novo lead» (etapa só vira o que a Sofia sabe; quem já passou disso fica onde está)
   if (!estado.passouParaEquipe && !estado.agendou && (estado.etapa === '' || estado.etapa === 'Novo lead')) {

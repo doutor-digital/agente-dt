@@ -7,12 +7,18 @@ import { logger } from '../logger.js';
 import { prisma } from '../prisma.js';
 import { estadoDaAutomacao, type Estado } from '../automacoes-estado.js';
 import { GERENTE_DA_CAIXA } from '../chatwoot-unidades.js';
-import { AUTOMACAO_DEMORA } from './marca.js';
+import { AUTOMACAO_DEMORA, AUTOMACAO_DEMORA_EQUIPE } from './marca.js';
 
 /** A clínica de DEMONSTRAÇÃO (conta 2 do CRM, caixa de canal API): nunca liga automação nenhuma — a demora fica DESLIGADA nela, não em seco. */
 export const UNIDADES_SEM_DEMORA: ReadonlySet<string> = new Set(['clinica-demonstracao']);
 
 export const modoDaDemora = (slug: string, env: NodeJS.ProcessEnv = process.env): Estado => (UNIDADES_SEM_DEMORA.has(slug) ? 'desligado' : estadoDaAutomacao(slug, AUTOMACAO_DEMORA, env.CHATWOOT_DEMORA_SLUGS));
+
+/**
+ * O modo dos avisos à EQUIPE nas caixas COM lista de automações (o 0153), que a chave `chatwoot-demora` não alcança (o estado dela é da unidade, e a unidade já está
+ * ligada na caixa de sempre). Chave própria, que nasce DESLIGADA em toda unidade: o seco e o ligado desta caixa são decididos aqui, sem mexer na caixa 3.
+ */
+export const modoDaDemoraEquipe = (slug: string, env: NodeJS.ProcessEnv = process.env): Estado => (UNIDADES_SEM_DEMORA.has(slug) ? 'desligado' : estadoDaAutomacao(slug, AUTOMACAO_DEMORA_EQUIPE, env.CHATWOOT_DEMORA_EQUIPE_SLUGS));
 
 /**
  * O GRUPO de WhatsApp que recebe os avisos de 10 e 30 min de uma unidade (em vez do WhatsApp de cada atendente e da gerente). Vem do ambiente, nunca do

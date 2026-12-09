@@ -2200,6 +2200,11 @@ export interface ComposeInput {
    * Só vale no bloco do turno (`dynamic`), nunca no prefixo cacheado.
    */
   horaNoTurno?: boolean;
+  /**
+   * A chave `saudacao-pela-hora` está LIGADA (não seco) na unidade. Só então o prompt de `hora-no-turno` diz «boa noite» na madrugada (00:00–03:59), igual à regra de saída;
+   * sem ela o prompt é o da main. Só pergunta: quem lê a chave é `montarComposeInput` (a mesma leitura do `horaNoTurno`).
+   */
+  saudacaoPelaHora?: boolean;
   /** O instante do turno. O grafo fixa um por turno, para a hora não mudar entre as voltas das ferramentas. Padrão: agora. */
   agora?: Date;
 }
@@ -2207,8 +2212,13 @@ export interface ComposeInput {
 /**
  * "bom dia" até 11:59, "boa tarde" das 12:00 às 17:59, "boa noite" dali em diante — mesmo corte usado em
  * `renderFirstTurnBoost` e no roteiro que a Dra. Luana (Salto) mandou para a recepção em 03/12/2026.
+ *
+ * Com a chave `saudacao-pela-hora` LIGADA na unidade (`madrugadaEhNoite`), de 00:00 a 03:59 vale «boa noite», que é o que a revisora de saída
+ * (`JANELAS`, lib/revisora-de-saida.ts) e a própria regra consideram certo: o prompt dizendo «bom dia» às 02h faria a regra trocar o que o prompt mandou.
+ * Com a chave desligada ou em seco o prompt é IDÊNTICO ao da main («bom dia» desde 00:00): a chave desligada não muda fala ao paciente.
  */
-function cumprimentoDaHora(hora: number): string {
+function cumprimentoDaHora(hora: number, madrugadaEhNoite = false): string {
+  if (madrugadaEhNoite && hora < 4) return 'boa noite';
   if (hora < 12) return 'bom dia';
   if (hora < 18) return 'boa tarde';
   return 'boa noite';
@@ -2224,12 +2234,12 @@ function cumprimentoDaHora(hora: number): string {
  * cabeça falhou; agora o próprio texto já diz qual cumprimento usar, e manda não copiar o do paciente quando ele erra
  * (fuso diferente do dele, mensagem de madrugada, ou só engano).
  */
-export function renderAgoraNoTurno(input: Pick<ComposeInput, 'unit' | 'horaNoTurno' | 'agora'>): string {
+export function renderAgoraNoTurno(input: Pick<ComposeInput, 'unit' | 'horaNoTurno' | 'agora' | 'saudacaoPelaHora'>): string {
   if (!input.horaNoTurno) return '';
   const agora = input.agora ?? new Date();
   const tz = fusoDaUnidade(input.unit);
   const hora = Number(agoraLocalISO(tz, agora).slice(11, 13));
-  const cumprimento = Number.isNaN(hora) ? null : cumprimentoDaHora(hora);
+  const cumprimento = Number.isNaN(hora) ? null : cumprimentoDaHora(hora, input.saudacaoPelaHora === true);
   return xmlBlock(
     'agora',
     `${renderAgoraDoTurno(agora, tz)}\n` +
@@ -3524,6 +3534,8 @@ async function loadComposeInput(input: {
     agora: input.agora,
     // Só pergunta; quem escreve o texto é renderAgoraNoTurno, e só no bloco do turno
     horaNoTurno: automacaoLigada(input.unit.slug, 'hora-no-turno', process.env.HORA_NO_TURNO_SLUGS),
+    // Só ligada (seco não): a madrugada do prompt só vira «boa noite» quando a troca de saída também vale na unidade
+    saudacaoPelaHora: automacaoLigada(input.unit.slug, 'saudacao-pela-hora', process.env.SAUDACAO_PELA_HORA_SLUGS),
   };
 }
 

@@ -97,6 +97,21 @@ test('a lista só liga o que está nela: --com chatwoot-capi põe a caixa no CAP
   assert.ok(!(AUTOMACOES_POR_CAIXA as readonly string[]).includes('chatwoot-regua'));
 });
 
+test('chatwoot-demora-equipe na lista: a caixa 10 ganha SÓ os avisos de demora à equipe; a chave `chatwoot-demora` (da unidade) e todo o resto seguem fora dela', () => {
+  aplicarConfigs([comLista([...SO_SOFIA, 'chatwoot-demora-equipe'])]);
+  assert.equal(automacaoNaCaixa(10, 'chatwoot-demora-equipe'), true);
+  assert.equal(automacaoNaCaixa(10, 'chatwoot-demora'), false, 'a chave da unidade não vale na caixa com lista');
+  assert.equal(CAIXAS_REGUA[10], undefined, 'continua fora do mapa que a régua, o vigia, as tarefas e a menção leem');
+  assert.equal(CAIXAS_CLOUD.has(10), false);
+  const rodam = AUTOMACOES.map((a) => a.id).filter((id) => automacaoNaCaixa(10, id));
+  assert.deepEqual(rodam.sort(), [...SO_SOFIA, 'chatwoot-demora-equipe'].sort());
+  const a = AUTOMACOES.find((x) => x.id === 'chatwoot-demora-equipe')!;
+  assert.deepEqual([a.temSeco, a.exigeSecoAntes, a.quandoVazio, a.risco], [true, true, 'desligado', 'manda-mensagem'], 'nasce desligada, tem seco, só passa a ligado vindo do seco');
+  // a lista de ANTES (sem o item) deixa tudo como estava
+  aplicarConfigs([comLista(SO_SOFIA)]);
+  assert.equal(automacaoNaCaixa(10, 'chatwoot-demora-equipe'), false);
+});
+
 test('as automações que a lista consegue ligar existem no catálogo', () => {
   const ids = new Set(AUTOMACOES.map((a) => a.id));
   for (const id of AUTOMACOES_POR_CAIXA) assert.ok(ids.has(id), `${id} não está no catálogo`);

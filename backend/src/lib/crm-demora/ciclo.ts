@@ -7,6 +7,8 @@
  *  - 5 min  → mensagem de espera ao PACIENTE (1× por conversa por dia; nunca com a Sofia atendendo ou prestes a responder);
  *  - 10 min → WhatsApp para quem está com a conversa (sem dono ou sem número: a gerente) + nota com @menção no CRM;
  *  - 30 min → WhatsApp para a gerente.
+ * Caixa COM lista própria de automações (o 0153) que lista `chatwoot-demora-equipe`: só os passos de 10 e 30 min (`soEquipe`), no modo da chave `chatwoot-demora-equipe`
+ * (seco/ligado/desligado) e não no da unidade; vem por `mundo.unidadesSoEquipe()`, depois das caixas de sempre. A mensagem de espera ao paciente nunca sai nela.
  *
  * As travas que importam:
  *  - SECO (de fábrica em toda conta): decide tudo (lê a conversa, confere SAIR e a janela) mas NÃO escreve em lugar nenhum — nem no paciente, nem no
@@ -59,6 +61,11 @@ export interface UnidadeDaDemora {
    * paciente (nunca telefone nem sobrenome) e a nota com @menção no CRM continua. null/ausente = o caminho de sempre.
    */
   grupo?: string | null;
+  /**
+   * As caixas desta entrada têm lista própria de automações (o 0153): só os avisos à EQUIPE (10 e 30 min) valem; a mensagem de espera ao paciente (5 min) nunca é devida.
+   * O `modo` desta entrada é o da chave `chatwoot-demora-equipe`, não o de `chatwoot-demora`. Ausente/false = como sempre.
+   */
+  soEquipe?: boolean;
 }
 
 export interface Armazem {
@@ -81,6 +88,11 @@ export interface Armazem {
 
 export interface MundoDaDemora {
   unidades(): Promise<UnidadeDaDemora[]>;
+  /**
+   * As caixas COM lista de automações que listam `chatwoot-demora-equipe`, já com `soEquipe: true` e o modo da chave própria. Fica FORA de `unidades()` de propósito:
+   * quem lê só `unidades()` (a «menção esquecida») nunca enxerga estas caixas. Ausente = nenhuma.
+   */
+  unidadesSoEquipe?(): Promise<UnidadeDaDemora[]>;
   /** conversas ABERTAS/PENDENTES da caixa com atividade a partir de `desdeSeg` (segundos), cruas, da mais nova para a mais velha */
   listar(ctx: ContextoChatwoot, caixa: number, desdeSeg: number): Promise<any[]>;
   conversa(ctx: ContextoChatwoot, id: number): Promise<any>;
@@ -115,8 +127,10 @@ export interface MemoriaDaDemora {
   ligadoDesde: Map<number, Date>;
   /** caixas fora do «ligado» cujo marcador já foi apagado por este processo (não apaga de novo a cada minuto) */
   semMarcador: Set<number>;
+  /** `caixa|conversa|passo|chave` cujo «não tenho para quem avisar» já foi para o log neste processo (uma vez, não a cada tentativa) */
+  semDestino: Set<string>;
 }
-export const novaMemoriaDaDemora = (): MemoriaDaDemora => ({ esperas: new Map(), tratados: new Set(), adiados: new Map(), conectores: new Map(), ligadoDesde: new Map(), semMarcador: new Set() });
+export const novaMemoriaDaDemora = (): MemoriaDaDemora => ({ esperas: new Map(), tratados: new Set(), adiados: new Map(), conectores: new Map(), ligadoDesde: new Map(), semMarcador: new Set(), semDestino: new Set() });
 /** Depois de uma falha (ou de «sem ninguém a avisar»), espera isto para tentar de novo. */
 export const ESPERA_ENTRE_TENTATIVAS_MS = 5 * 60_000;
 const LIMITE_DA_MEMORIA = 20_000;
@@ -198,6 +212,19 @@ const cabe = (c: Ctx, custo: number) => c.resumo.saidas + custo <= MAX_SAIDAS_PO
 export type RegraBase = 'demora-espera' | 'demora-aviso-10' | 'demora-aviso-10-nota' | 'demora-aviso-30';
 const nomeDaRegra = (a: Alvo, base: RegraBase): string => `${base}${a.u.modo === 'seco' ? SUFIXO_SECO : ''}`;
 const chaveDaMemoria = (a: Alvo, id: number, base: RegraBase, chave: string): string => `${a.caixa.id}|${id}|${nomeDaRegra(a, base)}|${chave}`;
+
+/**
+ * Quem deveria ser avisado e não tem para onde: vai para o LOG (uma vez por caixa, conversa, passo e espera, neste processo), nunca some calado. Só log: não registra nada no
+ * banco, não adia nem decide nada. Sem texto de paciente e sem telefone: só os ids internos.
+ */
+function avisarSemDestino(c: Ctx, a: Alvo, id: number, passo: 'aviso-10' | 'aviso-30', chave: string, falta: string): void {
+  const m = c.deps.memoria;
+  const k = `${a.caixa.id}|${id}|${passo}|${chave}|${falta}`;
+  if (m.semDestino.has(k)) return;
+  if (m.semDestino.size > LIMITE_DA_MEMORIA) m.semDestino.clear();
+  m.semDestino.add(k);
+  logger.warn({ unit: a.u.slug, caixa: a.caixa.id, conversa: id, passo, soEquipe: !!a.u.soEquipe }, `${ID_CICLO}: ${passo} sem para quem avisar — ${falta}`);
+}
 
 /** Registra ANTES de agir. true = esta cópia é quem age. */
 async function registrar(c: Ctx, a: Alvo, conversationId: number, base: RegraBase, chave: string, texto: string): Promise<boolean> {
@@ -391,12 +418,16 @@ async function passoAviso10(c: Ctx, a: Alvo, e: Estado1, minutos: number, numero
   }
   if (!mencionado && !numero) {
     contar(c.resumo.barrados, 'aviso-10: sem ninguém a avisar (sem responsável e sem número da gerente)');
+    avisarSemDestino(c, a, id, 'aviso-10', chave, 'sem responsável na conversa e sem WhatsApp da gerente cadastrado: nada foi enviado');
     adiar(c, a, id, 'demora-aviso-10', chave);
     adiar(c, a, id, 'demora-aviso-10-nota', chave);
     return;
   }
   // o que não tem para onde ir hoje não é relido a cada minuto (se o cadastro sair ainda dentro do prazo, o adiamento acaba e o aviso sai)
-  if (!numero) adiar(c, a, id, 'demora-aviso-10', chave);
+  if (!numero) {
+    avisarSemDestino(c, a, id, 'aviso-10', chave, 'sem WhatsApp cadastrado para o responsável nem para a gerente: o WhatsApp não sai (a nota com menção segue o caminho dela)');
+    adiar(c, a, id, 'demora-aviso-10', chave);
+  }
   if (!mencionado) adiar(c, a, id, 'demora-aviso-10-nota', chave);
   let saiu = false;
   if (mencionado && !jaTratado(c, a, id, 'demora-aviso-10-nota', chave)) {
@@ -445,7 +476,9 @@ async function passoAviso30(c: Ctx, a: Alvo, e: Estado1, minutos: number, gerent
   const texto = textoDoAviso(a, nomeNoAviso(a, e), minutos, id, ` — ${dono ? `com ${dono.nome.split(/\s+/)[0]}` : 'sem responsável'}`);
   if (!destino && u.modo !== 'seco') {
     // sem o número da gerente não há o que mandar: NÃO registra (quando o número for cadastrado, ainda dentro do prazo, sai)
-    contar(c.resumo.barrados, 'aviso-30: a gerente não tem WhatsApp cadastrado');
+    const semGerente = !a.caixa.gerente;
+    contar(c.resumo.barrados, semGerente ? 'aviso-30: a caixa não tem gerente' : 'aviso-30: a gerente não tem WhatsApp cadastrado');
+    avisarSemDestino(c, a, id, 'aviso-30', chave, semGerente ? 'a caixa não tem gerente configurada: nada foi enviado' : 'a gerente não tem WhatsApp cadastrado: nada foi enviado');
     adiar(c, a, id, 'demora-aviso-30', chave);
     return;
   }
@@ -479,7 +512,7 @@ async function tratarConversa(c: Ctx, a: Alvo, atual: Estado1, devidos: Passo[],
   const fresco = lerConversa(raw, msgs, a.robos, a.u.conectorEhSofia);
   if (!fresco) return;
   const agora = mundo.agora();
-  const d = decidirDemora({ espera: fresco.espera, agora, fuso: a.u.fuso, janela, status: fresco.status, lida: fresco.lida, historicoSilencia: historicoSilencia(fresco.raw), iaLigada: a.u.iaLigada, caixaOficial: a.caixa.oficial, conectorEhSofia: a.u.conectorEhSofia });
+  const d = decidirDemora({ espera: fresco.espera, agora, fuso: a.u.fuso, janela, status: fresco.status, lida: fresco.lida, historicoSilencia: historicoSilencia(fresco.raw), iaLigada: a.u.iaLigada, caixaOficial: a.caixa.oficial, conectorEhSofia: a.u.conectorEhSofia, soEquipe: a.u.soEquipe });
   for (const b of d.barrados) contar(c.resumo.barrados, `${b.passo}: ${b.motivo}`);
   if (abertaAntesDeLigar(a, fresco.espera)) {
     contar(c.resumo.barrados, 'espera aberta antes de ligar (fila antiga)');
@@ -518,7 +551,17 @@ export async function rodarCicloDaDemora(deps: { armazem: Armazem; mundo: MundoD
   const resumo = resumoVazio();
   const c: Ctx = { deps, resumo, agora: mundo.agora() };
   const janela = janelaDeEnvio(mundo.env ?? process.env);
-  for (const u of await mundo.unidades()) {
+  // as caixas com lista própria (o 0153) vêm DEPOIS das de sempre: o teto de saídas do ciclo é de todas, e a caixa de sempre não pode ficar sem aviso por causa delas
+  // se ler as caixas com lista falhar, o ciclo segue só com as de sempre (a caixa 3 nunca fica sem aviso por causa delas)
+  let soEquipe: UnidadeDaDemora[] = [];
+  try {
+    soEquipe = (await mundo.unidadesSoEquipe?.()) ?? [];
+  } catch (err) {
+    resumo.falhas++;
+    logger.warn({ err: msgDoErro(err) }, `${ID_CICLO}: não consegui ler as caixas só com os avisos à equipe — sigo só com as de sempre`);
+  }
+  const todas = [...(await mundo.unidades()), ...soEquipe];
+  for (const u of todas) {
     if (u.modo !== 'ligado') await esquecerLigado(deps, u, resumo);
     if (u.modo === 'desligado') continue;
     if (!u.ctx?.conta) {
@@ -575,7 +618,7 @@ export async function rodarCicloDaDemora(deps: { armazem: Armazem; mundo: MundoD
           if (!guardada.espera) continue;
           resumo.esperando++;
           c.agora = mundo.agora();
-          const d = decidirDemora({ espera: guardada.espera, agora: c.agora, fuso: u.fuso, janela, status: String(raw?.status ?? ''), lida, historicoSilencia: historicoSilencia(raw), iaLigada: u.iaLigada, caixaOficial: caixa.oficial, conectorEhSofia: u.conectorEhSofia });
+          const d = decidirDemora({ espera: guardada.espera, agora: c.agora, fuso: u.fuso, janela, status: String(raw?.status ?? ''), lida, historicoSilencia: historicoSilencia(raw), iaLigada: u.iaLigada, caixaOficial: caixa.oficial, conectorEhSofia: u.conectorEhSofia, soEquipe: u.soEquipe });
           for (const b of d.barrados) contar(resumo.barrados, `${b.passo}: ${b.motivo}`);
           if (!d.devidos.length) continue;
           if (abertaAntesDeLigar(a, guardada.espera)) {
