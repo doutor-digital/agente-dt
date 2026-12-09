@@ -8,13 +8,15 @@
  * job `simular` do `simulacao-sofia.yml`, que gasta chave de API (~US$ 0,14 por rodada, medido em 09/12/2026) e aqui não há o que simular.
  *
  * Como ler um caso:
- *  - `padrao`      o número do padrão na Parte C do catálogo de erros (1 a 14).
- *  - `ocorrencia`  o rastro: «R-nnn» (reclamação, Parte A) ou «Parte B nº N» (execução achada no banco). Nunca um id de execução,
+ *  - `padrao`      o número do padrão na Parte C do catálogo de erros da auditoria (1 a 14).
+ *  - `ocorrencia`  o rastro: «R-nnn» (reclamação, Parte A) ou «Parte B nº N» (execução achada no banco). O catálogo é um registro INTERNO,
+ *                  fora deste repositório: o rastro serve a quem tem acesso a ele, e nada do conteúdo dele é publicado aqui. Nunca um id de execução,
  *                  telefone, nome ou trecho literal de conversa: o repositório é PÚBLICO. Os textos abaixo são PARÁFRASES com nomes
- *                  inventados, e o caso não diz de que unidade veio.
+ *                  inventados, com dias e horas inventados também, e o caso não diz de que unidade veio.
  *  - `pendente`    caso que FALHA no código de hoje: roda como `todo` do node:test (aparece como «# TODO» no relatório, não derruba o
- *                  PR) e traz o motivo. É um erro que ainda acontece. Quando o código passar a pegar, TIRE o `pendente`: o caso vira
- *                  portão. (O node:test não avisa sozinho que um `todo` passou a passar; por isso o teste «pendentes» abaixo cuida da conta.)
+ *                  PR) e traz o motivo. Com `tipo` `ocorrencia` ou `variante`, é um erro que ainda acontece (variante = hipótese). Com
+ *                  `tipo` `decisao`, NÃO é erro provado: é uma decisão de produto pendente (a trava seria endurecida?). Quando o código
+ *                  passar a pegar, TIRE o `pendente`: o caso vira portão. (O node:test não avisa sozinho que um `todo` passou a passar; por isso o teste «pendentes» abaixo cuida da conta.)
  *
  * Regra de entrada (a mesma do `banco.ts`): só entra o que já aconteceu com paciente de verdade ou a forma vizinha do mesmo erro
  * (variante) que o detector atual não conhece. Variante é HIPÓTESE de recorrência, não ocorrência: o campo `tipo` diz qual.
@@ -34,8 +36,8 @@ interface CasoDourado {
   id: string;
   padrao: number;
   ocorrencia: string[];
-  /** `ocorrencia` = a forma registrada; `variante` = forma vizinha do mesmo erro (hipótese de recorrência). */
-  tipo: 'ocorrencia' | 'variante' | 'controle';
+  /** `ocorrencia` = a forma registrada; `variante` = forma vizinha do mesmo erro (hipótese de recorrência); `controle` = falso positivo a evitar; `decisao` = decisão de produto pendente, não é erro provado. */
+  tipo: 'ocorrencia' | 'variante' | 'controle' | 'decisao';
   descricao: string;
   /** Falha no código de hoje: motivo. Sem isto o caso é portão. */
   pendente?: string;
@@ -82,7 +84,7 @@ export const CASOS: CasoDourado[] = [
     tipo: 'ocorrencia',
     descricao: 'Paciente escolheu «pelo WhatsApp»; o modelo escreveu «te espero» com dia e hora sem nenhuma marcação na conversa',
     confere: () => {
-      const p = reservaSemMarcar('Combinado! Te espero segunda, 16/11, às 13h 😊', SEM_CONSULTA);
+      const p = reservaSemMarcar('Combinado! Te espero segunda, 18/01, às 10h 😊', SEM_CONSULTA);
       assert.ok(p, 'devia barrar: dia e hora prometidos sem consulta marcada');
     },
   },
@@ -113,7 +115,7 @@ export const CASOS: CasoDourado[] = [
     tipo: 'controle',
     descricao: 'Falso positivo a evitar: a ferramenta marcou neste turno (a consulta existe), a confirmação com dia e hora sai intacta',
     confere: () => {
-      const texto = '✅ Agendamento confirmado, Marta!\n⭐ Data: terça-feira, 14/12\n⏰ Horário: 09:30';
+      const texto = '✅ Agendamento confirmado, Marta!\n⭐ Data: quarta-feira, 20/01\n⏰ Horário: 11:00';
       assert.equal(reservaSemMarcar(texto, { marcouAgora: true, consultasValidas: [] }), null);
     },
   },
@@ -260,10 +262,10 @@ export const CASOS: CasoDourado[] = [
     id: 'DA-16',
     padrao: 4,
     ocorrencia: ['R-178', 'R-180'],
-    tipo: 'variante',
+    tipo: 'decisao',
     descricao: 'O mesmo nome velho, escrito «Dra. Fulana» em vez de «fisioterapeuta Fulana»',
     pendente:
-      'a trava só reconhece «fisioterapeuta <Nome>». Pode haver unidade em que «Dra.» é o tratamento correto: decidir com o produto antes de endurecer (hipótese, não bug provado)',
+      'a trava só reconhece «fisioterapeuta <Nome>». DECISÃO DE PRODUTO PENDENTE (não é erro provado): pode haver unidade em que «Dra.» é o tratamento correto; decidir antes de endurecer a trava',
     confere: () => {
       const msgs = [
         { getType: () => 'human', content: 'quero marcar' },
@@ -333,6 +335,7 @@ test('o banco: ids únicos, no máximo 20 casos, todo caso com padrão 1–14 e 
     for (const o of c.ocorrencia) assert.match(o, /^(R-\d{3}|Parte B nº \d{1,2})$/, `${c.id}: rastro «${o}» fora do formato`);
     assert.ok(c.descricao.length >= 30, `${c.id}: descrição rasa`);
     if (c.pendente) assert.ok(c.pendente.length >= 40, `${c.id}: o motivo do pendente tem de explicar o que a trava não vê`);
+    if (c.tipo === 'decisao') assert.ok(c.pendente, `${c.id}: decisão de produto pendente tem de estar como pendente`);
     if (c.pendente) assert.notEqual(c.tipo, 'controle', `${c.id}: controle de falso positivo não fica pendente`);
   }
 });
@@ -344,8 +347,9 @@ test('pendentes: a lista do que ainda acontece hoje (se um passar a passar, tire
     try {
       c.confere();
       jaPassam.push(c.id);
-    } catch {
-      /* continua falhando: é o esperado */
+    } catch (erro) {
+      // só a falha de ASSERÇÃO é «continua pendente». Qualquer outro erro (import quebrado, função renomeada) é caso quebrado por refatoração e tem de aparecer.
+      if (!(erro instanceof assert.AssertionError)) throw erro;
     }
   }
   assert.deepEqual(jaPassam, [], `estes casos pendentes já passam, tire o «pendente»: ${jaPassam.join(', ')}`);
