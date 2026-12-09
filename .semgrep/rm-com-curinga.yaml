@@ -1,0 +1,19 @@
+rules:
+  - id: agente-rm-com-curinga
+    languages: [generic]
+    severity: ERROR
+    paths:
+      include:
+        - "*.sh"
+        - "*.bash"
+        - "*.yml"
+        - "*.yaml"
+        - "*.rb"
+        - "Dockerfile*"
+        - "Makefile"
+    pattern-regex: '(?m)^(?!\s*(#|//|\*))(?!.*apt/lists).*\brm\s+(?:-[A-Za-z]+\s+)*["'']?\S*[*?]'
+    message: >-
+      `rm` com curinga (`*`, `?`). Regra da casa: nunca. Em 27/11 um `rm -f /root/*.mjs` derrubou 14 rotinas de uma vez.
+      Apague arquivo por arquivo, com o nome inteiro, depois de listar o que vai sair.
+    metadata:
+      fato-da-casa: "27/11: rm -f /root/*.mjs derrubou 14 rotinas (memória feedback_nunca_rm_curinga)"

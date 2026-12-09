@@ -11,7 +11,7 @@ process.env.DATABASE_URL ??= 'postgresql://u:p@localhost:5432/x';
 process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
 const { CSS_PESQUISA, LOGICA_PESQUISA_JS, GLUE_PESQUISA_JS } = await import('./chatwoot-aparencia-pesquisa.js');
-const { modoWhatsappJs } = await import('./chatwoot-modo-whatsapp.js');
+const { modoWhatsappJs, CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
 
 type Trecho = { ini: number; fim: number };
 const L = new Function(`return (function(){${LOGICA_PESQUISA_JS}})()`)() as {
@@ -82,12 +82,14 @@ test('PESQUISA JS gerado: entra no modo, só roda com html[data-dd-wap] e não u
 type Ouvinte = (ev: Evento) => void;
 interface Evento { target: El; key?: string; shiftKey?: boolean; preventDefault(): void; stopPropagation(): void; stopImmediatePropagation(): void; tratado?: boolean }
 class El {
-  attrs = new Map<string, string>(); filhos: El[] = []; parentNode: El | null = null; style: Record<string, string> = {}; className = ''; type = ''; value = ''; title = ''; placeholder = '';
+  attrs = new Map<string, string>(); filhos: El[] = []; parentNode: El | null = null; rect = { left: 0, right: 0, width: 0 };
+  vars = new Map<string, string>(); style = { setProperty: (k: string, v: string) => { this.vars.set(k, v); }, getPropertyValue: (k: string) => this.vars.get(k) ?? '', removeProperty: (k: string) => { this.vars.delete(k); } }; className = ''; type = ''; value = ''; title = ''; placeholder = '';
   textos: Array<{ nodeValue: string; parentElement: El }> = []; oculto = false; private _t = ''; ouvintes: Record<string, Ouvinte[]> = {}; focado = 0; rolou = 0;
   constructor(public tagName = 'div') {}
   get tag() { return this.tagName.toLowerCase(); }
   get parentElement() { return this.parentNode; }
   get childElementCount() { return this.filhos.length; }
+  getBoundingClientRect() { return this.rect; }
   getClientRects() { for (let n: El | null = this; n; n = n.parentNode) if (n.oculto) return []; return [{}]; }
   get textContent(): string { return this.filhos.length ? this.filhos.map((f) => f.textContent).join('') : this._t; }
   set textContent(v: string) { this._t = v; this.filhos = []; }
@@ -314,4 +316,65 @@ test('PESQUISA DOM — abrir a pesquisa logo depois de trocar de conversa (antes
   c.passar(); assert.ok(c.barra(), 'a pesquisa recém-aberta segue aberta'); assert.equal(b.querySelector('small')!.textContent, '1 de 1');
   (c.ctx.location as { pathname: string }).pathname = '/app/accounts/1/conversations/7'; c.passar();
   assert.equal(c.barra(), null, 'outra troca de conversa fecha');
+});
+
+// ── a lupa não pode ficar debaixo do «Tarefas» (medido em produção em 09/12/2026: com a janela larga, document.elementFromPoint no centro da lupa devolvia o <a> «Tarefas») ──
+// A barra Etapa/Tarefas é position:absolute ancorada à direita da conversa; a lupa fica à esquerda do grupo Resolver/Arquivar, cuja largura VARIA (conversa arquivada: «Desarquivar» ~23 px mais largo).
+// Por isso o recuo da barra é MEDIDO na caixa real da lupa (psBarra → --dd-wa-lupa-dir), e a CSS só tem um padrão para o instante antes da 1ª medida.
+const regra = (css: string, sel: RegExp) => { const l = css.split('\n').find((x) => sel.test(x)); assert.ok(l, `regra não achada: ${sel}`); const m = /^(.*?)\{(.*)\}\s*$/.exec(l!)!; return { seletor: m[1]!.trim(), corpo: m[2]! }; };
+const especificidade = (sel: string) => (sel.match(/\[[^\]]*\]|\.[\w-]+/g) ?? []).length;
+const LP = new Function(`return (function(){${LOGICA_PESQUISA_JS}})()`)() as { direitaBarra(dirConversa: number, esqLupa: number, largLupa: number, folga: number): string };
+// medidas de produção (09/12): ar de 16 px na borda direita do cabeçalho; entre a lupa e o grupo Resolver/Arquivar há 8 px (gap-2); o grupo mede 172 px com «Arquivar» e ~195 px com «Desarquivar»
+const AR_DIREITA = 16, VAO = 8, LUPA = 40;
+const lupaEsq = (janela: number, grupo: number) => janela - AR_DIREITA - grupo - VAO - LUPA;
+
+test('PESQUISA CABEÇALHO: a medida da barra deixa o «Tarefas» terminar antes da lupa para QUALQUER largura do grupo Resolver/Arquivar (172 «Arquivar», 195 «Desarquivar», 230)', () => {
+  for (const janela of [1334, 1440, 1920]) for (const grupo of [172, 195, 230]) {
+    const direita = LP.direitaBarra(janela, lupaEsq(janela, grupo), LUPA, 6);
+    assert.match(direita, /^\d+px$/);
+    const tarefasDir = janela - Number(direita.replace('px', ''));
+    assert.ok(tarefasDir <= lupaEsq(janela, grupo) - 6, `janela ${janela}, grupo ${grupo}: o «Tarefas» termina em ${tarefasDir}, a lupa começa em ${lupaEsq(janela, grupo)}`);
+  }
+  // o defeito do 1º conserto: um número fixo para o grupo de 172 px cobre a lupa quando o grupo é o de «Desarquivar» (195 px)
+  const fixo = LP.direitaBarra(1440, lupaEsq(1440, 172), LUPA, 6), fixoPx = Number(fixo.replace('px', ''));
+  assert.ok(1440 - fixoPx > lupaEsq(1440, 195), 'com o número fixo de 172 px o «Tarefas» cobriria a lupa na conversa arquivada');
+  // sem caixa (lupa escondida no celular, ainda sem medida, ou caixa invertida): sem medida, a CSS cai no padrão
+  assert.equal(LP.direitaBarra(1440, 1204, 0, 6), ''); assert.equal(LP.direitaBarra(1440, 1500, 40, 6), ''); assert.equal(LP.direitaBarra(0, 0, 40, 6), '');
+});
+
+test('PESQUISA CABEÇALHO: o laço mede a lupa REAL e refaz a medida quando o grupo muda de largura (arquivar/desarquivar), na linha própria e ao voltar a «Atual»', () => {
+  const c = cena(); c.passar();
+  const lupa = c.lupa()!; c.wrap.rect = { left: 496, right: 1440, width: 944 };
+  const lerVar = () => c.wrap.vars.get('--dd-wa-lupa-dir');
+  lupa.rect = { left: lupaEsq(1440, 172), right: lupaEsq(1440, 172) + LUPA, width: LUPA };
+  assert.equal(c.passar(), true, 'a medida mudou (nasceu)'); assert.equal(lerVar(), '242px', 'grupo de «Arquivar» (172 px)');
+  assert.equal(c.passar(), false, 'sem mudança, nada a refazer');
+  lupa.rect = { left: lupaEsq(1440, 195), right: lupaEsq(1440, 195) + LUPA, width: LUPA };
+  assert.equal(c.passar(), true); assert.equal(lerVar(), '265px', 'conversa arquivada: o grupo de «Desarquivar» (195 px) empurra a lupa 23 px e a barra recua os mesmos 23 px');
+  lupa.rect = { left: 0, right: 0, width: 0 }; // lupa sem caixa (celular, display:none)
+  assert.equal(c.passar(), true); assert.equal(lerVar(), undefined, 'sem caixa: sem medida (a CSS cai no padrão)');
+  lupa.rect = { left: lupaEsq(1440, 172), right: lupaEsq(1440, 172) + LUPA, width: LUPA }; c.passar(); assert.equal(lerVar(), '242px');
+  (c.document.documentElement as El).setAttribute('data-dd-wa-cab-linha', '1'); // linha própria: a barra não é absoluta
+  assert.equal(c.passar(), true); assert.equal(lerVar(), undefined, 'linha própria: sem medida');
+  (c.document.documentElement as El).removeAttribute('data-dd-wa-cab-linha'); c.passar(); assert.equal(lerVar(), '242px');
+  c.ctx.LIGADO = false; c.passar(); assert.equal(lerVar(), undefined, 'voltou a «Atual»: a medida some junto com a lupa'); assert.equal(c.lupa(), null);
+});
+
+test('PESQUISA CABEÇALHO: a CSS usa a medida (com o padrão de 172 px antes da 1ª medida), só com a lupa, só fora da linha própria, só em «WhatsApp Web», e vence a regra antiga', () => {
+  const base = regra(CSS_MODO_WHATSAPP, /position:absolute!important;top:calc\(var\(--dd-wa-cab-topo/);
+  const nova = regra(CSS_PESQUISA, /:has\(\[data-wap-lupa\]\)>div\.border-b\.h-10\{/);
+  const m = /(?:^|;)right:var\(--dd-wa-lupa-dir,(\d+)px\)/.exec(nova.corpo); assert.ok(m, 'o recuo vem da variável medida');
+  assert.ok(Number(m![1]) >= AR_DIREITA + 172 + VAO + LUPA, 'o padrão já cobre a lupa para o grupo de «Arquivar»');
+  assert.ok(nova.seletor.startsWith('html[data-dd-wap][data-dd-wa]'), 'só em «WhatsApp Web»');
+  assert.ok(nova.seletor.includes(':not([data-dd-wa-cab-linha])'), 'na linha própria a barra não é absoluta: nada muda');
+  assert.ok(especificidade(nova.seletor) > especificidade(base.seletor), 'a regra nova precisa vencer a antiga (o right da antiga não é !important)');
+  assert.ok(!/right:\d+px!important/.test(base.corpo) && /right:180px/.test(base.corpo), '«Atual» e a barra sem lupa seguem com a conta de sempre (180 px)');
+});
+
+test('PESQUISA CABEÇALHO: o laço do modo refaz a Etapa na mesma volta em que a medida da barra muda (a Etapa nunca fica 1 s por cima do «Tarefas»)', () => {
+  const js = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1' } as NodeJS.ProcessEnv);
+  assert.ok(js.includes('if (atualizarPesquisa()) atualizarEtapa();'));
+  assert.ok(js.indexOf('atualizarEtapa(); } catch (e) {}') < js.indexOf('if (atualizarPesquisa()) atualizarEtapa();'), 'a Etapa normal roda antes; a lupa só nasce depois dela');
+  assert.ok(GLUE_PESQUISA_JS.includes('acoes.parentElement.insertBefore(b, acoes)'), 'a lupa fica entre a Etapa/Tarefas e o grupo');
+  assert.ok(GLUE_PESQUISA_JS.includes('return mudou;'));
 });

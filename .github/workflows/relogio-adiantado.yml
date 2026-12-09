@@ -1,0 +1,291 @@
+name: relogio-adiantado
+
+# «AMANHÃ, HOJE»: roda a suíte inteira do backend com o RELÓGIO DO SISTEMA ADIANTADO, para a bomba de data estourar aqui, de madrugada, e não
+# no primeiro PR do dia. Origem (09/12/2026): a suíte da main quebrou sozinha na virada do dia, porque
+# `backend/src/lib/reminder-worker-encaixe.test.ts` tinha «Quarta, 10/12» escrito à mão e o relógio do teste é a data real. O #644 já
+# tinha consertado quebras de meia-noite; esta ronda acha as próximas ANTES de elas aparecerem.
+#
+# Como funciona: um job calcula os instantes (.github/scripts/relogio-matriz.mjs) e uma matriz roda a suíte uma vez por relógio, com o
+# libfaketime (pacote `faketime` do Ubuntu) ligado SÓ no passo «Suíte inteira». Instalar dependências e `prisma generate` rodam com o
+# relógio de verdade. FAKETIME_DONT_FAKE_MONOTONIC=1: timers e timeouts (relógio monotônico) seguem reais; só `Date.now()`/`new Date()` andam.
+# Os relógios: hoje (sem falsear), +1, +2, +7, +31 dias, 31/12 23:40 e 01/01 00:10 de Brasília, próxima segunda 08:00, próximo domingo 10:00.
+#
+# Passo de sanidade: antes da suíte, o job PROVA que o `Date.now()` do Node (e do tsx) enxerga o relógio falso. Se o libfaketime não pegar,
+# o job FALHA com mensagem clara; nunca dá verde falso.
+#
+# Quando roda:
+#  - toda noite às 03:23 UTC (00:23 de Brasília, minuto quebrado para fugir do horário cheio do GitHub) → os 9 relógios;
+#    se algum cair, abre ou atualiza UMA issue com a etiqueta `relogio-adiantado`, dizendo qual relógio e quais testes caíram;
+#  - workflow_dispatch, com a entrada `relogio` (vazio = os 9; «hoje», «+3d» ou um instante com fuso, ex.: 2027-01-01T00:10:00-03:00);
+#  - pull_request SÓ quando este arquivo ou os scripts relogio-*.mjs mudam: matriz reduzida (2 relógios), sem issue.
+#
+# O que NÃO é:
+#  - não é o portão do deploy (o testes.yml segue sendo): aqui é aviso, e um relógio vermelho NÃO segura nada;
+#  - não decide se a falha é «data escrita à mão» ou «motivo técnico» (o libfaketime pode quebrar um teste por outra razão): isso é leitura de
+#    gente, olhando a lista de testes que caíram. Nenhum teste é excluído em silêncio;
+#  - não roda Postgres de verdade nem o simulador (só o passo «Suíte inteira» do testes.yml);
+#  - não cobre fuso do usuário nem 29/02: só os relógios acima.
+# Exceção declarada: 3 arquivos `*.pg.test.ts` não rodam com relógio falso (o Postgres que eles sobem segue com o relógio real); a lista e o motivo estão em
+# .github/relogio-adiantado-fora.txt e saem no resumo de toda rodada.
+# O ambiente é o MESMO FALSO do testes.yml (nenhum teste fala com Kommo, OpenAI ou banco de produção). Nenhum secret entra aqui.
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+    inputs:
+      relogio:
+        description: "Um relógio só: hoje, +3d ou um instante COM fuso (2027-01-01T00:10:00-03:00). Vazio = os 9 da ronda."
+        required: false
+        default: ""
+      ensaio_issue:
+        description: "ENSAIO do caminho da issue: roda o job da issue só lendo (gh issue list) e diz o que faria. NÃO cria issue, comentário nem etiqueta."
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - ".github/workflows/relogio-adiantado.yml"
+      - ".github/scripts/relogio-*.mjs"
+      - ".github/relogio-adiantado-fora.txt"
+
+concurrency:
+  group: relogio-adiantado-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # idêntico ao do testes.yml: porta 1 = nenhuma conexão de banco dá certo por engano
+  DATABASE_URL: postgresql://falso:falso@127.0.0.1:1/falso
+  KOMMO_SUBDOMAIN: teste
+  KOMMO_ACCESS_TOKEN: token-falso-de-teste
+  OPENAI_API_KEY: sk-falso-de-teste-123
+  SESSION_JWT_SECRET: segredo-falso-de-teste-com-tamanho-suficiente-123456
+  PRISMA_HIDE_UPDATE_MESSAGE: "1"
+  # o runner já é UTC; fixado de propósito, porque o libfaketime lê o «@YYYY-MM-DD HH:MM:SS» no fuso do processo
+  TZ: UTC
+
+jobs:
+  matriz:
+    name: calcular os relógios
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matriz: ${{ steps.calcular.outputs.matriz }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Testes dos scripts desta ronda
+        run: node --test .github/scripts/relogio-matriz.test.mjs .github/scripts/relogio-falhas.test.mjs
+      - name: Calcular a matriz
+        id: calcular
+        env:
+          # a entrada vem por variável de ambiente, nunca interpolada no script (entrada de disparo manual não é de confiança)
+          ENTRADA: ${{ inputs.relogio }}
+          EVENTO: ${{ github.event_name }}
+        run: |
+          if [ "$EVENTO" = "pull_request" ]; then MODO=reduzida
+          elif [ -n "$ENTRADA" ]; then MODO="$ENTRADA"
+          else MODO=completa; fi
+          MATRIZ=$(node .github/scripts/relogio-matriz.mjs "$MODO")
+          echo "matriz=$MATRIZ" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Relógios desta rodada (modo: \`$MODO\`)"
+            echo
+            echo "| relógio | instante em UTC (o que o libfaketime recebe) |"
+            echo "|---|---|"
+            echo "$MATRIZ" | jq -r '.include[] | "| \(.rotulo) | \(if .faketime == "" then "sem falsear" else .faketime end) |"'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  suite:
+    name: suíte com relógio «${{ matrix.rotulo }}»
+    needs: matriz
+    # No PR a ronda é INFORMATIVA: ela acha defeito de teste que não é do PR (7 testes caem na virada do ano, ver a issue de 09/12). Na ronda agendada
+    # continua valendo (falha → abre a issue). Tire a linha abaixo quando os testes forem consertados, se quiser que o PR passe a ser barrado.
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matriz.outputs.matriz) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      # tudo até a suíte roda com o relógio de VERDADE (instalar com data falsa quebra cache, certificado TLS e lockfile)
+      - name: Instalar dependências (só o backend, lockfile congelado)
+        run: pnpm install --frozen-lockfile --filter=agente-dt-backend
+
+      - name: Prisma Client
+        working-directory: backend
+        run: pnpm exec prisma generate
+
+      - name: Instalar o libfaketime
+        if: matrix.faketime != ''
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq faketime
+          faketime --version | head -1
+
+      - name: "Sanidade: o Date.now() do Node enxerga o relógio falso?"
+        if: matrix.faketime != ''
+        working-directory: backend
+        env:
+          INSTANTE: ${{ matrix.faketime }}
+          FAKETIME_DONT_FAKE_MONOTONIC: "1"
+        run: |
+          ESPERADO=$(date -u -d "$INSTANTE" +%s)
+          REAL=$(date -u +%s)
+          confere() { # $1 = quem mediu, $2 = o que ele leu (epoch, s)
+            DIF=$(( $2 > ESPERADO ? $2 - ESPERADO : ESPERADO - $2 ))
+            echo "$1: leu $2 (esperado $ESPERADO, diferença ${DIF}s; relógio real $REAL)"
+            if [ "$DIF" -gt 300 ]; then
+              echo "::error title=libfaketime NÃO pegou no $1::Esperava ~$INSTANTE UTC e o Date.now() leu outra hora. A ronda ficaria verde sem ter adiantado nada; o job falha de propósito. Alternativa: um --import que liga mock.timers lendo a data de uma variável de ambiente."
+              exit 1
+            fi
+          }
+          confere "node" "$(faketime -f "@$INSTANTE" node -p 'Math.floor(Date.now()/1000)')"
+          confere "tsx" "$(faketime -f "@$INSTANTE" pnpm exec tsx -p 'Math.floor(Date.now()/1000)')"
+          # e o monotônico NÃO pode ter andado junto (senão todo timeout dispara no ato)
+          MONO=$(faketime -f "@$INSTANTE" node -p 'Math.floor(performance.now())')
+          echo "performance.now() = ${MONO} ms (processo recém-aberto: tem de ser pequeno)"
+          [ "$MONO" -lt 600000 ] || { echo "::error title=Relógio monotônico falseado::performance.now() saiu do lugar; FAKETIME_DONT_FAKE_MONOTONIC não valeu."; exit 1; }
+
+      - name: Suíte inteira
+        id: suite
+        working-directory: backend
+        env:
+          INSTANTE: ${{ matrix.faketime }}
+          FAKETIME_DONT_FAKE_MONOTONIC: "1"
+        run: |
+          # NUNCA --test-force-exit (esconde teste que deixa timer ou conexão aberta). O JUnit é só para listar quem caiu.
+          mkdir -p "$RUNNER_TEMP/relogio"
+          JUNIT="$RUNNER_TEMP/relogio/junit.xml"
+          PREFIXO=()
+          : > "$RUNNER_TEMP/relogio/fora.lista"
+          if [ -n "$INSTANTE" ]; then
+            PREFIXO=(faketime -f "@$INSTANTE")
+            # os poucos arquivos que NÃO cabem num relógio falso por motivo técnico (.github/relogio-adiantado-fora.txt), declarados no resumo
+            sed 's/#.*//; s/[[:space:]]*$//' "$GITHUB_WORKSPACE/.github/relogio-adiantado-fora.txt" | grep . > "$RUNNER_TEMP/relogio/fora.lista" || true
+            {
+              echo "### Arquivos de teste que NÃO rodaram neste relógio (declarados em \`.github/relogio-adiantado-fora.txt\`)"
+              echo
+              grep . "$GITHUB_WORKSPACE/.github/relogio-adiantado-fora.txt" | grep -v '^#' | sed 's/^\([^ ]*\) *# */- `\1` — /'
+              echo
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          find src -name '*.test.ts' | sort | grep -vxFf "$RUNNER_TEMP/relogio/fora.lista" > "$RUNNER_TEMP/relogio/arquivos.lista" || true
+          echo "Arquivos de teste nesta rodada: $(wc -l < "$RUNNER_TEMP/relogio/arquivos.lista") (fora: $(wc -l < "$RUNNER_TEMP/relogio/fora.lista"))"
+          mapfile -t ARQUIVOS < "$RUNNER_TEMP/relogio/arquivos.lista"
+          "${PREFIXO[@]}" pnpm exec tsx --test --test-concurrency=4 \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination="$JUNIT" \
+            "${ARQUIVOS[@]}"
+
+      - name: Registrar o resultado (quem caiu)
+        if: always()
+        env:
+          RESULTADO: ${{ job.status }}
+          ROTULO: ${{ matrix.rotulo }}
+          NOME: ${{ matrix.nome }}
+          INSTANTE: ${{ matrix.faketime }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/relogio"
+          LISTA=$(node .github/scripts/relogio-falhas.mjs "$RUNNER_TEMP/relogio/junit.xml" "$RUNNER_TEMP/relogio/falhas.json" "$ROTULO")
+          # junta o resultado do job ao JSON, para a issue saber também dos relógios que caíram ANTES da suíte (ex.: sanidade)
+          jq --arg r "$RESULTADO" --arg n "$NOME" --arg i "${INSTANTE:-sem falsear}" '. + {resultado: $r, nome: $n, instante: $i}' \
+            "$RUNNER_TEMP/relogio/falhas.json" > "$RUNNER_TEMP/relogio/resultado-$NOME.json"
+          {
+            echo "## Relógio: $ROTULO — $RESULTADO"
+            echo
+            echo "Instante entregue ao libfaketime (UTC): \`${INSTANTE:-sem falsear}\`"
+            echo
+            if [ "$RESULTADO" != "success" ]; then
+              echo "Testes que caíram:"
+              echo
+              echo "$LISTA"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: relogio-${{ matrix.nome }}
+          path: ${{ runner.temp }}/relogio/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  issue:
+    name: abrir ou atualizar a issue
+    needs: [matriz, suite]
+    # só na ronda agendada, e só se alguma perna da matriz falhou; ou no ENSAIO manual (só leitura, não cria nada)
+    if: ${{ always() && ((github.event_name == 'schedule' && needs.suite.result == 'failure') || (github.event_name == 'workflow_dispatch' && inputs.ensaio_issue)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      # este job NÃO faz checkout (não precisa do código): sem isto o `gh` procura um repositório git no diretório e falha com «not a git repository»
+      GH_REPO: ${{ github.repository }}
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v4
+        # no ensaio pode não haver falha nenhuma (nem artefato); a montagem do texto já tolera pasta vazia
+        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        with:
+          pattern: relogio-*
+          path: resultados
+      - name: Montar o texto
+        run: |
+          {
+            echo "A ronda noturna do **relógio adiantado** (suíte do backend com a data mudada) falhou em ao menos um relógio."
+            echo
+            echo "- Rodada: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "- Data: $(date -u +'%d/%m/%Y %H:%M') UTC"
+            echo
+            for f in resultados/*/resultado-*.json; do
+              [ -e "$f" ] || continue
+              [ "$(jq -r .resultado "$f")" = "success" ] && continue
+              echo "### Relógio: $(jq -r .relogio "$f")  (instante UTC: \`$(jq -r .instante "$f")\`)"
+              echo
+              if [ "$(jq '.falhas | length' "$f")" = "0" ]; then
+                echo "Nenhum teste listado: a rodada caiu antes ou fora da suíte (instalação ou sanidade do libfaketime). Abra o log."
+              else
+                jq -r '.falhas[:40][] | "- `\(.arquivo)` — \(.titulo | gsub("\\s+"; " ") | .[:200])"' "$f"
+                MAIS=$(jq '.falhas | length - 40' "$f")
+                [ "$MAIS" -gt 0 ] && echo "- … e mais $MAIS"
+              fi
+              echo
+            done
+            echo "Como ler: se o teste tem um dia da semana ou uma data escritos à mão, é bomba de data (troque pela data calculada do relógio do teste)."
+            echo "Se não tem, é motivo técnico do relógio falso: registre aqui antes de qualquer exclusão. Esta issue é uma só; as próximas rodadas vermelhas viram comentário."
+          } > corpo.md
+      - name: Abrir ou comentar (uma issue só)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENSAIO: ${{ github.event_name == 'workflow_dispatch' && inputs.ensaio_issue }}
+        run: |
+          if [ "$ENSAIO" = "true" ]; then
+            # ENSAIO: só LEITURA. Prova que o `gh` funciona sem checkout (GH_REPO) e diz o que faria; nada é criado.
+            ABERTA=$(gh issue list --label relogio-adiantado --state open --limit 1 --json number --jq '.[0].number // empty')
+            if [ -n "$ABERTA" ]; then ACAO="comentaria na issue #$ABERTA"; else ACAO="abriria uma issue nova com a etiqueta relogio-adiantado"; fi
+            echo "ENSAIO: o job $ACAO (texto de $(wc -l < corpo.md) linhas). Nada foi criado."
+            echo "### Ensaio da issue: $ACAO. Nada foi criado." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # a etiqueta é criada se ainda não existir (idempotente); `gh issue create --label` falharia sem ela
+          gh label create relogio-adiantado --color B60205 --description "suíte do backend quebra com o relógio adiantado" 2>/dev/null || true
+          ABERTA=$(gh issue list --label relogio-adiantado --state open --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$ABERTA" ]; then
+            gh issue comment "$ABERTA" --body-file corpo.md
+            echo "Comentário na issue #$ABERTA" >> "$GITHUB_STEP_SUMMARY"
+          else
+            gh issue create --title "Relógio adiantado: a suíte do backend quebra com a data mudada" --label relogio-adiantado --body-file corpo.md
+          fi

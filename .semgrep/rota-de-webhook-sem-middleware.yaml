@@ -1,0 +1,21 @@
+rules:
+  - id: agente-rota-de-webhook-sem-middleware
+    languages: [typescript]
+    severity: WARNING
+    paths:
+      exclude:
+        - "*.test.ts"
+    patterns:
+      - pattern: $R.$M($PATH, $HANDLER)
+      - metavariable-regex:
+          metavariable: $M
+          regex: '^(post|put|patch|all)$'
+      - metavariable-regex:
+          metavariable: $PATH
+          regex: '(?i).*webhook.*'
+    message: >-
+      Rota de webhook registrada só com o handler, sem middleware. Um webhook sem autenticação aceita qualquer POST da internet. Confirme que o
+      handler confere a assinatura (HMAC com `timingSafeEqual`) ou o token ANTES de tocar em banco ou em outro serviço, e que há teste para o caso
+      «sem assinatura → 401». (A auditoria de 08/12 achou webhooks sem autenticação.) Se a checagem já está no handler, ignore com `// nosemgrep`.
+    metadata:
+      fato-da-casa: "a auditoria global de 08/12 achou webhooks sem autenticação"

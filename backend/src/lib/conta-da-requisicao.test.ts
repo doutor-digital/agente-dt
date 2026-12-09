@@ -10,6 +10,7 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 
 process.env.CHATWOOT_HISTORICO_ANTIGO = '1'; // nasce desligado em produção; a varredura de ataque precisa da rota ligada
+process.env.CHATWOOT_SECAO_PACIENTE_CONTAS = '1'; // idem: a rota da seção «Paciente» recusa com 404 antes do login quando a chave está vazia
 process.env.KOMMO_SUBDOMAIN ??= 'teste';
 process.env.KOMMO_ACCESS_TOKEN ??= 'token-de-teste-123';
 process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
@@ -109,7 +110,7 @@ function rotasPublicas(): Rota[] {
   }
   return l.filter((r) => r.caminho.startsWith('/public/'));
 }
-const COM_LOGIN = /^\/public\/(funil|robos|disparos|tarefas|relatorios|agente|assistente|aprendizados|testar-ia|historico)(\/|$)/;
+const COM_LOGIN = /^\/public\/(funil|robos|disparos|tarefas|relatorios|agente|assistente|aprendizados|testar-ia|historico|paciente)(\/|$)/;
 /** O resto das rotas públicas: autorizadas por código/segredo da unidade, token do widget ou HMAC — nenhuma usa o login do Chatwoot nem aceita `conta`. */
 const SEM_LOGIN = /^\/public\/(pausa|agente-kommo|central|evolution|chatwoot\/evento|widget|alta|ia|whatsapp)(\/|$)/;
 
