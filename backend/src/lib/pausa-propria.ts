@@ -45,10 +45,30 @@ export function registrarPausaPropria(
   }
 }
 
+/**
+ * A pausa deste turno nasceu de a IA NÃO TER RESPONDIDO (modelo fora do ar; chave `erro-passa-a-equipe`). Marca à parte da origem: a origem
+ * continua `handoff` (comum, a única que o handoff calado pode calar); esta só muda o TEXTO da nota que a equipe lê. Só a falha grava.
+ */
+const falhas = new Map<string, number>();
+export function registrarFalhaDaIa(conta: Conta, leadId: number | string | null | undefined, agora: number = Date.now()): void {
+  if (leadId === null || leadId === undefined || leadId === '') return;
+  falhas.set(chave(conta, leadId), agora);
+  if (falhas.size > 5_000) {
+    for (const [k, t] of falhas) if (agora - t > VALIDADE_MS) falhas.delete(k);
+  }
+}
+
+/** A pausa da própria Sofia neste turno foi por a IA não ter respondido (e não por decisão dela)? */
+export function pausaPorFalhaDaIaDesde(conta: Conta, leadId: number | string, desde: number): boolean {
+  const t = falhas.get(chave(conta, leadId));
+  return t !== undefined && t >= desde && handoffDaSofiaDesde(conta, leadId, desde);
+}
+
 /** A pausa não chegou ao Kommo: a marca sai, senão a resposta "atropelada" sai e o próximo turno responde de novo. */
 export function esquecerPausaPropria(conta: Conta, leadId: number | string | null | undefined): void {
   if (leadId === null || leadId === undefined || leadId === '') return;
   marcas.delete(chave(conta, leadId));
+  falhas.delete(chave(conta, leadId));
 }
 
 /** A própria Sofia pausou este cartão desde `desde` (início do turno)? */
@@ -66,6 +86,7 @@ export function handoffDaSofiaDesde(conta: Conta, leadId: number | string, desde
 /** Só para teste. */
 export function _limparPausasProprias(): void {
   marcas.clear();
+  falhas.clear();
 }
 
 /**

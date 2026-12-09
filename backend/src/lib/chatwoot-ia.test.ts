@@ -130,6 +130,8 @@ function portas(
   const publicas: Array<{ conversa: number; texto: string }> = [];
   const agendados: Array<{ fn: () => void; ms: number; cancelado: boolean }> = [];
   const sofias: Array<{ falas: Fala[]; modo: string }> = [];
+  /** o pedido inteiro de cada chamada à Sofia */
+  const pedidos: Array<Record<string, unknown>> = [];
   const kommo: string[] = [];
   const equipe: Array<{ conversa: number; motivo: string }> = [];
   /** conversas de que a etiqueta «Sofia atendendo» foi tirada / em que foi posta */
@@ -166,6 +168,7 @@ function portas(
     },
     sofia: async (_u, falas, pedido) => {
       sofias.push({ falas, modo: pedido.modo });
+      pedidos.push(pedido);
       return respostaPadrao(o.sofia);
     },
     agendar: (fn, ms) => {
@@ -182,10 +185,25 @@ function portas(
     },
     encerrarAtendimento: async (conversa) => void encerradas.push(conversa),
   };
-  return { p, notas, tentativasDeNota, publicas, agendados, sofias, kommo, equipe, encerradas, comecadas };
+  return { p, notas, tentativasDeNota, publicas, agendados, sofias, pedidos, kommo, equipe, encerradas, comecadas };
 }
 
 const M = { conversa: 12, caixa: 2, slug: 'doutor-hernia-parauapebas', audios: [] as string[] };
+
+test('a rodada entrega à Sofia a ÚLTIMA saída da clínica (de quem era e quando), para a trava do horário; sem saída datada, nada', async () => {
+  const sofia = { sender: { type: 'agent_bot', id: 9 }, created_at: 1_800_000_000 };
+  const a = portas({ mensagens: [msg(1, 'Tenho quinta, 10/12, às 8h ou às 15h.', sofia), msg(0, 'pode ser 8h')] });
+  await rodarSofia(M, a.p, novaMemoriaDaIa());
+  assert.deepEqual(a.pedidos[0]!.ultimaSaida, { deSofia: true, texto: 'Tenho quinta, 10/12, às 8h ou às 15h.', emMs: 1_800_000_000_000 });
+  // a equipe falou depois da Sofia: a última saída é da equipe
+  const b = portas({ mensagens: [msg(1, 'Tenho quinta, 10/12, às 8h.', sofia), msg(1, 'Oi, aqui é a Ana', { sender: { type: 'user', id: 5 }, created_at: 1_800_000_100 }), msg(0, 'pode ser 8h')] });
+  await rodarSofia(M, b.p, novaMemoriaDaIa());
+  assert.equal((b.pedidos[0]!.ultimaSaida as { deSofia: boolean }).deSofia, false);
+  // sem `created_at` (não dá para datar) ou sem saída nenhuma: o pedido nem traz o campo
+  const c = portas({ mensagens: [msg(0, 'oi, quanto custa?')] });
+  await rodarSofia(M, c.p, novaMemoriaDaIa());
+  assert.equal('ultimaSaida' in c.pedidos[0]!, false);
+});
 
 test('desligado: nada (nem transcrição, nem Sofia)', async () => {
   const { p, notas, agendados } = portas({ estado: 'desligado' });
