@@ -21,6 +21,7 @@ import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.
 import { createChatModel, invokeChatModel, LlmRecusaError } from '../services/openai.service.js';
 import { askedForName, capturaRigidaLigada, detectNameDisclosure, looksLikeName, titleCaseName, tituloJaTrazONome } from './name-capture.js';
 import { aplicarGuardrail } from './guardrail.js';
+import { ID_AUTOMACAO_SAUDACAO, registrarDaSaudacao, saudacaoNaDeclaracao, saudacaoSegueNoTexto } from './saudacao-pela-hora.js';
 import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
 import { analiseSecaDoConvenio, contarUmaVezPorTurnoDoConvenio, convenioNotaParecerSeco } from './convenio-nota-parecer.js';
 import { textoSemResposta } from './rajada.js';
@@ -2188,6 +2189,15 @@ export async function buildAgentGraph(
         }
       }
 
+      // Saudação pela hora (saudacao-pela-hora.ts): a troca do cumprimento já está em `guard.text` (só no ligado) e NÃO conta como texto do código (`guard.rewritten`),
+      // então o `validar` segue valendo neste turno. Aqui se acerta o histórico (`response.content`, que no rewritten já foi acertado acima) e a DECLARAÇÃO do `responder`:
+      // o `validar` só a confere se `mesmoTexto(declarada, texto que sai)` >= 0,85, e a troca de 2 palavras derrubaria isso em mensagem curta (perderia `passa-sem-pausar`).
+      // O rastro e o registro (`automacao_simulacoes`: só o par «de → para», a hora local e o código do motivo, nunca o texto) vêm depois da confirmação padronizada, que pode trocar tudo.
+      if (guard.saudacao?.trocou) {
+        if (!guard.rewritten) response.content = guard.text;
+        respostaEstruturada = saudacaoNaDeclaracao(respostaEstruturada, guard.saudacao);
+      }
+
       // Automação em SECO que teria agido no guardrail (hoje só a `convenio-nota-parecer`): um passo por decisão, só motivo e contagem (sem texto de paciente). A resposta já saiu como a da main.
       for (const d of guard.seco ?? []) {
         await recorder.step({
@@ -2201,6 +2211,7 @@ export async function buildAgentGraph(
       // aqui, se ele não copiou, a resposta é trocada por ela (ou, no turno de aviso urgente, a mensagem vai DEPOIS do aviso, sem apagá-lo). A decisão de haver modelo
       // foi da ferramenta (que leu o banco), não da `unit` em cache: sem mensagem registrada neste turno nada muda. Recados fixos do código (comprovante, mídia sem
       // leitura, candidato) não são trocados — e aí o cartão de chegada sai como sempre, porque a mensagem NÃO foi ao paciente.
+      let confirmacaoSubstituiuOTexto = false;
       const mensagemPadrao = mensagemPadronizadaDoTurno(recorder.traceId);
       if (mensagemPadrao && !respostaFixa && !candidatoNoTurno && response.content !== FALLBACK_LOOP_GUARDRAIL) {
         const saida = aplicarConfirmacaoNaSaida(guard.text, mensagemPadrao, passouPorSinal);
@@ -2215,9 +2226,31 @@ export async function buildAgentGraph(
             payload: { original: guard.text, final: saida.texto },
           });
           textoDoCodigo = true;
+          // «anexada» (turno de aviso urgente): o aviso do modelo FICA e a mensagem do molde vai depois, então a abertura (com a saudação trocada) chega ao paciente;
+          // só conta como «a confirmação tomou o lugar» quando a abertura trocada não está mais no texto que sai
+          confirmacaoSubstituiuOTexto = saida.como !== 'anexada' || !saudacaoSegueNoTexto(saida.texto, guard.saudacao);
           response.content = saida.texto;
           guard.text = saida.texto;
         }
+      }
+
+      // Rastro e registro da saudação pela hora, já sabendo se a resposta que sai ainda é a que foi (ou seria) trocada (o recado do loop do guardrail e a confirmação padronizada tomam o lugar dela).
+      // `motivo === 'trocada'` vale no seco também: lá a troca não acontece (`trocou` é falso), mas se o recado do loop ou a confirmação tomariam o texto, a decisão «trocaria» não vale e não é anotada.
+      // Em turno que o `validar` refaz, cada volta que passa por aqui anota a sua decisão (um registro por cartão: a última que ANOTOU vale); uma volta SEM cumprimento fora de hora
+      // não anota nada e, portanto, não apaga o que a volta anterior anotou (limite declarado no PR).
+      if (guard.saudacao) {
+        const sd = guard.saudacao;
+        const substituida = sd.motivo === 'trocada' && (response.content === FALLBACK_LOOP_GUARDRAIL || confirmacaoSubstituiuOTexto);
+        if (!substituida) registrarDaSaudacao(unit, Number(state.leadId || leadIdDaConversa || 0), sd);
+        await recorder.step({
+          kind: 'THINKING',
+          title: substituida
+            ? `🕐 Saudação ${sd.trocou ? 'trocada' : 'que seria trocada'} pela hora local, mas a resposta foi substituída depois (${sd.dito} → ${sd.certo}, ${sd.hora})`
+            : sd.trocou
+              ? `🕐 Saudação trocada pela hora local (${sd.dito} → ${sd.certo}, ${sd.hora})`
+              : `🕐 Saudação fora de hora, ${sd.estado === 'seco' ? 'só no papel' : 'deixada como está'} (${sd.dito}, ${sd.hora}: ${sd.motivo})`,
+          payload: { automacao: ID_AUTOMACAO_SAUDACAO, estado: sd.estado, dito: sd.dito, certo: sd.certo, hora: sd.hora, motivo: sd.motivo, trocou: sd.trocou && !substituida },
+        });
       }
 
       // Chave `emoji-da-unidade`: a unidade que proíbe emoji só manda os emojis que os textos dela trazem (o ✨ do roteiro fica, o 😊 do modelo sai). Por último, depois da confirmação
