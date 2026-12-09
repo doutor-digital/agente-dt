@@ -24,6 +24,7 @@ import {
 import { logger } from '../lib/logger.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { textoDe } from '../agent/nome-na-resposta.js';
+import { passoDaRespostaPronta, type TravaDaResposta } from '../lib/chatwoot-trava-horario.js';
 
 const SANDBOX_LEAD_ID = 999_000_001;
 
@@ -390,6 +391,11 @@ export async function rodarTesteDaSofia(
     /** Voltas de ferramenta antes de desistir (padrão 5). */
     maxVoltas?: number;
     /**
+     * Confere a resposta pronta antes de ela sair (a trava do horário do Chatwoot, `chatwoot-trava-horario.ts`): pode trocar o texto ou pôr no lugar uma chamada
+     * de ferramenta. Ausente (o padrão, e todo chamador que não é o Chatwoot): a resposta sai como veio.
+     */
+    travaDaResposta?: TravaDaResposta;
+    /**
      * O que o compositor do prompt usa para escolher o que entra (busca na base de conhecimento pela última fala, reforço de
      * "primeira resposta"), quando as `messages` não são a conversa de verdade (a assistente da atendente manda uma instrução fixa).
      */
@@ -534,12 +540,17 @@ operador revisar.`;
       });
 
       history.push(ai);
-      const toolCalls = ai.tool_calls ?? [];
+      let toolCalls = ai.tool_calls ?? [];
 
       if (toolCalls.length === 0) {
-        finalReply = textoDe(ai.content);
-        timeline.push({ kind: 'assistant_message', ts: Date.now(), content: finalReply });
-        break;
+        // a trava de quem chamou (o Chatwoot liga a do horário, por unidade): sem ela a resposta sai como sempre; com ela pode virar uma chamada de ferramenta
+        const passo = passoDaRespostaPronta(opts.travaDaResposta, history, textoDe(ai.content), MAX_ITERS - 1 - i);
+        if ('texto' in passo) {
+          finalReply = passo.texto;
+          timeline.push({ kind: 'assistant_message', ts: Date.now(), content: finalReply });
+          break;
+        }
+        toolCalls = passo.chamadas;
       }
 
       for (const tc of toolCalls) {

@@ -546,6 +546,37 @@ test('o modelo que falha devolve null (nada é enviado por quem chama)', async (
   assert.equal(r, null);
 });
 
+test('trava do horário: DESLIGADA o laço não recebe o gancho (o resultado é o de sempre); ligada recebe; a continuação do «um cérebro» nunca recebe', async () => {
+  const pedido = (extra: { unit?: Unit; continuacao?: string } = {}) => ({ unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), chat: chatFalso().chat, ...extra });
+  const captura = () => {
+    const vistas: Array<Record<string, unknown>> = [];
+    const rodarTeste = (async (_u: Unit, _f: unknown, opts: Record<string, unknown>) => {
+      vistas.push(opts);
+      return { ok: true as const, reply: 'Oi! Me conta o que você sente?', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
+    }) as never;
+    return { vistas, rodarTeste };
+  };
+  const semChave = captura();
+  const rSem = await rodarSofiaDoChatwoot(pedido(), { rodarTeste: semChave.rodarTeste });
+  const desligada = captura();
+  const rDes = await rodarSofiaDoChatwoot(pedido(), { rodarTeste: desligada.rodarTeste, travaHorario: 'desligado' });
+  assert.equal('travaDaResposta' in semChave.vistas[0], false, 'sem chave nenhuma: sem gancho');
+  assert.equal('travaDaResposta' in desligada.vistas[0], false, 'desligada: sem gancho');
+  assert.deepEqual(Object.keys(desligada.vistas[0]).sort(), ['ferramentas', 'maxVoltas', 'preambulo'], 'as opções do laço são exatamente as de antes');
+  assert.deepEqual(rDes, rSem);
+  for (const estado of ['seco', 'ligado'] as const) {
+    const c = captura();
+    await rodarSofiaDoChatwoot(pedido(), { rodarTeste: c.rodarTeste, travaHorario: estado });
+    assert.equal(typeof c.vistas[0].travaDaResposta, 'function', `${estado}: o laço recebe o gancho`);
+  }
+  const cont = captura();
+  await rodarSofiaDoChatwoot(pedido({ continuacao: 'lembre a consulta' }), { rodarTeste: cont.rodarTeste, travaHorario: 'ligado' });
+  assert.equal('travaDaResposta' in cont.vistas[0], false, 'a continuação do portão não passa pela trava');
+  const fora = captura();
+  await rodarSofiaDoChatwoot(pedido({ unit: unidade({ spineEnabled: false }) }), { rodarTeste: fora.rodarTeste, travaHorario: 'ligado' });
+  assert.equal('travaDaResposta' in fora.vistas[0], false, 'sem agenda conectada: sem gancho');
+});
+
 test('baixa do sinal de conversa do Chatwoot: pago = etiqueta «pagou-antecipado» + nota; vencido = só a nota; nunca mexe em atributo', async () => {
   const feito: string[] = [];
   const deps = { etiqueta: async (c: number, e: string) => void feito.push(`etiqueta ${c} ${e}`), nota: async (c: number, t: string) => void feito.push(`nota ${c} ${t}`) };

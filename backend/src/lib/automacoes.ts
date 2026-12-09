@@ -2000,6 +2000,22 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-um-cerebro.ts',
     soNasUnidades: ['doutor-hernia-parauapebas'],
   },
+  // ── TRAVA DO HORÁRIO NA SOFIA DO CRM (piloto Parauapebas) ───────────────────────────────────
+  {
+    id: 'chatwoot-trava-horario',
+    chave: 'CHATWOOT_TRAVA_HORARIO_SLUGS',
+    nome: 'Trava do horário na Sofia do CRM (horário que passou, sem consultar a agenda, «manhã ou tarde?»)',
+    oQueFaz:
+      'A mesma conferência que a Sofia do Kommo já faz sobre a resposta pronta, agora na do CRM: horário que já passou, horário oferecido sem ter consultado a agenda neste turno e «manhã ou tarde?» no lugar de dois horários. Ligada, a Sofia consulta a agenda de novo (uma vez) e escreve com a agenda de agora; horário que passou, ou o «manhã ou tarde?» depois de a agenda já ter sido consultada, saem da resposta e dão lugar aos dois horários da agenda.',
+    pegadinha:
+      'NASCE DESLIGADA e SÓ EXISTE NA PARAUAPEBAS (as outras mostram «fora»). «Só no papel»: a resposta sai como sempre e a tela anota uma linha por turno em que a trava agiria (motivo, horários citados, se houve consulta à agenda no turno). Ligada, pode custar UMA chamada a mais ao modelo e à agenda em alguns turnos. Diferença do Kommo: o CRM só guarda as consultas à agenda do turno em curso, então «sem consulta» também pega o horário repetido minutos depois de uma consulta feita em turno anterior (o Kommo deixaria passar) e «consulta vencida» não existe aqui. Não vale para as mensagens que o portão «um cérebro» pede à Sofia, nem com a Sofia desligada.',
+    risco: 'comportamento',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-trava-horario.ts',
+    soNasUnidades: ['doutor-hernia-parauapebas'],
+  },
   // ── SINAIS DE ERRO E REVISÃO DIÁRIA (piloto Parauapebas) ────────────────────────────────────
   {
     id: 'chatwoot-sinais-de-erro',

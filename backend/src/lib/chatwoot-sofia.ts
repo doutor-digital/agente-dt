@@ -66,6 +66,7 @@ import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { registrarSimulacao } from './so-no-papel.js';
 import { fusoDaUnidade } from './fuso.js';
 import { ID_PRECO_UNICO, textoDosValores, valoresForaDaConfiguracao } from './chatwoot-preco-unico.js';
+import { criarTravaDoHorario, estadoDaTravaDoHorario } from './chatwoot-trava-horario.js';
 import type { SandboxAction, rodarTesteDaSofia } from '../controllers/playground.controller.js';
 
 export type { ConversaLida, PortaDoChatwoot };
@@ -695,6 +696,8 @@ export interface DepsDaRodada {
   resgate?: Estado;
   /** só o teste: onde o «só no papel» anota */
   simular?: typeof registrarSimulacao;
+  /** só o teste: a chave `chatwoot-trava-horario` desta unidade (ausente = pergunta ao catálogo) */
+  travaHorario?: Estado;
 }
 
 export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada): Promise<ResultadoDaSofia | null> {
@@ -710,7 +713,18 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
   if (valendo && p.modo === 'ligado' && texto(p.lida.attrs[MARCA_DO_RESGATE]) === 'sim' && texto(p.lida.attrs.etapa) !== ETAPA_RESGATE) {
     await p.chat.gravarAtributos(p.conversa, { [MARCA_DO_RESGATE]: 'nao' }).catch((err: unknown) => logger.warn({ err: String(err), conversa: p.conversa }, 'chatwoot-sofia: não consegui limpar a marca velha do resgate'));
   }
+  // TRAVA DO HORÁRIO (chatwoot-trava-horario.ts): a mesma `travaDoHorario` do Kommo sobre a resposta pronta. Desligada (o padrão) = null: o laço nem recebe o gancho.
+  // A continuação pedida pelo portão do «um cérebro» não é fala do paciente e já passa pela conferência de texto dele: fora daqui.
+  const trava = criarTravaDoHorario({
+    unit: p.unit,
+    conversa: p.conversa,
+    falas: p.falas,
+    estado: p.continuacao ? 'desligado' : (deps.travaHorario ?? estadoDaTravaDoHorario(p.unit.slug)),
+    agora: deps.agora ?? p.agora,
+    simular: deps.simular,
+  });
   const r = await deps.rodarTeste(p.unit, p.falas, {
+    ...(trava ? { travaDaResposta: trava } : {}),
     ferramentas: ({ onCall }) =>
       montarFerramentas({
         unit: p.unit,
