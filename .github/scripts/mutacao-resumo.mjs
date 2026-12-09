@@ -9,6 +9,15 @@ import { fileURLToPath } from 'node:url';
 const MORTOS = new Set(['Killed', 'Timeout']);
 const VIVOS = new Set(['Survived', 'NoCoverage']);
 
+// o trecho original que o mutante trocou: o relatório traz o `source` do arquivo e a posição (linha/coluna 1-based) do trecho
+function trechoOriginal(fonte, loc) {
+  if (!fonte || !loc?.start || !loc?.end) return '';
+  const linhas = fonte.split('\n');
+  const { start, end } = loc;
+  if (start.line === end.line) return (linhas[start.line - 1] ?? '').slice(start.column - 1, end.column - 1);
+  return `${(linhas[start.line - 1] ?? '').slice(start.column - 1)} …`;
+}
+
 export function resumir(relatorio) {
   const contagem = {};
   const sobreviventes = [];
@@ -20,7 +29,8 @@ export function resumir(relatorio) {
           arquivo,
           linha: m.location?.start?.line ?? 0,
           mutador: m.mutatorName,
-          trocado: String(m.replacement ?? '').replace(/\s+/g, ' ').slice(0, 140),
+          original: trechoOriginal(dados.source, m.location).replace(/\s+/g, ' ').slice(0, 100),
+          trocado: String(m.replacement ?? '').replace(/\s+/g, ' ').slice(0, 100),
           status: m.status,
         });
       }
@@ -44,11 +54,12 @@ export function emMarkdown(nome, r, limite = 80) {
     '',
   ];
   if (r.sobreviventes.length) {
-    linhas.push('Mutantes que SOBREVIVERAM (nenhum teste caiu quando o código foi trocado assim):', '', '| arquivo:linha | mutador | virou | status |', '|---|---|---|---|');
+    linhas.push('Mutantes que SOBREVIVERAM (nenhum teste caiu quando o código foi trocado assim):', '', '| arquivo:linha | mutador | era | virou | status |', '|---|---|---|---|---|');
     for (const s of r.sobreviventes.slice(0, limite)) {
-      linhas.push(`| \`${s.arquivo}:${s.linha}\` | ${s.mutador} | \`${s.trocado.replace(/\|/g, '\\|').replace(/`/g, "'")}\` | ${s.status} |`);
+      const cel = (t) => (t ? `\`${t.replace(/\|/g, '\\|').replace(/`/g, "'")}\`` : '—');
+      linhas.push(`| \`${s.arquivo}:${s.linha}\` | ${s.mutador} | ${cel(s.original)} | ${cel(s.trocado)} | ${s.status} |`);
     }
-    if (r.sobreviventes.length > limite) linhas.push(`| … | | mais ${r.sobreviventes.length - limite} no JSON do artefato | |`);
+    if (r.sobreviventes.length > limite) linhas.push(`| … | | | mais ${r.sobreviventes.length - limite} no JSON do artefato | |`);
   }
   return linhas.join('\n') + '\n';
 }

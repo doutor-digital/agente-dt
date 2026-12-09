@@ -30,6 +30,13 @@ test('sobreviventes ordenados por arquivo e linha, com o que foi trocado', () =>
   assert.equal(r.sobreviventes[1].trocado, 'a !== "desligado"');
 });
 
+test('mostra o trecho original a partir do source e da posição', () => {
+  const rel = { files: { 'a.ts': { source: 'const a = 1;\nif (x === "ligado") {}\n', mutants: [{ status: 'Survived', mutatorName: 'EqualityOperator', replacement: 'x !== "ligado"', location: { start: { line: 2, column: 5 }, end: { line: 2, column: 19 } } }] } } };
+  const r = resumir(rel);
+  assert.equal(r.sobreviventes[0].original, 'x === "ligado"');
+  assert.match(emMarkdown('m', r), /`x === "ligado"` \| `x !== "ligado"`/);
+});
+
 test('relatório vazio não divide por zero', () => {
   const r = resumir({ files: {} });
   assert.equal(r.nota, null);
