@@ -14,7 +14,7 @@
  */
 import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
 import { UNIDADES_SEM_TRAVA_DE_REEMBOLSO } from '../lib/automacoes.js';
-import { horariosOferecidos } from './horario-oferecido.js';
+import { diaSeguinte, horariosOferecidos } from './horario-oferecido.js';
 import type { Fala } from './repeticao.js';
 
 export const ID_EXPLICAR_CONSULTA = 'explicar-consulta-ao-marcar';
@@ -32,20 +32,56 @@ const ROTULO = /(?:^|\n)[ \t]*(?:[-*#]+\s*)?COMO\s+[ÉE]\s+A\s+CONSULTA\s*(?::|(
  * Uma linha assim nunca é o texto da consulta (sênior, 08/12: «Formas de pagamento: Pix, cartão…» voltava como se fosse a explicação).
  */
 const ROTULO_EM_MAIUSCULAS = /^[ \t]*(?:[-*#]+\s*)?[A-ZÀ-Ý][A-ZÀ-Ý0-9 /()-]{5,}:/;
+/** Os rótulos conhecidos da ficha (o que NÃO é a explicação da consulta): pagamento, valor, sinal, horário, endereço, convênio… */
+const NOMES_DE_ROTULO = String.raw`(?:pagamentos?|valor(?:es)?|pre[çc]os?|investimento|custos?|taxas?|parcelamento|descontos?|cobran[çc]a|mensalidade|reembolso|pol[íi]tica|regras?|sinal|pix|hor[áa]rios?|endere[çc]o|localiza[çc][ãa]o|conv[êe]nios?|cancelamento|remarca[çc][ãa]o|observa[çc][õo]es?|obs|aten[çc][ãa]o|contato|tratamento|diferencial|jornada|especialistas?|atendimento|produtos?|garantia|documentos?)`;
 /** Com só a inicial maiúscula, só os rótulos conhecidos da ficha («Formas de pagamento:», «Valores e sinal:»): «A avaliação dura 1 hora:» é o próprio texto da consulta, não um rótulo. */
-const ROTULO_CONHECIDO = new RegExp(
-  String.raw`^[ \t]*(?:[-*#]+\s*)?(?:\p{L}[\p{L}\p{N}/()'’-]*[ \t]+){0,4}(?:pagamentos?|valor(?:es)?|pre[çc]os?|sinal|pix|hor[áa]rios?|endere[çc]o|localiza[çc][ãa]o|conv[êe]nios?|cancelamento|remarca[çc][ãa]o|observa[çc][õo]es?|obs|aten[çc][ãa]o|contato|tratamento|diferencial|jornada|especialistas?|atendimento|produtos?|garantia|documentos?)[ \t]*:(?:[ \t]|$)`,
-  'iu',
-);
+const ROTULO_CONHECIDO = new RegExp(String.raw`^[ \t]*(?:[-*#]+\s*)?(?:\p{L}[\p{L}\p{N}/()'’-]*[ \t]+){0,4}${NOMES_DE_ROTULO}[ \t]*:(?:[ \t]|$)`, 'iu');
+/**
+ * O MESMO rótulo, mas no MEIO da linha («…exame físico; FORMAS DE PAGAMENTO: Pix…», «…plano. Valores e sinal: R$ 50», «… — Pagamento: Pix»): começa depois de ponto, «;», «|» ou travessão.
+ * Quando o texto da unidade traz o pagamento na mesma linha, ele sai do texto da consulta (sênior, 09/12).
+ */
+const ROTULO_NO_MEIO_CAIXA_ALTA = /(?<=^|[\s;|])[A-ZÀ-Ý][A-ZÀ-Ý0-9 /()-]{5,}:/;
+const ROTULO_NO_MEIO_CONHECIDO = new RegExp(String.raw`(?<=[.;!|–—]\s*|\s[-–—]\s)(?:\p{L}[\p{L}\p{N}/()'’-]*[ \t]+){0,4}${NOMES_DE_ROTULO}[ \t]*:(?:[ \t]|$)`, 'iu');
+/** Frase de pagamento: dinheiro, Pix, cartão, sinal, parcela. Uma frase assim nunca é «como é a consulta» (sênior, 09/12: «Pagamento só no Pix…» sem dois-pontos voltava junto). */
+const FALA_DE_PAGAMENTO = /R\$|\bpix\b|\bcart[ãa]o\b|\bsinal\b|\bparcel|\bboleto\b|\bdinheiro\b/i;
+
+/** Corta no PRÓXIMO rótulo da mesma linha. */
+function cortarNoProximoRotulo(texto: string): string {
+  const cortes = [ROTULO_NO_MEIO_CAIXA_ALTA, ROTULO_NO_MEIO_CONHECIDO].map((r) => r.exec(texto)?.index).filter((i): i is number => i !== undefined && i > 0);
+  return cortes.length > 0 ? texto.slice(0, Math.min(...cortes)).replace(/[\s;|–—-]+$/, '') : texto;
+}
+/**
+ * O texto até a primeira frase que fala de pagamento (essa e as seguintes ficam de fora). Quando a regra não tem certeza, ERRA PARA CORTAR: este texto vai para o prompt como «a explicação da
+ * consulta», e pagamento que entra nele é pior do que uma explicação mais curta (que, abaixo de 60 caracteres, vira «não há texto»).
+ */
+function ateOPagamento(texto: string): string {
+  const saida: string[] = [];
+  for (const linha of texto.split('\n')) {
+    const mantidas: string[] = [];
+    let parou = false;
+    for (const frase of linha.split(/(?<=[.!?;])\s+/)) {
+      if (FALA_DE_PAGAMENTO.test(frase)) {
+        parou = true;
+        break;
+      }
+      mantidas.push(frase);
+    }
+    if (mantidas.length > 0) saida.push(mantidas.join(' '));
+    if (parou) break;
+  }
+  return saida.join('\n');
+}
 const OUTRO_ROTULO = { test: (linha: string): boolean => ROTULO_EM_MAIUSCULAS.test(linha) || ROTULO_CONHECIDO.test(linha) };
 /** O resto do rótulo é instrução para a IA («quando o paciente perguntar… responda/explique que…»), não a explicação. */
 const VERBO_DE_INSTRUCAO = String.raw`(?:responda|explique|diga|fale|informe|conte|descreva|mencione|oriente)`;
+/** Depois da vírgula, o verbo só é instrução quando vem o que mandar dizer («, explique que…», «, responda…»): «…dura 1 hora, fale à vontade sobre a sua dor» é o próprio texto. */
 const INSTRUCAO = new RegExp(
-  String.raw`\b(?:quando|se)\s+o\s+paciente|^\s*${VERBO_DE_INSTRUCAO}\b|,\s*${VERBO_DE_INSTRUCAO}\b|\busar?\s+(?:este|esse)\s+texto|\bcom\s+este\s+texto\b`,
+  String.raw`\b(?:quando|se)\s+o\s+paciente|\bresponda\b|^\s*${VERBO_DE_INSTRUCAO}\b|,\s*${VERBO_DE_INSTRUCAO}\s+(?:ao\s+paciente\b|que\b|o\s+seguinte|assim\b|isto\b|isso\b|com\s+(?:este|esse|calma)\b)|\busar?\s+(?:este|esse)\s+texto|\bcom\s+este\s+texto\b`,
   'i',
 );
-/** O que a instrução manda dizer, quando ela mesma traz o conteúdo na linha: «…explique que a avaliação dura 1 hora, com exame físico…». */
+/** O que a instrução manda dizer, quando ela mesma traz o conteúdo na linha: «…explique que a avaliação dura 1 hora, com exame físico…» (até o próximo rótulo da MESMA linha) ou «responda: a avaliação dura…». */
 const CONTEUDO_DA_INSTRUCAO = /\b(?:responda|explique|diga|fale|informe|conte|descreva|mencione|oriente)\s+(?:ao\s+paciente\s+)?que\s+([^\n]+)/i;
+const CONTEUDO_APOS_DOIS_PONTOS = /\b(?:responda|explique|diga|fale|informe|conte|descreva|mencione|oriente)\b[^:\n]{0,60}:\s*([^\n]+)/i;
 
 /** Aspas de abrir/fechar que cercam o texto na ficha. */
 const ASPAS = /^[\s"“”']+|[\s"“”']+$/g;
@@ -71,13 +107,15 @@ export function textoDaConsultaDaUnidade(unit: { [K in 'systemPrompt' | 'sourceP
           continue;
         }
         if (OUTRO_ROTULO.test(linha)) break;
-        linhas.push(linha.trimEnd());
+        const ate = cortarNoProximoRotulo(linha.trimEnd());
+        linhas.push(ate);
+        if (ate.length < linha.trimEnd().length) break; // o próximo rótulo começou no meio desta linha: o texto acabou aqui
       }
       return linhas.join('\n');
     };
     const entreAspas = mesmaLinha ? /[«"“]([^»"”]{40,})[»"”]/.exec(mesmaLinha)?.[1] : undefined;
     if (mesmaLinha && !INSTRUCAO.test(mesmaLinha)) {
-      corpo = mesmaLinha;
+      corpo = cortarNoProximoRotulo(mesmaLinha);
     } else if (entreAspas) {
       corpo = entreAspas; // «quando o paciente perguntar, responda: «A consulta é…»»: o texto é o que está entre aspas
     } else if (!mesmaLinha) {
@@ -85,11 +123,11 @@ export function textoDaConsultaDaUnidade(unit: { [K in 'systemPrompt' | 'sourceP
     } else {
       // A instrução ficou na linha do rótulo e não há aspas. O texto é (a) o que a própria instrução manda dizer («explique que …»), ou (b) as linhas de baixo SE a linha termina em
       // dois-pontos («responda com este texto:»). Fora disso não há texto: nunca pegar a linha seguinte só porque ela veio depois (era o «Formas de pagamento: …»).
-      const conteudo = CONTEUDO_DA_INSTRUCAO.exec(mesmaLinha)?.[1]?.trim() ?? '';
+      const conteudo = cortarNoProximoRotulo(CONTEUDO_DA_INSTRUCAO.exec(mesmaLinha)?.[1]?.trim() ?? CONTEUDO_APOS_DOIS_PONTOS.exec(mesmaLinha)?.[1]?.trim() ?? '');
       if (/:\s*$/.test(mesmaLinha)) corpo = linhasDeBaixo(); // «…responda com este texto:» / «…funciona assim:»: o texto vem embaixo, não é o resto da instrução
       else if (conteudo.length >= 60) corpo = conteudo;
     }
-    const limpo = corpo.replace(ASPAS, '').slice(0, 1500).trim();
+    const limpo = ateOPagamento(corpo.replace(ASPAS, '')).replace(ASPAS, '').slice(0, 1500).trim();
     if (limpo.length >= 60) return limpo;
   }
   return null;
@@ -176,46 +214,72 @@ export function pacienteAceitouHorario(historico: ReadonlyArray<Fala>, agoraLoca
   if (pergunta && !PERGUNTA_DO_HORARIO.test(pergunta)) return false; // «…Você tem convênio?» → «sim» é resposta a OUTRA pergunta
   const fala = historico.slice(ini, fim + 1).map((f) => f.texto).join(' ').trim();
   if (!fala || fala.length > 60 || fala.includes('?')) return false;
-  const horas = new Set(ofertados.flatMap((o) => [String(Number(o.hora.slice(0, 2))), o.hora.slice(3, 5)]));
-  const horasCheias = new Set(ofertados.map((o) => String(Number(o.hora.slice(0, 2)))));
   // Dois ou mais horários DISTINTOS na oferta («09h ou 10h», «terça ou quinta», botões «10h | 16h» ou «Terça | Quinta»): «ok», «sim», «beleza», «ok obrigada» não dizem QUAL. Aí só vale fala
-  // que ESCOLHE UMA opção: a hora, «primeiro/segundo/último», o dia ou o turno que a oferta citou (sênior, 08/12). O mesmo horário citado duas vezes (frase e botão) é UM horário.
-  const distintos = new Set(ofertados.map((o) => `${o.data}T${o.hora}`));
+  // que ESCOLHE UMA opção. O mesmo horário citado duas vezes (frase e botão) é UM horário.
+  //
+  // REGRA DO ERRO (isto AUTORIZA algo: «o paciente escolheu um horário»): na dúvida, NÃO é aceite. Uma hora, um dia ou um turno só ESCOLHE se, aplicado às opções ofertadas, sobrar UMA
+  // (sênior, 09/12: «quarta» e «de manhã» a «quarta-feira, 04/11, às 09h ou às 10h» não separam as duas opções; «à tarde» a «14h ou 16h» também não).
+  const opcoes = [...new Map(ofertados.map((o) => [`${o.data}T${o.hora}`, o])).values()];
+  type Opcao = (typeof opcoes)[number];
   const opcoesDeBotao = new Set(
     (/\[\[\s*botoes\s*:([^\]]*)\]\]/i.exec(oferta.texto)?.[1] ?? '')
       .split('|')
       .map((o) => semAcento(o).trim())
-      .filter((o) => o && !/^(?:sim|nao|ok)(?![a-z])/.test(o)),
+      .filter((o) => o && !/^(?:sim|nao|ok|confirm|outr[oa]|remarc|cancel|mudar|trocar|depois|talvez)(?![a-z])/.test(o)),
   );
-  const variosHorarios = distintos.size >= 2 || opcoesDeBotao.size >= 2;
-  const palavras = palavrasDe(fala.replace(/(\d{1,2})\s*(?::|h)\s*(\d{2})?/gi, ' $1 h $2 '));
-  if (palavras.length === 0) return false;
+  const variosHorarios = opcoes.length >= 2 || opcoesDeBotao.size >= 2;
+  // as horas da fala: «10h15» é UMA hora com minuto (nunca «10» e «15» soltos, que «10h15 ou 15h» leria como as duas opções); o número solto («às 9», «10 por favor») é a hora ou o minuto
+  const horasCitadas: Array<{ h: number; m: string | null; solta: boolean }> = [];
+  const semHoras = fala.replace(/(?<![\d/:.])(\d{1,2})\s*(?::|h)\s*(\d{2})?(?!\d)/gi, (_t, h: string, m: string | undefined) => {
+    horasCitadas.push({ h: Number(h), m: m ?? null, solta: false });
+    return ' ';
+  });
+  const palavras = palavrasDe(semHoras);
+  if (palavras.length === 0 && horasCitadas.length === 0) return false;
   // a saudação da oferta («Boa tarde!») não é um turno oferecido; o turno vale pela hora dos horários (manhã < 12h, tarde ≥ 12h)
   const textoDaOferta = palavrasDe(oferta.texto.replace(/\b(?:bom\s+dia|boa\s+tarde|boa\s+noite)\b/gi, ' '));
-  const turnoDaOferta = (w: string): boolean =>
-    ofertados.length > 0 ? ofertados.some((o) => (w === 'manha' ? Number(o.hora.slice(0, 2)) < 12 : Number(o.hora.slice(0, 2)) >= 12)) : textoDaOferta.includes(w);
+  const horaCheia = (o: Opcao): number => Number(o.hora.slice(0, 2));
+  const turnoDaOferta = (w: string): boolean => (ofertados.length > 0 ? ofertados.some((o) => (w === 'manha' ? Number(o.hora.slice(0, 2)) < 12 : Number(o.hora.slice(0, 2)) >= 12)) : textoDaOferta.includes(w));
+  const hoje = agoraLocal.slice(0, 10);
+  const amanha = diaSeguinte(agoraLocal);
+  const diaDaSemana = (data: string | null): string | null => (data ? (['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'][new Date(`${data}T12:00:00Z`).getUTCDay()] ?? null) : null);
+  let candidatas: Opcao[] = opcoes;
+  /** Aplica o filtro às opções que sobram; false = nenhuma sobrou (a fala cita o que a oferta não tem: outra proposta). */
+  const afunilar = (f: (o: Opcao) => boolean): boolean => {
+    candidatas = candidatas.filter(f);
+    return candidatas.length > 0;
+  };
   let decide = false;
-  let escolhe = false;
-  const horasEscolhidas = new Set<string>();
+  let pelaPosicao = false;
+  let separou = false;
   const diasOuTurnos = new Set<string>();
   for (const w of palavras) {
-    if (/^\d+$/.test(w)) {
-      if (!horas.has(String(Number(w))) && !horas.has(w)) return false; // número que não é um dos horários oferecidos: outra proposta
+    if (/^\d+$/.test(w)) horasCitadas.push({ h: Number(w), m: null, solta: true });
+    else if (DECIDE.has(w)) {
       decide = true;
-      escolhe = true;
-      if (horasCheias.has(String(Number(w)))) horasEscolhidas.add(String(Number(w)));
-    } else if (DECIDE.has(w)) {
-      decide = true;
-      if (ESCOLHE_PELA_POSICAO.has(w)) escolhe = true;
+      if (ESCOLHE_PELA_POSICAO.has(w)) pelaPosicao = true;
     } else if (DA_OFERTA.has(w)) {
-      if (w === 'manha' || w === 'tarde' ? !turnoDaOferta(w) : !textoDaOferta.includes(w)) return false;
-      escolhe = true;
+      if (w === 'manha' || w === 'tarde' ? !turnoDaOferta(w) : !textoDaOferta.includes(w)) return false; // dia ou turno que a oferta não citou: outra proposta
       diasOuTurnos.add(w);
+      if (opcoes.length === 0) continue; // oferta só de botões sem hora («Terça | Quinta»): decide-se abaixo
+      if (w === 'manha' || w === 'tarde') separou = afunilar((o) => (w === 'manha' ? horaCheia(o) < 12 : horaCheia(o) >= 12)) || false;
+      else if (opcoes.every((o) => o.data !== null)) separou = afunilar((o) => (w === 'hoje' ? o.data === hoje : w === 'amanha' ? o.data === amanha : diaDaSemana(o.data) === w));
+      // oferta sem a data de alguma opção: o dia não pode separar nada (e, sem separar, não escolhe)
+      if (candidatas.length === 0) return false;
     } else if (!NEUTRAS.has(w)) return false;
   }
-  // «9 e 10», «terça e quinta»: citou mais de uma opção, ainda não escolheu
-  if (variosHorarios && (horasEscolhidas.size > 1 || diasOuTurnos.size > 1)) return false;
-  return variosHorarios ? escolhe : decide; // com várias opções, só a fala que ESCOLHE vale (a hora, a posição, o dia ou o turno da oferta)
+  for (const c of horasCitadas) {
+    decide = true;
+    const porHora = (o: Opcao): boolean => horaCheia(o) === c.h && (c.m === null || o.hora.slice(3, 5) === c.m);
+    // o número solto também pode ser o minuto («às 30» a «9h30 ou 10h»); hora ou minuto que nenhuma opção tem é OUTRA proposta
+    const ehHora = candidatas.some(porHora);
+    if (!afunilar((o) => (ehHora ? porHora(o) : c.solta && o.hora.slice(3, 5) === String(c.h).padStart(2, '0')))) return false;
+    separou = true;
+  }
+  if (!variosHorarios) return decide; // UMA opção só: «sim», «ok», «pode ser» valem (não há o que escolher)
+  if (pelaPosicao) return true; // «o primeiro», «o último»
+  if (opcoes.length >= 2) return separou && candidatas.length === 1; // com várias opções, só vale o que deixa UMA
+  return diasOuTurnos.size === 1 && horasCitadas.length === 0; // botões sem hora («Terça | Quinta»): o nome de UMA
 }
 
 /** Algum turno ANTERIOR do paciente (não o de agora) já foi um aceite de horário? Então o bloco já entrou naquele turno e a explicação já teve a vez dela. */

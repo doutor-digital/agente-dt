@@ -4,6 +4,7 @@ import type { Unit } from '@prisma/client';
 import { composeSystemPromptParts } from './prompt-composer.js';
 import { avisoDeExplicarConsulta, conversaJaExplicouAConsulta, explicarConsultaLigado, pacienteAceitouHorario, promptTemExplicarConsulta, textoDaConsultaDaUnidade } from './explicar-consulta.js';
 import type { Fala } from './repeticao.js';
+import { ACEITE, AGORA_LOCAL as AGORA_DA_TABELA, FICHAS } from './explicar-consulta.casos.js';
 import { AUTOMACOES, verificarCatalogo } from '../lib/automacoes.js';
 import { _esquecerOBancoParaTeste } from '../lib/automacoes-estado.js';
 
@@ -297,7 +298,8 @@ test('«9 e 10» (duas opções) e «Boa tarde» da saudação não escolhem; o 
   assert.equal(aceita(OFERTA, 'as 9'), true);
   const saudacao = 'Boa tarde! Tenho quarta-feira, 04/11, às 09h ou às 10h. Qual fica melhor pra você?';
   assert.equal(aceita(saudacao, 'à tarde'), false, 'a oferta é toda de manhã');
-  assert.equal(aceita(saudacao, 'de manhã'), true);
+  assert.equal(aceita(saudacao, 'de manhã'), false, 'as DUAS opções são de manhã: o turno não separa nenhuma (sênior, 09/12)');
+  assert.equal(aceita(saudacao, 'às 10'), true);
   assert.equal(aceita('Tenho terça-feira, 03/11, às 10h ou quinta-feira, 05/11, às 16h. Qual fica melhor pra você?', 'terça e quinta'), false);
 });
 
@@ -314,4 +316,36 @@ test('(8) o texto da consulta não é cortado por uma frase dele com dois-pontos
   // palavra de instrução NO MEIO do texto da mesma linha não faz dele instrução
   const meio = textoDaConsultaDaUnidade({ sourceProdutos: 'COMO É A CONSULTA: A avaliação dura 1 hora; o fisioterapeuta conte com você para contar a história da dor e do tratamento.' })!;
   assert.match(meio, /^A avaliação dura 1 hora; o fisioterapeuta conte/);
+});
+
+// ── as TABELAS de frases nas duas direções (revisão de 09/12) ─────────────────────────────────────────────────────────────
+
+test('TABELA do aceite: dia, turno e hora só ESCOLHEM quando sobra UMA opção; «ok», «sim», «a segunda», «qualquer um» não escolhem entre duas; com UMA opção valem', () => {
+  const ia = (texto: string): Fala => ({ papel: 'ia', texto });
+  const pa = (texto: string): Fala => ({ papel: 'paciente', texto });
+  const erradas = ACEITE.filter(([oferta, fala, espera]) => pacienteAceitouHorario([ia(oferta), pa(fala)], AGORA_DA_TABELA) !== espera).map(([oferta, fala, espera]) => `«${fala}» ← «${oferta.slice(0, 50)}» (esperava ${espera})`);
+  assert.deepEqual(erradas, []);
+  assert.ok(ACEITE.length >= 50 && ACEITE.some((c) => c[2]) && ACEITE.some((c) => !c[2]), 'a tabela tem as duas direções');
+});
+
+test('TABELA da ficha: o texto da consulta não leva o pagamento (rótulo no meio da linha, frase de pagamento, rótulo novo) e não perde o texto legítimo', () => {
+  const erradas = FICHAS.filter(([, ficha, espera]) => textoDaConsultaDaUnidade({ sourceProdutos: ficha }) !== espera).map(([nome]) => nome);
+  assert.deepEqual(erradas, []);
+  assert.ok(FICHAS.length >= 20 && FICHAS.some((c) => c[2] === null) && FICHAS.some((c) => c[2] !== null));
+});
+
+test('(09/12) dia ou turno que NÃO separa as opções não escolhe: o bloco <explicar_consulta> não entra', () => {
+  const u = unidade();
+  const aviso = (fala: string): string => avisoDeExplicarConsulta(u, conversa(['p', 'Dói na lombar'], ['i', OFERTA], ['p', fala]), AGORA_LOCAL);
+  for (const fala of ['quarta', 'de manhã', 'ok, de manhã', 'à tarde']) assert.equal(aviso(fala), '', fala);
+  assert.notEqual(aviso('às 10'), '');
+});
+
+test('(09/12) a instrução cortada no próximo rótulo da MESMA linha: «explique que …; FORMAS DE PAGAMENTO: …» devolve só a explicação', () => {
+  const ficha = 'COMO É A CONSULTA: se o paciente perguntar, explique que a avaliação dura 1 hora, com exame físico, testes de movimento e plano de tratamento; FORMAS DE PAGAMENTO: Pix ou cartão, sinal de R$ 50.\n';
+  const t = textoDaConsultaDaUnidade({ sourceProdutos: ficha })!;
+  assert.equal(t, 'a avaliação dura 1 hora, com exame físico, testes de movimento e plano de tratamento');
+  assert.doesNotMatch(t, /Pix|pagamento|sinal|R\$/i);
+  // e com a explicação curta demais depois do corte, não há texto (a ficha da sonda do sênior)
+  assert.equal(textoDaConsultaDaUnidade({ sourceProdutos: 'COMO É A CONSULTA: se o paciente perguntar, explique que a avaliação dura 1 hora com exame físico; FORMAS DE PAGAMENTO: Pix ou cartão, sinal de R$ 50.\n' }), null);
 });
