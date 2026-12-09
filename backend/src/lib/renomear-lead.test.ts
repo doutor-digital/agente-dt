@@ -460,12 +460,14 @@ test('tudo desligado: nem lê o Kommo', async () => {
   assert.equal(chamou, false);
 });
 
-test('lista cortada (truncada): não renomeia nada — numeração do dia ficaria errada', async () => {
+test('lista cortada (truncada): não renomeia nada — numeração do dia ficaria errada (e a linha «varredura» diz truncado)', async (t) => {
+  const linhas = linhasDeVarredura(t);
   const c = cenario([{ id: 1, nome: SEM_NOME(1), contato: 11 }], { 11: 'Ana Paula' });
   c.kommo.listLeadsNaJanela = (async () => ({ leads: [], truncado: true })) as never;
   const r = await renomearConta({ unit, membros: null, kommo: c.kommo, estadoDe: estados({ [unit.slug]: 'ligado' }), agora: AGORA, registrar: c.registrar });
   assert.equal(r, null);
   assert.deepEqual(c.gravados, []);
+  assert.equal(linhas()[0].truncado, true);
 });
 
 test('contato que não veio na leitura NÃO vira "Lead" logo: espera a próxima rodada', async () => {
@@ -886,7 +888,8 @@ test('prazo estoura NO MEIO da conta: as gravações já feitas ficam e o resto 
 
 const contaFalsa = (slug: string, subdominio: string | null, token: string | null = 'tk') => ({ id: slug, slug, kommoSubdomain: subdominio, kommoAccessToken: token }) as unknown as Unit;
 
-test('varrerContas: conta TRAVADA não segura as outras — estoura o prazo, segue e conta o estouro', async () => {
+test('varrerContas: conta TRAVADA não segura as outras — estoura o prazo, segue e conta o estouro; na rodada seguinte não abre outra leitura em cima dela', async () => {
+  _limparParaTeste();
   const feitas: string[] = [];
   const unidades = [contaFalsa('a', 'conta-a'), contaFalsa('b', 'conta-b'), contaFalsa('c', 'conta-c')];
   const r = await varrerContas(
@@ -899,10 +902,16 @@ test('varrerContas: conta TRAVADA não segura as outras — estoura o prazo, seg
     20,
   );
   assert.deepEqual(feitas, ['b', 'c']);
-  assert.deepEqual(r, { contas: 3, falhas: 1, estouros: 1 });
+  assert.deepEqual(r, { contas: 3, falhas: 1, estouros: 1, puladas: 0 });
+  // a rodada seguinte: A segue pendurada (o comTimeout não cancela nada) — pula A, varre B e C de novo
+  const r2 = await varrerContas(unidades, async (u) => { feitas.push(u.slug); }, 20, 20);
+  assert.deepEqual(feitas, ['b', 'c', 'b', 'c']);
+  assert.deepEqual(r2, { contas: 3, falhas: 0, estouros: 0, puladas: 1 });
+  _limparParaTeste();
 });
 
 test('varrerContas: erro de uma conta não derruba as outras; irmã da mesma conta do Kommo e unidade sem credencial não varrem de novo', async () => {
+  _limparParaTeste();
   const feitas: string[] = [];
   const unidades = [
     contaFalsa('a', 'conta-a'),
@@ -921,10 +930,14 @@ test('varrerContas: erro de uma conta não derruba as outras; irmã da mesma con
     1000,
   );
   assert.deepEqual(feitas, ['a', 'b']);
-  assert.deepEqual(r, { contas: 2, falhas: 1, estouros: 0 });
+  assert.deepEqual(r, { contas: 2, falhas: 1, estouros: 0, puladas: 0 });
+  // erro NÃO deixa a conta pendurada: na rodada seguinte ela é varrida de novo
+  const r2 = await varrerContas([contaFalsa('a', 'conta-a')], async (u) => { feitas.push(u.slug); }, 1000, 1000);
+  assert.deepEqual(r2, { contas: 1, falhas: 0, estouros: 0, puladas: 0 });
 });
 
 test('varrerContas: cada conta recebe o seu prazo (relógio de parede) para conferir entre as gravações', async () => {
+  _limparParaTeste();
   const prazos: number[] = [];
   const antes = Date.now();
   await varrerContas([contaFalsa('a', 'conta-a')], async (_u, prazoAte) => { prazos.push(prazoAte); }, 5000, 1000);
