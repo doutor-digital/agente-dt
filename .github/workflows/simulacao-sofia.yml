@@ -25,9 +25,10 @@ on:
       - "backend/src/services/**"
       - "backend/src/eval/**"
       - ".github/workflows/simulacao-sofia.yml"
-  # SEMANAL REPETIDA (10/12/2026): 3 vezes por persona, para medir a TAXA de falha por cenário (uma rodada só não prova nada: `idioma_errado` falhou
+  # SEMANAL REPETIDA (09/12/2026): 3 vezes por persona, para medir a TAXA de falha por cenário (uma rodada só não prova nada: `idioma_errado` falhou
   # uma vez e passou na reexecução). Só roda se a variável de repositório SIMULACAO_SEMANAL for «ligado» (nasce desligada: custa dinheiro).
-  # Custo estimado por execução: ~US$ 0,60 a 1,20 (3 × os US$ 0,20–0,40 de uma rodada); teto da rodada agendada US$ 2,00.
+  # Custo por execução: MEDIDO em 09/12/2026, uma rodada das 9 personas = US$ 0,16; com 3 repetições ≈ US$ 0,50 (+ o aceite do classificador, centavos).
+  # Por mês (4 segundas) ≈ US$ 2. Teto da rodada agendada US$ 2,00 (margem de 4x).
   schedule:
     - cron: "11 6 * * 1"
   workflow_dispatch:
