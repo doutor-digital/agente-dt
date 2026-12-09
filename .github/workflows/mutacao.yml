@@ -120,7 +120,8 @@ jobs:
         env:
           MUT_ARQUIVO: ${{ matrix.arquivo }}
           MUT_TESTES: ${{ matrix.testes }}
-        run: pnpm dlx "@stryker-mutator/core@${STRYKER_VERSAO}" run "$GITHUB_WORKSPACE/.github/stryker/stryker.conf.mjs"
+        # o Stryker lê o tsconfig do projeto e precisa do `typescript` ao lado dele (a mesma versão do lockfile); sem isso: ERR_MODULE_NOT_FOUND
+        run: pnpm dlx --package="@stryker-mutator/core@${STRYKER_VERSAO}" --package="typescript@5.9.3" stryker run "$GITHUB_WORKSPACE/.github/stryker/stryker.conf.mjs"
 
       - name: Nota e sobreviventes
         if: always()

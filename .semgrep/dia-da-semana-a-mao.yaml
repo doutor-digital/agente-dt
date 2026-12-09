@@ -7,6 +7,8 @@ rules:
         - "*.test.ts"
         - "*.test.js"
         - "*.test.mjs"
+        # o caso de teste desta regra (`semgrep --test` olha só este arquivo); o `.yaml` NÃO pode terminar em `.test.yaml`: o Semgrep o ignora ao ler a pasta
+        - "dia-da-semana-a-mao.ts"
     pattern-regex: '(?i)\b(segunda|ter.{1,2}a|quarta|quinta|sexta|s.{1,2}bado|domingo)(-feira)?[,. (]{1,3}\d{1,2}/\d{1,2}'
     message: >-
       Dia da semana junto com data («Quarta, 10/12») escritos à mão num teste. Se o teste usa o relógio de verdade (new Date(), Date.now()),
