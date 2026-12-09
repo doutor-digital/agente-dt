@@ -1357,7 +1357,7 @@ const MODO_JS = String.raw`(function(){
     if (btnReg) btnReg.hidden = true; if (btnResp) btnResp.hidden = true;
     if (areaObs) { try { areaObs.disconnect(); } catch (e) {} obsArea = null; }
     if (etapaRaiz) { fecharEtapa(false); etapaRaiz.hidden = true; }
-    document.documentElement.removeAttribute('data-dd-wa-cab-linha'); document.documentElement.removeAttribute('data-dd-wa-cab-compacto'); reservarCabecalho();
+    document.documentElement.removeAttribute('data-dd-wa-cab-linha'); document.documentElement.removeAttribute('data-dd-wa-cab-compacto'); document.documentElement.removeAttribute('data-dd-wa-cab-estreito'); reservarCabecalho();
     esconderDesfazer(); if (avisoNo) avisoNo.hidden = true;
     var ch = document.querySelector('[' + CONSULTA + ']'); if (ch && ch.parentNode) ch.parentNode.removeChild(ch);
     var ps = document.querySelector('[' + PASSO + ']'); if (ps && ps.parentNode) ps.parentNode.removeChild(ps);
@@ -1628,13 +1628,15 @@ const MODO_JS = String.raw`(function(){
     var w = document.querySelector('.conversation-details-wrap'), html = document.documentElement; if (!w) return;
     var lw = w.getBoundingClientRect().width; if (!(lw > 0)) return;
     // «Atual» não muda: a regra antiga (≥ 1280 px de janela e ≥ 860 px de conversa) segue valendo sem data-dd-wap (medido: em 1280 px com a lista aberta os botões iam para o cabeçalho também em «Atual»).
-    // «WhatsApp Web» (data-dd-wap), computador (≥ 768 px): o cabeçalho fica numa linha só e os botões sobem com a conversa a partir de 400 px; até 800 px de conversa os rótulos viram ícones (marca data-dd-wa-cab-compacto)
+    // «WhatsApp Web» (data-dd-wap), computador (≥ 768 px): o cabeçalho fica numa linha só e os botões sobem com a conversa a partir de 560 px (abaixo: LINHA própria); até 800 px de conversa os rótulos viram ícones, com a conversa em linha própria ou não (marca data-dd-wa-cab-compacto)
     var wap = aparenciaLigada(), xl = !!(window.matchMedia && window.matchMedia('(min-width:1280px)').matches);
-    var comp = !!(window.matchMedia && window.matchMedia('(min-width:768px)').matches), linha = wap ? (!comp || lw < 400) : (!xl || lw < 860), compacto = wap && !linha && lw < 800;
+    var comp = !!(window.matchMedia && window.matchMedia('(min-width:768px)').matches), linha = wap ? (!comp || lw < 560) : (!xl || lw < 860), compacto = wap && comp && lw < 800, estreito = wap && comp && lw < 360; // medido: abaixo de ~560 px de conversa a barra que sobe deixava ao nome 34–72 px; compacta também em LINHA; abaixo de 360 px some o avatar para o nome caber
     if (linha) { if (html.getAttribute('data-dd-wa-cab-linha') !== '1') html.setAttribute('data-dd-wa-cab-linha', '1'); }
     else if (html.hasAttribute('data-dd-wa-cab-linha')) html.removeAttribute('data-dd-wa-cab-linha');
     if (compacto) { if (html.getAttribute('data-dd-wa-cab-compacto') !== '1') html.setAttribute('data-dd-wa-cab-compacto', '1'); }
     else if (html.hasAttribute('data-dd-wa-cab-compacto')) html.removeAttribute('data-dd-wa-cab-compacto');
+    if (estreito) { if (html.getAttribute('data-dd-wa-cab-estreito') !== '1') html.setAttribute('data-dd-wa-cab-estreito', '1'); }
+    else if (html.hasAttribute('data-dd-wa-cab-estreito')) html.removeAttribute('data-dd-wa-cab-estreito');
   }
   function reservarCabecalho(){
     var w = document.querySelector('.conversation-details-wrap'), html = document.documentElement; if (!w || !w.style) return;

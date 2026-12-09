@@ -12,7 +12,7 @@ process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 const { CSS_PC, LOGICA_PC_JS, GLUE_PC_JS } = await import('./chatwoot-aparencia-pc.js');
 const { modoWhatsappJs } = await import('./chatwoot-modo-whatsapp.js');
 
-const LP = new Function(`return (function(){${LOGICA_PC_JS}})()`)() as { rotuloDe(t: unknown): string; dataDe(t: unknown): string; categoriaDe(t: unknown): string };
+const LP = new Function(`return (function(){${LOGICA_PC_JS}})()`)() as { rotuloDe(t: unknown): string; dataDe(t: unknown): string; campoDeData(t: unknown): boolean; categoriaDe(t: unknown): string };
 const P = 'html[data-dd-wap][data-dd-wa]', D = `${P}[data-wap-escuro]`;
 
 test('PC rótulo do atributo do Kommo: sem «Kommo:», sem sublinhado, com maiúscula; o que não é do Kommo fica como está', () => {
@@ -33,6 +33,11 @@ test('PC data do atributo: número de 10 dígitos (segundos) ou 13 (milissegundo
   assert.equal(LP.dataDe('1782345599'), '24/06/2026', '23:59:59 no Brasil ainda é dia 24 (00:00 UTC do dia 25 é 21:00 do dia 24)');
   assert.equal(LP.dataDe('1767225599'), '31/12/2025', 'virada de ano no horário do Brasil');
   for (const v of ['28/05/2026', '2026-05-28', '12345', '17823231140', '178232311', 'abc1782323114', '', null, undefined, '10940728']) assert.equal(LP.dataDe(v), '', String(v));
+});
+
+test('PC campo de data: só rótulo de data autoriza formatar; telefone de 10 ou 13 dígitos (fictício) fica intacto', () => {
+  for (const r of ['Criado em', 'Atualizado em', 'Data da perda', 'Data', 'Dt cadastro', 'Criada em']) assert.equal(LP.campoDeData(r), true, r);
+  for (const r of ['Telefone', 'Lead id', 'Nº de mensagens trocadas', 'Leads (qtd)', 'Origem', '', null, undefined, 'Metadata', 'Updated']) assert.equal(LP.campoDeData(r), false, String(r));
 });
 
 test('PC categorias do emoji em português; categoria desconhecida não é mexida', () => {
@@ -70,10 +75,13 @@ test('PC CSS: cada conserto está no CSS (1 a 13 da varredura)', () => {
   assert.ok(!m2.slice(0, m2.indexOf('\n}')).includes('position:fixed'));
   // 3. lista de app e cabeçalho numa linha
   tem('width:clamp(384px,30vw,440px)!important', 'lista de 384 a 440 px');
-  tem('@media (min-width:768px) and (max-width:1279px){', 'cabeçalho do Chatwoot não empilha');
+  tem('@media (min-width:768px){\n@media not all and (min-width:1280px){', 'cabeçalho do Chatwoot não empilha (complemento exato de 1280 px: pega 1279,3 px de zoom)');
+  assert.ok(!CSS_PC.includes('max-width:1279px'), 'sem faixa que deixa 1279,x px sem regra');
   assert.ok(/flex-direction:row!important[^}]*height:64px!important/.test(CSS_PC));
   tem(`${P}[data-dd-wa-cab-compacto] .resolve-actions[data-wap-arq] > div > button:first-of-type > span.truncate{display:none!important}`, 'Arquivar vira ícone');
-  tem(`${P}[data-dd-wa-cab-compacto] [data-dd-wa-etapa]>button.abre .v{display:none}`, 'etapa curta');
+  tem(`${P}[data-dd-wa-cab-compacto]:not([data-dd-wa-cab-linha]) [data-dd-wa-etapa]>button.abre .v{display:none}`, 'etapa curta, só na barra que sobe');
+  assert.ok(!CSS_PC.includes(`${P}[data-dd-wa-cab-compacto] .resolve-actions[data-wap-arq]`) || CSS_PC.includes(`${P}[data-dd-wa-cab-compacto] .resolve-actions[data-wap-arq] > div > button:first-of-type{padding-inline:10px!important}`), 'o «Arquivar» compacta também em LINHA (sem :not linha)');
+  tem(`${P}[data-dd-wa-cab-estreito] [data-wap-cab] [class*="group/avatar"]{display:none!important}`, 'conversa de menos de 360 px: o avatar sai do cabeçalho para o nome caber');
   // com a lupa da pesquisa (#655/#693) o recuo da barra Etapa/Tarefas é MEDIDO (--dd-wa-lupa-dir): um `right` fixo com !important no modo compacto a cobriria (medido: «Tarefas» 900–944 sobre a lupa 908–948)
   const fixo = CSS_PC.split('\n').filter((l) => /div\.border-b\.h-10\{right:/.test(l));
   assert.ok(fixo.length > 0 && fixo.every((l) => l.includes(':not(:has([data-wap-lupa]))')), 'o recuo fixo só vale sem a lupa: ' + fixo.join(' | '));
@@ -82,11 +90,16 @@ test('PC CSS: cada conserto está no CSS (1 a 13 da varredura)', () => {
   // 6. nota interna
   tem('content:"Nota interna — só a equipe vê"!important', 'texto da nota interna');
   tem(`${P} .reply-box.is-private .reply-box__top`, 'fundo âmbar da nota');
+  // 7 (obrigatório do sênior): o aviso das 24 h nunca vale só por button[disabled] (o Chatwoot desativa o enviar durante a gravação de áudio); amarrado ao .cursor-not-allowed do editor — só compara texto de CSS
+  const avisos = CSS_PC.split('\n').filter((l) => l.includes('Mais de 24 h sem resposta') || /button\[disabled\] \+ div/.test(l));
+  assert.ok(avisos.length >= 3 && avisos.every((l) => l.includes('.reply-box:has(.reply-box__top .cursor-not-allowed) > div:first-child > button[disabled] + div')), 'aviso só com o sinal real das 24 h: ' + avisos.join(' | '));
+  // 11 (sugestão do sênior): a regra da bolinha não esconde o chip 📅 da consulta (data-dd-wa-consulta)
+  tem(`${P} .conversation--header--actions > button:first-child + span:not([data-dd-wa-consulta]){display:none!important}`, 'a bolinha some, o chip da consulta não');
   // 7. aviso quando «Responder» está bloqueado
   tem('content:"Mais de 24 h sem resposta: só modelo ou nota interna"', 'aviso das 24 h');
-  tem(`${P} .reply-box > div:first-child > button[disabled] + div::after`, 'ao lado das abas');
+  tem(`${P} .reply-box:has(.reply-box__top .cursor-not-allowed) > div:first-child > button[disabled] + div::after`, 'ao lado das abas, só com o sinal das 24 h');
   // 8. emoji
-  tem(`${P} .reply-box .emoji-dialog{width:22rem!important`, 'seletor de emoji com largura própria (filho de .reply-box__top, não de .left-wrap)');
+  tem(`${P} .reply-box .emoji-dialog{width:22rem!important;max-width:100%;`, 'seletor de emoji com largura própria (filho de .reply-box__top, não de .left-wrap)');
   tem('left:0!important;right:auto!important;top:auto!important;bottom:calc(100% + 8px)!important', 'seletor de emoji acima da pílula e dentro da coluna');
   assert.ok(!CSS_PC.includes('.left-wrap > .emoji-dialog'), 'o seletor antigo nunca casou');
   assert.ok(/@media \(min-width:768px\)\{\n[^\n]*\.reply-box \.emoji-dialog\{width:22rem/.test(CSS_PC), 'só no computador: no celular o seletor do Chatwoot já cabe e a regra o empurrava para fora da tela (medido em 360 px)');
@@ -101,7 +114,6 @@ test('PC CSS: cada conserto está no CSS (1 a 13 da varredura)', () => {
   // 11. filtro
   tem(`${P} .conversations-list-wrap div.z-40.overflow-visible button.bg-n-brand{background:#008069!important`, 'Aplicar filtros com cara de botão');
   // 13. bolinha solta
-  tem(`${P} .conversation--header--actions > button:first-child + span{display:none!important}`, 'sem a bolinha do título');
 });
 
 test('PC CSS: a citação do celular e o do computador ficam cada um no seu lado do corte de 767 px', () => {
@@ -137,6 +149,8 @@ class No {
   removeAttribute(a: string) { this.attrs.delete(a); }
   hasAttribute(a: string) { return this.attrs.has(a); }
   querySelector(s: string) { return (this.filhos.get(s) ?? [])[0] ?? null; }
+  closest(s: string): No | null { return s === '.px-4.py-3' ? (this.cartao ?? null) : null; }
+  cartao?: No;
 }
 function cena(rotulo: string, valor: string, categoria = 'Smileys & Emotion') {
   const r = new No(rotulo), v = new No(valor), linha = new No('');
@@ -179,4 +193,45 @@ test('PC no modo inteiro: o nome das funções puras não colide com o da pesqui
   assert.equal((js.match(/\bvar LPC = /g) ?? []).length, 1, 'o da varredura do computador tem nome próprio');
   assert.ok(!/\bLP\.(rotuloDe|dataDe|categoriaDe)\b/.test(js), 'a cola do PC não chama LP.*');
   assert.ok(/LPC\.rotuloDe/.test(js) && /LPC\.dataDe/.test(js) && /LPC\.categoriaDe/.test(js));
+});
+
+// o painel da CONVERSA (components/CustomAttribute.vue do Chatwoot 4.19.1): h4 span.font-medium = rótulo; div.flex.group > p = valor. O DOM de mentira repete essa árvore
+function cenaConversa(rotulo: string, valor: string) {
+  const r = new No(rotulo), p = new No(valor), cartao = new No('');
+  r.cartao = cartao; cartao.filhos.set(':scope > div > .flex.group > p', [p]);
+  const doc = { _ligada: true, querySelectorAll: (s: string): No[] => s === '.px-4.py-3 > .flex.items-center > h4 span.font-medium' ? [r] : s.startsWith('[data-pc-') ? [r, p].filter((n) => n.hasAttribute(s.slice(1, -1))) : [] };
+  const ctx = new Function('LPC', 'document', 'visualWap', `${GLUE_PC_JS}\nreturn { atualizarPc, limparPc };`)(LP, doc, () => doc._ligada) as { atualizarPc(): void; limparPc(): void };
+  return { r, p, doc, ...ctx };
+}
+
+test('PC DOM (painel da conversa): «Kommo: criado_em» vira «Criado em» e o carimbo vira dd/mm/aaaa; desligar a aparência tira marca e dica', () => {
+  const c = cenaConversa('Kommo: criado_em', '1782323114');
+  c.atualizarPc();
+  assert.equal(c.r.getAttribute('data-pc-rotulo'), 'Criado em');
+  assert.equal(c.p.getAttribute('data-pc-valor'), '24/06/2026');
+  assert.equal(c.r.getAttribute('title'), 'Kommo: criado_em');
+  c.doc._ligada = false; c.atualizarPc();
+  for (const [n, a] of [[c.r, 'data-pc-rotulo'], [c.p, 'data-pc-valor'], [c.r, 'title'], [c.r, 'data-pc-titulo']] as const) assert.equal(n.hasAttribute(a), false, a);
+});
+
+test('PC DOM: telefone fictício (13 e 10 dígitos) NUNCA vira data, nem com rótulo «Kommo: …», no painel da conversa e na página Contatos', () => {
+  for (const numero of ['5511987654321', '1133224455']) {
+    for (const rotulo of ['Telefone', 'Kommo: telefone', 'Kommo: whatsapp']) {
+      const a = cenaConversa(rotulo, numero); a.atualizarPc();
+      assert.equal(a.p.hasAttribute('data-pc-valor'), false, `conversa: ${rotulo} ${numero}`);
+      const b = cena(rotulo, numero); b.atualizarPc();
+      assert.equal(b.v.hasAttribute('data-pc-valor'), false, `contatos: ${rotulo} ${numero}`);
+    }
+  }
+  const d = cena('Kommo: data da perda', '1782323114'); d.atualizarPc();
+  assert.equal(d.v.getAttribute('data-pc-valor'), '24/06/2026', 'campo de data segue formatado');
+});
+
+test('PC DOM: a dica «Kommo: …» não é regravada a cada volta e some quando o rótulo deixa de ser do Kommo ou a aparência desliga', () => {
+  const c = cenaConversa('Kommo: criado_em', '1782323114');
+  let gravacoes = 0; const sa = c.r.setAttribute.bind(c.r); c.r.setAttribute = (a: string, v: string) => { if (a === 'title') gravacoes++; sa(a, v); };
+  c.atualizarPc(); c.atualizarPc(); c.atualizarPc();
+  assert.equal(gravacoes, 1, 'uma gravação só, não uma por volta do laço');
+  c.r.textContent = 'Origem'; c.atualizarPc();
+  assert.equal(c.r.hasAttribute('title'), false, 'o Vue reaproveitou a linha para um rótulo comum: a dica velha sai');
 });

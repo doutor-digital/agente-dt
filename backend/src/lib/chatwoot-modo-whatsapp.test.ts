@@ -1785,19 +1785,28 @@ test('ETAPA: o botão «Etapa: Agendado ▾» fica à esquerda do «Tarefas» (o
   assert.equal(etapaNo(nA).hidden, true);
 });
 
-test('«Tarefas» e «Etapa»: no computador (≥ 768 px) SOBEM para a linha do nome com a conversa a partir de 400 px (até 800 px viram só ícone); só o celular e conversa menor que 400 px ficam numa fileira própria (LINHA), sem cobrir o nome; e no SOBE o nome ganha reserva para terminar em reticências', () => {
-  const marca = (larguraConversa: number, larguraTela: number, wap = true) => { const { n } = montarEtapa({ etapa: 'Agendado' }, { larguraConversa, larguraTela, wap }); return { n, linha: n.attrs.has('data-dd-wa-cab-linha'), compacto: n.attrs.has('data-dd-wa-cab-compacto') }; };
+test('«Tarefas» e «Etapa»: no computador (≥ 768 px) SOBEM para a linha do nome com a conversa a partir de 560 px (até 800 px viram só ícone, também em LINHA); só o celular e conversa menor que 560 px ficam numa fileira própria (LINHA), sem cobrir o nome; e no SOBE o nome ganha reserva para terminar em reticências', () => {
+  const marca = (larguraConversa: number, larguraTela: number, wap = true) => { const { n } = montarEtapa({ etapa: 'Agendado' }, { larguraConversa, larguraTela, wap }); return { n, linha: n.attrs.has('data-dd-wa-cab-linha'), compacto: n.attrs.has('data-dd-wa-cab-compacto'), estreito: n.attrs.has('data-dd-wa-cab-estreito') }; };
   assert.equal(marca(891, 1366).linha, false, '1366 px: a conversa tem 891 px → SOBE');
   assert.equal(marca(891, 1366).compacto, false, 'com 891 px os rótulos aparecem');
   assert.equal(marca(800, 1366).compacto, false, 'a borda: 800 px ainda tem rótulo');
   assert.equal(marca(799, 1366).compacto, true, 'um pixel a menos: só ícone');
   assert.equal(marca(704, 1280).linha, false, '1280 px: a conversa tem 704 px → SOBE (antes ia para uma 2ª linha)');
   assert.equal(marca(704, 1280).compacto, true);
-  assert.equal(marca(527, 975).linha, false, '975 px: a conversa tem 527 px → numa linha só, em ícones');
+  assert.equal(marca(527, 975).linha, true, '975 px: a conversa tem 527 px < 560 → LINHA, em ícones (o nome tinha só 93 px na barra que sobe)');
+  assert.equal(marca(527, 975).compacto, true);
+  assert.equal(marca(560, 975).linha, false, 'a borda: 560 px ainda sobe'); assert.equal(marca(559, 975).linha, true, 'um pixel a menos: LINHA');
   assert.equal(marca(900, 1100).linha, false, 'janela de 1100 px: o cabeçalho do computador fica numa linha');
-  assert.equal(marca(400, 1440).linha, false, 'a borda: 400 px ainda sobe');
-  assert.equal(marca(399, 1440).linha, true, 'um pixel a menos: LINHA');
-  assert.equal(marca(358, 768).linha, true, 'tablet de 768 px: a conversa tem 358 px < 400 → LINHA');
+  assert.equal(marca(560, 1440).linha, false, 'a borda: 560 px ainda sobe');
+  assert.equal(marca(559, 1440).linha, true, 'um pixel a menos: LINHA');
+  assert.equal(marca(472, 1280).linha, true, '1280 px com lista e painel (conversa de 472): LINHA, o nome ficava com 34 px');
+  assert.equal(marca(358, 768).linha, true, 'tablet de 768 px: a conversa tem 358 px < 560 → LINHA');
+  // obrigatório do sênior: em LINHA no computador (conversa < 400 px) o «Arquivar» também perde o rótulo, senão espreme o nome (janela de 768 px; 1100 px com lista e painel abertos)
+  assert.equal(marca(358, 768).compacto, true, '768 px: linha E compacto');
+  assert.equal(marca(292, 1100).linha, true); assert.equal(marca(292, 1100).compacto, true, '1100 px com lista e painel: linha E compacto');
+  assert.equal(marca(559, 1440).compacto, true, 'linha e compacto');
+  assert.equal(marca(359, 1440).estreito, true, 'abaixo de 360 px o avatar sai'); assert.equal(marca(360, 1440).estreito, false); assert.equal(marca(292, 390).estreito, false, 'celular: não'); assert.equal(marca(292, 1100, false).estreito, false, 'Atual: não');
+  assert.equal(marca(358, 768, false).compacto, false, 'Atual: nunca compacta');
   assert.equal(marca(390, 390).linha, true, 'celular');
   assert.equal(marca(390, 390).compacto, false, 'no celular a marca de ícone não vale (o celular tem o próprio cabeçalho)');
   // a marca vai e volta com a janela (1 s): encolheu a conversa → LINHA; voltou → SOBE

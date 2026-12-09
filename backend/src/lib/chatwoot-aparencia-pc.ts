@@ -4,13 +4,13 @@
  *
  *  1. caixa de resposta NÃO cresce quando perde o foco (o modo prendia o editor vazio em 48 px: 45 → 64 px a cada clique fora);
  *  2. painel do contato = 3ª coluna que EMPURRA a conversa (como o WhatsApp Web) a partir de 1100 px; abaixo disso segue gaveta;
- *  3. lista com largura de app (346–440 px) e cabeçalho de UMA linha em qualquer largura do computador;
+ *  3. lista com largura de app (384–440 px) e cabeçalho de UMA linha em qualquer largura do computador;
  *  4. menu ⋮ por cima dos botões flutuantes e sem cortar o texto;
  *  5. (o conserto do menu «Arquivar ⌄» está no lote 3: só o botão principal ganha o rótulo)
  *  6. nota privada tem cara de nota (âmbar, «Nota interna — só a equipe vê»);
- *  7. aviso quando «Responder» está bloqueado (fora do prazo): «Mais de 24 h sem resposta: só modelo ou nota interna»;
+ *  7. aviso quando «Responder» está bloqueado pela janela de 24 h (sinal real: .cursor-not-allowed no editor; NÃO a gravação de áudio): «Mais de 24 h sem resposta: só modelo ou nota interna»;
  *  8. seletor de emoji em português e dentro da coluna da conversa;
- *  9. atributos do Kommo no painel do contato: rótulo legível («Criado em») e data dd/mm/aaaa quando vem número (10 ou 13 dígitos);
+ *  9. atributos do Kommo, na página Contatos E no painel da conversa: rótulo legível («Criado em») e data dd/mm/aaaa quando vem número (10 ou 13 dígitos) EM CAMPO DE DATA (telefone nunca);
  * 11. «Aplicar / Limpar / Adicionar filtro» com cara de botão;
  * 13. sem a bolinha «•» solta no título do cabeçalho.
  *
@@ -31,6 +31,7 @@ ${P} .reply-box__top .editor-mount,${P} .reply-box__top .ProseMirror-menubar-wra
 /* 2. painel do contato: 3ª coluna que empurra a conversa (WhatsApp Web). Abaixo de 1100 px continua gaveta por cima */
 @media (min-width:1100px){
 ${P} .conversation-details-wrap~div.fixed,${P} .conversation-details-wrap~div[class*="transition-transform"]{position:static!important;flex:0 0 360px;width:360px!important;min-width:360px!important;max-width:360px!important;height:auto!important;box-shadow:none!important;border-left:1px solid #d1d7db}
+${D} .conversation-details-wrap~div.fixed,${D} .conversation-details-wrap~div[class*="transition-transform"]{border-left-color:#2a3942!important}
 }
 
 /* 3. lista com largura de app: 30 % da janela, entre 384 e 440 px (576 px em 1920 comia a conversa) */
@@ -38,19 +39,23 @@ ${P} .conversation-details-wrap~div.fixed,${P} .conversation-details-wrap~div[cl
 ${P}:not([data-dd-wa-exp]) .conversations-list-wrap{width:clamp(384px,30vw,440px)!important;min-width:384px!important}
 }
 
-/* 3b. cabeçalho numa linha só no computador: abaixo de 1280 px o Chatwoot o empilha em 2 linhas (nome em cima, «Arquivar» embaixo) */
-@media (min-width:768px) and (max-width:1279px){
+/* 3b. cabeçalho numa linha só no computador («not all and (min-width:1280px)» pega também 1279,3 px de zoom, que um corte em 1279 px deixaria sem regra): abaixo de 1280 px o Chatwoot o empilha em 2 linhas (nome em cima, «Arquivar» embaixo) */
+@media (min-width:768px){
+@media not all and (min-width:1280px){
 ${P} .conversation-details-wrap>div:has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar]){flex-direction:row!important;align-items:center!important;height:64px!important;min-height:64px!important;gap:8px!important}
 ${P} .conversation-details-wrap>div:has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar])>div:first-child{width:auto!important;flex:1 1 0!important;min-width:0!important}
 ${P} .conversation-details-wrap>div:has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar])>div:nth-child(2){flex:none!important;width:auto!important;justify-content:flex-end!important}
 }
-/* 3c. conversa estreita (até 800 px: janela pequena ou painel do contato aberto): «Arquivar», «Tarefas» e o valor da etapa viram só o ícone/rótulo curto */
+}
+/* 3c. conversa estreita (até 800 px: janela pequena ou painel do contato aberto): «Arquivar» vira só o ícone (também com os botões em linha própria: o rótulo espremia o nome); «Tarefas» e o valor da etapa, na barra que sobe */
 ${P}[data-dd-wa-cab-compacto] .resolve-actions[data-wap-arq] > div > button:first-of-type > span.truncate{display:none!important}
 ${P}[data-dd-wa-cab-compacto] .resolve-actions[data-wap-arq] > div > button:first-of-type{padding-inline:10px!important}
-${P}[data-dd-wa-cab-compacto] .conversation-details-wrap>div.border-b.h-10 li a{font-size:0!important;gap:0!important;padding:0 10px!important}
-${P}[data-dd-wa-cab-compacto] .conversation-details-wrap>div.border-b.h-10 li a *{font-size:0!important}
-${P}[data-dd-wa-cab-compacto] .conversation-details-wrap>div.border-b.h-10 li a [class*="i-"]{font-size:16px!important}
-${P}[data-dd-wa-cab-compacto] [data-dd-wa-etapa]>button.abre .v{display:none}
+${P}[data-dd-wa-cab-compacto]:not([data-dd-wa-cab-linha]) .conversation-details-wrap>div.border-b.h-10 li a{font-size:0!important;gap:0!important;padding:0 10px!important}
+${P}[data-dd-wa-cab-compacto]:not([data-dd-wa-cab-linha]) .conversation-details-wrap>div.border-b.h-10 li a *{font-size:0!important}
+${P}[data-dd-wa-cab-compacto]:not([data-dd-wa-cab-linha]) .conversation-details-wrap>div.border-b.h-10 li a [class*="i-"]{font-size:16px!important}
+${P}[data-dd-wa-cab-compacto]:not([data-dd-wa-cab-linha]) [data-dd-wa-etapa]>button.abre .v{display:none}
+/* conversa de menos de 360 px (janela pequena com lista e painel): o avatar sai do cabeçalho para o nome caber */
+${P}[data-dd-wa-cab-estreito] [data-wap-cab] [class*="group/avatar"]{display:none!important}
 /* só enquanto a lupa da pesquisa não existe: com ela, quem manda no recuo é a medida (--dd-wa-lupa-dir, chatwoot-aparencia-pesquisa.ts); um 136 px fixo com !important a cobria («Tarefas» por cima da lupa) */
 ${P}[data-dd-wa-cab-compacto]:not([data-dd-wa-cab-linha]) .conversation-details-wrap:not(:has([data-wap-lupa]))>div.border-b.h-10{right:136px!important}
 
@@ -64,14 +69,14 @@ ${P} .reply-box.is-private .reply-box__top .input:not(.cursor-not-allowed) .Pros
 ${D} .reply-box.is-private .reply-box__top,${D} .reply-box.is-private:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap > *{background:#3b3419!important}
 ${D} .reply-box.is-private .reply-box__top .input:not(.cursor-not-allowed) .ProseMirror p.empty-node::before{color:#d9c77a!important}
 
-/* 7. «Responder» bloqueado: o motivo fica escrito ao lado das abas */
-${P} .reply-box > div:first-child > button[disabled] + div{flex:1 1 auto;min-width:0;margin:0 8px!important}
-${P} .reply-box > div:first-child > button[disabled] + div::after{content:"Mais de 24 h sem resposta: só modelo ou nota interna";display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font:500 12.5px/1.3 ${FONTE};color:#54656f}
-${D} .reply-box > div:first-child > button[disabled] + div::after{color:#aebac1}
+/* 7. «Responder» bloqueado (janela de 24 h fechada): o motivo fica escrito ao lado das abas. Amarrado ao sinal real das 24 h (.cursor-not-allowed no editor), NÃO a button[disabled]: o Chatwoot também desativa esse botão enquanto se grava áudio */
+${P} .reply-box:has(.reply-box__top .cursor-not-allowed) > div:first-child > button[disabled] + div{flex:1 1 auto;min-width:0;margin:0 8px!important}
+${P} .reply-box:has(.reply-box__top .cursor-not-allowed) > div:first-child > button[disabled] + div::after{content:"Mais de 24 h sem resposta: só modelo ou nota interna";display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font:500 12.5px/1.3 ${FONTE};color:#54656f}
+${D} .reply-box:has(.reply-box__top .cursor-not-allowed) > div:first-child > button[disabled] + div::after{color:#aebac1}
 
 /* 8. seletor de emoji dentro da coluna da conversa: no Chatwoot 4.19.1 ele é filho direto de .reply-box__top (não de .left-wrap) e nasce com left:-20rem / bottom:-2.5rem e sem largura (a grade o esticava a 775 px, de dentro da lista até abaixo da janela). Agora (computador, a partir de 768 px): 22 rem, alinhado à esquerda da pílula e ACIMA dela (medido ao vivo). No celular o do Chatwoot já cabe (208 px dentro da tela): ali não se mexe */
 @media (min-width:768px){
-${P} .reply-box .emoji-dialog{width:22rem!important;max-width:calc(100vw - 24px);height:auto!important;left:0!important;right:auto!important;top:auto!important;bottom:calc(100% + 8px)!important;align-self:auto!important;padding:0!important;background:var(--wa-fundo-emoji,#fff)!important;border-radius:16px!important}
+${P} .reply-box .emoji-dialog{width:22rem!important;max-width:100%;height:auto!important;left:0!important;right:auto!important;top:auto!important;bottom:calc(100% + 8px)!important;align-self:auto!important;padding:0!important;background:var(--wa-fundo-emoji,#fff)!important;border-radius:16px!important}
 ${D} .reply-box .emoji-dialog{background:#202c33!important}
 }
 
@@ -112,7 +117,7 @@ ${P} .emoji-dialog h5[data-pc-cat]{font-size:0!important}
 ${P} .emoji-dialog h5[data-pc-cat]::after{content:attr(data-pc-cat);font-size:11px;letter-spacing:.04em;text-transform:uppercase}
 
 /* 13. sem a bolinha solta do título («#938 •» some inteiro) */
-${P} .conversation--header--actions > button:first-child + span{display:none!important}
+${P} .conversation--header--actions > button:first-child + span:not([data-dd-wa-consulta]){display:none!important}
 `.trim();
 
 /** Funções puras (testadas com `new Function`; no navegador entram no MESMO bloco do modo, como `LPC`). */
@@ -135,13 +140,18 @@ export const LOGICA_PC_JS = String.raw`
     var b = new Date(ms - 3 * 3600 * 1000);
     return dois(b.getUTCDate()) + '/' + dois(b.getUTCMonth() + 1) + '/' + b.getUTCFullYear();
   }
+  // só o rótulo de um campo DE DATA («Criado em», «Atualizado em», «Data da perda»…) autoriza formatar o valor: um telefone de 13 dígitos (5511987654321) ou de 10 (1133224455) também parece carimbo de tempo
+  function campoDeData(rotulo){
+    var r = String(rotulo == null ? '' : rotulo).toLowerCase().replace(/^\s+|\s+$/g, '');
+    return /(^|\s)(criad[oa]|atualizad[oa]|modificad[oa]|data|dt)(\s|$)/.test(r);
+  }
   // categorias do seletor de emoji (o Chatwoot as manda em inglês)
   var CATEGORIAS = { 'smileys & emotion': 'Carinhas e emoções', 'people & body': 'Pessoas e corpo', 'animals & nature': 'Animais e natureza', 'food & drink': 'Comidas e bebidas', 'travel & places': 'Viagens e lugares', 'activities': 'Atividades', 'objects': 'Objetos', 'symbols': 'Símbolos', 'flags': 'Bandeiras', 'frequently used': 'Mais usados', 'recent': 'Recentes', 'search results': 'Resultados' };
   function categoriaDe(txt){
     var t = String(txt == null ? '' : txt).replace(/^\s+|\s+$/g, '').toLowerCase();
     return Object.prototype.hasOwnProperty.call(CATEGORIAS, t) ? CATEGORIAS[t] : '';
   }
-  return { rotuloDe: rotuloDe, dataDe: dataDe, categoriaDe: categoriaDe };
+  return { rotuloDe: rotuloDe, dataDe: dataDe, campoDeData: campoDeData, categoriaDe: categoriaDe };
 `;
 
 /**
@@ -152,19 +162,28 @@ export const GLUE_PC_JS = String.raw`
   var pcAtivo = false;
   function pcMarca(e, a, v){ if (v) { if (e.getAttribute(a) !== v) e.setAttribute(a, v); } else if (e.hasAttribute(a)) e.removeAttribute(a); }
   function pcTodos(sel, f){ var ns = document.querySelectorAll(sel); for (var i = 0; i < ns.length; i++) f(ns[i]); }
-  // cada linha de atributo do painel do contato é um grid: [rótulo (span.font-medium)] [valor (span.text-sm)]
+  // dois lugares: a página Contatos (div.group/attribute: [rótulo span.font-medium] [valor span.text-sm]) e o painel da CONVERSA (components/CustomAttribute.vue do Chatwoot 4.19.1:
+  // div.px-4.py-3 > h4 span.font-medium [rótulo] + div.flex.group > p [valor]). O valor só é formatado quando o RÓTULO é de campo de data
+  function pcTitulo(r, novo){
+    var t = String(r.textContent).replace(/^\s+|\s+$/g, '');
+    if (novo) { if (r.getAttribute('data-pc-titulo') !== t) { r.setAttribute('data-pc-titulo', t); r.setAttribute('title', t); } }
+    else if (r.hasAttribute('data-pc-titulo')) { if (r.getAttribute('title') === r.getAttribute('data-pc-titulo')) r.removeAttribute('title'); r.removeAttribute('data-pc-titulo'); }
+  }
+  function pcLinha(r, v){
+    var novo = r ? LPC.rotuloDe(r.textContent) : '';
+    if (r) { pcMarca(r, 'data-pc-rotulo', novo); pcTitulo(r, novo); }
+    if (v) pcMarca(v, 'data-pc-valor', novo && LPC.campoDeData(novo) ? LPC.dataDe(v.textContent) : '');
+  }
   function pcAtributos(){
-    pcTodos('div.group\\/attribute', function(linha){
-      var r = linha.querySelector('span.font-medium'), v = linha.querySelector('span.min-w-0.text-sm');
-      if (r) { var novo = LPC.rotuloDe(r.textContent); pcMarca(r, 'data-pc-rotulo', novo); if (novo) r.setAttribute('title', String(r.textContent).replace(/^\s+|\s+$/g, '')); }
-      if (v) pcMarca(v, 'data-pc-valor', LPC.dataDe(v.textContent));
-    });
+    pcTodos('div.group\\/attribute', function(linha){ pcLinha(linha.querySelector('span.font-medium'), linha.querySelector('span.min-w-0.text-sm')); });
+    pcTodos('.px-4.py-3 > .flex.items-center > h4 span.font-medium', function(r){ var c = r.closest('.px-4.py-3'); pcLinha(r, c && c.querySelector(':scope > div > .flex.group > p')); });
   }
   function pcEmoji(){
     pcTodos('.emoji-dialog h5', function(h){ pcMarca(h, 'data-pc-cat', LPC.categoriaDe(h.textContent)); });
   }
   function limparPc(){
     pcTodos('[data-pc-rotulo]', function(e){ e.removeAttribute('data-pc-rotulo'); });
+    pcTodos('[data-pc-titulo]', function(e){ if (e.getAttribute('title') === e.getAttribute('data-pc-titulo')) e.removeAttribute('title'); e.removeAttribute('data-pc-titulo'); });
     pcTodos('[data-pc-valor]', function(e){ e.removeAttribute('data-pc-valor'); });
     pcTodos('[data-pc-cat]', function(e){ e.removeAttribute('data-pc-cat'); });
   }
