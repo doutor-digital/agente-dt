@@ -1,8 +1,10 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { dataCurta, desdeDaUnidade, ehTituloGenerico, estadoDoCartao, estadoMaisFraco, nomeDaFranquia, nomeDeGente, nomesCompativeis, planejarRenomeacao, unidadeListada, type NomesNaFranquia } from './renomear-lead.js';
-import { _limparParaTeste, nomesNaFranquiaPadrao, renomearConta, type DepsDaFranquia, type KommoDoRenomear } from './renomear-lead-worker.js';
+import { _limparParaTeste, nomesNaFranquiaPadrao, renomearConta, varrerContas, type DepsDaFranquia, type KommoDoRenomear } from './renomear-lead-worker.js';
+import { logger } from './logger.js';
+import type { Unit } from '@prisma/client';
 import type { KommoLead } from '../services/kommo.service.js';
 import type { MembroDoCrm } from './crm-compartilhado.js';
 
@@ -815,4 +817,116 @@ test('genérico sem nome em nenhuma fonte: não gasta contato nem franquia de no
   await rodar(AGORA + 61 * 60);
   assert.equal(contatosLidos, 2, 'passada uma hora olha de novo (o contato pode ter ganhado nome)');
   assert.deepEqual(c.gravados, []);
+});
+
+// ── a rodada tem de deixar rastro, mesmo quando nada é feito (09/12/2026: parecia que o robô só varria 1× por deploy) ────────────
+
+function linhasDeVarredura(t: TestContext) {
+  const info = t.mock.method(logger, 'info', () => undefined);
+  return () => info.mock.calls.filter((c) => String(c.arguments[1]).endsWith('renomear-lead: varredura')).map((c) => c.arguments[0] as Record<string, unknown>);
+}
+
+test('rodada em que todos os candidatos estão de molho (1 h) AINDA deixa a linha «varredura» — antes só a primeira rodada aparecia', async (t) => {
+  _limparParaTeste();
+  const linhas = linhasDeVarredura(t);
+  // contato sem nome de pessoa e título provisório: o genérico fica e o cartão entra de molho por 1 h
+  const c = cenario([{ id: 1, nome: 'Lead 26/10/2026', contato: 11 }, { id: 2, nome: 'Lead 2 26/10/2026', contato: 12 }], { 11: '🙏', 12: '-' });
+  const rodar = (agora: number) => renomearConta({ desde: LISTADA, unit, membros: null, kommo: c.kommo, estadoDe: estados({ [unit.slug]: 'ligado' }), agora, registrar: c.registrar });
+  await rodar(AGORA);
+  const r2 = await rodar(AGORA + 5 * 60); // a rodada de 5 min depois: todos de molho, não sobra alvo
+  assert.equal(r2?.semNomeParaDar, 2);
+  const l = linhas();
+  assert.equal(l.length, 2, 'uma linha por rodada, com ou sem trabalho');
+  assert.equal(l[1].conta, unit.slug);
+  assert.equal(l[1].lidos, 2);
+  assert.equal(l[1].candidatos, 2);
+  assert.equal(l[1].semNomeParaDar, 2);
+  assert.equal(typeof l[1].ms, 'number');
+  assert.equal(typeof l[1].filaMs, 'number');
+});
+
+test('rodada sem nenhum candidato também deixa a linha «varredura» (candidatos 0)', async (t) => {
+  _limparParaTeste();
+  const linhas = linhasDeVarredura(t);
+  const c = cenario([{ id: 1, nome: 'Maria da Silva', contato: 11 }], { 11: 'Maria da Silva' });
+  const r = await renomearConta({ unit, membros: null, kommo: c.kommo, estadoDe: estados({ [unit.slug]: 'ligado' }), agora: AGORA, registrar: c.registrar });
+  assert.equal(r, null);
+  const l = linhas();
+  assert.equal(l.length, 1);
+  assert.equal(l[0].candidatos, 0);
+  assert.equal(l[0].lidos, 1);
+});
+
+test('prazo da conta estourado: não grava nada, avisa «estourouPrazo» e a conta volta na rodada seguinte', async (t) => {
+  _limparParaTeste();
+  const linhas = linhasDeVarredura(t);
+  const c = cenario([{ id: 1, nome: SEM_NOME(1), contato: 11 }, { id: 2, nome: SEM_NOME(2), contato: 12 }], { 11: 'Ana Paula', 12: 'Bia Souza' });
+  const ligado = estados({ [unit.slug]: 'ligado' });
+  const r = await renomearConta({ unit, membros: null, kommo: c.kommo, estadoDe: ligado, agora: AGORA, registrar: c.registrar, estourou: () => true });
+  assert.deepEqual(c.gravados, []);
+  assert.equal(r?.gravados, 0);
+  assert.equal(linhas()[0].estourouPrazo, true);
+  // a rodada seguinte, com prazo, faz o serviço inteiro
+  const r2 = await renomearConta({ unit, membros: null, kommo: c.kommo, estadoDe: ligado, agora: AGORA, registrar: c.registrar });
+  assert.equal(r2?.gravados, 2);
+});
+
+test('prazo estoura NO MEIO da conta: as gravações já feitas ficam e o resto espera a próxima rodada', async (t) => {
+  _limparParaTeste();
+  const linhas = linhasDeVarredura(t);
+  const c = cenario([{ id: 1, nome: SEM_NOME(1), contato: 11 }, { id: 2, nome: SEM_NOME(2), contato: 12 }, { id: 3, nome: SEM_NOME(3), contato: 13 }], { 11: 'Ana Paula', 12: 'Bia Souza', 13: 'Carla Dias' });
+  let conferencias = 0;
+  // 1ª conferência (antes de começar) e 2ª (cartão 1) passam; a 3ª (cartão 2) estoura
+  const estourou = () => ++conferencias > 2;
+  const r = await renomearConta({ unit, membros: null, kommo: c.kommo, estadoDe: estados({ [unit.slug]: 'ligado' }), agora: AGORA, registrar: c.registrar, estourou });
+  assert.equal(c.gravados.length, 1);
+  assert.equal(r?.gravados, 1);
+  assert.equal(linhas()[0].estourouPrazo, true);
+});
+
+const contaFalsa = (slug: string, subdominio: string | null, token: string | null = 'tk') => ({ id: slug, slug, kommoSubdomain: subdominio, kommoAccessToken: token }) as unknown as Unit;
+
+test('varrerContas: conta TRAVADA não segura as outras — estoura o prazo, segue e conta o estouro', async () => {
+  const feitas: string[] = [];
+  const unidades = [contaFalsa('a', 'conta-a'), contaFalsa('b', 'conta-b'), contaFalsa('c', 'conta-c')];
+  const r = await varrerContas(
+    unidades,
+    async (u) => {
+      if (u.slug === 'a') return new Promise<void>(() => undefined); // nunca responde
+      feitas.push(u.slug);
+    },
+    20,
+    20,
+  );
+  assert.deepEqual(feitas, ['b', 'c']);
+  assert.deepEqual(r, { contas: 3, falhas: 1, estouros: 1 });
+});
+
+test('varrerContas: erro de uma conta não derruba as outras; irmã da mesma conta do Kommo e unidade sem credencial não varrem de novo', async () => {
+  const feitas: string[] = [];
+  const unidades = [
+    contaFalsa('a', 'conta-a'),
+    contaFalsa('a-irma', 'Conta-A '), // mesma conta do Kommo (entra pelo grupo da dona)
+    contaFalsa('sem-token', 'conta-x', null),
+    contaFalsa('sem-conta', null),
+    contaFalsa('b', 'conta-b'),
+  ];
+  const r = await varrerContas(
+    unidades,
+    async (u) => {
+      feitas.push(u.slug);
+      if (u.slug === 'a') throw new Error('Kommo 500');
+    },
+    1000,
+    1000,
+  );
+  assert.deepEqual(feitas, ['a', 'b']);
+  assert.deepEqual(r, { contas: 2, falhas: 1, estouros: 0 });
+});
+
+test('varrerContas: cada conta recebe o seu prazo (relógio de parede) para conferir entre as gravações', async () => {
+  const prazos: number[] = [];
+  const antes = Date.now();
+  await varrerContas([contaFalsa('a', 'conta-a')], async (_u, prazoAte) => { prazos.push(prazoAte); }, 5000, 1000);
+  assert.ok(prazos[0] >= antes + 5000 && prazos[0] <= Date.now() + 5000);
 });
