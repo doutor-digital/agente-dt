@@ -18,10 +18,10 @@
 # pegar quem foi atendido no meio) e o robô é só a parte visual. O desfazer é o contrário: tira a caixa, espera o servidor largá-la e só então solta as pausas.
 #
 # O QUE RODA NA CAIXA 10: só o que está na lista da caixa (coluna `automacoes` de unit_chatwoot_caixa). Por padrão: chatwoot-ia (a Sofia atende, pausa quando a
-# equipe responde, reativa ao resolver) e chatwoot-contexto-paciente (memória por paciente). Régua, rotinas de ex-lead/esquecidos/aniversário, demora, alertas,
+# equipe responde, reativa ao resolver) e chatwoot-contexto-paciente (memória por paciente). Régua, rotinas de ex-lead/esquecidos/aniversário, demora (menos a chatwoot-demora-equipe, abaixo), alertas,
 # tarefas, vigia, disparos e agenda NÃO rodam na caixa 10 e não há como listá-los aqui. Nomes que o `--com` aceita (e só eles):
 #   chatwoot-capi (conversões para a Meta pela WABA do 0153), chatwoot-origem (anúncio de origem do lead), chatwoot-sofia-parou (alerta «Sofia parou»),
-#   chatwoot-sofia-retomada (a Sofia retoma quem ficou sem resposta porque ela estava calada por um motivo que já não vale), chatwoot-aviso-agendamento (aviso de agendamento no cartão), chatwoot-ia, chatwoot-contexto-paciente.
+#   chatwoot-sofia-retomada (a Sofia retoma quem ficou sem resposta porque ela estava calada por um motivo que já não vale), chatwoot-aviso-agendamento (aviso de agendamento no cartão), chatwoot-demora-equipe (aviso de demora SÓ à equipe, 10 e 30 min; chave própria, nasce desligada), chatwoot-ia, chatwoot-contexto-paciente.
 #   Cada automação listada só roda se a chave da UNIDADE também está ligada (o `medir` mostra os dois lados).
 #
 # ANTES de aplicar:
@@ -49,7 +49,7 @@ ESTADO_PAUSAS="${ESTADO_PAUSAS:-$HOME/.local/state/sofia-0153/pausas-caixa10.txt
 [ -r "$CHAVE" ] || { echo "RECUSO: não achei a chave ssh em $CHAVE. Este comando roda no computador do João (que tem a chave da VPS), não aqui."; exit 1; }
 
 # Automações que a lista da caixa consegue ligar (a MESMA lista de AUTOMACOES_POR_CAIXA em backend/src/lib/chatwoot-unidades.ts; um teste confere as duas).
-PERMITIDAS=(chatwoot-ia chatwoot-contexto-paciente chatwoot-sofia-parou chatwoot-sofia-retomada chatwoot-aviso-agendamento chatwoot-capi chatwoot-origem)
+PERMITIDAS=(chatwoot-ia chatwoot-contexto-paciente chatwoot-sofia-parou chatwoot-sofia-retomada chatwoot-aviso-agendamento chatwoot-capi chatwoot-origem chatwoot-demora-equipe)
 LISTA=(chatwoot-ia chatwoot-contexto-paciente)   # o padrão da caixa 10: só a Sofia e o contexto
 
 acrescentar() { # valida o nome contra a lista de permitidas e acrescenta (sem duplicar)

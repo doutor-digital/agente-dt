@@ -452,6 +452,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     quandoVazio: 'seco',
     arquivo: 'src/lib/crm-demora/ciclo.ts',
   },
+  {
+    id: 'chatwoot-demora-equipe',
+    chave: 'CHATWOOT_DEMORA_EQUIPE_SLUGS',
+    nome: 'Aviso de demora SÓ à equipe, numa caixa com lista própria de automações (o 0153)',
+    oQueFaz:
+      'Vale só nas caixas cuja lista (unit_chatwoot_caixa.automacoes) tem «chatwoot-demora-equipe». Paciente escreveu e ninguém respondeu (nem a equipe nem a Sofia): aos 10 min úteis, WhatsApp para quem está com a conversa e nota com @menção no CRM; aos 30 min, WhatsApp para a gerente. Mesma conta, mesmos prazos, mesmos destinatários e mesmo grupo (CRM_DEMORA_GRUPOS) da caixa de sempre.',
+    pegadinha:
+      'NASCE DESLIGADA. NÃO manda a mensagem de espera ao paciente (a dos 5 min): mensagem nova a paciente numa caixa é decisão do dono e não está aqui. Esta chave só vale para as caixas COM lista; a chave «Quando a equipe demora a responder» segue mandando nas caixas de sempre e não muda. Só no papel (seco): decide tudo e só anota «mandaria…» em chatwoot_regua_disparo (caixa da conversa, regra demora-aviso-10~seco e demora-aviso-30~seco; o texto traz o primeiro nome de quem seria mencionado e o destino, nunca texto nem nome de paciente); nada vai ao CRM nem ao WhatsApp. A espera é contada pelas mensagens, como na chave irmã: a fala da Sofia (robô do CRM) conta como resposta e zera a conta; o paciente só está «esperando» com a Sofia pausada (equipe falou e ela se calou), com a Sofia passando a conversa (etiqueta esperando-humano) ou com a Sofia calada, sem responder, por 10 min úteis. Conversa com a etiqueta sofia-atendendo só é avisada depois de 15 min. NÃO reconhece o que o paciente escreveu: «ok/obrigada» sem anexo depois de uma resposta nossa não abre espera (regra de sempre); qualquer outra mensagem (link, figurinha, «tá») abre, e se ninguém responde o aviso sai. Com grupo (CRM_DEMORA_GRUPOS) o WhatsApp vai ao grupo e números individuais não entram. Sem grupo: o responsável sem WhatsApp cadastrado passa o aviso para a gerente; sem número da gerente, só a nota com menção sai (e o log do servidor registra que faltou o número, uma vez por conversa). Fora de 8h–20h da unidade (CRM_TAREFAS_JANELA muda) não sai; aviso atrasado demais não sai (10 min até 90; 30 min até 180). Uma vez só por espera, gravado antes de agir. AO LIGAR (seco → ligado) age só nas esperas abertas depois de ligar (marcador por caixa). Até 12 saídas por ciclo de 1 minuto, somadas às da caixa de sempre; a caixa com lista é lida depois dela.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/crm-demora/ciclo.ts',
+  },
   // ── AVISOS PELO CONTEÚDO DA MENSAGEM DO PACIENTE (quatro chaves, bloco contíguo; código em src/lib/crm-avisos-conteudo/) ──
   // Comum às quatro: NASCEM DESLIGADAS NA REDE (só a Doutor Digital liga, pelo console: a tela Robôs da clínica não as mostra nem muda). Em «só no papel» decidem tudo e só anotam
   // «mandaria…» no banco (chatwoot_regua_disparo, regra com sufixo ~seco): nada na conversa nem no WhatsApp (ler a imagem e a agenda da franquia são leituras e acontecem também no seco).

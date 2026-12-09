@@ -157,6 +157,11 @@ export interface EntradaDaDecisao {
   caixaOficial: boolean;
   /** a Sofia está ligada mas SEM o robô do CRM nesta conta: ela fala pelo mesmo usuário das nossas mensagens, então a mensagem de espera não pode sair (não dá para saber se ela está conversando) */
   conectorEhSofia?: boolean;
+  /**
+   * A caixa tem lista própria de automações (o 0153): só os avisos à EQUIPE (10 e 30 min) valem nela. A mensagem de espera ao PACIENTE (5 min) nunca é devida —
+   * mensagem nova a paciente numa caixa é decisão do dono. Ausente/false = como sempre.
+   */
+  soEquipe?: boolean;
 }
 
 const z2 = (n: number) => String(n).padStart(2, '0');
@@ -246,6 +251,7 @@ export function decidirDemora(e: EntradaDaDecisao): Decisao {
 
   for (const passo of PASSOS) {
     if (minutos < MINUTOS_DO_PASSO[passo]) continue;
+    if (passo === 'espera' && e.soEquipe) continue; // este passo não existe nesta caixa: nem devido nem «barrado» (não entra no resumo do ciclo, em prazo nenhum)
     const barra = (motivo: string) => saida.barrados.push({ passo, motivo });
     if (minutos > VALE_ATE_MINUTOS[passo]) {
       barra('passou do prazo do aviso');
