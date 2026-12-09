@@ -6,26 +6,32 @@ import { fileURLToPath } from 'node:url';
 import {
   MAX_CHARS_POR_RESPOSTA,
   MAX_RESPOSTAS_NA_NOTA,
+  ESCOPO_NOTA_SEGURADA,
+  ESCOPO_TAREFA_SEGURADA,
   MOTIVOS_SEM_DECISAO_HUMANA,
-  REGRA_TAREFA_SEGURADA,
   TITULO_NADA_SEGURADA,
   TITULO_NOTA_SEGURADA,
   TITULO_SECO_SEGURADA,
   TITULO_TAREFA_SEGURADA,
   _limparSegurada,
+  avisarErroDoTurno,
   avisarSeguradaDoTurnoPulado,
   avisarSeguradaSemEntrega,
+  chaveDaTarefa,
   comPrazo,
   montarNota,
   montarTarefa,
+  motivoDoFimDoTurno,
   motivoDoTurnoPulado,
-  regraDaNota,
   seguradaNaoSomeEstado,
   trechoDaNota,
   type DepsDaSegurada,
   type MotivoDoSilencio,
   type SeguradaPendente,
+  type SinalDePrazo,
 } from './segurada-nao-some.js';
+import { rodarNaSimulacao } from '../simulacao/contexto.js';
+import { MOTIVO_HANDOFF_CALADO } from './pausa-equipe.js';
 import { MOMENTO_CAMINHO_ANTIGO, naoSegurarTurnoQueConfirmou } from './atropelada-no-envio.js';
 import { consultaMarcadaNoTurno, consultaMarcadaSemConsumir, marcarConsultaNoTurno } from './cartao-de-chegada.js';
 import { automacaoPorId, verificarCatalogo } from './automacoes.js';
@@ -46,43 +52,74 @@ function recorder(passos: Passo[]) {
 
 interface Chamadas {
   leituras: number;
+  /** quantas vezes perguntou quais unidades dividem a conta */
+  contas: number;
+  /** os ids de unidade que a leitura das seguradas recebeu */
+  idsLidos: string[][];
   notas: string[];
   tarefas: string[];
-  marcas: string[];
-  jaAvisadas: string[];
+  /** reivindicações pedidas, na ordem: `escopo:id` */
+  claims: string[];
+  liberadas: string[];
+  /** as unidades em que a marca de uma regra foi consultada */
+  marcadaEmIds: string[][];
 }
 
-/** Dependências falsas: contam tudo o que tocam. `marcadas` = regras que o banco já tem (regra → quando). */
+/**
+ * Dependências falsas: contam tudo o que tocam. `marcadas` = regras que o banco já tem (regra → quando).
+ * `claims` = a tabela de reivindicações, que pode ser COMPARTILHADA entre duas chamadas (o banco é um só): `escopo|id` → quando.
+ */
 function falsas(
   o: {
     pendentes?: SeguradaPendente[];
     marcadas?: Record<string, number>;
+    claims?: Map<string, number>;
+    unidadesDaConta?: string[];
+    bancoIncerto?: boolean;
     notaFalha?: boolean;
     notaLanca?: boolean;
     tarefaFalha?: boolean;
+    atrasoDaLeitura?: number;
+    atrasoDaNota?: number;
   } = {},
-): { deps: DepsDaSegurada; c: Chamadas } {
-  const c: Chamadas = { leituras: 0, notas: [], tarefas: [], marcas: [], jaAvisadas: [] };
+): { deps: DepsDaSegurada; c: Chamadas; claims: Map<string, number> } {
+  const c: Chamadas = { leituras: 0, contas: 0, idsLidos: [], notas: [], tarefas: [], claims: [], liberadas: [], marcadaEmIds: [] };
   const marcadas = { ...(o.marcadas ?? {}) };
+  const claims = o.claims ?? new Map<string, number>();
+  const dormir = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
   const deps: DepsDaSegurada = {
     agora: () => AGORA,
-    async seguradasPendentes() {
+    async unidadesDaConta(u) {
+      c.contas++;
+      return o.unidadesDaConta ?? [u.id];
+    },
+    async seguradasPendentes(_u, _l, _a, ids) {
       c.leituras++;
+      c.idsLidos.push(ids);
+      if (o.atrasoDaLeitura) await dormir(o.atrasoDaLeitura);
       return o.pendentes ?? [];
     },
-    async jaAvisada(_u, _l, regra, janela) {
-      c.jaAvisadas.push(regra);
-      const em = marcadas[regra];
-      return em !== undefined && AGORA - em < janela;
+    // atômica como o banco: conferir e gravar num passo só (nada entre as duas coisas)
+    async reivindicar(escopo, id, ttl) {
+      c.claims.push(`${escopo}:${id}`);
+      await Promise.resolve();
+      if (o.bancoIncerto) return 'incerto';
+      const k = `${escopo}|${id}`;
+      const em = claims.get(k);
+      if (em !== undefined && AGORA - em < ttl) return 'perdeu';
+      claims.set(k, AGORA);
+      return 'ganhou';
     },
-    async marcar(_u, _l, regra) {
-      c.marcas.push(regra);
-      marcadas[regra] = AGORA;
+    async liberar(escopo, id) {
+      c.liberadas.push(`${escopo}:${id}`);
+      claims.delete(`${escopo}|${id}`);
     },
-    async marcadaEm(_u, _l, regra) {
+    async marcadaEm(ids, _l, regra) {
+      c.marcadaEmIds.push(ids);
       return marcadas[regra] !== undefined ? new Date(marcadas[regra]!) : null;
     },
     async criarNota(_u, _l, texto) {
+      if (o.atrasoDaNota) await dormir(o.atrasoDaNota);
       if (o.notaLanca) throw new Error('kommo fora');
       if (o.notaFalha) return false;
       c.notas.push(texto);
@@ -94,8 +131,10 @@ function falsas(
       return true;
     },
   };
-  return { deps, c };
+  return { deps, c, claims };
 }
+
+const chaveClaim = (escopo: string, id: string): string => `${escopo}|${id}`;
 
 const seg = (id: string, reply = REPLY_OK, minAtras = 1): SeguradaPendente => ({ stepId: id, em: new Date(AGORA - minAtras * 60_000), reply });
 
@@ -133,8 +172,8 @@ test('a marca do turno pulado vira o motivo; o que não conhecemos é regra (só
 });
 
 test('tarefa SÓ onde ninguém decidiu parar: a Sofia calou, resposta barrada, falha de envio e erro no turno', () => {
-  assert.deepEqual([...MOTIVOS_SEM_DECISAO_HUMANA].sort(), ['erro_do_turno', 'falha_de_envio', 'resposta_bloqueada', 'sofia_calou']);
-  for (const humano of ['ia_pausada', 'equipe_falou', 'etapa_nao_liberada', 'fora_do_horario', 'turno_pulado', 'trava_no_envio'] as MotivoDoSilencio[]) {
+  assert.deepEqual([...MOTIVOS_SEM_DECISAO_HUMANA].sort(), ['erro_do_turno', 'falha_de_envio', 'resposta_bloqueada', 'resposta_sem_texto', 'sofia_calou']);
+  for (const humano of ['ia_pausada', 'equipe_falou', 'etapa_nao_liberada', 'fora_do_horario', 'turno_pulado', 'trava_no_envio', 'passagem_calada', 'sofia_passou_para_equipe'] as MotivoDoSilencio[]) {
     assert.equal(MOTIVOS_SEM_DECISAO_HUMANA.has(humano), false, humano);
   }
 });
@@ -174,10 +213,28 @@ test('nota com uma resposta boa e uma acusada: só a acusada some; o tamanho é 
 });
 
 test('a tarefa nomeia o motivo e manda olhar a nota; não carrega texto da conversa', () => {
-  const t = montarTarefa('doutor-hernia-teste', 'Fulana de Teste', 'sofia_calou');
+  const t = montarTarefa('doutor-hernia-teste', 'Fulana de Teste', 'sofia_calou', true);
   assert.match(t, /^VER CONVERSA · doutor-hernia-teste · Fulana de Teste/);
   assert.match(t, /a Sofia não escreveu resposta/);
+  assert.match(t, /está na nota do cartão/);
   assert.ok(!t.includes(REPLY_OK));
+});
+
+test('SUGESTÃO: a tarefa NÃO diz «o texto está na nota» quando a nota não foi gravada', async () => {
+  const falhou = montarTarefa('doutor-hernia-teste', null, 'sofia_calou', false);
+  assert.doesNotMatch(falhou, /está na nota/);
+  assert.match(falhou, /NÃO pôde ser gravada/);
+  // de ponta a ponta: o Kommo recusa a nota, a tarefa sai mesmo assim (ninguém decidiu parar) e diz a verdade
+  const { deps, c } = falsas({ pendentes: [seg('s1')], notaFalha: true });
+  const r = await avisarSeguradaSemEntrega({ unit, leadId: 77, motivo: 'sofia_calou', recorder: recorder([]), estado: 'ligado', deps });
+  assert.deepEqual([r?.nota, r?.tarefa], [false, true]);
+  assert.equal(c.tarefas.length, 1);
+  assert.doesNotMatch(c.tarefas[0], /está na nota/);
+  assert.match(c.tarefas[0], /NÃO pôde ser gravada/);
+  // e com a nota gravada ela continua mandando olhar a nota
+  const ok = falsas({ pendentes: [seg('s2')] });
+  await avisarSeguradaSemEntrega({ unit, leadId: 78, motivo: 'sofia_calou', recorder: recorder([]), estado: 'ligado', deps: ok.deps });
+  assert.match(ok.c.tarefas[0], /está na nota do cartão/);
 });
 
 // ── chave DESLIGADA: zero de tudo ──────────────────────────────────────────────────────────────────────────────────────────
@@ -190,7 +247,8 @@ test('chave DESLIGADA: zero leitura de banco, zero chamada ao Kommo, zero passo,
     assert.equal(r, null);
   }
   assert.equal(c.leituras, 0);
-  assert.deepEqual([c.notas, c.tarefas, c.marcas, c.jaAvisadas], [[], [], [], []]);
+  assert.equal(c.contas, 0);
+  assert.deepEqual([c.notas, c.tarefas, c.claims, c.liberadas], [[], [], [], []]);
   assert.deepEqual(passos, []);
 });
 
@@ -247,7 +305,7 @@ test('SECO: grava «avisaria (nota)» para parada humana e «avisaria (nota + ta
     assert.ok(passos[0].title.includes(`: ${esperado} — `), `${motivo}: ${passos[0].title}`);
     assert.equal(passos[0].payload?.motivo, motivo);
     assert.equal(r?.tarefa, MOTIVOS_SEM_DECISAO_HUMANA.has(motivo));
-    assert.deepEqual([c.notas, c.tarefas, c.marcas], [[], [], []], 'seco não escreve nada no Kommo nem marca aviso');
+    assert.deepEqual([c.notas, c.tarefas, c.claims], [[], [], []], 'seco não escreve nada no Kommo nem reivindica aviso');
   }
 });
 
@@ -277,7 +335,7 @@ test('LIGADO, parada humana: deixa a NOTA no cartão, marca por segurada, NÃO a
   assert.equal(c.notas.length, 1);
   assert.ok(c.notas[0].includes(REPLY_OK));
   assert.equal(c.tarefas.length, 0);
-  assert.deepEqual(c.marcas, [regraDaNota('s1')]);
+  assert.deepEqual(c.claims, [`${ESCOPO_NOTA_SEGURADA}:s1`]);
   assert.equal(passos[0].title, TITULO_NOTA_SEGURADA);
   // o turno seguinte também é pulado: a segurada já avisada não gera outra nota
   const de_novo = await avisarSeguradaSemEntrega({ unit, leadId: 77, motivo: 'ia_pausada', recorder: recorder(passos), estado: 'ligado', deps });
@@ -292,10 +350,10 @@ test('LIGADO, a Sofia calou: NOTA e TAREFA para a recepção (uma por cartão a 
   assert.deepEqual([r?.nota, r?.tarefa], [true, true]);
   assert.equal(c.tarefas.length, 1);
   assert.match(c.tarefas[0], /^VER CONVERSA · doutor-hernia-teste · Fulana de Teste/);
-  assert.ok(c.marcas.includes(REGRA_TAREFA_SEGURADA));
+  assert.ok(c.claims.includes(`${ESCOPO_TAREFA_SEGURADA}:${chaveDaTarefa(unit, 77)}`));
   assert.deepEqual(passos.map((p) => p.title), [TITULO_NOTA_SEGURADA, TITULO_TAREFA_SEGURADA]);
   // outra segurada logo depois: nota nova, tarefa NÃO (já há uma nas últimas 2 h)
-  const outra = falsas({ pendentes: [seg('s2')], marcadas: { [REGRA_TAREFA_SEGURADA]: AGORA - 30 * 60_000 } });
+  const outra = falsas({ pendentes: [seg('s2')], claims: new Map([[chaveClaim(ESCOPO_TAREFA_SEGURADA, chaveDaTarefa(unit, 77)), AGORA - 30 * 60_000]]) });
   const r2 = await avisarSeguradaSemEntrega({ unit, leadId: 77, motivo: 'sofia_calou', recorder: recorder([]), estado: 'ligado', deps: outra.deps });
   assert.deepEqual([r2?.nota, r2?.tarefa], [true, false]);
   assert.equal(outra.c.tarefas.length, 0);
@@ -334,16 +392,17 @@ test('sem resposta segurada pendente não há aviso nenhum', async () => {
   const { deps, c } = falsas({ pendentes: [] });
   const passos: Passo[] = [];
   assert.equal(await avisarSeguradaSemEntrega({ unit, leadId: 77, motivo: 'sofia_calou', recorder: recorder(passos), estado: 'ligado', deps }), null);
-  assert.deepEqual([c.notas, c.tarefas, c.marcas, passos], [[], [], [], []]);
+  assert.deepEqual([c.notas, c.tarefas, c.claims, passos], [[], [], [], []]);
 });
 
-test('o Kommo recusou a nota: o passo diz que o aviso NÃO saiu, nada é marcado (a próxima tenta de novo) e nada lança', async () => {
+test('o Kommo recusou a nota: o passo diz que o aviso NÃO saiu, a reivindicação é devolvida (a próxima tenta de novo) e nada lança', async () => {
   for (const o of [{ notaFalha: true }, { notaLanca: true }]) {
-    const { deps, c } = falsas({ pendentes: [seg('s1')], ...o });
+    const { deps, c, claims } = falsas({ pendentes: [seg('s1')], ...o });
     const passos: Passo[] = [];
     const r = await avisarSeguradaSemEntrega({ unit, leadId: 77, motivo: 'ia_pausada', recorder: recorder(passos), estado: 'ligado', deps });
     assert.equal(r?.nota, false);
-    assert.deepEqual(c.marcas, []);
+    assert.deepEqual(c.liberadas, [`${ESCOPO_NOTA_SEGURADA}:s1`]);
+    assert.equal(claims.size, 0, 'nada fica reivindicado: o próximo turno sem entrega tenta de novo');
     assert.equal(passos[0].title, TITULO_NADA_SEGURADA);
     assert.equal(passos[0].kind, 'ERROR');
   }
@@ -388,9 +447,41 @@ test('turno pulado LIGADO: lê a marca do trace, traduz o motivo e grava no trac
 });
 
 test('o prazo do aviso: nunca segura o fim do turno além do limite', async () => {
-  const lenta = new Promise<string>((resolve) => setTimeout(() => resolve('tarde'), 200));
-  assert.equal(await comPrazo(lenta, 20), null);
-  assert.equal(await comPrazo(Promise.resolve('ok'), 20), 'ok');
+  assert.equal(await comPrazo(() => new Promise<string>((resolve) => setTimeout(() => resolve('tarde'), 200)), 20), null);
+  assert.equal(await comPrazo(async () => 'ok', 20), 'ok');
+});
+
+const dormir = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+test('SUGESTÃO: estourado o prazo, o aviso NÃO grava mais passo no trace (que já pode estar fechado) nem abre tarefa', async () => {
+  // a nota demora mais que o prazo: ela ainda pode sair (o Kommo já recebeu), mas nada é registrado depois e a tarefa não é aberta
+  const { deps, c } = falsas({ pendentes: [seg('s1')], atrasoDaNota: 80 });
+  const passos: Passo[] = [];
+  const r = await comPrazo((prazo) => avisarSeguradaSemEntrega({ unit, leadId: 77, motivo: 'sofia_calou', recorder: recorder(passos), estado: 'ligado', deps, prazo }), 20);
+  assert.equal(r, null);
+  await dormir(150);
+  assert.deepEqual(passos, [], 'nenhum passo depois do prazo');
+  assert.deepEqual(c.tarefas, [], 'nenhuma tarefa depois do prazo');
+  // a leitura demora mais que o prazo: nada é reivindicado nem escrito
+  const lenta = falsas({ pendentes: [seg('s2')], atrasoDaLeitura: 80 });
+  const passos2: Passo[] = [];
+  await comPrazo((prazo) => avisarSeguradaSemEntrega({ unit, leadId: 78, motivo: 'sofia_calou', recorder: recorder(passos2), estado: 'ligado', deps: lenta.deps, prazo }), 20);
+  await dormir(150);
+  assert.deepEqual([passos2, lenta.c.claims, lenta.c.notas, lenta.c.tarefas], [[], [], [], []]);
+  // no seco também: nada de passo «avisaria» depois do prazo
+  const seco = falsas({ pendentes: [seg('s3')], atrasoDaLeitura: 80 });
+  const passos3: Passo[] = [];
+  await comPrazo((prazo) => avisarSeguradaSemEntrega({ unit, leadId: 79, motivo: 'ia_pausada', recorder: recorder(passos3), estado: 'seco', deps: seco.deps, prazo }), 20);
+  await dormir(150);
+  assert.deepEqual(passos3, []);
+});
+
+test('o sinal do prazo: `expirou` só vira verdade no estouro', async () => {
+  let visto: SinalDePrazo | undefined;
+  await comPrazo(async (sinal) => ((visto = sinal), 'ok'), 50);
+  assert.equal(visto?.expirou, false);
+  await comPrazo(async (sinal) => ((visto = sinal), dormir(100)), 10);
+  assert.equal(visto?.expirou, true);
 });
 
 // ── este arquivo NUNCA fala com o paciente ────────────────────────────────────────────────────────────────────────────────
@@ -422,10 +513,10 @@ test('controller: o aviso do turno pulado e o do erro saem de processAgent; o do
   const quebrou = pos("if (turnoQuebrou && args.isChatMessage && !args.deliver) void avisarSeguradaDoTurnoPulado(", inicio);
   assert.ok(controller.slice(quebrou, quebrou + 300).includes("motivo: 'erro_do_turno'"));
   assert.ok(pos('turnoQuebrou = false;', inicio) < pulado, 'só um turno que terminou sem lançar deixa de contar como quebrado');
-  const fim = pos('avisarSeguradaSemEntrega({ unit, leadId, motivo, recorder })', pos('async function processarTurno'));
+  const fim = pos('avisarSeguradaSemEntrega({ unit, leadId, motivo, recorder, prazo })', pos('async function processarTurno'));
   const concluido = pos('Execução concluída em', fim);
   assert.ok(fim < concluido, 'o passo do aviso entra no trace ANTES de ele ser concluído');
-  const bloco = controller.slice(fim - 400, fim);
+  const bloco = controller.slice(fim - 1000, fim);
   assert.match(bloco, /isChatMessage && !deliver && !segurada && !entregouAoPaciente/, 'só quando o turno não entregou nada nem segurou a própria resposta');
 });
 
@@ -435,7 +526,7 @@ test('controller: a entrega marca `entregouAoPaciente` só quando a resposta CHE
 });
 
 test('controller: o caminho antigo confere o turno ANTES de segurar e divide o registro com a conferência do instante do envio', () => {
-  const inicio = pos('let segurada =');
+  const inicio = pos('segurada =\n      isChatMessage && !!reply');
   const confere = pos('naoSegurarTurnoQueConfirmou({', inicio);
   const segura = pos('if (segurada) {', confere);
   assert.ok(confere < segura, 'a conferência vem antes de a resposta ser presa');
@@ -511,4 +602,193 @@ test('a marca de consulta marcada pode ser lida SEM consumir (o cartão de chega
   assert.equal(consultaMarcadaNoTurno('trace-peek'), true, 'a marca ainda estava lá para o envio consumir');
   assert.equal(consultaMarcadaSemConsumir('trace-peek'), false);
   assert.equal(consultaMarcadaSemConsumir('nunca-marcado'), false);
+});
+
+// ── BLOQUEIO 1: o turno que QUEBRA dentro do próprio try do processarTurno ───────────────────────────────────────────────────
+
+test('BLOQUEIO 1: o catch do processarTurno chama o aviso do erro, SEM await, depois de fechar o trace e de logar a falha', () => {
+  const turno = pos('async function processarTurno');
+  const invoca = pos('graph.invoke(', turno);
+  const log = pos("'agente falhou'", invoca);
+  const aviso = pos('avisarErroDoTurno({', log);
+  assert.ok(invoca < log && log < aviso, 'o aviso mora no catch que vem DEPOIS do grafo');
+  assert.equal(controller.slice(aviso - 5, aviso), 'void ', 'sem await: não segura a fila do coalescer');
+  const chamada = controller.slice(aviso, controller.indexOf(');', aviso));
+  assert.match(chamada, /entregou: entregouAoPaciente/);
+  assert.match(chamada, /segurou: segurada/);
+  assert.match(chamada, /deliver/, 'widget (deliver) nunca recebe o aviso');
+  // entre o catch e o aviso só há o tratamento da falha: nenhum `return` que pule o aviso
+  const catchDoTurno = controller.lastIndexOf('} catch (err) {', log);
+  assert.ok(catchDoTurno > invoca);
+  assert.doesNotMatch(controller.slice(catchDoTurno, aviso), /\breturn\b/);
+  // as variáveis que o catch lê nascem FORA do try
+  const tentativa = pos('  try {\n    const threadId = buildThreadId', turno);
+  assert.ok(pos('let entregouAoPaciente = false;', turno) < tentativa);
+  assert.ok(pos('let segurada = false;', turno) < tentativa);
+});
+
+test('BLOQUEIO 1: o grafo de mentira quebra, o turno retorna normal e o aviso do erro sai (nota + tarefa)', async () => {
+  // o que o catch faz: um turno que quebrou sem entregar nem segurar nada
+  const { deps, c } = falsas({ pendentes: [seg('s1')] });
+  const passos: Passo[] = [];
+  const r = await avisarErroDoTurno({ unit, leadId: 77, traceId: 't1', isChatMessage: true, deliver: undefined, entregou: false, segurou: false, estado: 'ligado', deps, recorder: recorder(passos), lerDecisao: async () => assert.fail('o motivo já é conhecido: não lê o trace') });
+  assert.equal(r?.motivo, 'erro_do_turno');
+  assert.deepEqual([r?.nota, r?.tarefa], [true, true]);
+  assert.equal(c.notas.length, 1);
+  assert.equal(c.tarefas.length, 1);
+  assert.match(c.notas[0], /houve um erro ao preparar a resposta seguinte/);
+  // nos casos em que o aviso NÃO cabe: o turno já entregou, ele mesmo segurou a resposta, é widget ou não é conversa
+  for (const nao of [{ entregou: true }, { segurou: true }, { deliver: () => undefined }, { isChatMessage: false }]) {
+    const f = falsas({ pendentes: [seg('s1')] });
+    const out = await avisarErroDoTurno({ unit, leadId: 77, traceId: 't1', isChatMessage: true, deliver: undefined, entregou: false, segurou: false, estado: 'ligado', deps: f.deps, recorder: recorder([]), ...nao });
+    assert.equal(out, null);
+    assert.equal(f.c.leituras, 0);
+  }
+  // chave desligada: nada
+  const off = falsas({ pendentes: [seg('s1')] });
+  assert.equal(await avisarErroDoTurno({ unit, leadId: 77, traceId: 't1', isChatMessage: true, deliver: undefined, entregou: false, segurou: false, estado: 'desligado', deps: off.deps, recorder: recorder([]) }), null);
+  assert.equal(off.c.leituras, 0);
+});
+
+// ── BLOQUEIO 2: a marca vale pela CONTA do Kommo, e a reivindicação é atômica ─────────────────────────────────────────────────────
+
+const unidadeA = { id: 'ua', slug: 'conta-a', kommoSubdomain: 'contaunica' } as never;
+const unidadeB = { id: 'ub', slug: 'conta-b-resgate', kommoSubdomain: 'contaunica' } as never;
+const outraConta = { id: 'uc', slug: 'conta-c', kommoSubdomain: 'outraconta' } as never;
+
+test('BLOQUEIO 2: duas unidades da MESMA conta do Kommo dão UMA nota e UMA tarefa por segurada/cartão', async () => {
+  const claims = new Map<string, number>();
+  const a = falsas({ pendentes: [seg('s1')], claims, unidadesDaConta: ['ua', 'ub'] });
+  const b = falsas({ pendentes: [seg('s1')], claims, unidadesDaConta: ['ua', 'ub'] });
+  const ra = await avisarSeguradaSemEntrega({ unit: unidadeA, leadId: 77, motivo: 'sofia_calou', recorder: recorder([]), estado: 'ligado', deps: a.deps });
+  const rb = await avisarSeguradaSemEntrega({ unit: unidadeB, leadId: 77, motivo: 'sofia_calou', recorder: recorder([]), estado: 'ligado', deps: b.deps });
+  assert.deepEqual([ra?.nota, ra?.tarefa], [true, true]);
+  assert.equal(rb, null, 'a unidade irmã vê a mesma segurada já avisada');
+  assert.equal(a.c.notas.length + b.c.notas.length, 1);
+  assert.equal(a.c.tarefas.length + b.c.tarefas.length, 1);
+  // a leitura e a consulta de marcas olham TODAS as unidades da conta
+  assert.deepEqual(a.c.idsLidos[0], ['ua', 'ub']);
+  // uma segurada NOVA do mesmo cartão, na unidade irmã: nota nova, mas a tarefa (uma por cartão a cada 2 h) não se repete
+  const b2 = falsas({ pendentes: [seg('s2')], claims, unidadesDaConta: ['ua', 'ub'] });
+  const r2 = await avisarSeguradaSemEntrega({ unit: unidadeB, leadId: 77, motivo: 'sofia_calou', recorder: recorder([]), estado: 'ligado', deps: b2.deps });
+  assert.deepEqual([r2?.nota, r2?.tarefa], [true, false]);
+  // outro cartão da mesma conta ou o mesmo número de cartão em OUTRA conta: tarefa própria
+  const b3 = falsas({ pendentes: [seg('s3')], claims, unidadesDaConta: ['ua', 'ub'] });
+  assert.equal((await avisarSeguradaSemEntrega({ unit: unidadeB, leadId: 78, motivo: 'sofia_calou', recorder: recorder([]), estado: 'ligado', deps: b3.deps }))?.tarefa, true);
+  const b4 = falsas({ pendentes: [seg('s4')], claims, unidadesDaConta: ['uc'] });
+  assert.equal((await avisarSeguradaSemEntrega({ unit: outraConta, leadId: 77, motivo: 'sofia_calou', recorder: recorder([]), estado: 'ligado', deps: b4.deps }))?.tarefa, true);
+});
+
+test('BLOQUEIO 2: a chave da tarefa é a CONTA do Kommo (unidades irmãs batem; contas diferentes não)', () => {
+  assert.equal(chaveDaTarefa(unidadeA, 77), chaveDaTarefa(unidadeB, 77));
+  assert.notEqual(chaveDaTarefa(unidadeA, 77), chaveDaTarefa(outraConta, 77));
+  assert.notEqual(chaveDaTarefa(unidadeA, 77), chaveDaTarefa(unidadeA, 78));
+  assert.equal(chaveDaTarefa({ id: 'x', kommoSubdomain: null } as never, 5), 'x:5', 'sem conta do Kommo, vale a unidade');
+});
+
+test('BLOQUEIO 2: a marca de recuperação/«sem resposta»/entrega falha de uma unidade IRMÃ também cobre a tarefa', async () => {
+  const { deps, c } = falsas({ pendentes: [seg('s1', REPLY_OK, 30)], unidadesDaConta: ['ua', 'ub'], marcadas: { [REGRA_SEM_RESPOSTA_TAREFA]: AGORA - 10 * 60_000 } });
+  const r = await avisarSeguradaSemEntrega({ unit: unidadeA, leadId: 77, motivo: 'sofia_calou', recorder: recorder([]), estado: 'ligado', deps });
+  assert.deepEqual([r?.nota, r?.tarefa], [true, false]);
+  assert.ok(c.marcadaEmIds.every((ids) => ids.join() === 'ua,ub'), 'a marca é procurada em todas as unidades da conta');
+});
+
+test('BLOQUEIO 2: a CORRIDA — dois turnos simultâneos do mesmo cartão geram UMA nota e UMA tarefa', async () => {
+  const claims = new Map<string, number>();
+  const f1 = falsas({ pendentes: [seg('s1')], claims });
+  const f2 = falsas({ pendentes: [seg('s1')], claims });
+  const [r1, r2] = await Promise.all([
+    avisarSeguradaSemEntrega({ unit, leadId: 77, motivo: 'sofia_calou', recorder: recorder([]), estado: 'ligado', deps: f1.deps }),
+    avisarSeguradaSemEntrega({ unit, leadId: 77, motivo: 'sofia_calou', recorder: recorder([]), estado: 'ligado', deps: f2.deps }),
+  ]);
+  assert.equal(f1.c.notas.length + f2.c.notas.length, 1);
+  assert.equal(f1.c.tarefas.length + f2.c.tarefas.length, 1);
+  assert.equal([r1, r2].filter((r) => r !== null).length, 1);
+  // e cinco de uma vez
+  const compartilhada = new Map<string, number>();
+  const cinco = Array.from({ length: 5 }, () => falsas({ pendentes: [seg('s9')], claims: compartilhada }));
+  await Promise.all(cinco.map((f) => avisarSeguradaSemEntrega({ unit, leadId: 80, motivo: 'ia_pausada', recorder: recorder([]), estado: 'ligado', deps: f.deps })));
+  assert.equal(cinco.reduce((n, f) => n + f.c.notas.length, 0), 1);
+});
+
+test('BLOQUEIO 2: banco sem resposta («incerto») = nenhum aviso desta vez, nunca nota em dobro; tarefa que o Kommo recusa devolve a reivindicação', async () => {
+  const incerto = falsas({ pendentes: [seg('s1')], bancoIncerto: true });
+  assert.equal(await avisarSeguradaSemEntrega({ unit, leadId: 77, motivo: 'sofia_calou', recorder: recorder([]), estado: 'ligado', deps: incerto.deps }), null);
+  assert.deepEqual([incerto.c.notas, incerto.c.tarefas], [[], []]);
+  const recusa = falsas({ pendentes: [seg('s1')], tarefaFalha: true });
+  const r = await avisarSeguradaSemEntrega({ unit, leadId: 77, motivo: 'sofia_calou', recorder: recorder([]), estado: 'ligado', deps: recusa.deps });
+  assert.deepEqual([r?.nota, r?.tarefa], [true, false]);
+  assert.deepEqual(recusa.c.liberadas, [`${ESCOPO_TAREFA_SEGURADA}:${chaveDaTarefa(unit, 77)}`], 'a próxima tarefa pode tentar de novo');
+});
+
+// ── BLOQUEIO 3: as duas mutações do sênior ────────────────────────────────────────────────────────────────────────────────
+
+test('BLOQUEIO 3a: no SIMULADOR da clínica o aviso não toca em nada (mutação: apagar o `emSimulacao()`)', async () => {
+  for (const estado of ['ligado', 'seco'] as const) {
+    _limparSegurada();
+    const { deps, c } = falsas({ pendentes: [seg('s1')] });
+    const passos: Passo[] = [];
+    let leuTrace = 0;
+    const dentro = await rodarNaSimulacao('teste-simulacao', { leadId: 77, nome: 'Cartão de Mentira' }, async () => [
+      await avisarSeguradaSemEntrega({ unit, leadId: 77, motivo: 'sofia_calou', recorder: recorder(passos), estado, deps }),
+      await avisarSeguradaDoTurnoPulado({ unit, leadId: 77, traceId: 't1', estado, deps, recorder: recorder(passos), lerDecisao: async () => (leuTrace++, '__paused__') }),
+      await avisarErroDoTurno({ unit, leadId: 77, traceId: 't1', isChatMessage: true, deliver: undefined, entregou: false, segurou: false, estado, deps, recorder: recorder(passos) }),
+    ]);
+    assert.deepEqual(dentro, [null, null, null], estado);
+    assert.equal(c.leituras, 0, `${estado}: nem lê as seguradas`);
+    assert.equal(c.contas, 0);
+    assert.equal(leuTrace, 0, `${estado}: nem lê o trace`);
+    assert.deepEqual([c.notas, c.tarefas, c.claims, c.liberadas, passos], [[], [], [], [], []], estado);
+    // a prova de que o teste enxerga a diferença: FORA da simulação, a mesma chamada age
+    const fora = await avisarSeguradaSemEntrega({ unit, leadId: 77, motivo: 'sofia_calou', recorder: recorder(passos), estado, deps });
+    assert.notEqual(fora, null, `${estado}: fora da simulação o aviso acontece`);
+    assert.ok(c.leituras > 0);
+  }
+});
+
+test('BLOQUEIO 3b: o aviso do turno pulado e o do erro NUNCA são esperados em processAgent (mutação: `void` → `await`)', () => {
+  const inicio = pos('export async function processAgent');
+  const fim = pos('async function processarTurno', inicio);
+  const processAgent = controller.slice(inicio, fim);
+  // não existe `await` nenhum diante dos avisos, em lugar nenhum do controller
+  assert.doesNotMatch(controller, /await\s+avisarSeguradaDoTurnoPulado/);
+  assert.doesNotMatch(controller, /await\s+avisarErroDoTurno/);
+  // todo uso, em todo o controller, vem com `void` colado
+  for (const nome of ['avisarSeguradaDoTurnoPulado', 'avisarErroDoTurno']) {
+    const usos = [...controller.matchAll(new RegExp(`${nome}\\(`, 'g'))].map((m) => m.index!);
+    assert.ok(usos.length > 0, nome);
+    for (const u of usos) assert.equal(controller.slice(u - 5, u), 'void ', `${nome} sem void em ${controller.slice(u - 40, u + 20)}`);
+  }
+  // os dois usos de processAgent: o do turno pulado e o do erro que escapa do processarTurno
+  assert.equal(processAgent.split('void avisarSeguradaDoTurnoPulado(').length - 1, 2);
+  // e o único aviso que se espera é o do fim do turno, sob prazo
+  assert.equal(controller.split('await comPrazo(').length - 1, 1);
+});
+
+// ── SUGESTÕES: o motivo certo de cada fim de turno ───────────────────────────────────────────────────────────────────────────
+
+test('SUGESTÃO: o motivo do fim do turno distingue emoji sozinho, passagem calada, a Sofia que pausou e a resposta barrada', () => {
+  const base = { travaDoEnvio: null, passagemCalada: false, temResposta: true, vazou: false, semPalavra: false, pausouSozinha: false };
+  assert.equal(motivoDoFimDoTurno({ ...base, vazou: true }), 'resposta_bloqueada');
+  assert.equal(motivoDoFimDoTurno({ ...base, semPalavra: true }), 'resposta_sem_texto', 'só emoji NÃO é «barrada pela verificação de segurança»');
+  assert.equal(motivoDoFimDoTurno({ ...base }), 'falha_de_envio');
+  assert.equal(motivoDoFimDoTurno({ ...base, travaDoEnvio: 'a equipe pausou' }), 'trava_no_envio');
+  assert.equal(motivoDoFimDoTurno({ ...base, travaDoEnvio: MOTIVO_HANDOFF_CALADO, passagemCalada: true }), 'passagem_calada', 'handoff calado NÃO é «a equipe pausou»');
+  assert.equal(motivoDoFimDoTurno({ ...base, temResposta: false }), 'sofia_calou');
+  assert.equal(motivoDoFimDoTurno({ ...base, temResposta: false, pausouSozinha: true }), 'sofia_passou_para_equipe', 'a própria Sofia pausou: decisão dela, só nota');
+  assert.equal(MOTIVOS_SEM_DECISAO_HUMANA.has('sofia_passou_para_equipe'), false);
+  assert.equal(MOTIVOS_SEM_DECISAO_HUMANA.has('passagem_calada'), false);
+  assert.equal(MOTIVOS_SEM_DECISAO_HUMANA.has('resposta_sem_texto'), true);
+  // o texto da nota de cada um não repete o de outro
+  const porque = new Set(['resposta_bloqueada', 'resposta_sem_texto', 'trava_no_envio', 'passagem_calada', 'sofia_calou', 'sofia_passou_para_equipe'].map((m) => montarNota(m as MotivoDoSilencio, [REPLY_OK]).texto));
+  assert.equal(porque.size, 6);
+});
+
+test('controller: o fim do turno escolhe o motivo por `motivoDoFimDoTurno` (handoff calado, emoji sozinho e pausa da própria Sofia)', () => {
+  const fim = pos('motivoDoFimDoTurno({', pos('async function processarTurno'));
+  const bloco = controller.slice(fim, fim + 700);
+  assert.match(bloco, /passagemCalada: travaDoEnvio === MOTIVO_HANDOFF_CALADO/);
+  assert.match(bloco, /semPalavra: respostaSemPalavra/);
+  assert.match(bloco, /vazou: !!vazamento/);
+  assert.match(bloco, /pausouSozinha: pausouSozinhaDesde\(unit, leadId, inicioDoTurno\)/);
 });
