@@ -69,7 +69,25 @@ function cortarNoProximoRotulo(texto: string): string {
   return cortes.length > 0 ? texto.slice(0, Math.min(...cortes)).replace(/[\s;|–—-]+$/, '') : texto;
 }
 /**
- * O texto até a primeira frase que fala de pagamento (essa e as seguintes ficam de fora). Quando a regra não tem certeza, ERRA PARA CORTAR: este texto vai para o prompt como «a explicação da
+ * Duração: número IMEDIATAMENTE seguido de hora(s)/h/min/minuto(s) («1 hora», «30 minutos», «1h30», «1h30min», «duas horas», «meia hora»). É a única coisa numérica que uma explicação de consulta pode dizer.
+ */
+const NUMERO_POR_EXTENSO = String.raw`(?:dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|catorze|quatorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|(?:duz|trez|quatroc|quinh|seisc|setec|oitoc|novec)ent[oa]s|mil|milh[ãa]o|milh[õo]es)`;
+const DURACAO = new RegExp(
+  String.raw`(?<![\p{L}\p{N}])(?:\d{1,2}(?:[.,]\d+)?|um|uma|${NUMERO_POR_EXTENSO})\s*(?:h(?:oras?|rs?|s)?(?:\s*\d{2}(?:\s*min(?:utos?)?)?)?|min(?:utos?)?)(?![\p{L}\p{N}])`,
+  'giu',
+);
+/** «um/uma» soltos são artigo («uma avaliação»): só contam como número quando vêm seguidos de uma unidade de dinheiro. */
+const UM_DE_DINHEIRO = /(?<![\p{L}\p{N}])(?:um|uma)\s+(?:real|conto|mil|pila)(?![\p{L}\p{N}])/iu;
+/**
+ * A frase tem NÚMERO que não é duração (dígito: «250», «10x», «50%»; ou por extenso: «duzentos», «dez», «mil»)? Número assim numa explicação de consulta é preço, parcela, desconto ou pacote: a frase sai
+ * pela FORMA, sem depender de a frase ter uma palavra de dinheiro («fica 250 no dia», «sai por duzentos», «em até 10x»).
+ */
+export function temNumeroQueNaoEDuracao(frase: string): boolean {
+  const semDuracao = frase.replace(DURACAO, ' ');
+  return /\d/.test(semDuracao) || new RegExp(String.raw`(?<![\p{L}\p{N}])${NUMERO_POR_EXTENSO}(?![\p{L}\p{N}])`, 'iu').test(semDuracao) || UM_DE_DINHEIRO.test(semDuracao);
+}
+/**
+ * O texto até a primeira frase que fala de pagamento OU que tem número que não é duração (essa e as seguintes ficam de fora). Quando a regra não tem certeza, ERRA PARA CORTAR: este texto vai para o prompt como «a explicação da
  * consulta», e pagamento que entra nele é pior do que uma explicação mais curta (que, abaixo de 60 caracteres, vira «não há texto»).
  */
 function ateOPagamento(texto: string): string {
@@ -78,7 +96,7 @@ function ateOPagamento(texto: string): string {
     const mantidas: string[] = [];
     let parou = false;
     for (const frase of linha.split(/(?<=[.!?;])\s+/)) {
-      if (FALA_DE_PAGAMENTO.test(frase)) {
+      if (FALA_DE_PAGAMENTO.test(frase) || temNumeroQueNaoEDuracao(frase)) {
         parou = true;
         break;
       }
@@ -214,6 +232,13 @@ function ultimaPergunta(texto: string): string | null {
 }
 
 /**
+ * Um rótulo de botão só é OPÇÃO DE HORÁRIO se ele mesmo traz hora («9h», «10:30», «9 horas») ou dia/turno («Quarta», «Hoje», «De manhã»). «Confirmar», «Remarcar», «Cancelar», «Prefiro outro»,
+ * «Fechado», «Perfeito» não trazem nenhum dos dois e NÃO são horário (antes, uma lista de radicais com `(?![a-z])` deixava «Confirmar» e «Remarcar» contarem como duas opções). Recebe o rótulo sem acento e em minúsculas.
+ */
+const ROTULO_DE_BOTAO_E_HORARIO = (rotulo: string): boolean =>
+  rotulo !== '' && (/(?<![\d/:.])\d{1,2}\s*(?::|h(?:oras?|rs?|s)?(?![a-z]))/.test(rotulo) || /(?<![a-z])(?:hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo|manha|tarde|noite)(?![a-z])/.test(rotulo));
+
+/**
  * A fala do paciente neste turno (as mensagens dele desde a última da Sofia) ACEITA um horário que essa última mensagem da Sofia ofereceu? A Sofia precisa ter oferecido horário
  * (e perguntado sobre ele, sem ser uma confirmação), e a fala dele é curta, sem pergunta e SÓ com palavras de aceite; hora que ele cita tem de ser uma das oferecidas.
  */
@@ -245,7 +270,7 @@ export function pacienteAceitouHorario(historico: ReadonlyArray<Fala>, agoraLoca
     (/\[\[\s*botoes\s*:([^\]]*)\]\]/i.exec(oferta.texto)?.[1] ?? '')
       .split('|')
       .map((o) => semAcento(o).trim())
-      .filter((o) => o && !/^(?:sim|nao|ok|confirm|outr[oa]|remarc|cancel|mudar|trocar|depois|talvez|pode\s+ser|prefiro\s+outr|tudo\s+bem|fechad|combinad|perfeit|beleza)(?![a-z])/.test(o)),
+      .filter(ROTULO_DE_BOTAO_E_HORARIO),
   );
   const variosHorarios = opcoes.length >= 2 || opcoesDeBotao.size >= 2;
   // as horas da fala: «10h15» é UMA hora com minuto (nunca «10» e «15» soltos, que «10h15 ou 15h» leria como as duas opções); o número solto («às 9», «10 por favor») é a hora ou o minuto

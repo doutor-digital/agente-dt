@@ -42,6 +42,20 @@ export const OFERTAS = {
 
 /** [oferta, fala do paciente, é aceite (escolheu UM horário)?] */
 export type CasoDeAceite = [oferta: string, fala: string, espera: boolean];
+const U6 = 'Tenho quarta-feira, 04/11, às 09h. Posso reservar pra você?';
+const OFERTAS_6 = {
+  q: 'Tenho quarta-feira, 04/11, às 09h ou às 15h. Qual fica melhor pra você?',
+  q3: 'Tenho quarta-feira, 04/11, às 09h, às 14h ou às 16h. Qual prefere?',
+  qq: 'Tenho quarta-feira, 04/11, às 09h, ou quinta-feira, 05/11, às 15h. Qual fica melhor pra você?',
+  botaoPodeSer: 'Tenho quarta-feira, 04/11, às 09h ou às 15h. Qual prefere?\n[[botoes: Pode ser | Prefiro outro]]',
+  hojeAmanha: 'Tenho hoje às 15h ou amanhã às 15h. Qual prefere?',
+  umConfirmarRemarcar: `${U6}\n[[botoes: Confirmar | Remarcar]]`,
+  umFechadoOutro: `${U6}\n[[botoes: Fechado | Prefiro outro]]`,
+  umPerfeitoCancelar: `${U6}\n[[botoes: Perfeito | Cancelar]]`,
+  umComDoisBotoesDeHora: `${U6}\n[[botoes: Quarta 9h | Quinta 10h]]`,
+  doisComDoisBotoesDeHora: 'Tenho quarta-feira, 04/11, às 09h ou quinta-feira, 05/11, às 10h. Qual prefere?\n[[botoes: Quarta 9h | Quinta 10h]]',
+  botoesDeHoraSemTexto: 'Qual horário prefere?\n[[botoes: Quarta 9h | Quinta 10h]]',
+} as const;
 export const ACEITE: CasoDeAceite[] = [
   // dia ou turno que NÃO separa as opções: não escolhe (o defeito do sênior)
   [OFERTAS.mesmoDia, 'quarta', false],
@@ -182,6 +196,19 @@ export const ACEITE: CasoDeAceite[] = [
   [OFERTAS.umComBotoesPodeSer, 'ok vou ver', false],
   [OFERTAS.mesmoDia, 'a segunda', false],
   [OFERTAS.amanha, 'pode ser amanhã', false],
+  // 6ª rodada: sondas do sênior (q687) e botões que NÃO são horário («Confirmar», «Remarcar»…): rótulo sem dia, turno ou hora não é opção de horário
+  [OFERTAS_6.q, 'o último, às 9', false], [OFERTAS_6.q, 'o primeiro, à tarde', false], [OFERTAS_6.q, 'a última, pela manhã', false], [OFERTAS_6.q, 'o segundo de manhã', false], [OFERTAS_6.q, 'o primeiro de tarde', false],
+  [OFERTAS_6.q3, 'o primeiro da tarde', false], [OFERTAS_6.q3, 'o último de manhã', false], [OFERTAS_6.q3, 'à tarde', false], [OFERTAS_6.q3, 'o último', true], [OFERTAS_6.q3, 'o segundo', true],
+  [OFERTAS_6.qq, 'o último de quarta', false], [OFERTAS_6.qq, 'o primeiro, quinta', false], [OFERTAS_6.qq, 'o primeiro, quarta', true],
+  [OFERTAS_6.q, 'às 9 não dá', false], [OFERTAS_6.q, 'às 9? ok', false], [OFERTAS_6.q, 'pode ser às 9 ou às 15', false], [OFERTAS_6.q, 'qualquer um dos dois', false], [OFERTAS_6.q, 'tanto faz', false],
+  [OFERTAS_6.botaoPodeSer, 'Pode ser', false], [OFERTAS_6.hojeAmanha, 'às 15', false], [OFERTAS_6.hojeAmanha, 'hoje às 15', true], [OFERTAS_6.hojeAmanha, 'amanhã', true], [OFERTAS_6.hojeAmanha, 'o primeiro', true],
+  [OFERTAS_6.q, 'sim', false], [OFERTAS_6.q, 'ok de manhã não', false], [OFERTAS_6.q, 'manhã não', false], [OFERTAS_6.q, 'de manhã nem pensar', false], [OFERTAS_6.q, 'tarde nao', false],
+  [OFERTAS_6.umConfirmarRemarcar, 'Confirmar', true], [OFERTAS_6.umConfirmarRemarcar, 'Remarcar', false], [OFERTAS_6.umConfirmarRemarcar, 'Cancelar', false], [OFERTAS_6.umConfirmarRemarcar, 'Prefiro outro', false],
+  [OFERTAS_6.umConfirmarRemarcar, 'Fechado', true], [OFERTAS_6.umConfirmarRemarcar, 'Perfeito', true], [OFERTAS_6.umConfirmarRemarcar, 'Sim', true],
+  [OFERTAS_6.umFechadoOutro, 'Fechado', true], [OFERTAS_6.umPerfeitoCancelar, 'Perfeito', true], [OFERTAS_6.umPerfeitoCancelar, 'Cancelar', false],
+  [OFERTAS_6.umComDoisBotoesDeHora, 'Quarta 9h', true], [OFERTAS_6.umComDoisBotoesDeHora, 'Quinta 10h', true],
+  [OFERTAS_6.doisComDoisBotoesDeHora, 'Quarta 9h', true], [OFERTAS_6.doisComDoisBotoesDeHora, 'Quinta 10h', true], [OFERTAS_6.doisComDoisBotoesDeHora, 'Confirmar', false],
+  [OFERTAS_6.botoesDeHoraSemTexto, 'Quarta 9h', true], [OFERTAS_6.botoesDeHoraSemTexto, 'Quinta 10h', true], [OFERTAS_6.botoesDeHoraSemTexto, 'ok', false],
 ];
 
 const PAGAMENTO = 'Formas de pagamento: Pix ou cartão em até 3x, com sinal de R$ 50 para reservar.';
@@ -210,6 +237,12 @@ export const FICHAS: CasoDeFicha[] = [
   ['rótulo sozinho e embaixo só uma linha em caixa alta', 'COMO É A CONSULTA:\nAVALIAÇÃO COMPLETA: conversa, exame físico, testes e plano de tratamento, em cerca de 1 hora de atendimento.\n', null],
   ['texto curto demais', 'COMO É A CONSULTA: Conversa e exame.\n', null],
   ['a ficha não tem o rótulo', `${PAGAMENTO}\n`, null],
+  // 6ª rodada: duração NÃO é número de preço: a frase fica (a regra é pela forma: número seguido de hora(s)/h/min/minuto(s))
+  ['duração «30 minutos» fica', 'COMO É A CONSULTA: A avaliação dura 30 minutos, com conversa, exame físico e testes de movimento do seu caso.\n', 'A avaliação dura 30 minutos, com conversa, exame físico e testes de movimento do seu caso.'],
+  ['duração «1h30» fica', 'COMO É A CONSULTA: A avaliação leva 1h30, com conversa, exame físico e testes de movimento do seu caso.\n', 'A avaliação leva 1h30, com conversa, exame físico e testes de movimento do seu caso.'],
+  ['duração «duas horas» fica', 'COMO É A CONSULTA: A avaliação leva duas horas, com conversa, exame físico e testes de movimento do seu caso.\n', 'A avaliação leva duas horas, com conversa, exame físico e testes de movimento do seu caso.'],
+  ['«uma» é artigo, não número', 'COMO É A CONSULTA: Você faz uma avaliação completa, com conversa, exame físico e testes de movimento para o seu caso.\n', 'Você faz uma avaliação completa, com conversa, exame físico e testes de movimento para o seu caso.'],
+  ['«10 sessões» é número fora de duração: a frase sai (lado seguro)', 'COMO É A CONSULTA: A avaliação dura 1 hora, com exame físico e testes de movimento. O plano costuma ter 10 sessões, ajustadas ao seu caso.\n', 'A avaliação dura 1 hora, com exame físico e testes de movimento.'],
 ];
 
 const INSTRUCAO_DA_FICHA = 'COMO É A CONSULTA: se o paciente perguntar, explique que a avaliação dura 1 hora com exame físico e testes de movimento';
@@ -229,6 +262,32 @@ export const FICHAS_COM_DINHEIRO: Array<[nome: string, ficha: string]> = [
   ['instrução + barra vertical e «Pagamento»', `${INSTRUCAO_DA_FICHA} | Pagamento: Pix.\n`],
   ['instrução + «valores:» em minúscula', `${INSTRUCAO_DA_FICHA}. valores: R$ 250.\n`],
   ['instrução + pagamento sem dois-pontos', `${INSTRUCAO_DA_FICHA}, e o pagamento é no Pix ou cartão com sinal de 50 reais.\n`],
+  // 6ª rodada: preço SEM palavra de dinheiro (número que não é duração). As 20 finais das sondas do sênior (q687), na ficha com instrução e na ficha com o texto embaixo do rótulo.
+  ...[
+    '; fica 250 no dia.',
+    '; sai por 250.',
+    '; tudo por 199 nesta semana.',
+    '; promoção de 199 até sexta.',
+    '; em até 10x sem juros.',
+    '; honorários de 250.',
+    '; mensalidade de 300 no plano.',
+    '; reserve com 50 de adiantamento.',
+    '; a avaliação sai por duzentos.',
+    ', por 250,00.',
+    '; 250 na hora, 200 antes.',
+    '; tarifa única de 250.',
+    '; o retorno é cortesia, a avaliação 250.',
+    '; e a primeira sessão sai 150.',
+    '. Fica R$250.',
+    '; R$ 250.',
+    ' — 250 conto.',
+    '; pacote de 10 sessões por 900.',
+    '; 50% off na primeira.',
+    '; quem paga antes ganha 100 de abatimento.',
+  ].flatMap((resto): Array<[string, string]> => [
+    [`6ª rodada, instrução + «{resto.trim()}»`, `${INSTRUCAO_DA_FICHA}${resto}\n`],
+    [`6ª rodada, texto embaixo + «${resto.trim()}»`, `COMO É A CONSULTA:\nA avaliação dura 1 hora, com conversa, exame físico e testes de movimento${resto}\n`],
+  ]),
 ];
 
 /** Os rótulos da ficha que se SEGUEM um ao outro: o texto acaba no PRIMEIRO rótulo depois do começo (`matchAll`), não só se o primeiro rótulo não estiver no começo. */

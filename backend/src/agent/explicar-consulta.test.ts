@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 import { composeSystemPromptParts } from './prompt-composer.js';
-import { analiseSecaDoExplicarConsulta, avisoDeExplicarConsulta, conversaJaExplicouAConsulta, explicarConsultaEstado, explicarConsultaLigado, explicarConsultaSeco, pacienteAceitouHorario, promptTemExplicarConsulta, textoDaConsultaDaUnidade } from './explicar-consulta.js';
+import { analiseSecaDoExplicarConsulta, avisoDeExplicarConsulta, conversaJaExplicouAConsulta, explicarConsultaEstado, explicarConsultaLigado, explicarConsultaSeco, pacienteAceitouHorario, promptTemExplicarConsulta, temNumeroQueNaoEDuracao, textoDaConsultaDaUnidade } from './explicar-consulta.js';
 import type { Fala } from './repeticao.js';
 import { ACEITE, AGORA_LOCAL as AGORA_DA_TABELA, FICHAS, FICHAS_COM_DINHEIRO, FICHAS_COM_ROTULO_SEGUINTE } from './explicar-consulta.casos.js';
 import { readFileSync } from 'node:fs';
@@ -353,14 +353,14 @@ test('(09/12) a instrução cortada no próximo rótulo da MESMA linha: «expliq
 });
 
 test('(5ª rodada) TABELA do dinheiro: qualquer menção a dinheiro derruba a frase onde está; o texto da consulta sai SEM dinheiro ou não sai', () => {
-  const DINHEIRO = /R\$|\b(?:pix|cart[ãa]o|sinal|parcel|boleto|dinheiro|valor|valores|pre[çc]o|custa|custo|pagamento|pagar|investimento|reais|vista|entrada|desconto|taxa|d[ée]bito|cr[ée]dito|antecipad|barato)/i;
+  const DINHEIRO = /R\$|duzent|trezent|conto|\b(?:pix|cart[ãa]o|sinal|parcel|boleto|dinheiro|valor|valores|pre[çc]o|custa|custo|pagamento|pagar|investimento|reais|vista|entrada|desconto|taxa|d[ée]bito|cr[ée]dito|antecipad|barato)/i;
   const com: string[] = [];
   for (const [nome, ficha] of FICHAS_COM_DINHEIRO) {
     const t = textoDaConsultaDaUnidade({ sourceProdutos: ficha });
-    if (t !== null && DINHEIRO.test(t)) com.push(`${nome} → ${t}`);
+    if (t !== null && (DINHEIRO.test(t) || temNumeroQueNaoEDuracao(t))) com.push(`${nome} → ${t}`);
   }
   assert.deepEqual(com, []);
-  assert.ok(FICHAS_COM_DINHEIRO.length >= 25);
+  assert.ok(FICHAS_COM_DINHEIRO.length >= 65);
 });
 
 test('(5ª rodada) TABELA do rótulo seguinte: o corte é no PRIMEIRO rótulo depois do começo (matchAll); casos legítimos que se perdem estão marcados', () => {
