@@ -2058,6 +2058,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
   },
   {
+    id: 'resposta-atropelada-no-envio',
+    chave: 'RESPOSTA_ATROPELADA_ENVIO_SLUGS',
+    nome: 'Resposta velha não sai depois de o paciente escrever de novo (conferência no instante do envio)',
+    oQueFaz:
+      'Hoje a Sofia confere se o paciente mandou outra mensagem ANTES da espera de digitação e do intervalo mínimo entre respostas; quem escreve depois disso recebe a resposta velha e, em seguida, a nova (794 respostas em 30 dias, medido em 08/12/2026). Com a chave ligada a conferência é refeita no instante do envio: a resposta velha é segurada (o mesmo «⏭ Resposta segurada» de sempre) e o turno seguinte responde as duas mensagens de uma vez.',
+    pegadinha:
+      'NASCE DESLIGADA; comece em «Só no papel». Lá o histórico da execução mostra «🧪 resposta-atropelada-no-envio (só no papel): seguraria» SÓ quando a chave ligada de fato seguraria (passou por todas as regras abaixo, inclusive o teto de 2 seguidas, que o seco conta de verdade sem segurar nada), com quantos segundos a mensagem nova chegou antes do envio; o que a chave ligada deixaria sair aparece como «🧷 Resposta NÃO segurada … (só no papel)» com o motivo. O paciente recebe sempre a resposta de sempre. NUNCA é segurado (registra «🧷 Resposta NÃO segurada» e envia como hoje): (1) turno que MARCOU, REMARCOU, CANCELOU, CONFIRMOU PRESENÇA ou CADASTROU paciente, ou gerou Pix do sinal (a confirmação, o cartão de chegada e o código do Pix saem na mesma etapa do envio e não são refeitos pelo turno seguinte); (2) turno que MUDA A ETAPA do cartão: handoff automático, mover etapa, mover funil, fechar lead ou marcar não-paciente (o cartão sai da etapa liberada na hora e o turno seguinte poderia ser pulado); (3) áudio aceito pelo Kommo sem confirmação; (4) depois de 2 respostas seguradas seguidas ao mesmo paciente; (5) a Sofia pausou neste turno. A resposta segurada vive só na memória do processo (como a «Resposta segurada» de sempre): se o turno seguinte for pulado (pausa, fora do horário) ou falhar, ela não é entregue — por isso, LIGADA, só segura onde o alerta «paciente sem resposta» (alerta-sem-resposta) está ligado E acordado: ele só roda no horário de atendimento (8h–20h, dias de agenda, sem feriado) e esta chave exige o horário também 6 min adiante (o alerta espera 5 min e varre a cada 1 min). Fora disso registra «sem_rede_de_seguranca» ou «fora_do_horario_do_alerta» e envia como hoje. Só vale no caminho do Kommo (webhook).',
+    risco: 'comportamento',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/atropelada-no-envio.ts',
+  },
+  {
     id: 'convenio-nota-parecer',
     chave: 'CONVENIO_NOTA_PARECER_SLUGS',
     nome: 'Convênio: citar nota fiscal e parecer já na primeira resposta',
