@@ -2099,6 +2099,22 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-trava-horario.ts',
     soNasUnidades: ['doutor-hernia-parauapebas'],
   },
+  // ── RÉGUA SEM RETOMADA PARA CANDIDATO A VAGA (piloto Parauapebas) ─────────────────────────────
+  {
+    id: 'chatwoot-regua-sem-candidato',
+    chave: 'CHATWOOT_REGUA_SEM_CANDIDATO_SLUGS',
+    nome: 'Régua sem retomada para candidato a vaga (Chatwoot)',
+    oQueFaz:
+      'Quem pede vaga de emprego ou manda currículo (conversa com a etiqueta «curriculo», posta pela regra «Currículo ou vaga de emprego» do CRM ou pela equipe) deixa de receber as retomadas de LEAD da régua: o follow-up de 48, 96 e 120 horas depois de «Perdido» e as retomadas da SDR por etiqueta. Hoje a etiqueta já segura os esquecidos, o ex-lead e o aniversário, mas não esses follow-ups.',
+    pegadinha:
+      'NASCE DESLIGADA e SÓ EXISTE NA PARAUAPEBAS (as outras mostram «fora»; Caxias e Petrópolis nunca). «Só no papel»: a retomada sai como sempre e o ciclo da régua registra no log (e no contador `candidatoCalaria`) quais calaria. NÃO reconhece fala (a etiqueta vem da regra do CRM ou da equipe), NÃO cala a Sofia, NÃO mexe em etapa, etiqueta, nota, tarefa, métrica nem no que vai para a Meta. Quem tem consulta de pé ou avaliou há pouco já não recebia essas retomadas; lembretes de consulta nunca são tocados. Etiqueta posta por engano numa pessoa que é paciente tira só as retomadas de lead dela (a equipe tira a etiqueta e a retomada volta, se ainda estiver no prazo). Para ligar: «Régua no Chatwoot» precisa estar ligada.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-regua-candidato.ts',
+    soNasUnidades: ['doutor-hernia-parauapebas'],
+  },
   // ── SINAIS DE ERRO E REVISÃO DIÁRIA (piloto Parauapebas) ────────────────────────────────────
   {
     id: 'chatwoot-sinais-de-erro',
