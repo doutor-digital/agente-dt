@@ -2088,13 +2088,13 @@ export const AUTOMACOES: readonly Automacao[] = [
   {
     id: 'frase-repetida',
     chave: 'FRASE_REPETIDA_SLUGS',
-    nome: 'Frase que a Sofia já disse não volta igual',
+    nome: 'Frase que a Sofia já disse voltando igual — só mede',
     oQueFaz:
-      'Depois que o modelo escreve, compara cada frase com as últimas 6 falas da própria Sofia. Frase quase igual (80% das palavras em comum) = repetida: pede ao modelo para refazer UMA vez sem ela; se a refeita não serve ou repete de novo, a frase sai do texto. O caso real é o fecho «Posso seguir e marcar a consulta pra terça, 10h ou 16h?» voltando depois de outras trocas.',
+      'Depois que o modelo escreve, compara cada frase com as últimas 6 falas da própria Sofia. Frase quase igual (80% das palavras em comum, com o mesmo dia e hora) = repetida: deixa UM passo no rastro («🔁 seco: repetiria — pergunta repetida; cortaria 12 de 31 palavras») para medir quantas vezes isso acontece. NÃO corta, NÃO refaz e NÃO chama o modelo: a resposta que sai é a de sempre. O caso real é o fecho «Posso seguir e marcar a consulta pra terça, 10h ou 16h?» voltando depois de outras trocas.',
     pegadinha:
-      'Nunca age em: turno que marcou/confirmou consulta, frase com valor em R$, endereço, link, telefone/chave Pix, consulta que ele já tem ou aviso de urgência, PEDIDO DE DADO DA MARCAÇÃO (nome, nascimento, CPF, e-mail, telefone), botões, frase curta (menos de 6 palavras), e AFIRMAÇÕES quando o paciente fez uma pergunta neste turno (só as perguntas da Sofia são conferidas). Se tudo na resposta era repetido, ou se depois do corte sobraria só botões ou uma frase sem conteúdo (menos de 5 palavras), sai como veio. Caxias e Petrópolis nunca. Roda depois das travas de nome e de pergunta respondida e nunca em resposta fixa do código. A refeita passa pelas mesmas conferências de horário, vazamento e tema já respondido das outras refeitas; custa UMA chamada ao modelo só nos turnos em que há repetição. Sem modo seco.',
+      'Só registra, em «seco» E em «ligado» (nesta versão os dois são o mesmo; o corte de verdade só entra em outro PR, depois de ler os disparos). O passo não leva texto de paciente: só o motivo e as contagens. Nunca registra: turno que marcou/confirmou consulta, frase com valor em R$, endereço, link, telefone/chave Pix, a consulta ou SESSÃO que ele já tem (lembrete, confirmação de presença), aviso de urgência, PEDIDO DE DADO DA MARCAÇÃO (nome em qualquer redação, nascimento, CPF, e-mail, telefone), botões, frase curta (menos de 6 palavras), a MESMA oferta com outro dia ou hora, e AFIRMAÇÕES quando o paciente fez uma pergunta neste turno (com ou sem «?»; só as perguntas da Sofia são conferidas). Roda depois das travas de nome e de pergunta respondida e nunca em resposta fixa do código. Caxias e Petrópolis nunca.',
     risco: 'comportamento',
-    temSeco: false,
+    temSeco: true,
     quandoVazio: 'desligado',
     arquivo: 'src/agent/frase-repetida.ts',
     foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,

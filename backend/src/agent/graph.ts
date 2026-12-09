@@ -55,7 +55,7 @@ import {
   pedeNome,
   travaDaResposta,
 } from './repeticao.js';
-import { fraseRepetidaLigada, resolverFraseRepetida } from './frase-repetida.js';
+import { analiseDoSeco, fraseRepetidaRegistra } from './frase-repetida.js';
 import { midiaNaoLidaLigada, respostaDeMidiaNaoLida } from './midia-nao-lida.js';
 import {
   instrucaoRefazerSemPerguntaRepetida,
@@ -2006,52 +2006,28 @@ export async function buildAgentGraph(
         });
       }
 
-      // Frase repetida (frase-repetida.ts, chave por unidade): a resposta traz uma frase quase igual a uma das últimas falas da própria Sofia (o fecho «Posso seguir e marcar… 10h ou 16h?»
-      // voltando depois de outras trocas). Refaz UMA vez sem a frase; se a refeita não serve ou repete de novo, a frase sai do texto. Depois das outras travas de repetição (nome, pergunta
-      // respondida) e nunca em cima de resposta fixa do código, aviso urgente ou turno que marcou/confirmou consulta (dentro de `frasesRepetidas`).
-      if (fraseRepetidaLigada(unit.slug) && !trava && !passouPorSinal && !candidatoNoTurno && !respostaFixa && repetidas.length === 0) {
-        const t1 = performance.now();
-        let refeitaDaFrase: AIMessage | null = null;
-        const rf = await resolverFraseRepetida(
-          { texto: textoFinal, falas, consultaMarcada: consultaMarcadaNoTurno(doTurno) },
-          {
-            refazer: respondeuPlanoB
-              ? undefined
-              : async (instrucao) => {
-                  const r = await refazerComInstrucao(instrucao);
-                  if (!r.msg || (r.msg.tool_calls ?? []).length > 0) return null;
-                  refeitaDaFrase = r.msg;
-                  return aiTextFromContent(r.msg.content).trim();
-                },
-            // a refeita roda DEPOIS das travas do turno e não pode desfazê-las (mesma conferência da refeita da pergunta repetida)
-            serve: async (t) =>
-              temasRepetidosNaResposta(t, respondidas).length === 0 &&
-              !refeitaTrazHorarioNovo(textoFinal, t, agoraDaUnidade) &&
-              !perguntaTurnoSemHorario(t, agoraDaUnidade) &&
-              !objecaoInventada(falas, t) &&
-              !(pararDePedirNome(repeticao) && pedeNome(t)) &&
-              !detectarVazamento(t) &&
-              !(await reabreAfirmacao(t)),
-          },
-        );
-        if (rf.acao !== 'nada') {
-          await recorder.step({
-            kind: 'THINKING',
-            title:
-              rf.acao === 'refeita'
-                ? '🔁 Frase que ela já tinha dito voltou — refeita sem a frase'
-                : rf.acao === 'cortada'
-                  ? '🔁 Frase que ela já tinha dito voltou e a refeita não serviu — a frase saiu do texto'
-                  : '🔁 Frase que ela já tinha dito voltou, mas era a resposta inteira — saiu como veio',
-            payload: { original: textoFinal, final: rf.texto, repetidas: rf.repetidas, acao: rf.acao },
-            latencyMs: Math.round(performance.now() - t1),
-          });
-          if (rf.texto !== textoFinal) {
-            textoFinal = rf.texto;
-            response.content = rf.texto;
-            if (rf.acao === 'refeita') adotar(refeitaDaFrase);
-            else soltarDeclaracao();
+      // Frase repetida, SÓ EM SECO (frase-repetida.ts, chave por unidade): a resposta traz uma frase quase igual a uma das últimas falas da própria Sofia. Aqui NADA muda — o texto que
+      // sai é o de sempre e não há chamada extra ao modelo: o passo no rastro diz o motivo e quantas palavras um corte tiraria (sem texto de paciente), para medir antes de cortar.
+      // Mesmos portões da pergunta repetida (nada sobre resposta fixa, passagem à equipe ou turno que marcou). Falha da conferência NUNCA vira falha da resposta.
+      if (fraseRepetidaRegistra(unit.slug) && !trava && !passouPorSinal && !candidatoNoTurno && !respostaFixa && repetidas.length === 0) {
+        try {
+          const analise = analiseDoSeco({ texto: textoFinal, falas, consultaMarcada: consultaMarcadaNoTurno(doTurno) });
+          if (analise) {
+            await recorder.step({
+              kind: 'THINKING',
+              title: analise.titulo,
+              payload: {
+                seco: true,
+                motivo: analise.motivo,
+                frases: analise.frases,
+                palavrasQueSairiam: analise.palavrasQueSairiam,
+                palavrasNoTotal: analise.palavrasNoTotal,
+                similaridadeMaxima: analise.similaridadeMaxima,
+              },
+            });
           }
+        } catch (err) {
+          logger.warn({ err, unit: unit.slug }, 'frase repetida (seco): a conferência falhou — a resposta segue como estava');
         }
       }
 
