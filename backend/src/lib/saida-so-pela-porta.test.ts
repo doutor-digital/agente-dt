@@ -173,13 +173,13 @@ test('o detector de sítios enxerga os envios conhecidos (a busca não ficou ceg
 });
 
 /** quantas vezes o grafo chama o detector direto HOJE: a 9ª chamada falha o teste (use `verificarSaida` ou migre todas num PR do grafo e zere esta exceção) */
-const CHAMADAS_NO_GRAFO = 8;
+const CHAMADAS_NO_GRAFO = 7;
 
 /** quem ainda chama `detectarVazamento` direto, e por quê. Arquivo novo fora desta lista falha: use `verificarSaida`. */
 const DETECTOR_DIRETO_PERMITIDO: Record<string, string> = {
   'services/vazamento.ts': 'define o detector',
   'lib/verificar-saida.ts': 'a porta única',
-  'agent/graph.ts': `checagens de «a refeita serve?» dentro do grafo — ${CHAMADAS_NO_GRAFO} chamadas (1ª trava, reescritor de bastidor, horário, reserva, 2× pergunta final, repetição, frase repetida); migram em PR próprio (um PR por vez em graph.ts)`,
+  'agent/graph.ts': `checagens de «a refeita serve?» dentro do grafo — ${CHAMADAS_NO_GRAFO} chamadas (1ª trava, reescritor de bastidor, horário, reserva, 2× pergunta final, repetição); migram em PR próprio (um PR por vez em graph.ts)`,
   'eval/checks.ts': 'avaliação offline',
   'eval/simulacao/medidas.ts': 'avaliação offline',
 };
@@ -198,7 +198,7 @@ test('o detector só é chamado direto onde há motivo declarado (as barreiras d
   );
 });
 
-test('o grafo não ganha chamadas novas ao detector: a contagem fica em 8', () => {
+test('o grafo não ganha chamadas novas ao detector: a contagem fica em 7', () => {
   const n = (semComentarios(TODOS.get('agent/graph.ts') ?? '').match(/\bdetectarVazamento\(/g) ?? []).length;
   assert.equal(n, CHAMADAS_NO_GRAFO, `agent/graph.ts chama detectarVazamento ${n}× (eram ${CHAMADAS_NO_GRAFO}): use verificarSaida nas novas, ou atualize a contagem ao migrar`);
 });
