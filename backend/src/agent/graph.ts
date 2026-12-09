@@ -21,6 +21,8 @@ import { createChatModel, invokeChatModel, LlmRecusaError } from '../services/op
 import { askedForName, capturaRigidaLigada, detectNameDisclosure, looksLikeName, titleCaseName, tituloJaTrazONome } from './name-capture.js';
 import { aplicarGuardrail } from './guardrail.js';
 import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
+import { analiseSecaDoConvenio, contarUmaVezPorTurnoDoConvenio, convenioNotaParecerSeco } from './convenio-nota-parecer.js';
+import { textoSemResposta } from './rajada.js';
 import type { OfertaVigente } from './oferta-da-campanha.js';
 import { chamadasDoTurno, falasDoTurno, fraseDoPasse, pausaDoTurno, soFalaDoPaciente } from './sinal-de-alerta.js';
 import { evidenciaDoNome as juntarEvidenciaDoNome, falasDoPacienteNoPrompt } from './titulo-ancorado.js';
@@ -55,7 +57,7 @@ import {
   pedeNome,
   travaDaResposta,
 } from './repeticao.js';
-import { fraseRepetidaLigada, resolverFraseRepetida } from './frase-repetida.js';
+import { analiseDoSeco, contarUmaVezPorTurno, fraseRepetidaRegistra, similaridade } from './frase-repetida.js';
 import { midiaNaoLidaLigada, respostaDeMidiaNaoLida } from './midia-nao-lida.js';
 import {
   instrucaoRefazerSemPerguntaRepetida,
@@ -1001,6 +1003,22 @@ export async function buildAgentGraph(
     // A trava de reembolso lê também as regras ensinadas pela unidade (`unit_lessons`): só lê do banco quando a chave está ligada nela (desligada, nada muda).
     const regrasEnsinadas = await regrasEnsinadasParaATrava(unit);
     const extrasDoGuardrail = { ofertaDaCampanha: ofertaDoTurno.valor?.oferta ?? null, regrasEnsinadas };
+    // Chave `convenio-nota-parecer` em SECO, no lado PERIGOSO: o que o bloco <convenio_neste_turno> MANDARIA citar neste turno de convênio (só nomes de documento e o motivo; o prompt e a resposta
+    // são os da main). Um passo por turno (`traceId`), também com a lista vazia («não autorizaria»). Falha da conferência nunca vira falha da resposta.
+    if (!meioDoTurno && convenioNotaParecerSeco(unit.slug)) {
+      try {
+        const seca = analiseSecaDoConvenio(unit, regrasEnsinadas.map((content) => ({ content, source: 'unidade', enabled: true })), textoSemResposta(falas) ?? userMessage, falas);
+        if (seca && contarUmaVezPorTurnoDoConvenio(state.traceId || recorder.traceId)) {
+          await recorder.step({
+            kind: 'THINKING',
+            title: seca.titulo,
+            payload: { seco: true, automacao: 'convenio-nota-parecer', onde: 'bloco-do-turno', decisao: seca.decisao, documentos: seca.documentos, motivo: seca.motivo, unidade: unit.slug },
+          });
+        }
+      } catch (err) {
+        logger.warn({ err, unit: unit.slug }, 'convenio-nota-parecer (seco): a conferência do bloco falhou — o prompt segue como estava');
+      }
+    }
     // Comprovante (foto/PDF) neste turno, ou nas últimas falas do paciente: a ferramenta de agendar recusa e a resposta que
     // afirma confirmação vira o recado (confirmacao-so-com-crm.ts). Com a consulta já no CRM (a equipe criou) a espera acabou.
     Object.assign(
@@ -2010,55 +2028,6 @@ export async function buildAgentGraph(
         });
       }
 
-      // Frase repetida (frase-repetida.ts, chave por unidade): a resposta traz uma frase quase igual a uma das últimas falas da própria Sofia (o fecho «Posso seguir e marcar… 10h ou 16h?»
-      // voltando depois de outras trocas). Refaz UMA vez sem a frase; se a refeita não serve ou repete de novo, a frase sai do texto. Depois das outras travas de repetição (nome, pergunta
-      // respondida) e nunca em cima de resposta fixa do código, aviso urgente ou turno que marcou/confirmou consulta (dentro de `frasesRepetidas`).
-      if (fraseRepetidaLigada(unit.slug) && !trava && !passouPorSinal && !candidatoNoTurno && !respostaFixa && repetidas.length === 0) {
-        const t1 = performance.now();
-        let refeitaDaFrase: AIMessage | null = null;
-        const rf = await resolverFraseRepetida(
-          { texto: textoFinal, falas, consultaMarcada: consultaMarcadaNoTurno(doTurno) },
-          {
-            refazer: respondeuPlanoB
-              ? undefined
-              : async (instrucao) => {
-                  const r = await refazerComInstrucao(instrucao);
-                  if (!r.msg || (r.msg.tool_calls ?? []).length > 0) return null;
-                  refeitaDaFrase = r.msg;
-                  return aiTextFromContent(r.msg.content).trim();
-                },
-            // a refeita roda DEPOIS das travas do turno e não pode desfazê-las (mesma conferência da refeita da pergunta repetida)
-            serve: async (t) =>
-              temasRepetidosNaResposta(t, respondidas).length === 0 &&
-              !refeitaTrazHorarioNovo(textoFinal, t, agoraDaUnidade) &&
-              !perguntaTurnoSemHorario(t, agoraDaUnidade) &&
-              !objecaoInventada(falas, t) &&
-              !(pararDePedirNome(repeticao) && pedeNome(t)) &&
-              !detectarVazamento(t) &&
-              !(await reabreAfirmacao(t)),
-          },
-        );
-        if (rf.acao !== 'nada') {
-          await recorder.step({
-            kind: 'THINKING',
-            title:
-              rf.acao === 'refeita'
-                ? '🔁 Frase que ela já tinha dito voltou — refeita sem a frase'
-                : rf.acao === 'cortada'
-                  ? '🔁 Frase que ela já tinha dito voltou e a refeita não serviu — a frase saiu do texto'
-                  : '🔁 Frase que ela já tinha dito voltou, mas era a resposta inteira — saiu como veio',
-            payload: { original: textoFinal, final: rf.texto, repetidas: rf.repetidas, acao: rf.acao },
-            latencyMs: Math.round(performance.now() - t1),
-          });
-          if (rf.texto !== textoFinal) {
-            textoFinal = rf.texto;
-            response.content = rf.texto;
-            if (rf.acao === 'refeita') adotar(refeitaDaFrase);
-            else soltarDeclaracao();
-          }
-        }
-      }
-
       // Mandou só um áudio, foto ou arquivo que ninguém leu e a resposta não diz isso (silêncio, despedida, "ótimo!" como se tivesse
       // ouvido): sai a frase fixa que pede para escrever, com os horários da mesa (midia-nao-lida.ts). Nunca depois de uma passagem
       // para a equipe, e nunca duas vezes seguidas.
@@ -2191,6 +2160,15 @@ export async function buildAgentGraph(
         }
       }
 
+      // Automação em SECO que teria agido no guardrail (hoje só a `convenio-nota-parecer`): um passo por decisão, só motivo e contagem (sem texto de paciente). A resposta já saiu como a da main.
+      for (const d of guard.seco ?? []) {
+        await recorder.step({
+          kind: 'THINKING',
+          title: `📄 seco: ${d.decisao} — ${d.automacao} (${d.documentos.join(' e ')}; a trava de hoje corta ${d.oracoesQueAMainCorta} oração(ões))`,
+          payload: { seco: true, automacao: d.automacao, decisao: d.decisao, reconhecedor: d.reconhecedor, documentos: d.documentos, oracoesQueAMainCorta: d.oracoesQueAMainCorta },
+        });
+      }
+
       // Modelo fixo de confirmação da unidade (Salto, Tatuí): REDE DE SEGURANÇA. A ferramenta agendar_consulta já montou a mensagem e mandou o modelo copiá-la;
       // aqui, se ele não copiou, a resposta é trocada por ela (ou, no turno de aviso urgente, a mensagem vai DEPOIS do aviso, sem apagá-lo). A decisão de haver modelo
       // foi da ferramenta (que leu o banco), não da `unit` em cache: sem mensagem registrada neste turno nada muda. Recados fixos do código (comprovante, mídia sem
@@ -2211,6 +2189,37 @@ export async function buildAgentGraph(
           textoDoCodigo = true;
           response.content = saida.texto;
           guard.text = saida.texto;
+        }
+      }
+
+      // Frase repetida, SÓ EM SECO (frase-repetida.ts, chave por unidade): a resposta traz uma frase quase igual a uma das últimas falas da própria Sofia. Aqui NADA muda — o texto que
+      // sai é o de sempre e não há chamada extra ao modelo: o passo no rastro diz o motivo e quantas palavras um corte tiraria (sem texto de paciente), para medir antes de cortar.
+      // A análise é feita sobre o texto da VOLTA em que este código roda, DEPOIS do guardrail (que pode trocar a resposta inteira por FALLBACK_PRECO, FALLBACK_LACUNA, a frase do passe ou
+      // FALLBACK_LOOP_GUARDRAIL) e da confirmação padronizada. O passo diz se o código trocou a resposta do modelo (`respostaTrocadaPeloCodigo`), para a leitura separar os dois casos.
+      // LIMITE CONHECIDO (declarado, não consertado): conta UMA vez por traceId, e o `validar` pode refazer o turno e voltar aqui; nesse caso fica gravada a 1ª VOLTA (que pode não ser a que saiu) e a que
+      // saiu NÃO é gravada. Saber qual volta sai só se sabe depois do `validar`; por isso a leitura do seco é por amostra, turno a turno. Mesmos portões da pergunta repetida (nada sobre resposta fixa, passagem à equipe ou turno que marcou).
+      // Falha da conferência NUNCA vira falha da resposta.
+      if (fraseRepetidaRegistra(unit.slug) && !trava && !passouPorSinal && !candidatoNoTurno && !respostaFixa && !midiaFixa && repetidas.length === 0) {
+        try {
+          const textoQueSai = response.content === FALLBACK_LOOP_GUARDRAIL ? FALLBACK_LOOP_GUARDRAIL : guard.text;
+          const analise = analiseDoSeco({ texto: textoQueSai, falas, consultaMarcada: consultaMarcadaNoTurno(doTurno) });
+          if (analise && contarUmaVezPorTurno(recorder.traceId)) {
+            await recorder.step({
+              kind: 'THINKING',
+              title: analise.titulo,
+              payload: {
+                seco: true,
+                motivo: analise.motivo,
+                frases: analise.frases,
+                palavrasQueSairiam: analise.palavrasQueSairiam,
+                palavrasNoTotal: analise.palavrasNoTotal,
+                similaridadeMaxima: analise.similaridadeMaxima,
+                respostaTrocadaPeloCodigo: similaridade(textoFinal, textoQueSai) < 0.8,
+              },
+            });
+          }
+        } catch (err) {
+          logger.warn({ err, unit: unit.slug }, 'frase repetida (seco): a conferência falhou — a resposta segue como estava');
         }
       }
 
