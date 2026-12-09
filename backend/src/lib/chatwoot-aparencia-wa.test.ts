@@ -397,6 +397,7 @@ test('APARÊNCIA CSS (topo da conversa limpo): a faixa roxa some; a faixa «Paus
   const LINHA = `${P} [data-wap-cab] > div:first-child > div.flex-col > div:nth-child(2)`;
   const PRE = `${LINHA} > button.truncate:first-of-type ~ [data-dd-wa-consulta]`;
   assert.ok(!regras.some((l) => /button\.truncate:first-of-type \+ \[data-dd-wa-consulta\]/.test(l)), 'nunca «+»: com 2 ou mais caixas (ou adiado) o chip não é o irmão logo depois do «#id»');
+  assert.ok(regras.some((l) => seletores(l) === `${LINHA} > div:has(> span > [class*="i-woot"]) + span:not([class],[data-wap-sofia],[data-dd-wa-consulta])` && corpo(l) === 'display:none!important'), 'o «•» solto depois do nome da caixa some, sem nunca esconder a Sofia, o chip nem o texto do adiamento (que tem classe)');
   assert.ok(regras.some((l) => seletores(l) === PRE && corpo(l).includes('min-width:0') && corpo(l).includes('text-overflow:ellipsis') && corpo(l).includes('flex:0 1 auto')), 'o chip encolhe com reticências');
   const some = regras.filter((l) => seletores(l).endsWith('[data-dd-wa-consulta]::before') && corpo(l) === 'display:none!important');
   assert.equal(some.length, 1, 'uma regra só esconde o separador do chip');
