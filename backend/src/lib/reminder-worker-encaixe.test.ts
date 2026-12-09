@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 
 // RELÓGIO FIXO (meio-dia em Brasília de HOJE): os cenários falam em «horas atrás» e em «hoje/amanhã». Com o relógio real, entre 00:00 e ~04:00 de Brasília «60 min atrás» /
 // «4 h atrás» caem no DIA ANTERIOR e o teste quebrava (o main ficou vermelho e o deploy foi pulado na madrugada de 08/12/2026). Só o `Date` é congelado; timers seguem reais.
-const HOJE_EM_BRASILIA = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+// `TESTE_HOJE_EM_BRASILIA=AAAA-MM-DD` (só para teste) troca «hoje» sem mexer no relógio da máquina: é como se prova que nenhuma data aqui depende do dia em que a suíte roda.
+const HOJE_EM_BRASILIA = process.env.TESTE_HOJE_EM_BRASILIA ?? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
 mock.timers.enable({ apis: ['Date'], now: new Date(`${HOJE_EM_BRASILIA}T15:00:00.000Z`) });
 
 // ── estado do cenário ───────────────────────────────────────────────────────────────────────────────
@@ -149,6 +150,15 @@ function diaLocal(n: number): string {
   return new Date(Date.parse(`${hoje}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 }
 
+/** «Quarta, 10/12»: o dia da semana e a data de `diaLocal(n)`, calculados do MESMO relógio do teste (nunca escritos à mão: a data fixa virava «amanhã» e o caso mudava de resultado). */
+function quandoPorExtenso(n: number): { semana: string; ddmm: string } {
+  const [ano, mes, dia] = diaLocal(n).split('-').map(Number);
+  const semana = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'][new Date(Date.UTC(ano, mes - 1, dia)).getUTCDay()];
+  return { semana, ddmm: `${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}` };
+}
+// os cenários de «outra data» usam +3 dias: nunca coincide com amanhã (+1, d1) nem com depois de amanhã (+2, d2)
+const OUTRA = quandoPorExtenso(3);
+
 let seq = 0;
 async function rodar(mod: typeof PR, c: Cenario, o: { slug?: string; env?: Record<string, string | undefined>; semente?: typeof SEMENTE; anotacoes?: boolean } = {}) {
   esperaAnotacoes = !!o.anotacoes;
@@ -212,7 +222,7 @@ const CENARIOS: Record<string, Cenario> = {
   confirmou_no_d2_imperatriz: { titulo: 'ANA', msgs: [aberta], resp: 'confirmou', marcas: { D2: 24 }, reminderEnabled: true, reminderSalesbotId: 55 },
   // o robô de 3 h lembrou a consulta ANTIGA («hoje às 14:30») há 22 h; remarcada (vínculo regravado há 10 h) para amanhã no MESMO horário
   remarcada_mesma_hora: { titulo: 'ANA', msgs: [{ h: 22, tipo: 'out', texto: 'Oi! Passando para lembrar da sua consulta hoje às 14:30. Confirma presença?' }, aberta], marcadaHa: 10 },
-  confirmado_outra_data: { titulo: 'ANA', msgs: [{ h: 3, tipo: 'out', texto: '✅ Agendamento confirmado, Ana! Quarta, 10/12 às 09:00' }, aberta] },
+  confirmado_outra_data: { titulo: 'ANA', msgs: [{ h: 3, tipo: 'out', texto: `✅ Agendamento confirmado, Ana! ${OUTRA.semana}, ${OUTRA.ddmm} às 09:00` }, aberta] },
   aviso_de_agendamento_equipe_10h: { titulo: 'ANA', msgs: [{ h: 10, tipo: 'out', autor: 'equipe', texto: 'Sua avaliação foi agendada para amanhã às 14:30. Endereço: Rua X, 375' }, aberta] },
   aviso_de_etapa_20h: { titulo: 'ANA', msgs: [{ h: 20, tipo: 'out', texto: 'Olá! Sua consulta foi marcada para 03/12 às 14:30. Qualquer dúvida estamos à disposição.' }, aberta] },
   falha_banco: { titulo: 'ANA', paciente: 'PEDRO', msgs: [{ h: 4, tipo: 'out', texto: ROBO() }, aberta], falharBanco: true },
