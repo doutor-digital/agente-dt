@@ -40,8 +40,10 @@ before(async () => {
     const url = `postgresql://postgres:x@127.0.0.1:${porta}/postgres`;
     process.env.DATABASE_URL = url;
     execFileSync('pnpm', ['exec', 'prisma', 'db', 'push', '--skip-generate'], { cwd: BACKEND, env: process.env, stdio: 'ignore' });
-    a = new PrismaClient({ datasourceUrl: url });
-    b = new PrismaClient({ datasourceUrl: url });
+    // 45 transações esperando o mesmo lock da unidade seguram conexões: espera e prazo folgados para o runner pequeno não falhar por tempo (e sim só se o lock falhar)
+    const opcoes = { datasourceUrl: url, transactionOptions: { maxWait: 30_000, timeout: 60_000 } };
+    a = new PrismaClient(opcoes);
+    b = new PrismaClient(opcoes);
     ({ marcarComTrava } = await import('./chatwoot-sofia-retomada-worker.js'));
   } catch (err) {
     indisponivel = `Postgres descartável indisponível (${String(err).slice(0, 120)}): a trava da marca NÃO foi provada contra um banco de verdade`;

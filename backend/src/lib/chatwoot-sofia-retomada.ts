@@ -53,7 +53,9 @@ import { motivoDeNaoResponder } from './chatwoot-sofia.js';
 import { diaDoTetoDaSofia } from './chatwoot-sofia-responde.js';
 import { ultimaPublicaDoPaciente } from './chatwoot-sofia-parou.js';
 import { idsDaIntegracao, PREFIXOS_DAS_NOTAS_NOSSAS } from './chatwoot-horario-combinado.js';
-import { confereCartaoNoKommo } from './kommo-cortado.js';
+import { confereCartaoNoKommo, kommoNaoAtendeCaixa } from './kommo-cortado.js';
+import { NOTA_PAUSA, NOTA_REATIVADA } from './chatwoot-pausa.js';
+import { NOTA_RODIZIO } from './chatwoot-rodizio.js';
 import { falasDaConversa, portaoDoCartao, type Desfecho, type MemoriaDaIa, type MensagemDoPaciente, type PortasDaIa } from './chatwoot-ia.js';
 
 export const ID_RETOMADA = 'chatwoot-sofia-retomada';
@@ -185,13 +187,19 @@ export function pausouDesde(u: { pausaDesde: Date | null; pausaAte: Date | null 
  * Nota PRIVADA de GENTE depois da mensagem do paciente (a equipe anotou algo, está cuidando): a retomada não responde por cima. Nota nossa = prefixo conhecido ou usuário da integração;
  * remetente que não se reconhece conta como gente (o lado seguro é calar). Puro.
  */
+/**
+ * Começo das notas privadas que o SISTEMA deixa e que não estão em `PREFIXOS_DAS_NOTAS_NOSSAS`: a origem do anúncio (📣, logo depois da 1ª mensagem do lead de anúncio, justamente quem a retomada atende), a agenda da franquia (📅),
+ * a pausa/reativação da IA e o rodízio. Nota de sistema que não esteja aqui conta como de gente: calar é o lado seguro.
+ */
+const PREFIXOS_DE_NOTAS_DO_SISTEMA = [...PREFIXOS_DAS_NOTAS_NOSSAS, '📣', '📅', NOTA_PAUSA, NOTA_REATIVADA, NOTA_RODIZIO];
+
 export function notaDeGenteDepois(mensagens: readonly any[], depoisDeSeg: number, integracao: ReadonlySet<number>): boolean {
   return mensagens.some((m) => {
     if (m?.private !== true || m?.message_type === 2) return false;
     const em = Number(m?.created_at);
     if (!Number.isFinite(em) || em <= depoisDeSeg) return false;
     const texto = typeof m?.content === 'string' ? m.content : '';
-    if (PREFIXOS_DAS_NOTAS_NOSSAS.some((pre) => texto.startsWith(pre))) return false;
+    if (PREFIXOS_DE_NOTAS_DO_SISTEMA.some((pre) => texto.startsWith(pre))) return false;
     const id = Number(m?.sender?.id);
     return !(Number.isInteger(id) && integracao.has(id));
   });
@@ -274,6 +282,14 @@ export async function motivoJaNaoVale(desfecho: string, a: { portas: PortasDaIa;
   } catch {
     return { veredito: 'vale', porque: 'o Kommo segue fora do ar' };
   }
+}
+
+/**
+ * Para `cartao-no-kommo`: o portão PODE ter deixado de consultar o Kommo nesta unidade? Puro e de graça (só lê a configuração): enquanto nenhuma caixa da unidade está em `CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS`
+ * e a unidade segue com Kommo, o veredito é `vale` para qualquer caixa e a varredura nem lê o Chatwoot (nada a gastar por hora, por mensagem presa).
+ */
+export function trancaPodeTerCaido(unit: Unit, caixas: ReadonlySet<number>): boolean {
+  return !confereCartaoNoKommo(unit) || [...caixas].some((cx) => kommoNaoAtendeCaixa(unit.slug, cx));
 }
 
 /** conversa|decisão → até quando não precisa ser relida (descartada por um motivo que não muda sozinho) */
@@ -385,8 +401,8 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
         continue;
       }
       const { conta, unit } = prep;
-      // regra da casa: a Sofia não responde sozinha quando a pausa acaba. Pausa que está valendo OU que já acabou desde a decisão: a conversa é anotada (sem rodar nada) e só volta
-      // a ser candidata quando o paciente escrever de novo
+      // regra da casa: a Sofia não responde sozinha quando a pausa acaba. Conversa vista com a unidade pausada agora OU em algum momento desde a decisão
+      // (qualquer que seja o motivo do silêncio: a trava do cartão pode cair DEPOIS da pausa): é anotada (sem rodar nada) e só volta a ser candidata quando o paciente escrever de novo
       if (emPausa(unit, new Date(agora)) || pausouDesde(unit, c.em, agora)) {
         try {
           await deps.adiar({ slug: c.slug, conversa: c.conversa, detalhe: `pausa|${new Date(agora).toISOString().slice(0, 16)}` });
@@ -395,6 +411,11 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
           logger.warn({ err: String(err), conversa: c.conversa, unit: c.slug }, `${ID_RETOMADA}: não consegui anotar a conversa vista com a unidade pausada`);
         }
         pular('unidade-pausada');
+        continue;
+      }
+      // a trava do cartão só cai por configuração (caixa na chave, unidade cortada ou sem Kommo): sem isso o veredito é `vale` e nada é lido no Chatwoot
+      if (c.desfecho === 'cartao-no-kommo' && !trancaPodeTerCaido(unit, u.caixas)) {
+        pular('motivo-ainda-vale');
         continue;
       }
       // só no horário em que a IA atende: fora dele a mensagem é da equipe

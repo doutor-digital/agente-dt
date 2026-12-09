@@ -103,7 +103,7 @@ function mundo(o: Opcoes = {}) {
   // a unidade tem Kommo (subdomínio e token inventados): só então o portão do cartão consulta o Kommo
   const unit = { id: 'u1', slug: SLUG, businessHoursEnabled: false, kommoSubdomain: 'sub-inventada', kommoAccessToken: 'token-inventado', ...o.unidade } as unknown as Unit;
   if (o.kommoAtende) delete process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS;
-  else process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS = `${SLUG}:${o.caixa ?? CAIXA}`;
+  else process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS = [CAIXA, ...(typeof o.caixa === 'number' ? [o.caixa] : [])].map((c) => `${SLUG}:${c}`).join(',');
   const sequencia = [...(o.estados ?? [])];
   const lida: ConversaLida = { id: CONVERSA, nome: 'Paciente Inventado', telefone: '+5500000000000', attrs: {}, etiquetas: [], grupo: false, interno: false, ...o.lida };
   let cartao = o.cartao === undefined ? null : o.cartao;
@@ -216,11 +216,13 @@ test('caso 2803, linha do tempo REAL, pela CHAVE: o cartão segue ABERTO o tempo
   assert.equal(w.marcas.length, 1);
   // a resposta saiu em até 1 h depois de a trava cair (a conferência é de hora em hora) e nunca antes
   const quando = Number(/\+(\d+)min/.exec(linha[0]!)![1]) * MIN + T0;
-  assert.ok(quando >= caiuEm && quando <= caiuEm + HORA + 5 * MIN, linha.join(' '));
+  assert.ok(quando >= caiuEm, linha.join(' '));
   // custo: a conferência do cartão NÃO lê o Kommo (só olha o portão) e a rodada, com a caixa fora do Kommo, também não
   assert.equal(w.kommo.consultas, 0, 'zero leituras do Kommo');
   // Chatwoot: 3 leituras (conversa, caixa/status, mensagens) por conferência, uma por hora enquanto segura; `leituraDaConversa` só a varredura chama, então conta as conferências (a rodada lê a conversa e as mensagens por conta própria)
-  assert.equal(w.leituras.caixa, 4, 'conferências em 3 h de espera + a que respondeu: 1 por hora, nunca 1 por varredura (36 varreduras)');
+  // enquanto a configuração do portão não muda, a varredura nem lê o Chatwoot (veredito `vale` de graça); depois que a caixa entra na chave, UMA conferência e a resposta
+  assert.equal(w.leituras.caixa, 1, 'zero leituras do Chatwoot enquanto o portão consulta o cartão; 1 conferência quando a trava cai');
+  assert.ok(quando <= caiuEm + 5 * MIN, `responde na 1ª varredura depois da queda (sem espera de 1 h): ${linha.join(' ')}`);
   // a marca guarda o id da mensagem, a idade e a caixa, nunca telefone, nome nem texto
   assert.match(w.marcas[0]!.detalhe, /^501\|\d+min\|cx10$/);
   assert.ok(!/\+55|Inventado|texto do paciente/.test(JSON.stringify(w.marcas)));
@@ -234,7 +236,7 @@ test('cartão ainda ativo e o Kommo ainda atende a caixa durante TODA a janela: 
     assert.equal(r.retomadas, 0);
   }
   assert.deepEqual([w.rodadas, w.marcas, w.notas, w.abriu, w.publicas], [[], [], [], [], []]);
-  assert.equal(w.leituras.conversa, 3, 'relê a conversa a cada hora, não a cada varredura');
+  assert.equal(w.leituras.conversa, 0, 'a configuração do portão diz `vale`: nem lê o Chatwoot');
   assert.equal(w.kommo.consultas, 0);
 });
 
@@ -243,7 +245,7 @@ test('cartão FECHADO não é trava caída: o Kommo pode ter atendido por fora e
   const r = await varrerRetomada(w.deps);
   assert.equal(r.retomadas, 0);
   assert.equal(r.puladas['motivo-ainda-vale'], 1);
-  assert.deepEqual([w.marcas.length, w.publicas.length, w.abriu.length, w.kommo.consultas], [0, 0, 0, 0]);
+  assert.deepEqual([w.marcas.length, w.publicas.length, w.abriu.length, w.kommo.consultas, w.leituras.conversa], [0, 0, 0, 0, 0]);
 });
 
 test('motivoJaNaoVale: só CAI quando o portão deixou de consultar o Kommo (caixa na chave, unidade cortada ou sem Kommo); cartão fechado ou aberto = vale', async () => {
@@ -818,6 +820,12 @@ test('nota PRIVADA de gente depois da mensagem do paciente: a equipe está cuida
   const doUsuario = mundo({ mensagens: [pac(501, 11 * HORA), { ...humana, content: 'texto sem prefixo conhecido', sender: { id: 3, type: 'user' } }] });
   doUsuario.mem.usuariosDaIntegracao.add(3);
   assert.equal((await varrerRetomada(doUsuario.deps)).retomadas, 1);
+  // notas de SISTEMA com outro prefixo (origem do anúncio, agenda da franquia, pausa da IA): não são gente
+  for (const texto of ['📣 Veio do anúncio «Hérnia»', '📅 Agenda da franquia: ...', '⏸ IA pausada nesta conversa — alguém', 'Atribuída pelo rodízio do turno']) {
+    esquecerDescartes();
+    const sistema = mundo({ mensagens: [pac(501, 11 * HORA), { ...humana, content: texto, sender: { id: 3, type: 'user' } }] });
+    assert.equal((await varrerRetomada(sistema.deps)).retomadas, 1, texto);
+  }
   // nota ANTES da mensagem do paciente não conta
   esquecerDescartes();
   const antes = mundo({ mensagens: [{ ...humana, created_at: Math.floor((AGORA - 12 * HORA) / 1000) }, pac(501, 11 * HORA)] });
