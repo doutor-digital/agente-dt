@@ -425,7 +425,7 @@ async function passoAviso10(c: Ctx, a: Alvo, e: Estado1, minutos: number, numero
   }
   // o que não tem para onde ir hoje não é relido a cada minuto (se o cadastro sair ainda dentro do prazo, o adiamento acaba e o aviso sai)
   if (!numero) {
-    avisarSemDestino(c, a, id, 'aviso-10', chave, 'sem WhatsApp cadastrado para o responsável nem para a gerente: só a nota com menção no CRM sai');
+    avisarSemDestino(c, a, id, 'aviso-10', chave, 'sem WhatsApp cadastrado para o responsável nem para a gerente: o WhatsApp não sai (a nota com menção segue o caminho dela)');
     adiar(c, a, id, 'demora-aviso-10', chave);
   }
   if (!mencionado) adiar(c, a, id, 'demora-aviso-10-nota', chave);

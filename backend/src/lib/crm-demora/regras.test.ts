@@ -321,8 +321,7 @@ test('soEquipe: a mensagem de espera ao paciente NUNCA é devida; os avisos de 1
   assert.deepEqual(decisao([P(6)], 6).devidos, ['espera']);
   const so = decisao([P(6)], 6, { soEquipe: true });
   assert.deepEqual(so.devidos, []);
-  assert.deepEqual(so.barrados.map((b) => b.passo), ['espera']);
-  assert.match(so.barrados[0]!.motivo, /só com os avisos à equipe/);
+  assert.deepEqual(so.barrados, [], 'o passo não existe nesta caixa: não aparece como «barrado» a cada minuto');
 });
 
 test('soEquipe: o que barra os avisos (conversa resolvida, grupo, histórico, fora do prazo, Sofia atendendo) segue barrando', () => {

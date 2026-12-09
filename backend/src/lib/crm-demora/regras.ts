@@ -265,8 +265,8 @@ export function decidirDemora(e: EntradaDaDecisao): Decisao {
       continue;
     }
     if (passo === 'espera') {
-      if (e.soEquipe) barra('caixa só com os avisos à equipe (sem mensagem de espera ao paciente)');
-      else if (sofiaAtendendo) barra('a Sofia está atendendo (etiqueta sofia-atendendo)');
+      if (e.soEquipe) continue; // este passo não existe nesta caixa: não é «barrado» (não entra no resumo do ciclo a cada minuto)
+      if (sofiaAtendendo) barra('a Sofia está atendendo (etiqueta sofia-atendendo)');
       else if (tem(etiquetas, ETIQUETA_SEM_FOLLOW_UP)) barra('etiqueta sem-follow-up');
       else if (e.conectorEhSofia) barra('a Sofia fala pelo mesmo usuário (sem o robô do CRM): não dá para saber se está conversando')
       else if (e.caixaOficial && !janelaDe24hAberta(e.espera.ultimaDoPaciente, e.agora)) barra('janela de 24 h do WhatsApp fechada');

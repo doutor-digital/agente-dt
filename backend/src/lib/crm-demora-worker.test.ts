@@ -59,7 +59,7 @@ async function comUnidadeFalsa<T>(f: () => Promise<T>): Promise<T> {
   }
 }
 
-test('a caixa 10 (lista da Sofia) NÃO entra no ciclo se a lista não tem chatwoot-demora-equipe: `unidades()` e `unidadesSoEquipe()` não a trazem — como hoje', async () => {
+test('a caixa 10 (lista da Sofia) SEM chatwoot-demora-equipe na lista fica DESLIGADA no ciclo, mesmo com a chave ligada no banco — como hoje (só o marcador «ligado desde» é limpo)', async () => {
   aplicarConfigs([comCaixa10(SO_SOFIA)]);
   _semearParaTeste([{ slug: SLUG, automacao: 'chatwoot-demora', estado: 'ligado' }, { slug: SLUG, automacao: ID_EQUIPE, estado: 'ligado' }]);
   await comUnidadeFalsa(async () => {
@@ -68,7 +68,8 @@ test('a caixa 10 (lista da Sofia) NÃO entra no ciclo se a lista não tem chatwo
     assert.deepEqual(normais.map((u) => u.caixas.map((c) => c.id)), [[2, 3]], 'as caixas de sempre, e só elas');
     assert.equal(normais[0]!.modo, 'ligado');
     assert.equal(normais[0]!.soEquipe, undefined);
-    assert.deepEqual(await m.unidadesSoEquipe!(), [], 'mesmo com a chave da caixa LIGADA no banco: sem o item na lista, nada');
+    const eq = await m.unidadesSoEquipe!();
+    assert.deepEqual(eq.map((u) => [u.modo, u.soEquipe, u.caixas.map((c) => c.id)]), [['desligado', true, [10]]], 'mesmo com a chave da caixa LIGADA no banco: sem o item na lista, desligada (o ciclo não lê nem anota nada)');
   });
 });
 
@@ -93,6 +94,12 @@ test('com chatwoot-demora-equipe na lista: a caixa 10 vem SÓ por `unidadesSoEqu
     assert.ok(!normais.some((u) => u.caixas.some((c) => c.id === 10)), '`unidades()` nunca traz a caixa 10');
     _semearParaTeste([{ slug: SLUG, automacao: ID_EQUIPE, estado: 'ligado' }]);
     assert.equal((await m.unidadesSoEquipe!())[0]!.modo, 'ligado');
+    // a Sofia só conta como «quem responde» se está na lista DA CAIXA (ligada na unidade não basta)
+    _semearParaTeste([{ slug: SLUG, automacao: ID_EQUIPE, estado: 'ligado' }, { slug: SLUG, automacao: 'chatwoot-ia', estado: 'ligado' }]);
+    assert.equal((await m.unidadesSoEquipe!())[0]!.iaLigada, true, 'Sofia na lista da caixa');
+    aplicarConfigs([comCaixa10([ID_EQUIPE])]);
+    const semSofia = (await m.unidadesSoEquipe!())[0]!;
+    assert.deepEqual([semSofia.iaLigada, semSofia.conectorEhSofia], [false, false], 'Sofia ligada na unidade mas FORA da lista da caixa: não conta como resposta');
   });
 });
 

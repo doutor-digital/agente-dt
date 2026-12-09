@@ -15,7 +15,7 @@ import { fusoDaUnidade } from './fuso.js';
 import { enviarPelaEvolutionComResultado } from './alerta-whatsapp.js';
 import { chamar, contaChatwootDoAmbiente, contextoDaCaixa, contextoDoAmbiente, ehContaDoAmbiente, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { CAIXAS_CLOUD, CAIXAS_REGUA, GERENTE_DA_CAIXA } from './chatwoot-regua.js';
-import { automacoesDaCaixa, caixasCloudDaAutomacao, caixasDaAutomacao, configDaUnidade } from './chatwoot-unidades.js';
+import { automacaoNaCaixa, caixasCloudDaAutomacao, caixasDaAutomacao, configDaUnidade, listasDasCaixas, unidadeDaCaixa } from './chatwoot-unidades.js';
 import { ID_IA } from './chatwoot-ia.js';
 import { portaDoRobo, tokenDoRobo } from './chatwoot-sofia-bot.js';
 import { ultimoPedidoDeSaidaDoContato } from './disparo/chatwoot/mensagens.js';
@@ -97,9 +97,12 @@ async function paginaDeMensagens(ctx: ContextoChatwoot, id: number, antes?: numb
   return Array.isArray(r?.payload) ? r.payload : [];
 }
 
-/** A entrada de uma unidade para o ciclo: o mesmo desenho para as caixas de sempre e para as caixas só com os avisos à equipe (muda o modo e `soEquipe`). */
-async function entradaDaUnidade(slug: string, caixas: number[], modo: Estado, base: ContextoChatwoot | null, o: { soEquipe: boolean; cloud: (id: number) => boolean }): Promise<UnidadeDaDemora | null> {
-  const iaLigada = estadoDaAutomacao(slug, ID_IA, process.env.CHATWOOT_IA_SLUGS) === 'ligado';
+/**
+ * A entrada de uma unidade para o ciclo: o mesmo desenho para as caixas de sempre e para as caixas com lista própria (muda o modo, `soEquipe` e se a Sofia vale na caixa).
+ * `sofiaNaCaixa` (só caixa com lista): a Sofia só conta como «quem responde» se `chatwoot-ia` está na lista DA CAIXA, não apenas ligada na unidade.
+ */
+async function entradaDaUnidade(slug: string, caixas: number[], modo: Estado, base: ContextoChatwoot | null, o: { soEquipe: boolean; cloud: (id: number) => boolean; sofiaNaCaixa?: boolean }): Promise<UnidadeDaDemora | null> {
+  const iaLigada = estadoDaAutomacao(slug, ID_IA, process.env.CHATWOOT_IA_SLUGS) === 'ligado' && (o.sofiaNaCaixa ?? true);
   const unit = await unidadeEmMemoria(slug);
   if (!unit) return null;
   return {
@@ -134,15 +137,23 @@ export function mundoReal(): MundoDaDemora {
       return saida;
     },
     async unidadesSoEquipe() {
-      // SÓ as caixas COM lista que listam `chatwoot-demora-equipe` (as sem lista já vêm de `unidades()`; `caixasDaAutomacao` as traz também, por isso o filtro)
-      const porSlug = new Map<string, number[]>();
-      for (const [caixa, slug] of Object.entries(caixasDaAutomacao(AUTOMACAO_DEMORA_EQUIPE))) if (automacoesDaCaixa(Number(caixa))) porSlug.set(slug, [...(porSlug.get(slug) ?? []), Number(caixa)]);
-      if (!porSlug.size) return [];
-      const base = contextoDoAmbiente();
+      // UMA entrada por caixa COM lista (cada uma tem a sua lista: a Sofia pode estar numa e não na outra). As caixas sem lista já vêm de `unidades()`.
+      // A caixa com lista que NÃO lista `chatwoot-demora-equipe` também vem, mas `desligada`: o ciclo não lê nem anota nada nela, só apaga o marcador «ligado desde» (tirar o item
+      // da lista com a chave ligada e recolocá-lo depois não pode herdar o marcador velho).
+      const naLista = caixasDaAutomacao(AUTOMACAO_DEMORA_EQUIPE);
       const cloud = caixasCloudDaAutomacao(AUTOMACAO_DEMORA_EQUIPE);
+      const base = contextoDoAmbiente();
       const saida: UnidadeDaDemora[] = [];
-      for (const [slug, caixas] of porSlug) {
-        const u = await entradaDaUnidade(slug, caixas.sort((x, y) => x - y), modoDaDemoraEquipe(slug), base, { soEquipe: true, cloud: (id) => cloud.has(id) });
+      for (const caixaTexto of Object.keys(listasDasCaixas())) {
+        const caixa = Number(caixaTexto);
+        const slug = unidadeDaCaixa(caixa);
+        if (!slug) continue;
+        const listada = naLista[caixa] !== undefined;
+        const u = await entradaDaUnidade(slug, [caixa], listada ? modoDaDemoraEquipe(slug) : 'desligado', base, {
+          soEquipe: true,
+          cloud: (id) => cloud.has(id),
+          sofiaNaCaixa: automacaoNaCaixa(caixa, ID_IA),
+        });
         if (u) saida.push(u);
       }
       return saida;
