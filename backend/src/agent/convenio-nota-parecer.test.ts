@@ -363,3 +363,23 @@ test('chave DESLIGADA = main: os reconhecedores novos não mudam nada (bloco do 
     assert.equal(avisoDeConvenioParaOTurno(unidade(), [lesson(REGRA_CONVENIO)], FALA, []), '');
   });
 });
+
+// ── achados do /code-review no próprio diff ────────────────────────────────────────────────────────────────────────────
+
+test('regra que NEGA «notas fiscais» (plural) é veto, não autorização', () => {
+  comChaves({ CONVENIO_NOTA_PARECER_SLUGS: SLUG }, () => {
+    assert.deepEqual(documentosQueARegraAutoriza(SLUG, ['A clínica não emite notas fiscais.']), []);
+    assert.deepEqual(documentosQueARegraAutoriza(SLUG, ['Não prometa notas fiscais nem parecer ao paciente.']), []);
+    assert.deepEqual(documentosQueARegraAutoriza(SLUG, ['A clínica emite notas fiscais da consulta.']), ['nota fiscal']);
+  });
+});
+
+test('o verbo «parecer» seguido de adjetivo, e «faz parecer», não são o documento; «emissão de parecer» é', () => {
+  for (const f of ['o que pode parecer técnico demais', 'isso vai parecer médico', 'o que faz parecer caro', 'sem medo de parecer exigente']) {
+    assert.deepEqual(documentosDaFrase(`A clínica emite nota fiscal, ${f}.`), ['nota fiscal'], f);
+    assert.equal(citaDocumentoNaoAutorizado(`Isso é ${f}.`, ['nota fiscal']), false, f);
+  }
+  assert.deepEqual(documentosDaFrase('A emissão de parecer é nossa.'), ['parecer']);
+  assert.equal(citaDocumentoNaoAutorizado('A emissão de parecer fica por conta do plano.', ['nota fiscal']), true);
+  assert.equal(citaDocumentoNaoAutorizado('Com parecer fisioterapêutico, sim.', ['nota fiscal']), true);
+});

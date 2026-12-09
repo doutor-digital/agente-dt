@@ -41,8 +41,16 @@ export const semCondicaoDePergunta = (frase: string): string => frase.replace(CO
  * e nunca o verbo («o que pode parecer burocrático», «sem medo de parecer exigente»).
  */
 export const CITA_NOTA = /\bnotas?\s+fisca(?:l|is)|\bnfs?-?e?\b/i;
-export const CITA_PARECER =
-  /\bparecer(?:es)?\s+(?:fisioterap\p{L}*|t[ée]cnic\p{L}*|m[ée]dic\p{L}*|escrit\p{L}*)|(?:\b(?:e|com|o|um|seu|este|esse|do)\s+|[,/]\s*|\b(?:emit\p{L}*|forne[cç]\p{L}*|entreg\p{L}*|ger[ae]\p{L}*|fa[zç]\p{L}*|d[áa]|damos|dou|receb\p{L}*|disponibiliz\p{L}*|oferec\p{L}*|envi\p{L}*|mand\p{L}*|inclu\p{L}*)\s+(?:(?:o|um)\s+)?)parecer(?:es)?(?![\p{L}])|\bparecer(?:es)?\s*[:-]\s*sim\b/iu;
+export const CITA_PARECER = new RegExp(
+  [
+    // «parecer fisioterapêutico/técnico/médico/escrito», MAS não «pode parecer técnico demais» / «vai parecer médico» (o verbo)
+    String.raw`(?<![\p{L}])(?<!\b(?:pode|podem|vai|v[ãa]o|deve|devem|para|de|sem|faz|fazer|n[ãa]o)\s+)parecer(?:es)?\s+(?:fisioterap\p{L}*|t[ée]cnic\p{L}*|m[ée]dic\p{L}*|escrit\p{L}*)`,
+    // o substantivo depois de «e», «com», «o», «um», «do», de vírgula/barra, de verbo de quem entrega («emitimos», «damos») ou de «emissão/pedido/laudo/cópia de»; nunca «de parecer» solto («medo de parecer»)
+    String.raw`(?:\b(?:e|com|o|um|seu|este|esse|do)\s+|[,/]\s*|\b(?:emiss[ãa]o|pedido|laudo|carta|c[óo]pia|via)\s+d[eo]\s+|\b(?:emit\p{L}*|forne[cç]\p{L}*|entreg\p{L}*|ger[ae]\p{L}*|fazemos|d[áa]|damos|dou|receb\p{L}*|disponibiliz\p{L}*|oferec\p{L}*|envi\p{L}*|mand\p{L}*|inclu\p{L}*)\s+(?:(?:o|um)\s+)?)parecer(?:es)?(?![\p{L}])`,
+    String.raw`\bparecer(?:es)?\s*[:-]\s*sim\b`,
+  ].join('|'),
+  'iu',
+);
 
 /** Dos documentos que a frase da unidade cita, os que valem para citar já na primeira resposta (recibo fica de fora: é do pagamento). Só o que a frase CITA: quem emite só nota fiscal não promete parecer. */
 export function documentosDaFrase(frase: string | null | undefined): string[] {

@@ -103,11 +103,13 @@ export function fraseDaFichaQueEmite(unit: Ficha): string | null {
  * unidade (usada só atrás da chave `convenio-nota-parecer`; ver convenio-nota-parecer.ts).
  */
 export function fraseDeRegraQueEmite(regras: ReadonlyArray<string>): string | null {
-  for (const t of regras) {
+  for (const original of regras) {
+    // «notas fiscais» (plural) não casa com `DOCUMENTOS_DA_FICHA` (que lê «nota fiscal»): aqui, e só aqui (atrás da chave), o plural vale TANTO para «emite» quanto para «não emite»
+    // (a regra «não emitimos notas fiscais» é veto, não autorização); as frases devolvidas são as originais (a troca não mexe na pontuação, os índices batem).
+    const t = original.replace(/\bnotas\s+fiscais\b/gi, 'nota fiscal');
     if (proibeDocumento(t)) continue; // a própria regra que proíbe não serve de prova de que emite
-    const frases = frasesDaFicha(t);
-    // «notas fiscais» (plural) não casa com `DOCUMENTOS_DA_FICHA` (que lê «nota fiscal»/«notas fiscal»): aqui, e só aqui (atrás da chave), o plural vale; a frase devolvida é a original.
-    const i = frases.findIndex((f) => emiteDocumento(f.replace(/\bnotas\s+fiscais\b/gi, 'nota fiscal')));
+    const frases = frasesDaFicha(original);
+    const i = frasesDaFicha(t).findIndex(emiteDocumento);
     if (i < 0) continue;
     const seguinte = frases[i + 1] && /garant|reembols/i.test(frases[i + 1]!) ? ` ${frases[i + 1]}` : '';
     return `${frases[i]}${seguinte}`.slice(0, 500);
