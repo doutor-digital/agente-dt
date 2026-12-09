@@ -36,6 +36,7 @@ class Caixa {
   eventos: string[] = [];
   constructor(public value: string) {}
   hasAttribute(k: string) { return k in this.attrs; }
+  getAttribute(k: string) { return this.attrs[k] ?? null; }
   setAttribute(k: string, v: string) { this.attrs[k] = v; }
   dispatchEvent(e: { type: string }) { this.eventos.push(e.type); return true; }
 }
@@ -132,6 +133,29 @@ test('o Vue NÃO reescreve (o texto que ele calcula é igual ao anterior): ao tr
   (t.getters.getSelectedChat as { custom_attributes: Record<string, unknown> }).custom_attributes = { data_consulta: '2026-12-05' };
   t.mutar();
   assert.equal(p.textContent, CERTO());
+});
+
+test('edição: o Vue reaproveita a MESMA caixinha ao trocar de conversa com a edição aberta: o novo dia errado também é corrigido', () => {
+  const caixa = new Caixa('2026-12-04');
+  const t = montar({ attrs: { data_consulta: '2026-12-05' }, titulos: [new Titulo('Data da consulta', new Linha([new P(CERTO())], caixa))] });
+  t.rodar();
+  assert.equal(caixa.value, '2026-12-05');
+  (t.getters.getSelectedChat as { custom_attributes: Record<string, unknown> }).custom_attributes = { data_consulta: '2026-12-10' };
+  caixa.value = '2026-12-09'; // o Vue pôs o valor torto da conversa nova
+  t.mutar();
+  assert.equal(caixa.value, '2026-12-10');
+  assert.deepEqual(caixa.eventos, ['input', 'input']);
+});
+
+test('dois atributos de data da conversa com o MESMO rótulo: ambíguo, não se mexe em nenhum', () => {
+  const p = new P(ERRADO());
+  const defs: Def[] = [
+    { attribute_key: 'a', attribute_display_name: 'Data', attribute_display_type: 'date' },
+    { attribute_key: 'b', attribute_display_name: 'Data', attribute_display_type: 'date' },
+  ];
+  const t = montar({ attrs: { a: '2026-12-05', b: '2026-12-20' }, defs, titulos: [new Titulo('Data', new Linha([p]))] });
+  t.rodar();
+  assert.equal(p.textContent, ERRADO());
 });
 
 test('rótulo que também é atributo de DATA do contato é ambíguo: não se mexe', () => {

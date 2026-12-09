@@ -39,7 +39,7 @@ const DATA_SEM_FUSO_JS = String.raw`(function(){
     if (t.getFullYear() !== y || t.getMonth() !== mo - 1 || t.getDate() !== d) return null;
     var iso = m[0], torto = new Date(iso);
     // certo = o dia civil no relógio local; torto = o que o Chatwoot mostra (meia-noite UTC no fuso local) e o que põe na caixinha da edição
-    return { iso: iso, certo: t.toLocaleDateString(), tortoTexto: torto.toLocaleDateString(), tortoCaixa: isoLocal(torto) };
+    return { iso: iso, certo: norm(t.toLocaleDateString()), tortoTexto: norm(torto.toLocaleDateString()), tortoCaixa: isoLocal(torto) };
   }
   function loja(){
     try { var app = document.getElementById('app'), v = app && app.__vue_app__; return v && v.config && v.config.globalProperties && v.config.globalProperties.$store; } catch (e) { return null; }
@@ -53,7 +53,7 @@ const DATA_SEM_FUSO_JS = String.raw`(function(){
   // o que o Chatwoot mostra para um valor que NÃO é só-data (instante gravado pelo próprio Chatwoot): new Date(valor).toLocaleDateString(); vazio/ilegível = null
   function natural(v){
     if (typeof v !== 'string' || !v) return null;
-    var t = new Date(v); return isNaN(t.getTime()) ? null : t.toLocaleDateString();
+    var t = new Date(v); return isNaN(t.getTime()) ? null : norm(t.toLocaleDateString());
   }
   function trocar(p, texto){ var no = p.firstChild; if (no && no.nodeType === 3) no.nodeValue = texto; else p.textContent = texto; }
   function passar(){
@@ -66,13 +66,15 @@ const DATA_SEM_FUSO_JS = String.raw`(function(){
     // rótulo que também existe como atributo de DATA do contato é ambíguo (o painel do contato tem linhas iguais): fica de fora
     var doContato = {}, dc = f('contact_attribute');
     if (Array.isArray(dc)) for (var c = 0; c < dc.length; c++) if (dc[c] && dc[c].attribute_display_type === 'date') doContato[norm(dc[c].attribute_display_name)] = 1;
-    var chaves = {}, tem = false;
+    var chaves = {}, repetido = {}, tem = false;
     for (var i = 0; i < defs.length; i++) {
       var d = defs[i]; if (!d || d.attribute_display_type !== 'date') continue;
       var nome = norm(d.attribute_display_name);
-      if (!nome || Object.prototype.hasOwnProperty.call(chaves, nome) || Object.prototype.hasOwnProperty.call(doContato, nome)) continue;
+      if (!nome || Object.prototype.hasOwnProperty.call(doContato, nome)) continue;
+      if (Object.prototype.hasOwnProperty.call(chaves, nome)) { repetido[nome] = 1; continue; } // dois atributos com o mesmo rótulo: não dá para saber qual é a linha
       chaves[nome] = d.attribute_key; if (chat.custom_attributes[d.attribute_key]) tem = true;
     }
+    for (var r in repetido) if (Object.prototype.hasOwnProperty.call(repetido, r)) delete chaves[r];
     // sem valor de data na conversa e nenhum texto nosso por desfazer: nada a fazer (e nada de varrer a tela)
     if (!tem && !document.querySelector('p[' + MARCA_P + ']')) return;
     var titulos = document.querySelectorAll('h4 span');
@@ -91,8 +93,8 @@ const DATA_SEM_FUSO_JS = String.raw`(function(){
       }
       // a edição: a caixinha abre com o dia anterior; se a pessoa salvar sem mexer, regravaria o dia errado. Corrige UMA vez por caixinha, só se ela ainda tem o valor errado
       var cx = x && linha.querySelector('input[type="date"]');
-      if (cx && cx.value && !cx.hasAttribute(MARCA)) {
-        cx.setAttribute(MARCA, '1');
+      if (cx && cx.value && cx.getAttribute(MARCA) !== x.iso) { // a marca guarda o dia-base: o Vue pode reaproveitar a mesma caixinha ao trocar de conversa
+        cx.setAttribute(MARCA, x.iso);
         if (x.tortoCaixa !== x.iso && cx.value === x.tortoCaixa) { cx.value = x.iso; cx.dispatchEvent(new Event('input', { bubbles: true })); }
       }
     }
