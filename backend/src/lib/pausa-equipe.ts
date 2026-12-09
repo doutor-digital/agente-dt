@@ -21,7 +21,7 @@
  * O QUE CONTA COMO "A EQUIPE TEM A PALAVRA" (`equipeComAPalavra`):
  *  - uma fala HUMANA da equipe (não robô: Salesbot, régua, transmissão já saem como 'sofia'; e não a
  *    resposta automática do próprio WhatsApp Business — saudação e ausência, ver `ehRespostaAutomatica`: texto longo até 20 s depois do paciente,
- *    ou texto longo DE MODELO até 2 min; e, no Lite, a saudação de modelo com a marca «(a)» e a ausência, por texto);
+ *    ou texto longo DE MODELO até 2 min; e, no Lite, a saudação de modelo de Olímpia («bem-vindo(a)» E «somos especializados no tratamento» juntos) e a ausência, por texto);
  *  - DEPOIS da última mensagem que o agente mandou (se a Sofia falou depois, a conversa voltou para ela) — exceto a Sofia que saiu
  *    até `CORRIDA_DA_IA_MS` (3 min) depois da fala: é corrida (o eco do celular ainda não estava na conversa oficial quando ela
  *    conferiu), não devolução — a fala da equipe continua valendo (Salto, lead 3185496, 17/11);
@@ -110,7 +110,8 @@ export function estadoDaPausaPelaEquipe(slug: string, env: NodeJS.ProcessEnv = p
  *
  * WhatsApp BUSINESS: a regra de sempre — aviso do sistema, ou texto longo até 20 s depois de uma entrada; e, se o texto é de MODELO do app
  * (saudação «…é especializada no tratamento…», ausência «horário de atendimento é…»), até 2 min depois (Balsas e Rio Verde, 09/12/2026).
- * Saudação de modelo do Lite pela marca «(a)» («Seja Bem vindo (a)…», Olímpia, ~1 s depois do paciente): por texto, sem hora.
+ * Saudação de modelo do Lite de Olímpia («Seja Bem vindo (a)… Somos especializados no tratamento…», ~1 s depois do paciente): por texto, sem hora;
+ * as DUAS marcas são exigidas (só «bem-vindo(a)» é a secretária que assume).
  * WhatsApp LITE (Caxias 3526512 e Petrópolis, 18/11/2026): só pelo TEXTO, sem hora — aviso do sistema (inclui «messageContextInfo») e
  * ausência/saudação ("Agradecemos o seu contato! Nosso atendimento é de segunda a sexta…", 35 em 72 h em Petrópolis). A regra de tempo
  * NÃO vale no Lite: escondia fala humana rápida ("Há quanto tempo ela vem sentindo essas dores ?", "Obrigada pela confirmação…" — 27 em 72 h
