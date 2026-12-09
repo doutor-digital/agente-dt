@@ -40,8 +40,12 @@ const OUTRO_PRODUTO = /\bsess[aã]o\b|\bsess[oõ]es\b|\bpacote\b|\bretorno\b|\be
 const DA_AVALIACAO = /avalia[cç][aã]o/i;
 /** O rótulo COLADO ao valor: a frase começa por «Consulta:», «Avaliação:» ou «Valor:» e o valor vem logo — «Infiltração (feita após a consulta): R$ 800» não é isso. */
 const ROTULO_DA_CONSULTA = /^\W*(?:valor\s+d[ae]\s+)?(?:a\s+|da\s+)?(?:consulta|avalia[cç][aã]o|valor)\W*$/i;
-/** Rótulo só da consulta/avaliação, com no máximo a forma de pagamento («Avaliação no dia», «Primeira consulta:», «Valor da avaliação»). */
-const ROTULO_PURO = /^[\s\W]*(?:(?:a|da|de|valor|primeira|1[ªa])\s+)*(?:consulta|avalia[cç][aã]o)(?:\s+(?:no\s+dia|na\s+cl[ií]nica|presencial|antecipad\w+|via\s+pix))*[\s\W]*$/i;
+/** A palavra «avaliação/consulta» abre o rótulo do valor, em qualquer formato («Avaliação ortopédica:», «A avaliação custa», «O valor da avaliação é», «Primeira consulta:»). */
+const ROTULO_INICIAL = /^[\s\W]*(?:(?:o|a|os|as|da|de|do|valor|pre[cç]o|primeira|1[ªa]|nossa|nosso|sua|seu|um|uma)\s+)*(?:consulta|avalia[cç][aã]o)\b/i;
+/** …ou vem colada logo DEPOIS do valor («R$ 250 a avaliação no dia do exame»). */
+const ROTULO_DEPOIS = /^\s*(?:(?:a|da|de|pela|pelo)\s+)?(?:consulta|avalia[cç][aã]o)\b(?!\s+(?:d[eo]|para|ao|com)\b)/i;
+/** Palavras que só dizem a FORMA de pagar: um rótulo feito só delas («no dia», «antecipado», «Pix») não troca o rótulo da frase. */
+const SO_FORMA = /\b(?:no\s+dia|na\s+cl[ií]nica|presencial|antecipad\w+|pix|via|pagando|pago|paga|pagar|antes|valor|pre[cç]o)\b|(?:^|\s)[aà]\s+vista/gi;
 /** O produto logo na abertura do trecho entre «(», «:» ou travessão e o valor: «(pacote de 10 sessões)», «- o pacote…» — e não «(já inclui a 1ª sessão)». */
 const NOME_DE_PRODUTO = /^\s*(?:(?:o|a|os|as|um|uma|cada|por|pelo|pela)\s+)?(?:\d+\s*)?(?:pacote|sess[aã]o|sess[oõ]es|retorno|exame\b(?!\s+f[ií]sico)|ultrassom|ondas?\s+de\s+choque|mensalidade)/i;
 /** Outra forma de pagar ou desconto: com isso na frase, o valor sem pista NÃO é «o do dia». */
@@ -79,8 +83,10 @@ function produtoLogoDepois(depois: string, rotulado: boolean, claro: boolean): s
   if (!rotulado) return nome;
   // Valor da frase da AVALIAÇÃO («Avaliação R$ 250 no dia do exame», «…pago no dia da primeira sessão», «…antecipado via Pix para quem fechar o pacote»):
   // um produto citado mais adiante não apaga o preço. Só conta se vem colado ao valor («o pacote…», «cada sessão…») ou depois de «pelo/pela/por».
+  // Também conta o produto inconfundível («pacote de 10», «10 sessões», «sessão avulsa», «nas sessões»), onde quer que apareça no trecho.
   const pelo = nome.search(/\bpel[oa]s?\b|\bpor\b/i);
-  return NOME_DE_PRODUTO.test(nome) || (pelo >= 0 && OUTRO_PRODUTO.test(nome.slice(pelo))) ? nome : '';
+  const inconfundivel = /pacote\s+de\s+\d|\b\d+\s*sess[oõ]es|\bsess[aã]o\s+avulsa|\bnas?\s+sess(?:[aã]o|[oõ]es)\b/i.test(nome);
+  return NOME_DE_PRODUTO.test(nome) || inconfundivel || (pelo >= 0 && OUTRO_PRODUTO.test(nome.slice(pelo))) ? nome : '';
 }
 
 function emReais(inteiro: string, centavos: string | undefined): number {
@@ -126,12 +132,12 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
       // Preço de OUTRO produto não é o da avaliação. O produto vem no rótulo ANTES do valor, ou colado DEPOIS dele («R$ 1.200 o pacote de 10 sessões, pagando antecipado»,
       // «R$ 1.200 (pacote de 10 sessões)», «R$ 150 na clínica pelo retorno»); o que vem depois de «(já inclui a 1ª sessão)» ou de «- inclui sessão» não conta.
       // O produto colado ao valor VENCE a palavra «avaliação» que aparece mais adiante («o pacote … indicado na avaliação»).
-      // O rótulo vale quando é PURO («Avaliação», «Primeira consulta:», «Valor da consulta no dia»); com rótulo próprio de outra coisa («Infiltração (feita após a consulta)») zera;
-      // sem rótulo nenhum, herda o do valor anterior da frase.
-      if (ROTULO_PURO.test(antesBruto)) {
+      // O rótulo «avaliação/consulta» (sem produto antes do valor) vale em qualquer formato, antes ou colado depois do valor; um rótulo que só diz a forma de pagar mantém o herdado;
+      // rótulo de outra coisa («Infiltração (feita após a consulta)») zera. Sem rótulo nenhum, herda o do valor anterior da frase.
+      if (!OUTRO_PRODUTO.test(antesBruto) && (ROTULO_INICIAL.test(antesBruto) || ROTULO_DEPOIS.test(depoisBruto))) {
         rotuloDaAvaliacao = true;
-        rotuloClaro = DA_AVALIACAO.test(antesBruto) || /\b(?:primeira|1[ªa])\s+consulta\b/i.test(antesBruto);
-      } else if (antesBruto.trim() !== '') rotuloDaAvaliacao = rotuloClaro = false;
+        rotuloClaro = DA_AVALIACAO.test(antesBruto) || /\b(?:primeira|1[ªa])\s+consulta\b/i.test(antesBruto) || (ROTULO_DEPOIS.test(depoisBruto) && DA_AVALIACAO.test(depoisBruto.slice(0, 30)));
+      } else if (!/^[\s\W]*$/.test(antesBruto.replace(SO_FORMA, ''))) rotuloDaAvaliacao = rotuloClaro = false;
       const produtoColado = produtoLogoDepois(depoisBruto, rotuloDaAvaliacao || ROTULO_DA_CONSULTA.test(antesBruto), rotuloClaro);
       // «…, consulta R$ 250 no dia» depois de «Pacote de sessões R$ 1.200,»: a consulta (sem nenhum outro produto no rótulo) volta a ser a avaliação.
       // Produto no PRÓPRIO rótulo («Pacote de 10 sessões R$ 1.200 consulta inclusa», «Sessão avulsa R$ 150 consulta à parte»): «consulta/avaliação» logo depois do valor não o limpa.
