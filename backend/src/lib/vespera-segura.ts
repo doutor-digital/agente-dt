@@ -2,7 +2,7 @@
  * Quando a pergunta de confirmação (véspera e reforço) NÃO deve sair, mesmo com a consulta de pé na franquia.
  *
  * A franquia não sabe de desistência: a regra da casa é cancelar só no Kommo (a SDR move o cartão), e o paciente
- * avisa pelo WhatsApp. Caso Milena/Leomar, Canaã (28071358): em 17/10/2026 12:53 escreveu "tive um imprevisto, não
+ * avisa pelo WhatsApp. Caso real, Canaã (28071358): em 17/10/2026 12:53 escreveu "tive um imprevisto, não
  * vou poder comparecer à consulta"; a equipe ofereceu outro dia, o cartão ficou em AGENDADO e a franquia com a
  * consulta de 19/10 08:00. A nossa véspera saiu em 18/10 09:41 — junto com os três robôs do Kommo.
  *

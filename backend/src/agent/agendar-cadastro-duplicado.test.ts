@@ -1,7 +1,7 @@
 /**
  * `agendar_consulta` × paciente com a consulta marcada pela recepção em OUTRO cadastro (Timbó, 29/10/2026).
  *
- * Ana Christina: a IA usava o idClient 374228; a recepção criou outro cadastro da mesma paciente (374234, mesmo nome e
+ * Caso real (Timbó, 29/10/2026): a IA usava o idClient 374228; a recepção criou outro cadastro da mesma paciente (374234, mesmo nome e
  * telefone) e marcou nele sexta 16:00. Quando ela disse "ok, obrigada", a IA tentou 16:00 no 374228, a franquia disse
  * "ocupado" (pela consulta DELA) e a IA ofereceu outros horários a quem já estava marcada.
  *

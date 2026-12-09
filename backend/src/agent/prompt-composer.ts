@@ -2228,7 +2228,7 @@ export function renderAgoraNoTurno(input: Pick<ComposeInput, 'unit' | 'horaNoTur
 /**
  * A pessoa só disse "Bom dia". Responda o bom dia e deixe ela conduzir.
  *
- * Caso Glória, lead 22584955 da Serra, 24/09/2026: ela havia dito "estou analisando, retorno".
+ * Caso real, lead 22584955 da Serra, 24/09/2026: ela havia dito "estou analisando, retorno".
  * Dois dias depois mandou só "Bom dia" — foi ELA quem procurou a gente. A IA respondeu "Que bom
  * te ver por aqui de novo! Conseguiu pensar sobre a consulta?" e ela encerrou com "não gosto de
  * insistência... estarei procurando outro profissional".
@@ -2245,7 +2245,7 @@ export function renderAgoraNoTurno(input: Pick<ComposeInput, 'unit' | 'horaNoTur
  * NUNCA no primeiro turno (`isFirstTurn`): a razão de existir deste bloco é não empurrar
  * negociação numa conversa QUE JÁ ESTAVA ACONTECENDO. Na primeira resposta da conversa não há
  * negociação para não empurrar — quem manda ali é `primeiro_turno` (saudação + apresentação).
- * Caso real, conversa cmxevm5e300srpo01mrrclvp5 (+5511914556711, Patrícia S. Fabricio, Salto,
+ * Caso real, conversa cmxevm5e300srpo01mrrclvp5 (Salto,
  * 08/12 15:50 UTC): paciente mandou só "Boa tarde" como PRIMEIRA mensagem; os dois blocos
  * entravam juntos no prompt e o modelo seguiu o `so_um_cumprimento` ("duas linhas no máximo") —
  * a resposta saiu "Boa tarde! Estou à disposição por aqui, como posso te ajudar?", sem
@@ -2506,7 +2506,7 @@ export function renderPacienteNaFranquia(p: PacienteNaFranquia | null | undefine
  * 8 últimos dígitos (sem DDD) e família divide WhatsApp: o cadastro pode ser de OUTRA pessoa, então o bloco diz apenas que EXISTE cadastro — nada de
  * consulta, tratamento, atendimento, data, hora, fisioterapeuta, nome nem valor (dado de saúde de outra pessoa). A etiqueta é PRÓPRIA (nunca
  * `<consulta_do_paciente>`): nenhuma trava de saída (comprovante, taxa, reserva sem marcar, validar, revisora) lê este bloco como prova de consulta.
- * Caso que motivou: Petrópolis, lead 5979131, 16/11/2026 («olhei aqui e não encontrei nenhuma consulta marcada em seu nome», com a consulta no nome do Sérgio).
+ * Caso que motivou: Petrópolis, lead 5979131, 16/11/2026 («olhei aqui e não encontrei nenhuma consulta marcada em seu nome», com a consulta no nome do paciente).
  */
 export function renderCadastroPeloTelefone(p: PacienteNaFranquia | null | undefined): string {
   if (!p) return '';
@@ -3396,7 +3396,7 @@ async function loadComposeInput(input: {
   // O telefone só fica pronto agora (sai do mesmo Promise.all). Se o cartão desta
   // conversa não deu sinal nenhum, ele pode ser um cartão NOVO criado porque o
   // número está gravado em dois formatos — pergunta pelo telefone antes de
-  // tratar a pessoa como desconhecida. Caso Wilson, 15/09/2026.
+  // tratar a pessoa como desconhecida. Caso real, 15/09/2026.
   const etapaFinal =
     !estadoEtapa?.jaAgendadoOuPaciente && telefone && input.leadId
       ? await estadoEtapaDoLead(input.unit, input.leadId, telefone).catch(() => estadoEtapa)

@@ -6,7 +6,7 @@
  * `REMARCADO (41)` — a sessão que foi movida de dia. Ela é um compromisso tão
  * real quanto as outras, e é o que a tela da franquia mostra como próxima.
  *
- * Caso Fabio Sousa Santos (Imperatriz, 19/09/2026): tinha 19/09 DESMARCADO e
+ * Caso real (Imperatriz, 19/09/2026): tinha 19/09 DESMARCADO e
  * 23/09 REMARCADO. Como o 41 não entrava na conta, a próxima sessão vinha `null`,
  * o cartão ficou com a data velha (19/09) e a régua de véspera mandou às 05h
  * "a sua sessão de hoje está marcada para 19/09" para alguém cuja sessão daquele

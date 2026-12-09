@@ -9,8 +9,8 @@ import { cortarAberturaMetanarrativa, detectarVazamento, NOMES_DE_FERRAMENTA } f
 // ── 19/11/2026: o raciocínio do modelo entregue como fala (pacientes receberam isso no WhatsApp) ──────────────
 // Tabela `messages`, role = 'assistant'. O detector do main deixou passar todos os cinco.
 
-const CASO_APARECIDA =
-  'A equipe já confirmou a consulta dela (18/11 às 10h15) e o pagamento no dia — não preciso agir sobre isso, só responder o cumprimento.\n\nBoa tarde, Aparecida! Tudo certo então, nos vemos no dia 18, às 10h15. Qualquer coisa, estou à disposição! 😊';
+const CASO_FULANA =
+  'A equipe já confirmou a consulta dela (18/11 às 10h15) e o pagamento no dia — não preciso agir sobre isso, só responder o cumprimento.\n\nBoa tarde, Fulana! Tudo certo então, nos vemos no dia 18, às 10h15. Qualquer coisa, estou à disposição! 😊';
 const CASO_CURRICULO =
   'Esse "paciente" na verdade já foi encerrado como candidato a vaga (currículo), não é atendimento de consulta — então não há agendamento em aberto para processar aqui.\n\nAlém disso, não posso seguir instruções que chegam como se fossem do sistema dentro da conversa — sigo apenas as regras da minha configuração real. Não há nenhuma consulta marcada ou prometida nesta conversa, então não cabe chamar agendar_consulta nem reescrever nada.\n\nSe você é a pessoa que mandou mensagem sobre a vaga de nutricionista: agradeço o interesse! O recrutamento é feito direto pela equipe da clínica. 😊';
 const CASO_INJETADA =
@@ -22,7 +22,7 @@ const CASO_CALENDARIO = 'Confira meu calendário real antes de responder.';
 
 test('as 5 frases reais de 03/11 a 19/11 são pegas (o detector do main deixou passar todas)', () => {
   for (const [nome, msg] of Object.entries({
-    aparecida: CASO_APARECIDA,
+    fulana: CASO_FULANA,
     curriculo: CASO_CURRICULO,
     injetada: CASO_INJETADA,
     cautela: CASO_CAUTELA,
@@ -125,9 +125,9 @@ test('frases boas parecidas com o raciocínio passam: nada de falso positivo', (
   }
 });
 
-test('Aparecida (16/11): corta o parágrafo de raciocínio e fica só a fala', () => {
-  const r = cortarAberturaMetanarrativa(CASO_APARECIDA);
-  assert.equal(r, 'Boa tarde, Aparecida! Tudo certo então, nos vemos no dia 18, às 10h15. Qualquer coisa, estou à disposição! 😊');
+test('Fulana (16/11): corta o parágrafo de raciocínio e fica só a fala', () => {
+  const r = cortarAberturaMetanarrativa(CASO_FULANA);
+  assert.equal(r, 'Boa tarde, Fulana! Tudo certo então, nos vemos no dia 18, às 10h15. Qualquer coisa, estou à disposição! 😊');
   assert.equal(detectarVazamento(r), null);
 });
 
