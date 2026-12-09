@@ -48,6 +48,11 @@ export function guardarPixDoTurno(traceId: string, copiaECola: string): void {
   for (const [k, v] of pixDoTurno) if (agora - v.em > TTL_DO_PIX_MS) pixDoTurno.delete(k);
   pixDoTurno.set(traceId, { pix: copiaECola, em: agora });
 }
+/** Este turno gerou um Pix que ainda não foi enviado? Só olha: NÃO consome (quem manda é `pixDoSinalDoTurno`). */
+export function turnoTemPixPendente(traceId: string): boolean {
+  const p = pixDoTurno.get(traceId);
+  return !!p && Date.now() - p.em <= TTL_DO_PIX_MS;
+}
 /** Lê e esquece o Pix do turno: cada turno manda o código no máximo uma vez. */
 export function pixDoSinalDoTurno(traceId: string): string | undefined {
   const p = pixDoTurno.get(traceId);
