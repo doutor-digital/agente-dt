@@ -35,6 +35,44 @@ export const AVISO_DO_SISTEMA = new RegExp(`${AVISO_DO_SISTEMA_BASE.source}|^'?m
 export const RESPOSTA_AUTOMATICA_TEXTO = /agradecemos o seu contato|nosso atendimento (é|e) de |fora do (nosso )?hor[aá]rio|hor[aá]rio de atendimento (é|e) /i;
 
 /**
+ * Saudação de modelo que o app cadastra (WhatsApp Business/Lite) e manda sozinho no primeiro contato. Medido em 09/12/2026:
+ *  - Lite (Olímpia): «Olá, Seja Bem vindo (a) á Clínica … Somos especializados no tratamento das patologias da coluna…», ~0,7 s depois do
+ *    paciente (69 falas em 14 dias, quase todas a PRIMEIRA «fala da equipe» do cartão). Só ESSE modelo tem a marca «(a)» no Lite (280 falas em 30 dias).
+ *  - Business (Balsas): «Olá, tudo bem? 😄 Clínica … é especializada no tratamento de hérnia de disco…», que chegou 22–35 s depois do paciente
+ *    (fora dos 20 s da regra de tempo).
+ *
+ * A marca «bem-vindo(a)» SOZINHA não basta em lugar nenhum: a secretária que assume a conversa também escreve «Seja muito bem-vindo(a)… vou dar
+ * continuidade ao seu atendimento» (esse texto existe na rede, 39 vezes em 30 dias em Taubaté). Por isso ela só vale JUNTO do traço
+ * «somos especializados no tratamento», que está no modelo de Olímpia.
+ */
+export const MARCA_BEM_VINDO_A = /bem[- ]?vind[oa]\s*\(a\)/i;
+export const SAUDACAO_DE_MODELO_TEXTO = /(?:é|somos) especializad[oa]s? no tratamento/i;
+
+/** O texto é o modelo de saudação de Olímpia (marca «bem-vindo(a)» E «somos especializados no tratamento», juntas)? */
+export function ehModeloDeSaudacaoDeOlimpia(texto: string): boolean {
+  const t = texto.trim();
+  return MARCA_BEM_VINDO_A.test(t) && SAUDACAO_DE_MODELO_TEXTO.test(t);
+}
+
+/**
+ * O texto é de modelo do WhatsApp BUSINESS (saudação «…é especializada no tratamento…» ou ausência)? Só o texto; quem decide se vale a hora é
+ * `pausa-equipe.ts`. A marca «bem-vindo(a)» NÃO entra aqui: no Business ela não serve a nenhum caso medido e pegaria a secretária que assume.
+ */
+export function ehTextoDeModeloDoApp(texto: string): boolean {
+  const t = texto.trim();
+  return SAUDACAO_DE_MODELO_TEXTO.test(t) || RESPOSTA_AUTOMATICA_TEXTO.test(t);
+}
+
+/**
+ * Saudação de modelo do WhatsApp LITE (`ehModeloDeSaudacaoDeOlimpia`), sem olhar a hora (no Lite a hora escondia fala humana rápida). Usada
+ * SÓ pela `pausa-equipe`: NÃO entra em `ehFalaAutomaticaDoLite`, que também filtra o bloco <conversa_oficial> do prompt (a Sofia precisa ver que
+ * a saudação saiu, senão cumprimenta de novo).
+ */
+export function ehSaudacaoDeModeloDoLite(m: { texto: string; autorNome: string; anexo?: unknown }): boolean {
+  return appDoCelular(m.autorNome) === 'lite' && !m.anexo && ehModeloDeSaudacaoDeOlimpia(m.texto);
+}
+
+/**
  * Textos de robô do Kommo (etapa ▶ Retomada) que saem sem marca de robô: pelo celular (Caxias, "WhatsApp Lite") ou como o USUÁRIO
  * `internal` (Petrópolis; este caso é da cutucada). Na dúvida é robô: o erro custa uma cutucada a menos, nunca uma a mais.
  */
