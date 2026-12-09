@@ -22,7 +22,7 @@ import { composeSystemPrompt, composeSystemPromptParts, renderSemEmoji } from '.
 import { renderRoteiroDeConversa } from './roteiro-de-conversa.js';
 import { legendaDoCartao } from '../lib/cartao-de-chegada.js';
 import { textoConfirmacaoD1, textoDaRespostaD1 } from '../lib/confirmacao-d1.js';
-import { textoRespostaAoLembrete } from '../lib/resposta-ao-lembrete.js';
+import { textoConfirmacaoIncerta, textoRepeticao, textoRespostaAoLembrete } from '../lib/resposta-ao-lembrete.js';
 
 const ROTEIRO = 'Olá, bom dia! Tudo bem? Qual é o seu nome? Me chamo Sofia. *Temos o melhor tratamento do mundo! ✨* Onde são essas dores?';
 const PAPEL_DA_LUANA = `- NÃO use emoji.\n\nPRIMEIRA MENSAGEM (use palavra por palavra):\n${ROTEIRO}\n\n- Fale sempre de forma educada.`;
@@ -478,4 +478,69 @@ test('mensagem do código que terminava no emoji não fica sem ponto final; a qu
 test('catálogo: a chave lista o que fica fora do filtro (teto, «IA fora do ar», sinal Pix)', () => {
   const fonte = readFileSync(new URL('../lib/automacoes.ts', import.meta.url), 'utf8');
   assert.match(fonte, /aviso de teto e o texto de «IA fora do ar» \(resolverQueda e errorHandler do graph\.ts\); o sinal Pix \(sinal-confirmacao-paciente\.ts\)/);
+});
+
+// ── fronteira de frase (PR seguinte) ────────────────────────────────────────────────────────────────────────────────────
+test('emoji que fazia o papel do ponto entre letra/número e maiúscula: o ponto entra («Maria 🙏 Eles» → «Maria. Eles»)', () => {
+  const t = (x: string, a: ReadonlySet<string> = new Set()) => tirarEmojiNaoAutorizado(x, a).texto;
+  assert.equal(t('Já pedi para a equipe combinar um novo horário com você, Maria 🙏 Eles te chamam por aqui.'), 'Já pedi para a equipe combinar um novo horário com você, Maria. Eles te chamam por aqui.');
+  assert.equal(t('Confirmado! Sua sessão é dia 10 💙 Te esperamos'), 'Confirmado! Sua sessão é dia 10. Te esperamos');
+  assert.equal(t('Já pedi à equipe, *Maria* 🙏 Eles te chamam'), 'Já pedi à equipe, *Maria*. Eles te chamam');
+  assert.equal(t('Já pedi à equipe, Maria🙏Eles te chamam'), 'Já pedi à equipe, Maria. Eles te chamam');
+  assert.equal(t('Já pedi à equipe, Maria 🙏Eles te chamam'), 'Já pedi à equipe, Maria. Eles te chamam');
+  assert.equal(t('Já pedi à equipe, Maria 🙏 🙏 Eles'), 'Já pedi à equipe, Maria. Eles');
+  // sem maiúscula depois, ou com pontuação antes, nada de ponto
+  assert.equal(t('com você 🙏 e eles te chamam'), 'com você e eles te chamam');
+  assert.equal(t('Tudo certo! 🙏 Eles te chamam'), 'Tudo certo! Eles te chamam');
+  assert.equal(t('Tudo certo, 🙏 Eles'), 'Tudo certo, Eles');
+  // rótulo e saudação curtos NÃO são fronteira de frase: ficam com o espaço de sempre
+  assert.equal(t('Olá 👋 Maria, tudo bem?'), 'Olá Maria, tudo bem?');
+  assert.equal(t('Endereço 📍 Rua das Flores, 10'), 'Endereço Rua das Flores, 10');
+  assert.equal(t('Horário ⏰ Segunda a sexta'), 'Horário Segunda a sexta');
+  assert.equal(t('Consulta com 🩺 Dr. João'), 'Consulta com Dr. João');
+  assert.equal(t('Disse "oi"😊 Depois'), 'Disse "oi" Depois');
+  assert.equal(t('Veja (\u00A0😊\u00A0) agora'), 'Veja agora');
+  // emoji autorizado não mexe em nada
+  assert.equal(t('Já pedi à equipe, Maria 🙏 Eles', new Set(['🙏'])), 'Já pedi à equipe, Maria 🙏 Eles');
+});
+
+test('a resposta ao lembrete: filtro ligado põe o ponto; chave desligada, a saída é a do código, byte a byte', () => {
+  const u = unidade();
+  const casos = [
+    textoRepeticao({ resposta: 'remarcar', tipo: 'consulta', nome: 'Maria', quando: null }),
+    textoRepeticao({ resposta: 'confirmou', tipo: 'sessao', nome: 'Maria', quando: null }),
+    textoConfirmacaoIncerta('Maria'),
+    textoRespostaAoLembrete({ tipo: 'consulta', resposta: 'remarcar', nome: 'Maria', quando: null }),
+    textoRespostaAoLembrete({ tipo: 'sessao', resposta: 'confirmou', nome: 'Maria', quando: '2026-12-10T09:00' }),
+  ];
+  assert.match(casos[0], /Maria 🙏 Eles te chamam por aqui\./);
+  // chave desligada: o filtro devolve o MESMO texto
+  for (const c of casos) {
+    const r = semEmojiDaUnidade(c, u);
+    assert.equal(r.texto, c);
+    assert.deepEqual(r.removidos, []);
+  }
+  comChave('clinica-de-teste', () => {
+    assert.match(semEmojiDaUnidade(casos[0], u).texto, /com você, Maria\. Eles te chamam por aqui\.$/);
+    for (const c of casos) assert.doesNotMatch(semEmojiDaUnidade(c, u).texto, EMOJI_QUALQUER);
+  });
+});
+
+test('texto do código que termina com quebra de linha também ganha o ponto final, antes da quebra', () => {
+  const u = unidade();
+  comChave('clinica-de-teste', () => {
+    assert.equal(semEmojiNoTextoDoCodigo('Já te respondo por aqui 🙏\n', u), 'Já te respondo por aqui.\n');
+    assert.equal(semEmojiNoTextoDoCodigo('Já te respondo por aqui 🙏\r\n\n', u), 'Já te respondo por aqui.\r\n\n');
+    assert.equal(semEmojiNoTextoDoCodigo('Já te respondo por aqui!\n', u), 'Já te respondo por aqui!\n');
+  });
+});
+
+test('o espaço depois de aspas/guilhemete que ABRE sai junto com o emoji; «(😊\n)» não engole a quebra de linha', () => {
+  const t = (x: string) => tirarEmojiNaoAutorizado(x, new Set()).texto;
+  assert.equal(t('Ela disse “😊 aqui”'), 'Ela disse “aqui”');
+  assert.equal(t('Ela disse «😊 aqui»'), 'Ela disse «aqui»');
+  assert.equal(t('Ela disse [😊 aqui]'), 'Ela disse [aqui]');
+  assert.equal(t('Ela disse “aqui 😊”'), 'Ela disse “aqui”');
+  // a quebra de linha entre os parênteses não é espaço: «(» e «)» ficam, o emoji sai
+  assert.equal(t('Veja (\n😊\n) agora'), 'Veja (\n) agora');
 });

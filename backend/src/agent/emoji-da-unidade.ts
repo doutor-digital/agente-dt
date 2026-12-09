@@ -124,7 +124,7 @@ export function perfilDeEmojiDaUnidade(u: UnidadeParaEmoji, ligado: boolean = em
 // Um emoji inteiro: bandeira, ou pictograma (+ seletor de variação, tom de pele e sequência com ZWJ). ©, ® e ™ são «pictográficos» no Unicode mas não são emoji de conversa.
 const EMOJI_FONTE = String.raw`\p{Regional_Indicator}{2}|(?![\u00A9\u00AE\u2122])\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?[\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?)*`;
 const EMOJI = new RegExp(EMOJI_FONTE, 'gu');
-const EMOJI_ENTRE_PARENTESES = new RegExp(String.raw`\(\s*((?:${EMOJI_FONTE})(?:\s*(?:${EMOJI_FONTE}))*)\s*\)`, 'gu');
+const EMOJI_ENTRE_PARENTESES = new RegExp(String.raw`\([^\S\r\n]*((?:${EMOJI_FONTE})(?:[^\S\r\n]*(?:${EMOJI_FONTE}))*)[^\S\r\n]*\)`, 'gu');
 
 /** A identidade do emoji: sem seletor de variação nem tom de pele (☺ e ☺️ são o mesmo; o envio até arranca o seletor). */
 const chaveDoEmoji = (e: string): string => e.replace(/[\uFE0E\uFE0F]/g, '').replace(/\p{Emoji_Modifier}/gu, '');
@@ -148,7 +148,20 @@ export function emojisDaUnidade(u: UnidadeParaEmoji): Set<string> {
   return achados;
 }
 
-const FECHA_FRASE = /[,.;:!?)…\]]/;
+/**
+ * O emoji saía de uma fronteira de frase («…com você, Maria 🙏 Eles te chamam»): sem ele, «Maria Eles» cola duas frases. Letra ou número antes (olhando
+ * através de fechamento de negrito/parêntese/aspas), palavra com maiúscula depois, e uma frase com corpo (3 palavras ou mais desde o último ponto ou quebra
+ * de linha): o emoji fazia o papel do ponto, então o ponto entra no lugar. Rótulo e saudação curtos («Olá 👋 Maria», «Endereço 📍 Rua das Flores») NÃO
+ * são fronteira de frase: ali fica o espaço de sempre.
+ */
+const fronteiraDeFrase = (antes: string, seguinte: string | undefined): boolean => {
+  if (seguinte === undefined || !/\p{Lu}/u.test(seguinte)) return false;
+  const base = antes.replace(/[*_~)”»’"']+$/u, '').trimEnd();
+  if (!/[\p{L}\p{N}]$/u.test(base)) return false;
+  const frase = base.split(/[.!?\n]/).pop() ?? '';
+  return (frase.match(/[\p{L}\p{N}]+/gu) ?? []).length >= 3;
+};
+const FECHA_FRASE = /[,.;:!?)…\]”»]/;
 const MARCA_DE_NEGRITO = /[*_~]/;
 
 /**
@@ -216,14 +229,16 @@ export function tirarEmojiNaoAutorizado(texto: string, autorizados: ReadonlySet<
       }
     } else if (teveDepois) {
       // «*😊 Olá*»: o espaço depois da abertura do negrito sairia junto, senão o WhatsApp deixa de ver o negrito
-      troca = !teveAntes && anterior !== undefined && /[*_~(]/.test(anterior) ? '' : ' '; // também «(👍 aqui)» → «(aqui)»
+      // o espaço depois do que ABRE algo sai junto: «*😊 Olá*», «(👍 aqui)», «“😊 aqui”», ««😊 aqui»»
+      const abre = !teveAntes && anterior !== undefined && /[“«‘(\[{*_~]/.test(anterior);
+      troca = abre ? '' : fronteiraDeFrase(texto.slice(0, ini), seguinte) ? '. ' : ' ';
     } else if (seguinte !== undefined && (FECHA_FRASE.test(seguinte) || MARCA_DE_NEGRITO.test(seguinte))) {
       troca = ''; // «Oi 😊, tudo» → «Oi, tudo»; «*Olá 😊*» → «*Olá*»
     } else if (teveAntes) {
-      troca = ' ';
+      troca = fronteiraDeFrase(texto.slice(0, ini), seguinte) ? '. ' : ' ';
     } else {
       // «Olá!😊Tudo» → «Olá! Tudo»; só não separa o que abre algo («(😊Oi)», «*😊Oi*»)
-      troca = anterior !== undefined && /["“«([{*_~]/.test(anterior) ? '' : ' ';
+      troca = anterior !== undefined && /["“«([{*_~]/.test(anterior) ? '' : fronteiraDeFrase(texto.slice(0, ini), seguinte) ? '. ' : ' ';
     }
     saida += troca;
     cursor = fim;
@@ -253,5 +268,8 @@ export function semEmojiNoTextoDoCodigo(texto: string, u: UnidadeParaEmoji): str
   const r = semEmojiDaUnidade(texto, u);
   if (r.removidos.length === 0) return texto;
   const acabavaNoEmoji = !/[\p{L}\p{N}]$/u.test(texto.trimEnd()) && new RegExp(`(?:${EMOJI_FONTE})$`, 'u').test(texto.trimEnd());
-  return acabavaNoEmoji && /[\p{L}\p{N}]$/u.test(r.texto) ? `${r.texto}.` : r.texto;
+  if (!acabavaNoEmoji) return r.texto;
+  // o ponto vai antes das quebras de linha / espaços do fim («…por aqui 🙏\n» → «…por aqui.\n»)
+  const base = r.texto.trimEnd();
+  return /[\p{L}\p{N}]$/u.test(base) ? `${base}.${r.texto.slice(base.length)}` : r.texto;
 }
