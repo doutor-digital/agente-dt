@@ -546,7 +546,7 @@ test('persona "escreve em espanhol": idiomaDaFala separa português de espanhol;
 test('idiomaDaFala: «vamos», «ola» e «costas» são das DUAS línguas e não contam; marcadores de cada uma sim; inglês é reconhecido', () => {
   assert.equal(idiomaDaFala('Vamos a agendar tu consulta. Ola, ¿te queda bien el martes?'), 'es');
   assert.equal(idiomaDaFala('Vamos marcar? Tenho horário amanhã, posso te passar os valores aqui.'), 'pt');
-  assert.equal(idiomaDaFala('Dor nas costas'), 'incerto');
+  assert.equal(idiomaDaFala('Costas, ola, vamos'), 'incerto');
   assert.equal(idiomaDaFala('Hello! How can we help you with your appointment?'), 'en');
 });
 

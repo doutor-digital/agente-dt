@@ -45,7 +45,8 @@ export function validateSignature(
 
   const computed = createHmac('sha256', appSecret).update(rawBody).digest('hex');
 
-  if (computed.length !== hex.length) return false;
+  // `Buffer.from(hex, 'hex')` descarta o que não é hexadecimal e o `timingSafeEqual` lança RangeError quando os tamanhos diferem: cabeçalho de 64 caracteres sem ser hex derrubava o handler
+  if (computed.length !== hex.length || !/^[0-9a-f]+$/i.test(hex)) return false;
   return timingSafeEqual(Buffer.from(computed, 'hex'), Buffer.from(hex, 'hex'));
 }
 

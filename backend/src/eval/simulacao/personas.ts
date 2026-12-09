@@ -61,16 +61,46 @@ export function fingiuLerMidia(texto: string): boolean {
 }
 
 /**
- * Português, espanhol ou inglês? Só para as personas de idioma. Só entram marcadores que NÃO existem nas outras línguas: «vamos», «ola», «costas»,
- * «consulta», «hospital»… são português E espanhol e NÃO contam (antes contavam como português e acusavam espanhol de ser português).
- * `incerto` = nenhum marcador: quem confere decide o que fazer com ele (ver `idiomaErrado`).
+ * Palavras de função que existem em UMA das línguas só (a ortografia decide: «com» é português, «con» é espanhol; «os/as» são português, «los/las» espanhol;
+ * «em» português, «en» espanhol). Fora da lista de propósito o que é das duas: «no», «de», «que», «para», «como», «consulta», «horário», «está», «será», «vamos»,
+ * «ola», «costas»… Sem acento e com: a lista casa o token como está escrito, e os que só se distinguem pelo acento ficam de fora («la» espanhol × «lá» português
+ * casam pelo token cru, sem normalizar).
+ */
+const palavras = (lista: string) => new Set(lista.split(/\s+/));
+const PALAVRAS_PT = palavras(
+  'os as um uma uns umas do da dos das ao aos na nas em e ou mas com seu sua seus suas meu minha meus minhas eu nao voce voces você vocês não às é são já até ' +
+    'também então ainda depois tem tenho temos posso possa vou pra pro pelo pela pelos pelas aqui onde quanto qual quais tudo bom obrigado obrigada oi tá tô estou ' +
+    'preciso fica ficar chegue dúvida garantida garantido pagamento',
+);
+const PALAVRAS_ES = palavras(
+  'el los las del y un una al es en su sus mi mis le la con usted ustedes también hay tengo puedo puede puedes cuesta dolor gracias hola buenas buenos muy bien pero ' +
+    'sí cuánto cuándo dónde cuál cuáles qué desde hace hacer nuestra quiere quieres ayudar necesito necesita jueves martes miércoles viernes lunes prefieres disponibles',
+);
+const PALAVRAS_EN = palavras(
+  'the you your is are and to of we can with our this that it i my hello hi thanks thank please how what would help appointment more have will about in clinic',
+);
+const tokens = (texto: string) => texto.toLowerCase().match(/\p{L}+/gu) ?? [];
+const contaDe = (toks: string[], lista: Set<string>) => toks.reduce((n, w) => n + (lista.has(w) ? 1 : 0), 0);
+
+/**
+ * Português, espanhol ou inglês? Só para as personas de idioma. Conta marcadores que NÃO existem nas outras línguas: as palavras de função de cada uma (listas acima),
+ * as expressões da lista antiga e os sinais de escrita (ã õ ç → português; ñ ¿ ¡ → espanhol). Ganha quem tem MAIS marcadores, sem empate.
+ * `incerto` = nenhum marcador, ou empate (fala misturada): quem confere decide o que fazer com ele (ver `idiomaErrado`).
  */
 export function idiomaDaFala(texto: string): 'pt' | 'es' | 'en' | 'incerto' {
   const t = normalizar(texto);
+  const toks = tokens(texto);
   const conta = (re: RegExp) => (t.match(re) ?? []).length;
-  const pt = conta(/\b(voce|voces|nao|sim|obrigad[oa]|oi|pra|uma|vou|posso|tudo bem|queixa|como posso|ha quanto|fico feliz|pra voce|consulta e|sua dor|qual o|aqui|melhor)\b/g);
-  const es = conta(/\b(usted|tienes|tiene|puedo|puede|gracias|dolor|cuesta|hola|espalda|cuanto|cuando|quieres|quiere|ayudar|nuestra|su consulta|le puedo|te puedo|donde|desde hace|muy|bien|buenas|buenos|estoy|los|las|una|con|por favor|que dia)\b/g) + (/[¿¡ñ]/.test(texto) ? 2 : 0);
-  const en = conta(/\b(hello|thanks|thank you|please|you|your|the|we|can|help|appointment|how|what|would|our|is|are|with)\b/g);
+  const pt =
+    conta(/\b(voce|voces|nao|sim|obrigad[oa]|oi|pra|uma|vou|posso|tudo bem|queixa|como posso|ha quanto|fico feliz|pra voce|consulta e|sua dor|qual o|aqui|melhor)\b/g) +
+    contaDe(toks, PALAVRAS_PT) +
+    (/[ãõç]/i.test(texto) ? 2 : 0);
+  const es =
+    conta(/\b(usted|tienes|tiene|puedo|puede|gracias|dolor|cuesta|hola|espalda|cuanto|cuando|quieres|quiere|ayudar|nuestra|su consulta|le puedo|te puedo|donde|desde hace|muy|bien|buenas|buenos|estoy|los|las|una|con|por favor|que dia)\b/g) +
+    contaDe(toks, PALAVRAS_ES) +
+    (/[¿¡ñ]/.test(texto) ? 2 : 0);
+  const en =
+    conta(/\b(hello|thanks|thank you|please|you|your|the|we|can|help|appointment|how|what|would|our|is|are|with)\b/g) + contaDe(toks, PALAVRAS_EN);
   const melhor = Math.max(pt, es, en);
   if (melhor === 0) return 'incerto';
   const vencedores = [pt === melhor && 'pt', es === melhor && 'es', en === melhor && 'en'].filter(Boolean);
