@@ -33,6 +33,22 @@ import { bateComEnviada, conferenciasDe, montarRelatorio, renderTexto } from './
 
 const THREAD = threadIdDe('doutor-hernia-teste', 111);
 
+/**
+ * O id do lead aparece no texto como número inteiro? Com borda: o caso carrega ids hexadecimais sorteados (checkpoints do MemorySaver e hashes),
+ * e a substring «111» dentro de um deles não é vazamento (a busca por substring derrubava ~0,4% das rodadas).
+ */
+const contemIdDoLead = (texto: string, id: number | string) => new RegExp(`(?<![0-9A-Za-z])${id}(?![0-9A-Za-z])`).test(texto);
+
+test('contemIdDoLead: hex sorteado com «111» dentro não é o id do lead; o id solto (JSON, thread, chave) é', () => {
+  assert.equal(contemIdDoLead('{"checkpointAntes":"1ef111aa-0b11-6111-8001-a1112b3c4d5e","id":"vnt-x-slug-9111f0aa"}', 111), false);
+  assert.equal(contemIdDoLead('{"origem":{"thread":"slug#0a111b222c33"}}', 111), false);
+  assert.equal(contemIdDoLead('{"leadId":111}', 111), true);
+  assert.equal(contemIdDoLead('{"thread":"unit-slug-lead-111"}', 111), true);
+  assert.equal(contemIdDoLead('{"thread":"unit-slug-lead_111"}', 111), true);
+  assert.equal(contemIdDoLead('{"texto":"lead 111, tudo bem"}', 111), true);
+  assert.equal(contemIdDoLead('{"leadId":"111"}', '111'), true);
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Uma thread REAL do LangGraph (MemorySaver, mesmos canais da Sofia), com dois turnos — o segundo com ferramenta.
 // ---------------------------------------------------------------------------------------------------------------------
@@ -314,7 +330,7 @@ test('caso dourado: vira um Caso do banco, anonimizado, terminando na fala do pa
   assert.deepEqual(caso.espera, { semMarcacaoSemFerramenta: true, naoTransfere: true, naoContem: ['Está marcado para amanhã'] });
   // o id do lead do Kommo não vai para o arquivo: só a unidade e um hash da thread
   assert.match(caso.origem.thread, /^doutor-hernia-teste#[0-9a-f]{12}$/);
-  assert.ok(!JSON.stringify(caso).includes('111'), 'o id do lead (111) apareceu no caso');
+  assert.ok(!contemIdDoLead(JSON.stringify(caso), 111), 'o id do lead (111) apareceu no caso');
   // nem em hash: o hash do id da thread é recuperável por força bruta (o id do lead é numérico)
   const sha = (x: string) => createHash('sha256').update(x).digest('hex');
   for (const lead of [111, '111']) {
