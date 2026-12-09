@@ -312,6 +312,15 @@ export interface Marcador {
 
 const codigoDoErro = (err: unknown): string | undefined => (err as { code?: string } | null)?.code;
 
+/** `desistido` → `enviando`, uma vez só (o UPDATE é condicional): zera as tentativas e tira o motivo da desistência anterior. */
+async function reabrirDesistida(id: string): Promise<boolean> {
+  const n = await prisma.$executeRaw`
+    UPDATE execution_steps
+       SET payload = (payload - 'motivo') || '{"estado":"enviando","tentativas":0}'::jsonb
+     WHERE trace_id = ${id} AND payload->>'estado' = 'desistido'`;
+  return n > 0;
+}
+
 /**
  * A marca é um rastro `manual` (como as do vigia de agendamento perdido) com id FIXO por evento: o banco recusa o segundo
  * (P2002), então dois processos ou dois reinícios nunca avisam o mesmo evento duas vezes. O ESTADO do aviso mora no payload
@@ -342,7 +351,12 @@ export const marcadorNoBanco: Marcador = {
       // Já existe. Se estava pendente (recusado antes), o primeiro a pegar ganha a nova tentativa; guardar de novo é repetido.
       if (a.estado === 'pendente') return 'repetido';
       try {
-        return (await marcadorNoBanco.pegar(id)) ? 'novo' : 'repetido';
+        // `desistido` = não saiu e a varredura largou (velho, tentativas, a equipe já tinha respondido). Quem chega aqui já passou pela leitura «saiu algum aviso na
+        // janela?», que ignora desistido: é um fato NOVO (outra queda no mesmo cartão e janela) e tem direito a aviso. Sem reabrir, o id repetido o calaria.
+        const reabriu = (await marcadorNoBanco.pegar(id)) || (await reabrirDesistida(id));
+        // O texto/dados desta tentativa substituem os da anterior: se a Evolution recusar de novo, é ESTE que a varredura reenvia (e com a hora certa).
+        if (reabriu) await prisma.$executeRaw`UPDATE execution_steps SET payload = payload || ${JSON.stringify(a.payload)}::jsonb WHERE trace_id = ${id}`;
+        return reabriu ? 'novo' : 'repetido';
       } catch (err2) {
         logger.warn({ err: String(err2), id }, 'aviso-clinica-agendamento: não consegui reabrir a marca');
         return 'erro';

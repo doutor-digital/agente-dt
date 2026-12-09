@@ -164,7 +164,7 @@ test('de ponta a ponta no banco: Evolution recusa → marca pendente com o texto
     enviar,
     estado: () => 'ligado',
     // o banco é compartilhado com os outros testes do arquivo: só esta unidade conta
-    unidade: async (id) => (id === u.id ? { id: u.id, slug: u.slug, kommoSubdomain: u.kommoSubdomain, isActive: true } : null),
+    unidade: async (id) => (id === u.id ? u : null),
     oficiais: async (_u, leadId) => (leadId === 12 ? [msg('entrada', 30), msg('saida', 10)] : [msg('entrada', 30)]) as never,
   });
   assert.deepEqual({ enviados: r.enviados, desistidos: r.desistidos }, { enviados: 1, desistidos: 2 });
@@ -205,4 +205,48 @@ test('o id determinístico no banco: a segunda marca do MESMO cartão e janela �
   await marcadorNoBanco.concluir(id, 'pendente');
   assert.equal(await marcadorNoBanco.reivindicar(id, a), 'novo', 'pendente: quem chega depois reabre a marca');
   assert.equal(await marcadorNoBanco.reivindicar(id, a), 'repetido', 'e agora ela está enviando: ninguém mais');
+});
+
+test('uma marca DESISTIDA é reaberta por uma queda nova (id repetido): zera tentativas, tira o motivo, troca o texto — e a marca `enviado` NÃO é reaberta', { skip: PULAR }, async (ctx) => {
+  if (indisponivel) return ctx.skip(indisponivel);
+  const { marcadorNoBanco } = await import('./aviso-clinica-agendamento.js');
+  const u = await unidade('u-reabre');
+  const passo = async (id: string) => (await prisma.executionStep.findFirstOrThrow({ where: { traceId: id } })).payload as Record<string, unknown>;
+  const a = (texto: string) => ({ unitId: u.id, leadId: '31', titulo: 't', payload: { leadId: 31, texto }, estado: 'enviando' as const });
+
+  const id = `aviso-falha-grupo:${u.id}:31:1`;
+  await marcadorNoBanco.reivindicar(id, a('às 20:05'));
+  await marcadorNoBanco.concluir(id, 'pendente');
+  await marcadorNoBanco.pegar(id); // tentativas 1
+  await marcadorNoBanco.concluir(id, 'desistido', 'tentativas');
+  assert.equal(await marcadorNoBanco.reivindicar(id, a('às 20:45')), 'novo', 'queda nova no mesmo cartão e janela: reabre');
+  assert.deepEqual({ estado: (await passo(id)).estado, tentativas: (await passo(id)).tentativas, motivo: (await passo(id)).motivo, texto: (await passo(id)).texto }, { estado: 'enviando', tentativas: 0, motivo: undefined, texto: 'às 20:45' });
+  assert.equal(await marcadorNoBanco.reivindicar(id, a('às 20:50')), 'repetido', 'agora está enviando: ninguém mais');
+
+  // enviado nunca é reaberto
+  const ok = `aviso-falha-grupo:${u.id}:32:1`;
+  await marcadorNoBanco.reivindicar(ok, { ...a('x'), leadId: '32' });
+  await marcadorNoBanco.concluir(ok, 'enviado');
+  assert.equal(await marcadorNoBanco.reivindicar(ok, { ...a('y'), leadId: '32' }), 'repetido');
+  assert.equal((await passo(ok)).estado, 'enviado');
+  assert.equal((await passo(ok)).texto, 'x', 'e o texto não é trocado');
+
+  // pendente reaberto por queda nova: o texto novo substitui o antigo e a tentativa soma
+  const pend = `aviso-falha-grupo:${u.id}:33:1`;
+  await marcadorNoBanco.reivindicar(pend, { ...a('às 20:05'), leadId: '33' });
+  await marcadorNoBanco.concluir(pend, 'pendente');
+  assert.equal(await marcadorNoBanco.reivindicar(pend, { ...a('às 20:40'), leadId: '33' }), 'novo');
+  assert.deepEqual({ texto: (await passo(pend)).texto, tentativas: (await passo(pend)).tentativas }, { texto: 'às 20:40', tentativas: 1 });
+});
+
+test('a varredura carrega a unidade COMPLETA (credenciais do Kommo): o cliente do Kommo é criado sem lançar', { skip: PULAR }, async (ctx) => {
+  if (indisponivel) return ctx.skip(indisponivel);
+  const { carregarUnidadeDoReenvio } = await import('./erro-passa-a-equipe-reenvio.js');
+  const { createKommoClient } = await import('../services/kommo.service.js');
+  const u = await prisma.unit.create({ data: { slug: 'u-creds', name: 'u-creds', kommoSubdomain: 'clinicacreds', kommoAccessToken: 'token-de-teste-123' } });
+  const lida = await carregarUnidadeDoReenvio(u.id);
+  assert.ok(lida);
+  assert.equal(lida.kommoAccessToken, 'token-de-teste-123');
+  assert.doesNotThrow(() => createKommoClient(lida), 'sem credenciais, o reenvio nunca leria a conversa e ficaria parado em silêncio');
+  assert.equal(await carregarUnidadeDoReenvio('nao-existe'), null);
 });

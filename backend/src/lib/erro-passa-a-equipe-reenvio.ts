@@ -56,7 +56,14 @@ const MAX_ENVIOS_POR_VARREDURA = 10;
 /** Quanto do passado a consulta enxerga: além da idade máxima, para poder ENCERRAR (desistido) o que envelheceu em vez de deixá-lo `pendente` para sempre. */
 const OLHAR_PARA_TRAS_MS = 24 * 60 * 60_000;
 
-type UnidadeDoReenvio = Pick<Unit, 'id' | 'slug' | 'kommoSubdomain'> & { isActive?: boolean };
+/** Com as credenciais do Kommo: sem elas `createKommoClient` lança e o reenvio nunca leria a conversa (o conserto inteiro ficaria parado em silêncio). */
+type UnidadeDoReenvio = Pick<
+  Unit,
+  'id' | 'slug' | 'kommoSubdomain' | 'kommoAccessToken' | 'kommoSalesbotId' | 'kommoReplyFieldId' | 'kommoBypassSalesbot' | 'kommoSalesbotExecuteEnabled'
+> & { isActive?: boolean };
+
+/** A unidade INTEIRA (é o que `createKommoClient` precisa para ler a conversa oficial; o «marcou» podia carregar menos porque não fala com o Kommo). */
+export const carregarUnidadeDoReenvio = (id: string): Promise<UnidadeDoReenvio | null> => prisma.unit.findUnique({ where: { id } });
 
 export interface DepsDoReenvioDaFalha {
   env?: Partial<NodeJS.ProcessEnv>;
@@ -80,11 +87,14 @@ export interface ResumoDoReenvio {
 
 const tentativasDe = (p: MarcaPendente): number => (typeof p.payload.tentativas === 'number' ? p.payload.tentativas : Number(p.payload.tentativas) || 0);
 
-const jaDisseNoLog = new Set<string>();
-function dizerUmaVez(unit: string, motivo: string, msg: string): void {
+/** Diz no log no máximo a cada 6 h por unidade e motivo: a varredura volta a cada 15 min, mas um problema que reaparece dias depois não pode ficar mudo. */
+const REPETIR_AVISO_NO_LOG_MS = 6 * 60 * 60_000;
+const jaDisseNoLog = new Map<string, number>();
+function dizerUmaVez(unit: string, motivo: string, msg: string, agora: number): void {
   const k = `${unit}|${motivo}`;
-  if (jaDisseNoLog.has(k)) return;
-  jaDisseNoLog.add(k);
+  const antes = jaDisseNoLog.get(k);
+  if (antes !== undefined && agora - antes < REPETIR_AVISO_NO_LOG_MS) return;
+  jaDisseNoLog.set(k, agora);
   logger.warn({ unit }, msg);
 }
 
@@ -102,12 +112,10 @@ export async function reenviarAvisosDaFalhaPendentes(deps: DepsDoReenvioDaFalha 
   try {
     const env = deps.env ?? process.env;
     const marcador = deps.marcador ?? marcadorNoBanco;
-    const carregar =
-      deps.unidade ??
-      ((id: string) => prisma.unit.findUnique({ where: { id }, select: { id: true, slug: true, kommoSubdomain: true, isActive: true } }));
+    const carregar = deps.unidade ?? carregarUnidadeDoReenvio;
     const estadoDa = deps.estado ?? ((slug: string) => estadoDoAvisoDaFalha(slug, env.ERRO_PASSA_A_EQUIPE_AVISA_GRUPO_SLUGS));
-    const oficiais =
-      deps.oficiais ?? ((unit: UnidadeDoReenvio, leadId: number) => mensagensOficiais(createKommoClient(unit as Unit), leadId, MENSAGENS_LIDAS).catch(() => null));
+    // Quem lança (credencial faltando, Kommo fora) cai no `catch` de quem chama e vale «não consegui ler».
+    const oficiais = deps.oficiais ?? ((unit: UnidadeDoReenvio, leadId: number) => mensagensOficiais(createKommoClient(unit), leadId, MENSAGENS_LIDAS));
     const enviar = deps.enviar ?? enviarPelaEvolutionComResultado;
 
     const lista = await marcador.pendentes(PREFIXO_DA_MARCA_DA_FALHA, OLHAR_PARA_TRAS_MS);
@@ -120,33 +128,40 @@ export async function reenviarAvisosDaFalhaPendentes(deps: DepsDoReenvioDaFalha 
       let pegou = false;
       try {
         const unit = await carregar(p.unitId);
-        if (!unit || unit.isActive === false) continue;
-        if (estadoDa(unit.slug) !== 'ligado') continue; // desligado ou só no papel: não manda; a marca envelhece
-        if (recusouNaUnidade.has(unit.id)) continue; // a Evolution da unidade acabou de recusar: espera a próxima varredura
-
-        // 1. As condições que ENCERRAM a marca (não sai mais, e fica registrado por quê).
         const agora = (deps.agora ?? (() => new Date()))();
-        const idade = p.criadoEm ? agora.getTime() - p.criadoEm.getTime() : 0;
-        const desistir = async (motivo: string, aviso: string): Promise<void> => {
-          await marcador.concluir(p.id, 'desistido', motivo);
-          resumo.desistidos++;
-          // Só o «velho» e o «tentativas» são perda de verdade (o paciente seguia sem aviso à recepção): vão ao log de erros. O resto é decisão certa.
-          const campos = { unit: unit.slug, leadId: p.leadId, motivo, tentativas: tentativasDe(p) };
-          const msg = `${PREFIXO_DA_MARCA_DA_FALHA}reenvio: ${aviso}`;
-          if (motivo === 'velho' || motivo === 'tentativas') logger.error(campos, msg);
-          else logger.info(campos, msg);
-        };
-        if (idade > IDADE_MAXIMA_DO_REENVIO_MS) {
-          await desistir('velho', 'o alerta ficou velho demais para reenviar — o grupo não foi avisado desta passagem');
+        const velho = (p.criadoEm ? agora.getTime() - p.criadoEm.getTime() : 0) > IDADE_MAXIMA_DO_REENVIO_MS;
+        if (!unit) {
+          // Unidade que sumiu: nada a mandar; o que envelheceu sai da fila (a consulta olha só as 50 mais antigas e não pode ficar presa a elas).
+          if (velho) await marcador.concluir(p.id, 'desistido', 'velho');
           continue;
         }
+        const ligada = unit.isActive !== false && estadoDa(unit.slug) === 'ligado'; // desligado ou só no papel: não manda
+        const desistir = async (motivo: string, aviso: string, perdaDeVerdade: boolean): Promise<void> => {
+          await marcador.concluir(p.id, 'desistido', motivo);
+          resumo.desistidos++;
+          const campos = { unit: unit.slug, leadId: p.leadId, motivo, tentativas: tentativasDe(p) };
+          const msg = `${PREFIXO_DA_MARCA_DA_FALHA}reenvio: ${aviso}`;
+          // Só vira erro o que era devido e não saiu (o paciente seguia sem aviso à recepção); o resto é decisão certa.
+          if (perdaDeVerdade) logger.error(campos, msg);
+          else logger.info(campos, msg);
+        };
+
+        // 1. Envelheceu: sai da fila MESMO com a chave desligada (senão marcas de unidade desligada ocupariam as 50 vagas da consulta e esconderiam as das outras).
+        if (velho) {
+          await desistir('velho', 'o alerta ficou velho demais para reenviar — o grupo não foi avisado desta passagem', ligada);
+          continue;
+        }
+        if (!ligada) continue; // a marca envelhece
+        if (recusouNaUnidade.has(unit.id)) continue; // a Evolution da unidade acabou de recusar: espera a próxima varredura
+
+        // 2. As outras condições que ENCERRAM a marca (não sai mais, e fica registrado por quê).
         if (tentativasDe(p) >= MAX_REENVIOS) {
-          await desistir('tentativas', 'tentativas esgotadas — a Evolution não aceitou o alerta; o grupo não foi avisado desta passagem');
+          await desistir('tentativas', 'tentativas esgotadas — a Evolution não aceitou o alerta; o grupo não foi avisado desta passagem', true);
           continue;
         }
         const texto = typeof p.payload.texto === 'string' ? p.payload.texto : '';
         if (!texto) {
-          await desistir('sem_texto', 'marca antiga, sem o texto guardado — não dá para reenviar');
+          await desistir('sem_texto', 'marca antiga, sem o texto guardado — não dá para reenviar', false);
           continue;
         }
 
@@ -154,18 +169,18 @@ export async function reenviarAvisosDaFalhaPendentes(deps: DepsDoReenvioDaFalha 
         const destino = destinoDoAvisoClinica(unit.slug, env.AVISO_CLINICA_AGENDAMENTO_DESTINOS);
         const cfg = configDaEvolution(env);
         if (!destino || !cfg) {
-          dizerUmaVez(unit.slug, 'config', `${PREFIXO_DA_MARCA_DA_FALHA}reenvio: a unidade ficou sem destino ou sem instância — não reenvio`);
+          dizerUmaVez(unit.slug, 'config', `${PREFIXO_DA_MARCA_DA_FALHA}reenvio: a unidade ficou sem destino ou sem instância — não reenvio`, agora.getTime());
           continue;
         }
         const leadId = Number(p.leadId);
         if (!Number.isFinite(leadId) || leadId <= 0) {
-          await desistir('sem_cartao', 'marca sem cartão válido — não dá para reenviar');
+          await desistir('sem_cartao', 'marca sem cartão válido — não dá para reenviar', false);
           continue;
         }
 
         // 3. Dedupe: outro alerta deste cartão saiu na janela (uma queda nova, depois da recusa). Lido ANTES do `pegar`, senão a própria marca contaria.
         if (await marcador.houveRecente(unit.id, p.leadId, prefixoDaMarcaDoAviso(unit.id, leadId), JANELA_DO_ALERTA_MS).catch(() => false)) {
-          await desistir('outro_aviso', 'outro alerta deste cartão já saiu — o pendente está coberto');
+          await desistir('outro_aviso', 'outro alerta deste cartão já saiu — o pendente está coberto', false);
           continue;
         }
 
@@ -177,12 +192,12 @@ export async function reenviarAvisosDaFalhaPendentes(deps: DepsDoReenvioDaFalha 
           msgs = null;
         }
         if (!msgs) {
-          dizerUmaVez(unit.slug, 'leitura', `${PREFIXO_DA_MARCA_DA_FALHA}reenvio: não consegui ler a conversa oficial do cartão — não reenvio agora (tento na próxima varredura)`);
+          dizerUmaVez(unit.slug, 'leitura', `${PREFIXO_DA_MARCA_DA_FALHA}reenvio: não consegui ler a conversa oficial do cartão — não reenvio agora (tento na próxima varredura)`, agora.getTime());
           continue;
         }
         const espera = esperaDoPaciente(msgs);
         if (!espera || soAgradecimento(espera.textos)) {
-          await desistir('equipe_respondeu', 'o paciente já foi respondido (ou só agradeceu) — não reenvio');
+          await desistir('equipe_respondeu', 'o paciente já foi respondido (ou só agradeceu) — não reenvio', false);
           continue;
         }
 

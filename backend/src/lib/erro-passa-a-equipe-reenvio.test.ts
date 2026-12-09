@@ -10,7 +10,6 @@ import {
   type DepsDoReenvioDaFalha,
 } from './erro-passa-a-equipe-reenvio.js';
 import {
-  JANELA_DO_ALERTA_MS,
   PREFIXO_DA_MARCA_DA_FALHA,
   avisarGrupoDaFalha,
   esquecerAlertasDaFalha,
@@ -61,7 +60,18 @@ function marcadorEmMemoria(relogio: () => Date) {
         return 'novo';
       }
       if (a.estado === 'pendente') return 'repetido';
-      return (await m.pegar(id)) ? 'novo' : 'repetido';
+      if (await m.pegar(id)) {
+        ja.payload = { ...ja.payload, ...a.payload }; // o texto desta tentativa substitui o da anterior
+        return 'novo';
+      }
+      // `desistido`: fato novo (outra queda no mesmo cartão e janela) reabre a marca com o texto novo e as tentativas zeradas
+      if (ja.estado === 'desistido') {
+        const { motivo: _motivo, ...resto } = ja.payload;
+        ja.estado = 'enviando';
+        ja.payload = { ...resto, ...a.payload, estado: 'enviando', tentativas: 0 };
+        return 'novo';
+      }
+      return 'repetido';
     },
     async pegar(id) {
       const x = marcas.get(id);
@@ -401,4 +411,43 @@ test('um pendente com problema (o envio lança) não trava os outros e a marca p
   const r = await reenviarAvisosDaFalhaPendentes(t.deps);
   assert.equal(r.enviados, 1);
   assert.equal(t.banco.marcas.get(a)?.estado, 'pendente');
+});
+
+test('a marca DESISTIDA não cala uma queda NOVA do mesmo cartão e janela: reabre com o texto novo e as tentativas zeradas, e manda', async () => {
+  const t = montar();
+  const d = { ...t.deps, estado: 'ligado' as const, nomeDoCartao: async () => 'MARIA' };
+  t.resultados.push('recusado');
+  assert.equal(await avisarGrupoDaFalha({ unit, leadId: LEAD }, d), 'recusado');
+  const id = idDaMarcaDoAviso(unit.id, LEAD, t.agora());
+  // a varredura gastou as tentativas todas (ou a equipe respondeu, depois o paciente escreveu de novo)
+  await t.banco.m.concluir(id, 'desistido', 'equipe_respondeu');
+  t.avancar(40 * 60_000); // dentro da MESMA janela fixa de 2 h
+  assert.equal(await avisarGrupoDaFalha({ unit, leadId: LEAD }, d), 'enviado', 'houveRecente ignora desistido: a queda nova tem direito a aviso');
+  const marca = t.banco.marcas.get(id)!;
+  assert.equal(marca.estado, 'enviado');
+  assert.equal(t.banco.marcas.size, 1);
+  assert.equal(marca.payload.motivo, undefined, 'o motivo da desistência anterior some');
+  assert.match(String(marca.payload.texto), /às 20:45\./, 'o texto da marca é o da tentativa nova (a hora da passagem de agora)');
+  assert.equal(t.enviados.length, 2);
+});
+
+test('VELHO e chave desligada: sai da fila (não ocupa as vagas da consulta das outras unidades) e não manda nada', async () => {
+  const t = montar({ estado: 'desligado' });
+  const id = t.plantar();
+  t.avancar(IDADE_MAXIMA_DO_REENVIO_MS + 60_000);
+  const r = await reenviarAvisosDaFalhaPendentes(t.deps);
+  assert.equal(r.desistidos, 1);
+  assert.equal(t.enviados.length, 0);
+  assert.equal(t.banco.marcas.get(id)?.payload.motivo, 'velho');
+});
+
+test('unidade que sumiu: o pendente velho sai da fila; o recente espera', async () => {
+  const t = montar({ unidades: [] });
+  t.avancar(5 * 60 * 60_000);
+  const velho = t.plantar({ leadId: 2, criadoEm: new Date(t.agora().getTime() - IDADE_MAXIMA_DO_REENVIO_MS - 1000) });
+  const novo = t.plantar({ leadId: 1 });
+  await reenviarAvisosDaFalhaPendentes(t.deps);
+  assert.equal(t.banco.marcas.get(velho)?.estado, 'desistido');
+  assert.equal(t.banco.marcas.get(novo)?.estado, 'pendente');
+  assert.equal(t.enviados.length, 0);
 });
