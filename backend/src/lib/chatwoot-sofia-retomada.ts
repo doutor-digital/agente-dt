@@ -184,23 +184,25 @@ export function pausouDesde(u: { pausaDesde: Date | null; pausaAte: Date | null 
 }
 
 /**
- * Nota PRIVADA de GENTE depois da mensagem do paciente (a equipe anotou algo, está cuidando): a retomada não responde por cima. Nota nossa = prefixo conhecido ou usuário da integração;
- * remetente que não se reconhece conta como gente (o lado seguro é calar). Puro.
+ * Começo das notas privadas que o SISTEMA deixa, para quando NÃO se sabe quem é o dono do token (`/profile` falhou): as da integração, a origem do anúncio (📣), a agenda da franquia (📅), a pausa/reativação da IA, o
+ * rodízio e o aviso do «demora» (🔔). Só o CAMINHO DE RESERVA: com o dono do token conhecido o prefixo não decide nada.
  */
-/**
- * Começo das notas privadas que o SISTEMA deixa e que não estão em `PREFIXOS_DAS_NOTAS_NOSSAS`: a origem do anúncio (📣, logo depois da 1ª mensagem do lead de anúncio, justamente quem a retomada atende), a agenda da franquia (📅),
- * a pausa/reativação da IA e o rodízio. Nota de sistema que não esteja aqui conta como de gente: calar é o lado seguro.
- */
-const PREFIXOS_DE_NOTAS_DO_SISTEMA = [...PREFIXOS_DAS_NOTAS_NOSSAS, '📣', '📅', NOTA_PAUSA, NOTA_REATIVADA, NOTA_RODIZIO];
+const PREFIXOS_DE_NOTAS_DO_SISTEMA = [...PREFIXOS_DAS_NOTAS_NOSSAS, '📣', '📅', '🔔', NOTA_PAUSA, NOTA_REATIVADA, NOTA_RODIZIO];
 
-export function notaDeGenteDepois(mensagens: readonly any[], depoisDeSeg: number, integracao: ReadonlySet<number>): boolean {
+/**
+ * Nota PRIVADA de GENTE depois da mensagem do paciente (a equipe anotou algo, está cuidando): a retomada não responde por cima. Puro.
+ *  - `dono` conhecido (o usuário dono do token da integração, `GET /api/v1/profile`): nota nossa é a de que ele é o remetente, qualquer que seja o prefixo; remetente diferente (ou sem remetente) é gente, qualquer que seja o prefixo.
+ *  - `dono` desconhecido (o perfil falhou): cai na lista de prefixos e nos usuários da integração que já se viram (`integracao`); o que não se reconhece conta como gente (calar é o lado seguro).
+ */
+export function notaDeGenteDepois(mensagens: readonly any[], depoisDeSeg: number, integracao: ReadonlySet<number>, dono: number | null = null): boolean {
   return mensagens.some((m) => {
     if (m?.private !== true || m?.message_type === 2) return false;
     const em = Number(m?.created_at);
     if (!Number.isFinite(em) || em <= depoisDeSeg) return false;
+    const id = Number(m?.sender?.id);
+    if (dono !== null) return id !== dono;
     const texto = typeof m?.content === 'string' ? m.content : '';
     if (PREFIXOS_DE_NOTAS_DO_SISTEMA.some((pre) => texto.startsWith(pre))) return false;
-    const id = Number(m?.sender?.id);
     return !(Number.isInteger(id) && integracao.has(id));
   });
 }
@@ -436,9 +438,19 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
         descartadas.set(descarte, agora + por);
         pular(motivo);
       };
+      // `cartao-no-kommo` com o portão ainda consultando ESTA caixa (outras caixas da unidade é que estão na chave): uma leitura só da caixa já diz `vale`, sem ler a conversa nem as mensagens (1 GET por hora, 0 no Kommo)
+      let leituraPrevia: { caixa: number | null; status: string | null } | null = null;
+      if (c.desfecho === 'cartao-no-kommo' && confereCartaoNoKommo(unit)) {
+        const so = (leituraPrevia = await conta.portas.leituraDaConversa!(c.conversa).catch(() => null));
+        if (so?.caixa && !kommoNaoAtendeCaixa(c.slug, so.caixa)) {
+          r.lidas++;
+          descartar('motivo-ainda-vale');
+          continue;
+        }
+      }
       r.lidas++;
       const lida = await conta.portas.conversa(c.conversa).catch(() => null);
-      const cx = lida ? await conta.portas.leituraDaConversa!(c.conversa).catch(() => null) : null;
+      const cx = lida ? (leituraPrevia ?? (await conta.portas.leituraDaConversa!(c.conversa).catch(() => null))) : null;
       const caixa = cx?.caixa ?? null;
       const mensagens = lida && caixa ? await conta.portas.mensagens(c.conversa).catch(() => null) : null;
       // leitura que falhou: não retoma; só espera um pouco para tentar de novo (uma conversa que falha sempre não pode comer as leituras de todas as varreduras)
@@ -483,7 +495,8 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
         continue;
       }
       // nota privada de GENTE depois da mensagem: a equipe está cuidando, a retomada não responde por cima
-      if (notaDeGenteDepois(mensagens, Math.floor(ultima.em / 1000), new Set([...idsDaIntegracao(mensagens), ...conta.mem.usuariosDaIntegracao]))) {
+      const dono = (await conta.portas.donoDoToken?.().catch(() => null)) ?? null; // guardado pela porta: 1 leitura por processo
+      if (notaDeGenteDepois(mensagens, Math.floor(ultima.em / 1000), new Set([...idsDaIntegracao(mensagens), ...conta.mem.usuariosDaIntegracao]), dono)) {
         descartar('nota-da-equipe');
         continue;
       }

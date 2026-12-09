@@ -9,7 +9,8 @@ import type { Estado } from './automacoes-estado.js';
 import type { ConversaLida } from './chatwoot-porta.js';
 import { ETIQUETA_PAUSA } from './chatwoot-pausa.js';
 import { aplicarConfigs, SEMENTE_PARAUAPEBAS, type ConfigChatwootUnidade } from './chatwoot-unidades.js';
-import { novaMemoriaDaIa, rodarSofia, type PortasDaIa } from './chatwoot-ia.js';
+import { novaMemoriaDaIa, portasReais, rodarSofia, type PortasDaIa } from './chatwoot-ia.js';
+import { criarContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import type { EventoDaSofia } from './sofia-avaliacoes.js';
 import {
   candidatasDoRegistro,
@@ -832,4 +833,92 @@ test('nota PRIVADA de gente depois da mensagem do paciente: a equipe está cuida
   assert.equal((await varrerRetomada(antes.deps)).retomadas, 1);
   assert.equal(notaDeGenteDepois([{ private: false, created_at: depois + 5 }], depois - 5, new Set()), false, 'pública não é nota');
   assert.equal(notaDeGenteDepois([{ private: true, message_type: 2, content: 'x', created_at: depois + 5 }], depois - 5, new Set()), false, 'atividade do sistema não é gente');
+});
+
+// ── a nota 🔔 do «demora» e o dono do token ─────────────────────────────────────────────────────────
+
+/** o formato real da nota do «demora» (nome fictício) */
+const NOTA_DEMORA = '🔔 [@Fulana] ⏰ Paciente Inventado está esperando resposta há 10 min';
+const DEPOIS = Math.floor((AGORA - 10 * HORA) / 1000);
+const nota = (content: string, remetente: number | null) => ({ id: 700 + (remetente ?? 0), message_type: 1, private: true, content, ...(remetente === null ? {} : { sender: { id: remetente, type: 'user' } }), created_at: DEPOIS });
+/** os 3 desfechos que NÃO deixam nota própria (a Sofia não escreve nada quando cala por eles): é só a nota do demora que está na conversa */
+const SEM_NOTA_PROPRIA = [
+  { nome: 'teto', eventos: [ev('decisao', 'teto', 15 * HORA)], mensagens: (n: any[]) => [pac(501, 16 * HORA), ...n.map((x) => ({ ...x, created_at: Math.floor((AGORA - 15.5 * HORA) / 1000) }))] },
+  { nome: 'kommo-indisponivel', eventos: [ev('decisao', 'kommo-indisponivel', 11 * HORA - MIN)], mensagens: (n: any[]) => [pac(501, 11 * HORA), ...n] },
+  { nome: 'sem-texto', eventos: [ev('decisao', 'sem-texto', 11 * HORA - MIN)], mensagens: (n: any[]) => [pac(501, 11 * HORA), ...n] },
+];
+
+test('nota 🔔 do «demora» (formato real) depois da mensagem: NÃO é gente — teto, kommo-indisponivel e sem-texto retomam; nota de gente continua barrando (com o dono do token e sem ele)', async () => {
+  for (const d of SEM_NOTA_PROPRIA) {
+    for (const modo of ['sem /profile (prefixos)', 'dono do token = 3'] as const) {
+      const rodar = async (notas: any[], quem: 'x') => {
+        esquecerDescartes();
+        const w = mundo({ eventos: [...d.eventos], mensagens: d.mensagens(notas) });
+        if (modo === 'dono do token = 3') w.portas.donoDoToken = async () => 3;
+        return { r: await varrerRetomada(w.deps), w, quem };
+      };
+      const sem = await rodar([], 'x');
+      assert.equal(sem.r.retomadas, 1, `${d.nome} ${modo}: sem nota`);
+      const demora = await rodar([nota(NOTA_DEMORA, 3)], 'x');
+      assert.equal(demora.r.retomadas, 1, `${d.nome} ${modo}: com a nota do demora (${JSON.stringify(demora.r.puladas)})`);
+      const gente = await rodar([nota('liguei para ela, aguardando retorno', 9)], 'x');
+      assert.equal(gente.r.retomadas, 0, `${d.nome} ${modo}: com nota de gente`);
+      assert.equal(gente.r.puladas['nota-da-equipe'], 1);
+    }
+  }
+});
+
+test('dono do token conhecido: a nota é nossa pelo REMETENTE (qualquer prefixo) e de gente quando o remetente é outro (mesmo com prefixo de sistema); sem o dono, o que não se reconhece é gente', () => {
+  const dep = DEPOIS - 5;
+  const nossos = new Set<number>();
+  assert.equal(notaDeGenteDepois([nota('texto qualquer sem prefixo', 3)], dep, nossos, 3), false, 'prefixo desconhecido, mas é o dono do token');
+  assert.equal(notaDeGenteDepois([nota(NOTA_DEMORA, 9)], dep, nossos, 3), true, 'gente imitando o prefixo');
+  assert.equal(notaDeGenteDepois([nota('📅 Agenda da franquia: combinei com ela', 9)], dep, nossos, 3), true, '📅 escrito por gente');
+  assert.equal(notaDeGenteDepois([nota('📣 Veio do anúncio «X»', 9)], dep, nossos, 3), true, '📣 escrito por gente');
+  assert.equal(notaDeGenteDepois([nota('📣 Veio do anúncio «X»', null)], dep, nossos, 3), true, 'sem remetente = não é o dono: calar');
+  // o /profile falhou: cai nos prefixos
+  assert.equal(notaDeGenteDepois([nota(NOTA_DEMORA, 3)], dep, nossos, null), false);
+  assert.equal(notaDeGenteDepois([nota('texto sem prefixo', 3)], dep, nossos, null), true, 'na dúvida, cala');
+});
+
+test('o dono do token vem do /profile, é lido UMA vez por processo e guardado; falha não fica guardada para sempre', async () => {
+  let chamadas = 0;
+  let resposta: { ok: boolean; id?: number } = { ok: true, id: 42 };
+  let relogio = AGORA;
+  const fetchFalso = (async (url: string) => {
+    chamadas++;
+    assert.match(String(url), /\/api\/v1\/profile$/);
+    return { ok: resposta.ok, json: async () => ({ id: resposta.id }) };
+  }) as unknown as typeof fetch;
+  const ctx = criarContextoChatwoot({ url: 'https://chatwoot.exemplo.invalid', conta: 1, token: 'token-inventado' }, { fetch: fetchFalso, agora: () => relogio });
+  const portas = portasReais(ctx, { tokenRobo: null });
+  assert.equal(await portas.donoDoToken!(), 42);
+  assert.equal(await portas.donoDoToken!(), 42);
+  assert.equal(chamadas, 1, 'lido uma vez');
+  // falha: devolve null, não repete a cada chamada, tenta de novo daqui a 5 min
+  const ctx2 = criarContextoChatwoot({ url: 'https://chatwoot.exemplo.invalid', conta: 1, token: 'token-inventado' }, { fetch: fetchFalso, agora: () => relogio });
+  const p2 = portasReais(ctx2, { tokenRobo: null });
+  chamadas = 0;
+  resposta = { ok: false };
+  assert.equal(await p2.donoDoToken!(), null);
+  assert.equal(await p2.donoDoToken!(), null);
+  assert.equal(chamadas, 1);
+  relogio += 6 * MIN;
+  resposta = { ok: true, id: 7 };
+  assert.equal(await p2.donoDoToken!(), 7);
+  assert.equal(chamadas, 2);
+});
+
+// ── caixa por caixa: a leitura barata ─────────────────────────────────────────────────────────────────
+
+test('cartao-no-kommo com OUTRA caixa da unidade na chave (Parauapebas hoje: a 10 na chave, a 3 presa): 1 GET por hora (só a caixa), 0 no Kommo; a conversa e as mensagens nem são lidas', async () => {
+  const w = mundo({ kommoAtende: true, caixa: 3, caixasDaUnidade: [3, 10], cartao: { leadId: 77 } });
+  process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS = `${SLUG}:10`;
+  const T0 = AGORA - 11 * HORA;
+  for (w.rel.t = T0 + 20 * MIN; w.rel.t < T0 + 2 * HORA; w.rel.t += 5 * MIN) assert.equal((await varrerRetomada(w.deps)).retomadas, 0);
+  assert.deepEqual([w.leituras.caixa, w.leituras.conversa, w.leituras.mensagens, w.kommo.consultas, w.marcas.length], [2, 0, 0, 0, 0], '1 leitura da caixa por hora (2 horas medidas), nada mais');
+  // a caixa 3 entra na chave: lê tudo, responde
+  process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS = `${SLUG}:10,${SLUG}:3`;
+  w.rel.t = T0 + 3 * HORA;
+  assert.equal((await varrerRetomada(w.deps)).retomadas, 1);
 });

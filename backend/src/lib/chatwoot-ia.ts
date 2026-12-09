@@ -254,6 +254,8 @@ export interface PortasDaIa {
   conversa(conversa: number): Promise<ConversaLida | null>;
   /** a caixa (inbox) e o status (`open`, `pending`, `resolved`, `snoozed`) da conversa, numa leitura só; null = o Chatwoot não disse. Só a retomada (chatwoot-sofia-retomada.ts) pergunta; opcional: os testes que não tratam disso não precisam. */
   leituraDaConversa?(conversa: number): Promise<{ caixa: number | null; status: string | null } | null>;
+  /** o id do usuário dono do token desta conta (`GET /api/v1/profile`), lido uma vez por processo e guardado; null = não deu para saber. Só a retomada (chatwoot-sofia-retomada.ts) pergunta, para separar a nota privada da integração da nota de gente. */
+  donoDoToken?(): Promise<number | null>;
   /** cartão ativo no Kommo da unidade para este telefone; null = nenhum (ou unidade sem Kommo); LANÇA se não deu para conferir */
   cartaoNoKommo(unit: Unit, telefone: string): Promise<{ leadId: number } | null>;
   /**
@@ -391,6 +393,30 @@ export function estadoDoAlertaNaCaixa(caixa: number, slug: string, estadoDaUnida
   return caixa === 0 || automacaoNaCaixa(caixa, 'chatwoot-sofia-parou') ? estadoDaUnidade(slug) : 'desligado';
 }
 
+/** conta → o dono do token já lido (um por processo); falha não fica guardada para sempre: tenta de novo daqui a 5 min */
+const donosDoToken = new WeakMap<ContextoChatwoot, { id: number | null; em: number }>();
+const REPETE_O_PERFIL_MS = 5 * 60_000;
+async function donoDoTokenDaConta(ctx: ContextoChatwoot): Promise<number | null> {
+  const guardado = donosDoToken.get(ctx);
+  if (guardado && (guardado.id !== null || ctx.agora() - guardado.em < REPETE_O_PERFIL_MS)) return guardado.id;
+  let id: number | null = null;
+  try {
+    const conta = ctx.conta;
+    if (conta) {
+      // molde de `crm-demora-worker.ts` (`conector`): o perfil fica fora do caminho da conta
+      const r = await ctx.fetch(`${conta.url.replace(/\/+$/, '')}/api/v1/profile`, { headers: { api_access_token: conta.token, Accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
+      if (r.ok) {
+        const n = Number(((await r.json().catch(() => null)) as { id?: unknown } | null)?.id);
+        id = Number.isInteger(n) && n > 0 ? n : null;
+      }
+    }
+  } catch (err) {
+    logger.warn({ err: String(err) }, `${ID_IA}: não consegui ler o perfil do dono do token`);
+  }
+  donosDoToken.set(ctx, { id, em: ctx.agora() });
+  return id;
+}
+
 export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string | null } = {}): PortasDaIa {
   const chat: PortaDoChatwoot = portaDoChatwoot(ctx);
   // Sofia como ROBÔ do Chatwoot (chatwoot-sofia-bot.ts): só com CHATWOOT_SOFIA_COMO_BOT=1 + CHATWOOT_SOFIA_BOT_TOKEN; senão, null
@@ -526,6 +552,7 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       const caixa = Number(raw.inbox_id);
       return { caixa: Number.isInteger(caixa) && caixa > 0 ? caixa : null, status: typeof raw.status === 'string' ? raw.status : null };
     },
+    donoDoToken: () => donoDoTokenDaConta(ctx),
     cartaoNoKommo: (unit, telefone) => cartaoNoKommoDaIa(unit, telefone),
     tratamentoNaFranquia: (unit, telefone, estrito) => perguntarTratamentoNaFranquia(unit, telefone, {}, estrito),
     sofia: (unit, falas, pedido) => rodarSofiaDoChatwoot({ unit, falas, ...pedido, chat }, { rodarTeste: rodarTesteDaSofia }),

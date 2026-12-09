@@ -42,7 +42,7 @@ export const MOTIVOS: Readonly<Record<string, string>> = {
   grupo: 'grupo de WhatsApp',
   'esperando-humano': 'conversa já passada para a equipe',
   'em-tratamento': 'paciente em tratamento',
-  gravou: 'ela já tinha gravado algo (agenda, cadastro ou Pix) antes de ficar sem texto',
+  gravou: 'ela já tinha gravado algo (agenda, cadastro ou Pix) antes de a rodada falhar ou ficar sem texto',
 };
 
 export interface ItemDoRegistro {
