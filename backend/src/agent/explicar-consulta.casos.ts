@@ -228,6 +228,10 @@ export const ACEITE: CasoDeAceite[] = [
   ['Tenho quarta-feira, 04/11, às 09h livre. Seu CPF termina em 00, confirmo?', 'sim', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. Você não tem convênio, certo? Posso confirmar?', 'sim', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. Seu nome completo é esse, posso confirmar?', 'pode', false],
+  // 9ª rodada (sênior): objeto de marcação só vale no FIM da pergunta (senão «confirmar a consulta» + outro assunto virava aceite)
+  ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar a consulta depois que você me passar o convênio?', 'sim', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Para confirmar a consulta, você tem convênio?', 'sim', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Antes de confirmar a marcação: a dor é na lombar?', 'sim', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. Confirmo pra você?', 'pode', true],
   ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar o agendamento?', 'sim', true],
   ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar esse horário?', 'pode', true],
