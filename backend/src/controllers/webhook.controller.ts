@@ -29,7 +29,8 @@ import { recusaDoFunilTratamento } from '../lib/guarda-funil-tratamento.js';
 import { entraPelaMeta } from '../lib/canal-de-entrada.js';
 import { guardarRespostaSegurada, idDaUltimaResposta, marcarNaoEntregue } from '../agent/entrega-falha.js';
 import { tratarMensagemNaoRenderizada } from '../lib/mensagem-nao-renderizada.js';
-import { detectarVazamento, explicarVazamento } from '../services/vazamento.js';
+import { explicarVazamento } from '../services/vazamento.js';
+import { verificarSaida } from '../lib/verificar-saida.js';
 import { detectarInjecao, explicarInjecao, avisoDeInjecao } from '../services/injecao.js';
 import { mascararPii } from '../lib/pii.js';
 import { checkBusinessHours } from '../agent/prompt-composer.js';
@@ -62,6 +63,7 @@ import { addMessage, upsertConversation } from '../services/conversations.servic
 import { enviarPixDoSinal } from '../lib/pix-do-sinal-envio.js';
 import { judgeConversation } from '../services/conversation-judge.service.js';
 import { claimMessageId, TTL_REENTREGA_KOMMO_MS } from '../lib/dedup-cache.js';
+import { motivoDoKommo, portaoDeEntrada } from '../lib/webhook-entrada.js';
 import { rememberIncomingAudio } from '../lib/pending-audio.js';
 import { devolverReplyGap, enforceReplyGap } from '../lib/reply-gate.js';
 import { trackPendingReply, confirmDelivery } from '../lib/stale-reply-monitor.js';
@@ -584,6 +586,9 @@ export async function handleKommoWebhook(req: Request, res: Response): Promise<v
     res.status(404).json({ ok: false, error: 'unit_not_found' });
     return;
   }
+
+  // Prova de origem (segredo na URL + conta do Kommo + entrada manual só com chave de serviço) e limite de taxa. Chave por unidade, nasce desligada: webhook-entrada.ts
+  if (!(await portaoDeEntrada(req, res, unit, 'kommo', motivoDoKommo(req, unit, 'kommo')))) return;
 
   const parsed = webhookSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -2150,7 +2155,7 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     // ferramenta escrita como texto. Nesses casos é melhor o paciente ficar sem
     // resposta neste turno (ele reescreve, e a IA responde de novo) do que
     // receber lixo — que quebra a confiança na hora e não tem desfazer.
-    const vazamento = reply ? detectarVazamento(reply) : null;
+    const vazamento = reply ? verificarSaida(reply).vazamento : null;
     if (vazamento) {
       logger.error(
         { traceId, leadId, unit: unit.slug, tipo: vazamento.tipo, trecho: vazamento.trecho, reply: mascararPii(reply) },
