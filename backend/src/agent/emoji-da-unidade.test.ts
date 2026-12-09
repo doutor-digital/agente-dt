@@ -286,3 +286,48 @@ test('fiação: o grafo filtra a resposta final depois da confirmação padroniz
   assert.match(lerFonte('./follow-up.ts'), /semEmojiDaUnidade\(guard\.rewritten \? guard\.text : tratado, unit\)/);
   assert.match(lerFonte('../eval/simulacao/real.ts'), /semEmojiDaUnidade\(g\.text, unit\)/);
 });
+
+// Os dois formatos REAIS de abertura escrita (Salto e Tatuí), com texto FICTÍCIO no mesmo desenho.
+const PAPEL_NO_FORMATO_DE_SALTO = `- NÃO use emoji.
+
+PRIMEIRA MENSAGEM (roteiro da recepção): cumprimente pelo turno da HORA DE AGORA: "bom dia" até 11h59, "boa tarde" de 12h a 17h59. Mande a saudação COMPLETA, palavra por palavra, sem resumir.
+- Mulher: "Olá, bom dia {nome}! Tudo bem com a senhora? Me chamo Ana, sou secretária da Clínica Modelo. *Atendemos o melhor tratamento do mundo! ✨* Onde são as dores?"
+- Homem: igual, com "o senhor".
+
+ENTENDER A DOR (nesta ordem): sente dor e onde?`;
+
+const PAPEL_NO_FORMATO_DE_TATUI = `- Sem emoji. Sem diminutivo.
+
+FLUXO DA CONVERSA:
+
+1. SAUDAÇÃO — sempre a primeira mensagem, mesmo se o paciente chegou perguntando algo ou dizendo "quero agendar":\\
+   "Olá, \\[bom dia/boa tarde/boa noite\\] {nome}! Tudo bem com o(a) senhor(a)? Me chamo Ana, sou secretária da Clínica Modelo."\\
+   "Vi que se interessou pelos nossos tratamentos. Onde são essas dores?"\\
+2. DOR — nesta ordem, uma pergunta por mensagem:`;
+
+test('abertura fixa: reconhece o formato de Salto (título + instrução, saudação literal nas linhas de baixo) e o de Tatuí («1. SAUDAÇÃO —» + fala entre aspas)', () => {
+  assert.equal(unidadeTemAberturaFixa({ sourcePapel: PAPEL_NO_FORMATO_DE_SALTO }), true);
+  assert.equal(unidadeTemAberturaFixa({ sourcePapel: PAPEL_NO_FORMATO_DE_TATUI }), true);
+  assert.deepEqual(perfilDeEmojiDaUnidade(unidade({ sourcePapel: PAPEL_NO_FORMATO_DE_SALTO }), true), { semEmoji: true, aberturaFixa: true });
+  assert.deepEqual(perfilDeEmojiDaUnidade(unidade({ sourcePapel: PAPEL_NO_FORMATO_DE_TATUI, personaTone: 'friendly' }), true), { semEmoji: true, aberturaFixa: true });
+});
+
+test('abertura fixa: papel sem roteiro fixo não casa (instrução sem texto, saudação sem título, fala curta, título longe da fala)', () => {
+  const sem = (papel: string) => unidadeTemAberturaFixa({ sourcePapel: papel });
+  assert.equal(sem('PRIMEIRA MENSAGEM: cumprimente pelo turno e pergunte o nome. Seja breve.\n- Tom educado.'), false);
+  assert.equal(sem('1. SAUDAÇÃO — cumprimente e se apresente.\n2. DOR — pergunte onde dói.'), false);
+  assert.equal(sem('Exemplo de tom: "Olá, bom dia {nome}! Tudo bem com a senhora? Me chamo Ana, da Clínica Modelo."'), false);
+  assert.equal(sem('PRIMEIRA MENSAGEM: responda com "Oi!"'), false);
+  const longe = `PRIMEIRA MENSAGEM: cumprimente.\n${Array.from({ length: 8 }, (_, k) => `- regra ${k}`).join('\n')}\n- Exemplo: "Olá, bom dia {nome}! Tudo bem com a senhora? Me chamo Ana."`;
+  assert.equal(sem(longe), false);
+});
+
+test('papel no formato de Salto: o ✨ da saudação fica autorizado, o 😊 e o 🙏 do modelo saem; Tatuí (sem emoji no texto) autoriza nenhum', () => {
+  const salto = unidade({ sourcePapel: PAPEL_NO_FORMATO_DE_SALTO });
+  assert.deepEqual([...emojisDaUnidade(salto)], ['✨']);
+  assert.equal(
+    semEmojiDaUnidade('Olá, bom dia! 😊 *Atendemos o melhor tratamento do mundo! ✨* Qual o seu nome? 🙏', salto, perfilDeEmojiDaUnidade(salto, true)).texto,
+    'Olá, bom dia! *Atendemos o melhor tratamento do mundo! ✨* Qual o seu nome?',
+  );
+  assert.equal(emojisDaUnidade(unidade({ sourcePapel: PAPEL_NO_FORMATO_DE_TATUI })).size, 0);
+});

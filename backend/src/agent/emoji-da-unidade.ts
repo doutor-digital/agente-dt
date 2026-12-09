@@ -96,23 +96,34 @@ export function unidadeProibeEmoji(u: UnidadeParaEmoji): boolean {
   return u.personaTone === 'formal' && semPaleta && !regras.some((t) => PEDE_EMOJI.test(semAcento(t)));
 }
 
-/** Um bloco «PRIMEIRA MENSAGEM» no começo de uma linha do papel. */
-const TITULO_DA_ABERTURA = /^[\s>#*\-•\d.):]*primeira\s+mensagem\b([^\n]*)/gm;
+/** A linha que ABRE o bloco da abertura: o título «PRIMEIRA MENSAGEM…» ou o passo «1. SAUDAÇÃO — …» (com ou sem numeração, marcador ou negrito). */
+const LINHA_DA_ABERTURA = /^[\s>#*_\-•\d.):]*(primeira\s+mensagem|saudacao)\b(.*)$/;
 /** O texto da abertura COMEÇA por uma saudação (entre aspas ou não): «Olá, bom dia! …». «Cumprimente com bom dia…» é instrução, não texto para copiar. */
-const COMECA_COM_SAUDACAO = /^[\s"“”'«»>*_\-•\d.)]*(?:ola|oi|oie|bom\s+dia|boa\s+tarde|boa\s+noite|bem[- ]vind[oa])\b/;
+const COMECA_COM_SAUDACAO = /^[\s"“”'«»>*_\-•\d.)\\]*(?:ola|oi|oie|bom\s+dia|boa\s+tarde|boa\s+noite|bem[- ]vind[oa])\b/;
+/** Uma fala LITERAL entre aspas que começa por saudação e é um texto de verdade (25+ caracteres), não «Oi!»: «- Mulher: "Olá, bom dia {nome}! Tudo bem com a senhora? …"». */
+const SAUDACAO_ENTRE_ASPAS = /["“«]\s*\\?\[?\s*(?:ola|oi|oie|bom\s+dia|boa\s+tarde|boa\s+noite|bem[- ]vind[oa])\b[^"”»\n]{25,}/;
+/** Quantas linhas depois do título a saudação literal pode demorar (a linha do título costuma trazer só a instrução: «cumprimente pelo turno…»). */
+const LINHAS_ATE_A_SAUDACAO = 6;
 
 /**
- * A abertura está ESCRITA no papel: um título «PRIMEIRA MENSAGEM» seguido (no resto da linha, depois dos «:» ou do parêntese, ou na linha de texto seguinte) de um texto que começa
- * por uma saudação. Só o título, ou «Primeira mensagem: pergunte o nome» / «cumprimente com bom dia…», é regra de comportamento, não texto para copiar: não conta.
+ * A abertura está ESCRITA no papel: um título «PRIMEIRA MENSAGEM» (ou o passo «1. SAUDAÇÃO») cujo texto, no resto da linha ou nas próximas linhas, traz a saudação
+ * LITERAL: entre aspas e começando por saudação («"Olá, bom dia {nome}! Tudo bem…"»), ou o texto que começa direto por ela («Primeira mensagem: Olá, bom dia!»).
+ * Só o título, ou «Primeira mensagem: cumprimente com bom dia e peça o nome» sem um texto para copiar, é regra de comportamento: não conta.
+ * Os dois formatos reais (Salto: título + instrução + «- Mulher: "Olá, bom dia…"»; Tatuí: «1. SAUDAÇÃO — …» + «"Olá, [bom dia/…] {nome}! …"») entram.
  */
 export function unidadeTemAberturaFixa(u: UnidadeParaEmoji): boolean {
   for (const t of [u.sourcePapel, u.systemPrompt]) {
     if (!t) continue;
-    const texto = semAcento(t);
-    for (const m of texto.matchAll(TITULO_DA_ABERTURA)) {
-      const resto = m[1].replace(/\([^)\n]*\)/g, ' ').replace(/^[\s:–—-]+/, '');
-      const candidato = resto.trim() !== '' ? resto : (texto.slice((m.index ?? 0) + m[0].length).split('\n').find((l) => l.trim() !== '') ?? '');
-      if (COMECA_COM_SAUDACAO.test(candidato)) return true;
+    const linhas = semAcento(t).split(/\r?\n/);
+    for (let i = 0; i < linhas.length; i++) {
+      const m = LINHA_DA_ABERTURA.exec(linhas[i]);
+      if (!m) continue;
+      const resto = m[2].replace(/\([^)\n]*\)/g, ' ').replace(/^[\s:–—-]+/, '');
+      if (COMECA_COM_SAUDACAO.test(resto)) return true;
+      const janela = [linhas[i], ...linhas.slice(i + 1).filter((l) => l.trim() !== '').slice(0, LINHAS_ATE_A_SAUDACAO)];
+      if (janela.some((l) => SAUDACAO_ENTRE_ASPAS.test(l))) return true;
+      // título sem nada no resto da linha e texto da abertura na linha seguinte, sem aspas
+      if (resto.trim() === '' && COMECA_COM_SAUDACAO.test(linhas.slice(i + 1).find((l) => l.trim() !== '') ?? '')) return true;
     }
   }
   return false;
