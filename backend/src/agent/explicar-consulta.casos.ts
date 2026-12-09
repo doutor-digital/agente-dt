@@ -232,6 +232,13 @@ export const ACEITE: CasoDeAceite[] = [
   ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar a consulta depois que você me passar o convênio?', 'sim', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. Para confirmar a consulta, você tem convênio?', 'sim', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. Antes de confirmar a marcação: a dor é na lombar?', 'sim', false],
+  // 10ª rodada (sênior): a pergunta INTEIRA tem de ser só «[posso] confirmar <objeto>?» (âncora no começo e no fim)
+  ['Tenho quarta-feira, 04/11, às 09h livre. Você tem convênio para eu confirmar a consulta?', 'sim', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Seu nome completo é esse mesmo, para eu confirmar a marcação?', 'sim', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. A dor é na lombar mesmo, posso confirmar a consulta?', 'sim', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Você vem com acompanhante, aí eu confirmo pra você?', 'sim', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Confirmo a marcação?', 'pode', true],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Então, posso confirmar a consulta?', 'sim', true],
   ['Tenho quarta-feira, 04/11, às 09h livre. Confirmo pra você?', 'pode', true],
   ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar o agendamento?', 'sim', true],
   ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar esse horário?', 'pode', true],
