@@ -7,7 +7,7 @@
  *    chamada a consultar_horarios/agendar_consulta; o horário nem existia mais quando a comercial olhou.
  *  - resgate, lead 27957957 (Giovanni): "Deixo reservado pra sexta, 09/10" — foi para EM ESPERA sem
  *    consulta nenhuma. O paciente acha que está marcado; a clínica não sabe que ele vem.
- *  - resgate, lead 27774111 (Sergio): "Sua consulta está reservada pra quarta-feira, 07/10, às 10h" —
+ *  - resgate, lead 27774111: "Sua consulta está reservada pra quarta-feira, 07/10, às 10h" —
  *    a equipe marcou à mão às 11h, e só descobriu porque leu a conversa.
  *
  * Este arquivo é PURO (sem banco, sem Kommo; só lê a constante `ETAPA` de `franquia-move.ts`): o detector de frases e a decisão de avisar. Quem lê o

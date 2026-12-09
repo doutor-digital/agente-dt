@@ -20,7 +20,7 @@ export interface EstadoEtapaLead {
   /**
    * Preenchido quando o sinal NÃO veio deste cartão, e sim de outro cartão do
    * mesmo telefone. O cartão da conversa pode ser novo e vazio só porque o
-   * telefone está gravado em dois formatos — caso Wilson, 15/09/2026.
+   * telefone está gravado em dois formatos — caso real, 15/09/2026.
    */
   duplicidade?: Duplicidade | null;
   /**
@@ -234,7 +234,7 @@ export async function estadoEtapaDoLead(
     // O cartão desta conversa pode ser novo e vazio só porque o telefone está
     // gravado em dois formatos — e aí ele não tem sinal nenhum para dar. Antes de
     // desistir, pergunta pelo TELEFONE: outro cartão do mesmo número pode dizer
-    // que a pessoa já é paciente. Caso Wilson, 15/09/2026.
+    // que a pessoa já é paciente. Caso real, 15/09/2026.
     if (!valor?.jaAgendadoOuPaciente && telefone) {
       const dup = await duplicidadePorTelefone(unit, leadId, telefone);
       if (dup) {

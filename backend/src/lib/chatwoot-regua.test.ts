@@ -756,7 +756,7 @@ test('ehArquivo: historico parado com consulta de hoje em diante OU dos últimos
   assert.equal(ehArquivo(h({ data_consulta: 'lixo', situacao_consulta: 'Agendado' }), agora), true);
   // sem a etiqueta não era arquivo; com atividade nova continua não sendo
   assert.equal(ehArquivo({ labels: [], last_activity_at: antes, custom_attributes: {} }, agora), false);
-  assert.equal(arquivoComEtapa({ ...h({ data_consulta: '2026-11-16', situacao_consulta: 'Agendado', etapa: 'Agendado' }) }), false, 'vivo não é arquivo (nem «com etapa»)');
+  assert.equal(arquivoComEtapa({ ...h({ data_consulta: '2026-11-16', situacao_consulta: 'Agendado', etapa: 'Agendado' }) }, agora), false, 'vivo não é arquivo (nem «com etapa»)');
 });
 
 test('historico com consulta de pé: lembretes de horário saem; o que a conversa já mostra é inicial e NÃO dispara regra de «entrou em etapa»', () => {

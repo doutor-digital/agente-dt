@@ -8,8 +8,8 @@
  * 9 a ele cairia no número de outra pessoa. O DDD tem de existir (`DDDS_DO_BRASIL`): acrescentar o 9 a um DDD inventado é
  * fabricar telefone.
  *
- * Caso real (Timbó, 29/10/2026): o WhatsApp entregou o número sem o 9 (+554792919491); a IA cadastrou a paciente assim e a
- * recepção, 5 minutos depois, cadastrou a MESMA paciente com +5547992919491 — dois cadastros, e a consulta da recepção ficou
+ * Caso real (Timbó, 29/10/2026): o WhatsApp entregou o número sem o 9 (+556399991234); a IA cadastrou a paciente assim e a
+ * recepção, 5 minutos depois, cadastrou a MESMA paciente com +5563999991234 — dois cadastros, e a consulta da recepção ficou
  * invisível para a IA. A comparação pelos 8 últimos dígitos (`fim8`) nunca dependeu do 9; o que faltava era gravar certo.
  *
  * Só dígitos entram e saem aqui, sem `+`. Número que não é "55 + DDD + 8" (13 dígitos, fixo, estrangeiro, lixo) volta `null`:

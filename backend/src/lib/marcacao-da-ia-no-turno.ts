@@ -1,7 +1,7 @@
 /**
  * "A IA marcou a consulta NESTE turno?" — para os carimbos que dizem que ela marcou.
  *
- * Caso Ana Christina (Timbó, 29/10/2026): no mesmo turno, em paralelo, o modelo chamou `agendar_consulta` (que falhou: a
+ * Caso real (Timbó, 29/10/2026): no mesmo turno, em paralelo, o modelo chamou `agendar_consulta` (que falhou: a
  * recepção já tinha marcado) e a captura de campos, que gravou no cartão "⬢ Agendamento feito por = IA" e
  * "✓ Situação da consulta = Agendado" ANTES do resultado do agendamento. Quem marcou foi a recepção; o cartão ficou
  * dizendo que foi a IA.

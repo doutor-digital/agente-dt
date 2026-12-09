@@ -9,7 +9,7 @@ const s = (utc: string, idStatus: number) => ({
   idStatus,
 });
 
-// A agenda real do Fabio Sousa Santos (Imperatriz) no dia do incidente.
+// A agenda real de um paciente (Imperatriz) no dia do incidente.
 const FABIO = [
   s('2026-08-29T12:00:00.000Z', 42),
   s('2026-09-15T15:00:00.000Z', 42),
