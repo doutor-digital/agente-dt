@@ -117,6 +117,29 @@ test('citação da fala do paciente e agradecimento ao cumprimento: nada muda, o
   }
 });
 
+test('verbo de fala seguido de pontuação («disse: bom dia», «falou, boa noite») também é citação, não saudação', () => {
+  const casos: Array<[string, number]> = [
+    ['Você disse: bom dia, né?', 15],
+    ['Ele falou, boa noite!', 15],
+    ['Ela escreveu; boa tarde e sumiu.', 21],
+    ['Você me respondeu - bom dia - ontem.', 15],
+    ['Ele disse bom dia', 15], // o caso com espaço segue igual
+  ];
+  for (const [texto, hora] of casos) {
+    const r = corrigirSaudacaoPelaHora(texto, h(hora, 10));
+    assert.equal(r.texto, texto, texto);
+    assert.equal(r.decisao?.trocou, false, texto);
+    assert.equal(r.decisao?.motivo, 'citacao', texto);
+  }
+});
+
+test('LIMITE DECLARADO: «pelo/pela» só vale colado no cumprimento; «Obrigada pelo seu bom dia» ainda é trocada («pelo seu boa tarde»)', () => {
+  // Trava a saída ATUAL de propósito, para ninguém achar que isto é garantido. Está no corpo do PR e no texto da tela; o degrau seguinte é decidido antes de ligar.
+  const r = corrigirSaudacaoPelaHora('Obrigada pelo seu bom dia', h(15, 10));
+  assert.equal(r.texto, 'Obrigada pelo seu boa tarde');
+  assert.equal(r.decisao?.trocou, true);
+});
+
 test('«pela clínica» antes do cumprimento NÃO é agradecimento: a saudação é trocada; «pelo» colado nele continua sendo citação', () => {
   const r = corrigirSaudacaoPelaHora('Oi, Maria! Aqui é a Sofia pela clínica, bom dia!', h(15));
   assert.equal(r.texto, 'Oi, Maria! Aqui é a Sofia pela clínica, boa tarde!');

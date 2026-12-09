@@ -16,7 +16,9 @@ import { acharCumprimentoForaDeHora, cumprimentoQueServeAHora, saudacoesDoTexto,
  *  - despedida e desejo («tenha um bom dia», «uma boa noite») o detector já não conta: nunca são trocados.
  * Fora disso nada muda e o motivo fica registrado (em seco).
  *
- * LIMITE CONHECIDO: o detector considera saudação o cumprimento até 40 caracteres do começo da linha. Uma frase curta que NÃO é saudação e traz «bom dia» nesse
+ * LIMITE DECLARADO 1: «pelo/pela» só é reconhecido COLADO no cumprimento. «Obrigada pelo seu bom dia» NÃO é reconhecida e vira «pelo seu boa tarde» (teste «limite declarado»).
+ *
+ * LIMITE CONHECIDO 2: o detector considera saudação o cumprimento até 40 caracteres do começo da linha. Uma frase curta que NÃO é saudação e traz «bom dia» nesse
  * trecho, sem aspas nem verbo de fala («Valeu o bom dia, Maria»), seria trocada. Medido em produção antes de ligar (ver o PR).
  *
  * Atrás da chave `saudacao-pela-hora` (nasce desligada; SECO antes de ligar). Em seco a resposta NÃO muda.
@@ -45,10 +47,10 @@ export interface DecisaoDaSaudacao {
 }
 
 /**
- * Depois destas marcas o cumprimento é citação ou agradecimento, não saudação: aspas em qualquer lugar antes dele, verbo de fala em qualquer lugar antes dele,
+ * Depois destas marcas o cumprimento é citação ou agradecimento, não saudação: aspas em qualquer lugar antes dele, verbo de fala em qualquer lugar antes dele (seguido de espaço ou de pontuação: «disse bom dia», «disse: bom dia», «falou, boa noite»),
  * e «pelo/pela» só COLADO nele («obrigada pelo bom dia»; «Aqui é a Sofia pela clínica, bom dia!» continua sendo saudação).
  */
-const ANTES_DE_CITACAO = /["'“”‘’«»`]|(?:^|\s)(?:disse|disseram|falou|falaram|escreveu|mandou|respondeu)(?:\s|$)|(?:^|\s)(?:pelo|pela)\s*[,:;-]?$/;
+const ANTES_DE_CITACAO = /["'“”‘’«»`]|(?:^|\s)(?:disse|disseram|falou|falaram|escreveu|mandou|respondeu)(?:[\s,:;-]|$)|(?:^|\s)(?:pelo|pela)\s*[,:;-]?$/;
 
 const dois = (n: number) => String(n).padStart(2, '0');
 
