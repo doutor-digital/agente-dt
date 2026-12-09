@@ -167,3 +167,18 @@ test('as duas listas do calendário têm UMA definição (a tela e o worker usam
   assert.equal(estadoDoAmbienteComAplicar('a', '*', 'b'), 'seco');
   assert.equal(estadoDoAmbienteComAplicar('a', 'b', 'a'), 'desligado', 'APLICAR sozinho não liga nada');
 });
+
+test('chaves da Sofia que mexem na fala ou mandam mensagem só ligam depois do «só no papel»', () => {
+  for (const id of ['convenio-nota-parecer', 'frase-repetida', 'chatwoot-sofia-retomada']) {
+    const a = automacaoPorId(id);
+    assert.ok(a, id);
+    assert.equal(a.temSeco, true, id);
+    assert.equal(a.exigeSecoAntes, true, id);
+    assert.equal(a.quandoVazio, 'desligado', id);
+  }
+});
+
+test('toda automação que exige «só no papel» antes tem modo seco (senão ninguém conseguiria ligar)', () => {
+  const semSeco = AUTOMACOES.filter((a) => a.exigeSecoAntes && !a.temSeco).map((a) => a.id);
+  assert.deepEqual(semSeco, []);
+});
