@@ -615,11 +615,18 @@ test('parênteses que só tinham emoji saem inteiros, mesmo em linhas diferentes
   assert.equal(t('Ela disse "Oi 😊".'), 'Ela disse "Oi".');
   assert.equal(t('Ela disse "Oi 😊", e saiu'), 'Ela disse "Oi", e saiu');
   // fechamento seguido de negrito, reticência, travessão ou apóstrofo: fecha igual (a aspa já estava aberta na linha)
-  assert.equal(t('*"Confirmar 😊"* agora'), '*"Confirmar"* agora');
-  assert.equal(t('_"Oi 😊"_ ok'), '_"Oi"_ ok');
-  assert.equal(t('Ele disse "Tudo bem 😊"...'), 'Ele disse "Tudo bem"...');
-  assert.equal(t('Ele disse "Tudo bem 😊"… e saiu'), 'Ele disse "Tudo bem"… e saiu');
-  assert.equal(t('Ela disse "Oi 😊"-'), 'Ela disse "Oi"-');
+  // limite aceito: igual ao #698 (espaço dentro da aspa quando a aspa que fecha é seguida de * _ -)
+  assert.equal(t('*"Confirmar 😊"* agora'), '*"Confirmar "* agora');
+  assert.equal(t('_"Oi 😊"_ ok'), '_"Oi "_ ok');
+  // reticência depois da aspa pode abrir a fala: limite aceito, igual ao #698
+  assert.equal(t('Ele disse "Tudo bem 😊"...'), 'Ele disse "Tudo bem "...');
+  assert.equal(t('Ele disse "Tudo bem 😊"… e saiu'), 'Ele disse "Tudo bem "… e saiu');
+  assert.equal(t('Ele mede 5" de tela 😊"...'), 'Ele mede 5" de tela "...');
+  assert.equal(t('Ela disse "Oi 😊"-'), 'Ela disse "Oi "-'); // limite aceito: igual ao #698
+  // aspa solta ANTES, na mesma linha ou em linha anterior: a contagem não inverte, a aspa colada ao emoji continua ABRINDO (igual ao #698)
+  assert.equal(t('Tem 5" de altura, responda 👉"*SIM*"'), 'Tem 5" de altura, responda "*SIM*"');
+  assert.equal(t('"Linha 1\nlinha 2" e responda 👉"*NÃO*"'), '"Linha 1\nlinha 2" e responda "*NÃO*"');
+  assert.equal(t('Use 5" 😊"#1"'), 'Use 5" "#1"');
   // a aspa «aberta» é por linha: uma aspa solta numa linha anterior não vira fechamento na seguinte
   assert.equal(t('Tem 5" de altura\nResponda 👉"*SIM*"'), 'Tem 5" de altura\nResponda "*SIM*"');
 });

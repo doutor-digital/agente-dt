@@ -174,14 +174,15 @@ const abreAlgo = (texto: string, ini: number): boolean => {
   return a !== undefined && (ABRE.test(a) || (a === '"' && (ini < 2 || /[\s(\[{]/.test(texto[ini - 2]))));
 };
 /**
- * A aspa reta em `texto[i]` FECHA a citação só se (1) já havia uma aspa reta aberta antes DELA NA MESMA LINHA (quantidade ímpar) e (2) o que vem depois não é
- * letra nem número (aí fica como no #698, que mantém o espaço). Aspa sem abertura antes («👉"*SIM*"», «😊"...e foi"», «👉"#1"») ABRE: o espaço antes dela fica.
+ * A aspa reta em `texto[i]` FECHA a citação só se (1) já havia uma aspa reta aberta antes DELA NA MESMA LINHA (quantidade ímpar) e (2) o que vem depois é
+ * fim do texto, espaço ou pontuação que FECHA (`, . ; : ! ? ) ] ” »`, menos reticência); qualquer outra coisa (letra, número, `*`, `_`, `-`, `...`, `…`) fica como no #698, que mantém o espaço. Aspa sem abertura antes («👉"*SIM*"», «😊"...e foi"», «👉"#1"») ABRE: o espaço antes dela fica.
  */
 const fechaAspaReta = (texto: string, i: number): boolean => {
   const linha = texto.slice(texto.lastIndexOf('\n', i - 1) + 1, i);
   if ((linha.match(/"/g) ?? []).length % 2 === 0) return false;
   const prox = texto[i + 1];
-  return prox === undefined || !/[\p{L}\p{N}]/u.test(prox);
+  if (prox === '…' || (prox === '.' && texto[i + 2] === '.')) return false; // reticência pode abrir a fala («5" 😊"...e foi»): fica como no #698
+  return prox === undefined || /[\s,.;:!?)\]”»]/u.test(prox);
 };
 const FECHA_FRASE = /[,.;:!?)…\]”»]/;
 const MARCA_DE_NEGRITO = /[*_~]/;
