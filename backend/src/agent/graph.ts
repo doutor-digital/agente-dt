@@ -175,7 +175,8 @@ import {
 } from './reserva-sem-marcar.js';
 import { ehSemNome, ehTituloPadrao } from '../lib/titulo-padrao.js';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
-import { registrarPausaPropria } from '../lib/pausa-propria.js';
+import { registrarFalhaDaIa, registrarPausaPropria } from '../lib/pausa-propria.js';
+import { handoffCaladoNaUnidade } from '../lib/pausa-equipe.js';
 import { aplicarMigrationsDoCheckpointer } from './checkpointer-setup.js';
 
 let checkpointerInstance: PostgresSaver | null = null;
@@ -526,6 +527,9 @@ async function passarEmFalhaDoModelo(args: {
       textoDeSempre: FALLBACK_INDISPONIVEL,
       textoDaPassagem: textoDoTeto(retornoDaEquipe(unit)),
       pausar: ferramenta && leadId ? async (motivo) => String(await ferramenta.invoke({ leadId: Number(leadId), motivo })) : null,
+      // `handoff-calado` ligada: a frase de passagem não vai ao paciente (a trava de antes de enviar a segura); a marca faz a nota dizer que a IA caiu.
+      handoffCalado: handoffCaladoNaUnidade(unit),
+      registrarFalha: leadId ? () => registrarFalhaDaIa(unit, Number(leadId)) : null,
       // A caixinha de pausa do cartão: se a equipe pausou durante o turno ela já atende, e a frase de passagem não vai por cima.
       equipeJaAtende:
         kommo && leadId && unit.kommoPausedFieldId
