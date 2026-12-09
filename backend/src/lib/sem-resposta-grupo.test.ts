@@ -84,6 +84,7 @@ function cenario(o: { cartoes: Cartao[]; estado?: 'ligado' | 'seco'; env?: Parti
     },
     alertadoEm: async (_u, leadId) => marcas.get(leadId) ?? null,
     marcarAlertado: async (_u, leadId, quando) => void marcas.set(leadId, quando),
+    alertasDaHora: async () => [...marcas.values()].filter((d) => agora.getTime() - d.getTime() < 60 * MIN),
     passagemCaladaJaAvisou: async (_u, leadId) => (o.passagem ?? []).includes(leadId),
     enviar: async (a) => {
       enviados.push({ numero: a.numero, texto: a.texto, url: a.url });
@@ -288,10 +289,48 @@ test('Evolution RECUSOU: sem marca e sem gastar vaga do teto — o minuto seguin
   await c.varrer();
   assert.equal(c.marcas.size, 0);
   c.trocarEnvio('ok');
-  c.avancar(1);
+  c.avancar(6); // a unidade espera 5 min depois de uma recusa
   await c.varrer();
   assert.equal(c.enviados.length, 2);
   assert.ok(c.marcas.has(10));
+});
+
+test('Evolution fora do ar: a PRIMEIRA recusa para a varredura da unidade e a unidade espera 5 min — não são N envios recusados por minuto', async () => {
+  const c = cenario({ cartoes: Array.from({ length: 5 }, (_, i) => ({ leadId: 100 + i, esperaMin: 16 })), envio: 'recusado' });
+  await c.varrer();
+  assert.equal(c.enviados.length, 1, 'parou na primeira recusa');
+  c.avancar(1);
+  await c.varrer();
+  assert.equal(c.enviados.length, 1, 'dentro dos 5 min nem tenta');
+  c.avancar(5);
+  await c.varrer();
+  assert.equal(c.enviados.length, 2, 'passado o recuo, tenta de novo');
+  c.trocarEnvio('ok');
+  c.avancar(6);
+  const r = await c.varrer();
+  assert.equal(r.enviados, 5, 'quando a Evolution volta, todos saem (dentro do teto)' + '');
+});
+
+test('conversa que o Kommo não deixa ler (403 de unidade inteira): não é relida a cada minuto', async () => {
+  const c = cenario({ cartoes: [{ leadId: 10, esperaMin: 20 }] });
+  c.deps.oficiais = async (_u, leadId) => (c.leituras.push(leadId), null);
+  await c.varrer();
+  c.avancar(1);
+  await c.varrer();
+  assert.equal(c.leituras.length, 1);
+  c.avancar(5);
+  await c.varrer();
+  assert.equal(c.leituras.length, 2);
+  assert.equal(c.enviados.length, 0);
+});
+
+test('depois de um REINÍCIO o teto continua valendo: as vagas são refeitas pelas marcas gravadas na última hora', async () => {
+  const c = cenario({ cartoes: [{ leadId: 10, esperaMin: 16 }] });
+  for (let i = 0; i < TETO_POR_HORA; i++) c.marcas.set(900 + i, antes(10)); // 6 alertas da última hora, de outros cartões
+  const r = await c.varrer();
+  assert.equal(r.enviados, 0);
+  assert.equal(r.noTeto, 1);
+  assert.equal(c.marcas.has(10), false);
 });
 
 test('envio SEM RESPOSTA (pode ter saído): grava a marca e não repete', async () => {
@@ -305,24 +344,28 @@ test('envio SEM RESPOSTA (pode ter saído): grava a marca e não repete', async 
 
 // ── o teto ──────────────────────────────────────────────────────────────────────────────────────────
 
-test(`TETO de ${TETO_POR_HORA} por hora e unidade: o excedente não vira enxurrada; um AVISO ÚNICO diz que há mais gente esperando`, async () => {
+test(`TETO de ${TETO_POR_HORA} por hora e unidade: o excedente não vira enxurrada; quem segue esperando sem vaga há 30 min dispara UM aviso único`, async () => {
   const cartoes = Array.from({ length: TETO_POR_HORA + 4 }, (_, i) => ({ leadId: 100 + i, esperaMin: 16 }));
   const c = cenario({ cartoes });
   const r = await c.varrer();
   assert.equal(r.enviados, TETO_POR_HORA);
   assert.equal(r.noTeto, 4);
-  assert.equal(r.avisosDoTeto, 1);
+  assert.equal(r.avisosDoTeto, 0, 'ainda é cedo: uma vaga pode abrir e o alerta normal sai');
+  assert.equal(c.marcas.size, TETO_POR_HORA, 'quem ficou de fora NÃO ganha marca (vai ser reavaliado)');
+  c.avancar(15); // os 4 esperam há 31 min e as vagas de T0 seguem gastas
+  const r2 = await c.varrer();
+  assert.equal(r2.enviados, 0);
+  assert.equal(r2.avisosDoTeto, 1);
   const individuais = c.enviados.filter((e) => /Paciente aguardando resposta/.test(e.texto));
   const avisos = c.enviados.filter((e) => /Vários pacientes/.test(e.texto));
   assert.equal(individuais.length, TETO_POR_HORA);
   assert.equal(avisos.length, 1);
   assert.doesNotMatch(avisos[0].texto, /Maria|detail|\d{3,}/, 'o aviso do teto não leva nome, link nem número de paciente');
-  assert.equal(c.marcas.size, TETO_POR_HORA, 'quem ficou de fora NÃO ganha marca (vai ser reavaliado)');
   // varreduras seguintes na mesma hora: nem novos alertas, nem outro aviso do teto
-  c.avancar(1);
-  const r2 = await c.varrer();
-  assert.equal(r2.enviados, 0);
-  assert.equal(r2.avisosDoTeto, 0);
+  c.avancar(6);
+  const r3 = await c.varrer();
+  assert.equal(r3.enviados, 0);
+  assert.equal(r3.avisosDoTeto, 0);
   assert.equal(c.enviados.length, TETO_POR_HORA + 1);
 });
 
@@ -335,7 +378,7 @@ test('o que passou do teto SAI quando abre vaga, se o paciente segue esperando (
   const r1 = await c.varrer();
   assert.equal(r1.noTeto >= 1, true);
   assert.equal(c.enviados.some((e) => /detail\/200/.test(e.texto)), false);
-  c.avancar(41); // T0+61: as vagas de T0 venceram; o 200 tem 66 min (< 75): sai
+  c.avancar(41); // T0+61: as vagas de T0 venceram e o recuo de 5 min também; o 200 tem 66 min (< 75): sai
   const r2 = await c.varrer();
   assert.ok(r2.enviados >= 1);
   assert.equal(c.enviados.some((e) => /detail\/200/.test(e.texto)), true);
@@ -345,7 +388,7 @@ test('o teto é POR UNIDADE: outra unidade não gasta as vagas desta', async () 
   const c = cenario({ cartoes: Array.from({ length: TETO_POR_HORA }, (_, i) => ({ leadId: 100 + i, esperaMin: 16 })) });
   await c.varrer();
   const outra = { ...unit, id: 'u2', slug: 'outra-clinica' } as unknown as Unit;
-  const deps2 = { ...c.deps, alertadoEm: async () => null, env: { ...ENV, AVISO_CLINICA_AGENDAMENTO_DESTINOS: JSON.stringify({ 'outra-clinica': GRUPO }) } };
+  const deps2 = { ...c.deps, alertadoEm: async () => null, alertasDaHora: async () => [], env: { ...ENV, AVISO_CLINICA_AGENDAMENTO_DESTINOS: JSON.stringify({ 'outra-clinica': GRUPO }) } };
   const r = await verificarUnidadeSemRespostaNoGrupo(outra, 'ligado', deps2);
   assert.equal(r.noTeto, 0);
   assert.equal(r.enviados, TETO_POR_HORA);
@@ -356,9 +399,11 @@ test('«só no papel» também aplica o teto: o excedente vira «mandaria» do a
   const r = await c.varrer();
   assert.equal(r.simulados, TETO_POR_HORA);
   assert.equal(r.noTeto, 3);
+  c.avancar(15);
+  await c.varrer();
   assert.equal(c.enviados.length, 0);
   assert.equal(c.simulacoes.filter((s) => s.s.alvo === 'aviso do teto por hora').length, 1);
-  // virou «ligado»: as vagas são novas
+  // virou «ligado»: as vagas e as conferências são novas
   const l = await c.varrer('ligado');
   assert.equal(l.enviados, TETO_POR_HORA);
 });

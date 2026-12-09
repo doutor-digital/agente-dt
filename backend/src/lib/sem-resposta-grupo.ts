@@ -9,7 +9,7 @@
  *
  * A DETECÇÃO NÃO É COPIADA: usa as mesmas funções do worker antigo — candidatas do banco, conversa oficial do Kommo (a que a Sofia lê), `esperaDoPaciente`
  * (qualquer saída depois da fala do paciente, de equipe, Sofia ou robô, encerra a espera), `soAgradecimento` e `deveAlertar` (parametrizada com 15 min; o padrão
- * de 5 min de quem já usa não muda). Mesmo horário de atendimento (`dentroDoHorario`: dias da agenda, 8h–20h, sem feriado), mesma janela de 60 min (a volta de uma
+ * de 5 min de quem já usa não muda). Mesmo horário de atendimento (`dentroDoHorario`: dias da agenda, 8h–20h, sem feriado), mesma folga de 60 min depois da espera (mensagem de até 75 min; a volta de uma
  * queda não vira rajada). «Pausar IA» NÃO exclui, como no alerta antigo: a pausa tira a Sofia, não põe ninguém para responder — paciente com a IA pausada e
  * sem uma palavra da equipe é justamente o que o grupo precisa ver; quando a equipe responde (qualquer saída) a espera acaba e nada sai.
  *
@@ -18,10 +18,11 @@
  * este não sai (a marca daquele é lida pelo prefixo `aviso-falha-grupo:`; sem aquela chave nunca há marca e nada muda). A leitura é de um lado só: se
  * a passagem calada acontecer DEPOIS dos 15 min (a IA reativada caindo), pode sair um segundo toque — é um paciente que segue sem resposta.
  *
- * TETO POR UNIDADE (`TETO_POR_HORA`, 6): no máximo 6 alertas por hora e unidade. O que passa do teto NÃO se perde de cara: fica sem marca e é reavaliado na
- * próxima varredura — sai quando abrir vaga, enquanto o paciente seguir esperando e a mensagem tiver menos de ~75 min. O que envelhece além disso sai só no
- * AVISO ÚNICO do teto (1 por hora e unidade, sem nome, sem número): «o limite foi atingido, há mais pacientes sem resposta, abra a lista no Kommo».
- * Em «só no papel» o mesmo teto vale e o que passaria dele fica registrado como «pularia».
+ * TETO POR UNIDADE (`TETO_POR_HORA`, 6): no máximo 6 alertas por hora e unidade. O que passa do teto NÃO se perde de cara: fica sem marca e é reavaliado a cada 5 min — sai
+ * quando abrir vaga, enquanto o paciente seguir esperando e a mensagem tiver menos de ~75 min. O que ainda estiver esperando depois de 30 min sem vaga dispara o
+ * AVISO ÚNICO do teto (1 por hora e unidade, sem nome, sem número): «o limite foi atingido, há mais pacientes sem resposta, abra a lista no Kommo». As vagas vêm da
+ * memória e, depois de um reinício, são refeitas pelas marcas gravadas na última hora (o aviso único do teto não é gravado: no máximo mais um depois de reinício).
+ * Em «só no papel» o mesmo teto vale e o que passaria dele fica registrado como o aviso do teto.
  *
  * CONTEÚDO: primeiro nome, minutos de espera e link do cartão. NUNCA telefone nem a fala do paciente (o Telegram do João leva a última mensagem; o grupo não),
  * e nada que admita falha técnica (o teste confere a constante).
@@ -60,6 +61,12 @@ export const REGRA_SEM_RESPOSTA_GRUPO = 'sem_resposta_grupo';
 export const ESPERA_GRUPO_MS = 15 * 60_000;
 /** No máximo isto de alertas por hora e unidade (justificativa e medição no cabeçalho do PR). */
 export const TETO_POR_HORA = 6;
+/** Quem segue esperando sem vaga há tanto tempo dispara o aviso único do teto (antes disso uma vaga ainda deve abrir e o alerta normal sai). */
+export const AVISO_DO_TETO_APOS_MS = 30 * 60_000;
+/** Cartão que o Kommo não deixou ler, ou que ficou sem vaga: só se tenta de novo depois disto (não relê o Kommo a cada minuto). */
+export const RECUO_DA_LEITURA_MS = 5 * 60_000;
+/** Evolution que recusou: a unidade espera isto antes de tentar de novo (não bate numa Evolution fora do ar uma vez por candidata por minuto). */
+export const RECUO_DA_EVOLUTION_MS = 5 * 60_000;
 const HORA_MS = 60 * 60_000;
 /** O prefixo das marcas do alerta de «passagem calada» (PR #708, `erro-passa-a-equipe-avisa-grupo`): `aviso-falha-grupo:<unidade>:<cartão>:<instante>`. */
 export const PREFIXO_DA_PASSAGEM_CALADA = 'aviso-falha-grupo:';
@@ -101,6 +108,8 @@ export interface DepsSemRespostaGrupo {
   /** Quando saiu o último alerta de grupo deste cartão (marca `card_alert`), ou null. */
   alertadoEm: (unit: Unit, leadId: number) => Promise<Date | null>;
   marcarAlertado: (unit: Unit, leadId: number, quando: Date) => Promise<void>;
+  /** Quando saíram os alertas de grupo da unidade na última hora (refaz as vagas do teto depois de um reinício). Erro = []. */
+  alertasDaHora: (unit: Unit, agora: Date) => Promise<Date[]>;
   /** O alerta de passagem calada (#708) já tocou o grupo por este cartão desde `desde`? Erro na leitura = não (melhor um aviso a mais). */
   passagemCaladaJaAvisou: (unit: Unit, leadId: number, desde: Date, agora: Date) => Promise<boolean>;
   enviar: (a: { url: string; header: string; valor: string; numero: string; texto: string }) => Promise<ResultadoDoEnvio>;
@@ -115,6 +124,18 @@ export const DEPS_SEM_RESPOSTA_GRUPO_PADRAO: DepsSemRespostaGrupo = {
   oficiais: (unit, leadId) => mensagensOficiais(createKommoClient(unit), leadId, MENSAGENS_LIDAS).catch(() => null),
   alertadoEm: (unit, leadId) => marcadoEm(unit.id, leadId, REGRA_SEM_RESPOSTA_GRUPO),
   marcarAlertado: (unit, leadId, quando) => marcarAviso(unit.id, leadId, REGRA_SEM_RESPOSTA_GRUPO, quando),
+  alertasDaHora: async (unit, agora) => {
+    try {
+      const l = await prisma.cardAlert.findMany({
+        where: { unitId: unit.id, ruleKey: REGRA_SEM_RESPOSTA_GRUPO, createdAt: { gte: new Date(agora.getTime() - HORA_MS) } },
+        select: { createdAt: true },
+        take: 100,
+      });
+      return l.map((x) => x.createdAt);
+    } catch {
+      return [];
+    }
+  },
   passagemCaladaJaAvisou: async (unit, leadId, desde, agora) => {
     try {
       // a janela vai do começo da espera (+1 min de folga) até agora: a marca daquele alerta nasce depois da fala do paciente
@@ -140,6 +161,10 @@ const simuladoEm = new Map<string, Date>();
 const vagasUsadas = new Map<string, number[]>();
 /** unidade (ou `papel|unidade`) → quando saiu o último aviso do teto. */
 const avisoDoTetoEm = new Map<string, number>();
+/** cartão → até quando não reler o Kommo (leitura que falhou, ou sem vaga no teto). */
+const lerDepoisDe = new Map<string, number>();
+/** unidade → até quando não tentar enviar (a Evolution recusou). */
+const recuoDaUnidade = new Map<string, number>();
 const jaDisseNoLog = new Set<string>();
 
 function dizerUmaVez(unit: string, motivo: string, msg: string): void {
@@ -159,6 +184,8 @@ export function _esquecerSemRespostaGrupo(): void {
   simuladoEm.clear();
   vagasUsadas.clear();
   avisoDoTetoEm.clear();
+  lerDepoisDe.clear();
+  recuoDaUnidade.clear();
   jaDisseNoLog.clear();
 }
 
@@ -199,8 +226,9 @@ export async function verificarUnidadeSemRespostaNoGrupo(
 ): Promise<ResumoSemRespostaGrupo> {
   const resumo: ResumoSemRespostaGrupo = { candidatas: 0, enviados: 0, simulados: 0, noTeto: 0, cobertosPelaPassagem: 0, avisosDoTeto: 0, respondidas: 0 };
   if (estado === 'desligado') return resumo;
-  const agora = deps.agora();
-  if (!deps.dentroDoHorario(unit, agora)) return resumo;
+  const agora0 = deps.agora();
+  if (!deps.dentroDoHorario(unit, agora0)) return resumo;
+  if (estado === 'ligado' && agora0.getTime() < (recuoDaUnidade.get(unit.id) ?? 0)) return resumo;
 
   const destino = destinoDoAvisoClinica(unit.slug, deps.env.AVISO_CLINICA_AGENDAMENTO_DESTINOS);
   const cfg = configDaEvolution(deps.env);
@@ -218,15 +246,21 @@ export async function verificarUnidadeSemRespostaNoGrupo(
 
   const prefixo = estado === 'seco' ? 'papel|' : '';
   const chaveDoTeto = `${prefixo}${unit.id}`;
-  const de = new Date(agora.getTime() - ESPERA_GRUPO_MS - JANELA_MS);
-  const ate = new Date(agora.getTime() - ESPERA_GRUPO_MS);
+  const de = new Date(agora0.getTime() - ESPERA_GRUPO_MS - JANELA_MS);
+  const ate = new Date(agora0.getTime() - ESPERA_GRUPO_MS);
   const candidatas = await deps.candidatas(unit, de, ate);
   resumo.candidatas = candidatas.length;
+  // Depois de um reinício a memória do teto está vazia: refaz as vagas pelas marcas gravadas na última hora.
+  if (estado === 'ligado' && candidatas.length > 0 && !vagasUsadas.has(chaveDoTeto)) {
+    vagasUsadas.set(chaveDoTeto, (await deps.alertasDaHora(unit, agora0)).map((d) => d.getTime()));
+  }
 
   for (const c of candidatas) {
+    const agora = deps.agora(); // por cartão: a varredura de uma unidade cheia passa de 1 min e o «há N min» do texto tem de ser o de agora
     const chaveConferida = `${prefixo}${unit.id}:${c.leadId}:${c.ultimaDoPacienteEm.getTime()}`; // «só no papel» não gasta a conferência do ligado
     const visto = conferidas.get(chaveConferida);
     if (visto !== undefined && agora.getTime() - visto < CONFERIDA_VALE_MS) continue;
+    if (agora.getTime() < (lerDepoisDe.get(chaveConferida) ?? 0)) continue;
     const conferida = () => {
       conferidas.set(chaveConferida, agora.getTime());
       aparar(conferidas, (t) => agora.getTime() - t < CONFERIDA_VALE_MS);
@@ -234,7 +268,12 @@ export async function verificarUnidadeSemRespostaNoGrupo(
     let vaga: string | null = null;
     try {
       const msgs = await deps.oficiais(unit, c.leadId);
-      if (!msgs) continue; // sem a conversa oficial não se afirma «ninguém respondeu»
+      if (!msgs) {
+        // sem a conversa oficial não se afirma «ninguém respondeu»; e não se bate no Kommo a cada minuto por ela (403 de unidade inteira)
+        lerDepoisDe.set(chaveConferida, agora.getTime() + RECUO_DA_LEITURA_MS);
+        aparar(lerDepoisDe, (t) => t > agora.getTime());
+        continue;
+      }
       const espera = esperaDoPaciente(msgs);
       if (!espera || soAgradecimento(espera.textos)) {
         resumo.respondidas++;
@@ -258,11 +297,14 @@ export async function verificarUnidadeSemRespostaNoGrupo(
         continue;
       }
 
-      // O teto por unidade. Sem vaga: NÃO marca, NÃO dá por conferida — a próxima varredura reavalia e sai quando abrir vaga.
+      // O teto por unidade. Sem vaga: NÃO marca, NÃO dá por conferida — reavalia daqui a 5 min e sai quando abrir vaga.
       if (!pegarVaga(chaveDoTeto, agora.getTime())) {
         resumo.noTeto++;
+        lerDepoisDe.set(chaveConferida, agora.getTime() + RECUO_DA_LEITURA_MS);
+        aparar(lerDepoisDe, (t) => t > agora.getTime());
+        // Só quem já espera há muito sem vaga dispara o aviso único (antes disso uma vaga deve abrir e o alerta normal sai).
         const ultimoAviso = avisoDoTetoEm.get(chaveDoTeto);
-        if (ultimoAviso === undefined || agora.getTime() - ultimoAviso >= HORA_MS) {
+        if (esperaMs >= AVISO_DO_TETO_APOS_MS && (ultimoAviso === undefined || agora.getTime() - ultimoAviso >= HORA_MS)) {
           avisoDoTetoEm.set(chaveDoTeto, agora.getTime());
           aparar(avisoDoTetoEm, (t) => agora.getTime() - t < HORA_MS);
           resumo.avisosDoTeto++;
@@ -272,11 +314,14 @@ export async function verificarUnidadeSemRespostaNoGrupo(
               acao: 'mandaria',
               alvo: 'aviso do teto por hora',
               valor: textoDoAvisoDoTeto(),
-              motivo: `o teto de ${TETO_POR_HORA} alertas por hora foi atingido: este e os seguintes esperam vaga`,
+              motivo: `o teto de ${TETO_POR_HORA} alertas por hora foi atingido e há paciente esperando sem vaga há ${Math.floor(esperaMs / 60_000)} min`,
             });
           } else {
             const r = await deps.enviar({ ...cfg!, numero: destino!, texto: textoDoAvisoDoTeto() }).catch(() => 'incerto' as ResultadoDoEnvio);
-            if (r === 'recusado') avisoDoTetoEm.delete(chaveDoTeto); // não saiu: tenta de novo na próxima varredura
+            if (r === 'recusado') {
+              avisoDoTetoEm.delete(chaveDoTeto); // não saiu: tenta de novo depois do recuo
+              recuoDaUnidade.set(unit.id, agora.getTime() + RECUO_DA_EVOLUTION_MS);
+            }
             logger.warn({ unit: unit.slug, resultado: r }, `${AUTOMACAO_SEM_RESPOSTA_GRUPO}: teto de ${TETO_POR_HORA} alertas por hora atingido — aviso único ao grupo`);
           }
         }
@@ -304,11 +349,12 @@ export async function verificarUnidadeSemRespostaNoGrupo(
 
       const r = await deps.enviar({ ...cfg!, numero: destino!, texto });
       if (r === 'recusado') {
-        // não saiu: devolve a vaga, sem marca — a próxima varredura tenta de novo
+        // não saiu: devolve a vaga, sem marca; e a unidade para por 5 min (a Evolution fora do ar não leva uma rajada de tentativas por minuto)
         devolverVaga(chaveDoTeto, agora.getTime());
         vaga = null;
-        logger.warn({ unit: unit.slug, leadId: c.leadId }, `${AUTOMACAO_SEM_RESPOSTA_GRUPO}: a Evolution recusou o alerta — tento de novo na próxima varredura`);
-        continue;
+        recuoDaUnidade.set(unit.id, agora.getTime() + RECUO_DA_EVOLUTION_MS);
+        logger.warn({ unit: unit.slug, leadId: c.leadId }, `${AUTOMACAO_SEM_RESPOSTA_GRUPO}: a Evolution recusou o alerta — a unidade espera 5 min e tenta de novo`);
+        break;
       }
       vaga = null;
       // `ok` e `incerto` (pode ter saído) gravam a marca: não repete.
