@@ -529,6 +529,10 @@ test('TEXTO DO CÓDIGO (semEmojiNoTextoDoCodigo): «Maria 🙏 Eles» vira «Mar
     assert.equal(t('Sua consulta é com o Doutor 🩺 Silva'), 'Sua consulta é com o Doutor Silva');
     assert.equal(t('Já pedi à equipe, tudo certo, 🙏 Eles'), 'Já pedi à equipe, tudo certo, Eles');
     assert.equal(t('Consulta com 🩺 Dr. João'), 'Consulta com Dr. João');
+    assert.equal(t('Sua consulta ficou marcada às 📅 Quinta-feira'), 'Sua consulta ficou marcada às Quinta-feira');
+    // palavras que PODEM fechar frase («dia», «por», «sua») não travam o ponto
+    assert.equal(t('Tenha um ótimo dia 😊 Qualquer dúvida estou aqui'), 'Tenha um ótimo dia. Qualquer dúvida estou aqui');
+    assert.equal(t('Obrigada por sua 🙏 Nós vamos te avisar'), 'Obrigada por sua. Nós vamos te avisar');
     // 2 emojis: a 2ª frase («Eles te») só tem 2 palavras desde o ponto que acabou de entrar
     assert.equal(t('Já pedi à equipe, tudo bem 🙏 Eles te 💙 Nós vamos'), 'Já pedi à equipe, tudo bem. Eles te Nós vamos');
   });
@@ -588,4 +592,10 @@ test('parênteses que só tinham emoji saem inteiros, mesmo em linhas diferentes
   assert.equal(t('Disse "oi"😊 Depois'), 'Disse "oi" Depois');
   assert.equal(t('Ela disse "😊Oi"'), 'Ela disse "Oi"');
   assert.equal(t('Ela disse "Oi 😊"'), 'Ela disse "Oi"');
+  assert.equal(t('Ela disse "Oi 😊" e saiu'), 'Ela disse "Oi" e saiu');
+  // aspa reta colada ao emoji e seguida de letra/número ABRE a citação: o espaço antes dela fica
+  assert.equal(t('Responda 👉"SIM" para confirmar'), 'Responda "SIM" para confirmar');
+  assert.equal(t('Ele disse 😊"Tudo bem" ontem'), 'Ele disse "Tudo bem" ontem');
+  assert.equal(t('Digite 😊"1"'), 'Digite "1"');
+  assert.equal(t('Olá 😊"Maria"'), 'Olá "Maria"');
 });

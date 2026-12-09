@@ -163,7 +163,7 @@ const fronteiraDeFrase = (antes: string, seguinte: string | undefined): boolean 
   const frase = base.split(/[.!?\n]/).pop() ?? '';
   const palavras = frase.match(/[\p{L}\p{N}]+/gu) ?? [];
   // título, artigo ou preposição antes do emoji («com o Doutor 🩺 Silva», «com a 👩‍⚕️ Dra.»): o nome continua, não é fim de frase
-  if (/^(?:dr|dra|doutor|doutora|sr|sra|de|da|do|dos|das|com|na|no|nas|nos|para|a|o|as|os|e|em|via)$/iu.test(palavras[palavras.length - 1] ?? '')) return false;
+  if (/^(?:dr|dra|doutor|doutora|sr|sra|de|da|do|dos|das|com|na|no|nas|nos|para|a|o|as|os|e|em|via|à|às|ao|aos|pela|pelo|pelas|pelos)$/iu.test(palavras[palavras.length - 1] ?? '')) return false;
   return palavras.length >= 3;
 };
 /** O que ABRE algo: o espaço depois dele sai junto com o emoji («“😊 aqui”», «(👍 aqui)», «*😊 Olá*»). A aspa reta fica de fora: abre e fecha. */
@@ -172,6 +172,11 @@ const ABRE = /[“«‘(\[{*_~]/;
 const abreAlgo = (texto: string, ini: number): boolean => {
   const a = texto[ini - 1];
   return a !== undefined && (ABRE.test(a) || (a === '"' && (ini < 2 || /[\s(\[{]/.test(texto[ini - 2]))));
+};
+/** A aspa reta em `texto[i]` FECHA a citação se depois dela vem o fim do texto, espaço ou pontuação; com letra ou número depois ela ABRE («👉"SIM"»). */
+const fechaAspaReta = (texto: string, i: number): boolean => {
+  const prox = texto[i + 1];
+  return prox === undefined || /[\s\p{P}]/u.test(prox);
 };
 const FECHA_FRASE = /[,.;:!?)…\]”»]/;
 const MARCA_DE_NEGRITO = /[*_~]/;
@@ -250,7 +255,7 @@ export function tirarEmojiNaoAutorizado(texto: string, autorizados: ReadonlySet<
       // «*😊 Olá*»: o espaço depois da abertura do negrito sairia junto, senão o WhatsApp deixa de ver o negrito
       const abre = !teveAntes && abreAlgo(texto, ini);
       troca = abre ? '' : pontoNaFronteira(saida, seguinte) ? '. ' : ' ';
-    } else if (seguinte !== undefined && (FECHA_FRASE.test(seguinte) || MARCA_DE_NEGRITO.test(seguinte) || (seguinte === '"' && teveAntes))) {
+    } else if (seguinte !== undefined && (FECHA_FRASE.test(seguinte) || MARCA_DE_NEGRITO.test(seguinte) || (seguinte === '"' && teveAntes && fechaAspaReta(texto, fim)))) {
       troca = ''; // «Oi 😊, tudo» → «Oi, tudo»; «*Olá 😊*» → «*Olá*»
     } else if (teveAntes) {
       troca = pontoNaFronteira(saida, seguinte) ? '. ' : ' ';
