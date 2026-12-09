@@ -180,7 +180,7 @@ export function pausadasDoRegistro(eventos: readonly EventoDoRegistro[]): Map<st
 
 /**
  * A unidade esteve pausada em algum momento entre a decisão (`desde`) e agora? Cobre a pausa que está valendo e a que já acabou antes desta varredura: a regra da casa é «não responde sozinha
- * quando a pausa acaba», e uma pausa que começa e termina entre duas varreduras não pode ser a brecha. Só se vê a última janela gravada na unidade. Puro.
+ * quando a pausa acaba». Pausa que começa e EXPIRA sozinha entre duas varreduras é vista (a janela fica gravada na unidade); pausa ENCERRADA À MÃO zera a janela e escapa (ver o limite declarado abaixo). Só se vê a última janela gravada. Puro.
  * LIMITE: pausa encerrada à mão (`retomar()` zera `pausaDesde` e `pausaAte`) não deixa janela para ver; só a anotação `retomada-pausada`, gravada por quem viu a conversa durante a pausa, segura (ver o topo do arquivo).
  */
 export function pausouDesde(u: { pausaDesde: Date | null; pausaAte: Date | null }, desde: number, agora: number): boolean {
