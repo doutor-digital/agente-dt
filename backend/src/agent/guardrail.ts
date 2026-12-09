@@ -43,6 +43,11 @@ export interface ContextoDoGuardrail {
   regrasEnsinadas?: ReadonlyArray<string>;
   /** O instante do turno, para o "amanhã" que é hoje (amanha-que-e-hoje.ts) , a saudação pela hora (saudacao-pela-hora.ts) e o ano da data sem ano (dia-da-semana-pela-data.ts). Padrão: agora. O grafo do Kommo passa o instante do início do turno; o CRM novo, o `agora` do pedido; a régua, a cutucada e a sugestão do assistente não passam (vale a hora da chamada). */
   agora?: Date;
+  /**
+   * As datas (AAAA-MM-DD) que a agenda sustenta neste turno (ver dia-da-semana-lastro.ts): a chave `dia-da-semana-pela-data` só troca o dia de uma data que está aqui. Quem não a tem à mão
+   * (régua, cutucada, sugestão do assistente) não passa: nada é trocado e o seco anota `data_sem_lastro`.
+   */
+  datasComLastro?: ReadonlyArray<string>;
 }
 
 /** O que uma automação em SECO decidiria neste turno (a resposta NÃO muda): só motivo e contagem, nunca texto de paciente. */
@@ -407,7 +412,7 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   let diaDaSemana: GuardrailResult['diaDaSemana'];
   const estadoDoDia = diaDaSemanaPelaDataEstado(unit.slug);
   if (estadoDoDia !== 'desligado') {
-    const dia = corrigirDiaDaSemana(texto, contexto.agora ?? new Date(), fusoDaUnidade(unit));
+    const dia = corrigirDiaDaSemana(texto, contexto.agora ?? new Date(), fusoDaUnidade(unit), contexto.datasComLastro);
     if (dia.decisoes.length > 0) {
       const aplica = estadoDoDia === 'ligado';
       diaDaSemana = { estado: estadoDoDia, decisoes: dia.decisoes.map((d) => ({ ...d, trocou: d.trocou && aplica })) };

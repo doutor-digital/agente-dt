@@ -16,7 +16,7 @@ import { registrarSimulacao } from '../lib/so-no-papel.js';
  * ALCANCE (3ª rodada, reduzido de propósito): a regra só LÊ duas formas, com dia E mês de DOIS dígitos: «<dia>, DD/MM» e «<dia> (DD/MM)» (ano de 4 dígitos opcional). Todo o resto não é lido
  * e nada é trocado: «dia 10/12, quinta», «10/12 é quinta», «quinta 10/12», «terça: 3/10», «sábado: 8/12:00», «5/12», «05/3». Medido em 90 dias: das 8 trocas reais, 7 têm essa forma;
  * perder a oitava é o preço certo de não estragar frase correta (cada forma a mais trouxe um caso novo de barra que não é data).
- * Sem oráculo (sem conferir a agenda): se a DATA é que estava errada, a frase fica coerente e errada em vez de contraditória. Por isso nasce em SECO e a leitura é humana.
+ * Oráculo parcial (só o lastro que o turno já carrega, ver LASTRO abaixo): se a DATA é que estava errada e o lastro não a pega, a frase fica coerente e errada em vez de contraditória. Por isso nasce em SECO e a leitura é humana.
  *
  * NÃO mexe quando:
  *  - a frase tem mais de uma data ou mais de um dia da semana («quinta, 10/12 ou sexta, 11/12», «segunda a sexta, 10/12»);
@@ -32,6 +32,14 @@ import { registrarSimulacao } from '../lib/so-no-papel.js';
  * REGRA DE CORTE: na dúvida a função NÃO troca e grava o motivo. «Deixou passar um dia errado» custa pouco (cerca de 1 troca a cada 6 dias na rede); «estragou uma frase certa» chega ao paciente.
  * Gênero: sexta/quinta… são femininos e sábado/domingo masculinos, então a troca leva junto o artigo que vem imediatamente antes (na/no, da/do, numa/num, pela/pelo, nesta/neste, à/ao).
  * Sem ano na data: vale o ano que deixa a data MAIS PERTO de hoje (hoje no fuso da unidade), entre o ano anterior, o atual e o seguinte («05/01» escrito em dezembro é janeiro do ano seguinte).
+ *
+ * LASTRO (PR de 09/12, depois do QA de 180 dias): a data da frase só vale para a troca se TEM LASTRO na agenda, isto é, se é uma das datas que quem chama recebe em `lastro` (AAAA-MM-DD):
+ * (a) a que `consultar_horarios` devolveu NESTE turno ou a da consulta marcada/remarcada neste turno; (b) a da consulta já gravada para o cartão, quando quem chama a tem à mão sem ir buscar
+ * (o bloco `<consulta_do_paciente>` do prompt no Kommo, `data_consulta` no CRM novo). Sem lastro NÃO troca (`data_sem_lastro`): se a DATA saiu da cabeça do modelo, trocar o dia leva o paciente ao dia errado.
+ * Caso espelho só para medir (nada muda no texto): OUTRA data do lastro, a até 7 dias da escrita, cai no DIA da semana da frase, esteja a data escrita no lastro ou não (duas datas consultadas lado a lado não dizem qual errou) («quarta, 08/10» com a agenda em
+ * quarta 07/10): `data_diverge_da_agenda`. Medido em 180 dias: de 10 respostas que a regra trocaria, 9 tinham a data certa e o dia errado, 1 (Taubaté) o dia certo e a data errada, sem ferramenta no turno.
+ * A checagem do lastro é a ÚLTIMA: `data_sem_lastro` conta só o que a regra TROCARIA se houvesse lastro (as outras regras de corte e o artigo vêm antes e mantêm o motivo delas).
+ * Quem chama sem lastro à mão (régua, cutucada, sugestão do assistente, eval) passa nada e fica sem troca: é a direção segura, e buscar o lastro ali custaria uma consulta nova ao banco ou ao Kommo.
  *
  * Atrás da chave `dia-da-semana-pela-data` (nasce desligada; SECO antes de ligar). Em seco a resposta NÃO muda.
  */
@@ -54,7 +62,9 @@ export type MotivoDoDia =
   | 'data_no_passado'
   | 'data_repetida'
   | 'artigo_solto'
-  | 'artigo_desconhecido';
+  | 'artigo_desconhecido'
+  | 'data_sem_lastro'
+  | 'data_diverge_da_agenda';
 
 /** O que a regra decidiu para UM par dia+data: SÓ códigos, o par «de → para» e a data (dd/mm), nunca o texto da mensagem. */
 export interface DecisaoDoDia {
@@ -191,11 +201,15 @@ export interface DiaDaSemanaCorrigido {
   decisoes: DecisaoDoDia[];
 }
 
-/** `agora` e `tz` decidem o ano da data sem ano (hoje no fuso da unidade, nunca no do servidor). NÃO olha a chave: quem chama decide se usa `texto` (ligado) ou só registra as decisões (seco). */
-export function corrigirDiaDaSemana(texto: string, agora: Date, tz: string): DiaDaSemanaCorrigido {
+/**
+ * `agora` e `tz` decidem o ano da data sem ano (hoje no fuso da unidade, nunca no do servidor). NÃO olha a chave: quem chama decide se usa `texto` (ligado) ou só registra as decisões (seco).
+ * `lastro` = as datas (AAAA-MM-DD) que a agenda sustenta neste turno; ausente ou vazio = nenhuma data tem lastro, e nada é trocado.
+ */
+export function corrigirDiaDaSemana(texto: string, agora: Date, tz: string, lastro: ReadonlyArray<string> = []): DiaDaSemanaCorrigido {
   if (!texto || !texto.includes('/')) return { texto, decisoes: [] };
   const hojeISO = dataLocalISO(agora, tz);
   const decisoes: DecisaoDoDia[] = [];
+  const datasDoLastro = new Set(lastro);
   const trocas: Array<{ inicio: number; fim: number; novo: string }> = [];
   // quantas vezes cada dd/mm aparece na mensagem inteira: a mesma data duas vezes é a frase explicando o erro («pediu sexta, 12/12. Só que 12/12 é sábado»)
   const vezesDaData = new Map<string, number>();
@@ -238,8 +252,18 @@ export function corrigirDiaDaSemana(texto: string, agora: Date, tz: string): Dia
         const conc = concordarComODia(frase, iniDia, escrito, nome(certo));
         if ('erro' in conc) decisoes.push({ ...dupla, motivo: conc.erro, trocou: false });
         else {
-          decisoes.push({ ...dupla, motivo: 'trocado', trocou: true });
-          trocas.push({ inicio: desde + conc.inicio, fim: desde + fimDia, novo: conc.antes + naFormaDe(par[1]!, par[2], certo) });
+          // ESPELHO (dia certo, data errada, o erro de digitar a data ao lado): outra data do lastro, a até 7 dias da escrita, cai no dia da semana ESCRITO. Vale MESMO com a data escrita no
+          // lastro: turno que consultou duas datas próximas (quarta 07/10 e quinta 08/10) e a frase diz «quarta, 08/10» não sabe qual dos dois errou; nada é trocado, só se mede.
+          const aEscrita = iso(ano.ano, m, d);
+          const escritaMs = Date.UTC(ano.ano, m - 1, d);
+          const espelho = [...datasDoLastro].some((l) => l !== aEscrita && nome(diaDaSemana(l)) === escrito && Math.abs(Date.parse(`${l}T00:00:00Z`) - escritaMs) <= 7 * MS_DIA);
+          if (espelho) decisoes.push({ ...dupla, motivo: 'data_diverge_da_agenda', trocou: false });
+          // sem lastro (a última checagem, para `data_sem_lastro` contar só o que TROCARIA com lastro): a data pode ter saído da cabeça do modelo
+          else if (!datasDoLastro.has(aEscrita)) decisoes.push({ ...dupla, motivo: 'data_sem_lastro', trocou: false });
+          else {
+            decisoes.push({ ...dupla, motivo: 'trocado', trocou: true });
+            trocas.push({ inicio: desde + conc.inicio, fim: desde + fimDia, novo: conc.antes + naFormaDe(par[1]!, par[2], certo) });
+          }
         }
       }
     }
@@ -255,9 +279,9 @@ export function corrigirDiaDaSemana(texto: string, agora: Date, tz: string): Dia
  * A declaração do `responder` leva a MESMA mensagem. O `validar` só confere as declarações (passaAEquipe, marcação, horário) quando `mesmoTexto(declarada, texto que sai)` dá pelo
  * menos 0,85: trocar uma palavra numa mensagem curta derrubaria a conferência. Por isso a MESMA troca vai para a mensagem declarada (mesma data de hoje, mesma regra).
  */
-export function diaDaSemanaNaDeclaracao<T extends { mensagem: string }>(resposta: T | null, agora: Date, tz: string): T | null {
+export function diaDaSemanaNaDeclaracao<T extends { mensagem: string }>(resposta: T | null, agora: Date, tz: string, lastro: ReadonlyArray<string> = []): T | null {
   if (!resposta) return resposta;
-  const nela = corrigirDiaDaSemana(resposta.mensagem, agora, tz);
+  const nela = corrigirDiaDaSemana(resposta.mensagem, agora, tz, lastro);
   return nela.decisoes.some((d) => d.trocou) ? { ...resposta, mensagem: nela.texto } : resposta;
 }
 

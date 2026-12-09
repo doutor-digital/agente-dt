@@ -216,6 +216,7 @@ export async function tratarTextoDaRegua(
     );
     return null;
   }
+  // O guardrail da régua não recebe lastro de data (buscá-lo seria uma consulta nova ao banco): a chave `dia-da-semana-pela-data` NÃO troca aqui, só anota `data_sem_lastro` (ver dia-da-semana-lastro.ts).
   // a troca da saudação pela hora e a do dia da semana pela data não contam como `rewritten` (guardrail.ts), mas o texto delas vale aqui; anotam (códigos, par e data, por cartão), no seco e no ligado
   if (guard.saudacao) registrarDaSaudacao(unit, args.leadId, guard.saudacao);
   for (const d of guard.diaDaSemana?.decisoes ?? []) registrarDoDia(unit, args.leadId, d);
