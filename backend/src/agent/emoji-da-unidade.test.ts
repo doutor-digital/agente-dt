@@ -532,7 +532,11 @@ test('TEXTO DO CÓDIGO (semEmojiNoTextoDoCodigo): «Maria 🙏 Eles» vira «Mar
     assert.equal(t('Sua consulta ficou marcada às 📅 Quinta-feira'), 'Sua consulta ficou marcada às Quinta-feira');
     // palavras que PODEM fechar frase («dia», «por», «sua») não travam o ponto
     assert.equal(t('Tenha um ótimo dia 😊 Qualquer dúvida estou aqui'), 'Tenha um ótimo dia. Qualquer dúvida estou aqui');
-    assert.equal(t('Obrigada por sua 🙏 Nós vamos te avisar'), 'Obrigada por sua. Nós vamos te avisar');
+    assert.equal(t('A escolha é sua 🙏 Nós vamos te avisar'), 'A escolha é sua. Nós vamos te avisar');
+    assert.equal(t('Quem te atende é a Dra. Ana, com uma 👩‍⚕️ Fisioterapeuta'), 'Quem te atende é a Dra. Ana, com uma Fisioterapeuta');
+    assert.equal(t('Pode ir até 🏥 Salto'), 'Pode ir até Salto');
+    assert.equal(t('Fale conosco por 📱 WhatsApp'), 'Fale conosco por WhatsApp');
+    assert.equal(t('Obrigada por sua 🙏 Nós vamos te avisar'), 'Obrigada por sua. Nós vamos te avisar'); // possessivo pode fechar frase
     // 2 emojis: a 2ª frase («Eles te») só tem 2 palavras desde o ponto que acabou de entrar
     assert.equal(t('Já pedi à equipe, tudo bem 🙏 Eles te 💙 Nós vamos'), 'Já pedi à equipe, tudo bem. Eles te Nós vamos');
   });
@@ -598,4 +602,24 @@ test('parênteses que só tinham emoji saem inteiros, mesmo em linhas diferentes
   assert.equal(t('Ele disse 😊"Tudo bem" ontem'), 'Ele disse "Tudo bem" ontem');
   assert.equal(t('Digite 😊"1"'), 'Digite "1"');
   assert.equal(t('Olá 😊"Maria"'), 'Olá "Maria"');
+  // o que vem depois da aspa e também ABRE (`*`, `_`, `(`, `[`, `@`, `#`, `¿`, reticência): o espaço antes dela fica
+  assert.equal(t('Responda 👉"*SIM*" para confirmar'), 'Responda "*SIM*" para confirmar');
+  assert.equal(t('Digite 👉"#1"'), 'Digite "#1"');
+  assert.equal(t('Responda 👉"_sim_"'), 'Responda "_sim_"');
+  assert.equal(t('Siga 👉"@clinica" no Instagram'), 'Siga "@clinica" no Instagram');
+  assert.equal(t('Responda 👉"(1) Sim"'), 'Responda "(1) Sim"');
+  assert.equal(t('Clique 👉"[aqui]"'), 'Clique "[aqui]"');
+  assert.equal(t('Ele disse 😊"...e foi"'), 'Ele disse "...e foi"');
+  assert.equal(t('Responda 👉"¿Sí?"'), 'Responda "¿Sí?"');
+  // e a que FECHA, seguida de pontuação de fechar, continua colada ao que veio antes
+  assert.equal(t('Ela disse "Oi 😊".'), 'Ela disse "Oi".');
+  assert.equal(t('Ela disse "Oi 😊", e saiu'), 'Ela disse "Oi", e saiu');
+  // fechamento seguido de negrito, reticência, travessão ou apóstrofo: fecha igual (a aspa já estava aberta na linha)
+  assert.equal(t('*"Confirmar 😊"* agora'), '*"Confirmar"* agora');
+  assert.equal(t('_"Oi 😊"_ ok'), '_"Oi"_ ok');
+  assert.equal(t('Ele disse "Tudo bem 😊"...'), 'Ele disse "Tudo bem"...');
+  assert.equal(t('Ele disse "Tudo bem 😊"… e saiu'), 'Ele disse "Tudo bem"… e saiu');
+  assert.equal(t('Ela disse "Oi 😊"-'), 'Ela disse "Oi"-');
+  // a aspa «aberta» é por linha: uma aspa solta numa linha anterior não vira fechamento na seguinte
+  assert.equal(t('Tem 5" de altura\nResponda 👉"*SIM*"'), 'Tem 5" de altura\nResponda "*SIM*"');
 });

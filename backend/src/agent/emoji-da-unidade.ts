@@ -163,7 +163,7 @@ const fronteiraDeFrase = (antes: string, seguinte: string | undefined): boolean 
   const frase = base.split(/[.!?\n]/).pop() ?? '';
   const palavras = frase.match(/[\p{L}\p{N}]+/gu) ?? [];
   // título, artigo ou preposição antes do emoji («com o Doutor 🩺 Silva», «com a 👩‍⚕️ Dra.»): o nome continua, não é fim de frase
-  if (/^(?:dr|dra|doutor|doutora|sr|sra|de|da|do|dos|das|com|na|no|nas|nos|para|a|o|as|os|e|em|via|à|às|ao|aos|pela|pelo|pelas|pelos)$/iu.test(palavras[palavras.length - 1] ?? '')) return false;
+  if (/^(?:dr|dra|doutor|doutora|sr|sra|de|da|do|dos|das|com|na|no|nas|nos|para|a|o|as|os|e|em|via|à|às|ao|aos|pela|pelo|pelas|pelos|um|uma|pra|pro|num|numa|até|sem|por|sobre|entre|ou|que|como|se)$/iu.test(palavras[palavras.length - 1] ?? '')) return false;
   return palavras.length >= 3;
 };
 /** O que ABRE algo: o espaço depois dele sai junto com o emoji («“😊 aqui”», «(👍 aqui)», «*😊 Olá*»). A aspa reta fica de fora: abre e fecha. */
@@ -173,10 +173,15 @@ const abreAlgo = (texto: string, ini: number): boolean => {
   const a = texto[ini - 1];
   return a !== undefined && (ABRE.test(a) || (a === '"' && (ini < 2 || /[\s(\[{]/.test(texto[ini - 2]))));
 };
-/** A aspa reta em `texto[i]` FECHA a citação se depois dela vem o fim do texto, espaço ou pontuação; com letra ou número depois ela ABRE («👉"SIM"»). */
+/**
+ * A aspa reta em `texto[i]` FECHA a citação só se (1) já havia uma aspa reta aberta antes DELA NA MESMA LINHA (quantidade ímpar) e (2) o que vem depois não é
+ * letra nem número (aí fica como no #698, que mantém o espaço). Aspa sem abertura antes («👉"*SIM*"», «😊"...e foi"», «👉"#1"») ABRE: o espaço antes dela fica.
+ */
 const fechaAspaReta = (texto: string, i: number): boolean => {
+  const linha = texto.slice(texto.lastIndexOf('\n', i - 1) + 1, i);
+  if ((linha.match(/"/g) ?? []).length % 2 === 0) return false;
   const prox = texto[i + 1];
-  return prox === undefined || /[\s\p{P}]/u.test(prox);
+  return prox === undefined || !/[\p{L}\p{N}]/u.test(prox);
 };
 const FECHA_FRASE = /[,.;:!?)…\]”»]/;
 const MARCA_DE_NEGRITO = /[*_~]/;
