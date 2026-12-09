@@ -5,6 +5,7 @@ import { aplicarGuardrail } from './guardrail.js';
 import { composeSystemPromptParts } from './prompt-composer.js';
 import { avisoDeConvenioParaOTurno, citaDocumentoNaoAutorizado, convenioDoTurno, documentosQueARegraAutoriza, convenioNotaParecerLigado, documentosDaFrase, regraEnsinadaAutorizaNotaEParecer } from './convenio-nota-parecer.js';
 import { avisoDeConvenioDoTurno, semCondicaoDePergunta } from './convenio-no-turno.js';
+import { FRASES, REGRAS, SAIDA, SLUG_DA_TABELA } from './convenio-nota-parecer.casos.js';
 import { AUTOMACOES, verificarCatalogo } from '../lib/automacoes.js';
 import { _esquecerOBancoParaTeste, estadoDaAutomacao } from '../lib/automacoes-estado.js';
 
@@ -337,10 +338,13 @@ test('«pode parecer» (verbo) NÃO é parecer (documento): nem na frase da unid
   assert.match(novo, /primeira resposta sobre convênio/);
 });
 
-test('o parecer-substantivo segue reconhecido nas formas que a unidade escreve', () => {
-  for (const f of ['com nota fiscal e parecer', 'emitimos parecer fisioterapêutico', 'nota fiscal, parecer técnico', 'emitimos parecer.', 'inclui o parecer da avaliação', 'Parecer: sim', 'dá parecer ao paciente', 'o paciente recebe parecer', 'fornece nota fiscal e fornece parecer']) {
+test('o parecer-substantivo segue reconhecido nas formas que a unidade escreve (oração afirmativa, colado a quem entrega ou a outro documento)', () => {
+  for (const f of ['emite nota fiscal e parecer', 'emite parecer fisioterapêutico', 'emite nota fiscal, parecer técnico', 'emite parecer.', 'inclui o parecer da avaliação', 'dá parecer ao paciente', 'o paciente recebe parecer', 'fornece nota fiscal e fornece parecer']) {
     assert.ok(documentosDaFrase(`A clínica ${f}`).includes('parecer'), f);
   }
+  assert.deepEqual(documentosDaFrase('Parecer: sim.'), ['parecer']);
+  // sem verbo de entrega, na dúvida não autoriza (lado seguro): é a lista solta, não uma afirmação da unidade
+  assert.deepEqual(documentosDaFrase('A clínica com nota fiscal e parecer'), []);
 });
 
 // ── chave desligada = main ────────────────────────────────────────────────────────────────────────────────────────
@@ -382,4 +386,50 @@ test('o verbo «parecer» seguido de adjetivo, e «faz parecer», não são o do
   assert.deepEqual(documentosDaFrase('A emissão de parecer é nossa.'), ['parecer']);
   assert.equal(citaDocumentoNaoAutorizado('A emissão de parecer fica por conta do plano.', ['nota fiscal']), true);
   assert.equal(citaDocumentoNaoAutorizado('Com parecer fisioterapêutico, sim.', ['nota fiscal']), true);
+});
+
+// ── as TABELAS de frases nas duas direções (revisão de 09/12): DOIS reconhecedores, um estrito para autorizar e um largo para barrar ──────
+
+test('TABELA da saída (reconhecedor LARGO, na dúvida BARRA): parecer fora do verbo, nota fiscal e recibo do plano são barrados; o que a regra autorizou, o verbo «parecer» e o recibo do pagamento passam', () => {
+  const erradas = SAIDA.filter(([texto, autorizados, barra]) => citaDocumentoNaoAutorizado(texto, autorizados) !== barra).map(([texto]) => texto);
+  assert.deepEqual(erradas, []);
+  assert.ok(SAIDA.some((c) => c[2]) && SAIDA.some((c) => !c[2]), 'a tabela tem as duas direções');
+});
+
+test('TABELA da frase da unidade (reconhecedor ESTRITO, na dúvida NÃO autoriza): negação em qualquer posição, restrição, incerteza e o verbo «parecer» nunca autorizam', () => {
+  const erradas = FRASES.filter(([frase, docs]) => documentosDaFrase(frase).join() !== docs.join()).map(([frase, docs]) => `${frase} → esperava [${docs}] e veio [${documentosDaFrase(frase)}]`);
+  assert.deepEqual(erradas, []);
+});
+
+test('TABELA da regra ensinada (o caminho inteiro até os documentos que a trava libera): regra que NEGA o documento não o autoriza, no plural, no singular, com vírgula e em duas linhas', () => {
+  comChaves(LIGADAS, () => {
+    const erradas = REGRAS.filter(([regra, docs]) => documentosQueARegraAutoriza(SLUG_DA_TABELA, [regra]).join() !== docs.join()).map(([regra, docs]) => `${regra} → esperava [${docs}] e veio [${documentosQueARegraAutoriza(SLUG_DA_TABELA, [regra])}]`);
+    assert.deepEqual(erradas, []);
+  });
+});
+
+test('(09/12, achado 1) a trava não deixa passar o que a main cortava: «nota fiscal, além de parecer» com só a nota fiscal autorizada segue BARRADO — nas duas ordens e com «ou», «+», «e também»', () => {
+  for (const t of [
+    'Sai por R$ 200 com nota fiscal, além de parecer fisioterapêutico para o plano.',
+    'Sai por R$ 200 com nota fiscal ou parecer, como preferir.',
+    'Sai por R$ 200 com nota fiscal + parecer para o plano.',
+    'Sai por R$ 200 com nota fiscal e também parecer do fisioterapeuta.',
+    'Pareceres são emitidos sob pedido.',
+  ]) assert.equal(citaDocumentoNaoAutorizado(t, ['nota fiscal']), true, t);
+});
+
+test('(09/12, achado 4) recibo que serve ao PLANO (operadora, Unimed, apresentar) não passa como recibo do pagamento, mesmo depois do Pix', () => {
+  assert.equal(citaDocumentoNaoAutorizado('Depois do Pix te mando o recibo, que serve pra sua operadora.', ['nota fiscal']), true);
+  assert.equal(citaDocumentoNaoAutorizado('Após o pagamento você recebe o recibo para apresentar à Unimed.', ['nota fiscal']), true);
+  assert.equal(citaDocumentoNaoAutorizado('Depois do Pix eu te envio o recibo.', ['nota fiscal']), false);
+});
+
+test('(09/12, achado 2) «Emitimos recibo, mas notas fiscais não.» e as variações NÃO autorizam nota fiscal, e o bloco do turno não manda citá-la', () => {
+  const regra = 'Convênio: não atendemos pelo plano. Emitimos recibo, mas notas fiscais não.';
+  comChaves(LIGADAS, () => {
+    assert.deepEqual(documentosQueARegraAutoriza(SLUG, [regra]), []);
+    assert.equal(regraEnsinadaAutorizaNotaEParecer(SLUG, [regra]), false);
+    const aviso = avisoDeConvenioParaOTurno(unidade({ systemPrompt: 'Atendimento de WhatsApp.' }), [lesson(regra)], 'aceita plano?', []);
+    assert.doesNotMatch(aviso, /COM nota fiscal/);
+  });
 });

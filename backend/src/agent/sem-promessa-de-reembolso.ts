@@ -106,7 +106,7 @@ export function fraseDeRegraQueEmite(regras: ReadonlyArray<string>): string | nu
   for (const original of regras) {
     // «notas fiscais» (plural) não casa com `DOCUMENTOS_DA_FICHA` (que lê «nota fiscal»): aqui, e só aqui (atrás da chave), o plural vale TANTO para «emite» quanto para «não emite»
     // (a regra «não emitimos notas fiscais» é veto, não autorização); as frases devolvidas são as originais (a troca não mexe na pontuação, os índices batem).
-    const t = original.replace(/\bnotas\s+fiscais\b/gi, 'nota fiscal');
+    const t = original.replace(/\bnotas[ \t]+fiscais\b/gi, 'nota fiscal');
     if (proibeDocumento(t)) continue; // a própria regra que proíbe não serve de prova de que emite
     const frases = frasesDaFicha(original);
     const i = frasesDaFicha(t).findIndex(emiteDocumento);

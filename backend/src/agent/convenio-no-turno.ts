@@ -36,29 +36,60 @@ const CONDICAO_DE_PERGUNTA = /^\s*(?:se|quando|caso)\s+(?:o\s+paciente\s+)?(?:pe
 export const semCondicaoDePergunta = (frase: string): string => frase.replace(CONDICAO_DE_PERGUNTA, '');
 
 /**
- * Os reconhecedores de documento, UM só lugar: a frase da unidade (`documentosDaFrase`) e a trava de saída (`citaDocumentoNaoAutorizado`, convenio-nota-parecer.ts) leem os mesmos.
- * «nota fiscal», «notas fiscais», «NF-e». «parecer» só como SUBSTANTIVO — «parecer fisioterapêutico», «e parecer», «com parecer», «emitimos parecer», «nota fiscal, parecer» —
- * e nunca o verbo («o que pode parecer burocrático», «sem medo de parecer exigente»).
+ * DOIS reconhecedores de documento (nota fiscal, parecer), cada um errando para o lado seguro da sua função (sênior, 09/12: um regex só não erra para o lado seguro nas duas pontas):
+ *
+ *   - LARGO, para BARRAR a saída da Sofia (`CITA_NOTA`, `CITA_PARECER`, usados por `citaDocumentoNaoAutorizado`): na dúvida é documento. «parecer» só deixa de ser documento quando um verbo vem
+ *     colado antes («pode/poderia/costuma/quer/faz parecer», «pode até parecer», «medo de parecer», «para não parecer»); «pareceres» e qualquer outro «parecer» (inclusive «além de parecer
+ *     fisioterapêutico», «nota fiscal ou parecer», «e também parecer») é documento.
+ *   - ESTRITO, para AUTORIZAR (`documentosDaFrase`, que lê a regra/ficha DA UNIDADE e manda a Sofia citar): na dúvida NÃO autoriza. O documento só conta numa oração AFIRMATIVA que entrega
+ *     («emitimos», «damos», «disponível», «sob pedido», «nota fiscal: sim»), sem negação em QUALQUER posição da oração («notas fiscais não», «nota fiscal, não», «não emitimos nota») e sem
+ *     restrição de quem recebe («só para empresa»). «parecer» no singular só vale colado a quem entrega ou a outro documento («emitimos parecer», «nota fiscal e parecer», «nota fiscal, além de
+ *     parecer», «nota fiscal + parecer»); o VERBO «parecer» («o que pode parecer burocrático») nunca é o documento.
  */
 export const CITA_NOTA = /\bnotas?\s+fisca(?:l|is)|\bnfs?-?e?\b/i;
-export const CITA_PARECER = new RegExp(
-  [
-    // «parecer fisioterapêutico/técnico/médico/escrito», MAS não «pode parecer técnico demais» / «vai parecer médico» (o verbo)
-    String.raw`(?<![\p{L}])(?<!\b(?:pode|podem|vai|v[ãa]o|deve|devem|para|de|sem|faz|fazer|n[ãa]o)\s+)parecer(?:es)?\s+(?:fisioterap\p{L}*|t[ée]cnic\p{L}*|m[ée]dic\p{L}*|escrit\p{L}*)`,
-    // o substantivo depois de «e», «com», «o», «um», «do», de vírgula/barra, de verbo de quem entrega («emitimos», «damos») ou de «emissão/pedido/laudo/cópia de»; nunca «de parecer» solto («medo de parecer»)
-    String.raw`(?:\b(?:e|com|o|um|seu|este|esse|do)\s+|[,/]\s*|\b(?:emiss[ãa]o|pedido|laudo|carta|c[óo]pia|via)\s+d[eo]\s+|\b(?:emit\p{L}*|forne[cç]\p{L}*|entreg\p{L}*|ger[ae]\p{L}*|fazemos|d[áa]|damos|dou|receb\p{L}*|disponibiliz\p{L}*|oferec\p{L}*|envi\p{L}*|mand\p{L}*|inclu\p{L}*)\s+(?:(?:o|um)\s+)?)parecer(?:es)?(?![\p{L}])`,
-    String.raw`\bparecer(?:es)?\s*[:-]\s*sim\b`,
-  ].join('|'),
+
+/** Palavra que, colada antes de «parecer», faz dele VERBO («pode parecer caro», «costuma parecer», «não quero parecer», «faz parecer», «medo de parecer», «para não parecer»). Só estas liberam. */
+const VERBO_QUE_PEDE_PARECER_VERBO = String.raw`(?:pode|podem|poderia|poderiam|p[ôo]de|costuma|costumam|costumava|deve|devem|devia|vai|v[ãa]o|ir[áa]|iria|n[ãa]o\s+(?:quero|queria|quer|querem|quis)|sem\s+querer|evita|evitar|evite|(?:isso|isto|tudo|aquilo|que)\s+(?:faz|fazem)|deixa|deixam|deixar|finge|fingir|(?:chega|chegam|tende|tendem|come[çc]a|come[çc]am)\s+a|acaba\s+por|(?:medo|receio|vergonha|pavor|cuidado|jeito|cara|ar|impress[ãa]o)\s+de|para\s+n[ãa]o)`;
+/** O que pode vir entre o verbo e «parecer» sem mudar nada («pode até parecer», «não quero mesmo parecer»). Nunca «de» nem «a» soltos: «precisa de parecer» é o documento. */
+const ADVERBIO_ENTRE = String.raw`(?:\s+(?:at[ée]|tamb[ée]m|mesmo|sempre|muito|bem|logo|n[ãa]o))*`;
+/** LARGO: «pareceres» sempre; «parecer» sempre, a menos que um verbo (e só adjetivo/advérbio de enfeite) venha colado antes. */
+export const CITA_PARECER = new RegExp(String.raw`(?<![\p{L}])pareceres(?![\p{L}])|(?<![\p{L}])(?<!(?<![\p{L}])${VERBO_QUE_PEDE_PARECER_VERBO}${ADVERBIO_ENTRE}\s+)parecer(?![\p{L}])`, 'iu');
+
+const DET = String.raw`(?:(?:o|os|um|uns|seu|seus|nosso|nossos|este|esse|do|dos|de)\s+){1,2}`;
+const DOC_ANTES = String.raw`(?:notas?\s+fisca(?:l|is)|nfs?-?e?|recibos?)`;
+const VERBO_QUE_ENTREGA = String.raw`(?:emit\p{L}*|emiss[ãa]o|forne[cç]\p{L}*|entreg\p{L}*|ger[ae]\p{L}*|fazemos|d[áa]|damos|dou|receb\p{L}*|disponibiliz\p{L}*|oferec\p{L}*|envi\p{L}*|mand\p{L}*|inclu\p{L}*)`;
+/** ESTRITO: «parecer» no singular só como substantivo, colado a quem entrega («emitimos o parecer») ou a outro documento («nota fiscal e também parecer», «nota fiscal + parecer», «além de parecer»). */
+const PARECER_NOME_LICENCIADO = new RegExp(
+  String.raw`(?<=(?<![\p{L}])${VERBO_QUE_ENTREGA}\s+(?:${DET})?|(?<![\p{L}])${DOC_ANTES}\s*(?:,|\+|/|,?\s*e|ou|mais|,?\s*e\s+tamb[ée]m|,?\s*e\s+ainda|,?\s*al[ée]m\s+d[eo]|,?\s*com)\s*(?:${DET})?|(?:^\s*|[;:]\s*)(?:${DET})?)parecer(?![\p{L}])`,
   'iu',
 );
+const PARECERES = /(?<![\p{L}])pareceres(?![\p{L}])/iu;
+/** Oração que AFIRMA que entrega («emitimos», «damos», «disponível», «sob pedido», «nota fiscal: sim»). */
+const AFIRMA_QUE_ENTREGA = new RegExp(String.raw`(?<![\p{L}])${VERBO_QUE_ENTREGA}(?![\p{L}])|dispon[ií]ve(?:l|is)|sob\s+(?:pedido|solicita[çc][ãa]o|demanda)|[:\-]\s*sim(?![\p{L}])`, 'iu');
+/** Negação em QUALQUER posição da oração: «notas fiscais não», «nota fiscal, não», «não emitimos», «nem parecer». («Não garanto reembolso» não nega o documento.) */
+const NEGA = /(?<![\p{L}])(?:n[ãa]o|nunca|jamais|nem)(?![\p{L}])/iu;
+const NEGA_OUTRA_COISA = /(?<![\p{L}])(?:n[ãa]o|nunca|jamais)\s+(?:garant\p{L}*|promet\p{L}*|assegur\p{L}*|se\s+preocupe|precisa)(?![\p{L}])/giu;
+/** Incerteza: «talvez emitamos», «pretendemos emitir», «em breve»: ainda não é o que a unidade faz. */
+const INCERTO = /(?<![\p{L}])(?:talvez|quem\s+sabe|eventualmente|possivelmente|futuramente|em\s+breve|pretend\p{L}*|planej\p{L}*|estamos\s+(?:vendo|estudando|avaliando))(?![\p{L}])/iu;
+/** Restringe QUEM recebe («só para empresa», «apenas para quem…», «somente a pessoa jurídica»): para o paciente comum não é entrega. */
+const RESTRINGE = /(?<![\p{L}])(?:(?:s[óo]|somente|apenas|exclusivamente)\s+(?:para|pra|a|[àa]s?|de|quando|se|em|no|na)|exceto|salvo|menos\s+(?:para|pra|a|[àa]s?|de)|a\s+n[ãa]o\s+ser)(?![\p{L}])/iu;
+/** Fronteira de oração: ponto, «;», quebra de linha, «mas», «porém». A vírgula NÃO separa («notas fiscais, não»). */
+const ORACOES = /[;.!?\n]+|(?<![\p{L}])(?:mas|por[eé]m|contudo|todavia)(?![\p{L}])/iu;
 
-/** Dos documentos que a frase da unidade cita, os que valem para citar já na primeira resposta (recibo fica de fora: é do pagamento). Só o que a frase CITA: quem emite só nota fiscal não promete parecer. */
+/**
+ * Dos documentos que a frase da unidade AFIRMA que entrega, os que valem para citar já na primeira resposta (recibo fica de fora: é do pagamento). Só o que a frase CITA e AFIRMA: quem
+ * emite só nota fiscal não promete parecer. ESTRITO: na dúvida (negação, restrição, verbo «parecer», oração sem verbo de entrega) não autoriza.
+ */
 export function documentosDaFrase(frase: string | null | undefined): string[] {
-  const f = frase ?? '';
-  const docs: string[] = [];
-  if (CITA_NOTA.test(f)) docs.push('nota fiscal');
-  if (CITA_PARECER.test(f)) docs.push('parecer');
-  return docs;
+  const docs = new Set<string>();
+  for (const oracao of (frase ?? '').split(ORACOES)) {
+    if (!AFIRMA_QUE_ENTREGA.test(oracao)) continue;
+    const sem = oracao.replace(NEGA_OUTRA_COISA, ' ');
+    if (NEGA.test(sem) || RESTRINGE.test(sem) || INCERTO.test(sem)) continue;
+    if (CITA_NOTA.test(oracao)) docs.add('nota fiscal');
+    if (PARECERES.test(oracao) || PARECER_NOME_LICENCIADO.test(oracao)) docs.add('parecer');
+  }
+  return ['nota fiscal', 'parecer'].filter((d) => docs.has(d));
 }
 const juntar = (docs: string[]): string => docs.join(' e ');
 

@@ -16,7 +16,7 @@
  */
 import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
 import { UNIDADES_SEM_TRAVA_DE_REEMBOLSO } from '../lib/automacoes.js';
-import { avisoDeConvenioDoTurno, CITA_NOTA, CITA_PARECER, documentosDaFrase, regrasDeConvenioDaUnidade } from './convenio-no-turno.js';
+import { avisoDeConvenioDoTurno, CITA_NOTA, CITA_PARECER, documentosDaFrase, falaDeConvenio, regrasDeConvenioDaUnidade } from './convenio-no-turno.js';
 import { fraseDaFichaQueEmite, fraseDeRegraQueEmite, soDoPagamento, travaDeReembolsoLigada } from './sem-promessa-de-reembolso.js';
 import type { UnitLesson } from '@prisma/client';
 import type { Fala } from './repeticao.js';
@@ -62,15 +62,21 @@ export const regraEnsinadaAutorizaNotaEParecer = (slug: string | null | undefine
   documentosQueARegraAutoriza(slug, regrasEnsinadas, env).length > 0;
 
 const CITA_RECIBO = /\brecibos?\b/i;
+/** O recibo é para o PLANO («serve pra sua operadora», «para apresentar à Unimed», «pra pedir reembolso»), mesmo que a frase também fale de pagamento. */
+const PARA_O_PLANO = /operadora|seguradora|apresent\p{L}*|reembols\p{L}*|ressarc\p{L}*|\bserv\p{L}*\s+(?:pra|para)\s+(?:o\s+|a\s+|sua?\s+|seu\s+)?(?:plano|operadora|conv[êe]nio|seguro)/iu;
+/** Recibo do PAGAMENTO de verdade: fala do Pix/sinal/pagar e NÃO fala de plano, operadora, convênio nem de apresentar/reembolso (sênior, 09/12: «depois do Pix te mando o recibo, que serve pra sua operadora» passava). */
+const soDoPagamentoDeVerdade = (frase: string): boolean => soDoPagamento(frase) && !falaDeConvenio(frase) && !PARA_O_PLANO.test(frase);
 
 /**
- * O texto cita, em alguma FRASE, um documento (recibo, nota fiscal, parecer) que a regra NÃO autorizou? Se sim, a trava de saída segue valendo.
- * Recibo NUNCA é autorizado por regra de convênio: só passa na frase que é do PAGAMENTO («depois do Pix te mando o recibo», `soDoPagamento`). Qualquer outra frase com recibo
- * numa conversa de convênio («a gente te entrega o recibo também») conta como não autorizada — não depende de a frase falar de plano, porque a frase de cima já falou.
+ * O texto cita, em alguma FRASE, um documento (recibo, nota fiscal, parecer) que a regra NÃO autorizou? Se sim, a trava de saída segue valendo. Este é o reconhecedor LARGO (barra): na
+ * dúvida é documento — qualquer «parecer» que não seja claramente o verbo, qualquer nota fiscal que a regra não citou. (A regra da unidade é lida pelo reconhecedor ESTRITO,
+ * `documentosDaFrase`: ver convenio-no-turno.ts.)
+ * Recibo NUNCA é autorizado por regra de convênio: só passa na frase que é do PAGAMENTO («depois do Pix te mando o recibo», `soDoPagamentoDeVerdade`). Qualquer outra frase com recibo
+ * numa conversa de convênio («a gente te entrega o recibo também», «o recibo serve pra sua operadora») conta como não autorizada.
  */
 export function citaDocumentoNaoAutorizado(texto: string, autorizados: ReadonlyArray<string>): boolean {
   for (const frase of texto.split(/(?<=[.!?])\s+|\n+/)) {
-    if (CITA_RECIBO.test(frase) && !soDoPagamento(frase)) return true;
+    if (CITA_RECIBO.test(frase) && !soDoPagamentoDeVerdade(frase)) return true;
     if (CITA_NOTA.test(frase) && !autorizados.includes('nota fiscal')) return true;
     if (CITA_PARECER.test(frase) && !autorizados.includes('parecer')) return true;
   }
