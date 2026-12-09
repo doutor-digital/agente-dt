@@ -15,13 +15,19 @@
  *
  * UM ALERTA POR ESPERA: a marca fica em `card_alert` (regra `sem_resposta_grupo`, com QUANDO saiu) e vale até alguém responder (ou 12 h — `REALERTA_MS`).
  * NÃO DUPLICA o alerta de «passagem calada» (`erro-passa-a-equipe-avisa-grupo`, PR #708): se esse já tocou o grupo por este cartão durante ESTA espera,
- * este não sai (a marca daquele é lida pelo prefixo `aviso-falha-grupo:`; sem aquela chave nunca há marca e nada muda). A leitura é de um lado só: se
- * a passagem calada acontecer DEPOIS dos 15 min (a IA reativada caindo), pode sair um segundo toque — é um paciente que segue sem resposta.
+ * este não sai (a marca daquele é lida pelo prefixo que ele mesmo monta; sem aquela chave nunca há marca e nada muda). A leitura é de um lado só: se
+ * a passagem calada acontecer DEPOIS dos 15 min (a IA reativada caindo), pode sair um segundo toque — é um paciente que segue sem resposta. O prefixo da marca
+ * vem de `prefixoDaMarcaDoAviso` (exportada por aquele módulo e usada nos dois lados; um teste liga os dois).
  *
  * TETO POR UNIDADE (`TETO_POR_HORA`, 6): no máximo 6 alertas por hora e unidade. O que passa do teto NÃO se perde de cara: fica sem marca e é reavaliado a cada 5 min — sai
- * quando abrir vaga, enquanto o paciente seguir esperando e a mensagem tiver menos de ~75 min. O que ainda estiver esperando depois de 30 min sem vaga dispara o
- * AVISO ÚNICO do teto (1 por hora e unidade, sem nome, sem número): «o limite foi atingido, há mais pacientes sem resposta, abra a lista no Kommo». As vagas vêm da
- * memória e, depois de um reinício, são refeitas pelas marcas gravadas na última hora (o aviso único do teto não é gravado: no máximo mais um depois de reinício).
+ * quando abrir vaga, enquanto o paciente seguir esperando e a mensagem tiver menos de ~75 min. QUANDO ABRE VAGA ELA VAI PARA QUEM ESPERA HÁ MAIS TEMPO: as candidatas são
+ * percorridas da mais antiga para a mais nova (pela última fala do paciente; o banco as entrega da mais nova para a mais antiga) e quem já estava na fila do teto não
+ * espera os 5 min do recuo quando há vaga livre, senão o paciente que acabou de chegar aos 15 min levaria a vaga de quem espera há mais. O que ESPERA HÁ 30 MIN OU MAIS
+ * (tempo total de espera, não tempo na fila) e segue sem vaga dispara o AVISO ÚNICO do teto (1 por hora e unidade, sem nome, sem número): «o limite foi atingido, há mais
+ * pacientes sem resposta, abra a lista no Kommo». As vagas vêm da memória e, depois de um reinício, são refeitas pelas marcas gravadas na última hora. LIMITES: (1) a marca é UMA
+ * linha por cartão em `card_alert`: quem foi alertado duas vezes na mesma hora (esperas diferentes do mesmo cartão) conta uma vez depois de um reinício — o teto pode
+ * deixar passar poucos alertas a mais nessa janela; (2) se o banco não responde a essa leitura, a unidade NÃO manda nada naquela varredura e tenta de novo na seguinte
+ * (nunca vira «teto vazio»); (3) o aviso único do teto não é gravado: depois de um reinício, no máximo mais um.
  * Em «só no papel» o mesmo teto vale e o que passaria dele fica registrado como o aviso do teto.
  *
  * CONTEÚDO: primeiro nome, minutos de espera e link do cartão. NUNCA telefone nem a fala do paciente (o Telegram do João leva a última mensagem; o grupo não),
@@ -35,10 +41,11 @@ import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { enviarPelaEvolutionComResultado, type ResultadoDoEnvio } from './alerta-whatsapp.js';
+import { prefixoDaMarcaDoAviso } from './erro-passa-a-equipe-aviso.js';
 import { registrarSimulacao, type Simulacao } from './so-no-papel.js';
 import { marcadoEm, marcarAviso } from './aviso-dedupe.js';
-import { configDaEvolution, destinoDoAvisoClinica, linkDoCartao, marcadorNoBanco, nomeDeGente, primeiroNome } from './aviso-clinica-agendamento.js';
-import { dentroDoHorario } from './sla-alert-worker.js';
+import { configDaEvolution, destinoDoAvisoClinica, linkDoCartao, marcadorNoBanco, nomeDeGente, primeiroNome, type Marcador } from './aviso-clinica-agendamento.js';
+import { dentroDoHorario, humanizarEspera } from './sla-alert-worker.js';
 import { createKommoClient } from '../services/kommo.service.js';
 import { mensagensOficiais, type MensagemOficial } from '../services/kommo-talks.service.js';
 import {
@@ -68,14 +75,12 @@ export const RECUO_DA_LEITURA_MS = 5 * 60_000;
 /** Evolution que recusou: a unidade espera isto antes de tentar de novo (não bate numa Evolution fora do ar uma vez por candidata por minuto). */
 export const RECUO_DA_EVOLUTION_MS = 5 * 60_000;
 const HORA_MS = 60 * 60_000;
-/** O prefixo das marcas do alerta de «passagem calada» (PR #708, `erro-passa-a-equipe-avisa-grupo`): `aviso-falha-grupo:<unidade>:<cartão>:<instante>`. */
-export const PREFIXO_DA_PASSAGEM_CALADA = 'aviso-falha-grupo:';
 
 /**
- * OS TEXTOS — o único lugar para trocar (o João aprova a redação). `{nome}`, `{min}` e `{link}` são preenchidos por `textoDoAlerta`; a linha do `{link}` some
+ * OS TEXTOS — o único lugar para trocar (o João aprova a redação). `{nome}`, `{espera}` («16 min», «12h45») e `{link}` são preenchidos por `textoDoAlerta`; a linha do `{link}` some
  * quando a unidade não tem cartão no Kommo. Sem telefone, sem fala do paciente, sem admitir falha técnica.
  */
-export const MODELO_DO_ALERTA = '🔔 *Paciente aguardando resposta*\n{nome}\nSem resposta há {min} min.\nCartão: {link}';
+export const MODELO_DO_ALERTA = '🔔 *Paciente aguardando resposta*\n{nome}\nSem resposta há {espera}.\nCartão: {link}';
 /** O aviso único de quando o teto é atingido: sem nome, sem número de pacientes. `{teto}` = alertas por hora. */
 export const MODELO_DO_AVISO_DO_TETO =
   '🔔 *Vários pacientes aguardando resposta*\nO limite de {teto} avisos por hora foi atingido e ainda há pacientes sem resposta. Abra a lista de conversas no Kommo e confira quem está esperando.';
@@ -84,12 +89,12 @@ export const SEM_NOME_NO_ALERTA = 'paciente (sem nome)';
 
 export function textoDoAlerta(d: { nome: string | null | undefined; esperaMs: number; link: string | null }): string {
   const nome = primeiroNome(d.nome) ?? SEM_NOME_NO_ALERTA;
-  const min = String(Math.max(0, Math.floor(d.esperaMs / 60_000)));
+  const espera = humanizarEspera(d.esperaMs); // como o alerta antigo: «16 min», «1h05», «12h45»
   return MODELO_DO_ALERTA.split('\n')
     .filter((linha) => d.link || !linha.includes('{link}'))
     .join('\n')
     .replace('{nome}', () => nome)
-    .replace('{min}', () => min)
+    .replace('{espera}', () => espera)
     .replace('{link}', () => d.link ?? '');
 }
 
@@ -108,13 +113,52 @@ export interface DepsSemRespostaGrupo {
   /** Quando saiu o último alerta de grupo deste cartão (marca `card_alert`), ou null. */
   alertadoEm: (unit: Unit, leadId: number) => Promise<Date | null>;
   marcarAlertado: (unit: Unit, leadId: number, quando: Date) => Promise<void>;
-  /** Quando saíram os alertas de grupo da unidade na última hora (refaz as vagas do teto depois de um reinício). Erro = []. */
-  alertasDaHora: (unit: Unit, agora: Date) => Promise<Date[]>;
+  /** Quando saíram os alertas de grupo da unidade na última hora (refaz as vagas do teto depois de um reinício). null = não consegui ler (aí a unidade não manda e tenta de novo). */
+  alertasDaHora: (unit: Unit, agora: Date) => Promise<Date[] | null>;
   /** O alerta de passagem calada (#708) já tocou o grupo por este cartão desde `desde`? Erro na leitura = não (melhor um aviso a mais). */
   passagemCaladaJaAvisou: (unit: Unit, leadId: number, desde: Date, agora: Date) => Promise<boolean>;
   enviar: (a: { url: string; header: string; valor: string; numero: string; texto: string }) => Promise<ResultadoDoEnvio>;
   simular: (unit: Pick<Unit, 'id' | 'slug'>, automacao: string, s: Simulacao) => void;
   env: Partial<NodeJS.ProcessEnv>;
+}
+
+/** O mínimo do Prisma que a leitura das vagas usa (separado para o teste exercitar a consulta de verdade com um dublê). */
+export interface LeitorDeAlertasDaHora {
+  cardAlert: { findMany: (args: { where: Record<string, unknown>; select: { createdAt: true }; take: number }) => Promise<Array<{ createdAt: Date }>> };
+}
+
+/** As marcas `sem_resposta_grupo` da unidade na última hora, ou null se o banco não respondeu (NUNCA [] no erro: [] diria «teto vazio»). */
+export async function alertasDaHoraNoBanco(unit: Pick<Unit, 'id'>, agora: Date, banco: LeitorDeAlertasDaHora = prisma as unknown as LeitorDeAlertasDaHora): Promise<Date[] | null> {
+  try {
+    const l = await banco.cardAlert.findMany({
+      where: { unitId: unit.id, ruleKey: REGRA_SEM_RESPOSTA_GRUPO, createdAt: { gte: new Date(agora.getTime() - HORA_MS) } },
+      select: { createdAt: true },
+      take: 100,
+    });
+    return l.map((x) => x.createdAt);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * O alerta de passagem calada (#708) já tocou o grupo por este cartão desde o começo da espera? O prefixo é o MESMO que aquele módulo grava
+ * (`prefixoDaMarcaDoAviso`). Erro na leitura = não (melhor um aviso a mais do que o paciente sem ninguém saber).
+ */
+export async function passagemCaladaJaAvisouNoBanco(
+  unit: Pick<Unit, 'id'>,
+  leadId: number,
+  desde: Date,
+  agora: Date,
+  marcador: Pick<Marcador, 'houveRecente'> = marcadorNoBanco,
+): Promise<boolean> {
+  try {
+    // a janela vai do começo da espera (+1 min de folga) até agora: a marca daquele alerta nasce depois da fala do paciente
+    const janelaMs = Math.max(agora.getTime() - desde.getTime(), 0) + 60_000;
+    return await marcador.houveRecente(unit.id, String(leadId), prefixoDaMarcaDoAviso(unit.id, leadId), janelaMs);
+  } catch {
+    return false;
+  }
 }
 
 export const DEPS_SEM_RESPOSTA_GRUPO_PADRAO: DepsSemRespostaGrupo = {
@@ -124,27 +168,8 @@ export const DEPS_SEM_RESPOSTA_GRUPO_PADRAO: DepsSemRespostaGrupo = {
   oficiais: (unit, leadId) => mensagensOficiais(createKommoClient(unit), leadId, MENSAGENS_LIDAS).catch(() => null),
   alertadoEm: (unit, leadId) => marcadoEm(unit.id, leadId, REGRA_SEM_RESPOSTA_GRUPO),
   marcarAlertado: (unit, leadId, quando) => marcarAviso(unit.id, leadId, REGRA_SEM_RESPOSTA_GRUPO, quando),
-  alertasDaHora: async (unit, agora) => {
-    try {
-      const l = await prisma.cardAlert.findMany({
-        where: { unitId: unit.id, ruleKey: REGRA_SEM_RESPOSTA_GRUPO, createdAt: { gte: new Date(agora.getTime() - HORA_MS) } },
-        select: { createdAt: true },
-        take: 100,
-      });
-      return l.map((x) => x.createdAt);
-    } catch {
-      return [];
-    }
-  },
-  passagemCaladaJaAvisou: async (unit, leadId, desde, agora) => {
-    try {
-      // a janela vai do começo da espera (+1 min de folga) até agora: a marca daquele alerta nasce depois da fala do paciente
-      const janelaMs = Math.max(agora.getTime() - desde.getTime(), 0) + 60_000;
-      return await marcadorNoBanco.houveRecente(unit.id, String(leadId), `${PREFIXO_DA_PASSAGEM_CALADA}${unit.id}:${leadId}:`, janelaMs);
-    } catch {
-      return false;
-    }
-  },
+  alertasDaHora: (unit, agora) => alertasDaHoraNoBanco(unit, agora),
+  passagemCaladaJaAvisou: (unit, leadId, desde, agora) => passagemCaladaJaAvisouNoBanco(unit, leadId, desde, agora),
   enviar: (a) => enviarPelaEvolutionComResultado(a),
   simular: registrarSimulacao,
   env: process.env,
@@ -155,14 +180,19 @@ export const DEPS_SEM_RESPOSTA_GRUPO_PADRAO: DepsSemRespostaGrupo = {
 /** Leads já conferidos e respondidos, pela última mensagem do paciente que vimos: não relê o Kommo a cada minuto. */
 const conferidas = new Map<string, number>();
 const CONFERIDA_VALE_MS = ESPERA_GRUPO_MS + JANELA_MS + 5 * 60_000;
-/** «Só no papel» não grava a marca no banco: guarda aqui quando TERIA alertado (um «mandaria» por espera). */
-const simuladoEm = new Map<string, Date>();
+/**
+ * Quando saiu (ou, em «só no papel», TERIA saído) o alerta de cada cartão, na MEMÓRIA — além da marca do banco. «Só no papel» não grava no banco; e no ligado,
+ * `marcarAviso` engole o erro de gravação: sem isto a próxima fala do paciente na mesma espera geraria um segundo alerta. Reinício esquece (no máximo um a mais).
+ */
+const alertadoNaMemoria = new Map<string, Date>();
 /** unidade (ou `papel|unidade`) → instantes dos alertas da última hora (o teto). */
 const vagasUsadas = new Map<string, number[]>();
 /** unidade (ou `papel|unidade`) → quando saiu o último aviso do teto. */
 const avisoDoTetoEm = new Map<string, number>();
-/** cartão → até quando não reler o Kommo (leitura que falhou, ou sem vaga no teto). */
+/** cartão → até quando não reler o Kommo (a leitura falhou). */
 const lerDepoisDe = new Map<string, number>();
+/** cartão → até quando não reler o Kommo por estar na fila do teto. Vale só enquanto NÃO há vaga livre: abriu vaga, quem está na fila vai primeiro (o mais antigo antes). */
+const naFilaDoTeto = new Map<string, number>();
 /** unidade → até quando não tentar enviar (a Evolution recusou). */
 const recuoDaUnidade = new Map<string, number>();
 const jaDisseNoLog = new Set<string>();
@@ -181,7 +211,8 @@ function aparar<T>(m: Map<string, T>, vale: (v: T) => boolean): void {
 /** Só para teste. */
 export function _esquecerSemRespostaGrupo(): void {
   conferidas.clear();
-  simuladoEm.clear();
+  alertadoNaMemoria.clear();
+  naFilaDoTeto.clear();
   vagasUsadas.clear();
   avisoDoTetoEm.clear();
   lerDepoisDe.clear();
@@ -200,6 +231,9 @@ function pegarVaga(chave: string, agora: number): boolean {
   vagasUsadas.set(chave, usadas);
   return true;
 }
+function haVagaLivre(chave: string, agora: number): boolean {
+  return (vagasUsadas.get(chave) ?? []).filter((t) => agora - t < HORA_MS).length < TETO_POR_HORA;
+}
 function devolverVaga(chave: string, agora: number): void {
   const usadas = vagasUsadas.get(chave) ?? [];
   const i = usadas.lastIndexOf(agora);
@@ -216,6 +250,8 @@ export interface ResumoSemRespostaGrupo {
   cobertosPelaPassagem: number;
   avisosDoTeto: number;
   respondidas: number;
+  /** a leitura das marcas da última hora falhou: a unidade não mandou nada nesta varredura (tenta de novo na seguinte) */
+  tetoDesconhecido: boolean;
 }
 
 /** Uma varredura numa unidade. Nunca lança por causa de um cartão. */
@@ -224,7 +260,7 @@ export async function verificarUnidadeSemRespostaNoGrupo(
   estado: Estado,
   deps: DepsSemRespostaGrupo = DEPS_SEM_RESPOSTA_GRUPO_PADRAO,
 ): Promise<ResumoSemRespostaGrupo> {
-  const resumo: ResumoSemRespostaGrupo = { candidatas: 0, enviados: 0, simulados: 0, noTeto: 0, cobertosPelaPassagem: 0, avisosDoTeto: 0, respondidas: 0 };
+  const resumo: ResumoSemRespostaGrupo = { candidatas: 0, enviados: 0, simulados: 0, noTeto: 0, cobertosPelaPassagem: 0, avisosDoTeto: 0, respondidas: 0, tetoDesconhecido: false };
   if (estado === 'desligado') return resumo;
   const agora0 = deps.agora();
   if (!deps.dentroDoHorario(unit, agora0)) return resumo;
@@ -244,15 +280,26 @@ export async function verificarUnidadeSemRespostaNoGrupo(
     }
   }
 
+  // «Só no papel» roda mesmo sem destino/instância (para mostrar o que sairia), mas a simulação diz que, ligado, NÃO sairia — como o #708.
+  const semDestino = !destino ? 'SEM destino configurado (AVISO_CLINICA_AGENDAMENTO_DESTINOS): ligado, não sairia' : !cfg ? 'SEM instância configurada (AVISO_CLINICA_AGENDAMENTO_EVOLUTION_URL): ligado, não sairia' : null;
   const prefixo = estado === 'seco' ? 'papel|' : '';
   const chaveDoTeto = `${prefixo}${unit.id}`;
   const de = new Date(agora0.getTime() - ESPERA_GRUPO_MS - JANELA_MS);
   const ate = new Date(agora0.getTime() - ESPERA_GRUPO_MS);
-  const candidatas = await deps.candidatas(unit, de, ate);
-  resumo.candidatas = candidatas.length;
+  const doBanco = await deps.candidatas(unit, de, ate);
+  resumo.candidatas = doBanco.length;
+  // Quando abre vaga do teto ela vai para quem espera há MAIS tempo: da mais antiga para a mais nova (o banco as entrega ao contrário, e o worker antigo depende disso).
+  const candidatas = [...doBanco].sort((a, b) => a.ultimaDoPacienteEm.getTime() - b.ultimaDoPacienteEm.getTime());
   // Depois de um reinício a memória do teto está vazia: refaz as vagas pelas marcas gravadas na última hora.
   if (estado === 'ligado' && candidatas.length > 0 && !vagasUsadas.has(chaveDoTeto)) {
-    vagasUsadas.set(chaveDoTeto, (await deps.alertasDaHora(unit, agora0)).map((d) => d.getTime()));
+    const marcas = await deps.alertasDaHora(unit, agora0);
+    if (!marcas) {
+      // Não sei quantos alertas já saíram: não mando (um teto «vazio» por engano liberaria a rajada) e releio na próxima varredura.
+      resumo.tetoDesconhecido = true;
+      dizerUmaVez(unit.slug, 'teto', `${AUTOMACAO_SEM_RESPOSTA_GRUPO}: não consegui ler os alertas da última hora no banco — não mando até conseguir (tento de novo a cada varredura)`);
+      return resumo;
+    }
+    vagasUsadas.set(chaveDoTeto, marcas.map((d) => d.getTime()));
   }
 
   for (const c of candidatas) {
@@ -261,7 +308,10 @@ export async function verificarUnidadeSemRespostaNoGrupo(
     const visto = conferidas.get(chaveConferida);
     if (visto !== undefined && agora.getTime() - visto < CONFERIDA_VALE_MS) continue;
     if (agora.getTime() < (lerDepoisDe.get(chaveConferida) ?? 0)) continue;
+    // Na fila do teto só se relê a cada 5 min, A NÃO SER que haja vaga livre: aí quem espera há mais tempo (este laço vai da mais antiga) é o primeiro a pegá-la.
+    if (agora.getTime() < (naFilaDoTeto.get(chaveConferida) ?? 0) && !haVagaLivre(chaveDoTeto, agora.getTime())) continue;
     const conferida = () => {
+      naFilaDoTeto.delete(chaveConferida);
       conferidas.set(chaveConferida, agora.getTime());
       aparar(conferidas, (t) => agora.getTime() - t < CONFERIDA_VALE_MS);
     };
@@ -285,7 +335,9 @@ export async function verificarUnidadeSemRespostaNoGrupo(
       const esperaMs = agora.getTime() - espera.desde.getTime();
 
       // Uma vez por espera: no ligado a marca do banco; no papel, a da memória.
-      const antes = estado === 'seco' ? (simuladoEm.get(chaveDoLead) ?? null) : await deps.alertadoEm(unit, c.leadId);
+      const daMemoria = alertadoNaMemoria.get(chaveDoLead) ?? null;
+      const doBancoMarca = estado === 'seco' ? null : await deps.alertadoEm(unit, c.leadId);
+      const antes = daMemoria && doBancoMarca ? (daMemoria > doBancoMarca ? daMemoria : doBancoMarca) : (daMemoria ?? doBancoMarca);
       if (mesmaEsperaJaAlertada(msgs, antes, agora)) {
         conferida();
         continue;
@@ -300,8 +352,8 @@ export async function verificarUnidadeSemRespostaNoGrupo(
       // O teto por unidade. Sem vaga: NÃO marca, NÃO dá por conferida — reavalia daqui a 5 min e sai quando abrir vaga.
       if (!pegarVaga(chaveDoTeto, agora.getTime())) {
         resumo.noTeto++;
-        lerDepoisDe.set(chaveConferida, agora.getTime() + RECUO_DA_LEITURA_MS);
-        aparar(lerDepoisDe, (t) => t > agora.getTime());
+        naFilaDoTeto.set(chaveConferida, agora.getTime() + RECUO_DA_LEITURA_MS);
+        aparar(naFilaDoTeto, (t) => t > agora.getTime());
         // Só quem já espera há muito sem vaga dispara o aviso único (antes disso uma vaga deve abrir e o alerta normal sai).
         const ultimoAviso = avisoDoTetoEm.get(chaveDoTeto);
         if (esperaMs >= AVISO_DO_TETO_APOS_MS && (ultimoAviso === undefined || agora.getTime() - ultimoAviso >= HORA_MS)) {
@@ -314,15 +366,17 @@ export async function verificarUnidadeSemRespostaNoGrupo(
               acao: 'mandaria',
               alvo: 'aviso do teto por hora',
               valor: textoDoAvisoDoTeto(),
-              motivo: `o teto de ${TETO_POR_HORA} alertas por hora foi atingido e há paciente esperando sem vaga há ${Math.floor(esperaMs / 60_000)} min`,
+              motivo: `o teto de ${TETO_POR_HORA} alertas por hora foi atingido e há paciente esperando há ${humanizarEspera(esperaMs)} sem vaga${semDestino ? ` — ${semDestino}` : ''}`,
             });
           } else {
             const r = await deps.enviar({ ...cfg!, numero: destino!, texto: textoDoAvisoDoTeto() }).catch(() => 'incerto' as ResultadoDoEnvio);
-            if (r === 'recusado') {
-              avisoDoTetoEm.delete(chaveDoTeto); // não saiu: tenta de novo depois do recuo
-              recuoDaUnidade.set(unit.id, agora.getTime() + RECUO_DA_EVOLUTION_MS);
-            }
             logger.warn({ unit: unit.slug, resultado: r }, `${AUTOMACAO_SEM_RESPOSTA_GRUPO}: teto de ${TETO_POR_HORA} alertas por hora atingido — aviso único ao grupo`);
+            if (r === 'recusado') {
+              // não saiu: tenta de novo depois do recuo — e a varredura da unidade PARA aqui, como no alerta normal (as outras candidatas também estão sem vaga)
+              avisoDoTetoEm.delete(chaveDoTeto);
+              recuoDaUnidade.set(unit.id, agora.getTime() + RECUO_DA_EVOLUTION_MS);
+              break;
+            }
           }
         }
         continue;
@@ -337,17 +391,18 @@ export async function verificarUnidadeSemRespostaNoGrupo(
           acao: 'mandaria',
           alvo: 'alerta ao grupo da recepção',
           valor: texto,
-          motivo: 'paciente sem nenhuma resposta além do limite de espera, em horário de atendimento — avisaria o grupo da recepção',
+          motivo: `paciente sem nenhuma resposta além do limite de espera, em horário de atendimento — avisaria o grupo da recepção${semDestino ? ` (${semDestino})` : ''}`,
         });
-        simuladoEm.set(chaveDoLead, agora);
-        aparar(simuladoEm, (t) => agora.getTime() - t.getTime() < REALERTA_MS);
+        alertadoNaMemoria.set(chaveDoLead, agora);
+        aparar(alertadoNaMemoria, (t) => agora.getTime() - t.getTime() < REALERTA_MS);
         resumo.simulados++;
         vaga = null;
         conferida();
         continue;
       }
 
-      const r = await deps.enviar({ ...cfg!, numero: destino!, texto });
+      // O envio de verdade nunca lança (devolve 'recusado'/'incerto'); se alguém trocar por outro que lança, vale como recusado: sem marca, sem gastar vaga, e a unidade para.
+      const r = await deps.enviar({ ...cfg!, numero: destino!, texto }).catch(() => 'recusado' as ResultadoDoEnvio);
       if (r === 'recusado') {
         // não saiu: devolve a vaga, sem marca; e a unidade para por 5 min (a Evolution fora do ar não leva uma rajada de tentativas por minuto)
         devolverVaga(chaveDoTeto, agora.getTime());
@@ -357,7 +412,9 @@ export async function verificarUnidadeSemRespostaNoGrupo(
         break;
       }
       vaga = null;
-      // `ok` e `incerto` (pode ter saído) gravam a marca: não repete.
+      // `ok` e `incerto` (pode ter saído) gravam a marca: não repete. A memória vem ANTES: `marcarAviso` engole o erro do banco, e sem ela a próxima fala do paciente nesta espera geraria outro alerta.
+      alertadoNaMemoria.set(chaveDoLead, agora);
+      aparar(alertadoNaMemoria, (t) => agora.getTime() - t.getTime() < REALERTA_MS);
       await deps.marcarAlertado(unit, c.leadId, agora);
       resumo.enviados++;
       conferida();
@@ -385,7 +442,7 @@ async function varrer(): Promise<void> {
         logger.warn({ err: String(err), unit: unit.slug }, `${AUTOMACAO_SEM_RESPOSTA_GRUPO}: unidade falhou`);
         return null;
       });
-      if (r && (r.enviados || r.simulados || r.noTeto || r.cobertosPelaPassagem)) logger.info({ unit: unit.slug, estado, ...r }, `${AUTOMACAO_SEM_RESPOSTA_GRUPO}: varredura`);
+      if (r && (r.enviados || r.simulados || r.noTeto || r.cobertosPelaPassagem || r.tetoDesconhecido)) logger.info({ unit: unit.slug, estado, ...r }, `${AUTOMACAO_SEM_RESPOSTA_GRUPO}: varredura`);
     }
   } catch (err) {
     logger.warn({ err: String(err) }, `${AUTOMACAO_SEM_RESPOSTA_GRUPO}: varredura falhou`);
