@@ -59,6 +59,7 @@ import { contasDosRelatorios } from '../lib/relatorio-leads.js';
 import { seloSofiaJs } from '../lib/chatwoot-selo-sofia.js';
 import { barraPorPapelJs } from '../lib/chatwoot-barra-papel.js';
 import { modoWhatsappJs } from '../lib/chatwoot-modo-whatsapp.js';
+import { secaoPacienteJs } from '../lib/chatwoot-secao-paciente-ui.js';
 import { dominioContaJs } from '../lib/chatwoot-dominio-conta.js';
 import { dominiosDasClinicas } from '../lib/chatwoot-unidades.js';
 import { rotuloRoboJs } from '../lib/chatwoot-rotulo-robo.js';
@@ -1807,7 +1808,9 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const barra = barraPorPapelJs();
   // o «modo WhatsApp» (2 colunas: lista + conversa; painel do contato em gaveta): só visual, por conta; vazio sem CHATWOOT_MODO_WHATSAPP_CONTAS
   const modoWhatsapp = modoWhatsappJs(process.env, agente);
-  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, barra, modoWhatsapp].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
+  // a seção «Paciente» nos dados do contato (franquia + Caixa, só leitura, só na aparência «WhatsApp Web»): vazia sem CHATWOOT_SECAO_PACIENTE_CONTAS
+  const secaoPaciente = secaoPacienteJs(origem);
+  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, barra, modoWhatsapp, secaoPaciente].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
   // «Relatórios» (08/12): as contas do CRM com a tela ligada (CHATWOOT_RELATORIOS_CONTAS; vazia = o item nunca aparece). Só ids inteiros: nada do ambiente além disto vai neste arquivo público
   const contasRel = JSON.stringify(contasDosRelatorios(process.env));
   return `${MENU_JS.split('__AGENTE__').join(origem).split('__CONTAS_REL__').join(contasRel)}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
