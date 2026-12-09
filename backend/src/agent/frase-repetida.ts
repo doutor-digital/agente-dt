@@ -90,7 +90,7 @@ export function fraseIsenta(frase: string): boolean {
 // ── dia e hora da oferta ──────────────────────────────────────────────────────────────────────────────────────────
 
 const DIA_DA_SEMANA = /(?<![\p{L}])(segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo|hoje|amanh[ãa])(?:-feira)?(?![\p{L}])/giu;
-const HORA_DE_RELOGIO = /(?<![\d/])(\d{1,2})\s*(?:h\s*(\d{2})?(?![\p{L}])|:(\d{2}))/giu;
+const HORA_DE_RELOGIO = /(?<![\d/])(\d{1,2})\s*(?:h(\d{2})?(?![\p{L}\d])|:(\d{2}))/giu;
 const DATA_NUMERICA = /(?<![\d/])\d{1,2}\/\d{1,2}(?:\/\d{2,4})?(?![\d/])/g;
 
 /** Os dias, datas e horas que a frase cita, normalizados («terca», «10:00», «04/11»). Duas frases com marcadores diferentes são ofertas diferentes, mesmo com o resto das palavras igual. */
@@ -98,7 +98,7 @@ export function marcadoresDeAgenda(frase: string): Set<string> {
   const out = new Set<string>();
   for (const m of frase.matchAll(DIA_DA_SEMANA)) out.add(semAcento(m[1]!).replace('ç', 'c'));
   for (const m of frase.matchAll(HORA_DE_RELOGIO)) out.add(`${String(Number(m[1])).padStart(2, '0')}:${m[2] ?? m[3] ?? '00'}`);
-  for (const m of frase.matchAll(DATA_NUMERICA)) out.add(m[0]);
+  for (const m of frase.matchAll(DATA_NUMERICA)) out.add(m[0].split('/').map((x) => x.padStart(2, '0')).join('/'));
   return out;
 }
 const mesmosMarcadores = (a: string, b: string): boolean => {
@@ -110,7 +110,7 @@ const mesmosMarcadores = (a: string, b: string): boolean => {
 // ── o paciente perguntou? ─────────────────────────────────────────────────────────────────────────────────────────
 
 /** Pergunta sem «?» (comum no WhatsApp): começa por palavra interrogativa, ou traz a pergunta de sempre. «pode ser às 9» NÃO é pergunta. */
-const COMECA_COM_INTERROGATIVA = /(?:^|[.!\n]\s*)(?:e\s+)?(?:quanto|quantos|quantas|qual|quais|quando|onde|como|quem|por\s*que|o\s+que|que\s+horas|aceita(?:m)?|atende(?:m)?|tem|t[eê]m|existe|faz(?:em)?|d[aá]\s+(?:pra|para)|vc[s]?|voc[eê]s)(?![\p{L}])/iu;
+const COMECA_COM_INTERROGATIVA = /(?:^|[.!\n]\s*)(?:e\s+)?(?:quanto|quantos|quantas|qual|quais|onde|por\s*que|o\s+que|que\s+horas|aceita(?:m)?|atende(?:m)?|existe|d[aá]\s+(?:pra|para))(?![\p{L}])/iu;
 const PERGUNTA_DE_SEMPRE = /quanto\s+tempo|quanto\s+custa|qual\s+(?:[oa]\s+)?(?:valor|pre[çc]o)|como\s+(?:[eé]|funciona)\s+a\s+consulta/iu;
 export function pacientePerguntou(fala: string): boolean {
   return fala.includes('?') || COMECA_COM_INTERROGATIVA.test(fala.trim()) || PERGUNTA_DE_SEMPRE.test(fala);
@@ -231,9 +231,10 @@ export function analiseDoSeco(e: EntradaDaConferencia): AnaliseDoSeco | null {
   const haAfirmacao = frases.some((f) => !f.includes('?'));
   const motivo = haPergunta && haAfirmacao ? 'pergunta e afirmação repetidas' : haPergunta ? 'pergunta repetida' : 'afirmação repetida';
   const cortada = semAsFrases(e.texto, frases);
+  const restariam = frasesSemAbreviacao(e.texto).filter((p) => !frases.includes(p.frase.trim()) && !BOTOES.test(p.frase)).length;
   const palavrasNoTotal = palavrasDoTexto(e.texto);
   const palavrasQueSairiam = cortada === e.texto ? 0 : Math.max(0, palavrasNoTotal - palavrasDoTexto(cortada));
-  const consequencia = palavrasQueSairiam > 0 ? `cortaria ${palavrasQueSairiam} de ${palavrasNoTotal} palavras` : `ficaria como veio (era a resposta toda, ${palavrasNoTotal} palavras)`;
+  const consequencia = palavrasQueSairiam > 0 ? `cortaria ${palavrasQueSairiam} de ${palavrasNoTotal} palavras` : (restariam === 0 ? `ficaria como veio (era a resposta toda, ${palavrasNoTotal} palavras)` : `ficaria como veio (o resto ficaria sem conteúdo, ${palavrasNoTotal} palavras)`);
   return {
     motivo,
     frases: frases.length,

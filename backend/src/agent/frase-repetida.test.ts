@@ -90,6 +90,13 @@ test('o fecho que volta depois de outras trocas é detectado, e o passo do rastr
   for (const pedaco of ['terça', 'Terça', 'consulta', 'dor', 'meses', 'marcar']) assert.ok(!registro.includes(pedaco), `o registro não pode citar «${pedaco}»`);
 });
 
+test('o resto sem conteúdo é dito como tal (não como «resposta toda»)', () => {
+  const a = analiseDoSeco({ texto: `${OFERTA} Ok!`, falas: FALAS_DO_FECHO });
+  assert.ok(a);
+  assert.equal(a.palavrasQueSairiam, 0);
+  assert.match(a.titulo, /o resto ficaria sem conteúdo/);
+});
+
 test('resposta toda repetida: registra que «ficaria como veio» (0 palavras cortadas)', () => {
   const a = analiseDoSeco({ texto: OFERTA, falas: FALAS_DO_FECHO });
   assert.ok(a);
@@ -118,6 +125,7 @@ test('(:126) a MESMA oferta com outro dia ou outra hora NÃO é repetição', ()
   // a MESMA oferta, com os mesmos dia e horas, segue sendo repetição
   assert.equal(frasesRepetidas({ texto: `Posso seguir e marcar a consulta pra TERÇA-FEIRA, às 10h ou às 16h?`, falas }).length, 1);
   assert.deepEqual([...marcadoresDeAgenda('terça-feira, 10h ou 16h30, dia 04/11')].sort(), ['04/11', '10:00', '16:30', 'terca']);
+  assert.deepEqual([...marcadoresDeAgenda('dia 4/11 às 10h 16h')].sort(), ['04/11', '10:00', '16:00']);
 });
 
 test('(:120) pergunta do paciente SEM «?» conta como pergunta: a explicação repetida não é registrada, só a pergunta da Sofia', () => {
@@ -128,6 +136,8 @@ test('(:120) pergunta do paciente SEM «?» conta como pergunta: a explicação 
   // sem «?» e sem palavra interrogativa («pode ser às 9» é aceite, não pergunta): a conferência segue valendo
   assert.equal(pacientePerguntou('pode ser às 9'), false);
   assert.equal(pacientePerguntou('aceita cartão'), true);
+  assert.equal(pacientePerguntou('Tem sim, terça fica bom'), false, 'resposta, não pergunta');
+  assert.equal(pacientePerguntou('Como falei, terça'), false);
   assert.equal(pacientePerguntou('Sim, e como é a consulta'), true);
   // a pergunta REPETIDA da Sofia ainda é registrada mesmo quando ele perguntou outra coisa (só a explicação, que é resposta, fica de fora)
   assert.deepEqual(frasesRepetidas({ texto: `${expl} Prefere de manhã ou à tarde?`, falas }), ['Prefere de manhã ou à tarde?']);
