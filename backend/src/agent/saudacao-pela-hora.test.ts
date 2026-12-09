@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { Unit } from '@prisma/client';
 
-import { corrigirSaudacaoPelaHora, registrarDaSaudacao, saudacaoNaDeclaracao, saudacaoPelaHoraEstado, ID_AUTOMACAO_SAUDACAO } from './saudacao-pela-hora.js';
+import { corrigirSaudacaoPelaHora, registrarDaSaudacao, saudacaoNaDeclaracao, saudacaoPelaHoraEstado, saudacaoSegueNoTexto, ID_AUTOMACAO_SAUDACAO } from './saudacao-pela-hora.js';
 import { mesmoTexto, validarResposta, type EntradaDaValidacao } from './validar-resposta.js';
 import type { RespostaEstruturada } from './responder-tool.js';
 import { aplicarGuardrail } from './guardrail.js';
@@ -258,13 +258,21 @@ test('VALIDAR: a troca de 2 palavras derrubaria a conferência da declaração (
   }
 });
 
-test('VALIDAR: a marcação declarada também segue conferida depois da troca', () => {
+test('VALIDAR: a marcação declarada também segue conferida depois da troca (texto sem nada que a regra de TEXTO pegue: só a declaração acusa)', () => {
   _semearParaTeste([{ slug: 'sp-validar', automacao: ID_AUTOMACAO_SAUDACAO, estado: 'ligado' }]);
-  const msg = 'Bom dia! Sua consulta está marcada pra quinta às 10h.';
+  // 10 palavras, sem «marcada», sem horário, sem preço: a regra de texto não acha nada; só `afirmaMarcacao=true` da declaração pode barrar
+  const msg = 'Bom dia! Está tudo certo por aqui, qualquer coisa me chame.';
   const g = aplicarGuardrail(msg, unidade('sp-validar'), { agora: TARDE });
+  assert.match(g.text, /^Boa tarde! /);
   const decl = declaracao(msg, { passaAEquipe: false, afirmaMarcacao: true });
+  const motivos = (e: EntradaDaValidacao) => validarResposta(e).map((a) => a.motivo);
+  assert.deepEqual(motivos(entrada(msg, { ...decl, mensagem: msg })), ['marcacao-sem-crm'], 'sem a troca a declaração é conferida (referência)');
+  assert.deepEqual(motivos(entrada(g.text, null)), [], 'a regra de texto sozinha não acusa nada: a prova depende da declaração');
+  // a armadilha: a troca sozinha derruba a conferência da declaração
+  assert.deepEqual(motivos(entrada(g.text, decl)), [], 'sem o conserto a declaração deixa de ser conferida');
+  // com a mesma troca na declaração (o que o grafo faz) a marcação sem consulta volta a ser barrada
   const decl2 = saudacaoNaDeclaracao(decl, g.saudacao!)!;
-  assert.ok(validarResposta(entrada(g.text, decl2)).some((a) => a.motivo === 'marcacao-sem-crm'));
+  assert.deepEqual(motivos(entrada(g.text, decl2)), ['marcacao-sem-crm']);
 });
 
 test('saudacaoNaDeclaracao: sem troca ou sem declaração devolve o que recebeu; declaração com outra abertura não é tocada', () => {
@@ -303,6 +311,8 @@ test('registrarDaSaudacao grava só o par, a hora local e o motivo (trocaria / d
   });
   registrarDaSaudacao(unidade, 4323, { dito: 'bom dia', certo: 'boa tarde', hora: '15:07', motivo: 'trocada', trocou: true }, simular);
   assert.match(String(chamadas[2]!.s.motivo), /; trocou: trocada$/);
+  assert.equal(chamadas[0]!.s.valor, 'bom dia → boa tarde', 'seco: o par sem marca');
+  assert.equal(chamadas[2]!.s.valor, 'bom dia → boa tarde (trocou)', 'ligado: o par com «(trocou)», para a trava de 1 hora não confundir os dois');
   assert.match(String(chamadas[0]!.s.motivo), /; trocaria: trocada$/);
   assert.match(String(chamadas[1]!.s.motivo), /; deixou como está: citacao$/);
   assert.equal(chamadas[1]!.s.acao, 'pularia');
@@ -423,9 +433,10 @@ test('o grafo: histórico e declaração do responder levam a troca; rastro e re
   assert.ok(i > fonte.indexOf('if (guard.rewritten) {'));
   // o rastro e o registro vêm DEPOIS da confirmação padronizada
   const j = fonte.indexOf('const substituida = ');
-  assert.ok(j > fonte.indexOf('confirmacaoSubstituiuOTexto = true;'), 'o rastro tem de vir depois da confirmação padronizada');
+  assert.ok(j > fonte.indexOf('confirmacaoSubstituiuOTexto = saida.como'), 'o rastro tem de vir depois da confirmação padronizada');
   const rastro = fonte.slice(j - 200, j + 1700);
-  assert.match(rastro, /response\.content === FALLBACK_LOOP_GUARDRAIL \|\| confirmacaoSubstituiuOTexto/);
+  assert.match(rastro, /sd\.motivo === 'trocada' && \(response\.content === FALLBACK_LOOP_GUARDRAIL \|\| confirmacaoSubstituiuOTexto\)/, 'vale também no seco (`trocou` é falso lá): o «trocaria» de um texto que a confirmação ou o loop tomaram não é anotado');
+  assert.match(fonte, /confirmacaoSubstituiuOTexto = saida\.como !== 'anexada' \|\| !saudacaoSegueNoTexto\(saida\.texto, guard\.saudacao\);/, 'na confirmação anexada o aviso (com a troca) chega ao paciente');
   assert.match(rastro, /if \(!substituida\) registrarDaSaudacao\(unit, Number\(state\.leadId \|\| leadIdDaConversa \|\| 0\), sd\)/);
   assert.match(rastro, /deixada como está/, 'também deixa rastro quando decide não trocar');
 });
@@ -460,7 +471,7 @@ test('CRM novo, LIGADA: a resposta sai com o cumprimento certo e a troca fica re
   assert.equal(resposta, 'Boa tarde! 😊 Que bom te ver por aqui. Posso te ajudar com o agendamento?');
   // o CRM novo não deixa rastro por turno: no ligado também fica o registro (par, hora, motivo «trocou»), para haver número depois de ligar
   assert.equal(simuladas.length, 1);
-  assert.deepEqual([simuladas[0]!.s.acao, simuladas[0]!.s.valor], ['gravaria', 'bom dia → boa tarde']);
+  assert.deepEqual([simuladas[0]!.s.acao, simuladas[0]!.s.valor], ['gravaria', 'bom dia → boa tarde (trocou)'], 'no ligado o valor diz «(trocou)»: separa do «trocaria» do seco');
   assert.match(String(simuladas[0]!.s.motivo), /trocou: trocada/);
   // a hora vem do relógio do pedido (`agora`), não do relógio da máquina: a mesma resposta, às 22h05 (São Paulo), vira «Boa noite»
   const noite = await sofiaDoCrmNovo('crm-ligada', TEXTO, new Date('2026-12-10T01:05:00Z'));
@@ -482,4 +493,64 @@ test('CRM novo, DESLIGADA: nada muda e nada é gravado', async () => {
   const { resposta, simuladas } = await sofiaDoCrmNovo('crm-desligada', TEXTO);
   assert.equal(resposta, TEXTO);
   assert.deepEqual(simuladas, []);
+});
+
+// ── achados da revisão do sênior ────────────────────────────────────────────────────────────
+
+test('trava de 1 hora do registro: um «trocou» logo depois de um «trocaria» do MESMO cartão não some (a chave ligada no meio da hora)', async () => {
+  const { prisma } = await import('../lib/prisma.js');
+  const gravados: Array<{ valor: string | null; motivo: string | null }> = [];
+  Object.defineProperty(prisma, 'automacaoSimulacao', {
+    value: { upsert: async (a: { create: { valor: string | null; motivo: string | null } }) => void gravados.push(a.create), deleteMany: async () => ({}) },
+    configurable: true,
+  });
+  const u = { id: 'u-trava', slug: 'x-trava' };
+  const base = { dito: 'bom dia' as const, certo: 'boa tarde' as const, hora: '15:07', motivo: 'trocada' as const };
+  registrarDaSaudacao(u, 777001, { ...base, trocou: false }); // seco
+  registrarDaSaudacao(u, 777001, { ...base, trocou: false }); // o mesmo de novo: a trava de 1 hora o segura
+  registrarDaSaudacao(u, 777001, { ...base, trocou: true }); // ligada: outra decisão, vai ao banco
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(gravados.map((g) => g.valor), ['bom dia → boa tarde', 'bom dia → boa tarde (trocou)']);
+  assert.match(String(gravados[1]!.motivo), /; trocou: trocada$/);
+});
+
+test('saudacaoSegueNoTexto: ligado procura o cumprimento CERTO, seco o que o modelo disse; sem decisão, não', () => {
+  const ligado = { dito: 'bom dia' as const, certo: 'boa tarde' as const, trocou: true };
+  const seco = { ...ligado, trocou: false };
+  assert.equal(saudacaoSegueNoTexto('Boa tarde! Aviso: procure o pronto-socorro.\n\nAgendado ✔', ligado), true, 'anexada: o aviso com a troca chega');
+  assert.equal(saudacaoSegueNoTexto('Agendado ✔\nQuinta, 10h', ligado), false, 'a confirmação tomou o lugar');
+  assert.equal(saudacaoSegueNoTexto('Bom dia! Aviso.\n\nAgendado ✔', seco), true);
+  assert.equal(saudacaoSegueNoTexto('Bom dia! Aviso.', undefined), false);
+});
+
+test('CRM novo: mensagem SEGURADA pelo preço único não anota a saudação (ela não sai); sem o preço fora o mesmo texto anota', async () => {
+  _semearParaTeste([{ slug: 'crm-preco', automacao: ID_AUTOMACAO_SAUDACAO, estado: 'ligado' }]);
+  const u = { ...unidade('crm-preco'), systemPrompt: 'A consulta de avaliação custa R$ 200.', sourceProdutos: 'Consulta de avaliação: R$ 200' } as unknown as Unit;
+  const rodar = async (reply: string) => {
+    const simuladas: Array<{ automacao: string; s: Simulacao }> = [];
+    const r = await rodarSofiaDoChatwoot(
+      { unit: u, falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'ligado', lida, chat, agora: () => TARDE },
+      { rodarTeste: modelo(reply), precoUnico: 'ligado', simular: ((_x: unknown, automacao: string, s: Simulacao) => void simuladas.push({ automacao, s })) as never },
+    );
+    return { r, saudacao: simuladas.filter((x) => x.automacao === ID_AUTOMACAO_SAUDACAO) };
+  };
+  const certo = await rodar('Bom dia! 😊 A consulta de avaliação custa R$ 200 e dá para marcar hoje.');
+  assert.equal(certo.r!.precoSegurado, null, 'pré-condição: preço da unidade não é segurado');
+  assert.equal(certo.saudacao.length, 1, 'controle: com o preço certo a troca é anotada');
+  const fora = await rodar('Bom dia! 😊 A consulta de avaliação custa R$ 987 e dá para marcar hoje.');
+  assert.ok(fora.r!.precoSegurado, 'pré-condição: o preço de fora foi segurado');
+  assert.deepEqual(fora.saudacao, []);
+});
+
+test('CRM novo em modo de observação (a mensagem não chega ao paciente): com a chave ligada anota «trocaria», nunca «trocou»', async () => {
+  _semearParaTeste([{ slug: 'crm-obs', automacao: ID_AUTOMACAO_SAUDACAO, estado: 'ligado' }]);
+  const simuladas: Array<{ automacao: string; s: Simulacao }> = [];
+  await rodarSofiaDoChatwoot(
+    { unit: unidade('crm-obs'), falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'seco', lida, chat, agora: () => TARDE },
+    { rodarTeste: modelo(TEXTO), simular: ((_u: unknown, automacao: string, s: Simulacao) => void simuladas.push({ automacao, s })) as never },
+  );
+  const s = simuladas.filter((x) => x.automacao === ID_AUTOMACAO_SAUDACAO);
+  assert.equal(s.length, 1);
+  assert.equal(s[0]!.s.valor, 'bom dia → boa tarde');
+  assert.match(String(s[0]!.s.motivo), /trocaria: trocada/);
 });

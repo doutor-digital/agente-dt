@@ -111,9 +111,22 @@ export function saudacaoNaDeclaracao<T extends { mensagem: string }>(resposta: T
 }
 
 /**
+ * A abertura que o guardrail deixou ainda está no texto que sai? Depois da troca (ligado) é o cumprimento certo; em seco a resposta não mudou, é o que o modelo disse.
+ * Usada no turno de aviso urgente, em que a confirmação padronizada é ANEXADA depois do aviso do modelo (a abertura chega ao paciente) em vez de tomar o lugar da resposta.
+ */
+export function saudacaoSegueNoTexto(textoFinal: string, d: Pick<DecisaoDaSaudacao, 'dito' | 'certo' | 'trocou'> | undefined): boolean {
+  if (!d) return false;
+  return textoFinal.toLowerCase().includes(d.trocou ? d.certo : d.dito);
+}
+
+/**
  * Grava em `automacao_simulacoes` o par «de → para», a hora local e o código do motivo (NUNCA o texto da mensagem nem dado do paciente): no SECO é o que a regra
  * trocaria; no LIGADO é o que ela trocou (a régua e o CRM novo não deixam rastro por turno, e sem isto não haveria número para provar depois de ligar).
  * Um registro por cartão (a tabela é por unidade+automação+cartão+alvo): o que vale é a última decisão daquele cartão. Nunca lança.
+ *
+ * `acao` é `gravaria` nos dois casos (não há uma ação «gravou» no catálogo da tela); o que separa «trocaria» (seco) de «trocou» (ligado) é o `valor`
+ * (`bom dia → boa tarde` × `bom dia → boa tarde (trocou)`), e isso também importa para a trava de 1 hora do `registrarSimulacao`, que NÃO olha o motivo:
+ * sem a diferença no `valor`, um «trocou» logo depois de um «trocaria» do mesmo cartão (a chave foi ligada no meio da hora) sumiria sem ir ao banco.
  */
 export function registrarDaSaudacao(unit: { id: string; slug: string }, leadId: number, d: DecisaoDaSaudacao, simular: typeof registrarSimulacao = registrarSimulacao): void {
   try {
@@ -122,7 +135,7 @@ export function registrarDaSaudacao(unit: { id: string; slug: string }, leadId: 
       leadId,
       acao: troca ? 'gravaria' : 'pularia',
       alvo: 'saudação da abertura',
-      valor: troca ? `${d.dito} → ${d.certo}` : `${d.dito} (fica: ${d.motivo})`,
+      valor: troca ? `${d.dito} → ${d.certo}${d.trocou ? ' (trocou)' : ''}` : `${d.dito} (fica: ${d.motivo})`,
       motivo: `cumprimento_fora_de_hora às ${d.hora} (hora local); ${troca ? (d.trocou ? 'trocou' : 'trocaria') : 'deixou como está'}: ${d.motivo}`,
     });
   } catch {

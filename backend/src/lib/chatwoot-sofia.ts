@@ -796,8 +796,10 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
       regrasEnsinadas: await regrasEnsinadasParaATrava(p.unit),
       agora: (deps.agora ?? p.agora)?.(),
     });
-    // saudação pela hora: anota o par «de → para», a hora local e o código do motivo (nunca o texto), no seco e no ligado (aqui não há rastro por turno); no ligado a troca já está em `g.text`
-    if (g.saudacao) registrarDaSaudacao(p.unit, leadDaConversaChatwoot(p.conversa), g.saudacao, deps.simular);
+    // saudação pela hora: anota o par «de → para», a hora local e o código do motivo (nunca o texto), no seco e no ligado (aqui não há rastro por turno); no ligado a troca já está em `g.text`.
+    // Não anota quando a mensagem foi SEGURADA pelo preço único (não sai, quem chama avisa a equipe) e, com o CRM em modo de observação (`seco`, a mensagem não chega ao paciente),
+    // anota como «trocaria» mesmo com a chave ligada: nunca «trocou» para uma mensagem que ninguém recebeu.
+    if (g.saudacao && !precoSegurado) registrarDaSaudacao(p.unit, leadDaConversaChatwoot(p.conversa), { ...g.saudacao, trocou: g.saudacao.trocou && p.modo === 'ligado' }, deps.simular);
     resposta = g.text.trim();
   }
 
