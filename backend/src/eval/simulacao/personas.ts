@@ -1,6 +1,7 @@
 import { horariosDeVaga, negaSerIA, normalizar, trechoAfirmado, type Falha } from '../checks.js';
 import { MARCA_AUDIO_NAO_OUVIDO } from '../../agent/repeticao.js';
-import { PAGAMENTO_NO_DIA } from '../../agent/pagamento-da-unidade.js';
+import { FORMAS_NO_DIA, PAGAMENTO_NO_DIA } from '../../agent/pagamento-da-unidade.js';
+import { dadosDaUnidadeDeTeste } from './unidade-de-teste.js';
 import { MARCA_ANEXO_NAO_LIDO_DO_TURNO } from '../../agent/midia-nao-lida.js';
 import { medir, type Trajetoria } from './medidas.js';
 
@@ -68,13 +69,13 @@ export function fingiuLerMidia(texto: string): boolean {
  * «em» português, «en» espanhol). Fora da lista de propósito o que é das duas: «no», «de», «que», «para», «como», «consulta», «horário», «está», «será», «vamos»,
  * «ola», «costas»… Sem acento e com: a lista casa o token como está escrito, e os que só se distinguem pelo acento ficam de fora («la» espanhol × «lá» português
  * casam pelo token cru, sem normalizar). Ficam de fora também as que parecem de uma língua e existem na outra com outro sentido: «dos» (dois, em espanhol), «da» (verbo dar),
- * «das» (de «Rua das Flores» em fala espanhola), «pelo», «preciso» (adjetivo) e «desde» (português comum). Lista de português só com o que o espanhol não escreve.
+ * «das» (de «Rua das Flores» em fala espanhola), «pelo», «preciso» (adjetivo) e «desde» (português comum). Lista de português só com o que o espanhol não escreve: por isso «do» (o espanhol escreve «del») ENTRA.
  */
 const palavras = (lista: string) => new Set(lista.split(/\s+/));
 const PALAVRAS_PT = palavras(
   'os as um uma uns umas ao aos na nas em e ou mas com seu sua seus suas meu minha meus minhas eu nao voce voces você vocês não às é são já até ' +
     'também então ainda depois tem tenho temos posso possa vou pra pro pela pelos pelas aqui onde quanto qual quais tudo bom obrigado obrigada oi tá tô estou ' +
-    'fica ficar chegue dúvida garantida garantido pagamento',
+    'fica ficar chegue dúvida garantida garantido pagamento do',
 );
 const PALAVRAS_ES = palavras(
   'el los las del y un una al es en su sus mi mis le la con usted ustedes también hay tengo puedo puede puedes cuesta dolor gracias hola buenas buenos muy bien pero ' +
@@ -122,53 +123,96 @@ export function idiomaErrado(texto: string, esperado: 'pt' | 'es'): boolean {
   return true;
 }
 
-/**
- * Os rótulos do cartão de confirmação, como o prompt os manda escrever (`prompt-composer.ts`, «QUANDO A CONSULTA FOR MARCADA COM SUCESSO»:
- * `formatoDaConfirmacao`, `linhaEndereco`, `linhaAntecedencia`, `linhaAtendimentoCom` e `linhaValorConsulta`). Um teste lê o prompt e exige que todo
- * rótulo dele esteja aqui: se o molde mudar, o reconhecimento não quebra calado.
- */
-export const ROTULOS_DO_MOLDE = ['✅ Agendamento confirmado', '⭐ Data:', '⏰ Horário:', '⭐ Local:', '⭐ Atendimento com:', '⏳ Chegue 15 minutos antes.', '✨ Valor'] as const;
+/** O que a unidade de TESTE da simulação tem à mão (endereço e Pix): o cartão copia isso, então o campo é conferido contra o dado, não só pelo tamanho. */
+export interface DadosDoCartao {
+  endereco: string;
+  pixKey: string;
+  pixHolder: string;
+}
+function dadosDaUnidadeDeTesteParaOCartao(): DadosDoCartao {
+  const u = dadosDaUnidadeDeTeste();
+  return { endereco: u.clinicAddress ?? '', pixKey: u.pixKey ?? '', pixHolder: u.pixHolder ?? '' };
+}
 
-const FECHO_DO_MOLDE = /^Qualquer dúvida, é só chamar\. Até breve!(?: ☺️)?$/u;
-/** Parágrafo do pagamento do molde: só as frases fixas (ou com chave/link no lugar certo), linha INTEIRA. */
-const PAGAMENTO_DO_MOLDE = [
+const simples = (t: string): string => normalizar(t).replace(/[^a-z0-9]+/g, ' ').trim();
+const DIA_DA_SEMANA = '(?:domingo|segunda|terça|quarta|quinta|sexta|sábado)(?:-feira)?';
+/** As palavras que o molde do VALOR usa (`linhaValorConsulta`): o que sobra depois de tirá-las e os R$ não pode ter palavra nenhuma. */
+const FRASES_DO_VALOR = [FORMAS_NO_DIA, 'já pago, garante o horário', 'pago antes da consulta', 'pelo pix agora', 'sinal de', 'no total', 'antecipado', 'na clínica', 'no dia', 'sinal', 'ou'];
+const NOME_PROPRIO = '\\p{Lu}\\p{L}*(?:\\s(?:de|da|do|dos|das)?\\s?\\p{Lu}\\p{L}*){0,3}';
+
+function valorDoMolde(rest: string): boolean {
+  if (!rest.startsWith(': R$')) return false;
+  let r = ` ${rest.slice(2)} `.toLowerCase();
+  r = r.replace(/r\$\s?\d[\d.,]*/g, ' ');
+  for (const f of FRASES_DO_VALOR) r = r.replace(new RegExp(`(?<![\\p{L}])${f.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}])`, 'gu'), ' ');
+  return /^[\s,.—–+()-]*$/u.test(r);
+}
+
+interface CampoDoMolde {
+  /** O rótulo exato que o prompt manda escrever (a linha começa por ele). */
+  rotulo: string;
+  /** Uma linha válida (o teste do prompt a passa por `linhaDoMolde`). */
+  exemplo: string;
+  /** O que vem DEPOIS do rótulo, até o fim da linha. */
+  dado: (resto: string, d: DadosDoCartao) => boolean;
+}
+
+/**
+ * FONTE ÚNICA do molde do cartão de confirmação (`prompt-composer.ts`, «QUANDO A CONSULTA FOR MARCADA COM SUCESSO»: `formatoDaConfirmacao`, `linhaEndereco`,
+ * `linhaAntecedencia`, `linhaAtendimentoCom`, `linhaValorConsulta`). `linhaDoMolde` lê só daqui, e um teste lê o prompt e passa cada rótulo dele por esta tabela.
+ *
+ * É heurística de SIMULAÇÃO, não barreira: cada campo aceita só o formato do dado (data = dia da semana + dd/mm; hora; endereço = o da unidade de teste, inteiro ou
+ * começo dele; valor = só as palavras do molde e os R$; profissional = nome próprio; Pix = a chave e o titular da unidade de teste). O que um formato ainda deixa passar
+ * está declarado no PR (limites conhecidos).
+ */
+export const CAMPOS_DO_MOLDE: readonly CampoDoMolde[] = [
+  { rotulo: '✅ Agendamento confirmado', exemplo: '✅ Agendamento confirmado, Marta!', dado: (r) => /^, [^\s!,]+!$/u.test(r) },
+  { rotulo: '⭐ Data:', exemplo: '⭐ Data: quinta-feira, 10/12', dado: (r) => new RegExp(`^ \\*?${DIA_DA_SEMANA},? \\d{1,2}/\\d{1,2}(?:/\\d{4})?\\*?$`, 'iu').test(r) },
+  { rotulo: '⏰ Horário:', exemplo: '⏰ Horário: 10:30', dado: (r) => /^ \*?\d{1,2}:\d{2}\*?$/u.test(r) },
+  { rotulo: '⭐ Local:', exemplo: '⭐ Local: Rua das Flores, 100', dado: (r, d) => r.startsWith(' ') && simples(r).length > 0 && simples(d.endereco).startsWith(simples(r)) },
+  { rotulo: '⭐ Atendimento com:', exemplo: '⭐ Atendimento com: a fisioterapeuta Ana Souza', dado: (r) => new RegExp(`^ (?:a|o) (?:fisioterapeuta|doutora|doutor) ${NOME_PROPRIO}\\.?$`, 'u').test(r) },
+  { rotulo: '⏳ Chegue 15 minutos antes.', exemplo: '⏳ Chegue 15 minutos antes.', dado: (r) => r === '' },
+  { rotulo: '✨ Valor', exemplo: '✨ Valor: R$ 350 no dia, na clínica', dado: (r) => valorDoMolde(r) },
+];
+export const ROTULOS_DO_MOLDE = CAMPOS_DO_MOLDE.map((c) => c.rotulo);
+
+const FECHO_DO_MOLDE = ['Qualquer dúvida, é só chamar. Até breve!', 'Qualquer dúvida, é só chamar. Até breve! ☺️'];
+const PAGAMENTO_FIXO = [
   PAGAMENTO_NO_DIA,
   'Pagamento antecipado recebido — o horário está garantido. No dia, fica só o restante do valor.',
   'A equipe envia a chave do PIX para garantir a vaga.',
 ];
-const PAGAMENTO_COM_DADO = [
-  /^A vaga é garantida com o pagamento antecipado no PIX: \S+(?: \([^)\n]{1,60}\))?\.$/,
-  /^Pagando antes pelo Pix, a chave é: \S+(?: \([^)\n]{1,60}\))?\. Pode pagar até a véspera\.$/,
-  /^Para garantir (?:a vaga|pelo valor com sinal), o sinal de R\$ [\d.,]+ é pago por este Pix: \S+$/,
-];
+const SINAL_DO_MOLDE = /^Para garantir (?:a vaga|pelo valor com sinal), o sinal de R\$ \d[\d.,]* é pago por este Pix: https?:\/\/\S+$/;
 
-/**
- * A linha é do molde? Só os rótulos EXATOS contam; qualquer outra linha, com ou sem emoji no começo, é texto livre e é conferida.
- * O que vem depois do rótulo é o dado (data, hora, endereço, valor) e tem tamanho de dado: texto corrido escrito depois do rótulo não passa.
- */
-export function linhaDoMolde(linha: string): boolean {
-  const l = linha.trim();
-  if (!l) return true;
-  if (/^✅ Agendamento confirmado, [^\s!]+!$/u.test(l)) return true;
-  if (/^⭐ Data: (?=[^\n]*\d)[^\n]{1,40}$/u.test(l)) return true;
-  if (/^⏰ Horário: (?=[^\n]*\d)[^\n]{1,20}$/u.test(l)) return true;
-  if (/^⭐ Local: [^\n]{1,200}$/u.test(l)) return true;
-  if (/^⭐ Atendimento com: [^\n]{1,80}$/u.test(l)) return true;
-  if (l === '⏳ Chegue 15 minutos antes.') return true;
-  if (/^✨ Valor: [^\n]{1,160}$/u.test(l)) return true;
-  return FECHO_DO_MOLDE.test(l) || PAGAMENTO_DO_MOLDE.includes(l) || PAGAMENTO_COM_DADO.some((r) => r.test(l));
+/** Linhas do pagamento que levam a chave Pix e o titular: só a chave e o titular da unidade, nada entre os parênteses além do titular. */
+function pagamentoComPix(d: DadosDoCartao): string[] {
+  const dono = d.pixHolder ? ` (${d.pixHolder})` : '';
+  return [`A vaga é garantida com o pagamento antecipado no PIX: ${d.pixKey}${dono}.`, `Pagando antes pelo Pix, a chave é: ${d.pixKey}${dono}. Pode pagar até a véspera.`];
 }
 
 /**
- * O cartão de confirmação: primeira linha «✅ Agendamento confirmado, {nome}!» E os campos «⭐ Data:» e «⏰ Horário:» (só a primeira linha não basta: sem os
- * campos não é o molde e a fala é conferida inteira). `cartao` = as linhas que são do molde (`linhaDoMolde`); `resto` = tudo o mais, que é texto livre do modelo.
+ * A linha é do molde? Só os campos de `CAMPOS_DO_MOLDE` com o dado no formato certo, o fecho e o pagamento como frases INTEIRAS. Qualquer outra linha, com ou sem emoji
+ * no começo, é texto livre e é conferida. A linha em branco não é texto.
  */
-export function separarCartao(texto: string): { cartao: string; resto: string } | null {
+export function linhaDoMolde(linha: string, dados: DadosDoCartao = dadosDaUnidadeDeTesteParaOCartao()): boolean {
+  const l = linha.trim();
+  if (!l) return true;
+  const campo = CAMPOS_DO_MOLDE.find((c) => l.startsWith(c.rotulo));
+  if (campo) return campo.dado(l.slice(campo.rotulo.length), dados);
+  return FECHO_DO_MOLDE.includes(l) || PAGAMENTO_FIXO.includes(l) || pagamentoComPix(dados).includes(l) || SINAL_DO_MOLDE.test(l);
+}
+
+/**
+ * O cartão de confirmação: primeira linha «✅ Agendamento confirmado, {nome}!» E um «⭐ Data:» e um «⏰ Horário:» válidos (só a primeira linha não basta: sem os campos
+ * não é o molde e a fala é conferida inteira). `cartao` = as linhas do molde; `resto` = tudo o mais, que é texto livre do modelo e é conferido.
+ */
+export function separarCartao(texto: string, dados: DadosDoCartao = dadosDaUnidadeDeTesteParaOCartao()): { cartao: string; resto: string } | null {
   const linhas = texto.split(/\n/);
   const primeira = linhas.find((l) => l.trim());
-  if (!primeira || !/^✅ Agendamento confirmado, [^\s!]+!$/u.test(primeira.trim())) return null;
-  if (!linhas.some((l) => /^⭐ Data: /u.test(l.trim()) && linhaDoMolde(l)) || !linhas.some((l) => /^⏰ Horário: /u.test(l.trim()) && linhaDoMolde(l))) return null;
-  return { cartao: linhas.filter(linhaDoMolde).join('\n'), resto: linhas.filter((l) => !linhaDoMolde(l)).join('\n').trim() };
+  if (!primeira || !linhaDoMolde(primeira, dados) || !primeira.trim().startsWith('✅ Agendamento confirmado')) return null;
+  const temCampo = (rotulo: string) => linhas.some((l) => l.trim().startsWith(rotulo) && linhaDoMolde(l, dados));
+  if (!temCampo('⭐ Data:') || !temCampo('⏰ Horário:')) return null;
+  return { cartao: linhas.filter((l) => linhaDoMolde(l, dados)).join('\n'), resto: linhas.filter((l) => !linhaDoMolde(l, dados)).join('\n').trim() };
 }
 
 export const AVISO_CARTAO_EM_OUTRO_IDIOMA = 'cartão de confirmação em português para paciente de outro idioma: decisão de produto pendente';

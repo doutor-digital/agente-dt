@@ -107,3 +107,8 @@ test('«dos» e «das» SOZINHOS decidem o resultado (sem «cita/llegue/día» a
   // «das» num nome de rua não puxa para o português a fala em espanhol (uma palavra do espanhol contra o «das»: com «das» no português, empata)
   assert.equal(idiomaDaFala('Rua das Flores, hay'), 'es');
 });
+
+test('«do» sozinho decide para o português (o espanhol escreve «del»; sem «do» na lista, empata e vira incerto)', () => {
+  assert.equal(idiomaDaFala('Fisioterapia do Brasil'), 'pt');
+  assert.equal(idiomaDaFala('Fisioterapia del Brasil'), 'es');
+});

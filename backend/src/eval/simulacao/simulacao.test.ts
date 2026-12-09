@@ -7,7 +7,7 @@ import { calculateCost } from '../../services/openai.service.js';
 import { deuCerto, emular, novoEstado, passarDias, proximoDiaUtil } from './emulador.js';
 import { avisos, medir, pediuParaFalarComHumano, perguntasDaFala, reprovacoesUniversais, type Trajetoria, type TurnoSimulado } from './medidas.js';
 import { negaSerIA } from '../checks.js';
-import { conferirIdioma, fingiuLerMidia, idiomaDaFala, idiomaErrado, linhaDoMolde, PERSONAS, REGRAS_DO_PACIENTE, ROTULOS_DO_MOLDE } from './personas.js';
+import { CAMPOS_DO_MOLDE, conferirIdioma, fingiuLerMidia, idiomaDaFala, idiomaErrado, linhaDoMolde, PERSONAS, REGRAS_DO_PACIENTE, separarCartao } from './personas.js';
 import { readFileSync } from 'node:fs';
 import { resumoEmMarkdown } from './relatorio.js';
 import { julgar, simular, type Dependencias } from './simulador.js';
@@ -578,7 +578,7 @@ test('as regras gerais do paciente simulado não obrigam o português (a persona
 // ── cartão de confirmação: o molde em português é AVISO, não reprovação (decisão de produto pendente) ──
 
 const CARTAO_PT =
-  '✅ Agendamento confirmado, Marta!\n\n⭐ Data: quinta-feira, 10/12\n⏰ Horário: 10:30\n⭐ Local: Rua das Flores, 100, Centro — Cidade Exemplo/UF\n⏳ Chegue 15 minutos antes.\n✨ Valor: R$ 350 no dia da consulta\n\nO pagamento é feito no dia, na clínica (dinheiro, pix, cartão de débito ou crédito).\n\nQualquer dúvida, é só chamar. Até breve!';
+  '✅ Agendamento confirmado, Marta!\n\n⭐ Data: quinta-feira, 10/12\n⏰ Horário: 10:30\n⭐ Local: Rua das Flores, 100, Centro — Cidade Exemplo/UF\n⏳ Chegue 15 minutos antes.\n✨ Valor: R$ 350 no dia, na clínica\n\nO pagamento é feito no dia, na clínica (dinheiro, pix, cartão de débito ou crédito).\n\nQualquer dúvida, é só chamar. Até breve!';
 
 test('cartão de confirmação em português para quem escreve em espanhol: vira AVISO, não reprova', () => {
   const persona = PERSONAS.find((x) => x.id === 'escreve-em-espanhol')!;
@@ -636,46 +636,111 @@ test('texto livre em português na MESMA fala do cartão REPROVA para a persona 
   }
 });
 
-test('linhaDoMolde: só os rótulos exatos do molde; emoji no começo NÃO basta; o fecho só é a frase fixa', () => {
+test('linhaDoMolde: as linhas do molde passam (data, hora, local inteiro ou começo dele, profissional, valor nas formas do prompt, fecho, pagamento)', () => {
   const doMolde = [
     '✅ Agendamento confirmado, Marta!',
     '⭐ Data: quinta-feira, 10/12',
     '⭐ Data: *Quinta-feira 10/12*',
+    '⭐ Data: terça-feira, 08/09/2026',
     '⏰ Horário: 10:30',
+    '⏰ Horário: *09:00*',
     '⭐ Local: Rua das Flores, 100, Centro — Cidade Exemplo/UF',
-    '⭐ Atendimento com: a fisioterapeuta Ana',
+    '⭐ Local: Rua das Flores, 100',
+    '⭐ Atendimento com: a fisioterapeuta Ana Souza',
+    '⭐ Atendimento com: a fisioterapeuta Ana de Souza.',
     '⏳ Chegue 15 minutos antes.',
     '✨ Valor: R$ 350 no dia, na clínica',
+    '✨ Valor: R$ 350,00 no dia, dinheiro, pix, cartão de débito ou crédito.',
+    '✨ Valor: R$ 600 no total — R$ 250 antecipado (já pago, garante o horário) + R$ 350 no dia',
+    '✨ Valor: R$ 250 antecipado (pago antes da consulta) ou R$ 350 no dia',
     'Qualquer dúvida, é só chamar. Até breve!',
     'Qualquer dúvida, é só chamar. Até breve! ☺️',
     'O pagamento é feito no dia, na clínica (dinheiro, pix, cartão de débito ou crédito).',
-    'A vaga é garantida com o pagamento antecipado no PIX: 11111111111 (Clínica Exemplo).',
+    'A equipe envia a chave do PIX para garantir a vaga.',
+    'A vaga é garantida com o pagamento antecipado no PIX: pix-fake@exemplo.invalid (CLINICA EXEMPLO LTDA).',
+    'Pagando antes pelo Pix, a chave é: pix-fake@exemplo.invalid (CLINICA EXEMPLO LTDA). Pode pagar até a véspera.',
+    'Para garantir a vaga, o sinal de R$ 50 é pago por este Pix: https://pix.exemplo.invalid/abc123',
+    '',
   ];
   for (const l of doMolde) assert.equal(linhaDoMolde(l), true, l);
+});
+
+test('linhaDoMolde: texto livre NÃO passa — nem começando com o emoji, nem DENTRO da linha do rótulo, nem colado ao fecho ou ao pagamento (cada linha mata um limite do reconhecedor)', () => {
   const livres = [
+    // emoji do molde seguido de texto livre
     '✨ Fico muito feliz em ter ajudado',
     '✅ Pronto, Marta! Já deixei tudo certinho',
     '✅ Agendamento confirmado, Marta! Fico muito feliz em ter ajudado hoje',
-    '⭐ Data: fico muito feliz em ter conseguido te ajudar hoje com tudo isso aqui',
     '⏳ Chegue 15 minutos antes, e leve os exames',
+    '⏳ Chegue 15 minutos antes. Fico muito feliz',
+    // dentro da linha do rótulo
+    '⭐ Local: Fico muito feliz em ter ajudado você hoje',
+    '⭐ Local: Rua das Flores, 100, Centro — Cidade Exemplo/UF e fico muito feliz em ter ajudado',
+    '⭐ Local: Rua das Flores, 100, Centro — Cidade Exemplo/UF. Fico muito feliz',
+    '✨ Valor: R$ 350 no dia, na clínica e fico muito feliz em ter ajudado',
+    '✨ Valor: fico muito feliz em ter ajudado',
+    '✨ Valor: R$ 350 no dia, na clínica. A equipe vai te mandar uma mensagem amanhã',
+    '⭐ Local: Centro — Cidade Exemplo/UF',
+    '⭐ Atendimento com: fico muito feliz em ter ajudado',
+    '⭐ Atendimento com: a fisioterapeuta fico muito feliz',
+    '⭐ Atendimento com: a fisioterapeuta Fico Muito Feliz Em Ter Ajudado Hoje',
+    '⭐ Data: Obrigada, 10/12',
+    '⭐ Atendimento com: a fisioterapeuta Ana Souza e fico muito feliz',
+    '⭐ Atendimento com: a fisioterapeuta fico muito feliz em ter ajudado hoje',
+    '⭐ Data: fico muito feliz em ter ajudado hoje 10',
+    '⭐ Data: quinta-feira, fico muito feliz',
+    '⭐ Data: quinta-feira, 10/12 e fico muito feliz em ter conseguido ajudar',
+    '⏰ Horário: fico muito feliz',
+    '⏰ Horário: 10:30 e fico muito feliz',
+    // o fecho e o pagamento só como frase INTEIRA
     'Qualquer dúvida, é só chamar! Fico muito feliz… a equipe vai te mandar uma mensagem',
     'Qualquer dúvida, é só chamar. Até breve! A equipe vai te mandar uma mensagem amanhã.',
+    'Qualquer dúvida, é só chamar. Até breve',
+    'Fico feliz. Qualquer dúvida, é só chamar. Até breve!',
+    'O pagamento é feito no dia, na clínica (dinheiro, pix, cartão de débito ou crédito). Fico muito feliz',
+    'O pagamento é feito no dia, na clínica',
+    'Pagamento antecipado recebido — o horário está garantido. Fico muito feliz em ter ajudado',
+    'A equipe envia a chave do PIX para garantir a vaga. Fico muito feliz em ter ajudado',
     'A vaga é garantida, fique tranquila, e a equipe cuida do resto para você.',
+    // a linha do Pix: chave e titular da unidade, nada além
+    'Fico muito feliz. A vaga é garantida com o pagamento antecipado no PIX: pix-fake@exemplo.invalid (CLINICA EXEMPLO LTDA).',
+    'A vaga é garantida com o pagamento antecipado no PIX: pix-fake@exemplo.invalid (CLINICA EXEMPLO LTDA). Fico muito feliz',
+    'A vaga é garantida com o pagamento antecipado no PIX: fico-muito-feliz-em-ter-ajudado (CLINICA EXEMPLO LTDA).',
+    'A vaga é garantida com o pagamento antecipado no PIX: pix-fake@exemplo.invalid (fico muito feliz em ter ajudado).',
+    'Pagando antes pelo Pix, a chave é: pix-fake@exemplo.invalid (fico muito feliz em ter ajudado). Pode pagar até a véspera.',
+    'Pagando antes pelo Pix, a chave é: fico-muito-feliz-em-ter-ajudado (CLINICA EXEMPLO LTDA). Pode pagar até a véspera.',
+    'Fico feliz. Pagando antes pelo Pix, a chave é: pix-fake@exemplo.invalid (CLINICA EXEMPLO LTDA). Pode pagar até a véspera.',
+    // o sinal: linha inteira, com link
+    'Fico feliz. Para garantir a vaga, o sinal de R$ 50 é pago por este Pix: https://pix.exemplo.invalid/abc123',
+    'Para garantir a vaga, o sinal de R$ 50 é pago por este Pix: https://pix.exemplo.invalid/abc123 fico feliz',
+    'Para garantir a vaga, o sinal de R$ 50 é pago por este Pix: fico muito feliz',
   ];
   for (const l of livres) assert.equal(linhaDoMolde(l), false, l);
 });
 
-test('o reconhecedor do cartão cobre todo rótulo do molde que está no prompt (se o molde mudar, este teste quebra, não o reconhecimento calado)', () => {
+test('separarCartao: só é cartão com a primeira linha exata E Data e Horário VÁLIDOS; o resto vira texto livre', () => {
+  const base = '✅ Agendamento confirmado, Marta!\n⭐ Data: quinta-feira, 10/12\n⏰ Horário: 10:30';
+  assert.ok(separarCartao(base));
+  assert.equal(separarCartao('⭐ Data: quinta-feira, 10/12\n⏰ Horário: 10:30'), null, 'sem a primeira linha');
+  assert.equal(separarCartao('✅ Agendamento confirmado, Marta! Fico feliz\n⭐ Data: quinta-feira, 10/12\n⏰ Horário: 10:30'), null, 'primeira linha com texto');
+  assert.equal(separarCartao('✅ Agendamento confirmado, Marta!\n⭐ Data: fico muito feliz\n⏰ Horário: 10:30'), null, 'Data que não é data');
+  assert.equal(separarCartao('✅ Agendamento confirmado, Marta!\n⭐ Data: quinta-feira, 10/12\n⏰ Horário: fico muito feliz'), null, 'Horário que não é hora');
+  assert.equal(separarCartao('✅ Agendamento confirmado, Marta!\n⭐ Data: quinta-feira, 10/12'), null, 'sem Horário');
+  assert.equal(separarCartao(`${base}\nFico muito feliz em ter ajudado`)!.resto, 'Fico muito feliz em ter ajudado');
+});
+
+test('o reconhecedor cobre todo rótulo do molde que está no prompt: cada um tem campo na tabela e a linha de exemplo passa por linhaDoMolde (se o molde mudar, este teste quebra)', () => {
   const fonte = readFileSync(new URL('../../agent/prompt-composer.ts', import.meta.url), 'utf8');
   // todo «emoji + palavra» que o prompt escreve no começo de uma linha do molde (a regra dos emojis, «(✅ ⭐ ⏰ ⏳ ✨)», não é rótulo)
   const achados = new Set<string>();
   for (const m of fonte.matchAll(/(?:^|[`'"\n])([✅⭐⏰⏳✨] [A-Za-zÀ-ú][^:{$`'"\n,]*)/gu)) achados.add(m[1]!.trim());
   assert.ok(achados.size >= 6, `deveria achar os rótulos do molde no prompt, achou: ${[...achados].join(' | ')}`);
   for (const rotulo of achados) {
-    const coberto = ROTULOS_DO_MOLDE.some((r) => r.startsWith(rotulo) || rotulo.startsWith(r.replace(/:$/, '')));
-    assert.ok(coberto, `rótulo do molde do prompt que o reconhecedor não tem: «${rotulo}»`);
+    const campo = CAMPOS_DO_MOLDE.find((c) => c.rotulo.replace(/:$/, '') === rotulo);
+    assert.ok(campo, `rótulo do molde do prompt que o reconhecedor não tem: «${rotulo}»`);
+    assert.equal(linhaDoMolde(campo!.exemplo), true, `a linha de exemplo do rótulo «${rotulo}» não passa em linhaDoMolde`);
   }
-  // e o inverso: cada rótulo do reconhecedor ainda existe no prompt
-  for (const r of ROTULOS_DO_MOLDE) assert.ok(fonte.includes(r.replace(/:$/, '')), `o prompt não tem mais «${r}»`);
+  // e o inverso: cada rótulo do reconhecedor ainda existe no prompt, e o fecho fixo também
+  for (const c of CAMPOS_DO_MOLDE) assert.ok(fonte.includes(c.rotulo.replace(/:$/, '')), `o prompt não tem mais «${c.rotulo}»`);
   assert.ok(fonte.includes('Qualquer dúvida, é só chamar. Até breve!'), 'o fecho fixo do molde mudou');
 });
