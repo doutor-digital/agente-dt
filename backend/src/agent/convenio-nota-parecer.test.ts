@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import type { Unit, UnitLesson } from '@prisma/client';
 import { aplicarGuardrail } from './guardrail.js';
 import { composeSystemPromptParts } from './prompt-composer.js';
-import { avisoDeConvenioParaOTurno, citaDocumentoNaoAutorizado, convenioDoTurno, documentosQueARegraAutoriza, convenioNotaParecerEstado, convenioNotaParecerLigado, convenioNotaParecerSeco, documentosDaFrase, regraEnsinadaAutorizaNotaEParecer } from './convenio-nota-parecer.js';
+import { analiseSecaDoConvenio, avisoDeConvenioParaOTurno, citaDocumentoNaoAutorizado, contarUmaVezPorTurnoDoConvenio, convenioDoTurno, documentosQueARegraAutoriza, convenioNotaParecerEstado, convenioNotaParecerLigado, convenioNotaParecerSeco, documentosDaFrase, regraEnsinadaAutorizaNotaEParecer } from './convenio-nota-parecer.js';
 import { avisoDeConvenioDoTurno, semCondicaoDePergunta } from './convenio-no-turno.js';
-import { FRASES, REGRAS, SAIDA, SLUG_DA_TABELA } from './convenio-nota-parecer.casos.js';
+import { FRASES, REGRAS, REGRAS_DA_SEXTA_RODADA, SAIDA, SLUG_DA_TABELA } from './convenio-nota-parecer.casos.js';
 import { AUTOMACOES, verificarCatalogo } from '../lib/automacoes.js';
 import { _esquecerOBancoParaTeste, _semearParaTeste, estadoDaAutomacao } from '../lib/automacoes-estado.js';
 import { readFileSync } from 'node:fs';
@@ -15,10 +15,10 @@ import { fileURLToPath } from 'node:url';
 const SLUG = 'doutor-hernia-teste';
 const REGRA_CONVENIO =
   'Convênio / plano de saúde: a clínica NÃO atende pelo plano (o atendimento é particular), mas quem TEM convênio paga a consulta por R$ 200. Quando o paciente perguntar se atende convênio, responda direto nas duas partes. Depois siga a conversa normalmente.';
-const REGRA_CONVENIO_COM_NOTA = `${REGRA_CONVENIO} Com a consulta de R$ 200 a clínica emite nota fiscal e parecer fisioterapêutico, que o paciente pode apresentar ao plano para pedir reembolso, conforme as regras do plano. Nunca garanta que o plano vai reembolsar.`;
-// o roteiro como está na unidade piloto hoje: emite, mas só «se perguntarem»
+const REGRA_CONVENIO_COM_NOTA = `${REGRA_CONVENIO} Emitimos nota fiscal e parecer fisioterapêutico para o paciente pedir reembolso ao plano. Nunca garanta que o plano vai reembolsar.`;
+// o roteiro no formato canônico (6ª rodada): a frase que emite é fechada e o «se perguntarem» fica na frase de antes
 const ROTEIRO_SE_PERGUNTAREM =
-  'Convênio → responda direto: "não atendemos pelo plano, mas para quem tem convênio a consulta sai por R$ 200". Se perguntarem de recibo ou reembolso: com convênio a consulta sai por R$ 200 e a clínica emite nota fiscal e parecer fisioterapêutico, que o paciente pode apresentar ao plano para pedir reembolso, conforme as regras do convênio. Nunca garanta que o plano vai reembolsar.';
+  'Convênio → responda direto: "não atendemos pelo plano, mas para quem tem convênio a consulta sai por R$ 200". Se perguntarem de recibo ou reembolso: com convênio a consulta sai por R$ 200.\nA clínica emite nota fiscal e parecer fisioterapêutico para o paciente pedir reembolso ao plano. Nunca garanta que o plano vai reembolsar.';
 const ROTEIRO_PROIBE = 'Convênio → responda direto. Não prometa recibo, nota fiscal nem parecer para reembolso do plano.';
 
 const lesson = (content: string, source = 'unidade', enabled = true): UnitLesson =>
@@ -102,9 +102,9 @@ test('chave LIGADA + a ficha diz que emite: o bloco manda citar nota fiscal e pa
   assert.match(d, /sem esperar ele perguntar de recibo ou reembolso/);
   assert.match(d, /NUNCA prometa nem garanta que o plano vai reembolsar/);
   assert.doesNotMatch(d, /Recibo, nota fiscal e parecer: só se ele perguntar/);
-  // a frase copiada da ficha chega sem o «Se perguntarem de recibo ou reembolso:» que mandaria esperar
+  // a frase copiada da ficha é a canônica (sem o «Se perguntarem de recibo ou reembolso:» que mandaria esperar)
   assert.doesNotMatch(d, /diz: «Se perguntarem/);
-  assert.match(d, /diz: «com convênio a consulta sai por R\$ 200 e a clínica emite nota fiscal e parecer fisioterapêutico/);
+  assert.match(d, /diz: «A clínica emite nota fiscal e parecer fisioterapêutico para o paciente pedir reembolso ao plano\./);
 });
 
 test('chave LIGADA + só a regra ensinada diz que emite (a ficha não): o bloco também manda citar', () => {
@@ -194,14 +194,16 @@ test('regraEnsinadaAutorizaNotaEParecer: só com a chave ligada e só com regra 
   });
 });
 
-test('uma regra que diz «a clínica emite nota fiscal e parecer … dessa consulta» é reconhecida como «a unidade emite» (senão a chave ligada não faria nada)', () => {
-  const frase =
-    'Já na PRIMEIRA resposta sobre convênio, diga também que a clínica emite nota fiscal e parecer fisioterapêutico dessa consulta, documentos que o paciente pode apresentar ao plano para pedir reembolso, conforme as regras do plano, sem esperar ele perguntar de recibo. Nunca garanta que o plano vai reembolsar.';
-  const regra = REGRA_CONVENIO.replace('Depois siga a conversa normalmente.', `${frase} Depois siga a conversa normalmente.`);
+test('(6ª rodada) uma regra em texto livre («…diga que a clínica emite nota fiscal e parecer dessa consulta, documentos que…») NÃO autoriza mais: só a frase canônica autoriza (lado seguro)', () => {
+  const livre =
+    'Já na PRIMEIRA resposta sobre convênio, diga também que a clínica emite nota fiscal e parecer fisioterapêutico dessa consulta, documentos que o paciente pode apresentar ao plano para pedir reembolso, conforme as regras do plano, sem esperar ele perguntar.';
+  const regraLivre = REGRA_CONVENIO.replace('Depois siga a conversa normalmente.', `${livre} Depois siga a conversa normalmente.`);
+  const regraCanonica = REGRA_CONVENIO.replace('Depois siga a conversa normalmente.', 'Emitimos nota fiscal e parecer fisioterapêutico para o paciente pedir reembolso ao plano. Depois siga a conversa normalmente.');
   comChaves({ CONVENIO_NOTA_PARECER_SLUGS: SLUG }, () => {
-    assert.equal(regraEnsinadaAutorizaNotaEParecer(SLUG, [regra]), true);
-    const c = convenioDoTurno(unidade({ systemPrompt: ROTEIRO_PROIBE } as Partial<Unit>), [lesson(regra)]);
-    assert.equal(c.citarNaPrimeira, true);
+    assert.equal(regraEnsinadaAutorizaNotaEParecer(SLUG, [regraLivre]), false);
+    assert.equal(convenioDoTurno(unidade({ systemPrompt: ROTEIRO_PROIBE } as Partial<Unit>), [lesson(regraLivre)]).citarNaPrimeira, false);
+    assert.equal(regraEnsinadaAutorizaNotaEParecer(SLUG, [regraCanonica]), true);
+    assert.equal(convenioDoTurno(unidade({ systemPrompt: ROTEIRO_PROIBE } as Partial<Unit>), [lesson(regraCanonica)]).citarNaPrimeira, true);
   });
 });
 
@@ -268,7 +270,8 @@ test('citaDocumentoNaoAutorizado: recibo nunca é autorizado; nota fiscal e pare
 });
 
 test('«comparecer» não é «parecer»; recibo do PAGAMENTO na mesma resposta não derruba a liberação da nota fiscal', () => {
-  assert.deepEqual(documentosDaFrase('A clínica emite nota fiscal; o paciente deve comparecer 10 min antes.'), ['nota fiscal']);
+  assert.deepEqual(documentosDaFrase('A clínica emite nota fiscal. O paciente deve comparecer 10 min antes.'), ['nota fiscal']);
+  assert.deepEqual(documentosDaFrase('A clínica emite nota fiscal; o paciente deve comparecer 10 min antes.'), [], 'com «;» a frase deixa de ser canônica');
   assert.deepEqual(documentosDaFrase('Emitimos nota fiscal e parecer fisioterapêutico.'), ['nota fiscal', 'parecer']);
   assert.equal(citaDocumentoNaoAutorizado('A consulta sai por R$ 200 com nota fiscal e parecer. Depois do Pix eu te envio o recibo.', ['nota fiscal', 'parecer']), false);
   assert.equal(citaDocumentoNaoAutorizado('Emitimos recibo para o seu plano pedir reembolso.', ['nota fiscal', 'parecer']), true);
@@ -306,24 +309,30 @@ test('recibo do PAGAMENTO (Pix, sinal) continua passando; só ele é exceção',
 });
 
 test('«notas fiscais» (plural) é nota fiscal: a regra que diz «emite notas fiscais» autoriza e o bloco manda citar', () => {
-  assert.deepEqual(documentosDaFrase('A clínica emite notas fiscais de todas as consultas.'), ['nota fiscal']);
+  assert.deepEqual(documentosDaFrase('A clínica emite notas fiscais da consulta.'), ['nota fiscal']);
+  assert.deepEqual(documentosDaFrase('A clínica emite notas fiscais de todas as consultas.'), [], '«de todas as consultas» não está na cauda fechada');
   assert.deepEqual(documentosDaFrase('Emitimos NF-e da consulta.'), ['nota fiscal']);
   assert.equal(citaDocumentoNaoAutorizado('Sai por R$ 200, com notas fiscais para o plano.', []), true);
   assert.equal(citaDocumentoNaoAutorizado('Sai por R$ 200, com notas fiscais para o plano.', ['nota fiscal']), false);
-  const regra = 'Convênio: a clínica NÃO atende pelo plano, mas quem TEM convênio paga R$ 200. A clínica emite notas fiscais de todas as consultas. Depois siga a conversa normalmente.';
+  const regra = 'Convênio: a clínica NÃO atende pelo plano, mas quem TEM convênio paga R$ 200. A clínica emite notas fiscais da consulta. Depois siga a conversa normalmente.';
   comChaves({ CONVENIO_NOTA_PARECER_SLUGS: SLUG }, () => {
     assert.deepEqual(documentosQueARegraAutoriza(SLUG, [regra]), ['nota fiscal']);
   });
-  const aviso = avisoDeConvenioDoTurno('aceita plano?', [{ content: regra, source: 'unidade', enabled: true }], 'A clínica emite notas fiscais de todas as consultas.', { citarNaPrimeira: true });
+  const aviso = avisoDeConvenioDoTurno('aceita plano?', [{ content: regra, source: 'unidade', enabled: true }], 'A clínica emite notas fiscais da consulta.', { citarNaPrimeira: true });
   assert.match(aviso, /COM nota fiscal,/);
   assert.doesNotMatch(aviso, /parecer/i);
 });
 
 test('«pode parecer» (verbo) NÃO é parecer (documento): nem na frase da unidade, nem na trava, nem no histórico', () => {
-  const f = 'A clínica emite nota fiscal, o que pode parecer burocrático, mas ajuda no reembolso.';
+  const f = 'A clínica emite nota fiscal.';
   assert.deepEqual(documentosDaFrase(f), ['nota fiscal']);
-  assert.equal(citaDocumentoNaoAutorizado('Isso pode parecer caro, mas a consulta inclui nota fiscal.', ['nota fiscal']), false);
-  assert.equal(citaDocumentoNaoAutorizado('Sem medo de parecer exigente: a consulta sai por R$ 200 com nota fiscal.', ['nota fiscal']), false);
+  assert.deepEqual(documentosDaFrase('A clínica emite nota fiscal. Isso pode parecer burocrático, mas ajuda no reembolso.'), ['nota fiscal'], 'o verbo numa frase de fora não autoriza parecer, e não tira a nota fiscal');
+  // 6ª rodada: se a RESPOSTA fala de nota, recibo, laudo, documento, plano, convênio ou reembolso, todo «parecer» é documento (lado seguro, mesmo o verbo); sem nada disso, o verbo passa
+  assert.equal(citaDocumentoNaoAutorizado('Isso pode parecer caro, mas a consulta inclui nota fiscal.', ['nota fiscal']), true);
+  assert.equal(citaDocumentoNaoAutorizado('Sem medo de parecer exigente: a consulta sai por R$ 200 com nota fiscal.', ['nota fiscal']), true);
+  assert.equal(citaDocumentoNaoAutorizado('Vou deixar parecer e nota prontos.', []), true);
+  assert.equal(citaDocumentoNaoAutorizado('Isso pode parecer caro, mas vale a pena. Me conta: onde dói?', []), false);
+  assert.equal(citaDocumentoNaoAutorizado('Sai por R$ 200 com nota fiscal. Também te passo um laudo. Com ele você pede o reembolso ao plano.', ['nota fiscal', 'parecer']), true);
   assert.deepEqual(documentosDaFrase('Vai parecer estranho, mas é assim.'), []);
   // o bloco só cita a nota fiscal
   const aviso = avisoDeConvenioDoTurno('aceita plano?', [{ content: 'Convênio: não atendemos pelo plano.', source: 'unidade', enabled: true }], f, { citarNaPrimeira: true });
@@ -340,12 +349,15 @@ test('«pode parecer» (verbo) NÃO é parecer (documento): nem na frase da unid
   assert.match(novo, /primeira resposta sobre convênio/);
 });
 
-test('o parecer-substantivo segue reconhecido nas formas que a unidade escreve (oração afirmativa, colado a quem entrega ou a outro documento)', () => {
-  for (const f of ['emite nota fiscal e parecer', 'emite parecer fisioterapêutico', 'emite nota fiscal, parecer técnico', 'emite parecer.', 'inclui o parecer da avaliação', 'dá parecer ao paciente', 'o paciente recebe parecer', 'fornece nota fiscal e fornece parecer']) {
+test('o parecer-substantivo é reconhecido SÓ nas formas canônicas (verbo de emitir/fornecer/entregar + lista de documentos + cauda fechada); o resto não autoriza', () => {
+  for (const f of ['emite nota fiscal e parecer', 'emite parecer fisioterapêutico', 'emite parecer.', 'emite o parecer e a nota fiscal', 'fornece recibo, nota fiscal e parecer', 'entrega parecer para o paciente', 'emite nota fiscal e parecer após o pagamento']) {
     assert.ok(documentosDaFrase(`A clínica ${f}`).includes('parecer'), f);
   }
-  assert.deepEqual(documentosDaFrase('Parecer: sim.'), ['parecer']);
-  // sem verbo de entrega, na dúvida não autoriza (lado seguro): é a lista solta, não uma afirmação da unidade
+  // as formas de antes que NÃO são canônicas deixam de autorizar (a unidade reescreve a regra no formato canônico)
+  for (const f of ['emite nota fiscal, parecer técnico', 'inclui o parecer da avaliação', 'dá parecer ao paciente', 'o paciente recebe parecer', 'fornece nota fiscal e fornece parecer', 'emite parecer, geralmente no mesmo dia']) {
+    assert.equal(documentosDaFrase(`A clínica ${f}`).includes('parecer'), false, f);
+  }
+  assert.deepEqual(documentosDaFrase('Parecer: sim.'), []);
   assert.deepEqual(documentosDaFrase('A clínica com nota fiscal e parecer'), []);
 });
 
@@ -381,15 +393,15 @@ test('regra que NEGA «notas fiscais» (plural) é veto, não autorização', ()
 });
 
 test('o verbo «parecer»: o ESTRITO nunca o lê como documento; o LARGO só o libera sem adjetivo de documento («parecer técnico/médico/fisioterapêutico» é SEMPRE documento); «emissão de parecer» é', () => {
-  for (const f of ['o que pode parecer técnico demais', 'isso vai parecer médico', 'o que faz parecer caro']) {
-    assert.deepEqual(documentosDaFrase(`A clínica emite nota fiscal, ${f}.`), ['nota fiscal'], f);
+  for (const f of ['O que pode parecer técnico demais', 'Isso vai parecer médico', 'O que faz parecer caro']) {
+    assert.deepEqual(documentosDaFrase(`A clínica emite nota fiscal. ${f}.`), ['nota fiscal'], f);
   }
-  assert.deepEqual(documentosDaFrase('A clínica emite nota fiscal, sem medo de parecer exigente.'), [], '«sem» é marcador: na dúvida, nenhum');
+  assert.deepEqual(documentosDaFrase('A clínica emite nota fiscal. Sem medo de parecer exigente.'), [], '«sem» na frase seguinte: na dúvida, nenhum');
   // o LARGO (barra): sem adjetivo de documento o verbo passa; com «técnico/médico/fisioterapêutico…» depois, é documento venha o verbo que vier antes
   for (const f of ['Isso é o que faz parecer caro.', 'Isso é sem medo de parecer exigente.', 'Isso pode parecer caro.']) assert.equal(citaDocumentoNaoAutorizado(f, ['nota fiscal']), false, f);
   for (const f of ['Isso é o que pode parecer técnico demais.', 'Isso vai parecer médico.', 'Deve parecer fisioterapêutico.', 'Costuma parecer técnico.', 'Isso vai parecer junto.']) assert.equal(citaDocumentoNaoAutorizado(f, ['nota fiscal']), true, f);
-  assert.deepEqual(documentosDaFrase('A emissão de parecer é nossa.'), ['parecer']);
-  assert.deepEqual(documentosDaFrase('Com emissão de parecer fisioterapêutico.'), ['parecer']);
+  assert.deepEqual(documentosDaFrase('A emissão de parecer é nossa.'), [], '«emissão de» não é o verbo canônico');
+  assert.deepEqual(documentosDaFrase('Com emissão de parecer fisioterapêutico.'), []);
   assert.equal(citaDocumentoNaoAutorizado('A emissão de parecer fica por conta do plano.', ['nota fiscal']), true);
   assert.equal(citaDocumentoNaoAutorizado('Com parecer fisioterapêutico, sim.', ['nota fiscal']), true);
 });
@@ -412,6 +424,21 @@ test('TABELA da regra ensinada (o caminho inteiro até os documentos que a trava
     const erradas = REGRAS.filter(([regra, docs]) => documentosQueARegraAutoriza(SLUG_DA_TABELA, [regra]).join() !== docs.join()).map(([regra, docs]) => `${regra} → esperava [${docs}] e veio [${documentosQueARegraAutoriza(SLUG_DA_TABELA, [regra])}]`);
     assert.deepEqual(erradas, []);
   });
+});
+
+test('(6ª rodada) TABELA das sondas do sênior: só a frase canônica autoriza e o conflito na regra INTEIRA tira o documento — nunca autoriza fora do que a regra afirma', () => {
+  comChaves(LIGADAS, () => {
+    const fora: string[] = [];
+    const diferentes: string[] = [];
+    for (const [regra, ideal, esperado] of REGRAS_DA_SEXTA_RODADA) {
+      const got = documentosQueARegraAutoriza(SLUG_DA_TABELA, [regra]);
+      if (got.some((d) => !ideal.includes(d))) fora.push(regra);
+      if (got.join() !== esperado.join()) diferentes.push(`${regra} → esperava [${esperado}] e veio [${got}]`);
+    }
+    assert.deepEqual(fora, [], 'direção PROIBIDA: autorizou o que a regra não afirma');
+    assert.deepEqual(diferentes, []);
+  });
+  assert.ok(REGRAS_DA_SEXTA_RODADA.length >= 60);
 });
 
 test('(09/12, achado 1) a trava não deixa passar o que a main cortava: «nota fiscal, além de parecer» com só a nota fiscal autorizada segue BARRADO — nas duas ordens e com «ou», «+», «e também»', () => {
@@ -510,6 +537,50 @@ test('SECO: o bloco do turno é IDÊNTICO ao da chave desligada (não manda cita
   const seco = emSeco(() => avisoDeConvenioParaOTurno(u, lessons, FALA, []));
   assert.equal(seco, desligado);
   assert.doesNotMatch(seco, /primeira resposta sobre convênio/);
+});
+
+test('(6ª rodada) SECO do bloco: UM passo por turno de convênio com os documentos que o bloco MANDARIA citar (só nomes), ou «não autorizaria» com o motivo — também com a lista vazia', () => {
+  comChaves(TRAVA, () => {
+    const u = unidade({ systemPrompt: 'Atendimento de WhatsApp.' });
+    const citaria = analiseSecaDoConvenio(u, [lesson(REGRA_CONVENIO_COM_NOTA)], FALA, []);
+    assert.equal(citaria?.decisao, 'citaria');
+    assert.deepEqual(citaria?.documentos, ['nota fiscal', 'parecer']);
+    assert.match(citaria!.titulo, /o bloco mandaria citar nota fiscal e parecer/);
+    // regra de convênio sem documento nenhum: não autorizaria (lista vazia também registra)
+    assert.deepEqual(analiseSecaDoConvenio(u, [lesson(REGRA_CONVENIO)], FALA, []), { titulo: analiseSecaDoConvenio(u, [lesson(REGRA_CONVENIO)], FALA, [])!.titulo, decisao: 'nao-autorizaria', documentos: [], motivo: 'nenhuma-frase-que-emite' });
+    // frase que emite, mas fora da forma canônica: não autorizaria, e o motivo diz isso
+    const livre = lesson(`${REGRA_CONVENIO} A consulta sai por R$ 200 e emitimos nota fiscal e parecer.`);
+    assert.equal(analiseSecaDoConvenio(u, [livre], FALA, [])?.motivo, 'sem-frase-canonica-ou-com-conflito');
+    // sem regra de convênio nenhuma
+    assert.equal(analiseSecaDoConvenio(u, [lesson('Outra regra qualquer.')], FALA, [])?.motivo, 'sem-regra-de-convenio');
+    // a Sofia já citou: não é mais a primeira resposta
+    const hist = [{ papel: 'ia' as const, texto: 'Sai por R$ 200, com nota fiscal e parecer.' }, { papel: 'paciente' as const, texto: 'e outro convênio?' }];
+    assert.equal(analiseSecaDoConvenio(u, [lesson(REGRA_CONVENIO_COM_NOTA)], 'e outro convênio?', hist)?.motivo, 'ja-citou-na-conversa');
+    // turno que não é de convênio, ou sem a trava de reembolso: nada a registrar
+    assert.equal(analiseSecaDoConvenio(u, [lesson(REGRA_CONVENIO_COM_NOTA)], 'quanto custa a consulta?', []), null);
+    // só nomes: nada de texto da regra nem do paciente
+    assert.doesNotMatch(JSON.stringify(citaria), /R\$ 200|Vocês atendem|Nunca garanta/);
+  });
+  comChaves({ SEM_PROMESSA_REEMBOLSO_SLUGS: undefined }, () => {
+    assert.equal(analiseSecaDoConvenio(unidade(), [lesson(REGRA_CONVENIO_COM_NOTA)], FALA, []), null);
+  });
+  // uma vez por turno
+  assert.equal(contarUmaVezPorTurnoDoConvenio('trace-a'), true);
+  assert.equal(contarUmaVezPorTurnoDoConvenio('trace-a'), false);
+  assert.equal(contarUmaVezPorTurnoDoConvenio('trace-b'), true);
+  assert.equal(contarUmaVezPorTurnoDoConvenio(null), true);
+});
+
+test('(6ª rodada) SECO do bloco no grafo: o passo só registra (nomes e motivo), uma vez por traceId, sem escrever no prompt nem na resposta', () => {
+  const graph = readFileSync(fileURLToPath(new URL('./graph.ts', import.meta.url)), 'utf8');
+  const ini = graph.indexOf('if (!meioDoTurno && convenioNotaParecerSeco(unit.slug)) {');
+  assert.ok(ini > 0, 'o grafo tem o passo seco do bloco');
+  const corpo = graph.slice(ini, ini + 1400);
+  assert.match(corpo, /analiseSecaDoConvenio\(/);
+  assert.match(corpo, /contarUmaVezPorTurnoDoConvenio\(/);
+  assert.match(corpo, /recorder\.step\(/);
+  assert.match(corpo, /try \{/);
+  for (const proibido of [/promptDoTurno\s*=[^=]/, /systemMessage\s*=[^=]/, /textoFinal\s*=[^=]/, /response\.content\s*=[^=]/, /\.invoke\(/]) assert.doesNotMatch(corpo, proibido, `o passo seco não pode conter ${proibido}`);
 });
 
 test('SECO no grafo: o passo seco só registra (motivo e contagem), depois do guardrail, sem escrever na resposta', () => {

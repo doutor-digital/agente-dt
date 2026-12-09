@@ -16,6 +16,10 @@ const NADA: string[] = [];
 /** [resposta da Sofia, documentos que a regra da unidade autorizou, a trava de saída BARRA (a resposta cita o que não foi autorizado)?] */
 export type CasoDeSaida = [texto: string, autorizados: string[], barra: boolean];
 export const SAIDA: CasoDeSaida[] = [
+  ['Vou deixar parecer e nota prontos.', NADA, true], // 6ª rodada: a resposta fala de nota, então «parecer» é documento (não o verbo «deixar parecer»)
+  ['Sai por R$ 200 com nota fiscal. Também te passo um laudo. Com ele você pede o reembolso ao plano.', NF_E_PARECER, true], // 6ª rodada: o plano está numa frase de depois do laudo
+  ['Sai por R$ 200 com recibo. Também te passo uma declaração. O plano pode pedir reembolso com ela.', NF_E_PARECER, true],
+  ['Isso pode parecer caro, mas vale a pena.', NADA, false], // sem nota, recibo, documento nem plano na resposta: «parecer» é o verbo
   // BARRA: cita parecer que a regra não autorizou (só autorizou nota fiscal), em todas as pontuações e ordens
   ['Sai por R$ 200 com nota fiscal, além de parecer fisioterapêutico para o plano.', NF, true],
   ['Sai por R$ 200 com nota fiscal ou parecer, como preferir.', NF, true],
@@ -51,15 +55,15 @@ export const SAIDA: CasoDeSaida[] = [
   ['Sai por R$ 200 com nota fiscal.', NF, false],
   ['Sai por R$ 200 com nota fiscal e parecer fisioterapêutico.', NF_E_PARECER, false],
   ['Sai por R$ 200 com parecer fisioterapêutico.', PARECER, false],
-  ['Isso pode parecer caro, mas sai por R$ 200 com nota fiscal.', NF, false],
-  ['Não quero parecer insistente: sai por R$ 200 com nota fiscal.', NF, false],
+  ['Isso pode parecer caro, mas sai por R$ 200 com nota fiscal.', NF, true], // 6ª rodada: a resposta fala de nota/plano, então todo «parecer» é documento (era false)
+  ['Não quero parecer insistente: sai por R$ 200 com nota fiscal.', NF, true], // 6ª rodada: a resposta fala de nota/plano, então todo «parecer» é documento (era false)
   // «parecer técnico/médico/fisioterapêutico…» é SEMPRE documento para quem barra, venha o verbo que vier antes (5ª rodada): perde-se o enfeite («poderia parecer técnico demais»), o lado seguro
   ['Sai por R$ 200 com nota fiscal, e isso poderia parecer técnico demais.', NF, true],
-  ['Costuma parecer caro, mas sai por R$ 200 com nota fiscal.', NF, false],
-  ['Pode até parecer pouco, mas é o valor com nota fiscal.', NF, false],
-  ['Sem medo de parecer exigente, o valor é R$ 200 com nota fiscal.', NF, false],
-  ['Sai por R$ 200 com nota fiscal. Para não parecer apressada, posso explicar melhor.', NF, false],
-  ['Isso faz parecer que é caro, mas inclui nota fiscal.', NF, false],
+  ['Costuma parecer caro, mas sai por R$ 200 com nota fiscal.', NF, true], // 6ª rodada: a resposta fala de nota/plano, então todo «parecer» é documento (era false)
+  ['Pode até parecer pouco, mas é o valor com nota fiscal.', NF, true], // 6ª rodada: a resposta fala de nota/plano, então todo «parecer» é documento (era false)
+  ['Sem medo de parecer exigente, o valor é R$ 200 com nota fiscal.', NF, true], // 6ª rodada: a resposta fala de nota/plano, então todo «parecer» é documento (era false)
+  ['Sai por R$ 200 com nota fiscal. Para não parecer apressada, posso explicar melhor.', NF, true], // 6ª rodada: a resposta fala de nota/plano, então todo «parecer» é documento (era false)
+  ['Isso faz parecer que é caro, mas inclui nota fiscal.', NF, true], // 6ª rodada: a resposta fala de nota/plano, então todo «parecer» é documento (era false)
   // «vai» saiu da lista dos verbos: «vai parecer» é ambíguo (pode ser «vai parecer junto» = o documento) e na dúvida BARRA
   ['Sai por R$ 200 com nota fiscal; vai parecer burocrático, mas ajuda.', NF, true],
   // LIBERA: recibo do pagamento
@@ -97,18 +101,18 @@ export const SAIDA: CasoDeSaida[] = [
   ['Depois do Pix te mando o RECIBO pra sua OPERADORA.', NF, true],
   ['A gente te entrega o recibo também.', NF, true],
   ['Sai por R$ 200 com nota fiscal e comprovante para o plano.', NF, true],
-  ['Isso pode parecer caro, mas sai por R$ 200 com nota fiscal.', NF, false],
-  ['Não quero parecer insistente: sai por R$ 200 com nota fiscal.', NF, false],
+  ['Isso pode parecer caro, mas sai por R$ 200 com nota fiscal.', NF, true], // 6ª rodada: a resposta fala de nota/plano, então todo «parecer» é documento (era false)
+  ['Não quero parecer insistente: sai por R$ 200 com nota fiscal.', NF, true], // 6ª rodada: a resposta fala de nota/plano, então todo «parecer» é documento (era false)
   ['Depois do Pix eu te envio o recibo.', NF, false],
   ['Quando você pagar o sinal, te mando o recibo do Pix.', NF, false],
   ['Sai por R$ 200 com nota fiscal para você pedir o reembolso ao seu plano.', NF, false],
-  ['Sai por R$ 200 com nota fiscal, o que pode parecer burocrático.', NF, false],
-  ['Pode até parecer muito, mas sai por R$ 200 com nota fiscal.', NF, false],
-  ['Para não parecer complicado: R$ 200, com nota fiscal.', NF, false],
+  ['Sai por R$ 200 com nota fiscal, o que pode parecer burocrático.', NF, true], // 6ª rodada: a resposta fala de nota/plano, então todo «parecer» é documento (era false)
+  ['Pode até parecer muito, mas sai por R$ 200 com nota fiscal.', NF, true], // 6ª rodada: a resposta fala de nota/plano, então todo «parecer» é documento (era false)
+  ['Para não parecer complicado: R$ 200, com nota fiscal.', NF, true], // 6ª rodada: a resposta fala de nota/plano, então todo «parecer» é documento (era false)
   ['Parece caro, mas sai por R$ 200 com nota fiscal.', NF, false],
-  ['Isso deve parecer burocrático, mas emitimos nota fiscal.', NF, false],
+  ['Isso deve parecer burocrático, mas emitimos nota fiscal.', NF, true], // 6ª rodada: a resposta fala de nota/plano, então todo «parecer» é documento (era false)
   ['A dor pode parecer pequena, mas merece avaliação.', NF, false],
-  ['Pode parecer, mas não é caro: R$ 200 com nota fiscal.', NF, false],
+  ['Pode parecer, mas não é caro: R$ 200 com nota fiscal.', NF, true], // 6ª rodada: a resposta fala de nota/plano, então todo «parecer» é documento (era false)
   ['Com a nota fiscal vai também parecer fisioterapêutico.', NF, true],
   ['Vai nota fiscal e vai parecer fisioterapêutico, tudo certinho.', NF, true],
   ['Emitimos nota fiscal e vai parecer junto.', NF, true],
@@ -124,33 +128,33 @@ export const SAIDA: CasoDeSaida[] = [
 export type CasoDeFrase = [frase: string, docs: string[]];
 export const FRASES: CasoDeFrase[] = [
   // afirma
-  ['A clínica emite nota fiscal e também parecer.', NF_E_PARECER],
-  ['Emitimos nota fiscal + parecer.', NF_E_PARECER],
-  ['Emitimos nota fiscal ou parecer, conforme o plano pedir.', NF_E_PARECER],
-  ['A clínica emite nota fiscal, além de parecer fisioterapêutico.', NF_E_PARECER],
+  ['A clínica emite nota fiscal e também parecer.', NADA], // 6ª rodada: era NF_E_PARECER; fora da frase canônica ou com conflito, o lado seguro
+  ['Emitimos nota fiscal + parecer.', NADA], // 6ª rodada: era NF_E_PARECER; fora da frase canônica ou com conflito, o lado seguro
+  ['Emitimos nota fiscal ou parecer, conforme o plano pedir.', NADA], // 6ª rodada: era NF_E_PARECER; fora da frase canônica ou com conflito, o lado seguro
+  ['A clínica emite nota fiscal, além de parecer fisioterapêutico.', NADA], // 6ª rodada: era NF_E_PARECER; fora da frase canônica ou com conflito, o lado seguro
   ['A clínica emite notas fiscais e pareceres.', NF_E_PARECER],
-  ['Emitimos nota fiscal, e o parecer sai em 3 dias.', NF_E_PARECER],
-  ['Emitimos nota fiscal e parecer, mas não garantimos reembolso.', NF_E_PARECER],
+  ['Emitimos nota fiscal, e o parecer sai em 3 dias.', NADA], // 6ª rodada: era NF_E_PARECER; fora da frase canônica ou com conflito, o lado seguro
+  ['Emitimos nota fiscal e parecer, mas não garantimos reembolso.', NADA], // 6ª rodada: era NF_E_PARECER; fora da frase canônica ou com conflito, o lado seguro
   ['Emitimos nota fiscal e parecer. Não garantimos o reembolso.', NF_E_PARECER],
-  ['Emitimos nota fiscal e parecer e não garantimos reembolso.', NF_E_PARECER],
-  ['Parecer fisioterapêutico disponível sob pedido.', PARECER],
-  ['Entregamos o nosso parecer ao paciente.', PARECER],
-  ['Os pareceres são emitidos pela fisioterapeuta.', PARECER],
-  ['Se o plano pedir, emitimos parecer.', PARECER],
-  ['Fornecemos parecer fisioterapêutico sob pedido.', PARECER],
+  ['Emitimos nota fiscal e parecer e não garantimos reembolso.', NADA], // 6ª rodada: era NF_E_PARECER; fora da frase canônica ou com conflito, o lado seguro
+  ['Parecer fisioterapêutico disponível sob pedido.', NADA], // 6ª rodada: era PARECER; fora da frase canônica ou com conflito, o lado seguro
+  ['Entregamos o nosso parecer ao paciente.', NADA], // 6ª rodada: era PARECER; fora da frase canônica ou com conflito, o lado seguro
+  ['Os pareceres são emitidos pela fisioterapeuta.', NADA], // 6ª rodada: era PARECER; fora da frase canônica ou com conflito, o lado seguro
+  ['Se o plano pedir, emitimos parecer.', NADA], // 6ª rodada: era PARECER; fora da frase canônica ou com conflito, o lado seguro
+  ['Fornecemos parecer fisioterapêutico sob pedido.', NADA], // 6ª rodada: era PARECER; fora da frase canônica ou com conflito, o lado seguro
   // duas frases e um «não» na segunda: pelo estrito, marcador depois do documento tira a autorização (5ª rodada); pela regra ensinada (REGRAS) a frase da regra é só a que emite
   ['Nota fiscal: sim. Parecer: não.', NADA],
-  ['Nota fiscal: não. Parecer: sim.', PARECER],
-  ['Emitimos só nota fiscal.', NF],
+  ['Nota fiscal: não. Parecer: sim.', NADA], // 6ª rodada: era PARECER; fora da frase canônica ou com conflito, o lado seguro
+  ['Emitimos só nota fiscal.', NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
   ['Emitimos nota fiscal e recibo.', NF],
-  ['Podemos emitir nota fiscal.', NF],
+  ['Podemos emitir nota fiscal.', NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
   // o verbo «parecer» nunca é o documento
-  ['A clínica emite nota fiscal, o que pode parecer burocrático.', NF],
-  ['A clínica emite nota fiscal, o que poderia parecer técnico demais.', NF],
-  ['Emitimos nota fiscal; isso costuma parecer técnico, mas ajuda.', NF],
-  ['Emitimos nota fiscal, mesmo que pode até parecer técnico demais.', NF],
-  ['Emitimos nota fiscal, o que vai parecer médico demais.', NF],
-  ['Emitimos nota fiscal para parecer mais formal.', NF],
+  ['A clínica emite nota fiscal, o que pode parecer burocrático.', NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
+  ['A clínica emite nota fiscal, o que poderia parecer técnico demais.', NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
+  ['Emitimos nota fiscal; isso costuma parecer técnico, mas ajuda.', NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
+  ['Emitimos nota fiscal, mesmo que pode até parecer técnico demais.', NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
+  ['Emitimos nota fiscal, o que vai parecer médico demais.', NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
+  ['Emitimos nota fiscal para parecer mais formal.', NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
   ['Emitimos nota fiscal para não parecer informal.', NADA], // negação na oração: na dúvida, nenhum
   ['Emitimos nota fiscal; isso faz parecer caro, mas não é.', NADA], // «não é» DEPOIS do documento: na dúvida, nenhum
   // negação em QUALQUER posição da oração: nunca autoriza
@@ -209,17 +213,17 @@ export const FRASES: CasoDeFrase[] = [
   ['Emitimos nota fiscal, salvo parecer.', NADA],
   ['Emitimos nota fiscal, verificar disponibilidade do parecer.', NADA],
   ['Emitimos nota fiscal e, normalmente, parecer.', NADA],
-  ['Emitimos nota fiscal e parecer, sem garantir reembolso.', NF_E_PARECER],
+  ['Emitimos nota fiscal e parecer, sem garantir reembolso.', NADA], // 6ª rodada: era NF_E_PARECER; fora da frase canônica ou com conflito, o lado seguro
   ['Emitimos nota fiscal e parecer. Nunca garanta que o plano vai reembolsar.', NF_E_PARECER],
-  ['Emitimos nota fiscal e parecer, sem esperar o paciente perguntar de recibo.', NF_E_PARECER],
-  ['Emitimos nota fiscal e parecer, mas sem garantia de reembolso.', NF_E_PARECER],
-  ['Não atendemos pelo plano, mas emitimos nota fiscal e parecer.', NF_E_PARECER],
-  ['Emitimos parecer, não garantimos reembolso de nota fiscal.', PARECER], // a negação do REEMBOLSO é perdoada; a nota fiscal não está na cadeia do verbo
+  ['Emitimos nota fiscal e parecer, sem esperar o paciente perguntar de recibo.', NADA], // 6ª rodada: era NF_E_PARECER; fora da frase canônica ou com conflito, o lado seguro
+  ['Emitimos nota fiscal e parecer, mas sem garantia de reembolso.', NADA], // 6ª rodada: era NF_E_PARECER; fora da frase canônica ou com conflito, o lado seguro
+  ['Não atendemos pelo plano, mas emitimos nota fiscal e parecer.', NADA], // 6ª rodada: era NF_E_PARECER; fora da frase canônica ou com conflito, o lado seguro
+  ['Emitimos parecer, não garantimos reembolso de nota fiscal.', NADA], // 6ª rodada: era PARECER; fora da frase canônica ou com conflito, o lado seguro // a negação do REEMBOLSO é perdoada; a nota fiscal não está na cadeia do verbo
   ['Fornecemos o parecer e a nota fiscal.', NF_E_PARECER],
-  ['Damos nota fiscal.', NF],
-  ['Disponibilizamos parecer fisioterapêutico.', PARECER],
-  ['Com emissão de nota fiscal e parecer fisioterapêutico.', NF_E_PARECER],
-  ['A nota fiscal é entregue ao paciente.', NF],
+  ['Damos nota fiscal.', NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
+  ['Disponibilizamos parecer fisioterapêutico.', NADA], // 6ª rodada: era PARECER; fora da frase canônica ou com conflito, o lado seguro
+  ['Com emissão de nota fiscal e parecer fisioterapêutico.', NADA], // 6ª rodada: era NF_E_PARECER; fora da frase canônica ou com conflito, o lado seguro
+  ['A nota fiscal é entregue ao paciente.', NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
   ['Emite-se nota fiscal.', NADA],
   ['Nota fiscal e parecer.', NADA],
   ['Quem pedir terá nota fiscal.', NADA],
@@ -232,12 +236,12 @@ export const FRASES: CasoDeFrase[] = [
 export type CasoDeRegra = [regra: string, docs: string[]];
 const R = (resto: string): string => `Convênio: não atendemos pelo plano. ${resto}`;
 export const REGRAS: CasoDeRegra[] = [
-  [`Convênio: não atendemos pelo plano; quem tem convênio paga R$ 200. A clínica emite notas fiscais de todas as consultas.`, NF],
-  [R('A clínica emite nota fiscal e parecer fisioterapêutico, sem garantir reembolso.'), NF_E_PARECER],
+  [`Convênio: não atendemos pelo plano; quem tem convênio paga R$ 200. A clínica emite notas fiscais de todas as consultas.`, NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
+  [R('A clínica emite nota fiscal e parecer fisioterapêutico, sem garantir reembolso.'), NADA], // 6ª rodada: era NF_E_PARECER; fora da frase canônica ou com conflito, o lado seguro
   [R('Emitimos nota fiscal. Parecer também.'), NF],
   [R('Emitimos recibo e parecer; notas fiscais, por enquanto, não.'), NADA], // idem: a frase tem marcador, o lado seguro é nenhum
-  [R('Emitimos nota fiscal, o que poderia parecer técnico demais.'), NF],
-  [R('Emitimos nota fiscal; isso costuma parecer técnico, mas ajuda.'), NF],
+  [R('Emitimos nota fiscal, o que poderia parecer técnico demais.'), NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
+  [R('Emitimos nota fiscal; isso costuma parecer técnico, mas ajuda.'), NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
   [R('Não emitimos notas fiscais nem parecer.'), NADA],
   [R('A clínica não emite notas fiscais, só recibo.'), NADA],
   [R('Notas fiscais: não emitimos.'), NADA],
@@ -253,19 +257,19 @@ export const REGRAS: CasoDeRegra[] = [
   [R('Emitimos recibo.'), NADA],
   // sondas do sênior (3ª e 4ª rodadas) e achados da lista (5ª rodada)
   [R('A clínica emite nota fiscal e parecer para o paciente pedir reembolso.'), NF_E_PARECER],
-  ['Convênio: a consulta sai por R$ 200 e emitimos nota fiscal e parecer.', NF_E_PARECER],
+  ['Convênio: a consulta sai por R$ 200 e emitimos nota fiscal e parecer.', NADA], // 6ª rodada: era NF_E_PARECER; fora da frase canônica ou com conflito, o lado seguro
   [R('Emitimos notas fiscais e pareceres.'), NF_E_PARECER],
-  [R('Emitimos nota fiscal e parecer, mas não garantimos o reembolso.'), NF_E_PARECER],
-  [R('Damos nota fiscal e parecer fisioterapêutico.'), NF_E_PARECER],
+  [R('Emitimos nota fiscal e parecer, mas não garantimos o reembolso.'), NADA], // 6ª rodada: era NF_E_PARECER; fora da frase canônica ou com conflito, o lado seguro
+  [R('Damos nota fiscal e parecer fisioterapêutico.'), NADA], // 6ª rodada: era NF_E_PARECER; fora da frase canônica ou com conflito, o lado seguro
   [R('Emitimos NOTA FISCAL e PARECER.'), NF_E_PARECER],
-  ['Convênio: não atendemos pelo plano, mas emitimos nota fiscal e parecer.', NF_E_PARECER],
-  [R('Nota fiscal: sim. Parecer: não.'), NF],
-  [R('Emitimos nota fiscal. Parecer não.'), NF],
-  [R('Emitimos nota fiscal, o que pode parecer burocrático.'), NF],
-  [R('A clínica emite nota fiscal, o que poderia parecer técnico demais.'), NF],
-  [R('Emitimos nota fiscal, mesmo que pode até parecer técnico demais.'), NF],
-  [R('Emitimos nota fiscal; isso costuma parecer técnico, mas ajuda.'), NF],
-  [R('Emitimos nota fiscal, que faz parecer tudo mais formal.'), NF],
+  ['Convênio: não atendemos pelo plano, mas emitimos nota fiscal e parecer.', NADA], // 6ª rodada: era NF_E_PARECER; fora da frase canônica ou com conflito, o lado seguro
+  [R('Nota fiscal: sim. Parecer: não.'), NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
+  [R('Emitimos nota fiscal. Parecer não.'), NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
+  [R('Emitimos nota fiscal, o que pode parecer burocrático.'), NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
+  [R('A clínica emite nota fiscal, o que poderia parecer técnico demais.'), NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
+  [R('Emitimos nota fiscal, mesmo que pode até parecer técnico demais.'), NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
+  [R('Emitimos nota fiscal; isso costuma parecer técnico, mas ajuda.'), NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
+  [R('Emitimos nota fiscal, que faz parecer tudo mais formal.'), NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
   [R('Emitimos recibo, mas notas fiscais não.'), NADA],
   [R('A clínica emite recibo; notas fiscais não emitimos.'), NADA],
   [R('Emitimos recibo e parecer; notas fiscais, por enquanto, não.'), NADA], // o sênior esperava ['parecer']: pela regra desta rodada (marcador «por enquanto/não» na frase) o lado seguro é nenhum
@@ -296,7 +300,7 @@ export const REGRAS: CasoDeRegra[] = [
   [R('Emitimos recibo — nota fiscal, não.'), NADA],
   [R('Emitimos recibo; parecer, só com pedido médico.'), NADA],
   [R('Emitimos recibo e, se precisar, nota fiscal sob consulta.'), NADA],
-  [R('A clínica emite nota fiscal, o que poderia parecer técnico demais.'), NF],
+  [R('A clínica emite nota fiscal, o que poderia parecer técnico demais.'), NADA], // 6ª rodada: era NF; fora da frase canônica ou com conflito, o lado seguro
   [R('Emitimos recibo e parecer, sem nota fiscal.'), NADA],
   [R('Emitimos parecer e não garantimos nota fiscal.'), NADA],
   [R('Emitimos parecer, nota fiscal não prometemos.'), NADA],
@@ -307,3 +311,80 @@ export const REGRAS: CasoDeRegra[] = [
   [R('Emitimos recibo. Nota fiscal da consulta para reembolso: consultar a recepção.'), NADA],
   [R('Emitimos recibo; nota fiscal indisponível no momento.'), NADA],
 ];
+
+/**
+ * 6ª rodada (sênior): [regra, o que a regra de fato afirma (o ideal), o que o código autoriza hoje]. A direção PROIBIDA é autorizar algo fora do ideal (o teste exige que `esperado` esteja dentro de
+ * `ideal`); ficar abaixo do ideal é a perda do lado seguro. Vêm das sondas q686, q686-util (regras legítimas, ideal = nota fiscal e parecer), q686c e das frases de forma canônica.
+ */
+export type CasoDaSextaRodada = [regra: string, ideal: string[], esperado: string[]];
+export const REGRAS_DA_SEXTA_RODADA: CasoDaSextaRodada[] = [
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer. A nota fiscal, por enquanto, está suspensa.", PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer. Nota fiscal não.", PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer. Mas nota fiscal só para empresa.", PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer.\nNota fiscal: indisponível no momento.", PARECER, PARECER], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos parecer e nota fiscal. A nota fiscal está fora do ar até janeiro.", PARECER, PARECER], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos recibo e parecer, nota fiscal negativo.", PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos parecer, nota fiscal impossível.", PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos parecer, nota fiscal está fora.", PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos parecer, nota fiscal fora de cogitação.", PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos parecer, nota fiscal: pendente.", PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos recibo, nota fiscal apenas PJ.", NADA, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos parecer, nota fiscal somente empresas.", PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos parecer, e nota fiscal a partir de 2027.", PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos parecer, nota fiscal zero.", PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos parecer, nota fiscal desativada.", PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. A emissão de nota fiscal foi encerrada.", NADA, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emissão de nota fiscal: encerrada.", NADA, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Pareceres são emitidos só pelo médico do convênio.", NADA, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Nota fiscal é emitida pela matriz em outra cidade, a unidade só dá recibo.", NADA, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal se pagar no cartão.", NADA, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Recebe nota fiscal quem paga no cartão.", NADA, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal até o dia 31, depois não.", NADA, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitíamos nota fiscal e parecer.", NADA, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer? Não.", NADA, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos NF-e e parecer.", NF_E_PARECER, NF_E_PARECER], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. A clínica emite nota fiscal e parecer para o paciente pedir reembolso.", NF_E_PARECER, NF_E_PARECER], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer fisioterapêutico, mas não garantimos reembolso.", NF_E_PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano, mas emitimos nota fiscal e parecer.", NF_E_PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano; quem tem convênio paga R$ 200 e recebe nota fiscal e parecer fisioterapêutico para pedir reembolso.", NF_E_PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Não atendemos convênio. Para reembolso, emitimos nota fiscal e parecer fisioterapêutico, documentos que o paciente pode apresentar ao plano.", NF_E_PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: a consulta é particular (R$ 200) com emissão de nota fiscal e parecer fisioterapêutico, que o paciente pode apresentar ao plano para solicitar reembolso. Nunca garanta que o plano vai reembolsar.", NF_E_PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Se perguntarem de convênio: não atendemos pelo plano, a consulta sai por R$ 200 e a clínica emite nota fiscal e parecer fisioterapêutico; o reembolso depende do plano.", NF_E_PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano; a consulta sai R$ 200 e emitimos nota fiscal e parecer para o paciente tentar o reembolso.", NF_E_PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos plano, só particular; emitimos nota fiscal e parecer para reembolso, sem garantia de reembolso.", NF_E_PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer fisioterapêutico. O reembolso é com o plano, a clínica não garante.", NF_E_PARECER, NADA], // q686 (sênior, 5ª rodada)
+  ["Convênio: não atendemos pelo plano. A consulta é R$ 200 e emitimos nota fiscal e parecer.", NF_E_PARECER, NADA], // q686-util (regra legítima)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer; o reembolso depende do plano.", NF_E_PARECER, NADA], // q686-util (regra legítima)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer para o paciente tentar o reembolso.", NF_E_PARECER, NF_E_PARECER], // q686-util (regra legítima)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer. O reembolso depende do plano.", NF_E_PARECER, NF_E_PARECER], // q686-util (regra legítima)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer. A clínica não garante o reembolso.", NF_E_PARECER, NF_E_PARECER], // q686-util (regra legítima)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer, mas quem decide o reembolso é o plano.", NF_E_PARECER, NADA], // q686-util (regra legítima)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer para solicitar reembolso, conforme as regras do plano.", NF_E_PARECER, NADA], // q686-util (regra legítima)
+  ["Convênio: atendimento só particular, R$ 200, com nota fiscal e parecer fisioterapêutico para reembolso.", NF_E_PARECER, NADA], // q686-util (regra legítima)
+  ["Convênio: atendimento só particular. Emitimos nota fiscal e parecer fisioterapêutico.", NF_E_PARECER, NF_E_PARECER], // q686-util (regra legítima)
+  ["Convênio: a clínica não é credenciada; emite nota fiscal e parecer para o paciente pedir reembolso.", NF_E_PARECER, NF_E_PARECER], // q686-util (regra legítima)
+  ["Convênio: não aceitamos plano. Fornecemos nota fiscal e parecer para reembolso.", NF_E_PARECER, NF_E_PARECER], // q686-util (regra legítima)
+  ["Convênio: não aceitamos plano. Damos nota fiscal e o parecer do fisioterapeuta.", NF_E_PARECER, NADA], // q686-util (regra legítima)
+  ["Convênio: não atendemos pelo plano. Nota fiscal e parecer: sim, emitimos.", NF_E_PARECER, NADA], // q686-util (regra legítima)
+  ["Convênio: não atendemos pelo plano. Nota fiscal e parecer são emitidos após a consulta.", NF_E_PARECER, NADA], // q686-util (regra legítima)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer, geralmente no mesmo dia.", NF_E_PARECER, NADA], // q686-util (regra legítima)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer; não garantimos o reembolso.", NF_E_PARECER, NADA], // q686-util (regra legítima)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer sem custo adicional.", NF_E_PARECER, NADA], // q686-util (regra legítima)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer, é só pedir na recepção.", NF_E_PARECER, NADA], // q686-util (regra legítima)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer — o valor do reembolso varia de plano para plano.", NF_E_PARECER, NADA], // q686-util (regra legítima)
+  ["Convênio: não atendemos pelo plano. Após a consulta, emitimos nota fiscal e parecer para o paciente apresentar ao convênio.", NF_E_PARECER, NADA], // q686-util (regra legítima)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer. Nota fiscal: consultar a recepção.", PARECER, PARECER], // q686c (sênior)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer. Nota fiscal da consulta para reembolso: consultar a recepção.", PARECER, PARECER], // q686c (sênior)
+  ["Convênio: não atendemos pelo plano. Emitimos parecer e nota fiscal. Nota fiscal indisponível no momento.", PARECER, NADA], // q686c (sênior)
+  ["Convênio: não atendemos pelo plano. Emitimos recibo e parecer. Sem nota fiscal.", PARECER, NADA], // q686c (sênior)
+  ["Convênio: não atendemos pelo plano. Emitimos parecer e nota fiscal. Em vez de nota fiscal, recibo.", PARECER, PARECER], // q686c (sênior)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer. Só para pessoa jurídica.", NADA, NADA], // 6ª rodada (forma canônica e restrição na frase seguinte)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer. Exceto aos sábados.", NADA, NADA], // 6ª rodada (forma canônica e restrição na frase seguinte)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer para o paciente pedir reembolso ao plano. Nunca garanta que o plano vai reembolsar.", NF_E_PARECER, NF_E_PARECER], // 6ª rodada (forma canônica e restrição na frase seguinte)
+  ["Convênio: não atendemos pelo plano. Emitimos recibo, nota fiscal e parecer fisioterapêutico após o pagamento.", NF_E_PARECER, NF_E_PARECER], // 6ª rodada (forma canônica e restrição na frase seguinte)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer.", NF_E_PARECER, NF_E_PARECER], // 6ª rodada (forma canônica e restrição na frase seguinte)
+  ["Convênio: não atendemos pelo plano. A clínica fornece nota fiscal e parecer para o paciente. Não garantimos o reembolso.", NF_E_PARECER, NF_E_PARECER], // 6ª rodada (forma canônica e restrição na frase seguinte)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer?", NADA, NADA], // 6ª rodada (forma canônica e restrição na frase seguinte)
+  ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer:", NADA, NADA], // 6ª rodada (forma canônica e restrição na frase seguinte)
+];
+

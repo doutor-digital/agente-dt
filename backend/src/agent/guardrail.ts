@@ -14,9 +14,9 @@ import { ehClinicaParaSinalDeAlerta } from './sinal-de-alerta.js';
 import { sobrouVenda } from './venda-em-alerta.js';
 import { unidadeSemAntecipado } from './pagamento-da-unidade.js';
 import { semOAntecipadoNaSaida } from './sem-antecipado-saida.js';
-import { fraseDeRegraQueEmite, semGarantiaDeReembolso, semPromessaDeReembolso, travaDeReembolsoLigada, unidadeNaoOfereceReciboOuNota } from './sem-promessa-de-reembolso.js';
+import { semGarantiaDeReembolso, semPromessaDeReembolso, travaDeReembolsoLigada, unidadeNaoOfereceReciboOuNota } from './sem-promessa-de-reembolso.js';
 import { falaDeConvenio } from './convenio-no-turno.js';
-import { citaDocumentoNaoAutorizado, convenioNotaParecerSeco, documentosDaFrase, documentosQueARegraAutoriza } from './convenio-nota-parecer.js';
+import { citaDocumentoNaoAutorizado, convenioNotaParecerSeco, documentosQueARegraAutoriza, documentosQueOsTextosAutorizam } from './convenio-nota-parecer.js';
 import { posicoesDeValorDoPaciente, posicoesDeValorNegado } from './valor-do-paciente.js';
 import { corrigirRestoDoSinal, ehTotalComSinal, type PrecosComSinal } from './total-com-sinal.js';
 
@@ -464,7 +464,7 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
     const autorizada = autorizados.length > 0 && !citaDocumentoNaoAutorizado(texto, autorizados);
     // SECO da chave `convenio-nota-parecer`: a trava abaixo é a da main; só se REGISTRA o que a chave ligada faria (autorizaria o que a main corta, ou barraria igual). Nada muda na resposta.
     if (convenioNotaParecerSeco(unit.slug) && unidadeNaoOfereceReciboOuNota(unit, regrasDaUnidade)) {
-      const docs = documentosDaFrase(fraseDeRegraQueEmite(regrasDaUnidade));
+      const docs = documentosQueOsTextosAutorizam(regrasDaUnidade);
       const daMain = docs.length > 0 ? semPromessaDeReembolso(texto, { contextoDeConvenio: (contexto.mensagensDoPaciente ?? []).slice(-3).some(falaDeConvenio) }).removidas.length : 0;
       if (docs.length > 0 && daMain > 0) {
         seco.push({

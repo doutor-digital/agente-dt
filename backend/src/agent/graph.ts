@@ -21,6 +21,8 @@ import { createChatModel, invokeChatModel, LlmRecusaError } from '../services/op
 import { askedForName, capturaRigidaLigada, detectNameDisclosure, looksLikeName, titleCaseName, tituloJaTrazONome } from './name-capture.js';
 import { aplicarGuardrail } from './guardrail.js';
 import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
+import { analiseSecaDoConvenio, contarUmaVezPorTurnoDoConvenio, convenioNotaParecerSeco } from './convenio-nota-parecer.js';
+import { textoSemResposta } from './rajada.js';
 import type { OfertaVigente } from './oferta-da-campanha.js';
 import { chamadasDoTurno, falasDoTurno, fraseDoPasse, pausaDoTurno, soFalaDoPaciente } from './sinal-de-alerta.js';
 import { evidenciaDoNome as juntarEvidenciaDoNome, falasDoPacienteNoPrompt } from './titulo-ancorado.js';
@@ -997,6 +999,22 @@ export async function buildAgentGraph(
     // A trava de reembolso lê também as regras ensinadas pela unidade (`unit_lessons`): só lê do banco quando a chave está ligada nela (desligada, nada muda).
     const regrasEnsinadas = await regrasEnsinadasParaATrava(unit);
     const extrasDoGuardrail = { ofertaDaCampanha: ofertaDoTurno.valor?.oferta ?? null, regrasEnsinadas };
+    // Chave `convenio-nota-parecer` em SECO, no lado PERIGOSO: o que o bloco <convenio_neste_turno> MANDARIA citar neste turno de convênio (só nomes de documento e o motivo; o prompt e a resposta
+    // são os da main). Um passo por turno (`traceId`), também com a lista vazia («não autorizaria»). Falha da conferência nunca vira falha da resposta.
+    if (!meioDoTurno && convenioNotaParecerSeco(unit.slug)) {
+      try {
+        const seca = analiseSecaDoConvenio(unit, regrasEnsinadas.map((content) => ({ content, source: 'unidade', enabled: true })), textoSemResposta(falas) ?? userMessage, falas);
+        if (seca && contarUmaVezPorTurnoDoConvenio(state.traceId || recorder.traceId)) {
+          await recorder.step({
+            kind: 'THINKING',
+            title: seca.titulo,
+            payload: { seco: true, automacao: 'convenio-nota-parecer', onde: 'bloco-do-turno', decisao: seca.decisao, documentos: seca.documentos, motivo: seca.motivo, unidade: unit.slug },
+          });
+        }
+      } catch (err) {
+        logger.warn({ err, unit: unit.slug }, 'convenio-nota-parecer (seco): a conferência do bloco falhou — o prompt segue como estava');
+      }
+    }
     // Comprovante (foto/PDF) neste turno, ou nas últimas falas do paciente: a ferramenta de agendar recusa e a resposta que
     // afirma confirmação vira o recado (confirmacao-so-com-crm.ts). Com a consulta já no CRM (a equipe criou) a espera acabou.
     Object.assign(
