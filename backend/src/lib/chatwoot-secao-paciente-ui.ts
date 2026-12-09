@@ -11,7 +11,8 @@
  *  - SÓ LÊ: nada é gravado; todo texto entra por `textContent` (nunca innerHTML);
  *  - o bloco entra UMA vez, antes da «Mídia, links e docs» (ou antes da lista de seções), e é reposto se o Vue o apagar; trocou de conversa, o da anterior sai na hora;
  *  - um cache por conversa (5 min) evita pedir de novo; erro mostra «Não consegui ler agora» com o botão «Tentar de novo» (nunca recarrega sozinho em laço: tenta de novo em 2 min);
- *  - estados: lendo, não é paciente, vários cadastros (só os nomes), indisponível. Sem telefone (Instagram) e caixa sem clínica: o bloco não aparece.
+ *  - estados: lendo, não é paciente, não deu para conferir (cadastro sem DDD ou sem telefone: a tela NÃO afirma «é» nem «não é» paciente), vários cadastros (só os nomes), indisponível.
+ *    «Não deu para conferir» e «indisponível» são tentados de novo em 2 min (não ficam como certeza); estado que a tela não conhece nunca desenha dado nem afirma nada. Sem telefone (Instagram) e caixa sem clínica: o bloco não aparece.
  * Chave: o bloco SÓ entra no `menu.js` quando `CHATWOOT_SECAO_PACIENTE_CONTAS` tem alguma conta, e a lista de contas vai dentro do script: o `menu.js` é de TODAS as contas, e conta fora da lista nunca pede nem desenha nada
  * (o servidor também recusa a conta que não está na lista). Bloco INDEPENDENTE (`;try{ … }catch(e){}`).
  */
@@ -88,7 +89,13 @@ const PACIENTE_JS = String.raw`(function(){
     }
     var j = e.j;
     if (j.estado === 'nao_paciente') { raiz.appendChild(el('p', 'dd-p-msg', 'Ainda não é paciente. A clínica não tem cadastro de paciente com este telefone.')); return raiz; }
-    if (j.estado === 'indisponivel') {
+    if (j.estado === 'nao_conferido') {
+      raiz.appendChild(el('p', 'dd-p-msg', 'Não deu para conferir pelo telefone se este contato já tem cadastro na clínica. Confirme o nome com o paciente e procure o cadastro na clínica.'));
+      var b3 = el('button', 'dd-p-btn', 'Tentar de novo'); b3.type = 'button';
+      b3.addEventListener('click', function(){ delete guarda[chave]; ler(chave, id, conta, sessao() || s); agendar(); });
+      raiz.appendChild(b3); return raiz;
+    }
+    if (j.estado !== 'achou' && j.estado !== 'varios') { // «indisponivel» e qualquer estado que esta tela não conhece: nunca afirma nada
       raiz.appendChild(el('p', 'dd-p-msg', 'Não consegui ler agora. Tente de novo em instantes.'));
       var b2 = el('button', 'dd-p-btn', 'Tentar de novo'); b2.type = 'button';
       b2.addEventListener('click', function(){ delete guarda[chave]; ler(chave, id, conta, sessao() || s); agendar(); });
@@ -114,7 +121,7 @@ const PACIENTE_JS = String.raw`(function(){
     var ks = Object.keys(guarda); if (ks.length > 40) delete guarda[ks[0]];
     fetch(AGENTE + '/api/public/paciente/conversa?conversa=' + id + '&conta=' + conta, { headers: { 'X-CW-Token': s.token, 'X-CW-Client': s.client, 'X-CW-Uid': s.uid } })
       .then(function(r){ if (!r.ok) throw new Error('paciente ' + r.status); return r.json(); })
-      .then(function(j){ e.j = j && typeof j === 'object' ? j : { estado: 'indisponivel' }; e.estado = 'pronto'; e.em = Date.now(); if (e.j.estado === 'indisponivel') e.retry = Date.now() + RETRY_MS; })
+      .then(function(j){ e.j = j && typeof j === 'object' ? j : { estado: 'indisponivel' }; e.estado = 'pronto'; e.em = Date.now(); if (e.j.estado === 'indisponivel' || e.j.estado === 'nao_conferido') e.retry = Date.now() + RETRY_MS; })
       .catch(function(){ e.estado = 'erro'; e.retry = Date.now() + RETRY_MS; })
       .then(function(){ agendar(); });
   }
@@ -129,7 +136,7 @@ const PACIENTE_JS = String.raw`(function(){
     if (chaveDoBloco !== null && chaveDoBloco !== chave) tirar(); // outra conversa: o bloco da anterior não vale
     var e = guarda[chave];
     if (e && e.estado === 'pronto' && Date.now() - e.em > VALE_MS) { delete guarda[chave]; e = undefined; }
-    if (!e || ((e.estado === 'erro' || (e.estado === 'pronto' && e.j.estado === 'indisponivel')) && Date.now() >= e.retry)) { if (document.visibilityState === 'visible') ler(chave, id, conta, s); e = guarda[chave]; }
+    if (!e || ((e.estado === 'erro' || (e.estado === 'pronto' && (e.j.estado === 'indisponivel' || e.j.estado === 'nao_conferido'))) && Date.now() >= e.retry)) { if (document.visibilityState === 'visible') ler(chave, id, conta, s); e = guarda[chave]; }
     // sem telefone (Instagram) ou caixa sem clínica: o bloco não aparece
     if (!e || (e.estado === 'pronto' && (e.j.estado === 'sem_telefone' || e.j.estado === 'sem_franquia'))) { tirar(); return; }
     var pai = lista.parentElement;

@@ -45,7 +45,7 @@ test('o bloco procura a lista dentro do painel do contato (section > div.max-w-s
 });
 
 /** Roda o script num «navegador» de mentira, já na aparência «WhatsApp Web», na página `caminho`; devolve o que ele pediu e o que desenhou. */
-function navegadorDeMentira(caminho: string, contas: number[]) {
+function navegadorDeMentira(caminho: string, contas: number[], resposta?: unknown) {
   const pedidos: string[] = [];
   const agendados: Array<() => void> = [];
   const el = (): any => {
@@ -78,7 +78,7 @@ function navegadorDeMentira(caminho: string, contas: number[]) {
     window: janela,
     document: documento,
     location: { pathname: caminho },
-    fetch: (url: string) => { pedidos.push(String(url)); return new Promise(() => {}); },
+    fetch: (url: string) => { pedidos.push(String(url)); return resposta === undefined ? new Promise(() => {}) : Promise.resolve({ ok: true, json: () => Promise.resolve(resposta) }); },
     MutationObserver: class { observe() {} },
     setTimeout: (f: () => void) => { agendados.push(f); return 1; },
     setInterval: () => 1,
@@ -91,7 +91,21 @@ function navegadorDeMentira(caminho: string, contas: number[]) {
   };
   vm.runInNewContext(_secaoPacienteJsSemChave(AGENTE, contas), contexto);
   for (let i = 0; i < 5 && agendados.length; i++) agendados.splice(0).forEach((f) => f());
-  return { pedidos, desenhou: () => pai.filhos.some((f: any) => f.attrs['data-dd-paciente'] !== undefined) };
+  /** o texto de tudo que foi desenhado no cartão (o que a atendente lê) */
+  const textos = (): string[] => {
+    const out: string[] = [];
+    const ande = (n: any) => { if (n.textContent) out.push(n.textContent); (n.filhos ?? []).forEach(ande); };
+    pai.filhos.filter((f: any) => f.attrs['data-dd-paciente'] !== undefined).forEach(ande);
+    return out;
+  };
+  /** deixa a resposta do servidor de mentira chegar e roda de novo o que a tela agendou */
+  const fluir = async () => {
+    for (let i = 0; i < 6; i++) {
+      await new Promise((ok) => setImmediate(ok));
+      agendados.splice(0).forEach((f) => f());
+    }
+  };
+  return { pedidos, desenhou: () => pai.filhos.some((f: any) => f.attrs['data-dd-paciente'] !== undefined), textos, fluir };
 }
 
 test('conta FORA da lista: nenhum pedido ao servidor e nenhum cartão; conta da lista: pede UMA vez e desenha', () => {
@@ -126,6 +140,40 @@ test('só lê e nunca monta HTML a partir de dado: nada de innerHTML, insertAdja
 test('os estados têm texto de recepção: lendo, não é paciente, vários, indisponível com «Tentar de novo»', () => {
   const js = _secaoPacienteJsSemChave(AGENTE);
   for (const t of ['Lendo o cadastro na clínica', 'Ainda não é paciente', 'mais de um cadastro', 'nenhum dado é mostrado', 'Não consegui ler agora', 'Tentar de novo', 'Pagamentos no Caixa', 'Cadastro na clínica: ']) assert.ok(js.includes(t), t);
+});
+
+test('«nao_conferido» (cadastro sem DDD ou sem telefone): a tela NÃO afirma «é» nem «não é» paciente, pede para confirmar o nome e não mostra dado', async () => {
+  const tela = navegadorDeMentira('/app/accounts/1/conversations/31', [1], { estado: 'nao_conferido' });
+  await tela.fluir();
+  const t = tela.textos().join(' | ');
+  assert.match(t, /Não deu para conferir pelo telefone/);
+  assert.match(t, /Confirme o nome com o paciente/);
+  assert.match(t, /Tentar de novo/);
+  assert.ok(!/Ainda não é paciente/.test(t), t);
+  assert.ok(!/não tem cadastro de paciente/.test(t), t);
+  assert.ok(!/Cadastro na clínica:/.test(t), t);
+  assert.ok(!/Pagamentos no Caixa/.test(t), t);
+  // o texto do script também: «Ainda não é paciente» continua só no ramo de «nao_paciente», que tem prova
+  const js = _secaoPacienteJsSemChave(AGENTE);
+  const ramoConferir = js.slice(js.indexOf("j.estado === 'nao_conferido'"), js.indexOf("if (j.estado !== 'achou'"));
+  assert.ok(ramoConferir.length > 50 && !ramoConferir.includes('Ainda não é paciente'));
+});
+
+test('«nao_paciente» (com prova) continua dizendo que não é paciente; estado que a tela não conhece NUNCA afirma nada nem desenha dado', async () => {
+  const prova = navegadorDeMentira('/app/accounts/1/conversations/31', [1], { estado: 'nao_paciente' });
+  await prova.fluir();
+  assert.match(prova.textos().join(' | '), /Ainda não é paciente/);
+  const novo = navegadorDeMentira('/app/accounts/1/conversations/31', [1], { estado: 'estado_do_futuro', nome: 'Fulana Teste', linhas: [{ rotulo: 'X', texto: 'Y' }] });
+  await novo.fluir();
+  const t = novo.textos().join(' | ');
+  assert.match(t, /Não consegui ler agora/);
+  assert.ok(!/Ainda não é paciente|Fulana|Cadastro na clínica/.test(t), t);
+});
+
+test('«nao_conferido» e «indisponivel» são lidos de novo em 2 min (não ficam como certeza por 5 min)', () => {
+  const js = _secaoPacienteJsSemChave(AGENTE);
+  assert.match(js, /if \(e\.j\.estado === 'indisponivel' \|\| e\.j\.estado === 'nao_conferido'\) e\.retry = Date\.now\(\) \+ RETRY_MS/);
+  assert.match(js, /e\.estado === 'pronto' && \(e\.j\.estado === 'indisponivel' \|\| e\.j\.estado === 'nao_conferido'\)/);
 });
 
 test('sem telefone ou caixa sem clínica: o bloco sai (não aparece «Paciente» em Instagram)', () => {

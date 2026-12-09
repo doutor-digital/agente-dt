@@ -139,6 +139,16 @@ test('a mesma conversa em até 60 s reaproveita a resposta; «indisponivel» e e
   resultado = { estado: 'indisponivel' };
   for (let i = 0; i < 2; i++) await secaoDaConversaHandler(req({ conversa: '31' }), asRes(resp()));
   assert.equal(leituras.length, 2, 'não consegui ler: tenta de novo no próximo pedido');
+  // «não deu para conferir» (cadastro sem DDD) também não vira certeza: a clínica pode corrigir o telefone a qualquer hora
+  preparar();
+  resultado = { estado: 'nao_conferido' };
+  for (let i = 0; i < 2; i++) await secaoDaConversaHandler(req({ conversa: '31' }), asRes(resp()));
+  assert.equal(leituras.length, 2, 'não deu para conferir: lê de novo no próximo pedido');
+  // já «não é paciente» (com prova) continua guardado por 60 s
+  preparar();
+  resultado = { estado: 'nao_paciente' };
+  for (let i = 0; i < 2; i++) await secaoDaConversaHandler(req({ conversa: '31' }), asRes(resp()));
+  assert.equal(leituras.length, 1);
   preparar();
   resultado = new Error('estourou');
   const r = resp();

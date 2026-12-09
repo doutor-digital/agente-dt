@@ -78,6 +78,8 @@ export type SecaoPaciente =
   | { estado: 'sem_franquia' }
   | { estado: 'indisponivel' }
   | { estado: 'nao_paciente' }
+  /** O índice achou um cadastro pelos 8 últimos dígitos, mas o telefone dele está sem DDD ou vazio: não dá para provar que é a mesma pessoa NEM que não é. Não afirma nada. */
+  | { estado: 'nao_conferido' }
   | { estado: 'varios'; nomes: string[] }
   | {
       estado: 'achou';
@@ -355,8 +357,11 @@ export async function montarSecaoPaciente(deps: DepsDaSecao, e: EntradaDaSecao):
   }
 
   if (nomes.size === 0) {
-    // o telefone do cadastro não é o desta conversa (o motivo separa «sem número» e «sem DDD», que não provam nada, de «número de outra pessoa»)
-    return fim({ estado: 'nao_paciente' }, !ficha.whatsapp ? 'cadastro_sem_telefone' : !telefoneCompleto(ficha.whatsapp) ? 'cadastro_sem_ddd' : 'telefone_do_cadastro_difere');
+    // o telefone do cadastro não é o desta conversa. Sem número ou sem DDD NÃO prova nada (pode ser o mesmo telefone mal digitado): não afirma «não é paciente».
+    // Só o número completo e diferente (outro DDD) prova que é outra pessoa.
+    if (!ficha.whatsapp) return fim({ estado: 'nao_conferido' }, 'cadastro_sem_telefone');
+    if (!telefoneCompleto(ficha.whatsapp)) return fim({ estado: 'nao_conferido' }, 'cadastro_sem_ddd');
+    return fim({ estado: 'nao_paciente' }, 'telefone_do_cadastro_difere');
   }
   if (nomes.size > 1) {
     const lista = [...new Set([...nomes.values()].map((n) => (n ?? 'Cadastro sem nome').trim()))].slice(0, 6);

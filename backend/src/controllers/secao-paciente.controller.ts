@@ -32,6 +32,8 @@ const CANAIS_COM_TELEFONE = new Set(['Channel::Whatsapp', 'Channel::Api']);
 const TETO_MS = 6_000;
 /** A mesma conversa aberta de novo em até 60 s reaproveita a resposta (a tela troca de conversa o tempo todo). Falha nunca é guardada. */
 const VALE_MS = 60_000;
+/** Estados que não provam nada: valem para este pedido e não ficam no cache (como um erro). */
+const NAO_FICAM_GUARDADOS: ReadonlySet<SecaoPaciente['estado']> = new Set(['indisponivel', 'nao_conferido']);
 const guardadas = new Map<string, { ate: number; r: SecaoPaciente }>();
 const emVoo = new Map<string, Promise<SecaoPaciente>>();
 /** Por que cada resposta saiu como saiu (estado + motivo, sem dado de ninguém): preenchido por `lerSecao`, lido pelo handler para a linha de log. */
@@ -178,8 +180,8 @@ export async function secaoDaConversaHandler(req: Request, res: Response): Promi
     const r = await p;
     const reg = registros.get(r);
     registrarResposta(slug, r.estado, reg?.motivo ?? 'sem_registro', criador ? 'leitura' : 'junto', reg);
-    // só o que deu certo fica guardado: «não consegui ler» é tentado de novo no próximo pedido
-    if (r.estado !== 'indisponivel') {
+    // só o que deu certo fica guardado: «não consegui ler» e «não deu para conferir» (cadastro sem DDD, que a clínica pode corrigir a qualquer hora) são tentados de novo no próximo pedido
+    if (!NAO_FICAM_GUARDADOS.has(r.estado)) {
       if (guardadas.size > 500) guardadas.clear();
       guardadas.set(chave, { ate: Date.now() + VALE_MS, r });
     }
