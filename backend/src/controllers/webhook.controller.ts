@@ -62,6 +62,7 @@ import { addMessage, upsertConversation } from '../services/conversations.servic
 import { enviarPixDoSinal } from '../lib/pix-do-sinal-envio.js';
 import { judgeConversation } from '../services/conversation-judge.service.js';
 import { claimMessageId, TTL_REENTREGA_KOMMO_MS } from '../lib/dedup-cache.js';
+import { motivoDoKommo, portaoDeEntrada } from '../lib/webhook-entrada.js';
 import { rememberIncomingAudio } from '../lib/pending-audio.js';
 import { devolverReplyGap, enforceReplyGap } from '../lib/reply-gate.js';
 import { trackPendingReply, confirmDelivery } from '../lib/stale-reply-monitor.js';
@@ -584,6 +585,9 @@ export async function handleKommoWebhook(req: Request, res: Response): Promise<v
     res.status(404).json({ ok: false, error: 'unit_not_found' });
     return;
   }
+
+  // Prova de origem (segredo na URL + conta do Kommo + entrada manual só com chave de serviço) e limite de taxa. Chave por unidade, nasce desligada: webhook-entrada.ts
+  if (!(await portaoDeEntrada(req, res, unit, 'kommo', motivoDoKommo(req, unit, 'kommo')))) return;
 
   const parsed = webhookSchema.safeParse(req.body);
   if (!parsed.success) {

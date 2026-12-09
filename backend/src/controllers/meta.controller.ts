@@ -11,6 +11,7 @@ import { findUnitBySlug } from '../services/units.service.js';
 import { addMessage, upsertConversation } from '../services/conversations.service.js';
 import { MetaService, type MetaInboundMessage } from '../services/meta.service.js';
 import { claimMessageId } from '../lib/dedup-cache.js';
+import { motivoDaMeta, portaoDeEntrada } from '../lib/webhook-entrada.js';
 
 export async function handleMetaVerify(req: Request, res: Response): Promise<void> {
   const slug = String(req.params.unitSlug ?? '');
@@ -55,11 +56,17 @@ export async function handleMetaWebhook(req: Request, res: Response): Promise<vo
   }
 
   const rawBody = (req as RawBodyRequest).rawBody;
-  if (rawBody && unit.metaAppSecret) {
-    const sigHeader = req.header('x-hub-signature-256');
-    const valid = MetaService.validateSignature(rawBody, sigHeader, unit.metaAppSecret);
+  // Sem app secret, sem o corpo cru ou com assinatura que não confere NÃO há prova; o portão confere a assinatura também (assinatura lixo não pode gastar o balde da unidade).
+  // Chave própria por unidade (nasce desligada): com ela desligada o código abaixo segue como sempre. webhook-entrada.ts
+  if (!(await portaoDeEntrada(req, res, unit, 'meta', motivoDaMeta(unit, rawBody, req.header('x-hub-signature-256'))))) return;
+  // Unidade COM app secret: a assinatura é obrigatória, qualquer que seja a chave. O corpo cru só existe para JSON (server.ts); corpo de outro tipo
+  // (form-urlencoded, texto, sem Content-Type, vazio) não tem os bytes assinados: é «assinatura não conferível» = 401. A Meta manda JSON assinado.
+  // Secret em branco (só espaços) vale como «sem secret», igual ao Instagram/Facebook.
+  const appSecret = unit.metaAppSecret?.trim() || null;
+  if (appSecret) {
+    const valid = rawBody ? MetaService.validateSignature(rawBody, req.header('x-hub-signature-256'), appSecret) : false;
     if (!valid) {
-      logger.warn({ slug }, 'meta signature inválida');
+      logger.warn({ slug, semCorpoCru: !rawBody }, 'meta signature inválida');
       res.status(401).json({ ok: false, error: 'invalid_signature' });
       return;
     }

@@ -88,6 +88,8 @@ curl -X POST http://localhost:3001/api/webhooks/kommo \
   -d '{"leadId":12345,"message":"Tem orçamento aprovado, quer fechar essa semana"}'
 ```
 
+> Unidade com a chave `webhook-exige-segredo` em «ligado»: o endereço exige o segredo da unidade (`?k=...`) e, para `leadId` + `text` avulsos, a chave de serviço (`x-internal-key`). Roteiro interno de virada, fora do repositório.
+
 ---
 
 ## `GET /traces`
