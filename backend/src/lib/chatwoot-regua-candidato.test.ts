@@ -5,15 +5,18 @@
  * (6) Caxias e Petrópolis nunca entram; (7) o catálogo.
  * Datas: 2026-11-16 é segunda; Belém é UTC-3. Nenhum dado de pessoa real: os casos são sintéticos.
  */
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AUTOMACOES, automacaoPorId, verificarCatalogo } from './automacoes.js';
 import { conversaDeCandidato, decidirRegua, ETIQUETAS_DE_CANDIDATO, RETOMADAS_DE_LEAD, type AjustesDaRegua, type ConversaRegua, type DadosDaUnidade, type Disparo, type MensagemResumo, type Visto } from './chatwoot-regua.js';
 import { ajustesComCandidato, estadoDaReguaSemCandidato, ID_REGUA_SEM_CANDIDATO, UNIDADES_DA_REGUA_SEM_CANDIDATO } from './chatwoot-regua-candidato.js';
 import { motivoDeNaoResponder } from './chatwoot-sofia.js';
 import { previaDaConversa } from './chatwoot-regua-previa.js';
-import { cicloDaCaixa, type Armazem, type Chat, type DepsDoCiclo, type LinhaVista } from './chatwoot-regua-worker.js';
+import { _esquecerCandidatosNotados, cicloDaCaixa, type Armazem, type Chat, type DepsDoCiclo, type LinhaVista } from './chatwoot-regua-worker.js';
 import type { Mudanca } from './chatwoot-regua.js';
+
+// a memória do que a chave já anotou é do PROCESSO (nível do módulo): cada teste começa como um servidor recém-iniciado
+beforeEach(() => _esquecerCandidatosNotados());
 
 const U: DadosDaUnidade = { nome: 'Doutor Hérnia Parauapebas', pixKey: 'pix@parau.com', valorAntecipado: 250 };
 const Z = (s: string) => new Date(s);
@@ -64,7 +67,7 @@ test('só no papel: as MESMAS saídas de sempre, e o que a chave calaria vem em 
   const seco = rodar(candidato, '2026-11-18T12:00:00Z', emPerdido, [], { calarCandidato: 'seco' });
   assert.deepEqual(seco.disparos, base.disparos, 'o texto, o modelo e a hora são os de sempre');
   assert.deepEqual(seco.perdidas, base.perdidas);
-  assert.deepEqual(seco.candidato, { calou: [], calaria: ['followup-48h'] });
+  assert.deepEqual(seco.candidato, { calou: [], calaria: [{ regra: 'followup-48h', chave: 'perdido@2026-11-16T12:00:00.000Z' }] });
   // quem NÃO é candidato nunca aparece no registro
   assert.equal(rodar(conv({ attrs: PERDIDO }), '2026-11-18T12:00:00Z', emPerdido, [], { calarCandidato: 'seco' }).candidato, undefined);
 });
@@ -76,7 +79,7 @@ test('ligada: follow-up de 48, 96 e 120 h NÃO saem para a conversa com a etique
   const ligada: AjustesDaRegua = { calarCandidato: 'ligado' };
   const r48 = rodar(candidato, '2026-11-18T12:00:00Z', emPerdido, [], ligada);
   assert.deepEqual(r48.disparos, []);
-  assert.deepEqual(r48.candidato, { calou: ['followup-48h'], calaria: [] });
+  assert.deepEqual(r48.candidato, { calou: [{ regra: 'followup-48h', chave: 'perdido@2026-11-16T12:00:00.000Z' }], calaria: [] });
   assert.deepEqual(rodar(candidato, '2026-11-20T12:00:00Z', emPerdido, FEITOS_48, ligada).disparos, []);
   assert.deepEqual(rodar(candidato, '2026-11-21T12:00:00Z', emPerdido, [], ligada).disparos, []);
   // a mesma conversa SEM a etiqueta segue recebendo (a equipe tirou a etiqueta: a retomada volta, dentro do prazo)
@@ -97,7 +100,7 @@ test('ligada: a retomada da SDR por etiqueta também cala para candidato; sem a 
   const ligada: AjustesDaRegua = { calarCandidato: 'ligado' };
   const cala = rodar(conv({ attrs: QUALIFICA, etiquetas: ['retomada', 'curriculo'] }), T0, v, [], ligada);
   assert.deepEqual(cala.disparos, []);
-  assert.deepEqual(cala.candidato, { calou: ['sdr-retomada'], calaria: [] });
+  assert.deepEqual(cala.candidato, { calou: [{ regra: 'sdr-retomada', chave: cala.candidato!.calou[0]!.chave }], calaria: [] });
   assert.deepEqual(regras(rodar(conv({ attrs: QUALIFICA, etiquetas: ['retomada'] }), T0, v, [], ligada)), ['sdr-retomada']);
 });
 
@@ -309,16 +312,45 @@ test('worker, LIGADA: nada sai para o candidato, nada é registrado (a regra seg
   assert.equal(resumo.candidatoCalaria, 0);
 });
 
-test('worker, «só no papel» ou ligada: a mesma conversa e regra contam UMA vez, mesmo que a decisão se repita a cada ciclo (e a mensagem de sempre não é duplicada)', async () => {
+/** como `varrer()` faz: portas NOVAS a cada ciclo (`{ ...deps }`), nunca o mesmo objeto */
+const cicloComPortasNovas = (deps: DepsDoCiclo, slug: string, quando: string) => cicloDaCaixa({ ...deps }, 2, slug, 'ligado', U, new Date(quando));
+
+test('worker, LIGADA: 65 ciclos seguidos (portas novas a cada um, como em produção) anotam o mesmo candidato UMA vez; um 2º «Perdido» da mesma conversa é outro evento', async () => {
+  let etapa = '';
+  const m = mundo(() => [bruta(1, { attrs: etapa ? { etapa } : {}, labels: ['curriculo'] })]);
+  const deps = comEstado(m.armazem, m.chat, 'ligado');
+  await cicloComPortasNovas(deps, SLUG, '2026-11-16T11:00:00Z');
+  etapa = 'Perdido';
+  await cicloComPortasNovas(deps, SLUG, '2026-11-16T12:00:00Z');
+  let calados = 0;
+  let ciclosComDecisao = 0;
+  for (let i = 0; i < 65; i++) {
+    const r = await cicloComPortasNovas(deps, SLUG, new Date(new Date('2026-11-18T12:10:00Z').getTime() + i * 10 * 60_000).toISOString());
+    calados += r.candidatoCalado;
+    ciclosComDecisao += r.candidatoCalado > 0 ? 1 : 0;
+  }
+  assert.equal(calados, 1, 'um evento = uma anotação, mesmo com portas novas a cada ciclo');
+  assert.equal(ciclosComDecisao, 1);
+  assert.deepEqual(m.mensagens, []);
+  // a equipe reabre e a conversa volta a «Perdido» depois: outra chave de evento, outra anotação
+  etapa = 'Sofia qualifica';
+  await cicloComPortasNovas(deps, SLUG, '2026-11-18T20:00:00Z');
+  etapa = 'Perdido';
+  await cicloComPortasNovas(deps, SLUG, '2026-11-19T12:00:00Z');
+  const segundo = await cicloComPortasNovas(deps, SLUG, '2026-11-21T12:10:00Z');
+  assert.equal(segundo.candidatoCalado, 1, 'o 2º evento não some do log');
+  // um reinício do servidor esquece e anota de novo (a memória é do processo)
+  _esquecerCandidatosNotados();
+  const depoisDoReinicio = await cicloComPortasNovas(deps, SLUG, '2026-11-21T12:20:00Z');
+  assert.equal(depoisDoReinicio.candidatoCalado, 1);
+});
+
+test('worker, «só no papel»: a mesma decisão repetida a cada ciclo (portas novas) conta UMA vez, e a mensagem de sempre sai uma vez só', async () => {
   const seco = await ate48h(SLUG, ['curriculo'], 'seco');
-  const outroCiclo = await cicloDaCaixa(seco.deps, 2, SLUG, 'ligado', U, new Date('2026-11-18T12:20:00Z'));
-  assert.equal(outroCiclo.candidatoCalaria, 0, 'já anotada neste worker');
-  assert.equal(seco.mensagens.length, 1, 'o follow-up de sempre saiu uma vez só');
-  const ligada = await ate48h(SLUG, ['curriculo'], 'ligado');
-  assert.equal(ligada.resumo.candidatoCalado, 1);
-  const outro = await cicloDaCaixa(ligada.deps, 2, SLUG, 'ligado', U, new Date('2026-11-18T12:20:00Z'));
-  assert.equal(outro.candidatoCalado, 0, 'o mesmo calado não é contado de novo');
-  assert.deepEqual(ligada.mensagens, []);
+  assert.equal(seco.resumo.candidatoCalaria, 1);
+  const outro = await cicloDaCaixa({ ...seco.deps }, 2, SLUG, 'ligado', U, new Date('2026-11-18T12:20:00Z'));
+  assert.equal(outro.candidatoCalaria, 0);
+  assert.equal(seco.mensagens.length, 1);
 });
 
 test('worker, LIGADA: a mesma conversa SEM a etiqueta recebe o follow-up (a chave não cala paciente)', async () => {

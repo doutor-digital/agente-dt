@@ -58,6 +58,7 @@ import {
   precisaUltimaPublica,
   resumoDaMensagem,
   type AcaoInterna,
+  type EventoDeCandidato,
   type MensagemResumo,
   type ViaDoEnvio,
   ID_REGUA,
@@ -713,15 +714,26 @@ export async function executarInterna(
 
 const statusDoErro = (e: unknown): number | undefined => (e as { status?: number })?.status;
 
-/** (caixa|conversa|regra) da chave `chatwoot-regua-sem-candidato` já anotados por este worker (as portas do ciclo são o dono; limite para não crescer sem fim) */
-const candidatosNotados = new WeakMap<object, Set<string>>();
-function notarCandidato(dono: object, chave: string): boolean {
-  const vistos = candidatosNotados.get(dono) ?? new Set<string>();
-  candidatosNotados.set(dono, vistos);
-  if (vistos.has(chave)) return false;
-  if (vistos.size > 5_000) vistos.clear();
-  vistos.add(chave);
+/**
+ * O que a chave `chatwoot-regua-sem-candidato` já anotou (log e contador), por `slug|caixa|conversa|regra|chave do evento`. A decisão se repete a cada ciclo de 10 min
+ * (a chave ligada não registra nada em `feitos`; no «só no papel» outra trava pode segurar o envio), então sem esta memória cada ciclo anotaria de novo.
+ * Mora no NÍVEL DO MÓDULO: `varrer()` monta portas novas a cada varredura, uma memória presa a elas nasceria vazia a cada ciclo. É memória do PROCESSO: um reinício do servidor
+ * anota de novo (uma linha por evento). A chave do evento faz um 2º «Perdido» da mesma conversa contar como outro evento. Passou do teto: esvazia e registra uma linha.
+ */
+const candidatosNotados = new Set<string>();
+export const TETO_DOS_CANDIDATOS_NOTADOS = 5_000;
+function notarCandidato(chave: string): boolean {
+  if (candidatosNotados.has(chave)) return false;
+  if (candidatosNotados.size >= TETO_DOS_CANDIDATOS_NOTADOS) {
+    candidatosNotados.clear();
+    logger.warn({ teto: TETO_DOS_CANDIDATOS_NOTADOS }, `${ID_REGUA}: memória de candidatos anotados passou do teto — esvaziada (o que já foi anotado pode aparecer de novo no log)`);
+  }
+  candidatosNotados.add(chave);
   return true;
+}
+/** Só para teste: esquece o que já foi anotado (como um reinício do servidor). */
+export function _esquecerCandidatosNotados(): void {
+  candidatosNotados.clear();
 }
 
 /**
@@ -900,8 +912,8 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       for (const r of perdidas) resumo.perdidas[r] = (resumo.perdidas[r] ?? 0) + 1;
       // retomada de lead que não saiu porque a conversa tem consulta de pé ou avaliou há pouco: fica no log (quem pôs a etiqueta pergunta por que não saiu)
       if (seguradas) logger.debug({ caixa, conversa: c.id, regras: seguradas }, `${ID_REGUA}: retomada de lead segurada — a conversa tem consulta de pé ou avaliou há pouco`);
-      // uma conversa×regra conta uma vez por processo: a decisão se repete a cada ciclo (a chave ligada não registra nada) e, no «só no papel», outra trava (robô desligado, cartão ativo no Kommo, teto) pode segurar o envio
-      const novasDoCandidato = (regras: readonly string[]) => regras.filter((r) => notarCandidato(deps, `${caixa}|${c.id}|${r}`));
+      // cada evento (conversa × regra × chave) é anotado UMA vez por processo (`candidatosNotados`): a decisão se repete a cada ciclo; um reinício do servidor anota de novo
+      const novasDoCandidato = (eventos: readonly EventoDeCandidato[]) => eventos.filter((e) => notarCandidato(`${slug}|${caixa}|${c.id}|${e.regra}|${e.chave}`)).map((e) => e.regra);
       const caladas = candidato ? novasDoCandidato(candidato.calou) : [];
       const calariam = candidato ? novasDoCandidato(candidato.calaria) : [];
       if (caladas.length) {

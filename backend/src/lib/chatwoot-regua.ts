@@ -307,6 +307,12 @@ export interface Disparo {
   limite?: Date;
 }
 
+/** Uma retomada de lead de candidato: a regra e a chave do evento (a mesma de `feitos`, ex.: `perdido@<instante>`): um 2º «Perdido» da mesma conversa é outro evento. */
+export interface EventoDeCandidato {
+  regra: string;
+  chave: string;
+}
+
 export interface Decisao {
   disparos: Disparo[];
   /** regras que acabaram de passar do atraso máximo sem disparar (só para o log) */
@@ -317,7 +323,7 @@ export interface Decisao {
    * Retomadas de lead de conversa de CANDIDATO (etiqueta `curriculo`, a que o CRM já põe): `calou` = ficou sem sair (chave `chatwoot-regua-sem-candidato` ligada);
    * `calaria` = SAIRIA como sempre e o worker só registra que a chave calaria (modo «só no papel»). Só aparece quando houve.
    */
-  candidato?: { calou: string[]; calaria: string[] };
+  candidato?: { calou: EventoDeCandidato[]; calaria: EventoDeCandidato[] };
 }
 
 // ── texto/valor ────────────────────────────────────────────────────────────────────────────────────
@@ -1281,7 +1287,7 @@ export function decidirRegua(c: ConversaRegua, memoria: Memoria, agora: Date, un
   const perdidas: string[] = [];
   const aberta = janelaAberta(agora);
   const seguradas: string[] = [];
-  const candidato = { calou: [] as string[], calaria: [] as string[] };
+  const candidato = { calou: [] as EventoDeCandidato[], calaria: [] as EventoDeCandidato[] };
   const todos = candidatos(c, memoria.vistos, ajustes);
   const recente = (f: string): boolean => {
     const quando = memoria.feitosEm?.get(f);
@@ -1334,10 +1340,10 @@ export function decidirRegua(c: ConversaRegua, memoria: Memoria, agora: Date, un
     // como ela, não registra nada: se a equipe tirar a etiqueta, a regra ainda vale dentro do prazo. Em «seco» a mensagem sai como sempre e só se anota que a chave calaria.
     if (ajustes?.calarCandidato && RETOMADAS_DE_LEAD.has(k.regra) && conversaDeCandidato(c.etiquetas)) {
       if (ajustes.calarCandidato === 'ligado') {
-        if (!candidato.calou.includes(k.regra)) candidato.calou.push(k.regra);
+        if (!candidato.calou.some((e) => e.regra === k.regra && e.chave === k.chave)) candidato.calou.push({ regra: k.regra, chave: k.chave });
         continue;
       }
-      if (!candidato.calaria.includes(k.regra)) candidato.calaria.push(k.regra);
+      if (!candidato.calaria.some((e) => e.regra === k.regra && e.chave === k.chave)) candidato.calaria.push({ regra: k.regra, chave: k.chave });
     }
     if (k.interna) {
       disparos.push({ regra: k.regra, chave: k.chave, modelo: k.modelo, texto: k.textoInterno ?? DESCRICAO_INTERNA[k.interna], variaveis: null, faltando: [], alvo: k.alvo, interna: k.interna });

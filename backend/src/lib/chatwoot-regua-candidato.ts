@@ -1,11 +1,11 @@
 /**
  * Régua sem retomada para CANDIDATO A VAGA (chave `chatwoot-regua-sem-candidato`, piloto Parauapebas).
  *
- * O problema, medido (últimos 30 dias até 09/12/2026, conta 1 do CRM, só números): 10 conversas de gente pedindo vaga ou mandando currículo, todas entre 18 e 23/11. A regra do CRM
- * «📄 Currículo ou vaga de emprego» pôs a etiqueta `curriculo` em 8 delas, em minutos. 7 acabaram em «Perdido» e receberam os modelos de reengajamento de LEAD do follow-up de
- * 48/96/120 h (6 os três, 1 os dois primeiros: 20 envios); 6 dessas 7 tinham a etiqueta (17 dos 20 envios), porque a régua olha `sem-follow-up` ali, não `curriculo`.
+ * O problema, medido (últimos 30 dias até 09/12/2026, conta 1 do CRM, só números): 9 conversas com a etiqueta `curriculo` (posta em minutos pela regra do CRM
+ * «📄 Currículo ou vaga de emprego»), todas entre 18 e 23/11, nenhuma depois. 7 delas receberam 19 follow-ups de LEAD (7 de 48 h, 7 de 96 h, 5 de 120 h, caixa 3, 21 a 28/11),
+ * porque a régua olha `sem-follow-up` nesse ponto, não `curriculo`.
  * As outras rotinas da régua (esquecidos, ex-lead, aniversário) já param na etiqueta `curriculo` desde 01/12/2026; as retomadas de lead (`RETOMADAS_DE_LEAD`) não paravam.
- * Não cobre: candidato que a regra do CRM não etiquetou (1 das 7 não foi) — reconhecer fala nova está fora desta chave.
+ * Não cobre: candidato que a regra do CRM não etiquetou — reconhecer fala nova está fora desta chave.
  *
  * O que a chave faz: a conversa com a etiqueta `curriculo` não recebe retomada de lead (as mesmas regras que já não saem para quem tem consulta de pé). Só isso. Não mexe na Sofia,
  * em etiqueta, etapa, nota, tarefa, métrica nem no que vai para a Meta, e NÃO reconhece fala nenhuma: a etiqueta vem da regra que o CRM já tem (ou da equipe).
