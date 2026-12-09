@@ -308,6 +308,29 @@ test('o envio que LANÇA, o banco da marca que falha e o cartão sem id viram de
 
 // ── passagem ainda no papel ─────────────────────────────────────────────────────────────────────────
 
+test('em «só no papel» a janela por cartão também vale: a mesma queda repetida não refaz a busca do nome nem regrava a tela', async () => {
+  let buscas = 0;
+  const t = montar({ estado: 'seco' });
+  t.deps.nomeDoCartao = async () => (buscas++, 'Maria');
+  assert.equal(await avisarGrupoDaFalha({ unit, leadId: LEAD }, t.deps), 'simulado');
+  t.avancar(5 * 60_000);
+  assert.equal(await avisarGrupoDaFalha({ unit, leadId: LEAD }, t.deps), 'repetido');
+  assert.equal(buscas, 1);
+  assert.equal(t.simulacoes.length, 1);
+  // e a janela do papel não gasta a do envio de verdade quando a chave virar «ligado»
+  t.deps.estado = 'ligado';
+  assert.equal(await avisarGrupoDaFalha({ unit, leadId: LEAD }, t.deps), 'enviado');
+});
+
+test('a marca do banco diz «repetido»: a reserva em memória NÃO estica a janela do alerta antigo', async () => {
+  const t = montar({ recente: true });
+  assert.equal(await avisarGrupoDaFalha({ unit, leadId: LEAD }, t.deps), 'repetido');
+  // o banco já não vê alerta recente (passou das 2 h do alerta de verdade): o próximo sai, sem esperar mais 2 h da última consulta
+  t.deps.marcador = marcadorFalso({ recente: false }).m;
+  t.avancar(10 * 60_000);
+  assert.equal(await avisarGrupoDaFalha({ unit, leadId: LEAD }, t.deps), 'enviado');
+});
+
 test('passagem SÓ NO PAPEL + handoff calado: simula o alerta (nunca manda); em qualquer outro caso não faz nada', async () => {
   const casos: Array<{ estadoDaPassagem: 'ligado' | 'seco' | 'desligado'; handoffCalado: boolean; simula: boolean }> = [
     { estadoDaPassagem: 'seco', handoffCalado: true, simula: true },

@@ -172,6 +172,12 @@ export async function avisarGrupoDaFalha(
 
     // «Só no papel», pedido de simular, ou simulador da clínica: decide e registra; NADA sai.
     if (estado === 'seco' || a.soSimular || emSimulacao()) {
+      // Mesma janela do alerta de verdade (chave própria, para não gastar a do envio quando a chave virar «ligado»): numa queda longa do modelo, com a
+      // passagem ainda no papel, cada mensagem do paciente falha de novo — sem isto cada uma refaria a busca do nome no Kommo e no banco, justo com tudo degradado.
+      const chaveDoPapel = `papel|${unit.id}|${leadId}`;
+      const vista = reservas.get(chaveDoPapel);
+      if (vista !== undefined && agora.getTime() - vista < JANELA_DO_ALERTA_MS) return 'repetido';
+      reservas.set(chaveDoPapel, agora.getTime());
       (deps.simular ?? registrarSimulacao)(unit, ID_AVISO_DA_FALHA_NO_GRUPO, {
         leadId,
         acao: 'mandaria',
@@ -205,7 +211,12 @@ export async function avisarGrupoDaFalha(
     const marcador = deps.marcador ?? marcadorNoBanco;
     const prefixo = `aviso-falha-grupo:${unit.id}:${leadId}:`;
     // Banco que falha ao ler NÃO segura o alerta: repetir um é pouco, deixar o paciente sem ninguém sabendo é o que isto existe para evitar.
-    if (await marcador.houveRecente(unit.id, String(leadId), prefixo, JANELA_DO_ALERTA_MS).catch(() => false)) return 'repetido';
+    if (await marcador.houveRecente(unit.id, String(leadId), prefixo, JANELA_DO_ALERTA_MS).catch(() => false)) {
+      // O alerta anterior pode ser bem mais velho que «agora» (reinício): a reserva em memória não pode esticar a janela dele.
+      reservas.delete(chave);
+      reservada = null;
+      return 'repetido';
+    }
 
     const texto = await montar();
     const idDaMarca = `${prefixo}${agora.getTime()}`;
@@ -216,7 +227,11 @@ export async function avisarGrupoDaFalha(
       payload: { leadId },
       estado: 'enviando',
     });
-    if (marca === 'repetido') return 'repetido';
+    if (marca === 'repetido') {
+      reservas.delete(chave);
+      reservada = null;
+      return 'repetido';
+    }
 
     let resultado: ResultadoDoEnvio;
     try {
