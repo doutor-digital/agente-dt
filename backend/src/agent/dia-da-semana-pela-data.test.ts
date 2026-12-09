@@ -536,7 +536,7 @@ test('a régua aproveita o texto trocado e registra; o grafo acerta o histórico
   const j = fonte.indexOf('const substituida = d.motivo === ');
   assert.ok(j > fonte.indexOf("confirmacao = saida.como === 'anexada'"), 'o rastro tem de vir depois da confirmação padronizada');
   const rastro = fonte.slice(j - 300, j + 1800);
-  assert.match(rastro, /const substituida = d\.motivo === 'trocado' && textoTomado\(diaSegueNoTexto\(response\.content, d\)\);/, 'vale no seco também: o «trocaria» de um texto tomado não é anotado');
+  assert.match(rastro, /const substituida = d\.motivo === 'trocado' && textoTomado\(diaSegueNoTexto\(guard\.text, d\)\);/, 'vale no seco também: o «trocaria» de um texto tomado não é anotado');
   assert.match(rastro, /if \(!substituida\) registrarDoDia\(unit, Number\(state\.leadId \|\| leadIdDaConversa \|\| 0\), d\)/);
   assert.match(fonte, /const textoTomado = \(aindaNoTexto: boolean\) => response\.content === FALLBACK_LOOP_GUARDRAIL \|\| confirmacao === 'trocada' \|\| \(confirmacao === 'anexada' && !aindaNoTexto\);/);
   // o filtro de emoji segue por último

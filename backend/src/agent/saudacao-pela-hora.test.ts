@@ -435,7 +435,7 @@ test('o grafo: histórico e declaração do responder levam a troca; rastro e re
   const j = fonte.indexOf('const substituida = sd.motivo');
   assert.ok(j > fonte.indexOf("confirmacao = saida.como === 'anexada'"), 'o rastro tem de vir depois da confirmação padronizada');
   const rastro = fonte.slice(j - 200, j + 1700);
-  assert.match(rastro, /sd\.motivo === 'trocada' && textoTomado\(saudacaoSegueNoTexto\(response\.content, sd\)\)/, 'vale também no seco (`trocou` é falso lá): o «trocaria» de um texto que a confirmação ou o loop tomaram não é anotado');
+  assert.match(rastro, /sd\.motivo === 'trocada' && textoTomado\(saudacaoSegueNoTexto\(guard\.text, sd\)\)/, 'vale também no seco (`trocou` é falso lá): o «trocaria» de um texto que a confirmação ou o loop tomaram não é anotado');
   assert.match(fonte, /const textoTomado = \(aindaNoTexto: boolean\) => response\.content === FALLBACK_LOOP_GUARDRAIL \|\| confirmacao === 'trocada' \|\| \(confirmacao === 'anexada' && !aindaNoTexto\);/, 'na confirmação anexada o aviso (com a troca) chega ao paciente: só conta como tomado se a frase sumiu');
   assert.match(rastro, /if \(!substituida\) registrarDaSaudacao\(unit, Number\(state\.leadId \|\| leadIdDaConversa \|\| 0\), sd\)/);
   assert.match(rastro, /deixada como está/, 'também deixa rastro quando decide não trocar');

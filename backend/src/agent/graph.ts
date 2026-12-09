@@ -2254,7 +2254,7 @@ export async function buildAgentGraph(
       // não anota nada e, portanto, não apaga o que a volta anterior anotou (limite declarado no PR).
       if (guard.saudacao) {
         const sd = guard.saudacao;
-        const substituida = sd.motivo === 'trocada' && textoTomado(saudacaoSegueNoTexto(response.content, sd));
+        const substituida = sd.motivo === 'trocada' && textoTomado(saudacaoSegueNoTexto(guard.text, sd));
         if (!substituida) registrarDaSaudacao(unit, Number(state.leadId || leadIdDaConversa || 0), sd);
         await recorder.step({
           kind: 'THINKING',
@@ -2271,7 +2271,7 @@ export async function buildAgentGraph(
       // confirmação padronizada tomam o lugar dela; no seco o «trocaria» de um texto tomado também não é anotado (`motivo === 'trocado'` vale nos dois estados).
       if (guard.diaDaSemana) {
         for (const d of guard.diaDaSemana.decisoes) {
-          const substituida = d.motivo === 'trocado' && textoTomado(diaSegueNoTexto(response.content, d));
+          const substituida = d.motivo === 'trocado' && textoTomado(diaSegueNoTexto(guard.text, d));
           if (!substituida) registrarDoDia(unit, Number(state.leadId || leadIdDaConversa || 0), d);
           await recorder.step({
             kind: 'THINKING',
