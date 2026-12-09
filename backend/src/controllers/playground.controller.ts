@@ -3,7 +3,6 @@ import { z } from 'zod';
 import {
   AIMessage,
   HumanMessage,
-  ToolMessage,
   type BaseMessage,
 } from '@langchain/core/messages';
 import { DynamicStructuredTool } from '@langchain/core/tools';
@@ -23,7 +22,8 @@ import {
 } from '../services/openai.service.js';
 import { logger } from '../lib/logger.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
-import { textoDe } from '../agent/nome-na-resposta.js';
+import { rodarLacoDoModelo } from '../agent/laco-do-modelo.js';
+import type { TravaDaResposta } from '../lib/chatwoot-trava-horario.js';
 
 const SANDBOX_LEAD_ID = 999_000_001;
 
@@ -390,6 +390,11 @@ export async function rodarTesteDaSofia(
     /** Voltas de ferramenta antes de desistir (padrão 5). */
     maxVoltas?: number;
     /**
+     * Confere a resposta pronta antes de ela sair (a trava do horário do Chatwoot, `chatwoot-trava-horario.ts`): pode trocar o texto ou pôr no lugar uma chamada
+     * de ferramenta. Ausente (o padrão, e todo chamador que não é o Chatwoot): a resposta sai como veio.
+     */
+    travaDaResposta?: TravaDaResposta;
+    /**
      * O que o compositor do prompt usa para escolher o que entra (busca na base de conhecimento pela última fala, reforço de
      * "primeira resposta"), quando as `messages` não são a conversa de verdade (a assistente da atendente manda uma instrução fixa).
      */
@@ -490,78 +495,57 @@ operador revisar.`;
   let totalCostUsd = 0;
   const turnStart = performance.now();
   try {
-    for (let i = 0; i < MAX_ITERS; i++) {
-      const iterStart = performance.now();
-      const ai = (await invokeChatModel({
-        model,
-        messages: history,
-        unitId: unit.id,
-        traceId: null,
-        modelName,
-        tools,
-      })) as AIMessage & AIMessageLike;
-      const iterMs = Math.round(performance.now() - iterStart);
-      iterations++;
-
-      const usage = extractUsage(ai);
-      // O custo conta o cache: leitura a 10% e gravação a 1,25x (5 min) ou 2x (1 h), como o registro em llm_calls.
-      const detalheDoCache = ai.usage_metadata?.input_token_details;
-      const gravado = detalheDoCache?.cache_creation ?? 0;
-      const costUsd = usage
-        ? calculateCost(
-            modelName,
-            usage.prompt,
-            usage.completion,
-            detalheDoCache?.cache_read ?? 0,
-            ttlDoSistema === '5m' ? gravado : 0,
-            ttlDoSistema === '1h' ? gravado : 0,
-          )
-        : undefined;
-      if (usage) {
-        totalPromptTokens += usage.prompt;
-        totalCompletionTokens += usage.completion;
-      }
-      if (costUsd) totalCostUsd += costUsd;
-
-      timeline.push({
-        kind: 'thinking',
-        ts: Date.now(),
-        durationMs: iterMs,
-        model: modelName,
-        iteration: i + 1,
-        tokens: usage ?? undefined,
-        costUsd,
-      });
-
-      history.push(ai);
-      const toolCalls = ai.tool_calls ?? [];
-
-      if (toolCalls.length === 0) {
-        finalReply = textoDe(ai.content);
-        timeline.push({ kind: 'assistant_message', ts: Date.now(), content: finalReply });
-        break;
-      }
-
-      for (const tc of toolCalls) {
-        const tool = tools.find((t) => t.name === tc.name);
-        if (!tool) {
-          history.push(
-            new ToolMessage({
-              tool_call_id: tc.id ?? '',
-              content: `ERRO: tool ${tc.name} não existe em sandbox.`,
-            }),
-          );
-          continue;
+    const laco = await rodarLacoDoModelo({
+      historico: history,
+      tools,
+      maxVoltas: MAX_ITERS,
+      unitId: unit.id,
+      travaDaResposta: opts.travaDaResposta,
+      invocar: async (historico) =>
+        (await invokeChatModel({
+          model,
+          messages: historico,
+          unitId: unit.id,
+          traceId: null,
+          modelName,
+          tools,
+        })) as AIMessage,
+      aoVoltaDoModelo: (resposta, volta, iterMs) => {
+        const ai = resposta as AIMessage & AIMessageLike;
+        const usage = extractUsage(ai);
+        // O custo conta o cache: leitura a 10% e gravação a 1,25x (5 min) ou 2x (1 h), como o registro em llm_calls.
+        const detalheDoCache = ai.usage_metadata?.input_token_details;
+        const gravado = detalheDoCache?.cache_creation ?? 0;
+        const costUsd = usage
+          ? calculateCost(
+              modelName,
+              usage.prompt,
+              usage.completion,
+              detalheDoCache?.cache_read ?? 0,
+              ttlDoSistema === '5m' ? gravado : 0,
+              ttlDoSistema === '1h' ? gravado : 0,
+            )
+          : undefined;
+        if (usage) {
+          totalPromptTokens += usage.prompt;
+          totalCompletionTokens += usage.completion;
         }
-        const invoker = tool as unknown as { invoke: (args: unknown) => Promise<string> };
-        // ferramenta real que lança (banco, rede) não derruba o turno: o modelo recebe o erro e responde sem prometer o que não fez
-        const result = await invoker.invoke(tc.args ?? {}).catch((err: unknown) => {
-          logger.warn({ err: String(err), tool: tc.name, unitId: unit.id }, 'playground: a ferramenta lançou');
-          return `ERRO: a ferramenta ${tc.name} falhou (${String(err).slice(0, 200)}). NÃO diga que deu certo; diga que vai verificar e já retorna.`;
+        if (costUsd) totalCostUsd += costUsd;
+
+        timeline.push({
+          kind: 'thinking',
+          ts: Date.now(),
+          durationMs: iterMs,
+          model: modelName,
+          iteration: volta + 1,
+          tokens: usage ?? undefined,
+          costUsd,
         });
-        history.push(new ToolMessage({ tool_call_id: tc.id ?? '', content: result }));
-      }
-    }
+      },
+      aoResposta: (texto) => timeline.push({ kind: 'assistant_message', ts: Date.now(), content: texto }),
+    });
+    finalReply = laco.resposta;
+    iterations = laco.voltas;
 
     if (!finalReply && opts.ferramentas) {
       // quem monta as ferramentas manda a resposta ao paciente de verdade: texto de depuração nunca vai no lugar dela
