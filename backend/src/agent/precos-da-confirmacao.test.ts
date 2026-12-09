@@ -4,7 +4,13 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { precosDaFonte, valorDaConfirmacao } from './precos-da-confirmacao.js';
+import { precosDaFonte as precosCompletos, valorDaConfirmacao } from './precos-da-confirmacao.js';
+
+/** Os preços lidos, sem o contador interno (`leu`). */
+const precosDaFonte = (t: string) => {
+  const { leu: _leu, ...resto } = precosCompletos(t);
+  return resto;
+};
 import { PRECOS_SALTO, PRECOS_TATUI } from './fixtures/precos-salto-tatui.js';
 
 test('lê os três preços do texto real de Salto: 250 no dia, 200 antecipado, 150 de conveniado', () => {

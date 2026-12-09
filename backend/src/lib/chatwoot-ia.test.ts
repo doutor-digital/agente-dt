@@ -809,7 +809,7 @@ test('LIGADO: quando a Sofia marca, o aviso do agendamento sai (paciente, dia e 
   };
   assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'enviada');
   assert.equal(avisos.length, 1);
-  assert.deepEqual({ ...avisos[0]!, unidade: undefined }, { slug: 'doutor-hernia-parauapebas', unidade: undefined, conversa: 12, paciente: avisos[0]!.paciente, data: '2026-11-17', hora: '09:00' });
+  assert.deepEqual({ ...avisos[0]!, unidade: undefined }, { slug: 'doutor-hernia-parauapebas', unidade: undefined, caixa: 2, conversa: 12, paciente: avisos[0]!.paciente, data: '2026-11-17', hora: '09:00' });
   // o aviso lança: a resposta ao paciente sai do mesmo jeito
   const b = portas({ estado: 'ligado', sofia: { resposta: 'Marquei para terça às 9h.', agendou: { data: '2026-11-17', hora: '09:00' } } });
   b.p.avisarAgendamento = async () => {
@@ -937,16 +937,16 @@ test('falas e assinatura: a mensagem de espera da demora é invisível para a So
 
 test('aviso de agendamento em SECO: só o banco (uma linha em chatwoot_regua_disparo), nenhuma nota na conversa; unidade sem caixa não grava', async () => {
   const linhas: Array<Record<string, unknown>> = [];
-  const r = await registrarAvisoEmSeco({ slug: 'doutor-hernia-parauapebas', conversa: 12, data: '2026-11-17', hora: '09:00' }, 'Maria marcou para terça às 9h', async (d) => void linhas.push(d));
+  const r = await registrarAvisoEmSeco({ slug: 'doutor-hernia-parauapebas', conversa: 12, data: '2026-11-17', hora: '09:00', caixa: null }, 'Maria marcou para terça às 9h', async (d) => void linhas.push(d));
   assert.equal(linhas.length, 1);
   assert.equal(r?.modo, 'seco');
   assert.equal(r?.regra, 'aviso-agendamento');
   assert.equal(r?.chave, '2026-11-17T09:00');
   assert.ok(String(r?.texto).startsWith('🧪 [SECO]'));
-  assert.equal(await registrarAvisoEmSeco({ slug: 'unidade-sem-caixa', conversa: 1, data: '2026-11-17', hora: '09:00' }, 'x', async (d) => void linhas.push(d)), null);
+  assert.equal(await registrarAvisoEmSeco({ slug: 'unidade-sem-caixa', conversa: 1, data: '2026-11-17', hora: '09:00', caixa: null }, 'x', async (d) => void linhas.push(d)), null);
   assert.equal(linhas.length, 1);
   // já registrado (P2002): não explode e a linha existe
-  assert.ok(await registrarAvisoEmSeco({ slug: 'doutor-hernia-parauapebas', conversa: 12, data: '2026-11-17', hora: '09:00' }, 'x', async () => { throw Object.assign(new Error('dup'), { code: 'P2002' }); }));
+  assert.ok(await registrarAvisoEmSeco({ slug: 'doutor-hernia-parauapebas', conversa: 12, data: '2026-11-17', hora: '09:00', caixa: null }, 'x', async () => { throw Object.assign(new Error('dup'), { code: 'P2002' }); }));
   // a gravação FALHOU de verdade: não devolve a linha como se tivesse gravado
-  assert.equal(await registrarAvisoEmSeco({ slug: 'doutor-hernia-parauapebas', conversa: 12, data: '2026-11-18', hora: '09:00' }, 'x', async () => { throw new Error('banco fora'); }), null);
+  assert.equal(await registrarAvisoEmSeco({ slug: 'doutor-hernia-parauapebas', conversa: 12, data: '2026-11-18', hora: '09:00', caixa: null }, 'x', async () => { throw new Error('banco fora'); }), null);
 });

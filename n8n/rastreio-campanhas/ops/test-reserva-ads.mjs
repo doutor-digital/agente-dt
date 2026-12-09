@@ -79,6 +79,33 @@ test('DEPOIS: o token de reserva resolve e a campanha chega ao Normalizar', asyn
   assert.ok(chamadas.every((c) => !JSON.stringify({ url: c.url, qs: c.qs }).includes('tok-')));
 });
 
+test('PRODUÇÃO 08/12: sem META_ADS_TOKEN_REDE e com o global invalidado, o token da Araguaína resolve o anúncio da rede para outra unidade', async () => {
+  // Estado real medido nos serviços do n8n: REDE não existe, META_ADS_TOKEN responde 401 (sessão invalidada) e só o token da Araguaína lê a conta das campanhas da rede.
+  const env = { META_ADS_TOKEN_IMPERATRIZ: 'tok-imperatriz', META_ADS_TOKEN_ARAGUAINA: 'tok-araguaina', META_ADS_TOKEN: 'tok-global-vencido' };
+  const cfg = { tokenAds: 'tok-imperatriz' }; // o Config da Imperatriz lê META_ADS_TOKEN_IMPERATRIZ
+  const url = 'https://graph.facebook.com/v23.0/120256235742530119';
+  const quem = [];
+  const http = async (o) => {
+    quem.push(o.headers.Authorization);
+    if (o.headers.Authorization === 'Bearer tok-araguaina') return ANUNCIO;
+    throw Object.assign(new Error('Request failed'), { response: { status: 401 } });
+  };
+  const saida = await rodar(codigoDe(corrigido, NO_RESERVA), { cfg, contexto: [ctx(url)], entradas: [ERRO], http, env });
+  assert.equal(saida[0].json.campaign.name, '🎯 LEADS');
+  assert.deepEqual(quem, ['Bearer tok-araguaina']); // achou no 1º; não gastou chamada com o token vencido nem repetiu o da própria unidade
+  const norm = await rodar(codigoDe(corrigido, 'Normalizar atribuicao'), { cfg, contexto: [ctx(url)], entradas: saida });
+  assert.equal(norm[0].json.atribuicao.campanhaNome, '🎯 LEADS');
+  assert.equal(norm[0].json.atribuicao.erroGraph, null);
+});
+
+test('na própria Araguaína o token da Araguaína não é repetido como reserva', async () => {
+  const env = { META_ADS_TOKEN_ARAGUAINA: 'tok-araguaina', META_ADS_TOKEN: 'tok-global-vencido' };
+  const quem = [];
+  const http = async (o) => { quem.push(o.headers.Authorization); throw new Error('400'); };
+  await rodar(codigoDe(corrigido, NO_RESERVA), { cfg: { tokenAds: 'tok-araguaina' }, contexto: [ctx(U(0))], entradas: [ERRO], http, env });
+  assert.deepEqual(quem, ['Bearer tok-global-vencido']);
+});
+
 test('item que já voltou bom passa direto, sem chamar o Graph de novo (ordem preservada)', async () => {
   const cfg = configDe(corrigido);
   const bom = { json: { id: '9', name: 'AN 9', campaign: { id: 'c', name: 'C9' } } };

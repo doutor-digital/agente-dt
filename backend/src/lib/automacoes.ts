@@ -1654,6 +1654,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-preco-unico.ts',
   },
   {
+    id: 'chatwoot-contexto-paciente',
+    chave: 'CHATWOOT_CONTEXTO_PACIENTE_SLUGS',
+    nome: 'Sofia do CRM lembra do paciente (cadastro antigo e outras conversas)',
+    oQueFaz:
+      'Antes de responder, a Sofia recebe um bloco curto sobre o MESMO paciente: o que o cadastro antigo (Kommo) guardou (etapa, funil, motivo de não agendar, tratamento indicado), as últimas falas dele nas outras conversas das caixas de WhatsApp da clínica que estão cadastradas e, se a conversa é longa, um resumo do começo. Ela deixa de recomeçar do zero e de repetir pergunta que ele já respondeu.',
+    pegadinha:
+      'NASCE DESLIGADA. «Só no papel» calcula o bloco e registra no log só os números (contatos, conversas, falas, caracteres: nunca o conteúdo), mas NÃO o entrega à Sofia; ligada, entrega e muda o que ela diz. O mesmo paciente = o mesmo contato do CRM ou o mesmo telefone (com e sem o 9), NUNCA o mesmo nome. Só entram as conversas das caixas CADASTRADAS para a unidade (hoje as de WhatsApp): Instagram e Facebook não estão cadastrados e não entram. Sem IA e sem custo de modelo: no máximo ~1.800 caracteres e, no pior caso, uns 20 pedidos de LEITURA ao CRM por rodada (em paralelo quando dá), 8 s no total (passou, a Sofia segue sem o bloco). Só entram conversas e cadastros DA PRÓPRIA unidade (nunca de outra clínica da mesma conta). Vale para TODAS as caixas da unidade com a Sofia.',
+    risco: 'comportamento',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-contexto-paciente.ts',
+  },
+  {
     id: 'chatwoot-sofia-parou',
     chave: 'CHATWOOT_SOFIA_PAROU_SLUGS',
     nome: 'Alerta «Sofia parou» no WhatsApp da recepção',
@@ -2057,6 +2070,48 @@ export const AUTOMACOES: readonly Automacao[] = [
     exigeSecoAntes: true,
     quandoVazio: 'desligado',
     arquivo: 'src/lib/atropelada-no-envio.ts',
+  },
+  {
+    id: 'convenio-nota-parecer',
+    chave: 'CONVENIO_NOTA_PARECER_SLUGS',
+    nome: 'Convênio: citar nota fiscal e parecer já na primeira resposta',
+    oQueFaz:
+      'Quando o paciente fala de convênio e a ficha ou uma regra ensinada da unidade diz que ela emite nota fiscal e parecer, a Sofia cita SÓ os documentos que essa frase cita (os dois, ou só um) JUNTO do valor já na primeira resposta («R$ 200, com nota fiscal e parecer, para você pedir o reembolso ao seu plano, conforme as regras dele»), sem esperar o paciente perguntar de recibo. Medido numa unidade de piloto desde 04/12: 0 de 6 primeiras respostas sobre convênio citavam nota fiscal ou parecer.',
+    pegadinha:
+      'Só tem efeito onde a trava `sem-promessa-reembolso` também está ligada (é ela que monta o bloco do turno). Faz DUAS coisas em código: o bloco <convenio_neste_turno> manda citar os documentos, e a trava de saída não corta nota fiscal/parecer quando uma regra ENSINADA da unidade diz que ela emite ESSE documento (o que a regra não cita, e recibo, segue cortado). NUNCA libera a promessa de que o plano reembolsa: «o plano vai reembolsar você» continua saindo em toda unidade. Não muda a regra nem o roteiro da unidade: se eles mandam esperar a pergunta («se perguntarem de recibo»), a regra/roteiro da unidade precisa ser ajustado também (dado da unidade, não código), senão o modelo recebe duas ordens. Caxias e Petrópolis nunca. Sem modo seco.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/convenio-nota-parecer.ts',
+    foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
+  },
+  {
+    id: 'explicar-consulta-ao-marcar',
+    chave: 'EXPLICAR_CONSULTA_AO_MARCAR_SLUGS',
+    nome: 'Explicar a consulta quando o paciente aceita o horário',
+    oQueFaz:
+      'Quando o paciente ACEITA um horário que a Sofia acabou de oferecer e a conversa ainda não explicou como é a consulta, a Sofia explica em 1 ou 2 frases junto do passo seguinte (pedir o nome/telefone ou confirmar), usando o texto «COMO É A CONSULTA» cadastrado na ficha da unidade. Hoje esse texto só sai quando o paciente pergunta: 0 de 3 casos reais medidos numa unidade de piloto explicaram a consulta antes de marcar.',
+    pegadinha:
+      'Precisa do texto «COMO É A CONSULTA» na ficha (produtos, negócio ou roteiro); unidade sem ele nada muda. A conferência «a conversa já explicou?» é em código (pelo menos 5 trechos de 3 palavras e 15% do texto da ficha numa mesma fala da Sofia), não um pedido ao modelo: «na consulta o especialista vai entender a causa» NÃO conta. Aceite é ESTRITO: logo depois de a Sofia oferecer horário e perguntar sobre ele, fala curta só com palavras de aceite («sim», «pode ser», «às 9», «o primeiro»); «ok, vou ver com meu marido», «certo, obrigado» e «sim» a outra pergunta NÃO são aceite. O bloco não afirma que ele aceitou: manda ignorar o aviso se ele não aceitou. Vira um bloco <explicar_consulta> no fim do prompt do turno; sem modo seco. Caxias e Petrópolis nunca.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/explicar-consulta.ts',
+    foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
+  },
+  {
+    id: 'frase-repetida',
+    chave: 'FRASE_REPETIDA_SLUGS',
+    nome: 'Frase que a Sofia já disse não volta igual',
+    oQueFaz:
+      'Depois que o modelo escreve, compara cada frase com as últimas 6 falas da própria Sofia. Frase quase igual (80% das palavras em comum) = repetida: pede ao modelo para refazer UMA vez sem ela; se a refeita não serve ou repete de novo, a frase sai do texto. O caso real é o fecho «Posso seguir e marcar a consulta pra terça, 10h ou 16h?» voltando depois de outras trocas.',
+    pegadinha:
+      'Nunca age em: turno que marcou/confirmou consulta, frase com valor em R$, endereço, link, telefone/chave Pix, consulta que ele já tem ou aviso de urgência, PEDIDO DE DADO DA MARCAÇÃO (nome, nascimento, CPF, e-mail, telefone), botões, frase curta (menos de 6 palavras), e AFIRMAÇÕES quando o paciente fez uma pergunta neste turno (só as perguntas da Sofia são conferidas). Se tudo na resposta era repetido, ou se depois do corte sobraria só botões ou uma frase sem conteúdo (menos de 5 palavras), sai como veio. Caxias e Petrópolis nunca. Roda depois das travas de nome e de pergunta respondida e nunca em resposta fixa do código. A refeita passa pelas mesmas conferências de horário, vazamento e tema já respondido das outras refeitas; custa UMA chamada ao modelo só nos turnos em que há repetição. Sem modo seco.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/frase-repetida.ts',
+    foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
   },
 ] as const;
 

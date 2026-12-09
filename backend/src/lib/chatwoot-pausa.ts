@@ -15,8 +15,7 @@
  */
 import { logger } from './logger.js';
 import { chamar, type ContextoChatwoot, type SessaoDoChatwoot } from '../mcp-remoto/chatwoot.js';
-import { CAIXAS_REGUA } from './chatwoot-regua.js';
-import { ehUsuarioCelular } from './chatwoot-unidades.js';
+import { caixasDaAutomacao, ehUsuarioCelular } from './chatwoot-unidades.js';
 import { ehMensagemDeEspera } from './crm-demora/marca.js';
 
 export const ETIQUETA_PAUSA = 'ia-pausada';
@@ -41,7 +40,8 @@ const numero = (v: unknown): number | null => {
 };
 
 /** `message_created` de saída feita por gente (Chatwoot ou celular), pública, numa caixa do mapa → pausa; senão null. */
-export function eventoDePausa(corpo: any, caixas: Readonly<Record<number, string>> = CAIXAS_REGUA): EventoDePausa | null {
+// o pausar/reativar acompanha a SOFIA: vale nas caixas em que ela atende (`chatwoot-ia`), e nas outras nem se pausa o que ela nunca falou
+export function eventoDePausa(corpo: any, caixas: Readonly<Record<number, string>> = caixasDaAutomacao('chatwoot-ia')): EventoDePausa | null {
   if (corpo?.event !== 'message_created') return null;
   const tipo = corpo?.message_type;
   if (!(tipo === 'outgoing' || tipo === 1)) return null;
@@ -85,7 +85,7 @@ export function virouResolvida(corpo: any): boolean {
  * Incidente de 30/11/2026 (conversa 104): a pausa gravava a etiqueta, o aviso «resolved + ia-pausada» voltava, a pausa era desfeita no mesmo segundo
  * (duas vezes: etiqueta e atributo) e a Sofia atendeu paciente com a sessão marcada.
  */
-export function eventoDeReativacao(corpo: any, caixas: Readonly<Record<number, string>> = CAIXAS_REGUA): { conversa: number } | null {
+export function eventoDeReativacao(corpo: any, caixas: Readonly<Record<number, string>> = caixasDaAutomacao('chatwoot-ia')): { conversa: number } | null {
   if (corpo?.event !== 'conversation_updated' && corpo?.event !== 'conversation_status_changed') return null;
   if (!virouResolvida(corpo)) return null;
   const conversa = numero(corpo?.id);
@@ -194,6 +194,67 @@ async function reativarAgora(conversa: number, quem: string | null, p: PortaDaPa
   await p.atributos(conversa, resto).catch(() => undefined);
   await p.nota(conversa, quem ? `${NOTA_REATIVADA} por ${quem}.` : `${NOTA_REATIVADA}: a conversa foi resolvida.`);
   return 'reativou';
+}
+
+// ── pausa/volta EM LOTE, sem mensagem nenhuma (o script do 0153, antes de ligar a Sofia numa caixa que já tem gente atendendo) ─────────────────────────────
+
+/**
+ * Pausa a IA numa conversa EXATAMENTE como `pausar` (etiqueta `ia-pausada` + atributos `ia_pausada_por` e `ia_pausada_em`), mas SEM nota, sem atribuir e sem
+ * mensagem de qualquer tipo: só etiqueta e atributos. `por` identifica quem pôs (o script grava um nome fixo, para o desfazer reconhecer o que é dele).
+ * Só conversa ABERTA, PENDENTE ou ADIADA (a adiada volta sozinha para «aberta» e a Sofia responderia); já pausada fica como está (quem pausou antes continua sendo o dono da pausa). `simular`: só lê, não grava nada.
+ * Lança se, depois de gravar, a etiqueta não está lá (a pausa que não pegou não pode passar por feita).
+ */
+export async function pausarSemMensagem(conversa: number, por: string, p: PortaDaPausa, opcoes: { simular?: boolean } = {}): Promise<'pausou' | 'ja-pausada' | 'ja-pausada-nossa' | 'ignorada'> {
+  const c = await p.conversa(conversa);
+  if (c.status !== 'open' && c.status !== 'pending' && c.status !== 'snoozed') return 'ignorada';
+  // já pausada: se foi ESTE `por` que pausou (uma rodada anterior que caiu no meio), o script precisa saber para guardar no estado; se foi outra pessoa, não é nossa
+  if (c.etiquetas.includes(ETIQUETA_PAUSA)) return c.attrs[ATRIBUTO_PAUSADA_POR] === por ? 'ja-pausada-nossa' : 'ja-pausada';
+  if (opcoes.simular) return 'pausou';
+  await p.etiquetas(conversa, [...c.etiquetas, ETIQUETA_PAUSA]);
+  try {
+    await p.atributos(conversa, { ...c.attrs, [ATRIBUTO_PAUSADA_POR]: por, ia_pausada_em: p.agora().toISOString() });
+  } catch (err) {
+    // etiqueta sem a marca de quem pôs não pode ficar para trás (o desfazer não a reconheceria): tira a etiqueta de volta e devolve o erro
+    await p.etiquetas(conversa, c.etiquetas).catch(() => undefined);
+    throw err;
+  }
+  const depois = await p.conversa(conversa);
+  if (!depois.etiquetas.includes(ETIQUETA_PAUSA)) throw new Error(`a etiqueta ${ETIQUETA_PAUSA} não ficou na conversa ${conversa}`);
+  return 'pausou';
+}
+
+/**
+ * Desfaz SÓ a pausa que `pausarSemMensagem` pôs com este `por`: se a conversa já não está pausada, ou se a pausa é de outra pessoa/outro motivo (alguém reativou e
+ * pausou de novo, ou o atributo mudou), não toca. Sem nota. Devolve o que fez.
+ */
+export async function despausarSemMensagem(conversa: number, por: string, p: PortaDaPausa): Promise<'reativou' | 'nao-estava-pausada' | 'nao-era-nossa'> {
+  const c = await p.conversa(conversa);
+  if (!c.etiquetas.includes(ETIQUETA_PAUSA)) return 'nao-estava-pausada';
+  if (c.attrs[ATRIBUTO_PAUSADA_POR] !== por) return 'nao-era-nossa';
+  // os atributos saem ANTES da etiqueta (enquanto `ia_pausada_por` existe a conversa ESTÁ pausada): se a etiqueta não sair, a marca volta, para a etiqueta nunca ficar sem dono
+  // (uma etiqueta sem marca não seria reconhecida pelo desfazer e a Sofia ficaria calada ali para sempre)
+  const { ia_pausada_por: _por, ia_pausada_em: _em, ...resto } = c.attrs;
+  await p.atributos(conversa, resto);
+  try {
+    await p.etiquetas(conversa, c.etiquetas.filter((e) => e !== ETIQUETA_PAUSA));
+  } catch (err) {
+    await p.atributos(conversa, c.attrs).catch(() => undefined);
+    throw err;
+  }
+  return 'reativou';
+}
+
+/** Uma de cada vez (o Chatwoot do João não aguenta rajada); a falha de uma conversa não impede as outras, mas é devolvida. */
+export async function emLote<T extends string>(ids: readonly number[], fazer: (id: number) => Promise<T>): Promise<Array<{ conversa: number; resultado: T | 'falhou'; erro?: string }>> {
+  const saida: Array<{ conversa: number; resultado: T | 'falhou'; erro?: string }> = [];
+  for (const id of ids) {
+    try {
+      saida.push({ conversa: id, resultado: await fazer(id) });
+    } catch (err) {
+      saida.push({ conversa: id, resultado: 'falhou', erro: String(err).slice(0, 200) });
+    }
+  }
+  return saida;
 }
 
 /** Estado para o painel: pausada? por quem e quando. */

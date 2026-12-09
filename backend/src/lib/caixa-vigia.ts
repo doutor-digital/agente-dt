@@ -29,7 +29,7 @@ import { avisarJoao, configurado, enviarPelaEvolutionComResultado, type Resultad
 import { ehFeriadoNacionalAgora } from './feriados.js';
 import { fusoDaUnidade, offsetMinutosNoFuso, partesNoFuso } from './fuso.js';
 import { CAIXAS_REGUA } from './chatwoot-regua.js';
-import { configDaUnidade, unidadeDaCaixa } from './chatwoot-unidades.js';
+import { numeroDaCaixa, unidadeDaCaixa } from './chatwoot-unidades.js';
 import { contextoDaCaixa, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { varrerEnvioParado } from './caixa-vigia-envio.js';
 
@@ -558,10 +558,8 @@ export function depsReais(ctx: ContextoChatwoot, kapso: PortaDoKapso | null, env
       if (!c) throw new Error('a caixa não tem conta do Chatwoot válida');
       return serieDaCaixa(c, caixa, agora, tz);
     },
-    numeroKapso: (slug, caixa) => {
-      const cfg = configDaUnidade(slug);
-      return cfg?.caixas.find((x) => x.id === caixa)?.tipo === 'cloud' ? (cfg.kapsoPhoneNumberId ?? null) : null;
-    },
+    // o número DA CAIXA (só a oficial): a do 0153 tem o dela, diferente do da unidade; sem número próprio vale o da unidade, como sempre
+    numeroKapso: (slug, caixa) => (unidadeDaCaixa(caixa) === slug ? numeroDaCaixa(caixa) : null),
     kapso,
     jaAvisou: async (caixa, agora) => {
       // a memória do processo é a segunda trava: com o banco falhando, no máximo UM aviso por caixa a cada 3 h por processo (nunca um a cada varredura)

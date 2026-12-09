@@ -14,7 +14,7 @@
 import { logger } from './logger.js';
 import { prisma } from './prisma.js';
 import { CAIXAS_CLOUD } from './chatwoot-regua.js';
-import { configDaUnidade, numerosDoKapsoConfigurados, numerosForaDaLista, unidadeDaCaixa } from './chatwoot-unidades.js';
+import { numeroDaCaixa, numerosDoKapsoConfigurados, numerosForaDaLista } from './chatwoot-unidades.js';
 
 export const REGRA_KAPSO_REFERRAL = 'kapso-referral';
 const KAPSO = 'https://api.kapso.ai/meta/whatsapp/v24.0';
@@ -154,10 +154,10 @@ type Buscar = (url: string, init: { headers: Record<string, string>; signal: Abo
 export async function consultarKapso(wamid: string, caixa: number, env: NodeJS.ProcessEnv = process.env, buscar: Buscar = fetch as unknown as Buscar): Promise<{ achou: boolean; ref: ReferralDoKapso | null } | null> {
   const chave = (env.KAPSO_API_KEY ?? '').trim();
   if (!chave) return null;
-  const slug = unidadeDaCaixa(caixa);
-  const n = slug ? configDaUnidade(slug)?.kapsoPhoneNumberId : null;
+  // o número DA CAIXA (o próprio dela ou, sem ele, o da unidade): perguntar pelo número de outra caixa nunca acharia a mensagem
+  const n = numeroDaCaixa(caixa);
   if (!n) {
-    logger.warn({ caixa }, 'kapso-referral: a unidade desta caixa não tem número do Kapso configurado — não consulto');
+    logger.warn({ caixa }, 'kapso-referral: a caixa não tem número do Kapso configurado — não consulto');
     return null;
   }
   if (!numerosDoKapso(env).includes(n)) {

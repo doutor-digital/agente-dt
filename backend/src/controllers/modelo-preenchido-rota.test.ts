@@ -93,3 +93,18 @@ test('conta SEM caixa mapeada com MAIS DE UMA unidade: nenhuma é escolhida (ser
   assert.equal(r.origem, 'crm');
   assert.deepEqual(r.valores, { '1': 'Ana', '2': 'Lorena Dias' });
 });
+
+test('caixa COM LISTA de automações (o 0153) numa conta com DUAS unidades: o modelo preenchido à mão sai com a unidade DELA, não vazio', async () => {
+  // a conta 1 tem Parauapebas e Marabá; a caixa 10 fica fora de CAIXAS_REGUA (só tem a Sofia e o contexto), mas a clínica dela é conhecida
+  U.aplicarConfigs([
+    { ...U.SEMENTE_PARAUAPEBAS, contaId: 1, caixas: [...U.SEMENTE_PARAUAPEBAS.caixas, { id: 10, tipo: 'cloud', kapsoPhoneNumberId: '5550001112223334', wabaId: '7770001112223334', automacoes: ['chatwoot-ia', 'chatwoot-contexto-paciente'] }] },
+    { ...U.SEMENTE_PARAUAPEBAS, slug: 'doutor-hernia-maraba', contaId: 1, subdominio: 'drmaraba', prefixoModelos: 'maraba_', envSufixo: 'MARABA', usuarioCelularId: null, gerenteId: null, metaAgendamentosDia: null, kapsoPhoneNumberId: null, wabaId: null, caixas: [{ id: 9902, tipo: 'cloud', instanciaEvolution: null }] },
+  ]);
+  assert.equal(CAIXAS_REGUA[10], undefined, 'premissa: a caixa 10 não está em CAIXAS_REGUA');
+  assert.equal(U.unidadesDaConta(1).length, 2, 'premissa: a conta 1 tem duas unidades (sem a caixa, qualquer escolha seria palpite)');
+  const vistas: string[] = [];
+  const r = await preenchimentoDaConversa({ modelo: 'parau_consulta_lembrete_vespera', lida: lida('maria souza', consulta), caixa: 10, conta: 1, agora: AGORA }, { unidade: async (slug) => (vistas.push(slug), unitParau as never) });
+  assert.deepEqual(vistas, ['doutor-hernia-parauapebas'], 'a unidade é a da caixa 10');
+  assert.equal(r.origem, 'crm');
+  assert.deepEqual(r.valores, { '1': 'Maria', '2': '02/12 às 15:00' });
+});
