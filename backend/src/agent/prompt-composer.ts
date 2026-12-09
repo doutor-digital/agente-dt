@@ -1733,9 +1733,15 @@ function renderCollectName(unit: Unit): string {
   if (!unit.collectNameEnabled) return '';
   // Chave `nome-na-hora-de-marcar`: o pedido do nome mora no bloco <conversa_direta> (junto da escolha do horário).
   if (jeitoDaConversa(unit).nomeNaHoraDeMarcar) return '';
+  // Chave `emoji-da-unidade`: com a abertura escrita no papel, a saudação e o pedido do nome já estão lá (a linha abaixo mandava «Que bom te receber! 😊» por cima); sem emoji, a mesma linha sem emoji.
+  const perfil = perfilDeEmojiDaUnidade(unit);
+  const saudacaoDoNome = perfil.aberturaFixa
+    ? ''
+    : perfil.semEmoji
+      ? '- Se ainda NÃO souber o nome, sua PRIMEIRA mensagem deve abrir com saudação calorosa + pergunta pelo nome. Ex: "Oiê! Que bom te receber! Como posso te chamar?" (varie as palavras, não soe robótico).\n'
+      : '- Se ainda NÃO souber o nome, sua PRIMEIRA mensagem deve abrir com saudação calorosa + 1-2 emojis + pergunta pelo nome. Ex: "Oiê! 😊 Que bom te receber! Como posso te chamar?" (varie as palavras, não soe robótico).\n';
   return xmlBlock('coleta_nome', `(PROATIVA — ALTA PRIORIDADE)
-- Se ainda NÃO souber o nome, sua PRIMEIRA mensagem deve abrir com saudação calorosa + 1-2 emojis + pergunta pelo nome. Ex: "Oiê! 😊 Que bom te receber! Como posso te chamar?" (varie as palavras, não soe robótico).
-- Assim que o paciente disser o nome, chame IMEDIATAMENTE atualizar_titulo_lead({ nome: "<Nome>" }) — passe SÓ o nome (o sistema adiciona a data, vira "<Nome> DD/MM/YYYY"). Silencioso, não comente.
+${saudacaoDoNome}- Assim que o paciente disser o nome, chame IMEDIATAMENTE atualizar_titulo_lead({ nome: "<Nome>" }) — passe SÓ o nome (o sistema adiciona a data, vira "<Nome> DD/MM/YYYY"). Silencioso, não comente.
 - Sequência obrigatória: (1) chamar a tool com o nome, (2) só então responder usando o nome. NUNCA use o nome em texto antes de chamar a tool no mesmo turno.
 - Depois, use o nome com moderação (1 a cada 2-3 mensagens).
 - NO MÁXIMO 2 PEDIDOS na conversa inteira. Recusou, ignorou, respondeu outra coisa (contou da dor, perguntou o preço,
@@ -1750,13 +1756,17 @@ function renderCollectSource(unit: Unit): string {
     opts.length > 0
       ? `Cite 2 ou 3 opções dessas no exemplo, de forma natural: ${opts.join(', ')}.`
       : 'Pergunte aberto, sem sugerir opções fixas.';
+  const semEmoji = perfilDeEmojiDaUnidade(unit).semEmoji; // chave `emoji-da-unidade`
+  const exemplos = [
+    '    • "Ah, antes que eu esqueça: por onde você nos conheceu? 🤔 (Instagram, indicação…)"',
+    '    • "Curiosidade nossa 🌸: como você chegou até a gente?"',
+    '    • "Pra fechar o quebra-gelo 🍃 — por onde nos descobriu?"',
+  ].map((l) => (semEmoji ? tirarEmojiNaoAutorizado(l).texto : l)).join('\n');
   return xmlBlock('coleta_origem', `(COMO CONHECEU)
 - Em algum momento dos PRIMEIROS 2-3 turnos da conversa (depois do nome se
   estiver coletando nome também), pergunte de forma leve e curiosa por onde o
-  paciente conheceu a clínica. Sempre com 1-2 emojis. Exemplos:
-    • "Ah, antes que eu esqueça: por onde você nos conheceu? 🤔 (Instagram, indicação…)"
-    • "Curiosidade nossa 🌸: como você chegou até a gente?"
-    • "Pra fechar o quebra-gelo 🍃 — por onde nos descobriu?"
+  paciente conheceu a clínica. ${semEmoji ? 'Sem emoji.' : 'Sempre com 1-2 emojis.'} Exemplos:
+${exemplos}
 - ${optsLine}
 - Faça UMA vez só na conversa. Se ele desconversar, deixa pra lá.
 - Quando ele responder, chame aplicar_tag("Origem: <fonte>"), exemplo:
@@ -2383,9 +2393,9 @@ function renderAberturaDoPapel(semEmoji: boolean): string {
     'primeiro_turno',
     [
       'PRIMEIRA MENSAGEM DA CONVERSA.',
-      'A abertura desta unidade está escrita nas instruções dela, no bloco «PRIMEIRA MENSAGEM». Use-a palavra por palavra, só ajustando o que o próprio bloco manda ajustar (o cumprimento do horário, por exemplo).',
-      'Não acrescente frase sua antes, no meio nem depois («Que bom seu interesse», «Que bom te receber»…). Se o paciente já perguntou algo, responda como o bloco e as regras da unidade mandam.',
-      semEmoji ? 'Sem emoji, a não ser os que o texto do bloco já traz.' : '',
+      'A saudação desta unidade está escrita nas instruções dela. Use-a palavra por palavra, só ajustando o que o próprio texto manda ajustar (o cumprimento do horário, o nome, por exemplo).',
+      'Não acrescente frase sua antes, no meio nem depois («Que bom seu interesse», «Que bom te receber»…). Se o paciente já perguntou algo, responda como as instruções e as regras da unidade mandam.',
+      semEmoji ? 'Sem emoji, a não ser os que o texto da saudação já traz.' : '',
       'Escreva SÓ a mensagem que o paciente vai ler.',
     ]
       .filter(Boolean)
@@ -2402,10 +2412,11 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
   if (!isFirstTurn) return '';
   // Chave `roteiro-conversao`: a abertura é o passo 1 do roteiro (curta, responde o que ele perguntou, UMA pergunta, um emoji). O bloco de sempre
   // — «PRIORIDADE MÁXIMA», pede o nome, 2-3 emojis, 2 a 4 frases — é o contrário e fecha o prompt, onde pesa mais; com o roteiro ligado, ele se alinha.
-  if (roteiroDeConversaDaUnidade(unit) !== '') return renderPrimeiroTurnoDoRoteiro(jaConversou, perfilDeEmojiDaUnidade(unit).semEmoji);
-  // Chave `emoji-da-unidade`: a unidade que proíbe emoji não recebe o bloco que manda usar 2-3; a que tem a abertura escrita no papel não recebe o bloco genérico.
+  // Chave `emoji-da-unidade`: a unidade que não usa emoji não recebe o bloco que manda usar 2-3; a que tem a saudação escrita no papel não recebe o bloco genérico
+  // (nem o do roteiro: a saudação do papel vem primeiro, como a Dra. Luana pediu).
   const perfil = perfilDeEmojiDaUnidade(unit);
   if (perfil.aberturaFixa && !jaConversou) return renderAberturaDoPapel(perfil.semEmoji);
+  if (roteiroDeConversaDaUnidade(unit) !== '') return renderPrimeiroTurnoDoRoteiro(jaConversou, perfil.semEmoji);
   const emoji = (t: string): string => (perfil.semEmoji ? tirarEmojiNaoAutorizado(t).texto : t);
   // Chave `nome-na-hora-de-marcar` (conversa-direta.ts): a primeira mensagem não pede o nome.
   const nomeSoAoMarcar = jeitoDaConversa(unit).nomeNaHoraDeMarcar;

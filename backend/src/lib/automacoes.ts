@@ -1509,9 +1509,9 @@ export const AUTOMACOES: readonly Automacao[] = [
     chave: 'EMOJI_DA_UNIDADE_SLUGS',
     nome: 'Emoji só onde a unidade autoriza',
     oQueFaz:
-      'Quando o papel da unidade diz «sem emoji» (ou o tom é formal e não há paleta de emojis), o prompt para de pedir emoji (primeira mensagem e exemplos da etapa) e a resposta final perde todo emoji que NÃO aparece nos textos da própria unidade (papel, produtos, modelo de confirmação…). Se o papel traz um bloco «PRIMEIRA MENSAGEM» com a saudação escrita, o bloco genérico de primeira mensagem e os exemplos de acolher não entram. Pedido da Dra. Luana (Salto e Tatuí, 09/12): a 1ª resposta saiu «Bom dia! 😊 Que bom seu interesse!» com o papel dizendo «NÃO use emoji».',
+      'Ligada, a unidade NÃO usa emoji: o prompt para de pedir emoji (primeira mensagem, pedido de nome, «como conheceu», exemplos da etapa, paleta) e a resposta final, a régua, o cartão de chegada e a confirmação da véspera perdem todo emoji que NÃO aparece nos textos da própria unidade (papel, produtos, modelo de confirmação…). Se o papel traz a saudação escrita («PRIMEIRA MENSAGEM… palavra por palavra», «1. SAUDAÇÃO — sempre a primeira mensagem»), o bloco genérico de primeira mensagem e os exemplos de acolher não entram. Pedido da Dra. Luana (Salto e Tatuí, 09/12): a 1ª resposta saiu «Bom dia! 😊 Que bom seu interesse!» com o papel dizendo «NÃO use emoji».',
     pegadinha:
-      'Um só interruptor para as três partes (prompt, abertura fixa e filtro da saída). O ✨ que o roteiro da unidade traz fica; o 😊 do modelo sai. Quem escreve «sem emoji» no papel e quer emoji num texto fixo (confirmação, saudação) deve pôr o emoji NESSE texto: ele é o que autoriza. Roda no grafo, depois do guardrail e da confirmação padronizada, e na régua de follow-up. Sem modo seco.',
+      'Ligar É a decisão: o código não adivinha pelo papel. Ligue só nas unidades que não usam emoji, uma a uma pela tela, NUNCA com «*». O ✨ que o roteiro da unidade traz fica; o 😊 do modelo sai. Quem quer emoji num texto fixo (confirmação, saudação) deve pôr o emoji NESSE texto: ele é o que autoriza. Fora do filtro: Chatwoot (chatwoot-sofia, assistente), strategy-lab e o modelo de lembrete que a PRÓPRIA unidade escreveu (vai como ela escreveu). Sem modo seco.',
     risco: 'comportamento',
     temSeco: false,
     quandoVazio: 'desligado',

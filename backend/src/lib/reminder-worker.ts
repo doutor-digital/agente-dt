@@ -49,6 +49,7 @@ import { avisoRecente, marcarAviso } from './aviso-dedupe.js';
 import { PAUSA_POR } from '../agent/teto-mensal.js';
 import type { Unit } from '@prisma/client';
 import { automacaoLigada } from './automacoes-estado.js';
+import { semEmojiDaUnidade } from '../agent/emoji-da-unidade.js';
 import { clinicaAtendendoAgora } from './cutucada-apos-equipe.js';
 import { registrarSimulacao } from './so-no-papel.js';
 import { canalDaManha, estadoDaManha, decidirManha, talvezDentroDaJanela, textoConfirmacaoManha, MAX_ENVIOS_POR_HORA, ID_CONFIRMACAO_MANHA } from './confirmacao-manha.js';
@@ -273,7 +274,9 @@ async function pedirConfirmacao(e: Envio): Promise<'chat_botoes' | 'texto' | 'te
       oferece: oferecerNovoHorario(unit.slug) === 'ligado',
       comBotoes,
     });
-  const texto = toque === 'd0'
+  // Chave `emoji-da-unidade`: o texto do CÓDIGO (não o modelo que a unidade escreveu) sai sem o 📍 e o 😊 na unidade que não usa emoji.
+  const doCodigoSemEmoji = (t: string): string => (modeloDaUnidade ? t : semEmojiDaUnidade(t, unit).texto);
+  const texto = doCodigoSemEmoji(toque === 'd0'
     ? textoDaManha(false)
     : modeloDaUnidade
     ? textoDaUnidade(modeloDaUnidade, {
@@ -290,7 +293,7 @@ async function pedirConfirmacao(e: Envio): Promise<'chat_botoes' | 'texto' | 'te
         endereco: unit.clinicAddress,
         // no dia útil anterior a consulta pode ser segunda (pergunta na sexta): 'd2' tira o "de amanhã" do texto da rede
         antecedencia: e.daUnidade?.diaUtil && consulta.quando.slice(0, 10) !== somarDias(agoraLocal(unit.spineTimezone || 'America/Sao_Paulo').dia, 1) ? 'd2' : toque,
-      });
+      }));
 
   // Com os ids do chat, vai com botões (Confirmo · Preciso remarcar); sem eles, texto "responda 1 ou 2".
   // O texto da UNIDADE vai como ela escreveu, sem botão, numa mensagem só: é a mensagem que a equipe já mandava à mão.
@@ -305,7 +308,7 @@ async function pedirConfirmacao(e: Envio): Promise<'chat_botoes' | 'texto' | 'te
         ? textoDaManha(true)
         : modeloDaUnidade
           ? texto
-          : texto.replace(/Responda \*1\* para confirmar ou \*2\* se precisar remarcar\. 😊/, 'Toca no botão aqui embaixo pra me avisar 😊');
+          : doCodigoSemEmoji(texto.replace(/Responda \*1\* para confirmar ou \*2\* se precisar remarcar\.(?: 😊)?/, 'Toca no botão aqui embaixo pra me avisar 😊'));
     try {
       e.aoEnviar?.();
       await enviarMensagemDeChat(unit, {

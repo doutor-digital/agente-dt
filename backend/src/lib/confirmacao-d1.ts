@@ -12,6 +12,7 @@ import { ID_CONFIRMACAO_DIA_UTIL } from './confirmacao-unidade.js';
 import { ID_REMARCAR_OFERTA, oferecerNovoHorario, semInteresse, textoTarefaRemarcarComOferta } from './remarcar-oferta.js';
 import { faltasLigadas } from './confirmacao-manha.js';
 import { registrarSimulacao } from './so-no-papel.js';
+import { semEmojiDaUnidade, type UnidadeParaEmoji } from '../agent/emoji-da-unidade.js';
 
 export type RespostaD1 = 'confirmou' | 'remarcar';
 
@@ -110,6 +111,24 @@ export function textoConfirmacaoD1(args: {
     `${oi} Passando para confirmar sua consulta ${quando}${diaSem ? diaSem + ', ' : ''}${dia} às ${hora}${quem}.${onde}\n\n` +
     'Responda *1* para confirmar ou *2* se precisar remarcar. 😊'
   );
+}
+
+/**
+ * As três respostas do código a quem respondeu «1» ou «2» à véspera. Texto do CÓDIGO (não da unidade): com a chave `emoji-da-unidade`, a unidade que não usa
+ * emoji recebe sem o 💙 e o 🙏 (`nome` já vem com a vírgula e o espaço: «, Maria»).
+ */
+export function textoDaRespostaD1(
+  tipo: 'confirmou' | 'espera' | 'remarcar',
+  a: { nome: string; quandoCurto?: string | null; hora?: string | null },
+  unit: UnidadeParaEmoji,
+): string {
+  const texto =
+    tipo === 'confirmou'
+      ? `Confirmado${a.nome}! 💙 Te esperamos${a.quandoCurto ? ` ${a.quandoCurto}` : ''}${a.hora ? ` às ${a.hora}` : ''}. Chegue uns 15 minutos antes, tá? Qualquer coisa é só me chamar por aqui.`
+      : tipo === 'espera'
+        ? `Recebi${a.nome}! Já te respondo por aqui 🙏`
+        : `Sem problema${a.nome}! 🙏 Vou pedir para a equipe combinar um novo horário com você por aqui. Se preferir, me diga qual dia e período ficam melhores.`;
+  return semEmojiDaUnidade(texto, unit).texto;
 }
 
 /** "quinta, 24/09" — o dia da semana sai da própria data, nunca de cálculo do modelo. */
@@ -603,7 +622,7 @@ export async function tratarRespostaD1(args: {
     await kommo.sendChatReply({
       leadId,
       // Sem "amanhã": a mesma pergunta sai também dois dias antes (reforço D-2).
-      text: `Confirmado${nome}! 💙 Te esperamos${quandoCurto ? ` ${quandoCurto}` : ''}${hora ? ` às ${hora}` : ''}. Chegue uns 15 minutos antes, tá? Qualquer coisa é só me chamar por aqui.`,
+      text: textoDaRespostaD1('confirmou', { nome, quandoCurto, hora }, unit),
       chatId: null,
       talkId: null,
       contactId: null,
@@ -626,7 +645,7 @@ export async function tratarRespostaD1(args: {
       // A frase curta abaixo sai SEMPRE, na frente: se a Sofia estiver calada nesta etapa, em pausa ou fora do horário, o paciente não fica no vazio
       // (antes ele recebia a resposta pronta). A tarefa (prazo de 1 h) é a rede de segurança da equipe.
       // NEUTRA de propósito: se o reconhecimento de «não quero mais» errar, esta frase não promete horário nem cancelamento; quem responde é a Sofia
-      const espera = `Recebi${nome}! Já te respondo por aqui 🙏`;
+      const espera = textoDaRespostaD1('espera', { nome }, unit);
       // a frase pode falhar (Kommo fora): a tarefa abaixo abre DE QUALQUER JEITO — é a única rede de segurança
       const falou = await kommo
         .sendChatReply({ leadId, text: espera, chatId: null, talkId: null, contactId: null })
@@ -669,7 +688,7 @@ export async function tratarRespostaD1(args: {
       .catch((err) => logger.warn({ err: String(err), unit: unit.slug, leadId }, 'confirmação D-1: falha ao abrir tarefa de remarcação'));
     await kommo.sendChatReply({
       leadId,
-      text: `Sem problema${nome}! 🙏 Vou pedir para a equipe combinar um novo horário com você por aqui. Se preferir, me diga qual dia e período ficam melhores.`,
+      text: textoDaRespostaD1('remarcar', { nome }, unit),
       chatId: null,
       talkId: null,
       contactId: null,
