@@ -220,7 +220,13 @@ const POSICAO: Record<string, number> = { primeiro: 0, primeira: 0, segundo: 1, 
 /** Dia da semana e turno só valem se a PRÓPRIA oferta os cita («pode ser quarta» a uma oferta de terça e quinta não é aceite). */
 const DA_OFERTA = new Set(['hoje', 'amanha', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'segunda', 'manha', 'tarde']);
 /** Ao que a Sofia perguntou por último: só vale «sim» solto se a pergunta era sobre o horário/marcar. */
-const PERGUNTA_DO_HORARIO = /hor[áa]rio|reserv|marc(?:ar|o|amos)|agend|fech|qual\s+(?:fica|prefere|melhor|desses)|\bpode\s+ser\b|combina|encaix|seguir|confirm(?:ar|o|amos)|\d{1,2}\s*(?:h|:)|op[çc][ãa]o|qual\s+dos?|prefere/i;
+const PERGUNTA_DO_HORARIO = /hor[áa]rio|reserv|marc(?:ar|o|amos)|agend|fech|qual\s+(?:fica|prefere|melhor|desses)|\bpode\s+ser\b|combina|encaix|seguir|\d{1,2}\s*(?:h|:)|op[çc][ãa]o|qual\s+dos?|prefere/i;
+/**
+ * «Confirmar» só pergunta do HORÁRIO quando (1) a Sofia ofereceu um horário na própria mensagem e (2) o «confirmar» tem objeto de marcação («o horário», «a consulta», «a reserva», «pra você») ou termina
+ * a pergunta («Posso confirmar?»). «Posso confirmar se você tem convênio / o seu e-mail / seu nome completo?» pergunta OUTRA coisa e o «sim» dele não é aceite (sênior, 09/12, 6ª rodada: com «confirm» solto na
+ * lista acima, isto virava aceite, e a main não aceitava). Sem horário ofertado na mensagem («Posso confirmar sua consulta?» + botões Sim | Não) também não é aceite.
+ */
+const CONFIRMA_O_HORARIO = /confirm(?:ar|o|amos)\s+(?:(?:o|a|esse|este|seu|sua)\s+)?(?:hor[áa]rio|consulta|reserva|agendamento|marca[çc][ãa]o)|confirm(?:ar|o|amos)\s+(?:pra|para)\s+voc[êe]|confirm(?:ar|o|amos)\s*[?!.]*\s*$/i;
 /** A última fala da Sofia já é a confirmação de uma consulta marcada, não uma oferta. */
 const JA_CONFIRMADA = /(?:confirmad[ao]|marcad[ao]|agendad[ao]|te\s+esper)/i;
 
@@ -256,7 +262,7 @@ export function pacienteAceitouHorario(historico: ReadonlyArray<Fala>, agoraLoca
   if (JA_CONFIRMADA.test(oferta.texto) && ofertados.length === 0) return false;
   const pergunta = ultimaPergunta(oferta.texto);
   if (!pergunta && !botoes) return false;
-  if (pergunta && !PERGUNTA_DO_HORARIO.test(pergunta)) return false; // «…Você tem convênio?» → «sim» é resposta a OUTRA pergunta
+  if (pergunta && !PERGUNTA_DO_HORARIO.test(pergunta) && !(ofertados.length > 0 && CONFIRMA_O_HORARIO.test(pergunta))) return false; // «…Você tem convênio?» → «sim» é resposta a OUTRA pergunta
   const fala = historico.slice(ini, fim + 1).map((f) => f.texto).join(' ').trim();
   if (!fala || fala.length > 60 || fala.includes('?')) return false;
   // Dois ou mais horários DISTINTOS na oferta («09h ou 10h», «terça ou quinta», botões «10h | 16h» ou «Terça | Quinta»): «ok», «sim», «beleza», «ok obrigada» não dizem QUAL. Aí só vale fala

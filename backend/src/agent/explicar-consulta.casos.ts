@@ -209,6 +209,17 @@ export const ACEITE: CasoDeAceite[] = [
   [OFERTAS_6.umComDoisBotoesDeHora, 'Quarta 9h', true], [OFERTAS_6.umComDoisBotoesDeHora, 'Quinta 10h', true],
   [OFERTAS_6.doisComDoisBotoesDeHora, 'Quarta 9h', true], [OFERTAS_6.doisComDoisBotoesDeHora, 'Quinta 10h', true], [OFERTAS_6.doisComDoisBotoesDeHora, 'Confirmar', false],
   [OFERTAS_6.botoesDeHoraSemTexto, 'Quarta 9h', true], [OFERTAS_6.botoesDeHoraSemTexto, 'Quinta 10h', true], [OFERTAS_6.botoesDeHoraSemTexto, 'ok', false],
+  // 6ª rodada (sênior): «confirmar» com OUTRO objeto não é pergunta do horário; com objeto de marcação, ou terminando a pergunta, e com horário ofertado, é
+  ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar se você tem convênio?', 'sim', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar o seu e-mail?', 'sim', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar seu nome completo?', 'pode', false],
+  ['Posso confirmar sua consulta?\n[[botoes: Sim | Não]]', 'Sim', false],
+  ['Posso confirmar sua consulta?\n[[botoes: Sim | Não]]', 'sim', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar a consulta?', 'sim', true],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar a reserva?', 'pode', true],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar pra você?', 'sim', true],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar o horário?\n[[botoes: Sim | Não]]', 'Sim', true],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Você confirma que a dor é na lombar?', 'sim', false],
 ];
 
 const PAGAMENTO = 'Formas de pagamento: Pix ou cartão em até 3x, com sinal de R$ 50 para reservar.';
