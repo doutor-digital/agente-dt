@@ -215,7 +215,7 @@ test('SECO não muda nada: a análise não altera o texto nem as falas, e este m
 test('SECO no grafo: o bloco só registra um passo — não escreve em textoFinal nem em response.content, não refaz com o modelo e não solta a declaração', () => {
   const graph = readFileSync(fileURLToPath(new URL('./graph.ts', import.meta.url)), 'utf8');
   const ini = graph.indexOf('// Frase repetida, SÓ EM SECO');
-  const fim = graph.indexOf('// Mandou só um áudio, foto ou arquivo');
+  const fim = graph.indexOf('// Chave `pix-depois-de-marcar` (chave Pix fixa)');
   assert.ok(ini > 0 && fim > ini, 'o bloco da frase repetida está no grafo');
   const bloco = graph.slice(ini, fim);
   assert.match(bloco, /analiseDoSeco\(/);
@@ -224,7 +224,10 @@ test('SECO no grafo: o bloco só registra um passo — não escreve em textoFina
     assert.doesNotMatch(bloco, proibido, `o bloco seco não pode conter ${proibido}`);
   }
   // com o mesmo portão das outras travas de repetição e com a chave
-  assert.match(bloco, /fraseRepetidaRegistra\(unit\.slug\) && !trava && !passouPorSinal && !candidatoNoTurno && !respostaFixa && repetidas\.length === 0/);
+  assert.match(bloco, /fraseRepetidaRegistra\(unit\.slug\) && !trava && !passouPorSinal && !candidatoNoTurno && !respostaFixa && !midiaFixa && repetidas\.length === 0/);
+  // o passo é gravado DEPOIS das travas que trocam a resposta inteira (mídia fixa, corte do empurrão de horário): conta a frase que sai, não a que foi cortada
+  assert.ok(ini > graph.indexOf('semEmpurrarHorario(textoFinal'), 'depois do corte do empurrão de horário');
+  assert.ok(ini > graph.indexOf('textoFinal = fixa.texto'), 'depois da mídia fixa');
   // e uma falha da conferência nunca derruba a resposta
   assert.match(bloco, /try \{[\s\S]*\} catch \(err\)/);
 });

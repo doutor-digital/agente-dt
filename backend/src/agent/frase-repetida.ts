@@ -132,19 +132,42 @@ const mesmosMarcadores = (a: string, b: string): boolean => {
  *   - depois de cumprimento, conectivo ou introdução («oi quanto custa», «ok, mas quanto tempo dura», «queria saber onde fica», «me diz qual o valor»).
  * «pode ser às 9», «tem sim, terça fica bom», «como falei, terça» e «porque eu trabalho de manhã» (conjunção) NÃO são pergunta.
  */
-const ENTRADA_DE_ORACAO =
-  /^(?:(?:oi+|ol[áa]|opa|e\s+a[ií]|bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem|ent[ãa]o|ah|ok|certo|mas|e|desculpa|por\s+favor|pf|pfv|s[óo]\s+uma\s+d[úu]vida|me\s+(?:diz|diga|fala|fale|conta|informa|explica)|pode\s+me\s+(?:dizer|falar|informar|explicar)|queria\s+saber|quero\s+saber|gostaria\s+de\s+saber|preciso\s+saber)(?![\p{L}\p{N}])[\s,!.:-]*)+/iu;
+/** Cumprimento, conectivo ou introdução vazia que abre a oração e que se tira para ver o que vem depois (SEM o «e»: «oi e o valor» precisa do «e» para ser lido). */
+const SAUDACAO =
+  String.raw`oi+|ol[áa]|opa|e\s+a[ií]|bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem|ent[ãa]o|ah|ok|certo|mas|desculpa|por\s+favor|pf|pfv|s[óo]\s+uma\s+d[úu]vida|tenho\s+uma\s+d[úu]vida`;
+const SO_SAUDACAO = new RegExp(String.raw`^(?:(?:${SAUDACAO})(?![\p{L}\p{N}])[\s,!.:-]*)+`, 'iu');
+const SAUDACAO_E_CONECTIVO = new RegExp(String.raw`^(?:(?:${SAUDACAO}|e)(?![\p{L}\p{N}])[\s,!.:-]*)+`, 'iu');
+/**
+ * Pedido de informação: «queria/quero/gostaria de/preciso saber», «me diz/fala/explica/conta», «pode me dizer». É pergunta por si só, venha o que vier depois
+ * («gostaria de saber o valor», «me explica o tratamento»): não exige palavra interrogativa.
+ */
+const PEDIDO_DE_INFORMACAO = new RegExp(
+  String.raw`^(?:me\s+(?:diz|diga|fala|fale|conta|informa|explica|esclarece)|pode\s+me\s+(?:dizer|falar|informar|explicar|contar)|(?:queria|quero|gostaria\s+de|preciso|precisava|precisaria)\s+(?:saber|entender|perguntar|conhecer))(?![\p{L}\p{N}])`,
+  'iu',
+);
+/** O sujeito na frente da pergunta («vocês atendem sábado», «vcs aceitam cartão»). */
+const SUJEITO_NA_FRENTE = /^(?:voc[eê]s?|vcs?|a\s+cl[ií]nica|o\s+senhor|a\s+senhora)\s+/iu;
 const ABRE_PERGUNTA =
-  /^(?:quanto|quantos|quantas|qual|quais|onde|quem\s+(?:vai|[eé]|atende|faz)|quando\s+(?:[eé]|fica|abre|funciona|tem|posso|podemos|d[aá])|por\s+que|o\s+que|que\s+horas|como\s+(?:funciona|[eé]|faz|fazem|fica|posso|fa[çc]o|marc|agend)|aceita(?:m)?|atende(?:m)?|existe|d[aá]\s+(?:pra|para)|tem\s+(?:como|vaga|hor[áa]rio|atendimento|estacionamento|desconto)|posso|precisa(?:m)?\s+(?:de\s+|levar|trazer))(?![\p{L}])/iu;
-/** «e o valor», «e o endereço» (a oração inteira, com o «e» que `ENTRADA_DE_ORACAO` tiraria: «o valor é alto» é afirmação). */
+  /^(?:quanto|quantos|quantas|qual(?!\s+nada)|quais|onde(?!\s+eu\s)|quem\s+(?:vai|[eé]|atende|faz)|quando\s+(?:[eé]|fica|abre|funciona|tem|posso|podemos|d[aá])|por\s+que|o\s+que|que\s+horas|como\s+(?:funciona|[eé]|faz|fazem|fica|posso|marc\p{L}*|agend\p{L}*|fa[çc]o)|aceita(?:m)?|atende(?:m)?|existe|d[aá]\s+(?:pra|para)|tem\s+(?:como|vaga|hor[áa]rio|atendimento|estacionamento|desconto)|posso(?!\s+sim)|precisa(?:m)?\s+(?:de|levar|trazer)|d[óo]i|machuca|[eé]\s+(?:cirurgia|caro|doloroso|perigoso|invasivo|demorado))(?![\p{L}])/iu;
+/** A palavra interrogativa no FIM da oração («a clínica fica onde», «o tratamento funciona como»). */
+const INTERROGATIVA_NO_FIM = /(?:^|\s)(?:onde|como|quando|quanto|quantos|quantas|qual|quais)\s*$/iu;
+/** «e o valor», «e o endereço» (a oração inteira, com o «e»: «o valor é alto» é afirmação). */
 const E_O_ASSUNTO = /^e\s+(?:o|a|os|as)\s+(?:valor|pre[çc]o|endere[çc]o|hor[áa]rios?|custo|conv[êe]nio|telefone|dura[çc][ãa]o)(?![\p{L}])/iu;
 const PERGUNTA_DE_SEMPRE = /quanto\s+tempo|quanto\s+custa|qual\s+(?:[oa]\s+)?(?:valor|pre[çc]o)|como\s+(?:[eé]|funciona)\s+a\s+consulta/iu;
 const ORACOES = /[.!?,;:\n]+/;
 
-const mensagemPergunta = (mensagem: string): boolean =>
-  mensagem.includes('?') ||
-  PERGUNTA_DE_SEMPRE.test(mensagem) ||
-  mensagem.split(ORACOES).some((o) => E_O_ASSUNTO.test(o.trim()) || ABRE_PERGUNTA.test(o.trim().replace(ENTRADA_DE_ORACAO, '')));
+function oracaoPergunta(oracao: string): boolean {
+  const o = oracao.trim();
+  if (!o) return false;
+  const semSaudacao = o.replace(SO_SAUDACAO, '');
+  if (E_O_ASSUNTO.test(o) || E_O_ASSUNTO.test(semSaudacao)) return true;
+  const nucleo = o.replace(SAUDACAO_E_CONECTIVO, '');
+  if (PEDIDO_DE_INFORMACAO.test(nucleo)) return true;
+  const semSujeito = nucleo.replace(SUJEITO_NA_FRENTE, '');
+  return ABRE_PERGUNTA.test(nucleo) || ABRE_PERGUNTA.test(semSujeito) || INTERROGATIVA_NO_FIM.test(nucleo);
+}
+
+const mensagemPergunta = (mensagem: string): boolean => mensagem.includes('?') || PERGUNTA_DE_SEMPRE.test(mensagem) || mensagem.split(ORACOES).some(oracaoPergunta);
 
 /** `fala` é UMA mensagem ou as mensagens do turno (cada uma conferida sozinha). */
 export function pacientePerguntou(fala: string | ReadonlyArray<string>): boolean {

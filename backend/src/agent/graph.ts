@@ -2006,31 +2006,6 @@ export async function buildAgentGraph(
         });
       }
 
-      // Frase repetida, SÓ EM SECO (frase-repetida.ts, chave por unidade): a resposta traz uma frase quase igual a uma das últimas falas da própria Sofia. Aqui NADA muda — o texto que
-      // sai é o de sempre e não há chamada extra ao modelo: o passo no rastro diz o motivo e quantas palavras um corte tiraria (sem texto de paciente), para medir antes de cortar.
-      // Mesmos portões da pergunta repetida (nada sobre resposta fixa, passagem à equipe ou turno que marcou). Falha da conferência NUNCA vira falha da resposta.
-      if (fraseRepetidaRegistra(unit.slug) && !trava && !passouPorSinal && !candidatoNoTurno && !respostaFixa && repetidas.length === 0) {
-        try {
-          const analise = analiseDoSeco({ texto: textoFinal, falas, consultaMarcada: consultaMarcadaNoTurno(doTurno) });
-          if (analise) {
-            await recorder.step({
-              kind: 'THINKING',
-              title: analise.titulo,
-              payload: {
-                seco: true,
-                motivo: analise.motivo,
-                frases: analise.frases,
-                palavrasQueSairiam: analise.palavrasQueSairiam,
-                palavrasNoTotal: analise.palavrasNoTotal,
-                similaridadeMaxima: analise.similaridadeMaxima,
-              },
-            });
-          }
-        } catch (err) {
-          logger.warn({ err, unit: unit.slug }, 'frase repetida (seco): a conferência falhou — a resposta segue como estava');
-        }
-      }
-
       // Mandou só um áudio, foto ou arquivo que ninguém leu e a resposta não diz isso (silêncio, despedida, "ótimo!" como se tivesse
       // ouvido): sai a frase fixa que pede para escrever, com os horários da mesa (midia-nao-lida.ts). Nunca depois de uma passagem
       // para a equipe, e nunca duas vezes seguidas.
@@ -2070,6 +2045,33 @@ export async function buildAgentGraph(
         textoFinal = semEmpurrao;
         response.content = semEmpurrao;
         soltarDeclaracao();
+      }
+
+      // Frase repetida, SÓ EM SECO (frase-repetida.ts, chave por unidade): a resposta traz uma frase quase igual a uma das últimas falas da própria Sofia. Aqui NADA muda — o texto que
+      // sai é o de sempre e não há chamada extra ao modelo: o passo no rastro diz o motivo e quantas palavras um corte tiraria (sem texto de paciente), para medir antes de cortar.
+      // Mesmos portões da pergunta repetida (nada sobre resposta fixa, passagem à equipe ou turno que marcou). Falha da conferência NUNCA vira falha da resposta.
+      // Fica DEPOIS da mídia fixa e do corte do empurrão de horário (as travas que trocam o texto antes do nome/guardrail): conta a frase que SAI, não a que foi cortada depois. Ainda ficam
+      // depois daqui só o nome fora da agenda, o diminutivo e o guardrail, que mudam palavras soltas (limite conhecido, não frase inteira).
+      if (fraseRepetidaRegistra(unit.slug) && !trava && !passouPorSinal && !candidatoNoTurno && !respostaFixa && !midiaFixa && repetidas.length === 0) {
+        try {
+          const analise = analiseDoSeco({ texto: textoFinal, falas, consultaMarcada: consultaMarcadaNoTurno(doTurno) });
+          if (analise) {
+            await recorder.step({
+              kind: 'THINKING',
+              title: analise.titulo,
+              payload: {
+                seco: true,
+                motivo: analise.motivo,
+                frases: analise.frases,
+                palavrasQueSairiam: analise.palavrasQueSairiam,
+                palavrasNoTotal: analise.palavrasNoTotal,
+                similaridadeMaxima: analise.similaridadeMaxima,
+              },
+            });
+          }
+        } catch (err) {
+          logger.warn({ err, unit: unit.slug }, 'frase repetida (seco): a conferência falhou — a resposta segue como estava');
+        }
       }
 
       // Chave `pix-depois-de-marcar` (chave Pix fixa): o aceite pelo que a Sofia ENVIA — a resposta final traz a chave Pix da unidade. Vale para o botão e
