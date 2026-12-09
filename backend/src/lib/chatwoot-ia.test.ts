@@ -699,8 +699,12 @@ test('LIGADO: a Sofia já gravou (consulta, Pix) e a resposta não pode sair →
   c.p.publica = async () => {
     throw new Error('Chatwoot 500');
   };
+  const decisoes: Array<{ nome?: string | null; detalhe?: string | null }> = [];
+  c.p.registrarEvento = async (e) => void (e.tipo === 'decisao' && decisoes.push({ nome: e.nome, detalhe: e.detalhe }));
   await assert.rejects(() => rodarSofia(M, c.p, novaMemoriaDaIa()), /Chatwoot 500/);
   assert.match(c.notas[0]!.texto, /o Chatwoot recusou a mensagem/);
+  // o Registro guarda que ela JÁ GRAVOU (a retomada não repete uma rodada que gravou); só o registro, o comportamento é o mesmo
+  assert.deepEqual(decisoes, [{ nome: 'falhou', detalhe: 'gravou' }]);
   // sem ferramenta que gravou, a conversa que mudou não gera alerta (a próxima rodada responde)
   const d = portas({ estado: 'ligado', depois: [msg(0, 'oi, quanto custa?'), msg(0, 'ok')] });
   assert.equal(await rodarSofia(M, d.p, novaMemoriaDaIa()), 'mudou');

@@ -42,6 +42,7 @@ export const MOTIVOS: Readonly<Record<string, string>> = {
   grupo: 'grupo de WhatsApp',
   'esperando-humano': 'conversa já passada para a equipe',
   'em-tratamento': 'paciente em tratamento',
+  gravou: 'ela já tinha gravado algo (agenda, cadastro ou Pix) antes de a rodada falhar ou ficar sem texto',
 };
 
 export interface ItemDoRegistro {
@@ -130,8 +131,8 @@ export async function registroDaUnidade(slug: string, filtro: { conversa?: numbe
   const porConversa = filtro.conversa ? { conversa: filtro.conversa } : {};
   const [respostas, eventos, avaliacoes] = await Promise.all([
     prisma.sofiaMensagem.findMany({ where: { unitSlug: slug, criadoEm: { gte: desde }, ...porConversa }, select: { conversa: true, texto: true, fala: true, criadoEm: true }, orderBy: { criadoEm: 'desc' }, take: MAX_ITENS_DO_REGISTRO }),
-    // `ofereceu` (alimenta o alerta de agendamento perdido) e `alerta-parou` não aparecem no Registro: ficam FORA da consulta para não ocupar o limite de itens
-    prisma.sofiaEvento.findMany({ where: { unitSlug: slug, criadoEm: { gte: desde }, tipo: { notIn: ['ofereceu', 'alerta-parou'] }, ...porConversa }, select: { conversa: true, tipo: true, nome: true, detalhe: true, criadoEm: true }, orderBy: { criadoEm: 'desc' }, take: MAX_ITENS_DO_REGISTRO }),
+    // `ofereceu` (alimenta o alerta de agendamento perdido), `alerta-parou` e as marcas da retomada (`retomada`, `retomada-seco`, `retomada-pausada`) não aparecem no Registro: ficam FORA da consulta para não ocupar o limite de itens
+    prisma.sofiaEvento.findMany({ where: { unitSlug: slug, criadoEm: { gte: desde }, tipo: { notIn: ['ofereceu', 'alerta-parou', 'retomada', 'retomada-seco', 'retomada-pausada'] }, ...porConversa }, select: { conversa: true, tipo: true, nome: true, detalhe: true, criadoEm: true }, orderBy: { criadoEm: 'desc' }, take: MAX_ITENS_DO_REGISTRO }),
     prisma.sofiaAvaliacao.findMany({ where: { unitSlug: slug, criadoEm: { gte: desde }, ...porConversa }, select: { conversa: true, nota: true, texto: true, quemNome: true, criadoEm: true }, orderBy: { criadoEm: 'desc' }, take: MAX_ITENS_DO_REGISTRO }),
   ]);
   return { dias: DIAS_DO_REGISTRO, ...montarRegistro({ respostas, eventos, avaliacoes, filtro }) };

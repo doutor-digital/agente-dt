@@ -160,6 +160,16 @@ test('rodada LIGADA: a nota não mente — aviso que não saiu e passagem que fa
   assert.match(b.notas[0]!, /recebeu só um aviso/);
 });
 
+test('rodada LIGADA: `falhou` por passagem que não saiu — o Registro diz «gravou» só se a Sofia gravou algo antes (a retomada não repete); sem gravar, guarda o motivo de sempre', async () => {
+  const r = await sofia('A consulta é R$ 280 no dia.', 'ligado');
+  const sem = portas(r, { falhaEquipe: true });
+  assert.equal(await rodarSofia(M, sem.p, novaMemoriaDaIa()), 'falhou');
+  assert.deepEqual(sem.eventos.filter((e) => e.tipo === 'decisao'), [{ tipo: 'decisao', detalhe: 'valor fora da tabela (R$ 280)' }]);
+  const gravou = portas({ ...r, acoes: [{ tool: 'agendar_consulta', args: { data: '2026-11-27', hora: '09:00' } }] }, { falhaEquipe: true });
+  assert.equal(await rodarSofia(M, gravou.p, novaMemoriaDaIa()), 'falhou');
+  assert.deepEqual(gravou.eventos.filter((e) => e.tipo === 'decisao'), [{ tipo: 'decisao', detalhe: 'gravou' }]);
+});
+
 // ── rodada do sênior (#480): taxa obrigatória, unidade sem antecipado, etapa de agora, confirmação do dia e hora ─────────
 
 const TAXA = { sourceProdutos: 'Consulta: R$ 100 antecipado + R$ 250 no dia.', acceptsAdvancePayment: true, spineBookingRequiresPayment: true };

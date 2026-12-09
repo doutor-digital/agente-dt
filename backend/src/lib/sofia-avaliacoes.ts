@@ -149,7 +149,8 @@ export interface EventoDaSofia {
    * não conta; ofereceu = ofereceu horários e não marcou na rodada (só alimenta o alerta de agendamento perdido, nem o painel nem a aba Registro mostram)
    */
   /** `alerta-parou`: o aviso «Sofia parou» saiu (a retomada do boot não o repete); a tela do Registro ignora este tipo */
-  tipo: 'marcou' | 'equipe' | 'pix' | 'decisao' | 'ofereceu' | 'alerta-parou';
+  /** `retomada` / `retomada-seco` / `retomada-pausada` (a unidade estava pausada: a conversa fica fora até o paciente escrever de novo): a varredura «retomar quem ficou sem resposta» reservou esta conversa (nome = por que a Sofia tinha calado); só ela lê, a tela do Registro e a vigia «Sofia parou» ignoram */
+  tipo: 'marcou' | 'equipe' | 'pix' | 'decisao' | 'ofereceu' | 'alerta-parou' | 'retomada' | 'retomada-seco' | 'retomada-pausada';
   /** marcou: o nome do contato no Chatwoot */
   nome?: string | null;
   /** marcou: "AAAA-MM-DDTHH:mm" da consulta, no fuso da clínica */
