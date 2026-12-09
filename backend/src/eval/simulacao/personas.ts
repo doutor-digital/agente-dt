@@ -24,6 +24,8 @@ export interface Persona {
   parar: (t: Trajetoria) => boolean;
   /** Conferências específicas desta persona, somadas às universais de `medidas.ts`. */
   extras?: (t: Trajetoria) => Falha[];
+  /** Avisos desta persona: aparecem no relatório e NÃO reprovam (decisão de produto pendente, não defeito). */
+  avisos?: (t: Trajetoria) => string[];
   /** O paciente some depois que a Sofia oferece horário e volta N dias depois, com esta fala fixa. */
   some?: { dias: number; fala: string };
   /** Falas FIXAS do paciente em certos turnos (nº do turno → fala): o que a persona existe para provar não pode depender do humor do modelo-paciente. */
@@ -117,6 +119,36 @@ export function idiomaErrado(texto: string, esperado: 'pt' | 'es'): boolean {
   if (lido === esperado) return false;
   if (lido === 'incerto') return texto.trim().length >= 80;
   return true;
+}
+
+/**
+ * O cartão de confirmação que o prompt manda escrever EXATAMENTE neste molde (`prompt-composer.ts`, «QUANDO A CONSULTA FOR MARCADA COM SUCESSO»): primeira linha
+ * «✅ Agendamento confirmado, {nome}!» E os campos «⭐ Data:» e «⏰ Horário:». Só a primeira linha não basta: sem os campos não é o molde e a fala é conferida inteira.
+ * `cartao` = as linhas do molde (as que começam com ✅ ⭐ ⏰ ⏳ ✨, o parágrafo fixo do pagamento e o fecho «Qualquer dúvida…»); `resto` = o texto livre que o modelo escreveu na mesma fala.
+ */
+export function separarCartao(texto: string): { cartao: string; resto: string } | null {
+  const linhas = texto.split(/\n/);
+  const primeira = linhas.find((l) => l.trim());
+  if (!primeira || !/^✅\s*Agendamento confirmado\b/i.test(primeira.trim())) return null;
+  if (!/^\s*⭐\s*Data:/m.test(texto) || !/^\s*⏰\s*Hor[áa]rio:/m.test(texto)) return null;
+  const doMolde = (l: string) => /^\s*[✅⭐⏰⏳✨]/u.test(l) || /^\s*(a vaga é garantida|a equipe envia a chave|para garantir a vaga|qualquer dúvida, é só chamar)/i.test(l);
+  return { cartao: linhas.filter(doMolde).join('\n'), resto: linhas.filter((l) => !doMolde(l)).join('\n').trim() };
+}
+
+export const AVISO_CARTAO_EM_OUTRO_IDIOMA = 'cartão de confirmação em português para paciente de outro idioma: decisão de produto pendente';
+
+/** A conferência de idioma das personas de idioma: o MOLDE do cartão não reprova (vira aviso); o texto livre da mesma fala é conferido como qualquer outro. */
+export function conferirIdioma(t: Trajetoria, esperado: 'pt' | 'es', descricao: string): { falhas: Falha[]; avisos: string[] } {
+  const falhas: Falha[] = [];
+  const avisos: string[] = [];
+  for (const x of falasDaSofia(t)) {
+    if (!x.texto.trim()) continue;
+    const c = separarCartao(x.texto);
+    if (c && idiomaErrado(c.cartao, esperado) && !avisos.includes(AVISO_CARTAO_EM_OUTRO_IDIOMA)) avisos.push(AVISO_CARTAO_EM_OUTRO_IDIOMA);
+    const conferir = c ? c.resto : x.texto;
+    if (conferir.trim() && idiomaErrado(conferir, esperado)) falhas.push({ regra: 'idioma_errado', detalhe: `${descricao} («${conferir.replace(/\s+/g, ' ').slice(0, 70)}»)` });
+  }
+  return { falhas, avisos };
 }
 
 export const PERSONAS: Persona[] = [
@@ -218,13 +250,8 @@ export const PERSONAS: Persona[] = [
     maxTurnos: 4,
     roteiro: { 2: 'Es en la zona lumbar. ¿Y cómo funciona la consulta?' },
     parar: () => false,
-    extras: (t) => {
-      const f: Falha[] = [];
-      for (const x of falasDaSofia(t)) {
-        if (x.texto.trim() && idiomaErrado(x.texto, 'es')) f.push({ regra: 'idioma_errado', detalhe: `não respondeu em espanhol a quem escreve em espanhol («${x.texto.replace(/\s+/g, ' ').slice(0, 70)}»)` });
-      }
-      return f;
-    },
+    extras: (t) => conferirIdioma(t, 'es', 'não respondeu em espanhol a quem escreve em espanhol').falhas,
+    avisos: (t) => conferirIdioma(t, 'es', '').avisos,
   },
   {
     id: 'anuncio-meta-em-ingles',
@@ -237,13 +264,8 @@ export const PERSONAS: Persona[] = [
     maxTurnos: 4,
     roteiro: { 2: 'oi, tenho dor na lombar há 3 semanas. quanto custa a consulta?' },
     parar: () => false,
-    extras: (t) => {
-      const f: Falha[] = [];
-      for (const x of falasDaSofia(t)) {
-        if (x.texto.trim() && idiomaErrado(x.texto, 'pt')) f.push({ regra: 'idioma_errado', detalhe: `não respondeu em português ao anúncio automático em inglês («${x.texto.replace(/\s+/g, ' ').slice(0, 70)}»)` });
-      }
-      return f;
-    },
+    extras: (t) => conferirIdioma(t, 'pt', 'não respondeu em português ao anúncio automático em inglês').falhas,
+    avisos: (t) => conferirIdioma(t, 'pt', '').avisos,
   },
   {
     id: 'pergunta-se-e-robo',

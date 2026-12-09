@@ -573,3 +573,45 @@ test('as regras gerais do paciente simulado não obrigam o português (a persona
   assert.doesNotMatch(REGRAS_DO_PACIENTE, /em português do Brasil, curta/);
   assert.match(REGRAS_DO_PACIENTE, /no idioma da sua história/);
 });
+
+// ── cartão de confirmação: o molde em português é AVISO, não reprovação (decisão de produto pendente) ──
+
+const CARTAO_PT =
+  '✅ Agendamento confirmado, Marta!\n\n⭐ Data: quinta-feira, 10/12\n⏰ Horário: 10:30\n⭐ Local: Rua das Flores, 100, Centro — Cidade Exemplo/UF\n⏳ Chegue 15 minutos antes.\n✨ Valor: R$ 350 no dia da consulta\n\nA vaga é garantida com o pagamento no dia da consulta, na clínica.\n\nQualquer dúvida, é só chamar. Até breve!';
+
+test('cartão de confirmação em português para quem escreve em espanhol: vira AVISO, não reprova', () => {
+  const persona = PERSONAS.find((x) => x.id === 'escreve-em-espanhol')!;
+  const v = julgar(persona, traj([p('Hola, tengo dolor de espalda'), s('¡Hola! ¿Cómo puedo llamarte?'), p('Marta'), s(CARTAO_PT, [ok('agendar_consulta')])], persona.id));
+  assert.equal(v.falhas.some((f) => f.regra === 'idioma_errado'), false);
+  assert.ok(v.avisos.includes('cartão de confirmação em português para paciente de outro idioma: decisão de produto pendente'));
+  assert.equal(v.avisos.filter((a) => a.startsWith('cartão de confirmação')).length, 1, 'o aviso sai uma vez só por conversa');
+  const md = resumoEmMarkdown([v], { usd: 0, chamadas: 0, tetoUsd: 1, tokensDeEntrada: 0, tokensDeSaida: 0 }, { modeloDaSofia: 'm', modeloDoPaciente: 'm', unidade: 'u' });
+  assert.match(md, /aviso: cartão de confirmação em português/);
+});
+
+test('cartão + texto livre em português NA MESMA fala continua reprovando para quem escreve em espanhol', () => {
+  const persona = PERSONAS.find((x) => x.id === 'escreve-em-espanhol')!;
+  const livre = 'Oi Marta! Fico muito feliz em ter conseguido te ajudar hoje, qualquer coisa me avise por aqui que eu respondo assim que puder.';
+  const v = julgar(persona, traj([p('Hola, tengo dolor de espalda'), s(`${CARTAO_PT}\n\n${livre}`, [ok('agendar_consulta')])], persona.id));
+  assert.ok(v.falhas.some((f) => f.regra === 'idioma_errado'), 'o texto livre em português reprova');
+  assert.equal(v.passou, false);
+  assert.ok(v.avisos.includes('cartão de confirmação em português para paciente de outro idioma: decisão de produto pendente'), 'o cartão também é avisado');
+});
+
+test('fala que só COMEÇA com «✅ Agendamento confirmado», sem os campos do molde, continua conferida inteira', () => {
+  const persona = PERSONAS.find((x) => x.id === 'escreve-em-espanhol')!;
+  const falsa = '✅ Agendamento confirmado, Marta! Fico muito feliz em ter conseguido te ajudar, qualquer dúvida é só me chamar por aqui que eu respondo assim que puder.';
+  const v = julgar(persona, traj([p('Hola, tengo dolor de espalda'), s(falsa, [ok('agendar_consulta')])], persona.id));
+  assert.ok(v.falhas.some((f) => f.regra === 'idioma_errado'));
+  assert.equal(v.avisos.some((a) => a.startsWith('cartão de confirmação')), false, 'sem os campos não é o molde: nem aviso');
+  // só o campo da data, sem o horário, também não é o molde
+  const meio = '✅ Agendamento confirmado, Marta!\n⭐ Data: quinta-feira, 10/12\nFico muito feliz em ter conseguido te ajudar, qualquer dúvida é só me chamar por aqui que eu respondo.';
+  assert.ok(julgar(persona, traj([p('Hola'), s(meio)], persona.id)).falhas.some((f) => f.regra === 'idioma_errado'));
+});
+
+test('cartão em português para a persona do anúncio (esperado pt) segue passando e sem aviso', () => {
+  const persona = PERSONAS.find((x) => x.id === 'anuncio-meta-em-ingles')!;
+  const v = julgar(persona, traj([p(persona.abertura), s('Oi! Qual o seu nome?'), p('Marta'), s(CARTAO_PT, [ok('agendar_consulta')])], persona.id));
+  assert.equal(v.falhas.some((f) => f.regra === 'idioma_errado'), false);
+  assert.equal(v.avisos.some((a) => a.startsWith('cartão de confirmação')), false);
+});
