@@ -1,0 +1,21 @@
+rules:
+  - id: agente-segredo-comparado-com-igualdade
+    languages: [typescript]
+    severity: WARNING
+    paths:
+      exclude:
+        - "*.test.ts"
+    patterns:
+      - pattern-either:
+          - pattern: $A === process.env.$NAME
+          - pattern: $A !== process.env.$NAME
+          - pattern: $A === env.$NAME
+          - pattern: $A !== env.$NAME
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: '(?i).*(KEY|TOKEN|SECRET|SENHA|PASSWORD|CHAVE).*'
+    message: >-
+      Chave, token ou segredo comparado com `===`/`!==`: a comparação para no primeiro caractere diferente e o tempo de resposta vaza o segredo
+      aos poucos. Use `crypto.timingSafeEqual` sobre buffers do mesmo tamanho (há exemplos em controllers/cerebro.controller.ts e alta.controller.ts).
+    metadata:
+      fato-da-casa: "a auditoria de 08/12 achou webhooks e rotas internas com a chave comparada à mão; sla-report.controller.ts compara INTERNAL_API_KEY com !=="
