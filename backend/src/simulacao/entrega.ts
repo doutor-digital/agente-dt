@@ -16,7 +16,8 @@ import { audioProtegido, podeVirarAudioProtegido } from '../lib/audio-protegido-
 import { estadoDoAudioProtegido } from '../lib/audio-protegido.js';
 import { temPalavra } from '../services/kommo.service.js';
 import { podeVirarAudio } from '../services/kommo-chat.service.js';
-import { detectarVazamento, explicarVazamento } from '../services/vazamento.js';
+import { explicarVazamento } from '../services/vazamento.js';
+import { verificarSaida } from '../lib/verificar-saida.js';
 
 export interface EntregaSimulada {
   /** O texto exatamente como o paciente o leria (já reescrito pelo grafo, sem a linha de botões). Vazio quando nada seria enviado. */
@@ -49,7 +50,7 @@ export function entregaDaResposta(decisao: string | null | undefined, unit: Pick
   if (texto.length > 0 && !temPalavra(texto)) {
     naoSairia = { motivo: 'so-emoji-ou-pontuacao', detalhe: 'a resposta só tem emoji ou pontuação: seria descartada' };
   } else {
-    const vazamento = texto ? detectarVazamento(texto) : null;
+    const vazamento = texto ? verificarSaida(texto).vazamento : null;
     if (vazamento) naoSairia = { motivo: 'bastidor-na-resposta', detalhe: explicarVazamento(vazamento) };
   }
 

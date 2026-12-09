@@ -2113,6 +2113,34 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/agent/frase-repetida.ts',
     foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
   },
+  {
+    id: 'webhook-exige-segredo',
+    chave: 'WEBHOOK_EXIGE_SEGREDO_SLUGS',
+    nome: 'Entradas de fora exigem prova (webhook do Kommo, Salesbot e widget)',
+    oQueFaz:
+      'Exige prova de origem nas entradas de fora: webhook do Kommo, Salesbot e widget. «Só no papel» anota no log «RECUSARIA» com o motivo (sem segredo na URL, conta do Kommo diferente, JWT do widget ausente ou inválido, entrada manual sem chave de serviço, acima do limite de taxa) e deixa passar. «Ligado» responde 401 (ou 429) e a IA nem roda.',
+    pegadinha:
+      'NASCE DESLIGADA: desligada tudo segue como sempre e o log só registra (uma linha por minuto) o que chegou sem prova. Para o webhook do Kommo/Salesbot a prova é um segredo na própria URL (`?k=`, o Kommo não aceita cabeçalho), então ANTES de ligar é preciso recadastrar a URL no Kommo daquela conta; ligar sem isso faz o Kommo receber 401 e DESLIGAR o webhook sozinho (mais de 100 falhas em 2 h) — por isso exige o «só no papel» conferido antes. Unidades sem `kommo_subdomain` não têm como provar a conta. Precisa de WEBHOOK_SEGREDO_MESTRE no .env (sem ele, «ligado» recusa tudo). A Meta tem chave própria. LIGUE POR CONTA KOMMO (todas as slugs do mesmo kommo_subdomain juntas): se QUALQUER unidade da conta está ligada, as irmãs também exigem prova, porque a etapa do cartão pode trocar a unidade depois do portão. Para entrar em «só no papel» use ESTA tela: pôr a slug na variável WEBHOOK_EXIGE_SEGREDO_SLUGS do .env LIGA de verdade (e `*` liga até quem não tem conta Kommo cadastrada). Roteiro interno de virada, fora do repositório.',
+    risco: 'comportamento',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/webhook-entrada.ts',
+  },
+  {
+    id: 'webhook-meta-exige-assinatura',
+    chave: 'WEBHOOK_META_EXIGE_ASSINATURA_SLUGS',
+    nome: 'Webhook da Meta exige assinatura (app secret da unidade)',
+    oQueFaz:
+      'Exige a assinatura da Meta (X-Hub-Signature-256) nas rotas /meta, /instagram e /facebook: precisa do app secret da unidade e do corpo cru. «Só no papel» anota «RECUSARIA» (meta_sem_app_secret / meta_sem_corpo_cru / meta_assinatura_invalida) e deixa passar. «Ligado» responde 401 e a IA nem roda. Também aplica o limite de taxa.',
+    pegadinha:
+      'NASCE DESLIGADA. Ligar numa unidade SEM app secret gravado faz a Meta receber 401 em tudo (e a Meta pode desinscrever o webhook): confira o app secret antes (unidade sem app secret gravado é recusada). Separada da chave do Kommo de propósito: a unidade pode usar um canal e não o outro. Roteiro interno de virada, fora do repositório.',
+    risco: 'comportamento',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/webhook-entrada.ts',
+  },
 ] as const;
 
 const PORCHAVE = new Map(AUTOMACOES.map((a) => [a.chave, a]));

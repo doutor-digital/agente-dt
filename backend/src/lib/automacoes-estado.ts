@@ -72,6 +72,22 @@ export async function recarregarAutomacoes(): Promise<void> {
   return carregando;
 }
 
+/** O banco já respondeu ao menos uma vez neste processo? (para os portões de segurança saberem se «sem linha» quer dizer «ninguém ligou» ou «ainda não li») */
+export function bancoJaRespondeu(): boolean {
+  return leuOBanco;
+}
+
+/** Alguma unidade tem esta automação gravada na tela em «seco» ou «ligado»? (síncrono, sobre o mapa carregado) */
+export function algumaUnidadeForaDeDesligado(id: string): boolean {
+  for (const [chave, estado] of mapa) if (estado !== 'desligado' && chave.endsWith(`\u0000${id}`)) return true;
+  return false;
+}
+
+/** Espera a primeira leitura do banco (uma tentativa; nunca lança). Depois dela, `bancoJaRespondeu()` só é falso se o banco estiver fora do ar. */
+export async function garantirLeituraDoBanco(): Promise<void> {
+  if (!leuOBanco) await recarregarAutomacoes();
+}
+
 /** Faz a próxima leitura ir ao banco. Chamado logo depois de gravar pela tela. */
 export function invalidarAutomacoes(): void {
   carregadoEm = 0;

@@ -42,7 +42,7 @@ import { ehMensagemDeEspera } from './crm-demora/marca.js';
 import { atendimentoLigado, comecarAtendimento, conferirAtendimento, encerrarAtendimento, eventoDeAtendimento, portaDoAtendimento } from './chatwoot-sofia-atendendo.js';
 import { rodarTesteDaSofia } from '../controllers/playground.controller.js';
 import { cartaoNoKommoDaUnidade } from './chatwoot-cartao-kommo.js';
-import { confereCartaoNoKommo, kommoCortado, tratamentoNaFranquia } from './kommo-cortado.js';
+import { confereCartaoNoKommo, kommoCortado, kommoNaoAtendeCaixa, tratamentoNaFranquia } from './kommo-cortado.js';
 import { consultarFranquia } from './paciente-em-tratamento.js';
 import { agendarIndice } from './franquia-indice-telefones.js';
 import { foraDoHorarioDaIa } from './chatwoot-horario-da-ia.js';
@@ -257,8 +257,10 @@ export interface PortasDaIa {
   /**
    * Só na unidade que saiu da Kommo (kommo-cortado.ts): o paciente está EM TRATAMENTO na franquia? Devolve o motivo (a Sofia cala) ou null.
    * Nunca lança (franquia fora do ar = null, a Sofia segue). Opcional: os testes que não tratam disso não precisam.
+   * `estrito`: força a regra da unidade cortada (avaliação recente e franquia que não conferiu também calam) — a CAIXA que o Kommo não atende
+   * (`kommoNaoAtendeCaixa`) pede assim, porque lá o cartão não segura ninguém. Ausente: vale o da unidade (`kommoCortado`).
    */
-  tratamentoNaFranquia?(unit: Unit, telefone: string): Promise<string | null>;
+  tratamentoNaFranquia?(unit: Unit, telefone: string, estrito?: boolean): Promise<string | null>;
   sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string; contexto?: string | null }): Promise<ResultadoDaSofia | null>;
   /**
    * O bloco «o que o sistema já sabe deste paciente» (cadastro antigo + outras conversas do MESMO contato/telefone), ou null. Só LÊ; nunca lança. Com a chave
@@ -321,8 +323,18 @@ export async function cartaoNoKommoDaIa(
 }
 
 /**
- * Pergunta à franquia se o telefone é de paciente EM TRATAMENTO (motivo = a Sofia cala; null = segue). Unidade que saiu da Kommo: regra estrita
- * (inclui avaliação recente e franquia que não conferiu). Unidade que ainda tem Kommo: só tratamento ativo ou sessão futura (`tratamentoNaFranquia`, `estrito`).
+ * O portão do cartão para a CAIXA onde a mensagem chegou (`kommoNaoAtendeCaixa`, nasce desligado): `consultaCartao` = vale a trava do cartão ativo no
+ * Kommo (decisão 31); `estrito` = o que se pede à franquia (`true` = regra estrita da unidade cortada; `undefined` = o da unidade). Os DOIS pontos que
+ * leem o cartão (o selo «Sofia atendendo» e a rodada) usam esta função, para nunca discordarem.
+ */
+function portaoDoCartao(unit: Pick<Unit, 'slug'>, caixa: number): { consultaCartao: boolean; estrito: true | undefined } {
+  const semKommo = kommoNaoAtendeCaixa(unit.slug, caixa);
+  return { consultaCartao: !semKommo, estrito: semKommo ? true : undefined };
+}
+
+/**
+ * Pergunta à franquia se o telefone é de paciente EM TRATAMENTO (motivo = a Sofia cala; null = segue). Regra estrita (`estrito`: unidade que saiu da Kommo,
+ * ou caixa que o Kommo não atende — `kommoNaoAtendeCaixa`) inclui avaliação recente e franquia que não conferiu. Unidade que ainda tem Kommo: só tratamento ativo ou sessão futura (`tratamentoNaFranquia`, `estrito`).
  * Pede antes a carga do índice de telefones (idempotente, 1 por dia): na unidade cortada este é o único caminho que pede — os outros
  * que pedem (paciente-em-tratamento-porta, perdido-reabre, cutucada) são do Kommo, que não recebe mais a unidade. Nunca lança.
  * `deps` só o teste troca.
@@ -331,6 +343,7 @@ export async function perguntarTratamentoNaFranquia(
   unit: Unit,
   telefone: string,
   deps: { agendar?: (u: Unit) => void; consultar?: typeof consultarFranquia } = {},
+  estrito: boolean = kommoCortado(unit.slug),
 ): Promise<string | null> {
   try {
     (deps.agendar ?? agendarIndice)(unit);
@@ -338,11 +351,10 @@ export async function perguntarTratamentoNaFranquia(
     logger.warn({ err: String(err), unit: unit.slug }, `${ID_IA}: não consegui pedir a carga do índice de telefones da franquia`);
   }
   const sinal = await (deps.consultar ?? consultarFranquia)(unit, telefone);
-  const cortada = kommoCortado(unit.slug);
-  const motivo = tratamentoNaFranquia(sinal, cortada);
-  // só a unidade cortada avisa em warn (lá a franquia é a única barreira); onde o Kommo ainda segura, «sem franquia/índice não carregado» é rotina
+  const motivo = tratamentoNaFranquia(sinal, estrito);
+  // só a regra estrita avisa em warn (lá a franquia é a única barreira); onde o Kommo ainda segura, «sem franquia/índice não carregado» é rotina
   if (!motivo && sinal.tipo === 'indisponivel') {
-    (cortada ? logger.warn : logger.info).call(logger, { unit: unit.slug, motivo: sinal.motivo }, `${ID_IA}: ${cortada ? 'unidade sem Kommo — ' : ''}a franquia não respondeu sobre o telefone (${sinal.motivo}); a Sofia segue`);
+    (estrito ? logger.warn : logger.info).call(logger, { unit: unit.slug, motivo: sinal.motivo }, `${ID_IA}: ${estrito ? 'sem Kommo aqui (unidade cortada ou caixa listada) — ' : ''}a franquia não respondeu sobre o telefone (${sinal.motivo}); a Sofia segue`);
   }
   return motivo;
 }
@@ -507,7 +519,7 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
     },
     conversa: (id) => chat.conversa(id),
     cartaoNoKommo: (unit, telefone) => cartaoNoKommoDaIa(unit, telefone),
-    tratamentoNaFranquia: (unit, telefone) => perguntarTratamentoNaFranquia(unit, telefone),
+    tratamentoNaFranquia: (unit, telefone, estrito) => perguntarTratamentoNaFranquia(unit, telefone, {}, estrito),
     sofia: (unit, falas, pedido) => rodarSofiaDoChatwoot({ unit, falas, ...pedido, chat }, { rodarTeste: rodarTesteDaSofia }),
     agendar: (fn, ms) => setTimeout(fn, ms),
     cancelar: (t) => clearTimeout(t as NodeJS.Timeout),
@@ -565,9 +577,12 @@ async function vaiAtender(m: MensagemDoPaciente, lida: ConversaLida, p: PortasDa
     if (!unit) return false;
     if (emPausa(unit)) return false; // unidade pausada: não ganha o selo «Sofia atendendo»
     if (foraDoHorarioDaIa(unit, p.agora?.())) return false; // fora do horário da IA (expediente, feriado): a equipe atende, sem selo
-    if ((await p.cartaoNoKommo(unit, lida.telefone)) !== null) return false;
+    // caixa que o Kommo não atende: o MESMO critério da rodada (sem cartão, franquia estrita) — senão o selo e a rodada discordariam
+    const portao = portaoDoCartao(unit, m.caixa);
+    if (!portao.consultaCartao && !p.tratamentoNaFranquia) return false; // sem cartão e sem franquia não há barreira nenhuma: sem selo
+    if (portao.consultaCartao && (await p.cartaoNoKommo(unit, lida.telefone)) !== null) return false;
     // paciente em tratamento na franquia também não ganha o selo (a rodada vai calar)
-    if (p.tratamentoNaFranquia && (await p.tratamentoNaFranquia(unit, lida.telefone))) return false;
+    if (p.tratamentoNaFranquia && (await p.tratamentoNaFranquia(unit, lida.telefone, portao.estrito))) return false;
     return true;
   };
   // a PROMESSA fica guardada: mensagens que chegam enquanto a primeira ainda consulta o Kommo esperam a mesma resposta
@@ -689,8 +704,9 @@ export async function rodarSofia(m: MensagemDoPaciente, p: PortasDaIa, mem: Memo
     return desfecho;
   } finally {
     mem.emAndamento.delete(m.conversa);
-    // robô ligado: a Sofia não respondeu o paciente nesta rodada → a equipe precisa ver a conversa em «Abertas»
-    if (p.abrirParaEquipe && desfecho !== 'enviada' && desfecho !== 'ocupada') {
+    // robô ligado: a Sofia não respondeu o paciente nesta rodada → a equipe precisa ver a conversa em «Abertas». Vale também quando ela respondeu
+    // PASSANDO a conversa (o recado da passagem saiu, desfecho «enviada»): quem atende dali em diante é a equipe, e a conversa não pode ficar em «Pendentes».
+    if (p.abrirParaEquipe && desfecho !== 'ocupada' && (desfecho !== 'enviada' || info.passouParaEquipe)) {
       await p.abrirParaEquipe(m.conversa).catch((err: unknown) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui abrir a conversa para a equipe`));
     }
     // a Sofia não vai mais responder nesta conversa (por ora): a etiqueta `sofia-atendendo` sai. Desfecho que ela vai tentar de novo
@@ -742,6 +758,8 @@ export const DESFECHOS_QUE_ENCERRAM: ReadonlySet<Desfecho> = new Set<Desfecho>([
 /** O que a rodada conta para o Registro além do desfecho (ex.: por que ficou calada). */
 interface InfoDaRodada {
   motivo?: string;
+  /** a Sofia passou a conversa para a equipe nesta rodada (o recado da passagem pode ter saído: desfecho «enviada») */
+  passouParaEquipe?: boolean;
 }
 /** Desfechos que viram linha «não respondeu» no Registro (enviada já está em sofia_mensagem; ocupada é só uma nova tentativa). */
 export const DESFECHOS_DO_REGISTRO: ReadonlySet<Desfecho> = new Set<Desfecho>([
@@ -822,9 +840,17 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   }
 
   // cartão ATIVO no Kommo da unidade: quem atende é o Kommo (decisão 31). Se não deu para conferir, não responde (melhor calar que duplicar).
+  // EXCEÇÃO por caixa (`CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS`, nasce desligada): numa caixa que o Kommo não atende, o cartão aberto de lá não é «outra Sofia falando»
+  // (a nota seria falsa e o lead de anúncio ficaria sem resposta); não consulta o cartão e a franquia vale no modo ESTRITO, como na unidade cortada.
+  const portao = portaoDoCartao(unit, m.caixa);
+  if (!portao.consultaCartao && !p.tratamentoNaFranquia) {
+    // as portas reais sempre trazem a franquia; sem ela a caixa listada ficaria SEM barreira (nem cartão nem franquia): melhor calar
+    logger.warn({ conversa: m.conversa, unit: m.slug, caixa: m.caixa }, `${ID_IA}: caixa sem Kommo mas sem porta da franquia — a Sofia não responde`);
+    return 'calada';
+  }
   let cartao: { leadId: number } | null;
   try {
-    cartao = await p.cartaoNoKommo(unit, lida.telefone);
+    cartao = portao.consultaCartao ? await p.cartaoNoKommo(unit, lida.telefone) : null;
   } catch (err) {
     logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui conferir o Kommo — a Sofia não responde`);
     return 'kommo-indisponivel';
@@ -847,7 +873,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   // sobra o paciente cujo cartão está fechado em «Perdido» ou nunca existiu — aí só o sinal forte (tratamento ativo ou sessão futura) cala.
   // Incidente de 30/11 (conversa 104, Parauapebas): paciente com sessão marcada para o dia seguinte, cartão em Perdido, a Sofia atendeu como lead.
   if (p.tratamentoNaFranquia) {
-    const tratamento = await p.tratamentoNaFranquia(unit, lida.telefone);
+    const tratamento = await p.tratamentoNaFranquia(unit, lida.telefone, portao.estrito);
     if (tratamento) {
       info.motivo = tratamento;
       const aviso = `${m.conversa}|tratamento`;
@@ -931,6 +957,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     await evento('ofereceu');
   }
   if (r.passouParaEquipe) {
+    info.passouParaEquipe = true;
     if (!r.motivoDaPassagem) logger.info({ conversa: m.conversa }, `${ID_IA}: passou para a equipe sem categoria de motivo (a tela mostra «sem motivo registrado»)`);
     await evento('equipe', { detalhe: r.motivoDaPassagem ?? null });
     // a Sofia passou a conversa: a etiqueta sai (o webhook da etiqueta `esperando-humano` também conferiria, isto é só mais cedo)
@@ -953,7 +980,11 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   }
   // a equipe pode ter assumido a conversa (etiqueta, etapa, marca de interno) enquanto ela pensava, sem escrever nada
   const agoraLida = await p.conversa(m.conversa).catch(() => null);
-  const calou = agoraLida ? motivoDeNaoResponder(agoraLida) : null;
+  // RECADO DA PASSAGEM: quando foi a própria Sofia que passou a conversa nesta rodada (`pausar_ia`), a marca «esperando humano» é DELA, não da equipe
+  // assumindo. A resposta do turno é o recado da passagem («vou chamar a equipe») e TEM de sair: sem ela o paciente fica no silêncio. Medido em
+  // 09/12/2026 no CRM: 7 passagens em 14 dias, nenhum recado entregue. Qualquer OUTRO motivo (interno, pausa posta por gente, tratamento) segue calando,
+  // e a conversa em que alguém escreveu no meio do caminho já foi descartada acima.
+  const calou = agoraLida ? motivoDeNaoResponder(agoraLida, { semAPassagem: r.passouParaEquipe }) : null;
   if (calou) {
     info.motivo = calou;
     logger.info({ conversa: m.conversa, motivo: calou, gravou }, `${ID_IA}: a conversa passou para a equipe enquanto a Sofia pensava — resposta descartada`);
@@ -1015,11 +1046,15 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   }
   if (!r.resposta || r.semResposta) {
     if (gravou) await p.nota(m.conversa, alerta('o modelo não escreveu a resposta')).catch(() => undefined);
+    // contável no log: a passagem que ficou sem recado porque o modelo não escreveu nada (a equipe já foi avisada pela nota da passagem)
+    if (r.passouParaEquipe) logger.warn({ conversa: m.conversa, motivo: r.motivoDaPassagem ?? null }, `${ID_IA}: passou para a equipe SEM recado ao paciente (o modelo não escreveu a resposta)`);
     return 'sem-texto';
   }
   try {
     const enviada = await p.publica(m.conversa, r.resposta);
     if (enviada?.usuario) mem.usuariosDaIntegracao.add(enviada.usuario);
+    // contável no log: de cada passagem para a equipe, em quantas o paciente recebeu o recado
+    if (r.passouParaEquipe) logger.info({ conversa: m.conversa, motivo: r.motivoDaPassagem ?? null }, `${ID_IA}: recado da passagem entregue ao paciente`);
     // a resposta ganha 👍/👎 no balão do Chatwoot (tela Agente); falhar aqui não atrapalha o paciente
     if (enviada?.mensagem && p.registrarResposta)
       await p
