@@ -271,28 +271,41 @@ export function textoNaoFechou(d: DadosDoNaoFechou): string {
  * Onde o aviso está:
  *  - `enviando`: alguém ganhou o direito de mandar e está mandando;
  *  - `pendente`: precisa sair e ainda não saiu (guardado da madrugada, ou a Evolution recusou) — o vigia reenvia;
- *  - `enviado` / `incerto`: saiu / pode ter saído (nunca repete).
+ *  - `enviado` / `incerto`: saiu / pode ter saído (nunca repete);
+ *  - `desistido`: NÃO saiu e não vai mais sair (velho demais, tentativas esgotadas, a equipe já respondeu, outro aviso cobriu). Conta como «não avisou»:
+ *    `houveRecente` o ignora, então quem depende de «alguém já tocou o grupo?» não é calado por ele. O porquê vai em `payload.motivo`.
  */
-export type EstadoDaMarca = 'enviando' | 'pendente' | 'enviado' | 'incerto';
+export type EstadoDaMarca = 'enviando' | 'pendente' | 'enviado' | 'incerto' | 'desistido';
 
 export interface MarcaPendente {
   id: string;
   unitId: string;
   leadId: string;
   payload: Record<string, unknown>;
+  /** Quando a marca nasceu (só quem decide por idade precisa dele). */
+  criadoEm?: Date;
 }
 
 export interface Marcador {
   /** 'novo' = esta chamada ganhou o direito de avisar; 'repetido' = já avisaram; 'erro' = o banco falhou (quem chama decide). */
   reivindicar(
     id: string,
-    a: { unitId: string; leadId: string; titulo: string; payload: Record<string, unknown>; estado: 'enviando' | 'pendente' },
+    a: {
+      unitId: string;
+      leadId: string;
+      titulo: string;
+      payload: Record<string, unknown>;
+      estado: 'enviando' | 'pendente';
+      /** A automação DONA da marca (`input.origem` do rastro). Padrão: o aviso à recepção. Quem grava marca de outra automação diz quem é — senão a contagem por origem mistura as duas. */
+      origem?: string;
+    },
   ): Promise<'novo' | 'repetido' | 'erro'>;
-  /** Uma marca `pendente` passa a `enviando` — só UM chamador ganha (true). */
+  /** Uma marca `pendente` passa a `enviando` — só UM chamador ganha (true). Cada vez que ganha, soma 1 em `payload.tentativas`. */
   pegar(id: string): Promise<boolean>;
-  /** Houve aviso (que saiu ou está saindo, não os pendentes) com este prefixo de id para o lead dentro da janela? */
+  /** Houve aviso (que saiu ou está saindo, não os pendentes nem os desistidos) com este prefixo de id para o lead dentro da janela? */
   houveRecente(unitId: string, leadId: string, prefixoDoId: string, janelaMs: number): Promise<boolean>;
-  concluir(id: string, estado: 'enviado' | 'incerto' | 'pendente'): Promise<void>;
+  /** Anota o desfecho. `motivo` (opcional, vai para `payload.motivo`) diz por que uma marca terminou `desistido`. */
+  concluir(id: string, estado: 'enviado' | 'incerto' | 'pendente' | 'desistido', motivo?: string): Promise<void>;
   /** Marcas `pendente` com este prefixo de id, nascidas há menos de `idadeMaxMs`. */
   pendentes(prefixoDoId: string, idadeMaxMs: number): Promise<MarcaPendente[]>;
 }
@@ -314,7 +327,7 @@ export const marcadorNoBanco: Marcador = {
           unitId: a.unitId,
           leadId: a.leadId,
           threadId: id,
-          input: { origem: ID_DA_AUTOMACAO },
+          input: { origem: a.origem ?? ID_DA_AUTOMACAO },
           channel: 'manual',
           status: 'SUCCESS',
           steps: { create: { sequence: 0, kind: 'KOMMO_ACTION', title: a.titulo, payload: { ...a.payload, estado: a.estado } as object } },
@@ -338,7 +351,8 @@ export const marcadorNoBanco: Marcador = {
   },
   async pegar(id) {
     const n = await prisma.$executeRaw`
-      UPDATE execution_steps SET payload = jsonb_set(payload, '{estado}', '"enviando"')
+      UPDATE execution_steps
+         SET payload = jsonb_set(jsonb_set(payload, '{estado}', '"enviando"'), '{tentativas}', to_jsonb(COALESCE((payload->>'tentativas')::int, 0) + 1))
        WHERE trace_id = ${id} AND payload->>'estado' = 'pendente'`;
     return n > 0;
   },
@@ -349,18 +363,19 @@ export const marcadorNoBanco: Marcador = {
         JOIN execution_traces t ON t.id = s.trace_id
        WHERE t.unit_id = ${unitId} AND t.lead_id = ${leadId}
          AND starts_with(t.id, ${prefixoDoId})
-         AND s.payload->>'estado' <> 'pendente'
+         AND s.payload->>'estado' NOT IN ('pendente', 'desistido')
          AND t.created_at > ${agoraUtcSql} - (${String(Math.round(janelaMs / 1000))} || ' seconds')::interval`;
     return Number(linhas[0]?.n ?? 0) > 0;
   },
-  async concluir(id, estado) {
-    await prisma
-      .$executeRaw`UPDATE execution_steps SET payload = jsonb_set(payload, '{estado}', to_jsonb(${estado}::text)) WHERE trace_id = ${id}`
-      .catch((err: unknown) => logger.warn({ err: String(err), id, estado }, 'aviso-clinica-agendamento: não consegui anotar o desfecho na marca'));
+  async concluir(id, estado, motivo) {
+    await (motivo
+      ? prisma.$executeRaw`UPDATE execution_steps SET payload = jsonb_set(jsonb_set(payload, '{estado}', to_jsonb(${estado}::text)), '{motivo}', to_jsonb(${motivo}::text)) WHERE trace_id = ${id}`
+      : prisma.$executeRaw`UPDATE execution_steps SET payload = jsonb_set(payload, '{estado}', to_jsonb(${estado}::text)) WHERE trace_id = ${id}`
+    ).catch((err: unknown) => logger.warn({ err: String(err), id, estado }, 'aviso-clinica-agendamento: não consegui anotar o desfecho na marca'));
   },
   async pendentes(prefixoDoId, idadeMaxMs) {
-    const linhas = await prisma.$queryRaw<Array<{ id: string; unitId: string; leadId: string; payload: Record<string, unknown> | null }>>`
-      SELECT t.id AS "id", t.unit_id AS "unitId", t.lead_id AS "leadId", s.payload AS "payload"
+    const linhas = await prisma.$queryRaw<Array<{ id: string; unitId: string; leadId: string; payload: Record<string, unknown> | null; criadoEm: Date }>>`
+      SELECT t.id AS "id", t.unit_id AS "unitId", t.lead_id AS "leadId", s.payload AS "payload", t.created_at AS "criadoEm"
         FROM execution_steps s
         JOIN execution_traces t ON t.id = s.trace_id
        WHERE starts_with(t.id, ${prefixoDoId})
@@ -368,7 +383,7 @@ export const marcadorNoBanco: Marcador = {
          AND t.created_at > ${agoraUtcSql} - (${String(Math.round(idadeMaxMs / 1000))} || ' seconds')::interval
        ORDER BY t.created_at
        LIMIT 50`;
-    return linhas.filter((l) => l.unitId).map((l) => ({ id: l.id, unitId: l.unitId, leadId: l.leadId, payload: l.payload ?? {} }));
+    return linhas.filter((l) => l.unitId).map((l) => ({ id: l.id, unitId: l.unitId, leadId: l.leadId, payload: l.payload ?? {}, criadoEm: l.criadoEm }));
   },
 };
 

@@ -1,0 +1,221 @@
+/**
+ * REENVIO DO ALERTA «paciente aguardando a equipe» que a Evolution recusou (chave `erro-passa-a-equipe-avisa-grupo`, erro-passa-a-equipe-aviso.ts).
+ *
+ * O BURACO: o alerta nasce quando a IA não respondeu e a passagem foi calada. Se a Evolution recusa o envio (instância desconectada, grupo errado), a marca
+ * fica `pendente` — mas a IA já está PAUSADA no cartão, então não há «próxima queda» para tentar de novo. Sem esta varredura o paciente fica sem resposta E o
+ * grupo sem aviso, até alguém abrir o cartão por conta própria. Mesmo desenho do «marcou» (`reenviarMarcouPendentes`): o vigia de 15 min varre as marcas
+ * `pendente` com o prefixo `aviso-falha-grupo:` e manda de novo.
+ *
+ * QUANDO REENVIA (todas as condições; qualquer uma falhando, não manda):
+ *  - a chave está LIGADA para a unidade (seco/desligado: a marca fica e envelhece), a unidade está ativa e tem destino e instância;
+ *  - a marca tem menos de `IDADE_MAXIMA_DO_REENVIO_MS` (alerta velho não ajuda: o texto diz «passou às HH:MM» e a equipe já teve tempo de ver o cartão);
+ *  - ainda restam tentativas (`MAX_REENVIOS`, contadas em `payload.tentativas` por `pegar`): destino que nunca aceita não é martelado para sempre;
+ *  - NENHUM outro alerta deste cartão saiu na janela (`houveRecente`, lido ANTES de pegar a marca: depois de pega ela mesma contaria): dedupe;
+ *  - o cartão AINDA está sem resposta: a conversa oficial do Kommo (a mesma que o alerta de 15 min usa) mostra fala do paciente sem NENHUMA saída depois dela
+ *    (equipe, Sofia ou robô encerram a espera) e que não é só um «ok/obrigado». Se a conversa não pôde ser lida, não manda agora e tenta na próxima varredura
+ *    (não se afirma «sem resposta» no escuro; a idade máxima encerra a fila).
+ *
+ * O QUE SOBRA NÃO SAI E TERMINA `desistido` (nunca fica `pendente` para sempre), com o motivo em `payload.motivo`: `velho`, `tentativas`, `equipe_respondeu`,
+ * `outro_aviso`, `sem_texto` (marca de antes do reenvio, que não guardava o texto), `sem_cartao`.
+ *
+ * UMA VEZ SÓ: quem ganha o `pegar` (UPDATE condicional pendente→enviando) manda; dois processos ou duas varreduras nunca mandam a mesma marca. Recusou de novo:
+ * volta a `pendente` e a unidade para nesta varredura (Evolution fora do ar não leva uma rajada). Sem resposta (`incerto`): pode ter saído, não repete.
+ * Nunca lança. O texto reenviado é EXATAMENTE o que foi montado na queda (o aprovado, `MODELO_DO_ALERTA`), com a hora da passagem de verdade.
+ */
+import type { Unit } from '@prisma/client';
+import { prisma } from './prisma.js';
+import { logger } from './logger.js';
+import { enviarPelaEvolutionComResultado, type ResultadoDoEnvio } from './alerta-whatsapp.js';
+import {
+  configDaEvolution,
+  destinoDoAvisoClinica,
+  marcadorNoBanco,
+  type MarcaPendente,
+  type Marcador,
+} from './aviso-clinica-agendamento.js';
+import {
+  JANELA_DO_ALERTA_MS,
+  PREFIXO_DA_MARCA_DA_FALHA,
+  estadoDoAvisoDaFalha,
+  prefixoDaMarcaDoAviso,
+} from './erro-passa-a-equipe-aviso.js';
+import { MENSAGENS_LIDAS, esperaDoPaciente, soAgradecimento } from './sem-resposta-worker.js';
+import { createKommoClient } from '../services/kommo.service.js';
+import { mensagensOficiais, type MensagemOficial } from '../services/kommo-talks.service.js';
+import type { Estado } from './automacoes-estado.js';
+
+/**
+ * Passada esta idade o alerta não é mais reenviado. É a janela do alerta (2 h): dali em diante uma queda nova do mesmo cartão já teria direito a alerta novo,
+ * e «a Sofia passou esta conversa às HH:MM» deixou de ser notícia. Uma Evolution fora por mais que isso perde o alerta (registrado como `velho`).
+ */
+export const IDADE_MAXIMA_DO_REENVIO_MS = JANELA_DO_ALERTA_MS;
+/** Quantas vezes a varredura tenta de novo uma marca (cada uma custa uma chamada à Evolution). No ritmo de 15 min são ~1h30. */
+export const MAX_REENVIOS = 6;
+/** No máximo isto de envios por varredura (cada um pode levar 15 s e a varredura do vigia espera por esta função). */
+const MAX_ENVIOS_POR_VARREDURA = 10;
+/** Quanto do passado a consulta enxerga: além da idade máxima, para poder ENCERRAR (desistido) o que envelheceu em vez de deixá-lo `pendente` para sempre. */
+const OLHAR_PARA_TRAS_MS = 24 * 60 * 60_000;
+
+type UnidadeDoReenvio = Pick<Unit, 'id' | 'slug' | 'kommoSubdomain'> & { isActive?: boolean };
+
+export interface DepsDoReenvioDaFalha {
+  env?: Partial<NodeJS.ProcessEnv>;
+  marcador?: Marcador;
+  enviar?: (a: { url: string; header: string; valor: string; numero: string; texto: string }) => Promise<ResultadoDoEnvio>;
+  agora?: () => Date;
+  /** Estado da chave na unidade (teste). */
+  estado?: (slug: string) => Estado;
+  unidade?: (unitId: string) => Promise<UnidadeDoReenvio | null>;
+  /** A conversa oficial do Kommo do cartão. null (ou lançar) = não consegui ler. */
+  oficiais?: (unit: UnidadeDoReenvio, leadId: number) => Promise<MensagemOficial[] | null>;
+}
+
+export interface ResumoDoReenvio {
+  /** quantas marcas pendentes a consulta devolveu */
+  lidas: number;
+  enviados: number;
+  recusados: number;
+  desistidos: number;
+}
+
+const tentativasDe = (p: MarcaPendente): number => (typeof p.payload.tentativas === 'number' ? p.payload.tentativas : Number(p.payload.tentativas) || 0);
+
+const jaDisseNoLog = new Set<string>();
+function dizerUmaVez(unit: string, motivo: string, msg: string): void {
+  const k = `${unit}|${motivo}`;
+  if (jaDisseNoLog.has(k)) return;
+  jaDisseNoLog.add(k);
+  logger.warn({ unit }, msg);
+}
+
+/** Só teste. */
+export function esquecerReenviosDaFalha(): void {
+  jaDisseNoLog.clear();
+}
+
+/**
+ * Reenvia os alertas da passagem calada que a Evolution recusou. Chamado a cada varredura do vigia de agendamento perdido (15 min), logo depois do
+ * «marcou» pendente. Nunca lança.
+ */
+export async function reenviarAvisosDaFalhaPendentes(deps: DepsDoReenvioDaFalha = {}): Promise<ResumoDoReenvio> {
+  const resumo: ResumoDoReenvio = { lidas: 0, enviados: 0, recusados: 0, desistidos: 0 };
+  try {
+    const env = deps.env ?? process.env;
+    const marcador = deps.marcador ?? marcadorNoBanco;
+    const carregar =
+      deps.unidade ??
+      ((id: string) => prisma.unit.findUnique({ where: { id }, select: { id: true, slug: true, kommoSubdomain: true, isActive: true } }));
+    const estadoDa = deps.estado ?? ((slug: string) => estadoDoAvisoDaFalha(slug, env.ERRO_PASSA_A_EQUIPE_AVISA_GRUPO_SLUGS));
+    const oficiais =
+      deps.oficiais ?? ((unit: UnidadeDoReenvio, leadId: number) => mensagensOficiais(createKommoClient(unit as Unit), leadId, MENSAGENS_LIDAS).catch(() => null));
+    const enviar = deps.enviar ?? enviarPelaEvolutionComResultado;
+
+    const lista = await marcador.pendentes(PREFIXO_DA_MARCA_DA_FALHA, OLHAR_PARA_TRAS_MS);
+    resumo.lidas = lista.length;
+    const recusouNaUnidade = new Set<string>();
+    let envios = 0;
+
+    for (const p of lista) {
+      if (envios >= MAX_ENVIOS_POR_VARREDURA) break;
+      let pegou = false;
+      try {
+        const unit = await carregar(p.unitId);
+        if (!unit || unit.isActive === false) continue;
+        if (estadoDa(unit.slug) !== 'ligado') continue; // desligado ou só no papel: não manda; a marca envelhece
+        if (recusouNaUnidade.has(unit.id)) continue; // a Evolution da unidade acabou de recusar: espera a próxima varredura
+
+        // 1. As condições que ENCERRAM a marca (não sai mais, e fica registrado por quê).
+        const agora = (deps.agora ?? (() => new Date()))();
+        const idade = p.criadoEm ? agora.getTime() - p.criadoEm.getTime() : 0;
+        const desistir = async (motivo: string, aviso: string): Promise<void> => {
+          await marcador.concluir(p.id, 'desistido', motivo);
+          resumo.desistidos++;
+          // Só o «velho» e o «tentativas» são perda de verdade (o paciente seguia sem aviso à recepção): vão ao log de erros. O resto é decisão certa.
+          const campos = { unit: unit.slug, leadId: p.leadId, motivo, tentativas: tentativasDe(p) };
+          const msg = `${PREFIXO_DA_MARCA_DA_FALHA}reenvio: ${aviso}`;
+          if (motivo === 'velho' || motivo === 'tentativas') logger.error(campos, msg);
+          else logger.info(campos, msg);
+        };
+        if (idade > IDADE_MAXIMA_DO_REENVIO_MS) {
+          await desistir('velho', 'o alerta ficou velho demais para reenviar — o grupo não foi avisado desta passagem');
+          continue;
+        }
+        if (tentativasDe(p) >= MAX_REENVIOS) {
+          await desistir('tentativas', 'tentativas esgotadas — a Evolution não aceitou o alerta; o grupo não foi avisado desta passagem');
+          continue;
+        }
+        const texto = typeof p.payload.texto === 'string' ? p.payload.texto : '';
+        if (!texto) {
+          await desistir('sem_texto', 'marca antiga, sem o texto guardado — não dá para reenviar');
+          continue;
+        }
+
+        // 2. As condições que ADIAM (configuração; tenta de novo na próxima varredura).
+        const destino = destinoDoAvisoClinica(unit.slug, env.AVISO_CLINICA_AGENDAMENTO_DESTINOS);
+        const cfg = configDaEvolution(env);
+        if (!destino || !cfg) {
+          dizerUmaVez(unit.slug, 'config', `${PREFIXO_DA_MARCA_DA_FALHA}reenvio: a unidade ficou sem destino ou sem instância — não reenvio`);
+          continue;
+        }
+        const leadId = Number(p.leadId);
+        if (!Number.isFinite(leadId) || leadId <= 0) {
+          await desistir('sem_cartao', 'marca sem cartão válido — não dá para reenviar');
+          continue;
+        }
+
+        // 3. Dedupe: outro alerta deste cartão saiu na janela (uma queda nova, depois da recusa). Lido ANTES do `pegar`, senão a própria marca contaria.
+        if (await marcador.houveRecente(unit.id, p.leadId, prefixoDaMarcaDoAviso(unit.id, leadId), JANELA_DO_ALERTA_MS).catch(() => false)) {
+          await desistir('outro_aviso', 'outro alerta deste cartão já saiu — o pendente está coberto');
+          continue;
+        }
+
+        // 4. O cartão AINDA está sem resposta? Não se avisa a recepção de quem a equipe já atendeu.
+        let msgs: MensagemOficial[] | null = null;
+        try {
+          msgs = await oficiais(unit, leadId);
+        } catch {
+          msgs = null;
+        }
+        if (!msgs) {
+          dizerUmaVez(unit.slug, 'leitura', `${PREFIXO_DA_MARCA_DA_FALHA}reenvio: não consegui ler a conversa oficial do cartão — não reenvio agora (tento na próxima varredura)`);
+          continue;
+        }
+        const espera = esperaDoPaciente(msgs);
+        if (!espera || soAgradecimento(espera.textos)) {
+          await desistir('equipe_respondeu', 'o paciente já foi respondido (ou só agradeceu) — não reenvio');
+          continue;
+        }
+
+        // 5. Só UM chamador ganha a marca e manda.
+        if (!(await marcador.pegar(p.id))) continue;
+        pegou = true;
+        envios++;
+        const r = await enviar({ ...cfg, numero: destino, texto });
+        if (r === 'ok') {
+          await marcador.concluir(p.id, 'enviado');
+          pegou = false;
+          resumo.enviados++;
+          logger.info({ unit: unit.slug, leadId }, `${PREFIXO_DA_MARCA_DA_FALHA}reenvio: alerta reenviado ao grupo da recepção`);
+        } else if (r === 'recusado') {
+          await marcador.concluir(p.id, 'pendente');
+          pegou = false;
+          resumo.recusados++;
+          recusouNaUnidade.add(unit.id);
+          logger.warn({ unit: unit.slug, leadId, tentativas: tentativasDe(p) + 1 }, `${PREFIXO_DA_MARCA_DA_FALHA}reenvio: a Evolution recusou de novo — a marca segue pendente`);
+        } else {
+          await marcador.concluir(p.id, 'incerto');
+          pegou = false;
+          logger.warn({ unit: unit.slug, leadId }, `${PREFIXO_DA_MARCA_DA_FALHA}reenvio: envio sem resposta — pode ter saído, não repito`);
+        }
+      } catch (err) {
+        // Um pendente com problema não trava os outros; a marca que já tinha sido pega volta a pendente (nada provado enviado).
+        logger.warn({ err: String(err), id: p.id }, `${PREFIXO_DA_MARCA_DA_FALHA}reenvio: falha ao reenviar um alerta pendente`);
+        if (pegou) await marcador.concluir(p.id, 'pendente').catch(() => undefined);
+      }
+    }
+    return resumo;
+  } catch (err) {
+    logger.warn({ err: String(err) }, `${PREFIXO_DA_MARCA_DA_FALHA}reenvio: falha ao varrer os alertas pendentes`);
+    return resumo;
+  }
+}

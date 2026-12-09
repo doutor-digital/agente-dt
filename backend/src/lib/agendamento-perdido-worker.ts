@@ -8,6 +8,7 @@ import { enviarTelegramSofia } from './telegram.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { registrarSimulacao } from './so-no-papel.js';
 import { avisoClinicaAtivo, avisarClinicaNaoFechou, avisoSemTrecho, reenviarMarcouPendentes, silencioDepoisDe } from './aviso-clinica-agendamento.js';
+import { reenviarAvisosDaFalhaPendentes } from './erro-passa-a-equipe-reenvio.js';
 import { AGORA_UTC } from './sql-tempo.js';
 
 /**
@@ -416,6 +417,10 @@ async function varrer(): Promise<void> {
 
     // «A Sofia marcou» que ficou guardado da madrugada ou que a Evolution recusou (chave aviso-clinica-agendamento). Nunca lança.
     await reenviarMarcouPendentes();
+
+    // O alerta «paciente aguardando a equipe» (passagem calada, chave erro-passa-a-equipe-avisa-grupo) que a Evolution recusou: a IA já está pausada, não há
+    // «próxima queda» que o repita — é esta varredura que manda de novo (se o cartão segue sem resposta). Nunca lança.
+    await reenviarAvisosDaFalhaPendentes();
 
     const lista = await candidatos();
     if (lista.length === 0) return;
