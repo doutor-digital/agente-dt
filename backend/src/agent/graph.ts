@@ -31,6 +31,7 @@ import { pacienteFalouDePs } from './sem-pronto-socorro.js';
 import { SLUG_MAGALHAES } from '../lib/magalhaes.js';
 import { passarPorSinalNoTurno } from './passe-por-sinal.js';
 import { retornoDaEquipe } from '../lib/retorno-da-equipe.js';
+import { simularAlertaDaPassagem } from '../lib/erro-passa-a-equipe-aviso.js';
 import { decidirPorFalhaDoModelo, erroPassaAEquipeEstado, textoQuandoAIANaoRespondeu, type DecisaoPorFalha } from './passa-a-equipe-por-falha.js';
 import { deveTentarDeNovo } from './politica-de-falha.js';
 import { FLOW_VERSION_ATUAL, fatosDoTurnoAtual, gravarFatosDasFerramentas } from './fatos-do-turno.js';
@@ -520,8 +521,9 @@ async function passarEmFalhaDoModelo(args: {
   const { unit, leadId, tools, kommo, recorder, origem, causa } = args;
   try {
     const ferramenta = tools.find((t) => t.name === 'pausar_ia');
+    const estadoDaPassagem = erroPassaAEquipeEstado(unit.slug);
     const decisao = await decidirPorFalhaDoModelo({
-      estado: erroPassaAEquipeEstado(unit.slug),
+      estado: estadoDaPassagem,
       origem,
       causa,
       textoDeSempre: FALLBACK_INDISPONIVEL,
@@ -537,6 +539,8 @@ async function passarEmFalhaDoModelo(args: {
           : null,
     });
     if (decisao.passo) await recorder.step(decisao.passo);
+    // Passagem só no papel + handoff calado: nada foi pausado, mas é a queda que tocaria o grupo da recepção — registra «mandaria» (nunca manda).
+    simularAlertaDaPassagem({ estadoDaPassagem, handoffCalado: handoffCaladoNaUnidade(unit), unit, leadId });
     return decisao;
   } catch (err) {
     // Isto roda NA HORA da queda: o que falhar aqui não pode derrubar o nó nem tirar o texto de sempre do paciente.

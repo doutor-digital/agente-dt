@@ -1271,6 +1271,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/agent/passa-a-equipe-por-falha.ts',
   },
   {
+    id: 'erro-passa-a-equipe-avisa-grupo',
+    chave: 'ERRO_PASSA_A_EQUIPE_AVISA_GRUPO_SLUGS',
+    nome: 'Se a IA não responder e a passagem for calada, avisar o grupo de WhatsApp da recepção',
+    oQueFaz:
+      'Com «Se a IA cair, a conversa vai para a equipe» e «Handoff calado» ligados (hoje só Salto), o paciente fica sem resposta e a equipe só tem uma NOTA no cartão, que não toca o celular de ninguém. Esta chave manda UMA mensagem curta ao grupo de WhatsApp da recepção da unidade: «🔔 Paciente aguardando a equipe — nome do cartão — a Sofia passou esta conversa para vocês às HH:MM, o paciente ainda não teve resposta — link do cartão».',
+    pegadinha:
+      'NASCE DESLIGADA; comece em «Só no papel»: a tela «Só no papel» mostra «mandaria» com o texto pronto e nada sai. O «só no papel» também registra quando «Se a IA cair…» está só no papel (a queda de verdade, sem pausar nada), para ver volume e texto ANTES de ligar a passagem. ORDEM PARA LIGAR EM SALTO: esta chave PRIMEIRO (ou junto), depois «Se a IA cair…» — ligar a passagem sem esta chave deixa o paciente sem resposta e a recepção sem toque. USA o mesmo grupo e a mesma instância do «Aviso à recepção quando a Sofia mexe com agendamento» (AVISO_CLINICA_AGENDAMENTO_DESTINOS, JSON slug → grupo, e AVISO_CLINICA_AGENDAMENTO_EVOLUTION_* ou EVOLUTION_ALERT_*): unidade sem destino ali não recebe (diz no log, uma vez). Confirme com a clínica que é mesmo o grupo das secretárias. Só dispara na passagem CALADA por falha da IA (a mesma que grava a nota «a IA não conseguiu responder»); sem «Handoff calado», com a passagem só no papel, em turno que marcou consulta ou com sinal de alerta NÃO manda. No máximo 1 alerta por cartão a cada 2 h (a reativação da IA, 30 min depois, pode cair na mesma falha; a janela vale entre reinícios, pela marca no banco); envio recusado pela Evolution não gasta a janela, e sem resposta (pode ter saído) não repete. Só nome do cartão (primeiro nome; «paciente (sem nome)» se for número ou «Lead #»), hora da passagem no fuso da unidade e link — sem telefone, sem fala do paciente e sem dizer que foi falha técnica. Não espera o envio: o turno e a nota no cartão seguem iguais se o WhatsApp falhar. Só vale nos caminhos do Kommo (webhook e Salesbot), como o handoff calado. Sem teto por unidade: numa queda longa do modelo, cada cartão novo gera um alerta (cada um é um paciente sem resposta de verdade). Alerta enviado deixa uma marca «AVISO À RECEPÇÃO · paciente aguardando a equipe» no histórico de execuções da unidade (é o que conta quantos saíram). O texto mora numa constante só (MODELO_DO_ALERTA).',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/erro-passa-a-equipe-aviso.ts',
+  },
+  {
     id: 'convite-whatsapp',
     chave: 'CONVITE_WHATSAPP_SLUGS',
     nome: 'Convite ao WhatsApp: quem escreve no Instagram/Facebook recebe UM convite com o link da clínica',
