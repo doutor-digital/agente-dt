@@ -168,18 +168,19 @@ const fronteiraDeFrase = (antes: string, seguinte: string | undefined): boolean 
 };
 /** O que ABRE algo: o espaço depois dele sai junto com o emoji («“😊 aqui”», «(👍 aqui)», «*😊 Olá*»). A aspa reta fica de fora: abre e fecha. */
 const ABRE = /[“«‘(\[{*_~]/;
-/** `ABRE`, ou aspa reta que abre (começo do texto ou depois de espaço/abertura: «"😊Oi"»; em «"oi"😊 Depois» ela FECHA). */
-const abreAlgo = (texto: string, ini: number): boolean => {
+/** Quantas aspas retas há na linha de `texto[i]` ANTES de `i`. */
+const aspasAntes = (texto: string, i: number): number => (texto.slice(texto.lastIndexOf('\n', i - 1) + 1, i).match(/"/g) ?? []).length;
+/** `ABRE`, ou aspa reta que abre: com o emoji colado dos dois lados (`porContagem`) a contagem de aspas da linha antes dela é par («*"😊Oi"*», «:"😊Oi"»); em qualquer caso ela abre se está no começo do texto / depois de espaço ou abertura (aspa solta antes não muda isso); em «"oi"😊 Depois» ela FECHA. */
+const abreAlgo = (texto: string, ini: number, porContagem: boolean): boolean => {
   const a = texto[ini - 1];
-  return a !== undefined && (ABRE.test(a) || (a === '"' && (ini < 2 || /[\s(\[{]/.test(texto[ini - 2]))));
+  return a !== undefined && (ABRE.test(a) || (a === '"' && ((porContagem && aspasAntes(texto, ini - 1) % 2 === 0) || ini < 2 || /[\s(\[{]/.test(texto[ini - 2]))));
 };
 /**
  * A aspa reta em `texto[i]` FECHA a citação só se (1) já havia uma aspa reta aberta antes DELA NA MESMA LINHA (quantidade ímpar) e (2) o que vem depois é
  * fim do texto, espaço ou pontuação que FECHA (`, . ; : ! ? ) ] ” »`, menos reticência); qualquer outra coisa (letra, número, `*`, `_`, `-`, `...`, `…`) fica como no #698, que mantém o espaço. Aspa sem abertura antes («👉"*SIM*"», «😊"...e foi"», «👉"#1"») ABRE: o espaço antes dela fica.
  */
 const fechaAspaReta = (texto: string, i: number): boolean => {
-  const linha = texto.slice(texto.lastIndexOf('\n', i - 1) + 1, i);
-  if ((linha.match(/"/g) ?? []).length % 2 === 0) return false;
+  if (aspasAntes(texto, i) % 2 === 0) return false;
   const prox = texto[i + 1];
   if (prox === '…' || (prox === '.' && texto[i + 2] === '.')) return false; // reticência pode abrir a fala («5" 😊"...e foi»): fica como no #698
   return prox === undefined || /[\s,.;:!?)\]”»]/u.test(prox);
@@ -259,7 +260,7 @@ export function tirarEmojiNaoAutorizado(texto: string, autorizados: ReadonlySet<
       }
     } else if (teveDepois) {
       // «*😊 Olá*»: o espaço depois da abertura do negrito sairia junto, senão o WhatsApp deixa de ver o negrito
-      const abre = !teveAntes && abreAlgo(texto, ini);
+      const abre = !teveAntes && abreAlgo(texto, ini, false);
       troca = abre ? '' : pontoNaFronteira(saida, seguinte) ? '. ' : ' ';
     } else if (seguinte !== undefined && (FECHA_FRASE.test(seguinte) || MARCA_DE_NEGRITO.test(seguinte) || (seguinte === '"' && teveAntes && fechaAspaReta(texto, fim)))) {
       troca = ''; // «Oi 😊, tudo» → «Oi, tudo»; «*Olá 😊*» → «*Olá*»
@@ -267,7 +268,7 @@ export function tirarEmojiNaoAutorizado(texto: string, autorizados: ReadonlySet<
       troca = pontoNaFronteira(saida, seguinte) ? '. ' : ' ';
     } else {
       // «Olá!😊Tudo» → «Olá! Tudo»; só não separa o que abre algo («(😊Oi)», «*😊Oi*»)
-      troca = abreAlgo(texto, ini) ? '' : pontoNaFronteira(saida, seguinte) ? '. ' : ' ';
+      troca = abreAlgo(texto, ini, true) ? '' : pontoNaFronteira(saida, seguinte) ? '. ' : ' ';
     }
     saida += troca;
     cursor = fim;

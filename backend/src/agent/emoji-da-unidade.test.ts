@@ -623,6 +623,17 @@ test('parênteses que só tinham emoji saem inteiros, mesmo em linhas diferentes
   assert.equal(t('Ele disse "Tudo bem 😊"… e saiu'), 'Ele disse "Tudo bem "… e saiu');
   assert.equal(t('Ele mede 5" de tela 😊"...'), 'Ele mede 5" de tela "...');
   assert.equal(t('Ela disse "Oi 😊"-'), 'Ela disse "Oi "-'); // limite aceito: igual ao #698
+  // aspa que ABRE (contagem de aspas da linha par) precedida de * _ : - e emoji colado depois: sem espaço dentro da aspa, igual ao #698
+  assert.equal(t('Responda *"😊Confirmar"*'), 'Responda *"Confirmar"*');
+  assert.equal(t('Responda _"😊sim"_'), 'Responda _"sim"_');
+  assert.equal(t('Responda:"😊Sim"'), 'Responda:"Sim"');
+  assert.equal(t('Digite -"😊1"'), 'Digite -"1"');
+  assert.equal(t('Ela disse "oi"😊Depois'), 'Ela disse "oi" Depois'); // aqui a aspa FECHA (contagem ímpar): espaço
+  // aspa depois de espaço/abertura sempre ABRE, mesmo com aspa solta antes na linha (igual ao #698)
+  assert.equal(t('Tem 5" de altura, responda "😊Sim"'), 'Tem 5" de altura, responda "Sim"');
+  assert.equal(t('"Linha 1\nlinha 2" e responda "😊Sim"'), '"Linha 1\nlinha 2" e responda "Sim"');
+  // limite aceito: aspa solta (polegada) antes inverte a contagem e a aspa depois do emoji vira «fecha» (#698 mantinha o espaço antes dela)
+  assert.equal(t('Tela de 5" e ela disse 😊" ok'), 'Tela de 5" e ela disse" ok');
   // aspa solta ANTES, na mesma linha ou em linha anterior: a contagem não inverte, a aspa colada ao emoji continua ABRINDO (igual ao #698)
   assert.equal(t('Tem 5" de altura, responda 👉"*SIM*"'), 'Tem 5" de altura, responda "*SIM*"');
   assert.equal(t('"Linha 1\nlinha 2" e responda 👉"*NÃO*"'), '"Linha 1\nlinha 2" e responda "*NÃO*"');
