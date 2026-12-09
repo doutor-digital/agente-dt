@@ -40,6 +40,8 @@ const OUTRO_PRODUTO = /\bsess[aã]o\b|\bsess[oõ]es\b|\bpacote\b|\bretorno\b|\be
 const DA_AVALIACAO = /avalia[cç][aã]o/i;
 /** O rótulo COLADO ao valor: a frase começa por «Consulta:», «Avaliação:» ou «Valor:» e o valor vem logo — «Infiltração (feita após a consulta): R$ 800» não é isso. */
 const ROTULO_DA_CONSULTA = /^\W*(?:valor\s+d[ae]\s+)?(?:a\s+|da\s+)?(?:consulta|avalia[cç][aã]o|valor)\W*$/i;
+/** Rótulo só da consulta/avaliação, com no máximo a forma de pagamento («Avaliação no dia», «Primeira consulta:», «Valor da avaliação»). */
+const ROTULO_PURO = /^[\s\W]*(?:(?:a|da|de|valor|primeira|1[ªa])\s+)*(?:consulta|avalia[cç][aã]o)(?:\s+(?:no\s+dia|na\s+cl[ií]nica|presencial|antecipad\w+|via\s+pix))*[\s\W]*$/i;
 /** O produto logo na abertura do trecho entre «(», «:» ou travessão e o valor: «(pacote de 10 sessões)», «- o pacote…» — e não «(já inclui a 1ª sessão)». */
 const NOME_DE_PRODUTO = /^\s*(?:(?:o|a|os|as|um|uma|cada|por|pelo|pela)\s+)?(?:\d+\s*)?(?:pacote|sess[aã]o|sess[oõ]es|retorno|exame\b(?!\s+f[ií]sico)|ultrassom|ondas?\s+de\s+choque|mensalidade)/i;
 /** Outra forma de pagar ou desconto: com isso na frase, o valor sem pista NÃO é «o do dia». */
@@ -60,18 +62,25 @@ function ultimoSeparador(t: string): { ini: number; fim: number } | null {
  * vai até vírgula, «;», «(», «:», «+», travessão, «e», «ou», «com», «que», «inclui(ndo)», «mais», «já», «contando» — o que vem depois é complemento:
  * «R$ 250 no dia - inclui sessão», «no dia e o retorno é gratuito» e «no dia mais a 1ª sessão» seguem sendo da avaliação, mas «R$ 150 na clínica pelo retorno» não.
  */
-function produtoLogoDepois(depois: string, valorRotulado: boolean): string {
+function produtoLogoDepois(depois: string, rotulado: boolean, claro: boolean): string {
   const t = depois.slice(0, 70);
   if (/^\s*[(:\u2013\u2014-]/.test(t)) {
     const conteudo = t.replace(/^\s*[(:\u2013\u2014-]\s*/, '').split(/[,;)]/)[0];
     // «Consulta: R$ 250 (retorno incluso)»: o que vem depois é complemento — não é o nome do que custa. (Já «Consulta: R$ 1.200 – pacote de 10 sessões» é: o rótulo não libera o valor.)
     if (/inclu|gr[aá]tis|gratuit|\bsem\b|\bn[aã]o\b/i.test(conteudo)) return '';
     if (!NOME_DE_PRODUTO.test(conteudo)) return '';
-    // Com o rótulo «Consulta:/Avaliação:/Valor:» colado, só pacote ou «N sessões» tira o valor; nota solta («(retorno em 30 dias)», «(sessão de 50 minutos)») não.
-    return !valorRotulado || /pacote|\d+\s*sess[oõ]es|^\W*sess[aã]o\s*:/i.test(conteudo) ? conteudo : '';
+    // Com o rótulo «Avaliação» ou «Primeira consulta» (`claro`), nota de prazo ou duração («(retorno em até 30 dias)», «(sessão de 1 hora)») não tira o valor — a menos que seja pacote ou «N sessões».
+    // Com «Consulta:» pura não: «Consulta: R$ 150 (retorno até 30 dias)» pode ser o preço do retorno.
+    if (claro && /\d+\s*(?:dias?|minutos?|min|horas?|h)\b/i.test(conteudo) && !/pacote|\d+\s*sess[oõ]es|^\W*sess[aã]o\s*:/i.test(conteudo)) return '';
+    return conteudo;
   }
   const nome = t.split(/[,;(:+\u2013\u2014-]|\s(?:e|ou|com|que|inclui|incluindo|mais|j[aá]|contando)\s/)[0];
-  return OUTRO_PRODUTO.test(nome) ? nome : '';
+  if (!OUTRO_PRODUTO.test(nome)) return '';
+  if (!rotulado) return nome;
+  // Valor da frase da AVALIAÇÃO («Avaliação R$ 250 no dia do exame», «…pago no dia da primeira sessão», «…antecipado via Pix para quem fechar o pacote»):
+  // um produto citado mais adiante não apaga o preço. Só conta se vem colado ao valor («o pacote…», «cada sessão…») ou depois de «pelo/pela/por».
+  const pelo = nome.search(/\bpel[oa]s?\b|\bpor\b/i);
+  return NOME_DE_PRODUTO.test(nome) || (pelo >= 0 && OUTRO_PRODUTO.test(nome.slice(pelo))) ? nome : '';
 }
 
 function emReais(inteiro: string, centavos: string | undefined): number {
@@ -93,6 +102,8 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
     const achados = [...frase.matchAll(VALOR)];
     // O produto da frase PASSA para os valores seguintes («Sessão: R$ 150 no dia, R$ 120 antecipado» — o 120 também é da sessão), até a frase falar da avaliação.
     let deOutroProduto = false;
+    let rotuloClaro = false; // «Avaliação» / «Primeira consulta» (e não só «Consulta») no rótulo
+    let rotuloDaAvaliacao = false; // rótulo «Avaliação/Consulta» (sem produto) antes de um valor da frase: vale também para os valores seguintes dela
     for (let i = 0; i < achados.length; i++) {
       const m = achados[i];
       const valor = emReais(m[1], m[2]);
@@ -115,7 +126,13 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
       // Preço de OUTRO produto não é o da avaliação. O produto vem no rótulo ANTES do valor, ou colado DEPOIS dele («R$ 1.200 o pacote de 10 sessões, pagando antecipado»,
       // «R$ 1.200 (pacote de 10 sessões)», «R$ 150 na clínica pelo retorno»); o que vem depois de «(já inclui a 1ª sessão)» ou de «- inclui sessão» não conta.
       // O produto colado ao valor VENCE a palavra «avaliação» que aparece mais adiante («o pacote … indicado na avaliação»).
-      const produtoColado = produtoLogoDepois(depoisBruto, ROTULO_DA_CONSULTA.test(antesBruto));
+      // O rótulo vale quando é PURO («Avaliação», «Primeira consulta:», «Valor da consulta no dia»); com rótulo próprio de outra coisa («Infiltração (feita após a consulta)») zera;
+      // sem rótulo nenhum, herda o do valor anterior da frase.
+      if (ROTULO_PURO.test(antesBruto)) {
+        rotuloDaAvaliacao = true;
+        rotuloClaro = DA_AVALIACAO.test(antesBruto) || /\b(?:primeira|1[ªa])\s+consulta\b/i.test(antesBruto);
+      } else if (antesBruto.trim() !== '') rotuloDaAvaliacao = rotuloClaro = false;
+      const produtoColado = produtoLogoDepois(depoisBruto, rotuloDaAvaliacao || ROTULO_DA_CONSULTA.test(antesBruto), rotuloClaro);
       // «…, consulta R$ 250 no dia» depois de «Pacote de sessões R$ 1.200,»: a consulta (sem nenhum outro produto no rótulo) volta a ser a avaliação.
       // Produto no PRÓPRIO rótulo («Pacote de 10 sessões R$ 1.200 consulta inclusa», «Sessão avulsa R$ 150 consulta à parte»): «consulta/avaliação» logo depois do valor não o limpa.
       const produtoNoRotulo = OUTRO_PRODUTO.test(antesBruto);

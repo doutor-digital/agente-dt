@@ -276,6 +276,28 @@ test('PREÇOS (sênior #688, 2ª rodada): produto no próprio rótulo não é li
   assert.deepEqual(v('Avaliação: R$ 250 no dia + 1 sessão de ondas de choque'), { clinica: 250, pix: null });
   // o que já valia segue valendo
   assert.deepEqual(v('Consulta: R$ 250 (retorno incluso)'), { clinica: 250, pix: null });
-  assert.deepEqual(v('Consulta: R$ 250 (retorno em 30 dias)'), { clinica: 250, pix: null }, 'nota solta depois do rótulo «Consulta:» não tira o preço');
+  assert.deepEqual(v('Consulta: R$ 250 (retorno em 30 dias)'), vazio, '«Consulta:» pura pode ser o retorno: vazio, como no ar');
   assert.deepEqual(v('Avaliação: R$ 250. R$ 150 na clínica pelo retorno.'), vazio);
+});
+
+test('PREÇOS (sênior #688, 3ª rodada): com rótulo «Avaliação»/«Primeira consulta», produto citado mais adiante não apaga o preço (as 6 frases que o #677 já lia certo)', async () => {
+  const { valorDaMarcacao } = await import('./agenda-tools.js');
+  const u = (t: string) => ({ sourceProdutos: t, systemPrompt: '', acceptsAdvancePayment: true }) as never;
+  const v = (t: string) => ({ clinica: valorDaMarcacao(u(t), 'na_clinica', undefined), pix: valorDaMarcacao(u(t), 'pix_antecipado', undefined) });
+  assert.deepEqual(v('Avaliação R$ 250 no dia do exame'), { clinica: 250, pix: null });
+  assert.deepEqual(v('Avaliação: R$ 250 pago no dia da primeira sessão'), { clinica: 250, pix: null });
+  assert.deepEqual(v('Avaliação R$ 200 pagando antes da sessão'), { clinica: null, pix: 200 });
+  assert.deepEqual(v('Avaliação R$ 250 no dia, R$ 200 antecipado via Pix para quem fechar o pacote'), { clinica: 250, pix: 200 });
+  assert.deepEqual(v('Avaliação no dia R$ 250 (retorno em até 30 dias)'), { clinica: 250, pix: null });
+  assert.deepEqual(v('Primeira consulta: R$ 250 (sessão de 1 hora) no dia'), { clinica: 250, pix: null });
+  // o produto colado ao valor ou depois de «pelo/pela/por» continua tirando o valor
+  const vazio = { clinica: null, pix: null };
+  assert.deepEqual(v('Avaliação: R$ 250. R$ 150 na clínica pelo retorno.'), vazio);
+  assert.deepEqual(v('Avaliação R$ 250 no dia, R$ 200 antecipado pelo pacote'), { clinica: 250, pix: null });
+  assert.deepEqual(v('Avaliação R$ 250 no dia, R$ 1.200 o pacote de 10 sessões antecipado'), { clinica: 250, pix: null });
+  // rótulo que não é só «consulta/avaliação» não herda a regra frouxa (review): a infiltração não vira o preço da clínica
+  assert.deepEqual(v('Infiltração (feita após a consulta) R$ 800 no dia da sessão'), vazio);
+  assert.deepEqual(v('Infiltração após a consulta R$ 800 no dia da sessão'), vazio);
+  assert.deepEqual(v('Avaliação R$ 250 no dia, infiltração R$ 800 no dia da sessão'), { clinica: 250, pix: null });
+  assert.deepEqual(v('Consulta R$ 250 no dia, infiltração R$ 800 no dia da primeira sessão'), { clinica: 250, pix: null });
 });
