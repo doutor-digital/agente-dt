@@ -1,0 +1,32 @@
+name: zz-depuracao-semgrep
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/zz-depuracao-semgrep.yml"
+permissions:
+  contents: read
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx install semgrep==1.188.0
+      - name: um arquivo, a regra do dia da semana
+        run: |
+          cp -r .semgrep "$RUNNER_TEMP/regras"
+          rm -f "$RUNNER_TEMP/regras/rm-com-curinga.yaml" "$RUNNER_TEMP/regras/pkill-f.yaml"
+          echo "---- só o arquivo do teste de hoje"
+          semgrep scan --metrics=off --verbose --config "$RUNNER_TEMP/regras/dia-da-semana-a-mao.test.yaml" backend/src/lib/reminder-worker-encaixe.test.ts 2>&1 | tail -25
+          echo "---- a pasta backend/src/lib"
+          semgrep scan --metrics=off --quiet --config "$RUNNER_TEMP/regras/dia-da-semana-a-mao.test.yaml" --json --output "$RUNNER_TEMP/a.json" backend/src/lib || true
+          jq '.results | length' "$RUNNER_TEMP/a.json"
+          echo "---- sem .semgrepignore"
+          rm -f .semgrepignore
+          semgrep scan --metrics=off --quiet --config "$RUNNER_TEMP/regras/dia-da-semana-a-mao.test.yaml" --json --output "$RUNNER_TEMP/b.json" backend/src/lib || true
+          jq '.results | length' "$RUNNER_TEMP/b.json"
+          echo "---- regra sem paths"
+          sed '/^    paths:/,/^        - "\*.test.mjs"/d' "$RUNNER_TEMP/regras/dia-da-semana-a-mao.test.yaml" > "$RUNNER_TEMP/sem-paths.yaml"
+          cat "$RUNNER_TEMP/sem-paths.yaml" | head -8
+          semgrep scan --metrics=off --quiet --config "$RUNNER_TEMP/sem-paths.yaml" --json --output "$RUNNER_TEMP/c.json" backend/src/lib || true
+          jq '.results | length' "$RUNNER_TEMP/c.json"
