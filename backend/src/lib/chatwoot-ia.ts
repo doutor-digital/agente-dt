@@ -252,8 +252,8 @@ export interface PortasDaIa {
   transcrever(unit: Unit, url: string): Promise<string>;
   /** a conversa como está agora (atributos, etiquetas, telefone) */
   conversa(conversa: number): Promise<ConversaLida | null>;
-  /** a caixa (inbox) onde a conversa mora; null = o Chatwoot não disse. Só a retomada (chatwoot-sofia-retomada.ts) pergunta; opcional: os testes que não tratam disso não precisam. */
-  caixaDaConversa?(conversa: number): Promise<number | null>;
+  /** a caixa (inbox) e o status (`open`, `pending`, `resolved`, `snoozed`) da conversa, numa leitura só; null = o Chatwoot não disse. Só a retomada (chatwoot-sofia-retomada.ts) pergunta; opcional: os testes que não tratam disso não precisam. */
+  leituraDaConversa?(conversa: number): Promise<{ caixa: number | null; status: string | null } | null>;
   /** cartão ativo no Kommo da unidade para este telefone; null = nenhum (ou unidade sem Kommo); LANÇA se não deu para conferir */
   cartaoNoKommo(unit: Unit, telefone: string): Promise<{ leadId: number } | null>;
   /**
@@ -329,7 +329,7 @@ export async function cartaoNoKommoDaIa(
  * Kommo (decisão 31); `estrito` = o que se pede à franquia (`true` = regra estrita da unidade cortada; `undefined` = o da unidade). Os DOIS pontos que
  * leem o cartão (o selo «Sofia atendendo» e a rodada) usam esta função, para nunca discordarem.
  */
-function portaoDoCartao(unit: Pick<Unit, 'slug'>, caixa: number): { consultaCartao: boolean; estrito: true | undefined } {
+export function portaoDoCartao(unit: Pick<Unit, 'slug'>, caixa: number): { consultaCartao: boolean; estrito: true | undefined } {
   const semKommo = kommoNaoAtendeCaixa(unit.slug, caixa);
   return { consultaCartao: !semKommo, estrito: semKommo ? true : undefined };
 }
@@ -520,10 +520,11 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       return (await transcribeAudio(unit, url)).text;
     },
     conversa: (id) => chat.conversa(id),
-    async caixaDaConversa(conversa) {
-      const raw = (await chamar(ctx, 'GET', `conversations/${conversa}`)) as { inbox_id?: unknown } | null;
-      const caixa = Number(raw?.inbox_id);
-      return Number.isInteger(caixa) && caixa > 0 ? caixa : null;
+    async leituraDaConversa(conversa) {
+      const raw = (await chamar(ctx, 'GET', `conversations/${conversa}`)) as { inbox_id?: unknown; status?: unknown } | null;
+      if (!raw) return null;
+      const caixa = Number(raw.inbox_id);
+      return { caixa: Number.isInteger(caixa) && caixa > 0 ? caixa : null, status: typeof raw.status === 'string' ? raw.status : null };
     },
     cartaoNoKommo: (unit, telefone) => cartaoNoKommoDaIa(unit, telefone),
     tratamentoNaFranquia: (unit, telefone, estrito) => perguntarTratamentoNaFranquia(unit, telefone, {}, estrito),
@@ -1052,7 +1053,10 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     return passou ? 'preco-segurado' : 'falhou';
   }
   if (!r.resposta || r.semResposta) {
-    if (gravou) await p.nota(m.conversa, alerta('o modelo não escreveu a resposta')).catch(() => undefined);
+    if (gravou) {
+      await p.nota(m.conversa, alerta('o modelo não escreveu a resposta')).catch(() => undefined);
+      info.motivo = 'gravou'; // a retomada (chatwoot-sofia-retomada.ts) não repete uma rodada que já gravou na franquia ou no Asaas
+    }
     // contável no log: a passagem que ficou sem recado porque o modelo não escreveu nada (a equipe já foi avisada pela nota da passagem)
     if (r.passouParaEquipe) logger.warn({ conversa: m.conversa, motivo: r.motivoDaPassagem ?? null }, `${ID_IA}: passou para a equipe SEM recado ao paciente (o modelo não escreveu a resposta)`);
     return 'sem-texto';

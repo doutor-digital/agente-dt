@@ -8,13 +8,64 @@ import { estadoDaAutomacao } from './automacoes-estado.js';
 import { caixasDaAutomacao, contaDaUnidade } from './chatwoot-unidades.js';
 import { contaChatwootDoAmbiente } from '../mcp-remoto/chatwoot.js';
 import { estadoDoReceptor, ID_IA, rodarSofia } from './chatwoot-ia.js';
-import { registrarEventoDaSofia } from './sofia-avaliacoes.js';
-import { ID_RETOMADA, TETO_DE_EVENTOS_LIDOS, varrerRetomada, type DepsDaRetomada, type ResumoDaVarredura, type UnidadeDaRetomada } from './chatwoot-sofia-retomada.js';
+import { DONO, estadoDosWorkers, quemLidera } from './worker-lease.js';
+import {
+  ENTRE_RETOMADAS_DA_CONVERSA_MS,
+  ID_RETOMADA,
+  POR_UNIDADE_POR_DIA,
+  TETO_DE_EVENTOS_LIDOS,
+  TIPO_DA_MARCA,
+  TIPO_DA_MARCA_SECA,
+  varrerRetomada,
+  type DepsDaRetomada,
+  type ResultadoDaMarca,
+  type ResumoDaVarredura,
+  type UnidadeDaRetomada,
+} from './chatwoot-sofia-retomada.js';
 
 /** de quanto em quanto tempo a varredura roda */
 export const VARREDURA_DA_RETOMADA_MS = 5 * 60_000;
 /** a primeira, depois de subir: dá tempo ao banco de automações, à configuração das caixas e à retomada da vigia «Sofia parou» (90 s) */
 const PRIMEIRA_MS = 4 * 60_000;
+
+/** O pedaço do banco que a marca usa (o teste troca por um falso). */
+export interface BancoDaMarca {
+  $transaction<T>(fn: (tx: TransacaoDaMarca) => Promise<T>): Promise<T>;
+}
+export interface TransacaoDaMarca {
+  $executeRaw(strings: TemplateStringsArray, ...valores: unknown[]): Promise<unknown>;
+  sofiaEvento: {
+    count(a: { where: { unitSlug: string; tipo: { in: string[] }; criadoEm: { gte: Date } } }): Promise<number>;
+    findFirst(a: { where: { unitSlug: string; conversa: number; tipo: { in: string[] }; criadoEm: { gte: Date } }; select: { id: true } }): Promise<{ id: string } | null>;
+    create(a: { data: { unitSlug: string; conversa: number; tipo: string; nome: string; detalhe: string } }): Promise<unknown>;
+  };
+}
+
+/**
+ * A marca, ATÔMICA entre processos: dentro de uma transação pega `pg_advisory_xact_lock` da (unidade, conversa), confere a marca das últimas 24 h e o teto da unidade e só então grava. Dois processos
+ * varrendo juntos (lease fail-open depois de 3 erros de banco, deploy start-first, varredura que sobrevive ao `stop`) não passam os dois: o segundo espera o lock, vê a marca do primeiro e desiste.
+ * No seco a marca real também barra (a conversa já retomada de verdade não é «retomaria»); a seca só barra o seco, e o teto conta o tipo do próprio modo.
+ */
+export async function marcarComTrava(db: BancoDaMarca, m: { slug: string; conversa: number; tipo: string; nome: string; detalhe: string }, agora: number): Promise<ResultadoDaMarca> {
+  const desde = new Date(agora - ENTRE_RETOMADAS_DA_CONVERSA_MS);
+  const tiposQueBarram = m.tipo === TIPO_DA_MARCA_SECA ? [TIPO_DA_MARCA, TIPO_DA_MARCA_SECA] : [TIPO_DA_MARCA];
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ID_RETOMADA}:${m.slug}:${m.conversa}`}))`;
+    if (await tx.sofiaEvento.findFirst({ where: { unitSlug: m.slug, conversa: m.conversa, tipo: { in: tiposQueBarram }, criadoEm: { gte: desde } }, select: { id: true } })) return 'ja-retomada';
+    if ((await tx.sofiaEvento.count({ where: { unitSlug: m.slug, tipo: { in: [m.tipo] }, criadoEm: { gte: desde } } })) >= POR_UNIDADE_POR_DIA) return 'teto-da-unidade-por-dia';
+    await tx.sofiaEvento.create({ data: { unitSlug: m.slug, conversa: m.conversa, tipo: m.tipo, nome: m.nome, detalhe: m.detalhe } });
+    return 'gravada';
+  });
+}
+
+/** Este processo lidera os workers AGORA? Com lease: o banco confirma que o dono sou eu e que não venceu; sem lease (banco fora de ar, fail-open) vale o que o supervisor diz. */
+export async function souOLider(): Promise<boolean> {
+  const e = estadoDosWorkers();
+  if (!e?.lider) return false;
+  if (e.modo === 'sem-lease') return true;
+  const l = await quemLidera();
+  return !!l && l.owner === DONO && !l.vencido;
+}
 
 /** A chave desta unidade (catálogo): desligada por padrão. */
 export const estadoDaRetomada = (slug: string, env: NodeJS.ProcessEnv = process.env) => estadoDaAutomacao(slug, ID_RETOMADA, env.CHATWOOT_SOFIA_RETOMADA_SLUGS);
@@ -51,7 +102,8 @@ export function depsReais(e: NodeJS.ProcessEnv = process.env): DepsDaRetomada {
       const estado = conta ? estadoDoReceptor(conta, e) : null;
       return estado ? { portas: estado.portas, mem: estado.mem } : null;
     },
-    marcar: (m) => registrarEventoDaSofia({ slug: m.slug, conversa: m.conversa, tipo: m.tipo, nome: m.nome, detalhe: m.detalhe }),
+    marcar: (m) => marcarComTrava(prisma as unknown as BancoDaMarca, m, Date.now()),
+    lider: souOLider,
     rodar: (m, conta) => rodarSofia(m, conta.portas, conta.mem),
   };
 }

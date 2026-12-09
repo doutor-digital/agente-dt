@@ -20,13 +20,15 @@ import {
   MINUTOS_MINIMOS,
   POR_UNIDADE_POR_DIA,
   POR_VARREDURA,
+  DETALHE_GRAVOU,
   TIPO_DA_MARCA,
   TIPO_DA_MARCA_SECA,
   varrerRetomada,
   type DepsDaRetomada,
   type EventoDoRegistro,
+  type ResultadoDaMarca,
 } from './chatwoot-sofia-retomada.js';
-import { unidadesDaRetomada } from './chatwoot-sofia-retomada-worker.js';
+import { marcarComTrava, unidadesDaRetomada, type BancoDaMarca } from './chatwoot-sofia-retomada-worker.js';
 
 const SLUG = 'doutor-hernia-parauapebas';
 /** quarta-feira, 12h em São Paulo — injetado em tudo: nada aqui lê o relógio real */
@@ -62,6 +64,16 @@ interface Opcoes {
   cartao?: { leadId: number } | null;
   caixasDaUnidade?: number[];
   falha?: { conversa?: boolean; mensagens?: boolean; registro?: boolean; marca?: boolean };
+  /** status da conversa no Chatwoot (padrão `open`) */
+  status?: string | null;
+  /** o Kommo não responde (a conferência do cartão lança) */
+  kommoFora?: boolean;
+  /** a rodada da Sofia falha (modelo fora do ar) */
+  sofiaFalha?: boolean;
+  /** este processo ainda lidera os workers? (padrão sim) */
+  lider?: boolean;
+  /** latência do POST ao Chatwoot, ms (para duas varreduras ao mesmo tempo) */
+  latenciaPostMs?: number;
 }
 
 function mundo(o: Opcoes = {}) {
@@ -74,9 +86,13 @@ function mundo(o: Opcoes = {}) {
   const leituras = { conversa: 0, caixa: 0, mensagens: 0, registro: 0 };
   const rodadas: string[] = [];
   const mem = novaMemoriaDaIa();
+  /** o relógio do mundo (os testes de linha do tempo o avançam) */
+  const rel = { t: AGORA };
+  const abriu: number[] = [];
   const unit = { id: 'u1', slug: SLUG, businessHoursEnabled: false, ...o.unidade } as unknown as Unit;
   const lida: ConversaLida = { id: CONVERSA, nome: 'Paciente Inventado', telefone: '+5500000000000', attrs: {}, etiquetas: [], grupo: false, interno: false, ...o.lida };
   let cartao = o.cartao === undefined ? null : o.cartao;
+  const kommo = { consultas: 0 };
   const portas: PortasDaIa = {
     estado: () => o.sofia ?? 'ligado',
     unidade: async () => unit,
@@ -87,10 +103,12 @@ function mundo(o: Opcoes = {}) {
     },
     nota: async (_c, texto) => void notas.push(texto),
     publica: async (conversa, texto) => {
+      if (o.latenciaPostMs) await new Promise((r) => setTimeout(r, o.latenciaPostMs));
       publicas.push({ conversa, texto });
-      mensagens.push(nos(900 + publicas.length, 0)); // a resposta aparece na conversa
+      mensagens.push({ ...nos(900 + publicas.length, 0), created_at: Math.floor(rel.t / 1000) }); // a resposta aparece na conversa
       return { usuario: 3 };
     },
+    abrirParaEquipe: async (c) => void abriu.push(c),
     agendaReal: async () => [],
     passarParaEquipe: async () => undefined,
     transcrever: async () => '',
@@ -99,22 +117,38 @@ function mundo(o: Opcoes = {}) {
       if (o.falha?.conversa) throw new Error('Chatwoot fora');
       return lida;
     },
-    caixaDaConversa: async () => {
+    leituraDaConversa: async () => {
       leituras.caixa++;
-      return o.caixa === undefined ? CAIXA : o.caixa;
+      return { caixa: o.caixa === undefined ? CAIXA : o.caixa, status: o.status === undefined ? 'open' : o.status };
     },
-    cartaoNoKommo: async () => cartao,
-    sofia: async () => ({ resposta: 'Olá! Vi sua mensagem e já te ajudo.', acoes: [], pix: null, cartao: null, passouParaEquipe: false }),
+    cartaoNoKommo: async () => {
+      kommo.consultas++;
+      if (o.kommoFora) throw new Error('Kommo 503');
+      return cartao;
+    },
+    sofia: async () => (o.sofiaFalha ? null : { resposta: 'Olá! Vi sua mensagem e já te ajudo.', acoes: [], pix: null, cartao: null, passouParaEquipe: false }),
     agendar: (fn, ms) => setTimeout(fn, ms),
     cancelar: (t) => clearTimeout(t as NodeJS.Timeout),
     hoje: () => '2026-12-09',
-    agora: () => new Date(AGORA),
+    agora: () => new Date(rel.t),
     registrarEvento: async (e: EventoDaSofia) => {
-      registro.push({ unitSlug: e.slug, conversa: e.conversa, tipo: e.tipo, nome: e.nome ?? null, detalhe: e.detalhe ?? null, criadoEm: new Date(AGORA) });
+      registro.push({ unitSlug: e.slug, conversa: e.conversa, tipo: e.tipo, nome: e.nome ?? null, detalhe: e.detalhe ?? null, criadoEm: new Date(rel.t) });
     },
   };
+  /** a MESMA marca atômica que o banco faz (confere e grava sem `await` no meio), para dois «processos» disputarem */
+  const marcar: DepsDaRetomada['marcar'] = async (m) => {
+    if (o.falha?.marca) throw new Error('banco fora');
+    const desde = rel.t - 24 * HORA;
+    const barram = m.tipo === TIPO_DA_MARCA_SECA ? [TIPO_DA_MARCA, TIPO_DA_MARCA_SECA] : [TIPO_DA_MARCA];
+    if (registro.some((e) => e.unitSlug === m.slug && e.conversa === m.conversa && barram.includes(e.tipo) && e.criadoEm.getTime() >= desde)) return 'ja-retomada' as ResultadoDaMarca;
+    if (registro.filter((e) => e.unitSlug === m.slug && e.tipo === m.tipo && e.criadoEm.getTime() >= desde).length >= POR_UNIDADE_POR_DIA) return 'teto-da-unidade-por-dia';
+    marcas.push({ tipo: m.tipo, nome: m.nome, detalhe: m.detalhe });
+    registro.push({ unitSlug: m.slug, conversa: m.conversa, tipo: m.tipo, nome: m.nome, detalhe: m.detalhe, criadoEm: new Date(rel.t) });
+    return 'gravada';
+  };
   const deps: DepsDaRetomada = {
-    agora: () => AGORA,
+    agora: () => rel.t,
+    lider: async () => o.lider ?? true,
     unidades: () => [{ slug: SLUG, caixas: new Set(o.caixasDaUnidade ?? [CAIXA]) }],
     estado: () => o.retomada ?? 'ligado',
     eventos: async () => {
@@ -123,11 +157,7 @@ function mundo(o: Opcoes = {}) {
       return registro;
     },
     conta: () => ({ portas, mem }),
-    marcar: async (m) => {
-      if (o.falha?.marca) throw new Error('banco fora');
-      marcas.push({ tipo: m.tipo, nome: m.nome, detalhe: m.detalhe });
-      registro.push({ unitSlug: m.slug, conversa: m.conversa, tipo: m.tipo, nome: m.nome, detalhe: m.detalhe, criadoEm: new Date(AGORA) });
-    },
+    marcar,
     rodar: async (m, conta) => {
       const d = await rodarSofia(m, conta.portas, conta.mem);
       rodadas.push(d);
@@ -135,38 +165,81 @@ function mundo(o: Opcoes = {}) {
     },
     simular: (u, automacao, s) => void simulacoes.push({ unitId: u.id, automacao, s }),
   };
-  return { deps, registro, mensagens, publicas, notas, simulacoes, marcas, leituras, rodadas, mem, portas, trava: (c: { leadId: number } | null) => void (cartao = c) };
+  /** o OUTRO processo: mesma conversa, mesmo Registro, memória própria */
+  const outroProcesso = (): DepsDaRetomada => {
+    const outra = novaMemoriaDaIa();
+    return { ...deps, conta: () => ({ portas, mem: outra }), rodar: async (m, conta) => rodarSofia(m, conta.portas, conta.mem) };
+  };
+  return { deps, registro, mensagens, publicas, notas, simulacoes, marcas, leituras, rodadas, mem, portas, rel, abriu, kommo, outroProcesso, trava: (c: { leadId: number } | null) => void (cartao = c) };
 }
 
 // ── o caso que motivou: conversa 2803 ──────────────────────────────────────────────────────────────
 
-test('caso 2803: calada por «cartao-no-kommo» 11 h atrás, a trava caiu → a rodada normal responde e a marca fica no Registro', async () => {
-  const w = mundo({ cartao: null });
-  const r = await varrerRetomada(w.deps);
-  assert.equal(r.retomadas, 1);
-  assert.deepEqual(r.desfechos, ['enviada']);
-  assert.equal(w.publicas.length, 1);
-  assert.equal(w.publicas[0]!.conversa, CONVERSA);
-  assert.deepEqual(w.marcas.map((m) => [m.tipo, m.nome]), [[TIPO_DA_MARCA, 'cartao-no-kommo']]);
-  // a marca guarda o id da mensagem e a idade, nunca telefone, nome nem texto
-  assert.equal(w.marcas[0]!.detalhe, '501|660min');
+test('caso 2803, linha do tempo REAL: o worker varre a cada 5 min, o cartão segura por 3 h e depois cai → nada gasto enquanto segura, UMA resposta depois que cai', async () => {
+  const T0 = AGORA - 11 * HORA; // a mensagem do paciente
+  const w = mundo({ cartao: { leadId: 77 }, eventos: [ev('decisao', 'cartao-no-kommo', 11 * HORA - MIN)] });
+  const linha: string[] = [];
+  let caiuEm = 0;
+  for (w.rel.t = T0 + 5 * MIN; w.rel.t <= T0 + 20 * HORA; w.rel.t += 5 * MIN) {
+    if (!caiuEm && w.rel.t >= T0 + 3 * HORA) {
+      w.trava(null); // a caixa deixou de ser do Kommo / o cartão fechou
+      caiuEm = w.rel.t;
+    }
+    const r = await varrerRetomada(w.deps);
+    if (r.desfechos.length) linha.push(`+${Math.round((w.rel.t - T0) / MIN)}min:${r.desfechos.join(',')}`);
+    if (!caiuEm) assert.equal(w.marcas.length, 0, 'enquanto o cartão segura NÃO se grava marca (a única tentativa não é gasta)');
+  }
+  assert.equal(w.publicas.length, 1, `uma resposta ao paciente; linha do tempo: ${linha.join(' ')}`);
+  assert.deepEqual(w.rodadas, ['enviada']);
+  assert.equal(w.marcas.length, 1);
+  // a resposta saiu em até 1 h depois de a trava cair (a conferência é de hora em hora) e nunca antes
+  const quando = Number(/\+(\d+)min/.exec(linha[0]!)![1]) * MIN + T0;
+  assert.ok(quando >= caiuEm && quando <= caiuEm + HORA + 5 * MIN, linha.join(' '));
+  // custo: uma ida ao Kommo por hora enquanto segura (+ a da rodada), nunca uma por varredura
+  assert.ok(w.kommo.consultas <= 20 + 2, `consultas ao Kommo: ${w.kommo.consultas}`);
+  // a marca guarda o id da mensagem, a idade e a caixa, nunca telefone, nome nem texto
+  assert.match(w.marcas[0]!.detalhe, /^501\|\d+min\|cx10$/);
   assert.ok(!/\+55|Inventado|texto do paciente/.test(JSON.stringify(w.marcas)));
-  // a varredura seguinte não repete: a última pública já é da Sofia e a marca está no Registro
-  const r2 = await varrerRetomada(w.deps);
-  assert.equal(r2.retomadas, 0);
-  assert.equal(w.publicas.length, 1);
 });
 
-test('a rodada normal decide calar de novo (cartão ainda ativo): cala, e a mesma mensagem NÃO é tentada outra vez', async () => {
+test('cartão ainda ativo durante TODA a janela: não roda a rodada, não grava marca, não repete nota nem reabre a conversa', async () => {
   const w = mundo({ cartao: { leadId: 77 } });
+  for (const t of [11 * HORA, 12 * HORA, 13 * HORA]) {
+    w.rel.t = AGORA - 11 * HORA + t;
+    const r = await varrerRetomada(w.deps);
+    assert.equal(r.retomadas, 0);
+  }
+  assert.deepEqual([w.rodadas, w.marcas, w.notas, w.abriu, w.publicas], [[], [], [], [], []]);
+  assert.equal(w.leituras.conversa, 3, 'relê a conversa a cada hora, não a cada varredura');
+});
+
+test('a rodada retomada falha de novo (modelo fora do ar): UMA tentativa por mensagem, sem repetir', async () => {
+  const w = mundo({ eventos: [ev('decisao', 'falhou', 11 * HORA - MIN)], sofiaFalha: true });
   const r = await varrerRetomada(w.deps);
-  assert.equal(r.retomadas, 1);
-  assert.deepEqual(r.desfechos, ['cartao-no-kommo']);
+  assert.deepEqual(r.desfechos, ['falhou']);
   assert.equal(w.publicas.length, 0);
-  // a rodada gravou a decisão nova no Registro (é a que vale agora) e, mesmo assim, a mensagem não é retomada de novo
-  assert.ok(w.registro.some((e) => e.tipo === 'decisao' && e.nome === 'cartao-no-kommo' && e.criadoEm.getTime() === AGORA));
   for (let i = 0; i < 3; i++) assert.equal((await varrerRetomada(w.deps)).retomadas, 0);
   assert.equal(w.marcas.length, 1);
+});
+
+test('kommo-indisponivel: Kommo ainda fora = não gasta; Kommo de volta (sem cartão) = retoma', async () => {
+  const fora = mundo({ eventos: [ev('decisao', 'kommo-indisponivel', 11 * HORA - MIN)], kommoFora: true });
+  const r = await varrerRetomada(fora.deps);
+  assert.equal(r.puladas['motivo-ainda-vale'], 1);
+  assert.deepEqual([fora.marcas.length, fora.publicas.length], [0, 0]);
+  esquecerDescartes(); // mesmo instante de decisão do mundo anterior
+  const volta = mundo({ eventos: [ev('decisao', 'kommo-indisponivel', 11 * HORA - MIN)] });
+  assert.equal((await varrerRetomada(volta.deps)).retomadas, 1);
+});
+
+test('SECO usa a MESMA conferência: com o cartão ainda segurando NÃO anota «retomaria»; com a trava caída, anota', async () => {
+  const segura = mundo({ retomada: 'seco', cartao: { leadId: 77 } });
+  const r = await varrerRetomada(segura.deps);
+  assert.equal(r.simuladas, 0);
+  assert.deepEqual([segura.marcas.length, segura.simulacoes.length], [0, 0]);
+  esquecerDescartes();
+  const caiu = mundo({ retomada: 'seco' });
+  assert.equal((await varrerRetomada(caiu.deps)).simuladas, 1);
 });
 
 test('usa a MESMA memória da conta: rodada já andando na conversa não é duplicada', async () => {
@@ -477,4 +550,98 @@ test('por caixa: sem lista a caixa participa; caixa com lista só participa se a
   assert.ok(unidadesDaRetomada().find((u) => u.slug === SLUG)!.caixas.has(10), 'caixa 10 com a retomada na lista');
   aplicarConfigs([comLista(['chatwoot-sofia-retomada'])]);
   assert.ok(!unidadesDaRetomada().find((u) => u.slug === SLUG)!.caixas.has(10), 'só a retomada, sem a Sofia na caixa: não há quem retome');
+});
+
+// ── conversa resolvida / «Perdido» ───────────────────────────────────────────────────────────────────
+
+test('NÃO retoma: conversa que a equipe já resolveu (ou adiou, ou de status desconhecido) — nem responde nem reabre', async () => {
+  for (const status of ['resolved', 'snoozed', null, 'algo-novo']) {
+    esquecerDescartes();
+    const w = mundo({ status });
+    const r = await varrerRetomada(w.deps);
+    assert.equal(r.retomadas, 0, String(status));
+    assert.equal(r.puladas['conversa-encerrada'], 1, String(status));
+    assert.deepEqual([w.publicas, w.abriu, w.marcas, w.notas], [[], [], [], []], String(status));
+  }
+  for (const status of ['open', 'pending']) {
+    esquecerDescartes();
+    assert.equal((await varrerRetomada(mundo({ status }).deps)).retomadas, 1, status);
+  }
+});
+
+test('NÃO retoma: conversa em «Perdido» (nem responde, nem o resgate move Perdido → Resgate sem o paciente ter voltado)', async () => {
+  const w = mundo({ lida: { attrs: { etapa: 'Perdido', motivo_nao_agendamento: 'Preço' } } });
+  let etapa = 0;
+  (w.portas as any).gravarEtapa = async () => void etapa++;
+  const r = await varrerRetomada(w.deps);
+  assert.equal(r.retomadas, 0);
+  assert.equal(r.puladas['em-perdido'], 1);
+  assert.deepEqual([w.publicas, w.marcas, w.abriu, etapa], [[], [], [], 0]);
+});
+
+test('sem-texto em rodada que GRAVOU algo (detalhe «gravou»): não retoma (cancelar_consulta e cadastrar_paciente não deixam outro rastro no Registro)', () => {
+  const c = (detalhe: string | null) => candidatasDoRegistro([{ ...ev('decisao', 'sem-texto', 12 * HORA), detalhe }], AGORA).length;
+  assert.equal(c(DETALHE_GRAVOU), 0);
+  assert.equal(c(null), 1);
+});
+
+// ── dois processos, liderança ────────────────────────────────────────────────────────────────────────
+
+test('DOIS processos (memórias diferentes) varrendo juntos, com o POST ao Chatwoot lento: UMA mensagem ao paciente, uma marca', async () => {
+  const w = mundo({ latenciaPostMs: 300 });
+  const [a, b] = await Promise.all([varrerRetomada(w.deps), varrerRetomada(w.outroProcesso())]);
+  assert.equal(w.publicas.length, 1);
+  assert.equal(w.marcas.length, 1);
+  assert.equal(a.retomadas + b.retomadas, 1);
+  assert.equal(a.puladas['ja-retomada'] ?? b.puladas['ja-retomada'], 1, 'o segundo viu a marca do primeiro na transação');
+});
+
+test('quem perdeu a liderança dos workers não retoma (conferido antes de reservar a conversa)', async () => {
+  const w = mundo({ lider: false });
+  const r = await varrerRetomada(w.deps);
+  assert.equal(r.retomadas, 0);
+  assert.equal(r.puladas['sem-lideranca'], 1);
+  assert.deepEqual([w.marcas, w.publicas, w.rodadas], [[], [], []]);
+});
+
+test('marcarComTrava: lock da (unidade, conversa) ANTES de ler a marca, e só grava se nada barra', async () => {
+  const chamadas: string[] = [];
+  let achou: { id: string } | null = null;
+  let quantas = 0;
+  const db: BancoDaMarca = {
+    $transaction: async (fn) =>
+      fn({
+        $executeRaw: async (strings: TemplateStringsArray, ...v: unknown[]) => void chamadas.push(`lock ${strings.join('?')} ${String(v[0])}`),
+        sofiaEvento: {
+          findFirst: async (a) => (chamadas.push(`find ${a.where.tipo.in.join('+')}`), achou),
+          count: async () => (chamadas.push('count'), quantas),
+          create: async (a) => void chamadas.push(`create ${a.data.tipo} ${a.data.detalhe}`),
+        },
+      }),
+  };
+  const m = { slug: SLUG, conversa: CONVERSA, tipo: TIPO_DA_MARCA, nome: 'falhou', detalhe: '501|11min|cx10' };
+  assert.equal(await marcarComTrava(db, m, AGORA), 'gravada');
+  assert.match(chamadas[0]!, /^lock SELECT pg_advisory_xact_lock\(hashtext\(\?\)\) chatwoot-sofia-retomada:doutor-hernia-parauapebas:2803$/);
+  assert.deepEqual(chamadas.slice(1), ['find retomada', 'count', 'create retomada 501|11min|cx10']);
+  // outro processo já marcou nas últimas 24 h: não grava
+  chamadas.length = 0;
+  achou = { id: 'x' };
+  assert.equal(await marcarComTrava(db, m, AGORA), 'ja-retomada');
+  assert.ok(!chamadas.some((c) => c.startsWith('create')));
+  // teto da unidade
+  chamadas.length = 0;
+  achou = null;
+  quantas = POR_UNIDADE_POR_DIA;
+  assert.equal(await marcarComTrava(db, m, AGORA), 'teto-da-unidade-por-dia');
+  assert.ok(!chamadas.some((c) => c.startsWith('create')));
+  // no seco a marca REAL também barra; a seca só barra o seco
+  chamadas.length = 0;
+  quantas = 0;
+  await marcarComTrava(db, { ...m, tipo: TIPO_DA_MARCA_SECA }, AGORA);
+  assert.equal(chamadas[1], 'find retomada+retomada-seco');
+});
+
+test('o banco falha ao marcar: não retoma', async () => {
+  const w = mundo({ falha: { marca: true } });
+  assert.equal((await varrerRetomada(w.deps)).retomadas, 0);
 });
