@@ -209,18 +209,18 @@ export const ACEITE: CasoDeAceite[] = [
   [OFERTAS_6.umComDoisBotoesDeHora, 'Quarta 9h', true], [OFERTAS_6.umComDoisBotoesDeHora, 'Quinta 10h', true],
   [OFERTAS_6.doisComDoisBotoesDeHora, 'Quarta 9h', true], [OFERTAS_6.doisComDoisBotoesDeHora, 'Quinta 10h', true], [OFERTAS_6.doisComDoisBotoesDeHora, 'Confirmar', false],
   [OFERTAS_6.botoesDeHoraSemTexto, 'Quarta 9h', true], [OFERTAS_6.botoesDeHoraSemTexto, 'Quinta 10h', true], [OFERTAS_6.botoesDeHoraSemTexto, 'ok', false],
-  // 6ª rodada (sênior): «confirmar» com OUTRO objeto não é pergunta do horário; com objeto de marcação, ou terminando a pergunta, e com horário ofertado, é
+  // 6ª rodada (sênior): «confirmar» com OUTRO objeto não é pergunta do horário. 11ª rodada: «confirmar» NÃO tem regra própria; vale o que a main já fazia (pergunta com horário/agend/reserv)
   ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar se você tem convênio?', 'sim', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar o seu e-mail?', 'sim', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar seu nome completo?', 'pode', false],
   ['Posso confirmar sua consulta?\n[[botoes: Sim | Não]]', 'Sim', false],
   ['Posso confirmar sua consulta?\n[[botoes: Sim | Não]]', 'sim', false],
-  ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar a consulta?', 'sim', true],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar a consulta?', 'sim', false], // 11ª rodada: regra do confirmar retirada; igual à main
   ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar a reserva?', 'pode', true],
-  ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar pra você?', 'sim', true],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar pra você?', 'sim', false], // 11ª rodada: regra do confirmar retirada; igual à main
   ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar o horário?\n[[botoes: Sim | Não]]', 'Sim', true],
   ['Tenho quarta-feira, 04/11, às 09h livre. Você confirma que a dor é na lombar?', 'sim', false],
-  // 8ª rodada (sênior): «confirmar» no FIM da pergunta, sem objeto de marcação, não é aceite (o ramo foi apagado)
+  // 8ª rodada (sênior): «confirmar» no FIM da pergunta, sem objeto de marcação, não é aceite
   ['Tenho quarta-feira, 04/11, às 09h livre. Seu e-mail é esse mesmo, posso confirmar?', 'sim', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. Antes, tem convênio? Posso confirmar?', 'sim', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. O telefone de contato é este mesmo, posso confirmar?', 'sim', false],
@@ -228,18 +228,24 @@ export const ACEITE: CasoDeAceite[] = [
   ['Tenho quarta-feira, 04/11, às 09h livre. Seu CPF termina em 00, confirmo?', 'sim', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. Você não tem convênio, certo? Posso confirmar?', 'sim', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. Seu nome completo é esse, posso confirmar?', 'pode', false],
-  // 9ª rodada (sênior): objeto de marcação só vale no FIM da pergunta (senão «confirmar a consulta» + outro assunto virava aceite)
+  // 9ª rodada (sênior): «confirmar a consulta/marcação» + outro assunto não é aceite
   ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar a consulta depois que você me passar o convênio?', 'sim', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. Para confirmar a consulta, você tem convênio?', 'sim', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. Antes de confirmar a marcação: a dor é na lombar?', 'sim', false],
-  // 10ª rodada (sênior): a pergunta INTEIRA tem de ser só «[posso] confirmar <objeto>?» (âncora no começo e no fim)
+  // 10ª rodada (sênior): «confirmar» + objeto no fim de pergunta de OUTRO assunto não é aceite
   ['Tenho quarta-feira, 04/11, às 09h livre. Você tem convênio para eu confirmar a consulta?', 'sim', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. Seu nome completo é esse mesmo, para eu confirmar a marcação?', 'sim', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. A dor é na lombar mesmo, posso confirmar a consulta?', 'sim', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. Você vem com acompanhante, aí eu confirmo pra você?', 'sim', false],
-  ['Tenho quarta-feira, 04/11, às 09h livre. Confirmo a marcação?', 'pode', true],
-  ['Tenho quarta-feira, 04/11, às 09h livre. Então, posso confirmar a consulta?', 'sim', true],
-  ['Tenho quarta-feira, 04/11, às 09h livre. Confirmo pra você?', 'pode', true],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Confirmo a marcação?', 'pode', false], // 11ª rodada: regra do confirmar retirada; igual à main
+  ['Tenho quarta-feira, 04/11, às 09h livre. Então, posso confirmar a consulta?', 'sim', false], // 11ª rodada: regra do confirmar retirada; igual à main
+  ['Tenho quarta-feira, 04/11, às 09h livre. Confirmo pra você?', 'pode', false], // 11ª rodada: regra do confirmar retirada; igual à main
+  // 11ª rodada (sênior, s10-687): a afirmação de OUTRO assunto vem antes do «posso confirmar pra você?» (a main recusa)
+  ['Tenho quarta-feira, 04/11, às 09h livre. O seu convênio precisa de autorização da operadora. Posso confirmar pra você?', 'sim', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Alguns planos cobrem a fisioterapia, outros não. Posso confirmar pra você?', 'sim', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Não sei se o estacionamento é conveniado. Confirmo pra você?', 'sim', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. O valor da avaliação eu preciso checar com a recepção. Posso confirmar pra você?', 'pode', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Antes, tem convênio? Posso confirmar a consulta?', 'sim', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar o agendamento?', 'sim', true],
   ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar esse horário?', 'pode', true],
 ];

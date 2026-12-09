@@ -221,18 +221,6 @@ const POSICAO: Record<string, number> = { primeiro: 0, primeira: 0, segundo: 1, 
 const DA_OFERTA = new Set(['hoje', 'amanha', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'segunda', 'manha', 'tarde']);
 /** Ao que a Sofia perguntou por último: só vale «sim» solto se a pergunta era sobre o horário/marcar. */
 const PERGUNTA_DO_HORARIO = /hor[áa]rio|reserv|marc(?:ar|o|amos)|agend|fech|qual\s+(?:fica|prefere|melhor|desses)|\bpode\s+ser\b|combina|encaix|seguir|\d{1,2}\s*(?:h|:)|op[çc][ãa]o|qual\s+dos?|prefere/i;
-/**
- * «Confirmar» só pergunta do HORÁRIO quando (1) a Sofia ofereceu um horário na própria mensagem e (2) a pergunta INTEIRA é SÓ o pedido de confirmação: «[posso] confirmar <objeto de marcação>?» («o horário»,
- * «a consulta», «a reserva», «o agendamento», «a marcação», «pra você»). Gramática fechada, sem `.*` em lugar nenhum: âncora no COMEÇO (prefixo curto e fixo: «então/ok…», «posso/podemos/quer que eu/devo/vou») e no
- * FIM. Qualquer coisa a mais na pergunta («Você tem convênio para eu confirmar a consulta?», «A dor é na lombar mesmo, posso confirmar a consulta?», «Posso confirmar a consulta depois que você me passar o
- * convênio?») é OUTRA pergunta e o «sim» dela não é aceite. «Posso confirmar?» SOLTO (sem objeto) também NÃO é aceite, igual à main. Sem horário ofertado na mensagem («Posso confirmar sua consulta?» + botões
- * Sim | Não) também não é aceite.
- */
-const INICIO_DO_PEDIDO_DE_CONFIRMAR = String.raw`^\s*(?:(?:ent[ãa]o|ok|certo|perfeito|[óo]timo)[,!.]?\s+)?(?:(?:eu\s+)?(?:posso|podemos|quer\s+que\s+eu|devo|vou)\s+)?`;
-const CONFIRMA_O_HORARIO = new RegExp(
-  `${INICIO_DO_PEDIDO_DE_CONFIRMAR}confirm(?:ar|o|amos)\\s+(?:(?:o|a|esse|este|seu|sua)\\s+)?(?:hor[áa]rio|consulta|reserva|agendamento|marca[çc][ãa]o)\\s*[?!.]*\\s*$|${INICIO_DO_PEDIDO_DE_CONFIRMAR}confirm(?:ar|o|amos)\\s+(?:pra|para)\\s+voc[êe]\\s*[?!.]*\\s*$`,
-  'i',
-);
 /** A última fala da Sofia já é a confirmação de uma consulta marcada, não uma oferta. */
 const JA_CONFIRMADA = /(?:confirmad[ao]|marcad[ao]|agendad[ao]|te\s+esper)/i;
 
@@ -268,7 +256,7 @@ export function pacienteAceitouHorario(historico: ReadonlyArray<Fala>, agoraLoca
   if (JA_CONFIRMADA.test(oferta.texto) && ofertados.length === 0) return false;
   const pergunta = ultimaPergunta(oferta.texto);
   if (!pergunta && !botoes) return false;
-  if (pergunta && !PERGUNTA_DO_HORARIO.test(pergunta) && !(ofertados.length > 0 && CONFIRMA_O_HORARIO.test(pergunta))) return false; // «…Você tem convênio?» → «sim» é resposta a OUTRA pergunta
+  if (pergunta && !PERGUNTA_DO_HORARIO.test(pergunta)) return false; // «…Você tem convênio?» → «sim» é resposta a OUTRA pergunta
   const fala = historico.slice(ini, fim + 1).map((f) => f.texto).join(' ').trim();
   if (!fala || fala.length > 60 || fala.includes('?')) return false;
   // Dois ou mais horários DISTINTOS na oferta («09h ou 10h», «terça ou quinta», botões «10h | 16h» ou «Terça | Quinta»): «ok», «sim», «beleza», «ok obrigada» não dizem QUAL. Aí só vale fala
