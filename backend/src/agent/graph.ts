@@ -2167,9 +2167,10 @@ export async function buildAgentGraph(
 
       // Frase repetida, SÓ EM SECO (frase-repetida.ts, chave por unidade): a resposta traz uma frase quase igual a uma das últimas falas da própria Sofia. Aqui NADA muda — o texto que
       // sai é o de sempre e não há chamada extra ao modelo: o passo no rastro diz o motivo e quantas palavras um corte tiraria (sem texto de paciente), para medir antes de cortar.
-      // A análise é feita sobre o TEXTO FINAL, o que de fato vai ao paciente: DEPOIS do guardrail (que pode trocar a resposta inteira por FALLBACK_PRECO, FALLBACK_LACUNA, a frase do passe ou
+      // A análise é feita sobre o texto da VOLTA em que este código roda, DEPOIS do guardrail (que pode trocar a resposta inteira por FALLBACK_PRECO, FALLBACK_LACUNA, a frase do passe ou
       // FALLBACK_LOOP_GUARDRAIL) e da confirmação padronizada. O passo diz se o código trocou a resposta do modelo (`respostaTrocadaPeloCodigo`), para a leitura separar os dois casos.
-      // Conta UMA vez por traceId (o `validar` pode refazer o turno e voltar aqui). Mesmos portões da pergunta repetida (nada sobre resposta fixa, passagem à equipe ou turno que marcou).
+      // LIMITE CONHECIDO (declarado, não consertado): conta UMA vez por traceId, e o `validar` pode refazer o turno e voltar aqui; nesse caso fica gravada a 1ª VOLTA (que pode não ser a que saiu) e a que
+      // saiu NÃO é gravada. Saber qual volta sai só se sabe depois do `validar`; por isso a leitura do seco é por amostra, turno a turno. Mesmos portões da pergunta repetida (nada sobre resposta fixa, passagem à equipe ou turno que marcou).
       // Falha da conferência NUNCA vira falha da resposta.
       if (fraseRepetidaRegistra(unit.slug) && !trava && !passouPorSinal && !candidatoNoTurno && !respostaFixa && !midiaFixa && repetidas.length === 0) {
         try {

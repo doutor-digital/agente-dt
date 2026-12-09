@@ -136,8 +136,9 @@ const mesmosMarcadores = (a: string, b: string): boolean => {
 // ── o paciente perguntou? ─────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * O paciente PERGUNTOU? (a pergunta sem «?» é comum no WhatsApp). Quando a regra não tem certeza, ela erra para «perguntou»: o efeito disso é a explicação repetida NÃO entrar na conta
- * (quem pergunta de novo merece a resposta de novo), e é o lado que não corta resposta devida no dia em que este módulo passar a cortar. Por isso a pergunta é procurada
+ * O paciente PERGUNTOU? (a pergunta sem «?» é comum no WhatsApp). ATENÇÃO: isto é uma LISTA DE FORMAS, não um reconhecedor que erra para «perguntou». Pergunta que está FORA da lista conta como
+ * NÃO-pergunta e a afirmação repetida É registrada (conta a MAIS no seco). Exemplos que ficam fora (6ª rodada, sênior): «funciona sábado», «tem algum desconto», «serve pra hérnia», «preciso levar algo»,
+ * «vocês ficam em qual bairro» (na amostra de 30 perguntas novas, 13 foram reconhecidas). Quando a lista reconhece, o efeito é a explicação repetida NÃO entrar na conta. Dentro da lista a pergunta é procurada
  *   - em CADA mensagem do turno («Boa tarde» + «qual o endereço da clínica» são duas mensagens: juntá-las num texto só escondia a pergunta atrás do cumprimento);
  *   - em CADA oração da mensagem (depois de vírgula, ponto, «;» ou quebra de linha: «Bom dia, onde fica a clínica»);
  *   - depois de cumprimento, conectivo ou introdução («oi quanto custa», «ok, mas quanto tempo dura», «queria saber onde fica», «me diz qual o valor»).
