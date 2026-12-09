@@ -215,7 +215,7 @@ for (const c of CASOS) {
   });
 }
 
-test('são 19 casos, com ids únicos, e nenhum com nome real nem telefone', () => {
+test('são 19 casos, com ids únicos, e nenhum com número que pareça telefone', () => {
   assert.equal(CASOS.length, 19);
   assert.equal(new Set(CASOS.map((c) => c.id)).size, 19);
   for (const c of CASOS) assert.doesNotMatch(c.texto, /\d{4,}[-\s]?\d{4}/, `número parecido com telefone em ${c.id}`);

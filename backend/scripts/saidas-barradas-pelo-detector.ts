@@ -1,5 +1,5 @@
 /**
- * Indicador diário: respostas da IA JÁ ENTREGUES ao paciente que a verificação de saída de hoje (`verificarSaida`) barraria,
+ * Indicador: respostas da IA JÁ ENTREGUES ao paciente que a verificação de saída de hoje (`verificarSaida`) barraria,
  * por dia, unidade e regra. Meta: 0 nos dias depois do último conserto do detector. NÃO imprime o texto das mensagens.
  *
  * Como rodar (de dentro de backend/, Node 22):
@@ -8,21 +8,35 @@
  *   2. medir:
  *        pnpm exec tsx scripts/saidas-barradas-pelo-detector.ts /caminho/seguro/linhas.jsonl [--desde AAAA-MM-DD] [--falhar-se-houver]
  *
- * `--desde`: só conta respostas a partir desse dia. `--falhar-se-houver`: código de saída 2 se algum caso for achado (para alarme diário).
+ * `--desde AAAA-MM-DD` (ou `--desde=AAAA-MM-DD`): só conta respostas a partir desse dia. `--falhar-se-houver`: código de saída 2 se algum caso for achado (para quem agendar o alarme).
+ * Opção que o script não conhece (ou `--desde` sem data válida) é recusada com erro: nunca é ignorada em silêncio.
  * Código 3 = medição inválida (arquivo vazio, ou linhas quebradas): NÃO é «zero casos».
  * O dia vem do `created_at` do banco, sem converter fuso.
  */
 import { readFileSync } from 'node:fs';
 import { medirSaidasBarradas, relatorioDasSaidasBarradas, type LinhaEntregue } from '../src/lib/saidas-barradas-medicao.js';
 
+const USO = 'uso: tsx scripts/saidas-barradas-pelo-detector.ts <linhas.jsonl> [--desde AAAA-MM-DD | --desde=AAAA-MM-DD] [--falhar-se-houver]';
 const args = process.argv.slice(2);
-const arquivo = args.find((a) => !a.startsWith('--') && args[args.indexOf(a) - 1] !== '--desde');
-const desdeI = args.indexOf('--desde');
-const desde = desdeI >= 0 ? args[desdeI + 1] : null;
-const falhar = args.includes('--falhar-se-houver');
-
-if (!arquivo || (desdeI >= 0 && !/^\d{4}-\d{2}-\d{2}$/.test(desde ?? ''))) {
-  console.error('uso: tsx scripts/saidas-barradas-pelo-detector.ts <linhas.jsonl> [--desde AAAA-MM-DD] [--falhar-se-houver]');
+let arquivo: string | null = null;
+let desde: string | null = null;
+let falhar = false;
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
+  if (a === '--falhar-se-houver') falhar = true;
+  else if (a === '--desde') desde = args[++i] ?? '';
+  else if (a.startsWith('--desde=')) desde = a.slice('--desde='.length);
+  else if (a.startsWith('--')) {
+    console.error(`opção desconhecida: ${a}\n${USO}`);
+    process.exit(1);
+  } else if (arquivo === null) arquivo = a;
+  else {
+    console.error(`argumento a mais: ${a}\n${USO}`);
+    process.exit(1);
+  }
+}
+if (!arquivo || (desde !== null && !/^\d{4}-\d{2}-\d{2}$/.test(desde))) {
+  console.error(USO);
   process.exit(1);
 }
 
@@ -43,7 +57,7 @@ for (const l of readFileSync(arquivo, 'utf8').split('\n')) {
   }
 }
 
-// Falha ALTO: arquivo vazio ou quebrado nunca pode ser lido como «0 casos» (o alarme diário ficaria cego).
+// Falha ALTO: arquivo vazio ou quebrado nunca pode ser lido como «0 casos» (um alarme agendado ficaria cego).
 if (ignoradas > 0 || lidas === 0) {
   console.error(`medição inválida: ${lidas} linhas lidas, ${ignoradas} linhas com JSON quebrado ou sem os campos esperados — nada foi medido`);
   process.exit(3);
