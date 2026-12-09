@@ -539,7 +539,8 @@ test('APARÊNCIA caixa de escrever: a aba ativa «Responder | Nota» leva o fund
 // chip 📅 da consulta na linha de baixo do cabeçalho, num Chrome de verdade: o CSS real (modo + esta aparência + PC) sobre a árvore do Chatwoot 4.19.1 (ConversationHeader.vue / InboxName.vue; HTML do sênior, medir.mts).
 // Regra: o separador do chip só some quando NÃO há nada visível antes dele além do «#id»; com a pílula da Sofia ou o texto do adiamento ele fica.
 // Sem Chrome na máquina o teste é pulado; o texto das regras segue conferido no teste de CSS acima.
-const CHROME = ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((c) => existsSync(c));
+// só vale um Chrome que responde a --version (o /usr/bin/chromium de uma máquina com snap é um atalho que não abre página: então o teste é pulado, não falha)
+const CHROME = ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((c) => existsSync(c) && spawnSync(c, ['--version'], { timeout: 15000 }).status === 0 && !/snap/i.test(spawnSync(c, ['--version'], { encoding: 'utf8', timeout: 15000 }).stdout ?? ''));
 test('APARÊNCIA DOM (chip 📅): 8 arranjos da linha (caixa única, 2+ caixas, adiado, 2+ + adiado, cada um sem e com a Sofia): separador só quando há algo visível antes; reticências sempre', { skip: CHROME ? false : 'sem Chrome nesta máquina' }, () => {
   const btn = '<button type="button" class="truncate shrink-0">#938</button>', bol = '<span>•</span>';
   const caixa = '<div title="WhatsApp 0153" class="flex items-center gap-0.5 min-w-0"><span class="inline-flex size-4"><span class="i-woot-whatsapp size-full"></span></span><span class="truncate">WhatsApp 0153</span></div>';
@@ -550,12 +551,16 @@ test('APARÊNCIA DOM (chip 📅): 8 arranjos da linha (caixa única, 2+ caixas, 
   const base: Record<string, string> = { 'A caixa única': btn + chip, 'B 2+ caixas': btn + bol + caixa + chip, 'C adiado': btn + bol + adi + chip, 'D 2+ caixas + adiado': btn + bol + caixa + bol + adi + chip };
   const casos: Record<string, string> = {};
   for (const [k, v] of Object.entries(base)) { casos[k] = v; casos[k + ' + Sofia'] = sofia + v; }
-  const linhas = Object.entries(casos).map(([k, v]) => `<div data-caso="${k}" data-wap-cab style="width:340px"><div><div class="flex-col"><div>Ana</div><div class="flex items-center gap-1 conversation--header--actions" style="display:flex;gap:4px;width:300px;overflow:hidden">${v}</div></div></div></div>`).join('');
+  // Sofia FIXA («não atende este paciente», só o texto) + chip numa linha estreita de 200 px: o chip cede espaço 20 vezes mais rápido que o texto da Sofia (regra do #648); na main o texto fica com ~172 px
+  const fixa = '<span data-wap-sofia="1" data-m="calada" data-fixo=""><span class="st">Sofia não atende este paciente</span><button type="button" class="ic"></button></span>';
+  casos['E Sofia fixa @200px'] = fixa + btn + chip;
+  const larg = (k: string) => (k.endsWith('@200px') ? 200 : 300);
+  const linhas = Object.entries(casos).map(([k, v]) => `<div data-caso="${k}" data-wap-cab style="width:340px"><div><div class="flex-col"><div>Ana</div><div class="flex items-center gap-1 conversation--header--actions" style="display:flex;gap:4px;width:${larg(k)}px;overflow:hidden">${v}</div></div></div></div>`).join('');
   const pagina = `<!doctype html><html data-dd-wap data-dd-wa><head><meta charset="utf-8"><style>${CSS_MODO_WHATSAPP}\n${CSS_APARENCIA_WA}\n${CSS_PC}</style></head><body>${linhas}<pre id="o"></pre><script>
     var out = {}; document.querySelectorAll('[data-caso]').forEach(function(c){
       var chip = c.querySelector('[data-dd-wa-consulta]'), cs = getComputedStyle(chip), antes = getComputedStyle(chip, '::before'), linha = chip.parentNode, lr = linha.getBoundingClientRect(), cr = chip.getBoundingClientRect();
       var visiveis = [].filter.call(linha.children, function(e){ return e !== chip && getComputedStyle(e).display !== 'none'; }).map(function(e){ return e.textContent.trim(); });
-      out[c.getAttribute('data-caso')] = { sep: antes.display === 'none' ? '' : antes.content.replace(/"/g, ''), reticencias: cs.textOverflow, cabe: cr.right <= lr.right + 0.5, visiveis: visiveis };
+      var st = c.querySelector('.st'); out[c.getAttribute('data-caso')] = { sofiaW: st ? Math.round(st.getBoundingClientRect().width) : 0, sep: antes.display === 'none' ? '' : antes.content.replace(/"/g, ''), reticencias: cs.textOverflow, cabe: cr.right <= lr.right + 0.5, visiveis: visiveis };
     });
     document.getElementById('o').textContent = JSON.stringify(out);
   </script></body></html>`;
@@ -565,13 +570,16 @@ test('APARÊNCIA DOM (chip 📅): 8 arranjos da linha (caixa única, 2+ caixas, 
     const r = spawnSync(CHROME!, ['--headless=new', '--no-sandbox', '--disable-gpu', `--user-data-dir=${join(dir, 'perfil')}`, '--dump-dom', 'file://' + arq], { encoding: 'utf8', timeout: 60000 });
     const m = /<pre id="o">([^<]*)<\/pre>/.exec(r.stdout ?? '');
     assert.ok(m, 'o Chrome não devolveu a página: ' + String(r.stderr).slice(0, 300));
-    const res = JSON.parse(m![1]!.replace(/&quot;/g, '"').replace(/&amp;/g, '&')) as Record<string, { sep: string; reticencias: string; cabe: boolean; visiveis: string[] }>;
+    const res = JSON.parse(m![1]!.replace(/&quot;/g, '"').replace(/&amp;/g, '&')) as Record<string, { sofiaW: number; sep: string; reticencias: string; cabe: boolean; visiveis: string[] }>;
     const quero: Record<string, [string, string[]]> = {
       'A caixa única': ['', []], 'B 2+ caixas': ['', []],
       'C adiado': ['•', ['Adiado até amanhã']], 'D 2+ caixas + adiado': ['•', ['Adiado até amanhã']],
       'A caixa única + Sofia': ['·', ['Sofia atendendo']], 'B 2+ caixas + Sofia': ['·', ['Sofia atendendo']],
       'C adiado + Sofia': ['·', ['Sofia atendendo', 'Adiado até amanhã']], 'D 2+ caixas + adiado + Sofia': ['·', ['Sofia atendendo', 'Adiado até amanhã']],
     };
+    // linha estreita com a Sofia fixa: o texto da Sofia não encolhe antes do chip (na main: 172 de 179 px; com o chip mais forte que a regra do #648: ~107 px)
+    assert.ok(res['E Sofia fixa @200px']!.sofiaW >= 165, 'Sofia fixa: o texto da Sofia fica com ' + res['E Sofia fixa @200px']!.sofiaW + ' px (mínimo 165)');
+    assert.equal(res['E Sofia fixa @200px']!.reticencias, 'ellipsis');
     for (const [k, [sep, vis]] of Object.entries(quero)) {
       assert.equal(res[k]!.sep, sep, k + ': separador na frente do chip');
       assert.deepEqual(res[k]!.visiveis, vis, k + ': o que fica visível antes do chip (o «•» órfão e o nome da caixa não)');
