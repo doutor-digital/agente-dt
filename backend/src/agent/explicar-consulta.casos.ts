@@ -177,8 +177,8 @@ export const ACEITE: CasoDeAceite[] = [
   [OFERTAS.comMinutoPrefere, '15', true],
   [OFERTAS.comMinutoPrefere, '10:15', true],
   [OFERTAS.umComBotoes, 'Confirmar', true],
-  [OFERTAS.umConfirmar, 'Confirmar', true],
-  [OFERTAS.umConfirmar, 'sim', true],
+  [OFERTAS.umConfirmar, 'Confirmar', false], // 8ª rodada: era aceite (igual à main; «Posso confirmar?» solto não é aceite)
+  [OFERTAS.umConfirmar, 'sim', false], // 8ª rodada: era aceite (igual à main)
   [OFERTAS.manhaETarde, 'o último, de manhã', false],
   [OFERTAS.manhaETarde, 'o primeiro, à tarde', false],
   [OFERTAS.manhaETarde, 'o primeiro, de manhã', true],
@@ -220,6 +220,17 @@ export const ACEITE: CasoDeAceite[] = [
   ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar pra você?', 'sim', true],
   ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar o horário?\n[[botoes: Sim | Não]]', 'Sim', true],
   ['Tenho quarta-feira, 04/11, às 09h livre. Você confirma que a dor é na lombar?', 'sim', false],
+  // 8ª rodada (sênior): «confirmar» no FIM da pergunta, sem objeto de marcação, não é aceite (o ramo foi apagado)
+  ['Tenho quarta-feira, 04/11, às 09h livre. Seu e-mail é esse mesmo, posso confirmar?', 'sim', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Antes, tem convênio? Posso confirmar?', 'sim', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. O telefone de contato é este mesmo, posso confirmar?', 'sim', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Você vem com acompanhante, posso confirmar?', 'sim', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Seu CPF termina em 00, confirmo?', 'sim', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Você não tem convênio, certo? Posso confirmar?', 'sim', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Seu nome completo é esse, posso confirmar?', 'pode', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Confirmo pra você?', 'pode', true],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar o agendamento?', 'sim', true],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar esse horário?', 'pode', true],
 ];
 
 const PAGAMENTO = 'Formas de pagamento: Pix ou cartão em até 3x, com sinal de R$ 50 para reservar.';
