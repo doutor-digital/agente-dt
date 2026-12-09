@@ -23,6 +23,8 @@ export interface PrecosDaFonte {
   conveniado: number | null;
   /** Achou preços DIFERENTES para a mesma forma (duas fichas): o valor é desconhecido — e não vale cair para outro leitor, que chutaria um. */
   ambiguo: { noDia: boolean; antecipado: boolean };
+  /** O valor de «Consulta: R$ N» sem forma de pagamento (único, colado ao rótulo): não é nem do dia nem antecipado — só a reserva do leitor antigo pode transformá-lo em preço, e só se concordar com ele. */
+  semForma: number | null;
   /** Quantos «R$ N» o leitor viu. Visto e deixado vazio de propósito (sem rótulo, outro produto) ≠ não visto: só no segundo caso a reserva pode entrar. */
   leu: number;
 }
@@ -36,10 +38,12 @@ const ANTECIPADO_NEGADO = /\b(?:sem|nem|n[aã]o)\s+(?:(?!e\s|com\s)[^\s,.;:()]+\
 /** Preço de OUTRO produto («sessão avulsa R$ 150 no dia», pacote, exame) não é o da avaliação — a menos que a frase também fale dela. */
 const OUTRO_PRODUTO = /\bsess[aã]o\b|\bsess[oõ]es\b|\bpacote\b|\bretorno\b|\bexame\b(?!\s+f[ií]sico)|\bultrassom\b|\bondas?\s+de\s+choque\b|\bmensalidade\b/i;
 const DA_AVALIACAO = /avalia[cç][aã]o/i;
-/** Valor que a frase atribui à consulta/avaliação, sem dizer a forma («Consulta: R$ 250,00»). */
-const ROTULO_DA_CONSULTA = /\bconsulta\b|avalia[cç][aã]o|^\W*valor\W*$/i;
+/** O rótulo COLADO ao valor: a frase começa por «Consulta:», «Avaliação:» ou «Valor:» e o valor vem logo — «Infiltração (feita após a consulta): R$ 800» não é isso. */
+const ROTULO_DA_CONSULTA = /^\W*(?:valor\s+d[ae]\s+)?(?:a\s+|da\s+)?(?:consulta|avalia[cç][aã]o|valor)\W*$/i;
+/** O produto logo na abertura do trecho entre «(», «:» ou travessão e o valor: «(pacote de 10 sessões)», «- o pacote…» — e não «(já inclui a 1ª sessão)». */
+const NOME_DE_PRODUTO = /^\s*(?:(?:o|a|os|as|um|uma|cada|por|pelo|pela)\s+)?(?:\d+\s*)?(?:pacote|sess[aã]o|sess[oõ]es|retorno|exame\b(?!\s+f[ií]sico)|ultrassom|ondas?\s+de\s+choque|mensalidade)/i;
 /** Outra forma de pagar ou desconto: com isso na frase, o valor sem pista NÃO é «o do dia». */
-const OUTRA_FORMA = /\bpix\b|boleto|cart[aã]o|desconto|\bsinal\b|\bentrada\b|promo[cç][aã]o/i;
+const OUTRA_FORMA = /\bpix\b|boleto|cart[aã]o|desconto|\bsinal\b|\bentrada\b|promo[cç][aã]o|cr[eé]dito|d[eé]bito|dinheiro|[àa]\s+vista|parcel|\d\s*x\b/i;
 /** O ponto que fecha a frase — não o de «1.250,00» nem o de «ex.:» dentro de colchetes de ficha. */
 const FIM_DE_FRASE = /\n|;|(?<!\d)\.(?!\d)|(?<=,\d{1,2}|R\$[\s\u00a0]*[\d.]*\d)\.(?=\s|$)/;
 
@@ -50,13 +54,21 @@ function ultimoSeparador(t: string): { ini: number; fim: number } | null {
   return achado;
 }
 
-/** O trecho colado ao valor que NOMEIA o que custa («o pacote de 10 sessões»); vazio se a forma de pagamento vem antes do produto («no dia pelo retorno»). */
-function produtoLogoDepois(depois: string): string {
-  const nome = depois.slice(0, 60).split(/[,;(:\u2013\u2014-]|\s(?:e|com|que|inclui|incluindo)\s/)[0];
-  const p = nome.search(OUTRO_PRODUTO);
-  if (p < 0) return '';
-  const antes = nome.slice(0, p);
-  return ANTECIPADO.test(antes) || NO_DIA.test(antes) || CONVENIADO.test(antes) ? '' : nome;
+/**
+ * O produto que o trecho COLADO ao valor nomeia («o pacote de 10 sessões», «(pacote de 10 sessões)», «- sessão avulsa», «no dia pelo retorno»); vazio se não nomeia.
+ * Depois de «(», «:» ou travessão só vale o produto logo na abertura; no resto, o trecho vai até vírgula, «;», «(», «:», travessão, «e», «com», «que» —
+ * «R$ 250 no dia - inclui sessão» e «no dia e o retorno é gratuito» seguem sendo da avaliação, mas «R$ 150 na clínica pelo retorno» não.
+ */
+function produtoLogoDepois(depois: string, valorRotulado: boolean): string {
+  const t = depois.slice(0, 70);
+  if (/^\s*[(:\u2013\u2014-]/.test(t)) {
+    const conteudo = t.replace(/^\s*[(:\u2013\u2014-]\s*/, '').split(/[,;)]/)[0];
+    // «Consulta: R$ 250 (retorno incluso)»: valor com o rótulo da consulta colado, e o que vem depois é complemento — não é o nome do que custa.
+    if (valorRotulado || /inclu|gr[aá]tis|gratuit|\bsem\b|\bn[aã]o\b/i.test(conteudo)) return '';
+    return NOME_DE_PRODUTO.test(conteudo) ? conteudo : '';
+  }
+  const nome = t.split(/[,;(:\u2013\u2014-]|\s(?:e|com|que|inclui|incluindo)\s/)[0];
+  return OUTRO_PRODUTO.test(nome) ? nome : '';
 }
 
 function emReais(inteiro: string, centavos: string | undefined): number {
@@ -97,15 +109,15 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
       const antesBruto = anterior ? (sepAntes ? entreAnterior.slice(sepAntes.fim) : '') : frase.slice(0, ini);
       const depois = depoisBruto.replace(ANTECIPADO_NEGADO, ' ');
       const antesDele = antesBruto.replace(ANTECIPADO_NEGADO, ' ');
-      // Preço de OUTRO produto não é o da avaliação (só o rótulo ANTES do valor diz qual é o produto: «(já inclui a 1ª sessão)» depois dele não conta).
-      // O produto também vem DEPOIS do valor, colado a ele («R$ 1.200 o pacote de 10 sessões, pagando antecipado»): só o trecho até a 1ª vírgula/parêntese,
-      // que é o nome do que custa aquilo («R$ 250,00 no dia (já inclui a 1ª sessão)» continua sendo da avaliação).
-      // Só o nome logo colado ao valor (até vírgula, «;», «(», «:», travessão, «e», «com», «que»), e só se o produto vem ANTES de qualquer forma de pagamento nele.
-      const produtoColado = produtoLogoDepois(depoisBruto);
+      // Preço de OUTRO produto não é o da avaliação. O produto vem no rótulo ANTES do valor, ou colado DEPOIS dele («R$ 1.200 o pacote de 10 sessões, pagando antecipado»,
+      // «R$ 1.200 (pacote de 10 sessões)», «R$ 150 na clínica pelo retorno»); o que vem depois de «(já inclui a 1ª sessão)» ou de «- inclui sessão» não conta.
+      // O produto colado ao valor VENCE a palavra «avaliação» que aparece mais adiante («o pacote … indicado na avaliação»).
+      const produtoColado = produtoLogoDepois(depoisBruto, ROTULO_DA_CONSULTA.test(antesBruto));
       // «…, consulta R$ 250 no dia» depois de «Pacote de sessões R$ 1.200,»: a consulta (sem nenhum outro produto no rótulo) volta a ser a avaliação.
-      const eConsulta = /^\W*(?:a\s+|da\s+)?consulta\W*$/i.test(antesBruto) && !OUTRO_PRODUTO.test(produtoColado);
-      if (DA_AVALIACAO.test(antesBruto) || DA_AVALIACAO.test(depoisBruto) || eConsulta) deOutroProduto = false;
-      else if (OUTRO_PRODUTO.test(antesBruto) || OUTRO_PRODUTO.test(produtoColado) || /\bpor\s+sess[aã]o\b/i.test(depoisBruto)) deOutroProduto = true;
+      const eConsulta = /^\W*(?:a\s+|da\s+)?consulta\W*$/i.test(antesBruto) || /^\s*(?:a\s+|da\s+)?consulta\b(?!\s+d[eo]\b)/i.test(depoisBruto);
+      if (produtoColado) deOutroProduto = true;
+      else if (DA_AVALIACAO.test(antesBruto) || DA_AVALIACAO.test(depoisBruto) || eConsulta) deOutroProduto = false;
+      else if (OUTRO_PRODUTO.test(antesBruto) || /\bpor\s+sess[aã]o\b/i.test(depoisBruto)) deOutroProduto = true;
       if (valor > 0) leu++;
       if (!(valor > 0) || deOutroProduto) continue;
       if (CONVENIADO.test(depois)) {
@@ -148,6 +160,7 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
     antecipado: unico(antes),
     conveniado: unico(conv),
     ambiguo: { noDia: dia.size > 1 || conflito, antecipado: antes.size > 1 },
+    semForma: !conflito && semForma.length > 0 ? semForma[0] : null,
     leu,
   };
 }
@@ -169,7 +182,9 @@ export function valorDaConfirmacao(
   const lidos = precosDaFonte(fontes);
   // Ambíguo ≠ ausente: com dois preços diferentes para a forma, o leitor reserva chutaria um deles — o valor fica desconhecido.
   // A reserva (leitor antigo) só entra onde este leitor NÃO viu preço nenhum: onde viu e deixou vazio de propósito, ela chutaria o valor de outro produto/forma.
-  const reserva = lidos.leu === 0 ? fallback : undefined;
+  // E, quando o leitor só viu um «Consulta: R$ N» sem forma, a reserva só vale se concordar com esse valor (nunca outro, como o «R$ 800» de uma infiltração).
+  const concorda = lidos.semForma === null || (typeof fallback?.noDia === 'number' && igual(fallback.noDia, lidos.semForma));
+  const reserva = lidos.leu === 0 && concorda ? fallback : undefined;
   const noDia = lidos.noDia ?? (lidos.ambiguo.noDia ? null : (reserva?.noDia ?? null));
   const antecipado = lidos.antecipado ?? (lidos.ambiguo.antecipado ? null : (reserva?.antecipado ?? null));
   const esperado = forma === 'pix_antecipado' ? antecipado : noDia;
