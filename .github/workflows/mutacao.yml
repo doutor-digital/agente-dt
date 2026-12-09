@@ -4,7 +4,7 @@ name: mutacao
 # (trocou `=== 'ligado'` por `!== 'desligado'`) e NENHUM teste caiu. Cobertura de linha não pega isso: a linha rodou, mas ninguém conferiu o resultado.
 # O Stryker troca o código, uma mudança por vez («mutante»), roda os testes do módulo e anota se algum caiu. Mutante que SOBREVIVE = teste fraco.
 #
-# Como funciona: `pnpm dlx @stryker-mutator/core@<versão fixa>` com `testRunner: command` (package.json e lockfile NÃO mudam). Para cada módulo da
+# Como funciona: `@stryker-mutator/core@<versão fixa>` instalado num diretório temporário (o equivalente a `pnpm dlx`: o pnpm 9 do projeto não instala o `typescript` ao lado, que o Stryker exige) com `testRunner: command` (package.json e lockfile NÃO mudam). Para cada módulo da
 # matriz (.github/stryker/modulos.json) roda `tsx --test <testes do módulo>` uma vez por mutante. A config está em .github/stryker/stryker.conf.mjs.
 # Saída: a NOTA DE MUTAÇÃO por módulo e a lista dos mutantes que sobreviveram (arquivo:linha e o que foi trocado), no resumo do job; o relatório
 # JSON e o HTML vão como artefato. SEM nota mínima por enquanto: primeiro medir.
@@ -115,13 +115,19 @@ jobs:
           TESTES: ${{ matrix.testes }}
         run: ./node_modules/.bin/tsx --test --test-concurrency=1 $TESTES
 
+      - name: Instalar o Stryker (versão fixa, fora do projeto)
+        run: |
+          # o mesmo que `pnpm dlx`: pacote temporário FORA do repositório (package.json e lockfile não mudam). `typescript` vai ao lado porque o Stryker
+          # o importa para ler o tsconfig do projeto (sem ele: ERR_MODULE_NOT_FOUND); 5.9.3 é a versão do lockfile do backend.
+          npm install --prefix "$RUNNER_TEMP/stryker" --no-audit --no-fund --ignore-scripts "@stryker-mutator/core@${STRYKER_VERSAO}" typescript@5.9.3
+          "$RUNNER_TEMP/stryker/node_modules/.bin/stryker" --version
+
       - name: Stryker
         working-directory: backend
         env:
           MUT_ARQUIVO: ${{ matrix.arquivo }}
           MUT_TESTES: ${{ matrix.testes }}
-        # o Stryker lê o tsconfig do projeto e precisa do `typescript` ao lado dele (a mesma versão do lockfile); sem isso: ERR_MODULE_NOT_FOUND
-        run: pnpm dlx --package="@stryker-mutator/core@${STRYKER_VERSAO}" --package="typescript@5.9.3" stryker run "$GITHUB_WORKSPACE/.github/stryker/stryker.conf.mjs"
+        run: $RUNNER_TEMP/stryker/node_modules/.bin/stryker run "$GITHUB_WORKSPACE/.github/stryker/stryker.conf.mjs"
 
       - name: Nota e sobreviventes
         if: always()
