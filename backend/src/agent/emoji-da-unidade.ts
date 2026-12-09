@@ -65,7 +65,7 @@ function textosDaUnidade(u: UnidadeParaEmoji): string[] {
   );
 }
 
-const doTexto = new WeakMap<object, boolean>();
+const doTexto = new WeakMap<object, { abertura: boolean; autorizados?: Set<string> }>();
 
 /**
  * A linha que ABRE o bloco da abertura: o título «PRIMEIRA MENSAGEM…» ou o passo «1. SAUDAÇÃO — sempre a primeira mensagem…» (com ou sem numeração, marcador ou negrito).
@@ -109,11 +109,12 @@ export function unidadeTemAberturaFixa(u: UnidadeParaEmoji): boolean {
 export function perfilDeEmojiDaUnidade(u: UnidadeParaEmoji, ligado: boolean = emojiDaUnidadeLigado(u.slug)): PerfilDeEmoji {
   if (!ligado) return SEM_PERFIL_DE_EMOJI;
   // a leitura do TEXTO da unidade (regexes sobre o papel inteiro) é feita uma vez por objeto de unidade; só a chave é lida de novo
-  let abertura = doTexto.get(u);
-  if (abertura === undefined) {
-    abertura = unidadeTemAberturaFixa(u);
-    doTexto.set(u, abertura);
+  let lido = doTexto.get(u);
+  if (lido === undefined) {
+    lido = { abertura: unidadeTemAberturaFixa(u) };
+    doTexto.set(u, lido);
   }
+  const abertura = lido.abertura;
   return { semEmoji: true, aberturaFixa: abertura };
 }
 
@@ -154,6 +155,17 @@ const MARCA_DE_NEGRITO = /[*_~]/;
  */
 export function tirarEmojiNaoAutorizado(texto: string, autorizados: ReadonlySet<string> = new Set()): { texto: string; removidos: string[] } {
   if (!texto) return { texto, removidos: [] };
+  // numeral em keycap («1️⃣ quinta 09:00  2️⃣ sexta 10:30») perde o enfeite e fica o número: tirar o número deixaria a lista sem sentido
+  const keycaps: string[] = [];
+  const comDigitos = texto.replace(/([0-9#*])\uFE0F?\u20E3/g, (m: string, d: string) => {
+    if (autorizados.has(chaveDoEmoji(m))) return m;
+    keycaps.push(m);
+    return d;
+  });
+  if (keycaps.length > 0) {
+    const r = tirarEmojiNaoAutorizado(comDigitos, autorizados);
+    return { texto: r.texto, removidos: [...keycaps, ...r.removidos] };
+  }
   const fora: Array<{ ini: number; fim: number; emoji: string }> = [];
   for (const m of texto.matchAll(EMOJI)) {
     if (!autorizados.has(chaveDoEmoji(m[0]))) fora.push({ ini: m.index ?? 0, fim: (m.index ?? 0) + m[0].length, emoji: m[0] });
@@ -216,5 +228,12 @@ export function tirarEmojiNaoAutorizado(texto: string, autorizados: ReadonlySet<
 /** A saída final da unidade: só emoji que os textos dela trazem. Sem o perfil `semEmoji`, devolve o MESMO texto. */
 export function semEmojiDaUnidade(texto: string, u: UnidadeParaEmoji, perfil: PerfilDeEmoji = perfilDeEmojiDaUnidade(u)): { texto: string; removidos: string[] } {
   if (!perfil.semEmoji || !texto) return { texto, removidos: [] };
-  return tirarEmojiNaoAutorizado(texto, emojisDaUnidade(u));
+  // os emojis autorizados saem de dezenas de KB de texto: calculados uma vez por objeto de unidade (o cache de unidades já renova o objeto quando o cadastro muda)
+  let lido = doTexto.get(u);
+  if (lido === undefined) {
+    lido = { abertura: unidadeTemAberturaFixa(u) };
+    doTexto.set(u, lido);
+  }
+  lido.autorizados ??= emojisDaUnidade(u);
+  return tirarEmojiNaoAutorizado(texto, lido.autorizados);
 }

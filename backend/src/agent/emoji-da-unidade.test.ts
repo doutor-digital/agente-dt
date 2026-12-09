@@ -21,6 +21,7 @@ import { composeSystemPrompt, composeSystemPromptParts, renderSemEmoji } from '.
 import { renderRoteiroDeConversa } from './roteiro-de-conversa.js';
 import { legendaDoCartao } from '../lib/cartao-de-chegada.js';
 import { textoConfirmacaoD1, textoDaRespostaD1 } from '../lib/confirmacao-d1.js';
+import { textoRespostaAoLembrete } from '../lib/resposta-ao-lembrete.js';
 
 const ROTEIRO = 'Olá, bom dia! Tudo bem? Qual é o seu nome? Me chamo Sofia. *Temos o melhor tratamento do mundo! ✨* Onde são essas dores?';
 const PAPEL_DA_LUANA = `- NÃO use emoji.\n\nPRIMEIRA MENSAGEM (use palavra por palavra):\n${ROTEIRO}\n\n- Fale sempre de forma educada.`;
@@ -151,9 +152,11 @@ test('emoji composto sai inteiro: ZWJ, tom de pele e bandeira', () => {
   assert.equal(tirarEmojiNaoAutorizado('Olá 👩‍⚕️ doutora 👍🏽 ok 🇧🇷').texto, 'Olá doutora ok');
 });
 
-test('©, ™, dígitos e numerais em keycap (1️⃣ 2️⃣) não são emoji de enfeite: ficam', () => {
+test('©, ™ e dígitos não são emoji; numeral em keycap (1️⃣ 2️⃣) perde o enfeite e fica o número', () => {
   assert.equal(tirarEmojiNaoAutorizado('Doutor Digital™ © 2026 - 10 vagas, 3x').texto, 'Doutor Digital™ © 2026 - 10 vagas, 3x');
-  assert.equal(tirarEmojiNaoAutorizado('1️⃣ Opção A\n2️⃣ Opção B 😊').texto, '1️⃣ Opção A\n2️⃣ Opção B');
+  assert.equal(tirarEmojiNaoAutorizado('1️⃣ Opção A\n2️⃣ Opção B 😊').texto, '1 Opção A\n2 Opção B');
+  assert.equal(tirarEmojiNaoAutorizado('Escolha 1️⃣ ou 2️⃣ ok').texto, 'Escolha 1 ou 2 ok');
+  assert.equal(tirarEmojiNaoAutorizado('Escolha 1️⃣ ok', new Set(['1⃣'])).texto, 'Escolha 1️⃣ ok');
 });
 
 test('mensagem que é só emoji não vira texto vazio: volta como veio (quem entrega a descarta)', () => {
@@ -419,4 +422,15 @@ test('fiação dos caminhos do código: lembrete (texto do código, não o model
   const d1 = lerFonte('../lib/confirmacao-d1.ts');
   assert.equal((d1.match(/textoDaRespostaD1\('(?:confirmou|espera|remarcar)'/g) ?? []).length, 3);
   assert.match(lerFonte('../lib/cartao-de-chegada.ts'), /return semEmojiDaUnidade\(linhas\.join\('\\n'\), unit\)\.texto;/);
+});
+
+test('respostas ao lembrete (resposta-ao-lembrete.ts): os textos do código passam pelo mesmo filtro', () => {
+  const fonte = readFileSync(new URL('../lib/resposta-ao-lembrete.ts', import.meta.url), 'utf8');
+  assert.equal((fonte.match(/semEmojiDaUnidade\(/g) ?? []).length, 3);
+  assert.match(fonte, /const texto = semEmojiDaUnidade\(textoRepeticao\(/);
+  assert.match(fonte, /const resp = semEmojiDaUnidade\(textoRespostaAoLembrete\(/);
+  const u = unidade();
+  const saida = comChave('clinica-de-teste', () => semEmojiDaUnidade(textoRespostaAoLembrete({ tipo: 'consulta', resposta: 'confirmou', nome: 'Maria', quando: null }), u).texto);
+  assert.doesNotMatch(saida, EMOJI_QUALQUER);
+  assert.match(saida, /^Confirmado, Maria! Te esperamos/);
 });
