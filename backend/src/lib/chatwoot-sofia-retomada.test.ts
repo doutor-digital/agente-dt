@@ -22,7 +22,12 @@ import {
   POR_VARREDURA,
   DETALHE_GRAVOU,
   TIPO_DA_MARCA,
+  TIPO_DA_MARCA_PAUSADA,
   TIPO_DA_MARCA_SECA,
+  motivoJaNaoVale,
+  notaDeGenteDepois,
+  pausadasDoRegistro,
+  pausouDesde,
   varrerRetomada,
   type DepsDaRetomada,
   type EventoDoRegistro,
@@ -40,6 +45,7 @@ const CAIXA = 10;
 
 afterEach(() => {
   esquecerDescartes();
+  delete process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS;
   aplicarConfigs([SEMENTE_PARAUAPEBAS]);
 });
 
@@ -60,8 +66,12 @@ interface Opcoes {
   /** estado da Sofia (chatwoot-ia) */
   sofia?: Estado;
   unidade?: Partial<Unit>;
-  /** o cartão do Kommo que segura a Sofia; null = trava caída */
+  /** o cartão do Kommo da pessoa (null = nenhum cartão ativo) */
   cartao?: { leadId: number } | null;
+  /** o Kommo AINDA atende esta caixa (o portão do cartão consulta). Padrão: não — a caixa está em `CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS`, como a 10 de Parauapebas, e a trava do cartão já caiu */
+  kommoAtende?: boolean;
+  /** o que a chave da retomada responde a cada leitura, em ordem (a última se repete): para a chave que muda no meio da varredura */
+  estados?: Estado[];
   caixasDaUnidade?: number[];
   falha?: { conversa?: boolean; mensagens?: boolean; registro?: boolean; marca?: boolean };
   /** status da conversa no Chatwoot (padrão `open`) */
@@ -83,13 +93,18 @@ function mundo(o: Opcoes = {}) {
   const notas: string[] = [];
   const simulacoes: Array<{ unitId: string; automacao: string; s: any }> = [];
   const marcas: Array<{ tipo: string; nome: string; detalhe: string }> = [];
+  const adiadas: string[] = [];
   const leituras = { conversa: 0, caixa: 0, mensagens: 0, registro: 0 };
   const rodadas: string[] = [];
   const mem = novaMemoriaDaIa();
   /** o relógio do mundo (os testes de linha do tempo o avançam) */
   const rel = { t: AGORA };
   const abriu: number[] = [];
-  const unit = { id: 'u1', slug: SLUG, businessHoursEnabled: false, ...o.unidade } as unknown as Unit;
+  // a unidade tem Kommo (subdomínio e token inventados): só então o portão do cartão consulta o Kommo
+  const unit = { id: 'u1', slug: SLUG, businessHoursEnabled: false, kommoSubdomain: 'sub-inventada', kommoAccessToken: 'token-inventado', ...o.unidade } as unknown as Unit;
+  if (o.kommoAtende) delete process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS;
+  else process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS = `${SLUG}:${o.caixa ?? CAIXA}`;
+  const sequencia = [...(o.estados ?? [])];
   const lida: ConversaLida = { id: CONVERSA, nome: 'Paciente Inventado', telefone: '+5500000000000', attrs: {}, etiquetas: [], grupo: false, interno: false, ...o.lida };
   let cartao = o.cartao === undefined ? null : o.cartao;
   const kommo = { consultas: 0 };
@@ -126,6 +141,8 @@ function mundo(o: Opcoes = {}) {
       if (o.kommoFora) throw new Error('Kommo 503');
       return cartao;
     },
+    // as portas reais sempre trazem a franquia; sem tratamento ativo ela deixa a Sofia seguir
+    tratamentoNaFranquia: async () => null,
     sofia: async () => (o.sofiaFalha ? null : { resposta: 'Olá! Vi sua mensagem e já te ajudo.', acoes: [], pix: null, cartao: null, passouParaEquipe: false }),
     agendar: (fn, ms) => setTimeout(fn, ms),
     cancelar: (t) => clearTimeout(t as NodeJS.Timeout),
@@ -150,7 +167,7 @@ function mundo(o: Opcoes = {}) {
     agora: () => rel.t,
     lider: async () => o.lider ?? true,
     unidades: () => [{ slug: SLUG, caixas: new Set(o.caixasDaUnidade ?? [CAIXA]) }],
-    estado: () => o.retomada ?? 'ligado',
+    estado: () => (sequencia.length > 1 ? sequencia.shift()! : (sequencia[0] ?? o.retomada ?? 'ligado')),
     eventos: async () => {
       leituras.registro++;
       if (o.falha?.registro) throw new Error('banco fora');
@@ -158,6 +175,10 @@ function mundo(o: Opcoes = {}) {
     },
     conta: () => ({ portas, mem }),
     marcar,
+    adiar: async (m) => {
+      adiadas.push(m.detalhe);
+      registro.push({ unitSlug: m.slug, conversa: m.conversa, tipo: TIPO_DA_MARCA_PAUSADA, nome: 'unidade-pausada', detalhe: m.detalhe, criadoEm: new Date(rel.t) });
+    },
     rodar: async (m, conta) => {
       const d = await rodarSofia(m, conta.portas, conta.mem);
       rodadas.push(d);
@@ -170,24 +191,25 @@ function mundo(o: Opcoes = {}) {
     const outra = novaMemoriaDaIa();
     return { ...deps, conta: () => ({ portas, mem: outra }), rodar: async (m, conta) => rodarSofia(m, conta.portas, conta.mem) };
   };
-  return { deps, registro, mensagens, publicas, notas, simulacoes, marcas, leituras, rodadas, mem, portas, rel, abriu, kommo, outroProcesso, trava: (c: { leadId: number } | null) => void (cartao = c) };
+  return { deps, adiadas, registro, mensagens, publicas, notas, simulacoes, marcas, leituras, rodadas, mem, portas, rel, abriu, kommo, outroProcesso, trava: (c: { leadId: number } | null) => void (cartao = c) };
 }
 
 // ── o caso que motivou: conversa 2803 ──────────────────────────────────────────────────────────────
 
-test('caso 2803, linha do tempo REAL: o worker varre a cada 5 min, o cartão segura por 3 h e depois cai → nada gasto enquanto segura, UMA resposta depois que cai', async () => {
+test('caso 2803, linha do tempo REAL, pela CHAVE: o cartão segue ABERTO o tempo todo, a caixa entra em CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS 3 h depois → nada gasto antes, UMA resposta depois, ZERO leituras do Kommo', async () => {
   const T0 = AGORA - 11 * HORA; // a mensagem do paciente
-  const w = mundo({ cartao: { leadId: 77 }, eventos: [ev('decisao', 'cartao-no-kommo', 11 * HORA - MIN)] });
+  // o cartão NUNCA fecha; o que muda é o portão: antes a caixa era atendida pelo Kommo (consulta o cartão), depois não é (e a franquia segura no lugar)
+  const w = mundo({ kommoAtende: true, cartao: { leadId: 77 }, eventos: [ev('decisao', 'cartao-no-kommo', 11 * HORA - MIN)] });
   const linha: string[] = [];
   let caiuEm = 0;
   for (w.rel.t = T0 + 5 * MIN; w.rel.t <= T0 + 20 * HORA; w.rel.t += 5 * MIN) {
     if (!caiuEm && w.rel.t >= T0 + 3 * HORA) {
-      w.trava(null); // a caixa deixou de ser do Kommo / o cartão fechou
+      process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS = `${SLUG}:${CAIXA}`;
       caiuEm = w.rel.t;
     }
     const r = await varrerRetomada(w.deps);
     if (r.desfechos.length) linha.push(`+${Math.round((w.rel.t - T0) / MIN)}min:${r.desfechos.join(',')}`);
-    if (!caiuEm) assert.equal(w.marcas.length, 0, 'enquanto o cartão segura NÃO se grava marca (a única tentativa não é gasta)');
+    if (!caiuEm) assert.equal(w.marcas.length, 0, 'enquanto o portão consulta o cartão NÃO se grava marca (a única tentativa não é gasta)');
   }
   assert.equal(w.publicas.length, 1, `uma resposta ao paciente; linha do tempo: ${linha.join(' ')}`);
   assert.deepEqual(w.rodadas, ['enviada']);
@@ -195,15 +217,17 @@ test('caso 2803, linha do tempo REAL: o worker varre a cada 5 min, o cartão seg
   // a resposta saiu em até 1 h depois de a trava cair (a conferência é de hora em hora) e nunca antes
   const quando = Number(/\+(\d+)min/.exec(linha[0]!)![1]) * MIN + T0;
   assert.ok(quando >= caiuEm && quando <= caiuEm + HORA + 5 * MIN, linha.join(' '));
-  // custo: uma ida ao Kommo por hora enquanto segura (+ a da rodada), nunca uma por varredura
-  assert.ok(w.kommo.consultas <= 20 + 2, `consultas ao Kommo: ${w.kommo.consultas}`);
+  // custo: a conferência do cartão NÃO lê o Kommo (só olha o portão) e a rodada, com a caixa fora do Kommo, também não
+  assert.equal(w.kommo.consultas, 0, 'zero leituras do Kommo');
+  // Chatwoot: 3 leituras (conversa, caixa/status, mensagens) por conferência, uma por hora enquanto segura; `leituraDaConversa` só a varredura chama, então conta as conferências (a rodada lê a conversa e as mensagens por conta própria)
+  assert.equal(w.leituras.caixa, 4, 'conferências em 3 h de espera + a que respondeu: 1 por hora, nunca 1 por varredura (36 varreduras)');
   // a marca guarda o id da mensagem, a idade e a caixa, nunca telefone, nome nem texto
   assert.match(w.marcas[0]!.detalhe, /^501\|\d+min\|cx10$/);
   assert.ok(!/\+55|Inventado|texto do paciente/.test(JSON.stringify(w.marcas)));
 });
 
-test('cartão ainda ativo durante TODA a janela: não roda a rodada, não grava marca, não repete nota nem reabre a conversa', async () => {
-  const w = mundo({ cartao: { leadId: 77 } });
+test('cartão ainda ativo e o Kommo ainda atende a caixa durante TODA a janela: não roda a rodada, não grava marca, não repete nota nem reabre a conversa, e não lê o Kommo', async () => {
+  const w = mundo({ kommoAtende: true, cartao: { leadId: 77 } });
   for (const t of [11 * HORA, 12 * HORA, 13 * HORA]) {
     w.rel.t = AGORA - 11 * HORA + t;
     const r = await varrerRetomada(w.deps);
@@ -211,6 +235,40 @@ test('cartão ainda ativo durante TODA a janela: não roda a rodada, não grava 
   }
   assert.deepEqual([w.rodadas, w.marcas, w.notas, w.abriu, w.publicas], [[], [], [], [], []]);
   assert.equal(w.leituras.conversa, 3, 'relê a conversa a cada hora, não a cada varredura');
+  assert.equal(w.kommo.consultas, 0);
+});
+
+test('cartão FECHADO não é trava caída: o Kommo pode ter atendido por fora e fechado o cartão (duas Sofias) — o portão ainda consulta, então segue `vale`, sem ler o Kommo', async () => {
+  const w = mundo({ kommoAtende: true, cartao: null });
+  const r = await varrerRetomada(w.deps);
+  assert.equal(r.retomadas, 0);
+  assert.equal(r.puladas['motivo-ainda-vale'], 1);
+  assert.deepEqual([w.marcas.length, w.publicas.length, w.abriu.length, w.kommo.consultas], [0, 0, 0, 0]);
+});
+
+test('motivoJaNaoVale: só CAI quando o portão deixou de consultar o Kommo (caixa na chave, unidade cortada ou sem Kommo); cartão fechado ou aberto = vale', async () => {
+  const w = mundo({ kommoAtende: true });
+  const unit = (await w.portas.unidade(SLUG))!;
+  const a = { portas: w.portas, unit, caixa: CAIXA, telefone: '+5500000000000' };
+  assert.equal((await motivoJaNaoVale('cartao-no-kommo', a)).veredito, 'vale');
+  process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS = `${SLUG}:${CAIXA}`;
+  assert.equal((await motivoJaNaoVale('cartao-no-kommo', a)).veredito, 'caiu');
+  assert.equal((await motivoJaNaoVale('cartao-no-kommo', { ...a, caixa: 3 })).veredito, 'vale', 'outra caixa da unidade segue com a trava');
+  // a caixa listada SEM a porta da franquia: a rodada cala (nada seguraria o paciente em tratamento), então não caiu
+  const semFranquia = { ...w.portas, tratamentoNaFranquia: undefined };
+  assert.equal((await motivoJaNaoVale('cartao-no-kommo', { ...a, portas: semFranquia })).veredito, 'vale');
+  delete process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS;
+  // unidade sem Kommo (sem credencial) e unidade cortada: o portão nem consulta
+  assert.equal((await motivoJaNaoVale('cartao-no-kommo', { ...a, unit: { ...unit, kommoSubdomain: null } as Unit })).veredito, 'caiu');
+  process.env.CHATWOOT_KOMMO_CORTADO_SLUGS = SLUG;
+  try {
+    assert.equal((await motivoJaNaoVale('cartao-no-kommo', a)).veredito, 'caiu');
+  } finally {
+    delete process.env.CHATWOOT_KOMMO_CORTADO_SLUGS;
+  }
+  assert.equal(w.kommo.consultas, 0, 'cartao-no-kommo nunca lê o Kommo');
+  // falha e teto: a rodada é a conferência
+  for (const d of ['falhou', 'sem-texto', 'teto']) assert.equal((await motivoJaNaoVale(d, a)).veredito, 'caiu', d);
 });
 
 test('a rodada retomada falha de novo (modelo fora do ar): UMA tentativa por mensagem, sem repetir', async () => {
@@ -223,23 +281,25 @@ test('a rodada retomada falha de novo (modelo fora do ar): UMA tentativa por men
 });
 
 test('kommo-indisponivel: Kommo ainda fora = não gasta; Kommo de volta (sem cartão) = retoma', async () => {
-  const fora = mundo({ eventos: [ev('decisao', 'kommo-indisponivel', 11 * HORA - MIN)], kommoFora: true });
+  const fora = mundo({ kommoAtende: true, eventos: [ev('decisao', 'kommo-indisponivel', 11 * HORA - MIN)], kommoFora: true });
   const r = await varrerRetomada(fora.deps);
   assert.equal(r.puladas['motivo-ainda-vale'], 1);
   assert.deepEqual([fora.marcas.length, fora.publicas.length], [0, 0]);
   esquecerDescartes(); // mesmo instante de decisão do mundo anterior
-  const volta = mundo({ eventos: [ev('decisao', 'kommo-indisponivel', 11 * HORA - MIN)] });
+  const volta = mundo({ kommoAtende: true, eventos: [ev('decisao', 'kommo-indisponivel', 11 * HORA - MIN)] });
   assert.equal((await varrerRetomada(volta.deps)).retomadas, 1);
+  assert.equal(volta.kommo.consultas, 2, 'a conferência (1) e a da própria rodada (1): é o único silêncio que ainda lê o Kommo');
 });
 
 test('SECO usa a MESMA conferência: com o cartão ainda segurando NÃO anota «retomaria»; com a trava caída, anota', async () => {
-  const segura = mundo({ retomada: 'seco', cartao: { leadId: 77 } });
+  const segura = mundo({ retomada: 'seco', kommoAtende: true, cartao: { leadId: 77 } });
   const r = await varrerRetomada(segura.deps);
   assert.equal(r.simuladas, 0);
   assert.deepEqual([segura.marcas.length, segura.simulacoes.length], [0, 0]);
   esquecerDescartes();
   const caiu = mundo({ retomada: 'seco' });
   assert.equal((await varrerRetomada(caiu.deps)).simuladas, 1);
+  assert.match(caiu.simulacoes[0]!.s.motivo, /a caixa passou a não ser atendida pelo Kommo/, 'o «retomaria» diz POR QUE a trava caiu')
 });
 
 test('usa a MESMA memória da conta: rodada já andando na conversa não é duplicada', async () => {
@@ -355,7 +415,7 @@ test('a marca SECA de ontem não barra a retomada quando a chave passa de seco p
 test('teto por varredura: no máximo POR_VARREDURA retomadas; o resto espera a próxima', async () => {
   const eventos = Array.from({ length: POR_VARREDURA + 3 }, (_, i) => ev('decisao', 'falhou', 11 * HORA - MIN - i * 1000, 3000 + i));
   // o cartão segura (a rodada cala sem responder): as 8 conversas reaproveitam as mesmas mensagens do paciente, sem que a resposta de uma tire as outras da fila
-  const w = mundo({ eventos, cartao: { leadId: 7 } });
+  const w = mundo({ eventos, kommoAtende: true, cartao: { leadId: 7 } });
   const r = await varrerRetomada(w.deps);
   assert.equal(r.retomadas, POR_VARREDURA);
   assert.equal(r.puladas['teto-da-varredura'], 3);
@@ -421,7 +481,7 @@ test('o áudio JÁ transcrito (nota privada com a marca) é retomado normalmente
 
 test('a pausa da unidade é conferida de novo a cada conversa (uma rodada leva segundos: a recepção pode pausar no meio da varredura)', async () => {
   const eventos = [ev('decisao', 'falhou', 11 * HORA - MIN, 3000), ev('decisao', 'falhou', 11 * HORA - 2 * MIN, 3001)];
-  const w = mundo({ eventos, cartao: { leadId: 7 }, unidade: { pausaDesde: new Date(AGORA + MIN), pausaAte: new Date(AGORA + HORA) } as Partial<Unit> });
+  const w = mundo({ eventos, kommoAtende: true, cartao: { leadId: 7 }, unidade: { pausaDesde: new Date(AGORA + MIN), pausaAte: new Date(AGORA + HORA) } as Partial<Unit> });
   let relogio = AGORA;
   w.deps.agora = () => relogio;
   const rodar = w.deps.rodar;
@@ -487,7 +547,7 @@ test('SECO: decide, anota «retomaria» (motivo e idade, sem telefone, nome nem 
   const s = w.simulacoes[0]!;
   assert.equal(s.automacao, 'chatwoot-sofia-retomada');
   assert.equal(s.s.acao, 'mandaria');
-  assert.match(s.s.motivo, /retomaria: a Sofia calou por «cartao-no-kommo» e a mensagem do paciente tem 660 min/);
+  assert.match(s.s.motivo, /retomaria: a Sofia calou por «cartao-no-kommo» \(a caixa passou a não ser atendida pelo Kommo\) e a mensagem do paciente tem 660 min/);
   assert.ok(!/\+55|Inventado|texto do paciente/.test(JSON.stringify([s, w.marcas])));
   // a varredura seguinte não anota de novo (a marca seca já está no Registro)
   const r2 = await varrerRetomada(w.deps);
@@ -604,7 +664,7 @@ test('quem perdeu a liderança dos workers não retoma (conferido antes de reser
   assert.deepEqual([w.marcas, w.publicas, w.rodadas], [[], [], []]);
 });
 
-test('marcarComTrava: lock da (unidade, conversa) ANTES de ler a marca, e só grava se nada barra', async () => {
+test('marcarComTrava: lock da unidade e da (unidade, conversa) ANTES de ler a marca, e só grava se nada barra', async () => {
   const chamadas: string[] = [];
   let achou: { id: string } | null = null;
   let quantas = 0;
@@ -621,8 +681,10 @@ test('marcarComTrava: lock da (unidade, conversa) ANTES de ler a marca, e só gr
   };
   const m = { slug: SLUG, conversa: CONVERSA, tipo: TIPO_DA_MARCA, nome: 'falhou', detalhe: '501|11min|cx10' };
   assert.equal(await marcarComTrava(db, m, AGORA), 'gravada');
-  assert.match(chamadas[0]!, /^lock SELECT pg_advisory_xact_lock\(hashtext\(\?\)\) chatwoot-sofia-retomada:doutor-hernia-parauapebas:2803$/);
-  assert.deepEqual(chamadas.slice(1), ['find retomada', 'count', 'create retomada 501|11min|cx10']);
+  // a trava da UNIDADE vem primeiro (o teto de 30 por dia vale entre conversas), depois a da conversa
+  assert.match(chamadas[0]!, /^lock SELECT pg_advisory_xact_lock\(hashtext\(\?\)\) chatwoot-sofia-retomada:doutor-hernia-parauapebas$/);
+  assert.match(chamadas[1]!, /^lock SELECT pg_advisory_xact_lock\(hashtext\(\?\)\) chatwoot-sofia-retomada:doutor-hernia-parauapebas:2803$/);
+  assert.deepEqual(chamadas.slice(2), ['find retomada', 'count', 'create retomada 501|11min|cx10']);
   // outro processo já marcou nas últimas 24 h: não grava
   chamadas.length = 0;
   achou = { id: 'x' };
@@ -638,10 +700,128 @@ test('marcarComTrava: lock da (unidade, conversa) ANTES de ler a marca, e só gr
   chamadas.length = 0;
   quantas = 0;
   await marcarComTrava(db, { ...m, tipo: TIPO_DA_MARCA_SECA }, AGORA);
-  assert.equal(chamadas[1], 'find retomada+retomada-seco');
+  assert.equal(chamadas[2], 'find retomada+retomada-seco');
 });
 
 test('o banco falha ao marcar: não retoma', async () => {
   const w = mundo({ falha: { marca: true } });
   assert.equal((await varrerRetomada(w.deps)).retomadas, 0);
+});
+
+// ── a chave muda no meio da varredura ────────────────────────────────────────────────────────────────
+
+test('a chave passa de SECO para DESLIGADO no meio da varredura: nada é mandado, nada é reservado, nada é anotado', async () => {
+  // leituras da chave: filtro das unidades, início da conversa, antes da marca, depois da marca
+  const w = mundo({ estados: ['seco', 'desligado'] });
+  const r = await varrerRetomada(w.deps);
+  assert.deepEqual([r.retomadas, r.simuladas, w.publicas.length, w.marcas.length, w.rodadas.length, w.simulacoes.length], [0, 0, 0, 0, 0, 0]);
+  assert.equal(r.puladas['chave-desligada'], 1);
+  assert.equal(w.leituras.conversa, 0, 'nem lê o Chatwoot');
+});
+
+test('a chave é desligada DEPOIS das leituras e ANTES de reservar (ou logo depois da reserva): só roda se for exatamente «ligado»', async () => {
+  const antes = mundo({ estados: ['ligado', 'ligado', 'desligado'] });
+  const a = await varrerRetomada(antes.deps);
+  assert.deepEqual([a.retomadas, antes.marcas.length, antes.publicas.length], [0, 0, 0]);
+  assert.equal(a.puladas['chave-desligada'], 1);
+  esquecerDescartes();
+  const depois = mundo({ estados: ['ligado', 'ligado', 'ligado', 'desligado'] });
+  const b = await varrerRetomada(depois.deps);
+  assert.deepEqual([b.retomadas, depois.publicas.length, depois.rodadas.length], [0, 0, 0], 'a reserva já foi gasta, mas nada é mandado');
+  assert.equal(b.puladas['chave-mudou'], 1);
+  esquecerDescartes();
+  const seco = mundo({ estados: ['seco', 'seco', 'seco', 'desligado'] });
+  const c = await varrerRetomada(seco.deps);
+  assert.deepEqual([c.simuladas, seco.simulacoes.length, seco.publicas.length], [0, 0, 0]);
+  // e de seco para LIGADO no meio: a marca é a do modo lido na hora de reservar e a rodada NÃO sai (a chave mudou entre as leituras)
+  esquecerDescartes();
+  const virou = mundo({ estados: ['seco', 'seco', 'seco', 'ligado'] });
+  const d = await varrerRetomada(virou.deps);
+  assert.deepEqual([d.retomadas, d.simuladas, virou.publicas.length], [0, 0, 0]);
+  assert.equal(virou.marcas[0]?.tipo, TIPO_DA_MARCA_SECA);
+});
+
+// ── a pausa da unidade: só adia, e depois que acaba a conversa continua de fora ───────────────────────
+
+test('pausa da unidade que ACABA antes da varredura seguinte: a conversa continua de fora (a Sofia não responde sozinha quando a pausa acaba)', async () => {
+  const T0 = AGORA - 11 * HORA;
+  // a Sofia falhou às T0+1min; a recepção pausa a unidade de T0+5min a T0+10h; depois a pausa termina
+  const w = mundo({ eventos: [ev('decisao', 'falhou', 11 * HORA - MIN)], unidade: { pausaDesde: new Date(T0 + 5 * MIN), pausaAte: new Date(T0 + 10 * HORA) } as Partial<Unit> });
+  const linha: string[] = [];
+  for (w.rel.t = T0 + 5 * MIN; w.rel.t <= T0 + 20 * HORA; w.rel.t += 5 * MIN) {
+    const r = await varrerRetomada(w.deps);
+    if (r.desfechos.length) linha.push(`+${Math.round((w.rel.t - T0) / MIN)}min:${r.desfechos.join(',')}`);
+  }
+  assert.equal(w.publicas.length, 0, `não responde depois da pausa; linha do tempo: ${linha.join(' ')}`);
+  assert.deepEqual([w.rodadas.length, w.marcas.length], [0, 0]);
+  assert.equal(w.adiadas.length, 1, 'anotada UMA vez (sem rodar nada), não a cada varredura');
+  assert.ok(!/\+55|Inventado|texto do paciente/.test(JSON.stringify(w.adiadas)));
+});
+
+test('a pausa JÁ tinha acabado quando a varredura viu a conversa (começou e terminou entre duas varreduras): também fica de fora', async () => {
+  const w = mundo({ unidade: { pausaDesde: new Date(AGORA - 5 * HORA), pausaAte: new Date(AGORA - 2 * HORA) } as Partial<Unit> }); // a decisão é de ~11 h atrás
+  const r = await varrerRetomada(w.deps);
+  assert.deepEqual([r.retomadas, w.publicas.length, w.adiadas.length], [0, 0, 1]);
+  // pausa que acabou ANTES da decisão não conta
+  esquecerDescartes();
+  const antiga = mundo({ unidade: { pausaDesde: new Date(AGORA - 30 * HORA), pausaAte: new Date(AGORA - 20 * HORA) } as Partial<Unit> });
+  assert.equal((await varrerRetomada(antiga.deps)).retomadas, 1);
+});
+
+test('a marca da pausa SOBREVIVE ao deploy (servidor novo, memória zerada, unidade já sem pausa): nem lê o Chatwoot; mensagem NOVA do paciente (decisão mais nova) volta a valer', async () => {
+  const eventos = [ev('decisao', 'falhou', 11 * HORA - MIN), ev(TIPO_DA_MARCA_PAUSADA, 'unidade-pausada', 9 * HORA)];
+  const w = mundo({ eventos }); // unidade SEM pausa agora
+  const r = await varrerRetomada(w.deps);
+  assert.deepEqual([r.retomadas, r.puladas['adiada-pela-pausa'], w.leituras.conversa, w.publicas.length], [0, 1, 0, 0]);
+  // o paciente escreveu de novo (há 30 min) e a Sofia calou de novo: decisão MAIS NOVA que a marca
+  esquecerDescartes();
+  const nova = mundo({
+    eventos: [...eventos, ev('decisao', 'falhou', 30 * MIN - MIN)],
+    mensagens: [pac(501, 11 * HORA), pac(502, 30 * MIN)],
+  });
+  assert.equal((await varrerRetomada(nova.deps)).retomadas, 1);
+  assert.deepEqual(pausadasDoRegistro(eventos).get(`${SLUG}|${CONVERSA}`), AGORA - 9 * HORA);
+});
+
+test('pausouDesde: só vale a janela que se sobrepõe ao período entre a decisão e agora', () => {
+  const d = (ms: number) => new Date(ms);
+  assert.equal(pausouDesde({ pausaDesde: null, pausaAte: null }, AGORA - HORA, AGORA), false);
+  assert.equal(pausouDesde({ pausaDesde: d(AGORA - 3 * HORA), pausaAte: d(AGORA - 2 * HORA) }, AGORA - 5 * HORA, AGORA), true);
+  assert.equal(pausouDesde({ pausaDesde: d(AGORA - 9 * HORA), pausaAte: d(AGORA - 8 * HORA) }, AGORA - 5 * HORA, AGORA), false, 'acabou antes da decisão');
+  assert.equal(pausouDesde({ pausaDesde: d(AGORA + HORA), pausaAte: d(AGORA + 2 * HORA) }, AGORA - 5 * HORA, AGORA), false, 'agendada para depois');
+  assert.equal(pausouDesde({ pausaDesde: null, pausaAte: d(AGORA + HORA) }, AGORA - 5 * HORA, AGORA), true);
+});
+
+test('o banco não gravou a marca da pausa: a conversa fica fora nesta varredura (a pausa vale), sem lançar', async () => {
+  const w = mundo({ unidade: { pausaAte: new Date(AGORA + HORA) } as Partial<Unit> });
+  w.deps.adiar = async () => {
+    throw new Error('banco fora');
+  };
+  const r = await varrerRetomada(w.deps);
+  assert.deepEqual([r.retomadas, r.puladas['unidade-pausada'], w.publicas.length], [0, 1, 0]);
+});
+
+// ── nota privada de gente depois da mensagem ─────────────────────────────────────────────────────────
+
+test('nota PRIVADA de gente depois da mensagem do paciente: a equipe está cuidando, não se responde por cima; nota nossa (prefixo ou usuário da integração) não conta', async () => {
+  const depois = Math.floor((AGORA - 10 * HORA) / 1000);
+  const humana = { id: 600, message_type: 1, private: true, content: 'liguei para ela, aguardando retorno', sender: { id: 9, type: 'user' }, created_at: depois };
+  const w = mundo({ mensagens: [pac(501, 11 * HORA), humana] });
+  const r = await varrerRetomada(w.deps);
+  assert.deepEqual([r.retomadas, r.puladas['nota-da-equipe'], w.publicas.length, w.marcas.length], [0, 1, 0, 0]);
+  // nota da integração: prefixo conhecido
+  esquecerDescartes();
+  const nossa = mundo({ mensagens: [pac(501, 11 * HORA), { ...humana, content: '⏸ Sofia NÃO responde aqui: ...', sender: { id: 3, type: 'user' } }] });
+  assert.equal((await varrerRetomada(nossa.deps)).retomadas, 1);
+  // usuário que a memória da conta já sabe ser da integração
+  esquecerDescartes();
+  const doUsuario = mundo({ mensagens: [pac(501, 11 * HORA), { ...humana, content: 'texto sem prefixo conhecido', sender: { id: 3, type: 'user' } }] });
+  doUsuario.mem.usuariosDaIntegracao.add(3);
+  assert.equal((await varrerRetomada(doUsuario.deps)).retomadas, 1);
+  // nota ANTES da mensagem do paciente não conta
+  esquecerDescartes();
+  const antes = mundo({ mensagens: [{ ...humana, created_at: Math.floor((AGORA - 12 * HORA) / 1000) }, pac(501, 11 * HORA)] });
+  assert.equal((await varrerRetomada(antes.deps)).retomadas, 1);
+  assert.equal(notaDeGenteDepois([{ private: false, created_at: depois + 5 }], depois - 5, new Set()), false, 'pública não é nota');
+  assert.equal(notaDeGenteDepois([{ private: true, message_type: 2, content: 'x', created_at: depois + 5 }], depois - 5, new Set()), false, 'atividade do sistema não é gente');
 });

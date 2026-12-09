@@ -15,6 +15,7 @@ import {
   POR_UNIDADE_POR_DIA,
   TETO_DE_EVENTOS_LIDOS,
   TIPO_DA_MARCA,
+  TIPO_DA_MARCA_PAUSADA,
   TIPO_DA_MARCA_SECA,
   varrerRetomada,
   type DepsDaRetomada,
@@ -42,7 +43,7 @@ export interface TransacaoDaMarca {
 }
 
 /**
- * A marca, ATÔMICA entre processos: dentro de uma transação pega `pg_advisory_xact_lock` da (unidade, conversa), confere a marca das últimas 24 h e o teto da unidade e só então grava. Dois processos
+ * A marca, ATÔMICA entre processos: dentro de uma transação pega `pg_advisory_xact_lock` da unidade e da (unidade, conversa), confere a marca das últimas 24 h e o teto da unidade e só então grava. Dois processos
  * varrendo juntos (lease fail-open depois de 3 erros de banco, deploy start-first, varredura que sobrevive ao `stop`) não passam os dois: o segundo espera o lock, vê a marca do primeiro e desiste.
  * No seco a marca real também barra (a conversa já retomada de verdade não é «retomaria»); a seca só barra o seco, e o teto conta o tipo do próprio modo.
  */
@@ -50,6 +51,8 @@ export async function marcarComTrava(db: BancoDaMarca, m: { slug: string; conver
   const desde = new Date(agora - ENTRE_RETOMADAS_DA_CONVERSA_MS);
   const tiposQueBarram = m.tipo === TIPO_DA_MARCA_SECA ? [TIPO_DA_MARCA, TIPO_DA_MARCA_SECA] : [TIPO_DA_MARCA];
   return db.$transaction(async (tx) => {
+    // primeiro a trava da UNIDADE (duas conversas da mesma unidade, em dois processos, não passam juntas do teto de 30/dia), depois a da conversa; sempre nesta ordem, então nunca há deadlock
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ID_RETOMADA}:${m.slug}`}))`;
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ID_RETOMADA}:${m.slug}:${m.conversa}`}))`;
     if (await tx.sofiaEvento.findFirst({ where: { unitSlug: m.slug, conversa: m.conversa, tipo: { in: tiposQueBarram }, criadoEm: { gte: desde } }, select: { id: true } })) return 'ja-retomada';
     if ((await tx.sofiaEvento.count({ where: { unitSlug: m.slug, tipo: { in: [m.tipo] }, criadoEm: { gte: desde } } })) >= POR_UNIDADE_POR_DIA) return 'teto-da-unidade-por-dia';
@@ -103,6 +106,9 @@ export function depsReais(e: NodeJS.ProcessEnv = process.env): DepsDaRetomada {
       return estado ? { portas: estado.portas, mem: estado.mem } : null;
     },
     marcar: (m) => marcarComTrava(prisma as unknown as BancoDaMarca, m, Date.now()),
+    adiar: async (m) => {
+      await prisma.sofiaEvento.create({ data: { unitSlug: m.slug, conversa: m.conversa, tipo: TIPO_DA_MARCA_PAUSADA, nome: 'unidade-pausada', detalhe: m.detalhe } });
+    },
     lider: souOLider,
     rodar: (m, conta) => rodarSofia(m, conta.portas, conta.mem),
   };

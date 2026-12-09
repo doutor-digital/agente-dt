@@ -1050,6 +1050,8 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
       const saiu = await p.publica(m.conversa, extra).then(() => true, () => false);
       if (saiu && extra === r.pix) await evento('pix');
     }
+    // só o registro: `falhou` depois de a Sofia gravar algo (agenda, cadastro, Pix) não pode ser retomado (chatwoot-sofia-retomada.ts)
+    if (!passou && gravou) info.motivo = 'gravou';
     return passou ? 'preco-segurado' : 'falhou';
   }
   if (!r.resposta || r.semResposta) {
@@ -1074,7 +1076,10 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   } catch (err) {
     // as ferramentas já gravaram: sem resposta o paciente fica sem saber. A equipe é avisada (nota) e a exceção sobe para o log.
     logger.error({ err: String(err), conversa: m.conversa, gravou }, `${ID_IA}: não consegui mandar a resposta da Sofia`);
-    if (gravou) await p.nota(m.conversa, alerta('o Chatwoot recusou a mensagem')).catch(() => undefined);
+    if (gravou) {
+      await p.nota(m.conversa, alerta('o Chatwoot recusou a mensagem')).catch(() => undefined);
+      info.motivo = 'gravou'; // só o registro: a retomada não repete uma rodada que já gravou
+    }
     throw err;
   }
   // RESGATE: a resposta saiu — agora o lead que voltou de «Perdido» passa para «Resgate». Confere a etapa de AGORA (a equipe pode ter mexido enquanto a Sofia pensava).
@@ -1197,7 +1202,7 @@ export async function retomarVigiasDoRegistro(
     eventos:
       d.eventos ??
       (async (desde) => {
-        const r = await prisma.sofiaEvento.findMany({ where: { criadoEm: { gte: desde }, tipo: { notIn: ['ofereceu', 'retomada', 'retomada-seco'] } }, orderBy: { criadoEm: 'desc' }, take: TETO, select: { unitSlug: true, conversa: true, tipo: true, nome: true, criadoEm: true } });
+        const r = await prisma.sofiaEvento.findMany({ where: { criadoEm: { gte: desde }, tipo: { notIn: ['ofereceu', 'retomada', 'retomada-seco', 'retomada-pausada'] } }, orderBy: { criadoEm: 'desc' }, take: TETO, select: { unitSlug: true, conversa: true, tipo: true, nome: true, criadoEm: true } });
         if (r.length >= TETO) logger.warn({ teto: TETO }, `${ID_IA}: a retomada da vigia «Sofia parou» bateu o teto de eventos do Registro — os mais antigos ficaram de fora`);
         return r;
       }),

@@ -11,9 +11,10 @@
  * silêncio retomável (abaixo). Para cada uma lê o Chatwoot e só segue se TUDO isto vale: a caixa é uma em que a Sofia atende E que lista esta automação; a conversa não está pausada,
  * passada à equipe, interna nem em tratamento (`motivoDeNaoResponder`); a última mensagem pública é do paciente, com idade entre 10 min e 20 h (a janela do WhatsApp é de 24 h; as
  * 4 h de folga cobrem a rodada e o relógio de quem mede); a decisão é DEPOIS dessa mensagem (foi ela que foi calada) e a Sofia não marcou/passou/mandou Pix depois dela; a unidade não está
- * pausada, a Sofia está LIGADA e é horário em que a IA atende (`foraDoHorarioDaIa`); a conversa está `open` ou `pending` (resolvida pela equipe não se reabre) e a etapa não é «Perdido» (nem
- * responde, nem o resgate move Perdido → Resgate sem o paciente ter voltado); o motivo do silêncio JÁ NÃO VALE (`motivoJaNaoVale`: cartão do Kommo — `portaoDoCartao` + `cartaoNoKommo`, a mesma chamada
- * que a rodada faz; Kommo fora do ar responde pela mesma chamada; `teto`, a virada do dia; falha e sem-texto não têm conferência barata, a rodada é a conferência). Motivo que ainda vale
+ * pausada (nem esteve desde a decisão: ver a PAUSA, abaixo), não há nota privada de GENTE depois da mensagem, a Sofia está LIGADA e é horário em que a IA atende (`foraDoHorarioDaIa`); a conversa está `open` ou `pending` (resolvida pela equipe não se reabre) e a etapa não é «Perdido» (nem
+ * responde, nem o resgate move Perdido → Resgate sem o paciente ter voltado); o motivo do silêncio JÁ NÃO VALE (`motivoJaNaoVale`). A trava do cartão (`cartao-no-kommo`) só CAIU quando o PORTÃO deixou de consultar o Kommo: a caixa entrou em `CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS`,
+ * a unidade saiu da Kommo (cortada) ou ficou sem Kommo. Cartão FECHADO NÃO é trava caída (o Kommo pode ter atendido por fora e fechado o cartão: duas Sofias), então essa conferência não lê o Kommo (zero leituras);
+ * só `kommo-indisponivel` ainda lê o Kommo (1 leitura por conferência: o Kommo voltou?). `teto` = a virada do dia; falha e sem-texto não têm conferência barata, a rodada é a conferência. Motivo que ainda vale
  * não gasta nada: é reconferido de hora em hora até a mensagem fazer 20 h, e a marca só é gravada quando a rodada vai MESMO rodar. O seco faz a MESMA conferência (o «retomaria» é verdadeiro). Então roda a MESMA rodada normal (`rodarSofia`, com as portas e a memória da conta — `mem.emAndamento`
  * inclusive — que o receptor do Chatwoot usa): nada de caminho paralelo, nada de HTTP para si mesmo, nenhuma mensagem criada por aqui. Se a rodada decidir calar de novo, cala.
  *
@@ -27,8 +28,13 @@
  * decisão nem é gravada a cada mensagem), `horario-divergente` e `preco-segurado` (a Sofia passou a conversa para a equipe), `sem-telefone`, `sem-unidade` e `nota` (seco da Sofia).
  * Quem tem `marcou`, `pix` ou `equipe` DEPOIS da mensagem calada também fica de fora (a rodada agiu: repetir pode duplicar o que ela gravou — o caso de `sem-texto` depois de marcar).
  *
+ * A PAUSA da unidade só ADIA, e regra da casa é «a Sofia não responde sozinha quando a pausa acaba»: a conversa vista com a unidade pausada (a pausa vale agora, ou valeu em algum momento desde a decisão) é anotada no Registro
+ * (`retomada-pausada`, sem rodar nada) e fica de fora até o paciente escrever de novo (uma decisão NOVA, mais nova que a anotação). A anotação está no banco: sobrevive a deploy.
+ *
+ * A CHAVE é relida a cada conversa, de novo antes de reservar e de novo depois: só `ligado` roda a rodada e só `seco` anota; `desligado` no meio da varredura pula (`chave-desligada` / `chave-mudou`).
+ *
  * TRAVAS: chave por unidade (nasce desligada; «só no papel» anota «mandaria» sem enviar, sem Chatwoot e sem mexer em etiqueta, etapa ou atribuição); no máximo 5 retomadas por varredura e 30 por
- * unidade a cada 24 h; 1 por conversa a cada 24 h (a trava vale NO BANCO entre processos: `marcar` confere e grava dentro de uma transação com `pg_advisory_xact_lock`); só o processo que lidera os workers retoma, conferido antes de cada rodada; leitura do Chatwoot ou do Registro que falha = não retoma (calar é o lado seguro); no máximo 40 conversas lidas por varredura;
+ * unidade a cada 24 h; 1 por conversa a cada 24 h (a trava vale NO BANCO entre processos: `marcar` confere e grava dentro de uma transação com `pg_advisory_xact_lock`, da unidade e da conversa, então o teto de 30 também vale entre conversas); só o processo que lidera os workers retoma, conferido antes de cada rodada; leitura do Chatwoot ou do Registro que falha = não retoma (calar é o lado seguro); no máximo 40 conversas lidas por varredura;
  * quem já foi lido e não vale é lembrado por 1 h (não relê a mesma conversa a cada 5 min).
  *
  * A MARCA (`sofia_evento`, tipo `retomada`; no seco `retomada-seco`) é gravada ANTES da rodada, como a reserva do «Sofia parou»: um deploy no meio não repete (e, se a gravação falhar, não retoma).
@@ -46,6 +52,8 @@ import { foraDoHorarioDaIa } from './chatwoot-horario-da-ia.js';
 import { motivoDeNaoResponder } from './chatwoot-sofia.js';
 import { diaDoTetoDaSofia } from './chatwoot-sofia-responde.js';
 import { ultimaPublicaDoPaciente } from './chatwoot-sofia-parou.js';
+import { idsDaIntegracao, PREFIXOS_DAS_NOTAS_NOSSAS } from './chatwoot-horario-combinado.js';
+import { confereCartaoNoKommo } from './kommo-cortado.js';
 import { falasDaConversa, portaoDoCartao, type Desfecho, type MemoriaDaIa, type MensagemDoPaciente, type PortasDaIa } from './chatwoot-ia.js';
 
 export const ID_RETOMADA = 'chatwoot-sofia-retomada';
@@ -75,6 +83,8 @@ const FOLGA_DA_DECISAO_MS = 2 * 60_000;
 export const DETALHE_GRAVOU = 'gravou';
 export const TIPO_DA_MARCA = 'retomada';
 export const TIPO_DA_MARCA_SECA = 'retomada-seco';
+/** a conversa foi VISTA com a unidade pausada: fica fora até o paciente escrever de novo (regra da casa: a Sofia não responde sozinha quando a pausa acaba). Gravada sem rodar nada; sobrevive a deploy */
+export const TIPO_DA_MARCA_PAUSADA = 'retomada-pausada';
 
 /** Silêncios do SISTEMA que podem ter deixado de valer (ver a explicação no topo). `teto` só depois da virada do dia. */
 export const DESFECHOS_RETOMAVEIS: ReadonlySet<string> = new Set(['cartao-no-kommo', 'kommo-indisponivel', 'falhou', 'sem-texto', 'teto']);
@@ -151,6 +161,42 @@ export function marcasDoRegistro(eventos: readonly EventoDoRegistro[], tipoDoMod
   return { porConversa, porUnidade };
 }
 
+/** `slug|conversa` → quando a conversa foi vista com a unidade pausada (a mais nova). Puro. */
+export function pausadasDoRegistro(eventos: readonly EventoDoRegistro[]): Map<string, number> {
+  const r = new Map<string, number>();
+  for (const e of eventos) {
+    if (e.tipo !== TIPO_DA_MARCA_PAUSADA) continue;
+    const k = `${e.unitSlug}|${e.conversa}`;
+    r.set(k, Math.max(r.get(k) ?? 0, e.criadoEm.getTime()));
+  }
+  return r;
+}
+
+/**
+ * A unidade esteve pausada em algum momento entre a decisão (`desde`) e agora? Cobre a pausa que está valendo e a que já acabou antes desta varredura: a regra da casa é «não responde sozinha
+ * quando a pausa acaba», e uma pausa que começa e termina entre duas varreduras não pode ser a brecha. Só se vê a última janela gravada na unidade. Puro.
+ */
+export function pausouDesde(u: { pausaDesde: Date | null; pausaAte: Date | null }, desde: number, agora: number): boolean {
+  if (!u.pausaAte || u.pausaAte.getTime() <= desde) return false;
+  return !u.pausaDesde || u.pausaDesde.getTime() <= agora;
+}
+
+/**
+ * Nota PRIVADA de GENTE depois da mensagem do paciente (a equipe anotou algo, está cuidando): a retomada não responde por cima. Nota nossa = prefixo conhecido ou usuário da integração;
+ * remetente que não se reconhece conta como gente (o lado seguro é calar). Puro.
+ */
+export function notaDeGenteDepois(mensagens: readonly any[], depoisDeSeg: number, integracao: ReadonlySet<number>): boolean {
+  return mensagens.some((m) => {
+    if (m?.private !== true || m?.message_type === 2) return false;
+    const em = Number(m?.created_at);
+    if (!Number.isFinite(em) || em <= depoisDeSeg) return false;
+    const texto = typeof m?.content === 'string' ? m.content : '';
+    if (PREFIXOS_DAS_NOTAS_NOSSAS.some((pre) => texto.startsWith(pre))) return false;
+    const id = Number(m?.sender?.id);
+    return !(Number.isInteger(id) && integracao.has(id));
+  });
+}
+
 export interface UnidadeDaRetomada {
   slug: string;
   /** as caixas em que a Sofia atende E que listam esta automação (`caixasDaAutomacao` das duas) */
@@ -179,6 +225,8 @@ export interface DepsDaRetomada {
    * `gravada` = pode rodar; `ja-retomada` / `teto-da-unidade-por-dia` = outro processo (ou uma varredura anterior) chegou antes. LANÇA se o banco falhar (e então não se retoma).
    */
   marcar(m: { slug: string; conversa: number; tipo: typeof TIPO_DA_MARCA | typeof TIPO_DA_MARCA_SECA; nome: string; detalhe: string }): Promise<ResultadoDaMarca>;
+  /** Grava `retomada-pausada` (a conversa foi vista com a unidade pausada) SEM rodar nada. LANÇA se o banco falhar (a varredura só registra o aviso: a conversa segue fora enquanto a pausa durar). */
+  adiar(m: { slug: string; conversa: number; detalhe: string }): Promise<void>;
   /** este processo ainda é quem lidera os workers? (conferido antes de cada rodada: a varredura em andamento não sobrevive à perda da liderança) */
   lider(): Promise<boolean>;
   /** a rodada normal da Sofia (`rodarSofia`) */
@@ -204,18 +252,27 @@ export interface ResumoDaVarredura {
 }
 
 /**
- * O motivo do silêncio JÁ NÃO VALE? (barato: no máximo uma ida ao Kommo, a mesma que a rodada faria). `caiu` = vale a pena rodar; `vale` = ainda segura (ou não deu para saber: calar é o lado seguro).
- * cartão / Kommo indisponível: a caixa que o Kommo não atende (`portaoDoCartao`) já não consulta cartão; senão a mesma `cartaoNoKommo` da rodada responde (cartão = ainda vale; nenhum = caiu; lançou = ainda vale).
- * falhou / sem-texto / teto: sem conferência barata (o `teto` já foi filtrado pela virada do dia): a rodada é a conferência.
+ * O motivo do silêncio JÁ NÃO VALE? `caiu` = vale a pena rodar; `vale` = ainda segura (ou não deu para saber: calar é o lado seguro). `porque` vai para o log e para o «retomaria» do seco.
+ *
+ * `cartao-no-kommo`: a trava só CAIU quando o PORTÃO deixou de consultar o Kommo: a caixa entrou em `CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS` (e a franquia segura no lugar), a unidade saiu da Kommo
+ * (cortada) ou ficou sem Kommo. Cartão FECHADO não é trava caída: o Kommo pode ter atendido o paciente por fora e fechado o cartão (duas Sofias falando com a mesma pessoa), então cartão fechado
+ * continua `vale` e a conferência NÃO lê o Kommo (zero leituras). Se a retomada ficar sem retomar quem teve o cartão fechado, a rodada normal volta a ser a dona dele na próxima mensagem.
+ * `kommo-indisponivel`: o silêncio foi um erro de leitura, sem cartão sabido; o Kommo ter voltado é a queda, e a mesma `cartaoNoKommo` da rodada responde (cartão = vale; nenhum = caiu; lançou = vale).
+ * `falhou` / `sem-texto` / `teto`: sem conferência barata (o `teto` já foi filtrado pela virada do dia): a rodada é a conferência.
  */
-export async function motivoJaNaoVale(desfecho: string, a: { portas: PortasDaIa; unit: Unit; caixa: number; telefone: string }): Promise<'caiu' | 'vale'> {
-  if (desfecho !== 'cartao-no-kommo' && desfecho !== 'kommo-indisponivel') return 'caiu';
+export async function motivoJaNaoVale(desfecho: string, a: { portas: PortasDaIa; unit: Unit; caixa: number; telefone: string }): Promise<{ veredito: 'caiu' | 'vale'; porque: string }> {
+  if (desfecho !== 'cartao-no-kommo' && desfecho !== 'kommo-indisponivel') return { veredito: 'caiu', porque: 'falha ou teto: a rodada é a conferência' };
+  if (!confereCartaoNoKommo(a.unit)) return { veredito: 'caiu', porque: 'a unidade não consulta mais o Kommo (cortada ou sem Kommo)' };
   const portao = portaoDoCartao(a.unit, a.caixa);
-  if (!portao.consultaCartao) return a.portas.tratamentoNaFranquia ? 'caiu' : 'vale'; // a rodada cala sem a franquia («caixa sem Kommo mas sem porta da franquia»)
+  if (!portao.consultaCartao) {
+    // a rodada cala sem a franquia («caixa sem Kommo mas sem porta da franquia»): sem ela a caixa ficaria sem barreira
+    return a.portas.tratamentoNaFranquia ? { veredito: 'caiu', porque: 'a caixa passou a não ser atendida pelo Kommo' } : { veredito: 'vale', porque: 'caixa sem Kommo mas sem porta da franquia' };
+  }
+  if (desfecho === 'cartao-no-kommo') return { veredito: 'vale', porque: 'o portão ainda consulta o Kommo (cartão fechado não é trava caída)' };
   try {
-    return (await a.portas.cartaoNoKommo(a.unit, a.telefone)) ? 'vale' : 'caiu';
+    return (await a.portas.cartaoNoKommo(a.unit, a.telefone)) ? { veredito: 'vale', porque: 'o Kommo voltou e há cartão ativo' } : { veredito: 'caiu', porque: 'o Kommo voltou e não há cartão ativo' };
   } catch {
-    return 'vale';
+    return { veredito: 'vale', porque: 'o Kommo segue fora do ar' };
   }
 }
 
@@ -264,6 +321,7 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
 
     const reais = marcasDoRegistro(eventos, TIPO_DA_MARCA, agora);
     const secas = marcasDoRegistro(eventos, TIPO_DA_MARCA_SECA, agora);
+    const pausadas = pausadasDoRegistro(eventos);
     const nestaVarredura = new Map<string, number>();
     const unidadesPreparadas = new Map<string, Promise<{ ok: true; conta: ContaDaRetomada; unit: Unit } | { ok: false; motivo: string }>>();
     const preparar = (slug: string) => {
@@ -292,7 +350,13 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
         continue;
       }
       const u = porSlug.get(c.slug)!;
-      const seco = deps.estado(c.slug) === 'seco';
+      // a chave é relida A CADA conversa (e de novo antes de reservar e depois): só `ligado` roda e só `seco` anota; `desligado` no meio da varredura pula
+      const estadoDaChave = deps.estado(c.slug);
+      if (estadoDaChave !== 'ligado' && estadoDaChave !== 'seco') {
+        pular('chave-desligada');
+        continue;
+      }
+      const seco = estadoDaChave === 'seco';
       const chave = `${c.slug}|${c.conversa}`;
       const descarte = `${chave}|${c.em}`;
       // 1 por conversa a cada 24 h. Retomada REAL sempre conta; a SECA só conta no seco (a conversa que o seco anotou ontem não fica barrada quando a chave passa a ligado)
@@ -310,13 +374,26 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
         pular('ja-conferida');
         continue;
       }
+      // vista com a unidade pausada (aqui ou num servidor anterior): fica fora até o paciente escrever de novo (uma decisão NOVA, mais nova que a marca)
+      if ((pausadas.get(chave) ?? 0) > c.em) {
+        pular('adiada-pela-pausa');
+        continue;
+      }
       const prep = await preparar(c.slug);
       if (!prep.ok) {
         pular(prep.motivo);
         continue;
       }
       const { conta, unit } = prep;
-      if (emPausa(unit, new Date(agora))) {
+      // regra da casa: a Sofia não responde sozinha quando a pausa acaba. Pausa que está valendo OU que já acabou desde a decisão: a conversa é anotada (sem rodar nada) e só volta
+      // a ser candidata quando o paciente escrever de novo
+      if (emPausa(unit, new Date(agora)) || pausouDesde(unit, c.em, agora)) {
+        try {
+          await deps.adiar({ slug: c.slug, conversa: c.conversa, detalhe: `pausa|${new Date(agora).toISOString().slice(0, 16)}` });
+          pausadas.set(chave, agora);
+        } catch (err) {
+          logger.warn({ err: String(err), conversa: c.conversa, unit: c.slug }, `${ID_RETOMADA}: não consegui anotar a conversa vista com a unidade pausada`);
+        }
         pular('unidade-pausada');
         continue;
       }
@@ -384,6 +461,11 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
         descartar('audio-sem-transcricao');
         continue;
       }
+      // nota privada de GENTE depois da mensagem: a equipe está cuidando, a retomada não responde por cima
+      if (notaDeGenteDepois(mensagens, Math.floor(ultima.em / 1000), new Set([...idsDaIntegracao(mensagens), ...conta.mem.usuariosDaIntegracao]))) {
+        descartar('nota-da-equipe');
+        continue;
+      }
       const idade = agora - ultima.em;
       if (idade < minMs) {
         pular('recente'); // pode virar elegível na próxima varredura: não decora
@@ -403,7 +485,8 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
         continue;
       }
       // o motivo do silêncio JÁ NÃO VALE? Enquanto vale não se gasta nada (nem a marca): reconferido de hora em hora até a mensagem passar das 20 h
-      if ((await motivoJaNaoVale(c.desfecho, { portas: conta.portas, unit, caixa, telefone: lida.telefone })) !== 'caiu') {
+      const conferido = await motivoJaNaoVale(c.desfecho, { portas: conta.portas, unit, caixa, telefone: lida.telefone });
+      if (conferido.veredito !== 'caiu') {
         descartar('motivo-ainda-vale');
         continue;
       }
@@ -418,12 +501,18 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
         break;
       }
 
+      // a chave pode ter sido desligada enquanto líamos (uma varredura leva segundos): relida ANTES de reservar; o modo da MARCA é o desta leitura
+      const estadoNaMarca = deps.estado(c.slug);
+      if (estadoNaMarca !== 'ligado' && estadoNaMarca !== 'seco') {
+        pular('chave-desligada');
+        continue;
+      }
       const idadeMin = Math.floor(idade / 60_000);
       const detalhe = `${ultima.id ?? 'sem-id'}|${idadeMin}min|cx${caixa}`;
       // a marca vem ANTES e é atômica entre processos: um deploy no meio não repete, dois processos não mandam duas mensagens, e sem a marca gravada não se retoma
       let marca: ResultadoDaMarca;
       try {
-        marca = await deps.marcar({ slug: c.slug, conversa: c.conversa, tipo: seco ? TIPO_DA_MARCA_SECA : TIPO_DA_MARCA, nome: c.desfecho, detalhe });
+        marca = await deps.marcar({ slug: c.slug, conversa: c.conversa, tipo: estadoNaMarca === 'seco' ? TIPO_DA_MARCA_SECA : TIPO_DA_MARCA, nome: c.desfecho, detalhe });
       } catch (err) {
         logger.warn({ err: String(err), conversa: c.conversa, unit: c.slug }, `${ID_RETOMADA}: não consegui gravar a marca no Registro — não retomo`);
         pular('marca-nao-gravou');
@@ -435,15 +524,20 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
       }
       feitas++;
       nestaVarredura.set(c.slug, (nestaVarredura.get(c.slug) ?? 0) + 1);
-      if (seco) {
+      // e de novo DEPOIS da marca: o POST ao banco leva tempo. A marca já foi gasta (preço de nunca mandar duas vezes), mas chave que mudou não manda nada
+      if (deps.estado(c.slug) !== estadoNaMarca) {
+        pular('chave-mudou');
+        continue;
+      }
+      if (estadoNaMarca === 'seco') {
         r.simuladas++;
-        logger.info({ unit: c.slug, conversa: c.conversa, desfecho: c.desfecho, idadeMin }, `${ID_RETOMADA}: [SECO] retomaria`);
+        logger.info({ unit: c.slug, conversa: c.conversa, desfecho: c.desfecho, idadeMin, porque: conferido.porque }, `${ID_RETOMADA}: [SECO] retomaria`);
         try {
           (deps.simular ?? registrarSimulacao)(unit, ID_RETOMADA, {
             leadId: leadDaConversaChatwoot(c.conversa),
             acao: 'mandaria',
             alvo: 'retomada',
-            motivo: `retomaria: a Sofia calou por «${c.desfecho}» e a mensagem do paciente tem ${idadeMin} min`,
+            motivo: `retomaria: a Sofia calou por «${c.desfecho}» (${conferido.porque}) e a mensagem do paciente tem ${idadeMin} min`,
           });
         } catch (err) {
           logger.warn({ err: String(err), conversa: c.conversa }, `${ID_RETOMADA}: não consegui anotar o «retomaria» na tela`);
@@ -457,7 +551,7 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
       try {
         const desfecho = await deps.rodar(m, conta);
         r.desfechos.push(desfecho);
-        logger.info({ unit: c.slug, conversa: c.conversa, antes: c.desfecho, desfecho, idadeMin }, `${ID_RETOMADA}: rodada retomada`);
+        logger.info({ unit: c.slug, conversa: c.conversa, antes: c.desfecho, desfecho, idadeMin, porque: conferido.porque }, `${ID_RETOMADA}: rodada retomada`);
       } catch (err) {
         logger.warn({ err: String(err), conversa: c.conversa, unit: c.slug }, `${ID_RETOMADA}: a rodada retomada falhou`);
         r.desfechos.push('erro');
