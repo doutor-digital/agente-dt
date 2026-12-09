@@ -307,12 +307,20 @@ export interface Marcador {
   houveRecente(unitId: string, leadId: string, prefixoDoId: string, janelaMs: number): Promise<boolean>;
   /**
    * Anota o desfecho. `motivo` (opcional, vai para `payload.motivo`) diz por que uma marca terminou `desistido` — e `desistido` só vale sobre uma marca ainda `pendente`
-   * (quem decidiu devagar não passa por cima de uma reabertura que mandou no meio-tempo). `enviado`/`incerto` numa marca reaberta renovam o relógio dela (`created_at`).
+   * (quem decidiu devagar não passa por cima de uma reabertura que mandou no meio-tempo; devolve `false` quando nada mudou). Só nas marcas do alerta da falha (prefixo
+   * `aviso-falha-grupo:`): `enviado`/`incerto` numa marca reaberta renovam o relógio dela (`created_at`).
    */
-  concluir(id: string, estado: 'enviado' | 'incerto' | 'pendente' | 'desistido', motivo?: string): Promise<void>;
+  concluir(id: string, estado: 'enviado' | 'incerto' | 'pendente' | 'desistido', motivo?: string): Promise<boolean | void>;
   /** Marcas `pendente` com este prefixo de id, nascidas há menos de `idadeMaxMs`. */
   pendentes(prefixoDoId: string, idadeMaxMs: number): Promise<MarcaPendente[]>;
 }
+
+/**
+ * O prefixo do id das marcas do alerta «paciente aguardando a equipe» (erro-passa-a-equipe-aviso.ts). Mora AQUI porque o marcador é compartilhado com o «marcou» e o
+ * «não fechou» (LIGADOS em várias unidades) e o que é só do alerta da falha — contar tentativas, reabrir marca desistida, renovar o relógio e o texto da marca — fica
+ * restrito a este prefixo: os avisos já ligados se comportam como antes.
+ */
+export const PREFIXO_DA_MARCA_DA_FALHA = 'aviso-falha-grupo:';
 
 const codigoDoErro = (err: unknown): string | undefined => (err as { code?: string } | null)?.code;
 
@@ -357,8 +365,9 @@ export const marcadorNoBanco: Marcador = {
       try {
         // `desistido` = não saiu e a varredura largou (velho, tentativas, a equipe já tinha respondido). Quem chega aqui já passou pela leitura «saiu algum aviso na
         // janela?», que ignora desistido: é um fato NOVO (outra queda no mesmo cartão e janela) e tem direito a aviso. Sem reabrir, o id repetido o calaria.
-        const reabriu = (await marcadorNoBanco.pegar(id)) || (await reabrirDesistida(id));
-        if (reabriu) {
+        const daFalha = id.startsWith(PREFIXO_DA_MARCA_DA_FALHA);
+        const reabriu = (await marcadorNoBanco.pegar(id)) || (daFalha && (await reabrirDesistida(id)));
+        if (reabriu && daFalha) {
           // Queda NOVA = passagem nova: o relógio da marca recomeça (a idade máxima do reenvio e a janela de 2 h do `houveRecente` leem `created_at`) e o texto/dados desta
           // tentativa substituem os da anterior (se a Evolution recusar de novo, é ESTE que a varredura reenvia, com a hora certa). Falhar aqui NÃO desfaz a reabertura: a marca já
           // é nossa e o envio vai acontecer; deixá-la `enviando` e devolver 'erro' a esconderia de todos.
@@ -375,9 +384,12 @@ export const marcadorNoBanco: Marcador = {
     }
   },
   async pegar(id) {
+    // Só a marca do alerta da falha conta tentativas; a do «marcou» muda de estado e mais nada (idêntico ao de antes).
     const n = await prisma.$executeRaw`
       UPDATE execution_steps
-         SET payload = jsonb_set(jsonb_set(payload, '{estado}', '"enviando"'), '{tentativas}', to_jsonb(COALESCE((payload->>'tentativas')::int, 0) + 1))
+         SET payload = CASE WHEN starts_with(trace_id, ${PREFIXO_DA_MARCA_DA_FALHA})
+                            THEN jsonb_set(jsonb_set(payload, '{estado}', '"enviando"'), '{tentativas}', to_jsonb(COALESCE((payload->>'tentativas')::int, 0) + 1))
+                            ELSE jsonb_set(payload, '{estado}', '"enviando"') END
        WHERE trace_id = ${id} AND payload->>'estado' = 'pendente'`;
     return n > 0;
   },
@@ -397,15 +409,19 @@ export const marcadorNoBanco: Marcador = {
     // Sem a condição a desistência passaria por cima de um `enviando`/`enviado` verdadeiro e o `houveRecente` perderia um alerta que saiu.
     const soSePendente = estado === 'desistido' ? Prisma.sql`AND payload->>'estado' = 'pendente'` : Prisma.empty;
     // Marca reaberta (tem `tentativas`) que acaba de SAIR: o relógio dela passa a ser o do envio, para a janela de 2 h do `houveRecente` valer a partir de agora.
-    if (estado === 'enviado' || estado === 'incerto') {
+    if (id.startsWith(PREFIXO_DA_MARCA_DA_FALHA) && (estado === 'enviado' || estado === 'incerto')) {
       await prisma
         .$executeRaw`UPDATE execution_traces t SET created_at = ${agoraUtcSql} FROM execution_steps s WHERE t.id = ${id} AND s.trace_id = t.id AND s.payload->'tentativas' IS NOT NULL`
         .catch((err: unknown) => logger.warn({ err: String(err), id }, 'aviso-clinica-agendamento: não consegui renovar o relógio da marca reenviada'));
     }
-    await (motivo
+    const mudou = await (motivo
       ? prisma.$executeRaw`UPDATE execution_steps SET payload = jsonb_set(jsonb_set(payload, '{estado}', to_jsonb(${estado}::text)), '{motivo}', to_jsonb(${motivo}::text)) WHERE trace_id = ${id} ${soSePendente}`
       : prisma.$executeRaw`UPDATE execution_steps SET payload = jsonb_set(payload, '{estado}', to_jsonb(${estado}::text)) WHERE trace_id = ${id} ${soSePendente}`
-    ).catch((err: unknown) => logger.warn({ err: String(err), id, estado }, 'aviso-clinica-agendamento: não consegui anotar o desfecho na marca'));
+    ).catch((err: unknown) => {
+      logger.warn({ err: String(err), id, estado }, 'aviso-clinica-agendamento: não consegui anotar o desfecho na marca');
+      return 0;
+    });
+    return mudou > 0;
   },
   async pendentes(prefixoDoId, idadeMaxMs) {
     const linhas = await prisma.$queryRaw<Array<{ id: string; unitId: string; leadId: string; payload: Record<string, unknown> | null; criadoEm: Date }>>`

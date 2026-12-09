@@ -296,3 +296,47 @@ test('`desistido` só vale sobre marca PENDENTE (não passa por cima de enviando
   await marcadorNoBanco.concluir(id3, 'enviado');
   assert.ok(Date.now() - (await criado(id3)) > 99 * 60_000, 'marca que nunca foi reaberta: intocada');
 });
+
+test('O «MARCOU» E O «NÃO FECHOU» (ligados em várias unidades) SE COMPORTAM COMO ANTES: sem tentativas na marca, sem trocar o texto, sem renovar o relógio, sem reabrir `desistido`', { skip: PULAR }, async (ctx) => {
+  if (indisponivel) return ctx.skip(indisponivel);
+  const { marcadorNoBanco } = await import('./aviso-clinica-agendamento.js');
+  const u = await unidade('u-marcou');
+  const passo = async (id: string) => (await prisma.executionStep.findFirstOrThrow({ where: { traceId: id } })).payload as Record<string, unknown>;
+  const criado = async (id: string) => (await prisma.executionTrace.findUniqueOrThrow({ where: { id } })).createdAt.getTime();
+  const velho = (id: string) => prisma.$executeRaw`UPDATE execution_traces SET created_at = created_at - interval '100 minutes' WHERE id = ${id}`;
+  const a = (texto: string) => ({ unitId: u.id, leadId: '51', titulo: 't', payload: { texto }, estado: 'enviando' as const });
+
+  for (const id of [`aviso-clinica:marcou:${u.id}:51:2026-12-10T09:00`, `aviso-clinica:naofechou:${u.id}:51:1`]) {
+    // guardado/recusado → pendente → reaberto por `pegar` (a varredura do «marcou») e por reivindicar (chamada repetida) → enviado
+    await marcadorNoBanco.reivindicar(id, a('original'));
+    assert.equal((await prisma.executionTrace.findUniqueOrThrow({ where: { id } })).input && ((await prisma.executionTrace.findUniqueOrThrow({ where: { id } })).input as { origem?: string }).origem, 'aviso-clinica-agendamento');
+    await marcadorNoBanco.concluir(id, 'pendente');
+    await velho(id);
+    assert.equal(await marcadorNoBanco.pegar(id), true);
+    assert.deepEqual(await passo(id), { texto: 'original', estado: 'enviando' }, 'o payload é exatamente o de antes: nada de `tentativas`');
+    await marcadorNoBanco.concluir(id, 'pendente');
+    assert.equal(await marcadorNoBanco.reivindicar(id, a('outro texto')), 'novo', 'pendente reaberto por quem chega, como antes');
+    assert.deepEqual(await passo(id), { texto: 'original', estado: 'enviando' }, 'o texto NÃO é trocado');
+    await marcadorNoBanco.concluir(id, 'enviado');
+    assert.ok(Date.now() - (await criado(id)) > 99 * 60_000, 'o relógio da marca NÃO é renovado (nem na reabertura nem no envio)');
+    assert.equal((await passo(id)).estado, 'enviado');
+    // `desistido` não existe nestes avisos e, se existisse, o id repetido segue recusado
+    await marcadorNoBanco.concluir(id, 'pendente');
+  }
+  const id = `aviso-clinica:marcou:${u.id}:51:desistido`;
+  await marcadorNoBanco.reivindicar(id, a('x'));
+  await marcadorNoBanco.concluir(id, 'pendente');
+  await marcadorNoBanco.concluir(id, 'desistido', 'x');
+  assert.equal(await marcadorNoBanco.reivindicar(id, a('y')), 'repetido', 'só a marca do alerta da falha é reaberta depois de desistida');
+});
+
+test('`concluir` diz se mudou alguma coisa: desistir sobre marca que não está pendente devolve false', { skip: PULAR }, async (ctx) => {
+  if (indisponivel) return ctx.skip(indisponivel);
+  const { marcadorNoBanco } = await import('./aviso-clinica-agendamento.js');
+  const u = await unidade('u-mudou');
+  const id = `aviso-falha-grupo:${u.id}:61:1`;
+  await marcadorNoBanco.reivindicar(id, { unitId: u.id, leadId: '61', titulo: 't', payload: {}, estado: 'enviando' });
+  assert.equal(await marcadorNoBanco.concluir(id, 'desistido', 'x'), false, 'enviando: nada muda');
+  await marcadorNoBanco.concluir(id, 'pendente');
+  assert.equal(await marcadorNoBanco.concluir(id, 'desistido', 'x'), true);
+});

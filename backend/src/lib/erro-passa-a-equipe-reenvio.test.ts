@@ -90,10 +90,11 @@ function marcadorEmMemoria(relogio: () => Date) {
     async concluir(id, estado, motivo) {
       const x = marcas.get(id);
       if (!x) return;
-      if (estado === 'desistido' && x.estado !== 'pendente') return; // como no banco: desistir só vale sobre pendente
+      if (estado === 'desistido' && x.estado !== 'pendente') return false; // como no banco: desistir só vale sobre pendente
       if ((estado === 'enviado' || estado === 'incerto') && x.payload.tentativas !== undefined) x.criadoEm = relogio(); // marca reaberta que saiu: o relógio é o do envio
       x.estado = estado;
       x.payload = { ...x.payload, estado, ...(motivo ? { motivo } : {}) };
+      return true;
     },
     async pendentes(prefixo, idadeMaxMs) {
       return [...marcas.values()]
@@ -110,7 +111,7 @@ const msg = (direcao: 'entrada' | 'saida', minAtras: number, texto: string, agor
 
 type Conversa = MensagemOficial[] | null | 'lanca';
 
-function montar(o: { estado?: 'ligado' | 'seco' | 'desligado'; env?: Partial<NodeJS.ProcessEnv>; conversa?: (agora: Date) => Conversa; unidades?: Array<Unit & { isActive?: boolean }> } = {}) {
+function montar(o: { estado?: 'ligado' | 'seco' | 'desligado'; env?: Partial<NodeJS.ProcessEnv>; conversa?: (agora: Date) => Conversa; semResposta?: () => Date | null; unidades?: Array<Unit & { isActive?: boolean }> } = {}) {
   let agora = AGORA;
   const banco = marcadorEmMemoria(() => agora);
   const enviados: Array<{ numero: string; texto: string }> = [];
@@ -123,6 +124,7 @@ function montar(o: { estado?: 'ligado' | 'seco' | 'desligado'; env?: Partial<Nod
     estado: () => o.estado ?? 'ligado',
     agora: () => agora,
     unidade: async (id) => unidades.find((u) => u.id === id) ?? null,
+    alertaSemRespostaEm: async () => (o.semResposta ? o.semResposta() : null),
     oficiais: async (_u, leadId) => {
       lidas.push(leadId);
       const c = o.conversa ? o.conversa(agora) : [msg('entrada', 20, 'Oi, queria marcar uma consulta', agora)];
@@ -486,8 +488,9 @@ test('a desistência NÃO passa por cima de uma marca que uma queda nova reabriu
     assert.equal(await avisarGrupoDaFalha({ unit, leadId: LEAD }, d), 'enviado');
     return [msg('entrada', 30, 'oi', t.agora()), msg('saida', 5, 'oi, aqui é a recepção', t.agora())]; // a conversa lida diz «equipe respondeu»
   };
-  await reenviarAvisosDaFalhaPendentes(t.deps);
+  const r = await reenviarAvisosDaFalhaPendentes(t.deps);
   assert.equal(t.banco.marcas.get(id)?.estado, 'enviado', 'o estado verdadeiro (saiu) não é sobrescrito por desistido');
+  assert.equal(r.desistidos, 0, 'e a desistência que não mudou nada não é contada');
 });
 
 test('o teto de LEITURAS do Kommo por varredura: com o Kommo lento a varredura não lê as 50 marcas', async () => {
@@ -499,4 +502,82 @@ test('o teto de LEITURAS do Kommo por varredura: com o Kommo lento a varredura n
   };
   await reenviarAvisosDaFalhaPendentes(t.deps);
   assert.equal(t.lidas.length, 15);
+});
+
+const ate = (iso: string) => new Date(iso);
+const conv = (direcao: 'entrada' | 'saida', iso: string, texto: string) => ({ ...msg(direcao, 0, texto, ate(iso)), id: iso, em: ate(iso) }) as MensagemOficial;
+
+test('FURO DO SÊNIOR: a equipe respondeu às 20:10 e o paciente perguntou de novo às 20:20 — às 20:30 o alerta «ainda não teve resposta» NÃO sai', async () => {
+  const t = montar({
+    conversa: () => [
+      conv('entrada', '2026-12-09T22:59:00Z', 'Oi, quero marcar avaliação'), // 19:59 — a IA cai aqui
+      conv('saida', '2026-12-09T23:10:00Z', 'Oi! Aqui é a recepção, temos amanhã 9h'), // 20:10 a EQUIPE respondeu
+      conv('entrada', '2026-12-09T23:20:00Z', 'Pode ser às 10h?'), // 20:20 o paciente responde à equipe: há espera NOVA, mas ele foi atendido
+    ],
+  });
+  t.avancar(-5 * 60_000); // 20:00 BRT = 23:00Z: a passagem, a Evolution recusou
+  const id = t.plantar();
+  t.avancar(30 * 60_000); // 20:30: a Evolution voltou, o vigia roda
+  const r = await reenviarAvisosDaFalhaPendentes(t.deps);
+  assert.equal(t.enviados.length, 0);
+  assert.equal(r.desistidos, 1);
+  assert.equal(t.banco.marcas.get(id)?.estado, 'desistido');
+  assert.equal(t.banco.marcas.get(id)?.payload.motivo, 'equipe_respondeu');
+});
+
+test('o paciente escreveu DEPOIS da passagem e ninguém respondeu: reenvia (a espera é a mesma, a saída anterior à passagem não conta)', async () => {
+  const t = montar({
+    conversa: () => [
+      conv('saida', '2026-12-09T22:30:00Z', 'Bom dia, tudo bem?'), // saída ANTES da passagem (19:30)
+      conv('entrada', '2026-12-09T22:59:00Z', 'Oi, quero marcar avaliação'),
+      conv('entrada', '2026-12-09T23:20:00Z', 'Alguém aí?'),
+    ],
+  });
+  t.avancar(-5 * 60_000);
+  t.plantar();
+  t.avancar(30 * 60_000);
+  assert.equal((await reenviarAvisosDaFalhaPendentes(t.deps)).enviados, 1);
+});
+
+test('DOBRO COM O ALERTA DE 15 MIN (#710): se `alerta-sem-resposta-grupo` já tocou o grupo por este cartão depois da passagem, o reenvio desiste (outro_aviso)', async () => {
+  const t = montar({ semResposta: () => new Date(AGORA.getTime() + 10 * 60_000) });
+  const id = t.plantar();
+  t.avancar(30 * 60_000);
+  const r = await reenviarAvisosDaFalhaPendentes(t.deps);
+  assert.equal(t.enviados.length, 0);
+  assert.equal(r.desistidos, 1);
+  assert.equal(t.banco.marcas.get(id)?.payload.motivo, 'outro_aviso');
+});
+
+test('o alerta de 15 min de uma espera ANTERIOR à passagem não cobre esta passagem; sem marca dele, reenvia', async () => {
+  const antigo = montar({ semResposta: () => new Date(AGORA.getTime() - 60 * 60_000) });
+  antigo.plantar();
+  antigo.avancar(20 * 60_000);
+  assert.equal((await reenviarAvisosDaFalhaPendentes(antigo.deps)).enviados, 1);
+  const nenhum = montar({ semResposta: () => null });
+  nenhum.plantar();
+  assert.equal((await reenviarAvisosDaFalhaPendentes(nenhum.deps)).enviados, 1);
+});
+
+test('o alerta de 15 min que sai ENQUANTO a varredura lê o Kommo (leitura lenta) também cobre: o dedupe é refeito antes do `pegar`', async () => {
+  let alertou: Date | null = null;
+  const t = montar({ semResposta: () => alertou });
+  const id = t.plantar();
+  t.deps.oficiais = async () => {
+    alertou = new Date(t.agora().getTime() + 1000); // o alerta de 15 min tocou o grupo durante a leitura
+    return [msg('entrada', 20, 'Oi', t.agora())];
+  };
+  t.avancar(20 * 60_000);
+  await reenviarAvisosDaFalhaPendentes(t.deps);
+  assert.equal(t.enviados.length, 0);
+  assert.equal(t.banco.marcas.get(id)?.payload.motivo, 'outro_aviso');
+});
+
+test('a leitura do alerta de 15 min que falha vale «não tocou» (melhor um aviso a mais): reenvia', async () => {
+  const t = montar();
+  t.deps.alertaSemRespostaEm = async () => {
+    throw new Error('banco fora');
+  };
+  t.plantar();
+  assert.equal((await reenviarAvisosDaFalhaPendentes(t.deps)).enviados, 1);
 });

@@ -11,12 +11,16 @@
  *  - a marca tem menos de `IDADE_MAXIMA_DO_REENVIO_MS` (alerta velho não ajuda: o texto diz «passou às HH:MM» e a equipe já teve tempo de ver o cartão);
  *  - ainda restam tentativas (`MAX_REENVIOS`, contadas em `payload.tentativas` por `pegar`: cada REABERTURA da marca, da varredura ou de uma queda nova no mesmo cartão e
  *    janela, soma uma; a desistência anterior zera): destino que nunca aceita não é martelado para sempre;
- *  - NENHUM outro alerta deste cartão saiu na janela (`houveRecente`, lido ANTES de pegar a marca: depois de pega ela mesma contaria): dedupe;
- *  - o cartão AINDA está sem resposta: a conversa oficial do Kommo (a mesma que o alerta de 15 min usa) mostra fala do paciente sem NENHUMA saída depois dela
- *    (equipe, Sofia ou robô encerram a espera) e que não é só um «ok/obrigado». Se a conversa não pôde ser lida, não manda agora e tenta na próxima varredura
- *    (não se afirma «sem resposta» no escuro; a idade máxima encerra a fila).
+ *  - o grupo NÃO foi tocado por este cartão depois da passagem (dedupe): nem por outro alerta da falha na janela de 2 h (`houveRecente`, uma queda nova que saiu depois
+ *    da recusa) nem pelo alerta de 15 min (`alerta-sem-resposta-grupo`, #710: marca `card_alert` com data ≥ a da passagem; ele ignora marca pendente e sai primeiro).
+ *    Lido ANTES de pegar a marca (depois de pega ela mesma contaria) e de novo depois da leitura do Kommo, que é lenta;
+ *  - NINGUÉM respondeu o paciente depois da passagem: na conversa oficial do Kommo (a mesma que o alerta de 15 min usa) NÃO há nenhuma mensagem de SAÍDA (equipe, Sofia ou
+ *    robô) depois do nascimento da marca — mesmo que o paciente tenha escrito de novo depois dela, o alerta («ainda não teve resposta») seria falso — E há fala do paciente
+ *    sem resposta que não é só um «ok/obrigado». Se a conversa não pôde ser lida, não manda agora e tenta na próxima varredura (não se afirma «sem resposta» no escuro;
+ *    a idade máxima encerra a fila).
  *
- * O QUE SOBRA NÃO SAI E TERMINA `desistido` (nunca fica `pendente` para sempre), com o motivo em `payload.motivo`: `velho`, `tentativas`, `equipe_respondeu`,
+ * O QUE SOBRA NÃO SAI E TERMINA `desistido` (a varredura olha as marcas das últimas 24 h; com o vigia parado por mais que isso o pendente sai da consulta e fica como
+ * está), com o motivo em `payload.motivo`: `velho`, `tentativas`, `equipe_respondeu`,
  * `outro_aviso`, `sem_texto` (marca de antes do reenvio, que não guardava o texto), `sem_cartao`.
  *
  * UMA VEZ SÓ: quem ganha o `pegar` (UPDATE condicional pendente→enviando) manda; dois processos ou duas varreduras nunca mandam a mesma marca. Recusou de novo:
@@ -41,6 +45,8 @@ import {
   prefixoDaMarcaDoAviso,
 } from './erro-passa-a-equipe-aviso.js';
 import { MENSAGENS_LIDAS, esperaDoPaciente, soAgradecimento } from './sem-resposta-worker.js';
+import { REGRA_SEM_RESPOSTA_GRUPO } from './sem-resposta-grupo.js';
+import { marcadoEm } from './aviso-dedupe.js';
 import { createKommoClient } from '../services/kommo.service.js';
 import { mensagensOficiais, type MensagemOficial } from '../services/kommo-talks.service.js';
 import type { Estado } from './automacoes-estado.js';
@@ -78,6 +84,8 @@ export interface DepsDoReenvioDaFalha {
   unidade?: (unitId: string) => Promise<UnidadeDoReenvio | null>;
   /** A conversa oficial do Kommo do cartão. null (ou lançar) = não consegui ler. */
   oficiais?: (unit: UnidadeDoReenvio, leadId: number) => Promise<MensagemOficial[] | null>;
+  /** Quando o alerta de 15 min (`alerta-sem-resposta-grupo`, #710) tocou o grupo por este cartão (marca `card_alert`), ou null. Erro na leitura = null. */
+  alertaSemRespostaEm?: (unit: UnidadeDoReenvio, leadId: number) => Promise<Date | null>;
 }
 
 export interface ResumoDoReenvio {
@@ -120,6 +128,7 @@ export async function reenviarAvisosDaFalhaPendentes(deps: DepsDoReenvioDaFalha 
     // Quem lança (credencial faltando, Kommo fora) cai no `catch` de quem chama e vale «não consegui ler».
     const oficiais = deps.oficiais ?? ((unit: UnidadeDoReenvio, leadId: number) => mensagensOficiais(createKommoClient(unit), leadId, MENSAGENS_LIDAS));
     const enviar = deps.enviar ?? enviarPelaEvolutionComResultado;
+    const alertaSemRespostaEm = deps.alertaSemRespostaEm ?? ((unit: UnidadeDoReenvio, leadId: number) => marcadoEm(unit.id, leadId, REGRA_SEM_RESPOSTA_GRUPO));
 
     const lista = await marcador.pendentes(PREFIXO_DA_MARCA_DA_FALHA, OLHAR_PARA_TRAS_MS);
     resumo.lidas = lista.length;
@@ -141,7 +150,8 @@ export async function reenviarAvisosDaFalhaPendentes(deps: DepsDoReenvioDaFalha 
         }
         const ligada = unit.isActive !== false && estadoDa(unit.slug) === 'ligado'; // desligado ou só no papel: não manda
         const desistir = async (motivo: string, aviso: string, perdaDeVerdade: boolean): Promise<void> => {
-          await marcador.concluir(p.id, 'desistido', motivo);
+          // `false` = a marca já não estava pendente (uma queda nova a reabriu no meio-tempo): nada foi desistido, nada se conta nem se registra.
+          if ((await marcador.concluir(p.id, 'desistido', motivo)) === false) return;
           resumo.desistidos++;
           const campos = { unit: unit.slug, leadId: p.leadId, motivo, tentativas: tentativasDe(p) };
           const msg = `${PREFIXO_DA_MARCA_DA_FALHA}reenvio: ${aviso}`;
@@ -182,9 +192,16 @@ export async function reenviarAvisosDaFalhaPendentes(deps: DepsDoReenvioDaFalha 
           continue;
         }
 
-        // 3. Dedupe: outro alerta deste cartão saiu na janela (uma queda nova, depois da recusa). Lido ANTES do `pegar`, senão a própria marca contaria.
-        if (await marcador.houveRecente(unit.id, p.leadId, prefixoDaMarcaDoAviso(unit.id, leadId), JANELA_DO_ALERTA_MS).catch(() => false)) {
-          await desistir('outro_aviso', 'outro alerta deste cartão já saiu — o pendente está coberto', false);
+        // 3. Dedupe: o grupo já foi tocado por este cartão DEPOIS desta passagem? Dois alertas: o da falha (marca `aviso-falha-grupo:` de uma queda nova, que saiu depois da
+        //    recusa) e o de 15 min (`alerta-sem-resposta-grupo`, #710, que ignora marca pendente e sai primeiro). Lido ANTES do `pegar`, senão a própria marca contaria; e
+        //    de novo depois da leitura lenta do Kommo (ver 5).
+        const jaTocouOGrupo = async (): Promise<boolean> => {
+          if (await marcador.houveRecente(unit.id, p.leadId, prefixoDaMarcaDoAviso(unit.id, leadId), JANELA_DO_ALERTA_MS).catch(() => false)) return true;
+          const quando = await alertaSemRespostaEm(unit, leadId).catch(() => null);
+          return Boolean(quando && p.criadoEm && quando.getTime() >= p.criadoEm.getTime());
+        };
+        if (await jaTocouOGrupo()) {
+          await desistir('outro_aviso', 'outro alerta deste cartão já tocou o grupo — o pendente está coberto', false);
           continue;
         }
 
@@ -201,13 +218,20 @@ export async function reenviarAvisosDaFalhaPendentes(deps: DepsDoReenvioDaFalha 
           dizerUmaVez(unit.slug, 'leitura', `${PREFIXO_DA_MARCA_DA_FALHA}reenvio: não consegui ler a conversa oficial do cartão — não reenvio agora (tento na próxima varredura)`, agora.getTime());
           continue;
         }
+        // A equipe (ou a Sofia, ou o robô) falou DEPOIS da passagem: o paciente foi atendido, mesmo que ele tenha escrito de novo depois (`esperaDoPaciente` só olha a
+        // espera de agora, e o alerta diz «ainda não teve resposta»). Qualquer saída depois do nascimento da marca encerra.
+        const respondeuDepois = p.criadoEm ? msgs.some((m) => m.direcao === 'saida' && m.em.getTime() > p.criadoEm!.getTime()) : false;
         const espera = esperaDoPaciente(msgs);
-        if (!espera || soAgradecimento(espera.textos)) {
-          await desistir('equipe_respondeu', 'o paciente já foi respondido (ou só agradeceu) — não reenvio', false);
+        if (respondeuDepois || !espera || soAgradecimento(espera.textos)) {
+          await desistir('equipe_respondeu', 'o paciente já foi respondido depois da passagem (ou só agradeceu) — não reenvio', false);
           continue;
         }
 
-        // 5. Só UM chamador ganha a marca e manda.
+        // 5. Só UM chamador ganha a marca e manda. A leitura do Kommo foi lenta: confere o dedupe de novo, ainda com a marca pendente (pega, ela mesma contaria).
+        if (await jaTocouOGrupo()) {
+          await desistir('outro_aviso', 'outro alerta deste cartão tocou o grupo enquanto eu lia a conversa — o pendente está coberto', false);
+          continue;
+        }
         if (!(await marcador.pegar(p.id))) continue;
         pegou = true;
         envios++;

@@ -53,6 +53,7 @@ import {
   destinoDoAvisoClinica,
   linkDoCartao,
   marcadorNoBanco,
+  PREFIXO_DA_MARCA_DA_FALHA,
   nomeDoContatoDaConversa,
   primeiraFonteComNome,
   primeiroNome,
@@ -70,7 +71,7 @@ export const ID_AVISO_DA_FALHA_NO_GRUPO = 'erro-passa-a-equipe-avisa-grupo';
  * por ele para não tocar o grupo duas vezes pelo mesmo paciente. Os dois lados usam esta função (e um teste liga os dois), então mudar o formato aqui
  * muda lá junto.
  */
-export const PREFIXO_DA_MARCA_DA_FALHA = 'aviso-falha-grupo:';
+export { PREFIXO_DA_MARCA_DA_FALHA };
 export const prefixoDaMarcaDoAviso = (unitId: string, leadId: number | string): string => `${PREFIXO_DA_MARCA_DA_FALHA}${unitId}:${leadId}:`;
 
 /** O id da marca: o prefixo do cartão + o NÚMERO DA JANELA FIXA de 2 h em que o alerta nasce (determinístico: dois processos na mesma janela colidem no banco). */
