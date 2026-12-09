@@ -38,7 +38,7 @@ const AGORA = 1_700_000_000_000;
 const REPLY_OK = 'Oi! Tenho horário na terça às 10h. Fica bom para você?';
 const REPLY_VAZADA = '<function_calls><invoke name="consultar_horarios"></invoke></function_calls>';
 
-type Passo = { kind: string; title: string; payload?: Record<string, unknown> };
+type Passo = { kind: 'THINKING' | 'ERROR'; title: string; payload?: any }; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 function recorder(passos: Passo[]) {
   return { step: async (p: Passo) => void passos.push(p) };
