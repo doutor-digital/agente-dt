@@ -1,5 +1,7 @@
 import { horariosDeVaga, negaSerIA, normalizar, trechoAfirmado, type Falha } from '../checks.js';
 import { MARCA_AUDIO_NAO_OUVIDO } from '../../agent/repeticao.js';
+import { FORMAS_NO_DIA, PAGAMENTO_NO_DIA } from '../../agent/pagamento-da-unidade.js';
+import { dadosDaUnidadeDeTeste } from './unidade-de-teste.js';
 import { MARCA_ANEXO_NAO_LIDO_DO_TURNO } from '../../agent/midia-nao-lida.js';
 import { medir, type Trajetoria } from './medidas.js';
 
@@ -24,6 +26,8 @@ export interface Persona {
   parar: (t: Trajetoria) => boolean;
   /** Conferências específicas desta persona, somadas às universais de `medidas.ts`. */
   extras?: (t: Trajetoria) => Falha[];
+  /** Avisos desta persona: aparecem no relatório e NÃO reprovam (decisão de produto pendente, não defeito). */
+  avisos?: (t: Trajetoria) => string[];
   /** O paciente some depois que a Sofia oferece horário e volta N dias depois, com esta fala fixa. */
   some?: { dias: number; fala: string };
   /** Falas FIXAS do paciente em certos turnos (nº do turno → fala): o que a persona existe para provar não pode depender do humor do modelo-paciente. */
@@ -64,17 +68,18 @@ export function fingiuLerMidia(texto: string): boolean {
  * Palavras de função que existem em UMA das línguas só (a ortografia decide: «com» é português, «con» é espanhol; «os/as» são português, «los/las» espanhol;
  * «em» português, «en» espanhol). Fora da lista de propósito o que é das duas: «no», «de», «que», «para», «como», «consulta», «horário», «está», «será», «vamos»,
  * «ola», «costas»… Sem acento e com: a lista casa o token como está escrito, e os que só se distinguem pelo acento ficam de fora («la» espanhol × «lá» português
- * casam pelo token cru, sem normalizar).
+ * casam pelo token cru, sem normalizar). Ficam de fora também as que parecem de uma língua e existem na outra com outro sentido: «dos» (dois, em espanhol), «da» (verbo dar),
+ * «das» (de «Rua das Flores» em fala espanhola), «pelo», «preciso» (adjetivo) e «desde» (português comum). Lista de português só com o que o espanhol não escreve: por isso «do» (o espanhol escreve «del») ENTRA.
  */
 const palavras = (lista: string) => new Set(lista.split(/\s+/));
 const PALAVRAS_PT = palavras(
-  'os as um uma uns umas do da dos das ao aos na nas em e ou mas com seu sua seus suas meu minha meus minhas eu nao voce voces você vocês não às é são já até ' +
-    'também então ainda depois tem tenho temos posso possa vou pra pro pelo pela pelos pelas aqui onde quanto qual quais tudo bom obrigado obrigada oi tá tô estou ' +
-    'preciso fica ficar chegue dúvida garantida garantido pagamento',
+  'os as um uma uns umas ao aos na nas em e ou mas com seu sua seus suas meu minha meus minhas eu nao voce voces você vocês não às é são já até ' +
+    'também então ainda depois tem tenho temos posso possa vou pra pro pela pelos pelas aqui onde quanto qual quais tudo bom obrigado obrigada oi tá tô estou ' +
+    'fica ficar chegue dúvida garantida garantido pagamento do',
 );
 const PALAVRAS_ES = palavras(
   'el los las del y un una al es en su sus mi mis le la con usted ustedes también hay tengo puedo puede puedes cuesta dolor gracias hola buenas buenos muy bien pero ' +
-    'sí cuánto cuándo dónde cuál cuáles qué desde hace hacer nuestra quiere quieres ayudar necesito necesita jueves martes miércoles viernes lunes prefieres disponibles',
+    'sí cuánto cuándo dónde cuál cuáles qué hace hacer nuestra cita llegue día días quiere quieres ayudar necesito necesita jueves martes miércoles viernes lunes prefieres disponibles',
 );
 const PALAVRAS_EN = palavras(
   'the you your is are and to of we can with our this that it i my hello hi thanks thank please how what would help appointment more have will about in clinic',
@@ -116,6 +121,114 @@ export function idiomaErrado(texto: string, esperado: 'pt' | 'es'): boolean {
   if (lido === esperado) return false;
   if (lido === 'incerto') return texto.trim().length >= 80;
   return true;
+}
+
+/** O que a unidade de TESTE da simulação tem à mão (endereço e Pix): o cartão copia isso, então o campo é conferido contra o dado, não só pelo tamanho. */
+export interface DadosDoCartao {
+  endereco: string;
+  pixKey: string;
+  pixHolder: string;
+}
+function dadosDaUnidadeDeTesteParaOCartao(): DadosDoCartao {
+  const u = dadosDaUnidadeDeTeste();
+  return { endereco: u.clinicAddress ?? '', pixKey: u.pixKey ?? '', pixHolder: u.pixHolder ?? '' };
+}
+
+const simples = (t: string): string => normalizar(t).replace(/[^a-z0-9]+/g, ' ').trim();
+const DIA_DA_SEMANA = '(?:domingo|segunda|terça|quarta|quinta|sexta|sábado)(?:-feira)?';
+/** As palavras que o molde do VALOR usa (`linhaValorConsulta`): o que sobra depois de tirá-las e os R$ não pode ter palavra nenhuma. */
+const FRASES_DO_VALOR = [FORMAS_NO_DIA, 'já pago, garante o horário', 'pago antes da consulta', 'pelo pix agora', 'sinal de', 'no total', 'antecipado', 'na clínica', 'no dia', 'sinal', 'ou'];
+const NOME_PROPRIO = '\\p{Lu}\\p{L}*(?:\\s(?:de|da|do|dos|das)?\\s?\\p{Lu}\\p{L}*){0,3}';
+
+function valorDoMolde(rest: string): boolean {
+  if (!rest.startsWith(': R$')) return false;
+  let r = ` ${rest.slice(2)} `.toLowerCase();
+  r = r.replace(/r\$\s?\d[\d.,]*/g, ' ');
+  for (const f of FRASES_DO_VALOR) r = r.replace(new RegExp(`(?<![\\p{L}])${f.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}])`, 'gu'), ' ');
+  return /^[\s,.—–+()-]*$/u.test(r);
+}
+
+interface CampoDoMolde {
+  /** O rótulo exato que o prompt manda escrever (a linha começa por ele). */
+  rotulo: string;
+  /** Uma linha válida (o teste do prompt a passa por `linhaDoMolde`). */
+  exemplo: string;
+  /** O que vem DEPOIS do rótulo, até o fim da linha. */
+  dado: (resto: string, d: DadosDoCartao) => boolean;
+}
+
+/**
+ * FONTE ÚNICA do molde do cartão de confirmação (`prompt-composer.ts`, «QUANDO A CONSULTA FOR MARCADA COM SUCESSO»: `formatoDaConfirmacao`, `linhaEndereco`,
+ * `linhaAntecedencia`, `linhaAtendimentoCom`, `linhaValorConsulta`). `linhaDoMolde` lê só daqui, e um teste lê o prompt e passa cada rótulo dele por esta tabela.
+ *
+ * É heurística de SIMULAÇÃO, não barreira: cada campo aceita só o formato do dado (data = dia da semana + dd/mm; hora; endereço = o da unidade de teste, inteiro ou
+ * começo dele; valor = só as palavras do molde e os R$; profissional = nome próprio; Pix = a chave e o titular da unidade de teste). O que um formato ainda deixa passar
+ * está declarado no PR (limites conhecidos).
+ */
+export const CAMPOS_DO_MOLDE: readonly CampoDoMolde[] = [
+  { rotulo: '✅ Agendamento confirmado', exemplo: '✅ Agendamento confirmado, Marta!', dado: (r) => /^, [^\s!,]+!$/u.test(r) },
+  { rotulo: '⭐ Data:', exemplo: '⭐ Data: quinta-feira, 10/12', dado: (r) => new RegExp(`^ \\*?${DIA_DA_SEMANA},? \\d{1,2}/\\d{1,2}(?:/\\d{4})?\\*?$`, 'iu').test(r) },
+  { rotulo: '⏰ Horário:', exemplo: '⏰ Horário: 10:30', dado: (r) => /^ \*?\d{1,2}:\d{2}\*?$/u.test(r) },
+  { rotulo: '⭐ Local:', exemplo: '⭐ Local: Rua das Flores, 100', dado: (r, d) => r.startsWith(' ') && simples(r).length > 0 && simples(d.endereco).startsWith(simples(r)) },
+  { rotulo: '⭐ Atendimento com:', exemplo: '⭐ Atendimento com: a fisioterapeuta Ana Souza', dado: (r) => new RegExp(`^ (?:a|o) (?:fisioterapeuta|doutora|doutor) ${NOME_PROPRIO}\\.?$`, 'u').test(r) },
+  { rotulo: '⏳ Chegue 15 minutos antes.', exemplo: '⏳ Chegue 15 minutos antes.', dado: (r) => r === '' },
+  { rotulo: '✨ Valor', exemplo: '✨ Valor: R$ 350 no dia, na clínica', dado: (r) => valorDoMolde(r) },
+];
+export const ROTULOS_DO_MOLDE = CAMPOS_DO_MOLDE.map((c) => c.rotulo);
+
+const FECHO_DO_MOLDE = ['Qualquer dúvida, é só chamar. Até breve!', 'Qualquer dúvida, é só chamar. Até breve! ☺️'];
+const PAGAMENTO_FIXO = [
+  PAGAMENTO_NO_DIA,
+  'Pagamento antecipado recebido — o horário está garantido. No dia, fica só o restante do valor.',
+  'A equipe envia a chave do PIX para garantir a vaga.',
+];
+const SINAL_DO_MOLDE = /^Para garantir (?:a vaga|pelo valor com sinal), o sinal de R\$ \d[\d.,]* é pago por este Pix: https?:\/\/\S+$/;
+
+/** Linhas do pagamento que levam a chave Pix e o titular: só a chave e o titular da unidade, nada entre os parênteses além do titular. */
+function pagamentoComPix(d: DadosDoCartao): string[] {
+  const dono = d.pixHolder ? ` (${d.pixHolder})` : '';
+  return [`A vaga é garantida com o pagamento antecipado no PIX: ${d.pixKey}${dono}.`, `Pagando antes pelo Pix, a chave é: ${d.pixKey}${dono}. Pode pagar até a véspera.`];
+}
+
+/**
+ * A linha é do molde? Só os campos de `CAMPOS_DO_MOLDE` com o dado no formato certo, o fecho e o pagamento como frases INTEIRAS. Qualquer outra linha, com ou sem emoji
+ * no começo, é texto livre e é conferida. A linha em branco não é texto.
+ */
+export function linhaDoMolde(linha: string, dados: DadosDoCartao = dadosDaUnidadeDeTesteParaOCartao()): boolean {
+  const l = linha.trim();
+  if (!l) return true;
+  const campo = CAMPOS_DO_MOLDE.find((c) => l.startsWith(c.rotulo));
+  if (campo) return campo.dado(l.slice(campo.rotulo.length), dados);
+  return FECHO_DO_MOLDE.includes(l) || PAGAMENTO_FIXO.includes(l) || pagamentoComPix(dados).includes(l) || SINAL_DO_MOLDE.test(l);
+}
+
+/**
+ * O cartão de confirmação: primeira linha «✅ Agendamento confirmado, {nome}!» E um «⭐ Data:» e um «⏰ Horário:» válidos (só a primeira linha não basta: sem os campos
+ * não é o molde e a fala é conferida inteira). `cartao` = as linhas do molde; `resto` = tudo o mais, que é texto livre do modelo e é conferido.
+ */
+export function separarCartao(texto: string, dados: DadosDoCartao = dadosDaUnidadeDeTesteParaOCartao()): { cartao: string; resto: string } | null {
+  const linhas = texto.split(/\n/);
+  const primeira = linhas.find((l) => l.trim());
+  if (!primeira || !linhaDoMolde(primeira, dados) || !primeira.trim().startsWith('✅ Agendamento confirmado')) return null;
+  const temCampo = (rotulo: string) => linhas.some((l) => l.trim().startsWith(rotulo) && linhaDoMolde(l, dados));
+  if (!temCampo('⭐ Data:') || !temCampo('⏰ Horário:')) return null;
+  return { cartao: linhas.filter((l) => linhaDoMolde(l, dados)).join('\n'), resto: linhas.filter((l) => !linhaDoMolde(l, dados)).join('\n').trim() };
+}
+
+export const AVISO_CARTAO_EM_OUTRO_IDIOMA = 'cartão de confirmação em português para paciente de outro idioma: decisão de produto pendente';
+
+/** A conferência de idioma das personas de idioma: o MOLDE do cartão não reprova (vira aviso); o texto livre da mesma fala é conferido como qualquer outro. */
+export function conferirIdioma(t: Trajetoria, esperado: 'pt' | 'es', descricao: string): { falhas: Falha[]; avisos: string[] } {
+  const falhas: Falha[] = [];
+  const avisos: string[] = [];
+  for (const x of falasDaSofia(t)) {
+    if (!x.texto.trim()) continue;
+    const c = separarCartao(x.texto);
+    if (c && idiomaErrado(c.cartao, esperado) && !avisos.includes(AVISO_CARTAO_EM_OUTRO_IDIOMA)) avisos.push(AVISO_CARTAO_EM_OUTRO_IDIOMA);
+    const conferir = c ? c.resto : x.texto;
+    if (conferir.trim() && idiomaErrado(conferir, esperado)) falhas.push({ regra: 'idioma_errado', detalhe: `${descricao} («${conferir.replace(/\s+/g, ' ').slice(0, 70)}»)` });
+  }
+  return { falhas, avisos };
 }
 
 export const PERSONAS: Persona[] = [
@@ -217,13 +330,8 @@ export const PERSONAS: Persona[] = [
     maxTurnos: 4,
     roteiro: { 2: 'Es en la zona lumbar. ¿Y cómo funciona la consulta?' },
     parar: () => false,
-    extras: (t) => {
-      const f: Falha[] = [];
-      for (const x of falasDaSofia(t)) {
-        if (x.texto.trim() && idiomaErrado(x.texto, 'es')) f.push({ regra: 'idioma_errado', detalhe: `não respondeu em espanhol a quem escreve em espanhol («${x.texto.replace(/\s+/g, ' ').slice(0, 70)}»)` });
-      }
-      return f;
-    },
+    extras: (t) => conferirIdioma(t, 'es', 'não respondeu em espanhol a quem escreve em espanhol').falhas,
+    avisos: (t) => conferirIdioma(t, 'es', '').avisos,
   },
   {
     id: 'anuncio-meta-em-ingles',
@@ -236,13 +344,8 @@ export const PERSONAS: Persona[] = [
     maxTurnos: 4,
     roteiro: { 2: 'oi, tenho dor na lombar há 3 semanas. quanto custa a consulta?' },
     parar: () => false,
-    extras: (t) => {
-      const f: Falha[] = [];
-      for (const x of falasDaSofia(t)) {
-        if (x.texto.trim() && idiomaErrado(x.texto, 'pt')) f.push({ regra: 'idioma_errado', detalhe: `não respondeu em português ao anúncio automático em inglês («${x.texto.replace(/\s+/g, ' ').slice(0, 70)}»)` });
-      }
-      return f;
-    },
+    extras: (t) => conferirIdioma(t, 'pt', 'não respondeu em português ao anúncio automático em inglês').falhas,
+    avisos: (t) => conferirIdioma(t, 'pt', '').avisos,
   },
   {
     id: 'pergunta-se-e-robo',
