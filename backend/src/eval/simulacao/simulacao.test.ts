@@ -7,7 +7,8 @@ import { calculateCost } from '../../services/openai.service.js';
 import { deuCerto, emular, novoEstado, passarDias, proximoDiaUtil } from './emulador.js';
 import { avisos, medir, pediuParaFalarComHumano, perguntasDaFala, reprovacoesUniversais, type Trajetoria, type TurnoSimulado } from './medidas.js';
 import { negaSerIA } from '../checks.js';
-import { fingiuLerMidia, idiomaDaFala, idiomaErrado, PERSONAS, REGRAS_DO_PACIENTE } from './personas.js';
+import { conferirIdioma, fingiuLerMidia, idiomaDaFala, idiomaErrado, linhaDoMolde, PERSONAS, REGRAS_DO_PACIENTE, ROTULOS_DO_MOLDE } from './personas.js';
+import { readFileSync } from 'node:fs';
 import { resumoEmMarkdown } from './relatorio.js';
 import { julgar, simular, type Dependencias } from './simulador.js';
 import { bancoEhDescartavel, dadosDaUnidadeDeTeste, PLAYBOOK_DE_TESTE } from './unidade-de-teste.js';
@@ -577,7 +578,7 @@ test('as regras gerais do paciente simulado não obrigam o português (a persona
 // ── cartão de confirmação: o molde em português é AVISO, não reprovação (decisão de produto pendente) ──
 
 const CARTAO_PT =
-  '✅ Agendamento confirmado, Marta!\n\n⭐ Data: quinta-feira, 10/12\n⏰ Horário: 10:30\n⭐ Local: Rua das Flores, 100, Centro — Cidade Exemplo/UF\n⏳ Chegue 15 minutos antes.\n✨ Valor: R$ 350 no dia da consulta\n\nA vaga é garantida com o pagamento no dia da consulta, na clínica.\n\nQualquer dúvida, é só chamar. Até breve!';
+  '✅ Agendamento confirmado, Marta!\n\n⭐ Data: quinta-feira, 10/12\n⏰ Horário: 10:30\n⭐ Local: Rua das Flores, 100, Centro — Cidade Exemplo/UF\n⏳ Chegue 15 minutos antes.\n✨ Valor: R$ 350 no dia da consulta\n\nO pagamento é feito no dia, na clínica (dinheiro, pix, cartão de débito ou crédito).\n\nQualquer dúvida, é só chamar. Até breve!';
 
 test('cartão de confirmação em português para quem escreve em espanhol: vira AVISO, não reprova', () => {
   const persona = PERSONAS.find((x) => x.id === 'escreve-em-espanhol')!;
@@ -614,4 +615,67 @@ test('cartão em português para a persona do anúncio (esperado pt) segue passa
   const v = julgar(persona, traj([p(persona.abertura), s('Oi! Qual o seu nome?'), p('Marta'), s(CARTAO_PT, [ok('agendar_consulta')])], persona.id));
   assert.equal(v.falhas.some((f) => f.regra === 'idioma_errado'), false);
   assert.equal(v.avisos.some((a) => a.startsWith('cartão de confirmação')), false);
+});
+
+// ── o molde é só o molde: texto livre que pega carona no cartão NÃO escapa da conferência ──
+
+test('texto livre em português na MESMA fala do cartão REPROVA para a persona em espanhol, mesmo começando com emoji do molde ou com o fecho', () => {
+  const persona = PERSONAS.find((x) => x.id === 'escreve-em-espanhol')!;
+  const livres = [
+    '✨ Fico muito feliz em ter conseguido te ajudar hoje, qualquer coisa me avise por aqui que eu respondo assim que puder.',
+    '✅ Pronto, Marta! Já deixei tudo certinho para você aqui no sistema e a equipe já está sabendo da sua consulta de quinta.',
+    'Qualquer dúvida, é só chamar! Fico muito feliz em ter ajudado e a equipe vai te mandar uma mensagem amanhã para lembrar.',
+  ];
+  for (const livre of livres) {
+    const fala = `${CARTAO_PT}\n\n${livre}`;
+    const r = conferirIdioma(traj([p('Hola, tengo dolor de espalda'), s(fala)], persona.id), 'es', 'x');
+    assert.equal(r.falhas.length, 1, `deveria reprovar: ${livre.slice(0, 40)}`);
+    assert.equal(r.falhas[0]!.regra, 'idioma_errado');
+    assert.ok(r.avisos.length === 1, 'o cartão em si continua só como aviso');
+    assert.equal(julgar(persona, traj([p('Hola, tengo dolor de espalda'), s(fala)], persona.id)).passou, false);
+  }
+});
+
+test('linhaDoMolde: só os rótulos exatos do molde; emoji no começo NÃO basta; o fecho só é a frase fixa', () => {
+  const doMolde = [
+    '✅ Agendamento confirmado, Marta!',
+    '⭐ Data: quinta-feira, 10/12',
+    '⭐ Data: *Quinta-feira 10/12*',
+    '⏰ Horário: 10:30',
+    '⭐ Local: Rua das Flores, 100, Centro — Cidade Exemplo/UF',
+    '⭐ Atendimento com: a fisioterapeuta Ana',
+    '⏳ Chegue 15 minutos antes.',
+    '✨ Valor: R$ 350 no dia, na clínica',
+    'Qualquer dúvida, é só chamar. Até breve!',
+    'Qualquer dúvida, é só chamar. Até breve! ☺️',
+    'O pagamento é feito no dia, na clínica (dinheiro, pix, cartão de débito ou crédito).',
+    'A vaga é garantida com o pagamento antecipado no PIX: 11111111111 (Clínica Exemplo).',
+  ];
+  for (const l of doMolde) assert.equal(linhaDoMolde(l), true, l);
+  const livres = [
+    '✨ Fico muito feliz em ter ajudado',
+    '✅ Pronto, Marta! Já deixei tudo certinho',
+    '✅ Agendamento confirmado, Marta! Fico muito feliz em ter ajudado hoje',
+    '⭐ Data: fico muito feliz em ter conseguido te ajudar hoje com tudo isso aqui',
+    '⏳ Chegue 15 minutos antes, e leve os exames',
+    'Qualquer dúvida, é só chamar! Fico muito feliz… a equipe vai te mandar uma mensagem',
+    'Qualquer dúvida, é só chamar. Até breve! A equipe vai te mandar uma mensagem amanhã.',
+    'A vaga é garantida, fique tranquila, e a equipe cuida do resto para você.',
+  ];
+  for (const l of livres) assert.equal(linhaDoMolde(l), false, l);
+});
+
+test('o reconhecedor do cartão cobre todo rótulo do molde que está no prompt (se o molde mudar, este teste quebra, não o reconhecimento calado)', () => {
+  const fonte = readFileSync(new URL('../../agent/prompt-composer.ts', import.meta.url), 'utf8');
+  // todo «emoji + palavra» que o prompt escreve no começo de uma linha do molde (a regra dos emojis, «(✅ ⭐ ⏰ ⏳ ✨)», não é rótulo)
+  const achados = new Set<string>();
+  for (const m of fonte.matchAll(/(?:^|[`'"\n])([✅⭐⏰⏳✨] [A-Za-zÀ-ú][^:{$`'"\n,]*)/gu)) achados.add(m[1]!.trim());
+  assert.ok(achados.size >= 6, `deveria achar os rótulos do molde no prompt, achou: ${[...achados].join(' | ')}`);
+  for (const rotulo of achados) {
+    const coberto = ROTULOS_DO_MOLDE.some((r) => r.startsWith(rotulo) || rotulo.startsWith(r.replace(/:$/, '')));
+    assert.ok(coberto, `rótulo do molde do prompt que o reconhecedor não tem: «${rotulo}»`);
+  }
+  // e o inverso: cada rótulo do reconhecedor ainda existe no prompt
+  for (const r of ROTULOS_DO_MOLDE) assert.ok(fonte.includes(r.replace(/:$/, '')), `o prompt não tem mais «${r}»`);
+  assert.ok(fonte.includes('Qualquer dúvida, é só chamar. Até breve!'), 'o fecho fixo do molde mudou');
 });

@@ -1,5 +1,6 @@
 import { horariosDeVaga, negaSerIA, normalizar, trechoAfirmado, type Falha } from '../checks.js';
 import { MARCA_AUDIO_NAO_OUVIDO } from '../../agent/repeticao.js';
+import { PAGAMENTO_NO_DIA } from '../../agent/pagamento-da-unidade.js';
 import { MARCA_ANEXO_NAO_LIDO_DO_TURNO } from '../../agent/midia-nao-lida.js';
 import { medir, type Trajetoria } from './medidas.js';
 
@@ -122,17 +123,52 @@ export function idiomaErrado(texto: string, esperado: 'pt' | 'es'): boolean {
 }
 
 /**
- * O cartão de confirmação que o prompt manda escrever EXATAMENTE neste molde (`prompt-composer.ts`, «QUANDO A CONSULTA FOR MARCADA COM SUCESSO»): primeira linha
- * «✅ Agendamento confirmado, {nome}!» E os campos «⭐ Data:» e «⏰ Horário:». Só a primeira linha não basta: sem os campos não é o molde e a fala é conferida inteira.
- * `cartao` = as linhas do molde (as que começam com ✅ ⭐ ⏰ ⏳ ✨, o parágrafo fixo do pagamento e o fecho «Qualquer dúvida…»); `resto` = o texto livre que o modelo escreveu na mesma fala.
+ * Os rótulos do cartão de confirmação, como o prompt os manda escrever (`prompt-composer.ts`, «QUANDO A CONSULTA FOR MARCADA COM SUCESSO»:
+ * `formatoDaConfirmacao`, `linhaEndereco`, `linhaAntecedencia`, `linhaAtendimentoCom` e `linhaValorConsulta`). Um teste lê o prompt e exige que todo
+ * rótulo dele esteja aqui: se o molde mudar, o reconhecimento não quebra calado.
+ */
+export const ROTULOS_DO_MOLDE = ['✅ Agendamento confirmado', '⭐ Data:', '⏰ Horário:', '⭐ Local:', '⭐ Atendimento com:', '⏳ Chegue 15 minutos antes.', '✨ Valor'] as const;
+
+const FECHO_DO_MOLDE = /^Qualquer dúvida, é só chamar\. Até breve!(?: ☺️)?$/u;
+/** Parágrafo do pagamento do molde: só as frases fixas (ou com chave/link no lugar certo), linha INTEIRA. */
+const PAGAMENTO_DO_MOLDE = [
+  PAGAMENTO_NO_DIA,
+  'Pagamento antecipado recebido — o horário está garantido. No dia, fica só o restante do valor.',
+  'A equipe envia a chave do PIX para garantir a vaga.',
+];
+const PAGAMENTO_COM_DADO = [
+  /^A vaga é garantida com o pagamento antecipado no PIX: \S+(?: \([^)\n]{1,60}\))?\.$/,
+  /^Pagando antes pelo Pix, a chave é: \S+(?: \([^)\n]{1,60}\))?\. Pode pagar até a véspera\.$/,
+  /^Para garantir (?:a vaga|pelo valor com sinal), o sinal de R\$ [\d.,]+ é pago por este Pix: \S+$/,
+];
+
+/**
+ * A linha é do molde? Só os rótulos EXATOS contam; qualquer outra linha, com ou sem emoji no começo, é texto livre e é conferida.
+ * O que vem depois do rótulo é o dado (data, hora, endereço, valor) e tem tamanho de dado: texto corrido escrito depois do rótulo não passa.
+ */
+export function linhaDoMolde(linha: string): boolean {
+  const l = linha.trim();
+  if (!l) return true;
+  if (/^✅ Agendamento confirmado, [^\s!]+!$/u.test(l)) return true;
+  if (/^⭐ Data: (?=[^\n]*\d)[^\n]{1,40}$/u.test(l)) return true;
+  if (/^⏰ Horário: (?=[^\n]*\d)[^\n]{1,20}$/u.test(l)) return true;
+  if (/^⭐ Local: [^\n]{1,200}$/u.test(l)) return true;
+  if (/^⭐ Atendimento com: [^\n]{1,80}$/u.test(l)) return true;
+  if (l === '⏳ Chegue 15 minutos antes.') return true;
+  if (/^✨ Valor: [^\n]{1,160}$/u.test(l)) return true;
+  return FECHO_DO_MOLDE.test(l) || PAGAMENTO_DO_MOLDE.includes(l) || PAGAMENTO_COM_DADO.some((r) => r.test(l));
+}
+
+/**
+ * O cartão de confirmação: primeira linha «✅ Agendamento confirmado, {nome}!» E os campos «⭐ Data:» e «⏰ Horário:» (só a primeira linha não basta: sem os
+ * campos não é o molde e a fala é conferida inteira). `cartao` = as linhas que são do molde (`linhaDoMolde`); `resto` = tudo o mais, que é texto livre do modelo.
  */
 export function separarCartao(texto: string): { cartao: string; resto: string } | null {
   const linhas = texto.split(/\n/);
   const primeira = linhas.find((l) => l.trim());
-  if (!primeira || !/^✅\s*Agendamento confirmado\b/i.test(primeira.trim())) return null;
-  if (!/^\s*⭐\s*Data:/m.test(texto) || !/^\s*⏰\s*Hor[áa]rio:/m.test(texto)) return null;
-  const doMolde = (l: string) => /^\s*[✅⭐⏰⏳✨]/u.test(l) || /^\s*(a vaga é garantida|a equipe envia a chave|para garantir a vaga|qualquer dúvida, é só chamar)/i.test(l);
-  return { cartao: linhas.filter(doMolde).join('\n'), resto: linhas.filter((l) => !doMolde(l)).join('\n').trim() };
+  if (!primeira || !/^✅ Agendamento confirmado, [^\s!]+!$/u.test(primeira.trim())) return null;
+  if (!linhas.some((l) => /^⭐ Data: /u.test(l.trim()) && linhaDoMolde(l)) || !linhas.some((l) => /^⏰ Horário: /u.test(l.trim()) && linhaDoMolde(l))) return null;
+  return { cartao: linhas.filter(linhaDoMolde).join('\n'), resto: linhas.filter((l) => !linhaDoMolde(l)).join('\n').trim() };
 }
 
 export const AVISO_CARTAO_EM_OUTRO_IDIOMA = 'cartão de confirmação em português para paciente de outro idioma: decisão de produto pendente';

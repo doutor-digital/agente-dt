@@ -99,3 +99,11 @@ test('cartão traduzido para espanhol com rua brasileira («Rua das Flores») é
   assert.equal(idiomaErrado(cartao, 'es'), false);
   assert.equal(idiomaErrado(cartao, 'pt'), true, 'e para a persona do anúncio (pt) ele reprova');
 });
+
+test('«dos» e «das» SOZINHOS decidem o resultado (sem «cita/llegue/día» a compensar)', () => {
+  // só uma palavra do espanhol de verdade («dos») e uma do português comum («pelo» fora): com «dos» na lista do português, empata e vira incerto
+  assert.equal(idiomaDaFala('Hay dos'), 'es', '«dos» é espanhol: «Hay» + «dos»');
+  assert.equal(idiomaDaFala('Tengo dos'), 'es');
+  // «das» num nome de rua não puxa para o português a fala em espanhol (uma palavra do espanhol contra o «das»: com «das» no português, empata)
+  assert.equal(idiomaDaFala('Rua das Flores, hay'), 'es');
+});
