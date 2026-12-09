@@ -408,7 +408,8 @@ test('a régua usa o mesmo guardrail com a mesma chave: o texto só é aproveita
   assert.equal(guard.saudacao, undefined, 'sem cumprimento não há decisão');
   // a ponte que leva a troca até o texto que sai: tratarTextoDaRegua não pode devolver `tratado` quando só a saudação mudou
   const fonte = readFileSync(new URL('./follow-up.ts', import.meta.url), 'utf8');
-  assert.match(fonte, /return guard\.rewritten \|\| guard\.saudacao\?\.trocou \? guard\.text : tratado;/);
+  // depois do merge com a `emoji-da-unidade`: a escolha do texto é a mesma e o filtro de emoji da unidade envolve o resultado (nunca sair daqui sem ele)
+  assert.match(fonte, /return semEmojiDaUnidade\(guard\.rewritten \|\| guard\.saudacao\?\.trocou \? guard\.text : tratado, unit\)\.texto;/);
   assert.match(fonte, /if \(guard\.saudacao\) registrarDaSaudacao\(unit, args\.leadId, guard\.saudacao\)/, 'a régua registra no seco e no ligado');
 });
 
