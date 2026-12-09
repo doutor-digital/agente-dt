@@ -148,6 +148,15 @@ function diaLocal(n: number): string {
   const hoje = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
   return new Date(Date.parse(`${hoje}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 }
+/** «dd/mm» do dia local daqui a `n` dias: os textos dos cenários falam de datas RELATIVAS a hoje, nunca de um dia escrito à mão. */
+function diaMes(n: number): string {
+  const [, m, d] = diaLocal(n).split('-');
+  return `${d}/${m}`;
+}
+/** Dia da semana («Quarta») do dia local daqui a `n` dias. */
+function diaDaSemana(n: number): string {
+  return ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'][new Date(`${diaLocal(n)}T12:00:00Z`).getUTCDay()];
+}
 
 let seq = 0;
 async function rodar(mod: typeof PR, c: Cenario, o: { slug?: string; env?: Record<string, string | undefined>; semente?: typeof SEMENTE; anotacoes?: boolean } = {}) {
@@ -212,9 +221,11 @@ const CENARIOS: Record<string, Cenario> = {
   confirmou_no_d2_imperatriz: { titulo: 'ANA', msgs: [aberta], resp: 'confirmou', marcas: { D2: 24 }, reminderEnabled: true, reminderSalesbotId: 55 },
   // o robô de 3 h lembrou a consulta ANTIGA («hoje às 14:30») há 22 h; remarcada (vínculo regravado há 10 h) para amanhã no MESMO horário
   remarcada_mesma_hora: { titulo: 'ANA', msgs: [{ h: 22, tipo: 'out', texto: 'Oi! Passando para lembrar da sua consulta hoje às 14:30. Confirma presença?' }, aberta], marcadaHa: 10 },
-  confirmado_outra_data: { titulo: 'ANA', msgs: [{ h: 3, tipo: 'out', texto: '✅ Agendamento confirmado, Ana! Quarta, 10/12 às 09:00' }, aberta] },
+  // DATA RELATIVA (nunca dia fixo): o «confirmado» é de OUTRA data, 8 dias à frente. Com «10/12» escrito à mão, no dia 09/12 a outra data virava a própria consulta
+  // (amanhã) e a suíte inteira ficava vermelha por 24 h em todo PR.
+  confirmado_outra_data: { titulo: 'ANA', msgs: [{ h: 3, tipo: 'out', texto: `✅ Agendamento confirmado, Ana! ${diaDaSemana(8)}, ${diaMes(8)} às 09:00` }, aberta] },
   aviso_de_agendamento_equipe_10h: { titulo: 'ANA', msgs: [{ h: 10, tipo: 'out', autor: 'equipe', texto: 'Sua avaliação foi agendada para amanhã às 14:30. Endereço: Rua X, 375' }, aberta] },
-  aviso_de_etapa_20h: { titulo: 'ANA', msgs: [{ h: 20, tipo: 'out', texto: 'Olá! Sua consulta foi marcada para 03/12 às 14:30. Qualquer dúvida estamos à disposição.' }, aberta] },
+  aviso_de_etapa_20h: { titulo: 'ANA', msgs: [{ h: 20, tipo: 'out', texto: `Olá! Sua consulta foi marcada para ${diaMes(1)} às 14:30. Qualquer dúvida estamos à disposição.` }, aberta] }, // o aviso é DESTA consulta (amanhã, 14:30), como em 02/12, quando «03/12» era amanhã
   falha_banco: { titulo: 'ANA', paciente: 'PEDRO', msgs: [{ h: 4, tipo: 'out', texto: ROBO() }, aberta], falharBanco: true },
 };
 

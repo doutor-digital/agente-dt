@@ -79,7 +79,7 @@ export function mesmaEsperaJaAlertada(
   if (agora.getTime() - alertadoEm.getTime() >= REALERTA_MS) return false;
   return !msgs.some((m) => m.direcao === 'saida' && m.em.getTime() > alertadoEm.getTime());
 }
-const SWEEP_MS = 60_000;
+export const SWEEP_MS = 60_000;
 const MAX_CANDIDATAS = 200;
 
 export function estadoDoAlertaSemResposta(slug: string, env: NodeJS.ProcessEnv = process.env): Estado {
