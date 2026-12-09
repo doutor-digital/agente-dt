@@ -140,6 +140,28 @@ export interface RedeAutomacoes {
   automacoes: Automacao[];
 }
 
+/**
+ * A «Visão da rede», como o servidor manda (formato compacto; `lib/automacoes-rede-logica.ts` decodifica). Espelha `backend/src/lib/automacoes-rede.ts`.
+ * O catálogo vai uma vez; `estados[i][j]` é o código de duas letras (estado + origem) da automação `i` na unidade `j`.
+ */
+export interface VisaoDaRedeBruta {
+  geradoEm: string;
+  unidades: Array<{ id: string; slug: string; nome: string; tipo: 'clinica' | 'auxiliar' }>;
+  automacoes: Array<{
+    id: string;
+    nome: string;
+    oQueFaz: string;
+    pegadinha: string | null;
+    risco: string;
+    temSeco: boolean;
+    exigeSecoAntes: boolean;
+    quandoVazio: 'desligado' | 'todas' | 'seco';
+  }>;
+  estados: string[][];
+  /** Quem mexeu e quando, só nas células de origem «banco»: `a` = posição da automação, `u` = posição da unidade. */
+  mudancas: Array<{ a: number; u: number; por: string | null; em: string }>;
+}
+
 export interface CargaPrevia {
   unidade: string;
   pacientesNaFranquia: number;
@@ -389,6 +411,10 @@ export const api = {
     const { data } = await http.delete<{ automacoes: Automacao[] }>(
       `/units/${unitId}/automacoes/${automacao}`,
     );
+    return data;
+  },
+  async visaoDaRede(): Promise<VisaoDaRedeBruta> {
+    const { data } = await http.get<VisaoDaRedeBruta>('/automacoes/visao-da-rede');
     return data;
   },
   async automacoesDaRede(): Promise<RedeAutomacoes> {
