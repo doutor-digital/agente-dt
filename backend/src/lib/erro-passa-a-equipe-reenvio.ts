@@ -23,8 +23,9 @@
  * está), com o motivo em `payload.motivo`: `velho`, `tentativas`, `equipe_respondeu`,
  * `outro_aviso`, `sem_texto` (marca de antes do reenvio, que não guardava o texto), `sem_cartao`.
  *
- * RESIDUAL ASSUMIDO: o dedupe contra o alerta de 15 min é lido antes do `pegar`, não dentro dele. Se os dois vigias rodarem no mesmo segundo, o grupo pode receber os dois
- * alertas deste cartão (um «aguardando a equipe» e um «aguardando resposta»): a janela é de milissegundos, o custo é uma mensagem a mais e fechar de vez exigiria reler
+ * RESIDUAL ASSUMIDO: o dedupe contra o alerta de 15 min é lido antes do `pegar`, não dentro dele. Se os dois vigias rodarem perto um do outro, o grupo pode receber os dois
+ * alertas deste cartão (um «aguardando a equipe» e um «aguardando resposta»): o alerta de 15 min só grava a marca dele DEPOIS de enviar
+ * (`sem-resposta-grupo.ts`), então a janela chega a uns 15 s; o custo é uma mensagem a mais e fechar de vez exigiria reler
  * depois do envio, quando já não dá para desfazer.
  *
  * UMA VEZ SÓ: quem ganha o `pegar` (UPDATE condicional pendente→enviando) manda; dois processos ou duas varreduras nunca mandam a mesma marca. Recusou de novo:
