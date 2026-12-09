@@ -419,7 +419,7 @@ test('a régua usa o mesmo guardrail com a mesma chave: o texto só é aproveita
   // a ponte que leva a troca até o texto que sai: tratarTextoDaRegua não pode devolver `tratado` quando só a saudação mudou
   const fonte = readFileSync(new URL('./follow-up.ts', import.meta.url), 'utf8');
   // depois do merge com a `emoji-da-unidade`: a escolha do texto é a mesma e o filtro de emoji da unidade envolve o resultado (nunca sair daqui sem ele)
-  assert.match(fonte, /return semEmojiDaUnidade\(guard\.rewritten \|\| guard\.saudacao\?\.trocou \? guard\.text : tratado, unit\)\.texto;/);
+  assert.match(fonte, /return semEmojiDaUnidade\(guard\.rewritten \|\| guard\.saudacao\?\.trocou \|\| guard\.diaDaSemana\?\.decisoes\.some\(\(d\) => d\.trocou\) \? guard\.text : tratado, unit\)\.texto;/);
   assert.match(fonte, /if \(guard\.saudacao\) registrarDaSaudacao\(unit, args\.leadId, guard\.saudacao\)/, 'a régua registra no seco e no ligado');
 });
 
@@ -432,11 +432,11 @@ test('o grafo: histórico e declaração do responder levam a troca; rastro e re
   assert.match(bloco, /respostaEstruturada = saudacaoNaDeclaracao\(respostaEstruturada, guard\.saudacao\);/, 'a declaração do responder precisa da mesma troca, senão o validar perde as declarações');
   assert.ok(i > fonte.indexOf('if (guard.rewritten) {'));
   // o rastro e o registro vêm DEPOIS da confirmação padronizada
-  const j = fonte.indexOf('const substituida = ');
-  assert.ok(j > fonte.indexOf('confirmacaoSubstituiuOTexto = saida.como'), 'o rastro tem de vir depois da confirmação padronizada');
+  const j = fonte.indexOf('const substituida = sd.motivo');
+  assert.ok(j > fonte.indexOf("confirmacao = saida.como === 'anexada'"), 'o rastro tem de vir depois da confirmação padronizada');
   const rastro = fonte.slice(j - 200, j + 1700);
-  assert.match(rastro, /sd\.motivo === 'trocada' && \(response\.content === FALLBACK_LOOP_GUARDRAIL \|\| confirmacaoSubstituiuOTexto\)/, 'vale também no seco (`trocou` é falso lá): o «trocaria» de um texto que a confirmação ou o loop tomaram não é anotado');
-  assert.match(fonte, /confirmacaoSubstituiuOTexto = saida\.como !== 'anexada' \|\| !saudacaoSegueNoTexto\(saida\.texto, guard\.saudacao\);/, 'na confirmação anexada o aviso (com a troca) chega ao paciente');
+  assert.match(rastro, /sd\.motivo === 'trocada' && textoTomado\(saudacaoSegueNoTexto\(guard\.text, sd\)\)/, 'vale também no seco (`trocou` é falso lá): o «trocaria» de um texto que a confirmação ou o loop tomaram não é anotado');
+  assert.match(fonte, /const textoTomado = \(aindaNoTexto: boolean\) => response\.content === FALLBACK_LOOP_GUARDRAIL \|\| confirmacao === 'trocada' \|\| \(confirmacao === 'anexada' && !aindaNoTexto\);/, 'na confirmação anexada o aviso (com a troca) chega ao paciente: só conta como tomado se a frase sumiu');
   assert.match(rastro, /if \(!substituida\) registrarDaSaudacao\(unit, Number\(state\.leadId \|\| leadIdDaConversa \|\| 0\), sd\)/);
   assert.match(rastro, /deixada como está/, 'também deixa rastro quando decide não trocar');
 });
