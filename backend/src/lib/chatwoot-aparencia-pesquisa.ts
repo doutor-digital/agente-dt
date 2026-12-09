@@ -13,12 +13,19 @@ const F = '"Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif';
 const svg = (d: string, cor = '#54656f', w = 2) =>
   `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='${cor}' stroke-width='${w}' stroke-linecap='round' stroke-linejoin='round'>${d}</svg>`)}")`;
 const VOLTA = (cor: string) => svg("<path d='M19 12H5'/><path d='m12 19-7-7 7-7'/>", cor);
+// Medidas do cabeçalho em computador: o grupo Resolver/Arquivar tem 172 px e a barra Etapa/Tarefas (position:absolute, right:180px em chatwoot-modo-whatsapp.ts) deixa 8 px de vão
+// que, na prática, entram 8 px por baixo do grupo (o 1º botão dele tem ar em volta). A lupa é irmã à esquerda do grupo (40 px + vão gap-2 de 8 px) e NÃO tem esse ar: sem recuar a barra,
+// ela cobria a lupa em janela >= 1366 px (medido em produção, #655). Então a barra recua a lupa inteira + o vão + os 8 px de sobra, SÓ quando a lupa existe nela. O JS do modo mede a Etapa
+// pelo «Tarefas» e a reserva do nome pela Etapa, então os dois acompanham sozinhos. Na linha própria (data-dd-wa-cab-linha: celular, tablet, conversa estreita) a barra não é absoluta e nada
+// muda. Em «Atual» esta CSS nem existe (tudo escopado em html[data-dd-wap]).
+const LUPA_LADO = 40, LUPA_VAO = 8, BARRA_SOBRA = 8, LUPA_RESERVA = LUPA_LADO + LUPA_VAO + BARRA_SOBRA, BARRA_DIR_BASE = 180;
 const LUPA = "<circle cx='11' cy='11' r='7'/><path d='m20 20-3.5-3.5'/>";
 
 export const CSS_PESQUISA = `
-${P} [data-wap-lupa]{width:40px;height:40px;border:0;border-radius:50%;background:transparent;cursor:pointer;display:grid;place-items:center}
+${P} [data-wap-lupa]{width:${LUPA_LADO}px;height:${LUPA_LADO}px;border:0;border-radius:50%;background:transparent;cursor:pointer;display:grid;place-items:center}
 ${P} [data-wap-lupa]::before{content:"";width:20px;height:20px;background:#54656f;-webkit-mask:${svg(LUPA, 'black')} center/20px no-repeat;mask:${svg(LUPA, 'black')} center/20px no-repeat}
 ${P} [data-wap-lupa]:hover{background:rgba(11,20,26,.06)}
+${P}:not([data-dd-wa-cab-linha]) .conversation-details-wrap:has([data-wap-lupa])>div.border-b.h-10{right:${BARRA_DIR_BASE + LUPA_RESERVA}px}
 @media (max-width:767px){ ${P} [data-wap-lupa]{display:none} }
 ${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) button[data-wap-bt=pesq]::before{background-image:${svg(LUPA, '#111b21')}!important}
 ${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) [data-wap-bt=pesq]::after{content:"Pesquisar"}
